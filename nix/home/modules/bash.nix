@@ -224,6 +224,15 @@ in
       # claude のアカウントと option を矢印キーで選んで起こす claude-selector の略語。何をするかは fish.nix の同じ節に
       # 書いてある。直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function と略語の表の 3 つをそろえる。
       cs = "claude-selector";
+    }
+    # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く
+    // lib.optionalAttrs config.dotfiles.agy.enable {
+      #########################
+      # Antigravity (agy)
+      #########################
+      # 何をするか・--remote-control に = を付けない理由は fish.nix の同じ節に書いてある。
+      # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
+      a = "agy-git --dangerously-skip-permissions --remote-control";
     };
 
     initExtra = ''

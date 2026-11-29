@@ -285,6 +285,18 @@ in
       # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験 cs_is_the_same_everywhere が
       # 3 つを突き合わせる。dotfiles.ps1 の略語の表は win/powershell/dotfiles.Tests.ps1 が function と突き合わせる)。
       cs = "claude-selector";
+    }
+    # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く
+    // lib.optionalAttrs config.dotfiles.agy.enable {
+      #########################
+      # Antigravity (agy)
+      #########################
+      # agy-git (modules/agy.nix が PATH に置くラッパー) 経由で git の環境変数だけを agy へ渡し、
+      # 権限の確認を飛ばして Remote Control を有効にして起動する。
+      # agy の --remote-control は Go の bool flag なので末尾に = を付けない。
+      # モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない。
+      # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
+      a = "agy-git --dangerously-skip-permissions --remote-control";
     };
 
     functions = {

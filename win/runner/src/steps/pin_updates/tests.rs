@@ -58,6 +58,7 @@ fn pinned_of(name: &str) -> &'static str {
         "fzf" => "0.75.0",
         "starship" => "1.27.0",
         "codex" => "0.170.0",
+        "agy" => "1.5.14",
         "git" => "2.56.0.4",
         "gh" => "2.103.3",
         "pwsh" => "7.6.10.0",
@@ -81,6 +82,7 @@ fn id_of(name: &str) -> &'static str {
         "fzf" => "junegunn.fzf",
         "starship" => "Starship.Starship",
         "codex" => "OpenAI.Codex",
+        "agy" => "Google.AntigravityCLI",
         "git" => "Git.Git",
         "gh" => "GitHub.cli",
         "pwsh" => "Microsoft.PowerShell",
@@ -715,7 +717,7 @@ fn names_follow_the_host_switches() {
             contents_call("google-japanese-input"),
         ]
     );
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -757,6 +759,7 @@ fn name_switches_match_the_install_steps() {
         ("claude-code", "claude-code"),
         ("tailscale", "tailscale"),
         ("codex", "codex"),
+        ("agy", "agy"),
         ("herdr-app", "herdr-app"),
         ("herdr-core", "herdr-app"),
     ] {
@@ -1638,7 +1641,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\n",
                 Path::new("h.toml"),
                 groups,
             )

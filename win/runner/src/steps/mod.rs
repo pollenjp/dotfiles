@@ -3,6 +3,10 @@
 //! 手順は trait `Step` を持つ型。`all()` が WSL の `# order:` と同じ順番に並べる (同じ数は WSL と同じく script の名前の辞書順)。
 //! 手順を足すときは、この下に module を 1 つ書き、`all()` に 1 行足す (win/README.md の「runner の手順を足す」)。
 
+pub mod agy_files;
+pub mod agy_hooks;
+pub mod agy_settings;
+pub mod agy_skills;
 pub mod bootstrap;
 pub mod claude_accounts;
 pub mod claude_env;
@@ -207,6 +211,11 @@ pub fn all() -> Vec<Box<dyn Step>> {
 pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     let mut steps: Vec<Box<dyn Step>> = vec![
         Box::new(bootstrap::Bootstrap),
+        // Antigravity (agy) の設定一式 (Windows にしか無い手順)
+        Box::new(agy_files::AgyFiles),
+        Box::new(agy_hooks::AgyHooks),
+        Box::new(agy_settings::AgySettings),
+        Box::new(agy_skills::AgySkills),
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(claude_notion::ClaudeNotion),
@@ -312,6 +321,10 @@ mod tests {
             vec![
                 (5, "bootstrap"),
                 (6, "winget"),
+                (50, "agy-files"),
+                (50, "agy-hooks"),
+                (50, "agy-settings"),
+                (50, "agy-skills"),
                 (50, "claude-env"),
                 (50, "claude-files"),
                 (50, "claude-footer-links"),
@@ -338,6 +351,7 @@ mod tests {
                 (96, "openssh"),
                 (96, "sshd"),
                 (96, "tailscale"),
+                (97, "agy"),
                 (97, "claude-code"),
                 (97, "claude-desktop"),
                 (97, "codex"),
@@ -350,6 +364,8 @@ mod tests {
                 (97, "starship"),
                 (97, "t3-code"),
                 (97, "type-clipboard"),
+                (98, "agy-hc-skill"),
+                (98, "agy-herdr-app-skill"),
                 (98, "google-ime"),
                 (98, "hc-skill"),
                 (98, "herdr-app-mods"),
@@ -421,6 +437,10 @@ mod tests {
             vec![
                 "bootstrap",
                 "winget",
+                "agy-files",
+                "agy-hooks",
+                "agy-settings",
+                "agy-skills",
                 "claude-env",
                 "claude-files",
                 "claude-footer-links",
@@ -437,12 +457,15 @@ mod tests {
                 "claude-skill-overrides",
                 "hc-hub",
                 "starship-init",
+                "agy",
                 "claude-desktop",
                 "codex",
                 "fzf",
                 "ghq",
                 "starship",
                 "t3-code",
+                "agy-hc-skill",
+                "agy-herdr-app-skill",
                 "hc-skill",
                 "herdr-app-mods",
                 "herdr-app-pjp-spaces",

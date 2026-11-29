@@ -194,6 +194,7 @@ manifest_dir_of() {
     fzf) echo manifests/j/junegunn/fzf ;;
     starship) echo manifests/s/Starship/Starship ;;
     codex) echo manifests/o/OpenAI/Codex ;;
+    agy) echo manifests/g/Google/AntigravityCLI ;;
     git) echo manifests/g/Git/Git ;;
     gh) echo manifests/g/GitHub/cli ;;
     vs-buildtools) echo manifests/m/Microsoft/VisualStudio/2022/BuildTools ;;
@@ -213,6 +214,7 @@ ps1_of() {
     fzf) echo Install-Fzf.ps1 ;;
     starship) echo Install-Starship.ps1 ;;
     codex) echo Install-Codex.ps1 ;;
+    agy) echo Install-Agy.ps1 ;;
     git | gh | pwsh | vs-buildtools | rustup) echo Install-Bootstrap.ps1 ;;
   esac
 }
@@ -637,6 +639,7 @@ new_case() {
     fzf) write_portable_ps1 "${d}/Install-Fzf.ps1" "$2" "${id:-junegunn.fzf}" Fzf ;;
     starship) write_portable_ps1 "${d}/Install-Starship.ps1" "$2" "${id:-Starship.Starship}" Starship ;;
     codex) write_portable_ps1 "${d}/Install-Codex.ps1" "$2" "${id:-OpenAI.Codex}" Codex ;;
+    agy) write_portable_ps1 "${d}/Install-Agy.ps1" "$2" "${id:-Google.AntigravityCLI}" Agy ;;
     git) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Git.Git}" ;;
     gh) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-GitHub.cli}" ;;
     vs-buildtools) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Microsoft.VisualStudio.2022.BuildTools}" ;;
@@ -1541,7 +1544,8 @@ for spec in \
   'ghq|1.12.0|1.12.1|x/x-motemen/ghq|x-motemen.ghq|1.7.1 1.8.0 1.10.1|ghq・fzf の新しい版が出たとき|Windows の ghq' \
   'fzf|0.75.0|0.76.0|j/junegunn/fzf|junegunn.fzf|0.74.3 0.74.4 0.74.5|ghq・fzf の新しい版が出たとき|Windows の fzf' \
   'starship|1.27.0|1.28.0|s/Starship/Starship|Starship.Starship|1.25.0 1.25.1 1.26.0|starship の新しい版が出たとき|Windows の starship' \
-  'codex|0.170.0|0.171.0|o/OpenAI/Codex|OpenAI.Codex|0.169.0 0.169.1|Codex CLI の新しい版が出たとき|Windows の Codex CLI'; do
+  'codex|0.170.0|0.171.0|o/OpenAI/Codex|OpenAI.Codex|0.169.0 0.169.1|Codex CLI の新しい版が出たとき|Windows の Codex CLI' \
+  'agy|1.5.14|1.5.20|g/Google/AntigravityCLI|Google.AntigravityCLI|1.5.12 1.5.13|Antigravity (agy) の新しい版が出たとき|Windows の Antigravity (agy)'; do
   IFS='|' read -r pkg p_pin p_next p_dir p_id p_old p_section p_title <<<"${spec}"
   read -r -a p_olds <<<"${p_old}"
   p_winget_now=$(contents_json "${p_olds[@]}" "${p_pin}")

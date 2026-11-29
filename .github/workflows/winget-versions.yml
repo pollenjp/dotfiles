@@ -50,6 +50,8 @@ on:
       - "win/starship/skipped-versions.txt"
       - "win/codex/Install-Codex.ps1"
       - "win/codex/skipped-versions.txt"
+      - "win/agy/Install-Agy.ps1"
+      - "win/agy/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
@@ -117,6 +119,11 @@ jobs:
             title: Windows の Codex CLI
             section: Codex CLI の新しい版が出たとき
             anchor: codex-cli-の新しい版が出たとき
+          # Antigravity (agy。Windows の runner の手順 agy が入れる。ホストの値の [tools] windowsAgy が on のマシンだけ)
+          - package: agy
+            title: Windows の Antigravity (agy)
+            section: Antigravity (agy) の新しい版が出たとき
+            anchor: antigravity-agy-の新しい版が出たとき
           # bootstrap (win/bootstrap/Install-Bootstrap.ps1) が入れる 5 つ。手順の節は 1 つにまとめてある
           - package: git
             title: Windows の Git for Windows

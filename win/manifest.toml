@@ -170,3 +170,8 @@ hint = "PowerShell で Install-WinGet -Check を打つと、winget が固定し�
 src = "codex/Install-Codex.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Codex.ps1"
 hint = "PowerShell で Install-Codex -Check を打つと、固定した版との差と、codex と打てるか (WinGet\\Links の symlink か、置き場所の codex.exe の hardlink) が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsCodex が on のマシンだけ。UAC は出さない。昇格していない PowerShell で打つ)"
+
+[[files]]
+src = "agy/Install-Agy.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Agy.ps1"
+hint = "PowerShell で Install-Agy -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsAgy が on のマシンだけで、入っていないときだけ入れる。agy は自動更新で上がるため、入っている版の方が新しくても下げない。UAC は出さない。昇格していない PowerShell で打つ)"

@@ -10,7 +10,7 @@
 #   bootstrap-claude-plugins.sh が claude を要求し、その claude を入れるのは
 #   ここなので、辞書順 (bootstrap-mise は最後尾) より前に出す必要がある。
 #
-# mise-tools: aqua:jdx/usage go node claude rust
+# mise-tools: aqua:jdx/usage go node claude aqua:google-antigravity/antigravity-cli rust
 #
 # ^ setup.sh が読む、この script が mise use -g で config.toml の [tools] に書く名前 (版は除く)。
 #   setup の「残りの手作業」の手順 5 は、[tools] のうちこれ以外の名前 (前の setup や旧経路が書いた
@@ -250,15 +250,23 @@ echo "==> claude (役割分担の例外)"
 # (この仕組みの前の世代)・読めないときは今までどおり入れる。前に入れた claude が config.toml の [tools] に残っていれば、
 # 外すコマンドを 1 行出すだけで、消さない (setup は off にした道具の入れたものを消さない。ADR 057)。
 group_state="${HOME}/.local/state/dotfiles/group.json"
-# group.json の tools.<$1> が false でなければ 0 (入れる)。ファイル・欄が無い・読めないときも 0 (今までどおり入れる)
+# group.json の tools.<$1> が on なら 0 (入れる)。ファイル・欄が無い・読めないときの既定は $2 (既定 true。新しい道具の agy は false)
 tool_wanted() {
-  local v
+  local key=$1 def=${2:-true} v
   if [[ ! -r ${group_state} ]] || ! command -v jq &>/dev/null; then
-    return 0
+    [[ ${def} == true ]]
+    return
   fi
-  v=$(jq -r --arg k "$1" 'if (.tools | type) == "object" and (.tools | has($k)) then .tools[$k] | tostring else "true" end' \
-    "${group_state}" 2>/dev/null) || return 0
-  [[ ${v} != false ]]
+  v=$(jq -r --arg k "${key}" --arg d "${def}" 'if (.tools | type) == "object" and (.tools | has($k)) then .tools[$k] | tostring else $d end' \
+    "${group_state}" 2>/dev/null) || {
+    [[ ${def} == true ]]
+    return
+  }
+  if [[ ${def} == true ]]; then
+    [[ ${v} != false ]]
+  else
+    [[ ${v} == true ]]
+  fi
 }
 claude_wanted() { tool_wanted claude; }
 # ~/.config/mise/config.toml の [tools] に $1 があるか (setup.sh の mise_extra_tools と同じ読み方。[tools.<名前>] の形は見ない)
@@ -284,6 +292,22 @@ else
   echo "  入れない (dotfiles.claude.enable = false。設定グループ)"
   if global_tools_has claude; then
     echo "  前に入れた claude が ~/.config/mise/config.toml の [tools] に残っています (消さない)。外すなら: mise unuse -g claude"
+  fi
+fi
+
+echo "==> agy (Antigravity CLI。役割分担の例外。dotfiles.agy.enable のホストだけ)"
+# claude と同じ理由 (リリースの頻度が flake.lock の更新の周期に合わない) で mise に置き、同じ遅延 (claude_age。既定 1d) で
+# aqua:google-antigravity/antigravity-cli@latest を入れる。入れるのは dotfiles.agy.enable = true (group.json の tools.agy が true) の
+# ホストだけ (ファイル・欄が無い前の世代では入れない)。入れられなくても止めない (警告して後ろの bootstrap を続ける)。
+if tool_wanted agy false; then
+  if ! MISE_MINIMUM_RELEASE_AGE="${claude_age}" mise use -g aqua:google-antigravity/antigravity-cli@latest; then
+    warn "mise の agy (aqua:google-antigravity/antigravity-cli) を入れられませんでした (上の mise のエラー)。" \
+      "次の ~/dotfiles/setup --update で入れ直します。"
+  fi
+else
+  echo "  入れない (dotfiles.agy.enable = false。設定グループ)"
+  if global_tools_has aqua:google-antigravity/antigravity-cli; then
+    echo "  前に入れた agy が ~/.config/mise/config.toml の [tools] に残っています (消さない)。外すなら: mise unuse -g aqua:google-antigravity/antigravity-cli"
   fi
 fi
 

@@ -27,6 +27,69 @@ pub const CLAUDE_EXE: &str = if cfg!(windows) {
     "claude"
 };
 
+/// PATH で探す Antigravity CLI の exe (Windows は winget の agy.exe。ほかの OS の名前は試験のため)
+pub const AGY_EXE: &str = if cfg!(windows) { "agy.exe" } else { "agy" };
+
+/// exe の名前 (拡張子を除き小文字) が `agy-git` かどうか。
+pub fn is_agy_git_exe(exe: &Path) -> bool {
+    exe.file_stem()
+        .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("agy-git"))
+}
+
+/// `agy-git` 起動時に PATH から `agy.exe` を解決する。
+pub fn prepare_agy_git(path: Option<&OsStr>) -> Result<PathBuf, (i32, String)> {
+    let program = path.and_then(|p| {
+        std::env::split_paths(p)
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join(AGY_EXE))
+            .find(|c| c.is_file())
+    });
+    program.ok_or_else(|| {
+        (
+            127,
+            format!(
+                "agy-git: {AGY_EXE} が PATH に見つかりません (Windows の Antigravity CLI は Install-Agy で入れる)。"
+            ),
+        )
+    })
+}
+
+/// `agy-git` が子プロセス (`agy.exe`) に足す環境変数 (`GIT_CONFIG_*` の連番追加と `GCM_INTERACTIVE=never`)。
+/// 既に `GIT_CONFIG_COUNT` が非負整数で設定されていれば、その後ろに連番で足す。
+pub fn agy_git_env(existing: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let start: usize = existing("GIT_CONFIG_COUNT")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut vars = Vec::with_capacity(crate::steps::claude_env::GIT_CONFIG.len() * 2 + 2);
+    let mut idx = start;
+    for (k, v) in crate::steps::claude_env::GIT_CONFIG {
+        vars.push((format!("GIT_CONFIG_KEY_{idx}"), (*k).to_string()));
+        vars.push((format!("GIT_CONFIG_VALUE_{idx}"), (*v).to_string()));
+        idx += 1;
+    }
+    vars.push(("GIT_CONFIG_COUNT".to_string(), idx.to_string()));
+    vars.push(("GCM_INTERACTIVE".to_string(), "never".to_string()));
+    vars
+}
+
+/// `agy-git` として `agy.exe` を起こし、子の終了コードを返す。
+pub fn run_agy_git(program: &Path, args: &[OsString]) -> i32 {
+    #[cfg(windows)]
+    let _ = console_ctrl::pass_to_children();
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    for (k, v) in agy_git_env(&|key| std::env::var(key).ok()) {
+        cmd.env(k, v);
+    }
+    match cmd.status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("agy-git: {} を起こせません ({e})", program.display());
+            1
+        }
+    }
+}
+
 /// 子に渡さない env (`/login` の資格情報より優先されるもの。Linux の claude-<名前> と同じ)
 pub const REMOVED_ENV: [&str; 3] = [
     "ANTHROPIC_API_KEY",
@@ -218,11 +281,21 @@ pub fn run(name: &str, launch: &Launch, args: &[OsString]) -> i32 {
     }
 }
 
-/// この exe の名前が `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
+/// この exe の名前が `agy-git` または `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
 pub fn main_if_launcher() -> Option<i32> {
     let exe = std::env::current_exe().ok()?;
-    let name = account_from_exe(&exe)?;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if is_agy_git_exe(&exe) {
+        let path = std::env::var_os("PATH");
+        return Some(match prepare_agy_git(path.as_deref()) {
+            Ok(program) => run_agy_git(&program, &args),
+            Err((code, msg)) => {
+                eprintln!("{msg}");
+                code
+            }
+        });
+    }
+    let name = account_from_exe(&exe)?;
     if name == accounts::MANAGER {
         return Some(crate::account_cli::main(&args));
     }
@@ -492,5 +565,36 @@ mod tests {
         let l = prepare("token1", &h.env(), Some(&path)).unwrap();
         assert_eq!(l.token, Some(token::Plan::Plain("dummy-plain-9".into())));
         assert_eq!(l.config_dir, h.home().join(".claude-token1"));
+    }
+
+    #[test]
+    fn agy_git_launcher_and_env() {
+        assert!(is_agy_git_exe(Path::new("agy-git.exe")));
+        assert!(is_agy_git_exe(Path::new(r"C:\bin\AGY-GIT.EXE")));
+        assert!(!is_agy_git_exe(Path::new("dotfiles-win.exe")));
+
+        let t = TempDir::new("agy-git-launcher");
+        t.write(&format!("bin/{AGY_EXE}"), "fake agy");
+        let path = std::env::join_paths([t.path().join("bin")]).unwrap();
+        assert_eq!(
+            prepare_agy_git(Some(&path)).unwrap(),
+            t.path().join("bin").join(AGY_EXE)
+        );
+        assert_eq!(prepare_agy_git(None).unwrap_err().0, 127);
+
+        // 既存 GIT_CONFIG_COUNT=2 の後ろに 5 組を連番追加し、GCM_INTERACTIVE=never を付与
+        let env = agy_git_env(&|k| (k == "GIT_CONFIG_COUNT").then(|| "2".to_string()));
+        assert!(env.contains(&("GIT_CONFIG_KEY_2".to_string(), "commit.gpgsign".to_string())));
+        assert!(env.contains(&("GIT_CONFIG_VALUE_2".to_string(), "false".to_string())));
+        assert!(env.contains(&(
+            "GIT_CONFIG_KEY_6".to_string(),
+            "credential.https://github.com.helper".to_string()
+        )));
+        assert!(env.contains(&(
+            "GIT_CONFIG_VALUE_6".to_string(),
+            "!gh auth git-credential".to_string()
+        )));
+        assert!(env.contains(&("GIT_CONFIG_COUNT".to_string(), "7".to_string())));
+        assert!(env.contains(&("GCM_INTERACTIVE".to_string(), "never".to_string())));
     }
 }

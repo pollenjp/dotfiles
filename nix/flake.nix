@@ -496,6 +496,21 @@
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
           pjp-drawio-export-test = scriptTest "pjp-drawio-export" ./files/claude/skills/pjp-drawio/scripts/drawio-export.sh;
           bootstrap-claude-hook-test = scriptTest "bootstrap-claude-hook" ./scripts/bootstrap-claude-hook.sh;
+          agy-pretool-adapter-test =
+            pkgs.runCommand "agy-pretool-adapter-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.git
+                ];
+              }
+              ''
+                bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks/agy-pretool-adapter.sh} ${./files/claude/hooks}
+                touch $out
+              '';
+          bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts/bootstrap-agy-skills.sh;
+          bootstrap-agy-hooks-test = scriptTest "bootstrap-agy-hooks" ./scripts/bootstrap-agy-hooks.sh;
+          bootstrap-agy-settings-test = scriptTest "bootstrap-agy-settings" ./scripts/bootstrap-agy-settings.sh;
           bootstrap-path-shadow-test = scriptTest "bootstrap-path-shadow" ./scripts/bootstrap-path-shadow.sh;
           pjp-google-ime-unittest =
             pkgs.runCommand "pjp-google-ime-unittest"
@@ -961,6 +976,14 @@
               ;
           };
           t3-code-state = import ./tests/t3-code.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          agy-state = import ./tests/agy.nix {
             inherit
               lib
               pkgs

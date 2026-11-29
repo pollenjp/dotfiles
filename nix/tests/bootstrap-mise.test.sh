@@ -55,6 +55,9 @@
 #   - ヘッダの `# mise-tools:` (setup.sh が読み、残りの手作業の手順 5 で「setup が書く名前」として数えない) に、
 #     mise use -g で ~/.config/mise/config.toml の [tools] に書く名前 (版を除く) を過不足なく並べている。足りないと
 #     手順 5 が setup の書いた名前を手で消すよう出し、余ると setup が書かなくなった名前の残りを見逃す
+#   - group.json の tools.agy が true のときだけ、claude と同じ遅延 (1d・上書き中は上限) で mise use -g aqua:google-antigravity/antigravity-cli@latest を
+#     打つ。false・欄が無い・group.json が無いときは打たず、[tools] に前の agy が残っていれば外すコマンド (mise unuse -g aqua:google-antigravity/antigravity-cli) を
+#     1 行出す (警告にしない・config.toml を書き換えない)。mise use -g が落ちても警告して最後まで流れる
 #   - group.json の tools.claudePrivateSkills が false でなければ (無い前の世代も)、rust を遅延の env なしの mise use -g rust で
 #     入れ、idiomatic_version_file_enable_tools に rust が無ければ mise settings add で足す (あれば足さず、もうあると出す)。
 #     false なら rust の mise を打たず「入れない」と出し、[tools] に前の rust が残っていれば外すコマンド (mise unuse -g rust) を
@@ -649,8 +652,10 @@ for bad in '{"enable":"yes"}' '{}' '[]' '' '{"enable":false} {"enable":true}'; d
 done
 
 # 11. ヘッダの `# mise-tools:` と、mise use -g で [tools] に書く名前 (版を除く) が同じ。ヘッダは setup.sh が読む
-#     (script と setup.sh の間の取り決め) ので、ここで書く名前と突き合わせる
+#     (script と setup.sh の間の取り決め) ので、ここで書く名前と突き合わせる (agy は既定 false なので group.json で on にする)
 h=$(new_home mise-tools "$(state 9d)")
+printf '%s\n' '{"group":"all","tools":{"agy":true,"claude":true,"claudePrivateSkills":true},"version":2}' \
+  >"${h}/.local/state/dotfiles/group.json"
 run "${h}" 2026-10-22T03:00:00Z
 declared=$(sed -n 's/^#[[:space:]]*mise-tools:[[:space:]]*//p' "${script}" | tr -s '[:space:]' '\n' | sort)
 written=$(sed -n 's/^[^|]*|use -g \([^@]*\).*$/\1/p' "${h}/mise.log" | sort)
@@ -731,6 +736,54 @@ for failing in 'use -g rust' 'settings add idiomatic_version_file_enable_tools r
     ng "rust: ${failing} が落ちる" "$(detail "${h}")"
   fi
 done
+
+# 14. agy: group.json の tools.agy が true のときだけ claude と同じ遅延 (1d・上書き中は上限) で入れる。false・欄が無い・group.json が無いときは入れない
+h=$(new_home agy-on "$(state 9d)")
+printf '%s\n' '{"group":"minimum","tools":{"agy":true,"claude":false,"claudePrivateSkills":false},"version":2}' \
+  >"${h}/.local/state/dotfiles/group.json"
+run "${h}" 2026-10-22T03:00:00Z
+h_cap=$(new_home agy-cap "$(state 9d "${item_a}")")
+printf '%s\n' '{"group":"all","tools":{"agy":true,"claude":true,"claudePrivateSkills":false},"version":2}' \
+  >"${h_cap}/.local/state/dotfiles/group.json"
+run "${h_cap}" 2026-10-22T03:00:00Z
+if finished "${h}" && grep -Fxq -- '1d|use -g aqua:google-antigravity/antigravity-cli@latest' "${h}/mise.log" \
+  && ! grep -Fq -- 'claude@latest' "${h}/mise.log" && no_warning "${h}" \
+  && finished "${h_cap}" && grep -Fxq -- "${cap}|use -g aqua:google-antigravity/antigravity-cli@latest" "${h_cap}/mise.log" \
+  && no_warning "${h_cap}"; then
+  ok "tools.agy が true なら claude と同じ遅延 (1d・上書き中は上限) で agy を入れる (claude が false でも単独で動く)"
+else
+  ng "agy: on" "$(detail "${h}") / $(detail "${h_cap}")"
+fi
+
+h=$(new_home agy-off "$(state 9d)")
+printf '%s\n' '{"group":"minimum","tools":{"agy":false},"version":2}' \
+  >"${h}/.local/state/dotfiles/group.json"
+mkdir -p "${h}/.config/mise"
+printf '[tools]\n"aqua:google-antigravity/antigravity-cli" = "latest"\ngo = "latest"\n' >"${h}/.config/mise/config.toml"
+run "${h}" 2026-10-22T03:00:00Z
+h2=$(new_home agy-absent "$(state 9d)")
+run "${h2}" 2026-10-22T03:00:00Z
+if finished "${h}" && ! grep -Fq -- 'antigravity-cli' "${h}/mise.log" \
+  && grep -Fq -- '入れない (dotfiles.agy.enable = false' "${h}/out" \
+  && grep -Fq -- 'mise unuse -g aqua:google-antigravity/antigravity-cli' "${h}/out" \
+  && grep -Fxq '"aqua:google-antigravity/antigravity-cli" = "latest"' "${h}/.config/mise/config.toml" \
+  && no_warning "${h}" \
+  && finished "${h2}" && ! grep -Fq -- 'antigravity-cli' "${h2}/mise.log" && no_warning "${h2}"; then
+  ok "tools.agy が false・group.json が無いときは agy を入れず、[tools] に残った agy は外すコマンドを出すだけ"
+else
+  ng "agy: off・absent" "$(detail "${h}") / $(detail "${h2}")"
+fi
+
+h=$(new_home agy-fails "$(state 9d)")
+printf '%s\n' '{"group":"all","tools":{"agy":true,"claude":true,"claudePrivateSkills":false},"version":2}' \
+  >"${h}/.local/state/dotfiles/group.json"
+FAKE_MISE_FAIL='use -g aqua:google-antigravity/antigravity-cli@latest' run "${h}" 2026-10-22T03:00:00Z
+if finished "${h}" && grep -Fq -- '!! ' "${h}/err" && [[ -s ${h}/warnings ]] \
+  && grep -Fq -- 'antigravity-cli' "${h}/warnings" && cursor_lines "${h}" 1d; then
+  ok "mise の agy が落ちても警告して最後まで流れる (exit 0)"
+else
+  ng "agy: 失敗" "$(detail "${h}")"
+fi
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

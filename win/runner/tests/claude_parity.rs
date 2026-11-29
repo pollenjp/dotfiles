@@ -181,6 +181,33 @@ fn cs_is_the_same_everywhere() {
     assert_eq!(cs, ["claude-selector"], "dotfiles.ps1 の function cs");
 }
 
+/// 起動略語 a の中身が fish・bash・PowerShell で同じであり、--effort max と --remote-control= を含まない
+#[test]
+fn a_is_the_same_everywhere() {
+    let want = "agy-git --dangerously-skip-permissions --remote-control";
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let read = |rel: &[&str]| {
+        let path = rel.iter().fold(repo.clone(), |p, s| p.join(s));
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} が読めない ({e})", path.display()))
+    };
+    for file in ["fish.nix", "bash.nix"] {
+        let text = read(&["nix", "home", "modules", file]);
+        let a: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("a = \"")?.strip_suffix("\";"))
+            .collect();
+        assert_eq!(a, [want], "{file} の a");
+    }
+    let ps = read(&["win", "powershell", "dotfiles.ps1"]);
+    let a: Vec<&str> = ps
+        .lines()
+        .filter_map(|l| l.strip_prefix("function a { ")?.strip_suffix(" @args }"))
+        .collect();
+    assert_eq!(a, [want], "dotfiles.ps1 の function a");
+    assert!(!want.contains("--effort max") && !want.contains("--remote-control="));
+}
+
 fn nix_available() -> bool {
     let found = which("nix-instantiate").is_some() && which("nix").is_some();
     if !found && std::env::var("DOTFILES_WIN_NIX_PARITY").as_deref() == Ok("1") {

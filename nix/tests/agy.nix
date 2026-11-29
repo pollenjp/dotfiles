@@ -1,0 +1,165 @@
+# modules/agy.nix (dotfiles.agy.enable) が配置する ~/.gemini/ のファイル・agy-git・shell 略語 a を確かめる。
+# flake.nix の checks (agy-state) から呼ぶ。
+#
+# ## 確かめること
+#
+#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
+#     - minimum グループ (既定で dotfiles.agy.enable = false) には ~/.gemini/ のファイル・agy-skills.json・
+#       agy-git パッケージ・fish/bash の略語/alias a が一切入らない
+#     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
+#       ~/.gemini/AGENTS.md (24,000 bytes 以下・YAML frontmatter なし・共通節あり)・
+#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 6 本}・
+#       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・略語/alias a が入る
+#     - 略語/alias a は --effort max を付けず "agy-git --dangerously-skip-permissions --remote-control" になる
+#     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず agy-skills.json の disabledSkills に
+#       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
+#       disabledSkills は pjp-t3-hub のみになる
+#     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-nix-flake) は張られる
+#     - herdr.enable / herdrCore.enable に応じて ~/.gemini/config/skills/{herdr,hc} が張られる
+#     - privateSkills.enable = true のときは土台 skill を ~/.gemini/config/skills/ に張らず agy-base-skills.tsv に書く
+{
+  lib,
+  pkgs,
+  mkHome,
+  system,
+}:
+
+let
+  groups = import ../lib/groups.nix;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
+  gatedSkills = builtins.attrNames groups.skills;
+
+  mkAgy =
+    extra:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        group = "minimum";
+      }
+      // extra
+    )).config;
+
+  minimum = mkAgy { };
+  agyOnly = mkAgy {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.claude.enable = false;
+      }
+    ];
+  };
+  agyDevTracker = mkAgy {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.claude.enable = true;
+        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.claude.devTracker.enable = true;
+        dotfiles.herdr.enable = true;
+        dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+  agyPrivate = mkAgy {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.claude.enable = true;
+        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+
+  files = cfg: cfg.home.file;
+  hasFile = cfg: path: (files cfg) ? ${path};
+  hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
+  agentsText = cfg: (files cfg).".gemini/AGENTS.md".text;
+  skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/agy-skills.json".text;
+  wantA = "agy-git --dangerously-skip-permissions --remote-control";
+
+  guardFiles = [
+    ".gemini/antigravity-cli/hooks/agy-pretool-adapter.sh"
+    ".gemini/antigravity-cli/hooks/docs-guard.sh"
+    ".gemini/antigravity-cli/hooks/xref-guard.sh"
+    ".gemini/antigravity-cli/hooks/gist-guard.sh"
+    ".gemini/antigravity-cli/hooks/install-iac-guard.sh"
+    ".gemini/antigravity-cli/hooks/nix-managed-guard.sh"
+    ".gemini/antigravity-cli/hooks/op-reason-guard.sh"
+  ];
+
+  cases = [
+    {
+      name = "minimum には ~/.gemini/ のファイル・agy-skills.json・agy-git・略語 a が入らない";
+      ok =
+        builtins.filter (lib.hasPrefix ".gemini/") (builtins.attrNames (files minimum)) == [ ]
+        && !(hasFile minimum ".local/state/dotfiles/agy-skills.json")
+        && !(hasPkg minimum "agy-git")
+        && !(minimum.programs.fish.shellAbbrs ? a)
+        && !(minimum.programs.bash.shellAliases ? a);
+    }
+    {
+      name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・claude-iac-guard.json・agy-git が配置される";
+      ok =
+        hasFile agyOnly ".gemini/AGENTS.md"
+        && builtins.stringLength (agentsText agyOnly) <= 24000
+        && !(lib.hasPrefix "---" (agentsText agyOnly))
+        && lib.hasInfix "## " (agentsText agyOnly)
+        && builtins.all (hasFile agyOnly) guardFiles
+        && hasFile agyOnly ".gemini/antigravity-cli/statusline-command.sh"
+        && hasFile agyOnly ".local/state/dotfiles/claude-iac-guard.json"
+        && hasPkg agyOnly "agy-git";
+    }
+    {
+      name = "fish の abbr と bash の alias の a は --effort max なしの規定値になる";
+      ok = agyOnly.programs.fish.shellAbbrs.a == wantA && agyOnly.programs.bash.shellAliases.a == wantA;
+    }
+    {
+      name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";
+      ok =
+        (skillsJson agyOnly).disabledSkills == [
+          "pjp-t3-hub"
+          "pjp-dev-tracker"
+        ]
+        && !(lib.hasInfix "pjp-dev-tracker" (agentsText agyOnly));
+    }
+    {
+      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
+      ok =
+        builtins.stringLength (agentsText agyDevTracker) <= 24000
+        && (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ]
+        && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker);
+    }
+    {
+      name = "公開 skill (pjp-nix-flake) は張られ、無効 skill (pjp-t3-hub) は張られない";
+      ok =
+        hasFile agyOnly ".gemini/config/skills/pjp-nix-flake"
+        && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub")
+        && !(hasFile agyOnly ".gemini/config/skills/README.md");
+    }
+    {
+      name = "herdr.enable と herdrCore.enable に応じて herdr / hc の skill が張られる";
+      ok =
+        !(hasFile agyOnly ".gemini/config/skills/herdr")
+        && !(hasFile agyOnly ".gemini/config/skills/hc")
+        && hasFile agyDevTracker ".gemini/config/skills/herdr"
+        && (!isLinux || hasFile agyDevTracker ".gemini/config/skills/hc");
+    }
+    {
+      name = "privateSkills.enable = true のときは土台 skill を張らず agy-base-skills.tsv に書く";
+      ok =
+        !(builtins.any (n: hasFile agyPrivate ".gemini/config/skills/${n}") gatedSkills)
+        && hasFile agyPrivate ".local/state/dotfiles/agy-base-skills.tsv"
+        && (!isLinux || (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text != "");
+    }
+  ];
+
+  failed = builtins.filter (c: !c.ok) cases;
+in
+assert lib.assertMsg (failed == [ ])
+  "agy-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
+pkgs.runCommand "agy-state" { } ''
+  echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  touch $out
+''
