@@ -23,14 +23,15 @@ use crate::ledger::{Ledger, Row};
 pub use machine::WSL_ADD;
 
 const USAGE: &str = "\
-pjp child — hc と herdr-app で子の Claude Code を立てる・読む・送る・片付ける (ハブの会話から打つ)
+pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy) を立てる・読む・送る・片付ける (ハブの会話から打つ)
 
 使い方:
   pjp child new --agent <名前> --label '<repo>: <一言>' --brief <依頼のファイル>
                 (--repo <owner/repo> | --checkout <子のマシンの repo> | --dir <子のマシンのディレクトリ>)
                 [--on <machine>|local|wsl|auto] [--base <branch>] [--effort low|medium|high|xhigh|max (既定 high)]
-                [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default] [--ticket <TKT-n>] [--dry-run]
-  pjp child restart <英字> [--effort …] [--pack …]… [--synced …]… [--chrome | --no-chrome]
+                [--cli claude|agy] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
+                [--ticket <TKT-n>] [--dry-run]
+  pjp child restart <英字> [--effort …] [--cli claude|agy] [--pack …]… [--synced …]… [--chrome | --no-chrome]
                 [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force] [--account <名前>|default]
                 [--ticket <TKT-n>]
   pjp child ls [--all] [--ticket <TKT-n>]
@@ -39,20 +40,25 @@ pjp child — hc と herdr-app で子の Claude Code を立てる・読む・送
   pjp child report (<文> | --file <ファイル>) [--no-agent-check]   子の会話から、親 (指揮役) に 1 行で知らせる
   pjp child cleanup <英字> [--no-pr] [--branch <作業の branch>] [--repo <owner/repo>] [--force] [--dry-run]
                 [--ticket <TKT-n>]
+  pjp child env [-u <名前>]… [<名前>=<値>]… -- <コマンド> [<引数>…]
+                環境変数を付け外ししてコマンドを起こす (Windows の --on local の子起動用)
 
 new      子のマシンで checkout を探し (無ければ ghq get)、fetch して既定の branch から worktree/<名前> を切って
-         ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で claude を立てる。
+         ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で子を立てる。
+         --cli を省くと、親の端末が Antigravity で動いているときは agy、それ以外は claude になる。
+         cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼> で立て、git の無署名と
+         GitHub HTTPS の GIT_CONFIG_* を env で渡す (--pack・--synced は無視して note を出し、--account・--chrome は断る)。
          依頼は起動の引数で渡す。英字は親のチケットごとに A・B… と振る (使い回さない)。
          herdr-app の無いマシン (Linux のハブ) では、新しい id の label herdr.space・herdr.tab で立てて herdr-app (Windows) に
          space を作らせ、子のマシンの hc の doc herdr-app で名前を付ける (herdr-app が作らなければ、名前つきの space を doc に足す)。
          GitHub へ出る fetch・ghq get は gh の資格情報で打つ (git gh があればそれ、無ければ同じ組を git -c・env で付ける)。
-         子はハブと同じ Claude のアカウントで立てる: ハブの CLAUDE_CONFIG_DIR が空・~/.claude なら素の claude、
+         cli=claude の子はハブと同じ Claude のアカウントで立てる: ハブの CLAUDE_CONFIG_DIR が空・~/.claude なら素の claude、
          ~/.claude-<名前> なら子のマシンの claude-<名前> (--account で替える。default は素の claude)。claude-<名前> が無い・
          用意 (~/.claude-<名前>/.credentials.json か ~/.config/claude-accounts/<名前>.env) が無ければ、何も作らずに止まる
-restart  同じ worktree・英字で claude を立て直す (--continue。--session なら --resume <ID>)。effort を上げるときなど。
+restart  同じ worktree・英字で子を立て直す (--continue。--session なら --resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
-         effort・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--pack か --synced を渡すと pack は渡したものだけ。
-         effort は控えに前の値が無ければ high)
+         cli・effort・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--pack か --synced を渡すと pack は渡したものだけ。
+         effort は控えに前の値が無ければ high、cli は空なら claude)
          herdr-app の無いマシンでは、前の端末を消すのを新しい端末が space に入った後にし (space を空にしない。立てられなければ
          前の端末は終えたまま残す)、space の名前を前と同じにする
          前の端末を終える前に、その端末が立てた端末 (孫) を探して知らせる (残った孫の親は消えた端末のままになり、herdr-app の
@@ -124,9 +130,139 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         "read" => misc::read(r, rest, out),
         "report" => misc::report(r, rest, out),
         "cleanup" => cleanup::cleanup(r, rest, out, err),
+        "env" => env_exec(rest, out),
         _ => Err(Error::config(format!(
-            "知らないサブコマンドです: {sub} (new・restart・ls・send・read・report・cleanup。pjp child --help)"
+            "知らないサブコマンドです: {sub} (new・restart・ls・send・read・report・cleanup・env。pjp child --help)"
         ))),
+    }
+}
+
+/// 子で動かす CLI (`--cli claude|agy`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cli {
+    Claude,
+    Agy,
+}
+
+impl Cli {
+    pub(super) fn from_flag(v: &str) -> Result<Self> {
+        match v {
+            "claude" => Ok(Self::Claude),
+            "agy" => Ok(Self::Agy),
+            _ => Err(Error::config(format!(
+                "--cli は claude か agy にする ({v} は受けない)"
+            ))),
+        }
+    }
+
+    /// 控えの列 `cli` から読む (既存の 19 列の控えの空は `claude`)。
+    pub(super) fn from_ledger(v: &str) -> Self {
+        match v {
+            "agy" => Self::Agy,
+            _ => Self::Claude,
+        }
+    }
+
+    /// 控えの列 `cli` に書く値。
+    pub(super) fn ledger_value(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+        }
+    }
+
+    /// コマンド名 (`claude`・`agy`)。
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+        }
+    }
+
+    /// 出力メッセージに使う呼び名 (`Claude`・`agy`)。
+    pub(super) fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Agy => "agy",
+        }
+    }
+}
+
+/// `pjp child env` の解析結果。
+#[derive(Debug, PartialEq, Eq)]
+struct EnvSpec<'a> {
+    unsets: Vec<&'a str>,
+    sets: Vec<(&'a str, &'a str)>,
+    program: &'a str,
+    rest: &'a [String],
+}
+
+/// `pjp child env [-u NAME]... [KEY=VALUE]... [--] <PROGRAM> [ARGS...]` の引数を解析する。
+fn parse_env_spec(args: &[String]) -> Result<EnvSpec<'_>> {
+    let mut unsets: Vec<&str> = Vec::new();
+    let mut sets: Vec<(&str, &str)> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            i += 1;
+            break;
+        }
+        if a == "-u" {
+            let name = args
+                .get(i + 1)
+                .map(String::as_str)
+                .filter(|n| !n.is_empty())
+                .ok_or_else(|| Error::config("env: -u に変数名が要る"))?;
+            unsets.push(name);
+            i += 2;
+            continue;
+        }
+        if let Some((k, v)) = a.split_once('=')
+            && !k.is_empty()
+        {
+            sets.push((k, v));
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let Some((program, rest)) = args[i..].split_first() else {
+        return Err(Error::config(
+            "env: 起こすコマンドを渡す (pjp child env [-u NAME]... [KEY=VAL]... -- <コマンド> [引数...])",
+        ));
+    };
+    Ok(EnvSpec {
+        unsets,
+        sets,
+        program,
+        rest,
+    })
+}
+
+/// `pjp child env [-u NAME]... [KEY=VALUE]... [--] <PROGRAM> [ARGS...]` の引数を [`pjp_core::process::Cmd`] に組み立てる。
+fn parse_env_cmd(args: &[String]) -> Result<pjp_core::process::Cmd> {
+    let spec = parse_env_spec(args)?;
+    let mut cmd = pjp_core::process::Cmd::new(spec.program).args(spec.rest);
+    for k in spec.unsets {
+        cmd = cmd.env_remove(k);
+    }
+    for (k, v) in spec.sets {
+        cmd = cmd.env(k, v);
+    }
+    Ok(cmd)
+}
+
+/// `pjp child env`: 環境変数を付け外しして子コマンドに置き換わる (Windows の `--on local` で shell を挟まずに env を渡す)。
+fn env_exec(args: &[String], out: &mut dyn Write) -> Result<u8> {
+    if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
+        let _ = write!(out, "{USAGE}");
+        return Ok(exit::OK);
+    }
+    let cmd = parse_env_cmd(args)?;
+    match pjp_core::process::exec_replace(&cmd) {
+        Ok(never) => match never {},
+        Err(e) => Err(e),
     }
 }
 
@@ -163,11 +299,26 @@ fn ledger_key(r: &dyn Runner, hc: &Hc<'_>, ticket: Option<&str>) -> Result<Strin
     }
 }
 
-/// 親のチケットの控えを開く。
-fn open_ledger(r: &dyn Runner, hc: &Hc<'_>, ticket: Option<&str>) -> Result<(Ledger, String)> {
-    let key = ledger_key(r, hc, ticket)?;
+/// 親のチケットの控えを開く (既に読んだ `this_terminal` の答えを渡すと `hc get` を繰り返さない)。
+fn open_ledger_with(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    ticket: Option<&str>,
+    me: Option<(&str, &Value)>,
+) -> Result<(Ledger, String)> {
+    let key = match (ticket, me) {
+        (Some(t), _) => t.to_owned(),
+        (None, Some((id, term))) => label_of(term, "pjp.ticket")
+            .map_or_else(|| crate::ledger::terminal_key(id), str::to_owned),
+        (None, None) => ledger_key(r, hc, None)?,
+    };
     let ledger = Ledger::open(&r.state_dir()?.join("children"), &key)?;
     Ok((ledger, key))
+}
+
+/// 親のチケットの控えを開く。
+fn open_ledger(r: &dyn Runner, hc: &Hc<'_>, ticket: Option<&str>) -> Result<(Ledger, String)> {
+    open_ledger_with(r, hc, ticket, None)
 }
 
 /// 控えから子を引く。
@@ -228,9 +379,29 @@ fn check_cmdline(args: &[String], what: &str) -> Result<()> {
     Ok(())
 }
 
-/// 子のマシンのパスを決める: `~`・`~/…` は子のマシンの HOME に、`/…` はそのまま。Windows のパス (PowerShell が `~` を
-/// 替えたもの) や相対パスは断る。
-fn remote_path(path: &str, home: &str) -> Result<String> {
+/// 子のマシンのパスを決める: `~`・`~/…` は子のマシンの HOME に。Unix は `/…`、Windows はドライブ名 (`C:\…`・`C:/…`) や
+/// UNC (`\\…`) をそのまま受ける。相対パスや OS と合わないパスは断る。
+fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
+    if windows {
+        let home = home.trim_end_matches(['\\', '/']);
+        if path == "~" {
+            return Ok(home.to_owned());
+        }
+        if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix(r"~\")) {
+            let rest = rest.trim_start_matches(['/', '\\']).replace('/', "\\");
+            return Ok(format!("{home}\\{rest}"));
+        }
+        let has_drive = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && path.as_bytes().get(1) == Some(&b':')
+            && matches!(path.as_bytes().get(2), Some(b'\\' | b'/'));
+        let is_unc = path.starts_with(r"\\");
+        if has_drive || is_unc {
+            return Ok(path.replace('/', "\\"));
+        }
+        return Err(Error::config(format!(
+            "{path} は Windows のパスではありません (C:\\… か '~/…' で渡す)"
+        )));
+    }
     if path == "~" {
         return Ok(home.to_owned());
     }
@@ -250,13 +421,30 @@ fn remote_path(path: &str, home: &str) -> Result<String> {
     )))
 }
 
-/// 子のマシンで、HOME・claude・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
+/// 子のマシンで、HOME・claude・agy・~/.gemini・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
 if [ -z "$c" ] && [ -x "$HOME/.local/share/mise/installs/claude/latest/claude" ]; then
   c="$HOME/.local/share/mise/installs/claude/latest/claude"
 fi
 printf 'claude=%s\n' "$c"
+a=$(command -v agy 2>/dev/null) || a=
+if [ -z "$a" ]; then
+  for cand in \
+    "$HOME/.local/share/mise/shims/agy" \
+    "$HOME/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy" \
+    "$HOME/.local/bin/agy"; do
+    if [ -x "$cand" ]; then
+      a="$cand"
+      break
+    fi
+  done
+fi
+printf 'agy=%s\n' "$a"
+if [ -d "$HOME/.gemini" ]; then printf 'gemini_dir=1\n'; fi
+if [ -s "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt" ] || [ -n "${GEMINI_API_KEY:-}" ] || [ -n "${AGY_ADC_AUTH:-}" ]; then
+  printf 'agy_auth=1\n'
+fi
 g=$(command -v ghq 2>/dev/null) || g=
 printf 'ghq=%s\n' "$g"
 printf 'gitgh=%s\n' "$(command -v git-gh 2>/dev/null)"
@@ -278,15 +466,89 @@ fn probe_script() -> String {
 struct Probe {
     home: String,
     claude: String,
+    /// `agy` の実行ファイル。無ければ空。
+    agy: String,
+    /// `~/.gemini` ディレクトリがあるか。
+    gemini_dir: bool,
+    /// `agy` がログイン済み (または API キー・ADC 認証の env がある) か。
+    agy_auth: bool,
     ghq: String,
     /// `git gh` (dotfiles の git-gh) の場所。無ければ空。
     git_gh: String,
     /// 子のマシンの claude-account の場所。無ければ空 (素の claude の子の用意を確かめない)。
     claude_account: String,
     checkout: String,
+    /// 子のマシンが Windows か (`--on local` でハブが Windows のとき)。
+    windows: bool,
 }
 
-fn probe(hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Result<Probe> {
+/// Windows ローカル (`m.is_none() && r.windows()`) で `agy.exe` の場所を探す (PATH → `%USERPROFILE%\.local\bin\agy.exe`)。
+fn local_windows_agy(r: &dyn Runner, home: &str) -> String {
+    if let Some(p) = r.which("agy") {
+        return p.to_string_lossy().into_owned();
+    }
+    if !home.is_empty() {
+        let fallback = std::path::Path::new(home)
+            .join(".local")
+            .join("bin")
+            .join("agy.exe");
+        if fallback.is_file() {
+            return fallback.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
+/// ハブ手元 (`local`) にログイン済みの `agy` があるか (`auto` が SSH/WSL で選べなかったときの案内に使う)。
+pub(super) fn has_local_agy(r: &dyn Runner) -> bool {
+    let home = r
+        .env("USERPROFILE")
+        .or_else(|| r.env("HOME"))
+        .unwrap_or_default();
+    let has_bin = if r.which("agy").is_some() {
+        true
+    } else if home.is_empty() {
+        false
+    } else {
+        let base = std::path::Path::new(&home);
+        if r.windows() {
+            base.join(".local").join("bin").join("agy.exe").is_file()
+        } else {
+            [
+                ".local/share/mise/shims/agy",
+                ".local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy",
+                ".local/bin/agy",
+            ]
+            .iter()
+            .any(|rel| {
+                rel.split('/')
+                    .fold(base.to_path_buf(), |p, c| p.join(c))
+                    .is_file()
+            })
+        }
+    };
+    has_bin && local_agy_auth(r, &home)
+}
+
+/// ハブ手元 (`local`) に `agy` のログイン済みの印 (`jetski_state.pbtxt`・`GEMINI_API_KEY`・`AGY_ADC_AUTH`) があるか。
+fn local_agy_auth(r: &dyn Runner, home: &str) -> bool {
+    if r.env("GEMINI_API_KEY").is_some() || r.env("AGY_ADC_AUTH").is_some() {
+        return true;
+    }
+    if home.is_empty() {
+        return false;
+    }
+    let state = std::path::Path::new(home)
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("jetski_state.pbtxt");
+    std::fs::metadata(state).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Result<Probe> {
+    if machine.is_none() && r.windows() {
+        return probe_local_windows(r, hc, repo);
+    }
     let script = probe_script();
     let out = hc.exec(machine, None, 60, &["sh", "-c", &script, "sh", repo])?;
     if !out.ok() {
@@ -303,6 +565,9 @@ fn probe(hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Result<Probe> {
             match k {
                 "home" => p.home = v,
                 "claude" => p.claude = v,
+                "agy" => p.agy = v,
+                "gemini_dir" => p.gemini_dir = v == "1",
+                "agy_auth" => p.agy_auth = v == "1",
                 "ghq" => p.ghq = v,
                 "gitgh" => p.git_gh = v,
                 "claude-account" => p.claude_account = v,
@@ -315,6 +580,75 @@ fn probe(hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Result<Probe> {
         return Err(Error::failure("子のマシンの HOME が分かりません"));
     }
     Ok(p)
+}
+
+/// Windows ローカル (`--on local`) の探り (`sh` に頼らず env・PATH・fs・`hc exec -- ghq` で読む)。
+fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe> {
+    let home = r
+        .env("USERPROFILE")
+        .or_else(|| r.env("HOME"))
+        .ok_or_else(|| Error::failure("このマシン (local) の USERPROFILE が分かりません"))?;
+    let path_str = |name: &str| {
+        r.which(name)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let ghq = path_str("ghq");
+    let checkout = if !repo.is_empty() && !ghq.is_empty() {
+        let out = hc.exec(None, None, 60, &["ghq", "list", "-p", "--exact", repo])?;
+        if out.ok() {
+            out.stdout
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+    Ok(Probe {
+        claude: path_str("claude"),
+        agy: local_windows_agy(r, &home),
+        gemini_dir: std::path::Path::new(&home).join(".gemini").is_dir(),
+        agy_auth: local_agy_auth(r, &home),
+        ghq,
+        git_gh: path_str("git-gh"),
+        claude_account: String::new(),
+        checkout,
+        home,
+        windows: true,
+    })
+}
+
+/// `cli == agy` の子の用意 (`agy` の実行ファイルとログイン済みの印) を確かめる。
+/// dotfiles が `~/.gemini/` を初回ログイン前から置くホストもあるため、ディレクトリの有無ではなく
+/// `~/.gemini/antigravity-cli/jetski_state.pbtxt` (または `GEMINI_API_KEY`・`AGY_ADC_AUTH`) で未ログインを検知する。
+fn ready_agy(m: Option<&str>, pr: &Probe) -> Result<account::Ready> {
+    let machine = m.unwrap_or("local");
+    if pr.agy.is_empty() {
+        let where_ = if pr.windows {
+            "PATH にも %USERPROFILE%\\.local\\bin\\agy.exe にも無い"
+        } else {
+            "PATH にも ~/.local/share/mise/shims/agy・~/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy・~/.local/bin/agy にも無い"
+        };
+        return Err(Error::failure(format!(
+            "子のマシン ({machine}) に agy が見つかりません ({where_})"
+        )));
+    }
+    if !pr.agy_auth {
+        return Err(Error::failure(format!(
+            "子のマシン ({machine}) の agy はログインが完了していません (~/.gemini/antigravity-cli/jetski_state.pbtxt も GEMINI_API_KEY・AGY_ADC_AUTH も無い)。次のどちらかをしてから打ち直す:\n  \
+             - 子のマシンの端末で agy を一度起動してログインする (ユーザーの手)\n  \
+             - --cli claude で Claude Code の子を立てる"
+        )));
+    }
+    Ok(account::Ready {
+        program: pr.agy.clone(),
+        note: None,
+    })
 }
 
 /// `hc exec` で git を打ち、落ちたら失敗にする。
@@ -364,13 +698,44 @@ fn gh_git_argv(pr: &Probe, repo: &str, args: &[&str]) -> Vec<String> {
     argv
 }
 
+/// `agy` の子プロセスに渡す git の設定 (無署名 + GitHub HTTPS)。`agy` の `settings.json` には `env` 欄が無いため、
+/// 起動時の環境変数で渡す (dotfiles の `win/runner/src/steps/claude_env.rs` の 5 組と同じ。空値の組は入れない)。
+const AGY_GIT_CONFIG: [(&str, &str); 5] = [
+    ("commit.gpgsign", "false"),
+    ("tag.gpgsign", "false"),
+    ("url.https://github.com/.insteadOf", "git@github.com:"),
+    ("url.https://github.com/.insteadOf", "ssh://git@github.com/"),
+    (
+        "credential.https://github.com.helper",
+        "!gh auth git-credential",
+    ),
+];
+
+/// `agy` の子プロセスに渡す git 環境変数 (`K=V` の並び)。Windows では Git Credential Manager の窓を防ぐ
+/// `GCM_INTERACTIVE=never` も足す。
+pub(super) fn agy_git_env(windows: bool) -> Vec<String> {
+    let mut env = vec![format!("GIT_CONFIG_COUNT={}", AGY_GIT_CONFIG.len())];
+    for (i, (k, v)) in AGY_GIT_CONFIG.iter().enumerate() {
+        env.push(format!("GIT_CONFIG_KEY_{i}={k}"));
+        env.push(format!("GIT_CONFIG_VALUE_{i}={v}"));
+    }
+    if windows {
+        env.push("GCM_INTERACTIVE=never".to_owned());
+    }
+    env
+}
+
 /// 中で git を呼ぶ道具 (ghq get) に同じ組を効かせる env (`GIT_CONFIG_COUNT`・`GIT_CONFIG_KEY_<n>`・`GIT_CONFIG_VALUE_<n>`)。
 /// helper を空にする 1 組は入れない (Claude の会話の env と同じ。空の値を env で渡せるか確かめていない)。
-fn gh_git_env() -> Vec<String> {
+/// Windows では `GCM_INTERACTIVE=never` も足す。
+fn gh_git_env(windows: bool) -> Vec<String> {
     let mut env = vec![format!("GIT_CONFIG_COUNT={}", GH_GIT_CONFIG.len())];
     for (i, (k, v)) in GH_GIT_CONFIG.iter().enumerate() {
         env.push(format!("GIT_CONFIG_KEY_{i}={k}"));
         env.push(format!("GIT_CONFIG_VALUE_{i}={v}"));
+    }
+    if windows {
+        env.push("GCM_INTERACTIVE=never".to_owned());
     }
     env
 }
@@ -526,9 +891,9 @@ fn status_word(term: &Value) -> String {
     }
 }
 
-/// 子のマシンのパスを、子のマシンの HOME で `~` に縮める (表示用)。
+/// 子のマシンのパスを、子のマシンの HOME で `~` に縮める (表示用)。Unix (`/`) と Windows (`\`) の両方を読む。
 fn short_remote(path: &str, home: &str) -> String {
-    let home = home.trim_end_matches('/');
+    let home = home.trim_end_matches(['/', '\\']);
     if home.is_empty() {
         return path.to_owned();
     }
@@ -536,7 +901,7 @@ fn short_remote(path: &str, home: &str) -> String {
         return "~".to_owned();
     }
     match path.strip_prefix(home) {
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => format!("~{rest}"),
         _ => path.to_owned(),
     }
 }

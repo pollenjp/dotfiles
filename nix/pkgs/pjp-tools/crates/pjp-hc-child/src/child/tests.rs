@@ -18,17 +18,21 @@ use crate::testutil::{
 };
 
 mod account;
+mod agy;
 mod auto;
 
 const HOME: &str = "/home/u";
 const CK: &str = "/home/u/ghq/github.com/pollenjp/claude-skills";
 const WT: &str = "/home/u/.herdr/worktrees/claude-skills/w22";
 const CLAUDE: &str = "/home/u/.local/bin/claude";
+const AGY: &str = "/home/u/.local/share/mise/shims/agy";
 
 /// 偽物の答え方。
 #[derive(Clone)]
 struct Sc {
     claude: String,
+    agy: String,
+    agy_auth: bool,
     checkout: String,
     ghq: bool,
     /// 子のマシンに `git gh` (git-gh) があるか。
@@ -80,6 +84,8 @@ impl Default for Sc {
     fn default() -> Self {
         Self {
             claude: CLAUDE.to_owned(),
+            agy: AGY.to_owned(),
+            agy_auth: true,
             checkout: CK.to_owned(),
             ghq: true,
             git_gh: true,
@@ -390,8 +396,10 @@ fn exec(sc: &Sc, env: &[&str], cmd: &[&str]) -> Output {
     match cmd {
         ["sh", "-c", script, "sh", ..] if script.contains("printf 'home=") => {
             let mut text = format!(
-                "home={HOME}\nclaude={}\nghq={}\ngitgh={}\nclaude-account={}\n",
+                "home={HOME}\nclaude={}\nagy={}\ngemini_dir=1\nagy_auth={}\nghq={}\ngitgh={}\nclaude-account={}\n",
                 sc.claude,
+                sc.agy,
+                if sc.agy_auth { "1" } else { "0" },
                 if sc.ghq { "/usr/bin/ghq" } else { "" },
                 if sc.git_gh {
                     "/home/u/.nix-profile/bin/git-gh"
@@ -2938,14 +2946,37 @@ fn unknown_letter_and_subcommand() {
 
 #[test]
 fn remote_paths() {
-    assert_eq!(remote_path("~", HOME).unwrap(), HOME);
-    assert_eq!(remote_path("~/h", HOME).unwrap(), "/home/u/h");
-    assert_eq!(remote_path("/srv/x", HOME).unwrap(), "/srv/x");
+    assert_eq!(remote_path("~", HOME, false).unwrap(), HOME);
+    assert_eq!(remote_path("~/h", HOME, false).unwrap(), "/home/u/h");
+    assert_eq!(remote_path("/srv/x", HOME, false).unwrap(), "/srv/x");
     for bad in ["h", r"C:\x", "C:/x", r"\\wsl.localhost\x"] {
-        assert!(remote_path(bad, HOME).is_err(), "{bad}");
+        assert!(remote_path(bad, HOME, false).is_err(), "{bad}");
+    }
+    assert_eq!(
+        remote_path("~", r"C:\Users\u", true).unwrap(),
+        r"C:\Users\u"
+    );
+    assert_eq!(
+        remote_path("~/h/sub", r"C:\Users\u", true).unwrap(),
+        r"C:\Users\u\h\sub"
+    );
+    assert_eq!(
+        remote_path(r"C:\work\x", r"C:\Users\u", true).unwrap(),
+        r"C:\work\x"
+    );
+    assert_eq!(
+        remote_path(r"\\server\share", r"C:\Users\u", true).unwrap(),
+        r"\\server\share"
+    );
+    for bad in ["h", "/srv/x", "C:rel"] {
+        assert!(remote_path(bad, r"C:\Users\u", true).is_err(), "{bad}");
     }
     assert_eq!(short_remote("/home/u/.herdr/x", "/home/u/"), "~/.herdr/x");
     assert_eq!(short_remote("/home/uu/x", "/home/u"), "/home/uu/x");
+    assert_eq!(
+        short_remote(r"C:\Users\u\.herdr\x", r"C:\Users\u"),
+        r"~\.herdr\x"
+    );
 }
 
 // ---- レビューの指摘の場面

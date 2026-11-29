@@ -18,7 +18,7 @@ use pjp_core::{Error, Result};
 use serde_json::Value;
 
 use super::account::{self, Account, Ready};
-use super::{Probe, probe};
+use super::{Cli, Probe, has_local_agy, probe, ready_agy};
 use crate::hc::{Hc, Runner, first_line, is_wsl_machine, is_wsl_target, strings};
 
 /// `--on`・`default_machine` で自動を選ぶ値。
@@ -491,11 +491,44 @@ impl Values {
     }
 }
 
+/// 測った結果 (Linux の負荷・メモリ、または Windows の手元 `local`)。
+#[derive(Debug, Clone, PartialEq)]
+enum Measure {
+    Linux(Values),
+    /// Windows のハブの `[auto] order` に `local` を明示したとき (落ち先なので下限は効かせない)。
+    LocalWindows,
+}
+
+impl Measure {
+    fn sort_key(&self) -> (i64, u64) {
+        match self {
+            Self::Linux(v) => (v.free_tenths(), v.mem_kb),
+            Self::LocalWindows => (0, 0),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Linux(v) => v.describe(),
+            Self::LocalWindows => "Windows・手元".to_owned(),
+        }
+    }
+
+    fn short(&self) -> String {
+        match self {
+            Self::Linux(v) => v.short(),
+            Self::LocalWindows => "Windows".to_owned(),
+        }
+    }
+}
+
 /// 子のマシンを自動で選ぶ。選べなければ、見た machine ごとのわけを並べて止まる (machine が 1 台も無ければ設定の誤り)。
 pub(super) fn choose(
+    r: &dyn Runner,
     hc: &Hc<'_>,
     auto: &Auto,
     repo: &str,
+    cli: Cli,
     account: &Account,
     chrome: bool,
 ) -> Result<Chosen> {
@@ -572,30 +605,32 @@ pub(super) fn choose(
     // 探り・アカウントで外した machine の文 (止まるときに、用意の手として出す)
     let mut details: Vec<String> = Vec::new();
     for (i, &kind) in order.iter().enumerate() {
-        let mut ranked: Vec<(&Seen, Values)> = Vec::new();
+        let mut ranked: Vec<(&Seen, Measure)> = Vec::new();
         for s in seen.iter().filter(|s| s.kind == kind) {
-            match screen(hc, auto, s) {
+            match screen(r, hc, auto, s) {
                 Ok(v) => ranked.push((s, v)),
                 Err(why) => lines.push(excluded(s, &why)),
             }
         }
         ranked.sort_by(|(a, va), (b, vb)| {
-            vb.free_tenths()
-                .cmp(&va.free_tenths())
-                .then(vb.mem_kb.cmp(&va.mem_kb))
-                .then(a.name.cmp(&b.name))
+            let (af, am) = va.sort_key();
+            let (bf, bm) = vb.sort_key();
+            bf.cmp(&af).then(bm.cmp(&am)).then(a.name.cmp(&b.name))
         });
         let mut rest = ranked.into_iter();
         let mut chosen = None;
         for (s, v) in rest.by_ref() {
             let m = s.on.as_deref();
-            let got = probe(hc, m, repo).and_then(|pr| {
+            let got = probe(r, hc, m, repo).and_then(|pr| {
                 // --repo の子は、checkout か ghq (無ければ取ってくる) が要る (無いと、選んだ後の worktree の用意で止まる)
                 if !repo.is_empty() && pr.checkout.is_empty() && pr.ghq.is_empty() {
                     return Err(Error::failure(format!("{repo} の checkout も ghq も無い")));
                 }
-                account::ready(hc, m, &pr.claude, &pr.claude_account, account)
-                    .map(|ready| (pr, ready))
+                match cli {
+                    Cli::Claude => account::ready(hc, m, &pr.claude, &pr.claude_account, account)
+                        .map(|ready| (pr, ready)),
+                    Cli::Agy => ready_agy(m, &pr).map(|ready| (pr, ready)),
+                }
             });
             match got {
                 Ok((pr, ready)) => {
@@ -684,6 +719,13 @@ pub(super) fn choose(
         msg.push_str("\n探り・アカウントの確かめで外した machine の文:\n");
         msg.push_str(&details.join("\n"));
     }
+    if cli == Cli::Agy && !order.contains(&Kind::Local) && has_local_agy(r) {
+        msg.push_str(&format!(
+            "\nこのマシン (local) にはログイン済みの agy がある。このマシンで立てるなら --on local を付けて打ち直す \
+             (自動で落ち先にするなら {} の [auto] order に \"local\" を足す)",
+            auto.path
+        ));
+    }
     msg.push_str(&format!(
         "\n--on <machine> で選ぶか、{} の [auto] (order・exclude・min_free_cores・min_free_mem_gib) を直して打ち直す",
         auto.path
@@ -718,7 +760,12 @@ fn excluded(s: &Seen, why: &str) -> String {
 }
 
 /// machine を測り、使えるか (Linux か・下限を越えるか) を見る。使えなければ、そのわけ。
-fn screen(hc: &Hc<'_>, auto: &Auto, s: &Seen) -> std::result::Result<Values, String> {
+fn screen(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    auto: &Auto,
+    s: &Seen,
+) -> std::result::Result<Measure, String> {
     if auto.exclude.contains(&s.name) {
         return Err("hub.toml の exclude にある".to_owned());
     }
@@ -727,6 +774,9 @@ fn screen(hc: &Hc<'_>, auto: &Auto, s: &Seen) -> std::result::Result<Values, Str
     }
     if let Some(down) = &s.down {
         return Err(format!("connected でない ({down})"));
+    }
+    if s.kind == Kind::Local && r.windows() {
+        return Ok(Measure::LocalWindows);
     }
     let out = hc
         .exec(
@@ -768,7 +818,7 @@ fn screen(hc: &Hc<'_>, auto: &Auto, s: &Seen) -> std::result::Result<Values, Str
             return Err(short.join("・"));
         }
     }
-    Ok(v)
+    Ok(Measure::Linux(v))
 }
 
 /// 測る script の出力を読む: OS (`uname -s`。読めなければ空) と、測った値 (足りなければ、そのわけ)。

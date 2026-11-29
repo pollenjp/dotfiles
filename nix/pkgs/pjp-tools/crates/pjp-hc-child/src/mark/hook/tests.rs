@@ -505,3 +505,141 @@ fn usage_lists_hooks() {
     assert_eq!(code, CONFIG);
     assert!(err.contains("・hook"), "{err}");
 }
+
+fn agy_pre_invocation(last_user_input: &str) -> Vec<u8> {
+    json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": "c1",
+        "workspacePaths": ["C:\\Users\\u\\h"],
+        "lastUserInput": last_user_input,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn agy_stop_input(continuation_active: bool, reason: &str) -> Vec<u8> {
+    json!({
+        "hookEventName": "Stop",
+        "conversationId": "c1",
+        "continuationActive": continuation_active,
+        "terminationReason": reason,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+#[test]
+fn antigravity_pre_invocation_moves_asking_to_asked_and_emits_json() {
+    // 初回: pjp.asking あり + ユーザー発言 → pjp.asked へ移して injectSteps を返す (ASCII のみ)
+    let f = fake(
+        with_labels(json!({"pjp.asking": "PR の方針を確認したい"})),
+        Some(&agy_pre_invocation("案 A で進めて")),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.is_ascii(), "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    let msg = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg.contains("PR の方針を確認したい"), "{msg}");
+    assert!(
+        f.lines()
+            .iter()
+            .any(|l| l.contains("pjp.asked=PR の方針を確認したい") && l.contains("pjp.asking=")),
+        "{:?}",
+        f.lines()
+    );
+
+    // 2 回目 (pjp.asking なし)・子報告・hc 失敗・lastUserInput なしはすべて {} を返して exit 0
+    for (h, input) in [
+        (
+            with_labels(json!({"pjp.asked": "PR の方針を確認したい"})),
+            agy_pre_invocation("案 A で進めて"),
+        ),
+        (
+            with_labels(json!({"pjp.asking": "方針"})),
+            agy_pre_invocation("<hc from=\"t1\">子 A の報告</hc>"),
+        ),
+        (
+            Hcs {
+                labels: json!({"pjp.asking": "方針"}),
+                get_fails: true,
+                ..Hcs::default()
+            },
+            agy_pre_invocation("案 A で進めて"),
+        ),
+        (
+            with_labels(json!({"pjp.asking": "方針"})),
+            json!({"hookEventName": "PreInvocation"})
+                .to_string()
+                .into_bytes(),
+        ),
+    ] {
+        let f = fake(h, Some(&input));
+        let (code, out, _) = hook(&f, &["prompt"]);
+        assert_eq!(code, OK);
+        assert_eq!(out.trim(), "{}");
+    }
+}
+
+#[test]
+fn antigravity_stop_continues_once_then_allows_and_respects_termination_reason() {
+    // 1 回目 (continuationActive=false) + pjp.asked あり → decision: continue
+    let f = fake(
+        with_labels(json!({"pjp.asked": "設計の選択"})),
+        Some(&agy_stop_input(false, "END_TURN")),
+    );
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.is_ascii(), "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["decision"], "continue");
+    assert!(v["reason"].as_str().unwrap().contains("設計の選択"));
+
+    // 2 回目 (continuationActive=true) → pjp.asked を外して decision: allow
+    let f2 = fake(
+        with_labels(json!({"pjp.asked": "設計の選択"})),
+        Some(&agy_stop_input(true, "END_TURN")),
+    );
+    let (code, out, err) = hook(&f2, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
+    assert!(
+        f2.lines().iter().any(|l| l.contains("pjp.asked=")),
+        "{:?}",
+        f2.lines()
+    );
+
+    // USER_CANCELED・ERROR・pjp.asked なし・hc 失敗 → decision: allow (pjp.asked を外さない・止めない)
+    for (h, input) in [
+        (
+            with_labels(json!({"pjp.asked": "設計の選択"})),
+            agy_stop_input(false, "USER_CANCELED"),
+        ),
+        (
+            with_labels(json!({"pjp.asked": "設計の選択"})),
+            agy_stop_input(false, "ERROR"),
+        ),
+        (
+            with_labels(json!({"pjp.role": "hub"})),
+            agy_stop_input(false, "END_TURN"),
+        ),
+        (
+            Hcs {
+                labels: json!({"pjp.asked": "設計の選択"}),
+                get_fails: true,
+                ..Hcs::default()
+            },
+            agy_stop_input(false, "END_TURN"),
+        ),
+    ] {
+        let f = fake(h, Some(&input));
+        let (code, out, _) = hook(&f, &["stop"]);
+        assert_eq!(code, OK);
+        assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
+    }
+}

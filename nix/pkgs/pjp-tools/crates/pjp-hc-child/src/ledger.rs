@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use pjp_core::{Error, Result};
 
 /// 控えの列 (この順で tab 区切り)。列を足すときは末尾に足す (前の控えの行は、足りない列を空で読む)。
-const COLUMNS: [&str; 19] = [
+const COLUMNS: [&str; 20] = [
     "letter",
     "state",
     "terminal",
@@ -30,6 +30,7 @@ const COLUMNS: [&str; 19] = [
     "chrome",
     "account",
     "space_name",
+    "cli",
 ];
 
 /// 子の状態。
@@ -81,13 +82,15 @@ pub struct Row {
     /// space に付けた名前 (`<英字> <label>`)。herdr-app の無いマシンの `restart` が、herdr-app の作り直した space に付け直す
     /// (前の控えの行は空)。
     pub space_name: String,
+    /// 最後に立てたときの CLI (`claude`・`agy`。既存の 19 列の控えは空 = `claude`。`restart` が引き継ぐ)。
+    pub cli: String,
 }
 
 /// 同期された skill を pack の列に書くときの頭。
 pub const SYNCED_MARK: &str = "synced:";
 
 impl Row {
-    fn fields(&self) -> [&str; 19] {
+    fn fields(&self) -> [&str; 20] {
         [
             &self.letter,
             &self.state,
@@ -108,6 +111,7 @@ impl Row {
             &self.chrome,
             &self.account,
             &self.space_name,
+            &self.cli,
         ]
     }
 
@@ -133,6 +137,7 @@ impl Row {
             chrome: get(16),
             account: get(17),
             space_name: get(18),
+            cli: get(19),
         }
     }
 
@@ -497,12 +502,32 @@ mod tests {
             text.lines()
                 .next()
                 .unwrap()
-                .ends_with("\taccount\tspace_name"),
+                .contains("\taccount\tspace_name\tcli"),
             "{text}"
         );
         // 列の無い前の控えの行 (列を足す前の版が書いたもの) は、空で読む
         let old = Row::from_fields(&COLUMNS[..18]);
         assert_eq!(old.space_name, "");
+    }
+
+    #[test]
+    fn cli_column_roundtrip() {
+        let t = TempDir::new("ledger-cli");
+        let l = Ledger::open(t.path(), "ABC-900").unwrap();
+        l.reserve(|_| Row {
+            cli: "agy".into(),
+            ..Row::default()
+        })
+        .unwrap();
+        assert_eq!(l.find("A").unwrap().unwrap().cli, "agy");
+        let text = std::fs::read_to_string(l.path()).unwrap();
+        assert!(
+            text.lines().next().unwrap().ends_with("\tspace_name\tcli"),
+            "{text}"
+        );
+        // 既存の 19 列の控えの行は、空 (= claude) で読む
+        let old = Row::from_fields(&COLUMNS[..19]);
+        assert_eq!(old.cli, "");
     }
 
     #[test]

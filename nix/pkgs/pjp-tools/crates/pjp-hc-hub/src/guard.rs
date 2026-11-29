@@ -1,40 +1,39 @@
-//! `pjp hub guard`: Claude Code の PreToolUse の hook (spec §7.3。pjp-herdr-hub の `hub-guard.sh` の写し)。
+//! `pjp hub guard`: Claude Code と Antigravity の PreToolUse の hook (spec §7.3。pjp-herdr-hub の `hub-guard.sh` の写し)。
 //!
-//! ハブの会話が Write / Edit / MultiEdit / NotebookEdit で、ハブの中と repo の中にファイルを書こうとしたら止める。
+//! ハブの会話が書き込み系の道具 (Claude: Write / Edit / MultiEdit / NotebookEdit、Antigravity: write_file / edit_file /
+//! write_to_file / replace_file_content / multi_replace_file_content) で、ハブの中と repo の中にファイルを書こうとしたら止める。
 //!
 //! ## 登録
 //!
-//! ハブの `.claude/settings.json` (雛形は `assets/hub/settings.json`。`pjp hub init` が写して commit する) が
-//! `pjp hub guard` を登録する。shell の書き方 (`~`・`$`・引用符・`;`) を使わないので、Claude Code が hook を PowerShell で
-//! 動かしても (Git Bash の無い Windows)、Git Bash や sh で動かしても同じに動く。道具は shim から打つので、claude-skills を
-//! pull すれば、作り済みの worktree の hook も新しくなる。
-//!
-//! 同じ雛形の答え待ちの印の hook (`pjp mark hook prompt; exit 0`・`pjp mark hook stop; exit 0`。pjp-hc-child) だけは、
-//! 落ちても発言を止めない・ターンの終わりで回り続けないために `;` を使う (spec `2026-11-19-hub-asking-hook-design.md` の
-//! §5。`;` と `exit 0` は Git Bash でも PowerShell でも同じに効き、`pjp` が無くても `exit 0` が走る)。guard には付けない
-//! (shim が設定の誤りの 2 で終わると書き込みを止める、今の形のまま)。
+//! ハブの `.claude/settings.json` と `.agents/hooks.json` (`pjp hub init` が写して commit する) が `pjp hub guard` を登録する。
+//! shell の書き方 (`~`・`$`・引用符・`;`) を使わないので、PowerShell・cmd.exe・Git Bash・sh のどれでも同じに動く。
 //!
 //! ## 判定
 //!
 //! 書き先 (まだ無ければ最も近い既存の祖先) の symlink・junction を解き、そこが git の work tree か `.git` の中なら:
 //!
-//! - ハブの中: その git の共通ディレクトリが、ハブ (`CLAUDE_PROJECT_DIR`、無ければ入力の cwd) のと同じ。ハブの別の
-//!   worktree と `.git` の中も含む (worktree の頭の `.claude/settings.local.json` は通す)
+//! - ハブの中: その git の共通ディレクトリが、ハブ (`CLAUDE_PROJECT_DIR`、無ければ入力の `cwd` / `workspacePaths[0]`、
+//!   それも無ければこの process の cwd) のと同じ。ハブの別の worktree と `.git` の中も含む (worktree の頭の
+//!   `.claude/settings.local.json` は通す)
 //! - repo の中: それ以外で、remote を 1 つでも持つ (ghq の checkout・`~/.claude/skills/pjp-*` の先)
 //!
 //! のどちらかなら止める。Windows の `\\wsl.localhost\<distro>\…` (と `\\wsl$\…`) は git を呼ばず (Windows の git は WSL の
 //! repo を「持ち主が違う」で読まないことがある)、`.git` を持つ所の中なら止める (WSL の子の worktree・checkout)。remote の
-//! 無い work tree と git の外 (scratchpad など) は通す。Windows では Git Bash の形 `/c/Users/…` を `C:\Users\…` と読む。
+//! 無い work tree と git の外 (scratchpad・Antigravity の brain/artifact など) は通す。Windows では Git Bash の形
+//! `/c/Users/…` を `C:\Users\…` と読む。
 //!
 //! Bash・PowerShell のコマンドは見ない (heredoc の本文や式を書き先と取り違えて、ハブの会話の作業を止める)。決まりは
 //! ハブの CLAUDE.md と skill で禁じ、会話の終わりに git status でハブに残ったものを見る。
 //!
 //! ## 入出力
 //!
-//! - stdin: `{"tool_name": "...", "tool_input": {"file_path"|"notebook_path": ...}, "cwd": "..."}` (UTF-8。BOM があっても読む)
-//! - stdout: 止めるときだけ hookSpecificOutput (permissionDecision: deny と理由)。日本語は `\uXXXX` に逃がし、ASCII だけで
-//!   出す (shell や code page が間に入っても化けない)。通すときは何も出さない
-//! - 終了コードはいつも 0 (止めるのは JSON で言う。2 で終わると Claude Code は書き込みを全部止める)
+//! - Claude Code:
+//!   - stdin: `{"tool_name": "...", "tool_input": {"file_path"|"notebook_path": ...}, "cwd": "..."}` (UTF-8。BOM があっても読む)
+//!   - stdout: 止めるときだけ hookSpecificOutput (`permissionDecision: deny` と理由。ASCII のみ)。通すときは空
+//! - Antigravity:
+//!   - stdin: `{"hookEventName": "PreToolUse", "toolCall": {"name": "...", "args": {"Path"|"TargetFile"|"file_path"|"path": ...}}, "workspacePaths": [...], "cwd": "..."}`
+//!   - stdout: 常に 1 行の ASCII JSON (止めるとき `{"decision":"deny","reason":"..."}`、通すとき `{"decision":"allow"}`)
+//! - 終了コードはいつも 0 (止めるのは JSON で言う)
 //!
 //! git が無い・入力が読めないときは通す (stderr に 1 行)。安全網であって境界ではない。
 
@@ -47,13 +46,29 @@ use serde_json::{Value, json};
 use crate::git::Git;
 use crate::pathx;
 
-/// 見る道具。
-const WRITING_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+/// Claude Code の書き込み道具。
+const CLAUDE_WRITING_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+/// Antigravity (CLI・IDE) の書き込み道具。
+const AGY_WRITING_TOOLS: [&str; 5] = [
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+
+/// stdin の hook JSON の形式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Claude,
+    Antigravity,
+}
 
 /// hook の判定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// 通す (何も出さない)。
+    /// 通す (Claude は空出力、Antigravity は `{"decision":"allow"}`)。
     Allow,
     /// 通すが、stderr に 1 行出す。
     Note(String),
@@ -89,49 +104,95 @@ impl Context {
     }
 }
 
-/// hook の入力 (stdin のバイト) を判定する。
-pub fn decide(input: &[u8], ctx: &Context) -> Decision {
-    let Some(git) = &ctx.git else {
-        return Decision::Note("git が無いので、書き先を見ずに通す".to_owned());
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&pjp_core::text::decode_text(input)) else {
-        return Decision::Allow;
-    };
-    let tool = v["tool_name"].as_str().unwrap_or("");
-    if !WRITING_TOOLS.contains(&tool) {
-        return Decision::Allow; // matcher でも絞るが、道具だけでも正しく振る舞う
+fn detect_format(v: &Value) -> Format {
+    if v.get("toolCall").is_some()
+        || v.get("hookEventName").is_some()
+        || v.get("workspacePaths").is_some()
+    {
+        Format::Antigravity
+    } else {
+        Format::Claude
     }
-    // jq の `.file_path // .notebook_path` と同じく、file_path が文字列なら (空でも) それを使う
-    let input_path = match (
-        v["tool_input"].get("file_path"),
-        v["tool_input"].get("notebook_path"),
-    ) {
-        (Some(Value::String(s)), _) | (_, Some(Value::String(s))) => s.as_str(),
-        _ => "",
+}
+
+/// hook の入力 (stdin のバイト) を判定する (判定のみ。[`evaluate`] の薄いラッパ)。
+pub fn decide(input: &[u8], ctx: &Context) -> Decision {
+    evaluate(input, ctx).1
+}
+
+/// hook の入力 (stdin のバイト) から入力形式と判定を返す。
+pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
+    let parsed = serde_json::from_str::<Value>(&pjp_core::text::decode_text(input)).ok();
+    let fmt = parsed.as_ref().map_or(Format::Claude, detect_format);
+    let Some(git) = &ctx.git else {
+        return (
+            fmt,
+            Decision::Note("git が無いので、書き先を見ずに通す".to_owned()),
+        );
     };
+    let Some(v) = parsed else {
+        return (fmt, Decision::Allow);
+    };
+    let (tool, input_path) = match fmt {
+        Format::Claude => {
+            let tool = v["tool_name"].as_str().unwrap_or("");
+            if !CLAUDE_WRITING_TOOLS.contains(&tool) {
+                return (fmt, Decision::Allow);
+            }
+            // jq の `.file_path // .notebook_path` と同じく、file_path が文字列なら (空でも) それを使う
+            let path = match (
+                v["tool_input"].get("file_path"),
+                v["tool_input"].get("notebook_path"),
+            ) {
+                (Some(Value::String(s)), _) | (_, Some(Value::String(s))) => s.as_str(),
+                _ => "",
+            };
+            (tool, path)
+        }
+        Format::Antigravity => {
+            let tool = v["toolCall"]["name"].as_str().unwrap_or("");
+            if !AGY_WRITING_TOOLS.contains(&tool) {
+                return (fmt, Decision::Allow);
+            }
+            let args = &v["toolCall"]["args"];
+            let path = ["Path", "TargetFile", "file_path", "path"]
+                .into_iter()
+                .find_map(|k| args.get(k).and_then(Value::as_str))
+                .unwrap_or("");
+            (tool, path)
+        }
+    };
+    let _ = tool;
     if input_path.is_empty() {
-        return Decision::Allow;
+        return (fmt, Decision::Allow);
     }
     let cwd = v["cwd"]
         .as_str()
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            v["workspacePaths"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
         .map(PathBuf::from);
     let Some(file) = absolute(input_path, cwd.as_deref(), ctx) else {
-        return Decision::Allow;
+        return (fmt, Decision::Allow);
     };
 
     if ctx.windows
         && let Some(distro) = wsl_distro(&file.to_string_lossy())
     {
-        return wsl_decision(&file, &distro);
+        return (fmt, wsl_decision(&file, &distro));
     }
 
     // 書き先がまだ無ければ、最も近い既存の祖先で見る (新しいファイル・新しいディレクトリの中も捕まえる)
     let Some(probe) = pathx::nearest_existing(&file) else {
-        return Decision::Allow;
+        return (fmt, Decision::Allow);
     };
     let Some(real) = pathx::resolve(&probe) else {
-        return Decision::Allow;
+        return (fmt, Decision::Allow);
     };
     let dir = if real.is_dir() {
         real.clone()
@@ -140,10 +201,16 @@ pub fn decide(input: &[u8], ctx: &Context) -> Decision {
             .map_or_else(|| real.clone(), Path::to_path_buf)
     };
     let Some(target_common) = git.common_dir(&dir) else {
-        return Decision::Allow; // git の外
+        return (fmt, Decision::Allow); // git の外
     };
 
-    let hub_dir = ctx.project_dir.clone().or(cwd);
+    // Antigravity は .agents/hooks.json のある <worktree>/.agents で CLAUDE_PROJECT_DIR 無しに起こすため、
+    // cwd / workspacePaths[0] の次は process_cwd もハブの候補にする
+    let hub_dir = ctx
+        .project_dir
+        .clone()
+        .or(cwd)
+        .or_else(|| ctx.process_cwd.clone());
     let hub_common = hub_dir.as_deref().and_then(|d| git.common_dir(d));
     if hub_common.is_some_and(|h| paths::same_path_here(&h, &target_common)) {
         // worktree の頭の .claude/settings.local.json は通す。ハブの .gitignore が外す、Claude Code のこの場所の許可の置き場で
@@ -152,13 +219,16 @@ pub fn decide(input: &[u8], ctx: &Context) -> Decision {
             let rest = file.strip_prefix(&probe).unwrap_or(Path::new(""));
             let local = top.join(".claude").join("settings.local.json");
             if paths::same_path_here(&real.join(rest), &local) {
-                return Decision::Allow;
+                return (fmt, Decision::Allow);
             }
         }
-        return Decision::Deny(format!(
-            "{} はハブ (pjp-hc-hub) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
-            file.display()
-        ));
+        return (
+            fmt,
+            Decision::Deny(format!(
+                "{} はハブ (pjp-hc-hub) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
+                file.display()
+            )),
+        );
     }
 
     if !git.remotes(&dir).is_empty() {
@@ -168,13 +238,16 @@ pub fn decide(input: &[u8], ctx: &Context) -> Decision {
                 .parent()
                 .map_or_else(|| target_common.clone(), Path::to_path_buf)
         });
-        return Decision::Deny(format!(
-            "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。pjp-hc-hub の手順で、その repo の子を pjp child new で立てて子の Claude に任せる。Bash・PowerShell で書いても同じ決まり",
-            file.display(),
-            top.display()
-        ));
+        return (
+            fmt,
+            Decision::Deny(format!(
+                "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。pjp-hc-hub の手順で、その repo の子を pjp child new で立てて任せる。Bash・PowerShell で書いても同じ決まり",
+                file.display(),
+                top.display()
+            )),
+        );
     }
-    Decision::Allow
+    (fmt, Decision::Allow)
 }
 
 /// 入力のパスを絶対パスにする (Windows の Git Bash の形 `/c/…` を `C:\…` に読み替え、頭の `~` を展開し、相対なら入力の
@@ -244,7 +317,7 @@ pub fn work_tree_by_walk(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 止めるときの stdout (1 行の JSON。ASCII だけ)。
+/// Claude Code の止めるときの stdout (1 行の JSON。ASCII だけ)。
 pub fn deny_json(reason: &str) -> String {
     ascii_json(&json!({
         "hookSpecificOutput": {
@@ -253,6 +326,21 @@ pub fn deny_json(reason: &str) -> String {
             "permissionDecisionReason": reason,
         }
     }))
+}
+
+/// hook の stdout に書く 1 行 (Claude の許可時は None、Antigravity は常に valid JSON)。
+pub fn stdout_json(fmt: Format, decision: &Decision) -> Option<String> {
+    match (fmt, decision) {
+        (Format::Claude, Decision::Deny(reason)) => Some(deny_json(reason)),
+        (Format::Claude, Decision::Allow | Decision::Note(_)) => None,
+        (Format::Antigravity, Decision::Deny(reason)) => Some(ascii_json(&json!({
+            "decision": "deny",
+            "reason": reason,
+        }))),
+        (Format::Antigravity, Decision::Allow | Decision::Note(_)) => {
+            Some(r#"{"decision":"allow"}"#.to_owned())
+        }
+    }
 }
 
 /// JSON にし、ASCII でない文字を `\uXXXX` (BMP の外はサロゲートの組) に逃がす (`pjp_core::text::json_ascii`)。

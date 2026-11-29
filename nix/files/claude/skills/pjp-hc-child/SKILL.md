@@ -79,8 +79,10 @@ ID を頭に付けるなら、その分を引く)。ハブの会話の始めの�
 
 ```text
 pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
-              [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
+              [--cli claude|agy] [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
 ```
+
+- **子の CLI (`--cli`):** `claude` か `agy` (Antigravity CLI)。省略すると、親の端末が Antigravity (`status.app == "antigravity"` または前面プロセスが `agy` / `agy.exe`) なら `agy`、それ以外は `claude` になる。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`--pack`・`--synced` は標準で progressive disclosure のため無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (細部は `references/delegate.md`)
 
 - **子のマシン:** `--on` を省くと (hub.toml の `default_machine` も無ければ) 自動で選ぶ: `hc machine ls` の SSH 先の
   Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB 以上で、ハブと同じアカウントの用意がある所)

@@ -231,8 +231,13 @@ fn new_stops_before_anything_on_unreadable_hub_config_dir() {
     assert_eq!(r.code, CONFIG, "{}\n{}", r.out, r.err);
     assert!(r.err.contains("/home/u/.config/claude"), "{}", r.err);
     assert!(r.err.contains("--account default"), "{}", r.err);
-    // hc にも子のマシンにも何も打たない
-    assert!(w.fake.calls().is_empty(), "{:?}", w.fake.lines());
+    // --cli 省略時は親の端末が Antigravity かを確かめる hc get (読み取り) だけで、子のマシンにも hc run にも何も打たない
+    assert_eq!(w.fake.lines(), ["hc get t8 --json"]);
+    // --cli claude を明示すれば hc にも何も打たずに止まる
+    let w2 = world_acct(Sc::default(), &env, found(LAUNCHER, &["login"]));
+    let r2 = run(&w2, &new_args(&w2, &["--cli", "claude"]));
+    assert_eq!(r2.code, CONFIG, "{}\n{}", r2.out, r2.err);
+    assert!(w2.fake.calls().is_empty(), "{:?}", w2.fake.lines());
     // --account を渡せば、ハブの CLAUDE_CONFIG_DIR は読まない
     let r = run(&w, &new_args(&w, &["--account", "work"]));
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);

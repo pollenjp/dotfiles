@@ -508,7 +508,18 @@ pub fn cleanup(
                 rm.why()
             )));
         }
-        let home_guess = row.worktree.split("/.herdr/").next().unwrap_or("");
+        let home_guess = row
+            .worktree
+            .split("/.herdr/")
+            .next()
+            .filter(|s| s.len() < row.worktree.len())
+            .or_else(|| {
+                row.worktree
+                    .split(r"\.herdr\")
+                    .next()
+                    .filter(|s| s.len() < row.worktree.len())
+            })
+            .unwrap_or("");
         let _ = writeln!(
             out,
             "worktree {} を消した",

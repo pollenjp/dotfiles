@@ -432,3 +432,162 @@ fn windows_git_bash_paths_are_read_as_drive_paths() {
     let msys = format!("/{drive}{}", p[2..].replace('\\', "/"));
     assert_denied(&t.write(&msys), &format!("{p}{HUB_REASON}"));
 }
+
+// ---- Antigravity の PreToolUse
+
+fn assert_agy_denied(out: &Output, starts: &str) -> String {
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
+    let text = stdout(out);
+    assert!(text.is_ascii(), "ASCII でない: {text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["decision"], "deny", "{v}");
+    let reason = v["reason"].as_str().unwrap().to_owned();
+    assert!(
+        reason.starts_with(starts),
+        "{reason}\n  が次で始まらない: {starts}"
+    );
+    reason
+}
+
+fn assert_agy_allowed(out: &Output) {
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
+    let text = stdout(out);
+    let v: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(v, json!({"decision": "allow"}), "{text}");
+}
+
+#[test]
+fn antigravity_pre_tool_use_guards_hub_and_repo_from_dot_agents_cwd() {
+    let t = T::new("agy-guard");
+    let dot_agents = t.hub_wt.join(".agents");
+    std::fs::create_dir_all(&dot_agents).unwrap();
+
+    let run_agy = |payload: &Value, extra_env: &[(&str, &Path)]| {
+        let mut c = t.sb.hub(&["guard"]);
+        c.current_dir(&dot_agents);
+        for (k, v) in extra_env {
+            c.env(k, v);
+        }
+        feed(c, payload.to_string().as_bytes())
+    };
+
+    // 1. Antigravity の全 5 書き込みツールがハブの中と repo の中を止める (CLAUDE_PROJECT_DIR 無し・cwd=.agents)
+    for (tool, key, target, want_prefix) in [
+        (
+            "write_file",
+            "Path",
+            t.hub_wt.join("note.md"),
+            format!("{}{HUB_REASON}", t.hub_wt.join("note.md").display()),
+        ),
+        (
+            "edit_file",
+            "Path",
+            t.hub.join("CLAUDE.md"),
+            format!("{}{HUB_REASON}", t.hub.join("CLAUDE.md").display()),
+        ),
+        (
+            "write_to_file",
+            "TargetFile",
+            t.repo.join("README.md"),
+            format!(
+                "{} は repo ({}) の中。",
+                t.repo.join("README.md").display(),
+                t.repo.display()
+            ),
+        ),
+        (
+            "replace_file_content",
+            "TargetFile",
+            t.repo_wt.join("src").join("lib.rs"),
+            format!(
+                "{} は repo ({}) の中。",
+                t.repo_wt.join("src").join("lib.rs").display(),
+                t.repo_wt.display()
+            ),
+        ),
+        (
+            "multi_replace_file_content",
+            "TargetFile",
+            t.hub_wt.join("AGENTS.md"),
+            format!("{}{HUB_REASON}", t.hub_wt.join("AGENTS.md").display()),
+        ),
+    ] {
+        let payload = json!({
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [s(&t.hub_wt)],
+            "toolCall": {
+                "name": tool,
+                "args": { key: s(&target) }
+            }
+        });
+        assert_agy_denied(&run_agy(&payload, &[]), &want_prefix);
+    }
+
+    // 2. workspacePaths 基準の相対パス解決
+    let rel_payload = json!({
+        "hookEventName": "PreToolUse",
+        "workspacePaths": [s(&t.hub_wt)],
+        "toolCall": {
+            "name": "write_file",
+            "args": { "Path": "draft.md" }
+        }
+    });
+    assert_agy_denied(
+        &run_agy(&rel_payload, &[]),
+        &format!("{}{HUB_REASON}", t.hub_wt.join("draft.md").display()),
+    );
+
+    // 3. cwd も workspacePaths も無いときでも process_cwd (<hub_wt>/.agents) からハブ判定できる
+    let no_ws_payload = json!({
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "write_file",
+            "args": { "Path": s(&t.hub.join("x.md")) }
+        }
+    });
+    assert_agy_denied(
+        &run_agy(&no_ws_payload, &[]),
+        &format!("{}{HUB_REASON}", t.hub.join("x.md").display()),
+    );
+
+    // 4. Antigravity の brain/scratchpad・非書き込みツール・git 不在でも {"decision":"allow"} を返す
+    let brain =
+        t.sb.home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("brain")
+            .join("conv-1")
+            .join("scratch")
+            .join("brief.md");
+    std::fs::create_dir_all(brain.parent().unwrap()).unwrap();
+    let allow_brain = json!({
+        "hookEventName": "PreToolUse",
+        "workspacePaths": [s(&t.hub_wt)],
+        "toolCall": {
+            "name": "write_file",
+            "args": { "Path": s(&brain) }
+        }
+    });
+    assert_agy_allowed(&run_agy(&allow_brain, &[]));
+
+    let non_write = json!({
+        "hookEventName": "PreToolUse",
+        "workspacePaths": [s(&t.hub_wt)],
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "echo hi" }
+        }
+    });
+    assert_agy_allowed(&run_agy(&non_write, &[]));
+
+    let empty = t.sb.root.join("empty-path-agy");
+    std::fs::create_dir_all(&empty).unwrap();
+    let no_git_out = run_agy(&rel_payload, &[("PATH", &empty)]);
+    assert_agy_allowed(&no_git_out);
+    assert!(
+        stderr(&no_git_out).contains("git"),
+        "{}",
+        stderr(&no_git_out)
+    );
+}

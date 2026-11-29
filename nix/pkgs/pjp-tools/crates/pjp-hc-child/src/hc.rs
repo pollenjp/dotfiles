@@ -47,6 +47,10 @@ pub trait Runner {
     }
     /// private な足し分 (claude-skills の `pjp-skills`。[`pjp_core::extras`]) があるか。あれば足し分の案内 (pjp ticket など) も出す。
     fn extras(&self) -> bool;
+    /// このマシンが Windows か (`--on local` の探り・worktree・argv の組み方が変わる)。
+    fn windows(&self) -> bool {
+        cfg!(windows)
+    }
 }
 
 /// 128 bit の乱数 (std の `RandomState` の鍵は OS の乱数で決まり、作るたびに進む。今の時刻も混ぜる)。暗号には使わない

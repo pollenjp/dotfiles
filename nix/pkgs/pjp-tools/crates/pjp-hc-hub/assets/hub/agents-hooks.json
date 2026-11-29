@@ -1,0 +1,27 @@
+{
+  "pjp-hc-hub": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pjp hub guard"
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "pjp mark hook prompt"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "pjp mark hook stop"
+      }
+    ]
+  }
+}
