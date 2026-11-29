@@ -140,6 +140,8 @@ pub struct Fake {
     ids: Cell<u128>,
     /// private な足し分 (pjp-skills) があるか (既定は無い。[`Fake::with_extras`])。
     extras: bool,
+    /// このマシンが Windows であることにするか (既定は false。[`Fake::windows`])。
+    windows: bool,
     dir: TempDir,
 }
 
@@ -163,6 +165,7 @@ impl Fake {
             stdin: None,
             ids: Cell::new(1),
             extras: false,
+            windows: false,
             dir,
         }
     }
@@ -170,6 +173,12 @@ impl Fake {
     /// private な足し分 (pjp-skills) があることにする。
     pub fn with_extras(mut self) -> Self {
         self.extras = true;
+        self
+    }
+
+    /// このマシンが Windows であることにする。
+    pub fn windows(mut self, w: bool) -> Self {
+        self.windows = w;
         self
     }
 
@@ -293,6 +302,10 @@ impl Runner for Fake {
 
     fn extras(&self) -> bool {
         self.extras
+    }
+
+    fn windows(&self) -> bool {
+        self.windows
     }
 }
 

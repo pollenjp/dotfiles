@@ -2,9 +2,11 @@
 //! そろえて書き・比べる (Windows の git の core.autocrlf で CRLF になっても、同じ中身とみる)。
 //!
 //! - `CLAUDE.md`: 中の `%USERPROFILE%\h` を、Windows ではそのマシンのホームの下の `h` にする (ほかの OS ではそのまま)
+//! - `AGENTS.md`: Antigravity が `CLAUDE.md` を読むための参照 (`@[CLAUDE.md](CLAUDE.md)`)
 //! - `.claude/settings.json`: 公開の雛形は hook だけを持つ。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
 //!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
 //!   持っていれば、その `skillOverrides` を重ねる (dotfiles-private の ADR 124。公開の雛形に private な skill の名前を並べない)
+//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`)
 //! - `.gitignore`: そのまま
 
 use std::path::{Path, PathBuf};
@@ -22,16 +24,26 @@ struct Raw {
 
 /// ハブの決まりのファイル (この順に写して出す)。gitignore は assets の中に `.gitignore` の名前で置くと、git がその場で
 /// 効かせるので、別の名前で置く。
-const RAW: [Raw; 3] = [
+const RAW: [Raw; 5] = [
     Raw {
         rel: "CLAUDE.md",
         source: "CLAUDE.md",
         text: include_str!("../assets/hub/CLAUDE.md"),
     },
     Raw {
+        rel: "AGENTS.md",
+        source: "AGENTS.md",
+        text: include_str!("../assets/hub/AGENTS.md"),
+    },
+    Raw {
         rel: ".claude/settings.json",
         source: "settings.json",
         text: include_str!("../assets/hub/settings.json"),
+    },
+    Raw {
+        rel: ".agents/hooks.json",
+        source: "agents-hooks.json",
+        text: include_str!("../assets/hub/agents-hooks.json"),
     },
     Raw {
         rel: ".gitignore",
@@ -428,6 +440,49 @@ mod tests {
                 groups[0]["hooks"],
                 json!([{"type": "command", "command": cmd}]),
                 "{event}"
+            );
+        }
+    }
+
+    #[test]
+    fn agents_hooks_and_agents_md_follow_antigravity_format() {
+        let md = file(&ctx(None), "AGENTS.md");
+        assert_eq!(md.rel, "AGENTS.md");
+        assert_eq!(md.content(), "@[CLAUDE.md](CLAUDE.md)\n");
+
+        let hooks = file(&ctx(None), "agents-hooks.json");
+        assert_eq!(hooks.rel, ".agents/hooks.json");
+        let v: Value = serde_json::from_str(hooks.content()).unwrap();
+        // トップレベルはフック名 ("pjp-hc-hub") で、Claude 用の "hooks" ラッパーではない
+        assert_eq!(
+            v.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["pjp-hc-hub"]
+        );
+        let root = &v["pjp-hc-hub"];
+        // PreToolUse は Grouped (matcher + hooks)
+        assert_eq!(
+            root["PreToolUse"][0]["matcher"],
+            "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+        );
+        let pre_cmd = root["PreToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert_eq!(pre_cmd, "pjp hub guard");
+        // PreInvocation・Stop は Flat (matcher 無し、cmd.exe でも sh でも動く素のコマンド文字列)
+        for (event, want) in [
+            ("PreInvocation", "pjp mark hook prompt"),
+            ("Stop", "pjp mark hook stop"),
+        ] {
+            let handlers = root[event].as_array().unwrap();
+            assert_eq!(handlers.len(), 1, "{event}");
+            assert!(handlers[0].get("matcher").is_none(), "{event}");
+            assert_eq!(handlers[0]["type"], "command", "{event}");
+            let cmd = handlers[0]["command"].as_str().unwrap();
+            assert_eq!(cmd, want, "{event}");
+            assert!(
+                cmd.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-'),
+                "{event}: {cmd}"
             );
         }
     }

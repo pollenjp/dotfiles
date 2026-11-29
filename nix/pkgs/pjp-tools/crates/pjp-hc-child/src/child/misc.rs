@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::agent::{Agent, agent_of};
 use super::{
-    ChildTerm, check_cmdline, child_terminal, find_child, help, open_ledger, read_text_file,
+    ChildTerm, Cli, check_cmdline, child_terminal, find_child, help, open_ledger, read_text_file,
     status_word,
 };
 use crate::ledger::Row;
@@ -38,9 +38,10 @@ use crate::hc::{Hc, Runner, label_of};
 /// 送る前の守りを外す flag (相手で Claude が動いているかを確かめずに送る)。
 const NO_AGENT_CHECK: &str = "--no-agent-check";
 
-/// 子の端末で Claude が動いているかを確かめる。動いていない・見分けられないなら、送らずに失敗にする。
+/// 子の端末でエージェント (Claude・agy) が動いているかを確かめる。動いていない・見分けられないなら、送らずに失敗にする。
 fn guard_child(term: &Value, row: &Row) -> Result<()> {
     let (l, t) = (&row.letter, &row.terminal);
+    let cli = Cli::from_ledger(&row.cli).display_name();
     match agent_of(term) {
         Agent::Running => Ok(()),
         Agent::Finished(code) => Err(Error::failure(format!(
@@ -48,20 +49,20 @@ fn guard_child(term: &Value, row: &Row) -> Result<()> {
              立て直すなら pjp child restart {l} (前の会話の続きから)"
         ))),
         Agent::Other(name) => Err(Error::failure(format!(
-            "子 {l} ({t}) で Claude が動いていないので送らない: 前面のプロセスが {name} で、状態の報告 (OSC 7501) が無い。\
+            "子 {l} ({t}) で {cli} が動いていないので送らない: 前面のプロセスが {name} で、状態の報告 (OSC 7501) が無い。\
              送ると {name} に文が打たれる (shell なら 1 行ずつコマンドとして動く)\n  \
              立て直すなら pjp child restart {l} (前の会話の続きから。画面は pjp child read {l} --lines 0)。\
              わざと送るなら {NO_AGENT_CHECK}"
         ))),
         Agent::Unknown(why) => Err(Error::failure(format!(
-            "子 {l} ({t}) で Claude が動いているか確かめられないので送らない: {why}\n  \
-             pjp child read {l} --lines 0 で画面を読み、Claude が動いていれば {NO_AGENT_CHECK} を付けて送り直す \
+            "子 {l} ({t}) で {cli} が動いているか確かめられないので送らない: {why}\n  \
+             pjp child read {l} --lines 0 で画面を読み、{cli} が動いていれば {NO_AGENT_CHECK} を付けて送り直す \
              (shell なら pjp child restart {l})"
         ))),
     }
 }
 
-/// 親の端末で Claude が動いているかを確かめる。動いていない・見分けられないなら、知らせずに失敗にする。
+/// 親の端末でエージェントが動いているかを確かめる。動いていない・見分けられないなら、知らせずに失敗にする。
 fn guard_parent(term: &Value, parent: &str) -> Result<()> {
     match agent_of(term) {
         Agent::Running => Ok(()),
@@ -81,10 +82,10 @@ fn guard_parent(term: &Value, parent: &str) -> Result<()> {
     }
 }
 
-/// `pjp child ls` の状態の欄。Claude が終わって shell に替わった端末は、そうと出す (「報告なし」では気づきにくい)。
-fn ls_status(term: &Value) -> String {
+/// `pjp child ls` の状態の欄。エージェントが終わって shell に替わった端末は、そうと出す (「報告なし」では気づきにくい)。
+fn ls_status(term: &Value, cli: Cli) -> String {
     match agent_of(term) {
-        Agent::Other(name) => format!("Claude が動いていない (前面 {name})"),
+        Agent::Other(name) => format!("{} が動いていない (前面 {name})", cli.display_name()),
         _ => status_word(term),
     }
 }
@@ -121,6 +122,7 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
             continue;
         }
         shown += 1;
+        let cli = Cli::from_ledger(&row.cli);
         let (status, ticket) = if row.cleaned() {
             ("片付けた".to_owned(), "-".to_owned())
         } else if row.terminal.is_empty() {
@@ -128,7 +130,7 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         } else {
             match hc.get(&row.terminal)? {
                 Some(t) => (
-                    ls_status(&t),
+                    ls_status(&t, cli),
                     label_of(&t, "pjp.ticket").unwrap_or("-").to_owned(),
                 ),
                 None => ("見つからない (終わって消えた)".to_owned(), "-".to_owned()),
@@ -139,10 +141,14 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         } else {
             &row.repo
         };
+        let cli_suffix = match cli {
+            Cli::Claude => "",
+            Cli::Agy => "  cli agy",
+        };
         let account = super::account::ls_suffix(&row.account);
         let _ = writeln!(
             out,
-            "  {}  {}  {}  {}  チケット {}  {}{account}",
+            "  {}  {}  {}  {}  チケット {}  {}{cli_suffix}{account}",
             row.letter,
             row.name,
             if row.terminal.is_empty() {

@@ -9,9 +9,9 @@
   - T3 Code の中 (「T3 のスレッド」の行が出る。env に `T3CODE_THREAD_ID` があり、`HC_TERMINAL_ID` が無い): `pjp-t3-hub`
 - 質問には、repo を読んで答える。読むだけなら子は立てない
 - repo の中 (コード・設定・文書) を変えるときは、自分では直さない。直す repo ごとに子に任せる。herdr-app からは
-  `pjp child new` で子 (WSL か SSH 先の Linux の Claude) を立て、T3 Code からは T3 につないだマシンに子のスレッドを立てる
+  `pjp child new` で子 (Claude Code または Antigravity `agy`) を立て、T3 Code からは T3 につないだマシンに子のスレッドを立てる
   (`pjp-t3-hub`)。repo の外にあるこのマシンの設定は、ハブで直してよい (それぞれの確認の決まりはそのまま)
-- ハブの中にも repo の中にも、ファイルを作らない。作業用のファイルは scratchpad に置く (Write / Edit は hook の
+- ハブの中にも repo の中にも、ファイルを作らない。作業用のファイルは scratchpad に置く (ファイル書き込み道具は hook の
   `pjp hub guard` が止める。PowerShell や Bash で書いても同じ決まり)
 
 このファイルは `pjp-hc-hub` の `pjp hub init` が書いた (dotfiles の Windows の runner が打つ)。直すときは dotfiles の雛形

@@ -56,9 +56,9 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark video watched ['<名前>'] [--all] [--terminal <t>]
                                                             見た動画の印を、この端末と子孫から探して外す (細部は
                                                             pjp mark video --help)
-  pjp mark hook prompt                                      Claude Code の UserPromptSubmit の hook。ユーザーの発言が届いたら
-                                                            pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる
-  pjp mark hook stop                                        Claude Code の Stop の hook。pjp.asked が残っていれば 1 回だけ
+  pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
+                                                            ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる
+  pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。pjp.asked が残っていれば 1 回だけ
                                                             ターンを続けさせ、answered か asking を打たせる (2 回目は外す)
 
 端末を省くとこの端末 ($HC_TERMINAL_ID)。--checkout はこのマシンの端末のうち、cwd がそのパスの下のもの全部。

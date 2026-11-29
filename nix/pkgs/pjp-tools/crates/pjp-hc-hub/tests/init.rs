@@ -764,3 +764,50 @@ fn broken_overlay_stops_without_writing() {
     }
     assert!(!t.hub.exists());
 }
+
+#[test]
+fn init_upgrades_three_file_hub_and_rejects_foreign_dot_agents() {
+    // 1. まだハブでない場所に .agents/other.json があれば止まる
+    let t1 = T::new("foreign-dot-agents");
+    t1.sb
+        .write(&t1.hub.join(".agents").join("other.json"), "{}\n");
+    let out = t1.init(&["--dir", &s(&t1.hub)]);
+    t1.assert_stopped(&out, &[".agents/other.json"]);
+
+    // 2. 既存の 3 ファイルハブに打ち直すと AGENTS.md と .agents/hooks.json が追加・commit される
+    let t2 = T::new("upgrade-antigravity");
+    t2.made(&[]);
+    std::fs::remove_file(t2.hub.join("AGENTS.md")).unwrap();
+    std::fs::remove_file(t2.hub.join(".agents").join("hooks.json")).unwrap();
+    t2.git(&t2.hub, &["rm", "-q", "AGENTS.md", ".agents/hooks.json"]);
+    t2.git(&t2.hub, &["commit", "-q", "-m", "drop antigravity files"]);
+    let before = t2.commits(&t2.hub);
+
+    let check = t2.run(&["check"], None);
+    assert_eq!(check.status.code(), Some(1), "{}", stdout(&check));
+    assert!(
+        stdout(&check).contains("AGENTS.md が無い"),
+        "{}",
+        stdout(&check)
+    );
+    assert!(
+        stdout(&check).contains(".agents/hooks.json が無い"),
+        "{}",
+        stdout(&check)
+    );
+
+    let out = t2.made(&[]);
+    assert!(
+        stdout(&out).contains("書いた: AGENTS.md"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(
+        stdout(&out).contains("書いた: .agents/hooks.json"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(t2.commits(&t2.hub), before + 1);
+    t2.assert_hub_files(&t2.hub);
+    assert_eq!(t2.run(&["check"], None).status.code(), Some(0));
+}

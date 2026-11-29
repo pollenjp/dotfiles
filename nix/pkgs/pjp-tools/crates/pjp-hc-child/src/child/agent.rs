@@ -1,4 +1,4 @@
-//! 送る前の守り: 相手の端末で Claude Code (エージェント) が動いているかを、`hc get <端末> --json` の
+//! 送る前の守り: 相手の端末でエージェント (Claude Code・Antigravity `agy`) が動いているかを、`hc get <端末> --json` の
 //! `status` (OSC 7501 の報告) と `foreground` (前面のプロセス) で見分ける。
 //!
 //! Claude が終わった (落ちた・core が止まって立て直した) 端末は、hc の keep で中身が shell に替わり、名前・label・住所・
@@ -39,8 +39,8 @@ pub(super) fn agent_of(term: &Value) -> Agent {
     }
     match term.get("foreground") {
         Some(Value::Object(fg)) => {
-            if is_claude(fg) {
-                // 報告しない claude (立てた直後・報告しない立てられ方) も、前面にいれば動いている
+            if is_agent(fg) {
+                // 報告しないエージェント (立てた直後・報告しない立てられ方) も、前面にいれば動いている
                 return Agent::Running;
             }
             let name = fg
@@ -62,25 +62,51 @@ pub(super) fn agent_of(term: &Value) -> Agent {
     }
 }
 
-/// 前面のプロセスが Claude Code か。名前か argv の頭の名前が claude (Windows は claude.exe)、または npm で入れた
-/// Claude Code (node の上で `@anthropic-ai/claude-code` を動かす)。
-fn is_claude(fg: &Map<String, Value>) -> bool {
-    let stem = |s: &str| -> String {
-        let base = s
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(s)
-            .to_ascii_lowercase();
-        base.strip_suffix(".exe").unwrap_or(&base).to_owned()
-    };
+/// 実行ファイル名 (パスの末尾・小文字・`.exe` を外したもの)。
+fn stem_of(s: &str) -> String {
+    let base = s
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(s)
+        .to_ascii_lowercase();
+    base.strip_suffix(".exe").unwrap_or(&base).to_owned()
+}
+
+/// 前面のプロセスが Antigravity (`agy` / `agy.exe`) か。
+fn is_agy_fg(fg: &Map<String, Value>) -> bool {
+    let name = fg.get("name").and_then(Value::as_str).unwrap_or_default();
+    let argv0 = fg
+        .get("argv")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(Value::as_str);
+    stem_of(name) == "agy" || argv0.is_some_and(|a| stem_of(a) == "agy")
+}
+
+/// 端末 (`hc get --json` の答え) が Antigravity で動いているか。親の端末の既定 CLI (`--cli` 省略時) の判定に使う。
+pub(super) fn is_antigravity(term: &Value) -> bool {
+    if term["status"]["app"].as_str() == Some("antigravity") {
+        return true;
+    }
+    term.get("foreground")
+        .and_then(Value::as_object)
+        .is_some_and(is_agy_fg)
+}
+
+/// 前面のプロセスがエージェント (Claude Code・Antigravity `agy`) か。名前か argv の頭の名前が claude / agy
+/// (Windows は `.exe` 付き)、または npm で入れた Claude Code (node の上で `@anthropic-ai/claude-code` を動かす)。
+fn is_agent(fg: &Map<String, Value>) -> bool {
+    if is_agy_fg(fg) {
+        return true;
+    }
     let name = fg.get("name").and_then(Value::as_str).unwrap_or_default();
     let argv: Vec<&str> = fg
         .get("argv")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    stem(name) == "claude"
-        || argv.first().is_some_and(|a| stem(a) == "claude")
+    stem_of(name) == "claude"
+        || argv.first().is_some_and(|a| stem_of(a) == "claude")
         || argv
             .iter()
             .any(|a| a.replace('\\', "/").contains("@anthropic-ai/claude-code"))
@@ -173,39 +199,63 @@ mod tests {
     }
 
     #[test]
-    fn claude_names() {
+    fn agent_names_recognize_claude_and_agy() {
         let fg = |name: &str, argv: Value| -> Map<String, Value> {
             json!({"name": name, "argv": argv, "cwd": "/", "pid": 1})
                 .as_object()
                 .unwrap()
                 .clone()
         };
-        assert!(is_claude(&fg("claude", json!(["claude"]))));
-        assert!(is_claude(&fg(
+        assert!(is_agent(&fg("claude", json!(["claude"]))));
+        assert!(is_agent(&fg(
             "claude.exe",
             json!(["C:\\Users\\u\\.local\\bin\\claude.exe"])
         )));
-        assert!(is_claude(&fg(
+        assert!(is_agent(&fg("agy", json!(["/home/u/.local/bin/agy"]))));
+        assert!(is_agent(&fg(
+            "agy.exe",
+            json!(["C:\\Users\\u\\AppData\\Local\\agy.exe"])
+        )));
+        assert!(is_agent(&fg(
             "node",
             json!([
                 "node",
                 "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"
             ])
         )));
-        assert!(is_claude(&fg(
+        assert!(is_agent(&fg(
             "node.exe",
             json!([
                 "node.exe",
                 "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"
             ])
         )));
-        assert!(!is_claude(&fg("bash", json!(["/bin/bash"]))));
-        assert!(!is_claude(&fg(
+        assert!(!is_agent(&fg("bash", json!(["/bin/bash"]))));
+        assert!(!is_agent(&fg(
             "pwsh.exe",
             json!(["C:\\pwsh.exe", "-NoExit"])
         )));
-        assert!(!is_claude(&fg("vim", json!(["vim", "claude.md"]))));
-        assert!(!is_claude(&fg("claude-helper", json!(["claude-helper"]))));
+        assert!(!is_agent(&fg("vim", json!(["vim", "claude.md"]))));
+        assert!(!is_agent(&fg("claude-helper", json!(["claude-helper"]))));
+        assert!(!is_agent(&fg("agy-helper", json!(["agy-helper"]))));
+    }
+
+    #[test]
+    fn antigravity_detection() {
+        assert!(is_antigravity(&json!({
+            "status": {"app": "antigravity", "state": "working"},
+            "foreground": {"name": "pwsh.exe", "argv": ["pwsh.exe"]}
+        })));
+        assert!(is_antigravity(&json!({
+            "status": null,
+            "foreground": {"name": "agy", "argv": ["/home/u/.local/bin/agy"]}
+        })));
+        assert!(is_antigravity(&json!({
+            "status": null,
+            "foreground": {"name": "agy.exe", "argv": ["C:\\bin\\agy.exe"]}
+        })));
+        assert!(!is_antigravity(&running_child()));
+        assert!(!is_antigravity(&shell_child()));
     }
 
     #[test]

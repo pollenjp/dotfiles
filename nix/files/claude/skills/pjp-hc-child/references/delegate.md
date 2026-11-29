@@ -76,11 +76,9 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      ```
 
    - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない
-2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude の場所・ghq・claude-account の場所・repo の checkout を読む。claude が PATH に無ければ
-   `~/.local/share/mise/installs/claude/latest/claude` を使う (再起動の後に core を素の login の env で立てたマシンでは、
-   mise の shim が PATH に無い)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意
-   (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、
-   子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
+2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る)。
+   - `claude` の子: claude が PATH に無ければ `~/.local/share/mise/installs/claude/latest/claude` を使う (再起動の後に core を素の login の env で立てたマシンでは、mise の shim が PATH に無い)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
+   - `agy` の子: PATH・`~/.local/share/mise/shims/agy`・`~/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy`・`~/.local/bin/agy` (Windows は PATH と `%USERPROFILE%\.local\bin\agy.exe`) から `agy` を探し、`~/.gemini/antigravity-cli/jetski_state.pbtxt` (空でないファイル) または環境変数 `GEMINI_API_KEY`・`AGY_ADC_AUTH` でログイン済みかも確かめる (dotfiles が初回ログイン前から `~/.gemini/` を配るホストでも未ログインのまま SSH OAuth 待ちで止まらないようにするため。probe ではブラウザや対話プロンプトを開くコマンドを叩かない)。未導入・未ログインのホストは止まる (`--on` 省略の自動選択ではそのホストを外す)。SSH/WSL にログイン済み `agy` が無く手元のローカルにログイン済み `agy` がある場合は、黙って OS の違うローカルに落とさず `--on local` と `hub.toml` の `[auto] order` に `"local"` を足す案内を出す
 3. worktree を作る: checkout (無ければ `ghq get`) で `git fetch origin` し、`origin/HEAD` から `worktree/<名前>` を切って
    `~/.herdr/worktrees/<repo>/<名前>` に置く。追跡先は外す (`branch --unset-upstream`。push や `gh pr create` が main を相手に
    取り違えないように)。名前・worktree・branch・端末の名前のどれかが重なれば、`-2`・`-3` を付ける
@@ -109,7 +107,9 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      0.1.15 までは focus を知らず (渡すと space.new が落ちる)、渡さないので、画面と打ち込み先が子の space へ移る。
      その間にユーザーが打っていたキーは子の space の端末に入りうる。渡せないときは `note: herdr-app の版が space.new の focus を
      知らない …` の 1 行が出る。`herdr-app commands` が落ちた・読めないときも渡さず、わけを添えた note を出して space は作る
-5. 子の claude を立てる:
+5. 子の CLI (`claude` または `agy`) を立てる:
+
+   - `claude` の子:
 
    ```text
    hc run --bg --json --on <m> --cwd <worktree> --name <名前> --outlive-parent \
@@ -118,6 +118,19 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
        -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_AUTH_TOKEN \
      <claude か claude-<名前>> <claude-args.toml の args> --effort <effort> --no-chrome [--settings <pack の JSON>] <依頼>
    ```
+
+   - `agy` の子 (`--cli agy` または親の端末が Antigravity で `--cli` 省略):
+
+   ```text
+   hc run --bg --json [--on <m>] --cwd <worktree> --name <名前> --outlive-parent \
+     --label herdr.space=<id> --label herdr.tab=<id> --label pjp.role=child --label pjp.letter=<英字> -- \
+     env -u HERDR_* GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=commit.gpgsign ... \
+     <agy> --dangerously-skip-permissions --effort <effort> -i <依頼>
+   ```
+
+   - `agy` の `settings.json` には `env` 欄が無いため、無署名 (`commit.gpgsign=false`・`tag.gpgsign=false`) と GitHub HTTPS (`url.https://github.com/.insteadOf`・`credential.https://github.com.helper=!gh auth git-credential`) の 5 組を `GIT_CONFIG_*` で渡す。Windows `--on local` では MSYS2 の `env.exe` を使わずネイティブの `pjp child env ... GCM_INTERACTIVE=never -- <agy.exe> ...` で起動する
+   - `agy` の `--effort`: 実機の `agy models` に `max` を持つモデルが存在しないため (`low|medium|high`、一部モデルのみ `xhigh` まで)、`--effort max` は `high` に丸めて `note:` を 1 行出す。`--model` は固定せずユーザーの `settings.json` の設定を活かす。再開時は `--continue` または `--resume <id>` (`pjp child restart --session <id>`) を使い、初期プロンプトは `-i <依頼>` (`--prompt-interactive`) で渡す
+   - ワークスペース外の操作: `agy` の子は `--dangerously-skip-permissions` で起動するため、`dotfiles` の子が `dotfiles-private` の worktree のように別ディレクトリのファイルを触る場合は絶対パスで操作できる (必要に応じて `agy --add-dir` も使える)
 
    - `--parent` は渡さない。hc は env の `HC_TERMINAL_ID` の端末 (この会話) を親にする。`--parent` は `--on` のマシンの中で
      読まれるので、Windows のハブから `--on <machine> --parent t8` と渡すと、そのマシンの別の端末 t8 が親になる (指揮役が Windows で見た)。
@@ -230,8 +243,7 @@ worktree と一緒に Claude Code を起こすキー・`c` は素の claude の�
 `!!` の行で知らせる。
 
 1. 出た画面を読む (出力は画面の終わりの 30 行。足りなければ `pjp child read <英字> --lines 0` で画面の全部)
-2. 今作った worktree の信頼の確認 (bypass permissions の警告と一緒に出るものも) なら承認してよい。選ぶのは
-   `hc keys <子の端末> <キー>…` で、並びは画面で確かめる (前に出た画面は承認が 2 番目で `down` → `enter`)
+2. 今作った worktree の信頼の確認 (Claude の bypass permissions の警告と一緒に出るもの、または新しい worktree で `agy` を初回起動したときに出る `Do you trust the contents of this project?`) なら承認してよい。選ぶのは `hc keys <子の端末> <キー>…` で、並びは画面で確かめる (Claude で承認が 2 番目なら `down` → `enter`、`agy` の信頼確認なら `hc keys <子の端末> enter`)
 3. `--chrome` の子の「Claude in Chrome」の案内 (末尾が「Enter to confirm · Esc to cancel」) は、ユーザーが Claude in Chrome を
    使うよう頼んだ子なら `hc keys <子の端末> enter` で確定してよい (`references/chrome.md`)
 4. それ以外の画面はユーザーに聞く
