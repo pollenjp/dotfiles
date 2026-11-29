@@ -475,7 +475,7 @@ mod tests {
         create_junction(
             &sys,
             &dest_skills.join("pjp-demo"),
-            &src_root.join("skills/pjp-demo"),
+            &src_root.join("skills").join("pjp-demo"),
         )
         .unwrap();
         t.write("dest/skills/user-manual/SKILL.md", "keep me\n");
