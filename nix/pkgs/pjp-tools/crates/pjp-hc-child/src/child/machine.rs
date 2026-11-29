@@ -18,7 +18,7 @@ use pjp_core::{Error, Result};
 use serde_json::Value;
 
 use super::account::{self, Account, Ready};
-use super::{Cli, Probe, has_local_agy, probe, ready_agy};
+use super::{Cli, Probe, has_local_agy, has_local_codex, probe, ready_agy, ready_codex};
 use crate::hc::{Hc, Runner, first_line, is_wsl_machine, is_wsl_target, strings};
 
 /// `--on`・`default_machine` で自動を選ぶ値。
@@ -630,6 +630,7 @@ pub(super) fn choose(
                     Cli::Claude => account::ready(hc, m, &pr.claude, &pr.claude_account, account)
                         .map(|ready| (pr, ready)),
                     Cli::Agy => ready_agy(m, &pr).map(|ready| (pr, ready)),
+                    Cli::Codex => ready_codex(m, &pr).map(|ready| (pr, ready)),
                 }
             });
             match got {
@@ -722,6 +723,12 @@ pub(super) fn choose(
     if cli == Cli::Agy && !order.contains(&Kind::Local) && has_local_agy(r) {
         msg.push_str(&format!(
             "\nこのマシン (local) にはログイン済みの agy がある。このマシンで立てるなら --on local を付けて打ち直す \
+             (自動で落ち先にするなら {} の [auto] order に \"local\" を足す)",
+            auto.path
+        ));
+    } else if cli == Cli::Codex && !order.contains(&Kind::Local) && has_local_codex(r) {
+        msg.push_str(&format!(
+            "\nこのマシン (local) にはログイン済みの codex がある。このマシンで立てるなら --on local を付けて打ち直す \
              (自動で落ち先にするなら {} の [auto] order に \"local\" を足す)",
             auto.path
         ));

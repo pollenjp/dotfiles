@@ -643,3 +643,130 @@ fn antigravity_stop_continues_once_then_allows_and_respects_termination_reason()
         assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
     }
 }
+
+fn codex_prompt_input(prompt: &str) -> Vec<u8> {
+    json!({
+        "session_id": "sess-1",
+        "transcript_path": "/home/u/.codex/sessions/sess-1.jsonl",
+        "cwd": "/home/u/h",
+        "hook_event_name": "UserPromptSubmit",
+        "model": "gpt-5.4",
+        "turn_id": "turn-1",
+        "prompt": prompt,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn codex_stop_input(active: bool) -> Vec<u8> {
+    json!({
+        "session_id": "sess-1",
+        "transcript_path": "/home/u/.codex/sessions/sess-1.jsonl",
+        "cwd": "/home/u/h",
+        "hook_event_name": "Stop",
+        "model": "gpt-5.4",
+        "turn_id": "turn-1",
+        "stop_hook_active": active,
+        "last_assistant_message": "完了しました",
+    })
+    .to_string()
+    .into_bytes()
+}
+
+#[test]
+fn codex_prompt_moves_asking_to_asked_and_emits_valid_json() {
+    // ユーザー発言 + pjp.asking あり → pjp.asked へ移し hookSpecificOutput を返す
+    let f = fake(
+        with_labels(json!({"pjp.asking": "Codex の方針確認"})),
+        Some(&codex_prompt_input("案 A で進めて")),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+    assert!(
+        v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("Codex の方針確認")
+    );
+    assert_eq!(label_calls(&f).len(), 1);
+
+    // pjp.asking なし・子報告・hc 失敗・prompt なしでも valid JSON `{}` で exit 0
+    for (h, input) in [
+        (
+            with_labels(json!({"pjp.role": "hub"})),
+            codex_prompt_input("こんにちは"),
+        ),
+        (
+            with_labels(json!({"pjp.asking": "方針"})),
+            codex_prompt_input("<hc from=\"t1\">子 A の報告</hc>"),
+        ),
+        (
+            Hcs {
+                labels: json!({"pjp.asking": "方針"}),
+                get_fails: true,
+                ..Hcs::default()
+            },
+            codex_prompt_input("案 A"),
+        ),
+        (
+            with_labels(json!({"pjp.asking": "方針"})),
+            json!({"hook_event_name": "UserPromptSubmit", "turn_id": "turn-1"})
+                .to_string()
+                .into_bytes(),
+        ),
+    ] {
+        let f = fake(h, Some(&input));
+        let (code, out, _) = hook(&f, &["prompt"]);
+        assert_eq!(code, OK);
+        assert_eq!(out.trim(), "{}");
+    }
+}
+
+#[test]
+fn codex_stop_blocks_once_then_emits_empty_json_object() {
+    // 1 回目 (stop_hook_active=false) + pjp.asked あり → decision: block + reason (hookSpecificOutput は出さない)
+    let f = fake(
+        with_labels(json!({"pjp.asked": "設計の選択"})),
+        Some(&codex_stop_input(false)),
+    );
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["decision"], "block");
+    assert!(v["reason"].as_str().unwrap().contains("設計の選択"));
+    assert!(v.get("hookSpecificOutput").is_none(), "{v}");
+
+    // 2 回目 (stop_hook_active=true) → pjp.asked を外して `{}`
+    let f2 = fake(
+        with_labels(json!({"pjp.asked": "設計の選択"})),
+        Some(&codex_stop_input(true)),
+    );
+    let (code, out, err) = hook(&f2, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out.trim(), "{}");
+    assert!(
+        f2.lines().iter().any(|l| l.contains("pjp.asked=")),
+        "{:?}",
+        f2.lines()
+    );
+
+    // pjp.asked なし・hc 失敗 → `{}` で exit 0
+    for h in [
+        with_labels(json!({"pjp.role": "hub"})),
+        Hcs {
+            labels: json!({"pjp.asked": "設計の選択"}),
+            get_fails: true,
+            ..Hcs::default()
+        },
+    ] {
+        let f = fake(h, Some(&codex_stop_input(false)));
+        let (code, out, _) = hook(&f, &["stop"]);
+        assert_eq!(code, OK);
+        assert_eq!(out.trim(), "{}");
+    }
+}

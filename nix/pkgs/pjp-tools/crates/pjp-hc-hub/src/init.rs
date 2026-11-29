@@ -10,12 +10,12 @@
 //!    - DIR がまだハブでなく (`git config pjp.devtracker.repo` が無い)、雛形の外のものか、雛形と中身の違う同じ名前の
 //!      ファイルがある (並べて出す。黙って上書きしない)
 //! 2. DIR が無ければ作り、git repo でなければ `git init -b main`
-//! 3. 雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `CLAUDE.md`・`AGENTS.md`・`.claude/settings.json` (hook の
+//! 3. 雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `AGENTS.md`・`CLAUDE.md`・`.claude/settings.json` (hook の
 //!    `pjp hub guard` を PreToolUse に登録する。private な足し分の雛形の重ねがあれば skillOverrides も。[`crate::templates`])・
-//!    `.agents/hooks.json` (Antigravity 用の hook)・`.gitignore`。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
+//!    `.agents/hooks.json` (Antigravity 用の hook)・`.codex/hooks.json` (Codex CLI 用の hook)・`.gitignore`。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
 //! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`。別の値が付いていれば変えない。ハブの
 //!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill pjp-hc-hub`
-//! 5. 5 つのファイルに commit されていない差があれば、その 5 つだけを commit する。外に出さない repo なので署名せず、
+//! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する。外に出さない repo なので署名せず、
 //!    全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
 //!
 //! `--check` (`pjp hub check`) は何も書かずに差を出し、差があれば終了コード 1。
@@ -98,7 +98,11 @@ pub fn run(opts: &Options) -> Result<u8> {
         &home.to_string_lossy(),
         cfg!(windows),
     );
-    let files = templates::files(&Context::at(&home, cfg!(windows))?);
+    let files = templates::files(&Context::at_with_env(
+        &home,
+        cfg!(windows),
+        std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
+    )?);
     let survey = survey(&git, hub, row, files)?;
     if opts.check {
         let diffs = diffs(&git, &survey);
@@ -251,6 +255,21 @@ fn foreign_entries(hub: &Path) -> Result<Vec<String>> {
                     }
                 } else {
                     foreign.push(".agents".to_owned());
+                }
+            }
+            ".codex" => {
+                let dot_codex = hub.join(".codex");
+                let real_dir = dot_codex
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+                if real_dir {
+                    for inner in dir_names(&dot_codex)? {
+                        if inner != "hooks.json" {
+                            foreign.push(format!(".codex/{inner}"));
+                        }
+                    }
+                } else {
+                    foreign.push(".codex".to_owned());
                 }
             }
             other => foreign.push(other.to_owned()),
@@ -508,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn template_rels_are_the_five_files() {
+    fn template_rels_are_the_six_files() {
         let ctx = Context {
             windows_hub: String::new(),
             overlay: None,
@@ -518,10 +537,11 @@ mod tests {
         assert_eq!(
             rels,
             [
-                "CLAUDE.md",
                 "AGENTS.md",
+                "CLAUDE.md",
                 ".claude/settings.json",
                 ".agents/hooks.json",
+                ".codex/hooks.json",
                 ".gitignore",
             ]
         );

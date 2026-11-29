@@ -48,6 +48,7 @@ impl Sandbox {
             "GIT_INDEX_FILE",
             "GIT_COMMON_DIR",
             "CLAUDE_PROJECT_DIR",
+            "PJP_SKILLS_DIR",
             "HC_TERMINAL_ID",
             "T3CODE_THREAD_ID",
             "T3CODE_HOME",
@@ -194,11 +195,12 @@ pub fn path_without_extras() -> std::ffi::OsString {
 }
 
 /// ハブの中のパス (`/` 区切り) → 雛形の名前。
-pub const TEMPLATES: [(&str, &str); 5] = [
-    ("CLAUDE.md", "CLAUDE.md"),
+pub const TEMPLATES: [(&str, &str); 6] = [
     ("AGENTS.md", "AGENTS.md"),
+    ("CLAUDE.md", "CLAUDE.md"),
     (".claude/settings.json", "settings.json"),
     (".agents/hooks.json", "agents-hooks.json"),
+    (".codex/hooks.json", "codex-hooks.json"),
     (".gitignore", "gitignore"),
 ];
 

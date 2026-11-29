@@ -36,12 +36,12 @@ pjp — ハブと子の道具の入口 (dotfiles の nix/pkgs/pjp-tools)
   pjp child <引数…>    子を立てる・読む・送る・片付ける。pjp child --help
   pjp mark <引数…>     space の名前と印。pjp mark --help
   pjp pack <引数…>     pack の JSON。pjp pack --help
-  pjp <ほか…>          private な claude-skills の道具 (pjp ticket など)。pjp-skills にそのまま渡す
+  pjp <ほか…>          private な agent-skills-private (旧 claude-skills) の道具 (pjp ticket など)。pjp-skills にそのまま渡す
   pjp --version        版・Release の key・pjp-skills の場所
   pjp --help           この説明
 
-公開の道具 (hub・child・mark・pack) は、この exe と同じディレクトリの pjp-<道具> を起こす。ほかは claude-skills の shim
-pjp-skills (PATH → CARGO_HOME の bin → ~/.cargo/bin の順に探す) に渡す (private な claude-skills を読めないホストには入らない)。
+公開の道具 (hub・child・mark・pack) は、この exe と同じディレクトリの pjp-<道具> を起こす。ほかは agent-skills-private (旧 claude-skills) の shim
+pjp-skills (PATH → CARGO_HOME の bin → ~/.cargo/bin の順に探す) に渡す (private な agent-skills-private を読めないホストには入らない)。
 起こす先 (pjp-<道具> か pjp-skills) が無ければ終了コード 127 で終わる。
 ";
 
@@ -107,14 +107,14 @@ fn sibling(here: &Path, tool: &str) -> PathBuf {
     here.with_file_name(format!("pjp-{tool}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// private な claude-skills の shim に引数をそのまま渡す。無ければ 127。
+/// private な agent-skills-private (旧 claude-skills) の shim に引数をそのまま渡す。無ければ 127。
 fn run_private(argv: &[OsString]) -> u8 {
     let name = argv
         .first()
         .map_or_else(String::new, |a| a.to_string_lossy().into_owned());
     let Some(shim) = extras::shim() else {
         eprintln!(
-            "pjp: pjp {name} は private な claude-skills の道具で、このホストには入っていません ({} が無い)。公開の道具は pjp {} (pjp --help)",
+            "pjp: pjp {name} は private な agent-skills-private (旧 claude-skills) の道具で、このホストには入っていません ({} が無い)。公開の道具は pjp {} (pjp --help)",
             extras::SHIM,
             PUBLIC_TOOLS.join("・")
         );
@@ -130,7 +130,7 @@ fn run_private(argv: &[OsString]) -> u8 {
         })
     {
         eprintln!(
-            "pjp: {} は公開の入口 pjp そのものです (claude-skills の shim を入れ直す。dotfiles の手順 pjp・bootstrap-pjp.sh)",
+            "pjp: {} は公開の入口 pjp そのものです (agent-skills-private (旧 claude-skills) の shim を入れ直す。dotfiles の手順 pjp・bootstrap-pjp.sh)",
             shim.display()
         );
         return exit::FAILURE;

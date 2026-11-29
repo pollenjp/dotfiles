@@ -144,6 +144,7 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         let cli_suffix = match cli {
             Cli::Claude => "",
             Cli::Agy => "  cli agy",
+            Cli::Codex => "  cli codex",
         };
         let account = super::account::ls_suffix(&row.account);
         let _ = writeln!(

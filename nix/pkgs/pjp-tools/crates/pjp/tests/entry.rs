@@ -236,7 +236,7 @@ fn without_pjp_skills_a_private_tool_exits_127() {
     assert_eq!(out.status.code(), Some(127));
     let err = text(&out.stderr);
     assert!(
-        err.contains("pjp ticket は private な claude-skills の道具で、このホストには入っていません (pjp-skills が無い)"),
+        err.contains("pjp ticket は private な agent-skills-private (旧 claude-skills) の道具で、このホストには入っていません (pjp-skills が無い)"),
         "{err}"
     );
     assert!(!sb.log().exists());

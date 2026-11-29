@@ -23,15 +23,15 @@ use crate::ledger::{Ledger, Row};
 pub use machine::WSL_ADD;
 
 const USAGE: &str = "\
-pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy) を立てる・読む・送る・片付ける (ハブの会話から打つ)
+pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy・Codex CLI codex) を立てる・読む・送る・片付ける (ハブの会話から打つ)
 
 使い方:
   pjp child new --agent <名前> --label '<repo>: <一言>' --brief <依頼のファイル>
                 (--repo <owner/repo> | --checkout <子のマシンの repo> | --dir <子のマシンのディレクトリ>)
                 [--on <machine>|local|wsl|auto] [--base <branch>] [--effort low|medium|high|xhigh|max (既定 high)]
-                [--cli claude|agy] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
+                [--cli claude|agy|codex] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
                 [--ticket <TKT-n>] [--dry-run]
-  pjp child restart <英字> [--effort …] [--cli claude|agy] [--pack …]… [--synced …]… [--chrome | --no-chrome]
+  pjp child restart <英字> [--effort …] [--cli claude|agy|codex] [--pack …]… [--synced …]… [--chrome | --no-chrome]
                 [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force] [--account <名前>|default]
                 [--ticket <TKT-n>]
   pjp child ls [--all] [--ticket <TKT-n>]
@@ -45,9 +45,11 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
 
 new      子のマシンで checkout を探し (無ければ ghq get)、fetch して既定の branch から worktree/<名前> を切って
          ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で子を立てる。
-         --cli を省くと、親の端末が Antigravity で動いているときは agy、それ以外は claude になる。
-         cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼> で立て、git の無署名と
-         GitHub HTTPS の GIT_CONFIG_* を env で渡す (--pack・--synced は無視して note を出し、--account・--chrome は断る)。
+         --cli を省くと、親の端末が Antigravity で動いているときは agy、Codex で動いているときは codex、それ以外は claude になる。
+         cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼>、cli=codex のときは
+         codex --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
+         どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* を env で渡す (--pack・--synced は無視して note を出し、
+         --account・--chrome は断る)。
          依頼は起動の引数で渡す。英字は親のチケットごとに A・B… と振る (使い回さない)。
          herdr-app の無いマシン (Linux のハブ) では、新しい id の label herdr.space・herdr.tab で立てて herdr-app (Windows) に
          space を作らせ、子のマシンの hc の doc herdr-app で名前を付ける (herdr-app が作らなければ、名前つきの space を doc に足す)。
@@ -55,7 +57,8 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
          cli=claude の子はハブと同じ Claude のアカウントで立てる: ハブの CLAUDE_CONFIG_DIR が空・~/.claude なら素の claude、
          ~/.claude-<名前> なら子のマシンの claude-<名前> (--account で替える。default は素の claude)。claude-<名前> が無い・
          用意 (~/.claude-<名前>/.credentials.json か ~/.config/claude-accounts/<名前>.env) が無ければ、何も作らずに止まる
-restart  同じ worktree・英字で子を立て直す (--continue。--session なら --resume <ID>)。effort を上げるときなど。
+restart  同じ worktree・英字で子を立て直す (claude・agy は --continue / --session なら --resume <ID>、codex は resume --last /
+         --session なら resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
          cli・effort・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--pack か --synced を渡すと pack は渡したものだけ。
          effort は控えに前の値が無ければ high、cli は空なら claude)
@@ -137,11 +140,12 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     }
 }
 
-/// 子で動かす CLI (`--cli claude|agy`)。
+/// 子で動かす CLI (`--cli claude|agy|codex`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Cli {
     Claude,
     Agy,
+    Codex,
 }
 
 impl Cli {
@@ -149,8 +153,9 @@ impl Cli {
         match v {
             "claude" => Ok(Self::Claude),
             "agy" => Ok(Self::Agy),
+            "codex" => Ok(Self::Codex),
             _ => Err(Error::config(format!(
-                "--cli は claude か agy にする ({v} は受けない)"
+                "--cli は claude・agy・codex のどれかにする ({v} は受けない)"
             ))),
         }
     }
@@ -159,6 +164,7 @@ impl Cli {
     pub(super) fn from_ledger(v: &str) -> Self {
         match v {
             "agy" => Self::Agy,
+            "codex" => Self::Codex,
             _ => Self::Claude,
         }
     }
@@ -168,22 +174,25 @@ impl Cli {
         match self {
             Self::Claude => "claude",
             Self::Agy => "agy",
+            Self::Codex => "codex",
         }
     }
 
-    /// コマンド名 (`claude`・`agy`)。
+    /// コマンド名 (`claude`・`agy`・`codex`)。
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Agy => "agy",
+            Self::Codex => "codex",
         }
     }
 
-    /// 出力メッセージに使う呼び名 (`Claude`・`agy`)。
+    /// 出力メッセージに使う呼び名 (`Claude`・`agy`・`codex`)。
     pub(super) fn display_name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
             Self::Agy => "agy",
+            Self::Codex => "codex",
         }
     }
 }
@@ -421,7 +430,7 @@ fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
     )))
 }
 
-/// 子のマシンで、HOME・claude・agy・~/.gemini・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
+/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・認証・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
 if [ -z "$c" ] && [ -x "$HOME/.local/share/mise/installs/claude/latest/claude" ]; then
@@ -444,6 +453,23 @@ printf 'agy=%s\n' "$a"
 if [ -d "$HOME/.gemini" ]; then printf 'gemini_dir=1\n'; fi
 if [ -s "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt" ] || [ -n "${GEMINI_API_KEY:-}" ] || [ -n "${AGY_ADC_AUTH:-}" ]; then
   printf 'agy_auth=1\n'
+fi
+x=$(command -v codex 2>/dev/null) || x=
+if [ -z "$x" ]; then
+  for cand in \
+    "$HOME/.nix-profile/bin/codex" \
+    "$HOME/.local/state/nix/profiles/profile/bin/codex" \
+    "$HOME/.local/share/mise/shims/codex" \
+    "$HOME/.local/bin/codex"; do
+    if [ -x "$cand" ]; then
+      x="$cand"
+      break
+    fi
+  done
+fi
+printf 'codex=%s\n' "$x"
+if [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] || [ -s "$HOME/.codex/auth.json" ] || [ -n "${OPENAI_API_KEY:-}" ]; then
+  printf 'codex_auth=1\n'
 fi
 g=$(command -v ghq 2>/dev/null) || g=
 printf 'ghq=%s\n' "$g"
@@ -472,6 +498,10 @@ struct Probe {
     gemini_dir: bool,
     /// `agy` がログイン済み (または API キー・ADC 認証の env がある) か。
     agy_auth: bool,
+    /// `codex` の実行ファイル。無ければ空。
+    codex: String,
+    /// `codex` がログイン済み (`~/.codex/auth.json` または `OPENAI_API_KEY`) か。
+    codex_auth: bool,
     ghq: String,
     /// `git gh` (dotfiles の git-gh) の場所。無ければ空。
     git_gh: String,
@@ -492,6 +522,30 @@ fn local_windows_agy(r: &dyn Runner, home: &str) -> String {
             .join(".local")
             .join("bin")
             .join("agy.exe");
+        if fallback.is_file() {
+            return fallback.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
+/// Windows ローカル (`m.is_none() && r.windows()`) で `codex.exe` の場所を探す (PATH → `%LOCALAPPDATA%\Microsoft\WinGet\Links\codex.exe`)。
+fn local_windows_codex(r: &dyn Runner, home: &str) -> String {
+    if let Some(p) = r.which("codex") {
+        return p.to_string_lossy().into_owned();
+    }
+    let local_app_data = r
+        .env("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            (!home.is_empty()).then(|| std::path::Path::new(home).join("AppData").join("Local"))
+        });
+    if let Some(base) = local_app_data {
+        let fallback = base
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Links")
+            .join("codex.exe");
         if fallback.is_file() {
             return fallback.to_string_lossy().into_owned();
         }
@@ -530,6 +584,36 @@ pub(super) fn has_local_agy(r: &dyn Runner) -> bool {
     has_bin && local_agy_auth(r, &home)
 }
 
+/// ハブ手元 (`local`) にログイン済みの `codex` があるか (`auto` が SSH/WSL で選べなかったときの案内に使う)。
+pub(super) fn has_local_codex(r: &dyn Runner) -> bool {
+    let home = r
+        .env("USERPROFILE")
+        .or_else(|| r.env("HOME"))
+        .unwrap_or_default();
+    let has_bin = if r.windows() {
+        !local_windows_codex(r, &home).is_empty()
+    } else if r.which("codex").is_some() {
+        true
+    } else if home.is_empty() {
+        false
+    } else {
+        let base = std::path::Path::new(&home);
+        [
+            ".nix-profile/bin/codex",
+            ".local/state/nix/profiles/profile/bin/codex",
+            ".local/share/mise/shims/codex",
+            ".local/bin/codex",
+        ]
+        .iter()
+        .any(|rel| {
+            rel.split('/')
+                .fold(base.to_path_buf(), |p, c| p.join(c))
+                .is_file()
+        })
+    };
+    has_bin && local_codex_auth(r, &home)
+}
+
 /// ハブ手元 (`local`) に `agy` のログイン済みの印 (`jetski_state.pbtxt`・`GEMINI_API_KEY`・`AGY_ADC_AUTH`) があるか。
 fn local_agy_auth(r: &dyn Runner, home: &str) -> bool {
     if r.env("GEMINI_API_KEY").is_some() || r.env("AGY_ADC_AUTH").is_some() {
@@ -543,6 +627,24 @@ fn local_agy_auth(r: &dyn Runner, home: &str) -> bool {
         .join("antigravity-cli")
         .join("jetski_state.pbtxt");
     std::fs::metadata(state).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// ハブ手元 (`local`) に `codex` のログイン済みの印 (`~/.codex/auth.json`・`OPENAI_API_KEY`) があるか。
+fn local_codex_auth(r: &dyn Runner, home: &str) -> bool {
+    if r.env("OPENAI_API_KEY").is_some() {
+        return true;
+    }
+    if let Some(codex_home) = r.env("CODEX_HOME") {
+        let auth = std::path::Path::new(&codex_home).join("auth.json");
+        if std::fs::metadata(auth).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return true;
+        }
+    }
+    if home.is_empty() {
+        return false;
+    }
+    let auth = std::path::Path::new(home).join(".codex").join("auth.json");
+    std::fs::metadata(auth).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Result<Probe> {
@@ -568,6 +670,8 @@ fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Resu
                 "agy" => p.agy = v,
                 "gemini_dir" => p.gemini_dir = v == "1",
                 "agy_auth" => p.agy_auth = v == "1",
+                "codex" => p.codex = v,
+                "codex_auth" => p.codex_auth = v == "1",
                 "ghq" => p.ghq = v,
                 "gitgh" => p.git_gh = v,
                 "claude-account" => p.claude_account = v,
@@ -614,6 +718,8 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
         agy: local_windows_agy(r, &home),
         gemini_dir: std::path::Path::new(&home).join(".gemini").is_dir(),
         agy_auth: local_agy_auth(r, &home),
+        codex: local_windows_codex(r, &home),
+        codex_auth: local_codex_auth(r, &home),
         ghq,
         git_gh: path_str("git-gh"),
         claude_account: String::new(),
@@ -647,6 +753,33 @@ fn ready_agy(m: Option<&str>, pr: &Probe) -> Result<account::Ready> {
     }
     Ok(account::Ready {
         program: pr.agy.clone(),
+        note: None,
+    })
+}
+
+/// `cli == codex` の子の用意 (`codex` の実行ファイルとログイン済みの印) を確かめる。
+/// 対話コマンドは叩かず、`~/.codex/auth.json` (空でないファイル) または `OPENAI_API_KEY` で未ログインを検知する。
+fn ready_codex(m: Option<&str>, pr: &Probe) -> Result<account::Ready> {
+    let machine = m.unwrap_or("local");
+    if pr.codex.is_empty() {
+        let where_ = if pr.windows {
+            "PATH にも %LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\codex.exe にも無い"
+        } else {
+            "PATH にも ~/.nix-profile/bin/codex・~/.local/state/nix/profiles/profile/bin/codex・~/.local/share/mise/shims/codex・~/.local/bin/codex にも無い"
+        };
+        return Err(Error::failure(format!(
+            "子のマシン ({machine}) に codex が見つかりません ({where_})"
+        )));
+    }
+    if !pr.codex_auth {
+        return Err(Error::failure(format!(
+            "子のマシン ({machine}) の codex はログインが完了していません (~/.codex/auth.json も OPENAI_API_KEY も無い)。次のどちらかをしてから打ち直す:\n  \
+             - 子のマシンの端末で codex login を打ってログインする (ユーザーの手)\n  \
+             - --cli claude か --cli agy で別エージェントの子を立てる"
+        )));
+    }
+    Ok(account::Ready {
+        program: pr.codex.clone(),
         note: None,
     })
 }

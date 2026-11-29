@@ -16,7 +16,7 @@ use super::agent;
 use super::machine::{self, Target};
 use super::{
     Cli, agy_git_env, check_cmdline, git, grand, help, open_ledger, open_ledger_with, probe,
-    read_text_file, ready_agy, remote_path, short_remote, status_word,
+    read_text_file, ready_agy, ready_codex, remote_path, short_remote, status_word,
 };
 use crate::appdoc::{self, Ensured, NewSpace, Rename};
 use crate::args::{self, Parsed, Spec};
@@ -30,6 +30,9 @@ const CLAUDE_ARGS: &str = include_str!("../../assets/claude-args.toml");
 
 /// 子の Antigravity (`agy`) の起動の引数。
 const AGY_ARGS: &str = include_str!("../../assets/agy-args.toml");
+
+/// 子の OpenAI Codex CLI (`codex`) の起動の引数。
+const CODEX_ARGS: &str = include_str!("../../assets/codex-args.toml");
 
 /// 子に渡さない旧 herdr の env (spec §7.4 の 6。手元の WSL の core に漏れていた。pjp doctor の点検と同じ 6 つ)。
 pub const HERDR_ENV_NAMES: [&str; 6] = [
@@ -97,6 +100,10 @@ pub(crate) fn agy_config_args() -> Result<Vec<String>> {
     parse_config_args(AGY_ARGS, "assets/agy-args.toml")
 }
 
+pub(crate) fn codex_config_args() -> Result<Vec<String>> {
+    parse_config_args(CODEX_ARGS, "assets/codex-args.toml")
+}
+
 /// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在しないため、`max` は `high` に丸めて
 /// `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
 fn agy_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
@@ -111,10 +118,25 @@ fn agy_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
     }
 }
 
+/// `cli == codex` の effort を整える。Codex の `model_reasoning_effort` に `max` は無いため、`max` は `xhigh` に丸めて
+/// `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
+fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
+    if effort == "max" {
+        let _ = writeln!(
+            err,
+            "note: --cli codex には effort max が無いため xhigh で起動します"
+        );
+        "xhigh"
+    } else {
+        effort
+    }
+}
+
 /// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。
 ///
 /// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome|--chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
 /// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
+/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
     cli: Cli,
@@ -181,6 +203,36 @@ fn child_argv(
             if let Some(text) = brief {
                 // agy は位置引数ではなく -i (--prompt-interactive) で初期プロンプトを実行して対話を続ける
                 argv.extend(["-i".to_owned(), text.to_owned()]);
+            }
+        }
+        Cli::Codex => {
+            for name in &HERDR_ENV_NAMES {
+                argv.extend(["-u".to_owned(), (*name).to_owned()]);
+            }
+            // codex にも env 欄が無いため、無署名・GitHub HTTPS の GIT_CONFIG_* を起動時に渡す
+            argv.extend(agy_git_env(windows));
+            if windows {
+                argv.push("--".to_owned());
+            }
+            argv.push(program.to_owned());
+            // resume 時にもバイパスフラグと effort を必ず付与する (付けないと確認プロンプトが復活する)
+            argv.extend(codex_config_args()?);
+            argv.extend([
+                "-c".to_owned(),
+                format!("model_reasoning_effort=\"{effort}\""),
+            ]);
+            match resume {
+                Resume::No => {}
+                Resume::Continue => argv.extend(["resume".to_owned(), "--last".to_owned()]),
+                Resume::Session(id) => argv.extend(["resume".to_owned(), id.to_owned()]),
+            }
+            if let Some(text) = brief {
+                // `-` で始まる依頼が option と誤認されないよう頭に改行を足す
+                argv.push(if text.starts_with('-') {
+                    format!("\n{text}")
+                } else {
+                    text.to_owned()
+                });
             }
         }
     }
@@ -428,27 +480,36 @@ pub fn new(
         None => {
             if parent_term.as_ref().is_some_and(agent::is_antigravity) {
                 (Cli::Agy, "親の端末が Antigravity のため既定")
+            } else if parent_term.as_ref().is_some_and(agent::is_codex) {
+                (Cli::Codex, "親の端末が Codex のため既定")
             } else {
                 (Cli::Claude, "既定")
             }
         }
     };
-    if cli == Cli::Agy {
+    if matches!(cli, Cli::Agy | Cli::Codex) {
         if p.value("--account")?.is_some() {
-            return Err(Error::config("--account は --cli agy では使えません"));
+            return Err(Error::config(format!(
+                "--account は --cli {} では使えません",
+                cli.name()
+            )));
         }
         if chrome {
-            return Err(Error::config("--chrome は --cli agy では使えません"));
+            return Err(Error::config(format!(
+                "--chrome は --cli {} では使えません",
+                cli.name()
+            )));
         }
     }
     let effort = match cli {
         Cli::Claude => effort,
         Cli::Agy => agy_effort(effort, err),
+        Cli::Codex => codex_effort(effort, err),
     };
     // 子を立てるアカウント (cli=claude のときだけ: --account かハブの CLAUDE_CONFIG_DIR)。決まらなければ何も打たずに止まる
     let choice = match cli {
         Cli::Claude => account::choose(r, p.value("--account")?)?,
-        Cli::Agy => account::Choice {
+        Cli::Agy | Cli::Codex => account::Choice {
             account: Account::Default,
             why: String::new(),
         },
@@ -480,6 +541,15 @@ pub fn new(
             }
             (Vec::new(), Vec::new(), None)
         }
+        Cli::Codex => {
+            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
+                let _ = writeln!(
+                    err,
+                    "note: --pack・--synced は --cli codex では使いません (Codex は標準で progressive disclosure のため無視します)"
+                );
+            }
+            (Vec::new(), Vec::new(), None)
+        }
     };
     let (ledger, key) = open_ledger_with(
         r,
@@ -492,7 +562,7 @@ pub fn new(
         Place::Repo(repo) => repo,
         _ => "",
     };
-    // 子のマシンを探り、起こすものを決める。名前のアカウントや agy のログイン状態は、ghq get・fetch・worktree・space の前に
+    // 子のマシンを探り、起こすものを決める。名前のアカウントや agy・codex のログイン状態は、ghq get・fetch・worktree・space の前に
     // 確かめる。自動なら、測った machine のうち用意の通った所を選び、選んだマシンとわけをここで出す (立てる前・--dry-run でも)。
     // --on wsl なら、hc machine ls の手元の WSL の machine を引いて出す
     let (picked, pr, ready, chose) = match target {
@@ -507,6 +577,7 @@ pub fn new(
                     &choice.account,
                 )?,
                 Cli::Agy => ready_agy(on.as_deref(), &pr)?,
+                Cli::Codex => ready_codex(on.as_deref(), &pr)?,
             };
             (on, pr, ready, None)
         }
@@ -525,6 +596,7 @@ pub fn new(
                     &choice.account,
                 )?,
                 Cli::Agy => ready_agy(Some(&got.machine), &pr)?,
+                Cli::Codex => ready_codex(Some(&got.machine), &pr)?,
             };
             let chose = Chose {
                 mark: " (手元の WSL)",
@@ -609,8 +681,8 @@ pub fn new(
             Cli::Claude => {
                 let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
             }
-            Cli::Agy => {
-                let _ = writeln!(out, "  CLI: agy ({cli_why})");
+            Cli::Agy | Cli::Codex => {
+                let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
             }
         }
         if plan.needs_ghq_get {
@@ -691,7 +763,7 @@ pub fn new(
         chrome: if chrome { "1" } else { "" }.to_owned(),
         account: match cli {
             Cli::Claude => choice.account.ledger_value().to_owned(),
-            Cli::Agy => String::new(),
+            Cli::Agy | Cli::Codex => String::new(),
         },
         cli: cli.ledger_value().to_owned(),
         ..Row::default()
@@ -832,8 +904,8 @@ pub fn new(
         Cli::Claude => {
             let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
         }
-        Cli::Agy => {
-            let _ = writeln!(out, "  CLI: agy ({cli_why})");
+        Cli::Agy | Cli::Codex => {
+            let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
         }
     }
     let shown_dir = short_remote(&plan.dir, home);
@@ -888,8 +960,8 @@ pub fn new(
                 }
             );
         }
-        Cli::Agy => {
-            let _ = writeln!(out, "  effort: {effort}  cli: agy");
+        Cli::Agy | Cli::Codex => {
+            let _ = writeln!(out, "  effort: {effort}  cli: {}", cli.name());
         }
     }
     // 子はもう立っているので、確かめられなくても失敗にしない。親が違うときだけ失敗 (子の報告が別の端末に打たれる)
@@ -932,9 +1004,10 @@ pub fn new(
     let cli_note = match cli {
         Cli::Claude => String::new(),
         Cli::Agy => "・cli agy".to_owned(),
+        Cli::Codex => "・cli codex".to_owned(),
     };
     let account_note = match (cli, &choice.account) {
-        (Cli::Agy, _) | (Cli::Claude, Account::Default) => String::new(),
+        (Cli::Agy | Cli::Codex, _) | (Cli::Claude, Account::Default) => String::new(),
         (Cli::Claude, named) => format!("・{}", named.label()),
     };
     // 自動・--on wsl で選んだなら、どのマシンをなぜ選んだかも (子の住所の頭のマシンの名前だけでは、自動で選んだ・手元の WSL だと
@@ -1341,6 +1414,9 @@ fn confirm(
                 Cli::Agy => format!(
                     "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
                 ),
+                Cli::Codex => format!(
+                    "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                ),
             };
             let _ = writeln!(out, "{hint}");
         }
@@ -1536,12 +1612,18 @@ pub fn restart(
         Some(v) => Cli::from_flag(v)?,
         None => Cli::from_ledger(&row.cli),
     };
-    if cli == Cli::Agy {
+    if matches!(cli, Cli::Agy | Cli::Codex) {
         if p.value("--account")?.is_some() {
-            return Err(Error::config("--account は --cli agy では使えません"));
+            return Err(Error::config(format!(
+                "--account は --cli {} では使えません",
+                cli.name()
+            )));
         }
         if p.flag("--chrome") {
-            return Err(Error::config("--chrome は --cli agy では使えません"));
+            return Err(Error::config(format!(
+                "--chrome は --cli {} では使えません",
+                cli.name()
+            )));
         }
     }
     let effort = effort_of(
@@ -1555,6 +1637,7 @@ pub fn restart(
     let effort = match cli {
         Cli::Claude => effort,
         Cli::Agy => agy_effort(effort, err),
+        Cli::Codex => codex_effort(effort, err),
     };
     let chrome = match cli {
         Cli::Claude => {
@@ -1566,7 +1649,7 @@ pub fn restart(
                 row.chrome == "1"
             }
         }
-        Cli::Agy => false,
+        Cli::Agy | Cli::Codex => false,
     };
     let (packs, synced, settings) = match cli {
         Cli::Claude => {
@@ -1588,11 +1671,20 @@ pub fn restart(
             }
             (Vec::new(), Vec::new(), None)
         }
+        Cli::Codex => {
+            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
+                let _ = writeln!(
+                    err,
+                    "note: --pack・--synced は --cli codex では使いません (Codex は標準で progressive disclosure のため無視します)"
+                );
+            }
+            (Vec::new(), Vec::new(), None)
+        }
     };
     // アカウントは cli=claude のときだけ。渡されなければ控えの立てたときのもの。名前のアカウントは、前の端末を終える前に launcher と用意を確かめる
     let choice = match cli {
         Cli::Claude => account::choose_again(p.value("--account")?, &row.account)?,
-        Cli::Agy => account::Choice {
+        Cli::Agy | Cli::Codex => account::Choice {
             account: Account::Default,
             why: String::new(),
         },
@@ -1602,6 +1694,7 @@ pub fn restart(
     let ready = match cli {
         Cli::Claude => account::ready(&hc, m, &pr.claude, &pr.claude_account, &choice.account)?,
         Cli::Agy => ready_agy(m, &pr)?,
+        Cli::Codex => ready_codex(m, &pr)?,
     };
     let resume = match p.value("--session")? {
         Some(id) => Resume::Session(id),
@@ -1855,14 +1948,17 @@ pub fn restart(
         x.chrome = if chrome { "1" } else { "" }.to_owned();
         x.account = match cli {
             Cli::Claude => choice.account.ledger_value().to_owned(),
-            Cli::Agy => String::new(),
+            Cli::Agy | Cli::Codex => String::new(),
         };
         x.cli = cli.ledger_value().to_owned();
     })?;
-    let how = match resume {
-        Resume::Session(id) => format!("--resume {id}"),
-        Resume::No => "新しい会話 (--continue なし)".to_owned(),
-        Resume::Continue => "--continue".to_owned(),
+    let how = match (cli, resume) {
+        (Cli::Codex, Resume::Session(id)) => format!("resume {id}"),
+        (Cli::Codex, Resume::No) => "新しい会話 (resume なし)".to_owned(),
+        (Cli::Codex, Resume::Continue) => "resume --last".to_owned(),
+        (_, Resume::Session(id)) => format!("--resume {id}"),
+        (_, Resume::No) => "新しい会話 (--continue なし)".to_owned(),
+        (_, Resume::Continue) => "--continue".to_owned(),
     };
     match cli {
         Cli::Claude => {
@@ -1882,11 +1978,13 @@ pub fn restart(
             let _ = writeln!(out, "  worktree: {}", short_remote(&row.worktree, &pr.home));
             let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
         }
-        Cli::Agy => {
+        Cli::Agy | Cli::Codex => {
             let _ = writeln!(
                 out,
-                "子 {} を立て直した: {} ({addr})。{how}、cli agy、effort {effort}",
-                row.letter, row.name
+                "子 {} を立て直した: {} ({addr})。{how}、cli {}、effort {effort}",
+                row.letter,
+                row.name,
+                cli.name()
             );
             let _ = writeln!(out, "  worktree: {}", short_remote(&row.worktree, &pr.home));
         }

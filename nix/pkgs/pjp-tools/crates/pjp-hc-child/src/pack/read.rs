@@ -343,6 +343,35 @@ mod tests {
     }
 
     #[test]
+    fn read_packs_coexists_with_pjp_targets_and_other_metadata_keys() {
+        // pjp-targets が前後に並んでも、単一行・配列・複数行リスト・ブロックのいずれでも pjp-pack を読める
+        assert_eq!(
+            packs_of("metadata:\n  pjp-targets: claude agy\n  pjp-pack: diagram\n"),
+            (owned(&["diagram"]), vec![])
+        );
+        assert_eq!(
+            packs_of("metadata:\n  pjp-pack: notion docs\n  pjp-targets: claude agy codex\n"),
+            (owned(&["notion", "docs"]), vec![])
+        );
+        assert_eq!(
+            packs_of("metadata:\n  pjp-targets: [claude, agy]\n  pjp-pack: lang\n"),
+            (owned(&["lang"]), vec![])
+        );
+        assert_eq!(
+            packs_of("metadata:\n  pjp-targets:\n    - claude\n    - codex\n  pjp-pack: repo\n"),
+            (owned(&["repo"]), vec![])
+        );
+        assert_eq!(
+            packs_of("metadata:\n  pjp-targets:\n  - claude\n  - agy\n  pjp-pack: machine\n"),
+            (owned(&["machine"]), vec![])
+        );
+        assert_eq!(
+            packs_of("metadata:\n  pjp-targets: claude\n"),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
     fn read_packs_col0_comment_keeps_block() {
         assert_eq!(
             packs_of("metadata:\n# c\n  pjp-pack: video\n"),

@@ -82,7 +82,7 @@ pub struct Row {
     /// space に付けた名前 (`<英字> <label>`)。herdr-app の無いマシンの `restart` が、herdr-app の作り直した space に付け直す
     /// (前の控えの行は空)。
     pub space_name: String,
-    /// 最後に立てたときの CLI (`claude`・`agy`。既存の 19 列の控えは空 = `claude`。`restart` が引き継ぐ)。
+    /// 最後に立てたときの CLI (`claude`・`agy`・`codex`。既存の 19 列の控えは空 = `claude`。`restart` が引き継ぐ)。
     pub cli: String,
 }
 
@@ -519,7 +519,13 @@ mod tests {
             ..Row::default()
         })
         .unwrap();
+        l.reserve(|_| Row {
+            cli: "codex".into(),
+            ..Row::default()
+        })
+        .unwrap();
         assert_eq!(l.find("A").unwrap().unwrap().cli, "agy");
+        assert_eq!(l.find("B").unwrap().unwrap().cli, "codex");
         let text = std::fs::read_to_string(l.path()).unwrap();
         assert!(
             text.lines().next().unwrap().ends_with("\tspace_name\tcli"),
