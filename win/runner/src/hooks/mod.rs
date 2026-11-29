@@ -9,6 +9,7 @@
 //! マシンでは飛ばし、`DOTFILES_WIN_BASH_PARITY=1` なら落ちる)。hook はいつも終了コード 0 で終える (止めるときは JSON の permissionDecision。
 //! 入力の誤りで tool の流れを止めない)。
 
+pub mod agy;
 pub mod docs_guard;
 pub mod guard;
 pub mod pr_assignee_nudge;

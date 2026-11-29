@@ -67,6 +67,8 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
+| `agy/Install-Agy.ps1` | `%USERPROFILE%\.config\powershell\Install-Agy.ps1` | Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` で、固定した版で入れる (入っていないときだけ。入れた後は agy の自己更新に任せ、固定版より新しい版が入っていれば下げずに揃っている扱い)。PowerShell の `Install-Agy` から呼ぶ。入れるのは runner の `agy` で、ホストの値の `[tools] windowsAgy = true` (minimum では既定で false) のマシンだけ ([後述](#antigravity-agy)) |
+| `agy/AGENTS.windows.md` | (配らない。runner の `agy-files` の手順が、`nix/files/claude/CLAUDE.md` の冒頭をこれに差し替えて `%USERPROFILE%\.gemini\AGENTS.md` を作る) | Windows の Antigravity (`agy`) の `AGENTS.md` の冒頭 ([後述](#antigravity-agy)) |
 | `claude-code/CLAUDE.windows.md` | (配らない。runner の `claude-files` の手順が、`nix/files/claude/CLAUDE.md` の冒頭をこれに差し替えて `%USERPROFILE%\.claude\CLAUDE.md` を作る) | Windows の Claude Code の CLAUDE.md の冒頭 (runner が配ること・直し方) ([後述](#claude-code-の設定)) |
 | `claude-code/skip-skills.txt` | (配らない。runner の `claude-files` の手順が読む) | Windows の Claude Code に張らない dotfiles の skill (Nix・そのマシンの `~/dotfiles` を前提にするもの) ([後述](#claude-code-の設定)) |
 | `claude-code/t3/settings.json` | `%USERPROFILE%\.claude\t3\settings.json` (manifest では配らず、runner の `claude-t3` の手順が置く) | T3 Code の会話だけの Claude の設定。T3 の Launch arguments の `--settings` が読む (herdr と hc のハブ・子の skill を off・`pjp-t3-hub` を on にする `skillOverrides`) ([後述](#claude-code-の設定)) |
@@ -822,6 +824,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | --- | --- | --- | --- | --- |
 | 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`privateRepos` のホストは `-Check -Private` で、gh とそのログイン・3 つの clone も確かめる。ほかは gh を使わない既定の形 (dotfiles の clone と手元のホストの値) を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る (Windows だけ) |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る (Windows だけ) |
+| 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
+| 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を `dotfiles-agy.exe agy-hook` で部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
+| 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
+| 50 | `agy-skills` | claude-skills の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ junction し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する ([後述](#antigravity-agy)) | `windowsAgy` と `claudePrivateSkills` | 有る (Windows だけ) |
 | 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置く)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る (Windows だけ) |
@@ -848,6 +854,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 96 | `openssh` | `Install-OpenSSH.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ。`onePassword` が off のホストは `-NoOnePassword` を付けて流し、1Password の SSH agent の案内を出さない ([OpenSSH](#openssh)) | `windowsOpenssh` | 有る |
 | 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。受け持ちが runner のホストでは、先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを置く (受け持ちが WSL のホストは、鍵の写しは WSL の setup が置き、ユーザーと送り元は既定) | `windowsSshd` | 有る |
 | 96 | `tailscale` | `Install-Tailscale.ps1`: 入っていなければ入れる (UAC)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsTailscale` | 有る |
+| 97 | `agy` | `Install-Agy.ps1`: 入っていなければ入れる (UAC は出ない)。古いときは知らせるだけ (自己更新で固定版より新しければ揃っている扱い。[Antigravity (agy)](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
 | 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る (Windows だけ) |
 | 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (winget の portable を昇格せずに入れる。`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) が無い形は入れ直し、hardlink の形では同梱の rg の置き場所をユーザーの PATH に足す。昇格した会話で winget が 1.30 以降か、開発者モードが off で winget が 1.29 以前なら入れずに知らせる。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る (Windows だけ) |
@@ -860,6 +867,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `starship` | `Install-Starship.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の starship が入っていれば入れずに、外し方を知らせる。[starship](#starship)) | いつも | 有る (Windows だけ) |
 | 97 | `t3-code` | `Install-T3Code.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsT3Code` | 有る (Windows だけ) |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
+| 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `privateRepos`) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る (Windows だけ) |
@@ -3449,9 +3457,9 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1` と、winget の portable の
-  道具の共通の枠 `win/winget/WingetPortable.ps1` など 8 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
-  ps1 の数 (bootstrap と合わせて 9 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
+  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1` と、winget の portable の
+  道具の共通の枠 `win/winget/WingetPortable.ps1` など 9 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
+  ps1 の数 (bootstrap と合わせて 10 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
 - `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 が読む。変えるときは
@@ -5053,6 +5061,34 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   締めの行 (`⚠️ ` で始まる行) は、WSL の wrapper が枠に入れるときに落とす (下に出す揃えるコマンドと重なるので)
 - tailnet へのログインの案内は、入れ終えたときに ps1 が 1 行出す (wrapper と runner は重ねて出さない)
 - winget やファイルに触る本物の部分は、実機で `-Check` と本番を打って確かめる
+
+## Antigravity (agy)
+
+`agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.5.14`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
+
+- 入れるのは Windows の runner だけ (WSL の setup には `bootstrap-windows-agy.sh` を置かない)。minimum では既定で off。有効にするホストは `win/hosts/<ユーザー>@<PC>.toml` の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsAgy = true
+  ```
+
+- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
+  - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/claude/CLAUDE.md` 共通節 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の junction (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
+  - `agy-skills` (50、`windowsAgy` と `claudePrivateSkills`): `claude-skills/skills/` の junction と、`claude-skills/rules/*.md` の Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除
+  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他キーと順序を維持、変更時のみバックアップ)
+  - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
+  - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
+  - `agy-hc-skill`・`agy-herdr-app-skill` (98、`windowsAgy` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を生成
+- 起動略語/関数 `a` (`win/powershell/dotfiles.ps1`) は `agy-git --dangerously-skip-permissions --remote-control` を呼ぶ (`agy-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `agy.exe` を起動する)。
+
+### Antigravity (agy) の新しい版が出たとき
+
+新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --dates agy` で確認できる (`Google.AntigravityCLI` の `winget-pkgs` 掲載から 7 日以上経った最新の版を選ぶ)。上げるときは `win/agy/Install-Agy.ps1` の `-Version` の既定値と上の「今は」を更新し、`Install-Agy.Tests.ps1` を流す:
+
+```sh
+nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/agy/Install-Agy.Tests.ps1
+```
 
 ## T3 Code
 

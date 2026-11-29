@@ -26,8 +26,12 @@ pub struct ToolSkillSpec {
     pub official: &'static str,
     /// 頭のファイル (repo の中。`/` 区切り)
     pub head: &'static str,
-    /// `~/.claude/skills/` の下のディレクトリの名前 (frontmatter の name と同じ)
+    /// 置き先スキルの親ディレクトリ (`%USERPROFILE%` からの相対。`/` 区切り)
+    pub skills_root: &'static str,
+    /// `skills_root` の下のディレクトリの名前 (frontmatter の name と同じ)
     pub dir: &'static str,
+    /// 有効条件の gate
+    pub gate: Gate,
     pub title: &'static str,
 }
 
@@ -37,7 +41,9 @@ pub const SPECS: &[ToolSkillSpec] = &[
         program: "hc",
         official: "Programs/herdr-core/hc.exe",
         head: "nix/pkgs/herdr-core/claude-skill-head.md",
+        skills_root: ".claude/skills",
         dir: "hc",
+        gate: Gate::Tool("windowsHerdr"),
         title: "hc の skill (~/.claude/skills/hc/SKILL.md) を hc --skill から作る",
     },
     ToolSkillSpec {
@@ -45,8 +51,30 @@ pub const SPECS: &[ToolSkillSpec] = &[
         program: "herdr-app",
         official: HERDR_APP_OFFICIAL,
         head: "win/herdr-app/claude-skill-head.md",
+        skills_root: ".claude/skills",
         dir: "herdr-app",
+        gate: Gate::Tool("windowsHerdr"),
         title: "herdr-app の skill (~/.claude/skills/herdr-app/SKILL.md) を herdr-app --skill から作る",
+    },
+    ToolSkillSpec {
+        id: "agy-hc-skill",
+        program: "hc",
+        official: "Programs/herdr-core/hc.exe",
+        head: "nix/pkgs/herdr-core/claude-skill-head.md",
+        skills_root: ".gemini/config/skills",
+        dir: "hc",
+        gate: Gate::AllTools(&["windowsAgy", "windowsHerdr"]),
+        title: "Antigravity (agy) 向けの hc skill (~/.gemini/config/skills/hc/SKILL.md) を hc --skill から作る",
+    },
+    ToolSkillSpec {
+        id: "agy-herdr-app-skill",
+        program: "herdr-app",
+        official: HERDR_APP_OFFICIAL,
+        head: "win/herdr-app/claude-skill-head.md",
+        skills_root: ".gemini/config/skills",
+        dir: "herdr-app",
+        gate: Gate::AllTools(&["windowsAgy", "windowsHerdr"]),
+        title: "Antigravity (agy) 向けの herdr-app skill (~/.gemini/config/skills/herdr-app/SKILL.md) を herdr-app --skill から作る",
     },
 ];
 
@@ -96,8 +124,7 @@ impl Step for ToolSkill {
             // herdr-app と herdr-core を入れる手順 (97) の後
             order: 98,
             title: self.0.title,
-            // Linux の hc の skill は herdr-core を入れるホスト (dotfiles.herdrCore.enable) に張る
-            gate: Gate::Tool("windowsHerdr"),
+            gate: self.0.gate,
             ported: true,
             windows_only: true,
         }
@@ -172,12 +199,7 @@ impl Step for ToolSkill {
             }
             return vec![o];
         }
-        let dir = ctx
-            .roots
-            .user_profile
-            .join(".claude")
-            .join("skills")
-            .join(s.dir);
+        let dir = join_segments(&ctx.roots.user_profile, s.skills_root).join(s.dir);
         if is_link(&dir) {
             return vec![Outcome::new(
                 Kind::Manual,
@@ -197,7 +219,7 @@ impl Step for ToolSkill {
             mode,
             &dir.join("SKILL.md"),
             desired.as_bytes(),
-            &format!("~/.claude/skills/{}/SKILL.md", s.dir),
+            &format!("~/{}/{}/SKILL.md", s.skills_root, s.dir),
         )]
     }
 }

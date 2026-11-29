@@ -127,6 +127,11 @@ name = "win-codex"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/codex/Install-Codex.Tests.ps1"]
 when = ["win/codex/", "win/winget/"]
 
+[[checks]]
+name = "win-agy"
+run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/agy/Install-Agy.Tests.ps1"]
+when = ["win/agy/"]
+
 # bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) の版は、どれも win/bootstrap/Install-Bootstrap.ps1 の param の既定値
 [[checks]]
 name = "win-bootstrap"

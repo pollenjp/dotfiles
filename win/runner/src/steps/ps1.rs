@@ -1044,6 +1044,57 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // Antigravity (agy。Google のコーディング エージェントの CLI。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsAgy で
+    // on/off (minimum では off)。winget の portable (Google.AntigravityCLI) を固定した版で入れる (UAC を出さない)。agy は自動更新で置き場の
+    // agy.exe を自分で書き換えるため、入っている版の方が新しいときは ps1 が 0 を返し (下げない)、runner は入っていないときだけ -IfMissing で
+    // 入れて上げない (Policy::Warn)。昇格した会話で winget が 1.30 以降なら入れずに知らせる
+    Ps1Spec {
+        id: "agy",
+        windows_only: true,
+        order: 97,
+        title: "Antigravity (agy) を固定した版 (portable) で入れる (ずれていても上げない)",
+        gate: Gate::Tool("windowsAgy"),
+        script: "win/agy/Install-Agy.ps1",
+        command: "Install-Agy",
+        subject: "Windows の Antigravity (agy)",
+        package: "Antigravity (agy) (winget の Google.AntigravityCLI)",
+        header: Header::Contains("Antigravity (agy) (winget の Google.AntigravityCLI"),
+        check_secs: 120,
+        install_secs: 1800,
+        policy: Policy::Warn,
+        uac: false,
+        ok_text: "Windows の Antigravity (agy) は、dotfiles で固定した版以上で入っています。",
+        installed: &["Windows に Antigravity (agy) を入れました。"],
+        synced: &[],
+        manual_fix: &[
+            "揃えるには、昇格していない PowerShell で Install-Agy を打つ (入れ替えるときは、動いている agy を先に終わらせる。runner は上げない: agy は自動更新で自分で上がる)",
+        ],
+        sync_fix: &[
+            "入れるには、昇格していない PowerShell で Install-Agy を打つか、dotfiles apply --steps agy を流し直す",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: Some("winget show --versions に無い"),
+        output_fixes: &[
+            elevated_fix!("Antigravity (agy)", "agy"),
+            (
+                "PATH の agy が winget の portable のものではない",
+                "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Antigravity (agy)」)",
+            ),
+            (
+                "agy が PATH に見つからない",
+                "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Antigravity (agy)」)",
+            ),
+        ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
 ];
 
 /// herdr の Herdr.Herdr.Preview を外す手順 (Install-Herdr.ps1 の締めの行と同じ中身)
@@ -2676,7 +2727,8 @@ mod tests {
                 "ghq",
                 "fzf",
                 "starship",
-                "codex"
+                "codex",
+                "agy"
             ]
         );
         let framed: Vec<&str> = SPECS

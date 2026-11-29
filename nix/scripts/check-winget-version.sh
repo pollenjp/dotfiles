@@ -153,7 +153,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
 
-  名前: openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・git・gh・pwsh・vs-buildtools・rustup
+  名前: openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・git・gh・pwsh・vs-buildtools・rustup
   ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
   win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
@@ -378,6 +378,18 @@ case ${name} in
     upgrade_before='変更点を読み、'
     upgrade_after=''
     # GitHub (openai/codex) の release にも winget に載らない版 (0.35.0・0.43.0 など) があるので比べず、winget-pkgs に載った日から数える
+    dates_from=winget
+    ;;
+  agy)
+    title='Windows の Antigravity (agy)'
+    ps1_name=Install-Agy.ps1
+    version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+    version_example=1.5.14
+    readme_section='Antigravity (agy) の新しい版が出たとき'
+    search_word=AntigravityCLI
+    upgrade_before='変更点を読み、'
+    upgrade_after=''
+    # Antigravity CLI は GitHub の release を出さないため、winget-pkgs に載った日から数える
     dates_from=winget
     ;;
   git)

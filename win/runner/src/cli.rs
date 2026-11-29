@@ -43,6 +43,11 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
   dotfiles-win claude-statusline                          Claude Code の status line (同じ口)
+  dotfiles-win agy-hook <名前>                            Antigravity (agy) の PreToolUse hook (stdin の camelCase JSON を読む。
+                                                          agy-files が写した %USERPROFILE%\\.gemini\\config\\hooks\\dotfiles-agy.exe を hooks.json が呼ぶ口)
+  dotfiles-win agy-statusline                             Antigravity (agy) の status line (同じ口)
+  agy-git.exe [引数…]                                     この exe の写し (agy-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
+                                                          git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して agy.exe を起こす
   claude-<名前>.exe [引数…]                               この exe の写し (claude-accounts が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           CLAUDE_CONFIG_DIR を %USERPROFILE%\\.claude-<名前> にして claude.exe を起こす
                                                           (token のアカウントは token のファイルの token を渡す)
@@ -293,18 +298,30 @@ fn command_name(c: Command) -> &'static str {
 pub fn main(args: Vec<String>) -> i32 {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    // claude-files が写した hook の口 (dotfiles-claude.exe) は、hook と status line だけを受ける (古い写しで runner を流さない)
-    let hook_exe = std::env::args_os()
+    // claude-files / agy-files が写した hook の口 (dotfiles-claude.exe / dotfiles-agy.exe) は、hook と status line だけを受ける
+    let exe_stem = std::env::args_os()
         .next()
         .and_then(|a| {
             Path::new(&a)
                 .file_stem()
-                .map(|s| s.to_string_lossy().eq_ignore_ascii_case("dotfiles-claude"))
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
         })
-        .unwrap_or(false);
+        .unwrap_or_default();
+    let hook_exe = exe_stem == "dotfiles-claude";
+    let agy_exe = exe_stem == "dotfiles-agy";
     if let Some(code) = claude_entry(
         &args,
         hook_exe,
+        &mut std::io::stdin().lock(),
+        &RealSys,
+        &mut stdout.lock(),
+        &mut stderr.lock(),
+    ) {
+        return code;
+    }
+    if let Some(code) = agy_entry(
+        &args,
+        agy_exe,
         &mut std::io::stdin().lock(),
         &RealSys,
         &mut stdout.lock(),
@@ -360,6 +377,56 @@ pub fn claude_entry(
             let _ = writeln!(
                 err,
                 "!! この exe は Claude Code の hook と status line の口 (claude-hook・claude-statusline) です。runner は PowerShell の dotfiles 関数で流してください (何もしていません)"
+            );
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+/// Antigravity (agy) の hook と status line の口 (`agy-hook <名前>`・`agy-statusline`)。
+/// `agy_exe` (`dotfiles-agy.exe`) では他のコマンドを流さない。終了コードは常に 0。
+pub fn agy_entry(
+    args: &[String],
+    agy_exe: bool,
+    stdin: &mut dyn std::io::Read,
+    sys: &dyn Sys,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<i32> {
+    let mut read_stdin = || {
+        let mut buf = Vec::new();
+        let _ = stdin.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    };
+    match args.first().map(String::as_str) {
+        Some("agy-hook") => {
+            let input = read_stdin();
+            match args.get(1) {
+                Some(name) if args.len() == 2 => {
+                    let answer = crate::hooks::agy::run(name, &input, sys);
+                    let _ = out.write_all(answer.as_bytes());
+                }
+                _ => {
+                    let _ = writeln!(
+                        err,
+                        "agy-hook: hook の名前を 1 つ渡してください ({})",
+                        crate::hooks::agy::NAMES.join("・")
+                    );
+                    let _ = out.write_all(crate::hooks::agy::ALLOW_JSON.as_bytes());
+                }
+            }
+            Some(0)
+        }
+        Some("agy-statusline") => {
+            let input = read_stdin();
+            let _ = out.write_all(crate::hooks::statusline::line(&input, sys).as_bytes());
+            Some(0)
+        }
+        _ if agy_exe => {
+            let _ = writeln!(
+                err,
+                "!! この exe は Antigravity (agy) の hook と status line の口 (agy-hook・agy-statusline) です。runner は PowerShell の dotfiles 関数で流してください (何もしていません)"
             );
             Some(0)
         }
@@ -812,6 +879,48 @@ mod tests {
         }
         assert_eq!(call(&["check"], false, "").0, None);
         assert_eq!(call(&[], false, "").0, None);
+    }
+
+    /// Antigravity (agy) の hook と status line の口: 常に終了コード 0、hook は JSON を返し、dotfiles-agy.exe では runner を流さない
+    #[test]
+    fn agy_entry_points() {
+        let sys = crate::testutil::FakeSys::new(|_| unreachable!());
+        let call = |args: &[&str], agy_exe: bool, stdin: &str| {
+            let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = agy_entry(
+                &args,
+                agy_exe,
+                &mut stdin.as_bytes(),
+                &sys,
+                &mut out,
+                &mut err,
+            );
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let gist = r#"{"cwd":"/w","toolCall":{"name":"run_command","args":{"CommandLine":"gh gist create a.txt"}}}"#;
+        let (code, out, _) = call(&["agy-hook", "gist-guard"], true, gist);
+        assert_eq!(code, Some(0));
+        assert!(out.contains("\"deny\""), "{out}");
+        let (code, out, err) = call(&["agy-hook"], true, gist);
+        assert_eq!(code, Some(0));
+        assert_eq!(out, crate::hooks::agy::ALLOW_JSON);
+        assert!(err.contains("docs-guard"), "{err}");
+        let (code, out, _) = call(
+            &["agy-statusline"],
+            true,
+            "{\"model\": {\"display_name\": \"Gemini\"}}",
+        );
+        assert_eq!(code, Some(0));
+        assert!(out.contains("Gemini") && !out.ends_with('\n'), "{out:?}");
+        let (code, out, err) = call(&["apply"], true, "");
+        assert_eq!((code, out.as_str()), (Some(0), ""));
+        assert!(err.contains("dotfiles 関数"), "{err}");
+        assert_eq!(call(&["check"], false, "").0, None);
     }
 
     mod release {

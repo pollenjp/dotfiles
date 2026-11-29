@@ -1,0 +1,16 @@
+# ユーザーレベルの指示
+
+この PC は Windows (Antigravity CLI `agy` は Windows のネイティブ実行ファイルとして動く)。`%USERPROFILE%\.gemini\` の `AGENTS.md`・
+`config\skills\`・`config\rules\`・`config\hooks\`・`config\hooks.json` の `dotfiles-*` キー、および `antigravity-cli\settings.json` の
+`statusLine` は、dotfiles の Windows の runner (`win/runner/`。PowerShell の `dotfiles apply`) が配ったもの。Nix (home-manager) と
+`~/dotfiles/setup` は無い。
+
+- 直接編集せず、repo の側を直して PR にする (repo の作業は Linux の子に任せる)。merge の後、Windows の clone
+  (`%USERPROFILE%\ghq\github.com\pollenjp\<repo>`) を pull して `dotfiles apply` で配り直す
+- この `AGENTS.md` は組み立てた写し。直すのは dotfiles の `nix/files/claude/CLAUDE.md` (共通の部分) か `win/agy/AGENTS.windows.md`
+  (この冒頭)。`config\skills\` は dotfiles と claude-skills の clone への junction、`config\rules\` は変換済みコピーで、runner が写したコピーを
+  変えると次の apply が衝突として知らせる
+- hook と status line は、runner が写した `config\hooks\dotfiles-agy.exe` が動かす。入れたのは Linux の guard のうち Windows 向けの 4 件だけ
+  (下の節が名指す `~/.claude/hooks/*.sh` は Linux の形。どれを入れたかは dotfiles の `win/README.md` の「Antigravity (agy) の設定」)
+- `a` / `agy-git` 経由で起動した Antigravity の git は、ラッパーの `GIT_CONFIG_*` と `GCM_INTERACTIVE=never` で commit・tag を無署名にし、
+  GitHub へは gh の資格情報 (HTTPS) で通す (1Password の SSH の鍵を使わない)。GitHub の操作は gh で打つ

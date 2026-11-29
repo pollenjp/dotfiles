@@ -1566,6 +1566,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
 | `dotfiles.herdrCore.enable`（`modules`） | グループ all の Linux なら `true`（minimum では `false`） | herdr-core (hc) を入れる Linux のマシンは `true`（all で入れないなら `false`。releases.herdr.dev から落とせないときに switch を止めないためにも使える。[herdr-core (hc) を Nix で入れる](#herdr-core-hc-を-nix-で入れる)） |
 | `dotfiles.cursorAgent.enable`（`modules`） | `false`（minimum では入れない） | Cursor の CLI（`cursor-agent`）を使うマシンだけ `true`（[`cursor-agent` も mise に置いている理由](#cursor-agent-も-mise-に置いている理由)） |
+| `dotfiles.agy.enable`（`modules`） | `false`（minimum では入れない） | Google の Antigravity CLI（`agy`）と `~/.gemini/` のグローバル設定・`agy-git`・略語 `a` を使うマシンだけ `true`（[Antigravity (`agy`) の設定と導入](#antigravity-agy-の設定と導入)） |
 
 - 前の雛形（ADR 007〜026 の版）は、登録簿のホストにも当たる「このマシンだけの設定」（`local`。`dotfiles.lib.hostsWith [ local ]` で
   当てる）を持っていた。今の雛形は持たない: 登録した PC では使われず、登録していない PC の値は足したホストに書けば足りる。
@@ -5798,6 +5799,22 @@ install が落ちたら宣言を前の中身に戻し（無かったなら消し
   ```sh
   mise uninstall --all cursor-agent
   ```
+
+### Antigravity (`agy`) の設定と導入
+
+Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの頻度が `flake.lock` の更新周期に合わないため、
+`bootstrap-mise.sh` が `aqua:google-antigravity/antigravity-cli` を `claude` と同じ猶予（1d）で `mise use -g` する。
+既定（`minimum`）では入れず、ホストで `dotfiles.agy.enable = true` を指定したマシンだけに入れる。
+
+- 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
+  - `~/.gemini/AGENTS.md`: `files/agy/AGENTS.head.md` + `files/claude/CLAUDE.md` の最初の `## ` 以降 (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
+  - `~/.gemini/config/skills/`: 公開 skill（`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外）と `herdr` / `hc` skill
+  - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
+  - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a` は `agy-git --dangerously-skip-permissions --remote-control` を呼ぶ
+- 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
+  - `bootstrap-agy-skills.sh` (order 55): `claude-skills/skills/` の symlink（無効 skill 除外・掃除）と `claude-skills/rules/*.md` の Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）
+  - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
 
 ### python3 と uv
 

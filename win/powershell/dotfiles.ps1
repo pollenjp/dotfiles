@@ -42,6 +42,12 @@ function c { claude --dangerously-skip-permissions --effort max --model claude-o
 # 並びだけが違う) で起こし、cs の後ろの引数は組み立てた引数の後ろにそのまま付く。WSL の fish の abbr と bash の alias の cs、下の略語の表 ($DotfilesAbbr) の cs と同じ中身にそろえる。
 function cs { claude-selector @args }
 
+# Antigravity (agy)。WSL の fish の abbr と bash の alias の a、下の略語の表 ($DotfilesAbbr) の a と同じ中身にそろえる。
+# agy-git (runner の手順 agy-files が %LOCALAPPDATA%\dotfiles\bin に置く) 経由で git の環境変数だけを agy へ渡し、
+# 権限の確認を飛ばして Remote Control を有効にする (--remote-control は Go の bool flag なので末尾に = を付けない。
+# モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない)。
+function a { agy-git --dangerously-skip-permissions --remote-control @args }
+
 # 略語の展開 (WSL の fish の abbr に似せる)。上の e・h・hss … c・cs を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
 #
@@ -62,6 +68,7 @@ $DotfilesAbbr.Add('hsvstop', 'herdr server stop')
 $DotfilesAbbr.Add('hr', 'herdr --remote')
 $DotfilesAbbr.Add('c', 'claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=')
 $DotfilesAbbr.Add('cs', 'claude-selector')
+$DotfilesAbbr.Add('a', 'agy-git --dangerously-skip-permissions --remote-control')
 
 # 入力行 $Line のカーソル $Cursor の直前で終わる語が、コマンドの名前の位置にあり表 $Table にあれば、置き換える所 (Start・Length) と
 # 中身 (Text) を返す (広げないなら何も返さない)。コマンドの位置かは構文で見る: 行を PowerShell の Parser で読み、名前がカーソルの
@@ -297,6 +304,12 @@ function Install-WinGet { & "$HOME\.config\powershell\Install-WinGet.ps1" @args 
 # WinGet\Links に置く symlink か、開発者モードが off のときに winget 1.30 が置き場所に置く codex.exe の hardlink のどちらでもよく、どちらも
 # 無い形で入っていれば入れ直す。入れ替えが要るときは、動いている codex を先に終わらせる (動いていると止まる)。dotfiles apply (runner の手順 codex。ホストの値の [tools] windowsCodex が on のマシンだけ) でも揃える。
 function Install-Codex { & "$HOME\.config\powershell\Install-Codex.ps1" @args }
+
+# Windows の Antigravity (agy。winget の Google.AntigravityCLI の portable) を、dotfiles で固定した版で入れる。中身は同じ場所へ配る
+# Install-Agy.ps1 (win/README.md の「Antigravity (agy)」)。-Check なら確かめるだけ。winget は昇格せずに打つ (UAC を出さない)。
+# agy は自動更新で上がるため、入っている版の方が新しくても下げない。dotfiles apply (runner の手順 agy。ホストの値の [tools] windowsAgy が
+# on のマシンだけ) は入っていないときだけ入れる。
+function Install-Agy { & "$HOME\.config\powershell\Install-Agy.ps1" @args }
 
 # ghq の repo を fzf で選び、その repo へ移る。WSL の fish の function と bash の function の cdrepo (nix/home/modules/fish.nix・bash.nix) と
 # 同じ動きにそろえる: ghq・fzf が無ければ同じ文で知らせて止まり、ghq list を fzf -1 +m (候補が 1 つならそのまま選ぶ。選べるのは 1 つ) で

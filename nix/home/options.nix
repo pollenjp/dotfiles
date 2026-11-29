@@ -13,6 +13,7 @@
 #   dotfiles.wsl.windowsFiles.typeClipboard.enable  Windows に自作の type-clipboard を固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.ntn.enable         Windows に ntn (Notion の CLI) を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.codex.enable       Windows に Codex CLI を winget で固定した版で入れるか (runner だけ。既定は all だけ on。UAC の確認は出ない)
+#   dotfiles.wsl.windowsFiles.agy.enable         Windows に Antigravity (agy) を winget で固定した版で入れ、~/.gemini/ の設定一式を置くか (runner だけ。既定は all だけ on。UAC の確認は出ない)
 #   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
@@ -51,6 +52,7 @@
 #   dotfiles.ntn.enable                          ntn (Notion CLI) を入れるか (既定は all だけ on)
 #   dotfiles.ntn.keyring                         ntn (Notion CLI) の config.json の keyring (null なら触らない。false で token を auth.json に置く)
 #   dotfiles.codex.enable                        Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の codex) を入れるか (既定は all だけ on)
+#   dotfiles.agy.enable                          Antigravity (agy) 一式 (設定・skill・rule・hook・status line・mise の agy・agy-git・abbr/alias a) を入れるか (既定は all だけ on)
 #   dotfiles.herdr.enable                        herdr (包み・ssh 先の agent の固定名・設定・abbr) を入れるか (既定は all だけ on)
 #   dotfiles.herdr.hub.enable                    herdr の集約ハブ ~/h を setup が作るか (既定は all だけ on)
 #   dotfiles.herdrCore.enable                    herdr-core (hc) を入れるか (既定は all だけ on。Linux。herdr-app が SSH でつなぐ machine の側に要る)
@@ -965,6 +967,26 @@ in
     '';
   };
 
+  options.dotfiles.agy.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = config.dotfiles.group == "all";
+    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    example = true;
+    description = ''
+      Antigravity (`agy`) 一式を入れるか。既定はグループで決まる (all なら on、minimum なら off)。minimum のホストで入れるなら、そのホストの
+      modules (dotfiles-private の `nix/hosts/<ホスト>.nix` か、ローカル flake の tmp) で true を書く。
+
+      true のとき入るもの: `~/.gemini/AGENTS.md`・`~/.gemini/config/skills/` の公開 skill・guard script と adapter・status line の script・
+      git の環境変数だけを `agy` に渡す wrapper `agy-git` (home/modules/agy.nix)、fish・bash の abbr / alias の `a`。setup の手順では、
+      mise の `agy` (`aqua:google-antigravity/antigravity-cli`。bootstrap-mise.sh) と `bootstrap-agy-*` (private な skill と rules の変換・
+      `~/.gemini/config/hooks.json` の登録・`~/.gemini/antigravity-cli/settings.json` の statusLine)。
+
+      `claude.enable = false` のホストでも単独で動く。false ならどれも入れず、setup は `bootstrap-agy-*` を飛ばして mise の agy を入れない
+      (前に入れたものは消さない)。Windows の Antigravity (`agy`) は `wsl.windowsFiles.agy.enable` (Windows の runner のホストの値では
+      `[tools] windowsAgy`)。
+    '';
+  };
+
   options.dotfiles.herdr = {
     enable = lib.mkOption {
       type = lib.types.bool;
@@ -1395,6 +1417,26 @@ in
         `[tools]` に `windowsCodex = true` を書く。winget は昇格せずに打つ (UAC の確認は出ない。win/README.md の「Codex CLI」)。
 
         false に戻しても、入れたものは消さない (runner が見なくなるだけ。消し方は win/README.md)。
+      '';
+    };
+
+    windowsFiles.agy.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows に Antigravity (`agy`。winget の `Google.AntigravityCLI` の portable) を dotfiles が固定した版で入れ、
+        `%USERPROFILE%\.gemini\` の設定一式 (`AGENTS.md`・skills・rules・`hooks.json`・`settings.json` の statusLine) と
+        `agy-git.exe` を置くマシンか。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで
+        入れるなら true を書く。
+
+        読むのは Windows の runner だけ (手順 `agy`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-settings`・`agy-hc-skill`・
+        `agy-herdr-app-skill`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の `tools.windowsAgy` に落ちる。
+        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く。
+        `agy` は自己更新で上がるため、runner は入っていないときだけ入れ、入っている版の方が新しくても下げない (win/README.md の「Antigravity (agy)」)。
+
+        false に戻しても、入れたものと設定は消さない (runner が見なくなるだけ)。
       '';
     };
 

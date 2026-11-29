@@ -133,6 +133,8 @@ let
     windowsNtn = "Win の ntn";
     codex = "Codex CLI";
     windowsCodex = "Win の Codex CLI";
+    agy = "Antigravity (agy)";
+    windowsAgy = "Win の Antigravity (agy)";
     windowsOpenssh = "Win の OpenSSH";
     windowsTailscale = "Win の Tailscale";
     windowsSshd = "Win の sshd";
@@ -155,6 +157,7 @@ let
     "opReasonSshRelay"
     "windowsNtn"
     "windowsCodex"
+    "windowsAgy"
     "windowsOpenssh"
     "windowsTailscale"
     "windowsSshd"
@@ -372,6 +375,10 @@ let
     # だけが読む switch。WSL の setup に同じ手順は無い)
     (tool "codex" "Codex CLI (OpenAI)" [ "codex" "enable" ] { })
     (windowsFilesTool "windowsCodex" "Windows の Codex CLI" "codex" { })
+    # Google の Antigravity (agy) CLI と ~/.gemini/ の設定一式。Linux は mise (aqua:google-antigravity/antigravity-cli) と
+    # home/modules/agy.nix + bootstrap-agy-*、Windows は winget (Google.AntigravityCLI) と Windows の runner の手順 agy* だけが読む switch
+    (tool "agy" "Antigravity (agy) 一式" [ "agy" "enable" ] { })
+    (windowsFilesTool "windowsAgy" "Windows の Antigravity (agy)" "agy" { })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
     # 初めから入っているので、版を上げるのは minimum の役目にしない (UAC の確認が出て、Windows Installer の不調な PC では落ちる)
     (windowsFilesTool "windowsOpenssh" "Windows の OpenSSH (固定した版)" "openssh" { })
