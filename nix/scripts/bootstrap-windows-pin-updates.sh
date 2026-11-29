@@ -56,7 +56,8 @@
 #    tailscale は group.json の tools.windowsTailscale (dotfiles.wsl.windowsFiles.tailscale.enable) が true のときだけ確かめる (前は
 #    どのグループでも既定が off だったので、ファイル・欄が無い前の世代は false と読む)。codex も同じく group.json の tools.windowsCodex
 #    (dotfiles.wsl.windowsFiles.codex.enable) が true のときだけ確かめる (入れるのは Windows の runner の手順 codex だけ。WSL の setup は
-#    入れない。dotfiles-private の docs/adr/118_codex_cli_*)。
+#    入れない。dotfiles-private の docs/adr/118_codex_cli_*)。agy も同じく group.json の tools.windowsAgy
+#    (dotfiles.wsl.windowsFiles.agy.enable) が true のときだけ確かめる (入れるのは Windows の runner の手順 agy だけ。ADR 127)。
 #    bootstrap が入れる 5 つ (git・gh・pwsh・vs-buildtools・rustup) は、Windows で bootstrap を流したマシン (windows-files.json の windowsHome の
 #    下に ghq/github.com/pollenjp/dotfiles/.git がある) だけ確かめる (入れていない道具の版を知らせない。dotfiles-private の
 #    docs/adr/058_win_runner_bootstrap_*)。ghq・fzf・starship も同じマシンだけ確かめる (入れるのは Windows の runner の手順 ghq・fzf・starship

@@ -570,6 +570,9 @@ mod tests {
     #[test]
     fn agy_git_launcher_and_env() {
         assert!(is_agy_git_exe(Path::new("agy-git.exe")));
+        assert!(is_agy_git_exe(Path::new("agy-git")));
+        assert!(is_agy_git_exe(Path::new("/opt/bin/AGY-GIT.EXE")));
+        #[cfg(windows)]
         assert!(is_agy_git_exe(Path::new(r"C:\bin\AGY-GIT.EXE")));
         assert!(!is_agy_git_exe(Path::new("dotfiles-win.exe")));
 

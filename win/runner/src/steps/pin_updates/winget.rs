@@ -1,4 +1,4 @@
-//! winget で入れるもの (openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex と、bootstrap の git・gh・pwsh・
+//! winget で入れるもの (openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy と、bootstrap の git・gh・pwsh・
 //! vs-buildtools・rustup) の、
 //! 固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` (出た日を引かない形。setup が使うもの) を写した: ps1 から固定した版と
 //! パッケージ ID を、隣の見送りの一覧から見送った版を読み、winget-pkgs の manifest のディレクトリの一覧 (`gh api repos/microsoft/winget-pkgs/contents/…`)
