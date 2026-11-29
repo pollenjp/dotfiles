@@ -1,0 +1,332 @@
+//! codex-hooks (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\hooks.json` に、
+//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の 4 つの guard を `hooks.PreToolUse` 内へ部分管理する。
+//! Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
+//!
+//! ユーザー定義の PreToolUse エントリや他イベントは `ojson` で保持し、dotfiles 管理エントリだけを差し替える。
+//! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\codex-hooks\backup\` へ退避してから原子的に書き換える。
+
+use super::codex_files::hook_exe;
+use super::{Gate, Mode, Outcome, Step, StepInfo};
+use crate::context::Ctx;
+use crate::fsutil;
+use crate::ojson::OValue;
+use crate::report::Kind;
+use std::path::{Path, PathBuf};
+
+const BACKUPS: usize = 10;
+
+/// 登録する 4 つの guard: `(matcher, guard 名)`
+pub const REGISTRATIONS: &[(&str, &str)] = &[
+    (
+        "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "docs-guard",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "xref-guard",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command|mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*",
+        "gist-guard",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "install-iac-guard",
+    ),
+];
+
+pub fn path(ctx: &Ctx) -> PathBuf {
+    ctx.roots.user_profile.join(".codex").join("hooks.json")
+}
+
+/// Windows の `cmd /c` で安全に実行できるコマンド文字列を組み立てる。
+pub fn hook_command(exe: &Path, guard: &str) -> String {
+    format!("\"{}\" codex-hook {guard}", exe.display())
+}
+
+fn is_managed_cmd(cmd: &str) -> bool {
+    cmd.contains("dotfiles-codex.exe\" codex-hook ") || cmd.contains("dotfiles-codex\" codex-hook ")
+}
+
+fn load(p: &Path) -> Result<(OValue, bool), String> {
+    let shown = p.display();
+    match std::fs::read_to_string(p) {
+        Ok(text) => match OValue::parse(&text) {
+            Ok(v @ OValue::Object(_)) => Ok((v, true)),
+            Ok(_) => Err(format!(
+                "{shown} が object でない (中身が {{…}} でない) → 手で直す"
+            )),
+            Err(e) => Err(format!("{shown} が JSON として壊れている → 手で直す ({e})")),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok((OValue::Object(Vec::new()), false))
+        }
+        Err(e) => Err(format!("{shown} が読めない ({e})")),
+    }
+}
+
+/// 既存の他キー・他イベント・ユーザー定義 PreToolUse を保持し、dotfiles 管理 4 件を反映した JSON を返す。
+pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
+    let OValue::Object(top_entries) = before else {
+        return Err("object でない (中身が {…} でない)".to_string());
+    };
+
+    let mut existing_hooks_obj: Vec<(String, OValue)> = Vec::new();
+    let mut has_hooks = false;
+    for (k, v) in top_entries {
+        if k == "hooks" {
+            has_hooks = true;
+            match v {
+                OValue::Object(m) => existing_hooks_obj = m.clone(),
+                _ => return Err("hooks が object でない".to_string()),
+            }
+        }
+    }
+
+    let mut kept_pre: Vec<OValue> = Vec::new();
+    let mut has_pre = false;
+    for (ev, val) in &existing_hooks_obj {
+        if ev == "PreToolUse" {
+            has_pre = true;
+            let OValue::Array(groups) = val else {
+                return Err("hooks.PreToolUse が配列でない".to_string());
+            };
+            for group in groups {
+                let OValue::Object(gmap) = group else {
+                    kept_pre.push(group.clone());
+                    continue;
+                };
+                let mut new_gmap = Vec::with_capacity(gmap.len());
+                let mut remaining_hooks = 0usize;
+                let mut had_hooks_arr = false;
+                for (gk, gv) in gmap {
+                    if gk == "hooks"
+                        && let OValue::Array(items) = gv
+                    {
+                        had_hooks_arr = true;
+                        let filtered: Vec<OValue> = items
+                            .iter()
+                            .filter(|item| {
+                                let cmd = match item {
+                                    OValue::Object(im) => im.iter().find_map(|(ik, iv)| {
+                                        if ik == "command"
+                                            && let OValue::String(s) = iv
+                                        {
+                                            Some(s.as_str())
+                                        } else {
+                                            None
+                                        }
+                                    }),
+                                    _ => None,
+                                };
+                                !cmd.is_some_and(is_managed_cmd)
+                            })
+                            .cloned()
+                            .collect();
+                        remaining_hooks = filtered.len();
+                        new_gmap.push((gk.clone(), OValue::Array(filtered)));
+                    } else {
+                        new_gmap.push((gk.clone(), gv.clone()));
+                    }
+                }
+                if !had_hooks_arr || remaining_hooks > 0 {
+                    kept_pre.push(OValue::Object(new_gmap));
+                }
+            }
+        }
+    }
+
+    for (matcher, guard) in REGISTRATIONS {
+        let cmd = hook_command(exe, guard);
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            ("command".to_string(), OValue::String(cmd)),
+        ]);
+        let group = OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String((*matcher).to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]);
+        kept_pre.push(group);
+    }
+
+    let mut next_hooks_obj = Vec::new();
+    for (ev, val) in existing_hooks_obj {
+        if ev == "PreToolUse" {
+            next_hooks_obj.push((ev, OValue::Array(kept_pre.clone())));
+        } else {
+            next_hooks_obj.push((ev, val));
+        }
+    }
+    if !has_pre {
+        next_hooks_obj.push(("PreToolUse".to_string(), OValue::Array(kept_pre)));
+    }
+
+    let mut next_top = Vec::new();
+    for (k, v) in top_entries {
+        if k == "hooks" {
+            next_top.push((k.clone(), OValue::Object(next_hooks_obj.clone())));
+        } else {
+            next_top.push((k.clone(), v.clone()));
+        }
+    }
+    if !has_hooks {
+        next_top.push(("hooks".to_string(), OValue::Object(next_hooks_obj)));
+    }
+
+    Ok(OValue::Object(next_top))
+}
+
+pub struct CodexHooks;
+
+impl Step for CodexHooks {
+    fn info(&self) -> StepInfo {
+        StepInfo {
+            id: "codex-hooks",
+            order: 50,
+            title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ 4 件の guard を登録する",
+            gate: Gate::Tool("windowsCodex"),
+            ported: true,
+            windows_only: true,
+        }
+    }
+
+    fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+        let p = path(ctx);
+        let shown = p.display().to_string();
+        let (before, existed) = match load(&p) {
+            Ok(v) => v,
+            Err(e) => {
+                ctx.say(format!("!! {e}"));
+                return vec![Outcome::new(Kind::Failed, e)];
+            }
+        };
+        let exe = hook_exe(ctx);
+        let after = match with_hooks(&before, &exe) {
+            Ok(v) => v,
+            Err(why) => {
+                ctx.say(format!("!! {shown}: {why}"));
+                return vec![Outcome::new(Kind::Failed, format!("{shown}: {why}"))];
+            }
+        };
+        let mut o = if existed && before.to_value() == after.to_value() {
+            ctx.say(format!("登録済みです: {shown} の dotfiles フック"));
+            Outcome::new(Kind::Ok, "hooks.json の dotfiles フックは登録済み")
+        } else {
+            let kind = if existed { Kind::Fix } else { Kind::Missing };
+            match mode {
+                Mode::Check => {
+                    ctx.say(format!("dotfiles フックを書く (apply で): {shown}"));
+                    Outcome::new(
+                        kind,
+                        "hooks.json の dotfiles フックが無い・違う → apply で書く",
+                    )
+                }
+                Mode::DryRun { .. } => {
+                    ctx.say(format!("[dry-run] dotfiles フックを書く: {shown}"));
+                    Outcome::new(kind, "[dry-run] hooks.json の dotfiles フックを書く")
+                }
+                Mode::Apply { .. } => {
+                    if existed {
+                        let dir = ctx.state_dir.join("codex-hooks").join("backup");
+                        match fsutil::backup_copy(&p, &dir, "hooks", BACKUPS) {
+                            Ok(copied) => {
+                                ctx.say(format!("前の中身を写しました: {}", copied.display()));
+                            }
+                            Err(e) => {
+                                return vec![Outcome::new(
+                                    Kind::Failed,
+                                    format!("{shown} を控えに写せないので書かない ({e})"),
+                                )];
+                            }
+                        }
+                    }
+                    match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
+                        Ok(()) => {
+                            ctx.say(format!("登録しました: {shown} の dotfiles フック (4 件)"));
+                            Outcome::new(Kind::Ok, "hooks.json の dotfiles フックを書いた")
+                        }
+                        Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
+                    }
+                }
+            }
+        };
+        if !exe.is_file() {
+            o = o.note(format!(
+                "hook の口 {} が無い。codex-files の手順が写す (dotfiles apply)",
+                exe.display()
+            ));
+        }
+        vec![o]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! ## 確かめること
+    //!
+    //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
+    //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
+    //! - 壊れた JSON は上書きせず Failed になる
+
+    use super::*;
+    use crate::host::{Groups, HostValues};
+    use crate::manifest::Roots;
+    use crate::testutil::{FakeSys, TempDir};
+
+    #[test]
+    fn manages_pretooluse_and_preserves_user_entries() {
+        let before = OValue::parse(
+            r#"{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-custom"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "\"C:\\old\\dotfiles-codex.exe\" codex-hook old-guard"}]}
+    ],
+    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "my-stop"}]}]
+  }
+}"#,
+        )
+        .unwrap();
+        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
+        let after = with_hooks(&before, exe).unwrap();
+        let v = after.to_value();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 5);
+        assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
+        assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
+        assert!(!after.to_pretty().contains("old-guard"));
+        assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+    }
+
+    #[test]
+    fn step_backs_up_and_rejects_broken_json() {
+        let t = TempDir::new("codex-hooks");
+        let run = |mode: Mode| {
+            let sys = FakeSys::new(|_| unreachable!());
+            let mut out = Vec::new();
+            let mut ctx = Ctx {
+                repo: t.path().join("dotfiles"),
+                roots: Roots::from_home(&t.path().join("home")),
+                state_dir: t.path().join("state"),
+                host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+                sys: &sys,
+                out: &mut out,
+            };
+            CodexHooks.run(&mut ctx, mode).remove(0)
+        };
+        assert_eq!(run(Mode::Check).kind, Kind::Missing);
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
+        assert_eq!(run(Mode::Check).kind, Kind::Ok);
+        assert!(!t.path().join("state/codex-hooks/backup").exists());
+
+        t.write("home/.codex/hooks.json", "{broken");
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);
+        assert_eq!(
+            std::fs::read_to_string(t.path().join("home/.codex/hooks.json")).unwrap(),
+            "{broken"
+        );
+    }
+}

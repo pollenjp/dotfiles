@@ -48,6 +48,11 @@ function cs { claude-selector @args }
 # モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない)。
 function a { agy-git --dangerously-skip-permissions --remote-control @args }
 
+# Codex CLI。WSL の fish の abbr と bash の alias の x、下の略語の表 ($DotfilesAbbr) の x と同じ中身にそろえる。
+# codex-git (runner の手順 codex-files が %LOCALAPPDATA%\dotfiles\bin に置く) 経由で git の環境変数だけを codex へ渡し、
+# 承認とサンドボックスを省略する。
+function x { codex-git --dangerously-bypass-approvals-and-sandbox @args }
+
 # 略語の展開 (WSL の fish の abbr に似せる)。上の e・h・hss … c・cs を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
 #
@@ -69,6 +74,7 @@ $DotfilesAbbr.Add('hr', 'herdr --remote')
 $DotfilesAbbr.Add('c', 'claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=')
 $DotfilesAbbr.Add('cs', 'claude-selector')
 $DotfilesAbbr.Add('a', 'agy-git --dangerously-skip-permissions --remote-control')
+$DotfilesAbbr.Add('x', 'codex-git --dangerously-bypass-approvals-and-sandbox')
 
 # 入力行 $Line のカーソル $Cursor の直前で終わる語が、コマンドの名前の位置にあり表 $Table にあれば、置き換える所 (Start・Length) と
 # 中身 (Text) を返す (広げないなら何も返さない)。コマンドの位置かは構文で見る: 行を PowerShell の Parser で読み、名前がカーソルの

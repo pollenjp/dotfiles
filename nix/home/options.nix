@@ -284,7 +284,7 @@ in
 
         1 つの値から 2 つが決まる (home/modules/claude.nix):
 
-        - `~/.claude/CLAUDE.md` の「タスク管理」の節 (files/claude/CLAUDE.dev-tracker.md)。
+        - `~/.claude/CLAUDE.md`・`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md` の「タスク管理」の節 (files/agents/INSTRUCTIONS.dev-tracker.md)。
           false なら連結しない。節だけが残ると Claude が無い skill を探しに行くため
         - `~/.local/state/dotfiles/claude-skill-overrides.json` の値 ("on" / "off")。
           nix/scripts/bootstrap-claude-skill-overrides.sh がこれを

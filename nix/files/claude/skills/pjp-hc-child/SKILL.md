@@ -79,10 +79,10 @@ ID を頭に付けるなら、その分を引く)。ハブの会話の始めの�
 
 ```text
 pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
-              [--cli claude|agy] [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
+              [--cli claude|agy|codex] [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
 ```
 
-- **子の CLI (`--cli`):** `claude` か `agy` (Antigravity CLI)。省略すると、親の端末が Antigravity (`status.app == "antigravity"` または前面プロセスが `agy` / `agy.exe`) なら `agy`、それ以外は `claude` になる。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`--pack`・`--synced` は標準で progressive disclosure のため無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (細部は `references/delegate.md`)
+- **子の CLI (`--cli`):** `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると、親の端末の CLI (`agy` / `codex` / `claude`) を引き継ぐ。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (細部は `references/delegate.md`)
 
 - **子のマシン:** `--on` を省くと (hub.toml の `default_machine` も無ければ) 自動で選ぶ: `hc machine ls` の SSH 先の
   Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB 以上で、ハブと同じアカウントの用意がある所)
@@ -205,18 +205,20 @@ space を残して進む)。
   `pjp mark video --help`)。hc の端末の外では、どれも何もせずに終わる。`pjp mark show` が、その端末と子孫の動画を並べる。解説動画を
   作る・見る流れは、解説動画を使うホストの足し分の skill (`pjp-hc-child-private`。skill の一覧にあれば) の手
 
+<!-- @agent: claude -->
 ## pack
 
 子の `--settings` の JSON は `pjp child new --pack <pack>` が作る (中身は `pjp pack settings <pack>…` と同じ)。pack と
 skill の今の組は `pjp pack list`、割り当てと入口の目録の食い違いは `pjp pack check` (どちらも `~/.claude/skills` を見る)。
 `pjp pack` は旧 herdr の `pack.sh` (`pjp-herdr-other-repo` の `pack.py`) の移植で、出力は同じ。
+<!-- @end -->
 
 ## 道具を直したら
 
 dotfiles の `nix/pkgs/pjp-tools` で `nix develop ../..#pjp-tools --command cargo test --workspace` (Windows は CI の workflow
 pjp-tools。`pjp child` の試験は hc・herdr-app・gh を偽物にして打つ形を見る)。`pjp pack` は pjp-herdr-other-repo の pack.py
-(claude-skills) の移植なので、pack.py を直したら `pjp pack` (`crates/pjp-hc-child/src/pack/`) にも同じ直しを入れる (pack.py との
-突き合わせの試験は claude-skills の側にあり、dotfiles には写していない)。
+(`agent-skills-private` / 旧 `claude-skills`) の移植なので、pack.py を直したら `pjp pack` (`crates/pjp-hc-child/src/pack/`) にも同じ直しを入れる (pack.py との
+突き合わせの試験は `agent-skills-private` の側にあり、dotfiles には写していない)。
 
 本物の hc で試すときは、ユーザーの core と herdr-app に触らない。`HC_TERMINAL_ID`・`HC_SCOPE`・`HC_TERMINAL_SOCKET` を外し、
 自分専用の `HC_SESSION` と一時の `HOME`・`XDG_*` (`XDG_RUNTIME_DIR` は socket のために短いパス) で `hc server start` した

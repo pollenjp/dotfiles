@@ -25,14 +25,25 @@
 # BOM 付きの UTF-8 で保存すること。Windows PowerShell 5.1 でも動かす (7 にしか無い書き方を使わない。Invoke-DotfilesSelfUpdate.Tests.ps1 が見る)。
 # dot-source したとき (テスト) は関数だけを読み、本体は走らせない (末尾)。
 
-# 進める clone (bootstrap の Get-RepoTargets -Private と同じ 3 つ。runner と pjp が読む)。進める順に並べる
+# 進める clone (bootstrap の Get-RepoTargets -Private と同じ 3 つ。runner と pjp が読む)。進める順に並べる。
+# agent-skills-private が存在すればそれを、無ければ claude-skills を対象にする (Resolve-DotfilesCloneNames)。
 function Get-DotfilesCloneNames {
     @('dotfiles', 'dotfiles-private', 'claude-skills')
 }
 
+# 置き場の状態を見て、3 つ目の private skills repo の名前を解決する (agent-skills-private 優先、無ければ claude-skills)
+function Resolve-DotfilesCloneNames {
+    param([string]$Root)
+    $skillsName = 'claude-skills'
+    if ($Root -and (Test-Path -LiteralPath ([IO.Path]::Combine($Root, 'agent-skills-private')) -PathType Container)) {
+        $skillsName = 'agent-skills-private'
+    }
+    @('dotfiles', 'dotfiles-private', $skillsName)
+}
+
 # private な repo の clone (無ければ「このホストでは使わない」。gh にログインできない PC には無い)
 function Get-DotfilesPrivateCloneNames {
-    @('dotfiles-private', 'claude-skills')
+    @('dotfiles-private', 'agent-skills-private', 'claude-skills')
 }
 
 # 使い方 (--help と、引数の誤りで出す)
@@ -455,7 +466,7 @@ function Invoke-DotfilesSelfUpdate {
         Write-DotfilesLine (Get-DotfilesSelfUpdateHeading -HaveGh ([bool]$gh))
     }
     $results = @()
-    foreach ($name in @(Get-DotfilesCloneNames)) {
+    foreach ($name in @(Resolve-DotfilesCloneNames -Root $root)) {
         $watch = ''
         if ($name -ceq 'dotfiles') { $watch = 'win/powershell/dotfiles.ps1' }
         $r = Update-DotfilesClone -Name $name -Directory ([IO.Path]::Combine($root, $name)) -Git $git -GhPath $gh -DryRun:$state.DryRun -WatchPath $watch

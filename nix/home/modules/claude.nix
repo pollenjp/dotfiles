@@ -2,8 +2,8 @@
 #
 # nix/files/claude/ 配下を ~/.claude/ へ配置する。
 #
-#   files/claude/CLAUDE.md      -> ~/.claude/CLAUDE.md      (全セッションで読まれる指示)
-#   files/claude/CLAUDE.dev-tracker.md   CLAUDE.md の「タスク管理」の節。
+#   files/agents/head/linux-claude.md + files/agents/INSTRUCTIONS.md -> ~/.claude/CLAUDE.md (全セッションで読まれる指示)
+#   files/agents/INSTRUCTIONS.dev-tracker.md  「タスク管理」の節。
 #                                        dotfiles.claude.devTracker.enable のマシンでだけ
 #                                        CLAUDE.md の末尾に連結する (下記)
 #
@@ -141,15 +141,25 @@
 
 let
   claudeRoot = ../../files/claude;
+  agentsRoot = ../../files/agents;
+  agentRender = import ../../lib/agent-render.nix { inherit lib; };
   cfg = config.dotfiles.claude;
 
   # ハブと子の土台の skill (lib/groups.nix の skills の表にある skill。dotfiles-private の ADR 124)。表の道具 (Linux は herdrCore) が
-  # off のホストには置かない。claude-skills を使うホストでは ~/.claude/skills/ に張らず、名前と store のパスを claude-base-skills.tsv に
-  # 書く: claude-skills の片付けの PR までは claude-skills にも同じ名前の写しがあり、その間は claude-skills の写しを張る (dotfiles が譲る)。
-  # 張るのは scripts/bootstrap-claude-skills.sh (claude-skills に同じ名前が無ければ、この store のパスを張る)
+  # off のホストには置かない。agent-skills-private (旧 claude-skills) を使うホストでは ~/.claude/skills/ に配置せず、
+  # 名前と store のパスを claude-base-skills.tsv に書く (配置は scripts/bootstrap-claude-skills.sh)。
   groups = import ../../lib/groups.nix;
   gatedSkills = builtins.attrNames groups.skills;
   baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
+  skillsDir = claudeRoot + "/skills";
+  publicSkillNames = builtins.attrNames (
+    lib.filterAttrs (
+      name: ty: ty == "directory" && name != "README.md" && !(builtins.elem name gatedSkills)
+    ) (builtins.readDir skillsDir)
+  );
+  claudeBaseSkills = builtins.filter (
+    name: agentRender.supportsTarget "claude" (builtins.readFile (skillsDir + "/${name}/SKILL.md"))
+  ) baseSkills;
 
   # このマシンの cc-pages の port (null なら cc-pages の既定の 7777。home/modules/cc-pages.nix は config.toml を置かない)。
   # footer の cc-page の規則 (claude-footer-links.json) と status line の 📄top (statusline-command.sh) の @ccPagesPort@ を埋める
@@ -331,18 +341,20 @@ lib.mkMerge [
       # 常時トークンを消費するので最小限に留め、詳しい手順は下のフックに持たせている。
       #
       # 「タスク管理」の節 (pjp-dev-tracker skill を使えという指示) は
-      # CLAUDE.dev-tracker.md に分けてあり、dotfiles.claude.devTracker.enable の
+      # INSTRUCTIONS.dev-tracker.md に分けてあり、dotfiles.claude.devTracker.enable の
       # マシンでだけ末尾に連結する。skill を隠したマシンに節だけが残ると、Claude が
       # 無い skill を探しに行ったり、skillOverrides を外そうとしたりするため。
       #
       # 連結は「常時部分 (末尾は改行 1 つ) + 空行 + 節」で、enable = true の出力は
       # 分割前の CLAUDE.md とバイト単位で同じになる (verify: git show main:… と diff)。
       {
-        ".claude/CLAUDE.md".text =
-          builtins.readFile (claudeRoot + "/CLAUDE.md")
-          + lib.optionalString cfg.devTracker.enable (
-            "\n" + builtins.readFile (claudeRoot + "/CLAUDE.dev-tracker.md")
-          );
+        ".claude/CLAUDE.md".text = agentRender.composeInstructions {
+          target = "claude";
+          headFile = agentsRoot + "/head/linux-claude.md";
+          commonFile = agentsRoot + "/INSTRUCTIONS.md";
+          devTrackerFile =
+            if cfg.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+        };
       }
 
       # Claude Code の skillOverrides へ流す値。
@@ -694,24 +706,30 @@ lib.mkMerge [
         ".claude/skills/hc".source = hcSkill;
       })
 
-      (linkEntries "skills")
+      (agentRender.buildPublicSkills {
+        target = "claude";
+        destPrefix = ".claude/skills";
+        inherit skillsDir;
+        names = publicSkillNames;
+      })
       (linkEntries "agents")
       (linkEntries "commands")
 
-      # ハブと子の土台の skill (上の gatedSkills・baseSkills)。claude-skills を使わないホストは、ここで張る
+      # ハブと子の土台の skill (上の gatedSkills・claudeBaseSkills)。agent-skills-private を使わないホストは、ここで配置する
       (lib.mkIf (!cfg.privateSkills.enable) (
-        builtins.listToAttrs (
-          map (
-            name: lib.nameValuePair ".claude/skills/${name}" { source = claudeRoot + "/skills/${name}"; }
-          ) baseSkills
-        )
+        agentRender.buildPublicSkills {
+          target = "claude";
+          destPrefix = ".claude/skills";
+          inherit skillsDir;
+          names = claudeBaseSkills;
+        }
       ))
-      # claude-skills を使うホストは、名前と store のパスを書くだけにする (張るのは bootstrap-claude-skills.sh。表が空でも書き、外した
-      # 名前の土台のリンクを外させる)。確かめるのは tests/claude-hub-skills.nix (flake の checks)
+      # agent-skills-private を使うホストは、名前と store のパスを書くだけにする (配置は bootstrap-claude-skills.sh。表が空でも書き、外した
+      # 名前の土台の skill を外させる)。確かめるのは tests/claude-hub-skills.nix (flake の checks)
       (lib.mkIf cfg.privateSkills.enable {
         ".local/state/dotfiles/claude-base-skills.tsv".text = lib.concatMapStrings (
-          name: "${name}\t${claudeRoot + "/skills/${name}"}\n"
-        ) baseSkills;
+          name: "${name}\t${skillsDir + "/${name}"}\n"
+        ) claudeBaseSkills;
       })
     ];
   })

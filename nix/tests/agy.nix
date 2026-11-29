@@ -132,11 +132,14 @@ let
         && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker);
     }
     {
-      name = "公開 skill (pjp-nix-flake) は張られ、無効 skill (pjp-t3-hub) は張られない";
+      name = "公開 skill (pjp-nix-flake) は SKILL.md 実体配置され、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
       ok =
-        hasFile agyOnly ".gemini/config/skills/pjp-nix-flake"
-        && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub")
-        && !(hasFile agyOnly ".gemini/config/skills/README.md");
+        hasFile agyOnly ".gemini/config/skills/pjp-nix-flake/SKILL.md"
+        && !(hasFile agyOnly ".gemini/config/skills/pjp-pack-hc/SKILL.md")
+        && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub/SKILL.md")
+        && !(hasFile agyOnly ".gemini/config/skills/README.md")
+        && !(lib.hasInfix "@SKILL_DIR@" (files agyOnly).".gemini/config/skills/pjp-d3js/SKILL.md".text)
+        && !(lib.hasInfix "<!-- @agent:" (agentsText agyOnly));
     }
     {
       name = "herdr.enable と herdrCore.enable に応じて herdr / hc の skill が張られる";
@@ -147,10 +150,11 @@ let
         && (!isLinux || hasFile agyDevTracker ".gemini/config/skills/hc");
     }
     {
-      name = "privateSkills.enable = true のときは土台 skill を張らず agy-base-skills.tsv に書く";
+      name = "privateSkills.enable = true のときは土台 skill を配置せず agy-base-skills.tsv に書く (pjp-pack-hc は除外)";
       ok =
-        !(builtins.any (n: hasFile agyPrivate ".gemini/config/skills/${n}") gatedSkills)
+        !(builtins.any (n: hasFile agyPrivate ".gemini/config/skills/${n}/SKILL.md") gatedSkills)
         && hasFile agyPrivate ".local/state/dotfiles/agy-base-skills.tsv"
+        && !(lib.hasInfix "pjp-pack-hc" (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text)
         && (!isLinux || (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text != "");
     }
   ];

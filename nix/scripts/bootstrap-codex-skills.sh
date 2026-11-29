@@ -1,0 +1,508 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# Codex CLI の ~/.codex/skills/ を同期する。
+#
+# tool: codex (dotfiles.codex.enable)
+# order: 55
+#
+# ^ setup.sh が読む道具の名前と実行順。bootstrap-claude-skills.sh (既定の 50) の直後に走り、
+#   取得済みの pollenjp/agent-skills-private (旧 pollenjp/claude-skills) から codex 向けにビルド展開した
+#   skills 実体を ~/.codex/skills/ へ配置する (Codex CLI は rules/ を持たないため rules は配らない)。
+#   dotfiles.codex.enable が off のホストでは setup.sh がこの手順を飛ばす。
+#
+# 冪等。private repo が手元に無いマシンでもエラーにせず警告を出して exit 0 する。
+# macOS の /bin/bash (3.2) でも動くよう、連想配列・mapfile・名前参照は使わない。
+
+set -eu -o pipefail
+
+script_dir=$(
+  cd -- "$(dirname -- "$0")" &>/dev/null
+  pwd -P
+)
+agent_render="${AGENT_RENDER_SH:-${script_dir}/agent-render.sh}"
+
+repo_path_new="github.com/pollenjp/agent-skills-private"
+repo_path_old="github.com/pollenjp/claude-skills"
+codex_dir="${HOME}/.codex"
+skills_dest_dir="${codex_dir}/skills"
+state_dir="${HOME}/.local/state/dotfiles"
+skills_state_file="${state_dir}/codex-skills.json"
+base_file="${state_dir}/codex-base-skills.tsv"
+skills_deployed_file="${state_dir}/codex-skills.deployed.json"
+codex_dir_state_file="${state_dir}/codex-skills-dir"
+new_dir_state_file="${state_dir}/agent-skills-private-dir"
+old_dir_state_file="${state_dir}/claude-skills-dir"
+group_file="${state_dir}/group.json"
+store_dir="${NIX_STORE_DIR:-/nix/store}"
+
+dir_arg=""
+dry_run=0
+status_only=0
+
+usage() {
+  cat <<'EOS'
+Codex CLI の ~/.codex/skills/ を同期する。
+
+使い方:
+  bootstrap-codex-skills.sh              skills の展開配置を行う
+  bootstrap-codex-skills.sh --status     いま配置されている skills を見る
+  bootstrap-codex-skills.sh --dir <path> agent-skills-private (旧 claude-skills) の場所を指定する
+  bootstrap-codex-skills.sh --dry-run    変更せず、実行する内容を表示するだけ
+  bootstrap-codex-skills.sh -h, --help   これ
+
+private repo の探し方 (上から順に):
+  1. --dir
+  2. $AGENT_SKILLS_PRIVATE_DIR
+  3. $CLAUDE_SKILLS_DIR
+  4. ~/.local/state/dotfiles/agent-skills-private-dir
+  5. ~/.local/state/dotfiles/claude-skills-dir
+  6. $(ghq root)/github.com/pollenjp/agent-skills-private (または ~/ghq/...)
+  7. $(ghq root)/github.com/pollenjp/claude-skills (または ~/ghq/...)
+EOS
+}
+
+note() {
+  printf '  %s\n' "$*"
+}
+
+# 手順を止めない警告を出す。引数は 1 つが 1 行で、2 つ目からは字下げした続きの行になる。
+# setup.sh から走るときは、最後の「警告のまとめ」にも同じ行を残す (summary_warn)。
+warn() {
+  local IFS=$'\n' nl=$'\n' text
+  text="$*"
+  printf '!! %s\n' "${text//${nl}/${nl}   }" >&2
+  summary_warn "$@"
+}
+
+# setup.sh の最後の「警告のまとめ」にだけ警告を残す (その場には出さない。引数は warn と同じ)。
+# setup.sh が手順ごとに DOTFILES_SETUP_WARNINGS でファイルを渡す。単体で流したときは何もしない。
+summary_warn() {
+  [[ -n ${DOTFILES_SETUP_WARNINGS-} ]] || return 0
+  local IFS=$'\n' nl=$'\n' text
+  text="$*"
+  { printf '%s\n' "${text//${nl}/${nl}   }" >>"${DOTFILES_SETUP_WARNINGS}"; } 2>/dev/null || true
+}
+
+die() {
+  printf 'ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+run() {
+  printf '+ %s\n' "$*"
+  if [[ ${dry_run} == 1 ]]; then
+    return 0
+  fi
+  "$@"
+}
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --status) status_only=1 ;;
+    --dry-run) dry_run=1 ;;
+    --dir)
+      shift
+      [[ $# -gt 0 ]] || die "--dir にパスを渡してください"
+      dir_arg=$1
+      ;;
+    --dir=*) dir_arg=${1#*=} ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) die "知らないオプション: $1  (--help)" ;;
+  esac
+  shift
+done
+
+if ! command -v jq &>/dev/null; then
+  die "jq が見つかりません。先に home-manager switch を実行してください。"
+fi
+
+private_enabled=1
+if [[ -z ${dir_arg} && -z ${AGENT_SKILLS_PRIVATE_DIR:-} && -z ${CLAUDE_SKILLS_DIR:-} && -r ${group_file} ]]; then
+  if jq -e '.tools.claudePrivateSkills == false' "${group_file}" >/dev/null 2>&1; then
+    private_enabled=0
+  fi
+fi
+
+ghq_base() {
+  local root
+  if root=$(ghq root 2>/dev/null) && [[ -n ${root} ]]; then
+    printf '%s' "${root%/}"
+  else
+    printf '%s/ghq' "${HOME}"
+  fi
+}
+
+resolve_dir() {
+  local base saved cand
+  if [[ -n ${dir_arg} ]]; then
+    printf '%s' "${dir_arg}"
+    return 0
+  fi
+  if [[ -n ${AGENT_SKILLS_PRIVATE_DIR:-} ]]; then
+    printf '%s' "${AGENT_SKILLS_PRIVATE_DIR}"
+    return 0
+  fi
+  if [[ -n ${CLAUDE_SKILLS_DIR:-} ]]; then
+    printf '%s' "${CLAUDE_SKILLS_DIR}"
+    return 0
+  fi
+  for saved in "${new_dir_state_file}" "${old_dir_state_file}"; do
+    if [[ -r ${saved} ]]; then
+      cand=$(head -n 1 "${saved}")
+      cand=${cand%/}
+      if [[ -n ${cand} && -d ${cand} ]]; then
+        printf '%s' "${cand}"
+        return 0
+      fi
+    fi
+  done
+  base=$(ghq_base)
+  for cand in \
+    "${base}/${repo_path_new}" \
+    "${HOME}/ghq/${repo_path_new}" \
+    "${base}/${repo_path_old}" \
+    "${HOME}/ghq/${repo_path_old}"; do
+    if [[ -d ${cand} ]]; then
+      printf '%s' "${cand}"
+      return 0
+    fi
+  done
+  printf '%s/%s' "${base}" "${repo_path_new}"
+}
+
+dir=$(resolve_dir)
+dir=${dir%/}
+
+prev_dir=""
+if [[ -r ${codex_dir_state_file} ]]; then
+  prev_dir=$(head -n 1 "${codex_dir_state_file}")
+  prev_dir=${prev_dir%/}
+fi
+
+is_ours() {
+  local target=$1
+  if [[ -n ${dir} && ${target} == "${dir}/"* ]]; then
+    return 0
+  fi
+  if [[ -n ${prev_dir} && ${prev_dir} != "${dir}" && ${target} == "${prev_dir}/"* ]]; then
+    return 0
+  fi
+  return 1
+}
+
+is_base_target() {
+  [[ $1 == "${store_dir}"/????????????????????????????????-"$2" ]]
+}
+
+in_list() {
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    if [[ ${item} == "${needle}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_json_array() {
+  local file=$1 key=$2
+  [[ -r ${file} ]] || return 0
+  jq -r --arg k "${key}" '.[$k] // [] | .[] | select(type == "string")' "${file}" 2>/dev/null || true
+}
+
+disabled_skills=()
+if [[ -r ${skills_state_file} ]]; then
+  while IFS= read -r item; do
+    [[ -n ${item} ]] && disabled_skills+=("${item}")
+  done < <(read_json_array "${skills_state_file}" disabledSkills)
+else
+  disabled_skills=("pjp-t3-hub")
+fi
+
+is_disabled() {
+  in_list "$1" ${disabled_skills[@]+"${disabled_skills[@]}"}
+}
+
+base_names=()
+base_paths=()
+if [[ -r ${base_file} ]]; then
+  while IFS=$'\t' read -r base_name base_target || [[ -n ${base_name} ]]; do
+    if [[ -n ${base_name} && -n ${base_target} ]]; then
+      base_names+=("${base_name}")
+      base_paths+=("${base_target}")
+    fi
+  done <"${base_file}"
+fi
+
+base_path_of() {
+  local i
+  for ((i = 0; i < ${#base_names[@]}; i++)); do
+    if [[ ${base_names[i]} == "$1" ]]; then
+      printf '%s' "${base_paths[i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+prev_priv_skills=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_priv_skills+=("${item}")
+done < <(read_json_array "${skills_deployed_file}" skills)
+
+prev_base_skills=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_base_skills+=("${item}")
+done < <(read_json_array "${skills_deployed_file}" baseSkills)
+
+was_deployed_skill() {
+  in_list "$1" ${prev_priv_skills[@]+"${prev_priv_skills[@]}"} \
+    || in_list "$1" ${prev_base_skills[@]+"${prev_base_skills[@]}"}
+}
+
+write_skills_deployed() {
+  local priv_json base_json
+  [[ ${dry_run} == 0 ]] || return 0
+  mkdir -p "${state_dir}"
+  if ((${#cur_priv_skills[@]} == 0)); then
+    priv_json='[]'
+  else
+    priv_json=$(printf '%s\n' "${cur_priv_skills[@]}" | LC_ALL=C sort -u | jq -R . | jq -s .)
+  fi
+  if ((${#cur_base_skills[@]} == 0)); then
+    base_json='[]'
+  else
+    base_json=$(printf '%s\n' "${cur_base_skills[@]}" | LC_ALL=C sort -u | jq -R . | jq -s .)
+  fi
+  jq -n --argjson skills "${priv_json}" --argjson baseSkills "${base_json}" \
+    '{version: 1, skills: $skills, baseSkills: $baseSkills}' >"${skills_deployed_file}"
+}
+
+dest_is_nix_managed() {
+  local dest=$1 real
+  if [[ -L ${dest} ]]; then
+    real=$(readlink -f "${dest}" 2>/dev/null || true)
+    [[ ${real} == "${store_dir}/"* || ${real} == /nix/store/* ]]
+    return
+  fi
+  if [[ -d ${dest} && -L ${dest}/SKILL.md ]]; then
+    real=$(readlink -f "${dest}/SKILL.md" 2>/dev/null || true)
+    [[ ${real} == "${store_dir}/"* || ${real} == /nix/store/* ]]
+    return
+  fi
+  return 1
+}
+
+linked=0
+skipped=0
+removed=0
+cur_priv_skills=()
+cur_base_skills=()
+
+deploy_skill_one() {
+  local src=$1 name=$2 kind_tag=$3 clone_ok=$4
+  local dest="${skills_dest_dir}/${name}" target targets_str
+
+  [[ -f ${src}/SKILL.md ]] || return 0
+  if is_disabled "${name}"; then
+    return 0
+  fi
+  if ! targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null); then
+    warn "skills/${name}: metadata.pjp-targets を読めません。飛ばします (${src}/SKILL.md)。"
+    skipped=$((skipped + 1))
+    return 0
+  fi
+  if [[ " ${targets_str} " != *" codex "* ]]; then
+    return 0
+  fi
+
+  if [[ -L ${dest} ]]; then
+    target=$(readlink "${dest}")
+    if [[ ${kind_tag} == base && ${clone_ok} == 0 && ${private_enabled} == 1 ]] && is_ours "${target}"; then
+      return 0
+    fi
+    if is_ours "${target}" || is_base_target "${target}" "${name}"; then
+      run rm -f "${dest}"
+    elif dest_is_nix_managed "${dest}"; then
+      warn "skills/${name}: Nix 管理の skill と名前が衝突しています。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    else
+      warn "skills/${name}: 別の symlink が既にあります (-> ${target})。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  elif [[ -e ${dest} ]]; then
+    if dest_is_nix_managed "${dest}"; then
+      warn "skills/${name}: Nix 管理の skill と名前が衝突しています。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+    if ! was_deployed_skill "${name}"; then
+      warn "skills/${name}: 実体が既にあります。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  fi
+
+  if [[ ! -d ${skills_dest_dir} ]]; then
+    run mkdir -p "${skills_dest_dir}"
+  fi
+  if [[ ${dry_run} == 1 ]]; then
+    printf '+ bash %s build-skill --agent codex --src %s --dest %s\n' "${agent_render}" "${src}" "${dest}"
+  else
+    if ! bash "${agent_render}" build-skill --agent codex --src "${src}" --dest "${dest}"; then
+      warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  fi
+  linked=$((linked + 1))
+  if [[ ${kind_tag} == priv ]]; then
+    cur_priv_skills+=("${name}")
+  else
+    cur_base_skills+=("${name}")
+  fi
+}
+
+sync_private_skills() {
+  local src_dir="${dir}/skills" src name
+  [[ -d ${src_dir} ]] || return 0
+  for src in "${src_dir}"/*; do
+    [[ -d ${src} ]] || continue
+    name=$(basename "${src}")
+    [[ ${name} != "README.md" ]] || continue
+    deploy_skill_one "${src}" "${name}" priv 1
+  done
+}
+
+sync_base_skills() {
+  local clone_ok=$1 name path
+  [[ ${#base_names[@]} -gt 0 ]] || return 0
+  while IFS= read -r name; do
+    [[ -n ${name} ]] || continue
+    path=$(base_path_of "${name}")
+    if [[ ${clone_ok} == 1 && -e ${dir}/skills/${name} ]]; then
+      continue
+    fi
+    deploy_skill_one "${path}" "${name}" base "${clone_ok}"
+  done < <(printf '%s\n' ${base_names[@]+"${base_names[@]}"} | LC_ALL=C sort)
+}
+
+prune_skills() {
+  local prune_priv=$1 name dest target
+  [[ -d ${skills_dest_dir} ]] || return 0
+
+  if [[ ${prune_priv} == 1 ]]; then
+    for name in ${prev_priv_skills[@]+"${prev_priv_skills[@]}"}; do
+      if in_list "${name}" ${cur_priv_skills[@]+"${cur_priv_skills[@]}"} \
+        || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
+        continue
+      fi
+      dest="${skills_dest_dir}/${name}"
+      if [[ -d ${dest} && ! -L ${dest} ]]; then
+        run rm -rf "${dest}"
+        removed=$((removed + 1))
+      fi
+    done
+  fi
+
+  for name in ${prev_base_skills[@]+"${prev_base_skills[@]}"}; do
+    if in_list "${name}" ${cur_priv_skills[@]+"${cur_priv_skills[@]}"} \
+      || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
+      continue
+    fi
+    dest="${skills_dest_dir}/${name}"
+    if [[ -d ${dest} && ! -L ${dest} ]]; then
+      run rm -rf "${dest}"
+      removed=$((removed + 1))
+    fi
+  done
+
+  for dest in "${skills_dest_dir}"/*; do
+    [[ -L ${dest} ]] || continue
+    name=$(basename "${dest}")
+    target=$(readlink "${dest}")
+    if is_disabled "${name}" && { is_ours "${target}" || is_base_target "${target}" "${name}"; }; then
+      run rm -f "${dest}"
+      removed=$((removed + 1))
+      continue
+    fi
+    if [[ ${prune_priv} == 1 ]] && is_ours "${target}"; then
+      run rm -f "${dest}"
+      removed=$((removed + 1))
+    elif is_base_target "${target}" "${name}"; then
+      run rm -f "${dest}"
+      removed=$((removed + 1))
+    fi
+  done
+}
+
+show_status() {
+  local item found=0
+  printf '==> agent-skills-private / claude-skills\n'
+  note "${dir}"
+  if [[ -d ${dir} ]]; then
+    note "(存在します)"
+  else
+    note "(未取得)"
+  fi
+
+  printf '==> ~/.codex/skills\n'
+  for item in ${prev_priv_skills[@]+"${prev_priv_skills[@]}"} ${prev_base_skills[@]+"${prev_base_skills[@]}"}; do
+    found=1
+    if [[ -d ${skills_dest_dir}/${item} ]]; then
+      note "${item}"
+    else
+      note "${item}  (欠落)"
+    fi
+  done
+  if ((found == 0)); then
+    note "(このスクリプトが配置したものは無し)"
+  fi
+}
+
+if [[ ${status_only} == 1 ]]; then
+  show_status
+  exit 0
+fi
+
+if [[ ! -f ${agent_render} ]]; then
+  die "agent-render.sh が見つかりません: ${agent_render}"
+fi
+
+if [[ ${private_enabled} == 0 ]]; then
+  echo "==> private skills は無効 (claudePrivateSkills = false)"
+  sync_base_skills 0
+  prune_skills 1
+  write_skills_deployed
+  note "skills: 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
+elif [[ -d ${dir} ]]; then
+  echo "==> ~/.codex/skills/ を同期 (${dir})"
+  sync_private_skills
+  sync_base_skills 1
+  prune_skills 1
+  write_skills_deployed
+  note "skills: 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
+  if [[ ${dry_run} == 0 ]]; then
+    mkdir -p "${state_dir}"
+    printf '%s\n' "${dir}" >"${codex_dir_state_file}"
+  fi
+else
+  warn "agent-skills-private / claude-skills が見つかりません (${dir})。private な skills は同期せず続けます。" \
+    "公開 skill は Nix が配置します。private repo を取得したあとに再実行してください。"
+  cur_priv_skills=(${prev_priv_skills[@]+"${prev_priv_skills[@]}"})
+  sync_base_skills 0
+  prune_skills 0
+  write_skills_deployed
+  note "skills (土台): 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
+fi
+
+if ((skipped > 0)); then
+  warn "衝突のため飛ばした項目があります (上の !! を参照)。"
+fi

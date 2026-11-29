@@ -41,7 +41,7 @@ let
     }).config;
 
   files = cfg: cfg.home.file;
-  linked = cfg: name: (files cfg) ? ".claude/skills/${name}";
+  linked = cfg: name: (files cfg) ? ".claude/skills/${name}/SKILL.md";
   tsv = cfg: (files cfg).".local/state/dotfiles/claude-base-skills.tsv".text or null;
 
   missing = builtins.filter (

@@ -188,8 +188,18 @@ Test-Case '結果の行: 使わない clone は · で、色なし' '· claude-s
 
 # Update-DotfilesClone: private な repo の clone が無いのは使わない (unused)、dotfiles の clone が無いのは ⚠ (skipped)
 $noDir = Join-Path ([IO.Path]::GetTempPath()) ('self-update-none-' + [guid]::NewGuid())
-Test-Case 'clone が無い: dotfiles-private と claude-skills は使わない clone (unused)' 'unused unused' {
-    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
+Test-Case 'clone が無い: dotfiles-private と agent-skills-private と claude-skills は使わない clone (unused)' 'unused unused unused' {
+    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
+}
+# Resolve-DotfilesCloneNames: agent-skills-private があればそれを、無ければ claude-skills を選ぶ
+$resolveRoot = Join-Path ([IO.Path]::GetTempPath()) ('self-update-resolve-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Force -Path $resolveRoot
+try {
+    Test-Case 'clone 名の解決: 何も無ければ claude-skills' 'dotfiles dotfiles-private claude-skills' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $resolveRoot 'agent-skills-private')
+    Test-Case 'clone 名の解決: agent-skills-private があればそれを優先' 'dotfiles dotfiles-private agent-skills-private' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
+} finally {
+    Remove-Item -LiteralPath $resolveRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 Test-Case 'clone が無い: 使わない clone の文は -Private の bootstrap を指す' 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 -Private で clone する)' {
     (Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').Message

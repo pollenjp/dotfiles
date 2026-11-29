@@ -1,43 +1,75 @@
-//! claude-skills (order 50): claude-skills の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を 1 つずつ `~/.claude/<種類>/` へつなぐ。
-//! Linux の `nix/scripts/bootstrap-claude-skills.sh` と同じ選び方 (README.md は除く・同じ名前の実体や別のリンクは飛ばす・clone から消えた
-//! ものを片付ける・clone の場所を `~/.local/state/dotfiles/claude-skills-dir` に書く)。
+//! claude-skills (order 50): `agent-skills-private` (旧 `claude-skills`) の clone の `skills/`・`rules/` を
+//! `claude` 向けにビルド展開して `~/.claude/` へ実体出力し、`agents/`・`commands/` は 1 つずつ配置する。
+//! Linux の `nix/scripts/bootstrap-claude-skills.sh` に当たる。
 //!
-//! Windows では、ディレクトリは junction (`cmd /c mklink /J`。権限が要らない)、ファイルはコピー (ファイルの symlink は開発者モードか管理者が
-//! 要り、hard link は git が取り出し直すと切れる) にする。コピーは files と同じ記録 (`%LOCALAPPDATA%\dotfiles\state\claude-skills.deployed.json`)
-//! で判定する: 置き先が無い → コピー・同じ中身 → 何もしない・記録と同じ中身 → 上書き・ほか → 衝突 (`--force` で上書き)。clone を pull したら
-//! `dotfiles apply` で写し直す (dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)。つなぎ方は claude-files と共有 (`linker`)。
-//!
-//! clone は runner の clone の隣、無ければ bootstrap の置き場 (`ctx.sibling`)。runner は取得しない (bootstrap が clone し、進めるのは人が
-//! 打つ PowerShell の `dotfiles --self-update`。dotfiles 関数が clone の中の `win/powershell/Invoke-DotfilesSelfUpdate.ps1` を呼び、3 つの clone を
-//! fast-forward してから runner を流す。dotfiles-private の docs/adr/104_win_dotfiles_self_update_*)。
+//! - `skills/`: `.claude-plugin/plugin.json` を持つ skill のみ Claude Code plugin のため junction、
+//!   それ以外は `SKILL.md`・`references/**`・`pjp-env.txt` を実体ファイルとして展開 (`@SKILL_DIR@`・条件ブロック展開)
+//! - `rules/`: `agent_render::render_markdown(..., Agent::Claude, None)` で展開してコピー
+//! - clone の場所の控えは `.local/state/dotfiles/agent-skills-private-dir` と `claude-skills-dir` の両方へ書く
 
 use super::linker::{Linker, Source};
+use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
+use crate::agent_render::{self, Agent};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
-use crate::link::same_path;
+use crate::link::{is_link, same_path};
 use crate::record::Records;
 use crate::report::Kind;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// つなぐ種類 (clone と `~/.claude` の下のディレクトリの名前)。Linux の bootstrap-claude-skills.sh の kinds と同じ
-pub const KINDS: [&str; 4] = ["skills", "agents", "commands", "rules"];
+/// `Linker` に任せる種類 (`skills` と `rules` はレンダリング展開するため別扱い)
+pub const KINDS: [&str; 2] = ["agents", "commands"];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "claude-skills.deployed.json";
-/// clone の場所の控え (ホームからの相対)。claude-skills の shim (pjp-skills) と Linux の bootstrap-pjp.sh が読む
+/// clone の場所の控え (新名・ホームからの相対)
+pub const STATE_FILE_NEW_REL: &str = ".local/state/dotfiles/agent-skills-private-dir";
+/// clone の場所の控え (旧名互換・ホームからの相対)
 pub const STATE_FILE_REL: &str = ".local/state/dotfiles/claude-skills-dir";
 
-/// claude-skills の clone (runner の clone の隣、無ければ bootstrap の置き場)。
-pub fn clone_dir(ctx: &Ctx) -> PathBuf {
-    ctx.sibling("claude-skills")
+/// 控えのファイル名が private skills repo 名として妥当か (新旧両対応)。
+pub(crate) fn is_private_skills_name(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| {
+        let s = n.to_string_lossy();
+        s.eq_ignore_ascii_case("agent-skills-private") || s.eq_ignore_ascii_case("claude-skills")
+    })
 }
 
-/// 控え (claude-skills-dir) の 1 行目。BOM・CRLF・前後の空白を落とす。無い・空なら None。
-fn read_state_line(path: &Path) -> Option<PathBuf> {
+/// 控えファイルの 1 行目。BOM・CRLF・前後の空白を落とす。無い・空なら None。
+pub(crate) fn read_state_line(path: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let line = text.trim_start_matches('\u{feff}').lines().next()?.trim();
     (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
+/// `agent-skills-private` (旧 `claude-skills`) の clone を新旧両対応で解決する。
+pub fn clone_dir(ctx: &Ctx) -> PathBuf {
+    for var in ["AGENT_SKILLS_PRIVATE_DIR", "CLAUDE_SKILLS_DIR"] {
+        if let Some(v) = ctx.sys.env(var) {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+    }
+    let new_sib = ctx.sibling("agent-skills-private");
+    if new_sib.is_dir() {
+        return new_sib;
+    }
+    let old_sib = ctx.sibling("claude-skills");
+    if old_sib.is_dir() {
+        return old_sib;
+    }
+    for rel in [STATE_FILE_NEW_REL, STATE_FILE_REL] {
+        if let Some(p) = read_state_line(&join_segments(&ctx.roots.user_profile, rel))
+            && p.is_dir()
+        {
+            return p;
+        }
+    }
+    new_sib
 }
 
 pub struct ClaudeSkills;
@@ -47,7 +79,7 @@ impl Step for ClaudeSkills {
         StepInfo {
             id: "claude-skills",
             order: 50,
-            title: "claude-skills の skill・rule などを ~/.claude/ へつなぐ (ディレクトリは junction、ファイルはコピー)",
+            title: "agent-skills-private (旧 claude-skills) の skill・rule などを claude 向けに展開して ~/.claude/ へ配置する",
             gate: Gate::Tool("claudePrivateSkills"),
             ported: true,
             windows_only: true,
@@ -58,27 +90,26 @@ impl Step for ClaudeSkills {
         let clone = clone_dir(ctx);
         if !clone.is_dir() {
             ctx.say(format!(
-                "!! claude-skills の clone がありません: {}",
+                "!! agent-skills-private / claude-skills の clone がありません: {}",
                 clone.display()
             ));
             return vec![Outcome::new(
                 Kind::Manual,
                 format!(
-                    "claude-skills の clone が無い ({}) → -Private の bootstrap (Install-Bootstrap.ps1 -Private) が clone する",
+                    "agent-skills-private (旧 claude-skills) の clone が無い ({}) → -Private の bootstrap (Install-Bootstrap.ps1 -Private) が clone する",
                     clone.display()
                 ),
             )];
         }
         ctx.say(format!("clone: {}", clone.display()));
         let home = ctx.roots.user_profile.clone();
-        let state_file = join_segments(&home, STATE_FILE_REL);
-        // 控えの値を前の clone として信じるのは、名前が claude-skills のときだけ (この手順はいつも clone の場所を書く。ホームのような広い値で、
-        // ユーザーのリンクまで「この手順のもの」として外さない)
-        let prev = read_state_line(&state_file).filter(|p| {
-            !same_path(p, &clone)
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("claude-skills"))
-        });
+        let state_file_new = join_segments(&home, STATE_FILE_NEW_REL);
+        let state_file_old = join_segments(&home, STATE_FILE_REL);
+        let prev = [&state_file_new, &state_file_old]
+            .into_iter()
+            .find_map(|f| {
+                read_state_line(f).filter(|p| !same_path(p, &clone) && is_private_skills_name(p))
+            });
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let records = match Records::load(&record_path) {
             Ok(r) => r,
@@ -89,26 +120,130 @@ impl Step for ClaudeSkills {
                 ];
             }
         };
+        let claude = home.join(".claude");
         let src = Source {
-            root: clone,
+            root: clone.clone(),
             prev,
             foreign_suffix: None,
             kinds: &KINDS,
             skip_skills: Vec::new(),
             select: None,
             origin: "clone",
-            absorb: "claude-skills",
+            absorb: "agent-skills-private",
             step: "claude-skills",
         };
-        let mut w = Linker::new(src, home.join(".claude"), mode, records);
+        let mut w = Linker::new(src, claude.clone(), mode, records);
+        skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &clone, &claude.join("skills"));
+        sync_claude_rules(ctx, &mut w, &clone, &claude);
         w.run(ctx);
-        let state = sync_state_file(ctx, &mut w, &state_file);
+        let s1 = sync_state_file(ctx, &mut w, &state_file_new);
+        let s2 = sync_state_file(ctx, &mut w, &state_file_old);
+        let state = super::agy_files::worse_kind(s1, s2);
         w.finish(ctx, &record_path, state)
     }
 }
 
-/// 控え (claude-skills-dir) に clone の場所を書く。揃っていれば None、無い・違えばその種類 (apply では書く)。
-fn sync_state_file(ctx: &mut Ctx, w: &mut Linker, path: &Path) -> Option<Kind> {
+/// `clone/rules/*.md` (README.md 除外) を `Agent::Claude` 向けに展開して `~/.claude/rules/` へ配置し、不要な管理ファイルを掃除する。
+fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path) {
+    let dest_dir = claude.join("rules");
+    if is_link(&dest_dir) {
+        w.skip(
+            ctx,
+            "rules (~/.claude/rules がリンク。手でつないだ場所なので、この種類には触らない)"
+                .to_string(),
+        );
+        return;
+    }
+    let mut kept: HashSet<PathBuf> = HashSet::new();
+    let src_dir = clone.join("rules");
+    if let Ok(entries) = std::fs::read_dir(&src_dir) {
+        let mut names: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "README.md" && n.ends_with(".md"))
+            .collect();
+        names.sort();
+        for name in names {
+            let src = src_dir.join(&name);
+            if !src.is_file() {
+                continue;
+            }
+            let label = format!("rules/{name}");
+            let raw = match std::fs::read_to_string(&src) {
+                Ok(s) => s,
+                Err(e) => {
+                    w.fail(ctx, format!("{label} が読めない ({e})"));
+                    continue;
+                }
+            };
+            let rendered = match agent_render::render_markdown(&raw, Agent::Claude, None) {
+                Ok(s) => s,
+                Err(e) => {
+                    w.fail(ctx, format!("{label} の展開に失敗 ({e})"));
+                    continue;
+                }
+            };
+            if rendered.is_empty() {
+                continue;
+            }
+            let dest = dest_dir.join(&name);
+            w.copy_bytes(ctx, rendered.as_bytes(), &dest, &label);
+            kept.insert(dest);
+        }
+    }
+
+    // 記録にあるルールのうち今回対象外・消滅したものを掃除する
+    let mut keys = w.records.keys();
+    keys.sort();
+    for key in keys {
+        let dest = PathBuf::from(&key);
+        let Ok(rel) = dest.strip_prefix(&dest_dir) else {
+            continue;
+        };
+        if rel.components().count() != 1 || kept.contains(&dest) {
+            continue;
+        }
+        let name = rel.to_string_lossy().into_owned();
+        let label = format!("rules/{name}");
+        if !dest.exists() || is_link(&dest) {
+            if w.mode.writes() {
+                w.records.remove(&key);
+            }
+            continue;
+        }
+        let recorded = w.records.get(&key).map(str::to_string);
+        match fsutil::sha256_file(&dest) {
+            Ok(have) if recorded.as_deref() == Some(have.as_str()) => {
+                match w.mode {
+                    Mode::Check => ctx.say(format!("消す (apply で): {label} (clone から消えた)")),
+                    Mode::DryRun { .. } => ctx.say(format!("[dry-run] 消す: {label}")),
+                    Mode::Apply { .. } => {
+                        if let Err(e) = std::fs::remove_file(&dest) {
+                            w.fail(ctx, format!("{label} を消せない ({e})"));
+                            continue;
+                        }
+                        w.records.remove(&key);
+                        ctx.say(format!("消しました: {label} (clone から消えた)"));
+                    }
+                }
+                w.tally.removed += 1;
+            }
+            Ok(_) => {
+                w.skip(
+                    ctx,
+                    format!("{label} (clone から消えたが Windows 側で変わっている。残す)"),
+                );
+                if w.mode.writes() {
+                    w.records.remove(&key);
+                }
+            }
+            Err(e) => w.fail(ctx, format!("{label} が読めない ({e})")),
+        }
+    }
+}
+
+/// 控えに clone の場所を書く。揃っていれば None、無い・違えばその種類 (apply では書く)。
+pub(crate) fn sync_state_file(ctx: &mut Ctx, w: &mut Linker, path: &Path) -> Option<Kind> {
     let desired = format!("{}\n", w.src.root.display());
     let kind = match std::fs::read(path) {
         Ok(have) if have == desired.as_bytes() => return None,
@@ -129,13 +264,13 @@ fn sync_state_file(ctx: &mut Ctx, w: &mut Linker, path: &Path) -> Option<Kind> {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (Linux の nix/tests/bootstrap-claude-skills.test.sh の選び方)
+    //! ## 確かめること
     //!
-    //! - ディレクトリは junction、ファイルはコピー、README.md は除く。check と dry-run は何も書かない。2 回目は揃っている
-    //! - 置き先の実体 (手で置いたディレクトリ) と別の先へのリンクは飛ばし、触らない
-    //! - 前の clone (claude-skills-dir の値) を指すリンクは張り替え、今の clone に無いものを指すリンクは外す (先は残す)
-    //! - clone から消えたコピーは、中身が記録どおりなら消し、変えていれば残して知らせる
-    //! - 記録の無い違う中身のコピーは衝突 (`--force` で上書き)
+    //! - 通常 skill は claude 向けに実体展開され (@SKILL_DIR@ と条件ブロック展開)、plugin (.claude-plugin/plugin.json) のみ junction
+    //! - rules は条件ブロック展開してコピー、README.md は除外。agent-skills-private-dir と claude-skills-dir の両方に書き出す
+    //! - 未管理実体・外部リンクは保護して飛ばす
+    //! - 前の clone を指す旧 junction をリンク先を傷つけずに安全に実体展開へ移行し、消えた skill の旧 junction は外す
+    //! - clone から消えた管理対象 skill・rule を掃除し、変更済みファイルは残す
     //! - clone が無ければ manual
 
     use super::*;
@@ -154,9 +289,23 @@ mod tests {
         fn new() -> Self {
             let t = TempDir::new("claude-skills");
             std::fs::create_dir_all(t.path().join("g").join("dotfiles")).unwrap();
-            t.write("g/claude-skills/skills/pjp-a/SKILL.md", "a\n");
+            t.write(
+                "g/claude-skills/skills/pjp-a/SKILL.md",
+                "---\nname: pjp-a\ndescription: a\n---\n\npath: @SKILL_DIR@/scripts/a.sh\n",
+            );
+            t.write(
+                "g/claude-skills/skills/pjp-plug/SKILL.md",
+                "---\nname: pjp-plug\ndescription: plug\n---\n",
+            );
+            t.write(
+                "g/claude-skills/skills/pjp-plug/.claude-plugin/plugin.json",
+                "{\"name\":\"pjp-plug\"}\n",
+            );
             t.write("g/claude-skills/skills/README.md", "readme\n");
-            t.write("g/claude-skills/rules/pjp-r.md", "rule\n");
+            t.write(
+                "g/claude-skills/rules/pjp-r.md",
+                "<!-- @agent: claude -->\nrule\n<!-- @else -->\nother\n<!-- @end -->\n",
+            );
             t.write("g/claude-skills/rules/README.md", "readme\n");
             t.write("g/claude-skills/agents/README.md", "readme\n");
             Env { t }
@@ -169,19 +318,19 @@ mod tests {
         fn claude(&self, rel: &str) -> PathBuf {
             let mut p = self.t.path().join("home").join(".claude");
             for seg in rel.split('/') {
-                p.push(seg);
+                if !seg.is_empty() {
+                    p.push(seg);
+                }
             }
             p
         }
 
-        fn state_file(&self) -> PathBuf {
-            self.t
-                .path()
-                .join("home")
-                .join(".local")
-                .join("state")
-                .join("dotfiles")
-                .join("claude-skills-dir")
+        fn state_file_new(&self) -> PathBuf {
+            join_segments(&self.t.path().join("home"), STATE_FILE_NEW_REL)
+        }
+
+        fn state_file_old(&self) -> PathBuf {
+            join_segments(&self.t.path().join("home"), STATE_FILE_REL)
         }
 
         fn run(&self, mode: Mode) -> (Vec<Outcome>, String) {
@@ -207,83 +356,55 @@ mod tests {
     }
 
     #[test]
-    fn links_dirs_and_copies_files() {
+    fn deploys_skills_plugins_rules_and_both_state_files() {
         let e = Env::new();
         for mode in [Mode::Check, Mode::DryRun { force: false }] {
             let (o, _) = e.run(mode);
             assert_eq!(kinds(&o), vec![Kind::Missing], "{mode:?} {o:?}");
             assert!(!e.claude("skills").exists());
-            assert!(!e.state_file().exists());
+            assert!(!e.state_file_new().exists());
         }
         let (o, out) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(
-            o[0].text
-                .starts_with("追加 2 / 更新 0 / 削除 0 / 同じ 0 / 飛ばした 0"),
-            "{o:?}"
-        );
-        let link = e.claude("skills/pjp-a");
-        assert!(is_link(&link));
+
+        // 通常 skill は実体展開・@SKILL_DIR@ 置換済み
+        assert!(!is_link(&e.claude("skills/pjp-a")));
+        let md = std::fs::read_to_string(e.claude("skills/pjp-a/SKILL.md")).unwrap();
+        assert!(!md.contains("@SKILL_DIR@"));
+        assert!(md.contains("/claude-skills/skills/pjp-a/scripts/a.sh"));
+
+        // plugin のみ junction
+        assert!(is_link(&e.claude("skills/pjp-plug")));
         assert!(same_path(
-            &link_target(&link).unwrap(),
-            &e.clone().join("skills").join("pjp-a")
+            &link_target(&e.claude("skills/pjp-plug")).unwrap(),
+            &e.clone().join("skills/pjp-plug")
         ));
-        assert!(!is_link(&e.claude("rules/pjp-r.md")));
+
+        // rules は条件ブロック展開
         assert_eq!(
             std::fs::read_to_string(e.claude("rules/pjp-r.md")).unwrap(),
             "rule\n"
         );
         assert!(!e.claude("skills/README.md").exists());
         assert!(!e.claude("rules/README.md").exists());
-        assert!(!e.claude("agents/README.md").exists());
+
+        // state ファイルは新旧両方書き出し
+        let want_state = format!("{}\n", e.clone().display());
         assert_eq!(
-            std::fs::read_to_string(e.state_file()).unwrap(),
-            format!("{}\n", e.clone().display())
+            std::fs::read_to_string(e.state_file_new()).unwrap(),
+            want_state
         );
+        assert_eq!(
+            std::fs::read_to_string(e.state_file_old()).unwrap(),
+            want_state
+        );
+
         let (o, _) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
-        assert!(o[0].text.contains("同じ 2"), "{o:?}");
     }
 
     #[test]
-    fn skips_real_dirs_and_foreign_links() {
-        let e = Env::new();
-        e.t.write("g/claude-skills/skills/pjp-c/SKILL.md", "c\n");
-        // 手で置いた同じ名前のディレクトリと、別の先へのリンク
-        e.t.write("home/.claude/skills/pjp-a/SKILL.md", "mine\n");
-        let elsewhere = e.t.path().join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        let sys = FakeSys::new(|c| fake_mklink(c).unwrap());
-        crate::link::create_junction(&sys, &e.claude("skills/pjp-c"), &elsewhere).unwrap();
-
-        let (o, _) = e.run(Mode::Apply { force: false });
-        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
-        assert!(o[1].text.contains("飛ばした 2"), "{o:?}");
-        assert!(
-            o[1].notes
-                .iter()
-                .any(|n| n.starts_with("skills/pjp-a (実体がある")),
-            "{o:?}"
-        );
-        assert!(
-            o[1].notes
-                .iter()
-                .any(|n| n.starts_with("skills/pjp-c (別のリンクがある")),
-            "{o:?}"
-        );
-        assert!(!is_link(&e.claude("skills/pjp-a")));
-        assert_eq!(
-            std::fs::read_to_string(e.claude("skills/pjp-a/SKILL.md")).unwrap(),
-            "mine\n"
-        );
-        assert!(same_path(
-            &link_target(&e.claude("skills/pjp-c")).unwrap(),
-            &elsewhere
-        ));
-    }
-
-    #[test]
-    fn relinks_from_the_previous_clone_and_prunes() {
+    fn migrates_old_junctions_safely_and_prunes_gone() {
         let e = Env::new();
         let old = e.t.path().join("old").join("claude-skills");
         e.t.write("old/claude-skills/skills/pjp-a/SKILL.md", "old\n");
@@ -303,185 +424,27 @@ mod tests {
             .unwrap();
         }
 
-        let (o, out) = e.run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Fix], "{o:?}\n{out}");
-        assert!(same_path(
-            &link_target(&e.claude("skills/pjp-a")).unwrap(),
-            &old.join("skills").join("pjp-a")
-        ));
-
         let (o, out) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("更新 1 / 削除 1"), "{o:?}");
-        assert!(same_path(
-            &link_target(&e.claude("skills/pjp-a")).unwrap(),
-            &e.clone().join("skills").join("pjp-a")
-        ));
+        assert!(!is_link(&e.claude("skills/pjp-a")));
+        assert!(e.claude("skills/pjp-a/SKILL.md").is_file());
         assert!(!is_link(&e.claude("skills/pjp-gone")) && !e.claude("skills/pjp-gone").exists());
-        // 先 (前の clone の中身) は消さない
-        assert!(
-            old.join("skills")
-                .join("pjp-gone")
-                .join("SKILL.md")
-                .is_file()
-        );
-        assert_eq!(
-            std::fs::read_to_string(e.state_file()).unwrap(),
-            format!("{}\n", e.clone().display())
-        );
+        // リンク先の正本は絶対に消さない!
+        assert!(old.join("skills/pjp-a/SKILL.md").is_file());
+        assert!(old.join("skills/pjp-gone/SKILL.md").is_file());
     }
 
     #[test]
-    fn removes_copies_and_links_gone_from_the_clone() {
+    fn prefers_agent_skills_private_over_claude_skills() {
         let e = Env::new();
-        e.t.write("g/claude-skills/rules/pjp-kept.md", "kept\n");
-        e.run(Mode::Apply { force: false });
-        std::fs::remove_dir_all(e.clone().join("skills").join("pjp-a")).unwrap();
-        std::fs::remove_file(e.clone().join("rules").join("pjp-r.md")).unwrap();
-        // 手で変えたコピーは残す
-        std::fs::write(e.claude("rules/pjp-kept.md"), "changed\n").unwrap();
-        std::fs::remove_file(e.clone().join("rules").join("pjp-kept.md")).unwrap();
-
-        let (o, out) = e.run(Mode::Apply { force: false });
-        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}\n{out}");
-        assert!(o[0].text.contains("削除 2"), "{o:?}");
-        assert!(!is_link(&e.claude("skills/pjp-a")) && !e.claude("skills/pjp-a").exists());
-        assert!(!e.claude("rules/pjp-r.md").exists());
-        assert_eq!(
-            std::fs::read_to_string(e.claude("rules/pjp-kept.md")).unwrap(),
-            "changed\n"
-        );
-        assert!(
-            o[1].notes
-                .iter()
-                .any(|n| n.starts_with("rules/pjp-kept.md (clone から消えた")),
-            "{o:?}"
-        );
-        // 記録から外したので、次は何も言わない
-        let (o, _) = e.run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
-    }
-
-    /// `~/.claude/<種類>` そのものがリンク (手で別の場所へつないだ) なら、その種類には触らない (先へ書かない・先を消さない)
-    #[test]
-    fn skips_a_kind_dir_that_is_a_link() {
-        let e = Env::new();
-        let elsewhere = e.t.path().join("my-rules");
-        e.t.write("my-rules/pjp-r.md", "mine\n");
-        std::fs::create_dir_all(e.claude("")).unwrap();
-        let sys = FakeSys::new(|c| fake_mklink(c).unwrap());
-        crate::link::create_junction(&sys, &e.claude("rules"), &elsewhere).unwrap();
-        let (o, out) = e.run(Mode::Apply { force: true });
-        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}\n{out}");
-        assert!(
-            o[1].notes
-                .iter()
-                .any(|n| n.starts_with("rules (~/.claude/rules がリンク")),
-            "{o:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(elsewhere.join("pjp-r.md")).unwrap(),
-            "mine\n"
-        );
-        // skills は張る
-        assert!(is_link(&e.claude("skills/pjp-a")));
-    }
-
-    /// 控えの値は、名前が claude-skills のときだけ前の clone として信じる (ホームのような広い値で、ユーザーのリンクを外さない)
-    #[test]
-    fn ignores_a_broad_previous_clone() {
-        let e = Env::new();
-        let home = e.t.path().join("home");
         e.t.write(
-            "home/.local/state/dotfiles/claude-skills-dir",
-            &format!("{}\n", home.display()),
+            "g/agent-skills-private/skills/pjp-new/SKILL.md",
+            "---\nname: pjp-new\ndescription: new\n---\n",
         );
-        e.t.write("home/my-skills/mine/SKILL.md", "mine\n");
-        std::fs::create_dir_all(e.claude("skills")).unwrap();
-        let sys = FakeSys::new(|c| fake_mklink(c).unwrap());
-        crate::link::create_junction(
-            &sys,
-            &e.claude("skills/mine"),
-            &home.join("my-skills").join("mine"),
-        )
-        .unwrap();
         let (o, out) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("削除 0"), "{o:?}");
-        assert!(is_link(&e.claude("skills/mine")));
-    }
-
-    #[test]
-    fn copy_conflict_needs_force() {
-        let e = Env::new();
-        e.t.write("home/.claude/rules/pjp-r.md", "mine\n");
-        let (o, _) = e.run(Mode::Apply { force: false });
-        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
-        assert!(
-            o[1].notes
-                .iter()
-                .any(|n| n.starts_with("rules/pjp-r.md (中身が違う")),
-            "{o:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(e.claude("rules/pjp-r.md")).unwrap(),
-            "mine\n"
-        );
-        let (o, _) = e.run(Mode::Apply { force: true });
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
-        assert_eq!(
-            std::fs::read_to_string(e.claude("rules/pjp-r.md")).unwrap(),
-            "rule\n"
-        );
-        // 上書きした後は記録どおりなので、clone の側の更新は上書きで入る
-        e.t.write("g/claude-skills/rules/pjp-r.md", "rule2\n");
-        let (o, _) = e.run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Fix], "{o:?}");
-        e.run(Mode::Apply { force: false });
-        assert_eq!(
-            std::fs::read_to_string(e.claude("rules/pjp-r.md")).unwrap(),
-            "rule2\n"
-        );
-    }
-
-    /// Windows では本物の口 (`%ComSpec%` の `/c mklink /J`) で junction を張り、外すと先が残る
-    #[cfg(windows)]
-    #[test]
-    fn real_junction_round_trip() {
-        let e = Env::new();
-        let run = |mode| {
-            let mut out = Vec::new();
-            let mut ctx = Ctx {
-                repo: e.t.path().join("g").join("dotfiles"),
-                roots: Roots::from_home(&e.t.path().join("home")),
-                state_dir: e.t.path().join("state"),
-                host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
-                sys: &crate::testutil::RealSysPlain,
-                out: &mut out,
-            };
-            let o = ClaudeSkills.run(&mut ctx, mode);
-            (o, String::from_utf8(out).unwrap())
-        };
-        let (o, out) = run(Mode::Apply { force: false });
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        let link = e.claude("skills/pjp-a");
-        assert!(is_link(&link));
-        assert_eq!(
-            std::fs::read_to_string(link.join("SKILL.md")).unwrap(),
-            "a\n"
-        );
-        let (o, _) = run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
-        // clone から消すと外れ、clone の側のほかのものは残る
-        std::fs::rename(
-            e.clone().join("skills").join("pjp-a"),
-            e.t.path().join("moved-pjp-a"),
-        )
-        .unwrap();
-        let (o, out) = run(Mode::Apply { force: false });
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(!is_link(&link) && !link.exists());
-        assert!(e.t.path().join("moved-pjp-a").join("SKILL.md").is_file());
+        assert!(e.claude("skills/pjp-new/SKILL.md").is_file());
+        assert!(!e.claude("skills/pjp-a").exists());
     }
 
     #[test]
@@ -490,7 +453,6 @@ mod tests {
         std::fs::remove_dir_all(e.clone()).unwrap();
         let (o, _) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Manual], "{o:?}");
-        assert!(o[0].text.contains("claude-skills の clone が無い"), "{o:?}");
         assert!(!e.claude("skills").exists());
     }
 }

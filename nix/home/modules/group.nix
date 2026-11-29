@@ -24,11 +24,12 @@ in
   # 道具を 1 つずつ足すホスト (minimum + 道具) で、足し忘れを評価で気づけるようにする。道具が全部 on の all では成り立つ
   assertions = [
     {
-      assertion = cfg.claude.privateSkills.enable -> cfg.claude.enable;
+      assertion =
+        cfg.claude.privateSkills.enable -> (cfg.claude.enable || cfg.agy.enable || cfg.codex.enable);
       message = ''
-        dotfiles.claude.privateSkills.enable が true ですが dotfiles.claude.enable が false です。
-        claude-skills は ~/.claude に繋ぐ Claude Code の skill 置き場なので、Claude Code を入れるホストでだけ有効にしてください
-        (claude.enable = true; も書く)。グループ all で Claude Code を外すなら、claude.privateSkills.enable = false; と、それに頼る
+        dotfiles.claude.privateSkills.enable が true ですが claude・agy・codex がすべて false です。
+        agent-skills-private (旧 claude-skills) はエージェントの skill 置き場なので、claude・agy・codex のいずれかを有効にしてください。
+        グループ all でエージェントをすべて外すなら、claude.privateSkills.enable = false; と、それに頼る
         道具 (claude.devTracker.enable・dotfiles.herdr.hub.enable) の false も書いてください。
       '';
     }

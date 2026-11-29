@@ -30,10 +30,19 @@ pub const CLAUDE_EXE: &str = if cfg!(windows) {
 /// PATH で探す Antigravity CLI の exe (Windows は winget の agy.exe。ほかの OS の名前は試験のため)
 pub const AGY_EXE: &str = if cfg!(windows) { "agy.exe" } else { "agy" };
 
+/// PATH で探す Codex CLI の exe (Windows は winget の codex.exe。ほかの OS の名前は試験のため)
+pub const CODEX_EXE: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
+
 /// exe の名前 (拡張子を除き小文字) が `agy-git` かどうか。
 pub fn is_agy_git_exe(exe: &Path) -> bool {
     exe.file_stem()
         .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("agy-git"))
+}
+
+/// exe の名前 (拡張子を除き小文字) が `codex-git` かどうか。
+pub fn is_codex_git_exe(exe: &Path) -> bool {
+    exe.file_stem()
+        .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("codex-git"))
 }
 
 /// `agy-git` 起動時に PATH から `agy.exe` を解決する。
@@ -49,6 +58,24 @@ pub fn prepare_agy_git(path: Option<&OsStr>) -> Result<PathBuf, (i32, String)> {
             127,
             format!(
                 "agy-git: {AGY_EXE} が PATH に見つかりません (Windows の Antigravity CLI は Install-Agy で入れる)。"
+            ),
+        )
+    })
+}
+
+/// `codex-git` 起動時に PATH から `codex.exe` を解決する。
+pub fn prepare_codex_git(path: Option<&OsStr>) -> Result<PathBuf, (i32, String)> {
+    let program = path.and_then(|p| {
+        std::env::split_paths(p)
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join(CODEX_EXE))
+            .find(|c| c.is_file())
+    });
+    program.ok_or_else(|| {
+        (
+            127,
+            format!(
+                "codex-git: {CODEX_EXE} が PATH に見つかりません (Windows の Codex CLI は Install-Codex で入れる)。"
             ),
         )
     })
@@ -74,6 +101,15 @@ pub fn agy_git_env(existing: &dyn Fn(&str) -> Option<String>) -> Vec<(String, St
 
 /// `agy-git` として `agy.exe` を起こし、子の終了コードを返す。
 pub fn run_agy_git(program: &Path, args: &[OsString]) -> i32 {
+    run_git_wrapped("agy-git", program, args)
+}
+
+/// `codex-git` として `codex.exe` を起こし、子の終了コードを返す。
+pub fn run_codex_git(program: &Path, args: &[OsString]) -> i32 {
+    run_git_wrapped("codex-git", program, args)
+}
+
+fn run_git_wrapped(label: &str, program: &Path, args: &[OsString]) -> i32 {
     #[cfg(windows)]
     let _ = console_ctrl::pass_to_children();
     let mut cmd = std::process::Command::new(program);
@@ -84,7 +120,7 @@ pub fn run_agy_git(program: &Path, args: &[OsString]) -> i32 {
     match cmd.status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("agy-git: {} を起こせません ({e})", program.display());
+            eprintln!("{label}: {} を起こせません ({e})", program.display());
             1
         }
     }
@@ -281,7 +317,7 @@ pub fn run(name: &str, launch: &Launch, args: &[OsString]) -> i32 {
     }
 }
 
-/// この exe の名前が `agy-git` または `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
+/// この exe の名前が `agy-git`・`codex-git` または `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
 pub fn main_if_launcher() -> Option<i32> {
     let exe = std::env::current_exe().ok()?;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -289,6 +325,16 @@ pub fn main_if_launcher() -> Option<i32> {
         let path = std::env::var_os("PATH");
         return Some(match prepare_agy_git(path.as_deref()) {
             Ok(program) => run_agy_git(&program, &args),
+            Err((code, msg)) => {
+                eprintln!("{msg}");
+                code
+            }
+        });
+    }
+    if is_codex_git_exe(&exe) {
+        let path = std::env::var_os("PATH");
+        return Some(match prepare_codex_git(path.as_deref()) {
+            Ok(program) => run_codex_git(&program, &args),
             Err((code, msg)) => {
                 eprintln!("{msg}");
                 code
@@ -599,5 +645,24 @@ mod tests {
         )));
         assert!(env.contains(&("GIT_CONFIG_COUNT".to_string(), "7".to_string())));
         assert!(env.contains(&("GCM_INTERACTIVE".to_string(), "never".to_string())));
+    }
+
+    #[test]
+    fn codex_git_launcher() {
+        assert!(is_codex_git_exe(Path::new("codex-git.exe")));
+        assert!(is_codex_git_exe(Path::new("codex-git")));
+        assert!(is_codex_git_exe(Path::new("/opt/bin/CODEX-GIT.EXE")));
+        #[cfg(windows)]
+        assert!(is_codex_git_exe(Path::new(r"C:\bin\CODEX-GIT.EXE")));
+        assert!(!is_codex_git_exe(Path::new("dotfiles-win.exe")));
+
+        let t = TempDir::new("codex-git-launcher");
+        t.write(&format!("bin/{CODEX_EXE}"), "fake codex");
+        let path = std::env::join_paths([t.path().join("bin")]).unwrap();
+        assert_eq!(
+            prepare_codex_git(Some(&path)).unwrap(),
+            t.path().join("bin").join(CODEX_EXE)
+        );
+        assert_eq!(prepare_codex_git(None).unwrap_err().0, 127);
     }
 }

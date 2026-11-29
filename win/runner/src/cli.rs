@@ -48,6 +48,10 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles-win agy-statusline                             Antigravity (agy) の status line (同じ口)
   agy-git.exe [引数…]                                     この exe の写し (agy-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して agy.exe を起こす
+  dotfiles-win codex-hook <名前>                          Codex CLI の PreToolUse hook (stdin の JSON を読む。codex-files が写した
+                                                          %USERPROFILE%\\.codex\\hooks\\dotfiles-codex.exe を hooks.json が呼ぶ口)
+  codex-git.exe [引数…]                                   この exe の写し (codex-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
+                                                          git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して codex.exe を起こす
   claude-<名前>.exe [引数…]                               この exe の写し (claude-accounts が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           CLAUDE_CONFIG_DIR を %USERPROFILE%\\.claude-<名前> にして claude.exe を起こす
                                                           (token のアカウントは token のファイルの token を渡す)
@@ -309,6 +313,7 @@ pub fn main(args: Vec<String>) -> i32 {
         .unwrap_or_default();
     let hook_exe = exe_stem == "dotfiles-claude";
     let agy_exe = exe_stem == "dotfiles-agy";
+    let codex_exe = exe_stem == "dotfiles-codex";
     if let Some(code) = claude_entry(
         &args,
         hook_exe,
@@ -322,6 +327,16 @@ pub fn main(args: Vec<String>) -> i32 {
     if let Some(code) = agy_entry(
         &args,
         agy_exe,
+        &mut std::io::stdin().lock(),
+        &RealSys,
+        &mut stdout.lock(),
+        &mut stderr.lock(),
+    ) {
+        return code;
+    }
+    if let Some(code) = codex_entry(
+        &args,
+        codex_exe,
         &mut std::io::stdin().lock(),
         &RealSys,
         &mut stdout.lock(),
@@ -427,6 +442,51 @@ pub fn agy_entry(
             let _ = writeln!(
                 err,
                 "!! この exe は Antigravity (agy) の hook と status line の口 (agy-hook・agy-statusline) です。runner は PowerShell の dotfiles 関数で流してください (何もしていません)"
+            );
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+/// Codex CLI の hook の口 (`codex-hook <名前>`)。
+/// `codex_exe` (`dotfiles-codex.exe`) では他のコマンドを流さない。終了コードは常に 0。
+pub fn codex_entry(
+    args: &[String],
+    codex_exe: bool,
+    stdin: &mut dyn std::io::Read,
+    sys: &dyn Sys,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<i32> {
+    let mut read_stdin = || {
+        let mut buf = Vec::new();
+        let _ = stdin.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    };
+    match args.first().map(String::as_str) {
+        Some("codex-hook") => {
+            let input = read_stdin();
+            match args.get(1) {
+                Some(name) if args.len() == 2 => {
+                    if let Some(answer) = crate::hooks::codex::run(name, &input, sys) {
+                        let _ = out.write_all(answer.as_bytes());
+                    }
+                }
+                _ => {
+                    let _ = writeln!(
+                        err,
+                        "codex-hook: hook の名前を 1 つ渡してください ({})",
+                        crate::hooks::codex::NAMES.join("・")
+                    );
+                }
+            }
+            Some(0)
+        }
+        _ if codex_exe => {
+            let _ = writeln!(
+                err,
+                "!! この exe は Codex CLI の hook の口 (codex-hook) です。runner は PowerShell の dotfiles 関数で流してください (何もしていません)"
             );
             Some(0)
         }
@@ -917,6 +977,42 @@ mod tests {
         );
         assert_eq!(code, Some(0));
         assert!(out.contains("Gemini") && !out.ends_with('\n'), "{out:?}");
+        let (code, out, err) = call(&["apply"], true, "");
+        assert_eq!((code, out.as_str()), (Some(0), ""));
+        assert!(err.contains("dotfiles 関数"), "{err}");
+        assert_eq!(call(&["check"], false, "").0, None);
+    }
+
+    /// Codex CLI の hook の口: 常に終了コード 0、止めるときだけ JSON を返し、dotfiles-codex.exe では runner を流さない
+    #[test]
+    fn codex_entry_points() {
+        let sys = crate::testutil::FakeSys::new(|_| unreachable!());
+        let call = |args: &[&str], codex_exe: bool, stdin: &str| {
+            let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = codex_entry(
+                &args,
+                codex_exe,
+                &mut stdin.as_bytes(),
+                &sys,
+                &mut out,
+                &mut err,
+            );
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let gist = r#"{"tool_name":"Bash","tool_input":{"command":"gh gist create a.txt"}}"#;
+        let (code, out, _) = call(&["codex-hook", "gist-guard"], true, gist);
+        assert_eq!(code, Some(0));
+        assert!(out.contains("\"deny\""), "{out}");
+        let (code, out, err) = call(&["codex-hook"], true, gist);
+        assert_eq!((code, out.as_str()), (Some(0), ""));
+        assert!(err.contains("docs-guard"), "{err}");
+        let (code, out, _) = call(&["codex-hook", "nope"], false, "{}");
+        assert_eq!((code, out.as_str()), (Some(0), ""));
         let (code, out, err) = call(&["apply"], true, "");
         assert_eq!((code, out.as_str()), (Some(0), ""));
         assert!(err.contains("dotfiles 関数"), "{err}");

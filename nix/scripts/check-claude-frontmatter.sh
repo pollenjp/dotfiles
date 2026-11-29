@@ -121,21 +121,35 @@ if [[ ! -d ${claude_dir} ]]; then
   echo "!! 見つかりません: ${claude_dir}" >&2
   exit 2
 fi
+agent_render=${AGENT_RENDER_SH:-${script_dir}/agent-render.sh}
+if [[ ! -f ${agent_render} && -f ${nix_dir}/scripts/agent-render.sh ]]; then
+  agent_render=${nix_dir}/scripts/agent-render.sh
+fi
+if [[ ! -f ${agent_render} ]]; then
+  echo "!! 見つかりません: ${agent_render}" >&2
+  exit 2
+fi
 base=$(basename "${nix_dir}")
 # repo の root (<nix> の親) と、この repo の session だけが読む skill の置き場所
 repo_dir=$(dirname "${nix_dir}")
 repo_skills=${repo_dir}/.claude/skills
+agents_dir=${nix_dir}/files/agents
+
+render_tmp=$(mktemp -d "${TMPDIR:-/tmp}/check-claude-frontmatter.XXXXXX")
+trap 'rm -rf -- "${render_tmp}"' EXIT
 
 problems=()
 notes=()
 
-# skill の metadata の pjp-pack に書ける pack の名前。入口の skill (pjp-pack-<pack>) は claude-skills にある (hc の入口 pjp-pack-hc
-# だけは、入る skill が全部公開なので、この repo の nix/files/claude/skills/ にある)。pack を足すなら、ここと claude-skills の入口・
+# skill の metadata の pjp-pack に書ける pack の名前。入口の skill (pjp-pack-<pack>) は agent-skills-private (旧 claude-skills) にある (hc の入口 pjp-pack-hc
+# だけは、入る skill が全部公開なので、この repo の nix/files/claude/skills/ にある)。pack を足すなら、ここと入口・
 # scripts/lint.sh を一緒に直す。名前は入口より先に足してよい (入口の無い pack だけを書いた skill は、bootstrap-claude-skill-overrides.sh が
 # 警告して説明つきのまま残す)
 packs=(diagram video notion machine repo browser lang docs hc)
 # repo の skill の metadata の pjp-extends (拡張の印) に書ける値。読む側と一緒に足す (ADR 056)
 extends=(deps)
+# skill の metadata の pjp-targets に書けるエージェント名 (省略時は全対象)
+valid_targets=(claude agy codex)
 
 # $1: ファイルかディレクトリ。<nix> の下は nix/ から、repo の .claude/ の下は repo の root から書いた名前を出す (CI の出力を
 # 短くする)
@@ -204,12 +218,14 @@ check_prefix() {
 }
 
 # $1: ファイル、$2: name に期待する値 (空なら name を見ない)、$3: その値の呼び名 (ディレクトリ名・ファイル名)、
-# $4: frontmatter が無いときに添える文 (省いてよい)
+# $4: frontmatter が無いときに添える文 (省いてよい)、$5: ラベル上書き (省けば label_of $1)
 check_md() {
-  local file=$1 want_name=$2 want_what=$3 no_fm_hint=${4:-}
-  local label fm dash_line yaml_err root_type dup_keys desc_type desc key_comment dropped desc_range desc_from desc_to
+  local file=$1 want_name=$2 want_what=$3 no_fm_hint=${4:-} label=${5:-}
+  local fm dash_line yaml_err root_type dup_keys desc_type desc key_comment dropped desc_range desc_from desc_to
   local hash_line desc_chars name_type fm_name
-  label=$(label_of "${file}")
+  if [[ -z ${label} ]]; then
+    label=$(label_of "${file}")
+  fi
 
   if ! fm=$(frontmatter "${file}"); then
     problems+=("${label}: YAML frontmatter がありません ($(why_no_frontmatter "${file}"))${no_fm_hint:+。${no_fm_hint}}")
@@ -372,6 +388,96 @@ check_extends() {
   problems+=("${label}: metadata の pjp-extends '${ext}' は知らない値です (${extends[*]} のどれか。依存の更新の拡張なら deps)")
 }
 
+# skill の metadata の pjp-targets (対象エージェント) を見る。$1: ファイル、$2: ラベル、$3: frontmatter
+check_skill_targets() {
+  local file=$1 label=$2 fm=$3 targets_type tval name known found_name
+  local names=() read_names=() seen=' ' dups=' ' unknown=''
+  targets_type=$(fm_yq '.metadata["pjp-targets"] | type' "${fm}")
+  [[ ${targets_type} != '!!null' ]] || return 0
+  if [[ ${targets_type} == '!!seq' ]]; then
+    problems+=("${label}: metadata の pjp-targets が文字列ではありません (${targets_type})。複数のターゲットは列にせず、空白で区切って 1 行に書いてください (pjp-targets: claude agy)")
+    return 0
+  fi
+  if [[ ${targets_type} != '!!str' ]]; then
+    problems+=("${label}: metadata の pjp-targets が文字列ではありません (${targets_type})")
+    return 0
+  fi
+  if ! one_line_form "${fm}" pjp-targets; then
+    problems+=("${label}: metadata の pjp-targets は「metadata:」の下に字下げして「pjp-targets: <target> [<target>…]」の 1 行で書いてください (読む側はこの形だけを読みます)")
+    return 0
+  fi
+  tval=$(fm_yq '.metadata["pjp-targets"]' "${fm}")
+  read -r -d '' -a names <<<"${tval}" || true
+  if ((${#names[@]} == 0)); then
+    problems+=("${label}: metadata の pjp-targets が空です。エージェント名 (${valid_targets[*]} のどれか。複数なら空白で区切る) を書くか、pjp-targets の行を消してください")
+    return 0
+  fi
+  for name in "${names[@]}"; do
+    if [[ ${seen} == *" ${name} "* ]]; then
+      [[ ${dups} == *" ${name} "* ]] || dups+="${name} "
+      continue
+    fi
+    seen+="${name} "
+    found_name=0
+    for known in "${valid_targets[@]}"; do
+      if [[ ${name} == "${known}" ]]; then
+        found_name=1
+        break
+      fi
+    done
+    if ((found_name == 0)); then
+      unknown+=${unknown:+, }"'${name}'"
+    fi
+  done
+  if [[ -n ${unknown} ]]; then
+    problems+=("${label}: metadata の pjp-targets に未知のエージェント名があります (${unknown}。${valid_targets[*]} のどれか)")
+    return 0
+  fi
+  dups=${dups# }
+  if [[ -n ${dups} ]]; then
+    problems+=("${label}: metadata の pjp-targets に同じエージェント名が 2 度あります (${dups% })。1 度だけ書いてください")
+    return 0
+  fi
+  if ! read -r -a read_names <<<"$(bash "${agent_render}" targets "${file}" 2>/dev/null)"; then
+    problems+=("${label}: metadata の pjp-targets を agent-render.sh が読めませんでした。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
+    return 0
+  fi
+  if [[ "${names[*]}" != "${read_names[*]}" ]]; then
+    problems+=("${label}: metadata の pjp-targets を、agent-render.sh は '${read_names[*]}' と読みます (YAML の値は '${names[*]}')。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
+    return 0
+  fi
+}
+
+# $1: ファイル。条件ブロック (<!-- @agent: ... --> 等) の構文を agent-render.sh check で確かめる。問題が無ければ 0
+check_directives() {
+  local file=$1 err_out
+  if ! err_out=$(bash "${agent_render}" check "${file}" 2>&1 >/dev/null); then
+    problems+=("$(label_of "${file}"): 条件ブロック構文エラー (${err_out//$'\n'/ })")
+    return 1
+  fi
+  return 0
+}
+
+# $1: SKILL.md、$2: skill 名。3 agent のうち対象のすべてに展開したあと frontmatter が有効か確かめる
+check_rendered_skill() {
+  local file=$1 skill_name=$2 targets_str ag rendered orig_fm rend_fm
+  local target_arr=()
+  targets_str=$(bash "${agent_render}" targets "${file}" 2>/dev/null) || return 0
+  read -r -a target_arr <<<"${targets_str}"
+  orig_fm=$(frontmatter "${file}" 2>/dev/null || true)
+  for ag in "${target_arr[@]}"; do
+    rendered="${render_tmp}/${skill_name}.${ag}.SKILL.md"
+    if ! bash "${agent_render}" render --agent "${ag}" --skill-dir "/skill/${skill_name}" "${file}" >"${rendered}" 2>/dev/null; then
+      problems+=("$(label_of "${file}"): ${ag} 向けの展開に失敗しました")
+      continue
+    fi
+    rend_fm=$(frontmatter "${rendered}" 2>/dev/null || true)
+    if [[ ${rend_fm} != "${orig_fm}" ]]; then
+      check_md "${rendered}" "${skill_name}" "ディレクトリ名" "" "$(label_of "${file}") [${ag}]"
+    fi
+  done
+}
+
 # $1: skill の SKILL.md、$2: skill の名前 (ディレクトリ名)、$3: 置き場所 (home: ~/.claude/ へ配る skill・repo: repo の
 # .claude/skills/ の skill)。frontmatter の metadata を見る (先頭の「skill の metadata」)。
 # frontmatter が無い・中に --- がある・YAML の map として読めないときは、check_md が落とすので何も言わない
@@ -398,12 +504,16 @@ check_skill_metadata() {
     if [[ $(fm_yq '.metadata["pjp-pack"] | type' "${fm}") != '!!null' ]]; then
       problems+=("${label}: repo の .claude/skills/ の skill には metadata の pjp-pack を書かないでください (pack は ~/.claude/ へ配る skill の一覧を枠に収める仕組みです)")
     fi
+    if [[ $(fm_yq '.metadata["pjp-targets"] | type' "${fm}") != '!!null' ]]; then
+      problems+=("${label}: repo の .claude/skills/ の skill には metadata の pjp-targets を書かないでください")
+    fi
     check_extends "${label}" "${fm}"
     return 0
   fi
   if [[ $(fm_yq '.metadata["pjp-extends"] | type' "${fm}") != '!!null' ]]; then
     problems+=("${label}: metadata の pjp-extends は repo の拡張の印です。~/.claude/ へ配る skill には書かず、repo の .claude/skills/ の skill に書いてください")
   fi
+  check_skill_targets "${file}" "${label}" "${fm}"
   pack_type=$(fm_yq '.metadata["pjp-pack"] | type' "${fm}")
   [[ ${pack_type} != '!!null' ]] || return 0
   if [[ ${skill_name} == pjp-pack-* ]]; then
@@ -486,9 +596,27 @@ for entry in "${claude_dir}"/skills/*; do
     problems+=("$(label_of "${entry}"): SKILL.md がありません")
     continue
   fi
+  before_problems=${#problems[@]}
   check_md "${entry}/SKILL.md" "${entry_name}" "ディレクトリ名"
   check_skill_metadata "${entry}/SKILL.md" "${entry_name}" home
+  if check_directives "${entry}/SKILL.md" && ((${#problems[@]} == before_problems)); then
+    check_rendered_skill "${entry}/SKILL.md" "${entry_name}"
+  fi
+  if [[ -d ${entry}/references ]]; then
+    while IFS= read -r ref_md; do
+      [[ -n ${ref_md} ]] || continue
+      check_directives "${ref_md}" || true
+    done < <(find "${entry}/references" -type f -name '*.md' | sort)
+  fi
 done
+
+# 共通指示コア (nix/files/agents/**/*.md) の条件ブロック構文を確かめる (個数には数えない)
+if [[ -d ${agents_dir} ]]; then
+  while IFS= read -r ag_md; do
+    [[ -n ${ag_md} ]] || continue
+    check_directives "${ag_md}" || true
+  done < <(find "${agents_dir}" -type f -name '*.md' | sort)
+fi
 
 # repo の .claude/skills: <名前>/SKILL.md。配置せず、この repo の session だけが読む skill (repo の拡張など)。無ければ見ない
 if [[ -d ${repo_skills} ]]; then

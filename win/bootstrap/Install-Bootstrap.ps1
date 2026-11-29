@@ -561,14 +561,20 @@ function Get-BootstrapPackages {
 }
 
 # clone する repo と置き場 (ghq の既定の root の下。後で ghq を入れても ghq root は同じ所を指す)。既定の形は public な dotfiles だけを
-# 資格情報なしの HTTPS の URL で、-Private は 3 つを WSL と同じ ssh の URL で
+# 資格情報なしの HTTPS の URL で、-Private は 3 つを WSL と同じ ssh の URL で。
+# 3 つ目の private skills repo は、既に agent-skills-private が存在すればそれを対象とし、無ければ claude-skills を使う
+# (新規 clone 時は agent-skills-private を先に試し、失敗したら claude-skills へ fallback する)
 function Get-RepoTargets {
     param([string]$GhqRoot, [switch]$Private)
     $root = $GhqRoot.TrimEnd('\')
     if (-not $Private) {
         return [pscustomobject]@{ Name = 'dotfiles'; Url = 'https://github.com/pollenjp/dotfiles.git'; Directory = "$root\github.com\pollenjp\dotfiles" }
     }
-    foreach ($name in @('dotfiles', 'dotfiles-private', 'claude-skills')) {
+    $skillsName = 'claude-skills'
+    if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'github.com', 'pollenjp', 'agent-skills-private')) -PathType Container) {
+        $skillsName = 'agent-skills-private'
+    }
+    foreach ($name in @('dotfiles', 'dotfiles-private', $skillsName)) {
         [pscustomobject]@{ Name = $name; Url = "git@github.com:pollenjp/$name.git"; Directory = "$root\github.com\pollenjp\$name" }
     }
 }
@@ -1238,7 +1244,12 @@ function Get-RepoState {
         # origin は設定ファイルの値を読む (git remote get-url は insteadOf を当てた後の URL を返す)
         $origin = Get-GitConfigValue -GitPath $GitPath -Directory $dir -Key 'remote.origin.url'
         $crlf = Get-GitConfigValue -GitPath $GitPath -Directory $dir -Key 'core.autocrlf'
-        if (-not (Test-RepoOrigin -Url $origin -Owner 'pollenjp' -Repo $Target.Name)) {
+        $originOk = Test-RepoOrigin -Url $origin -Owner 'pollenjp' -Repo $Target.Name
+        if ((-not $originOk) -and ($Target.Name -in @('agent-skills-private', 'claude-skills'))) {
+            $altRepo = if ($Target.Name -eq 'agent-skills-private') { 'claude-skills' } else { 'agent-skills-private' }
+            $originOk = Test-RepoOrigin -Url $origin -Owner 'pollenjp' -Repo $altRepo
+        }
+        if (-not $originOk) {
             $state = 'other-origin'
         } elseif ($crlf -in @('true', 'yes', 'on', '1')) {
             # 取り出すときに LF を CRLF にするのは true だけ (input は取り出しを変えない。空は git の既定の false)
@@ -1566,19 +1577,36 @@ function Invoke-InstallBootstrap {
             foreach ($r in $missingRepos) {
                 New-CloneParent -Directory $r.Directory
                 Write-Host ''
-                Write-Host "clone: $($r.Url) → $($r.Directory)"
-                if ($Private) {
-                    $cloneArgs = @(Get-GitCloneArguments -GhPath $paths.Gh -Url $r.Url -Directory $r.Directory)
-                } else {
-                    $cloneArgs = @(Get-GitAnonymousCloneArguments -Url $r.Url -Directory $r.Directory)
-                }
-                $result = Invoke-GitClone -GitPath $paths.Git -Arguments $cloneArgs
-                if ($result.ExitCode -ne 0) {
-                    Write-Tail -Lines $result.Lines
-                    if ($Private) {
-                        Write-Host "clone が失敗した (終了コード $($result.ExitCode))。gh auth status で、この repo を読めるアカウントか確かめる"
+                $cloned = $false
+                if ($Private -and ($r.Name -eq 'claude-skills')) {
+                    # 新規 -Private clone 時は新名 agent-skills-private を先に試し、まだ GitHub に無ければ claude-skills に fallback する
+                    $newDir = "$($paths.GhqRoot.TrimEnd('\'))\github.com\pollenjp\agent-skills-private"
+                    $newUrl = 'git@github.com:pollenjp/agent-skills-private.git'
+                    Write-Host "clone: $newUrl → $newDir"
+                    $tryArgs = @(Get-GitCloneArguments -GhPath $paths.Gh -Url $newUrl -Directory $newDir)
+                    $tryResult = Invoke-GitClone -GitPath $paths.Git -Arguments $tryArgs
+                    if ($tryResult.ExitCode -eq 0) {
+                        $cloned = $true
                     } else {
-                        Write-Host "clone が失敗した (終了コード $($result.ExitCode))。github.com につながるか確かめる (プロキシの内側なら、git の http.proxy)"
+                        if (Test-Path -LiteralPath $newDir) { Remove-Item -LiteralPath $newDir -Recurse -Force -ErrorAction SilentlyContinue }
+                        Write-Host "agent-skills-private の clone に失敗したため claude-skills に fallback する"
+                    }
+                }
+                if (-not $cloned) {
+                    Write-Host "clone: $($r.Url) → $($r.Directory)"
+                    if ($Private) {
+                        $cloneArgs = @(Get-GitCloneArguments -GhPath $paths.Gh -Url $r.Url -Directory $r.Directory)
+                    } else {
+                        $cloneArgs = @(Get-GitAnonymousCloneArguments -Url $r.Url -Directory $r.Directory)
+                    }
+                    $result = Invoke-GitClone -GitPath $paths.Git -Arguments $cloneArgs
+                    if ($result.ExitCode -ne 0) {
+                        Write-Tail -Lines $result.Lines
+                        if ($Private) {
+                            Write-Host "clone が失敗した (終了コード $($result.ExitCode))。gh auth status で、この repo を読めるアカウントか確かめる"
+                        } else {
+                            Write-Host "clone が失敗した (終了コード $($result.ExitCode))。github.com につながるか確かめる (プロキシの内側なら、git の http.proxy)"
+                        }
                     }
                 }
             }

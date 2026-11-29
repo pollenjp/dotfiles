@@ -1,6 +1,8 @@
 ---
 name: pjp-pack-hc
 description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すときに、最初に読む
+metadata:
+  pjp-targets: claude
 ---
 
 # hc の pack の入口

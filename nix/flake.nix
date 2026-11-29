@@ -446,14 +446,14 @@
                   ${./tests/fixtures/local-flake-initial/initial.nix}
                 touch $out
               '';
-          # script と一緒に読む cloud の冒頭・skip の一覧 (scripts/claude-cloud/ を丸ごと) と、本物の共通の CLAUDE.md・
-          # hook・skill (files/claude/) と、cloud でも流す skillOverrides の script を渡す。テストが使い捨ての dotfiles の
+          # script と一緒に読む cloud の冒頭・skip の一覧 (scripts/claude-cloud/ を丸ごと) と、本物の共通指示・
+          # hook・skill (files/claude/・files/agents/) と、skillOverrides・agent-render の script を渡す。テストが使い捨ての dotfiles の
           # checkout に写して流す
           bootstrap-claude-cloud-test =
             pkgs.runCommand "bootstrap-claude-cloud-test" { nativeBuildInputs = [ pkgs.jq ]; }
               ''
                 bash ${./tests/bootstrap-claude-cloud.test.sh} ${./scripts/claude-cloud} ${./files/claude} \
-                  ${./scripts/bootstrap-claude-skill-overrides.sh}
+                  ${./scripts/bootstrap-claude-skill-overrides.sh} ${./files/agents} ${./scripts/agent-render.sh}
                 touch $out
               '';
           # check-test-grep-q.sh は shfmt の構文木を jq で読むので、shfmt を足して流す
@@ -473,9 +473,10 @@
           check-claude-frontmatter-test =
             pkgs.runCommand "check-claude-frontmatter-test" { nativeBuildInputs = [ pkgs.yq-go ]; }
               ''
-                bash ${./tests/check-claude-frontmatter.test.sh} ${./scripts/check-claude-frontmatter.sh}
+                bash ${./tests/check-claude-frontmatter.test.sh} ${./scripts/check-claude-frontmatter.sh} ${./scripts/agent-render.sh}
                 touch $out
               '';
+          agent-render-test = scriptTest "agent-render" ./scripts/agent-render.sh;
           bootstrap-windows-herdr-test = scriptTest "bootstrap-windows-herdr" ./scripts/bootstrap-windows-herdr.sh;
           bootstrap-windows-herdr-app-test = scriptTest "bootstrap-windows-herdr-app" ./scripts/bootstrap-windows-herdr-app.sh;
           bootstrap-windows-ntn-test = scriptTest "bootstrap-windows-ntn" ./scripts/bootstrap-windows-ntn.sh;
@@ -508,9 +509,29 @@
                 bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks/agy-pretool-adapter.sh} ${./files/claude/hooks}
                 touch $out
               '';
-          bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts/bootstrap-agy-skills.sh;
+          bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts;
           bootstrap-agy-hooks-test = scriptTest "bootstrap-agy-hooks" ./scripts/bootstrap-agy-hooks.sh;
           bootstrap-agy-settings-test = scriptTest "bootstrap-agy-settings" ./scripts/bootstrap-agy-settings.sh;
+          codex-pretool-adapter-test =
+            pkgs.runCommand "codex-pretool-adapter-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.git
+                ];
+              }
+              ''
+                bash ${./tests/codex-pretool-adapter.test.sh} ${./files/codex/hooks/codex-pretool-adapter.sh} ${./files/claude/hooks}
+                touch $out
+              '';
+          bootstrap-codex-skills-test = scriptTest "bootstrap-codex-skills" ./scripts;
+          bootstrap-codex-hooks-test = scriptTest "bootstrap-codex-hooks" ./scripts/bootstrap-codex-hooks.sh;
+          bootstrap-codex-config-test =
+            pkgs.runCommand "bootstrap-codex-config-test" { nativeBuildInputs = [ pkgs.python3 ]; }
+              ''
+                bash ${./tests/bootstrap-codex-config.test.sh} ${./scripts/bootstrap-codex-config.sh}
+                touch $out
+              '';
           bootstrap-path-shadow-test = scriptTest "bootstrap-path-shadow" ./scripts/bootstrap-path-shadow.sh;
           pjp-google-ime-unittest =
             pkgs.runCommand "pjp-google-ime-unittest"
@@ -542,7 +563,7 @@
               '';
           bootstrap-dotfiles-private-test = scriptTest "bootstrap-dotfiles-private" ./scripts/bootstrap-dotfiles-private.sh;
           bootstrap-cc-pages-test = scriptTest "bootstrap-cc-pages" ./scripts/bootstrap-cc-pages.sh;
-          bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts/bootstrap-claude-skills.sh;
+          bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts;
           # setup.sh の手順の並び (bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
           bootstrap-claude-skill-overrides-test = scriptTest "bootstrap-claude-skill-overrides" ./scripts;
           bootstrap-claude-plugins-test = scriptTest "bootstrap-claude-plugins" ./scripts/bootstrap-claude-plugins.sh;
@@ -984,6 +1005,14 @@
               ;
           };
           agy-state = import ./tests/agy.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          codex-state = import ./tests/codex.nix {
             inherit
               lib
               pkgs

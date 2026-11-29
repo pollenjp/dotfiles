@@ -424,6 +424,15 @@ Test-Case '-Private で clone するのは dotfiles・dotfiles-private・claude-
 Test-Case '既定の形で clone するのは public な dotfiles だけ (資格情報なしの HTTPS の URL)' 'dotfiles|https://github.com/pollenjp/dotfiles.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles' {
     (Get-RepoTargets -GhqRoot 'C:\Users\u\ghq' | ForEach-Object { "$($_.Name)|$($_.Url)|$($_.Directory)" }) -join ' '
 }
+$agentSkillsGhq = Join-Path ([IO.Path]::GetTempPath()) ('install-bootstrap-agent-skills-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($agentSkillsGhq, 'github.com', 'pollenjp', 'agent-skills-private'))
+try {
+    Test-Case '-Private で agent-skills-private が既にあればそれを対象にする' 'dotfiles dotfiles-private agent-skills-private' {
+        (Get-RepoTargets -GhqRoot $agentSkillsGhq -Private | ForEach-Object { $_.Name }) -join ' '
+    }
+} finally {
+    Remove-Item -LiteralPath $agentSkillsGhq -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Test-RepoOrigin: origin (設定ファイルの値) がその repo の GitHub の URL か
 Test-Case 'origin: ssh の URL' 'True' { Test-RepoOrigin -Url 'git@github.com:pollenjp/dotfiles.git' -Owner 'pollenjp' -Repo 'dotfiles' }
@@ -988,8 +997,11 @@ function Invoke-GitClone {
     param([string]$GitPath, [string[]]$Arguments)
     $verb = 'clone-anon'
     if (@($Arguments | Where-Object { "$_" -like '*auth git-credential' }).Count -gt 0) { $verb = 'clone' }
-    $script:Calls.Add("$verb $($Arguments[-1] -replace '^.*\\', '')")
-    [pscustomobject]@{ ExitCode = 0; Lines = @() }
+    $call = "$verb $($Arguments[-1] -replace '^.*\\', '')"
+    $script:Calls.Add($call)
+    $code = 0
+    if ($script:Fail.ContainsKey($call)) { $code = $script:Fail[$call] }
+    [pscustomobject]@{ ExitCode = $code; Lines = @() }
 }
 function Copy-HostTemplate {
     param([string]$Template, [string]$Destination)
@@ -1052,7 +1064,7 @@ function New-LoggedInState {
     $s
 }
 # PowerShell 7 は MSIX を --silent で入れ、入れた直後に 7.6 の線に留める pin を足す (後の pin の段では足さない)
-$freshCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone dotfiles | clone dotfiles-private | clone claude-skills'
+$freshCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone dotfiles | clone dotfiles-private | clone agent-skills-private'
 # 既定の形の、道具が入ったが pin が無く、clone も手元のホストの値も無い状態 (入れた直後)。-Rust は Build Tools と rustup も入ったが、pin が無く、
 # rustup の自己更新が止まっていない
 function New-PublicInstalledState {
@@ -1069,6 +1081,12 @@ Test-Case '-Check で揃っていれば 0' '0 []' { $r = Invoke-Flow -States @((
 Test-Case '-Check で既定の host が GNU なら、直さずに 1' '1 []' { $r = Invoke-Flow -States @((New-State -Rustup @{ DefaultHost = $Gnu })) -Check; "$($r.Code) [$($r.Calls)]" }
 Test-Case 'まっさらな PC は、4 つを入れ、pin と自己更新の止めを足し、ログインして 3 つを clone する' "0 [$freshCalls]" {
     $r = Invoke-Flow -States @((New-FreshState), (New-InstalledState), (New-LoggedInState), (New-State)); "$($r.Code) [$($r.Calls)]"
+}
+Test-Case '-Private で agent-skills-private の clone が失敗したら claude-skills に fallback する' '0 [clone agent-skills-private | clone claude-skills]' {
+    $s = New-State
+    $s.Repos[2] = New-Repo 'claude-skills' $freshRepo
+    $r = Invoke-Flow -States @($s, $s, (New-State)) -Fail @{ 'clone agent-skills-private' = 128 }
+    "$($r.Code) [$($r.Calls)]"
 }
 Test-Case '揃っていれば何も打たずに 0' '0 []' { $r = Invoke-Flow -States @((New-State)); "$($r.Code) [$($r.Calls)]" }
 Test-Case 'SAC がオンでも止めず、最初に警告を出してから揃え、締めは 1' "1 [$freshCalls] True" {

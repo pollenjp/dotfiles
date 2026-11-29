@@ -297,6 +297,16 @@ in
       # モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
       a = "agy-git --dangerously-skip-permissions --remote-control";
+    }
+    # Codex CLI を入れるホスト (dotfiles.codex.enable) だけに置く
+    // lib.optionalAttrs config.dotfiles.codex.enable {
+      #########################
+      # Codex CLI
+      #########################
+      # codex-git (modules/codex.nix が PATH に置くラッパー) 経由で git の環境変数だけを codex へ渡し、
+      # 承認とサンドボックスをバイパスして起動する。
+      # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
+      x = "codex-git --dangerously-bypass-approvals-and-sandbox";
     };
 
     functions = {

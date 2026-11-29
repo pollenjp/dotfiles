@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# private な skill 置き場 (pollenjp/claude-skills) を取得して ~/.claude/ へ繋ぐ。
+# private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude-skills) を取得して ~/.claude/ へ配置する。
 #
 # tool: claudePrivateSkills (dotfiles.claude.privateSkills.enable)
 #
@@ -10,106 +10,41 @@
 #
 # ## 何をするか
 #
-#   1. claude-skills を ghq root 配下へ clone する (既にあれば取得 (fetch) して fast-forward する)
-#   2. skills/ agents/ commands/ rules/ の中身を 1 つずつ ~/.claude/<種類>/ へ symlink する
-#      (rules/ は拡張子・置き場所で絞った rule。~/.claude/rules/ の symlink の rule も paths 付きで読まれることを
-#      Claude Code 2.1.322 で確かめた。dotfiles-private の docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles.md)
-#   3. リポジトリから消えたものの symlink を掃除する
-#   4. 公開の土台の skill (dotfiles の nix/files/claude/skills/ のハブと子の skill。下の「公開の土台の skill」) のうち、claude-skills に
-#      同じ名前が無いものを張る
+#   1. agent-skills-private (旧 claude-skills) を ghq root 配下へ clone する (既にあれば fetch して fast-forward する)
+#   2. skills/ を agent-render.sh で claude 向けにビルド展開して ~/.claude/skills/<名前>/ へ実体出力する
+#      (.claude-plugin/plugin.json を持つ skill だけは Claude Code plugin 本体のため従来どおりディレクトリ symlink)。
+#      rules/ も agent-render.sh render-rule で展開して ~/.claude/rules/<名前>.md へ実体出力する。
+#      agents/・commands/ は 1 つずつ ~/.claude/<種類>/ へ symlink する。
+#   3. 以前張った自管理 symlink があればリンク自体だけを安全に外して実体出力へ置き換え、消えた管理対象を掃除する
+#   4. 公開の土台の skill (claude-base-skills.tsv) のうち、private 側に同じ名前が無いものを claude 向けに実体出力する
 #
-# 冪等。skill を足したあとや、別マシンでの変更を取り込むときに何度でも実行してよい。
-#
-# macOS の /bin/bash (3.2) でも動くように書く (連想配列・mapfile・名前参照を使わない)。OS を問わず claude-skills を使うホストで流れる。
-#
-# GitHub から取るとき (clone と取得) は git_github を通す。dotfiles.claude.gitViaGh.enable のマシンでは
-# gh の資格情報 (git gh。HTTPS) で先に試し、gh が使えない・取れないときだけ ssh (ssh-agent) で取る
-# (TKT-221。ssh を張り直したあとの herdr の中のように、SSH_AUTH_SOCK が切れていても取れる)。
-#
-# ## claude-skills へアクセスできないマシンでも止まらない
-#
-# dotfiles は **public** なので、claude-skills を取れないマシン (SSH 鍵がまだ無い、
-# メンバーではない、オフライン) でも setup を通したい。そこで **取得に失敗しても
-# エラーにしない**。警告を出して exit 0 する。
-#
-#   - clone できない -> private skill 無しで続行 (リンクは張らないし消さない)
-#   - 取得できない・fast-forward できない -> 手元のクローンの内容でリンクを張り直す
-#
-# setup.sh は手順が 1 つ失敗すると残りを走らせないので、ここで exit 1 すると
-# 後続の bootstrap-* まで巻き込んで落ちる。それを避けるため。
-# 取得できたかどうかは最後のログの !! を見る。
-#
-# ## なぜ Nix (flake input) で管理しないのか
-#
-# claude-skills は **private** で、dotfiles は **public**。flake input にすると:
-#
-#   - public な flake.lock に private repo の URL と rev が載る
-#   - GitHub Actions の `nix flake check` が fetch できずに落ちる
-#     (deploy key か PAT をリポジトリに足さないと直らない)
-#
-# それに skill は試行錯誤しながら書くもので、store 管理だと 1 文字直すたびに
-# commit -> push -> flake update -> home-manager switch が要る。
-# 作業クローンへ symlink すれば編集がそのまま反映される。
-#
-# 引き換えに rev の pin は無くなるが、pin したければクローン側で
-# `git checkout <tag>` すればよい。
-#
-# ## なぜ home.activation でやらないのか
-#
-# clone / pull はネットワークアクセスを伴う。home-manager switch は hermetic に
-# 保ちたいので分けている (bootstrap-mise.sh と同じ理由)。
-#
-# ## Nix 管理のものと衝突しない理由
-#
-# ~/.claude/<種類>/ は Claude Code 自身も Nix も書き込むディレクトリだが、
-# どちらも **中身を 1 つずつ** 置く方式なので、ここで張る symlink は兄弟として
-# 並ぶだけで衝突しない。
-#
-#   ~/.claude/skills/
-#   ├── manifest.json      <- Claude Code 管理 (実ファイル)
-#   ├── pdf/ docx/ ...     <- Anthropic 配信 (実ディレクトリ)
-#   ├── <公開してよいもの> -> /nix/store/...                     (nix/files/claude/skills/)
-#   └── <private>          -> ~/ghq/.../claude-skills/skills/... (このスクリプト)
-#
-# 同名の実体や別の symlink が既にある場合は **上書きせず警告して飛ばす**。
-#
-# ## 公開の土台の skill
-#
-# ハブと子の skill (pjp-hc-hub など) は、公開の dotfiles に土台を移した (dotfiles-private の ADR 124)。claude-skills の片付けの PR までは
-# claude-skills にも同じ名前の写しがあり、その間は claude-skills の写しを張る (dotfiles が譲る)。home-manager (modules/claude.nix) は、
-# claude-skills を使うホストではこの skill を ~/.claude/skills/ に張らず、名前と store のパスを 1 行 1 つ (<名前><TAB><パス>) で
-# ~/.local/state/dotfiles/claude-base-skills.tsv に書く。ここで、claude-skills の clone に同じ名前があればそちら (上の 2.) を張り、無ければ
-# (片付けの PR の後・clone を取れない) store のパスを張る。前に張った土台のリンクは、リンク先が store のパスの形 (<store>/<32 字>-<名前>)
-# かで見分ける (store のパスが替われば張り替え、表から外れた名前のものは外す)。clone を取れないときは、clone へのリンク (前に張った
-# claude-skills の写し) は張り替えない (取得できていないときは clone のものに触らない)。
-#
-# ## 自分が張ったリンクの見分け方
-#
-# 台帳は持たない。「リンク先が作業クローンの中か」だけで判定する
-# (nix-managed-guard.sh が /nix/store を指すかで判定しているのと同じ考え方)。
-# クローン先を引っ越した場合に備えて、最後に使ったパスだけ
-# ~/.local/state/dotfiles/claude-skills-dir に控えている。
+# 冪等。macOS の /bin/bash (3.2) でも動くように書く (連想配列・mapfile・名前参照・大文字小文字変換を使わない)。
 
 set -eu -o pipefail
 
-# 鍵が無い / known_hosts に github.com が無いマシンでは、git や ssh が対話プロンプトを
-# 出して入力を待つ。setup.sh ごと固まるより即座に失敗した方がよいので封じる
-# (ssh-agent に載っている鍵は BatchMode でもそのまま使える)。
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes"
 
-repo_url="git@github.com:pollenjp/claude-skills.git"
-repo_path="github.com/pollenjp/claude-skills"
-kinds=(skills agents commands rules)
-# git_github が取れなかったときの案内 (警告の続きの行に添える)
+script_dir=$(
+  cd -- "$(dirname -- "$0")" &>/dev/null
+  pwd -P
+)
+agent_render="${AGENT_RENDER_SH:-${script_dir}/agent-render.sh}"
+
+repo_url_new="git@github.com:pollenjp/agent-skills-private.git"
+repo_path_new="github.com/pollenjp/agent-skills-private"
+repo_url_old="git@github.com:pollenjp/claude-skills.git"
+repo_path_old="github.com/pollenjp/claude-skills"
+symlink_kinds=(agents commands)
 git_github_hint=""
 
 claude_dir="${HOME}/.claude"
 state_dir="${HOME}/.local/state/dotfiles"
-state_file="${state_dir}/claude-skills-dir"
-# 公開の土台の skill の表 (home-manager が書く。上の「公開の土台の skill」)
+state_file_new="${state_dir}/agent-skills-private-dir"
+state_file_old="${state_dir}/claude-skills-dir"
 base_file="${state_dir}/claude-base-skills.tsv"
-# store の場所 (土台のリンクを見分ける。Nix と同じ NIX_STORE_DIR。試験が一時のディレクトリにする)
+skills_deployed_file="${state_dir}/claude-skills.deployed.json"
+rules_deployed_file="${state_dir}/claude-rules.deployed.json"
 store_dir="${NIX_STORE_DIR:-/nix/store}"
 
 dir_arg=""
@@ -117,32 +52,32 @@ do_pull=1
 dry_run=0
 status_only=0
 
-# クローンが手元に無い (= リンクの張りようが無い) 状態。最後に警告を出して exit 0 する。
 unreachable=0
-# クローンはあるが更新できなかった状態。手元の内容でリンクは張る。
 stale=0
 
 usage() {
   cat <<'EOS'
-private な skill 置き場 (pollenjp/claude-skills) を取得して ~/.claude/ へ繋ぐ。
+private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude-skills) を取得して ~/.claude/ へ配置する。
 
 使い方:
-  bootstrap-claude-skills.sh              取得 (or 更新) してリンクを張り直す
-  bootstrap-claude-skills.sh --no-pull    pull せず、リンクだけ張り直す
-  bootstrap-claude-skills.sh --status     いま何がリンクされているかを見る
+  bootstrap-claude-skills.sh              取得 (or 更新) して配置を同期する
+  bootstrap-claude-skills.sh --no-pull    pull せず、配置だけ同期する
+  bootstrap-claude-skills.sh --status     いま配置されているものを表示する
   bootstrap-claude-skills.sh --dir <path> クローン先を指定する
   bootstrap-claude-skills.sh --dry-run    実行せず、走るコマンドを表示するだけ
   bootstrap-claude-skills.sh -h, --help   これ
 
 クローン先の決まり方 (上から順に):
   1. --dir
-  2. $CLAUDE_SKILLS_DIR
-  3. $(ghq root)/github.com/pollenjp/claude-skills
-  4. ~/ghq/github.com/pollenjp/claude-skills
+  2. $AGENT_SKILLS_PRIVATE_DIR
+  3. $CLAUDE_SKILLS_DIR
+  4. ~/.local/state/dotfiles/agent-skills-private-dir (存在すれば)
+  5. ~/.local/state/dotfiles/claude-skills-dir (存在すれば)
+  6. $(ghq root)/github.com/pollenjp/agent-skills-private (または ~/ghq/...)
+  7. $(ghq root)/github.com/pollenjp/claude-skills (または ~/ghq/...)
 
 dotfiles.claude.gitViaGh.enable のマシンでは gh の資格情報 (git gh) で先に取り、だめなら ssh で取る。
-claude-skills は private なので、アクセスできないマシンでは取得に失敗する。
-その場合はエラーにせず、警告を出して正常終了する (~/.claude/ には触らない)。
+private repo にアクセスできないマシンではエラーにせず、警告を出して正常終了する。
 EOS
 }
 
@@ -173,7 +108,6 @@ die() {
   exit 1
 }
 
-# 実行するコマンドを見せてから実行する。--dry-run では見せるだけ。
 run() {
   printf '+ %s\n' "$*"
   if [[ ${dry_run} == 1 ]]; then
@@ -253,8 +187,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-# git が無いと取得も掃除もできないが、これも「取得できない」の一種として扱う
-# (die にすると setup.sh の後続が落ちる)。
 have_git=1
 command -v git &>/dev/null || have_git=0
 
@@ -262,53 +194,167 @@ command -v git &>/dev/null || have_git=0
 # クローン先を決める   #
 ########################
 
-resolve_dir() {
+ghq_base() {
   local root
+  if root=$(ghq root 2>/dev/null) && [[ -n ${root} ]]; then
+    printf '%s' "${root%/}"
+  else
+    printf '%s/ghq' "${HOME}"
+  fi
+}
+
+dir_explicit=0
+resolve_dir() {
+  local base saved cand
   if [[ -n ${dir_arg} ]]; then
+    dir_explicit=1
     printf '%s' "${dir_arg}"
     return 0
   fi
+  if [[ -n ${AGENT_SKILLS_PRIVATE_DIR:-} ]]; then
+    dir_explicit=1
+    printf '%s' "${AGENT_SKILLS_PRIVATE_DIR}"
+    return 0
+  fi
   if [[ -n ${CLAUDE_SKILLS_DIR:-} ]]; then
+    dir_explicit=1
     printf '%s' "${CLAUDE_SKILLS_DIR}"
     return 0
   fi
-  # ghq は packages.nix に入っているが、switch 前だとまだ無いこともある。
-  # その場合は ghq の既定値と同じ ~/ghq へ落とす。
-  if root=$(ghq root 2>/dev/null) && [[ -n ${root} ]]; then
-    printf '%s/%s' "${root}" "${repo_path}"
-    return 0
-  fi
-  printf '%s/ghq/%s' "${HOME}" "${repo_path}"
+  for saved in "${state_file_new}" "${state_file_old}"; do
+    if [[ -r ${saved} ]]; then
+      cand=$(head -n 1 "${saved}")
+      cand=${cand%/}
+      if [[ -n ${cand} && -d ${cand} ]]; then
+        printf '%s' "${cand}"
+        return 0
+      fi
+    fi
+  done
+  base=$(ghq_base)
+  for cand in \
+    "${base}/${repo_path_new}" \
+    "${HOME}/ghq/${repo_path_new}" \
+    "${base}/${repo_path_old}" \
+    "${HOME}/ghq/${repo_path_old}"; do
+    if [[ -d ${cand} ]]; then
+      printf '%s' "${cand}"
+      return 0
+    fi
+  done
+  printf '%s/%s' "${base}" "${repo_path_new}"
 }
 
 dir=$(resolve_dir)
 dir=${dir%/}
 
-prev_dir=""
-if [[ -r ${state_file} ]]; then
-  prev_dir=$(head -n 1 "${state_file}")
-  prev_dir=${prev_dir%/}
+prev_dir_new=""
+prev_dir_old=""
+if [[ -r ${state_file_new} ]]; then
+  prev_dir_new=$(head -n 1 "${state_file_new}")
+  prev_dir_new=${prev_dir_new%/}
+fi
+if [[ -r ${state_file_old} ]]; then
+  prev_dir_old=$(head -n 1 "${state_file_old}")
+  prev_dir_old=${prev_dir_old%/}
 fi
 
-# このスクリプトが張った symlink かどうか。
-# 引っ越し直後は古いクローンを指すリンクが残っているので、それも自分のものとして扱う。
 is_ours() {
   local target=$1
-  if [[ ${target} == "${dir}/"* ]]; then
+  if [[ -n ${dir} && ${target} == "${dir}/"* ]]; then
     return 0
   fi
-  if [[ -n ${prev_dir} && ${prev_dir} != "${dir}" && ${target} == "${prev_dir}/"* ]]; then
+  if [[ -n ${prev_dir_new} && ${target} == "${prev_dir_new}/"* ]]; then
+    return 0
+  fi
+  if [[ -n ${prev_dir_old} && ${target} == "${prev_dir_old}/"* ]]; then
     return 0
   fi
   return 1
 }
 
-# リンク先 $1 が、土台の skill $2 の store のパスの形 (<store>/<32 字>-<名前>) か
 is_base_target() {
   [[ $1 == "${store_dir}"/????????????????????????????????-"$2" ]]
 }
 
-# 土台の skill の表 (名前と store のパスを、同じ添字の 2 つの配列に。連想配列は bash 3.2 に無い)
+# 配列検索 (bash 3.2 互換)
+in_list() {
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    if [[ ${item} == "${needle}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# JSON 配列読み込みヘルパ (jq を使う)
+read_json_array() {
+  local file=$1 key=$2
+  [[ -r ${file} ]] || return 0
+  if command -v jq &>/dev/null; then
+    jq -r --arg k "${key}" '.[$k] // [] | .[] | select(type == "string")' "${file}" 2>/dev/null || true
+  fi
+}
+
+write_skills_deployed() {
+  local priv_json base_json
+  [[ ${dry_run} == 0 ]] || return 0
+  command -v jq &>/dev/null || return 0
+  mkdir -p "${state_dir}"
+  if ((${#cur_priv_skills[@]} == 0)); then
+    priv_json='[]'
+  else
+    priv_json=$(printf '%s\n' "${cur_priv_skills[@]}" | LC_ALL=C sort -u | jq -R . | jq -s .)
+  fi
+  if ((${#cur_base_skills[@]} == 0)); then
+    base_json='[]'
+  else
+    base_json=$(printf '%s\n' "${cur_base_skills[@]}" | LC_ALL=C sort -u | jq -R . | jq -s .)
+  fi
+  jq -n --argjson skills "${priv_json}" --argjson baseSkills "${base_json}" \
+    '{version: 1, skills: $skills, baseSkills: $baseSkills}' >"${skills_deployed_file}"
+}
+
+write_rules_deployed() {
+  local files_json
+  [[ ${dry_run} == 0 ]] || return 0
+  command -v jq &>/dev/null || return 0
+  mkdir -p "${state_dir}"
+  if ((${#cur_rules[@]} == 0)); then
+    files_json='[]'
+  else
+    files_json=$(printf '%s\n' "${cur_rules[@]}" | LC_ALL=C sort -u | jq -R . | jq -s .)
+  fi
+  jq -n --argjson files "${files_json}" '{version: 1, files: $files}' >"${rules_deployed_file}"
+}
+
+prev_priv_skills=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_priv_skills+=("${item}")
+done < <(read_json_array "${skills_deployed_file}" skills)
+
+prev_base_skills=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_base_skills+=("${item}")
+done < <(read_json_array "${skills_deployed_file}" baseSkills)
+
+prev_rules=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_rules+=("${item}")
+done < <(read_json_array "${rules_deployed_file}" files)
+
+was_deployed_skill() {
+  in_list "$1" ${prev_priv_skills[@]+"${prev_priv_skills[@]}"} \
+    || in_list "$1" ${prev_base_skills[@]+"${prev_base_skills[@]}"}
+}
+
+was_deployed_rule() {
+  in_list "$1" ${prev_rules[@]+"${prev_rules[@]}"}
+}
+
+# 土台の skill の表
 base_names=()
 base_paths=()
 if [[ -r ${base_file} ]]; then
@@ -320,7 +366,6 @@ if [[ -r ${base_file} ]]; then
   done <"${base_file}"
 fi
 
-# 土台の skill $1 の store のパスを出す。表に無ければ 1
 base_path_of() {
   local i
   for ((i = 0; i < ${#base_names[@]}; i++)); do
@@ -337,12 +382,12 @@ base_path_of() {
 ##########
 
 ensure_clone() {
+  local fallback_dir
   if [[ -d ${dir}/.git ]]; then
     if [[ ${do_pull} == 0 ]]; then
       note "pull は飛ばします (--no-pull)"
       return 0
     fi
-    # 作業中の変更を巻き込まないよう、綺麗なときだけ pull する。
     if [[ -n $(git -C "${dir}" status --porcelain) ]]; then
       warn "未コミットの変更があるので pull を飛ばします: ${dir}"
       return 0
@@ -351,8 +396,6 @@ ensure_clone() {
       warn "upstream が無いブランチなので pull を飛ばします: ${dir}"
       return 0
     fi
-    # 取れなくても手元のクローンは使えるので、警告だけ残して続ける。取得と merge を分けるのは、
-    # 履歴の分岐で落ちたときに、ssh で取り直して同じ失敗を 2 回出さないため。
     if ! run git_github -C "${dir}" fetch; then
       warn "取得 (fetch) に失敗しました。手元のクローンのまま続けます: ${dir}" "${git_github_hint}"
       stale=1
@@ -372,20 +415,317 @@ ensure_clone() {
   fi
 
   run mkdir -p "$(dirname "${dir}")"
-  if ! run git_github clone "${repo_url}" "${dir}"; then
-    warn "clone に失敗しました: ${repo_url}" "${git_github_hint}"
-    unreachable=1
+  if run git_github clone "${repo_url_new}" "${dir}"; then
+    return 0
   fi
+  # 新名 repo がまだ存在しない (rename 前) 場合は旧名 repo へ fallback する
+  if [[ ${dir_explicit} == 1 ]]; then
+    fallback_dir="${dir}"
+  else
+    fallback_dir="$(dirname "${dir}")/claude-skills"
+  fi
+  if run git_github clone "${repo_url_old}" "${fallback_dir}"; then
+    dir="${fallback_dir}"
+    return 0
+  fi
+  warn "clone に失敗しました: ${repo_url_new} / ${repo_url_old}" "${git_github_hint}"
+  unreachable=1
   return 0
 }
 
 ##########
-# リンク #
+# 配置   #
 ##########
 
 linked=0
 skipped=0
 removed=0
+cur_priv_skills=()
+cur_base_skills=()
+cur_rules=()
+
+# dest に Nix 管理 (または他管理) のファイルが既にあるか (home-manager 実体ファイル配置の検出を含む)
+dest_is_nix_managed() {
+  local dest=$1 real
+  if [[ -L ${dest} ]]; then
+    real=$(readlink -f "${dest}" 2>/dev/null || true)
+    [[ ${real} == "${store_dir}/"* || ${real} == /nix/store/* ]]
+    return
+  fi
+  if [[ -d ${dest} && -L ${dest}/SKILL.md ]]; then
+    real=$(readlink -f "${dest}/SKILL.md" 2>/dev/null || true)
+    [[ ${real} == "${store_dir}/"* || ${real} == /nix/store/* ]]
+    return
+  fi
+  return 1
+}
+
+deploy_skill_one() {
+  local src=$1 name=$2 kind_tag=$3
+  local dest="${claude_dir}/skills/${name}" target targets_str
+
+  if [[ ! -f ${src}/SKILL.md ]]; then
+    return 0
+  fi
+  if ! targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null); then
+    warn "skills/${name}: metadata.pjp-targets を読めません。飛ばします (${src}/SKILL.md)。"
+    skipped=$((skipped + 1))
+    return 0
+  fi
+  if [[ " ${targets_str} " != *" claude "* ]]; then
+    return 0
+  fi
+
+  # 例外: Claude plugin mod (.claude-plugin/plugin.json) は従来どおりディレクトリ symlink
+  if [[ -f ${src}/.claude-plugin/plugin.json ]]; then
+    if [[ -L ${dest} ]]; then
+      target=$(readlink "${dest}")
+      if [[ ${target} == "${src}" ]]; then
+        return 0
+      fi
+      if is_ours "${target}" || is_base_target "${target}" "${name}"; then
+        run ln -sfn "${src}" "${dest}"
+        linked=$((linked + 1))
+        return 0
+      fi
+      warn "skills/${name}: 別の symlink が既にあります (-> ${target})。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+    if [[ -e ${dest} ]]; then
+      if was_deployed_skill "${name}"; then
+        run rm -rf "${dest}"
+      else
+        warn "skills/${name}: 実体が既にあります。飛ばします。"
+        skipped=$((skipped + 1))
+        return 0
+      fi
+    fi
+    if [[ ! -d ${claude_dir}/skills ]]; then
+      run mkdir -p "${claude_dir}/skills"
+    fi
+    run ln -s "${src}" "${dest}"
+    linked=$((linked + 1))
+    return 0
+  fi
+
+  # 通常 skill: 実体ディレクトリへビルド展開
+  if [[ -L ${dest} ]]; then
+    target=$(readlink "${dest}")
+    if [[ ${kind_tag} == base && ${unreachable} == 1 ]] && is_ours "${target}"; then
+      return 0
+    fi
+    if is_ours "${target}" || is_base_target "${target}" "${name}"; then
+      # 移行時: リンク先の中身は一切触らずリンク自体だけを外す
+      run rm -f "${dest}"
+    elif dest_is_nix_managed "${dest}"; then
+      warn "skills/${name}: Nix 管理のものと名前が衝突しています。飛ばします。" \
+        "nix/files/claude/skills/${name} と、どちらか一方へ寄せてください。"
+      skipped=$((skipped + 1))
+      return 0
+    else
+      warn "skills/${name}: 別の symlink が既にあります (-> ${target})。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  elif [[ -e ${dest} ]]; then
+    if dest_is_nix_managed "${dest}"; then
+      warn "skills/${name}: Nix 管理のものと名前が衝突しています。飛ばします。" \
+        "nix/files/claude/skills/${name} と、どちらか一方へ寄せてください。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+    if ! was_deployed_skill "${name}"; then
+      warn "skills/${name}: 実体が既にあります。飛ばします。" \
+        "Anthropic 配信のものか、直接置いた試作と同名の可能性があります。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  fi
+
+  if [[ ! -d ${claude_dir}/skills ]]; then
+    run mkdir -p "${claude_dir}/skills"
+  fi
+  if [[ ${dry_run} == 1 ]]; then
+    printf '+ bash %s build-skill --agent claude --src %s --dest %s\n' "${agent_render}" "${src}" "${dest}"
+  else
+    if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}"; then
+      warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
+      skipped=$((skipped + 1))
+      return 0
+    fi
+  fi
+  linked=$((linked + 1))
+  if [[ ${kind_tag} == priv ]]; then
+    cur_priv_skills+=("${name}")
+  else
+    cur_base_skills+=("${name}")
+  fi
+}
+
+sync_private_skills() {
+  local src_dir="${dir}/skills" src name
+  [[ -d ${src_dir} ]] || return 0
+  for src in "${src_dir}"/*; do
+    [[ -d ${src} ]] || continue
+    name=$(basename "${src}")
+    [[ ${name} != "README.md" ]] || continue
+    deploy_skill_one "${src}" "${name}" priv
+  done
+}
+
+sync_base_skills() {
+  local name path
+  if [[ ${#base_names[@]} == 0 ]]; then
+    return 0
+  fi
+  while IFS= read -r name; do
+    [[ -n ${name} ]] || continue
+    path=$(base_path_of "${name}")
+    # private 側に同名がある間は譲る
+    if [[ ${unreachable} == 0 && -e ${dir}/skills/${name} ]]; then
+      continue
+    fi
+    deploy_skill_one "${path}" "${name}" base
+  done < <(printf '%s\n' ${base_names[@]+"${base_names[@]}"} | LC_ALL=C sort)
+}
+
+prune_skills() {
+  local dest_dir="${claude_dir}/skills" name dest target
+  [[ -d ${dest_dir} ]] || return 0
+
+  # 前回の管理記録にあった実体 skill の掃除
+  if [[ ${unreachable} == 0 ]]; then
+    for name in ${prev_priv_skills[@]+"${prev_priv_skills[@]}"}; do
+      if in_list "${name}" ${cur_priv_skills[@]+"${cur_priv_skills[@]}"} \
+        || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
+        continue
+      fi
+      dest="${dest_dir}/${name}"
+      if [[ -d ${dest} && ! -L ${dest} ]]; then
+        run rm -rf "${dest}"
+        removed=$((removed + 1))
+      fi
+    done
+  fi
+
+  for name in ${prev_base_skills[@]+"${prev_base_skills[@]}"}; do
+    if in_list "${name}" ${cur_priv_skills[@]+"${cur_priv_skills[@]}"} \
+      || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
+      continue
+    fi
+    dest="${dest_dir}/${name}"
+    if [[ -d ${dest} && ! -L ${dest} ]]; then
+      run rm -rf "${dest}"
+      removed=$((removed + 1))
+    fi
+  done
+
+  # 旧 symlink と plugin symlink の掃除
+  for dest in "${dest_dir}"/*; do
+    [[ -L ${dest} ]] || continue
+    name=$(basename "${dest}")
+    target=$(readlink "${dest}")
+    if [[ ${unreachable} == 0 ]] && is_ours "${target}"; then
+      # plugin mod として有効に維持されている symlink だけ残す
+      if [[ ${target} == "${dir}/skills/${name}" && -f ${target}/.claude-plugin/plugin.json ]]; then
+        continue
+      fi
+      run rm -f "${dest}"
+      removed=$((removed + 1))
+    elif is_base_target "${target}" "${name}"; then
+      if ! base_path_of "${name}" >/dev/null; then
+        run rm -f "${dest}"
+        removed=$((removed + 1))
+      fi
+    fi
+  done
+}
+
+sync_private_rules() {
+  local src_dir="${dir}/rules" dest_dir="${claude_dir}/rules"
+  local src name stem dest target tmp old_name
+
+  if [[ -d ${src_dir} ]]; then
+    for src in "${src_dir}"/*.md; do
+      [[ -f ${src} ]] || continue
+      name=$(basename "${src}")
+      [[ ${name} != "README.md" ]] || continue
+      stem=${name%.md}
+      dest="${dest_dir}/${name}"
+
+      tmp=$(mktemp "${TMPDIR:-/tmp}/claude-rule.XXXXXX")
+      if ! bash "${agent_render}" render-rule --agent claude --stem "${stem}" "${src}" >"${tmp}"; then
+        warn "rules/${name}: 展開に失敗しました (${src})。飛ばします。"
+        rm -f "${tmp}"
+        skipped=$((skipped + 1))
+        continue
+      fi
+      # 条件ブロック展開後に空になったルールは配置しない
+      if [[ ! -s ${tmp} ]]; then
+        rm -f "${tmp}"
+        continue
+      fi
+
+      if [[ -L ${dest} ]]; then
+        target=$(readlink "${dest}")
+        if is_ours "${target}"; then
+          run rm -f "${dest}"
+        else
+          warn "rules/${name}: 別の symlink が既にあります (-> ${target})。飛ばします。"
+          rm -f "${tmp}"
+          skipped=$((skipped + 1))
+          continue
+        fi
+      elif [[ -e ${dest} ]] && ! was_deployed_rule "${name}"; then
+        if cmp -s "${tmp}" "${dest}" 2>/dev/null; then
+          cur_rules+=("${name}")
+        else
+          warn "rules/${name}: 実体が既にあります。飛ばします。"
+          skipped=$((skipped + 1))
+        fi
+        rm -f "${tmp}"
+        continue
+      fi
+
+      cur_rules+=("${name}")
+      if [[ -f ${dest} && ! -L ${dest} ]] && cmp -s "${tmp}" "${dest}"; then
+        rm -f "${tmp}"
+        continue
+      fi
+      if [[ ${dry_run} == 1 ]]; then
+        printf '+ write %s\n' "${dest}"
+        rm -f "${tmp}"
+      else
+        mkdir -p "${dest_dir}"
+        mv -f "${tmp}" "${dest}"
+      fi
+      linked=$((linked + 1))
+    done
+  fi
+
+  # 消えた・空になった管理対象ルールと旧自管理 symlink を掃除
+  for old_name in ${prev_rules[@]+"${prev_rules[@]}"}; do
+    if in_list "${old_name}" ${cur_rules[@]+"${cur_rules[@]}"}; then
+      continue
+    fi
+    dest="${dest_dir}/${old_name}"
+    if [[ -f ${dest} && ! -L ${dest} ]]; then
+      run rm -f "${dest}"
+      removed=$((removed + 1))
+    fi
+  done
+  if [[ -d ${dest_dir} ]]; then
+    for dest in "${dest_dir}"/*; do
+      [[ -L ${dest} ]] || continue
+      target=$(readlink "${dest}")
+      if is_ours "${target}"; then
+        run rm -f "${dest}"
+        removed=$((removed + 1))
+      fi
+    done
+  fi
+}
 
 link_kind() {
   local kind=$1
@@ -393,18 +733,11 @@ link_kind() {
   local dest_dir="${claude_dir}/${kind}"
   local src name dest target real
 
-  if [[ ! -d ${src_dir} ]]; then
-    return 0
-  fi
-
+  [[ -d ${src_dir} ]] || return 0
   for src in "${src_dir}"/*; do
-    # 中身が無いときは glob が展開されずに残る
     [[ -e ${src} ]] || continue
     name=$(basename "${src}")
-    # claude.nix と同じ除外。ディレクトリを git 管理下に残すためのものなので配置しない。
-    if [[ ${name} == "README.md" ]]; then
-      continue
-    fi
+    [[ ${name} != "README.md" ]] || continue
     dest="${dest_dir}/${name}"
 
     if [[ -L ${dest} ]]; then
@@ -413,13 +746,6 @@ link_kind() {
         continue
       fi
       if is_ours "${target}"; then
-        # クローン先を引っ越した後など。張り替える。
-        run ln -sfn "${src}" "${dest}"
-        linked=$((linked + 1))
-        continue
-      fi
-      if [[ ${kind} == skills ]] && is_base_target "${target}" "${name}"; then
-        # 前に張った公開の土台の skill。claude-skills に同じ名前がある間は、claude-skills の写しへ張り替える
         run ln -sfn "${src}" "${dest}"
         linked=$((linked + 1))
         continue
@@ -436,8 +762,7 @@ link_kind() {
     fi
 
     if [[ -e ${dest} ]]; then
-      warn "${kind}/${name}: 実体が既にあります。飛ばします。" \
-        "Anthropic 配信のものか、直接置いた試作と同名の可能性があります。"
+      warn "${kind}/${name}: 実体が既にあります。飛ばします。"
       skipped=$((skipped + 1))
       continue
     fi
@@ -450,25 +775,16 @@ link_kind() {
   done
 }
 
-# リポジトリから消えたもの、引っ越し前のクローンを指したままのものを外す。
-# 判定はリンク先だけで行うので、Claude Code 管理のものや Nix 管理のものには触れない。
 prune_kind() {
   local kind=$1
   local dest_dir="${claude_dir}/${kind}"
   local dest target
 
-  if [[ ! -d ${dest_dir} ]]; then
-    return 0
-  fi
-
+  [[ -d ${dest_dir} ]] || return 0
   for dest in "${dest_dir}"/*; do
-    if [[ ! -L ${dest} ]]; then
-      continue
-    fi
+    [[ -L ${dest} ]] || continue
     target=$(readlink "${dest}")
-    if ! is_ours "${target}"; then
-      continue
-    fi
+    is_ours "${target}" || continue
     if [[ ${target} == "${dir}/"* && -e ${target} ]]; then
       continue
     fi
@@ -477,76 +793,12 @@ prune_kind() {
   done
 }
 
-# 公開の土台の skill を張る (上の「公開の土台の skill」)。clone を取れないときも張る (clone のものを消さないので、別マシンのリンクに触らない)
-link_base_skills() {
-  local dest_dir="${claude_dir}/skills"
-  local name path dest target
-
-  if [[ ${#base_names[@]} == 0 && ! -d ${dest_dir} ]]; then
-    return 0
-  fi
-  # 空の配列の "${a[@]}" は bash 4.4 より前の set -u で落ちるので、${a[@]+…} で包む
-  while IFS= read -r name; do
-    [[ -n ${name} ]] || continue
-    path=$(base_path_of "${name}")
-    dest="${dest_dir}/${name}"
-    # claude-skills の clone に同じ名前がある間は、そちら (link_kind が張った)
-    if [[ ${unreachable} == 0 && -e ${dir}/skills/${name} ]]; then
-      continue
-    fi
-    if [[ -L ${dest} ]]; then
-      target=$(readlink "${dest}")
-      if [[ ${target} == "${path}" ]]; then
-        continue
-      fi
-      # clone を取れていないときは、clone へのリンク (前に link_kind が張ったもの) に触らない (下の main の「~/.claude/ には一切触らない」)
-      if [[ ${unreachable} == 1 ]] && is_ours "${target}"; then
-        continue
-      fi
-      if is_base_target "${target}" "${name}" || is_ours "${target}"; then
-        run ln -sfn "${path}" "${dest}"
-        linked=$((linked + 1))
-        continue
-      fi
-      warn "skills/${name}: 別の symlink が既にあります (-> ${target})。公開の土台の skill を張らずに飛ばします。"
-      skipped=$((skipped + 1))
-      continue
-    fi
-    if [[ -e ${dest} ]]; then
-      warn "skills/${name}: 実体が既にあります。公開の土台の skill を張らずに飛ばします。"
-      skipped=$((skipped + 1))
-      continue
-    fi
-    if [[ ! -d ${dest_dir} ]]; then
-      run mkdir -p "${dest_dir}"
-    fi
-    run ln -s "${path}" "${dest}"
-    linked=$((linked + 1))
-  done < <(printf '%s\n' ${base_names[@]+"${base_names[@]}"} | sort)
-
-  # 表から外れた名前 (herdr-core を外したホストなど) の、土台の形のリンクを外す
-  if [[ -d ${dest_dir} ]]; then
-    for dest in "${dest_dir}"/*; do
-      [[ -L ${dest} ]] || continue
-      name=$(basename "${dest}")
-      if base_path_of "${name}" >/dev/null; then
-        continue
-      fi
-      target=$(readlink "${dest}")
-      if is_base_target "${target}" "${name}"; then
-        run rm -f "${dest}"
-        removed=$((removed + 1))
-      fi
-    done
-  fi
-}
-
 ##########
 # 状態   #
 ##########
 
 show_status() {
-  local kind dest_dir dest target found
+  local kind dest_dir dest target found item
 
   printf '==> クローン\n'
   note "${dir}"
@@ -556,19 +808,56 @@ show_status() {
     note "(未取得)"
   fi
 
-  for kind in "${kinds[@]}"; do
+  printf '==> ~/.claude/skills\n'
+  found=0
+  for item in ${prev_priv_skills[@]+"${prev_priv_skills[@]}"} ${prev_base_skills[@]+"${prev_base_skills[@]}"}; do
+    found=1
+    if [[ -d ${claude_dir}/skills/${item} ]]; then
+      note "${item}"
+    else
+      note "${item}  (欠落)"
+    fi
+  done
+  if [[ -d ${claude_dir}/skills ]]; then
+    for dest in "${claude_dir}/skills"/*; do
+      [[ -L ${dest} ]] || continue
+      target=$(readlink "${dest}")
+      if is_ours "${target}"; then
+        found=1
+        if [[ -e ${target} ]]; then
+          note "$(basename "${dest}")  (plugin symlink)"
+        else
+          note "$(basename "${dest}")  (リンク切れ)"
+        fi
+      fi
+    done
+  fi
+  if [[ ${found} == 0 ]]; then
+    note "(このスクリプトが配置したものは無し)"
+  fi
+
+  printf '==> ~/.claude/rules\n'
+  if ((${#prev_rules[@]} == 0)); then
+    note "(このスクリプトが配置したものは無し)"
+  else
+    for item in "${prev_rules[@]}"; do
+      if [[ -f ${claude_dir}/rules/${item} ]]; then
+        note "${item}"
+      else
+        note "${item}  (欠落)"
+      fi
+    done
+  fi
+
+  for kind in "${symlink_kinds[@]}"; do
     printf '==> ~/.claude/%s\n' "${kind}"
     dest_dir="${claude_dir}/${kind}"
     found=0
     if [[ -d ${dest_dir} ]]; then
       for dest in "${dest_dir}"/*; do
-        if [[ ! -L ${dest} ]]; then
-          continue
-        fi
+        [[ -L ${dest} ]] || continue
         target=$(readlink "${dest}")
-        if ! is_ours "${target}"; then
-          continue
-        fi
+        is_ours "${target}" || continue
         found=1
         if [[ -e ${target} ]]; then
           note "$(basename "${dest}")"
@@ -592,6 +881,10 @@ if [[ ${status_only} == 1 ]]; then
   exit 0
 fi
 
+if [[ ! -f ${agent_render} ]]; then
+  die "agent-render.sh が見つかりません: ${agent_render}"
+fi
+
 echo "==> クローン (${dir})"
 if [[ ${have_git} == 0 ]]; then
   warn "git が見つかりません。取得を飛ばします。" \
@@ -601,30 +894,38 @@ else
   ensure_clone
 fi
 
-# クローンが無いまま prune すると、別マシンで張ったリンクを消しに行ってしまう。
-# 取得できていないときは ~/.claude/ には一切触らない。
 if [[ ${unreachable} == 0 ]]; then
-  echo "==> ~/.claude/ へリンク"
-  for kind in "${kinds[@]}"; do
+  echo "==> ~/.claude/ へ配置"
+  sync_private_skills
+  sync_base_skills
+  prune_skills
+  sync_private_rules
+  for kind in "${symlink_kinds[@]}"; do
     link_kind "${kind}"
     prune_kind "${kind}"
   done
-  link_base_skills
+  write_skills_deployed
+  write_rules_deployed
   note "追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
 
   if [[ ${dry_run} == 0 ]]; then
     mkdir -p "${state_dir}"
-    printf '%s\n' "${dir}" >"${state_file}"
+    # 新旧両方の state ファイルに書く (移行途中の古い pjp-skills 等を壊さないため)
+    printf '%s\n' "${dir}" >"${state_file_new}"
+    printf '%s\n' "${dir}" >"${state_file_old}"
   fi
-elif [[ ${#base_names[@]} -gt 0 ]]; then
-  echo "==> ~/.claude/skills/ へ公開の土台の skill をリンク (claude-skills を取れていない)"
-  link_base_skills
+elif [[ ${#base_names[@]} -gt 0 || ${#prev_base_skills[@]} -gt 0 ]]; then
+  echo "==> ~/.claude/skills/ へ公開の土台の skill を配置 (private repo を取れていない)"
+  cur_priv_skills=(${prev_priv_skills[@]+"${prev_priv_skills[@]}"})
+  sync_base_skills
+  prune_skills
+  write_skills_deployed
   note "追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
 fi
 
 echo
 if [[ ${unreachable} == 1 ]]; then
-  warn "claude-skills を取得できていません。private な skill 無しで続けます。" \
+  warn "agent-skills-private / claude-skills を取得できていません。private な skill 無しで続けます。" \
     "公開している skill / agent / command は Nix が配置するので、そちらは使えます。" \
     "このリポジトリを使わないマシンなら、これで問題ありません。" \
     "鍵やネットワークを整えたら、この手順だけ実行し直せばよい:" \
@@ -633,10 +934,10 @@ if [[ ${unreachable} == 1 ]]; then
 fi
 
 echo "完了しました。Claude Code を再起動すると読み込まれます。"
-note "いま繋がっているもの: $0 --status"
+note "いま配置されているもの: $0 --status"
 if [[ ${stale} == 1 ]]; then
   echo
-  warn "claude-skills を更新できていません (上の !! を参照)。手元のクローンのままです。"
+  warn "agent-skills-private / claude-skills を更新できていません (上の !! を参照)。手元のクローンのままです。"
 fi
 if [[ ${skipped} -gt 0 ]]; then
   echo

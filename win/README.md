@@ -68,8 +68,9 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
 | `agy/Install-Agy.ps1` | `%USERPROFILE%\.config\powershell\Install-Agy.ps1` | Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` で、固定した版で入れる (入っていないときだけ。入れた後は agy の自己更新に任せ、固定版より新しい版が入っていれば下げずに揃っている扱い)。PowerShell の `Install-Agy` から呼ぶ。入れるのは runner の `agy` で、ホストの値の `[tools] windowsAgy = true` (minimum では既定で false) のマシンだけ ([後述](#antigravity-agy)) |
-| `agy/AGENTS.windows.md` | (配らない。runner の `agy-files` の手順が、`nix/files/claude/CLAUDE.md` の冒頭をこれに差し替えて `%USERPROFILE%\.gemini\AGENTS.md` を作る) | Windows の Antigravity (`agy`) の `AGENTS.md` の冒頭 ([後述](#antigravity-agy)) |
-| `claude-code/CLAUDE.windows.md` | (配らない。runner の `claude-files` の手順が、`nix/files/claude/CLAUDE.md` の冒頭をこれに差し替えて `%USERPROFILE%\.claude\CLAUDE.md` を作る) | Windows の Claude Code の CLAUDE.md の冒頭 (runner が配ること・直し方) ([後述](#claude-code-の設定)) |
+| `agy/AGENTS.windows.md` | (配らない。runner の `agy-files` の手順が、`nix/files/agents/INSTRUCTIONS.md` と合わせて `%USERPROFILE%\.gemini\AGENTS.md` を作る) | Windows の Antigravity (`agy`) の `AGENTS.md` の冒頭 ([後述](#antigravity-agy)) |
+| `codex/AGENTS.windows.md` | (配らない。runner の `codex-files` の手順が、`nix/files/agents/INSTRUCTIONS.md` と合わせて `%USERPROFILE%\.codex\AGENTS.md` を作る) | Windows の Codex CLI の `AGENTS.md` の冒頭 ([後述](#codex-cli)) |
+| `claude-code/CLAUDE.windows.md` | (配らない。runner の `claude-files` の手順が、`nix/files/agents/INSTRUCTIONS.md` と合わせて `%USERPROFILE%\.claude\CLAUDE.md` を作る) | Windows の Claude Code の CLAUDE.md の冒頭 (runner が配ること・直し方) ([後述](#claude-code-の設定)) |
 | `claude-code/skip-skills.txt` | (配らない。runner の `claude-files` の手順が読む) | Windows の Claude Code に張らない dotfiles の skill (Nix・そのマシンの `~/dotfiles` を前提にするもの) ([後述](#claude-code-の設定)) |
 | `claude-code/t3/settings.json` | `%USERPROFILE%\.claude\t3\settings.json` (manifest では配らず、runner の `claude-t3` の手順が置く) | T3 Code の会話だけの Claude の設定。T3 の Launch arguments の `--settings` が読む (herdr と hc のハブ・子の skill を off・`pjp-t3-hub` を on にする `skillOverrides`) ([後述](#claude-code-の設定)) |
 | `claude-code/t3/CLAUDE.t3.md` | `%USERPROFILE%\.claude\t3\CLAUDE.t3.md` (`claude-t3` の手順が置く) | T3 Code の会話だけの指示。T3 の Launch arguments の `--append-system-prompt-file` が system prompt の後ろに足す (herdr-app を前提にした指示の読み替え) ([後述](#claude-code-の設定)) |
@@ -1110,7 +1111,7 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
   読める側に寄せて知らせる)。env は書き直すたびに置き場所のディレクトリの ACL を継ぐので、直すならディレクトリの ACL を直す
 - 入れてからの日数は出さない (Linux の setup の知らせと同じ)。日数と回す時期は claude-skills の棚卸しの skill (`pjp-notion-token-audit`) が見る
 - 値はユーザーが入れる。Claude は `set-token` を打たず、env と `env.bak` を開かず、値を読まない・書かない・出さない
-  ([`nix/files/claude/CLAUDE.md`](../nix/files/claude/CLAUDE.md) の「シークレット」の例外と `pjp-secrets`。わけと守りは dotfiles-private の ADR 112 と、
+  ([`nix/files/agents/INSTRUCTIONS.md`](../nix/files/agents/INSTRUCTIONS.md) の「シークレット」の例外と `pjp-secrets`。わけと守りは dotfiles-private の ADR 112 と、
   それを Windows へ広げた ADR 114)
 - env に行が入るまで、Windows の pjp は今までどおり `ntn login` で Notion に入る
 
@@ -1131,7 +1132,7 @@ dotfiles apply                                                                  
 
 | 手順 | すること | 気をつけること |
 | --- | --- | --- |
-| `claude-files` | `CLAUDE.md` を、`claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/claude/CLAUDE.md` の最初の「## 」の行から後ろ (+ `devTracker` のホストは空行と `CLAUDE.dev-tracker.md`) にして置く (改行は LF)。`nix/files/claude/{skills,agents,commands}/` の中身を 1 つずつ置く (ディレクトリは junction、ファイルはコピー。`claude-code/skip-skills.txt` の skill は張らず、前に張ったものは外す)。skill の依存の表 (`nix/lib/groups.nix` の `skills`。runner には `groups.json`) の skill (ハブと子の土台の `pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-pack-hc`) は、表の道具 (`herdrHub`) が off のホストには張らず、前に張ったものは外す。runner の exe を `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写す (hook と status line の口) | `CLAUDE.md` とファイルは記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles に取り込むか、`dotfiles apply --steps claude-files --force` で上書き)。exe は dotfiles が持つ生成物で、違えば書き直す。動いている exe は上書きできないので、退けてから置く (退けたものは次に消す)。土台の skill は claude-skills の片付けの PR まで claude-skills にも同じ名前の写しがあり、その写しを使う (dotfiles が譲る。Linux の `bootstrap-claude-skills.sh` と同じ考え): `claudePrivateSkills` のホストで claude-skills の clone に同じ名前があるか、置き先が clone への junction なら張らない (clone への junction には触らず、この手順が前に張った junction は外して、後に流れる `claude-skills` に張らせる)。clone から消えたら (片付けの PR の後) 張り、先の無い clone への junction は張り替える。`claudePrivateSkills` が off なら、clone に同じ名前があっても張る |
+| `claude-files` | `CLAUDE.md` を、`claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) (+ `devTracker` のホストは空行と `nix/files/agents/INSTRUCTIONS.dev-tracker.md`) にして置く (改行は LF)。公開 skill (`nix/files/claude/skills/`) は `claude` 向けに実体ビルド展開 (`@SKILL_DIR@` 置換・旧 junction 安全移行。`.claude-plugin/plugin.json` がある skill のみ junction 例外)、`agents/`・`commands/` は従来どおり置く (`claude-code/skip-skills.txt` と `groups.json` の依存表で選別)。runner の exe を `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写す (hook と status line の口) | `CLAUDE.md` と展開ファイルは記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles に取り込むか、`dotfiles apply --steps claude-files --force` で上書き)。exe は dotfiles が持つ生成物で、違えば書き直す。動いている exe は上書きできないので、退けてから置く (退けたものは次に消す)。土台の skill は `agent-skills-private` (旧 `claude-skills`) にも同じ名前がある間はその写しに譲る |
 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge は `PowerShell(gh pr create *)` の組も足す) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
 | `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く |
 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は cc-pages の既定の 7777) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
@@ -1387,7 +1388,7 @@ dotfiles apply --steps claude-accounts
 同じ名前で中身の違うファイル (`memory\*.md` など) は写さないので、`projects.bak` に残る。`~/.claude\projects` の同じ名前のものと見比べ、
 要るものを移してから `projects.bak` を消す (`cmd /c rmdir /s /q "$d\projects.bak"`)。ログイン (`.credentials.json`・`.claude.json`) と `plugins\` は
 そのまま残してよい (`/login` し直さなくてよい)。`CLAUDE.md` が実体のときも、
-中身を見てから消す (共通の指示は dotfiles の `nix/files/claude/CLAUDE.md` に書く)。
+中身を見てから消す (共通の指示は dotfiles の `nix/files/agents/INSTRUCTIONS.md` に書く)。
 
 #### switch を外したとき
 
@@ -5074,8 +5075,8 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   ```
 
 - 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
-  - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/claude/CLAUDE.md` 共通節 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の junction (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
-  - `agy-skills` (50、`windowsAgy` と `claudePrivateSkills`): `claude-skills/skills/` の junction と、`claude-skills/rules/*.md` の Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除
+  - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
+  - `agy-skills` (50、`windowsAgy` と `claudePrivateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除
   - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
@@ -5300,7 +5301,13 @@ Windows の版とは揃えない)。
   windowsCodex = true
   ```
 
-- ログイン (codex を起こして手でする) と設定 (`%USERPROFILE%\.codex`) は dotfiles では扱わない
+- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
+  - `codex-files` (50): `AGENTS.md` (`win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `codex` 展開 + `devTracker` 節、32,768 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.codex/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`hooks\dotfiles-codex.exe`・`%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` とユーザー PATH 追加
+  - `codex-skills` (50、`windowsCodex` と `claudePrivateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開
+  - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` のみを部分管理 (他設定を保持、変更時のみバックアップ)
+  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他設定を保持、変更時のみバックアップ)
+  - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
+- 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら
   herdr-app を上げ直してから)
 - 消すなら PowerShell で、先にユーザーの環境変数 `Path` から `...\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-path` の行

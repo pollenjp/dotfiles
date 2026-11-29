@@ -233,6 +233,15 @@ in
       # 何をするか・--remote-control に = を付けない理由は fish.nix の同じ節に書いてある。
       # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
       a = "agy-git --dangerously-skip-permissions --remote-control";
+    }
+    # Codex CLI を入れるホスト (dotfiles.codex.enable) だけに置く
+    // lib.optionalAttrs config.dotfiles.codex.enable {
+      #########################
+      # Codex CLI
+      #########################
+      # 何をするかは fish.nix の同じ節に書いてある。
+      # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
+      x = "codex-git --dangerously-bypass-approvals-and-sandbox";
     };
 
     initExtra = ''

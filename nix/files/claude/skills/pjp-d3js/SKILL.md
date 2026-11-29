@@ -54,9 +54,9 @@ d3js/
 `d3js/`（`.mjs` があるディレクトリ）の中で実行する。
 
 ```sh
-~/.claude/skills/pjp-d3js/scripts/d3js-export.sh              # *.mjs -> out/*.svg
-~/.claude/skills/pjp-d3js/scripts/d3js-export.sh -f svg,png   # 目視確認用の PNG も
-~/.claude/skills/pjp-d3js/scripts/d3js-export.sh 01_downloads.mjs
+@SKILL_DIR@/scripts/d3js-export.sh              # *.mjs -> out/*.svg
+@SKILL_DIR@/scripts/d3js-export.sh -f svg,png   # 目視確認用の PNG も
+@SKILL_DIR@/scripts/d3js-export.sh 01_downloads.mjs
 ```
 
 | オプション | |
@@ -177,8 +177,8 @@ PNG は flake の Noto Sans CJK で描く（**system 側にフォントを入れ
 （`cc-pages new --mode standalone`）に書く。fragment のページは script を書けない。
 
 ```sh
-~/.claude/skills/pjp-d3js/scripts/d3js-vendor.sh "$dir/assets"          # d3.min.js
-~/.claude/skills/pjp-d3js/scripts/d3js-vendor.sh --plot "$dir/assets"   # plot.umd.min.js も
+@SKILL_DIR@/scripts/d3js-vendor.sh "$dir/assets"          # d3.min.js
+@SKILL_DIR@/scripts/d3js-vendor.sh --plot "$dir/assets"   # plot.umd.min.js も
 ```
 
 ページの CSP では **CDN が止まり、`d3.csvParse` も EvalError で止まる**。骨組み・制約・
@@ -205,4 +205,4 @@ nix/files/claude/skills/pjp-d3js/tests/run.sh                              # 書
 - DOM の無い Node で踏む罠・エラーの読み方 → `references/troubleshooting.md`
 - 対話ページの骨組み・CSP・確かめ方 → `references/interactive.md`
 - `tests/run.sh` は scripts/ を直したとき・版を上げたときに流す（dotfiles の repo の
-  `nix/files/claude/skills/pjp-d3js/tests/run.sh`。配置後の `~/.claude/skills/pjp-d3js/tests/run.sh` でも動く）
+  `nix/files/claude/skills/pjp-d3js/tests/run.sh`。配置後の `@SKILL_DIR@/tests/run.sh` でも動く）

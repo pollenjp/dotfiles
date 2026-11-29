@@ -27,7 +27,7 @@ let
     }).config;
 
   hook = cfg.home.file.".claude/hooks/lang-nudge.sh" or null;
-  skill = cfg.home.file.".claude/skills/pjp-dep-release-age" or null;
+  skill = cfg.home.file.".claude/skills/pjp-dep-release-age/SKILL.md" or null;
 
   cases = [
     {
@@ -40,8 +40,8 @@ let
         hook != null && hook.executable && "${hook.source}" == "${../files/claude/hooks/lang-nudge.sh}";
     }
     {
-      name = "skill pjp-dep-release-age は ~/.claude/skills/pjp-dep-release-age に置かれる";
-      ok = skill != null && "${skill.source}" == "${../files/claude/skills/pjp-dep-release-age}";
+      name = "skill pjp-dep-release-age は ~/.claude/skills/pjp-dep-release-age/SKILL.md に展開される";
+      ok = skill != null && lib.hasInfix "name: pjp-dep-release-age" (skill.text or "");
     }
   ];
 

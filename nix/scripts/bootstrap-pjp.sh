@@ -57,7 +57,8 @@
 set -eu -o pipefail
 
 state_dir="${HOME}/.local/state/dotfiles"
-state_file="${state_dir}/claude-skills-dir"
+state_file_new="${state_dir}/agent-skills-private-dir"
+state_file_old="${state_dir}/claude-skills-dir"
 # shim を devShell で作ったときに残す devShell の profile (nix の GC root)
 devshell_profile="${state_dir}/pjp-shim-devshell"
 
@@ -148,8 +149,14 @@ resolve_dir() {
     d=${dir_arg}
   elif [[ -n ${PJP_SKILLS_DIR:-} ]]; then
     d=${PJP_SKILLS_DIR}
-  elif [[ -r ${state_file} ]]; then
-    d=$(head -n 1 "${state_file}")
+  elif [[ -n ${AGENT_SKILLS_PRIVATE_DIR:-} ]]; then
+    d=${AGENT_SKILLS_PRIVATE_DIR}
+  elif [[ -n ${CLAUDE_SKILLS_DIR:-} ]]; then
+    d=${CLAUDE_SKILLS_DIR}
+  elif [[ -r ${state_file_new} ]]; then
+    d=$(head -n 1 "${state_file_new}")
+  elif [[ -r ${state_file_old} ]]; then
+    d=$(head -n 1 "${state_file_old}")
   fi
   [[ -n ${d} ]] || return 1
   if [[ -d ${d} ]]; then

@@ -26,7 +26,7 @@ let
     }).config;
 
   hook = cfg.home.file.".claude/hooks/pr-assignee-nudge.sh" or null;
-  skill = cfg.home.file.".claude/skills/pjp-gh-pr-create" or null;
+  skill = cfg.home.file.".claude/skills/pjp-gh-pr-create/SKILL.md" or null;
 
   cases = [
     {
@@ -41,8 +41,8 @@ let
         && "${hook.source}" == "${../files/claude/hooks/pr-assignee-nudge.sh}";
     }
     {
-      name = "skill pjp-gh-pr-create は ~/.claude/skills/pjp-gh-pr-create に置かれる";
-      ok = skill != null && "${skill.source}" == "${../files/claude/skills/pjp-gh-pr-create}";
+      name = "skill pjp-gh-pr-create は ~/.claude/skills/pjp-gh-pr-create/SKILL.md に展開される";
+      ok = skill != null && lib.hasInfix "name: pjp-gh-pr-create" (skill.text or "");
     }
   ];
 

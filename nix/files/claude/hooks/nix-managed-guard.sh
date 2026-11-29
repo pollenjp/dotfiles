@@ -122,7 +122,7 @@ write_targets() {
 
   # 引数がすべて書き込み先になるもの。
   grep -oE '\b(sed[[:space:]]+-i|tee|truncate|rm[[:space:]])[^;|&]*' <<<"${cmd}" \
-    | grep -oE '[^[:space:]"'"'"';|&()]*\.claude[^[:space:]"'"'"';|&()]*' || true
+    | grep -oE '[^[:space:]"'"'"';|&()]*(\.claude|\.gemini|\.codex)[^[:space:]"'"'"';|&()]*' || true
 
   # cp / mv / install は **最後の引数だけ** が書き込み先。
   # `cp ~/.claude/skills/<名前>/flake.nix ./` のように store から読み出す形を
@@ -168,21 +168,25 @@ reason=$(
 一般ユーザーでは Permission denied になり、root では黙って成功して store が破損します。
 
 正しい手順 (リポジトリ本体は ghq 配下。以下 REPO="\$(ghq root)/github.com/pollenjp/dotfiles"):
-  1. \${REPO}/nix/files/claude/ 配下の対応するファイルを編集する
+  1. \${REPO}/nix/files/ 配下の対応するファイルを編集する
        ~/.claude/skills/<名前>/     -> \${REPO}/nix/files/claude/skills/<名前>/
+       ~/.gemini/config/skills/     -> 同上 (3 エージェント共通正本からビルド展開)
+       ~/.codex/skills/<名前>/      -> 同上
        ~/.claude/agents/<名前>.md   -> \${REPO}/nix/files/claude/agents/<名前>.md
        ~/.claude/commands/<名前>.md -> \${REPO}/nix/files/claude/commands/<名前>.md
-       ~/.claude/CLAUDE.md          -> \${REPO}/nix/files/claude/CLAUDE.md
-       (「タスク管理」の節だけは同じ場所の CLAUDE.dev-tracker.md。claude.nix が
+       ~/.claude/CLAUDE.md          -> \${REPO}/nix/files/agents/INSTRUCTIONS.md
+       ~/.gemini/AGENTS.md          -> 同上 (冒頭は \${REPO}/nix/files/agents/head/linux-*.md)
+       ~/.codex/AGENTS.md           -> 同上
+       (「タスク管理」の節だけは \${REPO}/nix/files/agents/INSTRUCTIONS.dev-tracker.md。
         dotfiles.claude.devTracker.enable のマシンでだけ末尾に連結している)
-       ~/.claude/skills/herdr/      -> repo に実体は無い。herdr パッケージ同梱の skill を
-                                       nix/home/modules/claude.nix が張っていて、中身は
-                                       flake.lock の herdr の版で決まる
-       ~/.claude/skills/hc/         -> 本文は hc の \`hc --skill\` の出力 (hc の版は
+       skills/herdr/                -> repo に実体は無い。herdr パッケージ同梱の skill を
+                                       nix/home/modules/{claude,agy,codex}.nix が張っていて、
+                                       中身は flake.lock の herdr の版で決まる
+       skills/hc/                   -> 本文は hc の \`hc --skill\` の出力 (hc の版は
                                        nix/pkgs/herdr-core/releases.json)。frontmatter は
                                        nix/pkgs/herdr-core/claude-skill-head.md
   2. 新規ファイルなら git add する
-       git -C "\${REPO}" add nix/files/claude
+       git -C "\${REPO}" add nix/files
      (~/dotfiles 経由の switch は path: なので untracked でも入るが、
       CI は git 管理下しか見ないので commit 忘れはそこで出る)
   3. 適用する
@@ -190,7 +194,7 @@ reason=$(
      ホスト名は \${REPO}/nix/hosts/default.nix と ~/dotfiles/flake.nix に登録されている
 
 新しい skill / agent / command を足すだけなら .nix の編集は不要です
-(nix/home/modules/claude.nix が readDir で自動列挙します)。
+(nix/home/modules/{claude,agy,codex}.nix が readDir で自動列挙します)。
 
 まだ試行錯誤の段階なら、${trial_skills}/<仮名>/ に実ディレクトリとして置けば
 このガードは働きません。固まってから上記の手順でリポジトリへ移してください。
@@ -198,9 +202,9 @@ reason=$(
  次の setup --update でそれぞれの ~/.claude-<名前>/skills/ へ写ります)
 
 公開できない内容 (業務固有の手順や社内の名前など) は dotfiles ではなく
-claude-skills (private) 側へ置きます。そちらは作業クローンへの symlink なので
-このガードは働かず、編集はそのまま反映されます (ただし commit は必要)。
-場所は次で判ります:
+agent-skills-private (旧 claude-skills, private) 側へ置きます。そちらの作業クローンを
+編集し、setup --update (または各エージェントの bootstrap-*-skills.sh) で反映します
+(commit も必要)。場所は次で判ります:
   \${REPO}/nix/scripts/bootstrap-claude-skills.sh --status
 EOF
 )
