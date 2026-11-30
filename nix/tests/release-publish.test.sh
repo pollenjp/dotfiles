@@ -658,8 +658,10 @@ run_suite() {
     printf '{"tagName":"%solddrop0002","createdAt":"%s"},' "${tag_prefix}" "${old_ts_drop}"
     # 今の key の tag: 60 日前でも消さない
     printf '{"tagName":"%s","createdAt":"%s"},' "${tag}" "${old_ts_current}"
-    # 別 prefix の tag: 60 日前でも触らない
-    printf '{"tagName":"%sother000001","createdAt":"%s"}' "${other_prefix}" "${old_ts_current}"
+    # 別 prefix の tag と公式 SemVer Release (v*): 60 日前でも絶対に触らない
+    printf '{"tagName":"%sother000001","createdAt":"%s"},' "${other_prefix}" "${old_ts_current}"
+    printf '{"tagName":"v1.0.0","createdAt":"%s"},' "${old_ts_current}"
+    printf '{"tagName":"v1.0.0-rc.1","createdAt":"%s"}' "${old_ts_current}"
     printf ']\n'
   } >"${cdir}/state/list.json"
 
@@ -670,8 +672,9 @@ run_suite() {
     && grep -qF "${tag_prefix}olddrop0002 --cleanup-tag --yes" "${cdir}/state/deletes.log" \
     && ! grep -qF "oldkeep" "${cdir}/state/deletes.log" \
     && ! grep -qF "${tag} " "${cdir}/state/deletes.log" \
-    && ! grep -qF "${other_prefix}other000001" "${cdir}/state/deletes.log"; then
-    ok "${label}: 古い Release 削除 (20 本超過かつ 30 日超のみ削除し、現 key と別 prefix は保護)"
+    && ! grep -qF "${other_prefix}other000001" "${cdir}/state/deletes.log" \
+    && ! grep -qF "v1.0.0" "${cdir}/state/deletes.log"; then
+    ok "${label}: 古い Release 削除 (20 本超過かつ 30 日超のみ削除し、現 key・別 prefix・v* 公式 Release は保護)"
   else
     ng "${label}: 古い Release 削除" "rc=${last_rc}, del_count=${del_count}, deletes=$(cat "${cdir}/state/deletes.log")"
   fi

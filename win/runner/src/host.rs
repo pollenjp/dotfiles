@@ -737,6 +737,8 @@ pub struct HostValues {
     pub group: String,
     pub overrides: BTreeMap<String, bool>,
     pub runner_enable: bool,
+    /// このホスト定義が要求する dotfiles の最小バージョン (`[runner] min_version`。書かなければ None)
+    pub min_version: Option<String>,
     /// op-reason の SSH の中継のモード (`[opReason] sshRelayMode`。`SSH_RELAY_MODES` のどれか。書かなければ per-call)。
     /// 効くかは `ssh_relay` で引く
     ssh_relay_mode: String,
@@ -772,6 +774,7 @@ impl HostValues {
             group: groups.default.clone(),
             overrides: BTreeMap::new(),
             runner_enable: false,
+            min_version: None,
             ssh_relay_mode: SSH_RELAY_MODES[0].to_string(),
             sshd_keys: None,
             sshd_allow_users: None,
@@ -1207,17 +1210,27 @@ pub fn local_path(user_profile: &Path) -> PathBuf {
 /// `--host-file` が無いときのホストの値: 手元 (`local`) → dotfiles-private (`private`) の順に引く。両方あれば手元のものを読み、
 /// `Source::Both` にする (check は ⚠、apply は止める)。どちらも無ければ `Source::Missing` に 2 つの場所を並べる。
 pub fn resolve(local: &Path, private: &Path, groups: Groups) -> Result<HostValues, String> {
+    resolve_with_version(local, private, groups, None)
+}
+
+/// 現在の dotfiles の版 (`current_version`) を渡して `resolve` する (`[runner] min_version` を未知キー検査より先に検証する)。
+pub fn resolve_with_version(
+    local: &Path,
+    private: &Path,
+    groups: Groups,
+    current_version: Option<&str>,
+) -> Result<HostValues, String> {
     match (local.exists(), private.exists()) {
         (true, true) => {
-            let mut h = load(local, groups)?;
+            let mut h = load_with_version(local, groups, current_version)?;
             h.source = Source::Both {
                 used: local.to_path_buf(),
                 other: private.to_path_buf(),
             };
             Ok(h)
         }
-        (true, false) => load(local, groups),
-        (false, true) => load(private, groups),
+        (true, false) => load_with_version(local, groups, current_version),
+        (false, true) => load_with_version(private, groups, current_version),
         (false, false) => Ok(HostValues::missing_at(
             vec![local.to_path_buf(), private.to_path_buf()],
             groups,
@@ -1227,8 +1240,17 @@ pub fn resolve(local: &Path, private: &Path, groups: Groups) -> Result<HostValue
 
 /// ホストの値を読む。ファイルが無ければ `Source::Missing` の値 (誤りではない)。読めない・誤りがあれば文を返す。
 pub fn load(path: &Path, groups: Groups) -> Result<HostValues, String> {
+    load_with_version(path, groups, None)
+}
+
+/// 現在の dotfiles の版 (`current_version`) を渡して `load` する (`[runner] min_version` を未知キー検査より先に検証する)。
+pub fn load_with_version(
+    path: &Path,
+    groups: Groups,
+    current_version: Option<&str>,
+) -> Result<HostValues, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path, groups),
+        Ok(text) => parse_with_version(&text, path, groups, current_version),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HostValues::missing(path, groups)),
         Err(e) => Err(format!("{}: 読めません ({e})", path.display())),
     }
@@ -1288,8 +1310,50 @@ fn toml_error(text: &str, e: &toml::de::Error) -> String {
 
 /// ホストの値の文を読む (`load` の中身)。
 pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, String> {
+    parse_with_version(text, path, groups, None)
+}
+
+/// 現在の dotfiles の版 (`current_version`) を渡してホストの値の文を読む。
+/// `[runner] min_version` は未知のトップレベルキーや `[tools]` / `[runner]` 内の未知キーを弾く検査より **先に** 評価し、
+/// 現在の clone が要求版未満なら更新コマンド (`dotfiles --self-update apply`) を案内して止める。
+pub fn parse_with_version(
+    text: &str,
+    path: &Path,
+    groups: Groups,
+    current_version: Option<&str>,
+) -> Result<HostValues, String> {
     let fail = |msg: String| format!("{}: {msg}", path.display());
     let t: toml::Table = text.parse().map_err(|e| fail(toml_error(text, &e)))?;
+
+    // 未知キー検査より先に [runner] min_version を検査する
+    let min_version = match t.get("runner") {
+        Some(toml::Value::Table(r)) => match r.get("min_version") {
+            None => None,
+            Some(toml::Value::String(v)) => {
+                let Some(req) = crate::build_info::parse_semver(v) else {
+                    return Err(fail(format!(
+                        "[runner] の min_version は SemVer (MAJOR.MINOR.PATCH) で書いてください: {v}"
+                    )));
+                };
+                if let Some(cur_str) = current_version
+                    && let Some(cur) = crate::build_info::parse_semver(cur_str)
+                    && cur < req
+                {
+                    return Err(fail(format!(
+                        "このホスト定義には dotfiles v{v} 以上が必要です (現在の clone は v{cur_str})。dotfiles --self-update apply を実行してください"
+                    )));
+                }
+                Some(v.clone())
+            }
+            Some(_) => {
+                return Err(fail(
+                    "[runner] の min_version は文字列 (例: \"1.0.0\") で書いてください".to_string(),
+                ));
+            }
+        },
+        _ => None,
+    };
+
     let unknown: Vec<&str> = t
         .keys()
         .map(String::as_str)
@@ -1375,11 +1439,11 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
             let unknown: Vec<&str> = r
                 .keys()
                 .map(String::as_str)
-                .filter(|k| *k != "enable")
+                .filter(|k| !["enable", "min_version"].contains(k))
                 .collect();
             if !unknown.is_empty() {
                 return Err(fail(format!(
-                    "[runner] に知らないキーがあります: {} (書けるのは enable だけ)",
+                    "[runner] に知らないキーがあります: {} (書けるのは enable・min_version)",
                     unknown.join(", ")
                 )));
             }
@@ -1423,6 +1487,7 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
         group,
         overrides,
         runner_enable,
+        min_version,
         ssh_relay_mode,
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
@@ -2662,5 +2727,63 @@ mod tests {
         }
         // わけの無い組は読める (文にわけを添えない)
         assert!(Groups::parse(&ok.replace("{\"a\":{\"b\":\"わけ\"}}", "{}")).is_ok());
+    }
+
+    #[test]
+    fn min_version_allows_equal_or_newer_clone() {
+        let g = Groups::embedded().unwrap();
+        let toml = "group = \"minimum\"\n[runner]\nenable = true\nmin_version = \"1.0.0\"\n";
+        let h = parse_with_version(toml, Path::new("h.toml"), g.clone(), Some("1.0.0")).unwrap();
+        assert_eq!(h.min_version.as_deref(), Some("1.0.0"));
+        assert!(h.runner_enable);
+        let h2 = parse_with_version(toml, Path::new("h.toml"), g, Some("1.2.3")).unwrap();
+        assert_eq!(h2.min_version.as_deref(), Some("1.0.0"));
+    }
+
+    /// 未知の [tools] キーや未知のトップレベルキーと同時に未来の min_version が書かれている場合、
+    /// 未知キーエラーではなく min_version 不足の更新案内を優先して出す
+    #[test]
+    fn min_version_runs_before_unknown_key_checks() {
+        let g = Groups::embedded().unwrap();
+        let toml = "\
+futureTopLevel = true
+group = \"minimum\"
+
+[tools]
+futureBrandNewTool = true
+
+[runner]
+enable = true
+min_version = \"9.0.0\"
+futureRunnerKey = true
+";
+        let err = parse_with_version(toml, Path::new("h.toml"), g, Some("1.0.0")).unwrap_err();
+        assert!(
+            err.contains("このホスト定義には dotfiles v9.0.0 以上が必要です (現在の clone は v1.0.0)。dotfiles --self-update apply を実行してください"),
+            "{err}"
+        );
+        assert!(!err.contains("知らないキー"), "{err}");
+        assert!(!err.contains("知らない道具"), "{err}");
+    }
+
+    #[test]
+    fn min_version_rejects_invalid_format() {
+        let g = Groups::embedded().unwrap();
+        let err = parse_with_version(
+            "[runner]\nmin_version = \"v1.0.0\"\n",
+            Path::new("h.toml"),
+            g.clone(),
+            Some("1.0.0"),
+        )
+        .unwrap_err();
+        assert!(err.contains("SemVer"), "{err}");
+        let err2 = parse_with_version(
+            "[runner]\nmin_version = 1\n",
+            Path::new("h.toml"),
+            g,
+            Some("1.0.0"),
+        )
+        .unwrap_err();
+        assert!(err2.contains("文字列"), "{err2}");
     }
 }

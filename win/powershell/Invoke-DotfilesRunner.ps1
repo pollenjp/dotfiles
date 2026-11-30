@@ -60,10 +60,42 @@ function Get-DotfilesRunnerTag {
     "win-runner-$($Key.Substring(0, 12))"
 }
 
+# SemVer 2.0 (MAJOR.MINOR.PATCH。先頭ゼロ不可) か
+function Test-DotfilesSemVer {
+    param([string]$Value)
+    [bool]("$Value" -cmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+}
+
+# 公式 SemVer Release の tag (v<VERSION>)
+function Get-DotfilesReleaseTag {
+    param([string]$Version)
+    "v$Version"
+}
+
+# 指定した tag の Release の asset の URL
+function Get-DotfilesRunnerTagUrl {
+    param([string]$BaseUrl, [string]$Tag, [string]$Name)
+    "$($BaseUrl.TrimEnd('/'))/$Tag/$Name"
+}
+
 # key の Release の asset の URL
 function Get-DotfilesRunnerUrl {
     param([string]$BaseUrl, [string]$Key, [string]$Name)
-    "$($BaseUrl.TrimEnd('/'))/$(Get-DotfilesRunnerTag -Key $Key)/$Name"
+    Get-DotfilesRunnerTagUrl -BaseUrl $BaseUrl -Tag (Get-DotfilesRunnerTag -Key $Key) -Name $Name
+}
+
+# clone 直下の VERSION ファイルから SemVer を読む (無ければ空)
+function Read-DotfilesCloneVersion {
+    param([string]$Clone)
+    $path = Join-Path $Clone 'VERSION'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    try {
+        $text = ([IO.File]::ReadAllText($path)).Trim()
+        if (Test-DotfilesSemVer -Value $text) { return $text }
+    } catch {
+        return ''
+    }
+    ''
 }
 
 # .sha256 のファイルの中身 (sha256sum の形「<64 字>  <名前>」) から、1 行目の頭の 64 字の 16 進を小文字で。無ければ空
@@ -375,10 +407,10 @@ function Get-DotfilesRunnerDownloadReason {
     "落とせない ($($ErrorRecord.Exception.Message))"
 }
 
-# key の Release から exe と .sha256 を置き場に落とし、sha256 が合うときだけ置く (置き場に片方だけ残っていた物は、落とした物で置き換える)。
+# 指定した tag の Release から exe と .sha256 を置き場に落とし、sha256 が合うときだけ置く (置き場に片方だけ残っていた物は、落とした物で置き換える)。
 # 結果は Ok・Kind (落とせない・置けないは download、.sha256 が読めない・sha256 が合わないは hard)・Reason
-function Install-DotfilesRunnerExe {
-    param([string]$Dir, [string]$Key, [string]$BaseUrl)
+function Install-DotfilesRunnerExeFromTag {
+    param([string]$Dir, [string]$Tag, [string]$BaseUrl)
     $null = New-Item -ItemType Directory -Force -Path $Dir
     # 止められた実行 (Ctrl+C など) が残した途中の物は、10 分より古ければ消す
     foreach ($old in @(Get-ChildItem -LiteralPath $Dir -File -Filter '*.download-*' -ErrorAction SilentlyContinue)) {
@@ -392,8 +424,8 @@ function Install-DotfilesRunnerExe {
     try {
         try {
             # .sha256 は小さいので、届かないネットワークで長く待たないよう短く切る
-            Invoke-DotfilesRunnerDownload -Url (Get-DotfilesRunnerUrl -BaseUrl $BaseUrl -Key $Key -Name $script:DotfilesRunnerShaName) -OutFile $tmpSha -TimeoutSec 20
-            Invoke-DotfilesRunnerDownload -Url (Get-DotfilesRunnerUrl -BaseUrl $BaseUrl -Key $Key -Name $script:DotfilesRunnerExeName) -OutFile $tmpExe -TimeoutSec 300
+            Invoke-DotfilesRunnerDownload -Url (Get-DotfilesRunnerTagUrl -BaseUrl $BaseUrl -Tag $Tag -Name $script:DotfilesRunnerShaName) -OutFile $tmpSha -TimeoutSec 20
+            Invoke-DotfilesRunnerDownload -Url (Get-DotfilesRunnerTagUrl -BaseUrl $BaseUrl -Tag $Tag -Name $script:DotfilesRunnerExeName) -OutFile $tmpExe -TimeoutSec 300
         } catch {
             $result.Reason = Get-DotfilesRunnerDownloadReason -ErrorRecord $_
             return $result
@@ -401,13 +433,13 @@ function Install-DotfilesRunnerExe {
         $expected = ConvertFrom-DotfilesRunnerSha256 -Text ([IO.File]::ReadAllText($tmpSha))
         if (-not $expected) {
             $result.Kind = 'hard'
-            $result.Reason = "Release の $($script:DotfilesRunnerShaName) が読めない"
+            $result.Reason = "Release ($Tag) の $($script:DotfilesRunnerShaName) が読めない"
             return $result
         }
         $actual = Get-DotfilesRunnerFileSha256 -Path $tmpExe
         if ($actual -cne $expected) {
             $result.Kind = 'hard'
-            $result.Reason = "落とした exe の sha256 ($actual) が Release の値 ($expected) と合わない (落とした物は消した)"
+            $result.Reason = "落とした exe の sha256 ($actual) が Release ($Tag) の値 ($expected) と合わない (落とした物は消した)"
             return $result
         }
         # Invoke-WebRequest は Mark of the Web を付けないが、手で置いた物と同じ扱いにそろえる (sha256 は確かめた)。Unblock-File は Windows だけ
@@ -431,6 +463,27 @@ function Install-DotfilesRunnerExe {
         foreach ($t in @($tmpExe, $tmpSha)) {
             if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
         }
+    }
+}
+
+# 2 段フォールバックで exe と .sha256 を落とす:
+#   第 1 段: win-runner-<key12> (Pre-release)
+#   第 2 段: 第 1 段が download 失敗 (404 等) かつ clone の VERSION が有効な SemVer なら公式 Release v<VERSION>
+# 第 1 段で sha256 不一致等の hard 失敗になった場合はフォールバックせず即座に止める。
+function Install-DotfilesRunnerExe {
+    param([string]$Dir, [string]$Key, [string]$BaseUrl, [string]$Version = '')
+    $primaryTag = Get-DotfilesRunnerTag -Key $Key
+    $r1 = Install-DotfilesRunnerExeFromTag -Dir $Dir -Tag $primaryTag -BaseUrl $BaseUrl
+    if ($r1.Ok -or ($r1.Kind -eq 'hard')) { return $r1 }
+    if (-not (Test-DotfilesSemVer -Value $Version)) { return $r1 }
+    $fallbackTag = Get-DotfilesReleaseTag -Version $Version
+    Write-DotfilesRunnerLine "==> $primaryTag から落とせないので、公式 Release $fallbackTag へフォールバックする ($BaseUrl)"
+    $r2 = Install-DotfilesRunnerExeFromTag -Dir $Dir -Tag $fallbackTag -BaseUrl $BaseUrl
+    if ($r2.Ok -or ($r2.Kind -eq 'hard')) { return $r2 }
+    [pscustomobject]@{
+        Ok     = $false
+        Kind   = 'download'
+        Reason = "$($r1.Reason); 公式 Release $fallbackTag も $($r2.Reason)"
     }
 }
 
@@ -525,12 +578,15 @@ function Resolve-DotfilesRunner {
     if ($cached.State -eq 'bad') {
         $fallback = Get-DotfilesRunnerFallback -Mode $mode -HaveCargo ([bool]$cargo) -Kind 'hard' -Reason "置き場の $($script:DotfilesRunnerExeName) が $($script:DotfilesRunnerShaName) と合わない" -CacheDir $dir
     }
+    $downloadedNow = $false
     if (($null -eq $fallback) -and ($decision.Action -eq 'download')) {
         $baseUrl = $script:DotfilesRunnerBaseUrl
         if ($env:DOTFILES_RUNNER_BASE_URL) { $baseUrl = "$env:DOTFILES_RUNNER_BASE_URL" }
+        $cloneVersion = Read-DotfilesCloneVersion -Clone $Clone
         Write-DotfilesRunnerLine "==> runner の exe を落とす: $(Get-DotfilesRunnerTag -Key $key) ($baseUrl)"
-        $r = Install-DotfilesRunnerExe -Dir $dir -Key $key -BaseUrl $baseUrl
+        $r = Install-DotfilesRunnerExe -Dir $dir -Key $key -BaseUrl $baseUrl -Version $cloneVersion
         if ($r.Ok) {
+            $downloadedNow = $true
             # 置いた物を読み直す (落とした物の sha256 は確かめた。印はまだ無いので unverified)
             $cached = Test-DotfilesRunnerCached -Dir $dir
             if ($cached.State -eq 'bad') {
@@ -543,7 +599,15 @@ function Resolve-DotfilesRunner {
     if (($null -eq $fallback) -and ($cached.State -eq 'unverified')) {
         # 落とした直後と、手で置いた物は、使う前に 1 回だけ version で key を確かめる (起こせなければ、ここで Smart App Control などが分かる)
         $c = Confirm-DotfilesRunnerExe -Dir $dir -Key $key -ExeSha $cached.ExeSha
-        if (-not $c.Ok) { $fallback = Get-DotfilesRunnerFallback -Mode $mode -HaveCargo ([bool]$cargo) -Kind $c.Kind -Reason $c.Reason -CacheDir $dir }
+        if (-not $c.Ok) {
+            if ($downloadedNow -and ($c.Kind -eq 'hard')) {
+                foreach ($f in @($script:DotfilesRunnerExeName, $script:DotfilesRunnerShaName, $script:DotfilesRunnerMarkName)) {
+                    $p = Join-Path $dir $f
+                    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+                }
+            }
+            $fallback = Get-DotfilesRunnerFallback -Mode $mode -HaveCargo ([bool]$cargo) -Kind $c.Kind -Reason $c.Reason -CacheDir $dir
+        }
     }
     if ($null -ne $fallback) {
         foreach ($n in @($fallback.Notes)) { Write-DotfilesRunnerLine $n }

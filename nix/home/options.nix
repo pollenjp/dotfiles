@@ -86,6 +86,9 @@ let
   # 道具の switch の既定は表を読まずに素の式で書く (頭のコメントの終わり)
   groups = import ../lib/groups.nix;
 
+  # dotfiles の現在の版番号 (リポジトリ直下の VERSION と一致させる)
+  currentVersion = import ../lib/version.nix;
+
   # やめた段の switch (ADR 057 の ② AI の道具・③ 個人の道具)。書いたホストは評価で止め、道具の switch を書くよう案内する
   removedTier =
     name: tools:
@@ -154,6 +157,29 @@ in
     )
     (removedTier "aiTools" "claude.enable・dotfiles.herdr.enable・dotfiles.herdrCore.enable")
     (removedTier "personalAccounts" "dotfiles.ntn.enable・dotfiles.git.identity.enable・onePassword.enable")
+  ];
+
+  options.dotfiles.minVersion = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.strMatching "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
+    );
+    default = null;
+    example = "1.0.0";
+    description = ''
+      このホスト定義が要求する dotfiles の最小バージョン (SemVer `MAJOR.MINOR.PATCH`)。
+      現在の clone の版 (`nix/lib/version.nix`) がこの版未満なら評価を止めて更新を案内する。
+      `mkHome` の引数 (`minVersion = "1.0.0";`) に書くと未知引数・未知 option 検査より先に評価される。
+      `modules` 経由 (`dotfiles.minVersion = "1.0.0";`) で指定された場合も `assertions` で同じ検査を行う。
+    '';
+  };
+
+  config.assertions = [
+    {
+      assertion =
+        config.dotfiles.minVersion == null
+        || builtins.compareVersions currentVersion config.dotfiles.minVersion >= 0;
+      message = "このホスト定義には dotfiles v${toString config.dotfiles.minVersion} 以上が必要です (現在の clone は v${currentVersion})。~/dotfiles/setup --self-update --update を実行してください";
+    }
   ];
 
   options.dotfiles.group = lib.mkOption {

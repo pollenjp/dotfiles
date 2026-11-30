@@ -49,6 +49,7 @@ pub mod port_forward;
 pub mod powershell_profile;
 pub mod powertoys;
 pub mod ps1;
+pub mod release_bin;
 pub mod skill_deploy;
 pub mod ssh_config;
 pub mod sshd_allow;

@@ -4,22 +4,30 @@ on:
   push:
     branches: [main]
     paths:
+      - "VERSION"
+      - "CHANGELOG.md"
       - "nix/**"
       - "win/**"
       # docs/ は置かない (lint の「docs/ を置かない」が落とす)。docs/ だけを足す PR でもその step が走るように入れる
       - "docs/**"
       # repo の .claude/skills/ (この repo の session だけの skill) の frontmatter も lint が見る
       - ".claude/**"
+      - ".github/release-artifacts.json"
       - ".github/scripts/**"
       - ".github/workflows/nix.yml"
+      - ".github/workflows/release.yml"
   pull_request:
     paths:
+      - "VERSION"
+      - "CHANGELOG.md"
       - "nix/**"
       - "win/**"
       - "docs/**"
       - ".claude/**"
+      - ".github/release-artifacts.json"
       - ".github/scripts/**"
       - ".github/workflows/nix.yml"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       # lock-age ジョブの下限日数を一時的に下げるための逃げ道。
@@ -251,6 +259,22 @@ jobs:
             exit 1
           fi
 
+      # VERSION (リポジトリ直下) と nix/lib/version.nix (path:./nix#lib.version) の完全一致・SemVer 形式・
+      # CHANGELOG.md の該当版節・.github/release-artifacts.json の整合を常時検証する。
+      - name: VERSION / nix/lib/version.nix / CHANGELOG.md 整合
+        run: |
+          file_ver=$(tr -d '\r\n' <VERSION)
+          nix_ver=$(nix eval --raw path:./nix#lib.version)
+          if [[ ! "${file_ver}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::VERSION が SemVer (MAJOR.MINOR.PATCH) ではありません: '${file_ver}'"
+            exit 1
+          fi
+          if [[ "${file_ver}" != "${nix_ver}" ]]; then
+            echo "::error::VERSION ('${file_ver}') と nix eval path:./nix#lib.version ('${nix_ver}') が一致しません"
+            exit 1
+          fi
+          nix shell --inputs-from ./nix nixpkgs#jq --command ./.github/scripts/release-notes.sh --check
+
       # win/google-japanese-input/ のテキストの検証 (ADR 015)。flake からは win/ が見えないので
       # checkout の上で流す。組み立てる道具 (pjp-google-ime) は nix shell で借りる。
       # CI で確かめるのは config.txtpb と keymap.tsv だけ (辞書は private repo にあり、ランナーに無い)。
@@ -295,10 +319,12 @@ jobs:
       - name: herdr のキーバインドと [ui] (WSL と Windows)
         run: ./nix/scripts/check-herdr-keys.sh
 
-      # Release 公開スクリプト (.github/scripts/pjp-tools-publish.sh・win-runner-publish.sh) の偽 gh テスト。
+      # Release 公開スクリプト (.github/scripts/pjp-tools-publish.sh・win-runner-publish.sh・release-notes.sh・release-publish.sh) の偽 gh テスト。
       # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
       - name: Release 公開スクリプトのテスト
-        run: nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
+        run: |
+          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
+          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/semver-release.test.sh
 
   # 閉包を SBOM 化して OSV / GHSA / NVD と照合する (ADR 006)。
   #

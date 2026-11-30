@@ -110,6 +110,13 @@ Test-Case 'URL は <根>/<tag>/<名前> (根の末尾の / は 1 つ)' 'http://1
 Test-Case '既定の URL の根は dotfiles の Release の download' 'https://github.com/pollenjp/dotfiles/releases/download/win-runner-261aff1f7146/dotfiles-win.exe.sha256' {
     Get-DotfilesRunnerUrl -BaseUrl $script:DotfilesRunnerBaseUrl -Key $K -Name 'dotfiles-win.exe.sha256'
 }
+Test-Case 'SemVer: MAJOR.MINOR.PATCH のみ (先頭ゼロ・v 付き・prerelease 不可)' 'True True False False False' {
+    "$(Test-DotfilesSemVer -Value '1.0.0') $(Test-DotfilesSemVer -Value '0.12.3') $(Test-DotfilesSemVer -Value 'v1.0.0') $(Test-DotfilesSemVer -Value '01.0.0') $(Test-DotfilesSemVer -Value '1.0.0-rc.1')"
+}
+Test-Case '公式 Release の tag は v<VERSION>' 'v1.0.0' { Get-DotfilesReleaseTag -Version '1.0.0' }
+Test-Case 'Tag URL は <根>/<tag>/<名前>' 'http://127.0.0.1:8000/v1.0.0/dotfiles-win.exe' {
+    Get-DotfilesRunnerTagUrl -BaseUrl 'http://127.0.0.1:8000/' -Tag 'v1.0.0' -Name 'dotfiles-win.exe'
+}
 
 $hex = ('AB' * 32)
 Test-Case '.sha256: 1 行目の頭の 64 字を小文字で' ('ab' * 32) { ConvertFrom-DotfilesRunnerSha256 -Text "$hex  dotfiles-win.exe`r`n" }
@@ -339,6 +346,22 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
             "$(Get-ChildValue $out 'code') $($mark -ceq (Get-DotfilesRunnerFileSha256 -Path (Join-Path $dir 'dotfiles-win.exe')))"
         }
 
+        # 置き場の exe が別の key を名乗る場合: cargo があっても 2 で止まる (hard)
+        $lad = Join-Path $root 'lad-wrongkey'
+        $wrongKey = 'f' * 40
+        $wrongDir = Get-DotfilesRunnerCacheDir -LocalAppData $lad -Key $key
+        $null = New-Item -ItemType Directory -Force -Path $wrongDir
+        $wrongExe = Join-Path $wrongDir 'dotfiles-win.exe'
+        $wrongBody = "#!/bin/sh`nif [ `"`$1`" = version ]; then printf 'dotfiles-win 0.1.0\nkey=$wrongKey\ncommit=\nbuild=release\n'; exit 0; fi`necho `"fake-exe-args=`$*`"`nexit 5`n"
+        [IO.File]::WriteAllText($wrongExe, $wrongBody)
+        & chmod +x $wrongExe
+        $wrongSha = Get-DotfilesRunnerFileSha256 -Path $wrongExe
+        [IO.File]::WriteAllText((Join-Path $wrongDir 'dotfiles-win.exe.sha256'), "$wrongSha  dotfiles-win.exe`n")
+        $out = @(Invoke-LauncherChild -LocalAppData $lad -RunnerArgs 'check' -WithCargo -BaseUrl 'http://127.0.0.1:9/')
+        Test-Case '通し: exe が名乗る key が clone の key と違えば、cargo があっても 2 で止まる' '2 0 0 True' {
+            "$(Get-ChildValue $out 'code') $(@($out | Where-Object { $_ -like 'cargo-*' }).Count) $(@($out | Where-Object { $_ -like 'fake-exe-args=*' }).Count) $([bool]($out | Where-Object { $_ -like '!! *名乗る key*' }))"
+        }
+
         # 手元の HTTP server (python3 -m http.server) から落とす。Linux では落とした物に実行の bit が無いので、version で起こせない (起こせないときの道を
         # 確かめる。起こせる道は Windows の CI の .github/scripts/win-runner-e2e.ps1)
         $python = Find-DotfilesRunnerApplication -Name 'python3'
@@ -356,6 +379,17 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
                 if ($kind -eq 'bad') { $sha = '0' * 64 }
                 [IO.File]::WriteAllText((Join-Path $rel 'dotfiles-win.exe.sha256'), "$sha  dotfiles-win.exe`n")
             }
+            # 第 1 段 (win-runner-<key12>) は置かず、第 2 段 (v1.0.0) のみ置くフォールバック試験用
+            $fallbackBody = "fallback-v1-exe-for-$key`n"
+            $relV1 = [IO.Path]::Combine($serve, 'v1only', 'v1.0.0')
+            $null = New-Item -ItemType Directory -Force -Path $relV1
+            [IO.File]::WriteAllText((Join-Path $relV1 'dotfiles-win.exe'), $fallbackBody)
+            $fallbackSha = Get-DotfilesRunnerFileSha256 -Path (Join-Path $relV1 'dotfiles-win.exe')
+            [IO.File]::WriteAllText((Join-Path $relV1 'dotfiles-win.exe.sha256'), "$fallbackSha  dotfiles-win.exe`n")
+            $relV1Bad = [IO.Path]::Combine($serve, 'v1bad', 'v1.0.0')
+            $null = New-Item -ItemType Directory -Force -Path $relV1Bad
+            [IO.File]::WriteAllText((Join-Path $relV1Bad 'dotfiles-win.exe'), $fallbackBody)
+            [IO.File]::WriteAllText((Join-Path $relV1Bad 'dotfiles-win.exe.sha256'), "$('0' * 64)  dotfiles-win.exe`n")
             $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
             $listener.Start()
             $port = $listener.LocalEndpoint.Port
@@ -410,6 +444,24 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
                 Test-Case '通し (HTTP): Release が無ければ (404)、cargo が無いと直し方を出して 2' '2 True True' {
                     "$(Get-ChildValue $out 'code') $([bool]($out | Where-Object { $_ -like '*HTTP 404*' })) $([bool]($out | Where-Object { $_ -like '  → merge の直後なら*' }))"
                 }
+
+                # 第 2 段フォールバック: clone に VERSION=1.0.0 を置き、第 1 段 404 → 第 2 段 v1.0.0 から取得成功
+                [IO.File]::WriteAllText((Join-Path $clone 'VERSION'), "1.0.0`n")
+                Test-Case '通し: Read-DotfilesCloneVersion が clone の VERSION を読む' '1.0.0' { Read-DotfilesCloneVersion -Clone $clone }
+                $lad = Join-Path $root 'lad-h5'
+                $out = @(Invoke-LauncherChild -LocalAppData $lad -RunnerArgs 'check' -Mode 'exe' -BaseUrl "$base/v1only")
+                $fbCacheExe = [IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe')
+                Test-Case '通し (HTTP): 第 1 段が 404 なら第 2 段 v1.0.0 へフォールバックして sha256 一致で配置する' 'True True' {
+                    "$([bool]($out | Where-Object { $_ -like '==> *v1.0.0*' })) $((Get-DotfilesRunnerFileSha256 -Path $fbCacheExe) -ceq $fallbackSha)"
+                }
+
+                # 第 2 段フォールバックで sha256 不一致: cargo があっても 2 で止まり配置しない
+                $lad = Join-Path $root 'lad-h6'
+                $out = @(Invoke-LauncherChild -LocalAppData $lad -RunnerArgs 'check' -WithCargo -BaseUrl "$base/v1bad")
+                Test-Case '通し (HTTP): 第 2 段 v1.0.0 の sha256 が合わなければ cargo があっても 2 で止まり配置しない' '2 0 False' {
+                    "$(Get-ChildValue $out 'code') $(@($out | Where-Object { $_ -like 'cargo-*' }).Count) $(Test-Path -LiteralPath ([IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe')))"
+                }
+                Remove-Item -LiteralPath (Join-Path $clone 'VERSION') -Force
             } finally {
                 if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
             }

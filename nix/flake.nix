@@ -38,10 +38,13 @@
       ];
       forAllSystems = lib.genAttrs systems;
 
+      # dotfiles の Semantic Versioning の版番号 (リポジトリ直下の VERSION と一致させる)
+      version = import ./lib/version.nix;
+
       # nixpkgs の猶予の例外 (release-age.nix) を、system ごとの overlay と消し時の警告にしたもの (ADR 032)。
       # mkHome が home の pkgs に当てる。
       releaseAge = import ./lib/release-age.nix { inherit lib inputs; };
-      mkHome = import ./lib/mk-home.nix { inherit inputs releaseAge; };
+      mkHome = import ./lib/mk-home.nix { inherit inputs releaseAge version; };
 
       # 登録簿 (hosts/default.nix) を、全ホスト共通の追加 module を挟んで組み立てる。
       #
@@ -162,6 +165,7 @@
       # hostsWith は前の雛形が呼ぶので残している (上)。
       lib = {
         inherit
+          version
           mkHome
           hostsWith
           privateHosts
@@ -272,6 +276,14 @@
           home-group-all-linux-example =
             (import ./lib/group-examples.nix { inherit mkHome; }).all-linux.activationPackage;
           group-minimum-state = import ./tests/group-minimum.nix { inherit lib pkgs mkHome; };
+          min-version-state = import ./tests/min-version.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              version
+              ;
+          };
           # nix/groups.md (生成物) が lib.groupsDoc と同じか。違えば出し直すコマンドを出して落ちる
           groups-doc =
             pkgs.runCommand "groups-doc"
