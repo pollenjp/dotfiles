@@ -19,6 +19,10 @@ let
     "wsl"
     "onePassword"
     "claude"
+    "privateSkills"
+    "devTracker"
+    "notion"
+    "agents"
   ];
 
   # mkHome が dotfiles.<名前> にそのまま入れる、組でない引数 (設定グループ。ADR 057・109)。system の行の後ろに 1 行で描く

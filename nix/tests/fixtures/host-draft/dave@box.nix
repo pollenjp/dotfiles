@@ -10,5 +10,5 @@ mkHome {
     windowsUserName = "dave";
   };
   onePassword.enable = true;
-  claude.devTracker.enable = false;
+  devTracker.enable = false;
 }

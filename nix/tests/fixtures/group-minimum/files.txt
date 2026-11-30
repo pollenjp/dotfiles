@@ -48,11 +48,11 @@
 .config/zellij/config.kdl
 .local/share/fish/home-manager/generated_completions
 .local/state/.keep
-.local/state/dotfiles/claude-op-reason.json
 .local/state/dotfiles/cursor-agent.json
 .local/state/dotfiles/git-via-gh.json
 .local/state/dotfiles/group.json
 .local/state/dotfiles/mise-release-age.json
+.local/state/dotfiles/op-reason.json
 .local/state/dotfiles/windows-files.json
 .local/state/dotfiles/windows-sshd.json
 .manpath

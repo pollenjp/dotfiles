@@ -37,9 +37,13 @@
 #     runnerRequires  Windows の runner の側だけの依存 (runner の道具の key → わけ)。この道具が on なのに、ここに並べた道具が off なら、runner は
 #               ホストの値を読むときに止める (終了コード 2)。Nix の requires (option の既定を決める) とは別に持つ: 同じ key でも OS で
 #               意味が違う道具があり (herdrHub は Windows では herdr-app のハブ、Linux では旧 herdr のハブ)、Linux の既定を変えないため
+#     runnerRequiresAny  Windows の runner の側だけの「いずれか 1 つ以上が on」の依存 ([ { tools = [ ... ]; why = "..."; } ])。この道具が on なのに、
+#               tools のすべてが off なら、runner はホストの値を読むときに止める (終了コード 2)。3 agent 横断 (Claude Code・Antigravity・Codex) 用
 #   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。privateRepos。下の runnerOnlyTools)
 #   runnerDeps     runner の止める条件の表 (runner の道具の key → 要る道具の key → わけ)。runnerRequires と runnerOnlyTools の requiredBy を
 #                  合わせたもの。flake の lib.windowsGroups (groups.json の requires・requiresWhy) と lib/host-summary/ が読む
+#   runnerDepsAny  runner の「いずれか 1 つ以上が on」の止める条件の表 (runner の道具の key → [ { tools; why; } ])。
+#                  flake の lib.windowsGroups (groups.json の requiresAny) と lib/host-summary/ が読む
 #   skills         skill の依存 (skill の名前 → OS ごとに要る道具の key。下の skills)
 let
   groups = [
@@ -103,6 +107,7 @@ let
       short = shorts.${key} or label;
       runner = builtins.elem key runnerTools;
       runnerRequires = { };
+      runnerRequiresAny = [ ];
     }
     // extra;
 
@@ -121,7 +126,7 @@ let
     windowsHerdr = "Win の herdr";
     t3Code = "T3 Code";
     windowsT3Code = "Win の T3 Code";
-    claudePrivateSkills = "private な skill";
+    privateSkills = "private な skill";
     herdrHub = "集約ハブ ~/h";
     windowsClaudeAccounts = "Win の claude アカウント";
     windowsClaudeDesktop = "Win の Claude Desktop";
@@ -149,7 +154,7 @@ let
     "windowsClaudeCode"
     "windowsHerdr"
     "windowsT3Code"
-    "claudePrivateSkills"
+    "privateSkills"
     "herdrHub"
     "windowsClaudeAccounts"
     "windowsClaudeDesktop"
@@ -183,7 +188,7 @@ let
       minimum = false;
       # 集約ハブ (herdrHub) は要らない: ハブと子の道具・mod pjp-spaces・土台の skill は公開の dotfiles にある (dotfiles-private の ADR 124)
       requiredBy = {
-        claudePrivateSkills = "claude-skills の clone を読む";
+        privateSkills = "agent-skills-private の clone を読む";
         opReasonSshRelay = "中継のファイルを置く手順 ssh-config が dotfiles-private の ssh/ を読む";
       };
     }
@@ -201,6 +206,14 @@ let
         };
       }) (builtins.attrNames r.requiredBy)
     ) runnerOnlyTools
+  );
+
+  # runner の「いずれか 1 つ以上が on」の止める条件の表 (runner の道具の key → [ { tools; why; } ])
+  runnerDepsAny = builtins.listToAttrs (
+    map (t: {
+      name = t.key;
+      value = t.runnerRequiresAny;
+    }) (builtins.filter (t: t.runnerRequiresAny != [ ]) tools)
   );
 
   # skill の依存 (dotfiles-private の ADR 124)。skill の名前 → OS ごとに要る道具の key の並び。要る道具のどれかが off のホストでは、その
@@ -319,20 +332,42 @@ let
     # Windows の T3 Code (desktop app と設定)。Windows の runner の手順 t3-code・t3-code-settings だけが読む switch (WSL の setup に同じ
     # 手順は無い)
     (windowsFilesTool "windowsT3Code" "Windows の T3 Code" "t3Code" { })
-    (tool "claudePrivateSkills" "private な skill (claude-skills の clone)" [
-      "claude"
-      "privateSkills"
-      "enable"
-    ] { })
+    (tool "privateSkills" "private な skill (agent-skills-private の clone)"
+      [
+        "privateSkills"
+        "enable"
+      ]
+      {
+        runnerRequiresAny = [
+          {
+            tools = [
+              "windowsClaudeCode"
+              "windowsAgy"
+              "windowsCodex"
+            ];
+            why = "エージェントの skill 置き場 (Claude Code・Antigravity・Codex のいずれか)";
+          }
+        ];
+      }
+    )
     (tool "ccPages" "cc-pages" [ "ccPages" "enable" ] { })
-    # Windows の集約ハブ (herdr-app のハブ) は、mod pjp-spaces と hc を入れる herdr-app と、ハブの会話の Claude Code (土台の skill を置く
-    # 手順 claude-files も) が要る。runner の側だけの依存にする (Linux の herdr.hub.enable は旧 herdr のハブで、要るものが違う。依存は
-    # home/modules/group.nix の assertion)
+    # Windows の集約ハブ (herdr-app のハブ) は、mod pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント (Claude Code・Antigravity・
+    # Codex のいずれか 1 つ以上。土台の skill を配る手順も) が要る。runner の側だけの依存にする (Linux の herdr.hub.enable は旧 herdr のハブで、
+    # 要るものが違う。依存は home/modules/group.nix の assertion)
     (tool "herdrHub" "集約ハブ ~/h" [ "herdr" "hub" "enable" ] {
       runnerRequires = {
-        windowsClaudeCode = "ハブの会話の Claude Code と、土台の skill を置く手順 claude-files";
         windowsHerdr = "mod pjp-spaces と hc を入れる herdr-app";
       };
+      runnerRequiresAny = [
+        {
+          tools = [
+            "windowsClaudeCode"
+            "windowsAgy"
+            "windowsCodex"
+          ];
+          why = "ハブの会話のエージェントと土台の skill 配布先 (Claude Code・Antigravity・Codex のいずれか)";
+        }
+      ];
     })
     # 初回の apply で UAC の確認 (管理者の権限) が出る手順。Windows の runner の手順 claude-accounts だけが読む switch (WSL の setup に
     # 同じ手順は無い)。Windows の Claude Code を入れるマシンでだけ効く
@@ -349,9 +384,13 @@ let
     # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX。Cowork も使う)。入れるときに UAC の確認 (管理者の権限) が出る。
     # Windows の runner の手順 claude-desktop だけが読む switch (WSL の setup に同じ手順は無い)
     (windowsFilesTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" "claudeDesktop" { })
-    (tool "devTracker" "Notion Dev Tracker" [ "claude" "devTracker" "enable" ] { })
+    (tool "devTracker" "Notion Dev Tracker" [ "devTracker" "enable" ] {
+      runnerRequires = {
+        privateSkills = "Dev Tracker の skill と pjp ticket を持つ agent-skills-private";
+      };
+    })
     # 見回り役は systemd の user service (macOS には launchd の agent を置いていない)
-    (tool "devTrackerInbox" "Dev Tracker の見回り役" [ "claude" "devTracker" "inbox" "enable" ] {
+    (tool "devTrackerInbox" "Dev Tracker の見回り役" [ "devTracker" "inbox" "enable" ] {
       env = [ "linux" ];
     })
     # WSL では Windows の 1Password を使い、git の署名の道具の場所を Windows のユーザー名で組み立てる
@@ -413,6 +452,7 @@ in
     runnerTools
     runnerOnlyTools
     runnerDeps
+    runnerDepsAny
     skills
     groupNamed
     ;

@@ -6,12 +6,10 @@ mkHome {
   username = "carol";
   system = "x86_64-linux";
   onePassword.enable = true;
-  claude = {
-    devTracker.enable = true;
-    enable = true;
-    notion.profile = "work";
-    privateSkills.enable = true;
-  };
+  claude.enable = true;
+  privateSkills.enable = true;
+  devTracker.enable = true;
+  notion.profile = "work";
   modules = [
     {
       dotfiles.ccPages.port = 7801;

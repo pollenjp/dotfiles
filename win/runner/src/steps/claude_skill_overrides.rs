@@ -727,7 +727,12 @@ mod tests {
 
         fn run(&self, mode: Mode, dev_tracker: bool) -> (Outcome, String) {
             let sys = FakeSys::new(|_| unreachable!());
-            let host = format!("[tools]\ndevTracker = {dev_tracker}\n");
+            let host = if dev_tracker {
+                "[tools]\nwindowsClaudeCode = true\nprivateRepos = true\nprivateSkills = true\ndevTracker = true\n"
+                    .to_string()
+            } else {
+                "[tools]\ndevTracker = false\n".to_string()
+            };
             let mut out = Vec::new();
             let o = {
                 let mut ctx = Ctx {

@@ -61,7 +61,7 @@ in
       {
         assertion = badNames == [ ];
         message = ''
-          claude.nix: dotfiles.claude.notion.tokens のキー (プロファイルの名前) が profiles.toml の名前の形ではありません:
+          agents.nix: dotfiles.notion.tokens のキー (プロファイルの名前) が profiles.toml の名前の形ではありません:
           ${lib.concatMapStringsSep " " builtins.toJSON badNames}
           英小文字か数字で始め、英小文字・数字・- と _ だけにしてください (変数名 PJP_NOTION_TOKEN_<名前> を作るため)。
         '';
@@ -69,7 +69,7 @@ in
       {
         assertion = sameVar == { };
         message = ''
-          claude.nix: dotfiles.claude.notion.tokens の次の名前は、同じ変数になります (- は _ に読み替える):
+          agents.nix: dotfiles.notion.tokens の次の名前は、同じ変数になります (- は _ に読み替える):
           ${lib.concatStringsSep "; " (
             lib.mapAttrsToList (v: ns: "${lib.concatStringsSep "・" ns} → ${v}") sameVar
           )}
@@ -80,8 +80,8 @@ in
       {
         assertion = badItems == [ ];
         message = ''
-          claude.nix: ${
-            lib.concatMapStringsSep "・" (n: "dotfiles.claude.notion.tokens.${n}.item") badItems
+          agents.nix: ${
+            lib.concatMapStringsSep "・" (n: "dotfiles.notion.tokens.${n}.item") badItems
           } が、欄まで書いた 1Password の参照 (op://<vault の ID>/<項目の ID>/<欄の ID>。セクションがあれば
           op://<vault>/<項目>/<セクション>/<欄>) の形ではありません (書いた字は出しません)。
           pjp-op-ref が出す ID の形の参照を書くか、分かるまで null にしてください。token の値そのものを書いたのなら、その行を消して、token を作り直してください

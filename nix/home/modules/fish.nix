@@ -29,7 +29,7 @@ let
   # dotfiles.claude.gitViaGh.enable なら、GitHub との通信を gh の資格情報 (HTTPS) に向ける
   # git gh (nix/pkgs/git-gh)。push 系 (gp・gpf・gpup) は含めず、今までどおり git (ssh) で打つ。
   # bash.nix の同じ let とそろえる。
-  gitFetch = if config.dotfiles.claude.gitViaGh.enable then "git gh" else "git";
+  gitFetch = if config.dotfiles.agents.gitViaGh.enable then "git gh" else "git";
 
   # gfp の中身。gfp-base は今までの gfp、gfp-gh は git gh で同じことをし、gfp は上の gitFetch で選ぶ
   # (gitViaGh.enable なら gfp-gh と、でなければ gfp-base と同じ中身)。fish の abbr は展開した結果を

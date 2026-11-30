@@ -30,18 +30,18 @@
 
 let
   homeWith =
-    claude: modules:
-    mkHome {
-      username = "tester";
-      inherit system modules;
-      # Claude Code 一式と claude-skills (resolver) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args: modules:
+    mkHome (
+      {
+        username = "tester";
+        inherit system modules;
+        # Claude Code 一式と privateSkills (resolver) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    };
-  configWith = claude: (homeWith claude [ ]).config;
+      // args
+    );
+  configWith = args: (homeWith args [ ]).config;
 
   file = ".local/state/dotfiles/notion-tokens.json";
   text = cfg: cfg.home.file.${file}.text;
@@ -56,9 +56,7 @@ let
       })) true
     )).success;
 
-  # 止めるときの文は、home/modules/claude.nix が assertions に渡す lib/notion-tokens.nix の list から読む (home-manager は失敗した
-  # assertion があると config と options を読むところで止めるので、組み立てたホストからは文を読めない。claude.nix がこの list を
-  # 渡していることは、上の rejects で確かめる)
+  # 止めるときの文は、home/modules/agents.nix が assertions に渡す lib/notion-tokens.nix の list から読む
   notionTokens = import ../lib/notion-tokens.nix { inherit lib; };
   failedMessages =
     tokens: map (a: a.message) (builtins.filter (a: !a.assertion) (notionTokens.assertions tokens));
@@ -74,11 +72,23 @@ let
   viaModules =
     (homeWith { } [
       {
-        dotfiles.claude.notion.tokens.personal = {
+        dotfiles.notion.tokens.personal = {
           kind = "integration";
         };
       }
     ]).config;
+  viaLegacy =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        privateSkills.enable = true;
+        notion.tokens.personal = {
+          kind = "integration";
+        };
+      };
+    }).config;
   # 値は作り物 (vault と項目の ID の形の字と、欄・セクションの ID)
   itemBase = "op://abcdefghijklmnopqrstuvwxyz/zyxwvutsrqponmlkjihgfedcba";
   item = "${itemBase}/credential";
@@ -95,16 +105,23 @@ let
       };
     };
   };
-  noClaude =
+  noAgents =
     (mkHome {
       username = "tester";
       inherit system;
-      claude = {
-        enable = false;
-        notion.tokens.personal = {
-          kind = "integration";
-        };
+      claude.enable = false;
+      notion.tokens.personal = {
+        kind = "integration";
       };
+    }).config;
+  codexOnly =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      notion.tokens.personal = {
+        kind = "integration";
+      };
+      modules = [ { dotfiles.codex.enable = true; } ];
     }).config;
 
   cases = [
@@ -126,8 +143,8 @@ let
         };
     }
     {
-      name = "modules の dotfiles.claude.notion.tokens でも同じ宣言を書ける";
-      ok = text viaModules == text personal;
+      name = "modules の dotfiles.notion.tokens や旧 claude.notion.tokens でも同じ宣言を書ける";
+      ok = text viaModules == text personal && text viaLegacy == text personal;
     }
     {
       name = "var は名前を大文字にし - を _ にしたもの。item は参照の字のまま入る (欄まで・セクションと欄まで)";
@@ -187,7 +204,7 @@ let
           };
         in
         msgs != [ ]
-        && builtins.any (lib.hasInfix "dotfiles.claude.notion.tokens.personal.item") msgs
+        && builtins.any (lib.hasInfix "dotfiles.notion.tokens.personal.item") msgs
         && !(builtins.any (lib.hasInfix fakeValue) msgs);
     }
     {
@@ -221,8 +238,12 @@ let
         });
     }
     {
-      name = "Claude Code を入れないホスト (claude.enable = false) には notion-tokens.json を置かない";
-      ok = !(noClaude.home.file ? ${file});
+      name = "3 agent と privateSkills がすべて false のホストには notion-tokens.json を置かない";
+      ok = !(noAgents.home.file ? ${file});
+    }
+    {
+      name = "claude = false でも codex = true なら notion-tokens.json を置く";
+      ok = text codexOnly == text personal;
     }
   ];
 

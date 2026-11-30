@@ -20,19 +20,19 @@
 
 let
   configWith =
-    claude:
-    (mkHome {
-      username = "tester";
-      inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    }).config;
+      // args
+    )).config;
 
-  state = cfg: cfg.home.file.".local/state/dotfiles/claude-ssh-agent-notice.json".text;
+  state = cfg: cfg.home.file.".local/state/dotfiles/ssh-agent-notice.json".text;
   hook = cfg: cfg.home.file.".claude/hooks/ssh-agent-notice.sh";
 
   extra = [
@@ -40,27 +40,39 @@ let
     "*/deploy.sh"
   ];
   byDefault = configWith { };
-  withExtra = configWith { sshAgentNotice.extraCommands = extra; };
+  withExtra = configWith { agents.sshAgentNotice.extraCommands = extra; };
+  withExtraLegacy =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        privateSkills.enable = true;
+        sshAgentNotice.extraCommands = extra;
+      };
+    }).config;
 
   cases = [
     {
       name = "sshAgentNotice.extraCommands の既定は空のリスト";
-      ok = byDefault.dotfiles.claude.sshAgentNotice.extraCommands == [ ];
+      ok = byDefault.dotfiles.agents.sshAgentNotice.extraCommands == [ ];
     }
     {
-      name = "mkHome の claude 引数で sshAgentNotice.extraCommands を渡せる";
-      ok = withExtra.dotfiles.claude.sshAgentNotice.extraCommands == extra;
+      name = "mkHome の agents 引数 (および旧 claude 引数) で sshAgentNotice.extraCommands を渡せる";
+      ok =
+        withExtra.dotfiles.agents.sshAgentNotice.extraCommands == extra
+        && withExtraLegacy.dotfiles.agents.sshAgentNotice.extraCommands == extra;
     }
     {
-      name = "既定の claude-ssh-agent-notice.json は extraCommands が空";
+      name = "既定の ssh-agent-notice.json は extraCommands が空";
       ok = builtins.fromJSON (state byDefault) == { extraCommands = [ ]; };
     }
     {
-      name = "項目を渡すと claude-ssh-agent-notice.json の extraCommands に入る";
+      name = "項目を渡すと ssh-agent-notice.json の extraCommands に入る";
       ok = builtins.fromJSON (state withExtra) == { extraCommands = extra; };
     }
     {
-      name = "claude-ssh-agent-notice.json は改行で終わる";
+      name = "ssh-agent-notice.json は改行で終わる";
       ok = lib.hasSuffix "\n" (state byDefault);
     }
     {

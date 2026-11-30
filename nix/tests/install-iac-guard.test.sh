@@ -345,8 +345,14 @@ else
   ng "PJP_ALLOW_INSTALL=1 では IaC を通さない" "$(detail)"
 fi
 
-echo "-- IaC の guard を外したマシン (claude-iac-guard.json)"
+echo "-- IaC の guard を外したマシン (iac-guard.json / 旧 claude-iac-guard.json)"
 mkdir -p "${state_dir}"
+# 新名 iac-guard.json が優先される
+printf '{"enable":false}\n' >"${state_dir}/iac-guard.json"
+printf '{"enable":true}\n' >"${state_dir}/claude-iac-guard.json"
+expect_allow 'terraform apply'
+rm -f "${state_dir}/iac-guard.json"
+# 旧名 claude-iac-guard.json へのフォールバック
 printf '{"enable":false}\n' >"${state_dir}/claude-iac-guard.json"
 expect_allow 'terraform apply'
 expect_allow 'terragrunt run --all destroy'

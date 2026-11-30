@@ -54,8 +54,8 @@ let
       {
         dotfiles.agy.enable = true;
         dotfiles.claude.enable = true;
-        dotfiles.claude.privateSkills.enable = true;
-        dotfiles.claude.devTracker.enable = true;
+        dotfiles.privateSkills.enable = true;
+        dotfiles.devTracker.enable = true;
         dotfiles.herdr.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
@@ -66,7 +66,7 @@ let
       {
         dotfiles.agy.enable = true;
         dotfiles.claude.enable = true;
-        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.privateSkills.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
     ];
@@ -103,7 +103,7 @@ let
         && !(minimum.programs.bash.shellAliases ? agy-selector);
     }
     {
-      name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・claude-iac-guard.json・agy-git・agent-selector が配置される";
+      name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・iac-guard.json・notion.json・agy-git・agent-selector が配置される";
       ok =
         hasFile agyOnly ".gemini/AGENTS.md"
         && builtins.stringLength (agentsText agyOnly) <= 24000
@@ -111,7 +111,9 @@ let
         && lib.hasInfix "## " (agentsText agyOnly)
         && builtins.all (hasFile agyOnly) guardFiles
         && hasFile agyOnly ".gemini/antigravity-cli/statusline-command.sh"
-        && hasFile agyOnly ".local/state/dotfiles/claude-iac-guard.json"
+        && hasFile agyOnly ".local/state/dotfiles/iac-guard.json"
+        && hasFile agyOnly ".local/state/dotfiles/notion.json"
+        && hasFile agyOnly ".local/state/dotfiles/heavy-jobs.json"
         && hasPkg agyOnly "agy-git"
         && hasPkg agyOnly "agent-selector";
     }

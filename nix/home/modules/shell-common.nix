@@ -14,7 +14,7 @@
   # 複製元: 050_common の PATH 前置
   # (bash 版は case 文での重複チェック、fish 版は fish_add_path --prepend)
   #
-  # ~/.cargo/bin は、claude-skills の clone を持つホスト (dotfiles.claude.privateSkills.enable) だけ前に足す。そこへ
+  # ~/.cargo/bin は、agent-skills-private の clone を持つホスト (dotfiles.privateSkills.enable) だけ前に足す。そこへ
   # bootstrap-pjp.sh が claude-skills の shim を pjp-skills の名前で入れ、bootstrap-mise.sh が mise の rust で rustup (cargo・rustc の
   # proxy) を入れる。入口の pjp は公開の道具 (modules/pjp-tools.nix。Nix の profile) で、ここより後ろにあるので、bootstrap-pjp.sh は
   # 前の手順が ~/.cargo/bin に入れた shim の pjp を外す (dotfiles-private の ADR 124)。対話の bash は ~/.cargo/env (bash.nix の initExtra) でも足すが、~/.bashrc は対話でないと先頭で返るので、
@@ -23,7 +23,7 @@
     "$HOME/bin"
     "$HOME/.local/bin"
   ]
-  ++ lib.optional config.dotfiles.claude.privateSkills.enable "$HOME/.cargo/bin";
+  ++ lib.optional config.dotfiles.privateSkills.enable "$HOME/.cargo/bin";
 
   # mise の shim (~/.local/share/mise/shims) を、herdr-core を入れるホスト (dotfiles.herdrCore.enable) の login の環境の
   # PATH の最後に足す。

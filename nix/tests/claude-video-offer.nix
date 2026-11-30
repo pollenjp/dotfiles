@@ -23,49 +23,61 @@
 
 let
   configWith =
-    claude:
-    (mkHome {
-      username = "tester";
-      inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    }).config;
+      // args
+    )).config;
 
   md = cfg: cfg.home.file.".claude/CLAUDE.md".text;
-  state = cfg: cfg.home.file.".local/state/dotfiles/claude-video-offer.json".text;
+  state = cfg: cfg.home.file.".local/state/dotfiles/video-offer.json".text;
   overrides = cfg: cfg.home.file.".local/state/dotfiles/claude-skill-overrides.json".text;
 
   # 見出しの行があり、その前が空行
   heading = h: text: lib.hasInfix "\n\n${h}\n" text;
 
   byDefault = configWith { };
-  auto = configWith { videoOffer.autoStart.enable = true; };
+  auto = configWith { agents.videoOffer.autoStart.enable = true; };
+  autoLegacy =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        privateSkills.enable = true;
+        videoOffer.autoStart.enable = true;
+      };
+    }).config;
   tracker = configWith { devTracker.enable = true; };
   noTracker = configWith { devTracker.enable = false; };
 
   cases = [
     {
       name = "videoOffer.autoStart.enable の既定は false";
-      ok = !byDefault.dotfiles.claude.videoOffer.autoStart.enable;
+      ok = !byDefault.dotfiles.agents.videoOffer.autoStart.enable;
     }
     {
-      name = "mkHome の claude 引数で videoOffer.autoStart.enable = true を渡せる";
-      ok = auto.dotfiles.claude.videoOffer.autoStart.enable;
+      name = "mkHome の agents 引数 (および旧 claude 引数) で videoOffer.autoStart.enable = true を渡せる";
+      ok =
+        auto.dotfiles.agents.videoOffer.autoStart.enable
+        && autoLegacy.dotfiles.agents.videoOffer.autoStart.enable;
     }
     {
-      name = "既定の claude-video-offer.json は autoStart が false";
+      name = "既定の video-offer.json は autoStart が false";
       ok = builtins.fromJSON (state byDefault) == { autoStart = false; };
     }
     {
-      name = "autoStart.enable = true の claude-video-offer.json は autoStart が true";
+      name = "autoStart.enable = true の video-offer.json は autoStart が true";
       ok = builtins.fromJSON (state auto) == { autoStart = true; };
     }
     {
-      name = "claude-video-offer.json は改行で終わる";
+      name = "video-offer.json は改行で終わる";
       ok = lib.hasSuffix "\n" (state byDefault);
     }
     {

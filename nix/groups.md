@@ -49,13 +49,13 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | cursor-agent | `cursorAgent.enable` | off | on |  |
 | T3 Code (t3 と t3code.service) | `t3Code.enable` | off | on | Linux (macOS でない)・`claude.enable` |
 | Windows の T3 Code | `wsl.windowsFiles.t3Code.enable` | off | on | `wsl.windowsFiles.enable` |
-| private な skill (claude-skills の clone) | `claude.privateSkills.enable` | off | on |  |
+| private な skill (agent-skills-private の clone) | `privateSkills.enable` | off | on |  |
 | cc-pages | `ccPages.enable` | off | on |  |
 | 集約ハブ ~/h | `herdr.hub.enable` | off | on |  |
 | Windows の claude-personal・claude-work | `wsl.windowsFiles.claudeAccounts.enable` | off | on | `wsl.windowsFiles.enable`・`wsl.windowsFiles.claudeCode.enable` |
 | Windows の Claude Desktop (MSIX) | `wsl.windowsFiles.claudeDesktop.enable` | off | on | `wsl.windowsFiles.enable` |
-| Notion Dev Tracker | `claude.devTracker.enable` | off | on |  |
-| Dev Tracker の見回り役 | `claude.devTracker.inbox.enable` | off | on | Linux (macOS でない) |
+| Notion Dev Tracker | `devTracker.enable` | off | on |  |
+| Dev Tracker の見回り役 | `devTracker.inbox.enable` | off | on | Linux (macOS でない) |
 | 1Password | `onePassword.enable` | off | on | WSL なら `wsl.onePassword.windowsUserName` (既定は `wsl.windowsUserName`) が null でない (WSL でなければいつも) |
 | op-reason の SSH の中継 | `opReason.sshRelay.enable` | off | on | `wsl.enable`・`wsl.windowsFiles.enable` が false・`onePassword.enable` |
 | ntn (Notion の CLI) | `ntn.enable` | off | on |  |
@@ -97,7 +97,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | cursor-agent | off | off | on | on |
 | T3 Code (t3 と t3code.service) | off | off | on | on |
 | Windows の T3 Code | off | off | on | – |
-| private な skill (claude-skills の clone) | off | off | on | on |
+| private な skill (agent-skills-private の clone) | off | off | on | on |
 | cc-pages | off | off | on | on |
 | 集約ハブ ~/h | off | off | on | on |
 | Windows の claude-personal・claude-work | off | off | on | – |

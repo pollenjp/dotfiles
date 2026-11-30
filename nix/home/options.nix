@@ -29,19 +29,19 @@
 #   dotfiles.wsl.mtuGuard.enable                 WSL の eth0 の MTU を上限まで下げ続ける見張り (system の unit) を置くか (既定は all だけ on。WSL)
 #   dotfiles.wsl.mtuGuard.maxMtu                 その上限 (既定 1350。1280〜1500)
 #   dotfiles.claude.enable                       Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude) を入れるか (既定は all だけ on)
-#   dotfiles.claude.privateSkills.enable         private な skill 置き場 (claude-skills) を clone して繋ぐか (既定は all だけ on)
-#   dotfiles.claude.devTracker.enable            Notion Dev Tracker (pjp-dev-tracker) を使うマシンか (既定は all だけ on)
-#   dotfiles.claude.devTracker.inbox.enable      チケットのコメントをハブ (~/h) の会話へ届ける見回り役を常駐させるか (既定は all だけ on。Linux)
-#   dotfiles.claude.gitViaGh.enable              Claude の git と plugin の取得・fetch 系の abbr / alias・setup の取得を gh の資格情報 (HTTPS) で GitHub へ通すか
-#   dotfiles.claude.notion.profile               Notion へ書く skill が既定に使う宛先のプロファイル名
-#   dotfiles.claude.notion.routes                作業中の repo から宛先のプロファイルを決める、このマシンだけの規則
-#   dotfiles.claude.notion.override              プロファイルの値をこのマシンだけ差し替える
-#   dotfiles.claude.notion.tokens                このマシンで Notion の API キーを使うプロファイルと、その種類 (integration・personal)・1Password の項目の参照 (値は持たない)
 #   dotfiles.claude.tokens                       このホストのどのアカウント (default は素の claude) に、どの claude setup-token の token を置いたか (呼び名・1Password の参照。値は持たない)
-#   dotfiles.claude.videoOffer.autoStart.enable  設計・PR のときに解説動画の短尺を答えを待たずに作り始めるか (既定 false: 先に聞く)
-#   dotfiles.claude.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
-#   dotfiles.claude.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、Claude が打つ前に「1Password の承認が出るかも」と知らせるもの
-#   dotfiles.claude.iacGuard.enable              Claude が打つ terraform・tofu・terragrunt の apply など (実物を変える操作) を hook で止めるか (既定 true)
+#   dotfiles.privateSkills.enable                private な skill 置き場 (agent-skills-private) を clone して繋ぐか (既定は all だけ on)
+#   dotfiles.devTracker.enable                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンか (既定は all だけ on)
+#   dotfiles.devTracker.inbox.enable             チケットのコメントをハブ (~/h) の会話へ届ける見回り役を常駐させるか (既定は all だけ on。Linux)
+#   dotfiles.notion.profile                      Notion へ書く skill が既定に使う宛先のプロファイル名
+#   dotfiles.notion.routes                       作業中の repo から宛先のプロファイルを決める、このマシンだけの規則
+#   dotfiles.notion.override                     プロファイルの値をこのマシンだけ差し替える
+#   dotfiles.notion.tokens                       このマシンで Notion の API キーを使うプロファイルと、その種類 (integration・personal)・1Password の項目の参照 (値は持たない)
+#   dotfiles.agents.gitViaGh.enable              エージェントの git と plugin の取得・fetch 系の abbr / alias・setup の取得を gh の資格情報 (HTTPS) で GitHub へ通すか
+#   dotfiles.agents.videoOffer.autoStart.enable  設計・PR のときに解説動画の短尺を答えを待たずに作り始めるか (既定 false: 先に聞く)
+#   dotfiles.agents.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
+#   dotfiles.agents.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、打つ前に「1Password の承認が出るかも」と知らせるもの
+#   dotfiles.agents.iacGuard.enable              エージェントが打つ terraform・tofu・terragrunt の apply など (実物を変える操作) を hook で止めるか (既定 true)
 #   dotfiles.mise.minimumReleaseAge              mise が入れる版の遅延 (既定 9d。setup が ~/.config/mise/config.toml に書く)
 #   dotfiles.mise.releaseAgeOverrides            期間を区切って遅延を緩める上書きの list (from・zeroDays・reason。日付は Asia/Tokyo)
 #   dotfiles.cursorAgent.enable                  cursor-agent (Cursor の CLI) を mise で入れるか (既定は all だけ on。setup が入れた版に固定する)
@@ -103,6 +103,54 @@ in
     (lib.mkRenamedOptionModule
       [ "dotfiles" "wsl" "onePassword" "enable" ]
       [ "dotfiles" "onePassword" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "privateSkills" "enable" ]
+      [ "dotfiles" "privateSkills" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "devTracker" "enable" ]
+      [ "dotfiles" "devTracker" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "devTracker" "inbox" "enable" ]
+      [ "dotfiles" "devTracker" "inbox" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "notion" "profile" ]
+      [ "dotfiles" "notion" "profile" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "notion" "routes" ]
+      [ "dotfiles" "notion" "routes" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "notion" "override" ]
+      [ "dotfiles" "notion" "override" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "notion" "tokens" ]
+      [ "dotfiles" "notion" "tokens" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "gitViaGh" "enable" ]
+      [ "dotfiles" "agents" "gitViaGh" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "iacGuard" "enable" ]
+      [ "dotfiles" "agents" "iacGuard" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "videoOffer" "autoStart" "enable" ]
+      [ "dotfiles" "agents" "videoOffer" "autoStart" "enable" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "heavyJobs" "limitPercent" ]
+      [ "dotfiles" "agents" "heavyJobs" "limitPercent" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "dotfiles" "claude" "sshAgentNotice" "extraCommands" ]
+      [ "dotfiles" "agents" "sshAgentNotice" "extraCommands" ]
     )
     (removedTier "aiTools" "claude.enable・dotfiles.herdr.enable・dotfiles.herdrCore.enable")
     (removedTier "personalAccounts" "dotfiles.ntn.enable・dotfiles.git.identity.enable・onePassword.enable")
@@ -255,297 +303,9 @@ in
         リンク・skillOverrides・アカウントの dir)。
 
         false なら、どれも入れない (setup は bootstrap-claude-* を飛ばし、mise の claude を入れない。前に入れたものは消さない)。
-        minimum のホストで使うなら、そのホストで `claude.enable = true;` を書く (claude-skills・cc-pages・herdr は入らない)。
+        minimum のホストで使うなら、そのホストで `claude.enable = true;` を書く (agent-skills-private・cc-pages・herdr は入らない)。
         `git-via-gh.json` (setup の取得が gh を使うか) は Claude Code によらず書く。
       '';
-    };
-
-    privateSkills.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
-      example = false;
-      description = ''
-        private な skill 置き場 (pollenjp/claude-skills) を clone して `~/.claude/` に繋ぐか (setup の bootstrap-claude-skills.sh)。
-        既定はグループで決まる (all なら on、minimum なら off)。`claude.enable` が要る
-        (false のマシンで true にすると評価で止まる)。
-
-        false なら setup は clone も繋ぎ直しもしない (前に clone したものと張った symlink は消さない)。Dev Tracker
-        (`devTracker.enable`) と集約ハブ (`herdr.hub.enable`) は claude-skills の skill を使うので、これが要る。
-      '';
-    };
-
-    devTracker.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
-      example = true;
-      description = ''
-        このマシンで Notion Dev Tracker (pjp-dev-tracker skill) を使うか。
-
-        1 つの値から 2 つが決まる (home/modules/claude.nix):
-
-        - `~/.claude/CLAUDE.md`・`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md` の「タスク管理」の節 (files/agents/INSTRUCTIONS.dev-tracker.md)。
-          false なら連結しない。節だけが残ると Claude が無い skill を探しに行くため
-        - `~/.local/state/dotfiles/claude-skill-overrides.json` の値 ("on" / "off")。
-          nix/scripts/bootstrap-claude-skill-overrides.sh がこれを
-          `~/.claude/settings.json` の skillOverrides へ写し、false なら skill が
-          Claude の一覧からも `/` メニューからも消える (同じファイルの `pjp-t3-hub` は
-          この値によらずいつも "off"。Windows の T3 Code の会話だけが、T3 の Launch arguments の
-          `--settings` で on にする)
-
-        settings.json は Claude Code 自身が書き換えるので Nix では置けない。
-        そのため反映は 2 段で、`home-manager switch` だけでは skillOverrides に
-        届かない。`~/dotfiles/setup --update` (bootstrap まで走る) で揃える。
-
-        既定はグループで決まる (all なら on、minimum なら off)。minimum のホストで使うなら true を書く: dotfiles-private に
-        登録したホストのファイル、ローカル flake (~/dotfiles/flake.nix) に足した tmp
-        (雛形の例は true を書く)、検証用の sandbox。登録簿の型のホスト
-        (`<user>@<system>`) を `--host` で当てたマシンでは使わない
-        (dotfiles-private の docs/adr/027_*。前は既定が true で、ローカル flake の雛形の local が false を書いていた)。
-
-        skill (pjp-dev-tracker) は claude-skills にあるので、`claude.privateSkills.enable` が要る (false のマシンで true に
-        すると評価で止まる)。
-      '';
-    };
-
-    devTracker.inbox.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux'';
-      example = true;
-      description = ''
-        Dev Tracker のチケットに書いたコメントを、ハブ (`~/h`) の会話へ届ける見回り役
-        (claude-skills の pjp-dev-tracker の `ticket.sh inbox`) を、systemd の user service
-        `pjp-dev-tracker-inbox` で常駐させるか (home/modules/dev-tracker-inbox.nix)。
-        `devTracker.enable = true` のときだけ使える (false のマシンで true にすると評価時に止まる)。
-
-        見回り役は、herdr で動いているハブの会話のチケットのページへのコメントを 30 秒ごとに読み、
-        ユーザーが書いたものをその会話の入力欄へ打つ。コメントの拾い方・届け方は claude-skills の側。
-
-        既定はグループで決まる (all なら Linux で on、minimum なら off)。minimum のホストは、herdr でハブの会話を回すときだけ
-        true を書く (dotfiles-private に登録した
-        ファイルか、ローカル flake の tmp)。見回り役は自分のマシンに worktree の無いチケットを
-        読まないので、複数のホストで動かしても互いの会話のチケットには書かない。ただ、プロファイルに
-        ユーザーの Notion の id (claude-skills の profiles.toml の user.id) が無いホストでは終了コード 2 で
-        止まったままになり、ハブの会話を回さないホストでは Notion を引くだけになる。
-
-        - 反映は `~/dotfiles/setup --update`。switch が unit を置いて起こし、bootstrap
-          (nix/scripts/bootstrap-dev-tracker-inbox.sh) が claude-skills を進めた後に起こし直す
-          (claude-skills の更新では unit ファイルが変わらず、switch だけでは再起動しない)
-        - claude-skills を取れない (ticket.sh が無い)・ハブ `~/h` がまだ無いマシンでは、
-          条件不成立としてスキップする (failed で残らない。bootstrap が無い方と直し方を警告する)
-        - 設定の誤り (ユーザーの Notion の id が無いなど) と inbox の無い古い ticket.sh は、
-          終了コード 2 で止まったまま、再起動を繰り返さない
-        - Linux だけ (macOS には launchd の agent を置いていない。true を書くと評価のたびに警告が出る)
-
-        状態は `systemctl --user status pjp-dev-tracker-inbox`、ログは
-        `journalctl --user -u pjp-dev-tracker-inbox`。
-      '';
-    };
-
-    gitViaGh.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      example = false;
-      description = ''
-        Claude Code のセッションの git と、自分のターミナルの fetch 系の abbr / alias と、
-        setup の取得が GitHub と通信するとき、gh の資格情報で HTTPS を使うか。false なら
-        今までどおり ssh (WSL では 1Password の agent) を通る。
-
-        true のとき、Claude のセッション (Bash tool) にだけ次の git の設定を env で渡す
-        (組は lib/git-via-gh.nix):
-
-        - `url.https://github.com/.insteadOf` に `git@github.com:` と `ssh://git@github.com/`。
-          fetch と push の両方で、GitHub の ssh の URL を https に読み替える
-        - `credential.https://github.com.helper = !gh auth git-credential`。
-          資格情報は gh の token から取る
-
-        この env は Claude Code 自身が打つ git (plugin の marketplace と plugin の clone・fetch) にも届くので、
-        そちらも https と gh の token で取る。加えて env に `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` を入れる。
-        Claude Code は source が GitHub の marketplace と plugin を取る前に `ssh -T git@github.com` で鍵が
-        通るかを確かめ (plugin の自動更新では会話ごとに 1 回、最初の発言から最大 10 分のどこか)、WSL では
-        その ssh が 1Password の承認を出す。この env があると確認を飛ばして最初から https の URL で取るので、
-        承認が出なくなる。取れる repo (private も) は変わらない (https で取れなくても ssh には切り替えない)。
-        false なら env から消え、今までどおり ssh で確かめ、鍵が通れば ssh で取る。
-
-        自分のターミナルでは、素の git は変わらない。変わるのは fish の abbr と bash の alias の
-        fetch 系 (gf・gfp・gpul・gpull・gcl と、gpr などの git_* の関数) で、同じ組を -c で付ける
-        `git gh` (pkgs/git-gh) で打つようになる (home/modules/fish.nix・bash.nix)。gfp は gfp-gh と
-        同じ中身になり、false なら gfp-base (今までの gfp) と同じ中身になる。push 系 (gp・gpf・gpup) は
-        option によらず ssh のまま。gfp-base・gfp-gh・git gh は option によらず使える。
-
-        setup が GitHub から取るとき (bootstrap の claude-skills・cc-pages・dotfiles-private の
-        clone / 取得と、origin が GitHub の ssh の URL のときの本体の更新 (--self-update) の fetch) も、
-        git gh で先に試す。gh か git-gh が無い・github.com にログインしていない・git gh で
-        取れないときは ssh で取り直す (nix/scripts/ の git_github。TKT-221)。ssh を張り直したあとの herdr の中のように
-        SSH_AUTH_SOCK が切れていても、gh が使えれば取れる。値は
-        `~/.local/state/dotfiles/git-via-gh.json` (home/modules/claude.nix) に落ち、switch の後の
-        setup の手順から効く (本体の更新は switch より前に走るので、前の世代の値で動く)。
-
-        ssh は WSL の ssh.exe を通るので、interop が外れると Exec format error で落ち、
-        通っても 1Password の承認ダイアログで止まる。gh は HTTPS の API なので
-        どちらにも依らない。
-
-        gh は home/modules/packages.nix が入れる。前提は `gh auth login` 済みであること
-        (gh が無い・未ログインなら bootstrap が警告し、setup の最後のまとめにも出す)。
-        token に workflow scope が無いと、`.github/workflows/` を変える push を
-        GitHub が拒否する (`gh auth refresh -h github.com -s workflow` で足す)。
-
-        Claude の側の値は `~/.local/state/dotfiles/claude-env.json` (home/modules/claude.nix) に落ち、
-        nix/scripts/bootstrap-claude-env.sh が `~/.claude/settings.json` の env へ写す。
-        devTracker.enable と同じく反映は 2 段で、`home-manager switch` だけでは
-        settings.json に届かない。`~/dotfiles/setup --update` で揃える。abbr / alias の側は
-        switch だけで変わる (開き直したシェルから)。
-      '';
-    };
-
-    notion = {
-      profile = lib.mkOption {
-        type = lib.types.nullOr (lib.types.strMatching "[a-z0-9][a-z0-9_-]*");
-        default = null;
-        example = "personal";
-        description = ''
-          Notion へ書く skill (claude-skills の pjp-dev-tracker・pjp-notion-authoring・
-          pjp-docs-to-notion・pjp-scan-to-notion) が、このマシンで既定に使う宛先のプロファイル名。
-
-          宛先は作業中の repo で決まる: このマシンの routes → profiles.toml の [routes] → この既定。
-          規則に当たらない repo (OSS の clone など) と repo の外 (スキャンのフォルダなど) でこれを使う。
-
-          中身 (workspace の id・Dev Tracker の場所・新しいページの既定の親・Scan Data DB・
-          repo にチケットの ID と URL を書くか)
-          は private の claude-skills (skills/pjp-notion-profile/profiles.toml) が持ち、
-          ここでは名前だけを選ぶ。ページ名入りの URL を public なこのリポジトリに
-          出さないため。
-
-          null (既定) のマシンでは、規則に当たらない repo と repo の外で skill が止まる
-          (黙って別の workspace へ書かないため)。devTracker.enable = true なのに null の
-          マシンでは、評価のたびに警告が出る (home/modules/claude.nix)。
-
-          home/modules/claude.nix が ~/.local/state/dotfiles/claude-notion.json に
-          書き出し、claude-skills の resolver がそれを読む。反映は home-manager switch
-          (~/dotfiles/setup --update でもよい)。
-        '';
-      };
-
-      routes = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
-        default = { };
-        example = lib.literalExpression ''
-          {
-            "pollenjp/*" = "work";
-            "pollenjp/some-repo" = "personal";
-          }
-        '';
-        description = ''
-          このマシンだけの宛先の規則。作業中の repo (origin の owner/repo) から、使うプロファイルの
-          名前を決める。キーは "owner/*" か "owner/repo"、値は profiles.toml にあるプロファイルの名前。
-
-          claude-skills の profiles.toml の [routes] (全マシンで共通の規則) より先に見る。
-          同じ層の中 (このマシンの規則どうし、共通の規則どうし) では、"owner/repo" の行が "owner/*" の行に勝つ。
-          どちらにも当たらない repo と repo の外では profile (このマシンの既定) を使う。
-
-          キーと値の綴りはここでは検査しない (resolver が使うときに止める)。
-        '';
-      };
-
-      override = lib.mkOption {
-        type = lib.types.attrsOf jsonValue;
-        default = { };
-        example = lib.literalExpression ''
-          {
-            personal = {
-              scanData = "https://app.notion.com/p/…";
-              devTracker = null;
-            };
-          }
-        '';
-        description = ''
-          プロファイルの値を、このマシンだけ差し替える。外側のキーはプロファイルの名前で、
-          中のキーは profiles.toml と同じ (workspace.id / defaultParent / scanData / devTracker.hub /
-          devTracker.linkFromRepo など)。入れ子はプロファイルの値へ重ね、同じキーはこちらが勝ち、
-          null はそのキーを消す。
-
-          devTracker.linkFromRepo だけは真偽値で、pjp-dev-tracker が branch・PR・commit に
-          チケットの ID と URL を書くかを決める (書かなければ true。work のプロファイルは false)。
-          このマシンだけ変えるなら `{ work = { devTracker.linkFromRepo = true; }; }` のように書く。
-
-          キーの綴りはここでは検査しない (キーの形は claude-skills が持つ)。
-          skill が使うときに resolver が知らないキーとして止める。
-        '';
-      };
-
-      tokens = lib.mkOption {
-        type = lib.types.attrsOf (
-          lib.types.submodule {
-            options = {
-              kind = lib.mkOption {
-                type = lib.types.enum [
-                  "integration"
-                  "personal"
-                ];
-                example = "personal";
-                description = ''
-                  そのプロファイルの API キーの種類。
-
-                  - `integration`: Notion の integration の API キー。接続したページにだけ届く狭い token で、
-                    integration の秘密を作り直せば古いものが無効になるので回しやすい
-                  - `personal`: 個人用アクセストークン (Notion の web で発行する。ユーザーの権限が届く範囲)
-                '';
-              };
-              item = lib.mkOption {
-                # 欄まで書いた op://<vault>/<項目>/<欄> (セクションがあれば op://<vault>/<項目>/<セクション>/<欄>) だけを受ける。
-                # 形は型 (strMatching) でなく lib/notion-tokens.nix の assertions (home/modules/claude.nix が渡す) で確かめる。
-                # 型の誤りの文は定義の値をそのまま出すので、値 (ntn_…) を書いてしまったときに、評価の誤りの文から端末や CI の
-                # ログへ値が出る
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-                example = lib.literalExpression ''"op://<vault の ID>/<項目の ID>/<欄の ID>"'';
-                description = ''
-                  元の値を置いた 1Password の参照。欄まで書く: `op://<vault の ID>/<項目の ID>/<欄の ID>` (セクションがあれば
-                  `op://<vault>/<項目>/<セクション>/<欄>`)。そのまま `op read '<item>'` に渡せる、`pjp-op-ref` が出す ID の形の
-                  参照で、値ではない。分かるまで null。
-
-                  欄まで書いた `op://` の参照でない字 (値そのもの・欄の無い `op://<vault>/<項目>` など) は評価で止まる (止めるときの
-                  文には、書いた字を出さずにプロファイルの名前だけを出す)。
-
-                  dotfiles は読まない。棚卸しと token を回す手順 (claude-skills) が、どの参照の値を入れ直すかを示すのに使う
-                  (`op read '<item>' | pjp notion-profile set-token <名前>`)。
-                '';
-              };
-            };
-          }
-        );
-        default = { };
-        example = lib.literalExpression ''
-          {
-            personal = {
-              kind = "integration";
-              item = null;
-            };
-          }
-        '';
-        description = ''
-          このマシンで Notion の API キーを使うプロファイルと、その種類の宣言。キーはプロファイルの名前 (profiles.toml の名前と
-          同じ形。英小文字か数字で始まり、英小文字・数字・- と _ だけ)。値 (token) はここに書かない。
-
-          値は各ホストの `~/.config/pjp/env` の `PJP_NOTION_TOKEN_<名前>` (名前を大文字にし、- を _ にする) に、ユーザーが自分の
-          端末で `pjp notion-profile set-token <名前>` で入れる。Claude は値を読まない・書かない・出さない
-          (dotfiles-private の docs/adr/112_notion_api_token_local_*)。
-
-          home/modules/claude.nix が `~/.local/state/dotfiles/notion-tokens.json` に書き出す (宣言が無くても `{"tokens":{}}` を
-          置く。Claude Code を入れるホストだけ):
-
-              {"tokens": {"personal": {"kind": "integration", "item": null, "var": "PJP_NOTION_TOKEN_PERSONAL"}}}
-
-          `~/dotfiles/setup --update` の bootstrap-notion-tokens.sh がこれを読み、宣言のあるプロファイルごとに
-          `~/.config/pjp/env` を値を出さずに見て、変数の行が無い・ファイルの権限が 600 より広いときに知らせる (止めない)。
-          claude-skills の棚卸しの skill も読む。名前の形が違う・同じ変数になる 2 つの名前 (my-ws と my_ws) は評価で止まる。
-
-          mkHome の引数 (`claude.notion.tokens.personal = { … };`) でも、modules (`dotfiles.claude.notion.tokens`) でも書ける。
-          書き方は nix/README.md の「Notion の API キーの種類を宣言する」。
-        '';
-      };
     };
 
     tokens = lib.mkOption {
@@ -601,33 +361,185 @@ in
         「claude の token の置き場を宣言する」。
       '';
     };
+  };
+
+  options.dotfiles.privateSkills.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = config.dotfiles.group == "all";
+    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    example = false;
+    description = ''
+      private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude-skills) を clone して各エージェントへ展開するか。
+      既定はグループで決まる (all なら on、minimum なら off)。`claude.enable`・`agy.enable`・`codex.enable` のいずれか 1 つ以上が要る
+      (すべて false のマシンで true にすると評価で止まる)。
+
+      false なら setup は clone も展開もしない (前に clone したものと配置したものは消さない)。Dev Tracker
+      (`devTracker.enable`) と集約ハブ (`herdr.hub.enable`) は agent-skills-private の skill を使うので、これが要る。
+    '';
+  };
+
+  options.dotfiles.devTracker = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all";
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+      example = true;
+      description = ''
+        このマシンで Notion Dev Tracker (pjp-dev-tracker skill) を使うか。
+
+        1 つの値から 2 つが決まる:
+
+        - `~/.claude/CLAUDE.md`・`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md` の「タスク管理」の節 (files/agents/INSTRUCTIONS.dev-tracker.md)。
+          false なら連結しない。節だけが残るとエージェントが無い skill を探しに行くため
+        - `~/.local/state/dotfiles/claude-skill-overrides.json` / `agy-skills.json` / `codex-skills.json` の無効 skill 制御。
+          false なら `pjp-dev-tracker` が各エージェントの一覧から消える。
+
+        既定はグループで決まる (all なら on、minimum なら off)。skill (`pjp-dev-tracker`) は agent-skills-private にあるので、
+        `dotfiles.privateSkills.enable` が要る (false のマシンで true にすると評価で止まる)。
+      '';
+    };
+
+    inbox.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux'';
+      example = true;
+      description = ''
+        Dev Tracker のチケットに書いたコメントを、ハブ (`~/h`) の会話へ届ける見回り役
+        (agent-skills-private の pjp-dev-tracker の `ticket.sh inbox`) を、systemd の user service
+        `pjp-dev-tracker-inbox` で常駐させるか (home/modules/dev-tracker-inbox.nix)。
+        `devTracker.enable = true` のときだけ使える (false のマシンで true にすると評価時に止まる)。
+
+        既定はグループで決まる (all なら Linux で on、minimum なら off)。Linux だけ (macOS には launchd の agent を置いていない)。
+        状態は `systemctl --user status pjp-dev-tracker-inbox`、ログは `journalctl --user -u pjp-dev-tracker-inbox`。
+      '';
+    };
+  };
+
+  options.dotfiles.notion = {
+    profile = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[a-z0-9][a-z0-9_-]*");
+      default = null;
+      example = "personal";
+      description = ''
+        Notion へ書く skill (agent-skills-private の pjp-dev-tracker・pjp-notion-authoring・
+        pjp-docs-to-notion・pjp-scan-to-notion) が、このマシンで既定に使う宛先のプロファイル名。
+
+        宛先は作業中の repo で決まる: このマシンの routes → profiles.toml の [routes] → この既定。
+        規則に当たらない repo (OSS の clone など) と repo の外 (スキャンのフォルダなど) でこれを使う。
+
+        null (既定) のマシンでは、規則に当たらない repo と repo の外で skill が止まる。
+        `devTracker.enable = true` なのに null のマシンでは、評価のたびに警告が出る (home/modules/agents.nix)。
+
+        home/modules/agents.nix が `~/.local/state/dotfiles/notion.json` に書き出し、
+        agent-skills-private の resolver がそれを読む。反映は home-manager switch。
+      '';
+    };
+
+    routes = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          "pollenjp/*" = "work";
+          "pollenjp/some-repo" = "personal";
+        }
+      '';
+      description = ''
+        このマシンだけの宛先の規則。作業中の repo (origin の owner/repo) から、使うプロファイルの名前を決める。
+        キーは "owner/*" か "owner/repo"、値は profiles.toml にあるプロファイルの名前。
+      '';
+    };
+
+    override = lib.mkOption {
+      type = lib.types.attrsOf jsonValue;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          personal = {
+            scanData = "https://app.notion.com/p/…";
+            devTracker = null;
+          };
+        }
+      '';
+      description = ''
+        プロファイルの値を、このマシンだけ差し替える。外側のキーはプロファイルの名前で、
+        中のキーは profiles.toml と同じ (workspace.id / defaultParent / scanData / devTracker.hub /
+        devTracker.linkFromRepo など)。
+      '';
+    };
+
+    tokens = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            kind = lib.mkOption {
+              type = lib.types.enum [
+                "integration"
+                "personal"
+              ];
+              example = "personal";
+              description = ''
+                そのプロファイルの API キーの種類 (`integration` または `personal`)。
+              '';
+            };
+            item = lib.mkOption {
+              # 欄まで書いた op://<vault>/<項目>/<欄> (セクションがあれば op://<vault>/<項目>/<セクション>/<欄>) だけを受ける。
+              # 形は型 (strMatching) でなく lib/notion-tokens.nix の assertions (home/modules/agents.nix が渡す) で確かめる。
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              example = lib.literalExpression ''"op://<vault の ID>/<項目の ID>/<欄の ID>"'';
+              description = ''
+                元の値を置いた 1Password の参照。欄まで書く: `op://<vault の ID>/<項目の ID>/<欄の ID>`。値ではない。分かるまで null。
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          personal = {
+            kind = "integration";
+            item = null;
+          };
+        }
+      '';
+      description = ''
+        このマシンで Notion の API キーを使うプロファイルと、その種類の宣言。キーはプロファイルの名前。値 (token) はここに書かない。
+
+        home/modules/agents.nix が `~/.local/state/dotfiles/notion-tokens.json` に書き出す
+        (`claude.enable || agy.enable || codex.enable || privateSkills.enable` のホスト)。
+        `~/dotfiles/setup --update` の bootstrap-notion-tokens.sh がこれを読み、`~/.config/pjp/env` を値を出さずに確かめて知らせる。
+
+        mkHome の引数 (`notion.tokens.personal = { … };`) でも、modules (`dotfiles.notion.tokens`) でも書ける。
+      '';
+    };
+  };
+
+  options.dotfiles.agents = {
+    gitViaGh.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      example = false;
+      description = ''
+        エージェント (Claude Code・Antigravity・Codex) のセッションの git と、自分のターミナルの fetch 系の abbr / alias と、
+        setup の取得が GitHub と通信するとき、gh の資格情報で HTTPS を使うか。false なら今までどおり ssh を通る。
+
+        値は `~/.local/state/dotfiles/git-via-gh.json` (home/modules/agents.nix) に落ちる。
+      '';
+    };
 
     videoOffer.autoStart.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
       example = true;
       description = ''
-        設計を出したとき・PR を作ったときに、解説動画の短尺を答えを待たずに裏の subagent で
-        作り始めるか (claude-skills の pjp-video-explainer-offer)。false (既定) なら、作る前に
-        「解説動画を作りますか？」と聞き、選ばれたときだけ作る。1 本ごとにコンテキストを大きく
-        使うので、既定は聞く方にしている (dotfiles-private の docs/adr/023_claude_video_offer_host_option_*)。
+        設計を出したとき・PR を作ったときに、解説動画の短尺を答えを待たずに裏の subagent で作り始めるか
+        (agent-skills-private の pjp-video-explainer-offer)。false (既定) なら作る前に聞く (ADR 023)。
 
-        値は `~/.local/state/dotfiles/claude-video-offer.json` (`{"autoStart": <bool>}`) に落ち
-        (home/modules/claude.nix)、次の 2 つが読む:
-
-        - hook (files/claude/hooks/video-offer-nudge.sh): 設計の書き出しと PR の作成で Claude に
-          差し込む文を、true なら「短尺を作り始める」、false なら「作るかを聞く」にする
-        - claude-skills の pjp-video-explainer-offer: true なら答えを待たずに作り始め、
-          false なら先に聞く。ファイルが無い・壊れているときも聞く
-
-        `~/.claude/CLAUDE.md` の「解説動画を作るか聞く」の節は、この値によらず同じ文で、
-        どちらにするかは skill に任せている。skill の見え方 (skillOverrides) も変えない。
-        ユーザーが名指しで頼んだ解説動画 (pjp-video-explainer-pictogram / dialogue) は、
-        この値によらず作れる。
-
-        反映は home-manager switch (~/dotfiles/setup --update でもよい)。settings.json は
-        通らないので bootstrap は要らない。作り始める方にしたいマシンは、dotfiles-private に
-        登録したホストのファイルか、ローカル flake の tmp で true にする。
+        値は `~/.local/state/dotfiles/video-offer.json` (`{"autoStart": <bool>}`) に落ち (home/modules/agents.nix)、
+        hook (`video-offer-nudge.sh`) と skill が読む。
       '';
     };
 
@@ -636,30 +548,9 @@ in
       default = 70;
       example = 40;
       description = ''
-        重い処理が使ってよい CPU とメモリの上限を、このマシン全体に対する割合 (%) で決める。claude-skills の
-        skill pjp-heavy-jobs の scripts/limit.sh が、包んだコマンドを systemd の user slice pjp-heavy.slice に
-        入れ、slice に上限を付ける。上限は slice の中の合計に効くので、別々の会話が同時に重い処理を流しても、
-        合わせて上限の内に収まる (dotfiles-private の docs/adr/043_claude_heavy_jobs_limit_host_option_*)。
-
-        重い処理は、数分以上 CPU を使い切るか GB 単位でメモリを取る処理 (動画の書き出し・エンコード、コマや
-        画像をまとめて読む処理、whisper などの推論、重い処理を並べて流すとき)。どれを包むかは pjp-heavy-jobs の
-        SKILL.md が決め、動画の雛形の render-all.sh などは自分で包む。縛るのは limit.sh で包んだ処理だけ。
-
-        割合は次のように効く:
-
-        - CPU: CPUQuota = 割合 × nproc (systemd の CPUQuota は CPU 1 つを 100% と数える)。nproc は包むたびに
-          数える。WSL の nproc は、既定では Windows の論理 CPU の全部なので、PC 全体に対する割合になる
-        - メモリ: MemoryMax=<割合>%。systemd は kernel から見えるメモリに対して割合を取る。WSL では VM の
-          メモリに対してで、VM のメモリは既定で Windows の半分ほど (40 なら PC 全体の約 20%)
-        - swap: 重い処理には使わせない (MemorySwapMax=0)
-
-        値は `~/.local/state/dotfiles/claude-heavy-jobs.json` (`{"limitPercent": <値>}`) に落ち
-        (home/modules/claude.nix)、limit.sh が包むたびに読む。ファイルが無い・読めないときは
-        70 で縛る。cgroup v2 の cpu・memory が systemd の user manager に委譲されていないマシンでは、
-        その分の上限は付かない (limit.sh が警告を 1 行出し、CPU は nice で流す)。
-
-        反映は home-manager switch (~/dotfiles/setup --update でもよい)。上限は次に包むときに付け直す。
-        割合を変えたいマシンは、dotfiles-private に登録したホストのファイルか、ローカル flake の tmp に書く。
+        重い処理が使ってよい CPU とメモリの上限を、このマシン全体に対する割合 (%) で決める (ADR 043)。
+        値は `~/.local/state/dotfiles/heavy-jobs.json` (`{"limitPercent": <値>}`) に落ち (home/modules/agents.nix)、
+        pjp-heavy-jobs の `scripts/limit.sh` が読む。
       '';
     };
 
@@ -668,19 +559,10 @@ in
       default = [ ];
       example = [ "nix run .#vm" ];
       description = ''
-        中で ssh を打つ道具のうち、Claude Code が Bash で打つ前に「🔑 1Password の承認が出るかも」と
-        知らせるもの (hook の files/claude/hooks/ssh-agent-notice.sh。dotfiles-private の docs/adr/029_claude_ssh_agent_notice_*)。
-        ssh・scp・rsync・nixos-rebuild --target-host・git の署名などは hook が自分で見つけるので、ここには
-        コマンドの文字に ssh が出ない道具 (infra-v2 の nix run .#vm など) だけを書く。
+        中で ssh を打つ道具のうち、エージェントが Bash で打つ前に「🔑 1Password の承認が出るかも」と知らせるもの
+        (hook の files/claude/hooks/ssh-agent-notice.sh。ADR 029)。
 
-        項目は語を空白で区切った文字列で、1 語目をコマンドの頭の語 (そのままか basename) に、残りの語を
-        引数の中に順に当てる (間に別の語があってよい。"nix run .#vm" は nix run -L .#vm -- ip にも当たる)。
-        各語は bash の glob として比べる ("*/deploy.sh" など)。書いていない道具でも、agent に断られれば
-        hook がそのあとで選択肢の問いを出させる。
-
-        値は `~/.local/state/dotfiles/claude-ssh-agent-notice.json` (`{"extraCommands": [...]}`) に落ち
-        (home/modules/claude.nix)、hook が読む。反映は home-manager switch (~/dotfiles/setup --update でもよい)。
-        使う PC のホストの値 (dotfiles-private に登録したファイルか、ローカル flake の tmp) に書く。
+        値は `~/.local/state/dotfiles/ssh-agent-notice.json` (`{"extraCommands": [...]}`) に落ち (home/modules/agents.nix)、hook が読む。
       '';
     };
 
@@ -689,20 +571,10 @@ in
       default = true;
       example = false;
       description = ''
-        Claude Code が Bash で打つ terraform・tofu・terragrunt の操作のうち、実物 (資源か state) を変えるもの
-        (apply・destroy・import・state rm など) を、打つ前に止めるか (hook の files/claude/hooks/install-iac-guard.sh)。
-        既定は true (止める)。実環境への apply は merge の後に人が流し、Claude は検査か plan までにする
-        (claude-skills の docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md の §3.5)。
+        エージェントが Bash で打つ terraform・tofu・terragrunt の操作のうち、実物 (資源か state) を変えるもの
+        (apply・destroy・import・state rm など) を、打つ前に止めるか (hook の files/claude/hooks/install-iac-guard.sh)。既定は true (止める)。
 
-        false にするのは、agent が sandbox で自分でプロジェクトを作って消すマシン (止めると agent が進めない) だけ。
-        false でも、同じ hook が止める venv・project の外への install (pip install・npm install -g・apt install・
-        brew install など) は止める。止めたコマンドを流すときは、ユーザーが明示したうえでコマンドの頭に
-        PJP_ALLOW_IAC=1 を付ける (マシンごと外すのではなく 1 回だけ通す口)。
-
-        値は `~/.local/state/dotfiles/claude-iac-guard.json` (`{"enable": <bool>}`) に落ち
-        (home/modules/claude.nix)、hook が読む。ファイルが無い・壊れているときは止める。反映は home-manager switch
-        (~/dotfiles/setup --update でもよい)。外すマシンは、dotfiles-private に登録したホストのファイルか、
-        ローカル flake の tmp に書く。
+        値は `~/.local/state/dotfiles/iac-guard.json` (`{"enable": <bool>}`) に落ち (home/modules/agents.nix)、hook が読む。
       '';
     };
   };

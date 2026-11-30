@@ -89,7 +89,7 @@
 }:
 
 let
-  cfg = config.dotfiles.claude.devTracker;
+  cfg = config.dotfiles.devTracker;
   ticketSh = "%h/.claude/skills/pjp-dev-tracker/scripts/ticket.sh";
   hub = "%h/h";
   conditionPaths = [
@@ -120,15 +120,15 @@ in
     {
       assertion = cfg.inbox.enable -> cfg.enable;
       message = ''
-        dotfiles.claude.devTracker.inbox.enable = true は dotfiles.claude.devTracker.enable = true のマシンでだけ使えます。
+        dotfiles.devTracker.inbox.enable = true は dotfiles.devTracker.enable = true のマシンでだけ使えます。
         Dev Tracker のチケットのコメントを、ハブの会話へ届ける見回り役です (pjp-dev-tracker の ticket.sh inbox)。
-        グループ all で Dev Tracker を外すなら、claude.devTracker.inbox.enable = false; も書いてください。
+        グループ all で Dev Tracker を外すなら、devTracker.inbox.enable = false; も書いてください。
       '';
     }
   ];
 
   warnings = lib.optional (cfg.enable && cfg.inbox.enable && !pkgs.stdenv.hostPlatform.isLinux) ''
-    dotfiles.claude.devTracker.inbox.enable = true ですが、Linux でないので見回り役は常駐しません
+    dotfiles.devTracker.inbox.enable = true ですが、Linux でないので見回り役は常駐しません
     (systemd の user service だけを置き、launchd の agent は置いていません。nix/home/modules/dev-tracker-inbox.nix)。
   '';
 

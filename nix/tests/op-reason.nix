@@ -117,7 +117,7 @@ let
 
   isOp = p: (p.meta.mainProgram or null) == "op";
   opOf = cfg: builtins.filter isOp cfg.home.packages;
-  state = cfg: cfg.home.file.".local/state/dotfiles/claude-op-reason.json".text;
+  state = cfg: cfg.home.file.".local/state/dotfiles/op-reason.json".text;
   hook = cfg: cfg.home.file.".claude/hooks/op-reason-guard.sh";
   fishCompletion = cfg: name: cfg.xdg.configFile."fish/completions/${name}.fish" or null;
   hasFishCompletion = cfg: fishCompletion cfg "op" != null || fishCompletion cfg "op-reason" != null;

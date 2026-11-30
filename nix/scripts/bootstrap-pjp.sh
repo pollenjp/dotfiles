@@ -4,7 +4,7 @@
 # claude-skills の Rust の道具の入口 (shim) を pjp-skills として入れ、clone の道具を作る (pjp-skills --build)。
 #
 # order: 55
-# tool: claudePrivateSkills (dotfiles.claude.privateSkills.enable)
+# tool: privateSkills (dotfiles.privateSkills.enable)
 #
 # ^ setup.sh が読む実行順と道具の名前。bootstrap-claude-skills.sh (order 50。claude-skills の clone を取得し、場所を
 #   ~/.local/state/dotfiles/claude-skills-dir に書く) の後に流す。claude-skills を使わないホスト (設定グループで off) では、

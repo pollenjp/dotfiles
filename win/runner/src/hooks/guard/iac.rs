@@ -46,16 +46,15 @@ pub fn run(raw: &str, input: &Value, sys: &dyn Sys) -> Option<String> {
     (!g.found_install.is_empty() || !g.found_iac.is_empty()).then(|| deny(&g.emit()))
 }
 
-/// IaC の guard を外したマシンか (`~/.local/state/dotfiles/claude-iac-guard.json` の enable が false)。無い・読めない・壊れているときは止める
+/// IaC の guard を外したマシンか (`~/.local/state/dotfiles/iac-guard.json` または旧名 `claude-iac-guard.json` の enable が false)。無い・読めない・壊れているときは止める
 fn iac_enabled(sys: &dyn Sys) -> bool {
     let Some(home) = crate::hooks::home(sys) else {
         return true;
     };
-    let p = home
-        .join(".local")
-        .join("state")
-        .join("dotfiles")
-        .join("claude-iac-guard.json");
+    let state_dir = home.join(".local").join("state").join("dotfiles");
+    let primary = state_dir.join("iac-guard.json");
+    let legacy = state_dir.join("claude-iac-guard.json");
+    let p = if primary.is_file() { primary } else { legacy };
     let Ok(text) = std::fs::read_to_string(&p) else {
         return true;
     };
@@ -1236,7 +1235,7 @@ impl<'a> Iac<'a> {
             } else {
                 msg.push_str("\n- ユーザーがこの会話で流すと明示したときだけ、コマンドの頭に PJP_ALLOW_IAC=1 を付けて打ち直す (自分の判断では付けない)");
             }
-            msg.push_str("\n- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.claude.iacGuard.enable = false (Claude Code on the web では bootstrap-claude-cloud.sh の --no-iac-guard) で外せる (外すかはユーザーが決める)");
+            msg.push_str("\n- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false (Claude Code on the web では bootstrap-claude-cloud.sh の --no-iac-guard) で外せる (外すかはユーザーが決める)");
         }
         if self.long_kb > 0 {
             msg.push_str("\n\nファイルの中身は Write の tool で書いてコマンドを短くすれば、中を読んで確かめる。");

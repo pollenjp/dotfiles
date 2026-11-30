@@ -696,19 +696,19 @@ else
 fi
 
 h=$(new_home rust-on "$(state 9d)")
-printf '%s\n' '{"group":"all","tools":{"claude":true,"claudePrivateSkills":true},"version":2}' \
+printf '%s\n' '{"group":"all","tools":{"claude":true,"privateSkills":true},"version":2}' \
   >"${h}/.local/state/dotfiles/group.json"
 FAKE_MISE_IDIOMATIC='["node","rust"]' run "${h}" 2026-10-22T03:00:00Z
 if finished "${h}" && grep -Fxq -- '|use -g rust' "${h}/mise.log" \
   && ! grep -Fq -- 'settings add idiomatic_version_file_enable_tools' "${h}/mise.log" \
   && grep -Fq 'idiomatic_version_file_enable_tools に rust はもうある' "${h}/out" && no_warning "${h}"; then
-  ok "tools.claudePrivateSkills が true で、idiomatic_version_file_enable_tools に rust がもうあれば、足さずに rust を入れる"
+  ok "tools.privateSkills が true で、idiomatic_version_file_enable_tools に rust がもうあれば、足さずに rust を入れる"
 else
   ng "rust: on・idiomatic あり" "$(detail "${h}")"
 fi
 
 h=$(new_home rust-off "$(state 9d)")
-printf '%s\n' '{"group":"minimum","tools":{"claude":true,"claudePrivateSkills":false},"version":2}' \
+printf '%s\n' '{"group":"minimum","tools":{"claude":true,"privateSkills":false},"version":2}' \
   >"${h}/.local/state/dotfiles/group.json"
 mkdir -p "${h}/.config/mise"
 printf '[tools]\nrust = "latest"\ngo = "latest"\n' >"${h}/.config/mise/config.toml"
@@ -718,10 +718,10 @@ printf '%s\n' '{"group":"minimum","tools":{"claude":true,"claudePrivateSkills":f
   >"${h2}/.local/state/dotfiles/group.json"
 run "${h2}" 2026-10-22T03:00:00Z
 if finished "${h}" && ! grep -Eq -- '(rust|idiomatic)' "${h}/mise.log" && others_plain "${h}" \
-  && grep -Fq -- '入れない (dotfiles.claude.privateSkills.enable = false' "${h}/out" \
+  && grep -Fq -- '入れない (dotfiles.privateSkills.enable = false' "${h}/out" \
   && grep -Fq -- 'mise unuse -g rust' "${h}/out" && grep -Fxq 'rust = "latest"' "${h}/.config/mise/config.toml" \
   && no_warning "${h}" && finished "${h2}" && ! grep -Fq -- 'mise unuse -g rust' "${h2}/out" && no_warning "${h2}"; then
-  ok "tools.claudePrivateSkills が false なら rust の mise を打たず、[tools] に残った rust は外すコマンドを出すだけ (無ければ出さない)"
+  ok "tools.privateSkills (旧 claudePrivateSkills も) が false なら rust の mise を打たず、[tools] に残った rust は外すコマンドを出すだけ (無ければ出さない)"
 else
   ng "rust: off" "$(detail "${h}") / $(detail "${h2}")"
 fi

@@ -3,13 +3,12 @@
 //! Linux の `nix/scripts/bootstrap-codex-skills.sh` に当たる。
 
 use super::agy_files::disabled_skills;
-use super::claude_skills::{clone_dir, is_private_skills_name, read_state_line, sync_state_file};
+use super::claude_skills::{clone_dir, read_prev_clone, sync_clone_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::agent_render::Agent;
-use crate::context::{Ctx, join_segments};
-use crate::link::same_path;
+use crate::context::Ctx;
 use crate::record::Records;
 use crate::report::Kind;
 
@@ -17,8 +16,6 @@ use crate::report::Kind;
 pub const KINDS: [&str; 0] = [];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "codex-skills.deployed.json";
-/// 最後に使った clone の場所の控え (ホームからの相対)
-pub const STATE_FILE_REL: &str = ".local/state/dotfiles/codex-skills-dir";
 
 pub struct CodexSkills;
 
@@ -28,7 +25,7 @@ impl Step for CodexSkills {
             id: "codex-skills",
             order: 50,
             title: "agent-skills-private (旧 claude-skills) の skill を codex 向けに展開して ~/.codex/skills/ へ配置する",
-            gate: Gate::AllTools(&["windowsCodex", "claudePrivateSkills"]),
+            gate: Gate::AllTools(&["windowsCodex", "privateSkills"]),
             ported: true,
             windows_only: true,
         }
@@ -58,9 +55,7 @@ impl Step for CodexSkills {
             }
         };
         let home = ctx.roots.user_profile.clone();
-        let state_file = join_segments(&home, STATE_FILE_REL);
-        let prev = read_state_line(&state_file)
-            .filter(|p| !same_path(p, &clone) && is_private_skills_name(p));
+        let prev = read_prev_clone(&home, &clone);
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let records = match Records::load(&record_path) {
             Ok(r) => r,
@@ -86,7 +81,7 @@ impl Step for CodexSkills {
         let mut w = Linker::new(src, codex.clone(), mode, records);
         skill_deploy::sync_skills(ctx, &mut w, Agent::Codex, &clone, &codex.join("skills"));
         w.run(ctx);
-        let state = sync_state_file(ctx, &mut w, &state_file);
+        let state = sync_clone_state_file(ctx, &mut w, &home);
         w.finish(ctx, &record_path, state)
     }
 }
@@ -130,7 +125,7 @@ mod tests {
                     roots: Roots::from_home(&t.path().join("home")),
                     state_dir: t.path().join("state"),
                     host: parse(
-                        "[tools]\nwindowsCodex = true\nprivateRepos = true\nclaudePrivateSkills = true\n",
+                        "[tools]\nwindowsCodex = true\nprivateRepos = true\nprivateSkills = true\n",
                         Path::new("h.toml"),
                         Groups::embedded().unwrap(),
                     )

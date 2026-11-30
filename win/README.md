@@ -533,7 +533,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
-GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub` か `claudePrivateSkills` のホスト。Windows にしか無い手順なので、受け持ちが
+GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub` か `privateSkills` のホスト。Windows にしか無い手順なので、受け持ちが
 WSL のホストでも `dotfiles apply` が流す) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
 
@@ -635,14 +635,14 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 [t3Code]                      # T3 Code の Claude の手当て (効くのは [tools] windowsT3Code = true のとき)
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
-[claude.notion]               # Notion へ書く skill の宛先 (Nix の dotfiles.claude.notion と同じ名前と形)
+[notion]                      # Notion へ書く skill の宛先 (Nix の dotfiles.notion と同じ名前と形。旧 [claude.notion] も後方互換エイリアスとして受理)
 profile = "personal"          # このマシンの既定のプロファイル (書かなければ null)
 routes = { "pollenjp/some-repo" = "work" }   # このマシンだけの宛先の規則 (書かなければ空)
 
-[claude.notion.override.personal]            # プロファイルの値を、このマシンだけ差し替える (書かなければ空)
+[notion.override.personal]                   # プロファイルの値を、このマシンだけ差し替える (書かなければ空)
 scanData = "https://app.notion.com/p/…"
 
-[claude.notion.tokens.personal]              # このマシンで Notion の API キーを使うプロファイルと種類 (Nix の dotfiles.claude.notion.tokens と同じ名前と形。書かなければ空)
+[notion.tokens.personal]                     # このマシンで Notion の API キーを使うプロファイルと種類 (Nix の dotfiles.notion.tokens と同じ名前と形。書かなければ空)
 kind = "personal"                            # integration (integration の API キー)・personal (個人用アクセストークン)
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の値の 1Password の参照 (欄まで。値ではない)。書かなければ null
 
@@ -651,33 +651,34 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[claude.notion]` (`profile`・`routes`・`override`・`tokens`)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`claudePrivateSkills`・`herdrHub`・`devTracker`・`gitIdentity` と、
+- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `privateRepos`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
-  `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`claudePrivateSkills`・`herdrHub`・`gitIdentity`、
+  `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
 - 受け持ちが WSL のホストは、WSL の Nix の値で on にした道具と同じ値を `[tools]` に書く (Nix の `wsl.windowsFiles.claudeCode.enable` なら
-  `windowsClaudeCode`、`claude.privateSkills.enable` なら `claudePrivateSkills`、`claude.devTracker.enable` なら `devTracker`、`onePassword.enable` なら
+  `windowsClaudeCode`、`privateSkills.enable` なら `privateSkills`、`devTracker.enable` なら `devTracker`、`onePassword.enable` なら
   `onePassword`、`git.identity.enable` なら `gitIdentity`、`wsl.windowsFiles.openssh.enable` なら `windowsOpenssh`、`wsl.windowsFiles.tailscale.enable` なら `windowsTailscale` など)
 - `windowsClaudeAccounts` (claude-personal・claude-work) は初回の apply で UAC の確認が出る手順 ([後述](#claude-personalclaude-work))。
   `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る (WSL の setup には Claude Desktop の手順が無いので、受け持ちによらず
   TOML にだけ書く。[後述](#claude-desktop))
-- `privateRepos` (pollenjp の private な repo (dotfiles-private・claude-skills) と gh のログインを使う PC か) は、Nix の option を持たない runner だけの道具
+- `privateRepos` (pollenjp の private な repo (dotfiles-private・agent-skills-private) と gh のログインを使う PC か) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。minimum に入らず、all に入る。on の PC は bootstrap を `-Private` で流す (runner の手順 `bootstrap` も
   `-Check -Private` を流す)。off の PC では、private な repo か gh のログインを読む手順 (`ssh-config`・`port-forward`・`pin-updates`) を流さず (↷)、`google-ime` は
   辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
-- 道具どうしの要る・要らないは `nix/lib/groups.nix` の表 (`runnerDeps`。runner には `groups.json` の `requires` で渡る) で決まる。on の道具の要る道具が
+- 道具どうしの要る・要らないは `nix/lib/groups.nix` の表 (`runnerRequires` / `runnerRequiresAny` / `runnerOnlyTools`。runner には `groups.json` の `requires` / `requiresAny` で渡る) で決まる。on の道具の要る道具が
   off なら、runner がどれがなぜ要るかと直し方を出して止める (終了コード 2)。今の組:
-  - `claudePrivateSkills`・`opReasonSshRelay` は `privateRepos` が要る (claude-skills の clone を読む・中継のファイルを置く手順 `ssh-config` が
+  - `privateSkills` は `privateRepos` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれか 1 つ以上が要る (`agent-skills-private` の clone を読む)。`opReasonSshRelay` は `privateRepos` が要る (中継のファイルを置く手順 `ssh-config` が
     dotfiles-private の `ssh/` を読む)。グループ all で `privateRepos = false` を書くなら、2 つの `false` も書く
-  - `herdrHub` (集約ハブ) は `windowsClaudeCode` と `windowsHerdr` が要る (ハブの会話の Claude Code と土台の skill を置く手順 `claude-files`・mod
-    pjp-spaces と hc を入れる herdr-app)。`privateRepos` は要らない (ハブと子の道具・mod・土台の skill は公開の dotfiles にある。
-    [claude-skills と Windows のハブ](#claude-skills-と-windows-のハブ-w0-2))。minimum のホストなら `[tools]` に 3 つを書く
-- `claudePrivateSkills` (claude-skills の clone を Windows の Claude Code で使うか) を書くと、手順 `claude-skills`・`local-env`・`pjp-tools`・`pjp` が on になる
+  - `herdrHub` (集約ハブ) は `windowsHerdr` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれか 1 つ以上が要る (mod
+    pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント・土台の skill 配布手順)。`privateRepos` は要らない (ハブと子の道具・mod・土台の skill は公開の dotfiles にある。
+    [claude-skills と Windows のハブ](#claude-skills-と-windows-のハブ-w0-2))。minimum のホストなら `[tools]` に `herdrHub`・`windowsHerdr` と使うエージェントを書く
+  - `devTracker` は `privateSkills` が要る (Dev Tracker の skill と `pjp ticket` を持つ `agent-skills-private`)
+- `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
 - `opReasonSshRelay` (op-reason の SSH の中継) を使うホスト (受け持ちを runner に切り替えたホストだけ) は、`[tools]` に `opReasonSshRelay = true` を
@@ -708,13 +709,13 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
   (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
   ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
-- `[claude.notion]` は `claude-notion` の手順が `%USERPROFILE%\.local\state\dotfiles\claude-notion.json` に書く (Linux の home-manager が書くのと同じ中身)。
+- `[notion]` (旧 `[claude.notion]`) は `notion` の手順が `%USERPROFILE%\.local\state\dotfiles\notion.json` に書く (Linux の home-manager が書くのと同じ中身。残存する旧 `claude-notion.json` は apply 時に消す)。
   runner が確かめるのは Nix の option と同じ型だけ (`profile` は `[a-z0-9][a-z0-9_-]*`・`routes` は文字列の表・`override` は表。日時は書けない)。
-  プロファイルの名前やキーの綴りは、claude-skills の pjp-notion-profile が使うときに確かめる。TOML に null は無いので、`override` で値を消す形
+  プロファイルの名前やキーの綴りは、agent-skills-private の pjp-notion-profile が使うときに確かめる。TOML に null は無いので、`override` で値を消す形
   (Nix の `null`) は書けない
-- `[claude.notion.tokens.<名前>]` (Notion の API キーの宣言) は `notion-tokens` の手順が `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` に
+- `[notion.tokens.<名前>]` (旧 `[claude.notion.tokens.<名前>]`。Notion の API キーの宣言) は `notion-tokens` の手順が `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` に
   書き、`~/.config/pjp/env` の行と ACL を確かめる。宣言の形は Nix の option と同じに runner が確かめ、`kind` と `item` に書いた字は止める文に出さない
-  ([後述](#notion-の-api-キーの宣言-claudenotiontokens))
+  ([後述](#notion-の-api-キーの宣言-notiontokens))
 - `[claude.tokens.<名前>]` (claude の setup-token の token の置き場の宣言) は `claude-tokens` の手順が
   `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` に書く (`claude-account audit` が読む)。宣言の形は Nix の option と同じに runner が確かめ、
   名前・`label`・`item` に書いた字は止める文に出さない。素の claude の `default` は書けない ([後述](#claude-の-token-の置き場の宣言-claudetokens))
@@ -726,7 +727,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   同じ PR で WSL の `nix/scripts/private-host.sh summaries --private <dotfiles-private の作業ツリー>` を流して出し直す
   ([`nix/README.md`「ホストの要約」](../nix/README.md#ホストの要約)・skill `pjp-dotfiles-register-host`)。図に出す道具は、上の runner が使う道具
   (`nix/lib/groups.nix` の `runnerTools`。runner に道具を足したら、そこにも足す)
-- `runner/groups.json` は生成物 (version 2。グループごとの道具の既定で、Nix が `nix/lib/groups.nix` の表から作る。`all` は全部 true)。表を
+- `runner/groups.json` は生成物 (version 4。グループごとの道具の既定と必須依存 `requires` / `requiresAny` で、Nix が `nix/lib/groups.nix` の表から作る。`all` は全部 true)。表を
   変えたら、dotfiles の root で `nix eval --raw ./nix#lib.windowsGroupsJson > win/runner/groups.json` で出し直す (古ければ
   CI の `lint` が落ちる)
 
@@ -831,22 +832,22 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
 | 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を `dotfiles-agy.exe agy-hook` で部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
 | 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
-| 50 | `agy-skills` | claude-skills の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ junction し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する ([後述](#antigravity-agy)) | `windowsAgy` と `claudePrivateSkills` | 有る (Windows だけ) |
+| 50 | `agy-skills` | agent-skills-private (旧 claude-skills) の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する ([後述](#antigravity-agy)) | `windowsAgy` と `privateSkills` | 有る (Windows だけ) |
 | 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置く)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する | `windowsClaudeCode` | 有る (Windows だけ) |
-| 50 | `claude-notion` | ホストの値の `[claude.notion]` から `%USERPROFILE%\.local\state\dotfiles\claude-notion.json` を書く | `windowsClaudeCode` | 有る (Windows だけ) |
-| 50 | `claude-skills` | claude-skills の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を `%USERPROFILE%\.claude\` へ (ディレクトリは junction、ファイルはコピー)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\claude-skills-dir` に書く | `claudePrivateSkills` | 有る (Windows だけ) |
+| 50 | `claude-skills` | agent-skills-private (旧 claude-skills) の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を `%USERPROFILE%\.claude\` へ (ディレクトリは実体ビルド展開または junction、ファイルはコピー)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | `windowsClaudeCode` と `privateSkills` | 有る (Windows だけ) |
 | 50 | `claude-statusline` | `settings.json` の `statusLine` を hook の口の status line へ向ける | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-t3` | T3 Code の会話だけの Claude の設定 (`claude-code/t3/` の `settings.json`・`CLAUDE.t3.md`) を `%USERPROFILE%\.claude\t3\` へ記録つきのコピーで置き (改行は LF にし、JSON は object かを確かめてから置く。置き先で変えたファイルは衝突として知らせ、`--force` で上書き。置くファイルから外したものは、置いたままなら消す。`t3` がリンクなら触らない)、T3 の Launch arguments の文を出す (この手順は T3 の設定を書かない。`windowsT3Code` のホストでは `t3-code-settings` が書く。[後述](#claude-code-の設定))。記録は `%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json` | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `git-config` | git の設定 (`%USERPROFILE%\.config\git\config`・`ignore`) を、WSL の home-manager と同じ `nix/home/modules/git.toml` から置く (署名と delta は除く。Windows だけ `core.sshCommand` に Windows の OpenSSH の `ssh.exe` を足す。apply では `openssh` (96) の後に、その `ssh.exe` が変わっていればもう一度流す。[後述](#git-の設定)) | いつも (名前とメールは `gitIdentity`) | 有る (Windows だけ) |
-| 50 | `local-env` | マシンローカルの環境変数のファイル `%USERPROFILE%\.config\pjp\env` を、無ければ作り、頭の「dotfiles が書く欄」を、つないだ skill の `pjp-env.txt` から書き直す (Linux の `bootstrap-local-env` と同じ印と書き直し方。欄の外の行と値には触れない。dotfiles の節は入れない。[後述](#マシンローカルの環境変数-configpjpenv)) | `claudePrivateSkills` | 有る (Windows だけ) |
-| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `claudePrivateSkills` | 有る (Windows だけ) |
-| 55 | `notion-tokens` | ホストの値の `[claude.notion.tokens]` から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-claudenotiontokens)) | `windowsClaudeCode` | 有る (Windows だけ) |
-| 55 | `pjp` | claude-skills の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `claudePrivateSkills` | 有る (Windows だけ) |
+| 50 | `local-env` | マシンローカルの環境変数のファイル `%USERPROFILE%\.config\pjp\env` を、無ければ作り、頭の「dotfiles が書く欄」を、つないだ skill の `pjp-env.txt` から書き直す (Linux の `bootstrap-local-env` と同じ印と書き直し方。欄の外の行と値には触れない。dotfiles の節は入れない。[後述](#マシンローカルの環境変数-configpjpenv)) | `privateSkills` | 有る (Windows だけ) |
+| 50 | `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `%USERPROFILE%\.local\state\dotfiles\notion.json` を書き、残存する旧 `claude-notion.json` を削除する | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る (Windows だけ) |
+| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る (Windows だけ) |
+| 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る (Windows だけ) |
+| 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る (Windows だけ) |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る (Windows だけ) |
-| 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills は使わない。`claudePrivateSkills` のホストで雛形の重ねが無く、作り済みのハブに `skillOverrides` があれば init を打たない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る (Windows だけ) |
+| 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。`privateSkills` のホストで clone 直下の雛形の重ね (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) が無く、作り済みのハブに `skillOverrides` があれば init を打たない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る (Windows だけ) |
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、WSL が配った LF と合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>`: WSL の op の Windows の部品 (op-reason の zip) を、入っていなければ入れ、版がずれていれば入れ替える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
@@ -874,7 +875,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `privateRepos`) | 有る |
-| 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsHerdr` | 有る (Windows だけ) |
+| 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る (Windows だけ) |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る (Windows だけ) |
@@ -949,8 +950,8 @@ gate が違うと、試験が落ちる
   ([`.github/workflows/cargo-lock-vulns.yml`](../.github/workflows/cargo-lock-vulns.yml)) が PR と毎朝照らす。落ちたときの直し方 (直した版へ上げる・
   理由と期限をつけて受け入れる) は [`nix/README.md`「Cargo.lock の既知の脆弱性 (osv-scanner)」](../nix/README.md#cargolock-の既知の脆弱性-osv-scanner)
 - `manifest.toml` の書き方の決まりを変えるときは、`nix/lib/windows-files.nix` と `runner/src/manifest.rs` の両方を直す (CI が突き合わせる)
-- settings.json の env に足す git の組と claude-notion.json の中身も、Linux の CI が `tests/claude_parity.rs` で、Linux の
-  `nix/home/modules/claude.nix` が sandbox のホストに書く claude-env.json・claude-notion.json (`nix eval`) と突き合わせる
+- settings.json の env に足す git の組と notion.json の中身も、Linux の CI が `tests/claude_parity.rs` で、Linux の
+  `nix/home/modules/claude.nix` / `nix/home/modules/agents.nix` が sandbox のホストに書く claude-env.json・notion.json (`nix eval`) と突き合わせる
 - git の設定 (`git-config`) は、Linux の CI が `tests/git_parity.rs` で、Linux の home-manager の `programs.git` (sandbox と作り物のホスト。`nix eval`) と
   突き合わせる (Windows に入れない署名と delta の外に値の差が無いか・書き方が home-manager の toGitINI と同じか)。どの OS でも同じにする値は
   `nix/home/modules/git.toml` を直す (git.nix に直に書いた値は Windows に届かず、この突き合わせが落ちる)
@@ -1000,7 +1001,7 @@ claude-skills (private な skill 置き場。Rust の道具の shim `pjp-skills`
 作る手順 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §9 の Windows の項目。経緯は dotfiles-private の
 ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`)。ハブと子の道具・mod pjp-spaces・土台の skill を公開の dotfiles に移した経緯は ADR 124
 (`docs/adr/124_*`))。どれも Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す (ホストの値は要る。
-[ホストの値](#ホストの値))。claude-skills は private な repo なので、`claudePrivateSkills` のホストは `privateRepos = true` も書き、bootstrap を
+[ホストの値](#ホストの値))。agent-skills-private (旧 claude-skills) は private な repo なので、`privateSkills` のホストは `privateRepos = true` も書き、bootstrap を
 `-Private` で流す。ハブ (`herdrHub`) は `privateRepos` が要らない: 道具 (`pjp`・`pjp-hub` など) は手順 `pjp-tools` が公開の Release から置き、
 mod `pjp-spaces` と土台の skill (`pjp-hc-hub` ほか) は dotfiles にある (claude-skills の足し分があれば、それも重ねる)。Linux の側は `nix/README.md` の
 「claude-skills の Rust の道具 (shim の pjp)」と「hc の skill」。
@@ -1016,10 +1017,10 @@ pjp doctor                         # shim・clone・toolchain・外の道具を�
 | 手順 | すること | 気をつけること |
 | --- | --- | --- |
 | `claude-env` | `settings.json` の `env` に `GIT_CONFIG_*` (commit・tag を無署名に・GitHub の ssh の URL を https に読み替え・資格情報を `gh auth git-credential` から) と、`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`・`GCM_INTERACTIVE=never` を足す。Linux の `bootstrap-claude-env.sh` と同じ書き方 (この手順のキーの古い組を外し、ほかの組は残して番号を振り直す) | ほかのキーと順は残す。書く前の中身を `%LOCALAPPDATA%\dotfiles\state\claude-settings\backup\` に写す (10 回分)。Git for Windows の system の設定には Git Credential Manager (`credential.helper = manager`) があり、gh より先に呼ばれる。窓を出して止まらないよう `GCM_INTERACTIVE=never` を足す (gh で通った token は GCM にも保存される)。空の値で helper を消す組は足さない (Windows では空の値の env が消えやすく、欠けると git が全部落ちる) |
-| `claude-notion` | ホストの値の `[claude.notion]` から `claude-notion.json` を書く | dotfiles が持つファイルなので、違えば書き直す |
-| `claude-skills` | clone の中身を 1 つずつ `~/.claude/<種類>/` へ。ディレクトリは junction (`cmd /c mklink /J`)、ファイル (`rules/*.md` など) はコピー (記録 `%LOCALAPPDATA%\dotfiles\state\claude-skills.deployed.json`) | README.md は除く。同じ名前の実体 (手で置いたディレクトリなど)・別の先へのリンク・記録の無い違う中身のコピーは飛ばして ⚠ で知らせる (コピーは `--force` で上書き)。clone から消えたものは外す (junction の先は消さない)。ファイルはコピーなので、clone を pull したら `dotfiles apply` で写し直す |
+| `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `notion.json` を書き、残存する旧 `claude-notion.json` を削除する | dotfiles が持つファイルなので、違えば書き直す |
+| `claude-skills` | clone の中身を 1 つずつ `~/.claude/<種類>/` へ。ディレクトリは実体ビルド展開または junction (`cmd /c mklink /J`)、ファイル (`rules/*.md` など) はコピー (記録 `%LOCALAPPDATA%\dotfiles\state\claude-skills.deployed.json`)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | README.md は除く。同じ名前の実体 (手で置いたディレクトリなど)・別の先へのリンク・記録の無い違う中身のコピーは飛ばして ⚠ で知らせる (コピーは `--force` で上書き)。clone から消えたものは外す (junction の先は消さない)。ファイルはコピーなので、clone を pull したら `dotfiles apply` で写し直す |
 | `pjp` | shim (`<CARGO_HOME>\bin\pjp-skills.exe`) が無い・起きない・版 (`pjp-skills --version`) が違うときだけ `cargo install --locked --root <使い捨て>\root --target-dir <使い捨て>\target --path <clone>\crates\pjp-shim` (clone の中で、clone の toolchain で) を打ち、出来た `pjp-skills.exe` (無ければ `pjp.exe`) を `pjp-skills.exe` の名前で置く。前の手順が `cargo install` で入れた `<CARGO_HOME>\bin\pjp.exe` は、cargo の記録 (`<CARGO_HOME>\.crates.toml`) に pjp-shim の bin `pjp.exe` があれば `cargo uninstall --root <CARGO_HOME> pjp-shim` で外す (`.cargo\bin` は PATH で `dotfiles\bin` より前にあり、公開の入口 `pjp` を覆うため)。順は、使い捨ての root に作る → 前の shim を外す → 作った shim を置く。毎回 `pjp-skills --build` | 入口 `pjp` (公開の道具。手順 `pjp-tools`) は claude-skills の道具を `pjp-skills` に渡す。前の shim は、公開の入口 (`%LOCALAPPDATA%\dotfiles\bin\` の `pjp.exe` と `pjp-hub.exe`) がまだ無いか、その置き場が runner の PATH に無ければ外さず、残すことを ⚠ で知らせる (`dotfiles apply --steps pjp` だけを打った・同じ apply の `pjp-tools` が止まった・`pjp-tools` がユーザーの PATH に足した直後の流し。外すと `pjp` が無くなり、ハブの hook の `pjp hub guard` も効かなくなる。`pjp-tools` を流し、置き場が PATH に入った新しいシェルでの apply で外れる)。新しい shim を作るのが落ちたら、前の shim は外さない (claude-skills の道具は前の shim で動き続ける)。前の dotfiles が bin を 2 つとも入れた形 (記録に `pjp-skills.exe` もある) は、外すと `pjp-skills.exe` も消えるので、版が同じでも作って、外した後に置き直す。記録に無い `pjp.exe` (ほかのもの) は外さずに ⚠ で知らせる (要らなければ手で消す)。`<CARGO_HOME>` に `pjp.exe` も cargo の記録も残さないよう、使い捨ての root に入れてから写す。pjp・pjp-skills を使っている会話・端末があると、外す・入れ替えるのが落ちることがある (止めてから流し直す) |
-| `hc-hub` | 手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` を絶対パスで打つ (claude-skills の clone も shim も使わない)。`pjp-hub.exe check` で差を見て、差があれば `pjp-hub.exe init` (引数なし。`%USERPROFILE%\h`)。雛形の `settings.json` には、足し分の skill (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。手順 `claude-skills` が張る) があれば `skillOverrides` を重ねる | `pjp-hub.exe` が無ければ、手順 `pjp-tools` が置いていないと出して止まる (`dotfiles apply --steps pjp-tools`。ほかの手順は進む)。まだハブでない場所に雛形の外のものがある・別の repo の中などでは、`pjp-hub.exe init` が何も書かずに止まる (runner は ⚠ でわけを出す)。終了コード 2 (重ねのファイルが壊れている・git が無いなど) は道具の文を ※ に添えて止まる。`claudePrivateSkills` のホストで雛形の重ねのファイルが無く (claude-skills の clone が足し分 `pjp-hc-hub-private` を持つ版に進んでいない)、作り済みのハブの `.claude\settings.json` に `skillOverrides` があれば、`pjp-hub.exe` を打たずに ※ で知らせる (このまま init すると重ねの無い雛形で書き直し、`skillOverrides` が消えて commit される。`dotfiles --self-update` で claude-skills を進めてから apply する。check・dry-run も同じ行)。`claudePrivateSkills` が off のホストは重ねが無いのが正しいので、今までどおり。ハブで動いている Claude Code の会話には、作った後から hook (`pjp hub guard`) が効く |
+| `hc-hub` | 手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` を絶対パスで打つ (agent-skills-private の shim は使わない)。`pjp-hub.exe check` で差を見て、差があれば `pjp-hub.exe init` (引数なし。`%USERPROFILE%\h`)。雛形の `settings.json` には、agent-skills-private の clone 直下の足し分 (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) があれば `skillOverrides` を重ねる | `pjp-hub.exe` が無ければ、手順 `pjp-tools` が置いていないと出して止まる (`dotfiles apply --steps pjp-tools`。ほかの手順は進む)。まだハブでない場所に雛形の外のものがある・別の repo の中などでは、`pjp-hub.exe init` が何も書かずに止まる (runner は ⚠ でわけを出す)。終了コード 2 (重ねのファイルが壊れている・git が無いなど) は道具の文を ※ に添えて止まる。`privateSkills` のホストで clone 直下に雛形の重ねのファイルが無く (agent-skills-private の clone が足し分 `pjp-hc-hub-private` を持つ版に進んでいない)、作り済みのハブの `.claude\settings.json` に `skillOverrides` があれば、`pjp-hub.exe` を打たずに ※ で知らせる (このまま init すると重ねの無い雛形で書き直し、`skillOverrides` が消えて commit される。`dotfiles --self-update` で agent-skills-private を進めてから apply する。check・dry-run も同じ行)。`privateSkills` が off のホストは重ねが無いのが正しいので、今までどおり。ハブで動いている Claude Code の会話には、作った後から hook (`pjp hub guard`) が効く |
 | `hc-skill`・`herdr-app-skill` | `<道具> --skill` に頭 (frontmatter と版のコメント) を足して `~/.claude/skills/<道具>/SKILL.md` | 道具は PATH → 公式の置き場所 (`%LOCALAPPDATA%\Programs\herdr-core\hc.exe`・`…\herdr-app\herdr-app.exe`) の順に探す。手で置いた写しも書き直す。道具を上げたら `dotfiles apply` で作り直る |
 
 - junction を手で外すなら `cmd /c rmdir "%USERPROFILE%\.claude\skills\<名前>"` (先は消えない)。Windows PowerShell 5.1 の `Remove-Item -Recurse` を junction に
@@ -1034,7 +1035,7 @@ pjp doctor                         # shim・clone・toolchain・外の道具を�
 
 そのマシンでしか使わない API キー (Notion の `PJP_NOTION_TOKEN_<名前>` など) の置き場。Windows では `%USERPROFILE%\.config\pjp\env`
 (`XDG_CONFIG_HOME` があれば `<XDG_CONFIG_HOME>\pjp\env`) で、claude-skills の pjp がこのファイルを直に読む (Windows ではシェルが環境へ読み込まない)。
-runner の手順 `local-env` (`claudePrivateSkills` のホスト) がファイルを置き、頭の「dotfiles が書く欄」を書き直す。Linux の `bootstrap-local-env`
+runner の手順 `local-env` (`privateSkills` のホスト) がファイルを置き、頭の「dotfiles が書く欄」を書き直す。Linux の `bootstrap-local-env`
 ([`nix/README.md`「マシンローカルの環境変数」](../nix/README.md#マシンローカルの環境変数-configpjpenv)) と同じ印と書き直し方で、Windows で変えたところと
 その経緯は dotfiles-private の ADR 105 (`docs/adr/105_win_local_env_*`)。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す。
 
@@ -1070,14 +1071,14 @@ notepad "$env:USERPROFILE\.config\pjp\env"     # 値は欄より下に書く
 - 値を守るために読み取り専用にしたファイルは、欄が最新のうちはそのまま ✔ で、欄を書き直すことがあるときだけ ⚠ になる (`attrib -r` で外してから流し、
   要れば `attrib +r` で付け直す。書き直したファイルは読み取り専用でなくなる)
 
-#### Notion の API キーの宣言 (`[claude.notion.tokens]`)
+#### Notion の API キーの宣言 (`[notion.tokens]`)
 
 Notion を `ntn login` でなく API キーで使うマシンは、どのプロファイルにどの種類の API キーを使うかを、ホストの値に書く (Linux の
-`dotfiles.claude.notion.tokens` と同じ名前と形。[`nix/README.md`「Notion の API キーの種類を宣言する」](../nix/README.md#notion-の-api-キーの種類を宣言する))。
+`dotfiles.notion.tokens` と同じ名前と形。旧 `[claude.notion.tokens]` も後方互換エイリアスとして受理。[`nix/README.md`「Notion の API キーの種類を宣言する」](../nix/README.md#notion-の-api-キーの種類を宣言する))。
 値 (token) は書かない。
 
 ```toml
-[claude.notion.tokens.personal]
+[notion.tokens.personal]
 kind = "personal"                                  # "integration" (integration の API キー) か "personal" (個人用アクセストークン)
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の値の 1Password の参照。欄まで書く。分かるまで書かない (null)
 ```
@@ -1092,7 +1093,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の値の 1Passwo
 `item` が欄まで書いた `op://` の参照でない (値そのものを書いたときも)。止める文には `kind` と `item` に書いた字を出さず、名前だけを出す (Nix の
 `nix/lib/notion-tokens.nix` と同じ見方)。
 
-手順 `notion-tokens` (order 55。`windowsClaudeCode` のホスト) は、Linux の home-manager (`notion-tokens.json` を置く) と setup の
+手順 `notion-tokens` (order 55。`windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれかのホスト) は、Linux の home-manager (`notion-tokens.json` を置く) と setup の
 `bootstrap-notion-tokens.sh` (知らせる) を 1 つにしたもので、check・dry-run・apply のたびに次をする:
 
 1. `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書く (Linux と同じ中身。宣言が無くても `{"tokens":{}}`。check と dry-run は書かない)。
@@ -4462,11 +4463,11 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 (呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.9.0 まで同じ取り決め)。
 
 - setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true。
-  home-manager が書く `~/.local/state/dotfiles/claude-op-reason.json` の `enable`) のうち、win/ を配るマシン。option は無い。
+  home-manager が書く `~/.local/state/dotfiles/op-reason.json` の `enable`) のうち、win/ を配るマシン。option は無い。
   win/ を配らないマシンでは setup がそう 1 行出す。受け持ちを runner に切り替えたホストでは runner が入れる (次の箇条)。ほかは
   op-reason の README の「Windows で」の手順で手で入れる (置き場所を下の既定にすれば、WSL の op の既定の `OPREASON_EXE` のまま使える)
 - Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)) も、同じ判断で入れて揃える (同じ `Install-OpReason.ps1` を clone から呼ぶ。
-  on/off はホストの値の `onePassword` で、WSL の記録 `claude-op-reason.json` は読まない)。受け持ちが WSL のホストでは `dotfiles check` で確かめる
+  on/off はホストの値の `onePassword` で、WSL の記録 `op-reason.json` は読まない)。受け持ちが WSL のホストでは `dotfiles check` で確かめる
   だけで、受け持ちを runner に切り替えたホストでは `dotfiles apply` が揃える (WSL の setup は Windows に配らないので揃えない)
 - 置き場所は `%LOCALAPPDATA%\Programs\op-reason`。WSL の op は、ここの `op-reason.exe` を `OPREASON_EXE`
   (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`。`home/modules/op-reason.nix` が包みに入れる既定)
@@ -5075,7 +5076,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
 
 - 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
   - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
-  - `agy-skills` (50、`windowsAgy` と `claudePrivateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除
+  - `agy-skills` (50、`windowsAgy` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除。clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
@@ -5341,7 +5342,7 @@ Windows の版とは揃えない)。
 
 - ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
   - `codex-files` (50): `AGENTS.md` (`win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `codex` 展開 + `devTracker` 節、32,768 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.codex/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`hooks\dotfiles-codex.exe`・`%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` とユーザー PATH 追加
-  - `codex-skills` (50、`windowsCodex` と `claudePrivateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開
+  - `codex-skills` (50、`windowsCodex` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開し、clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` のみを部分管理 (他設定を保持、変更時のみバックアップ)
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他設定を保持、変更時のみバックアップ)
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成

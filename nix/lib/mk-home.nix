@@ -44,34 +44,23 @@
   #
   # 省略すれば使わない (署名の設定を書き出さない)。
   onePassword ? { },
-  # Claude Code まわりのマシン固有設定 (dotfiles.claude にそのまま入る)。
-  #
-  #   claude.devTracker.enable = true;    # Notion Dev Tracker を使うマシン (既定は使わない。ADR 027)
-  #   claude.devTracker.inbox.enable = true;  # チケットのコメントをハブの会話へ届ける見回り役を常駐させるマシン (Linux。既定は置かない)
-  #   claude.gitViaGh.enable = false;     # gh にログインしないマシン (Claude の git と plugin の取得・fetch 系の abbr / alias・setup の取得を ssh で通す)
-  #   claude.notion.profile = "personal";  # Notion へ書く skill の既定の宛先 (claude-skills の profiles.toml の名前)
-  #   claude.notion.routes = { "pollenjp/*" = "work"; };  # このマシンだけの宛先の規則 (例: 会社の PC で pollenjp の repo も work に書く)
-  #   claude.notion.tokens.personal = { kind = "integration"; item = null; };  # このマシンで Notion の API キー (~/.config/pjp/env の PJP_NOTION_TOKEN_<名前>) を使うプロファイルと種類 (値は書かない)
-  #   claude.tokens = { default = { }; "alt" = { item = null; }; };  # どのアカウント (default は素の claude。宣言すると token で起きる) に claude setup-token の token を置いたか (値は書かない)
-  #   claude.videoOffer.autoStart.enable = true;  # 設計・PR のときに解説動画の短尺を答えを待たずに作り始めるマシン (既定は先に聞く)
-  #   claude.heavyJobs.limitPercent = 40;  # 重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (%。既定 70)
-  #   claude.sshAgentNotice.extraCommands = [ "nix run .#vm" ];  # 中で ssh を打つ道具も、打つ前に 1Password の承認を知らせる
-  #   claude.iacGuard.enable = false;  # agent が sandbox で自分で apply するマシン (terraform などの apply を止める hook を外す。既定は止める)
-  #
-  # 省略すれば既定 (gitViaGh と iacGuard は true、devTracker (inbox も) と videoOffer.autoStart は false、heavyJobs.limitPercent は 70。
-  # 個々は home/options.nix)。
-  # dotfiles-private に登録したホスト (lib/private-hosts.nix) とローカル flake の tmp は、ここに渡す値でその PC の
-  # 値の全部を持つ (ADR 027)。前の雛形のローカル flake は、登録簿のホストに local の module を前置する (lib.hostsWith)。
-  # dotfiles-private に登録したホストには、dotfiles-private の nix/shared/*.nix の module も modules の前に足される
-  # (登録した全 PC に効かせる値。mise の遅延の上書きなど)。
+  # Claude Code 固有のマシン設定 (dotfiles.claude にそのまま入る。enable・tokens。旧名の notion・devTracker 等も互換受理)。
   claude ? { },
+  # private な skill 置き場 (dotfiles.privateSkills にそのまま入る。enable)。
+  privateSkills ? { },
+  # Notion Dev Tracker (dotfiles.devTracker にそのまま入る。enable・inbox.enable)。
+  devTracker ? { },
+  # Notion へ書く skill の宛先と API キーの宣言 (dotfiles.notion にそのまま入る。profile・routes・override・tokens)。
+  notion ? { },
+  # 3 agent 横断の共通設定 (dotfiles.agents にそのまま入る。gitViaGh・iacGuard・videoOffer・heavyJobs・sshAgentNotice)。
+  agents ? { },
   # 設定グループ (dotfiles.group に入る。dotfiles-private の docs/adr/109_host_groups_minimum_all_*)。グループは道具の集合で、
   # グループに入る道具の switch が既定で on になる。
   #
   #   group = "minimum";   # minimum (どの PC にも初めからあってほしいもの。既定)・all (道具を全部)
   #
   # 省略すれば定義しない (option の既定の minimum のまま。ホストの要約は「選んでいない」と出す)。道具の switch は
-  # claude の引数 (claude.enable など) か modules (dotfiles.ntn.enable など) で足す・外す。
+  # claude・privateSkills・devTracker などの引数か modules (dotfiles.ntn.enable など) で足す・外す。
   group ? null,
   modules ? [ ],
 }:
@@ -91,6 +80,10 @@ let
         dotfiles = {
           inherit wsl claude onePassword;
         }
+        // inputs.nixpkgs.lib.optionalAttrs (privateSkills != { }) { inherit privateSkills; }
+        // inputs.nixpkgs.lib.optionalAttrs (devTracker != { }) { inherit devTracker; }
+        // inputs.nixpkgs.lib.optionalAttrs (notion != { }) { inherit notion; }
+        // inputs.nixpkgs.lib.optionalAttrs (agents != { }) { inherit agents; }
         // inputs.nixpkgs.lib.optionalAttrs (group != null) { inherit group; };
         inherit (exceptions) warnings;
       }

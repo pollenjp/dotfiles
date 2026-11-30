@@ -344,8 +344,16 @@ if ((${#_poe_refs[@]} > 0)); then
   [[ -n ${SRANDOM:-} ]] || _poe_die 2 "bash が古く、境界の印に使う乱数 (SRANDOM。bash 5.1 から) がありません。"
 
   _poe_opargs=()
-  if [[ -n ${HOME:-} && -r ${HOME}/.local/state/dotfiles/claude-op-reason.json ]]; then
-    _poe_state=$(<"${HOME}/.local/state/dotfiles/claude-op-reason.json")
+  _poe_op_state=""
+  if [[ -n ${HOME:-} ]]; then
+    if [[ -r ${HOME}/.local/state/dotfiles/op-reason.json ]]; then
+      _poe_op_state="${HOME}/.local/state/dotfiles/op-reason.json"
+    elif [[ -r ${HOME}/.local/state/dotfiles/claude-op-reason.json ]]; then
+      _poe_op_state="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+    fi
+  fi
+  if [[ -n ${_poe_op_state} ]]; then
+    _poe_state=$(<"${_poe_op_state}")
     if [[ ${_poe_state} =~ \"enable\"[[:space:]]*:[[:space:]]*true ]]; then
       # 窓のコマンドは op inject だけなので、値を渡す program を理由の頭に足す。読む参照は足さない: op-reason (0.3.0 から) が
       # stdin のテンプレートから拾い、窓の「読む参照 (N 件・標準入力 から)」に 8 件まで並べ、記録 (start の refs) には全部を残す

@@ -14,7 +14,6 @@ pub mod claude_env;
 pub mod claude_files;
 pub mod claude_footer_links;
 pub mod claude_hook;
-pub mod claude_notion;
 pub mod claude_settings;
 pub mod claude_skill_overrides;
 pub mod claude_skills;
@@ -38,6 +37,7 @@ pub mod herdr_app_pjp_spaces;
 pub mod international;
 pub mod linker;
 pub mod local_env;
+pub mod notion;
 pub mod notion_tokens;
 #[cfg(test)]
 mod op_reason_parity;
@@ -228,7 +228,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(codex_skills::CodexSkills),
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
-        Box::new(claude_notion::ClaudeNotion),
+        Box::new(notion::Notion),
         Box::new(claude_skills::ClaudeSkills),
         // ハブと子の道具 (nix/pkgs/pjp-tools) の exe を、key ごとの Release から落として dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/124_*)。手順 pjp・hc-hub より先
@@ -339,7 +339,6 @@ mod tests {
                 (50, "claude-files"),
                 (50, "claude-footer-links"),
                 (50, "claude-hook"),
-                (50, "claude-notion"),
                 (50, "claude-skills"),
                 (50, "claude-statusline"),
                 (50, "claude-t3"),
@@ -349,6 +348,7 @@ mod tests {
                 (50, "codex-skills"),
                 (50, "git-config"),
                 (50, "local-env"),
+                (50, "notion"),
                 (54, "pjp-tools"),
                 (55, "notion-tokens"),
                 (55, "pjp"),
@@ -462,7 +462,6 @@ mod tests {
                 "claude-files",
                 "claude-footer-links",
                 "claude-hook",
-                "claude-notion",
                 "claude-skills",
                 "claude-statusline",
                 "claude-t3",
@@ -472,6 +471,7 @@ mod tests {
                 "codex-skills",
                 "git-config",
                 "local-env",
+                "notion",
                 "pjp-tools",
                 "notion-tokens",
                 "pjp",
@@ -588,10 +588,10 @@ mod tests {
             "windowsClaudeAccounts・windowsClaudeCode"
         );
         // どれかが true なら on。off のわけは、どれも false で、それぞれの値がどこで決まったか
-        let any = Gate::AnyTool(&["herdrHub", "claudePrivateSkills"]);
+        let any = Gate::AnyTool(&["herdrHub", "privateSkills"]);
         assert_eq!(
             any.off_reason(&h).unwrap(),
-            "このホストでは off (herdrHub = false はグループ minimum の既定・claudePrivateSkills = false はグループ minimum の既定。どれかが true なら on)"
+            "このホストでは off (herdrHub = false はグループ minimum の既定・privateSkills = false はグループ minimum の既定。どれかが true なら on)"
         );
         let host =
             |text: &str| parse(text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap();
@@ -599,15 +599,16 @@ mod tests {
             "group = \"minimum\"\n[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n",
         );
         assert_eq!(any.off_reason(&hub), None);
-        let skills =
-            host("group = \"minimum\"\n[tools]\nprivateRepos = true\nclaudePrivateSkills = true\n");
+        let skills = host(
+            "group = \"minimum\"\n[tools]\nwindowsClaudeCode = true\nprivateRepos = true\nprivateSkills = true\n",
+        );
         assert_eq!(any.off_reason(&skills), None);
         let written = host("group = \"minimum\"\n[tools]\nherdrHub = false\n");
         assert_eq!(
             any.off_reason(&written).unwrap(),
-            "このホストでは off (herdrHub = false はホストの値・claudePrivateSkills = false はグループ minimum の既定。どれかが true なら on)"
+            "このホストでは off (herdrHub = false はホストの値・privateSkills = false はグループ minimum の既定。どれかが true なら on)"
         );
-        assert_eq!(any.describe(), "herdrHub か claudePrivateSkills");
+        assert_eq!(any.describe(), "herdrHub か privateSkills");
     }
 
     /// private な repo (dotfiles-private) か gh のログインを読む手順 (ssh-config・port-forward・pin-updates) は privateRepos で on/off。bootstrap は

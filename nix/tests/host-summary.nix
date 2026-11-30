@@ -72,11 +72,11 @@ let
   allWsl = dataOf {
     group = "all";
     wsl = wslWin;
-    claude.notion.profile = "personal";
+    notion.profile = "personal";
   };
   allLinux = dataOf {
     group = "all";
-    claude.notion.profile = "personal";
+    notion.profile = "personal";
   };
   # win/ を配らないのに Windows の ntn を on にしたホスト (効かない)
   winNtnNoFiles = {
@@ -174,7 +174,7 @@ let
         && carolData.group.source == "host"
         && (rowOf carolData "ntn").source == "host"
         && (rowOf carolData "ntn").value
-        && (rowOf carolData "claudePrivateSkills").source == "host"
+        && (rowOf carolData "privateSkills").source == "host"
         && (rowOf carolData "cleanup").source == "shared"
         && (rowOf carolData "cleanup").value == false
         && (rowOf carolData "linger").source == "follows"
@@ -345,12 +345,17 @@ let
           ]
         && (rowOf dave "opReasonSshRelay").requiresOff == [ "[tools] onePassword" ]
         && (rowOf dave "windowsClaudeAccounts").requires == [ "[tools] windowsClaudeCode" ]
-        && (rowOf dave "claudePrivateSkills").requires == [ "[tools] privateRepos" ]
+        && (rowOf dave "privateSkills").requires == [ "[tools] privateRepos" ]
         &&
-          (rowOf dave "herdrHub").requires == [
-            "[tools] windowsClaudeCode"
-            "[tools] windowsHerdr"
+          (rowOf dave "privateSkills").requiresAny == [
+            "[tools] windowsClaudeCode・[tools] windowsAgy・[tools] windowsCodex のいずれか"
           ]
+        && (rowOf dave "herdrHub").requires == [ "[tools] windowsHerdr" ]
+        &&
+          (rowOf dave "herdrHub").requiresAny == [
+            "[tools] windowsClaudeCode・[tools] windowsAgy・[tools] windowsCodex のいずれか"
+          ]
+        && (rowOf dave "devTracker").requires == [ "[tools] privateSkills" ]
         && (rowOf dave "privateRepos").source == "host"
         && (rowOf dave "privateRepos").effective
         && (rowOf dave "privateRepos").default == false
@@ -402,7 +407,15 @@ let
         && throws (hostSummary.winData windowsGroups "x@y" { group = "nope"; })
         && throws (hostSummary.winData windowsGroups "x@y" { tools.noSuchTool = true; })
         && throws (hostSummary.winData windowsGroups "x@y" { tools.windowsNtn = "yes"; })
-        && throws (hostSummary.winData windowsGroups "x@y" { tools.claudePrivateSkills = true; })
+        && throws (hostSummary.winData windowsGroups "x@y" { tools.privateSkills = true; })
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              privateSkills = true;
+              privateRepos = true;
+            };
+          }
+        )
         && throws (hostSummary.winData windowsGroups "x@y" { tools.herdrHub = true; })
         && throws (
           hostSummary.winData windowsGroups "x@y" {
@@ -412,11 +425,19 @@ let
             };
           }
         )
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              herdrHub = true;
+              windowsHerdr = true;
+            };
+          }
+        )
         && !(throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               herdrHub = true;
-              windowsClaudeCode = true;
+              windowsAgy = true;
               windowsHerdr = true;
             };
           }
@@ -430,8 +451,9 @@ let
         && !(throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
-              claudePrivateSkills = true;
+              privateSkills = true;
               privateRepos = true;
+              windowsCodex = true;
             };
           }
         ))
@@ -440,11 +462,28 @@ let
             group = "all";
             tools = {
               privateRepos = false;
-              claudePrivateSkills = false;
+              privateSkills = false;
+              devTracker = false;
               opReasonSshRelay = false;
             };
           }
-        ));
+        ))
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              privateSkills = true;
+              claudePrivateSkills = false;
+              privateRepos = true;
+              windowsClaudeCode = true;
+            };
+          }
+        )
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            notion.profile = "personal";
+            claude.notion.profile = "work";
+          }
+        );
     }
     {
       name = "files: 入口・Nix と Windows のホストのページを出し、入口の表で同じ PC の Nix と Windows のホストを結ぶ";

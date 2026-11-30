@@ -251,5 +251,20 @@ else
   ng "選んでいないホストの 2 行目" "$(show "${c}")"
 fi
 
+# 8. | 区切りの OR ゲート (# tool: a|b): いずれかが true なら流し、すべて false なら飛ばす
+c=$(new_case or-all-off '{"group":"minimum","tools":{"agy":false,"claude":false},"version":2}')
+fake_bootstrap "${c}" or '# tool: claude|agy (dotfiles.claude.enable・dotfiles.agy.enable のいずれか)'
+run "${c}" --steps bootstrap-or
+c2=$(new_case or-one-on '{"group":"minimum","tools":{"agy":true,"claude":false},"version":2}')
+fake_bootstrap "${c2}" or '# tool: claude|agy (dotfiles.claude.enable・dotfiles.agy.enable のいずれか)'
+run "${c2}" --steps bootstrap-or
+if [[ $(rc "${c}") == 0 ]] && ! ran "${c}" or \
+  && grep -Fq 'このホストでは dotfiles.claude.enable・dotfiles.agy.enable のいずれか が off なので飛ばします' "${c}/out" \
+  && [[ $(rc "${c2}") == 0 ]] && ran "${c2}" or; then
+  ok "| 区切りの # tool: は全 key が false のときだけ飛ばし、1 つでも true なら流す"
+else
+  ng "| 区切りの # tool:" "$(show "${c}")"$'\n'"--- one-on"$'\n'"$(show "${c2}")"
+fi
+
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

@@ -41,10 +41,10 @@ in
   all-wsl = host {
     group = "all";
     inherit wsl;
-    claude.notion.profile = "personal";
+    notion.profile = "personal";
   };
   all-linux = host {
     group = "all";
-    claude.notion.profile = "personal";
+    notion.profile = "personal";
   };
 }

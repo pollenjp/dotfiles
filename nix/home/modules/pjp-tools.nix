@@ -16,7 +16,7 @@ let
   pjpTools = pkgs.callPackage ../../pkgs/pjp-tools { };
 in
 {
-  config = lib.mkIf (cfg.herdrCore.enable || cfg.claude.privateSkills.enable) {
+  config = lib.mkIf (cfg.herdrCore.enable || cfg.privateSkills.enable) {
     home.packages = [ pjpTools ];
   };
 }

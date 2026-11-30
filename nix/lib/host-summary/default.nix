@@ -370,6 +370,7 @@ let
           base = true;
           option = null;
           requires = [ ];
+          requiresAny = [ ];
           env = [ ];
         }
       ) base
@@ -381,6 +382,7 @@ let
           base = false;
           option = prefix + r.option;
           requires = map (p: prefix + p) r.requires;
+          requiresAny = r.requiresAny or [ ];
         }
       ) rows
     );
@@ -433,7 +435,7 @@ let
               s = "default";
               t = "書かなかったときの既定";
               d = r.default;
-              off = r.envOff ++ map (p: prefix + p) r.defaultRequiresOff;
+              off = r.envOff ++ map (p: prefix + p) r.defaultRequiresOff ++ (r.defaultRequiresAnyOff or [ ]);
             }
           else
             {
@@ -443,7 +445,7 @@ let
               s = r.source;
               t = srcLabel d.group.value r;
               d = r.default;
-              off = r.envOff ++ map (p: prefix + p) r.requiresOff;
+              off = r.envOff ++ map (p: prefix + p) r.requiresOff ++ (r.requiresAnyOff or [ ]);
             }
         )
       ) d.tools
@@ -803,13 +805,25 @@ let
         else
           windowsGroups.groups.${group}
             or (throw "host-summary: ${name} の group が知らないグループです: ${group} (${lib.concatStringsSep "・" (builtins.attrNames windowsGroups.groups)} のどれか)");
-      overrides = toml.tools or { };
+      rawOverrides = toml.tools or { };
+      # 後方互換: [tools] claudePrivateSkills は privateSkills の旧名エイリアス (両方書いて値が異なれば止める)
+      aliasConflict =
+        rawOverrides ? claudePrivateSkills
+        && rawOverrides ? privateSkills
+        && rawOverrides.claudePrivateSkills != rawOverrides.privateSkills;
+      overrides =
+        (builtins.removeAttrs rawOverrides [ "claudePrivateSkills" ])
+        // lib.optionalAttrs (rawOverrides ? claudePrivateSkills && !(rawOverrides ? privateSkills)) {
+          privateSkills = rawOverrides.claudePrivateSkills;
+        };
       unknown = builtins.filter (k: !(g.tools ? ${k})) (builtins.attrNames overrides);
       notBool = builtins.filter (k: !(builtins.isBool overrides.${k})) (builtins.attrNames overrides);
       runnerRows = builtins.filter (t: t.runner) groups.tools;
-      # runner の止める条件 (groups.nix の runnerDeps) で、key の道具が要るもの (privateRepos。ADR 111。herdrHub の windowsClaudeCode・
-      # windowsHerdr。ADR 124)
+      # runner の止める条件 (groups.nix の runnerDeps) で、key の道具が要るもの (privateRepos。ADR 111。herdrHub の windowsHerdr。devTracker の privateSkills)
       depReq = key: builtins.attrNames (groups.runnerDeps.${key} or { });
+      # runner の「いずれか 1 つ以上が on」の止める条件 (groups.nix の runnerDepsAny)
+      depReqAny = key: groups.runnerDepsAny.${key} or [ ];
+      formatAny = r: "${lib.concatMapStringsSep "・" (k: "[tools] ${k}") r.tools} のいずれか";
       winReq =
         t:
         lib.unique (
@@ -819,8 +833,12 @@ let
       def = k: g.tools.${k};
       # runner が止めるホスト: 止める条件の要る道具が off なのに、それが要る道具が on (runner はホストの値を読むときに止める)
       needsOff = builtins.filter (t: val t.key && builtins.any (k: !(val k)) (depReq t.key)) runnerRows;
+      needsAnyOff = builtins.filter (
+        t: val t.key && builtins.any (r: !(builtins.any val r.tools)) (depReqAny t.key)
+      ) runnerRows;
       sshd = toml.sshd or { };
-      notion = (toml.claude or { }).notion or { };
+      notionConflict = (toml ? notion) && ((toml.claude or { }) ? notion);
+      notion = if toml ? notion then toml.notion else (toml.claude or { }).notion or { };
       listText =
         none: empty: xs:
         if xs == null then
@@ -830,6 +848,11 @@ let
         else
           lib.concatStringsSep "・" xs;
     in
+    assert lib.assertMsg (!aliasConflict)
+      "host-summary: ${name} の [tools] に privateSkills と旧名 claudePrivateSkills が異なる値で両方書かれています (privateSkills のみに統一してください)";
+    assert lib.assertMsg (
+      !notionConflict
+    ) "host-summary: ${name} に [notion] と旧名 [claude.notion] の両方が書かれています (正本の [notion] のみに統一してください)";
     assert lib.assertMsg (
       unknown == [ ]
     ) "host-summary: ${name} の [tools] に知らない道具があります: ${lib.concatStringsSep ", " unknown}";
@@ -844,6 +867,18 @@ let
       } が off なのに、それが要る道具が on です: ${
         lib.concatMapStringsSep ", " (t: t.key) needsOff
       } (runner もホストの値を読むときに止める。要る道具を true にするか、その道具を false にする。dotfiles の win/README.md の「ホストの値」)";
+    assert lib.assertMsg (needsAnyOff == [ ])
+      "host-summary: ${name} の [tools] で ${
+        lib.concatStringsSep "・" (
+          lib.unique (
+            lib.concatMap (
+              t: map formatAny (builtins.filter (r: !(builtins.any val r.tools)) (depReqAny t.key))
+            ) needsAnyOff
+          )
+        )
+      } がすべて off なのに、そのいずれかを要る道具が on です: ${
+        lib.concatMapStringsSep ", " (t: t.key) needsAnyOff
+      } (runner もホストの値を読むときに止める。いずれかを true にするか、その道具を false にする。dotfiles の win/README.md の「ホストの値」)";
     {
       group = {
         value = group;
@@ -855,12 +890,16 @@ let
           t:
           let
             req = winReq t;
+            reqAny = depReqAny t.key;
             value = val t.key;
             default = def t.key;
             reqOff = builtins.filter (k: !(val k)) req;
+            reqAnyOff = builtins.filter (r: !(builtins.any val r.tools)) reqAny;
+            defReqAnyOff = builtins.filter (r: !(builtins.any def r.tools)) reqAny;
             inGroup = groups.inGroup group t;
             source = if overrides ? ${t.key} then "host" else "group";
-            effective = value && reqOff == [ ];
+            effective = value && reqOff == [ ] && reqAnyOff == [ ];
+            defaultEffective = default && builtins.all def req && defReqAnyOff == [ ];
           in
           {
             inherit (t)
@@ -878,14 +917,18 @@ let
               inGroup
               source
               ;
-            blocked = !effective && (value || (inGroup && source == "group")) && reqOff != [ ];
-            defaultEffective = default && builtins.all def req;
-            defaultBlocked = inGroup && !(default && builtins.all def req);
+            blocked =
+              !effective && (value || (inGroup && source == "group")) && (reqOff != [ ] || reqAnyOff != [ ]);
+            inherit defaultEffective;
+            defaultBlocked = inGroup && !defaultEffective;
             env = [ ];
             envOff = [ ];
             requires = map (k: "[tools] ${k}") req;
             requiresOff = map (k: "[tools] ${k}") reqOff;
             defaultRequiresOff = map (k: "[tools] ${k}") (builtins.filter (k: !(def k)) req);
+            requiresAny = map formatAny reqAny;
+            requiresAnyOff = map (r: "${formatAny r} がすべて off") reqAnyOff;
+            defaultRequiresAnyOff = map (r: "${formatAny r} がすべて off") defReqAnyOff;
             follows = null;
           }
         ) runnerRows
@@ -917,6 +960,9 @@ let
             requires = [ ];
             requiresOff = [ ];
             defaultRequiresOff = [ ];
+            requiresAny = [ ];
+            requiresAnyOff = [ ];
+            defaultRequiresAnyOff = [ ];
             follows = null;
           }
         ) groups.runnerOnlyTools;
@@ -967,7 +1013,7 @@ let
           v = if (toml.t3Code or { }).clearClaudeEntrypoint or false then "渡す" else "渡さない";
         }
         {
-          k = "Notion へ書く skill の宛先 ([claude.notion])";
+          k = "Notion へ書く skill の宛先 ([notion])";
           v =
             "profile: ${notion.profile or "書いていない"}"
             + lib.optionalString (
@@ -1006,7 +1052,10 @@ let
       lib.optionalString (blocked != [ ])
         "- 効かない道具 (値は on だが、効く条件が off): ${
           lib.concatMapStringsSep "・" (
-            r: "${r.label} (${lib.concatMapStringsSep "・" (p: "`${p}` が off") r.requiresOff})"
+            r:
+            "${r.label} (${
+              lib.concatStringsSep "・" (map (p: "`${p}` が off") r.requiresOff ++ (r.requiresAnyOff or [ ]))
+            })"
           ) blocked
         }\n"
     + lib.concatMapStrings (x: "- ${x.k}: ${x.v}\n") wd.extras
@@ -1036,7 +1085,10 @@ let
         "<li>効かない道具 (値は on だが、効く条件が off): ${
           esc (
             lib.concatMapStringsSep "・" (
-              r: "${r.label} (${lib.concatMapStringsSep "・" (p: "${p} が off") r.requiresOff})"
+              r:
+              "${r.label} (${
+                lib.concatStringsSep "・" (map (p: "${p} が off") r.requiresOff ++ (r.requiresAnyOff or [ ]))
+              })"
             ) blocked
           )
         }</li>"

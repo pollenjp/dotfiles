@@ -85,7 +85,7 @@ impl Step for LocalEnv {
             order: 50,
             title: "マシンローカルの環境変数 (~/.config/pjp/env) を置き、頭の dotfiles が書く欄を書き直す",
             // 読むのは claude-skills の pjp だけ (pjp を入れる手順 pjp と同じ switch)
-            gate: Gate::Tool("claudePrivateSkills"),
+            gate: Gate::Tool("privateSkills"),
             ported: true,
             windows_only: true,
         }
@@ -1486,7 +1486,7 @@ mod tests {
         let at = |id: &str| ids.iter().position(|i| *i == id).unwrap();
         assert!(at("claude-files") < at("local-env"), "{ids:?}");
         assert!(at("claude-skills") < at("local-env"), "{ids:?}");
-        assert_eq!(LocalEnv.info().gate, Gate::Tool("claudePrivateSkills"));
+        assert_eq!(LocalEnv.info().gate, Gate::Tool("privateSkills"));
     }
 
     /// `src` の中身 (ディレクトリとファイル) を `dst` に写す

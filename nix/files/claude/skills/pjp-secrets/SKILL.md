@@ -40,8 +40,8 @@ program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環
 `%USERPROFILE%\.config\pjp\env`) の `PJP_NOTION_TOKEN_<名前>` (名前を大文字にし、`-` を `_` にする) は、ユーザーの決定 (2026-11-26。
 Windows は 2026-11-27) でローカルに値を置く (Linux は権限 600 の平文、Windows は継いだ ACL で本人と SYSTEM・Administrators だけが読める平文。
 元の値は 1Password)。どのホストがどのプロファイルにどの種類 (integration の API キー・個人用アクセストークン) を使うかは、ホストの設定
-(Linux は dotfiles の `dotfiles.claude.notion.tokens`、Windows は dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` の
-`[claude.notion.tokens.<名前>]`) で宣言する。値はユーザーが自分の端末で入れ (`pjp notion-profile set-token <名前>`。宣言の `item` に 1Password の
+(Linux は dotfiles の `dotfiles.notion.tokens`、Windows は dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` の
+`[notion.tokens.<名前>]`) で宣言する。値はユーザーが自分の端末で入れ (`pjp notion-profile set-token <名前>`。宣言の `item` に 1Password の
 参照があれば、Windows のハブで `pjp token-push` を打って全ホストへまとめて入れられる)、Claude は `set-token` を打たず (`pjp token-push` は
 `--dry-run` だけ)、そのファイルを開かず (Read・cat も。`grep` で行を出さない)、値を読まない・書かない・出さない (確かめるのは
 棚卸しの skill と setup の知らせ (Windows は runner の notion-tokens) で、有る無しと権限と日数だけ)。わけと守り・回し方は dotfiles-private の
@@ -205,7 +205,7 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
 
 | 状況 | 見分け方 | すること |
 | --- | --- | --- |
-| WSL の op が wrapper (op-reason) | `~/.local/state/dotfiles/claude-op-reason.json` の `enable` が true | pjp-op-env を使う (pjp-op-env が op に `--reason` を付ける)。op を自分で打つ前に、初めてなら `op-reason --skill` で wrapper の手引き (理由の書き方・拒否・時間切れのあとにすること) を読む |
+| WSL の op が wrapper (op-reason) | `~/.local/state/dotfiles/op-reason.json` (旧 `claude-op-reason.json`) の `enable` が true | pjp-op-env を使う (pjp-op-env が op に `--reason` を付ける)。op を自分で打つ前に、初めてなら `op-reason --skill` で wrapper の手引き (理由の書き方・拒否・時間切れのあとにすること) を読む |
 | 素の op のマシン | `enable` が true でなく、`command -v op` がある | pjp-op-env を使う (pjp-op-env は op に `--reason` を付けない) |
 | pjp-op-env が無い | `command -v pjp-op-env` が無い | 平文に逃げず、ユーザーに渡し方を聞く |
 | pjp-op-ref が無い | `command -v pjp-op-ref` が無い (dotfiles が pjp-op-ref の入る前の版) | 名前の参照のまま書く (pjp-op-env はどちらも解く。題に 🚧・🤖 のある項目は上の「一時的な項目」)。`op item get` を素で打って ID を探さない |

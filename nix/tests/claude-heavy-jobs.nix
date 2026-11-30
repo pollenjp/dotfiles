@@ -20,50 +20,62 @@
 
 let
   configWith =
-    claude:
-    (mkHome {
-      username = "tester";
-      inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    }).config;
+      // args
+    )).config;
 
-  state = cfg: cfg.home.file.".local/state/dotfiles/claude-heavy-jobs.json".text;
+  state = cfg: cfg.home.file.".local/state/dotfiles/heavy-jobs.json".text;
 
   # その値を書くと、JSON を作るところで評価が止まる (型の誤りの throw を tryEval で拾う)
   rejects =
     v:
     let
-      cfg = configWith { heavyJobs.limitPercent = v; };
+      cfg = configWith { agents.heavyJobs.limitPercent = v; };
     in
     !(builtins.tryEval (builtins.deepSeq (state cfg) true)).success;
 
   byDefault = configWith { };
-  forty = configWith { heavyJobs.limitPercent = 40; };
+  forty = configWith { agents.heavyJobs.limitPercent = 40; };
+  fortyLegacy =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        privateSkills.enable = true;
+        heavyJobs.limitPercent = 40;
+      };
+    }).config;
 
   cases = [
     {
       name = "heavyJobs.limitPercent の既定は 70";
-      ok = byDefault.dotfiles.claude.heavyJobs.limitPercent == 70;
+      ok = byDefault.dotfiles.agents.heavyJobs.limitPercent == 70;
     }
     {
-      name = "mkHome の claude 引数で heavyJobs.limitPercent = 40 を渡せる";
-      ok = forty.dotfiles.claude.heavyJobs.limitPercent == 40;
+      name = "mkHome の agents 引数 (および旧 claude 引数) で heavyJobs.limitPercent = 40 を渡せる";
+      ok =
+        forty.dotfiles.agents.heavyJobs.limitPercent == 40
+        && fortyLegacy.dotfiles.agents.heavyJobs.limitPercent == 40;
     }
     {
-      name = "既定の claude-heavy-jobs.json は {\"limitPercent\":70} と改行だけ";
+      name = "既定の heavy-jobs.json は {\"limitPercent\":70} と改行だけ";
       ok = state byDefault == "{\"limitPercent\":70}\n";
     }
     {
-      name = "limitPercent = 40 の claude-heavy-jobs.json は limitPercent が 40";
+      name = "limitPercent = 40 の heavy-jobs.json は limitPercent が 40";
       ok = builtins.fromJSON (state forty) == { limitPercent = 40; };
     }
     {
-      name = "claude-heavy-jobs.json は改行で終わる";
+      name = "heavy-jobs.json は改行で終わる";
       ok = lib.hasSuffix "\n" (state forty);
     }
     {

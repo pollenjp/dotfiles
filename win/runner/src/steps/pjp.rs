@@ -262,7 +262,7 @@ impl Step for Pjp {
             id: "pjp",
             order: 55,
             title: "claude-skills の Rust の道具の入口 (shim) を pjp-skills として入れ、前の shim の pjp を外し、道具を作る (pjp-skills --build)",
-            gate: Gate::Tool("claudePrivateSkills"),
+            gate: Gate::Tool("privateSkills"),
             ported: true,
             windows_only: true,
         }

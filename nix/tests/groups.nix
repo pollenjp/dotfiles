@@ -190,7 +190,7 @@ let
       ok = unset.dotfiles.group == "minimum" && values unset == values minimum;
     }
     {
-      name = "group.json は version 2・group・表の key を全部持つ tools だけで、改行で終わる";
+      name = "group.json は version 2・group・表の key (と互換の claudePrivateSkills) を持つ tools だけで、改行で終わる";
       ok =
         let
           j = json all;
@@ -202,7 +202,10 @@ let
         ]
         && j.version == 2
         && j.group == "all"
-        && builtins.attrNames j.tools == lib.sort (a: b: a < b) (map (t: t.key) groups.tools)
+        &&
+          builtins.attrNames j.tools
+          == lib.sort (a: b: a < b) (map (t: t.key) groups.tools ++ [ "claudePrivateSkills" ])
+        && j.tools.claudePrivateSkills == j.tools.privateSkills
         && lib.hasSuffix "\n" (jsonText all);
     }
     {
@@ -246,23 +249,21 @@ let
       ok =
         !(evaluates {
           group = "minimum";
-          claude.devTracker.enable = true;
+          devTracker.enable = true;
         });
     }
     {
-      name = "minimum でも claude.enable・claude.privateSkills.enable と書けば devTracker.enable = true が通る";
+      name = "minimum でも claude.enable・privateSkills.enable と書けば devTracker.enable = true が通る";
       ok = evaluates {
         group = "minimum";
-        claude = {
-          enable = true;
-          privateSkills.enable = true;
-          devTracker.enable = true;
-          notion.profile = "work";
-        };
+        claude.enable = true;
+        privateSkills.enable = true;
+        devTracker.enable = true;
+        notion.profile = "work";
       };
     }
     {
-      name = "herdr.hub.enable は herdr.enable と claude.privateSkills.enable が要る (all で herdr だけを外すと止まる)";
+      name = "herdr.hub.enable は herdr.enable と privateSkills.enable が要る (all で herdr だけを外すと止まる)";
       ok =
         !(evaluates {
           group = "minimum";
@@ -270,10 +271,8 @@ let
         })
         && evaluates {
           group = "minimum";
-          claude = {
-            enable = true;
-            privateSkills.enable = true;
-          };
+          claude.enable = true;
+          privateSkills.enable = true;
           modules = [
             {
               dotfiles.herdr.enable = true;
@@ -332,22 +331,40 @@ let
         && !((json all).tools ? privateRepos);
     }
     {
-      name = "groups.json は version 3 で、runner の止める条件 (requires) とそのわけ (requiresWhy) を持ち、privateRepos に頼る道具に herdrHub は無い";
+      name = "groups.json は version 4 で、runner の止める条件 (requires・requiresAny) とそのわけ (requiresWhy) を持ち、privateRepos に頼る道具に herdrHub は無い";
       ok =
-        windowsGroups.version == 3
+        windowsGroups.version == 4
         &&
           windowsGroups.requires == {
-            claudePrivateSkills = [ "privateRepos" ];
-            herdrHub = [
-              "windowsClaudeCode"
-              "windowsHerdr"
-            ];
+            devTracker = [ "privateSkills" ];
+            herdrHub = [ "windowsHerdr" ];
             opReasonSshRelay = [ "privateRepos" ];
+            privateSkills = [ "privateRepos" ];
           }
         && lib.mapAttrs (_: builtins.attrNames) windowsGroups.requiresWhy == windowsGroups.requires
         && builtins.all (
           deps: builtins.all (why: builtins.isString why && why != "") (builtins.attrValues deps)
         ) (builtins.attrValues windowsGroups.requiresWhy)
+        &&
+          (lib.mapAttrs (_: map (g: g.tools)) windowsGroups.requiresAny) == {
+            herdrHub = [
+              [
+                "windowsClaudeCode"
+                "windowsAgy"
+                "windowsCodex"
+              ]
+            ];
+            privateSkills = [
+              [
+                "windowsClaudeCode"
+                "windowsAgy"
+                "windowsCodex"
+              ]
+            ];
+          }
+        && builtins.all (gs: builtins.all (g: builtins.isString g.why && g.why != "") gs) (
+          builtins.attrValues windowsGroups.requiresAny
+        )
         && !(builtins.elem "herdrHub" (
           builtins.attrNames
             (builtins.head (builtins.filter (r: r.key == "privateRepos") groups.runnerOnlyTools)).requiredBy
@@ -355,6 +372,10 @@ let
         && builtins.all (k: builtins.elem k groups.runnerTools) (
           builtins.attrNames windowsGroups.requires
           ++ lib.concatLists (builtins.attrValues windowsGroups.requires)
+          ++ builtins.attrNames windowsGroups.requiresAny
+          ++ lib.concatLists (
+            lib.concatMap (gs: map (g: g.tools) gs) (builtins.attrValues windowsGroups.requiresAny)
+          )
         );
     }
     {

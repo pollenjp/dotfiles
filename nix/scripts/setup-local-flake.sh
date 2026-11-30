@@ -294,10 +294,8 @@ initial_block() {
             # Windows の OpenSSH を固定した版に入れ替える (minimum では既定で off。登録するホストは on にする)
             windowsFiles.openssh.enable = true;
           };
-          claude = {
-            enable = true;
-            privateSkills.enable = true;
-          };
+          claude.enable = true;
+          privateSkills.enable = true;
           modules = [
             {
               dotfiles.herdr.enable = true;
@@ -748,47 +746,49 @@ if [[ ${write_flake} == 1 ]]; then
         #   # 1Password で git の署名をする (WSL ならホスト側 Windows の 1Password)。
         #   onePassword.enable = true;
         #
-        #   claude = {
-        #     # Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude) と、private な skill 置き場
-        #     # (claude-skills の clone。Dev Tracker の skill もここ)。どちらも minimum に入らないので、使うマシンで足す。
-        #     enable = true;
-        #     privateSkills.enable = true;
+        #   # Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude)。minimum に入らないので、使うマシンで足す。
+        #   claude.enable = true;
+        #   # private な skill 置き場 (agent-skills-private の clone。Dev Tracker の skill もここ)。minimum に入らないので、使うマシンで足す。
+        #   privateSkills.enable = true;
         #
-        #     # Notion Dev Tracker (pjp-dev-tracker skill) をこのマシンで使うか。minimum に入らないので、
-        #     # 使うマシンだけ true にする (skill は claude-skills にあるので、上の 2 行が要る)。CLAUDE.md の
-        #     # 「タスク管理」の節と settings.json の skillOverrides の両方がこの値から決まる。
-        #     # 反映は ~/dotfiles/setup --update (switch だけでは settings.json に届かない)。
-        #     devTracker.enable = true;
+        #   # Notion Dev Tracker (pjp-dev-tracker skill) をこのマシンで使うか。minimum に入らないので、
+        #   # 使うマシンだけ true にする (skill は agent-skills-private にあるので、上の privateSkills.enable = true が要る)。
+        #   # 反映は ~/dotfiles/setup --update (switch だけでは settings.json に届かない)。
+        #   devTracker.enable = true;
         #
-        #     # Notion へ書く skill (pjp-dev-tracker・pjp-notion-authoring など) の宛先。
-        #     # 宛先は作業中の repo で決まる: このマシンの routes → claude-skills の profiles.toml の
-        #     # [routes] → この profile (規則に当たらない repo と repo の外で使う既定)。
-        #     # 値は private の claude-skills (skills/pjp-notion-profile/profiles.toml) にあり、
-        #     # ここでは名前を選ぶ ("personal" / "work")。書かなければ null で、規則に当たらない所で
-        #     # skill は止まる (devTracker.enable = true なら、評価のたびに警告も出る)。
-        #     # 反映は ~/dotfiles/setup --update (switch だけでもよい)。
-        #     notion.profile = "personal";
+        #   # Notion へ書く skill (pjp-dev-tracker・pjp-notion-authoring など) の宛先。
+        #   # 宛先は作業中の repo で決まる: このマシンの routes → agent-skills-private の profiles.toml の
+        #   # [routes] → この profile (規則に当たらない repo と repo の外で使う既定)。
+        #   # 値は private の agent-skills-private (skills/pjp-notion-profile/profiles.toml) にあり、
+        #   # ここでは名前を選ぶ ("personal" / "work")。書かなければ null で、規則に当たらない所で
+        #   # skill は止まる (devTracker.enable = true なら、評価のたびに警告も出る)。
+        #   # 反映は ~/dotfiles/setup --update (switch だけでもよい)。
+        #   notion = {
+        #     profile = "personal";
         #     # このマシンだけ規則を足す・上書きする (例: 会社の PC で pollenjp の repo も work に書く)。
         #     # 共通の [routes] より先に見る:
-        #     #   notion.routes = { "pollenjp/*" = "work"; };
+        #     #   routes = { "pollenjp/*" = "work"; };
         #     # このマシンだけプロファイルの値を差し替える (外側はプロファイルの名前。null はキーを消す):
-        #     #   notion.override = { personal = { scanData = "https://app.notion.com/p/…"; }; };
-        #
-        #     # Claude のセッションの git と、fetch 系の abbr / alias (gf・gfp・gpul など) と、
-        #     # setup の取得 (bootstrap の clone / 取得と本体の更新) を、gh の資格情報で GitHub へ
-        #     # HTTPS で通すか (setup の取得は、gh で取れなければ ssh で取り直す)。
-        #     # 本体の既定は true で、gh auth login 済みが前提 (未ログインなら setup が警告する)。
-        #     # gh にログインしないマシンは false にすると、今までどおり ssh を通る。
-        #     # 反映は ~/dotfiles/setup --update (switch だけでは settings.json に届かない)。
-        #     #   gitViaGh.enable = false;
-        #
-        #     # 設計を出したとき・PR を作ったときに、解説動画の短尺を答えを待たずに裏で作り始めるか
-        #     # (claude-skills の pjp-video-explainer-offer)。本体の既定は false で、作る前に「解説動画を
-        #     # 作りますか？」と聞き、選ばれたときだけ作る (1 本ごとに token を大きく使うため)。
-        #     # 聞かずに作り始めたいマシンだけ true にする。
-        #     # 反映は ~/dotfiles/setup --update (switch だけでもよい)。
-        #     #   videoOffer.autoStart.enable = true;
+        #     #   override = { personal = { scanData = "https://app.notion.com/p/…"; }; };
         #   };
+        #
+        #   # 3 エージェント共通の設定。
+        #   # agents = {
+        #   #   # エージェントのセッションの git と、fetch 系の abbr / alias (gf・gfp・gpul など) と、
+        #   #   # setup の取得 (bootstrap の clone / 取得と本体の更新) を、gh の資格情報で GitHub へ
+        #   #   # HTTPS で通すか (setup の取得は、gh で取れなければ ssh で取り直す)。
+        #   #   # 本体の既定は true で、gh auth login 済みが前提 (未ログインなら setup が警告する)。
+        #   #   # gh にログインしないマシンは false にすると、今までどおり ssh を通る。
+        #   #   # 反映は ~/dotfiles/setup --update (switch だけでは settings.json に届かない)。
+        #   #   gitViaGh.enable = false;
+        #   #
+        #   #   # 設計を出したとき・PR を作ったときに、解説動画の短尺を答えを待たずに裏で作り始めるか
+        #   #   # (agent-skills-private の pjp-video-explainer-offer)。本体の既定は false で、作る前に「解説動画を
+        #   #   # 作りますか？」と聞き、選ばれたときだけ作る (1 本ごとに token を大きく使うため)。
+        #   #   # 聞かずに作り始めたいマシンだけ true にする。
+        #   #   # 反映は ~/dotfiles/setup --update (switch だけでもよい)。
+        #   #   videoOffer.autoStart.enable = true;
+        #   # };
         #
         #   # mkHome の引数に無い option (本体の nix/home/options.nix) と home-manager の設定は、modules に書く。
         #   modules = [

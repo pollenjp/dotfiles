@@ -59,9 +59,14 @@ impl Step for NotionTokens {
         StepInfo {
             id: "notion-tokens",
             order: 55,
-            title: "Notion の API キーの宣言 ([claude.notion.tokens]) を notion-tokens.json に書き、~/.config/pjp/env の行と ACL を値を出さずに確かめる",
-            // Linux の bootstrap-notion-tokens.sh の # tool: claude と、home/modules/claude.nix が notion-tokens.json を置くホスト (claude.enable)
-            gate: Gate::Tool("windowsClaudeCode"),
+            title: "Notion の API キーの宣言 ([notion.tokens]) を notion-tokens.json に書き、~/.config/pjp/env の行と ACL を値を出さずに確かめる",
+            // Linux の bootstrap-notion-tokens.sh と home/modules/agents.nix と同じ 4 条件
+            gate: Gate::AnyTool(&[
+                "windowsClaudeCode",
+                "windowsAgy",
+                "windowsCodex",
+                "privateSkills",
+            ]),
             ported: true,
             windows_only: true,
         }
@@ -102,11 +107,11 @@ fn env_rows(ctx: &mut Ctx) -> Vec<Outcome> {
         .collect();
     if tokens.is_empty() {
         ctx.say(format!(
-            "Notion の API キーの宣言はありません ([claude.notion.tokens])。{WHAT} は見ません。"
+            "Notion の API キーの宣言はありません ([notion.tokens])。{WHAT} は見ません。"
         ));
         return vec![Outcome::new(
             Kind::Ok,
-            "Notion の API キーの宣言は無い ([claude.notion.tokens])",
+            "Notion の API キーの宣言は無い ([notion.tokens])",
         )];
     }
     let path = match local_env::env_path(ctx) {
@@ -194,7 +199,7 @@ fn env_rows(ctx: &mut Ctx) -> Vec<Outcome> {
     };
 
     ctx.say(format!(
-        "Notion の API キーの宣言 ([claude.notion.tokens]) を {shown} で確かめます (値は出しません)。"
+        "Notion の API キーの宣言 ([notion.tokens]) を {shown} で確かめます (値は出しません)。"
     ));
     let presence = match &file {
         EnvFile::Nul => {
@@ -254,7 +259,7 @@ fn presence_row(
             ctx,
             &[
                 format!(
-                    "Notion の API キーが入っていません: プロファイル {name} ({label}) の {var} ({where_})。ホストの値の [claude.notion.tokens] で宣言したプロファイルです。"
+                    "Notion の API キーが入っていません: プロファイル {name} ({label}) の {var} ({where_})。ホストの値の [notion.tokens] で宣言したプロファイルです。"
                 ),
                 format!("入れ方: {how}。"),
             ],
@@ -588,7 +593,7 @@ mod tests {
     const DRY: Mode = Mode::DryRun { force: false };
 
     fn personal() -> String {
-        format!("[claude.notion.tokens.personal]\nkind = \"personal\"\nitem = \"{ITEM}\"\n")
+        format!("[notion.tokens.personal]\nkind = \"personal\"\nitem = \"{ITEM}\"\n")
     }
 
     /// PowerShell が返す ACL: 本人と SYSTEM・Administrators の継いだ規則 (%USERPROFILE% の下の形) に `extra` を足したもの
@@ -691,8 +696,15 @@ mod tests {
         let i = NotionTokens.info();
         assert_eq!(i.id, "notion-tokens");
         assert_eq!(i.order, 55);
-        // Linux の bootstrap-notion-tokens.sh の # tool: claude と、claude-notion.json を書く手順 claude-notion と同じ道具
-        assert_eq!(i.gate, Gate::Tool("windowsClaudeCode"));
+        assert_eq!(
+            i.gate,
+            Gate::AnyTool(&[
+                "windowsClaudeCode",
+                "windowsAgy",
+                "windowsCodex",
+                "privateSkills",
+            ])
+        );
         assert!(i.ported && i.windows_only);
     }
 
@@ -726,7 +738,7 @@ mod tests {
         assert_eq!(rows[2].kind, Kind::Ok, "{rows:?}");
         assert!(
             out.contains(&format!(
-                "Notion の API キーの宣言 ([claude.notion.tokens]) を {} で確かめます (値は出しません)。",
+                "Notion の API キーの宣言 ([notion.tokens]) を {} で確かめます (値は出しません)。",
                 c.env_file().display()
             )),
             "{out}"
@@ -798,7 +810,7 @@ mod tests {
         );
         assert!(
             out.contains(&format!(
-                "!! Notion の API キーが入っていません: プロファイル personal (個人用アクセストークン) の PJP_NOTION_TOKEN_PERSONAL ({} にその行が無い)。ホストの値の [claude.notion.tokens] で宣言したプロファイルです。",
+                "!! Notion の API キーが入っていません: プロファイル personal (個人用アクセストークン) の PJP_NOTION_TOKEN_PERSONAL ({} にその行が無い)。ホストの値の [notion.tokens] で宣言したプロファイルです。",
                 c.env_file().display()
             )),
             "{out}"
@@ -846,7 +858,7 @@ mod tests {
         let c = Case::new(
             "notion-tokens-two",
             &format!(
-                "{}[claude.notion.tokens.work]\nkind = \"integration\"\n",
+                "{}[notion.tokens.work]\nkind = \"integration\"\n",
                 personal()
             ),
         );
@@ -1152,7 +1164,7 @@ mod tests {
         }
         let script = parity::repo_file("nix/scripts/bootstrap-notion-tokens.sh");
         let two = format!(
-            "{}[claude.notion.tokens.work]\nkind = \"integration\"\n",
+            "{}[notion.tokens.work]\nkind = \"integration\"\n",
             personal()
         );
         let cases: Vec<(&str, String, Option<String>)> = vec![
