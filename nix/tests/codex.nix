@@ -1,16 +1,16 @@
-# modules/codex.nix (dotfiles.codex.enable) が配置する ~/.codex/ のファイル・codex-git・shell 略語 x を確かめる。
+# modules/codex.nix (dotfiles.codex.enable) が配置する ~/.codex/ のファイル・codex-git・agent-selector・shell 略語 x / codex-selector を確かめる。
 # flake.nix の checks (codex-state) から呼ぶ。
 #
 # ## 確かめること
 #
 #   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
 #     - minimum グループ (既定で dotfiles.codex.enable = false) には ~/.codex/ のファイル・codex-skills.json・
-#       codex-git パッケージ・fish/bash の略語/alias x が一切入らない
+#       codex-git・agent-selector パッケージ・fish/bash の略語/alias x・codex-selector が一切入らない
 #     - dotfiles.codex.enable = true かつ claude/agy が false の単独構成で評価でき、
 #       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
 #       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 6 本}・
-#       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・略語/alias x が入る
-#     - 略語/alias x は "codex-git --dangerously-bypass-approvals-and-sandbox" になる
+#       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・agent-selector・略語/alias x・codex-selector が入る
+#     - 略語/alias x と codex-selector は "agent-selector codex" になる
 #     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず codex-skills.json の disabledSkills に
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
 #       disabledSkills は pjp-t3-hub のみになる
@@ -82,7 +82,7 @@ let
   hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
   agentsText = cfg: (files cfg).".codex/AGENTS.md".text;
   skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/codex-skills.json".text;
-  wantX = "codex-git --dangerously-bypass-approvals-and-sandbox";
+  wantX = "agent-selector codex";
 
   guardFiles = [
     ".codex/hooks/codex-pretool-adapter.sh"
@@ -96,16 +96,19 @@ let
 
   cases = [
     {
-      name = "minimum には ~/.codex/ のファイル・codex-skills.json・codex-git・略語 x が入らない";
+      name = "minimum には ~/.codex/ のファイル・codex-skills.json・codex-git・agent-selector・略語 x / codex-selector が入らない";
       ok =
         builtins.filter (lib.hasPrefix ".codex/") (builtins.attrNames (files minimum)) == [ ]
         && !(hasFile minimum ".local/state/dotfiles/codex-skills.json")
         && !(hasPkg minimum "codex-git")
+        && !(hasPkg minimum "agent-selector")
         && !(minimum.programs.fish.shellAbbrs ? x)
-        && !(minimum.programs.bash.shellAliases ? x);
+        && !(minimum.programs.fish.shellAbbrs ? codex-selector)
+        && !(minimum.programs.bash.shellAliases ? x)
+        && !(minimum.programs.bash.shellAliases ? codex-selector);
     }
     {
-      name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・claude-iac-guard.json・codex-git が配置される";
+      name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・claude-iac-guard.json・codex-git・agent-selector が配置される";
       ok =
         hasFile codexOnly ".codex/AGENTS.md"
         && builtins.stringLength (agentsText codexOnly) <= 32768
@@ -114,12 +117,16 @@ let
         && !(lib.hasInfix "<!-- @agent:" (agentsText codexOnly))
         && builtins.all (hasFile codexOnly) guardFiles
         && hasFile codexOnly ".local/state/dotfiles/claude-iac-guard.json"
-        && hasPkg codexOnly "codex-git";
+        && hasPkg codexOnly "codex-git"
+        && hasPkg codexOnly "agent-selector";
     }
     {
-      name = "fish の abbr と bash の alias の x は規定値になる";
+      name = "fish の abbr と bash の alias の x・codex-selector は agent-selector codex になる";
       ok =
-        codexOnly.programs.fish.shellAbbrs.x == wantX && codexOnly.programs.bash.shellAliases.x == wantX;
+        codexOnly.programs.fish.shellAbbrs.x == wantX
+        && codexOnly.programs.fish.shellAbbrs.codex-selector == wantX
+        && codexOnly.programs.bash.shellAliases.x == wantX
+        && codexOnly.programs.bash.shellAliases.codex-selector == wantX;
     }
     {
       name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";

@@ -1,8 +1,9 @@
 //! 起こす。unix は exec で選んだコマンドに置き換わる (終了コードもシグナルもそのコマンドのもの)。Windows には exec が無いので、
 //! 子 process で起こして待ち、その終了コードで終わる (runner の launcher の win/runner/src/launcher.rs と同じ考え)。
 //!
-//! `claude-<名前>` は PATH で見つけた launcher をそのまま起こす (CLAUDE_CONFIG_DIR・token などの env は launcher が決める)。unix の
-//! launcher (nix/pkgs/claude-account) は呼ばれた名前 ($0) でアカウントを決めるので、symlink を辿らずに PATH の名前のパスで起こす。
+//! `claude-<名前>`・`agy-git`・`codex-git` は PATH で見つけた launcher をそのまま起こす (CLAUDE_CONFIG_DIR・token・GIT_CONFIG_* などの
+//! env は launcher が決める)。unix の launcher (nix/pkgs/claude-account) は呼ばれた名前 ($0) でアカウントを決めるので、symlink を辿らずに
+//! PATH の名前のパスで起こす。
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 /// 起こすもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// PATH で見つけた `claude` か `claude-<名前>`
+    /// PATH で見つけたコマンド (`claude`・`claude-<名前>`・`agy-git`・`agy`・`codex-git`・`codex`)
     pub program: PathBuf,
     pub args: Vec<OsString>,
     /// 見せる形のコマンド行 (コマンドの名前と引数。`quote::command_line`)
@@ -29,7 +30,7 @@ fn run_os(plan: &Plan) -> i32 {
         .args(&plan.args)
         .exec();
     eprintln!(
-        "claude-selector: {} を起こせません ({err})",
+        "agent-selector: {} を起こせません ({err})",
         plan.program.display()
     );
     if err.kind() == std::io::ErrorKind::NotFound {
@@ -50,7 +51,7 @@ fn run_os(plan: &Plan) -> i32 {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
             eprintln!(
-                "claude-selector: {} を起こせません ({e})",
+                "agent-selector: {} を起こせません ({e})",
                 plan.program.display()
             );
             1
@@ -58,9 +59,9 @@ fn run_os(plan: &Plan) -> i32 {
     }
 }
 
-/// Ctrl+C・Ctrl+Break を claude-selector の中では受け流す (console の Ctrl+C は同じ console の process に全部届く。子の Claude Code が
-/// 受けて扱い、claude-selector だけが先に落ちないように)。win/runner/src/launcher.rs の `console_ctrl` と同じ形 (TRUE を返す handler の
-/// 登録は子に引き継がれない。`SetConsoleCtrlHandler(NULL, TRUE)` は「Ctrl+C を無視する」印を子に引き継がせ、Claude Code が Ctrl+C を
+/// Ctrl+C・Ctrl+Break を agent-selector の中では受け流す (console の Ctrl+C は同じ console の process に全部届く。子のエージェントが
+/// 受けて扱い、agent-selector だけが先に落ちないように)。win/runner/src/launcher.rs の `console_ctrl` と同じ形 (TRUE を返す handler の
+/// 登録は子に引き継がれない。`SetConsoleCtrlHandler(NULL, TRUE)` は「Ctrl+C を無視する」印を子に引き継がせ、子が Ctrl+C を
 /// 受けなくなるので使わない)。この crate で unsafe を書くのはこの module だけ (Cargo.toml の `unsafe_code = "deny"` の例外)。
 #[cfg(windows)]
 #[allow(unsafe_code)]

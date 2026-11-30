@@ -196,7 +196,7 @@
           pkgs = nixpkgs.legacyPackages.${system};
           googleIme = pkgs.callPackage ./pkgs/pjp-google-ime { };
           ghqPull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
-          claudeSelector = pkgs.callPackage ./pkgs/claude-selector { };
+          agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
           # ハブと子の道具 (pjp hub・child・mark・pack) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
           pjpTools = pkgs.callPackage ./pkgs/pjp-tools { };
           # WSL の op (1Password CLI の wrapper。自作の OSS の op-reason を Release の版と SHA-256 で固定したもの)。配布物は Linux だけ
@@ -731,10 +731,10 @@
               touch $out
             '';
           });
-          # claude-selector の cargo fmt --check と cargo clippy --all-targets -- -D warnings (pjp-ghq-pull-lint と同じ形)。
+          # agent-selector の cargo fmt --check と cargo clippy --all-targets -- -D warnings (pjp-ghq-pull-lint と同じ形)。
           # Windows の側 (cfg(windows) の起こし方) の clippy は CI の win-runner が windows-latest で流す
-          claude-selector-lint = claudeSelector.overrideAttrs (old: {
-            pname = "claude-selector-lint";
+          agent-selector-lint = agentSelector.overrideAttrs (old: {
+            pname = "agent-selector-lint";
             nativeBuildInputs = old.nativeBuildInputs ++ [
               pkgs.clippy
               pkgs.rustfmt
@@ -770,10 +770,10 @@
           # pjp-ghq-pull の package そのもの。build の中で cargo test を流す (何を確かめるかは
           # pkgs/pjp-ghq-pull/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
           pjp-ghq-pull-test = ghqPull;
-          # claude-selector (cs) の package そのもの。build の中で cargo test を流す (何を確かめるかは
-          # pkgs/claude-selector/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
-          claude-selector-test = claudeSelector;
-          # ハブと子の道具の workspace の cargo fmt --check と cargo clippy --workspace --all-targets -- -D warnings (claude-selector-lint と
+          # agent-selector (c・cs・a・x) の package そのもの。build の中で cargo test を流す (何を確かめるかは
+          # pkgs/agent-selector/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
+          agent-selector-test = agentSelector;
+          # ハブと子の道具の workspace の cargo fmt --check と cargo clippy --workspace --all-targets -- -D warnings (agent-selector-lint と
           # 同じ形)
           pjp-tools-lint = pjpTools.overrideAttrs (old: {
             pname = "pjp-tools-lint";
@@ -1251,11 +1251,11 @@
           #   nix run ./nix#pjp-ghq-pull -- --root <一時の ghq root>
           pjp-ghq-pull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
 
-          # claude のアカウントと option を矢印キーで選んで Claude Code を起こす claude-selector (略語 cs。Rust)。
-          # home には modules/claude.nix が dotfiles.claude.enable のホストに入れる。switch せずに試すなら (端末で):
+          # claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ agent-selector (略語 c・cs・a・x。Rust)。
+          # home には modules/agent-selector.nix が claude・agy・codex のいずれかが有効なホストに入れる。switch せずに試すなら (端末で):
           #
-          #   nix run ./nix#claude-selector -- -c
-          claude-selector = pkgs.callPackage ./pkgs/claude-selector { };
+          #   nix run ./nix#agent-selector -- claude -c
+          agent-selector = pkgs.callPackage ./pkgs/agent-selector { };
 
           # ハブと子の道具 (pjp hub・child・mark・pack) と入口 pjp (pkgs/pjp-tools)。home には modules/pjp-tools.nix が、hc が入るホストと
           # claude-skills の道具を使うホストに入れる。switch せずに試すなら (端末で):
@@ -1376,11 +1376,11 @@
             ];
           };
 
-          # claude-selector (pkgs/claude-selector。Rust) を直すときの道具 (pjp-ghq-pull と同じく mkShell)。
-          # nix/pkgs/claude-selector の中で:
+          # agent-selector (pkgs/agent-selector。Rust) を直すときの道具 (pjp-ghq-pull と同じく mkShell)。
+          # nix/pkgs/agent-selector の中で:
           #
-          #   nix develop ../..#claude-selector --command cargo test
-          claude-selector = pkgs.mkShell {
+          #   nix develop ../..#agent-selector --command cargo test
+          agent-selector = pkgs.mkShell {
             packages = [
               pkgs.cargo
               pkgs.rustc

@@ -1,17 +1,16 @@
-//! check: claude-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
+//! check: agent-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
 //!
 //! ## 確かめること
 //!
-//! 端末の側のうち、端末を開かずに確かめられるもの (term::clip・term::map_key)。描くこと自体は試験しない
-//! (nix/README.md の「claude-selector (cs)」に、手で確かめる手順がある)。
+//! 端末の側のうち、端末を開かずに確かめられるもの (term::clip・term::map_key)。
 //!
 //! - 行を端末の幅に収める: 収まる行はそのまま。はみ出す行は収まる所まで残して「…」を付け、幅を超えない (日本語の字は 2 桁で数え、
 //!   字の途中で切らない)。見せ方は塊ごとに残す。制御文字は `\n`・`\u{1b}` の形にしてから数える
 //! - キーの写し方: Ctrl+C → やめる、Ctrl+U → 字を消す、Ctrl+P・Ctrl+N → 上下 (値)、Tab・Shift+Tab → 左右 (項目)、Ctrl+H → Backspace、
 //!   Ctrl+Alt+字 (Windows の AltGr) → 字。ほかの Ctrl+字・F キーは使わない
 
-use claude_selector::term::{clip, map_key};
-use claude_selector::ui::{Key, Line, Span, Style};
+use agent_selector::term::{clip, map_key};
+use agent_selector::ui::{Key, Line, Span, Style};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_width::UnicodeWidthStr;
 

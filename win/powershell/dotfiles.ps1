@@ -29,26 +29,22 @@ function hreload { herdr server reload-config @args }
 function hsvstop { herdr server stop @args }
 function hr { herdr --remote @args }
 
-# Claude Code。c と cs はどちらも claude-selector.exe (runner の手順 claude-selector が nix/pkgs/claude-selector から作って
-# %LOCALAPPDATA%\dotfiles\bin に置く)。組み立てる claude のコマンド行をいつも見せ、その項目 (アカウント (素の claude と claude-<名前>)・
-# effort・モデル・権限・Remote Control) を矢印キーで選んで起こす。打ってすぐ Enter で既定のまま
-# (claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions。Remote Control は付けない) claude.exe (Install-ClaudeCode が
-# winget で入れたもの) を起こし、c・cs の後ろの引数は組み立てた引数の後ろにそのまま付く。WSL の fish の abbr と bash の alias の c・cs、
-# 下の略語の表 ($DotfilesAbbr) の c・cs と同じ中身にそろえる (以前の c のことは fish.nix の同じ節)。herdr-app の prefix の mod
+# Claude Code・Antigravity (agy)・Codex CLI。単一バイナリ agent-selector.exe (runner の手順 agent-selector が
+# nix/pkgs/agent-selector から作って %LOCALAPPDATA%\dotfiles\bin に置く) を、短縮形・別名から呼び分ける。
+# 組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで起こす。
+# 3 つとも effort と model の既定は「付けない」(CLI 側の設定に任せる) で、後ろの引数はそのまま透過する。
+# WSL の fish の abbr (nix/home/modules/fish.nix)・bash の alias (nix/home/modules/bash.nix)・下の略語の表 ($DotfilesAbbr) と
+# 名前・中身をそろえる (`as` は /usr/bin/as と衝突するため作らない)。herdr-app の prefix の mod
 # (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、selector の既定と同じ引数で直に claude を起こす。
-function c { claude-selector @args }
-function cs { claude-selector @args }
+function c { agent-selector claude @args }
+function cs { agent-selector claude @args }
+function claude-selector { agent-selector claude @args }
 
-# Antigravity (agy)。WSL の fish の abbr と bash の alias の a、下の略語の表 ($DotfilesAbbr) の a と同じ中身にそろえる。
-# agy-git (runner の手順 agy-files が %LOCALAPPDATA%\dotfiles\bin に置く) 経由で git の環境変数だけを agy へ渡し、
-# 権限の確認を飛ばして Remote Control を有効にする (--remote-control は Go の bool flag なので末尾に = を付けない。
-# モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない)。
-function a { agy-git --dangerously-skip-permissions --remote-control @args }
+function a { agent-selector agy @args }
+function agy-selector { agent-selector agy @args }
 
-# Codex CLI。WSL の fish の abbr と bash の alias の x、下の略語の表 ($DotfilesAbbr) の x と同じ中身にそろえる。
-# codex-git (runner の手順 codex-files が %LOCALAPPDATA%\dotfiles\bin に置く) 経由で git の環境変数だけを codex へ渡し、
-# 承認とサンドボックスを省略する。
-function x { codex-git --dangerously-bypass-approvals-and-sandbox @args }
+function x { agent-selector codex @args }
+function codex-selector { agent-selector codex @args }
 
 # 略語の展開 (WSL の fish の abbr に似せる)。上の e・h・hss … c・cs を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
@@ -68,10 +64,13 @@ $DotfilesAbbr.Add('hst', 'herdr status')
 $DotfilesAbbr.Add('hreload', 'herdr server reload-config')
 $DotfilesAbbr.Add('hsvstop', 'herdr server stop')
 $DotfilesAbbr.Add('hr', 'herdr --remote')
-$DotfilesAbbr.Add('c', 'claude-selector')
-$DotfilesAbbr.Add('cs', 'claude-selector')
-$DotfilesAbbr.Add('a', 'agy-git --dangerously-skip-permissions --remote-control')
-$DotfilesAbbr.Add('x', 'codex-git --dangerously-bypass-approvals-and-sandbox')
+$DotfilesAbbr.Add('c', 'agent-selector claude')
+$DotfilesAbbr.Add('cs', 'agent-selector claude')
+$DotfilesAbbr.Add('claude-selector', 'agent-selector claude')
+$DotfilesAbbr.Add('a', 'agent-selector agy')
+$DotfilesAbbr.Add('agy-selector', 'agent-selector agy')
+$DotfilesAbbr.Add('x', 'agent-selector codex')
+$DotfilesAbbr.Add('codex-selector', 'agent-selector codex')
 
 # 入力行 $Line のカーソル $Cursor の直前で終わる語が、コマンドの名前の位置にあり表 $Table にあれば、置き換える所 (Start・Length) と
 # 中身 (Text) を返す (広げないなら何も返さない)。コマンドの位置かは構文で見る: 行を PowerShell の Parser で読み、名前がカーソルの

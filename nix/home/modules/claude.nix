@@ -103,7 +103,7 @@
 # settings.json へ書けなくなるため (readlink を 1 回しか辿らない)。経緯は
 # dotfiles-private の docs/adr/009_claude_account_config_dirs_* を参照。
 #
-# 既定のアカウントの一覧は下の accounts にだけ書く。コマンドと、bootstrap と claude-selector が読む
+# 既定のアカウントの一覧は下の accounts にだけ書く。コマンドと、bootstrap と agent-selector が読む
 # ~/.local/state/dotfiles/claude-accounts.json の両方がここから作られる。
 #
 # コマンドは pkgs/claude-account の 1 本の script で、呼ばれた名前で振り分ける: claude-account はアカウントを足す・消す・確かめる
@@ -256,9 +256,8 @@ let
     unset _claude_bare_bin _claude_bare_path
   '';
 
-  # claude のアカウント (素の claude と上の claude-<名前>) と option を矢印キーで選んで起こす claude-selector (pkgs/claude-selector。
-  # 略語 cs は modules/fish.nix の abbr・modules/bash.nix の alias)。既定のアカウントは下の claude-accounts.json から読む
-  claudeSelector = pkgs.callPackage ../../pkgs/claude-selector { };
+  # 素の claude を token で起こす wrapper (default を宣言したホストだけ) は上の bareBinRel。
+  # agent-selector (c・cs・claude-selector) は modules/agent-selector.nix が claude・agy・codex のいずれか有効なホストに入れる。
 
   # <kind> 直下のエントリを 1 つずつ ~/.claude/<kind>/ へ配置する。
   #
@@ -333,7 +332,6 @@ lib.mkMerge [
 
     home.packages = [
       claudeAccount
-      claudeSelector
     ];
 
     home.file = lib.mkMerge [

@@ -1,16 +1,16 @@
-# modules/agy.nix (dotfiles.agy.enable) が配置する ~/.gemini/ のファイル・agy-git・shell 略語 a を確かめる。
+# modules/agy.nix (dotfiles.agy.enable) が配置する ~/.gemini/ のファイル・agy-git・agent-selector・shell 略語 a / agy-selector を確かめる。
 # flake.nix の checks (agy-state) から呼ぶ。
 #
 # ## 確かめること
 #
 #   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
 #     - minimum グループ (既定で dotfiles.agy.enable = false) には ~/.gemini/ のファイル・agy-skills.json・
-#       agy-git パッケージ・fish/bash の略語/alias a が一切入らない
+#       agy-git・agent-selector パッケージ・fish/bash の略語/alias a・agy-selector が一切入らない
 #     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
 #       ~/.gemini/AGENTS.md (24,000 bytes 以下・YAML frontmatter なし・共通節あり)・
 #       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 6 本}・
-#       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・略語/alias a が入る
-#     - 略語/alias a は --effort max を付けず "agy-git --dangerously-skip-permissions --remote-control" になる
+#       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・agent-selector・略語/alias a・agy-selector が入る
+#     - 略語/alias a と agy-selector は "agent-selector agy" になり、`as` (/usr/bin/as と衝突) は作らない
 #     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず agy-skills.json の disabledSkills に
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
 #       disabledSkills は pjp-t3-hub のみになる
@@ -77,7 +77,7 @@ let
   hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
   agentsText = cfg: (files cfg).".gemini/AGENTS.md".text;
   skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/agy-skills.json".text;
-  wantA = "agy-git --dangerously-skip-permissions --remote-control";
+  wantA = "agent-selector agy";
 
   guardFiles = [
     ".gemini/antigravity-cli/hooks/agy-pretool-adapter.sh"
@@ -91,16 +91,19 @@ let
 
   cases = [
     {
-      name = "minimum には ~/.gemini/ のファイル・agy-skills.json・agy-git・略語 a が入らない";
+      name = "minimum には ~/.gemini/ のファイル・agy-skills.json・agy-git・agent-selector・略語 a / agy-selector が入らない";
       ok =
         builtins.filter (lib.hasPrefix ".gemini/") (builtins.attrNames (files minimum)) == [ ]
         && !(hasFile minimum ".local/state/dotfiles/agy-skills.json")
         && !(hasPkg minimum "agy-git")
+        && !(hasPkg minimum "agent-selector")
         && !(minimum.programs.fish.shellAbbrs ? a)
-        && !(minimum.programs.bash.shellAliases ? a);
+        && !(minimum.programs.fish.shellAbbrs ? agy-selector)
+        && !(minimum.programs.bash.shellAliases ? a)
+        && !(minimum.programs.bash.shellAliases ? agy-selector);
     }
     {
-      name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・claude-iac-guard.json・agy-git が配置される";
+      name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・claude-iac-guard.json・agy-git・agent-selector が配置される";
       ok =
         hasFile agyOnly ".gemini/AGENTS.md"
         && builtins.stringLength (agentsText agyOnly) <= 24000
@@ -109,11 +112,18 @@ let
         && builtins.all (hasFile agyOnly) guardFiles
         && hasFile agyOnly ".gemini/antigravity-cli/statusline-command.sh"
         && hasFile agyOnly ".local/state/dotfiles/claude-iac-guard.json"
-        && hasPkg agyOnly "agy-git";
+        && hasPkg agyOnly "agy-git"
+        && hasPkg agyOnly "agent-selector";
     }
     {
-      name = "fish の abbr と bash の alias の a は --effort max なしの規定値になる";
-      ok = agyOnly.programs.fish.shellAbbrs.a == wantA && agyOnly.programs.bash.shellAliases.a == wantA;
+      name = "fish の abbr と bash の alias の a・agy-selector は agent-selector agy になり、as は作らない";
+      ok =
+        agyOnly.programs.fish.shellAbbrs.a == wantA
+        && agyOnly.programs.fish.shellAbbrs.agy-selector == wantA
+        && agyOnly.programs.bash.shellAliases.a == wantA
+        && agyOnly.programs.bash.shellAliases.agy-selector == wantA
+        && !(agyOnly.programs.fish.shellAbbrs ? "as")
+        && !(agyOnly.programs.bash.shellAliases ? "as");
     }
     {
       name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";

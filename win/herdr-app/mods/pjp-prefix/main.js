@@ -43,12 +43,13 @@ const NOUNS = [
 // 同じ名前の branch があったときに作り直す回数
 const TRIES = 8;
 
-// Shift+G で起動する Claude Code。c (claude-selector) で打ってすぐ Enter したときと同じ引数 (selector の既定。Remote Control は付けない) で、
-// 画面を挟まずに直に claude を起こす (worktree を作った直後にすぐ使い始めるため)。argv が shell の abbr・alias・function を通るとは限らない
-// (fish の abbr は打ったときだけ広がる) ので、中身を並べる。claude が PATH に無い machine では、herdr-app が端末のエラーを出し、shell が残る。
-// selector の既定 (nix/pkgs/claude-selector/src/choice.rs) と同じ引数・並びかは、runner の試験
+// Shift+G で起動する Claude Code。c (agent-selector claude) で打ってすぐ Enter したときと同じ引数 (selector の既定。
+// effort・model・Remote Control は付けない) で、画面を挟まずに直に claude を起こす (worktree を作った直後にすぐ使い始めるため)。
+// argv が shell の abbr・alias・function を通るとは限らない (fish の abbr は打ったときだけ広がる) ので、中身を並べる。
+// claude が PATH に無い machine では、herdr-app が端末のエラーを出し、shell が残る。
+// selector の既定 (nix/pkgs/agent-selector/src/choice.rs の CLAUDE_DEFAULT_ARGS) と同じ引数・並びかは、runner の試験
 // (win/runner/src/steps/herdr_app_keys.rs の claude_argv_matches_selector_default) が突き合わせる
-const CLAUDE = ["claude", "--effort", "high", "--model", "claude-opus-5-5", "--dangerously-skip-permissions"];
+const CLAUDE = ["claude", "--dangerously-skip-permissions"];
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // 押しても次のキーとして読まないもの (修飾キーだけ)

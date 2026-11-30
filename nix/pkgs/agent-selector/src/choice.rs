@@ -1,0 +1,635 @@
+//! エージェント (`claude`・`agy`・`codex`) ごとの選択肢・既定・引数仕様 (`AgentSpec`)。
+//!
+//! 3 エージェントとも `effort` と `model` の既定は「付けない」(CLI 側の設定・既定に任せる) とし、コマンド行では
+//! 灰色の括弧 (`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`) で先頭付近に表示してすぐ選べるようにする。
+//!
+//! - `claude`: 既定 `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (初期カーソル: アカウント)
+//! - `agy`:    既定 `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (初期カーソル: effort)
+//! - `codex`:  既定 `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]` (初期カーソル: effort)
+
+use crate::accounts::{self, Defaults, Found, Mode};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// 扱うエージェント。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Agy,
+    Codex,
+}
+
+impl Agent {
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Agy, Agent::Codex];
+
+    /// 第 1 引数から解釈する
+    pub fn parse(arg: &str) -> Option<Agent> {
+        match arg {
+            "claude" => Some(Agent::Claude),
+            "agy" => Some(Agent::Agy),
+            "codex" => Some(Agent::Codex),
+            _ => None,
+        }
+    }
+
+    /// サブコマンド名
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Agy => "agy",
+            Agent::Codex => "codex",
+        }
+    }
+
+    /// 画面の見出し
+    pub fn title(self) -> &'static str {
+        match self {
+            Agent::Claude => "agent-selector claude",
+            Agent::Agy => "agent-selector agy",
+            Agent::Codex => "agent-selector codex",
+        }
+    }
+}
+
+/// claude の effort 選択肢 (`claude --help` の並び)
+pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// claude のモデル選択肢
+pub const CLAUDE_MODELS: [&str; 5] = [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+];
+/// claude の既定で渡す引数 (effort・model・Remote Control は付けず、権限確認だけ飛ばす)。
+/// herdr-app の prefix の mod (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) と runner の試験
+/// claude_argv_matches_selector_default が突き合わせる
+pub const CLAUDE_DEFAULT_ARGS: [&str; 1] = ["--dangerously-skip-permissions"];
+
+/// agy の effort 選択肢 (`agy models` に `max` 対応モデルが無いため `max` は除外)
+pub const AGY_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+/// agy のモデル選択肢
+pub const AGY_MODELS: [&str; 8] = [
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
+    "gemini-4-carbon-high",
+    "gemini-4-argon-high",
+    "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-high",
+    "claude-opus-5-5-high",
+    "claude-sonnet-5-5-high",
+];
+
+/// codex の effort 選択肢 (Codex には `max` が無い)
+pub const CODEX_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+/// codex のモデル選択肢
+pub const CODEX_MODELS: [&str; 4] = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "o3"];
+
+/// コマンド (先頭項目) の選択肢 1 つ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandOption {
+    /// 一覧とコマンド行に出す名前 (`claude`・`claude-work`・`agy-git`・`codex-git` など)
+    pub label: String,
+    /// 添える説明
+    pub note: String,
+    /// PATH で見つけた実行ファイル。None なら選べない
+    pub program: Option<PathBuf>,
+}
+
+/// 自由入力の値の形式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputFormat {
+    /// `<flag> <モデル名>` (`--model` や `-m`)。`model_ok` で検証し、空は許可しない
+    ModelFlag(&'static str),
+    /// `--remote-control=<名前>`。空のまま Enter なら `fallback_cursor` (名前なし `--remote-control=`) へ戻す
+    RemoteControlNamed { fallback_cursor: usize },
+}
+
+/// 自由入力の案内。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputSpec {
+    pub prompt: &'static str,
+    pub hint: &'static str,
+    pub what: &'static str,
+    pub placeholder: &'static str,
+    pub format: InputFormat,
+}
+
+/// 引数項目の選択肢 1 つの振る舞い。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OptionKind {
+    /// 固定の引数 (空なら付けない → 灰色の括弧で表示し CLI に渡さない)
+    Fixed(Vec<String>),
+    /// ユーザーが文字を打って決める値
+    Input(InputSpec),
+}
+
+/// 引数項目の選択肢 1 つ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionSpec {
+    pub label: String,
+    pub note: String,
+    pub kind: OptionKind,
+}
+
+impl OptionSpec {
+    pub fn fixed(label: impl Into<String>, note: impl Into<String>, args: &[&str]) -> OptionSpec {
+        OptionSpec {
+            label: label.into(),
+            note: note.into(),
+            kind: OptionKind::Fixed(args.iter().map(|s| (*s).to_string()).collect()),
+        }
+    }
+
+    pub fn input(label: impl Into<String>, note: impl Into<String>, spec: InputSpec) -> OptionSpec {
+        OptionSpec {
+            label: label.into(),
+            note: note.into(),
+            kind: OptionKind::Input(spec),
+        }
+    }
+}
+
+/// 引数項目 1 つ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartSpec {
+    pub title: &'static str,
+    /// 付けないときにコマンド行へ灰色の括弧で出す名前 (`--effort`・`--model` など)
+    pub absent_flag: &'static str,
+    pub options: Vec<OptionSpec>,
+    pub default: usize,
+}
+
+/// 1 エージェント分の画面と引数組み立て仕様。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentSpec {
+    pub agent: Agent,
+    /// 初期カーソルを置く項目 (0 = コマンド / アカウント, 1 = effort)
+    pub initial_field: usize,
+    pub command_title: &'static str,
+    pub commands: Vec<CommandOption>,
+    pub parts: Vec<PartSpec>,
+    pub warnings: Vec<String>,
+}
+
+impl AgentSpec {
+    /// 各項目の既定を選んだときの引数 (コマンド本体と extra は含めない)
+    pub fn default_args(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .flat_map(|p| match &p.options[p.default].kind {
+                OptionKind::Fixed(args) => args.clone(),
+                OptionKind::Input(_) => Vec::new(),
+            })
+            .collect()
+    }
+}
+
+/// 素の `claude` に添える説明 (`CLAUDE_CONFIG_DIR` が付いていれば、それが効く)
+pub fn claude_note(config_dir: Option<OsString>) -> String {
+    match config_dir.filter(|v| !v.is_empty()) {
+        Some(dir) => format!("CLAUDE_CONFIG_DIR={}", dir.to_string_lossy()),
+        None => "~/.claude".to_string(),
+    }
+}
+
+/// `claude` 用の仕様を作る
+pub fn claude_spec(found: &Found, note: &str) -> AgentSpec {
+    let mut commands = vec![CommandOption {
+        label: "claude".to_string(),
+        note: if found.claude.is_some() {
+            note.to_string()
+        } else {
+            "PATH に claude が無い".to_string()
+        },
+        program: found.claude.clone(),
+    }];
+    for a in &found.accounts {
+        let account_note = match (&a.launcher, a.mode) {
+            (None, _) => "launcher が PATH に無い".to_string(),
+            (Some(_), Mode::Token) => format!("~/.claude-{} (token)", a.name),
+            (Some(_), Mode::Subscription) => format!("~/.claude-{}", a.name),
+        };
+        commands.push(CommandOption {
+            label: format!("claude-{}", a.name),
+            note: account_note,
+            program: a.launcher.clone(),
+        });
+    }
+
+    let mut efforts = vec![OptionSpec::fixed("付けない", "settings.json の既定", &[])];
+    efforts.extend(
+        CLAUDE_EFFORTS
+            .iter()
+            .map(|e| OptionSpec::fixed(*e, "", &["--effort", e])),
+    );
+
+    let mut models = vec![OptionSpec::fixed("付けない", "settings.json の既定", &[])];
+    models.extend(
+        CLAUDE_MODELS
+            .iter()
+            .map(|m| OptionSpec::fixed(*m, "", &["--model", m])),
+    );
+    models.push(OptionSpec::input(
+        "手で打つ",
+        "名前を入れる (別名の opus・fable なども)",
+        InputSpec {
+            prompt: "  モデルの名前: ",
+            hint: "  claude --model に渡す名前 (claude-opus-5-5・別名の opus など)",
+            what: "モデルの名前",
+            placeholder: "<モデル名>",
+            format: InputFormat::ModelFlag("--model"),
+        },
+    ));
+
+    let permissions = vec![
+        OptionSpec::fixed(
+            "--dangerously-skip-permissions",
+            "確認をすべて飛ばす",
+            &["--dangerously-skip-permissions"],
+        ),
+        OptionSpec::fixed(
+            "--permission-mode auto",
+            "auto モード (安全と見た操作は確認しない)",
+            &["--permission-mode", "auto"],
+        ),
+        OptionSpec::fixed("付けない", "ふつうの確認 (settings.json の既定)", &[]),
+        OptionSpec::fixed(
+            "--permission-mode acceptEdits",
+            "ファイルの編集は確認しない",
+            &["--permission-mode", "acceptEdits"],
+        ),
+        OptionSpec::fixed(
+            "--permission-mode plan",
+            "計画だけ立てる (書き換えない)",
+            &["--permission-mode", "plan"],
+        ),
+    ];
+
+    // --remote-control [name] は後ろの語を名前として読むので、`=` で値を閉じ extra args を名前に取らせない
+    let remote_control = vec![
+        OptionSpec::fixed("付けない", "", &[]),
+        OptionSpec::fixed(
+            "名前なしで付ける",
+            "--remote-control=",
+            &["--remote-control="],
+        ),
+        OptionSpec::input(
+            "名前を付ける",
+            "--remote-control=<名前>",
+            InputSpec {
+                prompt: "  Remote Control の名前: ",
+                hint: "  空のまま Enter で名前なし (--remote-control=)",
+                what: "Remote Control の名前",
+                placeholder: "<名前>",
+                format: InputFormat::RemoteControlNamed { fallback_cursor: 1 },
+            },
+        ),
+    ];
+
+    AgentSpec {
+        agent: Agent::Claude,
+        initial_field: 0,
+        command_title: "アカウント",
+        commands,
+        parts: vec![
+            PartSpec {
+                title: "effort",
+                absent_flag: "--effort",
+                options: efforts,
+                default: 0,
+            },
+            PartSpec {
+                title: "モデル",
+                absent_flag: "--model",
+                options: models,
+                default: 0,
+            },
+            PartSpec {
+                title: "権限",
+                absent_flag: "--permission-mode",
+                options: permissions,
+                default: 0,
+            },
+            PartSpec {
+                title: "Remote Control",
+                absent_flag: "--remote-control",
+                options: remote_control,
+                default: 0,
+            },
+        ],
+        warnings: found.warnings.clone(),
+    }
+}
+
+/// `agy` 用の仕様を作る
+pub fn agy_spec(
+    agy_git: Option<PathBuf>,
+    agy: Option<PathBuf>,
+    default_model: Option<&str>,
+) -> AgentSpec {
+    let commands = vec![
+        CommandOption {
+            label: "agy-git".to_string(),
+            note: if agy_git.is_some() {
+                "git 無署名・gh 認証".to_string()
+            } else {
+                "PATH に agy-git が無い".to_string()
+            },
+            program: agy_git,
+        },
+        CommandOption {
+            label: "agy".to_string(),
+            note: if agy.is_some() {
+                "素の agy".to_string()
+            } else {
+                "PATH に agy が無い".to_string()
+            },
+            program: agy,
+        },
+    ];
+
+    let mut efforts = vec![OptionSpec::fixed("付けない", "settings.json の既定", &[])];
+    efforts.extend(
+        AGY_EFFORTS
+            .iter()
+            .map(|e| OptionSpec::fixed(*e, "", &["--effort", e])),
+    );
+
+    let model_default_note = match default_model {
+        Some(m) => format!("settings.json の既定 ({m})"),
+        None => "settings.json の既定".to_string(),
+    };
+    let mut models = vec![OptionSpec::fixed("付けない", model_default_note, &[])];
+    models.extend(
+        AGY_MODELS
+            .iter()
+            .map(|m| OptionSpec::fixed(*m, "", &["--model", m])),
+    );
+    models.push(OptionSpec::input(
+        "手で打つ",
+        "名前を入れる (agy models で一覧)",
+        InputSpec {
+            prompt: "  モデルの名前: ",
+            hint: "  agy --model に渡す名前 (gemini-4-neon-high など)",
+            what: "モデルの名前",
+            placeholder: "<モデル名>",
+            format: InputFormat::ModelFlag("--model"),
+        },
+    ));
+
+    let permissions = vec![
+        OptionSpec::fixed(
+            "--dangerously-skip-permissions",
+            "確認をすべて飛ばす",
+            &["--dangerously-skip-permissions"],
+        ),
+        OptionSpec::fixed(
+            "--mode auto",
+            "auto モード (安全と見た操作は確認しない)",
+            &["--mode", "auto"],
+        ),
+        OptionSpec::fixed("付けない", "settings.json の既定", &[]),
+        OptionSpec::fixed(
+            "--mode accept-edits",
+            "ファイルの編集は確認しない",
+            &["--mode", "accept-edits"],
+        ),
+        OptionSpec::fixed(
+            "--mode plan",
+            "計画だけ立てる (書き換えない)",
+            &["--mode", "plan"],
+        ),
+    ];
+
+    // agy の --remote-control は Go の bool flag なので末尾に = を付けない
+    let remote_control = vec![
+        OptionSpec::fixed("付けない", "", &[]),
+        OptionSpec::fixed("付ける", "--remote-control", &["--remote-control"]),
+    ];
+
+    AgentSpec {
+        agent: Agent::Agy,
+        initial_field: 1,
+        command_title: "コマンド",
+        commands,
+        parts: vec![
+            PartSpec {
+                title: "effort",
+                absent_flag: "--effort",
+                options: efforts,
+                default: 0,
+            },
+            PartSpec {
+                title: "モデル",
+                absent_flag: "--model",
+                options: models,
+                default: 0,
+            },
+            PartSpec {
+                title: "権限",
+                absent_flag: "--mode",
+                options: permissions,
+                default: 0,
+            },
+            PartSpec {
+                title: "Remote Control",
+                absent_flag: "--remote-control",
+                options: remote_control,
+                default: 0,
+            },
+        ],
+        warnings: Vec::new(),
+    }
+}
+
+/// `codex` 用の仕様を作る
+pub fn codex_spec(
+    codex_git: Option<PathBuf>,
+    codex: Option<PathBuf>,
+    default_model: Option<&str>,
+    default_effort: Option<&str>,
+) -> AgentSpec {
+    let commands = vec![
+        CommandOption {
+            label: "codex-git".to_string(),
+            note: if codex_git.is_some() {
+                "git 無署名・gh 認証".to_string()
+            } else {
+                "PATH に codex-git が無い".to_string()
+            },
+            program: codex_git,
+        },
+        CommandOption {
+            label: "codex".to_string(),
+            note: if codex.is_some() {
+                "素の codex".to_string()
+            } else {
+                "PATH に codex が無い".to_string()
+            },
+            program: codex,
+        },
+    ];
+
+    let effort_default_note = match default_effort {
+        Some(e) => format!("config.toml の既定 ({e})"),
+        None => "config.toml の既定".to_string(),
+    };
+    let mut efforts = vec![OptionSpec::fixed("付けない", effort_default_note, &[])];
+    efforts.extend(CODEX_EFFORTS.iter().map(|e| {
+        let kv = format!("model_reasoning_effort=\"{e}\"");
+        OptionSpec {
+            label: (*e).to_string(),
+            note: String::new(),
+            kind: OptionKind::Fixed(vec!["-c".to_string(), kv]),
+        }
+    }));
+
+    let model_default_note = match default_model {
+        Some(m) => format!("config.toml の既定 ({m})"),
+        None => "config.toml の既定".to_string(),
+    };
+    let mut models = vec![OptionSpec::fixed("付けない", model_default_note, &[])];
+    models.extend(
+        CODEX_MODELS
+            .iter()
+            .map(|m| OptionSpec::fixed(*m, "", &["-m", m])),
+    );
+    models.push(OptionSpec::input(
+        "手で打つ",
+        "名前を入れる (gpt-5.4・o3 など)",
+        InputSpec {
+            prompt: "  モデルの名前: ",
+            hint: "  codex -m に渡す名前 (gpt-5.4・o3 など)",
+            what: "モデルの名前",
+            placeholder: "<モデル名>",
+            format: InputFormat::ModelFlag("-m"),
+        },
+    ));
+
+    let permissions = vec![
+        OptionSpec::fixed(
+            "--dangerously-bypass-approvals-and-sandbox",
+            "確認とサンドボックスをすべて飛ばす",
+            &["--dangerously-bypass-approvals-and-sandbox"],
+        ),
+        OptionSpec::fixed(
+            "--approve-for-me",
+            "確認を省略 (サンドボックスあり)",
+            &["--approve-for-me"],
+        ),
+        OptionSpec::fixed("付けない", "config.toml の既定", &[]),
+        OptionSpec::fixed(
+            "-s workspace-write -a on-request",
+            "作業ディレクトリのみ書込可・必要時に確認",
+            &["-s", "workspace-write", "-a", "on-request"],
+        ),
+        OptionSpec::fixed(
+            "-s read-only -a on-request",
+            "読取専用・必要時に確認",
+            &["-s", "read-only", "-a", "on-request"],
+        ),
+    ];
+
+    let daemon = vec![
+        OptionSpec::fixed(
+            "--no-daemon",
+            "共有バックグラウンドサーバを使わない",
+            &["--no-daemon"],
+        ),
+        OptionSpec::fixed("付けない", "共有バックグラウンドサーバを使う", &[]),
+    ];
+
+    let search = vec![
+        OptionSpec::fixed("付けない", "", &[]),
+        OptionSpec::fixed("付ける", "--search", &["--search"]),
+    ];
+
+    AgentSpec {
+        agent: Agent::Codex,
+        initial_field: 1,
+        command_title: "コマンド",
+        commands,
+        parts: vec![
+            PartSpec {
+                title: "effort",
+                absent_flag: "-c model_reasoning_effort",
+                options: efforts,
+                default: 0,
+            },
+            PartSpec {
+                title: "モデル",
+                absent_flag: "--model",
+                options: models,
+                default: 0,
+            },
+            PartSpec {
+                title: "権限 / サンドボックス",
+                absent_flag: "--sandbox",
+                options: permissions,
+                default: 0,
+            },
+            PartSpec {
+                title: "デーモン",
+                absent_flag: "--no-daemon",
+                options: daemon,
+                default: 0,
+            },
+            PartSpec {
+                title: "Web 検索",
+                absent_flag: "--search",
+                options: search,
+                default: 0,
+            },
+        ],
+        warnings: Vec::new(),
+    }
+}
+
+/// 実行環境の `home`・`PATH`・`CLAUDE_CONFIG_DIR` から、指定エージェントの `AgentSpec` を組み立てる
+pub fn spec_for(
+    agent: Agent,
+    home: &Path,
+    path: Option<&OsStr>,
+    claude_config_dir: Option<OsString>,
+) -> AgentSpec {
+    match agent {
+        Agent::Claude => {
+            let found = accounts::find(home, &Defaults::for_this_os(home), path);
+            let note = claude_note(claude_config_dir);
+            claude_spec(&found, &note)
+        }
+        Agent::Agy => {
+            let agy_git = accounts::which(path, "agy-git");
+            let agy = accounts::which(path, "agy");
+            let default_model = accounts::read_agy_default_model(home);
+            agy_spec(agy_git, agy, default_model.as_deref())
+        }
+        Agent::Codex => {
+            let codex_git = accounts::which(path, "codex-git");
+            let codex = accounts::which(path, "codex");
+            let default_model = accounts::read_codex_default_key(home, "model");
+            let default_effort = accounts::read_codex_default_key(home, "model_reasoning_effort");
+            codex_spec(
+                codex_git,
+                codex,
+                default_model.as_deref(),
+                default_effort.as_deref(),
+            )
+        }
+    }
+}
+
+/// 手で打ったモデルの名前を確かめる。だめならわけ。名前の中身 (あるモデルか) は各 CLI が確かめる
+pub fn model_ok(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() {
+        return Err("モデルの名前を入れてください");
+    }
+    if name.starts_with('-') {
+        return Err("- で始まる名前は使えません (CLI が option として読む)");
+    }
+    if name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("空白は使えません");
+    }
+    Ok(())
+}

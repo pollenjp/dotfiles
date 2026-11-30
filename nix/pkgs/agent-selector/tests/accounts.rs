@@ -1,8 +1,8 @@
-//! check: claude-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
+//! check: agent-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
 //!
 //! ## 確かめること
 //!
-//! 選べるアカウントを集める (accounts::find)。一時の家と PATH の偽のコマンドで流す。
+//! 選べる claude アカウントを集める (accounts::find) と、agy・codex の設定ファイルの既定値読み取り。一時の家と PATH の偽のコマンドで流す。
 //!
 //! - 並び: 既定 (Linux は claude-accounts.json の並び、Windows は決まった名前) のあとに、登録を名前の順。既定と同じ名前の登録は 1 つ
 //! - 種類 (登録の mode。既定は subscription) と、PATH の launcher (`claude-<名前>`) と claude。見つからなければ None (選べない)
@@ -10,11 +10,14 @@
 //! - 登録の使えない名前 (規則外・account・selector) は、claude-account と同じく一覧ごと読めない形
 //! - PATH: 相対パス・空の要素は見ない。unix では実行の権限の無いファイル・dir は飛ばす
 //! - 名前の規則 (claude-account と同じ) と、Windows の既定の名前が規則に合うこと
+//! - agy の `~/.gemini/antigravity-cli/settings.json` の `model` 読み取り (BOM・空・壊れた JSON・ファイル無し)
+//! - codex の `~/.codex/config.toml` のトップレベルキー読み取り (BOM・コメント・単一/二重引用符・`[table]` 以降のキーは無視)
 
 mod common;
 
-use claude_selector::accounts::{
-    self, Account, Defaults, Mode, RESERVED, WINDOWS_DEFAULT_ACCOUNTS, find, name_ok, which,
+use agent_selector::accounts::{
+    self, Account, Defaults, Mode, RESERVED, WINDOWS_DEFAULT_ACCOUNTS, find, name_ok,
+    parse_toml_top_string, read_agy_default_model, read_codex_default_key, which,
 };
 use common::TempDir;
 use std::ffi::OsStr;
@@ -197,4 +200,54 @@ fn name_rule() {
         assert!(name_ok(name) && !RESERVED.contains(&name), "{name}");
     }
     assert_eq!(RESERVED, ["account", "selector"]);
+}
+
+#[test]
+fn reads_agy_default_model() {
+    let t = TempDir::new("agy-settings");
+    let home = t.path().join("home");
+    assert_eq!(read_agy_default_model(&home), None);
+    t.write(
+        "home/.gemini/antigravity-cli/settings.json",
+        "\u{feff}{\"model\": \"gemini-4-neon-high\"}\n",
+    );
+    assert_eq!(
+        read_agy_default_model(&home).as_deref(),
+        Some("gemini-4-neon-high")
+    );
+    t.write(
+        "home/.gemini/antigravity-cli/settings.json",
+        "{\"model\": \"  \"}\n",
+    );
+    assert_eq!(read_agy_default_model(&home), None);
+    t.write("home/.gemini/antigravity-cli/settings.json", "{broken");
+    assert_eq!(read_agy_default_model(&home), None);
+}
+
+#[test]
+fn reads_codex_default_toml_keys() {
+    let t = TempDir::new("codex-config");
+    let home = t.path().join("home");
+    assert_eq!(read_codex_default_key(&home, "model"), None);
+
+    t.write(
+        "home/.codex/config.toml",
+        "\u{feff}# comment\nmodel = \"gpt-5.4\" # inline comment\nmodel_reasoning_effort = 'high'\n\n[profiles.fast]\nmodel = \"o3\"\n",
+    );
+    assert_eq!(
+        read_codex_default_key(&home, "model").as_deref(),
+        Some("gpt-5.4")
+    );
+    assert_eq!(
+        read_codex_default_key(&home, "model_reasoning_effort").as_deref(),
+        Some("high")
+    );
+
+    // [section] の中にある model はトップレベルとしては読まない
+    assert_eq!(
+        parse_toml_top_string("[profiles.a]\nmodel = \"gpt-5.4\"\n", "model"),
+        None
+    );
+    assert_eq!(parse_toml_top_string("model = \"\"\n", "model"), None);
+    assert_eq!(parse_toml_top_string("model = 123\n", "model"), None);
 }

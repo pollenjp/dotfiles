@@ -600,11 +600,11 @@ nix flake update dotfiles-private --flake ~/dotfiles   # dotfiles-private の ni
 ### Cargo.lock の既知の脆弱性 (osv-scanner)
 
 dotfiles が build する Rust の道具は、どれも git が追う `Cargo.lock` に書いた版で作る（Windows の runner と runner の手順
-`claude-selector` は cargo の `--locked`、Linux の `pjp-ghq-pull` と `claude-selector` は Nix の `cargoLock.lockFile`）。crate の版は
+`agent-selector` は cargo の `--locked`、Linux の `pjp-ghq-pull` と `agent-selector` は Nix の `cargoLock.lockFile`）。crate の版は
 公開から 7 日以上たったものに限る（cargo には猶予の設定が無い。[pjp-ghq-pull](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)・
 [`win/README.md`「runner を直すとき」](../win/README.md#runner-を直すとき)）ので、flake.lock と同じく、届け出の済んだ脆弱性のある版を
 lock に持ち続けることがある。それを照らすのが [`check-cargo-lock-vulns.sh`](./scripts/check-cargo-lock-vulns.sh) で、git が追う
-`Cargo.lock` の全部（今は `win/runner`・`nix/pkgs/claude-selector`・`nix/pkgs/pjp-ghq-pull`。足した lock も git に入れれば拾う）を
+`Cargo.lock` の全部（今は `win/runner`・`nix/pkgs/agent-selector`・`nix/pkgs/pjp-ghq-pull`。足した lock も git に入れれば拾う）を
 osv-scanner で OSV（RustSec と GitHub の advisory を含む）と照らす（dotfiles-private の ADR 097（`docs/adr/097_cargo_lock_osv_scan_*`））。
 
 ```sh
@@ -639,7 +639,7 @@ crate・今の版・直した版 (Fixed Version)・どの `Cargo.lock` か (Sour
    | --- | --- | --- |
    | `win/runner` | そのディレクトリの `cargo`（`rust-toolchain.toml` の版） | `cargo test --locked`（C のリンカが無ければ `nix shell --inputs-from ../../nix nixpkgs#gcc --command cargo test --locked`）。Windows は CI の `win-runner` |
    | `nix/pkgs/pjp-ghq-pull` | そのディレクトリで `nix develop ../..#pjp-ghq-pull --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.pjp-ghq-pull-test' './nix#checks.x86_64-linux.pjp-ghq-pull-lint'` |
-   | `nix/pkgs/claude-selector` | そのディレクトリで `nix develop ../..#claude-selector --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.claude-selector-test' './nix#checks.x86_64-linux.claude-selector-lint'`。Windows は CI の `win-runner` |
+   | `nix/pkgs/agent-selector` | そのディレクトリで `nix develop ../..#agent-selector --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.agent-selector-test' './nix#checks.x86_64-linux.agent-selector-lint'`。Windows は CI の `win-runner` |
 
 2. **直せないなら受け入れる** — 直した版が無い（unmaintained など）・直した版が猶予の内側にしか無い・直すと semver の major をまたいで
    手が要る、のどれかなら、その `Cargo.lock` と同じディレクトリの `osv-scanner.toml` に、理由と期限をつけて足して PR にする。受け入れるかは
@@ -1342,7 +1342,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | 道具の switch | 止めるもの |
 | --- | --- |
-| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`claude-selector`・abbr / alias の `c`・`cs`・setup の bootstrap-claude-*（7 本）・bootstrap-notion-tokens と mise の claude |
+| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（7 本）・bootstrap-notion-tokens と mise の claude |
 | `dotfiles.herdr.enable` | herdr の包み・ssh 先の agent の固定名の仕組み（`~/.ssh/rc`・見張りの unit・`SetEnv PJP_SSH_CLIENT`）・`~/.config/herdr/config.toml`・abbr / alias の `h*`・Claude Code の herdr の skill |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
@@ -1892,7 +1892,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `pjp-google-ime` (PATH) | `nix/pkgs/pjp-google-ime/` (`wsl.windowsFiles.enable` のマシンだけ。[後述](#windows-側のファイルを配る)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
-| `claude-selector` (PATH) | `nix/pkgs/claude-selector/` (`claude.enable` のマシン。Rust。略語は `cs`。[後述](#アカウントと-option-を矢印キーで選んで起こす-claude-selector)) |
+| `agent-selector` (PATH) | `nix/pkgs/agent-selector/` (`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のマシン。Rust。略語は `c`・`cs`・`a`・`x` と `*-selector`。[後述](#コマンドと-option-を矢印キーで選んで起こす-agent-selector)) |
 | `ntn` (PATH) | `nix/pkgs/ntn/` (全ホスト。Notion の CLI の公式の配布物を版と sha256 で固定したもの。[後述](#ntn-notion-cli-を-nix-で入れる)) |
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
@@ -5126,23 +5126,23 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 - 回す手順: `claude setup-token` で新しい token を出し、1Password の同じ欄の値を替え、同じ呼び名の全部のホストで
   `claude-account set-token <名前>` を打ち、棚卸しを流し直す。古い token を 1 本ずつ取り消す手順は公式の文書に無い（ADR 123 の未決事項）
 
-### アカウントと option を矢印キーで選んで起こす (claude-selector)
+### コマンドと option を矢印キーで選んで起こす (agent-selector)
 
-`c` と `cs`（fish の abbr・bash の alias。中身はどちらも `claude-selector`）は、組み立てる claude のコマンド行をいつも見せ、その項目（アカウントと
-option）を矢印キーで選んで Claude Code を起こす（実体は `nix/pkgs/claude-selector/`。Rust。`claude.enable` のホストの PATH に入る）。
-Windows の PowerShell にも同じ `c`・`cs` があり、同じ crate を runner が作って置く（`win/README.md` の「[claude-selector (cs)](../win/README.md#claude-selector-cs)」）。
-設計は dotfiles-private の ADR 087（`docs/adr/087_claude_selector_*`）と、画面と引数の並びを作り替えた ADR 116
-（`docs/adr/116_claude_selector_command_line_ui_*`）、`c` を `claude-selector` に向けて effort の既定を high にした ADR 131
-（`docs/adr/131_claude_selector_as_c_effort_high_*`）。
+単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
+Windows の PowerShell にも同じ短縮形・別名があり、同じ crate を runner が作って置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
+設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。
 
 ```sh
-c               # 選んで起こす (打ってすぐ Enter で claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions)
-c -c            # c の後ろの引数は、組み立てた引数の後ろにそのまま付く (c "質問" も。cs も同じ)
+agent-selector <claude|agy|codex> [EXTRA_ARGS...]
+c               # = agent-selector claude (cs・claude-selector も同じ)
+a               # = agent-selector agy (agy-selector も同じ。as は /usr/bin/as と衝突するため作らない)
+x               # = agent-selector codex (codex-selector も同じ)
+c -c            # 第 2 引数以降は一切パースせず、起動コマンドの末尾へそのまま透過する
 ```
 
 ```text
-claude-selector   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
+agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
+$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
 
   アカウント
 > claude           (既定)  ~/.claude
@@ -5150,41 +5150,21 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
   claude-work              ~/.claude-work
 ```
 
-| 項目（コマンド行の左から） | 選択肢 (太字が既定) |
-| --- | --- |
-| アカウント | **`claude`**・`claude-<名前>`（既定の personal・work と `claude-account add` の登録。launcher が PATH に無いものは選べない） |
-| effort | low・medium・**high**・xhigh・max |
-| モデル | **claude-opus-5-5**・claude-sonnet-5-5・claude-haiku-5-5・claude-fable-5-2・claude-fable-5-1・手で打つ（別名の `opus` なども） |
-| 権限 | **`--dangerously-skip-permissions`**・`--permission-mode auto`・付けない（ふつうの確認）・`--permission-mode acceptEdits`・`--permission-mode plan` |
-| Remote Control | **付けない**・名前なしで付ける（`--remote-control=`）・名前を付ける（`--remote-control=<名前>`） |
+3 エージェントとも `effort` と `model` の既定は **「付けない」**（CLI 側の設定・既定に任せる）とし、先頭付近に灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）で並べてすぐ選べるようにしている。
 
-- 一番上に見出しとキーの案内、その下にコマンド行、その下に選んでいる項目の名前と選択肢の一覧が出る。打った直後はアカウントの項目を選んでいて、
-  選んでいる項目はコマンド行の中で色が変わる（反転。`NO_COLOR` なら色を付けず、字の前後に `{ }` を付ける）。どの項目も既定に「(既定)」の印が
-  付き、打ってすぐ Enter で既定のまま起こす（`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。起こす引数は
-  コマンド行と同じ effort → モデル → 権限 → Remote Control の並び）。herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、この既定と同じ引数で
-  直に claude を起こす
-- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る。決める
-  操作は無い）、Enter でどの項目からでも今のコマンド行のまま起こし、起こしたコマンド行を端末に残す（Linux は exec で置き換わる。終了コードは
-  Claude Code のもの）。Esc・Ctrl+C でやめる（起こさない。終了コード 130）
-- 付けない値（権限の「付けない」・Remote Control を付けない）は、コマンド行に灰色の括弧（`[--permission-mode]`・`[--remote-control]`）で出る
-  （選べる場所を見せるため。claude には渡さない）。cs の後ろの引数はコマンド行の最後に出る（項目ではない）
-- 字を打つ値（モデルの「手で打つ」・Remote Control の「名前を付ける」）は、その行で Enter を押すと打ち始め、打った字はすぐコマンド行に出る。
-  Enter で決めて一覧へ戻り、もう一度 Enter で起こす（動いてから戻ったときの Enter は、決めた字から打ち直す）。打つ間は Backspace で 1 字・Ctrl+U で
-  全部消し、空で Backspace（か ←）なら一覧へ戻る。Remote Control の名前を空のまま決めると名前なし。名前をまだ打っていない（`<モデル名>`・
-  `<名前>` を見せている）まま Enter を押すと、起こさずにその項目で打ち始める
-- コマンド行は端末の幅で折り返して全部出す（引数の改行などの制御文字は `\n` の形で見せる）。端末の行が足りなければ、一覧はカーソルの行が
-  見える所だけを出す
-- `--remote-control` は `=` で値を閉じる（`--remote-control [name]` は後ろの語を名前として読むので、`c "質問"` の質問を名前に取らせない。空の値は名前なしと同じに読まれる）
-- アカウントの並びは、既定（`~/.local/state/dotfiles/claude-accounts.json`）のあとに登録（`~/.config/claude-accounts/accounts.json`）を
-  名前の順。`~/.claude*` の dir は見ない（`~/.claude_credits` のようにアカウントでないものがある）。一覧が読めなければ上に知らせ、読めた方
-  だけを出す。`claude-<名前>` は PATH の launcher をそのまま起こす（`CLAUDE_CONFIG_DIR`・token は launcher が決める）。`CLAUDE_CONFIG_DIR`
-  が付いた端末では、素の `claude` の行にその値が出る（素の `claude` はそれを受け継ぐ）
-- `selector` はアカウントの名前に使えない（`claude-account add selector` は断り、登録にあれば一覧ごと読めない形。`claude-<名前>` の
-  launcher と `claude-selector` が同じ名前の空間に並ぶため）
-- 端末でなければ（パイプ・`hc exec` など）何もせずに 2 で止まる（`c` も `claude-selector` なので同じ）。選ばずに起こすなら `claude` を直に打つ
-- 選択肢と既定を変えるときは `nix/pkgs/claude-selector/src/choice.rs`。試験は `nix/pkgs/claude-selector/tests/`（キーを並べて画面の
-  中身と起こす argv を見る。flake の checks の `claude-selector-test`・`claude-selector-lint`）。switch せずに端末で試すなら
-  `nix run ./nix#claude-selector -- -c`
+| エージェント | 既定コマンド行 (初期カーソル) | 項目と主な選択肢 (太字が既定) |
+| --- | --- | --- |
+| `claude` (`c`・`cs`・`claude-selector`) | `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (**付けない** / low〜max)・モデル (**付けない** / 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`) |
+| `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (**付けない** (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / 主要 8 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`) |
+| `codex` (`x`・`codex-selector`) | `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (**付けない** / `-c model_reasoning_effort="<値>"` (low〜xhigh))・モデル (**付けない** (`~/.codex/config.toml` の既定を表示) / `-m` 主要 4 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`) |
+
+- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、Enter でどの項目からでも今のコマンド行のまま起こす（Linux は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
+- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数はコマンド行の末尾に出る（項目ではない）。`-h`/`--help`・`-V`/`--version` は第 1 引数のときだけ解釈する
+- 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`）のまま Enter を押すと、起こさずにその項目の入力へ移る
+- herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --dangerously-skip-permissions`）で直に `claude` を起こす
+- `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
+- 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
+- 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
 
 ### private な skill 置き場 (claude-skills)
 
@@ -5812,7 +5792,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
   - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `herdr` / `hc` skill
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
-  - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a` は `agy-git --dangerously-skip-permissions --remote-control` を呼ぶ
+  - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
   - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）
@@ -5825,7 +5805,7 @@ OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言�
 - `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
 - `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `herdr` / `hc` skill
 - `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト
-- `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x` は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ
+- `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` のみを部分管理（他設定を保持、変更時のみ退避）

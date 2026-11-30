@@ -94,7 +94,7 @@ ADR 117 (`docs/adr/117_win_runner_exe_release_*`)。
 | 形 | 使う PC | gh | Build Tools と rustup | clone | ホストの値 |
 | --- | --- | --- | --- | --- | --- |
 | 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、private な repo を使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/dotfiles.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
-| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・claude-selector (cs) を作る・ハブと子の道具を手元で作る (nix/pkgs/pjp-tools を直して試す。[ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools)) PC | 既定と同じ | 入れる | 既定と同じ | 既定と同じ |
+| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (c / cs / a / x) を作る・ハブと子の道具を手元で作る (nix/pkgs/pjp-tools を直して試す。[ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools)) PC | 既定と同じ | 入れる | 既定と同じ | 既定と同じ |
 | `-Private` | private な repo (dotfiles-private・claude-skills) を使う PC (ホストの値の `privateRepos` が on のもの。[ホストの値](#ホストの値)) | 入れて、個人の gh のアカウントで github.com にログインする | 入れる (`-Rust` を含む。claude-skills の道具を cargo で作るため) | dotfiles・dotfiles-private・claude-skills を gh の資格情報で (origin は WSL と同じ ssh の URL) | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
 
 - bootstrap はホストの値を読まない (clone する前に流すので)。どの形で流すかは、人がこの表で決める。runner の手順 `bootstrap` (`-Check` で確かめる
@@ -550,7 +550,7 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 - **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (5 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
   `pjp-mark.exe`・`pjp-pack.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
   (`<64 字の 16 進>  pjp-tools-windows-x86_64.zip`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、REST API は呼ばない
-- **置き場**: 使う exe は `%LOCALAPPDATA%\dotfiles\bin\` (claude-selector・claude-<名前> と同じ。置き場をユーザーの PATH の末尾に足す)。key ごとの写しは
+- **置き場**: 使う exe は `%LOCALAPPDATA%\dotfiles\bin\` (agent-selector・claude-<名前>・agy-git・codex-git と同じ。置き場をユーザーの PATH の末尾に足す)。key ごとの写しは
   `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、5 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・5 つの exe の sha256 の行) を置く。
   印は写しの `pjp.exe --version` が `key=<key>` を名乗るのを確かめてから付け、写しの exe を替えたら効かない (落とし直す)。新しい方 (印の時刻) から、
   今の key を含めて 3 つの key の写しを残し、ほかは消す
@@ -878,8 +878,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る (Windows だけ) |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る (Windows だけ) |
+| 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) を、Linux と同じ crate (`nix/pkgs/agent-selector`) から runner の toolchain で `cargo build` し、`%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置いてユーザーの PATH に足す。旧 `claude-selector.exe` と控えも掃除する (check と dry-run は cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る (Windows だけ) |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
-| 99 | `claude-selector` | claude-selector (略語 `cs`。claude のアカウントと option を矢印キーで選んで Claude Code を起こす) を、Linux と同じ crate (`nix/pkgs/claude-selector`) から runner の toolchain で `cargo build` し、`%LOCALAPPDATA%\dotfiles\bin\claude-selector.exe` に置いてユーザーの PATH に足す。crate の元か toolchain が変わったときだけ作り直す (check と dry-run は cargo を打たない。[後述](#claude-selector-cs)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
 | 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
@@ -945,7 +945,7 @@ gate が違うと、試験が落ちる
   依存も。cargo には猶予の設定が無いので、作り直したら crates.io の公開日時を見て、新しすぎる版は `cargo update -p <名前> --precise <前の版>` で
   下げる)。C のコンパイラが要る crate と HTTP の crate は足さない。serde_json の `preserve_order` は足さない (foldhash を引き、`Map` の並びを crate
   全体で変える)
-- `Cargo.lock` (runner と claude-selector の) の版に届け出の済んだ脆弱性が無いかは、CI の `cargo-lock-vulns`
+- `Cargo.lock` (runner と agent-selector の) の版に届け出の済んだ脆弱性が無いかは、CI の `cargo-lock-vulns`
   ([`.github/workflows/cargo-lock-vulns.yml`](../.github/workflows/cargo-lock-vulns.yml)) が PR と毎朝照らす。落ちたときの直し方 (直した版へ上げる・
   理由と期限をつけて受け入れる) は [`nix/README.md`「Cargo.lock の既知の脆弱性 (osv-scanner)」](../nix/README.md#cargolock-の既知の脆弱性-osv-scanner)
 - `manifest.toml` の書き方の決まりを変えるときは、`nix/lib/windows-files.nix` と `runner/src/manifest.rs` の両方を直す (CI が突き合わせる)
@@ -1399,49 +1399,31 @@ dotfiles apply --steps claude-accounts
 `windowsClaudeAccounts = false` にしても、作ったものは消さない (runner が見なくなるだけ)。外すなら:
 
 - `%LOCALAPPDATA%\dotfiles\bin\claude-*.exe` (`claude-account.exe` も) を消し、ユーザーの PATH から `%LOCALAPPDATA%\dotfiles\bin` を外す
-  (`rundll32 sysdm.cpl,EditEnvironmentVariables` の「ユーザー環境変数」の Path)。`claude-selector.exe` は手順 `claude-selector` のもの
-  (`windowsClaudeCode` で on/off。[claude-selector (cs)](#claude-selector-cs)) なので、cs を使い続けるなら残し、PATH も外さない
+  (`rundll32 sysdm.cpl,EditEnvironmentVariables` の「ユーザー環境変数」の Path)。`agent-selector.exe` は手順 `agent-selector` のもの
+  (`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれかで on。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) なので、使い続けるなら残し、PATH も外さない
 - `~/.claude-<名前>` を消すと、そのアカウントのログインも消える。中の junction は `cmd /c rmdir` で外し (先は消えない)、Windows PowerShell 5.1 の
   `Remove-Item -Recurse` を junction に打たない (先の中身まで消すことがある)
 
-### claude-selector (cs)
+### agent-selector (c / cs / a / x)
 
-`c` と `cs` (PowerShell の function と略語。中身はどちらも `claude-selector`) は、組み立てる claude のコマンド行をいつも見せ、その項目 (アカウントと
-option) を矢印キーで選んで Claude Code を起こす。Linux の `c`・`cs` と同じ crate (`nix/pkgs/claude-selector`) の同じ画面で、選べるもの・既定・キーは
-nix/README.md の「[アカウントと option を矢印キーで選んで起こす (claude-selector)](../nix/README.md#アカウントと-option-を矢印キーで選んで起こす-claude-selector)」
-と同じ。設計は dotfiles-private の ADR 087 (`docs/adr/087_claude_selector_*`) と、画面と引数の並びを作り替えた ADR 116
-(`docs/adr/116_claude_selector_command_line_ui_*`)、`c` を `claude-selector` に向けて effort の既定を high にした ADR 131
-(`docs/adr/131_claude_selector_as_c_effort_high_*`)。
+単一バイナリ `agent-selector.exe` と、PowerShell の function・略語 (`c`・`cs`・`claude-selector` = `agent-selector claude`、`a`・`agy-selector` = `agent-selector agy`、`x`・`codex-selector` = `agent-selector codex`) は、組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで Claude Code・Antigravity CLI・Codex CLI を起こす。Linux と同じ crate (`nix/pkgs/agent-selector`) の同じ画面で、選べるもの・既定・キーは nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」と同じ。設計は dotfiles-private の ADR 132 (`docs/adr/132_agent_selector_*`。前身は ADR 087・116・131)。
 
 ```powershell
-dotfiles check --steps claude-selector     # 置いた exe が今の元のものか (cargo を打たない。何も書かない)
-dotfiles apply --steps claude-selector     # 作って置く (初めては crossterm などの依存も作るので 1 分ほど)
+dotfiles check --steps agent-selector      # 置いた exe が今の元のものか・旧 claude-selector の残りがあるか (cargo を打たない)
+dotfiles apply --steps agent-selector      # 作って置き、旧 claude-selector.exe と控えを掃除する
 # 初めて PATH に足した後は、新しい PowerShell で (herdr-app の中の端末なら herdr-app を上げ直してから)
-c                                          # 選んで起こす (cs も同じ)。c -c・c "質問" の後ろの引数は、組み立てた引数の後ろにそのまま付く
+c                                          # claude (cs・claude-selector も同じ)
+a                                          # agy (agy-selector も同じ。as は作らない)
+x                                          # codex (codex-selector も同じ)
 ```
 
-- runner の手順 `claude-selector` (order 99。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す。on/off は
-  `windowsClaudeCode`) が、clone の `nix/pkgs/claude-selector` を runner と同じ toolchain (`runner/rust-toolchain.toml` の版を
-  `RUSTUP_TOOLCHAIN` に付ける) で `cargo build --release --locked` し (置き場は crate の `target\`)、`%LOCALAPPDATA%\dotfiles\bin\claude-selector.exe`
-  に置いて、置き場をユーザーの PATH の末尾に足す (claude-<名前>.exe と同じ置き場。動いていれば退けてから置く)
-- 作り直すかは、crate の元 (`Cargo.toml`・`Cargo.lock`・`src\` の下の全部) と toolchain の版の SHA-256 を、置いた exe の SHA-256 と組で
-  `%LOCALAPPDATA%\dotfiles\state\claude-selector.built.json` に控えて決める。元・toolchain・置いた exe のどれかが変わっていれば、`dotfiles check` が
-  「作り直して置く」と出し、`dotfiles apply` が作り直す。作れなければ (cargo が落ちた) この手順だけが落ち、置いてある exe と控えはそのまま
-- cargo が無いホスト (Build Tools と rustup を入れない minimum の PC。runner は配った exe で動く) では、作り直しが要っても作らず、`·` で
-  「cs を使うなら `Install-Bootstrap.ps1 -Rust` で Build Tools と rustup を入れる」と知らせる (PATH にも触らない。置いてある exe が今の元のものなら ✔)。
-  cs の exe も runner と同じ Release で配るのは、後続の PR (dotfiles-private の ADR 117)
-- claude-<名前>.exe・claude-account.exe と違って runner の exe の写しにしないのは、画面の crate (crossterm とその依存) を runner に入れず、
-  selector の `Cargo.lock` を Linux の Nix と同じ 1 つにするため。`claude-accounts` の外に置くのは、`windowsClaudeAccounts` が
-  off のホストでも素の `claude` を選んで起こせるようにするため
-- アカウントの並びは、既定 (`personal`・`work`。runner の `claude-accounts` と同じ。試験が突き合わせる) のあとに `claude-account` の登録
-  (`%USERPROFILE%\.config\claude-accounts\accounts.json`) を名前の順。launcher (`claude-<名前>.exe`) が PATH に無いアカウントは選べない
-  (`windowsClaudeAccounts` が off のホストでは、素の `claude` だけを選べる)
-- 起こすときは、選んだ `claude.exe` か `claude-<名前>.exe` (launcher) を子 process で起こして待ち、その終了コードで終わる (Windows に exec が
-  無いため。launcher と同じ)。Ctrl+C は Claude Code に任せ、claude-selector は受け流すだけで、自分だけが先に落ちない。選ぶ画面の Esc・Ctrl+C は
-  何も起こさずに 130 で終わる
+- runner の手順 `agent-selector` (order 99。Windows にしか無い手順。on/off は `windowsClaudeCode` か `windowsAgy` か `windowsCodex`) が、clone の `nix/pkgs/agent-selector` を runner と同じ toolchain (`runner/rust-toolchain.toml` の版を `RUSTUP_TOOLCHAIN` に付ける) で `cargo build --release --locked` し (置き場は crate の `target\`)、`%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置いて、置き場をユーザーの PATH の末尾に足す (動いていれば退けてから置く)
+- 既存ホストに残っている旧 `%LOCALAPPDATA%\dotfiles\bin\claude-selector.exe` と `%LOCALAPPDATA%\dotfiles\state\claude-selector.built.json` は、`agent-selector.exe` を配置したあとに `apply` で掃除する (`cargo` 不在や build 失敗で新 exe を置けなかったときは旧ファイルを残す)
+- 作り直すかは、crate の元 (`Cargo.toml`・`Cargo.lock`・`src\` の下の全部) と toolchain の版の SHA-256 を、置いた exe の SHA-256 と組で `%LOCALAPPDATA%\dotfiles\state\agent-selector.built.json` に控えて決める
+- cargo が無いホスト (Build Tools と rustup を入れない minimum の PC) では、作り直しが要っても作らず、`·` で `Install-Bootstrap.ps1 -Rust` を案内する (PATH や旧ファイルにも触らない)
+- 起こすときは、選んだ `claude.exe`・`claude-<名前>.exe`・`agy-git.exe`・`agy.exe`・`codex-git.exe`・`codex.exe` を子 process で起こして待ち、その終了コードで終わる。Ctrl+C は子プロセスに任せ、agent-selector は受け流すだけで、自分だけが先に落ちない。選ぶ画面の Esc・Ctrl+C は何も起こさずに 130 で終わる
 - 見せるコマンド行は PowerShell の書き方で囲む (`'質問 です'`)。起こすのは argv のままなので、引用は見せるためだけ
-- `selector` はアカウントの名前に使えない (`claude-account add selector` は断る。`claude-<名前>.exe` の launcher が `claude-selector.exe` を
-  上書きするため)
+- `selector` は claude のアカウント名に使えない (`claude-account add selector` は断る)
 
 ### git の設定
 
@@ -1886,10 +1868,10 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
      消す (ファイル・symlink・junction が残っていれば消さずに知らせる)。`git worktree prune` は打たない (repo の全部の worktree に効くため)
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
      WSL・SSH の先の machine の space でも同じに動く (git はその machine で打つ)
-- `Shift+G` で起動するのは、`c` (claude-selector) で打ってすぐ Enter したときと同じ引数の claude
-  (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
+- `Shift+G` で起動するのは、`c` (`agent-selector claude`) で打ってすぐ Enter したときと同じ引数の claude
+  (`claude --dangerously-skip-permissions`。effort・model・Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
   argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
-  端末のエラーを出し、shell が残る。selector の既定 (`nix/pkgs/claude-selector/src/choice.rs`) を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる
+  端末のエラーを出し、shell が残る。selector の既定 (`nix/pkgs/agent-selector/src/choice.rs` の `CLAUDE_DEFAULT_ARGS`) を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる
   (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)
 - 書き足し方: repo の `herdr-app/keys.json` (herdr-app の keys.json と同じ形で、dotfiles が持つキーだけ) を、herdr-app の home の `keys.json` に足す。
   ほかのキー・section と順は残し、キーの順を見ずに同じなら書かない。書いたキーは `%LOCALAPPDATA%\dotfiles\state\herdr-app-keys.applied.json` に記録し、
@@ -2524,8 +2506,13 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `hreload` | `herdr server reload-config` |
 | `hsvstop` | `herdr server stop` |
 | `hr` | `herdr --remote` (`hr <ssh-target>`。SSH 越しに別のマシンの herdr server へ attach する) |
-| `c` | `claude-selector` (Claude Code。claude のアカウントと option を矢印キーで選んでから起こす。打ってすぐ Enter で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。runner の手順 `claude-selector` が置く exe。[claude-selector (cs)](#claude-selector-cs)) |
-| `cs` | `claude-selector` (`c` と同じ) |
+| `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
+| `cs` | `agent-selector claude` (`c` と同じ) |
+| `claude-selector` | `agent-selector claude` (`c` と同じ) |
+| `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --dangerously-skip-permissions`) |
+| `agy-selector` | `agent-selector agy` (`a` と同じ) |
+| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
+| `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
 叩くのは Windows に入れた `herdr.exe` (WinGet の `Herdr.Herdr`) で、WSL の herdr とは
 別の server (session を共有しない)。`c` が起こすのも Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。

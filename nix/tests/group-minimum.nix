@@ -120,16 +120,20 @@ let
       ok =
         !(hasFile minimumPort ".config/cc-pages/config.toml") && !(hasUnit minimumPort "cc-pages.service");
     }
-    (noneOf "minimum の外の package (herdr・ntn・codex・herdr-core・pjp-agent-link・claude-account)" (
-      builtins.filter (hasPackage minimum) [
-        "herdr"
-        "ntn"
-        "codex"
-        "herdr-core"
-        "pjp-agent-link"
-        "claude-account"
-      ]
-    ))
+    (noneOf
+      "minimum の外の package (herdr・ntn・codex・herdr-core・pjp-agent-link・claude-account・agent-selector)"
+      (
+        builtins.filter (hasPackage minimum) [
+          "herdr"
+          "ntn"
+          "codex"
+          "herdr-core"
+          "pjp-agent-link"
+          "claude-account"
+          "agent-selector"
+        ]
+      )
+    )
     (noneOf "cc-pages・pjp-agent-link-watch の unit" (
       builtins.filter (hasUnit minimum) [
         "cc-pages.service"
@@ -172,8 +176,11 @@ let
     (snapshot "files" (files minimum))
     (snapshot "units" (units minimum))
     {
-      name = "minimum-claude には ~/.claude/CLAUDE.md と claude-account (claude-personal) がある";
-      ok = hasFile minimumClaude ".claude/CLAUDE.md" && hasPackage minimumClaude "claude-account";
+      name = "minimum-claude には ~/.claude/CLAUDE.md と claude-account (claude-personal)・agent-selector がある";
+      ok =
+        hasFile minimumClaude ".claude/CLAUDE.md"
+        && hasPackage minimumClaude "claude-account"
+        && hasPackage minimumClaude "agent-selector";
     }
     {
       name = "minimum-claude に herdr の skill・herdr・cc-pages・ntn・claude-skills の手順は入らない";
