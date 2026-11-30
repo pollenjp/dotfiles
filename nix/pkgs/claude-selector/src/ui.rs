@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! claude-selector   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-//! $ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
+//! $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
 //!
 //!   アカウント
 //! > claude           (既定)  ~/.claude

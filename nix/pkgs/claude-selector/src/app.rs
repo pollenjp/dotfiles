@@ -18,7 +18,7 @@ pub fn main() -> i32 {
     let extra: Vec<OsString> = std::env::args_os().skip(1).collect();
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         eprintln!(
-            "claude-selector: 端末で打ってください (矢印キーで選ぶ画面を出すので、入力と出力が端末のときだけ動きます)。選ばずに起こすなら c を打ちます。"
+            "claude-selector: 端末で打ってください (矢印キーで選ぶ画面を出すので、入力と出力が端末のときだけ動きます)。選ばずに起こすなら claude を直に打ちます (c も cs も claude-selector)。"
         );
         return 2;
     }

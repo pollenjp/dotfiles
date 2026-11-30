@@ -1406,17 +1406,18 @@ dotfiles apply --steps claude-accounts
 
 ### claude-selector (cs)
 
-`cs` (PowerShell の function と略語。中身は `claude-selector`) は、組み立てる claude のコマンド行をいつも見せ、その項目 (アカウントと option) を
-矢印キーで選んで Claude Code を起こす。Linux の `cs` と同じ crate (`nix/pkgs/claude-selector`) の同じ画面で、選べるもの・既定・キーは
+`c` と `cs` (PowerShell の function と略語。中身はどちらも `claude-selector`) は、組み立てる claude のコマンド行をいつも見せ、その項目 (アカウントと
+option) を矢印キーで選んで Claude Code を起こす。Linux の `c`・`cs` と同じ crate (`nix/pkgs/claude-selector`) の同じ画面で、選べるもの・既定・キーは
 nix/README.md の「[アカウントと option を矢印キーで選んで起こす (claude-selector)](../nix/README.md#アカウントと-option-を矢印キーで選んで起こす-claude-selector)」
 と同じ。設計は dotfiles-private の ADR 087 (`docs/adr/087_claude_selector_*`) と、画面と引数の並びを作り替えた ADR 116
-(`docs/adr/116_claude_selector_command_line_ui_*`)。
+(`docs/adr/116_claude_selector_command_line_ui_*`)、`c` を `claude-selector` に向けて effort の既定を high にした ADR 131
+(`docs/adr/131_claude_selector_as_c_effort_high_*`)。
 
 ```powershell
 dotfiles check --steps claude-selector     # 置いた exe が今の元のものか (cargo を打たない。何も書かない)
 dotfiles apply --steps claude-selector     # 作って置く (初めては crossterm などの依存も作るので 1 分ほど)
 # 初めて PATH に足した後は、新しい PowerShell で (herdr-app の中の端末なら herdr-app を上げ直してから)
-cs                                         # 選んで起こす。cs -c・cs "質問" の後ろの引数は、組み立てた引数の後ろにそのまま付く
+c                                          # 選んで起こす (cs も同じ)。c -c・c "質問" の後ろの引数は、組み立てた引数の後ろにそのまま付く
 ```
 
 - runner の手順 `claude-selector` (order 99。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す。on/off は
@@ -1885,10 +1886,11 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
      消す (ファイル・symlink・junction が残っていれば消さずに知らせる)。`git worktree prune` は打たない (repo の全部の worktree に効くため)
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
      WSL・SSH の先の machine の space でも同じに動く (git はその machine で打つ)
-- `Shift+G` で起動するのは `c` と同じ引数の claude (`claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=`)。
-  `c` は fish では abbr、bash では alias で、herdr-app が argv で起こすときに広がるとは限らないので、中身を並べている。machine の space でも同じ argv で、
-  claude が PATH に無ければ herdr-app が端末のエラーを出し、shell が残る。`c` を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる (runner の試験
-  `claude_argv_matches_c` が、fish・bash・PowerShell の `c` と突き合わせる)
+- `Shift+G` で起動するのは、`c` (claude-selector) で打ってすぐ Enter したときと同じ引数の claude
+  (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
+  argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
+  端末のエラーを出し、shell が残る。selector の既定 (`nix/pkgs/claude-selector/src/choice.rs`) を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる
+  (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)
 - 書き足し方: repo の `herdr-app/keys.json` (herdr-app の keys.json と同じ形で、dotfiles が持つキーだけ) を、herdr-app の home の `keys.json` に足す。
   ほかのキー・section と順は残し、キーの順を見ずに同じなら書かない。書いたキーは `%LOCALAPPDATA%\dotfiles\state\herdr-app-keys.applied.json` に記録し、
   repo から消したキーは、今の値が記録どおりなら外す (空になった section も外す)。dotfiles が書いた値でないキー (herdr-app の既定・手で書いた値) と、
@@ -2522,11 +2524,11 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `hreload` | `herdr server reload-config` |
 | `hsvstop` | `herdr server stop` |
 | `hr` | `herdr --remote` (`hr <ssh-target>`。SSH 越しに別のマシンの herdr server へ attach する) |
-| `c` | `claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=` (Claude Code。Remote Control を有効にして起動する。末尾の `=` は、後ろに続く語をセッションの名前として取らせないため) |
-| `cs` | `claude-selector` (claude のアカウントと option を矢印キーで選んでから起こす。runner の手順 `claude-selector` が置く exe。[claude-selector (cs)](#claude-selector-cs)) |
+| `c` | `claude-selector` (Claude Code。claude のアカウントと option を矢印キーで選んでから起こす。打ってすぐ Enter で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。runner の手順 `claude-selector` が置く exe。[claude-selector (cs)](#claude-selector-cs)) |
+| `cs` | `claude-selector` (`c` と同じ) |
 
 叩くのは Windows に入れた `herdr.exe` (WinGet の `Herdr.Herdr`) で、WSL の herdr とは
-別の server (session を共有しない)。`c` も Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
+別の server (session を共有しない)。`c` が起こすのも Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
 dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの。
 
 ### cdrepo (ghq の repo を選んで移る)
@@ -4829,7 +4831,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 ## Claude Code
 
 `claude-code/Install-ClaudeCode.ps1` は、Claude Code を winget の `Anthropic.ClaudeCode` (portable の `claude.exe` 1 つ。管理者は要らない。
-x64 と arm64) で入れ、版を `-Version` の既定値 (今は `2.1.330`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。PowerShell の `c` が
+x64 と arm64) で入れ、版を `-Version` の既定値 (今は `2.1.330`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。PowerShell の `c` (claude-selector) が
 起動する `claude.exe` はこれ ([PowerShell](#powershell))。WSL の claude は mise の `claude@latest` (猶予 1 日) で、別のもの。
 
 - winget で入れた Claude Code は自分では上がらない (公式。`claude update` は何もしない)。版は dotfiles が決める

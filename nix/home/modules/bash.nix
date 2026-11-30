@@ -216,13 +216,10 @@ in
       #########################
       # Claude Code
       #########################
-      # 何をするか・末尾の --remote-control に = で空の値を渡す理由・以前の c (c-func) のことは
-      # fish.nix の同じ節に書いてある。
-      # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function と略語の表と
-      # win/herdr-app/mods/pjp-prefix/main.js の CLAUDE (herdr-app で Claude Code を起こす argv) の 4 つをそろえる。
-      c = "claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=";
-      # claude のアカウントと option を矢印キーで選んで起こす claude-selector の略語。何をするかは fish.nix の同じ節に
-      # 書いてある。直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function と略語の表の 3 つをそろえる。
+      # c と cs はどちらも、claude のアカウントと option を矢印キーで選んで起こす claude-selector。何をするか・以前の c の
+      # ことは fish.nix の同じ節に書いてある。直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function と
+      # 略語の表の 3 つをそろえる。
+      c = "claude-selector";
       cs = "claude-selector";
     }
     # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く
