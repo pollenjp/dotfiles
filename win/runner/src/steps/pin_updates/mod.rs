@@ -72,7 +72,7 @@ pub const LIMIT_SECS: u64 = 60;
 const AUTH_SECS: u64 = 30;
 
 /// 新しい版があるときの見出し (WSL と同じ字)
-pub const HEADING: &str = "Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める";
+pub const HEADING: &str = "Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める";
 /// herdr-app に見送っていない新しい版があるときに、続きの行の末尾に添える keys.json の注意 (WSL と同じ字。dotfiles-private の
 /// docs/adr/075_win_herdr_app_keys_upgrade_notice_*)
 pub const KEYS_NOTE: [&str; 2] = [
