@@ -31,9 +31,9 @@
 // props.image (ハブは渡さない): 図の節 (panel.json の sections の type "image" の 1 つ) がオブジェクトで来たら、その図だけを出す
 //   小窓になる (panel の図のクリックで、この mod が自分を開くときに渡す。下の「図の大きさと、大きく見る小窓」)。
 //
-// 題の貼り付け: 開いたトグル (節のカード・Q&A の項目・木のチケットの行) の題は、中身が一覧に残る間、一覧の上端に貼り付く (入れ子は親の題の
-//   下に段で並び、中身が流れ切ると次の題に押し上げられる)。貼り付いた題も押して畳め (畳むと、その題が貼り付いていた所まで送り戻す)、× と ID を
-//   写すボタンと開け閉めのボタン (下の「開け閉めの覚え」) も効く。スクロールの位置は mod が持ち (on_scroll_wheel とつまみ)、題の位置は
+// 題の貼り付け: 開いたトグル (節のカード・Q&A の項目・木の畳める行・flow と一覧の畳める行) の題は、中身が一覧に残る間、一覧の上端に貼り付く
+//   (入れ子は親の題の下に段で並び、中身が流れ切ると次の題に押し上げられる)。貼り付いた題も押して畳め (畳むと、その題が貼り付いていた所まで送り戻す)、
+//   × と ID を写すボタンと開け閉めのボタン (下の「開け閉めの覚え」) も効く。スクロールの位置は mod が持ち (on_scroll_wheel とつまみ)、題の位置は
 //   on_size_change で測った高さの和で決める。
 //
 // リンク: markdown の文 (markdown の節の text と、問いの body) の [字](URL)・<URL>・素の URL は、TextView がリンクにする (色・下線・
@@ -71,34 +71,43 @@
 // チケットと PR の一覧 (type "tickets"・"prs"): ハブが panel.json に書いた行を、そのまま 1 行ずつ出す (mod から gh や Notion を引かない)。
 //   行の形: tickets は { id: "TKT-n", title, url: "https://app.notion.com/p/…", status: "In Progress", note }、
 //   prs は { id: "dotfiles#251", title, url: "https://github.com/pollenjp/dotfiles/pull/251", state: "open", ci: "pass", note }。
-//   上の段に ID・状態の札・題を並べ (入らなければ札や題が次の段へ回り、長い ID と題は縮んで折り返す)、note (一言) はその下に小さく出す。
+//   上の段に ID・状態の札・題を並べ (入らなければ札や題が次の段へ回り、長い ID と題は縮んで折り返す)、note (一言。空白だけを除く) はその下に小さく出す。
 //   ID (accent の色) と題は下線つきで、押すと url を開く (リンクと同じく http と https だけ。ダブルクリックの 2 回目は数えない。url が無い・
 //   ほかの scheme なら下線の無い押せない字で出す)。tickets の行は、ID の右に ID を写すボタンを出す (下の「ID を写すボタン」)。
+//   note (空白だけを除く) がある行は、頭に開け閉めの印 (▸・▾) を出し、押すと note を開け閉めできる (節内に畳める行が 1 つでもあれば、畳めない行も
+//   印の欄の幅だけ左を空けて頭をそろえる)。初めて出る行は、tickets が Done・Canceled (Cancelled も)、prs が merged・closed の済んだ行を畳み、
+//   ほかは開く (済んだ行は小さな字と薄い色で出し、畳んだ間は 1 行に収める。下の「済んだもの」と「開け閉めの覚え」)。
 //   status の札: Todo は muted・In Progress は working・In Review は accent・Done は ok (緑)・Canceled は dim・Blocked は blocked (赤)。
 //   state の札: open は ok (緑)・draft は muted・merged は ansi5 (紫)・closed は blocked (赤)。ci の札: pass は「CI ✓」(緑)・fail は
 //   「CI ✗」(赤)・pending は「CI …」(working)。どれも大文字小文字を問わず、知らない値は muted の札に字のまま (ci は「CI <値>」) 出し、
 //   無い・空なら札を出さない。rows が空なら「(行はありません)」と出す。
+//
+// 進み具合 (type "flow"): 行の形は { id (省いてよい), label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }。
+//   steps が 1 つ以上ある行は、頭に開け閉めの印 (▸・▾) を出し、頭の行を押すと steps を開け閉めできる (節内に畳める行が 1 つでもあれば、畳めない行も
+//   印の欄の幅だけ左を空けて頭をそろえる)。初めて出る行は、steps が 1 つ以上あって全部 done の済んだ行を畳み、ほかは開く (済んだ行は小さな字と薄い色で
+//   出し、畳んだ間は 1 行に収める。下の「済んだもの」と「開け閉めの覚え」)。
 //
 // チケット・進み具合・PR の木 (type "work"): チケットの下に、そのチケットの進み具合 (段) と PR・子のチケットを 1 段下げて並べる木。
 //   ハブはまとめのペインの一番上に置く (mod は節を並べ替えず、panel.json の順のまま出す)。行はハブが panel.json に書いたものを、そのまま
 //   出す (mod から gh や Notion を引かない)。行の形:
 //     { kind, id, title, url, status, state, ci, who, note, steps: [{ label, state, answer }], children: [<行>…], related }
 //   - kind: "ticket" | "pr" | "item"。無い・空なら "ticket"。大文字小文字を問わず、知らない値は "item" と同じに出す。id は ticket が
-//     "TKT-n"・"WRK-TKT-n"、pr が "<repo>#<番号>" で、item は無くてよい。ticket の id は開け閉めを覚える鍵にもなる。
+//     "TKT-n"・"WRK-TKT-n"、pr が "<repo>#<番号>" で、item は無くてよい。id は開け閉めを覚える鍵にもなる。
 //   - 上の段に、開け閉めの印の欄 (▸・▾)・ID (ticket の行は、その右に ID を写すボタン。下の「ID を写すボタン」)・状態の札・題・who の札
 //     (誰が・どこで。例 "子 C · example-wsl/t6v"。ハブの行は "ハブ") を並べ、
 //     入らなければ札や題が次の段へ回る (長い ID・題・who は縮んで折り返す)。その下に steps の段 (flow の段と同じ札と ›。active は点滅。
-//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」)、その下に note (一言。小さく)、その下に children を
-//     1 段下げて出す。ID と題は url を開く (一覧の行と同じく http と https だけ。
+//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」)、その下に note (一言。小さく。空白だけを除く)、その下に
+//     children を 1 段下げて出す。ID と題は url を開く (一覧の行と同じく http と https だけ。
 //     ダブルクリックの 2 回目は数えない)。ID の無い行 (item など) は題を太字にする。
 //   - 札: ticket は status (色は tickets の行と同じ)、pr は state と ci (prs の行と同じ)。item には状態の札を出さない。who は枠だけの muted
 //     の札。id・url・status・state・ci・who が無い・空なら、そのリンク・札を出さない (子がチケットを切る前の行など)。
 //   - 字下げ: 根の行から 1 段ずつ下げ、3 段まで (4 段目からは 3 段目と同じ字下げで、線も引かない)。字下げには、親の印の欄のまん中に
 //     縦の線を引き、子の行の印の欄へ短い横の線を出す (最後の子で縦の線を止める。色は theme の border)。
-//   - 開け閉め: steps か children を持つ ticket の行の印の欄に ▸ (畳んである)・▾ (開いている) を出し、押すと開け閉めする (ダブルクリック
-//     の 2 回目は数えない)。初めて出る行は、status が Done か Canceled (大文字小文字を問わない。Cancelled も) で、下 (自分の steps と、深さを
-//     問わず children) に動いているもの (state が active か blocked の段・state が open か draft の PR) が無い行を畳み、ほかは開く
-//     (畳む行は済んだチケットの行で、小さな字で 1 行に出す。下の「済んだもの」)。
+//   - 開け閉め: steps・children・note (空白だけを除く) のどれかを持つ行 (ticket・pr・item・知らない kind すべて) の印の欄に ▸ (畳んである)・
+//     ▾ (開いている) を出し、押すと開け閉めする (ダブルクリックの 2 回目は数えない)。下に中身が無い 1 行だけの行には印を出さない。初めて出る行は、
+//     済んだ行 (下 (自分の steps と、深さを問わず children) に動いているもの (state が active か blocked の段・state が open か draft の PR) が無く、
+//     ticket は status が Done か Canceled (大文字小文字を問わない。Cancelled も)、pr は state が merged か closed、item は steps が 1 つ以上あって
+//     全部 done の行) を畳み、ほかは開く (畳んだ済んだ行は、小さな字で 1 行に出す。下の「済んだもの」)。
 //     段の state は段の札と同じく字のまま比べる ("Active" は動いているとみない)。畳んだ行は上の段だけを出し、その後ろに、下 (深さを
 //     問わず) の PR の数を state ごとに足す (例「PR 3 本 merged」「PR 2 本 merged・1 本 closed」。open・draft・merged・closed の順で、
 //     知らない state は出てきた順に字のまま、state の無い PR は数だけ。大文字小文字の違う同じ state は 1 つに数え、初めに出てきた字で
@@ -199,20 +208,24 @@
 //   その段の answer を外し、state を done にして書く (mod がその印を外す)。印のファイルは書き換えない。この「段の answer:」の字の無い mod は
 //   answer を読まず、段を押せないだけ (answer を書いても害は無い)。
 //
-// 済んだもの: ハブが panel.json に残す済んだもの (チケット・進み具合・PR の木の済んだ行と done の段・ハブが done を書いた節) は、消さずに、字を
-//   小さく・色を薄く・間を詰めて出し、チケットの行と節は初めから畳む。出す・出さないは変えず、見た目だけを変える。
-//   - 済んだ行 (type "work" の木の行): 下 (自分の steps と、深さを問わず children) に動いているもの (上の「チケット・進み具合・PR の木」の
-//     開け閉めと同じ。active か blocked の段・open か draft の PR) が無く、ticket は status が Done・Canceled・Cancelled、pr は state が merged か
-//     closed、item (知らない kind も) は steps が 1 つ以上あって全部 done の行 (status と PR の state は大文字小文字を問わず、段の state は
-//     段の札と同じく字のまま比べる)。済んだ行の下の行 (開いたときの段・note・children) も、済んでいなくても同じく小さく薄く出す (済んだ行の
-//     下は済んだものでできている)。動いている行の下の済んだ行 (merged の PR・Done の子) は、その行 (と、その下) だけを小さく出す。
-//   - 済んだ行の出し方: 上の段の字を一回り小さくし (下の「小さく出す」)、ID と題を muted の色で出す (押すと url を開くのは今までどおり)。
+// 済んだもの: ハブが panel.json に残す済んだもの (work・flow・tickets・prs の済んだ行と done の段・ハブが done を書いた節) は、消さずに、字を
+//   小さく・色を薄く・間を詰めて出し、畳める行と節は初めから畳む。出す・出さないは変えず、見た目だけを変える。
+//   - 済んだ行:
+//     - type "work" の木の行: 下 (自分の steps と、深さを問わず children) に動いているもの (上の「チケット・進み具合・PR の木」の
+//       開け閉めと同じ。active か blocked の段・open か draft の PR) が無く、ticket は status が Done・Canceled・Cancelled、pr は state が merged か
+//       closed、item (知らない kind も) は steps が 1 つ以上あって全部 done の行 (status と PR の state は大文字小文字を問わず、段の state は
+//       段の札と同じく字のまま比べる)。済んだ行の下の行 (開いたときの段・note・children) も、済んでいなくても同じく小さく薄く出す (済んだ行の
+//       下は済んだものでできている)。動いている行の下の済んだ行 (merged の PR・Done の子) は、その行 (と、その下) だけを小さく出す。
+//     - type "flow" の行: steps が 1 つ以上あって全部 done の行 (段の state は字のまま比べる)。
+//     - type "tickets"・"prs" の行: tickets は status が Done・Canceled・Cancelled、prs は state が merged か closed (大文字小文字を問わない)。
+//   - 済んだ行の出し方: 上の段の字を一回り小さくし (下の「小さく出す」)、ID・題・label を muted の色で出す (押すと url を開くのは今までどおり)。
 //     状態の札・who の札・ID を写すボタン・畳んだ行の PR の数も小さい。小さく出す行どうしが続く間は、行の間を 3 px (DONE.gap) に詰め
-//     (ほかの行との間は今までの 8 px)、段と note の上の空きも半分にする。済んだチケットの行は、今までどおり初めから畳む (▸。押すと開き、
-//     開いた下も小さいまま)。畳んだ済んだ行は 1 行に収める: 題と PR の数を ID と札の後ろの残りの幅 (伸びる箱) に入れ、題は入るだけ出して
-//     後ろを … で省き、PR の数は省かずに右に寄せ、who の札を出さない (開くと、題を折り返して全部出し、who も出す)。押すと url を開くのは
-//     題の字の幅だけで、箱の空いた所は押せない。ID と札も入らないほど狭いときだけ、札が次の段へ回る。畳めない済んだ行 (PR・item・段も子も
-//     無いチケット) は、題を折り返して全部出す。
+//     (ほかの行との間は今までの 8 px。flow は 10 px)、段と note の上の空きも半分にする。畳める済んだ行 (work の steps・children・note のどれかを持つ
+//     ticket・pr・item、flow の steps を持つ行、tickets・prs の note を持つ行) は、初めから畳む (▸。押すと開き、開いた下も小さいまま)。
+//     畳んだ済んだ行は 1 行に収める: 題 (flow は label。空なら sub) と PR の数 (work だけ) を ID と札の後ろの残りの幅 (伸びる箱) に入れ、題は入るだけ
+//     出して後ろを … で省き、PR の数は省かずに右に寄せ、who の札・flow の sub を出さない (開くと、折り返して全部出し、who・sub も出す)。押すと url を
+//     開くのは題の字の幅だけで、箱の空いた所は押せない。ID と札も入らないほど狭いときだけ、札が次の段へ回る。畳めない済んだ行 (下に段も子も一言も
+//     無い行) は、題を折り返して全部出す。
 //   - done の段 (work の木と flow の steps の、state が done の段): 札の字と余白を小さくする (label の字は残す)。両隣が done の段の間の › も
 //     小さい。active・todo・blocked の段は今までどおり (済んだ行の下の段と、done の節の中の段は、どれも小さい)。押せる段 (answer のある段) の
 //     振る舞いは変えない。
@@ -230,24 +243,25 @@
 //   - ハブがすること: 済んだものも消さずに残す (要らない節は、ユーザーが節の × で消す)。済んだ話の節には done: true を書く。この「済んだもの:」
 //     の字の無い古い mod は done を読まないので、collapsed: true も一緒に書くと、古い mod でも version が替わったときには畳む。
 //
-// 開け閉めの覚え: まとめのペイン (role が summary か無い) は、トグル (節 (どの type も)・木の ticket の行 (steps か children を持つもの)・Q&A の
-//   項目) の開け閉めをトグルごとに覚え、panel.json の隣のファイルに控える。閉じて見えているトグルは、panel.json がどう書き換わっても (version が
-//   替わっても・ハブが collapsed や done を外しても・行が動き出しても・Q&A の項目の open が true になっても) 閉じたままにし、開くのはユーザーの手
-//   (▸ を押す・下の開け閉めのボタン) だけ。閉じたまま中身が変わったトグルには、頭の行に 🔔 を出す。ペインを同じ panel.json で開き直しても
-//   (herdr-app を上げ直しても) 開け閉めと 🔔 は残る。
-//   - 初めて出るトグルは初めの形: 節は done が true か collapsed が真なら畳み (上の「済んだもの」)、木の行は済んだ行を畳み (上の「チケット・
-//     進み具合・PR の木」)、Q&A の項目は open が boolean ならそれ、ほかは items の 1 つ目だけを開く (上の「Q&A」)。
+// 開け閉めの覚え: まとめのペイン (role が summary か無い) は、トグル (節 (どの type も)・木の畳める行 (steps・children・note のどれかを持つ行)・
+//   flow の畳める行 (steps を持つ行)・tickets と prs の畳める行 (note を持つ行)・Q&A の項目) の開け閉めをトグルごとに覚え、panel.json の隣のファイルに
+//   控える。閉じて見えているトグルは、panel.json がどう書き換わっても (version が替わっても・ハブが collapsed や done を外しても・行が動き出しても・
+//   Q&A の項目の open が true になっても) 閉じたままにし、開くのはユーザーの手 (▸ を押す・下の開け閉めのボタン) だけ。閉じたまま中身が変わったトグル
+//   には、頭の行に 🔔 を出す。ペインを同じ panel.json で開き直しても (herdr-app を上げ直しても) 開け閉めと 🔔 は残る。
+//   - 初めて出るトグルは初めの形: 節は done が true か collapsed が真なら畳み (上の「済んだもの」)、work・flow・tickets・prs の畳める行は済んだ行を
+//     畳み (上の「済んだもの」)、Q&A の項目は open が boolean ならそれ、ほかは items の 1 つ目だけを開く (上の「Q&A」)。
 //   - 開いているトグルのうち、ユーザーが手で開けていないもの (初めの形で開いたもの) は、ハブが閉じる向きに書くと閉じる (collapsed や done を
 //     付けた・行が済んだ・Q&A の項目の open を false にした・頭に項目を足して 1 つ目でなくなった。今までの初めの形の決まりと同じ)。ユーザーが
 //     手で開けたものは、閉じる向きに書かれても開いたまま。閉じたトグルは、手で閉じたものも初めの形で閉じたものも閉じたまま。
 //   - version が替わったときに捨てるのは、選んだ答えとわけの字だけ (下の「ファイルのフォルダを見張り」)。開け閉めの覚えは残す。
 //   - 覚える鍵: 節は id (空でない字)。id の無い節は type と title と、前の id の無い節に同じ type と title が何回出たか (前に節を足しても、題が
-//     同じでなければずれない)。木の行は節の鍵と行の id (数なら字にしたもの。同じ id の行が木に 2 つあれば一緒に開け閉めする)。id の無い行は、
-//     親の行の名前と title と、同じ親の下で前に同じ title が何回出たか。Q&A の項目は節の鍵と項目の id。id の無い項目は q と、前に同じ q が何回
-//     出たか。id の無いトグルの鍵が替わったら (id が付いた・題が変わった)、前の鍵の覚えを引き継ぐ: 読み直しで初めて出た鍵に、今の木から消えた
-//     id の無いトグル (同じ種類・同じ節) のうち、題が同じもの (同じ題が 2 つなら位置も同じもの)、無ければ位置 (節は sections の、項目は items の
-//     何番目か。行は木の中の位置) が同じものが 1 つに決まれば、その覚えを移す。題と位置が一度に変わったとき・id のあるトグルどうし (ハブが別の
-//     id にした) は引き継がず、初めて出たトグルとみる。
+//     同じでなければずれない)。行は節の鍵と行の id (数なら字にしたもの。同じ id の行が同じ節に 2 つあれば一緒に開け閉めする)。id の無い行は、
+//     work が親の行の名前と title と同じ親の下で前に同じ title が何回出たか、flow が label と前に同じ label が何回出たか、tickets・prs が title と
+//     前に同じ title が何回出たか。Q&A の項目は節の鍵と項目の id。id の無い項目は q と、前に同じ q が何回出たか。id の無いトグルの鍵が替わったら
+//     (id が付いた・題が変わった)、前の鍵の覚えを引き継ぐ: 読み直しで初めて出た鍵に、今の木から消えた id の無いトグル (同じ種類・同じ節) のうち、
+//     題が同じもの (同じ題が 2 つなら位置も同じもの)、無ければ位置 (節は sections の、項目は items の、一覧と flow の行は rows の何番目か。木の行は
+//     木の中の位置) が同じものが 1 つに決まれば、その覚えを移す。題と位置が一度に変わったとき・id のあるトグルどうし (ハブが別の id にした) は
+//     引き継がず、初めて出たトグルとみる。
 //   - 控えのファイル: 名前は panel.json の名前の .json を .view.json に替えたもの (panel.json → panel.view.json)。消す印・押した印のファイルと
 //     同じく mod だけが書き、ハブは読みも書きもしない (無くてよい。消すと、次の読み直しで初めの形から覚え直す)。1 つのトグルを 1 行に書く:
 //       { "file": "panel.json", "toggles": [{ "section": "<節の鍵>", "row": "<行の鍵>" か "item": "<項目の鍵>", "open": false,
@@ -260,21 +274,21 @@
 //     writeTextFile の expected で防ぐ。panel.json に無いトグルの行も残し (ハブが節を外して戻しても閉じたまま)、500 行を超えたら、panel.json に
 //     無いものを控えに入った順に外す。読み書きできなければ、わけを出し、押した開け閉めはペインの中に残して、次に書くときに書く (戻さない)。
 //     問いのペインは読みも書きもしない。
-//   - 🔔 (更新の印): 閉じたトグルの頭の行の、開け閉めの印 (▸) のすぐ後ろ (木の行は ID の前) に出す。字の大きさは panel の文字の % に従い、
+//   - 🔔 (更新の印): 閉じたトグルの頭の行の、開け閉めの印 (▸) のすぐ後ろ (行は ID や label の前) に出す。字の大きさは panel の文字の % に従い、
 //     小さく出す節・行でも小さくしない。ポインタを載せると「閉じている間に中身が変わった (開くと消える)」。ユーザーが最後に見た中身と今の中身を、
 //     キーの順と空白によらない指紋で比べて、違えば出す。見た中身は、開いて見えている間 (自分と上のトグルが全部開いている。同じ id の行が 2 つ
 //     あれば、どちらかが) は持たず、見えなくなった時 (閉じた・上のトグルが閉じた) の中身にする。初めて出たときに閉じていたトグルは、初めて出た
 //     ときの中身。ハブが閉じる向きに書いて閉じたトグルは、その書き込みの後の中身 (済んだ行・節に、閉じるたびに 🔔 が付かないように)。比べる
-//     のは、節は節の欄 (title・中身。collapsed と done と、Q&A の節の項目の open は除く)、木の行は行の欄と steps・children (深さを問わず)、Q&A の
-//     項目は q・a・at。開くと消える (開いた時点の中身を見たことにする)。閉じた節の中の閉じた行が変わると節にも出て、節を開くと行にも出ている。
-//     字は定数 NEW_MARK (豆腐になる版に当たったら ● などに替える)。
-//   - 開け閉めのボタン: 子のトグルを持つトグル (畳めるチケットの行 (steps か children を持つ ticket の行) か Q&A の項目を下に持つ節、畳めるチケットの
-//     行を下に持つ木の行) の頭の行と、上の帯 (題と更新の時刻の行の下の 1 行に右寄せ) に、開け閉めのボタンをいつも出す (押す 1 手で効く)。字は
+//     のは、節は節の欄 (title・中身。collapsed と done と、Q&A の節の項目の open は除く)、行は行の欄 (work は steps・children を深さを問わず、
+//     flow は label・sub・steps、tickets・prs は行の欄全部)、Q&A の項目は q・a・at。開くと消える (開いた時点の中身を見たことにする)。閉じた節の中の
+//     閉じた行が変わると節にも出て、節を開くと行にも出ている。字は定数 NEW_MARK (豆腐になる版に当たったら ● などに替える)。
+//   - 開け閉めのボタン: 子のトグルを持つトグル (畳める行を下に持つ work・flow・tickets・prs の節か Q&A の項目を下に持つ節、畳める行を下に持つ木の行)
+//     の頭の行と、上の帯 (題と更新の時刻の行の下の 1 行に右寄せ) に、開け閉めのボタンをいつも出す (押す 1 手で効く)。字は
 //     英語で、トグルと上の帯で同じ形に、ペインの幅によらず動詞ごとに束ねて「Expand [all] [1 level]」「Collapse [all] [1 level]」と出す (動詞は字
 //     だけで、押せるのは all・1 level の 4 つ)。ヒントにボタンの全部の字 (「Expand all」「Collapse all」「Expand 1 level」「Collapse 1 level」) と、
-//     何を開け閉めするかを出す。子のトグルの無いトグル (markdown・図などの節・Q&A の項目・畳めるチケットの行を下に持たない行) には出さない。
+//     何を開け閉めするかを出す。子のトグルの無いトグル (markdown・図などの節・畳める行の無い節・Q&A の項目・畳める行を下に持たない行) には出さない。
 //     - all: そのトグルと、その下 (深さを問わず) の全部のトグルを開く・閉じる。上の帯は、全部の節と、その中の行・項目
-//     - 1 level: Expand は、そのトグルと、直下の子のトグル (間に開け閉めの無い行 (PR・item) を挟むときは、その下の一番近いトグル) を開き、
+//     - 1 level: Expand は、そのトグルと、直下の子のトグル (間に開け閉めの無い行を挟むときは、その下の一番近いトグル) を開き、
 //       Collapse は直下の子のトグルを閉じる (そのトグルは今のまま)。孫より下は今のまま。上の帯は、全部の節を開く・閉じる (中の行と項目は今のまま)
 //     - 置き場所: 節は題の後ろ (× の左)、木の行は ID・札・題・who・畳んだ行の PR の数の後ろに、右寄せで並べる。入らなければ次の行へ右寄せで回る
 //       (題は縮んで折り返し、× は右上に留まる。畳んだ済んだ行 (1 行に収める行) は、題の箱に最低の幅 (fs(80)) を残して、入らなければボタンを次の
@@ -764,17 +778,41 @@ const rowToggleNames = (rows) => {
   walk(rows, "", "");
   return out;
 };
+// 平らな並び (flow・tickets・prs) の行の名前 (位置 "0"・"1"… → 名前)。id (数なら字にしたもの) か、id の無い行は "@<題>#<前に同じ題が出た回数>"
+const flatRowToggleNames = (rows, titleOf) => {
+  const out = new Map();
+  const k = counter();
+  listOf(rows).forEach((v, i) => {
+    const r = objOr(v);
+    const rid = str(r.id);
+    const t = titleOf(r);
+    out.set(String(i), rid !== "" ? rid : `@${t}#${k(t)}`);
+  });
+  return out;
+};
 // Q&A の項目の名前 (items の位置ごと)。id (空でない字) か、id の無い項目は "@<q>#<前に同じ q が出た回数>"
 const qaToggleNames = (items) => {
   const k = counter();
   return items.map(({ it }) => markKey(it) ?? `@${str(it.q)}#${k(str(it.q))}`);
 };
-// 開け閉めの印を出す木の行か (steps か children を持つ ticket の行)
-const foldableRow = (r) => kindOf(r) === "ticket" && (listOf(r.steps).length > 0 || listOf(r.children).length > 0);
-// 初めて出るトグルの開け閉め (初めの形)。節: done が true か collapsed が真なら畳む。木の行: 済んだ行 (isDoneRow) を畳む。Q&A の項目: open が
+// 開け閉めの印を出す木の行か (steps・children・note (空白だけを除く) のどれかを持つ行。kind は問わない)
+const foldableRow = (r) => listOf(r.steps).length > 0 || listOf(r.children).length > 0 || str(r.note).trim() !== "";
+// 開け閉めの印を出す flow の行か (steps を 1 つ以上持つ行)・済んだ flow の行か (steps が 1 つ以上あって全部 done)
+const foldableFlowRow = (r) => listOf(r.steps).length > 0;
+const isDoneFlowRow = (r) => {
+  const steps = listOf(r.steps);
+  return steps.length > 0 && steps.every((st) => objOr(st).state === "done");
+};
+// 開け閉めの印を出す一覧 (tickets・prs) の行か (空白だけでない note を持つ行)・済んだ一覧の行か
+const foldableListRow = (r) => str(r.note).trim() !== "";
+const isDoneListRow = (type, r) =>
+  type === "tickets" ? CLOSED_STATUS.has(str(r.status).trim().toLowerCase()) : DONE_PR.has(prStateOf(r).toLowerCase());
+// 初めて出るトグルの開け閉め (初めの形)。節: done が true か collapsed が真なら畳む。行: 済んだ行を畳む。Q&A の項目: open が
 // boolean ならそれ、ほかは items の 1 つ目 (i が 0) だけを開く
 const sectionOpenByDefault = (s) => !(s.done === true || !!s.collapsed);
 const rowOpenByDefault = (r) => !isDoneRow(r);
+const flowOpenByDefault = (r) => !isDoneFlowRow(r);
+const listRowOpenByDefault = (type, r) => !isDoneListRow(type, r);
 const qaOpenByDefault = (it, i) => (typeof it.open === "boolean" ? it.open : i === 0);
 // 🔔 で比べる節の中身: 開け閉めの欄 (collapsed・done と、Q&A の節の項目の open) を除いたもの
 const sectionContent = (s) => {
@@ -789,11 +827,12 @@ const sectionContent = (s) => {
   return rest;
 };
 // panel.json (data) のトグルの木。roots は節の鍵の並び、nodes は鍵 → { kind, sec, sub, def: 初めの形で開くか, fp: 🔔 で比べる中身の指紋,
-// kids: 直下の子の鍵, anon: id の無いトグルか, slot: 位置 (節は sections の、項目は items の何番目か。木の行は行の位置 path), tf: 題の指紋 (節は
-// type と title、木の行は title、項目は q) }。anon・slot・tf は、id の無いトグルの鍵が替わったとき (id が付いた・題が変わった) に、前の鍵の覚えを
-// 引き継ぐのに使う (settleView)。子は、節には木の行 (開け閉めの印の無い行の下は、その下の一番近い畳める行) か Q&A の項目、木の行には同じく一番
-// 近い畳める子孫の行。同じ鍵が 2 つあれば (同じ id の行) 1 つにまとめ、中身を並べて指紋にし、子も合わせる。secNames は sections の位置ごとの節の
-// 名前、rowNames は節の名前 → 行の名前 (rowToggleNames)、qaNames は節の名前 → 項目の名前の並び (items の位置ごと)
+// kids: 直下の子の鍵, anon: id の無いトグルか, slot: 位置 (節は sections の、項目は items の、flow・一覧の行は rows の何番目か。木の行は行の位置 path),
+// tf: 題の指紋 (節は type と title、木の行と一覧の行は title、flow の行は label、項目は q) }。anon・slot・tf は、id の無いトグルの鍵が替わったとき
+// (id が付いた・題が変わった) に、前の鍵の覚えを引き継ぐのに使う (settleView)。子は、節には畳める行 (work・flow・tickets・prs。work で開け閉めの印の
+// 無い行の下は、その下の一番近い畳める行) か Q&A の項目、木の行には同じく一番近い畳める子孫の行。同じ鍵が 2 つあれば (同じ id の行) 1 つにまとめ、
+// 中身を並べて指紋にし、子も合わせる。secNames は sections の位置ごとの節の名前、rowNames は節の名前 → 行の名前 (work は rowToggleNames、
+// flow・tickets・prs は flatRowToggleNames)、qaNames は節の名前 → 項目の名前の並び (items の位置ごと)
 const toggleTree = (data) => {
   const secs = Array.isArray(data?.sections) ? data.sections : [];
   const nodes = new Map();
@@ -831,6 +870,24 @@ const toggleTree = (data) => {
           else walk(r.children, p, parent);
         });
       walk(s.rows, "", skey);
+    } else if (s.type === "flow") {
+      const names = flatRowToggleNames(s.rows, (r) => str(r.label));
+      rowNames.set(sn, names);
+      listOf(s.rows).forEach((rv, ri) => {
+        const r = objOr(rv);
+        if (!foldableFlowRow(r)) return;
+        const p = String(ri);
+        add("r", sn, names.get(p), flowOpenByDefault(r), r, skey, str(r.id) === "", p, str(r.label));
+      });
+    } else if (s.type === "tickets" || s.type === "prs") {
+      const names = flatRowToggleNames(s.rows, (r) => str(r.title));
+      rowNames.set(sn, names);
+      listOf(s.rows).forEach((rv, ri) => {
+        const r = objOr(rv);
+        if (!foldableListRow(r)) return;
+        const p = String(ri);
+        add("r", sn, names.get(p), listRowOpenByDefault(s.type, r), r, skey, str(r.id) === "", p, str(r.title));
+      });
     } else if (s.type === "qa") {
       const items = qaItemsOf(s);
       const names = qaToggleNames(items);
@@ -1657,10 +1714,10 @@ export default class HubPanel extends View {
     if (!closed) {
       if (s.type === "markdown") body = this.markdownBody(s, id, c);
       else if (s.type === "qa") body = this.qaBody(s, id, c, inner, sn);
-      else if (s.type === "flow") body = this.flow(s, id, c);
+      else if (s.type === "flow") body = this.flow(s, id, c, inner, sn);
       else if (s.type === "image") body = this.picture(s, id, c);
-      else if (s.type === "tickets") body = this.ticketList(s, id, c);
-      else if (s.type === "prs") body = this.prList(s, id, c);
+      else if (s.type === "tickets") body = this.ticketList(s, id, c, inner, sn);
+      else if (s.type === "prs") body = this.prList(s, id, c, inner, sn);
       else if (s.type === "work") body = this.workTree(s, id, c, inner, sn);
       else body = div().text_color(c.dim).child(`知らない節: ${s.type ?? "(type が無い)"}`);
     }
@@ -2368,13 +2425,13 @@ export default class HubPanel extends View {
   // ---- チケットと PR の一覧 (頭のコメントの「チケットと PR の一覧」) ----
 
   // チケットの一覧の節 (type "tickets")。行: { id, title, url, status, note }。ID の右に ID を写すボタンを付ける
-  ticketList(s, id, c) {
-    return this.rowList(s, id, c, (r) => this.ticketChips(r, c), true);
+  ticketList(s, id, c, pin = null, sn = str(id)) {
+    return this.rowList(s, id, c, (r) => this.ticketChips(r, c), true, pin, sn);
   }
 
   // PR の一覧の節 (type "prs")。行: { id, title, url, state, ci, note }
-  prList(s, id, c) {
-    return this.rowList(s, id, c, (r) => this.prChips(r, c));
+  prList(s, id, c, pin = null, sn = str(id)) {
+    return this.rowList(s, id, c, (r) => this.prChips(r, c), false, pin, sn);
   }
 
   // チケットの行の札 (status)。一覧の tickets と木の ticket の行で使う
@@ -2396,37 +2453,120 @@ export default class HubPanel extends View {
     return chips;
   }
 
-  // 一覧の行を並べる。上の段に ID・状態の札 (chipsOf)・題 (入らなければ題が次の段へ回って折り返す)、下に note。copy なら ID の右に
-  // ID を写すボタン (idCell)
-  rowList(s, id, c, chipsOf, copy = false) {
-    const rows = Array.isArray(s.rows) ? s.rows : [];
-    if (rows.length === 0) return div().text_color(c.muted).child("(行はありません)");
-    return v_flex()
-      .gap(8)
-      .children(
-        rows.map((r, ri) => {
-          const row = r !== null && typeof r === "object" ? r : {};
-          const key = `${id}-${ri}`;
-          const url = webUrl(row.url);
-          const rid = str(row.id);
-          const title = str(row.title);
-          const note = str(row.note);
-          return v_flex()
-            .id(`hp-row-${key}`)
-            .gap(2)
-            .child(
-              h_flex()
-                .flex_wrap()
-                .gap_x(6)
-                .gap_y(2)
-                .items_center()
-                .when(rid !== "", (el) => el.child(this.idCell(`hp-rid-${key}`, `hp-rcp-${key}`, rid, url, c, copy)))
-                .children(chipsOf(row))
-                .when(title !== "", (el) => el.child(this.linkText(`hp-rt-${key}`, title, url, c.fg, c).min_w(0))),
-            )
-            .when(note !== "", (el) => el.child(div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(note)));
-        }),
+  // 一覧の行を並べる。上の段に (畳める行が 1 つでもあれば印の欄・) 🔔・ID・状態の札 (chipsOf)・題、下に note (空白だけを除く)。
+  // note がある行はトグルで開閉でき、済んだ行 (tickets は Done・Canceled、prs は merged・closed) は小さく薄く出し、畳める行は既定で 1 行に畳む。
+  // copy なら ID の右に ID を写すボタン (idCell)。pin は題の貼り付けの控え ({ y, list })
+  rowList(s, id, c, chipsOf, copy = false, pin = null, sn = str(id)) {
+    const raw = listOf(s.rows);
+    if (raw.length === 0) return div().text_color(c.muted).child("(行はありません)");
+    const rows = raw.map(objOr);
+    const anyFold = rows.some(foldableListRow);
+    const g = { ...this.treeGeom(), sn, rn: this.treeOf(this.data).rowNames.get(sn) ?? flatRowToggleNames(rows, (r) => str(r.title)) };
+    const items = [];
+    let prev = null;
+    let y = pin ? pin.y : 0;
+    rows.forEach((row, ri) => {
+      const done = isDoneListRow(s.type, row);
+      const small = this.tiny || done;
+      if (prev != null) {
+        const h = prev && small ? DONE.gap : 8;
+        items.push(div().h(h));
+        y += h;
+      }
+      prev = small;
+      const rk = `hp-row-${id}-${ri}`;
+      items.push(this.listRow(s.type, row, ri, id, g, c, chipsOf, copy, anyFold, done, pin ? { y, list: pin.list } : null));
+      y += this.hOf(rk);
+    });
+    return v_flex().min_w(0).children(items);
+  }
+
+  // 一覧の 1 行 (tickets・prs)。faint (済んだ行) なら小さく薄く出す。開いた畳める行は上の段を貼り付ける控えを pin.list に足す
+  listRow(type, row, ri, id, g, c, chipsOf, copy, anyFold, faint, pin) {
+    return this.withTiny(faint, () => {
+      const small = this.tiny;
+      const foldable = foldableListRow(row);
+      const rn = g.rn.get(String(ri)) ?? (str(row.id) !== "" ? str(row.id) : `@${str(row.title)}#0`);
+      const key = toggleKey("r", g.sn, rn);
+      const open = !foldable || this.isOpen(key, listRowOpenByDefault(type, row));
+      const note = str(row.note);
+      const rk = `hp-row-${id}-${ri}`;
+      const hk = `hp-rhr-${id}-${ri}`;
+      const o = { foldable, open, key, anyFold, faint, small, copy };
+      if (pin && foldable && open) {
+        const node = { y: pin.y, end: pin.y + this.hOf(rk), h: this.hOf(hk) + PIN.row * 2 + 1, kids: [], clone: null };
+        node.clone = (top, at) =>
+          this.withTiny(small, () =>
+            this.pinStrip(top, node.h, c, this.listHeadRow(row, ri, id, g, c, chipsOf, { ...o, pin: { y: node.y, at } }).px(PIN.card)),
+          );
+        pin.list.push(node);
+      }
+      return this.measure(
+        v_flex()
+          .id(rk)
+          .min_w(0)
+          .child(this.measure(this.listHeadRow(row, ri, id, g, c, chipsOf, o).id(hk), hk))
+          .when(open && foldable, (el) =>
+            el.child(
+              div()
+                .min_w(0)
+                .when(anyFold, (e) => e.pl(g.I))
+                .pt(small ? 1 : 2)
+                .text_size(this.ts(11))
+                .text_color(c.muted)
+                .child(note),
+            ),
+          ),
+        rk,
       );
+    });
+  }
+
+  // 一覧の行の上の段: [印の欄 (anyFold のとき)] | 🔔・ID・札・題。畳んだ済んだ行 (brief) は題を 1 行に収めて後ろを … で省く
+  listHeadRow(row, ri, id, g, c, chipsOf, o) {
+    const sfx = o.pin ? "-pin" : "";
+    const rk = `${id}-${ri}${sfx}`;
+    const url = webUrl(row.url);
+    const rid = str(row.id);
+    const title = str(row.title);
+    const brief = o.faint && o.foldable && !o.open;
+    const ink = o.faint ? c.muted : c.fg;
+    const nm = o.foldable && !o.open ? this.newMark(o.key, `hp-rn-${rk}`, c) : null;
+    const t = title === "" ? null : this.linkText(`hp-rt-${rk}`, title, url, ink, c, ink).min_w(0);
+    const head = h_flex()
+      .flex_1()
+      .min_w(0)
+      .flex_wrap()
+      .gap_x(o.small ? 4 : 6)
+      .gap_y(2)
+      .items_center()
+      .when(!!nm, (el) => el.child(nm))
+      .when(rid !== "", (el) => el.child(this.idCell(`hp-rid-${rk}`, `hp-rcp-${rk}`, rid, url, c, o.copy, o.faint)))
+      .children(chipsOf(row));
+    const right = brief
+      ? head.when(!!t, (el) => el.child(h_flex().flex_1().min_w(0).overflow_hidden().items_center().child(t.truncate())))
+      : head.when(!!t, (el) => el.child(t));
+    if (!o.anyFold) return right.when(o.small, (el) => el.text_size(this.ts(13)));
+    let mark = h_flex().flex_none().w(g.S).justify_center();
+    if (o.foldable) {
+      mark = mark
+        .id(`hp-rtg-${rk}`)
+        .cursor_pointer()
+        .tooltip(o.open ? "畳む" : "開く")
+        .on_click((e, cx) => {
+          if ((e?.click_count ?? 1) > 1) return;
+          this.setFold([o.key], !o.open, cx, o.pin ?? null);
+        })
+        .child(div().text_color(c.dim).child(o.open ? "▾" : "▸"));
+    } else {
+      mark = mark.child(" ");
+    }
+    return h_flex()
+      .items_start()
+      .gap(g.gap)
+      .when(o.small, (el) => el.text_size(this.ts(13)))
+      .child(mark)
+      .child(right);
   }
 
   // 押すと url を開く字。下線と指の形のポインタで押せると分かるようにし、上に来ると url を出す。url が無ければ押せない字 (plain の色。既定は
@@ -2660,10 +2800,10 @@ export default class HubPanel extends View {
     const showKids = open && kids.length > 0;
     const lined = showKids && depth < TREE.indent;
     const note = str(r.note);
+    const hasNote = note.trim() !== "";
     const tk = `hp-wtr-${id}-${path}`; // 上の段の高さを測る鍵
     const o = { foldable, open, key, tick, tail: lined, summary: open ? "" : prSummary(r), faint, small };
-    // 題の貼り付け: 開いた畳める行 (チケットの行) は、上の段を貼り付ける控えを作り、子の控えをその kids に足す。畳めない行 (PR・item) の子は
-    // 親の並びに足す (その行の上の段は貼り付けない)
+    // 題の貼り付け: 開いた畳める行は、上の段を貼り付ける控えを作り、子の控えをその kids に足す。畳めない行の子は親の並びに足す
     const node =
       pin && foldable && open
         ? {
@@ -2685,7 +2825,7 @@ export default class HubPanel extends View {
       const at = { section: sec, row: rowName(r, path) }; // 押した印の section と row (頭のコメントの「段の answer」)
       piece(this.treePiece(g, lined, small ? 2 : 4, this.workSteps(steps.map(stepOf), `w-${id}-${path}`, at, c), c), `hp-wsp-${id}-${path}`);
     }
-    if (open && note !== "")
+    if (open && hasNote)
       piece(this.treePiece(g, lined, small ? 1 : 2, div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(note), c), `hp-wnp-${id}-${path}`);
     if (showKids) {
       // 子の上の間は TREE.gap で、小さく出すものが続く (この行か前の子と、その子) 間は DONE.gap に詰める
@@ -2901,23 +3041,130 @@ export default class HubPanel extends View {
     return div().absolute().left(x).top(0).bottom(0).w(1).bg(c.border);
   }
 
-  flow(s, id, c) {
-    const rows = (s.rows ?? []).map((r, ri) =>
-      v_flex()
-        .id(`hp-fr-${id}-${ri}`)
-        .gap(4)
-        .child(
-          // 狭いときは sub が次の行へ回り、長い label は縮んで折り返す
-          h_flex()
-            .flex_wrap()
-            .gap(6)
-            .items_center()
-            .child(div().min_w(0).font_semibold().text_size(this.ts(12)).text_color(c.fg).child(r.label ?? ""))
-            .when(!!r.sub, (el) => el.child(div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(r.sub))),
-        )
-        .child(this.stepRow(r.steps ?? [], `${id}-${ri}`, c)),
-    );
-    return v_flex().gap(10).children(rows);
+  // 進み具合の節 (type "flow")。steps を持つ行はトグルで開閉でき、全部 done の済んだ行は小さく薄く出して既定で 1 行に畳む。
+  // 節内に畳める行が 1 つでもあれば、畳めない行も印の欄の幅だけ左を空けて頭をそろえる。pin は題の貼り付けの控え ({ y, list })
+  flow(s, id, c, pin = null, sn = str(id)) {
+    const raw = listOf(s.rows);
+    if (raw.length === 0) return v_flex();
+    const rows = raw.map(objOr);
+    const anyFold = rows.some(foldableFlowRow);
+    const g = { ...this.treeGeom(), sn, rn: this.treeOf(this.data).rowNames.get(sn) ?? flatRowToggleNames(rows, (r) => str(r.label)) };
+    const items = [];
+    let prev = null;
+    let y = pin ? pin.y : 0;
+    rows.forEach((r, ri) => {
+      const done = isDoneFlowRow(r);
+      const small = this.tiny || done;
+      if (prev != null) {
+        const h = prev && small ? DONE.gap : 10;
+        items.push(div().h(h));
+        y += h;
+      }
+      prev = small;
+      const rk = `hp-fr-${id}-${ri}`;
+      items.push(this.flowRow(r, ri, id, g, c, anyFold, done, pin ? { y, list: pin.list } : null));
+      y += this.hOf(rk);
+    });
+    return v_flex().min_w(0).children(items);
+  }
+
+  // flow の 1 行。faint (全部 done の済んだ行) なら小さく薄く出す。開いた畳める行は頭の行を貼り付ける控えを pin.list に足す
+  flowRow(r, ri, id, g, c, anyFold, faint, pin) {
+    return this.withTiny(faint, () => {
+      const small = this.tiny;
+      const steps = listOf(r.steps);
+      const foldable = foldableFlowRow(r);
+      const rn = g.rn.get(String(ri)) ?? (str(r.id) !== "" ? str(r.id) : `@${str(r.label)}#0`);
+      const key = toggleKey("r", g.sn, rn);
+      const open = !foldable || this.isOpen(key, flowOpenByDefault(r));
+      const rk = `hp-fr-${id}-${ri}`;
+      const hk = `hp-fhr-${id}-${ri}`;
+      const o = { foldable, open, key, anyFold, faint, small };
+      if (pin && foldable && open) {
+        const node = { y: pin.y, end: pin.y + this.hOf(rk), h: this.hOf(hk) + PIN.row * 2 + 1, kids: [], clone: null };
+        node.clone = (top, at) =>
+          this.withTiny(small, () =>
+            this.pinStrip(top, node.h, c, this.flowHeadRow(r, ri, id, g, c, { ...o, pin: { y: node.y, at } }).px(PIN.card)),
+          );
+        pin.list.push(node);
+      }
+      return this.measure(
+        v_flex()
+          .id(rk)
+          .min_w(0)
+          .child(this.measure(this.flowHeadRow(r, ri, id, g, c, o).id(hk), hk))
+          .when(open && steps.length > 0, (el) =>
+            el.child(
+              div()
+                .min_w(0)
+                .when(anyFold, (e) => e.pl(g.I))
+                .pt(small ? 2 : 4)
+                .child(this.stepRow(steps.map(stepOf), `${id}-${ri}`, c)),
+            ),
+          ),
+        rk,
+      );
+    });
+  }
+
+  // flow の行の頭の行: [印の欄 (anyFold のとき)] | 🔔・label・sub。畳める行は頭の行を押すと開け閉めする。畳んだ済んだ行 (brief) は 1 行に収める
+  flowHeadRow(r, ri, id, g, c, o) {
+    const sfx = o.pin ? "-pin" : "";
+    const fk = `${id}-${ri}${sfx}`;
+    const label = str(r.label);
+    const sub = str(r.sub);
+    const brief = o.faint && o.foldable && !o.open;
+    const nm = o.foldable && !o.open ? this.newMark(o.key, `hp-fn-${fk}`, c) : null;
+    const ink = o.faint ? c.muted : c.fg;
+    const briefText = label !== "" ? label : sub;
+    const body = brief
+      ? h_flex()
+          .flex_1()
+          .min_w(0)
+          .overflow_hidden()
+          .gap_x(4)
+          .items_center()
+          .when(!!nm, (el) => el.child(nm))
+          .when(briefText !== "", (el) =>
+            el.child(div().min_w(0).truncate().font_semibold().text_size(this.ts(12)).text_color(ink).child(briefText)),
+          )
+      : h_flex()
+          .flex_1()
+          .min_w(0)
+          .flex_wrap()
+          .gap_x(o.small ? 4 : 6)
+          .gap_y(2)
+          .items_center()
+          .when(!!nm, (el) => el.child(nm))
+          .child(div().min_w(0).font_semibold().text_size(this.ts(12)).text_color(ink).child(label))
+          .when(sub !== "", (el) => el.child(div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(sub)));
+    let inner = h_flex()
+      .flex_1()
+      .min_w(0)
+      .items_start()
+      .gap(g.gap)
+      .when(o.small, (el) => el.text_size(this.ts(13)));
+    if (o.anyFold) {
+      inner = inner.child(
+        h_flex()
+          .flex_none()
+          .w(g.S)
+          .justify_center()
+          .child(o.foldable ? div().text_color(c.dim).child(o.open ? "▾" : "▸") : " "),
+      );
+    }
+    inner = inner.child(body);
+    if (o.foldable) {
+      inner = inner
+        .id(`hp-ft-${fk}`)
+        .cursor_pointer()
+        .tooltip(o.open ? "畳む" : "開く")
+        .on_click((e, cx) => {
+          if ((e?.click_count ?? 1) > 1) return;
+          this.setFold([o.key], !o.open, cx, o.pin ?? null);
+        });
+    }
+    return h_flex().min_w(0).child(inner);
   }
 
   // 段の並び (flow の行と木の行)。段の札を › でつなぎ、入らなければ折り返す。key は段の札の id の頭 (hp-st-<key>-<何番目>)。at は木の行の
