@@ -1,17 +1,18 @@
-//! `pjp mark hook prompt|stop`: Claude Code (UserPromptSubmit / Stop) と Antigravity (PreInvocation / Stop) の hook (spec
-//! `docs/superpowers/specs/2026-11-19-hub-asking-hook-design.md`)。ハブの雛形は `.claude/settings.json` と `.agents/hooks.json` の
-//! 両方にこのコマンドを登録する。
+//! `pjp mark hook prompt|stop`: Claude Code (UserPromptSubmit / Stop)・Antigravity (PreInvocation / Stop)・Codex CLI
+//! (UserPromptSubmit / Stop) の hook (spec `docs/superpowers/specs/2026-11-19-hub-asking-hook-design.md`)。ハブの雛形は
+//! `.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json` にこのコマンドを登録する。
 //!
-//! - prompt (Claude: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば、
-//!   1 回の hc label で要旨を pjp.asked に移して pjp.asking を外し (`❓` が消える)、そのことを文脈 (Claude: `additionalContext`、
+//! - prompt (Claude・Codex: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば、
+//!   1 回の hc label で要旨を pjp.asked に移して pjp.asking を外し (`❓` が消える)、そのことを文脈 (Claude・Codex: `additionalContext`、
 //!   Antigravity: `injectSteps` の `systemMessage`) で知らせる。PreInvocation は同一ターン内で複数回呼ばれうるが、初回で
 //!   `pjp.asking` を外すため 2 回目以降は自然に何もしない
-//! - stop (Stop): pjp.asked が残っていれば、1 回目 (Claude: `stop_hook_active` が false / Antigravity: `continuationActive` が
-//!   false) は文脈を返してターンを続けさせ、後始末 (`answered` か `asking`) を打たせる。2 回目は pjp.asked を外して終える
+//! - stop (Stop): pjp.asked が残っていれば、1 回目 (Claude・Codex: `stop_hook_active` が false / Antigravity: `continuationActive` が
+//!   false) は文脈を返してターンを続けさせ (Claude: `hookSpecificOutput.additionalContext`、Codex: `decision: block` + `reason`、
+//!   Antigravity: `decision: continue` + `reason`)、後始末 (`answered` か `asking`) を打たせる。2 回目は pjp.asked を外して終える
 //!   (回り続けない)。Antigravity で `terminationReason` が `USER_CANCELED`・`ERROR` のときは続けさせずに通す
 //!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
-//! Antigravity は常に valid JSON: PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
+//! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
 
 use std::io::Write;
 use std::time::Duration;
@@ -156,11 +157,12 @@ fn value_of<'v>(term: &'v Value, key: &str) -> Option<&'v str> {
     label_of(term, key).map(str::trim).filter(|s| !s.is_empty())
 }
 
-/// stdin の hook JSON の形式 (Claude Code は snake_case、Antigravity は camelCase)。
+/// stdin の hook JSON の形式 (Antigravity は camelCase、Codex は `turn_id` 等を持つ snake_case、ほかは Claude Code)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
     Claude,
     Antigravity,
+    Codex,
 }
 
 fn detect_format(input: &Value) -> Format {
@@ -170,6 +172,10 @@ fn detect_format(input: &Value) -> Format {
         || input.get("terminationReason").is_some()
     {
         Format::Antigravity
+    } else if input.get("turn_id").is_some()
+        || (input.get("model").is_some() && input.get("permission_mode").is_none())
+    {
+        Format::Codex
     } else {
         Format::Claude
     }
@@ -179,19 +185,19 @@ fn detect_format(input: &Value) -> Format {
 fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
     let noop = |out: &mut dyn Write| {
-        if fmt == Format::Antigravity {
+        if matches!(fmt, Format::Antigravity | Format::Codex) {
             emit_json(out, &json!({}));
         }
     };
     let text = match fmt {
-        Format::Claude => input["prompt"].as_str(),
+        Format::Claude | Format::Codex => input["prompt"].as_str(),
         Format::Antigravity => input["lastUserInput"]
             .as_str()
             .or_else(|| input["prompt"].as_str()),
     };
     let Some(text) = text else {
         note(match fmt {
-            Format::Claude => "入力に prompt が無いので何もしない",
+            Format::Claude | Format::Codex => "入力に prompt が無いので何もしない",
             Format::Antigravity => "入力に lastUserInput が無いので何もしない",
         });
         noop(out);
@@ -220,7 +226,7 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
     }
     let ctx = prompt_context(summary, r.extras());
     match fmt {
-        Format::Claude => emit_claude(out, "UserPromptSubmit", &ctx),
+        Format::Claude | Format::Codex => emit_claude(out, "UserPromptSubmit", &ctx),
         Format::Antigravity => emit_json(
             out,
             &json!({
@@ -239,10 +245,10 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
 /// ターンの終わり: pjp.asked が残っていれば、1 回目は文脈を返して続けさせ、2 回目は外して終える。
 fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
-    let allow = |out: &mut dyn Write| {
-        if fmt == Format::Antigravity {
-            emit_json(out, &json!({ "decision": "allow" }));
-        }
+    let allow = |out: &mut dyn Write| match fmt {
+        Format::Claude => {}
+        Format::Antigravity => emit_json(out, &json!({ "decision": "allow" })),
+        Format::Codex => emit_json(out, &json!({})),
     };
     if fmt == Format::Antigravity
         && matches!(
@@ -254,7 +260,7 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         return;
     }
     let again = match fmt {
-        Format::Claude => input["stop_hook_active"].as_bool().unwrap_or(false),
+        Format::Claude | Format::Codex => input["stop_hook_active"].as_bool().unwrap_or(false),
         Format::Antigravity => input["continuationActive"].as_bool().unwrap_or(false),
     };
     let Some((hc, id, term)) = this_terminal(r, note) else {
@@ -275,6 +281,13 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
     let ctx = stop_context(summary, r.extras());
     match fmt {
         Format::Claude => emit_claude(out, "Stop", &ctx),
+        Format::Codex => emit_json(
+            out,
+            &json!({
+                "decision": "block",
+                "reason": ctx,
+            }),
+        ),
         Format::Antigravity => emit_json(
             out,
             &json!({

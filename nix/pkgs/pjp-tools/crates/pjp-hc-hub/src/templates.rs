@@ -1,17 +1,20 @@
 //! ハブの決まりのファイルの雛形 (`assets/hub/`)。exe に埋め込み、動くときにこのマシンの値で描く ([`files`])。改行は LF に
 //! そろえて書き・比べる (Windows の git の core.autocrlf で CRLF になっても、同じ中身とみる)。
 //!
-//! - `CLAUDE.md`: 中の `%USERPROFILE%\h` を、Windows ではそのマシンのホームの下の `h` にする (ほかの OS ではそのまま)
-//! - `AGENTS.md`: Antigravity が `CLAUDE.md` を読むための参照 (`@[CLAUDE.md](CLAUDE.md)`)
+//! - `AGENTS.md`: 本文正本。中の `%USERPROFILE%\h` を、Windows ではそのマシンのホームの下の `h` にする (ほかの OS ではそのまま)
+//! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`)
 //! - `.claude/settings.json`: 公開の雛形は hook だけを持つ。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
-//!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
-//!   持っていれば、その `skillOverrides` を重ねる (dotfiles-private の ADR 124。公開の雛形に private な skill の名前を並べない)
+//!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`、無ければ private skills クローン新旧パスの
+//!   `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
+//!   持っていれば、その `skillOverrides` を重ねる (dotfiles-private の ADR 124・128。公開の雛形に private な skill の名前を並べない)
 //! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`)
+//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`)
 //! - `.gitignore`: そのまま
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use pjp_core::{Error, Result, paths};
+use pjp_core::{Error, Result, extras, paths};
 use serde_json::{Map, Value};
 
 /// 埋め込んだ雛形の 1 つ (描く前)。
@@ -24,16 +27,16 @@ struct Raw {
 
 /// ハブの決まりのファイル (この順に写して出す)。gitignore は assets の中に `.gitignore` の名前で置くと、git がその場で
 /// 効かせるので、別の名前で置く。
-const RAW: [Raw; 5] = [
-    Raw {
-        rel: "CLAUDE.md",
-        source: "CLAUDE.md",
-        text: include_str!("../assets/hub/CLAUDE.md"),
-    },
+const RAW: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
         source: "AGENTS.md",
         text: include_str!("../assets/hub/AGENTS.md"),
+    },
+    Raw {
+        rel: "CLAUDE.md",
+        source: "CLAUDE.md",
+        text: include_str!("../assets/hub/CLAUDE.md"),
     },
     Raw {
         rel: ".claude/settings.json",
@@ -46,16 +49,23 @@ const RAW: [Raw; 5] = [
         text: include_str!("../assets/hub/agents-hooks.json"),
     },
     Raw {
+        rel: ".codex/hooks.json",
+        source: "codex-hooks.json",
+        text: include_str!("../assets/hub/codex-hooks.json"),
+    },
+    Raw {
         rel: ".gitignore",
         source: "gitignore",
         text: include_str!("../assets/hub/gitignore"),
     },
 ];
 
-/// CLAUDE.md の中で、Windows のハブの場所に置き換える字。
+/// AGENTS.md の中で、Windows のハブの場所に置き換える字。
 pub const WINDOWS_HUB_MARK: &str = r"%USERPROFILE%\h";
 /// 雛形の重ねのファイル (ホームからの相対。`/` 区切り)。
 pub const OVERLAY_REL: &str = ".claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json";
+/// skill ディレクトリ内の重ねのファイル相対パス。
+const SKILL_OVERLAY_REL: &str = "assets/hub/settings.overlay.json";
 /// 重ねのファイルに書けるキー。
 const OVERLAY_KEY: &str = "skillOverrides";
 
@@ -72,7 +82,7 @@ pub struct Template {
 /// 雛形を描く元 (このマシンの値)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
-    /// CLAUDE.md の `%USERPROFILE%\h` に置く字 (Windows ではホームの下の `h`、ほかの OS では `%USERPROFILE%\h` のまま)。
+    /// AGENTS.md の `%USERPROFILE%\h` に置く字 (Windows ではホームの下の `h`、ほかの OS では `%USERPROFILE%\h` のまま)。
     pub windows_hub: String,
     /// 重ねる skillOverrides (重ねのファイルが無ければ None)。
     pub overlay: Option<Map<String, Value>>,
@@ -81,28 +91,55 @@ pub struct Context {
 impl Context {
     /// このマシンの値 (ホームは Unix では `HOME`、Windows では `USERPROFILE`)。重ねのファイルが壊れていれば Err (終了コード 2)。
     pub fn here() -> Result<Context> {
-        Context::at(&paths::home_dir()?, cfg!(windows))
+        Context::at_with_env(
+            &paths::home_dir()?,
+            cfg!(windows),
+            std::env::var_os(extras::SKILLS_ENV).as_deref(),
+        )
     }
 
-    /// ホーム `home` の値。`windows` なら CLAUDE.md の Windows のハブの場所を `home` の下の `h` にする。
+    /// ホーム `home` の値。`windows` なら AGENTS.md の Windows のハブの場所を `home` の下の `h` にする。
     pub fn at(home: &Path, windows: bool) -> Result<Context> {
+        Context::at_with_env(home, windows, None)
+    }
+
+    /// ホーム `home` と `PJP_SKILLS_DIR` (`skills_env`) の値から作る。
+    pub fn at_with_env(home: &Path, windows: bool, skills_env: Option<&OsStr>) -> Result<Context> {
         let windows_hub = if windows {
             home.join("h").to_string_lossy().into_owned()
         } else {
             WINDOWS_HUB_MARK.to_owned()
         };
+        let overlay = match read_overlay(&overlay_path(home))? {
+            Some(ov) => Some(ov),
+            None => match clone_overlay_path(skills_env, home) {
+                Some(p) => read_overlay(&p)?,
+                None => None,
+            },
+        };
         Ok(Context {
             windows_hub,
-            overlay: read_overlay(&overlay_path(home))?,
+            overlay,
         })
     }
 }
 
-/// ホーム `home` の重ねのファイルのパス。
+/// ホーム `home` の重ねのファイルのパス (既定: `~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`)。
 pub fn overlay_path(home: &Path) -> PathBuf {
     OVERLAY_REL
         .split('/')
         .fold(home.to_path_buf(), |p, c| p.join(c))
+}
+
+/// private skills クローン新旧パス内の重ねのファイル (存在すればそのパス)。
+fn clone_overlay_path(skills_env: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+    let clone = extras::skills_dir_in(skills_env, home).ok()?;
+    let p = SKILL_OVERLAY_REL
+        .split('/')
+        .fold(clone.path.join("skills").join(extras::HUB_SKILL), |p, c| {
+            p.join(c)
+        });
+    p.exists().then_some(p)
 }
 
 /// 重ねのファイルを読む。無ければ None。読めない・形が違えば、パスとわけを添えた Err (終了コード 2)。
@@ -157,7 +194,7 @@ pub fn files(ctx: &Context) -> Vec<Template> {
         .map(|r| {
             let text = r.text.replace("\r\n", "\n");
             let content = match r.source {
-                "CLAUDE.md" => text.replace(WINDOWS_HUB_MARK, &ctx.windows_hub),
+                "AGENTS.md" => text.replace(WINDOWS_HUB_MARK, &ctx.windows_hub),
                 "settings.json" => settings(&text, ctx.overlay.as_ref()),
                 _ => text,
             };
@@ -286,8 +323,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_md_names_the_windows_hub_of_this_machine() {
-        let raw = file(&ctx(None), "CLAUDE.md");
+    fn agents_md_names_the_windows_hub_of_this_machine() {
+        let raw = file(&ctx(None), "AGENTS.md");
         assert!(
             raw.content().contains(r"`%USERPROFILE%\h`"),
             "{}",
@@ -295,7 +332,7 @@ mod tests {
         );
         let home = Path::new("C:").join("Users").join("user");
         let win = Context::at(&home, true).unwrap();
-        let text = file(&win, "CLAUDE.md");
+        let text = file(&win, "AGENTS.md");
         let want = home.join("h").to_string_lossy().into_owned();
         assert!(
             text.content().contains(&format!("`{want}`")),
@@ -445,10 +482,18 @@ mod tests {
     }
 
     #[test]
-    fn agents_hooks_and_agents_md_follow_antigravity_format() {
-        let md = file(&ctx(None), "AGENTS.md");
-        assert_eq!(md.rel, "AGENTS.md");
-        assert_eq!(md.content(), "@[CLAUDE.md](CLAUDE.md)\n");
+    fn agents_md_is_canonical_and_claude_md_includes_it_with_codex_and_agy_hooks() {
+        let agents_md = file(&ctx(None), "AGENTS.md");
+        assert_eq!(agents_md.rel, "AGENTS.md");
+        assert!(
+            agents_md.content().contains("Codex CLI"),
+            "{}",
+            agents_md.content()
+        );
+
+        let claude_md = file(&ctx(None), "CLAUDE.md");
+        assert_eq!(claude_md.rel, "CLAUDE.md");
+        assert_eq!(claude_md.content(), "@AGENTS.md\n");
 
         let hooks = file(&ctx(None), "agents-hooks.json");
         assert_eq!(hooks.rel, ".agents/hooks.json");
@@ -485,5 +530,64 @@ mod tests {
                 "{event}: {cmd}"
             );
         }
+
+        // Codex CLI 用の .codex/hooks.json (トップレベル "hooks" + Grouped 配列、シェル中立コマンド)
+        let codex = file(&ctx(None), "codex-hooks.json");
+        assert_eq!(codex.rel, ".codex/hooks.json");
+        let cv: Value = serde_json::from_str(codex.content()).unwrap();
+        assert_eq!(
+            cv.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["hooks"]
+        );
+        assert_eq!(cv["hooks"]["PreToolUse"][0]["matcher"], ".*");
+        assert_eq!(
+            cv["hooks"]["PreToolUse"][0]["hooks"],
+            json!([{"type": "command", "command": "pjp hub guard"}])
+        );
+        for (event, want) in [
+            ("UserPromptSubmit", "pjp mark hook prompt"),
+            ("Stop", "pjp mark hook stop"),
+        ] {
+            let groups = cv["hooks"][event].as_array().unwrap();
+            assert_eq!(groups.len(), 1, "{event}");
+            assert!(groups[0].get("matcher").is_none(), "{event}");
+            assert_eq!(
+                groups[0]["hooks"],
+                json!([{"type": "command", "command": want}]),
+                "{event}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlay_falls_back_to_private_skills_clone() {
+        let d = Dir::new("overlay-clone");
+        let clone =
+            d.0.join("ghq")
+                .join("github.com")
+                .join("pollenjp")
+                .join("agent-skills-private");
+        std::fs::create_dir_all(
+            clone
+                .join("skills")
+                .join("pjp-hc-hub-private")
+                .join("assets")
+                .join("hub"),
+        )
+        .unwrap();
+        std::fs::write(clone.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(clone.join("rust-toolchain.toml"), "[toolchain]\n").unwrap();
+        std::fs::write(
+            clone
+                .join("skills")
+                .join("pjp-hc-hub-private")
+                .join("assets")
+                .join("hub")
+                .join("settings.overlay.json"),
+            r#"{"skillOverrides": {"pjp-from-clone": "on"}}"#,
+        )
+        .unwrap();
+        let got = Context::at(&d.0, false).unwrap().overlay.unwrap();
+        assert_eq!(Value::Object(got), json!({"pjp-from-clone": "on"}));
     }
 }

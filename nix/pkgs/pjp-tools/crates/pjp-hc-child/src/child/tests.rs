@@ -20,12 +20,14 @@ use crate::testutil::{
 mod account;
 mod agy;
 mod auto;
+mod codex;
 
 const HOME: &str = "/home/u";
 const CK: &str = "/home/u/ghq/github.com/pollenjp/claude-skills";
 const WT: &str = "/home/u/.herdr/worktrees/claude-skills/w22";
 const CLAUDE: &str = "/home/u/.local/bin/claude";
 const AGY: &str = "/home/u/.local/share/mise/shims/agy";
+const CODEX: &str = "/home/u/.nix-profile/bin/codex";
 
 /// 偽物の答え方。
 #[derive(Clone)]
@@ -33,6 +35,8 @@ struct Sc {
     claude: String,
     agy: String,
     agy_auth: bool,
+    codex: String,
+    codex_auth: bool,
     checkout: String,
     ghq: bool,
     /// 子のマシンに `git gh` (git-gh) があるか。
@@ -86,6 +90,8 @@ impl Default for Sc {
             claude: CLAUDE.to_owned(),
             agy: AGY.to_owned(),
             agy_auth: true,
+            codex: CODEX.to_owned(),
+            codex_auth: true,
             checkout: CK.to_owned(),
             ghq: true,
             git_gh: true,
@@ -396,10 +402,12 @@ fn exec(sc: &Sc, env: &[&str], cmd: &[&str]) -> Output {
     match cmd {
         ["sh", "-c", script, "sh", ..] if script.contains("printf 'home=") => {
             let mut text = format!(
-                "home={HOME}\nclaude={}\nagy={}\ngemini_dir=1\nagy_auth={}\nghq={}\ngitgh={}\nclaude-account={}\n",
+                "home={HOME}\nclaude={}\nagy={}\ngemini_dir=1\nagy_auth={}\ncodex={}\ncodex_auth={}\nghq={}\ngitgh={}\nclaude-account={}\n",
                 sc.claude,
                 sc.agy,
                 if sc.agy_auth { "1" } else { "0" },
+                sc.codex,
+                if sc.codex_auth { "1" } else { "0" },
                 if sc.ghq { "/usr/bin/ghq" } else { "" },
                 if sc.git_gh {
                     "/home/u/.nix-profile/bin/git-gh"

@@ -591,3 +591,116 @@ fn antigravity_pre_tool_use_guards_hub_and_repo_from_dot_agents_cwd() {
         stderr(&no_git_out)
     );
 }
+
+// ---- Codex CLI の PreToolUse
+
+fn assert_codex_allowed(out: &Output) {
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
+    let text = stdout(out);
+    let v: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(v, json!({}), "{text}");
+}
+
+#[test]
+fn codex_pre_tool_use_guards_apply_patch_and_write_tools() {
+    let t = T::new("codex-guard");
+
+    let run_codex = |payload: &Value| {
+        let mut c = t.sb.hub(&["guard"]);
+        c.current_dir(&t.hub_wt);
+        feed(c, payload.to_string().as_bytes())
+    };
+
+    // 1. apply_patch の Add / Update / Delete / Move to がハブ内・repo 内を hookSpecificOutput deny で止める
+    for (patch, want_prefix) in [
+        (
+            "*** Begin Patch\n*** Add File: draft.md\n+hi\n*** End Patch\n".to_owned(),
+            format!("{}{HUB_REASON}", t.hub_wt.join("draft.md").display()),
+        ),
+        (
+            format!(
+                "*** Begin Patch\n*** Update File: {}\n@@\n-x\n+y\n*** End Patch\n",
+                s(&t.repo.join("README.md"))
+            ),
+            format!(
+                "{} は repo ({}) の中。",
+                t.repo.join("README.md").display(),
+                t.repo.display()
+            ),
+        ),
+        (
+            format!(
+                "*** Begin Patch\n*** Delete File: {}\n*** End Patch\n",
+                s(&t.repo_wt.join("src").join("lib.rs"))
+            ),
+            format!(
+                "{} は repo ({}) の中。",
+                t.repo_wt.join("src").join("lib.rs").display(),
+                t.repo_wt.display()
+            ),
+        ),
+        (
+            // 1 つ目が scratchpad でも、2 つ目 (Move to 先) がハブの中なら止める
+            format!(
+                "*** Begin Patch\n*** Update File: {}\n*** Move to: {}\n@@\n-a\n+b\n*** End Patch\n",
+                s(&t.scratch.join("ok.md")),
+                s(&t.hub.join("moved.md"))
+            ),
+            format!("{}{HUB_REASON}", t.hub.join("moved.md").display()),
+        ),
+    ] {
+        let payload = json!({
+            "session_id": "sess-1",
+            "cwd": s(&t.hub_wt),
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "turn_id": "turn-1",
+            "tool_name": "apply_patch",
+            "tool_input": { "input": patch },
+        });
+        assert_denied(&run_codex(&payload), &want_prefix);
+    }
+
+    // 2. Codex の Write / Edit ペイロードもブロックする
+    let write_payload = json!({
+        "session_id": "sess-1",
+        "cwd": s(&t.hub_wt),
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5.4",
+        "turn_id": "turn-1",
+        "tool_name": "Edit",
+        "tool_input": { "file_path": s(&t.hub_wt.join("AGENTS.md")) },
+    });
+    assert_denied(
+        &run_codex(&write_payload),
+        &format!("{}{HUB_REASON}", t.hub_wt.join("AGENTS.md").display()),
+    );
+
+    // 3. scratchpad だけの apply_patch と読み取り系/Bash ツールは valid JSON `{}` で exit 0
+    let allow_patch = json!({
+        "session_id": "sess-1",
+        "cwd": s(&t.hub_wt),
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5.4",
+        "turn_id": "turn-1",
+        "tool_name": "apply_patch",
+        "tool_input": {
+            "input": format!(
+                "*** Begin Patch\n*** Add File: {}\n+hello\n*** End Patch\n",
+                s(&t.scratch.join("brief.md"))
+            )
+        },
+    });
+    assert_codex_allowed(&run_codex(&allow_patch));
+
+    let allow_bash = json!({
+        "session_id": "sess-1",
+        "cwd": s(&t.hub_wt),
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5.4",
+        "turn_id": "turn-1",
+        "tool_name": "Bash",
+        "tool_input": { "command": "git status" },
+    });
+    assert_codex_allowed(&run_codex(&allow_bash));
+}

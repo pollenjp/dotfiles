@@ -1,4 +1,4 @@
-//! 送る前の守り: 相手の端末でエージェント (Claude Code・Antigravity `agy`) が動いているかを、`hc get <端末> --json` の
+//! 送る前の守り: 相手の端末でエージェント (Claude Code・Antigravity `agy`・Codex CLI `codex`) が動いているかを、`hc get <端末> --json` の
 //! `status` (OSC 7501 の報告) と `foreground` (前面のプロセス) で見分ける。
 //!
 //! Claude が終わった (落ちた・core が止まって立て直した) 端末は、hc の keep で中身が shell に替わり、名前・label・住所・
@@ -83,6 +83,22 @@ fn is_agy_fg(fg: &Map<String, Value>) -> bool {
     stem_of(name) == "agy" || argv0.is_some_and(|a| stem_of(a) == "agy")
 }
 
+/// 実行ファイル名の語幹が Codex (`codex` または `codex-` で始まるプラットフォーム別バイナリ名) か。
+fn is_codex_stem(stem: &str) -> bool {
+    stem == "codex" || stem.starts_with("codex-")
+}
+
+/// 前面のプロセスが Codex CLI (`codex` / `codex.exe` / `codex-x86_64-pc-windows-msvc` 等) か。
+fn is_codex_fg(fg: &Map<String, Value>) -> bool {
+    let name = fg.get("name").and_then(Value::as_str).unwrap_or_default();
+    let argv0 = fg
+        .get("argv")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(Value::as_str);
+    is_codex_stem(&stem_of(name)) || argv0.is_some_and(|a| is_codex_stem(&stem_of(a)))
+}
+
 /// 端末 (`hc get --json` の答え) が Antigravity で動いているか。親の端末の既定 CLI (`--cli` 省略時) の判定に使う。
 pub(super) fn is_antigravity(term: &Value) -> bool {
     if term["status"]["app"].as_str() == Some("antigravity") {
@@ -93,10 +109,21 @@ pub(super) fn is_antigravity(term: &Value) -> bool {
         .is_some_and(is_agy_fg)
 }
 
-/// 前面のプロセスがエージェント (Claude Code・Antigravity `agy`) か。名前か argv の頭の名前が claude / agy
-/// (Windows は `.exe` 付き)、または npm で入れた Claude Code (node の上で `@anthropic-ai/claude-code` を動かす)。
+/// 端末 (`hc get --json` の答え) が Codex CLI で動いているか。親の端末の既定 CLI (`--cli` 省略時) の判定に使う。
+pub(super) fn is_codex(term: &Value) -> bool {
+    if term["status"]["app"].as_str() == Some("codex") {
+        return true;
+    }
+    term.get("foreground")
+        .and_then(Value::as_object)
+        .is_some_and(is_codex_fg)
+}
+
+/// 前面のプロセスがエージェント (Claude Code・Antigravity `agy`・Codex CLI `codex`) か。名前か argv の頭の名前が
+/// claude / agy / codex / codex-* (Windows は `.exe` 付き)、または npm で入れた Claude Code
+/// (node の上で `@anthropic-ai/claude-code` を動かす)。
 fn is_agent(fg: &Map<String, Value>) -> bool {
-    if is_agy_fg(fg) {
+    if is_agy_fg(fg) || is_codex_fg(fg) {
         return true;
     }
     let name = fg.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -217,6 +244,22 @@ mod tests {
             json!(["C:\\Users\\u\\AppData\\Local\\agy.exe"])
         )));
         assert!(is_agent(&fg(
+            "codex",
+            json!(["/home/u/.nix-profile/bin/codex"])
+        )));
+        assert!(is_agent(&fg(
+            "codex.exe",
+            json!(["C:\\Users\\u\\AppData\\Local\\Microsoft\\WinGet\\Links\\codex.exe"])
+        )));
+        assert!(is_agent(&fg(
+            "codex-x86_64-pc-windows-msvc",
+            json!(["codex-x86_64-pc-windows-msvc"])
+        )));
+        assert!(is_agent(&fg(
+            "codex-x86_64-pc-windows-msvc.exe",
+            json!(["C:\\bin\\codex-x86_64-pc-windows-msvc.exe"])
+        )));
+        assert!(is_agent(&fg(
             "node",
             json!([
                 "node",
@@ -256,6 +299,32 @@ mod tests {
         })));
         assert!(!is_antigravity(&running_child()));
         assert!(!is_antigravity(&shell_child()));
+    }
+
+    #[test]
+    fn codex_detection() {
+        assert!(is_codex(&json!({
+            "status": {"app": "codex", "state": "working"},
+            "foreground": {"name": "pwsh.exe", "argv": ["pwsh.exe"]}
+        })));
+        assert!(is_codex(&json!({
+            "status": null,
+            "foreground": {"name": "codex", "argv": ["/home/u/.nix-profile/bin/codex"]}
+        })));
+        assert!(is_codex(&json!({
+            "status": null,
+            "foreground": {"name": "codex.exe", "argv": ["C:\\bin\\codex.exe"]}
+        })));
+        assert!(is_codex(&json!({
+            "status": null,
+            "foreground": {"name": "codex-x86_64-pc-windows-msvc.exe", "argv": ["C:\\bin\\codex-x86_64-pc-windows-msvc.exe"]}
+        })));
+        assert!(is_codex(&json!({
+            "status": null,
+            "foreground": {"name": "wrapper", "argv": ["/usr/bin/codex-x86_64-unknown-linux-musl"]}
+        })));
+        assert!(!is_codex(&running_child()));
+        assert!(!is_codex(&shell_child()));
     }
 
     #[test]

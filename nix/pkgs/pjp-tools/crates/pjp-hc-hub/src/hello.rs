@@ -330,7 +330,11 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
         return vec![Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない")];
     }
     let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let files = match Context::at(&home, cfg!(windows)) {
+    let files = match Context::at_with_env(
+        &home,
+        cfg!(windows),
+        std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
+    ) {
         Ok(ctx) => templates::files(&ctx),
         // 雛形の重ねのファイル (private な足し分) が壊れている
         Err(e) => return vec![Line::new(Mark::Ng, LABEL, e.to_string())],

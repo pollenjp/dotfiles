@@ -811,3 +811,51 @@ fn init_upgrades_three_file_hub_and_rejects_foreign_dot_agents() {
     t2.assert_hub_files(&t2.hub);
     assert_eq!(t2.run(&["check"], None).status.code(), Some(0));
 }
+
+#[test]
+fn init_upgrades_five_file_claude_canonical_hub_to_six_files_and_rejects_foreign_dot_codex() {
+    // 1. まだハブでない場所に .codex/other.json があれば止まる
+    let t1 = T::new("foreign-dot-codex");
+    t1.sb
+        .write(&t1.hub.join(".codex").join("other.json"), "{}\n");
+    let out = t1.init(&["--dir", &s(&t1.hub)]);
+    t1.assert_stopped(&out, &[".codex/other.json"]);
+
+    // 2. 旧 5 ファイル構成 (CLAUDE.md に本文 + AGENTS.md に @[CLAUDE.md](CLAUDE.md)、.codex/hooks.json なし) から
+    //    pjp hub init を打ち直すと 6 ファイル構成へ差分なく更新される
+    let t2 = T::new("upgrade-codex");
+    t2.made(&[]);
+    std::fs::write(t2.hub.join("CLAUDE.md"), "# 旧 CLAUDE.md 本文\n").unwrap();
+    std::fs::write(t2.hub.join("AGENTS.md"), "@[CLAUDE.md](CLAUDE.md)\n").unwrap();
+    std::fs::remove_file(t2.hub.join(".codex").join("hooks.json")).unwrap();
+    t2.git(&t2.hub, &["rm", "-q", ".codex/hooks.json"]);
+    t2.git(&t2.hub, &["add", "CLAUDE.md", "AGENTS.md"]);
+    t2.git(&t2.hub, &["commit", "-q", "-m", "simulate old 5-file hub"]);
+    let before = t2.commits(&t2.hub);
+
+    let check = t2.run(&["check"], None);
+    assert_eq!(check.status.code(), Some(1), "{}", stdout(&check));
+    let co = stdout(&check);
+    assert!(co.contains("AGENTS.md が雛形と違う"), "{co}");
+    assert!(co.contains("CLAUDE.md が雛形と違う"), "{co}");
+    assert!(co.contains(".codex/hooks.json が無い"), "{co}");
+
+    let out = t2.made(&[]);
+    let io = stdout(&out);
+    assert!(io.contains("書いた: AGENTS.md"), "{io}");
+    assert!(io.contains("書いた: CLAUDE.md"), "{io}");
+    assert!(io.contains("書いた: .codex/hooks.json"), "{io}");
+    assert_eq!(t2.commits(&t2.hub), before + 1);
+    t2.assert_hub_files(&t2.hub);
+    assert_eq!(
+        std::fs::read_to_string(t2.hub.join("CLAUDE.md")).unwrap(),
+        "@AGENTS.md\n"
+    );
+    let after_check = t2.run(&["check"], None);
+    assert_eq!(
+        after_check.status.code(),
+        Some(0),
+        "{}",
+        stdout(&after_check)
+    );
+}

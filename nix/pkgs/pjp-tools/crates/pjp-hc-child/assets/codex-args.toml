@@ -1,0 +1,5 @@
+# 子の OpenAI Codex CLI (codex) の起動の引数。pjp child new・restart が読む (bin に埋め込むので、直したら次の build で
+# 反映される)。
+#
+# -c model_reasoning_effort="<effort>"・resume --last / resume <ID>・<依頼> は、pjp child が足す。
+args = ["--dangerously-bypass-approvals-and-sandbox"]

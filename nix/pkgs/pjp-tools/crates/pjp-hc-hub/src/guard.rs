@@ -1,12 +1,13 @@
-//! `pjp hub guard`: Claude Code と Antigravity の PreToolUse の hook (spec §7.3。pjp-herdr-hub の `hub-guard.sh` の写し)。
+//! `pjp hub guard`: Claude Code・Antigravity・Codex CLI の PreToolUse の hook (spec §7.3。pjp-herdr-hub の `hub-guard.sh` の写し)。
 //!
 //! ハブの会話が書き込み系の道具 (Claude: Write / Edit / MultiEdit / NotebookEdit、Antigravity: write_file / edit_file /
-//! write_to_file / replace_file_content / multi_replace_file_content) で、ハブの中と repo の中にファイルを書こうとしたら止める。
+//! write_to_file / replace_file_content / multi_replace_file_content、Codex: apply_patch / Write / Edit 等) で、
+//! ハブの中と repo の中にファイルを書こうとしたら止める。
 //!
 //! ## 登録
 //!
-//! ハブの `.claude/settings.json` と `.agents/hooks.json` (`pjp hub init` が写して commit する) が `pjp hub guard` を登録する。
-//! shell の書き方 (`~`・`$`・引用符・`;`) を使わないので、PowerShell・cmd.exe・Git Bash・sh のどれでも同じに動く。
+//! ハブの `.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json` (`pjp hub init` が写して commit する) が
+//! `pjp hub guard` を登録する。shell の書き方 (`~`・`$`・引用符・`;`) を使わないので、PowerShell・cmd.exe・Git Bash・sh のどれでも同じに動く。
 //!
 //! ## 判定
 //!
@@ -33,6 +34,9 @@
 //! - Antigravity:
 //!   - stdin: `{"hookEventName": "PreToolUse", "toolCall": {"name": "...", "args": {"Path"|"TargetFile"|"file_path"|"path": ...}}, "workspacePaths": [...], "cwd": "..."}`
 //!   - stdout: 常に 1 行の ASCII JSON (止めるとき `{"decision":"deny","reason":"..."}`、通すとき `{"decision":"allow"}`)
+//! - Codex CLI:
+//!   - stdin: `{"hook_event_name": "PreToolUse", "turn_id": "...", "tool_name": "apply_patch"|"Write"|"Edit"|..., "tool_input": {"input": "*** Begin Patch\n*** Update File: ..."}, "cwd": "..."}`
+//!   - stdout: 常に 1 行の ASCII JSON (止めるとき Claude と同じ hookSpecificOutput `permissionDecision: deny`、通すとき `{}`)
 //! - 終了コードはいつも 0 (止めるのは JSON で言う)
 //!
 //! git が無い・入力が読めないときは通す (stderr に 1 行)。安全網であって境界ではない。
@@ -63,12 +67,13 @@ const AGY_WRITING_TOOLS: [&str; 5] = [
 pub enum Format {
     Claude,
     Antigravity,
+    Codex,
 }
 
 /// hook の判定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// 通す (Claude は空出力、Antigravity は `{"decision":"allow"}`)。
+    /// 通す (Claude は空出力、Codex は `{}`、Antigravity は `{"decision":"allow"}`)。
     Allow,
     /// 通すが、stderr に 1 行出す。
     Note(String),
@@ -110,9 +115,38 @@ fn detect_format(v: &Value) -> Format {
         || v.get("workspacePaths").is_some()
     {
         Format::Antigravity
+    } else if v.get("turn_id").is_some()
+        || v["tool_name"].as_str() == Some("apply_patch")
+        || (v.get("model").is_some() && v.get("permission_mode").is_none())
+    {
+        Format::Codex
     } else {
         Format::Claude
     }
+}
+
+/// OpenAI Codex の `apply_patch` のパッチ本文から、書き込み・作成・削除・移動先の対象ファイルパスをすべて取り出す。
+pub fn extract_patch_paths(patch: &str) -> Vec<&str> {
+    const PREFIXES: [&str; 4] = [
+        "*** Update File:",
+        "*** Add File:",
+        "*** Delete File:",
+        "*** Move to:",
+    ];
+    let mut out = Vec::new();
+    for line in patch.lines() {
+        let trimmed = line.trim_start();
+        for prefix in PREFIXES {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let p = rest.trim();
+                if !p.is_empty() {
+                    out.push(p);
+                }
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// hook の入力 (stdin のバイト) を判定する (判定のみ。[`evaluate`] の薄いラッパ)。
@@ -133,21 +167,46 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
     let Some(v) = parsed else {
         return (fmt, Decision::Allow);
     };
-    let (tool, input_path) = match fmt {
-        Format::Claude => {
+    let input_paths: Vec<&str> = match fmt {
+        Format::Claude | Format::Codex => {
             let tool = v["tool_name"].as_str().unwrap_or("");
-            if !CLAUDE_WRITING_TOOLS.contains(&tool) {
+            if tool == "apply_patch" {
+                let ti = &v["tool_input"];
+                let patch = ti.as_str().or_else(|| {
+                    ["input", "patch", "raw_input"]
+                        .into_iter()
+                        .find_map(|k| ti.get(k).and_then(Value::as_str))
+                });
+                let mut paths = patch.map(extract_patch_paths).unwrap_or_default();
+                if paths.is_empty()
+                    && let Some(p) = ["file_path", "path"]
+                        .into_iter()
+                        .find_map(|k| ti.get(k).and_then(Value::as_str))
+                        .filter(|s| !s.is_empty())
+                {
+                    paths.push(p);
+                }
+                paths
+            } else if CLAUDE_WRITING_TOOLS.contains(&tool) {
+                // jq の `.file_path // .notebook_path` と同じく、file_path が文字列なら (空でも) それを使う
+                let path = match (
+                    v["tool_input"].get("file_path"),
+                    v["tool_input"].get("notebook_path"),
+                    v["tool_input"].get("path"),
+                ) {
+                    (Some(Value::String(s)), _, _)
+                    | (_, Some(Value::String(s)), _)
+                    | (_, _, Some(Value::String(s))) => s.as_str(),
+                    _ => "",
+                };
+                if path.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![path]
+                }
+            } else {
                 return (fmt, Decision::Allow);
             }
-            // jq の `.file_path // .notebook_path` と同じく、file_path が文字列なら (空でも) それを使う
-            let path = match (
-                v["tool_input"].get("file_path"),
-                v["tool_input"].get("notebook_path"),
-            ) {
-                (Some(Value::String(s)), _) | (_, Some(Value::String(s))) => s.as_str(),
-                _ => "",
-            };
-            (tool, path)
         }
         Format::Antigravity => {
             let tool = v["toolCall"]["name"].as_str().unwrap_or("");
@@ -159,11 +218,14 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
                 .into_iter()
                 .find_map(|k| args.get(k).and_then(Value::as_str))
                 .unwrap_or("");
-            (tool, path)
+            if path.is_empty() {
+                Vec::new()
+            } else {
+                vec![path]
+            }
         }
     };
-    let _ = tool;
-    if input_path.is_empty() {
+    if input_paths.is_empty() {
         return (fmt, Decision::Allow);
     }
     let cwd = v["cwd"]
@@ -177,22 +239,48 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
                 .filter(|s| !s.is_empty())
         })
         .map(PathBuf::from);
-    let Some(file) = absolute(input_path, cwd.as_deref(), ctx) else {
-        return (fmt, Decision::Allow);
+    // Antigravity は .agents/hooks.json のある <worktree>/.agents で CLAUDE_PROJECT_DIR 無しに起こすため、
+    // cwd / workspacePaths[0] の次は process_cwd もハブの候補にする
+    let hub_dir = ctx
+        .project_dir
+        .clone()
+        .or_else(|| cwd.clone())
+        .or_else(|| ctx.process_cwd.clone());
+    let hub_common = hub_dir.as_deref().and_then(|d| git.common_dir(d));
+
+    for input_path in input_paths {
+        let decision = check_one_path(input_path, cwd.as_deref(), hub_common.as_deref(), git, ctx);
+        if matches!(decision, Decision::Deny(_)) {
+            return (fmt, decision);
+        }
+    }
+    (fmt, Decision::Allow)
+}
+
+/// 1 つの書き先パスを判定する。
+fn check_one_path(
+    input_path: &str,
+    cwd: Option<&Path>,
+    hub_common: Option<&Path>,
+    git: &Git,
+    ctx: &Context,
+) -> Decision {
+    let Some(file) = absolute(input_path, cwd, ctx) else {
+        return Decision::Allow;
     };
 
     if ctx.windows
         && let Some(distro) = wsl_distro(&file.to_string_lossy())
     {
-        return (fmt, wsl_decision(&file, &distro));
+        return wsl_decision(&file, &distro);
     }
 
     // 書き先がまだ無ければ、最も近い既存の祖先で見る (新しいファイル・新しいディレクトリの中も捕まえる)
     let Some(probe) = pathx::nearest_existing(&file) else {
-        return (fmt, Decision::Allow);
+        return Decision::Allow;
     };
     let Some(real) = pathx::resolve(&probe) else {
-        return (fmt, Decision::Allow);
+        return Decision::Allow;
     };
     let dir = if real.is_dir() {
         real.clone()
@@ -201,34 +289,23 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
             .map_or_else(|| real.clone(), Path::to_path_buf)
     };
     let Some(target_common) = git.common_dir(&dir) else {
-        return (fmt, Decision::Allow); // git の外
+        return Decision::Allow; // git の外
     };
 
-    // Antigravity は .agents/hooks.json のある <worktree>/.agents で CLAUDE_PROJECT_DIR 無しに起こすため、
-    // cwd / workspacePaths[0] の次は process_cwd もハブの候補にする
-    let hub_dir = ctx
-        .project_dir
-        .clone()
-        .or(cwd)
-        .or_else(|| ctx.process_cwd.clone());
-    let hub_common = hub_dir.as_deref().and_then(|d| git.common_dir(d));
-    if hub_common.is_some_and(|h| paths::same_path_here(&h, &target_common)) {
+    if hub_common.is_some_and(|h| paths::same_path_here(h, &target_common)) {
         // worktree の頭の .claude/settings.local.json は通す。ハブの .gitignore が外す、Claude Code のこの場所の許可の置き場で
         // (ユーザーに頼まれた許可の設定を止めない)、ハブを散らかさない
         if let Some(top) = git.toplevel(&dir) {
             let rest = file.strip_prefix(&probe).unwrap_or(Path::new(""));
             let local = top.join(".claude").join("settings.local.json");
             if paths::same_path_here(&real.join(rest), &local) {
-                return (fmt, Decision::Allow);
+                return Decision::Allow;
             }
         }
-        return (
-            fmt,
-            Decision::Deny(format!(
-                "{} はハブ (pjp-hc-hub) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
-                file.display()
-            )),
-        );
+        return Decision::Deny(format!(
+            "{} はハブ (pjp-hc-hub) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
+            file.display()
+        ));
     }
 
     if !git.remotes(&dir).is_empty() {
@@ -238,16 +315,13 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
                 .parent()
                 .map_or_else(|| target_common.clone(), Path::to_path_buf)
         });
-        return (
-            fmt,
-            Decision::Deny(format!(
-                "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。pjp-hc-hub の手順で、その repo の子を pjp child new で立てて任せる。Bash・PowerShell で書いても同じ決まり",
-                file.display(),
-                top.display()
-            )),
-        );
+        return Decision::Deny(format!(
+            "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。pjp-hc-hub の手順で、その repo の子を pjp child new で立てて任せる。Bash・PowerShell で書いても同じ決まり",
+            file.display(),
+            top.display()
+        ));
     }
-    (fmt, Decision::Allow)
+    Decision::Allow
 }
 
 /// 入力のパスを絶対パスにする (Windows の Git Bash の形 `/c/…` を `C:\…` に読み替え、頭の `~` を展開し、相対なら入力の
@@ -328,11 +402,12 @@ pub fn deny_json(reason: &str) -> String {
     }))
 }
 
-/// hook の stdout に書く 1 行 (Claude の許可時は None、Antigravity は常に valid JSON)。
+/// hook の stdout に書く 1 行 (Claude の許可時は None、Codex は `{}`、Antigravity は常に valid JSON)。
 pub fn stdout_json(fmt: Format, decision: &Decision) -> Option<String> {
     match (fmt, decision) {
-        (Format::Claude, Decision::Deny(reason)) => Some(deny_json(reason)),
+        (Format::Claude | Format::Codex, Decision::Deny(reason)) => Some(deny_json(reason)),
         (Format::Claude, Decision::Allow | Decision::Note(_)) => None,
+        (Format::Codex, Decision::Allow | Decision::Note(_)) => Some("{}".to_owned()),
         (Format::Antigravity, Decision::Deny(reason)) => Some(ascii_json(&json!({
             "decision": "deny",
             "reason": reason,
@@ -443,6 +518,31 @@ mod tests {
         assert!(
             matches!(d, Decision::Note(ref n) if n.contains("git")),
             "{d:?}"
+        );
+    }
+
+    #[test]
+    fn extract_patch_paths_reads_all_file_headers() {
+        let patch = "\
+*** Begin Patch
+*** Add File: scratch/new.txt
++hello
+*** Update File: src/main.rs
+*** Move to: src/renamed.rs
+@@
+-a
++b
+*** Delete File: old/file.md
+*** End Patch
+";
+        assert_eq!(
+            extract_patch_paths(patch),
+            [
+                "scratch/new.txt",
+                "src/main.rs",
+                "src/renamed.rs",
+                "old/file.md"
+            ]
         );
     }
 }
