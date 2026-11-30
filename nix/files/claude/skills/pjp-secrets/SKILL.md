@@ -22,8 +22,8 @@ program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環
 1. **値を会話に貼らせない。** 「ここに貼って」「.env に書いて」と頼まない。参照 (`op://…`) だけをもらう
 2. **値をファイルに平文で書かない。** `.env`・設定・script・crontab・systemd の unit・commit・チケット・cc-page のどれにも
 3. **値を端末に出さない。** `op read` の素の出力・`cat .env`・Read で `.env` を開く・`env`・`printenv`・`echo $KEY`・`set -x` を打たない。
-   値から作ったもの (長さ・hash・一致の比較) も出さない。値を `KEY=値 command` や引数に書かず、`pjp-op-env … --` の後ろは
-   実行ファイルとその引数だけにする (`sh -c` で値を展開しない)
+   値から作ったもの (長さ・hash・一致の比較) も出さない。値を `KEY=値 command` や引数に書かず、`pjp-op-env … --`・
+   `pjp notion-profile exec … --` の後ろは実行ファイルとその引数だけにする (`sh -c` で値を展開しない)
 
 **例外: Claude Code の token のファイル。** `~/.config/claude-accounts/<名前>.env` (Windows は `%USERPROFILE%\.config\claude-accounts\<名前>.env`) の
 `CLAUDE_CODE_OAUTH_TOKEN` は、ユーザーの決定 (2026-11-19) でローカルに値を置く (Linux は権限 600 の平文、Windows は DPAPI の暗号文。`op://…` の
@@ -44,12 +44,36 @@ Windows は 2026-11-27) でローカルに値を置く (Linux は権限 600 の�
 `[notion.tokens.<名前>]`) で宣言する。値はユーザーが自分の端末で入れ (`pjp notion-profile set-token <名前>`。宣言の `item` に 1Password の
 参照があれば、Windows のハブで `pjp token-push` を打って全ホストへまとめて入れられる)、Claude は `set-token` を打たず (`pjp token-push` は
 `--dry-run` だけ)、そのファイルを開かず (Read・cat も。`grep` で行を出さない)、値を読まない・書かない・出さない (確かめるのは
-棚卸しの skill と setup の知らせ (Windows は runner の notion-tokens) で、有る無しと権限と日数だけ)。わけと守り・回し方は dotfiles-private の
+棚卸しの skill・setup の知らせ (Windows は runner の notion-tokens)・`pjp notion-profile show`・`pjp notion-profile check` で、有る無しと権限と
+日数と通るかだけ)。わけと守り・回し方は dotfiles-private の
 ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
+
+**Notion の API キーを repo の道具に渡す (`pjp notion-profile exec`)。** 上の例外の値は、ntn (`pjp ticket`・`pjp notion-profile ntn`)
+だけでなく、`pjp notion-profile exec` で起こす repo の道具 (script などの program) にも渡してよい。道具が API キーを環境変数
+`NOTION_API_TOKEN` から読むなら、道具のために `.env` の参照も 1Password の項目も用意せず (op も承認も要らない)、`exec` で起こす。
+値は `exec` が読んで子の環境に入れるだけなので、Claude も打ってよい。打ち方: `pjp notion-profile exec -- python3 tools/publish.py`
+(bash でも PowerShell でも同じ字面)。
+
+- `exec` は cwd の repo で決まるプロファイルの `PJP_NOTION_TOKEN_<名前>` を `NOTION_API_TOKEN` に詰めて起こす。環境に `NOTION_API_TOKEN` が
+  既にあれば (repo の devShell が `.env` を読んだなど)、それをそのまま渡す。環境の `PJP_NOTION_TOKEN_*` は、使うプロファイルの分も子に渡さない
+- option の `--cwd DIR` は `--` より前に書く。変わるのは宛先を決める場所だけで、子は今のディレクトリで動く
+- 渡した値は、起こしたコマンドと、それが読み込むライブラリ・起こすプロセスにも届く。信頼するコード (自分やチームが書いて取り込んだもの) の
+  道具にだけ使う。clone しただけの他人の repo・他人の PR の branch の道具は、起こす前にユーザーに聞く (規則に当たらない clone でも、
+  このマシンに既定のプロファイルがあれば、その API キーが渡る)
+- `--` の後ろは実行ファイルとその引数だけにする (3 つ目の決まり)。値を出しうるもの (`env`・`printenv`・`set`・`sh -c`・環境を出す
+  `python3 -c`・環境や設定を表示する option・HTTP の header を出す `--verbose`) を起こさない (`exec` は子が出した値を止められない)。
+  `npm run`・`cargo run` でも起こさない (下の「program の書き方」)
+- このマシンに API キーが無い (ntn login だけの) と、`exec` は起こさずに止まる。ユーザーに `pjp notion-profile set-token <名前>` で
+  入れてもらう (上の段のとおり Claude は打たない)。あるか・通るかは下の「値を見ずに確かめる」、`exec` の無い古い配布は下の「マシンの違い」
+- わけと守りは dotfiles-private の ADR 133 (`docs/adr/133_notion_profile_exec_*`)。終了コードと Windows での動きは skill pjp-notion-profile の
+  「repo の道具に API キーを渡す」
 
 ほかのシークレットは上の決まりのまま。
 
 ## 新しくシークレットが要るとき
+
+repo の道具に、このマシンのプロファイルの Notion の API キー (上の例外の値) を渡すだけなら、この手順は使わない (道具のための項目も
+`.env` の参照も作らない)。program を `NOTION_API_TOKEN` を読む作りにし、上の `pjp notion-profile exec` で起こす。
 
 1. program が読む環境変数の名前を決める (program は環境変数を読むだけで、op を呼ばない)
 2. ユーザーに 1Password のアプリで項目を作り、値をアプリに直に入れてもらう。外のサービスが発行する値 (API キーなど) はこれ
@@ -170,6 +194,7 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
 | 参照が全部解けるか | `pjp-op-env --reason "<理由>" -- true` (1 つでも解けなければ op の誤りで止まる) | 1 回 |
 | エージェントが作った項目の一覧 | `op --reason "<理由>" item list --tags ai-agent` (出るのは ID・題・vault・更新日時の表で、値は出ない。`--format json` は付けない (表に無い欄も出る)。素の op のマシンでは `--reason` を外す)。一時的なものは題の頭の 🤖🚧 で見る | 1 回 |
 | program に渡ったか | `pjp-op-env` が起こす前に出す 1 行 (解いた件数と名前) と、program の動き | — |
+| Notion の API キーがこのマシンにあるか (`exec` で渡せるか)・通るか | `pjp notion-profile show` の `auth:` の行 (環境の `NOTION_API_TOKEN`・API キー (`PJP_NOTION_TOKEN_<名前>` と置き場所)・ntn login のどれか。値は出さない)・`pjp notion-profile check` (その認証で宛先の workspace が見えるか。ntn login でも通るので、API キーがあるかは `auth:` の行で見る)。`exec` は API キーが無ければ起こさずに止まるので、道具が起きれば `NOTION_API_TOKEN` は渡っている (`auth:` が環境の `NOTION_API_TOKEN` なら、その値) | なし |
 | シークレットでない設定 (URL・ポート) の値 | 名前を指して `grep '^KABU_API_URL=' .env` (シークレットでないと分かっている名前だけ。`postgres://user:pass@…`・`?token=`・webhook の URL のように認証情報が入るものはシークレット) | なし |
 | 値が正しいか | program の認証の結果で見る (値を見比べない)。program のログに値や受け取った token が出ないよう、HTTP の body を出す debug の log を足して起こさない | 起こすたびに 1 回 |
 
@@ -181,7 +206,9 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
 - 環境変数を読むだけにし、op を呼ばない。repo の script に `op --reason …` を書かない (`--reason` は WSL の wrapper (op-reason) にだけある
   flag で、ほかのマシンの op では落ちる。CI では CI のシークレットを環境変数で渡せばそのまま動く)
 - 起こすのは実行ファイルそのもの。`cargo run`・`npm run` は build の script や依存のコードにも値を渡すので、build してから
-  `pjp-op-env … -- ./target/release/<名前>` で起こす
+  `pjp-op-env … -- ./target/release/<名前>` で起こす (`pjp notion-profile exec` も同じ)
+- Notion の API キーを読む program は、`NOTION_API_TOKEN` を環境変数からだけ読み、自分で `.env` を読まない・値を表示しない・ログや
+  ファイルに書かない。無ければ「`pjp notion-profile exec -- …` で起こす」と言って止まる作りにする
 - program が自分で `.env` を読む作り (dotenvy・python-dotenv) でも、既にある環境変数を上書きしない既定なら pjp-op-env の値が
   勝つ。上書きする設定 (`override=True` など) なら参照の文字列に戻るので外す
 - 値が `op://` で始まっていたら「参照が解かれていない (pjp-op-env を通さずに起こした)」と言って止まる作りにすると、起動しない
@@ -210,6 +237,7 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
 | pjp-op-env が無い | `command -v pjp-op-env` が無い | 平文に逃げず、ユーザーに渡し方を聞く |
 | pjp-op-ref が無い | `command -v pjp-op-ref` が無い (dotfiles が pjp-op-ref の入る前の版) | 名前の参照のまま書く (pjp-op-env はどちらも解く。題に 🚧・🤖 のある項目は上の「一時的な項目」)。`op item get` を素で打って ID を探さない |
 | op が無い | `command -v op` が無い | 平文に逃げず、ユーザーに渡し方を聞く (op を入れる・下の「自分の端末で入れる」) |
+| `pjp notion-profile exec` が無い | `pjp notion-profile exec --help` が exec を知らないと出て落ちる (`invalid choice: 'exec'` など。agent-skills-private の配布が exec の入る前) | shell で値を展開して渡さない (`NOTION_API_TOKEN=$PJP_NOTION_TOKEN_…` の形も)。ユーザーに配布を新しくしてもらう (`~/dotfiles/setup --steps bootstrap-claude-skills`。Windows は `dotfiles --self-update apply`) |
 
 `pjp-op-env --reason` はどのマシンでも受けるので、手順や script に書いてよい (書いてはいけないのは `op --reason`)。
 
@@ -268,6 +296,8 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
 - `cat .env`・Read で `.env` を開こうとした・伏せる sed を書き始めた
 - `~/.config/pjp/env` (Windows は `%USERPROFILE%\.config\pjp\env`) を Read・cat で開こうとした・`pjp notion-profile set-token` を打とうとした
   (Notion の API キーはユーザーが入れる)
+- `pjp notion-profile exec --` の後ろに `env`・`printenv`・`sh -c`・`npm run` を置こうとした・clone しただけの他人の repo の道具を、
+  聞かずに `exec` で起こそうとした
 - `pjp token-push` を `--dry-run` なしで打とうとした (流し込むのはユーザー。道具に断られても、包んで打ち直さない)
 - WSL で `op run` を打とうとした・`op read` を値ごとに打とうとした
 - `echo $KEY`・`env`・`printenv`・`set -x`・`ps eww <pid>`・`/proc/<pid>/environ`・`op item get --reveal`
