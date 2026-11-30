@@ -1,9 +1,11 @@
-//! 選べるアカウント: 既定と claude-account の登録。launcher (`claude-<名前>`) と素の `claude` は PATH で探す。
+//! 選べる claude アカウント (既定と claude-account の登録)・PATH のコマンド探索・agy / codex の既定値読み取り。
 //!
 //! | | Linux | Windows |
 //! | --- | --- | --- |
-//! | 既定 | `~/.local/state/dotfiles/claude-accounts.json` (nix/home/modules/claude.nix の accounts を home-manager が置く名前の配列) | [`WINDOWS_DEFAULT_ACCOUNTS`] (runner の `steps::claude_accounts::DEFAULT_ACCOUNTS` と同じ。runner の試験 tests/claude_parity.rs が突き合わせる) |
-//! | 登録 | `~/.config/claude-accounts/accounts.json` | `%USERPROFILE%\.config\claude-accounts\accounts.json` |
+//! | claude 既定アカウント | `~/.local/state/dotfiles/claude-accounts.json` (nix/home/modules/claude.nix の accounts を home-manager が置く名前の配列) | [`WINDOWS_DEFAULT_ACCOUNTS`] (runner の `steps::claude_accounts::DEFAULT_ACCOUNTS` と同じ。runner の試験 tests/claude_parity.rs が突き合わせる) |
+//! | claude 登録アカウント | `~/.config/claude-accounts/accounts.json` | `%USERPROFILE%\.config\claude-accounts\accounts.json` |
+//! | agy 既定モデル | `~/.gemini/antigravity-cli/settings.json` の `model` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `model` |
+//! | codex 既定値 | `~/.codex/config.toml` のトップレベル `model` / `model_reasoning_effort` | `%USERPROFILE%\.codex\config.toml` のトップレベル `model` / `model_reasoning_effort` |
 //!
 //! 登録の形は `{"version":1,"accounts":{"<名前>":{"mode":"subscription"|"token"}}}` (書くのは claude-account)。nix/pkgs/claude-account
 //! と win/runner/src/accounts.rs と同じ決まりで読み、読めない形なら登録のアカウントは出さずに知らせる (既定は出す)。
@@ -40,7 +42,7 @@ pub struct Account {
     pub launcher: Option<PathBuf>,
 }
 
-/// 見つけたもの。
+/// 見つけたもの (claude)。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     /// PATH の `claude`
@@ -89,6 +91,94 @@ pub fn registry_file(home: &Path) -> PathBuf {
     home.join(".config")
         .join("claude-accounts")
         .join("accounts.json")
+}
+
+/// agy の設定ファイル (`~/.gemini/antigravity-cli/settings.json`)
+pub fn agy_settings_file(home: &Path) -> PathBuf {
+    home.join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json")
+}
+
+/// codex の設定ファイル (`~/.codex/config.toml`)
+pub fn codex_config_file(home: &Path) -> PathBuf {
+    home.join(".codex").join("config.toml")
+}
+
+/// `~/.gemini/antigravity-cli/settings.json` の `model` キーを読む。無ければ / 読めなければ None
+pub fn read_agy_default_model(home: &Path) -> Option<String> {
+    let text = read_text(&agy_settings_file(home)).ok()??;
+    let v: serde_json::Value = serde_json::from_str(strip_bom(&text)).ok()?;
+    v.get("model")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// `~/.codex/config.toml` のトップレベルの文字列キー (`model` など) を読む。無ければ / 読めなければ None
+pub fn read_codex_default_key(home: &Path, key: &str) -> Option<String> {
+    let text = read_text(&codex_config_file(home)).ok()??;
+    parse_toml_top_string(&text, key)
+}
+
+/// TOML の最初の `[table]` より前にあるトップレベルの `key = "..."` または `key = '...'` を簡易読み取りする
+pub fn parse_toml_top_string(text: &str, want_key: &str) -> Option<String> {
+    for raw_line in strip_bom(text).lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            break;
+        }
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        if lhs.trim() != want_key {
+            continue;
+        }
+        let rhs = rhs.trim();
+        if let Some(rest) = rhs.strip_prefix('"') {
+            let mut val = String::new();
+            let mut chars = rest.chars();
+            let mut closed = false;
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => {
+                        closed = true;
+                        break;
+                    }
+                    '\\' => match chars.next() {
+                        Some('"') => val.push('"'),
+                        Some('\\') => val.push('\\'),
+                        Some(other) => {
+                            val.push('\\');
+                            val.push(other);
+                        }
+                        None => break,
+                    },
+                    other => val.push(other),
+                }
+            }
+            if closed {
+                let tail = chars.as_str().trim();
+                if tail.is_empty() || tail.starts_with('#') {
+                    let trimmed = val.trim();
+                    return (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+            }
+        } else if let Some(rest) = rhs.strip_prefix('\'')
+            && let Some((val, tail)) = rest.split_once('\'')
+        {
+            let tail = tail.trim();
+            if tail.is_empty() || tail.starts_with('#') {
+                let trimmed = val.trim();
+                return (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// アカウントの名前の形 (`[a-z0-9][a-z0-9_-]*` で 32 字まで、token の頭 `sk-ant-` で始まらない。claude-account と同じ)。

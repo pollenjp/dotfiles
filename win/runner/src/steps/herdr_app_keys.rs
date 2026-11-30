@@ -1580,9 +1580,9 @@ mod tests {
         }
     }
 
-    /// prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が、c (claude-selector) で打ってすぐ Enter したときと
-    /// 同じ引数・並び (selector の既定。nix/pkgs/claude-selector/src/choice.rs の DEFAULT_EFFORT・DEFAULT_MODEL・Permission::DEFAULT と、Remote
-    /// Control を付けない)。c・cs が claude-selector かは tests/claude_parity.rs が見る。どのキーで起こすかは見ない
+    /// prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が、c (agent-selector claude) で打ってすぐ Enter したときと
+    /// 同じ引数・並び (selector の既定。nix/pkgs/agent-selector/src/choice.rs の CLAUDE_DEFAULT_ARGS)。
+    /// c・cs・claude-selector が agent-selector claude かは tests/claude_parity.rs が見る。どのキーで起こすかは見ない
     #[test]
     fn claude_argv_matches_selector_default() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
@@ -1599,36 +1599,16 @@ mod tests {
             .split(',')
             .map(|s| s.trim().trim_matches('"'))
             .collect();
-        let choice = read("nix/pkgs/claude-selector/src/choice.rs");
-        // `pub const <name>: &str = "…";` の "…"
-        let value = |name: &str| -> String {
-            let head = format!("pub const {name}: &str = \"");
-            choice
-                .lines()
-                .find_map(|l| l.trim().strip_prefix(head.as_str())?.strip_suffix("\";"))
-                .unwrap_or_else(|| panic!("choice.rs に {name} が無い"))
-                .to_string()
-        };
-        // 権限の既定は --dangerously-skip-permissions、Remote Control の既定は付けない
-        for line in [
-            "pub const DEFAULT: Permission = Permission::Skip;",
-            "remote_control: RemoteControl::Off,",
-        ] {
-            assert!(
-                choice.lines().any(|l| l.trim() == line),
-                "choice.rs の既定が変わった ({line} が無い)。main.js の CLAUDE とこの試験を合わせる"
-            );
-        }
-        let effort = value("DEFAULT_EFFORT");
-        let model = value("DEFAULT_MODEL");
-        let want = [
-            "claude",
-            "--effort",
-            effort.as_str(),
-            "--model",
-            model.as_str(),
-            "--dangerously-skip-permissions",
-        ];
+        let choice = read("nix/pkgs/agent-selector/src/choice.rs");
+        // `pub const CLAUDE_DEFAULT_ARGS: [&str; N] = ["…"];` の "…" を並びのまま拾う
+        let line = choice
+            .lines()
+            .find(|l| l.starts_with("pub const CLAUDE_DEFAULT_ARGS: "))
+            .expect("choice.rs に CLAUDE_DEFAULT_ARGS が無い");
+        let (_, value) = line.split_once('=').unwrap();
+        let default_args: Vec<&str> = value.split('"').skip(1).step_by(2).collect();
+        let mut want = vec!["claude"];
+        want.extend(default_args);
         assert_eq!(argv, want);
     }
 

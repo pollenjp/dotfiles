@@ -216,29 +216,31 @@ in
       #########################
       # Claude Code
       #########################
-      # c と cs はどちらも、claude のアカウントと option を矢印キーで選んで起こす claude-selector。何をするか・以前の c の
-      # ことは fish.nix の同じ節に書いてある。直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function と
-      # 略語の表の 3 つをそろえる。
-      c = "claude-selector";
-      cs = "claude-selector";
+      # c・cs・claude-selector はいずれも agent-selector claude。何をするかは fish.nix の同じ節に書いてある。
+      # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表の 3 つをそろえる。
+      c = "agent-selector claude";
+      cs = "agent-selector claude";
+      claude-selector = "agent-selector claude";
     }
     # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く
     // lib.optionalAttrs config.dotfiles.agy.enable {
       #########################
       # Antigravity (agy)
       #########################
-      # 何をするか・--remote-control に = を付けない理由は fish.nix の同じ節に書いてある。
+      # a・agy-selector は agent-selector agy (`as` は /usr/bin/as と衝突するため作らない)。
       # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
-      a = "agy-git --dangerously-skip-permissions --remote-control";
+      a = "agent-selector agy";
+      agy-selector = "agent-selector agy";
     }
     # Codex CLI を入れるホスト (dotfiles.codex.enable) だけに置く
     // lib.optionalAttrs config.dotfiles.codex.enable {
       #########################
       # Codex CLI
       #########################
-      # 何をするかは fish.nix の同じ節に書いてある。
+      # x・codex-selector は agent-selector codex。
       # 直すときは fish.nix の abbr と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
-      x = "codex-git --dangerously-bypass-approvals-and-sandbox";
+      x = "agent-selector codex";
+      codex-selector = "agent-selector codex";
     };
 
     initExtra = ''

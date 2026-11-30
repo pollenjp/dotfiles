@@ -1,6 +1,6 @@
 name: cargo-lock-vulns
 
-# git が追う Cargo.lock (今は win/runner・nix/pkgs/claude-selector・nix/pkgs/pjp-ghq-pull) を、osv-scanner で OSV (RustSec・GHSA を
+# git が追う Cargo.lock (今は win/runner・nix/pkgs/agent-selector・nix/pkgs/pjp-ghq-pull) を、osv-scanner で OSV (RustSec・GHSA を
 # 含む) の既知の脆弱性と照らす (nix/scripts/check-cargo-lock-vulns.sh。dotfiles-private の docs/adr/097_cargo_lock_osv_scan_*)。
 # dotfiles が build する Rust の道具は、どれも Cargo.lock に書いた版で作る (Windows の cargo の --locked・Linux の Nix の
 # cargoLock.lockFile) ので、lock を照らせば入るものを照らせる。Cargo.lock を足しても、ここも script も直さずに拾う。

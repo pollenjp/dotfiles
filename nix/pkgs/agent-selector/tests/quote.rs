@@ -1,21 +1,23 @@
-//! check: claude-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
+//! check: agent-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
 //!
 //! ## 確かめること
 //!
 //! 見せるコマンド行の引用 (quote)。起こすのは argv のままで、ここは画面と最後に残す 1 行のため。
 //!
-//! - POSIX: 囲まなくてよい字 (英数字と `_@%+=:,./-`) だけならそのまま。空・空白・日本語・`'`・`$`・`~` は '…' で囲み、`'` は `'\''`
-//! - PowerShell: `,` (配列)・`@` (splat)・`$`・空白は '…' で囲み、`'` は `''`。`\` はそのまま
-//! - command_line・word は OS の書き方で囲む
+//! - POSIX: 囲まなくてよい字 (英数字と `_@%+=:,./-`) だけならそのまま。空・空白・日本語・`'`・`$`・`~`・`"` は '…' で囲み、`'` は `'\''`
+//! - PowerShell: `,` (配列)・`@` (splat)・`$`・空白・`"` は '…' で囲み、`'` は `''`。`\` はそのまま
+//! - command_line・word は OS の書き方で囲む (codex の `-c model_reasoning_effort="high"` も安全に引用される)
 //! - visible は制御文字 (C0・DEL・C1) を `\n`・`\u{1b}` の形にし、ほかの字 (日本語も) はそのまま
 
-use claude_selector::quote::{command_line, posix, powershell};
+use agent_selector::quote::{command_line, posix, powershell, visible, word};
 use std::ffi::OsString;
 
 #[test]
 fn posix_words() {
     for plain in [
         "claude",
+        "agy-git",
+        "codex-git",
         "--remote-control=",
         "--model",
         "claude-opus-5-5",
@@ -33,6 +35,10 @@ fn posix_words() {
     assert_eq!(posix("$HOME"), "'$HOME'");
     assert_eq!(posix("~"), "'~'");
     assert_eq!(
+        posix("model_reasoning_effort=\"high\""),
+        "'model_reasoning_effort=\"high\"'"
+    );
+    assert_eq!(
         posix("--remote-control=作業 1"),
         "'--remote-control=作業 1'"
     );
@@ -49,6 +55,10 @@ fn powershell_words() {
     assert_eq!(powershell("$env:X"), "'$env:X'");
     assert_eq!(powershell("it's"), "'it''s'");
     assert_eq!(powershell("a b"), "'a b'");
+    assert_eq!(
+        powershell("model_reasoning_effort=\"high\""),
+        "'model_reasoning_effort=\"high\"'"
+    );
 }
 
 #[test]
@@ -72,7 +82,6 @@ fn command_line_uses_the_os_quoting() {
 
 #[test]
 fn visible_escapes_control_characters() {
-    use claude_selector::quote::visible;
     assert_eq!(visible("plain 質問"), "plain 質問");
     assert_eq!(visible("a\nb\tc\r"), "a\\nb\\tc\\r");
     assert_eq!(
@@ -83,7 +92,6 @@ fn visible_escapes_control_characters() {
 
 #[test]
 fn word_uses_the_os_quoting() {
-    use claude_selector::quote::word;
     if cfg!(windows) {
         assert_eq!(word("a,b"), "'a,b'");
     } else {

@@ -21,6 +21,7 @@
     ./modules/claude.nix
     ./modules/agy.nix
     ./modules/codex.nix
+    ./modules/agent-selector.nix
     ./modules/pjp-tools.nix
     ./modules/cc-pages.nix
     ./modules/dev-tracker-inbox.nix

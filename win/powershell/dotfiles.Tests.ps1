@@ -449,6 +449,11 @@ Test-Case '略語の表: @args を渡すだけの function はどれも表にあ
             $_.ScriptBlock.File -eq $dotfiles -and $_.Definition.Trim() -match '^[^&\s][^\r\n]* @args$' -and -not $DotfilesAbbr.ContainsKey($_.Name)
         } | ForEach-Object Name) -join ' '
 }
+# agent-selector の短縮形と *-selector 別名 (as は /usr/bin/as と衝突するため作らない)
+Test-Case '略語の表: agent-selector の短縮形と別名が揃っている' 'c=agent-selector claude|cs=agent-selector claude|claude-selector=agent-selector claude|a=agent-selector agy|agy-selector=agent-selector agy|x=agent-selector codex|codex-selector=agent-selector codex|has_as=False' {
+    $pairs = @('c', 'cs', 'claude-selector', 'a', 'agy-selector', 'x', 'codex-selector') | ForEach-Object { "$_=$($DotfilesAbbr[$_])" }
+    ($pairs + "has_as=$($DotfilesAbbr.ContainsKey('as'))") -join '|'
+}
 
 # 子の pwsh で $Body を流す ($Dotfiles に dotfiles.ps1 のパスが入る)。このテストの PowerShell の PSReadLine には触らない
 function Invoke-AbbrChild {

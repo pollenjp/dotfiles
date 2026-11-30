@@ -5,9 +5,9 @@
 #
 #   check-cargo-lock-vulns.sh [--out-dir <ディレクトリ>]
 #
-# 照らすのは、repo の root で git ls-files が出す Cargo.lock の全部 (今は win/runner・nix/pkgs/claude-selector・
+# 照らすのは、repo の root で git ls-files が出す Cargo.lock の全部 (今は win/runner・nix/pkgs/agent-selector・
 # nix/pkgs/pjp-ghq-pull)。dotfiles が build する Rust の道具は、どれも Cargo.lock に書いた版で作る (Windows の runner と手順
-# claude-selector は cargo の --locked、Linux の pjp-ghq-pull と claude-selector は Nix の cargoLock.lockFile) ので、lock を照らせば
+# agent-selector は cargo の --locked、Linux の pjp-ghq-pull と agent-selector は Nix の cargoLock.lockFile) ので、lock を照らせば
 # 入るものを照らせる。Cargo.lock を足しても、git に入れれば (CI では commit すれば) ここを直さずに拾う。
 #
 # GitHub Actions の cargo-lock-vulns (.github/workflows/cargo-lock-vulns.yml) が、Cargo.lock・Cargo.toml・受け入れを変える PR と

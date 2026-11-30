@@ -76,7 +76,7 @@ flake.lock を上げる `update` (`deps.toml` の `flake_lock_age`) の最後に
 
 ### Cargo.lock の advisory の受け入れ
 
-git が追う `Cargo.lock` (win/runner・nix/pkgs/claude-selector・nix/pkgs/pjp-ghq-pull) は、CI の `cargo-lock-vulns` が依存の更新と同じ
+git が追う `Cargo.lock` (win/runner・nix/pkgs/agent-selector・nix/pkgs/pjp-ghq-pull) は、CI の `cargo-lock-vulns` が依存の更新と同じ
 osv-scanner で照らし、受け入れていない advisory があれば重大度を問わず落ちる (要対応の線より広い)。受け入れはその `Cargo.lock` の隣の
 `osv-scanner.toml` の `[[IgnoredVulns]]` (id・ignoreUntil (90 日先まで)・reason。書き方は `nix/README.md` の「Cargo.lock の既知の
 脆弱性 (osv-scanner)」) で、依存の更新の osv-scanner も同じファイルを読む。

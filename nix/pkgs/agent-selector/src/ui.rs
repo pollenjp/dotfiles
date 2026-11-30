@@ -3,20 +3,19 @@
 //! 画面は上から、見出しとキーの案内・コマンド行・選んでいる項目の名前と選択肢の一覧:
 //!
 //! ```text
-//! claude-selector   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-//! $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
+//! agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
+//! $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
 //!
 //!   アカウント
 //! > claude           (既定)  ~/.claude
 //!   claude-personal          ~/.claude-personal
 //! ```
 //!
-//! 項目はコマンド行の区切りで、左から アカウント・effort・モデル・権限・Remote Control (アカウントの後ろは引数の並び
-//! `choice::Part::ALL`)。打った直後はアカウントの項目を選んでいる。選んでいる項目は、コマンド行の中のその部分の見せ方を変える
-//! (`Style::Selected`。色を付けないときは字の前後に `{` `}` を付ける)。項目の値は一覧のカーソルそのもので、動かせばすぐコマンド行に
-//! 出る (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、カーソルの初めの位置は既定なので、打ってすぐ Enter で既定のまま起こす。
-//! 付けない値 (権限の「付けない」・Remote Control を付けない) は、コマンド行に灰色の括弧 (`[--permission-mode]`・`[--remote-control]`) で
-//! 出し、claude には渡さない。cs の後ろの引数はコマンド行の最後にそのまま出す (項目にはしない)。コマンド行は端末の幅で折り返して全部出す。
+//! 項目はコマンド行の区切りで、先頭がコマンド / アカウント、後ろが `AgentSpec::parts` の並び。選んでいる項目は、コマンド行の中の
+//! その部分の見せ方を変える (`Style::Selected`。色を付けないときは字の前後に `{` `}` を付ける)。項目の値は一覧のカーソルそのもので、
+//! 動かせばすぐコマンド行に出る (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、カーソルの初めの位置は既定なので、打ってすぐ
+//! Enter で既定のまま起こす。付けない値はコマンド行に灰色の括弧 (`[--effort]`・`[--model]` 等) で出し、CLI には渡さない。第 2 引数以降の
+//! 透過引数はコマンド行の最後にそのまま出す (項目にはしない)。コマンド行は端末の幅で折り返して全部出す。
 //!
 //! | キー | 一覧 | 字を打つ間 (モデルを手で打つ・Remote Control の名前) |
 //! | --- | --- | --- |
@@ -25,13 +24,10 @@
 //! | Enter | 今のコマンド行のまま起こす。字を打つ行では打ち始める (打ち終えた直後は起こす) | 決めて一覧へ戻る |
 //! | Backspace (Ctrl+H)・Ctrl+U | 何もしない | 1 字消す (字が空なら一覧へ戻る)・全部消す |
 //! | Esc・Ctrl+C | やめる (起こさない) | やめる |
-//!
-//! 「打ち終えた直後」は、字を Enter で決めてから、値か項目が替わるまで (端で動かなかったキーでは外れない)。打つ値がまだ無い (コマンド行に
-//! 名前の形 `<モデル名>`・`<名前>` を出している) まま Enter を押すと、起こさずにその項目へ移って打ち始める。選べないアカウントのまま
-//! Enter を押すと、知らせてアカウントの項目へ移る。キーの案内は、Enter で打ち始めるときは「Enter 名前を打つ」にする。
 
-use crate::accounts::{Found, Mode};
-use crate::choice::{self, EFFORTS, MODELS, Part, Permission, RemoteControl, Selection, Target};
+use crate::choice::{
+    self, Agent, AgentSpec, CommandOption, InputFormat, InputSpec, OptionKind, PartSpec,
+};
 use crate::launch::Plan;
 use crate::quote;
 use std::ffi::OsString;
@@ -88,7 +84,7 @@ pub enum Style {
     Command,
     /// コマンド行のうち、選んでいる項目
     Selected,
-    /// コマンド行のうち、付けない値の灰色の括弧 (claude には渡さない)
+    /// コマンド行のうち、付けない値の灰色の括弧 (CLI には渡さない)
     Absent,
 }
 
@@ -171,10 +167,10 @@ fn pad(s: &str, w: usize) -> String {
 /// 項目の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// 起こすもの (`claude`・`claude-<名前>`)
-    Account,
-    /// claude に渡す引数の組
-    Part(Part),
+    /// 起こすもの (コマンド / アカウント)
+    Command,
+    /// 引数の組 (`parts[idx]`)
+    Part(usize),
 }
 
 /// 一覧で Enter を押したら何をするか。
@@ -182,15 +178,15 @@ enum Kind {
 enum EnterDoes {
     /// 選んでいる項目の字を打ち始める (字を打つ行で、打ち終えた直後でない)
     Type,
-    /// 選べるアカウントが無い (知らせてアカウントの項目へ移る)
+    /// 選べるコマンドが無い (知らせてコマンドの項目へ移る)
     Refuse,
     /// 名前の形のままの組の項目へ移って打ち始める
-    TypeAt(Part),
+    TypeAt(usize),
     /// 起こす
     Launch,
 }
 
-/// 字を打つ値の組 (モデル・Remote Control) の今の値。
+/// 字を打つ値の組の今の値。
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Typed {
     /// カーソルが字を打つ行に無い (選択肢の値)
@@ -203,43 +199,23 @@ enum Typed {
     Placeholder,
 }
 
-/// アカウントの項目の位置 (一番左)
-const ACCOUNT: usize = 0;
+/// コマンドの項目の位置 (一番左)
+const COMMAND: usize = 0;
 
-/// 引数の組 `part` の項目の位置 (アカウントの後ろに `Part::ALL` の並び)
-fn index(part: Part) -> usize {
-    1 + Part::ALL
-        .iter()
-        .position(|p| *p == part)
-        .unwrap_or_default()
+/// 引数の組 `part_idx` の項目の位置 (コマンドの後ろに `parts` の並び)
+fn field_index(part_idx: usize) -> usize {
+    1 + part_idx
 }
-
-/// モデルの項目の「手で打つ」の位置 (選択肢の後ろ)
-const MODEL_TYPED: usize = MODELS.len();
-/// Remote Control の項目の選択肢の位置
-const RC_OFF: usize = 0;
-const RC_UNNAMED: usize = 1;
 
 /// 選択肢 1 つ。
 #[derive(Clone, Debug)]
 struct Item {
     label: String,
     note: String,
-    /// 選べるか (launcher の無いアカウントは選べない)
+    /// 選べるか (PATH に無いコマンドは選べない)
     enabled: bool,
-    /// 字を打つ値か (モデルを手で打つ・Remote Control の名前を付ける)
+    /// 字を打つ値か
     asks: bool,
-}
-
-impl Item {
-    fn new(label: impl Into<String>, note: impl Into<String>) -> Item {
-        Item {
-            label: label.into(),
-            note: note.into(),
-            enabled: true,
-            asks: false,
-        }
-    }
 }
 
 /// 項目 1 つ。値は一覧のカーソル (`cursor`) そのもの。
@@ -301,124 +277,73 @@ impl Field {
     }
 }
 
-/// 引数の組 `part` の項目
-fn part_field(part: Part) -> Field {
-    let index_of = |list: &[&str], want: &str| list.iter().position(|x| *x == want).unwrap_or(0);
-    let kind = Kind::Part(part);
-    match part {
-        Part::Effort => Field::new(
-            kind,
-            "effort",
-            EFFORTS.iter().map(|e| Item::new(*e, "")).collect(),
-            index_of(&EFFORTS, choice::DEFAULT_EFFORT),
-        ),
-        Part::Model => {
-            let mut models: Vec<Item> = MODELS.iter().map(|m| Item::new(*m, "")).collect();
-            models.push(Item {
-                asks: true,
-                ..Item::new("手で打つ", "名前を入れる (別名の opus・fable なども)")
-            });
-            Field::new(
-                kind,
-                "モデル",
-                models,
-                index_of(&MODELS, choice::DEFAULT_MODEL),
-            )
-        }
-        Part::Permission => Field::new(
-            kind,
-            "権限",
-            Permission::ALL
-                .iter()
-                .map(|p| Item::new(p.label(), p.note()))
-                .collect(),
-            Permission::ALL
-                .iter()
-                .position(|p| *p == Permission::DEFAULT)
-                .unwrap_or(0),
-        ),
-        Part::RemoteControl => Field::new(
-            kind,
-            "Remote Control",
-            vec![
-                Item::new("付けない", ""),
-                Item::new("名前なしで付ける", "--remote-control="),
-                Item {
-                    asks: true,
-                    ..Item::new("名前を付ける", "--remote-control=<名前>")
-                },
-            ],
-            RC_OFF,
-        ),
-    }
-}
-
 /// 選ぶ画面。
 pub struct Ui {
+    agent: Agent,
     /// 項目 (コマンド行の並び)
     fields: Vec<Field>,
     /// 選んでいる項目
     at: usize,
     /// 字を打っている間の字 (選んでいる項目の打つ値)
     input: Option<String>,
-    /// 手で打って決めたモデルの名前
-    model_text: Option<String>,
-    /// 決めた Remote Control の名前
-    rc_name: Option<String>,
+    /// 各 part で手で打って決めた値
+    decided: Vec<Option<String>>,
     /// 打ち終えた直後か (次の Enter は打ち直さずに起こす。値を選ぶ・項目を移るキーで外れる)
     just_typed: bool,
-    /// アカウントの項目の選択肢ごとの起こすものと、PATH で見つけた場所
-    targets: Vec<(Target, Option<PathBuf>)>,
-    /// cs の後ろに打った引数
+    /// コマンドの選択肢
+    commands: Vec<CommandOption>,
+    /// 引数項目の仕様
+    parts: Vec<PartSpec>,
+    /// 第 2 引数以降の透過引数
     extra: Vec<OsString>,
     /// 一覧が読めなかったなどの知らせ (いつも上に出す)
     warnings: Vec<String>,
-    /// 1 回だけの知らせ (選べないアカウントで Enter など。次のキーで消す)
+    /// 1 回だけの知らせ (選べないコマンドで Enter など。次のキーで消す)
     notice: Option<String>,
     /// 色を付けるか (付けないなら、コマンド行の選んでいる項目の前後に `{` `}` を付ける)
     color: bool,
 }
 
 impl Ui {
-    /// `found` (アカウントと PATH の claude)・`claude_note` (素の claude に添える説明。~/.claude か CLAUDE_CONFIG_DIR)・`extra`
-    /// (cs の後ろの引数) で作る
-    pub fn new(found: &Found, claude_note: &str, extra: Vec<OsString>) -> Ui {
-        let mut items = vec![Item {
-            enabled: found.claude.is_some(),
-            ..Item::new(
-                "claude",
-                if found.claude.is_some() {
-                    claude_note.to_string()
-                } else {
-                    "PATH に claude が無い".to_string()
-                },
-            )
-        }];
-        let mut targets = vec![(Target::Plain, found.claude.clone())];
-        for a in &found.accounts {
-            let note = match (&a.launcher, a.mode) {
-                (None, _) => "launcher が PATH に無い".to_string(),
-                (Some(_), Mode::Token) => format!("~/.claude-{} (token)", a.name),
-                (Some(_), Mode::Subscription) => format!("~/.claude-{}", a.name),
-            };
-            items.push(Item {
-                enabled: a.launcher.is_some(),
-                ..Item::new(format!("claude-{}", a.name), note)
-            });
-            targets.push((Target::Account(a.name.clone()), a.launcher.clone()));
+    /// `spec` (エージェント仕様) と `extra` (透過引数) で作る
+    pub fn new(spec: AgentSpec, extra: Vec<OsString>) -> Ui {
+        let cmd_items: Vec<Item> = spec
+            .commands
+            .iter()
+            .map(|c| Item {
+                label: c.label.clone(),
+                note: c.note.clone(),
+                enabled: c.program.is_some(),
+                asks: false,
+            })
+            .collect();
+        let mut fields = vec![Field::new(Kind::Command, spec.command_title, cmd_items, 0)];
+        for (i, part) in spec.parts.iter().enumerate() {
+            let items: Vec<Item> = part
+                .options
+                .iter()
+                .map(|o| Item {
+                    label: o.label.clone(),
+                    note: o.note.clone(),
+                    enabled: true,
+                    asks: matches!(o.kind, OptionKind::Input(_)),
+                })
+                .collect();
+            fields.push(Field::new(Kind::Part(i), part.title, items, part.default));
         }
-        let mut fields = vec![Field::new(Kind::Account, "アカウント", items, 0)];
-        fields.extend(Part::ALL.iter().map(|p| part_field(*p)));
+        let at = spec.initial_field.min(fields.len().saturating_sub(1));
+        let decided = vec![None; spec.parts.len()];
         Ui {
+            agent: spec.agent,
             fields,
-            at: ACCOUNT,
+            at,
             input: None,
-            model_text: None,
-            rc_name: None,
+            decided,
             just_typed: false,
-            targets,
+            commands: spec.commands,
+            parts: spec.parts,
             extra,
-            warnings: found.warnings.clone(),
+            warnings: spec.warnings,
             notice: None,
             color: true,
         }
@@ -476,20 +401,29 @@ impl Ui {
         }
     }
 
+    /// `part_idx` の現在カーソルにある選択肢の `InputSpec` (自由入力行でなければ None)
+    fn input_spec(&self, part_idx: usize) -> Option<InputSpec> {
+        let cursor = self.fields[field_index(part_idx)].cursor;
+        match self.parts[part_idx].options[cursor].kind {
+            OptionKind::Input(spec) => Some(spec),
+            OptionKind::Fixed(_) => None,
+        }
+    }
+
     /// 一覧で Enter を押したら何をするか (Enter の動きとキーの案内が同じ決め方を使う)
     fn enter_does(&self) -> EnterDoes {
         // 字を打つ行なら打ち始める (打ち終えた直後は起こす)
         if self.fields[self.at].asks() && !self.just_typed {
             return EnterDoes::Type;
         }
-        let account = &self.fields[ACCOUNT];
-        if !account.items[account.cursor].enabled {
+        let command = &self.fields[COMMAND];
+        if !command.items[command.cursor].enabled {
             return EnterDoes::Refuse;
         }
         // 打つ値がまだ無ければ (名前の形を見せている)、起こさずにその項目で打ち始める
-        for part in [Part::Model, Part::RemoteControl] {
-            if self.placeholder(part) {
-                return EnterDoes::TypeAt(part);
+        for part_idx in 0..self.parts.len() {
+            if self.placeholder(part_idx) {
+                return EnterDoes::TypeAt(part_idx);
             }
         }
         EnterDoes::Launch
@@ -502,17 +436,14 @@ impl Ui {
         match does {
             EnterDoes::Type => self.begin_input(),
             EnterDoes::Refuse => {
-                let account = &self.fields[ACCOUNT];
-                let item = &account.items[account.cursor];
+                let command = &self.fields[COMMAND];
+                let item = &command.items[command.cursor];
                 self.notice = Some(format!("{} は選べません ({})", item.label, item.note));
-                self.at = ACCOUNT;
+                self.at = COMMAND;
             }
-            EnterDoes::TypeAt(part) => {
-                let what = match part {
-                    Part::RemoteControl => "Remote Control の名前",
-                    _ => "モデルの名前",
-                };
-                self.at = index(part);
+            EnterDoes::TypeAt(part_idx) => {
+                let what = self.input_spec(part_idx).map_or("値", |spec| spec.what);
+                self.at = field_index(part_idx);
                 self.notice = Some(format!("{what}を入れてから起こします"));
                 self.begin_input();
             }
@@ -524,19 +455,10 @@ impl Ui {
     /// 選んでいる項目の字を打ち始める (決めた字があれば、そこから)
     fn begin_input(&mut self) {
         let start = match self.fields[self.at].kind {
-            Kind::Part(part) => self.decided(part).cloned(),
-            Kind::Account => None,
+            Kind::Part(part_idx) => self.decided[part_idx].clone(),
+            Kind::Command => None,
         };
         self.input = Some(start.unwrap_or_default());
-    }
-
-    /// 決めた打つ値 (モデルの名前・Remote Control の名前)
-    fn decided(&self, part: Part) -> Option<&String> {
-        match part {
-            Part::Model => self.model_text.as_ref(),
-            Part::RemoteControl => self.rc_name.as_ref(),
-            Part::Effort | Part::Permission => None,
-        }
     }
 
     /// 打った字で決めて一覧へ戻る
@@ -545,96 +467,103 @@ impl Ui {
             return;
         };
         let text = text.trim().to_string();
-        match self.fields[self.at].kind {
-            Kind::Part(Part::Model) => {
-                if let Err(why) = choice::model_ok(&text) {
-                    self.notice = Some(why.to_string());
-                    return;
+        if let Kind::Part(part_idx) = self.fields[self.at].kind
+            && let Some(spec) = self.input_spec(part_idx)
+        {
+            match spec.format {
+                InputFormat::ModelFlag(_) => {
+                    if let Err(why) = choice::model_ok(&text) {
+                        self.notice = Some(why.to_string());
+                        return;
+                    }
+                    self.decided[part_idx] = Some(text);
                 }
-                self.model_text = Some(text);
-            }
-            Kind::Part(Part::RemoteControl) => {
-                // 空のまま決めたら名前なし
-                if text.is_empty() {
-                    self.fields[self.at].cursor = RC_UNNAMED;
-                } else {
-                    self.rc_name = Some(text);
+                InputFormat::RemoteControlNamed { fallback_cursor } => {
+                    // 空のまま決めたら名前なし
+                    if text.is_empty() {
+                        self.fields[self.at].cursor = fallback_cursor;
+                    } else {
+                        self.decided[part_idx] = Some(text);
+                    }
                 }
             }
-            _ => {}
         }
         self.input = None;
         self.just_typed = true;
     }
 
-    /// 組 `part` の字を今打っているか
-    fn typing(&self, part: Part) -> bool {
-        self.input.is_some() && self.at == index(part)
+    /// 組 `part_idx` の字を今打っているか
+    fn typing(&self, part_idx: usize) -> bool {
+        self.input.is_some() && self.at == field_index(part_idx)
     }
 
-    /// 字を打つ値の組 (モデル・Remote Control) の今の値。コマンド行に出すもの・起こさない名前の形かを、この 1 つで決める
-    fn typed(&self, part: Part) -> Typed {
-        if !self.fields[index(part)].asks() {
+    /// 字を打つ値の組の今の値。コマンド行に出すもの・起こさない名前の形かを、この 1 つで決める
+    fn typed(&self, part_idx: usize) -> Typed {
+        if !self.fields[field_index(part_idx)].asks() {
             return Typed::Listed;
         }
-        let text = if self.typing(part) {
+        let text = if self.typing(part_idx) {
             self.input.as_deref()
         } else {
-            self.decided(part).map(String::as_str)
+            self.decided[part_idx].as_deref()
         };
         match text.map(str::trim) {
             Some(t) if !t.is_empty() => Typed::Text(t.to_string()),
-            _ if self.typing(part) => Typed::TypingEmpty,
+            _ if self.typing(part_idx) => Typed::TypingEmpty,
             _ => Typed::Placeholder,
         }
     }
 
-    /// 組 `part` が名前の形 (`<モデル名>`・`<名前>`) を見せているか (この形では起こさない。引用せずに出す)
-    fn placeholder(&self, part: Part) -> bool {
-        match self.typed(part) {
+    /// 組 `part_idx` が名前の形 (`<モデル名>`・`<名前>`) を見せているか (この形では起こさない。引用せずに出す)
+    fn placeholder(&self, part_idx: usize) -> bool {
+        match self.typed(part_idx) {
             Typed::Placeholder => true,
             // モデルは打っている間に字が空でも名前の形を見せる (Remote Control は Enter で決まる名前なしを見せる)
-            Typed::TypingEmpty => part == Part::Model,
+            Typed::TypingEmpty => self
+                .input_spec(part_idx)
+                .is_some_and(|s| matches!(s.format, InputFormat::ModelFlag(_))),
             Typed::Listed | Typed::Text(_) => false,
         }
     }
 
-    /// 今のコマンド行で選んでいるもの (打っている間は打っている字。打つ値がまだ無ければ名前の形)
-    fn selection(&self) -> Selection {
-        let cursor = |part: Part| self.fields[index(part)].cursor;
-        let model = match (cursor(Part::Model), self.typed(Part::Model)) {
-            (i, _) if i < MODEL_TYPED => MODELS[i].to_string(),
-            (_, Typed::Text(t)) => t,
-            _ => "<モデル名>".to_string(),
-        };
-        let remote_control = match (cursor(Part::RemoteControl), self.typed(Part::RemoteControl)) {
-            (RC_OFF, _) => RemoteControl::Off,
-            (RC_UNNAMED, _) => RemoteControl::Unnamed,
-            (_, Typed::Text(n)) => RemoteControl::Named(n),
-            // 名前を打っている間に字が空なら、Enter で決まる名前なしを見せる
-            (_, Typed::TypingEmpty) => RemoteControl::Unnamed,
-            _ => RemoteControl::Named("<名前>".to_string()),
-        };
-        Selection {
-            target: self.targets[self.fields[ACCOUNT].cursor].0.clone(),
-            permission: Permission::ALL[cursor(Part::Permission)],
-            effort: EFFORTS[cursor(Part::Effort)],
-            model,
-            remote_control,
+    /// 組 `part_idx` の今の引数 (付けないなら空)
+    fn part_args(&self, part_idx: usize) -> Vec<String> {
+        let cursor = self.fields[field_index(part_idx)].cursor;
+        match &self.parts[part_idx].options[cursor].kind {
+            OptionKind::Fixed(args) => args.clone(),
+            OptionKind::Input(spec) => match (spec.format, self.typed(part_idx)) {
+                (InputFormat::ModelFlag(flag), Typed::Text(t)) => vec![flag.to_string(), t],
+                (InputFormat::ModelFlag(flag), _) => {
+                    vec![flag.to_string(), spec.placeholder.to_string()]
+                }
+                (InputFormat::RemoteControlNamed { .. }, Typed::Text(n)) => {
+                    vec![format!("--remote-control={n}")]
+                }
+                (InputFormat::RemoteControlNamed { .. }, Typed::TypingEmpty) => {
+                    vec!["--remote-control=".to_string()]
+                }
+                (InputFormat::RemoteControlNamed { .. }, _) => {
+                    vec![format!("--remote-control={}", spec.placeholder)]
+                }
+            },
         }
     }
 
     /// 起こすもの (今のコマンド行から灰色の括弧を外したもの)
     fn plan(&self) -> Plan {
-        let selection = self.selection();
-        let (target, program) = &self.targets[self.fields[ACCOUNT].cursor];
-        let args = selection.args(&self.extra);
+        let cmd = &self.commands[self.fields[COMMAND].cursor];
+        let mut args: Vec<OsString> = (0..self.parts.len())
+            .flat_map(|i| self.part_args(i))
+            .map(OsString::from)
+            .collect();
+        args.extend(self.extra.iter().cloned());
         Plan {
             // 選べるのは見つけたものだけ。念のため、無ければ名前で起こす (unix は PATH で探す)
-            program: program
+            program: cmd
+                .program
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(target.command())),
-            shown: quote::command_line(&target.command(), &args),
+                .unwrap_or_else(|| PathBuf::from(&cmd.label)),
+            shown: quote::command_line(&cmd.label, &args),
             args,
         }
     }
@@ -650,9 +579,8 @@ impl Ui {
         }
     }
 
-    /// コマンド行の塊 (項目ごと。cs の後ろの引数は 1 つの塊) と見せ方。引用と制御文字の見せ方は起こす行 (`Plan::shown`) と同じ
+    /// コマンド行の塊 (項目ごと。透過引数は 1 つの塊) と見せ方。引用と制御文字の見せ方は起こす行 (`Plan::shown`) と同じ
     fn segments(&self) -> Vec<(String, Style)> {
-        let selection = self.selection();
         let style = |i: usize, absent: bool| {
             if i == self.at {
                 Style::Selected
@@ -668,19 +596,18 @@ impl Ui {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let mut segments = vec![(
-            quote::word(&selection.target.command()),
-            style(ACCOUNT, false),
-        )];
-        for part in Part::ALL {
-            let args = selection.part_args(part);
+        let cmd = &self.commands[self.fields[COMMAND].cursor];
+        let mut segments = vec![(quote::word(&cmd.label), style(COMMAND, false))];
+        for (part_idx, part) in self.parts.iter().enumerate() {
+            let args = self.part_args(part_idx);
+            let idx = field_index(part_idx);
             segments.push(if args.is_empty() {
-                (format!("[{}]", part.flag()), style(index(part), true))
-            } else if self.placeholder(part) {
+                (format!("[{}]", part.absent_flag), style(idx, true))
+            } else if self.placeholder(part_idx) {
                 // 名前の形は引用しない (起こさない。打つ所だと分かるように)
-                (args.join(" "), style(index(part), false))
+                (args.join(" "), style(idx, false))
             } else {
-                (words(&args), style(index(part), false))
+                (words(&args), style(idx, false))
             });
         }
         if !self.extra.is_empty() {
@@ -707,15 +634,18 @@ impl Ui {
     /// 選択肢 `i` に添える説明 (字を打つ行で、打つ値を決めてあれば、その値)
     fn note(&self, field: &Field, i: usize) -> String {
         let item = &field.items[i];
-        let decided = match (item.asks, field.kind) {
-            (true, Kind::Part(part)) => self.decided(part),
-            _ => None,
-        };
-        match (decided, field.kind) {
-            (Some(name), Kind::Part(Part::RemoteControl)) => format!("--remote-control={name}"),
-            (Some(name), _) => name.clone(),
-            (None, _) => item.note.clone(),
+        if item.asks
+            && let Kind::Part(part_idx) = field.kind
+            && let Some(val) = &self.decided[part_idx]
+        {
+            if let OptionKind::Input(spec) = self.parts[part_idx].options[i].kind
+                && matches!(spec.format, InputFormat::RemoteControlNamed { .. })
+            {
+                return format!("--remote-control={val}");
+            }
+            return val.clone();
         }
+        item.note.clone()
     }
 
     /// 選択肢の一覧の行 (全部)
@@ -766,14 +696,10 @@ impl Ui {
     /// 字を打つ間の行 (打つ行と案内)。打つ行の桁 (端末のカーソルを置く所) も返す
     fn input_lines(&self, text: &str) -> (Vec<Line>, usize) {
         let (prompt, hint) = match self.fields[self.at].kind {
-            Kind::Part(Part::Model) => (
-                "  モデルの名前: ",
-                "  claude --model に渡す名前 (claude-opus-5-5・別名の opus など)",
-            ),
-            _ => (
-                "  Remote Control の名前: ",
-                "  空のまま Enter で名前なし (--remote-control=)",
-            ),
+            Kind::Part(part_idx) => self
+                .input_spec(part_idx)
+                .map_or(("  値: ", ""), |spec| (spec.prompt, spec.hint)),
+            Kind::Command => ("  値: ", ""),
         };
         let shown = quote::visible(text);
         let col = width(prompt) + width(&shown);
@@ -805,7 +731,7 @@ impl Ui {
         let cols = cols.max(4);
         let rows = rows.max(1);
         let title = Line::of(vec![
-            span("claude-selector", Style::Title),
+            span(self.agent.title(), Style::Title),
             span("   ", Style::Plain),
             span(self.help(), Style::Dim),
         ]);

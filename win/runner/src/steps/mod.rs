@@ -3,6 +3,7 @@
 //! 手順は trait `Step` を持つ型。`all()` が WSL の `# order:` と同じ順番に並べる (同じ数は WSL と同じく script の名前の辞書順)。
 //! 手順を足すときは、この下に module を 1 つ書き、`all()` に 1 行足す (win/README.md の「runner の手順を足す」)。
 
+pub mod agent_selector;
 pub mod agy_files;
 pub mod agy_hooks;
 pub mod agy_settings;
@@ -14,7 +15,6 @@ pub mod claude_files;
 pub mod claude_footer_links;
 pub mod claude_hook;
 pub mod claude_notion;
-pub mod claude_selector;
 pub mod claude_settings;
 pub mod claude_skill_overrides;
 pub mod claude_skills;
@@ -265,9 +265,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Windows の claude-personal・claude-work の ~/.claude-<名前> と launcher (Windows にしか無い手順。dotfiles-private の
         // docs/adr/081_win_claude_accounts_*)
         Box::new(claude_accounts::ClaudeAccounts),
-        // claude-selector (cs) を Linux と同じ crate から作って claude-<名前> と同じ置き場に置く (Windows にしか無い手順。
-        // dotfiles-private の docs/adr/087_claude_selector_*)
-        Box::new(claude_selector::ClaudeSelector),
+        // agent-selector (c・cs・a・x) を Linux と同じ crate から作って dotfiles\bin に置く (Windows にしか無い手順。
+        // dotfiles-private の docs/adr/132_agent_selector_*)
+        Box::new(agent_selector::AgentSelector),
         // claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (Linux の home/modules/claude.nix を写した、Windows にしか無い
         // 手順。読むのは claude-account audit。dotfiles-private の docs/adr/123_claude_token_watch_*)
         Box::new(claude_tokens::ClaudeTokens),
@@ -389,8 +389,8 @@ mod tests {
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
                 (98, "t3-code-settings"),
+                (99, "agent-selector"),
                 (99, "claude-accounts"),
-                (99, "claude-selector"),
                 (99, "claude-tokens"),
                 (99, "herdr-app-keys"),
                 (99, "international"),
@@ -438,7 +438,7 @@ mod tests {
 
     /// Windows にしか無い手順は bootstrap と W0-2 の手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
-    /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と claude-selector と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
+    /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
     /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
@@ -495,8 +495,8 @@ mod tests {
                 "herdr-app-pjp-spaces",
                 "herdr-app-skill",
                 "t3-code-settings",
+                "agent-selector",
                 "claude-accounts",
-                "claude-selector",
                 "claude-tokens",
                 "herdr-app-keys",
             ]

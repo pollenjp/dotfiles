@@ -259,43 +259,41 @@ in
       #########################
       # Claude Code
       #########################
-      # c と cs はどちらも claude-selector (nix/pkgs/claude-selector。この module ではなく modules/claude.nix が入れる)。
-      # 組み立てる claude のコマンド行をいつも見せ、その項目 (アカウント (素の claude と claude-<名前>)・effort・モデル・
-      # 権限・Remote Control) を矢印キーで選んで起こす。打ってすぐ Enter で既定のまま
-      # (claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions。Remote Control は付けない) 起こす。
-      # c・cs の後ろの引数 (c -c・c "質問") は組み立てた引数の後ろにそのまま付く。
-      # 端末でないとき (パイプ・hc exec など) は claude-selector が 2 で止まるので、claude を直に打つ。
-      # c は以前 claude を直に起こしていた (--effort max と Remote Control 付き)。その前は c-func (git commit -m "$*") を
-      # 呼んでいた。git commit -m は gcm で打てる。
+      # c・cs・claude-selector はいずれも agent-selector claude (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
+      # 組み立てる claude のコマンド行をいつも見せ、アカウント・effort・モデル・権限・Remote Control を矢印キーで選んで起こす。
+      # effort・model の既定は「付けない」(CLI 側の既定に任せる) で、打ってすぐ Enter で
+      # `claude --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
+      # 端末でないとき (パイプ・hc exec など) は agent-selector が 2 で止まるので、claude を直に打つ。
       # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell (win/powershell/dotfiles.ps1 の
       # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験
-      # c_and_cs_are_claude_selector_everywhere が 3 つを突き合わせる。dotfiles.ps1 の略語の表は
-      # win/powershell/dotfiles.Tests.ps1 が function と突き合わせる)。herdr-app の prefix の mod
+      # agent_selector_abbrs_match_everywhere が 3 つを突き合わせる)。herdr-app の prefix の mod
       # (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、selector の既定と同じ引数で直に claude を起こす。
-      c = "claude-selector";
-      cs = "claude-selector";
+      c = "agent-selector claude";
+      cs = "agent-selector claude";
+      claude-selector = "agent-selector claude";
     }
     # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く
     // lib.optionalAttrs config.dotfiles.agy.enable {
       #########################
       # Antigravity (agy)
       #########################
-      # agy-git (modules/agy.nix が PATH に置くラッパー) 経由で git の環境変数だけを agy へ渡し、
-      # 権限の確認を飛ばして Remote Control を有効にして起動する。
-      # agy の --remote-control は Go の bool flag なので末尾に = を付けない。
-      # モデルと effort は ~/.gemini/antigravity-cli/settings.json の設定を邪魔しないよう指定しない。
+      # a・agy-selector は agent-selector agy (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
+      # 既定は `agy-git --dangerously-skip-permissions` (effort・model・--remote-control は付けない)。
+      # `as` は /usr/bin/as (GNU assembler) と衝突するため作らない。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
-      a = "agy-git --dangerously-skip-permissions --remote-control";
+      a = "agent-selector agy";
+      agy-selector = "agent-selector agy";
     }
     # Codex CLI を入れるホスト (dotfiles.codex.enable) だけに置く
     // lib.optionalAttrs config.dotfiles.codex.enable {
       #########################
       # Codex CLI
       #########################
-      # codex-git (modules/codex.nix が PATH に置くラッパー) 経由で git の環境変数だけを codex へ渡し、
-      # 承認とサンドボックスをバイパスして起動する。
+      # x・codex-selector は agent-selector codex (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
+      # 既定は `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon` (effort・model・--search は付けない)。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
-      x = "codex-git --dangerously-bypass-approvals-and-sandbox";
+      x = "agent-selector codex";
+      codex-selector = "agent-selector codex";
     };
 
     functions = {

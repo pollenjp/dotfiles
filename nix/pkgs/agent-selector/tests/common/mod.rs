@@ -18,7 +18,7 @@ impl TempDir {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "claude-selector-{tag}-{}-{}-{nanos}",
+            "agent-selector-{tag}-{}-{}-{nanos}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
