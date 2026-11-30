@@ -139,11 +139,10 @@ PNG は flake の Noto Sans CJK JP で描く。`font-family` に resvg が知ら
 
 初回は nix が node_modules（約 17 MB）と resvg・フォントを取ってくる。2 回目からは store にある。
 
-### `nix develop ~/.claude/skills/pjp-d3js` が動かない
+### `nix develop` で devShell に直接入る
 
-`~/.claude/skills/pjp-d3js` は store への symlink で、そのまま `path:` に渡すと
-pure evaluation で落ちる。`readlink -f` で実体を渡す:
+`path:` には実体のディレクトリ（`@SKILL_DIR@`）をそのまま渡す:
 
 ```sh
-nix develop "path:$(readlink -f ~/.claude/skills/pjp-d3js)" --command node --version
+nix develop "path:@SKILL_DIR@" --command node --version
 ```

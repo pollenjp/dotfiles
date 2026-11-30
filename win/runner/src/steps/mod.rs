@@ -21,6 +21,10 @@ pub mod claude_skills;
 pub mod claude_statusline;
 pub mod claude_t3;
 pub mod claude_tokens;
+pub mod codex_config;
+pub mod codex_files;
+pub mod codex_hooks;
+pub mod codex_skills;
 pub mod deploy;
 pub mod fancyzones;
 pub mod files;
@@ -45,6 +49,7 @@ pub mod port_forward;
 pub mod powershell_profile;
 pub mod powertoys;
 pub mod ps1;
+pub mod skill_deploy;
 pub mod ssh_config;
 pub mod sshd_allow;
 pub mod sshd_keys;
@@ -216,6 +221,11 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(agy_hooks::AgyHooks),
         Box::new(agy_settings::AgySettings),
         Box::new(agy_skills::AgySkills),
+        // Codex CLI の設定一式 (Windows にしか無い手順)
+        Box::new(codex_config::CodexConfig),
+        Box::new(codex_files::CodexFiles),
+        Box::new(codex_hooks::CodexHooks),
+        Box::new(codex_skills::CodexSkills),
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(claude_notion::ClaudeNotion),
@@ -333,6 +343,10 @@ mod tests {
                 (50, "claude-skills"),
                 (50, "claude-statusline"),
                 (50, "claude-t3"),
+                (50, "codex-config"),
+                (50, "codex-files"),
+                (50, "codex-hooks"),
+                (50, "codex-skills"),
                 (50, "git-config"),
                 (50, "local-env"),
                 (54, "pjp-tools"),
@@ -366,6 +380,8 @@ mod tests {
                 (97, "type-clipboard"),
                 (98, "agy-hc-skill"),
                 (98, "agy-herdr-app-skill"),
+                (98, "codex-hc-skill"),
+                (98, "codex-herdr-app-skill"),
                 (98, "google-ime"),
                 (98, "hc-skill"),
                 (98, "herdr-app-mods"),
@@ -449,6 +465,10 @@ mod tests {
                 "claude-skills",
                 "claude-statusline",
                 "claude-t3",
+                "codex-config",
+                "codex-files",
+                "codex-hooks",
+                "codex-skills",
                 "git-config",
                 "local-env",
                 "pjp-tools",
@@ -466,6 +486,8 @@ mod tests {
                 "t3-code",
                 "agy-hc-skill",
                 "agy-herdr-app-skill",
+                "codex-hc-skill",
+                "codex-herdr-app-skill",
                 "hc-skill",
                 "herdr-app-mods",
                 "herdr-app-pjp-spaces",

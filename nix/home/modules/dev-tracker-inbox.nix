@@ -92,6 +92,27 @@ let
   cfg = config.dotfiles.claude.devTracker;
   ticketSh = "%h/.claude/skills/pjp-dev-tracker/scripts/ticket.sh";
   hub = "%h/h";
+  conditionPaths = [
+    "|%h/.local/state/dotfiles/agent-skills-private-dir"
+    "|%h/.local/state/dotfiles/claude-skills-dir"
+    "|${ticketSh}"
+  ];
+  inboxRunner = pkgs.writeShellScript "pjp-dev-tracker-inbox-run" ''
+    set -eu -o pipefail
+    state_dir="''${HOME}/.local/state/dotfiles"
+    for f in "''${state_dir}/agent-skills-private-dir" "''${state_dir}/claude-skills-dir"; do
+      if [[ -f ''${f} ]]; then
+        dir=$(cat -- "''${f}")
+        if [[ -n ''${dir} && -f "''${dir}/skills/pjp-dev-tracker/scripts/ticket.sh" ]]; then
+          exec ${pkgs.runtimeShell} "''${dir}/skills/pjp-dev-tracker/scripts/ticket.sh" inbox
+        fi
+      fi
+    done
+    if [[ -f "''${HOME}/.claude/skills/pjp-dev-tracker/scripts/ticket.sh" ]]; then
+      exec ${pkgs.runtimeShell} "''${HOME}/.claude/skills/pjp-dev-tracker/scripts/ticket.sh" inbox
+    fi
+    exit 0
+  '';
 in
 {
   # 階層で表現しきれない「親が false なのに子が true」を評価時に止める (exe-exec-trace.nix と同じ)。
@@ -114,9 +135,8 @@ in
   systemd.user.services.pjp-dev-tracker-inbox = lib.mkIf (cfg.enable && cfg.inbox.enable) {
     Unit = {
       Description = "pjp-dev-tracker inbox — Dev Tracker のチケットのコメントをハブの会話へ届ける見回り役";
-      # claude-skills を取れない・ハブがまだ無いマシンでは静かにスキップする (上の「置かれていないときは飛ばす」)。
-      # ticket.sh は bash で打つので、実行の bit は見ない
-      ConditionPathExists = ticketSh;
+      # agent-skills-private (旧 claude-skills) を取れない・ハブがまだ無いマシンでは静かにスキップする (上の「置かれていないときは飛ばす」)。
+      ConditionPathExists = conditionPaths;
       ConditionPathIsDirectory = hub;
       # 2 以外で落ち続けたら、10 分に 5 回起こしたところで諦める (上の「再起動」)。
       StartLimitIntervalSec = 600;
@@ -124,8 +144,8 @@ in
     };
 
     Service = {
-      # 実行の bit と /usr/bin/env に頼らず、store の bash で打つ (bootstrap-herdr-hub.sh が hub-init.sh を打つのと同じ)。
-      ExecStart = "${pkgs.runtimeShell} ${ticketSh} inbox";
+      # 正本 clone (agent-skills-private-dir / claude-skills-dir) → 従来パスの順で ticket.sh を探して打つ
+      ExecStart = "${inboxRunner}";
       WorkingDirectory = hub;
       Environment = [
         # 上の「PATH」。/run/current-system/sw/bin は NixOS の system の profile

@@ -16,7 +16,7 @@
 2. 返った `dir` の `assets/` に D3 を写す（Plot も使うなら `--plot`）
 
    ```sh
-   ~/.claude/skills/pjp-d3js/scripts/d3js-vendor.sh "$dir/assets"
+   @SKILL_DIR@/scripts/d3js-vendor.sh "$dir/assets"
    ```
 
 3. `$dir/index.html` を下の「骨組み」から書き、「部品」を足す

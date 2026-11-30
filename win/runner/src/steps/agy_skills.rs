@@ -1,36 +1,28 @@
-//! agy-skills (order 50): `claude-skills` の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ junction でつなぎ、
-//! `rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` + `description:`、または `trigger: always_on`) へ変換して
-//! `%USERPROFILE%\.gemini\config\rules\` へ配置する。Linux の `nix/scripts/bootstrap-agy-skills.sh` に当たる。
-//!
-//! 無効 skill (`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker`) は張らず、以前張った管理対象リンクは掃除する。
-//! 上流から消えた skill・ルールも `Linker` の管理記録 (`%LOCALAPPDATA%\dotfiles\state\agy-skills.deployed.json`) で安全に掃除し、
-//! ユーザー手動の外部 skill・外部ルールには一切触らない。
+//! agy-skills (order 50): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに展開して
+//! `%USERPROFILE%\.gemini\config\skills\` へ実体出力し、`rules/*.md` を条件ブロック展開したうえで
+//! Antigravity 形式 (`trigger: glob` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ配置する。
+//! Linux の `nix/scripts/bootstrap-agy-skills.sh` に当たる。
 
 use super::agy_files::disabled_skills;
-use super::claude_skills::clone_dir;
+use super::claude_skills::{clone_dir, is_private_skills_name, read_state_line, sync_state_file};
 use super::linker::{Linker, Source};
+use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
+use crate::agent_render::{self, Agent};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_link, same_path};
 use crate::record::Records;
 use crate::report::Kind;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// `Linker` に任せる種類 (ディレクトリを junction でつなぐ `skills` のみ。`rules` は変換して `copy_bytes` で書く)
-pub const KINDS: [&str; 1] = ["skills"];
+/// `Linker` に任せる種類 (`skills` と `rules` は変換・実体展開で配置)
+pub const KINDS: [&str; 0] = [];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "agy-skills.deployed.json";
 /// 最後に使った clone の場所の控え (ホームからの相対)
 pub const STATE_FILE_REL: &str = ".local/state/dotfiles/agy-skills-dir";
-
-/// 控えファイルの 1 行目を読む (BOM・CRLF・前後空白除去)。
-fn read_state_line(path: &Path) -> Option<PathBuf> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let line = text.trim_start_matches('\u{feff}').lines().next()?.trim();
-    (!line.is_empty()).then(|| PathBuf::from(line))
-}
 
 /// YAML のスカラー文字列から前後の空白と外側のクォートを取り除く。
 fn unquote_yaml_scalar(s: &str) -> String {
@@ -44,11 +36,7 @@ fn unquote_yaml_scalar(s: &str) -> String {
     }
 }
 
-/// `claude-skills/rules/<stem>.md` を Antigravity 形式の frontmatter 付き Markdown へ変換する。
-///
-/// - `paths:` がある場合: `trigger: glob` + 二重引用符囲み `globs: "<p1>, <p2>"` + `description:`
-/// - `paths:` が無い場合: 既存の `trigger:` があれば引き継ぎ、無ければ `trigger: always_on` + `description:`
-/// - `description:` が元になければ本文の最初の `# ` 見出し、それも無ければ `stem` を使う
+/// `rules/<stem>.md` (条件ブロック展開後) を Antigravity 形式の frontmatter 付き Markdown へ変換する。
 pub fn convert_rule_to_agy(raw: &str, stem: &str) -> String {
     let normalized = raw.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.lines().collect();
@@ -177,7 +165,7 @@ impl Step for AgySkills {
         StepInfo {
             id: "agy-skills",
             order: 50,
-            title: "claude-skills の skill を ~/.gemini/config/skills/ へ junction し、rules/*.md を Antigravity 形式へ変換して配置する",
+            title: "agent-skills-private (旧 claude-skills) の skill を ~/.gemini/config/skills/ へ実体展開し、rules/*.md を Antigravity 形式へ変換して配置する",
             gate: Gate::AllTools(&["windowsAgy", "claudePrivateSkills"]),
             ported: true,
             windows_only: true,
@@ -188,13 +176,13 @@ impl Step for AgySkills {
         let clone = clone_dir(ctx);
         if !clone.is_dir() {
             ctx.say(format!(
-                "!! claude-skills の clone がありません: {}",
+                "!! agent-skills-private / claude-skills の clone がありません: {}",
                 clone.display()
             ));
             return vec![Outcome::new(
                 Kind::Manual,
                 format!(
-                    "claude-skills の clone が無い ({}) → -Private の bootstrap (Install-Bootstrap.ps1 -Private) が clone する",
+                    "agent-skills-private (旧 claude-skills) の clone が無い ({}) → -Private の bootstrap (Install-Bootstrap.ps1 -Private) が clone する",
                     clone.display()
                 ),
             )];
@@ -209,11 +197,8 @@ impl Step for AgySkills {
         };
         let home = ctx.roots.user_profile.clone();
         let state_file = join_segments(&home, STATE_FILE_REL);
-        let prev = read_state_line(&state_file).filter(|p| {
-            !same_path(p, &clone)
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("claude-skills"))
-        });
+        let prev = read_state_line(&state_file)
+            .filter(|p| !same_path(p, &clone) && is_private_skills_name(p));
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let records = match Records::load(&record_path) {
             Ok(r) => r,
@@ -233,37 +218,47 @@ impl Step for AgySkills {
             skip_skills,
             select: None,
             origin: "clone",
-            absorb: "claude-skills",
+            absorb: "agent-skills-private",
             step: "agy-skills",
         };
         let mut w = Linker::new(src, gemini_config.clone(), mode, records);
-        sync_rules(ctx, &mut w, &clone, &gemini_config);
-        prune_converted_rules(ctx, &mut w, &clone, &gemini_config);
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Agy,
+            &clone,
+            &gemini_config.join("skills"),
+        );
+        let kept_rules = sync_rules(ctx, &mut w, &clone, &gemini_config);
+        prune_converted_rules(ctx, &mut w, &gemini_config, &kept_rules);
         w.run(ctx);
         let state = sync_state_file(ctx, &mut w, &state_file);
         w.finish(ctx, &record_path, state)
     }
 }
 
-/// 記録にある変換済みルール (`~/.gemini/config/rules/<name>`) のうち、上流 `clone/rules/<name>` から消えたものを掃除する。
-fn prune_converted_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, gemini_config: &Path) {
+/// 記録にある変換済みルール (`~/.gemini/config/rules/<name>`) のうち、今回対象外・消滅したものを掃除する。
+fn prune_converted_rules(
+    ctx: &mut Ctx,
+    w: &mut Linker,
+    gemini_config: &Path,
+    kept_rules: &HashSet<PathBuf>,
+) {
     let dest_dir = gemini_config.join("rules");
     if is_link(&dest_dir) {
         return;
     }
-    let src_dir = clone.join("rules");
-    for key in w.records.keys() {
+    let mut keys = w.records.keys();
+    keys.sort();
+    for key in keys {
         let dest = PathBuf::from(&key);
         let Ok(rel) = dest.strip_prefix(&dest_dir) else {
             continue;
         };
-        if rel.components().count() != 1 {
+        if rel.components().count() != 1 || kept_rules.contains(&dest) {
             continue;
         }
         let name = rel.to_string_lossy().into_owned();
-        if name != "README.md" && src_dir.join(&name).is_file() {
-            continue;
-        }
         let label = format!("rules/{name}");
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
@@ -302,8 +297,14 @@ fn prune_converted_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, gemini_con
     }
 }
 
-/// `claude-skills/rules/*.md` (README.md 除外) を Antigravity 形式へ変換し、`~/.gemini/config/rules/` へ配置する。
-fn sync_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, gemini_config: &Path) {
+/// `clone/rules/*.md` (README.md 除外) を `agy` 向けに条件ブロック展開してから Antigravity 形式へ変換し配置する。
+fn sync_rules(
+    ctx: &mut Ctx,
+    w: &mut Linker,
+    clone: &Path,
+    gemini_config: &Path,
+) -> HashSet<PathBuf> {
+    let mut kept = HashSet::new();
     let dest_dir = gemini_config.join("rules");
     if is_link(&dest_dir) {
         w.skip(
@@ -311,11 +312,11 @@ fn sync_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, gemini_config: &Path)
             "rules (~/.gemini/config/rules がリンク。手でつないだ場所なので、この種類には触らない)"
                 .to_string(),
         );
-        return;
+        return kept;
     }
     let src_dir = clone.join("rules");
     let Ok(entries) = std::fs::read_dir(&src_dir) else {
-        return;
+        return kept;
     };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
@@ -331,33 +332,20 @@ fn sync_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, gemini_config: &Path)
         let stem = name.strip_suffix(".md").unwrap_or(&name);
         let label = format!("rules/{name}");
         match std::fs::read_to_string(&src) {
-            Ok(raw) => {
-                let converted = convert_rule_to_agy(&raw, stem);
-                w.copy_bytes(ctx, converted.as_bytes(), &dest_dir.join(&name), &label);
-            }
+            Ok(raw) => match agent_render::render_markdown(&raw, Agent::Agy, None) {
+                Ok(rendered) if rendered.is_empty() => {}
+                Ok(rendered) => {
+                    let converted = convert_rule_to_agy(&rendered, stem);
+                    let dest = dest_dir.join(&name);
+                    w.copy_bytes(ctx, converted.as_bytes(), &dest, &label);
+                    kept.insert(dest);
+                }
+                Err(e) => w.fail(ctx, format!("{label} の展開に失敗 ({e})")),
+            },
             Err(e) => w.fail(ctx, format!("{label} の変換元が読めない ({e})")),
         }
     }
-}
-
-/// 控え (`agy-skills-dir`) に clone の場所を書く。
-fn sync_state_file(ctx: &mut Ctx, w: &mut Linker, path: &Path) -> Option<Kind> {
-    let desired = format!("{}\n", w.src.root.display());
-    let kind = match std::fs::read(path) {
-        Ok(have) if have == desired.as_bytes() => return None,
-        Ok(_) => Kind::Fix,
-        Err(_) => Kind::Missing,
-    };
-    let shown = path.display();
-    match w.mode {
-        Mode::Check => ctx.say(format!("clone の場所の控えを書く (apply で): {shown}")),
-        Mode::DryRun { .. } => ctx.say(format!("[dry-run] clone の場所の控えを書く: {shown}")),
-        Mode::Apply { .. } => match fsutil::write_atomic(path, desired.as_bytes()) {
-            Ok(()) => ctx.say(format!("clone の場所の控えを書きました: {shown}")),
-            Err(e) => w.fail(ctx, format!("{shown} を書けない ({e})")),
-        },
-    }
-    Some(kind)
+    kept
 }
 
 #[cfg(test)]
@@ -366,12 +354,13 @@ mod tests {
     //!
     //! - paths: (ブロック配列・インライン配列) が trigger: glob + 二重引用符囲み globs: + description: に変換され、
     //!   paths: 無しのルールは trigger: always_on に変換される
-    //! - skills は junction、rules は変換済みコピーとして配置され、README.md・pjp-t3-hub・!devTracker 時の pjp-dev-tracker は張られない
+    //! - skills は実体展開 (@SKILL_DIR@・条件ブロック展開)、rules は条件ブロック展開後に変換コピーされ、
+    //!   README.md・pjp-t3-hub・!devTracker 時の pjp-dev-tracker・claude 専用 skill は入らない
     //! - 上流から消えた skill・変換済みルールが掃除され、ユーザー手動の外部ルールは残る
 
     use super::*;
     use crate::host::{Groups, parse};
-    use crate::link::{is_link, link_target, same_path};
+    use crate::link::is_link;
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir, fake_mklink};
 
@@ -398,19 +387,31 @@ mod tests {
     }
 
     #[test]
-    fn links_skills_converts_rules_and_prunes() {
+    fn deploys_skills_converts_rules_and_prunes() {
         let t = TempDir::new("agy-skills");
         t.write("g/dotfiles/win/claude-code/skip-skills.txt", "# skip\n");
-        t.write("g/claude-skills/skills/pjp-sample/SKILL.md", "s\n");
-        t.write("g/claude-skills/skills/pjp-t3-hub/SKILL.md", "t3\n");
-        t.write("g/claude-skills/skills/pjp-dev-tracker/SKILL.md", "dt\n");
+        t.write(
+            "g/claude-skills/skills/pjp-sample/SKILL.md",
+            "---\nname: pjp-sample\ndescription: s\n---\n\n<!-- @agent: agy -->\nAGY\n<!-- @end -->\n@SKILL_DIR@/scripts/a.sh\n",
+        );
+        t.write(
+            "g/claude-skills/skills/pjp-claude-only/SKILL.md",
+            "---\nname: pjp-claude-only\ndescription: c\nmetadata:\n  pjp-targets: claude\n---\n",
+        );
+        t.write(
+            "g/claude-skills/skills/pjp-t3-hub/SKILL.md",
+            "---\nname: pjp-t3-hub\ndescription: t3\n---\n",
+        );
+        t.write(
+            "g/claude-skills/skills/pjp-dev-tracker/SKILL.md",
+            "---\nname: pjp-dev-tracker\ndescription: dt\n---\n",
+        );
         t.write("g/claude-skills/skills/README.md", "r\n");
         t.write(
             "g/claude-skills/rules/pjp-rust.md",
-            "---\npaths:\n  - \"**/*.rs\"\n---\n# Rust\n",
+            "---\npaths:\n  - \"**/*.rs\"\n---\n# Rust\n\n<!-- @agent: agy -->\nAGY_RULE\n<!-- @else -->\nOTHER_RULE\n<!-- @end -->\n",
         );
         t.write("g/claude-skills/rules/README.md", "r\n");
-        // ユーザー手動ルール
         t.write("home/.gemini/config/rules/user.md", "keep\n");
 
         let run = |mode: Mode, host: &str| {
@@ -435,23 +436,23 @@ mod tests {
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
 
         let cfg = t.path().join("home/.gemini/config");
-        assert!(is_link(&cfg.join("skills/pjp-sample")));
-        assert!(same_path(
-            &link_target(&cfg.join("skills/pjp-sample")).unwrap(),
-            &t.path().join("g/claude-skills/skills/pjp-sample")
-        ));
+        assert!(!is_link(&cfg.join("skills/pjp-sample")));
+        let md = std::fs::read_to_string(cfg.join("skills/pjp-sample/SKILL.md")).unwrap();
+        assert!(md.contains("AGY"));
+        assert!(!md.contains("@SKILL_DIR@"));
+        assert!(!cfg.join("skills/pjp-claude-only").exists());
         assert!(!cfg.join("skills/pjp-t3-hub").exists());
         assert!(!cfg.join("skills/pjp-dev-tracker").exists());
         let rust = std::fs::read_to_string(cfg.join("rules/pjp-rust.md")).unwrap();
         assert!(rust.contains("trigger: glob\nglobs: \"**/*.rs\""));
+        assert!(rust.contains("AGY_RULE") && !rust.contains("OTHER_RULE"));
         assert!(!cfg.join("rules/README.md").exists());
 
-        // 上流から消えたら掃除され、ユーザー手動ルールは残る
         std::fs::remove_dir_all(t.path().join("g/claude-skills/skills/pjp-sample")).unwrap();
         std::fs::remove_file(t.path().join("g/claude-skills/rules/pjp-rust.md")).unwrap();
         let (o, out) = run(Mode::Apply { force: false }, host);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
-        assert!(!is_link(&cfg.join("skills/pjp-sample")));
+        assert!(!cfg.join("skills/pjp-sample").exists());
         assert!(!cfg.join("rules/pjp-rust.md").exists());
         assert_eq!(
             std::fs::read_to_string(cfg.join("rules/user.md")).unwrap(),

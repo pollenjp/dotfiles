@@ -47,6 +47,11 @@ let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   name = "pjp-dev-tracker-inbox";
   ticketSh = "%h/.claude/skills/pjp-dev-tracker/scripts/ticket.sh";
+  conditionPaths = [
+    "|%h/.local/state/dotfiles/agent-skills-private-dir"
+    "|%h/.local/state/dotfiles/claude-skills-dir"
+    "|${ticketSh}"
+  ];
 
   # 宛先 (notion.profile) も選ぶ。選ばないと claude.nix の warnings が評価のたびに出る
   devTrackerOnly = configWith {
@@ -77,7 +82,7 @@ let
     "/usr/bin"
     "/bin"
   ];
-  execStart = "${pkgs.runtimeShell} ${ticketSh} inbox";
+  execStart = builtins.head (one unit.Service.ExecStart);
   unitFile = "${enabled.xdg.configFile."systemd/user/${name}.service".source}";
 
   cases = [
@@ -94,14 +99,14 @@ let
       ok = unit != null && unit.Install.WantedBy == [ "default.target" ];
     }
     {
-      name = "ExecStart は store の bash で ticket.sh inbox を打つ";
-      ok = unit != null && one unit.Service.ExecStart == [ execStart ];
+      name = "ExecStart は store のラッパー script (pjp-dev-tracker-inbox-run) を打つ";
+      ok = unit != null && lib.hasSuffix "-pjp-dev-tracker-inbox-run" execStart;
     }
     {
-      name = "ticket.sh とハブ (~/h) が無ければ条件不成立で飛ばし、cwd はハブ";
+      name = "agent-skills-private-dir / claude-skills-dir / ticket.sh のいずれも無いかハブ (~/h) が無ければ条件不成立で飛ばし、cwd はハブ";
       ok =
         unit != null
-        && one unit.Unit.ConditionPathExists == [ ticketSh ]
+        && one unit.Unit.ConditionPathExists == conditionPaths
         && one unit.Unit.ConditionPathIsDirectory == [ "%h/h" ]
         && unit.Service.WorkingDirectory == "%h/h";
     }
@@ -151,7 +156,9 @@ pkgs.runCommand "dev-tracker-inbox-state" { } (
   + lib.optionalString isLinux ''
     unit=${unitFile}
     for line in \
-      ${lib.escapeShellArg "ConditionPathExists=${ticketSh}"} \
+      'ConditionPathExists=|%h/.local/state/dotfiles/agent-skills-private-dir' \
+      'ConditionPathExists=|%h/.local/state/dotfiles/claude-skills-dir' \
+      ${lib.escapeShellArg "ConditionPathExists=|${ticketSh}"} \
       'ConditionPathIsDirectory=%h/h' \
       ${lib.escapeShellArg "ExecStart=${execStart}"} \
       ${lib.escapeShellArg "Environment=PATH=${path}"} \

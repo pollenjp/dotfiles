@@ -1,12 +1,17 @@
-# Claude Code の自作 skill
+# 公開の自作 skill (3 エージェント共通正本)
 
-ここに置いたディレクトリが `~/.claude/skills/<名前>` へ配置される。
+ここに置いたディレクトリを共通正本として、3 エージェント（Claude Code・Antigravity・Codex CLI）向けに
+エージェント別の実体ファイルへビルド展開して配置する。
+
+- `claude`: `~/.claude/skills/<名前>/`
+- `agy`: `~/.gemini/config/skills/<名前>/`
+- `codex`: `~/.codex/skills/<名前>/`
 
 > ⚠️ **このリポジトリは public。** 業務固有の手順・社内の名前・個人的な文脈を含むものは
-> ここではなく [`pollenjp/claude-skills`](https://github.com/pollenjp/claude-skills)（private）へ置く。
-> 配置は `nix/scripts/bootstrap-claude-skills.sh` が行う（詳細は `nix/README.md`）。
+> ここではなく [`pollenjp/agent-skills-private`](https://github.com/pollenjp/agent-skills-private)（旧 `pollenjp/claude-skills`、private）へ置く。
+> 配置は `nix/scripts/bootstrap-{claude,agy,codex}-skills.sh`（Windows は `win/runner`）が行う（詳細は `nix/README.md`）。
 
-配置しているのは `nix/home/modules/claude.nix`。**このディレクトリを `readDir` して
+Linux で公開 skill を配置しているのは `nix/home/modules/{claude,agy,codex}.nix`。**このディレクトリを `readDir` して
 サブディレクトリを自動列挙する**ので、skill を足すときに `.nix` を編集する必要はない。
 
 > このファイル自体はディレクトリを git 管理下に残すために置いてある。
@@ -55,10 +60,25 @@ description: >-
 入ると YAML として読めなくなり、「 #」から先（続きの行の頭の `#` も）はコメントとして黙って消える。frontmatter の中には
 `---` を書かない（Claude Code は値の途中の `---` でも、そこで frontmatter が終わったと読む）。
 
-`scripts/` `references/` `assets/` などの補助ファイルは同じディレクトリに置けば
-まとめて配置される（ディレクトリ単位で symlink するため）。
+`references/` のファイルと `pjp-env.txt` は配置先へ展開・コピーされる。
+`scripts/`・`assets/`・`flake.nix` 等の実行ファイル・大物アセットは配置先へコピーせず、
+`SKILL.md` や `references/**/*.md` の中から `@SKILL_DIR@/...` で正本ディレクトリを参照する
+（ビルド時に `@SKILL_DIR@` がその skill の正本絶対パスへ置換される）。
 
-追加したら（frontmatter を直したときも）、frontmatter を確かめてから適用する。
+### 3 エージェント向けの条件分岐と対象指定
+
+1. **対象エージェントの絞り込み (`metadata.pjp-targets`)**:
+   省略時は `claude agy codex` の全エージェントへ配置される。特定のエージェント専用にしたい場合だけ
+   `metadata:` の下に 2 字下げの 1 行で `pjp-targets: claude` のように書く（空白区切り）。
+2. **薄い条件ブロック (`<!-- @agent: ... -->`)**:
+   `SKILL.md` と `references/**/*.md` では、fenced code block（```` ``` ```` / `~~~`）の外側に
+   `<!-- @agent: claude -->` / `<!-- @elif-agent: agy codex -->` / `<!-- @else -->` / `<!-- @end -->`
+   を書いてエージェント別の文面を出し分けられる。fenced code block 内はリテラルとして素通しされる。
+3. **正本ディレクトリ参照 (`@SKILL_DIR@`)**:
+   `SKILL.md` と `references/**/*.md` 内の `@SKILL_DIR@`（fenced code block 内も含む）は、
+   正本ディレクトリの絶対パス（`/` 区切り・末尾 `/` なし）へ展開される。`~/.claude/skills/<名前>` を直書きしない。
+
+追加したら（frontmatter を直したときも）、frontmatter と条件ブロックを確かめてから適用する。
 
 ```sh
 ./nix/scripts/check-claude-frontmatter.sh   # repo の root で。yq が無ければ nix/ の devShell に入り直す

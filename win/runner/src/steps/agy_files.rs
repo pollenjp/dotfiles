@@ -3,8 +3,8 @@
 //!
 //! | 置くもの | 置き方 |
 //! | --- | --- |
-//! | `%USERPROFILE%\.gemini\AGENTS.md` | `win/agy/AGENTS.windows.md` (Windows の冒頭) + 空行 + `nix/files/claude/CLAUDE.md` の最初の「## 」の行から後ろ (+ `devTracker` が true なら空行と `CLAUDE.dev-tracker.md`)。24,000 bytes 上限を検査し、記録つきコピーで配置 |
-//! | `%USERPROFILE%\.gemini\config\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`) を除いた公開 skill を junction で配置。`groups.json` の `skills` 依存を満たさないものは張らず、以前張ったものは外す |
+//! | `%USERPROFILE%\.gemini\AGENTS.md` | `win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` (+ `devTracker` なら `INSTRUCTIONS.dev-tracker.md`) を `agy` 向けにレンダリング。24,000 bytes 上限を検査し、記録つきコピーで配置 |
+//! | `%USERPROFILE%\.gemini\config\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`)・`pjp-targets` 対象外を除いた公開 skill を実体ファイルとして展開配置 (Windows `agy` の junction バグを根本解消) |
 //! | `%USERPROFILE%\.gemini\config\hooks\dotfiles-agy.exe` | この runner の exe の写し (`agy-hook` / `agy-statusline` の口) |
 //! | `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` | この runner の exe の写し (`GIT_CONFIG_*` と `GCM_INTERACTIVE=never` を渡して `agy.exe` を起動するラッパー)。置き場をユーザー PATH の末尾へ追加 |
 
@@ -12,7 +12,9 @@ use super::claude_accounts::{self, BIN_DIR_REL, PathState};
 use super::claude_files::replace_file;
 use super::claude_skills::clone_dir;
 use super::linker::{Linker, Source};
+use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
+use crate::agent_render::{self, Agent};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_under, link_target};
@@ -20,8 +22,8 @@ use crate::record::Records;
 use crate::report::Kind;
 use std::path::{Path, PathBuf};
 
-/// つなぐ種類
-pub const KINDS: [&str; 1] = ["skills"];
+/// `Linker` に任せる種類 (`skills` は `skill_deploy` で実体展開)
+pub const KINDS: [&str; 0] = [];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "agy-files.deployed.json";
 /// Windows の AGENTS.md の冒頭
@@ -34,8 +36,8 @@ pub const MAX_AGENTS_BYTES: usize = 24_000;
 pub const HOOK_EXE: &str = "dotfiles-agy.exe";
 /// git 環境変数付きラッパーの exe 名
 pub const LAUNCHER_EXE: &str = "agy-git.exe";
-/// claude-skills の片付けの PR まで、同じ名前の土台の skill を claude-skills の写しに譲るわけ
-const YIELD: &str = "claude-skills の写しを使う。claude-skills の片付けの PR まで";
+/// private repo に同名がある間は譲るわけ
+const YIELD: &str = "agent-skills-private (旧 claude-skills) の写しを使う";
 /// PATH に足したときに添える案内
 const NEW_TERMINAL: &str = "PATH は新しい端末から効く。新しい PowerShell で a / agy-git を打つ";
 
@@ -81,7 +83,7 @@ impl Step for AgyFiles {
         StepInfo {
             id: "agy-files",
             order: 50,
-            title: "dotfiles の AGENTS.md・公開 skill・hook の口 (dotfiles-agy.exe)・agy-git.exe を ~/.gemini/ 等へ置く",
+            title: "dotfiles の AGENTS.md・公開 skill (実体展開)・hook の口 (dotfiles-agy.exe)・agy-git.exe を ~/.gemini/ 等へ置く",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
             windows_only: true,
@@ -127,6 +129,13 @@ impl Step for AgyFiles {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &gemini.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
         }
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Agy,
+            &root,
+            &gemini_config.join("skills"),
+        );
         w.run(ctx);
 
         let hook_kind = sync_exe(ctx, mode, &hook_exe(ctx), "hook の口");
@@ -153,7 +162,7 @@ impl Step for AgyFiles {
     }
 }
 
-fn worse_kind(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
+pub(crate) fn worse_kind(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
     match (a, b) {
         (Some(Kind::Failed), _) | (_, Some(Kind::Failed)) => Some(Kind::Failed),
         (Some(Kind::Fix), _) | (_, Some(Kind::Fix)) => Some(Kind::Fix),
@@ -163,8 +172,8 @@ fn worse_kind(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
     }
 }
 
-/// skill の依存の表 (`groups.json` の skills) にある skill (ハブと子の土台) の張り方を `w` に渡す。
-fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, gemini_config: &Path) {
+/// skill の依存の表 (`groups.json` の skills) にある skill (ハブと子の土台) の扱い方を `w` に渡す。
+pub(crate) fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, dest_base: &Path) {
     let clone = clone_dir(ctx).join("skills");
     let private = ctx.host.tool("claudePrivateSkills");
     for name in ctx.host.table_skills() {
@@ -183,7 +192,7 @@ fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, gemini_config: &Path
             continue;
         }
         let theirs = clone.join(name);
-        let to_clone = link_target(&gemini_config.join("skills").join(name))
+        let to_clone = link_target(&dest_base.join("skills").join(name))
             .is_some_and(|t| is_under(&t, &clone) && t.exists());
         if to_clone || (private && theirs.join("SKILL.md").is_file()) {
             w.hold(name, YIELD);
@@ -202,31 +211,13 @@ pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
             .map_err(|e| format!("{} が読めない ({e})", p.display()))
     };
     let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/claude/CLAUDE.md")?;
-    let at = if common.starts_with("## ") {
-        Some(0)
+    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
+    let dt = if dev_tracker {
+        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
     } else {
-        common.find("\n## ").map(|i| i + 1)
+        None
     };
-    let Some(at) = at else {
-        return Err(
-            "nix/files/claude/CLAUDE.md に「## 」で始まる行が無い (その行より前を Windows の冒頭に差し替える)"
-                .to_string(),
-        );
-    };
-    let mut out = head;
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push('\n');
-    out.push_str(&common[at..]);
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if dev_tracker {
-        out.push('\n');
-        out.push_str(&read("nix/files/claude/CLAUDE.dev-tracker.md")?);
-    }
+    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Agy)?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(
@@ -238,7 +229,7 @@ pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
 }
 
 /// `dest` にこの runner の exe を揃える。揃っていれば None、直すことがあればその種類。
-fn sync_exe(ctx: &mut Ctx, mode: Mode, dest: &Path, label: &str) -> Option<Kind> {
+pub(crate) fn sync_exe(ctx: &mut Ctx, mode: Mode, dest: &Path, label: &str) -> Option<Kind> {
     let shown = dest.display().to_string();
     let Some(src) = ctx.sys.current_exe() else {
         ctx.say(format!(
@@ -293,9 +284,9 @@ fn sync_exe(ctx: &mut Ctx, mode: Mode, dest: &Path, label: &str) -> Option<Kind>
 mod tests {
     //! ## 確かめること
     //!
-    //! - AGENTS.md は Windows 冒頭 + 空行 + 共通 CLAUDE.md の最初の「## 」以降 (+ devTracker ならタスク管理節) で組み立てられ、24,000 bytes 上限を超えるものは失敗する
-    //! - 本物の repo の AGENTS.windows.md + CLAUDE.md (+ CLAUDE.dev-tracker.md) が 24,000 bytes 以下で組み立てられる
-    //! - 公開 skill は ~/.gemini/config/skills/ へ junction され、README.md・skip-skills.txt・pjp-t3-hub は張られない
+    //! - AGENTS.md は Windows 冒頭 + 共通 INSTRUCTIONS.md (+ devTracker ならタスク管理節) を agy 向け展開して組み立て、24,000 bytes 上限を検査する
+    //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md) が 24,000 bytes 以下で組み立てられる
+    //! - 公開 skill は ~/.gemini/config/skills/ へ実体ファイルとして展開され (@SKILL_DIR@ 置換)、README.md・skip-skills.txt・pjp-t3-hub・claude 専用 skill は入らない
     //! - dotfiles-agy.exe と agy-git.exe が写され、%LOCALAPPDATA%\dotfiles\bin がユーザー PATH に追加される
 
     use super::*;
@@ -321,21 +312,28 @@ mod tests {
                 "# skip\npjp-linux-only\n",
             );
             t.write(
-                "g/dotfiles/nix/files/claude/CLAUDE.md",
-                "# 指示\n\nNix 冒頭\n\n## 共通\n\n日本語\n",
+                "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
+                "## 共通\n\n<!-- @agent: agy -->\n日本語\n<!-- @end -->\n",
             );
             t.write(
-                "g/dotfiles/nix/files/claude/CLAUDE.dev-tracker.md",
+                "g/dotfiles/nix/files/agents/INSTRUCTIONS.dev-tracker.md",
                 "## タスク管理\n\nチケット\n",
             );
-            t.write("g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md", "a\n");
+            t.write(
+                "g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md",
+                "---\nname: pjp-a\ndescription: a\n---\n\npath: @SKILL_DIR@/scripts/a.sh\n",
+            );
+            t.write(
+                "g/dotfiles/nix/files/claude/skills/pjp-claude-only/SKILL.md",
+                "---\nname: pjp-claude-only\ndescription: c\nmetadata:\n  pjp-targets: claude\n---\n",
+            );
             t.write(
                 "g/dotfiles/nix/files/claude/skills/pjp-t3-hub/SKILL.md",
-                "t3\n",
+                "---\nname: pjp-t3-hub\ndescription: t3\n---\n",
             );
             t.write(
                 "g/dotfiles/nix/files/claude/skills/pjp-linux-only/SKILL.md",
-                "l\n",
+                "---\nname: pjp-linux-only\ndescription: l\n---\n",
             );
             t.write("g/dotfiles/nix/files/claude/skills/README.md", "r\n");
             t.write("exe/dotfiles-win.exe", "EXE1");
@@ -357,7 +355,6 @@ mod tests {
                 if let Some(r) = fake_mklink(c) {
                     return r;
                 }
-                // user_path の読み取り: すでに bin が入っているものとして返す
                 RunResult {
                     exit: Exit::Code(0),
                     output: vec![
@@ -398,9 +395,8 @@ mod tests {
             "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n"
         );
 
-        // 24,000 bytes 超過はエラー
-        let huge = format!("# 指示\n\n## 共通\n\n{}\n", "a".repeat(25_000));
-        e.t.write("g/dotfiles/nix/files/claude/CLAUDE.md", &huge);
+        let huge = format!("## 共通\n\n{}\n", "a".repeat(25_000));
+        e.t.write("g/dotfiles/nix/files/agents/INSTRUCTIONS.md", &huge);
         assert!(agents_md(&e.repo(), false).unwrap_err().contains("24000"));
     }
 
@@ -412,6 +408,7 @@ mod tests {
         assert!(without.len() <= MAX_AGENTS_BYTES);
         assert!(with.len() <= MAX_AGENTS_BYTES);
         assert!(!without.starts_with(b"---"));
+        assert!(!String::from_utf8_lossy(&with).contains("<!-- @agent:"));
     }
 
     #[test]
@@ -422,7 +419,11 @@ mod tests {
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
         let gemini = e.home().join(".gemini");
         assert!(gemini.join("AGENTS.md").is_file());
-        assert!(is_link(&gemini.join("config/skills/pjp-a")));
+        assert!(!is_link(&gemini.join("config/skills/pjp-a")));
+        let md = std::fs::read_to_string(gemini.join("config/skills/pjp-a/SKILL.md")).unwrap();
+        assert!(!md.contains("@SKILL_DIR@"));
+        assert!(md.contains("/nix/files/claude/skills/pjp-a/scripts/a.sh"));
+        assert!(!gemini.join("config/skills/pjp-claude-only").exists());
         assert!(!gemini.join("config/skills/pjp-t3-hub").exists());
         assert!(!gemini.join("config/skills/pjp-linux-only").exists());
         assert!(!gemini.join("config/skills/README.md").exists());

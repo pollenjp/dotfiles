@@ -1,0 +1,188 @@
+# modules/codex.nix (dotfiles.codex.enable) が配置する ~/.codex/ のファイル・codex-git・shell 略語 x を確かめる。
+# flake.nix の checks (codex-state) から呼ぶ。
+#
+# ## 確かめること
+#
+#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
+#     - minimum グループ (既定で dotfiles.codex.enable = false) には ~/.codex/ のファイル・codex-skills.json・
+#       codex-git パッケージ・fish/bash の略語/alias x が一切入らない
+#     - dotfiles.codex.enable = true かつ claude/agy が false の単独構成で評価でき、
+#       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
+#       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 6 本}・
+#       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・略語/alias x が入る
+#     - 略語/alias x は "codex-git --dangerously-bypass-approvals-and-sandbox" になる
+#     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず codex-skills.json の disabledSkills に
+#       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
+#       disabledSkills は pjp-t3-hub のみになる
+#     - 公開 skill (pjp-nix-flake・pjp-d3js) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、
+#       pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
+#     - herdr.enable / herdrCore.enable に応じて ~/.codex/skills/{herdr,hc} が張られる
+#     - privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)
+#     - claude・agy・codex の 3 つを同時に有効にしても claude-iac-guard.json 等が衝突せず評価できる
+{
+  lib,
+  pkgs,
+  mkHome,
+  system,
+}:
+
+let
+  groups = import ../lib/groups.nix;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
+  gatedSkills = builtins.attrNames groups.skills;
+
+  mkCodex =
+    extra:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        group = "minimum";
+      }
+      // extra
+    )).config;
+
+  minimum = mkCodex { };
+  codexOnly = mkCodex {
+    modules = [
+      {
+        dotfiles.codex.enable = true;
+        dotfiles.claude.enable = false;
+        dotfiles.agy.enable = false;
+      }
+    ];
+  };
+  codexDevTracker = mkCodex {
+    modules = [
+      {
+        dotfiles.codex.enable = true;
+        dotfiles.claude.enable = false;
+        dotfiles.agy.enable = false;
+        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.claude.devTracker.enable = true;
+        dotfiles.herdr.enable = true;
+        dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+  allThree = mkCodex {
+    modules = [
+      {
+        dotfiles.claude.enable = true;
+        dotfiles.agy.enable = true;
+        dotfiles.codex.enable = true;
+        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+
+  files = cfg: cfg.home.file;
+  hasFile = cfg: path: (files cfg) ? ${path};
+  hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
+  agentsText = cfg: (files cfg).".codex/AGENTS.md".text;
+  skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/codex-skills.json".text;
+  wantX = "codex-git --dangerously-bypass-approvals-and-sandbox";
+
+  guardFiles = [
+    ".codex/hooks/codex-pretool-adapter.sh"
+    ".codex/hooks/docs-guard.sh"
+    ".codex/hooks/xref-guard.sh"
+    ".codex/hooks/gist-guard.sh"
+    ".codex/hooks/install-iac-guard.sh"
+    ".codex/hooks/nix-managed-guard.sh"
+    ".codex/hooks/op-reason-guard.sh"
+  ];
+
+  cases = [
+    {
+      name = "minimum には ~/.codex/ のファイル・codex-skills.json・codex-git・略語 x が入らない";
+      ok =
+        builtins.filter (lib.hasPrefix ".codex/") (builtins.attrNames (files minimum)) == [ ]
+        && !(hasFile minimum ".local/state/dotfiles/codex-skills.json")
+        && !(hasPkg minimum "codex-git")
+        && !(minimum.programs.fish.shellAbbrs ? x)
+        && !(minimum.programs.bash.shellAliases ? x);
+    }
+    {
+      name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・claude-iac-guard.json・codex-git が配置される";
+      ok =
+        hasFile codexOnly ".codex/AGENTS.md"
+        && builtins.stringLength (agentsText codexOnly) <= 32768
+        && !(lib.hasPrefix "---" (agentsText codexOnly))
+        && lib.hasInfix "## " (agentsText codexOnly)
+        && !(lib.hasInfix "<!-- @agent:" (agentsText codexOnly))
+        && builtins.all (hasFile codexOnly) guardFiles
+        && hasFile codexOnly ".local/state/dotfiles/claude-iac-guard.json"
+        && hasPkg codexOnly "codex-git";
+    }
+    {
+      name = "fish の abbr と bash の alias の x は規定値になる";
+      ok =
+        codexOnly.programs.fish.shellAbbrs.x == wantX && codexOnly.programs.bash.shellAliases.x == wantX;
+    }
+    {
+      name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";
+      ok =
+        (skillsJson codexOnly).disabledSkills == [
+          "pjp-t3-hub"
+          "pjp-dev-tracker"
+        ]
+        && !(lib.hasInfix "pjp-dev-tracker" (agentsText codexOnly));
+    }
+    {
+      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
+      ok =
+        builtins.stringLength (agentsText codexDevTracker) <= 32768
+        && (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ]
+        && lib.hasInfix "pjp-dev-tracker" (agentsText codexDevTracker);
+    }
+    {
+      name = "公開 skill は実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc と pjp-t3-hub は入らない";
+      ok =
+        hasFile codexOnly ".codex/skills/pjp-nix-flake/SKILL.md"
+        && hasFile codexOnly ".codex/skills/pjp-d3js/SKILL.md"
+        && !(lib.hasInfix "@SKILL_DIR@" (files codexOnly).".codex/skills/pjp-d3js/SKILL.md".text)
+        && !(hasFile codexOnly ".codex/skills/pjp-pack-hc/SKILL.md")
+        && !(hasFile codexOnly ".codex/skills/pjp-t3-hub/SKILL.md")
+        && !(hasFile codexOnly ".codex/skills/README.md");
+    }
+    {
+      name = "herdr.enable と herdrCore.enable に応じて herdr / hc の skill が張られる";
+      ok =
+        !(hasFile codexOnly ".codex/skills/herdr")
+        && !(hasFile codexOnly ".codex/skills/hc")
+        && hasFile codexDevTracker ".codex/skills/herdr"
+        && (!isLinux || hasFile codexDevTracker ".codex/skills/hc");
+    }
+    {
+      name = "privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)";
+      ok =
+        !(builtins.any (n: hasFile codexDevTracker ".codex/skills/${n}/SKILL.md") gatedSkills)
+        && hasFile codexDevTracker ".local/state/dotfiles/codex-base-skills.tsv"
+        && !(lib.hasInfix "pjp-pack-hc"
+          (files codexDevTracker).".local/state/dotfiles/codex-base-skills.tsv".text
+        )
+        && (!isLinux || (files codexDevTracker).".local/state/dotfiles/codex-base-skills.tsv".text != "");
+    }
+    {
+      name = "claude・agy・codex の 3 エージェント同時有効で衝突なく評価でき、それぞれ独立出力される";
+      ok =
+        hasFile allThree ".claude/CLAUDE.md"
+        && hasFile allThree ".gemini/AGENTS.md"
+        && hasFile allThree ".codex/AGENTS.md"
+        && hasFile allThree ".claude/skills/pjp-nix-flake/SKILL.md"
+        && hasFile allThree ".gemini/config/skills/pjp-nix-flake/SKILL.md"
+        && hasFile allThree ".codex/skills/pjp-nix-flake/SKILL.md"
+        && hasFile allThree ".local/state/dotfiles/claude-iac-guard.json";
+    }
+  ];
+
+  failed = builtins.filter (c: !c.ok) cases;
+in
+assert lib.assertMsg (failed == [ ])
+  "codex-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
+pkgs.runCommand "codex-state" { } ''
+  echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  touch $out
+''

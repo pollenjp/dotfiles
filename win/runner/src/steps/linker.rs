@@ -102,7 +102,12 @@ impl Linker {
     }
 
     /// この手順が張ったリンクの先か (今の根か前の根の中。印があれば、ほかの clone の同じ場所も)。
-    fn is_ours(&self, target: &Path) -> bool {
+    pub(crate) fn is_ours(&self, target: &Path) -> bool {
+        self.is_ours_for_kind(target, None)
+    }
+
+    /// `kind_override` を指定すると、`self.src.kinds` に含まれない種類 (`skills` を別モジュールで扱う場合など) でも `foreign_suffix` 判定を行える。
+    pub(crate) fn is_ours_for_kind(&self, target: &Path, kind_override: Option<&str>) -> bool {
         if is_under(target, &self.src.root)
             || self.src.prev.as_ref().is_some_and(|p| is_under(target, p))
         {
@@ -115,16 +120,15 @@ impl Linker {
         let kind = target.parent();
         let root = kind.and_then(Path::parent);
         let kind_ok = kind.and_then(Path::file_name).is_some_and(|k| {
-            self.src
-                .kinds
-                .iter()
-                .any(|x| k.to_string_lossy().eq_ignore_ascii_case(x))
+            let ks = k.to_string_lossy();
+            self.src.kinds.iter().any(|x| ks.eq_ignore_ascii_case(x))
+                || kind_override.is_some_and(|x| ks.eq_ignore_ascii_case(x))
         });
         kind_ok && root.is_some_and(|r| ends_with_ignore_case(r, &suffix))
     }
 
     /// 張らない名前なら、そのわけ (skip_skills は「このマシンでは使わない」、hold は添えたわけ)。
-    fn skip_reason(&self, kind: &str, name: &str) -> Option<String> {
+    pub(crate) fn skip_reason(&self, kind: &str, name: &str) -> Option<String> {
         if kind != "skills" {
             return None;
         }
@@ -138,7 +142,7 @@ impl Linker {
     }
 
     /// 先が無く、`adopt_dangling` で張り替えてよいとしたリンクの先か。
-    fn adoptable(&self, target: &Path) -> bool {
+    pub(crate) fn adoptable(&self, target: &Path) -> bool {
         !target.exists()
             && self
                 .adopt
@@ -233,13 +237,13 @@ impl Linker {
     }
 
     /// ディレクトリを junction でつなぐ。
-    fn link_dir(&mut self, ctx: &mut Ctx, src: &Path, dest: &Path, label: &str) {
+    pub(crate) fn link_dir(&mut self, ctx: &mut Ctx, src: &Path, dest: &Path, label: &str) {
         if let Some(target) = link_target(dest) {
             if same_path(&target, src) {
                 self.tally.same += 1;
                 return;
             }
-            if !self.is_ours(&target) && !self.adoptable(&target) {
+            if !self.is_ours_for_kind(&target, Some("skills")) && !self.adoptable(&target) {
                 self.skip(
                     ctx,
                     format!("{label} (別のリンクがある: -> {})", target.display()),

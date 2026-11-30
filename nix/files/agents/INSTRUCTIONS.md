@@ -1,16 +1,3 @@
-# ユーザーレベルの指示
-
-`~/.claude/` の一部（`CLAUDE.md` / `skills/` / `agents/` / `commands/`）は
-**Nix (home-manager) 管理**で、dotfiles 本体（`$(ghq root)/github.com/pollenjp/dotfiles`）
-の `nix/files/claude/` の複製が `/nix/store` 経由で配置されている。
-直接編集せず、リポジトリ側を編集して `home-manager switch` すること。
-
-詳しい手順は、該当パスを編集しようとしたときに `PreToolUse` フック
-（`~/.claude/hooks/nix-managed-guard.sh`）が返す。
-
-`skills/` などには private リポジトリ（`claude-skills`）の作業クローンへの symlink も
-混ざる。そちらは直接編集してよいが、実体はクローンなので **commit が要る**。
-
 ## 応答の言語
 
 ユーザーへの返答・報告・質問は**日本語**で書く。skill のテンプレートや指示文が
@@ -21,28 +8,37 @@ commit メッセージ・コードのコメント・repo に置く文書は、�
 
 ## 方針を承認したら PR まで走り切る
 
+<!-- @agent: claude -->
 superpowers の流れ (brainstorming → writing-plans → 実行 → finishing) で承認を求めるのは
 **方針の承認 1 回だけ**にする。superpowers の承認の関門 (spec の承認・実装計画のレビューと
 実行方式の選択・実装後の 3 択) より、この節を優先する。ユーザーと話している会話のための節で、
 subagent は自分への依頼に従う。
+<!-- @else -->
+設計・計画から実装・PR 作成までの流れで承認を求めるのは **方針の承認 1 回だけ** にする。
+ユーザーと話している会話のための節で、subagent は自分への依頼に従う。
+<!-- @end -->
 
 - 方針の承認は spec を書く前に 1 回聞き、「承認したら PR まで確認を挟まずに進める」と、その先の段階
   (spec → 実装計画 → 実装 → PR など) とともに書き添える。この承認を spec と実装計画の承認としても扱う
+<!-- @agent: claude -->
 - この承認を得ないまま writing-plans や finishing に来たら (計画だけ頼まれた・brainstorming を
   通らなかったなど)、そこで 1 回だけ聞く。writing-plans では同じく書き添えて承認を、finishing では
   PR を出してよいかを聞く
+<!-- @end -->
 - 承認のあとは聞かずに進める。builder check の問いは自分で決めて spec に残し、実行方式は推奨を
   理由 1 文とともに告げ、worktree の外なら既定の branch から feature branch を切り、実装後は
   push して PR を作る (merge はしない)。push の前に、PR に載る commit が今回の作業だけかを確かめる
 - 承認のあとに書く spec は承認済みの設計の書き写しなので、解説動画の対象にしない
 - 止まるのは、取り消せない操作・セキュリティに関わる操作・merge や共有 branch への push・
-  方針を覆す発見・PR に今回の作業でない commit が載るとき・この CLAUDE.md の他の節や
-  superpowers 以外の skill が確認を求める操作のとき。ユーザーがその会話で別の進め方を言えば従う
+  方針を覆す発見・PR に今回の作業でない commit が載るとき・この指示の他の節や
+  skill が確認を求める操作のとき。ユーザーがその会話で別の進め方を言えば従う
 - 例外: `pjp-docs-to-notion` の sync が書き換えた対応表だけの PR は、止まらずにすぐ merge する
   (対象の PR と repo の条件はその skill の決まり。この節の「merge はしない」より先に効く)
 - 自分で決めたこと (builder check の判断・実行中の ruling) は、PR を返すときに並べる
 
+<!-- @agent: claude -->
 skill を読んだ直後には hook (`~/.claude/hooks/run-through-nudge.sh`) も念を押してくる。
+<!-- @end -->
 
 ## 同梱 script の依存ツール
 
@@ -69,7 +65,11 @@ ADR 001 の決定 6 に従う。
 
 ## 命名
 
+<!-- @agent: claude -->
 自作の skill / agent / command は、名前を **`pjp-` で始める**（`pjp-drawio` など）。
+<!-- @else -->
+自作の skill は、名前を **`pjp-` で始める**（`pjp-drawio` など）。
+<!-- @end -->
 配信物と同じ名前空間に並ぶので、prefix が無いと一覧で自分のものを見分けられない。
 
 書き方は各 `skills/README.md` を参照（置き場所によって形が変わる）。
@@ -79,8 +79,10 @@ ADR 001 の決定 6 に従う。
 `pjp-video-explainer-offer` が skill の一覧にあるときだけ、まとまった設計を提案したとき・
 PR を作ったときにその skill を読み、条件に合えば解説動画を作るかを聞く。答えを待たずに短尺を
 作り始めるのは、dotfiles でそう設定したマシンだけ (どちらにするかは skill が決める)。
-一覧に無ければ何もしない (ファイルを探さない・聞かない・作らない)。PR の作成・タグ「設計」の
-cc-page・spec / ADR の書き出しは hook (`~/.claude/hooks/video-offer-nudge.sh`) も知らせてくる。
+一覧に無ければ何もしない (ファイルを探さない・聞かない・作らない)。
+<!-- @agent: claude -->
+PR の作成・タグ「設計」の cc-page・spec / ADR の書き出しは hook (`~/.claude/hooks/video-offer-nudge.sh`) も知らせてくる。
+<!-- @end -->
 
 ## シークレット
 
@@ -90,12 +92,12 @@ API キー・パスワード・token の値は、会話に貼らせない・フ�
 
 例外: Claude Code の token のファイル (`~/.config/claude-accounts/<名前>.env` の `CLAUDE_CODE_OAUTH_TOKEN`) は、ユーザーの決定
 (2026-11-19) でローカルに値を置く。値はユーザーが `claude-account set-token <名前>` (宣言に 1Password の参照があれば `pjp token-push` で
-まとめて) で入れ、Claude は読まない・書かない・出さない (`pjp token-push` は `--dry-run` だけ。有る無しと権限は
+まとめて) で入れ、エージェントは読まない・書かない・出さない (`pjp token-push` は `--dry-run` だけ。有る無しと権限は
 `claude-account check <名前>` で見る)。わけと守りは dotfiles-private の ADR 082。
 
 例外: Notion の API キー (`~/.config/pjp/env` の `PJP_NOTION_TOKEN_<名前>`。Windows は `%USERPROFILE%\.config\pjp\env`) は、ユーザーの決定
 (2026-11-26。Windows は 2026-11-27) でローカルに値を置く。
-値はユーザーが `pjp notion-profile set-token <名前>` (宣言に 1Password の参照があれば `pjp token-push` でまとめて) で入れ、Claude は
+値はユーザーが `pjp notion-profile set-token <名前>` (宣言に 1Password の参照があれば `pjp token-push` でまとめて) で入れ、エージェントは
 `set-token` を打たず (`pjp token-push` は `--dry-run` だけ)、そのファイルを開かず (Read・cat も)、
 値を読まない・書かない・出さない (確かめるのは棚卸しの skill と setup の知らせ (Windows は runner の notion-tokens) で、有る無しと権限と
 日数だけ)。わけと守りは dotfiles-private の ADR 112 (Windows は ADR 114)。

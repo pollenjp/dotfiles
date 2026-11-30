@@ -15,13 +15,13 @@ description: >-
 
 # 集約ハブ (herdr-app と hc) で会話する
 
-skill の一覧に `pjp-hc-hub-private` (private な claude-skills の足し分) があれば、会話の始めに、このファイルの後でそれも読む
+skill の一覧に `pjp-hc-hub-private` (private な `agent-skills-private` / 旧 `claude-skills` の足し分) があれば、会話の始めに、このファイルの後でそれも読む
 (Dev Tracker のチケット・Notion のコメント・解説動画の手)。無ければ、このファイルだけで動く (チケットを持たないハブ)。
 
 ハブは herdr-app と hc の集約会話の受け口。Windows では `%USERPROFILE%\h` (`~/h`) に置き、ハブの会話は Windows の
-Claude Code または Antigravity (`agy`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
+Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
 している (remote は無い。push しない)。ハブの会話は、質問なら repo を読んで答え (答えは panel の Q&A に書く。下の「ユーザーの問い
-への答え」)、repo の中を変えるなら直す repo ごとに子 (`pjp child new`。親が Antigravity なら既定で `agy`、それ以外は Claude Code) を立てて任せる。
+への答え」)、repo の中を変えるなら直す repo ごとに子 (`pjp child new`。親と同じ CLI が既定、`--cli claude|agy|codex` で指定可) を立てて任せる。
 旧 herdr のハブ (WSL の `~/h`。`HC_TERMINAL_ID` の無い会話) は `pjp-herdr-hub` の決まり。T3 Code の中の会話 (同じハブ。T3 の
 worktree のスレッドの `~/.t3/worktrees/h/…`) は `pjp-t3-hub` の決まりで、このファイルを T3 の違いの分だけ読み替えて使う。
 
@@ -202,7 +202,7 @@ pjp hub init                                        ~/h を作る・雛形との
 pjp hub init --dir '<一時ディレクトリ>'               雛形を試す
 ```
 
-- `pjp hub init` は git init・決まりのファイル 5 つ (`CLAUDE.md`・`AGENTS.md`・`.claude/settings.json`・`.agents/hooks.json`・`.gitignore`)・
+- `pjp hub init` は git init・決まりのファイル群 (`AGENTS.md` 正本・`CLAUDE.md` (`@AGENTS.md`)・`.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json` 等・`.gitignore`)・
   `git config pjp.devtracker.repo ~/h` (ハブの印) と `pjp.hub.skill pjp-hc-hub`・署名しない commit をする。別の repo の中・remote を
   持つ repo・ハブの worktree・ほかの skill のハブ (旧 herdr のハブ)・まだハブでないのに雛形の外のものがある場所では、
   何も書かずに止まる (`pjp hub --help`)
@@ -247,8 +247,8 @@ hc machine add --via 'wsl.exe -d <ディストリビューション> --cd ~ -e b
 
 ## 8. hook (`pjp hub guard`) に止められたら
 
-ハブの `.claude/settings.json` (Claude Code: Write / Edit / MultiEdit / NotebookEdit) と `.agents/hooks.json` (Antigravity: `write_file` / `edit_file` / `write_to_file` / `replace_file_content` / `multi_replace_file_content`) が、書き込みツールの前に `pjp hub guard` を呼ぶ。止めるのは
-ハブの中 (ハブの別の worktree と `.git` も)、remote を持つ repo の中 (checkout・`~/.claude/skills/pjp-*` の先)、WSL の
+ハブの `.claude/settings.json` (Claude Code: Write / Edit / MultiEdit / NotebookEdit)・`.agents/hooks.json` (Antigravity: `write_file` / `edit_file` / `write_to_file` / `replace_file_content` / `multi_replace_file_content`)・`.codex/hooks.json` (Codex) が、書き込みツールの前に `pjp hub guard` を呼ぶ。止めるのは
+ハブの中 (ハブの別の worktree と `.git` も)、remote を持つ repo の中 (checkout・各エージェントの skills 配置先や `agent-skills-private` / 旧 `claude-skills`)、WSL の
 `\\wsl.localhost\…` の git の work tree の中 (子の worktree)。理由の文のとおり scratchpad (Antigravity では `~/.gemini/antigravity-cli/brain/<会話>/scratch` も可) に書くか、子に任せる。Bash や
 PowerShell に書き換えて回り込まない (hook はコマンドを見ないが、決まりは同じ)。
 

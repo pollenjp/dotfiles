@@ -208,6 +208,32 @@ fn a_is_the_same_everywhere() {
     assert!(!want.contains("--effort max") && !want.contains("--remote-control="));
 }
 
+/// 起動略語 x の中身が fish・bash・PowerShell で同じ (codex-git --dangerously-bypass-approvals-and-sandbox)
+#[test]
+fn x_is_the_same_everywhere() {
+    let want = "codex-git --dangerously-bypass-approvals-and-sandbox";
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let read = |rel: &[&str]| {
+        let path = rel.iter().fold(repo.clone(), |p, s| p.join(s));
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} が読めない ({e})", path.display()))
+    };
+    for file in ["fish.nix", "bash.nix"] {
+        let text = read(&["nix", "home", "modules", file]);
+        let x: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("x = \"")?.strip_suffix("\";"))
+            .collect();
+        assert_eq!(x, [want], "{file} の x");
+    }
+    let ps = read(&["win", "powershell", "dotfiles.ps1"]);
+    let x: Vec<&str> = ps
+        .lines()
+        .filter_map(|l| l.strip_prefix("function x { ")?.strip_suffix(" @args }"))
+        .collect();
+    assert_eq!(x, [want], "dotfiles.ps1 の function x");
+}
+
 fn nix_available() -> bool {
     let found = which("nix-instantiate").is_some() && which("nix").is_some();
     if !found && std::env::var("DOTFILES_WIN_NIX_PARITY").as_deref() == Ok("1") {
@@ -629,4 +655,102 @@ fn notion_json_matches_nix() {
     for (toml_text, nix_attrs) in cases {
         assert_eq!(runner_json(toml_text), nix_json(nix_attrs), "{toml_text}");
     }
+}
+
+/// Rust の agent_render と Linux の nix/lib/agent-render.nix が同じフィクスチャでバイト単位完全一致する
+#[test]
+fn agent_render_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+
+    let eval_nix = |expr: &str| -> serde_json::Value {
+        let full = format!(
+            "let flake = builtins.getFlake \"path:{dir}\"; lib = flake.inputs.nixpkgs.lib; ar = import (/. + \"{dir}/lib/agent-render.nix\") {{ inherit lib; }}; in {expr}"
+        );
+        let out = Command::new("nix")
+            .args(["eval", "--impure", "--json", "--expr"])
+            .arg(&full)
+            .output()
+            .expect("nix を起こせない");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない")
+    };
+
+    let sample = "\
+<!-- @agent: claude -->
+claude-head
+<!-- @end -->
+
+# 見出し
+
+<!-- @agent: claude -->
+C
+<!-- @elif-agent: agy, codex -->
+AX
+<!-- @else -->
+OTHER
+<!-- @end -->
+
+```md
+<!-- @agent: claude -->
+@SKILL_DIR@/scripts/x.sh
+<!-- @end -->
+```
+
+~~~text
+<!-- @agent: unknown -->
+ok
+~~~
+
+ref: @SKILL_DIR@/a
+
+
+
+<!-- @agent: codex -->
+only codex
+<!-- @end -->
+";
+
+    let mut nix_list = String::from("[ ");
+    let mut ours = Vec::new();
+    for agent in dotfiles_win::agent_render::Agent::ALL {
+        ours.push(
+            dotfiles_win::agent_render::render_markdown(sample, agent, Some("/opt/skills/pjp-x/"))
+                .unwrap(),
+        );
+        nix_list.push_str(&format!(
+            "(ar.renderMarkdown {{ target = {}; text = {}; skillDir = {}; }}) ",
+            nix_str(agent.as_str()),
+            nix_str(sample),
+            nix_str("/opt/skills/pjp-x/")
+        ));
+    }
+    nix_list.push(']');
+    let linux: Vec<String> = serde_json::from_value(eval_nix(&nix_list)).unwrap();
+    assert_eq!(ours, linux);
+
+    let targets_doc = "---\nname: pjp-pack-hc\nmetadata:\n  pjp-targets: claude\n---\n";
+    let linux_targets: Vec<String> = serde_json::from_value(eval_nix(&format!(
+        "ar.skillTargets {}",
+        nix_str(targets_doc)
+    )))
+    .unwrap();
+    let rust_targets: Vec<String> = dotfiles_win::agent_render::skill_targets(targets_doc)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.as_str().to_string())
+        .collect();
+    assert_eq!(rust_targets, linux_targets);
 }

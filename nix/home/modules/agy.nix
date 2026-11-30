@@ -6,8 +6,8 @@
 #
 # 配置するもの:
 #   - ~/.gemini/AGENTS.md
-#       files/agy/AGENTS.head.md + files/claude/CLAUDE.md の最初の「## 」以降
-#       + (devTracker.enable なら files/claude/CLAUDE.dev-tracker.md)
+#       files/agents/head/linux-agy.md + files/agents/INSTRUCTIONS.md (agy 向け展開)
+#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md)
 #   - ~/.gemini/config/skills/<name>
 #       files/claude/skills/* のうち無効 skill (pjp-t3-hub) と README.md を除いた公開 skill、
 #       および herdr (herdr.enable) / hc (herdrCore.enable) の skill。
@@ -33,55 +33,54 @@ let
   cfg = config.dotfiles.agy;
   claudeCfg = config.dotfiles.claude;
   claudeRoot = ../../files/claude;
+  agentsRoot = ../../files/agents;
   agyRoot = ../../files/agy;
+  agentRender = import ../../lib/agent-render.nix { inherit lib; };
 
   groups = import ../../lib/groups.nix;
   gatedSkills = builtins.attrNames groups.skills;
   baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
 
-  # Antigravity は skillOverrides を持たないため、無効にすべき skill はリンク自体を作らない。
+  # Antigravity は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
   # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
   disabledSkills = [ "pjp-t3-hub" ] ++ lib.optional (!claudeCfg.devTracker.enable) "pjp-dev-tracker";
 
-  # CLAUDE.md の最初の「## 」の行以降 (OS・クライアント非依存の共通節) を取り出す
-  claudeMdRaw = builtins.readFile (claudeRoot + "/CLAUDE.md");
-  claudeCommon =
-    let
-      parts = lib.splitString "\n## " claudeMdRaw;
-    in
-    if lib.hasPrefix "## " claudeMdRaw then
-      claudeMdRaw
-    else if builtins.length parts > 1 then
-      "## " + lib.concatStringsSep "\n## " (builtins.tail parts)
-    else
-      throw "agy.nix: nix/files/claude/CLAUDE.md に '## ' で始まる節が見つかりません";
-
-  agentsHead = builtins.readFile (agyRoot + "/AGENTS.head.md");
-  devTrackerSection = lib.optionalString claudeCfg.devTracker.enable (
-    "\n" + builtins.readFile (claudeRoot + "/CLAUDE.dev-tracker.md")
-  );
-  agentsMd = agentsHead + "\n" + claudeCommon + devTrackerSection;
+  agentsMd = agentRender.composeInstructions {
+    target = "agy";
+    headFile = agentsRoot + "/head/linux-agy.md";
+    commonFile = agentsRoot + "/INSTRUCTIONS.md";
+    devTrackerFile =
+      if claudeCfg.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+  };
 
   ccPagesPort = if config.dotfiles.ccPages.port == null then 7777 else config.dotfiles.ccPages.port;
   fillCcPagesPort =
     file:
     builtins.replaceStrings [ "@ccPagesPort@" ] [ (toString ccPagesPort) ] (builtins.readFile file);
 
-  # 公開 skill (README.md・無効 skill・gatedSkills を除く) を 1 つずつ ~/.gemini/config/skills/<name> へ配置する
-  publicSkillEntries =
-    let
-      dir = claudeRoot + "/skills";
-      entries = lib.filterAttrs (
-        name: _type:
-        name != "README.md" && !(builtins.elem name disabledSkills) && !(builtins.elem name gatedSkills)
-      ) (builtins.readDir dir);
-    in
-    lib.mapAttrs' (
-      name: _type:
-      lib.nameValuePair ".gemini/config/skills/${name}" {
-        source = dir + "/${name}";
-      }
-    ) entries;
+  # 公開 skill (README.md・無効 skill・gatedSkills・pjp-targets 対象外を除く) を agy 向けに展開して実体配置する
+  skillsDir = claudeRoot + "/skills";
+  publicSkillNames = builtins.attrNames (
+    lib.filterAttrs (
+      name: ty:
+      ty == "directory"
+      && name != "README.md"
+      && !(builtins.elem name disabledSkills)
+      && !(builtins.elem name gatedSkills)
+    ) (builtins.readDir skillsDir)
+  );
+  publicSkillEntries = agentRender.buildPublicSkills {
+    target = "agy";
+    destPrefix = ".gemini/config/skills";
+    inherit skillsDir;
+    names = publicSkillNames;
+  };
+
+  agyBaseSkills = builtins.filter (
+    name:
+    !(builtins.elem name disabledSkills)
+    && agentRender.supportsTarget "agy" (builtins.readFile (skillsDir + "/${name}/SKILL.md"))
+  ) baseSkills;
 
   hcSkill = pkgs.callPackage ../../pkgs/herdr-core/claude-skill.nix {
     herdr-core = pkgs.callPackage ../../pkgs/herdr-core { };
@@ -136,7 +135,7 @@ lib.mkIf cfg.enable {
       assertion = builtins.stringLength agentsMd <= 24000;
       message = ''
         agy.nix: 生成された ~/.gemini/AGENTS.md が 24,000 bytes を超えています (${toString (builtins.stringLength agentsMd)} bytes)。
-        Antigravity は 24,000 bytes を超えた行を切り詰めるため、AGENTS.head.md または共通節を見直してください。
+        Antigravity は 24,000 bytes を超えた行を切り詰めるため、linux-agy.md または共通指示 (INSTRUCTIONS.md) を見直してください。
       '';
     }
   ];
@@ -199,16 +198,17 @@ lib.mkIf cfg.enable {
     # ハブと子の土台の skill (groups.skills)。claude.nix と同じく、privateSkills が on のときは TSV に書き出して
     # bootstrap-agy-skills.sh に任せる
     (lib.mkIf (!claudeCfg.privateSkills.enable) (
-      builtins.listToAttrs (
-        map (
-          name: lib.nameValuePair ".gemini/config/skills/${name}" { source = claudeRoot + "/skills/${name}"; }
-        ) baseSkills
-      )
+      agentRender.buildPublicSkills {
+        target = "agy";
+        destPrefix = ".gemini/config/skills";
+        inherit skillsDir;
+        names = agyBaseSkills;
+      }
     ))
     (lib.mkIf claudeCfg.privateSkills.enable {
       ".local/state/dotfiles/agy-base-skills.tsv".text = lib.concatMapStrings (
-        name: "${name}\t${claudeRoot + "/skills/${name}"}\n"
-      ) baseSkills;
+        name: "${name}\t${skillsDir + "/${name}"}\n"
+      ) agyBaseSkills;
     })
   ];
 }

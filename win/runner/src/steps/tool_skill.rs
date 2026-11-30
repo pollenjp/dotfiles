@@ -76,6 +76,26 @@ pub const SPECS: &[ToolSkillSpec] = &[
         gate: Gate::AllTools(&["windowsAgy", "windowsHerdr"]),
         title: "Antigravity (agy) 向けの herdr-app skill (~/.gemini/config/skills/herdr-app/SKILL.md) を herdr-app --skill から作る",
     },
+    ToolSkillSpec {
+        id: "codex-hc-skill",
+        program: "hc",
+        official: "Programs/herdr-core/hc.exe",
+        head: "nix/pkgs/herdr-core/claude-skill-head.md",
+        skills_root: ".codex/skills",
+        dir: "hc",
+        gate: Gate::AllTools(&["windowsCodex", "windowsHerdr"]),
+        title: "Codex CLI 向けの hc skill (~/.codex/skills/hc/SKILL.md) を hc --skill から作る",
+    },
+    ToolSkillSpec {
+        id: "codex-herdr-app-skill",
+        program: "herdr-app",
+        official: HERDR_APP_OFFICIAL,
+        head: "win/herdr-app/claude-skill-head.md",
+        skills_root: ".codex/skills",
+        dir: "herdr-app",
+        gate: Gate::AllTools(&["windowsCodex", "windowsHerdr"]),
+        title: "Codex CLI 向けの herdr-app skill (~/.codex/skills/herdr-app/SKILL.md) を herdr-app --skill から作る",
+    },
 ];
 
 /// herdr-app の公式の置き場所 (`%LOCALAPPDATA%` からの相対。`/` 区切り)

@@ -41,8 +41,28 @@ unit="pjp-dev-tracker-inbox.service"
 # home-manager が置く unit ファイル。置かれていれば、このマシンは dotfiles.claude.devTracker.inbox.enable
 unit_file="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/${unit}"
 # unit が起動の条件に見るもの (home/modules/dev-tracker-inbox.nix の ConditionPathExists・ConditionPathIsDirectory と合わせる)
-ticket_sh="${HOME}/.claude/skills/pjp-dev-tracker/scripts/ticket.sh"
+state_dir="${HOME}/.local/state/dotfiles"
+ticket_sh_legacy="${HOME}/.claude/skills/pjp-dev-tracker/scripts/ticket.sh"
 hub="${HOME}/h"
+
+find_ticket_sh() {
+  local f dir=""
+  for f in "${state_dir}/agent-skills-private-dir" "${state_dir}/claude-skills-dir"; do
+    if [[ -r ${f} ]]; then
+      IFS= read -r dir <"${f}" || true
+      dir=${dir%/}
+      if [[ -n ${dir} && -e ${dir}/skills/pjp-dev-tracker/scripts/ticket.sh ]]; then
+        printf '%s\n' "${dir}/skills/pjp-dev-tracker/scripts/ticket.sh"
+        return 0
+      fi
+    fi
+  done
+  if [[ -e ${ticket_sh_legacy} ]]; then
+    printf '%s\n' "${ticket_sh_legacy}"
+    return 0
+  fi
+  return 1
+}
 
 usage() {
   cat <<'EOS'
@@ -158,9 +178,9 @@ done
 
 if [[ ${condition} == no ]]; then
   hints=()
-  if [[ ! -e ${ticket_sh} ]]; then
-    hints+=("ticket.sh が無い: ${ticket_sh}"
-      "  claude-skills を取れていないなら bootstrap-claude-skills の警告を見る。claude-skills の側で skill の名前か場所が変わったなら、nix/home/modules/dev-tracker-inbox.nix と nix/scripts/bootstrap-dev-tracker-inbox.sh を合わせて直す")
+  if ! find_ticket_sh >/dev/null; then
+    hints+=("ticket.sh が無い: ${ticket_sh_legacy} (または agent-skills-private / claude-skills の skills/pjp-dev-tracker/scripts/ticket.sh)"
+      "  private repo を取れていないなら bootstrap-claude-skills の警告を見る。private repo 側で skill の名前か場所が変わったなら、nix/home/modules/dev-tracker-inbox.nix と nix/scripts/bootstrap-dev-tracker-inbox.sh を合わせて直す")
   fi
   if [[ ! -d ${hub} ]]; then
     hints+=("ハブが無い: ${hub}" "  作るのは bootstrap-herdr-hub。その警告を見る")

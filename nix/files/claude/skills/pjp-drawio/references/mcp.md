@@ -24,7 +24,7 @@
 `drawio/` に flake を置き、リポジトリのルートに `.mcp.json` を書く。
 
 ```sh
-cp ~/.claude/skills/pjp-drawio/flake.nix ~/.claude/skills/pjp-drawio/flake.lock drawio/
+cp @SKILL_DIR@/flake.nix @SKILL_DIR@/flake.lock drawio/
 git add drawio/flake.nix drawio/flake.lock
 ```
 
@@ -65,13 +65,13 @@ user scope に入れる。**この場合プロジェクト側に flake は要ら
 使う）。マシンごとに一度だけ実行する。
 
 ```sh
-claude mcp add drawio --scope user -- "${HOME}/.claude/skills/pjp-drawio/scripts/drawio-mcp.sh"
+claude mcp add drawio --scope user -- "@SKILL_DIR@/scripts/drawio-mcp.sh"
 claude mcp list
 claude mcp remove drawio --scope user
 ```
 
-`~/.claude/skills/pjp-drawio` は home-manager が張り替えてもパスが変わらないので、
-そのまま指してよい（store の実体はラッパが解決する）。
+`@SKILL_DIR@` のラッパは store の実体を解決する。世代更新で store パスが変わった場合は
+必要に応じて登録し直す。
 
 **共有リポジトリの `.mcp.json` にこの形（skill のパス）を書かない。** この skill を
 入れていない人の手元で壊れる。共有するなら上のプロジェクト側の形にする。

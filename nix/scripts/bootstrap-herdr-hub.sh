@@ -47,9 +47,10 @@
 set -eu -o pipefail
 
 skill_dir="${HOME}/.claude/skills/pjp-herdr-hub"
-hub_init="${skill_dir}/scripts/hub-init.sh"
-# bootstrap-claude-skills.sh が、最後にリンクを張った claude-skills の clone の場所を控えるファイル
-skills_state="${HOME}/.local/state/dotfiles/claude-skills-dir"
+hub_init_legacy="${skill_dir}/scripts/hub-init.sh"
+# bootstrap-claude-skills.sh が、最後に同期した agent-skills-private / claude-skills の clone の場所を控えるファイル
+skills_state_new="${HOME}/.local/state/dotfiles/agent-skills-private-dir"
+skills_state_old="${HOME}/.local/state/dotfiles/claude-skills-dir"
 
 usage() {
   cat <<'EOS'
@@ -83,16 +84,19 @@ summary_warn() {
   { printf '%s\n' "${text//${nl}/${nl}   }" >>"${DOTFILES_SETUP_WARNINGS}"; } 2>/dev/null || true
 }
 
-# claude-skills の clone (bootstrap-claude-skills.sh が控えた場所が git の clone なら、その場所)。無ければ何も出さない
+# agent-skills-private / claude-skills の clone (bootstrap-claude-skills.sh が控えた場所が git の clone なら、その場所)。無ければ何も出さない
 skills_clone() {
-  local dir=""
-  if [[ -r ${skills_state} ]]; then
-    IFS= read -r dir <"${skills_state}" || true
-  fi
-  dir=${dir%/}
-  if [[ -n ${dir} && -d ${dir}/.git ]]; then
-    printf '%s\n' "${dir}"
-  fi
+  local f dir=""
+  for f in "${skills_state_new}" "${skills_state_old}"; do
+    if [[ -r ${f} ]]; then
+      IFS= read -r dir <"${f}" || true
+      dir=${dir%/}
+      if [[ -n ${dir} && -d ${dir}/.git ]]; then
+        printf '%s\n' "${dir}"
+        return 0
+      fi
+    fi
+  done
 }
 
 # 引数は --help だけ。--dry-run などを渡されて、書かないつもりで書いてしまわないよう、ほかは断る
@@ -111,22 +115,30 @@ fi
 
 echo "==> herdr の集約ハブ (~/h)"
 
-if [[ ! -e ${skill_dir} ]]; then
-  # claude-skills を使っているマシン (clone があるか、リンクが残っている) で無いのは、clone が古いか、skill の名前が
+clone_dir=$(skills_clone)
+hub_init=""
+if [[ -n ${clone_dir} && -f ${clone_dir}/skills/pjp-herdr-hub/scripts/hub-init.sh ]]; then
+  hub_init="${clone_dir}/skills/pjp-herdr-hub/scripts/hub-init.sh"
+elif [[ -f ${hub_init_legacy} ]]; then
+  hub_init="${hub_init_legacy}"
+fi
+
+if [[ ! -e ${skill_dir} && -z ${hub_init} ]]; then
+  # private repo を使っているマシン (clone があるか、リンクが残っている) で無いのは、clone が古いか、skill の名前が
   # 変わった・消えたとき。黙って飛ばすと ~/h が作られなくなったことに気付けないので警告する
-  if [[ -L ${skill_dir} || -n $(skills_clone) ]]; then
-    warn "claude-skills を使っているマシンなのに、skill pjp-herdr-hub が ~/.claude/skills に無い (かリンクが切れている) ので、集約ハブ ~/h は作りません。" \
-      "clone が古い・まだ張っていないなら、bootstrap-claude-skills の警告を見て流し直す: ~/dotfiles/setup --steps bootstrap-claude-skills,bootstrap-herdr-hub" \
-      "claude-skills の側で skill の名前が変わった・消えたなら、nix/scripts/bootstrap-herdr-hub.sh を合わせて直してください。"
+  if [[ -L ${skill_dir} || -n ${clone_dir} ]]; then
+    warn "agent-skills-private / claude-skills を使っているマシンなのに、skill pjp-herdr-hub が見つからないので、集約ハブ ~/h は作りません。" \
+      "clone が古い・まだ同期していないなら、bootstrap-claude-skills の警告を見て流し直す: ~/dotfiles/setup --steps bootstrap-claude-skills,bootstrap-herdr-hub" \
+      "private repo 側で skill の名前が変わった・消えたなら、nix/scripts/bootstrap-herdr-hub.sh を合わせて直してください。"
     exit 0
   fi
-  echo "pjp-herdr-hub の skill が ~/.claude/skills に無いので飛ばします (claude-skills を取れないマシンでは、これで問題ありません)。"
+  echo "pjp-herdr-hub の skill が ~/.claude/skills に無いので飛ばします (agent-skills-private / claude-skills を取れないマシンでは、これで問題ありません)。"
   exit 0
 fi
 
-if [[ ! -f ${hub_init} ]]; then
-  warn "pjp-herdr-hub の skill はあるのに、hub-init.sh がありません: ${hub_init}" \
-    "claude-skills の側で名前か場所が変わったなら、nix/scripts/bootstrap-herdr-hub.sh を合わせて直してください。"
+if [[ -z ${hub_init} ]]; then
+  warn "pjp-herdr-hub の skill はあるのに、hub-init.sh がありません: ${clone_dir:+${clone_dir}/skills/pjp-herdr-hub/scripts/hub-init.sh / }${hub_init_legacy}" \
+    "private repo 側で名前か場所が変わったなら、nix/scripts/bootstrap-herdr-hub.sh を合わせて直してください。"
   exit 0
 fi
 

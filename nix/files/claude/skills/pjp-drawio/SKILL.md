@@ -33,9 +33,9 @@ drawio/
 `drawio/`（`.drawio` があるディレクトリ）の中で実行する。
 
 ```sh
-~/.claude/skills/pjp-drawio/scripts/drawio-export.sh                # *.drawio -> out/*.svg
-~/.claude/skills/pjp-drawio/scripts/drawio-export.sh -f png -s 1.4  # 目視確認用
-~/.claude/skills/pjp-drawio/scripts/drawio-export.sh 01_network_topology.drawio
+@SKILL_DIR@/scripts/drawio-export.sh                # *.drawio -> out/*.svg
+@SKILL_DIR@/scripts/drawio-export.sh -f png -s 1.4  # 目視確認用
+@SKILL_DIR@/scripts/drawio-export.sh 01_network_topology.drawio
 ```
 
 | オプション | |

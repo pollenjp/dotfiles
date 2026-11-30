@@ -34,10 +34,10 @@ plantuml/
 `plantuml/`（`.puml` があるディレクトリ）の中で実行する。
 
 ```sh
-~/.claude/skills/pjp-plantuml/scripts/plantuml-export.sh              # *.puml -> out/*.svg
-~/.claude/skills/pjp-plantuml/scripts/plantuml-export.sh -f png       # 目視確認用
-~/.claude/skills/pjp-plantuml/scripts/plantuml-export.sh -f svg,png   # 両方まとめて
-~/.claude/skills/pjp-plantuml/scripts/plantuml-export.sh 01_order_flow.puml
+@SKILL_DIR@/scripts/plantuml-export.sh              # *.puml -> out/*.svg
+@SKILL_DIR@/scripts/plantuml-export.sh -f png       # 目視確認用
+@SKILL_DIR@/scripts/plantuml-export.sh -f svg,png   # 両方まとめて
+@SKILL_DIR@/scripts/plantuml-export.sh 01_order_flow.puml
 ```
 
 | オプション | |

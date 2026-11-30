@@ -1,0 +1,204 @@
+# Codex CLI の設定。
+#
+# dotfiles.codex.enable = true のホストに、~/.codex/ 配下の宣言的な設定と codex-git ラッパーを配置する。
+# dotfiles.claude.enable = false かつ dotfiles.agy.enable = false のホストでも単独で動くよう、
+# guard スクリプトは ~/.codex/hooks/ の下に直接配置する (~/.claude/ に依存しない)。
+#
+# 配置するもの:
+#   - ~/.codex/AGENTS.md
+#       files/agents/head/linux-codex.md + files/agents/INSTRUCTIONS.md
+#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md) を codex 向けに展開したもの
+#       (32,768 bytes 上限を評価時 assert で検査)
+#   - ~/.codex/skills/<name>/
+#       files/claude/skills/* のうち無効 skill・gatedSkills・pjp-targets 対象外を除いた公開 skill を
+#       codex 向けに展開して実体配置 (SKILL.md・references/**・pjp-env.txt)、
+#       および herdr (herdr.enable) / hc (herdrCore.enable) の skill。
+#       ハブと子の土台の skill (groups.skills) は privateSkills が on のときは
+#       ~/.local/state/dotfiles/codex-base-skills.tsv 経由で bootstrap-codex-skills.sh が配置する。
+#   - ~/.codex/hooks/{codex-pretool-adapter,docs-guard,xref-guard,gist-guard,
+#       install-iac-guard,nix-managed-guard,op-reason-guard}.sh
+#   - ~/.local/state/dotfiles/codex-skills.json (無効 skill 一覧。bootstrap-codex-skills.sh が読む)
+#   - PATH の codex-git (git の環境変数だけを codex へ渡して起動するラッパー)
+#
+# ~/.codex/config.toml・~/.codex/hooks.json・agent-skills-private (旧 claude-skills) からの
+# skills 配布は、codex やユーザーが実行時に書き換える領域のため、setup の
+# bootstrap-codex-{config,hooks,skills}.sh が管理する。
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.dotfiles.codex;
+  claudeCfg = config.dotfiles.claude;
+  claudeRoot = ../../files/claude;
+  agentsRoot = ../../files/agents;
+  codexRoot = ../../files/codex;
+  agentRender = import ../../lib/agent-render.nix { inherit lib; };
+
+  groups = import ../../lib/groups.nix;
+  gatedSkills = builtins.attrNames groups.skills;
+  baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
+
+  # Codex は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
+  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
+  disabledSkills = [ "pjp-t3-hub" ] ++ lib.optional (!claudeCfg.devTracker.enable) "pjp-dev-tracker";
+
+  agentsMd = agentRender.composeInstructions {
+    target = "codex";
+    headFile = agentsRoot + "/head/linux-codex.md";
+    commonFile = agentsRoot + "/INSTRUCTIONS.md";
+    devTrackerFile =
+      if claudeCfg.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+  };
+
+  skillsDir = claudeRoot + "/skills";
+  publicSkillNames = builtins.attrNames (
+    lib.filterAttrs (
+      name: ty:
+      ty == "directory"
+      && name != "README.md"
+      && !(builtins.elem name disabledSkills)
+      && !(builtins.elem name gatedSkills)
+    ) (builtins.readDir skillsDir)
+  );
+  publicSkillEntries = agentRender.buildPublicSkills {
+    target = "codex";
+    destPrefix = ".codex/skills";
+    inherit skillsDir;
+    names = publicSkillNames;
+  };
+
+  codexBaseSkills = builtins.filter (
+    name:
+    !(builtins.elem name disabledSkills)
+    && agentRender.supportsTarget "codex" (builtins.readFile (skillsDir + "/${name}/SKILL.md"))
+  ) baseSkills;
+
+  hcSkill = pkgs.callPackage ../../pkgs/herdr-core/claude-skill.nix {
+    herdr-core = pkgs.callPackage ../../pkgs/herdr-core { };
+  };
+
+  # codex の実行時にだけ渡す git の設定 (対話シェルの素の git には影響させない)。
+  # 既に GIT_CONFIG_* が環境にある場合は後ろへ連番で足す。
+  gitConfigEntries = [
+    {
+      k = "commit.gpgsign";
+      v = "false";
+    }
+    {
+      k = "tag.gpgsign";
+      v = "false";
+    }
+  ]
+  ++ lib.optionals claudeCfg.gitViaGh.enable (import ../../lib/git-via-gh.nix);
+
+  gitConfigShellLines = lib.concatMapStrings (e: ''
+    export "GIT_CONFIG_KEY_''${_idx}=${e.k}"
+    export "GIT_CONFIG_VALUE_''${_idx}=${e.v}"
+    _idx=$((_idx + 1))
+  '') gitConfigEntries;
+
+  codexGit = pkgs.writeShellScriptBin "codex-git" ''
+    set -eu -o pipefail
+    _idx=0
+    if [[ ''${GIT_CONFIG_COUNT-} =~ ^[0-9]+$ ]]; then
+      _idx=''${GIT_CONFIG_COUNT}
+    fi
+    ${gitConfigShellLines}
+    export "GIT_CONFIG_COUNT=''${_idx}"
+    unset _idx
+    exec codex "$@"
+  '';
+
+  guardScripts = [
+    "docs-guard.sh"
+    "xref-guard.sh"
+    "gist-guard.sh"
+    "install-iac-guard.sh"
+    "nix-managed-guard.sh"
+    "op-reason-guard.sh"
+  ];
+in
+
+lib.mkIf cfg.enable {
+  assertions = [
+    {
+      # Codex CLI のグローバル AGENTS.md は 32,768 bytes 上限 (project_doc_max_bytes 既定)
+      assertion = builtins.stringLength agentsMd <= 32768;
+      message = ''
+        codex.nix: 生成された ~/.codex/AGENTS.md が 32,768 bytes を超えています (${toString (builtins.stringLength agentsMd)} bytes)。
+        Codex CLI の既定上限 (32,768 bytes) を超えると切り詰められるため、head/linux-codex.md または共通節を見直してください。
+      '';
+    }
+  ];
+
+  home.packages = [ codexGit ];
+
+  home.file = lib.mkMerge [
+    {
+      ".codex/AGENTS.md".text = agentsMd;
+
+      # bootstrap-codex-skills.sh が無効 skill の除外と掃除に使う状態ファイル
+      ".local/state/dotfiles/codex-skills.json".text =
+        builtins.toJSON {
+          version = 1;
+          inherit disabledSkills;
+        }
+        + "\n";
+
+      # PreToolUse アダプタ (claude.enable = false でも単独で動く)
+      ".codex/hooks/codex-pretool-adapter.sh" = {
+        source = codexRoot + "/hooks/codex-pretool-adapter.sh";
+        executable = true;
+      };
+    }
+
+    # 6 つの既存 guard スクリプトを ~/.codex/hooks/ へ配置する
+    (builtins.listToAttrs (
+      map (
+        name:
+        lib.nameValuePair ".codex/hooks/${name}" {
+          source = claudeRoot + "/hooks/${name}";
+          executable = true;
+        }
+      ) guardScripts
+    ))
+
+    # claude.enable = false かつ agy.enable = false のホストでも install-iac-guard.sh が iacGuard.enable を読めるようにする
+    (lib.mkIf (!claudeCfg.enable && !config.dotfiles.agy.enable) {
+      ".local/state/dotfiles/claude-iac-guard.json".text =
+        builtins.toJSON {
+          enable = claudeCfg.iacGuard.enable;
+        }
+        + "\n";
+    })
+
+    (lib.mkIf config.dotfiles.herdr.enable {
+      ".codex/skills/herdr".source = "${pkgs.herdr}/share/skills/herdr/herdr";
+    })
+
+    (lib.mkIf config.dotfiles.herdrCore.enable {
+      ".codex/skills/hc".source = hcSkill;
+    })
+
+    publicSkillEntries
+
+    # ハブと子の土台の skill (groups.skills)。privateSkills が on のときは TSV に書き出して bootstrap-codex-skills.sh に任せる
+    (lib.mkIf (!claudeCfg.privateSkills.enable) (
+      agentRender.buildPublicSkills {
+        target = "codex";
+        destPrefix = ".codex/skills";
+        inherit skillsDir;
+        names = codexBaseSkills;
+      }
+    ))
+    (lib.mkIf claudeCfg.privateSkills.enable {
+      ".local/state/dotfiles/codex-base-skills.tsv".text = lib.concatMapStrings (
+        name: "${name}\t${skillsDir + "/${name}"}\n"
+      ) codexBaseSkills;
+    })
+  ];
+}

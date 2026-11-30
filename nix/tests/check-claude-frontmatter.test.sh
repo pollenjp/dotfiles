@@ -63,6 +63,7 @@ here=$(
   pwd -P
 )
 script=${1:-${here}/../scripts/check-claude-frontmatter.sh}
+agent_render=${2:-${here}/../scripts/agent-render.sh}
 # script は yq (mikefarah/yq) が無いと devShell に入り直すので、それではこのテストの多くが確かめられない
 if ! yq_version=$(yq --version 2>&1) || [[ ${yq_version} != *mikefarah/yq* ]]; then
   echo "見つからない: yq (mikefarah/yq) (nix/ の devShell で流す: nix develop ./nix --command bash nix/tests/check-claude-frontmatter.test.sh)" >&2
@@ -102,7 +103,7 @@ put() {
 run_in() {
   local c=$1
   shift
-  "${BASH}" "${script}" "$@" >"${c}/out" 2>"${c}/err"
+  AGENT_RENDER_SH="${agent_render}" "${BASH}" "${script}" "$@" >"${c}/out" 2>"${c}/err"
   echo $? >"${c}/rc"
 }
 # $1: nix の場所 (<ケース>/nix)。それを渡して流す
@@ -910,6 +911,87 @@ else
   ng "repo の .claude/skills/" "rc=$(rc "${c}") err=$(err "${c}")"
 fi
 
+# 7d. metadata の pjp-targets・条件ブロック構文・展開後 frontmatter
+n=$(new_nix t7d)
+cl=${n}/files/claude
+c=$(dirname "${n}")
+put "${cl}/skills/pjp-t-ok/SKILL.md" <<'EOF'
+---
+name: pjp-t-ok
+description: ターゲット指定あり
+metadata:
+  pjp-targets: claude agy
+---
+
+<!-- @agent: claude -->
+claude only
+<!-- @else -->
+other
+<!-- @end -->
+EOF
+put "${cl}/skills/pjp-t-unknown/SKILL.md" <<'EOF'
+---
+name: pjp-t-unknown
+description: 未知エージェント
+metadata:
+  pjp-targets: claude cursor
+---
+EOF
+put "${cl}/skills/pjp-t-dup/SKILL.md" <<'EOF'
+---
+name: pjp-t-dup
+description: 重複エージェント
+metadata:
+  pjp-targets: claude claude
+---
+EOF
+put "${cl}/skills/pjp-t-seq/SKILL.md" <<'EOF'
+---
+name: pjp-t-seq
+description: 列指定
+metadata:
+  pjp-targets: [claude]
+---
+EOF
+put "${cl}/skills/pjp-t-bad-dir/SKILL.md" <<'EOF'
+---
+name: pjp-t-bad-dir
+description: 条件ブロック閉じ忘れ
+---
+
+<!-- @agent: claude -->
+unclosed
+EOF
+put "${cl}/skills/pjp-t-bad-ref/SKILL.md" <<'EOF'
+---
+name: pjp-t-bad-ref
+description: references 側の条件ブロック壊れ
+---
+EOF
+put "${cl}/skills/pjp-t-bad-ref/references/sub.md" <<'EOF'
+<!-- @agent: bogus -->
+x
+<!-- @end -->
+EOF
+put "${n}/files/agents/INSTRUCTIONS.md" <<'EOF'
+<!-- @else -->
+orphan
+<!-- @end -->
+EOF
+run "${n}"
+if [[ $(rc "${c}") == 1 ]] \
+  && ! seen_err "${c}" -F 'pjp-t-ok' \
+  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-t-unknown/SKILL.md: metadata の pjp-targets に未知のエージェント名があります ('cursor'" \
+  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-t-dup/SKILL.md: metadata の pjp-targets に同じエージェント名が 2 度あります (claude)" \
+  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-t-seq/SKILL.md: metadata の pjp-targets が文字列ではありません (!!seq)" \
+  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-t-bad-dir/SKILL.md: 条件ブロック構文エラー" \
+  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-t-bad-ref/references/sub.md: 条件ブロック構文エラー" \
+  && seen_err "${c}" -F "   nix/files/agents/INSTRUCTIONS.md: 条件ブロック構文エラー"; then
+  ok "metadata の pjp-targets (未知・重複・列) と SKILL.md・references・files/agents の条件ブロック構文エラーを検出して exit 1"
+else
+  ng "pjp-targets と条件ブロック" "rc=$(rc "${c}") err=$(err "${c}")"
+fi
+
 # 8. frontmatter が無い・閉じていない・skills の直下のファイル・SKILL.md の無いディレクトリ・command のサブディレクトリの
 #    README.md (直下の README.md と違って配置され、command になる)。見た目では 1 行目が --- なのに取り出せない形
 #    (BOM・CRLF・--- の後ろの空白。Claude Code は読める) は、そう言う。1 行目のわけが重なれば全部言う。frontmatter の無い
@@ -1036,6 +1118,7 @@ fi
 c="${work}/t10"
 mkdir -p "${c}/nix/scripts"
 cp "${script}" "${c}/nix/scripts/check-claude-frontmatter.sh"
+cp "${agent_render}" "${c}/nix/scripts/agent-render.sh"
 put "${c}/nix/files/claude/skills/pjp-x/SKILL.md" <<'EOF'
 ---
 name: pjp-x

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と claude-skills の Claude の設定を組み立てる。
+# Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills) の Claude の設定を組み立てる。
 # 冪等。環境の setup script から流す (nix/README.md「Claude Code on the web (cloud) で使う」)。
 #
 # 手元のマシンでは使わない。setup.sh は nix/scripts/ の直下の bootstrap-*.sh だけを手順にするので、claude-cloud/ の
@@ -9,17 +9,18 @@
 #
 # ## なぜ要るのか
 #
-# cloud の session は毎回新しい VM で動き、手元の ~/.claude/ (home-manager が配る CLAUDE.md・skill の symlink・
+# cloud の session は毎回新しい VM で動き、手元の ~/.claude/ (home-manager が配る CLAUDE.md・skill・
 # settings.json に登録した hook) は届かない。repo の .claude/settings.json の hook も、repo が 1 つの session でしか
 # 読まれない。VM の ~/.claude/ に置いたものは読まれるので、setup script がそこへ組み立てる。経緯は ADR 034。
 #
 # ## 何をするか
 #
-#   1. dotfiles の nix/files/claude/{skills,agents,commands}/ と claude-skills の {skills,agents,commands,rules}/ の中身を、
-#      1 つずつ ~/.claude/<種類>/ へ symlink する (手元と同じ単位)。repo から消えたものの symlink は外す。rules/ は
-#      拡張子・置き場所で絞った rule (~/.claude/rules/ の symlink の rule も paths 付きで読まれる)
-#   2. ~/.claude/CLAUDE.md を書く。共通の nix/files/claude/CLAUDE.md の最初の「## 」の行より前 (手元の Nix 管理の
-#      冒頭) を、この dir の CLAUDE.cloud.md に差し替える。--dev-tracker なら「タスク管理」の節を末尾に足す
+#   1. dotfiles の nix/files/claude/skills/ と agent-skills-private (旧 claude-skills) の skills/ を agent-render.sh で
+#      claude 向けにビルド展開して ~/.claude/skills/<名前>/ へ実体出力する。rules/ も agent-render.sh render-rule で
+#      展開して ~/.claude/rules/<名前>.md へ実体出力する。agents/・commands/ は 1 つずつ symlink する。repo から消えた
+#      管理対象は外す (管理記録 ~/.local/state/dotfiles/claude-cloud-{skills,rules}.deployed.json で追跡)。
+#   2. ~/.claude/CLAUDE.md を書く。CLAUDE.cloud.md + 空行 + nix/files/agents/INSTRUCTIONS.md の claude 向け展開結果。
+#      --dev-tracker なら空行と nix/files/agents/INSTRUCTIONS.dev-tracker.md の claude 向け展開結果を末尾に足す
 #   3. ~/.local/state/dotfiles/claude-notion.json を書く (Notion の宛先の resolver が読む。profile は --notion-profile)。
 #      ~/.local/state/dotfiles/claude-iac-guard.json も書く (install-iac-guard.sh が読む。既定は {"enable":true}、
 #      --no-iac-guard なら {"enable":false}。手元の dotfiles.claude.iacGuard.enable と同じ形)
@@ -39,14 +40,9 @@
 # ## 張らない skill
 #
 #   - mod を兼ねるもの (dir に .claude-plugin/plugin.json がある)。mod の画面の hook は cloud で確かめていない
+#   - metadata.pjp-targets に claude を含まないもの
 #   - この dir の skip-skills.txt に書いたもの (cloud に無いものを前提にするもの)
 #   - pjp-dev-tracker (--dev-tracker のときだけ張る。手元の dotfiles.claude.devTracker.enable の既定 false に合わせる)
-#
-# ## 張り方
-#
-# 無ければ張る。張る先が同じなら何もしない。dotfiles か claude-skills の中を指す symlink と、切れた symlink は張り
-# 直す。それ以外 (実体・ほかを指す symlink) は上書きせず警告して飛ばす。dotfiles と claude-skills に同じ名前があれば
-# dotfiles を張る (手元で Nix 管理のものが先に在るときの bootstrap-claude-skills.sh と同じ)。
 #
 # ## hook
 #
@@ -63,21 +59,12 @@
 #   PreToolUse   Bash                            lang-nudge.sh
 #   SessionStart startup|resume                  この script (--quiet と、今回と同じ option)
 #
-# nix-managed-guard.sh (cloud には Nix 管理のパスが無い)・ssh-agent-notice.sh (1Password の SSH agent が無い)・
-# pr-assignee-nudge.sh (GitHub proxy が GraphQL を断るので、gh pr create が PR を作れない) は入れない。
-# コマンドは「bash <パス>」にする。手元は home-manager が実行権限を付けた store の写しを登録するが、cloud の symlink は
-# checkout を指し、git の上で実行権限の無い hook (xref-guard.sh) もあるため。
-#
-# SessionStart の登録は、snapshot を取ったあとに claude-skills に足した skill を張り、CLAUDE.md を repo の今の中身で
-# 書き直すため (setup script は環境の snapshot を作るときにしか走らない)。SessionStart の stdout は Claude の文脈に入るので
-# --quiet で流す。コマンドが「bash <この script>」で始まる登録を自分のものとみなし、option が変われば置き換える。
-#
 # ## 止まるとき
 #
 # 次のときは何も書かずに exit 1。警告だけなら exit 0 (setup script を止めない)。
 #
-#   - jq が無い・読むファイル (共通の CLAUDE.md・bootstrap-claude-skill-overrides.sh など) が無い・共通の CLAUDE.md に
-#     「## 」の行が無い・知らない引数
+#   - jq が無い・読むファイル (INSTRUCTIONS.md・agent-render.sh・bootstrap-claude-skill-overrides.sh など) が無い・
+#     INSTRUCTIONS.md 等の条件ブロック構文が壊れている・知らない引数
 #   - ~/.claude/CLAUDE.md が /nix/store を指す symlink (home-manager のマシン。手元で誤って流したとき)
 #
 # skillOverrides を書けなかったとき (settings.json が壊れている、など) は、警告して exit 0 (ほかは済んでいる)。
@@ -86,19 +73,19 @@ set -eu -o pipefail
 
 usage() {
   cat <<'EOS'
-Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と claude-skills の Claude の設定を組み立てる。
+Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills) の Claude の設定を組み立てる。
 
 使い方:
   bootstrap-claude-cloud.sh [--notion-profile <名前>] [--dev-tracker] [--no-iac-guard] [--claude-skills <dir>] [--dotfiles <dir>]
                             [--quiet]
   bootstrap-claude-cloud.sh -h, --help   これ
 
-  --notion-profile <名前>  claude-notion.json の profile (repo の外と、規則に当たらない repo の宛先)。無ければ null
-  --dev-tracker            pjp-dev-tracker を張り、CLAUDE.md に「タスク管理」の節を足す
-  --no-iac-guard           install-iac-guard.sh の IaC の分 (terraform などの apply を止める) を外す (install は止める)
-  --claude-skills <dir>    claude-skills の checkout (無ければ $CLAUDE_SKILLS_DIR、それも無ければ dotfiles の checkout の隣)
-  --dotfiles <dir>         dotfiles の checkout (無ければ、この script の在る checkout)
-  --quiet                  stdout に何も出さない (警告は stderr に出す)
+  --notion-profile <名前>          claude-notion.json の profile (repo の外と、規則に当たらない repo の宛先)。無ければ null
+  --dev-tracker                    pjp-dev-tracker を配り、CLAUDE.md に「タスク管理」の節を足す
+  --no-iac-guard                   install-iac-guard.sh の IaC の分 (terraform などの apply を止める) を外す (install は止める)
+  --claude-skills <dir>            agent-skills-private (旧 claude-skills) の checkout (--agent-skills-private も可)
+  --dotfiles <dir>                 dotfiles の checkout (無ければ、この script の在る checkout)
+  --quiet                          stdout に何も出さない (警告は stderr に出す)
 
 環境の setup script から流す (repo の 1 つ上の dir から走る):
   bash dotfiles/nix/scripts/claude-cloud/bootstrap-claude-cloud.sh --notion-profile personal || true
@@ -132,11 +119,11 @@ claude_skills_arg=""
 dotfiles_arg=""
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --notion-profile | --claude-skills | --dotfiles)
+    --notion-profile | --claude-skills | --agent-skills-private | --dotfiles)
       [[ $# -ge 2 ]] || die "$1 に値を渡してください"
       case $1 in
         --notion-profile) notion_profile=$2 ;;
-        --claude-skills) claude_skills_arg=$2 ;;
+        --claude-skills | --agent-skills-private) claude_skills_arg=$2 ;;
         --dotfiles) dotfiles_arg=$2 ;;
       esac
       shift 2
@@ -178,10 +165,23 @@ else
   dotfiles_dir=$(cd -- "${self_dir}/../../.." && pwd -P)
 fi
 files="${dotfiles_dir}/nix/files/claude"
+agents_dir="${dotfiles_dir}/nix/files/agents"
 cloud="${dotfiles_dir}/nix/scripts/claude-cloud"
 overrides="${dotfiles_dir}/nix/scripts/bootstrap-claude-skill-overrides.sh"
+agent_render="${dotfiles_dir}/nix/scripts/agent-render.sh"
 
-claude_skills_want=${claude_skills_arg:-${CLAUDE_SKILLS_DIR:-$(dirname -- "${dotfiles_dir}")/claude-skills}}
+parent_dir=$(dirname -- "${dotfiles_dir}")
+if [[ -n ${claude_skills_arg} ]]; then
+  claude_skills_want=${claude_skills_arg}
+elif [[ -n ${AGENT_SKILLS_PRIVATE_DIR:-} ]]; then
+  claude_skills_want=${AGENT_SKILLS_PRIVATE_DIR}
+elif [[ -n ${CLAUDE_SKILLS_DIR:-} ]]; then
+  claude_skills_want=${CLAUDE_SKILLS_DIR}
+elif [[ -d "${parent_dir}/agent-skills-private" ]]; then
+  claude_skills_want="${parent_dir}/agent-skills-private"
+else
+  claude_skills_want="${parent_dir}/claude-skills"
+fi
 claude_skills_dir=""
 if [[ -d ${claude_skills_want} ]]; then
   claude_skills_dir=$(cd -- "${claude_skills_want}" && pwd -P)
@@ -192,26 +192,47 @@ fi
 command -v jq &>/dev/null || die "jq が見つかりません"
 # cloud で意味のある hook (上の「hook」)
 hooks=(xref-guard run-through-nudge video-offer-nudge docs-guard gist-guard install-iac-guard lang-nudge)
-inputs=("${files}/CLAUDE.md" "${files}/CLAUDE.dev-tracker.md" "${cloud}/CLAUDE.cloud.md" "${cloud}/skip-skills.txt" "${overrides}")
+inputs=("${agents_dir}/INSTRUCTIONS.md" "${agents_dir}/INSTRUCTIONS.dev-tracker.md" "${cloud}/CLAUDE.cloud.md" "${cloud}/skip-skills.txt" "${overrides}" "${agent_render}")
 for hook in "${hooks[@]}"; do
   inputs+=("${files}/hooks/${hook}.sh")
 done
 for f in "${inputs[@]}"; do
   [[ -f ${f} ]] || die "読むファイルがありません: ${f}"
 done
-grep -q '^## ' "${files}/CLAUDE.md" \
-  || die "${files}/CLAUDE.md に「## 」で始まる行がありません (その行より前を cloud の冒頭に差し替えるので、本文の頭に要ります)"
+bash "${agent_render}" check "${agents_dir}/INSTRUCTIONS.md" "${agents_dir}/INSTRUCTIONS.dev-tracker.md" \
+  || die "共通指示の条件ブロック構文に誤りがあります"
 claude_md_link=$(readlink -- "${HOME}/.claude/CLAUDE.md" 2>/dev/null || true)
 if [[ ${claude_md_link} == /nix/store/* ]]; then
   die "${HOME}/.claude/CLAUDE.md は home-manager が配ったもの (${claude_md_link}) です。cloud の VM 用の script なので、手元のマシンでは流しません"
 fi
 
 if [[ -z ${claude_skills_dir} ]]; then
-  warn "claude-skills の checkout がありません: ${claude_skills_want}" \
-    "dotfiles の分だけ張ります。環境の Repositories に claude-skills を足すか、--claude-skills で場所を渡してください。"
+  warn "agent-skills-private / claude-skills の checkout がありません: ${claude_skills_want}" \
+    "dotfiles の分だけ配ります。環境の Repositories に agent-skills-private (または claude-skills) を足すか、--claude-skills で場所を渡してください。"
 fi
 
-# ---- skill・agent・command を張る ----
+# ---- ファイル書き込み補助 ----
+
+# write_if_changed <パス>: stdin の中身が今のファイルと違えば (無ければ)、同じ dir の一時ファイルから置き換える。
+# 書いたら 0、同じだったので書かなかったら 1
+write_if_changed() {
+  local path=$1 tmp
+  mkdir -p -- "$(dirname -- "${path}")"
+  tmp=$(mktemp "${path}.XXXXXX")
+  cat >"${tmp}"
+  if [[ -f ${path} && ! -L ${path} ]] && cmp -s -- "${tmp}" "${path}"; then
+    rm -f -- "${tmp}"
+    return 1
+  fi
+  if [[ -f ${path} && ! -L ${path} ]]; then
+    chmod --reference="${path}" -- "${tmp}"
+  else
+    chmod 644 -- "${tmp}"
+  fi
+  mv -f -- "${tmp}" "${path}"
+}
+
+# ---- skill・agent・command・rules を配る ----
 
 declare -A skip=()
 while IFS= read -r line || [[ -n ${line} ]]; do
@@ -225,7 +246,7 @@ if [[ ${dev_tracker} == 0 ]]; then
   skip["pjp-dev-tracker"]=1
 fi
 
-# managed_target <symlink の向き先>: dotfiles の nix/files/claude/ か claude-skills の中を指すか
+# managed_target <symlink の向き先>: dotfiles の nix/files/claude/ か agent-skills-private / claude-skills の中を指すか
 managed_target() {
   [[ $1 == "${files}/"* ]] && return 0
   [[ -n ${claude_skills_dir} && $1 == "${claude_skills_dir}/"* ]]
@@ -255,7 +276,169 @@ link_one() {
   note "張りました: ${dest} -> ${src}"
 }
 
-# link_entries <種類>: dotfiles と claude-skills の <種類>/ の中身を ~/.claude/<種類>/ へ張り、張った名前を wanted に控える
+state_dir="${HOME}/.local/state/dotfiles"
+mkdir -p -- "${state_dir}"
+
+load_deployed() {
+  local path=$1
+  [[ -f ${path} ]] || return 0
+  jq -r '.[]? | select(type == "string")' "${path}" 2>/dev/null || true
+}
+
+save_deployed() {
+  local path=$1
+  shift
+  local json
+  if [[ $# -eq 0 ]]; then
+    json='[]'
+  else
+    json=$(printf '%s\n' "$@" | LC_ALL=C sort -u | jq -R . | jq -s -c .)
+  fi
+  printf '%s\n' "${json}" | write_if_changed "${path}" || true
+}
+
+# skills: 実体ビルド出力 (管理記録で追跡・掃除)
+skills_state="${state_dir}/claude-cloud-skills.deployed.json"
+declare -A prev_skills=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_skills["${item}"]=1
+done < <(load_deployed "${skills_state}")
+
+declare -A seen_skills=()
+deployed_skills=()
+mkdir -p -- "${HOME}/.claude/skills"
+for root in "${files}" ${claude_skills_dir:+"${claude_skills_dir}"}; do
+  for src in "${root}/skills"/*; do
+    [[ -d ${src} ]] || continue
+    name=$(basename -- "${src}")
+    [[ ${name} != README.md ]] || continue
+    [[ -z ${skip["${name}"]+x} ]] || continue
+    [[ ! -f ${src}/.claude-plugin/plugin.json ]] || continue
+    [[ -f ${src}/SKILL.md ]] || continue
+    targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null || true)
+    [[ " ${targets_str} " == *" claude "* ]] || continue
+    if [[ -n ${seen_skills["${name}"]+x} ]]; then
+      warn "skills/${name} は dotfiles にもあるので、${root} の方は配りません"
+      continue
+    fi
+    seen_skills["${name}"]=1
+    dest="${HOME}/.claude/skills/${name}"
+    if [[ -L ${dest} ]]; then
+      cur=$(readlink -- "${dest}")
+      if [[ -e ${dest} ]] && ! managed_target "${cur}"; then
+        warn "${dest} は別の場所を指す symlink なので配りません (向き先: ${cur})"
+        continue
+      fi
+      rm -f -- "${dest}"
+    elif [[ -e ${dest} && -z ${prev_skills["${name}"]+x} ]]; then
+      warn "${dest} に実体があるので配りません (配置元: ${src})"
+      continue
+    fi
+    if bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}"; then
+      deployed_skills+=("${name}")
+    else
+      warn "skills/${name} の展開に失敗しました (${src})"
+    fi
+  done
+done
+
+# 消えた・除外された管理対象 skill の掃除 (実体と旧自管理 symlink)
+declare -A cur_skills=()
+for name in "${deployed_skills[@]}"; do
+  cur_skills["${name}"]=1
+done
+for name in "${!prev_skills[@]}"; do
+  [[ -z ${cur_skills["${name}"]+x} ]] || continue
+  dest="${HOME}/.claude/skills/${name}"
+  if [[ -L ${dest} ]]; then
+    cur=$(readlink -- "${dest}")
+    if managed_target "${cur}"; then
+      rm -f -- "${dest}"
+      note "外しました: ${dest}"
+    fi
+  elif [[ -d ${dest} ]]; then
+    rm -rf -- "${dest}"
+    note "外しました: ${dest}"
+  fi
+done
+for dest in "${HOME}/.claude/skills"/*; do
+  [[ -L ${dest} ]] || continue
+  name=$(basename -- "${dest}")
+  [[ -z ${cur_skills["${name}"]+x} ]] || continue
+  cur=$(readlink -- "${dest}")
+  managed_target "${cur}" || continue
+  rm -f -- "${dest}"
+  note "外しました: ${dest} (向き先: ${cur})"
+done
+save_deployed "${skills_state}" "${deployed_skills[@]}"
+
+# rules: 条件ブロック展開して実体出力
+rules_state="${state_dir}/claude-cloud-rules.deployed.json"
+declare -A prev_rules=()
+while IFS= read -r item; do
+  [[ -n ${item} ]] && prev_rules["${item}"]=1
+done < <(load_deployed "${rules_state}")
+
+declare -A seen_rules=()
+deployed_rules=()
+mkdir -p -- "${HOME}/.claude/rules"
+for root in "${files}" ${claude_skills_dir:+"${claude_skills_dir}"}; do
+  for src in "${root}/rules"/*; do
+    [[ -f ${src} ]] || continue
+    name=$(basename -- "${src}")
+    [[ ${name} != README.md ]] || continue
+    if [[ -n ${seen_rules["${name}"]+x} ]]; then
+      warn "rules/${name} は dotfiles にもあるので、${root} の方は配りません"
+      continue
+    fi
+    seen_rules["${name}"]=1
+    dest="${HOME}/.claude/rules/${name}"
+    if [[ -L ${dest} ]]; then
+      cur=$(readlink -- "${dest}")
+      if [[ -e ${dest} ]] && ! managed_target "${cur}"; then
+        warn "${dest} は別の場所を指す symlink なので配りません (向き先: ${cur})"
+        continue
+      fi
+      rm -f -- "${dest}"
+    elif [[ -e ${dest} && -z ${prev_rules["${name}"]+x} ]]; then
+      warn "${dest} に実体があるので配りません (配置元: ${src})"
+      continue
+    fi
+    if rendered_rule=$(bash "${agent_render}" render-rule --agent claude --stem "${name%.md}" "${src}"); then
+      if [[ -n ${rendered_rule} ]]; then
+        printf '%s\n' "${rendered_rule}" | write_if_changed "${dest}" || true
+        deployed_rules+=("${name}")
+      fi
+    else
+      warn "rules/${name} の展開に失敗しました (${src})"
+    fi
+  done
+done
+
+declare -A cur_rules=()
+for name in "${deployed_rules[@]}"; do
+  cur_rules["${name}"]=1
+done
+for name in "${!prev_rules[@]}"; do
+  [[ -z ${cur_rules["${name}"]+x} ]] || continue
+  dest="${HOME}/.claude/rules/${name}"
+  if [[ -f ${dest} && ! -L ${dest} ]]; then
+    rm -f -- "${dest}"
+    note "外しました: ${dest}"
+  fi
+done
+for dest in "${HOME}/.claude/rules"/*; do
+  [[ -L ${dest} ]] || continue
+  name=$(basename -- "${dest}")
+  [[ -z ${cur_rules["${name}"]+x} ]] || continue
+  cur=$(readlink -- "${dest}")
+  managed_target "${cur}" || continue
+  rm -f -- "${dest}"
+  note "外しました: ${dest} (向き先: ${cur})"
+done
+save_deployed "${rules_state}" "${deployed_rules[@]}"
+
+# agents・commands: symlink
 declare -A wanted=()
 link_entries() {
   local kind=$1 root src name
@@ -266,10 +449,6 @@ link_entries() {
       [[ -e ${src} ]] || continue
       name=$(basename -- "${src}")
       [[ ${name} != README.md ]] || continue
-      if [[ ${kind} == skills ]]; then
-        [[ -z ${skip["${name}"]+x} ]] || continue
-        [[ ! -f ${src}/.claude-plugin/plugin.json ]] || continue
-      fi
       if [[ -n ${seen["${name}"]+x} ]]; then
         warn "${kind}/${name} は dotfiles にもあるので、${root} の方は張りません"
         continue
@@ -282,7 +461,6 @@ link_entries() {
   done
 }
 
-# prune_links <種類>: ~/.claude/<種類>/ の symlink のうち、dotfiles か claude-skills の中を指し、今回張らなかったものを外す
 prune_links() {
   local kind=$1 dest cur
   for dest in "${HOME}/.claude/${kind}"/*; do
@@ -295,41 +473,20 @@ prune_links() {
   done
 }
 
-for kind in skills agents commands rules; do
+for kind in agents commands; do
   link_entries "${kind}"
   prune_links "${kind}"
 done
 
-# ---- ファイルを書く ----
+# ---- CLAUDE.md・状態ファイルを書く ----
 
-# write_if_changed <パス>: stdin の中身が今のファイルと違えば (無ければ)、同じ dir の一時ファイルから置き換える。
-# 書いたら 0、同じだったので書かなかったら 1
-write_if_changed() {
-  local path=$1 tmp
-  mkdir -p -- "$(dirname -- "${path}")"
-  tmp=$(mktemp "${path}.XXXXXX")
-  cat >"${tmp}"
-  if [[ -f ${path} && ! -L ${path} ]] && cmp -s -- "${tmp}" "${path}"; then
-    rm -f -- "${tmp}"
-    return 1
-  fi
-  if [[ -f ${path} && ! -L ${path} ]]; then
-    chmod --reference="${path}" -- "${tmp}"
-  else
-    chmod 644 -- "${tmp}"
-  fi
-  mv -f -- "${tmp}" "${path}"
-}
-
-# cloud_claude_md: cloud の CLAUDE.md の中身を出す。cloud の冒頭 + 空行 + 共通の CLAUDE.md の最初の「## 」の行から末尾
-# (+ --dev-tracker なら、手元と同じく空行と「タスク管理」の節)
 cloud_claude_md() {
   cat -- "${cloud}/CLAUDE.cloud.md"
   printf '\n'
-  awk 'found || /^## / { found = 1; print }' "${files}/CLAUDE.md"
+  bash "${agent_render}" render --agent claude "${agents_dir}/INSTRUCTIONS.md"
   if [[ ${dev_tracker} == 1 ]]; then
     printf '\n'
-    cat -- "${files}/CLAUDE.dev-tracker.md"
+    bash "${agent_render}" render --agent claude "${agents_dir}/INSTRUCTIONS.dev-tracker.md"
   fi
 }
 if cloud_claude_md | write_if_changed "${HOME}/.claude/CLAUDE.md"; then
@@ -363,8 +520,8 @@ hook_cmd() {
   printf 'bash %q' "${HOME}/.claude/hooks/$1.sh"
 }
 
-# SessionStart で流し直すコマンド。今回と同じ option を渡す。claude-skills と dotfiles の場所は、既定から決まったとき
-# 以外だけ渡す (CLAUDE_SKILLS_DIR は SessionStart の環境に無いかもしれないので、決まった場所を渡す)
+# SessionStart で流し直すコマンド。今回と同じ option を渡す。agent-skills-private / claude-skills と dotfiles の場所は、既定から決まったとき
+# 以外だけ渡す (AGENT_SKILLS_PRIVATE_DIR / CLAUDE_SKILLS_DIR は SessionStart の環境に無いかもしれないので、決まった場所を渡す)
 self_cmd="bash $(printf %q "${self}")"
 session_cmd="${self_cmd} --quiet"
 if [[ -n ${notion_profile} ]]; then
@@ -376,7 +533,7 @@ fi
 if [[ ${iac_guard} == 0 ]]; then
   session_cmd+=" --no-iac-guard"
 fi
-if [[ -n ${claude_skills_arg} || -n ${CLAUDE_SKILLS_DIR:-} ]]; then
+if [[ -n ${claude_skills_arg} || -n ${AGENT_SKILLS_PRIVATE_DIR:-} || -n ${CLAUDE_SKILLS_DIR:-} ]]; then
   if [[ -n ${claude_skills_dir} ]]; then
     session_cmd+=" --claude-skills $(printf %q "${claude_skills_dir}")"
   elif [[ ${claude_skills_want} == /* ]]; then

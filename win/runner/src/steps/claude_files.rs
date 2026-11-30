@@ -3,7 +3,7 @@
 //!
 //! | 置くもの | 置き方 |
 //! | --- | --- |
-//! | `CLAUDE.md` | `win/claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/claude/CLAUDE.md` の最初の「## 」の行から後ろ (+ ホストの値の道具 `devTracker` が true なら、空行と `CLAUDE.dev-tracker.md`)。Linux の冒頭 (Nix 管理の話) を差し替える形は cloud の bootstrap-claude-cloud.sh と同じ。記録つきのコピー (Windows 側で変えたら衝突) |
+//! | `CLAUDE.md` | `win/claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (claude 向け展開) (+ ホストの値の道具 `devTracker` が true なら、空行と `nix/files/agents/INSTRUCTIONS.dev-tracker.md`)。記録つきのコピー (Windows 側で変えたら衝突) |
 //! | `skills/`・`agents/`・`commands/` | `nix/files/claude/<種類>/` の中身を 1 つずつ。ディレクトリは junction、ファイルは記録つきのコピー (claude-skills の手順と同じ `linker`)。`win/claude-code/skip-skills.txt` の skill は張らない。skill の依存の表 (`groups.json` の skills。ハブと子の土台の skill) の skill は、表の道具 (herdrHub) が off のホストには張らず (前に張ったものは外す)、claude-skills の片付けの PR までは claude-skills の写しに譲る (下) |
 //! | `hooks\dotfiles-claude.exe` | この runner の exe の写し。hook と status line の口 (`claude-hook <名前>`・`claude-statusline`。中身は `crate::hooks`)。dotfiles が持つ生成物なので、違えば書き直す |
 //!
@@ -17,27 +17,26 @@
 //! claude-skills の手順が clone へ張る)。clone に無ければ (片付けの PR の後・clone が無い) 張り、先の無い clone への junction (片付けの後の残り)
 //! は張り替える。claudePrivateSkills が off なら (claude-skills の手順が流れない)、clone に同じ名前があっても張る。
 
+use super::agy_files::plan_base_skills;
 use super::claude_settings::hook_exe;
-use super::claude_skills::clone_dir;
 use super::linker::{Linker, Source};
+use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
+use crate::agent_render::{self, Agent};
 use crate::context::Ctx;
 use crate::fsutil;
-use crate::link::{is_under, link_target};
 use crate::record::Records;
 use crate::report::Kind;
 use std::path::Path;
 
-/// つなぐ種類 (Linux の claude.nix の linkEntries と同じ)
-pub const KINDS: [&str; 3] = ["skills", "agents", "commands"];
+/// `Linker` に任せる種類 (`skills` は `skill_deploy` で実体展開)
+pub const KINDS: [&str; 2] = ["agents", "commands"];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "claude-files.deployed.json";
 /// Windows の CLAUDE.md の冒頭
 pub const WINDOWS_HEAD: &str = "win/claude-code/CLAUDE.windows.md";
 /// Windows に張らない skill の一覧
 pub const SKIP_SKILLS: &str = "win/claude-code/skip-skills.txt";
-/// claude-skills の片付けの PR まで、同じ名前の土台の skill を claude-skills の写しに譲るわけ
-const YIELD: &str = "claude-skills の写しを使う。claude-skills の片付けの PR まで";
 
 pub struct ClaudeFiles;
 
@@ -92,41 +91,10 @@ impl Step for ClaudeFiles {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &claude.join("CLAUDE.md"), "CLAUDE.md"),
             Err(why) => w.fail(ctx, why),
         }
+        skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &root, &claude.join("skills"));
         w.run(ctx);
         let exe = sync_exe(ctx, mode);
         w.finish(ctx, &record_path, exe)
-    }
-}
-
-/// skill の依存の表 (`groups.json` の skills) にある skill (ハブと子の土台) の張り方を `w` に渡す: 表の道具が off のホストでは張らない。
-/// claude-skills の片付けの PR までは claude-skills の写しに譲る (claudePrivateSkills のホストで clone に `skills/<名前>/SKILL.md` がある・置き先が
-/// clone への junction で先がある)。どちらでもなければ張り、先の無い clone への junction (片付けの PR の後の残り) は張り替える。
-fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, claude: &Path) {
-    let clone = clone_dir(ctx).join("skills");
-    let private = ctx.host.tool("claudePrivateSkills");
-    for name in ctx.host.table_skills() {
-        if !root.join("skills").join(name).is_dir() {
-            continue;
-        }
-        let off = ctx.host.skill_off_tools(name);
-        if !off.is_empty() {
-            w.hold(
-                name,
-                format!(
-                    "このホストでは使わない。skill の依存の表の {} が off",
-                    off.join("・")
-                ),
-            );
-            continue;
-        }
-        let theirs = clone.join(name);
-        let to_clone = link_target(&claude.join("skills").join(name))
-            .is_some_and(|t| is_under(&t, &clone) && t.exists());
-        if to_clone || (private && theirs.join("SKILL.md").is_file()) {
-            w.hold(name, YIELD);
-        } else {
-            w.adopt_dangling(theirs);
-        }
     }
 }
 
@@ -139,7 +107,7 @@ fn names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Windows の CLAUDE.md の中身。改行は LF にそろえる (clone の取り出し方によらず同じバイト列にし、記録の判定を揺らさない)。
+/// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する。
 pub fn claude_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
     let read = |rel: &str| -> Result<String, String> {
         let p = crate::context::join_segments(repo, rel);
@@ -148,28 +116,13 @@ pub fn claude_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
             .map_err(|e| format!("{} が読めない ({e})", p.display()))
     };
     let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/claude/CLAUDE.md")?;
-    let at = if common.starts_with("## ") {
-        Some(0)
+    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
+    let dt = if dev_tracker {
+        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
     } else {
-        common.find("\n## ").map(|i| i + 1)
+        None
     };
-    let Some(at) = at else {
-        return Err("nix/files/claude/CLAUDE.md に「## 」で始まる行が無い (その行より前を Windows の冒頭に差し替える)".to_string());
-    };
-    let mut out = head;
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push('\n');
-    out.push_str(&common[at..]);
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if dev_tracker {
-        out.push('\n');
-        out.push_str(&read("nix/files/claude/CLAUDE.dev-tracker.md")?);
-    }
+    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Claude)?;
     Ok(out.into_bytes())
 }
 
@@ -327,14 +280,17 @@ mod tests {
                 "# c\n\npjp-linux-only # Linux だけ\n",
             );
             t.write(
-                "g/dotfiles/nix/files/claude/CLAUDE.md",
-                "# 指示\n\nNix の冒頭\n\n## 言語\n\n日本語\n",
+                "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
+                "## 言語\n\n日本語\n",
             );
             t.write(
-                "g/dotfiles/nix/files/claude/CLAUDE.dev-tracker.md",
+                "g/dotfiles/nix/files/agents/INSTRUCTIONS.dev-tracker.md",
                 "## タスク管理\n\nチケット\n",
             );
-            t.write("g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md", "a\n");
+            t.write(
+                "g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md",
+                "a @SKILL_DIR@\n",
+            );
             t.write(
                 "g/dotfiles/nix/files/claude/skills/pjp-linux-only/SKILL.md",
                 "l\n",
@@ -457,16 +413,17 @@ mod tests {
         assert_eq!(md, "# 指示\n\nWindows の冒頭\n\n## 言語\n\n日本語\n");
         // CRLF の clone でも同じ
         e.t.write(
-            "g/dotfiles/nix/files/claude/CLAUDE.md",
-            "# 指示\r\n\r\nNix の冒頭\r\n\r\n## 言語\r\n\r\n日本語\r\n",
+            "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
+            "## 言語\r\n\r\n日本語\r\n",
         );
         let crlf = String::from_utf8(claude_md(&e.repo(), false).unwrap()).unwrap();
         assert_eq!(crlf, md);
+        // 閉じ忘れディレクティブはエラー
         e.t.write(
-            "g/dotfiles/nix/files/claude/CLAUDE.md",
-            "# 指示\n\n見出しなし\n",
+            "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
+            "<!-- @agent: claude -->\n日本語\n",
         );
-        assert!(claude_md(&e.repo(), false).unwrap_err().contains("## "));
+        assert!(claude_md(&e.repo(), false).is_err());
     }
 
     #[test]
@@ -489,7 +446,14 @@ mod tests {
                 .unwrap()
                 .contains("## タスク管理")
         );
-        assert!(is_link(&e.claude("skills/pjp-a")));
+        assert!(!is_link(&e.claude("skills/pjp-a")));
+        assert_eq!(
+            std::fs::read_to_string(e.claude("skills/pjp-a/SKILL.md")).unwrap(),
+            format!(
+                "a {}\n",
+                e.base_src("pjp-a").to_string_lossy().replace('\\', "/")
+            )
+        );
         assert!(!e.claude("skills/pjp-linux-only").exists());
         assert!(!e.claude("skills/README.md").exists() && !e.claude("agents/README.md").exists());
         assert_eq!(
@@ -587,16 +551,13 @@ mod tests {
         }
         let (o, out) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("更新 1 / 削除 1"), "{o:?}");
-        assert!(same_path(
-            &link_target(&e.claude("skills/pjp-a")).unwrap(),
-            &e.repo()
-                .join("nix")
-                .join("files")
-                .join("claude")
-                .join("skills")
-                .join("pjp-a")
-        ));
+        assert!(o[0].text.contains("追加 3 / 更新 0 / 削除 1"), "{o:?}");
+        assert!(!is_link(&e.claude("skills/pjp-a")));
+        assert!(e.claude("skills/pjp-a/SKILL.md").is_file());
+        assert!(
+            other.join("pjp-a").join("SKILL.md").is_file(),
+            "移行元のリンク先は残す"
+        );
         assert!(!e.claude("skills/pjp-linux-only").exists());
         assert!(
             other.join("pjp-linux-only").join("SKILL.md").is_file(),
@@ -666,7 +627,7 @@ mod tests {
         assert_eq!(left, vec!["x.exe".to_string()]);
     }
 
-    /// 表の道具 (herdrHub) が off のホストには土台の skill を張らず、on なら張る。off に戻すと、この手順が張ったものだけを外す
+    /// 表の道具 (herdrHub) が off のホストには土台の skill を置かず、on なら実体展開する。off に戻すと、この手順が置いたものだけを消す
     #[test]
     fn base_skills_follow_the_host() {
         let e = Env::new();
@@ -686,21 +647,22 @@ mod tests {
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
         assert!(o[0].text.contains("追加 4"), "{o:?}");
         for name in BASE {
-            assert!(
-                same_path(&e.target(name).unwrap(), &e.base_src(name)),
+            assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
+            assert_eq!(
+                std::fs::read_to_string(e.claude(&format!("skills/{name}/SKILL.md"))).unwrap(),
+                "base\n",
                 "{name}"
             );
         }
-        // off に戻す: この手順が張った junction は外し (先は残す)、ほかの先へのリンクには触らない
+        // off に戻す: この手順が置いたファイルは消し (正本は残す)、ほかの先へのリンクには触らない
         let elsewhere = e.t.path().join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
-        crate::link::remove_link(&e.claude("skills/pjp-pack-hc")).unwrap();
+        std::fs::remove_dir_all(e.claude("skills/pjp-pack-hc")).unwrap();
         e.junction("pjp-pack-hc", &elsewhere);
         let (o, out) = e.run_on(Mode::Check, "");
         assert_eq!(kinds(&o), vec![Kind::Fix], "{o:?}\n{out}");
         assert!(
-            out.contains("外す (apply で): skills/pjp-hc-hub")
-                && out.contains("このホストでは使わない"),
+            out.contains("消す (apply で): skills/pjp-hc-hub/SKILL.md"),
             "{out}"
         );
         let (o, out) = e.run_on(APPLY, "");
@@ -713,8 +675,8 @@ mod tests {
         assert!(same_path(&e.target("pjp-pack-hc").unwrap(), &elsewhere));
     }
 
-    /// claude-skills の片付けの PR までは claude-skills の写しに譲る: 張らず、clone への junction は触らずに知らせ、この手順の前の junction は外して
-    /// claude-skills の手順 (claude-files の後に流れる) に clone へ張らせる
+    /// claude-skills の片付けの PR までは claude-skills の写しに譲る: 置かず、clone への junction は触らずに知らせ、この手順の前の junction は外して
+    /// claude-skills の手順 (claude-files の後に流れる) に clone から展開させる
     #[test]
     fn yields_to_the_claude_skills_copy() {
         let e = Env::new();
@@ -735,7 +697,7 @@ mod tests {
         for name in BASE {
             assert!(
                 out.contains(&format!(
-                    "張らない (claude-skills の写しを使う。claude-skills の片付けの PR まで): skills/{name}"
+                    "張らない (agent-skills-private (旧 claude-skills) の写しを使う): skills/{name}"
                 )),
                 "{out}"
             );
@@ -746,7 +708,7 @@ mod tests {
         ));
         assert!(!e.claude("skills/pjp-hc-child").exists());
         assert!(!e.claude("skills/pjp-hc-hub-panel").exists());
-        // 続く claude-skills の手順が clone へ張る (衝突しない)
+        // 続く claude-skills の手順が clone から実体展開する (衝突しない)
         let sys = FakeSys::new(|c| fake_mklink(c).expect("mklink だけを打つ"));
         let mut buf = Vec::new();
         let o = {
@@ -767,17 +729,19 @@ mod tests {
         };
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
         for name in BASE {
-            assert!(
-                same_path(&e.target(name).unwrap(), &e.clone_skill(name)),
+            assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
+            assert_eq!(
+                std::fs::read_to_string(e.claude(&format!("skills/{name}/SKILL.md"))).unwrap(),
+                "private\n",
                 "{name}"
             );
         }
-        // 2 回目の claude-files は clone への junction に触らない
+        // 2 回目の claude-files は clone 側に譲るので触らない
         let (o, out) = e.run_on(Mode::Check, HUB_PRIVATE);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
     }
 
-    /// clone から消えたら (片付けの PR の後) 張る。先の無い clone への junction (片付けの後の残り) は張り替える
+    /// clone から消えたら (片付けの PR の後) 実体展開する。先の無い clone への junction (片付けの後の残り) は安全に外して移行する
     #[test]
     fn links_after_claude_skills_drops_it() {
         let e = Env::new();
@@ -790,30 +754,31 @@ mod tests {
         let (o, out) = e.run_on(Mode::Check, HUB_PRIVATE);
         assert_eq!(kinds(&o), vec![Kind::Fix], "{o:?}\n{out}");
         assert!(
-            out.contains("張り替える (apply で): skills/pjp-hc-hub"),
+            out.contains("実体展開へ移行する (apply で): skills/pjp-hc-hub"),
             "{out}"
         );
         let (o, out) = e.run_on(APPLY, HUB_PRIVATE);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("更新 4"), "{o:?}");
         for name in BASE {
-            assert!(
-                same_path(&e.target(name).unwrap(), &e.base_src(name)),
+            assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
+            assert_eq!(
+                std::fs::read_to_string(e.claude(&format!("skills/{name}/SKILL.md"))).unwrap(),
+                "base\n",
                 "{name}"
             );
         }
-        // clone そのものが無いホストでも張る
+        // clone そのものが無いホストでも展開する
         let e = Env::new();
         e.add_base_skills();
         let (o, out) = e.run_on(APPLY, HUB_PRIVATE);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(same_path(
-            &e.target("pjp-hc-hub").unwrap(),
-            &e.base_src("pjp-hc-hub")
-        ));
+        assert_eq!(
+            std::fs::read_to_string(e.claude("skills/pjp-hc-hub/SKILL.md")).unwrap(),
+            "base\n"
+        );
     }
 
-    /// claudePrivateSkills が off なら (claude-skills の手順が流れない) clone に同じ名前があっても張る。ただし置き先が clone への junction (先が
+    /// claudePrivateSkills が off なら (claude-skills の手順が流れない) clone に同じ名前があっても実体展開する。ただし置き先が clone への junction (先が
     /// ある) なら触らずに知らせる
     #[test]
     fn links_when_claude_skills_is_off() {
@@ -826,8 +791,10 @@ mod tests {
         // CLAUDE.md・pjp-a・commands/pjp-c.md と、土台の 3 つ
         assert!(o[0].text.contains("追加 6"), "{o:?}");
         for name in ["pjp-hc-child", "pjp-hc-hub-panel", "pjp-pack-hc"] {
-            assert!(
-                same_path(&e.target(name).unwrap(), &e.base_src(name)),
+            assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
+            assert_eq!(
+                std::fs::read_to_string(e.claude(&format!("skills/{name}/SKILL.md"))).unwrap(),
+                "base\n",
                 "{name}"
             );
         }
@@ -836,7 +803,9 @@ mod tests {
             &e.clone_skill("pjp-hc-hub")
         ));
         assert!(
-            out.contains("張らない (claude-skills の写しを使う。claude-skills の片付けの PR まで): skills/pjp-hc-hub"),
+            out.contains(
+                "張らない (agent-skills-private (旧 claude-skills) の写しを使う): skills/pjp-hc-hub"
+            ),
             "{out}"
         );
     }

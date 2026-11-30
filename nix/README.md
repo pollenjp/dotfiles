@@ -3629,8 +3629,8 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 
 | 配置先 | 実体 | 単位 |
 | --- | --- | --- |
-| `~/.claude/CLAUDE.md` | `nix/files/claude/CLAUDE.md` | ファイル（生成。下の節を末尾に連結） |
-| （同上）「タスク管理」の節 | `nix/files/claude/CLAUDE.dev-tracker.md` | `dotfiles.claude.devTracker.enable` のマシンでだけ連結（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
+| `~/.claude/CLAUDE.md` | `nix/files/agents/head/linux-claude.md` + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) | ファイル（生成。下の節を末尾に連結） |
+| （同上）「タスク管理」の節 | `nix/files/agents/INSTRUCTIONS.dev-tracker.md` | `dotfiles.claude.devTracker.enable` のマシンでだけ連結（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
 | `~/.local/state/dotfiles/claude-notion.json` | `dotfiles.claude.notion.{profile,routes,override}` から生成 | ファイル（Notion の宛先。[後述](#notion-の宛先を-host-ごとに選ぶ)） |
 | `~/.local/state/dotfiles/notion-tokens.json` | `dotfiles.claude.notion.tokens` から生成（`nix/lib/notion-tokens.nix`） | ファイル（Notion の API キーを使うプロファイルと種類。値は持たない。[後述](#notion-の-api-キーの種類を宣言する)） |
 | `~/.local/state/dotfiles/claude-video-offer.json` | `dotfiles.claude.videoOffer.autoStart.enable` から生成 | ファイル（解説動画を答えを待たずに作り始めるか。[後述](#解説動画を作る場面を知らせるフック)） |
@@ -4532,7 +4532,7 @@ bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警�
 
 | 層 | enable = true | enable = false | 決める場所 |
 | --- | --- | --- | --- |
-| `~/.claude/CLAUDE.md` の「タスク管理」の節 | 末尾に連結（分割前のファイルとバイト単位で同一） | 無し | `home/modules/claude.nix`（`files/claude/CLAUDE.dev-tracker.md` を連結） |
+| `~/.claude/CLAUDE.md` の「タスク管理」の節 | 末尾に連結 | 無し | `home/modules/claude.nix`（`files/agents/INSTRUCTIONS.dev-tracker.md` を連結） |
 | `~/.claude/settings.json` の `skillOverrides.pjp-dev-tracker` | `"on"` | `"off"`（Claude の一覧からも `/` メニューからも消える） | `bootstrap-claude-skill-overrides.sh` |
 
 2 層とも切るのは、片方だけだと壊れ方が悪いため。節だけ残ると Claude が無い skill を
@@ -4770,7 +4770,7 @@ Windows のホストは、dotfiles-private の `win/hosts/<ユーザー>@<PC>.to
 
 値はユーザーがそのマシンの端末で入れる（`pjp notion-profile set-token <名前>`。1Password から入れるなら
 `op read '<item>' | pjp notion-profile set-token <名前>`）。Claude は `set-token` を打たず、`~/.config/pjp/env` を開かず、値を読まない・
-書かない・出さない（`nix/files/claude/CLAUDE.md` の「シークレット」の例外と `pjp-secrets`。わけと守りは dotfiles-private の
+書かない・出さない（`nix/files/agents/INSTRUCTIONS.md` の「シークレット」の例外と `pjp-secrets`。わけと守りは dotfiles-private の
 `docs/adr/112_notion_api_token_local_*`）。
 
 `~/dotfiles/setup --update` の手順 6.6.1（`bootstrap-notion-tokens.sh`）が、宣言のあるプロファイルごとに `~/.config/pjp/env` を値を
@@ -5807,14 +5807,27 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 既定（`minimum`）では入れず、ホストで `dotfiles.agy.enable = true` を指定したマシンだけに入れる。
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
-  - `~/.gemini/AGENTS.md`: `files/agy/AGENTS.head.md` + `files/claude/CLAUDE.md` の最初の `## ` 以降 (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
-  - `~/.gemini/config/skills/`: 公開 skill（`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外）と `herdr` / `hc` skill
+  - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
+  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `herdr` / `hc` skill
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a` は `agy-git --dangerously-skip-permissions --remote-control` を呼ぶ
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
-  - `bootstrap-agy-skills.sh` (order 55): `claude-skills/skills/` の symlink（無効 skill 除外・掃除）と `claude-skills/rules/*.md` の Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
+  - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
   - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）
   - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
+
+### Codex CLI の設定と導入
+
+OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言的な設定一式は `home/modules/codex.nix` が `~/.codex/` に配置する（`dotfiles.codex.enable = true`、`dotfiles.claude.enable = false` のホストでも単独で動く）。
+
+- `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
+- `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `herdr` / `hc` skill
+- `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト
+- `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x` は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ
+- 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
+  - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
+  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` のみを部分管理（他設定を保持、変更時のみ退避）
+  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse` の `dotfiles-*` コマンド登録のみを部分管理（他設定を保持、変更時のみ退避）
 
 ### python3 と uv
 

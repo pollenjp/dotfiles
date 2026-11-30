@@ -10,6 +10,7 @@
 //! 入力の誤りで tool の流れを止めない)。
 
 pub mod agy;
+pub mod codex;
 pub mod docs_guard;
 pub mod guard;
 pub mod pr_assignee_nudge;
