@@ -25,6 +25,16 @@ dotfiles を Nix home-manager で宣言的に管理するためのディレク�
 
 対象シェルは **bash / fish**。zsh は Nix 管理の対象外。
 
+## Semantic Versioning と最小バージョン検査 (`VERSION` / `minVersion`)
+
+dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` (`nix eval --raw path:./nix#lib.version`) で Semantic Versioning (`v1.0.0`〜) を管理している。
+
+- 版の確認: `~/dotfiles/setup --version` (`dotfiles v1.0.0`)
+- 変更履歴と移行手順: リポジトリ直下の `CHANGELOG.md`
+- 整合検査: `.github/workflows/nix.yml` の `lint` ジョブが `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md`・`.github/release-artifacts.json` の一致を常時検証する (`nix/` が flake root のため pure eval では `../VERSION` を直接読めず、`nix/lib/version.nix` に写しを持つ)。
+- ホスト定義の最小バージョン検査: `mkHome` の引数に `minVersion = "1.0.0";` (または `modules` で `dotfiles.minVersion = "1.0.0";`) を書ける。`mkHome` は未知引数や `modules` の評価より **先に** `nix/lib/version.nix` と比較し、不足していれば `~/dotfiles/setup --self-update --update` を案内して停止する。
+- 公式 Release (`v*`) とバイナリ配布の統合 (2 層 Release・`.github/release-artifacts.json`・新規バイナリ配布の追加手順) は [`win/README.md`](../win/README.md#semantic-versioning2-層-release新規バイナリ配布の追加) を参照。
+
 ## 置き場所
 
 パスは 2 つある。**リポジトリ本体は ghq が決める場所に置き、日々の操作は

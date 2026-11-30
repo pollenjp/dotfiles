@@ -173,3 +173,29 @@ fn bad_arguments_exit_2() {
     let o = exe().output().unwrap();
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn version_outputs_dotfiles_version_from_repo() {
+    let w = World::new("[runner]\nenable = true\n");
+    w.t.write("g/dotfiles/VERSION", "1.0.0\n");
+    let (code, out, err) = w.run(&["version"], false);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.lines().any(|l| l == "key="), "{out}");
+    assert!(out.lines().any(|l| l == "build=local"), "{out}");
+    assert!(out.lines().any(|l| l == "dotfiles=1.0.0"), "{out}");
+}
+
+#[test]
+fn min_version_mismatch_exits_2_before_unknown_keys() {
+    let w = World::new(
+        "[tools]\nfutureUnknownTool = true\n\n[runner]\nenable = true\nmin_version = \"9.0.0\"\n",
+    );
+    w.t.write("g/dotfiles/VERSION", "1.0.0\n");
+    let (code, out, err) = w.run(&["list"], true);
+    assert_eq!(code, 2, "out={out}\nerr={err}");
+    assert!(
+        err.contains("このホスト定義には dotfiles v9.0.0 以上が必要です (現在の clone は v1.0.0)。dotfiles --self-update apply を実行してください"),
+        "{err}"
+    );
+    assert!(!err.contains("知らない道具"), "{err}");
+}

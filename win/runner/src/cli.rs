@@ -150,8 +150,20 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         "manifest" => Command::Manifest,
         "import" => Command::Import,
         "help" | "-h" | "--help" => return Ok(Args::new(Command::Help)),
-        // 後ろの引数は読まない (launcher は runner の引数の 1 つ目の後ろに --repo を差し込む)
-        "version" | "--version" => return Ok(Args::new(Command::Version)),
+        // 後ろの引数は基本読まないが、launcher が差し込む --repo だけ拾って VERSION の読み取りに使う
+        "version" | "--version" => {
+            let mut a = Args::new(Command::Version);
+            while let Some(arg) = iter.next() {
+                if arg == "--repo" {
+                    if let Some(v) = iter.next() {
+                        a.repo = Some(PathBuf::from(v));
+                    }
+                } else if let Some(v) = arg.strip_prefix("--repo=") {
+                    a.repo = Some(PathBuf::from(v));
+                }
+            }
+            return Ok(a);
+        }
         // --self-update は PowerShell の dotfiles 関数 (win/powershell/dotfiles.ps1) が受け持ち、runner には渡さない。ここに来たのは、開いている
         // PowerShell の dotfiles 関数が --self-update を知らない古いもの
         "--self-update" => return Err(SELF_UPDATE_OLD_FUNCTION.to_string()),
@@ -595,8 +607,18 @@ pub fn run(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
             return 0;
         }
         Command::Version => {
-            for l in crate::build_info::lines(crate::build_info::key(), crate::build_info::commit())
-            {
+            let repo_for_ver = a
+                .repo
+                .clone()
+                .or_else(|| default_repo(crate::build_info::key(), sys).ok());
+            let dotfiles_ver = repo_for_ver
+                .as_deref()
+                .and_then(crate::build_info::read_repo_version);
+            for l in crate::build_info::lines_with_dotfiles(
+                crate::build_info::key(),
+                crate::build_info::commit(),
+                dotfiles_ver.as_deref(),
+            ) {
                 let _ = writeln!(out, "{l}");
             }
             return 0;
@@ -684,9 +706,10 @@ fn steps_command(
         }
     };
     let groups = Groups::embedded()?;
+    let current_ver = crate::build_info::read_repo_version(&repo);
     // ホストの値を引く順: --host-file → 手元の %USERPROFILE%\.config\dotfiles\host.toml → dotfiles-private (host.rs の resolve)
     let host = match &a.host_file {
-        Some(p) => host::load(p, groups)?,
+        Some(p) => host::load_with_version(p, groups, current_ver.as_deref())?,
         None => {
             let user = sys
                 .env("USERNAME")
@@ -701,8 +724,13 @@ fn steps_command(
                 .map(PathBuf::from);
             let private = host::default_path(&repo, user_profile.as_deref(), &user, &pc);
             match &user_profile {
-                Some(up) => host::resolve(&host::local_path(up), &private, groups)?,
-                None => host::load(&private, groups)?,
+                Some(up) => host::resolve_with_version(
+                    &host::local_path(up),
+                    &private,
+                    groups,
+                    current_ver.as_deref(),
+                )?,
+                None => host::load_with_version(&private, groups, current_ver.as_deref())?,
             }
         }
     };

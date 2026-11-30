@@ -11,6 +11,8 @@
 //! 既定の clone を bootstrap が clone する所にし (`cli::default_repo`)、clone の HEAD の `win/runner` が key と違えば流さない
 //! (`cli::check_runner_key`)。launcher (`win/powershell/Invoke-DotfilesRunner.ps1`) は `version` の行の key を読んで、落とした exe を確かめる。
 
+use std::path::Path;
+
 /// 埋めた key (CI の exe だけ。空の値は埋めていないのと同じ。`key()`)
 const KEY: Option<&str> = option_env!("DOTFILES_WIN_RUNNER_KEY");
 
@@ -34,13 +36,56 @@ fn non_empty(v: Option<&'static str>) -> Option<&'static str> {
 /// `version` が出す行。1 行目は版、続く 3 行は `名前=値` (launcher が読む。無い値は空)。key があれば Release の exe (`build=release`)、
 /// 無ければ手元の build (`build=local`)
 pub fn lines(key: Option<&str>, commit: Option<&str>) -> Vec<String> {
+    lines_with_dotfiles(key, commit, None)
+}
+
+/// `version` が出す行 (実行時に `<repo>/VERSION` が読めたときは `dotfiles=<version>` も添える)。
+pub fn lines_with_dotfiles(
+    key: Option<&str>,
+    commit: Option<&str>,
+    dotfiles_version: Option<&str>,
+) -> Vec<String> {
     let build = if key.is_some() { "release" } else { "local" };
-    vec![
+    let mut out = vec![
         format!("dotfiles-win {}", env!("CARGO_PKG_VERSION")),
         format!("key={}", key.unwrap_or_default()),
         format!("commit={}", commit.unwrap_or_default()),
         format!("build={build}"),
-    ]
+    ];
+    if let Some(v) = dotfiles_version {
+        out.push(format!("dotfiles={v}"));
+    }
+    out
+}
+
+/// SemVer 2.0 の `MAJOR.MINOR.PATCH` を 3 整数タプルへ変換する (先頭ゼロ不可、`0` のみ可)。
+pub fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = s.split('.');
+    let major = parse_semver_part(parts.next()?)?;
+    let minor = parse_semver_part(parts.next()?)?;
+    let patch = parse_semver_part(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn parse_semver_part(part: &str) -> Option<u64> {
+    if part.is_empty()
+        || (part.len() > 1 && part.starts_with('0'))
+        || !part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+/// リポジトリ直下の `VERSION` ファイルを実行時に読み取り、SemVer 形式なら返す (`include_str!` は使わない)。
+pub fn read_repo_version(repo: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(repo.join("VERSION")).ok()?;
+    let trimmed = text.trim();
+    parse_semver(trimmed)?;
+    Some(trimmed.to_string())
 }
 
 /// 40 字の小文字の 16 進か (git の SHA-1 の object の名前の形。key と commit)
@@ -94,5 +139,37 @@ mod tests {
         assert!(!is_object_name(&K[..39]));
         assert!(!is_object_name(&format!("{}g", &K[..39])));
         assert!(!is_object_name(""));
+    }
+
+    #[test]
+    fn lines_include_dotfiles_version_when_present() {
+        let l = lines_with_dotfiles(Some(K), Some(C), Some("1.0.0"));
+        assert_eq!(l.len(), 5);
+        assert_eq!(l[1], format!("key={K}"));
+        assert_eq!(l[2], format!("commit={C}"));
+        assert_eq!(l[3], "build=release");
+        assert_eq!(l[4], "dotfiles=1.0.0");
+    }
+
+    #[test]
+    fn semver_parsing() {
+        assert_eq!(parse_semver("1.0.0"), Some((1, 0, 0)));
+        assert_eq!(parse_semver("0.12.34"), Some((0, 12, 34)));
+        assert_eq!(parse_semver("10.2.99"), Some((10, 2, 99)));
+        assert_eq!(parse_semver("v1.0.0"), None);
+        assert_eq!(parse_semver("01.0.0"), None);
+        assert_eq!(parse_semver("1.0"), None);
+        assert_eq!(parse_semver("1.0.0-rc.1"), None);
+        assert_eq!(parse_semver(""), None);
+    }
+
+    #[test]
+    fn read_repo_version_reads_valid_file() {
+        let dir = crate::testutil::TempDir::new("build_info_ver");
+        assert_eq!(read_repo_version(dir.path()), None);
+        dir.write("VERSION", "1.2.3\n");
+        assert_eq!(read_repo_version(dir.path()), Some("1.2.3".to_string()));
+        dir.write("VERSION", "not-semver\n");
+        assert_eq!(read_repo_version(dir.path()), None);
     }
 }

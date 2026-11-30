@@ -591,9 +591,28 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 - 公開の job が動くのは、repo の変数 `PJP_TOOLS_PUBLISH` が `true` の main の push か、main での手動の実行 (Actions の画面の「Run workflow」で `publish`
   に印) のときだけ。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_TOOLS_PUBLISH --body true -R pollenjp/dotfiles`)
 - attestation は zip に作る (`gh attestation verify pjp-tools-windows-x86_64.zip -R pollenjp/dotfiles`)
-- 30 日より古い `pjp-tools-` の Release は、新しい方から 20 本を残して消す (tag も)
+- 30 日より古い `pjp-tools-` の Release は、新しい方から 20 本を残して消す (tag も)。公式 SemVer Release (`v*`) は削除対象外で永久保存される
 - PR の exe を試すときは、clone を PR の branch にして、cargo のある PC で `dotfiles apply --steps pjp-tools` を流す (PR の key の Release は無いので
   cargo で作る)。runner の exe と違い、置き場に手で置いた zip・exe は使わない (印の無い写しは使わず、Release から落とし直す)
+
+### Semantic Versioning・2 層 Release・新規バイナリ配布の追加
+
+dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Semantic Versioning (`v1.0.0`〜) を管理している (`CHANGELOG.md` に変更履歴と移行手順を記録)。
+
+- **2 層 Release**:
+  - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
+  - **第 2 段 (公式 `v*` Release)**: `.github/workflows/release.yml` がタグ `v<VERSION>` (または `v<VERSION>-rc.N`) で作成する。`.github/release-artifacts.json` に登録された全バイナリを既存の `<tag_prefix><key12>` から再利用収集 (未公開時のみ `windows-latest` でビルド) し、`release-manifest.json` (+ `.sha256`) とまとめて永久保存する。
+- **PC 側の 2 段フォールバック**:
+  - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
+  - 第 2 段でも `.sha256` 一致検査と `--version` / `version` の `key=<40字>` 一致検査を同じ厳格さで通し、不一致なら `cargo` へ戻らずに拒否して停止する。
+- **新しいバイナリ配布を増やす手順** (例: `agent-selector` 等):
+  1. ソースの置き場所を決める: Linux / Windows 両対応の道具は `nix/pkgs/<tool>/`、Windows 専用は `win/<tool>/` に置く (独立した OSS として配るものは別 repo に切り出す)。
+  2. バイナリに tree hash (`git rev-parse HEAD:<tree_path>`) を環境変数で埋め込み、`--version` で `key=<40字>` を出力できるようにする (crate の外を `include_str!` しない)。
+  3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml` + publish script) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job に足す。
+  4. Windows runner の手順は [`win/runner/src/steps/release_bin.rs`](runner/src/steps/release_bin.rs) の `ReleaseBinSpec` を定義して `release_bin::sync` を呼ぶだけで、キャッシュ管理・2 段フォールバック・検証・安全配置 (`replace_file`)・PATH 同期がそのまま使える。
+- **ホスト定義の最小バージョン検査 (`[runner] min_version`)**:
+  - `host.toml` の `[runner]` に `min_version = "1.0.0"` を書くと、runner は未知のトップレベルキーや `[tools]` の未知キー検査より **先に** `<clone>/VERSION` と比較する。
+  - clone が要求版未満なら未知キーエラーではなく `dotfiles --self-update apply` の案内を出して終了コード 2 で止まる。
 
 ### ホストの値
 

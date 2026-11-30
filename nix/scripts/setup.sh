@@ -147,6 +147,7 @@ README.md 「適用 > 新規マシンの手順」を対話的に実行する。
   setup.sh --host <名前>   対象ホスト (既定は下の順で決める。決まらなければ止まる)
   setup.sh --which-host    対象ホストと決め方 (タブ区切り) を出して終わる
   setup.sh --dry-run       実行せず、走るコマンドを表示するだけ
+  setup.sh --version       dotfiles の版番号 (VERSION) を出して終わる
   setup.sh -h, --help      これ
 
 対象ホストの決め方 (--host / DOTFILES_HOST が無いとき):
@@ -2903,6 +2904,18 @@ while [[ $# -gt 0 ]]; do
     --dry-run) dry_run=1 ;;
     --list) mode=list ;;
     --which-host) mode=which-host ;;
+    --version)
+      version_file="${repo_dir}/VERSION"
+      if [[ ! -f ${version_file} ]]; then
+        die "${version_file} がありません。"
+      fi
+      dotfiles_version=$(tr -d '[:space:]' <"${version_file}")
+      if [[ ! ${dotfiles_version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        die "${version_file} の版番号が SemVer 形式ではありません: ${dotfiles_version}"
+      fi
+      printf 'dotfiles v%s\n' "${dotfiles_version}"
+      exit 0
+      ;;
     -h | --help)
       usage
       exit 0

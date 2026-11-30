@@ -12,6 +12,8 @@
 #   - 2 回目は落とさずに、置き場のものを使う
 #   - .sha256 が合わない Release からは置かずに、終了コード 2 で止まる
 #   - Release が無い (404) なら、直し方を出して終了コード 2 で止まる
+#   - 第 1 段 (win-runner-<key12>) が 404 のとき、clone の VERSION から第 2 段 (v<VERSION>) へフォールバックして成功する
+#   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD:win/runner と不一致のときは終了コード 2 で拒否し、置き場に残さない
 #
 # 判定は終了コード・置いたファイル・ASCII の字 (tag・HTTP 404・dotfiles --self-update) で見る (windows-latest のコンソールの既定の文字コードでは、
 # 子の pwsh が出す日本語が ? に化けることがある。読めるログのために、コンソールは UTF-8 にもしておく)
@@ -32,6 +34,8 @@ $launcher = Join-Path $Clone 'win\powershell\Invoke-DotfilesRunner.ps1'
 $hostFile = Join-Path $Clone 'win\templates\host.minimum.toml'
 $key = "$(@(& git -C $Clone rev-parse 'HEAD:win/runner')[0])".Trim()
 $tag = "win-runner-$($key.Substring(0, 12))"
+$version = ([IO.File]::ReadAllText((Join-Path $Clone 'VERSION'))).Trim()
+$versionTag = "v$version"
 $root = Join-Path ([IO.Path]::GetTempPath()) ("win-runner-e2e-" + [Guid]::NewGuid())
 $serve = Join-Path $root 'serve'
 $port = 8765
@@ -51,7 +55,7 @@ function Assert-That {
 
 # 子の pwsh で launcher を流し、出力の行と終了コードを返す (環境変数は流す間だけ替える)
 function Invoke-Launcher {
-    param([string]$LocalAppData, [string]$BaseUrl)
+    param([string]$LocalAppData, [string]$BaseUrl, [string]$ClonePath = $Clone)
     $names = @('LOCALAPPDATA', 'DOTFILES_RUNNER', 'DOTFILES_RUNNER_BASE_URL', 'NO_COLOR')
     $saved = @{}
     foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
@@ -61,14 +65,14 @@ function Invoke-Launcher {
         $env:DOTFILES_RUNNER = 'exe'
         $env:DOTFILES_RUNNER_BASE_URL = $BaseUrl
         $env:NO_COLOR = '1'
-        $lines = @(& pwsh -NoProfile -NonInteractive -File $launcher $Clone list --host-file $hostFile 2>&1 | ForEach-Object { "$_" })
+        $lines = @(& pwsh -NoProfile -NonInteractive -File $launcher $ClonePath list --host-file $hostFile 2>&1 | ForEach-Object { "$_" })
         [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines }
     } finally {
         foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
     }
 }
 
-# Release と同じ形に置く (good は dist のまま、bad は .sha256 だけを違う値に)
+# Release と同じ形に置く (good は dist のまま、bad は .sha256 だけを違う値に、fallback は v<VERSION> のみ)
 foreach ($kind in @('good', 'bad')) {
     $dir = [IO.Path]::Combine($serve, $kind, $tag)
     $null = New-Item -ItemType Directory -Force -Path $dir
@@ -79,6 +83,10 @@ foreach ($kind in @('good', 'bad')) {
         [IO.File]::WriteAllText((Join-Path $dir 'dotfiles-win.exe.sha256'), "$('0' * 64)  dotfiles-win.exe`n")
     }
 }
+$fbDir = [IO.Path]::Combine($serve, 'fallback', $versionTag)
+$null = New-Item -ItemType Directory -Force -Path $fbDir
+Copy-Item -LiteralPath (Join-Path $Dist 'dotfiles-win.exe') -Destination $fbDir
+Copy-Item -LiteralPath (Join-Path $Dist 'dotfiles-win.exe.sha256') -Destination $fbDir
 
 $server = Start-Process -FilePath 'python' -ArgumentList @('-m', 'http.server', "$port", '--bind', '127.0.0.1', '--directory', $serve) -PassThru -WindowStyle Hidden
 try {
@@ -113,6 +121,29 @@ try {
 
     $r = Invoke-Launcher -LocalAppData (Join-Path $root 'lad3') -BaseUrl "$base/none"
     Assert-That 'Release が無ければ (404) 2 で止まり、直し方を出す' (($r.Code -eq 2) -and [bool]($r.Lines | Where-Object { $_ -like '*HTTP 404*' }) -and [bool]($r.Lines | Where-Object { $_ -like '*dotfiles --self-update*' })) $r.Lines
+
+    $lad = Join-Path $root 'lad4'
+    $cache = [IO.Path]::Combine($lad, 'dotfiles', 'runner', $key)
+    $r = Invoke-Launcher -LocalAppData $lad -BaseUrl "$base/fallback"
+    Assert-That "第 1 段が 404 なら第 2 段 $versionTag へフォールバックして成功 (list が 0)" ($r.Code -eq 0) $r.Lines
+    Assert-That "第 2 段フォールバックの行を出す ($versionTag)" ([bool]($r.Lines | Where-Object { ($_ -like '==> *') -and ($_ -like "*$versionTag*") })) $r.Lines
+    $placed = @('dotfiles-win.exe', 'dotfiles-win.exe.sha256', 'verified' | Where-Object { Test-Path -LiteralPath (Join-Path $cache $_) -PathType Leaf })
+    Assert-That '第 2 段フォールバックでも exe・.sha256・verified を置く' ($placed.Count -eq 3) @("placed: $($placed -join ', ')")
+
+    # 第 2 段の exe の key が clone の HEAD:win/runner と異なる場合 (別コミットの古い exe) は拒否し置き場に残さない
+    $otherClone = Join-Path $root 'other-clone'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $otherClone 'win\runner\src')
+    [IO.File]::WriteAllText((Join-Path $otherClone 'VERSION'), "$version`n")
+    [IO.File]::WriteAllText((Join-Path $otherClone 'win\runner\Cargo.toml'), "[package]`nname = `"other`"`n")
+    [IO.File]::WriteAllText((Join-Path $otherClone 'win\runner\src\main.rs'), "fn main() {}`n")
+    $null = & git -C $otherClone init --quiet --initial-branch=main
+    $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid add --all
+    $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid commit --quiet -m other
+    $otherKey = "$(@(& git -C $otherClone rev-parse 'HEAD:win/runner')[0])".Trim()
+    $lad = Join-Path $root 'lad5'
+    $r = Invoke-Launcher -LocalAppData $lad -BaseUrl "$base/fallback" -ClonePath $otherClone
+    $otherExe = [IO.Path]::Combine($lad, 'dotfiles', 'runner', $otherKey, 'dotfiles-win.exe')
+    Assert-That '第 2 段の exe の key が clone と違えば 2 で拒否し置き場に残さない' (($r.Code -eq 2) -and -not (Test-Path -LiteralPath $otherExe)) $r.Lines
 } finally {
     if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

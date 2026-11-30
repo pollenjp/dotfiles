@@ -1,0 +1,74 @@
+# Changelog
+
+このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理します。
+
+- **MAJOR** (`X.0.0`): 旧互換エイリアス・旧状態ファイルフォールバックの撤去、ホスト定義スキーマの破壊的変更など、後方互換性のない変更
+- **MINOR** (`x.Y.0`): 後方互換性を保った新機能・新しい道具やエージェント・新しい設定キー・配布バイナリの追加
+- **PATCH** (`x.y.Z`): バグ修正・ドキュメント更新・CI 改善・依存パッケージ更新
+
+## Unreleased
+
+## 1.0.0 — 2026-12-01
+
+- **Semantic Versioning (`v1.0.0`) と公式 2 層バイナリ配布を導入しました。** リポジトリ直下の `VERSION` と `nix/lib/version.nix` を版番号の正本とし、`~/dotfiles/setup --version` と `dotfiles-win version` で版を確認できます。CI はコミットごとの Pre-release (`win-runner-<key12>` / `pjp-tools-<key12>`) と、変更履歴・`release-manifest.json`・全配布バイナリを永久保存する公式 `v*` Release の 2 層で配布し、PC 側の launcher (`Invoke-DotfilesRunner.ps1`) と runner (`release_bin`) は第 1 段 (key12) 欠損時に第 2 段 (`v<VERSION>`) へフォールバックして `.sha256` と `key=` の一致を検証します。新規バイナリ配布の登録口として `.github/release-artifacts.json` を追加しました。
+- **ホスト定義の最小バージョン検査 (`minVersion` / `min_version`) を導入しました。** Nix (`mkHome` の `minVersion` 引数および `dotfiles.minVersion` オプション) と Windows (`host.toml` の `[runner] min_version`) の両方で、未知キー検査より先に `VERSION` との比較を実行します。古い clone で新しいホスト定義を評価した際、紛らわしい未知キーエラーではなく更新コマンドを案内して停止します。
+- **Nix `home-manager`・Windows `dotfiles-win` runner・`pjp-tools` の統合環境を `v1.0.0` ベースラインとして確定しました。** Linux / WSL / macOS の `home-manager` 管理、`minimum` / `all` の設定グループ、`dotfiles-win` バイナリ配布、`pjp-tools` バイナリ配布を 1 つのバージョン体系に揃えました。
+- **3 つのコーディングエージェント (`claude` / `agy` / `codex`) の横断対応と設定・状態ファイルの中立化を完了しました。** 共通指示・skill・hook を 3 エージェント向けに実体ビルド配布し、`dotfiles.{privateSkills,devTracker,notion,agents}`・Windows `host.toml` の `[tools] privateSkills` / `[notion]`・`~/.local/state/dotfiles/` 配下の共通状態ファイルを中立名に統一しました (`agent-skills-private` リポジトリ構成に対応。旧キーと旧状態ファイル読み取りは `v1.x` 期間中、後方互換を維持します)。
+
+### 移行手順 (Migration)
+
+**自動移行 (推奨)**
+
+通常は以下のコマンドで clone の更新と状態ファイル・設定の再生成が自動で行われます。
+
+- Linux / WSL / macOS:
+  ```sh
+  ~/dotfiles/setup --self-update --update
+  ```
+- Windows (PowerShell):
+  ```powershell
+  dotfiles --self-update apply
+  ```
+
+**`~/.local/state/dotfiles/` の手動移行 (必要な場合のみ)**
+
+自動適用前に旧状態ファイルを新しい中立名へ手動で移動・掃除したい場合は、以下を実行してください (存在しないファイルは無視されます)。
+
+- Linux / WSL / macOS (bash):
+  ```sh
+  state_dir="${HOME}/.local/state/dotfiles"
+  for pair in \
+    "claude-notion.json:notion.json" \
+    "claude-video-offer.json:video-offer.json" \
+    "claude-heavy-jobs.json:heavy-jobs.json" \
+    "claude-ssh-agent-notice.json:ssh-agent-notice.json" \
+    "claude-iac-guard.json:iac-guard.json" \
+    "claude-op-reason.json:op-reason.json" \
+    "claude-skills-dir:agent-skills-private-dir"; do
+    old="${state_dir}/${pair%%:*}"
+    new="${state_dir}/${pair##*:}"
+    if [[ -e "${old}" && ! -e "${new}" ]]; then
+      mv "${old}" "${new}"
+    fi
+  done
+  ```
+- Windows (PowerShell):
+  ```powershell
+  $stateDir = Join-Path $env:USERPROFILE '.local\state\dotfiles'
+  $pairs = @(
+    @('claude-notion.json', 'notion.json'),
+    @('claude-video-offer.json', 'video-offer.json'),
+    @('claude-heavy-jobs.json', 'heavy-jobs.json'),
+    @('claude-ssh-agent-notice.json', 'ssh-agent-notice.json'),
+    @('claude-iac-guard.json', 'iac-guard.json'),
+    @('claude-op-reason.json', 'op-reason.json'),
+    @('claude-skills-dir', 'agent-skills-private-dir')
+  )
+  foreach ($p in $pairs) {
+    $old = Join-Path $stateDir $p[0]
+    $new = Join-Path $stateDir $p[1]
+    if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
+      Move-Item -LiteralPath $old -Destination $new
+    }
+  }
+  ```

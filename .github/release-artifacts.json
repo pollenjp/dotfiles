@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "id": "win-runner",
+      "tree_path": "win/runner",
+      "tag_prefix": "win-runner-",
+      "asset": "dotfiles-win.exe",
+      "sha256": "dotfiles-win.exe.sha256"
+    },
+    {
+      "id": "pjp-tools",
+      "tree_path": "nix/pkgs/pjp-tools",
+      "tag_prefix": "pjp-tools-",
+      "asset": "pjp-tools-windows-x86_64.zip",
+      "sha256": "pjp-tools-windows-x86_64.zip.sha256"
+    }
+  ]
+}
