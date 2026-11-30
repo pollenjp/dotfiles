@@ -5,7 +5,7 @@
 //! `settings.json` は agy 自身がモデル選択などを書き込むため、`statusLine` 以外のキーと順序を `ojson` で保持し、
 //! 不要な既定キーは書き足さない。変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\agy-settings\backup\` へ退避する。
 
-use super::agy_files::hook_exe;
+use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_cmd_exe};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -25,9 +25,17 @@ pub fn path(ctx: &Ctx) -> PathBuf {
         .join("settings.json")
 }
 
-/// `statusLine.command` の文字列 (`cmd /c` で空白入りパスも通る形式)
-pub fn statusline_command(exe: &Path) -> String {
-    format!("\"{}\" agy-statusline", exe.display())
+/// `statusLine.command` の文字列 (Go 製 `agy` の `exec.Command("cmd", "/c", command)` 向け)。
+/// Go の `syscall.EscapeArg` は `"` を `\"` へエスケープして `cmd.exe` がコマンドを認識できなくなるため、
+/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。
+pub fn statusline_command(exe: &Path) -> Result<String, String> {
+    if !is_safe_unquoted_cmd_path(exe) {
+        return Err(format!(
+            "statusLine.command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
+            exe.display()
+        ));
+    }
+    Ok(format!("{} agy-statusline", exe.display()))
 }
 
 fn load(p: &Path) -> Result<(OValue, bool), String> {
@@ -72,7 +80,20 @@ impl Step for AgySettings {
             }
         };
         let exe = hook_exe(ctx);
-        let want_cmd = statusline_command(&exe);
+        let resolved_exe = match resolve_cmd_exe(&exe, ctx.sys) {
+            Ok(p) => p,
+            Err(e) => {
+                ctx.say(format!("!! {shown}: {e}"));
+                return vec![Outcome::new(Kind::Failed, format!("{shown}: {e}"))];
+            }
+        };
+        let want_cmd = match statusline_command(&resolved_exe) {
+            Ok(c) => c,
+            Err(e) => {
+                ctx.say(format!("!! {shown}: {e}"));
+                return vec![Outcome::new(Kind::Failed, format!("{shown}: {e}"))];
+            }
+        };
         let mut after = before.clone();
         after.set(
             "statusLine",
@@ -138,14 +159,35 @@ impl Step for AgySettings {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で statusLine のみが書かれ、不要な既定キーは足されない
-    //! - 既存の他キー (model 等) と順序を保持して statusLine だけを更新し、変更時にバックアップを作成する
+    //! - 新規作成で statusLine のみが二重引用符なし形式で書かれ、不要な既定キーは足されない
+    //! - 既存の他キー (model 等) と順序を保持して statusLine だけを更新し (旧引用符付き形式や enabled: false も置き換える)、変更時にバックアップを作成する
+    //! - 空白入りホームは 8.3 短縮パスで解決し、8.3 取得不可時は壊れたコマンドを書かずに Failed になる
     //! - 壊れた JSON は上書きせず Failed になる
+    //! - Windows 上で Go の exec.Command("cmd", "/c", cmd) 相当 (引数エスケープ付き) で statusLine コマンドが正常に実行でき、旧二重引用符形式が失敗することを再現できる
 
     use super::*;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
+    use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
+
+    #[test]
+    fn formats_unquoted_statusline_command_and_rejects_unsafe_paths() {
+        let exe = Path::new(r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe");
+        let cmd = statusline_command(exe).unwrap();
+        assert_eq!(
+            cmd,
+            r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe agy-statusline"
+        );
+        assert!(!cmd.contains('"'));
+        assert!(
+            statusline_command(Path::new(
+                r"C:\Users\John Doe\.gemini\config\hooks\dotfiles-agy.exe"
+            ))
+            .is_err()
+        );
+        assert!(statusline_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe")).is_err());
+    }
 
     #[test]
     fn updates_only_status_line_and_preserves_order() {
@@ -174,13 +216,9 @@ mod tests {
         assert!(text.find("\"zKey\"").unwrap() < text.find("\"model\"").unwrap());
         assert!(text.find("\"model\"").unwrap() < text.find("\"statusLine\"").unwrap());
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert!(
-            parsed["statusLine"]["command"]
-                .as_str()
-                .unwrap()
-                .ends_with("dotfiles-agy.exe\" agy-statusline"),
-            "{text}"
-        );
+        let cmd = parsed["statusLine"]["command"].as_str().unwrap();
+        assert!(cmd.ends_with("dotfiles-agy.exe agy-statusline"), "{text}");
+        assert!(!cmd.contains('"'), "{text}");
         assert_eq!(
             std::fs::read_dir(t.path().join("state/agy-settings/backup"))
                 .unwrap()
@@ -189,9 +227,161 @@ mod tests {
         );
         assert_eq!(run(Mode::Check).kind, Kind::Ok);
 
+        // 旧形式 (二重引用符付き) かつ 30 回失敗後に agy が書いた enabled: false も Check で Fix になり、Apply で外れる
+        std::fs::write(
+            &p,
+            "{\n  \"model\": \"Gemini 4 Carbon (High)\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"\\\"C:\\\\Users\\\\polle\\\\.gemini\\\\config\\\\hooks\\\\dotfiles-agy.exe\\\" agy-statusline\",\n    \"enabled\": false\n  }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(run(Mode::Check).kind, Kind::Fix);
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
+        let upgraded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(upgraded["statusLine"].get("enabled").is_none());
+        assert!(
+            !upgraded["statusLine"]["command"]
+                .as_str()
+                .unwrap()
+                .contains('"')
+        );
+
         // 壊れた JSON は失敗
         std::fs::write(&p, "not json").unwrap();
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
+    }
+
+    #[test]
+    fn resolves_spaced_home_via_short_path_or_fails_cleanly() {
+        let t = TempDir::new("agy-settings-spaced");
+        let spaced_home = t.path().join("John Doe");
+        std::fs::create_dir_all(&spaced_home).unwrap();
+
+        // 8.3 短縮パスが取れる場合は短縮パスで書き込む
+        let sys_ok = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(0),
+            output: vec![r"C:\Users\JOHNDO~1".to_string()],
+        })
+        .with_program("pwsh", "pwsh");
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&spaced_home),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys_ok,
+            out: &mut out,
+        };
+        assert_eq!(
+            AgySettings
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0)
+                .kind,
+            Kind::Ok
+        );
+        let p = spaced_home.join(".gemini/antigravity-cli/settings.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let cmd = parsed["statusLine"]["command"].as_str().unwrap();
+        assert!(cmd.starts_with(r"C:\Users\JOHNDO~1"), "{cmd}");
+        assert!(cmd.ends_with("dotfiles-agy.exe agy-statusline"), "{cmd}");
+        assert!(!cmd.contains('"'), "{cmd}");
+
+        // 8.3 が取れない場合は壊れた設定を書かずに Failed
+        let sys_ng = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(1),
+            output: vec![],
+        })
+        .with_program("pwsh", "pwsh");
+        let mut out2 = Vec::new();
+        let mut ctx2 = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&spaced_home),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys_ng,
+            out: &mut out2,
+        };
+        assert_eq!(
+            AgySettings
+                .run(&mut ctx2, Mode::Apply { force: false })
+                .remove(0)
+                .kind,
+            Kind::Failed
+        );
+    }
+
+    /// Windows 上で Go の `exec.Command("cmd", "/c", command)` 相当 (引数エスケープあり) を実 `cmd` で検証する:
+    /// - 旧二重引用符形式は `\"` へエスケープされて失敗する (障害再現)
+    /// - 新形式は `Command::args(["/d", "/c", &cmd])` と Go `EscapeArg` 厳密再現の両方で成功する
+    /// - 空白入りパスは 8.3 短縮パスが取れるボリュームで成功する
+    #[cfg(windows)]
+    #[test]
+    fn cmd_c_executes_statusline_command_with_go_escape() {
+        use super::super::agy_files::go_escape_arg;
+        use crate::process::RealSys;
+        use std::os::windows::process::CommandExt;
+
+        let t = TempDir::new("agy-settings-cmd-c");
+        let plain_dir = t.path().join("plain");
+        std::fs::create_dir_all(&plain_dir).unwrap();
+        let bat = plain_dir.join("dotfiles-agy.cmd");
+        std::fs::write(&bat, "@echo off\r\necho %1\r\n").unwrap();
+
+        // 障害再現: 二重引用符付き旧形式は Go の syscall.EscapeArg で \" に化けて失敗する
+        let legacy = format!("\"{}\" agy-statusline", bat.display());
+        let legacy_out = std::process::Command::new("cmd")
+            .raw_arg(format!("/d /c {}", go_escape_arg(&legacy)))
+            .output()
+            .unwrap();
+        assert!(
+            !legacy_out.status.success(),
+            "旧引用符形式が Go EscapeArg 経由で失敗するはず: {legacy_out:?}"
+        );
+
+        // 修正後: 通常の引数エスケープ付き args 渡しと Go EscapeArg 厳密再現の両方で成功する
+        let resolved = resolve_cmd_exe(&bat, &RealSys).unwrap();
+        let cmd_str = statusline_command(&resolved).unwrap();
+        for out in [
+            std::process::Command::new("cmd")
+                .args(["/d", "/c", &cmd_str])
+                .output()
+                .unwrap(),
+            std::process::Command::new("cmd")
+                .raw_arg(format!("/d /c {}", go_escape_arg(&cmd_str)))
+                .output()
+                .unwrap(),
+        ] {
+            assert!(out.status.success(), "{cmd_str} -> {out:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "agy-statusline"
+            );
+        }
+
+        // 空白入りディレクトリ: 8.3 短縮パスが有効なボリュームなら短縮パスで成功する
+        let spaced_dir = t.path().join("dir with space");
+        std::fs::create_dir_all(&spaced_dir).unwrap();
+        let spaced_bat = spaced_dir.join("dotfiles-agy.cmd");
+        std::fs::write(&spaced_bat, "@echo off\r\necho %1\r\n").unwrap();
+        if let Ok(short) = resolve_cmd_exe(&spaced_bat, &RealSys) {
+            let short_cmd = statusline_command(&short).unwrap();
+            for out in [
+                std::process::Command::new("cmd")
+                    .args(["/d", "/c", &short_cmd])
+                    .output()
+                    .unwrap(),
+                std::process::Command::new("cmd")
+                    .raw_arg(format!("/d /c {}", go_escape_arg(&short_cmd)))
+                    .output()
+                    .unwrap(),
+            ] {
+                assert!(out.status.success(), "{short_cmd} -> {out:?}");
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout).trim(),
+                    "agy-statusline"
+                );
+            }
+        }
     }
 }
