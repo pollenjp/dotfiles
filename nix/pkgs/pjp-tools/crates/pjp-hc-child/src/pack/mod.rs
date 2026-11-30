@@ -54,6 +54,7 @@ pjp pack — skill の pack (話題ごとの組) を SKILL.md の metadata (pjp-
             stderr に出す。ERROR があれば終了コード 1
 
   --root DIR  skill を読む場所 (<DIR>/<名前>/SKILL.md)。繰り返せる。既定は ${CLAUDE_CONFIG_DIR:-~/.claude}/skills
+              (既定のとき、check はハブの雛形を private skills の clone の skills/ からも探す。skill の配布は assets を写さない)
   --partial   (check) root がこの PC の skill の一部 (claude-skills の repo だけなど)。root に無い skill を確かめない
 ";
 
@@ -615,7 +616,19 @@ fn check_skills(packs: &Packs, partial: bool, rep: &mut Report<'_>) {
     }
 }
 
-/// ハブの雛形の skillOverrides の on を見る。雛形ごとに、それを持つ最初の root のものを見る。
+/// ハブの雛形 ([`HUB_TEMPLATES`]) を探す root。`--root` を省いた既定の root (この PC に入っている skill) では、private skills の clone
+/// (`clone`) の `skills/` を後ろに足す: dotfiles の skill の配布は SKILL.md・references・pjp-env.txt だけを写し、雛形のある assets を写さない
+/// (dotfiles-private の ADR 129)。前の、skill を clone へ張っていた形で雛形が既定の root にあれば、そちらが先。`--root` を渡したら
+/// (`explicit`)、渡した root だけを見る。
+fn hub_roots(roots: &[PathBuf], explicit: bool, clone: Option<&Path>) -> Vec<PathBuf> {
+    let mut v = roots.to_vec();
+    if !explicit && let Some(c) = clone {
+        v.push(c.join("skills"));
+    }
+    v
+}
+
+/// ハブの雛形の skillOverrides の on を見る。雛形ごとに、それを持つ最初の root (`roots` は [`hub_roots`]) のものを見る。
 ///
 /// on の skill はどれも、丸ごと on の pack (`pack_want` が全部 on の pack) のどれかに入っていること (spec 2026-11-15 §2.5)。
 /// 複数の pack に入る skill のために一部だけ on になった pack は咎めない。
@@ -802,7 +815,14 @@ fn pack_want<'a>(packs: &'a Packs, p: &str) -> BTreeSet<&'a str> {
     want
 }
 
-fn cmd_check(roots: &[PathBuf], partial: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+/// `hub_roots` はハブの雛形を探す root ([`hub_roots`])。
+fn cmd_check(
+    roots: &[PathBuf],
+    hub_roots: &[PathBuf],
+    partial: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     if let Some(problem) = check_roots(roots) {
         say!(err, "pjp pack check: {problem}");
         return exit::CONFIG;
@@ -815,7 +835,7 @@ fn cmd_check(roots: &[PathBuf], partial: bool, out: &mut dyn Write, err: &mut dy
         unverified: BTreeSet::new(),
     };
     check_skills(&packs, partial, &mut rep);
-    check_hub(&packs, roots, partial, &mut rep);
+    check_hub(&packs, hub_roots, partial, &mut rep);
     // 複数の pack に入る skill は 1 つに数える
     let n_members = packs
         .members
@@ -897,7 +917,10 @@ pub fn main(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return exit::CONFIG;
     }
-    let roots: Vec<PathBuf> = if parsed.values("--root").is_empty() {
+    let explicit = !parsed.values("--root").is_empty();
+    let roots: Vec<PathBuf> = if explicit {
+        parsed.values("--root").iter().map(|v| py_path(v)).collect()
+    } else {
         match default_roots() {
             Ok(r) => r,
             Err(e) => {
@@ -905,8 +928,6 @@ pub fn main(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return e.code();
             }
         }
-    } else {
-        parsed.values("--root").iter().map(|v| py_path(v)).collect()
     };
     match sub.as_str() {
         "list" => cmd_list(&roots, out, err),
@@ -917,7 +938,16 @@ pub fn main(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             out,
             err,
         ),
-        _ => cmd_check(&roots, parsed.flag("--partial"), out, err),
+        _ => {
+            // 既定の root では、ハブの雛形を private skills の clone の側も見る。clone は pjp hub の雛形の重ねと同じ探し方 (無ければ見ない)
+            let clone = if explicit {
+                None
+            } else {
+                pjp_core::extras::skills_dir().ok().map(|d| d.path)
+            };
+            let hub = hub_roots(&roots, explicit, clone.as_deref());
+            cmd_check(&roots, &hub, parsed.flag("--partial"), out, err)
+        }
     }
 }
 

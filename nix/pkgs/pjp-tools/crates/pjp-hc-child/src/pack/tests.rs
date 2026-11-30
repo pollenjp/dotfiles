@@ -961,6 +961,45 @@ fn check_hub_reads_the_private_overlay() {
 }
 
 #[test]
+fn check_hub_reads_the_templates_in_the_clone_by_default() {
+    // dotfiles の配布は skill の SKILL.md・references・pjp-env.txt だけを写し、ハブの雛形のある assets を写さない (dotfiles-private の
+    // ADR 129)。--root を省いた既定の root (この PC に入っている skill) では、private skills の clone の skills/ の雛形も見る
+    let (t, whole) = hub_tree();
+    let clone = TempDir::new("pack-clone");
+    clone.write(
+        &format!("skills/{}", HUB_TEMPLATES[2]),
+        json!({"skillOverrides": with(&whole, &json!({"pjp-typo": "on"}))}).to_string(),
+    );
+    let roots = vec![t.root()];
+    let hub = hub_roots(&roots, false, Some(clone.path()));
+    assert_eq!(hub, [t.root(), clone.path().join("skills")]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = cmd_check(&roots, &hub, true, &mut out, &mut err);
+    let r = Run {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    };
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert_eq!(
+        r.hub_errors(HUB_TEMPLATES[2]),
+        ["pjp-typo はどの入口の目録にもありません (名前の打ち間違いか、pack の skill ではない)"]
+    );
+
+    // 既定の root に雛形があれば、そちらが先 (前の、skill を clone へ張っていた形)
+    t.hub_raw(
+        HUB_TEMPLATES[2],
+        &json!({"skillOverrides": whole}).to_string(),
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(cmd_check(&roots, &hub, true, &mut out, &mut err), 0);
+
+    // --root を渡したら、渡した root だけを見る (clone を足さない)。clone が無ければ既定の root だけ
+    assert_eq!(hub_roots(&roots, true, Some(clone.path())), roots);
+    assert_eq!(hub_roots(&roots, false, None), roots);
+}
+
+#[test]
 fn check_hub_partial_pack_through_overlap_is_fine() {
     // notion (pjp-shared の主) を丸ごと on にすると、docs は pjp-shared だけが on になる。重なりのためなので咎めない
     let (t, whole) = hub_tree();
