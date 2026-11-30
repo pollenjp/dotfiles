@@ -64,6 +64,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.sshd.enable = true` (minimum では既定で false) のマシンだけ (runner はホストの値の `windowsSshd`。[後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.tailscale.enable = true` (minimum では既定で false) のマシンだけ ([後述](#tailscale)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
+| `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
@@ -651,7 +652,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[claude.notion]` (`profile`・`routes`・`override`・`tokens`)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`claudePrivateSkills`・`herdrHub`・`devTracker`・`gitIdentity` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`claudePrivateSkills`・`herdrHub`・`devTracker`・`gitIdentity` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `privateRepos`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -702,6 +703,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (WSL の setup には T3 Code の
   手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
+- `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (WSL の setup には Thorium Reader の
+  手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
   (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
   ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
@@ -864,9 +867,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
 | 97 | `herdr` | `Install-Herdr.ps1`: 入っていなければ入れる。ずれと Herdr.Herdr.Preview は知らせるだけ | `windowsHerdr` | 有る |
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `privateRepos` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `privateRepos` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
 | 97 | `starship` | `Install-Starship.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の starship が入っていれば入れずに、外し方を知らせる。[starship](#starship)) | いつも | 有る (Windows だけ) |
 | 97 | `t3-code` | `Install-T3Code.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsT3Code` | 有る (Windows だけ) |
+| 97 | `thorium` | `Install-Thorium.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い。[Thorium Reader](#thorium-reader)) | `windowsThorium` | 有る (Windows だけ) |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `privateRepos`) | 有る |
@@ -2306,6 +2310,8 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
 | `fzf` | `fzf/Install-Fzf.ps1`・`fzf/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | 同じ |
 | `starship` | `starship/Install-Starship.ps1`・`starship/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [starship の新しい版が出たとき](#starship-の新しい版が出たとき) |
 | `codex` | `codex/Install-Codex.ps1`・`codex/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき) |
+| `agy` | `agy/Install-Agy.ps1`・`agy/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Antigravity (agy) の新しい版が出たとき](#antigravity-agy-の新しい版が出たとき) |
+| `thorium` | `thorium/Install-Thorium.ps1`・`thorium/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Thorium Reader の新しい版が出たとき](#thorium-reader-の新しい版が出たとき) |
 | `git` | `bootstrap/Install-Bootstrap.ps1` の `-GitVersion`・`bootstrap/skipped-versions/git.txt` | GitHub の release (`git-for-windows/git` の `v<X.Y.Z>.windows.<N>`。winget の版は N が 1 なら `X.Y.Z`、ほかは `X.Y.Z.N`) が出た日 | [bootstrap の固定した版の新しい版が出たとき](#bootstrap-の固定した版の新しい版が出たとき) |
 | `gh` | `bootstrap/Install-Bootstrap.ps1` の `-GhVersion`・`bootstrap/skipped-versions/gh.txt` | GitHub の release (`cli/cli` の `vX.Y.Z`) が出た日 | 同じ |
 | `pwsh` | `bootstrap/Install-Bootstrap.ps1` の `-PwshVersion`・`bootstrap/skipped-versions/pwsh.txt` | winget-pkgs に載った日 (7.6 の線の版だけを読む。7.7 は MSI が無く、MSIX は別の package。GitHub の release には読まない線の版も並ぶので比べない) | 同じ |
@@ -2338,7 +2344,7 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`herdr`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`codex`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`herdr`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`codex`・`AntigravityCLI`・`Thorium`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -2368,13 +2374,13 @@ Windows に固定した版で入れているものに新しい版が出たら、
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`herdr`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`codex` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`herdr`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`codex`・`agy`・`thorium` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
-- 対象は Windows へ配るマシン (`dotfiles.wsl.windowsFiles.enable = true`) だけ。ntn・Claude Code・herdr (herdr-app・herdr-core も)・Tailscale・Codex CLI は、
+- 対象は Windows へ配るマシン (`dotfiles.wsl.windowsFiles.enable = true`) だけ。ntn・Claude Code・herdr (herdr-app・herdr-core も)・Tailscale・Codex CLI・Antigravity (agy)・Thorium Reader は、
   入れるマシン (`windowsFiles.ntn.enable`・`windowsFiles.claudeCode.enable`・`windowsFiles.herdr.enable`・`windowsFiles.tailscale.enable`・
-  `windowsFiles.codex.enable`) でだけ確かめる。bootstrap の
+  `windowsFiles.codex.enable`・`windowsFiles.agy.enable`・`windowsFiles.thorium.enable`) でだけ確かめる。bootstrap の
   5 つ (git・gh・pwsh・vs-buildtools・rustup) は、Windows の ghq に dotfiles の clone がある (`<windowsHome>/ghq/github.com/pollenjp/dotfiles/.git`
   がある。bootstrap を流した) マシンでだけ確かめる。ghq・fzf・starship も同じマシンでだけ確かめる (入れるのは bootstrap の clone の runner の手順
   `ghq`・`fzf`・`starship` だけで、WSL の setup は入れない)。下の `--candidates` と JSON の口は、このマシンで入れるかによらず全部を出す
@@ -3458,9 +3464,9 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1` と、winget の portable の
-  道具の共通の枠 `win/winget/WingetPortable.ps1` など 9 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
-  ps1 の数 (bootstrap と合わせて 10 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
+  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1` と、winget の portable の
+  道具の共通の枠 `win/winget/WingetPortable.ps1` など 10 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
+  ps1 の数 (bootstrap と合わせて 11 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
 - `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 が読む。変えるときは
@@ -5161,6 +5167,45 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/t3-code/Install-T3Code
 - `Install-T3Code.ps1` は副作用の無い関数 (版の読み方・Uninstall キーの選び方・plan・winget の引数・状態の表) を `Install-T3Code.Tests.ps1` で確かめる。
   入っている版は、winget の manifest の ProductCode (`e9197887-efb3-55e0-985e-d6d3b5dd594a`) の HKCU の Uninstall キーの `DisplayVersion` で読む
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`T3 Code (winget の T3Tools.T3Code)`) と印 (`winget show --versions に無い`・
+  `比べられない`) で分かれる。変えるときは向こうも直す
+
+## Thorium Reader
+
+`thorium/Install-Thorium.ps1` は、Thorium Reader (`edrlab/thorium-reader` の EPUB リーダー) を winget の `EDRLab.Thorium`
+(user スコープの nullsoft installer、`--scope user --silent`) で入れる。版は `Install-Thorium.ps1` の `-Version` の既定値 (今は `3.5.1`) の
+1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。固定した版は新しく入れるときの版で、入っている版の方が
+新しくても下げずに揃っている扱いにする (dotfiles-private の ADR 130 (`docs/adr/130_win_thorium_winget_*`))。
+
+- 入れるのは Windows の runner だけ (手順 `thorium`。WSL の setup には無い)。minimum では既定で入れず、入れるホストは
+  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsThorium = true
+  ```
+
+### Thorium Reader を入れる
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps thorium` | 入っていなければ固定した版を入れ (user スコープ。UAC は出ない)、`winget pin` を足す。入っていれば上げない (古ければ知らせる) |
+| `Install-Thorium -Check` (PowerShell) | 固定した版との差を出すだけ |
+| `Install-Thorium` (PowerShell) | 固定した版に揃える (上げるときは Thorium Reader を閉じてから。pin も足す) |
+
+### Thorium Reader の新しい版が出たとき
+
+新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates thorium` で確認できる (`EDRLab.Thorium` の
+`winget-pkgs` 掲載から 7 日以上経った最新の版を選ぶ)。上げるときは `win/thorium/Install-Thorium.ps1` の `-Version` の既定値と上の「今は」を更新し、
+`Install-Thorium.Tests.ps1` を流す:
+
+```sh
+nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/thorium/Install-Thorium.Tests.ps1
+```
+
+- `Install-Thorium.ps1` は副作用の無い関数 (版の読み方・Uninstall キーの選び方・plan・winget の引数・状態の表) を `Install-Thorium.Tests.ps1` で確かめる。
+  入っている版は、winget の manifest の ProductCode (`13998dff-ad91-57f4-b530-aa7ad6d4fea5`) の HKCU の Uninstall キーの `DisplayVersion` で読む
+  (キーが無ければ `DisplayName` が `Thorium` に一致、または `Thorium Reader` / `Thorium <数字>` で始まるものを拾う)
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Thorium Reader (winget の EDRLab.Thorium)`) と印 (`winget show --versions に無い`・
   `比べられない`) で分かれる。変えるときは向こうも直す
 
 ## Claude Desktop

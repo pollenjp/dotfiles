@@ -59,6 +59,7 @@ fn pinned_of(name: &str) -> &'static str {
         "starship" => "1.27.0",
         "codex" => "0.170.0",
         "agy" => "1.5.14",
+        "thorium" => "3.5.1",
         "git" => "2.56.0.4",
         "gh" => "2.103.3",
         "pwsh" => "7.6.10.0",
@@ -83,6 +84,7 @@ fn id_of(name: &str) -> &'static str {
         "starship" => "Starship.Starship",
         "codex" => "OpenAI.Codex",
         "agy" => "Google.AntigravityCLI",
+        "thorium" => "EDRLab.Thorium",
         "git" => "Git.Git",
         "gh" => "GitHub.cli",
         "pwsh" => "Microsoft.PowerShell",
@@ -717,7 +719,7 @@ fn names_follow_the_host_switches() {
             contents_call("google-japanese-input"),
         ]
     );
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsThorium = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -760,6 +762,7 @@ fn name_switches_match_the_install_steps() {
         ("tailscale", "tailscale"),
         ("codex", "codex"),
         ("agy", "agy"),
+        ("thorium", "thorium"),
         ("herdr-app", "herdr-app"),
         ("herdr-core", "herdr-app"),
     ] {
@@ -1641,7 +1644,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsThorium = true\n",
                 Path::new("h.toml"),
                 groups,
             )
@@ -1888,7 +1891,7 @@ exit "${rc}"
             }
         }
 
-        /// WSL の記録 (windows-files.json・group.json) と、Windows の bootstrap の clone。`opt_in` は tailscale・codex・agy の switch (どれも
+        /// WSL の記録 (windows-files.json・group.json) と、Windows の bootstrap の clone。`opt_in` は tailscale・codex・agy・thorium の switch (どれも
         /// minimum では off の道具で、同じ値にして流す)
         fn state(&self, ntn: bool, claude: bool, herdr: bool, opt_in: bool, boot: bool) {
             let d = self.wsl_home.join(".local/state/dotfiles");
@@ -1902,7 +1905,7 @@ exit "${rc}"
             .unwrap();
             std::fs::write(
                 d.join("group.json"),
-                json!({"group": "minimum", "tools": {"windowsHerdr": herdr, "windowsOpenssh": herdr, "windowsTailscale": opt_in, "windowsCodex": opt_in, "windowsAgy": opt_in}, "version": 2})
+                json!({"group": "minimum", "tools": {"windowsHerdr": herdr, "windowsOpenssh": herdr, "windowsTailscale": opt_in, "windowsCodex": opt_in, "windowsAgy": opt_in, "windowsThorium": opt_in}, "version": 2})
                     .to_string(),
             )
             .unwrap();
@@ -1914,10 +1917,10 @@ exit "${rc}"
             }
         }
 
-        /// 同じ状態の、runner のホストの値 (`opt_in` は tailscale・codex・agy の switch。openssh の switch は `herdr` に合わせる)
+        /// 同じ状態の、runner のホストの値 (`opt_in` は tailscale・codex・agy・thorium の switch。openssh の switch は `herdr` に合わせる)
         fn host(ntn: bool, claude: bool, herdr: bool, opt_in: bool) -> String {
             format!(
-                "[tools]\nwindowsNtn = {ntn}\nwindowsClaudeCode = {claude}\nwindowsHerdr = {herdr}\nwindowsOpenssh = {herdr}\nwindowsTailscale = {opt_in}\nwindowsCodex = {opt_in}\nwindowsAgy = {opt_in}\n"
+                "[tools]\nwindowsNtn = {ntn}\nwindowsClaudeCode = {claude}\nwindowsHerdr = {herdr}\nwindowsOpenssh = {herdr}\nwindowsTailscale = {opt_in}\nwindowsCodex = {opt_in}\nwindowsAgy = {opt_in}\nwindowsThorium = {opt_in}\n"
             )
         }
 

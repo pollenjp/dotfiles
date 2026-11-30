@@ -61,8 +61,8 @@
 # ntn と Claude Code と herdr (winget などで固定した版。win/README.md の「ntn」「Claude Code」「herdr」)・OpenSSH (固定した版への入れ替え。
 # minimum のマシンは Windows に初めからある OpenSSH のまま。win/README.md の「OpenSSH」)・Tailscale (VPN の道具。
 # win/README.md の「Tailscale」)・sshd (OpenSSH Server。PC に外から入る口で、鍵は wsl.windowsFiles.sshd.authorizedKeys。Tailscale と
-# localhost からだけ、鍵でだけ入れる。win/README.md の「sshd」)・type-clipboard。T3 Code と Claude Desktop (MSIX) と claude-personal・
-# claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の「T3 Code」「Claude Desktop」)。
+# localhost からだけ、鍵でだけ入れる。win/README.md の「sshd」)・type-clipboard。T3 Code と Thorium Reader と Claude Desktop (MSIX) と claude-personal・
+# claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の「T3 Code」「Thorium Reader」「Claude Desktop」)。
 { mkHome }:
 
 # 型と sandbox は minimum に、前の既定 (ADR 057 の personal) で入っていた道具を足した形 (Claude Code 一式・claude-skills・herdr・集約ハブ・

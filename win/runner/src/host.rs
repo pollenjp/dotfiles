@@ -1382,7 +1382,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の privateRepos は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 18] = [
+    const RUNNER_TOOLS: [&str; 20] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1395,10 +1395,12 @@ mod tests {
         "opReasonSshRelay",
         "windowsNtn",
         "windowsCodex",
+        "windowsAgy",
         "windowsOpenssh",
         "windowsTailscale",
         "windowsSshd",
         "windowsTypeClipboard",
+        "windowsThorium",
         "gitIdentity",
         "privateRepos",
     ];

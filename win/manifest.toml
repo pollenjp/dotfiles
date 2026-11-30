@@ -175,3 +175,8 @@ hint = "PowerShell で Install-Codex -Check を打つと、固定した版との
 src = "agy/Install-Agy.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Agy.ps1"
 hint = "PowerShell で Install-Agy -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsAgy が on のマシンだけで、入っていないときだけ入れる。agy は自動更新で上がるため、入っている版の方が新しくても下げない。UAC は出さない。昇格していない PowerShell で打つ)"
+
+[[files]]
+src = "thorium/Install-Thorium.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Thorium.ps1"
+hint = "PowerShell で Install-Thorium -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsThorium = true のマシンだけで、入っていないときだけ入れる。user スコープなので UAC の確認は出ない。入っている版の方が新しくても下げない)"

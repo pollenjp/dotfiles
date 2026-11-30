@@ -132,6 +132,11 @@ name = "win-agy"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/agy/Install-Agy.Tests.ps1"]
 when = ["win/agy/"]
 
+[[checks]]
+name = "win-thorium"
+run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/thorium/Install-Thorium.Tests.ps1"]
+when = ["win/thorium/"]
+
 # bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) の版は、どれも win/bootstrap/Install-Bootstrap.ps1 の param の既定値
 [[checks]]
 name = "win-bootstrap"
