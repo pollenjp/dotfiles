@@ -259,31 +259,20 @@ in
       #########################
       # Claude Code
       #########################
-      # Remote Control を有効にし (--remote-control。claude.ai/code やモバイルアプリから
-      # 操作できる)、権限の確認を飛ばし (--dangerously-skip-permissions)、effort を max、
-      # モデルを Opus 5.5 に固定して claude を起動する。
-      # --remote-control は省略できる名前 ([name]) を取り、すぐ後ろの語が - で始まらなければ
-      # セッションの名前として読む。c が足す引数の末尾に置くので、= で空の値を渡し
-      # (--remote-control=)、後ろに続く語を名前として取らせない (= を外すと、c "質問" の質問が
-      # 名前になり、最初のプロンプトとして渡らない)。空の値は名前なしと同じに読まれ
-      # (claude 2.1.305 の JS で確かめた)、c "質問" の質問は最初のプロンプトになる。
-      # Remote Control が使えない環境 (claude.ai のサブスクリプションで
-      # ログインしていない・組織のポリシーで無効など) では警告を出して無視し、そのまま起動する。
-      # c は以前 c-func (git commit -m "$*") を呼んでいた。git commit -m は gcm で打てる。
-      # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell
-      # (win/powershell/dotfiles.ps1 の function と略語の表) にも置き、herdr-app の prefix の mod
-      # (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE。worktree を作って Claude Code を起こす argv。
-      # argv では abbr が広がらないので中身を並べる) にも同じ引数を並べている。直すときは 4 つをそろえる
-      # (Windows の runner の試験 claude_argv_matches_c が 4 つを突き合わせる。dotfiles.ps1 の略語の表は
-      # win/powershell/dotfiles.Tests.ps1 が function と突き合わせる)。
-      c = "claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=";
+      # c と cs はどちらも claude-selector (nix/pkgs/claude-selector。この module ではなく modules/claude.nix が入れる)。
       # 組み立てる claude のコマンド行をいつも見せ、その項目 (アカウント (素の claude と claude-<名前>)・effort・モデル・
-      # 権限・Remote Control) を矢印キーで選んで起こす (claude-selector。nix/pkgs/claude-selector。この module ではなく
-      # modules/claude.nix が入れる)。打ってすぐ Enter で c から --remote-control= を外した中身 (並びは effort → モデル →
-      # 権限で、c とは並びだけが違う) で起こす。cs の後ろの引数 (cs -c・cs "質問") は組み立てた引数の後ろにそのまま付く。
+      # 権限・Remote Control) を矢印キーで選んで起こす。打ってすぐ Enter で既定のまま
+      # (claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions。Remote Control は付けない) 起こす。
+      # c・cs の後ろの引数 (c -c・c "質問") は組み立てた引数の後ろにそのまま付く。
+      # 端末でないとき (パイプ・hc exec など) は claude-selector が 2 で止まるので、claude を直に打つ。
+      # c は以前 claude を直に起こしていた (--effort max と Remote Control 付き)。その前は c-func (git commit -m "$*") を
+      # 呼んでいた。git commit -m は gcm で打てる。
       # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell (win/powershell/dotfiles.ps1 の
-      # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験 cs_is_the_same_everywhere が
-      # 3 つを突き合わせる。dotfiles.ps1 の略語の表は win/powershell/dotfiles.Tests.ps1 が function と突き合わせる)。
+      # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験
+      # c_and_cs_are_claude_selector_everywhere が 3 つを突き合わせる。dotfiles.ps1 の略語の表は
+      # win/powershell/dotfiles.Tests.ps1 が function と突き合わせる)。herdr-app の prefix の mod
+      # (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、selector の既定と同じ引数で直に claude を起こす。
+      c = "claude-selector";
       cs = "claude-selector";
     }
     # Antigravity (agy) を入れるホスト (dotfiles.agy.enable。既定はグループで決まり、all で on) だけに置く

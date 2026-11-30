@@ -4,7 +4,7 @@
 //!
 //! 選ぶ画面 (ui::Ui) にキーを並べて流し、起こすもの (launch::Plan) と描く中身 (Frame の字と見せ方) を見る。端末には触らない。
 //!
-//! - 打ってすぐ Enter 1 回で既定のまま、PATH の claude を c から --remote-control= を外した中身 (並びは effort → モデル → 権限) で起こす
+//! - 打ってすぐ Enter 1 回で既定のまま、PATH の claude を --effort high --model claude-opus-5-5 --dangerously-skip-permissions で起こす
 //! - 画面: 一番上に見出しとキーの案内、その下にコマンド行、その下に選んでいる項目の名前と選択肢の一覧。打った直後はアカウントの項目
 //! - ← → (h・l) で項目を移る (端で止まる。cs の後ろの引数は項目にしない)。選んでいる項目はコマンド行の中で見せ方を変える
 //!   (Style::Selected。色を付けないときは字の前後に { } を付ける)
@@ -175,7 +175,7 @@ fn enter_once_launches_the_defaults() {
         strs(&plan.args),
         [
             "--effort",
-            "max",
+            "high",
             "--model",
             "claude-opus-5-5",
             "--dangerously-skip-permissions"
@@ -183,7 +183,7 @@ fn enter_once_launches_the_defaults() {
     );
     assert_eq!(
         plan.shown,
-        "claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions"
+        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions"
     );
 }
 
@@ -199,7 +199,7 @@ fn first_screen_shows_the_command_line_above_the_accounts() {
     // その下にコマンド行。付けない Remote Control は灰色の括弧
     assert_eq!(
         lines[1],
-        "$ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
+        "$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
     );
     assert_eq!(absent(&f), ["[--remote-control]"]);
     // 打った直後はアカウントの項目
@@ -227,7 +227,7 @@ fn left_right_move_between_the_fields() {
     let mut u = ui();
     let fields = [
         ("claude", "アカウント"),
-        ("--effort max", "effort"),
+        ("--effort high", "effort"),
         ("--model claude-opus-5-5", "モデル"),
         ("--dangerously-skip-permissions", "権限"),
         ("[--remote-control]", "Remote Control"),
@@ -267,7 +267,7 @@ fn fields_list_their_values() {
     let mut u = ui();
     // (カーソルの行 = 既定, ほかの行)。effort → モデル → 権限 → Remote Control
     let lists: [(&str, &[&str]); 4] = [
-        ("max", &["low", "medium", "high", "xhigh"]),
+        ("high", &["low", "medium", "xhigh", "max"]),
         (
             "claude-opus-5-5",
             &[
@@ -332,11 +332,11 @@ fn up_down_change_the_value_at_once() {
     let mut u = ui();
     press(&mut u, &[Key::Right, Key::Up]);
     let f = u.frame(COLS, ROWS);
-    assert!(cursor_line(&f).starts_with("> xhigh"), "{}", f.text());
-    assert_eq!(selected(&f), "--effort xhigh");
+    assert!(cursor_line(&f).starts_with("> medium"), "{}", f.text());
+    assert_eq!(selected(&f), "--effort medium");
     assert_eq!(
         command_text(&f),
-        "claude --effort xhigh --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
+        "claude --effort medium --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
     );
     for (key, want) in [
         (Key::Home, "--effort low"),
@@ -386,7 +386,7 @@ fn accounts_skip_missing_launchers() {
     assert_eq!(plan.program, PathBuf::from("/bin/claude-token1"));
     assert_eq!(
         plan.shown,
-        "claude-token1 --effort max --model claude-opus-5-5 --dangerously-skip-permissions"
+        "claude-token1 --effort high --model claude-opus-5-5 --dangerously-skip-permissions"
     );
     let text = ui().frame(COLS, ROWS).text();
     assert!(text.contains("claude-work"), "{text}");
@@ -450,16 +450,16 @@ fn values_left_out_are_grey_brackets_and_not_passed() {
     let f = u.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f),
-        "claude --effort max --model claude-opus-5-5 [--permission-mode] [--remote-control]"
+        "claude --effort high --model claude-opus-5-5 [--permission-mode] [--remote-control]"
     );
     assert_eq!(absent(&f), ["[--permission-mode]", "[--remote-control]"]);
     // claude には渡さない
     let plan = launched(press(&mut u, &[Key::Enter]));
     assert_eq!(
         strs(&plan.args),
-        ["--effort", "max", "--model", "claude-opus-5-5"]
+        ["--effort", "high", "--model", "claude-opus-5-5"]
     );
-    assert_eq!(plan.shown, "claude --effort max --model claude-opus-5-5");
+    assert_eq!(plan.shown, "claude --effort high --model claude-opus-5-5");
 }
 
 #[test]
@@ -657,7 +657,7 @@ fn extra_args_go_last() {
     let f = u.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f),
-        "claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] -c '質問 です'"
+        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] -c '質問 です'"
     );
     // 項目にはしない
     press(&mut u, &[Key::Right; 6]);
@@ -724,17 +724,17 @@ fn no_color_marks_the_selected_part() {
     let line = |u: &Ui| command_lines(&u.frame(COLS, ROWS))[0].text();
     assert_eq!(
         line(&u),
-        "$ {claude} --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
+        "$ {claude} --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
     );
     press(&mut u, &[Key::Right]);
     assert_eq!(
         line(&u),
-        "$ claude {--effort max} --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
+        "$ claude {--effort high} --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]"
     );
     press(&mut u, &[Key::Right; 3]);
     assert_eq!(
         line(&u),
-        "$ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions {[--remote-control]}"
+        "$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions {[--remote-control]}"
     );
     // 起こす行には付けない
     let plan = launched(press(&mut u, &[Key::Enter]));
@@ -809,7 +809,7 @@ fn command_line_wraps_to_the_width() {
     let extra: Vec<OsString> = vec!["-c".into(), "質問 です".into()];
     let mut u = Ui::new(&found(), "~/.claude", extra);
     press(&mut u, &[Key::Down]);
-    let full = "claude-personal --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] -c '質問 です'";
+    let full = "claude-personal --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] -c '質問 です'";
     let squeeze = |s: &str| s.replace(' ', "");
     for (keys, part) in [
         (&[][..], "claude-personal"),
@@ -900,8 +900,12 @@ fn small_terminal_keeps_the_title_command_and_cursor_row() {
             "{rows}: {}",
             f.text()
         );
-        assert_eq!(selected(&f), "--effort max", "{rows}: {}", f.text());
-        assert!(cursor_line(&f).starts_with("> max"), "{rows}: {}", f.text());
+        assert_eq!(selected(&f), "--effort high", "{rows}: {}", f.text());
+        assert!(
+            cursor_line(&f).starts_with("> high"),
+            "{rows}: {}",
+            f.text()
+        );
     }
     // 知らせも残す
     let mut f = found();

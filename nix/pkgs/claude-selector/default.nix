@@ -1,11 +1,12 @@
-# claude-selector (略語 cs): 組み立てるコマンド行をいつも見せ、その項目 (claude のアカウントと option) を矢印キーで選んで Claude Code を
+# claude-selector (略語 c・cs): 組み立てるコマンド行をいつも見せ、その項目 (claude のアカウントと option) を矢印キーで選んで Claude Code を
 # 起こす。使い方は nix/README.md・win/README.md の「claude-selector (cs)」。設計は dotfiles-private の docs/adr/087_claude_selector_* (画面と
-# 引数の並びは docs/adr/116_claude_selector_command_line_ui_*)。
+# 引数の並びは docs/adr/116_claude_selector_command_line_ui_*、c を claude-selector に向けて effort の既定を high にしたのは
+# docs/adr/131_claude_selector_as_c_effort_high_*)。
 #
 # 項目はコマンド行の区切りで、左から (起こす引数もこの並び):
 #
 #   アカウント      素の claude (既定) と claude-<名前> (既定のアカウントと claude-account add の登録。launcher が PATH に無いものは選べない)
-#   effort          low・medium・high・xhigh・max (既定)
+#   effort          low・medium・high (既定)・xhigh・max
 #   モデル          claude-opus-5-5 (既定) ほかと、手で打つ
 #   権限            --dangerously-skip-permissions (既定)・--permission-mode auto・付けない・acceptEdits・plan
 #   Remote Control  付けない (既定)・名前なし (--remote-control=)・名前を付ける (--remote-control=<名前>)

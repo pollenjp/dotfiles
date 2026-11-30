@@ -21,8 +21,9 @@
 //!   同じ並び (claude-account の既定の personal・work)
 //! - claude-selector (nix/pkgs/claude-selector) が Windows で並べる既定のアカウント (WINDOWS_DEFAULT_ACCOUNTS) とアカウントに使えない名前
 //!   (RESERVED) が、runner の DEFAULT_ACCOUNTS・accounts::RESERVED と同じ並び (selector は別の crate なので、源の const の行を読む。nix は要らない)
-//! - 略語 cs の中身が、fish の abbr (nix/home/modules/fish.nix)・bash の alias (bash.nix)・PowerShell の function (win/powershell/dotfiles.ps1)
-//!   で同じ (claude-selector)。PowerShell の略語の表と function は win/powershell/dotfiles.Tests.ps1 が突き合わせる
+//! - 略語 c と cs の中身が、fish の abbr (nix/home/modules/fish.nix)・bash の alias (bash.nix)・PowerShell の function (win/powershell/dotfiles.ps1)
+//!   で同じ (どちらも claude-selector)。PowerShell の略語の表と function は win/powershell/dotfiles.Tests.ps1 が突き合わせる。herdr-app の
+//!   prefix の mod が直に起こす claude の引数は steps::herdr_app_keys の試験 claude_argv_matches_selector_default が selector の既定と突き合わせる
 //!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
@@ -156,29 +157,33 @@ fn claude_selector_accounts_match_runner() {
     assert_eq!(names("RESERVED"), dotfiles_win::accounts::RESERVED.to_vec());
 }
 
-/// 略語 cs の中身が fish・bash・PowerShell で同じ (claude-selector)
+/// 略語 c と cs の中身が fish・bash・PowerShell で同じ (どちらも claude-selector)
 #[test]
-fn cs_is_the_same_everywhere() {
+fn c_and_cs_are_claude_selector_everywhere() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let read = |rel: &[&str]| {
         let path = rel.iter().fold(repo.clone(), |p, s| p.join(s));
         std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("{} が読めない ({e})", path.display()))
     };
-    for file in ["fish.nix", "bash.nix"] {
-        let text = read(&["nix", "home", "modules", file]);
-        let cs: Vec<&str> = text
+    for name in ["c", "cs"] {
+        for file in ["fish.nix", "bash.nix"] {
+            let text = read(&["nix", "home", "modules", file]);
+            let head = format!("{name} = \"");
+            let got: Vec<&str> = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(head.as_str())?.strip_suffix("\";"))
+                .collect();
+            assert_eq!(got, ["claude-selector"], "{file} の {name}");
+        }
+        let ps = read(&["win", "powershell", "dotfiles.ps1"]);
+        let head = format!("function {name} {{ ");
+        let got: Vec<&str> = ps
             .lines()
-            .filter_map(|l| l.trim().strip_prefix("cs = \"")?.strip_suffix("\";"))
+            .filter_map(|l| l.strip_prefix(head.as_str())?.strip_suffix(" @args }"))
             .collect();
-        assert_eq!(cs, ["claude-selector"], "{file} の cs");
+        assert_eq!(got, ["claude-selector"], "dotfiles.ps1 の function {name}");
     }
-    let ps = read(&["win", "powershell", "dotfiles.ps1"]);
-    let cs: Vec<&str> = ps
-        .lines()
-        .filter_map(|l| l.strip_prefix("function cs { ")?.strip_suffix(" @args }"))
-        .collect();
-    assert_eq!(cs, ["claude-selector"], "dotfiles.ps1 の function cs");
 }
 
 /// 起動略語 a の中身が fish・bash・PowerShell で同じであり、--effort max と --remote-control= を含まない

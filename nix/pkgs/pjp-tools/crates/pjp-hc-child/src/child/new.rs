@@ -25,7 +25,7 @@ use crate::ledger::{Row, state};
 use crate::mark::video::{self, State, Video};
 use crate::pack;
 
-/// 子の claude の起動の引数 (ユーザーの `c` から `--remote-control` と `--effort` を除いたもの)。
+/// 子の claude の起動の引数 (ユーザーの `c` (claude-selector) の既定の引数から `--effort` を除いたもの)。
 const CLAUDE_ARGS: &str = include_str!("../../assets/claude-args.toml");
 
 /// 子の Antigravity (`agy`) の起動の引数。

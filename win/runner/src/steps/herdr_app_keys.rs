@@ -1580,10 +1580,11 @@ mod tests {
         }
     }
 
-    /// prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が、c (fish の abbr・bash の alias・PowerShell の function) と
-    /// 同じ引数 (どのキーで起こすかは見ない)
+    /// prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が、c (claude-selector) で打ってすぐ Enter したときと
+    /// 同じ引数・並び (selector の既定。nix/pkgs/claude-selector/src/choice.rs の DEFAULT_EFFORT・DEFAULT_MODEL・Permission::DEFAULT と、Remote
+    /// Control を付けない)。c・cs が claude-selector かは tests/claude_parity.rs が見る。どのキーで起こすかは見ない
     #[test]
-    fn claude_argv_matches_c() {
+    fn claude_argv_matches_selector_default() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let read = |rel: &str| {
             std::fs::read_to_string(join_segments(&repo, rel))
@@ -1598,27 +1599,37 @@ mod tests {
             .split(',')
             .map(|s| s.trim().trim_matches('"'))
             .collect();
-        assert_eq!(argv.first(), Some(&"claude"), "{argv:?}");
-        for rel in ["nix/home/modules/fish.nix", "nix/home/modules/bash.nix"] {
-            let text = read(rel);
-            let c: Vec<&str> = text
+        let choice = read("nix/pkgs/claude-selector/src/choice.rs");
+        // `pub const <name>: &str = "…";` の "…"
+        let value = |name: &str| -> String {
+            let head = format!("pub const {name}: &str = \"");
+            choice
                 .lines()
-                .filter_map(|l| l.trim().strip_prefix("c = \"")?.strip_suffix("\";"))
-                .collect();
-            assert_eq!(c.len(), 1, "{rel} の c: {c:?}");
-            assert_eq!(c[0].split_whitespace().collect::<Vec<_>>(), argv, "{rel}");
+                .find_map(|l| l.trim().strip_prefix(head.as_str())?.strip_suffix("\";"))
+                .unwrap_or_else(|| panic!("choice.rs に {name} が無い"))
+                .to_string()
+        };
+        // 権限の既定は --dangerously-skip-permissions、Remote Control の既定は付けない
+        for line in [
+            "pub const DEFAULT: Permission = Permission::Skip;",
+            "remote_control: RemoteControl::Off,",
+        ] {
+            assert!(
+                choice.lines().any(|l| l.trim() == line),
+                "choice.rs の既定が変わった ({line} が無い)。main.js の CLAUDE とこの試験を合わせる"
+            );
         }
-        let ps = read("win/powershell/dotfiles.ps1");
-        let c: Vec<&str> = ps
-            .lines()
-            .filter_map(|l| l.strip_prefix("function c { ")?.strip_suffix(" @args }"))
-            .collect();
-        assert_eq!(c.len(), 1, "dotfiles.ps1 の function c: {c:?}");
-        assert_eq!(
-            c[0].split_whitespace().collect::<Vec<_>>(),
-            argv,
-            "dotfiles.ps1"
-        );
+        let effort = value("DEFAULT_EFFORT");
+        let model = value("DEFAULT_MODEL");
+        let want = [
+            "claude",
+            "--effort",
+            effort.as_str(),
+            "--model",
+            model.as_str(),
+            "--dangerously-skip-permissions",
+        ];
+        assert_eq!(argv, want);
     }
 
     /// 本物の repo のキー: prefix の mod を開くキーが repo の mod を指し、mod の section の命令をその mod が受ける

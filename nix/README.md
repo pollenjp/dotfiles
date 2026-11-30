@@ -5128,20 +5128,21 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 
 ### アカウントと option を矢印キーで選んで起こす (claude-selector)
 
-`cs`（fish の abbr・bash の alias。中身は `claude-selector`）は、組み立てる claude のコマンド行をいつも見せ、その項目（アカウントと option）を
-矢印キーで選んで Claude Code を起こす（実体は `nix/pkgs/claude-selector/`。Rust。`claude.enable` のホストの PATH に入る）。
-Windows の PowerShell にも同じ `cs` があり、同じ crate を runner が作って置く（`win/README.md` の「[claude-selector (cs)](../win/README.md#claude-selector-cs)」）。
+`c` と `cs`（fish の abbr・bash の alias。中身はどちらも `claude-selector`）は、組み立てる claude のコマンド行をいつも見せ、その項目（アカウントと
+option）を矢印キーで選んで Claude Code を起こす（実体は `nix/pkgs/claude-selector/`。Rust。`claude.enable` のホストの PATH に入る）。
+Windows の PowerShell にも同じ `c`・`cs` があり、同じ crate を runner が作って置く（`win/README.md` の「[claude-selector (cs)](../win/README.md#claude-selector-cs)」）。
 設計は dotfiles-private の ADR 087（`docs/adr/087_claude_selector_*`）と、画面と引数の並びを作り替えた ADR 116
-（`docs/adr/116_claude_selector_command_line_ui_*`）。
+（`docs/adr/116_claude_selector_command_line_ui_*`）、`c` を `claude-selector` に向けて effort の既定を high にした ADR 131
+（`docs/adr/131_claude_selector_as_c_effort_high_*`）。
 
 ```sh
-cs              # 選んで起こす
-cs -c           # cs の後ろの引数は、組み立てた引数の後ろにそのまま付く (cs "質問" も)
+c               # 選んで起こす (打ってすぐ Enter で claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions)
+c -c            # c の後ろの引数は、組み立てた引数の後ろにそのまま付く (c "質問" も。cs も同じ)
 ```
 
 ```text
 claude-selector   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-$ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
+$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control]
 
   アカウント
 > claude           (既定)  ~/.claude
@@ -5152,15 +5153,16 @@ $ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--
 | 項目（コマンド行の左から） | 選択肢 (太字が既定) |
 | --- | --- |
 | アカウント | **`claude`**・`claude-<名前>`（既定の personal・work と `claude-account add` の登録。launcher が PATH に無いものは選べない） |
-| effort | low・medium・high・xhigh・**max** |
+| effort | low・medium・**high**・xhigh・max |
 | モデル | **claude-opus-5-5**・claude-sonnet-5-5・claude-haiku-5-5・claude-fable-5-2・claude-fable-5-1・手で打つ（別名の `opus` なども） |
 | 権限 | **`--dangerously-skip-permissions`**・`--permission-mode auto`・付けない（ふつうの確認）・`--permission-mode acceptEdits`・`--permission-mode plan` |
 | Remote Control | **付けない**・名前なしで付ける（`--remote-control=`）・名前を付ける（`--remote-control=<名前>`） |
 
 - 一番上に見出しとキーの案内、その下にコマンド行、その下に選んでいる項目の名前と選択肢の一覧が出る。打った直後はアカウントの項目を選んでいて、
   選んでいる項目はコマンド行の中で色が変わる（反転。`NO_COLOR` なら色を付けず、字の前後に `{ }` を付ける）。どの項目も既定に「(既定)」の印が
-  付き、打ってすぐ Enter で既定のまま起こす（`c` から `--remote-control=` を外した中身。起こす引数はコマンド行と同じ effort → モデル → 権限 →
-  Remote Control の並びで、`c` とは並びだけが違う）
+  付き、打ってすぐ Enter で既定のまま起こす（`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。起こす引数は
+  コマンド行と同じ effort → モデル → 権限 → Remote Control の並び）。herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、この既定と同じ引数で
+  直に claude を起こす
 - キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る。決める
   操作は無い）、Enter でどの項目からでも今のコマンド行のまま起こし、起こしたコマンド行を端末に残す（Linux は exec で置き換わる。終了コードは
   Claude Code のもの）。Esc・Ctrl+C でやめる（起こさない。終了コード 130）
@@ -5172,14 +5174,14 @@ $ claude --effort max --model claude-opus-5-5 --dangerously-skip-permissions [--
   `<名前>` を見せている）まま Enter を押すと、起こさずにその項目で打ち始める
 - コマンド行は端末の幅で折り返して全部出す（引数の改行などの制御文字は `\n` の形で見せる）。端末の行が足りなければ、一覧はカーソルの行が
   見える所だけを出す
-- `--remote-control` は `=` で値を閉じる（後ろの引数を名前として取らせない。理由は `c` と同じ。`nix/home/modules/fish.nix` の注記）
+- `--remote-control` は `=` で値を閉じる（`--remote-control [name]` は後ろの語を名前として読むので、`c "質問"` の質問を名前に取らせない。空の値は名前なしと同じに読まれる）
 - アカウントの並びは、既定（`~/.local/state/dotfiles/claude-accounts.json`）のあとに登録（`~/.config/claude-accounts/accounts.json`）を
   名前の順。`~/.claude*` の dir は見ない（`~/.claude_credits` のようにアカウントでないものがある）。一覧が読めなければ上に知らせ、読めた方
   だけを出す。`claude-<名前>` は PATH の launcher をそのまま起こす（`CLAUDE_CONFIG_DIR`・token は launcher が決める）。`CLAUDE_CONFIG_DIR`
   が付いた端末では、素の `claude` の行にその値が出る（素の `claude` はそれを受け継ぐ）
 - `selector` はアカウントの名前に使えない（`claude-account add selector` は断り、登録にあれば一覧ごと読めない形。`claude-<名前>` の
   launcher と `claude-selector` が同じ名前の空間に並ぶため）
-- 端末でなければ（パイプ・`hc exec` など）何もせずに 2 で止まる。選ばずに起こすなら `c`
+- 端末でなければ（パイプ・`hc exec` など）何もせずに 2 で止まる（`c` も `claude-selector` なので同じ）。選ばずに起こすなら `claude` を直に打つ
 - 選択肢と既定を変えるときは `nix/pkgs/claude-selector/src/choice.rs`。試験は `nix/pkgs/claude-selector/tests/`（キーを並べて画面の
   中身と起こす argv を見る。flake の checks の `claude-selector-test`・`claude-selector-lint`）。switch せずに端末で試すなら
   `nix run ./nix#claude-selector -- -c`

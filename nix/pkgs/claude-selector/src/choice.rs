@@ -1,9 +1,11 @@
 //! 項目ごとの選択肢と既定、選んだものから claude に渡す引数を組み立てる。
 //!
 //! 引数の並びは選ぶ画面のコマンド行と同じ `--effort` → `--model` → 権限 → `--remote-control` の順 ([`Part::ALL`]) で、cs の後ろに
-//! 打った引数 (`cs -c`・`cs "質問"`) をそのまま最後に足す (見せる行と起こす行を同じにするため)。c (nix/home/modules/fish.nix の
-//! abbr・bash.nix の alias・win/powershell/dotfiles.ps1 の function) の権限 → `--effort` → `--model` → `--remote-control` とは並びだけが
-//! 違う (claude は option の並びを問わない)。既定 (打ってすぐ Enter) は c から `--remote-control=` を外した中身。
+//! 打った引数 (`cs -c`・`cs "質問"`) をそのまま最後に足す (見せる行と起こす行を同じにするため)。既定 (打ってすぐ Enter) は
+//! `--effort high --model claude-opus-5-5 --dangerously-skip-permissions` (Remote Control は付けない)。略語の c と cs (nix/home/modules/fish.nix
+//! の abbr・bash.nix の alias・win/powershell/dotfiles.ps1 の function) はどちらも claude-selector。herdr-app の prefix の mod
+//! (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、この既定と同じ引数で直に claude を起こす (Windows の runner の試験
+//! claude_argv_matches_selector_default が突き合わせる)。
 
 use std::ffi::OsString;
 
@@ -29,7 +31,7 @@ impl Target {
 /// 権限の確認の扱い (`claude --help` の `--permission-mode` の choices のうち 4 つと、付けない)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
-    /// `--dangerously-skip-permissions` (既定。c と同じ)
+    /// `--dangerously-skip-permissions` (既定)
     Skip,
     /// `--permission-mode auto`
     Auto,
@@ -85,8 +87,9 @@ impl Permission {
 
 /// effort の選択肢 (`claude --help` の並び)
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-/// effort の既定 (c と同じ)
-pub const DEFAULT_EFFORT: &str = "max";
+/// effort の既定。深い思考の要る作業は max を選んで起こす。既定 (effort・モデル・権限) を変えるときは、herdr-app の prefix の mod
+/// (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) もそろえる
+pub const DEFAULT_EFFORT: &str = "high";
 
 /// モデルの選択肢。ほかの名前 (別名の opus・fable など) は「手で打つ」で入れる (`model_ok` で確かめる)
 pub const MODELS: [&str; 5] = [
@@ -96,11 +99,11 @@ pub const MODELS: [&str; 5] = [
     "claude-fable-5-2",
     "claude-fable-5-1",
 ];
-/// モデルの既定 (c と同じ)
+/// モデルの既定
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 /// Remote Control。付けるときは `--remote-control=<名前>` の形で 1 つの引数にする (`--remote-control [name]` は後ろの語を名前と
-/// して読むので、`=` で値を閉じ、cs の後ろの引数を名前に取らせない。空の値は名前なしと同じに読まれる。理由の元は fish.nix の c の注記)。
+/// して読むので、`=` で値を閉じ、cs の後ろの引数を名前に取らせない。空の値は名前なしと同じに読まれる (claude 2.1.305 の JS で確かめた))。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteControl {
     /// 付けない (既定)

@@ -136,8 +136,9 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      読まれるので、Windows のハブから `--on <machine> --parent t8` と渡すと、そのマシンの別の端末 t8 が親になる (指揮役が Windows で見た)。
      立てた後に `hc get` の `parent` がこの会話の端末かを確かめ、違えば `!!` を出して終了コード 1 で終わる
    - `claude-args.toml` (dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/claude-args.toml`。道具に埋め込む) は、ユーザーの
-     `c` から `--remote-control` と `--effort` を除いたもの。`c` が変わったら合わせる (Linux は dotfiles の `nix/home/modules/fish.nix` の
-     abbr、Windows は dotfiles.ps1)
+     `c` (claude-selector) で打ってすぐ Enter したときの既定の引数から `--effort` を除いたもの (selector の既定は Remote Control を付けない)。
+     selector の既定のモデル・権限が変わったら合わせる (dotfiles の `nix/pkgs/claude-selector/src/choice.rs`。`c` と `cs` は Linux の
+     `nix/home/modules/fish.nix` の abbr、Windows は dotfiles.ps1 の function で、どちらも `claude-selector`)
    - **ユーザーの指示 (2026-10-20):** 子は Remote Control を off で立てる (`--remote-control` を付けない)
    - **ユーザーの決まり (2026-11-15):** 子は基本 `--no-chrome` で立て、Claude in Chrome を使わせる作業の子だけ `--chrome`
      (`pjp child new --chrome`)。新しい claude は起動直後に「Claude in Chrome extension detected」の選択画面で止まることがあり
@@ -174,7 +175,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
 
 **ユーザーの使い方の決まり (2026-11-19):** `~/.claude` が既定のアカウント。ほかのアカウントのハブは、herdr-app で worktree を
 切った後に、その端末で `claude-work`・`claude-personal` などを手で打って起こす (herdr-app の新規の menu・mod pjp-prefix で
-worktree と一緒に Claude Code を起こすキー・`c` は素の claude のまま。複数のアカウントを同時に使うため)。そのハブから立てた子が、ハブと同じアカウントになる。
+worktree と一緒に Claude Code を起こすキーは素の claude のまま。`c` (claude-selector) の既定のアカウントも素の claude。複数のアカウントを同時に使うため)。そのハブから立てた子が、ハブと同じアカウントになる。
 
 | ハブ | 子 (子のマシンで起こすもの) |
 | --- | --- |

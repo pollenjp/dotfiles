@@ -4,8 +4,8 @@
 //!
 //! 選んだものから claude に渡す引数を組み立てる (choice::Selection::args・part_args)。
 //!
-//! - 既定 (Enter 1 回) は c から `--remote-control=` を外した中身を、選ぶ画面のコマンド行の並びにしたもの
-//!   (`--effort max --model claude-opus-5-5 --dangerously-skip-permissions`)
+//! - 既定 (Enter 1 回) は `--effort high --model claude-opus-5-5 --dangerously-skip-permissions` (Remote Control は付けない)。
+//!   c (fish の abbr・bash の alias・PowerShell の function) は claude-selector なので、打ってすぐ Enter で c もこの中身で起こす
 //! - 権限の 5 つ (付けないときは何も足さない)・effort・モデル・Remote Control の 3 つ (名前なしは `--remote-control=`、名前は `=` でつなぐ)
 //! - 並びは --effort → --model → 権限 → --remote-control → cs の後ろの引数 (そのまま最後に。`-c`・質問の文・非 UTF-8 も)。
 //!   組ごとの引数 (part_args) を Part::ALL の並びにつないだものが引数になる (選ぶ画面は組ごとにコマンド行へ出す)
@@ -29,20 +29,20 @@ fn os(v: &[&str]) -> Vec<OsString> {
 }
 
 #[test]
-fn defaults_are_c_without_remote_control() {
+fn defaults_are_high_opus_skip_without_remote_control() {
     let s = Selection::default();
     assert_eq!(s.target, Target::Plain);
     assert_eq!(
         strs(&s.args(&[])),
         [
             "--effort",
-            "max",
+            "high",
             "--model",
             "claude-opus-5-5",
             "--dangerously-skip-permissions"
         ]
     );
-    assert_eq!(DEFAULT_EFFORT, "max");
+    assert_eq!(DEFAULT_EFFORT, "high");
     assert_eq!(DEFAULT_MODEL, "claude-opus-5-5");
     assert!(EFFORTS.contains(&DEFAULT_EFFORT));
     assert!(MODELS.contains(&DEFAULT_MODEL));
@@ -73,7 +73,7 @@ fn permissions() {
     // 付けない: --model の値で終わる
     assert_eq!(
         args(Permission::Ask),
-        ["--effort", "max", "--model", "claude-opus-5-5"]
+        ["--effort", "high", "--model", "claude-opus-5-5"]
     );
     assert_eq!(Permission::Ask.label(), "付けない");
     assert_eq!(Permission::Auto.label(), "--permission-mode auto");
@@ -87,7 +87,7 @@ fn order_and_extra_args() {
     let s = Selection {
         target: Target::Account("work".into()),
         permission: Permission::Plan,
-        effort: "high",
+        effort: "xhigh",
         model: "opus".into(),
         remote_control: RemoteControl::Named("作業 1".into()),
     };
@@ -96,7 +96,7 @@ fn order_and_extra_args() {
         strs(&s.args(&os(&["-c", "質問 です"]))),
         [
             "--effort",
-            "high",
+            "xhigh",
             "--model",
             "opus",
             "--permission-mode",

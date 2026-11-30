@@ -29,17 +29,14 @@ function hreload { herdr server reload-config @args }
 function hsvstop { herdr server stop @args }
 function hr { herdr --remote @args }
 
-# Claude Code。WSL の fish の abbr と bash の alias の c、herdr-app の prefix の mod (win/herdr-app/mods/pjp-prefix/main.js の
-# CLAUDE。worktree を作って Claude Code を起こす argv)、下の略語の表 ($DotfilesAbbr) の c と同じ中身にそろえる。
-# Remote Control を有効にし、権限の確認を飛ばし、effort を max、モデルを Opus 5.5 に固定して
-# claude.exe (Install-ClaudeCode が winget で入れたもの) を起動する。末尾の --remote-control に = で空の値を渡す理由は、fish.nix の同じ節に
-# 書いてある。
-function c { claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control= @args }
-
-# 組み立てる claude のコマンド行をいつも見せ、その項目 (アカウント (素の claude と claude-<名前>)・effort・モデル・権限・Remote Control) を
-# 矢印キーで選んで起こす (claude-selector.exe。runner の手順 claude-selector が nix/pkgs/claude-selector から作って
-# %LOCALAPPDATA%\dotfiles\bin に置く)。打ってすぐ Enter で c から --remote-control= を外した中身 (並びは effort → モデル → 権限で、c とは
-# 並びだけが違う) で起こし、cs の後ろの引数は組み立てた引数の後ろにそのまま付く。WSL の fish の abbr と bash の alias の cs、下の略語の表 ($DotfilesAbbr) の cs と同じ中身にそろえる。
+# Claude Code。c と cs はどちらも claude-selector.exe (runner の手順 claude-selector が nix/pkgs/claude-selector から作って
+# %LOCALAPPDATA%\dotfiles\bin に置く)。組み立てる claude のコマンド行をいつも見せ、その項目 (アカウント (素の claude と claude-<名前>)・
+# effort・モデル・権限・Remote Control) を矢印キーで選んで起こす。打ってすぐ Enter で既定のまま
+# (claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions。Remote Control は付けない) claude.exe (Install-ClaudeCode が
+# winget で入れたもの) を起こし、c・cs の後ろの引数は組み立てた引数の後ろにそのまま付く。WSL の fish の abbr と bash の alias の c・cs、
+# 下の略語の表 ($DotfilesAbbr) の c・cs と同じ中身にそろえる (以前の c のことは fish.nix の同じ節)。herdr-app の prefix の mod
+# (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、selector の既定と同じ引数で直に claude を起こす。
+function c { claude-selector @args }
 function cs { claude-selector @args }
 
 # Antigravity (agy)。WSL の fish の abbr と bash の alias の a、下の略語の表 ($DotfilesAbbr) の a と同じ中身にそろえる。
@@ -71,7 +68,7 @@ $DotfilesAbbr.Add('hst', 'herdr status')
 $DotfilesAbbr.Add('hreload', 'herdr server reload-config')
 $DotfilesAbbr.Add('hsvstop', 'herdr server stop')
 $DotfilesAbbr.Add('hr', 'herdr --remote')
-$DotfilesAbbr.Add('c', 'claude --dangerously-skip-permissions --effort max --model claude-opus-5-5 --remote-control=')
+$DotfilesAbbr.Add('c', 'claude-selector')
 $DotfilesAbbr.Add('cs', 'claude-selector')
 $DotfilesAbbr.Add('a', 'agy-git --dangerously-skip-permissions --remote-control')
 $DotfilesAbbr.Add('x', 'codex-git --dangerously-bypass-approvals-and-sandbox')
