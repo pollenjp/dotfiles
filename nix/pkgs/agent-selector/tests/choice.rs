@@ -17,7 +17,6 @@ use agent_selector::choice::{
     self, AGY_EFFORTS, Agent, CLAUDE_DEFAULT_ARGS, CLAUDE_EFFORTS, CODEX_EFFORTS, OptionKind,
     agy_spec, claude_spec, codex_spec,
 };
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[test]
@@ -147,6 +146,7 @@ fn parse_args_interprets_only_first_arg() {
 #[cfg(unix)]
 #[test]
 fn non_utf8_extra_args_pass_through() {
+    use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
     let raw = OsString::from_vec(vec![0x66, 0xff, 0x6f]);
     let cmd = parse_args([OsString::from("codex"), raw.clone()]).unwrap();
