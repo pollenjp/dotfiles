@@ -3,7 +3,7 @@
 #
 # Windows に固定した版で入れているものに、固定した版より新しい版が出ていないかを確かめて、短く知らせる。
 # 冪等。`setup.sh --update` でも毎回走る。dotfiles.wsl.windowsFiles.enable = true のマシンが対象。新しい版があれば
-# 名前ごとに 1 行と、上げるかを決める頼み方 (Claude Code に「dotfiles の Windows に固定した版を上げて」と頼む) を、setup の
+# 名前ごとに 1 行と、上げるかを決める頼み方 (コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼む) を、setup の
 # 最後の「警告のまとめ」に残す (herdr-app の新しい版には、keys.json に新しい既定のキーを足す注意も添える)。確かめられなければ
 # (gh が無い・ログインしていない・API の失敗) 1 行出して先へ進む。
 # 依存の更新の skill が読む JSON の口 (--list --json・--candidates --json) も持つ (下の「JSON の口」)。
@@ -18,7 +18,7 @@
 #
 # Windows のアプリは版を固定して入れている (win/README.md の「固定した版より新しい版の知らせ」)。新しい版が出ても、今までは
 # 各手順の ※ の行と、週 1 回の CI (猶予 30 日・7 日) でしか見えなかった。setup のたびに「新しい版がある」とだけ短く出し、
-# Claude Code に頼めば、猶予ごとの上げ先の候補を出して、上げるか (どの版か・上げないか) をユーザーに聞けるようにする。
+# コーディングエージェントに頼めば、猶予ごとの上げ先の候補を出して、上げるか (どの版か・上げないか) をユーザーに聞けるようにする。
 # 候補は、repo の拡張 (.claude/skills/pjp-dotfiles-deps/。設定の deps.toml の [[pins]] の windows) が指す JSON の口から出る。
 #
 # ## 対象
@@ -576,7 +576,7 @@ if ((${#newer_lines[@]})); then
       "  → 上げる版までの更新ノート (What's new。中身は herdrdev/herdr-app の CHANGELOG.md) で keys.json に触れた項 (「if you edited keys.json, add …」など) を探し、Windows で効くキーを win/herdr-app/keys.json に足す (dotfiles のキーと重なる既定のキーは、その既定の値を keys.defaults.json に書く。win/README.md の「固定した版を上げる」)"
     )
   fi
-  warn "Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める" \
+  warn "Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める" \
     "${newer_lines[@]}"
 elif ((${#failed[@]} == 0)); then
   echo "Windows に固定した版より新しい版は無い (見送った版を除く。確かめたもの: $(printf '%s・' "${names[@]}" | sed 's/・$//'))。"

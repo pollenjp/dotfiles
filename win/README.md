@@ -2278,7 +2278,7 @@ winget で版を固定して入れるもの (OpenSSH・herdr・Google 日本語�
 
 winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出ると `setup --update` が
-短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかは Claude Code に聞かれて決める)。
+短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
 `winget-versions` ([`.github/workflows/winget-versions.yml`](../.github/workflows/winget-versions.yml)) が
 週 1 回 (月曜の朝) と、固定した版や見送りの一覧を変える PR で確かめ、新しい版が出て 30 日たつと落ちて知らせる
@@ -2348,12 +2348,12 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
 ## 固定した版より新しい版の知らせ
 
 Windows に固定した版で入れているものに新しい版が出たら、`setup --update` の手順 `nix/scripts/bootstrap-windows-pin-updates.sh`
-(order 97) が、その旨だけを短く出す。上げるかは、Claude Code に「dotfiles の Windows に固定した版を上げて」と頼んで決める。
+(order 97) が、その旨だけを短く出す。上げるかは、コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。
 依存の更新の skill がこの repo の拡張 (`.claude/skills/pjp-dotfiles-deps/`) を読み、猶予ごと (1 日・3 日・7 日) の上げ先の候補を
 出して、上げるか (どの版か・上げないか) を聞き、選んだ版で PR を作る ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md)・[ADR 056](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/056_dep_update_repo_extension_20261115T100845JST/README.md))。
 
 ```text
-⚠️  [bootstrap-windows-pin-updates] Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
+⚠️  [bootstrap-windows-pin-updates] Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
     Windows の ntn: 0.23.28 → 0.23.29・0.23.30
     Windows の herdr-app: 0.1.13 → 0.1.14・0.1.15
     ※ herdr-app を上げるなら、新しい既定のキーも足す (dotfiles がキーを書き足した keys.json には、herdr-app を上げても新しい既定のキーが足されない)
@@ -2403,10 +2403,10 @@ dotfiles の clone と WSL の `~/dotfiles` が揃っていれば、WSL の setu
 
 ```text
 ━━ [97] pin-updates: 固定した版より新しい版が出ていないかを知らせる ━━
-!! Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
+!! Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
    Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 …
-  · [97] pin-updates          Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
+  · [97] pin-updates          Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
       ※ Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 ```
 

@@ -52,7 +52,7 @@
 # check で照合する。id と check は bash・awk・cksum だけで動く (setup は Nix を入れた直後、jq も git も無い段階でも
 # 走る)。
 #
-# 詳しくは nix/README.md「雛形が新しくなったら」と ADR 024。手順を Claude Code に任せるなら
+# 詳しくは nix/README.md「雛形が新しくなったら」と ADR 024。手順をコーディングエージェントに任せるなら
 # pjp-dotfiles-local-flake-migrate skill。
 
 set -eu -o pipefail

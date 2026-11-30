@@ -27,7 +27,7 @@
 #     確かめる。--candidates と --list --json はいつも出す
 #   - gh が無い・ログインしていないときは、確かめられないと 1 行出して exit 0 (まとめにも残す)
 #   - 見送っていない新しい版があれば、名前ごとに「<題>: <固定した版> → <新しい版>」(4 つ以上は頭と末尾と個数) を出し、
-#     警告のまとめに頼み方 (Claude Code に「dotfiles の Windows に固定した版を上げて」と頼む) を書いた見出しと続きの行で残す。
+#     警告のまとめに頼み方 (コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼む) を書いた見出しと続きの行で残す。
 #     出た日は引かない (--dates を付けない)。herdr-app と herdr-core は 1 回の呼び出しで読む
 #   - herdr-app に見送っていない新しい版があれば、警告の続きの行の末尾 (警告のまとめが長い警告の間を省いても残る所) に、keys.json の
 #     注意 (更新ノートで既定のキーが増えたかを見て win/herdr-app/keys.json に足す) を 2 行で添える。herdr-core だけ・herdr-app は見送った
@@ -249,7 +249,7 @@ state_on='{"claudeCode":true,"enable":true,"ntn":true,"typeClipboard":false,"ver
 state_off='{"claudeCode":false,"enable":false,"ntn":false,"typeClipboard":false,"version":1,"windowsHome":null}'
 state_no_extra='{"claudeCode":false,"enable":true,"ntn":false,"typeClipboard":false,"version":1,"windowsHome":"/mnt/c/Users/u"}'
 state_absent='{"enable":true,"typeClipboard":false,"version":1,"windowsHome":"/mnt/c/Users/u"}'
-heading='Windows に固定した版より新しい版があります → Claude Code に「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める'
+heading='Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める'
 # herdr-app に新しい版があるときに、警告の末尾に添える keys.json の注意 (2 行。warn が続きの行の頭に 3 つの空白を足す前の形)
 keys_note1='※ herdr-app を上げるなら、新しい既定のキーも足す (dotfiles がキーを書き足した keys.json には、herdr-app を上げても新しい既定のキーが足されない)'
 keys_note2="  → 上げる版までの更新ノート (What's new。中身は herdrdev/herdr-app の CHANGELOG.md) で keys.json に触れた項 (「if you edited keys.json, add …」など) を探し、Windows で効くキーを win/herdr-app/keys.json に足す (dotfiles のキーと重なる既定のキーは、その既定の値を keys.defaults.json に書く。win/README.md の「固定した版を上げる」)"
