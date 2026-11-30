@@ -22,7 +22,7 @@
 let
   # fetch 系の alias と関数が打つ git と、gfp の中身。何をするか・gfp に名前ではなく中身を書く理由は
   # fish.nix の同じ let に書いてある。直すときは fish.nix とそろえる。
-  gitFetch = if config.dotfiles.claude.gitViaGh.enable then "git gh" else "git";
+  gitFetch = if config.dotfiles.agents.gitViaGh.enable then "git gh" else "git";
   gfpWith = git: "${git} fetch --prune && ${git} pull";
 in
 {

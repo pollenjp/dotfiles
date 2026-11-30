@@ -5,7 +5,7 @@
 //! - `skills/`: `.claude-plugin/plugin.json` を持つ skill のみ Claude Code plugin のため junction、
 //!   それ以外は `SKILL.md`・`references/**`・`pjp-env.txt` を実体ファイルとして展開 (`@SKILL_DIR@`・条件ブロック展開)
 //! - `rules/`: `agent_render::render_markdown(..., Agent::Claude, None)` で展開してコピー
-//! - clone の場所の控えは `.local/state/dotfiles/agent-skills-private-dir` と `claude-skills-dir` の両方へ書く
+//! - clone の場所の控えは `.local/state/dotfiles/agent-skills-private-dir` のみへ書き、旧控えファイルが残っていれば削除する
 
 use super::linker::{Linker, Source};
 use super::skill_deploy;
@@ -23,10 +23,14 @@ use std::path::{Path, PathBuf};
 pub const KINDS: [&str; 2] = ["agents", "commands"];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "claude-skills.deployed.json";
-/// clone の場所の控え (新名・ホームからの相対)
-pub const STATE_FILE_NEW_REL: &str = ".local/state/dotfiles/agent-skills-private-dir";
-/// clone の場所の控え (旧名互換・ホームからの相対)
-pub const STATE_FILE_REL: &str = ".local/state/dotfiles/claude-skills-dir";
+/// clone の場所の控え (ホームからの相対。正本 1 ファイルのみ)
+pub const STATE_FILE_REL: &str = ".local/state/dotfiles/agent-skills-private-dir";
+/// 廃止した旧控えファイル (apply 時に残っていれば削除する)
+pub const LEGACY_STATE_FILES: [&str; 3] = [
+    ".local/state/dotfiles/claude-skills-dir",
+    ".local/state/dotfiles/agy-skills-dir",
+    ".local/state/dotfiles/codex-skills-dir",
+];
 
 /// 控えのファイル名が private skills repo 名として妥当か (新旧両対応)。
 pub(crate) fn is_private_skills_name(p: &Path) -> bool {
@@ -42,6 +46,16 @@ pub(crate) fn read_state_line(path: &Path) -> Option<PathBuf> {
     let text = String::from_utf8_lossy(&bytes);
     let line = text.trim_start_matches('\u{feff}').lines().next()?.trim();
     (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
+/// 前の clone の場所を新旧の控えファイルから探す (リンク移行用)。
+pub(crate) fn read_prev_clone(home: &Path, clone: &Path) -> Option<PathBuf> {
+    std::iter::once(STATE_FILE_REL)
+        .chain(LEGACY_STATE_FILES)
+        .find_map(|rel| {
+            read_state_line(&join_segments(home, rel))
+                .filter(|p| !same_path(p, clone) && is_private_skills_name(p))
+        })
 }
 
 /// `agent-skills-private` (旧 `claude-skills`) の clone を新旧両対応で解決する。
@@ -62,7 +76,7 @@ pub fn clone_dir(ctx: &Ctx) -> PathBuf {
     if old_sib.is_dir() {
         return old_sib;
     }
-    for rel in [STATE_FILE_NEW_REL, STATE_FILE_REL] {
+    for rel in std::iter::once(STATE_FILE_REL).chain(LEGACY_STATE_FILES) {
         if let Some(p) = read_state_line(&join_segments(&ctx.roots.user_profile, rel))
             && p.is_dir()
         {
@@ -80,7 +94,7 @@ impl Step for ClaudeSkills {
             id: "claude-skills",
             order: 50,
             title: "agent-skills-private (旧 claude-skills) の skill・rule などを claude 向けに展開して ~/.claude/ へ配置する",
-            gate: Gate::Tool("claudePrivateSkills"),
+            gate: Gate::AllTools(&["windowsClaudeCode", "privateSkills"]),
             ported: true,
             windows_only: true,
         }
@@ -103,13 +117,7 @@ impl Step for ClaudeSkills {
         }
         ctx.say(format!("clone: {}", clone.display()));
         let home = ctx.roots.user_profile.clone();
-        let state_file_new = join_segments(&home, STATE_FILE_NEW_REL);
-        let state_file_old = join_segments(&home, STATE_FILE_REL);
-        let prev = [&state_file_new, &state_file_old]
-            .into_iter()
-            .find_map(|f| {
-                read_state_line(f).filter(|p| !same_path(p, &clone) && is_private_skills_name(p))
-            });
+        let prev = read_prev_clone(&home, &clone);
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let records = match Records::load(&record_path) {
             Ok(r) => r,
@@ -136,9 +144,7 @@ impl Step for ClaudeSkills {
         skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &clone, &claude.join("skills"));
         sync_claude_rules(ctx, &mut w, &clone, &claude);
         w.run(ctx);
-        let s1 = sync_state_file(ctx, &mut w, &state_file_new);
-        let s2 = sync_state_file(ctx, &mut w, &state_file_old);
-        let state = super::agy_files::worse_kind(s1, s2);
+        let state = sync_clone_state_file(ctx, &mut w, &home);
         w.finish(ctx, &record_path, state)
     }
 }
@@ -262,6 +268,35 @@ pub(crate) fn sync_state_file(ctx: &mut Ctx, w: &mut Linker, path: &Path) -> Opt
     Some(kind)
 }
 
+/// clone の場所の控えを `agent-skills-private-dir` 1 ファイルに統一し、残存する旧控えファイル
+/// (`claude-skills-dir`・`agy-skills-dir`・`codex-skills-dir`) を掃除する。
+pub(crate) fn sync_clone_state_file(ctx: &mut Ctx, w: &mut Linker, home: &Path) -> Option<Kind> {
+    let state_file = join_segments(home, STATE_FILE_REL);
+    let mut state = sync_state_file(ctx, w, &state_file);
+    for rel in LEGACY_STATE_FILES {
+        let old = join_segments(home, rel);
+        if !old.exists() && !is_link(&old) {
+            continue;
+        }
+        let shown = old.display();
+        match w.mode {
+            Mode::Check => {
+                ctx.say(format!("旧控えファイルを消す (apply で): {shown}"));
+                state = super::agy_files::worse_kind(state, Some(Kind::Fix));
+            }
+            Mode::DryRun { .. } => {
+                ctx.say(format!("[dry-run] 旧控えファイルを消す: {shown}"));
+                state = super::agy_files::worse_kind(state, Some(Kind::Fix));
+            }
+            Mode::Apply { .. } => match std::fs::remove_file(&old) {
+                Ok(()) => ctx.say(format!("旧控えファイルを消しました: {shown}")),
+                Err(e) => w.fail(ctx, format!("旧控えファイル {shown} を消せない ({e})")),
+            },
+        }
+    }
+    state
+}
+
 #[cfg(test)]
 mod tests {
     //! ## 確かめること
@@ -325,12 +360,18 @@ mod tests {
             p
         }
 
-        fn state_file_new(&self) -> PathBuf {
-            join_segments(&self.t.path().join("home"), STATE_FILE_NEW_REL)
+        fn state_file(&self) -> PathBuf {
+            join_segments(&self.t.path().join("home"), STATE_FILE_REL)
         }
 
-        fn state_file_old(&self) -> PathBuf {
-            join_segments(&self.t.path().join("home"), STATE_FILE_REL)
+        fn legacy_state_file(&self, name: &str) -> PathBuf {
+            self.t
+                .path()
+                .join("home")
+                .join(".local")
+                .join("state")
+                .join("dotfiles")
+                .join(name)
         }
 
         fn run(&self, mode: Mode) -> (Vec<Outcome>, String) {
@@ -356,13 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn deploys_skills_plugins_rules_and_both_state_files() {
+    fn deploys_skills_plugins_rules_and_single_state_file() {
         let e = Env::new();
         for mode in [Mode::Check, Mode::DryRun { force: false }] {
             let (o, _) = e.run(mode);
             assert_eq!(kinds(&o), vec![Kind::Missing], "{mode:?} {o:?}");
             assert!(!e.claude("skills").exists());
-            assert!(!e.state_file_new().exists());
+            assert!(!e.state_file().exists());
         }
         let (o, out) = e.run(Mode::Apply { force: false });
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
@@ -388,16 +429,12 @@ mod tests {
         assert!(!e.claude("skills/README.md").exists());
         assert!(!e.claude("rules/README.md").exists());
 
-        // state ファイルは新旧両方書き出し
+        // state ファイルは agent-skills-private-dir 1 ファイルのみ書き出し
         let want_state = format!("{}\n", e.clone().display());
-        assert_eq!(
-            std::fs::read_to_string(e.state_file_new()).unwrap(),
-            want_state
-        );
-        assert_eq!(
-            std::fs::read_to_string(e.state_file_old()).unwrap(),
-            want_state
-        );
+        assert_eq!(std::fs::read_to_string(e.state_file()).unwrap(), want_state);
+        for old in ["claude-skills-dir", "agy-skills-dir", "codex-skills-dir"] {
+            assert!(!e.legacy_state_file(old).exists(), "{old} を作らない");
+        }
 
         let (o, _) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");

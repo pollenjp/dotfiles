@@ -30,6 +30,7 @@ state_dir="${HOME}/.local/state/dotfiles"
 skills_state_file="${state_dir}/codex-skills.json"
 base_file="${state_dir}/codex-base-skills.tsv"
 skills_deployed_file="${state_dir}/codex-skills.deployed.json"
+agy_dir_state_file="${state_dir}/agy-skills-dir"
 codex_dir_state_file="${state_dir}/codex-skills-dir"
 new_dir_state_file="${state_dir}/agent-skills-private-dir"
 old_dir_state_file="${state_dir}/claude-skills-dir"
@@ -122,7 +123,7 @@ fi
 
 private_enabled=1
 if [[ -z ${dir_arg} && -z ${AGENT_SKILLS_PRIVATE_DIR:-} && -z ${CLAUDE_SKILLS_DIR:-} && -r ${group_file} ]]; then
-  if jq -e '.tools.claudePrivateSkills == false' "${group_file}" >/dev/null 2>&1; then
+  if jq -e '(.tools.privateSkills // .tools.claudePrivateSkills) == false' "${group_file}" >/dev/null 2>&1; then
     private_enabled=0
   fi
 fi
@@ -177,20 +178,27 @@ resolve_dir() {
 dir=$(resolve_dir)
 dir=${dir%/}
 
-prev_dir=""
-if [[ -r ${codex_dir_state_file} ]]; then
-  prev_dir=$(head -n 1 "${codex_dir_state_file}")
-  prev_dir=${prev_dir%/}
-fi
+prev_dirs=()
+for _sf in "${new_dir_state_file}" "${codex_dir_state_file}" "${old_dir_state_file}"; do
+  if [[ -r ${_sf} ]]; then
+    _pd=$(head -n 1 "${_sf}")
+    _pd=${_pd%/}
+    if [[ -n ${_pd} && ${_pd} != "${dir}" ]]; then
+      prev_dirs+=("${_pd}")
+    fi
+  fi
+done
 
 is_ours() {
-  local target=$1
+  local target=$1 pd
   if [[ -n ${dir} && ${target} == "${dir}/"* ]]; then
     return 0
   fi
-  if [[ -n ${prev_dir} && ${prev_dir} != "${dir}" && ${target} == "${prev_dir}/"* ]]; then
-    return 0
-  fi
+  for pd in ${prev_dirs[@]+"${prev_dirs[@]}"}; do
+    if [[ ${target} == "${pd}/"* ]]; then
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -477,7 +485,7 @@ if [[ ! -f ${agent_render} ]]; then
 fi
 
 if [[ ${private_enabled} == 0 ]]; then
-  echo "==> private skills は無効 (claudePrivateSkills = false)"
+  echo "==> private skills は無効 (privateSkills = false)"
   sync_base_skills 0
   prune_skills 1
   write_skills_deployed
@@ -491,7 +499,10 @@ elif [[ -d ${dir} ]]; then
   note "skills: 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
   if [[ ${dry_run} == 0 ]]; then
     mkdir -p "${state_dir}"
-    printf '%s\n' "${dir}" >"${codex_dir_state_file}"
+    printf '%s\n' "${dir}" >"${new_dir_state_file}"
+    for _old in "${old_dir_state_file}" "${agy_dir_state_file}" "${codex_dir_state_file}"; do
+      [[ -e ${_old} || -L ${_old} ]] && rm -f -- "${_old}"
+    done
   fi
 else
   warn "agent-skills-private / claude-skills が見つかりません (${dir})。private な skills は同期せず続けます。" \

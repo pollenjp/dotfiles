@@ -58,8 +58,8 @@ let
         dotfiles.codex.enable = true;
         dotfiles.claude.enable = false;
         dotfiles.agy.enable = false;
-        dotfiles.claude.privateSkills.enable = true;
-        dotfiles.claude.devTracker.enable = true;
+        dotfiles.privateSkills.enable = true;
+        dotfiles.devTracker.enable = true;
         dotfiles.herdr.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
@@ -71,7 +71,7 @@ let
         dotfiles.claude.enable = true;
         dotfiles.agy.enable = true;
         dotfiles.codex.enable = true;
-        dotfiles.claude.privateSkills.enable = true;
+        dotfiles.privateSkills.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
     ];
@@ -108,7 +108,7 @@ let
         && !(minimum.programs.bash.shellAliases ? codex-selector);
     }
     {
-      name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・claude-iac-guard.json・codex-git・agent-selector が配置される";
+      name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・iac-guard.json・notion.json・codex-git・agent-selector が配置される";
       ok =
         hasFile codexOnly ".codex/AGENTS.md"
         && builtins.stringLength (agentsText codexOnly) <= 32768
@@ -116,7 +116,9 @@ let
         && lib.hasInfix "## " (agentsText codexOnly)
         && !(lib.hasInfix "<!-- @agent:" (agentsText codexOnly))
         && builtins.all (hasFile codexOnly) guardFiles
-        && hasFile codexOnly ".local/state/dotfiles/claude-iac-guard.json"
+        && hasFile codexOnly ".local/state/dotfiles/iac-guard.json"
+        && hasFile codexOnly ".local/state/dotfiles/notion.json"
+        && hasFile codexOnly ".local/state/dotfiles/heavy-jobs.json"
         && hasPkg codexOnly "codex-git"
         && hasPkg codexOnly "agent-selector";
     }
@@ -181,7 +183,7 @@ let
         && hasFile allThree ".claude/skills/pjp-nix-flake/SKILL.md"
         && hasFile allThree ".gemini/config/skills/pjp-nix-flake/SKILL.md"
         && hasFile allThree ".codex/skills/pjp-nix-flake/SKILL.md"
-        && hasFile allThree ".local/state/dotfiles/claude-iac-guard.json";
+        && hasFile allThree ".local/state/dotfiles/iac-guard.json";
     }
   ];
 

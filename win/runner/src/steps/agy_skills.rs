@@ -4,14 +4,14 @@
 //! Linux の `nix/scripts/bootstrap-agy-skills.sh` に当たる。
 
 use super::agy_files::disabled_skills;
-use super::claude_skills::{clone_dir, is_private_skills_name, read_state_line, sync_state_file};
+use super::claude_skills::{clone_dir, read_prev_clone, sync_clone_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::agent_render::{self, Agent};
-use crate::context::{Ctx, join_segments};
+use crate::context::Ctx;
 use crate::fsutil;
-use crate::link::{is_link, same_path};
+use crate::link::is_link;
 use crate::record::Records;
 use crate::report::Kind;
 use std::collections::HashSet;
@@ -21,8 +21,6 @@ use std::path::{Path, PathBuf};
 pub const KINDS: [&str; 0] = [];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "agy-skills.deployed.json";
-/// 最後に使った clone の場所の控え (ホームからの相対)
-pub const STATE_FILE_REL: &str = ".local/state/dotfiles/agy-skills-dir";
 
 /// YAML のスカラー文字列から前後の空白と外側のクォートを取り除く。
 fn unquote_yaml_scalar(s: &str) -> String {
@@ -166,7 +164,7 @@ impl Step for AgySkills {
             id: "agy-skills",
             order: 50,
             title: "agent-skills-private (旧 claude-skills) の skill を ~/.gemini/config/skills/ へ実体展開し、rules/*.md を Antigravity 形式へ変換して配置する",
-            gate: Gate::AllTools(&["windowsAgy", "claudePrivateSkills"]),
+            gate: Gate::AllTools(&["windowsAgy", "privateSkills"]),
             ported: true,
             windows_only: true,
         }
@@ -196,9 +194,7 @@ impl Step for AgySkills {
             }
         };
         let home = ctx.roots.user_profile.clone();
-        let state_file = join_segments(&home, STATE_FILE_REL);
-        let prev = read_state_line(&state_file)
-            .filter(|p| !same_path(p, &clone) && is_private_skills_name(p));
+        let prev = read_prev_clone(&home, &clone);
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let records = match Records::load(&record_path) {
             Ok(r) => r,
@@ -232,7 +228,7 @@ impl Step for AgySkills {
         let kept_rules = sync_rules(ctx, &mut w, &clone, &gemini_config);
         prune_converted_rules(ctx, &mut w, &gemini_config, &kept_rules);
         w.run(ctx);
-        let state = sync_state_file(ctx, &mut w, &state_file);
+        let state = sync_clone_state_file(ctx, &mut w, &home);
         w.finish(ctx, &record_path, state)
     }
 }
@@ -431,7 +427,7 @@ mod tests {
             (o, String::from_utf8(out).unwrap())
         };
 
-        let host = "[tools]\nwindowsAgy = true\nprivateRepos = true\nclaudePrivateSkills = true\n";
+        let host = "[tools]\nwindowsAgy = true\nprivateRepos = true\nprivateSkills = true\n";
         let (o, out) = run(Mode::Apply { force: false }, host);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
 

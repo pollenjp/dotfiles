@@ -43,7 +43,7 @@ pub const SPECS: &[ToolSkillSpec] = &[
         head: "nix/pkgs/herdr-core/claude-skill-head.md",
         skills_root: ".claude/skills",
         dir: "hc",
-        gate: Gate::Tool("windowsHerdr"),
+        gate: Gate::AllTools(&["windowsClaudeCode", "windowsHerdr"]),
         title: "hc の skill (~/.claude/skills/hc/SKILL.md) を hc --skill から作る",
     },
     ToolSkillSpec {
@@ -53,7 +53,7 @@ pub const SPECS: &[ToolSkillSpec] = &[
         head: "win/herdr-app/claude-skill-head.md",
         skills_root: ".claude/skills",
         dir: "herdr-app",
-        gate: Gate::Tool("windowsHerdr"),
+        gate: Gate::AllTools(&["windowsClaudeCode", "windowsHerdr"]),
         title: "herdr-app の skill (~/.claude/skills/herdr-app/SKILL.md) を herdr-app --skill から作る",
     },
     ToolSkillSpec {

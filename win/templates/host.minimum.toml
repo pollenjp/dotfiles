@@ -11,7 +11,8 @@ group = "minimum"
 # minimum では、runner が読む道具は全部 off。この PC で使う道具を 1 行ずつ true で足す (windowsClaudeCode = true など。名前は README の
 # 「ホストの値」)。
 # privateRepos (pollenjp の private な repo と gh のログイン) は、gh にログインできる PC でだけ true にする (bootstrap は -Private で流す)。
-# claudePrivateSkills・herdrHub・opReasonSshRelay は privateRepos が要る (privateRepos が off なのに足すと、runner が止める)。
+# privateSkills・opReasonSshRelay は privateRepos が要る (privateRepos が off なのに足すと、runner が止める)。
+# privateSkills・herdrHub は 3 エージェント (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが要る。
 # windowsOpenssh を書かなければ、Windows に初めからある OpenSSH のまま使う (固定した版に入れ替えない。入れ替えると UAC の確認が出る)。
 
 [runner]

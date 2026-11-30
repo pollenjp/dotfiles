@@ -24,10 +24,8 @@
       # Windows の OpenSSH を固定した版に入れ替える (minimum では既定で off。登録するホストは on にする)
       windowsFiles.openssh.enable = true;
     };
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-    };
+    claude.enable = true;
+    privateSkills.enable = true;
     modules = [
       {
         dotfiles.herdr.enable = true;

@@ -5,12 +5,10 @@ mkHome {
   username = "grace";
   system = "x86_64-linux";
   group = "minimum";
-  claude = {
-    devTracker.enable = true;
-    enable = true;
-    notion.profile = "work";
-    privateSkills.enable = true;
-  };
+  claude.enable = true;
+  privateSkills.enable = true;
+  devTracker.enable = true;
+  notion.profile = "work";
   modules = [
     {
       dotfiles.git.identity.enable = true;

@@ -281,9 +281,6 @@ let
       }
     ) entries;
 
-  # Notion の API キーを使うプロファイルの宣言 (notion.tokens) から、notion-tokens.json の中身と、宣言を確かめる assertions を作る
-  notionTokens = import ../../lib/notion-tokens.nix { inherit lib; };
-
   # hc (herdr-core) の agent skill。home/modules/herdr-core.nix が入れるのと同じ package の `hc --skill` から作る
   # (pkgs/herdr-core/claude-skill.nix)。herdrCore.enable でないホスト (macOS) では評価しない (package が Linux だけ)
   hcSkill = pkgs.callPackage ../../pkgs/herdr-core/claude-skill.nix {
@@ -292,15 +289,6 @@ let
 in
 
 lib.mkMerge [
-  # gitViaGh.enable の値。setup が GitHub から取るとき (bootstrap の clone / 取得と、本体の更新の fetch) に
-  # nix/scripts/ の git_github が読み、true なら gh の資格情報を先に試す (TKT-221)。setup.sh は Nix より
-  # 前にも走るので、jq を使わずに読める形 ({"enable":true} / {"enable":false}) にし、値によらず必ず書く。
-  # Claude Code を入れないホストでも setup が読むので、下の claude.enable の条件の外に置く。
-  {
-    home.file.".local/state/dotfiles/git-via-gh.json".text =
-      builtins.toJSON { enable = cfg.gitViaGh.enable; } + "\n";
-  }
-
   (lib.mkIf cfg.enable {
     # CLAUDE_CODE_SHELL は profile の bin/bash を指す。programs.bash が profile に bash を入れない
     # 設定では指す先が無くなり、Claude Code は黙って zsh を探し直すので、評価で止める。
@@ -314,21 +302,8 @@ lib.mkMerge [
         '';
       }
     ]
-    # notion.tokens の名前の形・同じ変数になる名前・item の形 (値を書けないように。止めるときの文に書いた字を出さない)
-    ++ notionTokens.assertions cfg.notion.tokens
-    # tokens の名前・label・item の形 (同じわけ)
+    # tokens の名前・label・item の形 (値を書けないように。止めるときの文に書いた字を出さない)
     ++ claudeTokens.assertions cfg.tokens;
-
-    # Dev Tracker を使うのに Notion の宛先の既定 (profile) を選んでいないマシンでは、規則に当たらない
-    # repo と repo の外で ticket.sh が「宛先が決まらない」で止まる。どの経路の switch でも気付けるよう、
-    # 評価時に警告を出す (option の値しか見ないので、宛先のキーの意味には立ち入らない)。
-    warnings = lib.optional (cfg.devTracker.enable && cfg.notion.profile == null) ''
-      dotfiles.claude.notion.profile が未設定です (Dev Tracker (dotfiles.claude.devTracker.enable) が on のマシン。設定グループ all では既定で on)。
-      規則 (routes) に当たらない repo と repo の外で、Notion へ書く skill (pjp-dev-tracker など) が止まります。
-      このホストの mkHome (dotfiles-private に登録したファイルか、~/dotfiles/flake.nix に足した tmp) に
-      claude.notion.profile = "personal"; (か "work") を書いて switch してください
-      (nix/README.md「Notion の宛先を host ごとに選ぶ」)。
-    '';
 
     home.packages = [
       claudeAccount
@@ -339,84 +314,42 @@ lib.mkMerge [
       # 常時トークンを消費するので最小限に留め、詳しい手順は下のフックに持たせている。
       #
       # 「タスク管理」の節 (pjp-dev-tracker skill を使えという指示) は
-      # INSTRUCTIONS.dev-tracker.md に分けてあり、dotfiles.claude.devTracker.enable の
+      # INSTRUCTIONS.dev-tracker.md に分けてあり、dotfiles.devTracker.enable の
       # マシンでだけ末尾に連結する。skill を隠したマシンに節だけが残ると、Claude が
       # 無い skill を探しに行ったり、skillOverrides を外そうとしたりするため。
-      #
-      # 連結は「常時部分 (末尾は改行 1 つ) + 空行 + 節」で、enable = true の出力は
-      # 分割前の CLAUDE.md とバイト単位で同じになる (verify: git show main:… と diff)。
       {
         ".claude/CLAUDE.md".text = agentRender.composeInstructions {
           target = "claude";
           headFile = agentsRoot + "/head/linux-claude.md";
           commonFile = agentsRoot + "/INSTRUCTIONS.md";
           devTrackerFile =
-            if cfg.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+            if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
         };
       }
 
       # Claude Code の skillOverrides へ流す値。
-      #
-      # skill の見え方 (自動起動するか / 一覧に出るか) は ~/.claude/settings.json の
-      # skillOverrides でしか変えられず、そのファイルは Claude Code 自身が書き換える
-      # ので Nix 管理下に置けない (フックの登録と同じ事情)。そこで望む値だけを
-      # store に置き、nix/scripts/bootstrap-claude-skill-overrides.sh が settings.json へ
-      # merge する。置き場は windows-files.json などと同じ ~/.local/state/dotfiles/。
-      #
-      # 中身は skillOverrides に merge する map そのもの。"on" は書かないのと同じだが、
-      # この key は option が正だと settings.json 側からも読めるよう、enable = true
-      # でも明示して書く。
-      #
-      # pjp-t3-hub (claude-skills の T3 Code のハブの skill) は、どのホストでもいつも "off"。
-      # Windows の T3 Code の会話だけが、T3 の Launch arguments の --settings
-      # (win/claude-code/t3/settings.json) で on にする。Linux の会話と herdr-app の会話には出さない。
-      # Windows の runner の claude-skill-overrides も同じ key と値を書く。
       {
         ".local/state/dotfiles/claude-skill-overrides.json".text =
           builtins.toJSON {
-            "pjp-dev-tracker" = if cfg.devTracker.enable then "on" else "off";
+            "pjp-dev-tracker" = if config.dotfiles.devTracker.enable then "on" else "off";
             "pjp-t3-hub" = "off";
           }
           + "\n";
       }
 
       # claude-<名前> のアカウント一覧。bootstrap-claude-accounts.sh がこれを読んで
-      # ~/.claude-<名前>/ を用意する。claude-selector も既定のアカウントの並びとして読む。
-      # 置き場は skill-overrides と同じ ~/.local/state/dotfiles/。
+      # ~/.claude-<名前>/ を用意する。agent-selector も既定のアカウントの並びとして読む。
       {
         ".local/state/dotfiles/claude-accounts.json".text = builtins.toJSON accounts + "\n";
       }
 
       # Claude のセッションに渡す env (settings.json の env)。git の設定 (GIT_CONFIG_*) と、
       # Bash tool の shell (CLAUDE_CODE_SHELL) と、plugin を https で取る印 (CLAUDE_CODE_PLUGIN_PREFER_HTTPS)。
-      #
-      # env も settings.json にしか書けないので、skill-overrides と同じく望む値だけを置き、
-      # nix/scripts/bootstrap-claude-env.sh が写す。
-      #
-      #   managed      bootstrap が面倒を見る git のキー。env にあるこのキーの組はいったん全部外し、
-      #                gitConfig を足し直す。gitViaGh.enable を false にしたとき HTTPS の組が
-      #                消えるよう、option の値によらず両方の組のキーを載せる。
-      #                使わなくなったキーも、ここからは外さずに残す (外すと settings.json に
-      #                組が残り続ける)
-      #   gitConfig    入れる組
-      #   managedVars  bootstrap が面倒を見る env の名前 (GIT_CONFIG_* 以外)。vars に無い名前は
-      #                env から消す。managed と同じく、使わなくなった名前もここからは外さない
-      #   vars         入れる env (名前 → 値)
-      #
-      # CLAUDE_CODE_PLUGIN_PREFER_HTTPS は gitViaGh.enable のときだけ vars に入れる (managedVars には
-      # いつも載せ、false にしたとき env から消えるようにする)。Claude Code は source が GitHub
-      # (owner/repo の形) の marketplace と plugin を git で取る前に、ssh -T git@github.com で鍵が通るかを
-      # 確かめる (plugin の自動更新では会話ごとに 1 回、最初の発言から最大 10 分のどこか)。WSL ではその ssh が
-      # ssh.exe を通るので、1Password の承認が出る。clone と fetch は gitConfigGh (insteadOf と gh の helper) で
-      # すでに https と gh の token を通っている (settings.json の env は Claude Code 自身が打つ git にも届く)。
-      # git を通らない確認だけが ssh を直に打つ。この env があると確認を飛ばして最初から https の URL で取るので、
-      # 取れる repo (private も) は変わらず、承認だけが出なくなる。https で取れなくても ssh には切り替えない。
-      # helper が gh なのは gitViaGh.enable のときだけなので、同じ option に結ぶ
       {
         ".local/state/dotfiles/claude-env.json".text =
           builtins.toJSON {
             managed = lib.unique (map (p: p.k) (gitConfigBase ++ gitConfigGh));
-            gitConfig = gitConfigBase ++ lib.optionals cfg.gitViaGh.enable gitConfigGh;
+            gitConfig = gitConfigBase ++ lib.optionals config.dotfiles.agents.gitViaGh.enable gitConfigGh;
             managedVars = [
               "CLAUDE_CODE_SHELL"
               "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
@@ -424,89 +357,29 @@ lib.mkMerge [
             vars = {
               CLAUDE_CODE_SHELL = claudeShell;
             }
-            // lib.optionalAttrs cfg.gitViaGh.enable {
+            // lib.optionalAttrs config.dotfiles.agents.gitViaGh.enable {
               CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1";
             };
           }
           + "\n";
       }
 
-      # footer のリンク (settings.json の footerLinksRegexes)。会話に出た Dev Tracker の
-      # チケット・PR と cc-page のページを、Claude Code の footer にクリックできるバッジとして並べる。
-      #
-      # これも settings.json にしか書けないので、skill-overrides と同じく望む値だけを置き、
-      # nix/scripts/bootstrap-claude-footer-links.sh が写す。値は option にせず files/claude/footer-links.json に
-      # 書き、cc-page の規則の @ccPagesPort@ だけをこのマシンの cc-pages の port で埋める。規則の url は
-      # 固定の origin (port を含む) で書くしかなく、port は dotfiles.ccPages.port でマシンごとに変わるため (上の ccPagesPort)。
+      # footer のリンク (settings.json の footerLinksRegexes)。
       {
         ".local/state/dotfiles/claude-footer-links.json".text = fillCcPagesPort (
           claudeRoot + "/footer-links.json"
         );
       }
 
-      # Notion へ書く skill の宛先 (プロファイル名と、このマシンだけの規則と上書き)。
-      #
-      # null / 空でも必ず書く。ファイルが無いのは「dotfiles が古い」、profile が null
-      # なのは「このマシンで選んでいない」と、resolver が見分けて案内を出せるように。
-      {
-        ".local/state/dotfiles/claude-notion.json".text =
-          builtins.toJSON {
-            inherit (cfg.notion) profile routes override;
-          }
-          + "\n";
-      }
-
-      # Notion の API キーを使うプロファイルと、その種類の宣言 (notion.tokens)。
-      #
-      # claude-notion.json とは別のファイルにする (古い resolver が知らないキーで止まらないため)。宣言が無くても
-      # {"tokens":{}} を書く。ファイルが無いのは「dotfiles が古い」と、読み手が見分けられるように。読むのは setup の
-      # bootstrap-notion-tokens.sh (~/.config/pjp/env に変数の行があるかと権限を、値を出さずに見て知らせる) と、
-      # claude-skills の棚卸しの skill。値 (token) は持たない (dotfiles-private の ADR 112)。中身の形は lib/notion-tokens.nix:
-      #
-      #   {"tokens": {"personal": {"kind": "integration", "item": null, "var": "PJP_NOTION_TOKEN_PERSONAL"}}}
-      {
-        ".local/state/dotfiles/notion-tokens.json".text = notionTokens.stateText cfg.notion.tokens;
-      }
-
-      # claude の token の置き場の宣言 (tokens)。宣言が無くても {"accounts":{}} を書く (ファイルが無いのは「dotfiles が古い」と、
-      # claude-account audit が見分けられるように)。値 (token) は持たない (dotfiles-private の ADR 123)。中身の形は lib/claude-tokens.nix:
-      #
-      #   {"accounts": {"alt": {"item": null, "label": "alt"}}}
+      # claude の token の置き場の宣言 (tokens)。宣言が無くても {"accounts":{}} を書く (dotfiles-private の ADR 123)。
       {
         ".local/state/dotfiles/claude-tokens.json".text = claudeTokens.stateText cfg.tokens;
       }
 
-      # 素の claude を token で起こす wrapper (default を宣言したホストだけ)。claude-account の script への link で、呼ばれた名前 (claude) で
-      # wrapper として動く。package に入れないわけは pkgs/claude-account/default.nix
+      # 素の claude を token で起こす wrapper (default を宣言したホストだけ)。
       (lib.mkIf bareToken {
         "${bareBinRel}/claude".source = "${claudeAccount}/bin/claude-account";
       })
-
-      # 解説動画を答えを待たずに作り始めるか (videoOffer.autoStart.enable。ADR 023)。
-      #
-      # claude-notion.json と同じく、claude-skills の skill (pjp-video-explainer-offer) に option の値を
-      # 渡す置き場で、下の hook も読む。どちらも autoStart が真偽値の true のときだけ作り始め、
-      # false・ファイルが無い・壊れているときは作る前に聞く。false でも必ず書く。
-      {
-        ".local/state/dotfiles/claude-video-offer.json".text =
-          builtins.toJSON {
-            autoStart = cfg.videoOffer.autoStart.enable;
-          }
-          + "\n";
-      }
-
-      # 重い処理の資源の上限の割合 (heavyJobs.limitPercent。ADR 043)。
-      #
-      # claude-video-offer.json と同じく、claude-skills に option の値を渡す置き場。skill pjp-heavy-jobs の
-      # scripts/limit.sh が limitPercent の割合で systemd の user slice pjp-heavy.slice に CPU とメモリの
-      # 上限を付け、包んだ重い処理をその中で流す。ファイルが無い・読めないときは 70 で縛る。既定のままでも必ず書く。
-      {
-        ".local/state/dotfiles/claude-heavy-jobs.json".text =
-          builtins.toJSON {
-            inherit (cfg.heavyJobs) limitPercent;
-          }
-          + "\n";
-      }
 
       # PreToolUse フック。Nix 管理パスを編集しようとしたときだけ介入する。
       #
@@ -557,11 +430,6 @@ lib.mkMerge [
           source = claudeRoot + "/hooks/ssh-agent-notice.sh";
           executable = true;
         };
-        ".local/state/dotfiles/claude-ssh-agent-notice.json".text =
-          builtins.toJSON {
-            inherit (cfg.sshAgentNotice) extraCommands;
-          }
-          + "\n";
       }
 
       # PreToolUse フック (matcher Bash)。public な repo へ、ほかの repo の issue・PR・commit への参照を書く
@@ -575,21 +443,14 @@ lib.mkMerge [
         };
       }
 
-      # PreToolUse フック (matcher Bash)。venv・project の外 (system・user の環境) へ入れる install (pip install・npm install -g・
-      # apt install・brew install など) と、terraform・tofu・terragrunt で実物 (資源か state) を変える操作 (apply・destroy など) を、
-      # 打つ前に止めて代わりの手を Claude に返す (claude-skills の docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md の §3.5)。
-      # IaC の分だけ iacGuard.enable で外せ、その値を claude-iac-guard.json に置いて hook が読む (無い・壊れているときは止める。
-      # false でも必ず書く)。登録は上と同じく scripts/bootstrap-claude-hook.sh。
+      # PreToolUse フック (matcher Bash)。venv・project の外 (system・user の環境) へ入れる install と、
+      # terraform・tofu・terragrunt で実物 (資源か state) を変える操作を打つ前に止める。
+      # 状態ファイル (~/.local/state/dotfiles/iac-guard.json) は home/modules/agents.nix が書き出す。
       {
         ".claude/hooks/install-iac-guard.sh" = {
           source = claudeRoot + "/hooks/install-iac-guard.sh";
           executable = true;
         };
-        ".local/state/dotfiles/claude-iac-guard.json".text =
-          builtins.toJSON {
-            enable = cfg.iacGuard.enable;
-          }
-          + "\n";
       }
 
       # PreToolUse フック (matcher Write|Edit|MultiEdit|NotebookEdit)。public な dotfiles の docs/ に書こうとしたら止め、
@@ -714,7 +575,7 @@ lib.mkMerge [
       (linkEntries "commands")
 
       # ハブと子の土台の skill (上の gatedSkills・claudeBaseSkills)。agent-skills-private を使わないホストは、ここで配置する
-      (lib.mkIf (!cfg.privateSkills.enable) (
+      (lib.mkIf (!config.dotfiles.privateSkills.enable) (
         agentRender.buildPublicSkills {
           target = "claude";
           destPrefix = ".claude/skills";
@@ -724,7 +585,7 @@ lib.mkMerge [
       ))
       # agent-skills-private を使うホストは、名前と store のパスを書くだけにする (配置は bootstrap-claude-skills.sh。表が空でも書き、外した
       # 名前の土台の skill を外させる)。確かめるのは tests/claude-hub-skills.nix (flake の checks)
-      (lib.mkIf cfg.privateSkills.enable {
+      (lib.mkIf config.dotfiles.privateSkills.enable {
         ".local/state/dotfiles/claude-base-skills.tsv".text = lib.concatMapStrings (
           name: "${name}\t${skillsDir + "/${name}"}\n"
         ) claudeBaseSkills;

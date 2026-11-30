@@ -45,11 +45,11 @@ let
       onePassword.enable = true;
       modules = [
         {
-          # Dev Tracker の skill は claude-skills (Claude Code の道具) にある。どちらも minimum に入らないので足す
+          # Dev Tracker の skill は agent-skills-private にある。どちらも minimum に入らないので足す
           dotfiles.claude.enable = true;
-          dotfiles.claude.privateSkills.enable = true;
-          dotfiles.claude.devTracker.enable = true;
-          dotfiles.claude.notion.profile = "work";
+          dotfiles.privateSkills.enable = true;
+          dotfiles.devTracker.enable = true;
+          dotfiles.notion.profile = "work";
           dotfiles.ccPages.port = port;
         }
       ];
@@ -75,7 +75,7 @@ let
       windowsFiles.enable = true;
     };
     onePassword.enable = true;
-    claude.devTracker.enable = false;
+    devTracker.enable = false;
   };
   daveValues = draft.collect dave.options.dotfiles;
   daveText = draft.render {
@@ -90,12 +90,10 @@ let
     username = "grace";
     system = hostSystem;
     group = "minimum";
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-      devTracker.enable = true;
-      notion.profile = "work";
-    };
+    claude.enable = true;
+    privateSkills.enable = true;
+    devTracker.enable = true;
+    notion.profile = "work";
     modules = [
       {
         dotfiles.ntn.enable = true;
@@ -118,7 +116,7 @@ let
       enable = true;
       windowsUserName = "erin";
     };
-    claude.devTracker.enable = false;
+    devTracker.enable = false;
     modules = [ { dotfiles.wsl.onePassword.enable = true; } ];
   };
   erinPaths = map (v: lib.concatStringsSep "." v.path) (draft.collect erin.options.dotfiles);
@@ -130,7 +128,6 @@ let
     values = [
       {
         path = [
-          "claude"
           "notion"
           "profile"
         ];
@@ -145,11 +142,11 @@ let
       ok =
         map (v: lib.concatStringsSep "." v.path) carolValues == [
           "ccPages.port"
-          "claude.devTracker.enable"
           "claude.enable"
-          "claude.notion.profile"
-          "claude.privateSkills.enable"
+          "devTracker.enable"
+          "notion.profile"
           "onePassword.enable"
+          "privateSkills.enable"
         ];
     }
     {
@@ -168,7 +165,6 @@ let
       name = "collect は既定と同じ値を明示した option (devTracker.enable = false) も集める";
       ok = builtins.elem {
         path = [
-          "claude"
           "devTracker"
           "enable"
         ];
@@ -218,8 +214,7 @@ let
     {
       name = "字句にできない値 (関数) は値を書かずに TODO の行にする";
       ok =
-        lib.hasInfix "# TODO: dotfiles.claude.notion.profile" todoText
-        && !(lib.hasInfix "profile =" todoText);
+        lib.hasInfix "# TODO: dotfiles.notion.profile" todoText && !(lib.hasInfix "profile =" todoText);
     }
   ];
 

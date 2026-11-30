@@ -22,23 +22,33 @@
 
 let
   configWith =
-    claude:
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
+        privateSkills.enable = true;
+      }
+      // args
+    )).config;
+
+  byDefault = configWith { };
+  off = configWith { agents.iacGuard.enable = false; };
+  offLegacy =
     (mkHome {
       username = "tester";
       inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
       claude = {
         enable = true;
         privateSkills.enable = true;
-      }
-      // claude;
+        iacGuard.enable = false;
+      };
     }).config;
 
-  byDefault = configWith { };
-  off = configWith { iacGuard.enable = false; };
-
   hook = cfg: cfg.home.file.".claude/hooks/install-iac-guard.sh" or null;
-  state = cfg: cfg.home.file.".local/state/dotfiles/claude-iac-guard.json".text;
+  state = cfg: cfg.home.file.".local/state/dotfiles/iac-guard.json".text;
 
   placed =
     cfg:
@@ -53,22 +63,22 @@ let
     }
     {
       name = "iacGuard.enable の既定は true";
-      ok = byDefault.dotfiles.claude.iacGuard.enable;
+      ok = byDefault.dotfiles.agents.iacGuard.enable;
     }
     {
-      name = "mkHome の claude 引数で iacGuard.enable = false を渡せる";
-      ok = !off.dotfiles.claude.iacGuard.enable;
+      name = "mkHome の agents 引数 (および旧 claude 引数) で iacGuard.enable = false を渡せる";
+      ok = !off.dotfiles.agents.iacGuard.enable && !offLegacy.dotfiles.agents.iacGuard.enable;
     }
     {
-      name = "既定の claude-iac-guard.json は enable が true";
+      name = "既定の iac-guard.json は enable が true";
       ok = builtins.fromJSON (state byDefault) == { enable = true; };
     }
     {
-      name = "iacGuard.enable = false の claude-iac-guard.json は enable が false";
+      name = "iacGuard.enable = false の iac-guard.json は enable が false";
       ok = builtins.fromJSON (state off) == { enable = false; };
     }
     {
-      name = "claude-iac-guard.json は改行で終わる";
+      name = "iac-guard.json は改行で終わる";
       ok = lib.hasSuffix "\n" (state byDefault) && lib.hasSuffix "\n" (state off);
     }
     {

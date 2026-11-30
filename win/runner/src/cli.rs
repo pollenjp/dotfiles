@@ -1261,11 +1261,11 @@ mod tests {
             assert!(!w.dst().exists());
         }
 
-        /// 受け持ちが WSL のホストでも、Windows にしか無い手順 (claude-notion) は apply が書き、WSL と同じ手順 (files) は流さない
+        /// 受け持ちが WSL のホストでも、Windows にしか無い手順 (notion) は apply が書き、WSL と同じ手順 (files) は流さない
         #[test]
         fn wsl_host_applies_windows_only_steps() {
             let w = World::new(Some(
-                "[tools]\nwindowsClaudeCode = true\n[claude.notion]\nprofile = \"personal\"\n",
+                "[tools]\nwindowsClaudeCode = true\n[notion]\nprofile = \"personal\"\n",
             ));
             let notion =
                 w.t.path()
@@ -1273,13 +1273,13 @@ mod tests {
                     .join(".local")
                     .join("state")
                     .join("dotfiles")
-                    .join("claude-notion.json");
-            let (code, out, _) = w.run(&["apply", "--dry-run", "--steps", "files,claude-notion"]);
+                    .join("notion.json");
+            let (code, out, _) = w.run(&["apply", "--dry-run", "--steps", "files,notion"]);
             assert_eq!(code, 3, "{out}");
             assert!(out.contains("※ 本番の apply は、受け持ちが WSL の setup なので Windows にしか無い手順だけを流す"), "{out}");
             assert!(!notion.exists());
 
-            let (code, out, _) = w.run(&["apply", "--steps", "files,claude-notion"]);
+            let (code, out, _) = w.run(&["apply", "--steps", "files,notion"]);
             assert_eq!(code, 0, "{out}");
             assert!(out.contains("受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)"), "{out}");
             assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-files.sh が流す)"), "{out}");
@@ -1426,10 +1426,8 @@ mod tests {
                     .count()
             };
 
-            let (code, out, _) = w.run_with(
-                &sys,
-                &["apply", "--steps", "claude-notion,powershell-profile"],
-            );
+            let (code, out, _) =
+                w.run_with(&sys, &["apply", "--steps", "notion,powershell-profile"]);
             assert_eq!(code, 0, "{out}");
             assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-powershell-profile.sh が流す)"), "{out}");
             assert!(!profile.exists());

@@ -252,13 +252,16 @@ echo "==> claude (役割分担の例外)"
 group_state="${HOME}/.local/state/dotfiles/group.json"
 # group.json の tools.<$1> が on なら 0 (入れる)。ファイル・欄が無い・読めないときの既定は $2 (既定 true。新しい道具の agy は false)
 tool_wanted() {
-  local key=$1 def=${2:-true} v
+  local key=$1 def=${2:-true} fallback=${3:-} v
   if [[ ! -r ${group_state} ]] || ! command -v jq &>/dev/null; then
     [[ ${def} == true ]]
     return
   fi
-  v=$(jq -r --arg k "${key}" --arg d "${def}" 'if (.tools | type) == "object" and (.tools | has($k)) then .tools[$k] | tostring else $d end' \
-    "${group_state}" 2>/dev/null) || {
+  v=$(jq -r --arg k "${key}" --arg fb "${fallback}" --arg d "${def}" '
+    if (.tools | type) == "object" and (.tools | has($k)) then .tools[$k] | tostring
+    elif $fb != "" and (.tools | type) == "object" and (.tools | has($fb)) then .tools[$fb] | tostring
+    else $d end
+  ' "${group_state}" 2>/dev/null) || {
     [[ ${def} == true ]]
     return
   }
@@ -311,7 +314,7 @@ else
   fi
 fi
 
-echo "==> rust (rustup。claude-skills の Rust の道具のため。dotfiles.claude.privateSkills.enable のホストだけ)"
+echo "==> rust (rustup。agent-skills-private の Rust の道具のため。dotfiles.privateSkills.enable のホストだけ)"
 # claude-skills は script を Rust に移している (claude-skills の docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md の
 # §6.5・§9)。道具の入口の shim の pjp (bootstrap-pjp.sh が入れる) と、pjp が打つ cargo は rustup が要る。言語のランタイムなので
 # mise で入れる (ADR 001 の決定 6)。mise の rust (core:rust) は、rustup が無ければ sh.rustup.rs の rustup-init で ~/.cargo に
@@ -330,7 +333,7 @@ echo "==> rust (rustup。claude-skills の Rust の道具のため。dotfiles.cl
 #
 # 入れられなくても止めない (警告して続ける)。止めると後ろの bootstrap が走らない。rustup が無いマシンでも、bootstrap-pjp.sh と
 # claude-skills の shim (pjp-skills) は claude-skills の nix の devShell の rustup で作れる。
-if tool_wanted claudePrivateSkills; then
+if tool_wanted privateSkills true claudePrivateSkills; then
   if [[ $(mise settings get idiomatic_version_file_enable_tools 2>/dev/null) =~ \"rust\" ]]; then
     echo "  idiomatic_version_file_enable_tools に rust はもうある (repo の rust-toolchain.toml を mise が読む)"
   elif ! mise settings add idiomatic_version_file_enable_tools rust; then
@@ -342,7 +345,7 @@ if tool_wanted claudePrivateSkills; then
       "claude-skills の Rust の道具は、nix の devShell の rustup で作ります (bootstrap-pjp.sh)。次の ~/dotfiles/setup --update で入れ直します。"
   fi
 else
-  echo "  入れない (dotfiles.claude.privateSkills.enable = false。設定グループ)"
+  echo "  入れない (dotfiles.privateSkills.enable = false。設定グループ)"
   if global_tools_has rust; then
     echo "  前に入れた rust が ~/.config/mise/config.toml の [tools] に残っています (消さない)。外すなら: mise unuse -g rust"
   fi

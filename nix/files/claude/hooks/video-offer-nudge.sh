@@ -9,8 +9,8 @@
 #
 # ## 聞くか、作り始めるか
 #
-# dotfiles が置く ~/.local/state/dotfiles/claude-video-offer.json (dotfiles.claude.videoOffer.autoStart.enable。
-# ADR 023) の autoStart が真偽値の true のときだけ、「解説動画の短尺を裏で作り始めること」と知らせる。
+# dotfiles が置く ~/.local/state/dotfiles/video-offer.json (dotfiles.agents.videoOffer.autoStart.enable。
+# 旧名 claude-video-offer.json へもフォールバック。ADR 023) の autoStart が真偽値の true のときだけ、「解説動画の短尺を裏で作り始めること」と知らせる。
 # false・ファイルが無い・壊れているときは「解説動画を作るかを聞くこと」と知らせる。skill も同じファイルを読む。
 #
 # ## 知らせる場面
@@ -118,7 +118,11 @@ esac
 
 # 真偽値の true のときだけ作り始める。jq -e の終了コードで決めるので、false・読めない・空・壊れている
 # (true の後ろのゴミを含む)・別の型はどれも 0 以外になり、聞く側になる
-if jq -e '.autoStart == true' "${HOME}/.local/state/dotfiles/claude-video-offer.json" &>/dev/null; then
+video_offer_state="${HOME}/.local/state/dotfiles/video-offer.json"
+if [[ ! -f ${video_offer_state} ]]; then
+  video_offer_state="${HOME}/.local/state/dotfiles/claude-video-offer.json"
+fi
+if jq -e '.autoStart == true' "${video_offer_state}" &>/dev/null; then
   act="解説動画の短尺を裏で作り始めること"
 else
   act="解説動画を作るかを聞くこと"

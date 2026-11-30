@@ -96,19 +96,25 @@ fn git_config_matches_claude_nix() {
     );
 }
 
-/// claude-notion.json の中身が、Linux の claude.nix が sandbox のホストに書くものと同じ (同じ profile のとき)
+/// notion.json の中身が、Linux の agents.nix が sandbox のホストに書くものと同じ (同じ profile のとき)
 #[test]
 fn notion_json_matches_claude_nix() {
     if !nix_available() {
         return;
     }
-    let linux = sandbox_file("claude-notion.json");
+    let linux = sandbox_file("notion.json");
     let v: serde_json::Value = serde_json::from_str(&linux).unwrap();
     let toml_text = match v["profile"].as_str() {
-        Some(p) => format!("[claude.notion]\nprofile = \"{p}\"\n"),
+        Some(p) => format!("[notion]\nprofile = \"{p}\"\n"),
         None => String::new(),
     };
     assert_eq!(runner_json(&toml_text), linux);
+    // 後方互換の [claude.notion] でも同じ JSON になる
+    let legacy_toml = match v["profile"].as_str() {
+        Some(p) => format!("[claude.notion]\nprofile = \"{p}\"\n"),
+        None => String::new(),
+    };
+    assert_eq!(runner_json(&legacy_toml), linux);
 }
 
 /// 既定のアカウントの名前が、Linux の claude.nix の accounts (claude-accounts.json) と同じ並び

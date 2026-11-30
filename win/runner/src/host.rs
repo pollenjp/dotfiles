@@ -290,10 +290,15 @@ fn toml_to_json(v: &toml::Value, where_: &str) -> Result<serde_json::Value, Stri
     })
 }
 
-/// `[claude]` の表を読む (書けるのは `[claude.notion]` と `[claude.tokens]`)。
-fn parse_claude(v: &toml::Value) -> Result<(NotionValues, BTreeMap<String, ClaudeToken>), String> {
+/// `[claude]` の表を読む (書けるのは `[claude.tokens]` と旧名互換の `[claude.notion]`)。
+fn parse_claude(
+    v: &toml::Value,
+) -> Result<(Option<NotionValues>, BTreeMap<String, ClaudeToken>), String> {
     let toml::Value::Table(claude) = v else {
-        return Err("claude は [claude.notion]・[claude.tokens] の表で書いてください".to_string());
+        return Err(
+            "claude は [claude.tokens] (または旧名 [claude.notion]) の表で書いてください"
+                .to_string(),
+        );
     };
     let unknown: Vec<&str> = claude
         .keys()
@@ -302,7 +307,7 @@ fn parse_claude(v: &toml::Value) -> Result<(NotionValues, BTreeMap<String, Claud
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[claude] に知らないキーがあります: {} (書けるのは [claude.notion]・[claude.tokens])",
+            "[claude] に知らないキーがあります: {} (書けるのは [claude.tokens]・旧名 [claude.notion])",
             shown_keys(&unknown)
         ));
     }
@@ -317,8 +322,8 @@ fn parse_claude(v: &toml::Value) -> Result<(NotionValues, BTreeMap<String, Claud
         }
     };
     let notion = match claude.get("notion") {
-        None => NotionValues::default(),
-        Some(n) => parse_notion(n)?,
+        None => None,
+        Some(n) => Some(parse_notion(n, "claude.notion")?),
     };
     Ok((notion, tokens))
 }
@@ -377,10 +382,10 @@ fn parse_claude_tokens(t: &toml::Table) -> Result<BTreeMap<String, ClaudeToken>,
     Ok(out)
 }
 
-/// `[claude.notion]` の表を読む。
-fn parse_notion(notion: &toml::Value) -> Result<NotionValues, String> {
+/// `[notion]` (または旧名互換の `[claude.notion]`) の表を読む。`section` は `"notion"` か `"claude.notion"`。
+fn parse_notion(notion: &toml::Value, section: &str) -> Result<NotionValues, String> {
     let toml::Value::Table(notion) = notion else {
-        return Err("[claude] の notion は [claude.notion] の表で書いてください".to_string());
+        return Err(format!("{section} は [{section}] の表で書いてください"));
     };
     let unknown: Vec<&str> = notion
         .keys()
@@ -389,7 +394,7 @@ fn parse_notion(notion: &toml::Value) -> Result<NotionValues, String> {
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[claude.notion] に知らないキーがあります: {} (書けるのは profile・routes・override・tokens)",
+            "[{section}] に知らないキーがあります: {} (書けるのは profile・routes・override・tokens)",
             unknown.join(", ")
         ));
     }
@@ -402,7 +407,7 @@ fn parse_notion(notion: &toml::Value) -> Result<NotionValues, String> {
                 other => format!("{other:?}"),
             };
             return Err(format!(
-                "[claude.notion] の profile は、英小文字・数字で始まり英小文字・数字・- と _ だけの名前 (profiles.toml のプロファイルの名前) で書いてください: {shown}"
+                "[{section}] の profile は、英小文字・数字で始まり英小文字・数字・- と _ だけの名前 (profiles.toml のプロファイルの名前) で書いてください: {shown}"
             ));
         }
     };
@@ -413,40 +418,39 @@ fn parse_notion(notion: &toml::Value) -> Result<NotionValues, String> {
             for (k, v) in t {
                 let Some(s) = v.as_str() else {
                     return Err(format!(
-                        "[claude.notion] の routes の {k} は文字列 (プロファイルの名前) で書いてください"
+                        "[{section}] の routes の {k} は文字列 (プロファイルの名前) で書いてください"
                     ));
                 };
                 routes.insert(k.clone(), s.to_string());
             }
         }
         Some(_) => {
-            return Err(
-                "[claude.notion] の routes は表で書いてください ({ \"owner/*\" = \"<プロファイル>\" })"
-                    .to_string(),
-            );
+            return Err(format!(
+                "[{section}] の routes は表で書いてください ({{ \"owner/*\" = \"<プロファイル>\" }})"
+            ));
         }
     }
     let overrides = match notion.get("override") {
         None => serde_json::Map::new(),
-        Some(v @ toml::Value::Table(_)) => match toml_to_json(v, "[claude.notion] の override")? {
-            serde_json::Value::Object(m) => m,
-            _ => unreachable!("表は object に写る"),
-        },
+        Some(v @ toml::Value::Table(_)) => {
+            match toml_to_json(v, &format!("[{section}] の override"))? {
+                serde_json::Value::Object(m) => m,
+                _ => unreachable!("表は object に写る"),
+            }
+        }
         Some(_) => {
-            return Err(
-                "[claude.notion] の override は表で書いてください ([claude.notion.override.<プロファイル>])"
-                    .to_string(),
-            );
+            return Err(format!(
+                "[{section}] の override は表で書いてください ([{section}.override.<プロファイル>])"
+            ));
         }
     };
     let tokens = match notion.get("tokens") {
         None => BTreeMap::new(),
-        Some(toml::Value::Table(t)) => parse_tokens(t)?,
+        Some(toml::Value::Table(t)) => parse_tokens(t, &format!("{section}.tokens"))?,
         Some(_) => {
-            return Err(
-                "[claude.notion] の tokens は表で書いてください ([claude.notion.tokens.<プロファイル>])"
-                    .to_string(),
-            );
+            return Err(format!(
+                "[{section}] の tokens は表で書いてください ([{section}.tokens.<プロファイル>])"
+            ));
         }
     };
     Ok(NotionValues {
@@ -457,9 +461,9 @@ fn parse_notion(notion: &toml::Value) -> Result<NotionValues, String> {
     })
 }
 
-/// `[claude.notion.tokens]` を読む (Linux の nix/lib/notion-tokens.nix の assertions と同じ見方)。止める文に `kind` と `item` の字を出さない
-/// (token の値を書いてしまったときに、端末やログへ値が出ないように。名前とキーの名前だけを出す)。
-fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String> {
+/// `[notion.tokens]` (または旧名互換の `[claude.notion.tokens]`) を読む (Linux の nix/lib/notion-tokens.nix の assertions と同じ見方)。
+/// 止める文に `kind` と `item` の字を出さない (token の値を書いてしまったときに、端末やログへ値が出ないように。名前とキーの名前だけを出す)。
+fn parse_tokens(t: &toml::Table, section: &str) -> Result<BTreeMap<String, NotionToken>, String> {
     // 名前の形 (profiles.toml の名前と同じ)。変数名と ~/.config/pjp/env の行が壊れる
     let bad: Vec<String> = t
         .keys()
@@ -468,7 +472,7 @@ fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String
         .collect();
     if !bad.is_empty() {
         return Err(format!(
-            "[claude.notion.tokens] のキー (プロファイルの名前) が profiles.toml の名前の形ではありません: {}。英小文字か数字で始め、英小文字・数字・- と _ だけにしてください (変数名 PJP_NOTION_TOKEN_<名前> を作るため)",
+            "[{section}] のキー (プロファイルの名前) が profiles.toml の名前の形ではありません: {}。英小文字か数字で始め、英小文字・数字・- と _ だけにしてください (変数名 PJP_NOTION_TOKEN_<名前> を作るため)",
             bad.join(" ")
         ));
     }
@@ -484,7 +488,7 @@ fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String
         .collect();
     if !same.is_empty() {
         return Err(format!(
-            "[claude.notion.tokens] の次の名前は、同じ変数になります (- は _ に読み替える): {}。どれか 1 つにしてください",
+            "[{section}] の次の名前は、同じ変数になります (- は _ に読み替える): {}。どれか 1 つにしてください",
             same.join("; ")
         ));
     }
@@ -492,7 +496,7 @@ fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String
     for (name, v) in t {
         let toml::Value::Table(e) = v else {
             return Err(format!(
-                "[claude.notion.tokens] の {name} は表で書いてください ([claude.notion.tokens.{name}] に kind と item)"
+                "[{section}] の {name} は表で書いてください ([{section}.{name}] に kind と item)"
             ));
         };
         let unknown: Vec<&str> = e
@@ -502,21 +506,21 @@ fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String
             .collect();
         if !unknown.is_empty() {
             return Err(format!(
-                "[claude.notion.tokens.{name}] に知らないキーがあります: {} (書けるのは kind・item)",
+                "[{section}.{name}] に知らないキーがあります: {} (書けるのは kind・item)",
                 unknown.join(", ")
             ));
         }
         let kind = match e.get("kind") {
             None => {
                 return Err(format!(
-                    "[claude.notion.tokens.{name}] の kind を書いてください (\"integration\" か \"personal\")"
+                    "[{section}.{name}] の kind を書いてください (\"integration\" か \"personal\")"
                 ));
             }
             Some(toml::Value::String(s)) if s == "integration" => TokenKind::Integration,
             Some(toml::Value::String(s)) if s == "personal" => TokenKind::Personal,
             Some(_) => {
                 return Err(format!(
-                    "[claude.notion.tokens.{name}] の kind は \"integration\" か \"personal\" で書いてください (書いた字は出しません)"
+                    "[{section}.{name}] の kind は \"integration\" か \"personal\" で書いてください (書いた字は出しません)"
                 ));
             }
         };
@@ -525,13 +529,20 @@ fn parse_tokens(t: &toml::Table) -> Result<BTreeMap<String, NotionToken>, String
             Some(toml::Value::String(s)) if item_ref_ok(s) => Some(s.clone()),
             Some(_) => {
                 return Err(format!(
-                    "[claude.notion.tokens.{name}] の item が、欄まで書いた 1Password の参照 (op://<vault の ID>/<項目の ID>/<欄の ID>。セクションがあれば op://<vault>/<項目>/<セクション>/<欄>) の形ではありません (書いた字は出しません)。pjp-op-ref が出す ID の形の参照を書くか、分かるまで item を書かないでください。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
+                    "[{section}.{name}] の item が、欄まで書いた 1Password の参照 (op://<vault の ID>/<項目の ID>/<欄の ID>。セクションがあれば op://<vault>/<項目>/<セクション>/<欄>) の形ではありません (書いた字は出しません)。pjp-op-ref が出す ID の形の参照を書くか、分かるまで item を書かないでください。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
                 ));
             }
         };
         out.insert(name.clone(), NotionToken { kind, item });
     }
     Ok(out)
+}
+
+/// runner の「いずれか 1 つ以上が on」の止める条件 1 組 (`groups.json` の `requiresAny`)。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RequiresAny {
+    tools: Vec<String>,
+    why: String,
 }
 
 /// `groups.json` の中身 (グループごとの道具の switch の既定・runner の止める条件・skill の依存)。
@@ -543,6 +554,8 @@ pub struct Groups {
     requires: BTreeMap<String, Vec<String>>,
     /// 同じ組のわけ (道具 → 要る道具 → わけ)。止める文に添える (無い組は添えない)
     requires_why: BTreeMap<String, BTreeMap<String, String>>,
+    /// runner の「いずれか 1 つ以上が on」の止める条件 (道具 → 組の並び。`nix/lib/groups.nix` の runnerDepsAny)
+    requires_any: BTreeMap<String, Vec<RequiresAny>>,
     /// skill の依存 (skill → Windows で要る道具の並び。`nix/lib/groups.nix` の skills の windows)
     skills: BTreeMap<String, Vec<String>>,
 }
@@ -568,8 +581,8 @@ impl Groups {
             )
         };
         let v: serde_json::Value = serde_json::from_str(text).map_err(|e| bad(&e.to_string()))?;
-        if v["version"] != 3 {
-            return Err(bad("version が 3 でない"));
+        if v["version"] != 4 {
+            return Err(bad("version が 4 でない"));
         }
         let default = v["default"]
             .as_str()
@@ -632,6 +645,43 @@ impl Groups {
             }
             requires_why.insert(tool.clone(), m);
         }
+        let mut requires_any = BTreeMap::new();
+        for (tool, entries) in v["requiresAny"]
+            .as_object()
+            .ok_or_else(|| bad("requiresAny が無い"))?
+        {
+            if !known(tool) {
+                return Err(bad(&format!(
+                    "requiresAny.{tool} の道具 {tool} が groups の tools に無い"
+                )));
+            }
+            let arr = entries
+                .as_array()
+                .ok_or_else(|| bad(&format!("requiresAny.{tool} が配列でない")))?;
+            let mut parsed = Vec::new();
+            for (i, entry) in arr.iter().enumerate() {
+                let tools = string_list(&entry["tools"]).ok_or_else(|| {
+                    bad(&format!(
+                        "requiresAny.{tool}[{i}].tools が文字列の配列でない"
+                    ))
+                })?;
+                if tools.is_empty() {
+                    return Err(bad(&format!("requiresAny.{tool}[{i}].tools が空")));
+                }
+                if let Some(k) = tools.iter().find(|k| !known(k)) {
+                    return Err(bad(&format!(
+                        "requiresAny.{tool}[{i}].tools の道具 {k} が groups の tools に無い"
+                    )));
+                }
+                let why = entry["why"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| bad(&format!("requiresAny.{tool}[{i}].why が空か文字列でない")))?
+                    .to_string();
+                parsed.push(RequiresAny { tools, why });
+            }
+            requires_any.insert(tool.clone(), parsed);
+        }
         let mut skills = BTreeMap::new();
         for (name, s) in v["skills"]
             .as_object()
@@ -651,6 +701,7 @@ impl Groups {
             groups,
             requires,
             requires_why,
+            requires_any,
             skills,
         })
     }
@@ -795,8 +846,8 @@ const REMOVED_GROUPS: [&str; 3] = ["personal", "company", "client"];
 /// 流さず、手順 bootstrap は `-Private` を付けずに確かめる (ADR 111)
 pub const PRIVATE_REPOS: &str = "privateRepos";
 
-/// on の道具の要る道具 (`groups.json` の requires) が off なら、その誤りの文 (要る道具ごとに 1 つ。要る道具の名前の順。無ければ空)。黙って手順を
-/// 飛ばさず、ホストの値を読むときに止める。privateRepos の文は bootstrap の `-Private` を案内する
+/// on の道具の要る道具 (`groups.json` の requires・requiresAny) が off なら、その誤りの文 (要る道具ごとに 1 つ。無ければ空)。
+/// 黙って手順を飛ばさず、ホストの値を読むときに止める。privateRepos の文は bootstrap の `-Private` を案内する
 fn requires_errors(h: &HostValues) -> Vec<String> {
     let mut by_req: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (tool, reqs) in &h.groups.requires {
@@ -811,7 +862,7 @@ fn requires_errors(h: &HostValues) -> Vec<String> {
             by_req.entry(req.as_str()).or_default().push(shown);
         }
     }
-    by_req
+    let mut errors: Vec<String> = by_req
         .into_iter()
         .map(|(req, on)| {
             let origin = h.tool_origin(req);
@@ -826,7 +877,22 @@ fn requires_errors(h: &HostValues) -> Vec<String> {
                 )
             }
         })
-        .collect()
+        .collect();
+    for (tool, any_groups) in &h.groups.requires_any {
+        if !h.tool(tool) {
+            continue;
+        }
+        for req in any_groups {
+            if !req.tools.iter().any(|r| h.tool(r)) {
+                let joined = req.tools.join("・");
+                errors.push(format!(
+                    "[tools] {joined} がすべて off なのに、そのいずれかを要る道具が on です: {tool} ({})。[tools] に {joined} のいずれかを true で書くか、{tool} を false にしてください (dotfiles の win/README.md の「ホストの値」)",
+                    req.why
+                ));
+            }
+        }
+    }
+    errors
 }
 
 /// op-reason の SSH の中継のモード (`op-reason.exe --ssh-agent --mode` の値。先頭が書かなかったときの既定)
@@ -1229,14 +1295,14 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
         .map(String::as_str)
         .filter(|k| {
             ![
-                "group", "tools", "runner", "opReason", "sshd", "t3Code", "claude",
+                "group", "tools", "runner", "opReason", "sshd", "t3Code", "notion", "claude",
             ]
             .contains(k)
         })
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[claude.notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1265,8 +1331,12 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
     match t.get("tools") {
         None => {}
         Some(toml::Value::Table(tools)) => {
+            // 後方互換: claudePrivateSkills は privateSkills の旧名エイリアスとして受理する
+            let mut private_skills_new: Option<bool> = None;
+            let mut private_skills_old: Option<bool> = None;
             for (k, v) in tools {
-                if !groups.knows_tool(k) {
+                let is_legacy_private_skills = k == "claudePrivateSkills";
+                if !is_legacy_private_skills && !groups.knows_tool(k) {
                     return Err(fail(format!(
                         "[tools] に知らない道具があります: {k} (書けるのは win/runner/groups.json の tools の名前)"
                     )));
@@ -1276,7 +1346,25 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
                         "[tools] の {k} は true か false で書いてください"
                     )));
                 };
-                overrides.insert(k.clone(), b);
+                if k == "privateSkills" {
+                    private_skills_new = Some(b);
+                    overrides.insert("privateSkills".to_string(), b);
+                } else if is_legacy_private_skills {
+                    private_skills_old = Some(b);
+                } else {
+                    overrides.insert(k.clone(), b);
+                }
+            }
+            match (private_skills_new, private_skills_old) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(fail(format!(
+                        "[tools] に privateSkills ({a}) と旧名 claudePrivateSkills ({b}) の両方が異なる値で書かれています。正本の privateSkills のみに統一してください"
+                    )));
+                }
+                (None, Some(b)) => {
+                    overrides.insert("privateSkills".to_string(), b);
+                }
+                _ => {}
             }
         }
         Some(_) => return Err(fail("tools は [tools] の表で書いてください".to_string())),
@@ -1316,10 +1404,21 @@ pub fn parse(text: &str, path: &Path, groups: Groups) -> Result<HostValues, Stri
         None => false,
         Some(v) => parse_t3_code(v).map_err(fail)?,
     };
-    let (notion, claude_tokens) = match t.get("claude") {
-        None => (NotionValues::default(), BTreeMap::new()),
+    let top_notion = match t.get("notion") {
+        None => None,
+        Some(v) => Some(parse_notion(v, "notion").map_err(fail)?),
+    };
+    let (claude_notion, claude_tokens) = match t.get("claude") {
+        None => (None, BTreeMap::new()),
         Some(v) => parse_claude(v).map_err(fail)?,
     };
+    if top_notion.is_some() && claude_notion.is_some() {
+        return Err(fail(
+            "[notion] と旧名 [claude.notion] の両方が書かれています。正本の [notion] のみに統一してください"
+                .to_string(),
+        ));
+    }
+    let notion = top_notion.or(claude_notion).unwrap_or_default();
     let h = HostValues {
         group,
         overrides,
@@ -1386,7 +1485,7 @@ mod tests {
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
-        "claudePrivateSkills",
+        "privateSkills",
         "herdrHub",
         "windowsClaudeAccounts",
         "windowsClaudeDesktop",
@@ -1545,25 +1644,33 @@ mod tests {
         assert!(!HostValues::missing(Path::new("h.toml"), groups()).tool(PRIVATE_REPOS));
     }
 
-    /// privateRepos が off なのに、それが要る道具 (groups.json の requires。claudePrivateSkills・opReasonSshRelay) が on なら、どの道具がなぜ要るかを
-    /// 出して止める。文は前の版 (要る道具を手で並べていた版) と同じ
+    /// privateRepos が off なのに、それが要る道具 (groups.json の requires。privateSkills・opReasonSshRelay) が on なら、どの道具がなぜ要るかを
+    /// 出して止める
     #[test]
     fn tools_needing_private_repos_stop_without_it() {
-        for (key, why) in [
-            ("claudePrivateSkills", "claude-skills の clone を読む"),
+        for (key, extra, why) in [
+            (
+                "privateSkills",
+                "windowsClaudeCode = true\n",
+                "agent-skills-private の clone を読む",
+            ),
             (
                 "opReasonSshRelay",
+                "",
                 "中継のファイルを置く手順 ssh-config が dotfiles-private の ssh/ を読む",
             ),
         ] {
-            let e = host(&format!("[tools]\n{key} = true\n")).unwrap_err();
+            let e = host(&format!("[tools]\n{extra}{key} = true\n")).unwrap_err();
             assert_eq!(
                 e,
                 format!(
                     "h.toml: [tools] privateRepos が off (グループ minimum の既定) なのに、private な repo を要る道具が on です: {key} ({why})。gh にログインして private な repo を取る PC なら [tools] に privateRepos = true を書き (bootstrap は -Private で流す)、取らない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
                 )
             );
-            let h = host(&format!("[tools]\n{key} = true\nprivateRepos = true\n")).unwrap();
+            let h = host(&format!(
+                "[tools]\n{extra}{key} = true\nprivateRepos = true\n"
+            ))
+            .unwrap();
             assert!(h.tool(key));
         }
         // all に privateRepos = false だけを書くと、要る道具の既定 (on) が並ぶ (名前の順)
@@ -1573,46 +1680,66 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("claudePrivateSkills (claude-skills の clone を読む)・opReasonSshRelay ("),
+            e.contains("opReasonSshRelay (")
+                && e.contains("privateSkills (agent-skills-private の clone を読む)"),
             "{e}"
         );
         let h = host(
-            "group = \"all\"\n[tools]\nprivateRepos = false\nclaudePrivateSkills = false\nopReasonSshRelay = false\n",
+            "group = \"all\"\n[tools]\nprivateRepos = false\nprivateSkills = false\ndevTracker = false\nopReasonSshRelay = false\n",
         )
         .unwrap();
         assert!(!h.tool(PRIVATE_REPOS));
-        // 要らない道具 (devTracker・集約ハブなど) は privateRepos が off でも on にできる
-        assert!(host("[tools]\ndevTracker = true\nwindowsClaudeCode = true\n").is_ok());
+        // devTracker は privateSkills が要る。集約ハブ (herdrHub) は privateRepos が要らない
+        assert!(host("[tools]\ndevTracker = true\nwindowsClaudeCode = true\n").is_err());
         assert!(
             host("[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n")
                 .is_ok()
         );
     }
 
-    /// 集約ハブ (herdrHub) は privateRepos が要らず、windowsClaudeCode と windowsHerdr が要る (groups.json の requires。dotfiles-private の
-    /// ADR 124)。要る道具が off なら、要る道具ごとに 1 行ずつ、どの道具がなぜ要るかと直し方を出して止める
+    /// 集約ハブ (herdrHub) は privateRepos が要らず、windowsHerdr と 3 agent (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが必要。
+    /// privateSkills は privateRepos と 3 agent のいずれかが必要。devTracker は privateSkills が必要。
     #[test]
     fn hub_needs_claude_code_and_herdr() {
-        // minimum に 3 つを足したホスト (privateRepos は既定の off) は通る
-        let h = host("[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n")
+        // minimum に 3 つを足したホスト (privateRepos は既定の off) は通る (agy や codex でも通る)
+        for agent in ["windowsClaudeCode", "windowsAgy", "windowsCodex"] {
+            let h = host(&format!(
+                "[tools]\n{agent} = true\nwindowsHerdr = true\nherdrHub = true\n"
+            ))
             .unwrap();
-        assert!(h.tool("herdrHub"));
-        assert!(!h.tool(PRIVATE_REPOS));
+            assert!(h.tool("herdrHub"));
+            assert!(!h.tool(PRIVATE_REPOS));
+            let h = host(&format!(
+                "[tools]\n{agent} = true\nprivateRepos = true\nprivateSkills = true\n"
+            ))
+            .unwrap();
+            assert!(h.tool("privateSkills"));
+        }
         let e = host("[tools]\nwindowsClaudeCode = true\nherdrHub = true\n").unwrap_err();
         assert_eq!(
             e,
             "h.toml: [tools] windowsHerdr が off (グループ minimum の既定) なのに、それを要る道具が on です: herdrHub (mod pjp-spaces と hc を入れる herdr-app)。[tools] に windowsHerdr = true を書くか、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
         );
-        // 2 つとも off なら 2 行 (要る道具の名前の順)。どちらの行もファイルの名前で始まる
+        // windowsHerdr も 3 agent もすべて off なら 2 行 (requires の行と requiresAny の行)
         let e = host("[tools]\nherdrHub = true\n").unwrap_err();
         let lines: Vec<&str> = e.lines().collect();
         assert_eq!(lines.len(), 2, "{e}");
         assert!(
-            lines[0].starts_with("h.toml: [tools] windowsClaudeCode が off (グループ minimum の既定) なのに、それを要る道具が on です: herdrHub (ハブの会話の Claude Code と、土台の skill を置く手順 claude-files)。"),
+            lines[0].starts_with("h.toml: [tools] windowsHerdr が off"),
             "{e}"
         );
         assert!(
-            lines[1].starts_with("h.toml: [tools] windowsHerdr が off"),
+            lines[1].starts_with(
+                "h.toml: [tools] windowsClaudeCode・windowsAgy・windowsCodex がすべて off なのに、そのいずれかを要る道具が on です: herdrHub ("
+            ),
+            "{e}"
+        );
+        // privateSkills は privateRepos があっても 3 agent がすべて off なら止まる
+        let e = host("[tools]\nprivateRepos = true\nprivateSkills = true\n").unwrap_err();
+        assert!(
+            e.starts_with(
+                "h.toml: [tools] windowsClaudeCode・windowsAgy・windowsCodex がすべて off なのに、そのいずれかを要る道具が on です: privateSkills ("
+            ),
             "{e}"
         );
         // all は通り、all で windowsHerdr だけを外すと止まる
@@ -1623,6 +1750,45 @@ mod tests {
             "{e}"
         );
         assert!(host("group = \"all\"\n[tools]\nwindowsHerdr = false\nherdrHub = false\n").is_ok());
+    }
+
+    /// 後方互換エイリアス (claudePrivateSkills / [claude.notion]) の受理と競合検出
+    #[test]
+    fn legacy_aliases_and_conflicts() {
+        // claudePrivateSkills のみ → privateSkills として受理
+        let h =
+            host("[tools]\nwindowsAgy = true\nprivateRepos = true\nclaudePrivateSkills = true\n")
+                .unwrap();
+        assert!(h.tool("privateSkills"));
+        // 同じ値なら両方書いても通る
+        let h = host(
+            "[tools]\nwindowsAgy = true\nprivateRepos = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
+        )
+        .unwrap();
+        assert!(h.tool("privateSkills"));
+        // 異なる値なら明確なエラー
+        let e = host(
+            "[tools]\nwindowsAgy = true\nprivateRepos = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("privateSkills (true) と旧名 claudePrivateSkills (false)"),
+            "{e}"
+        );
+
+        // [notion] と [claude.notion] の両方が書かれていたら明確なエラー
+        let e = host("[notion]\nprofile = \"personal\"\n[claude.notion]\nprofile = \"work\"\n")
+            .unwrap_err();
+        assert!(
+            e.contains("[notion] と旧名 [claude.notion] の両方が書かれています"),
+            "{e}"
+        );
+        // [notion] のみで正本として読める
+        let h =
+            host("[notion]\nprofile = \"work\"\n[notion.tokens.work]\nkind = \"integration\"\n")
+                .unwrap();
+        assert_eq!(h.notion.profile.as_deref(), Some("work"));
+        assert!(h.notion.tokens.contains_key("work"));
     }
 
     /// 埋めた groups.json の skill の依存 (skills の windows): 表の skill は要る道具が全部 on のときだけ出し、表に無い skill はいつも出す
@@ -1784,7 +1950,7 @@ mod tests {
         for (text, want) in [
             (
                 "claude = 1",
-                "claude は [claude.notion]・[claude.tokens] の表で書いてください",
+                "claude は [claude.tokens] (または旧名 [claude.notion]) の表で書いてください",
             ),
             ("[claude]\nx = 1", "[claude] に知らないキーがあります: x"),
             (
@@ -2119,7 +2285,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[claude.notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",
@@ -2436,19 +2602,19 @@ mod tests {
 
     #[test]
     fn rejects_broken_groups_json() {
-        let ok = r#"{"version":3,"default":"minimum","groups":{"minimum":{"tools":{"a":false,"b":true}}},"requires":{"a":["b"]},"requiresWhy":{"a":{"b":"わけ"}},"skills":{"s":{"windows":["a"],"linux":["x"]}}}"#;
+        let ok = r#"{"version":4,"default":"minimum","groups":{"minimum":{"tools":{"a":false,"b":true}}},"requires":{"a":["b"]},"requiresAny":{"a":[{"tools":["b"],"why":"わけ"}]},"requiresWhy":{"a":{"b":"わけ"}},"skills":{"s":{"windows":["a"],"linux":["x"]}}}"#;
         assert!(Groups::parse(ok).is_ok());
         assert!(Groups::parse("{}").is_err());
         assert!(Groups::parse("not json").is_err());
-        // 前の版 (段の tiers を持っていた version 1 と、要る道具の表を持たない version 2) は読まない
-        for old in [1, 2] {
-            let text = ok.replace("\"version\":3", &format!("\"version\":{old}"));
+        // 前の版 (version 1〜3) は読まない
+        for old in [1, 2, 3] {
+            let text = ok.replace("\"version\":4", &format!("\"version\":{old}"));
             assert!(Groups::parse(&text).is_err(), "{text}");
         }
         let broken = [
             ("\"default\":\"minimum\"", "\"default\":\"x\""),
             ("\"a\":false", "\"a\":1"),
-            // requires・skills の道具は groups の tools にある名前で、並びは文字列の配列
+            // requires・requiresAny・skills の道具は groups の tools にある名前で、並びは文字列の配列
             (
                 "\"requires\":{\"a\":[\"b\"]}",
                 "\"requires\":{\"a\":[\"c\"]}",
@@ -2459,6 +2625,14 @@ mod tests {
             ),
             ("\"requires\":{\"a\":[\"b\"]}", "\"requires\":{\"a\":\"b\"}"),
             ("\"requires\":{\"a\":[\"b\"]},", ""),
+            (
+                "\"requiresAny\":{\"a\":[{\"tools\":[\"b\"],\"why\":\"わけ\"}]}",
+                "\"requiresAny\":{\"a\":[{\"tools\":[\"c\"],\"why\":\"わけ\"}]}",
+            ),
+            (
+                "\"requiresAny\":{\"a\":[{\"tools\":[\"b\"],\"why\":\"わけ\"}]}",
+                "\"requiresAny\":{\"a\":[{\"tools\":[],\"why\":\"わけ\"}]}",
+            ),
             (
                 "\"skills\":{\"s\":{\"windows\":[\"a\"]",
                 "\"skills\":{\"s\":{\"windows\":[\"c\"]",

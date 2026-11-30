@@ -132,7 +132,7 @@ if [[ ! -e ${skill_dir} && -z ${hub_init} ]]; then
       "private repo 側で skill の名前が変わった・消えたなら、nix/scripts/bootstrap-herdr-hub.sh を合わせて直してください。"
     exit 0
   fi
-  echo "pjp-herdr-hub の skill が ~/.claude/skills に無いので飛ばします (agent-skills-private / claude-skills を取れないマシンでは、これで問題ありません)。"
+  echo "pjp-herdr-hub の skill が見つからないので飛ばします (agent-skills-private / claude-skills を取れないマシンでは、これで問題ありません)。"
   exit 0
 fi
 

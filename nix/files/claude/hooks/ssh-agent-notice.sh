@@ -679,11 +679,14 @@ match_simple() {
   return 0
 }
 
-# load_relay: op-reason の SSH の中継 (dotfiles.opReason.sshRelay。home-manager が claude-op-reason.json の sshRelay に書く) を
-# relay_mode に読む。WSL で on ならモード (per-call・show-only)、ほかは空
+# load_relay: op-reason の SSH の中継 (dotfiles.opReason.sshRelay。home-manager が op-reason.json の sshRelay に書く。
+# 旧名 claude-op-reason.json へもフォールバック) を relay_mode に読む。WSL で on ならモード (per-call・show-only)、ほかは空
 relay_mode=""
 load_relay() {
-  local f="${HOME}/.local/state/dotfiles/claude-op-reason.json" m
+  local f="${HOME}/.local/state/dotfiles/op-reason.json" m
+  if [[ ! -f ${f} ]]; then
+    f="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+  fi
   relay_mode=""
   [[ -n ${WSL_DISTRO_NAME:-} && -f ${f} ]] || return 0
   m=$(jq -r 'if (.sshRelay | type) == "object" and .sshRelay.enable == true then (.sshRelay.mode // "per-call") else "" end' "${f}" 2>/dev/null) || m=""
@@ -722,12 +725,15 @@ reason_of() {
   printf '%s' "${v}"
 }
 
-# relay_down: 中継が答えないか (op-reason.exe --ssh-agent --status。5 秒で切る)。op-reason.exe は claude-op-reason.json の exe
+# relay_down: 中継が答えないか (op-reason.exe --ssh-agent --status。5 秒で切る)。op-reason.exe は op-reason.json (旧名 claude-op-reason.json) の exe
 # (home-manager が書く WSL のパス。windows-files.json の Windows のホームは、Windows の受け持ちが runner のマシンでは null)。
 # exe が無い・op-reason.exe が見つからないのも答えないとみなす
 relay_down() {
-  local exe
-  exe=$(jq -r '.exe // empty' "${HOME}/.local/state/dotfiles/claude-op-reason.json" 2>/dev/null) || exe=""
+  local f="${HOME}/.local/state/dotfiles/op-reason.json" exe
+  if [[ ! -f ${f} ]]; then
+    f="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+  fi
+  exe=$(jq -r '.exe // empty' "${f}" 2>/dev/null) || exe=""
   [[ -n ${exe} && -f ${exe} ]] || return 0
   if command -v timeout &>/dev/null; then
     timeout 5 "${exe}" --ssh-agent --status </dev/null &>/dev/null && return 1
@@ -774,10 +780,13 @@ relay_before() {
   return 0
 }
 
-# load_extras: 一覧に足した道具 (dotfiles.claude.sshAgentNotice.extraCommands。home-manager が置く JSON) を
-# extra_cmds に読む。無い・壊れている → 空 (組み込みの一覧だけ)
+# load_extras: 一覧に足した道具 (dotfiles.agents.sshAgentNotice.extraCommands。home-manager が置く JSON。
+# 旧名 claude-ssh-agent-notice.json へもフォールバック) を extra_cmds に読む。無い・壊れている → 空 (組み込みの一覧だけ)
 load_extras() {
-  local f="${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json" line
+  local f="${HOME}/.local/state/dotfiles/ssh-agent-notice.json" line
+  if [[ ! -f ${f} ]]; then
+    f="${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json"
+  fi
   extra_cmds=()
   [[ -f ${f} ]] || return 0
   while IFS= read -r line; do

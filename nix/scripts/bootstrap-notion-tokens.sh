@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Notion の API キーを宣言したプロファイル (dotfiles.claude.notion.tokens) ごとに、~/.config/pjp/env に変数の行があるかと
+# Notion の API キーを宣言したプロファイル (dotfiles.notion.tokens) ごとに、~/.config/pjp/env に変数の行があるかと
 # ファイルの権限を、値を出さずに確かめて知らせる。書き換えない。冪等。`setup.sh --update` でも毎回走る。
 #
-# tool: claude (dotfiles.claude.enable)
+# tool: claude|agy|codex|privateSkills (dotfiles.claude.enable・dotfiles.agy.enable・dotfiles.codex.enable・dotfiles.privateSkills.enable)
 # order: 55
 #
 # ^ tool は setup.sh が読む道具の名前 (設定グループ。nix/README.md「設定グループ」)。~/.local/state/dotfiles/group.json の
-#   tools でこの道具が off のホスト (Claude Code を入れないホスト) では、setup はこの手順を飛ばす。状態ファイルも Claude Code を
-#   入れるホストにだけ置く (nix/home/modules/claude.nix)。
+#   tools で並べた道具がすべて off のホストでは、setup はこの手順を飛ばす。状態ファイルもこれらのいずれかが on のホストに置く
+#   (nix/home/modules/agents.nix)。
 #   order は、bootstrap-local-env.sh (50) が ~/.config/pjp/env を置き、group と other の権限を外した後に見るため。
 #
 # ## 何のために
@@ -70,14 +70,14 @@ summary_warn() {
 }
 
 if ! command -v jq &>/dev/null; then
-  warn "jq が見つかりません。Notion の API キーの宣言 (dotfiles.claude.notion.tokens) の状態ファイルを読めません。" \
+  warn "jq が見つかりません。Notion の API キーの宣言 (dotfiles.notion.tokens) の状態ファイルを読めません。" \
     "先に home-manager switch を実行してください。この手順は飛ばします。"
   exit 0
 fi
 
 if [[ ! -r ${state_file} ]]; then
   warn "Notion の API キーの宣言の状態ファイルがありません: ${state_file}" \
-    "dotfiles.claude.notion.tokens を持つ世代へ先に home-manager switch してください (~/dotfiles/setup --update なら続けて流れます)。" \
+    "dotfiles.notion.tokens を持つ世代へ先に home-manager switch してください (~/dotfiles/setup --update なら続けて流れます)。" \
     "この手順は飛ばします。"
   exit 0
 fi
@@ -106,7 +106,7 @@ entries=$(jq -r '.tokens | to_entries[] | [.key, .value.kind, .value.var, (.valu
   || bad_shape
 
 if [[ -z ${entries} ]]; then
-  echo "Notion の API キーの宣言はありません (dotfiles.claude.notion.tokens)。${env_file} は見ません。"
+  echo "Notion の API キーの宣言はありません (dotfiles.notion.tokens)。${env_file} は見ません。"
   exit 0
 fi
 
@@ -153,7 +153,7 @@ kind_label() {
   esac
 }
 
-echo "Notion の API キーの宣言 (dotfiles.claude.notion.tokens) を ${env_file} で確かめます (値は読みません)。"
+echo "Notion の API キーの宣言 (dotfiles.notion.tokens) を ${env_file} で確かめます (値は読みません)。"
 vars=()
 while IFS=$'\t' read -r name kind var item; do
   vars+=("${var}")
@@ -181,7 +181,7 @@ while IFS=$'\t' read -r name kind var item; do
   else
     source_text="値は 1Password に置いた元の値"
   fi
-  warn "Notion の API キーが入っていません: プロファイル ${name} (${label}) の ${var} (${where})。dotfiles.claude.notion.tokens で宣言したプロファイルです。" \
+  warn "Notion の API キーが入っていません: プロファイル ${name} (${label}) の ${var} (${where})。dotfiles.notion.tokens で宣言したプロファイルです。" \
     "入れ方: ユーザーが自分の端末で pjp notion-profile set-token ${name} を打つ (${source_text}。Claude には打たせない)。"
 done <<<"${entries}"
 

@@ -11,10 +11,8 @@ mkHome {
     windowsFiles.enable = true;
     windowsFiles.ntn.enable = true;
   };
-  claude = {
-    enable = true;
-    privateSkills.enable = true;
-  };
+  claude.enable = true;
+  privateSkills.enable = true;
   modules = [
     {
       dotfiles.ntn.enable = true;

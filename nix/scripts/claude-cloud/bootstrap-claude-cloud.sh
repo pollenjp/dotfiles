@@ -493,20 +493,22 @@ if cloud_claude_md | write_if_changed "${HOME}/.claude/CLAUDE.md"; then
   note "書きました: ${HOME}/.claude/CLAUDE.md"
 fi
 
-# home-manager (claude.nix) が書くものと同じ形 (キーの順に並べた 1 行)。profile が無ければ null
+# home-manager (agents.nix) が書くものと同じ形 (キーの順に並べた 1 行)。profile が無ければ null
 notion_json=$(jq -c -n --arg p "${notion_profile}" '{override: {}, profile: (if $p == "" then null else $p end), routes: {}}')
-if printf '%s\n' "${notion_json}" | write_if_changed "${HOME}/.local/state/dotfiles/claude-notion.json"; then
-  note "書きました: ${HOME}/.local/state/dotfiles/claude-notion.json"
+if printf '%s\n' "${notion_json}" | write_if_changed "${HOME}/.local/state/dotfiles/notion.json"; then
+  note "書きました: ${HOME}/.local/state/dotfiles/notion.json"
 fi
+rm -f -- "${HOME}/.local/state/dotfiles/claude-notion.json"
 
-# home-manager (claude.nix) が書くものと同じ形。install-iac-guard.sh が読み、enable が false なら IaC の分を止めない
+# home-manager (agents.nix) が書くものと同じ形。install-iac-guard.sh が読み、enable が false なら IaC の分を止めない
 iac_json='{"enable":true}'
 if [[ ${iac_guard} == 0 ]]; then
   iac_json='{"enable":false}'
 fi
-if printf '%s\n' "${iac_json}" | write_if_changed "${HOME}/.local/state/dotfiles/claude-iac-guard.json"; then
-  note "書きました: ${HOME}/.local/state/dotfiles/claude-iac-guard.json"
+if printf '%s\n' "${iac_json}" | write_if_changed "${HOME}/.local/state/dotfiles/iac-guard.json"; then
+  note "書きました: ${HOME}/.local/state/dotfiles/iac-guard.json"
 fi
+rm -f -- "${HOME}/.local/state/dotfiles/claude-iac-guard.json"
 
 # ---- hook ----
 

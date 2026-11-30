@@ -44,7 +44,7 @@
 #
 # ## 黙る場面
 #
-#   - ~/.local/state/dotfiles/claude-op-reason.json の enable が true でないマシン (op の wrapper の op-reason が無い。
+#   - ~/.local/state/dotfiles/op-reason.json (旧名 claude-op-reason.json へもフォールバック) の enable が true でないマシン (op の wrapper の op-reason が無い。
 #     home/modules/op-reason.nix)
 #   - Bash 以外の tool・op.exe の文字の無いコマンド (Pre)・この会話の新しい拒否・時間切れが記録に無い (Post)
 #   - 想定外の入力・jq が無いとき。tool の流れを止めないよう、何があっても exit 0 で終える
@@ -67,7 +67,11 @@ field() {
 }
 
 [[ $(field '.tool_name') == Bash ]] || exit 0
-[[ $(jq -r '.enable // false' "${HOME}/.local/state/dotfiles/claude-op-reason.json" 2>/dev/null) == true ]] || exit 0
+op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
+if [[ ! -f ${op_reason_state} ]]; then
+  op_reason_state="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+fi
+[[ $(jq -r '.enable // false' "${op_reason_state}" 2>/dev/null) == true ]] || exit 0
 
 event=$(field '.hook_event_name')
 cmd=$(field '.tool_input.command')

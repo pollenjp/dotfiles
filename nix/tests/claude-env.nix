@@ -28,17 +28,17 @@
 let
   # modules は mkHome にそのまま渡す (option 以外の設定を足して確かめるとき)
   homeWith =
-    claude: modules:
-    mkHome {
-      username = "tester";
-      inherit system modules;
-      # Claude Code 一式は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args: modules:
+    mkHome (
+      {
+        username = "tester";
+        inherit system modules;
+        # Claude Code 一式は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
       }
-      // claude;
-    };
-  configWith = claude: (homeWith claude [ ]).config;
+      // args
+    );
+  configWith = args: (homeWith args [ ]).config;
 
   textOf = cfg: cfg.home.file.".local/state/dotfiles/claude-env.json".text;
   viaGhOf = cfg: cfg.home.file.".local/state/dotfiles/git-via-gh.json".text;
@@ -92,7 +92,16 @@ let
   };
 
   byDefault = configWith { };
-  disabled = configWith { gitViaGh.enable = false; };
+  disabled = configWith { agents.gitViaGh.enable = false; };
+  disabledLegacy =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        gitViaGh.enable = false;
+      };
+    }).config;
 
   # programs.bash.package を null にした設定と、programs.bash を止めた設定 (bash.nix が enable = true と
   # 書いているので mkForce で上書きする)。どちらも profile に bash が入らない。
@@ -106,8 +115,8 @@ let
 
   cases = [
     {
-      name = "gitViaGh.enable の既定は true";
-      ok = byDefault.dotfiles.claude.gitViaGh.enable;
+      name = "gitViaGh.enable の既定は true (旧 claude.gitViaGh.enable も互換動作)";
+      ok = byDefault.dotfiles.agents.gitViaGh.enable && !disabledLegacy.dotfiles.agents.gitViaGh.enable;
     }
     {
       name = "既定 (true) の状態ファイルは無署名の 2 組と HTTPS の 3 組で、管理キーは 4 つ。CLAUDE_CODE_SHELL は profile の bash、CLAUDE_CODE_PLUGIN_PREFER_HTTPS は 1";

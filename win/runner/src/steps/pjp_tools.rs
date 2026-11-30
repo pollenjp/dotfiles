@@ -378,7 +378,7 @@ impl Step for PjpTools {
             // 手順 pjp (55) と hc-hub (60) より先 (どちらも pjp を打つ)
             order: 54,
             title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
-            gate: Gate::AnyTool(&["herdrHub", "claudePrivateSkills"]),
+            gate: Gate::AnyTool(&["herdrHub", "privateSkills"]),
             ported: true,
             windows_only: true,
         }
@@ -1476,7 +1476,7 @@ mod tests {
     fn info() {
         let i = PjpTools.info();
         assert_eq!((i.id, i.order), ("pjp-tools", 54));
-        assert_eq!(i.gate, Gate::AnyTool(&["herdrHub", "claudePrivateSkills"]));
+        assert_eq!(i.gate, Gate::AnyTool(&["herdrHub", "privateSkills"]));
         assert!(i.ported && i.windows_only);
     }
 

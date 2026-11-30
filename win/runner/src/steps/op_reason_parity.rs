@@ -436,11 +436,10 @@ exit "${rc}"
             Some(w)
         }
 
-        /// WSL の op の wrapper を入れるマシンか (claude-op-reason.json の enable)
+        /// WSL の op の wrapper を入れるマシンか (op-reason.json の enable)
         fn op_reason(&self, enable: bool) {
             std::fs::write(
-                self.wsl_home
-                    .join(".local/state/dotfiles/claude-op-reason.json"),
+                self.wsl_home.join(".local/state/dotfiles/op-reason.json"),
                 serde_json::json!({ "enable": enable }).to_string(),
             )
             .unwrap();

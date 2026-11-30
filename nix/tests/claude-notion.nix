@@ -21,20 +21,20 @@
 
 let
   configWith =
-    claude:
-    (mkHome {
-      username = "tester";
-      inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    }).config;
+      // args
+    )).config;
 
-  stateOf = cfg: builtins.fromJSON cfg.home.file.".local/state/dotfiles/claude-notion.json".text;
-  warnsAboutProfile = cfg: builtins.any (lib.hasInfix "dotfiles.claude.notion.profile") cfg.warnings;
+  stateOf = cfg: builtins.fromJSON cfg.home.file.".local/state/dotfiles/notion.json".text;
+  warnsAboutProfile = cfg: builtins.any (lib.hasInfix "dotfiles.notion.profile") cfg.warnings;
 
   byDefault = configWith { };
   # Dev Tracker を使うマシン (profile は null のまま)
@@ -53,6 +53,36 @@ let
       };
     };
   };
+  # 後方互換の旧キー (claude.devTracker / claude.notion) でも同じ JSON になる
+  legacyFilled =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      claude = {
+        enable = true;
+        privateSkills.enable = true;
+        devTracker.enable = true;
+        notion = {
+          profile = "personal";
+          routes = {
+            "pollenjp/*" = "work";
+          };
+          override = {
+            work = {
+              devTracker.linkFromRepo = true;
+            };
+          };
+        };
+      };
+    }).config;
+  # claude = false でも agy = true なら notion.json が置かれる
+  agyOnly =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      notion.profile = "personal";
+      modules = [ { dotfiles.agy.enable = true; } ];
+    }).config;
 
   # Dev Tracker を使い、profile を選ばないまま、routes か override だけを入れたマシン
   onlyRoutes = configWith {
@@ -101,6 +131,17 @@ let
         };
     }
     {
+      name = "後方互換の旧キー (claude.notion / claude.devTracker) でも同じ JSON になる";
+      ok = stateOf legacyFilled == stateOf filled && legacyFilled.dotfiles.devTracker.enable;
+    }
+    {
+      name = "claude = false でも agy = true なら notion.json を置く";
+      ok =
+        !agyOnly.dotfiles.claude.enable
+        && agyOnly.dotfiles.agy.enable
+        && (stateOf agyOnly).profile == "personal";
+    }
+    {
       name = "devTracker.enable = true で profile が null なら warnings が出る";
       ok = warnsAboutProfile tracker;
     }
@@ -118,7 +159,7 @@ let
     }
     {
       name = "既定 (devTracker.enable = false) では、profile が null でも warnings は出ない";
-      ok = !byDefault.dotfiles.claude.devTracker.enable && !(warnsAboutProfile byDefault);
+      ok = !byDefault.dotfiles.devTracker.enable && !(warnsAboutProfile byDefault);
     }
   ];
 

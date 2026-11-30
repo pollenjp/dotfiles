@@ -32,17 +32,17 @@
 
 let
   configWith =
-    claude:
-    (mkHome {
-      username = "tester";
-      inherit system;
-      # Claude Code 一式と claude-skills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
-      claude = {
-        enable = true;
+    args:
+    (mkHome (
+      {
+        username = "tester";
+        inherit system;
+        # Claude Code 一式と privateSkills (Dev Tracker に要る) は minimum に入らない (使うホストが足す) ので、作り物のホストで足す
+        claude.enable = true;
         privateSkills.enable = true;
       }
-      // claude;
-    }).config;
+      // args
+    )).config;
 
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   name = "pjp-dev-tracker-inbox";

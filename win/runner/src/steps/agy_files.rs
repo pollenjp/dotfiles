@@ -331,7 +331,7 @@ pub(crate) fn worse_kind(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
 /// skill の依存の表 (`groups.json` の skills) にある skill (ハブと子の土台) の扱い方を `w` に渡す。
 pub(crate) fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, dest_base: &Path) {
     let clone = clone_dir(ctx).join("skills");
-    let private = ctx.host.tool("claudePrivateSkills");
+    let private = ctx.host.tool("privateSkills");
     for name in ctx.host.table_skills() {
         if !root.join("skills").join(name).is_dir() {
             continue;

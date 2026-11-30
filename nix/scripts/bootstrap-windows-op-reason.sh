@@ -76,7 +76,10 @@ script_dir=$(
   pwd -P
 )
 state_file="${HOME}/.local/state/dotfiles/windows-files.json"
-op_state_file="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+op_state_file="${HOME}/.local/state/dotfiles/op-reason.json"
+if [[ ! -r ${op_state_file} ]]; then
+  op_state_file="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+fi
 
 # ⚠ の枠を色付きで出すか。端末のときだけ (パイプや NO_COLOR では付けない)
 if [[ -t 2 && -z ${NO_COLOR-} ]]; then

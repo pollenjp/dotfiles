@@ -121,20 +121,41 @@ head_of() { git -C "$1" rev-parse HEAD; }
 
 echo "== bootstrap-claude-skills.sh: ${script}"
 
-# 1. gitViaGh でない: git (ssh) で取得して進め、通常 skill は実体展開・plugin は symlink・state 2 本書き
+# 1. gitViaGh でない: git (ssh) で取得して進め、通常 skill は実体展開・plugin は symlink・state は agent-skills-private-dir のみ
 remote_skill b
 h="${work}/t1"
+mkdir -p "${h}/.local/state/dotfiles"
+printf '/old/claude-skills\n' >"${h}/.local/state/dotfiles/claude-skills-dir"
+printf '/old/agy-skills\n' >"${h}/.local/state/dotfiles/agy-skills-dir"
+printf '/old/codex-skills\n' >"${h}/.local/state/dotfiles/codex-skills-dir"
 run "${h}"
 if [[ $(rc "${h}") == 0 && $(head_of "${clone}") == $(head_of "${bare}") ]] \
   && [[ -f ${h}/.claude/skills/b/SKILL.md && ! -L ${h}/.claude/skills/b ]] \
   && grep -qF "${clone}/skills/b" "${h}/.claude/skills/b/SKILL.md" \
   && [[ $(readlink "${h}/.claude/skills/pjp-plugin" 2>/dev/null) == "${clone}/skills/pjp-plugin" ]] \
   && [[ $(cat "${h}/.local/state/dotfiles/agent-skills-private-dir") == "${clone}" ]] \
-  && [[ $(cat "${h}/.local/state/dotfiles/claude-skills-dir") == "${clone}" ]] \
+  && [[ ! -e ${h}/.local/state/dotfiles/claude-skills-dir ]] \
+  && [[ ! -e ${h}/.local/state/dotfiles/agy-skills-dir ]] \
+  && [[ ! -e ${h}/.local/state/dotfiles/codex-skills-dir ]] \
   && [[ ! -e ${h}/gitgh.log ]]; then
-  ok "gitViaGh でなければ ssh で取得し、通常 skill は実体展開・plugin は symlink・state 2 本書き"
+  ok "gitViaGh でなければ ssh で取得し、通常 skill は実体展開・plugin は symlink・state は agent-skills-private-dir のみ (旧 3 ファイル削除)"
 else
   ng "gitViaGh でない" "$(detail "${h}")"
+fi
+
+# 1b. privateSkills = true かつ claude = false のホスト: clone 取得と agent-skills-private-dir 書き出しは行い、~/.claude/ は作らない
+h="${work}/t1b"
+mkdir -p "${h}/.local/state/dotfiles"
+printf '{"group":"minimum","tools":{"agy":true,"claude":false,"privateSkills":true},"version":2}\n' \
+  >"${h}/.local/state/dotfiles/group.json"
+printf '/old/claude-skills\n' >"${h}/.local/state/dotfiles/claude-skills-dir"
+run "${h}"
+if [[ $(rc "${h}") == 0 && $(cat "${h}/.local/state/dotfiles/agent-skills-private-dir") == "${clone}" ]] \
+  && [[ ! -e ${h}/.local/state/dotfiles/claude-skills-dir ]] \
+  && [[ ! -e ${h}/.claude ]]; then
+  ok "claude = false のホストでも clone 取得・agent-skills-private-dir 書き出し・旧 state 削除を行い、~/.claude/ への展開はスキップする"
+else
+  ng "claude = false のホスト" "$(detail "${h}")"
 fi
 
 # 2. gitViaGh のマシン: gh の資格情報 (git gh) で取得して進める

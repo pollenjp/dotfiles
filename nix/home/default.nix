@@ -18,6 +18,7 @@
     ./modules/fish.nix
     ./modules/bash.nix
     ./modules/direnv.nix
+    ./modules/agents.nix
     ./modules/claude.nix
     ./modules/agy.nix
     ./modules/codex.nix

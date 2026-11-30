@@ -178,7 +178,7 @@ reason=$(
        ~/.gemini/AGENTS.md          -> 同上 (冒頭は \${REPO}/nix/files/agents/head/linux-*.md)
        ~/.codex/AGENTS.md           -> 同上
        (「タスク管理」の節だけは \${REPO}/nix/files/agents/INSTRUCTIONS.dev-tracker.md。
-        dotfiles.claude.devTracker.enable のマシンでだけ末尾に連結している)
+        dotfiles.devTracker.enable のマシンでだけ末尾に連結している)
        skills/herdr/                -> repo に実体は無い。herdr パッケージ同梱の skill を
                                        nix/home/modules/{claude,agy,codex}.nix が張っていて、
                                        中身は flake.lock の herdr の版で決まる

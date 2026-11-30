@@ -57,8 +57,8 @@
 #
 # ## IaC の guard を外す
 #
-# ~/.local/state/dotfiles/claude-iac-guard.json の enable が false なら、IaC を止めない (install は止める)。値は host の
-# option dotfiles.claude.iacGuard.enable (既定 true) を home/modules/claude.nix が書く (cloud では
+# ~/.local/state/dotfiles/iac-guard.json (旧名 claude-iac-guard.json へもフォールバック) の enable が false なら、IaC を止めない (install は止める)。値は host の
+# option dotfiles.agents.iacGuard.enable (既定 true) を home/modules/agents.nix が書く (cloud では
 # scripts/claude-cloud/bootstrap-claude-cloud.sh の --no-iac-guard)。agent が sandbox で自分でプロジェクトを作って消す
 # マシンのためのもの。ファイルが無い・読めない・壊れているときは止める (jq を使わずに読む)。
 #
@@ -92,7 +92,10 @@ input=$(cat) || exit 0
 
 # IaC の guard を外したマシンか (上の「IaC の guard を外す」)
 iac_on=1
-iac_state="${HOME}/.local/state/dotfiles/claude-iac-guard.json"
+iac_state="${HOME}/.local/state/dotfiles/iac-guard.json"
+if [[ ! -r ${iac_state} ]]; then
+  iac_state="${HOME}/.local/state/dotfiles/claude-iac-guard.json"
+fi
 if [[ -r ${iac_state} ]]; then
   iac_json=$(<"${iac_state}") || iac_json=""
   if [[ ${iac_json} =~ \"enable\"[[:space:]]*:[[:space:]]*false ]]; then
@@ -1460,7 +1463,7 @@ emit() {
     msg+=$'\n\n'"IaC の操作は実物 (資源か state) を変えるので止めた。実環境への apply は、merge の後に人が流す (Claude は検査か plan まで)。"
     msg+=$'\n'"- plan・validate・test で確かめ、流すコマンドと plan の要点をユーザーに伝える"
     msg+=$'\n'"- ユーザーがこの会話で流すと明示したときだけ、コマンドの頭に PJP_ALLOW_IAC=1 を付けて打ち直す (自分の判断では付けない)"
-    msg+=$'\n'"- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.claude.iacGuard.enable = false (Claude Code"
+    msg+=$'\n'"- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false (Claude Code"
     msg+=" on the web では bootstrap-claude-cloud.sh の --no-iac-guard) で外せる (外すかはユーザーが決める)"
   fi
   if ((long_kb)); then

@@ -2299,14 +2299,27 @@ tool_on() {
 }
 
 # 手順 $1 の道具 (bootstrap-*.sh の `# tool:`) がこのホストで off なら、そう出して 0 を返し、step_skipped を 1 にする
-# (結果に ↷ で出す)。道具が無い・on なら 1 (流す)。--dry-run でも同じに出す
+# (結果に ↷ で出す)。道具が無い・on なら 1 (流す)。--dry-run でも同じに出す。
+# key が `|` 区切りの場合 (例: `claude|agy|codex|privateSkills`) は、並べた道具がすべて off のときだけ飛ばす (OR 条件)。
 step_skipped=0
 skip_off_tool() {
-  local i tool key opt
+  local i tool key opt all_off k
+  local -a keys=()
   i=$(index_of "$1") || return 1
   tool=${step_tools[i]}
   key=${tool%% *}
-  if [[ -z ${key} ]] || ! tool_off "${key}"; then
+  if [[ -z ${key} ]]; then
+    return 1
+  fi
+  IFS='|' read -r -a keys <<<"${key}"
+  all_off=1
+  for k in "${keys[@]}"; do
+    if [[ -z ${k} ]] || ! tool_off "${k}"; then
+      all_off=0
+      break
+    fi
+  done
+  if ((all_off == 0)); then
     return 1
   fi
   # 見出しの (…) の中の option の名前。書いていなければ key

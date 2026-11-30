@@ -183,7 +183,7 @@ setup は使えるべきなので、`fetch` の失敗も止める理由にしな
 | detached HEAD / upstream 無し | どこへ進めるべきか決められない |
 | fast-forward できない | rebase か merge かの判断はしない |
 
-`dotfiles.claude.gitViaGh.enable` のマシンでは、origin が GitHub の ssh の URL（`git@github.com:…`）なら、
+`dotfiles.agents.gitViaGh.enable` のマシンでは、origin が GitHub の ssh の URL（`git@github.com:…`）なら、
 この `fetch` も gh の資格情報で先に試し、だめなら ssh で取り直す（[setup の取得も gh で先に試す](#setup-の取得も-gh-で先に試す)）。
 https で clone した本体は、今までどおり `git` で取る。
 
@@ -924,7 +924,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 ⚠️  [本体の更新] 未 commit の変更があるので本体は更新しません。自分で pull してください:
          git -C /home/…/dotfiles status
 ⚠️  [bootstrap-claude-env] gh にログインしていません。Claude の git は gh の資格情報で GitHub へ HTTPS で通します。
-       gh auth login を実行するか、このマシンの flake で dotfiles.claude.gitViaGh.enable = false にしてください。
+       gh auth login を実行するか、このマシンの flake で dotfiles.agents.gitViaGh.enable = false にしてください。
 ⚠️ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ⚠️
 
 ==> 残りの手作業
@@ -936,7 +936,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 最後の手順の出力、つまり「[N/M] …」の見出しから「結果」までの中にある）。
 
 `home-manager switch` が ✔ なら、その設定のモジュールの `warnings`（switch の出力に nix の
-evaluation warning として 1 度出るもの。`dotfiles.claude.notion.profile が未設定です` など）も
+evaluation warning として 1 度出るもの。`dotfiles.notion.profile が未設定です` など）も
 `[switch]` で載せる。nix の出力を写すと進捗表示が消えるので、switch の後に同じ設定の
 `config.warnings` を `nix eval` で読み直して取る（eval cache が効けば 1 秒ほど。`--dry-run` では
 読まない。読めなければ黙って飛ばす）。読めたときは、「残りの手作業」は古い雛形・
@@ -990,7 +990,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 2.5 | `./nix/scripts/setup-local-flake.sh` | `local-flake` | `~/dotfiles` を用意する（[前述](#置き場所)） |
 | 3 | `nix run ~/dotfiles#home-manager -- switch --flake ~/dotfiles#<host>` | `switch` | 初回はこの形。既存ファイルの扱いは[前述](#既存ファイルを退避するか選ぶ) |
 | 3.5 | systemd の linger を有効にする | `linger` | `dotfiles.linger.enable = true`（既定は herdr-core と同じ。herdr-core を足した Linux か、グループ all の Linux なら true）のマシンで、linger が有効でなければ `sudo loginctl enable-linger` を打つ（ほかのマシンでは何もしない。NixOS では打たずに nixos-config を案内する。[後述](#ログアウトしても止めない-linger)） |
-| 4 | `./nix/scripts/bootstrap-mise.sh` | `bootstrap-mise` | mise のグローバル設定・言語ランタイム・`claude`（[後述](#claude-だけ-mise-に置いている理由)）・`cursor-agent`（`dotfiles.cursorAgent.enable` のホストだけ。[後述](#cursor-agent-も-mise-に置いている理由)）・rust（rustup。`claude.privateSkills.enable` のホストだけ。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
+| 4 | `./nix/scripts/bootstrap-mise.sh` | `bootstrap-mise` | mise のグローバル設定・言語ランタイム・`claude`（[後述](#claude-だけ-mise-に置いている理由)）・`cursor-agent`（`dotfiles.cursorAgent.enable` のホストだけ。[後述](#cursor-agent-も-mise-に置いている理由)）・rust（rustup。`privateSkills.enable` のホストだけ。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 4.1 | `./nix/scripts/bootstrap-claude-plugins.sh` | `bootstrap-claude-plugins` | Claude Code の公式プラグイン導入（後述） |
 | 5 | `~/.config/mise/config.toml` を手で整理 | — | 既存マシンのみ（後述） |
 | 6 | `./nix/scripts/bootstrap-claude-hook.sh` | `bootstrap-claude-hook` | Claude Code のフック登録（ガード・解説動画の知らせ・走り切りの念押し・1Password の承認の知らせ・ほかの repo への参照で止める・設計の文書を `docs/` に書かせない・PR の assignee の念押し・`op.exe` の直打ちを止める） |
@@ -1002,7 +1002,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.1 | `./nix/scripts/bootstrap-dotfiles-private.sh` | `bootstrap-dotfiles-private` | private な dotfiles-private の取得 (取れなくても止めない。[`win/README.md`](../win/README.md#google-日本語入力)) |
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
-| 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.claude.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable` のマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
+| 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
 | 6.7.1 | `./nix/scripts/bootstrap-herdr-hub.sh` | `bootstrap-herdr-hub` | herdr の集約ハブ `~/h` を作る・雛形との差を直す（claude-skills の `pjp-herdr-hub` が張られているマシンだけ。[後述](#herdr-の集約ハブ-h)） |
 | 6.7.2 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
@@ -1329,12 +1329,12 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
   - `onePassword.enable`: git の commit を 1Password の SSH agent の鍵で署名する（agent に Signing の鍵が無いと `git commit` が止まる）
   - `opReason.sshRelay.enable`（`win/` を配らない WSL）: WSL の ssh が op-reason の中継へ向く。Windows の側を置くのは runner なので、
     Windows のホストの値（`win/hosts/*.toml`）も `all` にするか `[tools]` に `opReasonSshRelay = true` を書く
-  - `claude.devTracker.enable`: Notion の宛先 `claude.notion.profile` を書く（書かないと評価のたびに warning が出る）
+  - `devTracker.enable`: Notion の宛先 `notion.profile` を書く（書かないと評価のたびに warning が出る）
   - 前提のそろわない道具は、`all` のホストのファイルで `false` を書いて外す（親の道具を外したら、それに頼る道具も外す。下の「道具どうしの依存」）
 
 - 道具の switch の既定は「グループに入る && そのマシンで効く」。WSL だけの道具（`wsl.exeExecTrace.enable`・`wsl.mtuGuard.enable`）・`win/` を
   配るマシンだけの道具（`wsl.windowsFiles.<道具>.enable`）・Linux だけの道具（`herdrCore.enable`・`t3Code.enable`・
-  `claude.devTracker.inbox.enable`）などは、合わないマシンでは `all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、
+  `devTracker.inbox.enable`）などは、合わないマシンでは `all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、
   今までどおり評価で止まるものもある）。道具ごとの効く条件は [`nix/groups.md`](./groups.md)
 - `wsl.enable`・`wsl.windowsFiles.enable`・`wsl.windowsUserName` は道具でなくマシンの事実で、グループでは決めない（ホストが書く）
 - `linger.enable` は `herdrCore.enable` に従う（herdr-core を足せば付いてくる。[後述](#ログアウトしても止めない-linger)）
@@ -1342,12 +1342,12 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | 道具の switch | 止めるもの |
 | --- | --- |
-| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（7 本）・bootstrap-notion-tokens と mise の claude |
+| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude |
 | `dotfiles.herdr.enable` | herdr の包み・ssh 先の agent の固定名の仕組み（`~/.ssh/rc`・見張りの unit・`SetEnv PJP_SSH_CLIENT`）・`~/.config/herdr/config.toml`・abbr / alias の `h*`・Claude Code の herdr の skill |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
 | `wsl.windowsFiles.claudeCode.enable`・`wsl.windowsFiles.herdr.enable` | Windows の Claude Code・herdr と herdr-app（`windowsFiles.enable` のマシンだけで効く） |
-| `claude.privateSkills.enable` | setup の bootstrap-claude-skills（claude-skills の clone） |
+| `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
 | `dotfiles.herdr.hub.enable` | setup の bootstrap-herdr-hub（`~/h`） |
 | `dotfiles.ntn.enable` | ntn の package と `ntn.json`・setup の bootstrap-ntn・bootstrap-path-shadow |
@@ -1357,7 +1357,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | `wsl.windowsFiles.tailscale.enable`・`wsl.windowsFiles.sshd.enable`・`wsl.windowsFiles.typeClipboard.enable` | Windows の Tailscale・sshd・type-clipboard（`windowsFiles.enable` のマシンだけで効く） |
 | `dotfiles.git.identity.enable` | git の名前とメール（`user.name`・`user.email`・pollenjp-sub の includes） |
 
-ほかの道具（`onePassword.enable`・`claude.devTracker.enable`・`cursorAgent.enable`・`t3Code.enable` など）も同じく、`all` なら既定で on、
+ほかの道具（`onePassword.enable`・`devTracker.enable`・`cursorAgent.enable`・`t3Code.enable` など）も同じく、`all` なら既定で on、
 `minimum` なら使うホストが入れる。グループと道具の表は `nix/lib/groups.nix` にあり、`options.nix` の既定（`config.dotfiles.group == "all"` と
 効く条件の素の式）と合っていることを flake の checks の `groups-state` が環境の組（WSL で `win/` を配る・配らない・Windows のユーザー名なし・
 WSL でない Linux・macOS）ごとに確かめる。
@@ -1369,12 +1369,10 @@ mkHome {
   system = "x86_64-linux";
   group = "minimum";
   onePassword.enable = true;
-  claude = {
-    enable = true;
-    privateSkills.enable = true;      # claude-skills (Dev Tracker に要る)
-    devTracker.enable = true;
-    notion.profile = "work";
-  };
+  claude.enable = true;
+  privateSkills.enable = true;      # agent-skills-private (Dev Tracker に要る)
+  devTracker.enable = true;
+  notion.profile = "work";
   modules = [
     {
       dotfiles.herdr.enable = true;
@@ -1404,8 +1402,8 @@ tmp = dotfiles.lib.mkHome {
 
 - **git の名前とメールを足さない PC は、使うものを書く。** 書かなければ git は commit の前に「Please tell me who you are」で止まる（個人の名前で
   commit してしまうことは無い）
-- **道具どうしの依存は評価で止まる。** `claude.privateSkills.enable` は `claude.enable` が、`claude.devTracker.enable` は
-  `claude.privateSkills.enable` が、`dotfiles.herdr.hub.enable` は `dotfiles.herdr.enable` と `claude.privateSkills.enable` が要る
+- **道具どうしの依存は評価で止まる。** `dotfiles.privateSkills.enable` は `claude.enable`・`agy.enable`・`codex.enable` のいずれかが、`dotfiles.devTracker.enable` は
+  `dotfiles.privateSkills.enable` が、`dotfiles.herdr.hub.enable` は `dotfiles.herdr.enable` と `dotfiles.privateSkills.enable` が要る
   （`minimum` のホストで道具を 1 つずつ足すときの、足し忘れに気づくため）。`all` で親の道具を `false` にしたら、それに頼る道具にも
   `false` を書く（止まったときの文が、どれを書くかを出す）
 - **setup もグループに従う。** home-manager が on/off を `~/.local/state/dotfiles/group.json`（version 2。`group` と `tools`）に置き、setup は
@@ -1433,7 +1431,7 @@ tmp = dotfiles.lib.mkHome {
 
 | 前 | 足す行 |
 | --- | --- |
-| `personal`（前の既定。グループを書かなかったホストも） | `claude.enable`・`claude.privateSkills.enable`・`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`・`dotfiles.herdrCore.enable`（Linux だけ）・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`claudeAccounts.enable`・`claudeDesktop.enable`・`ntn.enable` も |
+| `personal`（前の既定。グループを書かなかったホストも） | `claude.enable`・`privateSkills.enable`・`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`・`dotfiles.herdrCore.enable`（Linux だけ）・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`claudeAccounts.enable`・`claudeDesktop.enable`・`ntn.enable` も |
 | `company` | `claude.enable`・`dotfiles.herdr.enable`・`dotfiles.herdrCore.enable`（Linux だけ）と、ホストで足していた道具。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable` も |
 | `client` | ホストで足していた道具だけ |
 
@@ -1554,12 +1552,12 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | 値 | 既定 | 書くマシン |
 | --- | --- | --- |
 | `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（[設定グループ](#設定グループ)） |
-| `claude.devTracker.enable` | `false`（minimum） | Notion Dev Tracker を使うマシン（[Claude Code の skill を host ごとに止める](#claude-code-の-skill-を-host-ごとに止める)） |
-| `claude.notion.profile` | `null` | Notion へ書く skill を使うマシン。`"personal"` / `"work"`（[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)） |
-| `claude.notion.tokens` | `{}` | Notion を API キーで使うマシン。プロファイルごとに種類（`kind = "integration"` / `"personal"`）と 1Password の参照（`item`。欄まで）を書く。値は書かない（[Notion の API キーの種類を宣言する](#notion-の-api-キーの種類を宣言する)） |
-| `claude.gitViaGh.enable` | `true` | gh にログインしないマシンだけ `false`（[Claude のセッションだけ git の設定を変える](#claude-のセッションだけ-git-の設定を変える)・[fetch 系を gh の資格情報で通す](#fetch-系を-gh-の資格情報で通す-git-gh)） |
-| `claude.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
-| `claude.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
+| `devTracker.enable` | `false`（minimum） | Notion Dev Tracker を使うマシン（旧 `claude.devTracker.enable` も後方互換エイリアスあり。[Claude Code の skill を host ごとに止める](#claude-code-の-skill-を-host-ごとに止める)） |
+| `notion.profile` | `null` | Notion へ書く skill を使うマシン。`"personal"` / `"work"`（旧 `claude.notion.profile` も後方互換エイリアスあり。[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)） |
+| `notion.tokens` | `{}` | Notion を API キーで使うマシン。プロファイルごとに種類（`kind = "integration"` / `"personal"`）と 1Password の参照（`item`。欄まで）を書く。値は書かない（旧 `claude.notion.tokens` も後方互換エイリアスあり。[Notion の API キーの種類を宣言する](#notion-の-api-キーの種類を宣言する)） |
+| `agents.gitViaGh.enable` | `true` | gh にログインしないマシンだけ `false`（旧 `claude.gitViaGh.enable` も後方互換エイリアスあり。[Claude のセッションだけ git の設定を変える](#claude-のセッションだけ-git-の設定を変える)・[fetch 系を gh の資格情報で通す](#fetch-系を-gh-の資格情報で通す-git-gh)） |
+| `agents.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（旧 `claude.videoOffer.autoStart.enable` も後方互換エイリアスあり。[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
+| `agents.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（旧 `claude.heavyJobs.limitPercent` も後方互換エイリアスあり。[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
 | `dotfiles.ccPages.port`（`modules`） | `null`（7777） | 7777 がほかと衝突するマシンだけ（[待ち受けの port を変える](#待ち受けの-port-を変える)） |
 | `dotfiles.osCaBundle.enable`（`modules`） | `true` | 証明書の束を OS の信頼ストアに寄せる 4 つの環境変数を入れたくないマシンだけ `false`（[入れる変数を選ぶ](#入れる変数を選ぶ)） |
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
@@ -1784,7 +1782,7 @@ bash $p summaries --private <作業ツリー>                   # 全ホスト�
 - `draft` は元のホストの `options.dotfiles` を歩き、option の既定より強い定義を持つ値を描く（既定と同じ値を明示した行も描く）。
   前の雛形の `local` の dotfiles の外の行（`programs.git…` など）は描かず、下書きの頭のコメントで知らせる
 - 型を元にする（新しい PC）と、下書きは `username`・`system` だけになる。WSL の値（`wsl`・`onePassword`）・Dev Tracker
-  （`claude.devTracker.enable = true`）など、その PC で要る値を足す（`compare` は足した分だけ違う）
+  （`devTracker.enable = true`）など、その PC で要る値を足す（`compare` は足した分だけ違う）
 - 元にするホストが公開の登録簿から消えた PC（`pollenjp@wsl` などで当てていた PC。[ADR 027](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/027_stop_guessing_host_20261021T143517JST/README.md)）は、消す前の本体を
   `git archive` で写して `--nix-dir` に渡し、draft・compare する（手順は `pjp-dotfiles-register-host` skill）
 - `compare` が 0 なら、ホストのファイルは元のホストの値を全部写せている（drvPath が同じなら、この登録で home-manager の世代の中身は
@@ -1888,7 +1886,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `xdg-open` (PATH) | `nix/pkgs/pjp-wsl-xdg-open/` (WSL のマシンだけ。[後述](#wsl-の-xdg-open)) |
 | `op`・`op-reason`・`op-reason-log` (PATH) | `nix/pkgs/op-reason/` (WSL + 1Password のマシンだけ。自作の OSS の op-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/op-reason.nix` が包む。[後述](#wsl-の-op-を理由つきで呼ぶ-1password-cli)) |
 | `~/.config/fish/completions/op.fish`・`op-reason.fish` | `nix/pkgs/op-reason/` (上の `op` があるマシンだけ。op-reason が出した、op を呼ばない補完。同上) |
-| `~/.local/state/dotfiles/claude-op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。Claude の hook・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
+| `~/.local/state/dotfiles/op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。hook・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
 | `pjp-google-ime` (PATH) | `nix/pkgs/pjp-google-ime/` (`wsl.windowsFiles.enable` のマシンだけ。[後述](#windows-側のファイルを配る)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
@@ -1896,9 +1894,9 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `ntn` (PATH) | `nix/pkgs/ntn/` (全ホスト。Notion の CLI の公式の配布物を版と sha256 で固定したもの。[後述](#ntn-notion-cli-を-nix-で入れる)) |
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
-| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.claude.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
-| `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (claude-skills の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.claude.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
+| `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
 | `herdr`・`pjp-agent-link`・`ssh-agent-link` (PATH) | `nix/pkgs/pjp-agent-link/` (全ホスト。herdr は固定名を渡す実行ファイルで包んだもの。[後述](#forward-された-agent-を固定名で見せる)) |
 | `~/.local/share/dotfiles/systemd/dotfiles-exe-exec-trace.service` | `nix/home/modules/exe-exec-trace.nix` (生成。`/etc` へは setup の手順が入れる。同上) |
 | `~/.local/share/dotfiles/systemd/dotfiles-wsl-mtu-guard.service` | `nix/home/modules/wsl-mtu-guard.nix` (生成。`wsl.mtuGuard.enable` のマシンだけ。`/etc` へは setup の手順が入れる。[後述](#wsl-の-eth0-の-mtu-を上限まで下げ続ける)) |
@@ -1909,7 +1907,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.config/systemd/user/pjp-agent-link-watch.{path,service}` | `nix/home/modules/agent-link.nix` (生成。Linux だけ。[後述](#forward-された-agent-を固定名で見せる)) |
 | `~/.config/systemd/user/cc-pages.service` | `nix/home/modules/cc-pages.nix` (生成。バイナリの `~/bin/cc-pages` は `bootstrap-cc-pages.sh` が置く。[後述](#長い応答を読む-web-ビューア-cc-pages)) |
 | `~/.config/cc-pages/config.toml` | 同上 (生成。`dotfiles.ccPages.port` を選んだマシンだけ。[後述](#待ち受けの-port-を変える)) |
-| `~/.config/systemd/user/pjp-dev-tracker-inbox.service` | `nix/home/modules/dev-tracker-inbox.nix` (生成。`dotfiles.claude.devTracker.inbox.enable` のマシンだけ。本体の `ticket.sh` は claude-skills にある。[後述](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)) |
+| `~/.config/systemd/user/pjp-dev-tracker-inbox.service` | `nix/home/modules/dev-tracker-inbox.nix` (生成。`dotfiles.devTracker.inbox.enable` のマシンだけ。本体の `ticket.sh` は agent-skills-private にある。[後述](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)) |
 | `~/.config/systemd/user/t3code.service`・`~/.local/bin/t3` | `nix/home/modules/t3-code.nix` (生成。t3 が書くものと同じ中身。`dotfiles.t3Code.enable` のマシンだけ。[後述](#t3-code)) |
 
 複製時に `~/dotfiles/...` への参照を書き換えている（store 管理では解決できないため）。
@@ -2197,7 +2195,7 @@ rename は元と先の両方を `git diff` に渡すので、rename として出
 GitHub との通信と認証は、WSL でも `ssh.exe` と 1Password の承認ダイアログを通らない（`pull` が merge commit を
 作るときの署名は別で、今までどおり 1Password を通る）。
 
-host option **`dotfiles.claude.gitViaGh.enable`**（既定 true）のマシンでは、fish の abbr と bash の alias の
+host option **`dotfiles.agents.gitViaGh.enable`**（既定 true。旧 `dotfiles.claude.gitViaGh.enable` も後方互換エイリアスあり）のマシンでは、fish の abbr と bash の alias の
 fetch 系がこれを使う。false なら今までどおり `git`（ssh）で打つ。
 
 | 名前 | true（既定） | false |
@@ -2237,7 +2235,7 @@ gfp-base                  # true のマシンで 1 回だけ ssh で通す
 
 #### setup の取得も gh で先に試す
 
-`dotfiles.claude.gitViaGh.enable` のマシンでは、`setup` が GitHub から取るところも `git gh` を先に試す（TKT-221）。
+`dotfiles.agents.gitViaGh.enable` のマシンでは、`setup` が GitHub から取るところも `git gh` を先に試す（TKT-221）。
 ssh を張り直したあとの herdr の中のように `SSH_AUTH_SOCK` が消えた socket を指していても、gh が使えれば
 ssh-agent に触れずに取れる。
 
@@ -2346,7 +2344,7 @@ pjp-ghq-pull --root /tmp/x    # ghq の root の代わりに /tmp/x の下を出
 - 閉じると、更新・最新・スキップ・失敗の一覧を端末（stdout）に残す。失敗には git の stderr の最後の 3 行を添える。
   失敗があれば終了コード 1
 
-gitViaGh（`dotfiles.claude.gitViaGh.enable`。[前述](#fetch-系を-gh-の資格情報で通す-git-gh)）:
+gitViaGh（`dotfiles.agents.gitViaGh.enable`。[前述](#fetch-系を-gh-の資格情報で通す-git-gh)）:
 
 - `~/.local/state/dotfiles/git-via-gh.json` の `enable` が `true` なら、fetch を `git gh` で打つ。merge・rebase・
   checkout は通信しないので、経路によらず素の git で打つ
@@ -2893,7 +2891,7 @@ op の stdout（binary も）・stderr・終了コードは変えない。終了
 | Windows の `op-reason.exe`・`launcher.ps1`・`powershell-entry\` | `%LOCALAPPDATA%\Programs\op-reason`。`setup --update` の `nix/scripts/bootstrap-windows-op-reason.sh` が `Install-OpReason.ps1` で、WSL と同じ版を Release から落として SHA-256 を確かめて入れ、版がずれていれば入れ替える（win/ を配るマシンだけ。受け持ちを Windows の runner に切り替えたホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じく揃える。[`win/README.md`「op-reason」](../win/README.md#op-reason)）。Windows の PATH には足さない（WSL は `OPREASON_EXE` で見つけ、`launcher.ps1` はその隣から探す） |
 | `op-reason-ssh`（0.4.0 から） | Windows の `ssh.exe` を、引数と stdin・stdout・stderr をそのままに、呼び出しの事実（Linux の側の根のプロセス・呼び手・herdr・場所・distro・理由。`OPREASON_SSH_CALL` に入れて `WSLENV` で渡す）を付けて起こす。Windows の SSH の中継（`op-reason.exe --ssh-agent`）が、見えない Linux のプロセスを窓に出すためのもの。SSH の中継を使うマシン（`dotfiles.opReason.sshRelay.enable`。[後述](#ssh-の中継を使う)）では WSL の `ssh` の wrapper がこれを起こし（`git`・`rsync` も PATH の `ssh` なので通る）、ほかのマシンでは名前を PATH に置くだけ。中継へ向けるのは Windows の ssh の設定の `IdentityAgent` で、`op-reason-ssh` 自身は向けない（中継を使わないマシンでは、ふつうの `ssh.exe` と同じに動く）。`ssh.exe` は PATH（Windows の PATH を残した WSL の PATH）か `OPREASON_SSH_EXE` で探し、無ければ 127 で断る |
 | fish の補完 | `~/.config/fish/completions/op.fish`・`op-reason.fish`（op-reason が `--completion fish` で出した、op を呼ばない補完）。fish に同梱の op の補完は `op completion fish` を打ち、wrapper が理由なしとして断った文が端末に出るので、それより先に読まれる場所に置く |
-| `~/.local/state/dotfiles/claude-op-reason.json` | この `op` があるマシンか・`op-reason.exe` の WSL のパス・SSH の中継を使うか（`{"enable": <bool>, "exe": "<パス>" \| null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}}`。`exe` は上の `OPREASON_EXE` の既定と同じ）。Claude の hook（[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)・[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む |
+| `~/.local/state/dotfiles/op-reason.json` | この `op` があるマシンか・`op-reason.exe` の WSL のパス・SSH の中継を使うか（`{"enable": <bool>, "exe": "<パス>" \| null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}}`。`exe` は上の `OPREASON_EXE` の既定と同じ）。hook（[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)・[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む |
 
 win/ を配らないマシン（`wsl.windowsFiles.enable = false`）では、Windows の側を setup が入れない。受け持ちを Windows の runner に切り替えた
 ホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じ場所に入れて揃える（Windows のホストの値の `[tools]` に `onePassword = true`。
@@ -2917,7 +2915,7 @@ on のマシンでは:
 
 - `~/.local/bin/ssh` が `ssh-wsl-op-reason.sh`（`exec op-reason-ssh "$@"`）になる（[前述](#wsl-では-ssh-自体を-windows-側に差し替える)）。`USE_LINUX_SSH=1` の道と
   `ssh-add`（`ssh-add.exe`）は今のまま。git・rsync は PATH の `ssh` を使うので通る。`scp`・`sftp` は `/usr/bin/ssh` を起こすので通らない
-- `claude-op-reason.json` の `sshRelay` が on になり、Claude の hook（[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）が、ssh を打つ前に
+- `op-reason.json` の `sshRelay` が on になり、hook（[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）が、ssh を打つ前に
   「op-reason の窓が出るかも」と知らせ、理由（`OPREASON_SSH_REASON`）を付けさせる
 - Windows の側は、Windows のホストの値の `[tools] opReasonSshRelay = true` で runner が置く。WSL の setup は Windows に触らない（`bootstrap-windows-op-reason.sh`
   は中継の引数を渡さない）。当てる順は Windows の `dotfiles apply` が先で、WSL の `setup --update` が後
@@ -3082,7 +3080,7 @@ LOG_LEVEL=info                                      # 参照でない値はそ�
 | --- | --- |
 | 1. `.env` を読む | 1 行ずつ文字列として読む（`source`・`eval` をしない）。読めない行があれば、ファイル名と行番号だけを出して 2 で止める |
 | 2. program を引く | 実行ファイルを PATH から引く（`.env` を入れる前に引くので、`.env` の `PATH` で替わらない）。無ければ op を呼ばずに 127 |
-| 3. 参照を解く | 値の全体が `op://` で始まるものを集め、`op [--reason "[pjp-op-env: <program> に渡す] <理由>"] inject` を 1 回だけ呼ぶ。参照は stdin のテンプレート（参照ごとに乱数の境界の印の行と `{{ <参照> }}` の行）で渡し、解いた値は stdout のパイプで受けてメモリにだけ置く。`--reason` は WSL の op（op-reason。`~/.local/state/dotfiles/claude-op-reason.json` の `enable` が true）にだけ付ける。読む参照は理由に並べない（WSL の op が stdin のテンプレートから拾って窓に並べる。[前述](#窓の読む参照)） |
+| 3. 参照を解く | 値の全体が `op://` で始まるものを集め、`op [--reason "[pjp-op-env: <program> に渡す] <理由>"] inject` を 1 回だけ呼ぶ。参照は stdin のテンプレート（参照ごとに乱数の境界の印の行と `{{ <参照> }}` の行）で渡し、解いた値は stdout のパイプで受けてメモリにだけ置く。`--reason` は WSL の op（op-reason。`~/.local/state/dotfiles/op-reason.json` の `enable` が true）にだけ付ける。読む参照は理由に並べない（WSL の op が stdin のテンプレートから拾って窓に並べる。[前述](#窓の読む参照)） |
 | 4. 起こす | op が終わってから（WSL の op の lock と承認の窓を放してから）、op の認証の環境変数を外し、値を環境変数に入れて `exec` で program に置き換わる。program は Linux のプロセスとして、同じ pid・stdin・stdout・stderr で動く |
 
 WSL では `op run --env-file=.env -- <program>` を使わない。op は Windows の `op.exe` なので子のコマンドも Windows のプロセスとして
@@ -3630,13 +3628,13 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 | 配置先 | 実体 | 単位 |
 | --- | --- | --- |
 | `~/.claude/CLAUDE.md` | `nix/files/agents/head/linux-claude.md` + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) | ファイル（生成。下の節を末尾に連結） |
-| （同上）「タスク管理」の節 | `nix/files/agents/INSTRUCTIONS.dev-tracker.md` | `dotfiles.claude.devTracker.enable` のマシンでだけ連結（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
-| `~/.local/state/dotfiles/claude-notion.json` | `dotfiles.claude.notion.{profile,routes,override}` から生成 | ファイル（Notion の宛先。[後述](#notion-の宛先を-host-ごとに選ぶ)） |
-| `~/.local/state/dotfiles/notion-tokens.json` | `dotfiles.claude.notion.tokens` から生成（`nix/lib/notion-tokens.nix`） | ファイル（Notion の API キーを使うプロファイルと種類。値は持たない。[後述](#notion-の-api-キーの種類を宣言する)） |
-| `~/.local/state/dotfiles/claude-video-offer.json` | `dotfiles.claude.videoOffer.autoStart.enable` から生成 | ファイル（解説動画を答えを待たずに作り始めるか。[後述](#解説動画を作る場面を知らせるフック)） |
-| `~/.local/state/dotfiles/claude-heavy-jobs.json` | `dotfiles.claude.heavyJobs.limitPercent` から生成 | ファイル（重い処理の資源の上限の割合。[後述](#重い処理の資源の上限を-host-ごとに決める)） |
-| `~/.local/state/dotfiles/claude-ssh-agent-notice.json` | `dotfiles.claude.sshAgentNotice.extraCommands` から生成 | ファイル（中で ssh を打つ道具の一覧。[後述](#1password-の-ssh-承認を知らせるフック)） |
-| `~/.local/state/dotfiles/claude-iac-guard.json` | `dotfiles.claude.iacGuard.enable` から生成 | ファイル（IaC の実物を変える操作を止めるか。[後述](#venv-の外への-install-と-iac-の実物を変える操作を止めるフック)） |
+| （同上）「タスク管理」の節 | `nix/files/agents/INSTRUCTIONS.dev-tracker.md` | `dotfiles.devTracker.enable` のマシンでだけ連結（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
+| `~/.local/state/dotfiles/notion.json` | `dotfiles.notion.{profile,routes,override}` から生成（`nix/home/modules/agents.nix`） | ファイル（Notion の宛先。3 agent・`privateSkills` 共通。[後述](#notion-の宛先を-host-ごとに選ぶ)） |
+| `~/.local/state/dotfiles/notion-tokens.json` | `dotfiles.notion.tokens` から生成（`nix/home/modules/agents.nix`・`nix/lib/notion-tokens.nix`） | ファイル（Notion の API キーを使うプロファイルと種類。値は持たない。[後述](#notion-の-api-キーの種類を宣言する)） |
+| `~/.local/state/dotfiles/video-offer.json` | `dotfiles.agents.videoOffer.autoStart.enable` から生成（`nix/home/modules/agents.nix`） | ファイル（解説動画を答えを待たずに作り始めるか。[後述](#解説動画を作る場面を知らせるフック)） |
+| `~/.local/state/dotfiles/heavy-jobs.json` | `dotfiles.agents.heavyJobs.limitPercent` から生成（`nix/home/modules/agents.nix`） | ファイル（重い処理の資源の上限の割合。[後述](#重い処理の資源の上限を-host-ごとに決める)） |
+| `~/.local/state/dotfiles/ssh-agent-notice.json` | `dotfiles.agents.sshAgentNotice.extraCommands` から生成（`nix/home/modules/agents.nix`） | ファイル（中で ssh を打つ道具の一覧。[後述](#1password-の-ssh-承認を知らせるフック)） |
+| `~/.local/state/dotfiles/iac-guard.json` | `dotfiles.agents.iacGuard.enable` から生成（`nix/home/modules/agents.nix`） | ファイル（IaC の実物を変える操作を止めるか。[後述](#venv-の外への-install-と-iac-の実物を変える操作を止めるフック)） |
 | `~/.claude/skills/pjp-<名前>/` | `nix/files/claude/skills/pjp-<名前>/` | ディレクトリ |
 | `~/.claude/agents/pjp-<名前>.md` | `nix/files/claude/agents/pjp-<名前>.md` | ファイル |
 | `~/.claude/commands/pjp-<名前>.md` | `nix/files/claude/commands/pjp-<名前>.md` | ファイル（サブディレクトリで名前空間も可） |
@@ -3753,8 +3751,8 @@ store 上の read-only ファイルへの symlink なので、編集は実行ユ
 PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条件に合えば解説動画を作るかを聞け」
 と Claude の文脈へ 1 文を差し込む。作るかどうか・聞き方は skill の側（private な claude-skills）が持つ。
 
-聞くか、答えを待たずに作り始めるかは、host option **`dotfiles.claude.videoOffer.autoStart.enable`**（既定 false）で
-選ぶ。home-manager が値を `~/.local/state/dotfiles/claude-video-offer.json`（`{"autoStart":false}`）に置き、
+聞くか、答えを待たずに作り始めるかは、host option **`dotfiles.agents.videoOffer.autoStart.enable`**（既定 false。旧 `dotfiles.claude.videoOffer.autoStart.enable` も後方互換エイリアスあり）で
+選ぶ。home-manager が値を `~/.local/state/dotfiles/video-offer.json`（`{"autoStart":false}`）に置き、
 このフックと skill が読む（[ADR 023](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/023_claude_video_offer_host_option_20261018T121637JST/README.md)）。
 
 | `autoStart` | フックが差し込む文 | skill の動き |
@@ -3763,7 +3761,7 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 | true | 「…解説動画の短尺を裏で作り始めること」 | 答えを待たずに短尺を作り始め、作り始めてから「このまま作るか」を確かめる |
 
 - 使うマシンは、dotfiles-private に登録したファイルか `~/dotfiles/flake.nix` に足したホストの `mkHome` に
-  `claude.videoOffer.autoStart.enable = true;` を書く。反映は `home-manager switch`（`~/dotfiles/setup --update` でもよい）。
+  `agents.videoOffer.autoStart.enable = true;` を書く。反映は `home-manager switch`（`~/dotfiles/setup --update` でもよい）。
   settings.json は通らない
 - `~/.claude/CLAUDE.md` の「解説動画を作るか聞く」の節は、値によらず同じ文（どちらにするかは skill が決める）
 - 名指しで頼んだ解説動画（`pjp-video-explainer-pictogram` / `pjp-video-explainer-dialogue`）は、値によらず作れる
@@ -3822,15 +3820,15 @@ herdr の中の agent は手元の PC から転送された接続のもので（
 | --- | --- |
 | ssh の接続 | `ssh`・`scp`・`sftp`・`ssh-copy-id`・`sshfs`・`mosh`・`autossh`、`rsync` の `<host>:`、`nixos-rebuild` の `--target-host`・`--build-host`、`nix-copy-closure`、`nix` の `ssh://`、git の clone・fetch・pull・push・ls-remote で相手の URL が ssh |
 | 署名 | git の commit・merge・rebase・cherry-pick・revert・am・pull・commit-tree・tag・`push --signed` で署名するとき（git に実効の設定を聞く。Claude の会話は[無署名](#commit-を無署名にする)なので、素の `git commit` は当たらない）・`ssh-keygen -Y sign`・`ssh-add -T` |
-| 設定の一覧 | host option **`dotfiles.claude.sshAgentNotice.extraCommands`** の項目 |
+| 設定の一覧 | host option **`dotfiles.agents.sshAgentNotice.extraCommands`** の項目 |
 
 - コマンドの文字は、引用符・heredoc の本文・コメントを外して単純コマンドに分けて見る（commit のメッセージに ssh と
   書いても当たらない）。包むコマンド（`timeout`・`sudo`・`env`・`nix develop -c` など）は外し、`bash -c` などに文字列で
   渡したものは読み直す。script の中・関数・alias・変数に入れたコマンドは見えない（断られれば、あとの問いで受ける）
 - 中で ssh を打つ道具は、使う PC のホストの値（dotfiles-private に登録したファイルか `~/dotfiles/flake.nix` の tmp）の
-  `mkHome` に `claude.sshAgentNotice.extraCommands = [ "nix run .#vm" ];` と書く。項目は語を空白で区切った glob で、
+  `mkHome` に `agents.sshAgentNotice.extraCommands = [ "nix run .#vm" ];` と書く。項目は語を空白で区切った glob で、
   1 語目をコマンドの頭の語に、残りを引数の中に順に当てる（`nix run -L .#vm -- ip` にも当たる）。home-manager が
-  `~/.local/state/dotfiles/claude-ssh-agent-notice.json` に置き、hook が読む（反映は `~/dotfiles/setup --update`）
+  `~/.local/state/dotfiles/ssh-agent-notice.json` に置き、hook が読む（反映は `~/dotfiles/setup --update`）
 - 断りの文言は、行の終わりが文言のときだけ当てる（OpenSSH の行の終わりの `\r` は外して見る）。成功した Bash
   （`2>&1 | tail` で終了コードが隠れたもの）では、行の頭も ssh・git が出す形に固定する。grep・cat・diff の結果に出た
   文言では当てない
@@ -3843,12 +3841,12 @@ herdr の中の agent は手元の PC から転送された接続のもので（
   打って、どこからを「hc の端末 <address>「<名前>」」にし、親の端末がいる（`hc run` で立てた）か label `pjp.role=child`（claude-skills の
   `pjp child new` が付ける）なら hc の指揮役の子だと言い切る。hc は 2 秒で切って呼び、落ちたら env の address だけにして条件つきで書く。
   下の `op-reason-guard.sh` も同じ見分け方をする
-- SSH の中継を使うマシン（`claude-op-reason.json` の `sshRelay` が on の WSL で、`SSH_AUTH_SOCK` が空。[前述](#ssh-の中継を使う)）では、PATH の `ssh` を
+- SSH の中継を使うマシン（`op-reason.json` の `sshRelay` が on の WSL で、`SSH_AUTH_SOCK` が空。[前述](#ssh-の中継を使う)）では、PATH の `ssh` を
   通る接続と設定の一覧の道具の知らせを「🔑 op-reason の窓が出るかも」（show-only は「1Password の承認と op-reason の窓」）にし、理由
   （`OPREASON_SSH_REASON`。コマンドの頭・`env`・`export`・この会話の環境）と、1Password の画面が出なければアイコンの「SSHリクエストを待機中……」から
   承認する手を添える。理由が無ければ、次から付けるよう Claude に 1 文足す（止めない）。断られたら op-reason の窓か 1Password に断られた
   （1Password が画面を伏せたまま約 60 秒で時間切れになったのかもしれない）と言う。鍵の認証の失敗は、`op-reason.exe --ssh-agent --status`
-  （`op-reason.exe` は `claude-op-reason.json` の `exe`）が答えなければ中継に届かないとして、op-reason の task が 1 分のうちに起こし直す（止めた中継は `op-reason --settings relay start` で起こす）と言う。
+  （`op-reason.exe` は `op-reason.json` の `exe`）が答えなければ中継に届かないとして、op-reason の task が 1 分のうちに起こし直す（止めた中継は `op-reason --settings relay start` で起こす）と言う。
   どちらも、中継を通さずに 1Password に直につなぐ回り道をユーザーが言わない限り使わないよう言う。`scp`・`sftp`・`autossh` と署名は今の文のまま
 - 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない。herdr は 2 秒で切って呼び、落ちた・返事を
   しないときは続く 60 秒は呼ばない（どちらも Bash を待たせないため）
@@ -3931,7 +3929,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 #### op.exe の直打ちを止め、承認の拒否のあとは問いを出させるフック
 
 `nix/files/claude/hooks/op-reason-guard.sh`。WSL の `op`（[前述](#wsl-の-op-を理由つきで呼ぶ-1password-cli)）を Claude の作業に使わせる。
-どのマシンにも置き、`op` の無いマシン（`~/.local/state/dotfiles/claude-op-reason.json` の `enable` が false。
+どのマシンにも置き、`op` の無いマシン（`~/.local/state/dotfiles/op-reason.json` の `enable` が false。
 `home/modules/op-reason.nix` が書く）では黙る。
 
 | いつ | すること |
@@ -4007,8 +4005,8 @@ dotfiles-private の `docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles
   コマンドを短くするよう返す（awk で 1 回読むだけなので、区切りの多い長い 1 行でも 1 秒ほどで終わる）
 - 通す口は、ユーザーがこの会話で明示したときだけ付けるコマンドの頭の `PJP_ALLOW_INSTALL=1`（install）・`PJP_ALLOW_IAC=1`（IaC）。
   片方を付けても、もう片方は通さない（止めたときに返す文にも「自分の判断では付けない」と書いてある）
-- IaC の分は host の option `dotfiles.claude.iacGuard.enable`（既定 `true`）で外せる。外すのは、agent が sandbox で自分で
-  プロジェクトを作って消すマシンだけ（止めると agent が進めない）。値は `~/.local/state/dotfiles/claude-iac-guard.json`
+- IaC の分は host の option `dotfiles.agents.iacGuard.enable`（既定 `true`。旧 `dotfiles.claude.iacGuard.enable` も後方互換エイリアスあり）で外せる。外すのは、agent が sandbox で自分で
+  プロジェクトを作って消すマシンだけ（止めると agent が進めない）。値は `~/.local/state/dotfiles/iac-guard.json`
   （`{"enable": <bool>}`）に落ち、hook が読む（無い・壊れているときは止める）。反映は `home-manager switch`。外しても install は止める
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。cloud
   （[後述](#claude-code-on-the-web-cloud-で使う)）にも張る（IaC の分は `--no-iac-guard` で外す）
@@ -4269,7 +4267,7 @@ Claude のセッション（Bash tool）の git にだけ、次の 2 つを効�
 [git gh](#fetch-系を-gh-の資格情報で通す-git-gh) を使う）。
 
 - **commit を無署名にする**（いつも）
-- **GitHub へは gh の資格情報（HTTPS）で通す**（host option `dotfiles.claude.gitViaGh.enable`、既定 true）
+- **GitHub へは gh の資格情報（HTTPS）で通す**（host option `dotfiles.agents.gitViaGh.enable`、既定 true）
 
 同じ option で、Claude Code が plugin の marketplace と plugin を取る前に打つ ssh の確認（1Password の承認が出る）も
 止める（[plugin の marketplace と plugin も https で取る](#plugin-の-marketplace-と-plugin-も-https-で取る)）。
@@ -4317,7 +4315,7 @@ gh にログインしないマシンは option を false にすると、今ま�
 
 ```nix
 # dotfiles-private に登録したファイルか、~/dotfiles/flake.nix に足したホストの mkHome
-claude.gitViaGh.enable = false;
+agents.gitViaGh.enable = false;
 ```
 
 > ⚠️ gh の token に **workflow scope** が無いと、`.github/workflows/` を変える push を
@@ -4528,7 +4526,7 @@ bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警�
 
 使う skill はマシンごとに違う。例えば会社のマシンでは Notion Dev Tracker の
 `pjp-dev-tracker` を発火させたくない。その宣言は host option
-**`dotfiles.claude.devTracker.enable`**（`minimum` では既定で false で、使うマシンだけ true。`all` では既定で true）に置き、1 つの値から 2 つが決まる。
+**`dotfiles.devTracker.enable`**（`minimum` では既定で false で、使うマシンだけ true。`all` では既定で true。旧 `dotfiles.claude.devTracker.enable` も後方互換エイリアスあり）に置き、1 つの値から 2 つが決まる。
 
 | 層 | enable = true | enable = false | 決める場所 |
 | --- | --- | --- | --- |
@@ -4547,8 +4545,8 @@ bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警�
 
 #### 値の置き場
 
-- グループ `minimum` の既定は false（使わない。`all` なら true）。**Dev Tracker を使うマシンだけ** `mkHome` に `claude.devTracker.enable = true;` を書く
-  （skill は claude-skills にあるので `claude.enable`・`claude.privateSkills.enable` も要る）: dotfiles-private に登録したファイル、
+- グループ `minimum` の既定は false（使わない。`all` なら true）。**Dev Tracker を使うマシンだけ** `mkHome` に `devTracker.enable = true;` を書く
+  （skill は agent-skills-private にあるので `privateSkills.enable` とエージェント 1 つ以上も要る）: dotfiles-private に登録したファイル、
   `~/dotfiles/flake.nix` に足したホスト（[前述](#足したホストに書く値)。雛形の `tmp` の例は true を書く）。公開の登録簿では検証用の
   `sandbox` だけが true
 - 型のホスト（`--host <型>`）で当てたマシンでは使わない（前は既定が true で、ローカル flake の雛形の `local` が false を書いて
@@ -4668,12 +4666,12 @@ Notion へ書く skill（`claude-skills` の `pjp-dev-tracker`・`pjp-notion-aut
 | 置くもの | 場所 | 例 |
 | --- | --- | --- |
 | 共通の規則（repo → プロファイル） | `claude-skills` の `profiles.toml` の `[routes]` | `"<仕事の org>/*" = "work"` |
-| このマシンだけの規則（共通の規則より先に見る。例: 会社の PC で pollenjp の repo も work に書く） | そのホストの `mkHome` の `claude.notion.routes`（dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホスト） | `{ "pollenjp/*" = "work"; }` |
-| 規則に当たらない repo と repo の外で使う既定 | 同じく `claude.notion.profile` | `"personal"` / `"work"` |
-| このマシンだけの差し替え | 同じく `claude.notion.override` | `{ personal = { scanData = "https://app.notion.com/p/…"; }; }` |
+| このマシンだけの規則（共通の規則より先に見る。例: 会社の PC で pollenjp の repo も work に書く） | そのホストの `mkHome` の `notion.routes`（dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホスト） | `{ "pollenjp/*" = "work"; }` |
+| 規則に当たらない repo と repo の外で使う既定 | 同じく `notion.profile` | `"personal"` / `"work"` |
+| このマシンだけの差し替え | 同じく `notion.override` | `{ personal = { scanData = "https://app.notion.com/p/…"; }; }` |
 | プロファイルの値（workspace・ページ・DB の id） | `claude-skills` の `profiles.toml` | `[personal.devTracker]` の `hub = "…"` |
 | repo にチケットの ID と URL を書くか | `claude-skills` の `profiles.toml`（マシンだけ変えるなら override） | `[work.devTracker]` の `linkFromRepo = false` |
-| API キーを使うプロファイルと、その種類（このマシンでそのプロファイルを API キーで使うとき） | 同じく `claude.notion.tokens`（[下](#notion-の-api-キーの種類を宣言する)） | `{ personal = { kind = "integration"; item = null; }; }` |
+| API キーを使うプロファイルと、その種類（このマシンでそのプロファイルを API キーで使うとき） | 同じく `notion.tokens`（[下](#notion-の-api-キーの種類を宣言する)） | `{ personal = { kind = "integration"; item = null; }; }` |
 | API キーの値 | `~/.config/pjp/env`（[マシンローカルの環境変数](#マシンローカルの環境変数-configpjpenv)。ユーザーが `pjp notion-profile set-token <名前>` で入れる） | `PJP_NOTION_TOKEN_PERSONAL=ntn_…` |
 
 見る順番は、このマシンの `routes` → 共通の `[routes]` → このマシンの `profile`（既定）→ 止まる。
@@ -4685,12 +4683,12 @@ Notion へ書く skill（`claude-skills` の `pjp-dev-tracker`・`pjp-notion-aut
 `devTracker.linkFromRepo` は、`pjp-dev-tracker` が branch 名・PR・commit にチケットの ID と
 Notion の URL を書くかを決める真偽値（書かなければ `true`）。work のプロファイルは `false` にしている。
 Dev Tracker が個人の private ページの下にあり、チームの repo に書いても他のメンバーは開けないため。
-このマシンだけ変えるなら `claude.notion.override = { work = { devTracker.linkFromRepo = true; }; };`（`mkHome` の引数）。
+このマシンだけ変えるなら `notion.override = { work = { devTracker.linkFromRepo = true; }; };`（`mkHome` の引数）。
 
 認証の値は host option に持たせない。そのマシンに `PJP_NOTION_TOKEN_<名前>`（環境変数か `~/.config/pjp/env`）が
 あればその API キー、無ければ workspace ごとの `ntn login` を使う。変数名はプロファイル名を大文字にし
 `-` を `_` にする（personal → `PJP_NOTION_TOKEN_PERSONAL`）。API キーを使うマシンは、どのプロファイルにどの種類の
-API キーを使うかだけを `claude.notion.tokens` で宣言する（[下](#notion-の-api-キーの種類を宣言する)）。
+API キーを使うかだけを `notion.tokens` で宣言する（[下](#notion-の-api-キーの種類を宣言する)）。
 
 **`NOTION_API_TOKEN` は `~/.config/pjp/env` に書かない。** 環境に `NOTION_API_TOKEN` があれば
 （repo の devShell が `.env` を読んだときなど）、repo の規則で決まる認証（`PJP_NOTION_TOKEN_<名前>` か
@@ -4699,21 +4697,21 @@ API キーを使うかだけを `claude.notion.tokens` で宣言する（[下](#
 
 #### 値の置き場
 
-dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホストの `mkHome` に書く。
+dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホストの `mkHome` に書く（旧 `claude.notion.*` も後方互換エイリアスあり）。
 
 ```nix
-claude = {
-  notion.profile = "personal";  # 規則に当たらない repo と repo の外
+notion = {
+  profile = "personal";  # 規則に当たらない repo と repo の外
   # このマシンだけの規則 (例: 会社の PC で pollenjp の repo も work に書く):
-  #   notion.routes = { "pollenjp/*" = "work"; };
+  #   routes = { "pollenjp/*" = "work"; };
   # このマシンだけプロファイルの値を差し替える (外側はプロファイルの名前。null はキーを消す):
-  #   notion.override = { personal = { scanData = "https://app.notion.com/p/…"; }; };
+  #   override = { personal = { scanData = "https://app.notion.com/p/…"; }; };
 };
 ```
 
 #### 反映
 
-`switch` が `~/.local/state/dotfiles/claude-notion.json` を置き、`claude-skills` の resolver が
+`switch` が `~/.local/state/dotfiles/notion.json` を置き、`agent-skills-private` の resolver が
 それを `profiles.toml` と重ねる。settings.json は触らないので
 `switch` だけで揃う（`~/dotfiles/setup --update` でもよい）。
 
@@ -4724,7 +4722,7 @@ JSON の中身は、上の例（`profile` だけ）なら `{"override":{},"profi
   黙って別の workspace へ書かないため
 - `routes`（キーと値）と `override`（キー）の綴りは Nix では検査しない。skill が使うときに resolver が止める
 - `devTracker.enable = true` なのに profile が無いマシンでは、switch のときに警告が出る
-  （`home/modules/claude.nix` の `warnings`）。ticket.sh が止まるのに気付けるように
+  （`home/modules/agents.nix` の `warnings`）。ticket.sh が止まるのに気付けるように
 - 古い形の override（`override = { devTracker.linkFromRepo = …; };` のように、外側がキーの名前）が
   残るマシンでも、switch のときに警告は出ない。skill を使った最初に resolver が
   書き直し方（`{ <プロファイル名> = { … }; }`）を出して止まるので、更新するときに書き直しておく
@@ -4735,21 +4733,21 @@ Notion を `ntn login` でなく API キーで使うマシンは、どのプロ�
 `mkHome` に書く（dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホスト）。値（token）は書かない。
 
 ```nix
-claude = {
-  notion.profile = "personal";
-  notion.tokens.personal = {
+notion = {
+  profile = "personal";
+  tokens.personal = {
     kind = "integration";  # "integration" (integration の API キー) か "personal" (個人用アクセストークン)
     item = null;           # 元の値の 1Password の参照。欄まで書く: "op://<vault の ID>/<項目の ID>/<欄の ID>"。分かるまで null
   };
 };
 ```
 
-`mkHome` の引数の `claude` はそのまま `dotfiles.claude` に入るので、`modules` に `{ dotfiles.claude.notion.tokens.personal = { … }; }`
+`mkHome` の引数の `notion` はそのまま `dotfiles.notion` に入るので、`modules` に `{ dotfiles.notion.tokens.personal = { … }; }`
 と書いても同じになる。
 
-Windows のホストは、dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` に同じ名前と形で書く (`[claude.notion.tokens.personal]` の下に
-`kind`・`item`)。runner の手順 `notion-tokens` が同じ中身の `notion-tokens.json` を書き、`%USERPROFILE%\.config\pjp\env` の行と ACL を
-確かめて知らせる ([`win/README.md`「Notion の API キーの宣言」](../win/README.md#notion-の-api-キーの宣言-claudenotiontokens))。
+Windows のホストは、dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` に同じ名前と形で書く (`[notion.tokens.personal]` の下に
+`kind`・`item`。旧 `[claude.notion.tokens]` も後方互換エイリアスあり)。runner の手順 `notion-tokens` が同じ中身の `notion-tokens.json` を書き、`%USERPROFILE%\.config\pjp\env` の行と ACL を
+確かめて知らせる ([`win/README.md`「Notion の API キーの宣言」](../win/README.md#notion-の-api-キーの宣言-notiontokens))。
 
 | キー | 値 |
 | --- | --- |
@@ -4761,8 +4759,8 @@ Windows のホストは、dotfiles-private の `win/hosts/<ユーザー>@<PC>.to
 `op://` の参照でない（値そのものを書いたときも。止めるときの文には、書いた字を出さずにプロファイルの名前だけを出す。型の誤りの文は
 定義の値をそのまま出すので、`item` の形は型でなく assertions で確かめる）。
 
-`switch` が `~/.local/state/dotfiles/notion-tokens.json` を置く（`claude-notion.json` とは別のファイル。古い resolver が知らない
-キーで止まらないように。宣言が無くても `{"tokens":{}}` を置く。Claude Code を入れるマシンだけ）。上の例なら:
+`switch` が `~/.local/state/dotfiles/notion-tokens.json` を置く（`notion.json` とは別のファイル。古い resolver が知らない
+キーで止まらないように。宣言が無くても `{"tokens":{}}` を置く。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかが入るマシン）。上の例なら:
 
 ```json
 {"tokens":{"personal":{"item":null,"kind":"integration","var":"PJP_NOTION_TOKEN_PERSONAL"}}}
@@ -4795,7 +4793,7 @@ skill が受け持つ（`pjp-periodic` の一覧）。回した後も、手順 6
 （別の場所からは `--cwd <repo のディレクトリ>` を付ける。repo の外ではこのマシンの既定で決まる）。
 
 ```sh
-cat ~/.local/state/dotfiles/claude-notion.json
+cat ~/.local/state/dotfiles/notion.json
 ~/.claude/skills/pjp-notion-profile/scripts/notion-profile.sh show    # 解決後の値と、どの規則で決まったか
 ~/.claude/skills/pjp-notion-profile/scripts/notion-profile.sh check   # ntn の workspace と合うか
 cat ~/.local/state/dotfiles/notion-tokens.json                       # API キーの宣言 (値は入っていない)
@@ -4808,13 +4806,13 @@ API キーの宣言と、値をローカルに置く例外は dotfiles-private �
 ### 重い処理の資源の上限を host ごとに決める
 
 重い処理（数分以上 CPU を使い切るか、GB 単位でメモリを取る処理。動画の書き出し・エンコード、コマや画像をまとめて読む処理、
-whisper などの推論、重い処理を並べて流すとき）は、`claude-skills` の skill `pjp-heavy-jobs` の `scripts/limit.sh` で包んで流す。
+whisper などの推論、重い処理を並べて流すとき）は、`agent-skills-private` の skill `pjp-heavy-jobs` の `scripts/limit.sh` で包んで流す。
 limit.sh は包んだコマンドを systemd の user slice `pjp-heavy.slice` に入れ、slice に CPU とメモリの上限を付ける。上限は slice の
 中の合計に効くので、別々の会話（herdr の pane ごとの会話とその subagent）が同時に重い処理を流しても、合わせて上限の内に収まる。
 どれを包むかはその skill の `SKILL.md` が決める（動画の雛形の `render-all.sh` などは自分で包む）。縛るのは包んだ処理だけ。
 
-上限の割合は host option **`dotfiles.claude.heavyJobs.limitPercent`**（整数 1〜100、既定 70）で決める。home-manager が値を
-`~/.local/state/dotfiles/claude-heavy-jobs.json`（`{"limitPercent":70}`）に置き、limit.sh が包むたびに読む
+上限の割合は host option **`dotfiles.agents.heavyJobs.limitPercent`**（整数 1〜100、既定 70。旧 `dotfiles.claude.heavyJobs.limitPercent` も後方互換エイリアスあり）で決める。home-manager が値を
+`~/.local/state/dotfiles/heavy-jobs.json`（`{"limitPercent":70}`）に置き、limit.sh が包むたびに読む
 （[ADR 043](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/043_claude_heavy_jobs_limit_host_option_20261107T222147JST/README.md)）。
 
 | 縛るもの | 上限 |
@@ -4828,7 +4826,7 @@ limit.sh は包んだコマンドを systemd の user slice `pjp-heavy.slice` �
 dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に足したホストの `mkHome` に書く。書かなければ 70。
 
 ```nix
-claude = {
+agents = {
   heavyJobs.limitPercent = 40;  # 重い処理に使わせるのを、マシン全体の 40% までにする
 };
 ```
@@ -4846,7 +4844,7 @@ claude = {
   `memory` だけを委譲する
 
 ```sh
-cat ~/.local/state/dotfiles/claude-heavy-jobs.json   # {"limitPercent":70}
+cat ~/.local/state/dotfiles/heavy-jobs.json   # {"limitPercent":70}
 stat -fc %T /sys/fs/cgroup                            # cgroup2fs なら cgroup v2
 cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers   # cpu と memory があれば両方に効く
 systemctl --user show pjp-heavy.slice -p CPUQuotaPerSecUSec -p MemoryMax   # 包んで流した後に、付いた上限
@@ -5220,7 +5218,7 @@ dotfiles は public なので、claude-skills を取れないマシン（鍵が�
 
 鍵が無いマシンで対話プロンプト（`known_hosts` の確認など）に固まらないよう、
 `GIT_TERMINAL_PROMPT=0` と `ssh -o BatchMode=yes` で即座に失敗させている。
-`dotfiles.claude.gitViaGh.enable` のマシンでは、clone も取得も gh の資格情報で先に試す
+`dotfiles.agents.gitViaGh.enable` のマシンでは、clone も取得も gh の資格情報で先に試す
 （[setup の取得も gh で先に試す](#setup-の取得も-gh-で先に試す)）。
 
 #### なぜ flake input にしないのか
@@ -5247,7 +5245,7 @@ clone / pull はネットワークアクセスを伴うため `home.activation` 
 判定する（`nix-managed-guard.sh` が `/nix/store` を指すかで判定しているのと同じ考え方）。
 そのため Claude Code 管理のものや Nix 管理のものには触れない。
 クローン先を引っ越した場合に備えて、最後に使ったパスだけ
-`~/.local/state/dotfiles/claude-skills-dir` に控えている。
+`~/.local/state/dotfiles/agent-skills-private-dir` に控えている（残存する旧 `claude-skills-dir`・`agy-skills-dir`・`codex-skills-dir` は削除する）。
 
 #### ⚠️ 反映されるのと commit されるのは別
 
@@ -5266,7 +5264,7 @@ claude-skills の片付けの PR までは claude-skills にも同じ名前の�
 
 | ホスト | 置き方 |
 | --- | --- |
-| claude-skills を使わない（`dotfiles.claude.privateSkills.enable = false`） | home-manager が `~/.claude/skills/<名前>` に張る |
+| agent-skills-private を使わない（`dotfiles.privateSkills.enable = false`） | home-manager が `~/.claude/skills/<名前>` に張る |
 | claude-skills を使う | home-manager は張らず、名前と store のパスを `~/.local/state/dotfiles/claude-base-skills.tsv` に書く。`bootstrap-claude-skills.sh` が、claude-skills の clone に同じ名前があればそちらを張り、無ければ（片付けの PR の後・clone を取れない）この store のパスを張る |
 
 前に張った土台のリンクは、リンク先が store のパスの形（`/nix/store/<32 字>-<名前>`）かで見分ける（store のパスが替われば張り替え、
@@ -5309,7 +5307,7 @@ claude-skills（private）の skill `pjp-herdr-hub` にある。ハブでの会�
 | `pjp-herdr-hub` はあるのに `hub-init.sh` が無い | 警告して通す（skill の中で名前か場所が変わったら、`bootstrap-herdr-hub.sh` を合わせる） |
 | `hub-init.sh` が 0 以外で終わった | `hub-init.sh` の出力ごと警告し（最後の[警告のまとめ](#途中の警告のまとめ)にも載る）、`setup` は続ける。直してから上の `--steps` で流し直す |
 
-clone があるかは、`bootstrap-claude-skills.sh` が控えた場所（`~/.local/state/dotfiles/claude-skills-dir`。
+clone があるかは、`bootstrap-claude-skills.sh` が控えた場所（`~/.local/state/dotfiles/agent-skills-private-dir`。
 [掃除の判定](#掃除の判定)）が git の clone かで見る。`hub-init.sh` が止まる条件（`~/h` が別の repo の中、まだハブでないのに
 雛形の外のものがある、など。止まるときは何も書かない）は `hub-init.sh` の先頭のコメントにある。git の commit に失敗した
 （名前とメールが無いなど）ときも 0 以外で終わる（ファイルは写したまま。直して流し直せば commit する）。
@@ -5490,8 +5488,8 @@ setup script から `nix/scripts/claude-cloud/bootstrap-claude-cloud.sh` を呼�
 | `~/.claude/CLAUDE.md` | 共通の `CLAUDE.md` の最初の `## ` の行より前を `claude-cloud/CLAUDE.cloud.md` に差し替えたもの（`--dev-tracker` なら「タスク管理」の節も足す） |
 | `~/.claude/hooks/` と `settings.json` | xref-guard・run-through-nudge・video-offer-nudge・docs-guard・gist-guard・install-iac-guard・lang-nudge を `bash <パス>` で登録する。SessionStart に自分を `--quiet` で登録し、session ごとに張り直す |
 | `settings.json` の `skillOverrides` | pack の skill を `name-only`、claude.ai から同期された skill を `user-invocable-only` にする（手元と同じ `nix/scripts/bootstrap-claude-skill-overrides.sh` を `--no-host-option` で流す。[前述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
-| `~/.local/state/dotfiles/claude-notion.json` | `profile` は `--notion-profile` の値 |
-| `~/.local/state/dotfiles/claude-iac-guard.json` | 既定は `{"enable":true}`（install-iac-guard が IaC の操作も止める）。`--no-iac-guard` なら `{"enable":false}` |
+| `~/.local/state/dotfiles/notion.json` | `profile` は `--notion-profile` の値 |
+| `~/.local/state/dotfiles/iac-guard.json` | 既定は `{"enable":true}`（install-iac-guard が IaC の操作も止める）。`--no-iac-guard` なら `{"enable":false}` |
 
 git の設定と `settings.json` の `env` には触らない（cloud の git の proxy と commit の署名を壊すため）。plugin は claude.ai で
 有効にすると同期される。
@@ -6015,7 +6013,7 @@ dotfiles は対話の要るものに触らない。`~/dotfiles/setup --update` �
 herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`) と入口 `pjp` は、公開の
 `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の ADR 124。中身は
 [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が入るホスト
-(`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ) と、claude-skills の道具を使うホスト (`dotfiles.claude.privateSkills.enable`) に
+(`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ) と、agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`) に
 入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
 
 - 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack …` は同じディレクトリの `pjp-<道具>` を
@@ -6039,7 +6037,7 @@ claude-skills は skill の script を Rust に移している (Windows のハ�
 `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md`)。道具は `pjp <道具> …` で打つ。入口の `pjp` は公開の道具
 ([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
 `rust-toolchain.toml` の版で `cargo build` してから道具を起こす (clone を pull すれば、次の呼び出しから新しいコードで動く)。Linux で
-それを動かすための用意を、claude-skills の clone を持つホスト (`dotfiles.claude.privateSkills.enable`。既定はグループ all だけ on で、
+それを動かすための用意を、agent-skills-private の clone を持つホスト (`dotfiles.privateSkills.enable`。既定はグループ all だけ on で、
 minimum のホストは使うときに足す) に 3 つ置く。
 
 | もの | 置き場所 | 入れるもの |
@@ -6075,7 +6073,7 @@ minimum のホストは使うときに足す) に 3 つ置く。
 - `~/.cargo/bin` は login のシェルの PATH にも入れる (`home/modules/shell-common.nix` の `home.sessionPath`)。対話の bash は `~/.cargo/env`
   でも足すが、hc の core が読む login の環境には入らなかった ([後述](#hc-の-core-の-env-と-hc-の子の-path))
 - どこで落ちても止めない (警告して続ける)。shim が無くても、claude-skills の skill は今までどおり `scripts/` の bash・Python で動く
-- Windows の側 (skill の junction・shim の `pjp-skills`・`pjp-skills --build`・公開の道具 (手順 pjp-tools)・claude-notion.json・Claude Code の settings.json の env・hc と herdr-app の skill・ハブ) は、
+- Windows の側 (skill の配置・shim の `pjp-skills`・`pjp-skills --build`・公開の道具 (手順 pjp-tools)・notion.json・Claude Code の settings.json の env・hc と herdr-app の skill・ハブ) は、
   Windows の runner の手順 ([`win/README.md`「claude-skills と Windows のハブ (W0-2)」](../win/README.md#claude-skills-と-windows-のハブ-w0-2))
 
 ```sh
@@ -6124,7 +6122,7 @@ hc の core は、立てた hc の process の env を写して動き (Linux で
 環境を読まないので、`bash -lc` で足し直す。
 
 - login の環境の PATH (`home/modules/shell-common.nix`。`~/.profile` が読む hm-session-vars と、fish の config.fish が読む同じ中身) に、
-  `~/.cargo/bin` (claude-skills の shim の `pjp-skills`。`claude.privateSkills.enable` のホスト) を前に、mise の shim (`~/.local/share/mise/shims`。mise で入れる
+  `~/.cargo/bin` (agent-skills-private の shim の `pjp-skills`。`privateSkills.enable` のホスト) を前に、mise の shim (`~/.local/share/mise/shims`。mise で入れる
   `claude` など。`herdrCore.enable` のホスト) を最後に足す。`mise activate` は対話のシェルでだけ効くので、前は hc の子から `claude` を
   名前で引けなかった。shim を最後に置くのは、project で mise に入れた道具の shim が Nix の同じ名前の道具を隠さないため (mise の shim は、
   cwd に版の無い道具だと「No version is set for shim」で落ちる)。対話のシェルでは `mise activate` が install の場所を前に足すので、

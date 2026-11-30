@@ -212,8 +212,16 @@ op=$(type -P -- "${PJP_OP_REF_OP:-op}") \
 jq=$(type -P -- jq) || die 127 "jq が見つかりません (dotfiles の pjp-op-ref は jq を PATH に足して包みます)。"
 
 use_reason=0
-if [[ -n ${HOME:-} && -r ${HOME}/.local/state/dotfiles/claude-op-reason.json ]]; then
-  state=$(<"${HOME}/.local/state/dotfiles/claude-op-reason.json")
+op_reason_state=""
+if [[ -n ${HOME:-} ]]; then
+  if [[ -r ${HOME}/.local/state/dotfiles/op-reason.json ]]; then
+    op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
+  elif [[ -r ${HOME}/.local/state/dotfiles/claude-op-reason.json ]]; then
+    op_reason_state="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+  fi
+fi
+if [[ -n ${op_reason_state} ]]; then
+  state=$(<"${op_reason_state}")
   if [[ ${state} =~ \"enable\"[[:space:]]*:[[:space:]]*true ]]; then
     use_reason=1
   fi

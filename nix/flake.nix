@@ -119,7 +119,7 @@
           table = import ./lib/groups.nix;
         in
         {
-          version = 3;
+          version = 4;
           # ホストの値に group を書かなかったときのグループ (options.nix の dotfiles.group の既定)
           default = "minimum";
           # 道具の表 (tools) と、Windows の runner だけが読む道具 (runnerOnlyTools。Nix の option が無い。ADR 111) の両方
@@ -133,8 +133,11 @@
           # 意味が違う)。requiresWhy は同じ組のわけ (止める文に出す)。どちらも lib/groups.nix の runnerDeps から作る (dotfiles-private の ADR 124)
           requires = lib.mapAttrs (_: builtins.attrNames) table.runnerDeps;
           requiresWhy = table.runnerDeps;
+          # runner の「いずれか 1 つ以上が on」の止める条件 (runner の道具 → [ { tools = [...]; why = "..."; } ])。
+          # 3 agent 横断 (Claude Code・Antigravity・Codex) の依存 (lib/groups.nix の runnerDepsAny)
+          requiresAny = table.runnerDepsAny;
           # skill の依存 (skill → { windows = [...]; linux = [...]; })。runner は windows の並びを読み、どれかが off のホストでは、その skill を
-          # Claude Code の一覧に出さない (lib/groups.nix の skills)
+          # 一覧に出さない (lib/groups.nix の skills)
           skills = table.skills;
         };
     in

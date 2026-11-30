@@ -33,11 +33,10 @@ use std::time::Duration;
 const HUB_SECS: u64 = 300;
 /// pjp hub init が止まる差の印 (pjp-hc-hub の init.rs の diffs が書く)
 const STOPS: &str = "このままでは pjp hub init は止まる";
-/// 足し分の skill の雛形の重ねのファイル (`%USERPROFILE%` からの相対。pjp-hc-hub の templates.rs の OVERLAY_REL と同じ)。claude-skills の手順
-/// (order 50) が clone の skills/pjp-hc-hub-private を張る
-const OVERLAY_REL: &str = ".claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json";
-/// 重ねの無い claude-skills では init を打たない行の文 (check・dry-run・apply とも)
-const NO_OVERLAY: &str = "claude-skills が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で claude-skills を進めてから apply する (このままだとハブの skillOverrides が消える)";
+/// 足し分の skill の雛形の重ねのファイル (agent-skills-private クローン直下からの相対。pjp-hc-hub の clone_overlay_path と同じ)
+const OVERLAY_CLONE_REL: &str = "skills/pjp-hc-hub-private/assets/hub/settings.overlay.json";
+/// 重ねの無い agent-skills-private では init を打たない行の文 (check・dry-run・apply とも)
+const NO_OVERLAY: &str = "agent-skills-private (旧 claude-skills) が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で agent-skills-private を進めてから apply する (このままだとハブの skillOverrides が消える)";
 
 pub struct HcHub;
 
@@ -64,14 +63,14 @@ fn has_skill_overrides(text: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// claudePrivateSkills のホストで雛形の重ねのファイルが無いのに、作り済みのハブの `.claude\settings.json` に skillOverrides があるとき、init を
-/// 打たない行 (init すると重ねの無い雛形で settings.json を書き直し、skillOverrides が消えて commit される)。ほかは None (claudePrivateSkills が
+/// privateSkills のホストで雛形の重ねのファイルが無いのに、作り済みのハブの `.claude\settings.json` に skillOverrides があるとき、init を
+/// 打たない行 (init すると重ねの無い雛形で settings.json を書き直し、skillOverrides が消えて commit される)。ほかは None (privateSkills が
 /// off のホストは、重ねが無いのが正しい)
 fn overrides_at_risk(ctx: &Ctx) -> Option<Outcome> {
-    if !ctx.host.tool("claudePrivateSkills") {
+    if !ctx.host.tool("privateSkills") {
         return None;
     }
-    let overlay = join_segments(&ctx.roots.user_profile, OVERLAY_REL);
+    let overlay = join_segments(&super::claude_skills::clone_dir(ctx), OVERLAY_CLONE_REL);
     if overlay.exists() {
         return None;
     }
@@ -80,7 +79,7 @@ fn overrides_at_risk(ctx: &Ctx) -> Option<Outcome> {
     has_skill_overrides(&text).then(|| {
         Outcome::new(Kind::Manual, NO_OVERLAY)
             .note(format!(
-                "雛形の重ねのファイルが無い: {} (足し分の skill pjp-hc-hub-private にあり、手順 claude-skills が clone から張る)",
+                "雛形の重ねのファイルが無い: {} (agent-skills-private クローン直下の足し分の skill pjp-hc-hub-private にある)",
                 overlay.display()
             ))
             .note(format!(
@@ -363,10 +362,10 @@ mod tests {
             self.t.write("home/h/.claude/settings.json", text);
         }
 
-        /// 足し分の skill の雛形の重ね (`%USERPROFILE%\.claude\skills\pjp-hc-hub-private\assets\hub\settings.overlay.json`) を書く
+        /// 足し分の skill の雛形の重ね (agent-skills-private クローン直下の `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) を書く
         fn overlay(&self, text: &str) {
             self.t.write(
-                "home/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json",
+                "g/agent-skills-private/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json",
                 text,
             );
         }
@@ -429,10 +428,10 @@ mod tests {
         .unwrap()
     }
 
-    /// claudePrivateSkills も on のハブのホスト (足し分の skill が雛形の重ねを持つはず)
+    /// privateSkills も on のハブのホスト (足し分の skill が雛形の重ねを持つはず)
     fn private_skills_host() -> HostValues {
         parse(
-            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nprivateRepos = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nprivateRepos = true\nprivateSkills = true\n",
             Path::new("h.toml"),
             Groups::embedded().unwrap(),
         )
@@ -444,7 +443,7 @@ mod tests {
         "{\n  \"hooks\": {},\n  \"skillOverrides\": {\n    \"pjp-x\": \"on\"\n  }\n}\n";
 
     /// 止める行の文 (指揮する側の決めた字)
-    const NO_OVERLAY: &str = "claude-skills が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で claude-skills を進めてから apply する (このままだとハブの skillOverrides が消える)";
+    const NO_OVERLAY: &str = "agent-skills-private (旧 claude-skills) が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で agent-skills-private を進めてから apply する (このままだとハブの skillOverrides が消える)";
 
     #[test]
     fn ok_when_the_hub_matches() {
@@ -468,7 +467,7 @@ mod tests {
     fn works_without_the_private_repos() {
         let w = World::new();
         let host = hub_only_host;
-        assert!(!host().tool("privateRepos") && !host().tool("claudePrivateSkills"));
+        assert!(!host().tool("privateRepos") && !host().tool("privateSkills"));
         assert_eq!(HcHub.info().gate.off_reason(&host()), None);
         assert!(!w.t.path().join("g").join("claude-skills").exists());
         let sys = w.sys((1, vec!["差: C:\\Users\\user\\h が無い"]), (0, vec![]));
@@ -687,7 +686,7 @@ mod tests {
             hub_only_host(),
             HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
         ] {
-            assert!(!host.tool("claudePrivateSkills"));
+            assert!(!host.tool("privateSkills"));
             let sys = w.sys(
                 (1, vec!["差: .claude/settings.json が雛形と違う"]),
                 (0, vec![]),

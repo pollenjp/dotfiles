@@ -26,7 +26,7 @@ let
   tmp = (import ./fixtures/local-flake-tmp/tmp.nix { dotfiles.lib = { inherit mkHome; }; }).tmp;
   cfg = tmp.config;
   d = cfg.dotfiles;
-  limits = builtins.fromJSON cfg.home.file.".local/state/dotfiles/claude-heavy-jobs.json".text;
+  limits = builtins.fromJSON cfg.home.file.".local/state/dotfiles/heavy-jobs.json".text;
 
   cases = [
     {
@@ -43,11 +43,11 @@ let
         && d.onePassword.enable;
     }
     {
-      name = "設定グループは minimum で、例の道具の行が入る (Claude Code・claude-skills・herdr・集約ハブ・herdr-core・cc-pages・ntn・git の名前とメール・Windows の 5 つ)";
+      name = "設定グループは minimum で、例の道具の行が入る (Claude Code・privateSkills・herdr・集約ハブ・herdr-core・cc-pages・ntn・git の名前とメール・Windows の 5 つ)";
       ok =
         d.group == "minimum"
         && d.claude.enable
-        && d.claude.privateSkills.enable
+        && d.privateSkills.enable
         && d.herdr.enable
         && d.herdr.hub.enable
         && d.herdrCore.enable
@@ -62,20 +62,20 @@ let
     }
     {
       name = "Dev Tracker を使い (true)、Notion の宛先は personal";
-      ok = d.claude.devTracker.enable && d.claude.notion.profile == "personal";
+      ok = d.devTracker.enable && d.notion.profile == "personal";
     }
     {
       name = "コメントのままの行は本体の既定のまま (gitViaGh は true、routes と override は空、autoStart は false、port は null)";
       ok =
-        d.claude.gitViaGh.enable
-        && d.claude.notion.routes == { }
-        && d.claude.notion.override == { }
-        && !d.claude.videoOffer.autoStart.enable
+        d.agents.gitViaGh.enable
+        && d.notion.routes == { }
+        && d.notion.override == { }
+        && !d.agents.videoOffer.autoStart.enable
         && d.ccPages.port == null;
     }
     {
-      name = "例に無い heavyJobs.limitPercent は本体の既定の 70 で、claude-heavy-jobs.json も 70";
-      ok = d.claude.heavyJobs.limitPercent == 70 && limits == { limitPercent = 70; };
+      name = "例に無い heavyJobs.limitPercent は本体の既定の 70 で、heavy-jobs.json も 70";
+      ok = d.agents.heavyJobs.limitPercent == 70 && limits == { limitPercent = 70; };
     }
     {
       name = "例のままなら config.warnings は空 (nixpkgs の例外の消し時は数えない)";

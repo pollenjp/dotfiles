@@ -3,7 +3,7 @@
 #
 # private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude-skills) を取得して ~/.claude/ へ配置する。
 #
-# tool: claudePrivateSkills (dotfiles.claude.privateSkills.enable)
+# tool: privateSkills (dotfiles.privateSkills.enable)
 #
 # ^ setup.sh が読む道具の名前 (設定グループ。nix/README.md「設定グループ」)。~/.local/state/dotfiles/group.json の
 #   tools でこの道具が off のホスト (グループ minimum でこの道具を足していないホストなど) では、setup はこの手順を飛ばす。
@@ -42,6 +42,9 @@ claude_dir="${HOME}/.claude"
 state_dir="${HOME}/.local/state/dotfiles"
 state_file_new="${state_dir}/agent-skills-private-dir"
 state_file_old="${state_dir}/claude-skills-dir"
+state_file_agy="${state_dir}/agy-skills-dir"
+state_file_codex="${state_dir}/codex-skills-dir"
+group_file="${state_dir}/group.json"
 base_file="${state_dir}/claude-base-skills.tsv"
 skills_deployed_file="${state_dir}/claude-skills.deployed.json"
 rules_deployed_file="${state_dir}/claude-rules.deployed.json"
@@ -881,9 +884,39 @@ if [[ ${status_only} == 1 ]]; then
   exit 0
 fi
 
-if [[ ! -f ${agent_render} ]]; then
+# group.json で claude = false のホストでは、クローン取得と agent-skills-private-dir の書き出しだけを行い、
+# ~/.claude/ への展開はスキップする (agy / codex のみ有効なホストで ~/.claude/ を作らないため)
+claude_enabled=1
+if [[ -r ${group_file} ]]; then
+  group_text=$(<"${group_file}") || group_text=""
+  if [[ ${group_text} == *'"claude":false'* ]]; then
+    claude_enabled=0
+  fi
+fi
+
+if [[ ${claude_enabled} == 1 && ! -f ${agent_render} ]]; then
   die "agent-render.sh が見つかりません: ${agent_render}"
 fi
+
+write_clone_state() {
+  local old
+  if [[ ${dry_run} == 1 ]]; then
+    printf '+ write %s (%s)\n' "${state_file_new}" "${dir}"
+    for old in "${state_file_old}" "${state_file_agy}" "${state_file_codex}"; do
+      if [[ -e ${old} || -L ${old} ]]; then
+        printf '+ rm -f %s\n' "${old}"
+      fi
+    done
+    return 0
+  fi
+  mkdir -p "${state_dir}"
+  printf '%s\n' "${dir}" >"${state_file_new}"
+  for old in "${state_file_old}" "${state_file_agy}" "${state_file_codex}"; do
+    if [[ -e ${old} || -L ${old} ]]; then
+      rm -f -- "${old}"
+    fi
+  done
+}
 
 echo "==> クローン (${dir})"
 if [[ ${have_git} == 0 ]]; then
@@ -895,26 +928,24 @@ else
 fi
 
 if [[ ${unreachable} == 0 ]]; then
-  echo "==> ~/.claude/ へ配置"
-  sync_private_skills
-  sync_base_skills
-  prune_skills
-  sync_private_rules
-  for kind in "${symlink_kinds[@]}"; do
-    link_kind "${kind}"
-    prune_kind "${kind}"
-  done
-  write_skills_deployed
-  write_rules_deployed
-  note "追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
-
-  if [[ ${dry_run} == 0 ]]; then
-    mkdir -p "${state_dir}"
-    # 新旧両方の state ファイルに書く (移行途中の古い pjp-skills 等を壊さないため)
-    printf '%s\n' "${dir}" >"${state_file_new}"
-    printf '%s\n' "${dir}" >"${state_file_old}"
+  write_clone_state
+  if [[ ${claude_enabled} == 1 ]]; then
+    echo "==> ~/.claude/ へ配置"
+    sync_private_skills
+    sync_base_skills
+    prune_skills
+    sync_private_rules
+    for kind in "${symlink_kinds[@]}"; do
+      link_kind "${kind}"
+      prune_kind "${kind}"
+    done
+    write_skills_deployed
+    write_rules_deployed
+    note "追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
+  else
+    echo "==> ~/.claude/ への配置は飛ばします (claude = false)"
   fi
-elif [[ ${#base_names[@]} -gt 0 || ${#prev_base_skills[@]} -gt 0 ]]; then
+elif [[ ${claude_enabled} == 1 && (${#base_names[@]} -gt 0 || ${#prev_base_skills[@]} -gt 0) ]]; then
   echo "==> ~/.claude/skills/ へ公開の土台の skill を配置 (private repo を取れていない)"
   cur_priv_skills=(${prev_priv_skills[@]+"${prev_priv_skills[@]}"})
   sync_base_skills

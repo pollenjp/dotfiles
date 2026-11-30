@@ -90,7 +90,14 @@ let
     builtins.filter (
       t:
       lib.hasPrefix ".local/state/dotfiles/claude-" t
-      && t != ".local/state/dotfiles/claude-op-reason.json"
+      || builtins.elem t [
+        ".local/state/dotfiles/notion.json"
+        ".local/state/dotfiles/notion-tokens.json"
+        ".local/state/dotfiles/heavy-jobs.json"
+        ".local/state/dotfiles/video-offer.json"
+        ".local/state/dotfiles/iac-guard.json"
+        ".local/state/dotfiles/ssh-agent-notice.json"
+      ]
     ) (files cfg);
 
   groupJson = cfg: builtins.fromJSON cfg.home.file.".local/state/dotfiles/group.json".text;
@@ -189,6 +196,7 @@ let
         && !(hasPackage minimumClaude "herdr")
         && !(hasUnit minimumClaude "cc-pages.service")
         && !(hasPackage minimumClaude "ntn")
+        && (groupJson minimumClaude).tools.privateSkills == false
         && (groupJson minimumClaude).tools.claudePrivateSkills == false;
     }
   ];

@@ -109,7 +109,7 @@ in
   # pjp-op-env・pjp-op-ref は "enable": true をファイルのどこかに探す (jq を使わない) が、sshRelay.enable が true なら上の
   # assertion で enable も true なので、取り違えない
 
-  home.file.".local/state/dotfiles/claude-op-reason.json".text =
+  home.file.".local/state/dotfiles/op-reason.json".text =
     builtins.toJSON {
       inherit enable;
       exe = exePath;

@@ -201,27 +201,27 @@ else
   ng "CLAUDE.md" "$(diff "${work}/t1-want.md" "${h}/.claude/CLAUDE.md" 2>&1 | head -20)"
 fi
 
-if [[ $(jq -c -S . "${h}/.local/state/dotfiles/claude-notion.json" 2>&1) == '{"override":{},"profile":"personal","routes":{}}' ]]; then
-  ok "claude-notion.json に --notion-profile の値を書く"
+if [[ $(jq -c -S . "${h}/.local/state/dotfiles/notion.json" 2>&1) == '{"override":{},"profile":"personal","routes":{}}' ]]; then
+  ok "notion.json に --notion-profile の値を書く"
 else
-  ng "claude-notion.json に --notion-profile の値を書く" "$(cat "${h}/.local/state/dotfiles/claude-notion.json" 2>&1)"
+  ng "notion.json に --notion-profile の値を書く" "$(cat "${h}/.local/state/dotfiles/notion.json" 2>&1)"
 fi
-if [[ $(cat "${h}/.local/state/dotfiles/claude-iac-guard.json" 2>&1) == '{"enable":true}' ]]; then
-  ok "claude-iac-guard.json は既定で enable が true (IaC の guard を効かせる)"
+if [[ $(cat "${h}/.local/state/dotfiles/iac-guard.json" 2>&1) == '{"enable":true}' ]]; then
+  ok "iac-guard.json は既定で enable が true (IaC の guard を効かせる)"
 else
-  ng "claude-iac-guard.json は既定で enable が true" "$(cat "${h}/.local/state/dotfiles/claude-iac-guard.json" 2>&1)"
+  ng "iac-guard.json は既定で enable が true" "$(cat "${h}/.local/state/dotfiles/iac-guard.json" 2>&1)"
 fi
 
-# 2. 同じ option で流し直す → CLAUDE.md・claude-notion.json を書き直さない
+# 2. 同じ option で流し直す → CLAUDE.md・notion.json・iac-guard.json を書き直さない
 ino_md=$(stat -c %i "${h}/.claude/CLAUDE.md")
-ino_notion=$(stat -c %i "${h}/.local/state/dotfiles/claude-notion.json")
-ino_iac=$(stat -c %i "${h}/.local/state/dotfiles/claude-iac-guard.json")
+ino_notion=$(stat -c %i "${h}/.local/state/dotfiles/notion.json")
+ino_iac=$(stat -c %i "${h}/.local/state/dotfiles/iac-guard.json")
 run_case t1 --notion-profile personal --claude-skills "${sk}"
 if [[ $(rc_of t1) == 0 ]] \
   && [[ $(stat -c %i "${h}/.claude/CLAUDE.md") == "${ino_md}" ]] \
-  && [[ $(stat -c %i "${h}/.local/state/dotfiles/claude-notion.json") == "${ino_notion}" ]] \
-  && [[ $(stat -c %i "${h}/.local/state/dotfiles/claude-iac-guard.json") == "${ino_iac}" ]]; then
-  ok "同じ option で流し直すと CLAUDE.md・claude-notion.json・claude-iac-guard.json を書き直さない"
+  && [[ $(stat -c %i "${h}/.local/state/dotfiles/notion.json") == "${ino_notion}" ]] \
+  && [[ $(stat -c %i "${h}/.local/state/dotfiles/iac-guard.json") == "${ino_iac}" ]]; then
+  ok "同じ option で流し直すと CLAUDE.md・notion.json・iac-guard.json を書き直さない"
 else
   ng "同じ option で流し直すと書き直さない" "rc=$(rc_of t1) $(err_of t1)"
 fi
@@ -241,10 +241,10 @@ if [[ $(rc_of t3) == 0 ]] \
 else
   ng "--dev-tracker あり" "rc=$(rc_of t3) $(diff "${work}/t3-want.md" "${h}/.claude/CLAUDE.md" 2>&1 | head -10)"
 fi
-if [[ $(jq -r '.profile' "${h}/.local/state/dotfiles/claude-notion.json" 2>&1) == null ]]; then
-  ok "--notion-profile が無ければ claude-notion.json の profile は null"
+if [[ $(jq -r '.profile' "${h}/.local/state/dotfiles/notion.json" 2>&1) == null ]]; then
+  ok "--notion-profile が無ければ notion.json の profile は null"
 else
-  ng "--notion-profile が無ければ null" "$(cat "${h}/.local/state/dotfiles/claude-notion.json" 2>&1)"
+  ng "--notion-profile が無ければ null" "$(cat "${h}/.local/state/dotfiles/notion.json" 2>&1)"
 fi
 run_case t3 --claude-skills "${sk}"
 if [[ $(rc_of t3) == 0 ]] \
@@ -469,10 +469,10 @@ if [[ $(rc_of t13) == 0 ]] \
 else
   ng "option 変更" "$(cat "${settings}" 2>&1)"
 fi
-if [[ $(cat "${h}/.local/state/dotfiles/claude-iac-guard.json" 2>&1) == '{"enable":false}' ]]; then
-  ok "--no-iac-guard なら claude-iac-guard.json の enable を false にする"
+if [[ $(cat "${h}/.local/state/dotfiles/iac-guard.json" 2>&1) == '{"enable":false}' ]]; then
+  ok "--no-iac-guard なら iac-guard.json の enable を false にする"
 else
-  ng "--no-iac-guard" "$(cat "${h}/.local/state/dotfiles/claude-iac-guard.json" 2>&1)"
+  ng "--no-iac-guard" "$(cat "${h}/.local/state/dotfiles/iac-guard.json" 2>&1)"
 fi
 
 # 16. settings.json が壊れている → そのファイルは変えずに警告し、ほかは進めて 0

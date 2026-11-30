@@ -31,7 +31,6 @@
 
 let
   cfg = config.dotfiles.agy;
-  claudeCfg = config.dotfiles.claude;
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
   agyRoot = ../../files/agy;
@@ -43,14 +42,17 @@ let
 
   # Antigravity は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
   # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
-  disabledSkills = [ "pjp-t3-hub" ] ++ lib.optional (!claudeCfg.devTracker.enable) "pjp-dev-tracker";
+  disabledSkills = [
+    "pjp-t3-hub"
+  ]
+  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
 
   agentsMd = agentRender.composeInstructions {
     target = "agy";
     headFile = agentsRoot + "/head/linux-agy.md";
     commonFile = agentsRoot + "/INSTRUCTIONS.md";
     devTrackerFile =
-      if claudeCfg.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+      if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
   };
 
   ccPagesPort = if config.dotfiles.ccPages.port == null then 7777 else config.dotfiles.ccPages.port;
@@ -98,7 +100,7 @@ let
       v = "false";
     }
   ]
-  ++ lib.optionals claudeCfg.gitViaGh.enable (import ../../lib/git-via-gh.nix);
+  ++ lib.optionals config.dotfiles.agents.gitViaGh.enable (import ../../lib/git-via-gh.nix);
 
   gitConfigShellLines = lib.concatMapStrings (e: ''
     export "GIT_CONFIG_KEY_''${_idx}=${e.k}"
@@ -176,15 +178,6 @@ lib.mkIf cfg.enable {
       ) guardScripts
     ))
 
-    # claude.enable = false のホストでも install-iac-guard.sh が iacGuard.enable を読めるようにする
-    (lib.mkIf (!claudeCfg.enable) {
-      ".local/state/dotfiles/claude-iac-guard.json".text =
-        builtins.toJSON {
-          enable = claudeCfg.iacGuard.enable;
-        }
-        + "\n";
-    })
-
     (lib.mkIf config.dotfiles.herdr.enable {
       ".gemini/config/skills/herdr".source = "${pkgs.herdr}/share/skills/herdr/herdr";
     })
@@ -197,7 +190,7 @@ lib.mkIf cfg.enable {
 
     # ハブと子の土台の skill (groups.skills)。claude.nix と同じく、privateSkills が on のときは TSV に書き出して
     # bootstrap-agy-skills.sh に任せる
-    (lib.mkIf (!claudeCfg.privateSkills.enable) (
+    (lib.mkIf (!config.dotfiles.privateSkills.enable) (
       agentRender.buildPublicSkills {
         target = "agy";
         destPrefix = ".gemini/config/skills";
@@ -205,7 +198,7 @@ lib.mkIf cfg.enable {
         names = agyBaseSkills;
       }
     ))
-    (lib.mkIf claudeCfg.privateSkills.enable {
+    (lib.mkIf config.dotfiles.privateSkills.enable {
       ".local/state/dotfiles/agy-base-skills.tsv".text = lib.concatMapStrings (
         name: "${name}\t${skillsDir + "/${name}"}\n"
       ) agyBaseSkills;

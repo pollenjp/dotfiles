@@ -59,7 +59,7 @@ let
     }
     {
       name = "Dev Tracker は使わず、gitViaGh は本体の既定 (true) のまま";
-      ok = !d.claude.devTracker.enable && d.claude.gitViaGh.enable;
+      ok = !d.devTracker.enable && d.agents.gitViaGh.enable;
     }
     {
       name = "config.warnings は空 (nixpkgs の例外の消し時は数えない)";

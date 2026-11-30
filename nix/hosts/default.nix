@@ -73,10 +73,8 @@
     username = "pollenjp";
     system = "x86_64-linux";
     group = "minimum";
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-    };
+    claude.enable = true;
+    privateSkills.enable = true;
     modules = [
       {
         dotfiles.herdr.enable = true;
@@ -93,10 +91,8 @@
     username = "pollenjp";
     system = "aarch64-linux";
     group = "minimum";
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-    };
+    claude.enable = true;
+    privateSkills.enable = true;
     modules = [
       {
         dotfiles.herdr.enable = true;
@@ -113,10 +109,8 @@
     username = "pollenjp";
     system = "aarch64-darwin";
     group = "minimum";
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-    };
+    claude.enable = true;
+    privateSkills.enable = true;
     modules = [
       {
         dotfiles.herdr.enable = true;
@@ -136,14 +130,12 @@
     homeDirectory = "/tmp/hm-sandbox";
     group = "minimum";
     # Dev Tracker を使い、Notion の宛先も選んだマシンとして検証する。Dev Tracker は minimum に入らない (使うホストが書く) ので、
-    # CI の「warnings が空」の確かめがその経路を通るよう明示する。宛先を選ばないと home/modules/claude.nix が warnings を出し、
-    # CI の「warnings が空」で落ちる。Dev Tracker の skill に要る Claude Code と claude-skills と、型と同じ道具も書く
-    claude = {
-      enable = true;
-      privateSkills.enable = true;
-      devTracker.enable = true;
-      notion.profile = "personal";
-    };
+    # CI の「warnings が空」の確かめがその経路を通るよう明示する。宛先を選ばないと home/modules/agents.nix が warnings を出し、
+    # CI の「warnings が空」で落ちる。Dev Tracker の skill に要る Claude Code と privateSkills と、型と同じ道具も書く
+    claude.enable = true;
+    privateSkills.enable = true;
+    devTracker.enable = true;
+    notion.profile = "personal";
     modules = [
       {
         dotfiles.herdr.enable = true;

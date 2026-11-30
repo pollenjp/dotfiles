@@ -407,7 +407,7 @@ const HostMap = (() => {
         if (s.s === "fixed") return "on (常に入る)";
         if (s.e) return "on (入る)";
         if (s.x ?? s.v) {
-          const why = s.off && s.off.length ? s.off.map((o) => (o.includes(".") || o.startsWith("[tools]") ? `${o} が off` : o)) : ["効く条件が合わない"];
+          const why = s.off && s.off.length ? s.off.map((o) => (!o.endsWith("がすべて off") && (o.includes(".") || o.startsWith("[tools]")) ? `${o} が off` : o)) : ["効く条件が合わない"];
           return `効かない (${why.join("・")})`;
         }
         return "off";
@@ -567,7 +567,11 @@ const HostMap = (() => {
           }
         }
         if (meta.option) rows.push({ k: fig.kind === "win" ? "ホストの値のキー" : "option", v: meta.option, code: true });
-        const conds = [...(meta.env || []), ...meta.requires.map((o) => `${o} が on`)];
+        const conds = [
+          ...(meta.env || []),
+          ...meta.requires.map((o) => `${o} が on`),
+          ...(meta.requiresAny || []).map((o) => `${o} が on`),
+        ];
         if (conds.length) rows.push({ k: "効く条件", v: conds.join("・") });
         return { title: meta.label, rows };
       }
