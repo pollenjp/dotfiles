@@ -5,7 +5,7 @@
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
 
-use super::agy_files::hook_exe;
+use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_hook_exe};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -45,10 +45,17 @@ pub fn path(ctx: &Ctx) -> PathBuf {
         .join("hooks.json")
 }
 
-/// Windows の `cmd /c` で安全に実行できるコマンド文字列を組み立てる。
-/// 末尾が `"` で終わらないため、exe パスに空白が含まれていても `cmd /c` が先頭と末尾の `"` を剥がす罠に掛からない。
-pub fn hook_command(exe: &Path, guard: &str) -> String {
-    format!("\"{}\" agy-hook {guard}", exe.display())
+/// Go 製 `agy` の `exec.Command("cmd", "/c", command)` で安全に実行できる hook コマンド文字列を組み立てる。
+/// Go の `syscall.EscapeArg` は `"` を `\"` へエスケープして `cmd.exe` がコマンドを認識できなくなるため、
+/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。
+pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
+    if !is_safe_unquoted_cmd_path(exe) {
+        return Err(format!(
+            "hooks.json の command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
+            exe.display()
+        ));
+    }
+    Ok(format!("{} agy-hook {guard}", exe.display()))
 }
 
 /// hooks.json を読み、object であることを検証する。
@@ -80,7 +87,7 @@ pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
         .cloned()
         .collect();
     for (key, matcher, guard) in REGISTRATIONS {
-        let cmd = hook_command(exe, guard);
+        let cmd = hook_command(exe, guard)?;
         let hook = OValue::Object(vec![
             ("type".to_string(), OValue::String("command".to_string())),
             ("command".to_string(), OValue::String(cmd)),
@@ -123,7 +130,15 @@ impl Step for AgyHooks {
             }
         };
         let exe = hook_exe(ctx);
-        let after = match with_hooks(&before, &exe) {
+        let hooks_dir = p.parent().unwrap_or(Path::new(""));
+        let resolved_exe = match resolve_hook_exe(hooks_dir, &exe, ctx.sys) {
+            Ok(v) => v,
+            Err(why) => {
+                ctx.say(format!("!! {shown}: {why}"));
+                return vec![Outcome::new(Kind::Failed, format!("{shown}: {why}"))];
+            }
+        };
+        let after = match with_hooks(&before, &resolved_exe) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {shown}: {why}"));
@@ -186,14 +201,16 @@ impl Step for AgyHooks {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で 4 件の dotfiles-* キーが書かれ、2 回目は登録済みでバックアップを作らない
-    //! - ユーザー定義キーと順序を維持し、古い dotfiles-* キーを掃除し、変更時にバックアップを作成する
+    //! - 新規作成で 4 件の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
+    //! - ユーザー定義キーと順序を維持し、古い dotfiles-* キーや旧引用符付き形式を差し替え、変更時にバックアップを作成する
+    //! - 空白入りホームでは 8.3 短縮パスを使い、8.3 取得不可時は hooks\dotfiles-agy.exe 相対パスへフォールバックする
     //! - 壊れた JSON は上書きせず Failed になる
-    //! - Windows 上で実 `cmd /c` 経由の空白入りパスコマンドがクォート崩れせず実行できる
+    //! - Windows 上で Go の exec.Command("cmd", "/c", cmd) 相当 (引数エスケープ付き) で hook コマンド (通常パス・相対パス・8.3 短縮パス) が実行でき、旧二重引用符形式が失敗することを再現できる
 
     use super::*;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
+    use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
 
     #[test]
@@ -215,11 +232,25 @@ mod tests {
         );
         let v = after.to_value();
         assert!(v.get("dotfiles-obsolete").is_none());
+        let cmd = v["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
         assert_eq!(
-            v["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"],
-            r#""C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe" agy-hook docs-guard"#
+            cmd,
+            r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook docs-guard"
         );
+        assert!(!cmd.contains('"'));
         assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+
+        // 空白や cmd 特殊文字を含むパスはそのまま書けない
+        assert!(
+            hook_command(
+                Path::new(r"C:\Users\John Doe\.gemini\config\hooks\dotfiles-agy.exe"),
+                "docs-guard"
+            )
+            .is_err()
+        );
+        assert!(hook_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe"), "docs-guard").is_err());
     }
 
     #[test]
@@ -243,6 +274,32 @@ mod tests {
         assert_eq!(run(Mode::Check).kind, Kind::Ok);
         assert!(!t.path().join("state/agy-hooks/backup").exists());
 
+        // 旧形式 (二重引用符付き) は Check で Fix になり、Apply で引用符なしへ差し替えられバックアップされる
+        let hooks_path = t.path().join("home/.gemini/config/hooks.json");
+        std::fs::write(
+            &hooks_path,
+            "{\n  \"dotfiles-docs-guard\": {\n    \"PreToolUse\": [{\"matcher\": \"write_file\", \"hooks\": [{\"type\": \"command\", \"command\": \"\\\"C:\\\\Users\\\\polle\\\\.gemini\\\\config\\\\hooks\\\\dotfiles-agy.exe\\\" agy-hook docs-guard\"}]}]\n  }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(run(Mode::Check).kind, Kind::Fix);
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
+        let upgraded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&hooks_path).unwrap()).unwrap();
+        let cmd = upgraded["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            cmd.ends_with("dotfiles-agy.exe agy-hook docs-guard"),
+            "{cmd}"
+        );
+        assert!(!cmd.contains('"'), "{cmd}");
+        assert_eq!(
+            std::fs::read_dir(t.path().join("state/agy-hooks/backup"))
+                .unwrap()
+                .count(),
+            1
+        );
+
         // 壊れた JSON は失敗して上書きしない
         t.write("home/.gemini/config/hooks.json", "{broken");
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);
@@ -252,25 +309,117 @@ mod tests {
         );
     }
 
-    /// Windows 上で実 `cmd /c` に空白入りパスの hook コマンドを渡しても、引用符が剥がれず正常に実行できる
+    #[test]
+    fn falls_back_to_relative_hook_path_when_spaced_home_has_no_short_path() {
+        let t = TempDir::new("agy-hooks-spaced");
+        let spaced_home = t.path().join("John Doe");
+        std::fs::create_dir_all(&spaced_home).unwrap();
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(1),
+            output: vec![],
+        })
+        .with_program("pwsh", "pwsh");
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&spaced_home),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys,
+            out: &mut out,
+        };
+        assert_eq!(
+            AgyHooks
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0)
+                .kind,
+            Kind::Ok
+        );
+        let text = std::fs::read_to_string(spaced_home.join(".gemini/config/hooks.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            v["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"],
+            r"hooks\dotfiles-agy.exe agy-hook docs-guard"
+        );
+    }
+
+    /// Windows 上で Go の `exec.Command("cmd", "/c", command)` 相当 (引数エスケープあり) を実 `cmd` で検証する:
+    /// - 旧二重引用符形式は `\"` へエスケープされて失敗する (障害再現)
+    /// - 通常パス・空白入り親配下の相対パス (`hooks\dotfiles-agy.cmd`)・解決済みパスが
+    ///   `Command::args(["/d", "/c", &cmd])` と Go `EscapeArg` 厳密再現の両方で成功する
     #[cfg(windows)]
     #[test]
-    fn cmd_c_handles_quoted_exe_with_spaces() {
+    fn cmd_c_executes_hook_command_with_go_escape() {
+        use super::super::agy_files::go_escape_arg;
+        use crate::process::RealSys;
         use std::os::windows::process::CommandExt;
+
         let t = TempDir::new("agy-hooks-cmd-c");
-        let dir = t.path().join("dir with space");
-        std::fs::create_dir_all(&dir).unwrap();
-        let bat = dir.join("dotfiles-agy.cmd");
+        let plain_dir = t.path().join("plain");
+        std::fs::create_dir_all(&plain_dir).unwrap();
+        let bat = plain_dir.join("dotfiles-agy.cmd");
         std::fs::write(&bat, "@echo off\r\necho %1:%2\r\n").unwrap();
-        let cmd_str = hook_command(&bat, "docs-guard");
-        let out = std::process::Command::new("cmd")
-            .raw_arg(format!("/d /c {cmd_str}"))
+
+        // 障害再現: 二重引用符付き旧形式は Go の syscall.EscapeArg で \" に化けて失敗する
+        let legacy = format!("\"{}\" agy-hook docs-guard", bat.display());
+        let legacy_out = std::process::Command::new("cmd")
+            .raw_arg(format!("/d /c {}", go_escape_arg(&legacy)))
             .output()
             .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            "agy-hook:docs-guard"
+        assert!(
+            !legacy_out.status.success(),
+            "旧引用符形式が Go EscapeArg 経由で失敗するはず: {legacy_out:?}"
         );
+
+        // 通常パス: 引数エスケープ付き args 渡しと Go EscapeArg 厳密再現の両方で成功
+        let resolved_plain = resolve_hook_exe(&plain_dir, &bat, &RealSys).unwrap();
+        let plain_cmd = hook_command(&resolved_plain, "docs-guard").unwrap();
+        for out in [
+            std::process::Command::new("cmd")
+                .args(["/d", "/c", &plain_cmd])
+                .output()
+                .unwrap(),
+            std::process::Command::new("cmd")
+                .raw_arg(format!("/d /c {}", go_escape_arg(&plain_cmd)))
+                .output()
+                .unwrap(),
+        ] {
+            assert!(out.status.success(), "{plain_cmd} -> {out:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "agy-hook:docs-guard"
+            );
+        }
+
+        // 空白入り親ディレクトリ (hooks.json の cwd 仕様): 相対パスおよび resolve_hook_exe 結果が両方成功
+        let spaced_cfg = t.path().join("dir with space");
+        let hooks_sub = spaced_cfg.join("hooks");
+        std::fs::create_dir_all(&hooks_sub).unwrap();
+        let spaced_bat = hooks_sub.join("dotfiles-agy.cmd");
+        std::fs::write(&spaced_bat, "@echo off\r\necho %1:%2\r\n").unwrap();
+
+        let rel_cmd = hook_command(Path::new(r"hooks\dotfiles-agy.cmd"), "docs-guard").unwrap();
+        let resolved_spaced = resolve_hook_exe(&spaced_cfg, &spaced_bat, &RealSys).unwrap();
+        let resolved_cmd = hook_command(&resolved_spaced, "docs-guard").unwrap();
+        for cmd_str in [rel_cmd, resolved_cmd] {
+            for out in [
+                std::process::Command::new("cmd")
+                    .current_dir(&spaced_cfg)
+                    .args(["/d", "/c", &cmd_str])
+                    .output()
+                    .unwrap(),
+                std::process::Command::new("cmd")
+                    .current_dir(&spaced_cfg)
+                    .raw_arg(format!("/d /c {}", go_escape_arg(&cmd_str)))
+                    .output()
+                    .unwrap(),
+            ] {
+                assert!(out.status.success(), "{cmd_str} -> {out:?}");
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout).trim(),
+                    "agy-hook:docs-guard"
+                );
+            }
+        }
     }
 }

@@ -18,9 +18,11 @@ use crate::agent_render::{self, Agent};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_under, link_target};
+use crate::process::{CommandSpec, Sys};
 use crate::record::Records;
 use crate::report::Kind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 /// `Linker` に任せる種類 (`skills` は `skill_deploy` で実体展開)
 pub const KINDS: [&str; 0] = [];
@@ -54,6 +56,160 @@ pub fn hook_exe(ctx: &Ctx) -> PathBuf {
 /// runner が写す `agy-git.exe` (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`)
 pub fn launcher_exe(ctx: &Ctx) -> PathBuf {
     join_segments(&ctx.roots.local_app_data, BIN_DIR_REL).join(LAUNCHER_EXE)
+}
+
+/// Windows の `cmd /c` へ引用符なしで渡すと空白分割・コマンド区切り・変数展開等で壊れる文字。
+/// Go 製 `agy` の `exec.Command("cmd", "/c", command)` は `syscall.EscapeArg` で `"` を `\"` へエスケープし、
+/// `cmd.exe` が `\"` を解釈できず失敗するため、`command` に `"` を含められない。
+const UNSAFE_CMD_CHARS: &[char] = &[
+    '%', '!', '^', '&', '|', '<', '>', '(', ')', '"', ',', ';', '=',
+];
+
+/// PowerShell (`Scripting.FileSystemObject`) でファイルまたはディレクトリの 8.3 短縮パスを取得するスクリプト。
+/// パスは環境変数 `DOTFILES_SHORT_PATH` 経由で渡すため、空白や引用符・cmd 特殊文字があっても安全。
+const SHORT_PATH_PS: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $p = $env:DOTFILES_SHORT_PATH; $fso = New-Object -ComObject Scripting.FileSystemObject; if (Test-Path -LiteralPath $p -PathType Container) { $fso.GetFolder($p).ShortPath } else { $fso.GetFile($p).ShortPath }";
+
+/// `p` が Go の `exec.Command("cmd", "/c", ...)` へ二重引用符なしでそのまま渡せる安全なパスか。
+pub fn is_safe_unquoted_cmd_path(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || UNSAFE_CMD_CHARS.contains(&c))
+}
+
+/// `target` またはその最も深い既存祖先の 8.3 短縮パスを PowerShell 経由で取得し、残りの相対部分を結合して返す。
+/// 8.3 無効ボリューム等で短縮後も安全な引用符なしパスにならない場合は `None`。
+pub fn try_short_path(target: &Path, sys: &dyn Sys) -> Option<PathBuf> {
+    let mut existing = target;
+    let mut tail_parts = Vec::new();
+    while !existing.exists() {
+        let name = existing.file_name()?;
+        tail_parts.push(name.to_os_string());
+        existing = existing.parent()?;
+    }
+    let shell = sys.which("pwsh").or_else(|| sys.which("powershell"))?;
+    let spec = CommandSpec::new(shell)
+        .arg("-NoProfile")
+        .arg("-NonInteractive")
+        .arg("-Command")
+        .arg(SHORT_PATH_PS)
+        .env("DOTFILES_SHORT_PATH", existing.as_os_str())
+        .stdout_only()
+        .timeout(Duration::from_secs(10));
+    let r = sys.run(&spec, &mut |_| {});
+    if r.code() != Some(0) {
+        return None;
+    }
+    let short_base = r.output.iter().map(|l| l.trim()).find(|l| !l.is_empty())?;
+    let mut resolved = PathBuf::from(short_base);
+    for part in tail_parts.into_iter().rev() {
+        resolved.push(part);
+    }
+    is_safe_unquoted_cmd_path(&resolved).then_some(resolved)
+}
+
+/// Go 製 `agy` が `cmd /c` で実行する exe パスを、二重引用符なしで安全に渡せる形へ解決する。
+/// 通常パスは外部コマンドを呼ばずそのまま返し、空白や cmd 特殊文字を含むときだけ 8.3 短縮パスを試す。
+pub fn resolve_cmd_exe(exe: &Path, sys: &dyn Sys) -> Result<PathBuf, String> {
+    if is_safe_unquoted_cmd_path(exe) {
+        return Ok(exe.to_path_buf());
+    }
+    if let Some(short) = try_short_path(exe, sys) {
+        return Ok(short);
+    }
+    Err(format!(
+        "パスに空白や cmd 特殊文字を含み、8.3 短縮パスへ解決できないため登録しない: {}",
+        exe.display()
+    ))
+}
+
+/// `base` から `exe` への Windows 相対パス (`\` 区切り) を返す。
+pub(crate) fn windows_rel_path(base: &Path, exe: &Path) -> Option<String> {
+    let rel = exe.strip_prefix(base).ok()?;
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("\\"))
+}
+
+/// `hooks.json` 向けに exe パスを解決する。
+/// 通常パスは絶対パス、空白や cmd 特殊文字を含む場合は 8.3 短縮パスを試し、
+/// それも取れないときは Antigravity の `hooks.json` 仕様 (cwd が `hooks.json` のディレクトリ) に従い
+/// `hooks\dotfiles-agy.exe` 形式の相対パスへフォールバックする。
+pub fn resolve_hook_exe(
+    hooks_json_dir: &Path,
+    exe: &Path,
+    sys: &dyn Sys,
+) -> Result<PathBuf, String> {
+    if is_safe_unquoted_cmd_path(exe) {
+        return Ok(exe.to_path_buf());
+    }
+    if let Some(short) = try_short_path(exe, sys) {
+        return Ok(short);
+    }
+    if let Some(rel) = windows_rel_path(hooks_json_dir, exe) {
+        let rel_path = PathBuf::from(&rel);
+        if is_safe_unquoted_cmd_path(&rel_path) {
+            return Ok(rel_path);
+        }
+    }
+    Err(format!(
+        "パスに空白や cmd 特殊文字を含み、8.3 短縮パス・相対パスのいずれにも解決できないため登録しない: {}",
+        exe.display()
+    ))
+}
+
+/// Go 標準ライブラリ `syscall.EscapeArg` (`src/syscall/exec_windows.go`) と同一のエスケープ。
+/// Windows の Antigravity CLI (`agy`, Go 製) が `exec.Command("cmd", "/c", command)` で
+/// `CreateProcess` へ渡すコマンドライン引数をテストで正確に再現する。
+#[cfg(test)]
+pub(crate) fn go_escape_arg(s: &str) -> String {
+    if s.is_empty() {
+        return "\"\"".to_string();
+    }
+    let has_space = s.chars().any(|c| c == ' ' || c == '\t');
+    if !has_space && !s.contains('"') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    if has_space {
+        out.push('"');
+    }
+    let mut slashes = 0usize;
+    for c in s.chars() {
+        match c {
+            '\\' => {
+                slashes += 1;
+                out.push('\\');
+            }
+            '"' => {
+                for _ in 0..=slashes {
+                    out.push('\\');
+                }
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                slashes = 0;
+                out.push(c);
+            }
+        }
+    }
+    if has_space {
+        for _ in 0..slashes {
+            out.push('\\');
+        }
+        out.push('"');
+    }
+    out
 }
 
 /// 無効 skill をまとめた skip 一覧を返す (skip-skills.txt + 常時無効の pjp-t3-hub + !devTracker 時の pjp-dev-tracker)。
@@ -288,6 +444,7 @@ mod tests {
     //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md) が 24,000 bytes 以下で組み立てられる
     //! - 公開 skill は ~/.gemini/config/skills/ へ実体ファイルとして展開され (@SKILL_DIR@ 置換)、README.md・skip-skills.txt・pjp-t3-hub・claude 専用 skill は入らない
     //! - dotfiles-agy.exe と agy-git.exe が写され、%LOCALAPPDATA%\dotfiles\bin がユーザー PATH に追加される
+    //! - cmd /c 向けの exe パス解決は通常パスをそのまま返し、空白や cmd 特殊文字を含む場合は 8.3 短縮パス (hooks はさらに相対パス) へフォールバックする
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -437,5 +594,105 @@ mod tests {
 
         let (o, _) = e.run(Mode::Check, "[tools]\nwindowsAgy = true\n");
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+    }
+
+    #[test]
+    fn validates_unquoted_cmd_paths_and_go_escape_arg() {
+        assert!(is_safe_unquoted_cmd_path(Path::new(
+            r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe"
+        )));
+        assert!(is_safe_unquoted_cmd_path(Path::new(
+            r"hooks\dotfiles-agy.exe"
+        )));
+        for bad in [
+            "",
+            r"C:\Users\John Doe\.gemini\config\hooks\dotfiles-agy.exe",
+            r"C:\Users\a&b\dotfiles-agy.exe",
+            r"C:\Users\a|b\dotfiles-agy.exe",
+            r"C:\Users\a(b)\dotfiles-agy.exe",
+            r"C:\Users\a%b\dotfiles-agy.exe",
+            r#"C:\Users\a"b\dotfiles-agy.exe"#,
+            r"C:\Users\a;b\dotfiles-agy.exe",
+            r"C:\Users\a,b\dotfiles-agy.exe",
+            r"C:\Users\a=b\dotfiles-agy.exe",
+        ] {
+            assert!(!is_safe_unquoted_cmd_path(Path::new(bad)), "{bad}");
+        }
+
+        // Go の syscall.EscapeArg と同一: 二重引用符付きコマンドは \" に化ける
+        assert_eq!(
+            go_escape_arg(
+                r#""C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe" agy-statusline"#
+            ),
+            r#""\"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe\" agy-statusline""#
+        );
+        // 二重引用符なしなら外側だけが " で囲まれ、内部は壊れない
+        assert_eq!(
+            go_escape_arg(r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe agy-statusline"),
+            r#""C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe agy-statusline""#
+        );
+    }
+
+    #[test]
+    fn resolves_cmd_and_hook_exe_with_short_path_and_relative_fallback() {
+        // 通常パスは外部コマンドを一切呼ばずにそのまま返す
+        let never = FakeSys::new(|_| unreachable!("通常パスでは外部コマンドを呼ばない"));
+        let plain = Path::new(r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe");
+        assert_eq!(resolve_cmd_exe(plain, &never).unwrap(), plain);
+        assert_eq!(
+            resolve_hook_exe(Path::new(r"C:\Users\polle\.gemini\config"), plain, &never).unwrap(),
+            plain
+        );
+
+        // 空白入りホーム: exe 未作成でも既存親ディレクトリを PowerShell 経由で 8.3 短縮して結合する
+        let t = TempDir::new("agy-short-path");
+        let spaced_home = t.path().join("John Doe");
+        std::fs::create_dir_all(&spaced_home).unwrap();
+        let hooks_dir = spaced_home.join(".gemini").join("config");
+        let spaced_exe = hooks_dir.join("hooks").join(HOOK_EXE);
+
+        let short_home = PathBuf::from(r"C:\Users\JOHNDO~1");
+        let short_home_out = short_home.to_string_lossy().into_owned();
+        let sys_short = FakeSys::new(move |c| {
+            assert_eq!(
+                c.env_value("DOTFILES_SHORT_PATH").as_deref(),
+                Some(spaced_home.to_string_lossy().as_ref())
+            );
+            RunResult {
+                exit: Exit::Code(0),
+                output: vec![short_home_out.clone()],
+            }
+        })
+        .with_program("pwsh", "pwsh");
+
+        let want_short = short_home
+            .join(".gemini")
+            .join("config")
+            .join("hooks")
+            .join(HOOK_EXE);
+        assert_eq!(
+            resolve_cmd_exe(&spaced_exe, &sys_short).unwrap(),
+            want_short
+        );
+        assert_eq!(
+            resolve_hook_exe(&hooks_dir, &spaced_exe, &sys_short).unwrap(),
+            want_short
+        );
+
+        // 8.3 短縮パスが取れない (8.3 無効ボリューム等):
+        // resolve_cmd_exe は壊れたパスを書かずに Err、resolve_hook_exe は hooks\dotfiles-agy.exe へフォールバック
+        let spaced_str = t.path().join("John Doe").to_string_lossy().into_owned();
+        let sys_no_short = FakeSys::new(move |_| RunResult {
+            exit: Exit::Code(0),
+            output: vec![spaced_str.clone()],
+        })
+        .with_program("pwsh", "pwsh");
+
+        let err = resolve_cmd_exe(&spaced_exe, &sys_no_short).unwrap_err();
+        assert!(err.contains("8.3 短縮パス"), "{err}");
+        assert_eq!(
+            resolve_hook_exe(&hooks_dir, &spaced_exe, &sys_no_short).unwrap(),
+            PathBuf::from(r"hooks\dotfiles-agy.exe")
+        );
     }
 }
