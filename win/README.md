@@ -522,7 +522,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
   (`gh variable set WIN_RUNNER_PUBLISH --body true -R pollenjp/dotfiles`)
 - 同じ key の Release があれば作らない (launcher・workflow だけを変えた push・revert で同じ中身に戻った push)。公開してある exe と `.sha256` が合うかだけを
   見る (今回の build とはバイトで比べない。exe に作った commit を埋め、link の時刻・image の C ランタイムでも変わるので、同じ key でも build は再現しない)
-- tag は、main の commit を親にした Release 用の commit に付ける (main の外なので、clone の `git fetch` は tag を拾わない)
+- tag は、公開時点の main の HEAD を親にして tree を同じにした Release 用の commit に付ける (main の外なので、clone の `git fetch` は tag を拾わない。ビルド元の commit でなく公開時点の main の HEAD を使うのは、build 中に後続 merge で `.github/workflows/` が進んだときに `workflows` 権限を持たない `GITHUB_TOKEN` が HTTP 403 で弾かれるのを防ぐため)
 - 30 日より古い `win-runner-` の Release は、新しい方から 20 本を残して消す (tag も)
 - repo の設定の immutable releases を入れると、公開した exe・`.sha256`・tag を差し替えられなくなる。そのとき、消した Release の tag の名前は二度と使えない
   ので、30 日より後に同じ中身へ戻ると、その key の Release は作れない (公開の job が落ちる)。cargo の無い PC は、`win/runner` を 1 行変えて別の key に

@@ -13,9 +13,11 @@
 #   1. tag pjp-tools-<key の頭 12 字> の Release があり draft でなければ、作らない。公開してある zip が公開してある .sha256 と合うかだけを見る
 #      (合わなければ 1)。今回の build とはバイトで比べない (MSVC の link は PE の頭に時刻を書き、zip にも時刻が入るので、同じ key でも build は
 #      再現しない)。draft のまま残ったもの (前の job が途中で止まった) は消して作り直す
-#   2. 無ければ、<commit> を親にして tree を同じにした Release 用の commit を git の API で作り、その commit に tag を付けて Release を作る
-#      (prerelease。asset は <dist> の pjp-tools-windows-x86_64.zip と pjp-tools-windows-x86_64.zip.sha256)。tag を main の外の commit に付ける
-#      のは、clone の git fetch に tag を拾わせないため
+#   2. 無ければ、公開時点の既定ブランチ main の HEAD を親にして tree を同じにした Release 用の commit を git の API で作り、その commit に tag を
+#      付けて Release を作る (prerelease。asset は <dist> の pjp-tools-windows-x86_64.zip と pjp-tools-windows-x86_64.zip.sha256)。tag を main の
+#      外の commit に付けるのは、clone の git fetch に tag を拾わせないため。親に <commit> でなく公開時点の main の HEAD を使うのは、build 中に
+#      後続 merge で .github/workflows/ が進んだとき、workflows 権限を持たない GITHUB_TOKEN が HTTP 403 で弾かれるのを防ぐため (公開中にさらに
+#      main が進んで 403 になったときは、新しい main の HEAD で最大 3 回まで作り直す)
 #   3. pjp-tools- の Release のうち、30 日より古いものを、新しい方から 20 本を残して消す (tag も)。今の key の Release は消さない (30 日より前の
 #      中身に戻した push でも、main の HEAD に合う zip を残す)
 # --dry-run: 何も書かず、すること (作る・作らない・消す) を出す
@@ -26,6 +28,7 @@ set -eu -o pipefail
 
 keep_newest=20
 max_age_days=30
+max_create_retries=3
 zip_name=pjp-tools-windows-x86_64.zip
 sha_name=${zip_name}.sha256
 
@@ -68,6 +71,17 @@ short=${key:0:12}
 tag=pjp-tools-${short}
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
+
+# 既定ブランチ main の HEAD の commit SHA を引く
+main_head() {
+  local sha
+  sha=$(gh api "repos/${GH_REPO}/git/ref/heads/main" --jq '.object.sha' </dev/null) || return 1
+  if [[ ! ${sha} =~ ^[0-9a-f]{40}$ ]]; then
+    echo "refs/heads/main の SHA が読めません: ${sha}" >&2
+    return 1
+  fi
+  printf '%s\n' "${sha}"
+}
 
 # Release の様子: none (無い)・draft・published。読めなければ 1 で返す
 release_state() {
@@ -131,7 +145,7 @@ echo "Release ${tag}: ${state}"
 case ${mode}:${state} in
   dry-run:published) echo "作らない (同じ key の Release がある。公開してある zip と .sha256 が合うかだけを見る)" ;;
   dry-run:draft) echo "draft を消して作り直す: ${tag}" ;;
-  dry-run:none) echo "作る: ${tag} (${commit} を親にした Release 用の commit に tag を付ける。asset は ${dist} の ${zip_name} と ${sha_name})" ;;
+  dry-run:none) echo "作る: ${tag} (公開時点の main の HEAD を親にした Release 用の commit に tag を付ける。ビルド元は ${commit}、asset は ${dist} の ${zip_name} と ${sha_name})" ;;
   publish:published)
     if ! verify_published; then
       echo "::error::公開してある ${tag} の ${zip_name} が、公開してある ${sha_name} と合わない (Release が壊れているか、差し替えられている)"
@@ -151,14 +165,53 @@ case ${mode}:${state} in
       }
     done
     (cd "${dist}" && sha256sum --check --strict "${sha_name}")
-    tree=$(gh api "repos/${GH_REPO}/git/commits/${commit}" --jq '.tree.sha' </dev/null)
-    release_commit=$(gh api --method POST "repos/${GH_REPO}/git/commits" \
-      -f message="pjp-tools ${short} (${commit:0:12} から作ったハブと子の道具の exe の Release の印)" \
-      -f tree="${tree}" -f "parents[]=${commit}" --jq '.sha' </dev/null)
     notes >"${work}/notes.md"
-    gh release create "${tag}" "${dist}/${zip_name}" "${dist}/${sha_name}" \
-      --target "${release_commit}" --prerelease --title "pjp-tools ${short}" --notes-file "${work}/notes.md" </dev/null
-    echo "作った: ${tag} (tag は ${release_commit})"
+    head_commit=$(main_head)
+    attempt=0
+    create_err=${work}/create.err
+    while true; do
+      tree=$(gh api "repos/${GH_REPO}/git/commits/${head_commit}" --jq '.tree.sha' </dev/null)
+      release_commit=$(gh api --method POST "repos/${GH_REPO}/git/commits" \
+        -f message="pjp-tools ${short} (${commit:0:12} から作ったハブと子の道具の exe の Release の印)" \
+        -f tree="${tree}" -f "parents[]=${head_commit}" --jq '.sha' </dev/null)
+      if gh release create "${tag}" "${dist}/${zip_name}" "${dist}/${sha_name}" \
+        --target "${release_commit}" --prerelease --title "pjp-tools ${short}" --notes-file "${work}/notes.md" \
+        2>"${create_err}" </dev/null; then
+        echo "作った: ${tag} (tag は ${release_commit}、親は ${head_commit})"
+        break
+      fi
+      cat "${create_err}" >&2
+      if ! grep -qE 'HTTP 403\b' "${create_err}"; then
+        exit 1
+      fi
+      if ((attempt >= max_create_retries)); then
+        echo "::error::${tag} の作成が HTTP 403 で失敗し、リトライ上限 (${max_create_retries} 回) に達した"
+        exit 1
+      fi
+      next_head=$(main_head)
+      if [[ ${next_head} == "${head_commit}" ]]; then
+        exit 1
+      fi
+      attempt=$((attempt + 1))
+      echo "公開中に main が ${next_head} に進んだため作り直す (${attempt}/${max_create_retries}): ${tag}"
+      retry_state=$(release_state)
+      case ${retry_state} in
+        published)
+          if ! verify_published; then
+            echo "::error::公開してある ${tag} の ${zip_name} が、公開してある ${sha_name} と合わない (Release が壊れているか、差し替えられている)"
+            exit 1
+          fi
+          echo "作らない (同じ key の Release がすでに公開され、公開してある zip は .sha256 と合う)"
+          break
+          ;;
+        draft)
+          echo "draft を消して作り直す: ${tag}"
+          gh release delete "${tag}" --yes </dev/null
+          ;;
+        none) ;;
+      esac
+      head_commit=${next_head}
+    done
     ;;
 esac
 

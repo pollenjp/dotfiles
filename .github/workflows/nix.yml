@@ -295,6 +295,11 @@ jobs:
       - name: herdr のキーバインドと [ui] (WSL と Windows)
         run: ./nix/scripts/check-herdr-keys.sh
 
+      # Release 公開スクリプト (.github/scripts/pjp-tools-publish.sh・win-runner-publish.sh) の偽 gh テスト。
+      # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
+      - name: Release 公開スクリプトのテスト
+        run: nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
+
   # 閉包を SBOM 化して OSV / GHSA / NVD と照合する (ADR 006)。
   #
   # 遅延 pin (lock-age) は「発覚済みの侵害バージョンを下限日数のあいだ固定し
