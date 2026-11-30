@@ -1606,7 +1606,7 @@ heredoc の原文（展開する前）の cksum で、雛形を直すと変わ�
 | switch が落ちたとき | 失敗の案内のあと（本体で option が削除・改名されると、旧い `local` のままでは評価が止まる） |
 
 値（手で足したホスト・手で書いた module・前の雛形の `local` の option）を引き継いで今の雛形へ移すのは
-[`local-flake-migrate.sh`](./scripts/local-flake-migrate.sh)。Claude Code に任せるなら
+[`local-flake-migrate.sh`](./scripts/local-flake-migrate.sh)。コーディングエージェントに任せるなら
 `pjp-dotfiles-local-flake-migrate` skill（差分を見せて確認を取ってから書く）。
 
 ```sh
