@@ -164,7 +164,7 @@ fn dropped_overlay(ctx: &Ctx, overlay: &Path) -> Option<Outcome> {
     (want && !have).then(|| {
         Outcome::new(
             Kind::Failed,
-            "pjp-hub.exe init が雛形の重ねを読まずに書いた (ハブの settings.json から skillOverrides が消えた)",
+            "pjp-hub.exe init が雛形の重ねを読まずに書いた (重ねの skillOverrides がハブの settings.json に入っていない)",
         )
         .note(format!(
             "重ね: {}。置かれた pjp-hub.exe が clone の重ねを読めない古い版のとき (同じ apply の手順 pjp-tools が落ちた・--steps で外した) に起きる",
@@ -447,7 +447,7 @@ mod tests {
     //!   pjp-hub.exe check も init も打たずに manual (clone を進めてから。check・dry-run・apply とも同じ行。探した所を並べ、pjp-hub.exe が無ければ、
     //!   それも添える)。Rust の道具を持たない clone の重ねは数えず (pjp-hub.exe が読まない)、わけを添える。重ねが置かれたら init する。ハブが
     //!   無い・skillOverrides が無い・空・JSON として読めない・claudePrivateSkills が off なら今までどおり
-    //! - init の後に、重ねの skillOverrides がハブの settings.json から消えていたら (clone の重ねを読めない古い pjp-hub.exe) → failed で、重ねの
+    //! - init の後に、重ねの skillOverrides がハブの settings.json に無ければ (clone の重ねを読めない古い pjp-hub.exe) → failed で、重ねの
     //!   パスと `dotfiles apply --steps pjp-tools,hc-hub` を添える
     //! - 手順の並び: claude-skills (足し分の skill の clone を決めて控える)・pjp-tools (pjp-hub.exe を置く) の後に流れる
 
