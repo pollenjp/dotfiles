@@ -52,6 +52,8 @@ on:
       - "win/codex/skipped-versions.txt"
       - "win/agy/Install-Agy.ps1"
       - "win/agy/skipped-versions.txt"
+      - "win/thorium/Install-Thorium.ps1"
+      - "win/thorium/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
@@ -124,6 +126,11 @@ jobs:
             title: Windows の Antigravity (agy)
             section: Antigravity (agy) の新しい版が出たとき
             anchor: antigravity-agy-の新しい版が出たとき
+          # Thorium Reader (Windows の runner の手順 thorium が入れる。ホストの値の [tools] windowsThorium が on のマシンだけ)
+          - package: thorium
+            title: Windows の Thorium Reader
+            section: Thorium Reader の新しい版が出たとき
+            anchor: thorium-reader-の新しい版が出たとき
           # bootstrap (win/bootstrap/Install-Bootstrap.ps1) が入れる 5 つ。手順の節は 1 つにまとめてある
           - package: git
             title: Windows の Git for Windows

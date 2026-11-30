@@ -138,6 +138,7 @@ let
     windowsOpenssh = "Win の OpenSSH";
     windowsTailscale = "Win の Tailscale";
     windowsSshd = "Win の sshd";
+    windowsThorium = "Win の Thorium";
     gitIdentity = "git の名前とメール";
   };
 
@@ -162,6 +163,7 @@ let
     "windowsTailscale"
     "windowsSshd"
     "windowsTypeClipboard"
+    "windowsThorium"
     "gitIdentity"
     "privateRepos"
   ];
@@ -388,6 +390,8 @@ let
     (windowsFilesTool "windowsSshd" "Windows の sshd (Tailscale から鍵で入る)" "sshd" { })
     # 自作のアプリ type-clipboard (個人の GitHub の repo の Release の exe)
     (windowsFilesTool "windowsTypeClipboard" "Windows の type-clipboard" "typeClipboard" { })
+    # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch (WSL の setup に同じ手順は無い)
+    (windowsFilesTool "windowsThorium" "Windows の Thorium Reader" "thorium" { })
     (tool "gitIdentity" "git の名前とメール (pollenjp・pollenjp-sub)" [ "git" "identity" "enable" ] { })
   ];
 

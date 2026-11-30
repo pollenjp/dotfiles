@@ -117,6 +117,11 @@ let
   carolFig = builtins.head (dataOfHtml carolHtml).figures;
   indexFigs = (dataOfHtml files.html."hosts.html").figures;
   lines = s: lib.splitString "\n" s;
+  # nixpkgs の lib.hasInfix は builtins.match ".*...*" (std::regex) を使うため、
+  # 96KB を超える HTML 文字列では既定の 8MB スタックで stack overflow する。
+  # replaceStrings の反復検索に置き換えて O(1) スタックにする。
+  hasInfix =
+    needle: haystack: needle == "" || builtins.replaceStrings [ needle ] [ "" ] haystack != haystack;
   hrefs =
     html:
     builtins.filter (s: s != "") (
@@ -157,7 +162,7 @@ let
           value = "minimum";
           source = "unset";
         }
-        && lib.hasInfix "選んでいない" ((hostWith { }).hostSummary.line);
+        && hasInfix "選んでいない" ((hostWith { }).hostSummary.line);
     }
     {
       name = "道具の値は、グループの既定 (group)・ホストのファイル (host)・nix/shared/ (shared)・従う道具 (follows) で決まる";
@@ -253,35 +258,35 @@ let
         builtins.elemAt (lines carolMd) 0 == "# `carol@three`"
         && builtins.elemAt (lines carolMd) 1 == ""
         && builtins.elemAt (lines carolMd) 2 == "🌐 [HTML 版: carol@three の道具](./html/carol@three.html)"
-        && lib.hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
-        && lib.hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
-        && lib.hasInfix "- 入る道具: 5 / 33 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
-        && lib.hasInfix "ntn (Notion の CLI) on" carolMd
-        && lib.hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
-        && !(lib.hasInfix "効かない道具" carolMd)
+        && hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
+        && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
+        && hasInfix "- 入る道具: 5 / 34 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
+        && hasInfix "ntn (Notion の CLI) on" carolMd
+        && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
+        && !(hasInfix "効かない道具" carolMd)
         &&
-          lib.hasInfix "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): Windows の ntn (win/ を配らない)"
+          hasInfix "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): Windows の ntn (win/ を配らない)"
             ((hostWith winNtnNoFiles).hostSummary.pages "tester@box").nix."tester@box.md"
         && lib.hasSuffix "skill pjp-dotfiles-register-host)。\n" carolMd
-        && !(lib.hasInfix "<!--" carolMd);
+        && !(hasInfix "<!--" carolMd);
     }
     {
       name = "HTML 版は doctype と charset から始まる 1 ファイルで、外のファイルを読まず、リンクは新しいタブで開く GitHub の URL";
       ok =
         lib.hasPrefix "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">" carolHtml
-        && !(lib.hasInfix "<script src" carolHtml)
-        && !(lib.hasInfix "<link " carolHtml)
-        && !(lib.hasInfix "@@" carolHtml)
+        && !(hasInfix "<script src" carolHtml)
+        && !(hasInfix "<link " carolHtml)
+        && !(hasInfix "@@" carolHtml)
         && builtins.all (h: lib.hasPrefix "https://github.com/pollenjp/" h) (hrefs carolHtml)
         &&
           builtins.length (lib.splitString "target=\"_blank\" rel=\"noopener\"" carolHtml)
           == builtins.length (hrefs carolHtml) + 1
-        && lib.hasInfix "https://github.com/pollenjp/dotfiles-private/blob/main/nix/hosts/carol@three.nix" carolHtml;
+        && hasInfix "https://github.com/pollenjp/dotfiles-private/blob/main/nix/hosts/carol@three.nix" carolHtml;
     }
     {
       name = "#data の JSON は < を逃がしてあり、タブ・領域・基本の道具と表の全部の道具・dotfiles. の頭の option を持つ";
       ok =
-        !(lib.hasInfix "</" (
+        !(hasInfix "</" (
           builtins.head (
             lib.splitString "</script>" (builtins.elemAt (lib.splitString ''id="data">'' carolHtml) 1)
           )
@@ -361,11 +366,11 @@ let
       name = "winData: 図に描けない値 (受け持ち・鍵の本数とコメントだけ・ユーザー・送り元の数)。group を書かなければ minimum で unset";
       ok =
         let
-          v = k: (builtins.head (builtins.filter (x: lib.hasInfix k x.k) dave.extras)).v;
+          v = k: (builtins.head (builtins.filter (x: hasInfix k x.k) dave.extras)).v;
         in
         lib.hasPrefix "runner" (v "[runner]")
         && v "authorizedKeys" == "1 本 (コメント: dave@example)"
-        && !(lib.hasInfix "AAAA" (builtins.toJSON dave))
+        && !(hasInfix "AAAA" (builtins.toJSON dave))
         && v "allowUsers" == "dave"
         && v "allowFrom" == "1 個"
         &&
@@ -460,17 +465,16 @@ let
           ]
         && lib.hasPrefix "# 登録したホストの道具\n\n🌐 [HTML 版: 登録したホストの道具](./html/hosts.html)\n" files."README.md"
         &&
-          lib.hasInfix
-            "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 5 / 33 |"
+          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 5 / 34 |"
             files."README.md"
-        && lib.hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
-        && lib.hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
+        && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
+        && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          lib.hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | WSL の setup |"
+          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | WSL の setup |"
             files."README.md"
-        && lib.hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
+        && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&
-          lib.hasInfix "- sshd に入れる鍵 ([sshd] authorizedKeys): 1 本 (コメント: dave@example)\n"
+          hasInfix "- sshd に入れる鍵 ([sshd] authorizedKeys): 1 本 (コメント: dave@example)\n"
             files.win."dave@three.md";
     }
     {
@@ -497,28 +501,28 @@ let
         &&
           builtins.elemAt (lines frankMd) 2
           == "🌐 [HTML 版: Frank Example@three の道具 (Windows)](./html/Frank%20Example@three.html)"
-        && lib.hasInfix "[`win/hosts/Frank Example@three.toml`](../../../win/hosts/Frank%20Example@three.toml)" frankMd
+        && hasInfix "[`win/hosts/Frank Example@three.toml`](../../../win/hosts/Frank%20Example@three.toml)" frankMd
         &&
-          lib.hasInfix
+          hasInfix
             "| [`Frank Example@three`](./win/Frank%20Example@three.md) | `minimum` (ホストで選んだ) | WSL の setup |"
             files."README.md"
         &&
-          lib.hasInfix
+          hasInfix
             "| [`Frank Example@three`](./win/Frank%20Example@three.md)・[`dave@three`](./win/dave@three.md) |\n"
             files."README.md"
-        && lib.hasInfix ''<a href="https://github.com/pollenjp/dotfiles-private/blob/main/win/hosts/Frank%20Example@three.toml" target="_blank" rel="noopener"><code>win/hosts/Frank Example@three.toml</code></a>'' frankHtml
+        && hasInfix ''<a href="https://github.com/pollenjp/dotfiles-private/blob/main/win/hosts/Frank%20Example@three.toml" target="_blank" rel="noopener"><code>win/hosts/Frank Example@three.toml</code></a>'' frankHtml
         &&
-          lib.hasInfix
+          hasInfix
             ''<a href="https://github.com/pollenjp/dotfiles-private/blob/main/docs/hosts/win/Frank%20Example@three.md" target="_blank" rel="noopener"><code>Frank Example@three</code></a>''
             files.html."hosts.html";
     }
     {
       name = "files の md のリンク先と HTML 版の href に空白は無い";
       ok =
-        builtins.any (f: builtins.any (lib.hasInfix "%20") (mdDests f.text)) mdFiles
-        && builtins.all (f: builtins.all (u: !(lib.hasInfix " " u)) (mdDests f.text)) mdFiles
-        && builtins.any (f: builtins.any (lib.hasInfix "%20") (hrefs f.text)) htmlFiles
-        && builtins.all (f: builtins.all (u: !(lib.hasInfix " " u)) (hrefs f.text)) htmlFiles;
+        builtins.any (f: builtins.any (hasInfix "%20") (mdDests f.text)) mdFiles
+        && builtins.all (f: builtins.all (u: !(hasInfix " " u)) (mdDests f.text)) mdFiles
+        && builtins.any (f: builtins.any (hasInfix "%20") (hrefs f.text)) htmlFiles
+        && builtins.all (f: builtins.all (u: !(hasInfix " " u)) (hrefs f.text)) htmlFiles;
     }
     {
       name = "ホストが 0 台でも、files は README.md と html/hosts.html だけを出す (「ありません」)";
@@ -533,7 +537,7 @@ let
           "README.md"
           "html"
         ]
-        && lib.hasInfix "登録したホストはありません。" empty."README.md"
+        && hasInfix "登録したホストはありません。" empty."README.md"
         && (dataOfHtml empty.html."hosts.html").figures == [ ];
     }
     {
@@ -544,9 +548,9 @@ let
           env = if lib.hasSuffix "-darwin" system then "macOS" else "Linux (WSL でない)";
         in
         (hostWith { group = "minimum"; }).hostSummary.line == "minimum (ホストで選んだ) · 環境: ${env}"
-        && lib.hasInfix "    Windows の ntn: – (win/ を配らない) (ホストのファイル) [wsl.windowsFiles.ntn.enable]" (hostWith winNtnNoFiles)
+        && hasInfix "    Windows の ntn: – (win/ を配らない) (ホストのファイル) [wsl.windowsFiles.ntn.enable]" (hostWith winNtnNoFiles)
         .hostSummary.text
-        && lib.hasInfix "  環境: ${env}\n" (hostWith { }).hostSummary.text;
+        && hasInfix "  環境: ${env}\n" (hostWith { }).hostSummary.text;
     }
   ];
 

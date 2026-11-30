@@ -19,6 +19,8 @@
 #   fzf                     fzf/Install-Fzf.ps1                                      winget-pkgs に載った日
 #   starship                starship/Install-Starship.ps1                            winget-pkgs に載った日
 #   codex                   codex/Install-Codex.ps1                                  winget-pkgs に載った日
+#   agy                     agy/Install-Agy.ps1                                      winget-pkgs に載った日
+#   thorium                 thorium/Install-Thorium.ps1                              winget-pkgs に載った日
 #   git                     bootstrap/Install-Bootstrap.ps1 (-GitVersion)            GitHub (git-for-windows/git) の release
 #   gh                      bootstrap/Install-Bootstrap.ps1 (-GhVersion)             GitHub (cli/cli) の release
 #   pwsh                    bootstrap/Install-Bootstrap.ps1 (-PwshVersion)           winget-pkgs に載った日 (7.6 の線の版だけを読む)
@@ -153,7 +155,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
 
-  名前: openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・git・gh・pwsh・vs-buildtools・rustup
+  名前: openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・git・gh・pwsh・vs-buildtools・rustup
   ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
   win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
@@ -392,6 +394,18 @@ case ${name} in
     # Antigravity CLI は GitHub の release を出さないため、winget-pkgs に載った日から数える
     dates_from=winget
     ;;
+  thorium)
+    title='Windows の Thorium Reader'
+    ps1_name=Install-Thorium.ps1
+    version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+    version_example=3.5.1
+    readme_section='Thorium Reader の新しい版が出たとき'
+    search_word=Thorium
+    upgrade_before='変更点を読み、'
+    upgrade_after=''
+    # GitHub (edrlab/thorium-reader) の release には winget に載らない版 (3.5.0・3.1.1 等) があるので比べず、winget-pkgs に載った日から数える
+    dates_from=winget
+    ;;
   git)
     title='Windows の Git for Windows'
     ps1_name=Install-Bootstrap.ps1
@@ -493,7 +507,7 @@ case ${name} in
     dates_from=winget
     ;;
   *)
-    echo "知らない名前です: ${name} (openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
+    echo "知らない名前です: ${name} (openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
     usage >&2
     exit 2
     ;;

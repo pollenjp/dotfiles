@@ -1095,6 +1095,55 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // Thorium Reader (EPUB リーダー。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsThorium で on/off
+    // (minimum では off)。user スコープの nullsoft installer (winget の EDRLab.Thorium) で UAC は出ない。入っている版の方が
+    // 固定版より新しいときは ps1 が 0 を返し (下げない)、runner は入っていないときだけ -IfMissing で入れて上げない (Policy::Warn)
+    Ps1Spec {
+        id: "thorium",
+        windows_only: true,
+        order: 97,
+        title: "Thorium Reader を固定した版で入れる (ずれていても上げない)",
+        gate: Gate::Tool("windowsThorium"),
+        script: "win/thorium/Install-Thorium.ps1",
+        command: "Install-Thorium",
+        subject: "Windows の Thorium Reader",
+        package: "Thorium Reader (winget の EDRLab.Thorium)",
+        header: Header::Contains("Thorium Reader (winget の EDRLab.Thorium"),
+        check_secs: 120,
+        install_secs: 600,
+        policy: Policy::Warn,
+        uac: false,
+        ok_text: "Windows の Thorium Reader は、dotfiles で固定した版以上で入っています。",
+        installed: &["Windows に Thorium Reader を入れました。"],
+        synced: &[],
+        manual_fix: &[
+            "揃えるには PowerShell で Install-Thorium を打つ (上げるときは先に Thorium Reader を閉じる。pin を足すだけなら閉じなくてよい。runner は上げない)",
+        ],
+        sync_fix: &[
+            "入れるには PowerShell で Install-Thorium を打つか、dotfiles apply --steps thorium を流し直す",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: Some("winget show --versions に無い"),
+        output_fixes: &[
+            (
+                "winget show --versions に無い",
+                "固定した版が winget に無いので、入れることも上げることもできない。repo の版 (Install-Thorium.ps1 の -Version) を winget show --id EDRLab.Thorium --versions にある版へ変える",
+            ),
+            (
+                "比べられない",
+                "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で winget list --id EDRLab.Thorium を打って入っている版を確かめる",
+            ),
+        ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
 ];
 
 /// herdr の Herdr.Herdr.Preview を外す手順 (Install-Herdr.ps1 の締めの行と同じ中身)
@@ -2728,7 +2777,8 @@ mod tests {
                 "fzf",
                 "starship",
                 "codex",
-                "agy"
+                "agy",
+                "thorium"
             ]
         );
         let framed: Vec<&str> = SPECS
