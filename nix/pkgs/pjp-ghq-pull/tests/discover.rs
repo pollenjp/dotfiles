@@ -7,10 +7,11 @@
 //! - root の下の repo を、root からの相対パス・org (相対パスの最後を除いたもの)・名前に分けて、相対パスの順に返す
 //!   (gitlab の subgroup のように深いパスも)
 //! - git の repo だけを返す (hg などは出さない)
-//! - repo が無ければ空、ghq が PATH に無ければ、そのわけを返す
+//! - repo が無ければ空、ghq が PATH に無ければ、そのわけを返す (後者は Unix だけ。Windows の Command は親の PATH も探す)
 
 mod common;
 
+#[cfg(unix)]
 use std::ffi::OsString;
 
 use common::Sandbox;
@@ -44,6 +45,8 @@ fn empty_root_is_empty() {
     assert_eq!(discover::ghq_repos(Some(&root), &sb.env()), Ok(vec![]));
 }
 
+/// Unix だけ。Windows の Command は子の PATH に無ければ親の PATH も探すので、ghq の無い PATH を作れない
+#[cfg(unix)]
 #[test]
 fn missing_ghq_is_error() {
     let sb = Sandbox::new("d-no-ghq");

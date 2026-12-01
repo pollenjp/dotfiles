@@ -2382,7 +2382,7 @@ WSL・macOS・Windows のネイティブ（PowerShell。上の win/README.md の
 作り、`--root` でその ghq root を指す。テストは `nix/pkgs/pjp-ghq-pull/tests/`（何を確かめるかは各ファイルの先頭）に
 あり、flake の checks の `pjp-ghq-pull-test`（package の build の中の `cargo test`。全 system）と `pjp-ghq-pull-lint`
 （`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`。Linux だけ）が流す。Windows の clippy と test は CI の
-`win-runner`（windows-latest。偽のコマンドは Git for Windows の sh で起こす。偽の `git` を置くテストだけは Unix だけ）が流す。直すときの道具は
+`win-runner`（windows-latest。偽のコマンドは Git for Windows の sh で起こす。偽の `git` を置くテストと、PATH に ghq が無いときのテストは Unix だけ）が流す。直すときの道具は
 `nix/pkgs/pjp-ghq-pull` の中で `nix develop ../..#pjp-ghq-pull`（cargo・rustc・clippy・rustfmt・git・ghq）。
 crate の版は公開から 7 日以上経ったものに限る（cargo には猶予の設定が無いので、`Cargo.lock` を作り直したら
 crates.io の公開日時を見て、新しすぎる版は `cargo update -p <名前> --precise <前の版>` で下げる）。`Cargo.lock` の版に届け出の済んだ
