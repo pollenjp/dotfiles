@@ -95,10 +95,12 @@ PowerShell では ~ を引用符で囲む ('~/h')。囲まないと Windows の�
 hc machine add --via 'wsl.exe -d <ディストリビューション> --cd ~ -e bash -lc' --name <名前>。名前は自由)。local・wsl・auto は
 machine の名前より先に語として読む (名前が wsl の SSH 先は --on wsl では選ばない)。
 自動は hc machine ls の machine を SSH 先 → 手元の WSL の順に見る。
-connected の machine を hc exec 1 回で測り (uname -s・nproc・/proc/loadavg・MemAvailable)、Linux の machine を空きコア (コア数 - 1 分の
-負荷) の多い順 (同じなら空きメモリの多い順) に並べて、子を立てるアカウントの用意 (--repo の子は checkout か ghq も) がある最初の
-machine を選ぶ。SSH 先は空きコア 1・空きメモリ 4 GiB 以上の所だけを使い、使える SSH 先が無ければ WSL に落ちる (下限は SSH 先だけに
-効き、WSL は負荷によらず使う)。--chrome の子は WSL だけから選ぶ。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
+connected の machine を hc exec 1 回で測り (uname -s・nproc・/proc/loadavg・MemAvailable と、子の worktree を置く ~/.herdr/worktrees
+(無ければ $HOME) の df -Pk)、Linux の machine を空きコア (コア数 - 1 分の負荷) の多い順 (同じなら空きメモリの多い順) に並べて、子を
+立てるアカウントの用意 (--repo の子は checkout か ghq も) がある最初の machine を選ぶ。[auto] の last に書いた machine は、同じ種類の
+中で書いていない machine の後ろに書いた順に回す (空きコアの順より先に効き、種類はまたがない)。SSH 先は空きコア 1・空きメモリ 4 GiB・
+ディスクの空き 10% 以上の所だけを使い、使える SSH 先が無ければ WSL に落ちる (下限は SSH 先だけに効き、WSL は負荷によらず使う。
+ディスクを測れない machine は、ディスクの下限を見ずに使い、そう出す)。--chrome の子は WSL だけから選ぶ。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
 note 用の行にも出る (--dry-run でも測って選ぶ)。WSL でしか動かない作業 (WSL の中を直す・Windows の WSL に依る) は --on wsl、
 既にあるパスを --dir で渡す子は --on で渡す。--checkout は --on が要る (自動でよければ --on auto。同じパスのほかのマシンの repo を
 選びうるため)。restart・cleanup は立てたときのマシン (wsl で選んだなら、その machine の名前) を使う。hub.toml で変えられる:
@@ -106,8 +108,10 @@ note 用の行にも出る (--dry-run でも測って選ぶ)。WSL でしか動�
   [auto]
   order = [\"ssh\", \"wsl\"]      # 見る順 (ssh・wsl・local。local はこのマシンで、Linux のハブ向け。WSL を先にすると WSL を毎回選ぶ)
   exclude = [\"host-a\"]          # 選ばない machine の名前 (語は読まない。WSL を見ないなら order から wsl を外す)
+  last = [\"small-disk\"]        # 同じ種類の中で後回しにする machine の名前 (書いた順に後ろへ。ほかが使えなければ選ぶ)
   min_free_cores = 1           # SSH 先の空きコアの下限
   min_free_mem_gib = 4         # SSH 先の空きメモリの下限 (GiB)
+  min_free_disk_percent = 10   # SSH 先のディスクの空きの下限 (全体に対する %。0〜100)
 ";
 
 /// `pjp child …` (args は道具の名前を除いたもの)。終了コードを返す。

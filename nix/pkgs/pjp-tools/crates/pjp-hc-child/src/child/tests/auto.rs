@@ -55,10 +55,25 @@ fn with(mut v: Value, key: &str, value: Value) -> Value {
     v
 }
 
-/// 測った値の答え (`uname -s`・`nproc`・`/proc/loadavg`・MemAvailable の kB)。`loadavg` は 1・5・15 分の負荷。
+/// 測った値の答え (`uname -s`・`nproc`・`/proc/loadavg`・MemAvailable の kB)。`loadavg` は 1・5・15 分の負荷。ディスクは
+/// 100 GiB のうち 50 GiB 空き (下限の 10% を越える)。
 fn measured(os: &str, nproc: u32, loadavg: &str, mem_kb: u64) -> Output {
+    measured_disk(os, nproc, loadavg, mem_kb, Some((100 * GIB, 50 * GIB)))
+}
+
+/// [`measured`] のディスク (全体と空きの kB。None は df の行が無い = 測れない) を選べる形。
+fn measured_disk(
+    os: &str,
+    nproc: u32,
+    loadavg: &str,
+    mem_kb: u64,
+    disk: Option<(u64, u64)>,
+) -> Output {
+    let disk = disk.map_or_else(String::new, |(total, avail)| {
+        format!("disk_kb={total} {avail}\n")
+    });
     exec_ok(&format!(
-        "os={os}\nnproc={nproc}\nloadavg={loadavg} 2/345 6789\nmemavail_kb={mem_kb}\n"
+        "os={os}\nnproc={nproc}\nloadavg={loadavg} 2/345 6789\nmemavail_kb={mem_kb}\n{disk}"
     ))
 }
 
@@ -245,7 +260,7 @@ fn new_without_on_picks_the_ssh_machine_with_the_most_free_cores() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: host-a (SSH 先・空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB)",
+            "子のマシンを自動で選んだ: host-a (SSH 先・空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             &why,
             "  - 次点 pc2 (SSH 先): 空きコア 3.5 = 4 コア - 1 分の負荷 0.50・空きメモリ 6.0 GiB",
             "  - 見ていない wsl1 (WSL): SSH 先から選んだ",
@@ -276,7 +291,7 @@ fn new_falls_back_to_wsl_when_no_ssh_machine_clears_the_floors() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: wsl1 (WSL・使える SSH 先が無い・空きコア 10.3 = 16 コア - 1 分の負荷 5.74・空きメモリ 21.0 GiB)",
+            "子のマシンを自動で選んだ: wsl1 (WSL・使える SSH 先が無い・空きコア 10.3 = 16 コア - 1 分の負荷 5.74・空きメモリ 21.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "  - 外した host-a (SSH 先): 空きメモリ 2.0 GiB が下限の 4 GiB より少ない",
             "  - 外した pc2 (SSH 先): 空きコア 0.5 が下限の 1 より少ない",
         ],
@@ -301,7 +316,7 @@ fn wsl_fallback_does_not_apply_the_ssh_floors() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: wsl1 (WSL・使える SSH 先が無い・空きコア 0.2 = 16 コア - 1 分の負荷 15.80・空きメモリ 2.0 GiB)",
+            "子のマシンを自動で選んだ: wsl1 (WSL・使える SSH 先が無い・空きコア 0.2 = 16 コア - 1 分の負荷 15.80・空きメモリ 2.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "  - 外した host-a (SSH 先): 空きコア 0.1 が下限の 1 より少ない",
         ],
     );
@@ -328,7 +343,7 @@ fn equal_free_cores_go_to_more_free_memory() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: pc2 (SSH 先・空きコア 3.0 = 4 コア - 1 分の負荷 1.04・空きメモリ 12.0 GiB)",
+            "子のマシンを自動で選んだ: pc2 (SSH 先・空きコア 3.0 = 4 コア - 1 分の負荷 1.04・空きメモリ 12.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "  - 次点 host-a (SSH 先): 空きコア 3.0 = 8 コア - 1 分の負荷 5.00・空きメモリ 8.0 GiB",
         ],
     );
@@ -359,18 +374,17 @@ fn new_skips_ssh_machine_without_the_hub_account() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: pc2 (SSH 先・空きコア 3.5 = 4 コア - 1 分の負荷 0.50・空きメモリ 6.0 GiB)",
+            "子のマシンを自動で選んだ: pc2 (SSH 先・空きコア 3.5 = 4 コア - 1 分の負荷 0.50・空きメモリ 6.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             // わけは 1 文目まで (用意の手の案内は、止まるときの文に出す)
             "  - 外した host-a (SSH 先): 子のマシン (host-a) に claude-work がありません (PATH にも ~/.nix-profile/bin・~/.local/bin にも無い)\n",
             "  (探り・アカウントの確かめで外した machine の細部は pjp child new --on <machine> --dry-run で出る)",
         ],
     );
-    // 外した host-a には、作るものを何も打たない
+    // 外した host-a には、作るものを何も打たない (測る script は ~/.herdr/worktrees の字を含むので除く)
     assert!(
-        !w.fake
-            .lines()
-            .iter()
-            .any(|l| l.contains("--on host-a") && (l.contains("fetch") || l.contains("worktree"))),
+        !w.fake.lines().iter().any(|l| l.contains("--on host-a")
+            && !l.contains(MEASURE_MARK)
+            && (l.contains("fetch") || l.contains("worktree"))),
         "{:#?}",
         w.fake.lines()
     );
@@ -627,7 +641,7 @@ fn new_dry_run_measures_and_shows_the_choice() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: host-a (SSH 先・空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB)",
+            "子のマシンを自動で選んだ: host-a (SSH 先・空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "(--dry-run) 子 A を立てるなら",
             "  マシン: host-a (自動で選んだ)\n",
             "hc run --bg --json --on host-a --cwd /home/u/.herdr/worktrees/claude-skills/w22",
@@ -646,7 +660,7 @@ fn chrome_child_is_chosen_from_wsl_only() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: wsl1 (WSL・空きコア 10.3 = 16 コア - 1 分の負荷 5.74・空きメモリ 21.0 GiB)",
+            "子のマシンを自動で選んだ: wsl1 (WSL・空きコア 10.3 = 16 コア - 1 分の負荷 5.74・空きメモリ 21.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "見る順: WSL (--chrome の子は WSL から選ぶ)",
             "  - 見ていない host-a (SSH 先): --chrome の子は WSL から選ぶ",
             "  - 見ていない pc2 (SSH 先): --chrome の子は WSL から選ぶ",
@@ -841,6 +855,164 @@ fn hub_toml_auto_section_sets_exclude_floors_and_order() {
 }
 
 #[test]
+fn last_puts_machines_behind_the_others_of_the_same_kind() {
+    // host-a が一番空いていても、last に書けば同じ SSH 先の pc2 の後ろに回る
+    let w = world_auto(sc_at("pc2/t13"), three(), &[]);
+    hub_toml(&w, "[auto]\nlast = [\"host-a\"]\n");
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("pc2"));
+    assert_out(
+        &r,
+        &[
+            "子のマシンを自動で選んだ: pc2 (SSH 先・空きコア 3.5",
+            "。後回し (last。同じ種類の中で後ろへ): host-a",
+            "  - 次点 host-a (SSH 先・last で後回し): 空きコア 6.7 = 8 コア - 1 分の負荷 1.30",
+            "  - 見ていない wsl1 (WSL): SSH 先から選んだ",
+        ],
+    );
+
+    // 複数書けば書いた順に後ろへ (書いていない box-c → pc2 → host-a)。空きコアの順より先に効く
+    let mut ms = three();
+    ms.list.push(machine("box-c", "box-c.local"));
+    ms.measure
+        .push(("box-c", measured("Linux", 2, "0.90 1 1", 4 * GIB)));
+    let w = world_auto(sc_at("box-c/t13"), ms, &[]);
+    hub_toml(&w, "[auto]\nlast = [\"pc2\", \"host-a\"]\n");
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("box-c"));
+    assert_out(
+        &r,
+        &[
+            "子のマシンを自動で選んだ: box-c (SSH 先・空きコア 1.1",
+            "後回し (last。同じ種類の中で後ろへ): pc2 → host-a",
+            "  - 次点 pc2 (SSH 先・last で後回し): 空きコア 3.5",
+            "  - 次点 host-a (SSH 先・last で後回し): 空きコア 6.7",
+        ],
+    );
+    let pc2 = r.out.find("次点 pc2").unwrap();
+    assert!(pc2 < r.out.find("次点 host-a").unwrap(), "{}", r.out);
+}
+
+#[test]
+fn last_machine_is_chosen_when_it_is_the_only_usable_ssh_machine() {
+    // 種類をまたいでは動かさない: 後回しの SSH 先でも、使える SSH 先がそれだけなら WSL より先に選ぶ
+    let ms = Machines {
+        list: vec![
+            machine("wsl1", WSL),
+            machine("box-a", "box-a.local"),
+            machine("small-disk", "small-disk.local"),
+        ],
+        measure: vec![
+            ("box-a", measured("Linux", 8, "7.90 7 7", 8 * GIB)),
+            ("small-disk", measured("Linux", 4, "0.50 0.5 0.5", 8 * GIB)),
+            ("wsl1", measured("Linux", 16, "0.10 0.1 0.1", 21 * GIB)),
+        ],
+        ..Machines::default()
+    };
+    let w = world_auto(sc_at("small-disk/t13"), ms, &[]);
+    hub_toml(
+        &w,
+        "[auto]\nlast = [\"small-disk\", \"box-a\", \"hsot-a\"]\n",
+    );
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("small-disk"));
+    assert_eq!(measured_on(&w), ["box-a", "small-disk"]);
+    assert_out(
+        &r,
+        &[
+            "子のマシンを自動で選んだ: small-disk (SSH 先・last で後回し・空きコア 3.5",
+            // 外した行にも後回しを添える
+            "  - 外した box-a (SSH 先・last で後回し): 空きコア 0.1 が下限の 1 より少ない",
+            "  - 見ていない wsl1 (WSL): SSH 先から選んだ",
+            // hc machine ls に無い名前は、exclude と同じく止めずに知らせる
+            "  - hub.toml の last の hsot-a は hc machine ls に無い (綴りを確かめる)",
+        ],
+    );
+}
+
+#[test]
+fn ssh_machine_below_the_disk_floor_is_skipped() {
+    // 200 GiB のうち 10 GiB 空き (5%) の SSH 先は外す。WSL は落ち先なのでディスクの下限を効かせない
+    let ms = Machines {
+        list: vec![
+            machine("wsl1", WSL),
+            machine("small-disk", "small-disk.local"),
+        ],
+        measure: vec![
+            (
+                "small-disk",
+                measured_disk("Linux", 8, "0.50 1 1", 8 * GIB, Some((200 * GIB, 10 * GIB))),
+            ),
+            (
+                "wsl1",
+                measured_disk("Linux", 16, "1 1 1", 21 * GIB, Some((100 * GIB, 2 * GIB))),
+            ),
+        ],
+        ..Machines::default()
+    };
+    let w = world_auto(Sc::default(), ms, &[]);
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("wsl1"));
+    assert_out(
+        &r,
+        &[
+            "SSH 先の下限: 空きコア 1・空きメモリ 4 GiB・ディスクの空き 10%",
+            "子のマシンを自動で選んだ: wsl1 (WSL・使える SSH 先が無い・空きコア 15.0 = 16 コア - 1 分の負荷 1・空きメモリ 21.0 GiB・ディスクの空き 2.0% (2.0 / 100.0 GiB))",
+            "  - 外した small-disk (SSH 先): ディスクの空き 5.0% が下限の 10% より少ない",
+        ],
+    );
+
+    // min_free_disk_percent で下限を変えられる (小数も書ける)
+    let ms = Machines {
+        list: vec![machine("small-disk", "small-disk.local")],
+        measure: vec![(
+            "small-disk",
+            measured_disk("Linux", 8, "0.50 1 1", 8 * GIB, Some((200 * GIB, 10 * GIB))),
+        )],
+        ..Machines::default()
+    };
+    let w = world_auto(sc_at("small-disk/t13"), ms, &[]);
+    hub_toml(&w, "[auto]\nmin_free_disk_percent = 4.5\n");
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("small-disk"));
+    assert_out(
+        &r,
+        &[
+            "ディスクの空き 4.5%",
+            "子のマシンを自動で選んだ: small-disk (SSH 先・空きコア 7.5 = 8 コア - 1 分の負荷 0.50・空きメモリ 8.0 GiB・ディスクの空き 5.0% (10.0 / 200.0 GiB))",
+        ],
+    );
+}
+
+#[test]
+fn unmeasured_disk_does_not_skip_the_machine() {
+    // df が無い・読めない (disk_kb の行が無い) SSH 先は、ディスクの下限を見ずに使い、測れないと出す
+    let ms = Machines {
+        list: vec![machine("box-a", "box-a.local")],
+        measure: vec![(
+            "box-a",
+            measured_disk("Linux", 8, "0.50 1 1", 8 * GIB, None),
+        )],
+        ..Machines::default()
+    };
+    let w = world_auto(sc_at("box-a/t13"), ms, &[]);
+    let r = run(&w, &auto_args(&w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--on"), Some("box-a"));
+    assert_out(
+        &r,
+        &[
+            "子のマシンを自動で選んだ: box-a (SSH 先・空きコア 7.5 = 8 コア - 1 分の負荷 0.50・空きメモリ 8.0 GiB・ディスクの空きは測れない (下限を見ずに使う))",
+        ],
+    );
+}
+
+#[test]
 fn order_with_local_falls_back_to_this_machine() {
     // Linux のハブ (WSL の無いマシン) は order に local を書くと、使える SSH 先が無いときにこのマシンに立てる。このマシンにも
     // 下限は効かせない (空きメモリ 1 GiB でも選ぶ)
@@ -862,7 +1034,7 @@ fn order_with_local_falls_back_to_this_machine() {
     assert_out(
         &r,
         &[
-            "子のマシンを自動で選んだ: local (このマシン・使える SSH 先が無い・空きコア 3.9 = 4 コア - 1 分の負荷 0.10・空きメモリ 1.0 GiB)",
+            "子のマシンを自動で選んだ: local (このマシン・使える SSH 先が無い・空きコア 3.9 = 4 コア - 1 分の負荷 0.10・空きメモリ 1.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
             "  - 外した host-a (SSH 先): 空きメモリ 1.0 GiB が下限の 4 GiB より少ない",
             "  マシン: local (自動で選んだ)  repo: pollenjp/claude-skills\n",
         ],
@@ -882,6 +1054,25 @@ fn hub_toml_mistakes_stop_before_measuring() {
         ("[auto]\norder = [\"ssh\", \"ssh\"]\n", "ssh"),
         ("[auto]\nmin_free_mem_gib = -1\n", "min_free_mem_gib"),
         ("[auto]\nexclude = \"host-a\"\n", "exclude"),
+        ("[auto]\nlast = \"host-a\"\n", "last"),
+        ("[auto]\nlast = [1]\n", "last の 1"),
+        (
+            "[auto]\nlast = [\"host-a\", \"host-a\"]\n",
+            "last に host-a が 2 つある",
+        ),
+        ("[auto]\nmin_free_disk_percent = 101\n", "0 以上 100 以下"),
+        (
+            "[auto]\nmin_free_disk_percent = -1\n",
+            "min_free_disk_percent",
+        ),
+        (
+            "[auto]\nmin_free_disk_percent = \"10\"\n",
+            "min_free_disk_percent",
+        ),
+        (
+            "[auto]\nmin_free_disk_ratio = 0.1\n",
+            "min_free_disk_ratio は知らない鍵",
+        ),
         ("auto = 1\n", "[auto]"),
         ("default_machine = 1\n", "default_machine"),
     ] {
