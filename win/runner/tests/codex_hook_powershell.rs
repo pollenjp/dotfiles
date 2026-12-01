@@ -5,7 +5,7 @@
 //!
 //! ## 確かめること
 //!
-//! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`;`・ASCII でない字を含むプロファイルのパスに置いた偽の exe に、引数が
+//! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`; , = + # { } ~`・ASCII でない字を含むプロファイルのパスに置いた偽の exe に、引数が
 //!   `codex-hook <guard>` のとおりに届き、stdin のバイトもそのまま届き、exe の終了コード (0・2・7) が PowerShell の終了コードになる
 //!   (pwsh と Windows PowerShell 5.1 の両方)
 //! - 同じパスに置いた本物の口 (この crate の exe を `dotfiles-codex.exe` の名前で写したもの) が、gist-guard の拒否の JSON を、
@@ -45,8 +45,10 @@ fn main() {
 }
 "#;
 
-/// ユーザー名に使われうる字を詰めたプロファイルのパス (Windows のファイル名に使えない `" * ? < > | :` は除く)
-const PROFILE: &str = "a b$%&()^@!`';,=+#{}[]~ café ユーザー";
+/// ユーザー名に使われうる字を詰めたプロファイルのパス (Windows のファイル名に使えない `" * ? < > | :` は除く)。
+/// `[ ]` は入れない: PowerShell の `&` は一重引用符のパスの `[ ]` もワイルドカードとして読み、exe が起きない
+/// (Windows のユーザー名には `[ ]` を使えない)
+const PROFILE: &str = "a b$%&()^@!`';,=+#{}~ café ユーザー";
 
 /// Codex が起こすのと同じ PowerShell (pwsh と Windows PowerShell 5.1)
 fn shells() -> Vec<PathBuf> {
