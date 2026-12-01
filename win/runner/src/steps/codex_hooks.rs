@@ -39,11 +39,18 @@ pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("hooks.json")
 }
 
-/// Windows の `cmd /c` で安全に実行できるコマンド文字列を組み立てる。
+/// hooks.json に書くコマンド文字列 (`cmd.exe /d /c "<exe>" codex-hook <guard>`) を組み立てる。
+///
+/// Windows の Codex CLI は hook の command を PowerShell に渡す。頭が引用符付きのパス (`"<exe>" codex-hook …`) だと
+/// PowerShell はそれを文字列の値と読み、続く `codex-hook` で ParserError になって exe が起きない。`& "<exe>" …` は
+/// PowerShell では通るが cmd.exe では構文エラーになる。頭を `cmd.exe /d /c` にすると、PowerShell から打っても
+/// cmd.exe から打っても exe が起きる (`/d` は cmd の AutoRun を読まない)。
 pub fn hook_command(exe: &Path, guard: &str) -> String {
-    format!("\"{}\" codex-hook {guard}", exe.display())
+    format!("cmd.exe /d /c \"{}\" codex-hook {guard}", exe.display())
 }
 
+/// dotfiles の登録か。古い形 (`"<exe>" codex-hook <guard>`) も、今の形 (`cmd.exe /d /c "<exe>" codex-hook <guard>`) も
+/// `dotfiles-codex.exe" codex-hook ` を含むので、どちらも dotfiles の登録と認めて apply で今の形に置き換える。
 fn is_managed_cmd(cmd: &str) -> bool {
     cmd.contains("dotfiles-codex.exe\" codex-hook ") || cmd.contains("dotfiles-codex\" codex-hook ")
 }
@@ -268,6 +275,8 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
+    //! - 登録するコマンドは `cmd.exe /d /c "<exe>" codex-hook <guard>` の形 (PowerShell でも cmd.exe でも起きる)
+    //! - 古い形 (`"<exe>" codex-hook <guard>`) の 4 件は今の形に置き換わり、ユーザーの登録は残る
     //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
     //! - 壊れた JSON は上書きせず Failed になる
 
@@ -298,6 +307,54 @@ mod tests {
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
+        assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+    }
+
+    #[test]
+    fn hook_command_goes_through_cmd_exe() {
+        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
+        let cmd = hook_command(exe, "gist-guard");
+        assert_eq!(
+            cmd,
+            r#"cmd.exe /d /c "C:\Users\alice\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#
+        );
+        assert!(is_managed_cmd(&cmd));
+        assert!(is_managed_cmd(
+            r#""C:\Users\alice\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#
+        ));
+        assert!(!is_managed_cmd("my-custom"));
+        assert!(!is_managed_cmd(
+            r#"cmd.exe /d /c "C:\tools\other.exe" codex-hook x"#
+        ));
+    }
+
+    #[test]
+    fn replaces_old_form_registrations_and_keeps_user_entries() {
+        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
+        let mut groups = vec![serde_json::json!({
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "my-custom"}]
+        })];
+        for (matcher, guard) in REGISTRATIONS {
+            groups.push(serde_json::json!({
+                "matcher": matcher,
+                "hooks": [{"type": "command", "command": format!("\"{}\" codex-hook {guard}", exe.display())}]
+            }));
+        }
+        let before =
+            OValue::parse(&serde_json::json!({"hooks": {"PreToolUse": groups}}).to_string())
+                .unwrap();
+        let after = with_hooks(&before, exe).unwrap();
+        let v = after.to_value();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1 + REGISTRATIONS.len());
+        assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
+        for (group, (matcher, guard)) in pre[1..].iter().zip(REGISTRATIONS) {
+            assert_eq!(group["matcher"], *matcher);
+            assert_eq!(group["hooks"].as_array().unwrap().len(), 1);
+            assert_eq!(group["hooks"][0]["command"], hook_command(exe, guard));
+        }
+        assert_ne!(before.to_value(), v);
         assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
     }
 
