@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# .github/scripts/pjp-tools-publish.sh と .github/scripts/win-runner-publish.sh の振る舞いを、
+# .github/scripts/bin-release-publish.sh (pjp-tools・agent-selector) と .github/scripts/win-runner-publish.sh の振る舞いを、
 # 偽の gh と仮の dist ファイルで確かめる。
 #
 #   bash nix/tests/release-publish.test.sh [<repo root のパス>]
@@ -11,8 +11,8 @@
 #
 # ## 確かめること
 #
-#   pjp-tools-publish.sh と win-runner-publish.sh の両方について:
-#   - 引数・環境変数: 必須引数が欠ける・--key が 40 桁 16 進でない・GH_REPO が無いときは gh を呼ばずに exit 2
+#   bin-release-publish.sh (pjp-tools・agent-selector) と win-runner-publish.sh について:
+#   - 引数・環境変数: 必須引数が欠ける・--key が 40 桁 16 進でない・GH_REPO が無い・未知の --id のときは gh を呼ばずに exit 2
 #   - --state: Release が無いと none、draft なら draft、公開済みなら published を出して exit 0。別のエラーは exit 1
 #   - --dry-run: 何も書かず (POST・create・delete を呼ばず)、none では公開時点の main の HEAD を親にする旨とビルド元 commit・asset 名を出し、
 #     draft・published の案内と古い Release の削除予定を出す
@@ -379,6 +379,8 @@ run_script() {
 
 run_suite() {
   local label=$1 script_path=$2 tag_prefix=$3 asset_file=$4 other_prefix=$5
+  shift 5
+  local -a extra_args=("$@")
   local tag="${tag_prefix}${short_key}"
   local sha_file="${asset_file}.sha256"
   echo "== ${label} =="
@@ -389,7 +391,7 @@ run_suite() {
   PATH="${fake_bin}:${sys_bin}" \
     FAKE_GH_LOG="${cdir}/gh.log" \
     FAKE_GH_STATE="${cdir}/state" \
-    bash "${script_path}" --state --key "${key_hex}" >"${cdir}/stdout.txt" 2>"${cdir}/stderr.txt" || last_rc=$?
+    bash "${script_path}" "${extra_args[@]}" --state --key "${key_hex}" >"${cdir}/stdout.txt" 2>"${cdir}/stderr.txt" || last_rc=$?
   if ((last_rc == 2)) && [[ ! -s ${cdir}/gh.log ]]; then
     ok "${label}: GH_REPO 欠如は gh を呼ばずに exit 2"
   else
@@ -397,7 +399,7 @@ run_suite() {
   fi
 
   new_case "${asset_file}"
-  run_script "${script_path}" --state --key "not-a-40-char-hex"
+  run_script "${script_path}" "${extra_args[@]}" --state --key "not-a-40-char-hex"
   if ((last_rc == 2)) && [[ ! -s ${cdir}/gh.log ]]; then
     ok "${label}: 不正な --key は gh を呼ばずに exit 2"
   else
@@ -408,7 +410,7 @@ run_suite() {
   for st in none draft published; do
     new_case "${asset_file}"
     printf '%s\n' "${st}" >"${cdir}/state/view_seq"
-    run_script "${script_path}" --state --key "${key_hex}"
+    run_script "${script_path}" "${extra_args[@]}" --state --key "${key_hex}"
     got=$(<"${cdir}/stdout.txt")
     if ((last_rc == 0)) && [[ ${got} == "${st}" ]]; then
       ok "${label}: --state (${st})"
@@ -419,7 +421,7 @@ run_suite() {
 
   new_case "${asset_file}"
   printf 'error\n' >"${cdir}/state/view_seq"
-  run_script "${script_path}" --state --key "${key_hex}"
+  run_script "${script_path}" "${extra_args[@]}" --state --key "${key_hex}"
   if ((last_rc == 1)); then
     ok "${label}: --state (API エラーで exit 1)"
   else
@@ -429,7 +431,7 @@ run_suite() {
   # 3. --dry-run (none / draft / published)
   new_case "${asset_file}"
   printf 'none\n' >"${cdir}/state/view_seq"
-  run_script "${script_path}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "公開時点の main の HEAD を親にした Release 用の commit に tag を付ける" "${cdir}/stdout.txt" \
     && grep -qF "ビルド元は ${build_commit}" "${cdir}/stdout.txt" \
@@ -442,7 +444,7 @@ run_suite() {
 
   new_case "${asset_file}"
   printf 'draft\n' >"${cdir}/state/view_seq"
-  run_script "${script_path}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "draft を消して作り直す: ${tag}" "${cdir}/stdout.txt" \
     && ! grep -qE '^release (create|delete)' "${cdir}/gh.log"; then
@@ -453,7 +455,7 @@ run_suite() {
 
   new_case "${asset_file}"
   printf 'published\n' >"${cdir}/state/view_seq"
-  run_script "${script_path}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "作らない" "${cdir}/stdout.txt" \
     && ! grep -qE '^release (create|delete)' "${cdir}/gh.log"; then
@@ -465,7 +467,7 @@ run_suite() {
   # 4. 通常公開 (main == commit)
   new_case "${asset_file}"
   printf '%s\n' "${build_commit}" >"${cdir}/state/ref_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "tree=${tree_build}" "${cdir}/state/post_commits.log" \
     && grep -qF "parents[]=${build_commit}" "${cdir}/state/post_commits.log" \
@@ -480,7 +482,7 @@ run_suite() {
   # 5. main 先行時の refs/heads/main 追従 (main != commit)
   new_case "${asset_file}"
   printf '%s\n' "${head1}" >"${cdir}/state/ref_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "api repos/example-org/dotfiles/git/commits/${head1}" "${cdir}/gh.log" \
     && ! grep -qF "api repos/example-org/dotfiles/git/commits/${build_commit}" "${cdir}/gh.log" \
@@ -499,7 +501,7 @@ run_suite() {
   printf '%s\n%s\n' "${head1}" "${head2}" >"${cdir}/state/ref_seq"
   printf 'none\nnone\n' >"${cdir}/state/view_seq"
   printf '403\nok\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   post_count=$(wc -l <"${cdir}/state/post_commits.log")
   if ((last_rc == 0)) && ((post_count == 2)) \
     && grep -qF "parents[]=${head1}" "${cdir}/state/post_commits.log" \
@@ -517,7 +519,7 @@ run_suite() {
   printf '%s\n%s\n' "${head1}" "${head2}" >"${cdir}/state/ref_seq"
   printf 'none\ndraft\n' >"${cdir}/state/view_seq"
   printf '403\nok\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "${tag} --yes" "${cdir}/state/deletes.log" \
     && grep -qF "draft を消して作り直す: ${tag}" "${cdir}/stdout.txt" \
@@ -532,7 +534,7 @@ run_suite() {
   printf '%s\n%s\n' "${head1}" "${head2}" >"${cdir}/state/ref_seq"
   printf 'none\npublished\n' >"${cdir}/state/view_seq"
   printf '403\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   post_count=$(wc -l <"${cdir}/state/post_commits.log")
   if ((last_rc == 0)) && ((post_count == 1)) \
     && grep -qF "作らない (同じ key の Release がすでに公開され" "${cdir}/stdout.txt"; then
@@ -546,7 +548,7 @@ run_suite() {
   printf '%s\n%s\n%s\n%s\n' "${head1}" "${head2}" "${head3}" "${head4}" >"${cdir}/state/ref_seq"
   printf 'none\n' >"${cdir}/state/view_seq"
   printf '403\n403\n403\nok\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   create_calls=$(<"${cdir}/state/create_idx")
   if ((last_rc == 0)) && ((create_calls == 4)) \
     && grep -qF "(3/3): ${tag}" "${cdir}/stdout.txt" \
@@ -561,7 +563,7 @@ run_suite() {
   printf '%s\n%s\n%s\n%s\n%s\n' "${head1}" "${head2}" "${head3}" "${head4}" "${head5}" >"${cdir}/state/ref_seq"
   printf 'none\n' >"${cdir}/state/view_seq"
   printf '403\n403\n403\n403\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   create_calls=$(<"${cdir}/state/create_idx")
   if ((last_rc == 1)) && ((create_calls == 4)) \
     && grep -qF "リトライ上限 (3 回) に達した" "${cdir}/stdout.txt"; then
@@ -575,7 +577,7 @@ run_suite() {
   printf '%s\n%s\n' "${head1}" "${head1}" >"${cdir}/state/ref_seq"
   printf 'none\n' >"${cdir}/state/view_seq"
   printf '403\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   create_calls=$(<"${cdir}/state/create_idx")
   if ((last_rc == 1)) && ((create_calls == 1)) \
     && grep -qF "HTTP 403" "${cdir}/stderr.txt" \
@@ -590,7 +592,7 @@ run_suite() {
   printf '%s\n%s\n' "${head1}" "${head2}" >"${cdir}/state/ref_seq"
   printf 'none\n' >"${cdir}/state/view_seq"
   printf '500\n' >"${cdir}/state/create_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   create_calls=$(<"${cdir}/state/create_idx")
   if ((last_rc == 1)) && ((create_calls == 1)) \
     && grep -qF "HTTP 500" "${cdir}/stderr.txt" \
@@ -603,7 +605,7 @@ run_suite() {
   # 13. publish:published (sha256 一致 → exit 0、不一致 → exit 1)
   new_case "${asset_file}"
   printf 'published\n' >"${cdir}/state/view_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "作らない" "${cdir}/stdout.txt" \
     && ! grep -qE '^release create' "${cdir}/gh.log"; then
@@ -615,7 +617,7 @@ run_suite() {
   new_case "${asset_file}"
   printf 'published\n' >"${cdir}/state/view_seq"
   printf 'tampered-bytes\n' >"${cdir}/state/published_assets/${asset_file}"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 1)) && grep -qF "::error::公開してある ${tag} の ${asset_file}" "${cdir}/stdout.txt"; then
     ok "${label}: publish:published (sha256 不一致で ::error:: かつ exit 1)"
   else
@@ -626,7 +628,7 @@ run_suite() {
   new_case "${asset_file}"
   printf 'draft\n' >"${cdir}/state/view_seq"
   printf '%s\n' "${head1}" >"${cdir}/state/ref_seq"
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) \
     && grep -qF "${tag} --yes" "${cdir}/state/deletes.log" \
     && grep -qF "parents[]=${head1}" "${cdir}/state/post_commits.log" \
@@ -665,7 +667,7 @@ run_suite() {
     printf ']\n'
   } >"${cdir}/state/list.json"
 
-  run_script "${script_path}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --publish --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   del_count=$(wc -l <"${cdir}/state/deletes.log")
   if ((last_rc == 0)) && ((del_count == 2)) \
     && grep -qF "${tag_prefix}olddrop0001 --cleanup-tag --yes" "${cdir}/state/deletes.log" \
@@ -683,7 +685,7 @@ run_suite() {
   new_case "${asset_file}"
   printf 'published\n' >"${cdir}/state/view_seq"
   cp "${work}/case-$((case_seq - 1))/state/list.json" "${cdir}/state/list.json"
-  run_script "${script_path}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
+  run_script "${script_path}" "${extra_args[@]}" --dry-run --key "${key_hex}" --commit "${build_commit}" --dist "${cdir}/dist"
   if ((last_rc == 0)) && [[ ! -s ${cdir}/state/deletes.log ]] \
     && grep -qF "消す: ${tag_prefix}olddrop0001" "${cdir}/stdout.txt" \
     && grep -qF "消す: ${tag_prefix}olddrop0002" "${cdir}/stdout.txt"; then
@@ -696,11 +698,38 @@ run_suite() {
   [[ -n ${sha_file} ]]
 }
 
-run_suite "pjp-tools-publish.sh" \
-  "${repo_root}/.github/scripts/pjp-tools-publish.sh" \
+bin_publish="${repo_root}/.github/scripts/bin-release-publish.sh"
+
+run_suite "bin-release-publish.sh (pjp-tools)" \
+  "${bin_publish}" \
   "pjp-tools-" \
   "pjp-tools-windows-x86_64.zip" \
-  "win-runner-"
+  "agent-selector-" \
+  --id pjp-tools \
+  --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+  --entry-exe "pjp.exe" \
+  --readme-section "ハブと子の道具 (pjp-tools)" \
+  --commit-label "ハブと子の道具の exe"
+
+run_suite "bin-release-publish.sh (agent-selector)" \
+  "${bin_publish}" \
+  "agent-selector-" \
+  "agent-selector-windows-x86_64.zip" \
+  "pjp-tools-" \
+  --id agent-selector \
+  --summary "agent-selector (nix/pkgs/agent-selector) の Windows の exe (agent-selector.exe を root に入れた zip)" \
+  --entry-exe "agent-selector.exe" \
+  --readme-section "agent-selector (c / cs / a / x)" \
+  --commit-label "agent-selector の exe"
+
+echo "== bin-release-publish.sh (id 検証) =="
+new_case "agent-selector-windows-x86_64.zip"
+run_script "${bin_publish}" --id unknown-tool --state --key "${key_hex}"
+if ((last_rc == 2)) && [[ ! -s ${cdir}/gh.log ]] && grep -qF "unknown-tool" "${cdir}/stderr.txt"; then
+  ok "bin-release-publish.sh: 未知の --id は gh を呼ばずに exit 2"
+else
+  ng "bin-release-publish.sh: 未知の --id" "rc=${last_rc}, log=$(cat "${cdir}/gh.log"), stderr=$(cat "${cdir}/stderr.txt")"
+fi
 
 run_suite "win-runner-publish.sh" \
   "${repo_root}/.github/scripts/win-runner-publish.sh" \

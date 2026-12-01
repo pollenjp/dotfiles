@@ -5137,7 +5137,7 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 ### コマンドと option を矢印キーで選んで起こす (agent-selector)
 
 単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
-Windows の PowerShell にも同じ短縮形・別名があり、同じ crate を runner が作って置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
+Windows の PowerShell にも同じ短縮形・別名があり、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
 設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。
 
 ```sh

@@ -63,7 +63,8 @@ fi
 if bash "${notes_script}" --repo "${repo_root}" "v${ver}" >"${work}/notes.out" 2>"${work}/notes.err" \
   && grep -qF "## Changes" "${work}/notes.out" \
   && grep -qF "release-manifest.json" "${work}/notes.out" \
-  && grep -qF "dotfiles-win.exe" "${work}/notes.out"; then
+  && grep -qF "dotfiles-win.exe" "${work}/notes.out" \
+  && grep -qF "agent-selector-windows-x86_64.zip" "${work}/notes.out"; then
   ok "v${ver} のノート抽出に Changes と Assets が含まれる"
 else
   ng "v${ver} のノート抽出" "$(cat "${work}/notes.err")"
@@ -85,7 +86,7 @@ fi
 # 仮リポジトリ生成ヘルパ
 make_fixture_repo() {
   local dir=$1
-  mkdir -p "${dir}/.github" "${dir}/nix/lib" "${dir}/win/runner" "${dir}/nix/pkgs/pjp-tools"
+  mkdir -p "${dir}/.github" "${dir}/nix/lib" "${dir}/win/runner" "${dir}/nix/pkgs/pjp-tools" "${dir}/nix/pkgs/agent-selector"
   printf '1.0.0\n' >"${dir}/VERSION"
   printf '"1.0.0"\n' >"${dir}/nix/lib/version.nix"
   cat >"${dir}/CHANGELOG.md" <<'EOF'
@@ -100,6 +101,7 @@ EOF
   cp "${repo_root}/.github/release-artifacts.json" "${dir}/.github/release-artifacts.json"
   printf 'runner\n' >"${dir}/win/runner/Cargo.toml"
   printf 'tools\n' >"${dir}/nix/pkgs/pjp-tools/Cargo.toml"
+  printf 'selector\n' >"${dir}/nix/pkgs/agent-selector/Cargo.toml"
 }
 
 fix_mismatch="${work}/fix-mismatch"
@@ -141,8 +143,10 @@ git -C "${pub_repo}" -c user.name=t -c user.email=t@example.invalid commit --qui
 head_sha=$(git -C "${pub_repo}" rev-parse HEAD)
 win_key=$(git -C "${pub_repo}" rev-parse HEAD:win/runner)
 pjp_key=$(git -C "${pub_repo}" rev-parse HEAD:nix/pkgs/pjp-tools)
+sel_key=$(git -C "${pub_repo}" rev-parse HEAD:nix/pkgs/agent-selector)
 win_tag="win-runner-${win_key:0:12}"
 pjp_tag="pjp-tools-${pjp_key:0:12}"
+sel_tag="agent-selector-${sel_key:0:12}"
 
 sys_bin="${work}/sys-bin"
 mkdir -p "${sys_bin}"
@@ -250,16 +254,19 @@ PATH="${fake_bin}:${sys_bin}" \
 
 win_need=$(jq -r '.artifacts[] | select(.id == "win-runner") | .need_build' "${plan_json}" 2>/dev/null || echo "?")
 pjp_need=$(jq -r '.artifacts[] | select(.id == "pjp-tools") | .need_build' "${plan_json}" 2>/dev/null || echo "?")
-if ((rc == 0)) && [[ ${win_need} == false && ${pjp_need} == true ]] \
-  && [[ -f "${collect_out}/dotfiles-win.exe" && ! -f "${collect_out}/pjp-tools-windows-x86_64.zip" ]]; then
-  ok "--collect: 公開済み win-runner (${win_tag}) を再利用し、未公開 pjp-tools (${pjp_tag}) を build 対象にする"
+sel_need=$(jq -r '.artifacts[] | select(.id == "agent-selector") | .need_build' "${plan_json}" 2>/dev/null || echo "?")
+if ((rc == 0)) && [[ ${win_need} == false && ${pjp_need} == true && ${sel_need} == true ]] \
+  && [[ -f "${collect_out}/dotfiles-win.exe" && ! -f "${collect_out}/pjp-tools-windows-x86_64.zip" && ! -f "${collect_out}/agent-selector-windows-x86_64.zip" ]]; then
+  ok "--collect: 公開済み win-runner (${win_tag}) を再利用し、未公開 pjp-tools (${pjp_tag})・agent-selector (${sel_tag}) を build 対象にする"
 else
-  ng "--collect" "rc=${rc} win_need=${win_need} pjp_need=${pjp_need} err=$(cat "${work}/collect.err")"
+  ng "--collect" "rc=${rc} win_need=${win_need} pjp_need=${pjp_need} sel_need=${sel_need} err=$(cat "${work}/collect.err")"
 fi
 
-# 未公開の pjp-tools をビルド済みとして dist に追加
+# 未公開の pjp-tools・agent-selector をビルド済みとして dist に追加
 printf 'fake-pjp-tools-zip\n' >"${collect_out}/pjp-tools-windows-x86_64.zip"
 (cd "${collect_out}" && sha256sum pjp-tools-windows-x86_64.zip >pjp-tools-windows-x86_64.zip.sha256)
+printf 'fake-agent-selector-zip\n' >"${collect_out}/agent-selector-windows-x86_64.zip"
+(cd "${collect_out}" && sha256sum agent-selector-windows-x86_64.zip >agent-selector-windows-x86_64.zip.sha256)
 printf 'notes\n' >"${work}/notes.md"
 
 # 2-2. --finalize --dry-run
@@ -279,8 +286,8 @@ PATH="${fake_bin}:${sys_bin}" \
 
 if ((rc == 0)) && [[ ! -s ${work}/gh.log ]] \
   && [[ -f "${collect_out}/release-manifest.json" && -f "${collect_out}/release-manifest.json.sha256" ]] \
-  && jq -e --arg wk "${win_key}" --arg pk "${pjp_key}" \
-    '.tag == "v1.0.0" and .version == "1.0.0" and (.artifacts | length == 2) and (.artifacts[0].key == $wk) and (.artifacts[1].key == $pk)' \
+  && jq -e --arg wk "${win_key}" --arg pk "${pjp_key}" --arg ak "${sel_key}" \
+    '.tag == "v1.0.0" and .version == "1.0.0" and (.artifacts | length == 3) and (.artifacts[0].key == $wk) and (.artifacts[1].key == $pk) and (.artifacts[2].key == $ak)' \
     "${collect_out}/release-manifest.json" >/dev/null; then
   ok "--finalize --dry-run: release-manifest.json を生成し gh を呼ばない"
 else

@@ -31,8 +31,13 @@ fn help_and_version_exit_zero() {
         let out = bin().arg(flag).stdin(Stdio::null()).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{flag}");
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            stdout.contains(&format!("agent-selector {}", env!("CARGO_PKG_VERSION"))),
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                format!("agent-selector {}", env!("CARGO_PKG_VERSION")),
+                format!("key={}", option_env!("AGENT_SELECTOR_KEY").unwrap_or("")),
+            ],
             "{stdout}"
         );
         assert!(out.stderr.is_empty());

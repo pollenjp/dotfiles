@@ -2,8 +2,7 @@
 name = "agent-selector"
 version = "0.1.0"
 edition = "2024"
-# nixpkgs (nix/flake.lock) の rustc に合わせる。Windows では runner の手順 agent-selector が runner の toolchain
-# (win/runner/rust-toolchain.toml) で作る
+# rust-toolchain.toml の版 (Windows の rustup と CI) と nixpkgs (nix/flake.lock) の rustc に合わせる
 rust-version = "1.98"
 description = "claude・agy・codex のコマンドと option を矢印キーで選んで起こす (c / cs / a / x)"
 publish = false
