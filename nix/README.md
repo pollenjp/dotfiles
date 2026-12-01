@@ -4871,8 +4871,8 @@ Windows の Claude Code (herdr-app のハブなど) では、Windows の runner 
 | コマンド | 使う config dir | ログイン |
 | --- | --- | --- |
 | `claude` | `~/.claude`（今まで通り） | 今まで通り。ホストの宣言 `dotfiles.claude.tokens.default` のあるホストは `claude setup-token` の token（[後述](#素の-claude-を-token-で起こす-default)） |
-| `claude-personal` | `~/.claude-personal` | 個人のアカウント（初回に `/login`） |
-| `claude-work` | `~/.claude-work` | 会社のアカウント（初回に `/login`） |
+| `claude-personal` | `~/.claude-personal` | 個人のアカウント（初回に `/login`）。ホストの宣言 `dotfiles.claude.tokens.personal` のあるホストは `claude setup-token` の token（[後述](#既定のアカウントを-token-で起こす-personalwork)） |
+| `claude-work` | `~/.claude-work` | 会社のアカウント（初回に `/login`）。ホストの宣言 `dotfiles.claude.tokens.work` のあるホストは token（同じ） |
 | `claude-<名前>`（`claude-account add` で足したもの） | `~/.claude-<名前>` | subscription は初回に `/login`。token は `claude setup-token` の token（[後述](#token-のアカウント)） |
 
 どれも `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN`（`/login` の
@@ -4880,7 +4880,7 @@ Windows の Claude Code (herdr-app のハブなど) では、Windows の runner 
 （token のアカウントは、外したあとに token を入れる）。`home/modules/claude.nix` が入れる `pkgs/claude-account` の
 1 本の script で、呼ばれた名前で振り分ける（`claude-account` は管理のコマンド、`claude-<名前>` は launcher）。PATH にあり、
 bash / fish のどちらからも、シェルを通さない起動元（hc exec など）からも呼べる（`claude` が PATH に無ければ
-`mise which claude` で探す）。既定の personal・work はどのマシンにもある（package の中の link）。
+`mise which claude` で探す）。既定の personal・work はどのマシンにもある（package の中の link。ホストの宣言で token のアカウントにできる）。
 
 #### アカウントを足す (claude-account)
 
@@ -5035,14 +5035,16 @@ cp -Rpn ~/.claude-work/projects/. ~/.claude/projects/ && rm -rf ~/.claude-work/p
 ### claude の token の置き場を宣言する (dotfiles.claude.tokens)
 
 `claude setup-token` の token（1 年有効）を、どのホストのどのアカウント（と素の `claude`）に置いたかを、ホストの設定に宣言する。値は書かない。
-宣言は、素の `claude` を token で起こすスイッチ（`default`）と、月ごとの棚卸し（`claude-account audit`）の元になる。設計は dotfiles-private の
-ADR 123（`docs/adr/123_claude_token_watch_*`）。Windows のホストは dotfiles-private の `win/hosts/` の toml に同じ形で書く
+宣言は、素の `claude` を token で起こすスイッチ（`default`）・既定のアカウントを token のアカウントにするスイッチ（`personal`・`work`）と、
+月ごとの棚卸し（`claude-account audit`）の元になる。設計は dotfiles-private の ADR 123（`docs/adr/123_claude_token_watch_*`）と
+ADR 136（`docs/adr/136_default_account_token_*`。既定のアカウント）。Windows のホストは dotfiles-private の `win/hosts/` の toml に同じ形で書く
 （`win/README.md` の「[claude の token の置き場の宣言 ([claude.tokens])](../win/README.md#claude-の-token-の置き場の宣言-claudetokens)」）。
 
 ```nix
 # dotfiles-private の nix/hosts/<user>@<hostname>.nix の mkHome の引数
 claude.tokens = {
   default = { };               # 素の claude (~/.claude) が token で起きる
+  personal = { };              # 既定のアカウント claude-personal が token で起きる
   "alt" = {                     # claude-account add alt --mode token で足したアカウント
     label = "alt";              # token の呼び名 (同じ token を置いたホスト・アカウントで同じにする。書かなければアカウントの名前)
     item = null;               # 元の token を置いた 1Password の欄までの参照 (op://<vault>/<項目>/<欄>。値ではない。分かるまで null)
@@ -5050,8 +5052,9 @@ claude.tokens = {
 };
 ```
 
-- キーはアカウントの名前（claude-account の名前と同じ形）。`default` は素の `claude`。ほかの名前は `claude-account add <名前> --mode token`
-  で足したアカウントで、宣言はアカウントを作らない（作るのは add）
+- キーはアカウントの名前（claude-account の名前と同じ形）。`default` は素の `claude`、既定の名前（`personal`・`work`）はその既定のアカウント
+  （[後述](#既定のアカウントを-token-で起こす-personalwork)）。ほかの名前は `claude-account add <名前> --mode token` で足したアカウントで、
+  宣言はアカウントを作らない（作るのは add か `pjp token-push` の本番）
 - switch が `~/.local/state/dotfiles/claude-tokens.json`（`{"accounts":{"alt":{"item":null,"label":"alt"}}}`。宣言が無くても
   `{"accounts":{}}`）を置く（`claude.enable` のホスト）。中身の形と評価の止め方は `lib/claude-tokens.nix`
 - 名前・`label`・`item` の形が違うと評価で止まる。止めるときの文には書いた字を出さない（token の値を書いてしまったときに、端末や CI の
@@ -5091,6 +5094,34 @@ claude-account check default          # 0 なら使える (値は出さない)
 claude                                # token で起きる
 ```
 
+#### 既定のアカウントを token で起こす (personal・work)
+
+既定のアカウント（`personal`・`work`）の名前を宣言したホスト（ブラウザが無く `/login` できない VM など）では、そのアカウントが token の
+アカウントになる。`claude-<名前>` が `~/.config/claude-accounts/<名前>.env` の token で起き（読み方は [token のアカウント](#token-のアカウント)
+と同じ。ローカル・`op://`）、`~/.claude-<名前>` は今までどおり dotfiles が作る（`claude-account add` は要らない・打っても断る）。宣言の無い
+ホストの既定のアカウントは今までどおり subscription（`/login`）。
+
+- `home/modules/claude.nix` が、宣言のある既定のアカウントを claude-account の package に `tokenDefaults` として渡す。launcher・`list`
+  （種類の列が `token`）・`check`・`set-token`・`audit` が、そのアカウントを token のアカウントとして扱う。`pjp token-push` は `list` の種類で
+  流すかを決めるので、宣言に `item` があればそのまま流せる
+- token が無い・形が違う・権限が緩いと、`claude-<名前>` は claude を起こさずに置き方を出して止まる（`/login` に黙って落とさない）
+- `remove` で既定のアカウントは消せない。token をやめるなら宣言を外して switch し、`~/.config/claude-accounts/<名前>.env` を消す
+- T3 Code を入れるホストの `t3`（T3 Code の Claude のアカウント）は宣言できない（評価で止まる）。T3 Code は `claude-t3` の launcher を
+  通らずに `~/.claude-t3` で Claude を起こすので、token が届かない
+- Windows の既定のアカウントは今までどおり subscription（Windows のホストの宣言に `personal` を書くと、Windows の棚卸しが「直す」と出す）
+- 前に `/login` していたアカウントを宣言で token にしても、`~/.claude-<名前>/.credentials.json` は残る。token（`CLAUDE_CODE_OAUTH_TOKEN`）は
+  `/login` の資格情報より先に効く
+
+使い始める（宣言して switch した後、そのホストの端末で。token はブラウザのある端末で、そのアカウントの Claude のアカウントで
+`claude setup-token` を打って出す）:
+
+```sh
+claude-account list                   # personal の種類が token
+claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push でも入る)
+claude-account check personal         # 0 なら使える (値は出さない)
+claude-personal                       # token で起きる
+```
+
 #### 棚卸し (claude-account audit)
 
 宣言と、このホストの実際の token のアカウント（登録）・token のファイルの有る無しと権限・入れた時刻と経った日数を、値を見ずに並べて
@@ -5118,8 +5149,8 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 | ok | 宣言どおりに入っていて、入れてから 330 日以内 |
 | 回す | 入れてから 330 日を超えた・入れた時刻の控えが無い（set-token を通らずに置いた token。同じ token を set-token で入れ直せば控えができる） |
 | 入れる | 宣言はあるが、登録が無い・token のファイルが無い・空 |
-| 直す | token のファイルの形が違う・権限が 600 より緩い・持ち主が違う・宣言は token なのに subscription で登録している・素の claude の wrapper が無い |
-| 宣言漏れ | 宣言の無い token のアカウント・token のファイル（回す対象から漏れている。宣言に足すか、要らなければ消す） |
+| 直す | token のファイルの形が違う・権限が 600 より緩い・持ち主が違う・宣言は token なのに subscription で登録している・素の claude の wrapper が無い・既定のアカウントを宣言した後に switch していない |
+| 宣言漏れ | 宣言の無い token のアカウント・token のファイル（回す対象から漏れている。宣言に足すか、要らなければ消す。既定のアカウントの token のファイルは `remove` でなくファイルを消す） |
 
 - 終了コード: 0 = 手を入れるものが無い / 1 = ある / 2 = 宣言・登録・控えを読めない（stderr に 1 行）
 - 並べるのは、宣言・登録の token のアカウント・`~/.config/claude-accounts/*.env`・（宣言のあるホストの）`default` の和。subscription の

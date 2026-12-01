@@ -20,6 +20,12 @@
 #   - 形を誤った宣言 (tokens に文字列・アカウントの値に文字列・知らないキー (token = …)・文字列でない label) も評価で止まり、止めるときの
 #     文に書いた字を出さない (option の型は anything で、型の誤りの文は値を出すので、型では止めない)
 #   - Claude Code を入れないホスト (claude.enable = false) には置かない (読む claude-account が無い)
+#   - 既定のアカウント (personal・work) を宣言すると、claude-account の package (passthru.tokenDefaults) に token のアカウントにする既定の
+#     アカウントとして、既定のアカウントの並びで渡す (dotfiles-private の ADR 136)。宣言の無い既定のアカウント・既定でない名前・素の claude
+#     (default) は渡さない。既定のアカウントの宣言では素の claude の wrapper を置かない
+#   - T3 Code を入れるホスト (Linux だけ) の t3 は宣言すると評価で止まり (T3 Code は claude-t3 の launcher を通らない)、package に宣言で token に
+#     できない既定のアカウント (passthru.blockedDefaults) として渡す。T3 Code の無いホストの t3 (claude-account add で足したアカウント) は宣言でき、
+#     token のアカウントにする既定のアカウントにも、宣言で token にできない既定のアカウントにも入れない
 {
   lib,
   pkgs,
@@ -67,6 +73,29 @@ let
   # 作り物の値 (token の形の字)。止めるときの文に出てはいけない
   fakeValue = "sk-ant-oat01-000000000000000000000000000000000000000000000000";
 
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
+  # home.packages の claude-account の package。tokenDefaultsOf は、受けた token のアカウントにする既定のアカウント (passthru.tokenDefaults。
+  # 見つからなければ null)
+  claudeAccountOf =
+    cfg:
+    lib.findFirst (p: (p.name or "") == "claude-account") {
+      tokenDefaults = null;
+      blockedDefaults = null;
+    } cfg.home.packages;
+  tokenDefaultsOf = cfg: (claudeAccountOf cfg).tokenDefaults;
+  # 宣言で token にできない既定のアカウント (passthru.blockedDefaults。見つからなければ null)
+  blockedDefaultsOf = cfg: (claudeAccountOf cfg).blockedDefaults;
+  # T3 Code を入れるホスト (t3 が既定のアカウントになる。T3 Code は Linux だけ)
+  t3HostWith =
+    tokens:
+    (homeWith { inherit tokens; } [
+      {
+        dotfiles.t3Code.enable = true;
+      }
+    ]).config;
+  rejectsOnT3Host =
+    tokens: !(builtins.tryEval (builtins.deepSeq (text (t3HostWith tokens)) true)).success;
+
   byDefault = configWith { };
   three = configWith {
     tokens."alt" = { };
@@ -86,6 +115,15 @@ let
         inherit item;
       };
       "alt" = { };
+    };
+  };
+  personalOnly = configWith {
+    tokens.personal = { };
+  };
+  bothDefaults = configWith {
+    tokens = {
+      work = { };
+      personal.label = "personal.v2";
     };
   };
   noClaude =
@@ -261,6 +299,61 @@ let
     {
       name = "Claude Code を入れないホスト (claude.enable = false) には claude-tokens.json も wrapper も置かない";
       ok = !(noClaude.home.file ? ${file}) && !(noClaude.home.file ? ${wrapper});
+    }
+    {
+      name = "宣言が無ければ、claude-account の package に token のアカウントにする既定のアカウントを渡さない";
+      ok = tokenDefaultsOf byDefault == [ ];
+    }
+    {
+      name = "既定のアカウント personal を宣言すると、claude-account の package に token のアカウントとして渡し (work は渡さない)、claude-tokens.json にも入る。素の claude の wrapper は置かない";
+      ok =
+        tokenDefaultsOf personalOnly == [ "personal" ]
+        &&
+          stateOf personalOnly == {
+            accounts.personal = {
+              label = "personal";
+              item = null;
+            };
+          }
+        && !(personalOnly.home.file ? ${wrapper});
+    }
+    {
+      name = "personal と work を宣言すると、既定のアカウントの並び (personal・work) で渡す";
+      ok =
+        tokenDefaultsOf bothDefaults == [
+          "personal"
+          "work"
+        ];
+    }
+    {
+      name = "既定でない名前 (alt) と素の claude (default) は、token のアカウントにする既定のアカウントに入れない";
+      ok = tokenDefaultsOf bare == [ ] && tokenDefaultsOf three == [ ];
+    }
+    {
+      name = "T3 Code の無いホストの t3 (claude-account add で足したアカウント) は宣言でき、token のアカウントにする既定のアカウントにも、宣言で token にできない既定のアカウントにも入れない";
+      ok =
+        let
+          cfg = configWith {
+            tokens.t3 = { };
+          };
+        in
+        !(rejects { t3 = { }; }) && tokenDefaultsOf cfg == [ ] && blockedDefaultsOf cfg == [ ];
+    }
+  ]
+  ++ lib.optionals isLinux [
+    {
+      name = "T3 Code を入れるホストで t3 を宣言すると評価で止まる (T3 Code は claude-t3 の launcher を通らず、token が届かない)";
+      ok = rejectsOnT3Host { t3 = { }; };
+    }
+    {
+      name = "T3 Code を入れるホストでも personal は宣言でき、t3 は token のアカウントにせず、宣言で token にできない既定のアカウントとして渡す";
+      ok =
+        let
+          cfg = t3HostWith { personal = { }; };
+        in
+        !(rejectsOnT3Host { personal = { }; })
+        && tokenDefaultsOf cfg == [ "personal" ]
+        && blockedDefaultsOf cfg == [ "t3" ];
     }
   ];
 

@@ -10,6 +10,8 @@
 
 - **`agent-selector` の Windows バイナリを GitHub Release で配布するようにしました。** `nix/pkgs/agent-selector` に tree hash (`AGENT_SELECTOR_KEY`) 埋め込みと MSVC 静的 CRT リンク・`rust-toolchain.toml` を追加し、`.github/workflows/agent-selector-release.yml`・`.github/release-artifacts.json`・`.github/workflows/release.yml` に登録しました。Windows runner の `agent-selector` 手順を `release_bin::sync` へ移行し、cargo / Build Tools の無い minimum PC でも Release から直接配置できるようにしました (旧 `claude-selector.exe`・旧控えの自動掃除を維持)。あわせて Pre-release 公開スクリプトを `.github/scripts/bin-release-publish.sh` に共通化しました。
 
+- **既定のアカウント (`personal`・`work`) を、ホストの宣言 `dotfiles.claude.tokens.<名前>` で `claude setup-token` の token のアカウントにできるようにしました (Linux)。** 宣言したホストでは `claude-<名前>` が `~/.config/claude-accounts/<名前>.env` の token で起き、`claude-account` の `list` (種類が `token`)・`check`・`set-token`・`audit` もそのアカウントを token のアカウントとして扱います (`pjp token-push` もそのまま流せます)。宣言の無いホストと Windows の既定のアカウントは今までどおり subscription (`/login`) です。T3 Code を入れるホストの `t3` は宣言できません (評価で止まります)。
+
 - **`agent-selector` で選んだコマンド行を、呼んだ shell (fish・bash・PowerShell) の history に入れるようにしました。** 略語 (`c`・`a`・`x` など) が呼ぶ `agent-selector` を shell ごとの function (fish・bash は `nix/pkgs/agent-selector/shell/`、PowerShell は `win/powershell/dotfiles.ps1`) にし、selector の新しい option `--emit-line <FILE>` で組み立てた 1 行を受け取って、history に入れてから shell が打ちます (上矢印で同じ組を打ち直せます)。bash は改行を含む行、PowerShell は CR を含む行を history に入れずに打ちます。非対話の shell・fish 4.0 より前・Windows PowerShell 5.1 (引数の渡し方が Legacy の PowerShell) では、今どおり selector が起こします。あわせて PowerShell の書き方の引用を直しました (`’` などの一重引用符も 2 つ重ね、`-` で始まり `.`・`:` を含む語と数に見える語を囲む)。
 
 ## 1.0.0 — 2026-12-01

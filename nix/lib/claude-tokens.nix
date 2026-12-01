@@ -8,8 +8,13 @@
 #   stateText <tokens>   claude-tokens.json の中身 (改行で終わる)。宣言が無くても {"accounts":{}}。label は書かなければアカウントの名前、
 #                        item は書かなければ null。形の違う宣言では、字を出さない文で止まる (assertions が先に止める)
 #   assertions <tokens>  表か・名前の形・値が表か・知らないキー・label の形・item の形を確かめる assertions の list
+#   declares <tokens> <名前>  その名前を宣言したか (tokens が表でなければ false。値の形は見ない: 形の違う宣言は assertions が止める)
 #   hasBare <tokens>     素の claude (default) を宣言したか
 #   bareName             素の claude (~/.claude) の名前 (default)。この名前を宣言すると、素の claude がその token で起きる
+#
+# 既定のアカウント (personal・work) の名前を宣言すると、そのホストではそのアカウントが token のアカウントになる (home/modules/claude.nix が
+# declares で拾い、claude-account の tokenDefaults に渡す。dotfiles-private の docs/adr/136_default_account_token_*)。中身の形と assertions は
+# ほかの名前と同じ。
 #
 # option の型は anything (home/options.nix) で、形はここの assertions だけで見る。型 (attrsOf submodule・str) の誤りの文は、定義の値を
 # そのまま出すため (宣言に token の値を書いてしまったとき (`claude.tokens.alt = "sk-ant-…"`・`{ token = "sk-ant-…"; }`) に、評価の
@@ -73,6 +78,8 @@ let
 in
 {
   inherit bareName;
+
+  declares = tokens: name: builtins.isAttrs tokens && tokens ? ${name};
 
   hasBare = tokens: builtins.isAttrs tokens && tokens ? ${bareName};
 

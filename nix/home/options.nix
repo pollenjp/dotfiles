@@ -29,7 +29,7 @@
 #   dotfiles.wsl.mtuGuard.enable                 WSL の eth0 の MTU を上限まで下げ続ける見張り (system の unit) を置くか (既定は all だけ on。WSL)
 #   dotfiles.wsl.mtuGuard.maxMtu                 その上限 (既定 1350。1280〜1500)
 #   dotfiles.claude.enable                       Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude) を入れるか (既定は all だけ on)
-#   dotfiles.claude.tokens                       このホストのどのアカウント (default は素の claude) に、どの claude setup-token の token を置いたか (呼び名・1Password の参照。値は持たない)
+#   dotfiles.claude.tokens                       このホストのどのアカウント (default は素の claude。personal・work は宣言で token にする) に、どの claude setup-token の token を置いたか (呼び名・1Password の参照。値は持たない)
 #   dotfiles.privateSkills.enable                private な skill 置き場 (agent-skills-private) を clone して繋ぐか (既定は all だけ on)
 #   dotfiles.devTracker.enable                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンか (既定は all だけ on)
 #   dotfiles.devTracker.inbox.enable             チケットのコメントをハブ (~/h) の会話へ届ける見回り役を常駐させるか (既定は all だけ on。Linux)
@@ -350,6 +350,7 @@ in
       example = lib.literalExpression ''
         {
           default = { };          # 素の claude (~/.claude) が token で起きる
+          personal = { };         # 既定のアカウント claude-personal が token で起きる
           "alt" = {                # claude-account add alt --mode token で足したアカウント
             item = null;
           };
@@ -363,6 +364,10 @@ in
         - `default`: 素の `claude` (`~/.claude`)。宣言すると、素の `claude` が `~/.config/claude-accounts/default.env` の token で起きる
           (`CLAUDE_CONFIG_DIR` は付けない)。wrapper `~/.local/share/claude-account/bin/claude` を置き、login の環境の PATH の頭と、
           対話のシェルの PATH の頭 (mise の後) に足す。宣言の無いホストの素の `claude` は今のまま (`/login` の資格情報)
+        - 既定のアカウント (`personal`・`work`): 宣言すると、このホストではそのアカウントが token のアカウントになる (`claude-<名前>` が
+          `~/.config/claude-accounts/<名前>.env` の token で起き、`claude-account` の list・check・set-token・audit も token として扱う。
+          `~/.claude-<名前>` は今までどおり dotfiles が作る)。宣言の無いホストは今のまま subscription (`/login`)。T3 Code を入れるホストの
+          `t3` は宣言できない (T3 Code は `claude-t3` の launcher を通らずに Claude を起こすので、token が届かない。評価で止まる)
         - ほかの名前: `claude-account add <名前> --mode token` で足したアカウント。宣言はアカウントを作らない (作るのは add)
 
         値は表で、書けるのは `label` (token の呼び名。同じ token を置いたホスト・アカウントで同じにする。書かなければアカウントの名前。
@@ -371,7 +376,7 @@ in
 
         token の値は各ホストの `~/.config/claude-accounts/<名前>.env` に、ユーザーが自分の端末で `claude-account set-token <名前>` で
         入れる (入れた時刻を `~/.local/state/claude-accounts/tokens.json` に控える)。Claude は値を読まない・書かない・出さない
-        (dotfiles-private の docs/adr/082_claude_token_accounts_* と docs/adr/123_claude_token_watch_*)。
+        (dotfiles-private の docs/adr/082_claude_token_accounts_*・docs/adr/123_claude_token_watch_*・docs/adr/136_default_account_token_*)。
 
         home/modules/claude.nix が `~/.local/state/dotfiles/claude-tokens.json` に書き出す (宣言が無くても `{"accounts":{}}` を
         置く。Claude Code を入れるホストだけ):

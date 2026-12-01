@@ -46,7 +46,8 @@ claude-skills の skill `pjp-machine-add-remove` を読み、その表 (ssh の�
 一緒に直すもの) を上から順になぞる。この skill はその表の「dotfiles-private のホスト」の行を受け持つ。
 
 - 足す: ホストのファイルに、その machine に置く token の宣言も書く (Notion の API キーの `claude.notion.tokens`、claude の
-  setup-token の token の `claude.tokens`。素の claude を token で起こすなら `default`)。同じ token を置くほかのホストと同じ呼び名・参照にする
+  setup-token の token の `claude.tokens`。素の claude を token で起こすなら `default`、既定のアカウントを token で起こすなら `personal`・`work`)。
+  同じ token を置くほかのホストと同じ呼び名・参照にする
 - 外す: ホストのファイルを消す PR で、その machine にあった token の宣言も消える。同じ token (同じ呼び名・参照) をほかのホストにも
   置いているなら、回す (作り直す) かをユーザーに聞く (外した machine に token が残っているかもしれない)
 - 作り直す: 新しい machine では set-token を打ち直す (token のファイルと入れた時刻の控えは machine の中にある)。控えの時刻は貼り直した時に
