@@ -20,8 +20,9 @@
 # (Esc・Ctrl+C でやめる)。unix は exec で置き換わる。
 #
 # Linux と Windows の両方に、この 1 つの crate を置く: Linux はこの package (home には modules/agent-selector.nix が
-# claude.enable || agy.enable || codex.enable のホストに入れる)、Windows は runner の手順 agent-selector
-# (win/runner/src/steps/agent_selector.rs) が同じ Cargo.lock で cargo build して %LOCALAPPDATA%\dotfiles\bin\ に置く。
+# claude.enable || agy.enable || codex.enable のホストに入れる)、Windows は CI (.github/workflows/agent-selector-release.yml) が
+# crate の git の tree の hash ごとの Release に置いた exe を、runner の手順 agent-selector (win/runner/src/steps/agent_selector.rs) が
+# 確かめて %LOCALAPPDATA%\dotfiles\bin\ に置く (無ければ同じ Cargo.lock で cargo build)。
 #
 #   - rustPlatform.buildRustPackage と Cargo.lock (cargoLock.lockFile)。crate の版は公開から 7 日以上経ったものに限る
 #   - build の中で cargo test を流す (何を確かめるかは tests/*.rs の先頭)。flake の checks の agent-selector-test はこの package

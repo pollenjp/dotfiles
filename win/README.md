@@ -94,7 +94,7 @@ ADR 117 (`docs/adr/117_win_runner_exe_release_*`)。
 | 形 | 使う PC | gh | Build Tools と rustup | clone | ホストの値 |
 | --- | --- | --- | --- | --- | --- |
 | 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、private な repo を使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/dotfiles.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
-| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (c / cs / a / x) を作る・ハブと子の道具を手元で作る (nix/pkgs/pjp-tools を直して試す。[ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools)) PC | 既定と同じ | 入れる | 既定と同じ | 既定と同じ |
+| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (`nix/pkgs/agent-selector`) やハブと子の道具 (`nix/pkgs/pjp-tools`) を手元で直して試す PC | 既定と同じ | 入れる | 既定と同じ | 既定と同じ |
 | `-Private` | private な repo (dotfiles-private・claude-skills) を使う PC (ホストの値の `privateRepos` が on のもの。[ホストの値](#ホストの値)) | 入れて、個人の gh のアカウントで github.com にログインする | 入れる (`-Rust` を含む。claude-skills の道具を cargo で作るため) | dotfiles・dotfiles-private・claude-skills を gh の資格情報で (origin は WSL と同じ ssh の URL) | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
 
 - bootstrap はホストの値を読まない (clone する前に流すので)。どの形で流すかは、人がこの表で決める。runner の手順 `bootstrap` (`-Check` で確かめる
@@ -587,7 +587,7 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 - build の job は 5 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
   `pjp-hub.exe --help` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
-  `.github/scripts/pjp-tools-publish.sh`
+  `.github/scripts/bin-release-publish.sh --id pjp-tools` (agent-selector 等と共通)
 - 公開の job が動くのは、repo の変数 `PJP_TOOLS_PUBLISH` が `true` の main の push か、main での手動の実行 (Actions の画面の「Run workflow」で `publish`
   に印) のときだけ。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_TOOLS_PUBLISH --body true -R pollenjp/dotfiles`)
 - attestation は zip に作る (`gh attestation verify pjp-tools-windows-x86_64.zip -R pollenjp/dotfiles`)
@@ -600,15 +600,15 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Semantic Versioning (`v1.0.0`〜) を管理している (`CHANGELOG.md` に変更履歴と移行手順を記録)。
 
 - **2 層 Release**:
-  - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
+  - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>` / `agent-selector-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
   - **第 2 段 (公式 `v*` Release)**: `.github/workflows/release.yml` がタグ `v<VERSION>` (または `v<VERSION>-rc.N`) で作成する。`.github/release-artifacts.json` に登録された全バイナリを既存の `<tag_prefix><key12>` から再利用収集 (未公開時のみ `windows-latest` でビルド) し、`release-manifest.json` (+ `.sha256`) とまとめて永久保存する。
 - **PC 側の 2 段フォールバック**:
-  - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
+  - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools`・`agent-selector` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
   - 第 2 段でも `.sha256` 一致検査と `--version` / `version` の `key=<40字>` 一致検査を同じ厳格さで通し、不一致なら `cargo` へ戻らずに拒否して停止する。
-- **新しいバイナリ配布を増やす手順** (例: `agent-selector` 等):
+- **新しいバイナリ配布を増やす手順** (例: `pjp-ghq-pull` 等):
   1. ソースの置き場所を決める: Linux / Windows 両対応の道具は `nix/pkgs/<tool>/`、Windows 専用は `win/<tool>/` に置く (独立した OSS として配るものは別 repo に切り出す)。
   2. バイナリに tree hash (`git rev-parse HEAD:<tree_path>`) を環境変数で埋め込み、`--version` で `key=<40字>` を出力できるようにする (crate の外を `include_str!` しない)。
-  3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml` + publish script) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job に足す。
+  3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml`、公開には共通の `.github/scripts/bin-release-publish.sh --id <id>` を使う) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job に足す。
   4. Windows runner の手順は [`win/runner/src/steps/release_bin.rs`](runner/src/steps/release_bin.rs) の `ReleaseBinSpec` を定義して `release_bin::sync` を呼ぶだけで、キャッシュ管理・2 段フォールバック・検証・安全配置 (`replace_file`)・PATH 同期がそのまま使える。
 - **ホスト定義の最小バージョン検査 (`[runner] min_version`)**:
   - `host.toml` の `[runner]` に `min_version = "1.0.0"` を書くと、runner は未知のトップレベルキーや `[tools]` の未知キー検査より **先に** `<clone>/VERSION` と比較する。
@@ -898,7 +898,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る (Windows だけ) |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る (Windows だけ) |
-| 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) を、Linux と同じ crate (`nix/pkgs/agent-selector`) から runner の toolchain で `cargo build` し、`%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置いてユーザーの PATH に足す。旧 `claude-selector.exe` と控えも掃除する (check と dry-run は cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る (Windows だけ) |
+| 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る (Windows だけ) |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
@@ -1429,18 +1429,20 @@ dotfiles apply --steps claude-accounts
 単一バイナリ `agent-selector.exe` と、PowerShell の function・略語 (`c`・`cs`・`claude-selector` = `agent-selector claude`、`a`・`agy-selector` = `agent-selector agy`、`x`・`codex-selector` = `agent-selector codex`) は、組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで Claude Code・Antigravity CLI・Codex CLI を起こす。Linux と同じ crate (`nix/pkgs/agent-selector`) の同じ画面で、選べるもの・既定・キーは nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」と同じ。設計は dotfiles-private の ADR 132 (`docs/adr/132_agent_selector_*`。前身は ADR 087・116・131)。
 
 ```powershell
-dotfiles check --steps agent-selector      # 置いた exe が今の元のものか・旧 claude-selector の残りがあるか (cargo を打たない)
-dotfiles apply --steps agent-selector      # 作って置き、旧 claude-selector.exe と控えを掃除する
+dotfiles check --steps agent-selector          # 写しと印・bin の一致と旧ファイルの残りを見る (落とさず・cargo を打たない)
+dotfiles apply --dry-run --steps agent-selector # 落とす URL・作る cargo・写すファイル・消す旧ファイルを出す
+dotfiles apply --steps agent-selector          # Release から落として (無ければ cargo で作って) 置き、旧ファイルを掃除する
 # 初めて PATH に足した後は、新しい PowerShell で (herdr-app の中の端末なら herdr-app を上げ直してから)
-c                                          # claude (cs・claude-selector も同じ)
-a                                          # agy (agy-selector も同じ。as は作らない)
-x                                          # codex (codex-selector も同じ)
+agent-selector --version                       # agent-selector <版> と key=<key>
+c                                              # claude (cs・claude-selector も同じ)
+a                                              # agy (agy-selector も同じ。as は作らない)
+x                                              # codex (codex-selector も同じ)
 ```
 
-- runner の手順 `agent-selector` (order 99。Windows にしか無い手順。on/off は `windowsClaudeCode` か `windowsAgy` か `windowsCodex`) が、clone の `nix/pkgs/agent-selector` を runner と同じ toolchain (`runner/rust-toolchain.toml` の版を `RUSTUP_TOOLCHAIN` に付ける) で `cargo build --release --locked` し (置き場は crate の `target\`)、`%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置いて、置き場をユーザーの PATH の末尾に足す (動いていれば退けてから置く)
-- 既存ホストに残っている旧 `%LOCALAPPDATA%\dotfiles\bin\claude-selector.exe` と `%LOCALAPPDATA%\dotfiles\state\claude-selector.built.json` は、`agent-selector.exe` を配置したあとに `apply` で掃除する (`cargo` 不在や build 失敗で新 exe を置けなかったときは旧ファイルを残す)
-- 作り直すかは、crate の元 (`Cargo.toml`・`Cargo.lock`・`src\` の下の全部) と toolchain の版の SHA-256 を、置いた exe の SHA-256 と組で `%LOCALAPPDATA%\dotfiles\state\agent-selector.built.json` に控えて決める
-- cargo が無いホスト (Build Tools と rustup を入れない minimum の PC) では、作り直しが要っても作らず、`·` で `Install-Bootstrap.ps1 -Rust` を案内する (PATH や旧ファイルにも触らない)
+- runner の手順 `agent-selector` (order 99。Windows にしか無い手順。on/off は `windowsClaudeCode` か `windowsAgy` か `windowsCodex`) が、clone の HEAD の `nix/pkgs/agent-selector` の git の tree の hash (`key`) に合う GitHub の Release から `agent-selector-windows-x86_64.zip` と `.sha256` を落とし (第 1 段 `agent-selector-<key の頭 12 字>`、404 時は `<clone>/VERSION` の公式 Release `v<VERSION>` へフォールバック)、sha256 と `agent-selector.exe --version` の `key=<key>` を確かめて `%LOCALAPPDATA%\dotfiles\agent-selector\<key>\` (新しい方から 3 つを残す) に印 (`verified`) とともに写し、`%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置いてユーザーの PATH の末尾に足す (動いていれば退けてから置く)。cargo / Build Tools の無い minimum の PC でもそのまま入る (`pjp-tools` と共通の `release_bin::sync`)
+- Release が無い (404)・届かないときは、cargo があれば `nix/pkgs/agent-selector` で `cargo build --release --locked` (`RUSTUP_TOOLCHAIN` は `nix/pkgs/agent-selector/rust-toolchain.toml` の版、`AGENT_SELECTOR_KEY=<key>`) で作って写しに入れて置き、cargo が無ければ直し方を出して止まる。sha256・key が合わない Release は cargo があっても使わずに止まる。`nix/pkgs/agent-selector` に commit していない変更があるときは写しを使わず cargo で作って bin に直に置く (`AGENT_SELECTOR_KEY` は外す)
+- 既存ホストに残っている旧 `%LOCALAPPDATA%\dotfiles\bin\claude-selector.exe`・`%LOCALAPPDATA%\dotfiles\state\claude-selector.built.json`・旧 cargo build 方式の `%LOCALAPPDATA%\dotfiles\state\agent-selector.built.json` は、`agent-selector.exe` の配置に成功したあとに `apply` で掃除する (配置に失敗したときは旧ファイルを残す)
+- 公開 (CI) の仕組みは `pjp-tools` と同じ (`.github/workflows/agent-selector-release.yml` と共通 script `.github/scripts/bin-release-publish.sh --id agent-selector`、共通台帳 `.github/release-artifacts.json`、C ランタイム静的リンク、`dumpbin /dependents`・`--version`・`--help` 煙試験、attestation、`gh attestation verify agent-selector-windows-x86_64.zip -R pollenjp/dotfiles`)。公開の gate は repo の変数 `AGENT_SELECTOR_PUBLISH` (`true`) または main での手動の実行 (`publish`)。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set AGENT_SELECTOR_PUBLISH --body true -R pollenjp/dotfiles`)
 - 起こすときは、選んだ `claude.exe`・`claude-<名前>.exe`・`agy-git.exe`・`agy.exe`・`codex-git.exe`・`codex.exe` を子 process で起こして待ち、その終了コードで終わる。Ctrl+C は子プロセスに任せ、agent-selector は受け流すだけで、自分だけが先に落ちない。選ぶ画面の Esc・Ctrl+C は何も起こさずに 130 で終わる
 - 見せるコマンド行は PowerShell の書き方で囲む (`'質問 です'`)。起こすのは argv のままなので、引用は見せるためだけ
 - `selector` は claude のアカウント名に使えない (`claude-account add selector` は断る)

@@ -16,6 +16,9 @@ use std::path::PathBuf;
 /// やめたときの終了コード (Ctrl+C と同じ。fzf も同じ)
 pub const CANCELED: i32 = 130;
 
+/// Release の exe に埋める key (crate の git の tree の hash。CI が env で渡す。手元と Nix の build は空)
+const KEY: Option<&str> = option_env!("AGENT_SELECTOR_KEY");
+
 /// 第 1 引数の解釈結果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -62,12 +65,16 @@ pub fn usage() -> &'static str {
 \n\
 オプション (第 1 引数のみ解釈。第 2 引数以降は起動コマンドへそのまま透過):\n\
   -h, --help      使い方を表示\n\
-  -V, --version   バージョンを表示"
+  -V, --version   バージョンと Release の key を表示"
 }
 
-/// バージョン文字列
+/// バージョン文字列 (`release_bin` が 2 行目の `key=<40字>` を読む)
 pub fn version() -> String {
-    format!("agent-selector {}", env!("CARGO_PKG_VERSION"))
+    format!(
+        "agent-selector {}\nkey={}",
+        env!("CARGO_PKG_VERSION"),
+        KEY.unwrap_or("")
+    )
 }
 
 pub fn main() -> i32 {

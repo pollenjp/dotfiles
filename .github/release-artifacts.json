@@ -14,6 +14,13 @@
       "tag_prefix": "pjp-tools-",
       "asset": "pjp-tools-windows-x86_64.zip",
       "sha256": "pjp-tools-windows-x86_64.zip.sha256"
+    },
+    {
+      "id": "agent-selector",
+      "tree_path": "nix/pkgs/agent-selector",
+      "tag_prefix": "agent-selector-",
+      "asset": "agent-selector-windows-x86_64.zip",
+      "sha256": "agent-selector-windows-x86_64.zip.sha256"
     }
   ]
 }

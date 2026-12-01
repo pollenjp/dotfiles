@@ -11,7 +11,7 @@ name: pjp-tools-release
 #   pjp-tools-windows-x86_64.zip.sha256
 # - build の job (書けない token) が作って確かめ (Visual C++ の runtime の DLL を読まない・zip を解いた pjp.exe の --version の key・pjp-hub.exe
 #   --help)、artifact に上げる。公開の job (書ける token) は artifact を落として Release に置き、attestation を作り、古い Release を消す
-#   (.github/scripts/pjp-tools-publish.sh)。PR では公開せず、公開の script を --dry-run で流す
+#   (.github/scripts/bin-release-publish.sh --id pjp-tools)。PR では公開せず、公開の script を --dry-run で流す
 # - 公開の job が動くのは、repo の変数 PJP_TOOLS_PUBLISH が true の main の push か、main での手動の実行 (input publish) のときだけ。最初の
 #   Release は手動の実行で作り、PC で確かめてから変数を入れる
 # - 同じ key の Release があれば作らない (workflow・script だけを変えた push・revert で同じ中身に戻った push)。公開してある zip と .sha256 が
@@ -22,12 +22,14 @@ on:
     paths:
       - "nix/pkgs/pjp-tools/**"
       - ".github/workflows/pjp-tools-release.yml"
-      - ".github/scripts/pjp-tools-*"
+      - ".github/scripts/bin-release-publish.sh"
+      - ".github/release-artifacts.json"
   pull_request:
     paths:
       - "nix/pkgs/pjp-tools/**"
       - ".github/workflows/pjp-tools-release.yml"
-      - ".github/scripts/pjp-tools-*"
+      - ".github/scripts/bin-release-publish.sh"
+      - ".github/release-artifacts.json"
   workflow_dispatch:
     inputs:
       publish:
@@ -141,13 +143,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: pjp-tools-publish.sh --dry-run
+      - name: bin-release-publish.sh --dry-run (pjp-tools)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEY: ${{ needs.build.outputs.key }}
           COMMIT: ${{ github.sha }}
-        run: ./.github/scripts/pjp-tools-publish.sh --dry-run --key "${KEY}" --commit "${COMMIT}" --dist dist
+        run: |
+          ./.github/scripts/bin-release-publish.sh \
+            --id pjp-tools \
+            --dry-run \
+            --key "${KEY}" \
+            --commit "${COMMIT}" \
+            --dist dist \
+            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+            --entry-exe "pjp.exe" \
+            --readme-section "ハブと子の道具 (pjp-tools)" \
+            --commit-label "ハブと子の道具の exe"
 
   publish:
     name: publish
@@ -183,7 +195,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           KEY: ${{ needs.build.outputs.key }}
         run: |
-          state=$(./.github/scripts/pjp-tools-publish.sh --state --key "${KEY}")
+          state=$(./.github/scripts/bin-release-publish.sh --id pjp-tools --state --key "${KEY}")
           echo "state=${state}" >>"${GITHUB_OUTPUT}"
           echo "Release: ${state}"
 
@@ -195,10 +207,20 @@ jobs:
         with:
           subject-path: dist/pjp-tools-windows-x86_64.zip
 
-      - name: pjp-tools-publish.sh --publish
+      - name: bin-release-publish.sh --publish (pjp-tools)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEY: ${{ needs.build.outputs.key }}
           COMMIT: ${{ github.sha }}
-        run: ./.github/scripts/pjp-tools-publish.sh --publish --key "${KEY}" --commit "${COMMIT}" --dist dist
+        run: |
+          ./.github/scripts/bin-release-publish.sh \
+            --id pjp-tools \
+            --publish \
+            --key "${KEY}" \
+            --commit "${COMMIT}" \
+            --dist dist \
+            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+            --entry-exe "pjp.exe" \
+            --readme-section "ハブと子の道具 (pjp-tools)" \
+            --commit-label "ハブと子の道具の exe"

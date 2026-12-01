@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- **`agent-selector` の Windows バイナリを GitHub Release で配布するようにしました。** `nix/pkgs/agent-selector` に tree hash (`AGENT_SELECTOR_KEY`) 埋め込みと MSVC 静的 CRT リンク・`rust-toolchain.toml` を追加し、`.github/workflows/agent-selector-release.yml`・`.github/release-artifacts.json`・`.github/workflows/release.yml` に登録しました。Windows runner の `agent-selector` 手順を `release_bin::sync` へ移行し、cargo / Build Tools の無い minimum PC でも Release から直接配置できるようにしました (旧 `claude-selector.exe`・旧控えの自動掃除を維持)。あわせて Pre-release 公開スクリプトを `.github/scripts/bin-release-publish.sh` に共通化しました。
+
 ## 1.0.0 — 2026-12-01
 
 - **Semantic Versioning (`v1.0.0`) と公式 2 層バイナリ配布を導入しました。** リポジトリ直下の `VERSION` と `nix/lib/version.nix` を版番号の正本とし、`~/dotfiles/setup --version` と `dotfiles-win version` で版を確認できます。CI はコミットごとの Pre-release (`win-runner-<key12>` / `pjp-tools-<key12>`) と、変更履歴・`release-manifest.json`・全配布バイナリを永久保存する公式 `v*` Release の 2 層で配布し、PC 側の launcher (`Invoke-DotfilesRunner.ps1`) と runner (`release_bin`) は第 1 段 (key12) 欠損時に第 2 段 (`v<VERSION>`) へフォールバックして `.sha256` と `key=` の一致を検証します。新規バイナリ配布の登録口として `.github/release-artifacts.json` を追加しました。

@@ -3,7 +3,7 @@ name: release
 # dotfiles の公式 SemVer Release (v*)。
 # 1. VERSION・nix/lib/version.nix・CHANGELOG.md・.github/release-artifacts.json・タグ名の整合を検査し、
 #    該当版の Release notes を抽出する。
-# 2. .github/release-artifacts.json に登録された各バイナリ (win-runner・pjp-tools) について、
+# 2. .github/release-artifacts.json に登録された各バイナリ (win-runner・pjp-tools・agent-selector) について、
 #    既存の <tag_prefix><key12> Pre-release に検証済みアセットがあれば再利用し、無ければ windows-latest でビルドして揃える。
 # 3. release-manifest.json (+ .sha256) を生成し、すべてのアセットをまとめて公式 v* Release に添付する。
 #    - タグに '-' を含む場合 (例: v1.0.0-rc.1): --prerelease
@@ -50,6 +50,8 @@ jobs:
       win_runner_key: ${{ steps.collect.outputs.win_runner_key }}
       build_pjp_tools: ${{ steps.collect.outputs.build_pjp_tools }}
       pjp_tools_key: ${{ steps.collect.outputs.pjp_tools_key }}
+      build_agent_selector: ${{ steps.collect.outputs.build_agent_selector }}
+      agent_selector_key: ${{ steps.collect.outputs.agent_selector_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,11 +106,15 @@ jobs:
           win_runner_key=$(jq -r '.artifacts[] | select(.id == "win-runner") | .key' "${RUNNER_TEMP}/release-prepare/plan.json")
           build_pjp_tools=$(jq -r '.artifacts[] | select(.id == "pjp-tools") | .need_build' "${RUNNER_TEMP}/release-prepare/plan.json")
           pjp_tools_key=$(jq -r '.artifacts[] | select(.id == "pjp-tools") | .key' "${RUNNER_TEMP}/release-prepare/plan.json")
+          build_agent_selector=$(jq -r '.artifacts[] | select(.id == "agent-selector") | .need_build' "${RUNNER_TEMP}/release-prepare/plan.json")
+          agent_selector_key=$(jq -r '.artifacts[] | select(.id == "agent-selector") | .key' "${RUNNER_TEMP}/release-prepare/plan.json")
           {
             echo "build_win_runner=${build_win_runner}"
             echo "win_runner_key=${win_runner_key}"
             echo "build_pjp_tools=${build_pjp_tools}"
             echo "pjp_tools_key=${pjp_tools_key}"
+            echo "build_agent_selector=${build_agent_selector}"
+            echo "agent_selector_key=${agent_selector_key}"
           } >>"${GITHUB_OUTPUT}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,14 +247,79 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-agent-selector:
+    name: build agent-selector (fallback)
+    needs: prepare
+    if: needs.prepare.outputs.build_agent_selector == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: toolchain (rust-toolchain.toml)
+        working-directory: nix/pkgs/agent-selector
+        run: rustup toolchain install
+
+      - name: build (agent-selector.exe に key を埋める)
+        working-directory: nix/pkgs/agent-selector
+        env:
+          AGENT_SELECTOR_KEY: ${{ needs.prepare.outputs.agent_selector_key }}
+        run: cargo build --release --locked
+
+      - name: Visual C++ の runtime の DLL を読まない
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $imports = & $dumpbin.FullName /nologo /dependents "nix/pkgs/agent-selector/target/release/agent-selector.exe"
+          $imports
+          if ($imports -match 'vcruntime|msvcp|api-ms-win-crt') { throw 'agent-selector.exe が Visual C++ の runtime の DLL を読む' }
+
+      - name: dist (zip と .sha256)
+        shell: pwsh
+        run: |
+          $dist = Join-Path $PWD 'dist'
+          $null = New-Item -ItemType Directory -Force -Path $dist
+          $exe = Join-Path $PWD 'nix/pkgs/agent-selector/target/release/agent-selector.exe'
+          $zip = Join-Path $dist 'agent-selector-windows-x86_64.zip'
+          Compress-Archive -LiteralPath $exe -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $dist 'agent-selector-windows-x86_64.zip.sha256'), "$hash  agent-selector-windows-x86_64.zip`n")
+          Get-Content -LiteralPath (Join-Path $dist 'agent-selector-windows-x86_64.zip.sha256')
+
+      - name: 煙試験 (zip を解き、agent-selector --version の key と --help)
+        shell: pwsh
+        env:
+          KEY: ${{ needs.prepare.outputs.agent_selector_key }}
+        run: |
+          $unzipped = Join-Path $env:RUNNER_TEMP 'agent-selector-unzipped'
+          Expand-Archive -LiteralPath dist/agent-selector-windows-x86_64.zip -DestinationPath $unzipped -Force
+          $bin = Join-Path $unzipped 'agent-selector.exe'
+          if (-not (Test-Path -LiteralPath $bin -PathType Leaf)) { throw 'zip の root に agent-selector.exe が無い' }
+          $lines = @(& $bin --version)
+          $lines
+          if ($LASTEXITCODE -ne 0) { throw "agent-selector --version が終了コード $LASTEXITCODE で終わった" }
+          if (-not ($lines -ccontains "key=$env:KEY")) { throw "agent-selector --version の key が $env:KEY でない" }
+          & $bin --help
+          if ($LASTEXITCODE -ne 0) { throw "agent-selector --help が終了コード $LASTEXITCODE で終わった" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-agent-selector
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: publish
-    needs: [prepare, build-win-runner, build-pjp-tools]
+    needs: [prepare, build-win-runner, build-pjp-tools, build-agent-selector]
     if: >-
       !cancelled() &&
       needs.prepare.result == 'success' &&
       (needs.build-win-runner.result == 'success' || needs.build-win-runner.result == 'skipped') &&
-      (needs.build-pjp-tools.result == 'success' || needs.build-pjp-tools.result == 'skipped')
+      (needs.build-pjp-tools.result == 'success' || needs.build-pjp-tools.result == 'skipped') &&
+      (needs.build-agent-selector.result == 'success' || needs.build-agent-selector.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -277,6 +348,12 @@ jobs:
           name: release-pjp-tools
           path: ${{ runner.temp }}/release-prepare/dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.build_agent_selector == 'true'
+        with:
+          name: release-agent-selector
+          path: ${{ runner.temp }}/release-prepare/dist
+
       - name: attestation (win-runner)
         if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.build_win_runner == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -288,6 +365,12 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release-prepare/dist/pjp-tools-windows-x86_64.zip
+
+      - name: attestation (agent-selector)
+        if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.build_agent_selector == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-prepare/dist/agent-selector-windows-x86_64.zip
 
       - name: 公式 Release を確定・公開
         env:
