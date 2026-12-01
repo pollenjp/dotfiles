@@ -25,6 +25,10 @@
 //!   (bash.nix)・PowerShell の function (win/powershell/dotfiles.ps1) で同じ (`agent-selector <claude|agy|codex>`)。`as` は作らない。
 //!   PowerShell の略語の表と function は win/powershell/dotfiles.Tests.ps1 が突き合わせる。herdr-app の prefix の mod が直に起こす claude の引数は
 //!   steps::herdr_app_keys の試験 claude_argv_matches_selector_default が selector の既定と突き合わせる
+//! - 略語が呼ぶ agent-selector が、fish (nix/pkgs/agent-selector/shell/agent-selector.fish。home の modules/agent-selector.nix が置く)・bash
+//!   (同じ dir の agent-selector.sh)・PowerShell (dotfiles.ps1) のどれでも、selector に `--emit-line` を付けて組み立てた 1 行を受け取り、
+//!   history に入れてから打つ function (fish は history append、bash は改行の無い行を history -s、PowerShell は CR の無い行を
+//!   PSReadLine の AddToHistory)。振る舞いは nix/tests/agent-selector-history.test.sh と dotfiles.Tests.ps1 が見る
 //!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
@@ -211,6 +215,87 @@ fn agent_selector_abbrs_match_everywhere() {
         !ps.lines().any(|l| l.starts_with("function as {")),
         "dotfiles.ps1 に function as がある"
     );
+}
+
+/// 略語が呼ぶ agent-selector は、fish・bash・PowerShell のどれでも、selector に `--emit-line` を付けて組み立てた 1 行を受け取り、
+/// その shell の history に入れてから打つ function (振る舞いは nix/tests/agent-selector-history.test.sh と win/powershell/dotfiles.Tests.ps1)
+#[test]
+fn agent_selector_history_functions_match_everywhere() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let read = |rel: &[&str]| {
+        let path = rel.iter().fold(repo.clone(), |p, s| p.join(s));
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} が読めない ({e})", path.display()))
+            .replace("\r\n", "\n")
+    };
+    // selector の option の名前 (src/app.rs の使い方)
+    let app = read(&["nix", "pkgs", "agent-selector", "src", "app.rs"]);
+    assert!(
+        app.contains("--emit-line <FILE>"),
+        "agent-selector に --emit-line が無い"
+    );
+    // home の module が、fish と bash の function を置く
+    let module = read(&["nix", "home", "modules", "agent-selector.nix"]);
+    for want in [
+        "\"fish/functions/agent-selector.fish\".source",
+        "../../pkgs/agent-selector/shell/agent-selector.fish",
+        "programs.bash.initExtra",
+        "../../pkgs/agent-selector/shell/agent-selector.sh",
+    ] {
+        assert!(module.contains(want), "agent-selector.nix に {want} が無い");
+    }
+    // どの shell の function も、selector に --emit-line を付けて呼び、history に入れてから打つ (入れない行の決まりは shell ごと)
+    let shells = [
+        (
+            "agent-selector.fish",
+            read(&[
+                "nix",
+                "pkgs",
+                "agent-selector",
+                "shell",
+                "agent-selector.fish",
+            ]),
+            vec![
+                "function agent-selector ",
+                "command agent-selector --emit-line $file $argv",
+                "builtin history append -- $line",
+                "eval $line",
+            ],
+        ),
+        (
+            "agent-selector.sh",
+            read(&[
+                "nix",
+                "pkgs",
+                "agent-selector",
+                "shell",
+                "agent-selector.sh",
+            ]),
+            vec![
+                "agent-selector() {",
+                "command agent-selector --emit-line \"${file}\" \"$@\"",
+                "if [[ ${line} != *$'\\n'* ]]; then",
+                "history -s -- \"${line}\"",
+                "eval \"${line}\"",
+            ],
+        ),
+        (
+            "dotfiles.ps1",
+            read(&["win", "powershell", "dotfiles.ps1"]),
+            vec![
+                "function agent-selector {",
+                "& $exe --emit-line $file @args",
+                "if (-not $line.Contains(\"`r\")) {",
+                "[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($Line)",
+                "Invoke-Expression $line",
+            ],
+        ),
+    ];
+    for (name, text, wants) in shells {
+        for want in wants {
+            assert!(text.contains(want), "{name} に {want} が無い");
+        }
+    }
 }
 
 fn nix_available() -> bool {

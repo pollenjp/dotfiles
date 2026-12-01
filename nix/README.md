@@ -649,7 +649,7 @@ crate・今の版・直した版 (Fixed Version)・どの `Cargo.lock` か (Sour
    | --- | --- | --- |
    | `win/runner` | そのディレクトリの `cargo`（`rust-toolchain.toml` の版） | `cargo test --locked`（C のリンカが無ければ `nix shell --inputs-from ../../nix nixpkgs#gcc --command cargo test --locked`）。Windows は CI の `win-runner` |
    | `nix/pkgs/pjp-ghq-pull` | そのディレクトリで `nix develop ../..#pjp-ghq-pull --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.pjp-ghq-pull-test' './nix#checks.x86_64-linux.pjp-ghq-pull-lint'` |
-   | `nix/pkgs/agent-selector` | そのディレクトリで `nix develop ../..#agent-selector --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.agent-selector-test' './nix#checks.x86_64-linux.agent-selector-lint'`。Windows は CI の `win-runner` |
+   | `nix/pkgs/agent-selector` | そのディレクトリで `nix develop ../..#agent-selector --command cargo update …` | repo の root で `nix build --no-link -L './nix#checks.x86_64-linux.agent-selector-test' './nix#checks.x86_64-linux.agent-selector-lint' './nix#checks.x86_64-linux.agent-selector-history-test'`。Windows は CI の `win-runner` |
 
 2. **直せないなら受け入れる** — 直した版が無い（unmaintained など）・直した版が猶予の内側にしか無い・直すと semver の major をまたいで
    手が要る、のどれかなら、その `Cargo.lock` と同じディレクトリの `osv-scanner.toml` に、理由と期限をつけて足して PR にする。受け入れるかは
@@ -5138,7 +5138,7 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 
 単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
 Windows の PowerShell にも同じ短縮形・別名があり、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
-設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。
+設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。
 
 ```sh
 agent-selector <claude|agy|codex> [EXTRA_ARGS...]
@@ -5146,6 +5146,7 @@ c               # = agent-selector claude (cs・claude-selector も同じ)
 a               # = agent-selector agy (agy-selector も同じ。as は /usr/bin/as と衝突するため作らない)
 x               # = agent-selector codex (codex-selector も同じ)
 c -c            # 第 2 引数以降は一切パースせず、起動コマンドの末尾へそのまま透過する
+# 対話の fish・bash では、選んだ行を shell が history に入れてから打つ (上矢印で同じ組を打ち直せる。下の「history に入れる」)
 ```
 
 ```text
@@ -5166,13 +5167,19 @@ $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
 | `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (**付けない** (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / 主要 8 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`) |
 | `codex` (`x`・`codex-selector`) | `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (**付けない** / `-c model_reasoning_effort="<値>"` (low〜xhigh))・モデル (**付けない** (`~/.codex/config.toml` の既定を表示) / `-m` 主要 4 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`) |
 
-- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、Enter でどの項目からでも今のコマンド行のまま起こす（Linux は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
-- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数はコマンド行の末尾に出る（項目ではない）。`-h`/`--help`・`-V`/`--version` は第 1 引数のときだけ解釈する
+- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
+- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数はコマンド行の末尾に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
 - 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`）のまま Enter を押すと、起こさずにその項目の入力へ移る
 - herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --dangerously-skip-permissions`）で直に `claude` を起こす
 - `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
 - 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
-- 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
+- **history に入れる**: 対話の fish・bash では、略語が呼ぶ `agent-selector` は shell の function（`nix/pkgs/agent-selector/shell/` の `agent-selector.fish`・`agent-selector.sh`。`modules/agent-selector.nix` が fish の functions と `~/.bashrc` に置く）で、selector に `--emit-line <一時ファイル>` を付けて呼ぶ。selector は起こさず、組み立てた 1 行（bash と fish のどちらで読んでも同じ引数になる形。画面の `$ …` と同じ字）を書いて 0 で終わり、function がそれを history に入れてから `eval` で打つ。上矢印で同じ組をそのまま打ち直せる（Windows の PowerShell も同じ。`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）
+  - fish は `history append` で入れる（改行・CR を含む行も 1 項目のまま読み戻せる）。呼んだ行（abbr を広げた `agent-selector claude`）も history に残る
+  - bash は `history -s` で、呼んだ行（`c` など）を選んだ行に置き換える。改行を含む行は history に入れずに打つ（`HISTTIMEFORMAT` の無い bash は HISTFILE に書くときに行で割り、次の bash で別の項目になる）。そのときは呼んだ行が残る
+  - やめた（Esc・Ctrl+C。130）・端末でないなど selector が 0 で終わらなければ、何も打たず history にも入れない（終了コードは selector のもの）。打ったときの終了コードは打ったコマンドのもの
+  - 非対話の shell（script・`bash -c`・`fish -c`）と fish 4.0 より前（`history append` が無い）では function は selector を直に呼び、今どおり selector が起こす。1 行に書き表せない引数（UTF-8 でない字）があるときも、selector が history に入れずに起こす
+  - 設計は dotfiles-private の ADR 137（`docs/adr/137_agent_selector_shell_history_*`。ADR 132 の後続）
+- 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`。1 行を本物の bash・fish に読ませる `tests/shell_line.rs` もこの中）と、shell の function の `nix/tests/agent-selector-history.test.sh`（`agent-selector-history-test`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
 
 ### private な skill 置き場 (claude-skills)
 

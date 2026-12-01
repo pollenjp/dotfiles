@@ -558,6 +558,7 @@ impl Ui {
             .collect();
         args.extend(self.extra.iter().cloned());
         Plan {
+            name: cmd.label.clone(),
             // 選べるのは見つけたものだけ。念のため、無ければ名前で起こす (unix は PATH で探す)
             program: cmd
                 .program

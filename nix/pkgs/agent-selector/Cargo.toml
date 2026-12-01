@@ -20,3 +20,9 @@ unicode-width = "0.2.2"
 [lints.rust]
 # Windows の Ctrl+C の handler (src/launch.rs の console_ctrl) のほかに unsafe を書かない
 unsafe_code = "deny"
+
+# shell の function に渡す 1 行を本物の bash・fish・pwsh に読ませる試験。自分を受け手の外のコマンドとして起こすので、試験の枠を使わない
+# (何を確かめるかは tests/shell_line.rs の先頭)
+[[test]]
+name = "shell_line"
+harness = false

@@ -334,6 +334,136 @@ try {
     Remove-Item -LiteralPath $cdrepoDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# agent-selector の呼び口 (function agent-selector) を子の pwsh で打つ。agent-selector.exe の代わりに偽の selector (受けた引数を控え、先頭が
+# --emit-line <FILE> なら FILE に $Line を書いて (0 で終わらないときも書く) $Code で終わる .ps1) を Get-DotfilesAgentSelectorExe の差し替えで
+# 呼ばせる。history に入れる Add-DotfilesAgentSelectorHistory は、入れた行を控える偽物に差し替える (非対話の PowerShell では PSReadLine の
+# history を使えない。本物は対話の pwsh で確かめた)。打たれる行は、受けた引数を控えて $LASTEXITCODE を 7 にする function fake-agent を呼ぶ。
+# $Passing は global の $PSNativeCommandArgumentPassing にする値 (5.1 には無い変数なので、7.3 の既定の Windows を置いてから流す)。
+# 子は agent-selector claude -c 'a b' を打ち、$LASTEXITCODE・history に入れた行 (CR は \r、LF は \n にして | でつなぐ)・その数・
+# 偽の selector と fake-agent が受けた引数 (| でつなぐ)・一時ファイルが消えたかを出す
+function Invoke-AgentSelectorChild {
+    param([string]$Line = '', [int]$Code = 0, [switch]$NoPSReadLine, [string]$Passing = 'Windows', [switch]$NoExe)
+    $log = Join-Path $agentSelectorDir ("log-" + [Guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $log
+    $child = Join-Path $agentSelectorDir 'child.ps1'
+    $body = @(
+        'param([string]$Dotfiles, [string]$Fake, [string]$Log)'
+        $(if ($NoPSReadLine) { '' } else { 'Import-Module PSReadLine' })
+        ". `$Dotfiles"
+        "`$global:PSNativeCommandArgumentPassing = '$Passing'"
+        $(if ($NoExe) { 'function Get-DotfilesAgentSelectorExe { }' } else { 'function Get-DotfilesAgentSelectorExe { $Fake }' })
+        '$global:Added = @()'
+        'function Add-DotfilesAgentSelectorHistory { param([string]$Line) $global:Added += $Line }'
+        'function fake-agent { [IO.File]::WriteAllText((Join-Path $Log ''agent-args''), ($args -join "`0"), [Text.UTF8Encoding]::new($false)); $global:LASTEXITCODE = 7 }'
+        '$global:LASTEXITCODE = 0'
+        'try { agent-selector claude -c ''a b'' } catch { "error=$($_.Exception.Message)" }'
+        '"code=$LASTEXITCODE"'
+        '"added=$(@($global:Added | ForEach-Object { $_.Replace("`r", ''\r'').Replace("`n", ''\n'') }) -join ''|'')"'
+        '"added-count=$(@($global:Added).Count)"'
+    ) -join "`n"
+    Set-Content -LiteralPath $child -Value $body -Encoding utf8
+    $saved = @{ FAKE_LOG = $env:FAKE_LOG; FAKE_LINE = $env:FAKE_LINE; FAKE_CODE = $env:FAKE_CODE }
+    try {
+        $env:FAKE_LOG = $log
+        $env:FAKE_LINE = $Line
+        $env:FAKE_CODE = "$Code"
+        $ErrorActionPreference = 'Continue'
+        $pwsh = (Get-Process -Id $PID).Path
+        & $pwsh -NoProfile -NonInteractive -File $child -Dotfiles $dotfiles -Fake $agentSelectorFake -Log $log 2>&1 | ForEach-Object { "$_" }
+    } finally {
+        $env:FAKE_LOG = $saved.FAKE_LOG
+        $env:FAKE_LINE = $saved.FAKE_LINE
+        $env:FAKE_CODE = $saved.FAKE_CODE
+    }
+    foreach ($name in 'selector-args', 'agent-args') {
+        $path = Join-Path $log $name
+        if (Test-Path -LiteralPath $path) {
+            $items = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)).Split([char]0)
+            "${name}=$(@($items | ForEach-Object { $_.Replace("`r", '\r').Replace("`n", '\n') }) -join '|')"
+            if ($name -eq 'selector-args' -and $items.Count -ge 2 -and $items[0] -eq '--emit-line') {
+                "tmp-left=$(Test-Path -LiteralPath $items[1])"
+            }
+        } else {
+            "${name}=(無い)"
+        }
+    }
+}
+
+$agentSelectorDir = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-tests-" + [Guid]::NewGuid())
+$null = New-Item -ItemType Directory -Force -Path $agentSelectorDir
+$agentSelectorFake = Join-Path $agentSelectorDir 'fake-agent-selector.ps1'
+Set-Content -LiteralPath $agentSelectorFake -Encoding utf8 -Value @(
+    '[IO.File]::WriteAllText((Join-Path $env:FAKE_LOG ''selector-args''), ($args -join "`0"), [Text.UTF8Encoding]::new($false))'
+    'if ($args.Count -ge 2 -and $args[0] -eq ''--emit-line'') { [IO.File]::WriteAllText($args[1], $env:FAKE_LINE, [Text.UTF8Encoding]::new($false)) }'
+    'exit ([int]$env:FAKE_CODE)'
+)
+try {
+    # 選んだ 1 行を history に入れてから打つ。打ったコマンドの $LASTEXITCODE が残り、一時ファイルは消す
+    $picked = @(Invoke-AgentSelectorChild -Line "fake-agent --effort max 'a b'")
+    Test-Case 'agent-selector: selector に --emit-line <一時ファイル> と受けた引数を渡す' '--emit-line|claude|-c|a b' {
+        $parts = (Get-ChildValue $picked 'selector-args') -split '\|'
+        if ($parts.Count -ge 2) { @($parts[0]) + $parts[2..($parts.Count - 1)] -join '|' } else { $parts -join '|' }
+    }
+    Test-Case 'agent-selector: 書かれた 1 行を打ち、打ったコマンドは 1 行のとおりの引数を受ける' '--effort|max|a b' { Get-ChildValue $picked 'agent-args' }
+    Test-Case 'agent-selector: $LASTEXITCODE は打ったコマンドのもの' '7' { Get-ChildValue $picked 'code' }
+    Test-Case 'agent-selector: 1 行を history に入れる' "fake-agent --effort max 'a b'" { Get-ChildValue $picked 'added' }
+    Test-Case 'agent-selector: 一時ファイルを消す' 'False' { Get-ChildValue $picked 'tmp-left' }
+
+    # 改行 (LF) を含む行は history に入れる (PSReadLine は行末の ` で継いで 1 項目のまま読み戻す)。CR を含む行は入れずに打つ (読み戻すときに割れる)
+    $lf = @(Invoke-AgentSelectorChild -Line "fake-agent 'a`nb' c")
+    Test-Case 'agent-selector: 改行を含む行は history に入れて打つ' "1 fake-agent 'a\nb' c | a\nb|c" { "$(Get-ChildValue $lf 'added-count') $(Get-ChildValue $lf 'added') | $(Get-ChildValue $lf 'agent-args')" }
+    $cr = @(Invoke-AgentSelectorChild -Line "fake-agent 'a`rb'")
+    Test-Case 'agent-selector: CR を含む行は history に入れずに打つ' '0 | a\rb | 7' { "$(Get-ChildValue $cr 'added-count') | $(Get-ChildValue $cr 'agent-args') | $(Get-ChildValue $cr 'code')" }
+
+    # selector が 0 でなければ (やめた 130・端末でない 2)、ファイルに行があっても何も打たず history にも入れない。0 でも 1 行が空なら何も打たない
+    foreach ($code in 130, 2) {
+        $failed = @(Invoke-AgentSelectorChild -Line 'fake-agent x' -Code $code)
+        Test-Case "agent-selector: selector が $code なら何も打たず history に入れない" "(無い) 0 $code False" {
+            "$(Get-ChildValue $failed 'agent-args') $(Get-ChildValue $failed 'added-count') $(Get-ChildValue $failed 'code') $(Get-ChildValue $failed 'tmp-left')"
+        }
+    }
+    $empty = @(Invoke-AgentSelectorChild -Line '')
+    Test-Case 'agent-selector: 0 でも 1 行が空なら何も打たない' '(無い) 0 0' { "$(Get-ChildValue $empty 'agent-args') $(Get-ChildValue $empty 'added-count') $(Get-ChildValue $empty 'code')" }
+
+    # PSReadLine を読み込んでいない PowerShell・引数を Legacy の形で渡す PowerShell (5.1・$PSNativeCommandArgumentPassing が Legacy) では、
+    # --emit-line を付けずに selector を呼ぶだけ (selector が起こす)。$LASTEXITCODE は selector のもの
+    $noReadLine = @(Invoke-AgentSelectorChild -Line 'fake-agent x' -Code 5 -NoPSReadLine)
+    Test-Case 'agent-selector: PSReadLine が無ければ --emit-line を付けずに selector を呼ぶ' 'claude|-c|a b 5 (無い)' {
+        "$(Get-ChildValue $noReadLine 'selector-args') $(Get-ChildValue $noReadLine 'code') $(Get-ChildValue $noReadLine 'agent-args')"
+    }
+    $legacy = @(Invoke-AgentSelectorChild -Line 'fake-agent x' -Code 5 -Passing 'Legacy')
+    Test-Case 'agent-selector: Legacy の渡し方なら --emit-line を付けずに selector を呼ぶ' 'claude|-c|a b 5 (無い)' {
+        "$(Get-ChildValue $legacy 'selector-args') $(Get-ChildValue $legacy 'code') $(Get-ChildValue $legacy 'agent-args')"
+    }
+
+    # agent-selector.exe が PATH に無ければ、知らせて $LASTEXITCODE を 127 にする
+    $noExe = @(Invoke-AgentSelectorChild -NoExe)
+    Test-Case 'agent-selector: agent-selector.exe が無ければ知らせて $LASTEXITCODE は 127' 'True 127' {
+        "$([bool]($noExe | Where-Object { $_ -like '*agent-selector.exe がありません*' })) $(Get-ChildValue $noExe 'code')"
+    }
+
+    # 本物の Add-DotfilesAgentSelectorHistory は、PSReadLine が history を用意していない PowerShell (非対話) でも落ちない (入れずに抜ける)
+    $realAddChild = Join-Path $agentSelectorDir 'real-add.ps1'
+    Set-Content -LiteralPath $realAddChild -Encoding utf8 -Value @(
+        'param([string]$Dotfiles)'
+        'Import-Module PSReadLine'
+        '. $Dotfiles'
+        'Add-DotfilesAgentSelectorHistory -Line ''x'''
+        '"ok=$?"'
+    )
+    $realAdd = @(& {
+            $ErrorActionPreference = 'Continue'
+            $pwsh = (Get-Process -Id $PID).Path
+            & $pwsh -NoProfile -NonInteractive -File $realAddChild -Dotfiles $dotfiles 2>&1 | ForEach-Object { "$_" }
+        })
+    Test-Case 'agent-selector: PSReadLine が history を用意していなくても、history に入れる関数は落ちない' 'ok=True' { $realAdd | Where-Object { $_ -like 'ok=*' } }
+
+    # c・a・x などが呼ぶ agent-selector は、PATH の agent-selector.exe でなく function を引く
+    Test-Case 'agent-selector: c・a・x などが呼ぶ agent-selector は function' 'Function' { (Get-Command -Name agent-selector).CommandType.ToString() }
+} finally {
+    Remove-Item -LiteralPath $agentSelectorDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # 略語の判定 (Get-DotfilesAbbrExpansion) のテストの表。本物の表 ($DotfilesAbbr) とは別にし、本物の中身を変えても判定のテストは
 # 変わらないようにする。H と h は大文字小文字だけが違う略語 (fish.nix の abbr にも H と h がある)
 $abbr = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)

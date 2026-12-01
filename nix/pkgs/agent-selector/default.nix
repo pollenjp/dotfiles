@@ -6,11 +6,17 @@
 #
 # 呼び出し:
 #
-#   agent-selector <claude|agy|codex> [EXTRA_ARGS...]
+#   agent-selector [--emit-line <FILE>] <claude|agy|codex> [EXTRA_ARGS...]
 #
-# 第 1 引数 (<agent>) のみを解釈し、第 2 引数以降は一切パースせずそのまま起動コマンドの末尾に付ける。
+# サブコマンド (<agent>) とその前の option だけを解釈し、サブコマンドの後ろは一切パースせずそのまま起動コマンドの末尾に付ける。
 # 3 エージェントとも effort・model の既定は「付けない」(CLI 側の既定に任せる) とし、先頭付近に灰色の括弧
 # ([--effort]・[--model] など) で並べてすぐ選べるようにする。
+#
+# 対話の shell では、選んだコマンド行を shell の history に入れる (上矢印で打ち直せる)。shell ごとの function agent-selector
+# (fish・bash は shell/ の 2 つで、home には modules/agent-selector.nix が置く。PowerShell は win/powershell/dotfiles.ps1) が --emit-line <一時ファイル> を付けて呼び、
+# selector は起こさずに組み立てた 1 行 (unix は bash・fish、Windows は PowerShell の書き方。src/quote.rs) を書いて 0 で終わる。
+# function はその行を history に入れてから eval (PowerShell は Invoke-Expression) で打つ。設計は dotfiles-private の
+# docs/adr/137_agent_selector_shell_history_* (ADR 132 の後続)。
 #
 #   claude: アカウント → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control
 #   agy:    コマンド (agy-git / agy) → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control
@@ -29,9 +35,12 @@
 #     そのもの、agent-selector-lint は cargo fmt --check と cargo clippy -D warnings。Windows の側は CI の win-runner が
 #     windows-latest で clippy と test を流す
 #   - 直すときの道具は flake の devShells.agent-selector (cargo・rustc・clippy・rustfmt)
+#   - 1 行を本物の bash・fish に読ませる試験 (tests/shell_line.rs) のために、fish を nativeCheckInputs に置き、shell が無ければ落ちるように
+#     AGENT_SELECTOR_SHELL_TESTS=require を付ける (bash は stdenv にある)
 {
   lib,
   rustPlatform,
+  fish,
 }:
 
 rustPlatform.buildRustPackage {
@@ -49,6 +58,9 @@ rustPlatform.buildRustPackage {
   };
 
   cargoLock.lockFile = ./Cargo.lock;
+
+  nativeCheckInputs = [ fish ];
+  env.AGENT_SELECTOR_SHELL_TESTS = "require";
 
   meta = {
     description = "claude・agy・codex のコマンドと option を矢印キーで選んで起こす (c / cs / a / x)";

@@ -8,7 +8,8 @@
 //! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--dangerously-skip-permissions`) のみ
 //! - agy の既定引数は `--dangerously-skip-permissions` のみ (Remote Control は既定 off・effort に `max` が無い・`--remote-control` に `=` を付けない)
 //! - codex の既定引数は `--dangerously-bypass-approvals-and-sandbox --no-daemon` (effort に `max` が無く `-c model_reasoning_effort="<値>"` の 2 引数)
-//! - `parse_args` は第 1 引数のみ解釈し、第 2 引数以降は `--help`・`-V`・非 UTF-8 を含め全透過する
+//! - `parse_args` はサブコマンドとその前の option (`--emit-line <FILE>`・`-h`・`-V`) だけを解釈し、サブコマンドの後ろは `--help`・`-V`・
+//!   `--emit-line`・非 UTF-8 を含め全透過する。`--emit-line` は FILE が無い・空・2 つあるなら誤り
 //! - 手で打つモデルの名前の確かめ (空・`-` で始まる・空白・制御文字はだめ)
 
 use agent_selector::accounts::Found;
@@ -124,21 +125,79 @@ fn parse_args_interprets_only_first_arg() {
         parse_args(["claude", "--help", "-V", "-c", "質問"]),
         Ok(Command::Run {
             agent: Agent::Claude,
-            extra: vec!["--help".into(), "-V".into(), "-c".into(), "質問".into()]
+            extra: vec!["--help".into(), "-V".into(), "-c".into(), "質問".into()],
+            emit_line: None,
         })
     );
     assert_eq!(
         parse_args(["agy", "-p", "hello"]),
         Ok(Command::Run {
             agent: Agent::Agy,
-            extra: vec!["-p".into(), "hello".into()]
+            extra: vec!["-p".into(), "hello".into()],
+            emit_line: None,
         })
     );
     assert_eq!(
         parse_args(["codex", "-m", "o3"]),
         Ok(Command::Run {
             agent: Agent::Codex,
-            extra: vec!["-m".into(), "o3".into()]
+            extra: vec!["-m".into(), "o3".into()],
+            emit_line: None,
+        })
+    );
+}
+
+#[test]
+fn parse_args_emit_line_before_the_agent() {
+    assert_eq!(
+        parse_args(["--emit-line", "/tmp/x", "claude", "-c"]),
+        Ok(Command::Run {
+            agent: Agent::Claude,
+            extra: vec!["-c".into()],
+            emit_line: Some(PathBuf::from("/tmp/x")),
+        })
+    );
+    // サブコマンドより前の -h・-V は、--emit-line の後ろでも読む (何も書かずに 0 で終わる)
+    assert_eq!(
+        parse_args(["--emit-line", "/tmp/x", "--help"]),
+        Ok(Command::Help)
+    );
+    assert_eq!(
+        parse_args(["--emit-line", "/tmp/x", "-V"]),
+        Ok(Command::Version)
+    );
+    // サブコマンドの後ろの --emit-line は読まずに透過する
+    assert_eq!(
+        parse_args(["codex", "--emit-line", "/tmp/x"]),
+        Ok(Command::Run {
+            agent: Agent::Codex,
+            extra: vec!["--emit-line".into(), "/tmp/x".into()],
+            emit_line: None,
+        })
+    );
+    for bad in [
+        &["--emit-line"][..],
+        &["--emit-line", ""],
+        &["--emit-line", "/tmp/x"],
+        &["--emit-line", "/tmp/x", "--emit-line", "/tmp/y", "agy"],
+        &["--emit-line=/tmp/x", "agy"],
+    ] {
+        assert!(parse_args(bad.iter().copied()).is_err(), "{bad:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn emit_line_file_may_be_non_utf8() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let file = OsString::from_vec(vec![0x2f, 0x74, 0xff]);
+    assert_eq!(
+        parse_args([OsString::from("--emit-line"), file.clone(), "agy".into()]),
+        Ok(Command::Run {
+            agent: Agent::Agy,
+            extra: Vec::new(),
+            emit_line: Some(PathBuf::from(file)),
         })
     );
 }
@@ -154,7 +213,8 @@ fn non_utf8_extra_args_pass_through() {
         cmd,
         Command::Run {
             agent: Agent::Codex,
-            extra: vec![raw]
+            extra: vec![raw],
+            emit_line: None,
         }
     );
 }

@@ -628,6 +628,21 @@
             bash ${./tests/bootstrap-local-env.test.sh} ${./scripts/bootstrap-local-env.sh} ${./pjp-env/dotfiles.txt}
             touch $out
           '';
+          # agent-selector の呼び口 (pkgs/agent-selector/shell/ の bash と fish の function agent-selector。選んだ行を history に入れて
+          # から打つ) を、偽の selector と、擬似端末の上の本物の selector (この package) で流す。fish と、擬似端末を作る python3 が要る
+          agent-selector-history-test =
+            pkgs.runCommand "agent-selector-history-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.fish
+                  pkgs.python3
+                ];
+              }
+              ''
+                bash ${./tests/agent-selector-history.test.sh} ${./pkgs/agent-selector/shell/agent-selector.sh} \
+                  ${./pkgs/agent-selector/shell/agent-selector.fish} ${lib.getExe agentSelector}
+                touch $out
+              '';
           # 主に包む前の script を流す。runtimeInputs の fzf が PATH の先頭に来ると、テストが置く
           # 書き留め役の fzf が隠れるため。包んだ後の package は fzf を使わない --list だけを見る
           pjp-pr-diff-test =
