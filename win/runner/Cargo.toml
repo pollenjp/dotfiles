@@ -19,9 +19,9 @@ serde_json = "1.0.154"
 # 既定の features (alloc・oid) は使わない (oid は const-oid を引く)
 sha2 = { version = "0.11.1", default-features = false }
 # Codex の hooks.json に書く hook の command を、PowerShell が読む形に引用して組む (src/steps/codex_hooks.rs)。依存なし・unsafe なし。
-# 7 日の決まりの例外: 自分たちの crate (pollenjp/winquote) で、0.1.0 は 2026-12-01 の公開。ユーザーが認めて、公開の日に入れた。
-# 次に上げる版からは決まりどおり (公開から 7 日以上たった版だけ)
-winquote = "0.1.0"
+# 7 日の決まりの例外: 自分たちの crate (pollenjp/winquote) で、0.1.0 も 0.1.1 も 2026-12-01 の公開。ユーザーが認めて、どちらも公開の日に入れた
+# (0.1.1 は program のパスに [ ] ` * ? があると PowerShell が exe を起こせない不具合の直し)。次に上げる版からは決まりどおり (公開から 7 日以上たった版だけ)
+winquote = "0.1.1"
 # 読むだけ (win/manifest.toml・dotfiles-private の win/hosts/*.toml・nix/home/modules/git.toml)。書き出し (display) は使わない
 toml = { version = "1.2.1", default-features = false, features = ["std", "parse", "serde"] }
 

@@ -5,10 +5,12 @@
 //!
 //! ## 確かめること
 //!
-//! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`; , = + # { } ~`・ASCII でない字を含むプロファイルのパスに置いた偽の exe に、引数が
-//!   `codex-hook <guard>` のとおりに届き、stdin のバイトもそのまま届き、exe の終了コード (0・2・7) が PowerShell の終了コードになる
-//!   (pwsh と Windows PowerShell 5.1 の両方)
-//! - exe が無い (起きない) ときは、終了コード 1 で返る (0 で返ると、Codex は hook が通ったと読む)
+//! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`; , = + # { } ~`・`[ ]`・ASCII でない字を含むプロファイルのパス (と `[`・`]`・`[a]`
+//!   だけのパス) に置いた偽の exe に、引数が `codex-hook <guard>` のとおりに届き、stdin のバイトもそのまま届き、exe の終了コード
+//!   (0・2・7) が PowerShell の終了コードになる (pwsh と Windows PowerShell 5.1 の両方)。`[a]` は、ワイルドカードとして読むと合う
+//!   `a` にも別の exe を置き、そちらが起きないことも見る
+//! - exe が無い (起きない) ときは、終了コード 1 で返る (0 で返ると、Codex は hook が通ったと読む)。`a` に別の exe があっても `[a]` の
+//!   代わりに起こさない
 //! - 同じパスに置いた本物の口 (この crate の exe を `dotfiles-codex.exe` の名前で写したもの) が、gist-guard の拒否の JSON を、
 //!   exe を直に起こしたときと同じバイトで PowerShell の stdout に返す
 //!
@@ -46,10 +48,18 @@ fn main() {
 }
 "#;
 
-/// ユーザー名に使われうる字を詰めたプロファイルのパス (Windows のファイル名に使えない `" * ? < > | :` は除く)。
-/// `[ ]` は入れない: PowerShell の `&` は一重引用符のパスの `[ ]` もワイルドカードとして読み、exe が起きない
-/// (Windows のユーザー名には `[ ]` を使えない)
-const PROFILE: &str = "a b$%&()^@!`';,=+#{}~ café ユーザー";
+/// プロファイルのパス (の名前) と、ワイルドカードとして読むとそのパスに合う別のパス (別の exe を置く)。
+///
+/// 1 つ目は、パスに使われうる字を詰めたもの (Windows のファイル名に使えない `" * ? < > | :` は除く)。`[ ]` は Windows の
+/// ユーザー名には使えないが、プロファイルや exe を置く場所のパスには入りうる。PowerShell の `&` は一重引用符のパスでも
+/// ``[ ] ` `` をワイルドカードとして読むので、winquote 0.1.1 は版で分けた形で組む。5.1 は `a[]b` のような読めない形・閉じない
+/// `[` で exe を起こせず、`[a]` を `a` に合わせて別の exe を起こしていた
+const PROFILES: &[(&str, Option<&str>)] = &[
+    ("a b$%&()^@!`';,=+#{}~[] café [x] ユーザー", None),
+    ("[", None),
+    ("]", None),
+    ("[a]", Some("a")),
+];
 
 /// Codex が起こすのと同じ PowerShell (pwsh と Windows PowerShell 5.1)
 fn shells() -> Vec<PathBuf> {
@@ -115,44 +125,61 @@ fn build_argv_echo(dir: &Path) -> PathBuf {
     exe
 }
 
-/// `<tmp>\<PROFILE>\.codex\hooks\dotfiles-codex.exe` に `src` を写す
-fn place_hook(t: &TempDir, src: &Path) -> PathBuf {
-    let dir = t.path().join(PROFILE).join(".codex").join("hooks");
+/// `<tmp>\<profile>\.codex\hooks\dotfiles-codex.exe` のパス (ディレクトリまで作る)
+fn hook_path(t: &TempDir, profile: &str) -> PathBuf {
+    let dir = t.path().join(profile).join(".codex").join("hooks");
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("dotfiles-codex.exe");
+    dir.join("dotfiles-codex.exe")
+}
+
+/// `<tmp>\<profile>\.codex\hooks\dotfiles-codex.exe` に `src` を写す
+fn place_hook(t: &TempDir, profile: &str, src: &Path) -> PathBuf {
+    let exe = hook_path(t, profile);
     std::fs::copy(src, &exe).unwrap();
     exe
+}
+
+/// ワイルドカードとして読むと合う別のパスに、偽の exe と違うものを返す exe (この crate の exe。`codex-hook` に
+/// argv を出さない) を置く。起きると stdout か終了コードが合わなくなる
+fn place_decoy(t: &TempDir, decoy: Option<&str>) {
+    if let Some(name) = decoy {
+        place_hook(t, name, Path::new(env!("CARGO_BIN_EXE_dotfiles-win")));
+    }
 }
 
 #[test]
 fn powershell_passes_argv_stdin_and_exit_code_to_the_hook_exe() {
     let t = TempDir::new("codex-ps-argv");
     let fake = build_argv_echo(t.path());
-    let exe = place_hook(&t, &fake);
     let input = r#"{"tool_name":"Bash","tool_input":{"command":"echo 'é' $HOME %PATH%"}}"#;
     let stdin_hex: String = input.bytes().map(|b| format!("{b:02x}")).collect();
+    let shells = shells();
 
     let mut failures = Vec::new();
-    for shell in shells() {
-        for (_, guard) in REGISTRATIONS {
-            let command = hook_command(&exe, guard).unwrap();
-            let want = format!("arg:\"codex-hook\"\narg:\"{guard}\"\nstdin:{stdin_hex}\n");
-            for script in codex_scripts(&command) {
-                for code in [0, 2, 7] {
-                    let out = run_shell(
-                        &shell,
-                        &script,
-                        input.as_bytes(),
-                        &[("ARGV_ECHO_EXIT", &code.to_string())],
-                    );
-                    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-                    if stdout != want || out.status.code() != Some(code) {
-                        failures.push(format!(
-                            "{} -Command {script:?} (exit {code}):\n  status: {:?}\n  stdout: {stdout:?}\n  stderr: {}",
-                            shell.display(),
-                            out.status.code(),
-                            String::from_utf8_lossy(&out.stderr)
-                        ));
+    for (profile, decoy) in PROFILES {
+        let exe = place_hook(&t, profile, &fake);
+        place_decoy(&t, *decoy);
+        for shell in &shells {
+            for (_, guard) in REGISTRATIONS {
+                let command = hook_command(&exe, guard).unwrap();
+                let want = format!("arg:\"codex-hook\"\narg:\"{guard}\"\nstdin:{stdin_hex}\n");
+                for script in codex_scripts(&command) {
+                    for code in [0, 2, 7] {
+                        let out = run_shell(
+                            shell,
+                            &script,
+                            input.as_bytes(),
+                            &[("ARGV_ECHO_EXIT", &code.to_string())],
+                        );
+                        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+                        if stdout != want || out.status.code() != Some(code) {
+                            failures.push(format!(
+                                "{} -Command {script:?} (exit {code}):\n  status: {:?}\n  stdout: {stdout:?}\n  stderr: {}",
+                                shell.display(),
+                                out.status.code(),
+                                String::from_utf8_lossy(&out.stderr)
+                            ));
+                        }
                     }
                 }
             }
@@ -164,7 +191,11 @@ fn powershell_passes_argv_stdin_and_exit_code_to_the_hook_exe() {
 #[test]
 fn powershell_returns_the_real_hook_answer_unchanged() {
     let t = TempDir::new("codex-ps-real");
-    let exe = place_hook(&t, Path::new(env!("CARGO_BIN_EXE_dotfiles-win")));
+    let exe = place_hook(
+        &t,
+        PROFILES[0].0,
+        Path::new(env!("CARGO_BIN_EXE_dotfiles-win")),
+    );
     let input =
         br#"{"tool_name":"Bash","tool_input":{"command":"gh gist create a.txt"},"cwd":"C:\\"}"#;
 
@@ -206,23 +237,26 @@ fn powershell_returns_the_real_hook_answer_unchanged() {
 #[test]
 fn powershell_fails_when_the_hook_exe_does_not_start() {
     let t = TempDir::new("codex-ps-missing");
-    let dir = t.path().join(PROFILE).join(".codex").join("hooks");
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("dotfiles-codex.exe");
-    assert!(!exe.exists());
-
-    let command = hook_command(&exe, "docs-guard").unwrap();
+    let shells = shells();
     let mut failures = Vec::new();
-    for shell in shells() {
-        for script in codex_scripts(&command) {
-            let out = run_shell(&shell, &script, b"{}", &[]);
-            if out.status.code() != Some(1) {
-                failures.push(format!(
-                    "{} -Command {script:?}:\n  status: {:?}\n  stderr: {}",
-                    shell.display(),
-                    out.status.code(),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
+    for (profile, decoy) in PROFILES {
+        let exe = hook_path(&t, profile);
+        assert!(!exe.exists());
+        // `[a]` の exe が無いとき、ワイルドカードとして読んで `a` の exe を起こさない (起こすと、その exe の docs-guard が `{}` を通して 0 で返る)
+        place_decoy(&t, *decoy);
+        let command = hook_command(&exe, "docs-guard").unwrap();
+        for shell in &shells {
+            for script in codex_scripts(&command) {
+                let out = run_shell(shell, &script, b"{}", &[]);
+                if out.status.code() != Some(1) {
+                    failures.push(format!(
+                        "{} -Command {script:?}:\n  status: {:?}\n  stdout: {}\n  stderr: {}",
+                        shell.display(),
+                        out.status.code(),
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
             }
         }
     }

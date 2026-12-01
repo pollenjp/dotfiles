@@ -255,9 +255,9 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "winquote"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "623a75bd9208e5d5434d18bff86b4996873ac81085b617ca2bbb3a277df25458"
+checksum = "ace2e08cf8839d115f5547ed8a8f969e56579160fc6383d6c594e79e7e0dc070"
 
 [[package]]
 name = "zmij"
