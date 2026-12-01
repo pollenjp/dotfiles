@@ -696,13 +696,14 @@
                     inherit profileBin;
                   }
                 } ${profileBin} ${./scripts/bootstrap-claude-accounts.sh} ${
-                  # 既定に t3 を足したもの (T3 Code を入れるホスト。home/modules/claude.nix)
+                  # 既定に t3 を足したもの (T3 Code を入れるホスト。t3 は宣言で token にできない。home/modules/claude.nix)
                   pkgs.callPackage ./pkgs/claude-account {
                     defaults = [
                       "personal"
                       "work"
                       "t3"
                     ];
+                    blockedDefaults = [ "t3" ];
                     inherit profileBin;
                   }
                 } ${
@@ -714,6 +715,16 @@
                     ];
                     inherit profileBin;
                     bareToken = true;
+                  }
+                } ${
+                  # 既定の personal を token のアカウントにするホストのもの (dotfiles.claude.tokens.personal の宣言がある。home/modules/claude.nix)
+                  pkgs.callPackage ./pkgs/claude-account {
+                    defaults = [
+                      "personal"
+                      "work"
+                    ];
+                    inherit profileBin;
+                    tokenDefaults = [ "personal" ];
                   }
                 }
                 touch $out

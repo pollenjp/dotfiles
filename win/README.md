@@ -1380,6 +1380,8 @@ claude-account audit                      # 棚卸し (下)
   (PowerShell の `Get-Acl`。runner は ACL を書き換えない)
 - 宣言の無い token の置き場の宣言漏れは、`[claude.tokens.<名前>]` に足すよう出す。素の claude の `default.env` があれば宣言漏れ (Windows の素の
   claude は読まない)
+- 既定のアカウント (`personal`・`work`) は Windows では subscription のまま。宣言 (`[claude.tokens.personal]` など) を書くと、棚卸しが直すと出す (Linux は宣言した
+  既定のアカウントを token のアカウントにする。[`nix/README.md`「既定のアカウントを token で起こす」](../nix/README.md#既定のアカウントを-token-で起こす-personalwork))
 
 ```text
 claude-account audit: EXAMPLE-PC (Windows) (2026-11-28 21:00 JST・入れてから 330 日を超えたら回す)

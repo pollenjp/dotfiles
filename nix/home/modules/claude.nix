@@ -24,7 +24,8 @@
 #                                     claude-skills の棚卸しの skill が読む。下記)
 #   dotfiles.claude.tokens -> ~/.local/state/dotfiles/claude-tokens.json
 #                                     (どのアカウントにどの claude setup-token の token を置いたか。claude-account audit が読む。
-#                                     default (素の claude) を宣言すると、素の claude の wrapper も置く。下記)
+#                                     default (素の claude) を宣言すると、素の claude の wrapper も置く。既定のアカウント
+#                                     (personal・work) を宣言すると、そのアカウントを token のアカウントにする。下記)
 #   (op-reason-guard.sh が読む ~/.local/state/dotfiles/claude-op-reason.json は home/modules/op-reason.nix が書く)
 #   files/claude/footer-links.json -> ~/.local/state/dotfiles/claude-footer-links.json
 #                                     (settings.json の footerLinksRegexes に写す値。cc-page の規則の
@@ -124,6 +125,12 @@
 #     activate_aggressive は既定の false で、activate の後に前へ足した dir は前に残る)
 # に足す。wrapper は CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・bootstrap) 何もせずに本物の claude を
 # 起こす。dotfiles-private の docs/adr/123_claude_token_watch_* を参照。
+#
+# 既定のアカウント (personal・work) を宣言したホストでは、そのアカウントが token のアカウントになる (claude-<名前> が
+# ~/.config/claude-accounts/<名前>.env の token で起きる。~/.claude-<名前> は今までどおり dotfiles が作る)。claude-account の package に
+# tokenDefaults として渡し、launcher・list・check・set-token・audit が token として扱う。宣言の無いホストは今までどおり subscription
+# (/login)。t3 (T3 Code の Claude のアカウント) は宣言できない: T3 Code は claude-t3 の launcher を通らずに ~/.claude-t3 で Claude を起こす
+# ので、token が届かない (宣言すると assertions が止める)。dotfiles-private の docs/adr/136_default_account_token_* を参照。
 #
 # ## Claude Code を入れるホストだけ (dotfiles.claude.enable)
 #
@@ -231,13 +238,25 @@ let
   claudeAccount = pkgs.callPackage ../../pkgs/claude-account {
     defaults = accounts;
     profileBin = "${config.home.profileDirectory}/bin";
-    inherit bareToken bareBinRel;
+    inherit
+      tokenDefaults
+      blockedDefaults
+      bareToken
+      bareBinRel
+      ;
   };
 
   # claude の token の置き場の宣言 (tokens) から、claude-tokens.json の中身と、宣言を確かめる assertions を作る
   claudeTokens = import ../../lib/claude-tokens.nix { inherit lib; };
   # 素の claude (default) を宣言したか。宣言したホストでは、素の claude を token で起こす wrapper を置く
   bareToken = claudeTokens.hasBare cfg.tokens;
+  # 既定のアカウントのうち、宣言で token のアカウントにできないもの。T3 Code の t3 は、T3 Code が claude-t3 の launcher を通らずに
+  # ~/.claude-t3 で Claude を起こすので、token が届かない (宣言すると下の assertions が止める。claude-account の文も別の名前で足す手を出す)
+  blockedDefaults = builtins.filter (n: n == "t3") accounts;
+  # 既定のアカウントのうち、宣言したもの。このホストでは token のアカウントにする
+  tokenDefaults = builtins.filter (
+    n: !(builtins.elem n blockedDefaults) && claudeTokens.declares cfg.tokens n
+  ) accounts;
   # wrapper を置く dir (家からの相対。claude-account の script も同じ値で wrapper を見分ける)
   bareBinRel = ".local/share/claude-account/bin";
   # 対話のシェルで PATH の頭に置き直す行 (mise activate の後)
@@ -303,7 +322,18 @@ lib.mkMerge [
       }
     ]
     # tokens の名前・label・item の形 (値を書けないように。止めるときの文に書いた字を出さない)
-    ++ claudeTokens.assertions cfg.tokens;
+    ++ claudeTokens.assertions cfg.tokens
+    # T3 Code のホストの t3 は token のアカウントにできない (上の tokenDefaults)
+    ++ [
+      {
+        assertion = !(builtins.any (claudeTokens.declares cfg.tokens) blockedDefaults);
+        message = ''
+          claude.nix: dotfiles.claude.tokens.t3 は宣言できません。T3 Code を入れるホストの t3 は T3 Code の Claude のアカウント (~/.claude-t3) で、
+          T3 Code は claude-t3 の launcher を通らずに Claude を起こすので、token が届きません。token で動かすアカウントは、別の名前で
+          claude-account add <名前> --mode token を打って足し、その名前を宣言してください。
+        '';
+      }
+    ];
 
     home.packages = [
       claudeAccount

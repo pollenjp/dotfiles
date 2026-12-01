@@ -4,12 +4,14 @@
 # claude-account / claude-<名前> / claude: Claude Code のアカウントを足す・消す・確かめる・棚卸しする管理のコマンドと、そのアカウントで
 # Claude Code を起こす launcher と、素の claude を token で起こす wrapper を兼ねる 1 本の script。nix/pkgs/claude-account が包み、呼ばれた
 # 名前 ($0) で振り分ける: claude-account なら管理のコマンド、claude-<名前> なら launcher、claude なら素の claude の wrapper。設計は
-# dotfiles-private の docs/adr/082_claude_token_accounts_* と docs/adr/123_claude_token_watch_*、使い方は nix/README.md の「Claude Code の
-# アカウントを分ける」「claude の token の置き場を宣言する」。
+# dotfiles-private の docs/adr/082_claude_token_accounts_*・docs/adr/123_claude_token_watch_*・docs/adr/136_default_account_token_*、
+# 使い方は nix/README.md の「Claude Code のアカウントを分ける」「claude の token の置き場を宣言する」。
 #
 # ## アカウント
 #
-#   既定 (Nix が埋める defaults。今は personal・work)   subscription。dotfiles (package の link と bootstrap) が作る
+#   既定 (Nix が埋める defaults。今は personal・work)   subscription。dotfiles (package の link と bootstrap) が作る。ただし宣言
+#                                                     (dotfiles.claude.tokens.<名前>) のある既定のアカウント (Nix が埋める
+#                                                     tokenDefaults) は、このホストでは token
 #   登録 (claude-account add で足す)                   subscription か token。~/.config/claude-accounts/accounts.json に書く
 #   素の claude (名前 default)                         ~/.claude。宣言 (dotfiles.claude.tokens.default) のあるホストでは token、無ければ
 #                                                     今のまま /login の資格情報 (~/.claude/.credentials.json)
@@ -58,6 +60,10 @@
 set +x +a
 
 defaults=(@defaults@)
+# 既定のアカウントのうち、このホストで token で起こすもの (dotfiles.claude.tokens.<名前> の宣言がある。home/modules/claude.nix が埋める)
+token_defaults=(@tokenDefaults@)
+# 既定のアカウントのうち、宣言で token にできないもの (T3 Code の t3。launcher を通らずに Claude を起こされる。claude.nix が宣言を止める)
+blocked_defaults=(@blockedDefaults@)
 profile_bin='@profileBin@'
 pjp_op_env='@pjpOpEnv@/bin/pjp-op-env'
 cu='@coreutils@/bin'
@@ -102,7 +108,7 @@ usage() {
     '  audit                                  token の置き場の宣言と、このホストの token・入れた時刻を値を見ずに並べ、判定を出す' \
     '  help token [<名前>]                    token をこのマシンとほかのマシンに置く手順' \
     '' \
-    "既定のアカウント: ${defaults[*]} (dotfiles が作る)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。" \
+    "既定のアカウント: ${defaults[*]} (dotfiles が作る。subscription で、ホストの宣言 dotfiles.claude.tokens.<名前> のあるものは token)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。" \
     '素の claude (~/.claude) は名前 default で扱う (check default。token は宣言 dotfiles.claude.tokens.default のあるホストだけ)。' \
     '使い方の詳細は dotfiles の nix/README.md「Claude Code のアカウントを分ける」「claude の token の置き場を宣言する」。'
 }
@@ -113,6 +119,10 @@ token_help() {
   local n=${1:-<名前>}
   if [[ ${n} == "${bare_name}" ]]; then
     bare_token_help
+    return 0
+  fi
+  if is_default "${n}"; then
+    default_token_help "${n}"
     return 0
   fi
   printf '%s\n' \
@@ -156,6 +166,38 @@ bare_token_help() {
     "    見えない入力で token を貼る (~/.config/claude-accounts/${bare_name}.env に権限 600 で書き、入れた時刻を控える)" \
     "  1Password から移すなら: op read '<参照>' | claude-account set-token ${bare_name}" \
     "  置けたかは claude-account check ${bare_name} (0 なら使える。値は出さない)"
+}
+
+# 既定のアカウント ($1。personal・work) に token を置く手順。token で起きるのは、ホストの宣言 dotfiles.claude.tokens.<名前> のあるホストだけ
+default_token_help() {
+  local n=$1 here
+  if is_blocked_default "${n}"; then
+    printf '%s\n' \
+      "既定のアカウント claude-${n} (~/.claude-${n}) に token を置く手順" \
+      "" \
+      "このホストの claude-${n} は token のアカウントにできない。$(default_token_way "${n}")。"
+    return 0
+  fi
+  if is_token_default "${n}"; then
+    here="このホストは宣言があるので token で起きる"
+  else
+    here="このホストには宣言が無いので /login で起きる"
+  fi
+  printf '%s\n' \
+    "既定のアカウント claude-${n} (~/.claude-${n}) に token を置く手順" \
+    "" \
+    "既定のアカウントが token で起きるのは、ホストの宣言に dotfiles.claude.tokens.${n} を書いて switch したホストだけ" \
+    "(宣言の無いホストの claude-${n} は /login で使う。${here})。アカウントは dotfiles が作るので、add は要らない。" \
+    "" \
+    "token を出す (ブラウザのある端末で。claude-${n} で使う Claude のアカウントで承認する):" \
+    "  claude setup-token" \
+    "    出た token は画面に出るだけで保存されないので、1Password にも入れておく" \
+    "" \
+    "宣言したホストの端末 (ssh か herdr-app の端末。Claude Code の ! は使わない) で:" \
+    "  claude-account set-token ${n}" \
+    "    見えない入力で token を貼る (~/.config/claude-accounts/${n}.env に権限 600 で書き、入れた時刻を控える)" \
+    "  1Password から移すなら: op read '<参照>' | claude-account set-token ${n}" \
+    "  置けたかは claude-account check ${n} (0 なら使える。値は出さない)"
 }
 
 # 使い方の誤り: わけと使い方を stderr に出して 2 で終わる
@@ -206,6 +248,37 @@ is_default() {
     fi
   done
   return 1
+}
+
+# 既定のアカウント $1 を、このホストでは token で起こすか (宣言 dotfiles.claude.tokens.<名前> がある)
+is_token_default() {
+  local d
+  for d in "${token_defaults[@]}"; do
+    if [[ ${d} == "$1" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# 既定のアカウント $1 が、宣言で token にできないものか (T3 Code の t3)
+is_blocked_default() {
+  local d
+  for d in "${blocked_defaults[@]}"; do
+    if [[ ${d} == "$1" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# 既定のアカウント $1 を token で動かす手 (文に添える 1 文。終わりの「。」は付けない)。宣言で token にできないものは、別の名前で足す手
+default_token_way() {
+  if is_blocked_default "$1"; then
+    printf '%s' "token で動かすなら、別の名前で claude-account add <名前> --mode token を打って足し、その名前を宣言する (このホストの $1 は launcher を通らずに Claude を起こされるので、宣言で token にできない)"
+  else
+    printf '%s' "token で起こすなら、ホストの宣言に dotfiles.claude.tokens.$1 を書いて switch する"
+  fi
 }
 
 # この script の実体 (素の claude の wrapper と本物の claude を見分ける)
@@ -297,12 +370,16 @@ registry_put() {
   "${cu}/mv" -fT -- "${tmp}" "${registry}"
 }
 
-# $1 の種類を mode に、元 (既定・登録) を origin に入れる。知らない名前なら mode は空。登録の一覧が読めなければ 1
+# $1 の種類を mode に、元 (既定・登録) を origin に入れる。知らない名前なら mode は空。登録の一覧が読めなければ 1。既定は、宣言のある
+# もの (token_defaults) が token で、ほかは subscription
 lookup() {
   local m
   mode="" origin=""
   if is_default "$1"; then
     mode=subscription origin=既定
+    if is_token_default "$1"; then
+      mode=token
+    fi
     return 0
   fi
   m=$(registry_mode "$1") || return 1
@@ -526,6 +603,16 @@ guidance() {
       "  token を使わずに本物の claude を起こすなら (/login の資格情報): mise which claude が出すパスを直に打つ。"
     return 0
   fi
+  if is_default "${name}"; then
+    err "${cmd}: token がありません ($4)。" \
+      "  このホストの ${cmd} は、宣言 (dotfiles.claude.tokens.${name}) により claude setup-token で出した token (1 年有効) で起きます。初めに 1 回だけ:" \
+      "    1. ブラウザのある端末で claude setup-token を打ち、${cmd} で使う Claude のアカウントで承認して token を出す" \
+      "       (Claude Code の会話の中では打たない。token は画面に出るだけで、どこにも保存されない)" \
+      "    2. このマシンの端末で claude-account set-token ${name} を打ち、token を貼る (見えない入力。${f} に権限 600 で書く)" \
+      "    3. token は 1Password にも入れておく (このマシンから消したときに入れ直せる)" \
+      "  /login で起こすなら、ホストの宣言から dotfiles.claude.tokens.${name} を外して switch する。"
+    return 0
+  fi
   err "${cmd}: token がありません ($4)。" \
     "  ${cmd} は claude setup-token で出した token (1 年有効) で Claude Code を起こします。初めに 1 回だけ:" \
     "    1. 自分の端末で claude setup-token を打ち、ブラウザで承認して token を出す" \
@@ -549,7 +636,8 @@ token_state() {
   case ${tok_state} in
     missing | noline | empty)
       st_short="token が無い"
-      if [[ ${name} == "${bare_name}" ]]; then
+      # 宣言で token にしたもの (素の claude と既定のアカウント) は、ブラウザの無いホストでも使う
+      if [[ ${name} == "${bare_name}" ]] || is_default "${name}"; then
         st_fix="${cmd}: token がありません。ブラウザのある端末で claude setup-token を打って token を出し、${w} の端末で claude-account set-token ${name} で入れる。"
       else
         st_fix="${cmd}: token がありません。${w} の端末で claude setup-token を打って token を出し、claude-account set-token ${name} で入れる。"
@@ -681,7 +769,11 @@ cmd_add() {
     return 2
   fi
   if is_default "${name}"; then
-    err "claude-account: ${name} は既定のアカウントです (dotfiles が作るので、足さなくてよい)。"
+    if is_token_default "${name}"; then
+      err "claude-account: ${name} は既定のアカウントです (dotfiles が作るので、足さなくてよい。このホストでは宣言 dotfiles.claude.tokens.${name} により token のアカウントで、token は claude-account set-token ${name} で入れる)。"
+    else
+      err "claude-account: ${name} は既定のアカウントです (dotfiles が作るので、足さなくてよい。$(default_token_way "${name}"))。"
+    fi
     return 2
   fi
   cur=$(registry_mode "${name}") || return 1
@@ -762,7 +854,12 @@ cmd_set_token() {
       return 2
     fi
     if [[ ${mode} != token ]]; then
-      err "claude-account: claude-${name} は subscription のアカウントで、token は使いません (claude-${name} を起こして /login する)。"
+      if [[ ${origin} == 既定 ]]; then
+        err "claude-account: claude-${name} はこのホストでは subscription のアカウントで、token は使いません (claude-${name} を起こして /login する)。" \
+          "  $(default_token_way "${name}")。"
+      else
+        err "claude-account: claude-${name} は subscription のアカウントで、token は使いません (claude-${name} を起こして /login する)。"
+      fi
       return 2
     fi
     label="claude-${name}"
@@ -931,7 +1028,11 @@ cmd_remove() {
     # 前に add で登録してから dotfiles が既定に足した名前 (t3) は、登録と add の張った link だけを外す (~/.claude-<名前> は既定の
     # アカウントのものなので、--purge でも消さない)
     if [[ -z ${cur} ]]; then
-      err "claude-account: ${name} は既定のアカウントなので消せません (dotfiles が作る)。"
+      if is_token_default "${name}"; then
+        err "claude-account: ${name} は既定のアカウントなので消せません (dotfiles が作る。token をやめるなら、ホストの宣言 dotfiles.claude.tokens.${name} を外して switch し、$(shown "${conf_dir}/${name}.env") を消す)。"
+      else
+        err "claude-account: ${name} は既定のアカウントなので消せません (dotfiles が作る)。"
+      fi
       return 2
     fi
     link="${bin_dir}/claude-${name}"
@@ -1147,7 +1248,13 @@ cmd_audit() {
     else
       reg_mode=$(registry_mode "${name}" 2>/dev/null) || reg_mode=""
       if is_default "${name}"; then
-        fix_reason="既定のアカウント (subscription。dotfiles が作る) で、token を置かない (宣言から外すか、別の名前で claude-account add <名前> --mode token を打って宣言し直す)"
+        # 既定のアカウントは dotfiles が作り、宣言のあるものは token (登録は見ない)。宣言があるのに token にしていないのは、宣言と
+        # この script が別の世代のとき
+        if ((declared)) && is_blocked_default "${name}"; then
+          fix_reason="既定のアカウント ${name} の宣言があるが、このホストでは token のアカウントにできない (宣言から外す。$(default_token_way "${name}"))"
+        elif ((declared)) && ! is_token_default "${name}"; then
+          fix_reason="既定のアカウント ${name} の宣言があるのに、このホストの claude-account は subscription として扱っている (宣言の後に switch していない。~/dotfiles/setup --update)"
+        fi
       elif [[ -z ${reg_mode} ]]; then
         missing_setup="登録が無い (claude-account add ${name} --mode token を打ってから claude-account set-token ${name})"
       elif [[ ${reg_mode} == subscription ]]; then
@@ -1169,7 +1276,7 @@ cmd_audit() {
     fi
     case ${tok_state} in
       missing | noline | empty)
-        if [[ ${name} == "${bare_name}" ]]; then
+        if [[ ${name} == "${bare_name}" ]] || is_default "${name}"; then
           token_reason="token が無い (ブラウザのある端末で claude setup-token を打ち、このホストで claude-account set-token ${name} で入れる)"
         else
           token_reason="token が無い (claude setup-token で出し、このホストで claude-account set-token ${name} で入れる)"
@@ -1218,14 +1325,27 @@ cmd_audit() {
     # 判定 (入れる > 直す > 回す > ok。宣言の無いものは宣言漏れ)
     if ((declared == 0)); then
       verdict=宣言漏れ
+      # 宣言の無い既定のアカウントの token のファイルは、このホストの claude-account が token を読まず set-token も断るので、入れる・回す
+      # 手を出さない
+      unread=0
       if [[ ${name} == "${bare_name}" ]]; then
         reasons+=("宣言 (dotfiles.claude.tokens.${bare_name}) が無いのに、素の claude の token のファイルがある (素の claude は読まない。使うなら宣言に足し、要らなければ消す)")
+      elif is_default "${name}" && [[ ${tok_state} != missing ]]; then
+        # 既定のアカウントは remove で消せないので、ファイルを消す手を出す
+        reasons+=("宣言 (dotfiles.claude.tokens.${name}) が無いのに、既定のアカウント ${name} の token のファイルがある (このホストの claude-${name} は token を読まない。要らなければ $(shown "${conf_dir}/${name}.env") を消す。$(default_token_way "${name}"))")
+        if ! is_token_default "${name}"; then
+          unread=1
+        fi
       else
         reasons+=("宣言 (dotfiles.claude.tokens.${name}) が無い token の置き場 (回す対象から漏れている。宣言に足すか、要らなければ claude-account remove ${name} --purge)")
       fi
-      [[ -z ${token_reason} ]] || reasons+=("${token_reason}")
+      if ((unread == 0)); then
+        [[ -z ${token_reason} ]] || reasons+=("${token_reason}")
+      fi
       [[ -z ${fix_reason} ]] || reasons+=("${fix_reason}")
-      [[ -z ${rotate_reason} ]] || reasons+=("${rotate_reason}")
+      if ((unread == 0)); then
+        [[ -z ${rotate_reason} ]] || reasons+=("${rotate_reason}")
+      fi
     elif [[ -n ${missing_setup} || -n ${token_reason} ]]; then
       verdict=入れる
       if [[ -n ${missing_setup} ]]; then

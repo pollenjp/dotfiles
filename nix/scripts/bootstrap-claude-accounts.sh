@@ -499,5 +499,5 @@ if [[ ${warned} -eq 1 ]]; then
   echo "!! の行を確認してください。" >&2
 fi
 echo "claude-<名前> で起動し、初回は /login でそのアカウントにログインします。"
-echo "token のアカウント (claude-account add <名前> --mode token) は /login せず、claude-account set-token <名前> で token を入れます。"
+echo "token のアカウント (claude-account add <名前> --mode token で足したものと、ホストの宣言 dotfiles.claude.tokens.<名前> で token にした既定のアカウント) は /login せず、claude-account set-token <名前> で token を入れます。"
 echo "確認: claude-account list  /  ls -l ~/.claude-<名前>  /  各セッションの /status"
