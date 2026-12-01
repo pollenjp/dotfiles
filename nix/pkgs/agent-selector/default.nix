@@ -16,7 +16,7 @@
 # (fish・bash は shell/ の 2 つで、home には modules/agent-selector.nix が置く。PowerShell は win/powershell/dotfiles.ps1) が --emit-line <一時ファイル> を付けて呼び、
 # selector は起こさずに組み立てた 1 行 (unix は bash・fish、Windows は PowerShell の書き方。src/quote.rs) を書いて 0 で終わる。
 # function はその行を history に入れてから eval (PowerShell は Invoke-Expression) で打つ。設計は dotfiles-private の
-# docs/adr/ (ADR 132 の後続)。
+# docs/adr/137_agent_selector_shell_history_* (ADR 132 の後続)。
 #
 #   claude: アカウント → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control
 #   agy:    コマンド (agy-git / agy) → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control

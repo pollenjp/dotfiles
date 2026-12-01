@@ -5138,7 +5138,7 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 
 単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
 Windows の PowerShell にも同じ短縮形・別名があり、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
-設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。
+設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。
 
 ```sh
 agent-selector <claude|agy|codex> [EXTRA_ARGS...]
@@ -5178,7 +5178,7 @@ $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
   - bash は `history -s` で、呼んだ行（`c` など）を選んだ行に置き換える。改行を含む行は history に入れずに打つ（`HISTTIMEFORMAT` の無い bash は HISTFILE に書くときに行で割り、次の bash で別の項目になる）。そのときは呼んだ行が残る
   - やめた（Esc・Ctrl+C。130）・端末でないなど selector が 0 で終わらなければ、何も打たず history にも入れない（終了コードは selector のもの）。打ったときの終了コードは打ったコマンドのもの
   - 非対話の shell（script・`bash -c`・`fish -c`）と fish 4.0 より前（`history append` が無い）では function は selector を直に呼び、今どおり selector が起こす。1 行に書き表せない引数（UTF-8 でない字）があるときも、selector が history に入れずに起こす
-  - 設計は dotfiles-private の ADR 132 の後続（`docs/adr/` の agent-selector の history の ADR）
+  - 設計は dotfiles-private の ADR 137（`docs/adr/137_agent_selector_shell_history_*`。ADR 132 の後続）
 - 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`。1 行を本物の bash・fish に読ませる `tests/shell_line.rs` もこの中）と、shell の function の `nix/tests/agent-selector-history.test.sh`（`agent-selector-history-test`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
 
 ### private な skill 置き場 (claude-skills)

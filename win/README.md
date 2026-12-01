@@ -1450,7 +1450,7 @@ x                                              # codex (codex-selector も同じ
   - やめた (Esc・Ctrl+C。130)・端末でないなど selector が 0 で終わらなければ、何も打たず history にも入れない (`$LASTEXITCODE` は selector のもの)
   - PSReadLine を読み込んでいない PowerShell (script・CI) と、外のコマンドへ引数を Legacy の形で渡す PowerShell (Windows PowerShell 5.1・7.3 より前・`$PSNativeCommandArgumentPassing` が `Legacy`) では、function は `agent-selector.exe` を直に呼び、今どおり selector が起こす (Legacy では 1 行の中の `"` が消え、打ち直すと selector が渡したのと違う引数になる)。1 行に書き表せない引数 (`--%` など) があるときも、selector が history に入れずに起こす
   - 1 行の最初の語 (`claude-<名前>` など) は PowerShell が PATH (と PATHEXT) で引く。同じ名前の `.ps1`・`.cmd` が PATH の前の方にあると、selector が選んだ `.exe` でなくそちらが起きる (手で打ったときと同じ)
-  - fish・bash の同じ function は nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」。試験は `win/powershell/dotfiles.Tests.ps1` (偽の selector で分岐を見る) と、crate の `tests/shell_line.rs` (1 行を本物の pwsh に読ませる。CI の win-runner が windows-latest で流す)
+  - fish・bash の同じ function は nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」。試験は `win/powershell/dotfiles.Tests.ps1` (偽の selector で分岐を見る) と、crate の `tests/shell_line.rs` (1 行を本物の pwsh に読ませる。CI の win-runner が windows-latest で流す)。設計は dotfiles-private の ADR 137 (`docs/adr/137_agent_selector_shell_history_*`)
 - `selector` は claude のアカウント名に使えない (`claude-account add selector` は断る)
 
 ### git の設定
