@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# .github/scripts/bin-release-publish.sh (pjp-tools・agent-selector) と .github/scripts/win-runner-publish.sh の振る舞いを、
+# .github/scripts/bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull) と .github/scripts/win-runner-publish.sh の振る舞いを、
 # 偽の gh と仮の dist ファイルで確かめる。
 #
 #   bash nix/tests/release-publish.test.sh [<repo root のパス>]
@@ -11,7 +11,7 @@
 #
 # ## 確かめること
 #
-#   bin-release-publish.sh (pjp-tools・agent-selector) と win-runner-publish.sh について:
+#   bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull) と win-runner-publish.sh について:
 #   - 引数・環境変数: 必須引数が欠ける・--key が 40 桁 16 進でない・GH_REPO が無い・未知の --id のときは gh を呼ばずに exit 2
 #   - --state: Release が無いと none、draft なら draft、公開済みなら published を出して exit 0。別のエラーは exit 1
 #   - --dry-run: 何も書かず (POST・create・delete を呼ばず)、none では公開時点の main の HEAD を親にする旨とビルド元 commit・asset 名を出し、
@@ -721,6 +721,17 @@ run_suite "bin-release-publish.sh (agent-selector)" \
   --entry-exe "agent-selector.exe" \
   --readme-section "agent-selector (c / cs / a / x)" \
   --commit-label "agent-selector の exe"
+
+run_suite "bin-release-publish.sh (pjp-ghq-pull)" \
+  "${bin_publish}" \
+  "pjp-ghq-pull-" \
+  "pjp-ghq-pull-windows-x86_64.zip" \
+  "agent-selector-" \
+  --id pjp-ghq-pull \
+  --summary "pjp-ghq-pull (nix/pkgs/pjp-ghq-pull) の Windows の exe (pjp-ghq-pull.exe を root に入れた zip)" \
+  --entry-exe "pjp-ghq-pull.exe" \
+  --readme-section "pjp-ghq-pull (ghq の repo をまとめて最新にする)" \
+  --commit-label "pjp-ghq-pull の exe"
 
 echo "== bin-release-publish.sh (id 検証) =="
 new_case "agent-selector-windows-x86_64.zip"

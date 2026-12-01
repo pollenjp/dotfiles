@@ -610,7 +610,7 @@ nix flake update dotfiles-private --flake ~/dotfiles   # dotfiles-private の ni
 ### Cargo.lock の既知の脆弱性 (osv-scanner)
 
 dotfiles が build する Rust の道具は、どれも git が追う `Cargo.lock` に書いた版で作る（Windows の runner と runner の手順
-`agent-selector` は cargo の `--locked`、Linux の `pjp-ghq-pull` と `agent-selector` は Nix の `cargoLock.lockFile`）。crate の版は
+`agent-selector`・`pjp-ghq-pull` は cargo の `--locked`、Linux の `pjp-ghq-pull` と `agent-selector` は Nix の `cargoLock.lockFile`）。crate の版は
 公開から 7 日以上たったものに限る（cargo には猶予の設定が無い。[pjp-ghq-pull](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)・
 [`win/README.md`「runner を直すとき」](../win/README.md#runner-を直すとき)）ので、flake.lock と同じく、届け出の済んだ脆弱性のある版を
 lock に持ち続けることがある。それを照らすのが [`check-cargo-lock-vulns.sh`](./scripts/check-cargo-lock-vulns.sh) で、git が追う
@@ -2279,6 +2279,8 @@ ssh-agent に触れずに取れる。
 
 `pjp-ghq-pull` は、ghq の repo を org（`host/owner`）・repo 単位の木で選び、選んだ repo の既定 branch を
 `fetch --prune` と fast-forward で最新にする TUI（実体は `nix/pkgs/pjp-ghq-pull/`。Rust。全ホストの PATH に入る）。
+Windows でも同じ crate を、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の
+「[pjp-ghq-pull (ghq の repo をまとめて最新にする)](../win/README.md#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)」）。
 そのまま進められない repo は確認待ちに回し、答えを待つ間もほかの repo は並列（既定 8 本）で進める。端末で起こす
 （端末でなければ何もせずに止まる）。
 
@@ -2366,18 +2368,21 @@ gitViaGh（`dotfiles.agents.gitViaGh.enable`。[前述](#fetch-系を-gh-の資�
 
 - push・stash（`merge.autoStash` の設定があっても）・reset・branch の削除はしない。選んでいない repo と、既定 branch
   以外の branch（問いで選んだときを除く。`rebase.updateRefs` の設定があっても）は触らない
-- git は端末から切り離して（新しい session・stdin なし・`GIT_TERMINAL_PROMPT=0`）呼び、パスワードの入力待ちを失敗に
-  する。`core.sshCommand` などのユーザーの設定はそのまま効く
+- git は端末から切り離して（新しい session（Windows は窓の無い別の console）・stdin なし・`GIT_TERMINAL_PROMPT=0`）呼び、
+  パスワードの入力待ちを失敗にする。`core.sshCommand` などのユーザーの設定はそのまま効く
+- fetch が時間切れになると、git を孫（ssh・git-remote-https など）ごと止める。Linux・macOS は process group に SIGTERM（2 秒で
+  終わらなければ SIGKILL）、Windows は git を入れた Job Object ごと止める（穏やかに止める手が無いので、git が lock を消す間は無い）
 - 1 つの repo に git を 2 本同時に流さない。merge commit を作るのは m を選んだときだけ（commit の署名の設定があれば
   1Password の承認が出るので、m と r には時間切れを付けない）
 
-対象の外: push・submodule・LFS・ghq の外の repo（herdr の worktree など）・端末の無い所（cron・Claude の Bash）・
-Windows のネイティブ（WSL と macOS は対象）。
+対象の外: push・submodule・LFS・ghq の外の repo（herdr の worktree など）・端末の無い所（cron・Claude の Bash）。
+WSL・macOS・Windows のネイティブ（PowerShell。上の win/README.md の節）が対象。
 
 **試すときは `~/ghq` に向けない**（fetch と merge で checkout が変わる）。一時ディレクトリに bare の remote と clone を
 作り、`--root` でその ghq root を指す。テストは `nix/pkgs/pjp-ghq-pull/tests/`（何を確かめるかは各ファイルの先頭）に
 あり、flake の checks の `pjp-ghq-pull-test`（package の build の中の `cargo test`。全 system）と `pjp-ghq-pull-lint`
-（`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`。Linux だけ）が流す。直すときの道具は
+（`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`。Linux だけ）が流す。Windows の clippy と test は CI の
+`win-runner`（windows-latest。偽のコマンドは Git for Windows の sh で起こす。偽の `git` を置くテストだけは Unix だけ）が流す。直すときの道具は
 `nix/pkgs/pjp-ghq-pull` の中で `nix develop ../..#pjp-ghq-pull`（cargo・rustc・clippy・rustfmt・git・ghq）。
 crate の版は公開から 7 日以上経ったものに限る（cargo には猶予の設定が無いので、`Cargo.lock` を作り直したら
 crates.io の公開日時を見て、新しすぎる版は `cargo update -p <名前> --precise <前の版>` で下げる）。`Cargo.lock` の版に届け出の済んだ

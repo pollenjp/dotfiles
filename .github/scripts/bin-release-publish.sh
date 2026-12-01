@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/pkgs/<tool> (pjp-tools・agent-selector・将来の pjp-ghq-pull 等) の Windows の exe の zip を、
+# nix/pkgs/<tool> (pjp-tools・agent-selector・pjp-ghq-pull 等) の Windows の exe の zip を、
 # key (git rev-parse HEAD:<tree_path>) ごとの GitHub の Release (第 1 段 Pre-release) に置く共通スクリプト。
 # .github/release-artifacts.json のエントリ (--id <id>) から tree_path・tag_prefix・asset・sha256 を引く。
 # .github/workflows/<tool>-release.yml の公開の job (--publish) と、PR の dry-run (--dry-run) が流す

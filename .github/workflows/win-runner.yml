@@ -27,7 +27,8 @@ name: win-runner
 # (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh。pin-updates を Linux の CI で突き合わせ、本物の releases.json・見送りの一覧でも流す)・
 # agent-selector の crate (nix/pkgs/agent-selector。runner の手順 agent-selector が Windows で作る。Windows の既定のアカウントと使えない名前を
 # 突き合わせる。crate 自身の clippy と test も Windows でここが流す。Linux は nix の checks の agent-selector-test・agent-selector-lint) を
-# 読むので、それらを変えた PR でも流す。
+# 読むので、それらを変えた PR でも流す。pjp-ghq-pull の crate (nix/pkgs/pjp-ghq-pull。runner の手順 pjp-ghq-pull が Release から置く) の
+# clippy と test も Windows でここが流す (Linux は nix の checks の pjp-ghq-pull-test・pjp-ghq-pull-lint)。
 on:
   push:
     branches: [main]
@@ -66,6 +67,7 @@ on:
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
+      - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
       - ".github/workflows/win-runner.yml"
   pull_request:
@@ -104,6 +106,7 @@ on:
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
+      - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
       - ".github/workflows/win-runner.yml"
   workflow_dispatch:
@@ -172,3 +175,30 @@ jobs:
       - name: agent-selector (test)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test --locked --no-fail-fast --manifest-path ../../nix/pkgs/agent-selector/Cargo.toml
+
+      # pjp-ghq-pull (nix/pkgs/pjp-ghq-pull) も、Release の exe と同じ版の toolchain (この dir の rust-toolchain.toml。crate の
+      # rust-toolchain.toml と同じ版) で Windows で確かめる (Job Object で時間切れの git を孫ごと止める・PATH の .exe / .cmd の探し方・
+      # 偽のコマンドを Git for Windows の sh で起こすテスト)。テストが一時の root で本物の ghq を流すので、Windows の runner が入れるのと
+      # 同じ版 (win/ghq/Install-Ghq.ps1 の既定) の公式の zip を sha256 を確かめて PATH に足す
+      - name: ghq (pjp-ghq-pull のテスト)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'ghq_windows_amd64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/x-motemen/ghq/releases/download/v1.12.0/ghq_windows_amd64.zip' -OutFile $zip -UseBasicParsing
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($hash -ne '1525c69728ced46ccf7ed364c8daf7ea12b25b3ee63881e6da0e8584c8ca3159') { throw "ghq の zip の sha256 が違う: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'ghq'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'ghq.exe' | Select-Object -First 1
+          if ($null -eq $exe) { throw 'zip に ghq.exe が無い' }
+          & $exe.FullName --version
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: pjp-ghq-pull (clippy)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo clippy --locked --all-targets --manifest-path ../../nix/pkgs/pjp-ghq-pull/Cargo.toml -- -D warnings
+
+      - name: pjp-ghq-pull (test)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked --no-fail-fast --manifest-path ../../nix/pkgs/pjp-ghq-pull/Cargo.toml
