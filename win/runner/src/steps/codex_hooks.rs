@@ -39,20 +39,57 @@ pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("hooks.json")
 }
 
-/// hooks.json に書くコマンド文字列 (`cmd.exe /d /c "<exe>" codex-hook <guard>`) を組み立てる。
+/// hooks.json に書くコマンド文字列を組み立てる:
+/// `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; …; exit 1` (winquote の `powershell::join` の形に `EXIT_SUFFIX` を足す)。
 ///
-/// Windows の Codex CLI は hook の command を PowerShell に渡す。頭が引用符付きのパス (`"<exe>" codex-hook …`) だと
-/// PowerShell はそれを文字列の値と読み、続く `codex-hook` で ParserError になって exe が起きない。`& "<exe>" …` は
-/// PowerShell では通るが cmd.exe では構文エラーになる。頭を `cmd.exe /d /c` にすると、PowerShell から打っても
-/// cmd.exe から打っても exe が起きる (`/d` は cmd の AutoRun を読まない)。
-pub fn hook_command(exe: &Path, guard: &str) -> String {
-    format!("cmd.exe /d /c \"{}\" codex-hook {guard}", exe.display())
+/// Windows の Codex CLI は hook の command を、ユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に
+/// `-NoProfile -Command <command>` で渡す (Codex の `codex-rs/core/src/shell.rs` の `derive_exec_args` と
+/// `codex-rs/hooks/src/engine/command_runner.rs` の `build_command`)。前の形のうち `"<exe>" codex-hook …` は
+/// PowerShell が頭の引用符つきのパスを文字列の値と読んで ParserError になり、`cmd.exe /d /c "<exe>" codex-hook …` は
+/// プロファイルのパスの `% ! & ^` や `/c` の後ろの引用符の外し方で壊れる。winquote は呼び出し演算子 `&` と一重引用符
+/// (PowerShell が何も展開しない) で組み、ASCII でない字は `$('…'+[char]0x…)` の形にする (5.1 が BOM の無い文字列を
+/// ANSI の code page で読んでも崩れない)。組めないパス (NUL を含むなど) は `Err` で断る。
+///
+/// 後ろの `; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` (`EXIT_SUFFIX`) は、Codex の source が
+/// 2026-11-25 から `-Command` の後ろに足すのと同じ形 (それより前の版は足さない)。`-Command` で起こされた PowerShell は exe が
+/// 0 以外で終わると終了コードを 1 に潰すので、exe の終了コードをそのまま返す。exe が起きない (パスが無いなど) ときは
+/// `$LASTEXITCODE` が空のままなので、`exit $LASTEXITCODE` だけだと 0 (hook が通った) になる。この形なら 1 で返り、Codex は
+/// hook の失敗として扱う。
+pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
+    let program = exe.to_str().ok_or_else(|| {
+        format!(
+            "hook の口のパス {} が UTF-8 でないので、hooks.json の command に書けない",
+            exe.display()
+        )
+    })?;
+    let code = winquote::powershell::join(program, ["codex-hook", guard]).map_err(|e| {
+        format!(
+            "hook の口のパス {program} と引数 (codex-hook {guard}) を、PowerShell の command に組めない (winquote が断った: {e})"
+        )
+    })?;
+    Ok(format!("{code}{EXIT_SUFFIX}"))
 }
 
-/// dotfiles の登録か。古い形 (`"<exe>" codex-hook <guard>`) も、今の形 (`cmd.exe /d /c "<exe>" codex-hook <guard>`) も
-/// `dotfiles-codex.exe" codex-hook ` を含むので、どちらも dotfiles の登録と認めて apply で今の形に置き換える。
+/// hook の command の後ろに足す、exe の終了コードを返す行 (`hook_command` の説明)
+pub const EXIT_SUFFIX: &str =
+    "; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
+
+/// dotfiles の登録か。runner が書いてきた 3 つの形のどれも dotfiles の登録と認め、apply で今の形に置き換える:
+///
+/// - 最初の形: `"<exe>" codex-hook <guard>`
+/// - 2 つ目の形: `cmd.exe /d /c "<exe>" codex-hook <guard>`
+/// - 今の形: `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; …` (パスに ASCII でない字があると
+///   `& $('…'+[char]0x…+'…\dotfiles-codex.exe') 'codex-hook' …`)
+///
+/// どれも「exe の名前の直後に引数の codex-hook」の並びを含む。ユーザーが自分で書いた hook はこの並びを含まないので触らない。
 fn is_managed_cmd(cmd: &str) -> bool {
-    cmd.contains("dotfiles-codex.exe\" codex-hook ") || cmd.contains("dotfiles-codex\" codex-hook ")
+    const MARKERS: &[&str] = &[
+        "dotfiles-codex.exe\" codex-hook ",
+        "dotfiles-codex\" codex-hook ",
+        "dotfiles-codex.exe' 'codex-hook' ",
+        "dotfiles-codex.exe') 'codex-hook' ",
+    ];
+    MARKERS.iter().any(|m| cmd.contains(m))
 }
 
 fn load(p: &Path) -> Result<(OValue, bool), String> {
@@ -144,7 +181,7 @@ pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
     }
 
     for (matcher, guard) in REGISTRATIONS {
-        let cmd = hook_command(exe, guard);
+        let cmd = hook_command(exe, guard)?;
         let hook = OValue::Object(vec![
             ("type".to_string(), OValue::String("command".to_string())),
             ("command".to_string(), OValue::String(cmd)),
@@ -275,15 +312,23 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
-    //! - 登録するコマンドは `cmd.exe /d /c "<exe>" codex-hook <guard>` の形 (PowerShell でも cmd.exe でも起きる)
-    //! - 古い形 (`"<exe>" codex-hook <guard>`) の 4 件は今の形に置き換わり、ユーザーの登録は残る
+    //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
+    //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる
+    //! - パスが UTF-8 でない・winquote が断るパス (NUL を含む) は `Err` (古い形に戻さない)。誤りの文に何が断られたかが出る
+    //! - 前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) と、別のパスの今の形の 4 件は
+    //!   今の形に置き換わり、ユーザーの登録は残る
     //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
     //! - 壊れた JSON は上書きせず Failed になる
+    //!
+    //! 本物の PowerShell (pwsh と Windows PowerShell 5.1) に `-Command` で渡して exe に届く argv と終了コードを見る試験は
+    //! `tests/codex_hook_powershell.rs` (Windows だけ)。
 
     use super::*;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir};
+
+    const EXE: &str = r"C:\Users\a b\.codex\hooks\dotfiles-codex.exe";
 
     #[test]
     fn manages_pretooluse_and_preserves_user_entries() {
@@ -299,7 +344,7 @@ mod tests {
 }"#,
         )
         .unwrap();
-        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
+        let exe = Path::new(EXE);
         let after = with_hooks(&before, exe).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
@@ -311,51 +356,138 @@ mod tests {
     }
 
     #[test]
-    fn hook_command_goes_through_cmd_exe() {
-        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
-        let cmd = hook_command(exe, "gist-guard");
-        assert_eq!(
-            cmd,
-            r#"cmd.exe /d /c "C:\Users\alice\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#
-        );
-        assert!(is_managed_cmd(&cmd));
-        assert!(is_managed_cmd(
-            r#""C:\Users\alice\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#
-        ));
-        assert!(!is_managed_cmd("my-custom"));
-        assert!(!is_managed_cmd(
-            r#"cmd.exe /d /c "C:\tools\other.exe" codex-hook x"#
-        ));
+    fn hook_command_is_powershell_call_with_exit_code() {
+        let cases = [
+            (
+                EXE,
+                r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            // PowerShell の一重引用符の中では `$` もバッククォートも展開されない。`'` は `''` に重ねる
+            (
+                r"C:\Users\a b$%&()^@!`'\.codex\hooks\dotfiles-codex.exe",
+                r"& 'C:\Users\a b$%&()^@!`''\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            // ASCII でない字は [char] の足し算にして、文字列を ASCII だけにする
+            (
+                r"C:\Users\café\.codex\hooks\dotfiles-codex.exe",
+                r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            (
+                r"C:\Users\ユーザー\.codex\hooks\dotfiles-codex.exe",
+                r"& $('C:\Users\'+[char]0x30E6+[char]0x30FC+[char]0x30B6+[char]0x30FC+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+        ];
+        for (exe, want) in cases {
+            let cmd = hook_command(Path::new(exe), "gist-guard").unwrap();
+            assert_eq!(cmd, want);
+            assert!(cmd.is_ascii(), "{cmd}");
+            assert!(is_managed_cmd(&cmd), "{cmd}");
+        }
     }
 
     #[test]
-    fn replaces_old_form_registrations_and_keeps_user_entries() {
-        let exe = Path::new(r"C:\Users\alice\.codex\hooks\dotfiles-codex.exe");
-        let mut groups = vec![serde_json::json!({
-            "matcher": "Bash",
-            "hooks": [{"type": "command", "command": "my-custom"}]
-        })];
-        for (matcher, guard) in REGISTRATIONS {
-            groups.push(serde_json::json!({
-                "matcher": matcher,
-                "hooks": [{"type": "command", "command": format!("\"{}\" codex-hook {guard}", exe.display())}]
-            }));
+    fn hook_command_refuses_paths_winquote_cannot_quote() {
+        let err = hook_command(
+            Path::new("C:\\Users\\a\0b\\dotfiles-codex.exe"),
+            "docs-guard",
+        )
+        .unwrap_err();
+        assert!(err.contains("winquote が断った"), "{err}");
+        assert!(err.contains("NUL"), "{err}");
+        assert!(err.contains("codex-hook docs-guard"), "{err}");
+
+        // with_hooks も誤りを返す (古い形で書かない)
+        let before = OValue::parse("{}").unwrap();
+        let err = with_hooks(&before, Path::new("C:\\a\0b\\dotfiles-codex.exe")).unwrap_err();
+        assert!(err.contains("winquote が断った"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_command_refuses_non_utf8_path() {
+        use std::os::unix::ffi::OsStrExt;
+        let exe = Path::new(std::ffi::OsStr::from_bytes(
+            b"/home/a\xffb/dotfiles-codex.exe",
+        ));
+        let err = hook_command(exe, "docs-guard").unwrap_err();
+        assert!(err.contains("UTF-8 でない"), "{err}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hook_command_refuses_non_utf8_path() {
+        use std::os::windows::ffi::OsStringExt;
+        // 対になっていないサロゲート (UTF-16 として壊れている名前は Windows のファイル名に使える)
+        let mut wide: Vec<u16> = r"C:\Users\a".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(r"\dotfiles-codex.exe".encode_utf16());
+        let exe = PathBuf::from(std::ffi::OsString::from_wide(&wide));
+        let err = hook_command(&exe, "docs-guard").unwrap_err();
+        assert!(err.contains("UTF-8 でない"), "{err}");
+    }
+
+    #[test]
+    fn is_managed_cmd_knows_every_runner_form_and_leaves_user_hooks() {
+        for cmd in [
+            r#""C:\Users\a b\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#,
+            r#""C:\Users\a b\.codex\hooks\dotfiles-codex" codex-hook gist-guard"#,
+            r#"cmd.exe /d /c "C:\Users\a b\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#,
+            r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+        ] {
+            assert!(is_managed_cmd(cmd), "{cmd}");
         }
-        let before =
-            OValue::parse(&serde_json::json!({"hooks": {"PreToolUse": groups}}).to_string())
-                .unwrap();
-        let after = with_hooks(&before, exe).unwrap();
-        let v = after.to_value();
-        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1 + REGISTRATIONS.len());
-        assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
-        for (group, (matcher, guard)) in pre[1..].iter().zip(REGISTRATIONS) {
-            assert_eq!(group["matcher"], *matcher);
-            assert_eq!(group["hooks"].as_array().unwrap().len(), 1);
-            assert_eq!(group["hooks"][0]["command"], hook_command(exe, guard));
+        for cmd in [
+            "my-custom",
+            r#"cmd.exe /d /c "C:\tools\other.exe" codex-hook x"#,
+            r"& 'C:\tools\other.exe' 'codex-hook' 'x'",
+            r"& 'C:\tools\dotfiles-codex.exe' 'my-hook'",
+            r"C:\tools\dotfiles-codex.exe codex-hook x",
+        ] {
+            assert!(!is_managed_cmd(cmd), "{cmd}");
         }
-        assert_ne!(before.to_value(), v);
-        assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+    }
+
+    #[test]
+    fn replaces_earlier_forms_and_keeps_user_entries() {
+        let exe = Path::new(EXE);
+        let moved = r"C:\Users\old\.codex\hooks\dotfiles-codex.exe";
+        let earlier: [&dyn Fn(&str) -> String; 3] = [
+            &|guard| format!("\"{EXE}\" codex-hook {guard}"),
+            &|guard| format!("cmd.exe /d /c \"{EXE}\" codex-hook {guard}"),
+            // プロファイルのパスが変わった今の形も、新しいパスで書き直す
+            &|guard| hook_command(Path::new(moved), guard).unwrap(),
+        ];
+        for form in earlier {
+            let mut groups = vec![serde_json::json!({
+                "matcher": "Bash",
+                "hooks": [{"type": "command", "command": "my-custom"}]
+            })];
+            for (matcher, guard) in REGISTRATIONS {
+                groups.push(serde_json::json!({
+                    "matcher": matcher,
+                    "hooks": [{"type": "command", "command": form(guard)}]
+                }));
+            }
+            let before =
+                OValue::parse(&serde_json::json!({"hooks": {"PreToolUse": groups}}).to_string())
+                    .unwrap();
+            let after = with_hooks(&before, exe).unwrap();
+            let v = after.to_value();
+            let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+            assert_eq!(pre.len(), 1 + REGISTRATIONS.len(), "{v}");
+            assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
+            for (group, (matcher, guard)) in pre[1..].iter().zip(REGISTRATIONS) {
+                assert_eq!(group["matcher"], *matcher);
+                assert_eq!(group["hooks"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    group["hooks"][0]["command"],
+                    hook_command(exe, guard).unwrap()
+                );
+            }
+            assert_ne!(before.to_value(), v);
+            assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+        }
     }
 
     #[test]
@@ -378,6 +510,9 @@ mod tests {
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
         assert_eq!(run(Mode::Check).kind, Kind::Ok);
         assert!(!t.path().join("state/codex-hooks/backup").exists());
+        let text = std::fs::read_to_string(t.path().join("home/.codex/hooks.json")).unwrap();
+        assert!(text.contains("'codex-hook'"), "{text}");
+        assert!(text.contains("; if ($?) { exit 0 }"), "{text}");
 
         t.write("home/.codex/hooks.json", "{broken");
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);
