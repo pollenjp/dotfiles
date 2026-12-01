@@ -48,7 +48,9 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 /// PowerShell が頭の引用符つきのパスを文字列の値と読んで ParserError になり、`cmd.exe /d /c "<exe>" codex-hook …` は
 /// プロファイルのパスの `% ! & ^` や `/c` の後ろの引用符の外し方で壊れる。winquote は呼び出し演算子 `&` と一重引用符
 /// (PowerShell が何も展開しない) で組み、ASCII でない字は `$('…'+[char]0x…)` の形にする (5.1 が BOM の無い文字列を
-/// ANSI の code page で読んでも崩れない)。組めないパス (NUL を含むなど) は `Err` で断る。
+/// ANSI の code page で読んでも崩れない)。パスに ``[ ] ` * ?`` があると、`&` がパスをワイルドカードとして読むので、exe の部分を
+/// `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})`
+/// の形にする (winquote 0.1.1 から)。組めないパス (NUL を含むなど) は `Err` で断る。
 ///
 /// 後ろの `; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` (`EXIT_SUFFIX`) は、Codex の source が
 /// 2026-11-25 から `-Command` の後ろに足すのと同じ形 (それより前の版は足さない)。`-Command` で起こされた PowerShell は exe が
@@ -79,7 +81,9 @@ pub const EXIT_SUFFIX: &str =
 /// - 最初の形: `"<exe>" codex-hook <guard>`
 /// - 2 つ目の形: `cmd.exe /d /c "<exe>" codex-hook <guard>`
 /// - 今の形: `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; …` (パスに ASCII でない字があると
-///   `& $('…'+[char]0x…+'…\dotfiles-codex.exe') 'codex-hook' …`)
+///   `& $('…'+[char]0x…+'…\dotfiles-codex.exe') 'codex-hook' …`、``[ ] ` * ?`` があると
+///   `& $(if (…) {'…'} else {…\Get-Item -LiteralPath '…\dotfiles-codex.exe'}) 'codex-hook' …`。両方あると
+///   `… -LiteralPath $('…'+[char]0x…+'…\dotfiles-codex.exe')}) 'codex-hook' …`)
 ///
 /// どれも「exe の名前の直後に引数の codex-hook」の並びを含む。ユーザーが自分で書いた hook はこの並びを含まないので触らない。
 fn is_managed_cmd(cmd: &str) -> bool {
@@ -88,6 +92,8 @@ fn is_managed_cmd(cmd: &str) -> bool {
         "dotfiles-codex\" codex-hook ",
         "dotfiles-codex.exe' 'codex-hook' ",
         "dotfiles-codex.exe') 'codex-hook' ",
+        "dotfiles-codex.exe'}) 'codex-hook' ",
+        "dotfiles-codex.exe')}) 'codex-hook' ",
     ];
     MARKERS.iter().any(|m| cmd.contains(m))
 }
@@ -313,10 +319,12 @@ mod tests {
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
     //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
-    //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる
+    //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる。
+    //!   ``[ ] ` * ?`` があると、exe の部分が PowerShell の版で分けた形 (winquote 0.1.1) になる
     //! - パスが UTF-8 でない・winquote が断るパス (NUL を含む) は `Err` (古い形に戻さない)。誤りの文に何が断られたかが出る
-    //! - 前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) と、別のパスの今の形の 4 件は
-    //!   今の形に置き換わり、ユーザーの登録は残る
+    //! - 前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) と、別のパスの今の形
+    //!   (`[ ]` のあるパスの版で分けた形と、winquote 0.1.0 がそのパスに出していた形も) の 4 件は今の形に置き換わり、ユーザーの登録は残る。
+    //!   `[ ]` のあるパスで書いた登録は、打ち直しても変わらない
     //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
     //! - 壊れた JSON は上書きせず Failed になる
     //!
@@ -362,10 +370,15 @@ mod tests {
                 EXE,
                 r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
-            // PowerShell の一重引用符の中では `$` もバッククォートも展開されない。`'` は `''` に重ねる
+            // PowerShell の一重引用符の中では `$` が展開されない。`'` は `''` に重ねる
             (
-                r"C:\Users\a b$%&()^@!`'\.codex\hooks\dotfiles-codex.exe",
-                r"& 'C:\Users\a b$%&()^@!`''\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+                r"C:\Users\a b$%&()^@!'\.codex\hooks\dotfiles-codex.exe",
+                r"& 'C:\Users\a b$%&()^@!''\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            // バッククォートはワイルドカードの escape の字なので、`[ ]` と同じく版で分けた形になる (5.1 の側は `` に重ねる)
+            (
+                r"C:\Users\a`'\.codex\hooks\dotfiles-codex.exe",
+                r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {'C:\Users\a``''\.codex\hooks\dotfiles-codex.exe'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath 'C:\Users\a`''\.codex\hooks\dotfiles-codex.exe'}) 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
             // ASCII でない字は [char] の足し算にして、文字列を ASCII だけにする
             (
@@ -375,6 +388,16 @@ mod tests {
             (
                 r"C:\Users\ユーザー\.codex\hooks\dotfiles-codex.exe",
                 r"& $('C:\Users\'+[char]0x30E6+[char]0x30FC+[char]0x30B6+[char]0x30FC+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            // `[ ] ` * ?` は & がワイルドカードとして読むので、5.1 にはバッククォートで escape したパス、7 には
+            // Get-Item -LiteralPath を渡す (winquote 0.1.1 から)
+            (
+                r"C:\Users\a[1]\.codex\hooks\dotfiles-codex.exe",
+                r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {'C:\Users\a`[1`]\.codex\hooks\dotfiles-codex.exe'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath 'C:\Users\a[1]\.codex\hooks\dotfiles-codex.exe'}) 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            ),
+            (
+                r"C:\Users\café[\.codex\hooks\dotfiles-codex.exe",
+                r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {$('C:\Users\caf'+[char]0x00E9+'`[\.codex\hooks\dotfiles-codex.exe')} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath $('C:\Users\caf'+[char]0x00E9+'[\.codex\hooks\dotfiles-codex.exe')}) 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
         ];
         for (exe, want) in cases {
@@ -434,6 +457,8 @@ mod tests {
             r#"cmd.exe /d /c "C:\Users\a b\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#,
             r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {'C:\Users\a`[1`]\.codex\hooks\dotfiles-codex.exe'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath 'C:\Users\a[1]\.codex\hooks\dotfiles-codex.exe'}) 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {$('C:\Users\caf'+[char]0x00E9+'`[\.codex\hooks\dotfiles-codex.exe')} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath $('C:\Users\caf'+[char]0x00E9+'[\.codex\hooks\dotfiles-codex.exe')}) 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
         ] {
             assert!(is_managed_cmd(cmd), "{cmd}");
         }
@@ -442,6 +467,8 @@ mod tests {
             r#"cmd.exe /d /c "C:\tools\other.exe" codex-hook x"#,
             r"& 'C:\tools\other.exe' 'codex-hook' 'x'",
             r"& 'C:\tools\dotfiles-codex.exe' 'my-hook'",
+            r"& $(Get-Item -LiteralPath 'C:\tools[1]\other.exe') 'codex-hook' 'x'",
+            r"& $(if ($PSVersionTable.PSVersion.Major -lt 6) {'C:\t`[1`]\dotfiles-codex.exe'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath 'C:\t[1]\dotfiles-codex.exe'}) 'my-hook'",
             r"C:\tools\dotfiles-codex.exe codex-hook x",
         ] {
             assert!(!is_managed_cmd(cmd), "{cmd}");
@@ -452,11 +479,16 @@ mod tests {
     fn replaces_earlier_forms_and_keeps_user_entries() {
         let exe = Path::new(EXE);
         let moved = r"C:\Users\old\.codex\hooks\dotfiles-codex.exe";
-        let earlier: [&dyn Fn(&str) -> String; 3] = [
+        let moved_wild = r"C:\Users\old[1]\.codex\hooks\dotfiles-codex.exe";
+        let earlier: [&dyn Fn(&str) -> String; 5] = [
             &|guard| format!("\"{EXE}\" codex-hook {guard}"),
             &|guard| format!("cmd.exe /d /c \"{EXE}\" codex-hook {guard}"),
             // プロファイルのパスが変わった今の形も、新しいパスで書き直す
             &|guard| hook_command(Path::new(moved), guard).unwrap(),
+            // `[ ]` のあるパスの今の形 (winquote 0.1.1 の版で分けた形) も
+            &|guard| hook_command(Path::new(moved_wild), guard).unwrap(),
+            // winquote 0.1.0 が `[ ]` のあるパスに出していた形 (5.1 で exe が起きない) も
+            &|guard| format!("& '{moved_wild}' 'codex-hook' '{guard}'{EXIT_SUFFIX}"),
         ];
         for form in earlier {
             let mut groups = vec![serde_json::json!({
@@ -488,6 +520,26 @@ mod tests {
             assert_ne!(before.to_value(), v);
             assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
         }
+    }
+
+    #[test]
+    fn hooks_at_a_wildcard_path_stay_and_move() {
+        let wild = Path::new(r"C:\Users\a[1] b]\.codex\hooks\dotfiles-codex.exe");
+        let first = with_hooks(&OValue::parse("{}").unwrap(), wild).unwrap();
+        let v = first.to_value();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), REGISTRATIONS.len(), "{v}");
+        for group in pre {
+            let cmd = group["hooks"][0]["command"].as_str().unwrap();
+            assert!(cmd.contains("-LiteralPath"), "{cmd}");
+        }
+        // 同じパスで打ち直しても変わらない
+        assert_eq!(with_hooks(&first, wild).unwrap().to_value(), v);
+        // 別のパスへは置き換わる (`[ ]` の形を残さない)
+        let moved = with_hooks(&first, Path::new(EXE)).unwrap().to_value();
+        let pre = moved["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), REGISTRATIONS.len(), "{moved}");
+        assert!(!moved.to_string().contains("LiteralPath"), "{moved}");
     }
 
     #[test]
