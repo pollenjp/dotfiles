@@ -2,12 +2,26 @@
 name = "pjp-ghq-pull"
 version = "0.1.0"
 edition = "2024"
-# nixpkgs (nix/flake.lock) の rustc に合わせる
+# rust-toolchain.toml の版 (Windows の rustup と CI) と nixpkgs (nix/flake.lock) の rustc に合わせる
 rust-version = "1.98"
 description = "ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI"
 publish = false
 
 # 版は公開から 7 日以上経ったものに限る (Cargo.lock も。nix/pkgs/pjp-ghq-pull/default.nix の冒頭)
 [dependencies]
-libc = "0.2.191"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+
+# 時間切れで git の process group を止める (setsid・kill(-pgid))
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+# 時間切れで git を孫ごと止める Job Object と、止めた形 (CREATE_SUSPENDED) で起こした git の thread を起こす Toolhelp。
+# 版は Cargo.lock に crossterm などが既に引いているもの (新しい crate を足さない)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

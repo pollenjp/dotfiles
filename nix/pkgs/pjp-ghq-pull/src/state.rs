@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 const HEADER: &str = "# pjp-ghq-pull: 前回 Enter で始めたときに外していた repo (1 行 1 つ)。ここに無い repo は on で出す\n";
 
 /// $XDG_STATE_HOME/pjp-ghq-pull/deselected。XDG_STATE_HOME が空か相対パスなら ~/.local/state の下
+/// (Windows も同じ形で、home は %USERPROFILE%。main の home_dir)
 pub fn path_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     let base = xdg_state_home
         .map(PathBuf::from)
@@ -30,8 +31,8 @@ pub fn load(path: &Path) -> HashSet<PathBuf> {
         return HashSet::new();
     };
     text.lines()
-        .filter(|l| l.starts_with('/'))
         .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
         .collect()
 }
 

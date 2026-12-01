@@ -11,13 +11,16 @@
 //! - m は merge commit を作り、r は手元の commit を upstream の上に載せ直す。衝突したら中断して元に戻す
 //! - 衝突でない理由 (commit の署名の失敗など) で止まったときは、衝突と分けて「衝突ではない」と出し、元に戻す
 //! - --abort が失敗して元に戻せなかったときは「元に戻せなかった」と repo のパスを出し、「元に戻した」とは言わない
+//!   (偽の git を置けない Windows では見ない)
 //! - 安全のための決まり: autostash (merge.autoStash) で stash しない・rebase.updateRefs でほかの branch を動かさない
 //! - 問いの後に repo が変わっていれば (変更を足したなど)、答えを流さずに判定をやり直した結果を返す
 //! - 既定 branch が別の worktree で checkout されているときの u と c は、git が断って失敗になり、何も動かない
 
 mod common;
 
-use common::{Repo, Sandbox, real_git};
+#[cfg(unix)]
+use common::real_git;
+use common::{Repo, Sandbox};
 use pjp_ghq_pull::flow::{self, Choice, How, Outcome, Question, Reason};
 use pjp_ghq_pull::git::Git;
 use pjp_ghq_pull::repo;
@@ -422,7 +425,9 @@ fn signing_fails(sb: &Sandbox, r: &Repo) {
     sb.git(&r.work, &["config", "gpg.program", "false"]);
 }
 
-/// git <op> --abort だけが失敗する偽の git を、runner の PATH の先頭に置く
+/// git <op> --abort だけが失敗する偽の git を、runner の PATH の先頭に置く。Unix だけ (Windows の Command は PATH の
+/// git.exe を起こし、shell script の偽の git を起こせない)
+#[cfg(unix)]
 fn abort_fails(sb: &Sandbox, op: &str) {
     sb.fake_bin(
         "git",
@@ -488,6 +493,7 @@ fn merge_conflict_says_conflict() {
     assert!(what.contains("元に戻した"), "{what}");
 }
 
+#[cfg(unix)]
 #[test]
 fn merge_abort_failure_is_reported_with_path() {
     let sb = Sandbox::new("a-merge-abort-fail");
@@ -504,6 +510,7 @@ fn merge_abort_failure_is_reported_with_path() {
     assert_eq!(repo::busy(&git, &r.work), Some(repo::Busy::Merge));
 }
 
+#[cfg(unix)]
 #[test]
 fn rebase_abort_failure_is_reported_with_path() {
     let sb = Sandbox::new("a-rebase-abort-fail");

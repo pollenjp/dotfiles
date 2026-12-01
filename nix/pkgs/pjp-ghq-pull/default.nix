@@ -15,6 +15,13 @@
 #     cargo clippy -D warnings
 #   - 直すときの道具は flake の devShells.pjp-ghq-pull (cargo・rustc・clippy・rustfmt・git・ghq)
 #
+# Linux はこの package (全ホストの PATH。modules/packages.nix)、Windows は CI (.github/workflows/pjp-ghq-pull-release.yml) が
+# crate の git の tree の hash ごとの Release に置いた exe を、runner の手順 pjp-ghq-pull (win/runner/src/steps/pjp_ghq_pull.rs) が
+# 確かめて %LOCALAPPDATA%\dotfiles\bin\ に置く (無ければ同じ Cargo.lock で cargo build)。Windows の build とテストは
+# .github/workflows/win-runner.yml が rust-toolchain.toml の版で流す。時間切れで git を孫ごと止める手は、Unix が setsid と
+# kill(-pgid)、Windows が Job Object (src/git.rs)。.cargo/config.toml (MSVC の静的 CRT) と rust-toolchain.toml は Windows の
+# ためだけのもので、下の fileset に入れない。
+#
 # gitViaGh (dotfiles.claude.gitViaGh.enable) は ~/.local/state/dotfiles/git-via-gh.json の "enable": true で on と読み、
 # fetch だけを git gh で打つ (merge・rebase・checkout は通信しないので素の git)。on なのに git-gh か gh が無い・gh が
 # github.com にログインしていないときは、ssh に倒さずに始める前に止める。

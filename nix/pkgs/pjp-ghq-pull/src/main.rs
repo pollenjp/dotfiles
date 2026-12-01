@@ -31,7 +31,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Cmd::Version) => {
-            println!("pjp-ghq-pull {}", pjp_ghq_pull::VERSION);
+            println!("{}", pjp_ghq_pull::version());
             return ExitCode::SUCCESS;
         }
         Err(e) => {
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = home_dir();
     let via_gh = via_gh::resolve(opts.via_gh, home.as_deref());
     if via_gh && let Err(e) = via_gh::preflight(&std::env::var_os("PATH").unwrap_or_default()) {
         eprintln!("pjp-ghq-pull: {e}");
@@ -78,7 +78,10 @@ fn main() -> ExitCode {
             selected: true,
         })
         .collect();
-    let state_path = state::path_from(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"));
+    let state_path = state::path_from(
+        std::env::var_os("XDG_STATE_HOME"),
+        home.clone().map(PathBuf::into_os_string),
+    );
     let deselected = state_path.as_deref().map(state::load).unwrap_or_default();
     let mut sel = Selection::with_deselected(items, &deselected);
     let route = via_gh::route_label(via_gh);
@@ -111,6 +114,14 @@ fn main() -> ExitCode {
 }
 
 /// 各 repo の手元の状態 (branch・既定 branch・変更) を jobs 本の thread で読む
+/// home (gitViaGh の状態ファイルと、前回の選択の置き場の根)。HOME が無いか空なら OS の home (Windows は %USERPROFILE%)
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+}
+
 fn inspect(git: &Git, found: &[Found], jobs: usize) -> Vec<Info> {
     let chunk = found.len().div_ceil(jobs.max(1)).max(1);
     std::thread::scope(|s| {

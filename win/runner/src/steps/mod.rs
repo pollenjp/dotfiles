@@ -44,6 +44,7 @@ mod op_reason_parity;
 pub mod pending;
 pub mod pin_updates;
 pub mod pjp;
+pub mod pjp_ghq_pull;
 pub mod pjp_tools;
 pub mod port_forward;
 pub mod powershell_profile;
@@ -269,6 +270,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // agent-selector (c・cs・a・x) を Linux と同じ crate から作って dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/132_agent_selector_*)
         Box::new(agent_selector::AgentSelector),
+        // pjp-ghq-pull (ghq の repo をまとめて最新にする TUI) を、Linux と同じ crate の key ごとの Release から落として dotfiles\bin に置く
+        // (Windows にしか無い手順。dotfiles-private の docs/adr/138_*)
+        Box::new(pjp_ghq_pull::PjpGhqPull),
         // claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (Linux の home/modules/claude.nix を写した、Windows にしか無い
         // 手順。読むのは claude-account audit。dotfiles-private の docs/adr/123_claude_token_watch_*)
         Box::new(claude_tokens::ClaudeTokens),
@@ -395,6 +399,7 @@ mod tests {
                 (99, "claude-tokens"),
                 (99, "herdr-app-keys"),
                 (99, "international"),
+                (99, "pjp-ghq-pull"),
                 (99, "port-forward"),
                 (99, "terminal"),
             ]
@@ -439,7 +444,7 @@ mod tests {
 
     /// Windows にしか無い手順は bootstrap と W0-2 の手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
-    /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
+    /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
     /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
@@ -500,6 +505,7 @@ mod tests {
                 "claude-accounts",
                 "claude-tokens",
                 "herdr-app-keys",
+                "pjp-ghq-pull",
             ]
         );
         for s in all() {

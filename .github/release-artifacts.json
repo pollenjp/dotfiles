@@ -21,6 +21,13 @@
       "tag_prefix": "agent-selector-",
       "asset": "agent-selector-windows-x86_64.zip",
       "sha256": "agent-selector-windows-x86_64.zip.sha256"
+    },
+    {
+      "id": "pjp-ghq-pull",
+      "tree_path": "nix/pkgs/pjp-ghq-pull",
+      "tag_prefix": "pjp-ghq-pull-",
+      "asset": "pjp-ghq-pull-windows-x86_64.zip",
+      "sha256": "pjp-ghq-pull-windows-x86_64.zip.sha256"
     }
   ]
 }

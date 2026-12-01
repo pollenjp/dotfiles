@@ -600,12 +600,12 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Semantic Versioning (`v1.0.0`〜) を管理している (`CHANGELOG.md` に変更履歴と移行手順を記録)。
 
 - **2 層 Release**:
-  - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>` / `agent-selector-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
+  - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>` / `agent-selector-<key12>` / `pjp-ghq-pull-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
   - **第 2 段 (公式 `v*` Release)**: `.github/workflows/release.yml` がタグ `v<VERSION>` (または `v<VERSION>-rc.N`) で作成する。`.github/release-artifacts.json` に登録された全バイナリを既存の `<tag_prefix><key12>` から再利用収集 (未公開時のみ `windows-latest` でビルド) し、`release-manifest.json` (+ `.sha256`) とまとめて永久保存する。
 - **PC 側の 2 段フォールバック**:
-  - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools`・`agent-selector` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
+  - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools`・`agent-selector`・`pjp-ghq-pull` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
   - 第 2 段でも `.sha256` 一致検査と `--version` / `version` の `key=<40字>` 一致検査を同じ厳格さで通し、不一致なら `cargo` へ戻らずに拒否して停止する。
-- **新しいバイナリ配布を増やす手順** (例: `pjp-ghq-pull` 等):
+- **新しいバイナリ配布を増やす手順** (`agent-selector`・`pjp-ghq-pull` がこの形):
   1. ソースの置き場所を決める: Linux / Windows 両対応の道具は `nix/pkgs/<tool>/`、Windows 専用は `win/<tool>/` に置く (独立した OSS として配るものは別 repo に切り出す)。
   2. バイナリに tree hash (`git rev-parse HEAD:<tree_path>`) を環境変数で埋め込み、`--version` で `key=<40字>` を出力できるようにする (crate の外を `include_str!` しない)。
   3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml`、公開には共通の `.github/scripts/bin-release-publish.sh --id <id>` を使う) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job に足す。
@@ -903,6 +903,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
 | 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
+| 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `privateRepos` | 有る |
 | 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す ([Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 
@@ -965,7 +966,7 @@ gate が違うと、試験が落ちる
   依存も。cargo には猶予の設定が無いので、作り直したら crates.io の公開日時を見て、新しすぎる版は `cargo update -p <名前> --precise <前の版>` で
   下げる)。C のコンパイラが要る crate と HTTP の crate は足さない。serde_json の `preserve_order` は足さない (foldhash を引き、`Map` の並びを crate
   全体で変える)
-- `Cargo.lock` (runner と agent-selector の) の版に届け出の済んだ脆弱性が無いかは、CI の `cargo-lock-vulns`
+- `Cargo.lock` (runner と agent-selector と pjp-ghq-pull の) の版に届け出の済んだ脆弱性が無いかは、CI の `cargo-lock-vulns`
   ([`.github/workflows/cargo-lock-vulns.yml`](../.github/workflows/cargo-lock-vulns.yml)) が PR と毎朝照らす。落ちたときの直し方 (直した版へ上げる・
   理由と期限をつけて受け入れる) は [`nix/README.md`「Cargo.lock の既知の脆弱性 (osv-scanner)」](../nix/README.md#cargolock-の既知の脆弱性-osv-scanner)
 - `manifest.toml` の書き方の決まりを変えるときは、`nix/lib/windows-files.nix` と `runner/src/manifest.rs` の両方を直す (CI が突き合わせる)
@@ -1454,6 +1455,28 @@ x                                              # codex (codex-selector も同じ
   - 1 行の最初の語 (`claude-<名前>` など) は PowerShell が PATH (と PATHEXT) で引く。同じ名前の `.ps1`・`.cmd` が PATH の前の方にあると、selector が選んだ `.exe` でなくそちらが起きる (手で打ったときと同じ)
   - fish・bash の同じ function は nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」。試験は `win/powershell/dotfiles.Tests.ps1` (偽の selector で分岐を見る) と、crate の `tests/shell_line.rs` (1 行を本物の pwsh に読ませる。CI の win-runner が windows-latest で流す)。設計は dotfiles-private の ADR 137 (`docs/adr/137_agent_selector_shell_history_*`)
 - `selector` は claude のアカウント名に使えない (`claude-account add selector` は断る)
+
+### pjp-ghq-pull (ghq の repo をまとめて最新にする)
+
+単一バイナリ `pjp-ghq-pull.exe` は、ghq の repo を org・repo 単位の木で選び、選んだ repo の既定 branch を `fetch --prune` と fast-forward で最新にする TUI。Linux と同じ crate (`nix/pkgs/pjp-ghq-pull`) の同じ画面で、選べるもの・問い・キーは nix/README.md の「[ghq の repo をまとめて最新にする (pjp-ghq-pull)](../nix/README.md#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)」と同じ。ghq は手順 `ghq` が入れたもの ([ghq・fzf](#ghqfzf)) を PATH から使う。設計は dotfiles-private の ADR 138 (`docs/adr/138_*`)。
+
+```powershell
+dotfiles check --steps pjp-ghq-pull            # 写しと印・bin の一致を見る (落とさず・cargo を打たない)
+dotfiles apply --dry-run --steps pjp-ghq-pull  # 落とす URL・作る cargo・写すファイルを出す
+dotfiles apply --steps pjp-ghq-pull            # Release から落として (無ければ cargo で作って) 置く
+# 初めて PATH に足した後は、新しい PowerShell で (herdr-app の中の端末なら herdr-app を上げ直してから)
+pjp-ghq-pull --version                         # pjp-ghq-pull <版> と key=<key>
+pjp-ghq-pull                                   # 選ぶ画面を開く (端末で起こす)
+pjp-ghq-pull --root $env:TEMP\ghq-try          # 試すときは ~\ghq でなく、一時の ghq root に向ける
+```
+
+- runner の手順 `pjp-ghq-pull` (order 99。Windows にしか無い手順。いつも on (Linux も全ホストに入れる)) が、clone の HEAD の `nix/pkgs/pjp-ghq-pull` の git の tree の hash (`key`) に合う GitHub の Release から `pjp-ghq-pull-windows-x86_64.zip` と `.sha256` を落とし (第 1 段 `pjp-ghq-pull-<key の頭 12 字>`、404 時は `<clone>/VERSION` の公式 Release `v<VERSION>` へフォールバック)、sha256 と `pjp-ghq-pull.exe --version` の `key=<key>` を確かめて `%LOCALAPPDATA%\dotfiles\pjp-ghq-pull\<key>\` (新しい方から 3 つを残す) に印 (`verified`) とともに写し、`%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置いてユーザーの PATH の末尾に足す (動いていれば退けてから置く)。cargo / Build Tools の無い minimum の PC でもそのまま入る (`pjp-tools`・`agent-selector` と共通の `release_bin::sync`)
+- Release が無い (404)・届かないときは、cargo があれば `nix/pkgs/pjp-ghq-pull` で `cargo build --release --locked` (`RUSTUP_TOOLCHAIN` は `nix/pkgs/pjp-ghq-pull/rust-toolchain.toml` の版、`PJP_GHQ_PULL_KEY=<key>`) で作って写しに入れて置き、cargo が無ければ直し方を出して止まる。sha256・key が合わない Release は cargo があっても使わずに止まる。`nix/pkgs/pjp-ghq-pull` に commit していない変更があるときは写しを使わず cargo で作って bin に直に置く (`PJP_GHQ_PULL_KEY` は外す)
+- 公開 (CI) の仕組みは `agent-selector` と同じ (`.github/workflows/pjp-ghq-pull-release.yml` と共通 script `.github/scripts/bin-release-publish.sh --id pjp-ghq-pull`、共通台帳 `.github/release-artifacts.json`、C ランタイム静的リンク、`dumpbin /dependents`・`--version`・`--help` 煙試験、attestation、`gh attestation verify pjp-ghq-pull-windows-x86_64.zip -R pollenjp/dotfiles`)。置くのは Windows x86_64 の zip だけ (Linux は Nix が全ホストで作る)。公開の gate は repo の変数 `PJP_GHQ_PULL_PUBLISH` (`true`) または main での手動の実行 (`publish`)。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_GHQ_PULL_PUBLISH --body true -R pollenjp/dotfiles`)。crate の Windows の clippy と test は CI の `win-runner` が流す
+- Linux と違うところ:
+  - git は窓の無い別の console (`CREATE_NO_WINDOW`) で起こす (pjp-ghq-pull の端末を git・ssh に渡さない。Linux の新しい session に当たる)。fetch が時間切れになると、git を入れた Job Object ごと (ssh・git-remote-https などの孫も) 止める。Linux の SIGTERM のような穏やかな止め方は無いので、git が一時ファイル (`.git/objects/pack/tmp_pack_*` など) を残すことがある (次の fetch・`git gc` が片付ける)
+  - 前回の選択は `%USERPROFILE%\.local\state\pjp-ghq-pull\deselected` (`XDG_STATE_HOME` があればその下)。HOME の環境変数があればそちらを使う
+  - gitViaGh の状態ファイル (`~/.local/state/dotfiles/git-via-gh.json`) を runner は置かないので、fetch は素の git (`core.sshCommand` の OpenSSH。[git の設定](#git-の設定)) で打つ。`--via-gh` を付ければ `git gh` で打つ (PATH に `git-gh` と、`gh auth login` 済みの gh が要る)
 
 ### git の設定
 

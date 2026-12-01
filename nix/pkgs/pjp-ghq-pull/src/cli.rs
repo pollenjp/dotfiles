@@ -17,7 +17,7 @@ pjp-ghq-pull: ghq の repo を選び、既定 branch を fetch と fast-forward 
       --timeout 秒   fetch の時間切れ (既定 120)
       --root DIR     ghq の root の代わりに DIR の下の repo を出す (GHQ_ROOT=DIR で ghq を呼ぶ)
   -h, --help         これを出す
-  -V, --version      版を出す
+  -V, --version      版と Release の key を出す
 
 選ぶ画面: Space で on/off、a で全選択、n で全解除、← → で org を畳む / 開く、/ で絞り込み、
 Enter で始める、q でやめる。詳しくは dotfiles の nix/README.md の

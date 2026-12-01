@@ -4,9 +4,9 @@
 //! 同じく "enable" の値が true のときだけ on と読み、ファイルが無い・読めない・ほかの値なら off。
 //! on なのに git-gh か gh が無い・gh が github.com にログインしていないときは、ssh へ黙って倒さずに止める
 //! (WSL では ssh が repo の数だけ 1Password の承認を出しかねない)。
+//! Windows の runner はこのファイルを置かないので、Windows では --via-gh を付けたときだけ on になる。
 
 use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -47,12 +47,12 @@ pub fn resolve(flag: Option<bool>, home: Option<&Path>) -> bool {
 /// git-gh と gh が path にあり、gh が github.com にログインしているか
 pub fn preflight(path: &OsStr) -> Result<(), String> {
     const SKIP: &str = "この回だけ ssh (素の git) で通すなら --no-via-gh を付けてください。";
-    if find_in(path, "git-gh").is_none() {
+    if find_in(path, "git-gh", GIT_EXTS).is_none() {
         return Err(format!(
             "gitViaGh が on ですが、git-gh が PATH にありません (dotfiles の home-manager が入れます)。{SKIP}"
         ));
     }
-    let Some(gh) = find_in(path, "gh") else {
+    let Some(gh) = find_in(path, "gh", COMMAND_EXTS) else {
         return Err(format!(
             "gitViaGh が on ですが、gh が PATH にありません。gh を入れて gh auth login を実行してください。{SKIP}"
         ));
@@ -79,10 +79,33 @@ pub fn route_label(via_gh: bool) -> &'static str {
     if via_gh { "git gh (gitViaGh)" } else { "git" }
 }
 
-fn find_in(path: &OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .map(|dir| dir.join(name))
-        .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+/// Windows で名前の後ろに足して探す拡張子。git の subcommand (git-gh) は git が起こせる .exe と shebang の script (拡張子なし)、
+/// pjp-ghq-pull が起こす gh は Command が起こせる .exe・.cmd・.bat。Unix は名前のまま
+#[cfg(windows)]
+const GIT_EXTS: &[&str] = &[".exe", ""];
+#[cfg(windows)]
+const COMMAND_EXTS: &[&str] = &[".exe", ".cmd", ".bat"];
+#[cfg(unix)]
+const GIT_EXTS: &[&str] = &[""];
+#[cfg(unix)]
+const COMMAND_EXTS: &[&str] = &[""];
+
+fn find_in(path: &OsStr, name: &str, exts: &[&str]) -> Option<PathBuf> {
+    std::env::split_paths(path).find_map(|dir| {
+        exts.iter()
+            .map(|ext| dir.join(format!("{name}{ext}")))
+            .find(|p| is_executable(p))
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows には実行の権限の bit が無いので、ファイルであれば数える (起こせるかは拡張子で絞った)
+#[cfg(windows)]
+fn is_executable(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }

@@ -6,7 +6,8 @@
 //!
 //! - 端末でない (stdin・stdout が pipe) ところで起こされたら、何もせずにわけを出して終了コード 2 で止まる
 //!   (remote が進んでいても repo は動かない)
-//! - --help・--version は 0 で終わる。知らない引数は終了コード 2
+//! - --help・--version は 0 で終わる。--version は 1 行目に版、2 行目に Release の key (`key=`。CI が
+//!   PJP_GHQ_PULL_KEY で埋める。手元と Nix の build は空) を出す。知らない引数は終了コード 2
 
 mod common;
 
@@ -49,7 +50,16 @@ fn help_and_version() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("使い方"));
     let version = bin(&sb, &["--version"]);
     assert_eq!(version.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&version.stdout).contains("0.1.0"));
+    let stdout = String::from_utf8_lossy(&version.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            format!("pjp-ghq-pull {}", env!("CARGO_PKG_VERSION")),
+            format!("key={}", option_env!("PJP_GHQ_PULL_KEY").unwrap_or("")),
+        ],
+        "{stdout}"
+    );
 }
 
 #[test]

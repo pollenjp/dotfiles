@@ -1,10 +1,13 @@
 //! テストの土台 (これ自体はテストではない)。一時ディレクトリに、ユーザーの git の設定 (署名・hook) から切り離した
 //! HOME と、bare の remote・push する seed・試す work の clone を作る。Drop で一時ディレクトリを消す。
+//!
+//! Windows でも同じテストを流す (CI の win-runner.yml)。偽のコマンドは Git for Windows の sh で動く shell script にし、
+//! git が subcommand として起こす名前のまま (#!/bin/sh。git が PATH の sh.exe で起こす) と、pjp-ghq-pull が直に起こす
+//! <名前>.cmd (sh.exe にその script を渡す) の 2 つを置く。
 
 #![allow(dead_code)]
 
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,7 +32,7 @@ pub struct Repo {
 impl Sandbox {
     pub fn new(name: &str) -> Sandbox {
         let n = SEQ.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
+        let root = temp_root().join(format!(
             "pjp-ghq-pull-test-{}-{n}-{name}",
             std::process::id()
         ));
@@ -78,12 +81,11 @@ impl Sandbox {
 
     /// 偽のコマンドを置く bin を先頭にした PATH
     pub fn path_with_bin(&self) -> OsString {
-        let mut path = self.root.join("bin").into_os_string();
-        if let Some(rest) = std::env::var_os("PATH") {
-            path.push(":");
-            path.push(rest);
-        }
-        path
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        std::env::join_paths(
+            std::iter::once(self.root.join("bin")).chain(std::env::split_paths(&rest)),
+        )
+        .unwrap()
     }
 
     pub fn bin(&self) -> PathBuf {
@@ -174,11 +176,26 @@ impl Sandbox {
         self.runner(false, Duration::from_secs(30))
     }
 
-    /// bin に偽のコマンドを置く。shebang は PATH の sh (Nix のサンドボックスには /usr/bin/env が無い)
+    /// bin に偽のコマンドを置く。shebang は PATH の sh (Nix のサンドボックスには /usr/bin/env が無い)。
+    /// Windows では、pjp-ghq-pull が直に起こせるよう <名前>.cmd も置く (body の中のパスは sh_path で書く)
     pub fn fake_bin(&self, name: &str, body: &str) -> PathBuf {
         let path = self.bin().join(name);
-        std::fs::write(&path, format!("#!{}\n{body}\n", sh().display())).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&path, format!("#!{}\n{body}\n", sh().display())).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            // git は shebang の最後の / の後ろ (sh) を PATH の sh.exe で起こす
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::write(
+                self.bin().join(format!("{name}.cmd")),
+                format!("@\"{}\" \"%~dp0{name}\" %*\r\n", sh().display()),
+            )
+            .unwrap();
+        }
         path
     }
 }
@@ -189,15 +206,56 @@ impl Drop for Sandbox {
     }
 }
 
+/// 一時ディレクトリの根。Windows では 8.3 形式の短い名前 (RUNNER~1) を長い名前にしておく (ghq と git が返すパスと比べるため)
+fn temp_root() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    #[cfg(windows)]
+    {
+        if let Ok(real) = tmp.canonicalize() {
+            let s = real.to_string_lossy().into_owned();
+            return PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s));
+        }
+    }
+    tmp
+}
+
 /// PATH の sh (見つからなければ /bin/sh)
+#[cfg(unix)]
 pub fn sh() -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join("sh"))
-                .find(|p| p.is_file())
-        })
-        .unwrap_or_else(|| PathBuf::from("/bin/sh"))
+    find_in_path("sh").unwrap_or_else(|| PathBuf::from("/bin/sh"))
+}
+
+/// Git for Windows の sh.exe (PATH に無ければ git --exec-path から辿る)
+#[cfg(windows)]
+pub fn sh() -> PathBuf {
+    if let Some(sh) = find_in_path("sh.exe") {
+        return sh;
+    }
+    let out = Command::new("git").arg("--exec-path").output().unwrap();
+    let exec_path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    exec_path
+        .ancestors()
+        .flat_map(|dir| [dir.join("usr/bin/sh.exe"), dir.join("bin/sh.exe")])
+        .find(|p| p.is_file())
+        .expect("Git for Windows の sh.exe が見つからない")
+}
+
+/// shell script の中に書くパス (Windows は / 区切り。Git for Windows の sh は C:/… を読める)
+pub fn sh_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s
+    }
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    })
 }
 
 /// ratatui の Buffer を行ごとの文字列にする (全角の文字の続きのセルは飛ばす)
@@ -246,11 +304,5 @@ pub fn fg_of(buf: &ratatui::buffer::Buffer, text: &str) -> Option<ratatui::style
 
 /// PATH の本物の git (bin に偽の git を置くテストが、そこから本物へ渡すため)
 pub fn real_git() -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join("git"))
-                .find(|p| p.is_file())
-        })
-        .expect("PATH に git が無い")
+    find_in_path(if cfg!(windows) { "git.exe" } else { "git" }).expect("PATH に git が無い")
 }

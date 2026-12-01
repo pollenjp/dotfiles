@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- **`pjp-ghq-pull` を Windows に移植し、Windows バイナリを GitHub Release で配布するようにしました。** fetch の時間切れで git を孫ごと止める処理を、Unix は従来どおり `setsid`・`kill(-pgid)`、Windows は Job Object (`CREATE_SUSPENDED` で起こして job に入れてから再開。git は `CREATE_NO_WINDOW` の別 console) で書き分け、gitViaGh の事前確認の PATH 探索・前回の選択の置き場 (`%USERPROFILE%`)・絶対パスの判定を Windows でも通る形にしました。`nix/pkgs/pjp-ghq-pull` に tree hash (`PJP_GHQ_PULL_KEY`。`--version` の 2 行目 `key=`) 埋め込みと MSVC 静的 CRT リンク・`rust-toolchain.toml` を追加し、`.github/workflows/pjp-ghq-pull-release.yml`・`.github/release-artifacts.json`・`.github/workflows/release.yml` に登録しました。Windows runner に手順 `pjp-ghq-pull` (`release_bin::sync`。いつも on) を足し、CI の `win-runner` が Windows で crate の clippy と test を流します。公開の gate は repo の変数 `PJP_GHQ_PULL_PUBLISH` です。
+
 - **`agent-selector` の Windows バイナリを GitHub Release で配布するようにしました。** `nix/pkgs/agent-selector` に tree hash (`AGENT_SELECTOR_KEY`) 埋め込みと MSVC 静的 CRT リンク・`rust-toolchain.toml` を追加し、`.github/workflows/agent-selector-release.yml`・`.github/release-artifacts.json`・`.github/workflows/release.yml` に登録しました。Windows runner の `agent-selector` 手順を `release_bin::sync` へ移行し、cargo / Build Tools の無い minimum PC でも Release から直接配置できるようにしました (旧 `claude-selector.exe`・旧控えの自動掃除を維持)。あわせて Pre-release 公開スクリプトを `.github/scripts/bin-release-publish.sh` に共通化しました。
 
 - **既定のアカウント (`personal`・`work`) を、ホストの宣言 `dotfiles.claude.tokens.<名前>` で `claude setup-token` の token のアカウントにできるようにしました (Linux)。** 宣言したホストでは `claude-<名前>` が `~/.config/claude-accounts/<名前>.env` の token で起き、`claude-account` の `list` (種類が `token`)・`check`・`set-token`・`audit` もそのアカウントを token のアカウントとして扱います (`pjp token-push` もそのまま流せます)。宣言の無いホストと Windows の既定のアカウントは今までどおり subscription (`/login`) です。T3 Code を入れるホストの `t3` は宣言できません (評価で止まります)。

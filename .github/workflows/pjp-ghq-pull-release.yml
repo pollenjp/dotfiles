@@ -1,0 +1,225 @@
+name: pjp-ghq-pull-release
+
+# pjp-ghq-pull (nix/pkgs/pjp-ghq-pull。Rust) の Windows の exe を作り、key ごとの GitHub の Release に置く
+# (win/README.md の「pjp-ghq-pull (ghq の repo をまとめて最新にする)」。dotfiles-private の docs/adr/138_*。形は agent-selector-release.yml と同じ)。
+# Linux は Nix が全ホストで build するので、Release は Windows の zip だけ。
+# Windows の runner の手順 pjp-ghq-pull が、clone の HEAD の nix/pkgs/pjp-ghq-pull に合う key の zip を落として
+# %LOCALAPPDATA%\dotfiles\bin\ に置くので、cargo の無い PC (Build Tools と rustup を入れない minimum の PC) でも入る。
+# 決まり (公開の gate・actions の固定・古い Release の消し方) は win-runner-release.yml・pjp-tools-release.yml と同じ。
+#
+# - key は nix/pkgs/pjp-ghq-pull の git の tree の hash (git rev-parse HEAD:nix/pkgs/pjp-ghq-pull)。
+#   Release は pjp-ghq-pull-<key の頭 12 字> (prerelease)、asset は pjp-ghq-pull-windows-x86_64.zip (pjp-ghq-pull.exe を
+#   root に。C ランタイムを静的にリンクし、pjp-ghq-pull.exe に key を埋める) と pjp-ghq-pull-windows-x86_64.zip.sha256
+# - build の job (書けない token) が作って確かめ (Visual C++ の runtime の DLL を読まない・zip を解いた pjp-ghq-pull.exe の
+#   --version の key・--help)、artifact に上げる。公開の job (書ける token) は artifact を落として Release に置き、attestation を作り、
+#   古い Release を消す (.github/scripts/bin-release-publish.sh --id pjp-ghq-pull)。PR では公開せず、公開の script を --dry-run で流す
+# - 公開の job が動くのは、repo の変数 PJP_GHQ_PULL_PUBLISH が true の main の push か、main での手動の実行 (input publish) のときだけ。
+#   最初の Release は手動の実行で作り、PC で確かめてから変数を入れる
+# - crate の Windows の clippy と test は win-runner.yml が流す (ここは Release の exe の build と煙試験だけ)
+# - 同じ key の Release があれば作らない (workflow・script だけを変えた push・revert で同じ中身に戻った push)。公開してある zip と
+#   .sha256 が合うかだけを見る (今回の build とはバイトで比べない。同じ key でも build は再現しない)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "nix/pkgs/pjp-ghq-pull/**"
+      - ".github/workflows/pjp-ghq-pull-release.yml"
+      - ".github/scripts/bin-release-publish.sh"
+      - ".github/release-artifacts.json"
+  pull_request:
+    paths:
+      - "nix/pkgs/pjp-ghq-pull/**"
+      - ".github/workflows/pjp-ghq-pull-release.yml"
+      - ".github/scripts/bin-release-publish.sh"
+      - ".github/release-artifacts.json"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Release を公開する (main でだけ効く。最初の公開・打ち直し)"
+        type: boolean
+        default: false
+
+# PR は同じ branch の前の run を止める。main は止めない (key ごとの Release なので、後の push が前の push の Release を要らなくしない。待たせると、
+# 待っている前の run が後の run に取り消されるので、commit ごとに別の組にする)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      # PR は merge の結果でなく PR の head を build する (key を PR の branch の nix/pkgs/pjp-ghq-pull と同じにし、artifact の zip を、
+      # PR の branch を checkout した PC で試せるように。merge の結果の確かめは win-runner.yml)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: key (nix/pkgs/pjp-ghq-pull の git の tree の hash)
+        id: key
+        shell: bash
+        run: |
+          key=$(git rev-parse HEAD:nix/pkgs/pjp-ghq-pull)
+          echo "key=${key}" >>"${GITHUB_OUTPUT}"
+          echo "key: ${key}"
+
+      # 版と components は rust-toolchain.toml から rustup が入れる
+      - name: toolchain (rust-toolchain.toml)
+        working-directory: nix/pkgs/pjp-ghq-pull
+        run: rustup toolchain install
+
+      # C ランタイムを静的にリンクするのは nix/pkgs/pjp-ghq-pull/.cargo/config.toml (環境変数 RUSTFLAGS を置くと無視されるので、ここでは置かない)
+      - name: build (pjp-ghq-pull.exe に key を埋める)
+        working-directory: nix/pkgs/pjp-ghq-pull
+        env:
+          PJP_GHQ_PULL_KEY: ${{ steps.key.outputs.key }}
+        run: cargo build --release --locked
+
+      # Visual C++ の再頒布可能パッケージの無い Windows (Build Tools を入れない minimum の PC) でも起きること
+      - name: Visual C++ の runtime の DLL を読まない
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $imports = & $dumpbin.FullName /nologo /dependents "nix/pkgs/pjp-ghq-pull/target/release/pjp-ghq-pull.exe"
+          $imports
+          if ($imports -match 'vcruntime|msvcp|api-ms-win-crt') { throw 'pjp-ghq-pull.exe が Visual C++ の runtime の DLL を読む' }
+
+      # zip は pjp-ghq-pull.exe を root に入れる (runner の手順 pjp-ghq-pull が Expand-Archive で写しの dir に解く)。.sha256 は sha256sum の形
+      # (改行は LF。公開の job が sha256sum --check で読む)
+      - name: dist (zip と .sha256)
+        shell: pwsh
+        run: |
+          $dist = Join-Path $PWD 'dist'
+          $null = New-Item -ItemType Directory -Force -Path $dist
+          $exe = Join-Path $PWD 'nix/pkgs/pjp-ghq-pull/target/release/pjp-ghq-pull.exe'
+          $zip = Join-Path $dist 'pjp-ghq-pull-windows-x86_64.zip'
+          Compress-Archive -LiteralPath $exe -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $dist 'pjp-ghq-pull-windows-x86_64.zip.sha256'), "$hash  pjp-ghq-pull-windows-x86_64.zip`n")
+          Get-Content -LiteralPath (Join-Path $dist 'pjp-ghq-pull-windows-x86_64.zip.sha256')
+
+      # 解いた写しで確かめる (runner の手順と同じく、zip の root に pjp-ghq-pull.exe があり、--version が key を名乗る)
+      - name: 煙試験 (zip を解き、pjp-ghq-pull --version の key と --help)
+        shell: pwsh
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          $unzipped = Join-Path $env:RUNNER_TEMP 'pjp-ghq-pull-unzipped'
+          Expand-Archive -LiteralPath dist/pjp-ghq-pull-windows-x86_64.zip -DestinationPath $unzipped -Force
+          $bin = Join-Path $unzipped 'pjp-ghq-pull.exe'
+          if (-not (Test-Path -LiteralPath $bin -PathType Leaf)) { throw 'zip の root に pjp-ghq-pull.exe が無い' }
+          $lines = @(& $bin --version)
+          $lines
+          if ($LASTEXITCODE -ne 0) { throw "pjp-ghq-pull --version が終了コード $LASTEXITCODE で終わった" }
+          if (-not ($lines -ccontains "key=$env:KEY")) { throw "pjp-ghq-pull --version の key が $env:KEY でない" }
+          & $bin --help
+          if ($LASTEXITCODE -ne 0) { throw "pjp-ghq-pull --help が終了コード $LASTEXITCODE で終わった" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pjp-ghq-pull-${{ steps.key.outputs.key }}
+          path: dist/*
+          if-no-files-found: error
+
+  # PR では公開しない。公開の script を読むだけの token で流し、作るもの・消すものを出す
+  publish-dry-run:
+    name: publish (dry-run)
+    if: github.event_name == 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: bin-release-publish.sh --dry-run (pjp-ghq-pull)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.build.outputs.key }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          ./.github/scripts/bin-release-publish.sh \
+            --id pjp-ghq-pull \
+            --dry-run \
+            --key "${KEY}" \
+            --commit "${COMMIT}" \
+            --dist dist \
+            --summary "pjp-ghq-pull (nix/pkgs/pjp-ghq-pull) の Windows の exe (pjp-ghq-pull.exe を root に入れた zip)" \
+            --entry-exe "pjp-ghq-pull.exe" \
+            --readme-section "pjp-ghq-pull (ghq の repo をまとめて最新にする)" \
+            --commit-label "pjp-ghq-pull の exe"
+
+  publish:
+    name: publish
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && vars.PJP_GHQ_PULL_PUBLISH == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 同じ key の公開を並べない (draft を消し合う・作るのがぶつかる)。待っている同じ key の公開は、後から来たものに取り消されてよい (同じ中身)
+    concurrency:
+      group: pjp-ghq-pull-publish-${{ needs.build.outputs.key }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pjp-ghq-pull-${{ needs.build.outputs.key }}
+          path: dist
+
+      - name: 同じ key の Release があるか
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          state=$(./.github/scripts/bin-release-publish.sh --id pjp-ghq-pull --state --key "${KEY}")
+          echo "state=${state}" >>"${GITHUB_OUTPUT}"
+          echo "Release: ${state}"
+
+      # 来歴 (どの workflow がどの commit から作ったか)。gh のある PC で gh attestation verify pjp-ghq-pull-windows-x86_64.zip -R pollenjp/dotfiles。
+      # 同じ key の Release があれば、置くのは前の zip なので作らない
+      - name: attestation
+        if: steps.state.outputs.state != 'published'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/pjp-ghq-pull-windows-x86_64.zip
+
+      - name: bin-release-publish.sh --publish (pjp-ghq-pull)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.build.outputs.key }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          ./.github/scripts/bin-release-publish.sh \
+            --id pjp-ghq-pull \
+            --publish \
+            --key "${KEY}" \
+            --commit "${COMMIT}" \
+            --dist dist \
+            --summary "pjp-ghq-pull (nix/pkgs/pjp-ghq-pull) の Windows の exe (pjp-ghq-pull.exe を root に入れた zip)" \
+            --entry-exe "pjp-ghq-pull.exe" \
+            --readme-section "pjp-ghq-pull (ghq の repo をまとめて最新にする)" \
+            --commit-label "pjp-ghq-pull の exe"
