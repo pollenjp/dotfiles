@@ -5,15 +5,17 @@
 //! - git を流して、成否と stdout・stderr を返すこと (落ちたときも stderr が取れる)
 //! - fetch が origin の remote-tracking branch を進めること
 //! - 子の git が端末から切り離されていること: GIT_TERMINAL_PROMPT=0 で、stdin は読んでもすぐ EOF、Linux では
-//!   pjp-ghq-pull と別の session にいる (制御端末が無いので、ssh や git が /dev/tty で入力を待てない)
+//!   pjp-ghq-pull と別の session にいる (制御端末が無いので、ssh や git が /dev/tty で入力を待てない。Windows の
+//!   窓の無い別の console (CREATE_NO_WINDOW) は、外から確かめる口が無いので見ない)
 //! - 呼んだ側から GIT_DIR などを受け継いでも、git -C の dir の repo を見る
-//! - 時間切れになると、子の process group ごと止め (git の下で動く孫も残さない)、timed_out を返すこと
+//! - 時間切れになると、子の process group ごと (Windows は Job Object ごと) 止め (git の下で動く孫も残さない)、
+//!   timed_out を返すこと
 
 mod common;
 
 use std::time::{Duration, Instant};
 
-use common::Sandbox;
+use common::{Sandbox, sh_path};
 
 #[test]
 fn run_reports_success_and_output() {
@@ -95,7 +97,7 @@ fn timeout_kills_process_group() {
         "git-slow",
         &format!(
             "( while :; do echo tick >>'{}'; sleep 0.2; done ) &\nwait",
-            ticks.display()
+            sh_path(&ticks)
         ),
     );
     let started = Instant::now();

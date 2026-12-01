@@ -18,32 +18,47 @@ use std::path::PathBuf;
 use common::Sandbox;
 use pjp_ghq_pull::state;
 
+/// 絶対パスの例 (Windows はドライブを付ける)
+fn abs(p: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{p}")
+    } else {
+        p.to_string()
+    }
+}
+
 #[test]
 fn path_prefers_xdg_state_home() {
     assert_eq!(
         state::path_from(
-            Some(OsString::from("/x/state")),
-            Some(OsString::from("/home/u"))
+            Some(OsString::from(abs("/x/state"))),
+            Some(OsString::from(abs("/home/u")))
         ),
-        Some(PathBuf::from("/x/state/pjp-ghq-pull/deselected"))
+        Some(PathBuf::from(abs("/x/state/pjp-ghq-pull/deselected")))
     );
 }
 
 #[test]
 fn path_falls_back_to_home() {
-    let expected = Some(PathBuf::from(
+    let expected = Some(PathBuf::from(abs(
         "/home/u/.local/state/pjp-ghq-pull/deselected",
-    ));
+    )));
     assert_eq!(
-        state::path_from(None, Some(OsString::from("/home/u"))),
+        state::path_from(None, Some(OsString::from(abs("/home/u")))),
         expected
     );
     assert_eq!(
-        state::path_from(Some(OsString::from("")), Some(OsString::from("/home/u"))),
+        state::path_from(
+            Some(OsString::from("")),
+            Some(OsString::from(abs("/home/u")))
+        ),
         expected
     );
     assert_eq!(
-        state::path_from(Some(OsString::from("rel")), Some(OsString::from("/home/u"))),
+        state::path_from(
+            Some(OsString::from("rel")),
+            Some(OsString::from(abs("/home/u")))
+        ),
         expected
     );
     assert_eq!(state::path_from(None, None), None);
@@ -53,8 +68,8 @@ fn path_falls_back_to_home() {
 fn round_trip() {
     let sb = Sandbox::new("st-round");
     let path = sb.path("state/deselected");
-    let a = PathBuf::from("/ghq/github.com/a/x");
-    let b = PathBuf::from("/ghq/github.com/b/y");
+    let a = PathBuf::from(abs("/ghq/github.com/a/x"));
+    let b = PathBuf::from(abs("/ghq/github.com/b/y"));
     state::save(&path, &[a.clone(), b.clone()]).unwrap();
     assert_eq!(state::load(&path), HashSet::from([a, b]));
 }
@@ -77,8 +92,15 @@ fn garbage_file_is_empty() {
 fn comments_blank_and_relative_lines_are_ignored() {
     let sb = Sandbox::new("st-comments");
     let path = sb.path("deselected");
-    std::fs::write(&path, "# comment\n/abs/x\n\nrelative/y\n").unwrap();
-    assert_eq!(state::load(&path), HashSet::from([PathBuf::from("/abs/x")]));
+    std::fs::write(
+        &path,
+        format!("# comment\n{}\n\nrelative/y\n", abs("/abs/x")),
+    )
+    .unwrap();
+    assert_eq!(
+        state::load(&path),
+        HashSet::from([PathBuf::from(abs("/abs/x"))])
+    );
 }
 
 #[test]

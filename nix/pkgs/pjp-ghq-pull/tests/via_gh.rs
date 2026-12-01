@@ -16,7 +16,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::Sandbox;
+use common::{Sandbox, sh_path};
 use pjp_ghq_pull::flow::{self, Choice, Outcome, Reason};
 use pjp_ghq_pull::via_gh;
 
@@ -64,7 +64,7 @@ fn logging_git_gh(sb: &Sandbox) -> std::path::PathBuf {
     let log = sb.path("git-gh.log");
     sb.fake_bin(
         "git-gh",
-        &format!("echo \"$*\" >>'{}'\nexec git \"$@\"", log.display()),
+        &format!("echo \"$*\" >>'{}'\nexec git \"$@\"", sh_path(&log)),
     );
     log
 }
