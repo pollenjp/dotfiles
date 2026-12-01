@@ -4,18 +4,32 @@
 //! `claude-<名前>`・`agy-git`・`codex-git` は PATH で見つけた launcher をそのまま起こす (CLAUDE_CONFIG_DIR・token・GIT_CONFIG_* などの
 //! env は launcher が決める)。unix の launcher (nix/pkgs/claude-account) は呼ばれた名前 ($0) でアカウントを決めるので、symlink を辿らずに
 //! PATH の名前のパスで起こす。
+//!
+//! `--emit-line` (shell の function から呼ばれたとき) は起こさず、[`Plan::line`] を shell に渡す (app)。shell は名前 (`claude-<名前>` など)
+//! を PATH で引いて打つので、launcher は同じ名前で呼ばれる。
 
+use crate::quote;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// 起こすもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// PATH で見つけたコマンド (`claude`・`claude-<名前>`・`agy-git`・`agy`・`codex-git`・`codex`)
+    /// コマンドの名前 (`claude`・`claude-<名前>`・`agy-git`・`agy`・`codex-git`・`codex`)
+    pub name: String,
+    /// PATH で見つけたコマンド (`name` の実行ファイル)
     pub program: PathBuf,
     pub args: Vec<OsString>,
     /// 見せる形のコマンド行 (コマンドの名前と引数。`quote::command_line`)
     pub shown: String,
+}
+
+impl Plan {
+    /// shell に打たせる 1 行 (`quote::shell_line`。名前と引数を、この OS の shell の書き方で)。打ち直しても同じ引数にならない
+    /// (書き表せない引数がある) なら None。書き表せるときは `shown` と同じ字
+    pub fn line(&self) -> Option<String> {
+        quote::shell_line(&self.name, &self.args)
+    }
 }
 
 /// 起こす。unix は戻らない (起こせなければ 126・127)。Windows は子の終了コード (起こせなければ 1)

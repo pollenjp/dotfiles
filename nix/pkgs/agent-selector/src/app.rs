@@ -1,9 +1,12 @@
-//! 入口の流れ: 第 1 引数 (`<claude|agy|codex>`・`-h`/`--help`・`-V`/`--version`) を解釈 → 端末か確かめる →
-//! エージェント仕様を組み立てる → 選ぶ画面 → 起こす。
+//! 入口の流れ: サブコマンド (`<claude|agy|codex>`) とその前の option (`--emit-line <FILE>`・`-h`/`--help`・`-V`/`--version`) を
+//! 解釈 → 端末か確かめる → エージェント仕様を組み立てる → 選ぶ画面 → 起こす (`--emit-line` なら、起こさずに 1 行を FILE に書く)。
 //!
-//! 第 2 引数以降は一切パースせずそのまま起動コマンドの末尾に付ける (`--help`・`-c`・`-m`・`-p`・プロンプト等と衝突しない)。
-//! 終了コード: 起こしたコマンドのもの / 0 = `-h`/`--help`/`-V`/`--version` / 130 = やめた (Esc・Ctrl+C) /
-//! 2 = 引数誤り・端末でない / 1 = 端末を扱えない・家が分からない / 126・127 = 起こせない (unix)。
+//! サブコマンドの後ろは一切パースせずそのまま起動コマンドの末尾に付ける (`--help`・`-c`・`-m`・`-p`・`--emit-line`・プロンプト等と
+//! 衝突しない)。`--emit-line` は shell の function agent-selector (fish・bash は nix/pkgs/agent-selector/shell/。home には
+//! modules/agent-selector.nix が置く。PowerShell は win/powershell/dotfiles.ps1) が付け、書かれた 1 行を history に入れてから打つ。
+//! 終了コード: 起こしたコマンドのもの / 0 = `-h`/`--help`/`-V`/`--version`・`--emit-line` で 1 行を書いた /
+//! 130 = やめた (Esc・Ctrl+C) / 2 = 引数誤り・端末でない / 1 = 端末を扱えない・家が分からない・`--emit-line` の FILE に書けない /
+//! 126・127 = 起こせない (unix)。
 
 use crate::choice::{self, Agent};
 use crate::launch;
@@ -11,7 +14,7 @@ use crate::term::{self, Term};
 use crate::ui::{Outcome, Ui};
 use std::ffi::OsString;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// やめたときの終了コード (Ctrl+C と同じ。fzf も同じ)
 pub const CANCELED: i32 = 130;
@@ -19,51 +22,76 @@ pub const CANCELED: i32 = 130;
 /// Release の exe に埋める key (crate の git の tree の hash。CI が env で渡す。手元と Nix の build は空)
 const KEY: Option<&str> = option_env!("AGENT_SELECTOR_KEY");
 
-/// 第 1 引数の解釈結果。
+/// 引数の解釈結果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
     Version,
-    Run { agent: Agent, extra: Vec<OsString> },
+    Run {
+        agent: Agent,
+        extra: Vec<OsString>,
+        /// `--emit-line <FILE>`: 選んでも起こさず、組み立てた 1 行 (`launch::Plan::line`) を FILE に書いて 0 で終わる
+        emit_line: Option<PathBuf>,
+    },
 }
 
-/// 引数 (`argv[1..]`) を解釈する。第 1 引数だけを読み、第 2 引数以降は一切パースしない
+/// 引数 (`argv[1..]`) を解釈する。サブコマンドより前の option (`--emit-line <FILE>`・`-h`/`--help`・`-V`/`--version`) と
+/// サブコマンドだけを読み、サブコマンドの後ろは一切パースしない
 pub fn parse_args<I, S>(args: I) -> Result<Command, String>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
     let mut iter = args.into_iter().map(Into::into);
-    let Some(first) = iter.next() else {
-        return Err("エージェントを指定してください (claude | agy | codex)".to_string());
-    };
-    let extra: Vec<OsString> = iter.collect();
-    match first.to_str() {
-        Some("-h" | "--help") => Ok(Command::Help),
-        Some("-V" | "--version") => Ok(Command::Version),
-        Some(s) => match Agent::parse(s) {
-            Some(agent) => Ok(Command::Run { agent, extra }),
-            None => Err(format!(
-                "知らないエージェントです: {s} (claude | agy | codex)"
-            )),
-        },
-        None => Err(format!(
-            "知らないエージェントです: {} (claude | agy | codex)",
-            first.to_string_lossy()
-        )),
+    let mut emit_line: Option<PathBuf> = None;
+    loop {
+        let Some(arg) = iter.next() else {
+            return Err("エージェントを指定してください (claude | agy | codex)".to_string());
+        };
+        match arg.to_str() {
+            Some("-h" | "--help") => return Ok(Command::Help),
+            Some("-V" | "--version") => return Ok(Command::Version),
+            Some("--emit-line") => {
+                let file = iter.next().filter(|f| !f.is_empty()).ok_or_else(|| {
+                    "--emit-line の後ろに、1 行を書くファイルを指定してください".to_string()
+                })?;
+                if emit_line.replace(PathBuf::from(file)).is_some() {
+                    return Err("--emit-line が 2 つあります".to_string());
+                }
+            }
+            Some(s) => {
+                return match Agent::parse(s) {
+                    Some(agent) => Ok(Command::Run {
+                        agent,
+                        extra: iter.collect(),
+                        emit_line,
+                    }),
+                    None => Err(format!(
+                        "知らないエージェントです: {s} (claude | agy | codex)"
+                    )),
+                };
+            }
+            None => {
+                return Err(format!(
+                    "知らないエージェントです: {} (claude | agy | codex)",
+                    arg.to_string_lossy()
+                ));
+            }
+        }
     }
 }
 
 /// 使い方
 pub fn usage() -> &'static str {
-    "使い方: agent-selector <claude|agy|codex> [EXTRA_ARGS...]\n\
+    "使い方: agent-selector [--emit-line <FILE>] <claude|agy|codex> [EXTRA_ARGS...]\n\
 \n\
 サブコマンド:\n\
   claude    Claude Code (略語 c / cs・別名 claude-selector)\n\
   agy       Antigravity CLI (略語 a・別名 agy-selector)\n\
   codex     Codex CLI (略語 x・別名 codex-selector)\n\
 \n\
-オプション (第 1 引数のみ解釈。第 2 引数以降は起動コマンドへそのまま透過):\n\
+オプション (サブコマンドより前だけを解釈。サブコマンドの後ろは起動コマンドへそのまま透過):\n\
+  --emit-line <FILE>  選んでも起こさず、組み立てた 1 行を FILE に書いて 0 で終わる (shell の function が history に入れてから打つ)\n\
   -h, --help      使い方を表示\n\
   -V, --version   バージョンと Release の key を表示"
 }
@@ -85,7 +113,7 @@ pub fn main() -> i32 {
             return 2;
         }
     };
-    let (agent, extra) = match cmd {
+    let (agent, extra, emit_line) = match cmd {
         Command::Help => {
             println!("{}", usage());
             return 0;
@@ -94,7 +122,11 @@ pub fn main() -> i32 {
             println!("{}", version());
             return 0;
         }
-        Command::Run { agent, extra } => (agent, extra),
+        Command::Run {
+            agent,
+            extra,
+            emit_line,
+        } => (agent, extra, emit_line),
     };
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         eprintln!(
@@ -154,8 +186,31 @@ pub fn main() -> i32 {
             }
             Outcome::Launch(plan) => {
                 let _ = term.finish(Some(&format!("$ {}", plan.shown)));
+                if let Some(file) = &emit_line {
+                    match plan.line() {
+                        Some(line) => return emit(file, &line),
+                        None => eprintln!(
+                            "agent-selector: 引数を shell の 1 行に書き表せないので、history に入れずにそのまま起こします"
+                        ),
+                    }
+                }
                 return launch::run(&plan);
             }
+        }
+    }
+}
+
+/// `--emit-line` の FILE に 1 行を書く (改行は付けない。shell の function が読み、history に入れてから打つ)。書けなければ 1
+/// (function は 0 のときだけ FILE を読むので、書きかけの FILE は打たれない)
+fn emit(file: &Path, line: &str) -> i32 {
+    match std::fs::write(file, line) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!(
+                "agent-selector: 組み立てた行を {} に書けません ({e})",
+                file.display()
+            );
+            1
         }
     }
 }

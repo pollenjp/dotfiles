@@ -46,6 +46,69 @@ function agy-selector { agent-selector agy @args }
 function x { agent-selector codex @args }
 function codex-selector { agent-selector codex @args }
 
+# agent-selector の呼び口。PSReadLine のある対話の PowerShell で、選んだコマンド行を history に入れてから打つ (上矢印で打ち直せる)。
+# 上の c・a・x などはどれも agent-selector <claude|agy|codex> を呼び、PowerShell は PATH の agent-selector.exe より先にこの function を引く。
+#
+#   1. agent-selector.exe に --emit-line <一時ファイル> を付けて呼ぶ。selector は起こさず、組み立てた 1 行 (PowerShell の書き方) を
+#      書いて 0 で終わる
+#   2. 0 で 1 行があれば PSReadLine の history に入れ (Add-DotfilesAgentSelectorHistory)、Invoke-Expression で打つ
+#      ($LASTEXITCODE は打ったコマンドのもの)
+#
+# - やめた (130)・端末でない (2) など 0 でなければ、何も打たない ($LASTEXITCODE は selector のもの)。0 でもファイルが空 (使い方を出した・
+#   1 行に書き表せない引数があって selector が今どおり起こした) なら何も打たない
+# - CR を含む行は history に入れずに打つ (PSReadLine は history のファイルを読み戻すときに CR で行を割り、次の PowerShell で 2 項目になる)。
+#   改行 (LF) は行末の ` で継いで 1 項目のまま読み戻すので入れる
+# - 呼んだ行 (c や、略語を広げた agent-selector claude) も history に残る (PSReadLine に、history の項目を消す口が無い)
+# - PSReadLine を読み込んでいない PowerShell (script・CI) と、外のコマンドへ引数を Legacy の形で渡す PowerShell (5.1・7.3 より前・
+#   $PSNativeCommandArgumentPassing が Legacy) では、今どおり selector が起こす (Legacy では 1 行の中の " が消え、打ち直すと selector が
+#   渡したのと違う引数になる)
+#
+# fish・bash の同じ function は nix/pkgs/agent-selector/shell/ (どれも同じ流れ。突き合わせは win/runner/tests/claude_parity.rs、振る舞いの
+# 試験は win/powershell/dotfiles.Tests.ps1)。
+function agent-selector {
+    $exe = Get-DotfilesAgentSelectorExe
+    if (-not $exe) {
+        Write-Error 'agent-selector: PATH に agent-selector.exe がありません (dotfiles apply --steps agent-selector で置く)'
+        $global:LASTEXITCODE = 127
+        return
+    }
+    $passing = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
+    if (-not (Get-Module -Name PSReadLine) -or "$passing" -notin @('Standard', 'Windows')) {
+        & $exe @args
+        return
+    }
+    $file = [System.IO.Path]::GetTempFileName()
+    try {
+        & $exe --emit-line $file @args
+        if ($LASTEXITCODE -ne 0) { return }
+        $line = [System.IO.File]::ReadAllText($file, [System.Text.UTF8Encoding]::new($false))
+    } finally {
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $line) { return }
+    if (-not $line.Contains("`r")) {
+        Add-DotfilesAgentSelectorHistory -Line $line
+    }
+    Invoke-Expression $line
+}
+
+# agent-selector.exe の在りか (PATH の Application。function agent-selector を引かないように型を絞る)。無ければ何も返さない
+function Get-DotfilesAgentSelectorExe {
+    $found = @(Get-Command -Name agent-selector -CommandType Application -ErrorAction SilentlyContinue)
+    if ($found.Count -gt 0) { $found[0].Source }
+}
+
+# PSReadLine の history に 1 行を入れる (history のファイルにも書く)。PSReadLine がまだ history を用意していない PowerShell (ReadLine を
+# 一度も動かしていない) では例外になるので、入れずに抜ける (行は打つ)
+function Add-DotfilesAgentSelectorHistory {
+    param([string]$Line)
+    try {
+        [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($Line)
+    } catch {
+        Write-Verbose "agent-selector: history に入れられませんでした ($($_.Exception.Message))"
+    }
+}
+
 # 略語の展開 (WSL の fish の abbr に似せる)。上の e・h・hss … c・cs を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
 #
