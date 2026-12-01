@@ -40,7 +40,7 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 }
 
 /// hooks.json に書くコマンド文字列を組み立てる:
-/// `& '<exe>' 'codex-hook' '<guard>'; exit $LASTEXITCODE` (winquote の `powershell::join` の形)。
+/// `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; …; exit 1` (winquote の `powershell::join` の形に `EXIT_SUFFIX` を足す)。
 ///
 /// Windows の Codex CLI は hook の command を、ユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に
 /// `-NoProfile -Command <command>` で渡す (Codex の `codex-rs/core/src/shell.rs` の `derive_exec_args` と
@@ -50,8 +50,11 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 /// (PowerShell が何も展開しない) で組み、ASCII でない字は `$('…'+[char]0x…)` の形にする (5.1 が BOM の無い文字列を
 /// ANSI の code page で読んでも崩れない)。組めないパス (NUL を含むなど) は `Err` で断る。
 ///
-/// `-Command` で起こされた PowerShell は、exe が 0 以外で終わると終了コードを 1 に潰すので、`; exit $LASTEXITCODE` で
-/// exe の終了コードをそのまま返す (Codex の source は 2026-11-25 から自分でも後ろに同じ扱いを足すが、それより前の版は足さない)。
+/// 後ろの `; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` (`EXIT_SUFFIX`) は、Codex の source が
+/// 2026-11-25 から `-Command` の後ろに足すのと同じ形 (それより前の版は足さない)。`-Command` で起こされた PowerShell は exe が
+/// 0 以外で終わると終了コードを 1 に潰すので、exe の終了コードをそのまま返す。exe が起きない (パスが無いなど) ときは
+/// `$LASTEXITCODE` が空のままなので、`exit $LASTEXITCODE` だけだと 0 (hook が通った) になる。この形なら 1 で返り、Codex は
+/// hook の失敗として扱う。
 pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
     let program = exe.to_str().ok_or_else(|| {
         format!(
@@ -64,14 +67,18 @@ pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
             "hook の口のパス {program} と引数 (codex-hook {guard}) を、PowerShell の command に組めない (winquote が断った: {e})"
         )
     })?;
-    Ok(format!("{code}; exit $LASTEXITCODE"))
+    Ok(format!("{code}{EXIT_SUFFIX}"))
 }
+
+/// hook の command の後ろに足す、exe の終了コードを返す行 (`hook_command` の説明)
+pub const EXIT_SUFFIX: &str =
+    "; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
 
 /// dotfiles の登録か。runner が書いてきた 3 つの形のどれも dotfiles の登録と認め、apply で今の形に置き換える:
 ///
 /// - 最初の形: `"<exe>" codex-hook <guard>`
 /// - 2 つ目の形: `cmd.exe /d /c "<exe>" codex-hook <guard>`
-/// - 今の形: `& '<exe>' 'codex-hook' '<guard>'; exit $LASTEXITCODE` (パスに ASCII でない字があると
+/// - 今の形: `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; …` (パスに ASCII でない字があると
 ///   `& $('…'+[char]0x…+'…\dotfiles-codex.exe') 'codex-hook' …`)
 ///
 /// どれも「exe の名前の直後に引数の codex-hook」の並びを含む。ユーザーが自分で書いた hook はこの並びを含まないので触らない。
@@ -305,7 +312,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
-    //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'; exit $LASTEXITCODE` の形 (winquote の `powershell::join`)。
+    //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
     //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる
     //! - パスが UTF-8 でない・winquote が断るパス (NUL を含む) は `Err` (古い形に戻さない)。誤りの文に何が断られたかが出る
     //! - 前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) と、別のパスの今の形の 4 件は
@@ -353,21 +360,21 @@ mod tests {
         let cases = [
             (
                 EXE,
-                r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
+                r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
             // PowerShell の一重引用符の中では `$` もバッククォートも展開されない。`'` は `''` に重ねる
             (
                 r"C:\Users\a b$%&()^@!`'\.codex\hooks\dotfiles-codex.exe",
-                r"& 'C:\Users\a b$%&()^@!`''\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
+                r"& 'C:\Users\a b$%&()^@!`''\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
             // ASCII でない字は [char] の足し算にして、文字列を ASCII だけにする
             (
                 r"C:\Users\café\.codex\hooks\dotfiles-codex.exe",
-                r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
+                r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
             (
                 r"C:\Users\ユーザー\.codex\hooks\dotfiles-codex.exe",
-                r"& $('C:\Users\'+[char]0x30E6+[char]0x30FC+[char]0x30B6+[char]0x30FC+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
+                r"& $('C:\Users\'+[char]0x30E6+[char]0x30FC+[char]0x30B6+[char]0x30FC+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
             ),
         ];
         for (exe, want) in cases {
@@ -425,8 +432,8 @@ mod tests {
             r#""C:\Users\a b\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#,
             r#""C:\Users\a b\.codex\hooks\dotfiles-codex" codex-hook gist-guard"#,
             r#"cmd.exe /d /c "C:\Users\a b\.codex\hooks\dotfiles-codex.exe" codex-hook gist-guard"#,
-            r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
-            r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; exit $LASTEXITCODE",
+            r"& 'C:\Users\a b\.codex\hooks\dotfiles-codex.exe' 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            r"& $('C:\Users\caf'+[char]0x00E9+'\.codex\hooks\dotfiles-codex.exe') 'codex-hook' 'gist-guard'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
         ] {
             assert!(is_managed_cmd(cmd), "{cmd}");
         }
@@ -505,7 +512,7 @@ mod tests {
         assert!(!t.path().join("state/codex-hooks/backup").exists());
         let text = std::fs::read_to_string(t.path().join("home/.codex/hooks.json")).unwrap();
         assert!(text.contains("'codex-hook'"), "{text}");
-        assert!(text.contains("; exit $LASTEXITCODE"), "{text}");
+        assert!(text.contains("; if ($?) { exit 0 }"), "{text}");
 
         t.write("home/.codex/hooks.json", "{broken");
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);

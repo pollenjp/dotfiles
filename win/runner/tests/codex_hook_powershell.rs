@@ -8,6 +8,7 @@
 //! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`; , = + # { } ~`・ASCII でない字を含むプロファイルのパスに置いた偽の exe に、引数が
 //!   `codex-hook <guard>` のとおりに届き、stdin のバイトもそのまま届き、exe の終了コード (0・2・7) が PowerShell の終了コードになる
 //!   (pwsh と Windows PowerShell 5.1 の両方)
+//! - exe が無い (起きない) ときは、終了コード 1 で返る (0 で返ると、Codex は hook が通ったと読む)
 //! - 同じパスに置いた本物の口 (この crate の exe を `dotfiles-codex.exe` の名前で写したもの) が、gist-guard の拒否の JSON を、
 //!   exe を直に起こしたときと同じバイトで PowerShell の stdout に返す
 //!
@@ -192,6 +193,32 @@ fn powershell_returns_the_real_hook_answer_unchanged() {
             if stdout != want || out.status.code() != Some(0) {
                 failures.push(format!(
                     "{} -Command {script:?}:\n  status: {:?}\n  stdout: {stdout:?}\n  want:   {want:?}\n  stderr: {}",
+                    shell.display(),
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn powershell_fails_when_the_hook_exe_does_not_start() {
+    let t = TempDir::new("codex-ps-missing");
+    let dir = t.path().join(PROFILE).join(".codex").join("hooks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("dotfiles-codex.exe");
+    assert!(!exe.exists());
+
+    let command = hook_command(&exe, "docs-guard").unwrap();
+    let mut failures = Vec::new();
+    for shell in shells() {
+        for script in codex_scripts(&command) {
+            let out = run_shell(&shell, &script, b"{}", &[]);
+            if out.status.code() != Some(1) {
+                failures.push(format!(
+                    "{} -Command {script:?}:\n  status: {:?}\n  stderr: {}",
                     shell.display(),
                     out.status.code(),
                     String::from_utf8_lossy(&out.stderr)
