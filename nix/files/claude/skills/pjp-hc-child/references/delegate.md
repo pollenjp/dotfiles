@@ -51,16 +51,22 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
    - 自動: `hc machine ls` の machine を、`--via` の machine (`via` が true) で、そのコマンド (target) の最初の語 (引用符で囲んで
      いれば囲みの中) のパスの名前が `wsl.exe` か `wsl` なら手元の WSL、ほかを SSH 先とみる (`~/.ssh/config` の Host が `wsl` の SSH 先も
      SSH 先。temporary の machine はほかの作業の sandbox なので選ばない)。SSH 先 → WSL の順に、connected の machine を
-     `hc exec` 1 回で測る (`uname -s`・`nproc`・`/proc/loadavg`・`/proc/meminfo` の MemAvailable)。Linux の machine を空きコア (コア数 -
+     `hc exec` 1 回で測る (`uname -s`・`nproc`・`/proc/loadavg`・`/proc/meminfo` の MemAvailable・`df -Pk`)。Linux の machine を空きコア (コア数 -
      1 分の負荷。0.1 の桁で比べる) の多い順 (同じなら空きメモリの多い順) に並べ、2. の探りとアカウントの確かめが通った最初の machine を
-     選ぶ (選ばない machine までは確かめない。`--repo` の子は、repo の checkout か ghq も要る)。SSH 先は空きコア 1・空きメモリ 4 GiB 以上の所だけを使い、使える SSH 先が無ければ WSL に
+     選ぶ (選ばない machine までは確かめない。`--repo` の子は、repo の checkout か ghq も要る)。hub.toml の `[auto]` の `last` に書いた machine は、同じ種類の中で
+     書いていない machine の後ろに書いた順に回す (空きコアの順より先に効く。種類はまたがない)。SSH 先は空きコア 1・空きメモリ 4 GiB・ディスクの空き 10% 以上の所だけを使い、使える SSH 先が無ければ WSL に
      落ちる (WSL は落ち先なので下限を効かせない)。WSL も使えなければ、machine ごとのわけ (アカウントで外した machine は用意の手も) を
      並べて、何も作らずに止まる。`--chrome` の子は WSL だけから選ぶ (Claude in Chrome は WSL の子で確かめた。`references/chrome.md`)
    - 1 分の負荷を使うのは、いま始まった・いま終わった仕事をすぐ映すため (5 分の負荷は、終わった仕事を数分のあいだ数え続ける。
      2026-11-21 16:25 の host-a は 1 分 1.30・5 分 5.66 で、仕事は終わっていた)
-   - 出力の頭に「子のマシンを自動で選んだ: <machine> (<種類>・空きコア <空き> = <コア数> コア - 1 分の負荷 <負荷>・空きメモリ <GiB> GiB)」・
+   - ディスクは、子の worktree を置く所 (`~/.herdr/worktrees`。無ければ `$HOME`) のファイルシステムを `df -Pk` で測り、空き (Available) を
+     全体 (1024-blocks) で割る。ディスクの小さい machine が子を立てるたびに disk full になるのを避けるため。`df` が無い・読めないときは、
+     ディスクの下限を見ずに使い、行に「ディスクの空きは測れない (下限を見ずに使う)」と出す (空きコア・空きメモリは測れているので、
+     ディスクだけで外さない)
+   - 出力の頭に「子のマシンを自動で選んだ: <machine> (<種類>・空きコア <空き> = <コア数> コア - 1 分の負荷 <負荷>・空きメモリ <GiB> GiB・ディスクの空き <%>% (<空き> / <全体> GiB))」・
      自動にしたわけ・ほかの machine の行 (`外した`・`次点`・`見ていない` とわけ) が出る。`外した` のわけは止まったわけの最初の文だけで、
-     用意の手まで見るなら `--on <その machine> --dry-run` で打つ (止まるときは手まで出る)。hub.toml の exclude に `hc machine ls` に無い
+     用意の手まで見るなら `--on <その machine> --dry-run` で打つ (止まるときは手まで出る)。`last` に書いた machine は、種類の後ろに
+     「・last で後回し」が付く (`次点 <machine> (SSH 先・last で後回し)`)。hub.toml の exclude・last に `hc machine ls` に無い
      名前があれば、その行も出る (綴りの誤りかもしれない)。`マシン:` の行に「(自動で選んだ)」、`note 用:` の
      行の末尾に「マシンは自動で <machine> (…)」が付く。`--dry-run` でも測って選ぶ (測る・探るのは読むだけ)
    - hub.toml で変えられる (無い鍵は既定。知らない鍵・形の違う値は、測る前に止まる):
@@ -71,8 +77,11 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      order = ["ssh", "wsl"]     # 見る順。ssh・wsl・local (このマシン。Linux のハブで手元を落ち先にするとき)
                                 #   下限は SSH 先だけに効くので、WSL を先にすると WSL を負荷によらず毎回選ぶ
      exclude = ["host-a"]       # 選ばない machine の名前 (語は読まない。WSL を見ないなら order から wsl を外す)
+     last = ["small-disk"]      # 同じ種類の中で後回しにする machine の名前 (書いた順に後ろへ。空きコアの順より先に効く)
+                                #   種類はまたがない (SSH 先なら SSH 先の中で最後、WSL より先)。ほかが使えなければ選ぶ
      min_free_cores = 1         # SSH 先の空きコアの下限
      min_free_mem_gib = 4       # SSH 先の空きメモリの下限 (GiB)
+     min_free_disk_percent = 10 # SSH 先のディスクの空きの下限 (全体に対する %。0〜100)
      ```
 
    - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない

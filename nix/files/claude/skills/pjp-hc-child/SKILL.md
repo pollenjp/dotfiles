@@ -85,15 +85,15 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
 - **子の CLI (`--cli`):** `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると、親の端末の CLI (`agy` / `codex` / `claude`) を引き継ぐ。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (細部は `references/delegate.md`)
 
 - **子のマシン:** `--on` を省くと (hub.toml の `default_machine` も無ければ) 自動で選ぶ: `hc machine ls` の SSH 先の
-  Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB 以上で、ハブと同じアカウントの用意がある所)
-  を選び、使える SSH 先が無ければ手元の WSL。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
+  Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB・ディスクの空き 10% 以上で、ハブと同じ
+  アカウントの用意がある所。hub.toml の `[auto]` の `last` に書いた machine は同じ種類の中で後回し) を選び、使える SSH 先が無ければ手元の WSL。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
   `note 用:` の行にも出る (`--dry-run` でも測って選ぶ)。重い作業や、どのマシンでもできる repo の作業は `--on` を省く (ユーザーの望み
   2026-11-21: 手元や親の会話の subagent より SSH 先がよい)
 - **WSL でしか動かない作業は、ハブが `--on wsl` を付ける:** Claude in Chrome を使う子 (`--chrome` の子は省いても WSL から選ぶが、
   手順では名指しする)・WSL の中を直す作業 (WSL の設定やファイル)・Windows の WSL に依る作業 (`/mnt/c` や Windows の道具を使うなど)。
   `wsl` は `local`・`auto` と同じ語で、`hc machine ls` の手元の WSL の machine (`--via` のコマンドが wsl.exe のもの) を名前によらず
   選ぶ (名前は PC ごとに違う。無い・1 つに決まらないときの止まり方と、WSL の machine の足し方は `references/delegate.md` の
-  「起動する」の 1.)。順番・外す machine・下限は hub.toml の `[auto]` で変えられる (同じ 1.)
+  「起動する」の 1.)。順番・外す machine・後回しにする machine・下限は hub.toml の `[auto]` で変えられる (同じ 1.)
 - 子のマシンで checkout を探し (無ければ `ghq get`)、`git fetch` して既定の branch から `worktree/<名前>` を切り、
   `~/.herdr/worktrees/<repo>/<名前>` に worktree を作る。herdr-app の space `<英字> <repo>: <一言>` を作り、
   `hc run --outlive-parent` で claude を立てる (この会話の子になり、この会話を閉じても止まらない)。依頼は起動の引数で渡す

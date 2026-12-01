@@ -8,8 +8,11 @@
 //! このマシン) に分け、hub.toml の `[auto]` の `order` (既定 `["ssh", "wsl"]`) の順に見る。種類の中では、connected で、`hc exec`
 //! 1 回で測った値 (`uname -s`・`nproc`・`/proc/loadavg`・MemAvailable) が Linux の machine を、空きコア (コア数 - 1 分の負荷。
 //! 0.1 の桁) の多い順・空きメモリの多い順に並べ、子を立てるアカウントの用意 ([`account::ready`]) が通った最初の machine を選ぶ。
-//! SSH 先には下限 (空きコア 1・空きメモリ 4 GiB。`min_free_cores`・`min_free_mem_gib`) を効かせ、手元 (WSL・このマシン) は落ち先
-//! なので効かせない。種類に選べる machine が無ければ次の種類へ進み、どこにも無ければ止まる。`--chrome` の子は WSL だけから選ぶ
+//! `last` に書いた machine は、同じ種類の中で書いていない machine の後ろに (書いた順に) 回す (空きコアの順より先に効く。
+//! 種類をまたいでは動かさない)。SSH 先には下限 (空きコア 1・空きメモリ 4 GiB・ディスクの空き 10%。`min_free_cores`・
+//! `min_free_mem_gib`・`min_free_disk_percent`) を効かせ、手元 (WSL・このマシン) は落ち先なので効かせない。ディスクは子の
+//! worktree を置く所 (`~/.herdr/worktrees`。無ければ `$HOME`) のファイルシステムを `df -Pk` で測り、測れなければ下限を見ずに使う
+//! (出力にそう出す)。種類に選べる machine が無ければ次の種類へ進み、どこにも無ければ止まる。`--chrome` の子は WSL だけから選ぶ
 //! (Claude in Chrome は WSL の子で確かめた。pjp-hc-child の `references/chrome.md`)。
 
 use std::path::Path;
@@ -73,7 +76,7 @@ impl Kind {
         }
     }
 
-    /// 下限 (空きコア・空きメモリ) を効かせるか。手元 (WSL・このマシン) は、使える SSH 先が無いときの落ち先なので効かせない。
+    /// 下限 (空きコア・空きメモリ・ディスクの空き) を効かせるか。手元 (WSL・このマシン) は、使える SSH 先が無いときの落ち先なので効かせない。
     fn has_floor(self) -> bool {
         self == Kind::Ssh
     }
@@ -94,10 +97,14 @@ pub(super) struct Auto {
     order: Vec<Kind>,
     /// 選ばない machine の名前。
     exclude: Vec<String>,
+    /// 同じ種類の中で後回しにする machine の名前 (書いた順に後ろへ)。
+    last: Vec<String>,
     /// SSH 先の空きコアの下限。
     min_cores: f64,
     /// SSH 先の空きメモリの下限 (GiB)。
     min_mem_gib: f64,
+    /// SSH 先のディスクの空きの下限 (全体に対する %)。
+    min_disk_percent: f64,
 }
 
 impl Auto {
@@ -105,10 +112,25 @@ impl Auto {
     pub(super) fn explicit(&self) -> bool {
         self.explicit
     }
+
+    /// `last` での後回しの段 (書いていない machine は 0、書いた machine は書いた順に 1・2・…)。
+    fn lateness(&self, name: &str) -> usize {
+        self.last
+            .iter()
+            .position(|x| x == name)
+            .map_or(0, |i| i + 1)
+    }
 }
 
 /// `[auto]` に書ける鍵。
-const AUTO_KEYS: [&str; 4] = ["order", "exclude", "min_free_cores", "min_free_mem_gib"];
+const AUTO_KEYS: [&str; 6] = [
+    "order",
+    "exclude",
+    "last",
+    "min_free_cores",
+    "min_free_mem_gib",
+    "min_free_disk_percent",
+];
 
 /// `hc exec` で測るのを待つ秒。
 const MEASURE_TIMEOUT: u64 = 20;
@@ -116,11 +138,16 @@ const MEASURE_TIMEOUT: u64 = 20;
 /// 1 GiB を MemAvailable の単位 (kB = KiB) で。
 const KIB_PER_GIB: f64 = 1024.0 * 1024.0;
 
-/// 子のマシンで、OS・コア数・負荷・空きメモリを 1 回で測る `sh` の script。
+/// 子のマシンで、OS・コア数・負荷・空きメモリ・ディスクの全体と空きを 1 回で測る `sh` の script。ディスクは子の worktree を
+/// 置く所 (`~/.herdr/worktrees`。無ければ `$HOME`) のファイルシステムを `df -Pk` (POSIX の形。1024 バイトの区画) で測り、
+/// 2 行目の 2 列目 (全体) と 4 列目 (空き) を出す。df・awk が無くても script は 0 で終える (ディスクだけ測れない扱いにし、
+/// machine を「測れない」で外さない)。
 const MEASURE: &str = r#"printf 'os=%s\n' "$(uname -s 2>/dev/null)"
 printf 'nproc=%s\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
 if [ -r /proc/loadavg ]; then printf 'loadavg=%s\n' "$(cat /proc/loadavg)"; fi
 if [ -r /proc/meminfo ]; then sed -n 's/^MemAvailable:[[:space:]]*\([0-9][0-9]*\) kB$/memavail_kb=\1/p' /proc/meminfo; fi
+d="$HOME/.herdr/worktrees"; [ -d "$d" ] || d="$HOME"
+df -Pk "$d" 2>/dev/null | awk 'NR == 2 { print "disk_kb=" $2 " " $4 }' 2>/dev/null || :
 "#;
 
 /// 子のマシンを決める: `--on` → hub.toml の `default_machine` → 自動。`local` はこのマシン (None)、`wsl` は手元の WSL の
@@ -196,8 +223,10 @@ fn auto_from(
         path: shown.clone(),
         order: vec![Kind::Ssh, Kind::Wsl],
         exclude: Vec::new(),
+        last: Vec::new(),
         min_cores: 1.0,
         min_mem_gib: 4.0,
+        min_disk_percent: 10.0,
     };
     let Some(section) = table.and_then(|t| t.get("auto")) else {
         return Ok(auto);
@@ -238,35 +267,51 @@ fn auto_from(
         }
         auto.order = order;
     }
-    if let Some(v) = section.get("exclude") {
+    for (key, slot) in [("exclude", &mut auto.exclude), ("last", &mut auto.last)] {
+        let Some(v) = section.get(key) else {
+            continue;
+        };
         let items = v.as_array().ok_or_else(|| {
             bad(format!(
-                " exclude は machine の名前の配列にする ({})",
+                " {key} は machine の名前の配列にする ({})",
                 toml_text(v)
             ))
         })?;
-        auto.exclude = items
-            .iter()
-            .map(|i| {
-                i.as_str().map(str::to_owned).ok_or_else(|| {
-                    bad(format!(
-                        " exclude の {} は machine の名前 (文字列) にする",
-                        toml_text(i)
-                    ))
-                })
-            })
-            .collect::<Result<_>>()?;
+        let mut names: Vec<String> = Vec::new();
+        for i in items {
+            let name = i.as_str().ok_or_else(|| {
+                bad(format!(
+                    " {key} の {} は machine の名前 (文字列) にする",
+                    toml_text(i)
+                ))
+            })?;
+            // last は書いた順が後回しの順なので、同じ名前が 2 つあると順が決まらない
+            if key == "last" && names.iter().any(|n| n == name) {
+                return Err(bad(format!(" {key} に {name} が 2 つある")));
+            }
+            names.push(name.to_owned());
+        }
+        *slot = names;
     }
-    for (key, slot) in [
-        ("min_free_cores", &mut auto.min_cores),
-        ("min_free_mem_gib", &mut auto.min_mem_gib),
+    for (key, slot, max) in [
+        ("min_free_cores", &mut auto.min_cores, None),
+        ("min_free_mem_gib", &mut auto.min_mem_gib, None),
+        (
+            "min_free_disk_percent",
+            &mut auto.min_disk_percent,
+            Some(100.0),
+        ),
     ] {
         if let Some(v) = section.get(key) {
+            let range = match max {
+                Some(m) => format!("0 以上 {m} 以下"),
+                None => "0 以上".to_owned(),
+            };
             *slot = v
                 .as_float()
                 .or_else(|| v.as_integer().map(|i| i as f64))
-                .filter(|x| x.is_finite() && *x >= 0.0)
-                .ok_or_else(|| bad(format!(" {key} は 0 以上の数にする ({})", toml_text(v))))?;
+                .filter(|x| x.is_finite() && *x >= 0.0 && max.is_none_or(|m| *x <= m))
+                .ok_or_else(|| bad(format!(" {key} は {range}の数にする ({})", toml_text(v))))?;
         }
     }
     Ok(auto)
@@ -459,7 +504,36 @@ struct Values {
     load1_value: f64,
     /// MemAvailable (kB)。
     mem_kb: u64,
+    /// 子の worktree を置く所のディスク (測れなければ None。下限を見ずに使う)。
+    disk: Option<Disk>,
 }
+
+/// `df -Pk` で測ったディスク (KiB)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Disk {
+    total_kb: u64,
+    avail_kb: u64,
+}
+
+impl Disk {
+    /// 空き (全体に対する %) を 0.1 の桁で。
+    fn percent_tenths(self) -> i64 {
+        tenths(self.avail_kb as f64 * 100.0 / self.total_kb as f64)
+    }
+
+    /// `ディスクの空き 9.6% (19.2 / 200.0 GiB)`。
+    fn describe(self) -> String {
+        format!(
+            "ディスクの空き {}% ({} / {} GiB)",
+            fmt_tenths(self.percent_tenths()),
+            fmt_tenths(tenths(self.avail_kb as f64 / KIB_PER_GIB)),
+            fmt_tenths(tenths(self.total_kb as f64 / KIB_PER_GIB))
+        )
+    }
+}
+
+/// ディスクを測れなかったときに出す文。
+const DISK_UNKNOWN: &str = "ディスクの空きは測れない (下限を見ずに使う)";
 
 impl Values {
     /// 空きコア (コア数 - 1 分の負荷) を 0.1 の桁で。出力と同じ桁で比べる (同じに見える値を同じに扱う)。
@@ -474,11 +548,13 @@ impl Values {
 
     fn describe(&self) -> String {
         format!(
-            "空きコア {} = {} コア - 1 分の負荷 {}・空きメモリ {} GiB",
+            "空きコア {} = {} コア - 1 分の負荷 {}・空きメモリ {} GiB・{}",
             fmt_tenths(self.free_tenths()),
             self.nproc,
             self.load1,
-            fmt_tenths(self.mem_tenths())
+            fmt_tenths(self.mem_tenths()),
+            self.disk
+                .map_or_else(|| DISK_UNKNOWN.to_owned(), Disk::describe)
         )
     }
 
@@ -594,12 +670,17 @@ pub(super) fn choose(
             format!("  - 見ていない {} ({}): {why}", s.name, s.kind.label())
         })
         .collect();
-    // hc machine ls に無い exclude の名前 (綴りの誤りかもしれない。止めずに知らせる)
-    let unknown: Vec<String> = auto
-        .exclude
-        .iter()
-        .filter(|x| !seen.iter().any(|s| s.name == **x))
-        .map(|x| format!("  - hub.toml の exclude の {x} は hc machine ls に無い (綴りを確かめる)"))
+    // hc machine ls に無い exclude・last の名前 (綴りの誤りかもしれない。止めずに知らせる)
+    let unknown: Vec<String> = [("exclude", &auto.exclude), ("last", &auto.last)]
+        .into_iter()
+        .flat_map(|(key, names)| {
+            names
+                .iter()
+                .filter(|x| !seen.iter().any(|s| s.name == **x))
+                .map(move |x| {
+                    format!("  - hub.toml の {key} の {x} は hc machine ls に無い (綴りを確かめる)")
+                })
+        })
         .collect();
     let mut lines: Vec<String> = Vec::new();
     // 探り・アカウントで外した machine の文 (止まるときに、用意の手として出す)
@@ -609,13 +690,18 @@ pub(super) fn choose(
         for s in seen.iter().filter(|s| s.kind == kind) {
             match screen(r, hc, auto, s) {
                 Ok(v) => ranked.push((s, v)),
-                Err(why) => lines.push(excluded(s, &why)),
+                Err(why) => lines.push(excluded(auto, s, &why)),
             }
         }
+        // last に書いた machine は、空きコアの順より先に後ろへ回す (書いた順に)
         ranked.sort_by(|(a, va), (b, vb)| {
             let (af, am) = va.sort_key();
             let (bf, bm) = vb.sort_key();
-            bf.cmp(&af).then(bm.cmp(&am)).then(a.name.cmp(&b.name))
+            auto.lateness(&a.name)
+                .cmp(&auto.lateness(&b.name))
+                .then(bf.cmp(&af))
+                .then(bm.cmp(&am))
+                .then(a.name.cmp(&b.name))
         });
         let mut rest = ranked.into_iter();
         let mut chosen = None;
@@ -639,7 +725,7 @@ pub(super) fn choose(
                     break;
                 }
                 Err(e) => {
-                    lines.push(excluded(s, &headline(e.message())));
+                    lines.push(excluded(auto, s, &headline(e.message())));
                     details.push(format!(
                         "  {} ({}):\n{}",
                         s.name,
@@ -656,7 +742,7 @@ pub(super) fn choose(
             lines.push(format!(
                 "  - 次点 {} ({}): {}",
                 other.name,
-                kind.label(),
+                tag(auto, other),
                 ov.describe()
             ));
         }
@@ -680,7 +766,7 @@ pub(super) fn choose(
             format!(
                 "子のマシンを自動で選んだ: {} ({}{fallback}・{})",
                 s.name,
-                kind.label(),
+                tag(auto, s),
                 v.describe()
             ),
             why,
@@ -734,8 +820,9 @@ pub(super) fn choose(
         ));
     }
     msg.push_str(&format!(
-        "\n--on <machine> で選ぶか、{} の [auto] (order・exclude・min_free_cores・min_free_mem_gib) を直して打ち直す",
-        auto.path
+        "\n--on <machine> で選ぶか、{} の [auto] ({}) を直して打ち直す",
+        auto.path,
+        AUTO_KEYS.join("・")
     ));
     Err(Error::failure(msg))
 }
@@ -753,17 +840,33 @@ fn why_line(auto: &Auto, order: &[Kind], chrome: bool) -> String {
     }
     if order.contains(&Kind::Ssh) {
         s.push_str(&format!(
-            "。SSH 先の下限: 空きコア {}・空きメモリ {} GiB",
+            "。SSH 先の下限: 空きコア {}・空きメモリ {} GiB・ディスクの空き {}%",
             fmt_min(auto.min_cores),
-            fmt_min(auto.min_mem_gib)
+            fmt_min(auto.min_mem_gib),
+            fmt_min(auto.min_disk_percent)
+        ));
+    }
+    if !auto.last.is_empty() {
+        s.push_str(&format!(
+            "。後回し (last。同じ種類の中で後ろへ): {}",
+            auto.last.join(" → ")
         ));
     }
     s
 }
 
+/// 行に出す machine の種類 (last に書いた machine は、後回しにしたと添える)。
+fn tag(auto: &Auto, s: &Seen) -> String {
+    if auto.lateness(&s.name) > 0 {
+        format!("{}・last で後回し", s.kind.label())
+    } else {
+        s.kind.label().to_owned()
+    }
+}
+
 /// 「外した」の行。
-fn excluded(s: &Seen, why: &str) -> String {
-    format!("  - 外した {} ({}): {why}", s.name, s.kind.label())
+fn excluded(auto: &Auto, s: &Seen, why: &str) -> String {
+    format!("  - 外した {} ({}): {why}", s.name, tag(auto, s))
 }
 
 /// machine を測り、使えるか (Linux か・下限を越えるか) を見る。使えなければ、そのわけ。
@@ -821,6 +924,16 @@ fn screen(
                 fmt_min(auto.min_mem_gib)
             ));
         }
+        // 測れないディスクは下限を見ない (選んだ・次点の行に「測れない」と出る)
+        if let Some(d) = v.disk
+            && d.percent_tenths() < tenths(auto.min_disk_percent)
+        {
+            short.push(format!(
+                "ディスクの空き {}% が下限の {}% より少ない",
+                fmt_tenths(d.percent_tenths()),
+                fmt_min(auto.min_disk_percent)
+            ));
+        }
         if !short.is_empty() {
             return Err(short.join("・"));
         }
@@ -834,6 +947,7 @@ fn read_measure(stdout: &str) -> (String, std::result::Result<Values, String>) {
     let mut nproc = None;
     let mut load = None;
     let mut mem_kb = None;
+    let mut disk = None;
     for line in stdout.lines() {
         match line.split_once('=') {
             Some(("os", v)) => v.trim().clone_into(&mut os),
@@ -847,6 +961,16 @@ fn read_measure(stdout: &str) -> (String, std::result::Result<Values, String>) {
                 });
             }
             Some(("memavail_kb", v)) => mem_kb = v.trim().parse::<u64>().ok(),
+            Some(("disk_kb", v)) => {
+                let mut it = v.split_whitespace().map(|x| x.parse::<u64>().ok());
+                disk = match (it.next().flatten(), it.next().flatten()) {
+                    (Some(total_kb), Some(avail_kb)) if total_kb > 0 => Some(Disk {
+                        total_kb,
+                        avail_kb: avail_kb.min(total_kb),
+                    }),
+                    _ => None,
+                };
+            }
             _ => {}
         }
     }
@@ -856,6 +980,7 @@ fn read_measure(stdout: &str) -> (String, std::result::Result<Values, String>) {
             load1,
             load1_value,
             mem_kb,
+            disk,
         }),
         (nproc, load, mem_kb) => {
             let missing: Vec<&str> = [
@@ -1003,14 +1128,45 @@ mod tests {
             (8, "1.30", 8_388_608)
         );
         assert_eq!((v.free_tenths(), v.mem_tenths()), (67, 80));
+        // ディスクの行が無ければ、測れないと出す (外さない)
+        assert_eq!(v.disk, None);
         assert_eq!(
             v.describe(),
-            "空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB"
+            "空きコア 6.7 = 8 コア - 1 分の負荷 1.30・空きメモリ 8.0 GiB・ディスクの空きは測れない (下限を見ずに使う)"
         );
         assert_eq!(v.short(), "空きコア 6.7・空きメモリ 8.0 GiB");
         // 負荷がコア数を超えると、空きコアは負になる
         let (_, v) = read_measure("os=Linux\nnproc=4\nloadavg=4.30 4 4\nmemavail_kb=1\n");
         assert_eq!(v.unwrap().free_tenths(), -3);
+    }
+
+    #[test]
+    fn read_measure_takes_the_disk_total_and_available() {
+        // 200 GiB のうち 19.2 GiB 空き = 9.6%
+        let (_, v) = read_measure(&format!(
+            "os=Linux\nnproc=8\nloadavg=1.30 1 1\nmemavail_kb=8388608\ndisk_kb={} {}\n",
+            200_u64 * 1024 * 1024,
+            19_200_u64 * 1024 * 1024 / 1000
+        ));
+        let v = v.unwrap();
+        let d = v.disk.unwrap();
+        assert_eq!(d.percent_tenths(), 96);
+        assert_eq!(d.describe(), "ディスクの空き 9.6% (19.2 / 200.0 GiB)");
+        assert!(
+            v.describe()
+                .ends_with("・ディスクの空き 9.6% (19.2 / 200.0 GiB)")
+        );
+        // 読めない値・全体が 0 は測れない扱い (ほかの値は使う)
+        for bad in ["disk_kb=", "disk_kb=x 1", "disk_kb=100", "disk_kb=0 0"] {
+            let (_, v) = read_measure(&format!(
+                "os=Linux\nnproc=8\nloadavg=1 1 1\nmemavail_kb=1\n{bad}\n"
+            ));
+            assert_eq!(v.unwrap().disk, None, "{bad}");
+        }
+        // 空きが全体を超える値は全体で頭打ち
+        let (_, v) =
+            read_measure("os=Linux\nnproc=8\nloadavg=1 1 1\nmemavail_kb=1\ndisk_kb=10 20\n");
+        assert_eq!(v.unwrap().disk.unwrap().percent_tenths(), 1000);
     }
 
     #[test]
@@ -1080,12 +1236,14 @@ mod tests {
         assert_eq!(headline("a (b。c) d。e"), "a (b。c) d");
     }
 
-    /// 測る script を本物の sh で流す (Linux の CI とこのマシン)。
+    /// 測る script を本物の sh で流す (Linux の CI とこのマシン)。HOME は在るディレクトリにする (nix の build の sandbox の
+    /// HOME は無いディレクトリで、ディスクを測れない)。
     #[cfg(target_os = "linux")]
     #[test]
     fn measure_script_runs_in_real_sh() {
         let out = std::process::Command::new("sh")
             .args(["-c", MEASURE, "sh"])
+            .env("HOME", std::env::temp_dir())
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -1095,5 +1253,20 @@ mod tests {
         let v = v.unwrap_or_else(|e| panic!("{e}\n{stdout}"));
         assert!(v.nproc >= 1, "{stdout}");
         assert!(v.mem_kb > 0, "{stdout}");
+        assert!(v.disk.is_some_and(|d| d.total_kb > 0), "{stdout}");
+    }
+
+    /// df・awk が PATH に無くても、測る script は 0 で終わる (ディスクだけ測れない扱い。machine を「測れない」で外さない)。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn measure_script_exits_zero_without_df_or_awk() {
+        let script = format!("PATH=/nonexistent\n{MEASURE}");
+        let out = std::process::Command::new("sh")
+            .args(["-c", &script, "sh"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(!stdout.contains("disk_kb="), "{stdout}");
     }
 }
