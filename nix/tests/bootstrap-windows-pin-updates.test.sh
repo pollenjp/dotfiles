@@ -13,10 +13,10 @@
 #
 #   - 配らないマシン・windows-files.json が無いときは何も呼ばずに飛ばす。ntn・claudeCode が false の名前は確かめない
 #     (欄が無い前の世代は確かめる)
-#   - group.json (設定グループ) の tools.windowsHerdr が false なら herdr・herdr-app・herdr-core を確かめず、ほかの名前は確かめる。
+#   - group.json (設定グループ) の tools.windowsHerdr が false なら herdr-app・herdr-core を確かめず、ほかの名前は確かめる。
 #     true なら確かめる (group.json が無い前の世代も確かめる)
-#   - --candidates と --list --json は group.json を見ず、tools.windowsHerdr が false のマシンでも herdr・herdr-app・herdr-core を出す
-#   - openssh も herdr と同じく、group.json の tools.windowsOpenssh が false なら確かめない (true・欄の無い前の世代・group.json が無い
+#   - --candidates と --list --json は group.json を見ず、tools.windowsHerdr が false のマシンでも herdr-app・herdr-core を出す
+#   - openssh も herdr-app と同じく、group.json の tools.windowsOpenssh が false なら確かめない (true・欄の無い前の世代・group.json が無い
 #     ときは確かめる。前の世代は true と読む)
 #   - tailscale は group.json の tools.windowsTailscale が true のマシンでだけ確かめる (false・欄の無い前の世代・group.json が無い
 #     ときは確かめない。前の世代は false と読む)。--candidates と --list --json はいつも出す
@@ -101,7 +101,6 @@ pin_json() {
   shift 3
   case ${name} in
     openssh) id=Microsoft.OpenSSH.Preview ;;
-    herdr) id=Herdr.Herdr ;;
     google-japanese-input) id=Google.JapaneseIME ;;
     ntn) id=Notion.ntn ;;
     claude-code) id=Anthropic.ClaudeCode ;;
@@ -147,7 +146,7 @@ new_case() {
     printf '%s\n' "$2" >"${d}/home/.local/state/dotfiles/windows-files.json"
   fi
   cp "${script}" "${d}/scripts/bootstrap-windows-pin-updates.sh"
-  for n in openssh herdr google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium git gh pwsh vs-buildtools rustup; do
+  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium git gh pwsh vs-buildtools rustup; do
     pin_json "${n}" "Windows の ${n}" 1.0.0 >"${d}/json/${n}.json"
   done
   pin_json herdr-app "Windows の herdr-app" 0.1.0 >"${d}/json/herdr-app.json"
@@ -282,17 +281,17 @@ fi
 
 # 3. 新しい版がある: 名前ごとに 1 行 (4 つ以上は頭と末尾と個数)。まとめに見出しと続きの行。出た日は引かない
 d=$(new_case t3 "${state_on}")
-pin_json herdr 'Windows の herdr' 0.9.5 '0.9.6|||' >"${d}/json/herdr.json"
+pin_json google-japanese-input 'Google 日本語入力' 3.34.6260.0 '3.35.6300.0|||' >"${d}/json/google-japanese-input.json"
 pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321|||' '2.1.322|||' '2.1.323|||' '2.1.325|||' '2.1.330|||' >"${d}/json/claude-code.json"
 pin_json herdr-core herdr-core 0.1.18 '0.1.19|||' >"${d}/json/herdr-core.json"
 run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && seen "${d}" -F "${heading}" \
-  && seen "${d}" -xF '   Windows の herdr: 0.9.5 → 0.9.6' \
+  && seen "${d}" -xF '   Google 日本語入力: 3.34.6260.0 → 3.35.6300.0' \
   && seen "${d}" -xF '   Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.330 (新しい版 5 個)' \
   && seen "${d}" -xF '   herdr-core: 0.1.18 → 0.1.19' \
   && [[ $(head -n 1 "${d}/warnings") == "${heading}" ]] \
-  && grep -qxF '   Windows の herdr: 0.9.5 → 0.9.6' "${d}/warnings" \
-  && ! called "${d}" -F -- '--dates' && [[ $(ncalls "${d}" herdr-app) == 1 && $(ncalls "${d}" winget) == 5 ]]; then
+  && grep -qxF '   Google 日本語入力: 3.34.6260.0 → 3.35.6300.0' "${d}/warnings" \
+  && ! called "${d}" -F -- '--dates' && [[ $(ncalls "${d}" herdr-app) == 1 && $(ncalls "${d}" winget) == 4 ]]; then
   ok "新しい版があれば名前ごとに 1 行出し、まとめに頼み方の見出しで残す (出た日は引かず、herdr-app と herdr-core は 1 回で読む)"
 else
   ng "新しい版がある" "rc=$(rc "${d}") calls=$(cat "${d}/calls") warnings=$(cat "${d}/warnings" 2>/dev/null) $(outerr "${d}")"
@@ -335,14 +334,14 @@ d=$(new_case t4 "${state_no_extra}")
 run "${d}" 0
 d2=$(new_case t4b "${state_absent}")
 run "${d2}" 0
-if [[ $(rc "${d}") == 0 ]] && ! called "${d}" -E '^winget .*(ntn|claude-code)$' && called "${d}" -E '^winget .*herdr$' \
+if [[ $(rc "${d}") == 0 ]] && ! called "${d}" -E '^winget .*(ntn|claude-code)$' && called "${d}" -E '^winget .*google-japanese-input$' \
   && called "${d2}" -E '^winget .*ntn$' && called "${d2}" -E '^winget .*claude-code$'; then
   ok "ntn・claudeCode が false の名前は確かめず、欄が無ければ確かめる (jq の // で false を true に化けさせない)"
 else
   ng "入れないマシンの名前" "calls=$(cat "${d}/calls") / $(cat "${d2}/calls")"
 fi
 
-# 4c. group.json の tools.windowsHerdr が false なら herdr・herdr-app・herdr-core を確かめない。true なら確かめる
+# 4c. group.json の tools.windowsHerdr が false なら herdr-app・herdr-core を確かめない。true なら確かめる
 d=$(new_case t4c "${state_on}")
 printf '%s\n' '{"group":"minimum","tools":{"windowsHerdr":false},"version":2}' \
   >"${d}/home/.local/state/dotfiles/group.json"
@@ -351,16 +350,16 @@ d2=$(new_case t4d "${state_on}")
 printf '%s\n' '{"group":"all","tools":{"windowsHerdr":true},"version":2}' \
   >"${d2}/home/.local/state/dotfiles/group.json"
 run "${d2}" 0
-if [[ $(rc "${d}") == 0 ]] && ! called "${d}" -E '^winget .*herdr$' && ! called "${d}" -E '^herdr-app ' \
+if [[ $(rc "${d}") == 0 ]] && ! called "${d}" -E '^herdr-app ' \
   && called "${d}" -E '^winget .*ntn$' && called "${d}" -E '^winget .*openssh$' \
-  && called "${d2}" -E '^winget .*herdr$' && called "${d2}" -E '^herdr-app '; then
-  ok "group.json の tools.windowsHerdr が false なら herdr・herdr-app・herdr-core を確かめず、true なら確かめる"
+  && called "${d2}" -E '^herdr-app '; then
+  ok "group.json の tools.windowsHerdr が false なら herdr-app・herdr-core を確かめず、true なら確かめる"
 else
   ng "windowsHerdr" "calls=$(cat "${d}/calls" 2>/dev/null) / $(cat "${d2}/calls" 2>/dev/null)"
 fi
 
 # 4d. --candidates と --list --json (依存の更新の skill が読む口) は group.json を見ない。tools.windowsHerdr が false の
-#     マシンでも herdr・herdr-app・herdr-core を出す (repo が固定しているもの全部)
+#     マシンでも herdr-app・herdr-core を出す (repo が固定しているもの全部)
 group_no_herdr='{"group":"minimum","tools":{"windowsHerdr":false},"version":2}'
 d=$(new_case t4e "${state_on}")
 printf '%s\n' "${group_no_herdr}" >"${d}/home/.local/state/dotfiles/group.json"
@@ -369,10 +368,10 @@ d2=$(new_case t4f "${state_on}")
 printf '%s\n' "${group_no_herdr}" >"${d2}/home/.local/state/dotfiles/group.json"
 run "${d2}" 0 --candidates
 if [[ $(rc "${d}") == 0 ]] \
-  && jq -e '[.items[].name] == ["openssh", "herdr", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"]' \
+  && jq -e '[.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"]' \
     "${d}/out" >/dev/null \
-  && [[ $(rc "${d2}") == 0 ]] && called "${d2}" -E '^winget .*herdr$' && called "${d2}" -E '^herdr-app '; then
-  ok "--candidates と --list --json は group.json を見ず、tools.windowsHerdr が false でも herdr・herdr-app・herdr-core を出す"
+  && [[ $(rc "${d2}") == 0 ]] && called "${d2}" -E '^herdr-app '; then
+  ok "--candidates と --list --json は group.json を見ず、tools.windowsHerdr が false でも herdr-app・herdr-core を出す"
 else
   ng "group.json と --candidates・--list --json" \
     "rc=$(rc "${d}")/$(rc "${d2}") calls=$(cat "${d2}/calls" 2>/dev/null) $(outerr "${d}") / $(outerr "${d2}")"
@@ -511,11 +510,11 @@ jq -c --arg h "${d2}/winhome" '.windowsHome = $h' <<<"${state_on}" >"${d2}/home/
 mkdir -p "${d2}/winhome"
 pin_json git 'Windows の Git for Windows' 2.56.0.4 '2.56.1|||' >"${d2}/json/git.json"
 run "${d2}" 0
-if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 13 ]] && called "${d}" -E '^winget .*vs-buildtools$' \
+if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 12 ]] && called "${d}" -E '^winget .*vs-buildtools$' \
   && called "${d}" -E '^winget .*pwsh$' \
   && called "${d}" -E '^winget .*ghq$' && called "${d}" -E '^winget .*fzf$' && called "${d}" -E '^winget .*starship$' \
   && seen "${d}" -xF '   Windows の Git for Windows: 2.56.0.4 → 2.56.1' \
-  && [[ $(rc "${d2}") == 0 && $(ncalls "${d2}" winget) == 5 ]] && ! called "${d2}" -E '^winget .*(git|gh|pwsh|vs-buildtools|rustup|ghq|fzf|starship)$' \
+  && [[ $(rc "${d2}") == 0 && $(ncalls "${d2}" winget) == 4 ]] && ! called "${d2}" -E '^winget .*(git|gh|pwsh|vs-buildtools|rustup|ghq|fzf|starship)$' \
   && ! seen "${d2}" -F 'Git for Windows'; then
   ok "bootstrap の 5 つと ghq・fzf・starship は、Windows の ghq に dotfiles の clone があるマシンでだけ確かめ、無ければ確かめない"
 else
@@ -524,7 +523,7 @@ fi
 
 # 5. 新しい版が無い・見送った版だけ: 「無い」の 1 行で、まとめには残さない
 d=$(new_case t5 "${state_on}")
-pin_json herdr 'Windows の herdr' 0.9.5 '0.9.6|試したら設定が読めなかった||' >"${d}/json/herdr.json"
+pin_json google-japanese-input 'Google 日本語入力' 3.34.6260.0 '3.35.6300.0|試したら設定が読めなかった||' >"${d}/json/google-japanese-input.json"
 run "${d}" 0
 if [[ $(rc "${d}") == 0 && ! -s ${d}/warnings ]] && seen "${d}" -F 'Windows に固定した版より新しい版は無い (見送った版を除く' \
   && ! seen "${d}" -F '0.9.6'; then
@@ -538,10 +537,10 @@ d=$(new_case t6 "${state_on}")
 echo 2 >"${d}/rc/openssh"
 printf '!! winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api …):\n   HTTP 403: API rate limit exceeded\n' >"${d}/err/openssh"
 printf 'not json\n' >"${d}/json/ntn.json"
-pin_json herdr 'Windows の herdr' 0.9.5 '0.9.6|||' >"${d}/json/herdr.json"
+pin_json google-japanese-input 'Google 日本語入力' 3.34.6260.0 '3.35.6300.0|||' >"${d}/json/google-japanese-input.json"
 run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && seen "${d}" -F '確かめられなかったもの: openssh・ntn (winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api …): / HTTP 403: API rate limit exceeded)' \
-  && seen "${d}" -xF '   Windows の herdr: 0.9.5 → 0.9.6' && grep -qF '確かめられなかったもの: openssh・ntn' "${d}/warnings" \
+  && seen "${d}" -xF '   Google 日本語入力: 3.34.6260.0 → 3.35.6300.0' && grep -qF '確かめられなかったもの: openssh・ntn' "${d}/warnings" \
   && grep -qxF "${heading}" "${d}/warnings"; then
   ok "確かめられない名前はわけを添えて 1 行出し (まとめにも)、ほかの名前の新しい版は知らせて exit 0"
 else
@@ -554,7 +553,7 @@ d=$(new_case t7 "")
 pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
   '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330|||' >"${d}/json/claude-code.json"
 run "${d}" 0 --candidates
-if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--dates' \
+if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--dates' \
   && seen "${d}" -xF '■ Windows の Claude Code (claude-code)' \
   && seen "${d}" -F '2.1.322 (見送った: 速すぎた)' && seen "${d}" -F '2.1.330 (出た日が分からない)' \
   && seen "${d}" -F '2.1.321 (2026-11-04 に出た、10 日前)  https://example.invalid/2.1.321' \
@@ -581,9 +580,9 @@ fi
 d=$(new_case t9 "")
 echo 2 >"${d}/rc/herdr-app"
 printf '!! 確かめられなかった: GitHub の herdrdev/herdr-app の tag を読めない\n' >"${d}/err/herdr-app"
-pin_json herdr 'Windows の herdr' 0.9.5 '0.9.6||2026-11-01|13' >"${d}/json/herdr.json"
+pin_json google-japanese-input 'Google 日本語入力' 3.34.6260.0 '3.35.6300.0||2026-11-01|13' >"${d}/json/google-japanese-input.json"
 run "${d}" 0 --candidates
-if [[ $(rc "${d}") == 2 ]] && seen "${d}" -xF '  猶予 7 日 : 0.9.6' \
+if [[ $(rc "${d}") == 2 ]] && seen "${d}" -xF '  猶予 7 日 : 3.35.6300.0' \
   && seen "${d}" -F 'herdr-app は確かめられなかった: 確かめられなかった: GitHub の herdrdev/herdr-app の tag を読めない' \
   && seen "${d}" -F 'herdr-core は確かめられなかった'; then
   ok "--candidates で確かめられない名前があれば、ほかを出したうえで exit 2"
@@ -613,12 +612,12 @@ d=$(new_case t11 "")
 run "${d}" 1 --list --json
 d2=$(new_case t11b "${state_off}")
 run "${d2}" 1 --list --json ntn herdr-core
-if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "herdr", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
+if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
     and (.items[] | select(.name == "ntn") | . == {name: "ntn", title: "Windows の ntn", files: ["win/ntn/Install-X.ps1"],
       pinned: "1.0.0", winget_id: "Notion.ntn", skip_file: "win/ntn/skipped-versions.txt", error: null})
     and (.items[] | select(.name == "herdr-app") | .winget_id == null and .files == ["win/herdr-app/Install-X.ps1"] and .pinned == "0.1.0")
     and ([.items[] | has("candidates") or has("targets")] | any | not)' "${d}/out" >/dev/null \
-  && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--offline' \
+  && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--offline' \
   && ! called "${d}" -F -- '--dates' && ! called "${d}" '^gh ' \
   && [[ $(rc "${d2}") == 0 ]] && jq -e '[.items[].name] == ["ntn", "herdr-core"]' "${d2}/out" >/dev/null; then
   ok "--list --json は gh が無くても --offline の口で固定した版を出し (windows-files.json は見ない)、名前を渡せばその名前だけ"
@@ -636,7 +635,7 @@ if [[ $(rc "${d}") == 2 ]] && jq -e '
     (.items[] | select(.name == "ntn") | . == {name: "ntn", title: "ntn", files: [], pinned: "", winget_id: null, skip_file: null,
       error: "固定した版が読めません: win/ntn/Install-Ntn.ps1 に [string]$Version = '"'"'<版>'"'"' の行がありません。"})
     and (.items[] | select(.name == "herdr-core") | .error == "終了コード 2" and .pinned == "")
-    and (.items[] | select(.name == "herdr") | .error == null and .pinned == "1.0.0")' "${d}/out" >/dev/null; then
+    and (.items[] | select(.name == "google-japanese-input") | .error == null and .pinned == "1.0.0")' "${d}/out" >/dev/null; then
   ok "--list --json で固定した版を読めない名前は error にわけを書き (ほかの欄は空に)、ほかの名前は出して exit 2"
 else
   ng "--list --json の読めない名前" "rc=$(rc "${d}") $(outerr "${d}")"
@@ -660,7 +659,7 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '
         and .targets == {"1": "2.1.325", "3": "2.1.323", "7": "2.1.321"})
     and (.items[] | select(.name == "herdr-core") | .winget_id == null and .targets == {"1": "0.1.19", "3": "0.1.19", "7": null})
     and (.items[] | select(.name == "ntn") | .candidates == [] and .targets == {"1": null, "3": null, "7": null})' "${d}/out" >/dev/null \
-  && [[ $(grep -c -- '--dates' "${d}/calls") == 18 ]]; then
+  && [[ $(grep -c -- '--dates' "${d}/calls") == 17 ]]; then
   ok "--candidates --json は candidates (age_days・url の埋め) と targets を出し、見送った版・出た日の分からない版を上げ先にしない"
 else
   ng "--candidates --json" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
@@ -672,17 +671,17 @@ d=$(new_case t14 "")
 echo 2 >"${d}/rc/openssh"
 printf '!! winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api …):\n   HTTP 403: API rate limit exceeded\n' >"${d}/err/openssh"
 pin_json ntn 'Windows の ntn' 0.23.28 '0.23.29|||' | jq -c '.datesChecked = false | .datesProblem = "winget-pkgs の commit の一覧が取れない (HTTP 502)"' >"${d}/json/ntn.json"
-pin_json herdr 'Windows の herdr' 0.9.5 '0.9.6||2026-11-01|13' >"${d}/json/herdr.json"
+pin_json google-japanese-input 'Google 日本語入力' 3.34.6260.0 '3.35.6300.0||2026-11-01|13' >"${d}/json/google-japanese-input.json"
 run "${d}" 0 --candidates --json
 d2=$(new_case t14b "")
-run "${d2}" 1 --candidates --json herdr herdr-app
+run "${d2}" 1 --candidates --json google-japanese-input herdr-app
 if [[ $(rc "${d}") == 2 ]] && jq -e '
     (.items[] | select(.name == "openssh") | .error == "winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api …): / HTTP 403: API rate limit exceeded"
       and .candidates == [] and .targets == {"1": null, "3": null, "7": null} and .pinned == "1.0.0" and .winget_id == "Microsoft.OpenSSH.Preview")
     and (.items[] | select(.name == "ntn") | .error == "出た日を確かめられなかった: winget-pkgs の commit の一覧が取れない (HTTP 502)" and .candidates == [])
-    and (.items[] | select(.name == "herdr") | .error == null and .targets["7"] == "0.9.6")' "${d}/out" >/dev/null \
+    and (.items[] | select(.name == "google-japanese-input") | .error == null and .targets["7"] == "3.35.6300.0")' "${d}/out" >/dev/null \
   && [[ $(rc "${d2}") == 2 ]] && jq -e '[.items[] | .error | startswith("gh が見つからない")] == [true, true]
-    and ([.items[].name] == ["herdr", "herdr-app"]) and (.items[0].pinned == "1.0.0")' "${d2}/out" >/dev/null \
+    and ([.items[].name] == ["google-japanese-input", "herdr-app"]) and (.items[0].pinned == "1.0.0")' "${d2}/out" >/dev/null \
   && ! called "${d2}" -- '--dates'; then
   ok "--candidates --json で確かめられない名前は error にわけを書き (candidates は []・targets は null)、ほかを出して exit 2"
 else

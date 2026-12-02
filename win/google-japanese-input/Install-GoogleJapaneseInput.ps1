@@ -52,7 +52,7 @@ function ConvertTo-GoogleImeVersion {
     $null
 }
 
-# winget show --versions の出力から、版の行だけを上から順 (= 新しい順) に拾う (Install-Herdr.ps1 と同じ)。
+# winget show --versions の出力から、版の行だけを上から順 (= 新しい順) に拾う。
 # 呼ぶ側は @() で包む (1 つも無いと $null にほどける)
 function Get-WingetVersionList {
     param([string[]]$Lines)
@@ -102,7 +102,7 @@ function Get-GoogleImePlan {
     'none'
 }
 
-# winget pin list の出力に、その Id を列に持つ行があるか (Install-Herdr.ps1 と同じ)。
+# winget pin list の出力に、その Id を列に持つ行があるか。
 # 見出しや「pin が無い」の文言は表示言語で変わるので、Id の一致だけを見る
 function Test-WingetPinned {
     param([string[]]$Lines, [string]$PackageId)
@@ -349,7 +349,7 @@ function Invoke-InstallGoogleJapaneseInput {
     if ($state.Plan -ne 'none') {
         Write-Host 'Windows のデスクトップに UAC の確認が出る。「はい」を押す'
     }
-    # 上げるときは、古い版の pin を残さないよう先に外す (上げた後に足し直す。Install-Herdr.ps1 と同じ)。外せなくても、upgrade に
+    # 上げるときは、古い版の pin を残さないよう先に外す (上げた後に足し直す)。外せなくても、upgrade に
     # 付けた --include-pinned で pin を越える (Get-WingetCommands)
     if (($state.Plan -eq 'upgrade') -and $state.Pinned) {
         $unpin = Invoke-Winget -Arguments @('pin', 'remove', '--id', $packageId, '--exact', '--accept-source-agreements', '--disable-interactivity')

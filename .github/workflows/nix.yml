@@ -296,7 +296,7 @@ jobs:
       - name: win/powertoys/fancyzones/
         run: nix shell --inputs-from ./nix nixpkgs#jq --command ./nix/scripts/bootstrap-windows-fancyzones.sh --check
 
-      # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-Herdr など)。
+      # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-HerdrApp など)。
       # Linux の pwsh で流すので Windows には触らない。flake からは win/ が見えないので、上と同じく checkout の上で
       # 流す。pwsh と ssh は flake が固定している nixpkgs から借りる (Start-PortForward のテストは PATH の ssh を引く。
       # ランナーの ssh に頼らない)。ghq と fzf も借りる (dotfiles.Tests.ps1 が cdrepo を本物の ghq・fzf でも流す。無ければ

@@ -8,7 +8,7 @@
 # order: 97
 #
 # ^ setup.sh が読む実行順。bootstrap-windows-files.sh (order: 90) が Install-HerdrApp.ps1 を置いた後に走らせる。
-#   bootstrap-windows-herdr.sh と同じ 97 で、同じ値は辞書順なのでこちらが先 (どちらも相手を使わない)。
+#   bootstrap-windows-claude-code.sh などと同じ 97 で、同じ値は辞書順 (どれも相手を使わない)。
 #   衝突で exit 1 しうる bootstrap-windows-google-ime.sh (98) より前に置き、それに止められないようにする。
 #   仕組みは nix/README.md「bootstrap の実行順」。
 #

@@ -25,7 +25,7 @@
 # ## 本物の pwsh.exe を見せない
 #
 # WSL では PATH に本物の pwsh.exe と wslpath がある。見えると本物の Windows に herdr-app を入れうるので、
-# 要るコマンドだけを symlink で並べた PATH で流す (bootstrap-windows-herdr.test.sh と同じ作り)。
+# 要るコマンドだけを symlink で並べた PATH で流す (bootstrap-windows-ntn.test.sh と同じ作り)。
 # 偽の pwsh.exe と wslpath の shebang は $BASH から作る (サンドボックスに /usr/bin/env が無い)。
 
 set -u -o pipefail

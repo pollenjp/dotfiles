@@ -474,7 +474,7 @@ function Get-FunctionBody {
 $winScripts = @(Get-ChildItem -Path (Join-Path (Split-Path -Parent $PSScriptRoot) '*\*.ps1') -File | Where-Object { $_.Name -notlike '*.Tests.ps1' } | Sort-Object FullName)
 function Get-ScriptLabel { param($File) "$($File.Directory.Name)/$($File.Name)" }
 
-# winget の出力を取り込むほかの ps1 (Install-Sshd.ps1・Install-Herdr.ps1 など) の Invoke-Winget は、上で確かめたこの ps1 の Invoke-Winget と
+# winget の出力を取り込むほかの ps1 (Install-Sshd.ps1 など) の Invoke-Winget は、上で確かめたこの ps1 の Invoke-Winget と
 # 同じ本文 (どの窓から打っても UTF-8 で読む。写しをそろえる)。bootstrap だけは Invoke-Native -Utf8 を通す別の形で、自分の試験で確かめる
 Test-Case 'winget を打つほかの ps1 の Invoke-Winget は、この ps1 と同じ本文 (bootstrap を除く)' '' {
     $want = Get-FunctionBody -Path (Join-Path $PSScriptRoot 'Install-OpenSSH.ps1') -Name 'Invoke-Winget'
@@ -484,7 +484,7 @@ Test-Case 'winget を打つほかの ps1 の Invoke-Winget は、この ps1 と�
         }) -join ' '
 }
 # Invoke-Winget を持つ ps1 の数 (増えた・減ったら、ここと win/README.md の「Install-OpenSSH.ps1 を書くときの注意」を直す)。winget の portable の
-# 道具 (fzf・ghq・starship・ntn・Claude Code・herdr・Codex CLI) は、共通の枠 (winget/WingetPortable.ps1) の 1 本を使う
+# 道具 (fzf・ghq・starship・ntn・Claude Code・Codex CLI) は、共通の枠 (winget/WingetPortable.ps1) の 1 本を使う
 Test-Case 'Invoke-Winget を持つ ps1 は 11 本 (bootstrap と、同じ本文の 10 本)' 11 {
     @($winScripts | Where-Object { $null -ne (Get-FunctionBody -Path $_.FullName -Name 'Invoke-Winget') }).Count
 }
