@@ -1,6 +1,6 @@
 //! `pjp pack` (spec §6.2・§7.2): skill の pack (話題ごとの組) を、SKILL.md の frontmatter の metadata から組み立てる。
-//! pjp-herdr-other-repo の pack.py の移植で、出力は pack.py と同じ (道具の名前だけ `pjp pack`)。突き合わせは
-//! `tests/compat_pack.rs`。
+//! 旧 herdr の pack.py (spec の W4 で旧 herdr とともに消した) を移したもので、出力は移した時の pack.py にそろえた (道具の
+//! 名前だけ `pjp pack`)。コメントの「pack.py の …」は、移した元の印。
 //!
 //! ```text
 //! pjp pack list [--root DIR]...
@@ -8,8 +8,7 @@
 //! pjp pack check [--root DIR]... [--partial]
 //! ```
 //!
-//! pack.py との違いとして決めたものは 1 つ: ハブの雛形を `pjp-herdr-hub` と `pjp-hc-hub` の 2 つとも見る (spec §7.2。
-//! hc 版のハブの雛形も同じ skillOverrides を持つ)。
+//! `check` が見るハブの雛形は [`HUB_TEMPLATES`] (hc 版のハブの雛形と、足し分の重ね。spec §7.2)。
 //!
 //! 1 つの skill は pack をいくつでも書ける (`pjp-pack: notion docs`。先頭が主の pack)。書いた pack すべてに入り、入口すべての
 //! 目録に節を持つ。主でない入口の節には主の入口への案内を書く (docs/superpowers/specs/2026-11-15-skill-multi-pack-design.md)。
@@ -29,10 +28,9 @@ pub use read::{CANON_HINT, ENTRY_PREFIX, is_pack_name};
 /// 同期された skill の名前の頭 (`--settings` の key)。
 pub const SYNCED_PREFIX: &str = "anthropic-skills:";
 
-/// ハブの雛形 (root からの相対。`/` 区切り)。旧 herdr のハブ、hc 版のハブ (claude-skills の写しの雛形。片付けの PR まで)、hc 版の
-/// ハブの足し分の重ね (公開の pjp-hc-hub には雛形のファイルが無い。skillOverrides は足し分が重ねる。dotfiles-private の ADR 124)。
-pub const HUB_TEMPLATES: [&str; 3] = [
-    "pjp-herdr-hub/assets/hub/settings.json",
+/// ハブの雛形 (root からの相対。`/` 区切り)。hc 版のハブ (claude-skills の写しの雛形。片付けの PR まで) と、hc 版のハブの足し分の
+/// 重ね (公開の pjp-hc-hub には雛形のファイルが無い。skillOverrides は足し分が重ねる。dotfiles-private の ADR 124)。
+pub const HUB_TEMPLATES: [&str; 2] = [
     "pjp-hc-hub/assets/hub/settings.json",
     "pjp-hc-hub-private/assets/hub/settings.overlay.json",
 ];

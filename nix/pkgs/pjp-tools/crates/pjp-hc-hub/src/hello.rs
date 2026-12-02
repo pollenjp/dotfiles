@@ -50,8 +50,6 @@ const HC_TIMEOUT: Duration = Duration::from_secs(15);
 /// 見回り役 (private な足し分の道具) の名前と label。
 pub const HUBD_NAME: &str = "pjp-hubd";
 pub const HUBD_LABEL: &str = "pjp.role=hubd";
-/// 旧 herdr のハブの worktree の branch の頭 (`herdr worktree create` が付ける `worktree/<名前>`)。
-const OLD_HUB_BRANCH: &str = "worktree/";
 /// T3 の CLI のパスの env (T3 が会話に渡す。Windows は `~/.t3/bin/t3.cmd`)。
 const T3_CLI_ENV: &str = "T3CODE_CLI_PATH";
 /// T3 の CLI に聞くのを待つ長さ。
@@ -184,7 +182,7 @@ pub struct Hub {
     pub top: PathBuf,
     /// linked worktree か (main の checkout でない)。
     pub worktree: bool,
-    /// pjp-hc-hub のハブか (`pjp.hub.skill`)。旧 herdr のハブ (hub-init.sh が作った) なら false。
+    /// pjp-hc-hub のハブか (`pjp.hub.skill`)。旧 herdr のハブ (hub-init.sh が作ったもの) なら false。
     pub hc: bool,
 }
 
@@ -267,12 +265,13 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
         .text(cwd, &["branch", "--show-current"])
         .filter(|b| !b.is_empty());
     let line = if !hc {
+        // 旧 herdr のハブは pjp hub init も書き換えずに止まる (init.rs)。移すなら設定を付けてから、main の checkout で打つ
+        let r = short(&root);
         Line::new(
             Mark::Warn,
             LABEL,
             format!(
-                "{} は旧 herdr のハブ (pjp-herdr-hub。git config {SKILL_KEY} が無い)。決まりのファイルと見回りは pjp-herdr-hub のもの",
-                short(&root)
+                "{r} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)。旧 herdr はやめた。hc 版のハブにするなら git -C {r} config {SKILL_KEY} {SKILL} を付けて pjp hub init --dir {r} を打つ"
             ),
         )
     } else if worktree {
@@ -300,27 +299,13 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
             ),
         )
     };
-    let mut lines = vec![line];
-    // 旧 herdr のハブの worktree の branch (worktree/<名前>) と重なると、WSL の見回りもこのチケットを読む (spec §7.10)
-    if hc
-        && worktree
-        && let Some(b) = branch.as_deref().filter(|b| b.starts_with(OLD_HUB_BRANCH))
-    {
-        lines.push(Line::new(
-            Mark::Warn,
-            LABEL,
-            format!(
-                "branch {b} は旧 herdr のハブの worktree の形 ({OLD_HUB_BRANCH}<名前>)。足し分があれば、同じ branch のチケットを WSL の見回りも読みうる (次の worktree から、ほかの形の名前にする)"
-            ),
-        ));
-    }
     let hub = Hub {
         root,
         top,
         worktree,
         hc,
     };
-    (lines, Some(hub))
+    (vec![line], Some(hub))
 }
 
 /// ハブの main の checkout とこの worktree が、今の雛形どおりか。
@@ -525,11 +510,7 @@ fn hubd_line(r: &dyn Runner, hc: &Path, hub: Option<&Hub>) -> Line {
     }
     match hub {
         None => Line::new(Mark::Skip, LABEL, "ハブの外なので見ない"),
-        Some(h) if !h.hc => Line::new(
-            Mark::Skip,
-            LABEL,
-            "旧 herdr のハブなので見ない (見回りは systemd の pjp-dev-tracker-inbox.service)",
-        ),
+        Some(h) if !h.hc => Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない"),
         Some(_) => Line::new(
             Mark::Skip,
             LABEL,

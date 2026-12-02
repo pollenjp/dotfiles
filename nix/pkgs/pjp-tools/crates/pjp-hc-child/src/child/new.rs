@@ -34,7 +34,8 @@ const AGY_ARGS: &str = include_str!("../../assets/agy-args.toml");
 /// 子の OpenAI Codex CLI (`codex`) の起動の引数。
 const CODEX_ARGS: &str = include_str!("../../assets/codex-args.toml");
 
-/// 子に渡さない旧 herdr の env (spec §7.4 の 6。手元の WSL の core に漏れていた。pjp doctor の点検と同じ 6 つ)。
+/// 子に渡さない旧 herdr の env (spec §7.4 の 6。手元の WSL の core に漏れていた。pjp doctor の点検と同じ 6 つ)。旧 herdr はやめたが、
+/// 移る間の守りとして残す (旧 herdr の server がまだ動いているホストでは、その pane から立った core に漏れうる)。
 pub const HERDR_ENV_NAMES: [&str; 6] = [
     "HERDR_ENV",
     "HERDR_PANE_ID",

@@ -79,7 +79,7 @@ hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で�
 'pjp mark hook prompt; exit 0' の形で登録する)。子の報告 (<hc from=…>)・裏の作業の知らせ (<task-notification>) では外さない。
 ";
 
-/// 名前の頭に置かない印 (pjp-spaces と旧 herdr の印。名前と見分けがつかなくなる)。
+/// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。
 const MARKS: [char; 7] = ['❓', '🌱', '🌳', '🔄', '👀', '🗑', '🎬'];
 
 /// 端末の印の label の名前 (spec §7.5)。

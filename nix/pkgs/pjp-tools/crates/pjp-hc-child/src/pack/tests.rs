@@ -1,4 +1,4 @@
-//! pjp pack のテスト (pjp-herdr-other-repo の test_pack.py の場面を写したもの。一時ディレクトリに skill の木を作る)。
+//! pjp pack のテスト (移した元の pack.py の試験 test_pack.py の場面を写したもの。一時ディレクトリに skill の木を作る)。
 
 use std::path::PathBuf;
 
@@ -919,8 +919,9 @@ fn check_hub_without_skill_overrides() {
 }
 
 #[test]
-fn check_hub_reads_both_templates() {
-    // hc 版のハブの雛形も同じ決まりで見る (spec §7.2)
+fn check_hub_reads_the_private_overlay() {
+    // 公開の pjp-hc-hub の skill には雛形の settings.json が無い (雛形は pjp hub に埋め込み)。hc 版のハブの skillOverrides は足し分の
+    // 重ね (pjp-hc-hub-private の settings.overlay.json。形は {"skillOverrides": …}) にあるので、それも雛形と同じ決まりで見る (spec §7.2)
     let (t, whole) = hub_tree();
     t.hub(&whole);
     t.hub_raw(
@@ -938,26 +939,6 @@ fn check_hub_reads_both_templates() {
     );
     // pjp-v を外しても、ほかに video の skill が on でなければ video の pack は数えない (丸ごと off)
     assert!(!r.err.contains("pack video"), "{}", r.err);
-}
-
-#[test]
-fn check_hub_reads_the_private_overlay() {
-    // 公開の pjp-hc-hub の skill には雛形の settings.json が無い (雛形は pjp hub に埋め込み)。hc 版のハブの skillOverrides は足し分の
-    // 重ね (pjp-hc-hub-private の settings.overlay.json。形は {"skillOverrides": …}) にあるので、それも同じ決まりで見る
-    let (t, whole) = hub_tree();
-    t.hub(&whole);
-    t.hub_raw(
-        HUB_TEMPLATES[2],
-        &json!({"skillOverrides": without(&whole, "pjp-v")})
-            .to_string()
-            .replace("\"pjp-a\":\"on\"", "\"pjp-a\":\"on\",\"pjp-typo\":\"on\""),
-    );
-    let r = t.check(true);
-    assert_eq!(r.code, 1);
-    assert_eq!(
-        r.hub_errors(HUB_TEMPLATES[2]),
-        ["pjp-typo はどの入口の目録にもありません (名前の打ち間違いか、pack の skill ではない)"]
-    );
 }
 
 #[test]
@@ -994,8 +975,8 @@ fn check_hub_no_whole_pack_for_a_multi_pack_skill() {
 }
 
 #[test]
-fn check_hub_multi_rule_reads_the_hc_template_too() {
-    // hc 版のハブの雛形も、同じ決まりで見る (pack.py は旧 herdr のハブの雛形だけを見る)
+fn check_hub_multi_rule_reads_the_overlay_too() {
+    // 足し分の重ねも、同じ決まりで見る (雛形の settings.json が無く、重ねだけがある root でも)
     let (t, whole) = hub_tree();
     t.multi();
     t.hub_raw(

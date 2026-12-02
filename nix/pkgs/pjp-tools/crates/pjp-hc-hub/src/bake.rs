@@ -5,8 +5,7 @@
 //!
 //! 写しは `--out` のディレクトリに、panel の図と同じ名前で書く。panel に載せた SVG は書き換えず、写しは panel に載せない
 //! (panel の image は SVG の中の動きを描かない)。標準出力には、節ごとに書いた写しのパス・焼いた marks の数・チケットの図の
-//! キャプション (載せた日時の入った 1 行) を出す。private な足し分 (claude-skills の `pjp-skills`) があるときだけ、写しの
-//! Windows のパスを WSL から見たパス (`wsl:` の行。WSL のハブの `ticket.sh figure` に渡す) も添える。ミニ絵 (markdown の節と Q&A の答えの絵の行 `![説明](<パス>)`) は marks を
+//! キャプション (載せた日時の入った 1 行) を出す。ミニ絵 (markdown の節と Q&A の答えの絵の行 `![説明](<パス>)`) は marks を
 //! 持たないので、図のパスを渡すと焼かずに写し、付けた項目の見出しと説明からキャプションを作る。
 //!
 //! panel の図は、根の width・height を表に出る大きさ (image の節の width・height・ミニ絵の 200×80) の [`FINENESS`] 倍にし、
@@ -84,8 +83,6 @@ pub struct Options {
     pub out: PathBuf,
     /// herdr-app の home。省くと [`herdr_app_home`]。
     pub home: Option<PathBuf>,
-    /// 写しの WSL から見たパス (`wsl:` の行) を添えるか (private な足し分があるときだけ。cli が [`pjp_core::extras`] で決める)。
-    pub wsl: bool,
 }
 
 /// herdr-app の home: `HERDR_APP_HOME` → `<XDG_CONFIG_HOME>/herdr-app` → `~/.config/herdr-app` (`references/panel.md` の
@@ -166,7 +163,6 @@ pub fn run(opts: &Options) -> Result<u8> {
         home: &home,
         out_dir: &out_dir,
         now: &now,
-        wsl: opts.wsl,
     };
     for id in &opts.ids {
         match bake_target(id, sections, &to, &mut names) {
@@ -185,8 +181,6 @@ struct Target<'a> {
     home: &'a Path,
     out_dir: &'a Path,
     now: &'a JstDateTime,
-    /// `wsl:` の行を添えるか ([`Options::wsl`])。
-    wsl: bool,
 }
 
 fn read_text(path: &Path) -> Result<String> {
@@ -282,9 +276,6 @@ fn bake_target(
             "  caption: {}",
             mini_caption(heading.as_deref(), &alt, to.now)
         );
-        if to.wsl {
-            push_wsl(&mut report, &out);
-        }
         for w in &warnings {
             let _ = writeln!(report, "  !! {w}");
         }
@@ -327,9 +318,6 @@ fn bake_image(
         baked.summary()
     );
     let _ = writeln!(report, "  caption: {}", caption(section, src, to.now));
-    if to.wsl {
-        push_wsl(&mut report, &out);
-    }
     for n in &baked.notes {
         let _ = writeln!(report, "  note: {n}");
     }
@@ -372,12 +360,6 @@ fn write_copy(
     }
     pjp_core::text::write_atomic(&out, text).map_err(|e| e.to_string())?;
     Ok(out)
-}
-
-fn push_wsl(report: &mut String, out: &Path) {
-    if let Some(wsl) = wsl_path(&out.to_string_lossy()) {
-        let _ = writeln!(report, "  wsl: {wsl}");
-    }
 }
 
 /// markdown の節の text と Q&A の答え (items の a) から、図が `path` のミニ絵の行を探し、(付けた項目の見出しの字, 説明) を返す。
@@ -512,7 +494,7 @@ fn file_name(src: &str) -> Option<String> {
 }
 
 /// チケットの図のキャプション: `<YYYY/MM/DD hh:mm> の panel の図: <title> — <caption>` (日時は日本時間。題が無ければ図の名前)。
-/// WSL のハブで打つ `bash -lc '… --caption "…"'` と PowerShell の一重引用符の中にそのまま書けるよう、引用符・`` ` ``・`$`・`\` を
+/// `--caption` に渡すとき、PowerShell の一重引用符と sh の引用符 (`'…'`・`"…"`) の中にそのまま書けるよう、引用符・`` ` ``・`$`・`\` を
 /// 置き換える ([`quote_safe`])。
 pub fn caption(section: &Value, src: &str, now: &JstDateTime) -> String {
     let text = |k: &str| {
@@ -558,20 +540,6 @@ pub fn quote_safe(text: &str) -> String {
         }
     }
     out
-}
-
-/// Windows のドライブのパス (`C:\…`) を、同じ PC の WSL から見たパス (`/mnt/c/…`) にする。ほかの形なら None。
-/// 足し分の道具 (`pjp ticket figure`) が Windows で動くまで、WSL のハブの `ticket.sh figure` に写しを渡すのに使う (報告の `wsl:` の
-/// 行は、足し分があるときだけ出す)。figure が Windows で動くようになったら、この関数と報告の `wsl:` の行は消す。
-pub fn wsl_path(path: &str) -> Option<String> {
-    let p = path.strip_prefix(r"\\?\").unwrap_or(path);
-    let b = p.as_bytes();
-    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
-    {
-        let drive = char::from(b[0]).to_ascii_lowercase();
-        return Some(format!("/mnt/{drive}/{}", p[3..].replace('\\', "/")));
-    }
-    None
 }
 
 /// SVG の中身と panel.json の image の節から、marks を焼いた SVG を作る (ファイルには触らない)。
@@ -1811,21 +1779,6 @@ mod tests {
             caption(&json!({ "caption": "" }), "ABC-1/r1-approve.svg", &now),
             "2026/11/23 22:40 の panel の図: r1-approve"
         );
-    }
-
-    #[test]
-    fn windows_paths_have_a_wsl_twin() {
-        assert_eq!(
-            wsl_path(r"C:\Users\user\AppData\Local\Temp\claude\x\scratchpad\ticket-fig\r1.svg")
-                .as_deref(),
-            Some("/mnt/c/Users/user/AppData/Local/Temp/claude/x/scratchpad/ticket-fig/r1.svg")
-        );
-        assert_eq!(
-            wsl_path(r"\\?\D:\a\b.svg").as_deref(),
-            Some("/mnt/d/a/b.svg")
-        );
-        assert_eq!(wsl_path("/tmp/x/r1.svg"), None);
-        assert_eq!(wsl_path(r"\\wsl.localhost\wsl1\home\x.svg"), None);
     }
 
     #[test]
