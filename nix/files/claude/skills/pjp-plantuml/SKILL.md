@@ -12,7 +12,7 @@ metadata:
 # pjp-plantuml
 
 実行環境は **Nix flake**（この skill 自身が抱えている）。`plantuml.jar` も `java` も
-`graphviz` も `fonts-noto-cjk` も system へ入れない。`scripts/plantuml-export.sh` は
+`graphviz` も `fonts-noto-cjk` も system へ入れない。`@SKILL_DIR@/scripts/plantuml-export.sh` は
 PATH に `plantuml` が無ければ自動で devShell へ入り直すので、呼ぶ側は `nix develop` を
 意識しなくてよい。
 

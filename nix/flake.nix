@@ -423,6 +423,7 @@
           # osv-scanner は偽物 (ネットワークに出ない)。git の repo を作って git ls-files を本物の git で流す
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
+          check-skill-dir-refs-test = scriptTest "check-skill-dir-refs" ./scripts/check-skill-dir-refs.sh;
           # scripts/ と、前の雛形 (ADR 026 の版) の heredoc の原文 (fixtures/local-flake-migrate) を渡す (今の雛形へ移すケース)
           local-flake-migrate-test =
             pkgs.runCommand "local-flake-migrate-test"

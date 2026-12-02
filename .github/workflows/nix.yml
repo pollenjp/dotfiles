@@ -228,6 +228,12 @@ jobs:
       - name: Claude Code の skill・agent・command の frontmatter
         run: nix develop ./nix --command ./nix/scripts/check-claude-frontmatter.sh
 
+      # 公開の skill の SKILL.md と references/**/*.md が、配り先に写さないディレクトリ (scripts/・assets/ など) を相対パスで
+      # 指していないか。配り先には無いので、Claude が開こうとして落ちる。@SKILL_DIR@/… と書く (nix/files/claude/skills/README.md の
+      # 「skill の追加」)。bash だけで動くので devShell は要らない。
+      - name: skill の写さないディレクトリへの参照 (@SKILL_DIR@)
+        run: ./nix/scripts/check-skill-dir-refs.sh
+
       # 設計の文書 (spec・実装計画・ADR など) は、この repo (public) ではなく private な dotfiles-private の docs/ に
       # 置く (CLAUDE.md)。push した時点で公開されるので、止める役は CLAUDE.md と hook (nix/files/claude/hooks/
       # docs-guard.sh) で、ここは抜けたものを main に入れないための網。bash だけで動くので devShell は要らない。

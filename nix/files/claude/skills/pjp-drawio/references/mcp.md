@@ -1,6 +1,6 @@
 # 公式 MCP サーバ (@drawio/mcp)
 
-**任意。書き出しには要らない**（`scripts/drawio-export.sh` で完結する）。
+**任意。書き出しには要らない**（`@SKILL_DIR@/scripts/drawio-export.sh` で完結する）。
 図を draw.io エディタ（ブラウザ）で開きたいときだけ入れる。
 
 | tool | すること |

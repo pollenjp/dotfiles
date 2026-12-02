@@ -1,6 +1,6 @@
 # drawio の headless エクスポートでハマるところ
 
-`scripts/drawio-export.sh` は以下をすべて織り込んである。**素で `drawio` を叩くときの
+`@SKILL_DIR@/scripts/drawio-export.sh` は以下をすべて織り込んである。**素で `drawio` を叩くときの
 ためのメモ**であり、スクリプト経由なら気にしなくてよい。
 
 以下は nixpkgs の drawio 30.2.6 で確認した内容（「sandbox」の節と、xvfb-run の
@@ -44,7 +44,7 @@ xvfb-run --auto-display --auth-file="${tmp}/Xauthority" --error-file=/dev/stderr
 ただし **stderr をファイルへ向けているとき（`>log 2>&1`）は `/dev/stderr` を渡さない。**
 xvfb-run はコマンドが終わったあと `xauth remove … >"$ERRORFILE"` で開き直すので、log が
 切り詰められ、drawio の出力（落ちた理由）まで消える。症状は同じく「何も出力せず exit 1」。
-`scripts/drawio-export.sh` は出力を log に取ってノイズを落とすので、`--error-file` には別の
+`@SKILL_DIR@/scripts/drawio-export.sh` は出力を log に取ってノイズを落とすので、`--error-file` には別の
 一時ファイルを渡し、失敗したときに drawio の出力と並べて出す（Xvfb が立たないときは、
 xvfb-run が後始末の前に抜けるので、Xvfb の出力もそのファイルに残る）。端末に出すだけなら
 `/dev/stderr` でよい。
@@ -69,7 +69,7 @@ Error: input file/directory not found
 書き出せた。上流で解消されたと見られる。
 
 とはいえ**付ける利点も無い**。GPU 関連のエラー出力はもともと無害で消す必要が無く、
-`scripts/drawio-export.sh` は付けないままにしてある。古い drawio を使う環境で上記の
+`@SKILL_DIR@/scripts/drawio-export.sh` は付けないままにしてある。古い drawio を使う環境で上記の
 エラーに当たったら、まずこのフラグを疑う。
 
 `--no-sandbox` は当時から混ざらない（root で動かすときと、下の「sandbox」のマシンで要る）。
@@ -111,7 +111,7 @@ sysctl kernel.apparmor_restrict_unprivileged_userns   # 1 なら当たる
 unshare -Ur true   # 当たるマシンでは unshare: write failed /proc/self/uid_map: Operation not permitted
 ```
 
-### `scripts/drawio-export.sh` の動き
+### `@SKILL_DIR@/scripts/drawio-export.sh` の動き
 
 - 上の表の設定のどれかに当たれば、drawio に `--no-sandbox` を付け、stderr に「注意:」で始まる
   2 行（当たった設定と、読ませてよい `.drawio`）を出す。root のときも付ける（注意は出さない）
@@ -166,7 +166,7 @@ sandbox は、Chromium の子プロセス（図の中身を読んで描く rende
 `mxGraphModel` の `background="#FFFFFF"` 属性は **SVG 出力に反映されない**
 （ルートは `background: transparent` のまま）。
 
-`scripts/drawio-export.sh` は、書き出した SVG のルート直下へ全面を覆う矩形を入れる。
+`@SKILL_DIR@/scripts/drawio-export.sh` は、書き出した SVG のルート直下へ全面を覆う矩形を入れる。
 
 ```xml
 <svg ...><rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/><defs/>…
@@ -201,7 +201,7 @@ ERROR:ui/gl/gl_display.cc:673] Initialization of all EGL display types failed.
 ERROR:ui/ozone/common/gl_ozone_egl.cc:26] GLDisplayEGL::Initialize failed.
 ```
 
-`scripts/drawio-export.sh` はこれらを落として、**失敗したときだけ全部出す**
+`@SKILL_DIR@/scripts/drawio-export.sh` はこれらを落として、**失敗したときだけ全部出す**
 （成功時のフィルタで本物のエラーを消してしまわないように、判定は終了コードで行う）。
 `--keep-noise` で落とさずに見られる。
 

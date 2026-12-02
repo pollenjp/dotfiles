@@ -7,7 +7,7 @@ panel のまとめのペインで、状況・流れ・手順・比べる案・�
 項目は「いま」が 1〜3 つ・図に描けないことが 3〜5 つで、それぞれの下に詳細を 1〜3 行 (下の「箇条書きの形」)。
 
 panel.json の欄と marks の種類の正は mod の `main.js` の頭のコメント、図の置き場所と書く手は `panel.md` の「置き場所」「図」。
-ここは、何を図にするか・1 枚の形・色・動きの置き方・雛形 (`assets/panel/`) の使い方。図を会話のチケットにも残す手は、Dev Tracker を
+ここは、何を図にするか・1 枚の形・色・動きの置き方・雛形 (`@SKILL_DIR@/assets/panel/`) の使い方。図を会話のチケットにも残す手は、Dev Tracker を
 使うホストの足し分の skill `pjp-hc-hub-private` (skill の一覧にあれば) の手。
 
 ## 図にするもの・文で足りるもの
@@ -64,7 +64,7 @@ markdown の節の箇条書きは、太字の見出しの項目を親にし、�
 
 ## 1 枚の形
 
-手本はハブの図「R1 中継を通して承認する (① ②)」(雛形 act はこの形。`assets/panel/act.svg`):
+手本はハブの図「R1 中継を通して承認する (① ②)」(雛形 act はこの形。`@SKILL_DIR@/assets/panel/act.svg`):
 
 | 段 | 中身 (R1 の字。`/` は箱の中の改行) |
 | --- | --- |
@@ -160,7 +160,7 @@ pulse、行き来 = dot。比べる図のように、流れもユーザーがす
 panel の図 (image の節の SVG とミニ絵) は、表に出る大きさを viewBox に書き、SVG の根の width・height をその **4 倍** にする
 (ユーザーの指示 2026-11-28: panel の図が粗くて読めないので、3 倍以上に細かくする。ミニ絵も
 4 倍にそろえるのは、同じ日のユーザーの答え)。倍率はここにだけ書く。雛形
-(`assets/panel/`) と `pjp hub bake` (dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs` の `FINENESS`) はこの数に合わせる
+(`@SKILL_DIR@/assets/panel/`) と `pjp hub bake` (dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs` の `FINENESS`) はこの数に合わせる
 (bake の試験が、雛形の根の大きさとこの節の数を `FINENESS` と突き合わせる)。
 
 | 図 | 表に出る大きさ (viewBox) | 根の width・height | panel が大きく出す上限 |
@@ -203,11 +203,11 @@ panel の図 (image の節の SVG とミニ絵) は、表に出る大きさを v
 
 | ファイル | 形 | 場面 |
 | --- | --- | --- |
-| `assets/panel/act.svg` | ユーザーがする所 ① ②・登場物 3 つと通り道・見ること (460×300。手本 R1 の形) | 手順・確かめの手・状況 |
-| `assets/panel/route.svg` | 段を上から 4 つ: 済んだ (緑)・あなたの番 (黄 ①)・まだ (灰)。右に誰がするかと状態 (460×352) | 届くまで・流れ |
-| `assets/panel/compare.svg` | 2 つの案を左右に並べ、下に結論を 1 行ずつ。推す案は左に置いて青い枠 (460×240) | 比べる案・前と後 |
-| `assets/panel/mini-flow.svg`・`mini-before-after.svg`・`mini-branch.svg` | ミニ絵 (200×80) の流れ・前と後・分かれる (下の「ミニ絵」) | 箇条書きの複雑な項目の下 |
-| `assets/panel/sections.json` | Q&A の節 (項目 2 つ。`panel.md` の「Q&A (ユーザーの問いへの答え)」)、進み具合の木の節 (`work`。ハブ・子・PR・成果物の行と、ユーザーの番の段の answer。チケットのあるハブの形。`panel.md` の「チケット・進み具合・PR」)、上の 3 枚の image の節 (marks・caption)、図の上に置く「いま」の markdown の節、ミニ絵の行を入れた「図に描けないこと」の markdown の節 (絵の行は、付ける項目にだけ残す) | panel.json に写す |
+| `@SKILL_DIR@/assets/panel/act.svg` | ユーザーがする所 ① ②・登場物 3 つと通り道・見ること (460×300。手本 R1 の形) | 手順・確かめの手・状況 |
+| `@SKILL_DIR@/assets/panel/route.svg` | 段を上から 4 つ: 済んだ (緑)・あなたの番 (黄 ①)・まだ (灰)。右に誰がするかと状態 (460×352) | 届くまで・流れ |
+| `@SKILL_DIR@/assets/panel/compare.svg` | 2 つの案を左右に並べ、下に結論を 1 行ずつ。推す案は左に置いて青い枠 (460×240) | 比べる案・前と後 |
+| `@SKILL_DIR@/assets/panel/mini-flow.svg`・`mini-before-after.svg`・`mini-branch.svg` | ミニ絵 (200×80) の流れ・前と後・分かれる (下の「ミニ絵」) | 箇条書きの複雑な項目の下 |
+| `@SKILL_DIR@/assets/panel/sections.json` | Q&A の節 (項目 2 つ。`panel.md` の「Q&A (ユーザーの問いへの答え)」)、進み具合の木の節 (`work`。ハブ・子・PR・成果物の行と、ユーザーの番の段の answer。チケットのあるハブの形。`panel.md` の「チケット・進み具合・PR」)、上の 3 枚の image の節 (marks・caption)、図の上に置く「いま」の markdown の節、ミニ絵の行を入れた「図に描けないこと」の markdown の節 (絵の行は、付ける項目にだけ残す) | panel.json に写す |
 
 1. 雛形の SVG を Read で読み、字を替える。要らない箱は消し (その箱へ向かう線・点線も消す)、要る箱は写して足す
 2. `<home>\pjp-hub-panel-media\<会話の名前>\<名前>.svg` に Write で書く (`<会話の名前>` は `panel.md` の「置き場所」)。名前は中身で付ける (`r1-approve.svg` など)
@@ -249,9 +249,9 @@ panel の図 (image の節の SVG とミニ絵) は、表に出る大きさを v
 
 | ファイル | 形 | 箱の字の上限 (全角) |
 | --- | --- | --- |
-| `assets/panel/mini-flow.svg` | 段 A → 段 B → 段 C (済んだ = 緑・いま = 青・まだ = 灰) | 名前 4 字・状態 5 字 |
-| `assets/panel/mini-before-after.svg` | 前 (左・灰) → 後 (右・青) | 名前 7 字・補足 8 字 |
-| `assets/panel/mini-branch.svg` | 1 つ (左・青) が 2 つ (右・灰) に分かれる | 左 5 字・右 7 字 |
+| `@SKILL_DIR@/assets/panel/mini-flow.svg` | 段 A → 段 B → 段 C (済んだ = 緑・いま = 青・まだ = 灰) | 名前 4 字・状態 5 字 |
+| `@SKILL_DIR@/assets/panel/mini-before-after.svg` | 前 (左・灰) → 後 (右・青) | 名前 7 字・補足 8 字 |
+| `@SKILL_DIR@/assets/panel/mini-branch.svg` | 1 つ (左・青) が 2 つ (右・灰) に分かれる | 左 5 字・右 7 字 |
 
 1. 雛形を Read で読み、字だけを替える。色は「色」の表の役割で替えてよい (分かれた先を緑 = 思ったとおり・赤 = 違った、など)
 2. `<home>\pjp-hub-panel-media\<会話の名前>\mini-<名前>.svg` に Write で書く。描き直したら名前を替える

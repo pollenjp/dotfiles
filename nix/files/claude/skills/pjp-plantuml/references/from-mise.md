@@ -89,7 +89,7 @@ git add plantuml/flake.lock
 中では repo 全体を `/nix/store` へ写す（作業ツリーが変わるたびに別の写し）。`path:` は `plantuml/` の
 中身（`.puml` と `out/` を含む。git で外したファイルも）を写すので、大きいものや秘密を置かない
 （`pjp-nix-flake` skill の「flake を置く場所」）。スクリプトそのものを CI で使いたい
-場合は `scripts/plantuml-export.sh` もコピーする（skill 側の `flake.lock` と
+場合は `@SKILL_DIR@/scripts/plantuml-export.sh` もコピーする（skill 側の `flake.lock` と
 プロジェクト側の `flake.lock` は別管理になる）。
 
 ## 差分ビルドは無い

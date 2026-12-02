@@ -77,11 +77,18 @@ description: >-
 3. **正本ディレクトリ参照 (`@SKILL_DIR@`)**:
    `SKILL.md` と `references/**/*.md` 内の `@SKILL_DIR@`（fenced code block 内も含む）は、
    正本ディレクトリの絶対パス（`/` 区切り・末尾 `/` なし）へ展開される。`~/.claude/skills/<名前>` を直書きしない。
+   写さないディレクトリ（`scripts/`・`assets/`・`tests/` など、skill の直下の `references/` でないディレクトリ）の中を
+   `assets/panel/` や `scripts/x.sh` のような相対パスで書かない。配り先には無いので、Claude が開こうとして落ちる
+   （Linux の home-manager の配り方も Windows の runner も同じ）。文の中で名前を出すだけの所も
+   `@SKILL_DIR@/scripts/x.sh` と書く。`nix/scripts/check-skill-dir-refs.sh` が CI の `lint` ジョブで見つけて落とす。
+   見ないのは skill の直下のファイル（`flake.nix`・`package.json` など。repo で直す手順の中で書くことが多い）で、
+   配り先で開く・写すときは同じく `@SKILL_DIR@/flake.nix` と書く。
 
-追加したら（frontmatter を直したときも）、frontmatter と条件ブロックを確かめてから適用する。
+追加したら（frontmatter を直したときも）、frontmatter と条件ブロック・`@SKILL_DIR@` の参照を確かめてから適用する。
 
 ```sh
 ./nix/scripts/check-claude-frontmatter.sh   # repo の root で。yq が無ければ nix/ の devShell に入り直す
+./nix/scripts/check-skill-dir-refs.sh       # 写さないディレクトリを相対パスで指していないか (bash と grep だけ)
 home-manager switch --flake ~/dotfiles#<host>
 ```
 

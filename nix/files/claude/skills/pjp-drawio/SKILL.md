@@ -12,7 +12,7 @@ metadata:
 # pjp-drawio
 
 実行環境は **Nix flake**（この skill 自身が抱えている）。`drawio-desktop` の `.deb` も
-`xvfb` も `fonts-noto-cjk` も system へ入れない。`scripts/drawio-export.sh` は PATH に
+`xvfb` も `fonts-noto-cjk` も system へ入れない。`@SKILL_DIR@/scripts/drawio-export.sh` は PATH に
 `drawio` が無ければ自動で devShell へ入り直すので、呼ぶ側は `nix develop` を意識しなくてよい。
 
 ## ファイル構成
@@ -117,7 +117,7 @@ nix run 'github:pollenjp/dotfiles?dir=nix#flake-lock-age' -- update
 git add flake.lock
 ```
 
-プロジェクト側で版を固定したい・CI で図を生成したい場合は、この skill の `flake.nix`
+プロジェクト側で版を固定したい・CI で図を生成したい場合は、この skill の `@SKILL_DIR@/flake.nix`
 をプロジェクトの `drawio/` へコピーして、同じコマンドで lock を作ればよい（`nix run path:./drawio#drawio`
 が使える。素のパス（`./drawio#drawio`）は git の repo 全体を `/nix/store` へ写す）。手順は
 `references/from-mise.md` の「CI で生成していた場合」、遅延の理由は `pjp-nix-flake` skill の

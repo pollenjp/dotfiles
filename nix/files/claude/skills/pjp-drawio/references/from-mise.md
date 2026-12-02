@@ -52,7 +52,7 @@ git add drawio/flake.lock
 素のパス（`./drawio`）で読むと、git の repo の中では repo 全体を `/nix/store` へ写す（作業ツリーが
 変わるたびに別の写し）。`path:` は `drawio/` の中身（図と書き出しを含む。git で外したファイルも）を
 写すので、大きいものや秘密を置かない（`pjp-nix-flake` skill の「flake を置く場所」）。
-スクリプトそのものを CI で使いたい場合は `scripts/drawio-export.sh` もコピーする
+スクリプトそのものを CI で使いたい場合は `@SKILL_DIR@/scripts/drawio-export.sh` もコピーする
 （skill 側の `flake.lock` とプロジェクト側の `flake.lock` は別管理になる）。
 
 MCP サーバをプロジェクトの `.mcp.json` から使う場合も、置くのはこの同じ flake。
