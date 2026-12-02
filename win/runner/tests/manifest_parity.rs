@@ -80,7 +80,7 @@ fn fixtures_are_judged_the_same() {
     }
     let t = TempDir::new("parity");
     t.write("win/orca/keybindings.json", "{}\n");
-    t.write("win/herdr/config.toml", "x = 1\n");
+    t.write("win/foo/config.toml", "x = 1\n");
     t.write("nix/pkgs/herdr-core/releases.json", "{}\n");
     std::fs::create_dir_all(t.join("win/adir")).unwrap();
     let repo = t.path().canonicalize().unwrap();
@@ -104,7 +104,7 @@ fn fixtures_are_judged_the_same() {
         ),
         format!(
             "{}{}base = \"nix\"\nsrc = \"pkgs/herdr-core/releases.json\"\ndst = \"%LOCALAPPDATA%/r.json\"\n",
-            file("herdr/config.toml", "%APPDATA%/herdr/config.toml"),
+            file("foo/config.toml", "%APPDATA%/foo/config.toml"),
             "[[files]]\n"
         ),
     ];
@@ -140,7 +140,7 @@ fn fixtures_are_judged_the_same() {
         format!(
             "{}{}",
             file("orca/keybindings.json", "%USERPROFILE%/A.json"),
-            file("herdr/config.toml", "%USERPROFILE%/a.json")
+            file("foo/config.toml", "%USERPROFILE%/a.json")
         ),
     ];
     for text in good.iter().chain(bad.iter()) {

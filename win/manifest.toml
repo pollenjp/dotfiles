@@ -21,7 +21,7 @@ dst = "%USERPROFILE%/.config/powershell/dotfiles.ps1"
 hint = "開いている PowerShell は . $PROFILE で読み直す ($PROFILE への読み込みの 1 行は、WSL の setup の bootstrap-windows-powershell-profile.sh か、受け持ちを切り替えたホストでは runner の powershell-profile が足す)"
 runnerHint = "開いている PowerShell は . $PROFILE で読み直す ($PROFILE への読み込みの 1 行は、同じ dotfiles apply の手順 powershell-profile が足す)"
 
-# winget の portable の道具 (下の Install-Herdr.ps1・Install-Ntn.ps1・Install-ClaudeCode.ps1・Install-Ghq.ps1・Install-Fzf.ps1・Install-Starship.ps1・
+# winget の portable の道具 (下の Install-Ntn.ps1・Install-ClaudeCode.ps1・Install-Ghq.ps1・Install-Fzf.ps1・Install-Starship.ps1・
 # Install-Codex.ps1) の共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。README.md の「winget の portable の
 # 道具」)。入口と同じ所へ配る
 [[files]]
@@ -40,21 +40,10 @@ dst = "%USERPROFILE%/.config/starship.toml"
 hint = "starship はプロンプトのたびに読むので、読み直しは要らない (次のプロンプトから効く。starship 本体と $PROFILE の init の 1 行は、Windows の runner の dotfiles apply が入れる)"
 
 [[files]]
-src = "herdr/config.toml"
-dst = "%APPDATA%/herdr/config.toml"
-hint = "herdr の中なら prefix + shift + r、外からなら PowerShell で hreload (herdr server reload-config) で読み直す"
-
-[[files]]
 src = "openssh/Install-OpenSSH.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-OpenSSH.ps1"
 hint = "PowerShell で Install-OpenSSH -Check を打つと、固定した版との差が分かる (setup --update でも確かめる)"
 runnerHint = "PowerShell で Install-OpenSSH -Check を打つと、固定した版との差が分かる (dotfiles check・apply の手順 openssh でも確かめる。入っていなければ apply が入れ、ずれていれば知らせるだけ)"
-
-[[files]]
-src = "herdr/Install-Herdr.ps1"
-dst = "%USERPROFILE%/.config/powershell/Install-Herdr.ps1"
-hint = "PowerShell で Install-Herdr -Check を打つと、固定した版との差が分かる (setup --update でも確かめる)"
-runnerHint = "PowerShell で Install-Herdr -Check を打つと、固定した版との差が分かる (ホストの値の [tools] windowsHerdr が on なら、dotfiles check・apply の手順 herdr でも確かめる。入っていなければ apply が入れ、ずれていれば知らせるだけ)"
 
 [[files]]
 src = "ntn/Install-Ntn.ps1"

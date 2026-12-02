@@ -306,8 +306,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     for p in pending::PENDING {
         steps.push(Box::new(pending::Pending(p)));
     }
-    // 同じ order は WSL と同じく script の名前 (bootstrap-windows-<id>.sh) の辞書順。id だけで比べると herdr が herdr-app より先に
-    // なるが、script の名前では herdr-app.sh が先 ('-' が '.' より前)
+    // 同じ order は WSL と同じく script の名前 (bootstrap-windows-<id>.sh) の辞書順。id だけで比べると、ある id が別の id の頭に
+    // なっているとき (foo と foo-bar) に順が変わる (script の名前では foo-bar.sh が先。'-' が '.' より前)
     steps.sort_by_key(|s| (s.info().order, format!("{}.sh", s.info().id)));
     steps
 }
@@ -377,7 +377,6 @@ mod tests {
                 (97, "fzf"),
                 (97, "ghq"),
                 (97, "herdr-app"),
-                (97, "herdr"),
                 (97, "ntn"),
                 (97, "pin-updates"),
                 (97, "starship"),
@@ -514,7 +513,7 @@ mod tests {
     }
 
     /// WSL の script に `# tool:` (setup.sh が読む道具の switch) があれば、写した手順もまだ無い手順も、gate の頭がその道具 (op-reason の
-    /// onePassword・herdr の windowsHerdr など)。行が無いまだ無い手順はいつも on (移した手順は windows-files.json の欄に当たる switch でもよい)
+    /// onePassword・herdr-app の windowsHerdr など)。行が無いまだ無い手順はいつも on (移した手順は windows-files.json の欄に当たる switch でもよい)
     #[test]
     fn gates_follow_wsl_tool_lines() {
         let scripts = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -554,14 +553,7 @@ mod tests {
         }
         assert_eq!(
             tooled,
-            vec![
-                "op-reason",
-                "openssh",
-                "sshd",
-                "tailscale",
-                "herdr-app",
-                "herdr"
-            ]
+            vec!["op-reason", "openssh", "sshd", "tailscale", "herdr-app"]
         );
     }
 

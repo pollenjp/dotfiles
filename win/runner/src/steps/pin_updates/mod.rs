@@ -5,7 +5,7 @@
 //! 引かない形で写した。移し方は dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6。
 //!
 //! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、WSL の記録 (windows-files.json の ntn・claudeCode、group.json の tools.windowsHerdr・
-//!   windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy) の代わりに、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、herdr・
+//!   windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy) の代わりに、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
 //!   herdr-app・herdr-core は windowsHerdr、openssh は windowsOpenssh、tailscale は windowsTailscale、codex は windowsCodex、agy は windowsAgy)。bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) と、runner の手順 ghq・fzf・
 //!   starship が入れる ghq・fzf・starship は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
@@ -46,7 +46,6 @@ use std::time::{Duration, Instant};
 /// 確かめる名前 (WSL の `all_names` と同じ順)
 pub const NAMES: &[&str] = &[
     "openssh",
-    "herdr",
     "google-japanese-input",
     "ntn",
     "claude-code",
@@ -108,7 +107,7 @@ pub fn name_gate(name: &str) -> NameGate {
     match name {
         "ntn" => NameGate::Tool("windowsNtn"),
         "claude-code" => NameGate::Tool("windowsClaudeCode"),
-        "herdr" | "herdr-app" | "herdr-core" => NameGate::Tool("windowsHerdr"),
+        "herdr-app" | "herdr-core" => NameGate::Tool("windowsHerdr"),
         "openssh" => NameGate::Tool("windowsOpenssh"),
         "tailscale" => NameGate::Tool("windowsTailscale"),
         "codex" => NameGate::Tool("windowsCodex"),

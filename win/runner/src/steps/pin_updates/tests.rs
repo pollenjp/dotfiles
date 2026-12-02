@@ -8,18 +8,18 @@
 //! - herdr-app に見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版だけ・windowsHerdr が
 //!   false なら添えない
 //! - 新しい版が無い・見送った版だけなら「無い」の 1 行で ✔
-//! - 名前の on/off: windowsNtn・windowsClaudeCode・windowsHerdr (herdr・herdr-app・herdr-core)・windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy (既定は off) と、bootstrap の 4 つと
+//! - 名前の on/off: windowsNtn・windowsClaudeCode・windowsHerdr (herdr-app・herdr-core)・windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy (既定は off) と、bootstrap の 4 つと
 //!   ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ。同じものを入れる手順と同じ switch (ghq・fzf・starship を入れる手順は
 //!   いつも on の Windows にしか無い手順で、bootstrap の clone の runner が流す)
 //! - 確かめられない名前はわけを添えて 1 行出して failed (ほかの名前の新しい版は知らせる。わけは最初の名前のもの): API の失敗 (gh の stderr)・404・一覧で
-//!   ない応答・版のディレクトリが無い (herdr の Preview だけも)・上限を過ぎた・ps1 と見送りの一覧の誤り
-//! - winget-pkgs の版: 固定した版より新しい版を sort -V の古い順に、見送った版は理由つきで (知らせない)。版の形でないディレクトリ・ファイル・herdr の
+//!   ない応答・版のディレクトリが無い (pwsh の Preview だけも)・上限を過ぎた・ps1 と見送りの一覧の誤り
+//! - winget-pkgs の版: 固定した版より新しい版を sort -V の古い順に、見送った版は理由つきで (知らせない)。版の形でないディレクトリ・ファイル・pwsh の
 //!   Preview は数えない。固定した版の形 (tailscale は X.Y.Z だけ)。見送りの一覧の BOM・CRLF・注釈・同じ版は初めの行
 //! - herdr-app・herdr-core: tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。見送った版は HEAD を
 //!   打たない。curl が落ちた・無いときは数える。releases.json の誤り・見送りの一覧の誤り・tag を読めない (gh の stderr が先) は 2 つとも確かめられない
 //! - check・dry-run・apply は同じで、何も書かない
 //! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of
-//! - WSL の script の字と比べる (見出し・keys.json の注意・知らせる文・名前の並び・名前ごとの題と ps1 と param と変数と版の形と例と Preview・herdr の
+//! - WSL の script の字と比べる (見出し・keys.json の注意・知らせる文・名前の並び・名前ごとの題と ps1 と param と変数と版の形と例と Preview・herdr-app・herdr-core の
 //!   取得元と title・誤りの文の形)
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
@@ -49,7 +49,6 @@ const CHECK: Mode = Mode::Check;
 fn pinned_of(name: &str) -> &'static str {
     match name {
         "openssh" => "10.1.0.0",
-        "herdr" => "0.9.5",
         "google-japanese-input" => "3.35.6300.0",
         "ntn" => "0.23.28",
         "claude-code" => "2.1.318",
@@ -74,7 +73,6 @@ fn pinned_of(name: &str) -> &'static str {
 fn id_of(name: &str) -> &'static str {
     match name {
         "openssh" => "Microsoft.OpenSSH.Preview",
-        "herdr" => "Herdr.Herdr",
         "google-japanese-input" => "Google.JapaneseIME",
         "ntn" => "Notion.ntn",
         "claude-code" => "Anthropic.ClaudeCode",
@@ -315,7 +313,7 @@ struct Ran {
 }
 
 impl World {
-    /// グループ minimum に Claude Code・herdr・ntn を足したホスト (tailscale は off)・bootstrap の clone は無い・どの名前も固定した版が最新
+    /// グループ minimum に Claude Code・herdr-app・ntn・OpenSSH を足したホスト (tailscale は off)・bootstrap の clone は無い・どの名前も固定した版が最新
     fn new() -> World {
         let t = TempDir::new("pin-updates");
         write_repo(&t.path().join("repo"));
@@ -507,7 +505,7 @@ fn every_call_waits_at_most_the_wsl_limit() {
     let limit = Duration::from_secs(LIMIT_SECS);
     assert_eq!(LIMIT_SECS, 60);
     let net: Vec<&CommandSpec> = r.specs.iter().skip(1).collect();
-    assert_eq!(net.len(), 5 + 2 + 2, "{:?}", r.calls);
+    assert_eq!(net.len(), 4 + 2 + 2, "{:?}", r.calls);
     for c in net {
         let t = c
             .timeout
@@ -548,7 +546,7 @@ fn every_call_waits_at_most_the_wsl_limit() {
 #[test]
 fn reports_newer_versions_per_name() {
     let mut w = World::new();
-    w.set_contents("herdr", dirs(&["0.9.5", "0.9.6"]));
+    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
     w.set_contents(
         "claude-code",
         dirs(&[
@@ -561,7 +559,7 @@ fn reports_newer_versions_per_name() {
         r.out,
         vec![
             format!("!! {HEADING}"),
-            "   Windows の herdr: 0.9.5 → 0.9.6".to_string(),
+            "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
             "   Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.330 (新しい版 5 個)".to_string(),
             "   herdr-core: 0.1.21 → 0.1.22".to_string(),
         ]
@@ -572,7 +570,7 @@ fn reports_newer_versions_per_name() {
     assert_eq!(
         r.outcomes[0].notes,
         vec![
-            "Windows の herdr: 0.9.5 → 0.9.6",
+            "Windows の ntn: 0.23.28 → 0.23.29",
             "Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.330 (新しい版 5 個)",
             "herdr-core: 0.1.21 → 0.1.22",
         ]
@@ -583,7 +581,6 @@ fn reports_newer_versions_per_name() {
         vec![
             "gh auth token".to_string(),
             contents_call("openssh"),
-            contents_call("herdr"),
             contents_call("google-japanese-input"),
             contents_call("ntn"),
             contents_call("claude-code"),
@@ -650,7 +647,7 @@ fn keys_json_note_follows_only_a_herdr_app_update() {
     assert!(!r.calls.contains(&head_call("app", "0.1.16")));
     assert!(r.calls.contains(&head_call("core", "0.1.22")));
 
-    // windowsHerdr が false なら herdr・herdr-app・herdr-core を確かめない (ntn・Claude Code は確かめる)
+    // windowsHerdr が false なら herdr-app・herdr-core を確かめない (ntn・Claude Code は確かめる)
     let mut w = World::new();
     w.host =
         "[tools]\nwindowsHerdr = false\nwindowsClaudeCode = true\nwindowsNtn = true\nwindowsOpenssh = true\n".to_string();
@@ -675,23 +672,23 @@ fn keys_json_note_follows_only_a_herdr_app_update() {
 #[test]
 fn nothing_newer_is_ok() {
     let mut w = World::new();
-    w.set_contents("herdr", dirs(&["0.9.5", "0.9.6"]));
+    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
     w.write(
-        "win/herdr/skipped-versions.txt",
-        "0.9.6 試したら設定が読めなかった\n",
+        "win/ntn/skipped-versions.txt",
+        "0.23.29 試したら設定が読めなかった\n",
     );
     let r = w.run(CHECK);
     assert_eq!(
         r.out,
         vec![format!(
-            "{NONE_PREFIX}openssh・herdr・google-japanese-input・ntn・claude-code・herdr-app・herdr-core)。"
+            "{NONE_PREFIX}openssh・google-japanese-input・ntn・claude-code・herdr-app・herdr-core)。"
         )]
     );
     assert_eq!(r.outcomes.len(), 1);
     assert_eq!(r.outcomes[0].kind, Kind::Ok);
     assert_eq!(
         r.outcomes[0].text,
-        "固定した版より新しい版は無い (見送った版を除く。7 個を確かめた)"
+        "固定した版より新しい版は無い (見送った版を除く。6 個を確かめた)"
     );
 }
 
@@ -715,7 +712,6 @@ fn names_follow_the_host_switches() {
         checked(&w),
         vec![
             contents_call("openssh"),
-            contents_call("herdr"),
             contents_call("google-japanese-input"),
         ]
     );
@@ -729,7 +725,7 @@ fn names_follow_the_host_switches() {
             .map(|s| contents_call(s.name))
             .collect::<Vec<_>>()
     );
-    // グループ minimum のまま (道具を足さない) なら、OpenSSH (Windows に初めからあるもののまま) も herdr も ntn も Claude Code も入れない
+    // グループ minimum のまま (道具を足さない) なら、OpenSSH (Windows に初めからあるもののまま) も ntn も Claude Code も入れない
     let mut w = World::new();
     w.host = "group = \"minimum\"\n".to_string();
     assert_eq!(checked(&w), vec![contents_call("google-japanese-input")]);
@@ -755,7 +751,6 @@ fn selected_of(w: &World) -> Vec<&'static str> {
 #[test]
 fn name_switches_match_the_install_steps() {
     for (name, step) in [
-        ("herdr", "herdr"),
         ("openssh", "openssh"),
         ("ntn", "ntn"),
         ("claude-code", "claude-code"),
@@ -811,7 +806,7 @@ fn unreadable_names_are_failed_with_the_first_reason() {
         ),
     );
     w.set_contents("ntn", Answer::ok(&["not json"]));
-    w.set_contents("herdr", dirs(&["0.9.5", "0.9.6"]));
+    w.set_contents("claude-code", dirs(&["2.1.318", "2.1.321"]));
     let r = w.run(CHECK);
     let failed = format!(
         "!! {FAILED_PREFIX}openssh・ntn (winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/OpenSSH/Preview): / gh: API rate limit exceeded for user ID 1. (HTTP 403))。"
@@ -820,7 +815,7 @@ fn unreadable_names_are_failed_with_the_first_reason() {
         r.out,
         vec![
             format!("!! {HEADING}"),
-            "   Windows の herdr: 0.9.5 → 0.9.6".to_string(),
+            "   Windows の Claude Code: 2.1.318 → 2.1.321".to_string(),
             failed,
         ]
     );
@@ -837,12 +832,14 @@ fn unreadable_names_are_failed_with_the_first_reason() {
     assert_eq!(crate::report::exit_code(&rows(&r.outcomes)), 1);
 }
 
-/// わけの文 (WSL の check-winget-version.sh と同じ): 404 はパッケージが無い・版のディレクトリが無い (herdr の Preview だけも)・上限を過ぎた・gh の stderr が
+/// わけの文 (WSL の check-winget-version.sh と同じ): 404 はパッケージが無い・版のディレクトリが無い (pwsh の Preview だけも)・上限を過ぎた・gh の stderr が
 /// 空・応答の頭の 300 バイト
 #[test]
 fn winget_trouble_reasons() {
     let reason = |name: &str, a: Answer| -> String {
         let mut w = World::new();
+        // pwsh (Preview のディレクトリを持つ) は bootstrap の clone があるときだけ確かめる
+        w.bootstrapped();
         w.set_contents(name, a);
         let r = w.run(CHECK);
         let f = r
@@ -861,8 +858,8 @@ fn winget_trouble_reasons() {
         "ntn: Notion.ntn が winget-pkgs に無い (manifests/n/Notion/ntn に版のディレクトリが無い)。新しい版を出せない"
     );
     assert_eq!(
-        reason("herdr", dirs(&["Preview"])),
-        "herdr: Herdr.Herdr が winget-pkgs に無い (manifests/h/Herdr/Herdr に版のディレクトリが無い)。新しい版を出せない"
+        reason("pwsh", dirs(&["Preview"])),
+        "pwsh: Microsoft.PowerShell が winget-pkgs に無い (manifests/m/Microsoft/PowerShell に版のディレクトリが無い)。新しい版を出せない"
     );
     assert_eq!(
         reason("openssh", Answer::timed_out()),
@@ -936,36 +933,42 @@ fn ps1_and_skip_list_troubles() {
     );
     // 見送りの一覧の書き損じ (理由が無い・版の形でない)
     let w = World::new();
-    w.write("win/herdr/skipped-versions.txt", "# 注釈\n\n0.9.6\n");
+    w.write(
+        "win/claude-code/skipped-versions.txt",
+        "# 注釈\n\n2.1.321\n",
+    );
     let (why, calls) = first_reason(&w);
     assert_eq!(
         why,
-        "herdr: 見送りの一覧の 3 行目が読めません (win/herdr/skipped-versions.txt): 0.9.6 / 1 行に「版 理由」を空白で区切って書く。版は Windows の herdr の版の形 (例: 0.9.5 試したら設定が読めなかった)。"
+        "claude-code: 見送りの一覧の 3 行目が読めません (win/claude-code/skipped-versions.txt): 2.1.321 / 1 行に「版 理由」を空白で区切って書く。版は Windows の Claude Code の版の形 (例: 2.1.318 試したら設定が読めなかった)。"
     );
-    assert!(!calls.contains(&contents_call("herdr")));
-    w.write("win/herdr/skipped-versions.txt", "preview-1 速すぎた\n");
+    assert!(!calls.contains(&contents_call("claude-code")));
+    w.write(
+        "win/claude-code/skipped-versions.txt",
+        "preview-1 速すぎた\n",
+    );
     assert!(first_reason(&w).0.starts_with(
-        "herdr: 見送りの一覧の 1 行目が読めません (win/herdr/skipped-versions.txt): preview-1 速すぎた"
+        "claude-code: 見送りの一覧の 1 行目が読めません (win/claude-code/skipped-versions.txt): preview-1 速すぎた"
     ));
 }
 
 // ------------------------------------------------------------------ winget-pkgs の版
 
-/// 固定した版より新しい版を sort -V の古い順に。版の形でないディレクトリ・ファイル・herdr の Preview は数えない。見送った版は理由つきで知らせない
+/// 固定した版より新しい版を sort -V の古い順に。版の形でないディレクトリ (Preview など)・ファイルは数えない。見送った版は理由つきで知らせない
 #[test]
 fn winget_versions_are_ordered_and_filtered() {
     let mut w = World::new();
     w.set_contents(
-        "herdr",
+        "claude-code",
         dirs(&[
-            "0.10.0",
-            "0.9.5",
+            "2.2.0",
+            "2.1.318",
             "Preview",
-            "0.9.10",
-            "0.9.6",
+            "2.1.1000",
+            "2.1.319",
             "odd",
-            "file:0.9.7",
-            "0.9.4",
+            "file:2.1.320",
+            "2.1.317",
         ]),
     );
     w.set_contents(
@@ -976,31 +979,34 @@ fn winget_versions_are_ordered_and_filtered() {
     assert_eq!(r.out[1], "   Windows の OpenSSH: 10.1.0.0 → 10.1.0.1・10.2");
     assert_eq!(
         r.out[2],
-        "   Windows の herdr: 0.9.5 → 0.9.6・0.9.10・0.10.0"
+        "   Windows の Claude Code: 2.1.318 → 2.1.319・2.1.1000・2.2.0"
     );
     // 見送りの一覧: BOM・CRLF・注釈と空行・前後の空白。同じ版は初めの行の理由
     let w2 = World::new();
     w2.write(
-        "win/herdr/skipped-versions.txt",
-        "\u{feff}# 見送った版\r\n\r\n  0.9.6   試したら  設定が読めなかった \r\n0.9.6 後の行\r\n",
+        "win/claude-code/skipped-versions.txt",
+        "\u{feff}# 見送った版\r\n\r\n  2.1.319   試したら  設定が読めなかった \r\n2.1.319 後の行\r\n",
     );
     let mut w2 = w2;
-    w2.set_contents("herdr", dirs(&["0.9.5", "0.9.6", "0.9.7"]));
-    let found = found_of(&w2, "herdr");
+    w2.set_contents("claude-code", dirs(&["2.1.318", "2.1.319", "2.1.320"]));
+    let found = found_of(&w2, "claude-code");
     assert_eq!(
         found.newer,
         vec![
             Newer {
-                version: "0.9.6".into(),
+                version: "2.1.319".into(),
                 skipped: Some("試したら  設定が読めなかった".into())
             },
             Newer {
-                version: "0.9.7".into(),
+                version: "2.1.320".into(),
                 skipped: None
             },
         ]
     );
-    assert_eq!(found.line().unwrap(), "Windows の herdr: 0.9.5 → 0.9.7");
+    assert_eq!(
+        found.line().unwrap(),
+        "Windows の Claude Code: 2.1.318 → 2.1.320"
+    );
 }
 
 /// 候補の線を決めた名前 (pwsh の 7.6 の線) は、その線の版だけを新しい版にする (7.7 の版と Preview のディレクトリは数えない)
@@ -1040,10 +1046,10 @@ fn series_limits_the_candidates() {
 #[test]
 fn unicode_spaces_follow_bash_in_c_utf8() {
     let mut w = World::new();
-    w.set_contents("herdr", dirs(&["0.9.5", "0.9.6", "0.9.7"]));
+    w.set_contents("claude-code", dirs(&["2.1.318", "2.1.319", "2.1.320"]));
     w.write(
-        "win/herdr/skipped-versions.txt",
-        "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n0.9.6 試したら設定が読めなかった\n",
+        "win/claude-code/skipped-versions.txt",
+        "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.1.319 試したら設定が読めなかった\n",
     );
     w.write(
         herdr::SKIPPED_REL,
@@ -1060,15 +1066,15 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
         r.out,
         vec![
             format!("!! {HEADING}"),
-            "   Windows の herdr: 0.9.5 → 0.9.7".to_string(),
             "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
+            "   Windows の Claude Code: 2.1.318 → 2.1.320".to_string(),
         ]
     );
-    w.write("win/herdr/skipped-versions.txt", "\u{a0}\n");
+    w.write("win/claude-code/skipped-versions.txt", "\u{a0}\n");
     let r = w.run(CHECK);
     let failed = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
     assert!(failed.notes[0].starts_with(
-        "herdr: 見送りの一覧の 1 行目が読めません (win/herdr/skipped-versions.txt): \u{a0}"
+        "claude-code: 見送りの一覧の 1 行目が読めません (win/claude-code/skipped-versions.txt): \u{a0}"
     ));
     // わけの行頭の空白も同じ
     assert_eq!(
@@ -1331,8 +1337,8 @@ fn bash_like_helpers() {
         Some("")
     );
     assert_eq!(
-        id_value("    $packageId = 'Herdr.Herdr'", "packageId").as_deref(),
-        Some("Herdr.Herdr")
+        id_value("    $packageId = 'Notion.ntn'", "packageId").as_deref(),
+        Some("Notion.ntn")
     );
     assert_eq!(id_value("$packageId = '.x'", "packageId"), None);
     assert_eq!(id_value("$packageId = 'a b'", "packageId"), None);
@@ -1417,9 +1423,9 @@ fn notice_texts_match_the_wsl_script() {
     assert!(s.contains("echo \"${limit} 秒で返らなかった\" >\"${tmp}/${name}.err\""));
     // 名前の on/off (WSL の記録の欄) と bootstrap の clone の場所
     assert!(s.contains("ntn) key=ntn ;;") && s.contains("claude-code) key=claudeCode ;;"));
-    assert!(s.contains(
-        "herdr | herdr-app | herdr-core)\n      [[ ${windows_herdr} != false ]] || continue"
-    ));
+    assert!(
+        s.contains("herdr-app | herdr-core)\n      [[ ${windows_herdr} != false ]] || continue")
+    );
     assert!(s.contains("tailscale)\n      [[ ${windows_tailscale} == true ]] || continue"));
     assert!(s.contains(
         "git | gh | pwsh | vs-buildtools | rustup | ghq | fzf | starship)\n      ((bootstrapped)) || continue"
@@ -2214,16 +2220,16 @@ exit "${rc}"
             p.same_winget(s.name);
         }
         p.contents(
-            "herdr",
+            "claude-code",
             &[
-                "0.10.0",
-                "0.9.5",
+                "2.2.0",
+                "2.1.318",
                 "Preview",
-                "0.9.10",
-                "0.9.6",
+                "2.1.1000",
+                "2.1.319",
                 "odd",
-                "file:0.9.7",
-                "0.9.4",
+                "file:2.1.320",
+                "2.1.317",
             ],
         );
         p.contents(
@@ -2242,7 +2248,7 @@ exit "${rc}"
             &["1.104.5", "1.104.6", "0.98.0.0", "1.104.6.1", "1.104.10"],
         );
         p.contents("git", &["2.56.0.4", "2.56.1", "2.56.0.5", "2.57.0"]);
-        p.write("win/herdr/skipped-versions.txt", "\u{feff}# 見送った版\r\n\r\n  0.9.6   試したら  設定が読めなかった \r\n0.9.6 後の行\r\n");
+        p.write("win/claude-code/skipped-versions.txt", "\u{feff}# 見送った版\r\n\r\n  2.1.319   試したら  設定が読めなかった \r\n2.1.319 後の行\r\n");
         p.write(
             "win/bootstrap/skipped-versions/git.txt",
             "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.56.1 速すぎた\n",
@@ -2254,7 +2260,7 @@ exit "${rc}"
         );
         p.contents("google-japanese-input", &["3.35.6300.0", "3.35.6301.0"]);
         for n in [
-            "herdr",
+            "claude-code",
             "openssh",
             "tailscale",
             "git",
@@ -2270,7 +2276,7 @@ exit "${rc}"
             "gh: Not Found (HTTP 404)\n",
         );
         p.contents("claude-code", &["file:x.yaml"]);
-        p.contents("herdr", &["Preview"]);
+        p.contents("pwsh", &["Preview"]);
         p.api(
             &format!("{CONTENTS}{}", manifest_dir(id_of("openssh"))),
             r#"{"message":"API rate limit exceeded"}"#,
@@ -2311,8 +2317,8 @@ exit "${rc}"
             "[string]$Version = '2.1'\n$packageId = 'Anthropic.ClaudeCode'\n",
         );
         p.write(
-            "win/herdr/Install-Herdr.ps1",
-            "[string]$Version = '0.9.5'\n",
+            "win/codex/Install-Codex.ps1",
+            "[string]$Version = '0.170.0'\n",
         );
         std::fs::remove_file(p.repo.join("win/openssh/Install-OpenSSH.ps1")).unwrap();
         p.write("win/bootstrap/skipped-versions/gh.txt", "# x\n2.104.0\n");
@@ -2427,7 +2433,7 @@ exit "${rc}"
         let rn = p.same_setup(true, true, true, true, true, true);
         assert!(rn[0].starts_with(NONE_PREFIX), "{rn:?}");
         // 新しい版がある (4 つ以上・見送り・Preview・ファイル・keys.json の注意・成果物の無い版)
-        p.contents("herdr", &["0.9.5", "0.9.6", "Preview", "file:0.9.7"]);
+        p.contents("ghq", &["1.12.0", "1.12.1", "Preview", "file:1.12.2"]);
         p.contents(
             "claude-code",
             &[

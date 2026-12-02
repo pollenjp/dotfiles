@@ -2,7 +2,7 @@
 //! `nix/scripts/bootstrap-windows-ssh-config.sh` を写したもの (書く中身・書く先・記録・判定・退避と消し方・確かめをそろえる。受け持ちを runner に
 //! 切り替えた後に、WSL の setup が置いたものを同じものとして引き継ぐため)。
 //!
-//! Windows の `ssh.exe` は `%USERPROFILE%\.ssh\config` を読む。そこに WSL と同じ形 (`config` は Include の 1 行とこのマシンを名乗る SetEnv、接続先は
+//! Windows の `ssh.exe` は `%USERPROFILE%\.ssh\config` を読む。そこに WSL と同じ形 (`config` は Include の 1 行、接続先は
 //! `config.d\<名前>.ssh_config`) を置く。`config` と `config.d\<名前>.ssh_config` の 1 つずつを、files と同じ判定 (`deploy::judge`) で決める:
 //!
 //! | 置き先 | すること | 行の種類 (apply の前) |
@@ -60,19 +60,13 @@ use std::time::Duration;
 
 /// 記録のファイル名 (WSL の `~/.local/state/dotfiles/` の記録と同じ名前)
 pub const RECORD_FILE: &str = "windows-ssh-config.deployed.json";
-/// `config` の中身 (WSL の script の `config_body` と同じバイト列。Nix 管理の WSL の `~/.ssh/config` の Include と `Host *` の SetEnv に、持ち主を示す
-/// コメントを添えたもの。dotfiles-private の docs/adr/016_ssh_config_from_dotfiles_private_*・025_*)
+/// `config` の中身 (WSL の script の `config_body` と同じバイト列。Nix 管理の WSL の `~/.ssh/config` の Include に、持ち主を示すコメントを添えた
+/// もの。dotfiles-private の docs/adr/016_ssh_config_from_dotfiles_private_*)
 const CONFIG_BODY: &str = "\
 # dotfiles の nix/scripts/bootstrap-windows-ssh-config.sh が置く (手で直すと次の setup で衝突になる)。
 # マシン固有の Host は config.d\\ に <名前>.ssh_config として置く。
 # config.d はファイル名の順に読み、同じキーは先に読んだ値が効く。
 Include config.d/*.ssh_config
-
-# ssh 先の herdr が「同じマシンから来た接続」を見分けるのに、このマシンを名乗る (dotfiles の ADR 025)。
-# 受け取る側の sshd に AcceptEnv PJP_SSH_CLIENT が要る。ssh は最初に当たった SetEnv の行だけを使うので、
-# config.d の Host に SetEnv を書いたら、そこにも PJP_SSH_CLIENT=%u@%L を足す。
-Host *
-  SetEnv PJP_SSH_CLIENT=%u@%L
 ";
 /// 旧経路が置いた `config` の 1 行 (WSL の script の `legacy_line`)。これだけの `config` は衝突にせず置き換える
 const LEGACY_LINE: &str = "Include ~/dotfiles/ssh_config";
@@ -1622,8 +1616,9 @@ mod tests {
     fn updates_and_conflicts() {
         let e = Env::new();
         e.apply();
-        // 前の版の config (SetEnv の無いもの) を置いて記録したマシン
-        let old_config = "# old\nInclude config.d/*.ssh_config\n";
+        // 前の版の config (このマシンを名乗る SetEnv つきのもの) を置いて記録したマシン
+        let old_config =
+            "# old\nInclude config.d/*.ssh_config\n\nHost *\n  SetEnv PJP_SSH_CLIENT=%u@%L\n";
         e.put("config", old_config);
         let mut r = FileRecords::load(&e.record(), "x").unwrap();
         r.set("config", &fsutil::sha256_bytes(old_config.as_bytes()));
