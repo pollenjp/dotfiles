@@ -32,7 +32,7 @@
 #   dotfiles.claude.tokens                       このホストのどのアカウント (default は素の claude。personal・work は宣言で token にする) に、どの claude setup-token の token を置いたか (呼び名・1Password の参照。値は持たない)
 #   dotfiles.privateSkills.enable                private な skill 置き場 (agent-skills-private) を clone して繋ぐか (既定は all だけ on)
 #   dotfiles.devTracker.enable                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンか (既定は all だけ on)
-#   dotfiles.devTracker.inbox.enable             チケットのコメントをハブ (~/h) の会話へ届ける見回り役を常駐させるか (既定は all だけ on。Linux)
+#   dotfiles.devTracker.inbox.enable             やめた (旧 herdr のハブの見回り役の systemd の unit。書いても何もせず、消すよう警告する)
 #   dotfiles.notion.profile                      Notion へ書く skill が既定に使う宛先のプロファイル名
 #   dotfiles.notion.routes                       作業中の repo から宛先のプロファイルを決める、このマシンだけの規則
 #   dotfiles.notion.override                     プロファイルの値をこのマシンだけ差し替える
@@ -54,8 +54,8 @@
 #   dotfiles.ntn.keyring                         ntn (Notion CLI) の config.json の keyring (null なら触らない。false で token を auth.json に置く)
 #   dotfiles.codex.enable                        Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の codex) を入れるか (既定は all だけ on)
 #   dotfiles.agy.enable                          Antigravity (agy) 一式 (設定・skill・rule・hook・status line・mise の agy・agy-git・abbr/alias a) を入れるか (既定は all だけ on)
-#   dotfiles.herdr.enable                        herdr (包み・ssh 先の agent の固定名・設定・abbr) を入れるか (既定は all だけ on)
-#   dotfiles.herdr.hub.enable                    herdr の集約ハブ ~/h を setup が作るか (既定は all だけ on)
+#   dotfiles.herdr.enable                        やめた (旧 herdr の TUI。書いても何もせず、消すよう警告する)
+#   dotfiles.herdr.hub.enable                    集約ハブ (Windows の herdr-app のハブ。表の herdrHub) を使うか。Linux では何もしない (既定は all だけ on)
 #   dotfiles.herdrCore.enable                    herdr-core (hc) を入れるか (既定は all だけ on。Linux。herdr-app が SSH でつなぐ machine の側に要る)
 #   dotfiles.linger.enable                       systemd の linger を setup が有効にするか (既定は herdrCore.enable と同じ。ログアウトしても user の service を止めない)
 #   dotfiles.osCaBundle.enable                   自前の証明書の束を持つツールを、環境変数で OS の信頼ストアに寄せるか (Linux。minimum の道具。既定 true)
@@ -69,6 +69,7 @@
 # 平坦に並べていたときの「どの組み合わせが有効なのか判らない」を避けるため。
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -97,6 +98,47 @@ let
       (dotfiles-private の ADR 109)。group = "minimum"; にして、使う道具の switch (${tools} など) をホストのファイルに書いてください
       (dotfiles の nix/README.md の「設定グループ」の「前のグループから移す」)。
     '';
+
+  # やめた道具の switch (旧 herdr をやめたときの dotfiles.herdr.enable・dotfiles.devTracker.inbox.enable)。removedTier と違って評価を
+  # 止めない (dotfiles-private のホストの多くが書いている。止めると、ホストのファイルを直すまで全部のホストの setup が通らない)。
+  # 何もしない option として受け、書いたホストには消すよう警告する (下の config.warnings)。既定を持たないので、書かなければ値も
+  # 警告も無い。値はどこからも読まない (読むと「値が無い」で止まる)
+  retiredSwitch =
+    what:
+    lib.mkOption {
+      type = lib.types.bool;
+      visible = false;
+      description = "やめた switch (${what})。書いても何もしない (書いたホストには消すよう警告する)。";
+    };
+
+  # やめた switch を書いたホストへの警告 (option の path → 文)
+  retiredWarnings = [
+    {
+      path = [
+        "dotfiles"
+        "herdr"
+        "enable"
+      ];
+      text = ''
+        dotfiles.herdr.enable はやめました (旧 herdr の TUI。herdr の包み・設定・abbr・herdr の skill と、ssh の agent の固定名の仕組み)。
+        書いても何も入らないので、ホストのファイルからこの行を消してください。hc (herdr-core) は dotfiles.herdrCore.enable、
+        Windows の herdr・herdr-app は dotfiles.wsl.windowsFiles.herdr.enable のままです (nix/README.md の「旧 herdr をやめた」)。
+      '';
+    }
+    {
+      path = [
+        "dotfiles"
+        "devTracker"
+        "inbox"
+        "enable"
+      ];
+      text = ''
+        dotfiles.devTracker.inbox.enable はやめました (旧 herdr のハブ ~/h の見回り役の systemd の user service pjp-dev-tracker-inbox)。
+        書いても何も置かないので、ホストのファイルからこの行を消してください (旧名の dotfiles.claude.devTracker.inbox.enable も)。
+        前に置いた unit は、次の switch で home-manager が止めて消します (nix/README.md の「旧 herdr をやめた」)。
+      '';
+    }
+  ];
 in
 {
   # 1Password は WSL 専用の dotfiles.wsl.onePassword.enable だったのを、WSL 以外でも使えるよう
@@ -155,7 +197,7 @@ in
       [ "dotfiles" "claude" "sshAgentNotice" "extraCommands" ]
       [ "dotfiles" "agents" "sshAgentNotice" "extraCommands" ]
     )
-    (removedTier "aiTools" "claude.enable・dotfiles.herdr.enable・dotfiles.herdrCore.enable")
+    (removedTier "aiTools" "claude.enable・dotfiles.herdrCore.enable")
     (removedTier "personalAccounts" "dotfiles.ntn.enable・dotfiles.git.identity.enable・onePassword.enable")
   ];
 
@@ -172,6 +214,10 @@ in
       `modules` 経由 (`dotfiles.minVersion = "1.0.0";`) で指定された場合も `assertions` で同じ検査を行う。
     '';
   };
+
+  config.warnings = map (w: w.text) (
+    builtins.filter (w: (lib.getAttrFromPath w.path options).isDefined) retiredWarnings
+  );
 
   config.assertions = [
     {
@@ -405,7 +451,7 @@ in
       (すべて false のマシンで true にすると評価で止まる)。
 
       false なら setup は clone も展開もしない (前に clone したものと配置したものは消さない)。Dev Tracker
-      (`devTracker.enable`) と集約ハブ (`herdr.hub.enable`) は agent-skills-private の skill を使うので、これが要る。
+      (`devTracker.enable`) は agent-skills-private の skill を使うので、これが要る。
     '';
   };
 
@@ -430,21 +476,8 @@ in
       '';
     };
 
-    inbox.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux'';
-      example = true;
-      description = ''
-        Dev Tracker のチケットに書いたコメントを、ハブ (`~/h`) の会話へ届ける見回り役
-        (agent-skills-private の pjp-dev-tracker の `ticket.sh inbox`) を、systemd の user service
-        `pjp-dev-tracker-inbox` で常駐させるか (home/modules/dev-tracker-inbox.nix)。
-        `devTracker.enable = true` のときだけ使える (false のマシンで true にすると評価時に止まる)。
-
-        既定はグループで決まる (all なら Linux で on、minimum なら off)。Linux だけ (macOS には launchd の agent を置いていない)。
-        状態は `systemctl --user status pjp-dev-tracker-inbox`、ログは `journalctl --user -u pjp-dev-tracker-inbox`。
-      '';
-    };
+    # やめた (旧 herdr のハブの見回り役。上の retiredSwitch)
+    inbox.enable = retiredSwitch "旧 herdr のハブの見回り役 pjp-dev-tracker-inbox";
   };
 
   options.dotfiles.notion = {
@@ -892,21 +925,8 @@ in
   };
 
   options.dotfiles.herdr = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
-      example = false;
-      description = ''
-        herdr (coding agent 向けの terminal multiplexer) を入れるか。既定はグループで決まる (all なら on、minimum なら off)。
-
-        true のとき入るもの: herdr を包んだ実行ファイルと、ssh 先で forward された agent を固定名で見せる仕組み
-        (home/modules/agent-link.nix の pjp-agent-link・`~/.ssh/rc`・見張りの unit。ADR 025)・ssh の `SetEnv PJP_SSH_CLIENT`
-        (home/modules/ssh.nix)・`~/.config/herdr/config.toml`・fish と bash の abbr / alias (`h`・`hss`・`hr` など)・Claude Code の
-        herdr の skill (`claude.enable` も true のとき)。false ならどれも入れない。Windows の herdr は
-        `wsl.windowsFiles.herdr.enable`、herdr-core (hc) は `herdrCore.enable`。
-      '';
-    };
+    # やめた (旧 herdr の TUI。上の retiredSwitch)
+    enable = retiredSwitch "旧 herdr の TUI";
 
     hub.enable = lib.mkOption {
       type = lib.types.bool;
@@ -914,10 +934,12 @@ in
       defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
       example = false;
       description = ''
-        herdr の集約ハブ `~/h` を、setup (bootstrap-herdr-hub.sh) が claude-skills の hub-init.sh で作る (作り済みなら雛形との差だけ
-        直す) か。既定はグループで決まる (all なら on、minimum なら off)。
-        `herdr.enable` と `claude.privateSkills.enable` が要る (どちらかが false のマシンで true にすると評価で止まる)。false なら
-        setup は bootstrap-herdr-hub を飛ばす (作った `~/h` は消さない)。
+        集約ハブ (表の herdrHub) を使うか。既定はグループで決まる (all なら on、minimum なら off)。
+
+        読むのは Windows の runner だけ (ホストの値の `[tools] herdrHub` と、表から書き出した groups.json の既定。herdr-app のハブ
+        `%USERPROFILE%\h` を作り、mod pjp-spaces と土台の skill を置く)。Linux の setup と home-manager は読まず、何もしない
+        (前は setup が旧 herdr のハブ `~/h` を hub-init.sh で作っていた。旧 herdr をやめて外した。作った `~/h` は消さない)。
+        表から外さないのは、同じ key を Windows の runner が読むため。
       '';
     };
   };
@@ -1181,7 +1203,7 @@ in
       description = ''
         Windows に herdr (winget の `Herdr.Herdr`) と herdr-app・herdr-core を、dotfiles が固定した版で入れるマシンか。
         効くのは `windowsFiles.enable = true` のマシンだけ (配らないマシンでは true でも何もしない)。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。
-        WSL の herdr (`herdr.enable`) とは別のもの。
+        WSL の旧 herdr の TUI (やめた `herdr.enable`) とは別のもの。
 
         switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsHerdr` に落ち (home/modules/group.nix。
         `windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら bootstrap-windows-herdr.sh・

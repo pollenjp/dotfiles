@@ -58,7 +58,7 @@ let
       claude ? { },
       # private な skill 置き場 (dotfiles.privateSkills にそのまま入る。enable)。
       privateSkills ? { },
-      # Notion Dev Tracker (dotfiles.devTracker にそのまま入る。enable・inbox.enable)。
+      # Notion Dev Tracker (dotfiles.devTracker にそのまま入る。enable。やめた inbox.enable も受けて警告する)。
       devTracker ? { },
       # Notion へ書く skill の宛先と API キーの宣言 (dotfiles.notion にそのまま入る。profile・routes・override・tokens)。
       notion ? { },

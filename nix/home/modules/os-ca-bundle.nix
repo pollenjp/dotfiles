@@ -42,7 +42,7 @@
 # それに頼る script を動かすホストがありうるため。
 #
 # hm-session-vars は 1 つの session で 1 回しか読まない (__HM_SESS_VARS_SOURCED を子へ継ぐ)。switch の前から
-# 続いている process (herdr の server など) の下で開いた shell には入らない。反映のしかた・効かないところ
+# 続いている process (hc の server など) の下で開いた shell には入らない。反映のしかた・効かないところ
 # (cacert を含む devShell の中など)・副作用は nix/README.md の「証明書の束を OS の信頼ストアに寄せる」。
 {
   config,

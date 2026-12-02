@@ -27,8 +27,6 @@
 #                   WSL ならホスト側 Windows の、それ以外はこのマシンの 1Password
 #   claude          Claude Code のマシン固有設定。claude.devTracker.enable = true で
 #                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンにする (既定は使わない。ADR 027)。
-#                   claude.devTracker.inbox.enable = true で、チケットのコメントをハブ (~/h) の会話へ届ける
-#                   見回り役 (ticket.sh inbox) を systemd の user service で常駐させる (Linux。既定は置かない)。
 #                   claude.gitViaGh.enable = false で、Claude の git・fetch 系の abbr / alias・
 #                   setup の取得を gh の資格情報 (HTTPS) ではなく ssh で GitHub へ通すマシンにする
 #                   (既定は gh。gh auth login が前提)。
@@ -65,9 +63,10 @@
 # claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の「T3 Code」「Thorium Reader」「Claude Desktop」)。
 { mkHome }:
 
-# 型と sandbox は minimum に、前の既定 (ADR 057 の personal) で入っていた道具を足した形 (Claude Code 一式・claude-skills・herdr・集約ハブ・
+# 型と sandbox は minimum に、前の既定 (ADR 057 の personal) で入っていた道具を足した形 (Claude Code 一式・claude-skills・
 # herdr-core (Linux だけ)・cc-pages・ntn・git の名前とメール)。グループを minimum・all にしたとき (dotfiles-private の ADR 109)、入るものを
-# 変えないように書き直した。macOS の型は herdr-core (Linux だけ) を書かない (linger も herdrCore に従って off のまま)
+# 変えないように書き直した (旧 herdr の TUI と集約ハブ ~/h は、旧 herdr をやめたときに外した)。macOS の型は herdr-core (Linux だけ) を
+# 書かない (linger も herdrCore に従って off のまま)
 {
   "pollenjp@x86_64-linux" = mkHome {
     username = "pollenjp";
@@ -77,8 +76,6 @@
     privateSkills.enable = true;
     modules = [
       {
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.herdrCore.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;
@@ -95,8 +92,6 @@
     privateSkills.enable = true;
     modules = [
       {
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.herdrCore.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;
@@ -113,8 +108,6 @@
     privateSkills.enable = true;
     modules = [
       {
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;
         dotfiles.git.identity.enable = true;
@@ -138,8 +131,6 @@
     notion.profile = "personal";
     modules = [
       {
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.herdrCore.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;

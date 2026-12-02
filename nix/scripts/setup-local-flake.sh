@@ -31,7 +31,7 @@
 #               PC の値は、dotfiles-private の登録 (登録した PC) か、ここに足す tmp (登録していない PC) の
 #               どちらか 1 か所にだけ書く。tmp の例 (コメント) は値を mkHome の引数と modules に直に書く
 #               (mkForce は要らない)。有効な行は設定グループ (minimum)・WSL (と Windows の道具)・1Password・道具
-#               (Claude Code・claude-skills・Dev Tracker・herdr・集約ハブ・herdr-core・cc-pages・ntn・git の名前とメール)・
+#               (Claude Code・claude-skills・Dev Tracker・herdr-core・cc-pages・ntn・git の名前とメール)・
 #               Notion の宛先で、gitViaGh・Notion の routes と override・解説動画の autoStart・cc-pages の port は、例の中の
 #               コメントに置く。例を直したら nix/tests/fixtures/local-flake-tmp/tmp.nix も同じに直す
 #               (setup-local-flake.test.sh が比べ、local-flake-tmp-state がそれを評価する)。WSL の PC で描くと、
@@ -52,7 +52,7 @@
 #     wsl = { enable = true; windowsUserName = "<private-host.sh windows-user か --windows-user>"; windowsFiles.enable = true;
 #             windowsFiles.{claudeCode,herdr,claudeAccounts,claudeDesktop,ntn,openssh}.enable = true; };
 #     claude = { enable = true; privateSkills.enable = true; };
-#     modules = [ { dotfiles.{herdr,herdr.hub,herdrCore,ccPages,ntn,git.identity}.enable = true; } ];
+#     modules = [ { dotfiles.{herdrCore,ccPages,ntn,git.identity}.enable = true; } ];
 #   };
 #
 # 道具は、設定グループの既定が personal (ADR 057) だったときに入っていたものと同じ (minimum に足す。ADR 109)。Windows の OpenSSH を
@@ -278,7 +278,7 @@ initial_block() {
         initial = dotfiles.lib.mkHome {
           username = "${initial_username}";
           system = "${initial_system}";
-          # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr・
+          # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr-core・
           # Windows の Claude Code と herdr など) を足す
           group = "minimum";
           wsl = {
@@ -298,8 +298,6 @@ initial_block() {
           privateSkills.enable = true;
           modules = [
             {
-              dotfiles.herdr.enable = true;
-              dotfiles.herdr.hub.enable = true;
               dotfiles.herdrCore.enable = true;
               dotfiles.ccPages.enable = true;
               dotfiles.ntn.enable = true;
@@ -357,7 +355,7 @@ group_example_block() {
         #
         #   # 設定グループ (本体の nix/README.md「設定グループ」と nix/groups.md)。グループは道具の集合で、"minimum"
         #   # (どの PC にも初めからあってほしいもの。書かなければこれ) と "all" (道具を全部) の 2 つ。ほとんどの PC は
-        #   # "minimum" にして、使う道具を下で 1 つずつ足す (この例は Claude Code 一式・herdr などを足した個人の PC の形)。
+        #   # "minimum" にして、使う道具を下で 1 つずつ足す (この例は Claude Code 一式・herdr-core などを足した個人の PC の形)。
         #   # 道具を足さない PC (客先の PC など) は、下の道具の行を消す。git の名前とメールも入らないので、modules に
         #   # programs.git.settings.user = { name = "…"; email = "…"; }; を書く (書かなければ git が commit の前に止まる)
         #   group = "minimum";
@@ -793,10 +791,8 @@ if [[ ${write_flake} == 1 ]]; then
         #   # mkHome の引数に無い option (本体の nix/home/options.nix) と home-manager の設定は、modules に書く。
         #   modules = [
         #     {
-        #       # minimum に足す道具 (使わない行は消す): herdr・集約ハブ ~/h・herdr-core (hc。Linux)・cc-pages・
+        #       # minimum に足す道具 (使わない行は消す): herdr-core (hc。Linux)・cc-pages・
         #       # ntn (Notion の CLI)・git の名前とメール (個人のアカウント)。
-        #       dotfiles.herdr.enable = true;
-        #       dotfiles.herdr.hub.enable = true;
         #       dotfiles.herdrCore.enable = true;
         #       dotfiles.ccPages.enable = true;
         #       dotfiles.ntn.enable = true;

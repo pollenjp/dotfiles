@@ -11,7 +11,7 @@
 
     # 設定グループ (本体の nix/README.md「設定グループ」と nix/groups.md)。グループは道具の集合で、"minimum"
     # (どの PC にも初めからあってほしいもの。書かなければこれ) と "all" (道具を全部) の 2 つ。ほとんどの PC は
-    # "minimum" にして、使う道具を下で 1 つずつ足す (この例は Claude Code 一式・herdr などを足した個人の PC の形)。
+    # "minimum" にして、使う道具を下で 1 つずつ足す (この例は Claude Code 一式・herdr-core などを足した個人の PC の形)。
     # 道具を足さない PC (客先の PC など) は、下の道具の行を消す。git の名前とメールも入らないので、modules に
     # programs.git.settings.user = { name = "…"; email = "…"; }; を書く (書かなければ git が commit の前に止まる)
     group = "minimum";
@@ -87,10 +87,8 @@
     # mkHome の引数に無い option (本体の nix/home/options.nix) と home-manager の設定は、modules に書く。
     modules = [
       {
-        # minimum に足す道具 (使わない行は消す): herdr・集約ハブ ~/h・herdr-core (hc。Linux)・cc-pages・
+        # minimum に足す道具 (使わない行は消す): herdr-core (hc。Linux)・cc-pages・
         # ntn (Notion の CLI)・git の名前とメール (個人のアカウント)。
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.herdrCore.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;

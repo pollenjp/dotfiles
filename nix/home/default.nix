@@ -11,7 +11,6 @@
     ./modules/files.nix
     ./modules/git.nix
     ./modules/ssh.nix
-    ./modules/agent-link.nix
     ./modules/starship.nix
     ./modules/shell-common.nix
     ./modules/os-ca-bundle.nix
@@ -25,7 +24,6 @@
     ./modules/agent-selector.nix
     ./modules/pjp-tools.nix
     ./modules/cc-pages.nix
-    ./modules/dev-tracker-inbox.nix
     ./modules/windows-files.nix
     ./modules/exe-exec-trace.nix
     ./modules/wsl-mtu-guard.nix

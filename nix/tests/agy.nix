@@ -15,7 +15,7 @@
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
 #       disabledSkills は pjp-t3-hub のみになる
 #     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-nix-flake) は張られる
-#     - herdr.enable / herdrCore.enable に応じて ~/.gemini/config/skills/{herdr,hc} が張られる
+#     - herdrCore.enable に応じて ~/.gemini/config/skills/hc が張られる (旧 herdr の skill ~/.gemini/config/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を ~/.gemini/config/skills/ に張らず agy-base-skills.tsv に書く
 {
   lib,
@@ -56,7 +56,6 @@ let
         dotfiles.claude.enable = true;
         dotfiles.privateSkills.enable = true;
         dotfiles.devTracker.enable = true;
-        dotfiles.herdr.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
     ];
@@ -154,11 +153,11 @@ let
         && !(lib.hasInfix "<!-- @agent:" (agentsText agyOnly));
     }
     {
-      name = "herdr.enable と herdrCore.enable に応じて herdr / hc の skill が張られる";
+      name = "herdrCore.enable に応じて hc の skill が張られ、旧 herdr の skill はどの組でも張らない";
       ok =
         !(hasFile agyOnly ".gemini/config/skills/herdr")
         && !(hasFile agyOnly ".gemini/config/skills/hc")
-        && hasFile agyDevTracker ".gemini/config/skills/herdr"
+        && !(hasFile agyDevTracker ".gemini/config/skills/herdr")
         && (!isLinux || hasFile agyDevTracker ".gemini/config/skills/hc");
     }
     {

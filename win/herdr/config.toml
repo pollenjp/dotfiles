@@ -1,12 +1,11 @@
 # herdr (https://herdr.dev) の Windows 側の設定。dotfiles の win/herdr/config.toml から
 # %APPDATA%\herdr\config.toml へ配る (WSL で ~/dotfiles/setup --update。win/README.md)。
 #
-# [keys]・onboarding・[ui] (sidebar の幅と行・toast) は WSL 側 (nix/files/herdr/config.toml) と
-# 同じに保つ。キーや [ui] の値ごとの意図はそちらのコメントにある。CI が 2 つを比べ、違えば落ちる
-# (nix/scripts/check-herdr-keys.sh)。
+# [keys]・onboarding・[ui] (sidebar の幅と行・toast) は、前は WSL の herdr の設定 (nix/files/herdr/config.toml) と
+# 同じに保ち、キーや [ui] の値ごとの意図もそちらのコメントに書いていた。WSL の旧 herdr をやめて WSL の設定を消したので、
+# 意図はその版の git の履歴にある (WSL と比べる CI もやめた)。
 #
-# WSL 側との違いは 2 つ。[terminal] を書かない (WSL 側の default_shell = "fish" は Windows に
-# 無い。空のままなら、Windows の herdr は PATH の pwsh.exe (PowerShell 7) を使い、無ければ
+# [terminal] は書かない (空のままなら、Windows の herdr は PATH の pwsh.exe (PowerShell 7) を使い、無ければ
 # powershell.exe (5.1) を使う)。[update] で新しい版の通知を止める (下のコメント)。
 #
 # 反映: 配った後、herdr の中で prefix + shift + r (外からなら PowerShell で hreload =

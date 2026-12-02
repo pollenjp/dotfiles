@@ -33,7 +33,6 @@
 #   files/claude/skills/<name>/ -> ~/.claude/skills/<name>  (ディレクトリ単位)
 #   files/claude/agents/<name>.md   -> ~/.claude/agents/<name>.md
 #   files/claude/commands/<name>.md -> ~/.claude/commands/<name>.md
-#   pkgs.herdr の share/skills/herdr/herdr/ -> ~/.claude/skills/herdr  (パッケージ同梱の skill。下記)
 #   pkgs/herdr-core の `hc --skill` から作る SKILL.md -> ~/.claude/skills/hc  (herdr-core を入れるホストだけ。下記)
 #
 # ## なぜ skills/ agents/ commands/ ごとではなく中身を 1 つずつ配置するのか
@@ -50,7 +49,6 @@
 #   ├── manifest.json      <- Claude Code 管理 (実ファイル)
 #   ├── pdf/  docx/  ...   <- Claude Code 管理 (実ディレクトリ)
 #   ├── <自作>/            <- Nix 管理 (store への symlink)
-#   ├── herdr/             <- Nix 管理 (herdr パッケージの中への symlink。下記)
 #   ├── hc/                <- Nix 管理 (hc --skill から build した dir への symlink。下記)
 #   └── <private>/         <- claude-skills の作業クローンへの symlink
 #                             (scripts/bootstrap-claude-skills.sh が張る)
@@ -137,8 +135,7 @@
 # ここで置くものは、dotfiles.claude.enable のホスト (既定はグループ all だけ on) にだけ置く。false のホスト (Claude Code を
 # 足していない minimum のホストなど) には ~/.claude も claude-<名前> のコマンドも置かず、setup は bootstrap-claude-* を飛ばし、mise の claude を入れない。
 # ただし git-via-gh.json (gitViaGh.enable の値) は Claude Code によらず置く (setup の取得と fetch 系の abbr / alias が読む)。
-# herdr の skill は herdr も入れるホスト (dotfiles.herdr.enable) だけ。hc の skill は herdr-core も入れるホスト
-# (dotfiles.herdrCore.enable) だけ。
+# hc の skill は herdr-core も入れるホスト (dotfiles.herdrCore.enable) だけ。
 {
   config,
   lib,
@@ -233,7 +230,7 @@ let
     names;
 
   # claude-account と既定の claude-<名前> (pkgs/claude-account)。シェル関数ではなく PATH に置くので、bash と fish の両方から、
-  # シェルを通さずに起動するもの (herdr や IDE の設定・hc exec など) からも呼べる。add が張る link の先は profile の bin
+  # シェルを通さずに起動するもの (IDE の設定・hc exec など) からも呼べる。add が張る link の先は profile の bin
   # (世代を切り替えても変わらず、古い世代の GC でも消えない。CLAUDE_CODE_SHELL と同じ考え)。
   claudeAccount = pkgs.callPackage ../../pkgs/claude-account {
     defaults = accounts;
@@ -449,7 +446,7 @@ lib.mkMerge [
       }
 
       # PreToolUse・PostToolUse・PostToolUseFailure フック (matcher Bash)。SSH agent (1Password) を使うコマンドを
-      # 打つ前に、会話の画面と herdr の通知で「どこから・何を・承認の画面はどの接続の端末に出るか」を知らせ、
+      # 打つ前に、会話の画面に「どこから・何を・承認の画面はどの接続の端末に出るか」を知らせ、
       # 断られたら打ち直さずに選択肢の問いを出すよう Claude に指示を足す (ADR 029)。登録は上と同じく
       # scripts/bootstrap-claude-hook.sh。
       #
@@ -566,26 +563,6 @@ lib.mkMerge [
           executable = true;
         };
       }
-
-      # パッケージが同梱する agent skill。今は herdr だけ。
-      #
-      # nixpkgs の installAgentSkills は skill を $out/share/skills/<pname>/<skill>/ に
-      # 入れるだけで、Claude Code はそこを探さない。使うものを 1 つずつ ~/.claude/skills/ へ
-      # 張る (nixpkgs manual の installAgentSkills の節が勧める形)。
-      #
-      # home.packages の herdr (modules/agent-link.nix が包んだもの) の中身と同じ pkgs.herdr を指すので、skill の
-      # 版は CLI と揃い、flake.lock を上げれば一緒に上がる。公式の手順
-      # (npx skills add herdrdev/herdr --skill herdr -g) は打った日の master を取り、
-      # 宣言的でもないので使わない。名前は公式どおり herdr (pjp- は自作の印)。
-      #
-      # 張る元が無くても home-manager は切れた symlink を黙って作る。nixpkgs が置き場所を
-      # 変えたら tests/claude-herdr-skill.nix (flake の checks) で落ちる。
-      #
-      # herdr を入れないホスト (dotfiles.herdr.enable が false。客先で Claude Code だけ許可が出た PC など) には張らない
-      # (無い CLI の skill になり、pkgs.herdr を閉包に入れることにもなる)。
-      (lib.mkIf config.dotfiles.herdr.enable {
-        ".claude/skills/herdr".source = "${pkgs.herdr}/share/skills/herdr/herdr";
-      })
 
       # hc (herdr-core) の skill。herdr-core のパッケージは skill を同梱せず、`hc --skill` が手引きを出すので、build の中で
       # それに frontmatter を足した SKILL.md を作って張る (pkgs/herdr-core/claude-skill.nix。中身は home.packages の hc と同じ版で、

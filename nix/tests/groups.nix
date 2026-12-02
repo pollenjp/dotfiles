@@ -18,7 +18,9 @@
 #   - 道具を 1 つ足せる (group = "minimum" と claude.enable = true で、claude だけが minimum の外で on)
 #   - linger は herdrCore に従う: minimum に herdrCore だけを足すと linger も on、all で herdrCore を外すと off。linger だけを書くこともできる
 #   - 依存の assertion は今のまま: minimum で devTracker.enable = true だけを書くと評価で止まり、claude.enable と claude.privateSkills.enable
-#     も書けば通る。herdr.hub.enable は herdr.enable と claude.privateSkills.enable が要る (all で herdr だけを外すと止まる)
+#     も書けば通る。herdr.hub.enable (Windows の runner だけが読む) は何も要らない (minimum に herdr.hub.enable だけを書いても通る)
+#   - やめた switch (herdr.enable・devTracker.inbox.enable と、その旧名 claude.devTracker.inbox.enable) は、書いても評価が止まらず、
+#     書いた switch ごとに「はやめました」の警告が 1 つ出る。書かなければ出ない
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
@@ -263,27 +265,36 @@ let
       };
     }
     {
-      name = "herdr.hub.enable は herdr.enable と privateSkills.enable が要る (all で herdr だけを外すと止まる)";
+      name = "herdr.hub.enable は何も要らない (minimum に herdr.hub.enable だけを書いても通る)";
+      ok = evaluates {
+        group = "minimum";
+        modules = [ { dotfiles.herdr.hub.enable = true; } ];
+      };
+    }
+    {
+      name = "やめた switch (herdr.enable・devTracker.inbox.enable と旧名) は書いても評価が止まらず、書いた switch ごとに警告が 1 つ出る";
       ok =
-        !(evaluates {
-          group = "minimum";
-          modules = [ { dotfiles.herdr.hub.enable = true; } ];
-        })
-        && evaluates {
-          group = "minimum";
-          claude.enable = true;
-          privateSkills.enable = true;
-          modules = [
-            {
-              dotfiles.herdr.enable = true;
-              dotfiles.herdr.hub.enable = true;
-            }
-          ];
-        }
-        && !(evaluates {
+        let
+          retired = args: builtins.filter (lib.hasInfix "はやめました") (cfgOf args).warnings;
+        in
+        drvEvaluates {
           group = "all";
-          modules = [ { dotfiles.herdr.enable = false; } ];
-        });
+          devTracker.inbox.enable = true;
+          modules = [ { dotfiles.herdr.enable = true; } ];
+        }
+        &&
+          builtins.length (retired {
+            group = "all";
+            devTracker.inbox.enable = false;
+            modules = [ { dotfiles.herdr.enable = false; } ];
+          }) == 2
+        &&
+          builtins.length (retired {
+            group = "minimum";
+            modules = [ { dotfiles.claude.devTracker.inbox.enable = true; } ];
+          }) == 1
+        && retired { group = "all"; } == [ ]
+        && retired { group = "minimum"; } == [ ];
     }
     {
       name = "ホストが素の値で書いた環境の誤り (WSL でないのに exeExecTrace) は、今までどおり評価で止まる";

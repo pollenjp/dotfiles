@@ -5,7 +5,7 @@
 # Claude Code の Claude Security plugin (scripts/bootstrap-claude-plugins.sh が入れる claude-security) は、PATH の
 # python3 (3.9 以上。標準ライブラリだけ) で helper の script を動かす。無い・古いと /claude-security が警告を出し、
 # スキャンも修正も動かない。OS の python3 は版がマシンごとに違う (無い OS もある) ので、ここで揃える。
-# claude-skills の script (ticket.sh など) が、python3 が 3.11 未満のときに nix develop へ入り直すのも要らなくなる。
+# claude-skills の Python の script が、python3 が 3.11 未満のときに nix develop へ入り直すのも要らなくなる。
 #
 # ADR 001 の決定 6 の「言語ランタイムは mise」は、プロジェクトごとに版を切り替えるもの (go・node) の話。python3 は
 # プロジェクトで切り替えず、道具の前提として使うので、グローバルな CLI と同じく Nix に置く (modules/packages.nix の
@@ -22,7 +22,7 @@
 # uv は自分で入れた python (無ければ落としてくる) だけで venv を作る。
 #
 # 環境変数 (UV_PYTHON_PREFERENCE) でなく ~/.config/uv/uv.toml に書くのは、
-#   - hm-session-vars は 1 つの session で 1 回しか読まず、switch の前から続く process (herdr の server など) の下で
+#   - hm-session-vars は 1 つの session で 1 回しか読まず、switch の前から続く process (hc の server など) の下で
 #     開いたシェルには届かない。uv.toml は switch の後の次の uv から効く (python3 も switch の直後から替わる)
 #   - 環境変数はプロジェクトの [tool.uv] の python-preference より強い。user の uv.toml はプロジェクトの設定より
 #     弱いので、プロジェクトが別の値を選べる

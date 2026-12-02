@@ -44,7 +44,7 @@
 #   - version (文字列) の無い config.json は、keyring を書いたうえで ntn が読めないと警告する (version は足さない。
 #     書くのは keyring だけ)
 #
-# ntn は打つたびに config.json を読むので、動いている process (herdr・Claude Code・systemd の service) の下の ntn にも、
+# ntn は打つたびに config.json を読むので、動いている process (hc の端末・Claude Code・systemd の service) の下の ntn にも、
 # 次に打ったときから効く。ntn では環境変数 NOTION_KEYRING が config.json より強いが、dotfiles はそれを入れない。
 #
 # ## config directory の場所

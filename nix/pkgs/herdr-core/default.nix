@@ -23,8 +23,8 @@
 #
 #   herdrPaneVars      旧 herdr (TUI) の pane の印。herdr の pane で打った最初の hc (WSL を立ち上げ直した後の hc ls や、pane の
 #                      中の hc server restart --fresh) から core が立つと、HERDR_ENV=1 などが hc の子に漏れ、旧 herdr を相手に
-#                      する道具 (dotfiles の hook・claude-skills の ticket.sh) が古い herdr を呼ぶ (claude-skills の spec の §1
-#                      「漏れていたもの」)
+#                      する道具 (前の dotfiles の hook・claude-skills の ticket.sh) が古い herdr を呼んでいた (claude-skills の spec の
+#                      §1「漏れていたもの」)。旧 herdr はやめたが、前に旧 herdr の pane から立てた core が残る間の守りとして外し続ける
 #   misePerDirVars     mise が対話のシェルの cwd ごとに入れる値のうち、子の repo の固定より勝つもの。RUSTUP_TOOLCHAIN は mise の
 #                      全体の rust (bootstrap-mise.sh) が入れ、rustup はそれを repo の rust-toolchain.toml より上に置くので、対話の
 #                      シェルから立てた core の子が claude-skills の worktree で cargo を打つと、CI と違う版で動く

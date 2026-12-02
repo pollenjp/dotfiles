@@ -18,7 +18,7 @@
 #
 # GitHub から取るとき (clone と取得) は git_github を通す。dotfiles.claude.gitViaGh.enable のマシンでは
 # gh の資格情報 (git gh。HTTPS) で先に試し、gh が使えない・取れないときだけ ssh (ssh-agent) で取る
-# (TKT-221。ssh を張り直したあとの herdr の中のように、SSH_AUTH_SOCK が切れていても取れる)。
+# (TKT-221。ssh を張り直したあとの長く続く端末の中のように、SSH_AUTH_SOCK が切れていても取れる)。
 #
 # ## cc-pages へアクセスできないマシンでも止まらない
 #
