@@ -22,7 +22,7 @@
 #     リダイレクトの先・カーソルが語の後ろの空白の後や後ろの語の上・カーソルが行の外・空の行では広げない
 #   - 中身の頭がキーワードの略語 (e の exit) は、広げた後もキーワードとして読まれる所 (文の頭) でだけ広げ、| && || の後と ( の中
 #     (exit がコマンドの名前として読まれる) では広げない
-#   - 略語の表は大文字小文字を区別し、中身は e・h・hss … c・cs の function・alias と同じ (function は「表の中身 @args」、h は alias の先、
+#   - 略語の表は大文字小文字を区別し、中身は e・c・cs … codex-selector の function と同じ (function は「表の中身 @args」、
 #     e は exit)。1 つのコマンドに @args を渡すだけの function はどれも表にある
 #   - PSReadLine を読み込んでいない PowerShell (script・CI) で読んでも PSReadLine を読み込まない。読み込んだ PowerShell では EditMode を
 #     Vi にし、挿入モードの Space ; | & ) を「広げてから字を入れる」、Enter を「広げてから実行する」、Ctrl+Spacebar・Ctrl+@・Shift+Spacebar を
@@ -465,12 +465,13 @@ try {
 }
 
 # 略語の判定 (Get-DotfilesAbbrExpansion) のテストの表。本物の表 ($DotfilesAbbr) とは別にし、本物の中身を変えても判定のテストは
-# 変わらないようにする。H と h は大文字小文字だけが違う略語 (fish.nix の abbr にも H と h がある)
+# 変わらないようにする。A と a は大文字小文字だけが違う略語 (A は判定のテストのためだけに置く。fish.nix の abbr の H (head) のように、
+# 大文字の略語も持てる)
 $abbr = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
-$abbr.Add('hr', 'herdr --remote')
-$abbr.Add('hss', 'herdr --session')
-$abbr.Add('h', 'herdr')
-$abbr.Add('H', 'head')
+$abbr.Add('cs', 'agent-selector claude')
+$abbr.Add('agy-selector', 'agent-selector agy')
+$abbr.Add('a', 'agent-selector agy')
+$abbr.Add('A', 'head')
 $abbr.Add('e', 'exit')
 $abbr.Add('c', 'claude')
 
@@ -483,64 +484,64 @@ function Format-AbbrExpansion {
 }
 
 # コマンドの位置で、表にあれば広げる
-$hr = 'herdr --remote'
-Test-Case '略語: 行頭' "0+2=$hr" { Format-AbbrExpansion 'hr' }
-Test-Case '略語: 先頭の空白の後' "2+2=$hr" { Format-AbbrExpansion '  hr' }
-Test-Case '略語: | の後' "16+2=$hr" { Format-AbbrExpansion 'Get-ChildItem | hr' }
-Test-Case '略語: ; の後' "4+2=$hr" { Format-AbbrExpansion 'ls; hr' }
+$cs = 'agent-selector claude'
+Test-Case '略語: 行頭' "0+2=$cs" { Format-AbbrExpansion 'cs' }
+Test-Case '略語: 先頭の空白の後' "2+2=$cs" { Format-AbbrExpansion '  cs' }
+Test-Case '略語: | の後' "16+2=$cs" { Format-AbbrExpansion 'Get-ChildItem | cs' }
+Test-Case '略語: ; の後' "4+2=$cs" { Format-AbbrExpansion 'ls; cs' }
 if ($PSVersionTable.PSVersion.Major -ge 7) {
-    Test-Case '略語: && の後' "6+2=$hr" { Format-AbbrExpansion 'ls && hr' }
-    Test-Case '略語: || の後' "6+2=$hr" { Format-AbbrExpansion 'ls || hr' }
+    Test-Case '略語: && の後' "6+2=$cs" { Format-AbbrExpansion 'ls && cs' }
+    Test-Case '略語: || の後' "6+2=$cs" { Format-AbbrExpansion 'ls || cs' }
 } else {
     Write-Host 'skip 略語: && と || の後 (PowerShell 7 からの書き方)'
 }
-Test-Case '略語: 閉じていない { の中' "13+2=$hr" { Format-AbbrExpansion 'if ($true) { hr' }
-Test-Case '略語: 閉じていない $( の中' "2+2=$hr" { Format-AbbrExpansion '$(hr' }
-Test-Case '略語: 閉じていない @( の中' "2+2=$hr" { Format-AbbrExpansion '@(hr' }
-Test-Case '略語: 閉じていない ( の中' "1+2=$hr" { Format-AbbrExpansion '(hr' }
-Test-Case '略語: 引数の ( の中' "10+2=$hr" { Format-AbbrExpansion 'ls -Path (hr' }
-Test-Case '略語: 型の変換の後の ( の中' "7+2=$hr" { Format-AbbrExpansion '[void](hr' }
-Test-Case '略語: 代入の右' "5+2=$hr" { Format-AbbrExpansion '$x = hr' }
-Test-Case '略語: 2 行目' "3+2=$hr" { Format-AbbrExpansion "ls`nhr" }
-Test-Case '略語: ForEach-Object の { の中' "9+2=$hr" { Format-AbbrExpansion 'ls | % { hr' }
-Test-Case '略語: foreach の本体' "23+2=$hr" { Format-AbbrExpansion 'foreach ($i in 1..2) { hr' }
-Test-Case '略語: function の本体' "13+2=$hr" { Format-AbbrExpansion 'function f { hr' }
-Test-Case '略語: 文字列の中の $( の中 (構文ではコマンドの位置)' "3+2=$hr" { Format-AbbrExpansion '"$(hr' }
-Test-Case '略語: カーソルが語の直後なら、後ろに語があっても広げる' "0+2=$hr" { Format-AbbrExpansion 'hr foo' -Cursor 2 }
-Test-Case '略語: | の後の別の略語' '7+3=herdr --session' { Format-AbbrExpansion '1..3 | hss' }
+Test-Case '略語: 閉じていない { の中' "13+2=$cs" { Format-AbbrExpansion 'if ($true) { cs' }
+Test-Case '略語: 閉じていない $( の中' "2+2=$cs" { Format-AbbrExpansion '$(cs' }
+Test-Case '略語: 閉じていない @( の中' "2+2=$cs" { Format-AbbrExpansion '@(cs' }
+Test-Case '略語: 閉じていない ( の中' "1+2=$cs" { Format-AbbrExpansion '(cs' }
+Test-Case '略語: 引数の ( の中' "10+2=$cs" { Format-AbbrExpansion 'ls -Path (cs' }
+Test-Case '略語: 型の変換の後の ( の中' "7+2=$cs" { Format-AbbrExpansion '[void](cs' }
+Test-Case '略語: 代入の右' "5+2=$cs" { Format-AbbrExpansion '$x = cs' }
+Test-Case '略語: 2 行目' "3+2=$cs" { Format-AbbrExpansion "ls`ncs" }
+Test-Case '略語: ForEach-Object の { の中' "9+2=$cs" { Format-AbbrExpansion 'ls | % { cs' }
+Test-Case '略語: foreach の本体' "23+2=$cs" { Format-AbbrExpansion 'foreach ($i in 1..2) { cs' }
+Test-Case '略語: function の本体' "13+2=$cs" { Format-AbbrExpansion 'function f { cs' }
+Test-Case '略語: 文字列の中の $( の中 (構文ではコマンドの位置)' "3+2=$cs" { Format-AbbrExpansion '"$(cs' }
+Test-Case '略語: カーソルが語の直後なら、後ろに語があっても広げる' "0+2=$cs" { Format-AbbrExpansion 'cs foo' -Cursor 2 }
+Test-Case '略語: | の後の別の略語' '7+12=agent-selector agy' { Format-AbbrExpansion '1..3 | agy-selector' }
 Test-Case '略語: 1 字の略語 (c)' '0+1=claude' { Format-AbbrExpansion 'c' }
 Test-Case '略語: 1 字の略語 (e)' '0+1=exit' { Format-AbbrExpansion 'e' }
-Test-Case '略語: 1 字の略語 (h)' '0+1=herdr' { Format-AbbrExpansion 'h' }
-Test-Case '略語: 大文字小文字だけが違う略語 (H) は別に引く' '0+1=head' { Format-AbbrExpansion 'H' }
+Test-Case '略語: 1 字の略語 (a)' '0+1=agent-selector agy' { Format-AbbrExpansion 'a' }
+Test-Case '略語: 大文字小文字だけが違う略語 (A) は別に引く' '0+1=head' { Format-AbbrExpansion 'A' }
 
 # コマンドの位置でない・表に無いなら広げない
-Test-Case '略語: 引数では広げない' 'なし' { Format-AbbrExpansion 'git hr' }
-Test-Case '略語: 語の後の引数では広げない' 'なし' { Format-AbbrExpansion 'x hr' }
-Test-Case '略語: パラメーターの形では広げない' 'なし' { Format-AbbrExpansion 'foo -hr' }
-Test-Case '略語: 一重引用符の中では広げない' 'なし' { Format-AbbrExpansion "'hr'" }
-Test-Case '略語: 二重引用符の中では広げない' 'なし' { Format-AbbrExpansion '"hr"' }
-Test-Case '略語: & の後では広げない' 'なし' { Format-AbbrExpansion '& hr' }
-Test-Case '略語: . の後では広げない' 'なし' { Format-AbbrExpansion '. hr' }
-Test-Case '略語: 長い語では広げない' 'なし' { Format-AbbrExpansion 'hrx' }
-Test-Case '略語: 長い語の途中 (hrx の hr まで) では広げない' 'なし' { Format-AbbrExpansion 'hrx' -Cursor 2 }
-Test-Case '略語: 長い略語の途中 (hss の h まで) では広げない' 'なし' { Format-AbbrExpansion 'hss' -Cursor 1 }
-Test-Case '略語: 大文字小文字が違えば広げない (HR)' 'なし' { Format-AbbrExpansion 'HR' }
-Test-Case '略語: 大文字小文字が違えば広げない (Hr)' 'なし' { Format-AbbrExpansion 'Hr' }
-Test-Case '略語: ` を挟んだ語では広げない (打った字のまま表と比べる。`hss の値は hss)' 'なし' { Format-AbbrExpansion '`hss' }
+Test-Case '略語: 引数では広げない' 'なし' { Format-AbbrExpansion 'git cs' }
+Test-Case '略語: 語の後の引数では広げない' 'なし' { Format-AbbrExpansion 'x cs' }
+Test-Case '略語: パラメーターの形では広げない' 'なし' { Format-AbbrExpansion 'foo -cs' }
+Test-Case '略語: 一重引用符の中では広げない' 'なし' { Format-AbbrExpansion "'cs'" }
+Test-Case '略語: 二重引用符の中では広げない' 'なし' { Format-AbbrExpansion '"cs"' }
+Test-Case '略語: & の後では広げない' 'なし' { Format-AbbrExpansion '& cs' }
+Test-Case '略語: . の後では広げない' 'なし' { Format-AbbrExpansion '. cs' }
+Test-Case '略語: 長い語では広げない' 'なし' { Format-AbbrExpansion 'csx' }
+Test-Case '略語: 長い語の途中 (csx の cs まで) では広げない' 'なし' { Format-AbbrExpansion 'csx' -Cursor 2 }
+Test-Case '略語: 長い略語の途中 (agy-selector の a まで) では広げない' 'なし' { Format-AbbrExpansion 'agy-selector' -Cursor 1 }
+Test-Case '略語: 大文字小文字が違えば広げない (CS)' 'なし' { Format-AbbrExpansion 'CS' }
+Test-Case '略語: 大文字小文字が違えば広げない (Cs)' 'なし' { Format-AbbrExpansion 'Cs' }
+Test-Case '略語: ` を挟んだ語では広げない (打った字のまま表と比べる。`agy-selector の値は agy-selector)' 'なし' { Format-AbbrExpansion '`agy-selector' }
 Test-Case '略語: 空の行では広げない' 'なし' { Format-AbbrExpansion '' }
-Test-Case '略語: カーソルが行の外 (行の長さより後) なら広げない' 'なし' { Format-AbbrExpansion 'hr' -Cursor 3 }
-Test-Case '略語: 変数では広げない' 'なし' { Format-AbbrExpansion 'echo $hr' }
-Test-Case '略語: コメントでは広げない' 'なし' { Format-AbbrExpansion '# hr' }
-Test-Case '略語: カーソルが語の後ろの空白の後なら広げない' 'なし' { Format-AbbrExpansion 'hr ' }
-Test-Case '略語: カーソルが後ろの語の上なら広げない' 'なし' { Format-AbbrExpansion 'hr foo' -Cursor 6 }
-Test-Case '略語: --% の後では広げない' 'なし' { Format-AbbrExpansion 'cmd --% hr' }
-Test-Case '略語: function の名前では広げない' 'なし' { Format-AbbrExpansion 'function hr' }
+Test-Case '略語: カーソルが行の外 (行の長さより後) なら広げない' 'なし' { Format-AbbrExpansion 'cs' -Cursor 3 }
+Test-Case '略語: 変数では広げない' 'なし' { Format-AbbrExpansion 'echo $cs' }
+Test-Case '略語: コメントでは広げない' 'なし' { Format-AbbrExpansion '# cs' }
+Test-Case '略語: カーソルが語の後ろの空白の後なら広げない' 'なし' { Format-AbbrExpansion 'cs ' }
+Test-Case '略語: カーソルが後ろの語の上なら広げない' 'なし' { Format-AbbrExpansion 'cs foo' -Cursor 6 }
+Test-Case '略語: --% の後では広げない' 'なし' { Format-AbbrExpansion 'cmd --% cs' }
+Test-Case '略語: function の名前では広げない' 'なし' { Format-AbbrExpansion 'function cs' }
 Test-Case '略語: ハッシュテーブルのキーでは広げない' 'なし' { Format-AbbrExpansion '@{ c' }
 Test-Case '略語: ハッシュテーブルの 2 つ目のキーでは広げない' 'なし' { Format-AbbrExpansion '@{ c = 1; e' }
 Test-Case '略語: switch の節では広げない' 'なし' { Format-AbbrExpansion 'switch ($x) { e' }
 Test-Case '略語: enum のメンバーでは広げない' 'なし' { Format-AbbrExpansion 'enum E { e' }
 Test-Case '略語: class のプロパティでは広げない' 'なし' { Format-AbbrExpansion 'class X { [int] c' }
-Test-Case '略語: リダイレクトの先では広げない' 'なし' { Format-AbbrExpansion 'ls > hr' }
+Test-Case '略語: リダイレクトの先では広げない' 'なし' { Format-AbbrExpansion 'ls > cs' }
 
 # 中身の頭がキーワード (e の exit) の略語は、広げた後の行でもキーワードとして読まれる所 (文の頭) でだけ広げる。| の後と ( の中
 # (7 では && || の後も) では exit がコマンドの名前として読まれ、exit というコマンドは無いので落ちる (function の e なら抜ける)
@@ -559,17 +560,16 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
     Write-Host 'skip 略語: && と || の後の e (PowerShell 7 からの書き方)'
 }
 
-# 本物の表は大文字小文字を区別する (fish.nix の H と h のように、大文字小文字だけが違う略語を別に持てる。区別しない表 (@{} など) では
-# hr があると HR もあることになり、H と h を両方は足せない)
-Test-Case '略語: 本物の表は大文字小文字を区別する (HR は hr と別の名前)' $false { $DotfilesAbbr.ContainsKey('HR') }
+# 本物の表は大文字小文字を区別する (fish の abbr のように、大文字小文字だけが違う略語を別に持てる。区別しない表 (@{} など) では
+# cs があると CS もあることになり、大文字小文字だけが違う略語を両方は足せない)
+Test-Case '略語: 本物の表は大文字小文字を区別する (CS は cs と別の名前)' $false { $DotfilesAbbr.ContainsKey('CS') }
 
-# 本物の表と、e・h・hss … c・cs の function・alias が食い違わない (広げてから打っても、略語のまま打っても、同じ中身が動く)。
+# 本物の表と、e・c・cs … codex-selector の function が食い違わない (広げてから打っても、略語のまま打っても、同じ中身が動く)。
 # ループの変数を $name にしない (Test-Case の中で Actual を流すと、$name は Test-Case の引数 $Name を指す)
 foreach ($abbrName in @($DotfilesAbbr.Keys)) {
     $text = $DotfilesAbbr[$abbrName]
     switch -CaseSensitive ($abbrName) {
         'e' { Test-Case '略語の表: e は function e の中身' $text { (Get-Command -Name e -CommandType Function).ScriptBlock.ToString().Trim() } }
-        'h' { Test-Case '略語の表: h は alias h の先' $text { (Get-Alias -Name h).Definition } }
         default { Test-Case "略語の表: function $abbrName の中身は「表の中身 @args」" "$text @args" { (Get-Command -Name $abbrName -CommandType Function).ScriptBlock.ToString().Trim() } }
     }
 }

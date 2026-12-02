@@ -11,24 +11,6 @@
 # e の中の exit がセッションを終わらせる。
 function e { exit }
 
-# herdr。WSL の fish の abbr (nix/home/modules/fish.nix) と bash の alias
-# (nix/home/modules/bash.nix) と同じ名前・同じ中身にそろえる。下の略語の表 ($DotfilesAbbr) もそろえる。
-#
-# PowerShell の alias は引数を持てないので、h 以外は function にする。
-# h は PowerShell 既定の alias (Get-History) と重なり、alias は function より先に
-# 引かれるので Set-Alias で上書きする (履歴は ghy / history で引ける)。5.1 の既定の
-# h には AllScope が付いていて、-Option AllScope を付けないと上書きできない。
-Set-Alias -Name h -Value herdr -Option AllScope -Force
-function hss { herdr --session @args }
-function hls { herdr session list @args }
-function ha { herdr session attach @args }
-function hkill { herdr session stop @args }
-function hdel { herdr session delete @args }
-function hst { herdr status @args }
-function hreload { herdr server reload-config @args }
-function hsvstop { herdr server stop @args }
-function hr { herdr --remote @args }
-
 # Claude Code・Antigravity (agy)・Codex CLI。単一バイナリ agent-selector.exe (runner の手順 agent-selector が
 # nix/pkgs/agent-selector から作って %LOCALAPPDATA%\dotfiles\bin に置く) を、短縮形・別名から呼び分ける。
 # 組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで起こす。
@@ -109,24 +91,14 @@ function Add-DotfilesAgentSelectorHistory {
     }
 }
 
-# 略語の展開 (WSL の fish の abbr に似せる)。上の e・h・hss … c・cs を、打った所 (入力行の中) で中身に広げてから実行する。
+# 略語の展開 (WSL の fish の abbr に似せる)。上の e・c・cs … codex-selector を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
 #
-# 表の中身は上の function・alias とそろえる (function の本体は「表の中身 @args」、h は alias の先、e は exit。
-# win/powershell/dotfiles.Tests.ps1 が突き合わせる)。function と alias は消さない (script や PSReadLine の無い所でも今どおり動かす)。
+# 表の中身は上の function とそろえる (function の本体は「表の中身 @args」、e は exit。
+# win/powershell/dotfiles.Tests.ps1 が突き合わせる)。function は消さない (script や PSReadLine の無い所でも今どおり動かす)。
 # 大文字小文字を区別する (fish の abbr と同じ。@{} は区別しないので、Dictionary を Ordinal で作る)。
 $DotfilesAbbr = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
 $DotfilesAbbr.Add('e', 'exit')
-$DotfilesAbbr.Add('h', 'herdr')
-$DotfilesAbbr.Add('hss', 'herdr --session')
-$DotfilesAbbr.Add('hls', 'herdr session list')
-$DotfilesAbbr.Add('ha', 'herdr session attach')
-$DotfilesAbbr.Add('hkill', 'herdr session stop')
-$DotfilesAbbr.Add('hdel', 'herdr session delete')
-$DotfilesAbbr.Add('hst', 'herdr status')
-$DotfilesAbbr.Add('hreload', 'herdr server reload-config')
-$DotfilesAbbr.Add('hsvstop', 'herdr server stop')
-$DotfilesAbbr.Add('hr', 'herdr --remote')
 $DotfilesAbbr.Add('c', 'agent-selector claude')
 $DotfilesAbbr.Add('cs', 'agent-selector claude')
 $DotfilesAbbr.Add('claude-selector', 'agent-selector claude')
@@ -247,11 +219,11 @@ if (Get-Module -Name PSReadLine) {
         [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine($key, $arg)
     }
     # Ctrl+Space と Shift+Space は、広げずに空白を入れる (Ctrl+Space は fish の ctrl-space と同じ)。
-    # Ctrl+Space は、端末が NUL の字で送ると (herdr・hc の端末・WSL から開いたとき) Ctrl+@ として届くので、Ctrl+Spacebar と Ctrl+@ の両方に
+    # Ctrl+Space は、端末が NUL の字で送ると (herdr-app・hc の端末・WSL から開いたとき) Ctrl+@ として届くので、Ctrl+Spacebar と Ctrl+@ の両方に
     # 割り当てる。PSReadLine の Ctrl+Space の補完 (Vi モードの既定は PossibleCompletions) は使えなくなる。
     # Shift+Space は、IME の切り替えに Ctrl+Space を割り当てた PC (Ctrl+Space を IME が先に取り、PowerShell に届かない) で使う。Windows Terminal・
     # conhost は Shift+Space を Shift 付きの Space のキーで送るので、ここに当たる (割り当てが無くても PSReadLine は字だけを入れて広げないが、
-    # 割り当ててキーの一覧 (Get-PSReadLineKeyHandler) に出し、PSReadLine のその振る舞いに頼らない)。herdr・hc の端末は Shift+Space をただの
+    # 割り当ててキーの一覧 (Get-PSReadLineKeyHandler) に出し、PSReadLine のその振る舞いに頼らない)。herdr-app・hc の端末は Shift+Space をただの
     # 空白の字で送るので、Shift の無い Space として届き、Space と同じに広がる。
     # 空白は Space のキーとして入れる (Space と同じく、選んだ字を置き換え、数引数の数だけ入れる)
     Set-PSReadLineKeyHandler -Chord 'Ctrl+Spacebar', 'Ctrl+@', 'Shift+Spacebar' -BriefDescription DotfilesAbbrInsertSpace -Description '略語を広げずに空白を入れる (dotfiles.ps1)' -ScriptBlock {
@@ -291,12 +263,6 @@ if (Get-Module -Name PSReadLine) {
 # 中身は同じ場所へ配る Install-OpenSSH.ps1 (win/README.md の「OpenSSH」)。-Check なら確かめるだけ。
 # @args で引数をそのまま渡す (-Check / -Version / -Force もスクリプトの引数として効く)。
 function Install-OpenSSH { & "$HOME\.config\powershell\Install-OpenSSH.ps1" @args }
-
-# Windows の herdr (winget の Herdr.Herdr) を、dotfiles で固定した版に揃える。
-# 中身は同じ場所へ配る Install-Herdr.ps1 (win/README.md の「herdr を入れる」)。-Check なら確かめるだけ。
-# 入れ替えが要るときは、先に herdr の外の PowerShell で hsvstop を打つ (動いていると止まる)。
-# 前に入れていた Herdr.Herdr.Preview が残っていれば、-Check が外す手順を出す (Install-Herdr は外さない)。
-function Install-Herdr { & "$HOME\.config\powershell\Install-Herdr.ps1" @args }
 
 # Windows の herdr-app (herdr の desktop app) と herdr-core を、dotfiles が固定した版で、公式の install.ps1 と同じ置き場所に入れる。
 # 中身は同じ場所へ配る Install-HerdrApp.ps1 (win/README.md の「herdr-app」)。-Check なら固定どおりかを確かめるだけ。
