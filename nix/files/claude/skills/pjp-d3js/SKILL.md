@@ -13,7 +13,7 @@ metadata:
 # pjp-d3js
 
 実行環境は **Nix flake**（この skill 自身が抱えている）。node_modules も resvg も日本語フォントも
-system へ入れない（`npm install -g` もしない）。`scripts/d3js-export.sh` は devShell の外で呼ばれると
+system へ入れない（`npm install -g` もしない）。`@SKILL_DIR@/scripts/d3js-export.sh` は devShell の外で呼ばれると
 自動で入り直すので、呼ぶ側は `nix develop` を意識しなくてよい。
 
 **グラフの形と配色の決め方は `dataviz` skill を先に読む。** この skill が持つのは D3 / Plot での
@@ -204,5 +204,5 @@ nix/files/claude/skills/pjp-d3js/tests/run.sh                              # 書
 
 - DOM の無い Node で踏む罠・エラーの読み方 → `references/troubleshooting.md`
 - 対話ページの骨組み・CSP・確かめ方 → `references/interactive.md`
-- `tests/run.sh` は scripts/ を直したとき・版を上げたときに流す（dotfiles の repo の
+- テスト (run.sh) は scripts/ を直したとき・版を上げたときに流す（dotfiles の repo の
   `nix/files/claude/skills/pjp-d3js/tests/run.sh`。配置後の `@SKILL_DIR@/tests/run.sh` でも動く）

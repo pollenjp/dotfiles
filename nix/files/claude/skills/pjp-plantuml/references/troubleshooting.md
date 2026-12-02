@@ -99,7 +99,7 @@ plantuml -testdot
 ```
 
 `Error: No dot executable found` が出るなら、この skill の flake を通さずに
-素の `plantuml` を叩いている。`scripts/plantuml-export.sh` を使うか、下記の形で
+素の `plantuml` を叩いている。`@SKILL_DIR@/scripts/plantuml-export.sh` を使うか、下記の形で
 devShell に入る。
 
 ## `nix develop` で devShell に直接入る
@@ -111,7 +111,7 @@ nix develop "path:@SKILL_DIR@" --command plantuml -version
 #=> PlantUML version 1.2026.3
 ```
 
-`scripts/*.sh` はもともとこれをやっているので、スクリプト経由なら踏まない。
+`@SKILL_DIR@/scripts/*.sh` はもともとこれをやっているので、スクリプト経由なら踏まない。
 
 ## `java` や `dot` が devShell の PATH に無い
 
@@ -134,5 +134,5 @@ nix develop "path:@SKILL_DIR@" --command plantuml -version
 ## 出力先が散らばる
 
 `plantuml` の `-o` は **`.puml` からの相対**として解釈される。サブディレクトリの
-`.puml` を混ぜると出力もそこへ散らばる。`scripts/plantuml-export.sh` は `-o` を
+`.puml` を混ぜると出力もそこへ散らばる。`@SKILL_DIR@/scripts/plantuml-export.sh` は `-o` を
 絶対パスへ直してから渡しているので、この症状は出ない。素で叩くときは注意する。
