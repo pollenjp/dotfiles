@@ -3,7 +3,8 @@ name: pjp-secrets
 description: >-
   シークレット (API キー・パスワード・token・秘密鍵) を扱うときに読む。値が要る program を起こす・試すとき、
   .env・設定ファイル・CI・cron・systemd に認証情報を書くとき、ユーザーにパスワードや token を設定・入力して
-  もらいたくなったとき、ユーザーが会話に値を貼ったとき、.env の中身を確かめたくなったとき、平文のシークレットを
+  もらいたくなったとき、ユーザーに 1Password に値を置いてもらう・項目を作ってもらいたくなったとき (器はエージェントが聞かずに作る)、
+  ユーザーが会話に値を貼ったとき、.env の中身を確かめたくなったとき、平文のシークレットを
   repo・ファイル・ログで見つけたとき、op (1Password CLI) の run・read・inject・item create・item get・item list・item delete を打とうとしたとき、
   1Password の参照 (op://…) をもらった・.env の参照を ID の形に直したいとき、エージェントが作った 1Password の項目を一覧したいとき、
   1Password に項目を作るとき (項目の種類 (category) の API 認証情報・パスワードなどを選ぶとき・種類を誤って作り直すときも) に使う
@@ -77,29 +78,47 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 `.env` の参照も作らない)。program を `NOTION_API_TOKEN` を読む作りにし、上の `pjp notion-profile exec` で起こす。
 
 1. program が読む環境変数の名前を決める (program は環境変数を読むだけで、op を呼ばない)
-2. ユーザーに 1Password のアプリで項目を作り、値をアプリに直に入れてもらう。外のサービスが発行する値 (API キーなど) はこれ
-   (Claude が値の空の器を API 認証情報で作り、ユーザーがアプリで値だけを入れる形でもよい。下の雛形)。
-   アプリで作ってもらうときも、種類 (「API 認証情報」「パスワード」など) を中身に合わせて伝える (下の「項目の種類の選び方」)。
-   cron などで無人で動かす見込みがあれば、最初から専用の vault に作ってもらう (下の「人が承認できない処理」)。
-   用が済んだら消す項目は、題の頭に `🚧 ` を付ける (下の「一時的な項目」)。
-   Claude が op で項目を作るときは、どの vault にどの題で作るかを伝えてから作る。エージェントが op で作る項目なので、題の頭に
-   `🤖 ` (一時的なら `🤖🚧 `) を付け、タグ `ai-agent` を付ける (下の「エージェントが作る項目」)。**項目の種類 (category) は
-   中身で選ぶ** (下の「項目の種類の選び方」)。種類は作った後に変えられない:
+2. **項目 (器) は Claude が op で作る。作ってよいかをユーザーに聞かない** (ユーザーの決まり)。ユーザーに 1Password に値を
+   置いてもらう場面 (外のサービスが発行する API キー・auth key・token など) でも、空の器は Claude が作り、ユーザーに頼むのは
+   「アプリでその項目の欄に値を貼る」ことだけにする。ユーザーにアプリで項目を作ってもらわない。
+   - 作る前に、どの vault にどの題・どの種類で作るかを 1 行で伝える (知らせるだけで、答えは待たない)。vault は同じ用途の参照が
+     使っている vault を選ぶ。cron などで無人で動かす見込みがあれば専用の vault にする (下の「人が承認できない処理」)。手がかりが
+     無ければ `Private`
+   - 打つと 1Password の承認の窓が出る (WSL の op-reason)。窓が通らなかった (時間切れ・閉じられた・拒否。ユーザーが席を外して
+     いるなど) ときだけ、「いま打ち直してよいか」をユーザーに聞いてターンを終え、よいと言われてから 1 回打ち直す。聞かずに繰り返さない
+     (下の「理由と承認」)
+   - 用が済んだら消す項目は、題の頭に `🚧 ` を付ける (下の「一時的な項目」)。エージェントが op で作る項目なので、題の頭に
+     `🤖 ` (一時的なら `🤖🚧 `) を付け、タグ `ai-agent` を付ける (下の「エージェントが作る項目」)
+
+   **項目の種類 (category) は中身で選ぶ** (下の「項目の種類の選び方」)。種類は作った後に変えられない:
    - 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT
      など): API 認証情報 (`API_CREDENTIAL`。欄は `credential`)。値は空の器で作り、ユーザーがアプリで値を入れる。メモ (`notesPlain`) に、
-     何の値か・どこへ入れるか・回し方を書く:
-     `printf '%s' '{"title":"🤖 <名前>","category":"API_CREDENTIAL","fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<何の値か・どこへ入れるか・回し方>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - >/dev/null`
-   - Claude が生んでよいパスワード (ローカルの DB のパスワードなど): パスワード (`PASSWORD`。欄は `password`)。1Password の中で生む:
+     何の値か・どこで使うか・回し方 (一時的なら、使った後に消すこと) を書く。出力の JSON から vault と項目の ID だけを抜いて、
+     ID の形の参照を 1 行出す (作った直後の `credential` は空なので、値は出ない):
+     `printf '%s' '{"title":"🤖 <名前>","category":"API_CREDENTIAL","fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<何の値か・どこで使うか・回し方>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent --format json - | jq -r '"op://\(.vault.id)/\(.id)/credential"'`
+   - Claude が生んでよいパスワード (ローカルの DB のパスワードなど): パスワード (`PASSWORD`。欄は `password`)。1Password の中で生む。
+     出力には生んだ値が入るので、捨てる (`--format json` で ID を抜かない。参照は 3 の pjp-op-ref で ID にする):
      `printf '%s' '{"title":"🤖 <名前>","category":"PASSWORD"}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - --generate-password=letters,digits,32 >/dev/null`
 
    (op は stdin が端末でないとそこから項目のテンプレートを読むので、Claude の Bash では最小の JSON を流して `-` を付ける。
-   `</dev/null` だと「invalid JSON in piped input」で、承認の後に落ちる。出力は捨てる。op が wrapper の op-reason でない
-   マシン (素の op) では `--reason` を外す)
-3. 参照だけをもらう。アプリの欄のメニュー「Copy Secret Reference」で取れる (`op://Private/kabu-station/password` のような
-   名前の形。名前に使えない文字のある部分だけが ID になる)。参照の最後の欄は種類で変わる (API 認証情報は `credential`、
-   パスワードは `password`)。Claude が作った項目の参照を自分で書いて pjp-op-ref に渡すときも、欄を作った種類に合わせる
-   (`op://<vault>/🤖 <名前>/credential`)
-4. 参照を ID の形に直す: `pjp-op-ref --reason "<何のために読むか>" "<参照>" ["<参照>"…]`。ID の参照を渡した順に 1 行ずつ出す
+   `</dev/null` だと「invalid JSON in piped input」で、承認の後に落ちる。op が wrapper の op-reason でない
+   マシン (素の op) では `--reason` を外す。jq が無ければ API 認証情報の器も出力を捨て、参照は 3 の pjp-op-ref で ID にする)
+
+   作ったら、ユーザーには「1Password のアプリで vault `<vault>` の項目 `🤖 <名前>` を開き、欄 `credential` に値を貼って保存して
+   ください」とだけ頼み、貼ったと言われてから先へ進む (参照を貼ってもらう往復は要らない。空の欄も op は解くので、`-- true` では
+   入れたかは分からない)。
+
+   **逃げ道 (op を打てない・器を作れないときだけ):** op が無い・承認を打ち直しても通らない・作れる vault が無いなどで器を作れない
+   ときは、ユーザーに 1Password のアプリで項目を作って値を入れてもらう。種類 (「API 認証情報」「パスワード」など) を中身に合わせて
+   伝え、題は 🤖 を付けずに (人が作る項目なので) そのまま写せる字面で伝える (一時的なら `🚧 <名前>`)
+3. 参照を ID の形で手に入れる。最後の欄は種類で変わる (API 認証情報は `credential`、パスワードは `password`):
+   - Claude が API 認証情報の器を作ったとき: 2 の雛形が出した `op://<vault の ID>/<項目の ID>/credential` をそのまま使う
+     (4 の pjp-op-ref は要らない。通してもよい)
+   - Claude がパスワードの項目を作ったとき (出力を捨てたとき): vault・題・欄の名前で書いた参照 (`op://<vault>/🤖 <名前>/password`) を
+     4 の pjp-op-ref に通す
+   - ユーザーがアプリで作ったとき (逃げ道): 参照だけをもらう。アプリの欄のメニュー「Copy Secret Reference」で取れる
+     (`op://Private/kabu-station/password` のような名前の形。名前に使えない文字のある部分だけが ID になる)
+4. 参照を ID の形に直す (3 で ID の参照を組めなかったとき): `pjp-op-ref --reason "<何のために読むか>" "<参照>" ["<参照>"…]`。ID の参照を渡した順に 1 行ずつ出す
    (値は出さない。op の出力から ID だけを抜き出す)。ID にするわけ:
    - 名前は 1Password のアプリで変えられ、変えると名前の参照は切れる (`.env` を直すまで program が起きない)。項目の ID が変わるのは、
      項目を別の vault へ移したときだけ
@@ -128,13 +147,15 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 パスワードなど) には付けない。
 
 - わけ: 1Password の一覧で一時的なものと分かり、片付けやすい (検索に 🚧 を打てば、一時的な項目だけが並ぶ)
-- Claude が op で作るときは、JSON の `title` を `🤖🚧 <名前>` にする (上の 2 の形。🤖 は下の「エージェントが作る項目」)。
-  ユーザーにアプリで作ってもらうときは、題を `🚧 <名前>` にするよう、そのまま写せる字面で伝える
+- Claude が op で作る (ふつうはこれ。上の 2) ときは、JSON の `title` を `🤖🚧 <名前>` にし、メモに使った後に消すことを書く
+  (🤖 は下の「エージェントが作る項目」)。逃げ道でユーザーにアプリで作ってもらうときは、題を `🚧 <名前>` にするよう、そのまま写せる
+  字面で伝える
 - 参照は ID の形で書く・渡す。参照の名前に使える字は英数字・`-`・`_`・`.`・空白だけで、ほかの字を含む部分は ID で書くので、
-  題に 🚧 や 🤖 があると名前の形 (`op://<vault>/🚧 <名前>/<欄>`) は op で解けない。ユーザーが作った項目は Copy Secret Reference
-  (印のある題の部分は自動で ID になる) を、Claude が作った項目は vault・題・欄の名前で書いた参照を、上の 4 の pjp-op-ref に通す
-  (pjp-op-ref は題で項目を引くので、印のある題のままでよい)。pjp-op-ref が無いマシン (下の「マシンの違い」) では、Claude が
-  作った項目もユーザーに Copy Secret Reference で参照をもらい、そのまま書く (印のある題の部分は ID になっているので解ける)
+  題に 🚧 や 🤖 があると名前の形 (`op://<vault>/🚧 <名前>/<欄>`) は op で解けない。Claude が作った API 認証情報の器は、2 の雛形が
+  作った出力から ID の参照を組む。出力を捨てた項目 (パスワード) は vault・題・欄の名前で書いた参照を、ユーザーが作った項目は
+  Copy Secret Reference (印のある題の部分は自動で ID になる) を、上の 4 の pjp-op-ref に通す (pjp-op-ref は題で項目を引くので、
+  印のある題のままでよい)。pjp-op-ref が無いマシン (下の「マシンの違い」) で出力を捨てた項目は、ユーザーに Copy Secret Reference で
+  参照をもらい、そのまま書く (印のある題の部分は ID になっているので解ける)
 - 一時的のつもりがずっと使うことになったら、題から 🚧 だけを外す (アプリで題を変えてもらう。Claude が作った項目は
   `🤖🚧 <名前>` を `🤖 <名前>` にし、タグ `ai-agent` は残す)。ID の参照は題を変えても切れない
 - 用が済んだら (key を使い終えた・作業や試しが済んだ)、その項目を消すかをユーザーに聞く。`.env` などに書いた参照の行も、
@@ -152,10 +173,11 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
   一覧するため (CLI の `op item list --tags ai-agent`・アプリの左の「タグ」の ai-agent)。タグはどのエージェントも同じ `ai-agent` の 1 つ
 - 作り方: 上の「新しくシークレットが要るとき」の 2 の形のとおり、JSON の `title` を `🤖 <名前>` (一時的なら `🤖🚧 <名前>`) にし、
   `--tags ai-agent` を付ける。タグは JSON の欄でなく `--tags` の flag で渡す
-- 付けるのは、エージェントが `op item create` で作るときだけ。ユーザーがアプリで作る項目 (Claude が作るよう頼んだものも) と、
+- 付けるのは、エージェントが `op item create` で作るときだけ。逃げ道でユーザーがアプリで作る項目 (Claude が作るよう頼んだものも) と、
   `op item edit` で触る既にある項目には付けない (🤖 とタグは「エージェントが作った」印。値を入れたのが人の項目に付けると、一覧の意味が崩れる)
-- 参照: 🤖 も 🚧 と同じく英数字でない字なので、名前の形の参照は op で解けない。上の「一時的な項目」の参照の段のとおり、
-  pjp-op-ref に通して ID の形にする (pjp-op-ref が無いマシンでは、ユーザーに Copy Secret Reference で参照をもらう)
+- 参照: 🤖 も 🚧 と同じく英数字でない字なので、名前の形の参照は op で解けない。API 認証情報の器は 2 の雛形が作った出力から ID の
+  参照を組む。出力を捨てた項目は、上の「一時的な項目」の参照の段のとおり pjp-op-ref に通して ID の形にする (pjp-op-ref が無い
+  マシンでは、ユーザーに Copy Secret Reference で参照をもらう)
 - 一時的のつもりがずっと使うことになったら、🚧 だけを外して `🤖 <名前>` にする (タグ `ai-agent` は残す)
 - 一覧: `op --reason "<理由>" item list --tags ai-agent` (下の「値を見ずに確かめる」)。アプリなら左の「タグ」から ai-agent
 
@@ -166,9 +188,9 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
 | 中身 | 種類 (`category`) | 値の欄 | 作り方 |
 | --- | --- | --- | --- |
-| 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT など) | API 認証情報 (`API_CREDENTIAL`) | `credential` | 値は空の器で作り、ユーザーがアプリで値を入れる。メモ (`notesPlain`) に何の値か・どこへ入れるか・回し方 |
+| 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT など) | API 認証情報 (`API_CREDENTIAL`) | `credential` | 値は空の器を Claude が聞かずに作り、ユーザーがアプリで値を貼る。メモ (`notesPlain`) に何の値か・どこで使うか・回し方。出力から ID の参照を組む |
 | Claude が生んでよいパスワード (ローカルの DB のパスワードなど) | パスワード (`PASSWORD`) | `password` | `--generate-password` で 1Password の中で生む |
-| ほか (ログイン・SSH 鍵・データベース・セキュアノートなど) | `op item template list` で名前を見て、中身に合うもの | 種類による (`op item template get <種類>` で欄を見る。テンプレートは値を持たない) | 上の 2 つに当たらなければ、作る前に種類と欄をユーザーに伝える |
+| ほか (ログイン・SSH 鍵・データベース・セキュアノートなど) | `op item template list` で名前を見て、中身に合うもの | 種類による (`op item template get <種類>` で欄を見る。テンプレートは値を持たない) | 上の 2 つに当たらなければ、作る前に種類と欄をユーザーに伝える (知らせるだけで、許可は求めない) |
 
 - 「新しくシークレットが要るとき」の 2 の雛形は 2 つある。外のサービスの token を PASSWORD の雛形で作らない (一覧とアイコンで
   何の値か分からなくなり、欄も `password` になる)
@@ -224,6 +246,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
   呼び出しの窓にはリンクが無い (承認が通った呼び出しを 1 回終えると、op-reason がアカウントの ID を覚えて付く)
 - 承認は 1 回。拒否・時間切れ (pjp-op-env が op の終了コードで止まり、hook が知らせる) のあとは打ち直さず、ユーザーに聞く
   (hook が出す問いに従う。hook の無いマシンでも同じ)
+- 器を作る `op item create` も同じ。承認の窓が通らなかった (時間切れ・閉じられた・拒否) ときだけ、「いま打ち直してよいか」を
+  聞いてターンを終え、よいと言われてから 1 回打ち直す。作る前に「作ってよいか」は聞かない (上の「新しくシークレットが要るとき」の 2)
 - 起こし直すたびに承認が 1 回出るので、直すものを直してからまとめて 1 回で起こす
 - pjp-op-ref の承認は項目ごとに 1 回。窓のコマンドは `op item get <項目> --vault <vault> --format json` で、理由の頭に
   `[pjp-op-ref: 参照 <N> 件を ID の形に直す。ID だけを抜き出し、値は捨てる]` が付く。拒否・時間切れのあとは pjp-op-env と同じく
@@ -237,7 +261,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | 素の op のマシン | `enable` が true でなく、`command -v op` がある | pjp-op-env を使う (pjp-op-env は op に `--reason` を付けない) |
 | pjp-op-env が無い | `command -v pjp-op-env` が無い | 平文に逃げず、ユーザーに渡し方を聞く |
 | pjp-op-ref が無い | `command -v pjp-op-ref` が無い (dotfiles が pjp-op-ref の入る前の版) | 名前の参照のまま書く (pjp-op-env はどちらも解く。題に 🚧・🤖 のある項目は上の「一時的な項目」)。`op item get` を素で打って ID を探さない |
-| op が無い | `command -v op` が無い | 平文に逃げず、ユーザーに渡し方を聞く (op を入れる・下の「自分の端末で入れる」) |
+| op が無い | `command -v op` が無い | 平文に逃げず、ユーザーに渡し方を聞く (op を入れる・下の「自分の端末で入れる」)。1Password に置くなら、器は「新しくシークレットが要るとき」の 2 の逃げ道 (ユーザーがアプリで作る) |
 | `pjp notion-profile exec` が無い | `pjp notion-profile exec --help` が exec を知らないと出て落ちる (`invalid choice: 'exec'` など。agent-skills-private の配布が exec の入る前) | shell で値を展開して渡さない (`NOTION_API_TOKEN=$PJP_NOTION_TOKEN_…` の形も)。ユーザーに配布を新しくしてもらう (`~/dotfiles/setup --steps bootstrap-claude-skills`。Windows は `dotfiles --self-update apply`) |
 
 `pjp-op-env --reason` はどのマシンでも受けるので、手順や script に書いてよい (書いてはいけないのは `op --reason`)。
@@ -246,7 +270,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
 - 専用の vault にその処理の項目だけを置き、その vault だけを読める service account の token で動かす。service account は
   Private の vault を読めないので、無人で使う見込みの項目は最初から専用の vault に置く
-- token もシークレット。ユーザーに 1Password で作ってもらい、会話に貼らせない。置き場 (権限 600 のファイル・systemd の
+- token もシークレット。ユーザーに 1Password で発行してもらい (入れる器は上の「新しくシークレットが要るとき」の 2 のとおり Claude が
+  聞かずに作る)、会話に貼らせない。置き場 (権限 600 のファイル・systemd の
   `LoadCredential=` など) はユーザーと決め、crontab の行や unit の `Environment=` に書かない。token のファイルはユーザーが
   自分の端末で書く (Claude は token を読まない・書かない)
 - script で token を読んで起こす: `OP_SERVICE_ACCOUNT_TOKEN=$(<"$HOME/.config/<名前>/op-token") exec pjp-op-env --reason "<理由>" --env-file <絶対パス> -- <実行ファイル>`。
@@ -259,7 +284,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
 - 値を出さずに場所だけを伝える (ファイルと行、名前)。探すときも `grep -l`・`grep -c` で値を出さない (`.env` は `pjp-op-env --dry-run`。
   `grep -rn KEY .` は `.env` の行を値ごと出す)
-- 1Password へ移す案を出す (ユーザーが項目を作り、参照に置き換える)
+- 1Password へ移す案を出す (Claude が器を作り、ユーザーがアプリで値を貼り、参照に置き換える。上の「新しくシークレットが要るとき」)
 - commit・会話・ログ・共有に出たことがあれば、値の作り直し (rotate) を勧める。履歴から消しても、取られた値は戻らない。
   前の会話で Claude が書いた・扱った平文は、会話に出たものとみなす
 - ユーザーが自分で平文を書いた `.env` でも、起こすことはできる (pjp-op-env は参照でない値もそのまま渡す)。そのときも場所を
@@ -268,8 +293,9 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 ## ユーザーが会話に値を貼ったとき
 
 - 値を繰り返さない・ファイルに書かない・引数に載せない (頼まれても `.env` に書かない)
-- 会話の記録に残って消せないことを伝え、作り直しを勧める。新しい値は 1Password に入れてもらい、参照をもらう
-- 作り直しを断られたら、今の値を 1Password のアプリに入れてもらい、参照をもらう (少なくとも平文は増えない)
+- 会話の記録に残って消せないことを伝え、作り直しを勧める。新しい値は、Claude が作った器 (上の「新しくシークレットが要るとき」の 2) に
+  アプリで貼ってもらう
+- 作り直しを断られたら、今の値を同じく Claude が作った器にアプリで貼ってもらう (少なくとも平文は増えない)
 - 今の値ですぐ動かしたいと言われたら、ユーザーが**自分の端末で入れる**形を渡す。Claude Code の `!` ではなく別の端末で、repo に
   cd してから打ってもらう (入力は画面にも履歴にも残らない。fish でも動くよう bash で包む):
   `bash -c 'read -rsp "パスワード: " KABU_API_PASSWORD && export KABU_API_PASSWORD && exec ./target/release/kabu-bot'`
@@ -290,6 +316,9 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | 「ユーザーに作ってもらった項目や、edit で直した項目にも 🤖 を付ければ揃う」 | 🤖 とタグ `ai-agent` は、エージェントが `op item create` で作った印。人が作った項目に付けると、一覧で誰が作ったかが分からなくなる |
 | 「雛形が PASSWORD なので、token も PASSWORD で作ればよい」 | 種類は後から変えられず、一覧とアイコンで何の値か分からなくなる。外のサービスが発行した token は API 認証情報 (`API_CREDENTIAL`) で作る。誤れば作り直しと参照の付け替えが要る |
 | 「`op item get --format json \| jq` で ID を見れば足りる」 | 出力は隠す欄の値も含みうる。jq の書き方を誤ると値が端末に出る (jq の型の誤りの文にも値が入る)。pjp-op-ref は ID と件数だけを抜き出し、テストで守られている |
+| 「API 認証情報の器を作った `item create --format json` を jq で読むのも同じでは」 | 作った直後の器は値の欄が空で、出力に秘密が無い。雛形の jq は参照の 1 行だけを出す。値を入れた後の項目・`--generate-password` で作った項目の出力は読まない (パスワードの雛形は出力を捨てる) |
+| 「1Password の項目は、ユーザーにアプリで作ってもらう方が確か」「作ってよいか聞いてから作る」 | 器はエージェントが聞かずに作る決まり (ユーザーの指示)。ユーザーに頼むのは値を貼ることだけ。聞くのは、承認の窓が通らずに打ち直すときだけ |
+| 「参照はユーザーに Copy Secret Reference で貼ってもらう」 | 自分で作った器の参照は、作った出力の ID から組める。貼ってもらう往復は要らない (逃げ道でユーザーが作った項目だけ、参照をもらう) |
 
 ## 赤信号 (止まって、この skill の手順に戻る)
 
@@ -306,5 +335,9 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - `.env` に触れる `git diff`・`git show`・`git log -p`、`.env.local` などほかの env のファイルを Read で開く
 - 値を crontab・unit・script・引数に書こうとした
 - ユーザーの答えを待たずに 1Password の項目を消そうとした (`op item delete`)
+- 「1Password のアプリで項目を作ってください」「項目を作ってよいですか」と書きかけた (op で器を作れるなら、聞かずに作る)
+- 自分で作った器の参照を「Copy Secret Reference で貼ってください」と頼みかけた (出力の ID から組む)
+- 承認の窓が通らなかった `op item create` を、聞かずに打ち直そうとした
+- `--generate-password` で作った項目の出力を `--format json` で読もうとした (生んだ値が入る)
 - 外のサービスの token (API キー・auth key・PAT など) の器を `"category":"PASSWORD"` で作ろうとした (API 認証情報で作る)
 - `op item create` の題の頭の `🤖 ` か `--tags ai-agent` を落とした・ユーザーが作った項目や既にある項目に `op item edit` で 🤖 やタグを足そうとした
