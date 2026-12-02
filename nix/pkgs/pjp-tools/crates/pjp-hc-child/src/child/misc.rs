@@ -39,20 +39,21 @@ use crate::hc::{Hc, Runner, label_of};
 const NO_AGENT_CHECK: &str = "--no-agent-check";
 
 /// 子の端末でエージェント (Claude・agy) が動いているかを確かめる。動いていない・見分けられないなら、送らずに失敗にする。
-fn guard_child(term: &Value, row: &Row) -> Result<()> {
+fn guard_child(r: &dyn Runner, term: &Value, row: &Row) -> Result<()> {
     let (l, t) = (&row.letter, &row.terminal);
     let cli = Cli::from_ledger(&row.cli).display_name();
-    match agent_of(term) {
+    match agent_of(r, term) {
         Agent::Running => Ok(()),
         Agent::Finished(code) => Err(Error::failure(format!(
             "子 {l} ({t}) の端末は終わっている (終了コード {code}) ので送らない\n  \
              立て直すなら pjp child restart {l} (前の会話の続きから)"
         ))),
-        Agent::Other(name) => Err(Error::failure(format!(
-            "子 {l} ({t}) で {cli} が動いていないので送らない: 前面のプロセスが {name} で、状態の報告 (OSC 7501) が無い。\
+        Agent::Other { front: name, why } => Err(Error::failure(format!(
+            "子 {l} ({t}) で {cli} が動いていないので送らない: 前面のプロセスが {name} で、{}。\
              送ると {name} に文が打たれる (shell なら 1 行ずつコマンドとして動く)\n  \
              立て直すなら pjp child restart {l} (前の会話の続きから。画面は pjp child read {l} --lines 0)。\
-             わざと送るなら {NO_AGENT_CHECK}"
+             わざと送るなら {NO_AGENT_CHECK}",
+            why.text()
         ))),
         Agent::Unknown(why) => Err(Error::failure(format!(
             "子 {l} ({t}) で {cli} が動いているか確かめられないので送らない: {why}\n  \
@@ -63,17 +64,18 @@ fn guard_child(term: &Value, row: &Row) -> Result<()> {
 }
 
 /// 親の端末でエージェントが動いているかを確かめる。動いていない・見分けられないなら、知らせずに失敗にする。
-fn guard_parent(term: &Value, parent: &str) -> Result<()> {
-    match agent_of(term) {
+fn guard_parent(r: &dyn Runner, term: &Value, parent: &str) -> Result<()> {
+    match agent_of(r, term) {
         Agent::Running => Ok(()),
         Agent::Finished(code) => Err(Error::failure(format!(
             "親 ({parent}) の端末は終わっている (終了コード {code}) ので知らせない\n  \
              知らせることは最後の発言に書いて止まる"
         ))),
-        Agent::Other(name) => Err(Error::failure(format!(
-            "親 ({parent}) で Claude が動いていないので知らせない: 前面のプロセスが {name} で、状態の報告 (OSC 7501) が無い。\
+        Agent::Other { front: name, why } => Err(Error::failure(format!(
+            "親 ({parent}) で Claude が動いていないので知らせない: 前面のプロセスが {name} で、{}。\
              送ると {name} に文が打たれる (shell なら 1 行ずつコマンドとして動く)\n  \
-             知らせることは最後の発言に書いて止まる (親の会話が戻れば画面で読める)。わざと送るなら {NO_AGENT_CHECK}"
+             知らせることは最後の発言に書いて止まる (親の会話が戻れば画面で読める)。わざと送るなら {NO_AGENT_CHECK}",
+            why.text()
         ))),
         Agent::Unknown(why) => Err(Error::failure(format!(
             "親 ({parent}) で Claude が動いているか確かめられないので知らせない: {why}\n  \
@@ -83,10 +85,10 @@ fn guard_parent(term: &Value, parent: &str) -> Result<()> {
 }
 
 /// `pjp child ls` の状態の欄。エージェントが終わって shell に替わった端末は、そうと出す (「報告なし」では気づきにくい)。
-fn ls_status(term: &Value, cli: Cli) -> String {
-    match agent_of(term) {
-        Agent::Other(name) => format!("{} が動いていない (前面 {name})", cli.display_name()),
-        _ => status_word(term),
+fn ls_status(r: &dyn Runner, term: &Value, cli: Cli) -> String {
+    match agent_of(r, term).ls_detail() {
+        Some(detail) => format!("{} が動いていない ({detail})", cli.display_name()),
+        None => status_word(term),
     }
 }
 
@@ -130,7 +132,7 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         } else {
             match hc.get(&row.terminal)? {
                 Some(t) => (
-                    ls_status(&t, cli),
+                    ls_status(r, &t, cli),
                     label_of(&t, "pjp.ticket").unwrap_or("-").to_owned(),
                 ),
                 None => ("見つからない (終わって消えた)".to_owned(), "-".to_owned()),
@@ -204,7 +206,7 @@ pub fn send(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> 
     let term = ours(&hc, &row)?;
     // Claude が終わって shell に替わった端末に送ると、shell が文を 1 行ずつコマンドとして打つ
     if !p.flag(NO_AGENT_CHECK) {
-        guard_child(&term, &row)?;
+        guard_child(r, &term, &row)?;
     }
     check_cmdline(&[row.terminal.clone(), text.clone()], "送る文")?;
     match hc.send(&row.terminal, &text)? {
@@ -302,7 +304,7 @@ pub fn report(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8
         let term = hc
             .get(&parent)?
             .ok_or_else(|| Error::failure(format!("親の端末 ({parent}) が hc にいません")))?;
-        guard_parent(&term, &parent)?;
+        guard_parent(r, &term, &parent)?;
     }
     check_cmdline(&[parent.clone(), text.clone()], "知らせる文")?;
     match hc.send(&parent, &text)? {

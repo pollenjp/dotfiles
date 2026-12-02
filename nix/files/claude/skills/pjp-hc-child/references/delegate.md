@@ -277,22 +277,40 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
   Claude が落ちる・core が止まって立て直す (Windows・WSL の起こし直しなど) と、hc の keep が端末の中身を shell に替え、子の
   英字・端末の住所・名前・label は残る。そこへ送った文は札が付かず、shell が 1 行ずつコマンドとして打つ (2026-11-18・19 に 3 回
   起き、`>` で始まる引用の行が子の worktree に空のファイルを作った)
-  - 動いているとみる: 状態の報告 (OSC 7501 の `status`。idle・working・done・blocked・error のどれか) がある、または前面の
-    プロセス (`foreground`) が claude (報告しない立てられ方・立てた直後)。blocked の子は今までどおり hc が断る
-  - 動いていないとみる: 端末が終わっている、または状態の報告が無く、前面が claude でない。hc が shell に替えた端末は `argv` と
+  - 動いているとみる: 前面のプロセス (`foreground`) がエージェント (claude・agy・codex。報告しない立てられ方・立てた直後も)、
+    または状態の報告 (OSC 7501 の `status`。idle・working・done・blocked・error のどれか) がある。blocked の子は今までどおり hc が断る
+  - 動いていないとみる: 端末が終わっている、または状態の報告が無く、前面がエージェントでない。hc が shell に替えた端末は `argv` と
     `foreground` が shell、`status` が null、`reported` が false になる (hc 0.1.21 で、本物の子の端末と、自分専用の core で落とした
     偽の claude の両方で見た)。claude が終わって root の shell に戻った端末も、状態の報告が消えて前面が shell になる
+  - Windows の手元の端末 (`pjp` を打つマシンが Windows で、端末の住所に `<machine>/` が無い) は、前面がエージェントでなければ、
+    前面のプロセスの子孫を見る。Windows の hc (0.1.21) は pwsh の中で動く claude でも前面に根の `pwsh.exe` を出し、hc の手引きは
+    Windows と PowerShell で状態の報告が残りうる (claude が落ちたときなど) と書く。そこで、前面のプロセス (`foreground.pid`、無ければ
+    `pid`) の子孫の実行ファイル名を Toolhelp の process の写しで引き、`claude.exe`・`agy.exe`・`codex.exe` (`codex-*.exe`) がいれば
+    動いている、いなければ状態の報告があっても動いていないとみる (ハブの会話は根の pwsh → launcher → `claude.exe` なので見つかる)。
+    子孫を引けない・子孫に `wsl.exe`・`ssh.exe` がいる (先の process は写しに出ない) ときは、上の 2 行 (状態の報告) で見る
+  - ほかのマシンの端末 (住所が `<machine>/t7`) は子孫を見ない。`hc get` は子孫を出さず、`hc exec --on` は `hc machine add` した
+    machine にしか打てない (子のマシンからハブの Windows へは打てない) ので、そのマシンの process を引く口が無い。報告で見る形の
+    まま、届かなくならない側に倒す
+
+    | 端末 | 前面がエージェント | 見るもの |
+    | --- | --- | --- |
+    | どこでも | はい | 動いている |
+    | Windows の手元 | いいえ | 子孫にエージェントがいれば動いている、いなければ動いていない (引けない・`wsl.exe`・`ssh.exe` がいるなら下の行) |
+    | ほか (Linux・ほかのマシン) | いいえ | 状態の報告があれば動いている、無ければ動いていない |
+
   - 確かめられない: 状態の報告も前面のプロセスも無い。落ちた直後の 1 秒ほど (hc が shell に替える前。`reason: signaled`) と、
     foreground を返さない hc
   - 画面の字 (prompt・status line) では見分けない。hc の手引きが画面の字から状態を推さないよう言い、`restore_screen` の core は
     前の program の画面を新しい shell の上に出し、prompt と status line の形は人の設定で変わる
   - 止まったら: `pjp child read <英字> --lines 0` で画面を見て、shell なら `pjp child restart <英字>` (前の会話の続きから) で
     立て直してから送る (前の作業の文脈を持ち越さないなら `--fresh --brief`)。わざと shell に送るときだけ `--no-agent-check`
-    (この確かめを飛ばす)。`pjp child ls` はそういう子の状態を「Claude が動いていない (前面 bash)」と出す
+    (この確かめを飛ばす)。`pjp child ls` はそういう子の状態を「Claude が動いていない (前面 bash)」と出す (Windows の手元の端末で
+    子孫にもいなければ「(前面 pwsh.exe、子孫にもいない)」)
   - `pjp child new`・`restart` の `--brief` は claude の起動の引数で渡し、端末に打たないので、この守りは要らない。`pjp child report`
-    (子 → 親) は、親の端末に同じ確かめをする。Windows の core は pwsh の中で動く claude でも前面に pwsh.exe を出し、claude が
-    終わって pwsh に戻っても状態の報告を消さない (hc 0.1.21 の手引き) ので、ハブの Claude を終えて pwsh に戻った端末は見分け
-    られない (hc の keep が pwsh に替えた端末は、状態の報告が消えるので見分ける)
+    (子 → 親) は、親の端末に同じ確かめをする。Linux の子から Windows のハブへ知らせるときは、ハブの端末がほかのマシンの端末なので
+    状態の報告で見る。claude を `/exit` で終えた pwsh は状態の報告が消えて見分ける (2026-12-02 に hc 0.1.21 で見た) が、落ちて
+    報告が残った pwsh は見分けられない (起きる場面は狭い)。Windows のハブの中で打つ `pjp child send` と、Windows の子からの
+    `pjp child report` は、手元の端末なので子孫で見分ける
 
 ## 前の作業の子に次を頼むとき
 

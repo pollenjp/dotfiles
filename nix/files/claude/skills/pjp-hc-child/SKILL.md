@@ -138,9 +138,9 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
   終わったとき (子が報告できないとき) は hc が知らせる
 - 届いたら `pjp child read <英字> --lines 120` で画面を読み、最後の見出し「## 報告 …」で終わったかを見分ける
 - 質問への答えは、ファイルに書いて `pjp child send <英字> --file <答え>`
-- `pjp child send` は送る前に、子の端末で Claude が動いているか (`hc get` の状態の報告と前面のプロセス) を確かめ、Claude が
-  終わって hc が shell に替えた端末 (英字・住所・名前は残る) と、確かめられない端末には送らずに終了コード 1 で止まる (shell が
-  文を 1 行ずつコマンドとして打つのを防ぐ)。出た文に従い、ふつうは `pjp child restart <英字>` で立て直してから送る。
+- `pjp child send` は送る前に、子の端末で Claude が動いているか (`hc get` の状態の報告と前面のプロセス。Windows の手元の端末は
+  前面のプロセスの子孫も) を確かめ、Claude が終わって hc が shell に替えた端末 (英字・住所・名前は残る) と、確かめられない
+  端末には送らずに終了コード 1 で止まる (shell が文を 1 行ずつコマンドとして打つのを防ぐ)。出た文に従い、ふつうは `pjp child restart <英字>` で立て直してから送る。
   わざと shell に送るときだけ `--no-agent-check`。`pjp child ls` はそういう子を「Claude が動いていない (前面 bash)」と出す。
   細部は `references/delegate.md` の「依頼を送る (起動の後)」
 - 確認の画面で止まった子は `pjp child read <英字> --lines 0` で画面を読み (`--lines` は画面の上の履歴の行数。0 は画面だけ)、

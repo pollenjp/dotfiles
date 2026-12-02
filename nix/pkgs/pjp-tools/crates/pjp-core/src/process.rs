@@ -418,6 +418,16 @@ pub fn environment() -> Vec<(String, String)> {
         .collect()
 }
 
+/// pid の process の子孫 (子・孫…) の実行ファイル名 (Windows は `claude.exe` のように拡張子付き)。Windows だけ: Toolhelp の
+/// process の写しを親 → 子とたどる。親より先に起きた process (Windows は pid を使い回すので、死んだ親の pid を後から使い回された
+/// 別の process の子) と、終わった・開けない process は数えない。pid の process そのものが無い・開けないときは
+/// `ErrorKind::NotFound`。ほかの OS は `ErrorKind::Unsupported` (hc が会話の program そのものを前面に出すので要らない)。
+///
+/// Windows の hc は、pwsh の端末の中で動く program (claude など) を前面に出さず、端末の根の pwsh を出す。動いているかは子孫で見る。
+pub fn descendant_names(pid: u32) -> std::io::Result<Vec<String>> {
+    sys::descendant_names(pid)
+}
+
 /// 終了の状態を終了コードにする。Unix で signal で終わったものは 128+n (shell と同じ)。
 pub fn exit_code_of(status: ExitStatus) -> i32 {
     status
@@ -758,6 +768,13 @@ mod tests {
                 .code(),
             CONFIG
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn descendant_names_is_windows_only() {
+        let e = descendant_names(std::process::id()).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::Unsupported);
     }
 
     #[cfg(unix)]

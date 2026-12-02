@@ -231,3 +231,11 @@ pub(crate) fn interrupts_to_child<T>(f: impl FnOnce() -> T) -> T {
     }
     result
 }
+
+/// Unix では子孫を引かない (hc が会話の program そのものを前面に出すので要らない)。
+pub(crate) fn descendant_names(_root: u32) -> std::io::Result<Vec<String>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "子孫の実行ファイル名は Windows でだけ引く",
+    ))
+}

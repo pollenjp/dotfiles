@@ -2551,6 +2551,59 @@ fn report_guard_checks_the_parent() {
 }
 
 #[test]
+fn report_guard_looks_below_a_windows_local_parent() {
+    // Windows の手元のハブ (t8): 前面は根の pwsh.exe (pid 18668) で、状態の報告 (working) がある。子孫で見る
+    let hub = |names: std::result::Result<&'static [&'static str], std::io::ErrorKind>| {
+        world_with(Sc::default(), move |f| {
+            f.env("HC_TERMINAL_ID", "t13")
+                .windows(true)
+                .descendants(18_668, names)
+        })
+    };
+    // pwsh → launcher → claude.exe: 知らせる
+    let w = hub(Ok(&["claude-personal.exe", "claude.exe"]));
+    let r = run(&w, &["report", "ABC-700: PR を出した"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(sent(&w));
+    // claude が落ちて報告だけ残った: 知らせない
+    let w = hub(Ok(&[]));
+    let r = run(&w, &["report", "ABC-700: PR を出した"]);
+    assert_eq!(r.code, FAILURE, "{}", r.err);
+    assert!(!sent(&w));
+    for want in [
+        "親 (t8) で Claude が動いていないので知らせない",
+        "前面のプロセスが pwsh.exe で、その子孫にエージェント (claude・agy・codex の実行ファイル) がいない",
+        "--no-agent-check",
+    ] {
+        assert!(r.err.contains(want), "{want}: {}", r.err);
+    }
+    // 子孫を引けない: 報告で見る (知らせる)
+    let w = hub(Err(std::io::ErrorKind::PermissionDenied));
+    let r = run(&w, &["report", "ABC-700: PR を出した"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(sent(&w));
+}
+
+#[test]
+fn send_guard_keeps_the_report_for_another_machine() {
+    // Windows のハブから見た、ほかのマシン (wsl1) の子: 子孫は引かず (引く口が無い)、報告で見る
+    let mut t = child_term("idle", true);
+    t["foreground"] =
+        json!({"argv": ["C:\\pwsh.exe"], "cwd": "C:\\w", "name": "pwsh.exe", "pid": 714});
+    let w = world_with(
+        Sc {
+            child: vec![t],
+            ..Sc::default()
+        },
+        |f| f.windows(true).descendants(714, Ok(&[][..])),
+    );
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "続けて"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(sent(&w));
+}
+
+#[test]
 fn ls_marks_child_whose_claude_ended() {
     let w = guard_world(shell_term());
     let r = run(&w, &["ls"]);

@@ -1751,8 +1751,10 @@ pub fn restart(
         .map(Video::pair)
         .collect();
     let making = super::cleanup::names_of(&videos, State::Making);
-    let still_making =
-        !making.is_empty() && old.as_ref().is_some_and(super::cleanup::may_be_running);
+    let still_making = !making.is_empty()
+        && old
+            .as_ref()
+            .is_some_and(|t| super::cleanup::may_be_running(r, t));
     let labels = Labels {
         space: (!row.space.is_empty()).then(|| local_id(&row.space)),
         tab: (!row.tab.is_empty()).then(|| local_id(&row.tab)),

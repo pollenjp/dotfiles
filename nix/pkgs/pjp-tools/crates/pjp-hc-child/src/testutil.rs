@@ -142,6 +142,8 @@ pub struct Fake {
     extras: bool,
     /// このマシンが Windows であることにするか (既定は false。[`Fake::windows`])。
     windows: bool,
+    /// `descendant_names` の答え (pid ごと。無い pid は Unsupported。[`Fake::descendants`])。
+    descendants: HashMap<u32, std::result::Result<Vec<String>, std::io::ErrorKind>>,
     dir: TempDir,
 }
 
@@ -166,6 +168,7 @@ impl Fake {
             ids: Cell::new(1),
             extras: false,
             windows: false,
+            descendants: HashMap::new(),
             dir,
         }
     }
@@ -179,6 +182,19 @@ impl Fake {
     /// このマシンが Windows であることにする。
     pub fn windows(mut self, w: bool) -> Self {
         self.windows = w;
+        self
+    }
+
+    /// このマシンの process `pid` の子孫の実行ファイル名を決める (`Ok(名前)` か、引けない `Err(ErrorKind)`)。
+    pub fn descendants(
+        mut self,
+        pid: u32,
+        names: std::result::Result<&[&str], std::io::ErrorKind>,
+    ) -> Self {
+        self.descendants.insert(
+            pid,
+            names.map(|n| n.iter().map(|s| (*s).to_owned()).collect()),
+        );
         self
     }
 
@@ -306,6 +322,17 @@ impl Runner for Fake {
 
     fn windows(&self) -> bool {
         self.windows
+    }
+
+    fn descendant_names(&self, pid: u32) -> std::io::Result<Vec<String>> {
+        match self.descendants.get(&pid) {
+            Some(Ok(names)) => Ok(names.clone()),
+            Some(Err(kind)) => Err(std::io::Error::new(*kind, "偽の誤り")),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "偽の Runner に子孫を決めていない",
+            )),
+        }
     }
 }
 
