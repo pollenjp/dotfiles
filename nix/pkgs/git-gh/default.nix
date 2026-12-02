@@ -51,7 +51,7 @@ writeShellApplication {
     fi
     # token は捨て、gh の stderr (失敗の理由) だけを取る (ログインしているかだけを見る)
     if ! reason=$(gh auth token --hostname github.com 2>&1 >/dev/null); then
-      echo "git-gh: gh が github.com にログインしていません。gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインしてください。" >&2
+      echo "git-gh: gh が github.com にログインしていません。gh auth login --web -h github.com -p https -s workflow でログインしてください (Authenticate Git の問いは n)。" >&2
       if [[ -n ''${reason} ]]; then
         echo "  gh: ''${reason}" >&2
       fi

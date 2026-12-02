@@ -8,7 +8,7 @@
 
 ## Unreleased
 
-- **新しいマシンの gh のログインを、最初から workflow の scope 付きにしました。** `nix/README.md` の新しいマシンの手順と、未ログインのときに script (`setup.sh`・`bootstrap-*.sh`・`git-gh`・`pjp-ghq-pull`・Windows runner の `claude-env`) が出す案内を、写せる 1 行 `gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow` にそろえ、Windows の bootstrap (`-Private`) が流す `gh auth login` に `--scopes workflow` を足しました。`.github/workflows/` を変える commit を、後から `gh auth refresh -h github.com -s workflow` せずに push できます。
+- **新しいマシンの gh のログインを、最初から workflow の scope 付きにしました。** `nix/README.md` の新しいマシンの手順と、未ログインのときに script (`setup.sh`・`bootstrap-*.sh`・`git-gh`・`pjp-ghq-pull`・Windows runner の `claude-env` は Windows の bootstrap と同じ形) が出す案内を、写せる 1 行 `gh auth login --web -h github.com -p https -s workflow` (「Authenticate Git」の問いは n) にそろえ、Windows の bootstrap (`-Private`) が流す `gh auth login` に `--scopes workflow` を足しました。`.github/workflows/` を変える commit を、後から `gh auth refresh -h github.com -s workflow` せずに push できます。
 
 - **`pjp-ghq-pull` を Windows に移植し、Windows バイナリを GitHub Release で配布するようにしました。** fetch の時間切れで git を孫ごと止める処理を、Unix は従来どおり `setsid`・`kill(-pgid)`、Windows は Job Object (`CREATE_SUSPENDED` で起こして job に入れてから再開。git は `CREATE_NO_WINDOW` の別 console) で書き分け、gitViaGh の事前確認の PATH 探索・前回の選択の置き場 (`%USERPROFILE%`)・絶対パスの判定を Windows でも通る形にしました。`nix/pkgs/pjp-ghq-pull` に tree hash (`PJP_GHQ_PULL_KEY`。`--version` の 2 行目 `key=`) 埋め込みと MSVC 静的 CRT リンク・`rust-toolchain.toml` を追加し、`.github/workflows/pjp-ghq-pull-release.yml`・`.github/release-artifacts.json`・`.github/workflows/release.yml` に登録しました。Windows runner に手順 `pjp-ghq-pull` (`release_bin::sync`。いつも on) を足し、CI の `win-runner` が Windows で crate の clippy と test を流します。公開の gate は repo の変数 `PJP_GHQ_PULL_PUBLISH` です。
 

@@ -152,7 +152,7 @@ git_github() {
   fi
   git "$@" || rc=$?
   if ((rc != 0)); then
-    git_github_hint="gh が使えず、SSH 鍵 (ssh-agent) でも取れませんでした。gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインすれば ssh-agent なしで取れます。"
+    git_github_hint="gh が使えず、SSH 鍵 (ssh-agent) でも取れませんでした。gh auth login --web -h github.com -p https -s workflow でログインすれば ssh-agent なしで取れます (Authenticate Git の問いは n)。"
   fi
   return "${rc}"
 }

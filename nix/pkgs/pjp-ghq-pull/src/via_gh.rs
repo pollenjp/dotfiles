@@ -54,7 +54,7 @@ pub fn preflight(path: &OsStr) -> Result<(), String> {
     }
     let Some(gh) = find_in(path, "gh", COMMAND_EXTS) else {
         return Err(format!(
-            "gitViaGh が on ですが、gh が PATH にありません。gh を入れて gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインしてください。{SKIP}"
+            "gitViaGh が on ですが、gh が PATH にありません。gh を入れて gh auth login --web -h github.com -p https -s workflow でログインしてください (Authenticate Git の問いは n)。{SKIP}"
         ));
     };
     let mut cmd = Command::new(gh);
@@ -65,7 +65,7 @@ pub fn preflight(path: &OsStr) -> Result<(), String> {
         return Ok(());
     }
     let mut msg = format!(
-        "gitViaGh が on ですが、gh が github.com にログインしていません。gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインしてください。{SKIP}"
+        "gitViaGh が on ですが、gh が github.com にログインしていません。gh auth login --web -h github.com -p https -s workflow でログインしてください (Authenticate Git の問いは n)。{SKIP}"
     );
     let reason = out.stderr.trim();
     if !reason.is_empty() {
