@@ -2,7 +2,7 @@
 
 #![expect(
     unsafe_code,
-    reason = "Job Object・Ctrl+C の受け方・console の echo を止める mode・ファイルの DACL は Win32 の API でしか書けない"
+    reason = "Job Object・Ctrl+C の受け方・console の echo を止める mode・ファイルの DACL・プロセスの写しは Win32 の API でしか書けない"
 )]
 
 use std::ffi::OsStr;
@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, FALSE, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, TRUE,
+    CloseHandle, FALSE, FILETIME, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, TRUE,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -30,10 +31,16 @@ use windows_sys::Win32::System::Console::{
     ENABLE_PROCESSED_INPUT, GetConsoleMode, GetStdHandle, ReadConsoleW, STD_INPUT_HANDLE,
     SetConsoleCtrlHandler, SetConsoleMode,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 use windows_sys::core::{BOOL, PWSTR};
 
 use crate::fs::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_ALLOWED_CALLBACK_ACE_TYPE, Access, Ace};
@@ -478,6 +485,94 @@ pub(crate) fn read_hidden() -> std::io::Result<crate::term::Hidden> {
     }
 }
 
+/// pid の子孫の実行ファイル名 ([`crate::process::descendant_names`])。全部の process の写し (Toolhelp) を取り、親 → 子とたどる。
+/// Windows は pid を使い回すので、親より先に起きた process (死んだ親の pid を後から使い回された別の process の子) と、終わった・
+/// 開けない process は数えない。pid の process そのものが無い・開けないときは誤り (子孫が無いのか読めないのかを分ける)。
+pub(crate) fn descendant_names(root: u32) -> std::io::Result<Vec<String>> {
+    let Some(root_born) = born_at(root) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("process {root} が無いか開けない"),
+        ));
+    };
+    // SAFETY: 引数は flag と pid (0 は全部の process) だけ。失敗は INVALID_HANDLE_VALUE で返る
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut procs: Vec<(u32, u32, String)> = Vec::new();
+    let mut e = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..PROCESSENTRY32W::default()
+    };
+    // SAFETY: snap は開いた写し、e は dwSize を埋めた構造体で、呼び出しの間生きている
+    let mut more = unsafe { Process32FirstW(snap, &mut e) } != FALSE;
+    while more {
+        let len = e
+            .szExeFile
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(e.szExeFile.len());
+        procs.push((
+            e.th32ProcessID,
+            e.th32ParentProcessID,
+            String::from_utf16_lossy(&e.szExeFile[..len]),
+        ));
+        // SAFETY: 上と同じ
+        more = unsafe { Process32NextW(snap, &mut e) } != FALSE;
+    }
+    // SAFETY: 開いた写しを 1 回だけ閉じる
+    unsafe {
+        CloseHandle(snap);
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut todo = vec![(root, root_born)];
+    while let Some((parent, parent_born)) = todo.pop() {
+        for (pid, ppid, name) in &procs {
+            if *ppid != parent || seen.contains(pid) {
+                continue;
+            }
+            if let Some(b) = born_at(*pid).filter(|b| *b >= parent_born) {
+                seen.insert(*pid);
+                out.push(name.clone());
+                todo.push((*pid, b));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 生きている process の起きた時刻 (FILETIME の値。100 ナノ秒)。無い・開けない・終わっているなら None。
+fn born_at(pid: u32) -> Option<u64> {
+    // SAFETY: 引数は権限・継がない・pid だけ。失敗は null で返る
+    let h = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            FALSE,
+            pid,
+        )
+    };
+    if h.is_null() {
+        return None;
+    }
+    let mut created = FILETIME::default();
+    let mut exited = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: h は開いた process、4 つの FILETIME は呼び出しの間生きている
+    let ok =
+        unsafe { GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user) } != FALSE;
+    // SAFETY: 待たずに (0 ミリ秒) 終わったかだけを見る。生きていれば WAIT_TIMEOUT
+    let alive = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
+    // SAFETY: 開いた handle を 1 回だけ閉じる
+    unsafe {
+        CloseHandle(h);
+    }
+    (ok && alive)
+        .then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
 unsafe extern "system" fn swallow(ctrl_type: u32) -> BOOL {
     if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
         TRUE
@@ -652,5 +747,36 @@ mod tests {
     fn a_missing_file_is_an_error() {
         let t = TempDir::new("acl-missing");
         assert!(read_access(&t.path().join("nope")).is_err());
+    }
+
+    #[test]
+    fn descendants_are_children_and_grandchildren() {
+        // cmd (子) が ping (孫) を起こす。ping は止めるまで 1 秒ごとに打ち続ける
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "ping -n 60 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        let has = |names: &[String], want: &str| names.iter().any(|n| n.eq_ignore_ascii_case(want));
+        let mut names = Vec::new();
+        for _ in 0..100 {
+            names = descendant_names(std::process::id()).unwrap();
+            if has(&names, "cmd.exe") && has(&names, "ping.exe") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .output();
+        let _ = child.wait();
+        assert!(
+            has(&names, "cmd.exe") && has(&names, "ping.exe"),
+            "{names:?}"
+        );
+        // 終わった process (child はまだ handle を持っているので pid は使い回されない) は、子孫が無いのでなく誤り
+        assert_eq!(
+            descendant_names(child.id()).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
     }
 }

@@ -51,6 +51,12 @@ pub trait Runner {
     fn windows(&self) -> bool {
         cfg!(windows)
     }
+    /// このマシンの process `pid` の子孫の実行ファイル名 ([`pjp_core::process::descendant_names`]。Windows だけ。ほかの OS は
+    /// Unsupported)。送る前の守りが、Windows の手元の端末の前面 (根の pwsh) の下にエージェントがいるかを見る。テストの偽物は
+    /// 決めた名前を返す。
+    fn descendant_names(&self, pid: u32) -> std::io::Result<Vec<String>> {
+        pjp_core::process::descendant_names(pid)
+    }
 }
 
 /// 128 bit の乱数 (std の `RandomState` の鍵は OS の乱数で決まり、作るたびに進む。今の時刻も混ぜる)。暗号には使わない

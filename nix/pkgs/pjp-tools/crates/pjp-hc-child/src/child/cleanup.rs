@@ -242,7 +242,7 @@ pub fn cleanup(
     // 解説動画の印: 作りかけ (⏳) は、子の Claude が動いている (か分からない) 間は片付けない。見ていない (✅) は移す先を決める
     let videos = term.as_ref().map(video::videos_of).unwrap_or_default();
     let making = names_of(&videos, State::Making);
-    let still_making = !making.is_empty() && term.as_ref().is_some_and(may_be_running);
+    let still_making = !making.is_empty() && term.as_ref().is_some_and(|t| may_be_running(r, t));
     if still_making && !force {
         problems.push(format!(
             "子 {} は解説動画を作っている ({making})。作り終えるのを待つ。止まっているなら子に pjp mark video stop を打たせるか、--force で片付ける (作りかけの印は捨てる)",
@@ -560,8 +560,8 @@ pub fn cleanup(
 
 /// 子の端末で Claude が動いているかもしれないか (動いている・見分けられない)。終わった・shell に替わった端末の作りかけの
 /// 動画の印は、作るのがもう止まっている。
-pub(super) fn may_be_running(term: &Value) -> bool {
-    matches!(agent_of(term), Agent::Running | Agent::Unknown(_))
+pub(super) fn may_be_running(r: &dyn Runner, term: &Value) -> bool {
+    matches!(agent_of(r, term), Agent::Running | Agent::Unknown(_))
 }
 
 /// その状態の動画の印を 1 行に (`🎬⏳:TKT-n 短尺 x・🎬⏳:…`)。無ければ空。

@@ -32,6 +32,8 @@ windows-sys = { version = "0.61.2", features = [
     # 秘密のファイルの DACL を本人だけにする・読む (pjp_core::fs の set_owner_only・access_of)
     "Win32_Security_Authorization",
     "Win32_System_Console",
+    # プロセスの写し (pjp_core::process::descendant_names。hc の端末の前面の子孫に、エージェントがいるか)
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
