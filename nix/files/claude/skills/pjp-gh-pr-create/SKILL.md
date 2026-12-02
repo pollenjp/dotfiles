@@ -5,7 +5,7 @@ description: >-
   確かめる手順 (ユーザーの既定)。gh pr create (gh pr new) を打つ前、gh api で PR を作るとき
   (POST /repos/OWNER/REPO/pulls)、「PR を出して」「PR にして」「push して PR まで」と頼まれたときに使う。
   ほかの skill や command (superpowers の finishing-a-development-branch・commit-push-pr など) の手順の途中で
-  PR を作るとき、herdr の子や subagent として PR を出すとき、draft の PR を作るときも、作る前に読む
+  PR を作るとき、hc の子や subagent として PR を出すとき、draft の PR を作るときも、作る前に読む
 ---
 
 # pjp-gh-pr-create

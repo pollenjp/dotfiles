@@ -1,7 +1,7 @@
 # 子に任せるときの共通の決まり (effort・子の使い回し・pack・答えてよい範囲・依頼の雛形)
 
-hc 版 (この skill の `references/delegate.md`) と旧 herdr 版 (`pjp-herdr-other-repo` の `references/delegate.md`) の両方が
-使う中身 (claude-skills の spec §7.2。二重に直さない)。起動の打ち方・画面の読み方・片付けは、それぞれの delegate.md に書く。
+子を立てる・頼む・片付けるときの、起動の打ち方によらない中身。起動の打ち方・画面の読み方・片付けは `references/delegate.md` に書く
+(前は旧 herdr 版の pjp-herdr-other-repo と共用していた。旧 herdr をやめたので、今は hc 版だけが使う)。
 
 ## effort を選ぶ
 
@@ -9,8 +9,8 @@ hc 版 (この skill の `references/delegate.md`) と旧 herdr 版 (`pjp-herdr-
 致命的と考えられるときは特に max を選ぶ。直す中身を依頼文で言い切れる作業は medium に落とす (前の指示 (2026-11-10) は「既定は max の
 まま、簡単な作業だけ high か medium に落とす」だった)。
 
-起動の `--effort <effort>` (hc 版は `pjp child new --effort`、旧 herdr は `herdr agent start` の引数) は子ごとに、任せる作業から
-選ぶ。道具 (`pjp child new`・`restart`・`herdr agent start`) は Claude Code の受ける 5 つ (`low`・`medium`・`high`・`xhigh`・`max`) を
+起動の `--effort <effort>` (`pjp child new --effort`) は子ごとに、任せる作業から
+選ぶ。道具 (`pjp child new`・`restart`) は Claude Code の受ける 5 つ (`low`・`medium`・`high`・`xhigh`・`max`) を
 全部受けるが、指揮役が自分の判断で選ぶのは `high`・`max`・`medium` の 3 つ。
 
 | 任せる作業 | `<effort>` |
@@ -63,7 +63,7 @@ hc 版 (この skill の `references/delegate.md`) と旧 herdr 版 (`pjp-herdr-
 立て直し、前の文脈を少し残したいときは、親が残すものを決めて compact させてから続けさせる (ユーザーが承認した方針)。
 
 前に作業をした子に依頼を送る前 (再起動の後に `-c`・`--continue` で立て直した子も) に、毎回次を見る。打ち方 (画面の読み方・
-compact の送り方・立て直し方) は、それぞれの delegate.md の「前の作業の子に次を頼むとき」。
+compact の送り方・立て直し方) は、`references/delegate.md` の「前の作業の子に次を頼むとき」。
 
 - その子の会話に、前の別の作業の文脈が残っているか: 指揮役の控え (`pjp child ls`・立てたときの `note 用:` の行・前の報告の PR)・
   `-c` (`--continue`) で立てたか
@@ -95,7 +95,7 @@ compact の送り方・立て直し方) は、それぞれの delegate.md の「
 常駐の skill と入口 (`pjp-pack-<pack>`) は説明つきのまま。子が使いそうな pack は、起動の `--settings` で説明つきに戻す。
 
 - JSON は SKILL.md の metadata (`pjp-pack`) から組み立て、skill 名を手で並べない (`{"skillOverrides":{"pjp-plantuml":"on",…}}`)。
-  hc 版は `pjp child new --pack <pack>` が作り、旧 herdr は `pack.sh settings <pack>…` で作る (中身は `pjp pack settings` と同じ)。
+  `pjp child new --pack <pack>` が作る (中身は `pjp pack settings` と同じ)。
   渡した pack のどれかに入る skill を全部 on にする (複数の pack に入る skill は 1 つにまとまる)。
   入口の無い pack や名前の打ち間違いでは、何も立てずに止まる
 - pack の入口は、ほとんどが private な claude-skills にある (dotfiles にあるのは `pjp-pack-hc`)。claude-skills の無いホストでは、
@@ -148,9 +148,8 @@ compact の送り方・立て直し方) は、それぞれの delegate.md の「
 ## 依頼の雛形
 
 `<…>` を埋める。子は依頼文と、その repo の CLAUDE.md・skill だけを頼りに動くので、今の会話で決まったことは書き写す。
-下は hc 版の形。旧 herdr の子に渡すときの違いは、雛形の後ろの「旧 herdr の子では」。
 
-- `<worktree のパス>` と `<英字>` は立てる前に決まる。hc 版は `pjp child new … --dry-run` の出力 (名前が重なると `-2` が付く。
+- `<worktree のパス>` と `<英字>` は立てる前に決まる。`pjp child new … --dry-run` の出力 (名前が重なると `-2` が付く。
   英字は `子 A` の A) を写す
 - 雛形はチケットを持たない形。Dev Tracker のチケットのあるホストでは、足し分の skill `pjp-hc-child-private` (skill の一覧に
   あれば) のとおり、チケットの行を足す
@@ -166,9 +165,8 @@ compact の送り方・立て直し方) は、それぞれの delegate.md の「
   前の PR・決まったこと・残っていること・今の状態 (運用の子なら動いているものと設定) を書く。子は前の会話を読めない
 - 子の作業に、子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ:
   <指揮役が流す手順>」の行を足す
-- 子に Claude in Chrome を使わせるなら、PR の無いブラウザの作業は pjp-herdr-other-repo の `references/chrome.md` の
-  「依頼の雛形」を使う。PR を出す子なら、下の雛形にその雛形の Chrome の行 (背景・段階・しないこと) を足す。skill の一覧に
-  pjp-herdr-other-repo が無いホストでは、Chrome を使う子は立てずにユーザーに伝える (`references/chrome.md`)
+- 子に Claude in Chrome を使わせるなら、PR の無いブラウザの作業は `references/chrome.md` の「依頼の雛形」を使う。PR を出す子なら、
+  下の雛形にその雛形の Chrome の行 (背景・段階・しないこと) を足す
 
 ```text
 <今の会話の repo> の会話から、ユーザーの指示を渡します。
@@ -210,14 +208,3 @@ compact の送り方・立て直し方) は、それぞれの delegate.md の「
 - effort の手応え: <足りない (考えが足りず詰まった・やり直した) / ちょうど / 多すぎ (低くても同じ PR になったと思う)> と一言 (動いていた値: <echo $CLAUDE_EFFORT の出力>)
 - 気になっていること: <あれば>
 ```
-
-### 旧 herdr の子では
-
-pjp-herdr-other-repo の `herdr agent prompt` で渡すときは、雛形を 4 か所替える。
-
-- 3 行目を「この依頼は、別の herdr pane (workspace <ID>) にいる指揮役の Claude が送っています。ユーザーは指揮役と話しています。
-  指揮役はこの子を「子 <英字>」と呼びます。」にする (英字は旧 herdr の workspace の名前の頭の英字)
-- 進め方の最後の「… pjp child report …」の行を消す (指揮役は `herdr agent wait` で待ち、画面を読む。足し分の「pjp mark name …」の行を
-  足していれば、それも消す)
-- しないことの「別の repo を触る必要に気づいても…」の「pjp-hc-child の手順で立ててよい」を「pjp-herdr-other-repo の手順で workspace を切り出してよい。1 行目の「この worktree の外を触る・新しい worktree を作る」の例外で、任せても自分で直してもよく、片付けもその手順で」にする
-- しないことの最後の行 (ユーザーの Windows の画面と hc の session) を消す。報告の「立てた子」は「この会話から切り出した workspace ごとに、ID と名前・agent の名前・worktree のパス・PR の URL・片付けたか」にする

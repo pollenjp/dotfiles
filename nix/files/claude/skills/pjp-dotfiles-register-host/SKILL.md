@@ -3,7 +3,7 @@ name: pjp-dotfiles-register-host
 description: この PC (Linux / macOS / WSL) の home-manager のホストを、dotfiles-private の nix/hosts/<user>@<hostname>.nix に
   登録するとき・登録した値を直すとき (設定グループ (group) を変える・道具の switch を足す・外すときも) に使う。「この PC を
   dotfiles-private に登録して」「--host を付け忘れる」「PC ごとに ~/dotfiles/flake.nix を切り替えるのが面倒」「ホストの値を private に
-  置きたい」「この PC に Claude Code (や herdr・ntn など) を足して」「この PC のグループを minimum (か all) にして」と言われたとき、setup が「dotfiles-private に、この PC の
+  置きたい」「この PC に Claude Code (や herdr-core・ntn など) を足して」「この PC のグループを minimum (か all) にして」と言われたとき、setup が「dotfiles-private に、この PC の
   ホスト … があります」「この PC は dotfiles-private に … として登録されていますが」「dotfiles-private のこの PC のホストの要約
   (docs/hosts/nix/<ホスト>.md と HTML 版) が今の設定と違います / がありません」と知らせたとき、ホストの要約 (dotfiles-private の
   docs/hosts/ の md と図の HTML 版。win/hosts/ の Windows のホストの分も) を出し直すとき、登録の PR が merge されて ~/dotfiles/flake.nix を
@@ -81,7 +81,7 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 | 手順 | する会話 |
 | --- | --- |
 | 1 調べる・2 下書きと確認 | その PC の会話 (今の世代とローカル flake はその PC にしか無い。読むだけ) |
-| 3 書く・4 比べる・5 PR | dotfiles-private の worktree の会話。今の会話が集約ハブ (`~/h`) や別の repo なら、pjp-herdr-other-repo の手順で dotfiles-private の子に、確かめた下書きと元にしたホストを渡して任せる |
+| 3 書く・4 比べる・5 PR | dotfiles-private の worktree の会話。今の会話が集約ハブ (`~/h`) や別の repo なら、pjp-hc-child の手順で dotfiles-private の子に、確かめた下書きと元にしたホストを渡して任せる |
 | 6 merge のあとのローカル flake | その PC の会話 (repo の外のユーザーのファイル) |
 
 ## 前提
@@ -169,7 +169,7 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 
 | 値 | 足すとき |
 | --- | --- |
-| `group = "minimum";` と、使う道具の行 | グループは道具の集合 (dotfiles の ADR 109)。どの PC も `"minimum"` にして、使う道具を 1 つずつ聞いて足す: `claude.enable`・`claude.privateSkills.enable` (Dev Tracker・`~/h` に要る)・`modules` の `dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`・`dotfiles.herdrCore.enable` (Linux)・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`、win/ を配る PC は `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`ntn.enable` など (個人の開発用の PC なら、本体の `nix/README.md`「前のグループから移す」の personal の行が目安)。道具を全部入れてよい PC だけ `"all"`。dotfiles-private を読めない PC は登録しない (`~/dotfiles/flake.nix` の `tmp`)。本体の `nix/README.md`「設定グループ」・`nix/groups.md` |
+| `group = "minimum";` と、使う道具の行 | グループは道具の集合 (dotfiles の ADR 109)。どの PC も `"minimum"` にして、使う道具を 1 つずつ聞いて足す: `claude.enable`・`claude.privateSkills.enable` (Dev Tracker に要る)・`modules` の `dotfiles.herdrCore.enable` (Linux)・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`、win/ を配る PC は `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`ntn.enable` など (個人の開発用の PC なら、本体の `nix/README.md`「前のグループから移す」の personal の行が目安)。道具を全部入れてよい PC だけ `"all"`。dotfiles-private を読めない PC は登録しない (`~/dotfiles/flake.nix` の `tmp`)。本体の `nix/README.md`「設定グループ」・`nix/groups.md` |
 | `wsl = { enable = true; windowsUserName = "<inspect の値>"; };` | WSL の PC (inspect の「WSL: はい」)。Windows のユーザー名は inspect が出す |
 | `wsl.windowsFiles.enable = true;`・`wsl.exeExecTrace.enable = true;` | WSL の PC で、win/ を Windows へ配る・.exe の起動を記録する (ADR 010・012。exeExecTrace は setup が sudo を呼ぶ) か聞く。Windows の受け持ちを runner に切り替えた PC (dotfiles-private の `win/hosts/*.toml` で `[runner] enable = true`) は `wsl.windowsFiles.enable = false` のままにし、Windows の道具の switch (`wsl.windowsFiles.*`) は書かない (本体の `win/README.md`「受け持ちを runner に切り替える」) |
 | `wsl.mtuGuard.enable = true;` | WSL の PC で、VPN をつないでいる間に小さい通信は通るのに大きな送信 (Claude Code の API など) だけが止まる (PMTU ブラックホール) か聞く。eth0 の MTU を上限 (`wsl.mtuGuard.maxMtu`。既定 1350) まで下げ続ける。setup が sudo を呼ぶ |
@@ -184,7 +184,7 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 
 初期用のホスト `initial` (`setup-local-flake.sh --initial` が書く。dotfiles の `nix/README.md`「新しい WSL の PC」) は、SSH 鍵も gh の
 ログインもまだの段で Windows のアプリを入れるための踏み台で、値は `username`・`system`・`group = "minimum"`・`wsl.enable`・
-`wsl.windowsUserName`・`wsl.windowsFiles.enable` と、minimum に足す道具 (Claude Code 一式・claude-skills・herdr・`~/h`・herdr-core・cc-pages・
+`wsl.windowsUserName`・`wsl.windowsFiles.enable` と、minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・
 ntn・git の名前とメール・Windows の Claude Code・herdr・ntn・claude アカウント・Claude Desktop) だけ。下書きにはこれらが出るので、要らない道具の
 行を外し、残りを上の「型を元にする登録」の表から足す (`wsl.exeExecTrace`・`wsl.mtuGuard`・`onePassword`・Dev Tracker・Notion の宛先)。この段では 1Password の SSH agent を有効にしてあるはずなので、
 `onePassword.enable = true;` を推奨に挙げる。足した分だけ compare は 1 になる (それで正しい)。
@@ -192,7 +192,7 @@ ntn・git の名前とメール・Windows の Claude Code・herdr・ntn・claude
 ### 3. dotfiles-private に書く (dotfiles-private の worktree)
 
 - setup が取る clone の main では branch を切らない・書かない (bootstrap-dotfiles-private は、未コミットの変更や upstream の無い branch では
-  取得を飛ばす)。pjp-herdr-other-repo の herdr の worktree か、herdr を使わない会話なら
+  取得を飛ばす)。pjp-hc-child の子の worktree か、子を立てない会話なら
   `git -C <clone> worktree add <場所> -b <branch> origin/main`
 - 確かめた下書きを `nix/hosts/<名前>.nix` に置く (頭のコメントは残す。merge のあと、元にしたホストをそこから引く)。README も確かめた形で
 - **要約を出し直す**: 本体を dotfiles の origin/main にそろえて `summaries` を流す。本体の checkout が origin/main より古いと、ほかの
@@ -363,7 +363,7 @@ pjp-dotfiles-local-flake-migrate の「確認の形」に、次を足す。
   ADR 030 (`nix/shared/`)・ADR 031 (登録の compare と draft の shared/ の扱い)・ADR 057 (設定グループとホストの要約)・ADR 109 (グループを道具の集合に)・
   ADR 093 (要約を `docs/hosts/` の図の HTML にする)
 - pjp-dotfiles-local-flake-migrate — 手順 6 の、ローカル flake を今の雛形へ移す側
-- pjp-herdr-other-repo — dotfiles-private の worktree を作る・子に任せる
+- pjp-hc-child — dotfiles-private の worktree を作る・子に任せる
 - pjp-dev-tracker — PR とチケットを結ぶ
 - pjp-machine-add-remove (claude-skills) — machine を足す・外す・作り直すときに一緒に直すものの表 (この skill はその 1 行)
 - dotfiles の `nix/README.md`「claude の token の置き場を宣言する」・dotfiles-private の ADR 112 (Notion の API キー)・ADR 123 (claude の token)

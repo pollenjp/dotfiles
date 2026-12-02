@@ -250,13 +250,13 @@ skill の script が環境変数を読み、それを「そのマシンで常に
 nixpkgs のパッケージが同梱している skill（`installAgentSkills` が
 `share/skills/<pname>/<skill>/` に入れるもの）は、このディレクトリへ写さない。
 `nix/home/modules/claude.nix` がパッケージの中を `~/.claude/skills/<skill>` へ直接張る。
-今は herdr だけ。
+今は無い（前は旧 herdr の TUI の herdr だけで、旧 herdr をやめたときに外した）。足すときは:
 
-- 本体（`home.packages`）と同じ derivation を指すので、skill の版は CLI の版と揃い、
-  `flake.lock` を上げれば一緒に上がる
+- 本体（`home.packages`）と同じ derivation を指し、skill の版を CLI の版と揃える
+  （`flake.lock` を上げれば一緒に上がる）
 - 名前は upstream のまま。`pjp-` は自作の印なので付けない
-- 張る元が無くても home-manager は切れた symlink を黙って作る。在ることは
-  `nix/tests/claude-herdr-skill.nix`（flake の checks）で確かめる
+- 張る元が無くても home-manager は切れた symlink を黙って作るので、在ることを
+  flake の checks で確かめる
 
 skill を同梱せず、CLI が手引きを出すだけのパッケージ（今は herdr-core の `hc --skill`）は、
 `nix/pkgs/<パッケージ>/` に置いた derivation が build の中でその手引きに frontmatter を足した `SKILL.md` を作り、
@@ -274,7 +274,7 @@ skill を同梱せず、CLI が手引きを出すだけのパッケージ（今�
 ├── manifest.json      <- Claude Code 管理
 ├── pdf/  docx/  ...   <- Claude Code 管理 (Anthropic 配信)
 ├── <自作>/            <- Nix 管理 (store への symlink)
-├── herdr/             <- Nix 管理 (herdr パッケージの中への symlink)
+├── hc/                <- Nix 管理 (hc --skill から build した dir への symlink)
 └── <private>/         <- claude-skills の作業クローンへの symlink
 ```
 
