@@ -139,7 +139,9 @@ dotfiles の ADR 109 で、設定グループは道具の集合 (`minimum`・`al
 - 手元の `tmp`・`initial` がこの 2 行を書いていれば、移すときに消す (雛形の側の削除なので、手で足した値として残さない)。
   `devTracker.inbox.enable` を書いていれば、それも消す
 - `dotfiles.herdr.hub.enable` は Linux の setup と home-manager が読まない (Windows の runner はホストの値の `[tools] herdrHub` を読む) ので、
-  消しても入るものは変わらない。compare は 0 のまま (やめた switch は何も入れていなかった)
+  消しても入るものは変わらない。ただし `group.json` の `herdrHub` は option の値を写すので、minimum のホストで `true` の行を消すと
+  `false` になり、compare は違い (1) を出す (違うのはその 1 字だけ。それで正しい)。`dotfiles.herdr.enable`・`devTracker.inbox.enable` の
+  行は今の本体では何も入れないので、消しても compare は変わらない
 
 ## 衝突の解き方
 

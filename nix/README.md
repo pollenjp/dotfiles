@@ -884,9 +884,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-notion-tokens.sh` | 55 | `bootstrap-local-env.sh`（50）が `~/.config/pjp/env` を置き、group と other の権限を外した後に、Notion の API キーの行と権限を見る（[後述](#notion-の-api-キーの種類を宣言する)）。同じ 55 は辞書順なので `bootstrap-pjp.sh` より先（どちらも相手を使わない） |
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）が `~/.claude/skills` へ張ったリンクを写す |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）が張った skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
-| `bootstrap-herdr-hub.sh` | 60 | `bootstrap-claude-skills.sh`（50）が張った skill `pjp-herdr-hub` の `hub-init.sh` を打つ（[後述](#herdr-の集約ハブ-h)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
-| `bootstrap-dev-tracker-inbox.sh` | 70 | `bootstrap-claude-skills.sh`（50）が claude-skills を進め、`bootstrap-herdr-hub.sh`（60）が `~/h` を作った後に、見回り役 `pjp-dev-tracker-inbox` を起こし直す（[後述](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 | `bootstrap-windows-files.sh` | 90 | 衝突で exit 1 しても、90 より前の bootstrap は済んでいる (setup は失敗した手順で止まるので、後ろの 91〜99 と wsl-mtu-guard・exe-exec-trace、最後の「残りの手作業」は、直して流し直すまで走らない) |
 | `bootstrap-windows-op-reason.sh` | 90 | `bootstrap-windows-files.sh` (同じ 90。辞書順でこちらが後) が置いた `Install-OpReason.ps1` で、Windows の op-reason (WSL の op の Windows の部品。自作の OSS) を固定した版に揃える (WSL の op の wrapper を入れ (`# tool: onePassword`)、win/ を配るマシンだけ。入っていなければ GitHub の Release から入れ、版がずれていれば入れ替える。WSL の実行ファイルと版が違うと op が断るため)。Windows の runner の手順 `op-reason` と同じ 90 で、ssh の設定 (91) より前 (runner は、SSH の中継を使うホストで、ここで起こした中継が答えるのを手順 `ssh-config` が見てから `IdentityAgent` を書く。WSL の setup は中継に触らない)。衝突で exit 1 しうる `bootstrap-windows-ssh-config.sh` (91)・`bootstrap-windows-google-ime.sh` (98) より前 |
@@ -1014,8 +1012,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
-| 6.7.1 | `./nix/scripts/bootstrap-herdr-hub.sh` | `bootstrap-herdr-hub` | herdr の集約ハブ `~/h` を作る・雛形との差を直す（claude-skills の `pjp-herdr-hub` が張られているマシンだけ。[後述](#herdr-の集約ハブ-h)） |
-| 6.7.2 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
+| 6.7.1 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
 | 6.8 | `./nix/scripts/bootstrap-windows-files.sh` | `bootstrap-windows-files` | repo 直下の `win/` を Windows 側へ配る（[後述](#windows-側のファイルを配る)） |
 | 6.8.1 | `./nix/scripts/bootstrap-windows-powertoys.sh` | `bootstrap-windows-powertoys` | PowerToys が入っていなければ winget で入れ、Keyboard Manager と自動起動がオフならオンにして起動し直し、配った割り当てを Keyboard Manager に読み直させる（[`win/README.md`](../win/README.md#keyboard-manager-と自動起動をオンにする)） |
 | 6.8.2 | `./nix/scripts/bootstrap-windows-fancyzones.sh` | `bootstrap-windows-fancyzones` | FancyZones の `settings.json` に、dotfiles が持つキー (Windows スナップのオーバーライドなど) だけを書き、カスタムレイアウトを uuid ごとに足し、横向きの既定を決まりの `default` にそろえ、テンプレートのままのディスプレイの組に解像度の決まりのレイアウトをあて、組の無い仮想デスクトップに組を作る。設定画面で変えたキーは戻し、PC のエディターで直したレイアウトと手であてたレイアウトは書き換えずに知らせる（[`win/README.md`](../win/README.md#fancyzones)） |
@@ -1070,9 +1067,9 @@ gh auth login --web -h github.com -p https -s workflow
 ```
 
 - `initial` に書くのは `username`・`system`・`group = "minimum"`・`wsl.enable`・`wsl.windowsUserName`・`wsl.windowsFiles.enable` と、
-  minimum に足す道具 (Claude Code 一式・claude-skills・herdr・集約ハブ・herdr-core・cc-pages・ntn・git の名前とメールと、Windows の
-  Claude Code・herdr・ntn・claude-personal と claude-work・Claude Desktop。設定グループの既定が personal だったときと同じ道具。
-  [前のグループから移す](#前のグループから移す)) と、Windows の OpenSSH を固定した版に入れ替える `wsl.windowsFiles.openssh.enable` (前はどのグループでも
+  minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・ntn・git の名前とメールと、Windows の
+  Claude Code・herdr・ntn・claude-personal と claude-work・Claude Desktop。設定グループの既定が personal だったときと同じ道具から、
+  旧 herdr の行 (`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`) を外したもの。[前のグループから移す](#前のグループから移す)・[旧 herdr をやめた](#旧-herdr-をやめた)) と、Windows の OpenSSH を固定した版に入れ替える `wsl.windowsFiles.openssh.enable` (前はどのグループでも
   入れていた。dotfiles-private に登録するホストは全部 on) だけ。1Password (鍵がまだ無い)・`exeExecTrace`・`mtuGuard`・Dev Tracker は、登録のときに足す
 - Windows のユーザー名は `private-host.sh windows-user` (`$env:USERNAME`) で引き、`/mnt/c/Users/<名前>` があるかを確かめる。
   ユーザーのフォルダの名前を変えた PC では、止まって候補を出すので、`--windows-user <フォルダの名前>` で渡す
@@ -1344,9 +1341,9 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
   - 前提のそろわない道具は、`all` のホストのファイルで `false` を書いて外す（親の道具を外したら、それに頼る道具も外す。下の「道具どうしの依存」）
 
 - 道具の switch の既定は「グループに入る && そのマシンで効く」。WSL だけの道具（`wsl.exeExecTrace.enable`・`wsl.mtuGuard.enable`）・`win/` を
-  配るマシンだけの道具（`wsl.windowsFiles.<道具>.enable`）・Linux だけの道具（`herdrCore.enable`・`t3Code.enable`・
-  `devTracker.inbox.enable`）などは、合わないマシンでは `all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、
-  今までどおり評価で止まるものもある）。道具ごとの効く条件は [`nix/groups.md`](./groups.md)
+  配るマシンだけの道具（`wsl.windowsFiles.<道具>.enable`）・Linux だけの道具（`herdrCore.enable`・`t3Code.enable`）などは、合わないマシンでは
+  `all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、今までどおり評価で止まるものもある）。道具ごとの効く条件は
+  [`nix/groups.md`](./groups.md)
 - `wsl.enable`・`wsl.windowsFiles.enable`・`wsl.windowsUserName` は道具でなくマシンの事実で、グループでは決めない（ホストが書く）
 - `linger.enable` は `herdrCore.enable` に従う（herdr-core を足せば付いてくる。[後述](#ログアウトしても止めない-linger)）
 - どれも option の既定（優先度 1500）なので、ホストのファイルは素の値でどの道具も足し引きできる（`mkForce` は要らない）
@@ -1354,13 +1351,12 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | 道具の switch | 止めるもの |
 | --- | --- |
 | `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude |
-| `dotfiles.herdr.enable` | herdr の包み・ssh 先の agent の固定名の仕組み（`~/.ssh/rc`・見張りの unit・`SetEnv PJP_SSH_CLIENT`）・`~/.config/herdr/config.toml`・abbr / alias の `h*`・Claude Code の herdr の skill |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
 | `wsl.windowsFiles.claudeCode.enable`・`wsl.windowsFiles.herdr.enable` | Windows の Claude Code・herdr と herdr-app（`windowsFiles.enable` のマシンだけで効く） |
 | `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
-| `dotfiles.herdr.hub.enable` | setup の bootstrap-herdr-hub（`~/h`） |
+| `dotfiles.herdr.hub.enable` | Linux では何も止めない（読むのは Windows の runner だけ。ホストの値の `[tools] herdrHub` で、herdr-app のハブ `%USERPROFILE%\h`。[`win/README.md`](../win/README.md#claude-skills-と-windows-のハブ-w0-2)・[旧 herdr をやめた](#旧-herdr-をやめた)） |
 | `dotfiles.ntn.enable` | ntn の package と `ntn.json`・setup の bootstrap-ntn・bootstrap-path-shadow |
 | `wsl.windowsFiles.ntn.enable` | Windows の ntn |
 | `dotfiles.codex.enable` | Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の `codex`) の package |
@@ -1386,7 +1382,7 @@ mkHome {
   notion.profile = "work";
   modules = [
     {
-      dotfiles.herdr.enable = true;
+      dotfiles.herdrCore.enable = true;
       dotfiles.ntn.enable = true;
       dotfiles.git.identity.enable = true;  # 個人の名前とメールで commit する PC なら
     }
@@ -1398,7 +1394,7 @@ tmp = dotfiles.lib.mkHome {
   username = "alice";
   system = "x86_64-linux";
   group = "minimum";
-  claude.enable = true;   # Claude Code の利用の許可が出たら (claude-skills・cc-pages・herdr は入らない)
+  claude.enable = true;   # Claude Code の利用の許可が出たら (claude-skills・cc-pages・herdr-core は入らない)
   modules = [
     {
       # minimum では git の名前とメールが入らない。そこで使うものを書く
@@ -1414,15 +1410,14 @@ tmp = dotfiles.lib.mkHome {
 - **git の名前とメールを足さない PC は、使うものを書く。** 書かなければ git は commit の前に「Please tell me who you are」で止まる（個人の名前で
   commit してしまうことは無い）
 - **道具どうしの依存は評価で止まる。** `dotfiles.privateSkills.enable` は `claude.enable`・`agy.enable`・`codex.enable` のいずれかが、`dotfiles.devTracker.enable` は
-  `dotfiles.privateSkills.enable` が、`dotfiles.herdr.hub.enable` は `dotfiles.herdr.enable` と `dotfiles.privateSkills.enable` が要る
-  （`minimum` のホストで道具を 1 つずつ足すときの、足し忘れに気づくため）。`all` で親の道具を `false` にしたら、それに頼る道具にも
-  `false` を書く（止まったときの文が、どれを書くかを出す）
+  `dotfiles.privateSkills.enable` が要る（`minimum` のホストで道具を 1 つずつ足すときの、足し忘れに気づくため）。`all` で親の道具を
+  `false` にしたら、それに頼る道具にも `false` を書く（止まったときの文が、どれを書くかを出す）
 - **setup もグループに従う。** home-manager が on/off を `~/.local/state/dotfiles/group.json`（version 2。`group` と `tools`）に置き、setup は
   bootstrap-*.sh の冒頭の `# tool: <key> (<option>)` の道具が off のホストで、その手順を流さずに飛ばす（結果に `↷ … (このホストでは off)`）。
   `group.json` が無い前の世代は今までどおり全部流す。実行の頭には、対象ホストのグループを 1 行出す（`グループ: minimum (ホストで選んだ)`。
   選んでいなければ「選んでいない。既定」と、下の「前のグループから移す」の場所をもう 1 行）
 - **off にしても、前に入れたものは消さない。** setup が見なくなるだけ（mise の claude は外すコマンドを 1 行出す。clone した repo・
-  `~/bin/cc-pages`・`~/h`・Windows のアプリは残る。消し方はそれぞれの節）
+  `~/bin/cc-pages`・Windows のアプリは残る。消し方はそれぞれの節）
 - dotfiles-private を読めない PC は今までどおり `~/dotfiles/flake.nix` の `tmp` に置く。雛形の tmp の例（コメント）に、グループの選び方と
   道具の行が入っている
 - CI は `minimum` の作り物のホスト（`nix/lib/group-examples.nix`）を build し、`minimum` に入らない道具のものが無いことと、入る package・
@@ -1442,8 +1437,8 @@ tmp = dotfiles.lib.mkHome {
 
 | 前 | 足す行 |
 | --- | --- |
-| `personal`（前の既定。グループを書かなかったホストも） | `claude.enable`・`privateSkills.enable`・`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`・`dotfiles.herdrCore.enable`（Linux だけ）・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`claudeAccounts.enable`・`claudeDesktop.enable`・`ntn.enable` も |
-| `company` | `claude.enable`・`dotfiles.herdr.enable`・`dotfiles.herdrCore.enable`（Linux だけ）と、ホストで足していた道具。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable` も |
+| `personal`（前の既定。グループを書かなかったホストも） | `claude.enable`・`privateSkills.enable`・`dotfiles.herdrCore.enable`（Linux だけ）・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`claudeAccounts.enable`・`claudeDesktop.enable`・`ntn.enable` も |
+| `company` | `claude.enable`・`dotfiles.herdrCore.enable`（Linux だけ）と、ホストで足していた道具。`win/` を配るマシンは `wsl.windowsFiles.claudeCode.enable`・`herdr.enable` も |
 | `client` | ホストで足していた道具だけ |
 
 - どれも `true` にする行（`dotfiles.<…>` の行は `modules` に、`claude.<…>`・`wsl.<…>` は mkHome の引数の組にも書ける）。`linger` は
@@ -1629,8 +1624,11 @@ $m apply "$w"                # flake.nix.bak-<日時> と flake.lock.bak-<日時
 ```
 
 - 先に本体を新しくしておく（新しい雛形の option が旧い本体に無いと、評価が止まる）
+- 旧 herdr をやめた版（雛形の `tmp` の例と `--initial` の `initial` から `dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable` の行を外した）へ
+  移すとき: 手元の `tmp`・`initial` にこの行があれば消す（`dotfiles.herdr.enable` を残すと、switch のたびに「はやめました」の警告が出る）。
+  わけと、ほかに消えるものは[旧 herdr をやめた](#旧-herdr-をやめた)
 - 設定グループの既定が `personal` から `minimum` に替わった版（[ADR 109](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/109_host_groups_minimum_all_20261126T113247JST/README.md)。
-  雛形の版の印 `4f170c76`）へ移すとき: グループを書いていない手元の `tmp` は、本体を新しくした時点で `minimum` に縮む（Claude Code・herdr などが
+  雛形の版の印 `4f170c76`）へ移すとき: グループを書いていない手元の `tmp` は、本体を新しくした時点で `minimum` に縮む（Claude Code・herdr-core などが
   世代から外れる）。compare は旧い flake と移した flake を同じ本体で比べるので、この縮みは違いに出ない。今の道具を保つには、`tmp` に
   `group = "minimum";` と前の既定の道具の行を書く（雛形の `tmp` の例と同じ行。[前のグループから移す](#前のグループから移す)）。
   `group = "personal"`・`"company"`・`"client"` を書いた `tmp` は評価が止まるので、同じく書き直す。前の版の `--initial` が書いた `initial`
@@ -1709,7 +1707,7 @@ dotfiles-private/
 
 中身は[登録簿](#マシン登録簿-hostsdefaultnix)の 1 エントリと同じ形で、`mkHome` を受け取って呼ぶ関数にする。その PC の値は全部
 このファイルに書く（`group`・`claude.*`・`wsl.*`・`onePassword.*` は `mkHome` の引数、ほかの `dotfiles.*` は `modules`。前の雛形の
-`local` に書いていた値も）。グループは `group = "minimum";` にし、使う道具を 1 つずつ足す（Claude Code・claude-skills・Dev Tracker・herdr
+`local` に書いていた値も）。グループは `group = "minimum";` にし、使う道具を 1 つずつ足す（Claude Code・claude-skills・Dev Tracker・herdr-core
 など。[設定グループ](#設定グループ)）。
 
 ```nix
@@ -1877,7 +1875,6 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | --- | --- |
 | `~/.config/starship.toml` | `nix/files/starship.toml` (Windows へも `win/manifest.toml` の `base = "nix"` で `%USERPROFILE%\.config\starship.toml` に配る。Windows の starship 本体と `$PROFILE` の init の 1 行は Windows の runner が入れる。[`win/README.md`「starship」](../win/README.md#starship)) |
 | `~/.config/zellij/config.kdl` | `nix/files/zellij/config.kdl` |
-| `~/.config/herdr/config.toml` | `nix/files/herdr/config.toml` |
 | `~/.config/nvim/init.vim` | `nix/files/nvim/init.vim` |
 | `~/.config/tmux/interactive_shell.tmux.conf` | `nix/files/tmux/interactive_shell.tmux.conf` |
 | `~/.tmux.conf` | `nix/files/tmux/home.tmux.conf` |
@@ -1885,9 +1882,8 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.vimrc` | `nix/files/vim/vimrc` |
 | `~/.vim/{common,clipboard}.vim` | `nix/files/vim/` |
 | `~/.config/git/config` | `nix/home/modules/git.nix` (生成。どの OS でも同じにする値は `git.toml`。[後述](#git-について)) |
-| `~/.ssh/config` | `nix/home/modules/ssh.nix` (生成。Include の骨組みと、このマシンを名乗る `SetEnv PJP_SSH_CLIENT`) |
-| `~/.ssh/rc` | `nix/home/modules/agent-link.nix` (生成。接続を記録する `pjp-agent-link rc` を呼ぶ。[後述](#forward-された-agent-を固定名で見せる)) |
 | `~/.config/git/ignore` | 同上 (`programs.git.ignores`。中身は `git.toml` の `ignores`) |
+| `~/.ssh/config` | `nix/home/modules/ssh.nix` (生成。Include の骨組みだけ。[後述](#ssh-について)) |
 | `~/.config/direnv/direnv.toml`・`~/.config/direnv/lib/hm-nix-direnv.sh` | `nix/home/modules/direnv.nix` (生成。lib は nix-direnv の direnvrc。[後述](#direnv)) |
 | `~/.config/uv/uv.toml` | `nix/home/modules/python.nix` (生成。`programs.uv` の settings。uv 本体は入れない。[後述](#python3-と-uv)) |
 | `~/.local/bin/ssh` | `nix/files/bin/ssh-wsl.sh` (WSL + 1Password のマシンだけ。SSH の中継を使うマシン (`dotfiles.opReason.sshRelay.enable`) は `nix/files/bin/ssh-wsl-op-reason.sh`。[後述](#wsl-では-ssh-自体を-windows-側に差し替える)) |
@@ -1908,17 +1904,14 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
-| `herdr`・`pjp-agent-link`・`ssh-agent-link` (PATH) | `nix/pkgs/pjp-agent-link/` (全ホスト。herdr は固定名を渡す実行ファイルで包んだもの。[後述](#forward-された-agent-を固定名で見せる)) |
-| `~/.local/share/dotfiles/systemd/dotfiles-exe-exec-trace.service` | `nix/home/modules/exe-exec-trace.nix` (生成。`/etc` へは setup の手順が入れる。同上) |
+| `~/.local/share/dotfiles/systemd/dotfiles-exe-exec-trace.service` | `nix/home/modules/exe-exec-trace.nix` (生成。`/etc` へは setup の手順が入れる。[後述](#wsl-の-exe-の起動を常時記録する)) |
 | `~/.local/share/dotfiles/systemd/dotfiles-wsl-mtu-guard.service` | `nix/home/modules/wsl-mtu-guard.nix` (生成。`wsl.mtuGuard.enable` のマシンだけ。`/etc` へは setup の手順が入れる。[後述](#wsl-の-eth0-の-mtu-を上限まで下げ続ける)) |
 | `~/.config/systemd/user/{nix-gc,mise-prune}.{service,timer}` | `nix/home/modules/cleanup.nix` (生成。`dotfiles.cleanup.enable` のマシンだけ。[前述](#使わなくなったデータの定期削除)) |
 | `~/.local/state/dotfiles/mise-release-age.json` | `nix/home/modules/mise-release-age.nix` (生成。`dotfiles.mise.*` の値。`bootstrap-mise.sh` が読んで `~/.config/mise/config.toml` に書く。[後述](#遅延-minimum_release_age-を期間付きで緩める)) |
 | `~/.local/state/dotfiles/cursor-agent.json` | `nix/home/modules/cursor-agent.nix` (生成。`dotfiles.cursorAgent.enable` の値。`bootstrap-mise.sh` が読み、on なら `~/.config/mise/conf.d/dotfiles-cursor-agent.toml` に版を指した宣言を書く。宣言は home-manager の管理ではない。[後述](#cursor-agent-も-mise-に置いている理由)) |
 | `~/.local/state/dotfiles/ntn.json` | `nix/home/modules/ntn.nix` (生成。`dotfiles.ntn.keyring` の値。`bootstrap-ntn.sh` が読んで ntn の `config.json` の `keyring` に書く。[後述](#ntn-notion-cli-の-token-をファイルに置く-keyring)) |
-| `~/.config/systemd/user/pjp-agent-link-watch.{path,service}` | `nix/home/modules/agent-link.nix` (生成。Linux だけ。[後述](#forward-された-agent-を固定名で見せる)) |
 | `~/.config/systemd/user/cc-pages.service` | `nix/home/modules/cc-pages.nix` (生成。バイナリの `~/bin/cc-pages` は `bootstrap-cc-pages.sh` が置く。[後述](#長い応答を読む-web-ビューア-cc-pages)) |
 | `~/.config/cc-pages/config.toml` | 同上 (生成。`dotfiles.ccPages.port` を選んだマシンだけ。[後述](#待ち受けの-port-を変える)) |
-| `~/.config/systemd/user/pjp-dev-tracker-inbox.service` | `nix/home/modules/dev-tracker-inbox.nix` (生成。`dotfiles.devTracker.inbox.enable` のマシンだけ。本体の `ticket.sh` は agent-skills-private にある。[後述](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)) |
 | `~/.config/systemd/user/t3code.service`・`~/.local/bin/t3` | `nix/home/modules/t3-code.nix` (生成。t3 が書くものと同じ中身。`dotfiles.t3Code.enable` のマシンだけ。[後述](#t3-code)) |
 
 複製時に `~/dotfiles/...` への参照を書き換えている（store 管理では解決できないため）。
@@ -1963,7 +1956,6 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 ./nix/scripts/bootstrap-windows-files.sh --dry-run  # 判定だけ見る
 ./nix/scripts/bootstrap-windows-files.sh --check    # manifest の検証だけ（CI の lint でも走る）
 ./nix/scripts/bootstrap-windows-powershell-profile.sh  # $PROFILE に読み込みの 1 行を足す部分だけ
-./nix/scripts/check-herdr-keys.sh                    # herdr のキーバインドと [ui]（sidebar の幅と行・toast）が WSL と Windows で同じか（CI の lint でも走る）
 ./nix/scripts/check-winget-version.sh herdr         # winget で固定した版が winget の最新か（名前は openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
 ./nix/scripts/bootstrap-windows-herdr-app.sh        # herdr-app と herdr-core を固定した版とフィードに揃える部分だけ（--apply は確かめずに揃える）
 ./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（CI の herdr-app-installers が週 1 回流す。gh のログインが要る）
@@ -2123,8 +2115,8 @@ pollenjp-sub の includeIf の条件（`gitdir:~/workdir/github.com/pollenjp-sub
 **WSL でないマシンでは、`ssh-keygen` が `SSH_AUTH_SOCK` のエージェントで署名する**
 （[ADR 022](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/022_one_password_outside_wsl_20261018T105655JST/README.md)）。ssh と同じ経路なので、
 手元ではそのマシンの 1Password（`SSH_AUTH_SOCK` を `~/.1password/agent.sock` へ向けるのは system の側。
-NixOS の laptop は nixos-config の ADR 009）、ssh 先では転送されてきたエージェント、herdr の pane では
-固定名の指す先の、同じ "Signing" の鍵で署名する。ラッパーは置かない。
+NixOS の laptop は nixos-config の ADR 009）、ssh 先では転送されてきたエージェントの、同じ "Signing" の鍵で署名する。
+ラッパーは置かない。
 
 署名が入るのは `onePassword.enable = true` のマシンだけ（公開の登録簿の型には入らない。dotfiles-private に登録したファイルか、
 `~/dotfiles/flake.nix` に足したホストで書く）。dotfiles-private に登録した PC は `--host` を付けない（setup が登録したホストを選び、署名を
@@ -2157,7 +2149,7 @@ gh の資格情報（HTTPS）で通す。[Claude のセッションだけ git �
 `pjp-pr-diff`（fish の abbr と bash の alias は `gdp`）は、PR 全体の変更ファイルを fzf で選び、
 選んだファイルだけの `git diff` を出す（実体は `nix/pkgs/pjp-pr-diff/`。全ホストの PATH に入る）。
 Claude に PR を作らせた後、確かめるファイルを絞って読むためのもの。PR の branch の checkout
-（herdr の worktree など）の中で打つ。選んでいる間は、カーソルの行のファイルの差分をプレビューに
+（`~/.herdr/worktrees/` の子の worktree など）の中で打つ。選んでいる間は、カーソルの行のファイルの差分をプレビューに
 出す（端末の 60% の幅で 100 桁が取れれば右、取れなければ下）。
 
 | 操作 | すること |
@@ -2247,7 +2239,7 @@ gfp-base                  # true のマシンで 1 回だけ ssh で通す
 #### setup の取得も gh で先に試す
 
 `dotfiles.agents.gitViaGh.enable` のマシンでは、`setup` が GitHub から取るところも `git gh` を先に試す（TKT-221）。
-ssh を張り直したあとの herdr の中のように `SSH_AUTH_SOCK` が消えた socket を指していても、gh が使えれば
+ssh を張り直したあとの長く続く端末の中のように `SSH_AUTH_SOCK` が消えた socket を指していても、gh が使えれば
 ssh-agent に触れずに取れる。
 
 | どこ | 取るもの |
@@ -2376,7 +2368,7 @@ gitViaGh（`dotfiles.agents.gitViaGh.enable`。[前述](#fetch-系を-gh-の資�
 - 1 つの repo に git を 2 本同時に流さない。merge commit を作るのは m を選んだときだけ（commit の署名の設定があれば
   1Password の承認が出るので、m と r には時間切れを付けない）
 
-対象の外: push・submodule・LFS・ghq の外の repo（herdr の worktree など）・端末の無い所（cron・Claude の Bash）。
+対象の外: push・submodule・LFS・ghq の外の repo（`~/.herdr/worktrees/` の子の worktree など）・端末の無い所（cron・Claude の Bash）。
 WSL・macOS・Windows のネイティブ（PowerShell。上の win/README.md の節）が対象。
 
 **試すときは `~/ghq` に向けない**（fetch と merge で checkout が変わる）。一時ディレクトリに bare の remote と clone を
@@ -2391,17 +2383,14 @@ crates.io の公開日時を見て、新しすぎる版は `cargo update -p <名
 
 ## ssh について
 
-`programs.ssh` で `~/.ssh/config` を**生成**しているが、中身は Include の 1 行と、このマシンを名乗る `SetEnv` だけ。
+`programs.ssh` で `~/.ssh/config` を**生成**しているが、中身は Include の 1 行だけ。
 
 ```
 Include config.d/*.ssh_config
-
-Host *
-  SetEnv PJP_SSH_CLIENT="%u@%L"
 ```
 
-（`ssh` は相対パスの `Include` を `~/.ssh/` 基準で解決する。`SetEnv` は ssh 先の herdr が「同じマシンから来た接続」を
-見分けるのに使う。[後述](#forward-された-agent-を固定名で見せる)）
+（`ssh` は相対パスの `Include` を `~/.ssh/` 基準で解決する。前はこのマシンを名乗る `SetEnv PJP_SSH_CLIENT` も書いていた。
+受け取る側の ssh 先の agent の固定名の仕組みを旧 herdr とともにやめて外した。[旧 herdr をやめた](#旧-herdr-をやめた)）
 
 接続先の実体は private な [pollenjp/dotfiles-private](https://github.com/pollenjp/dotfiles-private) の
 `ssh/*.ssh_config` にある（公開したくないので、この repo にも `/nix/store` にも置かない）。
@@ -2429,7 +2418,8 @@ symlink も外して張り替える）。手で置いたファイルや、ほか
 `Reading configuration data` の行で確認できる。
 
 Windows 側（`%USERPROFILE%\.ssh`）へは `bootstrap-windows-ssh-config.sh`（order 91）が同じ形で
-コピーする。[`win/README.md`「ssh の設定」](../win/README.md#ssh-の設定) を参照。
+コピーする（Windows の `config` には、前の仕組みの `SetEnv PJP_SSH_CLIENT` の行がまだ残る）。
+[`win/README.md`「ssh の設定」](../win/README.md#ssh-の設定) を参照。
 
 ### ⚠️ 既存の `~/.ssh/config` がある場合
 
@@ -2507,7 +2497,7 @@ Windows (Git for Windows) 用の `bin/ssh-*-git-for-win.sh` は移さず、旧�
 
 上のラッパーで、WSL の `ssh` は Windows の `ssh.exe` として 1Password に届く。そのため
 **1Password の承認ダイアログは要求元を「Windows Terminal」としか出さない。** しかも承認は
-タブ（`wsl.exe`）単位で効くので、一度承認すると同じタブのどのプロセス（herdr の別ペインや
+タブ（`wsl.exe`）単位で効くので、一度承認すると同じタブのどのプロセス（tmux・zellij の別ペインや
 Claude Code など）もダイアログ無しで鍵を使える。要求元が分かるのは Linux 側で `.exe` の
 起動を見たときだけなので、そのための道具を 2 つ置く（経緯は
 [ADR 012](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/012_wsl_exe_exec_trace_service_20260930T153253JST/README.md)）。
@@ -2639,107 +2629,6 @@ pjp-who-is-asking --no-windows   # Windows 側を省く (記録の節は出す)
   `adm` のグループで読め、`wsl --export` にも入るので、コマンドラインに秘密を渡す使い方には
   向かない
 
-### forward された agent を固定名で見せる
-
-ssh 先で herdr を常駐させると、**ssh を張り直したときに中から agent が引けなくなる。**
-sshd が接続ごとに作る agent の socket（OpenSSH 10.1 からは `~/.ssh/agent/s.<hash>.sshd.<乱数>`）は接続が閉じると
-消えるのに、herdr server は起動したときの env を抱えて常駐し、実行中のプロセスの env は外から書き換えられないため。
-
-そこで herdr の **session ごとの固定名**（symlink）を挟み、server と pane には固定名を渡して、その先だけを生きている
-接続の socket へ向け直す。判断の経緯は [ADR 008](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/008_ssh_agent_stable_sock_20260909T144947JST/README.md)
-（固定名）・[ADR 022](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/022_one_password_outside_wsl_20261018T105655JST/README.md)（手元の 1Password）・
-[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md)（session ごと・hr・同じマシンの接続を借りる）。
-
-| session | 固定名 |
-| --- | --- |
-| default | `~/.ssh/agent.sock` |
-| ほか（`s2` など） | `~/.ssh/agent.<session>.sock` |
-
-| 部品 | 役割 |
-| --- | --- |
-| `herdr`（`nix/pkgs/pjp-agent-link/herdr.sh` で包んだもの） | server を起こしうる呼び出し（`herdr`・`herdr session attach <名前>`・hr の `remote-client-bridge`・`herdr server`）で、`SSH_AUTH_SOCK` をその session の固定名にしてから本物の herdr を exec する。`herdr server` 以外では、その前に向け先を決め直す。`h` / `ha` / `hss` などの alias もここを通る |
-| `pjp-agent-link` | 向け先を決める script（`nix/pkgs/pjp-agent-link/pjp-agent-link.sh`）。決め方は下の表。`ssh-add` と `flock` は PATH の system のもの（ssh 先の OpenSSH と util-linux）を使う |
-| `~/.ssh/rc` | sshd が接続のたびに走らせる。forward された socket・`PJP_SSH_CLIENT`・開いた時刻を記録するだけ（張り替えない） |
-| `pjp-agent-link-watch.path`（systemd の user の unit。Linux だけ） | `~/.ssh/agent` と記録の場所に変化があると `pjp-agent-link watch` を起こす。接続が閉じたときに向け直せるのはこれだけ |
-| `ssh-agent-link`（コマンド） | 今の session（引数・`HERDR_SESSION`・default の順）の固定名を、この shell の接続へ強制で向ける逃げ道 |
-| init の `299_ssh_agent` ブロック | `SSH_AUTH_SOCK` が固定名の shell（herdr の pane）と、そのマシンの 1Password の shell では、ローカル agent へのフォールバックをしない |
-
-| きっかけ | 固定名の今の先 | 決め方 |
-| --- | --- | --- |
-| herdr を開いた（attach） | 生きていて、持ち主が開いた接続と同じ値 | 変えない（切断前の接続を優先する） |
-| herdr を開いた（attach） | 死んでいる・持ち主が分からない・別の値 | 開いた接続へ向け、持ち主をその値にする |
-| 接続が増えた・減った（見張り） | 生きている | 何もしない（覗くだけの接続は奪わない） |
-| 接続が増えた・減った（見張り） | 死んでいる | 持ち主と同じ値の、生きている一番古い接続を借りる。無ければ dangling のまま |
-
-- attach は開いた session の固定名だけを動かし、見張りは全部の固定名を見直す。default と s2 がどちらも切断され、
-  同じ PC からの接続が 1 本だけ生きていれば、両方がそれを指す
-- 「生きている」は `ssh-add -l` が 1 秒以内に返事をすること（回線断で返事をしない socket で固まらない）
-- 持ち主は、固定名を張ったときの開いた接続の `PJP_SSH_CLIENT`（`~/.local/state/pjp-agent-link/owner/<session>`）。
-  この仕組みを入れる前に張られた固定名は、持ち主が分からないものとして扱う
-- 手元（`SSH_CONNECTION` が無い）で張り替えるのは、`SSH_AUTH_SOCK` がそのマシンの 1Password のときだけ
-  （NixOS の laptop。ADR 022）。持ち主は `local` で、socket が無くても張る。**WSL の手元の挙動は変わらない**
-- `ssh -a` で入った shell・フォールバックのローカル agent（`SSH_AGENT_PID` がある）からは張らないが、ssh 先なら
-  server には固定名を渡す
-
-#### 同じマシンは `PJP_SSH_CLIENT` で見分ける
-
-各マシンの ssh は `SetEnv PJP_SSH_CLIENT=%u@%L` で自分のユーザー名とホスト名を名乗る（Nix の `~/.ssh/config` と、
-Windows は `bootstrap-windows-ssh-config.sh` が置く `%USERPROFILE%\.ssh\config`）。
-
-- **受け取る側の sshd に `AcceptEnv PJP_SSH_CLIENT` が要る**（無い sshd は捨てる）。NixOS のホストは nixos-config が
-  入れる（TKT-255）。ほかの ssh サーバーは、下の警告を見て都度足す。届かない接続は借りない・借りられないだけで、
-  attach し直せば鍵は使える
-- 値は ssh の実体ごとに違い、違う値は別のマシンとして扱う（大文字小文字は揃えない）。**同じ PC でも、Windows の ssh.exe
-  （hr の `herdr.exe` と、WSL の `ssh`）は `<Windows のユーザー名>@<PC の名前>`、WSL の Linux の ssh は別になる**（`/usr/bin/ssh` の
-  9.6p1 は下のとおり届いていない扱い、nix の OpenSSH なら `<WSL のユーザー名>@<PC の名前>`）
-- `%u@%L` が展開されるのは OpenSSH 10.0 から。WSL の `/usr/bin/ssh`（9.6p1）など古い ssh は `%u@%L` のまま送るので、
-  `%` を含む値は届いていないものとして扱う
-- ssh は最初に当たった `SetEnv` の行だけを使う。`config.d` の `Host` に自分の `SetEnv` がある接続先では、そこにも
-  `PJP_SSH_CLIENT=%u@%L` を足す
-- 値は名乗るだけなので、なりすましは防げない（誤作動を防ぐ保険）
-
-**値が届いていないと、プロンプトに `⚠ PJP_SSH_CLIENT なし` が出る**（starship の `custom.pjp_ssh_client`）。ssh で入った
-shell では `PJP_SSH_CLIENT` が空のとき、herdr の pane ではその session の固定名の持ち主が空のとき（pane の env には
-server を起こした接続の値が残るので、記録を見る）。この仕組みを入れる前に張られた固定名と、`herdr server` で起こしただけで
-まだ誰も開いていない session も持ち主が空なので、値の届く接続から 1 回開くまで出る。
-
-> ⚠️ 適用しても**すでに走っている herdr server には効かない**（固定名を持たずに起きている）。都合のよいときに
-> 1 回作り直す。pane のプロセスは終わる（Claude Code は herdr の agent session restore で会話へ戻れる）。
->
-> ```sh
-> herdr server stop             # default
-> herdr session stop s2         # named session ごとに
-> herdr.exe --remote <ssh 先>.local   # Windows の PowerShell から開き直す (包んだ herdr を通って server が起きる)
-> ```
-
-herdr の中で鍵が引けなくなったら、detach して開き直す（attach が今の接続へ向け直す）か、herdr の外の ssh の shell で
-`ssh-agent-link` を打つ。ssh 先の PC の前 (手元) で開き直すときは、新しい端末から開く（前からある端末の shell は、フォールバックが
-起こしたローカル ssh-agent を `SSH_AUTH_SOCK` に持っていることがあり、手元の分岐に当たらない）。
-
-確認は ssh 先で次のとおり。
-
-```sh
-pjp-agent-link status        # 固定名ごとの先・生死・持ち主と、記録にある接続
-# herdr の pane の中で
-echo "$SSH_AUTH_SOCK"        # ~/.ssh/agent.sock (named session は ~/.ssh/agent.<名前>.sock)
-ssh-add -l                   # 鍵が並ぶ
-```
-
-- 張り替えと接続の記録（rc）のたびに `~/.local/state/pjp-agent-link/log` に 1 行残る（どの接続がいつ固定名を動かしたか）
-- **ssh 先の PATH で、包んでいない herdr が先に見つかると固定名は渡らない。** herdr.exe は ssh 先の herdr と版が合わないとき
-  `~/.local/bin/herdr` へ入れることを提案する（既定は Yes。`~/.local/bin` は `~/.nix-profile/bin` より前）。断るか、入れて
-  しまったら `~/.local/bin/herdr` を消す。`pjp-agent-link status` の最後の行で、PATH の herdr が包んだものかを見られる
-- 見張りが動いているかは `systemctl --user status pjp-agent-link-watch.path`。何かで failed になっていたら
-  `systemctl --user reset-failed pjp-agent-link-watch.path pjp-agent-link-watch.service` のあとで
-  `systemctl --user start pjp-agent-link-watch.path`
-- `~/.ssh/rc` を置くと、sshd は xauth を自分では呼ばず（rc が PATH の `xauth` へ渡す。X11 forwarding を使うホストでは
-  `xauth` を PATH に置く）、`/etc/ssh/sshrc` も走らせない。sftp・ForceCommand・
-  `PermitUserRC no`・authorized_keys の `restrict` / `no-user-rc` の接続では rc が走らず、見張りはその接続を借りない。
-  手で置いた `~/.ssh/rc` があると、switch が「would be clobbered」で止まる（中身を確かめて退避する）
-- 見張りは OpenSSH 10.1 より古いホスト（socket が `/tmp/ssh-*/`）と macOS では動かない（attach の張り替えだけが効く）
-- 削除した session の固定名と持ち主の記録は残る（害は無い。要らなければ `~/.ssh/agent.<名前>.sock` と
-  `~/.local/state/pjp-agent-link/owner/<名前>` を消してよい）
-
 ## WSL の eth0 の MTU を上限まで下げ続ける
 
 VPN のトンネルの実効 MTU が WSL の eth0 の MTU より小さく、トンネルの奥から返る ICMP（Fragmentation Needed）が
@@ -2818,10 +2707,8 @@ ip link show eth0                                  # 今の MTU
 置く（[設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-07-wsl-xdg-open-design.md)）。
 root は要らないので option は無く、WSL でないマシンには入らない。
 
-Linux 版の herdr は、pane のリンクの Ctrl+クリックで `xdg-open` を呼ぶ（WSL かどうかを見ない。
-[herdr の中の Claude Code にリンクを出させる](#herdr-の中の-claude-code-にリンクを出させる)）。WSL の Ubuntu には `xdg-open` が
-入っていないので、無いと開かず、画面にも何も出ない（`~/.config/herdr/herdr-client.log` に `failed to open pane URL` が残るだけ）。
-PATH に入るので、`gh browse` など `xdg-open` を呼ぶほかの CLI もこれを使う。
+Linux の CLI（`gh browse` など）は、URL やファイルを開くときに `xdg-open` を呼ぶ（WSL かどうかを見ない）。WSL の Ubuntu には
+`xdg-open` が入っていないので、そのままでは開けない。PATH に入るので、`xdg-open` を呼ぶ CLI はどれもこれを使う。
 
 | 渡すもの | すること | 終了コード |
 | --- | --- | --- |
@@ -2842,23 +2729,21 @@ Windows へは `rundll32.exe url.dll,FileProtocolHandler` で渡す。シェル�
 ### 反映
 
 `~/dotfiles/setup --self-update --update` で入る（本体の checkout を最新にしてから switch する。[前述](#本体を最新にする---self-update)）。
-herdr は Ctrl+クリックのたびに PATH から `xdg-open` を引くので、起こし直さなくてよい（herdr を起こしたシェルの PATH に
-`~/.nix-profile/bin` があること）。
+`~/.nix-profile/bin` はもう PATH にあるので、switch の直後から今のシェルと、そこから起こす CLI でも使える（起こし直さなくてよい）。
 
 ### 確かめる
 
 ```sh
 command -v xdg-open                 # ~/.nix-profile/bin/xdg-open
 xdg-open 'https://example.com/?a=1&b=2'   # 既定のブラウザのタブが開く (アドレス欄の & の後ろが残る)
-grep 'failed to open pane URL' ~/.config/herdr/herdr-client.log | tail -n 3   # herdr が xdg-open を起動できなかった記録
 ```
 
 ### 気を付けること
 
 - 開けたかどうかは `rundll32.exe` の終了コードでは分からない。0 で終わっても開いたとは限らない
 - interop が外れていると（`Exec format error`）`rundll32.exe` を起こせず、4 で終わる
-- herdr は起動した `xdg-open` の stdout・stderr を捨て、終了コードも記録しない（log に残るのは起動できなかったときだけ）。
-  Ctrl+クリックで開かないときは、シェルで `xdg-open <URL>` を打つと理由が出る
+- 呼ぶ側の CLI が `xdg-open` の出力と終了コードを捨てると、開かないわけが見えない。そのときは、シェルで `xdg-open <URL>` を打つと
+  理由が出る
 - `url.dll` の入口には ANSI 版しかないので、ファイルの名前に Windows の ANSI のコードページに無い文字があると開けない
   （コードページが 65001 の PC では当たらない）。URL は `%XX` にしてから渡すので当たらない
 - apt の `xdg-utils` を入れても、`~/.nix-profile/bin` が `/usr/bin` より先なのでこちらが当たる。Linux のアプリで開きたいなら
@@ -3403,12 +3288,7 @@ home-manager の `hm-session-vars` は 1 つの session で 1 回しか読まな
 | どこで | 入れ方 |
 | --- | --- |
 | 端末・ssh | 開き直す（ssh を張り直す・ログインし直す） |
-| herdr の pane | pane は server の env を継ぐ。server を止め、新しい login（ssh を張り直した shell・`herdr.exe --remote <ssh 先>`）から開き直す（前からある shell から起こすと、古い env を継いで入らない）。pane のプロセスは終わる（Claude Code は herdr の agent session restore で会話へ戻れる）。1 つの pane だけなら `exec env -u __HM_SESS_VARS_SOURCED fish -l` |
-
-```sh
-herdr server stop             # default
-herdr session stop s2         # named session ごとに
-```
+| hc の端末 | 端末は hc の core の env を継ぐ。login の環境で core を立て直す（`hc server restart --fresh`。[hc の core の env と hc の子の PATH](#hc-の-core-の-env-と-hc-の子の-path)）。立っている端末は前の env のまま残り、新しい env は次に立てる端末から入る。1 つの端末だけなら `exec env -u __HM_SESS_VARS_SOURCED fish -l` |
 
 > ⚠️ **OS の束が直っていないホストでは、自前の束が先に直ったツールがむしろ通すようになる。**
 > 2026-10 の eMudhra の侵害では、PyPI の certifi 2026.10.19 がもう該当のルートを外していて、それを入れた venv は
@@ -3418,7 +3298,7 @@ herdr session stop s2         # named session ごとに
 ### 確かめる
 
 ```sh
-printenv SSL_CERT_FILE   # /etc/ssl/certs/ca-certificates.crt (fish でも bash でも。herdr の pane でも見る)
+printenv SSL_CERT_FILE   # /etc/ssl/certs/ca-certificates.crt (fish でも bash でも。hc の端末でも見る)
 
 # 2026-10 の eMudhra の侵害のテスト用ホスト。OS の束が直っていれば、どれも証明書のエラーになる
 curl -sS -o /dev/null https://dv-g3b-emudhra.we-have-a-problem.com/
@@ -3593,10 +3473,9 @@ symlink にすると、ntn が `Failed to write config.json` で落ちる）。`
   触ると危ない（[後述](#ntn-の-config-directory-と-authjson-の-mode)）
 - `version`（文字列）の無い `config.json` は、`keyring` を書いたうえで「ntn はこの形を読めない」と警告する（`version` は足さない）
 
-ntn は打つたびに `config.json` を読むので、動いている herdr・Claude Code・見回り役の service
-（[`pjp-dev-tracker-inbox`](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)）の下の ntn にも、次に打ったときから
+ntn は打つたびに `config.json` を読むので、動いている hc の端末・Claude Code・systemd の service の下の ntn にも、次に打ったときから
 効く。ntn では環境変数 `NOTION_KEYRING` が `config.json` より強いが、dotfiles は入れない（switch の前から続く process の下の
-shell と、`PATH` しか受け取らない見回り役の service には届かないため）。
+shell と、shell を通らない systemd の service には届かないため）。
 
 ### ntn の config directory と auth.json の mode
 
@@ -3672,8 +3551,8 @@ Windows に無いものを前提にする skill は張らず、hook と status l
 **自作のものは名前を `pjp-` で始める。** skill はディレクトリ名と `SKILL.md` の
 `name` の両方（`pjp-drawio` `pjp-plantuml`）。agent / command も同じ。
 
-`~/.claude/skills/` には Anthropic 配信・このリポジトリ・`claude-skills`・パッケージ同梱
-（herdr）と、パッケージの CLI の手引きから作るもの（hc）の 5 系統が同じ名前空間で並ぶ。prefix が無いと **一覧を見ても自分のものが判別できず**、
+`~/.claude/skills/` には Anthropic 配信・このリポジトリ・`claude-skills` と、パッケージの CLI の手引きから作るもの（hc）の
+4 系統が同じ名前空間で並ぶ（パッケージ同梱の skill も同じ所に張れる。今は無い）。prefix が無いと **一覧を見ても自分のものが判別できず**、
 配信物は増減するので一般名詞（`dataviz` `run` `init` など）は将来ぶつかる。
 こちら側は `check-claude-frontmatter.sh` が検査する（[次節](#frontmatter-を確かめる)）。
 `claude-skills` 側も同じ規約で、あちらは `scripts/lint.sh` が検査する。
@@ -3719,7 +3598,6 @@ repo の root の `.claude/skills/<名前>/SKILL.md`（配置しない。この 
 ├── manifest.json      <- Claude Code 管理 (実ファイル)
 ├── pdf/  docx/  ...   <- Claude Code 管理 (実ディレクトリ)
 ├── pjp-my-skill -> /nix/store/…   <- Nix 管理
-├── herdr -> /nix/store/…-herdr-…/share/skills/herdr/herdr   <- Nix 管理 (パッケージ同梱)
 └── hc -> /nix/store/…-hc-claude-skill-<版>   <- Nix 管理 (hc --skill から build)
 ```
 
@@ -3822,15 +3700,14 @@ script の中で見る（`"if": "Skill(…)"` は Claude Code 2.1.299 で発火�
 #### 1Password の SSH 承認を知らせるフック
 
 `nix/files/claude/hooks/ssh-agent-notice.sh`。Claude が SSH agent（1Password）を使うコマンドを Bash で打つ前に、
-「どこから・何を・承認の画面はどの接続の端末に出るか」を知らせ、断られたら打ち直さずに選択肢の問いを出させる。
-herdr の中の agent は手元の PC から転送された接続のもので（[前述](#forward-された-agent-を固定名で見せる)）、
-1Password の承認の画面にはどの pane が頼んだかが出ないため（経緯は
+「何を・承認の画面はどの接続の端末に出るか」を会話の画面に出し、断られたら打ち直さずに選択肢の問いを出させる。
+ssh で入ったマシンの agent は手元の PC から転送された接続のもので、1Password の承認の画面にはどの会話が頼んだかが出ないため（経緯は
 [ADR 029](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/029_claude_ssh_agent_notice_20261022T194758JST/README.md)）。判断は script がするので token を使わない。
 
 | いつ | すること |
 | --- | --- |
-| 打つ前（PreToolUse） | 一覧に当たれば、会話の画面に「🔑 1Password の承認が出るかも (<種類>): <コマンドの頭> — 承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る (より新しい接続: …)」を出す（WSL で `SSH_AUTH_SOCK` が空なら「Windows の 1Password が出す」）。herdr の pane なら、herdr の通知（どこから・頭・接続の 3 行、音つき）も出す。同じ pane からの通知は 10 分に 1 回。コマンドは止めない |
-| 断られたあと（PostToolUse・PostToolUseFailure） | 出力に agent の断り・agent との通信が切れた・agent に届かない（git の署名で口が無い・口の先が無いときの鍵の認証の失敗）があれば、Claude に「同じコマンドを打ち直さない。何をとどこからを書いてから、① 直し方（承認する・接続し直す・1Password を起動するなど）で打ち直す（推奨）② 飛ばして進める ③ 止める の問いを出す」と足す。herdr の指揮役の子は AskUserQuestion を使わずに問いを書いて終え、subagent は報告に書く。herdr の通知（理由ごとの title）も出す |
+| 打つ前（PreToolUse） | 一覧に当たれば、会話の画面に「🔑 1Password の承認が出るかも (<種類>): <コマンドの頭> — 承認の画面は 10/22 08:59 に入った接続の端末に出る (より新しい接続: …)」を出す（時刻は sshd が作った agent の口のファイルの時刻。WSL で `SSH_AUTH_SOCK` が空なら「Windows の 1Password が出す」）。音や OS の通知は出さない。コマンドは止めない |
+| 断られたあと（PostToolUse・PostToolUseFailure） | 出力に agent の断り・agent との通信が切れた・agent に届かない（git の署名で口が無い・口の先が無いときの鍵の認証の失敗）があれば、Claude に「同じコマンドを打ち直さない。何をとどこからを書いてから、① 直し方（承認する・接続し直す・1Password を起動するなど）で打ち直す（推奨）② 飛ばして進める ③ 止める の問いを出す」と足し、会話の画面に理由ごとの 1 行を出す。hc の指揮役の子は AskUserQuestion を使わずに問いを書いて終え、subagent は報告に書く |
 
 | 種類 | 打つ前に当てるもの |
 | --- | --- |
@@ -3848,15 +3725,11 @@ herdr の中の agent は手元の PC から転送された接続のもので（
 - 断りの文言は、行の終わりが文言のときだけ当てる（OpenSSH の行の終わりの `\r` は外して見る）。成功した Bash
   （`2>&1 | tail` で終了コードが隠れたもの）では、行の頭も ssh・git が出す形に固定する。grep・cat・diff の結果に出た
   文言では当てない
-- herdr の指揮役の子かどうかは、pane の workspace の印で見る（`herdr workspace get`）。claude-skills の
-  pjp-herdr-other-repo の `ws-mark.sh` が付ける印のどれか（親を示す token `parent`・親子の印の token `kin` の 🌱・
-  前の形の名前の先頭の 🌱）があれば子だと言い切り、無ければ条件つきで書く（経緯は
-  [ADR 036](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/036_ssh_agent_notice_child_tokens_20261026T184721JST/README.md)）
-- hc (herdr-core) の端末（`HC_TERMINAL_ID` がある）では herdr を呼ばない（`HERDR_ENV` が残っていても、それは hc の core を旧 herdr の
-  pane から立てたときに漏れた値。claude-skills の spec の §7.2）。通知は出さず、断られたあとは `hc get $HC_TERMINAL_ID --json` を 1 回
-  打って、どこからを「hc の端末 <address>「<名前>」」にし、親の端末がいる（`hc run` で立てた）か label `pjp.role=child`（claude-skills の
-  `pjp child new` が付ける）なら hc の指揮役の子だと言い切る。hc は 2 秒で切って呼び、落ちたら env の address だけにして条件つきで書く。
-  下の `op-reason-guard.sh` も同じ見分け方をする
+- どこからは、hc (herdr-core) の端末（`HC_TERMINAL_ID` がある）なら、断られたあとに `hc get $HC_TERMINAL_ID --json` を 1 回打って
+  「hc の端末 <address>「<名前>」」にする。親の端末がいる（`hc run` で立てた）か label `pjp.role=child`（`pjp child new` が付ける）なら
+  hc の指揮役の子だと言い切る。hc は 2 秒で切って呼び、落ちたら env の address だけにして条件つきで書く。打つ前は hc を呼ばない。
+  hc の端末でも subagent でもない会話は「hc の外の会話」。子の見分けは hc の端末だけで、`HERDR_ENV` は見ない（旧 herdr の pane の
+  見分けは、旧 herdr をやめたときに外した）。下の `op-reason-guard.sh` も同じ見分け方をする
 - SSH の中継を使うマシン（`op-reason.json` の `sshRelay` が on の WSL で、`SSH_AUTH_SOCK` が空。[前述](#ssh-の中継を使う)）では、PATH の `ssh` を
   通る接続と設定の一覧の道具の知らせを「🔑 op-reason の窓が出るかも」（show-only は「1Password の承認と op-reason の窓」）にし、理由
   （`OPREASON_SSH_REASON`。コマンドの頭・`env`・`export`・この会話の環境）と、1Password の画面が出なければアイコンの「SSHリクエストを待機中……」から
@@ -3864,8 +3737,7 @@ herdr の中の agent は手元の PC から転送された接続のもので（
   （1Password が画面を伏せたまま約 60 秒で時間切れになったのかもしれない）と言う。鍵の認証の失敗は、`op-reason.exe --ssh-agent --status`
   （`op-reason.exe` は `op-reason.json` の `exe`）が答えなければ中継に届かないとして、op-reason の task が 1 分のうちに起こし直す（止めた中継は `op-reason --settings relay start` で起こす）と言う。
   どちらも、中継を通さずに 1Password に直につなぐ回り道をユーザーが言わない限り使わないよう言う。`scp`・`sftp`・`autossh` と署名は今の文のまま
-- 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない。herdr は 2 秒で切って呼び、落ちた・返事を
-  しないときは続く 60 秒は呼ばない（どちらも Bash を待たせないため）
+- 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない（Bash を待たせないため）
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure`
   に 1 件ずつ（`Bash`）足す。0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure だけが来る
   （Claude Code 2.1.306 で確かめた）
@@ -3951,7 +3823,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 | いつ | すること |
 | --- | --- |
 | 打つ前（PreToolUse） | `op.exe` を直に起こすコマンドを止め（deny）、`op --reason "<なぜ op を呼ぶか>" …` で打ち直すよう返す（初めてなら `op-reason --skill` を読むよう添える）。承認は呼び出しごとに出るので、呼ぶ回数を減らす書き方（`vault get` を 11 回打たず `vault list --format json` を 1 回にするなど）と、op を打つ Bash の timeout を長く（600000）することも促す。承認の要らない `whoami`・`signout`・`--version`・`--help` は止めない |
-| 拒否・時間切れ・止められたあと（PostToolUse・PostToolUseFailure） | op-reason の記録（`~/.local/state/op-reason/log.jsonl`）に、この会話（`session_id`）の承認の拒否・時間切れ・承認を待つ間に止められた（end の `interrupted`）・ほかの op の承認待ちが終わらない（refused の `lock-timeout` と、Windows の mutex を待ち切れなかった end の `lock-timeout`）・それを待つ間に止められた（refused の `interrupted`）があれば、Claude に「同じ op を打ち直さない。何を・なぜ・どこからを書いてから、① 直し方（許可する・Bash の timeout を長くするなど）で 1 回だけ打ち直す（推奨）② 飛ばして進める ③ 止める の問いを出す」と足す。続けて承認の画面が出ると、慣れで許可しやすくなるため。herdr の指揮役の子は AskUserQuestion を使わずに問いを書いて終え、subagent は報告に書く |
+| 拒否・時間切れ・止められたあと（PostToolUse・PostToolUseFailure） | op-reason の記録（`~/.local/state/op-reason/log.jsonl`）に、この会話（`session_id`）の承認の拒否・時間切れ・承認を待つ間に止められた（end の `interrupted`）・ほかの op の承認待ちが終わらない（refused の `lock-timeout` と、Windows の mutex を待ち切れなかった end の `lock-timeout`）・それを待つ間に止められた（refused の `interrupted`）があれば、Claude に「同じ op を打ち直さない。何を・なぜ・どこからを書いてから、① 直し方（許可する・Bash の timeout を長くするなど）で 1 回だけ打ち直す（推奨）② 飛ばして進める ③ 止める の問いを出す」と足す。続けて承認の画面が出ると、慣れで許可しやすくなるため。読むのはこの会話の記録だけなので、どこからは「この会話」と書かせる（記録の `caller` は読まない）。hc の指揮役の子（hc の端末の親か label `pjp.role=child`。ssh-agent-notice.sh と同じ見分け方）は AskUserQuestion を使わずに問いを書いて終え、subagent は報告に書く |
 | Windows の部品が無いと断られたあと（同上） | refused の `no-exe`・`no-launcher`（op-reason の `op-reason.exe`・`launcher.ps1` が見つからない）なら、入れるまで打ち直しても同じく断られるので、① Windows に op-reason の zip を入れてもらってから（`~/dotfiles/setup --update` か Windows の PowerShell で `Install-OpReason`）1 回だけ打ち直す（推奨）② 飛ばす ③ 止める の問いを出させる。`no-powershell`（launcher に固定したときに `powershell.exe` が見つからない）なら、① は WSL の PATH の `powershell.exe`（か `OPREASON_POWERSHELL`）を確かめてもらってから打ち直す |
 
 - コマンドの読み方は ssh-agent-notice.sh と同じ（引用符・heredoc の本文・コメントの中の `op.exe` では止めない。包むコマンドを外し、
@@ -4077,9 +3949,7 @@ cc-pages がその会話のトップページ（`/p/<会話>/`）へ送る。foo
   footer のバッジ（チケット・PR）も dimColor に下線で描くので、テーマによらずバッジと同じ見え方になる（2.1.322 の本体の JS で
   確かめた）。dim（`ESC[2m`）を足すとバッジより暗く（ほかの欄の dim と同じく、inactive 色にさらに薄さが重なる）、色を足すと
   テーマで見え方が変わる
-- 押して開けるのは、Claude Code が status line の OSC 8 をそのまま出す端末。herdr の pane では `FORCE_HYPERLINK=1`
-  （[herdr の中の Claude Code にリンクを出させる](#herdr-の中の-claude-code-にリンクを出させる)）で OSC 8 のまま出し（2.1.321 で、
-  pane の中の claude の生の出力に `ESC]8;id=…;http://localhost:<port>/s/<session_id>/` があることを確かめた）、herdr が Ctrl+クリックで開く
+- 押して開けるのは、Claude Code が status line の OSC 8 をそのまま出す端末
 - 問いの上に footer の 2 行を出す mod（claude-skills の `pjp-question-footer`）は status line の 1 行目を写すが、OSC 8 を捨てるので、
   そこの `📄top` は押せない文字になる。また、その 1 行を dimColor で包まないので、そこの `📄top` は既定の前景色に下線で、
   バッジより明るく出る
@@ -4123,8 +3993,8 @@ Claude Code の `footerLinksRegexes`（2.1.176〜）を使う。turn の終わ�
 
 | 項目 | 拾うもの | バッジ |
 | --- | --- | --- |
-| チケット | ID と `https://app.notion.com/p/…` が同じ行に並ぶもの（`ticket.sh` の書き込み系の出力 `TKT-n: …  URL`、応答の `TKT-n: URL` や `[TKT-n](URL)`） | `TKT-12` |
-| PR | `https://github.com/<owner>/<repo>/pull/<番号>`。`ticket.sh list` の行（空白 2 つ + `TKT-n` で始まる）に載るものは外す | `dotfiles#34` |
+| チケット | ID と `https://app.notion.com/p/…` が同じ行に並ぶもの（`pjp ticket` の書き込み系の出力 `TKT-n: …  URL`、応答の `TKT-n: URL` や `[TKT-n](URL)`） | `TKT-12` |
+| PR | `https://github.com/<owner>/<repo>/pull/<番号>`。`pjp ticket list` の行（空白 2 つ + `TKT-n` で始まる）に載るものは外す | `dotfiles#34` |
 | cc-page | `http://localhost:<port>/p/<セッション>/<番号>-<題>`（`cc-pages new` の出力の JSON の `url`、応答の `→ URL` の行、`[…](URL)`）。`<port>` はこのマシンの cc-pages の port。セッションの top（`/p/<セッション>/`）・ほかの port・`%XX` に符号化された URL は拾わない | `📄0003` |
 
 値は `nix/files/claude/footer-links.json`。この形にしている理由:
@@ -4134,7 +4004,7 @@ Claude Code の `footerLinksRegexes`（2.1.176〜）を使う。turn の終わ�
 - url の `{名前}` に差し込む値は `encodeURIComponent` されるので、URL を丸ごと 1 つの
   placeholder で差し込めない。owner・repo・番号や、Notion の page の部分、cc-page のセッションと
   ページを別々に取って組み直す
-- 会話の始めに打つ `ticket.sh list` には、他のチケットの PR が載る。素朴に拾うと関係の無い PR が
+- 会話の始めに打つ `pjp ticket list` には、他のチケットの PR が載る。素朴に拾うと関係の無い PR が
   毎回 footer に居座るので、否定の後読みで外している
 - 本体も mod も、url の型紙の `{…}` を `x` にして読んだ origin（scheme・host・port）と違う url は捨てるので、
   cc-page の port は型紙に書くしかない。port はマシンごとに `dotfiles.ccPages.port`
@@ -4153,8 +4023,8 @@ Claude Code の `footerLinksRegexes`（2.1.176〜）を使う。turn の終わ�
   `.claude/settings.json` に置いても効かない
 
 > ⚠️ tool の出力に出たリンクは何でも拾う。PR の URL を多く含む docs を読むと、5 枠がそれで
-> 埋まる。前のチケットを `ticket.sh show` で読むと、そこに載る PR と cc-page も拾う。作業中のチケットは
-> `ticket.sh` を打つたびに出力に出るので、すぐ先頭へ戻る。
+> 埋まる。前のチケットを `pjp ticket show` で読むと、そこに載る PR と cc-page も拾う。作業中のチケットは
+> `pjp ticket` を打つたびに出力に出るので、すぐ先頭へ戻る。
 
 正規表現の当たり方は `nix/tests/claude-footer-links.test.mjs` が、port を埋めた状態ファイルの中身は
 `nix/tests/claude-footer-links.nix` が確かめる（[テスト](#テスト)）。
@@ -4221,60 +4091,6 @@ stderr に出す（cc-pages が失敗すれば終了コード 1）。
 `settings.json` そのものでは試していない。`--settings` で渡したファイルは見張らないので、そちらに足した hook は開き直すまで走らない）。
 bootstrap は登録のあと「再起動すると有効になります」と出す（hook の全部に向けた、確かに効く方の言い方）。振る舞いは
 `nix/tests/footer-links-archive.test.mjs`（本体）と `nix/tests/footer-links-archive-gate.test.sh`（入口）が確かめる。
-
-### herdr の中の Claude Code にリンクを出させる
-
-herdr の pane の中では、シェルの init が `FORCE_HYPERLINK=1` を export する（TKT-270）。fish の
-`interactiveShellInit`（`home/modules/fish.nix`）と bash の `initExtra`（`home/modules/bash.nix`）にあり、
-`HERDR_ENV` が空でなく、`FORCE_HYPERLINK` がまだ無い shell でだけ立てる。
-
-#### なぜ要るのか
-
-herdr（0.9.5）は `ui.mouse_capture = true`（既定。dotfiles も変えていない）の間、pane が出したリンク（OSC 8）を外の端末へ
-渡さず、自分で持って Ctrl+クリックを受ける。開けるのは `http://`・`https://` の OSC 8 のリンクと、画面に出ている同じ形の文字で、
-Linux 版は `xdg-open` で開く（WSL は [WSL の xdg-open](#wsl-の-xdg-open)）。`false` にすると OSC 8 を外の端末へ通すが、
-herdr のマウスの操作（タブのクリック・分割の線のドラッグなど）が使えなくなる。
-
-つまり label だけのリンクは、pane の中のアプリが OSC 8 で出さないと開けない。Claude Code（2.1.318 で本体のコードを読んで
-確かめた）は、リンクを出せる端末かを env で決める。
-
-1. `FORCE_HYPERLINK` があれば、その値で決める（`0` なら出さない）
-2. 無ければ `TERM_PROGRAM`（ghostty・kitty・iTerm.app・WezTerm・vscode など）・`WT_SESSION`・tmux 3.4 以上・
-   `VTE_VERSION`・`TERM` などで見分ける
-
-herdr の pane の env は `TERM_PROGRAM=herdr`・`TERM=xterm-256color`（と `COLORTERM`）で、どれにも当たらないので、出せない
-端末と判断される。この判断によらずリンクを出す本体の footer は Ctrl+クリックで開ける。一方、Claude Code の `Link` で描くもの
-（問いの上に footer の 2 行を出す mod のバッジなど）は判断に従い、「label の後ろに薄い URL」の形になる。label を押しても開かず、
-2 個目からは URL が途中で切れる。`FORCE_HYPERLINK=1` を付けると、本体の footer と同じ label だけのリンクになる。
-
-#### 効き方
-
-- pane のシェルで立てるので、claude の起動の仕方（`c`・`claude`・`claude-<名前>`・`herdr agent start`）によらず効く。
-  `herdr agent start` も、pane の対話シェルのプロンプトに打ち込んで claude を起こす
-- 効くのは、switch のあとに開いた pane のシェルと、そこで起動した claude。前からある pane では、claude を終えて
-  `exec fish` でシェルを読み直してから起動し直す（claude だけ起動し直しても、親のシェルの env は前のまま）
-- 確認は herdr の pane で `printenv FORCE_HYPERLINK`（`1` が出る）。herdr の外の shell では何も出ない
-- 振る舞いは `nix/tests/herdr-hyperlink.nix` が確かめる（[テスト](#テスト)）
-
-#### 副作用
-
-pane のシェルの env なので、pane で打つほかのコマンドと、Claude の Bash tool で打つコマンド（claude の子）にも
-引き継がれる。
-
-- `FORCE_HYPERLINK` を読む CLI（npm の `supports-hyperlinks`・Rust の `supports-hyperlinks` crate を使うものなど）は、
-  出力が端末でなくても（パイプ・ファイル・Bash tool）リンクの制御文字を混ぜることがある。Bash tool の結果では ESC だけが
-  落ち、`]8;;<URL>\<label>]8;;\` の形の文字が残る
-- 1 回だけ止めるなら、そのコマンドに `FORCE_HYPERLINK=0` を付ける（fish も bash も `FORCE_HYPERLINK=0 <コマンド>`）
-- すでに `FORCE_HYPERLINK` がある shell では触らない。`FORCE_HYPERLINK=0` を付けて起こした herdr server の pane では立たない
-
-#### 置き場所で採らなかった案
-
-| 案 | 却下理由 |
-| --- | --- |
-| `settings.json` の `env`（`bootstrap-claude-env.sh`） | herdr の外で動く claude にも効き、herdr の中だけという条件を付けられない |
-| claude だけを包む fish の function | Bash tool で打つコマンドは結局引き継ぐので、副作用は減らない。`claude-<名前>` など別の起動経路を包み漏らす |
-| herdr の `config.toml` | herdr 0.9.1 に、pane の env を足す設定が無い |
-| `home.sessionVariables` | 条件を付けられず、herdr の外にも漏れる |
 
 ### Claude のセッションだけ git の設定を変える
 
@@ -4504,7 +4320,7 @@ script やテストは bash なので、Bash tool で試した結果と本番が
 
 #### 効き方
 
-- `claude`・`claude-<名前>`（`settings.json` を symlink で共有する）・`c` の alias・herdr の `agent start` の
+- `claude`・`claude-<名前>`（`settings.json` を symlink で共有する）・`c` の alias・`hc run` の
   どれで起動しても、起動した shell によらず効く。`settings.json` の `env` は起動の早い段階で読まれ、shell を
   選ぶより前に入る（`claude -p --settings` に同じ `env` を渡し、Bash tool の中で `BASH_VERSION` が出ることを確かめた）
 - Bash tool は最初に snapshot を作る。bash なら `bash -c -l` で `~/.bashrc` を source する（zsh なら `~/.zshrc`）。
@@ -4540,7 +4356,7 @@ bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警�
 | 案 | 却下理由 |
 | --- | --- |
 | fish の設定や `home.sessionVariables` で export する | fish や login shell を通らない起動（IDE の拡張・デスクトップアプリ・hook や cron からの `claude -p`）に効かない。Claude 以外のプロセスにも漏れる |
-| `claude-<名前>` の wrapper で export する | 素の `claude`・`c` の alias・herdr の `agent start` に効かない |
+| `claude-<名前>` の wrapper で export する | 素の `claude`・`c` の alias・`hc run` で起こす `claude` に効かない |
 | 新しい状態ファイルと bootstrap を足す | `settings.json` の `env` を 2 つの script が書くことになり、setup の手順も 1 つ増える |
 
 ### Claude Code の skill を host ごとに止める
@@ -4743,7 +4559,7 @@ JSON の中身は、上の例（`profile` だけ）なら `{"override":{},"profi
   黙って別の workspace へ書かないため
 - `routes`（キーと値）と `override`（キー）の綴りは Nix では検査しない。skill が使うときに resolver が止める
 - `devTracker.enable = true` なのに profile が無いマシンでは、switch のときに警告が出る
-  （`home/modules/agents.nix` の `warnings`）。ticket.sh が止まるのに気付けるように
+  （`home/modules/agents.nix` の `warnings`）。`pjp ticket` が止まるのに気付けるように
 - 古い形の override（`override = { devTracker.linkFromRepo = …; };` のように、外側がキーの名前）が
   残るマシンでも、switch のときに警告は出ない。skill を使った最初に resolver が
   書き直し方（`{ <プロファイル名> = { … }; }`）を出して止まるので、更新するときに書き直しておく
@@ -4829,7 +4645,7 @@ API キーの宣言と、値をローカルに置く例外は dotfiles-private �
 重い処理（数分以上 CPU を使い切るか、GB 単位でメモリを取る処理。動画の書き出し・エンコード、コマや画像をまとめて読む処理、
 whisper などの推論、重い処理を並べて流すとき）は、`agent-skills-private` の skill `pjp-heavy-jobs` の `scripts/limit.sh` で包んで流す。
 limit.sh は包んだコマンドを systemd の user slice `pjp-heavy.slice` に入れ、slice に CPU とメモリの上限を付ける。上限は slice の
-中の合計に効くので、別々の会話（herdr の pane ごとの会話とその subagent）が同時に重い処理を流しても、合わせて上限の内に収まる。
+中の合計に効くので、別々の会話（hc の端末ごとの会話とその subagent）が同時に重い処理を流しても、合わせて上限の内に収まる。
 どれを包むかはその skill の `SKILL.md` が決める（動画の雛形の `render-all.sh` などは自分で包む）。縛るのは包んだ処理だけ。
 
 上限の割合は host option **`dotfiles.agents.heavyJobs.limitPercent`**（整数 1〜100、既定 70。旧 `dotfiles.claude.heavyJobs.limitPercent` も後方互換エイリアスあり）で決める。home-manager が値を
@@ -5244,12 +5060,11 @@ skill を足したあとや別マシンの変更を取り込むときに何度�
 ├── manifest.json      <- Claude Code 管理 (実ファイル)
 ├── pdf/ docx/ ...     <- Anthropic 配信 (実ディレクトリ)
 ├── <公開してよいもの> -> /nix/store/…                       (nix/files/claude/skills/)
-├── herdr              -> /nix/store/…-herdr-…/share/skills/… (パッケージ同梱。claude.nix)
 ├── hc                 -> /nix/store/…-hc-claude-skill-<版>   (hc --skill から build。claude.nix)
 └── <private>          -> ~/ghq/…/claude-skills/skills/…     (bootstrap-claude-skills.sh)
 ```
 
-`nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、5 系統が兄弟として
+`nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、4 系統が兄弟として
 並ぶだけで衝突しない。同名のものが既にある場合は上書きせず警告して飛ばす。
 
 `rules/` は拡張子・置き場所（frontmatter の `paths`）で絞った rule で、合うファイルを Claude が読み書きしたときに読まれる
@@ -5330,128 +5145,59 @@ claude-skills の片付けの PR までは claude-skills にも同じ名前の�
 表から外れた名前のものは外す）。clone を取れないときは、clone へのリンク（前に張った claude-skills の写し）は張り替えない。確かめるのは
 flake の checks の `claude-hub-skills`（置き方）と `bootstrap-claude-skills-test`（張り方）。
 
-### herdr の集約ハブ (`~/h`)
+### 旧 herdr をやめた
 
-`~/h` は、herdr で子の Claude を回す集約（指揮役）の会話の受け口（ハブ）。コードを持たない git repo（remote なし）で、
-決まりのファイル（`CLAUDE.md`・`.claude/settings.json`・`.gitignore`）の雛形と、それを写す `hub-init.sh` は
-claude-skills（private）の skill `pjp-herdr-hub` にある。ハブでの会話の決まりも、その skill の側に書いてある。
+WSL・Linux の herdr の TUI（旧 herdr。`herdr` コマンド）と、その上の集約ハブ・子の仕組みはやめた。ハブと子は herdr-app と
+hc（herdr-core）のもの（[ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools)・[herdr-core (hc) を Nix で入れる](#herdr-core-hc-を-nix-で入れる)）を使う。
+Windows の herdr の TUI と herdr-app は残す（[`win/README.md`「herdr」](../win/README.md#herdr)）。
 
-**`~/h` を作るのは `setup` の `bootstrap-herdr-hub.sh`。** claude-skills の skill を張る `bootstrap-claude-skills.sh` の後
-（`order: 60`。[前述](#bootstrap-の実行順)）に、`~/.claude/skills/pjp-herdr-hub/scripts/hub-init.sh` を引数なしで
-（既定の `~/h` に）打つ。
-
-```sh
-~/dotfiles/setup --steps bootstrap-herdr-hub                 # この手順だけ流す
-~/.claude/skills/pjp-herdr-hub/scripts/hub-init.sh --check   # 書かずに雛形との差を見る (差があれば終了コード 1)
-```
-
-- 「新しいマシン適用」と「既存マシン更新」の両方に入る。`hub-init.sh` は打ち直しても雛形との差だけを直す（差が無ければ
-  何もしない）ので、claude-skills の雛形が新しくなったときも `--update` で `~/h` に入る（同じ実行の中で、先に
-  `bootstrap-claude-skills.sh` が claude-skills を進める）
-- `~/h` の `CLAUDE.md` などを手で直しても、次の `--update` で雛形に戻る。直すなら claude-skills の雛形を直す
-- 作り済みの worktree（`~/.herdr/worktrees/h/…`）の `CLAUDE.md` などは直さない（`hub-init.sh` の決まり。雛形の変更は、
-  これから切る worktree から効く）
-- `hub-init.sh` も雛形も private な claude-skills の作業クローンにあるので、Nix（`home.activation`）では作らない
-  （[なぜ flake input にしないのか](#なぜ-flake-input-にしないのか)と同じ理由）
-
-#### 作れなくても止まらない
-
-`setup.sh` は手順が 1 つ失敗すると残りを走らせないので、ここでは止めない（止めると後ろの `bootstrap-windows-*` などまで
-巻き添えになる）。
-
-| 状況 | 挙動 |
+| やめたもの | 中身 |
 | --- | --- |
-| `pjp-herdr-hub` が無く、claude-skills も使っていない（claude-skills を取れないマシン） | 1 行出して通す。警告はしない（取れないことは `bootstrap-claude-skills` が警告する） |
-| claude-skills の clone はあるのに `pjp-herdr-hub` が無い・リンクが切れている | 警告して通す（clone が古いか、claude-skills の側で skill の名前が変わった・消えた。黙ると `~/h` が作られなくなったことに気付けない） |
-| `pjp-herdr-hub` はあるのに `hub-init.sh` が無い | 警告して通す（skill の中で名前か場所が変わったら、`bootstrap-herdr-hub.sh` を合わせる） |
-| `hub-init.sh` が 0 以外で終わった | `hub-init.sh` の出力ごと警告し（最後の[警告のまとめ](#途中の警告のまとめ)にも載る）、`setup` は続ける。直してから上の `--steps` で流し直す |
+| herdr の TUI | herdr を包んだ実行ファイル・`~/.config/herdr/config.toml`・fish と bash の abbr / alias（`h`・`hss`・`hls`・`ha`・`hkill`・`hdel`・`hst`・`hreload`・`hsvstop`・`hr`）・herdr の skill（`~/.claude/skills/herdr`・`~/.gemini/config/skills/herdr`・`~/.codex/skills/herdr`）・herdr の pane の中だけの `FORCE_HYPERLINK=1`（fish・bash）・vim の `$HERDR_ENV` の枝。repo の `nix/scripts/check-herdr-keys.sh` と CI の lint の手順も外した |
+| ssh の agent の固定名 | `pjp-agent-link`・`ssh-agent-link`・`~/.ssh/rc`・`pjp-agent-link-watch.{path,service}`・Linux の `~/.ssh/config` の `SetEnv PJP_SSH_CLIENT`・starship の `custom.pjp_ssh_client`・fish と bash の ssh-agent の起こし方の「固定名（`~/.ssh/agent.sock`・`~/.ssh/agent.<session>.sock`）では何もしない」の除外 |
+| 旧ハブ `~/h` | setup の手順 `bootstrap-herdr-hub`（private な skill の `hub-init.sh` で `~/h` を作っていた） |
+| 見回り役 | systemd の user service `pjp-dev-tracker-inbox`（チケットのコメントを旧 herdr のハブの会話へ打っていた）と、それを起こし直す setup の手順 `bootstrap-dev-tracker-inbox` |
+| hook の旧 herdr の道 | `ssh-agent-notice.sh` の herdr の通知・workspace の印での子の見分け・`pjp-agent-link` の記録の読み（承認の画面の接続は、口のファイルの時刻と、より新しい接続の時刻だけを出す）と、`op-reason-guard.sh` の旧 herdr の子の枝（どこからはいつも「この会話」）。子の見分けは hc の端末だけ（[1Password の SSH 承認を知らせるフック](#1password-の-ssh-承認を知らせるフック)・[op.exe の直打ちを止め、承認の拒否のあとは問いを出させるフック](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)） |
+| pjp-tools の旧 herdr の道 | `pjp hub hello` の `worktree/<名前>` の branch の点検・`pjp hub bake` の `wsl:` の行・`pjp pack` が見るハブの雛形の `pjp-herdr-hub` |
 
-clone があるかは、`bootstrap-claude-skills.sh` が控えた場所（`~/.local/state/dotfiles/agent-skills-private-dir`。
-[掃除の判定](#掃除の判定)）が git の clone かで見る。`hub-init.sh` が止まる条件（`~/h` が別の repo の中、まだハブでないのに
-雛形の外のものがある、など。止まるときは何も書かない）は `hub-init.sh` の先頭のコメントにある。git の commit に失敗した
-（名前とメールが無いなど）ときも 0 以外で終わる（ファイルは写したまま。直して流し直せば commit する）。
+option は、ホストのファイルを壊さないよう消さずに残した。
 
-### チケットのコメントをハブの会話へ届ける見回り役 (`pjp-dev-tracker-inbox`)
+- `dotfiles.herdr.enable`・`dotfiles.devTracker.inbox.enable`（旧名 `dotfiles.claude.devTracker.inbox.enable` も）は、書いても何もしない。
+  書いたホストの switch には「…はやめました」の警告が出る（評価は止めない。setup の[警告のまとめ](#途中の警告のまとめ)にも `[switch]` で
+  載る）。ホストのファイル（dotfiles-private に登録したファイル・`~/dotfiles/flake.nix` の `tmp`・`initial`）から行を消す（登録したファイルは
+  `pjp-dotfiles-register-host` skill で直す）
+- 設定グループの表（`nix/lib/groups.nix`・[`nix/groups.md`](./groups.md)）から `herdr`・`devTrackerInbox` の行を外した
+- `dotfiles.herdr.hub.enable`（表の `herdrHub`）は残す。読むのは Windows の runner だけ（ホストの値の `[tools] herdrHub`。herdr-app のハブ
+  `%USERPROFILE%\h`）で、Linux の setup と home-manager は読まない（書いたままでも何もせず、警告も出ない）。「`herdr.enable` と
+  `privateSkills.enable` が要る」の評価の止めは外した
+- 公開の登録簿（`nix/hosts/default.nix`）の型と `sandbox`、ローカル flake の雛形（`tmp` の例と `--initial` の `initial`）から
+  `dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable` の行を外した。雛形の版の印が変わるので、setup が移すよう知らせる
+  （[雛形が新しくなったら](#雛形が新しくなったら)。Claude Code なら `pjp-dotfiles-local-flake-migrate` skill）。手元の `tmp`・`initial` に
+  この行があれば、移すときに消す。`dotfiles.herdr.hub.enable` の行を消すと、compare は `group.json` の `herdrHub` の違いを出す（Linux では
+  読まないので、入るものは変わらない）
 
-Dev Tracker のハブのチケットのページにコメントを書くと、そのチケットの会話（herdr の pane で動く `~/h` の worktree の
-Claude）の入力欄へ、端末で打った発言として届く。外出先のスマホから回答待ちのチケットに答える、並行に動く会話を Notion で
-見て指示を出す、といった使い方のためのもの（TKT-302）。見回り役の本体は claude-skills（private）の `pjp-dev-tracker` の
-`ticket.sh inbox` で、30 秒ごとにコメントを読んで `herdr agent prompt` で打つ。どのコメントを拾うか・会話の側でどう扱うかは、
-その skill の側に書いてある。
+残したもの:
 
-ここで受け持つのは常駐だけで、systemd の user service `pjp-dev-tracker-inbox` にする（Linux だけ）。
+- Windows の herdr の TUI（winget の `Herdr.Herdr`・`win/herdr/`・runner の手順・PowerShell の `h*`）と、Windows の ssh の設定の
+  `SetEnv PJP_SSH_CLIENT`（[`win/README.md`「herdr」](../win/README.md#herdr)・[「ssh の設定」](../win/README.md#ssh-の設定)）
+- herdr-core の包みと `pjp child new` が、漏れた旧 herdr の env（`HERDR_ENV` など）を外す所。前に旧 herdr の pane から立てた core が
+  動いている間の守り（[hc の core の env と hc の子の PATH](#hc-の-core-の-env-と-hc-の子の-path)）
+- `pjp hub init`・`check`・`hello` の、旧ハブ（`git config pjp.hub.skill` の無い `~/h`）の見分け。`pjp hub init` は書き換えずに止まり、
+  `pjp hub hello` は旧 herdr のハブだと出す。hc 版のハブにするなら `git -C ~/h config pjp.hub.skill pjp-hc-hub` を付けて
+  `pjp hub init --dir ~/h` を打つ（Linux の hc 版のハブは setup では作らない）
+- WSL の `xdg-open`（[WSL の xdg-open](#wsl-の-xdg-open)。Linux の CLI が呼ぶ）
 
-| 段 | すること | 決める場所 |
-| --- | --- | --- |
-| `switch` | `~/.config/systemd/user/pjp-dev-tracker-inbox.service`（`~/.claude/skills/pjp-dev-tracker/scripts/ticket.sh inbox` を cwd `~/h` で常駐させる）を置き、起こす | `home/modules/dev-tracker-inbox.nix` |
-| bootstrap | claude-skills を進めた後に `reset-failed` して `restart` する（止まっていれば起こし、動いていれば新しいコードで上げ直す）。3 秒のうちに止まったら journal の末尾を、起動の条件が揃わなければ無いものを添えて警告する | `scripts/bootstrap-dev-tracker-inbox.sh` |
+switch の後に消えるもの・手で消すもの:
 
-claude-skills を進めても unit ファイルは変わらないので、`switch` だけでは見回り役は再起動しない（動いていれば古いコードの
-まま）。`--update` では `switch` が claude-skills の更新より先に走るので、起こし直しは bootstrap（`order: 70`）が受け持つ。
-
-#### 使うホストだけ有効にする
-
-`minimum` では既定で置かない (`all` の Linux のホストでは置く)。herdr でハブの会話を回すホストの `mkHome`（dotfiles-private に登録したファイルか、`~/dotfiles/flake.nix` に
-足した tmp）で有効にし、`~/dotfiles/setup --update` で効かせる。`devTracker.enable` が false のホストで true にすると評価で止まる。
-
-```nix
-claude = {
-  devTracker = {
-    enable = true;
-    inbox.enable = true;
-  };
-  notion.profile = "personal";
-};
-```
-
-見回り役は自分のマシンに worktree の無いチケットを読まないので、同じ Dev Tracker を複数のホストで見回っても、互いの会話の
-チケットには書かない。それでも `devTracker.enable` とは別の option にしてあるのは、プロファイルにユーザーの Notion の id
-（claude-skills の `profiles.toml` の `user.id`。今は personal にだけある）が無いホストでは終了コード 2 で止まったままになり、
-ハブの会話を回さないホストでは 30 秒ごとに Notion を引くだけになるため。
-
-#### 状態を確かめる
-
-```sh
-systemctl --user status pjp-dev-tracker-inbox             # active (running) か
-journalctl --user -u pjp-dev-tracker-inbox -f             # 見回りのログ (何もしなかった見回りは出さない)
-systemctl --user show pjp-dev-tracker-inbox -p ActiveEnterTimestamp -p NRestarts   # いつから動いているか・落ちて起こし直した回数
-~/dotfiles/setup --steps bootstrap-dev-tracker-inbox      # 起こし直す (claude-skills を手で pull した後・設定を直した後)
-```
-
-| 状況 | 挙動 |
+| もの | どうなるか |
 | --- | --- |
-| `ticket.sh`（claude-skills）か `~/h` が無い | 条件不成立としてスキップする（failed で残らない）。使うと決めたホストなので、`bootstrap-dev-tracker-inbox` がどちらが無いかと直し方を警告する |
-| 終了コード 2（ユーザーの Notion の id が無いなど設定の誤り、`inbox` の無い古い `ticket.sh`） | failed のまま再起動しない。`bootstrap-dev-tracker-inbox` は今回の起動の journal の末尾を添えて警告する。直してから上の `--steps` で起こし直す。failed の間は user の systemd が degraded になり、`switch` のたびに「The user systemd session is degraded」とこの unit が出る |
-| 2 以外で落ちた | 30 秒おいて起こし直す。10 分に 5 回起こしたら諦めて failed になる（上の `--steps` で数え直して起こす） |
-| 1 回の見回りの失敗（ntn・herdr の一時的な失敗） | 本体が journal に出して次の見回りへ進む（終わらない） |
-
-claude-skills の `inbox` が入る前に dotfiles を switch しても、`ticket.sh` が知らないサブコマンドを終了コード 2 で断るので、
-再起動を繰り返さずに止まって待つ。claude-skills が進んだ後の `--update` で bootstrap が起こす。
-
-Notion の API キーは `ticket.sh` が自分で `~/.config/pjp/env` から読む（[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)）。
-unit の環境変数では渡さないので、キーを足した・替えたときに unit は直さなくてよい（動いている見回り役に読み直させるなら
-`systemctl --user restart pjp-dev-tracker-inbox`）。
-
-#### SSH を全部切っても止まらない（linger）
-
-herdr-core を入れるホストでは、systemd の linger も既定で有効になる（`dotfiles.linger.enable`。setup の手順 `linger` が有効にする。
-[後述](#ログアウトしても止めない-linger)）。linger があれば、user manager（`user@<uid>.service`）とその上の user service（見回り役も）は、
-SSH を全部切っても、マシンを再起動してログインする前でも動く（ログインする前から返事（「会話が止まっています」）も返す）。
-
-linger の無いホスト（`dotfiles.linger.enable = false`・NixOS で nixos-config に書いていない）でも、旧 herdr（TUI）の server が
-動いている間は見回り役も止まらない。logind は `KillUserProcesses=no` なので、SSH を切っても server の残る login session は
-closing のまま残り、その session が user manager とその上の user service を生かす。2026-10-21 に GCP の VM で、SSH が 1 本も無い
-10 時間あまり（12:51〜23:35 UTC）の間、同じ形の常駐の `cc-pages.service` が止まらなかったのを journal で確かめた（TKT-306）。
-
-```sh
-loginctl show-user "$USER" --property=Linger   # Linger=yes なら、ログインの外でも動く
-loginctl list-sessions                         # linger の無いホスト: herdr の server の session が closing で残っている
-systemctl --user show pjp-dev-tracker-inbox -p ActiveEnterTimestamp -p NRestarts
-                                               # SSH で入り直したとき、切る前と同じ時刻なら、切っている間も動いていた
-```
-
-linger の無いホストで止まるのは、旧 herdr の server が落ちて SSH も 1 本も無いときだけで、その間は届ける先の会話も無い。次に SSH で
-入ると user manager とともに上がり、止まっていた間のコメントも拾う。
+| home-manager が置いていたもの（`~/.config/herdr/config.toml`・`~/.ssh/rc`・profile の `herdr`（包んだもの）・`pjp-agent-link`・`ssh-agent-link`・herdr の skill の link） | 次の switch（`~/dotfiles/setup --update`）で home-manager が消す |
+| user の unit（`pjp-dev-tracker-inbox.service`・`pjp-agent-link-watch.{path,service}`） | 同じ switch で home-manager（sd-switch）が止めて外す |
+| 動いている旧 herdr の server | 止まらない。switch の前に `herdr server stop`（named session は `herdr session stop <名前>`）で止める。switch の後は包んだ `herdr` が PATH に無いので、server のプロセスを止めるか、マシン（WSL）を立ち上げ直す |
+| 控え（`~/.local/state/pjp-agent-link/`・`~/.local/state/pjp-ssh-agent-notice/` の `herdr-down` など）と固定名の symlink（`~/.ssh/agent.sock`・`~/.ssh/agent.<session>.sock`） | 残る。もう読むものは無いので消してよい（固定名は旧 herdr の server を止めてから） |
+| Windows の `herdr.exe`（`hr`）が ssh 先に入れた `~/.local/bin/herdr` | home-manager のものでないので残る（PATH の `herdr` も残る）。要らなければ消す |
+| `~/h` とその worktree（`~/.herdr/worktrees/h/`） | 残る。使わないなら消してよい（消す前に未 commit のものが無いか見る）。Chrome の子の置き場所に使う・hc 版のハブにするなら残す |
+| NixOS などの ssh 先の sshd の `AcceptEnv PJP_SSH_CLIENT` | 別の repo の設定なので、ここでは外さない。残っても害は無い |
 
 ### 長い応答を読む web ビューア (cc-pages)
 
@@ -5847,7 +5593,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
-  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `herdr` / `hc` skill
+  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
@@ -5860,7 +5606,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言的な設定一式は `home/modules/codex.nix` が `~/.codex/` に配置する（`dotfiles.codex.enable = true`、`dotfiles.claude.enable = false` のホストでも単独で動く）。
 
 - `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
-- `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `herdr` / `hc` skill
+- `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill
 - `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
@@ -5888,7 +5634,7 @@ nixpkgs の `python3` を `home.packages` に入れ（`home/modules/python.nix`�
 - apt の `python3-*`（yaml・requests など）は、nixpkgs の python からは見えない。要る script は `/usr/bin/python3` を
   直に指すか、uv で env を作る
 - `#!/usr/bin/env python3` の script は手元では 3.14 で動く。版の古い環境でも動かす script は、その版でも確かめる
-- claude-skills の script（`ticket.sh` など）が、python3 が 3.11 未満のときに `nix develop` へ入り直すのも要らなくなる
+- claude-skills の Python の script が、python3 が 3.11 未満のときに `nix develop` へ入り直すのも要らなくなる
 
 **uv を only-managed にする理由。** uv は、自分で入れた python が無いと PATH の `python3` で venv を作る。`python3` が
 Nix のものになると、venv が `/nix/store` の python に結び付き、nixpkgs を上げて古い python が GC されると動かなくなる。
@@ -5918,7 +5664,7 @@ uv の振る舞いはこう変わる（uv 0.13.0・0.11.3 で確かめた）。
 Notion の CLI `ntn` は nixpkgs に無いので、公式の配布物（`https://ntn.dev/releases/v<版>/ntn-<target>.tar.gz`。Linux は
 musl の静的な binary、macOS は署名済みの binary）を、版と system ごとの sha256（隣の `.sha256` の値）で固定して入れる
 （`pkgs/ntn/`）。`home/modules/packages.nix` が全ホストに入れ、bash・fish・zsh の
-補完も入る。pjp-dev-tracker など Notion へ書く skill と、見回り役（[前述](#チケットのコメントをハブの会話へ届ける見回り役-pjp-dev-tracker-inbox)）が使う。
+補完も入る。pjp-dev-tracker など Notion へ書く skill が使う。
 token の置き場（keychain かファイルか）は[前述](#ntn-notion-cli-の-token-をファイルに置く-keyring)。switch せずに試すなら:
 
 ```sh
@@ -5992,9 +5738,8 @@ store の binary は書き換えられないので、端末で `ntn update` を�
 
 消すと、新しいシェルから Nix の ntn が使われる（今の bash で前に `ntn` を打っていれば `hash -r`）。Nix の ntn がまだ PATH に
 無いシェル（switch の前から開いているものなど）で流したときは、別の見出しで、Nix の ntn が PATH にあることを `type -a ntn` で
-確かめてから消すよう出す。見回り役は `~/bin`・`~/.local/bin` を PATH に入れないので、消す前から Nix の ntn を使う。Nix で
-入れるようにした CLI を前にほかの方法で入れていたことがあれば、`scripts/bootstrap-path-shadow.sh` の `commands` に足すと
-同じ警告が出る。
+確かめてから消すよう出す。Nix で入れるようにした CLI を前にほかの方法で入れていたことがあれば、
+`scripts/bootstrap-path-shadow.sh` の `commands` に足すと同じ警告が出る。
 
 ### claude.ai/code の環境
 
@@ -6187,11 +5932,12 @@ hc の core は、立てた hc の process の env を写して動き (Linux で
   cwd に版の無い道具だと「No version is set for shim」で落ちる)。対話のシェルでは `mise activate` が install の場所を前に足すので、
   今までどおり mise の版が先に来る
 - 旧 herdr の pane で打った最初の hc (WSL を立ち上げ直した後の `hc ls`・pane の中の `hc server restart --fresh`) から core が立つと、
-  pane の `HERDR_*` が hc の子に漏れ、旧 herdr を相手にする道具 (hook の `ssh-agent-notice.sh`・`op-reason-guard.sh`、claude-skills の
+  pane の `HERDR_*` が hc の子に漏れ、旧 herdr を相手にする道具 (前の hook の `ssh-agent-notice.sh`・`op-reason-guard.sh`、claude-skills の
   `ticket.sh`) が古い herdr を呼んでいた。対話のシェルから立つと、mise の全体の rust の `RUSTUP_TOOLCHAIN` も子に付き、子が claude-skills の
   worktree で打つ cargo が `rust-toolchain.toml` の版 (CI と同じ版) でなく全体の版になる。package の包みが hc の入口でどちらも外すので、
-  どこから core が立っても漏れない。hook も、hc の端末 (`HC_TERMINAL_ID` がある) では `HERDR_ENV` を見ずに hc で子を見分ける
-  ([前述](#1password-の-ssh-承認を知らせるフック))
+  どこから core が立っても漏れない。旧 herdr はやめたが、`HERDR_*` は前に旧 herdr の pane から立てた core が残る間の守りとして外し続ける
+  (`pjp child new` も、子に渡す env から同じ名前を外す。[旧 herdr をやめた](#旧-herdr-をやめた))。hook は `HERDR_ENV` を見ず、子は hc の
+  端末で見分ける ([前述](#1password-の-ssh-承認を知らせるフック))
 - 包みが外すのは上の名前だけ。対話のシェルや Claude Code の会話から core を立てると、ほかの固有の値 (mise の go の `GOROOT`・会話の
   `CLAUDECODE` など) は子に付くので、core は login の環境で立てる・立て直す (下)
 - 素の claude を token で起こすホスト (`dotfiles.claude.tokens.default`) では、wrapper の dir (`~/.local/share/claude-account/bin`) を login の
@@ -6203,7 +5949,7 @@ hc の core は、立てた hc の process の env を写して動き (Linux で
   wsl.exe -d example-wsl --cd '~' -e bash -lc 'hc server restart --fresh'
   ```
 
-  SSH 先の Linux は、herdr の外の素の SSH のログインで `hc server restart --fresh` (hc の文書の勧め)。立っている端末 (会話) は残り、
+  SSH 先の Linux は、herdr-app の外の素の SSH のログインで `hc server restart --fresh` (hc の文書の勧め)。立っている端末 (会話) は残り、
   新しい env は次に立てる端末から効く
 
 ### hc の skill (~/.claude/skills/hc)
@@ -6235,7 +5981,7 @@ herdr-core の server は、user の service (`hc-serve-<id>.service`) として
 Windows の herdr-app は、linger の無い Linux のホストを machine add すると「Agents on <ホスト> stop when you disconnect」と警告する。
 そこで、herdr-core を入れるホストでは linger も既定で有効にする (`dotfiles.linger.enable`。既定は `dotfiles.herdrCore.enable` と同じで、
 herdr-core を足した Linux か、グループ all の Linux なら true。グループからは on にならず、herdr-core に付いてくる。dotfiles-private の ADR 109・[ADR 101](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/101_linger_with_herdr_core_20261125T152150JST/README.md))。
-有効にすると、user manager と user の service はマシンの起動の時から動く (ログインを待たない)。cc-pages・Dev Tracker の見回り役・T3 Code
+有効にすると、user manager と user の service はマシンの起動の時から動く (ログインを待たない)。cc-pages・T3 Code
 なども、同じわけでログアウトしても止まらなくなる。
 
 有効にするのは setup の手順 `linger` (3.5。switch の直後・bootstrap の前。「既存マシン更新」にも入る)。値は switch が置く
@@ -6304,7 +6050,7 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 | `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
 | `check` | flake check (aarch64-darwin) | macos-latest | push / PR | aarch64-darwin のビルド |
 | `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体と skill（`pjp-d3js` / `pjp-drawio` / `pjp-plantuml`）の `flake.lock` の pin が下限日数を満たすか（`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
-| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → herdr のキーバインドと `[ui]` が WSL と Windows で同じか → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
+| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
 | `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
 

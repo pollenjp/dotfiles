@@ -29,8 +29,8 @@ SSH 鍵も gh のログインもまだの新しい WSL の PC は、`setup-local
 登録した全 PC に効かせる値（mise の遅延を期間付きで緩める上書きなど）は、dotfiles-private の `nix/shared/*.nix` に置く
 （[`nix/README.md`](./nix/README.md#dotfiles-private-に登録したホスト)）。
 
-herdr の集約ハブ `~/h` は、private な claude-skills の skill `pjp-herdr-hub` の `hub-init.sh` を `setup` が打って作る
-（[`nix/README.md`](./nix/README.md#herdr-の集約ハブ-h)）。
+集約ハブ `~/h` は herdr-app と hc のハブで、Windows では runner が公開の `pjp hub init` で作る（[`win/README.md`](./win/README.md)）。
+WSL・Linux の herdr の TUI（旧 herdr）とそのハブ・子の仕組みはやめた（[`nix/README.md`](./nix/README.md#旧-herdr-をやめた) の「旧 herdr をやめた」）。
 
 > 以前は `~/dotfiles` に clone して `./main.bash setup` で symlink を張る旧経路もあった
 > （Windows の Git Bash もこれを使っていた）。
