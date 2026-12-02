@@ -1,4 +1,4 @@
-﻿# win/type-clipboard/Install-TypeClipboard.ps1 のテスト。Pester は使わない (Install-Herdr.Tests.ps1 と同じ作り)。
+﻿# win/type-clipboard/Install-TypeClipboard.ps1 のテスト。Pester は使わない (win/ のほかの *.Tests.ps1 と同じ作り)。
 # 副作用の無い関数と、Windows に触る関数 (落とす・ショートカット・プロセス) を偽物に差し替えた流れを確かめる。
 # 落とす・ショートカットを作る・動いているかを見る本物の部分は、実機で置き場所を一時ディレクトリに向けて確かめる
 # (win/README.md の「type-clipboard」)。

@@ -25,7 +25,6 @@
 #
 #   名前                    固定した版                                   新しい版を出す口
 #   openssh                 win/openssh/Install-OpenSSH.ps1              check-winget-version.sh --json (group.json の tools.windowsOpenssh)
-#   herdr                   win/herdr/Install-Herdr.ps1                  check-winget-version.sh --json
 #   google-japanese-input   win/google-japanese-input/Install-*.ps1      check-winget-version.sh --json
 #   ntn                     win/ntn/Install-Ntn.ps1                      check-winget-version.sh --json (windows-files.json の ntn)
 #   claude-code             win/claude-code/Install-ClaudeCode.ps1       check-winget-version.sh --json (windows-files.json の claudeCode)
@@ -49,7 +48,7 @@
 # ## 何をするか
 #
 # 1. ~/.local/state/dotfiles/windows-files.json を読み、配らないマシンは飛ばす。ntn・claudeCode が false の名前は確かめない
-#    (欄が無い前の世代は true と読む)。herdr・herdr-app・herdr-core は、~/.local/state/dotfiles/group.json (設定グループ。
+#    (欄が無い前の世代は true と読む)。herdr-app・herdr-core は、~/.local/state/dotfiles/group.json (設定グループ。
 #    home/modules/group.nix) の tools.windowsHerdr (dotfiles.wsl.windowsFiles.herdr.enable) が false なら確かめない (ファイル・欄が
 #    無い前の世代は true と読む。windows-files.json に欄を足すと、今までのホストのそのファイルまで変わるので group.json に置いた)。
 #    openssh も同じく、group.json の tools.windowsOpenssh (dotfiles.wsl.windowsFiles.openssh.enable) が false なら確かめない (ファイル・欄が
@@ -120,7 +119,7 @@ script_dir=$(
 )
 state_file="${HOME}/.local/state/dotfiles/windows-files.json"
 group_file="${HOME}/.local/state/dotfiles/group.json"
-all_names=(openssh herdr google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium git gh pwsh vs-buildtools rustup herdr-app herdr-core)
+all_names=(openssh google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium git gh pwsh vs-buildtools rustup herdr-app herdr-core)
 
 usage() {
   cat <<'EOS'
@@ -132,7 +131,7 @@ Windows に固定した版で入れているものに、固定した版より新
   bootstrap-windows-pin-updates.sh --candidates --json [--grace 1,3,7] [<名前>…]  同じものを JSON で出す
   bootstrap-windows-pin-updates.sh --list --json [<名前>…]                        固定した版を JSON で出す (ネットワークを使わない)
 
-  名前: openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
+  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
 EOS
 }
 
@@ -457,13 +456,13 @@ if [[ $(jq -r '.enable' "${state_file}") != true ]]; then
   exit 0
 fi
 # ntn・Claude Code は、入れないマシンでは確かめない (欄が無い前の世代は入れる。jq の // は false も置き換えるので使わない)。
-# herdr・herdr-app・herdr-core は group.json の tools.windowsHerdr で決める (ファイル・欄が無い前の世代は入れる)
+# herdr-app・herdr-core は group.json の tools.windowsHerdr で決める (ファイル・欄が無い前の世代は入れる)
 windows_herdr=true
 if [[ -r ${group_file} ]]; then
   windows_herdr=$(jq -r 'if (.tools | type) == "object" and (.tools | has("windowsHerdr")) then .tools.windowsHerdr | tostring else "true" end' \
     "${group_file}" 2>/dev/null) || windows_herdr=true
 fi
-# openssh も herdr と同じく group.json の tools.windowsOpenssh で決める (minimum では既定で off。ファイル・欄が無い前の世代は入れる)
+# openssh も herdr-app と同じく group.json の tools.windowsOpenssh で決める (minimum では既定で off。ファイル・欄が無い前の世代は入れる)
 windows_openssh=true
 if [[ -r ${group_file} ]]; then
   windows_openssh=$(jq -r 'if (.tools | type) == "object" and (.tools | has("windowsOpenssh")) then .tools.windowsOpenssh | tostring else "true" end' \
@@ -511,7 +510,7 @@ for n in "${all_names[@]}"; do
     continue
   fi
   case ${n} in
-    herdr | herdr-app | herdr-core)
+    herdr-app | herdr-core)
       [[ ${windows_herdr} != false ]] || continue
       ;;
     openssh)

@@ -1,5 +1,5 @@
 ﻿# win/herdr-app/Install-HerdrApp.ps1 のうち、副作用の無い関数と、Windows に触る関数を偽物に替えた流れのテスト。
-# Pester は使わない (Install-Herdr.Tests.ps1 と同じ作り)。ダウンロード・署名・レジストリ・ショートカット・プロセスに触る部分は、
+# Pester は使わない (win/ のほかの *.Tests.ps1 と同じ作り)。ダウンロード・署名・レジストリ・ショートカット・プロセスに触る部分は、
 # 実機で -Check・本番・-Uninstall を打って確かめる (win/README.md の「herdr-app」)。
 #
 # WSL から流す (Linux の pwsh で動かすので、Windows 側には触らない):

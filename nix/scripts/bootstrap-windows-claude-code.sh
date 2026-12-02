@@ -9,7 +9,7 @@
 # order: 97
 #
 # ^ setup.sh が読む実行順。bootstrap-windows-files.sh (order: 90) が Install-ClaudeCode.ps1 を置いた後に走らせる。
-#   衝突で exit 1 しうる bootstrap-windows-google-ime.sh (98) より前に置く。bootstrap-windows-herdr.sh などと同じ 97 で、
+#   衝突で exit 1 しうる bootstrap-windows-google-ime.sh (98) より前に置く。bootstrap-windows-herdr-app.sh などと同じ 97 で、
 #   同じ値は辞書順 (どれも相手を使わない)。仕組みは nix/README.md「bootstrap の実行順」。
 #
 # ## 何のために

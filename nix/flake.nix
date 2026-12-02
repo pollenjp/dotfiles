@@ -492,7 +492,6 @@
                 touch $out
               '';
           agent-render-test = scriptTest "agent-render" ./scripts/agent-render.sh;
-          bootstrap-windows-herdr-test = scriptTest "bootstrap-windows-herdr" ./scripts/bootstrap-windows-herdr.sh;
           bootstrap-windows-herdr-app-test = scriptTest "bootstrap-windows-herdr-app" ./scripts/bootstrap-windows-herdr-app.sh;
           bootstrap-windows-ntn-test = scriptTest "bootstrap-windows-ntn" ./scripts/bootstrap-windows-ntn.sh;
           bootstrap-windows-claude-code-test = scriptTest "bootstrap-windows-claude-code" ./scripts/bootstrap-windows-claude-code.sh;

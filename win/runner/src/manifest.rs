@@ -319,7 +319,7 @@ mod tests {
     fn repo() -> TempDir {
         let t = TempDir::new("manifest");
         t.write("win/orca/keybindings.json", "{}\n");
-        t.write("win/herdr/config.toml", "x = 1\n");
+        t.write("win/foo/config.toml", "x = 1\n");
         t.write("nix/pkgs/herdr-core/releases.json", "{}\n");
         std::fs::create_dir_all(t.path().join("win").join("adir")).unwrap();
         t
@@ -349,8 +349,8 @@ hint = \"読み直す\"
 runnerHint = \"runner で読み直す\"
 
 [[files]]
-src = \"herdr/config.toml\"
-dst = \"%APPDATA%/herdr/config.toml\"
+src = \"foo/config.toml\"
+dst = \"%APPDATA%/foo/config.toml\"
 
 [[files]]
 base = \"nix\"
@@ -373,7 +373,7 @@ dst = \"%LOCALAPPDATA%/x/releases.json\"
             plan.files[1].dst,
             push_segments(
                 Path::new("/mnt/c/Users/u"),
-                "AppData/Roaming/herdr/config.toml"
+                "AppData/Roaming/foo/config.toml"
             )
         );
         assert_eq!(plan.files[1].hint, None);
@@ -511,7 +511,7 @@ dst = \"%LOCALAPPDATA%/x/releases.json\"
                 format!(
                     "{}{}",
                     file("orca/keybindings.json", "%USERPROFILE%/A.json"),
-                    file("herdr/config.toml", "%USERPROFILE%/a.json")
+                    file("foo/config.toml", "%USERPROFILE%/a.json")
                 ),
                 "win/manifest.toml: dst が重複しています (Windows は大文字小文字を区別しない): /mnt/c/users/u/a.json",
             ),

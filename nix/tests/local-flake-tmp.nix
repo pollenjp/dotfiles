@@ -11,7 +11,7 @@
 #   - tmp の例は、雛形に local が無くても mkForce なしで評価でき、activationPackage の drvPath が出る
 #   - 例の有効な行の値が config に入る: 設定グループ (minimum)・WSL (windowsUserName・windowsFiles・exeExecTrace)・1Password・
 #     minimum に足す道具 (Claude Code・claude-skills・herdr-core・cc-pages・ntn・git の名前とメールと、Windows の
-#     Claude Code・herdr・ntn・claude-personal と claude-work・Claude Desktop)・Dev Tracker (true)・Notion の宛先 ("personal")
+#     Claude Code・herdr-app・ntn・claude-personal と claude-work・Claude Desktop)・Dev Tracker (true)・Notion の宛先 ("personal")
 #   - 例の中でコメントのままの行 (gitViaGh・Notion の routes と override・解説動画の autoStart・cc-pages の port) と、
 #     例に無い重い処理の資源の上限の割合 (heavyJobs.limitPercent) は、本体の既定のまま
 #   - 例のままなら config.warnings は空 (Dev Tracker を使い、宛先も選んでいる)。ただし nixpkgs の猶予の例外の消し時

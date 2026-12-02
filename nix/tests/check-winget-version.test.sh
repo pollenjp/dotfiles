@@ -11,7 +11,7 @@
 #
 # ## 確かめること
 #
-#   - 名前 (openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・git・gh・pwsh・vs-buildtools・rustup) を最初の引数に取る。名前が無い・知らない名前は、gh を
+#   - 名前 (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・git・gh・pwsh・vs-buildtools・rustup) を最初の引数に取る。名前が無い・知らない名前は、gh を
 #     呼ばずに exit 2。名前だけ渡すと、repo の win/<ディレクトリ>/ の ps1 と見送りの一覧を読む
 #
 #   OpenSSH (出た日は GitHub の release):
@@ -28,22 +28,6 @@
 #     猶予の日数が読めない) は exit 2。release の一覧だけ取れず、新しい版が出た日が分からないときも exit 2
 #   - 猶予の日数は CHECK_WINGET_VERSION_GRACE_DAYS で変えられる
 #   - GitHub Actions の中では、落ちるときに ::error の行を、猶予の中の版には ::notice の行を出す
-#
-#   herdr (出た日は GitHub の安定版の release):
-#   - Install-Herdr.ps1 の形 (版は X.Y.Z、$packageId は関数の中で、後ろに $previewId もある) から読み、
-#     winget-pkgs の manifests/h/Herdr/Herdr と herdrdev/herdr の release を見る。
-#     固定した版が herdr の版の形でなければ (前の preview の形も)、gh を呼ばずに exit 2
-#   - winget-pkgs の Preview のディレクトリ (別のパッケージ Herdr.Herdr.Preview) は版として読まない。
-#     ほかの版の形でないディレクトリは exit 1。Preview のディレクトリしか無ければ、パッケージが無いとして exit 1
-#   - 版は数として比べる (0.10.0 は 0.9.5 より新しい)
-#   - 出た日は、tag の v の後ろが版と同じ安定版の release が出た日。合う release が無い新しい版は待たずに exit 1
-#   - GitHub と比べるのは安定版 (tag が vX.Y.Z で prerelease でない release) だけ。preview の build と、winget の
-#     最新より古い安定版は数えない。winget の最新より新しい安定版が 30 日たっても載らなければ exit 1
-#   - GitHub の最新は、安定版の版を v の付かない形で出す (GitHub の最新 : 0.9.5 (v0.9.5、…)。claude-skills の
-#     pjp-dep-update がこの鍵を winget の版と突き合わせる)
-#   - 最新の安定版の tag が vX.Y.Z の形でない・取った release に安定版が無い、は猶予を置かずに exit 1
-#   - 見送りの一覧の版も X.Y.Z の形で読む (前の preview の形・<日付>-<hash> だけの行は exit 2)
-#   - GitHub Actions の ::error の行の題は Windows の herdr
 #
 #   Google 日本語入力 (出た日は winget-pkgs に載った日):
 #   - winget-pkgs の manifests/g/Google/JapaneseIME を見る (.validation のファイルは版として数えない)。
@@ -141,7 +125,7 @@ done
 
 # 偽の gh。引数を FAKE_GH_LOG に足し、叩いた API ごとに決めた応答を返す。
 #   contents (winget-pkgs のディレクトリ)        FAKE_GH_CONTENTS (stdout)・FAKE_GH_CONTENTS_ERR (stderr)・FAKE_GH_CONTENTS_RC
-#   releases (Win32-OpenSSH・herdr・claude-code・git-for-windows・cli) FAKE_GH_RELEASES・FAKE_GH_RELEASES_ERR・FAKE_GH_RELEASES_RC
+#   releases (Win32-OpenSSH・claude-code・git-for-windows・cli) FAKE_GH_RELEASES・FAKE_GH_RELEASES_ERR・FAKE_GH_RELEASES_RC
 #   commits?path=… (winget-pkgs の版の履歴)      FAKE_GH_COMMITS_DIR/<版> の中身 (無ければ空の一覧)・
 #                                                FAKE_GH_COMMITS_ERR・FAKE_GH_COMMITS_RC
 fake_bin="${work}/fake-bin"
@@ -154,7 +138,7 @@ printf '%s\n' "$*" >>"${FAKE_GH_LOG}"
 case $2 in
   repos/microsoft/winget-pkgs/contents/*)
     out=${FAKE_GH_CONTENTS-} err=${FAKE_GH_CONTENTS_ERR-} rc=${FAKE_GH_CONTENTS_RC:-0} ;;
-  repos/PowerShell/Win32-OpenSSH/releases* | repos/herdrdev/herdr/releases* | repos/anthropics/claude-code/releases* \
+  repos/PowerShell/Win32-OpenSSH/releases* | repos/anthropics/claude-code/releases* \
     | repos/git-for-windows/git/releases* | repos/cli/cli/releases*)
     out=${FAKE_GH_RELEASES-} err=${FAKE_GH_RELEASES_ERR-} rc=${FAKE_GH_RELEASES_RC:-0} ;;
   repos/microsoft/winget-pkgs/commits*)
@@ -185,7 +169,6 @@ pkg=openssh
 manifest_dir_of() {
   case $1 in
     openssh) echo manifests/m/Microsoft/OpenSSH/Preview ;;
-    herdr) echo manifests/h/Herdr/Herdr ;;
     google-japanese-input) echo manifests/g/Google/JapaneseIME ;;
     ntn) echo manifests/n/Notion/ntn ;;
     claude-code) echo manifests/a/Anthropic/ClaudeCode ;;
@@ -206,7 +189,6 @@ manifest_dir_of() {
 ps1_of() {
   case $1 in
     openssh) echo Install-OpenSSH.ps1 ;;
-    herdr) echo Install-Herdr.ps1 ;;
     google-japanese-input) echo Install-GoogleJapaneseInput.ps1 ;;
     ntn) echo Install-Ntn.ps1 ;;
     claude-code) echo Install-ClaudeCode.ps1 ;;
@@ -294,44 +276,6 @@ releases_json() {
           digest: "sha256:23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5" }
       ]
     }'
-  done | jq -s '.'
-}
-
-# herdrdev/herdr の releases (新しい順)。引数は「tag|公開日時」。tag が preview- で始まるものは preview の
-# build で、GitHub では prerelease (3 つめに |pre を足すと、ほかの tag でも prerelease にする)。安定版 (v0.9.5
-# など) は prerelease ではない。どちらにも Windows の zip が付く (本物は v0.8.2 から)。winget の Herdr.Herdr に
-# 載るのは安定版、Herdr.Herdr.Preview に載るのは preview の build
-herdr_releases_json() {
-  local e tag at pre
-  for e in "$@"; do
-    IFS='|' read -r tag at pre <<<"${e}"
-    jq -n --arg tag "${tag}" --arg at "${at}" --arg pre "${pre}" '
-      (($tag | startswith("preview-")) or $pre == "pre") as $prerelease
-      | {
-        url: "https://api.github.com/repos/herdrdev/herdr/releases/412893479",
-        assets_url: "https://api.github.com/repos/herdrdev/herdr/releases/412893479/assets",
-        html_url: ("https://github.com/herdrdev/herdr/releases/tag/" + $tag),
-        id: 412893479,
-        tag_name: $tag,
-        target_commitish: "fbd2ae23927fe4923752bdb2db29661917fb05d7",
-        name: (if $prerelease then "Preview build " + ($tag | ltrimstr("preview-")) else $tag end),
-        draft: false,
-        immutable: true,
-        prerelease: $prerelease,
-        created_at: $at,
-        updated_at: $at,
-        published_at: $at,
-        assets: [
-          "herdr-linux-aarch64", "herdr-linux-x86_64", "herdr-macos-aarch64", "herdr-macos-x86_64",
-          "herdr-windows-x86_64.zip"
-          | { name: ., label: "", content_type: "application/octet-stream", state: "uploaded", size: 30303280,
-              digest: "sha256:0001fb5f0411124cf3ec42a940f4f74ff4004552f45e8d6ca3c5d050c58b631f",
-              browser_download_url: ("https://github.com/herdrdev/herdr/releases/download/" + $tag + "/" + .) }
-        ],
-        body: (if $prerelease
-          then "Preview build " + ($tag | ltrimstr("preview-")) + "\n\n[View changes](https://github.com/herdrdev/herdr/compare/v0.9.4...fbd2ae23927fe4923752bdb2db29661917fb05d7)"
-          else "Release " + $tag end)
-      }'
   done | jq -s '.'
 }
 
@@ -459,31 +403,6 @@ write_openssh_ps1() {
     fi
     # shellcheck disable=SC2016
     printf '    $installDir = Join-Path $env:ProgramFiles '"'"'OpenSSH'"'"'\n}\n'
-  } >"$1"
-}
-
-# Install-Herdr.ps1 の形 ($packageId より前に、引数に $PackageId を取る関数がある。$packageId の後ろに、前の
-# パッケージの $previewId もある)。引数は write_openssh_ps1 と同じ
-write_herdr_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の herdr (winget の Herdr.Herdr) を、決めた版に揃える。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Get-WingetCommands {\n    param([string]$Plan, [string]$PackageId, [string]$Version)\n}\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallHerdr {\n    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    # shellcheck disable=SC2016
-    printf '    $packageDir = Join-Path $env:LOCALAPPDATA '"'"'Microsoft\\WinGet\\Packages\\Herdr.Herdr_Microsoft.Winget.Source_8wekyb3d8bbwe'"'"'\n'
-    # shellcheck disable=SC2016
-    printf "    \$previewId = 'Herdr.Herdr.Preview'\n}\n"
   } >"$1"
 }
 
@@ -632,7 +551,6 @@ new_case() {
   printf '%s\n' "${pkg}" >"${d}/pkg"
   case ${pkg} in
     openssh) write_openssh_ps1 "${d}/Install-OpenSSH.ps1" "$2" "${id:-Microsoft.OpenSSH.Preview}" ;;
-    herdr) write_herdr_ps1 "${d}/Install-Herdr.ps1" "$2" "${id:-Herdr.Herdr}" ;;
     google-japanese-input) write_gime_ps1 "${d}/Install-GoogleJapaneseInput.ps1" "$2" "${id:-Google.JapaneseIME}" ;;
     ntn) write_ntn_ps1 "${d}/Install-Ntn.ps1" "$2" "${id:-Notion.ntn}" ;;
     claude-code) write_claude_code_ps1 "${d}/Install-ClaudeCode.ps1" "$2" "${id:-Anthropic.ClaudeCode}" ;;
@@ -1113,229 +1031,6 @@ for g in '1か月' '-1' '030'; do
   fi
 done
 
-echo "-- herdr"
-pkg=herdr
-
-# 今の winget-pkgs と GitHub (2026-11-09)。winget-pkgs の manifests/h/Herdr/Herdr には、版 (0.9.5) と並んで
-# 別のパッケージ Herdr.Herdr.Preview のディレクトリ (Preview) がある。GitHub には安定版 (vX.Y.Z) と preview の
-# build (preview-<日付>-<hash>。prerelease) が混ざって並ぶ。安定版で winget にあるのは 0.9.5 だけ
-h_pin=0.9.5
-herdr_winget_now=$(contents_json "${h_pin}" Preview)
-h_rel_now=(
-  'v0.9.5|2026-10-14T16:07:28Z'
-  'preview-2026-10-14-fbd2ae23927f|2026-10-14T15:43:51Z'
-  'v0.9.4|2026-10-13T15:41:22Z'
-  'preview-2026-10-12-6d697e1e75ff|2026-10-12T13:48:36Z'
-  'v0.9.3|2026-09-29T19:29:23Z'
-)
-herdr_releases_now=$(herdr_releases_json "${h_rel_now[@]}")
-# 固定した版より新しい安定版 0.9.6 が winget に載った後。出た日は、テストごとに v0.9.6 の release の日時で決める
-herdr_winget_next=$(contents_json "${h_pin}" 0.9.6 Preview)
-# 固定した版 (winget の最新) の release を 40 日前に出たことにした 1 件。GitHub にだけある版は、それより後に出たことにする
-h_pin_rel="v0.9.5|$(ago 40)"
-
-# h1. 固定した版が winget の最新: exit 0。Install-Herdr.ps1 の形 ($packageId は関数の中で、後ろに $previewId もある)
-#     から読み、manifests/h/Herdr/Herdr と herdrdev/herdr の release を見る。Preview のディレクトリは版として読まず、
-#     preview の build と、winget に無い古い安定版 (v0.9.4) は数えない
-d=$(new_case h1 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" \
-  FAKE_GH_RELEASES=$(herdr_releases_json "preview-2026-11-01-0123456789ab|$(ago 8)" "${h_rel_now[@]}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && ! seen "${d}" -F '版の形でない' && ! seen "${d}" -F '0123456789ab' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/h/Herdr/Herdr' \
-  && called "${d}" -F 'api repos/herdrdev/herdr/releases'; then
-  ok "herdr: 固定した版が最新なら exit 0 (Preview のディレクトリ・preview の build・winget に無い古い安定版は数えない)"
-else
-  ng "herdr: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
-fi
-# GitHub の最新は、安定版の release の版 (tag の v を除いたもの) で出す。pjp-dep-update (claude-skills) の
-# winget.py が、この行の鍵を winget の版と突き合わせて出た日を読む
-if seen_out "${d}" -E '^  GitHub の最新 : 0\.9\.5 \(v0\.9\.5、出て [0-9]+ 日\)$'; then
-  ok "herdr: GitHub の最新は、安定版の release の版を v の付かない形で出す (GitHub の最新 : 0.9.5 (v0.9.5、…))"
-else
-  ng "herdr: GitHub の最新の行" "$(outerr "${d}")"
-fi
-
-# h1b. 固定した版より古い winget の版は並べず、数だけを出す (版は上げるたびに溜まる)
-d=$(new_case h1b "${h_pin}" -)
-FAKE_GH_CONTENTS=$(contents_json 0.9.4 "${h_pin}" Preview) FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && seen_out "${d}" -xF '  winget の版   : 0.9.5 (ほかに古い版が 1 個)'; then
-  ok "herdr: 固定した版より古い winget の版は並べず、数だけを出す"
-else
-  ng "herdr: 古い版の出し方" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h2. 固定した版より新しい安定版が winget にあり、GitHub に出て 10 日: exit 0 で待つ。出た日は tag の v の後ろが
-#     同じ release から取る
-at10=$(ago 10)
-d=$(new_case h2 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_next}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|${at10}" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" "0\\.9\\.6.*${at10:0:10}.*あと 20 日" \
-  && seen_out "${d}" -E '^  GitHub の最新 : 0\.9\.6 \(v0\.9\.6、出て 10 日\)$'; then
-  ok "herdr: 新しい版の出た日は tag の合う安定版の release から取り、10 日なら exit 0 で待つ"
-else
-  ng "herdr: 猶予の中" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h3. 同じ版が GitHub に出て 31 日: exit 1。版・release notes の URL・見送りの一覧の場所を出す
-d=$(new_case h3 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_next}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|$(ago 31)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '^⚠ 固定した版 0\.9\.5 より新しい版が winget にある: 0\.9\.6 (' \
-  && seen "${d}" -F 'https://github.com/herdrdev/herdr/releases/tag/v0.9.6' \
-  && seen "${d}" -F 'skipped-versions.txt'; then
-  ok "herdr: 新しい版が GitHub に出て 31 日なら exit 1 で、release notes の URL と見送りの一覧の場所を出す"
-else
-  ng "herdr: 猶予を過ぎた" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h3b. GitHub Actions の中では、::error の行の題を Windows の herdr にする (どのパッケージで落ちたかが分かる)
-d=$(new_case h3b "${h_pin}" -)
-GITHUB_ACTIONS_FOR_TEST=true FAKE_GH_CONTENTS="${herdr_winget_next}" \
-  FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|$(ago 31)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen_out "${d}" '^::error title=Windows の herdr::.*0\.9\.6'; then
-  ok "herdr: GitHub Actions の中では、::error の行の題を Windows の herdr にする"
-else
-  ng "herdr: ::error の題" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h4. 版は数として比べる: 0.10.0 は 0.9.5 より新しい (文字列の順では前に来る)
-d=$(new_case h4 "${h_pin}" -)
-contents=$(contents_json 0.10.0 "${h_pin}" Preview)
-releases=$(herdr_releases_json "v0.10.0|$(ago 31)" "${h_pin_rel}")
-FAKE_GH_CONTENTS="${contents}" FAKE_GH_RELEASES="${releases}" run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*0\.10\.0'; then
-  ok "herdr: 版は数として比べる (0.10.0 は 0.9.5 より新しい)"
-else
-  ng "herdr: 版の比べ方" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h5. winget の最新より新しい安定版が GitHub にあって winget に無い: 31 日なら exit 1 (パッケージ ID の
-#     移動などを捕まえる)、10 日ならまだ待つ
-d=$(new_case h5 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|$(ago 31)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '^⚠ GitHub の 0\.9\.6 が winget の Herdr\.Herdr に無い' \
-  && seen "${d}" -F 'winget search herdr'; then
-  ok "herdr: winget の最新より新しい安定版が GitHub に出て 31 日たっても winget に無ければ exit 1"
-else
-  ng "herdr: GitHub にだけある安定版 (31 日)" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-d=$(new_case h5b "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|${at10}" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" '0\.9\.6.*Herdr\.Herdr にまだ無い.*あと 20 日'; then
-  ok "herdr: GitHub にだけある安定版も、出て 10 日なら exit 0 で待つ"
-else
-  ng "herdr: GitHub にだけある安定版 (10 日)" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h5c. 見送った安定版は、GitHub にあって winget に無くても落とさない
-d=$(new_case h5c "${h_pin}" '0.9.6 Windows で pane が開かない')
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|$(ago 31)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠'; then
-  ok "herdr: 見送った安定版は、GitHub にあって winget に無くても落とさない"
-else
-  ng "herdr: GitHub にだけある安定版を見送った" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h5d. preview の build (prerelease) は、winget の Herdr.Herdr に載らないので、40 日たっても数えない
-d=$(new_case h5d "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" \
-  FAKE_GH_RELEASES=$(herdr_releases_json "preview-2026-11-01-0123456789ab|$(ago 35)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && ! seen "${d}" -F '0123456789ab'; then
-  ok "herdr: preview の build は、GitHub に出て 35 日たっても数えない"
-else
-  ng "herdr: preview の build を数えた" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h6. いちばん新しい安定版 (prerelease でない release) の tag が vX.Y.Z の形でない: 猶予を置かずに exit 1
-d=$(new_case h6 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" \
-  FAKE_GH_RELEASES=$(herdr_releases_json "herdr-1.0.0|$(ago 1)" "${h_rel_now[@]}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠ GitHub の最新 release herdr-1\.0\.0 の tag が v<X\.Y\.Z> の形でない'; then
-  ok "herdr: いちばん新しい安定版の tag が vX.Y.Z の形でなければ exit 1"
-else
-  ng "herdr: tag の形" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h7. herdr の版の形でないディレクトリ (0.9.6-rc1) がある: exit 1。Preview のディレクトリは出さない
-d=$(new_case h7 "${h_pin}" -)
-FAKE_GH_CONTENTS=$(contents_json "${h_pin}" 0.9.6-rc1 Preview) FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*版の形でない.*0\.9\.6-rc1' && ! seen "${d}" '版の形でない.*Preview'; then
-  ok "herdr: 版の形でないディレクトリ (0.9.6-rc1) があれば exit 1 (Preview のディレクトリは数えない)"
-else
-  ng "herdr: 版の形でないディレクトリ" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h7b. 版のディレクトリが無く、Preview のディレクトリだけが残っている: Herdr.Herdr が winget-pkgs に無いとして exit 1
-d=$(new_case h7b "${h_pin}" -)
-FAKE_GH_CONTENTS=$(contents_json Preview) FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '^⚠ Herdr\.Herdr が winget-pkgs に無い' \
-  && seen "${d}" -F '(manifests/h/Herdr/Herdr に版のディレクトリが無い)'; then
-  ok "herdr: Preview のディレクトリしか無ければ、版のディレクトリが無いとして exit 1"
-else
-  ng "herdr: Preview のディレクトリだけ" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h8. 新しい版を見送った: exit 0 で、見送った理由を出す
-d=$(new_case h8 "${h_pin}" '0.9.6 Windows で pane が開かない (TKT-999)')
-FAKE_GH_CONTENTS="${herdr_winget_next}" FAKE_GH_RELEASES=$(herdr_releases_json "v0.9.6|$(ago 40)" "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F '0.9.6 は見送った (Windows で pane が開かない (TKT-999))'; then
-  ok "herdr: 新しい版が見送りの一覧にあれば exit 0 で、見送った理由を出す"
-else
-  ng "herdr: 見送った" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h9. 見送りの一覧の版も herdr の版の形 (X.Y.Z) で読む。前の preview の形・<日付>-<hash> だけの行は exit 2
-i=0
-for line in '0.9.6-preview.2026-11-01-0123456789ab Windows で pane が開かない' '2026-11-01-0123456789ab winget に載らなかった build'; do
-  i=$((i + 1))
-  d=$(new_case "h9-${i}" "${h_pin}" "${line}")
-  FAKE_GH_CONTENTS="${herdr_winget_next}" FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-  if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F 'skipped-versions.txt' && seen "${d}" -F '例: 0.9.5'; then
-    ok "herdr: 見送りの一覧の版が X.Y.Z の形でなければ exit 2 (${line%% *})"
-  else
-    ng "herdr: 見送りの一覧の版の形 (${line%% *})" "rc=$(rc "${d}") $(outerr "${d}")"
-  fi
-done
-
-# h10. 固定した版が herdr の版の形でない (前の preview の形): gh を呼ばずに exit 2
-d=$(new_case h10 0.9.4-preview.2026-10-14-fbd2ae23927f -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-if [[ $(rc "${d}") == 2 ]] && ! gh_called "${d}" && seen "${d}" -F '0.9.4-preview.2026-10-14-fbd2ae23927f'; then
-  ok "herdr: 固定した版が herdr の版の形 (X.Y.Z) でなければ、gh を呼ばずに exit 2"
-else
-  ng "herdr: 固定した版の形" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
-fi
-
-# h11. 取った release に安定版が 1 つも無い (出し方が変わった・止まった): 応答が読めないのではなく、付け方が
-#      変わったという知らせなので、猶予を置かずに exit 1
-d=$(new_case h11 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES=$(herdr_releases_json \
-  'preview-2026-10-14-fbd2ae23927f|2026-10-14T15:43:51Z' 'preview-2026-10-12-6d697e1e75ff|2026-10-12T13:48:36Z') run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*安定版 (prerelease でない release) が無い' && ! seen "${d}" -F '一覧ではない'; then
-  ok "herdr: 取った release に安定版が無ければ、一覧が読めないとは言わずに exit 1"
-else
-  ng "herdr: 安定版が無い" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h12. winget にある新しい版に合う安定版が GitHub に無い: 出た日が分からないので待たずに exit 1 で、
-#      release の一覧の URL を代わりに出す
-d=$(new_case h12 "${h_pin}" -)
-FAKE_GH_CONTENTS="${herdr_winget_next}" FAKE_GH_RELEASES=$(herdr_releases_json "${h_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*出た日が分からない' \
-  && seen "${d}" '0\.9\.6 の release notes: https://github\.com/herdrdev/herdr/releases$'; then
-  ok "herdr: 新しい版に合う安定版が GitHub に無ければ、待たずに exit 1 で release の一覧の URL を出す"
-else
-  ng "herdr: 合う安定版が無い" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# h13. 固定した版以下の見送りが残っている: 落とさず、消してよいと出す
-d=$(new_case h13 "${h_pin}" '0.9.4 試した時期の Windows Terminal と合わない')
-FAKE_GH_CONTENTS="${herdr_winget_now}" FAKE_GH_RELEASES="${herdr_releases_now}" run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && seen "${d}" '0\.9\.4.*消して'; then
-  ok "herdr: 固定した版以下の見送りは落とさず、消してよいと出す"
-else
-  ng "herdr: 古い見送り" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
 echo "-- google-japanese-input"
 pkg=google-japanese-input
 
@@ -1359,6 +1054,7 @@ else
 fi
 
 # g2. 新しい版が winget に載って 10 日: exit 0 で待つ。載った日は、その版のディレクトリの commit の一覧から取る
+at10=$(ago 10)
 d=$(new_case g2 3.34.6260.0 -)
 put_commits "${d}" 3.35.6300.0 "${at10}"
 FAKE_GH_CONTENTS="${gime_winget_next}" run "${d}" 0
@@ -1935,7 +1631,6 @@ mkdir -p "${repo}/nix/scripts"
 cp "${script}" "${repo}/nix/scripts/check-winget-version.sh"
 for spec in \
   'openssh|win/openssh|10.0.0.0|10.1.0.0' \
-  "herdr|win/herdr|${h_pin}|0.9.6" \
   'google-japanese-input|win/google-japanese-input|3.34.6260.0|3.35.6300.0' \
   'ntn|win/ntn|0.23.28|0.23.29' \
   'claude-code|win/claude-code|2.1.318|2.1.321' \
@@ -1964,7 +1659,6 @@ for spec in \
   fi
   case ${pkg} in
     openssh) releases=${releases_now} ;;
-    herdr) releases=$(herdr_releases_json 'v0.9.5|2026-10-14T16:07:28Z') ;;
     claude-code) releases=$(claude_releases_json 'v2.1.318|2026-11-04T00:01:03Z') ;;
     git) releases=$(plain_releases_json git-for-windows/git 'v2.56.0.windows.4|2026-10-26T07:05:26Z') ;;
     gh) releases=$(plain_releases_json cli/cli 'v2.103.3|2026-10-26T19:20:08Z') ;;

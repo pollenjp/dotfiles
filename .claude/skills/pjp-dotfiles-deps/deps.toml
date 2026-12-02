@@ -21,7 +21,7 @@ skip = ["nix/pkgs/upstream/", "nix/pkgs/herdr-core/", "nix/pkgs/op-reason/", "ni
 release_age = "nix/release-age.nix"
 pkgs_dir = "nix/pkgs/upstream"
 
-# Windows に固定した版 (OpenSSH・herdr・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・herdr-app・herdr-core と、bootstrap が入れる
+# Windows に固定した版 (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・herdr-app・herdr-core と、bootstrap が入れる
 # Git for Windows (git)・GitHub CLI (gh)・Visual Studio Build Tools (vs-buildtools)・rustup)。口の JSON の形は
 # nix/scripts/bootstrap-windows-pin-updates.sh の先頭。会話では名前ごとに聞く (問いの中身は SKILL.md の「人が決めること」)
 [[pins]]
@@ -54,11 +54,6 @@ when = ["win/openssh/"]
 name = "win-sshd"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "nixpkgs#openssh", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/openssh/Install-Sshd.Tests.ps1"]
 when = ["win/openssh/"]
-
-[[checks]]
-name = "win-herdr"
-run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/herdr/Install-Herdr.Tests.ps1"]
-when = ["win/herdr/", "win/winget/"]
 
 [[checks]]
 name = "win-google-japanese-input"
@@ -115,12 +110,12 @@ name = "win-winget"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/Install-WinGet.Tests.ps1"]
 when = ["win/winget/"]
 
-# winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1)。道具ごとの入口 (herdr・ntn・claude-code・ghq・fzf・starship・codex) の
+# winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1)。道具ごとの入口 (ntn・claude-code・ghq・fzf・starship・codex) の
 # 試験も、枠を読むので when に win/winget/ を持つ。この試験は枠を使う入口を全部起こすので、入口の版を上げたときも流す
 [[checks]]
 name = "win-winget-portable"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/WingetPortable.Tests.ps1"]
-when = ["win/winget/", "win/herdr/", "win/ntn/", "win/claude-code/", "win/ghq/", "win/fzf/", "win/starship/", "win/codex/"]
+when = ["win/winget/", "win/ntn/", "win/claude-code/", "win/ghq/", "win/fzf/", "win/starship/", "win/codex/"]
 
 [[checks]]
 name = "win-codex"

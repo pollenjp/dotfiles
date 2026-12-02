@@ -1,7 +1,7 @@
 // pjp-prefix: 旧 herdr の prefix キー (Ctrl+K) を herdr-app で使う小窓。keys.json の global の Ctrl+K が mod.open:pjp-prefix で開き、
 // 次の 1 キーで命令を流して閉じる (herdr-app の keys.json には、2 回に分けて打つキーの仕組みが無いので、mod の小窓で次のキーを待つ)。
 //
-// prefix の後のキー (旧 herdr の win/herdr/config.toml の [keys] と同じ):
+// prefix の後のキー (旧 herdr の win/herdr/config.toml (外した。git の履歴にある) の [keys] と同じ):
 //   Shift+C      worktree を作る。名前は hc/<形容詞>-<名詞>-<16 進 4 桁> (頭は旧 herdr の worktree/ とずらす。下の worktreeName) を自動で
 //                付け、同じ名前の branch があれば作り直す。herdr-app の worktree の小窓に branch を渡すと、Enter を待たずに今の space の checkout の
 //                HEAD から切り、新しい space を開く

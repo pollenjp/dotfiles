@@ -12,7 +12,7 @@
 #
 # ## 何のために
 #
-# win/powershell/dotfiles.ps1 (herdr の alias など) は %USERPROFILE%\.config\powershell\ へ
+# win/powershell/dotfiles.ps1 (agent-selector の略語など) は %USERPROFILE%\.config\powershell\ へ
 # 配るが、PowerShell が自分で読むのは $PROFILE だけ。$PROFILE はドキュメントの下にあり、
 # ドキュメントの位置は OneDrive の設定でマシンごとに変わる (この PC では OneDrive\ドキュメント)
 # ので、manifest の dst には書けない。そこで $PROFILE に読み込みの 1 行を足す

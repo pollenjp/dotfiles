@@ -1,6 +1,6 @@
 # Windows に固定した版 (pins の `windows`)
 
-dotfiles は Windows のアプリを版を固定して入れる (`win/README.md` の「固定した版より新しい版の知らせ」)。対象は OpenSSH・herdr・
+dotfiles は Windows のアプリを版を固定して入れる (`win/README.md` の「固定した版より新しい版の知らせ」)。対象は OpenSSH・
 Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI (`codex`)・Antigravity (agy) (`agy`)・Thorium Reader (`thorium`)・herdr-app・herdr-core と、新しい Windows で最初に流す bootstrap (`win/bootstrap/Install-Bootstrap.ps1`) が
 入れる Git for Windows (`git`)・GitHub CLI (`gh`)・PowerShell 7 (`pwsh`)・Visual Studio Build Tools 2022 (`vs-buildtools`)・rustup (`rustup`)。新しい版の候補と猶予ごとの上げ先は、依存の更新の skill が repo の口
 (`deps.toml` の `[[pins]]` の `windows`。`nix/scripts/bootstrap-windows-pin-updates.sh --candidates --json`) から出す。どの版を
@@ -8,7 +8,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 
 - 人が読んで確かめるなら、同じ候補を文で出せる: `nix/scripts/bootstrap-windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]`
   (gh のログインが要る。見送った版の理由・上げ方の README の節・見送りの一覧の場所も出る)
-- 出た日は、OpenSSH・herdr・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・pwsh・vs-buildtools・rustup が winget-pkgs に
+- 出た日は、OpenSSH・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・pwsh・vs-buildtools・rustup が winget-pkgs に
   載った日、herdr-app・herdr-core が成果物の Last-Modified。winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
 
@@ -36,7 +36,6 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | 名前 | 版を書く所 | 一緒に直す所 | 上げ方 (`win/README.md`) |
 | --- | --- | --- | --- |
 | `openssh` | `win/openssh/Install-OpenSSH.ps1` の `-Version` の既定値 | 「OpenSSH」の冒頭の「今は」 | 「OpenSSH の新しい版が出たとき」(入れずに試す手順がある) |
-| `herdr` | `win/herdr/Install-Herdr.ps1` の同じ所 | 「herdr を入れる (winget)」の「今は」 | 「herdr の新しい版が出たとき」 |
 | `google-japanese-input` | `win/google-japanese-input/Install-GoogleJapaneseInput.ps1` の同じ所 | (README に版は書いていない) | 「Google 日本語入力の新しい版が出たとき」(「版を上げる」の 1〜5。Windows で上げて設定を読み書きできるかを確かめてから merge する) |
 | `ntn` | `win/ntn/Install-Ntn.ps1` の同じ所 | 「ntn」の「今は」 | 「ntn の新しい版が出たとき」 |
 | `claude-code` | `win/claude-code/Install-ClaudeCode.ps1` の同じ所 | 「Claude Code」の「今は」 | 「Claude Code の新しい版が出たとき」 |
@@ -83,8 +82,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | 名前 | setup --update (切り替えたホストは dotfiles apply) のあと |
 | --- | --- |
 | `ntn`・`claude-code` | setup が揃える。exe が動いていると (Windows の Claude Code の会話を開いている・ntn が動いている) ⚠ で止まるので、閉じてから `Install-Ntn`・`Install-ClaudeCode` か `bootstrap-windows-*.sh --apply` |
-| `herdr` | 差が ⚠ で出る。herdr の外の PowerShell で `hsvstop` を打ち、`herdr --remote` の窓も閉じてから `Install-Herdr` |
-| `openssh` | 差が ⚠ で出る (固定した版に入れ替えるホスト (`windowsOpenssh`) だけ。off のホストは Windows に初めからある OpenSSH のまま)。Windows で動いている `ssh.exe` (herdr の remote など) を閉じてから `Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では Server も一緒に入れ直るので、続けて `Install-Sshd` か `bootstrap-windows-sshd.sh --apply` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
+| `openssh` | 差が ⚠ で出る (固定した版に入れ替えるホスト (`windowsOpenssh`) だけ。off のホストは Windows に初めからある OpenSSH のまま)。Windows で動いている `ssh.exe` (ssh の接続など) を閉じてから `Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では Server も一緒に入れ直るので、続けて `Install-Sshd` か `bootstrap-windows-sshd.sh --apply` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
 | `google-japanese-input` | 差が ⚠ で出る。日本語入力を使っているアプリをできるだけ閉じてから `Install-GoogleJapaneseInput` (UAC の確認が出る) |
 | `tailscale` | 入っている版の方が新しければ揃っている扱い (※ だけ)。古ければ差が ⚠ で出るので、Tailscale の自動更新を待つか `Install-Tailscale` (UAC の確認が出て、上げる間 Tailscale の接続が少しの間切れる)。新しいマシンは setup が固定した版で入れる |
 | `ghq`・`fzf` | WSL の setup は入れない (Windows の runner の手順 `ghq`・`fzf` だけが入れる)。受け持ちによらず、Windows で `dotfiles --self-update apply` (clone を進めてから流す。`--steps ghq,fzf` で絞れる) を流すと揃える。exe が動いていると (別の端末の cdrepo の選ぶ画面など) ⚠ で止まるので、閉じてから `Install-Ghq`・`Install-Fzf` |
@@ -95,12 +93,12 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | `herdr-app`・`herdr-core` | setup がフィードを書き直して揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、Windows で `dotfiles --self-update apply --steps herdr-app-keys` (clone を進めてから流す) を流す (受け持ちが WSL のホストでも流す) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | setup は揃えない (WSL の setup は Windows のこの 5 つを入れない)。新しい Windows は、bootstrap が新しい版で入れる。入っている Windows では bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える (runner の `bootstrap` の手順も `-Check` で確かめるだけで、揃えない)。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 
-- winget の portable の道具 (`herdr`・`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`codex`。共通の枠 `win/winget/WingetPortable.ps1`) は、
+- winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`codex`。共通の枠 `win/winget/WingetPortable.ps1`) は、
   昇格していない端末 (デスクトップの普通の PowerShell か、そこから開いた WSL) で流す。winget 1.30 は昇格した会話からの user スコープの portable を
   `0x8A15007D` で断り、枠の道具は winget を打たずに「昇格した PowerShell では winget が <道具> を入れない」と ⚠ で止まる (`win/README.md` の
   「winget の portable の道具」)。版は今までどおり各 `Install-*.ps1` の `-Version` の既定値に書く (`$packageId` の行も残す)
 - 設定グループ・道具の switch でその名前を入れないマシン (`dotfiles.wsl.windowsFiles` の `ntn`・`claudeCode`・`herdr`・`tailscale` の
-  `enable` が false。herdr-app・herdr-core は `herdr` の値。グループ minimum では、どれも足さなければ false) では、setup はその名前を確かめも
+  `enable` が false。herdr-app・herdr-core は `herdr` の値 (名前は Windows の herdr の TUI をやめる前のまま)。グループ minimum では、どれも足さなければ false) では、setup はその名前を確かめも
   揃えもしない (`nix/README.md` の「設定グループ」)。受け持ちを runner に切り替えたホストでは、Nix の値でなく、Windows のホストの値の `[tools]`
   (`windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`) と `win/runner/groups.json` の既定で決まる (`win/README.md` の「ホストの値」)
 

@@ -185,7 +185,7 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 初期用のホスト `initial` (`setup-local-flake.sh --initial` が書く。dotfiles の `nix/README.md`「新しい WSL の PC」) は、SSH 鍵も gh の
 ログインもまだの段で Windows のアプリを入れるための踏み台で、値は `username`・`system`・`group = "minimum"`・`wsl.enable`・
 `wsl.windowsUserName`・`wsl.windowsFiles.enable` と、minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・
-ntn・git の名前とメール・Windows の Claude Code・herdr・ntn・claude アカウント・Claude Desktop) だけ。下書きにはこれらが出るので、要らない道具の
+ntn・git の名前とメール・Windows の Claude Code・herdr-app・ntn・claude アカウント・Claude Desktop) だけ。下書きにはこれらが出るので、要らない道具の
 行を外し、残りを上の「型を元にする登録」の表から足す (`wsl.exeExecTrace`・`wsl.mtuGuard`・`onePassword`・Dev Tracker・Notion の宛先)。この段では 1Password の SSH agent を有効にしてあるはずなので、
 `onePassword.enable = true;` を推奨に挙げる。足した分だけ compare は 1 になる (それで正しい)。
 

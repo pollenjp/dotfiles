@@ -375,7 +375,7 @@ function Get-RustupDefaultHost {
     $null
 }
 
-# winget pin list の出力に、その Id を列に持つ行があるか (Install-Herdr.ps1 と同じ)。
+# winget pin list の出力に、その Id を列に持つ行があるか。
 # 見出しや「pin が無い」の文言は表示言語で変わるので、Id の一致だけを見る
 function Test-WingetPinned {
     param([string[]]$Lines, [string]$PackageId)

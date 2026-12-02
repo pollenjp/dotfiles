@@ -18,7 +18,7 @@
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
 //! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex。`windows_only`) は WSL の wrapper を持たないので、判断は同じ型の Policy で
-//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・herdr・ntn・ghq・fzf・starship・codex) の ps1 は、
+//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
 //! winget を打たずに止まり、入っていなくても 1 を返す (締めの行は「→ ※ の手順で直す」だけ)。その印 ([`elevated_fix!`]) で直し方を出す
@@ -61,8 +61,6 @@ pub enum Policy {
     Sync,
     /// `-IfMissing` で揃える (herdr-app。入れる・上げる・フィードを書く。下げはしない)
     IfMissing,
-    /// herdr: 知らせるだけで、Herdr.Herdr.Preview が残っていれば外す手順も出す。入れた後が 1 でも、残りが Preview のことだけなら入った扱い
-    Herdr,
     /// 締めの行を見ずに引数なしで揃え、3 (入っていない) も引数なしで入れる (op-reason。ps1 は `-IfMissing` を持たない。WSL の wrapper は
     /// 状態の表の見出しがあれば 1 も 3 も引数なしで流す。動いている op-reason.exe があれば ps1 が何も変えずに止まる)
     Replace,
@@ -531,41 +529,6 @@ pub const SPECS: &[Ps1Spec] = &[
         one_password: false,
         missing_blocked: None,
         output_fixes: &[],
-        install_notice: None,
-        sync_notice: None,
-        check_hang: None,
-        leftover: None,
-        notices: &[],
-        alerts: &[],
-    },
-    Ps1Spec {
-        id: "herdr",
-        windows_only: false,
-        order: 97,
-        title: "herdr を固定した版で入れる (ずれていても入れ替えない)",
-        gate: Gate::Tool("windowsHerdr"),
-        script: "win/herdr/Install-Herdr.ps1",
-        command: "Install-Herdr",
-        subject: "Windows の herdr",
-        package: "herdr (winget の Herdr.Herdr)",
-        header: Header::Contains("herdr (winget の Herdr.Herdr"),
-        check_secs: 120,
-        install_secs: 600,
-        policy: Policy::Herdr,
-        uac: false,
-        ok_text: "Windows の herdr は、dotfiles で固定した版に揃っています。",
-        installed: &["Windows に herdr を入れました。"],
-        synced: &[],
-        manual_fix: &[
-            "揃えるには PowerShell で Install-Herdr を打つ (入れ替えるときは、先に herdr の外の PowerShell で hsvstop)",
-        ],
-        sync_fix: &["入れ直すには PowerShell で Install-Herdr -IfMissing を打つ"],
-        releases_file: false,
-        ssh_relay: false,
-        sshd_keys: false,
-        one_password: false,
-        missing_blocked: None,
-        output_fixes: &[elevated_fix!("herdr", "herdr")],
         install_notice: None,
         sync_notice: None,
         check_hang: None,
@@ -1146,47 +1109,24 @@ pub const SPECS: &[Ps1Spec] = &[
     },
 ];
 
-/// herdr の Herdr.Herdr.Preview を外す手順 (Install-Herdr.ps1 の締めの行と同じ中身)
-const HERDR_PREVIEW_FIX: &[&str] = &[
-    "Herdr.Herdr.Preview を外すには (runner は外さない。herdr server を止めると pane が消えるので、時期を選んで打つ):",
-    "  1. herdr の外の PowerShell (Windows Terminal など) で hsvstop を打ち、herdr --remote の窓も閉じる",
-    "  2. PowerShell で winget uninstall --product-code Herdr.Herdr.Preview_Microsoft.Winget.Source_8wekyb3d8bbwe を打つ",
-    "  3. 続けて winget pin remove --id Herdr.Herdr.Preview --exact を打つ (Preview の pin を外す)",
-    "  4. 新しい PowerShell から herdr を起動し直す",
-];
-
-/// herdr の PATH のずれ (herdr update で入った herdr が先に引かれるなど) の直し方。Install-Herdr でも runner でも直らない
-const HERDR_PATH_FIX: &str = "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「herdr を入れる」)";
-
 /// ps1 の締めの行から読んだ、直すこと。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Verdict {
     install: bool,
     sync: bool,
     path: bool,
-    preview: bool,
     /// 版は揃っていて、SSH の中継だけが違う (`ssh_relay` の手順の「⚠️ SSH の中継が揃っていない」)
     relay: bool,
 }
 
 fn read_verdict(spec: &Ps1Spec, lines: &[String]) -> Verdict {
     let has = |s: &str| lines.iter().any(|l| l.contains(s));
-    let mut v = Verdict {
+    Verdict {
         install: has(&format!("→ {} で入れる", spec.command)),
         sync: has(&format!("→ {} で揃える", spec.command)),
         path: has("→ ※ の手順で直す"),
-        preview: has("⚠️ Herdr.Herdr.Preview が残っている"),
         relay: spec.ssh_relay && has(RELAY_ONLY_MARK),
-    };
-    if spec.policy == Policy::Herdr {
-        // WSL の wrapper と同じく、⚠️ で始まる締めの行の「→ Install-Herdr で揃える・入れる」だけを差として読む
-        v.sync = lines.iter().any(|l| {
-            l.starts_with("⚠️ ")
-                && (l.contains("→ Install-Herdr で揃える")
-                    || l.contains("→ Install-Herdr で入れる"))
-        });
     }
-    v
 }
 
 pub struct Ps1Step(pub &'static Ps1Spec);
@@ -1559,7 +1499,6 @@ impl Ps1Step {
             (Some(1), true) if self.alerts_only(lines) => Plan::Ok,
             (Some(1), true) => match s.policy {
                 Policy::Warn => Plan::Warn,
-                Policy::Herdr => Plan::HerdrWarn,
                 Policy::IfMissing => Plan::SyncIfMissing,
                 Policy::Replace => Plan::Sync,
                 Policy::Sync => {
@@ -1589,8 +1528,6 @@ enum Plan {
     SyncIfMissing,
     /// 知らせるだけ
     Warn,
-    /// herdr の知らせるだけ (Preview と差)
-    HerdrWarn,
     /// PATH のずれだけ (知らせるだけ)
     PathOnly,
     /// ps1 も runner も直さないもの (`Ps1Spec::leftover`) が残っている (知らせるだけ)
@@ -1719,9 +1656,7 @@ impl Ps1Step {
                 }
                 vec![o]
             }
-            Plan::Warn | Plan::HerdrWarn | Plan::PathOnly => {
-                self.warn(&ctx.host, plan, v, &r.output)
-            }
+            Plan::Warn | Plan::PathOnly => self.warn(&ctx.host, plan, &r.output),
             Plan::Install | Plan::Sync | Plan::SyncIfMissing => {
                 let (args, label) = match plan {
                     // Install-OpReason.ps1 は -IfMissing を持たない (引数なしで入れる)
@@ -1782,7 +1717,7 @@ impl Ps1Step {
     }
 
     /// 知らせるだけの行
-    fn warn(&self, host: &HostValues, plan: Plan, v: Verdict, lines: &[String]) -> Vec<Outcome> {
+    fn warn(&self, host: &HostValues, plan: Plan, lines: &[String]) -> Vec<Outcome> {
         let s = self.0;
         // 出力の印 (fzf の「MSI の fzf (machine スコープ) が入っている」・winget の portable の道具の「昇格した PowerShell では winget が … を
         // 入れない」) に当たれば、その印を見出しにして直し方を出す
@@ -1808,50 +1743,13 @@ impl Ps1Step {
                 }
                 vec![o]
             }
-            // herdr で、締めの行に「→ Install-Herdr で揃える・入れる」が無い: 見張り (昇格した会話)・前の Preview・PATH のずれ。どれも
-            // Install-Herdr でも runner でも直らない (人が ※ の手順で直す)
-            Plan::HerdrWarn if !v.sync && (marker.is_some() || v.preview || v.path) => {
-                if let Some(m) = marker {
-                    let mut o = Outcome::new(Kind::Manual, marked(m));
-                    for n in self.fixes(host, lines, &[]) {
-                        o = o.note(n);
-                    }
-                    return vec![o];
-                }
-                let text = if v.preview {
-                    "前の herdr (Herdr.Herdr.Preview) が残っている".to_string()
-                } else {
-                    format!(
-                        "PATH で引かれるものが winget のものではない ({} -Check の ※ の行)",
-                        s.command
-                    )
-                };
-                let mut o = Outcome::new(Kind::Manual, text);
-                if v.preview {
-                    for n in HERDR_PREVIEW_FIX {
-                        o = o.note(*n);
-                    }
-                }
-                if v.path {
-                    o = o.note(HERDR_PATH_FIX);
-                }
-                vec![o]
-            }
             _ => {
                 let mut o = Outcome::new(
                     Kind::Manual,
                     "固定した版と揃っていない → ※ の手順で直す (runner は揃えない)",
                 );
-                if plan == Plan::HerdrWarn && v.preview {
-                    for n in HERDR_PREVIEW_FIX {
-                        o = o.note(*n);
-                    }
-                }
                 for n in self.fixes(host, lines, s.manual_fix) {
                     o = o.note(n);
-                }
-                if plan == Plan::HerdrWarn && v.path {
-                    o = o.note(HERDR_PATH_FIX);
                 }
                 vec![o]
             }
@@ -1914,13 +1812,9 @@ impl Ps1Step {
             return vec![o];
         }
         let code = r.code();
-        // herdr: Preview が残っている・PATH で別の herdr が先に引かれると -IfMissing は 1 を返す。締めの行がそれだけ (「→ Install-Herdr で
-        // 揃える・入れる」が無い) なら入った扱いにして、残りを知らせる
-        let herdr_rest_only =
-            s.policy == Policy::Herdr && code == Some(1) && !v.sync && (v.preview || v.path);
         // 1 のわけが人の切り替える設定 (`alerts`) だけなら入った扱い (claude-desktop の、まだ開いていない Claude のシステムトレイは既定で on)
         let alerts_only = code == Some(1) && self.alerts_only(&r.output);
-        if code == Some(0) || herdr_rest_only || alerts_only {
+        if code == Some(0) || alerts_only {
             if relay_only {
                 ctx.say(RELAY_SYNCED);
             } else {
@@ -1933,28 +1827,6 @@ impl Ps1Step {
                 }
             }
             let mut out = vec![Outcome::new(Kind::Ok, format!("{did}た"))];
-            if herdr_rest_only && v.preview {
-                let mut o = Outcome::new(
-                    Kind::Manual,
-                    "前の herdr (Herdr.Herdr.Preview) が残っている",
-                );
-                for n in HERDR_PREVIEW_FIX {
-                    o = o.note(*n);
-                }
-                out.push(o);
-            }
-            if herdr_rest_only && v.path {
-                out.push(
-                    Outcome::new(
-                        Kind::Manual,
-                        format!(
-                            "PATH で引かれるものが winget のものではない ({} -Check の ※ の行)",
-                            s.command
-                        ),
-                    )
-                    .note(HERDR_PATH_FIX),
-                );
-            }
             out.extend(self.alert_outcomes(&r.output));
             return out;
         }
@@ -2000,7 +1872,7 @@ mod tests {
     //! - 0 は揃っている。check と dry-run は -Check だけを打つ (dry-run は打つはずのものを出す)
     //! - 3 は apply で -IfMissing を打つ。google-ime-install・tailscale は、固定した版が winget に無ければ打たずに知らせる
     //! - 1 は手順ごと: ntn・claude-code は「→ … で揃える」なら引数なしで揃え、PATH のずれだけなら知らせる。herdr-app は -IfMissing で
-    //!   揃える。openssh・sshd・tailscale・type-clipboard・google-ime-install は知らせるだけ。herdr は知らせるだけで、Preview が残っていれば外す手順も出す
+    //!   揃える。openssh・sshd・tailscale・type-clipboard・google-ime-install は知らせるだけ
     //! - tailscale は道具の switch (windowsTailscale) で on/off し、入れた後にログインは手でと出す (入っている版の方が新しいときは ps1 が 0)
     //! - sshd は道具の switch (windowsSshd) で on/off し、3 は UAC を先に知らせて -IfMissing で入れる。1 は知らせるだけで、揃える前に人が
     //!   直すこと (OpenSSH が無い・Windows の機能の OpenSSH Server がある・書けないユーザー名・鍵の写しの読めない行・拒否の規則が効かない
@@ -2033,7 +1905,7 @@ mod tests {
     //!   持たない
     //! - Windows にしか無い手順の ps1 は、runner が読む締めの行の文言 (Sync は「→ … で入れる」「→ … で揃える」「→ ※ の手順で直す」) と、
     //!   出力の印 (output_fixes・missing_blocked・leftover・notices・alerts) を持つ (WSL の wrapper との突き合わせの代わり)
-    //! - 入れた後が 1 でも、herdr は残りが Preview だけなら入った扱い。ntn は PATH のずれだけなら知らせる
+    //! - 入れた後が 1 でも、ntn は PATH のずれだけなら知らせる
     //! - 見出しが無い・時間切れ・PowerShell が無い・ps1 が無いのは確かめられなかった
     //! - PowerShell のコマンドの組み立て (UTF-8・$LASTEXITCODE = 2・' の重ね・herdr-app の -ReleasesFile・pwsh が無ければ powershell)
     //! - -EncodedCommand の本文 (UTF-16LE の base64。PowerShell の [Convert]::ToBase64String と同じ字。本物の PowerShell が " と改行を含む本文を
@@ -2420,7 +2292,6 @@ mod tests {
     fn portable_tools_report_an_elevated_session_without_installing() {
         for (id, name, command) in [
             ("claude-code", "Claude Code", "Install-ClaudeCode"),
-            ("herdr", "herdr", "Install-Herdr"),
             ("ntn", "ntn", "Install-Ntn"),
             ("ghq", "ghq", "Install-Ghq"),
             ("fzf", "fzf", "Install-Fzf"),
@@ -2788,15 +2659,7 @@ mod tests {
             .collect();
         assert_eq!(
             framed,
-            vec![
-                "claude-code",
-                "herdr",
-                "ntn",
-                "ghq",
-                "fzf",
-                "starship",
-                "codex"
-            ]
+            vec!["claude-code", "ntn", "ghq", "fzf", "starship", "codex"]
         );
         for s in SPECS
             .iter()
@@ -3965,101 +3828,6 @@ mod tests {
             o[0].text,
             "Install-Ntn.ps1 -Check が 120 秒たっても終わらなかった (時間切れ。winget の応答が止まっているかもしれない)"
         );
-    }
-
-    #[test]
-    fn herdr_preview_handling() {
-        let s = spec("herdr");
-        let preview = "⚠️ Herdr.Herdr.Preview が残っている → 外す ⚠️".to_string();
-        let sync = "⚠️ 固定した版と揃っていない → Install-Herdr で揃える ⚠️".to_string();
-        // 1: Preview だけ
-        let sys1 = sys((1, vec![header_line(s), preview.clone()]), (0, vec![]));
-        let (o, _, calls) = run("herdr", &sys1, APPLY);
-        assert_eq!(o[0].text, "前の herdr (Herdr.Herdr.Preview) が残っている");
-        assert_eq!(ends(&calls), vec!["-Check"]);
-        // 1: Preview と差
-        let sys2 = sys(
-            (1, vec![header_line(s), preview.clone(), sync.clone()]),
-            (0, vec![]),
-        );
-        let (o, _, _) = run("herdr", &sys2, APPLY);
-        assert!(o[0].text.contains("※ の手順で直す"));
-        assert!(
-            o[0].notes
-                .iter()
-                .any(|n| n.contains("Herdr.Herdr.Preview を外すには"))
-        );
-        assert!(o[0].notes.iter().any(|n| n.contains("hsvstop")));
-        // 3 → -IfMissing が Preview だけで 1 を返しても入った扱い
-        let sys3 = sys((3, vec![header_line(s)]), (1, vec![preview.clone()]));
-        let (o, out, calls) = run("herdr", &sys3, APPLY);
-        assert_eq!(o[0], Outcome::new(Kind::Ok, "入れた"));
-        assert_eq!(o[1].kind, Kind::Manual);
-        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
-        assert!(out.contains("Windows に herdr を入れました。"));
-        // 3 → -IfMissing が差で 1 なら入れられなかった (Preview を外す手順は出さない)
-        let sys4 = sys((3, vec![header_line(s)]), (1, vec![sync.clone()]));
-        let (o, _, _) = run("herdr", &sys4, APPLY);
-        assert_eq!(o.len(), 1);
-        assert_eq!(o[0].kind, Kind::Failed);
-        assert!(!o[0].notes.iter().any(|n| n.contains("Preview")));
-    }
-
-    /// herdr: PATH で別の herdr (herdr update で入ったもの) が先に引かれるのは、Install-Herdr でも runner でも直らない (締めの行は
-    /// 「→ ※ の手順で直す」)。PATH のずれとして知らせ、「固定した版と揃っていない」とは言わない。入れた後に残ったのが PATH のずれだけなら入った扱い。
-    /// 開発者モードが on の PC (WinGet\Links の symlink) は ps1 が揃っていると読む (0)
-    #[test]
-    fn herdr_reports_path_drift_apart_from_version_drift() {
-        let s = spec("herdr");
-        let path =
-            "⚠️ PATH の herdr が winget の portable のものではない → ※ の手順で直す ⚠️".to_string();
-        let preview = "⚠️ Herdr.Herdr.Preview が残っている → 外す ⚠️".to_string();
-        let sync = "⚠️ 固定した版と揃っていない → Install-Herdr で揃える ⚠️".to_string();
-        for mode in [Mode::Check, APPLY] {
-            let sys1 = sys((1, vec![header_line(s), path.clone()]), (0, vec![]));
-            let (o, _, calls) = run("herdr", &sys1, mode);
-            assert_eq!(o.len(), 1);
-            assert_eq!(o[0].kind, Kind::Manual);
-            assert_eq!(
-                o[0].text,
-                "PATH で引かれるものが winget のものではない (Install-Herdr -Check の ※ の行)"
-            );
-            assert_eq!(o[0].notes, vec![HERDR_PATH_FIX.to_string()]);
-            assert_eq!(ends(&calls), vec!["-Check"]);
-        }
-        // Preview と PATH のずれ: Preview の見出しで、両方の直し方
-        let sys2 = sys(
-            (1, vec![header_line(s), preview.clone(), path.clone()]),
-            (0, vec![]),
-        );
-        let (o, _, _) = run("herdr", &sys2, APPLY);
-        assert_eq!(o[0].text, "前の herdr (Herdr.Herdr.Preview) が残っている");
-        assert!(
-            o[0].notes
-                .iter()
-                .any(|n| n.contains("Herdr.Herdr.Preview を外すには"))
-        );
-        assert_eq!(o[0].notes.last().map(String::as_str), Some(HERDR_PATH_FIX));
-        // 版の差と PATH のずれ: 「固定した版と揃っていない」に PATH の直し方を添える
-        let sys3 = sys(
-            (1, vec![header_line(s), sync.clone(), path.clone()]),
-            (0, vec![]),
-        );
-        let (o, _, _) = run("herdr", &sys3, APPLY);
-        assert!(o[0].text.contains("固定した版と揃っていない"));
-        assert_eq!(o[0].notes.last().map(String::as_str), Some(HERDR_PATH_FIX));
-        // 3 → -IfMissing が PATH のずれだけで 1 なら入った扱いにし、PATH のずれを知らせる
-        let sys4 = sys((3, vec![header_line(s)]), (1, vec![path]));
-        let (o, out, calls) = run("herdr", &sys4, APPLY);
-        assert_eq!(o[0], Outcome::new(Kind::Ok, "入れた"));
-        assert_eq!(o.len(), 2);
-        assert_eq!(o[1].kind, Kind::Manual);
-        assert!(
-            o[1].text
-                .contains("PATH で引かれるものが winget のものではない")
-        );
-        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
-        assert!(out.contains("Windows に herdr を入れました。"));
     }
 
     /// openssh: 1Password の SSH agent を使わないホスト (道具の switch onePassword が off。minimum の既定) では、-Check にも入れる流れにも

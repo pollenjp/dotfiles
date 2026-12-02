@@ -43,7 +43,7 @@
 # ## 本物の Windows のコマンドを見せない
 #
 # WSL では PATH に本物の tasklist.exe と taskkill.exe がある。見えると本物の変換サーバーを
-# 落としうるので、要るコマンドだけを symlink で並べた PATH で流す (bootstrap-windows-herdr.test.sh
+# 落としうるので、要るコマンドだけを symlink で並べた PATH で流す (bootstrap-windows-herdr-app.test.sh
 # と同じ作り)。偽のコマンドの shebang は $BASH から作る (サンドボックスに /usr/bin/env が無い)。
 #
 # script は、偽の repo (<HOME>/repo/nix/scripts/) に写してから流す。script は自分の場所から

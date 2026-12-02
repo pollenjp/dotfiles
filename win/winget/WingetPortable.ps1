@@ -305,7 +305,7 @@ function Resolve-PortableOnPath {
 # ディレクトリ。winget が symlink を作れずに、置き場所を PATH に足した形。manifest に ArchiveBinariesDependOnPath: true がある道具 (herdr) は、
 # 開発者モードでも symlink を作らずにこの形になる) / $Custom (道具の custom の種類。Hooks.PathKind) / other / none。
 # WinGet\Links のものでも、symlink の指す先 ($LinkTarget) がこの道具の置き場所 ($PackageDir) の外なら links にしない (ほかのパッケージの同じ名前の
-# symlink。herdr の Herdr.Herdr.Preview など)。指す先が読めなければ links のまま。-eq は大文字小文字を区別しない (Windows のパスと同じ)
+# symlink。前の herdr の Herdr.Herdr.Preview など)。指す先が読めなければ links のまま。-eq は大文字小文字を区別しない (Windows のパスと同じ)
 function Get-PortablePathKind {
     param([string]$Resolved, [string]$ExeDir, [string]$LinksDir, [string]$Custom, [string]$LinkTarget, [string]$PackageDir)
     if (-not $Resolved) { return 'none' }

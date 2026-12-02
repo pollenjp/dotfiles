@@ -25,12 +25,10 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `templates/host.minimum.toml` | (配らない。引数なしの bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。gh にログインできない PC (pollenjp の private な repo を取れない PC) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。WSL の setup の Windows の手順を写したもので、`dotfiles check` で確かめ、受け持ちを切り替えたホストでは `dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
-| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (herdr と Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
+| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
 | `powershell/Invoke-DotfilesSelfUpdate.ps1` | (配らない。`dotfiles --self-update` が clone の中のものを呼ぶ) | `dotfiles --self-update` の中身。dotfiles・dotfiles-private・claude-skills の clone を gh の資格情報 (gh が無ければ資格情報なし) で fetch して fast-forward し、後ろの引数があればその後に runner に渡す。private な repo の clone が無いのは「このホストでは使わない」 ([後述](#clone-を進める-dotfiles---self-update)) |
-| `herdr/config.toml` | `%APPDATA%\herdr\config.toml` | Windows の herdr の設定。キーバインドと sidebar の行は WSL と同じ ([後述](#herdr)、[TKT-92](https://app.notion.com/p/herdr-Windows-win-herdr-config-toml-3f079149a66f819fb49ef2d13e6a76f5)) |
 | `openssh/Install-OpenSSH.ps1` | `%USERPROFILE%\.config\powershell\Install-OpenSSH.ps1` | Windows の OpenSSH を winget で固定した版に揃える。PowerShell の `Install-OpenSSH` から呼ぶ ([後述](#openssh)、[TKT-109](https://app.notion.com/p/winget-Windows-OpenSSH-win-3f179149a66f812fba25c6b2d6ce5d31)) |
-| `herdr/Install-Herdr.ps1` | `%USERPROFILE%\.config\powershell\Install-Herdr.ps1` | Windows の herdr を winget で固定した版に揃える。PowerShell の `Install-Herdr` から呼ぶ。setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.herdr.enable = true` (既定は設定グループで決まる) のマシン ([後述](#herdr-を入れる-winget)、[TKT-112](https://app.notion.com/p/winget-Windows-herdr-Herdr-Herdr-Preview-dotfiles-3f179149a66f81858e0cf4555c9c598f)) |
 | `herdr-app/claude-skill-head.md` | (配らない。runner の `herdr-app-skill` の手順が、`herdr-app --skill` の頭に足して `%USERPROFILE%\.claude\skills\herdr-app\SKILL.md` を作る) | herdr-app の Claude Code の skill の frontmatter と、作った版を書くコメント。hc の skill の頭は Linux と同じ `nix/pkgs/herdr-core/claude-skill-head.md` ([後述](#claude-skills-と-windows-のハブ-w0-2)) |
 | `herdr-app/mods/pjp-hub-panel/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-hub-panel\` (herdr-app の home の `mods\`。manifest では配らず、runner の `herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。ハブの Claude がユーザーに見せる panel (質問・チケットと進み具合と PR の木・問いへの答え (Q&A)・状況の説明・進み具合・一覧・図) ([後述](#herdr-app-の-mod)) |
 | `herdr-app/mods/pjp-prefix/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-prefix\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。旧 herdr の prefix (`Ctrl+K`) の小窓で、次の 1 キーで分割・タブ・worktree などの命令を流す ([後述](#herdr-app-のキー)) |
@@ -240,7 +238,7 @@ bootstrap は PowerShell 7 を、入れ方を問わず (MSI・MSIX (Microsoft St
 
 - 見る順: 新しい窓の PATH (レジストリのマシン → ユーザーの `Path`) のディレクトリごとの `pwsh.exe` → MSI の既定の置き場所
   (`C:\Program Files\PowerShell\7\pwsh.exe`) → MSIX の実行エイリアス (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`)。最初に見つかった
-  ものの `pwsh --version` を読み、表に版と入れ方 (MSIX・MSI。ほかの形はパス) を出す。runner と herdr は PATH の `pwsh` を起こすので、
+  ものの `pwsh --version` を読み、表に版と入れ方 (MSIX・MSI。ほかの形はパス) を出す。runner と herdr-app は PATH の `pwsh` を起こすので、
   PATH の外 (後ろの 2 つ) でだけ見つかったときは ⚠ で、そのディレクトリをユーザーの `Path` に足すよう ※ で出す
 - `7.6.0` より古い (7.4 (LTS) と 7.5 は 2026-11-10 でサポートが終わった。dotfiles の PowerShell のテストも 7.6 で流す)・版が読めない
   ときは ⚠ (※ の手順で、入れた形のまま上げるか、外してから流し直す)
@@ -871,7 +869,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、WSL が配った LF と合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>`: WSL の op の Windows の部品 (op-reason の zip) を、入っていなければ入れ、版がずれていれば入れ替える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
-| 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行と SetEnv) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `privateRepos` | 有る |
+| 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `privateRepos` | 有る |
 | 92 | `fancyzones` | FancyZones の持つキー・カスタムレイアウト (uuid ごとに足す)・横向きの既定・ディスプレイへのあて方 (解像度の決まり・組の無い仮想デスクトップに組を作る) を書く ([FancyZones](#fancyzones) と同じ判定・PowerToys の形のバイト列。`--force` は直した・消したレイアウトと手であてた組も上書き。取り込みは `dotfiles import fancyzones <名前>…`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は `…\state\windows-fancyzones\backup\` (10 回分) | いつも | 有る |
 | 94 | `starship-init` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に、starship を起こす 1 行 (`Get-Command starship` で囲む) を、`dotfiles.ps1` を読む行より前に足す (無ければ末尾に。新しい PC では、続く `powershell-profile` がその後ろに足す)。starship の init の行 (手で書いた行も) があれば何もせず、`dotfiles.ps1` を読む行より後ろにあれば前へ移すよう知らせる。足した後で消した 1 行は足し直さない (`--force` で足す)。差し込むときは前の中身を `%LOCALAPPDATA%\dotfiles\state\starship-init\backup\` へ写す。記録は `%LOCALAPPDATA%\dotfiles\state\starship-init.added.json` ([starship](#starship)) | いつも | 有る (Windows だけ) |
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
@@ -886,7 +884,6 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `fzf` | `Install-Fzf.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の fzf が入っていれば入れずに、外し方を知らせる。[ghq・fzf](#ghqfzf)) | いつも | 有る (Windows だけ) |
 | 97 | `ghq` | `Install-Ghq.ps1`: 入れる・揃える (PATH のずれは知らせるだけ。[ghq・fzf](#ghqfzf)) | いつも | 有る (Windows だけ) |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
-| 97 | `herdr` | `Install-Herdr.ps1`: 入っていなければ入れる。ずれと Herdr.Herdr.Preview は知らせるだけ | `windowsHerdr` | 有る |
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `privateRepos` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
 | 97 | `starship` | `Install-Starship.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の starship が入っていれば入れずに、外し方を知らせる。[starship](#starship)) | いつも | 有る (Windows だけ) |
@@ -1822,7 +1819,7 @@ $pressed | ForEach-Object { "押した: $($_.answer)" }
 
 ### herdr-app のキー
 
-旧 herdr ([`herdr/config.toml`](#herdr) の `[keys]`) と同じ手で herdr-app を操るキー。herdr-app の `keys.json` には 2 回に分けて打つキー (prefix) の
+旧 herdr (外した `herdr/config.toml` の `[keys]`。[herdr の TUI をやめた](#herdr-の-tui-をやめた)) と同じ手で herdr-app を操るキー。herdr-app の `keys.json` には 2 回に分けて打つキー (prefix) の
 仕組みが無いので、prefix は自作の mod `pjp-prefix` (小窓) で作る。keys.json に dotfiles のキーを書き足すのは runner の手順 `herdr-app-keys` (order 99)、
 mod を置くのは `herdr-app-mods` ([前節](#herdr-app-の-mod))。どちらも Windows にしか無い手順で、受け持ちが WSL のホストでも `dotfiles apply` が流す
 (on/off は `windowsHerdr`)。経緯は dotfiles-private の ADR 070 (`docs/adr/070_win_herdr_app_keys_*`) と、space の移動を `Ctrl+PageUp/Down` と
@@ -2124,7 +2121,7 @@ hint = "Orca の設定 → キーボードショートカット → 「ディス
   runner の手 (dotfiles apply の手順の名前と、on/off を決めるホストの値の `[tools]`) で `runnerHint` も書く (runner の試験が、runner の出す案内に
   WSL の手が残っていると落ちる)
 - `base = "nix"` の表だけ、`src` は repo 直下の `nix/` からの相対パスになる (既定は `"win"`)。Linux の home-manager も同じファイルを
-  読むときに使う (home-manager からは `nix/` しか見えないので、1 か所は `nix/` に置く。今は herdr の固定した版の `releases.json` と、
+  読むときに使う (home-manager からは `nix/` しか見えないので、1 か所は `nix/` に置く。今は herdr-app・herdr-core の固定した版の `releases.json` と、
   [starship](#starship) の `starship.toml`)。`src` は `win/` の外なので、[`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml) の
   `paths` にも足す (runner が読むファイルを変えた PR で、runner の CI を流す)
 - 大文字小文字だけが違う `dst` は重複として止まる (Windows では同じファイル)
@@ -2224,7 +2221,6 @@ winget の portable (zip の中の portable か、portable の exe。管理者�
 | starship | `starship/Install-Starship.ps1` | MSI の starship を見る (表の `Msi`) |
 | ntn | `ntn/Install-Ntn.ps1` | (なし) |
 | Claude Code | `claude-code/Install-ClaudeCode.ps1` | 自動更新の変数 (`CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`) を見て ※ で知らせる (`ReadState`・`Notes`) |
-| herdr | `herdr/Install-Herdr.ps1` | 前の `Herdr.Herdr.Preview` (残っていれば知らせ、入れ替えを止め、外す手順を出す。`ReadState`・`PathKind`・`Manual`・`Blocker`・`RowsAfterPath`・`Notes`・`Verdict`)。依存の VCRedist を winget に入れさせるので、`--installer-type` を名指ししない (表の `InstallerType = $null`) |
 | Codex CLI | `codex/Install-Codex.ps1` | `codex` と打てる形 (symlink・hardlink)・同梱の rg の PATH・化けた `codex-path` の行・1.29 以前の winget (`ReadState`・`Reinstall`・`Holds`・`Drift`・`BeforeWinget`・`AfterWinget`・`RowsBeforePath`・`RowsAfterPath`・`Verdict`) |
 
 winget 自身 (`winget/Install-WinGet.ps1`) は msixbundle で、枠に入れない。
@@ -2261,11 +2257,11 @@ winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者
 ### PATH の形
 
 winget は portable を入れると、`WinGet\Links` に symlink を置く (開発者モードが on のときなど) か、symlink を作れなければ置き場所 (exe のディレクトリ) を
-ユーザーの PATH に足す。manifest に `ArchiveBinariesDependOnPath: true` がある道具 (herdr) は、開発者モードでも symlink を作らず、置き場所を PATH に足す。`-Check` の「PATH の <コマンド>」は、どちらも winget の portable のものとして読み、どちらの形かを括弧で添える
+ユーザーの PATH に足す。manifest に `ArchiveBinariesDependOnPath: true` がある道具 (前の herdr) は、開発者モードでも symlink を作らず、置き場所を PATH に足す。`-Check` の「PATH の <コマンド>」は、どちらも winget の portable のものとして読み、どちらの形かを括弧で添える
 (`(WinGet\Links の symlink)`・`(置き場所)`)。ほかのものが先に引かれる・入っているのに見つからないときは ⚠ と直し方の ※ を出す (揃える手順では直らない)。
 PATH は `.exe` のほか `.cmd`・`.bat`・`.ps1` も、PowerShell と同じくディレクトリの順に見る。
 
-`WinGet\Links` のものは、symlink の指す先も読む。指す先がその道具の置き場所の外 (同じ名前のコマンドを持つほかのパッケージ。herdr の
+`WinGet\Links` のものは、symlink の指す先も読む。指す先がその道具の置き場所の外 (同じ名前のコマンドを持つほかのパッケージ。前の herdr の
 `Herdr.Herdr.Preview` など) なら winget の portable のその道具とは読まず、「PATH の <コマンド>」に `<Links のパス> → <指す先>` と出して ⚠ にする。
 直し方の ※ は、指す先を入れたパッケージを `winget uninstall` で外すか symlink を消す (`WinGet\Links` をユーザーの PATH から外すと、winget の portable の
 どれもが引けなくなるので勧めない)。指す先が読めなければ、今までどおり `(WinGet\Links の symlink)` と読む。
@@ -2278,7 +2274,7 @@ PATH は `.exe` のほか `.cmd`・`.bat`・`.ps1` も、PowerShell と同じく
    skill が読むので、この形のまま置く
 3. winget の manifest (`microsoft/winget-pkgs` の `manifests/<頭の字>/<発行元>/<名前>/<版>/<ID>.installer.yaml`) に依存 (`Dependencies`) があり、それを
    入れる道具は、表の `InstallerType` を `$null` にする。winget は `--installer-type` を依存の解決にも効かせ、burn しか無い `Microsoft.VCRedist.2015+.x64`
-   などに合うインストーラーが無くなって `0x8A150104` で落ちる (herdr の manifest がこの形)。依存を入れない道具 (`InstallArguments` に `--skip-dependencies`。codex) は名指ししてよい。
+   などに合うインストーラーが無くなって `0x8A150104` で落ちる (前の herdr の manifest がこの形)。依存を入れない道具 (`InstallArguments` に `--skip-dependencies`。codex) は名指ししてよい。
    MSI のある道具 (fzf・starship) は portable を名指しし、表の `Msi` で MSI を見張る
 4. 試験 `Install-<道具>.Tests.ps1` は、表の値 (版の拾い方・exe の置き場所・見出しと締めの行の字) と custom の関数を確かめる。流れ・見張り・終了コードの
    決まりは枠の試験が見る
@@ -2310,7 +2306,7 @@ PATH は `.exe` のほか `.cmd`・`.bat`・`.ps1` も、PowerShell と同じく
 
 ## winget の pin
 
-winget で版を固定して入れるもの (OpenSSH・herdr・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる 4 つ) は、入れた後に `winget pin add --id <ID> --exact` で pin (種類は Pinning) を足し、`winget upgrade --all` から外す。版を変えるときに
 自分の pin に止められない打ち方は、winget の作り (`microsoft/winget-cli` の `WorkflowBase.cpp`・`PinningData.cpp`) に合わせて決めてある
 ([ADR 063](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/063_win_winget_pin_include_pinned_20261116T132001JST/README.md)):
@@ -2322,7 +2318,7 @@ winget で版を固定して入れるもの (OpenSSH・herdr・Google 日本語�
 | 入っているものへの `winget install --version <版>` | 止められる (upgrade の道に移る。install は `--include-pinned` を受け付けない) |
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
-- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale)、入れ替える道は uninstall → install (herdr・ntn・Claude Code・ghq・fzf・starship・Codex CLI。
+- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
@@ -2332,7 +2328,7 @@ winget で版を固定して入れるもの (OpenSSH・herdr・Google 日本語�
 
 ## winget の新しい版を確かめる
 
-winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出ると `setup --update` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
@@ -2345,7 +2341,6 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
 | 名前 | 固定した版 (`-Version` の既定値) と見送りの一覧 | 出た日 (猶予を数える起点) | 手順 |
 | --- | --- | --- | --- |
 | `openssh` | `openssh/Install-OpenSSH.ps1`・`openssh/skipped-versions.txt` | GitHub の release (`PowerShell/Win32-OpenSSH`) が出た日 | [OpenSSH の新しい版が出たとき](#openssh-の新しい版が出たとき) |
-| `herdr` | `herdr/Install-Herdr.ps1`・`herdr/skipped-versions.txt` | GitHub の安定版の release (`herdrdev/herdr` の `vX.Y.Z`) が出た日 | [herdr の新しい版が出たとき](#herdr-の新しい版が出たとき) |
 | `google-japanese-input` | `google-japanese-input/Install-GoogleJapaneseInput.ps1`・`google-japanese-input/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Google 日本語入力の新しい版が出たとき](#google-日本語入力の新しい版が出たとき) |
 | `ntn` | `ntn/Install-Ntn.ps1`・`ntn/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い。配布物は ntn.dev) | [ntn の新しい版が出たとき](#ntn-の新しい版が出たとき) |
 | `claude-code` | `claude-code/Install-ClaudeCode.ps1`・`claude-code/skipped-versions.txt` | GitHub の release (`anthropics/claude-code` の `vX.Y.Z`) が出た日 | [Claude Code の新しい版が出たとき](#claude-code-の新しい版が出たとき) |
@@ -2368,7 +2363,7 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
   Windows は要らない。手元で打つなら gh のログインが要る:
 
   ```sh
-  nix/scripts/check-winget-version.sh herdr   # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
+  nix/scripts/check-winget-version.sh openssh   # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
   ```
 
 - 新しい版は、出てから 30 日 (猶予) は落とさずに待つ。待つ間は、実行の画面に notice (版・出た日・あと何日で
@@ -2380,7 +2375,7 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
 - 猶予がたって落ちる (exit 1) のは:
   - 固定した版より新しい版が winget にある (見送りの一覧に無いもの) → 名前ごとの手順で、上げるか見送るかを決める。
     出た日が分からない (合う release や commit が無い) ときは、待たずに落ちる
-  - GitHub に出た版が winget のこのパッケージに無い (OpenSSH・herdr・Claude Code・git・gh だけ。パッケージ ID が移ると、古い ID には
+  - GitHub に出た版が winget のこのパッケージに無い (OpenSSH・Claude Code・git・gh だけ。パッケージ ID が移ると、古い ID には
     新しい版が来ない) → 下の「パッケージ ID を確かめる」
 - 猶予を置かずに落ちる (exit 1) のは、新しい版の知らせではなく、壊れていることの知らせ:
   - 固定した版が winget に無い (新しいマシンで入れられない) → winget にある版を選び直す
@@ -2388,7 +2383,7 @@ winget で版を固定しているもの (OpenSSH・herdr・Google 日本語入�
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`herdr`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`codex`・`AntigravityCLI`・`Thorium`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`codex`・`AntigravityCLI`・`Thorium`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -2418,11 +2413,11 @@ Windows に固定した版で入れているものに新しい版が出たら、
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`herdr`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`codex`・`agy`・`thorium` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`codex`・`agy`・`thorium` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
-- 対象は Windows へ配るマシン (`dotfiles.wsl.windowsFiles.enable = true`) だけ。ntn・Claude Code・herdr (herdr-app・herdr-core も)・Tailscale・Codex CLI・Antigravity (agy)・Thorium Reader は、
+- 対象は Windows へ配るマシン (`dotfiles.wsl.windowsFiles.enable = true`) だけ。ntn・Claude Code・herdr-app・herdr-core・Tailscale・Codex CLI・Antigravity (agy)・Thorium Reader は、
   入れるマシン (`windowsFiles.ntn.enable`・`windowsFiles.claudeCode.enable`・`windowsFiles.herdr.enable`・`windowsFiles.tailscale.enable`・
   `windowsFiles.codex.enable`・`windowsFiles.agy.enable`・`windowsFiles.thorium.enable`) でだけ確かめる。bootstrap の
   5 つ (git・gh・pwsh・vs-buildtools・rustup) は、Windows の ghq に dotfiles の clone がある (`<windowsHome>/ghq/github.com/pollenjp/dotfiles/.git`
@@ -2466,7 +2461,7 @@ dotfiles の clone と WSL の `~/dotfiles` が揃っていれば、WSL の setu
       ※ Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 ```
 
-- 名前の on/off は、WSL の記録の代わりに Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、herdr・
+- 名前の on/off は、WSL の記録の代わりに Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
   herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship` が入れる ghq・fzf・starship) で決める
 - GitHub は Windows の gh (`gh api`。bootstrap が入れてログインする) で読む。herdr-app・herdr-core の版ごとの Windows の成果物があるかは、WSL と
@@ -2484,7 +2479,7 @@ dotfiles の clone と WSL の `~/dotfiles` が揃っていれば、WSL の setu
 
 ## PowerShell のテスト
 
-`win/*/*.Tests.ps1` (`Install-OpenSSH.Tests.ps1`・`Install-Herdr.Tests.ps1`、winget の portable の道具の共通の枠の `WingetPortable.Tests.ps1` など) は、`*.ps1` の
+`win/*/*.Tests.ps1` (`Install-OpenSSH.Tests.ps1`・`Install-HerdrApp.Tests.ps1`、winget の portable の道具の共通の枠の `WingetPortable.Tests.ps1` など) は、`*.ps1` の
 副作用の無い関数を確かめる。
 Linux の pwsh で流すので Windows には触らない。CI の `lint` ([`.github/workflows/nix.yml`](../.github/workflows/nix.yml)) が、
 flake が固定している nixpkgs の pwsh で全部を流す (`Start-PortForward.Tests.ps1` は PATH の ssh を引くので、nixpkgs の
@@ -2552,16 +2547,6 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | 名前 | 中身 |
 | --- | --- |
 | `e` | `exit` (シェルを抜ける。`exit` はキーワードなので function にしてある) |
-| `h` | `herdr` (`Set-Alias`。既定の alias の `h` = `Get-History` を上書きする) |
-| `hss` | `herdr --session` |
-| `hls` | `herdr session list` |
-| `ha` | `herdr session attach` |
-| `hkill` | `herdr session stop` |
-| `hdel` | `herdr session delete` |
-| `hst` | `herdr status` |
-| `hreload` | `herdr server reload-config` |
-| `hsvstop` | `herdr server stop` |
-| `hr` | `herdr --remote` (`hr <ssh-target>`。SSH 越しに別のマシンの herdr server へ attach する) |
 | `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
 | `cs` | `agent-selector claude` (`c` と同じ) |
 | `claude-selector` | `agent-selector claude` (`c` と同じ) |
@@ -2570,8 +2555,7 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
-叩くのは Windows に入れた `herdr.exe` (WinGet の `Herdr.Herdr`) で、前の WSL の herdr (旧 herdr。やめた) とは
-別の server (session を共有しない)。`c` が起こすのも Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
+`c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
 dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの。
 
 ### cdrepo (ghq の repo を選んで移る)
@@ -2597,8 +2581,8 @@ PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
 
 ### 略語を広げる (fish の abbr に似せる)
 
-上の表の略語は、打った所 (入力行の中) で中身に広げてから実行する (WSL の fish の abbr と同じ)。`hr` と打って Space を押すと、
-入力行が `herdr --remote ` になる。何が動くかを打つ前に見られ、履歴にも広げた行が残る。`dotfiles.ps1` の略語の表 (`$DotfilesAbbr`)・
+上の表の略語は、打った所 (入力行の中) で中身に広げてから実行する (WSL の fish の abbr と同じ)。`cs` と打って Space を押すと、
+入力行が `agent-selector claude ` になる。何が動くかを打つ前に見られ、履歴にも広げた行が残る。`dotfiles.ps1` の略語の表 (`$DotfilesAbbr`)・
 広げる所を決める関数 (`Get-DotfilesAbbrExpansion`)・PSReadLine のキーの割り当てでしていて、`$PROFILE` で読んだ対話の PowerShell で効く。
 キーは [Vi モード](#vi-モード)の挿入モードに割り当てる。
 
@@ -2606,7 +2590,7 @@ PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
 | --- | --- |
 | Space・`;`・`\|`・`&`・`)` | 略語を広げてから、打った字を入れる |
 | Enter | 略語を広げてから実行する (行が閉じていなければ、いつもどおり次の行へ進む) |
-| Ctrl+Space・Shift+Space | 広げずに空白を入れる (略語の名前のまま打ちたいときに使う。Ctrl+Space は fish と同じ。Shift+Space は Windows Terminal などで効き、herdr・hc の端末ではただの Space として届いて広がる) |
+| Ctrl+Space・Shift+Space | 広げずに空白を入れる (略語の名前のまま打ちたいときに使う。Ctrl+Space は fish と同じ。Shift+Space は Windows Terminal などで効き、herdr-app・hc の端末ではただの Space として届いて広がる) |
 
 - 広げるのは、カーソルの直前で終わる語がコマンドの名前の位置にあり、表にあるときだけ。コマンドの位置かは PowerShell の構文で見る
   (入力行を Parser で読む)
@@ -2624,7 +2608,7 @@ PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
 - 略語の function・alias は残してある。script や PSReadLine の無い所 (`pwsh -File`・`-NonInteractive`・ISE) では今までどおり
   function・alias が動く (割り当ては PSReadLine を読み込んだ PowerShell でだけする)
 - 広げた行は、function・alias を呼んだときと同じに動く。違うのはパイプの後に置いたときで、function (`hst` など) は前のコマンドの
-  出力を中のコマンドへ渡さないが、広げた行 (`… | herdr status`) は渡す (fish の abbr と同じ)
+  出力を中のコマンドへ渡さないが、広げた行 (`… | agent-selector claude`) は渡す (fish の abbr と同じ)
 - 今の割り当ては `Get-PSReadLineKeyHandler | Where-Object Function -like 'DotfilesAbbr*'` で見られる
 - Windows PowerShell 5.1 (PSReadLine 2.0.0) でも同じに動く (`&&`・`||` は 5.1 に無い)
 
@@ -2637,11 +2621,11 @@ fish の abbr との違い:
   変わる。`<` は PowerShell では使えない
 - 広げずに空白を入れるキーは、fish の Ctrl+Space に Shift+Space を足した 2 つ。IME の切り替えに Ctrl+Space を割り当てた PC では、
   Ctrl+Space を IME が先に取って PowerShell に届かない (広げないキーが使えないだけで、害は無い) ので、Shift+Space を使う
-  - Ctrl+Space は `Ctrl+Spacebar` と `Ctrl+@` の両方に割り当てている。herdr・hc の端末や WSL から開いた PowerShell のように、
+  - Ctrl+Space は `Ctrl+Spacebar` と `Ctrl+@` の両方に割り当てている。herdr-app・hc の端末や WSL から開いた PowerShell のように、
     端末が Ctrl+Space を NUL の字で送ると PSReadLine には `Ctrl+@` として届く (Windows Terminal のように Windows のキーの形で送る
     端末では `Ctrl+Spacebar`)
   - Shift+Space は `Shift+Spacebar` に割り当てている。Windows Terminal などの Windows のキーの形で送る端末では Shift 付きの Space として
-    届き、広げずに空白が入る。herdr・hc の端末は Shift+Space をただの空白の字で送るので、PSReadLine には Shift の無い Space として届き、
+    届き、広げずに空白が入る。herdr-app・hc の端末は Shift+Space をただの空白の字で送るので、PSReadLine には Shift の無い Space として届き、
     Space と同じに広がる。herdr-app の中では Ctrl+Space を使う (IME が Ctrl+Space を取る PC の herdr-app では、広げずに空白を入れる
     キーが無い)
 
@@ -2947,206 +2931,69 @@ winget-pkgs に載った日 (GitHub にも release を出すが、winget に載�
   試験が入口と枠の字を突き合わせる)
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
-## herdr
+## herdr の TUI をやめた
 
-`herdr/config.toml` は Windows の herdr (WinGet の `Herdr.Herdr`) の設定で、
-`%APPDATA%\herdr\config.toml` へ配る。キーバインドと `[ui]` (sidebar の幅と行・toast) は、前は WSL の herdr の設定
-(`nix/files/herdr/config.toml`) と同じにしてあり、キーや値ごとの意図もそちらのコメントに書いていた。WSL・Linux の herdr (旧 herdr) を
-やめて WSL の設定を消したので、意図はその版の git の履歴にある (2 つを比べていた CI の lint と `nix/scripts/check-herdr-keys.sh` もやめた)。
+Windows の herdr の TUI (winget の `Herdr.Herdr`。`herdr.exe`) は、前は dotfiles が固定した版で入れ、設定と PowerShell の `h*` を
+配っていた。WSL・Linux の herdr (旧 herdr) をやめて `hr` (`herdr --remote`) でつなぐ先が無くなり、sidebar の印も置かれなくなったので、
+Windows の分もやめた。代わりは [herdr-app](#herdr-app) と hc (herdr-core。[server 側の herdr-core (hc)](#server-側の-herdr-core-hc))。
 
-- `[ui]` を WSL と揃えていたのは、`hr` (`herdr --remote`) で WSL や Linux の herdr に attach したときも、
-  sidebar や toast を描くのは Windows の herdr で、このファイルを読むため (つないだ先の設定は読まない)。WSL・Linux の herdr を
-  やめたので、今は `hr` でつなぐ先が無い。
-  sidebar の workspace の 2 行目の先頭に、子の workspace の親 (`$parent`。前は claude-skills の
-  `ws-mark.sh` が置いた token。旧 herdr をやめて ws-mark.sh も消えたので、今は置かれない) を出している ([TKT-305](https://app.notion.com/p/herdr-sidebar-workspace-2-token-parent-nix-files-herdr-config-toml-ui-s-40179149a66f81d6a4f0ce9cd5a296df))。
-  2 行目の親の前には親子の印・子の数・動いている子・見張り中 (claude がターンを終えて裏の shell を
-  待っているだけの間)・済んだ会話の印 (`$stat`。`🌳[2]🔄👀`・`🌱🗑️` など) を出している。どちらも前は同じ
-  `ws-mark.sh` が置いた token (今は置かれない)。1 行目は herdr の既定のまま印を置かない (herdr が項目の間に「 · 」を挟み、
-  設定では消せないため)。
-  sidebar の幅は 40 桁で、右端の縦線をドラッグすると 80 桁まで広げられる。今見ていない tab の agent が
-  終わった・入力を待っているときは、herdr の画面の中に toast を出す ([TKT-319](https://app.notion.com/p/herdr-sidebar-sidebar_width-40-sidebar_max_width-80-toast-delivery-herdr-WSL--40179149a66f81efb793f4bb6ad39c73))
-
-- 前の WSL 側との違いは 2 つ。`[terminal]` を書かない (WSL 側の `default_shell = "fish"` は
-  Windows に無い。空のままなら、Windows の herdr は PATH の `pwsh.exe` (PowerShell 7) を使い、
-  無ければ `powershell.exe` (5.1) を使う。pwsh 7 なら上の alias も pane の中で使える)。
-  `[update] version_check = false` で新しい版の通知を止める ([herdr を入れる](#herdr-を入れる-winget))
-- 配った後は、herdr の中で prefix + shift + r (外からなら PowerShell で `hreload`) で読み直す。
-  `hr` で attach している画面は PowerShell の `hreload` (Windows の herdr server に届く) では
-  読み直さないので、その画面の中で prefix + shift + r を押す。縦線のドラッグで決めた sidebar の幅は
-  `%LOCALAPPDATA%\herdr\client-shell\` に残り、読み直しても変わらない。縦線をダブルクリックすると
-  設定の幅 (`sidebar_width`) に戻る
-- 書いたキー名が Windows の herdr で通るかは、`HERDR_CONFIG_PATH` で場所を差し替えて確かめる
-  (本物の設定には触れない):
-
-  ```sh
-  HERDR_CONFIG_PATH='C:\Users\<名前>\…\config.toml' WSLENV=HERDR_CONFIG_PATH herdr.exe config check
-  ```
-
-- Orca の中で動かすと、`ctrl+up` / `ctrl+down` / `ctrl+alt+up` / `ctrl+alt+down` は Orca が
-  先に取る (`orca/keybindings.json` のタブと worktree の移動)。Orca の中では prefix+n / prefix+p で
-  タブを移る。Windows Terminal ならすべて herdr に届く
-- herdr-app (herdr の desktop app) でも同じ手で操れるよう、キーを寄せている ([herdr-app のキー](#herdr-app-のキー))。
-  ここの `[keys]` を変えたら、herdr-app の `herdr-app/keys.json` と prefix の mod (`herdr-app/mods/pjp-prefix/`) もそろえるかを決める
-- 初めて配るマシンで、Windows 側に herdr が作った `config.toml` (`onboarding = false` だけ) が
-  あると、記録が無いので衝突として止まる。新しいファイルもその行を持つので、差分を見たうえで
-  `nix/scripts/bootstrap-windows-files.sh --force` で上書きしてよい
-- herdr が `config.toml` を書き戻すのはオンボーディングのときだけ (`onboarding = false` を
-  入れてあるので起きない)。設定画面 (prefix+s) で変えて書き戻されたら、次の `setup --update` が
-  衝突として止まる ([衝突したら](#衝突したら))
-
-### herdr を入れる (winget)
-
-Windows の herdr は winget の `Herdr.Herdr` (安定版。portable の zip。管理者は要らない) で入れ、
-版を `herdr/Install-Herdr.ps1` の `-Version` の既定値 (今は `0.9.5`) の 1 か所で固定する。
-2026-11 までは winget に安定版のパッケージが無く、preview の `Herdr.Herdr.Preview` で入れていた
-(移る手順は下の「[Herdr.Herdr.Preview から移る](#herdrherdrpreview-から移る)」)。
-
-| 打つもの | すること |
+| 外したもの | 前にしていたこと |
 | --- | --- |
-| `Install-Herdr -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1 (`Herdr.Herdr.Preview` が残っている・昇格した PowerShell で winget を打てないときも)、入っていなければ 3 |
-| `Install-Herdr` (PowerShell) | 揃える (入れる・入れ替える・pin を足す)。`Herdr.Herdr.Preview` は外さない |
-| `nix/scripts/bootstrap-windows-herdr.sh` (WSL) | `setup --update` でも毎回走る。入っていなければ入れ、差があれば ⚠ で囲んで知らせる (入れ替えはしない)。`Herdr.Herdr.Preview` が残っていれば、外す手順を ⚠ で囲んで知らせる |
-| `nix/scripts/bootstrap-windows-herdr.sh --apply` (WSL) | WSL から揃える |
-| `nix/scripts/check-winget-version.sh herdr` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい安定版が GitHub に出て 30 日たつと落ちて知らせる ([後述](#herdr-の新しい版が出たとき)) |
+| `herdr/Install-Herdr.ps1`・`herdr/skipped-versions.txt`・`herdr/Install-Herdr.Tests.ps1` | winget の `Herdr.Herdr` を固定した版で入れ、pin を足す。見送った版の一覧とテスト |
+| `herdr/config.toml` (→ `%APPDATA%\herdr\config.toml`) | herdr の TUI の設定 (キーバインド・sidebar) |
+| WSL の `nix/scripts/bootstrap-windows-herdr.sh` と runner の手順 `herdr` | setup・`dotfiles apply` が入れ、ずれと前の `Herdr.Herdr.Preview` を知らせる |
+| 新しい版の知らせの `herdr` (`check-winget-version.sh`・`bootstrap-windows-pin-updates.sh`・runner の `pin-updates`・CI の `winget-versions` の job) | 固定した版より新しい安定版を知らせる |
+| PowerShell の `h`・`hss`・`hls`・`ha`・`hkill`・`hdel`・`hst`・`hreload`・`hsvstop`・`hr` (function・alias と略語) と `Install-Herdr` | herdr の CLI を短く打つ |
+| `%USERPROFILE%\.ssh\config` の `Host *` の `SetEnv PJP_SSH_CLIENT=%u@%L` | ssh 先の旧 herdr に、この PC を名乗る ([ssh の設定](#ssh-の設定)) |
 
-揃えるときにすること ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。昇格した PowerShell では入れない):
+| 残したもの | わけ |
+| --- | --- |
+| herdr-app・herdr-core (hc)・herdr-app の mod・キー・skill | TUI の代わり。on/off のホストの値は今までどおり `windowsHerdr` (WSL は `dotfiles.wsl.windowsFiles.herdr.enable`)。名前は前のまま |
+| `%USERPROFILE%\.herdr\worktrees\` | herdr-app と hc の worktree の置き場所 ([herdr-app のキー](#herdr-app-のキー)) |
+| sshd の `authorizedKeys` の iPhone・iPad の Herdr のアプリの鍵 | Windows の herdr-core につなぐ鍵で、TUI とは別のもの ([Herdr のアプリと hc からつなぐ](#herdr-のアプリと-hc-からつなぐ)) |
 
-1. 入っている版 (winget の置き場所の `herdr.exe --version`) と固定した版を比べる。違えば、先に
-   `winget download` で固定した版の取得とハッシュを確かめ (落ちたら何も変えずに止まる)、
-   `winget uninstall` してから `winget install --version` で入れる。portable の置き場所は版によらず
-   同じで、`%APPDATA%\herdr` の設定やセッションは消えない
-2. 入れ替えの前に pin を外し、入れた後に `winget pin add` で `winget upgrade --all` から外す
-3. 読み直して、版・pin・PATH で引かれる herdr を確かめる。PATH で引かれる herdr は、置き場所のもの (winget が置き場所をユーザーの PATH に足した形。
-   `Herdr.Herdr` の manifest は `ArchiveBinariesDependOnPath: true` で、winget は開発者モードでも `WinGet\Links` に symlink を作らずにこの形にする) と、
-   `%LOCALAPPDATA%\Microsoft\WinGet\Links\herdr.exe` (前に symlink ができた PC・手で置いたもの。指す先が `Herdr.Herdr` の置き場所のとき) のどちらも
-   winget のものとして読む
+### 配ったファイルは残る
 
-- 入れ替えるときに herdr が動いていると (server・`herdr --remote`・conpty の OpenConsole.exe)、
-  herdr.exe を置き換えられないので、何も変えずに止まる。herdr の外の PowerShell
-  (Windows Terminal など) で `hsvstop` を打ち、`--remote` の窓も閉じてから打ち直す。
-  スクリプトが server を止めないのは、herdr の pane の中で打つと自分ごと消えるため
-- 前の `Herdr.Herdr.Preview` が残っている間も、入れ替えずに止まる (下の「[Herdr.Herdr.Preview から移る](#herdrherdrpreview-から移る)」)
-- `herdr update` は打たない。herdr 自身の installer が
-  `%USERPROFILE%\.herdr\packages\standalone\releases\<版>-<target>` に別に入れ、そのディレクトリを
-  ユーザーの PATH の先頭に足すので、winget の herdr が引かれなくなる。新しい版の通知は
-  `herdr/config.toml` の `[update] version_check = false` で止めてある。打ってしまったら
-  (`-Check` の「PATH の herdr」が ⚠ になり、外すディレクトリが ※ の行に出る。締めの行は「→ ※ の手順で直す」で、setup も runner も
-  揃えずに知らせる)、そのディレクトリをユーザーの PATH から外し、`%USERPROFILE%\.herdr\packages` と `%LOCALAPPDATA%\Programs\Herdr` を消す。
-  `Install-Herdr` は PATH を直さない
-- 入れ替えの途中で `winget install` が落ちると、herdr が入っていない状態で止まることがある
-  (取得は先に確かめてあるので稀)。そのときは `Install-Herdr` を打ち直す (`dotfiles apply`・`setup --update` でも入る)
-- 版を変える・新しい版を見送るときは、次の「herdr の新しい版が出たとき」の手順で。新しい安定版が出たかは、
-  `winget-versions` の notice か、`-Check` の ※ の行で分かる
-- 新しいマシンでは `setup --update` が入れる。依存の VCRedist が無いマシンでは、winget が入れるときに
-  Windows に UAC が出る。`Install-Herdr` は `--installer-type` を名指ししない (manifest の依存 `Microsoft.VCRedist.2015+.x64` のインストーラーは burn
-  しか無く、winget は `--installer-type` を依存の解決にも効かせるので、名指しすると VCRedist の無い PC で `0x8A150104` で落ちる)
-- setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.herdr.enable = true` のマシン (herdr-app と herdr-core も同じ値)。既定は設定
-  グループで決まり、グループ all の win/ を配るマシンで true (minimum では使うホストが書く。[`nix/README.md` の「設定グループ」](../nix/README.md#設定グループ))。
-  false のマシンでは `bootstrap-windows-herdr.sh`・`bootstrap-windows-herdr-app.sh` を飛ばし (setup の結果に `↷`)、新しい版の知らせ
-  も herdr・herdr-app・herdr-core を確かめない。false に戻しても setup は消さない。設定 (`%APPDATA%\herdr\config.toml`) と PowerShell の
-  関数は、この値によらず配る
+`herdr/config.toml` と `Install-Herdr.ps1` は manifest から外したが、runner も setup も manifest から消したファイルを Windows 側から
+消さない ([ファイルを足す](#ファイルを足す)の「manifest から消したファイル」)。`%APPDATA%\herdr\config.toml` と
+`%USERPROFILE%\.config\powershell\Install-Herdr.ps1` は、下の手順で手で消す (`dotfiles check`・`apply` は何も出さない)。
+残しても、読む `herdr.exe` と呼ぶ `Install-Herdr` が無くなるだけで害は無い。
 
-#### Herdr.Herdr.Preview から移る
+`%USERPROFILE%\.ssh\config` は記録どおりなら、次の `dotfiles apply` (受け持ちが WSL のホストは `setup --update`) が `SetEnv` の無い
+中身に上書きする (手で直していれば衝突として止まる)。WSL から runner に受け持ちを切り替えて初めての apply では、runner に記録が無いので
+衝突になる。中身を見て `dotfiles apply --steps ssh-config --force` で上書きしてよい ([ssh の設定が衝突したら](#ssh-の設定が衝突したら))。
 
-前に `Herdr.Herdr.Preview` で入れていた PC では、`setup --update` (`-IfMissing`) が `Herdr.Herdr` を並べて入れる。
-portable の置き場所は ID ごとに分かれる (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Herdr.Herdr_…` と
-`…\Herdr.Herdr.Preview_…`) ので、動いている Preview の herdr server には触らない。Preview は外さず、残っている間は
-`-Check` と `setup --update` が ⚠ で知らせ、外す手順を添える (`-Check` の終了コードは 1)。
+### Windows の PC から手で外す
 
-- どちらのパッケージも置き場所をユーザーの PATH に足すので、両方ある間は PATH で先の方の herdr が引かれる。
-  後から入れた `Herdr.Herdr` は後ろに足されるので、Preview の herdr が引かれる (`-Check` の「PATH の herdr」が ⚠ になり、
-  「Preview を外せば直る」と ※ の行に出る。2026-11-09 にこの PC で確かめた)
-- `WinGet\Links\herdr.exe` が Preview を指す symlink のままの PC (前に symlink ができた・手で置いた) では、`-Check` は symlink の
-  指す先を読み、「PATH の herdr」に `<Links のパス> → <Preview の herdr.exe> (Herdr.Herdr.Preview のもの)` と出して、同じく「Preview を外せば直る」と
-  添える (winget の portable のもの (`WinGet\Links` の symlink) とは読まない)
-- `Herdr.Herdr` を並べて入れると、winget は Preview を `Herdr.Herdr` として数える (`winget list` の Preview の行の Id が
-  `Herdr.Herdr` になり、`winget list --id Herdr.Herdr.Preview --exact` では見つからない。winget v1.29.380)。
-  そこで Preview は、winget が Preview の「アプリ」の項目 (ARP) に書いた product code で外す
-- Preview が残っている間は、`Install-Herdr` (`--apply`) は版の入れ替えをせずに止まり、先に Preview を外すよう手順を出す
-  (`winget uninstall --id Herdr.Herdr` が、`Herdr.Herdr` として数えられた Preview に当たりうるため)。新しい版に上げる前に
-  Preview を外す。入れる・pin を足すだけなら、Preview が残っていても進む
-- `Herdr.Herdr` が入る前は、`-Check` は Preview を外せとは言わない (「入れてから外す」と出す)。入れる前に外すと herdr が無くなる
-- 設定 (`%APPDATA%\herdr`) は置き場所によらないので、移った後もそのまま読まれる
+runner も setup も winget の package は外さない。入れていた PC では、herdr を使い終えてから PowerShell (昇格しない) で外す:
 
-外すのは、herdr の pane が消えてもよいときにする (Windows の herdr server を止めるため。スクリプトが外さないのも
-そのため):
+1. herdr の server を止め、`herdr --remote` の窓も閉じる (外の PowerShell で `herdr server stop`。`hsvstop` はもう無い)
+2. pin と package を外す:
 
-1. herdr の外の PowerShell (Windows Terminal など) で `hsvstop` を打ち、`herdr --remote` の窓も閉じる
-2. `winget uninstall --product-code Herdr.Herdr.Preview_Microsoft.Winget.Source_8wekyb3d8bbwe` を打つ
-   (Windows の設定の「アプリ」から herdr (Preview) をアンインストールするのと同じ)。winget は置き場所のディレクトリを
-   消すが、ユーザーの PATH に足した行 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Herdr.Herdr.Preview_…`) は残す
-   (Preview の ARP に `InstallDirectoryAddedToPath` があっても消さない。この PC で 2026-11-10 に外し、2026-11-11 に
-   行が残っているのを確かめた。winget v1.29.380)。残った行に害は無い (ディレクトリが無いので PATH ではその行が飛ばされ、
-   後ろの `Herdr.Herdr` の herdr が引かれる)。消すなら手で、「アカウントの環境変数を編集」の画面でユーザーの `Path` から
-   その行を外す (2026-11-11 にこの PC で消せた。消した後の値の型は REG_EXPAND_SZ だった)。`Install-Herdr` は PATH を直さない
-3. 続けて `winget pin remove --id Herdr.Herdr.Preview --exact` で Preview の pin を外す (Preview を外す前に打つと、
-   `Herdr.Herdr` として数えられた Preview の行に当たりうる)
-4. 新しい PowerShell から herdr を起動し直し、`Install-Herdr -Check` が「揃っている」になること (「PATH の herdr」が
-   winget のもの) と、`winget pin list` から Preview の行が消えたことを確かめる。違えばこの手順と Install-Herdr.ps1 の
-   締めの行を直す (2026-11-10 にこの PC で 1〜3 を流し、4 のとおりになった)
+   ```powershell
+   winget pin remove --id Herdr.Herdr --exact
+   winget uninstall --id Herdr.Herdr --exact
+   ```
 
-### herdr の新しい版が出たとき
+3. ユーザーの PATH に `Herdr.Herdr` の置き場所 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Herdr.Herdr_Microsoft.Winget.Source_8wekyb3d8bbwe`) の
+   行が残っていれば外す (winget が足した行。`[Environment]::GetEnvironmentVariable('Path', 'User') -split ';'` で見る)。
+   `%LOCALAPPDATA%\Microsoft\WinGet\Links\herdr.exe` が残っていれば消す
+4. herdr の設定とセッションを消す: `%APPDATA%\herdr` (配った `config.toml` も) と `%LOCALAPPDATA%\herdr` (sidebar の幅などを覚えた
+   `client-shell\`)。herdr-app と hc は別の場所 (`%LOCALAPPDATA%\Programs\herdr-app` など) なので、これらは消してよい。
+   配った `%USERPROFILE%\.config\powershell\Install-Herdr.ps1` も消す
+5. 前に `herdr update` を打っていた PC は、`%USERPROFILE%\.herdr\packages` と `%LOCALAPPDATA%\Programs\Herdr` と、その PATH の行も外す。
+   `%USERPROFILE%\.herdr\worktrees\` は herdr-app と hc が使うので消さない
+6. 前の `Herdr.Herdr.Preview` がまだ残っている PC は、`winget uninstall --product-code Herdr.Herdr.Preview_Microsoft.Winget.Source_8wekyb3d8bbwe`
+   と `winget pin remove --id Herdr.Herdr.Preview --exact` で外す
 
-固定した版より新しい安定版が GitHub に出て 30 日たつと、GitHub Actions の `winget-versions` の
-`Windows の herdr` の job が落ちて知らせる ([TKT-156](https://app.notion.com/p/herdr-Google-windows-openssh-1-3fa79149a66f81ee8d2bd07a0769cab0))。
-猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
-
-- 出た日は、GitHub の安定版の release (tag が `v0.9.5` のような `vX.Y.Z` で、prerelease でないもの) から取る。
-  winget の版 (`0.9.5`) と、tag の `v` の後ろで突き合わせる
-- 安定版は 1〜2 週に 1 回ほど出る (2026-09〜10)。固定した版より新しい安定版が 1 つ出た日から 30 日の猶予が始まる
-  (後から出た安定版では数え直さない)。見送っても、その次に出た安定版の日から数える
-- GitHub と比べるのは安定版だけ。preview の build (tag が `preview-<日付>-<hash>` の prerelease) は数えない。
-  winget では別のパッケージ `Herdr.Herdr.Preview` に載るもので、dotfiles は 2026-11 に安定版の `Herdr.Herdr` へ移った
-  (移る手順は「[Herdr.Herdr.Preview から移る](#herdrherdrpreview-から移る)」)
-- winget-pkgs の `manifests/h/Herdr/Herdr` には、版と並んで `Herdr.Herdr.Preview` のディレクトリ (`Preview`) がある。
-  版ではないので、版の形でないディレクトリには数えない
-- winget の最新より新しい安定版が 30 日たっても winget に無いと落ちる。winget に載らなくなったか、別の ID へ
-  移ったかもしれないので、`winget search herdr` で確かめる
-- GitHub の直近 100 件の release に安定版が 1 つも無いと、猶予を置かずに落ちる (出し方が変わったか、止まった)
-
-上げるとき:
-
-1. 落ちた実行の summary で、新しい版と release notes の URL を見る (猶予の中に上げるなら、notice に出た版)
-2. release notes (Added・Changed・Fixed。hotfix の版は元の版の notes も) で、設定のキー・PATH・portable の
-   置き場所・`herdr update` に触る変更が無いかを見る
-3. `herdr/Install-Herdr.ps1` の `-Version` の既定値と、「herdr を入れる (winget)」の「今は」を新しい版にし、
-   `Install-Herdr.Tests.ps1` を流して PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
-4. merge したら、各マシンで `setup --update` を流す (差が ⚠ で出る)。herdr の外の PowerShell
-   (Windows Terminal など) で `hsvstop` を打ち、`herdr --remote` の窓も閉じてから、`Install-Herdr` か
-   `bootstrap-windows-herdr.sh --apply` で揃える。`Herdr.Herdr.Preview` が残っている PC では入れ替えずに止まるので、
-   先に Preview を外す
-5. 揃えた後の `-Check` が「揃っている」になり、herdr を起動して設定が読める (キーが効く) ことを確かめる
-
-見送るとき (2 や 5 で合わないと分かったとき):
-
-- `herdr/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版は winget の版の形 (`0.9.6` のような
-  `X.Y.Z`) で書く。winget にまだ無い安定版 (job が GitHub にだけあると出したもの) も同じ形で書ける
-- 5 で分かったなら、`-Version` の既定値も前の版に戻し、`Install-Herdr` で揃え直す (下げるのもできる)
-- `-Check` の ※ の行は見送っても出続ける (winget に新しい版があるのは事実なので)
-
-### Install-Herdr.ps1 を書くときの注意
-
-- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
-- 入口は道具の表 (`Get-HerdrTool`) と、前の `Herdr.Herdr.Preview` を見る custom の関数を持ち、流れは共通の枠
-  ([WingetPortable.ps1 を書くときの注意](#wingetportableps1-を書くときの注意))
-- 表の値・custom の関数 (Preview の置き場所・PATH の Preview の見分け・止める理由・表と締めの行に足す行) と、表を渡した流れは
-  `herdr/Install-Herdr.Tests.ps1` で確かめる。Linux の pwsh で流すので Windows には触らない
-  (このファイルは manifest に無いので配られない):
-
-  ```sh
-  nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/herdr/Install-Herdr.Tests.ps1
-  ```
-
-- 締めの行の文言 (`→ Install-Herdr で入れる`・`→ Install-Herdr で揃える`・`→ ※ の手順で直す`・`Herdr.Herdr.Preview が残っている`・
-  `昇格した PowerShell では winget が herdr を入れない`) は `bootstrap-windows-herdr.sh` と runner が読む。変えるときは向こうも直す
-- winget やプロセスに触る部分は、実機で `-Check` と本番を打って確かめる
+- Linux の ssh 先に、前に `hr` が置いた `~/.local/bin/herdr` が残っていることがある ([`nix/README.md` の「旧 herdr をやめた」](../nix/README.md#旧-herdr-をやめた))
 
 ## herdr-app
 
 herdr-app は herdr の desktop app (窓の中に、herdr-core (`hc`) の terminal と agent を並べる)。winget には無く、公式の入れ方は
 PowerShell の `irm https://releases.herdr.dev/app/install.ps1 | iex` だけなので、`herdr-app/Install-HerdrApp.ps1` が公式の install.ps1
 (app と、それが呼ぶ core の install.ps1) と同じ置き場所に、dotfiles が固定した版を入れる (遠くの script は流さない)。herdr-core も、
-無ければ同じ script で入れる。どちらも winget の herdr (と、やめた WSL の herdr) とは別のもの
+無ければ同じ script で入れる。どちらも、やめた winget の herdr の TUI (と WSL の herdr) とは別のもの
 ([ADR 048](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/048_win_herdr_app_official_layout_20261109T230034JST/README.md))。
 
 app と core は自分で新しい版に上がる。上がる先を dotfiles が決めるため、取得元 (環境変数 `HERDR_RELEASES_URL`) を、固定した版だけを
@@ -3337,7 +3184,7 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
 
 ### winget に載ったら
 
-herdr-app が winget に載ったら、dotfiles の管理を winget の形 ([herdr を入れる](#herdr-を入れる-winget) と同じ) に移せる。
+herdr-app が winget に載ったら、dotfiles の管理を winget の形 (ntn・Claude Code などの [winget の portable の道具](#winget-の-portable-の道具) と同じ) に移せる。
 
 1. dotfiles を winget の形に替える PR を merge する。`Install-HerdrApp.ps1` を winget の形 (`-Version`・pin・`-Check`) に書き換えて
    bootstrap も合わせ、CI の `herdr-app-installers` と `herdr-app/upstream-installers.txt` を外して `winget-versions` に足す。替えた
@@ -3482,7 +3329,7 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 4. `openssh/Install-OpenSSH.ps1` の `-Version` の既定値と、「OpenSSH」の冒頭の「今は」を新しい版にし、
    `Install-OpenSSH.Tests.ps1` を流して PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
 5. merge したら、各マシンで `setup --update` を流す (差が ⚠ で出る)。Windows で動いている `ssh.exe`
-   (herdr の remote など) を閉じてから、`Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` で揃える
+   (ssh の接続など) を閉じてから、`Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` で揃える
    (UAC が 1 回出る)
 6. WSL で `ssh.exe -V`・`ssh-add -l`・GitHub への ssh を確かめる。鍵が見えなければ、1Password を
    トレイから終了して起動し直す
@@ -3528,17 +3375,16 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 
 | Windows 側 | 中身 | 出所 |
 | --- | --- | --- |
-| `%USERPROFILE%\.ssh\config` | `Include config.d/*.ssh_config` の 1 行、その後ろの `Host *` の `SetEnv PJP_SSH_CLIENT=%u@%L`、説明のコメント | script が置く |
+| `%USERPROFILE%\.ssh\config` | `Include config.d/*.ssh_config` の 1 行と、説明のコメント | script が置く |
 | `%USERPROFILE%\.ssh\config.d\<名前>.ssh_config` | 接続先 | private な dotfiles-private の `ssh/` からコピー |
 | `%USERPROFILE%\.ssh\config.d\00-op-reason-ssh-relay.ssh_config` | どの接続先にも効く `IdentityAgent \\\\.\pipe\op-reason-ssh-agent` (op-reason の SSH の中継)。ホストの値の `opReasonSshRelay` が on のホストだけ | runner の `ssh-config` が置く ([SSH の中継](#ssh-の中継)) |
 | `%USERPROFILE%\.ssh\config.d\` のほかのファイル | マシン固有の接続先 | my-cloud の `ssh-config.sh` などが書く。script は触らない |
 
 - `config.d` はファイル名の順に読まれ、同じキーは先に読んだ値が効く (WSL と同じ)
-- `SetEnv PJP_SSH_CLIENT=%u@%L` は、前は ssh 先の herdr が「同じマシンから来た接続」を見分けるのにこの PC を名乗るためのもの
-  (`<Windows のユーザー名>@<PC の名前>` のような値。[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md))。
-  受け取る側の仕組み (Linux の ssh の agent の固定名) は旧 herdr とともにやめたので、今は誰も読まない (受け取る sshd に `AcceptEnv` が
-  無ければ捨てられ、あっても害は無い)。行は Windows の herdr の後始末と一緒に外す。前の版 (`SetEnv` の無い `config`) は、
-  記録と同じ中身なら正本の更新として上書きされる
+- 前は `Include` の後ろに `Host *` の `SetEnv PJP_SSH_CLIENT=%u@%L` も書いていた (ssh 先の herdr が「同じマシンから来た接続」を
+  見分けるのにこの PC を名乗るためのもの。[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md))。
+  受け取る側の仕組み (Linux の ssh の agent の固定名) を旧 herdr とともにやめ、Windows の herdr の TUI もやめたので外した
+  ([herdr の TUI をやめた](#herdr-の-tui-をやめた))。前の版 (`SetEnv` つきの `config`) は、記録と同じ中身なら正本の更新として上書きされる
 - 置いたファイルは、中身の sha256 を WSL の `~/.local/state/dotfiles/windows-ssh-config.deployed.json` に覚える。
   正本が変われば上書きし、正本から消えれば消す
 - 旧経路が置いた `Include ~/dotfiles/ssh_config` の 1 行だけの `config` は、衝突にせず置き換える
@@ -4820,7 +4666,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 2. 入れた後に `winget pin add` で `winget upgrade --all` から外す
 3. 読み直して、版・pin・PATH で引かれる ntn を確かめる
 
-- herdr と違い、setup は版のずれも揃える (常駐するものも UAC も無いので)。手で `winget upgrade` した新しい版も、固定した版に下げる
+- setup は版のずれも揃える (常駐するものも UAC も無いので)。手で `winget upgrade` した新しい版も、固定した版に下げる
 - 入れ替えるときに置き場所の `ntn.exe` が動いていると、置き換えられないので何も変えずに止まり、PID とコマンドラインを出す
   (setup は ⚠ で知らせる)。終わらせてから `Install-Ntn` か `bootstrap-windows-ntn.sh --apply` を打つ
 - PATH で別の ntn (npm の global の `ntn.cmd`・cargo で入れた `ntn.exe` など) が先に引かれると、`-Check` の「PATH の ntn」が ⚠ に

@@ -898,7 +898,6 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-windows-tailscale.sh` | 96 | `bootstrap-windows-files.sh` が置いた `Install-Tailscale.ps1` で、Windows の Tailscale を固定した版で入れる (`dotfiles.wsl.windowsFiles.tailscale.enable = true` のマシンだけ (`# tool: windowsTailscale`。minimum では既定で false)。入っていなければ入れる。UAC の確認が出る。入っていれば上げず、古ければ ⚠ で知らせる。入っている版の方が新しいのは Tailscale の自動更新で、揃っている扱い)。`bootstrap-windows-openssh.sh` と同じ 96 で、同じ値は辞書順なのでこちらが後 (どちらも相手を使わない) |
 | `bootstrap-windows-herdr-app.sh` | 97 | `bootstrap-windows-files.sh` が置いた `Install-HerdrApp.ps1` で、Windows の herdr-app と herdr-core を固定した版と、固定した版にだけ上がる取得元 (手元のフィード) に揃える (入れる・上げる・フィードと環境変数を書く。下げはしない。揃いきらなければ ⚠ で知らせ、exit 1 にしない)。`bootstrap-windows-herdr.sh` と同じ 97 で、同じ値は辞書順なのでこちらが先 (どちらも相手を使わない) |
 | `bootstrap-windows-claude-code.sh` | 97 | `bootstrap-windows-files.sh` が置いた `Install-ClaudeCode.ps1` で、Windows の Claude Code (winget の `Anthropic.ClaudeCode`) を固定した版に揃える (`dotfiles.wsl.windowsFiles.claudeCode.enable = true` のマシン。既定はグループで決まり、`all` の `win/` を配るマシンで on。入っていなければ入れ、版か pin がずれていれば揃える。動いていれば揃えずに ⚠ で知らせ、exit 1 にしない)。同じ 97 は辞書順なので、herdr-app より先 (どれも相手を使わない) |
-| `bootstrap-windows-herdr.sh` | 97 | `bootstrap-windows-files.sh` が置いた `Install-Herdr.ps1` で、Windows の herdr が固定した版に揃っているかを確かめる (入っていなければ入れる。入れ替えはしない) |
 | `bootstrap-windows-pin-updates.sh` | 97 | Windows に固定した版で入れているもの (OpenSSH・herdr・Google 日本語入力・ntn・Claude Code・Tailscale・herdr-app・herdr-core と、Windows の ghq に dotfiles の clone があるマシンでは bootstrap の Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・rustup と、Windows の runner が入れる ghq・fzf・starship) に、固定した版より新しい版 (見送っていないもの) があるかを GitHub API で確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方 (コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼む) を警告のまとめに残す (herdr-app の新しい版には、keys.json に新しい既定のキーを足す注意も添える)。Windows には触らない。確かめられなくても exit 1 にしない。repo の拡張 (`.claude/skills/pjp-dotfiles-deps/`) が読む JSON の口 (`--list --json`・`--candidates --json`) も持つ |
 | `bootstrap-windows-ntn.sh` | 97 | `bootstrap-windows-files.sh` が置いた `Install-Ntn.ps1` で、Windows の ntn (winget の `Notion.ntn`) を固定した版に揃える (`dotfiles.wsl.windowsFiles.ntn.enable = true` のマシン。既定はグループで決まり、`all` の `win/` を配るマシンで on。入っていなければ入れ、版か pin がずれていれば揃える。動いていれば揃えずに ⚠ で知らせ、exit 1 にしない)。同じ 97 は辞書順なので、herdr の後・type-clipboard の前 (どれも相手を使わない) |
 | `bootstrap-windows-type-clipboard.sh` | 97 | `bootstrap-windows-files.sh` が置いた `Install-TypeClipboard.ps1` で、Windows の type-clipboard (自作のアプリ) が固定した版に揃っているかを確かめる (`dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ。入っていなければ GitHub の Release から入れる。入れ替えはしない)。`bootstrap-windows-herdr.sh` と同じ 97 で、同じ値は辞書順なのでこちらが後 (どちらも相手を使わない) |
@@ -1023,7 +1022,6 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.10.2 | `./nix/scripts/bootstrap-windows-tailscale.sh` | `bootstrap-windows-tailscale` | Windows の Tailscale を固定した版で入れる（`wsl.windowsFiles.tailscale.enable = true` のマシンだけ。minimum では既定で false。無ければ winget で入れる (UAC の確認が出る)。上げはしない。ログインは手でする。[`win/README.md`](../win/README.md#tailscale)） |
 | 6.10.3 | `./nix/scripts/bootstrap-windows-claude-code.sh` | `bootstrap-windows-claude-code` | Windows の Claude Code を固定した版に揃える（`wsl.windowsFiles.claudeCode.enable = true` のマシン。既定は `all` の `win/` を配るマシンで on。無ければ winget で入れ、ずれていれば揃える。[`win/README.md`](../win/README.md#claude-code)） |
 | 6.10.4 | `./nix/scripts/bootstrap-windows-herdr-app.sh` | `bootstrap-windows-herdr-app` | Windows の herdr-app と herdr-core を、dotfiles が固定した版と、固定した版にだけ上がる取得元 (手元のフィード) に揃える（公式の install.ps1 と同じ置き場所。下げはしない。[`win/README.md`](../win/README.md#herdr-app)） |
-| 6.11 | `./nix/scripts/bootstrap-windows-herdr.sh` | `bootstrap-windows-herdr` | Windows の herdr が固定した版に揃っているかを確かめる（無ければ入れる。入れ替えはしない。[`win/README.md`](../win/README.md#herdr-を入れる-winget)） |
 | 6.11.1 | `./nix/scripts/bootstrap-windows-ntn.sh` | `bootstrap-windows-ntn` | Windows の ntn (Notion の CLI) を固定した版に揃える（`wsl.windowsFiles.ntn.enable = true` のマシン。既定は `all` の `win/` を配るマシンで on。無ければ winget で入れ、ずれていれば揃える。[`win/README.md`](../win/README.md#ntn)） |
 | 6.11.2 | `./nix/scripts/bootstrap-windows-pin-updates.sh` | `bootstrap-windows-pin-updates` | Windows に固定した版より新しい版があれば短く知らせる（上げるかはコーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。[`win/README.md`](../win/README.md#固定した版より新しい版の知らせ)） |
 | 6.11.3 | `./nix/scripts/bootstrap-windows-type-clipboard.sh` | `bootstrap-windows-type-clipboard` | Windows の type-clipboard (自作のアプリ) が固定した版に揃っているかを確かめる（`wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ。無ければ GitHub の Release から入れる。入れ替えはしない。[`win/README.md`](../win/README.md#type-clipboard)） |
@@ -1068,7 +1066,7 @@ gh auth login --web -h github.com -p https -s workflow
 
 - `initial` に書くのは `username`・`system`・`group = "minimum"`・`wsl.enable`・`wsl.windowsUserName`・`wsl.windowsFiles.enable` と、
   minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・ntn・git の名前とメールと、Windows の
-  Claude Code・herdr・ntn・claude-personal と claude-work・Claude Desktop。設定グループの既定が personal だったときと同じ道具から、
+  Claude Code・herdr-app・ntn・claude-personal と claude-work・Claude Desktop。設定グループの既定が personal だったときと同じ道具から、
   旧 herdr の行 (`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable`) を外したもの。[前のグループから移す](#前のグループから移す)・[旧 herdr をやめた](#旧-herdr-をやめた)) と、Windows の OpenSSH を固定した版に入れ替える `wsl.windowsFiles.openssh.enable` (前はどのグループでも
   入れていた。dotfiles-private に登録するホストは全部 on) だけ。1Password (鍵がまだ無い)・`exeExecTrace`・`mtuGuard`・Dev Tracker は、登録のときに足す
 - Windows のユーザー名は `private-host.sh windows-user` (`$env:USERNAME`) で引き、`/mnt/c/Users/<名前>` があるかを確かめる。
@@ -1078,8 +1076,7 @@ gh auth login --web -h github.com -p https -s workflow
   (`--force --initial` で作り直すと、手で足した値は消える)
 - 雛形の本文は変えずに、描いたあとで `tmp` の例の後ろに `initial` の塊を差し込む。`tmp` の例 (コメント) の `windowsUserName`
   にも同じ名前を入れる。雛形の版の印は変わらない
-- `setup --new-machine` の途中で UAC の確認が出る (Google 日本語入力と OpenSSH (`initial` は `wsl.windowsFiles.openssh.enable = true`) で 1 回ずつ。herdr の依存の VCRedist が無い PC
-  ではもう 1 回)。最後の「残りの手作業」に出た手順 (PowerToys の設定画面を開く・日本語入力を一度使う・Windows Terminal を
+- `setup --new-machine` の途中で UAC の確認が出る (Google 日本語入力と OpenSSH (`initial` は `wsl.windowsFiles.openssh.enable = true`) で 1 回ずつ)。最後の「残りの手作業」に出た手順 (PowerToys の設定画面を開く・日本語入力を一度使う・Windows Terminal を
   一度起動する) のあと、`~/dotfiles/setup --update` を流し直す
 - 対象ホストが `initial` の間は、setup が残りの手作業に次の段 (上の 2・3) を出す。clone にこの PC のファイルが来たのに
   `initial` を選んでいれば、外し方 (`--force`) を出す (ローカル flake のホストは、登録したホストより先に選ばれる)
@@ -1353,7 +1350,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
-| `wsl.windowsFiles.claudeCode.enable`・`wsl.windowsFiles.herdr.enable` | Windows の Claude Code・herdr と herdr-app（`windowsFiles.enable` のマシンだけで効く） |
+| `wsl.windowsFiles.claudeCode.enable`・`wsl.windowsFiles.herdr.enable` | Windows の Claude Code・herdr-app と herdr-core（`windowsFiles.enable` のマシンだけで効く） |
 | `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
 | `dotfiles.herdr.hub.enable` | Linux では何も止めない（読むのは Windows の runner だけ。ホストの値の `[tools] herdrHub` で、herdr-app のハブ `%USERPROFILE%\h`。[`win/README.md`](../win/README.md#claude-skills-と-windows-のハブ-w0-2)・[旧 herdr をやめた](#旧-herdr-をやめた)） |
@@ -1956,7 +1953,7 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 ./nix/scripts/bootstrap-windows-files.sh --dry-run  # 判定だけ見る
 ./nix/scripts/bootstrap-windows-files.sh --check    # manifest の検証だけ（CI の lint でも走る）
 ./nix/scripts/bootstrap-windows-powershell-profile.sh  # $PROFILE に読み込みの 1 行を足す部分だけ
-./nix/scripts/check-winget-version.sh herdr         # winget で固定した版が winget の最新か（名前は openssh・herdr・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
+./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
 ./nix/scripts/bootstrap-windows-herdr-app.sh        # herdr-app と herdr-core を固定した版とフィードに揃える部分だけ（--apply は確かめずに揃える）
 ./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（CI の herdr-app-installers が週 1 回流す。gh のログインが要る）
 ./nix/scripts/check-herdr-app-installers.sh         # herdr-app の公式の install.ps1 が、写したときから変わっていないか（CI の herdr-app-installers が週 1 回流す）
@@ -2052,7 +2049,7 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 - ntn (Notion の CLI) と Claude Code は、`dotfiles.wsl.windowsFiles.ntn.enable`・`dotfiles.wsl.windowsFiles.claudeCode.enable` が true の
   マシン (どちらも既定はグループで決まり、`all` の `win/` を配るマシンで true) で、`bootstrap-windows-ntn.sh`・`bootstrap-windows-claude-code.sh` (order 97) が配った `Install-Ntn.ps1`・
   `Install-ClaudeCode.ps1` を `pwsh.exe` で呼び、winget の `Notion.ntn`・`Anthropic.ClaudeCode` で入れ、版か pin がずれていれば固定した版に
-  揃える (herdr と違い、常駐も UAC も無いので揃える。置き場所の exe が動いていれば揃えずに ⚠ で知らせる)。版は ps1 の `-Version` の既定値で
+  揃える (常駐も UAC も無いので揃える。置き場所の exe が動いていれば揃えずに ⚠ で知らせる)。版は ps1 の `-Version` の既定値で
   固定する（[`win/README.md`](../win/README.md#ntn)・[`win/README.md`](../win/README.md#claude-code)、[ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md)）
 - Windows の OpenSSH は、`dotfiles.wsl.windowsFiles.openssh.enable = true` のマシン (minimum では既定で false。Windows には OpenSSH が初めから
   入っているので、固定した版への入れ替えは使うホストだけ) で、`bootstrap-windows-openssh.sh` (order 96) が配った `Install-OpenSSH.ps1` を `pwsh.exe` で呼び、
@@ -2418,7 +2415,7 @@ symlink も外して張り替える）。手で置いたファイルや、ほか
 `Reading configuration data` の行で確認できる。
 
 Windows 側（`%USERPROFILE%\.ssh`）へは `bootstrap-windows-ssh-config.sh`（order 91）が同じ形で
-コピーする（Windows の `config` には、前の仕組みの `SetEnv PJP_SSH_CLIENT` の行がまだ残る）。
+コピーする（Windows の `config` の `SetEnv PJP_SSH_CLIENT` の行も、Windows の herdr の TUI とともに外した）。
 [`win/README.md`「ssh の設定」](../win/README.md#ssh-の設定) を参照。
 
 ### ⚠️ 既存の `~/.ssh/config` がある場合
@@ -5149,7 +5146,8 @@ flake の checks の `claude-hub-skills`（置き方）と `bootstrap-claude-ski
 
 WSL・Linux の herdr の TUI（旧 herdr。`herdr` コマンド）と、その上の集約ハブ・子の仕組みはやめた。ハブと子は herdr-app と
 hc（herdr-core）のもの（[ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools)・[herdr-core (hc) を Nix で入れる](#herdr-core-hc-を-nix-で入れる)）を使う。
-Windows の herdr の TUI と herdr-app は残す（[`win/README.md`「herdr」](../win/README.md#herdr)）。
+Windows の herdr の TUI も、続けてやめた（[`win/README.md`「herdr の TUI をやめた」](../win/README.md#herdr-の-tui-をやめた)。Windows の PC から手で外す手順もそこ）。
+Windows の herdr-app と hc は残す。
 
 | やめたもの | 中身 |
 | --- | --- |
@@ -5178,8 +5176,9 @@ option は、ホストのファイルを壊さないよう消さずに残した�
 
 残したもの:
 
-- Windows の herdr の TUI（winget の `Herdr.Herdr`・`win/herdr/`・runner の手順・PowerShell の `h*`）と、Windows の ssh の設定の
-  `SetEnv PJP_SSH_CLIENT`（[`win/README.md`「herdr」](../win/README.md#herdr)・[「ssh の設定」](../win/README.md#ssh-の設定)）
+- Windows の herdr-app と hc（herdr-core）。前はここに Windows の herdr の TUI（winget の `Herdr.Herdr`・`win/herdr/`・runner の手順・
+  PowerShell の `h*`）と Windows の ssh の設定の `SetEnv PJP_SSH_CLIENT` も残していたが、続けてやめた
+  （[`win/README.md`「herdr の TUI をやめた」](../win/README.md#herdr-の-tui-をやめた)・[「ssh の設定」](../win/README.md#ssh-の設定)）
 - herdr-core の包みと `pjp child new` が、漏れた旧 herdr の env（`HERDR_ENV` など）を外す所。前に旧 herdr の pane から立てた core が
   動いている間の守り（[hc の core の env と hc の子の PATH](#hc-の-core-の-env-と-hc-の子の-path)）
 - `pjp hub init`・`check`・`hello` の、旧ハブ（`git config pjp.hub.skill` の無い `~/h`）の見分け。`pjp hub init` は書き換えずに止まり、
@@ -6060,7 +6059,7 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 `check` と同じことを手元でするには `./nix/scripts/verify.sh` を使う。`lock-age`・`closure-scan`・`head-diff` は、
 表の script を手元で打てば同じ判定になる。
 
-Windows の winget で固定した版 (OpenSSH・herdr・Google 日本語入力) が winget の最新に追いついているかは、別の
+Windows の winget で固定した版 (OpenSSH・Google 日本語入力など) が winget の最新に追いついているかは、別の
 workflow `.github/workflows/winget-versions.yml` が週 1 回と PR で確かめる (`check-winget-version.sh`。
 [`win/README.md`](../win/README.md#winget-の新しい版を確かめる))。winget に無い herdr-app を入れる `Install-HerdrApp.ps1` が写した
 公式の install.ps1 が変わっていないかと、固定した版の成果物 (app の Windows、core の Windows と Linux の 2 つ) が変わっていないか・7 日たった
