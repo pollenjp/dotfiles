@@ -1,12 +1,12 @@
-//! `pjp hub init` と `pjp hub check` (spec §7.3。pjp-herdr-hub の `hub-init.sh` の写し)。
+//! `pjp hub init` と `pjp hub check` (spec §7.3。旧 herdr のハブを作っていた `hub-init.sh` を写したもの)。
 //!
 //! DIR (既定は `~/h`。Windows は `%USERPROFILE%\h`) を、herdr-app と hc の集約ハブにする。打ち直してよい (雛形との差だけを直す)。
 //!
 //! 1. 止まる (何も書かずに理由を出して終了コード 1):
 //!    - DIR が別の repo の中 (DIR が無ければ、最も近い既存の祖先で見る)・git のディレクトリの中
 //!    - DIR が remote を持つ repo (ハブではなく本物の repo)・ハブの linked worktree
-//!    - DIR がほかの skill のハブ (`git config pjp.hub.skill` が pjp-hc-hub でない。pjp-herdr-hub の `hub-init.sh` が作った
-//!      旧 herdr のハブには、この設定が無い)
+//!    - DIR がほかの skill のハブ (`git config pjp.hub.skill` が pjp-hc-hub でない。旧 herdr の `hub-init.sh` が作ったハブには、
+//!      この設定が無い。hc 版に移すと決めたら、この設定を付けて打ち直す)
 //!    - DIR がまだハブでなく (`git config pjp.devtracker.repo` が無い)、雛形の外のものか、雛形と中身の違う同じ名前の
 //!      ファイルがある (並べて出す。黙って上書きしない)
 //! 2. DIR が無ければ作り、git repo でなければ `git init -b main`
@@ -72,7 +72,7 @@ impl Survey {
         match self.skill.as_deref() {
             Some(SKILL) => None,
             None => Some(format!(
-                "{} は pjp-herdr-hub (旧 herdr) のハブ (git config {SKILL_KEY} が無い。hub-init.sh が作ったもの)",
+                "{} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)",
                 self.hub.display()
             )),
             Some(other) => Some(format!(
@@ -357,11 +357,10 @@ fn committed(git: &Git, hub: &Path, t: &Template) -> bool {
 /// 書く。
 fn write(git: &Git, s: &Survey) -> Result<u8> {
     if let Some(why) = s.foreign_hub() {
-        // 旧ハブを hc 版に移すときの手。旧ハブを作り直す道具 (dotfiles の setup の bootstrap-herdr-hub が打つ hub-init.sh) を
-        // 先に止めないと、次の setup が旧版の雛形に戻す
+        // 旧 herdr のハブを hc 版に移すときの手。黙って書き換えず、移すと決めたら明示の設定を付けて打ち直してもらう
         let hint = if s.skill.is_none() {
             format!(
-                "。hc 版に移すなら、旧ハブを作り直す道具 (dotfiles の bootstrap-herdr-hub の hub-init.sh) を止めてから git -C {} config {SKILL_KEY} {SKILL} を付けて打ち直す",
+                "。旧 herdr はやめた。hc 版のハブにするなら git -C {} config {SKILL_KEY} {SKILL} を付けて打ち直す",
                 s.hub.display()
             )
         } else {
@@ -519,7 +518,7 @@ mod tests {
         assert_eq!(survey_with(None, None).foreign_hub(), None);
         assert_eq!(survey_with(Some("~/h"), Some(SKILL)).foreign_hub(), None);
         let herdr = survey_with(Some("~/h"), None).foreign_hub().unwrap();
-        assert!(herdr.contains("pjp-herdr-hub"), "{herdr}");
+        assert!(herdr.contains("旧 herdr のハブ"), "{herdr}");
         let other = survey_with(Some("~/h"), Some("pjp-x-hub"))
             .foreign_hub()
             .unwrap();

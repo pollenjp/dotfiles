@@ -314,11 +314,6 @@ jobs:
             exit "${rc}"
           '
 
-      # herdr のキーバインドと [ui] (sidebar の幅と行・toast) を WSL (nix/files/herdr/config.toml) と Windows
-      # (win/herdr/config.toml) でそろえる。win/ は flake からは見えないので、上と同じく checkout の上で比べる。
-      - name: herdr のキーバインドと [ui] (WSL と Windows)
-        run: ./nix/scripts/check-herdr-keys.sh
-
       # Release 公開スクリプト (.github/scripts/bin-release-publish.sh・win-runner-publish.sh・release-notes.sh・release-publish.sh) の偽 gh テスト。
       # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
       - name: Release 公開スクリプトのテスト

@@ -8,5 +8,5 @@
   直すときは checkout の側を直して commit・push する (VM は捨てられるので、push しなければ残らない)
 - この `CLAUDE.md` は組み立てた写し。直すときは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か
   `nix/scripts/claude-cloud/CLAUDE.cloud.md` (この冒頭) を直す
-- 手元のマシンにだけあるもの (herdr・ghq・cc-pages・1Password の SSH agent・`~/.config/pjp/env`) は無い。
+- 手元のマシンにだけあるもの (hc・ghq・cc-pages・1Password の SSH agent・`~/.config/pjp/env`) は無い。
   Notion の token は環境の設定 (Network secret か環境変数) から来る

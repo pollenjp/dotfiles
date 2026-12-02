@@ -35,8 +35,8 @@
 #     short     ホストの要約の図の箱に出す短い名前 (下の shorts。無ければ label)
 #     runner    Windows の runner (win/runner/) が手順の gate で読む道具か (下の runnerTools)
 #     runnerRequires  Windows の runner の側だけの依存 (runner の道具の key → わけ)。この道具が on なのに、ここに並べた道具が off なら、runner は
-#               ホストの値を読むときに止める (終了コード 2)。Nix の requires (option の既定を決める) とは別に持つ: 同じ key でも OS で
-#               意味が違う道具があり (herdrHub は Windows では herdr-app のハブ、Linux では旧 herdr のハブ)、Linux の既定を変えないため
+#               ホストの値を読むときに止める (終了コード 2)。Nix の requires (option の既定を決める) とは別に持つ: Windows の runner だけが
+#               意味を持たせる道具があり (herdrHub は Windows の herdr-app のハブで、Linux では何もしない)、Linux の既定を変えないため
 #     runnerRequiresAny  Windows の runner の側だけの「いずれか 1 つ以上が on」の依存 ([ { tools = [ ... ]; why = "..."; } ])。この道具が on なのに、
 #               tools のすべてが off なら、runner はホストの値を読むときに止める (終了コード 2)。3 agent 横断 (Claude Code・Antigravity・Codex) 用
 #   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。privateRepos。下の runnerOnlyTools)
@@ -63,8 +63,8 @@ let
 
   # 前のグループ (ADR 057) と同じ道具にするために足す道具。書き方は nix/README.md の「設定グループ」の「前のグループから移す」
   removedGroups = {
-    personal = "前の personal と同じにするなら Claude Code・herdr・herdr-core・claude-skills・cc-pages・~/h・ntn・git の名前とメール (win/ を配るマシンは Windows の Claude Code・herdr・claude アカウント・Claude Desktop・ntn も)";
-    company = "前の company と同じにするなら Claude Code・herdr・herdr-core (win/ を配るマシンは Windows の Claude Code・herdr も) と、ホストで足していた道具";
+    personal = "前の personal と同じにするなら Claude Code・herdr-core・claude-skills・cc-pages・ntn・git の名前とメール (win/ を配るマシンは Windows の Claude Code・herdr・claude アカウント・Claude Desktop・ntn も)";
+    company = "前の company と同じにするなら Claude Code・herdr-core (win/ を配るマシンは Windows の Claude Code・herdr も) と、ホストで足していた道具";
     client = "前の client と同じにするなら、ホストで足していた道具だけ";
   };
 
@@ -131,7 +131,6 @@ let
     windowsClaudeAccounts = "Win の claude アカウント";
     windowsClaudeDesktop = "Win の Claude Desktop";
     devTracker = "Dev Tracker";
-    devTrackerInbox = "Dev Tracker の見回り";
     onePassword = "1Password";
     opReasonSshRelay = "SSH の中継";
     ntn = "ntn";
@@ -219,7 +218,7 @@ let
   # skill の依存 (dotfiles-private の ADR 124)。skill の名前 → OS ごとに要る道具の key の並び。要る道具のどれかが off のホストでは、その
   # skill を Claude Code の一覧に出さない (表に無い skill は、いつも出す)。Windows は runner の道具の key (ホストの値の [tools] と groups.json の
   # 既定で引く。runner の手順 claude-files が読む)、Linux は表 (tools) の道具の key (option の path で引く。home/modules/claude.nix が
-  # linuxSkillOn で読む)。同じ key でも OS で意味が違う道具 (herdrHub) があるので、OS ごとに書く。SKILL.md の frontmatter には書かない
+  # linuxSkillOn で読む)。Windows の runner だけが意味を持たせる道具 (herdrHub) があるので、OS ごとに書く。SKILL.md の frontmatter には書かない
   # (表を 1 つに保つ。Nix は YAML を読めない)。key が表にあることと、skill が nix/files/claude/skills/ にあることは tests/groups.nix が見る
   #
   # ハブと子の土台の skill (と、その hc の pack の入口 pjp-pack-hc) は、Windows では集約ハブ (herdrHub。herdr-app のハブ) のホスト、
@@ -305,7 +304,6 @@ let
     (tool "cleanup" "使わない store path・mise の版の掃除" [ "cleanup" "enable" ] { minimum = true; })
 
     (tool "claude" "Claude Code 一式" [ "claude" "enable" ] { })
-    (tool "herdr" "herdr" [ "herdr" "enable" ] { })
     # herdr-core の公式の配布物は Linux 版だけ (macOS は herdr-app が入れる)
     (tool "herdrCore" "herdr-core (hc)" [ "herdrCore" "enable" ] { env = [ "linux" ]; })
     # systemd の linger (setup の手順 linger が sudo loginctl enable-linger で有効にする)。herdr-core の server (user の service) を
@@ -352,8 +350,8 @@ let
     )
     (tool "ccPages" "cc-pages" [ "ccPages" "enable" ] { })
     # Windows の集約ハブ (herdr-app のハブ) は、mod pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント (Claude Code・Antigravity・
-    # Codex のいずれか 1 つ以上。土台の skill を配る手順も) が要る。runner の側だけの依存にする (Linux の herdr.hub.enable は旧 herdr のハブで、
-    # 要るものが違う。依存は home/modules/group.nix の assertion)
+    # Codex のいずれか 1 つ以上。土台の skill を配る手順も) が要る。runner の側だけの依存にする (読むのは Windows の runner だけで、Linux の
+    # setup と home-manager は herdr.hub.enable を読まない。前は Linux で旧 herdr のハブ ~/h を作っていたが、旧 herdr をやめて外した)
     (tool "herdrHub" "集約ハブ ~/h" [ "herdr" "hub" "enable" ] {
       runnerRequires = {
         windowsHerdr = "mod pjp-spaces と hc を入れる herdr-app";
@@ -388,10 +386,6 @@ let
       runnerRequires = {
         privateSkills = "Dev Tracker の skill と pjp ticket を持つ agent-skills-private";
       };
-    })
-    # 見回り役は systemd の user service (macOS には launchd の agent を置いていない)
-    (tool "devTrackerInbox" "Dev Tracker の見回り役" [ "devTracker" "inbox" "enable" ] {
-      env = [ "linux" ];
     })
     # WSL では Windows の 1Password を使い、git の署名の道具の場所を Windows のユーザー名で組み立てる
     (tool "onePassword" "1Password" [ "onePassword" "enable" ] { env = [ "windowsUser" ]; })

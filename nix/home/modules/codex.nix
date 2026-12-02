@@ -12,7 +12,7 @@
 #   - ~/.codex/skills/<name>/
 #       files/claude/skills/* のうち無効 skill・gatedSkills・pjp-targets 対象外を除いた公開 skill を
 #       codex 向けに展開して実体配置 (SKILL.md・references/**・pjp-env.txt)、
-#       および herdr (herdr.enable) / hc (herdrCore.enable) の skill。
+#       および hc (herdrCore.enable) の skill。
 #       ハブと子の土台の skill (groups.skills) は privateSkills が on のときは
 #       ~/.local/state/dotfiles/codex-base-skills.tsv 経由で bootstrap-codex-skills.sh が配置する。
 #   - ~/.codex/hooks/{codex-pretool-adapter,docs-guard,xref-guard,gist-guard,
@@ -168,10 +168,6 @@ lib.mkIf cfg.enable {
         }
       ) guardScripts
     ))
-
-    (lib.mkIf config.dotfiles.herdr.enable {
-      ".codex/skills/herdr".source = "${pkgs.herdr}/share/skills/herdr/herdr";
-    })
 
     (lib.mkIf config.dotfiles.herdrCore.enable {
       ".codex/skills/hc".source = hcSkill;

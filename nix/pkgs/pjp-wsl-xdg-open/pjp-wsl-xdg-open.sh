@@ -5,8 +5,8 @@
 #
 #   xdg-open <URL かファイルのパス>
 #
-# Linux の CLI が開くものを Windows へ渡すためのもの。Linux 版の herdr も、pane のリンクの Ctrl+クリックで xdg-open を
-# 呼ぶ (WSL かを見ない)。nix/pkgs/pjp-wsl-xdg-open/default.nix が writeShellApplication で包み (coreutils を PATH の先頭に
+# Linux の CLI が開くもの (呼ぶ側は WSL かを見ずに xdg-open を呼ぶ) を Windows へ渡すためのもの。
+# nix/pkgs/pjp-wsl-xdg-open/default.nix が writeShellApplication で包み (coreutils を PATH の先頭に
 # 置く)、home/modules/wsl-xdg-open.nix が dotfiles.wsl.enable のマシンの PATH に入れる。単体でも bash pjp-wsl-xdg-open.sh で
 # 動く (nix/tests/pjp-wsl-xdg-open.test.sh が偽の rundll32.exe でそうして流す)。
 #

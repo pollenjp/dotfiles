@@ -36,14 +36,11 @@ let
 
   cfgs = {
     all = configWith [ ];
-    # 集約ハブ (herdr.hub) と Dev Tracker (見回り役も) は claude-skills の clone を要る (group.nix・dev-tracker-inbox.nix の
-    # assertion) ので、一緒に外す
+    # Dev Tracker は claude-skills の clone を要る (group.nix の assertion) ので、一緒に外す
     noCargo = configWith [
       {
         dotfiles.claude.privateSkills.enable = false;
-        dotfiles.herdr.hub.enable = false;
         dotfiles.claude.devTracker.enable = false;
-        dotfiles.claude.devTracker.inbox.enable = false;
       }
     ];
     noShims = configWith [ { dotfiles.herdrCore.enable = false; } ];

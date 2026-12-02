@@ -130,6 +130,19 @@ dotfiles の ADR 109 で、設定グループは道具の集合 (`minimum`・`al
 - 縮んだ後は、この skill (`~/.claude/skills/`) も世代から外れていることがある。そのときは本体の
   `nix/files/claude/skills/pjp-dotfiles-local-flake-migrate/SKILL.md` を読んで進める
 
+## 旧 herdr の行を外した版へ移すとき
+
+旧 herdr (WSL の herdr の TUI と、そのハブ・子の仕組み) をやめた版で、雛形の `tmp` の例と `--initial` の `initial` の塊から
+`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable` の行を外した (雛形の版の印が変わる)。本体は、やめた switch
+(`dotfiles.herdr.enable`・`dotfiles.devTracker.inbox.enable`) を書いても評価を止めず、書いたホストに「はやめました」の警告を出す。
+
+- 手元の `tmp`・`initial` がこの 2 行を書いていれば、移すときに消す (雛形の側の削除なので、手で足した値として残さない)。
+  `devTracker.inbox.enable` を書いていれば、それも消す
+- `dotfiles.herdr.hub.enable` は Linux の setup と home-manager が読まない (Windows の runner はホストの値の `[tools] herdrHub` を読む) ので、
+  消しても入るものは変わらない。ただし `group.json` の `herdrHub` は option の値を写すので、minimum のホストで `true` の行を消すと
+  `false` になり、compare は違い (1) を出す (違うのはその 1 字だけ。それで正しい)。`dotfiles.herdr.enable`・`devTracker.inbox.enable` の
+  行は今の本体では何も入れないので、消しても compare は変わらない
+
 ## 衝突の解き方
 
 prepare は「片側が元の行の前後に足しただけ」の衝突 (コメントを外した行の直後に、雛形が新しい節を足した、など) を

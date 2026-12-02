@@ -152,7 +152,8 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
    - **ユーザーの決まり (2026-11-15):** 子は基本 `--no-chrome` で立て、Claude in Chrome を使わせる作業の子だけ `--chrome`
      (`pjp child new --chrome`)。新しい claude は起動直後に「Claude in Chrome extension detected」の選択画面で止まることがあり
      (Windows で見た)、選ぶとユーザーの設定になりうる
-   - `env -u HERDR_*` は、手元の WSL の core に漏れていた旧 herdr の env を子に渡さないため (子の道具と hook が旧 herdr を呼ばない)
+   - `env -u HERDR_*` は、旧 herdr の pane から立てた core に漏れた旧 herdr の env を子に渡さないため (旧 herdr はやめたが、前に
+     旧 herdr の pane から立てた core が動いている間の守り)
    - `-u CLAUDE_CONFIG_DIR` と token の env (`ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN`) も外す。hc の子は
      core の env で起き、core の env は core を立てたシェルの写しなので、claude-work の会話から core を立て直すと紛れ込む。外して
      おけば、既定の子はいつも `~/.claude` の /login で起きる (名前のアカウントの子は launcher が付け直す。下の「アカウント」)
@@ -200,7 +201,7 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
   (素の claude に黙って落とさない。`--dry-run` も同じわけで止まる)
   - `claude-<名前>` が子のマシンの core の PATH に無い: 子のマシンの dotfiles を新しくして用意するか、`--account default`。
     `~/.nix-profile/bin` (home-manager) か `~/.local/bin` (`claude-account add` の link) にあるのに PATH に無いときは、core の env が
-    足りない (launcher も claude を見つけられない) ので使わず、herdr の外の対話シェルで `hc server restart --fresh` を打ってもらう
+    足りない (launcher も claude を見つけられない) ので使わず、子のマシンの素の対話シェルで `hc server restart --fresh` を打ってもらう
     (下の「罠」の「子のマシンの PATH」と同じ)
   - 用意は、子のマシンに `claude-account` (dotfiles のアカウントのコマンド。PATH か `~/.nix-profile/bin`) があれば、
     `claude-account check <名前>` の答えで見る (dotfiles の claude-account と合わせた約束)。claude-account は値を出さず、
@@ -440,8 +441,8 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
 | herdr-app の無いマシンの space | label から herdr-app に作らせた space は、最後の端末を消すと herdr-app が消す。既に space に入った端末の label を付け替えても、別の space へは動かない | 子の端末を手で消して立て直さない (`pjp child restart` は前の端末を消すのを立てた後にする)。片付けは `pjp child cleanup` |
 | PowerShell の `~` | 引用符の無い `~/x` は Windows のホームに替わり、子のマシンのパスでなくなる (`pjp child` が断る) | `'~/x'` と引用符で囲む |
 | 長い依頼 | Windows のコマンドラインの上限 (約 32,767 字) を超える | 30,000 字で `pjp child new` が断る。分けて、後半を `pjp child send` で送る |
-| 子のマシンの PATH | core を素の login の env で立て直すと、mise の claude が PATH に無い | `pjp child new` は mise の置き場所も探す。それでも見つからなければ、herdr の外の対話シェルで `hc server restart --fresh` をユーザーに頼む |
-| HERDR_* の漏れ | herdr の pane から core を立て直すと、hc の子に旧 herdr の env が付く | `pjp child` は `env -u` で外して立てる (足し分のあるホストでは `pjp doctor` も漏れを出す)。core は herdr の外から立て直す |
+| 子のマシンの PATH | core を素の login の env で立て直すと、mise の claude が PATH に無い | `pjp child new` は mise の置き場所も探す。それでも見つからなければ、子のマシンの素の対話シェルで `hc server restart --fresh` をユーザーに頼む |
+| HERDR_* の漏れ | 前に旧 herdr の pane から立てた core が動いていると、hc の子に旧 herdr の env が付く | `pjp child` は `env -u` で外して立てる (足し分のあるホストでは `pjp doctor` も漏れを出す)。漏れた core は素の対話シェルから立て直す |
 | 状態を報告しない相手 | `hc send` の `started` が分からない。前面のプロセスが claude なら `pjp child send` は送り、「started: 不明」と出す (前面も claude でなければ送らない) | 届いたかは `pjp child read` で画面を見る |
 | 人の書きかけ | ハブの入力欄に書きかけがあると、子の報告は最後のキーから 60 秒待ってから貼られ、書きかけに混ざりうる | 子の報告は 1 行に保ち、中身は画面で読む |
 | 並行の PR の衝突 | 同じファイル (README の表・Cargo.lock など) を触る PR 同士がぶつかる。1 時間前に衝突なしと確かめても、その間に main に別の PR が入る | merge の直前に fetch し、`git merge-tree --write-tree --name-only <A> <B>` で組ごとに確かめ直す |

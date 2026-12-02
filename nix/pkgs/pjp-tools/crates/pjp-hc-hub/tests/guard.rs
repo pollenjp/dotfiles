@@ -1,5 +1,5 @@
 //! `pjp hub guard` の結合のテスト (偽のホームに本物の git でハブ・repo・worktree を作り、hook の入力の JSON を流す)。
-//! pjp-herdr-hub の test_hub_guard.py の場面を写し、hc 版で足したもの (ASCII だけの出力・BOM・Windows のパス) を足した。
+//! 旧 herdr の hub-guard.sh の試験 (test_hub_guard.py) の場面を写し、hc 版で足したもの (ASCII だけの出力・BOM・Windows のパス) を足した。
 
 mod common;
 

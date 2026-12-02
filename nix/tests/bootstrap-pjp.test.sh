@@ -34,7 +34,7 @@
 #     落ちた後の手順 (pjp --build) は打たない
 #   - --dry-run では、cargo・nix・shim を打たずに、打つコマンド (外す前の shim の cargo uninstall も) を「+ 」の行で出す (作る → 写す (.new) →
 #     前の shim を外す → 置く → 道具を作る の順)
-#   - setup の手順の並び (setup.sh --list) で、bootstrap-mise・bootstrap-claude-skills の後、bootstrap-herdr-hub の前に来る
+#   - setup の手順の並び (setup.sh --list) で、bootstrap-mise・bootstrap-claude-skills の後に来る
 #
 # 偽の cargo は「cwd|RUSTUP_TOOLCHAIN|引数」を、偽の nix は「nix|引数」を、偽の nix-env は「nix-env|引数」を、偽の pjp は
 # 「pjp|PJP_SKILLS_DIR|引数」を $HOME/calls に 1 行ずつ残す (install の --root・--target-dir の値は使い捨ての dir で毎回変わるので
@@ -573,17 +573,17 @@ else
   ng "--dry-run の順" "order=${order}"$'\n'"$(detail "${h}")"
 fi
 
-# 7. setup の手順の並び: bootstrap-mise・bootstrap-claude-skills の後、bootstrap-herdr-hub の前。使い捨ての checkout に setup.sh と
+# 7. setup の手順の並び: bootstrap-mise・bootstrap-claude-skills の後。使い捨ての checkout に setup.sh と
 # bootstrap を写し、登録簿を置いて --list で並べる
 o="${work}/order"
 mkdir -p "${o}/repo/nix/scripts" "${o}/repo/nix/hosts" "${o}/home"
 cp "${scripts}/setup.sh" "${scripts}/bootstrap-mise.sh" "${scripts}/bootstrap-claude-skills.sh" "${script}" \
-  "${scripts}/bootstrap-herdr-hub.sh" "${o}/repo/nix/scripts/"
+  "${o}/repo/nix/scripts/"
 printf '{ mkHome }:\n{\n  testhost = mkHome {\n    username = "test";\n  };\n}\n' >"${o}/repo/nix/hosts/default.nix"
 listed=$(env HOME="${o}/home" TMPDIR="${work}" "${BASH}" "${o}/repo/nix/scripts/setup.sh" --list 2>&1 </dev/null)
 ids=$(awk '$1 ~ /^bootstrap-/ { print $1 }' <<<"${listed}")
-if [[ ${ids} == $'bootstrap-mise\nbootstrap-claude-skills\nbootstrap-pjp\nbootstrap-herdr-hub' ]]; then
-  ok "setup の手順の並びで、bootstrap-mise・bootstrap-claude-skills の後、bootstrap-herdr-hub の前に来る"
+if [[ ${ids} == $'bootstrap-mise\nbootstrap-claude-skills\nbootstrap-pjp' ]]; then
+  ok "setup の手順の並びで、bootstrap-mise・bootstrap-claude-skills の後に来る"
 else
   ng "setup の手順の並び" "${listed}"
 fi

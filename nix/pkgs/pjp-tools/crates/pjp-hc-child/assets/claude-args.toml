@@ -2,8 +2,8 @@
 # 作り直される)。
 #
 # ユーザーが自分で claude を立てるときの c (claude-selector。dotfiles の nix/pkgs/claude-selector) で打ってすぐ Enter したときの
-# 既定の引数 (src/choice.rs の DEFAULT_MODEL・Permission::DEFAULT) から --effort を除いたもの。herdr・hc の子は Remote Control を
-# off で立てる (ユーザーの指示 2026-10-20。selector の既定も付けない)。
+# 既定の引数 (src/choice.rs の DEFAULT_MODEL・Permission::DEFAULT) から --effort を除いたもの。hc の子は Remote Control を
+# off で立てる (ユーザーの指示 2026-10-20。旧 herdr の子から続く決まり。selector の既定も付けない)。
 # --effort (子ごとに選ぶ)・--no-chrome か --chrome・--settings (pack の JSON)・--continue か --resume・依頼は、pjp child が足す。
 # selector の既定のモデル・権限が変わったら、ここも合わせる。
 args = ["--dangerously-skip-permissions", "--model", "claude-opus-5-5"]

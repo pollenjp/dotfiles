@@ -1,8 +1,8 @@
 //! 日時 (spec §6.6 の「時刻」)。
 //!
-//! 日本時間は固定の +09:00 (夏時間が無いので tz database を引かない。ticket.py の `LOCAL_TZ` と同じ)。
-//! 今の時刻は `PJP_NOW` があればその時刻 (突き合わせ用)。形は ticket.py の `parse_time` と同じく RFC 3339 の日時で、
-//! オフセットが無ければ UTC とみる。
+//! 日本時間は固定の +09:00 (夏時間が無いので tz database を引かない。Python 版の ticket.py (旧 herdr とともにやめた) の
+//! `LOCAL_TZ` に合わせた)。今の時刻は `PJP_NOW` があればその時刻 (突き合わせ用)。形は ticket.py の `parse_time` にならった
+//! RFC 3339 の日時で、オフセットが無ければ UTC とみる。
 
 use std::ffi::OsStr;
 use std::time::SystemTime;

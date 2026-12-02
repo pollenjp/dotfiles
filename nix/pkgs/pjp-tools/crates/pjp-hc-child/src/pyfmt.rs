@@ -1,4 +1,5 @@
-//! Python の文字の扱いの写し。pjp pack が SKILL.md を pack.py と同じに読むために使う (spec §6.7。Python 版が正解)。
+//! Python の文字の扱いの写し。pjp pack が SKILL.md を、移した元の pack.py (旧 herdr。消した) と同じに読むために使う
+//! (spec §6.7。食い違えば Python の振る舞いに合わせる)。
 
 /// Python の `str.splitlines()` の行の区切り (`\r\n` は 1 つの区切り)。
 fn is_line_break(c: char) -> bool {

@@ -11,8 +11,7 @@ description: >-
   (pjp child cleanup)、この会話の space の名前を付ける・済んだ印や答えを待つ印を付け外しする・確かめるとき (pjp mark)、
   herdr-app の space の行の 2 行目の印 (❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札。mod pjp-spaces) の意味を確かめるとき、
   子の --settings の pack の JSON を作る・pack の割り当てを確かめるとき (pjp pack) に使う。ユーザーが hc や herdr-app を
-  名指ししていなくても使う (ユーザーの常設の指示)。HERDR_ENV が 1 で HC_TERMINAL_ID の無い会話 (WSL の旧 herdr) は
-  pjp-herdr-other-repo を使う。別の repo を読むだけ (参照のために開く・grep する) なら要らない。
+  名指ししていなくても使う (ユーザーの常設の指示)。別の repo を読むだけ (参照のために開く・grep する) なら要らない。
 ---
 
 # 別の repo は hc と herdr-app で子に任せる
@@ -20,8 +19,8 @@ description: >-
 skill の一覧に `pjp-hc-child-private` があれば、この skill の後にそれも読む (Dev Tracker・Notion・解説動画の手)。
 
 **ユーザーの常設の指示 (2026-10-18):** 今の会話の repo とは別の repo をいじるときは、その作業のための worktree と
-画面 (旧 herdr の workspace、herdr-app の space) を作り、そこで別のエージェント (claude) を起動して任せる。hc 版では
-`pjp child new` が、子のマシンの worktree・herdr-app の space・子の端末をまとめて作る (claude-skills の spec:
+画面 (herdr-app の space) を作り、そこで別のエージェント (claude) を起動して任せる。`pjp child new` が、子のマシンの
+worktree・herdr-app の space・子の端末をまとめて作る (claude-skills の spec:
 `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7)。
 
 hc の skill (`hc --skill`) と herdr-app の skill (`herdr-app --skill`) は、herdr-app の画面を「頼まれたときだけ」変える
@@ -36,8 +35,8 @@ exe を置く)。`pjp ticket` などの private な道具は、private な claud
 
 ## 使えないとき
 
-- `HC_TERMINAL_ID` が無い (hc の端末の外): この手順は使えない。`HERDR_ENV` が 1 なら pjp-herdr-other-repo。どちらでも
-  なければ、別の repo を直す前にユーザーに伝えて進め方を聞く
+- `HC_TERMINAL_ID` が無い (hc の端末の外): この手順は使えない。別の repo を直す前にユーザーに伝えて進め方を聞く
+  (WSL の旧 herdr の手順 pjp-herdr-other-repo は、旧 herdr をやめたので無い)
 - `pjp` が無い: dotfiles が入れる (Linux は home-manager が、hc が入るホスト (`dotfiles.herdrCore.enable`) と claude-skills の道具を
   使うホストに入れる。Windows は runner の手順 pjp-tools が `%LOCALAPPDATA%\dotfiles\bin\` に置く)。入っていなければ、dotfiles を
   新しくするようユーザーに頼む (Linux は `~/dotfiles/setup --self-update --update`、Windows は `dotfiles --self-update apply`)。それも
@@ -53,8 +52,22 @@ exe を置く)。`pjp ticket` などの private な道具は、private な claud
 - Linux の会話が、明示的に頼まれて別の repo を直す: 今の会話で決めたことを写すだけ (数行の設定・説明の直し、参照先の
   追従) なら自分でやってよい。`git -C <別の repo の checkout> fetch origin` の後に
   `git -C <checkout> worktree add -b <prefix>/<名前> ~/.herdr/worktrees/<repo>/<名前> origin/<既定の branch>` で切り、
-  `git -C <worktree> branch --unset-upstream` で追跡先を外す。worktree のファイルを絶対パスで直して PR にする。決まり (push・
-  報告) は pjp-herdr-other-repo の「2b. 自分でやる」と同じ (skill の一覧に無ければ、ユーザーの CLAUDE.md の決まりどおり)。迷ったら任せる
+  `git -C <worktree> branch --unset-upstream` で追跡先を外す。worktree のファイルを絶対パスで直して PR にする。迷ったら任せる。
+  決まり:
+  - 先にその repo の決まりを読む: repo 直下の CLAUDE.md・AGENTS.md (無い repo もある) と README。今の会話には読み込まれていない
+  - ファイルは worktree の絶対パスで直す。git は `git -C <worktree>`、その repo で決まるもの (`gh`・その repo の script) は
+    `(cd <worktree> && …)` のように subshell で打つ (素の `cd` で移らない。Bash の cwd は呼び出しをまたいで残る)
+  - 方針の承認はユーザーの CLAUDE.md の決まりに従う。ユーザーの指示が直す中身と PR までを言っていれば、それを承認とみなす
+  - branch は `<prefix>/<名前>` (prefix は変更の種類で feat / fix / docs / chore)。public な repo では、PR を出した後に branch を
+    改名しない (その branch を head にする PR が閉じる)。今の会話の repo の名前・社内の事情・private な repo の PR の URL や
+    commit の SHA を、public な repo の branch・commit・PR に書かない
+  - public な repo では、ほかの repo の issue・PR・commit への参照 (`owner/repo#番号`・URL) を、PR の本文とコメントでは
+    backquote で囲み、PR のタイトルと commit の message には書かない (backquote で囲んでも参照先の timeline に跡が残る)
+  - push は `git -C <worktree> push -u origin HEAD`。報告では、反映は merge の後 (その repo の手順で pull・switch など。ユーザーの
+    checkout の pull はユーザーに任せる) と添える
+  - その repo の CLAUDE.md・README・skill・docs が merge の後にすることを決めていれば、worktree でできるものは merge の後・片付けの
+    前に自分でし、ユーザーが手元の checkout で打つもの (pull・`~/dotfiles/setup --update` など) は報告でユーザーに伝える
+  - チケットへの PR の結び方は、足し分 (`pjp-hc-child-private`。skill の一覧にあれば) の手
 
 ## 流れ
 
@@ -182,8 +195,8 @@ space を残して進む)。
 | `pjp.asked` | 答えが届いたハブの会話 | 外したときの問いの要旨 | ハブの雛形の hook `pjp mark hook prompt` (外すのは `pjp mark answered`・`asking` と、ターンの終わりの `pjp mark hook stop`) |
 | `pjp.video.<作り始めた日時>` | 解説動画を作る会話 (subagent が打つと会話の端末)。動画 1 本に 1 つ | JSON (名前・状態 `making`/`done`・作り始めた日時・済んだ日時) | `pjp mark video start`・`done` (外すのは `stop` と `watched`。`pjp child cleanup` は親へ移し、`restart` は引き継ぐ) |
 
-- 名前は space の名前 (ハブは `<主題>` (チケットがあれば `TKT-n <主題>`)、子は `<英字> <repo>: <一言>`)。旧 herdr の sidebar の
-  2 行目と同じ印は、herdr-app の mod pjp-spaces (dotfiles の `win/herdr-app/mods/pjp-spaces/`。Windows の runner の手順
+- 名前は space の名前 (ハブは `<主題>` (チケットがあれば `TKT-n <主題>`)、子は `<英字> <repo>: <一言>`)。会話の
+  印は、herdr-app の mod pjp-spaces (dotfiles の `win/herdr-app/mods/pjp-spaces/`。Windows の runner の手順
   herdr-app-pjp-spaces が配り、layout の sidebar の spaces と差し替える) が、会話 (`pjp.role` が hub か child の端末と、子のいる端末) の
   いる space の行の 2 行目に、頭に会話の端末の hc の address (`<hc from="…">` と同じ形。このマシンは `t53`、ほかのマシンは
   `<machine>/t10d`。印の有無を問わず出す)、その後ろに label と hc の親子から印を出す: `❓` ユーザーの答え・対応を待っている
@@ -210,15 +223,14 @@ space を残して進む)。
 
 子の `--settings` の JSON は `pjp child new --pack <pack>` が作る (中身は `pjp pack settings <pack>…` と同じ)。pack と
 skill の今の組は `pjp pack list`、割り当てと入口の目録の食い違いは `pjp pack check` (どちらも `~/.claude/skills` を見る)。
-`pjp pack` は旧 herdr の `pack.sh` (`pjp-herdr-other-repo` の `pack.py`) の移植で、出力は同じ。
+`pjp pack` は旧 herdr の `pack.sh` (`pack.py`。旧 herdr をやめたときに消した) の移植で、今は `pjp pack` だけが pack を組み立てる。
 <!-- @end -->
 
 ## 道具を直したら
 
 dotfiles の `nix/pkgs/pjp-tools` で `nix develop ../..#pjp-tools --command cargo test --workspace` (Windows は CI の workflow
-pjp-tools。`pjp child` の試験は hc・herdr-app・gh を偽物にして打つ形を見る)。`pjp pack` は pjp-herdr-other-repo の pack.py
-(`agent-skills-private` / 旧 `claude-skills`) の移植なので、pack.py を直したら `pjp pack` (`crates/pjp-hc-child/src/pack/`) にも同じ直しを入れる (pack.py との
-突き合わせの試験は `agent-skills-private` の側にあり、dotfiles には写していない)。
+pjp-tools。`pjp child` の試験は hc・herdr-app・gh を偽物にして打つ形を見る)。`pjp pack` (`crates/pjp-hc-child/src/pack/`) は
+旧 herdr の pack.py の移植で、pack.py は旧 herdr をやめたときに消した。今は `pjp pack` が正なので、直すのはこちらだけ。
 
 本物の hc で試すときは、ユーザーの core と herdr-app に触らない。`HC_TERMINAL_ID`・`HC_SCOPE`・`HC_TERMINAL_SOCKET` を外し、
 自分専用の `HC_SESSION` と一時の `HOME`・`XDG_*` (`XDG_RUNTIME_DIR` は socket のために短いパス) で `hc server start` した

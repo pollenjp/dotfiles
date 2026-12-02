@@ -1,5 +1,5 @@
 //! `pjp hub init` / `check` の結合のテスト (偽のホームの一時ディレクトリをハブにする。手元の ~/h には触らない)。
-//! pjp-herdr-hub の test_hub_init.py の場面を写し、hc 版で足したもの (pjp.hub.skill・旧 herdr のハブ・CRLF・check) を足した。
+//! 旧 herdr の hub-init.sh の試験 (test_hub_init.py) の場面を写し、hc 版で足したもの (pjp.hub.skill・旧 herdr のハブ・CRLF・check) を足した。
 
 mod common;
 
@@ -583,7 +583,7 @@ fn stops_on_a_different_claude_md_before_it_is_a_hub() {
 
 #[test]
 fn stops_on_a_herdr_hub() {
-    // pjp-herdr-hub の hub-init.sh が作った旧 herdr のハブ (pjp.hub.skill が無い) を、hc 版の雛形で書き換えない
+    // 旧 herdr の hub-init.sh が作ったハブ (pjp.hub.skill が無い) を、hc 版の雛形で黙って書き換えない
     let t = T::new("herdr-hub");
     t.sb.init_repo(&t.hub, true, None);
     t.git(&t.hub, &["config", "pjp.devtracker.repo", "~/h"]);
@@ -591,11 +591,16 @@ fn stops_on_a_herdr_hub() {
     t.assert_stopped(
         &out,
         &[
-            "pjp-herdr-hub",
-            "bootstrap-herdr-hub",
+            "旧 herdr のハブ (hub-init.sh が作ったもの。",
             "git -C",
-            "pjp.hub.skill pjp-hc-hub",
+            "pjp.hub.skill pjp-hc-hub を付けて打ち直す",
         ],
+    );
+    // やめた旧 herdr の skill と setup の手順を、今あるものとして言わない
+    let err = stderr(&out);
+    assert!(
+        !err.contains("pjp-herdr-hub") && !err.contains("bootstrap-herdr-hub"),
+        "{err}"
     );
     assert_eq!(
         std::fs::read_to_string(t.hub.join("CLAUDE.md")).unwrap(),
@@ -604,7 +609,7 @@ fn stops_on_a_herdr_hub() {
     let check = t.run(&["check"], None);
     assert_eq!(check.status.code(), Some(1));
     assert!(
-        stdout(&check).contains("pjp-herdr-hub"),
+        stdout(&check).contains("旧 herdr のハブ"),
         "{}",
         stdout(&check)
     );

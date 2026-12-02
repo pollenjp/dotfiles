@@ -21,8 +21,8 @@
 #   - WSL: Windows 側の op-ssh-sign-wsl.exe (1Password はホスト側 Windows にいる)
 #   - それ以外: home-manager の既定 (openssh の ssh-keygen)。SSH_AUTH_SOCK のエージェントで
 #     署名するので、手元では 1Password、ssh 先では転送されてきたエージェントの鍵で署名する。
-#     1Password の op-ssh-sign は SSH_TTY を見て手元の 1Password を選ぶので、herdr の固定名
-#     (~/.ssh/agent.sock、ADR 008) に従わない。パスも NixOS だと system 側の固有の場所になる
+#     1Password の op-ssh-sign は SSH_TTY を見て手元の 1Password を選ぶので、SSH_AUTH_SOCK
+#     に従わない。パスも NixOS だと system 側の固有の場所になる
 #
 # NOTE: home-manager 26.11 で programs.git のオプションが改名された。
 #       userName / userEmail / aliases / extraConfig は programs.git.settings

@@ -16,7 +16,7 @@
 #       disabledSkills は pjp-t3-hub のみになる
 #     - 公開 skill (pjp-nix-flake・pjp-d3js) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、
 #       pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
-#     - herdr.enable / herdrCore.enable に応じて ~/.codex/skills/{herdr,hc} が張られる
+#     - herdrCore.enable に応じて ~/.codex/skills/hc が張られる (旧 herdr の skill ~/.codex/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)
 #     - claude・agy・codex の 3 つを同時に有効にしても claude-iac-guard.json 等が衝突せず評価できる
 {
@@ -60,7 +60,6 @@ let
         dotfiles.agy.enable = false;
         dotfiles.privateSkills.enable = true;
         dotfiles.devTracker.enable = true;
-        dotfiles.herdr.enable = true;
         dotfiles.herdrCore.enable = isLinux;
       }
     ];
@@ -157,11 +156,11 @@ let
         && !(hasFile codexOnly ".codex/skills/README.md");
     }
     {
-      name = "herdr.enable と herdrCore.enable に応じて herdr / hc の skill が張られる";
+      name = "herdrCore.enable に応じて hc の skill が張られ、旧 herdr の skill はどの組でも張らない";
       ok =
         !(hasFile codexOnly ".codex/skills/herdr")
         && !(hasFile codexOnly ".codex/skills/hc")
-        && hasFile codexDevTracker ".codex/skills/herdr"
+        && !(hasFile codexDevTracker ".codex/skills/herdr")
         && (!isLinux || hasFile codexDevTracker ".codex/skills/hc");
     }
     {

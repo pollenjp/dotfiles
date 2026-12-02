@@ -8,7 +8,7 @@
   initial = dotfiles.lib.mkHome {
     username = "pollenjp";
     system = "x86_64-linux";
-    # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr・
+    # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr-core・
     # Windows の Claude Code と herdr など) を足す
     group = "minimum";
     wsl = {
@@ -28,8 +28,6 @@
     privateSkills.enable = true;
     modules = [
       {
-        dotfiles.herdr.enable = true;
-        dotfiles.herdr.hub.enable = true;
         dotfiles.herdrCore.enable = true;
         dotfiles.ccPages.enable = true;
         dotfiles.ntn.enable = true;

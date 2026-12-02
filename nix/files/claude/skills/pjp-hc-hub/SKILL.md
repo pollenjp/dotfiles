@@ -22,8 +22,9 @@ skill の一覧に `pjp-hc-hub-private` (private な `agent-skills-private` / �
 Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
 している (remote は無い。push しない)。ハブの会話は、質問なら repo を読んで答え (答えは panel の Q&A に書く。下の「ユーザーの問い
 への答え」)、repo の中を変えるなら直す repo ごとに子 (`pjp child new`。親と同じ CLI が既定、`--cli claude|agy|codex` で指定可) を立てて任せる。
-旧 herdr のハブ (WSL の `~/h`。`HC_TERMINAL_ID` の無い会話) は `pjp-herdr-hub` の決まり。T3 Code の中の会話 (同じハブ。T3 の
-worktree のスレッドの `~/.t3/worktrees/h/…`) は `pjp-t3-hub` の決まりで、このファイルを T3 の違いの分だけ読み替えて使う。
+T3 Code の中の会話 (同じハブ。T3 の worktree のスレッドの `~/.t3/worktrees/h/…`) は `pjp-t3-hub` の決まりで、このファイルを
+T3 の違いの分だけ読み替えて使う。旧 herdr のハブ (WSL の `~/h`。前に hub-init.sh で作ったもの) は、旧 herdr をやめたので使わない
+(`pjp hub hello` が旧ハブと出し、hc 版のハブへの移し方を添える)。
 
 **ユーザーの指示 (2026-10-20、2026-11-08 に改めた):** ハブの中にファイルを散らかさない。コードの変更があれば必ず子を立てる。
 
@@ -194,7 +195,9 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 ## 7. ハブを作る・新しくする
 
 Windows のハブ `%USERPROFILE%\h` は、dotfiles の Windows の runner (手順 hc-hub) が公開の `pjp hub init` で作る (初回も更新も)。
-WSL の旧ハブ (`~/h`) は `~/dotfiles/setup` が旧 herdr のハブの道具で作る (`pjp hub init` は旧 herdr のハブを書き換えずに止まる)。
+Linux のハブは、ハブにするマシンで `pjp hub init` を打って作る (setup は作らない)。前に旧 herdr のハブとして作った WSL の `~/h`
+(`git config pjp.hub.skill` が無い) は、`pjp hub init` が書き換えずに止まる。hc 版のハブにするなら
+`git -C ~/h config pjp.hub.skill pjp-hc-hub` を付けてから `pjp hub init --dir ~/h` を打つ (決まりのファイルを hc 版の雛形に揃える)。
 
 ```text
 pjp hub check                                       書かずに雛形との差を見る (差があれば終了コード 1)
@@ -216,12 +219,10 @@ pjp hub init --dir '<一時ディレクトリ>'               雛形を試す
 - 公開の雛形の `settings.json` は hook の登録 (Write / Edit の前の `pjp hub guard`、答えが届いたときの `pjp mark hook prompt`、
   ターンの終わりの `pjp mark hook stop`。8.) だけを持つ。private な足し分の skill `pjp-hc-hub-private` が雛形の重ね
   (`assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を持っていれば、`pjp hub init`・`check`・`hello` が
-  その skillOverrides を重ねる (ハブでよく使う pack の skill を説明つきに戻す。中身と、旧 herdr のハブの雛形との食い違いの確かめは
-  claude-skills の側)。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
+  その skillOverrides を重ねる (ハブでよく使う pack の skill を説明つきに戻す。中身の確かめは claude-skills の側)。重ねのファイルが
+  壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
 - ハブで `/skills` の画面を開いて Esc で閉じると、その場の値が `.claude/settings.local.json` に書かれ、雛形の on より強くなる。
   pack の skill の説明がハブで消えたら、まずそこを見る
-- herdr-app の New worktree で付ける branch 名は、旧ハブの `worktree/<名前>` の形にしない (旧ハブの見回りと読み分けるため。
-  `pjp hub hello` が !! で出す)
 
 ### 子を立てるマシンを足す (hc の machine)
 

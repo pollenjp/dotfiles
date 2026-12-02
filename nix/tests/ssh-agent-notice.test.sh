@@ -7,9 +7,9 @@
 #
 # flake の checks (ssh-agent-notice-test) が Nix のサンドボックスで流す。使うのは bash・jq・git・coreutils と
 # stdenv の awk だけ。HOME・XDG_STATE_HOME は使い捨ての dir に向け、git の設定は GIT_CONFIG_GLOBAL と
-# GIT_CONFIG_COUNT で場面ごとに渡す。herdr と hc は呼ばれた引数を書き留める偽物で代える。時刻は TZ=UTC0 で比べる。
-# 手元 (Claude の会話の中・WSL) で流しても同じになるよう、始めに GIT_CONFIG_*・HERDR_*・HC_*・SSH_AUTH_SOCK・WSL_DISTRO_NAME
-# を外す。
+# GIT_CONFIG_COUNT で場面ごとに渡す。hc は呼ばれた引数を書き留める偽物で代え、herdr にも呼ばれないことを見る偽物を置く。
+# 時刻は TZ=UTC0 で比べる。手元 (Claude の会話の中・WSL) で流しても同じになるよう、始めに GIT_CONFIG_*・HERDR_*・HC_*・
+# SSH_AUTH_SOCK・WSL_DISTRO_NAME を外す。
 #
 # ## 確かめること
 #
@@ -25,29 +25,25 @@
 #   - 一覧に足した道具 (claude-ssh-agent-notice.json の extraCommands) は、1 語目を頭の語に、残りを引数に順に (間に
 #     別の語があってよい) glob で当てる。JSON が壊れていても組み込みの一覧は効く
 #   - 知らせる文は「🔑 … (<種類>): <頭> — 承認の画面は <接続>」の 1 行の JSON だけで、頭は包むコマンドを外して 80 文字で切る
-#   - 承認の画面の接続は、pjp-agent-link の記録の時刻と値・記録が無ければファイルの時刻・より新しい接続・手元の agent・
+#   - 承認の画面の接続は、転送された接続 (sshd の口) のファイルの時刻・同じ dir のより新しい接続の時刻・手元の agent・
 #     先が無い・SSH_AUTH_SOCK が空 (分からない)・WSL で空 (Windows の 1Password) の形で出す。コマンドの頭の
 #     SSH_AUTH_SOCK= (~ と $HOME は置き換える) が env より勝つ
-#   - herdr の pane で当たれば、herdr の通知 (どこから・頭・接続の 3 行、--sound request) も出す。どこからは
-#     workspace の名前・pane の ID・agent の名前 (無ければ pane まで)。同じ pane からは 10 分に 1 回で、別の pane は
-#     間を置かない
-#   - herdr が落ちる・返事をしない (2 秒で切る。timeout の無いマシンでも) ときも会話の 1 行は出して exit 0。その回の
-#     残りと続く 60 秒は herdr を呼ばず、落ちた通知は間引きに数えない
-#   - herdr の外と、当たらないコマンドでは herdr を呼ばない
+#   - hc の端末でも、打つ前は hc を呼ばず、会話の 1 行だけ出す
 #
 #   断られたあと (PostToolUse・PostToolUseFailure):
 #   - Bash の出力 (OpenSSH の行の終わりの \r を外して見る) に、agent の断り (ssh・git の署名)・agent との通信が
 #     切れた・agent に届かない (git の署名・口の先が無いときの鍵の認証の失敗) があれば、理由ごとの指示 (打ち直さない・
-#     何をとどこからを書く・3 つの選択肢・herdr の子の決まり) を additionalContext で足し、会話の 1 行と herdr の通知
-#     (理由ごとの title。間引かない) も出す。hookEventName は入力の event に合わせる
+#     何をとどこからを書く・3 つの選択肢・hc の子の決まり) を additionalContext で足し、会話の 1 行 (理由ごとの title) も
+#     出す。hookEventName は入力の event に合わせる
 #   - 1 つ目の選択肢は、断られたら承認、通信が切れた・届かないなら agent の口の種類 (転送された接続・手元の agent・
 #     WSL の Windows の 1Password・空) ごとの直し方
-#   - 子の印 (token parent・token kin の 🌱・名前の先頭の 🌱) のある workspace では子の決まりを言い切り、親だけの印
-#     (kin の 🌳) や印の無い workspace では条件つきで書く。subagent の中では問いを出させず報告に書かせる
-#   - hc の端末 (HC_TERMINAL_ID がある) では、HERDR_ENV が漏れていても herdr を呼ばない (打つ前の通知も、断られたあとも)。
-#     断られたあとは hc get <端末> --json を 1 回だけ打ち、どこからを「hc の端末 <address>「<名前>」」にする。親の端末がいるか
-#     label pjp.role=child なら hc の子の決まりを言い切り、どちらも無ければ条件つきで書く。hc が落ちる・無い・返事をしない
-#     (2 秒で切る) ときは、どこからを env の address だけにして条件つきで書く (exit 0)
+#   - hc の端末でない会話では、どこからを「hc の外の会話」にし、子の決まりを条件つきで書く
+#   - hc の端末 (HC_TERMINAL_ID がある) では、hc get <端末> --json を 1 回だけ打ち、どこからを「hc の端末 <address>「<名前>」」に
+#     する。親の端末がいるか label pjp.role=child なら hc の子の決まりを言い切り、どちらも無ければ条件つきで書く。hc が落ちる・
+#     無い・返事をしない (2 秒で切る。timeout の無いマシンでも) ときは、どこからを env の address だけにして条件つきで書く (exit 0)
+#   - subagent の中では問いを出させず報告に書かせ、どこからに subagent を添える (hc の端末なら端末の後ろに)
+#   - 旧 herdr の pane の env (HERDR_ENV・HERDR_WORKSPACE_ID・HERDR_PANE_ID) が漏れていても、打つ前も断られたあとも herdr を
+#     呼ばず、hc の端末でない会話と同じ文を出す (herdr を呼ぶ道が無いことの見張り)
 #   - 失敗した Bash は行の終わりが文言のとき、成功した Bash はさらに ssh・git の出す行の頭のときだけ当て、diff・cat・
 #     grep の結果や行の途中の文言、行をまたいだ Permission denied と publickey では黙る。口が生きている・空のときの
 #     鍵の認証の失敗・断りの無い失敗・Bash 以外でも黙る
@@ -278,32 +274,24 @@ expect_notice "WSL で SSH_AUTH_SOCK が空なら、Windows の 1Password が出
 
 # --- 承認の画面の接続
 agent="${HOME}/.ssh/agent"
-conn="${HOME}/.local/state/pjp-agent-link/conn"
-mkdir -p "${agent}" "${conn}" "${HOME}/.1password"
+mkdir -p "${agent}" "${HOME}/.1password"
 # 10/22 08:59 と 11:54 (UTC)
 t0859=1792659540
 t1154=1792670040
-record() {
-  printf 'sock=%s\nclient=%s\nopened=%s000000000\n' "${agent}/$1" "$2" "$3" >"${conn}/$1"
-}
+# sshd の口 (s.*.sshd.*) を作り、接続が入った時刻としてファイルの時刻を置く
 : >"${agent}/s.k.sshd.A"
-record s.k.sshd.A alice@example-host "${t0859}"
+touch -d "@${t0859}" "${agent}/s.k.sshd.A"
 ln -s "${agent}/s.k.sshd.A" "${HOME}/.ssh/agent.a.sock"
-expect_notice "記録のある接続は、記録の時刻と値で出す" \
-  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る" \
+expect_notice "転送された接続は、sshd の口のファイルの時刻で出す" \
+  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に入った接続の端末に出る" \
   'ssh h' "${work}" "SSH_AUTH_SOCK=${HOME}/.ssh/agent.a.sock"
 
-mkdir -p "${HOME}/b/agent"
-: >"${HOME}/b/agent/s.k.sshd.B"
-touch -d "@${t0859}" "${HOME}/b/agent/s.k.sshd.B"
-expect_notice "記録の無い接続は、ファイルの時刻で出す" \
-  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に入った接続の端末に出る" \
-  'ssh h' "${work}" "SSH_AUTH_SOCK=${HOME}/b/agent/s.k.sshd.B"
-
 : >"${agent}/s.k.sshd.C"
-record s.k.sshd.C alice@example-host "${t1154}"
-expect_notice "より新しい接続があれば添える" \
-  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る (より新しい接続: 10/22 11:54 alice@example-host)" \
+touch -d "@${t1154}" "${agent}/s.k.sshd.C"
+# より新しい接続のある口の接続の文 (断られたあとの場面でも使う)
+fwd_conn='承認の画面は 10/22 08:59 に入った接続の端末に出る (より新しい接続: 10/22 11:54)'
+expect_notice "同じ dir により新しい接続があれば、その時刻を添える" \
+  "${title} (ssh の接続): ssh h — ${fwd_conn}" \
   'ssh h' "${work}" "SSH_AUTH_SOCK=${HOME}/.ssh/agent.a.sock"
 
 : >"${HOME}/.1password/agent.sock"
@@ -320,173 +308,12 @@ expect_notice "コマンドの頭の SSH_AUTH_SOCK= が env より勝つ" \
   "${title} (ssh の接続): ssh h — 承認の画面はこのマシンの agent (~/.1password/agent.sock) が出す" \
   "SSH_AUTH_SOCK=${HOME}/.1password/agent.sock ssh h" "${work}" "SSH_AUTH_SOCK=${HOME}/.ssh/agent.dead.sock"
 expect_notice "コマンドの頭の SSH_AUTH_SOCK= の ~ を置き換える" \
-  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る (より新しい接続: 10/22 11:54 alice@example-host)" \
+  "${title} (ssh の接続): ssh h — ${fwd_conn}" \
   'SSH_AUTH_SOCK=~/.ssh/agent.a.sock ssh h'
 # shellcheck disable=SC2016 # hook に渡すコマンドの文字 ($HOME は hook が置き換える)
 expect_notice "コマンドの頭の SSH_AUTH_SOCK= の \$HOME を置き換える" \
-  "${title} (ssh の接続): ssh h — 承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る (より新しい接続: 10/22 11:54 alice@example-host)" \
+  "${title} (ssh の接続): ssh h — ${fwd_conn}" \
   'SSH_AUTH_SOCK=$HOME/.ssh/agent.a.sock ssh h'
-
-# --- herdr の通知
-# 偽の herdr: 呼ばれた引数を JSON の配列で log に足し、workspace get・agent get には決まった値を返す。
-# FAKE_HERDR_RC で終了コード、FAKE_LABEL で workspace の名前、FAKE_PARENT・FAKE_KIN で workspace の token parent・kin
-# (空なら置かない)、FAKE_AGENT で agent の名前 (null なら名前なし)、FAKE_HERDR_SLEEP で返事をするまでの秒を変える
-fakebin="${work}/bin"
-hlog="${work}/herdr.log"
-mkdir -p "${fakebin}"
-cat >"${fakebin}/herdr" <<EOF
-#!${BASH}
-jq -cn '\$ARGS.positional' --args -- "\$@" >>"${hlog}"
-[[ -z \${FAKE_HERDR_SLEEP:-} ]] || sleep "\${FAKE_HERDR_SLEEP}"
-case "\$1 \$2" in
-  "workspace get")
-    jq -cn --arg l "\${FAKE_LABEL:-🌱 dotfiles: x}" --arg p "\${FAKE_PARENT:-}" --arg k "\${FAKE_KIN:-}" \
-      '{result: {workspace: {label: \$l, tokens: ({parent: \$p, kin: \$k} | with_entries(select(.value != "")))}}}'
-    ;;
-  "agent get") jq -cn --arg n "\${FAKE_AGENT:-dot-x}" '{result: {agent: {name: (if \$n == "null" then null else \$n end)}}}' ;;
-  *) echo '{"result":{"shown":true}}' ;;
-esac
-exit "\${FAKE_HERDR_RC:-0}"
-EOF
-chmod +x "${fakebin}/herdr"
-: >"${hlog}"
-# in_herdr <pane> [NAME=VALUE…]: herdr の pane の env (と偽の herdr を先にした PATH) を並べる
-in_herdr() {
-  local pane=$1
-  shift
-  printf '%s\n' HERDR_ENV=1 "HERDR_PANE_ID=${pane}" HERDR_WORKSPACE_ID=w9 HERDR_SESSION=s2 "PATH=${fakebin}:${PATH}" "$@"
-}
-notified() {
-  jq -s '[.[] | select(.[0] == "notification")] | length' "${hlog}"
-}
-calls() {
-  jq -s 'length' "${hlog}"
-}
-# age_stamps: 印 (通知の間引き・herdr が落ちたこと) を 601 秒前にする
-age_stamps() {
-  local f
-  for f in "${XDG_STATE_HOME}"/pjp-ssh-agent-notice/*; do
-    [[ -e ${f} ]] && touch -d "@$(($(date +%s) - 601))" "${f}"
-  done
-  return 0
-}
-# ms_since <date +%s%N の値>: そこからの ms
-ms_since() {
-  echo $((($(date +%s%N) - $1) / 1000000))
-}
-mapfile -t hp1 < <(in_herdr w9:p1)
-pre 'timeout 5 ssh h true' "${work}" "${hp1[@]}"
-want_body="workspace「🌱 dotfiles: x」・pane w9:p1・agent dot-x"$'\n'"ssh h true"$'\n'"${none_conn}"
-if noticed && [[ $(notified) == 1 ]] \
-  && [[ $(jq -sc '[.[] | select(.[0] == "notification")][0]' "${hlog}") == "$(jq -cn --arg b "${want_body}" '["notification", "show", "🔑 1Password の承認が出るかも", "--body", $b, "--sound", "request"]')" ]]; then
-  ok "当たれば herdr に「どこから・頭・接続」の通知を音つきで出す"
-else
-  ng "当たれば herdr に「どこから・頭・接続」の通知を音つきで出す" "$(detail) log=$(cat "${hlog}")"
-fi
-
-pre 'ssh h true' "${work}" "${hp1[@]}"
-if noticed && [[ $(notified) == 1 ]]; then
-  ok "同じ pane から 10 分の間は、通知を出さず会話の 1 行だけ出す"
-else
-  ng "同じ pane から 10 分の間は、通知を出さず会話の 1 行だけ出す" "$(detail) log=$(cat "${hlog}")"
-fi
-
-age_stamps
-pre 'ssh h true' "${work}" "${hp1[@]}"
-if noticed && [[ $(notified) == 2 ]]; then
-  ok "前の通知から 10 分を過ぎれば、また出す"
-else
-  ng "前の通知から 10 分を過ぎれば、また出す" "$(detail) log=$(cat "${hlog}")"
-fi
-
-mapfile -t hp2 < <(in_herdr w9:p2)
-pre 'ssh h true' "${work}" "${hp2[@]}"
-if noticed && [[ $(notified) == 3 ]]; then
-  ok "別の pane からは、間を置かずに出す"
-else
-  ng "別の pane からは、間を置かずに出す" "$(detail) log=$(cat "${hlog}")"
-fi
-
-mapfile -t hp3 < <(in_herdr w9:p3 FAKE_AGENT=null)
-pre 'ssh h true' "${work}" "${hp3[@]}"
-if [[ $(jq -sr '[.[] | select(.[0] == "notification")][-1][4]' "${hlog}") == "workspace「🌱 dotfiles: x」・pane w9:p3"$'\n'* ]]; then
-  ok "agent に名前が無ければ、どこからは pane の ID まで"
-else
-  ng "agent に名前が無ければ、どこからは pane の ID まで" "log=$(cat "${hlog}")"
-fi
-
-n0=$(calls)
-pre 'ssh h true' "${work}" "PATH=${fakebin}:${PATH}"
-if noticed && [[ $(calls) == "${n0}" ]]; then
-  ok "herdr の外 (HERDR_ENV が無い) では herdr を呼ばず、会話の 1 行だけ出す"
-else
-  ng "herdr の外 (HERDR_ENV が無い) では herdr を呼ばず、会話の 1 行だけ出す" "$(detail) log=$(cat "${hlog}")"
-fi
-
-n0=$(calls)
-pre 'ls -la' "${work}" "${hp2[@]}"
-s1=$(silent && echo yes)
-pre 'git status' "${work}" "${hp2[@]}"
-if [[ ${s1} == yes ]] && silent && [[ $(calls) == "${n0}" ]]; then
-  ok "当たらないコマンドでは herdr を呼ばない"
-else
-  ng "当たらないコマンドでは herdr を呼ばない" "s1=${s1} $(detail) log=$(cat "${hlog}")"
-fi
-
-mapfile -t hp4 < <(in_herdr w9:p4 FAKE_HERDR_RC=1)
-n0=$(calls)
-pre 'ssh h true' "${work}" "${hp4[@]}"
-s1=$(noticed && echo yes)
-n1=$(calls)
-mapfile -t hp4 < <(in_herdr w9:p4)
-pre 'ssh h true' "${work}" "${hp4[@]}"
-if [[ ${s1} == yes && ${n1} == $((n0 + 1)) ]] && noticed && [[ $(calls) == "${n1}" ]]; then
-  ok "herdr が落ちても会話の 1 行は出て exit 0。その回の残りと、続く 60 秒は herdr を呼ばない"
-else
-  ng "herdr が落ちても会話の 1 行は出て exit 0。その回の残りと、続く 60 秒は herdr を呼ばない" "s1=${s1} n0=${n0} n1=${n1} $(detail) log=$(cat "${hlog}")"
-fi
-age_stamps
-n0=$(notified)
-pre 'ssh h true' "${work}" "${hp4[@]}"
-if noticed && [[ $(notified) == $((n0 + 1)) ]]; then
-  ok "60 秒を過ぎれば herdr をまた呼ぶ (落ちた通知は間引きに数えない)"
-else
-  ng "60 秒を過ぎれば herdr をまた呼ぶ (落ちた通知は間引きに数えない)" "n0=${n0} $(detail) log=$(cat "${hlog}")"
-fi
-
-mapfile -t hp7 < <(in_herdr w9:p7 FAKE_HERDR_SLEEP=5)
-t0=$(date +%s%N)
-pre 'ssh h true' "${work}" "${hp7[@]}"
-e1=$(ms_since "${t0}")
-s1=$(noticed && echo yes)
-n1=$(calls)
-t0=$(date +%s%N)
-pre 'ssh h true' "${work}" "${hp7[@]}"
-e2=$(ms_since "${t0}")
-if [[ ${s1} == yes ]] && ((e1 < 4000 && e2 < 2000)) && noticed && [[ $(calls) == "${n1}" ]]; then
-  ok "返事をしない herdr は 2 秒で切り、続く 60 秒は呼ばない"
-else
-  ng "返事をしない herdr は 2 秒で切り、続く 60 秒は呼ばない" "e1=${e1}ms e2=${e2}ms s1=${s1} $(detail)"
-fi
-
-# timeout の無いマシン (macOS) を、timeout を置かない PATH で作る
-farm="${work}/farm"
-mkdir -p "${farm}"
-for c in bash env jq git awk gawk mawk cat date stat readlink touch mkdir rm mktemp sleep grep; do
-  p=$(command -v "${c}") && ln -sf "${p}" "${farm}/${c}"
-done
-ln -sf "${fakebin}/herdr" "${farm}/herdr"
-age_stamps
-mapfile -t hp8 < <(in_herdr w9:p8 FAKE_HERDR_SLEEP=5 "PATH=${farm}")
-t0=$(date +%s%N)
-pre 'ssh h true' "${work}" "${hp8[@]}"
-e1=$(ms_since "${t0}")
-if [[ ! -e ${farm}/timeout ]] && noticed && ((e1 < 4000)); then
-  ok "timeout の無いマシンでも、返事をしない herdr を 2 秒で切る"
-else
-  ng "timeout の無いマシンでも、返事をしない herdr を 2 秒で切る" "e1=${e1}ms $(detail)"
-fi
-age_stamps
 
 echo "== ssh-agent-notice.sh: 断られたあと (PostToolUse・PostToolUseFailure)"
 
@@ -510,13 +337,11 @@ first_reconnect='手元の PC からこのマシンへ接続し直す (agent の
 first_local='1Password を起動してロックを解除するので、打ち直す'
 first_windows='Windows の 1Password を起動してロックを解除するので、打ち直す'
 first_none='agent を使えるようにする (SSH_AUTH_SOCK を設定する) ので、打ち直す'
-child_default='herdr や hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
-child_sprout='この pane は herdr の指揮役の子 (workspace に子の印 🌱 か、親を示す ↑ がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
+child_default='hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
 child_hc='この端末は hc の指揮役の子 (hc の親の端末がいるか、label pjp.role=child がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
-outside='herdr の外の会話'
-# 接続の文 (fwd_sock は「承認の画面の接続」の節で作った、記録のある転送された agent と、より新しい接続のある口)
+outside='hc の外の会話'
+# 接続の文 (fwd_sock と fwd_conn は「承認の画面の接続」の節で作った、より新しい接続のある転送された agent の口とその文)
 fwd_sock="${HOME}/.ssh/agent.a.sock"
-fwd_conn='承認の画面は 10/22 08:59 に alice@example-host から入った接続の端末に出る (より新しい接続: 10/22 11:54 alice@example-host)'
 local_sock="${HOME}/.1password/agent.sock"
 local_conn='承認の画面はこのマシンの agent (~/.1password/agent.sock) が出す'
 dead_conn='承認の画面は出ない (agent の口 ~/.ssh/agent.dead.sock の先が無い)'
@@ -645,49 +470,12 @@ bash "${script}" <"${work}/in" >"${work}/stdout" 2>"${work}/stderr"
 echo $? >"${work}/rc"
 if silent; then ok "Bash 以外の失敗では黙る"; else ng "Bash 以外の失敗では黙る" "$(detail)"; fi
 
-# herdr の pane: 🌱 の workspace では子の決まりを言い切る。通知は理由ごとの title で、間引かない
-mapfile -t hp5 < <(in_herdr w9:p5)
-n0=$(notified)
-where5='workspace「🌱 dotfiles: x」・pane w9:p5・agent dot-x'
-expect_told "🌱 の workspace の子には、AskUserQuestion を使わず問いを書いて終えるよう言い切る" PostToolUseFailure \
-  "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" "${where5}" "${none_conn}" "${child_sprout}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp5[@]}"
-post PostToolUseFailure 'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp5[@]}"
-if [[ $(notified) == $((n0 + 2)) ]] \
-  && [[ $(jq -sc '[.[] | select(.[0] == "notification")][-1]' "${hlog}") == "$(jq -cn --arg b "${where5}"$'\n'"ssh h true"$'\n'"${none_conn}" '["notification", "show", "🔑 1Password に断られた", "--body", $b, "--sound", "request"]')" ]]; then
-  ok "断られたことは herdr にも理由ごとの title で知らせ、続けても間引かない"
-else
-  ng "断られたことは herdr にも理由ごとの title で知らせ、続けても間引かない" "n0=${n0} log=$(cat "${hlog}")"
-fi
-mapfile -t hp6 < <(in_herdr w9:p6 FAKE_LABEL="dotfiles: x")
-expect_told "🌱 でない workspace では、子の決まりを条件つきで書く" PostToolUseFailure \
-  "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'workspace「dotfiles: x」・pane w9:p6・agent dot-x' "${none_conn}" "${child_default}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp6[@]}"
-# 子の印は token でも見る (ws-mark.sh が名前に印を付けなくなった後の形)。親だけの印 (kin の 🌳) は子でない
-mapfile -t hp7 < <(in_herdr w9:p7 FAKE_LABEL="dotfiles: x" FAKE_PARENT="↑ TKT-n")
-expect_told "名前に 🌱 が無くても、token parent のある workspace の子には言い切る" PostToolUseFailure \
-  "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'workspace「dotfiles: x」・pane w9:p7・agent dot-x' "${none_conn}" "${child_sprout}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp7[@]}"
-for kin in 🌱 🌱🌳; do
-  mapfile -t hp8 < <(in_herdr w9:p8 FAKE_LABEL="dotfiles: x" FAKE_KIN="${kin}")
-  expect_told "名前に 🌱 が無くても、token kin が ${kin} の workspace の子には言い切る" PostToolUseFailure \
-    "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-    "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'workspace「dotfiles: x」・pane w9:p8・agent dot-x' "${none_conn}" "${child_sprout}")" \
-    'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp8[@]}"
-done
-mapfile -t hp9 < <(in_herdr w9:p9 FAKE_LABEL="TKT-n 親の会話" FAKE_KIN="🌳")
-expect_told "token kin が 🌳 だけ (親) で parent の無い workspace では、子の決まりを条件つきで書く" PostToolUseFailure \
-  "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'workspace「TKT-n 親の会話」・pane w9:p9・agent dot-x' "${none_conn}" "${child_default}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp9[@]}"
-
 # --- hc (herdr-core) の端末
 # 偽の hc: 呼ばれた引数を JSON の配列で hc.log に足し、get <端末> --json には端末の JSON を返す。FAKE_HC_PARENT で親の端末
 # (空なら null)、FAKE_HC_ROLE で label pjp.role (空なら置かない)、FAKE_HC_NAME で名前 (空なら null)、FAKE_HC_RC で終了コード、
 # FAKE_HC_SLEEP で返事をするまでの秒を変える
+fakebin="${work}/bin"
+mkdir -p "${fakebin}"
 hclog="${work}/hc.log"
 cat >"${fakebin}/hc" <<EOF
 #!${BASH}
@@ -702,42 +490,58 @@ exit "\${FAKE_HC_RC:-0}"
 EOF
 chmod +x "${fakebin}/hc"
 : >"${hclog}"
-# hc の無い PATH。手元 (hc のあるマシン) でも本物の hc を拾わないよう、使うコマンドと偽の herdr だけを並べる
+# 偽の herdr: 呼ばれた引数を JSON の配列で herdr.log に足し、子の印のある workspace を返す。hook は herdr を呼ばないので、
+# herdr.log は最後まで空のはず (旧 herdr の pane の env が漏れた場面で見る)
+hlog="${work}/herdr.log"
+cat >"${fakebin}/herdr" <<EOF
+#!${BASH}
+jq -cn '\$ARGS.positional' --args -- "\$@" >>"${hlog}"
+jq -cn '{result: {workspace: {label: "🌱 dotfiles: x", tokens: {parent: "↑ 親の会話", kin: "🌱"}}, agent: {name: "dot-x"}}}'
+EOF
+chmod +x "${fakebin}/herdr"
+: >"${hlog}"
+# hc の無い PATH。手元 (hc のあるマシン) でも本物の hc を拾わないよう、使うコマンドだけを並べる
 nohc="${work}/bin-nohc"
 mkdir -p "${nohc}"
 for c in bash env jq git awk gawk mawk cat date stat readlink touch mkdir rm mktemp sleep grep timeout; do
   p=$(command -v "${c}") && ln -sf "${p}" "${nohc}/${c}"
 done
-ln -sf "${fakebin}/herdr" "${nohc}/herdr"
-# in_hc [NAME=VALUE…]: hc の端末の env。旧 herdr の pane から立てた core から漏れた HERDR_* も並べる (herdr を呼ばないことを見る)
+# timeout の無いマシン (macOS) を、timeout を置かない PATH で作る (偽の hc は置く)
+farm="${work}/farm"
+mkdir -p "${farm}"
+for c in bash env jq git awk gawk mawk cat date stat readlink touch mkdir rm mktemp sleep grep; do
+  p=$(command -v "${c}") && ln -sf "${p}" "${farm}/${c}"
+done
+ln -sf "${fakebin}/hc" "${farm}/hc"
+# in_hc [NAME=VALUE…]: hc の端末の env (と偽の hc を先にした PATH) を並べる
 in_hc() {
-  printf '%s\n' HC_TERMINAL_ID=t1h HERDR_ENV=1 HERDR_PANE_ID=w9:p1 HERDR_WORKSPACE_ID=w9 HERDR_SESSION=s2 \
-    "PATH=${fakebin}:${PATH}" "$@"
+  printf '%s\n' HC_TERMINAL_ID=t1h "PATH=${fakebin}:${PATH}" "$@"
 }
 hc_calls() {
   jq -s 'length' "${hclog}"
 }
+# ms_since <date +%s%N の値>: そこからの ms
+ms_since() {
+  echo $((($(date +%s%N) - $1) / 1000000))
+}
 
-age_stamps
 mapfile -t hc1 < <(in_hc)
-n0=$(calls)
 pre 'ssh h true' "${work}" "${hc1[@]}"
-if noticed && [[ $(calls) == "${n0}" && $(hc_calls) == 0 ]]; then
-  ok "hc の端末では、HERDR_ENV が漏れていても打つ前に herdr を呼ばず (hc も呼ばない)、会話の 1 行だけ出す"
+if noticed && [[ $(notice) == "${title} (ssh の接続): ssh h true — ${none_conn}" && $(hc_calls) == 0 ]]; then
+  ok "hc の端末でも、打つ前は hc を呼ばず、会話の 1 行だけ出す"
 else
-  ng "hc の端末の打つ前" "n0=${n0} $(detail) herdr=$(cat "${hlog}") hc=$(cat "${hclog}")"
+  ng "hc の端末でも、打つ前は hc を呼ばず、会話の 1 行だけ出す" "$(detail) hc=$(cat "${hclog}")"
 fi
 
 mapfile -t hc2 < <(in_hc FAKE_HC_PARENT=e56d/t8)
-n0=$(calls)
-expect_told "hc の親の端末がいる子には、herdr を呼ばずに hc の子の決まりを言い切る (どこからは hc の端末の address と名前)" \
+expect_told "hc の親の端末がいる子には、hc の子の決まりを言い切る (どこからは hc の端末の address と名前)" \
   PostToolUseFailure "🔑 1Password に断られた: ssh h true — ${none_conn}" \
   "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'hc の端末 t1h「dotfiles-x」' "${none_conn}" "${child_hc}")" \
   'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hc2[@]}"
-if [[ $(calls) == "${n0}" && $(jq -sc '.' "${hclog}") == '[["get","t1h","--json"]]' ]]; then
-  ok "断られたあとも hc の端末では herdr を呼ばず (通知も出さない)、hc get <端末> --json を 1 回だけ打つ"
+if [[ $(jq -sc '.' "${hclog}") == '[["get","t1h","--json"]]' ]]; then
+  ok "断られたあとは hc get <端末> --json を 1 回だけ打つ"
 else
-  ng "断られたあとの hc の端末の呼び出し" "n0=${n0} herdr=$(cat "${hlog}") hc=$(cat "${hclog}")"
+  ng "断られたあとは hc get <端末> --json を 1 回だけ打つ" "hc=$(cat "${hclog}")"
 fi
 
 mapfile -t hc3 < <(in_hc FAKE_HC_ROLE=child)
@@ -758,16 +562,10 @@ expect_told "hc が落ちたら、どこからを env の address だけにし�
   "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'hc の端末 t1h' "${none_conn}" "${child_default}")" \
   'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hc5[@]}"
 
-n0=$(calls)
 expect_told "hc が無いマシンでも、どこからを env の address だけにする" PostToolUseFailure \
   "🔑 1Password に断られた: ssh h true — ${none_conn}" \
   "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'hc の端末 t1h' "${none_conn}" "${child_default}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" HC_TERMINAL_ID=t1h HERDR_ENV=1 HERDR_WORKSPACE_ID=w9 "PATH=${nohc}"
-if [[ $(calls) == "${n0}" ]]; then
-  ok "hc が無いマシンの hc の端末でも、herdr を呼ばない"
-else
-  ng "hc が無いマシンの hc の端末で herdr を呼んだ" "n0=${n0} herdr=$(cat "${hlog}")"
-fi
+  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" HC_TERMINAL_ID=t1h "PATH=${nohc}"
 
 mapfile -t hc6 < <(in_hc FAKE_HC_PARENT=e56d/t8 FAKE_HC_SLEEP=5)
 t0=$(date +%s%N)
@@ -780,12 +578,41 @@ else
   ng "返事をしない hc" "e1=${e1}ms $(detail)"
 fi
 
+mapfile -t hc7 < <(in_hc FAKE_HC_PARENT=e56d/t8 FAKE_HC_SLEEP=5 "PATH=${farm}")
+t0=$(date +%s%N)
+post PostToolUseFailure 'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hc7[@]}"
+e1=$(ms_since "${t0}")
+if [[ ! -e ${farm}/timeout ]] && ((e1 < 4000)) && told PostToolUseFailure "🔑 1Password に断られた: ssh h true — ${none_conn}" \
+  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" 'hc の端末 t1h' "${none_conn}" "${child_default}")"; then
+  ok "timeout の無いマシンでも、返事をしない hc を 2 秒で切る"
+else
+  ng "timeout の無いマシンでも、返事をしない hc を 2 秒で切る" "e1=${e1}ms $(detail)"
+fi
+
 extra_json='{"agent_id": "agent-1", "agent_type": "general-purpose"}'
-expect_told "subagent の中では問いを出させず、報告に書いて終えさせる" PostToolUseFailure \
+expect_told "subagent の中では問いを出させず、報告に書いて終えさせる (どこからは subagent)" PostToolUseFailure \
   "🔑 1Password に断られた: ssh h true — ${none_conn}" \
-  "$(want_sub_ctx "${desc_refused}" "ssh h true" "${where5}・subagent general-purpose" "${none_conn}")" \
-  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hp5[@]}"
+  "$(want_sub_ctx "${desc_refused}" "ssh h true" "subagent general-purpose" "${none_conn}")" \
+  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}"
+expect_told "hc の端末の subagent では、どこからを hc の端末と subagent にする" PostToolUseFailure \
+  "🔑 1Password に断られた: ssh h true — ${none_conn}" \
+  "$(want_sub_ctx "${desc_refused}" "ssh h true" "hc の端末 t1h「dotfiles-x」・subagent general-purpose" "${none_conn}")" \
+  'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${hc2[@]}"
 extra_json='{}'
+
+# --- 旧 herdr の pane の env が漏れた会話
+# hook は herdr を呼ばない。PATH の偽の herdr (子の印のある workspace を返す) が呼ばれず、hc の端末でない会話と同じ文になるかを見る
+mapfile -t leaked < <(printf '%s\n' HERDR_ENV=1 HERDR_WORKSPACE_ID=w9 HERDR_PANE_ID=w9:p1 "PATH=${fakebin}:${PATH}")
+pre 'ssh h true' "${work}" "${leaked[@]}"
+s1=$(noticed && [[ $(notice) == "${title} (ssh の接続): ssh h true — ${none_conn}" ]] && echo yes)
+post PostToolUseFailure 'ssh h true' "Exit code 255"$'\n'"${ssh_refused}" "${leaked[@]}"
+if [[ ${s1} == yes && ! -s ${hlog} ]] && told PostToolUseFailure "🔑 1Password に断られた: ssh h true — ${none_conn}" \
+  "$(want_ctx "${desc_refused}" "${first_refused}" "ssh h true" "${outside}" "${none_conn}" "${child_default}")"; then
+  ok "旧 herdr の pane の env (HERDR_ENV など) が漏れていても、打つ前も断られたあとも herdr を呼ばない"
+else
+  ng "旧 herdr の pane の env (HERDR_ENV など) が漏れていても、打つ前も断られたあとも herdr を呼ばない" \
+    "s1=${s1} $(detail) herdr=$(cat "${hlog}")"
+fi
 
 # --- 黙るもの
 run_raw() {
@@ -853,8 +680,8 @@ else
   ng "中継 on の ssh (理由なし)" "$(detail)"
 fi
 
-pre "OPREASON_SSH_REASON='example-laptop の herdr を見る' ssh example-laptop.local true" "${work}" WSL_DISTRO_NAME=Ubuntu
-if noticed && [[ $(notice) == "${relay_title} (ssh の接続): ssh example-laptop.local true — 許可はユーザーが op-reason の窓で押す (理由: example-laptop の herdr を見る)。${relay_tray}" ]]; then
+pre "OPREASON_SSH_REASON='example-laptop のログを見る' ssh example-laptop.local true" "${work}" WSL_DISTRO_NAME=Ubuntu
+if noticed && [[ $(notice) == "${relay_title} (ssh の接続): ssh example-laptop.local true — 許可はユーザーが op-reason の窓で押す (理由: example-laptop のログを見る)。${relay_tray}" ]]; then
   ok "コマンドの頭の OPREASON_SSH_REASON は理由として出し、Claude には足さない"
 else
   ng "頭の理由" "$(detail)"

@@ -70,8 +70,8 @@ fn hub_and_branch(sb: &Sandbox, branch: &str) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn old_herdr_branch_name_is_flagged() {
-    // 旧 herdr のハブの worktree/<名前> と同じ形の branch は、WSL の見回りもチケットを読みうる (spec §7.10)
+fn worktree_branch_name_is_not_flagged() {
+    // 旧 herdr のハブの worktree と同じ形 (worktree/<名前>) の branch も、ほかの branch と同じに扱う (旧 herdr の見回りはやめた)
     let sb = Sandbox::new("hello-branch");
     let (_, wt) = hub_and_branch(&sb, "worktree/rapid-stone");
     let o = stdout(&hello(&sb, &wt));
@@ -79,7 +79,7 @@ fn old_herdr_branch_name_is_flagged() {
         line(&o, "ok  ハブ:").contains("branch worktree/rapid-stone"),
         "{o}"
     );
-    assert!(line(&o, "!!  ハブ:").contains("WSL の見回り"), "{o}");
+    assert!(!o.contains("!!  ハブ:"), "{o}");
 }
 
 #[test]
@@ -129,13 +129,29 @@ fn outside_a_hub() {
 
 #[test]
 fn in_an_old_herdr_hub() {
-    // hub-init.sh が作った旧 herdr のハブ (pjp.hub.skill が無い) では、雛形を見ず、見回り役も立てない
+    // hub-init.sh が作った旧 herdr のハブ (pjp.hub.skill が無い) では、雛形を見ず、見回り役も立てない。hc 版のハブへの移し方を出す
     let sb = Sandbox::new("hello-herdr");
     let hub = sb.home.join("h");
     sb.init_repo(&hub, true, None);
     sb.git(&hub, &["config", "pjp.devtracker.repo", "~/h"]);
     let o = stdout(&hello(&sb, &hub));
-    assert!(line(&o, "!!  ハブ:").contains("旧 herdr"), "{o}");
+    let old = line(&o, "!!  ハブ:");
+    let root = old
+        .strip_prefix("!!  ハブ: ")
+        .and_then(|rest| rest.split_once(" は旧 herdr のハブ (hub-init.sh が作ったもの。"))
+        .map_or_else(|| panic!("{old}"), |(root, _)| root);
+    // 設定を付けてから、ハブの main の checkout に pjp hub init を打つ (init は旧 herdr のハブを黙って書き換えない)
+    assert!(
+        old.contains(&format!(
+            "git -C {root} config pjp.hub.skill pjp-hc-hub を付けて pjp hub init --dir {root} を打つ"
+        )),
+        "{old}"
+    );
+    // やめた旧 herdr の skill と見回りを、今あるものとして言わない
+    assert!(
+        !old.contains("pjp-herdr-hub") && !old.contains("見回り"),
+        "{old}"
+    );
     assert!(line(&o, "--  雛形:").contains("旧 herdr"), "{o}");
 }
 

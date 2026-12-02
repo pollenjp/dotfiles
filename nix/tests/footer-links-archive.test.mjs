@@ -15,7 +15,7 @@
 //     (PR・チケット・cc-page) を付けて、cc-pages link --session <id> --stdin に 1 回で渡す
 //   - 拾わない文: ユーザーが打った文 (文字列の content・tool_result でない text block)・isMeta の tool_result・isSidechain の行・
 //     agentId のある行・thinking・tool_use の入力・ほかの type の行 (api-request-blob・attachment)・tool の出力の先頭にある
-//     ticket.sh list の行 (片の頭も行の頭として PR の規則の後読みを当てる)
+//     pjp ticket list の行 (片の頭も行の頭として PR の規則の後読みを当てる)
 //   - 当て方: label の無い規則は一致した文字が label。型紙と origin の違う url・?・# より前に .. の段のある url・2048 字を
 //     超える url は捨てる。label は ANSI と制御文字を除いて trim する。RegExp にならない規則・type が regex でない規則・
 //     scheme が http(s) でない規則は使わない。組は URL の形で、どれでもなければ「その他」。1 片の 1 つの規則で前から 1000 件まで
@@ -261,7 +261,7 @@ console.log(`== footer-links-archive.mjs: ${body} (規則: ${rulesFile}、cc-pag
   );
   runHook(c);
   check(
-    "ユーザーの文・isMeta・isSidechain・agentId・thinking・tool_use・ほかの type・ticket.sh list の行は拾わない",
+    "ユーザーの文・isMeta・isSidechain・agentId・thinking・tool_use・ほかの type・pjp ticket list の行は拾わない",
     lastSent(c),
     [prLink(11, "assistant", ts(11))],
   );

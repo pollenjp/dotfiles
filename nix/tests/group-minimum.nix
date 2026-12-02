@@ -7,16 +7,16 @@
 # ## 確かめること
 #
 #   - minimum に minimum の外の道具のものが無い: ~/.claude/ の下・Claude Code 向けの state (.local/state/dotfiles/claude-*.json。1Password の
-#     道具も読む claude-op-reason.json を除く)・ntn.json・herdr の設定・~/.ssh/rc が無い。cc-pages の port を選んだ minimum のホストにも
-#     cc-pages の config.toml と unit が無い。package に herdr・ntn・herdr-core・pjp-agent-link・claude-account (claude-personal・claude-work を
-#     含む) が無い。systemd の user unit に cc-pages・pjp-agent-link-watch が無い。fish の abbr と bash の alias に h・hr・c が無い。ssh の
-#     設定に PJP_SSH_CLIENT が無い。git の設定に名前とメール (settings.user) と pollenjp-sub の includes が無い
+#     道具も読む claude-op-reason.json を除く)・ntn.json が無い。cc-pages の port を選んだ minimum のホストにも
+#     cc-pages の config.toml と unit が無い。package に ntn・herdr-core・claude-account (claude-personal・claude-work を
+#     含む) が無い。systemd の user unit に cc-pages が無い。fish の abbr と bash の alias に c が無い。
+#     git の設定に名前とメール (settings.user) と pollenjp-sub の includes が無い
 #   - minimum の group.json で on の道具は minimum に入る道具だけ、windows-files.json の claudeCode・ntn が false (win/ は配る)
 #   - minimum に入る package の名前・home.file の置き先・systemd の user unit の名前が、fixture
 #     (tests/fixtures/group-minimum/*.txt) と同じ。新しい道具を switch で止め忘れると、どの PC にも入り、ここで違いとして出る
 #     (minimum に入れるかの決め忘れの見張り)。minimum に入れる道具なら fixture に足し、入れないなら switch で止める
-#   - minimum-claude (minimum に Claude Code だけを足したホスト) には ~/.claude/CLAUDE.md と claude-account (claude-personal) があり、herdr の
-#     skill・herdr・cc-pages・ntn・claude-skills の手順 (group.json の claudePrivateSkills) は入らない
+#   - minimum-claude (minimum に Claude Code だけを足したホスト) には ~/.claude/CLAUDE.md と claude-account (claude-personal) があり、
+#     cc-pages・ntn・claude-skills の手順 (group.json の claudePrivateSkills) は入らない
 {
   lib,
   pkgs,
@@ -115,11 +115,9 @@ let
   cases = [
     (noneOf "~/.claude/ の下のファイル" (builtins.filter (lib.hasPrefix ".claude/") (files minimum)))
     (noneOf "Claude Code 向けの state (claude-op-reason.json を除く)" (claudeStates minimum))
-    (noneOf "ntn.json・herdr の設定・~/.ssh/rc" (
+    (noneOf "ntn.json" (
       builtins.filter (hasFile minimum) [
         ".local/state/dotfiles/ntn.json"
-        ".config/herdr/config.toml"
-        ".ssh/rc"
       ]
     ))
     {
@@ -127,42 +125,27 @@ let
       ok =
         !(hasFile minimumPort ".config/cc-pages/config.toml") && !(hasUnit minimumPort "cc-pages.service");
     }
-    (noneOf
-      "minimum の外の package (herdr・ntn・codex・herdr-core・pjp-agent-link・claude-account・agent-selector)"
-      (
-        builtins.filter (hasPackage minimum) [
-          "herdr"
-          "ntn"
-          "codex"
-          "herdr-core"
-          "pjp-agent-link"
-          "claude-account"
-          "agent-selector"
-        ]
-      )
-    )
-    (noneOf "cc-pages・pjp-agent-link-watch の unit" (
-      builtins.filter (hasUnit minimum) [
-        "cc-pages.service"
-        "pjp-agent-link-watch.service"
-        "pjp-agent-link-watch.path"
+    (noneOf "minimum の外の package (ntn・codex・herdr-core・claude-account・agent-selector)" (
+      builtins.filter (hasPackage minimum) [
+        "ntn"
+        "codex"
+        "herdr-core"
+        "claude-account"
+        "agent-selector"
       ]
     ))
-    (noneOf "fish の abbr・bash の alias の h・hr・c" (
+    (noneOf "cc-pages の unit" (
+      builtins.filter (hasUnit minimum) [
+        "cc-pages.service"
+      ]
+    ))
+    (noneOf "fish の abbr・bash の alias の c" (
       builtins.filter
         (n: minimum.programs.fish.shellAbbrs ? ${n} || minimum.programs.bash.shellAliases ? ${n})
         [
-          "h"
-          "hr"
           "c"
         ]
     ))
-    {
-      name = "minimum の ssh の設定に PJP_SSH_CLIENT が無い";
-      ok =
-        !(lib.hasInfix "PJP_SSH_CLIENT" (toString (minimum.home.file.".ssh/config".text or "")))
-        && !(minimum.programs.ssh.settings ? "*");
-    }
     {
       name = "minimum の git の設定に名前とメールと pollenjp-sub の includes が無い";
       ok = !(minimum.programs.git.settings ? user) && minimum.programs.git.includes == [ ];
@@ -190,11 +173,9 @@ let
         && hasPackage minimumClaude "agent-selector";
     }
     {
-      name = "minimum-claude に herdr の skill・herdr・cc-pages・ntn・claude-skills の手順は入らない";
+      name = "minimum-claude に cc-pages・ntn・claude-skills の手順は入らない";
       ok =
-        !(hasFile minimumClaude ".claude/skills/herdr")
-        && !(hasPackage minimumClaude "herdr")
-        && !(hasUnit minimumClaude "cc-pages.service")
+        !(hasUnit minimumClaude "cc-pages.service")
         && !(hasPackage minimumClaude "ntn")
         && (groupJson minimumClaude).tools.privateSkills == false
         && (groupJson minimumClaude).tools.claudePrivateSkills == false;

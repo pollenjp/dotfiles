@@ -10,11 +10,11 @@
 //
 //   - 各項目の pattern が RegExp として通り、url が http か https の固定 origin で始まる (Claude Code は
 //     合わない項目を黙って捨てるので、ここで落とす)
-//   - チケット: ticket.sh の書き込み系・new の 1 行と、応答の markdown のリンクから「TKT-n」のバッジを作る。
+//   - チケット: pjp ticket の書き込み系・new の 1 行と、応答の markdown のリンクから「TKT-n」のバッジを作る。
 //     work の WRK-TKT-n は WRK-TKT-n のまま拾う。間に別の ID を挟んだ URL とは組ませず、ID の無い URL・
-//     TKT の無い Notion の URL・ID と URL が別の行のもの (ticket.sh show) は拾わない
-//   - PR: gh pr create・ticket.sh pr・ticket.sh show の pr 行から「<repo>#<番号>」のバッジを作る。
-//     /files などが続いても PR の URL に戻す。ticket.sh list の行に載る PR は拾わない
+//     TKT の無い Notion の URL・ID と URL が別の行のもの (pjp ticket show) は拾わない
+//   - PR: gh pr create・pjp ticket pr・pjp ticket show の pr 行から「<repo>#<番号>」のバッジを作る。
+//     /files などが続いても PR の URL に戻す。pjp ticket list の行に載る PR は拾わない
 //   - cc-page: cc-pages new の出力の JSON・応答の「→ URL」の行・markdown のリンクにあるページの URL から
 //     「📄<番号>」のバッジを作り、url は末尾に / を付けたそのページの URL にする。題 (日本語も) は JSON の "・
 //     markdown の括弧・空白・和文の句読点や括弧の手前で止め、末尾の /・ページの中の場所 (#…)・assets は
@@ -119,22 +119,22 @@ const pageWrk = "https://app.notion.com/p/Bar-111111111111111111111111cccccccc";
 const pr106 = "https://github.com/pollenjp/dotfiles/pull/106";
 
 // チケット
-check("ticket.sh の書き込み系の 1 行 (TKT-n: …  URL)", badges(`TKT-127: メモに追記した  ${page127}`), [["TKT-127", page127]]);
-check("ticket.sh new の 1 行 (TKT-n  URL)", badges(`TKT-127  ${page127}\n  タイトル  [Todo / P2 / Feature]`), [["TKT-127", page127]]);
+check("pjp ticket の書き込み系の 1 行 (TKT-n: …  URL)", badges(`TKT-127: メモに追記した  ${page127}`), [["TKT-127", page127]]);
+check("pjp ticket new の 1 行 (TKT-n  URL)", badges(`TKT-127  ${page127}\n  タイトル  [Todo / P2 / Feature]`), [["TKT-127", page127]]);
 check("応答の markdown のリンク", badges(`関連: [TKT-125](${page125})`), [["TKT-125", page125]]);
 check("間に別の ID を挟んだ URL とは組ませない", badges(`TKT-125 の後続で TKT-127: ${page127}`), [["TKT-127", page127]]);
 check("work の WRK-TKT-n (TKT-n だけを拾わない)", badges(`WRK-TKT-13  ${pageWrk}`), [["WRK-TKT-13", pageWrk]]);
 check("ID の無いチケットの URL は拾わない (show --url)", badges(page125), []);
-check("TKT の無い Notion の URL は拾わない (ticket.sh repo)", badges("pollenjp/dotfiles  https://app.notion.com/p/pollenjp-dotfiles-3e479149a66f8165a565d712b1a9e0f8"), []);
+check("TKT の無い Notion の URL は拾わない (pjp ticket repo)", badges("pollenjp/dotfiles  https://app.notion.com/p/pollenjp-dotfiles-3e479149a66f8165a565d712b1a9e0f8"), []);
 check("ID と URL が別の行なら拾わない (show の id / url 行)", badges(`id        TKT-125\nurl       ${page125}`), []);
 
 // PR
 check("gh pr create の出力", badges(pr106), [["dotfiles#106", pr106]]);
-check("ticket.sh pr の出力", badges(`TKT-127: PR ${pr106} (OPEN)`), [["dotfiles#106", pr106]]);
-check("ticket.sh show の pr 行", badges("pr        https://github.com/pollenjp/dotfiles/pull/88"), [["dotfiles#88", "https://github.com/pollenjp/dotfiles/pull/88"]]);
+check("pjp ticket pr の出力", badges(`TKT-127: PR ${pr106} (OPEN)`), [["dotfiles#106", pr106]]);
+check("pjp ticket show の pr 行", badges("pr        https://github.com/pollenjp/dotfiles/pull/88"), [["dotfiles#88", "https://github.com/pollenjp/dotfiles/pull/88"]]);
 check("/files などが続いても PR の URL に戻す", badges("https://github.com/pollenjp/claude-skills/pull/40/files"), [["claude-skills#40", "https://github.com/pollenjp/claude-skills/pull/40"]]);
 check(
-  "ticket.sh list の行に載る PR は拾わない (タグの有無とも)",
+  "pjp ticket list の行に載る PR は拾わない (タグの有無とも)",
   badges(
     [
       "pollenjp/dotfiles: 2 件 (未完了)",
@@ -159,7 +159,7 @@ check(
 );
 check("応答の「→ URL」の行", badges(`- 案 A で進める\n→ ${ccPage(titled)}`), [ccBadge("0001", titled)]);
 check(
-  "markdown のリンク (ticket.sh show の関連ページも)",
+  "markdown のリンク (pjp ticket show の関連ページも)",
   badges(`[cc-page: Notion callout の調査](${ccPage("0002-notion-callout-の調査")})`),
   [ccBadge("0002", "0002-notion-callout-の調査")],
 );

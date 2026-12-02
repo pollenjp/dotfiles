@@ -28,7 +28,7 @@
 #    指定が無いと Claude Code は、$SHELL が bash / zsh でなければ (ログインシェルの fish)
 #    zsh を先に探して使う。Claude が書く script やテストは bash なので、Bash tool もそろえる。
 #    値は home-manager の profile の bash (nix/home/modules/claude.nix の claudeShell)。
-#    settings.json の env は claude・claude-<名前>・herdr の agent start のどれで起動しても
+#    settings.json の env は claude・claude-<名前>・hc run のどれで起動しても
 #    読まれ、起動した shell によらない (fish で export する案はそこが弱い)。
 #
 # ## なぜ env なのか

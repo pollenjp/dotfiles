@@ -35,7 +35,7 @@
 // claude-skills の skills/pjp-question-footer/hooks/links.ts と同じ。footer と違い、片を末尾 8192 字に切らず、一致も 1 片の
 // 1 つの規則で前から 1000 件まで見る (全部を残すのが役目なので。上限はおかしな入力に備えたもの)。上限に当たった片には、footer が
 // 見る末尾 8192 字にも当て直して足す (footer に出たものは必ず残す)。片の頭には改行を 1 つ足して当てる (片の頭も行の頭として、
-// PR の規則の後読み (ticket.sh list の行を外す) を効かせる)。
+// PR の規則の後読み (pjp ticket list の行を外す) を効かせる)。
 //
 // 組 (group) は URL の形で決める: github.com の PR は PR、app.notion.com/p/ はチケット、cc-page の規則の型紙と同じ origin
 // (http://localhost:<このマシンの cc-pages の port>。home-manager が規則に埋めている) の /p/ は cc-page、ほかは「その他」。

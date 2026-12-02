@@ -634,10 +634,12 @@ mod tests {
             .unwrap()
             .parse()
             .expect("starship.toml が TOML として読める");
-        let custom = config
-            .get("custom")
-            .and_then(toml::Value::as_table)
-            .expect("[custom.*] がある");
+        // [custom.*] は無くてもよい (今は無い)。あれば、Unix の shell で判定するものは os で Windows を外す
+        let empty = toml::Table::new();
+        let custom = config.get("custom").map_or(&empty, |c| {
+            c.as_table()
+                .expect("[custom] が表 ([custom.<名前>] の並び)")
+        });
         let mut unix_only = Vec::new();
         for (name, m) in custom {
             let m = m
@@ -668,7 +670,11 @@ mod tests {
             );
             unix_only.push(name.as_str());
         }
-        // 今の custom module は、ssh と herdr の pane で PJP_SSH_CLIENT が届いていないことを出す 1 つ (sh で判定する)
-        assert_eq!(unix_only, ["pjp_ssh_client"]);
+        // 今の custom module は無い (前は、ssh と旧 herdr の pane で PJP_SSH_CLIENT が届いていないことを出す 1 つを sh で判定していた。
+        // 旧 herdr とともに、それを使う ssh の agent の固定名の仕組みをやめて外した)
+        assert!(
+            unix_only.is_empty(),
+            "Unix の shell で判定する custom module: {unix_only:?}"
+        );
     }
 }

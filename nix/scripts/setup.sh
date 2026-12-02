@@ -1028,7 +1028,7 @@ backup_summary() {
 #   fast-forward できない       -> 触らない (rebase か merge かの判断はしない)
 #
 # origin が GitHub の ssh の URL なら、fetch は git_github を通す。gitViaGh のマシンでは
-# gh の資格情報で先に試すので、ssh を張り直したあとの herdr の中のように SSH_AUTH_SOCK が
+# gh の資格情報で先に試すので、ssh を張り直したあとの長く続く端末の中のように SSH_AUTH_SOCK が
 # 切れていても取れる (TKT-221)。https などの origin は ssh-agent に頼らないので、今までどおり
 # git で取る。本体を更新して exec し直すときは、ここで出た警告 ([本体の更新]) を env で
 # 新しい setup.sh へ渡す (self_update_and_reexec。「警告のまとめ」の節)。

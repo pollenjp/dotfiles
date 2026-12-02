@@ -186,31 +186,6 @@ in
       zdel-all = "z delete-all-sessions";
 
     }
-    # herdr を入れるホスト (dotfiles.herdr.enable。既定はグループで決まり、all で on) だけに置く
-    // lib.optionalAttrs config.dotfiles.herdr.enable {
-      # herdr。zellij の z* の先頭を h に変えただけ。対応表・`hd` を作れない
-      # 理由・落としたものは fish.nix の同じ節に書いてある。
-      #
-      # 同じ名前を fish (fish.nix の abbr) と Windows の PowerShell
-      # (win/powershell/dotfiles.ps1 の function・alias と略語の表) にも置いている。足す・直すときは 3 つをそろえる。
-      #
-      # 上の z* が `z` 経由なのは SHELL を差し替える必要があるからで、herdr は
-      # config.toml の default_shell が同じ役目を果たす。なので `h` は挟まず
-      # `herdr` を直に呼ぶ。
-      h = "herdr";
-      hss = "herdr --session";
-      hls = "herdr session list";
-      ha = "herdr session attach";
-      hkill = "herdr session stop";
-      hdel = "herdr session delete";
-
-      hst = "herdr status";
-      hreload = "herdr server reload-config";
-      # hstop にしない理由は fish.nix の同じ行に書いてある (hkill = session stop と紛らわしい)。
-      hsvstop = "herdr server stop";
-      hr = "herdr --remote";
-
-    }
     # Claude Code を入れるホスト (dotfiles.claude.enable。既定はグループで決まり、all で on) だけに置く
     // lib.optionalAttrs config.dotfiles.claude.enable {
       #########################
@@ -475,15 +450,6 @@ in
       # NOTE: 元のコードには ssh-add の存在確認が無く、ssh-add が無い環境では
       #       起動のたびにエラーが出ていた。ガードを追加している。
       #
-      # NOTE: SSH_AUTH_SOCK が herdr の session ごとの固定名 (~/.ssh/agent.sock・
-      #       ~/.ssh/agent.<session>.sock) の shell (= herdr の pane。固定名を渡すのは
-      #       herdr を包む実行ファイル。modules/agent-link.nix) では何もしない (ADR 008・025)。
-      #       固定名が dangling なのは forward した接続が無いあいだだけで、次に
-      #       herdr を開くか同じマシンから繋げば戻る。ここでローカル agent を起こすと、その pane だけ
-      #       別の鍵 (~/.ssh/id_ed25519) に固定され、固定名が戻っても元に戻らない。
-      #       detach 中でもエージェントは herdr pane split で pane を作れるので、
-      #       この経路は実際に踏む。
-      #
       # NOTE: SSH_AUTH_SOCK が 1Password の SSH エージェント (~/.1password/agent.sock。NixOS の
       #       laptop では system がログインのセッションに入れる) の shell でも何もしない (ADR 022)。
       #       1Password が起動前やロック中だと ssh-add -l は失敗するが、ここでローカル agent に
@@ -496,9 +462,7 @@ in
       if command -v ssh-add &>/dev/null; then
         SSH_AGENT_FILE="''${HOME}/.ssh-agent"
 
-        if [[ "''${SSH_AUTH_SOCK:-}" != "''${HOME}/.ssh/agent.sock" ]] \
-          && [[ "''${SSH_AUTH_SOCK:-}" != "''${HOME}"/.ssh/agent.*.sock ]] \
-          && [[ "''${SSH_AUTH_SOCK:-}" != "''${HOME}/.1password/agent.sock" ]] \
+        if [[ "''${SSH_AUTH_SOCK:-}" != "''${HOME}/.1password/agent.sock" ]] \
           && ! ssh-add -l >/dev/null 2>&1; then
           if test -f "''${SSH_AGENT_FILE}"; then
             # shellcheck disable=SC1090
@@ -517,15 +481,6 @@ in
             fi
           fi
         fi
-      fi
-
-      ##############################################################
-      # herdr の pane の中では、リンク (OSC 8) を出せる端末だと FORCE_HYPERLINK=1 で伝える (TKT-270)。
-      # 理由と副作用は fish.nix の同じブロック (herdr の pane のシェルは fish)。pane のシェルを
-      # bash にしたときも同じに効くよう揃えてある。
-      ##############################################################
-      if [[ -n "''${HERDR_ENV:-}" && -z "''${FORCE_HYPERLINK+set}" ]]; then
-        export FORCE_HYPERLINK=1
       fi
 
       ##############################################################

@@ -5,7 +5,7 @@
 #
 # ネイティブモジュール (programs.tmux / programs.neovim / programs.zellij) を
 # あえて使っていない理由は ADR の「対象外にしたもの」を参照。
-{ config, lib, ... }:
+{ ... }:
 
 {
   home.file = {
@@ -36,19 +36,5 @@
     # ~/.tmux.conf を見るように書き換えてある。
     # これを参照する tss() 自体は Stage 5 (shell) で移行する。
     "tmux/interactive_shell.tmux.conf".source = ../../files/tmux/interactive_shell.tmux.conf;
-  }
-  # herdr を入れるホスト (dotfiles.herdr.enable。既定はグループ all だけ on) だけに置く
-  // lib.optionalAttrs config.dotfiles.herdr.enable {
-    # herdr。zellij / tmux と指の動きを揃えたキーバインドを入れてある。
-    #
-    # herdr は設定画面 (prefix+s) の一部トグルを config.toml へ**書き戻す**
-    # (theme / ui.sound / ui.toast.delivery / experimental.pane_history など)。
-    # store 管理の read-only な symlink なのでそれらは永続化されず、herdr 側は
-    # 5 秒ほど診断メッセージを出して黙って続行する。恒久的に変えたいものは
-    # files/herdr/config.toml を編集して switch すること。
-    #
-    # 初回のオンボーディング完了時の書き込みだけは、設定ファイル側に
-    # `onboarding = false` を先に書いて避けている。
-    "herdr/config.toml".source = ../../files/herdr/config.toml;
   };
 }

@@ -52,10 +52,6 @@
       # htop の l (開いているファイルの一覧) が呼ぶ
       lsof
 
-      # coding agent 向けの multiplexer の herdr は modules/agent-link.nix が入れる (server に session ごとの
-      # 固定名の SSH_AUTH_SOCK を渡す実行ファイルで包んだもの。ADR 025)。設定は modules/files.nix ->
-      # files/herdr/config.toml
-
       # PR 全体の差分から変更ファイルを fzf で選び、選んだファイルだけの git diff を出す。
       # 実体は nix/pkgs/pjp-pr-diff/。fish の abbr と bash の alias の gdp で呼ぶ
       (callPackage ../../pkgs/pjp-pr-diff { })
@@ -71,7 +67,7 @@
       (callPackage ../../pkgs/pjp-ghq-pull { })
 
       # Notion の CLI (ntn)。nixpkgs に無いので、公式の配布物を版と sha256 で固定して入れる (実体は nix/pkgs/ntn/)。
-      # pjp-dev-tracker など Notion へ書く skill と、見回り役 (modules/dev-tracker-inbox.nix) が使う。`ntn update` では
+      # pjp-dev-tracker など Notion へ書く skill が使う。`ntn update` では
       # 上がらない (store は書き換えられない)。版の上げ方は README の「ntn (Notion CLI) を Nix で入れる」。
       # 前に install script (curl) で入れた ntn が PATH で先に来ると、setup の bootstrap-path-shadow が警告する
     ]

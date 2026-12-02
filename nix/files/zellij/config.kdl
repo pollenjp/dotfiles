@@ -176,9 +176,11 @@ keybinds {
         bind "Ctrl b" { SwitchToMode "tmux"; }
         // Customize - use 'ctrl + k' to switch to tmux mode (in zellij)
         //
-        // herdr の prefix と揃えてある (nix/files/herdr/config.toml の [keys])。
-        // もとは ctrl + j だったが、LF (0x0a) は中継を挟むと enter に潰されて
-        // 届かないので両方 ctrl + k へ移した。理由は herdr 側のコメントに詳しい。
+        // もとは ctrl + j だったが、ctrl + j は端末の上では LF (0x0a) で、行端末の正規化をする
+        // 中継 (powershell -> wsl -> ssh -> linux・aws ssm start-session) を挟むと enter に潰されて
+        // 届かないので ctrl + k へ移した (旧 herdr の prefix も同じ理由で ctrl + k にしていた。herdr-app の
+        // prefix の mod も ctrl + k)。同じ理由で ctrl + m (CR)・ctrl + i (Tab)・ctrl + [ (Esc)・
+        // ctrl + h (BS)・ctrl + s / ctrl + q (XON/XOFF) も避ける。
         //
         // "tmux" を除外した group に置くのが要点。除外しないと tmux mode の中で
         // ctrl + k が「tmux mode へ入る」に食われて、下の Write 11 (リテラルの

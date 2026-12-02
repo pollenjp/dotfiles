@@ -200,60 +200,6 @@ in
       zdel-all = "zellij delete-all-sessions";
 
     }
-    # herdr を入れるホスト (dotfiles.herdr.enable。既定はグループで決まり、all で on) だけに置く
-    // lib.optionalAttrs config.dotfiles.herdr.enable {
-      # herdr。zellij の z* と指の動きが揃うよう、先頭の z を h に変えただけ。
-      # キーバインドを揃えたのと同じ方針 (files/herdr/config.toml)。
-      #
-      #   z -> h    zss -> hss    zls -> hls    za -> ha    zkill -> hkill    zdel -> hdel
-      #
-      # zellij の `z` は SHELL を差し替えるための function だが、herdr では
-      # config.toml の default_shell = "fish" が同じ役目を果たすのでラップする
-      # ものが無い。`h` は素の abbr で足りる。以下も `h` ではなく `herdr` を
-      # 直に呼んでいるので、`h` を消しても残りは動く。
-      #
-      # 名前の衝突は PATH 上の `h` で始まる短いコマンドと、bash / fish の実環境の
-      # alias / abbr / function / builtin の両方で確認済み。下記はすべて空いていた。
-      # **`hd` だけは埋まっている** (`/usr/bin/hd` = hexdump)。sd / td にあたる
-      # detach の枠だが、herdr の detach は prefix+d のキーバインドだけで CLI に
-      # 無いので、そもそも作れない。
-      #
-      # 対応物が無くて落としたもの:
-      #   hkill-all / hdel-all  herdr に kill-all-sessions / delete-all-sessions が
-      #                         無い。近いのは `herdr server stop` (今動いている
-      #                         server を止める) だが対象が違うので、この名前には
-      #                         しない (server stop は下の hsvstop)
-      #   worktree / workspace / tab / pane / agent
-      #                         socket API を直に叩いて生の JSON を吐く。中から
-      #                         スクリプトで使うためのもので対話用ではないため、
-      #                         session 系だけを入れている
-      #
-      # 同じ名前を bash (bash.nix の shellAliases) と Windows の PowerShell
-      # (win/powershell/dotfiles.ps1 の function・alias と略語の表) にも置いている。足す・直すときは 3 つをそろえる。
-      h = "herdr";
-      # 無ければ作る / 在れば繋ぐ (`--session` の "Use or create")。zss にあった
-      # EXITED 判定と作り直しは herdr 側が面倒を見るので要らない。
-      hss = "herdr --session";
-      hls = "herdr session list";
-      ha = "herdr session attach";
-      # zellij の kill-session 相当。herdr の語彙では stop なので、名前
-      # (kill) と実体 (stop) がずれる。指の記憶を zellij と揃える方を採った。
-      hkill = "herdr session stop";
-      hdel = "herdr session delete";
-
-      # ここから下は herdr 固有 (tmux / zellij に対応物が無い)。
-      hst = "herdr status";
-      # config.toml を直して home-manager switch した後、herdr を落とさずに
-      # 反映させる。herdr の中なら prefix + shift + r で同じことができる。
-      hreload = "herdr server reload-config";
-      # 今動いている herdr server を止める。hkill (= session stop) と「stop」が
-      # 紛らわしいので、hstop ではなく server の sv を挟む。
-      hsvstop = "herdr server stop";
-      # SSH 越しに別のマシンの herdr server へ attach する (`hr <ssh-target>`)。
-      # 後ろに `--session <name>` を続ければ、その session に入る。r は remote の r。
-      hr = "herdr --remote";
-
-    }
     # Claude Code を入れるホスト (dotfiles.claude.enable。既定はグループで決まり、all で on) だけに置く
     // lib.optionalAttrs config.dotfiles.claude.enable {
       #########################
@@ -612,19 +558,13 @@ in
       #       起動のたびに "Unknown command: ssh-add" が 2 回出ていた。
       #       移植にあたってガードを追加している。
       #
-      # NOTE: SSH_AUTH_SOCK が herdr の session ごとの固定名 (~/.ssh/agent.sock・
-      #       ~/.ssh/agent.<session>.sock) の shell (= herdr の pane。modules/agent-link.nix) では
-      #       何もしない (ADR 008・025)。理由と、ssh-add -l の判定を 1 回にまとめた理由は
+      # NOTE: SSH_AUTH_SOCK が 1Password の SSH エージェント (~/.1password/agent.sock) の shell では
+      #       何もしない (ADR 022)。理由と、ssh-add -l の判定を 1 回にまとめた理由は
       #       bash.nix の同じブロックに書いた (両シェルで同じ挙動に揃えてある)。
-      #
-      # NOTE: SSH_AUTH_SOCK が 1Password の SSH エージェント (~/.1password/agent.sock) の shell でも
-      #       何もしない (ADR 022)。理由は bash.nix の同じブロック。
       if command -q ssh-add
         set -l SSH_AGENT_FILE "$HOME/.ssh-agent"
 
-        if test "$SSH_AUTH_SOCK" != "$HOME/.ssh/agent.sock"
-          and not string match -q -- "$HOME/.ssh/agent.*.sock" "$SSH_AUTH_SOCK"
-          and test "$SSH_AUTH_SOCK" != "$HOME/.1password/agent.sock"
+        if test "$SSH_AUTH_SOCK" != "$HOME/.1password/agent.sock"
           and not ssh-add -l >/dev/null 2>&1
           if test -f $SSH_AGENT_FILE
             set -l auth_sock (grep SSH_AUTH_SOCK $SSH_AGENT_FILE | sed 's/.*=\([^;]*\);.*/\1/')
@@ -655,25 +595,6 @@ in
             end
           end
         end
-      end
-
-      # herdr の pane の中では、リンク (OSC 8) を出せる端末だと FORCE_HYPERLINK=1 で伝える (TKT-270)。
-      #
-      # herdr は ui.mouse_capture が true (既定) の間、pane が出したリンクを外の端末へ渡さず、自分で持って
-      # Ctrl+クリックを受ける。label だけのリンクは、pane のアプリが OSC 8 で出さないと開く先が分からない。
-      # pane の env は TERM_PROGRAM=herdr・TERM=xterm-256color で、Claude Code は FORCE_HYPERLINK・TERM_PROGRAM
-      # などの env でリンクを出せるかを決めるので、出せない端末と判断し、Link で描くもの (問いの上に footer を出す mod の
-      # バッジなど) を「label の後ろに薄い URL」の形にする (label を押しても開かない。本体の footer はこの判断によらず
-      # リンクを出す)。
-      #
-      # pane のシェルで立てるので、claude の起動の仕方 (c・claude-<名前>・herdr agent start) によらず効く。
-      # その代わり pane で打つほかのコマンドと Claude の Bash tool のコマンドにも引き継がれ、FORCE_HYPERLINK を
-      # 読む CLI は出力がパイプでもリンクの制御文字を混ぜうる (1 回だけ止めるなら FORCE_HYPERLINK=0 を付ける)。
-      # すでに値がある shell (FORCE_HYPERLINK=0 で herdr を起こしたなど) では触らない。
-      # 採らなかった置き場所は nix/README.md「herdr の中の Claude Code にリンクを出させる」。
-      # bash.nix の initExtra にも同じブロックがある (herdr の pane のシェルを bash にしたとき用)。
-      if test -n "$HERDR_ENV"; and not set -q FORCE_HYPERLINK
-        set -gx FORCE_HYPERLINK 1
       end
 
       # マシンローカルの環境変数。home-manager の管理下には置かない。

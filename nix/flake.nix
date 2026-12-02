@@ -604,12 +604,8 @@
                 bash ${./tests/bootstrap-t3-code.test.sh} ${./scripts/bootstrap-t3-code.sh} ${./files/t3-code/managed-settings.json}
                 touch $out
               '';
-          # setup.sh の手順の並び (bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
-          bootstrap-herdr-hub-test = scriptTest "bootstrap-herdr-hub" ./scripts;
-          # setup.sh の手順の並び (bootstrap-mise・bootstrap-claude-skills の後、bootstrap-herdr-hub の前) も見るので、scripts/ を丸ごと渡す
+          # setup.sh の手順の並び (bootstrap-mise・bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
           bootstrap-pjp-test = scriptTest "bootstrap-pjp" ./scripts;
-          # setup.sh の手順の並び (bootstrap-claude-skills・bootstrap-herdr-hub の後) も見るので、scripts/ を丸ごと渡す
-          bootstrap-dev-tracker-inbox-test = scriptTest "bootstrap-dev-tracker-inbox" ./scripts;
           bootstrap-ssh-config-test = scriptTest "bootstrap-ssh-config" ./scripts/bootstrap-ssh-config.sh;
           bootstrap-windows-ssh-config-test = scriptTest "bootstrap-windows-ssh-config" ./scripts/bootstrap-windows-ssh-config.sh;
           bootstrap-windows-powertoys-test = scriptTest "bootstrap-windows-powertoys" ./scripts/bootstrap-windows-powertoys.sh;
@@ -791,21 +787,6 @@
               touch $out
             '';
           });
-          # 包む前の script を、偽の ssh-add と python3 で bind した本物の unix socket で流す。flock は script が
-          # PATH から使う (Linux の system と同じ util-linux のもの)。starship.toml の警告も本物の starship で読ませる
-          pjp-agent-link-test =
-            pkgs.runCommand "pjp-agent-link-test"
-              {
-                nativeBuildInputs = [
-                  pkgs.python3
-                  pkgs.util-linux
-                  pkgs.starship
-                ];
-              }
-              ''
-                bash ${./tests/pjp-agent-link.test.sh} ${./pkgs/pjp-agent-link} ${./files/starship.toml}
-                touch $out
-              '';
         }
         // {
           # pjp-ghq-pull の package そのもの。build の中で cargo test を流す (何を確かめるかは
@@ -870,14 +851,6 @@
               ;
           };
           git-gh-aliases-state = import ./tests/git-gh-aliases.nix {
-            inherit
-              lib
-              pkgs
-              mkHome
-              system
-              ;
-          };
-          claude-herdr-skill = import ./tests/claude-herdr-skill.nix {
             inherit
               lib
               pkgs
@@ -1069,14 +1042,6 @@
               system
               ;
           };
-          dev-tracker-inbox-state = import ./tests/dev-tracker-inbox.nix {
-            inherit
-              lib
-              pkgs
-              mkHome
-              system
-              ;
-          };
           one-password-state = import ./tests/one-password.nix {
             inherit
               lib
@@ -1143,22 +1108,6 @@
             inherit (self) homeConfigurations;
           };
           host-draft-state = import ./tests/host-draft.nix {
-            inherit
-              lib
-              pkgs
-              mkHome
-              system
-              ;
-          };
-          agent-link-state = import ./tests/agent-link.nix {
-            inherit
-              lib
-              pkgs
-              mkHome
-              system
-              ;
-          };
-          herdr-hyperlink-state = import ./tests/herdr-hyperlink.nix {
             inherit
               lib
               pkgs

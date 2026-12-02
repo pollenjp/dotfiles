@@ -10,7 +10,7 @@
 //! ```
 //!
 //! label の値は 1 行の JSON (`name`・`state`・`started`・`ended`・`from`)。名前に空白・`=`・日本語が入っても崩れない。
-//! hc の端末の外 (`HC_TERMINAL_ID` も `--terminal` も無い) では、何もせず note を出して 0 で終える (旧 herdr やただの端末で、
+//! hc の端末の外 (`HC_TERMINAL_ID` も `--terminal` も無い) では、何もせず note を出して 0 で終える (hc の外のただの端末でも、
 //! 動画の skill の手順を落とさない)。`pjp child cleanup`・`restart` も、ここの読み手で ✅ を移す・引き継ぐ。
 
 use std::collections::{HashSet, VecDeque};

@@ -1,4 +1,4 @@
-//! xref-guard がほかの repo への参照を探す道具。Linux の `xref-guard.sh` の jq (`refs_lib`。claude-skills の ticket.py の XREF_RES と strip_code と
+//! xref-guard がほかの repo への参照を探す道具。Linux の `xref-guard.sh` の jq (`refs_lib`。claude-skills の pjp ticket pr (前の Python 版 ticket.py の XREF_RES と strip_code) と
 //! 同じ形) を写した。jq の Oniguruma の `\w`・`\b` は日本語も語の文字に数えるので、bash の版と同じく ASCII の文字の組で探す (日本語の直後の
 //! `owner/repo#1` も拾う)。
 //!

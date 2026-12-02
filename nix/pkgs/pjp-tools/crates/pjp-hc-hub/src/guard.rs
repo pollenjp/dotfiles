@@ -1,4 +1,4 @@
-//! `pjp hub guard`: Claude Code・Antigravity・Codex CLI の PreToolUse の hook (spec §7.3。pjp-herdr-hub の `hub-guard.sh` の写し)。
+//! `pjp hub guard`: Claude Code・Antigravity・Codex CLI の PreToolUse の hook (spec §7.3。旧 herdr のハブの `hub-guard.sh` を写したもの)。
 //!
 //! ハブの会話が書き込み系の道具 (Claude: Write / Edit / MultiEdit / NotebookEdit、Antigravity: write_file / edit_file /
 //! write_to_file / replace_file_content / multi_replace_file_content、Codex: apply_patch / Write / Edit 等) で、

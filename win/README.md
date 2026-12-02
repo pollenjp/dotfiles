@@ -1203,7 +1203,7 @@ T3 Code (desktop app) の Claude の会話も、herdr-app のハブと同じ `~/
 
 | ファイル | 渡す引数 | 効き方 |
 | --- | --- | --- |
-| `settings.json` | `--settings` | T3 が読み、T3 自身の設定の下に重ねて渡す。flag settings なので user の `settings.json` より強く、`skillOverrides` は skill ごとに勝つ。herdr と hc のハブ・子の skill (`herdr-app`・`pjp-herdr-hub`・`pjp-herdr-other-repo`・`pjp-hc-hub`・`pjp-hc-hub-panel`・`pjp-pack-hc`・`pjp-hc-child`。T3 では hc のハブの panel を使わないので、hc の pack の入口 `pjp-pack-hc` も) を off、`pjp-t3-hub` (ほかの会話では `claude-skill-overrides` がいつも off にする) を on にする。`hc` は残す |
+| `settings.json` | `--settings` | T3 が読み、T3 自身の設定の下に重ねて渡す。flag settings なので user の `settings.json` より強く、`skillOverrides` は skill ごとに勝つ。herdr-app と hc のハブ・子の skill (`herdr-app`・`pjp-hc-hub`・`pjp-hc-hub-panel`・`pjp-pack-hc`・`pjp-hc-child`。T3 では hc のハブの panel を使わないので、hc の pack の入口 `pjp-pack-hc` も) を off、`pjp-t3-hub` (ほかの会話では `claude-skill-overrides` がいつも off にする) を on にする。`hc` は残す |
 | `CLAUDE.t3.md` | `--append-system-prompt-file` | T3 の指示の後ろ (system prompt の末尾) に足す。`~/.claude/CLAUDE.md` は置き換えず、そのまま読まれる |
 
 Launch arguments の文 (T3 の `%USERPROFILE%\.t3\userdata\settings.json` の `providerInstances.claudeAgent.config.launchArgs` に入る):
@@ -1891,13 +1891,14 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   届かず space が移らない。前に space の移動に使った `Ctrl+Shift+↑↓` は割り当てない (当てると、記録どおりの値なら keys.json から外れ、端末のプログラムに
   届く)
 - 旧 herdr は PageUp・PageDown をキーの名前に持たない (0.9.5 でも、どう綴っても `herdr config check` が invalid keybinding にする。
-  [`nix/files/herdr/config.toml`](../nix/files/herdr/config.toml) のコメント) ので、旧 herdr の workspace の移動は `Ctrl+Alt+↑↓` のまま。herdr-app の中で
+  前の WSL の herdr の設定のコメントに書いていた) ので、旧 herdr の workspace の移動は `Ctrl+Alt+↑↓` のまま。herdr-app の中で
   旧 herdr を動かすと、`Ctrl+Alt+↑↓` も `Ctrl+PageUp`・`Ctrl+PageDown` も herdr-app が先に取り (herdr-app の space が移る)、旧 herdr には届かない。
   旧 herdr の workspace を `Ctrl+Alt+↑↓` で移るなら、herdr-app の外 (Windows Terminal など) で旧 herdr を開く
 - worktree の名前は `hc/<形容詞>-<名詞>-<16 進 4 桁>` (例 `hc/calm-river-8281`。フォルダは `~/.herdr/worktrees/<repo>/hc-calm-river-8281`)。
-  頭の `hc/` (herdr-app と hc の世代の印) は、旧 herdr が付ける `worktree/<形容詞>-<名詞>-<16 進 4 桁>` とずらすため。同じ形だと、Windows のハブ
-  (`%USERPROFILE%\h`) の worktree の branch が WSL の旧 herdr のハブ (`~/h`) のものと丸ごと重なりうる。重なると、両方のマシンの見回り役が同じハブの
-  チケットを読む (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.10)。prefix を開く前に focus があった
+  頭の `hc/` (herdr-app と hc の世代の印) は、旧 herdr が付ける `worktree/<形容詞>-<名詞>-<16 進 4 桁>` とずらすために付けた。前は同じ形だと、Windows のハブ
+  (`%USERPROFILE%\h`) の worktree の branch が WSL の旧 herdr のハブ (`~/h`) のものと丸ごと重なり、両方のマシンの見回り役が同じハブの
+  チケットを読みえた (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.10。旧 herdr と WSL の見回り役はやめたが、
+  名前の形はそのまま)。prefix を開く前に focus があった
   ペインのフォルダの repo に、同じ名前の branch があれば名前を作り直してから、herdr-app の worktree の小窓に渡す。小窓は Enter を待たずに、その
   checkout の HEAD から branch を切って worktree を作り、新しい space を開く (sidebar では repo の space の下に並ぶ)。machine (WSL・SSH の先) の space
   なら、その machine で作る。git の repo でないフォルダでは、小窓がわけを出す
@@ -2569,7 +2570,7 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
-叩くのは Windows に入れた `herdr.exe` (WinGet の `Herdr.Herdr`) で、WSL の herdr とは
+叩くのは Windows に入れた `herdr.exe` (WinGet の `Herdr.Herdr`) で、前の WSL の herdr (旧 herdr。やめた) とは
 別の server (session を共有しない)。`c` が起こすのも Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
 dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの。
 
@@ -2904,8 +2905,8 @@ starship の設定 `starship.toml` を、Linux と同じファイル (`nix/files
   たびに sh を起こし、bash は WSL の `bash.exe` (WindowsApps) に当たって WSL を起こす。`os = 'unix'` なら Windows では shell を探さずに飛ばし、Linux と
   macOS ではこれまでどおり判定する。runner の試験 (`runner/src/steps/files.rs` の `real_repo_starship_toml`) が、Unix の shell の custom module に
   `os` があるかを確かめる
-- 今の custom module は `custom.pjp_ssh_client` (ssh で入った shell と herdr の pane で、`PJP_SSH_CLIENT` が届いていないことを出す。Linux の herdr と
-  ssh-agent の仕組み) だけで、Windows では出ない
+- 今は custom module は無い (前は `custom.pjp_ssh_client` (ssh で入った shell と herdr の pane で、`PJP_SSH_CLIENT` が届いていないことを出す。
+  Linux の herdr と ssh-agent の仕組み) があった。旧 herdr とともに、それを使う ssh の agent の固定名の仕組みをやめて外した)
 - ほかの module は Windows でもそのまま使える (`sudo` は starship の既定の `allow_windows = false` で、Windows では出ない)。罫線 (`┌`・`│`・`└`) と
   絵文字 (`🕙`・`🌏`・`⚠`) は Linux と同じ字で、字体に無い字が □ で出るなら端末の字体を見る
 
@@ -2949,28 +2950,23 @@ winget-pkgs に載った日 (GitHub にも release を出すが、winget に載�
 ## herdr
 
 `herdr/config.toml` は Windows の herdr (WinGet の `Herdr.Herdr`) の設定で、
-`%APPDATA%\herdr\config.toml` へ配る。キーバインドと `[ui]` (sidebar の幅と行・toast) は WSL の herdr
-(`nix/files/herdr/config.toml`) と同じにしてあり、キーや値ごとの意図はそちらのコメントにある。
+`%APPDATA%\herdr\config.toml` へ配る。キーバインドと `[ui]` (sidebar の幅と行・toast) は、前は WSL の herdr の設定
+(`nix/files/herdr/config.toml`) と同じにしてあり、キーや値ごとの意図もそちらのコメントに書いていた。WSL・Linux の herdr (旧 herdr) を
+やめて WSL の設定を消したので、意図はその版の git の履歴にある (2 つを比べていた CI の lint と `nix/scripts/check-herdr-keys.sh` もやめた)。
 
-- `[keys]`・`onboarding`・`[ui]` は WSL 側と同じに保つ。CI の lint が 2 つを比べ、違えば落ちる。
-  手元でも確かめられる:
-
-  ```sh
-  nix/scripts/check-herdr-keys.sh   # 「WSL と Windows で同じ (キー 13 個)」と出れば揃っている
-  ```
-
-- `[ui]` を揃えるのは、`hr` (`herdr --remote`) で WSL や Linux の herdr に attach したときも、
-  sidebar や toast を描くのは Windows の herdr で、このファイルを読むため (つないだ先の設定は読まない)。
-  sidebar の workspace の 2 行目の先頭に、子の workspace の親 (`$parent`。claude-skills の
-  `ws-mark.sh` が置く token) を出している ([TKT-305](https://app.notion.com/p/herdr-sidebar-workspace-2-token-parent-nix-files-herdr-config-toml-ui-s-40179149a66f81d6a4f0ce9cd5a296df))。
+- `[ui]` を WSL と揃えていたのは、`hr` (`herdr --remote`) で WSL や Linux の herdr に attach したときも、
+  sidebar や toast を描くのは Windows の herdr で、このファイルを読むため (つないだ先の設定は読まない)。WSL・Linux の herdr を
+  やめたので、今は `hr` でつなぐ先が無い。
+  sidebar の workspace の 2 行目の先頭に、子の workspace の親 (`$parent`。前は claude-skills の
+  `ws-mark.sh` が置いた token。旧 herdr をやめて ws-mark.sh も消えたので、今は置かれない) を出している ([TKT-305](https://app.notion.com/p/herdr-sidebar-workspace-2-token-parent-nix-files-herdr-config-toml-ui-s-40179149a66f81d6a4f0ce9cd5a296df))。
   2 行目の親の前には親子の印・子の数・動いている子・見張り中 (claude がターンを終えて裏の shell を
-  待っているだけの間)・済んだ会話の印 (`$stat`。`🌳[2]🔄👀`・`🌱🗑️` など) を出している。どちらも同じ
-  `ws-mark.sh` が置く token。1 行目は herdr の既定のまま印を置かない (herdr が項目の間に「 · 」を挟み、
+  待っているだけの間)・済んだ会話の印 (`$stat`。`🌳[2]🔄👀`・`🌱🗑️` など) を出している。どちらも前は同じ
+  `ws-mark.sh` が置いた token (今は置かれない)。1 行目は herdr の既定のまま印を置かない (herdr が項目の間に「 · 」を挟み、
   設定では消せないため)。
   sidebar の幅は 40 桁で、右端の縦線をドラッグすると 80 桁まで広げられる。今見ていない tab の agent が
   終わった・入力を待っているときは、herdr の画面の中に toast を出す ([TKT-319](https://app.notion.com/p/herdr-sidebar-sidebar_width-40-sidebar_max_width-80-toast-delivery-herdr-WSL--40179149a66f81efb793f4bb6ad39c73))
 
-- WSL 側との違いは 2 つ。`[terminal]` を書かない (WSL 側の `default_shell = "fish"` は
+- 前の WSL 側との違いは 2 つ。`[terminal]` を書かない (WSL 側の `default_shell = "fish"` は
   Windows に無い。空のままなら、Windows の herdr は PATH の `pwsh.exe` (PowerShell 7) を使い、
   無ければ `powershell.exe` (5.1) を使う。pwsh 7 なら上の alias も pane の中で使える)。
   `[update] version_check = false` で新しい版の通知を止める ([herdr を入れる](#herdr-を入れる-winget))
@@ -3150,7 +3146,7 @@ portable の置き場所は ID ごとに分かれる (`%LOCALAPPDATA%\Microsoft\
 herdr-app は herdr の desktop app (窓の中に、herdr-core (`hc`) の terminal と agent を並べる)。winget には無く、公式の入れ方は
 PowerShell の `irm https://releases.herdr.dev/app/install.ps1 | iex` だけなので、`herdr-app/Install-HerdrApp.ps1` が公式の install.ps1
 (app と、それが呼ぶ core の install.ps1) と同じ置き場所に、dotfiles が固定した版を入れる (遠くの script は流さない)。herdr-core も、
-無ければ同じ script で入れる。どちらも WSL の herdr・winget の herdr とは別のもの
+無ければ同じ script で入れる。どちらも winget の herdr (と、やめた WSL の herdr) とは別のもの
 ([ADR 048](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/048_win_herdr_app_official_layout_20261109T230034JST/README.md))。
 
 app と core は自分で新しい版に上がる。上がる先を dotfiles が決めるため、取得元 (環境変数 `HERDR_RELEASES_URL`) を、固定した版だけを
@@ -3538,11 +3534,11 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 | `%USERPROFILE%\.ssh\config.d\` のほかのファイル | マシン固有の接続先 | my-cloud の `ssh-config.sh` などが書く。script は触らない |
 
 - `config.d` はファイル名の順に読まれ、同じキーは先に読んだ値が効く (WSL と同じ)
-- `SetEnv PJP_SSH_CLIENT=%u@%L` は、ssh 先の herdr が「同じマシンから来た接続」を見分けるのにこの PC を名乗る
-  (`<Windows のユーザー名>@<PC の名前>` のような値。[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md)・
-  [`nix/README.md`「forward された agent を固定名で見せる」](../nix/README.md#forward-された-agent-を固定名で見せる))。
-  ssh は最初に当たった `SetEnv` の行だけを使うので、`config.d` の `Host` に `SetEnv` を書いたら、そこにも
-  `PJP_SSH_CLIENT=%u@%L` を足す。前の版 (`SetEnv` の無い `config`) は、記録と同じ中身なら正本の更新として上書きされる
+- `SetEnv PJP_SSH_CLIENT=%u@%L` は、前は ssh 先の herdr が「同じマシンから来た接続」を見分けるのにこの PC を名乗るためのもの
+  (`<Windows のユーザー名>@<PC の名前>` のような値。[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md))。
+  受け取る側の仕組み (Linux の ssh の agent の固定名) は旧 herdr とともにやめたので、今は誰も読まない (受け取る sshd に `AcceptEnv` が
+  無ければ捨てられ、あっても害は無い)。行は Windows の herdr の後始末と一緒に外す。前の版 (`SetEnv` の無い `config`) は、
+  記録と同じ中身なら正本の更新として上書きされる
 - 置いたファイルは、中身の sha256 を WSL の `~/.local/state/dotfiles/windows-ssh-config.deployed.json` に覚える。
   正本が変われば上書きし、正本から消えれば消す
 - 旧経路が置いた `Include ~/dotfiles/ssh_config` の 1 行だけの `config` は、衝突にせず置き換える
