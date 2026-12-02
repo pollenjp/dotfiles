@@ -195,9 +195,10 @@ dotfiles apply
    - 入っている rustup の既定の host (`rustup show` の `Default host`) が MSVC でなければ (GNU にしていた Windows など)、
      `rustup set default-host x86_64-pc-windows-msvc` で直す。入っている toolchain には触らない (GNU の toolchain が残っていて要らなければ
      `rustup toolchain list` で見て `rustup toolchain uninstall <名前>` で外す)
-3. (`-Private` だけ) gh が github.com にログインしていなければ `gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key` を流す
+3. (`-Private` だけ) gh が github.com にログインしていなければ `gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key --scopes workflow` を流す
    (一回限りのコードは gh がクリップボードに入れるので、Enter で開いたブラウザーに貼り付けて認める)。`--git-protocol ssh` にするのは、gh に
-   `~/.gitconfig` の credential helper を書かせないため
+   `~/.gitconfig` の credential helper を書かせないため。`--scopes workflow` は、`.github/workflows/` を変える commit を push できるように
+   するため (前にログインしたマシンで足りなければ `gh auth refresh -h github.com -s workflow`)
    - コードを写そうとして Ctrl+C を押すと gh が止まる。そのときも bootstrap は止まらずに読み直しと締めの表まで出し、clone はせずに終了コード
      1 で終える (流し直すと、ログインからやり直す)。ログインのほかの所で Ctrl+C を押したときは、止めたことを 1 行出して終了コード 1 で終える
 4. 無い repo を `%USERPROFILE%\ghq\github.com\pollenjp\` に clone する (ghq の既定の root。既定の形は dotfiles だけ、`-Private` は dotfiles・

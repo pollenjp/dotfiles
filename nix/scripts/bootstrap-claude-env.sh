@@ -190,11 +190,11 @@ if jq -e 'any(.gitConfig[]; .v | startswith("!gh "))' "${generated}" >/dev/null;
   uses_gh=1
   if ! command -v gh &>/dev/null; then
     warn "gh が見つかりません。Claude の git は gh の資格情報で GitHub へ HTTPS で通します。" \
-      "gh は packages.nix が入れます。home-manager switch の後に gh auth login するか、" \
+      "gh は packages.nix が入れます。home-manager switch の後に gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインするか、" \
       "このマシンの flake で dotfiles.claude.gitViaGh.enable = false にしてください。"
   elif ! gh auth token --hostname github.com &>/dev/null; then
     warn "gh にログインしていません。Claude の git は gh の資格情報で GitHub へ HTTPS で通します。" \
-      "gh auth login を実行するか、このマシンの flake で dotfiles.claude.gitViaGh.enable = false にしてください。"
+      "gh auth login --web -h github.com -p ssh --skip-ssh-key -s workflow でログインするか、このマシンの flake で dotfiles.claude.gitViaGh.enable = false にしてください。"
   fi
 
   # git の設定ファイル (system / global) にある credential helper は、env で足す gh より

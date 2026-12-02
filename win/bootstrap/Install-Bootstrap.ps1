@@ -679,9 +679,10 @@ function Format-BootstrapNextSteps {
 
 # gh auth login の引数。ブラウザーで認める。--git-protocol ssh は、gh に ~/.gitconfig の credential helper を書かせないため
 # (https を選ぶと、書くかを聞いてくる)。ssh の鍵は作らない・上げない。一回限りのコードは gh がクリップボードに入れる (--clipboard。
-# 手で写そうとして Ctrl+C を押すと、gh が止まる)
+# 手で写そうとして Ctrl+C を押すと、gh が止まる)。--scopes workflow は、.github/workflows/ を変える commit を push できるように
+# (無いと GitHub が push を拒み、後から gh auth refresh -h github.com -s workflow で足すことになる)
 function Get-GhLoginArguments {
-    @('auth', 'login', '--hostname', 'github.com', '--web', '--clipboard', '--git-protocol', 'ssh', '--skip-ssh-key')
+    @('auth', 'login', '--hostname', 'github.com', '--web', '--clipboard', '--git-protocol', 'ssh', '--skip-ssh-key', '--scopes', 'workflow')
 }
 
 # 状態の表の 1 行。Kind は直すことの種類 ('' = 直すことが無い、missing = 入っていない・無い (流せば入れる・作る)、fix = 足りない
