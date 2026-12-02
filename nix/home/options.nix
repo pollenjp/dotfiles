@@ -122,7 +122,7 @@ let
       text = ''
         dotfiles.herdr.enable はやめました (旧 herdr の TUI。herdr の包み・設定・abbr・herdr の skill と、ssh の agent の固定名の仕組み)。
         書いても何も入らないので、ホストのファイルからこの行を消してください。hc (herdr-core) は dotfiles.herdrCore.enable、
-        Windows の herdr・herdr-app は dotfiles.wsl.windowsFiles.herdr.enable のままです (nix/README.md の「旧 herdr をやめた」)。
+        Windows の herdr-app・herdr-core は dotfiles.wsl.windowsFiles.herdr.enable のままです (nix/README.md の「旧 herdr をやめた」)。
       '';
     }
     {
@@ -1201,14 +1201,15 @@ in
       defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
       example = false;
       description = ''
-        Windows に herdr (winget の `Herdr.Herdr`) と herdr-app・herdr-core を、dotfiles が固定した版で入れるマシンか。
+        Windows に herdr-app と herdr-core (hc) を、dotfiles が固定した版で入れるマシンか (herdr-app の mod・キー・skill の手順の on/off も兼ねる)。
         効くのは `windowsFiles.enable = true` のマシンだけ (配らないマシンでは true でも何もしない)。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。
-        WSL の旧 herdr の TUI (やめた `herdr.enable`) とは別のもの。
+        WSL の旧 herdr の TUI (やめた `herdr.enable`) とは別のもの。前は Windows の herdr の TUI (winget の `Herdr.Herdr`) も入れていたが、
+        やめた (Windows の PC から外す手順は win/README.md の「herdr の TUI をやめた」)。名前は前のまま。
 
         switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsHerdr` に落ち (home/modules/group.nix。
-        `windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら bootstrap-windows-herdr.sh・
+        `windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら
         bootstrap-windows-herdr-app.sh を飛ばす (script の冒頭の `# tool: windowsHerdr`)。bootstrap-windows-pin-updates.sh も、false なら
-        herdr・herdr-app・herdr-core の新しい版を確かめない。group.json が無い前の世代では、今までどおり入れる。
+        herdr-app・herdr-core の新しい版を確かめない。group.json が無い前の世代では、今までどおり入れる。
 
         false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
       '';

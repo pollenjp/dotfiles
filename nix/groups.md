@@ -44,7 +44,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | herdr-core (hc) | `herdrCore.enable` | off | on | Linux (macOS でない) |
 | systemd の linger (ログアウトしても user の service を止めない) | `linger.enable` | off | on | 既定は `herdrCore.enable` に従う・Linux (macOS でない) |
 | Windows の Claude Code | `wsl.windowsFiles.claudeCode.enable` | off | on | `wsl.windowsFiles.enable` |
-| Windows の herdr・herdr-app | `wsl.windowsFiles.herdr.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の herdr-app・herdr-core | `wsl.windowsFiles.herdr.enable` | off | on | `wsl.windowsFiles.enable` |
 | cursor-agent | `cursorAgent.enable` | off | on |  |
 | T3 Code (t3 と t3code.service) | `t3Code.enable` | off | on | Linux (macOS でない)・`claude.enable` |
 | Windows の T3 Code | `wsl.windowsFiles.t3Code.enable` | off | on | `wsl.windowsFiles.enable` |
@@ -90,7 +90,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | herdr-core (hc) | off | off | on | on |
 | systemd の linger (ログアウトしても user の service を止めない) | off | off | on | on |
 | Windows の Claude Code | off | off | on | – |
-| Windows の herdr・herdr-app | off | off | on | – |
+| Windows の herdr-app・herdr-core | off | off | on | – |
 | cursor-agent | off | off | on | on |
 | T3 Code (t3 と t3code.service) | off | off | on | on |
 | Windows の T3 Code | off | off | on | – |

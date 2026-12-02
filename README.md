@@ -31,6 +31,7 @@ SSH 鍵も gh のログインもまだの新しい WSL の PC は、`setup-local
 
 集約ハブ `~/h` は herdr-app と hc のハブで、Windows では runner が公開の `pjp hub init` で作る（[`win/README.md`](./win/README.md)）。
 WSL・Linux の herdr の TUI（旧 herdr）とそのハブ・子の仕組みはやめた（[`nix/README.md`](./nix/README.md#旧-herdr-をやめた) の「旧 herdr をやめた」）。
+Windows の herdr の TUI（winget の `Herdr.Herdr`）もやめた（[`win/README.md`](./win/README.md#herdr-の-tui-をやめた) の「herdr の TUI をやめた」）。
 
 > 以前は `~/dotfiles` に clone して `./main.bash setup` で symlink を張る旧経路もあった
 > （Windows の Git Bash もこれを使っていた）。

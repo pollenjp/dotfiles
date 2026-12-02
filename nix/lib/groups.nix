@@ -63,8 +63,8 @@ let
 
   # 前のグループ (ADR 057) と同じ道具にするために足す道具。書き方は nix/README.md の「設定グループ」の「前のグループから移す」
   removedGroups = {
-    personal = "前の personal と同じにするなら Claude Code・herdr-core・claude-skills・cc-pages・ntn・git の名前とメール (win/ を配るマシンは Windows の Claude Code・herdr・claude アカウント・Claude Desktop・ntn も)";
-    company = "前の company と同じにするなら Claude Code・herdr-core (win/ を配るマシンは Windows の Claude Code・herdr も) と、ホストで足していた道具";
+    personal = "前の personal と同じにするなら Claude Code・herdr-core・claude-skills・cc-pages・ntn・git の名前とメール (win/ を配るマシンは Windows の Claude Code・herdr-app・claude アカウント・Claude Desktop・ntn も)";
+    company = "前の company と同じにするなら Claude Code・herdr-core (win/ を配るマシンは Windows の Claude Code・herdr-app も) と、ホストで足していた道具";
     client = "前の client と同じにするなら、ホストで足していた道具だけ";
   };
 
@@ -123,7 +123,7 @@ let
     herdrCore = "herdr-core (hc)";
     linger = "systemd の linger";
     windowsClaudeCode = "Win の Claude Code";
-    windowsHerdr = "Win の herdr";
+    windowsHerdr = "Win の herdr-app";
     t3Code = "T3 Code";
     windowsT3Code = "Win の T3 Code";
     privateSkills = "private な skill";
@@ -314,7 +314,7 @@ let
       follows = "herdrCore";
     })
     (windowsFilesTool "windowsClaudeCode" "Windows の Claude Code" "claudeCode" { })
-    (windowsFilesTool "windowsHerdr" "Windows の herdr・herdr-app" "herdr" { })
+    (windowsFilesTool "windowsHerdr" "Windows の herdr-app・herdr-core" "herdr" { })
     (tool "cursorAgent" "cursor-agent" [ "cursorAgent" "enable" ] { })
     # T3 Code (CLI と常駐の service・設定)。公式の配布物は Linux 版だけ。claude のアカウント t3 と Claude の設定を前提にするので、
     # claude が off なら効かない
