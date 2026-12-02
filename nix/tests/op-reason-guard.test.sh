@@ -6,7 +6,8 @@
 #
 #   bash nix/tests/op-reason-guard.test.sh [<op-reason-guard.sh のパス>]
 #
-# flake の checks (op-reason-guard-test) が Nix のサンドボックスで流す。使うのは bash・jq・coreutils と偽の herdr。
+# flake の checks (op-reason-guard-test) が Nix のサンドボックスで流す。使うのは bash・jq・coreutils と偽の hc・herdr
+# (herdr は呼ばれないことを見るためのもの)。
 #
 # ## 確かめること
 #
@@ -18,8 +19,8 @@
 #       引数・コメント。op --reason … (wrapper) と、承認の要らない op.exe の whoami・signout・--version・--help も止めない
 #     - claude-op-reason.json が無い・enable が false のマシンでは何も止めない
 #   拒否・時間切れのあと (PostToolUse・PostToolUseFailure)
-#     - この会話の end が denied なら、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこからを additionalContext に、
-#       1 行を systemMessage に出す。hookEventName は入力の event
+#     - この会話の end が denied なら、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこから (この会話。記録の caller に
+#       旧 herdr の workspace と pane があっても出さない) を additionalContext に、1 行を systemMessage に出す。hookEventName は入力の event
 #     - timeout なら時間切れの文、interrupted (承認を待つ間に止められた) なら止められた文と Bash の timeout の勧め
 #     - end が lock-timeout (Windows の mutex を待ち切れなかった) なら、ほかの op (WSL か Windows) の承認待ちが終わらない文
 #     - この会話の refused が lock-timeout (ほかの op の承認待ちが終わらない)・interrupted (それを待つ間に止められた) でも
@@ -30,14 +31,17 @@
 #     - end に fallback (op-reason.exe から launcher.ps1 に回った) があれば、その why を添える
 #     - ほかの会話の end・approved・failed では何も出さない。同じ end は 2 回目に出さない (見た印)
 #     - subagent (入力に agent_id) では、問いを出させず報告に書かせる
-#     - herdr の workspace に子の印 (token parent) があれば、AskUserQuestion を使わずに問いを書くと言い切る
+#     - hc の端末でない会話では、子の決まりを条件つきで書く (herdr の名を出さない)
 #     - hc の端末 (HC_TERMINAL_ID がある) では、hc get <端末> --json に親の端末か label pjp.role=child があれば hc の子の決まりを
-#       言い切り、どちらも無ければ条件つきで書く。どちらでも、漏れた HERDR_ENV があっても herdr を呼ばない
+#       言い切り、どちらも無ければ条件つきで書く
+#     - 旧 herdr の pane の env (HERDR_ENV・HERDR_WORKSPACE_ID) が漏れていて、PATH の herdr が子の印のある workspace を返す会話でも、
+#       herdr を呼ばずに子の決まりを条件つきで書く (herdr を呼ぶ道が無いことの見張り)
 #
 # ## 作り
 #
-# 偽の herdr は workspace get に FAKE_HERDR_JSON を返す。記録は XDG_STATE_HOME の op-reason/log.jsonl (op-reason の記録の
-# 置き場所) に jq で並べる。shebang は $BASH から作る (サンドボックスに /usr/bin/env が無い)。
+# 偽の herdr は呼ばれた引数を herdr.calls に残し、workspace get には子の印 (token parent・kin の 🌱) のある workspace を返す。
+# 偽の hc は get に FAKE_HC_JSON を返す。記録は XDG_STATE_HOME の op-reason/log.jsonl (op-reason の記録の置き場所) に jq で
+# 並べる。shebang は $BASH から作る (サンドボックスに /usr/bin/env が無い)。
 
 set -u -o pipefail
 
@@ -59,13 +63,8 @@ log=${XDG_STATE_HOME}/op-reason/log.jsonl
 
 {
   printf '#!%s\n' "${BASH}"
-  cat <<'EOF'
-if [[ "$1 $2" == "workspace get" ]]; then
-  printf '%s\n' "${FAKE_HERDR_JSON:-{\}}"
-  exit 0
-fi
-exit 1
-EOF
+  printf 'echo "$*" >>%q\n' "${work}/herdr.calls"
+  printf '%s\n' "echo '{\"result\":{\"workspace\":{\"label\":\"🌱 dotfiles: op\",\"tokens\":{\"parent\":\"↑ 親の会話\",\"kin\":\"🌱\"}}}}'"
 } >"${work}/bin/herdr"
 chmod +x "${work}/bin/herdr"
 export PATH=${work}/bin:${PATH}
@@ -187,12 +186,12 @@ put_call a s1 denied 1000
 post PostToolUseFailure
 ctx=$(context)
 if [[ ${ctx} == *打ち直さない* && ${ctx} == *①* && ${ctx} == *②* && ${ctx} == *③* && ${ctx} == *10:11:20* &&
-  ${ctx} == *設定を読む* && ${ctx} == *"op item get a"* && ${ctx} == *"workspace「TKT-1 テスト」・pane wX:p1"* &&
+  ${ctx} == *設定を読む* && ${ctx} == *"op item get a"* && ${ctx} == *"どこから (この会話)"* && ${ctx} != *workspace「* &&
   $(jq -r '.systemMessage // empty' "${work}/stdout") == *拒否* &&
   $(jq -r '.hookSpecificOutput.hookEventName' "${work}/stdout") == PostToolUseFailure ]]; then
-  ok "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこからを出す"
+  ok "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこから (この会話。記録の旧 herdr の workspace は出さない) を出す"
 else
-  ng "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこからを出す" "$(detail)"
+  ng "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこから (この会話。記録の旧 herdr の workspace は出さない) を出す" "$(detail)"
 fi
 if [[ ${ctx} != *'launcher.ps1 で動いた'* ]]; then
   ok "end に fallback が無ければ、launcher.ps1 に回ったとは書かない"
@@ -260,7 +259,7 @@ for case in "lock-timeout:承認待ちが終わらず" "interrupted:承認待ち
   reset_log
   put_refused s1 "${case%%:*}" 3600
   post PostToolUseFailure
-  if [[ $(context) == *"${case#*:}"* && $(context) == *"op item get b"* && $(context) == *"herdr の外の会話"* ]]; then
+  if [[ $(context) == *"${case#*:}"* && $(context) == *"op item get b"* && $(context) == *"どこから (この会話)"* ]]; then
     ok "refused の ${case%%:*} でも問いを出させる"
   else
     ng "refused の ${case%%:*} でも問いを出させる" "$(detail)"
@@ -315,19 +314,17 @@ else
 fi
 reset_log
 put_call e s1 denied 5000
-export HERDR_ENV=1 HERDR_WORKSPACE_ID=wX
-export FAKE_HERDR_JSON='{"result":{"workspace":{"label":"dotfiles: op","tokens":{"parent":"↑ TKT-1"}}}}'
 post PostToolUse
-unset HERDR_ENV HERDR_WORKSPACE_ID FAKE_HERDR_JSON
-if [[ $(context) == *"この pane は herdr の指揮役の子"* && $(context) == *"AskUserQuestion を使わず"* ]]; then
-  ok "herdr の子の印があれば、AskUserQuestion を使わずに問いを書くと言い切る"
+ctx=$(context)
+if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} == *"それ以外は AskUserQuestion で聞く"* &&
+  ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr* ]]; then
+  ok "hc の端末でない会話では、子の決まりを条件つきで書く (herdr の名を出さない)"
 else
-  ng "herdr の子の印があれば、AskUserQuestion を使わずに問いを書くと言い切る" "$(detail)"
+  ng "hc の端末でない会話では、子の決まりを条件つきで書く (herdr の名を出さない)" "$(detail)"
 fi
 
-# hc (herdr-core) の端末 (HC_TERMINAL_ID がある): hc get <端末> --json の親の端末か label pjp.role=child で見分け、HERDR_ENV が
-# 漏れていても herdr を呼ばない。偽の hc は get に FAKE_HC_JSON を返し、偽の herdr (子の印のある workspace を返す) は呼ばれた
-# ことを herdr.calls に残す。どちらも PATH の先頭の dir に置く
+# hc (herdr-core) の端末 (HC_TERMINAL_ID がある): hc get <端末> --json の親の端末か label pjp.role=child で見分ける。偽の hc は
+# get に FAKE_HC_JSON を返す (PATH の先頭の dir に置く)
 mkdir -p "${work}/bin-hc"
 {
   printf '#!%s\n' "${BASH}"
@@ -339,41 +336,50 @@ fi
 exit 1
 EOF
 } >"${work}/bin-hc/hc"
-{
-  printf '#!%s\n' "${BASH}"
-  printf 'echo "$*" >>%q\n' "${work}/herdr.calls"
-  printf '%s\n' "echo '{\"result\":{\"workspace\":{\"label\":\"🌱 dotfiles: op\",\"tokens\":{\"parent\":\"↑ TKT-1\"}}}}'"
-} >"${work}/bin-hc/herdr"
-chmod +x "${work}/bin-hc/hc" "${work}/bin-hc/herdr"
-# hc_case <id> <epoch> <hc get の JSON>: この会話の denied を記録に置き、hc の端末の env (漏れた HERDR_* も) で PostToolUse を流す
+chmod +x "${work}/bin-hc/hc"
+# hc_case <id> <epoch> <hc get の JSON>: この会話の denied を記録に置き、hc の端末の env で PostToolUse を流す
 hc_case() {
   local saved_path=${PATH}
   reset_log
   put_call "$1" s1 denied "$2"
-  : >"${work}/herdr.calls"
-  export PATH="${work}/bin-hc:${PATH}" HC_TERMINAL_ID=t1h HERDR_ENV=1 HERDR_WORKSPACE_ID=wX FAKE_HC_JSON="$3"
+  export PATH="${work}/bin-hc:${PATH}" HC_TERMINAL_ID=t1h FAKE_HC_JSON="$3"
   post PostToolUse
   export PATH="${saved_path}"
-  unset HC_TERMINAL_ID HERDR_ENV HERDR_WORKSPACE_ID FAKE_HC_JSON
+  unset HC_TERMINAL_ID FAKE_HC_JSON
 }
 hc_case f 6000 '{"address":"t1h","name":"dotfiles-x","parent":"e56d/t8","labels":{"herdr.space":"sp1"}}'
-if [[ $(context) == *"この端末は hc の指揮役の子"* && $(context) == *"AskUserQuestion を使わず"* && ! -s ${work}/herdr.calls ]]; then
-  ok "hc の端末で親の端末がいれば、herdr を呼ばずに hc の子の決まりを言い切る"
+if [[ $(context) == *"この端末は hc の指揮役の子"* && $(context) == *"AskUserQuestion を使わず"* ]]; then
+  ok "hc の端末で親の端末がいれば、hc の子の決まりを言い切る"
 else
-  ng "hc の端末で親の端末がいれば、herdr を呼ばずに hc の子の決まりを言い切る" "$(detail) herdr=$(cat "${work}/herdr.calls")"
+  ng "hc の端末で親の端末がいれば、hc の子の決まりを言い切る" "$(detail)"
 fi
 hc_case g 7000 '{"address":"t1h","parent":null,"labels":{"pjp.role":"child"}}'
-if [[ $(context) == *"この端末は hc の指揮役の子"* && ! -s ${work}/herdr.calls ]]; then
+if [[ $(context) == *"この端末は hc の指揮役の子"* ]]; then
   ok "hc の端末で label pjp.role=child なら、親が無くても hc の子の決まりを言い切る"
 else
-  ng "hc の端末で label pjp.role=child なら、親が無くても hc の子の決まりを言い切る" "$(detail) herdr=$(cat "${work}/herdr.calls")"
+  ng "hc の端末で label pjp.role=child なら、親が無くても hc の子の決まりを言い切る" "$(detail)"
 fi
 hc_case h 8000 '{"address":"t1h","parent":null,"labels":{"pjp.role":"hub"}}'
 ctx=$(context)
-if [[ ${ctx} == *"herdr や hc の指揮役から依頼を受けて動いている子は"* && ${ctx} != *"指揮役の子 ("* && ! -s ${work}/herdr.calls ]]; then
-  ok "hc の端末で親も label pjp.role=child も無ければ、漏れた HERDR_ENV の workspace に子の印があっても herdr を呼ばず、条件つきで書く"
+if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} != *"指揮役の子 ("* ]]; then
+  ok "hc の端末で親も label pjp.role=child も無ければ、子の決まりを条件つきで書く"
 else
-  ng "hc の端末で親も label pjp.role=child も無ければ、漏れた HERDR_ENV の workspace に子の印があっても herdr を呼ばず、条件つきで書く" \
+  ng "hc の端末で親も label pjp.role=child も無ければ、子の決まりを条件つきで書く" "$(detail)"
+fi
+
+# 旧 herdr の pane の env が漏れた会話: PATH の偽の herdr は子の印のある workspace を返すが、呼ばれずに条件つきで書く
+reset_log
+put_call j s1 denied 9000
+: >"${work}/herdr.calls"
+export HERDR_ENV=1 HERDR_WORKSPACE_ID=wX HERDR_PANE_ID=wX:p1
+post PostToolUse
+unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_PANE_ID
+ctx=$(context)
+if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr* &&
+  ! -s ${work}/herdr.calls ]]; then
+  ok "旧 herdr の pane の env が漏れていて、PATH の herdr が子の印のある workspace を返しても、herdr を呼ばずに条件つきで書く"
+else
+  ng "旧 herdr の pane の env が漏れていて、PATH の herdr が子の印のある workspace を返しても、herdr を呼ばずに条件つきで書く" \
     "$(detail) herdr=$(cat "${work}/herdr.calls")"
 fi
 

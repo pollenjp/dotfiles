@@ -4,10 +4,10 @@
 # Claude Code の hook。Bash で SSH agent (1Password) を使うコマンドを打つ前に知らせ、断られたら打ち直さずに
 # 選択肢の問いを出させる (ADR 029)。
 #
-# herdr の中の SSH_AUTH_SOCK は手元の PC から SSH の接続で転送された agent を指し (ADR 025)、1Password の承認の
-# 画面は手元の PC に出るが、どの pane のどの Claude が頼んだかは出ない。ユーザーは出どころの分からない依頼を
-# 断るので、打つ前に「どこから・何を・承認の画面はどの接続の端末に出るか」を知らせる。判断は script がするので
-# token を使わない (Claude に文を足すのは、断られたときだけ)。
+# ssh で入ったマシンの SSH_AUTH_SOCK は手元の PC から SSH の接続で転送された agent を指し、1Password の承認の画面は
+# 手元の PC に出るが、どの会話の Claude が頼んだかは出ない。ユーザーは出どころの分からない依頼を断るので、打つ前に
+# 「何を・承認の画面はどの接続の端末に出るか」をその会話の画面に出す。判断は script がするので token を使わない
+# (Claude に文を足すのは、断られたときと、中継を通る接続に理由が無いときだけ)。
 #
 # ## 打つ前 (PreToolUse・matcher Bash)
 #
@@ -35,24 +35,16 @@
 # 入れたコマンドは見えない (断られたら、失敗のあとの指示で受ける)。読むのは 64 KB (gawk・mawk の無いマシンでは
 # 16 KB) までで、それより長いコマンドは読まずに抜ける (macOS の awk は長いコマンドで十数秒かかる)。
 #
-# herdr の pane (HERDR_ENV=1) では、herdr の通知 (--sound request) でも知らせる。body は「どこから」(workspace の
-# 名前・pane の ID・agent の名前)・コマンドの頭・承認の画面の接続の 3 行。同じ pane からは 600 秒に 1 回まで
-# (commit のたびに鳴らさない。印は ${XDG_STATE_HOME:-~/.local/state}/pjp-ssh-agent-notice/ の時刻で、出せた通知
-# だけを数える)。会話の画面の 1 行は毎回出す。herdr は 2 秒で切って呼び (timeout の無いマシンでは裏で流して見張る)、
-# 落ちた・返事をしないときは、その回の残りと続く 60 秒は呼ばない (印は同じ dir の herdr-down)。
-#
-# hc (herdr-core) の端末 (HC_TERMINAL_ID がある) では herdr を呼ばない。HERDR_ENV が残っていても、それは hc の core を
-# 旧 herdr の pane から立てたときに漏れた値で、その会話の herdr の pane は無い (claude-skills の
-# docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md の §7.2: 旧 herdr の会話は HERDR_ENV が 1 で HC_TERMINAL_ID が
-# 無い会話)。通知は出さず (blocked・done は herdr-app が知らせる)、断られたあとの「どこから」(端末の address と名前) と
-# 子の見分けを `hc get $HC_TERMINAL_ID --json` で読む (2 秒で切る。落ちたら env の address だけ)。
+# ユーザーへの知らせは会話の画面の 1 行 (systemMessage) だけで、音や OS の通知は出さない (hc の端末の blocked・done は
+# herdr-app が知らせる)。hc (herdr-core) の端末 (HC_TERMINAL_ID がある) では、断られたあとの「どこから」(端末の address と
+# 名前) と子の見分けを `hc get $HC_TERMINAL_ID --json` で読む (2 秒で切り、timeout の無いマシンでは裏で流して見張る。落ちたら
+# env の address だけ)。打つ前は hc を呼ばない。
 #
 # 承認の画面の接続 (conn_desc) は、SSH_AUTH_SOCK (コマンドの頭の SSH_AUTH_SOCK= が勝つ。~ と $HOME は置き換える) の
-# symlink の先を見る。sshd が転送した agent (s.*.sshd.*) なら、pjp-agent-link の記録 (~/.local/state/pjp-agent-link/
-# conn/) の時刻と PJP_SSH_CLIENT の値 (無ければファイルの時刻) と、同じ dir のより新しい接続を出す。socket かどうかは
-# 見ず、ファイルがあるかで見る (sshd は接続を閉じると socket を消す)。空なら、WSL では Windows の 1Password が出すと
-# 言い (WSL の ssh は Windows の ssh.exe へのラッパーで、要求元は「Windows Terminal」としか出ない)、ほかでは分から
-# ないと言う (ssh の設定の IdentityAgent で agent を使うことがある)。
+# symlink の先を見る。sshd が転送した agent (s.*.sshd.*) なら、そのファイルの時刻 (接続が入った時刻) と、同じ dir の
+# より新しい接続の時刻を出す。socket かどうかは見ず、ファイルがあるかで見る (sshd は接続を閉じると socket を消す)。
+# 空なら、WSL では Windows の 1Password が出すと言い (WSL の ssh は Windows の ssh.exe へのラッパーで、要求元は
+# 「Windows Terminal」としか出ない)、ほかでは分からないと言う (ssh の設定の IdentityAgent で agent を使うことがある)。
 #
 # ## op-reason の SSH の中継 (dotfiles.opReason.sshRelay)
 #
@@ -82,8 +74,8 @@
 # ## 断られたあと (PostToolUse・PostToolUseFailure・matcher Bash)
 #
 # 0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure が来る (入力の error に出力が入る。Claude Code
-# 2.1.306 で確かめた)。出力に次の文言があれば、Claude に指示を足し (additionalContext)、会話の画面に 1 行と、herdr の
-# 通知 (理由ごとの title。間引かない) を出す。文言は偽の agent と使い捨ての sshd で ssh・scp・git から集めた。
+# 2.1.306 で確かめた)。出力に次の文言があれば、Claude に指示を足し (additionalContext)、会話の画面に理由ごとの title の
+# 1 行を出す。文言は偽の agent と使い捨ての sshd で ssh・scp・git から集めた。
 #
 #   断られた       agent refused operation (ssh の sign_and_send_pubkey: … と、git の署名の Couldn't sign message …)
 #   通信が切れた   communication with agent failed (同じ形)
@@ -96,13 +88,12 @@
 # 隠れたもの) は、行の頭も ssh・git の出す形 (sign_and_send_pubkey: など) に固定する。成功した grep・cat の結果に
 # 出た文言で当てないため。
 #
-# 指示は「同じコマンドを打ち直さない。何を (コマンドの頭) とどこから (workspace・pane・agent) を書いてから、
-# ① 直し方 (推奨) ② 飛ばして進める ③ 止める の問いを出す」。① は、断られたら「1Password を開いて承認する」、通信が
-# 切れた・届かないなら agent の口の種類ごと (転送された接続なら「このマシンへ接続し直す」、手元の口なら「1Password を
-# 起動してロックを解除する」、WSL で空なら Windows の 1Password、空なら SSH_AUTH_SOCK を設定する)。herdr や hc の指揮役の
-# 子は AskUserQuestion を使わず、問いを書いてターンを終える (workspace に子の印があるか、hc の端末に親か label
-# pjp.role=child があれば言い切る。印は child_mark・hc_child_mark)。
-# subagent の中 (入力に agent_id がある) では問いを出させず、報告に書いて終えさせる。
+# 指示は「同じコマンドを打ち直さない。何を (コマンドの頭) とどこから (hc の端末の address と名前・subagent。どちらでも
+# ない会話は「hc の外の会話」) を書いてから、① 直し方 (推奨) ② 飛ばして進める ③ 止める の問いを出す」。① は、断られたら
+# 「1Password を開いて承認する」、通信が切れた・届かないなら agent の口の種類ごと (転送された接続なら「このマシンへ接続し
+# 直す」、手元の口なら「1Password を起動してロックを解除する」、WSL で空なら Windows の 1Password、空なら SSH_AUTH_SOCK を
+# 設定する)。hc の指揮役の子は AskUserQuestion を使わず、問いを書いてターンを終える (hc の端末に親か label pjp.role=child
+# があれば言い切る。印は hc_child_mark)。subagent の中 (入力に agent_id がある) では問いを出させず、報告に書いて終えさせる。
 #
 # ## 黙る場面
 #
@@ -748,7 +739,7 @@ relay_detour='中継を通さずに 1Password に直につなぐ書き方 (-o Id
 # 1Password が伏せた求めをトレイから承認する手 (中継の知らせの会話の 1 行に添える)
 relay_tray='1Password の画面が出なければ、タスクバーの 1Password のアイコンから「SSHリクエストを待機中……」を開いて承認'
 
-# relay_before <頭>: 中継を通る接続を打つ前の知らせ (会話の 1 行・理由が無ければ Claude への 1 文・herdr の通知)
+# relay_before <頭>: 中継を通る接続を打つ前の知らせ (会話の 1 行と、理由が無ければ Claude への 1 文)
 relay_before() {
   local head=$1 reason reason_text msg note rctx
   if reason=$(reason_of "${cmd}"); then
@@ -768,14 +759,10 @@ relay_before() {
     jq -cn --arg m "${msg}" '{systemMessage: $m}' || true
   else
     rctx="[ssh-agent] このコマンドの ssh は op-reason の SSH の中継を通り、ユーザーが op-reason の窓で呼び出しを許可する (理由が無いと窓に「理由なし」と出る)。"
-    rctx+="次から ssh を使うコマンド (ssh・git の push / fetch / clone・rsync など) は、頭に OPREASON_SSH_REASON='<何のための ssh か>' を付けて打つ (例: OPREASON_SSH_REASON='example-laptop の herdr の様子を見る' ssh example-laptop.local …)。"
+    rctx+="次から ssh を使うコマンド (ssh・git の push / fetch / clone・rsync など) は、頭に OPREASON_SSH_REASON='<何のための ssh か>' を付けて打つ (例: OPREASON_SSH_REASON='example-laptop のディスクの空きを見る' ssh example-laptop.local …)。"
     rctx+=${relay_detour}
     jq -cn --arg m "${msg}" --arg c "${rctx}" \
       '{systemMessage: $m, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $c}}' || true
-  fi
-  if herdr_ready && notify_due; then
-    where_desc
-    herdr_notify "${note}" "${where}"$'\n'"${head}"$'\n'"${reason_text}" && touch_stamp
   fi
   return 0
 }
@@ -1013,23 +1000,6 @@ is_ssh_url() {
 
 # --- 承認の画面の接続
 
-# record_field <file> <key>: pjp-agent-link の記録 (key=value の行) から 1 つ読む
-record_field() {
-  local k v
-  [[ -f $1 ]] || return 1
-  while IFS='=' read -r k v; do
-    if [[ ${k} == "$2" ]]; then
-      printf '%s' "${v}"
-      return 0
-    fi
-  done <"$1"
-  return 1
-}
-
-agent_record() {
-  printf '%s' "${HOME}/.local/state/pjp-agent-link/conn/${1##*/}"
-}
-
 mtime() {
   stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null || echo 0
 }
@@ -1042,28 +1012,10 @@ tilde() {
   printf '%s' "${1/#"${HOME}"/\~}"
 }
 
-# conn_epoch <socket>: 接続が入った時刻 (UNIX 秒)。記録の opened (ns)、無ければファイルの時刻
-conn_epoch() {
-  local opened
-  opened=$(record_field "$(agent_record "$1")" opened) || opened=""
-  if [[ ${opened} =~ ^[0-9]{10,}$ ]]; then
-    printf '%s' "${opened:0:${#opened}-9}"
-  else
-    mtime "$1"
-  fi
-}
-
-# conn_client <socket>: 記録の PJP_SSH_CLIENT の値 (無い・% が残る値は出さない)
-conn_client() {
-  local c
-  c=$(record_field "$(agent_record "$1")" client) || return 0
-  [[ -n ${c} && ${c} != *%* ]] && printf '%s' "${c}"
-  return 0
-}
-
-# conn_desc <SSH_AUTH_SOCK の値>: 「承認の画面は…」の文 (日本語と英数字の間にだけ空白を置くので、文ごと返す)
+# conn_desc <SSH_AUTH_SOCK の値>: 「承認の画面は…」の文 (日本語と英数字の間にだけ空白を置くので、文ごと返す)。転送された
+# agent の接続が入った時刻は、sshd が作った口のファイルの時刻で見る
 conn_desc() {
-  local sock=$1 target t tgt_t best_t=0 newer="" f client
+  local sock=$1 target t tgt_t best_t=0 f
   if [[ -z ${sock} ]]; then
     # WSL の ssh は Windows の ssh.exe へのラッパーで、SSH_AUTH_SOCK を使わない (nix/README「WSL の .exe の起動を
     # 常時記録する」)。ほかのマシンでも ssh の設定の IdentityAgent で agent を使うことがあるので、出ないとは言わない
@@ -1087,19 +1039,16 @@ conn_desc() {
       return
       ;;
   esac
-  tgt_t=$(conn_epoch "${target}")
-  client=$(conn_client "${target}")
-  printf '承認の画面は %s に%s入った接続の端末に出る' "$(fmt_time "${tgt_t}")" "${client:+ ${client} から}"
+  tgt_t=$(mtime "${target}")
+  printf '承認の画面は %s に入った接続の端末に出る' "$(fmt_time "${tgt_t}")"
   for f in "${target%/*}"/s.*.sshd.*; do
     [[ -e ${f} && ${f} != "${target}" ]] || continue
-    t=$(conn_epoch "${f}")
+    t=$(mtime "${f}")
     ((t > tgt_t && t > best_t)) || continue
     best_t=${t}
-    newer=${f}
   done
-  if [[ -n ${newer} ]]; then
-    client=$(conn_client "${newer}")
-    printf ' (より新しい接続: %s%s)' "$(fmt_time "${best_t}")" "${client:+ ${client}}"
+  if ((best_t > 0)); then
+    printf ' (より新しい接続: %s)' "$(fmt_time "${best_t}")"
   fi
 }
 
@@ -1108,36 +1057,9 @@ clip() {
   jq -rn --arg s "$1" '$s | if length > 80 then .[0:79] + "…" else . end'
 }
 
-# --- herdr の通知と、どこから
+# --- どこから
 
-herdr_down_path() {
-  printf '%s/pjp-ssh-agent-notice/herdr-down' "${XDG_STATE_HOME:-${HOME}/.local/state}"
-}
-
-# herdr_ready: herdr の pane (hc の端末でない) で herdr があり、この回と直近 60 秒に呼べなかったことが無い
-herdr_ready() {
-  local f
-  ((herdr_failed == 0)) || return 1
-  # hc の端末では、漏れた HERDR_ENV があっても herdr を呼ばない (冒頭の「hc (herdr-core) の端末」)
-  [[ -z ${HC_TERMINAL_ID:-} ]] || return 1
-  [[ ${HERDR_ENV:-} == 1 ]] || return 1
-  command -v herdr &>/dev/null || return 1
-  f=$(herdr_down_path)
-  [[ ! -e ${f} ]] || (($(date +%s) - $(mtime "${f}") >= 60))
-}
-herdr_failed=0
-
-# herdr_down: 落ちた・返事をしない herdr を、この回の残りと続く 60 秒は呼ばない (Bash を毎回待たせない)
-herdr_down() {
-  local f
-  herdr_failed=1
-  f=$(herdr_down_path)
-  mkdir -p "${f%/*}" 2>/dev/null && touch "${f}" 2>/dev/null
-  return 0
-}
-
-# herdr_call <引数>…・hc_call <引数>…: herdr・hc を 2 秒で切って呼ぶ (brief_call)
-herdr_call() { brief_call herdr "$@"; }
+# hc_call <引数>…: hc を 2 秒で切って呼ぶ (brief_call)
 hc_call() { brief_call hc "$@"; }
 
 # brief_call <コマンド> <引数>…: 2 秒で切って呼ぶ。timeout の無いマシン (macOS) では裏で流して見張る
@@ -1166,44 +1088,20 @@ brief_call() {
   return "${rc}"
 }
 
-# herdr_notify <title> <body>: 音つきで知らせる。出せたら 0
-herdr_notify() {
-  herdr_ready || return 1
-  herdr_call notification show "$1" --body "$2" --sound request >/dev/null && return 0
-  herdr_down
-  return 1
-}
-
-# child_mark <workspace get の JSON>: workspace に herdr の指揮役の子の印があれば 0 (ADR 036)。印は claude-skills の
-# pjp-herdr-other-repo の ws-mark.sh が付けるもので、どれか 1 つで子とみる:
-#   token parent  子に置く親 (↑ TKT-n)。名前に印を付けていたころの ws-mark.sh も置く
-#   token kin     親子の印。子は 🌱、子かつ親は 🌱🌳 (親だけの 🌳 は子でない)
-#   名前の先頭の 🌱  ws-mark.sh が名前に印を付けていたころの形 (token は herdr の server を立て直すと消え、名前は残る)
-child_mark() {
-  jq -e '.result.workspace
-    | ((.tokens.parent // "") != "")
-      or ((.tokens.kin // "") | startswith("🌱"))
-      or ((.label // "") | startswith("🌱"))' <<<"$1" &>/dev/null
-}
-
 # hc_child_mark <hc get の JSON>: hc の指揮役の子なら 0。親の端末がある (parent が空でない。hc run で立てた端末) か、label
 # pjp.role が child (claude-skills の pjp child new が付ける。spec §7.5) のどちらか
 hc_child_mark() {
   jq -e '((.parent // "") != "") or ((.labels["pjp.role"] // "") == "child")' <<<"$1" &>/dev/null
 }
 
-# where_desc: 「どこから」(workspace の名前・pane の ID・agent の名前、hc の端末の address と名前・subagent) を where に、
-# workspace の名前を ws_label に、子の印 (child_mark・hc_child_mark) があれば ws_child に 1 を、hc の端末なら ws_hc に 1 を
-# 入れる (呼び出し元で使うので $( ) で呼ばない)。hc の端末では herdr を呼ばない
+# where_desc: 「どこから」(hc の端末の address と名前・subagent。どちらも無ければ「hc の外の会話」) を where に入れ、hc の
+# 指揮役の子 (hc_child_mark) なら hc_child に 1 を入れる (呼び出し元で使うので $( ) で呼ばない)
 where_desc() {
-  local agent_name="" agent_type part got term_name term_addr
+  local agent_type part got term_name term_addr
   local -a parts=()
   where=""
-  ws_label=""
-  ws_child=0
-  ws_hc=0
+  hc_child=0
   if [[ -n ${HC_TERMINAL_ID:-} ]]; then
-    ws_hc=1
     term_name=""
     term_addr=${HC_TERMINAL_ID}
     if command -v hc &>/dev/null && got=$(hc_call get "${HC_TERMINAL_ID}" --json) \
@@ -1211,58 +1109,17 @@ where_desc() {
       term_name=$(jq -r '.name // empty' <<<"${got}" 2>/dev/null)
       term_addr=$(jq -r --arg a "${term_addr}" '.address // $a' <<<"${got}" 2>/dev/null)
       if hc_child_mark "${got}"; then
-        ws_child=1
+        hc_child=1
       fi
     fi
     parts+=("hc の端末 ${term_addr}${term_name:+「${term_name}」}")
-  elif [[ ${HERDR_ENV:-} == 1 ]]; then
-    if [[ -n ${HERDR_WORKSPACE_ID:-} ]] && herdr_ready; then
-      if got=$(herdr_call workspace get "${HERDR_WORKSPACE_ID}"); then
-        ws_label=$(jq -r '.result.workspace.label // empty' <<<"${got}" 2>/dev/null)
-        if child_mark "${got}"; then
-          ws_child=1
-        fi
-      else
-        herdr_down
-      fi
-    fi
-    if [[ -n ${HERDR_PANE_ID:-} ]] && herdr_ready; then
-      if got=$(herdr_call agent get "${HERDR_PANE_ID}"); then
-        agent_name=$(jq -r '.result.agent.name // empty' <<<"${got}" 2>/dev/null)
-      else
-        herdr_down
-      fi
-    fi
-    [[ -z ${ws_label} ]] || parts+=("workspace「${ws_label}」")
-    [[ -z ${HERDR_PANE_ID:-} ]] || parts+=("pane ${HERDR_PANE_ID}")
-    [[ -z ${agent_name} ]] || parts+=("agent ${agent_name}")
   fi
   agent_type=$(field '.agent_type')
   [[ -z $(field '.agent_id') ]] || parts+=("subagent ${agent_type:-?}")
   for part in "${parts[@]}"; do
     where+=${where:+・}${part}
   done
-  [[ -n ${where} ]] || where="herdr の外の会話"
-}
-
-# 同じ pane からの herdr の通知は 600 秒に 1 回。印は出せた通知の時刻
-stamp_path() {
-  local key="${HERDR_SESSION:-default}-${HERDR_PANE_ID:-}"
-  printf '%s/pjp-ssh-agent-notice/notified-%s' "${XDG_STATE_HOME:-${HOME}/.local/state}" "${key//[^A-Za-z0-9_-]/_}"
-}
-
-notify_due() {
-  local f
-  f=$(stamp_path)
-  [[ -e ${f} ]] || return 0
-  (($(date +%s) - $(mtime "${f}") >= 600))
-}
-
-touch_stamp() {
-  local f
-  f=$(stamp_path)
-  mkdir -p "${f%/*}" 2>/dev/null && touch "${f}" 2>/dev/null
-  return 0
+  [[ -n ${where} ]] || where="hc の外の会話"
 }
 
 # --- 打つ前
@@ -1295,10 +1152,6 @@ before() {
   fi
   conn=$(conn_desc "${hit_sock:-${SSH_AUTH_SOCK:-}}")
   jq -cn --arg m "🔑 1Password の承認が出るかも (${hit_kind}): ${head} — ${conn}" '{systemMessage: $m}' || true
-  if herdr_ready && notify_due; then
-    where_desc
-    herdr_notify "🔑 1Password の承認が出るかも" "${where}"$'\n'"${head}"$'\n'"${conn}" && touch_stamp
-  fi
   return 0
 }
 
@@ -1438,7 +1291,7 @@ after() {
     esac
   fi
 
-  # 中継の会話の 1 行と herdr の通知に添える手 (断られた: トレイからの承認。届かない: task の起こし直し)
+  # 中継の会話の 1 行に添える手 (断られた: トレイからの承認。届かない: task の起こし直し)
   hint=""
   if ((relay)); then
     case ${reason} in
@@ -1461,12 +1314,10 @@ after() {
     ctx+="subagent の中なので、ユーザーには聞かない。ここまでの結果と、失敗したこと (何を: ${head} の接続先や署名する対象。"
     ctx+="どこから: ${where}。${conn}) を報告に書いて作業を終える。問いは呼び出した会話が出す。"
   else
-    if ((ws_child && ws_hc)); then
+    if ((hc_child)); then
       rule='この端末は hc の指揮役の子 (hc の親の端末がいるか、label pjp.role=child がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
-    elif ((ws_child)); then
-      rule='この pane は herdr の指揮役の子 (workspace に子の印 🌱 か、親を示す ↑ がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
     else
-      rule='herdr や hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
+      rule='hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
     fi
     ctx+="1. 何を (${head} の接続先や署名する対象) と、どこから (${where}) を書く。${conn}。"$'\n'
     ctx+="2. 選択肢の問いを出す: ① ${first} (推奨) ② この手順を飛ばして進める ③ ここで止める。① が選ばれたら、同じコマンドを 1 回だけ打ち直す。"$'\n'
@@ -1475,7 +1326,6 @@ after() {
 
   jq -cn --arg m "${title}: ${head} — ${conn}${hint}" --arg ev "${event}" --arg c "${ctx}" \
     '{systemMessage: $m, hookSpecificOutput: {hookEventName: $ev, additionalContext: $c}}' || true
-  herdr_notify "${title}" "${where}"$'\n'"${head}"$'\n'"${conn}${hint}" || true
   return 0
 }
 

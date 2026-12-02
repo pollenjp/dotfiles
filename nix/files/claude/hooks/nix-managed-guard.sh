@@ -179,9 +179,6 @@ reason=$(
        ~/.codex/AGENTS.md           -> 同上
        (「タスク管理」の節だけは \${REPO}/nix/files/agents/INSTRUCTIONS.dev-tracker.md。
         dotfiles.devTracker.enable のマシンでだけ末尾に連結している)
-       skills/herdr/                -> repo に実体は無い。herdr パッケージ同梱の skill を
-                                       nix/home/modules/{claude,agy,codex}.nix が張っていて、
-                                       中身は flake.lock の herdr の版で決まる
        skills/hc/                   -> 本文は hc の \`hc --skill\` の出力 (hc の版は
                                        nix/pkgs/herdr-core/releases.json)。frontmatter は
                                        nix/pkgs/herdr-core/claude-skill-head.md

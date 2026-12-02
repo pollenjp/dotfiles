@@ -24,7 +24,7 @@
 #       中を読まずに、文字のどこかに参照か git … push があれば止め、本文をファイルにするかコマンドを分けるよう返す
 #       (dir の repo が private・internal なら通す)
 #
-# 拾う形は claude-skills の ticket.sh pr (pjp-dev-tracker の ticket.py の XREF_RES と strip_code) と同じ: owner/repo#番号・
+# 拾う形は claude-skills の pjp ticket pr (pjp-dev-tracker。前の Python 版 ticket.py の XREF_RES と strip_code) と同じ: owner/repo#番号・
 # owner/repo@sha (7〜40 桁)・github.com の issues・pull・discussions・commit の URL。同じ repo と #番号 は数えない。同じ
 # repo は、push なら push 先 (insteadOf を解いた push の URL) の repo、gh なら -R・引数の PR の URL・GH_REPO の repo、どれも
 # 無ければ gh repo set-default の repo (remote.<名前>.gh-resolved)、それも無ければ dir の remote の repo を全部。

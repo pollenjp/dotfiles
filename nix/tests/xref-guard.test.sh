@@ -22,7 +22,7 @@
 #   - "$(cat <<'EOF' … EOF)" の本文は、対にならない ) があっても最後まで読む。--body-file (cd の先からの相対も)・
 #     -F - の heredoc・パイプの前の cat <<EOF・< file・$(cat file)・前の BODY=… を "$BODY" で渡したものも本文として読む
 #   - gh pr merge の件名と本文は backquote の中も数え、コメント・review の本文は本文と同じに数える
-#   - 拾う形は ticket.py と同じ (owner/repo#番号・owner/repo@sha・github.com の issues・pull・discussions・commit の URL)。
+#   - 拾う形は pjp ticket pr (前の Python 版 ticket.py) と同じ (owner/repo#番号・owner/repo@sha・github.com の issues・pull・discussions・commit の URL)。
 #     同じ repo (大文字小文字は問わない)・#番号・似た形 (foo.bar/baz#1・owner/repo#12abc・6 桁の sha) は通し、gh を呼ばない
 #   - 公開範囲は -R・引数の PR の URL・GH_REPO の repo を、無ければ dir の repo を gh で引く。PRIVATE・INTERNAL は通し、
 #     PUBLIC と、gh が落ちたときは止める
