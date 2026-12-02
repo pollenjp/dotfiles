@@ -233,7 +233,7 @@ fn notes(ctx: &mut Ctx) -> Vec<String> {
             let logged_in = ctx.sys.run(&spec, &mut |_| {}).code() == Some(0);
             if !logged_in {
                 notes.push(
-                    "gh が github.com にログインしていない → gh auth login (Claude の git は gh の資格情報で GitHub へ HTTPS で通す)"
+                    "gh が github.com にログインしていない → gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key --scopes workflow (Claude の git は gh の資格情報で GitHub へ HTTPS で通す)"
                         .to_string(),
                 );
             }

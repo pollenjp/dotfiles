@@ -346,7 +346,7 @@ git_github() {
   fi
   git "$@" || rc=$?
   if ((rc != 0)); then
-    git_github_hint="gh が使えず、SSH 鍵 (ssh-agent) でも取れませんでした。gh auth login すれば ssh-agent なしで取れます。"
+    git_github_hint="gh が使えず、SSH 鍵 (ssh-agent) でも取れませんでした。gh auth login --web -h github.com -p https -s workflow でログインすれば ssh-agent なしで取れます (Authenticate Git の問いは n)。"
   fi
   return "${rc}"
 }
@@ -2507,7 +2507,7 @@ post_notes() {
         note "        先に今の initial に作り直す: ${script_dir}/setup-local-flake.sh --force --initial のあと ~/dotfiles/setup --update"
       fi
       note '初期用のホスト initial で当てています (SSH 鍵も gh のログインもまだの段)。次は:'
-      note '        1. 1Password を入れて SSH agent を有効にし、gh auth login'
+      note '        1. 1Password を入れて SSH agent を有効にし、gh にログインする (Authenticate Git の問いは n): gh auth login --web -h github.com -p https -s workflow'
       note "        2. dotfiles-private を取る: ${script_dir}/bootstrap-dotfiles-private.sh"
       note '        3. この PC を dotfiles-private に登録する (Claude Code で pjp-dotfiles-register-host。元にするホストは initial)'
       note "        4. merge したら --steps private-fetch のあと ${script_dir}/setup-local-flake.sh --force で initial を外す"

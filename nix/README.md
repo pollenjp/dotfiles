@@ -934,7 +934,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 ⚠️  [本体の更新] 未 commit の変更があるので本体は更新しません。自分で pull してください:
          git -C /home/…/dotfiles status
 ⚠️  [bootstrap-claude-env] gh にログインしていません。Claude の git は gh の資格情報で GitHub へ HTTPS で通します。
-       gh auth login を実行するか、このマシンの flake で dotfiles.agents.gitViaGh.enable = false にしてください。
+       gh auth login --web -h github.com -p https -s workflow でログインするか (Authenticate Git の問いは n)、このマシンの flake で dotfiles.agents.gitViaGh.enable = false にしてください。
 ⚠️ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ⚠️
 
 ==> 残りの手作業
@@ -979,7 +979,7 @@ evaluation warning として 1 度出るもの。`dotfiles.notion.profile が未
 | PC | 流れ |
 | --- | --- |
 | 新しい WSL の PC（SSH 鍵も gh のログインもまだ） | [下の「新しい WSL の PC」](#新しい-wsl-の-pc)。`setup-local-flake.sh --initial` で初期用のホスト `initial` を書き、1 回目から Windows のアプリまで入れる → 鍵と gh のあとで dotfiles-private に登録し、`setup-local-flake.sh --force` で `initial` を外す |
-| dotfiles-private を読める（ほか） | 1. `./nix/scripts/setup.sh --new-machine --host <型>` で 1 回当てる（Nix と gh が入る）→ 2. `gh auth login` のあと `~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-dotfiles-private.sh` で dotfiles-private を clone する（1 で取れていれば要らない）→ 3. Claude Code で `pjp-dotfiles-register-host` skill（dotfiles-private に登録する PR。入れ直した PC のように登録済みなら飛ばす）→ 4. merge し、`~/dotfiles/setup --steps private-fetch` で手元の clone を新しくする（登録したファイルが clone に来る）→ 5. ローカル flake が clone の `nix/` を読む形にする（下の「指し直し」）→ 6. `~/dotfiles/setup --which-host` が `<user>@<hostname><TAB>private` を出すのを確かめ、`~/dotfiles/setup --update`（`--host` なし。登録したホストが選ばれる） |
+| dotfiles-private を読める（ほか） | 1. `./nix/scripts/setup.sh --new-machine --host <型>` で 1 回当てる（Nix と gh が入る）→ 2. `gh auth login --web -h github.com -p https -s workflow` で gh にログインしたあと（「Authenticate Git with your GitHub credentials?」は n） `~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-dotfiles-private.sh` で dotfiles-private を clone する（1 で取れていれば要らない）→ 3. Claude Code で `pjp-dotfiles-register-host` skill（dotfiles-private に登録する PR。入れ直した PC のように登録済みなら飛ばす）→ 4. merge し、`~/dotfiles/setup --steps private-fetch` で手元の clone を新しくする（登録したファイルが clone に来る）→ 5. ローカル flake が clone の `nix/` を読む形にする（下の「指し直し」）→ 6. `~/dotfiles/setup --which-host` が `<user>@<hostname><TAB>private` を出すのを確かめ、`~/dotfiles/setup --update`（`--host` なし。登録したホストが選ばれる） |
 | dotfiles-private を読めない | 1. `./nix/scripts/setup.sh --steps local-flake` でローカル flake を置く → 2. `~/dotfiles/flake.nix` に `tmp` を足す（[後述](#登録簿に載せずにマシンを足す)。雛形のコメントの例を 1 段外して直す）→ 3. `~/dotfiles/setup --new-machine`（`tmp` が選ばれる） |
 
 **指し直し**（ローカル flake の dotfiles-private の入力を、本体の空の stub から clone の `nix/` へ）: 1 回目に置いたローカル flake は、
@@ -1057,7 +1057,8 @@ git clone https://github.com/pollenjp/dotfiles.git ~/ghq/github.com/pollenjp/dot
 ~/ghq/github.com/pollenjp/dotfiles/nix/scripts/setup-local-flake.sh --initial   # Windows のユーザー名は自動で引く
 ~/dotfiles/setup --new-machine     # Nix → switch (initial) → win/ を配り、Windows のアプリを固定した版で入れる
 
-# 2. 手で: 1Password を入れて SSH agent を有効にし、gh auth login
+# 2. 手で: 1Password を入れて SSH agent を有効にし、gh にログインする (「Authenticate Git with your GitHub credentials?」は n)
+gh auth login --web -h github.com -p https -s workflow
 
 # 3. 登録して、initial を外す
 ~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-dotfiles-private.sh   # gh の資格情報で clone する
@@ -1086,7 +1087,7 @@ git clone https://github.com/pollenjp/dotfiles.git ~/ghq/github.com/pollenjp/dot
 - 対象ホストが `initial` の間は、setup が残りの手作業に次の段 (上の 2・3) を出す。clone にこの PC のファイルが来たのに
   `initial` を選んでいれば、外し方 (`--force`) を出す (ローカル flake のホストは、登録したホストより先に選ばれる)
 - 初回の setup では、private な repo (claude-skills・dotfiles-private・cc-pages) は取れずに警告が出る (鍵も gh のログインも
-  無いため。止まらない)。`gh auth login` のあとの `--update` で取れる
+  無いため。止まらない)。gh にログインしたあとの `--update` で取れる
 
 #### 1. 初回のブートストラップ (手順 3)
 
@@ -4320,7 +4321,7 @@ HTTPS になり、origin 名のまま通るので `origin/<branch>` も普段ど
 今までどおり ssh を通る。別名は別アカウントの鍵を使うためのものなので、gh の token
 （1 アカウント分）に寄せないのはむしろ都合がよい。
 
-**前提は `gh auth login` 済みであること。** gh 自体は `home/modules/packages.nix` が入れる
+**前提は gh にログイン済みであること**（`gh auth login --web -h github.com -p https -s workflow`。「Authenticate Git with your GitHub credentials?」は n。下の workflow scope も最初から付ける）。gh 自体は `home/modules/packages.nix` が入れる
 （以前は mise の `github-cli` で入れていた。mise 側が残っていても動き、PATH の先にある方が
 使われる）。gh が無い・未ログインなら
 bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警告のまとめ)にも出す。git の設定ファイルに
@@ -4335,8 +4336,13 @@ agents.gitViaGh.enable = false;
 
 > ⚠️ gh の token に **workflow scope** が無いと、`.github/workflows/` を変える push を
 > GitHub が拒否する（`refusing to allow an OAuth App to create or update workflow … without
-> 'workflow' scope`）。`gh auth refresh -h github.com -s workflow` で足す。
-> scope は自動では足さない（token の権限を広げるかは人が決める）。
+> 'workflow' scope`）。新しいマシンの手順と案内の文は、ログインの 1 行に `-s workflow` を入れて最初から付ける。
+> `-s workflow` なしでログイン済みのマシンは `gh auth refresh -h github.com -s workflow` で足す。
+> script はログインも refresh もしない（token の権限を広げるかは人が決める）。
+> `-p https` は、gh の `git_protocol` を https にするため（ssh にすると `gh repo clone`・`gh pr checkout` が ssh の URL を使い、
+> 1Password の agent の承認が出るか落ちる）。「Authenticate Git with your GitHub credentials?」は n と答える。
+> github.com の credential helper は gitViaGh が持つので gh に書かせない（`nix shell` の gh で入ると、一時のパスが git の設定に残る）。
+> Windows の bootstrap は `--git-protocol ssh --skip-ssh-key` のまま（[`win/README.md`](../win/README.md)）。
 
 #### plugin の marketplace と plugin も https で取る
 
