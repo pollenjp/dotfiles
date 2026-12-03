@@ -9,7 +9,8 @@ description: >-
   repo・ファイル・ログで見つけたとき、op (1Password CLI) の run・read・inject・item create・item get・item list・item delete を打とうとしたとき、
   1Password の参照 (op://…) をもらった・.env の参照を ID の形に直したいとき、エージェントが作った 1Password の項目を一覧したいとき、
   1Password に項目を作るとき (項目の種類 (category) の API 認証情報・パスワードなどを選ぶとき・種類を誤って作り直すときも)、
-  1Password の項目のメモ (notesPlain) に説明を書くとき・既にある項目のメモが空だと気づいたときに使う
+  1Password の項目のメモ (notesPlain) に説明と権限 (その値で何ができるか) を書くとき・token の権限 (scope・role) を変えたとき・
+  既にある項目のメモが空だ・権限が書かれていないと気づいたときに使う
 ---
 
 # pjp-secrets
@@ -30,7 +31,8 @@ program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環
 
 **1Password に項目を作るときは、必ずメモ (`notesPlain`) に説明を書く (ユーザーの決まり)。** 種類 (API 認証情報・パスワード・ほか) に
 よらず、一時的な項目 (🚧) でも、エージェントが op で作るときも、逃げ道でユーザーにアプリで作ってもらうときも。メモが空だと、後から
-一覧を見た人が何の項目か分からず、消してよいかも決められない。書く中身と打つ形は下の「項目のメモ」。
+一覧を見た人が何の項目か分からず、消してよいかも決められない。**メモには、その値の権限 (その値で何ができるか・どこまで届くか)
+を必ず書く。** 権限が分からないと、漏れたときに何が起こりうるか・消してよいかを決められない。書く中身と打つ形は下の「項目のメモ」。
 
 **例外: Claude Code の token のファイル。** `~/.config/claude-accounts/<名前>.env` (Windows は `%USERPROFILE%\.config\claude-accounts\<名前>.env`) の
 `CLAUDE_CODE_OAUTH_TOKEN` は、ユーザーの決定 (2026-11-19) でローカルに値を置く (Linux は権限 600 の平文、Windows は DPAPI の暗号文。`op://…` の
@@ -95,19 +97,20 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
      (下の「理由と承認」)
    - 用が済んだら消す項目は、題の頭に `🚧 ` を付ける (下の「一時的な項目」)。エージェントが op で作る項目なので、題の頭に
      `🤖 ` (一時的なら `🤖🚧 `) を付け、タグ `ai-agent` を付ける (下の「エージェントが作る項目」)
-   - **どの種類でも、JSON にメモ (`notesPlain`) の欄を入れ、説明を書いて作る** (下の「項目のメモ」。何の値か・どこが使うか・
-     いつ何の作業で作ったか・消すとどうなるか・回し方。一時的なら使った後に消すこと)。下の雛形の `<説明>` を埋める
+   - **どの種類でも、JSON にメモ (`notesPlain`) の欄を入れ、説明を書いて作る** (下の「項目のメモ」。何の値か・**権限 (その値で
+     何ができるか・効く範囲)**・どこが使うか・いつ何の作業で作ったか・消すとどうなるか・回し方。一時的なら使った後に消すこと)。
+     下の雛形の `<…>` を埋める
 
    **項目の種類 (category) は中身で選ぶ** (下の「項目の種類の選び方」)。種類は作った後に変えられない:
    - 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT
      など): API 認証情報 (`API_CREDENTIAL`。欄は `credential`)。値は空の器で作り、ユーザーがアプリで値を入れる。メモ (`notesPlain`) に、
      下の「項目のメモ」の説明を書く。出力の JSON から vault と項目の ID だけを抜いて、
      ID の形の参照を 1 行出す (作った直後の `credential` は空なので、値は出ない):
-     `printf '%s' '{"title":"🤖 <名前>","category":"API_CREDENTIAL","fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<説明>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent --format json - | jq -r '"op://\(.vault.id)/\(.id)/credential"'`
+     `printf '%s' '{"title":"🤖 <名前>","category":"API_CREDENTIAL","fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"何の値か: <…>\n権限: <scope・role の名前と中身・効く範囲・できること / できないこと>\n使う所: <repo>/<ファイル> の <環境変数の名前>\n作った時: <YYYY-MM-DD> <作業>\n消すと: <…>\n回し方: <…>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent --format json - | jq -r '"op://\(.vault.id)/\(.id)/credential"'`
    - Claude が生んでよいパスワード (ローカルの DB のパスワードなど): パスワード (`PASSWORD`。欄は `password`)。1Password の中で生む。
      メモ (`notesPlain`) に、下の「項目のメモ」の説明を書く (`password` の欄は空で渡し、`--generate-password` が埋める)。
      出力には生んだ値が入るので、捨てる (`--format json` で ID を抜かない。参照は 3 の pjp-op-ref で ID にする):
-     `printf '%s' '{"title":"🤖 <名前>","category":"PASSWORD","fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<説明>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - --generate-password=letters,digits,32 >/dev/null`
+     `printf '%s' '{"title":"🤖 <名前>","category":"PASSWORD","fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"何の値か: <…>\n権限: <この値で入れる先と、そこでの権限 (例: DB の role)。それ自体が権限を持たない値ならそう書き、届くものを書く>\n使う所: <repo>/<ファイル> の <環境変数の名前>\n作った時: <YYYY-MM-DD> <作業>\n消すと: <…>\n回し方: <…>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - --generate-password=letters,digits,32 >/dev/null`
    - ほかの種類 (下の「項目の種類の選び方」の表の 3 行目): `op item template get <種類>` で見た欄に、同じ形のメモの欄
      `{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<説明>"}` を `fields` に入れて作る
      (テンプレートに `notesPlain` があれば、その `value` に書く)
@@ -126,6 +129,9 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
    - よいと言われたら、Claude in Chrome で管理画面を開き、発行の欄 (説明・期限・権限・タグなど) を全部埋めて、**発行のボタンを
      押さずに止まる**。ログインはユーザーがする (ログインの画面が出たら止まって頼む)。hc のハブの会話では、Claude in Chrome を
      使う子を立てて任せる (立て方は skill pjp-hc-child の `references/chrome.md`)
+   - 埋めた権限の欄 (scope・role・効く資源・期限) の中身は、器のメモ (`notesPlain`) の「権限:」の段に写す (器を作る前に埋める
+     中身が決まっていれば作るときに書き、後で決まったら下の「項目のメモ」のとおりユーザーにアプリで貼ってもらう)。ユーザーが
+     画面で権限を変えたら、変えた中身を聞いてメモを直す
    - ユーザーが発行のボタンを押した後は、そのタブを読まない (screenshot・ページの文や DOM の取得・要素を探す操作など。発行された
      値が会話に写る)。ユーザーが値を器に貼ったと言ったら、画面を読まずにタブを閉じる
    - 断られた・Claude in Chrome を使えない (拡張がつながらない・skill の一覧に pjp-hc-child が無いハブなど) ときは、ユーザーが自分で
@@ -214,10 +220,11 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 (ユーザーの決まり)。エージェントが作った項目のメモが空で、ユーザーが後から何の項目か分からなかったことがある。題は短い名前に
 しかならないので、何のためか・消してよいかはメモで伝える。
 
-**書く中身** (分かるものは全部。1 行 1 項目):
+**書く中身** (分かるものは全部。1 行 1 項目。**権限の段は必ず書く**):
 
 ```text
 何の値か: <例: OpenTofu の state を暗号化する passphrase>
+権限: <その値で何ができるか。下の「権限の段」>
 使う所: <repo>/<ファイル> の <環境変数の名前 (.env の名前)>
 作った時: <YYYY-MM-DD> <何の作業で (チケットの ID や作業の名前)>
 消すと: <どうなるか (例: state を読めなくなる。消す前に作り直しが要る)>
@@ -225,16 +232,33 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 用が済んだら消す: <一時的な項目だけ。いつ・何が済んだら消すか>
 ```
 
+**権限の段 (読み飛ばさない)。** メモの中で一番大事な段。きっかけは、API の token の項目のメモに、その token がどの範囲に何をできるかが
+書かれていなかったこと。漏れたときの被害・消してよいか・回すときにどこまで同じ権限で作り直すかは、権限が分からないと決められない。
+
+- 付与された権限・scope・role の名前と中身 (名前だけでなく、何ができるか)
+- 効く範囲: どの資源・どの範囲に効くか (全体か一部か。例: 1 つの repo だけ・1 つの project の 1 つのバケットだけ・workspace 全体)
+- できること・できないこと (読むだけか、書ける・消せるか)
+- 強い権限なら、漏れたときに何が起こりうるか (例: 実質管理者・全 repo に push できる・課金の設定を変えられる)
+- 権限の正本: どこで決めたか (どの repo のどのファイル (IAM の定義など)・どの管理画面のどの設定)
+- 期限があれば期限
+- 権限を持たない値 (暗号化の passphrase・署名の鍵など) は「これ自体は権限を持たない」と書き、復号・署名できるもの・ほかの値と
+  組み合わせて何に届くかを書く (例: 「これ自体は権限を持たない。state のファイルと合わせると、state に入った認証情報が読める」)
+- 権限が分からないときは推測で書かず、「権限: 未確認」と書き、ユーザーに確かめるかを聞く (分かったら下の「直すとき」のとおり直す)
+
+**権限を変えたら、メモも直す。** scope を足した・role を直した・効く範囲を広げた / 狭めた・期限を延ばしたときは、メモの権限の段も
+同じ往復で直す (Claude が変えたなら直す中身を、ユーザーが変えたなら変えた中身を聞いて、下の「既にある項目のメモ」のとおり写せる
+コードブロックで渡す)。権限の正本 (IAM の定義のファイルなど) を直す PR を出したときも同じ。
+
 - 値そのものと、値から作ったもの (長さ・hash・頭の数文字) は書かない。ほかのシークレット (別の token・パスワード・認証情報の入った URL) も書かない
-- 外のサービスの token なら、発行した所 (サービスと画面の名前)・権限 (scope)・期限も書く
+- 外のサービスの token なら、発行した所 (サービスと画面の名前) も書く
 - 雛形の JSON は `printf '%s' '…'` の一重引用符の中なので、説明に `'` を入れない。`"` と `\` は JSON の中で `\"`・`\\` と書き、
   改行は `\n` と書く (`printf '%s'` はそのまま渡し、op が JSON として読んで改行にする)
 - 打つ形: エージェントが op で作るときは「新しくシークレットが要るとき」の 2 の雛形 (どの種類も `notesPlain` の欄を入れる)。
   逃げ道でユーザーにアプリで作ってもらうときは、上の中身を埋めた説明をコードブロックで渡し、アプリの「メモ」の欄にそのまま
   貼ってもらう
 
-**既にある項目のメモが空だと気づいたら** (参照を ID に直すとき・一覧を見たとき・ユーザーに言われたときなど)、足すかをユーザーに
-聞く (足す説明の字面も見せる)。よいと言われたら、**説明をそのまま写せるコードブロックで渡し、ユーザーに 1Password のアプリで
+**既にある項目のメモが空だ・メモに権限が書かれていないと気づいたら** (参照を ID に直すとき・一覧を見たとき・ユーザーに言われた
+ときなど)、足すかをユーザーに聞く (足す説明の字面も見せる。権限が分からなければ「権限: 未確認」とし、確かめるかも聞く)。よいと言われたら、**説明をそのまま写せるコードブロックで渡し、ユーザーに 1Password のアプリで
 その項目の「メモ」の欄に貼って保存してもらう** (これが既定)。項目は vault と題で伝える。Claude は今のメモを読まない。
 
 **罠: `op item edit` でメモを足さない。** stdin が端末でないと (Claude の Bash・hc exec など)、`op item edit` は stdin を項目の
@@ -249,11 +273,11 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
 | 中身 | 種類 (`category`) | 値の欄 | 作り方 |
 | --- | --- | --- | --- |
-| 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT など) | API 認証情報 (`API_CREDENTIAL`) | `credential` | 値は空の器を Claude が聞かずに作り、ユーザーがアプリで値を貼る。メモ (`notesPlain`) に説明。出力から ID の参照を組む |
+| 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT など) | API 認証情報 (`API_CREDENTIAL`) | `credential` | 値は空の器を Claude が聞かずに作り、ユーザーがアプリで値を貼る。メモ (`notesPlain`) に説明と**権限 (scope・効く範囲)**。出力から ID の参照を組む |
 | Claude が生んでよいパスワード (ローカルの DB のパスワードなど) | パスワード (`PASSWORD`) | `password` | `--generate-password` で 1Password の中で生む。メモ (`notesPlain`) に説明 |
 | ほか (ログイン・SSH 鍵・データベース・セキュアノートなど) | `op item template list` で名前を見て、中身に合うもの | 種類による (`op item template get <種類>` で欄を見る。テンプレートは値を持たない) | 上の 2 つに当たらなければ、作る前に種類と欄をユーザーに伝える (知らせるだけで、許可は求めない)。メモ (`notesPlain`) の欄を入れて説明 |
 
-- **どの種類もメモ (`notesPlain`) に説明を書く** (上の「項目のメモ」。一時的な項目も・逃げ道でユーザーが作る項目も)
+- **どの種類もメモ (`notesPlain`) に説明と権限を書く** (上の「項目のメモ」。一時的な項目も・逃げ道でユーザーが作る項目も)
 
 - 「新しくシークレットが要るとき」の 2 の雛形は 2 つある。外のサービスの token を PASSWORD の雛形で作らない (一覧とアイコンで
   何の値か分からなくなり、欄も `password` になる)
@@ -382,6 +406,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | 「API 認証情報の器を作った `item create --format json` を jq で読むのも同じでは」 | 作った直後の器は値の欄が空で、出力に秘密が無い。雛形の jq は参照の 1 行だけを出す。値を入れた後の項目・`--generate-password` で作った項目の出力は読まない (パスワードの雛形は出力を捨てる) |
 | 「1Password の項目は、ユーザーにアプリで作ってもらう方が確か」「作ってよいか聞いてから作る」 | 器はエージェントが聞かずに作る決まり (ユーザーの指示)。ユーザーに頼むのは値を貼ることだけ。聞くのは、承認の窓が通らずに打ち直すときだけ |
 | 「一時的な項目だから、メモは要らない」「題で何の項目か分かる」 | 一時的な項目ほど、後から消してよいかを決めるのにメモが要る。題は短い名前しか持てない。どの項目もメモ (`notesPlain`) に説明を書く (ユーザーの決まり) |
+| 「何の値かと使う所を書けば、権限は書かなくてよい」「scope の名前を書けば足りる」 | 漏れたときの被害と消してよいかは、権限 (何ができるか・どこまで届くか) で決まる。名前だけでなく中身と効く範囲を書く。分からなければ推測せず「権限: 未確認」と書いて聞く |
 | 「パスワードの雛形はメモの欄が無いので、そのまま作ればよい」 | 雛形はどの種類も `notesPlain` の欄を持つ。欄の無い JSON で作らない |
 | 「参照はユーザーに Copy Secret Reference で貼ってもらう」 | 自分で作った器の参照は、作った出力の ID から組める。貼ってもらう往復は要らない (逃げ道でユーザーが作った項目だけ、参照をもらう) |
 
@@ -409,5 +434,6 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - 外のサービスの token (API キー・auth key・PAT など) の器を `"category":"PASSWORD"` で作ろうとした (API 認証情報で作る)
 - `op item create` の題の頭の `🤖 ` か `--tags ai-agent` を落とした・ユーザーが作った項目や既にある項目に `op item edit` で 🤖 やタグを足そうとした
 - `op item create` の JSON に `notesPlain` の欄が無い・説明が空・`<説明>` のまま。逃げ道でユーザーに作ってもらうのに、メモの説明を渡していない
+- メモに権限の段が無い・権限を推測で書こうとした (分からなければ「権限: 未確認」)・token の scope や role を変えたのにメモを直していない
 - メモに値・値から作ったもの・ほかのシークレットを書こうとした
 - 空のメモに気づいて、ユーザーに聞かずに足そうとした・`op item edit` でメモを足そうとした (アプリで貼ってもらう)・`op item edit` に空の JSON や `</dev/null` を流そうとした

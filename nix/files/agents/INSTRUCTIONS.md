@@ -88,7 +88,7 @@ PR の作成・タグ「設計」の cc-page・spec / ADR の書き出しは hoo
 
 API キー・パスワード・token の値は、会話に貼らせない・ファイルに平文で書かない・値を表示するコマンド
 (`cat .env`・素の `op read`・`env` など) を打たない。値は 1Password に置き、`.env` には `op://` の参照だけを書く。
-値が要る program を起こす・`.env` や認証の設定を書く・1Password に項目を作る (種類によらず・一時的でもメモに説明を書く)・
+値が要る program を起こす・`.env` や認証の設定を書く・1Password に項目を作る (種類によらず・一時的でもメモに説明と権限 (その値で何ができるか) を書く)・
 値を貼られた・平文を見つけたときは `pjp-secrets` skill を読む。
 
 例外: Claude Code の token のファイル (`~/.config/claude-accounts/<名前>.env` の `CLAUDE_CODE_OAUTH_TOKEN`) は、ユーザーの決定
