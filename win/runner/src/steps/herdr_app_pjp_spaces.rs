@@ -7,7 +7,7 @@
 //!
 //! - mod の元は dotfiles の `win/herdr-app/mods/pjp-spaces/` (main.js・mod.json)。写した元の herdr-app の同梱の spaces は
 //!   `win/herdr-app/upstream/spaces/` (herdr-app を上げたときに元との差を取り込む 3-way の元。runner は置かない)。claude-skills の clone は
-//!   使わない (privateRepos が off のハブのホストでも置く)。herdr-app-mods はこの mod を配らない (置くのはこの手順だけで、herdrHub のホストだけ)
+//!   使わない (pjpPrivateRepos が off のハブのホストでも置く)。herdr-app-mods はこの mod を配らない (置くのはこの手順だけで、herdrHub のホストだけ)
 //! - 置き方は herdr-app-mods と同じ記録つきのコピー (herdr-app が書くファイルと名前が `.` で始まるものは配らない。元から消えたファイルは記録
 //!   どおりなら消す。mod.json を先に置く)。前の手順 (元は claude-skills の clone) が置いたものと記録 (置き先のパスと sha256) はそのまま引き継ぐ:
 //!   置き先の中身が今の元と同じなら記録だけ、記録どおりの前の写しは上書き、手で直したものは衝突 (`--force` で上書き)

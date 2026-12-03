@@ -3,8 +3,9 @@
 //!
 //! 引く順は `--host-file` → 手元の `host.toml` (雛形 `win/templates/host.minimum.toml` を bootstrap が写す。gh にログインできない PC 向け) →
 //! dotfiles-private (`resolve`)。手元と dotfiles-private の両方があれば、値は手元のものを読み、check は ⚠・apply は止める (どちらを使うか
-//! 決まらない。`Source::Both`)。on の道具の要る道具 (`groups.json` の `requires`。道具の switch `privateRepos` (pollenjp の private な repo と gh の
-//! ログイン。runner だけが読む道具) が要る道具や、集約ハブ `herdrHub` が要る windowsClaudeCode・windowsHerdr) が off なら、読むときに止める
+//! 決まらない。`Source::Both`)。on の道具の要る道具 (`groups.json` の `requires`。道具の switch `pjpPrivateRepos` (pollenjp の private な
+//! repo。runner だけが読む道具) や `windowsGh` (Windows の gh の導入とログイン。runner だけが読む道具) が要る道具、集約ハブ `herdrHub` が
+//! 要る windowsHerdr など) が off なら、読むときに止める
 //! (dotfiles-private の docs/adr/111_win_runner_without_gh_*・docs/adr/124_*)。
 //!
 //! ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。書けるのは設定グループ (`group`)・道具の switch の上書き
@@ -844,13 +845,18 @@ impl HostValues {
 /// やめた設定グループの名前 (dotfiles-private の ADR 057 の 3 つ)。書いたホストは、書き直し方を案内して止める (ADR 109)
 const REMOVED_GROUPS: [&str; 3] = ["personal", "company", "client"];
 
-/// 道具の switch `privateRepos` (pollenjp の private な repo (dotfiles-private・claude-skills) と gh のログインを使うホストか)。Nix の option を
-/// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら ssh-config・port-forward・pin-updates と google-ime の辞書は
-/// 流さず、手順 bootstrap は `-Private` を付けずに確かめる (ADR 111)
-pub const PRIVATE_REPOS: &str = "privateRepos";
+/// 道具の switch `pjpPrivateRepos` (pollenjp の private な repo (dotfiles-private・agent-skills-private) を使うホストか)。Nix の option を
+/// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら ssh-config・port-forward と google-ime の辞書は流さず、
+/// 手順 bootstrap は `-Private` を付けずに確かめる (ADR 111)。on にするには `windowsGh` も要る
+pub const PJP_PRIVATE_REPOS: &str = "pjpPrivateRepos";
+
+/// 道具の switch `windowsGh` (Windows で GitHub CLI (gh) の導入とログインを使うホストか。社用アカウントだけの PC を含む)。Nix の option を
+/// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら pin-updates は流さず、手順 bootstrap は `-Gh` を付けずに
+/// 確かめる (`pjpPrivateRepos` が on なら `windowsGh` が必須で、bootstrap は `-Private` で確かめる)
+pub const WINDOWS_GH: &str = "windowsGh";
 
 /// on の道具の要る道具 (`groups.json` の requires・requiresAny) が off なら、その誤りの文 (要る道具ごとに 1 つ。無ければ空)。
-/// 黙って手順を飛ばさず、ホストの値を読むときに止める。privateRepos の文は bootstrap の `-Private` を案内する
+/// 黙って手順を飛ばさず、ホストの値を読むときに止める。pjpPrivateRepos の文は bootstrap の `-Private` を、windowsGh の文は `-Gh` / `-Private` を案内する
 fn requires_errors(h: &HostValues) -> Vec<String> {
     let mut by_req: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (tool, reqs) in &h.groups.requires {
@@ -870,9 +876,13 @@ fn requires_errors(h: &HostValues) -> Vec<String> {
         .map(|(req, on)| {
             let origin = h.tool_origin(req);
             let on = on.join("・");
-            if req == PRIVATE_REPOS {
+            if req == PJP_PRIVATE_REPOS {
                 format!(
-                    "[tools] {PRIVATE_REPOS} が off ({origin}) なのに、private な repo を要る道具が on です: {on}。gh にログインして private な repo を取る PC なら [tools] に {PRIVATE_REPOS} = true を書き (bootstrap は -Private で流す)、取らない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
+                    "[tools] {PJP_PRIVATE_REPOS} が off ({origin}) なのに、pollenjp の private な repo を要る道具が on です: {on}。pollenjp の private な repo を取る PC なら [tools] に {PJP_PRIVATE_REPOS} = true と {WINDOWS_GH} = true を書き (bootstrap は -Private で流す)、取らない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
+                )
+            } else if req == WINDOWS_GH {
+                format!(
+                    "[tools] {WINDOWS_GH} が off ({origin}) なのに、gh のログインを要る道具が on です: {on}。gh にログインする PC なら [tools] に {WINDOWS_GH} = true を書き (bootstrap は -Gh または -Private で流す)、使わない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
                 )
             } else {
                 format!(
@@ -1545,8 +1555,8 @@ mod tests {
         parse(text, Path::new("h.toml"), groups())
     }
 
-    /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の privateRepos は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 20] = [
+    /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
+    const RUNNER_TOOLS: [&str; 21] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1566,7 +1576,8 @@ mod tests {
         "windowsTypeClipboard",
         "windowsThorium",
         "gitIdentity",
-        "privateRepos",
+        "pjpPrivateRepos",
+        "windowsGh",
     ];
 
     #[test]
@@ -1633,27 +1644,27 @@ mod tests {
                 .ssh_relay(),
             None
         );
-        // on ならモード。書かなければ per-call (1Password の switch と、中継のファイルを置く ssh-config に要る privateRepos は minimum では既定が
+        // on ならモード。書かなければ per-call (1Password の switch と、中継のファイルを置く ssh-config に要る pjpPrivateRepos・windowsGh は minimum では既定が
         // off なので、入れるホストが一緒に書く)
-        let h = host("[tools]\nonePassword = true\nopReasonSshRelay = true\nprivateRepos = true\n")
+        let h = host("[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n")
             .unwrap();
         assert_eq!(h.ssh_relay(), Some("per-call"));
         assert_eq!(h.tool_origin("opReasonSshRelay"), "ホストの値");
         assert_eq!(
-            host("[tools]\nonePassword = true\nopReasonSshRelay = true\nprivateRepos = true\n[opReason]\nsshRelayMode = \"show-only\"\n")
+            host("[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[opReason]\nsshRelayMode = \"show-only\"\n")
                 .unwrap()
                 .ssh_relay(),
             Some("show-only")
         );
         assert_eq!(
-            host("[tools]\nonePassword = true\nopReasonSshRelay = true\nprivateRepos = true\n[opReason]\nsshRelayMode = \"per-call\"\n")
+            host("[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[opReason]\nsshRelayMode = \"per-call\"\n")
                 .unwrap()
                 .ssh_relay(),
             Some("per-call")
         );
         // 1Password が off なら効かない (groups.nix の requires。op-reason の手順も走らない)
         assert_eq!(
-            host("[tools]\nopReasonSshRelay = true\nprivateRepos = true\nonePassword = false\n")
+            host("[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\nonePassword = false\n")
                 .unwrap()
                 .ssh_relay(),
             None
@@ -1696,23 +1707,38 @@ mod tests {
         assert_eq!(h.tool_origin("windowsTailscale"), "グループ minimum の既定");
     }
 
-    /// privateRepos は runner だけが読む道具 (groups.json の tools にある)。minimum では off、all では on
+    /// pjpPrivateRepos・windowsGh は runner だけが読む道具 (groups.json の tools にある)。どちらも minimum では off、all では on
     #[test]
-    fn private_repos_is_off_in_minimum_and_on_in_all() {
+    fn pjp_private_repos_and_windows_gh_are_off_in_minimum_and_on_in_all() {
         let h = host("").unwrap();
-        assert!(!h.tool(PRIVATE_REPOS));
-        assert_eq!(h.tool_origin(PRIVATE_REPOS), "グループ minimum の既定");
-        assert!(host("group = \"all\"\n").unwrap().tool(PRIVATE_REPOS));
-        let h = host("[tools]\nprivateRepos = true\n").unwrap();
-        assert!(h.tool(PRIVATE_REPOS));
-        assert_eq!(h.tool_origin(PRIVATE_REPOS), "ホストの値");
-        assert!(!HostValues::missing(Path::new("h.toml"), groups()).tool(PRIVATE_REPOS));
+        assert!(!h.tool(PJP_PRIVATE_REPOS));
+        assert!(!h.tool(WINDOWS_GH));
+        assert_eq!(h.tool_origin(PJP_PRIVATE_REPOS), "グループ minimum の既定");
+        assert_eq!(h.tool_origin(WINDOWS_GH), "グループ minimum の既定");
+        let all = host("group = \"all\"\n").unwrap();
+        assert!(all.tool(PJP_PRIVATE_REPOS));
+        assert!(all.tool(WINDOWS_GH));
+        let h = host("[tools]\nwindowsGh = true\n").unwrap();
+        assert!(h.tool(WINDOWS_GH));
+        assert!(!h.tool(PJP_PRIVATE_REPOS));
+        assert_eq!(h.tool_origin(WINDOWS_GH), "ホストの値");
+        let h = host("[tools]\npjpPrivateRepos = true\nwindowsGh = true\n").unwrap();
+        assert!(h.tool(PJP_PRIVATE_REPOS));
+        assert!(h.tool(WINDOWS_GH));
+        assert_eq!(h.tool_origin(PJP_PRIVATE_REPOS), "ホストの値");
+        assert!(!HostValues::missing(Path::new("h.toml"), groups()).tool(PJP_PRIVATE_REPOS));
+        assert!(!HostValues::missing(Path::new("h.toml"), groups()).tool(WINDOWS_GH));
     }
 
-    /// privateRepos が off なのに、それが要る道具 (groups.json の requires。privateSkills・opReasonSshRelay) が on なら、どの道具がなぜ要るかを
-    /// 出して止める
+    /// pjpPrivateRepos・windowsGh が off なのに、それが要る道具 (groups.json の requires) が on なら、どの道具がなぜ要るかを出して止める
     #[test]
-    fn tools_needing_private_repos_stop_without_it() {
+    fn tools_needing_pjp_private_repos_or_windows_gh_stop_without_it() {
+        // pjpPrivateRepos は windowsGh が必須
+        let e = host("[tools]\npjpPrivateRepos = true\n").unwrap_err();
+        assert_eq!(
+            e,
+            "h.toml: [tools] windowsGh が off (グループ minimum の既定) なのに、gh のログインを要る道具が on です: pjpPrivateRepos (pollenjp の private な repo を gh の資格情報で clone・更新する)。gh にログインする PC なら [tools] に windowsGh = true を書き (bootstrap は -Gh または -Private で流す)、使わない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
+        );
         for (key, extra, why) in [
             (
                 "privateSkills",
@@ -1729,19 +1755,19 @@ mod tests {
             assert_eq!(
                 e,
                 format!(
-                    "h.toml: [tools] privateRepos が off (グループ minimum の既定) なのに、private な repo を要る道具が on です: {key} ({why})。gh にログインして private な repo を取る PC なら [tools] に privateRepos = true を書き (bootstrap は -Private で流す)、取らない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
+                    "h.toml: [tools] pjpPrivateRepos が off (グループ minimum の既定) なのに、pollenjp の private な repo を要る道具が on です: {key} ({why})。pollenjp の private な repo を取る PC なら [tools] に pjpPrivateRepos = true と windowsGh = true を書き (bootstrap は -Private で流す)、取らない PC なら、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
                 )
             );
             let h = host(&format!(
-                "[tools]\n{extra}{key} = true\nprivateRepos = true\n"
+                "[tools]\n{extra}{key} = true\npjpPrivateRepos = true\nwindowsGh = true\n"
             ))
             .unwrap();
             assert!(h.tool(key));
         }
-        // all に privateRepos = false だけを書くと、要る道具の既定 (on) が並ぶ (名前の順)
-        let e = host("group = \"all\"\n[tools]\nprivateRepos = false\n").unwrap_err();
+        // all に pjpPrivateRepos = false だけを書くと、要る道具の既定 (on) が並ぶ (名前の順)
+        let e = host("group = \"all\"\n[tools]\npjpPrivateRepos = false\n").unwrap_err();
         assert!(
-            e.contains("[tools] privateRepos が off (ホストの値) なのに"),
+            e.contains("[tools] pjpPrivateRepos が off (ホストの値) なのに"),
             "{e}"
         );
         assert!(
@@ -1749,12 +1775,20 @@ mod tests {
                 && e.contains("privateSkills (agent-skills-private の clone を読む)"),
             "{e}"
         );
+        // all に windowsGh = false だけを書くと pjpPrivateRepos で止まる
+        let e = host("group = \"all\"\n[tools]\nwindowsGh = false\n").unwrap_err();
+        assert!(
+            e.contains("[tools] windowsGh が off (ホストの値) なのに")
+                && e.contains("pjpPrivateRepos ("),
+            "{e}"
+        );
         let h = host(
-            "group = \"all\"\n[tools]\nprivateRepos = false\nprivateSkills = false\ndevTracker = false\nopReasonSshRelay = false\n",
+            "group = \"all\"\n[tools]\npjpPrivateRepos = false\nprivateSkills = false\ndevTracker = false\nopReasonSshRelay = false\n",
         )
         .unwrap();
-        assert!(!h.tool(PRIVATE_REPOS));
-        // devTracker は privateSkills が要る。集約ハブ (herdrHub) は privateRepos が要らない
+        assert!(!h.tool(PJP_PRIVATE_REPOS));
+        assert!(h.tool(WINDOWS_GH));
+        // devTracker は privateSkills が要る。集約ハブ (herdrHub) は pjpPrivateRepos も windowsGh も要らない
         assert!(host("[tools]\ndevTracker = true\nwindowsClaudeCode = true\n").is_err());
         assert!(
             host("[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n")
@@ -1762,20 +1796,20 @@ mod tests {
         );
     }
 
-    /// 集約ハブ (herdrHub) は privateRepos が要らず、windowsHerdr と 3 agent (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが必要。
-    /// privateSkills は privateRepos と 3 agent のいずれかが必要。devTracker は privateSkills が必要。
+    /// 集約ハブ (herdrHub) は pjpPrivateRepos が要らず、windowsHerdr と 3 agent (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが必要。
+    /// privateSkills は pjpPrivateRepos と 3 agent のいずれかが必要。devTracker は privateSkills が必要。
     #[test]
     fn hub_needs_claude_code_and_herdr() {
-        // minimum に 3 つを足したホスト (privateRepos は既定の off) は通る (agy や codex でも通る)
+        // minimum に 3 つを足したホスト (pjpPrivateRepos は既定の off) は通る (agy や codex でも通る)
         for agent in ["windowsClaudeCode", "windowsAgy", "windowsCodex"] {
             let h = host(&format!(
                 "[tools]\n{agent} = true\nwindowsHerdr = true\nherdrHub = true\n"
             ))
             .unwrap();
             assert!(h.tool("herdrHub"));
-            assert!(!h.tool(PRIVATE_REPOS));
+            assert!(!h.tool(PJP_PRIVATE_REPOS));
             let h = host(&format!(
-                "[tools]\n{agent} = true\nprivateRepos = true\nprivateSkills = true\n"
+                "[tools]\n{agent} = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n"
             ))
             .unwrap();
             assert!(h.tool("privateSkills"));
@@ -1799,8 +1833,9 @@ mod tests {
             ),
             "{e}"
         );
-        // privateSkills は privateRepos があっても 3 agent がすべて off なら止まる
-        let e = host("[tools]\nprivateRepos = true\nprivateSkills = true\n").unwrap_err();
+        // privateSkills は pjpPrivateRepos があっても 3 agent がすべて off なら止まる
+        let e = host("[tools]\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n")
+            .unwrap_err();
         assert!(
             e.starts_with(
                 "h.toml: [tools] windowsClaudeCode・windowsAgy・windowsCodex がすべて off なのに、そのいずれかを要る道具が on です: privateSkills ("
@@ -1821,19 +1856,20 @@ mod tests {
     #[test]
     fn legacy_aliases_and_conflicts() {
         // claudePrivateSkills のみ → privateSkills として受理
-        let h =
-            host("[tools]\nwindowsAgy = true\nprivateRepos = true\nclaudePrivateSkills = true\n")
-                .unwrap();
+        let h = host(
+            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nclaudePrivateSkills = true\n",
+        )
+        .unwrap();
         assert!(h.tool("privateSkills"));
         // 同じ値なら両方書いても通る
         let h = host(
-            "[tools]\nwindowsAgy = true\nprivateRepos = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
         )
         .unwrap();
         assert!(h.tool("privateSkills"));
         // 異なる値なら明確なエラー
         let e = host(
-            "[tools]\nwindowsAgy = true\nprivateRepos = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
+            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
         )
         .unwrap_err();
         assert!(
@@ -1949,7 +1985,10 @@ mod tests {
             "[tools]\nclaudePrivateSkills = true\n",
         );
         let e = resolve(&local, &private, groups()).unwrap_err();
-        assert!(e.contains("host.toml: [tools] privateRepos が off"), "{e}");
+        assert!(
+            e.contains("host.toml: [tools] pjpPrivateRepos が off"),
+            "{e}"
+        );
     }
 
     /// 雛形 (win/templates/host.minimum.toml。bootstrap が手元の host.toml に写す) は minimum で道具を足さず、受け持ちは runner
@@ -1964,7 +2003,8 @@ mod tests {
         assert_eq!(h.group, "minimum");
         assert!(h.overrides.is_empty());
         assert!(h.runner_enable);
-        assert!(!h.tool(PRIVATE_REPOS));
+        assert!(!h.tool(PJP_PRIVATE_REPOS));
+        assert!(!h.tool(WINDOWS_GH));
         assert_eq!(h.sshd_keys, None);
         assert_eq!(h.notion, NotionValues::default());
     }

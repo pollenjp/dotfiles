@@ -603,7 +603,7 @@ mod tests {
         );
         assert_eq!(any.off_reason(&hub), None);
         let skills = host(
-            "group = \"minimum\"\n[tools]\nwindowsClaudeCode = true\nprivateRepos = true\nprivateSkills = true\n",
+            "group = \"minimum\"\n[tools]\nwindowsClaudeCode = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n",
         );
         assert_eq!(any.off_reason(&skills), None);
         let written = host("group = \"minimum\"\n[tools]\nherdrHub = false\n");
@@ -614,14 +614,16 @@ mod tests {
         assert_eq!(any.describe(), "herdrHub か privateSkills");
     }
 
-    /// private な repo (dotfiles-private) か gh のログインを読む手順 (ssh-config・port-forward・pin-updates) は privateRepos で on/off。bootstrap は
-    /// いつも on (privateRepos のホストは -Private で確かめる)。google-ime はいつも on (辞書だけを privateRepos で扱う)
+    /// pollenjp の private な repo (dotfiles-private) を読む手順 (ssh-config・port-forward) は pjpPrivateRepos、
+    /// gh のログインを読む手順 (pin-updates) は windowsGh で on/off。bootstrap はいつも on (pjpPrivateRepos は -Private、windowsGh のみは -Gh で確かめる)。
+    /// google-ime はいつも on (辞書だけを pjpPrivateRepos で扱う)
     #[test]
-    fn private_repos_gates() {
+    fn pjp_private_repos_and_windows_gh_gates() {
         let parse_host =
             |text: &str| parse(text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap();
         let minimum = parse_host("group = \"minimum\"\n");
-        let private = parse_host("[tools]\nprivateRepos = true\n");
+        let gh_only = parse_host("[tools]\nwindowsGh = true\n");
+        let private = parse_host("[tools]\npjpPrivateRepos = true\nwindowsGh = true\n");
         let gate_of = |id: &str| {
             all()
                 .into_iter()
@@ -630,15 +632,27 @@ mod tests {
                 .info()
                 .gate
         };
-        for id in ["ssh-config", "port-forward", "pin-updates"] {
-            assert_eq!(gate_of(id), Gate::Tool("privateRepos"), "{id}");
+        for id in ["ssh-config", "port-forward"] {
+            assert_eq!(gate_of(id), Gate::Tool("pjpPrivateRepos"), "{id}");
             assert_eq!(
                 gate_of(id).off_reason(&minimum).unwrap(),
-                "このホストでは off (privateRepos = false。グループ minimum の既定)",
+                "このホストでは off (pjpPrivateRepos = false。グループ minimum の既定)",
+                "{id}"
+            );
+            assert_eq!(
+                gate_of(id).off_reason(&gh_only).unwrap(),
+                "このホストでは off (pjpPrivateRepos = false。グループ minimum の既定)",
                 "{id}"
             );
             assert_eq!(gate_of(id).off_reason(&private), None, "{id}");
         }
+        assert_eq!(gate_of("pin-updates"), Gate::Tool("windowsGh"));
+        assert_eq!(
+            gate_of("pin-updates").off_reason(&minimum).unwrap(),
+            "このホストでは off (windowsGh = false。グループ minimum の既定)",
+        );
+        assert_eq!(gate_of("pin-updates").off_reason(&gh_only), None);
+        assert_eq!(gate_of("pin-updates").off_reason(&private), None);
         for id in ["bootstrap", "google-ime"] {
             assert_eq!(gate_of(id), Gate::Always, "{id}");
         }

@@ -125,7 +125,7 @@ mod tests {
                     roots: Roots::from_home(&t.path().join("home")),
                     state_dir: t.path().join("state"),
                     host: parse(
-                        "[tools]\nwindowsCodex = true\nprivateRepos = true\nprivateSkills = true\n",
+                        "[tools]\nwindowsCodex = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n",
                         Path::new("h.toml"),
                         Groups::embedded().unwrap(),
                     )

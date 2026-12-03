@@ -4,7 +4,7 @@
 //!
 //! 道具は公開の dotfiles の `nix/pkgs/pjp-tools` の `pjp-hub` (入口 `pjp` が `pjp hub …` で起こすもの) で、手順 pjp-tools (order 54) が
 //! `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` に置く。runner はそれを絶対パスで打ち (PATH に足すのは pjp-tools。今の端末の PATH に頼らない)、
-//! claude-skills の clone も shim も使わない (privateRepos・claudePrivateSkills が off のハブのホストでも動く。dotfiles-private の ADR 124)。
+//! claude-skills の clone も shim も使わない (pjpPrivateRepos・privateSkills が off のハブのホストでも動く。dotfiles-private の ADR 124)。
 //! 雛形の settings.json に重ねる skillOverrides (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。足し分の skill は
 //! claude-skills の手順 (order 50) が張る) は `pjp-hub` が自分で読む (無ければ重ねない)。runner の決め方:
 //!
@@ -312,7 +312,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 打つのは手順 pjp-tools が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` (絶対パス) の `check`・`init`。env に PJP_SKILLS_DIR を
-    //!   渡さない。privateRepos・claudePrivateSkills が off で claude-skills の clone が無いハブのホストでも打つ
+    //!   渡さない。pjpPrivateRepos・privateSkills が off で claude-skills の clone が無いハブのホストでも打つ
     //! - pjp-hub.exe が無い → check と dry-run は missing (手順 pjp-tools が置いた後に)、apply は failed (「手順 pjp-tools が置いていない」)
     //! - pjp-hub.exe check が 0 → ok。ハブが無い・git repo でない → missing、ほかの差 → fix (apply で pjp-hub.exe init)。init が止まる差・差の
     //!   行の無い 1 で道具の行がある → manual で init を打たない。終了コード 2 (雛形の重ねのファイルが壊れているなど) → failed で道具の文を添え、
@@ -419,7 +419,7 @@ mod tests {
         sys.call_args().iter().filter(|a| *a == "init").count()
     }
 
-    /// herdrHub だけのホスト (privateRepos・claudePrivateSkills が off。claude-skills を使わないので、雛形の重ねは無いのが正しい)
+    /// herdrHub だけのホスト (pjpPrivateRepos・privateSkills が off。claude-skills を使わないので、雛形の重ねは無いのが正しい)
     fn hub_only_host() -> HostValues {
         parse(
             "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n",
@@ -432,7 +432,7 @@ mod tests {
     /// privateSkills も on のハブのホスト (足し分の skill が雛形の重ねを持つはず)
     fn private_skills_host() -> HostValues {
         parse(
-            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nprivateRepos = true\nprivateSkills = true\n",
+            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n",
             Path::new("h.toml"),
             Groups::embedded().unwrap(),
         )
@@ -463,12 +463,12 @@ mod tests {
         );
     }
 
-    /// privateRepos・claudePrivateSkills が off で claude-skills の clone も無いハブのホストでも、公開の pjp-hub.exe でハブを作る
+    /// pjpPrivateRepos・privateSkills が off で claude-skills の clone も無いハブのホストでも、公開の pjp-hub.exe でハブを作る
     #[test]
-    fn works_without_the_private_repos() {
+    fn works_without_the_pjp_private_repos() {
         let w = World::new();
         let host = hub_only_host;
-        assert!(!host().tool("privateRepos") && !host().tool("privateSkills"));
+        assert!(!host().tool("pjpPrivateRepos") && !host().tool("privateSkills"));
         assert_eq!(HcHub.info().gate.off_reason(&host()), None);
         assert!(!w.t.path().join("g").join("claude-skills").exists());
         let sys = w.sys((1, vec!["差: C:\\Users\\user\\h が無い"]), (0, vec![]));

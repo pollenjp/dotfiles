@@ -22,13 +22,14 @@
 #   - HTML 版は doctype と charset から始まる 1 ファイルで、外のファイルを読まない。#data の JSON は < を逃がしてあり、読み直すと
 #     タブ (このホスト・既定・重ねて比べる)・領域 (minimum ⊂ all)・列・基本の道具と表の全部の道具・option の頭 (dotfiles.) を持つ。
 #     リンクは新しいタブで開く GitHub の URL
-#   - winData: グループ・[tools] の上書き (host) とグループの既定 (group)・効く条件 (opReasonSshRelay は onePassword と privateRepos) で効かない
-#     道具・runner の道具だけ (runner だけが読む privateRepos の行は最後で、効く条件は無い)・図に描けない値 (受け持ち・鍵の本数とコメント
-#     (鍵そのものは出さない)・ユーザー・送り元の数)。group を書かないホストは minimum で unset。やめたグループ (company など)・知らない
-#     グループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が off なのにそれが要る道具が
-#     on のホスト (privateRepos が off で claudePrivateSkills・opReasonSshRelay が on。all に privateRepos = false だけを書いたホストも。
-#     herdrHub が on で windowsClaudeCode か windowsHerdr が off) は評価で止める。herdrHub は privateRepos が off でも、windowsClaudeCode と
-#     windowsHerdr が on なら止めない。図の領域の値は、minimum がいつも on、all はグループが all のときだけ on
+#   - winData: グループ・[tools] の上書き (host) とグループの既定 (group)・効く条件 (opReasonSshRelay は onePassword と pjpPrivateRepos、
+#     pjpPrivateRepos は windowsGh) で効かない道具・runner の道具だけ (runner だけが読む pjpPrivateRepos・windowsGh の行は最後)・図に描けない値
+#     (受け持ち・鍵の本数とコメント (鍵そのものは出さない)・ユーザー・送り元の数)。group を書かないホストは minimum で unset。やめたグループ
+#     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
+#     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
+#     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
+#     windowsHerdr が off) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
+#     図の領域の値は、minimum がいつも on、all はグループが all のときだけ on
 #   - files: 入口 (README.md と html/hosts.html)・Nix と Windows のホストのページを出し、入口の表で同じ PC (@ の後ろを小文字で比べる)
 #     の Nix と Windows のホストを結ぶ。入口の図は Nix と Windows の 2 つで、重ねるタブは 2 台以上のときだけ。ホストが 0 台でも
 #     README.md と html/hosts.html だけを出す (「ありません」)
@@ -325,7 +326,7 @@ let
         && (builtins.elemAt carolFig.views 1).tools.ntn.e == false;
     }
     {
-      name = "winData: グループ・[tools] の上書き・グループの既定・効く条件 (onePassword・privateRepos) と、runner の道具だけ (runner だけが読む privateRepos も)";
+      name = "winData: グループ・[tools] の上書き・グループの既定・効く条件 (onePassword・pjpPrivateRepos・windowsGh) と、runner の道具だけ (runner だけが読む pjpPrivateRepos・windowsGh も)";
       ok =
         dave.group == {
           value = "minimum";
@@ -341,11 +342,11 @@ let
         &&
           (rowOf dave "opReasonSshRelay").requires == [
             "[tools] onePassword"
-            "[tools] privateRepos"
+            "[tools] pjpPrivateRepos"
           ]
         && (rowOf dave "opReasonSshRelay").requiresOff == [ "[tools] onePassword" ]
         && (rowOf dave "windowsClaudeAccounts").requires == [ "[tools] windowsClaudeCode" ]
-        && (rowOf dave "privateSkills").requires == [ "[tools] privateRepos" ]
+        && (rowOf dave "privateSkills").requires == [ "[tools] pjpPrivateRepos" ]
         &&
           (rowOf dave "privateSkills").requiresAny == [
             "[tools] windowsClaudeCode・[tools] windowsAgy・[tools] windowsCodex のいずれか"
@@ -356,11 +357,19 @@ let
             "[tools] windowsClaudeCode・[tools] windowsAgy・[tools] windowsCodex のいずれか"
           ]
         && (rowOf dave "devTracker").requires == [ "[tools] privateSkills" ]
-        && (rowOf dave "privateRepos").source == "host"
-        && (rowOf dave "privateRepos").effective
-        && (rowOf dave "privateRepos").default == false
-        && (rowOf dave "privateRepos").option == "[tools] privateRepos"
-        && !(rowOf dave "privateRepos").windows
+        && (rowOf dave "pjpPrivateRepos").source == "host"
+        && (rowOf dave "pjpPrivateRepos").effective
+        && (rowOf dave "pjpPrivateRepos").default == false
+        && (rowOf dave "pjpPrivateRepos").option == "[tools] pjpPrivateRepos"
+        && (rowOf dave "pjpPrivateRepos").requires == [ "[tools] windowsGh" ]
+        && (rowOf dave "pjpPrivateRepos").requiresOff == [ ]
+        && !(rowOf dave "pjpPrivateRepos").windows
+        && (rowOf dave "windowsGh").source == "host"
+        && (rowOf dave "windowsGh").effective
+        && (rowOf dave "windowsGh").default == false
+        && (rowOf dave "windowsGh").option == "[tools] windowsGh"
+        && (rowOf dave "windowsGh").requires == [ ]
+        && !(rowOf dave "windowsGh").windows
         &&
           map (r: r.key) dave.tools
           == builtins.filter (k: builtins.elem k groups.runnerTools) (map (t: t.key) groups.tools)
@@ -407,12 +416,15 @@ let
         && throws (hostSummary.winData windowsGroups "x@y" { group = "nope"; })
         && throws (hostSummary.winData windowsGroups "x@y" { tools.noSuchTool = true; })
         && throws (hostSummary.winData windowsGroups "x@y" { tools.windowsNtn = "yes"; })
+        && throws (hostSummary.winData windowsGroups "x@y" { tools.pjpPrivateRepos = true; })
+        && !(throws (hostSummary.winData windowsGroups "x@y" { tools.windowsGh = true; }))
         && throws (hostSummary.winData windowsGroups "x@y" { tools.privateSkills = true; })
         && throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               privateSkills = true;
-              privateRepos = true;
+              pjpPrivateRepos = true;
+              windowsGh = true;
             };
           }
         )
@@ -445,14 +457,21 @@ let
         && throws (
           hostSummary.winData windowsGroups "x@y" {
             group = "all";
-            tools.privateRepos = false;
+            tools.pjpPrivateRepos = false;
+          }
+        )
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            group = "all";
+            tools.windowsGh = false;
           }
         )
         && !(throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               privateSkills = true;
-              privateRepos = true;
+              pjpPrivateRepos = true;
+              windowsGh = true;
               windowsCodex = true;
             };
           }
@@ -461,7 +480,19 @@ let
           hostSummary.winData windowsGroups "x@y" {
             group = "all";
             tools = {
-              privateRepos = false;
+              pjpPrivateRepos = false;
+              privateSkills = false;
+              devTracker = false;
+              opReasonSshRelay = false;
+            };
+          }
+        ))
+        && !(throws (
+          hostSummary.winData windowsGroups "x@y" {
+            group = "all";
+            tools = {
+              windowsGh = false;
+              pjpPrivateRepos = false;
               privateSkills = false;
               devTracker = false;
               opReasonSshRelay = false;
@@ -473,7 +504,8 @@ let
             tools = {
               privateSkills = true;
               claudePrivateSkills = false;
-              privateRepos = true;
+              pjpPrivateRepos = true;
+              windowsGh = true;
               windowsClaudeCode = true;
             };
           }

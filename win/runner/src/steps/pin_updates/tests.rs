@@ -1273,7 +1273,7 @@ fn every_mode_only_reads() {
             info.ported,
             info.windows_only
         ),
-        ("pin-updates", 97, Gate::Tool("privateRepos"), true, false)
+        ("pin-updates", 97, Gate::Tool("windowsGh"), true, false)
     );
 }
 
@@ -2169,7 +2169,7 @@ exit "${rc}"
                 .map(|l| {
                     l.replace(
                         "gh が見つからない。home-manager switch の後に流し直す",
-                        "gh が見つからない。gh は -Private の bootstrap (win/bootstrap/Install-Bootstrap.ps1 -Private) が入れる。入れた後に流し直す",
+                        "gh が見つからない。gh は -Gh または -Private の bootstrap (win/bootstrap/Install-Bootstrap.ps1 -Gh) が入れる。入れた後に流し直す",
                     )
                 })
                 .collect();
