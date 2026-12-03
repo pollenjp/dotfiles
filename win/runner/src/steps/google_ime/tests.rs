@@ -32,11 +32,12 @@ use crate::testutil::TempDir;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// 辞書の正本 (dotfiles-private) を使うホスト (privateRepos が on)。受け持ちは runner
-const RUNNER_HOST: &str = "[runner]\nenable = true\n[tools]\nprivateRepos = true\n";
+/// 辞書の正本 (dotfiles-private) を使うホスト (pjpPrivateRepos が on)。受け持ちは runner
+const RUNNER_HOST: &str =
+    "[runner]\nenable = true\n[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
 /// 同じく辞書を使うホストで、受け持ちは WSL の setup
-const WSL_HOST: &str = "group = \"minimum\"\n[tools]\nprivateRepos = true\n";
-/// 辞書を扱わないホスト (privateRepos が off。gh にログインできない PC など)。受け持ちは runner
+const WSL_HOST: &str = "group = \"minimum\"\n[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
+/// 辞書を扱わないホスト (pjpPrivateRepos が off。pollenjp の private な repo を取らない PC など)。受け持ちは runner
 const NO_PRIVATE_HOST: &str = "[runner]\nenable = true\n";
 const APPLY: Mode = Mode::Apply { force: false };
 const FORCE: Mode = Mode::Apply { force: true };
@@ -527,10 +528,10 @@ fn missing_dictionary_texts_skip_the_dictionary_only() {
     );
 }
 
-/// privateRepos が off のホストは辞書を扱わない: 辞書の正本が無くても ⚠ にせず (「辞書は飛ばします」も出さない)、設定だけを置き、Windows の
+/// pjpPrivateRepos が off のホストは辞書を扱わない: 辞書の正本が無くても ⚠ にせず (「辞書は飛ばします」も出さない)、設定だけを置き、Windows の
 /// 辞書には触らない。取り込みも辞書を書かない (dotfiles-private の clone があっても、辞書のディレクトリを作らない)
 #[test]
-fn dictionary_is_not_used_without_private_repos() {
+fn dictionary_is_not_used_without_pjp_private_repos() {
     let mut pc = Pc::new(true);
     pc.host = NO_PRIVATE_HOST;
     std::fs::remove_dir_all(pc.dict_dir()).unwrap();
@@ -538,7 +539,7 @@ fn dictionary_is_not_used_without_private_repos() {
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Ok, "{out}");
     assert!(
-        out.contains("辞書は扱いません (privateRepos が off。"),
+        out.contains("辞書は扱いません (pjpPrivateRepos が off。"),
         "{out}"
     );
     assert!(!out.contains("辞書は飛ばします"), "{out}");

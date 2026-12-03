@@ -1,32 +1,36 @@
 ﻿<#
 .SYNOPSIS
 新しい Windows で最初に流す setup。Rust の runner を動かせるところまで (Git for Windows・PowerShell 7 と、dotfiles の clone。runner の exe は
-dotfiles 関数が GitHub の Release から落とす) を揃える。-Rust では、runner を手元で build する Visual Studio Build Tools と rustup も揃える。
--Private では、GitHub CLI とそのログイン・dotfiles-private・claude-skills の clone と、Build Tools・rustup も揃える。
+dotfiles 関数が GitHub の Release から落とす) を揃える。-Gh では GitHub CLI とそのログインを、-Rust では runner を手元で build する Visual Studio
+Build Tools と rustup を足す。-Private では GitHub CLI とそのログイン・dotfiles-private・agent-skills-private の clone と、Build Tools・rustup を揃える。
 
 .DESCRIPTION
 dotfiles の win/bootstrap/Install-Bootstrap.ps1。新しい Windows では GitHub の raw の URL からファイルに落として流し、clone した後は
 clone の中のものを流す (win/README.md の「bootstrap (新しい Windows で最初に流す)」。経緯は dotfiles-private の
 docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・docs/adr/117_win_runner_exe_release_*)。manifest では配らない。
 
-形は 3 つ:
+形は 4 つ (-Gh と -Rust は組み合わせられる):
   既定 (引数なし)  gh を入れず、ログインもしない (gh にログインできない PC・pollenjp の private な repo を取れない PC でも流せる)。public な
                    dotfiles だけを匿名の HTTPS で clone し (origin は https://github.com/pollenjp/dotfiles.git)、雛形
                    win/templates/host.minimum.toml を %USERPROFILE%\.config\dotfiles\host.toml に写す (あれば上書きしない。dotfiles-private の
                    clone がある PC でも写さない: ホストの値はそこから引く)。Visual Studio Build Tools と rustup は入れない・確かめない (runner は
                    dotfiles 関数が GitHub の Release から落とした exe で動く)
-  -Rust            既定の形に、Visual Studio Build Tools と rustup を足す (gh の無い PC で、runner を手元で build する・claude-selector (cs) を
-                   作るとき)
-  -Private         gh を入れて github.com にログインし、dotfiles・dotfiles-private・claude-skills を gh の資格情報で clone する (origin は
-                   WSL と同じ ssh の URL)。ホストの値は dotfiles-private の win/hosts/ から引くので、雛形は写さない。Build Tools と rustup も
-                   入れる (-Rust を含む。claude-skills の道具を cargo で作るため)。ホストの値の道具の switch privateRepos を on にした PC で流す
+  -Gh              既定の形に、GitHub CLI (gh) の導入と github.com へのログインを足す (社用の GitHub アカウントだけを使う PC など)。private な
+                   repo の clone や Build Tools・rustup は入れず、既定どおり雛形 win/templates/host.minimum.toml を写す。ホストの値の道具の
+                   switch windowsGh を on にした PC で流す
+  -Rust            既定の形に、Visual Studio Build Tools と rustup を足す (runner を手元で build する・agent-selector を作るとき。-Gh と
+                   組み合わせると gh の導入・ログインも行う)
+  -Private         -Gh と -Rust を含む。gh を入れて github.com にログインし、dotfiles・dotfiles-private・agent-skills-private (旧 claude-skills) を
+                   gh の資格情報で clone する (origin は WSL と同じ ssh の URL)。ホストの値は dotfiles-private の win/hosts/ から引くので、雛形は
+                   写さない。Build Tools と rustup も入れる (agent-skills-private の道具を cargo で作るため)。ホストの値の道具の switch
+                   pjpPrivateRepos (と windowsGh) を on にした PC で流す
 
 すること (この順):
   0. 最初に Smart App Control (SAC) を確かめ、オフでなければ (オン・評価モード) 警告を出して続ける (止めない)。オンだと runner の exe
      (配った exe も cargo の産物も) は止められて動かないので、runner を流す前にオフにする (オフにするのはユーザー)
   1. 前提を見る: winget があるか・管理者の PowerShell でないか・CPU (x64 だけ)・普段のアカウントが管理者か (トークンに BUILTIN\Administrators が
      あるか。UAC で権限を落としていても管理者。PowerShell 7 の入れ方を決める)
-  2. Git for Windows → (-Private なら GitHub CLI →) PowerShell 7 → (-Rust・-Private なら Visual Studio Build Tools 2022 → rustup) を、下の
+  2. Git for Windows → (-Gh・-Private なら GitHub CLI →) PowerShell 7 → (-Rust・-Private なら Visual Studio Build Tools 2022 → rustup) を、下の
      param の固定した版で winget から入れ、pin を足す (winget upgrade --all から外す)。PowerShell 7 は入れ方を問わず
      (MSI・MSIX (Microsoft Store・winget)・PATH のほかの pwsh)、7.6.0 より古くなければ入っているとみなし、版も pin も揃えない。入っていなければ
      7.6 (LTS) の版を winget で入れ、7.6 の線に留める pin (7.6.*) を足す。普段のアカウントが管理者の PC は MSIX (ユーザー単位で入り、UAC は
@@ -37,13 +41,13 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
      (x86_64-pc-windows-msvc) にし、toolchain は入れず、自己更新を止める (rustup-init が MSVC の有無を見るので、Build Tools を rustup より
      先に入れる)。GNU の host にしないのは、windows-sys 0.61 (windows-link の raw-dylib) の build に MinGW の dlltool と as が要り、GNU の
      toolchain に同梱のものだけでは作れないため
-  3. (-Private だけ) gh が github.com にログインしていなければ gh auth login を流す (一回限りのコードはクリップボードに入る。ブラウザーで
+  3. (-Gh・-Private だけ) gh が github.com にログインしていなければ gh auth login を流す (一回限りのコードはクリップボードに入る。ブラウザーで
      認める)。ログインの途中で Ctrl+C を押すと gh は止まるが、この script は止まらずに締めの表まで出し、終了コード 1 で終える
-  4. clone する。既定の形は dotfiles を資格情報なしの HTTPS で、-Private は dotfiles・dotfiles-private・claude-skills を gh の資格情報で
+  4. clone する。-Private 以外は dotfiles を資格情報なしの HTTPS で、-Private は dotfiles・dotfiles-private・agent-skills-private を gh の資格情報で
      HTTPS を通す組 (dotfiles の nix/pkgs/git-gh と同じ) を -c で渡して (origin は ssh の URL のまま)、%USERPROFILE%\ghq\github.com\pollenjp\ に
      clone する。core.autocrlf=false で、WSL が配ったものとバイト列をそろえる。~/.gitconfig は書かない
-  5. (既定の形だけ) 雛形を手元のホストの値に写す (上の「形は 3 つ」)
-  6. 揃え終えたら (終了コード 0)、次に打つコマンド (clone の dotfiles.ps1 を読み込んで dotfiles apply) を出す。既定の形 (と -Rust) は、初めての
+  5. (-Private 以外) 雛形を手元のホストの値に写す (上の「形は 4 つ」)
+  6. 揃え終えたら (終了コード 0)、次に打つコマンド (clone の dotfiles.ps1 を読み込んで dotfiles apply) を出す。-Private 以外は、初めての
      dotfiles apply が runner の exe を GitHub の Release から落とすことも添える。-Check では出さない (runner の手順 bootstrap が毎回 -Check を
      流すので)
 
@@ -67,7 +71,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 Git for Windows (winget の Git.Git) の固定する版。版を変えるときはここの既定値を変える (nix/scripts/check-winget-version.sh git が読む)。
 
 .PARAMETER GhVersion
-GitHub CLI (winget の GitHub.cli) の固定する版 (check-winget-version.sh gh が読む)。入れるのは -Private のときだけ。
+GitHub CLI (winget の GitHub.cli) の固定する版 (check-winget-version.sh gh が読む)。入れるのは -Gh・-Private のときだけ。
 
 .PARAMETER PwshVersion
 PowerShell 7 (winget の Microsoft.PowerShell) の、入っていないときに入れる版 (check-winget-version.sh pwsh が読む。管理者の PC は MSIX、
@@ -83,18 +87,24 @@ Visual Studio Build Tools 2022 (winget の Microsoft.VisualStudio.2022.BuildTool
 rustup (winget の Rustlang.Rustup) の固定する版 (check-winget-version.sh rustup が読む)。toolchain は入れない (Rust の runner の
 rust-toolchain.toml が決める)。入れるのは -Rust・-Private のときだけ。
 
+.PARAMETER Gh
+GitHub CLI (gh) を入れて github.com にログインする形にする (既定の形に足す。社用の GitHub アカウントだけを使う PC など)。private な repo の
+clone や Build Tools・rustup は入れず、既定どおり雛形 win/templates/host.minimum.toml を写す。-Rust と組み合わせると Build Tools・rustup も
+入れる。-Private は -Gh と -Rust を含む。ホストの値の道具の switch windowsGh を on (pjpPrivateRepos は off) にした PC で使う (runner の手順
+bootstrap も、そのホストでは -Check -Gh を流す)。
+
 .PARAMETER Rust
-Visual Studio Build Tools と rustup も入れる形にする (既定の形に足す。gh は入れない)。gh の無い PC で、runner を手元で build する
-(win/runner に commit していない変更を試す・配った exe を使わない)・claude-selector (cs) を作るときに使う。-Private は -Rust を含む。
+Visual Studio Build Tools と rustup も入れる形にする (既定の形に足す。-Gh と組み合わせると gh の導入・ログインも行う)。runner を手元で build する
+(win/runner に commit していない変更を試す・配った exe を使わない)・agent-selector を作るときに使う。-Private は -Gh と -Rust を含む。
 runner の手順 bootstrap は -Rust を付けずに確かめる (-Rust で揃えた PC でも、Build Tools と rustup の行は出ない)。
 
 .PARAMETER Private
-gh を入れて github.com にログインし、pollenjp の private な repo (dotfiles-private・claude-skills) も clone する形にする。Build Tools と
-rustup も入れる (-Rust を含む。claude-skills の道具を cargo で作るため)。ホストの値の道具の switch privateRepos を on にした PC で使う
-(runner の手順 bootstrap も、そのホストでは -Check -Private を流す)。
+gh を入れて github.com にログインし、pollenjp の private な repo (dotfiles-private・agent-skills-private) も clone する形にする。Build Tools と
+rustup も入れる (-Gh と -Rust を含む。agent-skills-private の道具を cargo で作るため)。ホストの値の道具の switch pjpPrivateRepos (と windowsGh)
+を on にした PC で使う (runner の手順 bootstrap も、そのホストでは -Check -Private を流す)。
 
 .PARAMETER Check
-今の状態を出すだけで、何も変えない (SAC の警告は同じく最初に出す)。表に出すのは、その形で入れるものだけ (既定の形の表に Build Tools と
+今の状態を出すだけで、何も変えない (SAC の警告は同じく最初に出す)。表に出すのは、その形で入れるものだけ (既定の形の表に gh・Build Tools・
 rustup の行は出ない)。終了コードは 0 = 直すことが無い・3 = 入っていない・無いものだけ (流せば揃う)・1 = ほかに直すことがある・
 2 = winget が無い・思わぬ例外。
 #>
@@ -105,6 +115,7 @@ param(
     [string]$PwshVersion = '7.6.10.0',
     [string]$VsBuildToolsVersion = '17.14.45',
     [string]$RustupVersion = '1.29.3',
+    [switch]$Gh,
     [switch]$Rust,
     [switch]$Private,
     [switch]$Check
@@ -521,11 +532,11 @@ function Get-RustupInitArgument {
     "--default-host $script:RustHost --default-toolchain none"
 }
 
-# 入れる道具。並びは入れる順 (rustup-init が MSVC の有無を見るので、Build Tools を rustup より先に)。gh は -Private のときだけ、Rust の道具
-# (Build Tools・rustup。$script:RustToolNames) は -Rust か -Private (-Rust を含む) のときだけ。
+# 入れる道具。並びは入れる順 (rustup-init が MSVC の有無を見るので、Build Tools を rustup より先に)。gh は -Gh か -Private (-Gh を含む) の
+# ときだけ、Rust の道具 (Build Tools・rustup。$script:RustToolNames) は -Rust か -Private (-Rust を含む) のときだけ。
 # AccountAdmin は普段のアカウントが管理者か (PowerShell 7 の入れ方を決める。Test-AccountAdmin)
 function Get-BootstrapPackages {
-    param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Private, [switch]$Rust, [bool]$AccountAdmin)
+    param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Private, [switch]$Gh, [switch]$Rust, [bool]$AccountAdmin)
     # パッケージ ID は 1 行ずつの変数に書く (nix/scripts/check-winget-version.sh がこの行を読む)
     $gitPackageId = 'Git.Git'
     $ghPackageId = 'GitHub.cli'
@@ -556,8 +567,9 @@ function Get-BootstrapPackages {
         [pscustomobject]@{ Name = 'vs-buildtools'; Title = 'Visual Studio Build Tools 2022'; PackageId = $vsBuildToolsPackageId; Version = $VsBuildToolsVersion; Silent = $false; Args = @('--custom', $vsCustom); RetryElevated = $false }
         [pscustomobject]@{ Name = 'rustup'; Title = 'rustup'; PackageId = $rustupPackageId; Version = $RustupVersion; Silent = $true; Args = @('--custom', (Get-RustupInitArgument)); RetryElevated = $false }
     )
+    $withGh = [bool]($Private -or $Gh)
     $withRust = [bool]($Private -or $Rust)
-    $all | Where-Object { ($Private -or ($_.Name -ne 'gh')) -and ($withRust -or ($script:RustToolNames -notcontains $_.Name)) }
+    $all | Where-Object { ($withGh -or ($_.Name -ne 'gh')) -and ($withRust -or ($script:RustToolNames -notcontains $_.Name)) }
 }
 
 # clone する repo と置き場 (ghq の既定の root の下。後で ghq を入れても ghq root は同じ所を指す)。既定の形は public な dotfiles だけを
@@ -728,10 +740,11 @@ function Get-PwshRow {
     New-BootstrapRow $Package.Title "$($Package.Installed) ($how)" '' ''
 }
 
-# 状態から表の行を作る。状態の形は Get-BootstrapState (テストでは New-State) が返すもの。Build Tools と rustup の行は、Rust の道具を入れる形
-# (状態の Rust。-Rust・-Private) のときだけ出す (既定の形の表には出さず、終了コードにも数えない)
+# 状態から表の行を作る。状態の形は Get-BootstrapState (テストでは New-State) が返すもの。gh の行は gh を入れる形 (状態の Gh。-Gh・-Private) の
+# ときだけ、Build Tools と rustup の行は Rust の道具を入れる形 (状態の Rust。-Rust・-Private) のときだけ出す (既定の形の表には出さず、終了コードにも数えない)
 function Get-BootstrapRows {
     param($State)
+    $withGh = [bool]($State.Private -or ($State.PSObject.Properties['Gh'] -and $State.Gh))
     $sacNote = '※ Smart App Control は、Windows セキュリティ → アプリとブラウザーの制御 → スマート アプリ コントロールの設定 でオフにする (Windows によっては、戻すのに再インストールが要る)'
     # SAC がオフでなくても止めない (ユーザーの決まり。最初の警告と、この行の ⚠ で知らせる)
     switch ($State.Sac) {
@@ -751,6 +764,7 @@ function Get-BootstrapRows {
         New-BootstrapRow 'CPU' "$($State.Arch) → 対象外 (x64 だけ。Rust は MSVC の host $script:RustHost を使う)" 'blocker' ''
     }
     foreach ($p in @($State.Packages)) {
+        if ((-not $withGh) -and ($p.Name -eq 'gh')) { continue }
         if ((-not $State.Rust) -and ($script:RustToolNames -contains $p.Name)) { continue }
         if ($p.Name -eq 'pwsh') {
             Get-PwshRow -Package $p -AccountAdmin ([bool]$State.AccountAdmin)
@@ -787,8 +801,8 @@ function Get-BootstrapRows {
             }
         }
     }
-    # gh のログインは -Private の形だけ (既定の形は gh を使わない)
-    if ($State.Private) {
+    # gh のログインは -Gh・-Private の形だけ (既定の形と -Rust だけは gh を使わない)
+    if ($withGh) {
         if ($null -eq $State.GhLoggedIn) {
             New-BootstrapRow 'gh のログイン' 'gh を入れた後にログインする (ブラウザーで認める)' 'missing' ''
         } elseif (-not $State.GhLoggedIn) {
@@ -1273,11 +1287,11 @@ function Get-RepoState {
     [pscustomobject]@{ Name = $Target.Name; Url = $Target.Url; Directory = $dir; State = $state; Origin = $origin; AutoCrlf = $crlf; Stale = $stale; SelfUpdate = $selfUpdate }
 }
 
-# 今の状態を読む (何も変えない。管理者は要らない)。-Private なら gh のログインを、既定の形なら手元のホストの値を読む。読む道具は Packages の
-# ものだけ (既定の形は Build Tools と rustup を読まない)。状態の Rust は Rust の道具を入れる形か (-Rust か -Private。表の行と入れる流れが見る)。
+# 今の状態を読む (何も変えない。管理者は要らない)。-Gh・-Private なら gh のログインを、-Private 以外は手元のホストの値を読む。読む道具は Packages の
+# ものだけ (既定の形は gh・Build Tools・rustup を読まない)。状態の Gh は gh を入れる形か (-Gh か -Private)、Rust は Rust の道具を入れる形か (-Rust か -Private)。
 # AccountAdmin は普段のアカウントが管理者か (Test-AccountAdmin で 1 回読んだもの。状態に持たせ、PowerShell 7 の行を決める)
 function Get-BootstrapState {
-    param([object[]]$Packages, $Paths, [string]$Arch, [switch]$Private, [switch]$Rust, [bool]$AccountAdmin)
+    param([object[]]$Packages, $Paths, [string]$Arch, [switch]$Private, [switch]$Gh, [switch]$Rust, [bool]$AccountAdmin)
     $states = foreach ($p in $Packages) {
         $exists = $false
         $installed = $null
@@ -1352,14 +1366,15 @@ function Get-BootstrapState {
     }
     $states = @($states)
     $git = @($states | Where-Object { $_.Name -eq 'git' })[0]
-    # gh のログインは -Private の形だけ読む。gh が無ければ $null (入れた後にログインする)。gh auth status は token を GitHub に確かめる
+    # gh のログインは -Gh・-Private の形だけ読む。gh が無ければ $null (入れた後にログインする)。gh auth status は token を GitHub に確かめる
     # (0 = ログインしている)
+    $withGh = [bool]($Private -or $Gh)
     $loggedIn = $null
-    if ($Private) {
-        $gh = @($states | Where-Object { $_.Name -eq 'gh' })[0]
-        if ($gh.Exists) { $loggedIn = ((Invoke-Native -FilePath $Paths.Gh -Arguments @('auth', 'status', '--hostname', 'github.com')).ExitCode -eq 0) }
+    if ($withGh) {
+        $ghPkg = @($states | Where-Object { $_.Name -eq 'gh' })[0]
+        if ($ghPkg.Exists) { $loggedIn = ((Invoke-Native -FilePath $Paths.Gh -Arguments @('auth', 'status', '--hostname', 'github.com')).ExitCode -eq 0) }
     }
-    # 手元のホストの値と、dotfiles-private の clone があるか (既定の形は、どちらも無ければ雛形を写す。-Private は、手元の値があれば締めで知らせる)
+    # 手元のホストの値と、dotfiles-private の clone があるか (-Private 以外は、どちらも無ければ雛形を写す。-Private は、手元の値があれば締めで知らせる)
     $hostFile = [pscustomobject]@{
         Path         = $Paths.HostFile
         Exists       = [bool](Test-Path -LiteralPath $Paths.HostFile)
@@ -1372,6 +1387,7 @@ function Get-BootstrapState {
         Arch         = $Arch
         Sac          = Get-BootstrapSac
         Private      = [bool]$Private
+        Gh           = $withGh
         Rust         = [bool]($Private -or $Rust)
         Packages     = $states
         GhLoggedIn   = $loggedIn
@@ -1412,7 +1428,7 @@ function Write-BootstrapNextSteps {
 }
 
 function Invoke-InstallBootstrap {
-    param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Rust, [switch]$Private, [switch]$Check)
+    param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Gh, [switch]$Rust, [switch]$Private, [switch]$Check)
     # 最初に SAC を確かめ、オフでなければ警告して続ける (止めない。オフにするのはユーザー)
     $sacWarning = @(Format-SacWarning -Sac (Get-BootstrapSac))
     if ($sacWarning.Count -gt 0) {
@@ -1426,17 +1442,22 @@ function Invoke-InstallBootstrap {
     $arch = Get-OsArchitecture
     # 普段のアカウントが管理者か (1 回だけ読む)。PowerShell 7 の入れ方 (管理者の PC は MSIX、管理者でない PC は MSI) と表の行を決める
     $accountAdmin = [bool](Test-AccountAdmin)
-    $packages = @(Get-BootstrapPackages -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin)
+    $withGh = [bool]($Private -or $Gh)
+    $packages = @(Get-BootstrapPackages -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin)
     $paths = Get-BootstrapPaths
     if ($Private) {
         Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Private。gh で github.com にログインし、dotfiles・dotfiles-private・claude-skills を clone する)'
+    } elseif ($Gh -and $Rust) {
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh -Rust。gh で github.com にログインし、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。pollenjp の private な repo も使う PC は -Private)'
+    } elseif ($Gh) {
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh。gh で github.com にログインし、public な dotfiles だけを clone する。pollenjp の private な repo も使う PC は -Private)'
     } elseif ($Rust) {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
     } else {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1。gh を使わず、public な dotfiles だけを clone する。private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1。gh を使わず、public な dotfiles だけを clone する。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
     }
 
-    $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin
+    $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
     $rows = @(Get-BootstrapRows -State $state)
     Write-BootstrapRows -Rows $rows
     $code = Get-BootstrapExitCode -Rows $rows
@@ -1513,10 +1534,12 @@ function Invoke-InstallBootstrap {
     }
 
     # 2. 読み直して、入っている道具に pin・Build Tools の足りないもの・rustup の自己更新の止めと既定の host を足す (PowerShell 7 の pin は
-    # 1 で入れたときだけ)。Build Tools と rustup に触るのは、Rust の道具を入れる形 (-Rust・-Private) のときだけ
-    $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin
+    # 1 で入れたときだけ)。gh に触るのは -Gh・-Private のときだけ、Build Tools と rustup に触るのは -Rust・-Private のときだけ
+    $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
+    $stateWithGh = [bool]($state.Private -or ($state.PSObject.Properties['Gh'] -and $state.Gh))
     foreach ($s in @($state.Packages)) {
         if (-not $s.Exists) { continue }
+        if ((-not $stateWithGh) -and ($s.Name -eq 'gh')) { continue }
         if ((-not $state.Rust) -and ($script:RustToolNames -contains $s.Name)) { continue }
         if ((-not $s.Pinned) -and ($s.Name -ne 'pwsh')) {
             $pin = Invoke-Winget -Arguments (Get-WingetPinAddArguments -PackageId $s.PackageId)
@@ -1542,18 +1565,22 @@ function Invoke-InstallBootstrap {
         }
     }
 
-    # 3. (-Private だけ) gh が github.com にログインしていなければ、ログインする (ブラウザーで認める)。したら読み直す。
+    # 3. (-Gh・-Private だけ) gh が github.com にログインしていなければ、ログインする (ブラウザーで認める)。したら読み直す。
     # 途中で止めても (Ctrl+C)、ここで止まらずに読み直しと締めの表まで流し、終了コード 1 で終える
-    if ($Private) {
-        $gh = @($state.Packages | Where-Object { $_.Name -eq 'gh' })[0]
-        if ($gh.Exists -and ($state.GhLoggedIn -eq $false)) {
+    if ($withGh) {
+        $ghPkg = @($state.Packages | Where-Object { $_.Name -eq 'gh' })[0]
+        if ($ghPkg.Exists -and ($state.GhLoggedIn -eq $false)) {
             Write-Host ''
             Write-Host 'gh を github.com にログインさせる。一回限りのコードはクリップボードに入るので、Enter で開いたブラウザーに貼り付けて認める (Ctrl+C は押さない。gh が止まる)'
             $login = Invoke-GhLogin -GhPath $paths.Gh
             if ($login -ne 0) {
-                Write-Host ('gh のログインが終わらなかった (止めた・失敗した。終了コード 0x{0:X8})。clone はしない。流し直すと、ログインからやり直す' -f $login) -ForegroundColor Yellow
+                if ($Private) {
+                    Write-Host ('gh のログインが終わらなかった (止めた・失敗した。終了コード 0x{0:X8})。clone はしない。流し直すと、ログインからやり直す' -f $login) -ForegroundColor Yellow
+                } else {
+                    Write-Host ('gh のログインが終わらなかった (止めた・失敗した。終了コード 0x{0:X8})。流し直すと、ログインからやり直す' -f $login) -ForegroundColor Yellow
+                }
             }
-            $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin
+            $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
         }
     }
 
@@ -1564,8 +1591,8 @@ function Invoke-InstallBootstrap {
         $git = @($state.Packages | Where-Object { $_.Name -eq 'git' })[0]
         $ready = $git.Exists
         if ($Private) {
-            $gh = @($state.Packages | Where-Object { $_.Name -eq 'gh' })[0]
-            $ready = $git.Exists -and $gh.Exists -and ($state.GhLoggedIn -eq $true)
+            $ghPkg = @($state.Packages | Where-Object { $_.Name -eq 'gh' })[0]
+            $ready = $git.Exists -and $ghPkg.Exists -and ($state.GhLoggedIn -eq $true)
         }
         if (-not $ready) {
             Write-Host ''
@@ -1614,9 +1641,9 @@ function Invoke-InstallBootstrap {
         }
     }
 
-    # 5. (既定の形だけ) 手元のホストの値が無く、dotfiles-private の clone も無ければ、clone の雛形を写す (あれば上書きしない)
+    # 5. (-Private 以外) 手元のホストの値が無く、dotfiles-private の clone も無ければ、clone の雛形を写す (あれば上書きしない)
     if (-not $Private) {
-        $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin
+        $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
         $dotfiles = @($state.Repos | Where-Object { $_.Name -eq 'dotfiles' })[0]
         if ((-not $state.HostFile.Exists) -and (-not $state.HostFile.PrivateClone) -and ($dotfiles.State -eq 'ok')) {
             $template = "$($dotfiles.Directory.TrimEnd('\'))\win\templates\host.minimum.toml"
@@ -1630,7 +1657,7 @@ function Invoke-InstallBootstrap {
 
     # 揃ったかを読み直して確かめる
     Write-Host ''
-    $after = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Rust:$Rust -AccountAdmin $accountAdmin
+    $after = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
     $rows = @(Get-BootstrapRows -State $after)
     Write-BootstrapRows -Rows $rows
     if ((Get-BootstrapExitCode -Rows $rows) -eq 0) {
@@ -1652,7 +1679,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     Set-StrictMode -Version Latest
     $exitCode = $null
     try {
-        $exitCode = Invoke-InstallBootstrap -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Rust:$Rust -Private:$Private -Check:$Check
+        $exitCode = Invoke-InstallBootstrap -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$Gh -Rust:$Rust -Private:$Private -Check:$Check
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

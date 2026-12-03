@@ -21,8 +21,8 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 
 | ファイル | 置き先 (Windows) | 中身 |
 | --- | --- | --- |
-| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles を Windows の ghq に clone し、ホストの値の雛形を写す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) も入れる。`-Private` は GitHub CLI とそのログイン・Build Tools・rustup も入れ、dotfiles・dotfiles-private・claude-skills を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
-| `templates/host.minimum.toml` | (配らない。引数なしの bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。gh にログインできない PC (pollenjp の private な repo を取れない PC) のホストの値になる ([ホストの値](#ホストの値)) |
+| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
+| `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。WSL の setup の Windows の手順を写したもので、`dotfiles check` で確かめ、受け持ちを切り替えたホストでは `dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
 | `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
@@ -87,19 +87,21 @@ PowerShell 7 と dotfiles の clone。runner の exe は `dotfiles` 関数が Gi
 (`docs/adr/111_win_runner_without_gh_*`)、runner を build 済みの exe で配り、既定の形から Build Tools と rustup を外した dotfiles-private の
 ADR 117 (`docs/adr/117_win_runner_exe_release_*`)。
 
-形は 3 つ。どの Windows でも流せる:
+形は 4 つ (`-Gh` と `-Rust` は組み合わせられる)。どの Windows でも流せる:
 
 | 形 | 使う PC | gh | Build Tools と rustup | clone | ホストの値 |
 | --- | --- | --- | --- | --- | --- |
-| 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、private な repo を使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/dotfiles.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
-| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (`nix/pkgs/agent-selector`) やハブと子の道具 (`nix/pkgs/pjp-tools`) を手元で直して試す PC | 既定と同じ | 入れる | 既定と同じ | 既定と同じ |
-| `-Private` | private な repo (dotfiles-private・claude-skills) を使う PC (ホストの値の `privateRepos` が on のもの。[ホストの値](#ホストの値)) | 入れて、個人の gh のアカウントで github.com にログインする | 入れる (`-Rust` を含む。claude-skills の道具を cargo で作るため) | dotfiles・dotfiles-private・claude-skills を gh の資格情報で (origin は WSL と同じ ssh の URL) | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
+| 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、gh も private な repo も使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/dotfiles.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
+| `-Gh` | 社用の GitHub アカウントだけを使う PC など、gh の導入・ログインだけを使いたい PC (ホストの値の `windowsGh = true`、`pjpPrivateRepos = false`。[ホストの値](#ホストの値)) | 入れて、その PC で使うアカウントで github.com にログインする | 既定と同じ (`-Gh -Rust` で併用可) | 既定と同じ (public な dotfiles だけ) | 既定と同じ (`templates/host.minimum.toml` を写す) |
+| `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (`nix/pkgs/agent-selector`) やハブと子の道具 (`nix/pkgs/pjp-tools`) を手元で直して試す PC | 既定と同じ (`-Gh -Rust` で併用可) | 入れる | 既定と同じ | 既定と同じ |
+| `-Private` | pollenjp の private な repo (dotfiles-private・agent-skills-private) を使う PC (ホストの値の `pjpPrivateRepos` と `windowsGh` が on のもの。[ホストの値](#ホストの値)) | 入れて、pollenjp のアカウントで github.com にログインする (`-Gh` を含む) | 入れる (`-Rust` を含む。agent-skills-private の道具を cargo で作るため) | dotfiles・dotfiles-private・agent-skills-private を gh の資格情報で (origin は WSL と同じ ssh の URL) | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
 
 - bootstrap はホストの値を読まない (clone する前に流すので)。どの形で流すかは、人がこの表で決める。runner の手順 `bootstrap` (`-Check` で確かめる
-  だけ) はいつも on で、`privateRepos` のホストでは `-Check -Private` を流す (`-Rust` は付けないので、`-Rust` で揃えた PC でも Build Tools と rustup の
-  行は出ない。[runner の手順](#runner-の手順))
-- 既定の形で揃えた PC で、後から runner を手元で build したくなったら `-Rust` で流し直す (Build Tools と rustup を足す)
-- 既定の形で流した PC で後から private な repo を使うなら、`-Private` で流し直す (gh を入れてログインし、無い clone を足す)。手元の `host.toml` が
+  だけ) はいつも on で、`pjpPrivateRepos` が on のホストでは `-Check -Private`、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストでは
+  `-Check -Gh`、両方 off のホストでは `-Check` を流す (`-Rust` は付けないので、`-Rust` で揃えた PC でも Build Tools と rustup の行は出ない。
+  [runner の手順](#runner-の手順))
+- 既定の形で揃えた PC で、後から gh だけを使いたくなったら `-Gh` で、runner を手元で build したくなったら `-Rust` で流し直す (`-Gh -Rust` で両方も可)
+- 既定の形や `-Gh` で流した PC で後から pollenjp の private な repo を使うなら、`-Private` で流し直す (gh を入れてログインし、無い clone を足す)。手元の `host.toml` が
   残っていて dotfiles-private にもホストの値を書くと、runner の apply は止まる (どちらを使うか決まらない。手元の方を退ける)
 - 普通の (管理者でない) PowerShell で流す。管理者の PowerShell だと何も変えずに止まる (clone と rustup が管理者の持ち物になり、普通の
   権限の git が `dubious ownership` で止まるため)。UAC は道具ごとに出る (普段のアカウントが管理者の PC の PowerShell 7 (MSIX) と rustup は
@@ -116,11 +118,12 @@ $f = Join-Path $env:TEMP 'Install-Bootstrap.ps1'
 Invoke-WebRequest -UseBasicParsing -OutFile $f https://raw.githubusercontent.com/pollenjp/dotfiles/main/win/bootstrap/Install-Bootstrap.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File $f -Check            # 何も変えずに状態を出す
 powershell -NoProfile -ExecutionPolicy Bypass -File $f                   # 揃える (既定の形。gh も Build Tools も使わない)
-powershell -NoProfile -ExecutionPolicy Bypass -File $f -Rust             # runner を手元で build する PC (Build Tools と rustup も入れる)
-powershell -NoProfile -ExecutionPolicy Bypass -File $f -Private          # private な repo も使う PC (gh でログインする。Build Tools と rustup も)
+powershell -NoProfile -ExecutionPolicy Bypass -File $f -Gh               # gh の導入とログインも行う PC (社用アカウント等。private repo は clone しない)
+powershell -NoProfile -ExecutionPolicy Bypass -File $f -Rust             # runner を手元で build する PC (Build Tools と rustup も入れる。-Gh と併用可)
+powershell -NoProfile -ExecutionPolicy Bypass -File $f -Private          # pollenjp の private な repo も使う PC (-Gh と -Rust を含む)
 ```
 
-clone した後は、clone の中のものを流す (冪等。揃っていれば何もしない。`-Private` で揃えた PC は `-Private` も付ける):
+clone した後は、clone の中のものを流す (冪等。揃っていれば何もしない。`-Gh` や `-Private` で揃えた PC は同じ switch を付ける):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\ghq\github.com\pollenjp\dotfiles\win\bootstrap\Install-Bootstrap.ps1 -Check
@@ -174,13 +177,13 @@ dotfiles apply
    SAC は、出どころによらず評判も署名も無い exe を止める (配った exe は署名していない)。組織の管理下の PC では SAC は無効になる。script は
    SAC を変えない
 2. 道具を固定した版で入れ、winget の pin を足す (この順。rustup-init が MSVC を見るので、Build Tools を rustup より先に入れる。GitHub CLI は
-   `-Private` のときだけ、Build Tools と rustup は `-Rust`・`-Private` のときだけ。PowerShell 7 は入れ方を問わず認め、入っていないときだけ入れる。普段のアカウントが管理者でない PC は、MSIX しか無ければ
+   `-Gh`・`-Private` のときだけ、Build Tools と rustup は `-Rust`・`-Private` のときだけ。PowerShell 7 は入れ方を問わず認め、入っていないときだけ入れる。普段のアカウントが管理者でない PC は、MSIX しか無ければ
    MSI を足す。[PowerShell 7 (入れ方を問わず認める)](#powershell-7-入れ方を問わず認める)):
 
    | 道具 | winget の ID | 固定した版 (param) | 入れ方 |
    | --- | --- | --- | --- |
    | Git for Windows | `Git.Git` | `2.56.1` (`-GitVersion`) | machine の scope (`C:\Program Files\Git`)。インストーラーの選択肢は既定のまま。入れたての Windows 11 の winget (v1.11.510) は、昇格していないと machine の scope の source を開けず、`Failed to open the predefined source` (`0x80070005`) で落ちる。そのときだけ、同じ引数を昇格した winget で打ち直す (System32 の Windows PowerShell を UAC で昇格させて打つ。UAC の確認は Git の installer の代わりにそこで 1 回出る。普段のアカウントが管理者でない PC で、昇格した側のアカウントに winget が無ければ、そのアカウントと登録の手を出す) |
-   | GitHub CLI (`-Private` だけ) | `GitHub.cli` | `2.105.0` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
+   | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.105.0` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
    | PowerShell 7 | `Microsoft.PowerShell` | `7.6.10.0` (`-PwshVersion`) | 入っていないときだけ入れる。普段のアカウントが管理者の PC は MSIX (`--installer-type msix`。ユーザー単位に入るので UAC は出ない。`--silent`)、管理者でない PC は MSI (`--installer-type wix --custom "USE_MU=0 ENABLE_MU=0"`。`C:\Program Files\PowerShell\7`。`--silent` を付けないので、UAC で管理者の資格情報を入れる。Microsoft Update の更新には入れない)。管理者でない PC で MSIX しか無ければ MSI を `--force` で足す (入っている MSIX があると、winget は install を upgrade に替えて止まるため)。入れた直後に、7.6 の線に留める pin (`--version 7.6.*`) を足す。7.6 (LTS) の MSIX は package `Microsoft.PowerShell-LTS` で、7.7 からの MSIX (別の package `Microsoft.PowerShell`) へは上がらない。7.7 からは MSI も無い |
    | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.45` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
    | rustup (`-Rust`・`-Private` だけ) | `Rustlang.Rustup` | `1.29.3` (`-RustupVersion`) | 既定の host を MSVC (`--default-host x86_64-pc-windows-msvc`) にし、toolchain は入れない (`--default-toolchain none`。版は runner の `rust-toolchain.toml` が決める)。自己更新を止める (`rustup set auto-self-update disable`) |
@@ -193,7 +196,7 @@ dotfiles apply
    - 入っている rustup の既定の host (`rustup show` の `Default host`) が MSVC でなければ (GNU にしていた Windows など)、
      `rustup set default-host x86_64-pc-windows-msvc` で直す。入っている toolchain には触らない (GNU の toolchain が残っていて要らなければ
      `rustup toolchain list` で見て `rustup toolchain uninstall <名前>` で外す)
-3. (`-Private` だけ) gh が github.com にログインしていなければ `gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key --scopes workflow` を流す
+3. (`-Gh`・`-Private` だけ) gh が github.com にログインしていなければ `gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key --scopes workflow` を流す
    (一回限りのコードは gh がクリップボードに入れるので、Enter で開いたブラウザーに貼り付けて認める)。`--git-protocol ssh` にするのは、gh に
    `~/.gitconfig` の credential helper を書かせないため。`--scopes workflow` は、`.github/workflows/` を変える commit を push できるように
    するため (前にログインしたマシンで足りなければ `gh auth refresh -h github.com -s workflow`)
@@ -322,7 +325,7 @@ MSIX は使う人ごとに登録され、実体は `C:\Program Files\WindowsApps
 
 ```powershell
 winget upgrade --id Git.Git --exact --version <版> --include-pinned
-winget upgrade --id GitHub.cli --exact --version <版> --include-pinned                       # -Private で入れた PC だけ
+winget upgrade --id GitHub.cli --exact --version <版> --include-pinned                       # -Gh・-Private で入れた PC だけ
 winget upgrade --id Microsoft.VisualStudio.2022.BuildTools --exact --version <版> --include-pinned   # UAC が出る
 winget upgrade --id Rustlang.Rustup --exact --version <版> --include-pinned --custom "--default-host x86_64-pc-windows-msvc --default-toolchain none"
 ```
@@ -635,7 +638,8 @@ group = "minimum"             # minimum (既定)・all (nix/README.md の「設�
 [tools]                       # 道具の switch。書かなければグループの既定 (runner/groups.json。minimum では false)
 windowsClaudeCode = true
 windowsTypeClipboard = true
-privateRepos = true           # pollenjp の private な repo と gh のログインを使う PC (-Private で bootstrap を流した PC) だけ
+windowsGh = true              # Windows の gh の導入とログインを使う PC (社用アカウントだけを使う PC を含む。-Gh または -Private で bootstrap を流した PC)
+pjpPrivateRepos = true        # pollenjp の private な repo (dotfiles-private・agent-skills-private) を使う PC (windowsGh = true が必須。-Private で bootstrap を流した PC)
 
 [runner]
 enable = false                # 受け持ちの印。true で WSL の setup と同じ手順も apply で書く
@@ -671,7 +675,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 - 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity` と、
-  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `privateRepos`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
+  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
@@ -684,16 +688,17 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsClaudeAccounts` (claude-personal・claude-work) は初回の apply で UAC の確認が出る手順 ([後述](#claude-personalclaude-work))。
   `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る (WSL の setup には Claude Desktop の手順が無いので、受け持ちによらず
   TOML にだけ書く。[後述](#claude-desktop))
-- `privateRepos` (pollenjp の private な repo (dotfiles-private・agent-skills-private) と gh のログインを使う PC か) は、Nix の option を持たない runner だけの道具
-  (`nix/lib/groups.nix` の `runnerOnlyTools`)。minimum に入らず、all に入る。on の PC は bootstrap を `-Private` で流す (runner の手順 `bootstrap` も
-  `-Check -Private` を流す)。off の PC では、private な repo か gh のログインを読む手順 (`ssh-config`・`port-forward`・`pin-updates`) を流さず (↷)、`google-ime` は
-  辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
+- `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
+  (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
+  - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) を流さず (↷)、`google-ime` は辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
+  - `windowsGh` が on で `pjpPrivateRepos` が off の PC は、bootstrap を `-Gh` で流す (runner の手順 `bootstrap` も `-Check -Gh` を流す)。`pin-updates` は任意のアカウントの gh ログインだけで動くため `windowsGh` で on/off する
 - 道具どうしの要る・要らないは `nix/lib/groups.nix` の表 (`runnerRequires` / `runnerRequiresAny` / `runnerOnlyTools`。runner には `groups.json` の `requires` / `requiresAny` で渡る) で決まる。on の道具の要る道具が
   off なら、runner がどれがなぜ要るかと直し方を出して止める (終了コード 2)。今の組:
-  - `privateSkills` は `privateRepos` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれか 1 つ以上が要る (`agent-skills-private` の clone を読む)。`opReasonSshRelay` は `privateRepos` が要る (中継のファイルを置く手順 `ssh-config` が
-    dotfiles-private の `ssh/` を読む)。グループ all で `privateRepos = false` を書くなら、2 つの `false` も書く
+  - `pjpPrivateRepos` は `windowsGh` が要る (pollenjp の private な repo を gh の資格情報で clone・更新する)。グループ all で `windowsGh = false` を書くなら `pjpPrivateRepos = false` (およびそれに頼る道具) も書く
+  - `privateSkills` は `pjpPrivateRepos` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれか 1 つ以上が要る (`agent-skills-private` の clone を読む)。`opReasonSshRelay` は `pjpPrivateRepos` が要る (中継のファイルを置く手順 `ssh-config` が
+    dotfiles-private の `ssh/` を読む)。グループ all で `pjpPrivateRepos = false` を書くなら、2 つの `false` も書く
   - `herdrHub` (集約ハブ) は `windowsHerdr` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` のいずれか 1 つ以上が要る (mod
-    pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント・土台の skill 配布手順)。`privateRepos` は要らない (ハブと子の道具・mod・土台の skill は公開の dotfiles にある。
+    pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント・土台の skill 配布手順)。`pjpPrivateRepos`・`windowsGh` は要らない (ハブと子の道具・mod・土台の skill は公開の dotfiles にある。
     [claude-skills と Windows のハブ](#claude-skills-と-windows-のハブ-w0-2))。minimum のホストなら `[tools]` に `herdrHub`・`windowsHerdr` と使うエージェントを書く
   - `devTracker` は `privateSkills` が要る (Dev Tracker の skill と `pjp ticket` を持つ `agent-skills-private`)
 - `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる
@@ -845,7 +850,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 | order | id | すること | on/off | runner |
 | --- | --- | --- | --- | --- |
-| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`privateRepos` のホストは `-Check -Private` で、gh とそのログイン・3 つの clone も確かめる。ほかは gh を使わない既定の形 (dotfiles の clone と手元のホストの値) を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る (Windows だけ) |
+| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・3 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る (Windows だけ) |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る (Windows だけ) |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
 | 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を `dotfiles-agy.exe agy-hook` で部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
@@ -870,7 +875,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、WSL が配った LF と合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>`: WSL の op の Windows の部品 (op-reason の zip) を、入っていなければ入れ、版がずれていれば入れ替える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
-| 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `privateRepos` | 有る |
+| 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `pjpPrivateRepos` | 有る |
 | 92 | `fancyzones` | FancyZones の持つキー・カスタムレイアウト (uuid ごとに足す)・横向きの既定・ディスプレイへのあて方 (解像度の決まり・組の無い仮想デスクトップに組を作る) を書く ([FancyZones](#fancyzones) と同じ判定・PowerToys の形のバイト列。`--force` は直した・消したレイアウトと手であてた組も上書き。取り込みは `dotfiles import fancyzones <名前>…`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は `…\state\windows-fancyzones\backup\` (10 回分) | いつも | 有る |
 | 94 | `starship-init` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に、starship を起こす 1 行 (`Get-Command starship` で囲む) を、`dotfiles.ps1` を読む行より前に足す (無ければ末尾に。新しい PC では、続く `powershell-profile` がその後ろに足す)。starship の init の行 (手で書いた行も) があれば何もせず、`dotfiles.ps1` を読む行より後ろにあれば前へ移すよう知らせる。足した後で消した 1 行は足し直さない (`--force` で足す)。差し込むときは前の中身を `%LOCALAPPDATA%\dotfiles\state\starship-init\backup\` へ写す。記録は `%LOCALAPPDATA%\dotfiles\state\starship-init.added.json` ([starship](#starship)) | いつも | 有る (Windows だけ) |
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
@@ -886,13 +891,13 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `ghq` | `Install-Ghq.ps1`: 入れる・揃える (PATH のずれは知らせるだけ。[ghq・fzf](#ghqfzf)) | いつも | 有る (Windows だけ) |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `privateRepos` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
 | 97 | `starship` | `Install-Starship.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の starship が入っていれば入れずに、外し方を知らせる。[starship](#starship)) | いつも | 有る (Windows だけ) |
 | 97 | `t3-code` | `Install-T3Code.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsT3Code` | 有る (Windows だけ) |
 | 97 | `thorium` | `Install-Thorium.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い。[Thorium Reader](#thorium-reader)) | `windowsThorium` | 有る (Windows だけ) |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る (Windows だけ) |
-| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `privateRepos`) | 有る |
+| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `pjpPrivateRepos`) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る (Windows だけ) |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る (Windows だけ) |
@@ -903,7 +908,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
 | 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
-| 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `privateRepos` | 有る |
+| 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
 | 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す ([Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 
 - ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、WSL の wrapper と同じ判断で `-IfMissing` か
@@ -1021,8 +1026,8 @@ claude-skills (private な skill 置き場。Rust の道具の shim `pjp-skills`
 作る手順 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §9 の Windows の項目。経緯は dotfiles-private の
 ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`)。ハブと子の道具・mod pjp-spaces・土台の skill を公開の dotfiles に移した経緯は ADR 124
 (`docs/adr/124_*`))。どれも Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す (ホストの値は要る。
-[ホストの値](#ホストの値))。agent-skills-private (旧 claude-skills) は private な repo なので、`privateSkills` のホストは `privateRepos = true` も書き、bootstrap を
-`-Private` で流す。ハブ (`herdrHub`) は `privateRepos` が要らない: 道具 (`pjp`・`pjp-hub` など) は手順 `pjp-tools` が公開の Release から置き、
+[ホストの値](#ホストの値))。agent-skills-private (旧 claude-skills) は private な repo なので、`privateSkills` のホストは `pjpPrivateRepos = true` と `windowsGh = true` も書き、bootstrap を
+`-Private` で流す。ハブ (`herdrHub`) は `pjpPrivateRepos` も `windowsGh` も要らない: 道具 (`pjp`・`pjp-hub` など) は手順 `pjp-tools` が公開の Release から置き、
 mod `pjp-spaces` と土台の skill (`pjp-hc-hub` ほか) は dotfiles にある (claude-skills の足し分があれば、それも重ねる)。Linux の側は `nix/README.md` の
 「claude-skills の Rust の道具 (shim の pjp)」と「hc の skill」。
 

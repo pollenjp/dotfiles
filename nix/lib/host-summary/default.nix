@@ -819,7 +819,7 @@ let
       unknown = builtins.filter (k: !(g.tools ? ${k})) (builtins.attrNames overrides);
       notBool = builtins.filter (k: !(builtins.isBool overrides.${k})) (builtins.attrNames overrides);
       runnerRows = builtins.filter (t: t.runner) groups.tools;
-      # runner の止める条件 (groups.nix の runnerDeps) で、key の道具が要るもの (privateRepos。ADR 111。herdrHub の windowsHerdr。devTracker の privateSkills)
+      # runner の止める条件 (groups.nix の runnerDeps) で、key の道具が要るもの (pjpPrivateRepos・windowsGh。ADR 111。herdrHub の windowsHerdr。devTracker の privateSkills)
       depReq = key: builtins.attrNames (groups.runnerDeps.${key} or { });
       # runner の「いずれか 1 つ以上が on」の止める条件 (groups.nix の runnerDepsAny)
       depReqAny = key: groups.runnerDepsAny.${key} or [ ];
@@ -832,10 +832,12 @@ let
       val = k: overrides.${k} or g.tools.${k};
       def = k: g.tools.${k};
       # runner が止めるホスト: 止める条件の要る道具が off なのに、それが要る道具が on (runner はホストの値を読むときに止める)
-      needsOff = builtins.filter (t: val t.key && builtins.any (k: !(val k)) (depReq t.key)) runnerRows;
+      needsOff = builtins.filter (t: val t.key && builtins.any (k: !(val k)) (depReq t.key)) (
+        runnerRows ++ groups.runnerOnlyTools
+      );
       needsAnyOff = builtins.filter (
         t: val t.key && builtins.any (r: !(builtins.any val r.tools)) (depReqAny t.key)
-      ) runnerRows;
+      ) (runnerRows ++ groups.runnerOnlyTools);
       sshd = toml.sshd or { };
       notionConflict = (toml ? notion) && ((toml.claude or { }) ? notion);
       notion = if toml ? notion then toml.notion else (toml.claude or { }).notion or { };
@@ -932,12 +934,18 @@ let
             follows = null;
           }
         ) runnerRows
-        # Windows の runner だけが読む道具 (privateRepos)。効く条件は無く、値がそのまま効く
+        # Windows の runner だけが読む道具 (pjpPrivateRepos・windowsGh)。runner の止める条件 (pjpPrivateRepos は windowsGh が要る) は depReq で引く
         ++ map (
           r:
           let
+            req = depReq r.key;
             value = val r.key;
             default = def r.key;
+            reqOff = builtins.filter (k: !(val k)) req;
+            inGroup = groups.inGroup group r;
+            source = if overrides ? ${r.key} then "host" else "group";
+            effective = value && reqOff == [ ];
+            defaultEffective = default && builtins.all def req;
           in
           {
             inherit (r)
@@ -948,18 +956,21 @@ let
               ;
             windows = false;
             option = "[tools] ${r.key}";
-            inherit value default;
-            effective = value;
-            inGroup = groups.inGroup group r;
-            source = if overrides ? ${r.key} then "host" else "group";
-            blocked = false;
-            defaultEffective = default;
-            defaultBlocked = false;
+            inherit
+              value
+              default
+              effective
+              inGroup
+              source
+              ;
+            blocked = !effective && (value || (inGroup && source == "group")) && reqOff != [ ];
+            inherit defaultEffective;
+            defaultBlocked = inGroup && !defaultEffective;
             env = [ ];
             envOff = [ ];
-            requires = [ ];
-            requiresOff = [ ];
-            defaultRequiresOff = [ ];
+            requires = map (k: "[tools] ${k}") req;
+            requiresOff = map (k: "[tools] ${k}") reqOff;
+            defaultRequiresOff = map (k: "[tools] ${k}") (builtins.filter (k: !(def k)) req);
             requiresAny = [ ];
             requiresAnyOff = [ ];
             defaultRequiresAnyOff = [ ];

@@ -1,11 +1,12 @@
 //! bootstrap (order 5): `win/bootstrap/Install-Bootstrap.ps1 -Check` を流し、runner の前提 (Git for Windows・PowerShell 7・clone・
-//! Smart App Control と、`-Private` の形では gh とそのログイン・Build Tools・rustup) を runner の出力にも出す (dotfiles-private の
-//! docs/adr/058_win_runner_bootstrap_* §2 H)。
+//! Smart App Control と、`-Gh` の形では gh とそのログイン、`-Private` の形ではさらに dotfiles-private・agent-skills-private・Build Tools・rustup)
+//! を runner の出力にも出す (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H)。
 //!
 //! 確かめるだけ。apply でも bootstrap は流さない (UAC と gh のログインを runner の中で待たない。揃えるのは人が bootstrap を流す)。
-//! どのホストでも on。道具の switch `privateRepos` (pollenjp の private な repo と gh のログインを使うホスト) が on なら `-Private` を付けて、
-//! gh とそのログイン・dotfiles-private・claude-skills の clone と、Build Tools・rustup (claude-skills の道具を cargo で作る) も確かめる。
-//! off なら gh を使わない既定の形 (public な dotfiles の clone と、手元のホストの値 `%USERPROFILE%\.config\dotfiles\host.toml`。Build Tools と
+//! どのホストでも on。道具の switch `pjpPrivateRepos` (pollenjp の private な repo を使うホスト) が on なら `-Private` を付けて、
+//! gh とそのログイン・dotfiles-private・agent-skills-private の clone と、Build Tools・rustup (agent-skills-private の道具を cargo で作る) も確かめる。
+//! `pjpPrivateRepos` が off で `windowsGh` が on なら `-Gh` を付けて、gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。
+//! 両方 off なら gh を使わない既定の形 (public な dotfiles の clone と、手元のホストの値 `%USERPROFILE%\.config\dotfiles\host.toml`。Build Tools と
 //! rustup は見ない: runner は配った exe で動けるので、`-Rust` は付けない) を確かめる (win/README.md の
 //! 「bootstrap (新しい Windows で最初に流す)」・dotfiles-private の docs/adr/111_win_runner_without_gh_*・docs/adr/117_win_runner_exe_release_*。
 //! 前は claudePrivateSkills のホストだけ on だった: ADR 094)。
@@ -14,7 +15,7 @@
 use super::ps1::{find_powershell, powershell_command, run_streaming};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
-use crate::host::PRIVATE_REPOS;
+use crate::host::{PJP_PRIVATE_REPOS, WINDOWS_GH};
 use crate::process::Exit;
 use crate::report::Kind;
 use std::time::Duration;
@@ -36,7 +37,7 @@ impl Step for Bootstrap {
         StepInfo {
             id: "bootstrap",
             order: 5,
-            title: "bootstrap の道具と clone を確かめる (Install-Bootstrap.ps1 -Check。privateRepos のホストは -Private も。揃えるのは人)",
+            title: "bootstrap の道具と clone を確かめる (Install-Bootstrap.ps1 -Check。pjpPrivateRepos のホストは -Private、windowsGh のみは -Gh も。揃えるのは人)",
             gate: Gate::Always,
             ported: true,
             // 確かめるだけで書かない。WSL の setup に同じ手順は無い
@@ -52,14 +53,16 @@ impl Step for Bootstrap {
                 format!("{SCRIPT} が clone に無い"),
             )];
         }
-        // private な repo と gh を使うホストは -Private の形 (gh とそのログイン・3 つの clone) を確かめる
-        let private = if ctx.host.tool(PRIVATE_REPOS) {
+        // pollenjp の private な repo を使うホストは -Private、gh のログインだけを使うホストは -Gh、ほかは既定の形を確かめる
+        let flag = if ctx.host.tool(PJP_PRIVATE_REPOS) {
             " -Private"
+        } else if ctx.host.tool(WINDOWS_GH) {
+            " -Gh"
         } else {
             ""
         };
         let rerun = format!(
-            "揃えるには、普通の (管理者でない) PowerShell で: powershell -NoProfile -ExecutionPolicy Bypass -File '{}'{private}",
+            "揃えるには、普通の (管理者でない) PowerShell で: powershell -NoProfile -ExecutionPolicy Bypass -File '{}'{flag}",
             super::ps1::ps_quote(&script.to_string_lossy())
         );
         let Some(shell) = find_powershell(ctx) else {
@@ -71,7 +74,7 @@ impl Step for Bootstrap {
         let spec = powershell_command(
             shell,
             &script.to_string_lossy(),
-            &format!(" -Check{private}"),
+            &format!(" -Check{flag}"),
             Duration::from_secs(CHECK_SECS),
         );
         let r = run_streaming(ctx, &spec);
@@ -103,8 +106,8 @@ mod tests {
     //!
     //! - -Check だけを打ち (apply でも)、0 は揃っている、1・3 は人が bootstrap を流す差、見出しが無い・2 は確かめられなかった
     //! - 0 でも、dotfiles の clone が origin の既定の branch より古いという行があれば、--self-update で進めるよう · で知らせる
-    //! - どのホストでも on (ホストの値が無いときも)。privateRepos のホスト (all の既定と、[tools] に書いた minimum) は -Check -Private を打ち、
-    //!   ※ の流し直しのコマンドにも -Private を付ける。ほかは -Check だけ
+    //! - どのホストでも on (ホストの値が無いときも)。pjpPrivateRepos のホスト (all の既定と、[tools] に書いた minimum) は -Check -Private を打ち、
+    //!   ※ の流し直しのコマンドにも -Private を付ける。windowsGh のみ true のホストは -Check -Gh と -Gh。ほかは -Check だけ
 
     use super::*;
     use crate::host::{Groups, HostValues, parse};
@@ -198,9 +201,10 @@ mod tests {
         assert_eq!(o[0].kind, Kind::Failed);
     }
 
-    /// どのホストでも on。privateRepos のホストは -Check -Private を打ち、流し直しのコマンドにも -Private を付ける
+    /// どのホストでも on。pjpPrivateRepos のホストは -Check -Private、windowsGh のみのホストは -Check -Gh、ほかは -Check だけを打ち、
+    /// 流し直しのコマンドにも同じ switch を付ける
     #[test]
-    fn always_on_and_passes_private_only_for_private_repos_hosts() {
+    fn always_on_and_passes_flag_for_pjp_private_repos_and_windows_gh() {
         let g = Groups::embedded().unwrap();
         let host = |toml: &str| parse(toml, Path::new("h"), g.clone()).unwrap();
         assert_eq!(Bootstrap.info().gate, Gate::Always);
@@ -214,8 +218,11 @@ mod tests {
         let missing = HostValues::missing(Path::new("h.toml"), g.clone());
         assert_eq!(Bootstrap.info().gate.off_reason(&missing), None);
         let gap = ["⚠ Git for Windows : 入っていない → 2.56.0.4 を入れる"];
-        // privateRepos のホスト (all の既定・[tools] に書いた minimum) は -Private の形を確かめる
-        for toml in ["group = \"all\"", "[tools]\nprivateRepos = true"] {
+        // pjpPrivateRepos のホスト (all の既定・[tools] に書いた minimum) は -Private の形を確かめる
+        for toml in [
+            "group = \"all\"",
+            "[tools]\npjpPrivateRepos = true\nwindowsGh = true",
+        ] {
             let (o, calls) = run_on(host(toml), 3, &gap, Mode::Check);
             assert_eq!(calls.len(), 1);
             assert!(
@@ -229,6 +236,19 @@ mod tests {
                 o[0].notes
             );
         }
+        // windowsGh のみ true のホストは -Gh の形を確かめる
+        let (o, calls) = run_on(host("[tools]\nwindowsGh = true"), 3, &gap, Mode::Check);
+        assert_eq!(calls.len(), 1);
+        assert!(
+            calls[0].contains("Install-Bootstrap.ps1' -Check -Gh;"),
+            "{}",
+            calls[0]
+        );
+        assert!(
+            o[0].notes[0].ends_with("Install-Bootstrap.ps1' -Gh"),
+            "{:?}",
+            o[0].notes
+        );
         // ほか (道具を足していない minimum・ホストの値が無い) は gh を使わない既定の形
         for h in [host("group = \"minimum\""), missing] {
             let (o, calls) = run_on(h, 3, &gap, Mode::Check);

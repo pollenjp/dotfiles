@@ -39,7 +39,7 @@
 #               意味を持たせる道具があり (herdrHub は Windows の herdr-app のハブで、Linux では何もしない)、Linux の既定を変えないため
 #     runnerRequiresAny  Windows の runner の側だけの「いずれか 1 つ以上が on」の依存 ([ { tools = [ ... ]; why = "..."; } ])。この道具が on なのに、
 #               tools のすべてが off なら、runner はホストの値を読むときに止める (終了コード 2)。3 agent 横断 (Claude Code・Antigravity・Codex) 用
-#   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。privateRepos。下の runnerOnlyTools)
+#   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。pjpPrivateRepos・windowsGh。下の runnerOnlyTools)
 #   runnerDeps     runner の止める条件の表 (runner の道具の key → 要る道具の key → わけ)。runnerRequires と runnerOnlyTools の requiredBy を
 #                  合わせたもの。flake の lib.windowsGroups (groups.json の requires・requiresWhy) と lib/host-summary/ が読む
 #   runnerDepsAny  runner の「いずれか 1 つ以上が on」の止める条件の表 (runner の道具の key → [ { tools; why; } ])。
@@ -169,7 +169,8 @@ let
     "windowsTypeClipboard"
     "windowsThorium"
     "gitIdentity"
-    "privateRepos"
+    "pjpPrivateRepos"
+    "windowsGh"
   ];
 
   # Windows の runner だけが読む道具 (dotfiles-private の docs/adr/111_win_runner_without_gh_*)。Nix の option を持たず、group.json にも
@@ -181,14 +182,23 @@ let
   #               ホストの要約は評価で止める。わけは runner の止める文に出す
   runnerOnlyTools = [
     {
-      key = "privateRepos";
-      label = "pollenjp の private な repo と gh のログイン (Windows)";
-      short = "private な repo と gh";
+      key = "pjpPrivateRepos";
+      label = "pollenjp の private な repo (dotfiles-private・agent-skills-private) (Windows)";
+      short = "pollenjp の private repo";
       minimum = false;
       # 集約ハブ (herdrHub) は要らない: ハブと子の道具・mod pjp-spaces・土台の skill は公開の dotfiles にある (dotfiles-private の ADR 124)
       requiredBy = {
         privateSkills = "agent-skills-private の clone を読む";
         opReasonSshRelay = "中継のファイルを置く手順 ssh-config が dotfiles-private の ssh/ を読む";
+      };
+    }
+    {
+      key = "windowsGh";
+      label = "Windows の GitHub CLI (gh) の導入とログイン";
+      short = "Win の gh";
+      minimum = false;
+      requiredBy = {
+        pjpPrivateRepos = "pollenjp の private な repo を gh の資格情報で clone・更新する";
       };
     }
   ];

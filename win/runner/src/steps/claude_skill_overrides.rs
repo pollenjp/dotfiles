@@ -728,7 +728,7 @@ mod tests {
         fn run(&self, mode: Mode, dev_tracker: bool) -> (Outcome, String) {
             let sys = FakeSys::new(|_| unreachable!());
             let host = if dev_tracker {
-                "[tools]\nwindowsClaudeCode = true\nprivateRepos = true\nprivateSkills = true\ndevTracker = true\n"
+                "[tools]\nwindowsClaudeCode = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\ndevTracker = true\n"
                     .to_string()
             } else {
                 "[tools]\ndevTracker = false\n".to_string()

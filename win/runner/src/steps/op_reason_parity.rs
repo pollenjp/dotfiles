@@ -523,7 +523,7 @@ exit "${rc}"
                 Relay::Off => host(one_password),
                 Relay::On => host(one_password).replacen(
                     "[tools]\n",
-                    "[tools]\nopReasonSshRelay = true\nprivateRepos = true\n",
+                    "[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
                     1,
                 ),
             };

@@ -6,7 +6,7 @@
 //! spec §8 の 5 (protobuf は要るメッセージだけを手で読み書きする。`pb.rs`・`textpb.rs`・`ime.rs`)。
 //!
 //! - 読むテキスト: dotfiles の `win/google-japanese-input/` (`config.txtpb`・`keymap.tsv`・あれば `romaji.tsv`) と、dotfiles-private の clone の
-//!   `google-japanese-input/dictionaries/` (無ければ辞書は飛ばして ⚠)。道具の switch `privateRepos` が off のホスト (gh にログインできない PC など) は
+//!   `google-japanese-input/dictionaries/` (無ければ辞書は飛ばして ⚠)。道具の switch `pjpPrivateRepos` が off のホスト (pollenjp の private な repo を取らない PC など) は
 //!   辞書を扱わず (Windows の辞書にも触らない。⚠ にしない)、設定だけを置く。取り込みも辞書を書かない (dotfiles-private の
 //!   docs/adr/111_win_runner_without_gh_*)
 //! - ファイルごとに、時刻などを外した中身の digest で判定する (WSL と同じ):
@@ -42,7 +42,7 @@ mod textpb;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil::{self, RunBackup};
-use crate::host::PRIVATE_REPOS;
+use crate::host::PJP_PRIVATE_REPOS;
 use crate::process::{CommandSpec, Exit};
 use crate::record::Records;
 use crate::report::Kind;
@@ -134,7 +134,7 @@ struct Prepared {
     paths: Paths,
     /// 辞書のテキストのディレクトリ (無ければ辞書は飛ばす)
     dict: Option<PathBuf>,
-    /// 辞書を扱わないホスト (privateRepos が off。辞書の正本は private な dotfiles-private)。飛ばしても ⚠ にしない
+    /// 辞書を扱わないホスト (pjpPrivateRepos が off。辞書の正本は private な dotfiles-private)。飛ばしても ⚠ にしない
     dict_unused: bool,
     records: Records,
     /// 締めの行に添える ※ (辞書を飛ばした)
@@ -206,12 +206,12 @@ fn prepare(ctx: &mut Ctx, for_import: bool) -> Result<Prepared, Outcome> {
     }
     let mut dict = Some(paths.dict_dir.clone());
     let mut notes = Vec::new();
-    let dict_unused = !ctx.host.tool(PRIVATE_REPOS);
+    let dict_unused = !ctx.host.tool(PJP_PRIVATE_REPOS);
     if dict_unused {
-        // 辞書の正本は private な dotfiles-private。privateRepos が off のホスト (gh にログインできない PC など) では辞書を扱わず、Windows の
+        // 辞書の正本は private な dotfiles-private。pjpPrivateRepos が off のホストでは辞書を扱わず、Windows の
         // 辞書にも触らない (設定だけを置く。dotfiles-private の docs/adr/111_win_runner_without_gh_*)
         ctx.say(
-            "辞書は扱いません (privateRepos が off。辞書の正本は dotfiles-private)。設定だけを置きます。",
+            "辞書は扱いません (pjpPrivateRepos が off。辞書の正本は dotfiles-private)。設定だけを置きます。",
         );
         dict = None;
     } else if !paths.dict_dir.is_dir() {
@@ -407,7 +407,7 @@ enum DictUse {
     Used,
     /// 辞書のテキストが無いので飛ばした (⚠)
     Skipped,
-    /// 辞書を扱わないホスト (privateRepos が off)
+    /// 辞書を扱わないホスト (pjpPrivateRepos が off)
     Unused,
 }
 

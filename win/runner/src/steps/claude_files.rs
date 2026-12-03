@@ -261,7 +261,7 @@ mod tests {
     /// ハブのホスト (herdrHub = true。claude-skills は使わない)
     const HUB: &str = "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n";
     /// ハブで privateSkills も使うホスト
-    const HUB_PRIVATE: &str = "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nprivateRepos = true\nprivateSkills = true\n";
+    const HUB_PRIVATE: &str = "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
     const APPLY: Mode = Mode::Apply { force: false };
 
     struct Env {
@@ -337,7 +337,7 @@ mod tests {
         fn run(&self, mode: Mode) -> (Vec<Outcome>, String) {
             self.run_with(
                 mode,
-                "[tools]\nwindowsClaudeCode = true\nprivateRepos = true\nprivateSkills = true\ndevTracker = true\n",
+                "[tools]\nwindowsClaudeCode = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\ndevTracker = true\n",
                 Some("exe/dotfiles-win.exe"),
             )
         }

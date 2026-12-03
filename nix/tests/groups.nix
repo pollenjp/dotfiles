@@ -24,12 +24,12 @@
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
-#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (20)
-#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (privateRepos) を持つ。privateRepos は minimum で false、
+#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (21)
+#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (pjpPrivateRepos・windowsGh) を持つ。どちらも minimum で false、
 #     all で true。group.json の tools には入らない (上の「表の key を全部持つ tools だけ」。Linux の世代を変えない)
-#   - groups.json は version 3 で、runner の止める条件 (requires) は claudePrivateSkills・opReasonSshRelay が privateRepos、herdrHub が
-#     windowsClaudeCode・windowsHerdr (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。privateRepos に頼る道具に herdrHub は
-#     無い。止める条件の道具と要る道具は全部 runnerTools にある
+#   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
+#     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
+#     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
 #   - herdrHub の runner の側の依存は Linux の既定を変えない: all の Linux のホストで herdr.hub.enable は on、minimum では off (Nix の
 #     requires は持たない)
 #   - groups.json の skills は、ハブと子の土台の skill 3 つ (pjp-hc-child・pjp-hc-hub・pjp-hc-hub-panel) と hc の pack の入口 (pjp-pack-hc)
@@ -317,7 +317,7 @@ let
         });
     }
     {
-      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (20)";
+      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (21)";
       ok =
         builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -325,32 +325,36 @@ let
         &&
           builtins.length (builtins.filter (t: t.runner) groups.tools)
           + builtins.length groups.runnerOnlyTools == builtins.length groups.runnerTools
-        && builtins.length groups.runnerTools == 20
+        && builtins.length groups.runnerTools == 21
         && builtins.all (r: builtins.elem r.key groups.runnerTools) groups.runnerOnlyTools
         && builtins.all (r: !(builtins.any (t: t.key == r.key) groups.tools)) groups.runnerOnlyTools;
     }
     {
-      name = "runner の groups.json は表の道具と privateRepos を持ち、privateRepos は minimum で false・all で true (group.json には入らない)";
+      name = "runner の groups.json は表の道具と pjpPrivateRepos・windowsGh を持ち、どちらも minimum で false・all で true (group.json には入らない)";
       ok =
         let
           keys = lib.sort (a: b: a < b) (map (t: t.key) (groups.tools ++ groups.runnerOnlyTools));
         in
         builtins.attrNames windowsGroups.groups.minimum.tools == keys
         && builtins.attrNames windowsGroups.groups.all.tools == keys
-        && windowsGroups.groups.minimum.tools.privateRepos == false
-        && windowsGroups.groups.all.tools.privateRepos
-        && !((json all).tools ? privateRepos);
+        && windowsGroups.groups.minimum.tools.pjpPrivateRepos == false
+        && windowsGroups.groups.all.tools.pjpPrivateRepos
+        && windowsGroups.groups.minimum.tools.windowsGh == false
+        && windowsGroups.groups.all.tools.windowsGh
+        && !((json all).tools ? pjpPrivateRepos)
+        && !((json all).tools ? windowsGh);
     }
     {
-      name = "groups.json は version 4 で、runner の止める条件 (requires・requiresAny) とそのわけ (requiresWhy) を持ち、privateRepos に頼る道具に herdrHub は無い";
+      name = "groups.json は version 4 で、runner の止める条件 (requires・requiresAny) とそのわけ (requiresWhy) を持ち、pjpPrivateRepos に頼る道具に herdrHub は無い";
       ok =
         windowsGroups.version == 4
         &&
           windowsGroups.requires == {
             devTracker = [ "privateSkills" ];
             herdrHub = [ "windowsHerdr" ];
-            opReasonSshRelay = [ "privateRepos" ];
-            privateSkills = [ "privateRepos" ];
+            opReasonSshRelay = [ "pjpPrivateRepos" ];
+            pjpPrivateRepos = [ "windowsGh" ];
+            privateSkills = [ "pjpPrivateRepos" ];
           }
         && lib.mapAttrs (_: builtins.attrNames) windowsGroups.requiresWhy == windowsGroups.requires
         && builtins.all (
@@ -378,7 +382,7 @@ let
         )
         && !(builtins.elem "herdrHub" (
           builtins.attrNames
-            (builtins.head (builtins.filter (r: r.key == "privateRepos") groups.runnerOnlyTools)).requiredBy
+            (builtins.head (builtins.filter (r: r.key == "pjpPrivateRepos") groups.runnerOnlyTools)).requiredBy
         ))
         && builtins.all (k: builtins.elem k groups.runnerTools) (
           builtins.attrNames windowsGroups.requires
