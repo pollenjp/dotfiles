@@ -16,6 +16,8 @@
 #     の前) に、前に写したふつうのファイルを消す activation がある (中身が同じだと home-manager は置き換えないため)
 #   - Linux の package は、その system の公式の版つき URL (core/<版>/herdr-core-linux-<arch>.tar.gz) を、releases.json の
 #     sha256 で落とす
+#   - dotfiles.agents.gitViaGh.enable (既定 true) なら、package の包みに lib/git-via-gh.nix の組を渡す (core の env に足す)。false なら
+#     渡さない (包みは組を足さない)。組を足す包みの振る舞いは checks の herdr-core-git-via-gh-test (build の installCheck)
 #   - enable = false なら、package もリンクも置かない
 #   - macOS では all でも既定で入らない (環境の条件)。enable = true にすると assertion で評価が止まる (公式の Linux 版しか入れない)。module の
 #     assertion は Linux でだけ通り、message は Linux のホストだけと言う
@@ -47,6 +49,7 @@ let
 
   byDefault = configWith [ ];
   disabled = configWith [ { dotfiles.herdrCore.enable = false; } ];
+  noGitViaGh = configWith [ { dotfiles.agents.gitViaGh.enable = false; } ];
 
   # module を直に読んだときの assertion (home-manager は落ちた assertion があると config を読む時点で throw するので、ここで見る)
   moduleAssertions =
@@ -127,6 +130,21 @@ let
             "https://releases.herdr.dev/core/${releases.core.version}/herdr-core-${target}.tar.gz"
           ]
           && pkg.src.outputHash == releases.core.sha256.${target};
+      }
+      {
+        name = "gitViaGh.enable (既定) なら、包みに lib/git-via-gh.nix の組を渡し、--run で env に足す";
+        ok =
+          byDefault.dotfiles.agents.gitViaGh.enable
+          && pkg.gitConfig == import ../lib/git-via-gh.nix
+          && lib.hasInfix "_hc_git_add" pkg.installPhase;
+      }
+      {
+        name = "gitViaGh.enable = false なら、包みに組を渡さない (env に足さない)";
+        ok =
+          let
+            p = builtins.head (herdrCores noGitViaGh);
+          in
+          p.gitConfig == [ ] && !(lib.hasInfix "GIT_CONFIG" p.installPhase);
       }
       {
         name = "enable = false なら、package もリンクも、消す activation も置かない";

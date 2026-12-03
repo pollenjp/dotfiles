@@ -37,7 +37,7 @@
 #   dotfiles.notion.routes                       作業中の repo から宛先のプロファイルを決める、このマシンだけの規則
 #   dotfiles.notion.override                     プロファイルの値をこのマシンだけ差し替える
 #   dotfiles.notion.tokens                       このマシンで Notion の API キーを使うプロファイルと、その種類 (integration・personal)・1Password の項目の参照 (値は持たない)
-#   dotfiles.agents.gitViaGh.enable              エージェントの git と plugin の取得・fetch 系の abbr / alias・setup の取得を gh の資格情報 (HTTPS) で GitHub へ通すか
+#   dotfiles.agents.gitViaGh.enable              エージェントの git と plugin の取得・fetch 系の abbr / alias・setup の取得・hc の core の env を gh の資格情報 (HTTPS) で GitHub へ通すか
 #   dotfiles.agents.videoOffer.autoStart.enable  設計・PR のときに解説動画の短尺を答えを待たずに作り始めるか (既定 false: 先に聞く)
 #   dotfiles.agents.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
 #   dotfiles.agents.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、打つ前に「1Password の承認が出るかも」と知らせるもの
@@ -589,6 +589,8 @@ in
       description = ''
         エージェント (Claude Code・Antigravity・Codex) のセッションの git と、自分のターミナルの fetch 系の abbr / alias と、
         setup の取得が GitHub と通信するとき、gh の資格情報で HTTPS を使うか。false なら今までどおり ssh を通る。
+        herdr-core を入れる Linux のホスト (dotfiles.herdrCore.enable) では、hc の core の env にも同じ組を足す
+        (hc exec・hc run の子と、core が立てる端末の素の git も GitHub へ gh の HTTPS で出る。home/modules/herdr-core.nix)。
 
         値は `~/.local/state/dotfiles/git-via-gh.json` (home/modules/agents.nix) に落ちる。
       '';

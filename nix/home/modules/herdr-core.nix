@@ -25,6 +25,10 @@
 # - server は user の service (hc-serve-<id>.service) で、systemd の linger が無いとログアウトで user manager ごと止まる。linger は
 #   この module ではなく setup の手順 linger が有効にする (dotfiles.linger.enable。既定はこの option と同じ。nix/README.md の
 #   「ログアウトしても止めない (linger)」)
+# - dotfiles.agents.gitViaGh.enable なら、package の包みが GitHub を gh の資格情報 (HTTPS) で通す組 (lib/git-via-gh.nix) を core の env に
+#   足す (pkgs/herdr-core/default.nix の「GitHub を gh の資格情報 (HTTPS) で通す組」)。hc exec・hc run の子は Claude の会話の env でなく
+#   core の env で起きるので、ハブが hc exec で打つ素の git fetch が SSH (1Password の確認の窓) に出ていた。効くのは core が次に立った時から
+#   (nix/README.md の「hc の core の env と hc の子の PATH」)
 {
   config,
   lib,
@@ -34,7 +38,9 @@
 
 let
   cfg = config.dotfiles.herdrCore;
-  herdrCore = pkgs.callPackage ../../pkgs/herdr-core { };
+  herdrCore = pkgs.callPackage ../../pkgs/herdr-core {
+    gitConfig = lib.optionals config.dotfiles.agents.gitViaGh.enable (import ../../lib/git-via-gh.nix);
+  };
   bin = "${herdrCore}/bin/herdr-core";
 in
 {

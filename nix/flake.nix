@@ -747,6 +747,11 @@
           # installCheck が `herdr-core --version`・`hc --version` を版と照らし、包みが core を立てたシェルに固有の env (旧 herdr の
           # pane の印・RUSTUP_TOOLCHAIN) を外して、ほかの env (hc が読む HERDR_RELEASES_URL も) を残すことを確かめる。配布物は Linux だけ
           herdr-core-test = pkgs.callPackage ./pkgs/herdr-core { };
+          # gitViaGh.enable のホストの包み (lib/git-via-gh.nix の組を core の env に足す)。installCheck が、組の無い env には 0 から足し、
+          # 前からある GIT_CONFIG_* の後ろへ連番で足し、同じ組は重ねないことを確かめる
+          herdr-core-git-via-gh-test = pkgs.callPackage ./pkgs/herdr-core {
+            gitConfig = import ./lib/git-via-gh.nix;
+          };
           # T3 Code の配布物を落とし、runtime の形を見る (起こすのは build の sandbox では無理。nix/pkgs/t3-code の冒頭)
           t3-code-test = pkgs.callPackage ./pkgs/t3-code { };
           # pjp-ghq-pull の cargo fmt --check と cargo clippy --all-targets -- -D warnings。package と同じ vendor した

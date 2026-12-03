@@ -4093,7 +4093,8 @@ bootstrap は登録のあと「再起動すると有効になります」と出�
 
 Claude のセッション（Bash tool）の git にだけ、次の 2 つを効かせる。自分の手元の
 ターミナルの素の git は変わらない（fetch 系の abbr / alias だけは、同じ option で
-[git gh](#fetch-系を-gh-の資格情報で通す-git-gh) を使う）。
+[git gh](#fetch-系を-gh-の資格情報で通す-git-gh) を使う。hc の core が立てる端末と `hc exec`・`hc run` の子には、同じ option で
+GitHub の組だけが入る。署名はそのまま。[hc の core の env と hc の子の PATH](#hc-の-core-の-env-と-hc-の子の-path)）。
 
 - **commit を無署名にする**（いつも）
 - **GitHub へは gh の資格情報（HTTPS）で通す**（host option `dotfiles.agents.gitViaGh.enable`、既定 true）
@@ -5939,6 +5940,21 @@ hc の core は、立てた hc の process の env を写して動き (Linux で
   端末で見分ける ([前述](#1password-の-ssh-承認を知らせるフック))
 - 包みが外すのは上の名前だけ。対話のシェルや Claude Code の会話から core を立てると、ほかの固有の値 (mise の go の `GOROOT`・会話の
   `CLAUDECODE` など) は子に付くので、core は login の環境で立てる・立て直す (下)
+- `dotfiles.agents.gitViaGh.enable` のホストでは、包みが GitHub を gh の資格情報 (HTTPS) で通す組 (`lib/git-via-gh.nix` の insteadOf の 2 つと
+  gh の credential helper) を `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` で core の env に足す (`pkgs/herdr-core/default.nix` の「GitHub を
+  gh の資格情報 (HTTPS) で通す組」)。Claude の会話の env (settings.json) の組は `hc exec`・`hc run` の子に付かないので、ハブが
+  `hc exec --on <machine>` で打つ素の `git fetch` が、remote が `git@github.com:` のままの repo で SSH に出て 1Password の確認の窓を出していた
+  - 入口の包みで足すので、SSH 先の core (`herdr-core connect`) にも手元の WSL の core (`wsl.exe … bash -lc`) にも、対話のシェルの最初の hc
+    から立った core にも入る。login の環境の全体 (hm-session-vars) には書かない (core の外の login のシェル・cron・ほかの道具の git は
+    今までどおり)
+  - core が立てる端末 (herdr-app でユーザーが開く shell・子の Claude) にも引き継がれる。ユーザーが herdr-app の端末で打つ素の
+    `git push` も gh の HTTPS で GitHub へ出る (GitHub 以外の remote と ssh のホスト別名は今までどおり ssh)。署名の設定は入れないので、
+    commit の署名は変わらない
+  - 前から `GIT_CONFIG_COUNT` があれば後ろへ連番で足し、同じ組は重ねない。Claude Code は settings.json の env の `GIT_CONFIG_COUNT` と
+    `GIT_CONFIG_KEY_0`… を受け継いだ env の上に置くので、Claude の会話の中では settings.json の組 (無署名と、gitViaGh なら同じ gh の組) が
+    効く (core の組の index は settings.json のもので上書きされるか、`GIT_CONFIG_COUNT` の外になる)。`pjp child new` が agy・codex の子に
+    渡す組も `GIT_CONFIG_COUNT` を 0 から書くので、同じく子の側が効く
+  - false のホストの包みは組を足さない (前と同じ package)。効くのは core が次に立った時から (下の「立て直す」)
 - 素の claude を token で起こすホスト (`dotfiles.claude.tokens.default`) では、wrapper の dir (`~/.local/share/claude-account/bin`) を login の
   環境の PATH の頭に足す ([前述](#素の-claude-を-token-で起こす-default))。宣言して初めて switch したら、下のとおり core を立て直す
 - 立っている core の env は、立て直すまで変わらない。setup で login の PATH が変わったら、login の環境で core を立て直す。WSL (example-wsl) の core は
