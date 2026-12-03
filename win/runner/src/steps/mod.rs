@@ -14,6 +14,7 @@ pub mod claude_env;
 pub mod claude_files;
 pub mod claude_footer_links;
 pub mod claude_hook;
+pub mod claude_model_settings;
 pub mod claude_settings;
 pub mod claude_skill_overrides;
 pub mod claude_skills;
@@ -242,6 +243,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(claude_hook::ClaudeHook),
         Box::new(claude_statusline::ClaudeStatusline),
         Box::new(claude_footer_links::ClaudeFooterLinks),
+        Box::new(claude_model_settings::ClaudeModelSettings),
         Box::new(claude_skill_overrides::ClaudeSkillOverrides),
         // T3 Code の会話だけの Claude の設定 (T3 の Launch arguments が読むファイル) を ~/.claude/t3/ へ置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/090_win_claude_t3_launch_args_*)
@@ -344,6 +346,7 @@ mod tests {
                 (50, "claude-files"),
                 (50, "claude-footer-links"),
                 (50, "claude-hook"),
+                (50, "claude-model-settings"),
                 (50, "claude-skills"),
                 (50, "claude-statusline"),
                 (50, "claude-t3"),
@@ -467,6 +470,7 @@ mod tests {
                 "claude-files",
                 "claude-footer-links",
                 "claude-hook",
+                "claude-model-settings",
                 "claude-skills",
                 "claude-statusline",
                 "claude-t3",

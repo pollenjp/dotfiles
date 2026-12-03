@@ -30,6 +30,9 @@
 #   files/claude/footer-links.json -> ~/.local/state/dotfiles/claude-footer-links.json
 #                                     (settings.json の footerLinksRegexes に写す値。cc-page の規則の
 #                                     port を dotfiles.ccPages.port で埋める。下記)
+#   files/claude/model-settings.json -> ~/.local/state/dotfiles/claude-model-settings.json
+#                                     (settings.json の modelSettings に足す、モデルごとの値。auto-compact の窓を 1M に
+#                                     固定する autoCompactWindow。写すのは scripts/bootstrap-claude-model-settings.sh。下記)
 #   files/claude/skills/<name>/ -> ~/.claude/skills/<name>  (ディレクトリ単位)
 #   files/claude/agents/<name>.md   -> ~/.claude/agents/<name>.md
 #   files/claude/commands/<name>.md -> ~/.claude/commands/<name>.md
@@ -64,11 +67,11 @@
 #                    store 管理にすると書けなくなる。ここにしか書けないもの
 #                    (フック / statusLine の登録、git の設定・Bash tool の shell・plugin を
 #                    https で取る印を渡す env、skill を隠す skillOverrides、footer のリンクの
-#                    footerLinksRegexes)
+#                    footerLinksRegexes、モデルごとの値の modelSettings)
 #                    は scripts/bootstrap-claude-*.sh がマシンごとに注入する。
-#                    skillOverrides・env・footerLinksRegexes は望む値を
+#                    skillOverrides・env・footerLinksRegexes・modelSettings は望む値を
 #                    ~/.local/state/dotfiles/claude-skill-overrides.json /
-#                    claude-env.json / claude-footer-links.json に Nix が置き (下記)、
+#                    claude-env.json / claude-footer-links.json / claude-model-settings.json に Nix が置き (下記)、
 #                    script はそれを写すだけにしている
 #   plugins/       : 実行時に取得・更新される
 #   claude-skills/ : private リポジトリなので public な flake.lock に載せられず、
@@ -396,6 +399,12 @@ lib.mkMerge [
         ".local/state/dotfiles/claude-footer-links.json".text = fillCcPagesPort (
           claudeRoot + "/footer-links.json"
         );
+      }
+
+      # モデルごとの値 (settings.json の modelSettings に足す)。今は auto-compact の窓を 1M に固定する autoCompactWindow だけ。
+      # Windows の runner (手順 claude-model-settings) も同じファイルを repo から読む。
+      {
+        ".local/state/dotfiles/claude-model-settings.json".source = claudeRoot + "/model-settings.json";
       }
 
       # claude の token の置き場の宣言 (tokens)。宣言が無くても {"accounts":{}} を書く (dotfiles-private の ADR 123)。

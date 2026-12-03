@@ -1005,6 +1005,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.2 | `./nix/scripts/bootstrap-claude-env.sh` | `bootstrap-claude-env` | Claude のセッションに渡す env の登録（git の無署名・GitHub へは gh の HTTPS・plugin を https で取るのは[後述](#claude-のセッションだけ-git-の設定を変える)、Bash tool を bash で動かすのは[後述](#claude-code-の-bash-tool-を-bash-で動かす)） |
 | 6.3 | `./nix/scripts/bootstrap-claude-skill-overrides.sh` | `bootstrap-claude-skill-overrides` | Claude Code の skill の見え方を `settings.json` の `skillOverrides` に書く。host option どおりの on / off（[後述](#claude-code-の-skill-を-host-ごとに止める)）と、pack の skill を名前だけ・claude.ai から同期された skill を Claude の一覧から外す（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)）。6.5 の後に走る |
 | 6.4 | `./nix/scripts/bootstrap-claude-footer-links.sh` | `bootstrap-claude-footer-links` | Claude Code の footer に会話のチケットと PR と cc-page のリンクを出す設定の登録（[後述](#footer-に会話のチケットと-pr-と-cc-page-のリンクを出す)） |
+| 6.4.1 | `./nix/scripts/bootstrap-claude-model-settings.sh` | `bootstrap-claude-model-settings` | Claude Code のモデルごとの値（`settings.json` の `modelSettings`）の登録。auto-compact の窓を 1M に固定する（[後述](#auto-compact-の窓を-1m-に固定する)） |
 | 6.5 | `./nix/scripts/bootstrap-claude-skills.sh` | `bootstrap-claude-skills` | private な skill 置き場の取得（後述） |
 | 6.5.1 | `./nix/scripts/bootstrap-dotfiles-private.sh` | `bootstrap-dotfiles-private` | private な dotfiles-private の取得 (取れなくても止めない。[`win/README.md`](../win/README.md#google-日本語入力)) |
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
@@ -4088,6 +4089,39 @@ stderr に出す（cc-pages が失敗すれば終了コード 1）。
 `settings.json` そのものでは試していない。`--settings` で渡したファイルは見張らないので、そちらに足した hook は開き直すまで走らない）。
 bootstrap は登録のあと「再起動すると有効になります」と出す（hook の全部に向けた、確かに効く方の言い方）。振る舞いは
 `nix/tests/footer-links-archive.test.mjs`（本体）と `nix/tests/footer-links-archive-gate.test.sh`（入口）が確かめる。
+
+### auto-compact の窓を 1M に固定する
+
+Claude Code の auto-compact の窓（会話をこの tokens 数の手前で要約して詰める）を、Opus 5.5 で 1M に固定する。
+`nix/files/claude/model-settings.json` に書いた値を、`bootstrap-claude-model-settings.sh`（Windows は runner の手順
+`claude-model-settings`）が `~/.claude/settings.json` の `modelSettings` に書く。
+
+```json
+{ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 1000000 } } }
+```
+
+- Claude Code は 1M のモデルで、設定の無い（auto の）窓の既定を 400k に下げ始めた。起動時に
+  「Autocompact now defaults to 400k tokens」の選択（Apply (all models) / Apply (<モデル> only) / Keep 1M）を出し、答えずに閉じると
+  auto のまま 400k で compact する（「Auto now compacts near 400k tokens · /autocompact 1m to opt out」と出る）
+- `modelSettings.<モデル>.autoCompactWindow` に数を書くと、それが auto の既定より先に効く。選択の「Keep 1M」も `/autocompact 1m` も、
+  user の `settings.json` のこのキーに同じ値を書く。`~/.claude-<名前>/settings.json` は `~/.claude/settings.json` への symlink なので、
+  `claude-<名前>` のアカウントにも同じ値が効く
+- 書くのはファイルにあるモデル・キーだけ。同じモデルのほかのキー（Claude Code が書く値）とほかのモデルは残す。ファイルから外した
+  キーは消さない（戻すなら `/autocompact auto`）。モデルを足すときは `model-settings.json` に足す（キーは `/autocompact` が書く名前。
+  Opus 5.5 は `claude-opus-5-5`）
+- 選択で Apply を選ぶとこのキーが下がり、次の setup で 1M に戻る（setup は元の値と書いた値を並べて出す）
+- 環境変数 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` があると、それが settings より先に効く（dotfiles は置かない）
+
+先に書いておけば選択が出なくなるか（Claude Code 2.1.334 の本体を読んで確かめた。docs には書かれていない）:
+
+- **選択は出る。** 起動時の選択は、窓の既定が下がったモデルで、アカウントごとに 1 回出る（出したことを `~/.claude.json` の
+  `lowerAutoWindowAskedOf` に残し、2 回目からは出さない）。settings に数を書いてあっても、選択の「Keep」の札が「Keep 1M」の
+  まま出る
+- **答えずに閉じても 1M のまま。** 閉じたときは何も書かず、窓は settings の数（1M）で決まる。auto の既定を下げる処理も、settings の
+  数が下げた既定より大きければ下げない
+- 会話の途中に出る別の申し出（「We recommend compacting earlier」）も、settings に数を書いてあっても出うる。答えの記録は
+  `~/.claude.json` の `autoCompactOffer`（dotfiles では管理しない）
+- hc の子とハブが選択で止まったときは Keep 1M を選んでよい（`pjp-hc-child` の `references/common.md` の「答えてよい範囲」）
 
 ### Claude のセッションだけ git の設定を変える
 
