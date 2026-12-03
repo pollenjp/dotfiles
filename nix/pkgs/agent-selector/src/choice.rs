@@ -3,9 +3,9 @@
 //! 3 エージェントとも `effort` と `model` の既定は「付けない」(CLI 側の設定・既定に任せる) とし、コマンド行では
 //! 灰色の括弧 (`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`) で先頭付近に表示してすぐ選べるようにする。
 //!
-//! - `claude`: 既定 `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (初期カーソル: アカウント)
-//! - `agy`:    既定 `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (初期カーソル: effort)
-//! - `codex`:  既定 `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]` (初期カーソル: effort)
+//! - `claude`: 既定 `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
+//! - `agy`:    既定 `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: effort)
+//! - `codex`:  既定 `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
 
 use crate::accounts::{self, Defaults, Found, Mode};
 use std::ffi::{OsStr, OsString};
@@ -103,6 +103,8 @@ pub enum InputFormat {
     ModelFlag(&'static str),
     /// `--remote-control=<名前>`。空のまま Enter なら `fallback_cursor` (名前なし `--remote-control=`) へ戻す
     RemoteControlNamed { fallback_cursor: usize },
+    /// 起動後に足す任意引数 (`split_args` でシェル風分割)。空のまま Enter なら `fallback_cursor` (`付けない`) へ戻す
+    ExtraArgs { fallback_cursor: usize },
 }
 
 /// 自由入力の案内。
@@ -154,10 +156,48 @@ impl OptionSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartSpec {
     pub title: &'static str,
-    /// 付けないときにコマンド行へ灰色の括弧で出す名前 (`--effort`・`--model` など)
+    /// 付けないときにコマンド行へ灰色の括弧で出す名前 (`--effort`・`--model`・`+ args` など)
     pub absent_flag: &'static str,
     pub options: Vec<OptionSpec>,
     pub default: usize,
+}
+
+impl PartSpec {
+    /// 起動後に任意引数を足す項目 (`[+ args]`) か
+    pub fn is_extra_args(&self) -> bool {
+        self.options.iter().any(|o| {
+            matches!(
+                o.kind,
+                OptionKind::Input(InputSpec {
+                    format: InputFormat::ExtraArgs { .. },
+                    ..
+                })
+            )
+        })
+    }
+}
+
+/// 3 エージェント共通の `[+ args]` 項目 (既定: 付けない / 手で打つ)
+fn extra_args_part() -> PartSpec {
+    PartSpec {
+        title: "追加引数",
+        absent_flag: "+ args",
+        options: vec![
+            OptionSpec::fixed("付けない", "", &[]),
+            OptionSpec::input(
+                "手で打つ",
+                "空白区切り・引用符対応 (どの項目でも + キーで入力)",
+                InputSpec {
+                    prompt: "  追加引数: ",
+                    hint: "  空白区切り (引用 '…' \"…\"・\\ エスケープ可。空のまま Enter で付けない)",
+                    what: "追加引数",
+                    placeholder: "<追加引数>",
+                    format: InputFormat::ExtraArgs { fallback_cursor: 0 },
+                },
+            ),
+        ],
+        default: 0,
+    }
 }
 
 /// 1 エージェント分の画面と引数組み立て仕様。
@@ -317,6 +357,7 @@ pub fn claude_spec(found: &Found, note: &str) -> AgentSpec {
                 options: remote_control,
                 default: 0,
             },
+            extra_args_part(),
         ],
         warnings: found.warnings.clone(),
     }
@@ -438,6 +479,7 @@ pub fn agy_spec(
                 options: remote_control,
                 default: 0,
             },
+            extra_args_part(),
         ],
         warnings: Vec::new(),
     }
@@ -581,6 +623,7 @@ pub fn codex_spec(
                 options: search,
                 default: 0,
             },
+            extra_args_part(),
         ],
         warnings: Vec::new(),
     }
@@ -632,4 +675,78 @@ pub fn model_ok(name: &str) -> Result<(), &'static str> {
         return Err("空白は使えません");
     }
     Ok(())
+}
+
+/// 追加引数の入力文字列をシェル風に分割する (空白区切り・`'...'`・`"..."`・`\` エスケープ)。
+/// 引用符の閉じ忘れや末尾の単独 `\` はエラーを返す。空白だけ・空文字列は空の `Vec` を返す
+pub fn split_args(input: &str) -> Result<Vec<String>, &'static str> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut chars = input.chars();
+
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_token {
+                    args.push(std::mem::take(&mut current));
+                    in_token = false;
+                }
+            }
+            '\'' => {
+                in_token = true;
+                let mut closed = false;
+                for sc in chars.by_ref() {
+                    if sc == '\'' {
+                        closed = true;
+                        break;
+                    }
+                    current.push(sc);
+                }
+                if !closed {
+                    return Err("シングルクォート (') が閉じていません");
+                }
+            }
+            '"' => {
+                in_token = true;
+                let mut closed = false;
+                while let Some(dc) = chars.next() {
+                    match dc {
+                        '"' => {
+                            closed = true;
+                            break;
+                        }
+                        '\\' => match chars.next() {
+                            Some(esc @ ('"' | '\\' | '$' | '`')) => current.push(esc),
+                            Some(other) => {
+                                current.push('\\');
+                                current.push(other);
+                            }
+                            None => break,
+                        },
+                        other => current.push(other),
+                    }
+                }
+                if !closed {
+                    return Err("ダブルクォート (\") が閉じていません");
+                }
+            }
+            '\\' => {
+                let Some(next) = chars.next() else {
+                    return Err("末尾の \\ の後ろに文字がありません");
+                };
+                in_token = true;
+                current.push(next);
+            }
+            other => {
+                in_token = true;
+                current.push(other);
+            }
+        }
+    }
+
+    if in_token {
+        args.push(current);
+    }
+    Ok(args)
 }

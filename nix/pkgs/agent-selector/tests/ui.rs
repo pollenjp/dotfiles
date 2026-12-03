@@ -6,14 +6,15 @@
 //! 描く中身 (Frame の字と見せ方) を見る。端末には触らない。
 //!
 //! - claude: 初期カーソルはアカウント。打ってすぐ Enter 1 回で `claude --dangerously-skip-permissions`
-//!   (コマンド行は `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]`)
+//!   (コマンド行は `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]`)
 //! - agy: 初期カーソルは effort (`↓` で即 effort、`→↓` で即モデル、`←` で `agy-git` / `agy` 切替)。
 //!   打ってすぐ Enter 1 回で `agy-git --dangerously-skip-permissions`。`agy-git` が無く `agy` があれば自動で `agy` を選ぶ
 //! - codex: 初期カーソルは effort。打ってすぐ Enter 1 回で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`。
-//!   コマンド行は `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]`
+//!   コマンド行は `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]`
 //! - NO_COLOR で選んでいる項目を `{ }` で囲む。狭い端末での折り返し・高さ固定・カーソル行スクロール
 //! - 選べないコマンドの飛ばしと、全コマンド不在時の拒否 (コマンド項目へ移動して知らせる)
-//! - 字を打つ値 (モデルを手で打つ・Remote Control の名前を付ける) の入力・検証・空 Enter・プレースホルダ拒否・`just_typed`
+//! - 字を打つ値 (モデルを手で打つ・Remote Control の名前を付ける・`[+ args]` 追加引数) の入力・検証・空 Enter・プレースホルダ拒否・`just_typed`
+//! - `+` キーショートカットによる追加引数の即入力・空 Backspace/Left での元項目復帰・再編集・クリア・透過引数との併用 (`Plan::line` 含む)
 //! - 決まった種の乱数でキーを並べて流しても、3 エージェントすべてで不変条件 (Enter のみ起動・入力中/プレースホルダは起動しない・
 //!   起動コマンド行が直前画面のコマンド行から括弧と `{}` を外したものと一致・枠が端末高に収まる) を満たす
 
@@ -156,12 +157,12 @@ fn claude_default_enter_and_initial_frame() {
     assert!(f.lines[0].text().starts_with("agent-selector claude"));
     assert_eq!(
         command_text(&f),
-        "claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]"
+        "claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
     );
     assert_eq!(selected_text(&f), "claude");
     assert_eq!(
         absent_texts(&f),
-        ["[--effort]", "[--model]", "[--remote-control]"]
+        ["[--effort]", "[--model]", "[--remote-control]", "[+ args]"]
     );
     assert!(f.text().contains("  アカウント"));
     let plan = launched(ui.handle(Key::Enter));
@@ -212,7 +213,7 @@ fn agy_default_initial_cursor_and_quick_flows() {
     assert!(f.lines[0].text().starts_with("agent-selector agy"));
     assert_eq!(
         command_text(&f),
-        "agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]"
+        "agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
     );
     // 初期カーソルは effort ([--effort])
     assert_eq!(selected_text(&f), "[--effort]");
@@ -278,7 +279,7 @@ fn codex_default_initial_cursor_and_options() {
     assert!(f.lines[0].text().starts_with("agent-selector codex"));
     assert_eq!(
         command_text(&f),
-        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]"
+        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
     );
     // 初期カーソルは effort
     assert_eq!(selected_text(&f), "[-c model_reasoning_effort]");
@@ -402,7 +403,7 @@ fn remote_control_empty_enter_falls_back_to_unnamed() {
 fn cancel_and_frame_height_invariant() {
     let mut ui = ui_codex(Vec::new());
     let h0 = ui.frame(80, 30).lines.len();
-    for _ in 0..6 {
+    for _ in 0..8 {
         ui.handle(Key::Right);
         assert_eq!(ui.frame(80, 30).lines.len(), h0);
     }
@@ -410,6 +411,208 @@ fn cancel_and_frame_height_invariant() {
 
     let mut ui = ui_agy(Vec::new());
     assert_eq!(ui.handle(Key::Interrupt), Outcome::Cancel);
+}
+
+#[test]
+fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
+    // claude: 末尾の [+ args] 項目へ → で移動して追加引数を入力
+    let mut ui = ui_claude(Vec::new());
+    press(
+        &mut ui,
+        &[Key::Right, Key::Right, Key::Right, Key::Right, Key::Right],
+    );
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(selected_text(&f), "[+ args]");
+    assert!(f.text().contains("  追加引数"));
+    assert!(f.lines[0].text().contains("+ 引数"));
+
+    // ↓ で「手で打つ」→ プレースホルダとヘルプ確認 → Enter で入力開始
+    press(&mut ui, &[Key::Down]);
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(selected_text(&f), "<追加引数>");
+    assert!(f.lines[0].text().contains("Enter 引数を打つ"));
+
+    press(&mut ui, &[Key::Enter]);
+    let f_typing_empty = ui.frame(COLS, ROWS);
+    assert!(f_typing_empty.cursor.is_some());
+    assert_eq!(selected_text(&f_typing_empty), "[+ args]");
+    assert!(f_typing_empty.text().contains("追加引数:"));
+
+    // 未閉じ引用の入力途中はそのままプレビュー表示され、Enter でエラーになる
+    typed(&mut ui, "-p \"hello");
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "-p \"hello");
+    assert_eq!(ui.handle(Key::Enter), Outcome::Continue);
+    let f_err = ui.frame(COLS, ROWS);
+    assert!(f_err.cursor.is_some());
+    assert!(f_err.text().contains("閉じていません"), "{}", f_err.text());
+
+    // 引用を閉じて --add-dir と + を含む値も確定できる
+    typed(&mut ui, " world\" --tag a+b");
+    assert_eq!(ui.handle(Key::Enter), Outcome::Continue);
+    let f_done = ui.frame(COLS, ROWS);
+    assert!(f_done.cursor.is_none());
+    assert_eq!(selected_text(&f_done), "-p 'hello world' --tag a+b");
+
+    // 打ち終えた直後の Enter で即起動し、Plan::args と Plan::line が一致
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--dangerously-skip-permissions",
+            "-p",
+            "hello world",
+            "--tag",
+            "a+b"
+        ]
+    );
+    assert_eq!(
+        plan.shown,
+        "claude --dangerously-skip-permissions -p 'hello world' --tag a+b"
+    );
+    assert_eq!(plan.line().as_deref(), Some(plan.shown.as_str()));
+
+    // agy: 初期カーソル (effort) から + キー一発で入力 → Enter で確定 → Enter で起動
+    let mut ui = ui_agy(Vec::new());
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    assert!(ui.frame(COLS, ROWS).cursor.is_some());
+    typed(&mut ui, "--resume 'session 1'");
+    press(&mut ui, &[Key::Enter]);
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(
+        strs(&plan.args),
+        ["--dangerously-skip-permissions", "--resume", "session 1"]
+    );
+
+    // codex: + キー一発で入力し、起動時の透過引数と併用 (透過引数の後ろに [+ args] が並ぶ)
+    let mut ui = ui_codex(vec!["-c".into(), "foo=1".into()]);
+    let f0 = ui.frame(COLS, ROWS);
+    assert_eq!(
+        command_text(&f0),
+        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 [+ args]"
+    );
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    typed(&mut ui, "\"fix bug\" --verbose");
+    press(&mut ui, &[Key::Enter]);
+    let f1 = ui.frame(COLS, ROWS);
+    assert_eq!(
+        command_text(&f1),
+        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 'fix bug' --verbose"
+    );
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--no-daemon",
+            "-c",
+            "foo=1",
+            "fix bug",
+            "--verbose"
+        ]
+    );
+    assert_eq!(plan.line().as_deref(), Some(plan.shown.as_str()));
+}
+
+#[test]
+fn extra_args_reedit_clear_cancel_and_placeholder_guard() {
+    // 1) + キーで入って空のまま Backspace / Left で取り消すと元の項目・付けない状態に戻る
+    let mut ui = ui_agy(Vec::new());
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "[--effort]");
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    assert!(ui.frame(COLS, ROWS).cursor.is_some());
+    assert_eq!(ui.handle(Key::Backspace), Outcome::Continue);
+    let f = ui.frame(COLS, ROWS);
+    assert!(f.cursor.is_none());
+    assert_eq!(selected_text(&f), "[--effort]");
+    assert!(command_text(&f).ends_with("[+ args]"));
+
+    // Left でも同様に戻る
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    assert_eq!(ui.handle(Key::Left), Outcome::Continue);
+    let f = ui.frame(COLS, ROWS);
+    assert!(f.cursor.is_none());
+    assert_eq!(selected_text(&f), "[--effort]");
+    assert!(command_text(&f).ends_with("[+ args]"));
+
+    // 2) 入力 → 別項目へ移動 → + で再編集 → Ctrl+U + Enter でクリア (付けないへ戻す)
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    typed(&mut ui, "--foo bar");
+    press(&mut ui, &[Key::Enter, Key::Left]);
+    assert!(command_text(&ui.frame(COLS, ROWS)).ends_with("--foo bar"));
+
+    // + で再編集すると既存の "--foo bar" が入った状態で始まる
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    assert!(ui.frame(COLS, ROWS).text().contains("--foo bar"));
+    typed(&mut ui, " --baz");
+    press(&mut ui, &[Key::Enter]);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "--foo bar --baz");
+
+    // Ctrl+U + Enter でクリアすると「付けない」に戻り、次回の + も空から始まる
+    press(&mut ui, &[Key::Char('+'), Key::ClearLine, Key::Enter]);
+    let f_cleared = ui.frame(COLS, ROWS);
+    assert!(f_cleared.cursor.is_none());
+    assert_eq!(selected_text(&f_cleared), "[+ args]");
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "[+ args]");
+    press(&mut ui, &[Key::Backspace]);
+
+    // 空白だけの入力 + Enter もクリア (付けないへ戻す)
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    typed(&mut ui, "   ");
+    press(&mut ui, &[Key::Enter]);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "[+ args]");
+
+    // 明示的な空文字列引数 ('') は 1 引数として保持される
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    typed(&mut ui, "''");
+    press(&mut ui, &[Key::Enter]);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "''");
+    let plan_empty_arg = launched(ui.handle(Key::Enter));
+    assert_eq!(
+        strs(&plan_empty_arg.args),
+        ["--dangerously-skip-permissions", ""]
+    );
+
+    // 3) プレースホルダのまま別項目で Enter すると追加引数入力へ誘導され起動しない
+    let mut ui = ui_claude(Vec::new());
+    press(
+        &mut ui,
+        &[
+            Key::Right,
+            Key::Right,
+            Key::Right,
+            Key::Right,
+            Key::Right,
+            Key::Down,
+            Key::Left,
+        ],
+    );
+    assert_eq!(ui.handle(Key::Enter), Outcome::Continue);
+    let f = ui.frame(COLS, ROWS);
+    assert!(f.cursor.is_some());
+    assert!(f.text().contains("追加引数を入れてから起こします"));
+
+    // 末尾エスケープ空白 (`foo\ `) を含む入力も trim で壊れない
+    typed(&mut ui, "foo\\ ");
+    press(&mut ui, &[Key::Enter]);
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions", "foo "]);
+}
+
+#[test]
+fn extra_args_no_color_display() {
+    let mut ui = ui_claude(Vec::new()).with_color(false);
+    press(
+        &mut ui,
+        &[Key::Right, Key::Right, Key::Right, Key::Right, Key::Right],
+    );
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "{[+ args]}");
+    press(&mut ui, &[Key::Down]);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "{<追加引数>}");
+    press(&mut ui, &[Key::Enter]);
+    typed(&mut ui, "-p 'a b'");
+    press(&mut ui, &[Key::Enter]);
+    assert_eq!(selected_text(&ui.frame(COLS, ROWS)), "{-p 'a b'}");
 }
 
 #[test]
@@ -461,6 +664,10 @@ fn random_keys_preserve_invariants_for_all_agents() {
         Key::Char('x'),
         Key::Char('-'),
         Key::Char(' '),
+        Key::Char('+'),
+        Key::Char('\''),
+        Key::Char('"'),
+        Key::Char('\\'),
     ];
 
     let mut seed: u64 = 0x5eed_cafe_1234_5678;
@@ -496,6 +703,7 @@ fn random_keys_preserve_invariants_for_all_agents() {
                         assert!(before.cursor.is_none(), "入力中に起動した");
                         assert!(!plan.shown.contains("<モデル名>"), "{}", plan.shown);
                         assert!(!plan.shown.contains("<名前>"), "{}", plan.shown);
+                        assert!(!plan.shown.contains("<追加引数>"), "{}", plan.shown);
                         break;
                     }
                 }

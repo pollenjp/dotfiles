@@ -3,24 +3,26 @@
 //! 画面は上から、見出しとキーの案内・コマンド行・選んでいる項目の名前と選択肢の一覧:
 //!
 //! ```text
-//! agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-//! $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
+//! agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 起こす   Esc やめる
+//! $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]
 //!
 //!   アカウント
 //! > claude           (既定)  ~/.claude
 //!   claude-personal          ~/.claude-personal
 //! ```
 //!
-//! 項目はコマンド行の区切りで、先頭がコマンド / アカウント、後ろが `AgentSpec::parts` の並び。選んでいる項目は、コマンド行の中の
-//! その部分の見せ方を変える (`Style::Selected`。色を付けないときは字の前後に `{` `}` を付ける)。項目の値は一覧のカーソルそのもので、
-//! 動かせばすぐコマンド行に出る (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、カーソルの初めの位置は既定なので、打ってすぐ
-//! Enter で既定のまま起こす。付けない値はコマンド行に灰色の括弧 (`[--effort]`・`[--model]` 等) で出し、CLI には渡さない。第 2 引数以降の
-//! 透過引数はコマンド行の最後にそのまま出す (項目にはしない)。コマンド行は端末の幅で折り返して全部出す。
+//! 項目はコマンド行の区切りで、先頭がコマンド / アカウント、後ろが `AgentSpec::parts` の並び (末尾に共通の `[+ args]` 項目を置く)。
+//! 選んでいる項目は、コマンド行の中のその部分の見せ方を変える (`Style::Selected`。色を付けないときは字の前後に `{` `}` を付ける)。
+//! 項目の値は一覧のカーソルそのもので、動かせばすぐコマンド行に出る (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、
+//! カーソルの初めの位置は既定なので、打ってすぐ Enter で既定のまま起こす。付けない値はコマンド行に灰色の括弧 (`[--effort]`・`[--model]`・
+//! `[+ args]` 等) で出し、CLI には渡さない。第 2 引数以降の透過引数は `[+ args]` の直前にそのまま出す (項目にはしない)。
+//! コマンド行は端末の幅で折り返して全部出す。
 //!
-//! | キー | 一覧 | 字を打つ間 (モデルを手で打つ・Remote Control の名前) |
+//! | キー | 一覧 | 字を打つ間 (モデルを手で打つ・Remote Control の名前・追加引数) |
 //! | --- | --- | --- |
 //! | ←→・h l・Tab・Shift+Tab | 項目を移る (端で止まる) | ←・Shift+Tab は字が空なら一覧へ戻る (字があれば何もしない)。→・Tab は何もしない。h・l は字 |
 //! | ↑↓・k j・Ctrl+P・Ctrl+N・Home・End | 値を選ぶ (選べない行は飛ばす。Home・End は一覧の端) | k・j は字。ほかは何もしない |
+//! | + | どの項目からでも追加引数 (`[+ args]`) の入力へ移る | `+` の字 |
 //! | Enter | 今のコマンド行のまま起こす。字を打つ行では打ち始める (打ち終えた直後は起こす) | 決めて一覧へ戻る |
 //! | Backspace (Ctrl+H)・Ctrl+U | 何もしない | 1 字消す (字が空なら一覧へ戻る)・全部消す |
 //! | Esc・Ctrl+C | やめる (起こさない) | やめる |
@@ -150,8 +152,9 @@ fn push(spans: &mut Vec<Span>, text: &str, style: Style) {
 const DEFAULT_MARK: &str = "  (既定)";
 
 /// キーの案内 (一覧・字を打つ行・字を打つ間)
-const HELP: &str = "←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる";
-const HELP_ASKS: &str = "←→ / h l 項目   ↑↓ / j k 値   Enter 名前を打つ   Esc やめる";
+const HELP: &str = "←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 起こす   Esc やめる";
+const HELP_ASKS_NAME: &str = "←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 名前を打つ   Esc やめる";
+const HELP_ASKS_ARGS: &str = "←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 引数を打つ   Esc やめる";
 const HELP_INPUT: &str = "Enter 決める   Backspace (空で) 一覧へ戻る   Esc やめる";
 
 /// 端末の上の桁数 (日本語の字は 2 桁)
@@ -286,6 +289,8 @@ pub struct Ui {
     at: usize,
     /// 字を打っている間の字 (選んでいる項目の打つ値)
     input: Option<String>,
+    /// `+` ショートカットで入力に入ったときの戻り先 `(元の項目, 移動先の項目, 移動先の元のカーソル)`
+    shortcut_origin: Option<(usize, usize, usize)>,
     /// 各 part で手で打って決めた値
     decided: Vec<Option<String>>,
     /// 打ち終えた直後か (次の Enter は打ち直さずに起こす。値を選ぶ・項目を移るキーで外れる)
@@ -338,6 +343,7 @@ impl Ui {
             fields,
             at,
             input: None,
+            shortcut_origin: None,
             decided,
             just_typed: false,
             commands: spec.commands,
@@ -374,6 +380,10 @@ impl Ui {
             Key::End => self.fields[at].jump(true),
             Key::Left | Key::Char('h') => self.at = at.saturating_sub(1),
             Key::Right | Key::Char('l') => self.at = (at + 1).min(self.fields.len() - 1),
+            Key::Char('+') => {
+                self.open_extra_args();
+                return Outcome::Continue;
+            }
             Key::Enter => return self.enter(),
             _ => {}
         }
@@ -384,6 +394,33 @@ impl Ui {
         Outcome::Continue
     }
 
+    /// 一覧画面の `+` キーから追加引数 (`[+ args]`) の自由入力へ一発で移る
+    fn open_extra_args(&mut self) {
+        let Some((part_idx, opt_idx)) = self.parts.iter().enumerate().find_map(|(pi, part)| {
+            part.options
+                .iter()
+                .position(|o| {
+                    matches!(
+                        o.kind,
+                        OptionKind::Input(InputSpec {
+                            format: InputFormat::ExtraArgs { .. },
+                            ..
+                        })
+                    )
+                })
+                .map(|oi| (pi, oi))
+        }) else {
+            return;
+        };
+        let target = field_index(part_idx);
+        let prev_cursor = self.fields[target].cursor;
+        self.shortcut_origin = Some((self.at, target, prev_cursor));
+        self.at = target;
+        self.fields[target].cursor = opt_idx;
+        self.just_typed = false;
+        self.begin_input();
+    }
+
     /// 字を打つ間のキー
     fn handle_input(&mut self, key: Key) {
         let Some(text) = self.input.as_mut() else {
@@ -391,7 +428,13 @@ impl Ui {
         };
         match key {
             Key::Char(c) if !c.is_control() => text.push(c),
-            Key::Backspace | Key::Left if text.is_empty() => self.input = None,
+            Key::Backspace | Key::Left if text.is_empty() => {
+                self.input = None;
+                if let Some((prev_at, target, prev_cursor)) = self.shortcut_origin.take() {
+                    self.fields[target].cursor = prev_cursor;
+                    self.at = prev_at;
+                }
+            }
             Key::Backspace => {
                 text.pop();
             }
@@ -463,15 +506,15 @@ impl Ui {
 
     /// 打った字で決めて一覧へ戻る
     fn commit_input(&mut self) {
-        let Some(text) = self.input.as_deref() else {
+        let Some(raw) = self.input.clone() else {
             return;
         };
-        let text = text.trim().to_string();
         if let Kind::Part(part_idx) = self.fields[self.at].kind
             && let Some(spec) = self.input_spec(part_idx)
         {
             match spec.format {
                 InputFormat::ModelFlag(_) => {
+                    let text = raw.trim().to_string();
                     if let Err(why) = choice::model_ok(&text) {
                         self.notice = Some(why.to_string());
                         return;
@@ -479,6 +522,7 @@ impl Ui {
                     self.decided[part_idx] = Some(text);
                 }
                 InputFormat::RemoteControlNamed { fallback_cursor } => {
+                    let text = raw.trim().to_string();
                     // 空のまま決めたら名前なし
                     if text.is_empty() {
                         self.fields[self.at].cursor = fallback_cursor;
@@ -486,9 +530,26 @@ impl Ui {
                         self.decided[part_idx] = Some(text);
                     }
                 }
+                InputFormat::ExtraArgs { fallback_cursor } => {
+                    // 末尾エスケープ空白 (`foo\ `) を壊さないよう trim せずに分割する
+                    match choice::split_args(&raw) {
+                        Err(why) => {
+                            self.notice = Some(why.to_string());
+                            return;
+                        }
+                        Ok(tokens) if tokens.is_empty() => {
+                            self.decided[part_idx] = None;
+                            self.fields[self.at].cursor = fallback_cursor;
+                        }
+                        Ok(_) => {
+                            self.decided[part_idx] = Some(raw);
+                        }
+                    }
+                }
             }
         }
         self.input = None;
+        self.shortcut_origin = None;
         self.just_typed = true;
     }
 
@@ -507,23 +568,52 @@ impl Ui {
         } else {
             self.decided[part_idx].as_deref()
         };
-        match text.map(str::trim) {
-            Some(t) if !t.is_empty() => Typed::Text(t.to_string()),
-            _ if self.typing(part_idx) => Typed::TypingEmpty,
-            _ => Typed::Placeholder,
+        let keep_raw = self
+            .input_spec(part_idx)
+            .is_some_and(|s| matches!(s.format, InputFormat::ExtraArgs { .. }));
+        let value = text.and_then(|t| {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                None
+            } else if keep_raw {
+                Some(t.to_string())
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
+        match value {
+            Some(t) => Typed::Text(t),
+            None if self.typing(part_idx) => Typed::TypingEmpty,
+            None => Typed::Placeholder,
         }
     }
 
-    /// 組 `part_idx` が名前の形 (`<モデル名>`・`<名前>`) を見せているか (この形では起こさない。引用せずに出す)
+    /// 組 `part_idx` が名前の形 (`<モデル名>`・`<名前>`・`<追加引数>`) を見せているか (この形では起こさない。引用せずに出す)
     fn placeholder(&self, part_idx: usize) -> bool {
         match self.typed(part_idx) {
             Typed::Placeholder => true,
-            // モデルは打っている間に字が空でも名前の形を見せる (Remote Control は Enter で決まる名前なしを見せる)
+            // モデルは打っている間に字が空でも名前の形を見せる (Remote Control は名前なし、追加引数は `[+ args]` を見せる)
             Typed::TypingEmpty => self
                 .input_spec(part_idx)
                 .is_some_and(|s| matches!(s.format, InputFormat::ModelFlag(_))),
             Typed::Listed | Typed::Text(_) => false,
         }
+    }
+
+    /// コマンド行へそのまま (引用せず) 出すプレビュー状態か (プレースホルダ、または入力途中で未閉じ引用等の追加引数)
+    fn unquoted_preview(&self, part_idx: usize) -> bool {
+        if self.placeholder(part_idx) {
+            return true;
+        }
+        if self.typing(part_idx)
+            && self
+                .input_spec(part_idx)
+                .is_some_and(|s| matches!(s.format, InputFormat::ExtraArgs { .. }))
+            && let Typed::Text(raw) = self.typed(part_idx)
+        {
+            return choice::split_args(&raw).is_err();
+        }
+        false
     }
 
     /// 組 `part_idx` の今の引数 (付けないなら空)
@@ -545,18 +635,30 @@ impl Ui {
                 (InputFormat::RemoteControlNamed { .. }, _) => {
                     vec![format!("--remote-control={}", spec.placeholder)]
                 }
+                (InputFormat::ExtraArgs { .. }, Typed::Text(raw)) => {
+                    choice::split_args(&raw).unwrap_or_else(|_| vec![raw])
+                }
+                (InputFormat::ExtraArgs { .. }, Typed::TypingEmpty) => Vec::new(),
+                (InputFormat::ExtraArgs { .. }, _) => vec![spec.placeholder.to_string()],
             },
         }
     }
 
-    /// 起こすもの (今のコマンド行から灰色の括弧を外したもの)
+    /// 起こすもの (今のコマンド行から灰色の括弧を外したもの。透過引数の後ろに `[+ args]` を並べる)
     fn plan(&self) -> Plan {
         let cmd = &self.commands[self.fields[COMMAND].cursor];
-        let mut args: Vec<OsString> = (0..self.parts.len())
-            .flat_map(|i| self.part_args(i))
-            .map(OsString::from)
-            .collect();
+        let mut args: Vec<OsString> = Vec::new();
+        for (part_idx, part) in self.parts.iter().enumerate() {
+            if !part.is_extra_args() {
+                args.extend(self.part_args(part_idx).into_iter().map(OsString::from));
+            }
+        }
         args.extend(self.extra.iter().cloned());
+        for (part_idx, part) in self.parts.iter().enumerate() {
+            if part.is_extra_args() {
+                args.extend(self.part_args(part_idx).into_iter().map(OsString::from));
+            }
+        }
         Plan {
             name: cmd.label.clone(),
             // 選べるのは見つけたものだけ。念のため、無ければ名前で起こす (unix は PATH で探す)
@@ -574,13 +676,33 @@ impl Ui {
         if self.input.is_some() {
             return HELP_INPUT;
         }
+        let asks_args = |part_idx: usize| {
+            self.input_spec(part_idx)
+                .is_some_and(|s| matches!(s.format, InputFormat::ExtraArgs { .. }))
+        };
         match self.enter_does() {
-            EnterDoes::Type | EnterDoes::TypeAt(_) => HELP_ASKS,
+            EnterDoes::Type => {
+                if let Kind::Part(part_idx) = self.fields[self.at].kind
+                    && asks_args(part_idx)
+                {
+                    HELP_ASKS_ARGS
+                } else {
+                    HELP_ASKS_NAME
+                }
+            }
+            EnterDoes::TypeAt(part_idx) => {
+                if asks_args(part_idx) {
+                    HELP_ASKS_ARGS
+                } else {
+                    HELP_ASKS_NAME
+                }
+            }
             EnterDoes::Refuse | EnterDoes::Launch => HELP,
         }
     }
 
-    /// コマンド行の塊 (項目ごと。透過引数は 1 つの塊) と見せ方。引用と制御文字の見せ方は起こす行 (`Plan::shown`) と同じ
+    /// コマンド行の塊 (項目ごと。透過引数は `[+ args]` の直前に 1 つの塊) と見せ方。
+    /// 並び・引用・制御文字の見せ方は起こす行 (`Plan::shown`) と同じ
     fn segments(&self) -> Vec<(String, Style)> {
         let style = |i: usize, absent: bool| {
             if i == self.at {
@@ -597,19 +719,24 @@ impl Ui {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let cmd = &self.commands[self.fields[COMMAND].cursor];
-        let mut segments = vec![(quote::word(&cmd.label), style(COMMAND, false))];
-        for (part_idx, part) in self.parts.iter().enumerate() {
+        let push_part = |segments: &mut Vec<(String, Style)>, part_idx: usize, part: &PartSpec| {
             let args = self.part_args(part_idx);
             let idx = field_index(part_idx);
             segments.push(if args.is_empty() {
                 (format!("[{}]", part.absent_flag), style(idx, true))
-            } else if self.placeholder(part_idx) {
-                // 名前の形は引用しない (起こさない。打つ所だと分かるように)
+            } else if self.unquoted_preview(part_idx) {
+                // 名前の形や入力途中の未閉じ引用は引用しない (起こさない。打つ所だと分かるように)
                 (args.join(" "), style(idx, false))
             } else {
                 (words(&args), style(idx, false))
             });
+        };
+        let cmd = &self.commands[self.fields[COMMAND].cursor];
+        let mut segments = vec![(quote::word(&cmd.label), style(COMMAND, false))];
+        for (part_idx, part) in self.parts.iter().enumerate() {
+            if !part.is_extra_args() {
+                push_part(&mut segments, part_idx, part);
+            }
         }
         if !self.extra.is_empty() {
             let extra: Vec<String> = self
@@ -618,6 +745,11 @@ impl Ui {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect();
             segments.push((words(&extra), Style::Command));
+        }
+        for (part_idx, part) in self.parts.iter().enumerate() {
+            if part.is_extra_args() {
+                push_part(&mut segments, part_idx, part);
+            }
         }
         segments
             .into_iter()

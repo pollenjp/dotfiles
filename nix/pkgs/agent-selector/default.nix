@@ -18,11 +18,11 @@
 # function はその行を history に入れてから eval (PowerShell は Invoke-Expression) で打つ。設計は dotfiles-private の
 # docs/adr/137_agent_selector_shell_history_* (ADR 132 の後続)。
 #
-#   claude: アカウント → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control
-#   agy:    コマンド (agy-git / agy) → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control
-#   codex:  コマンド (codex-git / codex) → effort → モデル → 権限 / サンドボックス (--dangerously-bypass-approvals-and-sandbox) → デーモン (--no-daemon) → Web 検索
+#   claude: アカウント → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control → 追加引数 ([+ args])
+#   agy:    コマンド (agy-git / agy) → effort → モデル → 権限 (--dangerously-skip-permissions) → Remote Control → 追加引数 ([+ args])
+#   codex:  コマンド (codex-git / codex) → effort → モデル → 権限 / サンドボックス (--dangerously-bypass-approvals-and-sandbox) → デーモン (--no-daemon) → Web 検索 → 追加引数 ([+ args])
 #
-# ←→ (h l) で項目を移り、↑↓ (j k) で値を選ぶと、すぐコマンド行に出る。Enter でどの項目からでも今のコマンド行のまま起こす
+# ←→ (h l) で項目を移り、↑↓ (j k) で値を選ぶと、すぐコマンド行に出る (+ キーでどの項目からでも追加引数入力へ移る)。Enter でどの項目からでも今のコマンド行のまま起こす
 # (Esc・Ctrl+C でやめる)。unix は exec で置き換わる。
 #
 # Linux と Windows の両方に、この 1 つの crate を置く: Linux はこの package (home には modules/agent-selector.nix が

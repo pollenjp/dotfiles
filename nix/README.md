@@ -5040,8 +5040,8 @@ c -c            # 第 2 引数以降は一切パースせず、起動コマン�
 ```
 
 ```text
-agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   Enter 起こす   Esc やめる
-$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
+agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 起こす   Esc やめる
+$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]
 
   アカウント
 > claude           (既定)  ~/.claude
@@ -5053,13 +5053,13 @@ $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]
 
 | エージェント | 既定コマンド行 (初期カーソル) | 項目と主な選択肢 (太字が既定) |
 | --- | --- | --- |
-| `claude` (`c`・`cs`・`claude-selector`) | `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (**付けない** / low〜max)・モデル (**付けない** / 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`) |
-| `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (**付けない** (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / 主要 8 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`) |
-| `codex` (`x`・`codex-selector`) | `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (**付けない** / `-c model_reasoning_effort="<値>"` (low〜xhigh))・モデル (**付けない** (`~/.codex/config.toml` の既定を表示) / `-m` 主要 4 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`) |
+| `claude` (`c`・`cs`・`claude-selector`) | `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (**付けない** / low〜max)・モデル (**付けない** / 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`)・追加引数 (**付けない** / 手で打つ) |
+| `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (**付けない** (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / 主要 8 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`)・追加引数 (**付けない** / 手で打つ) |
+| `codex` (`x`・`codex-selector`) | `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (**付けない** / `-c model_reasoning_effort="<値>"` (low〜xhigh))・モデル (**付けない** (`~/.codex/config.toml` の既定を表示) / `-m` 主要 4 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`)・追加引数 (**付けない** / 手で打つ) |
 
-- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
-- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数はコマンド行の末尾に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
-- 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`）のまま Enter を押すと、起こさずにその項目の入力へ移る
+- キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、`+` でどの項目からでも追加引数 (`[+ args]`) の自由入力へ一発で移る、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
+- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数は `[+ args]` の直前に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
+- 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」・末尾の追加引数 `[+ args]` の「手で打つ」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`・`<追加引数>`）のまま Enter を押すと、起こさずにその項目の入力へ移る。追加引数は空白区切り・`'...'` / `"..."` 引用・`\` エスケープのシェル風分割で複数の引数へ分け、空のまま確定すると「付けない」へ戻る
 - herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --dangerously-skip-permissions`）で直に `claude` を起こす
 - `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
 - 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
