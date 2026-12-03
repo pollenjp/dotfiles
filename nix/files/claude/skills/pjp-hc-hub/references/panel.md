@@ -281,6 +281,9 @@ else {
   if ($new -and $role -eq 'summary') {
     $o = (herdr-app do pane.swap (@{ pane = $new; target = $t } | ConvertTo-Json -Compress) | Out-String).Trim()
     "swap: $LASTEXITCODE $o"
+    # hook が panel の木の漏れを比べる先 (「チケット・進み具合・PR」の「木の漏れの hook」)
+    $o = (pjp mark panel '<panel.json の絶対パス>' 2>&1 | Out-String).Trim()
+    "panel の印: $LASTEXITCODE $o"
   }
   $s = herdr-app status | ConvertFrom-Json
   if ($new -and $before -and ($s.space -ne $before.space -or $s.tab -ne $before.tab -or $s.focused_pane -ne $before.focused_pane)) {
@@ -315,6 +318,9 @@ else {
   ユーザーは、ペインの上端の真ん中のつまみをドラッグし、相手のペインの真ん中に落とせば入れ替えられる
 - terminal は問いのペインが答えを送る先。まとめのペインには要らないが、古い mod (role を見ない) でも答えが届くように付ける
 - `見ていない tab で割った` の行が出たら、控えを書いてから、下の「見ていない tab で開いたとき」の script を裏で流す
+- `panel の印:` は、まとめを開いたときに、この端末に label `pjp.panel` (panel.json の絶対パス) を付けた結果。終了コードが 0 で
+  なければ、出た文のとおり直して `pjp mark panel '<panel.json の絶対パス>'` を打ち直す (panel は使える。付かないと、木の漏れの
+  hook が働かない)
 
 ### 見ていない tab で開いたとき (戻ったときのキーボード)
 
@@ -409,7 +415,8 @@ else { $o = (herdr-app do pane.close --pane $id | Out-String).Trim(); "close: $L
 3. 「端末を割って開く」の script で、2. のペインを割り、role `summary` で開く (端末と入れ替えて左へ移し、[まとめ | 端末] の 1:1 に
    なる)
 4. 作ったペインの ID を控え (panes.json) の `summary` に書く (`file`・`terminal`・`terminalPane` (2. のペイン) も。`questions` は
-   `null`)。同じ ID と props (file・terminal) と端末のペインを、返答にも 1 行で書いておく (scratchpad が消えたとき・会話を立て直した
+   `null`)。script が `panel の印:` の行で、この端末に panel.json のパス (label `pjp.panel`) も付けている (「チケット・進み具合・PR」の
+   「木の漏れの hook」)。同じ ID と props (file・terminal) と端末のペインを、返答にも 1 行で書いておく (scratchpad が消えたとき・会話を立て直した
    とき (`claude -c` など) に、会話の記録から引く。Dev Tracker を使うホストでチケットのメモに残す手は、skill の一覧に pjp-hc-hub-private が
    あれば、その skill)。split が `{ "error": … }` を返したら控えを書かず、返答の文
    だけで進める
@@ -1111,6 +1118,33 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
   上の行が節に無いとき (× の後) は、「行を貯める節に × が付いたら」のとおり根に置く
 - 開き直しで前の panel.json を写したときは、進み具合の木も写したままにする (× で外した木を置き直さない)
 - CI の無い PR (dotfiles-private など) では `gh pr checks` が何も出さず (「no checks reported」は stderr へ出る)、`ci` は空の字になる
+
+### 木の漏れの hook (`pjp mark hook prompt|stop`)
+
+子を立てた・子が PR を出した後に木を直すのを、人の注意に頼らないための hook (ユーザーの指示 2026-12-04: panel に出ない事態を
+避ける hook)。ハブの雛形の答え待ちの印の hook (SKILL.md の 1.) と同じコマンドが、続けてこの照らし合わせもする (雛形の
+登録は替えていないので、道具を新しくすれば作り済みの worktree でも効く)。panel.json は、まとめを開いたときに「端末を割って開く」の
+script が付ける label `pjp.panel` から引く。label が無い・panel.json が無い・読めない会話 (panel を開いていないハブ・子・ハブの外)
+では何もしない。gh も Notion も引かず、手元の控えと panel.json だけを比べる。
+
+| hook | 比べるもの | 漏れていたら |
+| --- | --- | --- |
+| 子の報告 (`<hc from=…>`) が届いたとき (`prompt`) | 報告の文の GitHub の PR の URL | 文脈に「… から届いた報告の PR が panel (…) の進み具合の木に無い: <repo>#<番号> (<URL>)」と差し込む (止めない)。URL は控え (子の控え `<親のチケット>.tsv` の隣の `<親のチケット>.panel.json`) にも残す |
+| ターンの終わり (`stop`) | 立っている子 (`pjp child ls` の子。片付けた子は見ない) の英字と、子の端末の label `pjp.ticket` のチケット、控えた PR (片付けた子の PR は見ない) | 「panel (…) の進み具合の木 (work の節) に無い: 子 F (TKT-n)・dotfiles#393 (子 F)」の文脈でターンを 1 回続けさせる。同じ漏れでは 2 回目から止めない |
+
+- 木にあるとみなすのは、行を持つ節 (`work`・`work` を知らない mod の `flow`・`prs`・`tickets`) の中: 子は行の `id` が英字かチケットの
+  ID か、どこかの字に `子 <英字>` (`who` の `子 F · …`)、チケットは行の `id` か字のどこかにその ID、PR は字のどこかに URL か
+  `<repo>#<番号>`。「いま」などの文の節に書いただけでは足りない
+- 子の行はあっても、子のチケットの ID が木に無ければ「子 F のチケット TKT-n」と出る (チケットを切る前に足した英字の行のまま。
+  チケットの行に直す手は、足し分の skill `pjp-hc-hub-private` (skill の一覧にあれば))
+- 止められたら: ふだんの手 (上の「行を足す・状態を進める」) で、出た子・チケット・PR の行を足して panel.json を書き直す (書く前に
+  段を押した印と消す印を読むのも同じ。PR の状態は gh で引く)。ユーザーが × で外した節・行のもの、子の報告に書かれただけで
+  その子の PR でないものは足さずに、そのままターンを終えてよい (同じ漏れでは、もう続けさせない)
+- 答え待ちの印の後始末 (`pjp mark answered` か `asking`) と同じターンの終わりに重なると、2 つの文脈が 1 つにまとまって届く。
+  続けさせた回 (`stop_hook_active`) には比べない
+- この hook の前に開いた panel (label `pjp.panel` の無い会話。`pjp mark show` の `pjp.panel: -`) は、`pjp mark panel '<panel.json の
+  絶対パス>'` を 1 回打てば効く (開き直さなくてよい)。開き直して panel.json の置き場所が替わったときは、script が付け直す
+- 済んだ PR の段が `active` のまま残っているか (merge したのに段が進んでいない) は見ない
 
 ### `work` を知らない mod のとき (3 つの節)
 

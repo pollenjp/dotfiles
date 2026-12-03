@@ -49,6 +49,9 @@ panel にも出す。panel は 2 つのペインに分ける: まとめ (進み�
 状態を進めるだけ、節は `done: true` と `collapsed: true` を付けて下へ移し、mod が小さく畳んで出す (ユーザーの指示 2026-11-27)。閉じて見えて
 いるトグル (節・木の行・Q&A の項目) は、ハブがどう書き換えても mod が閉じたままにし、中身が変わると頭に 🔔 を出す (開くのはユーザーの手
 だけ。ユーザーの指示 2026-11-28)。panel を開く・書く・閉じる前に `references/panel.md` を読む。
+子・子のチケット・子の報告の PR が木に無いと、雛形の hook (`pjp mark hook prompt`・`stop`) が知らせる (子の報告が届いたときは文脈に
+差し込み、ターンの終わりには同じ漏れで 1 回だけ続けさせる)。知らされたら木に足す (× で外したものなら足さずに終えてよい)。比べる先の
+panel.json は、まとめを開くときに script が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
 **panel.json は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `System.Text.Json` で読んで確かめ、
 sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
 「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。直す手・書く前に止まる雛形・「読めない」と出たときの直し方は
@@ -287,6 +290,9 @@ PowerShell に書き換えて回り込まない (hook はコマンドを見な�
   2 だと hook に「止める」と読まれ、ハブの会話の Write / Edit が scratchpad へのものも含めて全部止まる)。`pjp` が PATH に無いときと同じく、
   hook のエラーとして出るだけで書き込みは止まらない (guard も効いていない)。dotfiles の道具を置き直す (Windows は `dotfiles apply` の手順
   pjp-tools、Linux は home-manager の switch)
+- 同じ 2 つの hook が、panel の木の漏れも比べる (子の報告の PR を控えて文脈に差し込む・ターンの終わりに木に無い子・チケット・PR を
+  並べて 1 回だけ続けさせる。label `pjp.panel` の無い会話では何もしない。`references/panel.md` の「木の漏れの hook」)。続けさせた回の
+  文脈は「pjp mark hook stop: panel (…) の進み具合の木 (work の節) に無い: …」で始まる
 - 答え待ちの印の 2 つの hook (`pjp mark hook prompt; exit 0`・`pjp mark hook stop; exit 0`。1.) は、guard と違って何も
   止めない。どう落ちても (`pjp` が無い・道具の設定の誤り・hc が落ちた) `; exit 0` と道具の側でいつも 0 で終え、発言は
   そのまま届き、ターンの終わりで回り続けない (失敗は hook の stderr に出て、Claude には見えない)。Stop の hook が続けさせた回は、

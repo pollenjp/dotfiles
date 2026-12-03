@@ -259,6 +259,14 @@ pub fn adopt(dir: &Path, from_key: &str, to_key: &str) -> Result<Option<String>>
     }
     std::fs::rename(&from.path, &to.path)
         .map_err(|e| Error::io(format!("{} を移せません", from.path.display()), &e))?;
+    // panel の木の漏れの控え (mark/panel.rs) も一緒に移す (移せなくても子の控えは移したまま。控えは作り直せる)
+    let (side_from, side_to) = (
+        crate::mark::panel::log_path(dir, from_key),
+        crate::mark::panel::log_path(dir, to_key),
+    );
+    if side_from.is_file() && !side_to.exists() {
+        let _ = std::fs::rename(&side_from, &side_to);
+    }
     Ok(Some(format!(
         "子の控えを {from_key} から {to_key} へ移した"
     )))
@@ -430,11 +438,15 @@ mod tests {
         let from = Ledger::open(t.path(), &terminal_key("t8")).unwrap();
         assert_eq!(adopt(t.path(), "t-t8", "ABC-1").unwrap(), None);
         from.reserve(|_| Row::default()).unwrap();
+        // panel の木の漏れの控えも一緒に移す
+        let side = t.write("t-t8.panel.json", "{\"prs\": []}");
         let msg = adopt(t.path(), "t-t8", "ABC-1").unwrap().unwrap();
         assert!(msg.contains("移した"), "{msg}");
         let to = Ledger::open(t.path(), "ABC-1").unwrap();
         assert_eq!(to.peek_next().unwrap(), "B");
         assert!(!from.path().exists());
+        assert!(!side.exists());
+        assert!(t.path().join("ABC-1.panel.json").is_file());
         // 両方あれば移さない
         from.reserve(|_| Row::default()).unwrap();
         let msg = adopt(t.path(), "t-t8", "ABC-1").unwrap().unwrap();

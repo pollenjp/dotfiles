@@ -702,7 +702,7 @@ fn show_prints_labels() {
     let (code, out, _) = run(&f, &["show"]);
     assert_eq!(code, OK);
     assert!(out.starts_with("t8 (名前 hub)\n"), "{out}");
-    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.asked: -\n  herdr.space: sp9"), "{out}");
+    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.asked: -\n  pjp.panel: -\n  herdr.space: sp9"), "{out}");
     assert!(out.contains("  状態: idle"), "{out}");
 }
 
@@ -1098,7 +1098,7 @@ fn show_prints_asked() {
     let (code, out, _) = run(&f, &["show"]);
     assert_eq!(code, OK);
     assert!(
-        out.contains("  pjp.asking: -\n  pjp.asked: 案 A\n  herdr.space:"),
+        out.contains("  pjp.asking: -\n  pjp.asked: 案 A\n  pjp.panel: -\n  herdr.space:"),
         "{out}"
     );
 }
@@ -1204,4 +1204,53 @@ fn tell_matches_finished_and_unfinished() {
     let e = tell(&f, "t8", true, &mut out).unwrap_err();
     assert!(e.message().contains("hc が見つかりません"), "{e}");
     assert!(calls_of(&f, "hc").is_empty());
+}
+
+#[test]
+fn panel_sets_and_clears_the_panel_label() {
+    let f = fake(Sc::default());
+    let path = f.base().join("hub-panel").join("panel.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{}").unwrap();
+    let p = path.to_string_lossy().into_owned();
+    let (code, out, err) = run(&f, &["panel", &p]);
+    assert_eq!(code, OK, "{err}");
+    assert_eq!(
+        label_calls(&f),
+        [vec![
+            "hc".to_owned(),
+            "label".to_owned(),
+            "t8".to_owned(),
+            format!("pjp.panel={p}"),
+            "--json".to_owned()
+        ]]
+    );
+    assert_eq!(out, format!("t8: label pjp.panel={p} を付けた\n"));
+
+    let f = fake(Sc::default());
+    let (code, out, _) = run(&f, &["panel", "--clear", "--terminal", "t9"]);
+    assert_eq!(code, OK);
+    assert_eq!(
+        label_calls(&f),
+        [["hc", "label", "t9", "pjp.panel=", "--json"]]
+    );
+    assert_eq!(out, "t9: label pjp.panel を外した\n");
+}
+
+#[test]
+fn panel_rejects_relative_missing_and_odd_args() {
+    let f = fake(Sc::default());
+    let missing = f.base().join("nope").join("panel.json");
+    for args in [
+        vec!["panel".to_owned()],
+        vec!["panel".to_owned(), "panel.json".to_owned()],
+        vec!["panel".to_owned(), missing.to_string_lossy().into_owned()],
+        vec!["panel".to_owned(), "--clear".to_owned(), "x".to_owned()],
+        vec!["panel".to_owned(), "a".to_owned(), "b".to_owned()],
+    ] {
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (code, _, err) = run(&f, &a);
+        assert_eq!(code, CONFIG, "{args:?} {err}");
+    }
+    assert!(label_calls(&f).is_empty());
 }
