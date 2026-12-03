@@ -119,8 +119,23 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 
 - repo は読むだけ: ファイルを読む・`git -C <checkout> log` などの状態を見るコマンド。Windows に無い repo は `gh` で読むか、
   子のマシンの checkout を `hc exec --on <machine> -- git -C <checkout の絶対パス> log …` で読む (`hc exec` は shell を通さない
-  ので `~` は展開されない)。build やテストのように repo の中に何かを作るコマンドと `git fetch` は打たない (要るなら 3. で
-  子に任せる)
+  ので `~` は展開されない)。build やテストのように repo の中に何かを作るコマンドと、checkout を最新にするための `git fetch`・
+  `git pull` は打たない (要るなら 3. で子に任せる)
+- `hc exec`・`hc run --on` で打つ git (ユーザーの決まり 2026-12-03。点検の一行や script に混ぜるときも同じ):
+  - 読むだけで GitHub へ出ないもの (`status`・`rev-parse`・`merge-base`・`log`・`diff`・`branch`) は素の `git` でよい
+  - 祖先かを見る・main の SHA を知るだけなら fetch しない。ハブ (Windows) の `gh` で GitHub に聞く:
+    main の SHA は `gh api repos/<owner>/<repo>/commits/main --jq .sha`、`<sha>` が main に入ったかは
+    `gh api repos/<owner>/<repo>/compare/<sha>...main --jq .status` (`ahead`・`identical` なら入った、`behind`・`diverged` なら入っていない。
+    `<sha>` が GitHub に push 済みのときだけ引ける)。子のマシンの checkout の HEAD は、上の素の `git rev-parse` で読んで渡す
+  - GitHub へ出るもの (`fetch`・`pull`・`push`・`ls-remote`) をそれでも打つときは `git gh <サブコマンド>` で打つ
+    (`git -C <checkout> gh fetch -q origin`)。`git gh` の無いマシン (dotfiles の入っていないホスト・Windows の `--on local`) では、
+    同じ組を `git -c` で付ける。`ghq get` は中で git を呼ぶので、同じ組を `GIT_CONFIG_*` の env (`hc exec --env`) で渡す。
+    組と付け方は `pjp-hc-child` の `references/delegate.md` の 3. と同じ
+  - わけ: `hc exec`・`hc run` の子は、この会話 (Claude) の env ではなく、そのマシンの hc の core の env で起きる。GitHub を gh の
+    資格情報 (HTTPS) で通す組 (`url.https://github.com/.insteadOf` と gh の credential helper) は Claude の settings.json の env にあり、
+    素の git には付かない。remote が `git@github.com:` のままの repo では SSH に出て、WSL では Windows の 1Password が確認の窓を出し、
+    ユーザーの手を止める。dotfiles の `gitViaGh` のホストでは core の env にも組が入る (dotfiles の `nix/README.md` の「hc の core の env と
+    hc の子の PATH」) が、効くのはそのマシンの core が立ち直った後からで、組の無い core のマシンも残るので、ハブは組の有る無しに頼らない
 - repo の外にあるこのマシンの設定を変えるだけの依頼もハブで直す (それぞれの skill の確認の決まりはそのまま)。dotfiles が
   置くもの (`~/.claude` の skill・settings など) は dotfiles を直す子に任せる。反映に checkout で動く道具 (dotfiles の
   runner など) が要るなら、ハブからは打たず、ユーザーに `! <コマンド>` で打ってもらう
