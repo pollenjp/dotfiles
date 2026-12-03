@@ -234,19 +234,13 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
   貼ってもらう
 
 **既にある項目のメモが空だと気づいたら** (参照を ID に直すとき・一覧を見たとき・ユーザーに言われたときなど)、足すかをユーザーに
-聞き (足す説明の字面も見せる)、よいと言われてから足す。答えを待たずに `op item edit` を打たない。足し方は 2 つ:
+聞く (足す説明の字面も見せる)。よいと言われたら、**説明をそのまま写せるコードブロックで渡し、ユーザーに 1Password のアプリで
+その項目の「メモ」の欄に貼って保存してもらう** (これが既定)。項目は vault と題で伝える。Claude は今のメモを読まない。
 
-- ユーザーにアプリで足してもらう: 説明をコードブロックで渡し、項目の「メモ」の欄に貼って保存してもらう
-- Claude が ID で足す: `op --reason "<理由>" item edit <項目の ID> --vault <vault> 'notesPlain=<説明>' >/dev/null`
-  (項目の ID と vault は、参照の 2 つ目と 1 つ目の部分。出力に項目の中身が出うるので捨てる。素の op のマシンでは `--reason` を外す。
-  🤖 やタグは足さない (下の「エージェントが作る項目」))
-  - **stdin が端末でないと (Claude の Bash・hc exec など)、`op item edit` も stdin を項目のテンプレートの JSON として読もうとして
-    `invalid JSON provided` で落ちる** (`op item create` と同じ罠)。疑似端末を付けて打つ:
-    `script -qec "op --reason '<理由>' item edit <項目の ID> --vault <vault> 'notesPlain=<説明>'" /dev/null >/dev/null`
-    (`script` は util-linux のもの。`"…"` の中なので、理由と説明に `'`・`"`・`$`・`` ` `` を入れない)
-  - stdin に空の JSON (`{}`) や `</dev/null` を流して逃げない。テンプレートとして読まれ、項目の欄を置き換える恐れがある
-  - 承認の窓が通らなかったら、`op item create` と同じく「いま打ち直してよいか」を聞いてから 1 回だけ打ち直す (下の「理由と承認」)
-  - `notesPlain=<説明>` は今のメモを置き換える。空でないメモに書き足すときは、アプリで足してもらう (Claude は今のメモを読まない)
+**罠: `op item edit` でメモを足さない。** stdin が端末でないと (Claude の Bash・hc exec など)、`op item edit` は stdin を項目の
+テンプレートの JSON として読もうとして `invalid JSON provided` で落ちる (`op item create` と同じ罠。WSL の op-reason のマシンでは
+承認の窓が通った後に落ちた)。疑似端末 (`script -qec "…" /dev/null`) を付けても直らなかった。stdin に空の JSON (`{}`) や
+`</dev/null` を流して逃げない (テンプレートとして読まれ、項目の中身を置き換える恐れがある)
 
 ## 項目の種類の選び方 (category)
 
@@ -416,4 +410,4 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - `op item create` の題の頭の `🤖 ` か `--tags ai-agent` を落とした・ユーザーが作った項目や既にある項目に `op item edit` で 🤖 やタグを足そうとした
 - `op item create` の JSON に `notesPlain` の欄が無い・説明が空・`<説明>` のまま。逃げ道でユーザーに作ってもらうのに、メモの説明を渡していない
 - メモに値・値から作ったもの・ほかのシークレットを書こうとした
-- 空のメモに気づいて、ユーザーに聞かずに `op item edit` で足そうとした・`op item edit` に空の JSON や `</dev/null` を流そうとした
+- 空のメモに気づいて、ユーザーに聞かずに足そうとした・`op item edit` でメモを足そうとした (アプリで貼ってもらう)・`op item edit` に空の JSON や `</dev/null` を流そうとした
