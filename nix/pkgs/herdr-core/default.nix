@@ -34,11 +34,28 @@
 # 直すときの exe も本物のまま。名前で振る舞いは変わらない (どの名前で起こしても hc の CLI) が、argv[0] は包みに渡された名前を継ぐ。
 # mise の go の GOROOT や Claude Code の会話の CLAUDECODE なども対話のシェル・会話に固有だが、ここでは外さない (core は login の環境で
 # 立て直す。nix/README.md の「hc の core の env と hc の子の PATH」)。
+#
+# ## GitHub を gh の資格情報 (HTTPS) で通す組 (gitConfig)
+#
+# 引数 gitConfig (lib/git-via-gh.nix の形の { k, v } の並び) を渡すと、包みは本物を起こす前に、その組を GIT_CONFIG_KEY_<n> /
+# GIT_CONFIG_VALUE_<n> で env に足す。home/modules/herdr-core.nix が dotfiles.agents.gitViaGh.enable のときだけ lib/git-via-gh.nix を渡す。
+# Claude の会話の env (settings.json) の組は hc exec・hc run の子に付かない (子は Claude の env ではなく core の env で起きる) ので、
+# core の env にも入れて、hc の子が打つ素の git (fetch・push など) も、remote が git@github.com: のままの repo で SSH (1Password の確認の窓)
+# に出ないようにする。
+#
+#   - 入口の包みで足すので、core がどこから立っても (SSH 先の `herdr-core connect`・手元の WSL の `wsl.exe … bash -lc`・対話のシェルの
+#     最初の hc) core の env に入る。hc の client (hc exec・hc ls など) の process にも付くが、client は GitHub へ出ない
+#   - 前から GIT_CONFIG_COUNT がある (Claude の会話から core を立てたなど) なら後ろへ連番で足し、同じ組 (名前も値も同じ) が既にあれば
+#     足さない (core の端末の中で core を立て直しても、組が重ならない)
+#   - 署名の設定 (commit.gpgsign など) は入れない。core が立てる端末にはユーザーが自分で開く shell も入るので、ユーザーの commit の署名を
+#     変えない (無署名にするのは Claude の会話の env と agy・codex の包みだけ)
+#   - 空の並び (既定) なら包みは前と同じ (同じ store path)
 {
   lib,
   stdenvNoCC,
   fetchurl,
   makeWrapper,
+  gitConfig ? [ ],
 }:
 
 let
@@ -59,6 +76,38 @@ let
   # mise が対話のシェルに入れ、子の repo の固定 (rust-toolchain.toml) より勝つ値 (冒頭の「立てたシェルに固有の env を外す包み」)
   misePerDirVars = [ "RUSTUP_TOOLCHAIN" ];
   starterVars = herdrPaneVars ++ misePerDirVars;
+  # gitConfig の組を env に足す包みの shell (冒頭の「GitHub を gh の資格情報 (HTTPS) で通す組」)。makeWrapper の --run で、本物を
+  # exec する直前に流す (包みは bash -e)
+  gitConfigRun = ''
+    _hc_git_n=0
+    if [[ ''${GIT_CONFIG_COUNT-} =~ ^(0|[1-9][0-9]*)$ ]]; then _hc_git_n=$GIT_CONFIG_COUNT; fi
+    _hc_git_add() {
+      local i k v
+      for ((i = 0; i < _hc_git_n; i++)); do
+        k=GIT_CONFIG_KEY_$i
+        v=GIT_CONFIG_VALUE_$i
+        if [[ ''${!k-} == "$1" && ''${!v-} == "$2" ]]; then return 0; fi
+      done
+      export "GIT_CONFIG_KEY_$_hc_git_n=$1" "GIT_CONFIG_VALUE_$_hc_git_n=$2"
+      _hc_git_n=$((_hc_git_n + 1))
+    }
+    ${lib.concatMapStrings (
+      e: "_hc_git_add ${lib.escapeShellArg e.k} ${lib.escapeShellArg e.v}\n"
+    ) gitConfig}
+    export GIT_CONFIG_COUNT=$_hc_git_n
+    unset -f _hc_git_add
+    unset _hc_git_n
+  '';
+  # installCheck が照らす、組を offset から足した env の行 (GIT_CONFIG_KEY_<n>=… と GIT_CONFIG_VALUE_<n>=…)
+  gitConfigLines =
+    offset:
+    lib.concatLists (
+      lib.imap0 (i: e: [
+        "GIT_CONFIG_KEY_${toString (i + offset)}=${e.k}"
+        "GIT_CONFIG_VALUE_${toString (i + offset)}=${e.v}"
+      ]) gitConfig
+    );
+  gitConfigCount = builtins.length gitConfig;
   # system → 配布物の target (releases.json の core.sha256 の名前。公式の manifest の targets の名前と同じ)
   targets = {
     x86_64-linux = "linux-x86_64";
@@ -92,7 +141,9 @@ stdenvNoCC.mkDerivation {
 
     install -Dm755 herdr-core $out/libexec/herdr-core/herdr-core
     makeWrapper $out/libexec/herdr-core/herdr-core $out/bin/herdr-core --inherit-argv0 \
-      ${lib.concatMapStringsSep " " (v: "--unset ${v}") starterVars}
+      ${lib.concatMapStringsSep " " (v: "--unset ${v}") starterVars}${
+        lib.optionalString (gitConfig != [ ]) " --run ${lib.escapeShellArg gitConfigRun}"
+      }
     ln -s herdr-core $out/bin/hc
     install -Dm644 LICENSE $out/share/doc/herdr-core/LICENSE
     install -Dm644 THIRD-PARTY-NOTICES $out/share/doc/herdr-core/THIRD-PARTY-NOTICES
@@ -132,10 +183,52 @@ stdenvNoCC.mkDerivation {
         exit 1
       fi
     done
-    echo "包みは ${lib.concatStringsSep "・" starterVars} を外し、ほかの env (HERDR_RELEASES_URL も) は残す"
+    echo "包みは ${lib.concatStringsSep "・" starterVars} を外し、ほかの env (HERDR_RELEASES_URL も) は残す"${
+      lib.optionalString (gitConfig != [ ]) ''
+
+        # gitConfig の組を足す (冒頭の「GitHub を gh の資格情報 (HTTPS) で通す組」)
+        has() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
+        expect() {
+          local got=$1 what=$2 line
+          shift 2
+          for line in "$@"; do
+            if ! has "$got" "$line"; then
+              echo "包みの組 ($what): $line が無い" >&2
+              exit 1
+            fi
+          done
+        }
+        got=$(env -u GIT_CONFIG_COUNT "$TMPDIR/env-wrapper")
+        expect "$got" "組の無い env には 0 から足す" ${
+          lib.escapeShellArgs ([ "GIT_CONFIG_COUNT=${toString gitConfigCount}" ] ++ gitConfigLines 0)
+        }
+        got=$(env GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false \
+          GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false "$TMPDIR/env-wrapper")
+        expect "$got" "前からある組の後ろへ連番で足す" ${
+          lib.escapeShellArgs (
+            [
+              "GIT_CONFIG_COUNT=${toString (gitConfigCount + 2)}"
+              "GIT_CONFIG_KEY_0=commit.gpgsign"
+              "GIT_CONFIG_VALUE_1=false"
+            ]
+            ++ gitConfigLines 2
+          )
+        }
+        got=$(env GIT_CONFIG_COUNT=${toString gitConfigCount} ${lib.escapeShellArgs (gitConfigLines 0)} "$TMPDIR/env-wrapper")
+        expect "$got" "同じ組が既にあれば足さない" "GIT_CONFIG_COUNT=${toString gitConfigCount}"
+        if has "$got" "GIT_CONFIG_KEY_${toString gitConfigCount}=${(builtins.head gitConfig).k}"; then
+          echo "包みの組: 同じ組を二重に足した" >&2
+          exit 1
+        fi
+        echo "包みは gitConfig の ${toString gitConfigCount} 組を GIT_CONFIG_* の後ろへ足し、同じ組は重ねない"
+      ''
+    }
 
     runHook postInstallCheck
   '';
+
+  # home の評価のテスト (tests/herdr-core.nix) が、gitViaGh.enable の値で組が渡ったかを見る
+  passthru = { inherit gitConfig; };
 
   meta = {
     description = "herdr-core (hc): herdr-app の terminal と agent を持つ core (releases.herdr.dev の build 済みの binary)";
