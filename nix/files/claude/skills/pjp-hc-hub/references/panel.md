@@ -122,6 +122,58 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
 $h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))"
 ```
 
+## panel.json を壊さない (書き換えるたびに読む)
+
+panel (JS の `JSON.parse`) は、JSON の文字列の中の生の改行・タブなどの制御文字、末尾のカンマ、コメント、一重引用符を読めない。読めない
+panel.json を書くと、panel の頭に `読めない: SyntaxError: Bad control character in string literal in JSON at position … (line L column C)`
+のように出て、まとめも問いも出なくなる。ハブからは見えず、ユーザーが見つけるまで気づけない (2026-12-02〜03 に、「いま」の markdown の
+text を sed と PowerShell の script の regex の置換で書き換え、文字列に生の改行が入った。確かめに使った `ConvertFrom-Json` は通った。
+前にも同じことが起きた)。
+
+- **書き換えたら、どの手でも、その都度 `System.Text.Json` で読む** (Write・Edit・sed・PowerShell や bash の script・`ConvertTo-Json`
+  のどれでも。1 つの往復で何度書いても、書くたびに)。読めなければ、次の書き込みや返答の前に直す
+- **`ConvertFrom-Json` の「読めた」を確かめにしない。** 生の改行・タブなどの制御文字、末尾のカンマ、コメント、一重引用符を通す
+  (生の改行の入った文字列を `ConvertFrom-Json` は読み、`System.Text.Json` と `JSON.parse` は落とした。2026-12-03 に pwsh 7.6 と
+  node 24 で確かめた)。`herdr-app status` の errors にも panel の中の「読めない」は出ない
+- **panel.json の文字列を sed や regex の置換 (`-replace`・`[regex]::Replace`) で書き換えない。** 直す手は次の 3 つだけ:
+  - 全体を Write で書き直す
+  - Edit で直す (`old_string` / `new_string`。markdown の改行は `\n` の 2 字で書く)
+  - `ConvertFrom-Json` で読んで直したオブジェクトを `ConvertTo-Json -Depth 20` で書く (下の雛形)。オブジェクトの字に入れた改行
+    (`` "`n" ``) は、`ConvertTo-Json` が `\n` に直して書く
+- 置換で入る罠 (どれも生の改行が JSON の文字列に入る):
+  - GNU sed は、置換の右側の `\n` を改行に替える (`sed 's/x/x\ny/'` は x の後ろで行を割る)
+  - PowerShell の一重引用符の文字列は、中の改行をそのまま持つ (行をまたいで書いた・sed の出力を写した)。二重引用符の `` `n `` も改行
+  - bash の `$'…\n…'`・`echo -e`・`printf` の `\n` も改行
+
+```powershell
+# 書く手の雛形。書く前に System.Text.Json で読み、読めなければ書かずに止まる
+# 埋めるもの: <panel.json の絶対パス>。$panel は書く中身 (今の panel.json を ConvertFrom-Json で読んで直したもの)
+$file = '<panel.json の絶対パス>'
+$json = $panel | ConvertTo-Json -Depth 20
+try { [System.Text.Json.JsonDocument]::Parse($json).Dispose() }
+catch { throw "書かない (JSON として読めない): $($_.Exception.Message)" }
+Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
+[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()   # 書いた後も読む (読めなければ例外が出る)
+'json ok (System.Text.Json)'
+```
+
+```powershell
+# Write・Edit で書いた後の確かめ (読めなければ例外が出る。LineNumber と BytePositionInLine は 0 から数える)
+[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath '<panel.json の絶対パス>')).Dispose()
+```
+
+- 「いま」の text だけを直すときも、上の雛形で `$panel` の節を引いて直す
+  (``($panel.sections | Where-Object { $_.id -ceq 'now' }).text = "- **見出し**`n  - 詳細"``)。字を置換で継ぎはぎしない
+
+### 「読めない」と出たら
+
+1. panel の頭の `line L column C` の L は 1 から数えた行 (Read の行番号と同じ)、C は 1 から数えた字の位置。panel.json を Read で
+   開き、L 行目 (前後も) を見る。生の改行が入ったときは、文字列が L 行目の C 字目の手前で切れ、残りが次の行の頭に続いている
+2. 直前に書き換えた所を戻す。切れた 2 行を 1 行に継ぎ、間を `\n` の 2 字にする (Edit で)。どこを壊したか分からなければ、今の状況で
+   全体を Write で書き直す
+3. 上の確かめ (`System.Text.Json`) が通るまで直し、通ったら panel の頭の「読めない」が消えたかを shot で見る (「見た目を確かめる」)。
+   panel はファイルが変われば読み直すので、開き直さなくてよい (panel の頭に「見張れない」が出ていれば「開き直す・置き場所を移す」)
+
 ## いつ使うか
 
 - 使えるのは mod のあるハブだけ: `<home>\mods\pjp-hub-panel\main.js` がある所 (今は Windows の runner が配った所だけ)。無ければ
@@ -243,7 +295,8 @@ else {
 - split の結果は `{"pane": "<作ったペインの ID>"}` (失敗なら `{ "error": "…" }` と終了コード 1)。出た ID をすぐ控え (panes.json)
   に書く。swap の結果は `{ "ok": true }` だった
 - `errors` が空かを見てから、shot で panel が出ているかを見る (下の「見た目を確かめる」)。panel の中の誤り (「読めない」「ファイルが無い」
-  「見張れない」) は panel の頭に出るだけで、`herdr-app status` には出ない
+  「見張れない」) は panel の頭に出るだけで、`herdr-app status` には出ない。「読めない」は上の「panel.json を壊さない」の「「読めない」と
+  出たら」
 - `pane.focus` も JSON の 1 引数で渡す (`{"pane": …}` か `{"terminal": …}`)。この形で、split で新しいペインへ動いたキーボードを
   ハブの端末へ戻せた (2026-11-18)。`戻した:` の終了コードが 0 でなく、前のペインがハブの端末なら、
   `(herdr-app do pane.focus (@{ terminal = $env:HC_TERMINAL_ID } | ConvertTo-Json -Compress) | Out-String).Trim()` で 1 度だけ
@@ -572,15 +625,10 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
   ほかの scheme (`file:`・`mailto:` など) やパスは開かずに、panel の下の行にわけが出る。PR は字を短くして
   `[dotfiles#12](https://github.com/pollenjp/dotfiles/pull/12)` と書く (チケットのあるハブでは、チケットも `[TKT-m](<チケットの URL>)`)。図の caption にはリンクを
   書かない (caption は、panel が URL を確かめてから開く扱いの外)
-- 書くのは Write でよい (UTF-8 で BOM なし)。PowerShell のオブジェクトから書くなら `ConvertTo-Json -Depth 20` (既定の深さ 2 では
-  入れ子の配列が文字列に潰れる) と `Set-Content -Encoding utf8NoBOM`
-- 書いたら、JSON として読めるかと、herdr-app が誤りを出していないかを見る。`ConvertFrom-Json` は末尾のカンマ・コメント・一重
-  引用符を通すので、panel (JS の `JSON.parse`) と同じく厳しい `System.Text.Json` で読む
-
-```powershell
-[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw '<panel.json の絶対パス>')).Dispose()   # 読めなければ例外が出る
-herdr-app status | Out-String                                                                     # errors が空か
-```
+- 書く手と、書いた後の確かめは上の「panel.json を壊さない」のとおり (全体を Write で書くか、Edit で直すか、ConvertFrom-Json で読んで
+  直したオブジェクトを `ConvertTo-Json -Depth 20` で書く。sed や regex の置換で書き換えない。書いたら毎回 `System.Text.Json` で読む)
+- 書いたら、herdr-app が誤りを出していないかも見る (`herdr-app status | Out-String` の errors が空か)。panel の中の「読めない」は
+  errors に出ないので、JSON の確かめの代わりにならない
 
 ### 済んだものを残す (小さく畳む)
 
@@ -893,6 +941,7 @@ $panel.updated = $now.ToString('MM\/dd HH:mm')
 $json = $panel | ConvertTo-Json -Depth 20
 [System.Text.Json.JsonDocument]::Parse($json).Dispose()   # 読めなければ例外が出て、下の書き込みまで進まない
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
+[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()   # 書いた後も読む (「panel.json を壊さない」)
 "足した: $id"
 ```
 
