@@ -12,6 +12,9 @@
 //! pjp mark unfinished [--terminal <t> | --checkout <パス>] pjp.finished を外す
 //! pjp mark show [<t>]                                      端末の印 (と、その端末と子孫の解説動画の印) を出す
 //! pjp mark video start|done|stop|watched …                 解説動画を作っている間・見ていない間の印 (mark/video.rs)
+//! pjp mark panel '<panel.json>' [--terminal <t>]           pjp.panel=<パス> を付ける (ハブが panel のまとめを開いたとき。hook が
+//!                                                          panel の木の漏れを比べる先。mark/panel.rs)
+//! pjp mark panel --clear [--terminal <t>]                  pjp.panel を外す
 //! pjp mark hook prompt|stop                                Claude Code の UserPromptSubmit・Stop の hook (mark/hook.rs)
 //! ```
 //!
@@ -56,10 +59,15 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark video watched ['<名前>'] [--all] [--terminal <t>]
                                                             見た動画の印を、この端末と子孫から探して外す (細部は
                                                             pjp mark video --help)
+  pjp mark panel '<panel.json の絶対パス>' [--terminal <t>]  panel (herdr-app の mod pjp-hub-panel) の panel.json の置き場所
+                                                            pjp.panel=<パス> を付ける (ハブが panel のまとめを開いた・開き直したとき)
+  pjp mark panel --clear [--terminal <t>]                   pjp.panel を外す
   pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
-                                                            ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる
+                                                            ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる。
+                                                            子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる
   pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。pjp.asked が残っていれば 1 回だけ
-                                                            ターンを続けさせ、answered か asking を打たせる (2 回目は外す)
+                                                            ターンを続けさせ、answered か asking を打たせる (2 回目は外す)。panel の木に
+                                                            無い子・子のチケット・控えた PR があれば、同じ漏れでは 1 回だけ続けさせる
 
 端末を省くとこの端末 ($HC_TERMINAL_ID)。--checkout はこのマシンの端末のうち、cwd がそのパスの下のもの全部。
 名前は '<主題>' (ハブ。チケットがあれば 'TKT-n <主題>' と ID を頭に) の形。印 (❓・🌱・🌳・🔄・👀・🗑️・🎬) で始めない。
@@ -91,6 +99,9 @@ pub const LABEL_ASKING: &str = "pjp.asking";
 /// 答えが届いた問いの要旨 (spec `2026-11-19-hub-asking-hook-design.md` の §4.1)。答えが届くと hook (`pjp mark hook prompt`) が
 /// pjp.asking から移し、asking・answered と、ターンの終わりの hook (`pjp mark hook stop`) が外す。pjp-spaces は読まない。
 pub const LABEL_ASKED: &str = "pjp.asked";
+/// panel (herdr-app の mod pjp-hub-panel) の panel.json の絶対パス。ハブが panel のまとめを開いたときに `pjp mark panel` で付け、
+/// hook (`pjp mark hook prompt|stop`) が panel の木の漏れを比べる先 (mark/panel.rs)。pjp-spaces は読まない。
+pub const LABEL_PANEL: &str = "pjp.panel";
 
 /// pjp-spaces がホバーに出す問いの要旨の字数 (main.js の ASK_MAX と同じ)。これより長い要旨には note を出す。
 const ASKING_TIP_MAX: usize = 60;
@@ -125,13 +136,17 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             flags: &[],
             values: &["--terminal"],
         },
+        "panel" => Spec {
+            flags: &["--clear"],
+            values: &["--terminal"],
+        },
         "finished" | "unfinished" => Spec {
             flags: &[],
             values: &["--terminal", "--checkout"],
         },
         _ => {
             return Err(Error::config(format!(
-                "知らないサブコマンドです: {sub} (name・asking・answered・finished・unfinished・show・video・hook)"
+                "知らないサブコマンドです: {sub} (name・asking・answered・finished・unfinished・panel・show・video・hook)"
             )));
         }
     };
@@ -171,6 +186,22 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 None => this_id(r)?,
             };
             set_asking(&hc, &target, summary, out, err)
+        }
+        "panel" => {
+            let target = match p.value("--terminal")? {
+                Some(t) => t.to_owned(),
+                None => this_id(r)?,
+            };
+            let path = match (p.positionals.as_slice(), p.flag("--clear")) {
+                ([], true) => None,
+                ([path], false) => Some(path.as_str()),
+                _ => {
+                    return Err(Error::config(
+                        "panel.json の絶対パスを 1 つ渡す (pjp mark panel '<panel.json>')。外すなら pjp mark panel --clear",
+                    ));
+                }
+            };
+            set_panel(&hc, &target, path, out)
         }
         "answered" => {
             if !p.positionals.is_empty() {
@@ -596,6 +627,33 @@ fn unset_asking(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
     Ok(exit::OK)
 }
 
+/// panel.json の置き場所の印 `pjp.panel` を付ける (None なら外す)。パスは絶対パスで、ファイルがあること。
+fn set_panel(hc: &Hc<'_>, target: &str, path: Option<&str>, out: &mut dyn Write) -> Result<u8> {
+    let Some(path) = path else {
+        hc.label(target, &[format!("{LABEL_PANEL}=")])?;
+        let _ = writeln!(out, "{target}: label {LABEL_PANEL} を外した");
+        return Ok(exit::OK);
+    };
+    let trimmed = path.trim();
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::config("パスに改行などの制御文字を入れない"));
+    }
+    let absolute = Path::new(trimmed).is_absolute();
+    if !absolute {
+        return Err(Error::config(format!(
+            "panel.json は絶対パスで渡す: {trimmed}"
+        )));
+    }
+    if !Path::new(trimmed).is_file() {
+        return Err(Error::config(format!(
+            "panel.json がありません: {trimmed} (先に panel.json を書いてから打つ)"
+        )));
+    }
+    hc.label(target, &[format!("{LABEL_PANEL}={trimmed}")])?;
+    let _ = writeln!(out, "{target}: label {LABEL_PANEL}={trimmed} を付けた");
+    Ok(exit::OK)
+}
+
 fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
     let term = hc
         .get(target)?
@@ -609,6 +667,7 @@ fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
         LABEL_FINISHED,
         LABEL_ASKING,
         LABEL_ASKED,
+        LABEL_PANEL,
         "herdr.space",
         "herdr.tab",
     ] {
@@ -627,6 +686,7 @@ fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
 }
 
 mod hook;
+pub mod panel;
 pub mod video;
 
 #[cfg(test)]

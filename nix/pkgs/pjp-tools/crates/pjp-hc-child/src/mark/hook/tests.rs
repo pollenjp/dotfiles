@@ -17,6 +17,8 @@ struct Hcs {
     get_fails: bool,
     /// hc label が落ちる。
     label_fails: bool,
+    /// ほかの端末 (子) の hc get の答え (住所, 答え)。
+    others: Vec<(String, Value)>,
 }
 
 impl Default for Hcs {
@@ -25,6 +27,7 @@ impl Default for Hcs {
             labels: json!({"pjp.role": "hub"}),
             get_fails: false,
             label_fails: false,
+            others: Vec::new(),
         }
     }
 }
@@ -46,6 +49,12 @@ fn respond(h: &Hcs, argv: &[String]) -> Output {
             }
             if addr.starts_with("nope") {
                 return fail(3, r#"{"error":{"kind":"not_found","message":"no"}}"#);
+            }
+            if addr.starts_with("down/") {
+                return fail(1, boom);
+            }
+            if let Some((_, v)) = h.others.iter().find(|(a, _)| a == addr) {
+                return ok(&v.to_string());
             }
             ok(&json!({
                 "address": addr,
@@ -769,4 +778,390 @@ fn codex_stop_blocks_once_then_emits_empty_json_object() {
         assert_eq!(code, OK);
         assert_eq!(out.trim(), "{}");
     }
+}
+
+// ---- panel の木の漏れ (mark/panel.rs) ----
+
+use crate::ledger::{Ledger, Row};
+
+/// この会話 (親のチケット ABC-1) の子の控えに子を足す (英字は A から振られる)。
+fn add_child(f: &Fake, state: &str, terminal: &str, name: &str) {
+    let dir = f.base().join("state").join("pjp").join("children");
+    Ledger::open(&dir, "ABC-1")
+        .unwrap()
+        .reserve(|_| Row {
+            state: state.to_owned(),
+            terminal: terminal.to_owned(),
+            name: name.to_owned(),
+            ..Row::default()
+        })
+        .unwrap();
+}
+
+/// panel.json を書き、そのパスを返す。
+fn write_panel(f: &Fake, rows: Value) -> String {
+    let dir = f.base().join("panel");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("panel.json");
+    let v = json!({"version": 1, "sections": [
+        {"type": "work", "id": "work", "title": "チケット・進み具合・PR", "rows": rows}
+    ]});
+    std::fs::write(&path, v.to_string()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+fn panel_log(f: &Fake) -> Value {
+    let p = f
+        .base()
+        .join("state")
+        .join("pjp")
+        .join("children")
+        .join("ABC-1.panel.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// ハブ (チケット ABC-1) の場面。panel.json のパスは後から label に入れる。
+fn hub_fake(stdin: &[u8], others: Vec<(String, Value)>) -> Fake {
+    let h = Hcs {
+        labels: json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+        others,
+        ..Hcs::default()
+    };
+    fake(h, Some(stdin))
+}
+
+/// `hub_fake` の hc の答えを、panel の label 付きにして作り直す (控えと panel.json は同じ一時ディレクトリに残らないので、
+/// 先にパスを決めてから作る)。
+fn hub_with_panel(stdin: &[u8], others: Vec<(String, Value)>, rows: Value) -> Fake {
+    // panel.json の置き場所は Fake の一時ディレクトリの下。Fake を作ってからでないとパスが決まらないので、偽の hc は
+    // 共有のセルから label を読む
+    let cell: std::rc::Rc<std::cell::RefCell<Value>> = std::rc::Rc::new(std::cell::RefCell::new(
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+    ));
+    let c = cell.clone();
+    let f = Fake::new(move |argv| {
+        let h = Hcs {
+            labels: c.borrow().clone(),
+            others: others.clone(),
+            ..Hcs::default()
+        };
+        respond(&h, argv)
+    })
+    .env("HC_TERMINAL_ID", "t8")
+    .stdin(stdin);
+    let path = write_panel(&f, rows);
+    cell.borrow_mut()["pjp.panel"] = Value::String(path);
+    f
+}
+
+fn child_term(addr: &str, name: &str, ticket: Option<&str>) -> (String, Value) {
+    let mut labels = json!({"pjp.role": "child"});
+    if let Some(t) = ticket {
+        labels["pjp.ticket"] = json!(t);
+    }
+    (
+        addr.to_owned(),
+        json!({"address": addr, "name": name, "state": "live", "labels": labels, "parent": "t8"}),
+    )
+}
+
+fn get_calls(f: &Fake, addr: &str) -> usize {
+    f.calls()
+        .iter()
+        .filter(|c| c.len() > 2 && c[0] == "hc" && c[1] == "get" && c[2] == addr)
+        .count()
+}
+
+fn hub_row(children: Value) -> Value {
+    json!([{"id": "ABC-1", "title": "ハブ", "who": "ハブ", "children": children}])
+}
+
+#[test]
+fn prompt_records_report_prs_and_points_out_missing_ones() {
+    let report = "<hc from=\"host-a/t13\">ABC-2: PR を出した https://github.com/o/dotfiles/pull/5 \
+                  (文書は https://github.com/o/notes/pull/9)</hc>";
+    let f = hub_with_panel(
+        &prompt_input(report),
+        vec![],
+        hub_row(json!([
+            {"id": "A", "title": "子", "who": "子 A · host-a/t13", "children": [
+                {"kind": "pr", "id": "notes#9", "url": "https://github.com/o/notes/pull/9"}
+            ]}
+        ])),
+    );
+    add_child(&f, "live", "host-a/t13", "a");
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(ctx.contains("子 A から"), "{ctx}");
+    assert!(
+        ctx.contains("dotfiles#5 (https://github.com/o/dotfiles/pull/5)"),
+        "{ctx}"
+    );
+    assert!(!ctx.contains("notes#9"), "木にある PR は出さない: {ctx}");
+    assert!(label_calls(&f).is_empty(), "答え待ちの印には触らない");
+    let log = panel_log(&f);
+    assert_eq!(log["prs"][0]["url"], "https://github.com/o/dotfiles/pull/5");
+    assert_eq!(log["prs"][0]["letter"], "A");
+    assert_eq!(log["prs"][1]["url"], "https://github.com/o/notes/pull/9");
+
+    // 同じ報告がもう一度届いても控えは重ねない
+    let (_, _, _) = hook(&f, &["prompt"]);
+    assert_eq!(panel_log(&f)["prs"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn prompt_without_panel_only_records_prs() {
+    let report = "<hc from=\"host-a/t13\">PR https://github.com/o/dotfiles/pull/5</hc>";
+    let f = hub_fake(&prompt_input(report), vec![]);
+    add_child(&f, "live", "host-a/t13", "a");
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(panel_log(&f)["prs"][0]["letter"], "A");
+
+    // PR の無い報告・ユーザーの発言の URL は hc も控えも触らない
+    for p in [
+        "<hc from=\"host-a/t13\">進み具合だけ</hc>",
+        "https://github.com/o/dotfiles/pull/6 を見て",
+    ] {
+        let f = hub_fake(&prompt_input(p), vec![]);
+        let (code, out, _) = hook(&f, &["prompt"]);
+        assert_eq!(code, OK);
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            !f.base()
+                .join("state/pjp/children/ABC-1.panel.json")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn prompt_codex_and_antigravity_shapes_for_report_prs() {
+    let report = "<hc from=\"host-a/t13\">PR https://github.com/o/dotfiles/pull/5</hc>";
+    let agy = json!({"hookEventName": "PreInvocation", "lastUserInput": report})
+        .to_string()
+        .into_bytes();
+    let f = hub_with_panel(&agy, vec![], hub_row(json!([])));
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    let msg = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg.contains("dotfiles#5"), "{msg}");
+    assert!(
+        msg.contains("host-a/t13 から"),
+        "控えに無い送り手は住所で: {msg}"
+    );
+}
+
+#[test]
+fn stop_points_out_missing_children_tickets_and_prs_once() {
+    let others = vec![
+        child_term("host-a/t13", "a", Some("ABC-2")),
+        child_term("host-a/t14", "b", None),
+    ];
+    let f = hub_with_panel(
+        &stop_input(false),
+        others,
+        hub_row(json!([{"id": "B", "title": "子", "who": "子 B · host-a/t14"}])),
+    );
+    add_child(&f, "live", "host-a/t13", "a"); // A: 木に無い
+    add_child(&f, "live", "host-a/t14", "b"); // B: 木にある
+    add_child(&f, "cleaned", "host-a/t15", "c"); // C: 片付けた
+    // 届いた PR の控え (A の PR・英字を控えていない B の PR (住所で当てる)・片付けた C の PR)
+    let log = f.base().join("state/pjp/children/ABC-1.panel.json");
+    std::fs::write(
+        &log,
+        json!({"prs": [
+            {"url": "https://github.com/o/dotfiles/pull/5", "from": "host-a/t13", "letter": "A"},
+            {"url": "https://github.com/o/dotfiles/pull/7", "from": "host-a/t14", "letter": ""},
+            {"url": "https://github.com/o/dotfiles/pull/6", "from": "host-a/t15", "letter": "C"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.contains("子 A (ABC-2)・dotfiles#5 (子 A)・dotfiles#7 (子 B)"),
+        "{ctx}"
+    );
+    assert!(!ctx.contains("子 B ("), "{ctx}");
+    assert!(
+        !ctx.contains("dotfiles#6"),
+        "片付けた子の PR は見ない: {ctx}"
+    );
+    assert!(label_calls(&f).is_empty());
+    assert_eq!(get_calls(&f, "host-a/t13"), 1);
+    assert_eq!(panel_log(&f)["tickets"]["A"], "ABC-2");
+
+    // 同じ漏れでは 2 回目から続けさせない (チケットは控えから引くので A の端末は読み直さない)
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(get_calls(&f, "host-a/t13"), 1);
+}
+
+#[test]
+fn stop_points_out_a_child_row_without_its_ticket() {
+    let f = hub_with_panel(
+        &stop_input(false),
+        vec![child_term("host-a/t13", "a", Some("ABC-2"))],
+        hub_row(json!([{"id": "A", "title": "子", "who": "子 A · host-a/t13"}])),
+    );
+    add_child(&f, "live", "host-a/t13", "a");
+    let (_, out, err) = hook(&f, &["stop"]);
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(ctx.contains("子 A のチケット ABC-2"), "{ctx} / {err}");
+}
+
+#[test]
+fn stop_with_everything_on_the_panel_lets_the_turn_end() {
+    let f = hub_with_panel(
+        &stop_input(false),
+        vec![child_term("host-a/t13", "a", Some("ABC-2"))],
+        hub_row(json!([{"id": "ABC-2", "title": "子", "who": "子 A · host-a/t13"}])),
+    );
+    add_child(&f, "live", "host-a/t13", "a");
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn stop_merges_the_asked_check_and_the_panel_check() {
+    let cell = std::rc::Rc::new(std::cell::RefCell::new(
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1", "pjp.asked": "案 A か B か"}),
+    ));
+    let c = cell.clone();
+    let f = Fake::new(move |argv| {
+        respond(
+            &Hcs {
+                labels: c.borrow().clone(),
+                ..Hcs::default()
+            },
+            argv,
+        )
+    })
+    .env("HC_TERMINAL_ID", "t8")
+    .stdin(&stop_input(false));
+    let path = write_panel(&f, hub_row(json!([])));
+    cell.borrow_mut()["pjp.panel"] = json!(path);
+    add_child(&f, "live", "nope/t13", "a");
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(ctx.contains("案 A か B か"), "{ctx}");
+    assert!(ctx.contains("panel (") && ctx.contains("子 A"), "{ctx}");
+
+    // 続けさせた回は panel の木を比べず、pjp.asked を外して終える
+    let g = Fake::new({
+        let c = cell.clone();
+        move |argv| {
+            respond(
+                &Hcs {
+                    labels: c.borrow().clone(),
+                    ..Hcs::default()
+                },
+                argv,
+            )
+        }
+    })
+    .env("HC_TERMINAL_ID", "t8")
+    .stdin(&stop_input(true));
+    add_child(&g, "live", "nope/t13", "a");
+    let (code, out, err) = hook(&g, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(get_calls(&g, "nope/t13"), 0);
+}
+
+#[test]
+fn stop_skips_children_on_a_machine_that_does_not_answer() {
+    let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
+    add_child(&f, "live", "down/t1", "a");
+    add_child(&f, "live", "down/t2", "b");
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(err.contains("子 A の端末 (down/t1) を読めない"), "{err}");
+    assert_eq!(get_calls(&f, "down/t2"), 0);
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(ctx.contains("子 A・子 B"), "{ctx}");
+}
+
+#[test]
+fn stop_does_nothing_without_a_readable_panel() {
+    // label が無い (panel を開いていない・子・ハブの外)
+    let f = hub_fake(&stop_input(false), vec![]);
+    add_child(&f, "live", "host-a/t13", "a");
+    let (code, out, _) = hook(&f, &["stop"]);
+    assert_eq!(code, OK);
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(get_calls(&f, "host-a/t13"), 0);
+
+    // 壊れた panel.json・消えた panel.json
+    let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
+    add_child(&f, "live", "host-a/t13", "a");
+    let path = f.base().join("panel").join("panel.json");
+    std::fs::write(&path, "{\"sections\": [\n").unwrap();
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK);
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("を読めない"), "{err}");
+    std::fs::remove_file(&path).unwrap();
+    let (code, out, _) = hook(&f, &["stop"]);
+    assert_eq!(code, OK);
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn stop_codex_blocks_once_for_panel_gaps() {
+    let f = hub_with_panel(&codex_stop_input(false), vec![], hub_row(json!([])));
+    add_child(&f, "live", "nope/t1", "a");
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["decision"], "block");
+    assert!(v["reason"].as_str().unwrap().contains("子 A"), "{v}");
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert_eq!(out.trim(), "{}");
+}
+
+#[test]
+fn prompt_in_a_child_conversation_does_not_record_prs() {
+    let report = "<hc from=\"host-a/t1\">PR https://github.com/o/dotfiles/pull/5</hc>";
+    let f = fake(
+        with_labels(json!({"pjp.role": "child", "pjp.ticket": "ABC-1"})),
+        Some(&prompt_input(report)),
+    );
+    let (code, out, _) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK);
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        !f.base()
+            .join("state/pjp/children/ABC-1.panel.json")
+            .exists()
+    );
 }

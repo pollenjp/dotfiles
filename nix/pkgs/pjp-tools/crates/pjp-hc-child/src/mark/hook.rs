@@ -11,6 +11,10 @@
 //!   Antigravity: `decision: continue` + `reason`)、後始末 (`answered` か `asking`) を打たせる。2 回目は pjp.asked を外して終える
 //!   (回り続けない)。Antigravity で `terminationReason` が `USER_CANCELED`・`ERROR` のときは続けさせずに通す
 //!
+//! - panel の木の漏れ (mark/panel.rs): prompt は子の報告 (`<hc from=…>`) の PR の URL を控え、panel.json (label `pjp.panel`) の
+//!   進み具合の木に無ければ文脈で知らせる (止めない)。stop は子・子のチケット・控えた PR と木を比べ、まだ知らせていない漏れが
+//!   あれば 1 回だけ続けさせる (答え待ちの文脈と 1 つにまとめる。続けさせた回 (`stop_hook_active`) は比べない)
+//!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
 
@@ -21,7 +25,7 @@ use pjp_core::exit;
 use pjp_core::text::{decode_text, json_ascii};
 use serde_json::{Value, json};
 
-use super::{LABEL_ASKED, LABEL_ASKING, USAGE};
+use super::{LABEL_ASKED, LABEL_ASKING, USAGE, panel};
 use crate::hc::{Hc, Runner, label_of};
 
 /// hook の hc の待ち (1 回ごと)。UserPromptSubmit の hook の既定の打ち切り (30 秒) より前に終える。
@@ -29,7 +33,7 @@ const HOOK_HC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Notion のコメントの頭。見回り役が `<hc from="… pjp-hubd">` の札で包んで届けるが、ユーザーの指示として扱う
 /// (pjp-hc-hub の SKILL.md)。
-const NOTION_COMMENT: &str = "[Notion のコメント]";
+pub(super) const NOTION_COMMENT: &str = "[Notion のコメント]";
 
 /// `pjp mark hook <名前> …` (args は `hook` を除いたもの)。いつも 0 を返す。
 pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -204,7 +208,15 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         return;
     };
     if !from_user(text) {
-        noop(out);
+        // 子の報告: PR の URL を控え、panel の木に無ければ文脈で知らせる (止めない。mark/panel.rs)
+        let ctx = panel::hc_report(text)
+            .filter(|(_, body)| !panel::pr_urls(body).is_empty())
+            .and_then(|_| this_terminal(r, note))
+            .and_then(|(_, id, term)| panel::on_report(r, &id, &term, text, note));
+        match ctx {
+            Some(ctx) => emit_prompt(out, fmt, &ctx),
+            None => noop(out),
+        }
         return;
     }
     let Some((hc, id, term)) = this_terminal(r, note) else {
@@ -225,8 +237,13 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         return;
     }
     let ctx = prompt_context(summary, r.extras());
+    emit_prompt(out, fmt, &ctx);
+}
+
+/// 発言が届いたときの文脈を、CLI の形で書く。
+fn emit_prompt(out: &mut dyn Write, fmt: Format, ctx: &str) {
     match fmt {
-        Format::Claude | Format::Codex => emit_claude(out, "UserPromptSubmit", &ctx),
+        Format::Claude | Format::Codex => emit_claude(out, "UserPromptSubmit", ctx),
         Format::Antigravity => emit_json(
             out,
             &json!({
@@ -267,18 +284,29 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         allow(out);
         return;
     };
-    let Some(summary) = value_of(&term, LABEL_ASKED) else {
-        allow(out);
-        return;
-    };
+    let asked = value_of(&term, LABEL_ASKED);
     if again {
-        if let Err(e) = hc.label(&id, &[format!("{LABEL_ASKED}=")]) {
+        // 続けさせた回: 答え待ちの控えを外して終える。panel の木の漏れも、もう続けさせない
+        if asked.is_some()
+            && let Err(e) = hc.label(&id, &[format!("{LABEL_ASKED}=")])
+        {
             note(&format!("{e}。{LABEL_ASKED} は今のまま"));
         }
         allow(out);
         return;
     }
-    let ctx = stop_context(summary, r.extras());
+    let mut parts = Vec::new();
+    if let Some(summary) = asked {
+        parts.push(stop_context(summary, r.extras()));
+    }
+    if let Some(ctx) = panel::on_stop(r, &id, &term, note) {
+        parts.push(ctx);
+    }
+    if parts.is_empty() {
+        allow(out);
+        return;
+    }
+    let ctx = parts.join("\n\n");
     match fmt {
         Format::Claude => emit_claude(out, "Stop", &ctx),
         Format::Codex => emit_json(

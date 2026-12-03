@@ -193,6 +193,7 @@ space を残して進む)。
 | `pjp.finished` | 会話の端末 | 済んだ日時 | `pjp mark finished` (Dev Tracker のあるホストでは、チケットを閉じたときにも付く) |
 | `pjp.asking` | ユーザーに問いを出しているハブの会話 | 問いの要旨 (1 行) | `pjp mark asking` (外すのは、答えが届いたときのハブの雛形の hook と `pjp mark answered`) |
 | `pjp.asked` | 答えが届いたハブの会話 | 外したときの問いの要旨 | ハブの雛形の hook `pjp mark hook prompt` (外すのは `pjp mark answered`・`asking` と、ターンの終わりの `pjp mark hook stop`) |
+| `pjp.panel` | panel のまとめを開いたハブの会話 | panel.json の絶対パス | `pjp mark panel` (panel を開く script が打つ。外すのは `pjp mark panel --clear`)。ハブの雛形の hook が panel の木の漏れを比べる先 (pjp-hc-hub の `references/panel.md` の「木の漏れの hook」)。pjp-spaces は読まない |
 | `pjp.video.<作り始めた日時>` | 解説動画を作る会話 (subagent が打つと会話の端末)。動画 1 本に 1 つ | JSON (名前・状態 `making`/`done`・作り始めた日時・済んだ日時) | `pjp mark video start`・`done` (外すのは `stop` と `watched`。`pjp child cleanup` は親へ移し、`restart` は引き継ぐ) |
 
 - 名前は space の名前 (ハブは `<主題>` (チケットがあれば `TKT-n <主題>`)、子は `<英字> <repo>: <一言>`)。会話の

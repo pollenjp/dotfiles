@@ -1,0 +1,582 @@
+//! ハブの panel (herdr-app の mod `pjp-hub-panel`) の木の漏れを知らせる (`pjp mark hook prompt|stop` から呼ぶ)。
+//!
+//! ハブの会話は、子・子のチケット・PR を panel.json の進み具合の木 (節 `work`) に書く決まり (pjp-hc-hub の
+//! `references/panel.md` の「チケット・進み具合・PR」)。書き忘れを人の注意に頼らないよう、hook が手元で引けるものだけで
+//! 照らし合わせる (gh も Notion も引かない)。
+//!
+//! - panel.json の置き場所: この端末の label `pjp.panel` (panel のまとめを開いたときに `pjp mark panel '<panel.json>'` が付ける)。
+//!   label が無い・ファイルが無い会話 (panel を開いていないハブ・子・ハブの外) では何もしない
+//! - 子: この会話の子の控え (`<state>/pjp/children/<親のチケット>.tsv`。`pjp child ls` と同じ) の、立っている (live の) 子。
+//!   片付けた子は見ない。子のチケットは子の端末の label `pjp.ticket` (引けたら控えのファイルに残し、次から hc を打たない)
+//! - PR: 子の報告 (`<hc from=…>` の札の文) が届いたとき、`prompt` の hook が文の中の GitHub の PR の URL を控えのファイル
+//!   (`<親のチケット>.panel.json`。子の控えの隣) に残す。Stop はその控えと比べる
+//!
+//! 木にあるとみなす単位: 子は、木の行の `id` が英字かチケットの ID か、どこかの字に `子 <英字>` がある (`who` の
+//! `子 E · <machine>/t13`・前の形の flow の `label` `子 E …`)。チケットは、行の `id` か字のどこかにその ID がある。PR は、
+//! 字のどこかに URL (`github.com/<owner>/<repo>/pull/<番号>`) か `<repo>#<番号>` (`<repo> #<番号>`・`<owner>/<repo>#<番号>` も)
+//! がある。見るのは行を持つ節 (`work`・前の形の `prs`・`tickets`・`flow`) だけ (「いま」の文に書いただけでは足りない)。
+//!
+//! Stop は同じ漏れで何度も止めない: 知らせた漏れを控えのファイルの `nudged` に残し、まだ知らせていない漏れがあるときだけ
+//! 1 回続けさせる。
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use pjp_core::text::{decode_text, write_atomic};
+use pjp_core::{Error, Result};
+use serde_json::{Map, Value, json};
+
+use super::{LABEL_PANEL, LABEL_TICKET};
+use crate::hc::{Hc, Runner, label_of, split_addr};
+use crate::ledger::{Ledger, Row, sanitize_key, terminal_key};
+
+/// 子の端末を読む待ち (1 回ごと)。Stop の hook を遅らせないよう短くし、落ちたマシンの残りの子は読まない。
+const CHILD_HC_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 行を持つ節の type (今の `work` と、`work` を知らない mod の前の 3 つの節)。
+const ROW_SECTIONS: [&str; 4] = ["work", "prs", "tickets", "flow"];
+
+/// GitHub の PR (URL から読んだもの)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pr {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+}
+
+impl Pr {
+    /// 比べるときの鍵 (`owner/repo#n`。小文字)。
+    pub fn key(&self) -> String {
+        format!(
+            "{}/{}#{}",
+            self.owner.to_ascii_lowercase(),
+            self.repo.to_ascii_lowercase(),
+            self.number
+        )
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "https://github.com/{}/{}/pull/{}",
+            self.owner, self.repo, self.number
+        )
+    }
+
+    /// panel の行の id の形 (`<repo>#<番号>`)。
+    pub fn short(&self) -> String {
+        format!("{}#{}", self.repo, self.number)
+    }
+}
+
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
+}
+
+/// 文の中の GitHub の PR の URL (`github.com/<owner>/<repo>/pull/<番号>`) を、出てきた順に重ねずに返す。
+pub fn pr_urls(text: &str) -> Vec<Pr> {
+    let mut found: Vec<Pr> = Vec::new();
+    for (at, m) in text.match_indices("github.com/") {
+        let rest = &text[at + m.len()..];
+        let Some(pr) = parse_pr_path(rest) else {
+            continue;
+        };
+        if !found.iter().any(|p| p.key() == pr.key()) {
+            found.push(pr);
+        }
+    }
+    found
+}
+
+/// `<owner>/<repo>/pull/<番号>` (後ろは数字でない字か終わり)。
+fn parse_pr_path(rest: &str) -> Option<Pr> {
+    let take = |s: &str| -> usize { s.find(|c: char| !name_char(c)).unwrap_or(s.len()) };
+    let n = take(rest);
+    let owner = &rest[..n];
+    let rest = rest[n..].strip_prefix('/')?;
+    let n = take(rest);
+    let repo = &rest[..n];
+    let rest = rest[n..].strip_prefix("/pull/")?;
+    let n = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if owner.is_empty() || repo.is_empty() || n == 0 {
+        return None;
+    }
+    Some(Pr {
+        owner: owner.to_owned(),
+        repo: repo.to_owned(),
+        number: rest[..n].parse().ok()?,
+    })
+}
+
+/// 子の報告の札 (`<hc from="<住所> [名前]">…`) の送り手の住所と中身。札でない・Notion のコメントの札なら None。
+pub fn hc_report(prompt: &str) -> Option<(String, &str)> {
+    let mut head = prompt.trim_start();
+    if let Some(inner) = after_open_tag(head, "pasted_content") {
+        head = inner.trim_start();
+    }
+    let rest = head.strip_prefix("<hc")?;
+    if !rest.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+        return None;
+    }
+    let (attrs, body) = rest.split_once('>').unwrap_or((rest, ""));
+    if body.trim_start().starts_with(super::hook::NOTION_COMMENT) {
+        return None;
+    }
+    let from = attrs
+        .split_once("from=\"")
+        .and_then(|(_, v)| v.split('"').next())
+        .and_then(|v| v.split_whitespace().next())
+        .unwrap_or_default()
+        .to_owned();
+    Some((from, body))
+}
+
+fn after_open_tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix('<')?.strip_prefix(name)?;
+    if !rest.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+        return None;
+    }
+    Some(rest.split_once('>').map_or("", |(_, after)| after))
+}
+
+/// panel.json の、行を持つ節の中身 (行の id と、字の全部)。
+#[derive(Debug, Default)]
+pub struct Tree {
+    ids: BTreeSet<String>,
+    texts: Vec<String>,
+}
+
+impl Tree {
+    /// panel.json の中身から読む。JSON として読めない・`sections` が無ければ誤り。
+    pub fn parse(text: &str) -> Result<Self> {
+        let v: Value = serde_json::from_str(text)
+            .map_err(|e| Error::failure(format!("JSON として読めません: {e}")))?;
+        let sections = v["sections"]
+            .as_array()
+            .ok_or_else(|| Error::failure("sections がありません"))?;
+        let mut tree = Self::default();
+        for s in sections {
+            let Some(kind) = s["type"].as_str() else {
+                continue;
+            };
+            if !ROW_SECTIONS.contains(&kind) {
+                continue;
+            }
+            for key in ["rows", "items"] {
+                if let Some(v) = s.get(key) {
+                    tree.walk(v);
+                }
+            }
+        }
+        Ok(tree)
+    }
+
+    fn walk(&mut self, v: &Value) {
+        match v {
+            Value::Object(o) => {
+                if let Some(id) = o.get("id").and_then(Value::as_str) {
+                    self.ids.insert(id.trim().to_owned());
+                }
+                for v in o.values() {
+                    self.walk(v);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| self.walk(v)),
+            Value::String(s) => self.texts.push(s.clone()),
+            _ => {}
+        }
+    }
+
+    /// 子 (英字) の行があるか。
+    pub fn has_child(&self, letter: &str) -> bool {
+        let mark = format!("子 {letter}");
+        self.ids.contains(letter)
+            || self
+                .texts
+                .iter()
+                .any(|s| bounded(s, &mark, |_| true, |c| !c.is_ascii_alphabetic()))
+    }
+
+    /// チケット (`TKT-n`) があるか。
+    pub fn has_ticket(&self, ticket: &str) -> bool {
+        self.ids.contains(ticket)
+            || self.texts.iter().any(|s| {
+                bounded(
+                    s,
+                    ticket,
+                    |c| !(c.is_ascii_alphanumeric() || c == '-'),
+                    |c| !c.is_ascii_digit(),
+                )
+            })
+    }
+
+    /// PR があるか (URL か `<repo>#<番号>`)。
+    pub fn has_pr(&self, pr: &Pr) -> bool {
+        let owner = pr.owner.to_ascii_lowercase();
+        let repo = pr.repo.to_ascii_lowercase();
+        let url = format!("github.com/{owner}/{repo}/pull/{}", pr.number);
+        let shorts = [
+            format!("{repo}#{}", pr.number),
+            format!("{repo} #{}", pr.number),
+        ];
+        let not_digit = |c: char| !c.is_ascii_digit();
+        self.texts.iter().any(|s| {
+            let s = s.to_ascii_lowercase();
+            bounded(&s, &url, |_| true, not_digit)
+                || shorts
+                    .iter()
+                    .any(|short| bounded(&s, short, |c| !name_char(c), not_digit))
+        })
+    }
+}
+
+/// `hay` に `needle` があり、その前の字が `prev` を、後ろの字が `next` を満たすか (端は満たすとみる)。
+fn bounded(
+    hay: &str,
+    needle: &str,
+    prev: impl Fn(char) -> bool,
+    next: impl Fn(char) -> bool,
+) -> bool {
+    hay.match_indices(needle).any(|(at, m)| {
+        hay[..at].chars().next_back().is_none_or(&prev)
+            && hay[at + m.len()..].chars().next().is_none_or(&next)
+    })
+}
+
+/// 子の控えの隣の控えのファイル (`<親のチケット>.panel.json`)。届いた PR・引いた子のチケット・知らせた漏れを持つ。
+pub fn log_path(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("{}.panel.json", sanitize_key(key)))
+}
+
+#[derive(Debug, Default)]
+struct Log {
+    path: PathBuf,
+    v: Map<String, Value>,
+    changed: bool,
+}
+
+impl Log {
+    fn load(path: PathBuf) -> Self {
+        let v = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_str::<Value>(&decode_text(&b)).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        Self {
+            path,
+            v,
+            changed: false,
+        }
+    }
+
+    fn list(&self, key: &str) -> Vec<Value> {
+        self.v
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn prs(&self) -> Vec<Value> {
+        self.list("prs")
+    }
+
+    fn add_pr(&mut self, pr: &Pr, from: &str, letter: Option<&str>) {
+        let mut prs = self.prs();
+        if prs.iter().any(|p| {
+            p["url"]
+                .as_str()
+                .and_then(|u| pr_urls(u).into_iter().next())
+                .is_some_and(|q| q.key() == pr.key())
+        }) {
+            return;
+        }
+        prs.push(json!({"url": pr.url(), "from": from, "letter": letter.unwrap_or_default()}));
+        self.v.insert("prs".to_owned(), Value::Array(prs));
+        self.changed = true;
+    }
+
+    fn ticket(&self, letter: &str) -> Option<String> {
+        self.v
+            .get("tickets")
+            .and_then(|t| t[letter].as_str())
+            .map(str::to_owned)
+    }
+
+    fn set_ticket(&mut self, letter: &str, ticket: &str) {
+        let t = self
+            .v
+            .entry("tickets")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(m) = t {
+            m.insert(letter.to_owned(), Value::String(ticket.to_owned()));
+            self.changed = true;
+        }
+    }
+
+    fn nudged(&self) -> BTreeSet<String> {
+        self.list("nudged")
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn add_nudged(&mut self, keys: impl IntoIterator<Item = String>) {
+        let mut all = self.nudged();
+        all.extend(keys);
+        self.v.insert(
+            "nudged".to_owned(),
+            Value::Array(all.into_iter().map(Value::String).collect()),
+        );
+        self.changed = true;
+    }
+
+    fn save(&self, note: &mut dyn FnMut(&str)) {
+        if !self.changed {
+            return;
+        }
+        let text = Value::Object(self.v.clone()).to_string();
+        if let Err(e) = write_atomic(&self.path, &text) {
+            note(&format!("{e}。panel の控えは書かない"));
+        }
+    }
+}
+
+/// この会話の子の控えの名前 (`pjp child` と同じ: この端末の `pjp.ticket`、無ければ `t-<端末>`)。
+fn ledger_key(id: &str, term: &Value) -> String {
+    label_of(term, LABEL_TICKET).map_or_else(|| terminal_key(id), str::to_owned)
+}
+
+/// panel.json を読む。label が無ければ黙って None、読めなければ note を出して None。
+fn panel_tree(term: &Value, note: &mut dyn FnMut(&str)) -> Option<(String, Tree)> {
+    let path = label_of(term, LABEL_PANEL)?.trim().to_owned();
+    if path.is_empty() {
+        return None;
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            note(&format!(
+                "panel.json ({path}) を読めない ({e})。panel の木は比べない"
+            ));
+            return None;
+        }
+    };
+    match Tree::parse(&decode_text(&bytes)) {
+        Ok(t) => Some((path, t)),
+        Err(e) => {
+            note(&format!(
+                "panel.json ({path}) を読めない: {e}。panel の木は比べない"
+            ));
+            None
+        }
+    }
+}
+
+/// 送り手の住所が控えの子の端末か (同じマシンの同じ住所)。
+fn same_terminal(from: &str, terminal: &str) -> bool {
+    !from.is_empty() && !terminal.is_empty() && split_addr(from) == split_addr(terminal)
+}
+
+/// 子の報告が届いたとき (`prompt` の hook。ユーザーの発言でない文)。PR の URL を控えに残し、panel の木に無い PR があれば
+/// 差し込む文を返す (止めない)。
+pub fn on_report(
+    r: &dyn Runner,
+    id: &str,
+    term: &Value,
+    text: &str,
+    note: &mut dyn FnMut(&str),
+) -> Option<String> {
+    let (from, body) = hc_report(text)?;
+    let prs = pr_urls(body);
+    // 子の会話 (親から届いた文) では控えない
+    if prs.is_empty() || label_of(term, super::LABEL_ROLE) == Some("child") {
+        return None;
+    }
+    let dir = match r.state_dir() {
+        Ok(d) => d.join("children"),
+        Err(e) => {
+            note(&format!("{e}。届いた PR は控えない"));
+            return None;
+        }
+    };
+    let key = ledger_key(id, term);
+    let rows = Ledger::open(&dir, &key)
+        .and_then(|l| l.rows())
+        .unwrap_or_default();
+    let letter = rows
+        .iter()
+        .rev()
+        .find(|row| same_terminal(&from, &row.terminal))
+        .map(|row| row.letter.clone());
+    let mut log = Log::load(log_path(&dir, &key));
+    for pr in &prs {
+        log.add_pr(pr, &from, letter.as_deref());
+    }
+    log.save(note);
+
+    let (path, tree) = panel_tree(term, note)?;
+    let missing: Vec<&Pr> = prs.iter().filter(|pr| !tree.has_pr(pr)).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let who = letter.map_or_else(|| format!("{from} から"), |l| format!("子 {l} から"));
+    let list = missing
+        .iter()
+        .map(|pr| format!("{} ({})", pr.short(), pr.url()))
+        .collect::<Vec<_>>()
+        .join("・");
+    Some(format!(
+        "pjp mark hook prompt: {who}届いた報告の PR が panel ({path}) の進み具合の木に無い: {list}。pjp-hc-hub の \
+         references/panel.md の「チケット・進み具合・PR」のとおり、状態を gh で引いて、その子の行の下に PR の行を足し、段を進めて \
+         panel.json を書き直す (ユーザーが × で外した行・関係の無い PR なら足さなくてよい)。"
+    ))
+}
+
+/// 木に無いもの 1 つ (知らせた控えの鍵と、知らせる字)。
+struct Gap {
+    key: String,
+    text: String,
+}
+
+/// ターンの終わり (`stop` の hook。続けさせる回でないとき)。まだ知らせていない漏れがあれば、続けさせる文を返す。
+pub fn on_stop(
+    r: &dyn Runner,
+    id: &str,
+    term: &Value,
+    note: &mut dyn FnMut(&str),
+) -> Option<String> {
+    let (path, tree) = panel_tree(term, note)?;
+    let dir = match r.state_dir() {
+        Ok(d) => d.join("children"),
+        Err(e) => {
+            note(&format!("{e}。panel の木は比べない"));
+            return None;
+        }
+    };
+    let key = ledger_key(id, term);
+    let rows = match Ledger::open(&dir, &key).and_then(|l| l.rows()) {
+        Ok(rows) => rows,
+        Err(e) => {
+            note(&format!("{e}。panel の木は比べない"));
+            return None;
+        }
+    };
+    let live: Vec<&Row> = rows.iter().filter(|row| row.live()).collect();
+    let mut log = Log::load(log_path(&dir, &key));
+    let hc = Hc::with_timeout(r, CHILD_HC_TIMEOUT);
+    let mut down: BTreeSet<String> = BTreeSet::new();
+    let mut gaps: Vec<Gap> = Vec::new();
+
+    for row in &live {
+        let letter = row.letter.as_str();
+        let ticket = log
+            .ticket(letter)
+            .or_else(|| child_ticket(&hc, row, &mut down, note));
+        if let Some(t) = &ticket
+            && log.ticket(letter).is_none()
+        {
+            log.set_ticket(letter, t);
+        }
+        let child_in =
+            tree.has_child(letter) || ticket.as_deref().is_some_and(|t| tree.has_ticket(t));
+        if !child_in {
+            gaps.push(Gap {
+                key: format!("child:{letter}"),
+                text: ticket
+                    .as_deref()
+                    .map_or_else(|| format!("子 {letter}"), |t| format!("子 {letter} ({t})")),
+            });
+        } else if let Some(t) = ticket.as_deref()
+            && !tree.has_ticket(t)
+        {
+            gaps.push(Gap {
+                key: format!("ticket:{t}"),
+                text: format!("子 {letter} のチケット {t}"),
+            });
+        }
+    }
+
+    for p in log.prs() {
+        let Some(pr) = p["url"]
+            .as_str()
+            .and_then(|u| pr_urls(u).into_iter().next())
+        else {
+            continue;
+        };
+        let letter = p["letter"].as_str().filter(|l| !l.is_empty());
+        let from = p["from"].as_str().unwrap_or_default();
+        let child = live.iter().find(|row| match letter {
+            Some(l) => row.letter == l,
+            None => same_terminal(from, &row.terminal),
+        });
+        let Some(child) = child else {
+            continue; // 片付けた子・控えに無い送り手の PR は見ない
+        };
+        if !tree.has_pr(&pr) {
+            gaps.push(Gap {
+                key: format!("pr:{}", pr.key()),
+                text: format!("{} (子 {})", pr.short(), child.letter),
+            });
+        }
+    }
+
+    let nudged = log.nudged();
+    let fresh = gaps.iter().any(|g| !nudged.contains(&g.key));
+    if fresh {
+        log.add_nudged(gaps.iter().map(|g| g.key.clone()));
+    }
+    log.save(note);
+    if !fresh {
+        return None;
+    }
+    let list = gaps
+        .iter()
+        .map(|g| g.text.as_str())
+        .collect::<Vec<_>>()
+        .join("・");
+    Some(format!(
+        "pjp mark hook stop: panel ({path}) の進み具合の木 (work の節) に無い: {list}。ターンを終える前に、pjp-hc-hub の \
+         references/panel.md の「チケット・進み具合・PR」のとおり、子の行・チケット・PR の行を足して (PR の状態は gh で引く) \
+         panel.json を書き直す。ユーザーが × で外した節・行なら足さずに終えてよい。同じ漏れでは、この hook はもう続けさせない。"
+    ))
+}
+
+/// 子の端末の label `pjp.ticket` (控えの子の端末でない・引けないなら None)。落ちたマシンの残りの子は読まない。
+fn child_ticket(
+    hc: &Hc<'_>,
+    row: &Row,
+    down: &mut BTreeSet<String>,
+    note: &mut dyn FnMut(&str),
+) -> Option<String> {
+    if row.terminal.is_empty() {
+        return None;
+    }
+    let machine = split_addr(&row.terminal).0.unwrap_or_default().to_owned();
+    if down.contains(&machine) {
+        return None;
+    }
+    match hc.get(&row.terminal) {
+        Ok(Some(t)) => {
+            let name = t["name"].as_str().unwrap_or_default();
+            if !row.name.is_empty() && name != row.name {
+                return None;
+            }
+            label_of(&t, LABEL_TICKET).map(str::to_owned)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            note(&format!(
+                "子 {} の端末 ({}) を読めない: {e}。チケットは比べない",
+                row.letter, row.terminal
+            ));
+            down.insert(machine);
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
