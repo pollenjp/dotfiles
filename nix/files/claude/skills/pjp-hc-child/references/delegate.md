@@ -257,8 +257,10 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
 2. 今作った worktree の信頼の確認 (Claude の bypass permissions の警告と一緒に出るもの、または新しい worktree で `agy` を初回起動したときに出る `Do you trust the contents of this project?`) なら承認してよい。選ぶのは `hc keys <子の端末> <キー>…` で、並びは画面で確かめる (Claude で承認が 2 番目なら `down` → `enter`、`agy` の信頼確認なら `hc keys <子の端末> enter`)
 3. `--chrome` の子の「Claude in Chrome」の案内 (末尾が「Enter to confirm · Esc to cancel」) は、ユーザーが Claude in Chrome を
    使うよう頼んだ子なら `hc keys <子の端末> enter` で確定してよい (`references/chrome.md`)
-4. それ以外の画面はユーザーに聞く
-5. 答えたら `pjp child ls` で状態を見る (working になっていれば動き出した。`hc wait <子の端末>` は働き終わるまで待つので、
+4. Autocompact の選択 (「Autocompact now defaults to <size> tokens」) は Keep 1M を選んでよい (打ち方は `references/common.md` の
+   「答えてよい範囲」)
+5. それ以外の画面はユーザーに聞く
+6. 答えたら `pjp child ls` で状態を見る (working になっていれば動き出した。`hc wait <子の端末>` は働き終わるまで待つので、
    ここでは使わない)
 
 - WSL で `--dangerously-skip-permissions` を付けて `~/.herdr/worktrees` の新しい worktree に立てた子 (W1-1・W2-1・W2-2) は、

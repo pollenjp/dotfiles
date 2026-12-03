@@ -855,6 +855,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置く)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する | `windowsClaudeCode` | 有る (Windows だけ) |
+| 50 | `claude-model-settings` | `settings.json` の `modelSettings` に `nix/files/claude/model-settings.json` の値 (auto-compact の窓を 1M に固定する `autoCompactWindow`) を書く ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-skills` | agent-skills-private (旧 claude-skills) の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を `%USERPROFILE%\.claude\` へ (ディレクトリは実体ビルド展開または junction、ファイルはコピー)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | `windowsClaudeCode` と `privateSkills` | 有る (Windows だけ) |
 | 50 | `claude-statusline` | `settings.json` の `statusLine` を hook の口の status line へ向ける | `windowsClaudeCode` | 有る (Windows だけ) |
 | 50 | `claude-t3` | T3 Code の会話だけの Claude の設定 (`claude-code/t3/` の `settings.json`・`CLAUDE.t3.md`) を `%USERPROFILE%\.claude\t3\` へ記録つきのコピーで置き (改行は LF にし、JSON は object かを確かめてから置く。置き先で変えたファイルは衝突として知らせ、`--force` で上書き。置くファイルから外したものは、置いたままなら消す。`t3` がリンクなら触らない)、T3 の Launch arguments の文を出す (この手順は T3 の設定を書かない。`windowsT3Code` のホストでは `t3-code-settings` が書く。[後述](#claude-code-の設定))。記録は `%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json` | `windowsClaudeCode` | 有る (Windows だけ) |
@@ -1142,16 +1143,16 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
 ### Claude Code の設定
 
 Windows の Claude Code (herdr-app のハブ) に、WSL の Claude Code と同じ決まり (dotfiles の `nix/files/claude/` の `CLAUDE.md`・skill と、settings.json の
-hook・status line・skillOverrides・footer のリンク) を配る手順。Linux では `nix/home/modules/claude.nix` (home-manager) がファイルを置き、
-`nix/scripts/bootstrap-claude-{hook,statusline,footer-links,skill-overrides}.sh` が settings.json に書く。Windows では runner の 5 つの手順が同じことをする
+hook・status line・skillOverrides・footer のリンク・モデルごとの値) を配る手順。Linux では `nix/home/modules/claude.nix` (home-manager) がファイルを置き、
+`nix/scripts/bootstrap-claude-{hook,statusline,footer-links,model-settings,skill-overrides}.sh` が settings.json に書く。Windows では runner の 6 つの手順が同じことをする
 (経緯は dotfiles-private の ADR 065 (`docs/adr/065_win_claude_config_*`))。T3 Code の会話だけに足す設定は、Linux に無い手順 `claude-t3` が置く
 ([T3 Code の会話だけの設定](#t3-code-の会話だけの設定))。どれも Windows にしか無い手順なので、受け持ちが WSL のホストでも
 `dotfiles apply` が流す (ホストの値は要る)。
 
 ```powershell
-dotfiles check --steps claude-files,claude-hook,claude-statusline,claude-footer-links,claude-skill-overrides,claude-t3   # 差を見る (何も書かない)
-dotfiles apply --dry-run                                                                                                 # することを出す
-dotfiles apply                                                                                                           # 揃える
+dotfiles check --steps claude-files,claude-hook,claude-statusline,claude-footer-links,claude-model-settings,claude-skill-overrides,claude-t3   # 差を見る (何も書かない)
+dotfiles apply --dry-run                                                                                                                       # することを出す
+dotfiles apply                                                                                                                                 # 揃える
 ```
 
 | 手順 | すること | 気をつけること |
@@ -1160,6 +1161,7 @@ dotfiles apply                                                                  
 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge は `PowerShell(gh pr create *)` の組も足す) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
 | `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く |
 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は cc-pages の既定の 7777) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
+| `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
 | `claude-skill-overrides` | `settings.json` の `skillOverrides` に、`pjp-dev-tracker` (ホストの値の `devTracker` で on / off)・`pjp-t3-hub` (いつも off。T3 Code の会話だけが `--settings` で on にする)・pack の skill (入口 `pjp-pack-<pack>` があれば `name-only`)・claude.ai から同期された skill (`anthropic-skills:<名前>` を `user-invocable-only`) を書く。選び方は Linux の `bootstrap-claude-skill-overrides.sh` と同じ | 書いた key は `%LOCALAPPDATA%\dotfiles\state\claude-skill-overrides.applied.json` に控え、書かなくなったら戻す (`pjp-dev-tracker`・`pjp-t3-hub` は控えずにいつも書く)。手で別の値を書いた key には触らない。order は 60 (claude-files と claude-skills が skill をつないだ後) |
 | `claude-t3` | `claude-code/t3/` の `settings.json`・`CLAUDE.t3.md` を `%USERPROFILE%\.claude\t3\` に置き (改行は LF。JSON は object かを確かめてから置く)、T3 の Launch arguments の文を出す (`windowsT3Code` のホストでは `t3-code-settings` が書く。[T3 Code の会話だけの設定](#t3-code-の会話だけの設定)) | 記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles の `win/claude-code/t3/` に取り込むか、`dotfiles apply --steps claude-t3 --force` で上書き)。置くファイルから外したものは、置いたままなら消す。T3 の設定は書かない |
 

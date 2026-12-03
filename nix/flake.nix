@@ -328,6 +328,14 @@
           # pjp-op-env-test・pjp-op-ref-test の後半、Claude の hook は op-reason-guard-test が見る
           bootstrap-claude-env-test = scriptTest "bootstrap-claude-env" ./scripts/bootstrap-claude-env.sh;
           bootstrap-claude-footer-links-test = scriptTest "bootstrap-claude-footer-links" ./scripts/bootstrap-claude-footer-links.sh;
+          # repo の model-settings.json (Windows の runner も読む) を書いた結果も見るので、2 つ目の引数に渡す
+          bootstrap-claude-model-settings-test =
+            pkgs.runCommand "bootstrap-claude-model-settings-test" { nativeBuildInputs = [ pkgs.jq ]; }
+              ''
+                bash ${./tests/bootstrap-claude-model-settings.test.sh} \
+                  ${./scripts/bootstrap-claude-model-settings.sh} ${./files/claude/model-settings.json}
+                touch $out
+              '';
           # Claude Code は footer-links.json の正規表現を JavaScript の RegExp で読むので、
           # 同じ RegExp で確かめられる node で流す。cc-page の規則は port を home の設定で埋めるので、
           # home から作った JSON を、既定の port (7777) と 7780 の 2 通りで渡す

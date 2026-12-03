@@ -160,6 +160,9 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   選び、子のマシンにそのアカウントの用意が無ければ何も作らずに止まる (替えるなら `--account <名前>|default`。`pjp-hc-child` の
   `references/delegate.md` の「アカウント」)
 - 子の英字と控えは、この会話ごとに持つ (`pjp child ls`。チケットが無ければ、この端末の住所で控える)
+- ハブ自身の会話に Autocompact の選択 (「Autocompact now defaults to <size> tokens」) が出たら、ユーザーに聞かずに Keep 1M を
+  選ぶ (閉じてしまったら `/autocompact 1m` を打つ)。子の画面のときと同じ決まり (`pjp-hc-child` の `references/common.md` の
+  「答えてよい範囲」)
 - 子の報告は `<hc from="<machine>/t13">…</hc>` の形でこの会話の入力に届く。質問・報告・確認の画面・片付けは `pjp-hc-child` の
   とおり。子の PR が merge されたら、片付けの前に、子の報告の「merge の後にすること」のうち子がするものを子に頼んで済ませ、ユーザーが
   手元でするもの (pull・dotfiles の runner など) はユーザーに伝える

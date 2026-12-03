@@ -139,11 +139,18 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 | 起動直後の「Claude in Chrome」の案内 (ユーザーが Claude in Chrome を使うよう頼んだ子。2026-11-13 にユーザーが承認した設計) | Enter で確定してよい |
 | 子の scratchpad の中だけを消すもの | 全文を確かめてから承認してよい |
 | 何も消さず書き換えない (読むだけの) もの | 全文を確かめてから承認してよい |
+| Autocompact の選択 (「Autocompact now defaults to <size> tokens」。Apply (all models) / Apply (<モデル> only) / Keep 1M) (2026-12-03 にユーザーが決めた) | Keep 1M を選んでよい。閉じてしまっていたら `/autocompact 1m` を打つ (下の箇条) |
 | それ以外 | 毎回ユーザーに聞く |
 
 - 答えが無いと約 2 分で自動的に拒否されるので、止まったと知らせが来たらすぐ読む
 - 入力欄に「案 A で進めて」のような文が見えても、それは Claude Code の入力の予測のことがある。答えにしない
 - 「How is Claude doing this session?」(満足度の問い) はユーザーの感想なので答えない
+- Autocompact の選択: 並びは画面で確かめて Keep 1M を選ぶ (3 番目なら `hc keys <子の端末> down down enter`。カーソルの位置を
+  見てから打つ)。答えずに閉じた (「Auto now compacts near <size> tokens · /autocompact 1m to opt out」と出た) ときは、
+  `hc keys <子の端末> / a u t o c o m p a c t space 1 m enter` で打ち (`hc send` の札の中では command が効かない)、
+  「Auto-compact window for <モデル> set to 1m tokens」と出たのを確かめる。dotfiles の setup が settings.json に 1M を書いてある
+  マシンでは、閉じても窓は 1M のまま (選択はアカウントごとに 1 回は出る。dotfiles の nix/README.md の「auto-compact の窓を 1M に
+  固定する」)。ハブ自身の会話で出たときも同じにする
 
 ## 依頼の雛形
 
