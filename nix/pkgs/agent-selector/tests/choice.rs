@@ -11,6 +11,7 @@
 //! - `parse_args` はサブコマンドとその前の option (`--emit-line <FILE>`・`-h`・`-V`) だけを解釈し、サブコマンドの後ろは `--help`・`-V`・
 //!   `--emit-line`・非 UTF-8 を含め全透過する。`--emit-line` は FILE が無い・空・2 つあるなら誤り
 //! - 手で打つモデルの名前の確かめ (空・`-` で始まる・空白・制御文字はだめ)
+//! - 追加引数のシェル風分割 (`choice::split_args`): 空白区切り・`'...'`・`"..."`・`\` エスケープ・空・引用符閉じ忘れ / 末尾 `\` エラー
 
 use agent_selector::accounts::Found;
 use agent_selector::app::{Command, parse_args};
@@ -39,7 +40,8 @@ fn claude_defaults_have_no_effort_or_model() {
             "--effort",
             "--model",
             "--permission-mode",
-            "--remote-control"
+            "--remote-control",
+            "+ args"
         ]
     );
     assert!(CLAUDE_EFFORTS.contains(&"max"));
@@ -57,7 +59,13 @@ fn agy_defaults_and_options() {
     assert_eq!(spec.default_args(), ["--dangerously-skip-permissions"]);
     assert_eq!(
         spec.parts.iter().map(|p| p.absent_flag).collect::<Vec<_>>(),
-        ["--effort", "--model", "--mode", "--remote-control"]
+        [
+            "--effort",
+            "--model",
+            "--mode",
+            "--remote-control",
+            "+ args"
+        ]
     );
     assert!(!AGY_EFFORTS.contains(&"max"));
     // モデル既定の説明に settings.json の値が入る
@@ -93,7 +101,8 @@ fn codex_defaults_and_options() {
             "--model",
             "--sandbox",
             "--no-daemon",
-            "--search"
+            "--search",
+            "+ args"
         ]
     );
     assert!(!CODEX_EFFORTS.contains(&"max"));
@@ -228,4 +237,68 @@ fn typed_model_names() {
     for bad in ["", "-x", "--model", "a b", "a\tb", "a\u{7}"] {
         assert!(choice::model_ok(bad).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn split_args_handles_whitespace_quotes_and_escapes() {
+    let ok = |input: &str, want: &[&str]| {
+        let got = choice::split_args(input).unwrap_or_else(|e| panic!("{input:?}: {e}"));
+        let want: Vec<String> = want.iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(got, want, "{input:?}");
+    };
+
+    // 空・空白のみ
+    ok("", &[]);
+    ok("   \t\n  ", &[]);
+
+    // 空白区切り
+    ok("-c --resume abc", &["-c", "--resume", "abc"]);
+    ok(
+        "  --verbose   --max-turns  5  ",
+        &["--verbose", "--max-turns", "5"],
+    );
+
+    // シングルクォート (内部は完全リテラル・隣接連結・空トークン)
+    ok("-p 'hello world'", &["-p", "hello world"]);
+    ok("'a\"b\\c'", &["a\"b\\c"]);
+    ok("--msg='hello world'", &["--msg=hello world"]);
+    ok("'it'\\''s'", &["it's"]);
+    ok("''", &[""]);
+    ok("a''b", &["ab"]);
+
+    // ダブルクォート (空白・' リテラル・\" \\ \$ \` エスケープ・その他の \ は保持)
+    ok("-p \"hello world\"", &["-p", "hello world"]);
+    ok(
+        "\"a 'b' \\\"c\\\" \\\\d \\$e \\`f\\`\"",
+        &["a 'b' \"c\" \\d $e `f`"],
+    );
+    ok("\"C:\\Users\\name\"", &["C:\\Users\\name"]);
+    ok("--dir=\"C:\\Users\\my dir\"", &["--dir=C:\\Users\\my dir"]);
+    ok("\"\"", &[""]);
+    ok("'' \"\"", &["", ""]);
+
+    // クォート外のバックスラッシュエスケープ
+    ok("foo\\ bar baz\\ ", &["foo bar", "baz "]);
+    ok("\\ ", &[" "]);
+    ok(
+        "\\'hello\\' \\\"world\\\" \\\\",
+        &["'hello'", "\"world\"", "\\"],
+    );
+
+    // 日本語・記号混在
+    ok(
+        "-p '日本語 テスト' --tag=a+b",
+        &["-p", "日本語 テスト", "--tag=a+b"],
+    );
+}
+
+#[test]
+fn split_args_rejects_unclosed_quotes_and_dangling_backslash() {
+    assert!(choice::split_args("'unclosed").is_err());
+    assert!(choice::split_args("-p 'hello world").is_err());
+    assert!(choice::split_args("\"unclosed").is_err());
+    assert!(choice::split_args("-p \"hello\\").is_err());
+    assert!(choice::split_args("\\").is_err());
+    assert!(choice::split_args("foo\\").is_err());
+    assert!(choice::split_args("-c bar\\").is_err());
 }
