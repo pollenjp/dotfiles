@@ -53,6 +53,10 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (既定の profile (pwsh)・bell の音・字体 (MesloLGM Nerd Font))。manifest では配らず、`bootstrap-windows-terminal.sh` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
 | `windows-terminal/initial.json` | (配らない。`bootstrap-windows-terminal.sh` と runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell)。この値なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
 | `nerd-font/Install-NerdFont.ps1` | `%USERPROFILE%\.config\powershell\Install-NerdFont.ps1` | MesloLGM Nerd Font (Nerd Fonts の Release の `Meslo.zip` の 4 つ) を、固定した版 (zip と中の 4 つの SHA-256 も固定) で、入っていなければこのユーザーに入れる (UAC は出ない)。PowerShell の `Install-NerdFont` から呼ぶ。入れるのは runner の `nerd-font` (いつも。minimum でも) ([後述](#nerd-font)) |
+| `power/Set-Power.ps1` | `%USERPROFILE%\.config\powershell\Set-Power.ps1` | 電源 (電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、渡した値 (runner はホストの値の `[power]`) に揃える (管理者の権限は要らない)。PowerShell の `Set-Power` から呼ぶ。揃えるのは runner の `power` で、ホストの値の `[tools] windowsPower` が on (all で on) のマシンだけ ([後述](#電源とスクリーンセーバー)) |
+| `google-japanese-input/Set-GoogleImeOnly.ps1` | `%USERPROFILE%\.config\powershell\Set-GoogleImeOnly.ps1` | 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。Google 日本語入力が入っていなければ外さない)。PowerShell の `Set-GoogleImeOnly` から呼ぶ。揃えるのは runner の `google-ime-only` で、`[tools] windowsGoogleImeOnly` が on (all で on) のマシンだけ ([後述](#microsoft-ime-を外す)) |
+| `utf8-locale/Set-Utf8Locale.ps1` | `%USERPROFILE%\.config\powershell\Set-Utf8Locale.ps1` | 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 (65001) にする (HKLM。UAC の確認が 1 回出る。効くのは再起動の後)。PowerShell の `Set-Utf8Locale` から呼ぶ。揃えるのは runner の `utf8-locale` で、`[tools] windowsUtf8Locale` が on (all で on) のマシンだけ ([後述](#utf-8-の既定の文字コード)) |
+| `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (all で on) のマシンだけ ([後述](#onedrive-を外す)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | WSL の op (自作の OSS の op-reason。1Password CLI の wrapper) の Windows の部品 `op-reason-windows.zip` を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
@@ -662,6 +666,12 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 [t3Code]                      # T3 Code の Claude の手当て (効くのは [tools] windowsT3Code = true のとき)
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
+[power]                       # 電源とスクリーンセーバー (効くのは [tools] windowsPower = true のとき。電源につないだときの値で、分。0 はしない)
+monitorOffMinutes = 300       # 画面を消すまで (書かなければ 300)
+sleepMinutes = 300            # スリープするまで (書かなければ 300)
+hibernateMinutes = 0          # 休止状態にするまで (書かなければ 0 = しない)
+screenSaver = false           # false はスクリーンセーバーをなしにする (既定)。true は dotfiles が触らない
+
 [notion]                      # Notion へ書く skill の宛先 (Nix の dotfiles.notion と同じ名前と形。旧 [claude.notion] も後方互換エイリアスとして受理)
 profile = "personal"          # このマシンの既定のプロファイル (書かなければ null)
 routes = { "pollenjp/some-repo" = "work" }   # このマシンだけの宛先の規則 (書かなければ空)
@@ -678,8 +688,8 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter` と、
+- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
@@ -743,6 +753,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `windowsScreenToGif`・`windowsVoicemeeter`) は all で on、minimum では off。minimum のホストで入れるアプリは `[tools]` に `true` で、all のホストで入れたくない
   アプリは `false` で書く (WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。1Password CLI (`op`) は、別の switch を持たず `onePassword`
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))
+- Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`) も all で on、minimum では off
+  (新しい PC の手順の手作業を移したもの。WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。`windowsUtf8Locale` は揃えるときに
+  UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。電源の値は `[power]` (書かなければ新しい PC の手順の値: 画面を消すのもスリープも
+  300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
+  [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
   (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
   ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
@@ -932,17 +947,21 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る (Windows だけ) |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
+| 99 | `google-ime-only` | `Set-GoogleImeOnly.ps1`: 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。`Set-WinUserLanguageList` を Windows PowerShell で)。Google 日本語入力が入っていなければ外さずに知らせ、日本語が一覧に無ければ何もしない ([Microsoft IME を外す](#microsoft-ime-を外す)) | `windowsGoogleImeOnly` | 有る (Windows だけ) |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
 | 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
+| 99 | `onedrive-removal` | `Remove-OneDrive.ps1`: このユーザーに OneDrive が入っていれば外す (`winget uninstall --id Microsoft.OneDrive`。管理者の権限は要らない)。アカウントをリンクしている・フォルダーをバックアップしている・リンクを読めない・PC 全体に入っている (外すとほかのユーザーにも効く) ときは外さずに知らせる ([OneDrive を外す](#onedrive-を外す)) | `windowsOneDriveRemoval` | 有る (Windows だけ) |
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
+| 99 | `power` | `Set-Power.ps1`: 電源 (今の電源プランの、電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、ホストの値の `[power]` に揃える (`powercfg /change` と HKCU。管理者の権限は要らない。グループ ポリシーで決まったスクリーンセーバーは書かずに知らせる。[電源とスクリーンセーバー](#電源とスクリーンセーバー)) | `windowsPower` | 有る (Windows だけ) |
 | 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
+| 99 | `utf8-locale` | `Set-Utf8Locale.ps1`: 既定の文字コード (HKLM の ACP・OEMCP・MACCP) を UTF-8 (65001) にする (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る)。効くのは再起動の後で、「再起動で効く」の ⚠ を出す (runner は再起動しない)。書く前の値を残す ([UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)) | `windowsUtf8Locale` | 有る (Windows だけ) |
 
 - ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、WSL の wrapper と同じ判断で `-IfMissing` か
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す (WSL の wrapper と同じ約束)
-- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`) と字体
-  (`nerd-font`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`)・字体
+  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)
 - 待つ上限も WSL と同じ (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
@@ -3464,9 +3483,9 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1` と、winget の portable の
-  道具の共通の枠 `win/winget/WingetPortable.ps1` など 13 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
-  ps1 の数 (bootstrap と合わせて 14 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
+  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1`・`Remove-OneDrive.ps1` と、winget の portable の
+  道具の共通の枠 `win/winget/WingetPortable.ps1` など 14 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
+  ps1 の数 (bootstrap と合わせて 15 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
 - `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 が読む。変えるときは
@@ -4412,6 +4431,141 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
    書く順も表の順。runner の `runner/src/steps/international.rs` の `TABLE` にも同じ順で足す (試験が WSL の script の表と突き合わせる)
 2. `managed.json` に同じ名前で値を書き、`--check` で検証して `--dry-run` で判定を見る
 3. commit して `~/dotfiles/setup --update`
+
+## 電源とスクリーンセーバー
+
+`power/Set-Power.ps1` は、電源とスクリーンセーバーを渡した値に揃える。runner の手順 `power` (道具の switch `windowsPower`。all で on) が、ホストの値の
+`[power]` を渡して流す ([ホストの値](#ホストの値))。
+
+| 値 (`[power]`) | 既定 (書かなければ) | 書く先 |
+| --- | --- | --- |
+| `monitorOffMinutes` | 300 (5 時間) | 今の電源プランの「電源につないだとき、画面を消す」(`powercfg /change monitor-timeout-ac`) |
+| `sleepMinutes` | 300 (5 時間) | 「電源につないだとき、スリープ」(`powercfg /change standby-timeout-ac`) |
+| `hibernateMinutes` | 0 (しない) | 「電源につないだとき、休止状態」(`powercfg /change hibernate-timeout-ac`) |
+| `screenSaver` | `false` (なしにする) | `HKCU\Control Panel\Desktop` の `SCRNSAVE.EXE` を消し、`ScreenSaveActive` を `0` にする (Windows の設定で「(なし)」を選んだときと同じ)。`true` なら触らない |
+
+- 分は 0〜10080 の整数 (0 はしない)。今の値は `powercfg /q SCHEME_CURRENT <サブグループ> <設定>` で読み、値が出なければ `/qh` (隠れた設定も出す。
+  休止状態までの時間は PC によって隠れている) で読み直す (出力の言葉は表示言語で変わるので、最後の 2 つの 16 進 (AC・DC の順) だけを読む)。
+  バッテリーのとき (DC) の値と、ほかの電源プランには触らない
+- どちらでも読めない値は揃えにいかず (書いても読み直せないので、流すたびに落ちる)、※ の行で確かめ方と手で打つ `powercfg /change` を知らせる
+- 管理者の権限は要らない (今の電源プランの値と HKCU)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わず、揃えた後に読み直して知らせる
+- スクリーンセーバーのグループ ポリシー (`HKCU\Software\Policies\Microsoft\Windows\Control Panel\Desktop`) が `ScreenSaveActive` を `0` にしていれば
+  (止めている)、ユーザーの値によらず揃っている扱いにする。`SCRNSAVE.EXE` を決めているか `ScreenSaveActive` を `1` にしていれば、書かずに ※ の行で知らせる
+- 戻すときは、`[power]` の値を変えて `dotfiles apply --steps power` を流すか、Windows の「設定」→「システム」→「電源」で変える (`windowsPower = false` に
+  すると、runner は見なくなるだけで、書いた値は戻さない)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps power` | ホストの値の `[power]` に揃える |
+| `Set-Power -Check` (PowerShell) | 新しい PC の手順の値 (既定) との差を出すだけ (揃っていれば終了コード 0、差があれば 1、読めなければ 2)。ホストの値を変えたなら、同じ値を `-MonitorOffMinutes`・`-SleepMinutes`・`-HibernateMinutes`・`-ScreenSaver off\|keep` で渡す |
+| `Set-Power` (PowerShell) | 渡した値 (既定は新しい PC の手順の値) に揃える |
+
+- 試験は `power/Set-Power.Tests.ps1` (powercfg の出力の読み方 (英語・日本語)・差・終了コード・状態の表と、powercfg とレジストリを偽物にした流れ):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/power/Set-Power.Tests.ps1
+  ```
+
+## Microsoft IME を外す
+
+`google-japanese-input/Set-GoogleImeOnly.ps1` は、このユーザーの言語の一覧の日本語 (`ja`) の入力方式 (`InputMethodTips`) を、Google 日本語入力の 1 つだけにする
+(Microsoft IME と、ほかの入力方式を外す)。runner の手順 `google-ime-only` (道具の switch `windowsGoogleImeOnly`。all で on) が、Google 日本語入力を入れる
+`google-ime-install` (95)・設定を置く `google-ime` (98) の後 (99) に流す。
+
+- Google 日本語入力の入力方式は `0411:{D5A86FD5-5308-47EA-AD16-9C4EB160EC3C}{773EB24E-CA1D-4B1B-B420-FA985BB0B80D}` (Mozc の `src/win32/base/tsf_profile.cc` の
+  TSF の text service と profile の GUID)。入っているかは、その profile の登録 (`HKLM\SOFTWARE\Microsoft\CTF\TIP\{D5A86FD5-…}\LanguageProfile\0x00000411\{773EB24E-…}`)
+  で見る。入っていなければ外さない (日本語を打てなくなるため。※ の行で `google-ime-install` を案内する)
+- 書くのは `Set-WinUserLanguageList` で、読んだ一覧を日本語の入力方式だけ変えて書き戻す (ほかの言語・並び・日本語のほかの値は変えない)。言語の一覧の
+  cmdlet は Windows PowerShell 5.1 の module なので、System32 の Windows PowerShell に打たせる。このユーザーの設定なので、管理者の権限は要らない
+- 言語の一覧に日本語が無ければ何もしない (日本語を足しはしない)。開いているアプリには、開き直すまで前の入力方式が残ることがある
+- Microsoft IME を戻すときは、Windows の「設定」→「時刻と言語」→「言語と地域」→ 日本語の「…」→「言語のオプション」→「キーボードの追加」で
+  Microsoft IME を足す (先に `windowsGoogleImeOnly = false` にしないと、次の apply でまた外す)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps google-ime-only` | 日本語の入力方式を Google 日本語入力だけにする |
+| `Set-GoogleImeOnly -Check` (PowerShell) | 今の入力方式を出すだけ (揃っていれば終了コード 0、差があれば 1、読めなければ 2) |
+| `Set-GoogleImeOnly` (PowerShell) | Google 日本語入力だけにする |
+
+- 試験は `google-japanese-input/Set-GoogleImeOnly.Tests.ps1` (一覧の読み方・状態・書く本文 (PowerShell として読めるか) と、Windows PowerShell を偽物にした流れ):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/google-japanese-input/Set-GoogleImeOnly.Tests.ps1
+  ```
+
+## UTF-8 の既定の文字コード
+
+`utf8-locale/Set-Utf8Locale.ps1` は、Windows の既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 (65001) にする。Windows の「地域」→
+「管理」→「システム ロケールの変更」の「ベータ: ワールドワイド言語サポートで Unicode UTF-8 を使用」と同じ値
+(`HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage` の `ACP`・`OEMCP`・`MACCP`)。runner の手順 `utf8-locale` (道具の switch `windowsUtf8Locale`。
+all で on) が流す。
+
+- HKLM を書くので、System32 の Windows PowerShell を UAC で昇格させ、その中で 3 つの値を書く (UAC の確認が 1 回出る。普段のアカウントが管理者でない
+  PC では、管理者の資格情報を入れる。書くのは PC 全体の値なので、どのアカウントで昇格してもよい)。SSH の会話では UAC を出せないので、デスクトップの
+  端末で流す
+- **効くのは Windows を再起動した後。** script も runner も再起動しない。書いた後と、値は 65001 でも今動いている既定の文字コード (`GetACP`) が違うとき
+  (再起動を待っている) は「再起動で効く」と出し、runner は ⚠ の行を足す
+- 書く前の値を `%LOCALAPPDATA%\dotfiles\state\utf8-locale.previous.json` に残す (初めて書くときだけ。日本語の Windows の既定は ACP `932`・OEMCP `932`・
+  MACCP `10001`)
+- UTF-8 にすると、古いアプリ (Shift_JIS を前提にしたもの) の文字が化けることがある
+
+### UTF-8 の既定の文字コードを戻す
+
+1. ホストの値の `[tools]` に `windowsUtf8Locale = false` を書く (書かないと、次の apply でまた UTF-8 にする)
+2. 次のどちらかで戻し、Windows を再起動する
+   - Windows の「設定」→「時刻と言語」→「言語と地域」→「管理用の言語の設定」→「システム ロケールの変更」で、「ベータ: ワールドワイド言語サポートで
+     Unicode UTF-8 を使用」を外す
+   - 管理者の PowerShell で、残した値 (`utf8-locale.previous.json`。日本語の Windows なら下の値) を書く:
+
+     ```powershell
+     $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage'
+     Set-ItemProperty -LiteralPath $k -Name ACP -Value '932'
+     Set-ItemProperty -LiteralPath $k -Name OEMCP -Value '932'
+     Set-ItemProperty -LiteralPath $k -Name MACCP -Value '10001'
+     ```
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps utf8-locale` | UTF-8 にする (UAC の確認が 1 回出る。効くのは再起動の後) |
+| `Set-Utf8Locale -Check` (PowerShell) | 今の値を出すだけ (揃っている・再起動を待っていれば終了コード 0、差があれば 1、読めなければ 2) |
+| `Set-Utf8Locale` (PowerShell) | UTF-8 にする |
+
+- 試験は `utf8-locale/Set-Utf8Locale.Tests.ps1` (状態・書く前の値・昇格した側の本文と、レジストリと昇格を偽物にした流れ (昇格は 1 回・UAC で断ったとき)):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/utf8-locale/Set-Utf8Locale.Tests.ps1
+  ```
+
+## OneDrive を外す
+
+`onedrive/Remove-OneDrive.ps1` は、OneDrive が入っていれば外す (`winget uninstall --id Microsoft.OneDrive`)。runner の手順 `onedrive-removal` (道具の switch
+`windowsOneDriveRemoval`。all で on) が流す。
+
+- 入っているかは `OneDrive.exe` の置き場所 (このユーザーの `%LOCALAPPDATA%\Microsoft\OneDrive\`・PC 全体の `Program Files\Microsoft OneDrive\`) で見る
+- **リンクしていれば外さない。** アカウントをリンクしている (`HKCU\Software\Microsoft\OneDrive\Accounts` の下の `UserFolder`) か、フォルダーのバックアップ
+  (デスクトップ・ドキュメント・画像を OneDrive の下へ移す。`HKCU` の `User Shell Folders` の `Desktop`・`Personal`・`My Pictures`) を使っていれば、外さずに
+  ※ の行で手を出す。リンクの解除とバックアップを止めるのは OneDrive の画面の手作業 (タスクトレイの OneDrive → 設定 →「同期とバックアップ」→「バックアップを管理」で
+  止め、「アカウント」→「この PC からリンクを解除」)。リンクを読めないとき (アクセスを断られたなど) も外さない
+- バックアップしているかは、3 つの置き場所が OneDrive のフォルダーの下にあるかで見る。OneDrive のフォルダーは、アカウントの `UserFolder`・`HKCU\Environment` の
+  `OneDrive`・`OneDriveConsumer`・`OneDriveCommercial` と、OneDrive が既定で作る `%USERPROFILE%\OneDrive`・`%USERPROFILE%\OneDrive - <組織>` (職場・学校の
+  アカウント)。リンクを解除した後も移したフォルダーはそこに残るので、外さない側に倒す (置き場所を元に戻すのは、フォルダーのプロパティの「場所」タブの手作業)
+- **外すのは、このユーザーに入っている OneDrive だけ** (管理者の権限は要らず、UAC の確認は出ない)。このログオンで動いている OneDrive を止めてから winget で外す
+  (ほかのユーザーのセッションの OneDrive には触らない)。`%USERPROFILE%\OneDrive` の中のファイルは消さない
+- PC 全体に入っていれば (`Program Files`)、外すとほかのユーザーにも効くので外さない。※ の行で、ほかのユーザーが使っていなければ Windows の「設定」→「アプリ」→
+  「インストールされているアプリ」から外す (UAC の確認が出る) よう出す。残すなら、ホストの値の `[tools]` に `windowsOneDriveRemoval = false` を書く
+- Windows の大きな更新で OneDrive が入り直ることがある。次の apply でまた外す (リンクしていなければ)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps onedrive-removal` | リンクしていなければ外す |
+| `Remove-OneDrive -Check` (PowerShell) | 入っているか・リンクしているかを出すだけ (入っていなければ終了コード 0、入っていれば 1、リンクを読めなければ 2) |
+| `Remove-OneDrive` (PowerShell) | リンクしていなければ外す |
+
+- 試験は `onedrive/Remove-OneDrive.Tests.ps1` (置き場所 (このユーザー・PC 全体)・バックアップの見分け・状態と、winget と状態を偽物にした流れ):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/onedrive/Remove-OneDrive.Tests.ps1
+  ```
 
 ## type-clipboard
 

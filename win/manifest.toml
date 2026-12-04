@@ -189,3 +189,23 @@ hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと
 src = "nerd-font/Install-NerdFont.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-NerdFont.ps1"
 hint = "PowerShell で Install-NerdFont -Check を打つと、MesloLGM Nerd Font が入っているかが分かる (runner の dotfiles apply がどのホストでも、入っていないときだけ固定した版の Nerd Fonts の Meslo.zip を SHA-256 で確かめてから、このユーザーに入れる。UAC の確認は出ない)"
+
+[[files]]
+src = "power/Set-Power.ps1"
+dst = "%USERPROFILE%/.config/powershell/Set-Power.ps1"
+hint = "PowerShell で Set-Power -Check を打つと、電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーの、新しい PC の手順の値との差が分かる (runner の dotfiles apply が揃えるのはホストの値の [tools] windowsPower が on のマシンだけで、値はホストの値の [power]。管理者の権限は要らない)"
+
+[[files]]
+src = "google-japanese-input/Set-GoogleImeOnly.ps1"
+dst = "%USERPROFILE%/.config/powershell/Set-GoogleImeOnly.ps1"
+hint = "PowerShell で Set-GoogleImeOnly -Check を打つと、日本語の入力方式が Google 日本語入力だけかが分かる (runner の dotfiles apply が Microsoft IME を外すのはホストの値の [tools] windowsGoogleImeOnly が on のマシンだけで、Google 日本語入力が入っていなければ外さない)"
+
+[[files]]
+src = "utf8-locale/Set-Utf8Locale.ps1"
+dst = "%USERPROFILE%/.config/powershell/Set-Utf8Locale.ps1"
+hint = "PowerShell で Set-Utf8Locale -Check を打つと、既定の文字コード (ACP・OEMCP・MACCP) が UTF-8 かが分かる (runner の dotfiles apply が UTF-8 にするのはホストの値の [tools] windowsUtf8Locale が on のマシンだけ。UAC の確認が 1 回出て、効くのは再起動の後。戻し方は win/README.md)"
+
+[[files]]
+src = "onedrive/Remove-OneDrive.ps1"
+dst = "%USERPROFILE%/.config/powershell/Remove-OneDrive.ps1"
+hint = "PowerShell で Remove-OneDrive -Check を打つと、OneDrive が入っているか・リンクしているかが分かる (runner の dotfiles apply が外すのはホストの値の [tools] windowsOneDriveRemoval が on のマシンだけで、リンクしていれば外さない)"

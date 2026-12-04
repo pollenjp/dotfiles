@@ -755,6 +755,8 @@ pub struct HostValues {
     /// T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code] clearClaudeEntrypoint`。書かなければ false)。クレジットを使う間
     /// だけの手当て (dotfiles-private の docs/adr/091_t3_code_opt_in_*)。Linux の `dotfiles.t3Code.clearClaudeEntrypoint` と同じ
     pub t3_clear_claude_entrypoint: bool,
+    /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ新しい PC の手順の値)。使うのは道具の switch `windowsPower` の手順 power だけ
+    pub power: PowerValues,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,
     /// claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。アカウントの名前 → 宣言。値 (token) は持たない)
@@ -781,6 +783,7 @@ impl HostValues {
             sshd_allow_users: None,
             sshd_allow_from: None,
             t3_clear_claude_entrypoint: false,
+            power: PowerValues::default(),
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
             source: Source::Missing(paths),
@@ -1202,6 +1205,82 @@ fn parse_t3_code(v: &toml::Value) -> Result<bool, String> {
     }
 }
 
+/// 電源とスクリーンセーバーの値 (`[power]`)。どれも電源につないだとき (AC) の値で、分 (0 は「しない」)。バッテリーのときの値には触らない
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerValues {
+    /// 画面を消すまでの分 (`monitorOffMinutes`)
+    pub monitor_off_minutes: u32,
+    /// スリープするまでの分 (`sleepMinutes`)
+    pub sleep_minutes: u32,
+    /// 休止状態にするまでの分 (`hibernateMinutes`)
+    pub hibernate_minutes: u32,
+    /// スクリーンセーバーを使うか (`screenSaver`)。false はなしにする、true は dotfiles が触らない (Windows の設定で選ぶ)
+    pub screen_saver: bool,
+}
+
+impl Default for PowerValues {
+    /// 書かなければ、新しい PC の手順の値 (画面を消すのもスリープも 5 時間後・休止状態にしない・スクリーンセーバーなし)
+    fn default() -> Self {
+        PowerValues {
+            monitor_off_minutes: 300,
+            sleep_minutes: 300,
+            hibernate_minutes: 0,
+            screen_saver: false,
+        }
+    }
+}
+
+/// `[power]` の分の上限 (7 日)。powercfg は秒で持つので、桁あふれしない大きさに抑える
+pub const POWER_MAX_MINUTES: u32 = 10080;
+
+/// `[power]` を読む。書けるのは monitorOffMinutes・sleepMinutes・hibernateMinutes (0〜10080 の整数) と screenSaver (true か false) だけ。
+/// 書かないキーは既定 (`PowerValues::default`)
+fn parse_power(v: &toml::Value) -> Result<PowerValues, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("power は [power] の表で書いてください".to_string());
+    };
+    const KEYS: [&str; 4] = [
+        "monitorOffMinutes",
+        "sleepMinutes",
+        "hibernateMinutes",
+        "screenSaver",
+    ];
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !KEYS.contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[power] に知らないキーがあります: {} (書けるのは {})",
+            unknown.join(", "),
+            KEYS.join("・")
+        ));
+    }
+    let mut p = PowerValues::default();
+    let minutes = |key: &str, default: u32| -> Result<u32, String> {
+        match t.get(key) {
+            None => Ok(default),
+            Some(toml::Value::Integer(n)) if (0..=i64::from(POWER_MAX_MINUTES)).contains(n) => {
+                Ok(u32::try_from(*n).expect("範囲を確かめた"))
+            }
+            Some(_) => Err(format!(
+                "[power] の {key} は 0〜{POWER_MAX_MINUTES} の整数 (分。0 はしない) で書いてください"
+            )),
+        }
+    };
+    p.monitor_off_minutes = minutes("monitorOffMinutes", p.monitor_off_minutes)?;
+    p.sleep_minutes = minutes("sleepMinutes", p.sleep_minutes)?;
+    p.hibernate_minutes = minutes("hibernateMinutes", p.hibernate_minutes)?;
+    if let Some(v) = t.get("screenSaver") {
+        p.screen_saver = v.as_bool().ok_or_else(|| {
+            "[power] の screenSaver は true か false で書いてください (false はなしにする)"
+                .to_string()
+        })?;
+    }
+    Ok(p)
+}
+
 /// ホストの値の既定の置き場所: dotfiles-private の clone の `win/hosts/<user>@<pc>.toml`。dotfiles-private は dotfiles の clone の隣、
 /// 無ければ bootstrap の置き場 (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles-private`) で探す (`context::clone_dir`)。
 pub fn default_path(repo: &Path, user_profile: Option<&Path>, user: &str, pc: &str) -> PathBuf {
@@ -1369,14 +1448,15 @@ pub fn parse_with_version(
         .map(String::as_str)
         .filter(|k| {
             ![
-                "group", "tools", "runner", "opReason", "sshd", "t3Code", "notion", "claude",
+                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "notion",
+                "claude",
             ]
             .contains(k)
         })
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1478,6 +1558,10 @@ pub fn parse_with_version(
         None => false,
         Some(v) => parse_t3_code(v).map_err(fail)?,
     };
+    let power = match t.get("power") {
+        None => PowerValues::default(),
+        Some(v) => parse_power(v).map_err(fail)?,
+    };
     let top_notion = match t.get("notion") {
         None => None,
         Some(v) => Some(parse_notion(v, "notion").map_err(fail)?),
@@ -1503,6 +1587,7 @@ pub fn parse_with_version(
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
         t3_clear_claude_entrypoint,
+        power,
         notion,
         claude_tokens,
         source: Source::File(path.to_path_buf()),
@@ -1556,7 +1641,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 31] = [
+    const RUNNER_TOOLS: [&str; 35] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1586,6 +1671,10 @@ mod tests {
         "windowsSlack",
         "windowsScreenToGif",
         "windowsVoicemeeter",
+        "windowsPower",
+        "windowsGoogleImeOnly",
+        "windowsUtf8Locale",
+        "windowsOneDriveRemoval",
         "pjpPrivateRepos",
         "windowsGh",
     ];
@@ -1643,6 +1732,61 @@ mod tests {
         );
         let e = host("t3Code = true\n").unwrap_err();
         assert!(e.contains("[t3Code] の表"), "{e}");
+    }
+
+    #[test]
+    fn power_values_default_to_the_new_pc_values_and_are_checked() {
+        let want = PowerValues {
+            monitor_off_minutes: 300,
+            sleep_minutes: 300,
+            hibernate_minutes: 0,
+            screen_saver: false,
+        };
+        assert_eq!(host("").unwrap().power, want);
+        assert_eq!(host("[power]\n").unwrap().power, want);
+        assert_eq!(
+            HostValues::missing(Path::new("h.toml"), groups()).power,
+            want
+        );
+        let h = host(
+            "[power]\nmonitorOffMinutes = 10\nsleepMinutes = 0\nhibernateMinutes = 10080\nscreenSaver = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            h.power,
+            PowerValues {
+                monitor_off_minutes: 10,
+                sleep_minutes: 0,
+                hibernate_minutes: 10080,
+                screen_saver: true,
+            }
+        );
+        // 書かないキーは既定のまま
+        assert_eq!(
+            host("[power]\nsleepMinutes = 60\n").unwrap().power,
+            PowerValues {
+                sleep_minutes: 60,
+                ..want
+            }
+        );
+        for bad in [
+            "monitorOffMinutes = -1",
+            "monitorOffMinutes = 10081",
+            "sleepMinutes = \"300\"",
+            "hibernateMinutes = 1.5",
+        ] {
+            let e = host(&format!("[power]\n{bad}\n")).unwrap_err();
+            assert!(e.contains("0〜10080 の整数"), "{bad}: {e}");
+        }
+        let e = host("[power]\nscreenSaver = \"none\"\n").unwrap_err();
+        assert!(e.contains("screenSaver は true か false"), "{e}");
+        let e = host("[power]\nmonitorOff = 1\n").unwrap_err();
+        assert!(
+            e.contains("[power] に知らないキーがあります: monitorOff"),
+            "{e}"
+        );
+        let e = host("power = 1\n").unwrap_err();
+        assert!(e.contains("[power] の表"), "{e}");
     }
 
     #[test]
@@ -2401,7 +2545,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",
