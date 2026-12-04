@@ -29,6 +29,9 @@
 # - Store 版の Windows Terminal の settings.json
 #   (<windowsHome>/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json)。
 #   Preview と zip 版は見ない
+# - この script がいる checkout の win/windows-terminal/initial.json (無ければ空)。Windows Terminal が settings.json を初めて作るときに
+#   書く値のうち、dotfiles が持つキーのもの (defaultProfile の Windows PowerShell など)。managed.json と同じ形で、managed.json に
+#   無いキーは書けない。人が選んだ値ではないので、記録が無くても衝突にせず managed.json の値で書き換える (下の表)
 # - ~/.local/state/dotfiles/windows-terminal.applied.json (前回書いた値)。
 #   {"version":1,"keys":{"<キーのパスの JSON>":<値>}} の形。キーの名前には . を含むもの
 #   (compatibility.allowHeadless など) があるので、パスは ["profiles","defaults","bellSound"] のような
@@ -41,6 +44,9 @@
 #   settings.json の値が managed.json と同じ      何もしない (記録が無ければ記録だけする)
 #   settings.json の値が前回書いた値と同じ        managed.json が更新された。書く
 #   settings.json に値が無く、記録も無い          書き足す
+#   settings.json の値が initial.json の値で、記録が無い
+#                                                 Windows Terminal の初期値。書き換える (新しい PC で、pwsh を入れる前に
+#                                                 Windows Terminal を起こすと、defaultProfile は Windows PowerShell になる)
 #   それ以外                                      衝突。両方の値を出して触らない (--force なら書く)
 #
 # 記録があるのに settings.json に値が無いのは、Windows 側で消した (設定画面で既定に戻した、など) ので
@@ -113,6 +119,8 @@ script_dir=$(
 repo_dir=$(dirname "$(dirname "${script_dir}")")
 managed_rel="win/windows-terminal/managed.json"
 managed_file="${repo_dir}/${managed_rel}"
+initial_rel="win/windows-terminal/initial.json"
+initial_file="${repo_dir}/${initial_rel}"
 state_dir="${HOME}/.local/state/dotfiles"
 state_file="${state_dir}/windows-files.json"
 record_file="${state_dir}/windows-terminal.applied.json"
@@ -207,6 +215,35 @@ validate_managed() {
   fi
 }
 
+# initial.json を確かめて、1 行の JSON にして出す (無ければ {})。誤りがあれば理由を出して 1 を返す
+load_initial() {
+  local err extra
+  if [[ ! -e ${initial_file} ]]; then
+    echo '{}'
+    return 0
+  fi
+  if ! err=$(jq -e 'type == "object"' "${initial_file}" 2>&1 >/dev/null); then
+    {
+      echo "!! ${initial_rel} が JSON の object ではありません。"
+      if [[ -n ${err} ]]; then
+        printf '%s\n' "${err}" | sed 's/^/   /'
+      fi
+    } >&2
+    return 1
+  fi
+  # 初期値は、dotfiles が持つキー (managed.json のキー) にだけ書ける
+  extra=$(jq -r -n --slurpfile i "${initial_file}" --slurpfile m "${managed_file}" "${jq_lib}"'
+    [$m[0] | leaf_paths] as $keys | $i[0] | leaf_paths | select(. as $p | $keys | index([$p]) | not) | show_path')
+  if [[ -n ${extra} ]]; then
+    {
+      echo "!! ${initial_rel} に、managed.json に無いキーがあります (初期値は dotfiles が持つキーにだけ書ける):"
+      printf '%s\n' "${extra}" | sed 's/^/   /'
+    } >&2
+    return 1
+  fi
+  jq -c . "${initial_file}"
+}
+
 if ! command -v jq &>/dev/null; then
   echo "jq が見つかりません。先に home-manager switch を実行してください。" >&2
   exit 1
@@ -218,6 +255,12 @@ if ((check)); then
   if ! jq --indent 4 . "${managed_file}" | cmp -s - "${managed_file}"; then
     echo "!! ${managed_rel} の形が jq --indent 4 の出力と違います (--import が書き直したときの差分を、値の変更だけにするため)。" >&2
     echo "   整えるには: jq --indent 4 . ${managed_rel} >${managed_rel}.tmp && mv ${managed_rel}.tmp ${managed_rel}" >&2
+    exit 1
+  fi
+  load_initial >/dev/null || exit 1
+  if [[ -e ${initial_file} ]] && ! jq --indent 4 . "${initial_file}" | cmp -s - "${initial_file}"; then
+    echo "!! ${initial_rel} の形が jq --indent 4 の出力と違います (managed.json と同じ形にそろえる)。" >&2
+    echo "   整えるには: jq --indent 4 . ${initial_rel} >${initial_rel}.tmp && mv ${initial_rel}.tmp ${initial_rel}" >&2
     exit 1
   fi
   n=$(jq "${jq_lib}"'[leaf_paths] | length' "${managed_file}")
@@ -247,6 +290,7 @@ if [[ -z ${windows_home} || ! -d ${windows_home} ]]; then
 fi
 
 validate_managed || exit 1
+initial=$(load_initial) || exit 1
 
 settings_file="${windows_home}/${settings_rel}"
 if [[ ! -f ${settings_file} ]]; then
@@ -295,15 +339,17 @@ if ((do_import)); then
   fi
 fi
 
-# 計画: 持つキーごとに 1 行の JSON。action は same / update / add / conflict / blocked
+# 計画: 持つキーごとに 1 行の JSON。action は same / update / add / initial / conflict / blocked
 plan=$(jq -c -n \
   --slurpfile managed "${managed_file}" \
   --slurpfile settings "${settings_file}" \
   --argjson records "${records}" \
+  --argjson initial "${initial}" \
   "${jq_lib}"'
   $managed[0] as $m | $settings[0] as $s
   | ($m | leaf_paths) as $p
   | ($s | lookup($p)) as $cur
+  | ($initial | lookup($p)) as $ini
   | ($p | tojson) as $k
   | {
       path: $p,
@@ -313,6 +359,8 @@ plan=$(jq -c -n \
       cur: $cur[1],
       has_rec: ($records.keys | has($k)),
       rec: $records.keys[$k],
+      has_initial: $ini[0],
+      initial: $ini[1],
       blocked: ($s | blocked($p) | if . == null then null else show_path end)
     }
   | .action = (
@@ -320,6 +368,7 @@ plan=$(jq -c -n \
       elif .has_cur and .cur == .want then "same"
       elif .has_cur and .has_rec and .cur == .rec then "update"
       elif (.has_cur | not) and (.has_rec | not) then "add"
+      elif .has_cur and (.has_rec | not) and .has_initial and .cur == .initial then "initial"
       else "conflict" end)')
 
 # 記録の書き換え ($1 = 計画の 1 行)。書いた値 (か、もう同じだった値) を残す
@@ -370,7 +419,7 @@ while IFS= read -r entry; do
         remember "${entry}"
       fi
       ;;
-    add | update | force)
+    add | update | initial | force)
       if ((do_import)); then
         pending+=("${name}")
         continue
@@ -378,6 +427,7 @@ while IFS= read -r entry; do
       case ${action} in
         add) label="書き足す" ;;
         update) label="書き換える (managed.json が更新された)" ;;
+        initial) label="書き換える (Windows Terminal の初期値)" ;;
         force) label="書き換える (--force)" ;;
       esac
       writes+=("${entry}")
