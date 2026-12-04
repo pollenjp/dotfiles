@@ -2880,7 +2880,7 @@ home.sessionVariables.OPREASON_RUNNER = "launcher";   # exe を試さず launche
 ### 反映
 
 `~/dotfiles/setup --self-update --update` で入る（WSL の `op` は switch、Windows の zip は `bootstrap-windows-op-reason.sh`）。
-版を上げたときは、Windows の側を先に上げる版がある（0.3.0 がそれ。0.5.0〜0.9.0 はどちらが先でもよい。[後述](#op-reason-の新しい版を出したとき)）。
+版を上げたときは、Windows の側を先に上げる版がある（0.3.0 がそれ。0.5.0〜0.9.1 はどちらが先でもよい。[後述](#op-reason-の新しい版を出したとき)）。
 Claude の hook の登録も同じコマンドが行う（Claude Code を起こし直すと効く）。fish の補完は新しく起こした fish から効く。前の wrapper
 （pjp-op）の記録 `~/.local/state/pjp-op/` は読まなくなる（要らなければ消してよい）。
 
@@ -2888,7 +2888,7 @@ Claude の hook の登録も同じコマンドが行う（Claude Code を起こ�
 
 ```sh
 command -v op op-reason-log op-reason-ssh  # ~/.nix-profile/bin/op・op-reason-log・op-reason-ssh
-op-reason --version                        # op-reason 0.9.0 (Windows を起こさない)
+op-reason --version                        # op-reason 0.9.1 (Windows を起こさない)
 op                                         # wrapper の使い方 (Windows を起こさない)
 fish -c 'complete -C "op "'                # fish の op の補完の候補。op を呼ばず、断りの文も出ない
 op --reason "動くかを確かめる" vault list  # 窓と承認の画面が出る。許可すると vault の一覧が出る
@@ -2916,8 +2916,9 @@ op.exe whoami                              # WSL の直の op.exe は account is
 ### op-reason の新しい版を出したとき
 
 dotfiles が入れる版は自動では上がらない。op-reason の repo で新しい版の Release を出したら、WSL と Windows の両方を **同じ PR で**
-上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.9.0
-まで同じ取り決め（版 1）。0.4.0 で足した `op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.9.0 まで同じ版 1）。自作のアプリの
+上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.9.1
+まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した `op-reason-ssh` が中継へ渡す
+`OPREASON_SSH_CALL` も、0.4.0 から 0.9.1 まで同じ版 1）。自作のアプリの
 Release なので、依存の公開からの猶予（7 日）は置かず、中身を SHA-256 で固定する（type-clipboard と同じ。依存の更新の skill
 `pjp-dotfiles-deps` も見ない）。
 
@@ -2936,7 +2937,10 @@ Release なので、依存の公開からの猶予（7 日）は置かず、中�
    Windows の窓（見た目と、中継の許可の後の案内）と、中継の記録だけ。0.8.1 も同じで、変わったのは Windows の Claude Code の
    PowerShell の道具からの呼び出しで出る中継の窓（箱に ssh のコマンドを出す）だけ。0.9.0 も同じで、変わったのは Windows の中継の窓
    （呼び出しのプロセスを木で出し、Claude Code の PowerShell の道具からの呼び出しでは ssh を 1 つずつ聞く）と、中継の記録（答えの
-   `allow-ssh` と欄の `by`）と、`--skill` の案内の文だけ）:
+   `allow-ssh` と欄の `by`）と、`--skill` の案内の文だけ。0.9.1 も同じで、WSL の `op` が呼び出しの payload に欄 `stdin`（`inherit` か
+`null`）を書き、Windows の `op-reason.exe --run` と `launcher.ps1` がそれに従って `op.exe` に `NUL` を渡す。欄の無い payload（0.9.0 までの
+WSL）は `inherit` と読み、0.9.0 までの Windows の部品は欄を読み飛ばすので、片方だけ上がっても断られず、前の動きのまま。直したこと
+（WSL からの `op item edit`・`op item create` が承認の後に `invalid JSON provided` で落ちる）は、両方が 0.9.1 になって効く）:
 
    ```sh
    ~/dotfiles/setup --self-update --steps bootstrap-windows-files,bootstrap-windows-op-reason   # Windows の op-reason を上げる
