@@ -11,7 +11,8 @@
 #     従う先の道具の値)。options.nix の既定の式と表がずれたら、ここで落ちる
 #   - all を選んだホストは、5 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
 #     来た値で assertion が起きず、その system に無い package も入らない)
-#   - minimum で on の道具は minimum に入る道具 (osCaBundle・cleanup) だけ
+#   - minimum に入る道具は osCaBundle・cleanup・windowsChrome。minimum で on の道具は、その中でそのマシンで効く道具だけ (WSL でない Linux は
+#     osCaBundle・cleanup、WSL で win/ を配るマシンは windowsChrome も)
 #   - 表の option が全部ホストの options.dotfiles にあり、bool の option
 #   - グループを書かないホストと group = "minimum" のホストで、表の全 option の値が同じ
 #   - group.json は version 2・group・表の key を全部持つ tools だけで、改行で終わる (段の tiers は無い)
@@ -24,7 +25,7 @@
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
-#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (21)
+#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (23)
 #   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (pjpPrivateRepos・windowsGh) を持つ。どちらも minimum で false、
 #     all で true。group.json の tools には入らない (上の「表の key を全部持つ tools だけ」。Linux の世代を変えない)
 #   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
@@ -170,14 +171,19 @@ let
       ok = allStops == [ ];
     }
     {
-      name = "minimum で on の道具は minimum に入る道具 (osCaBundle・cleanup) だけ";
+      name = "minimum に入る道具は osCaBundle・cleanup・windowsChrome で、minimum で on の道具はそのうちそのマシンで効く道具だけ";
       ok =
-        onIn minimum == minimumKeys
+        minimumKeys == [
+          "osCaBundle"
+          "cleanup"
+          "windowsChrome"
+        ]
         &&
-          minimumKeys == [
+          onIn minimum == [
             "osCaBundle"
             "cleanup"
-          ];
+          ]
+        && onIn (cfgOf (envs.wsl-win // { group = "minimum"; })) == minimumKeys;
     }
     {
       name =
@@ -216,7 +222,7 @@ let
         onIn (cfgOf {
           group = "minimum";
           claude.enable = true;
-        }) == minimumKeys ++ [ "claude" ];
+        }) == onIn minimum ++ [ "claude" ];
     }
     {
       name = "linger は herdrCore に従う (minimum に herdrCore を足すと on、all で herdrCore を外すと off、linger だけも書ける)";
@@ -317,7 +323,7 @@ let
         });
     }
     {
-      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (21)";
+      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (23)";
       ok =
         builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -325,7 +331,7 @@ let
         &&
           builtins.length (builtins.filter (t: t.runner) groups.tools)
           + builtins.length groups.runnerOnlyTools == builtins.length groups.runnerTools
-        && builtins.length groups.runnerTools == 21
+        && builtins.length groups.runnerTools == 23
         && builtins.all (r: builtins.elem r.key groups.runnerTools) groups.runnerOnlyTools
         && builtins.all (r: !(builtins.any (t: t.key == r.key) groups.tools)) groups.runnerOnlyTools;
     }

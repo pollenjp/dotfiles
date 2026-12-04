@@ -1556,7 +1556,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 21] = [
+    const RUNNER_TOOLS: [&str; 23] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1575,6 +1575,8 @@ mod tests {
         "windowsSshd",
         "windowsTypeClipboard",
         "windowsThorium",
+        "windowsChrome",
+        "windowsOnePassword",
         "gitIdentity",
         "pjpPrivateRepos",
         "windowsGh",
@@ -1587,9 +1589,10 @@ mod tests {
         assert_eq!(g.names(), vec!["all", "minimum"]);
         let tool =
             |group: &str, key: &str| host(&format!("group = \"{group}\"")).unwrap().tool(key);
-        // グループは道具の集合: runner が読む道具は minimum に入らず (使うホストが [tools] に書く)、all には全部入る
+        // グループは道具の集合: runner が読む道具は、どの PC にも初めからあってほしい Windows の Chrome (windowsChrome) のほかは minimum に
+        // 入らず (使うホストが [tools] に書く)、all には全部入る
         for key in RUNNER_TOOLS {
-            assert!(!tool("minimum", key), "{key}");
+            assert_eq!(tool("minimum", key), key == "windowsChrome", "{key}");
             assert!(tool("all", key), "{key}");
         }
     }

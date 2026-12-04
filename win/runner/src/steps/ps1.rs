@@ -17,7 +17,7 @@
 //! sshd は、受け持ちが runner のホストでは ps1 を流す前に鍵の写し (`sshd_keys`。WSL の wrapper が写しを置くのと同じ段) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex。`windows_only`) は WSL の wrapper を持たないので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・chrome・1password。`windows_only`) は WSL の wrapper を持たないので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -1107,6 +1107,93 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // Google Chrome (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsChrome で on/off (minimum でも on。どの PC にも
+    // 初めからあってほしいブラウザ)。版は固定しない (Chrome が自分で上げる。winget の Google.Chrome は最新版の MSI しか持たない)。chrome.exe が
+    // Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れたものも) ps1 は 0 を返し、入っていなければ 3 で、runner は -IfMissing で入れる。
+    // machine スコープの MSI なので、入れるときだけ UAC の確認が 1 回出る。-Check は 0 か 3 か 2 (1 は返さない)
+    Ps1Spec {
+        id: "chrome",
+        windows_only: true,
+        order: 97,
+        title: "Google Chrome を入っていなければ入れる (版は固定しない。Chrome が自分で上げる)",
+        gate: Gate::Tool("windowsChrome"),
+        script: "win/chrome/Install-Chrome.ps1",
+        command: "Install-Chrome",
+        subject: "Windows の Google Chrome",
+        package: "Google Chrome (winget の Google.Chrome)",
+        header: Header::Contains("Google Chrome (winget の Google.Chrome"),
+        check_secs: 120,
+        // MSI は約 130 MB。UAC の確認を押すまでの間も待つ
+        install_secs: 1800,
+        policy: Policy::Warn,
+        uac: true,
+        ok_text: "Windows の Google Chrome は入っています (版は Chrome が自分で上げる)。",
+        installed: &["Windows に Google Chrome を入れました (版は Chrome が自分で上げる)。"],
+        synced: &[],
+        manual_fix: &["上の出力を見て、PowerShell で Install-Chrome を打つ"],
+        sync_fix: &[
+            "入れるには PowerShell で Install-Chrome を打つか、dotfiles apply --steps chrome を流し直す (Windows のデスクトップに UAC の確認が出る。SSH の会話では出せないので、デスクトップの端末で流す)",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: None,
+        output_fixes: &[],
+        install_notice: Some(
+            "Windows に Google Chrome (winget の Google.Chrome) が入っていないので、そのときの最新版を入れます (Install-Chrome.ps1 -IfMissing。1800 秒まで待ちます)。",
+        ),
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // 1Password のデスクトップアプリ (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsOnePassword で on/off (minimum では
+    // off)。版は固定しない (1Password が自分で上げる)。MSIX (Get-AppxPackage) か 1Password.exe (旧来の exe・machine スコープの MSI) があれば
+    // ps1 は 0 を返し、入っていなければ 3 で、runner は -IfMissing で winget の MSIX を入れる (このユーザーに入るので UAC は出ない)。MSIX を
+    // 読めず exe も無いときは 2 (入っているか分からないので入れにいかない)。-Check は 0 か 3 か 2 (1 は返さない)
+    Ps1Spec {
+        id: "1password",
+        windows_only: true,
+        order: 97,
+        title: "1Password のデスクトップアプリを入っていなければ入れる (MSIX。版は固定しない。1Password が自分で上げる)",
+        gate: Gate::Tool("windowsOnePassword"),
+        script: "win/1password/Install-1Password.ps1",
+        command: "Install-1Password",
+        subject: "Windows の 1Password",
+        package: "1Password (winget の AgileBits.1Password の MSIX)",
+        header: Header::Contains("1Password (winget の AgileBits.1Password"),
+        check_secs: 120,
+        // msixbundle は約 200 MB
+        install_secs: 1200,
+        policy: Policy::Warn,
+        uac: false,
+        ok_text: "Windows の 1Password は入っています (版は 1Password が自分で上げる)。",
+        installed: &[
+            // サインインは手でする、の案内は ps1 の出力 (上に流れている) に入っている (重ねて出さない)
+            "Windows に 1Password (MSIX) を入れました (版は 1Password が自分で上げる)。",
+        ],
+        synced: &[],
+        manual_fix: &["上の出力を見て、PowerShell で Install-1Password を打つ"],
+        sync_fix: &[
+            "入れるには PowerShell で Install-1Password を打つか、dotfiles apply --steps 1password を流し直す",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: None,
+        output_fixes: &[],
+        install_notice: Some(
+            "Windows に 1Password (winget の AgileBits.1Password の MSIX) が入っていないので、そのときの最新版を入れます (Install-1Password.ps1 -IfMissing。1200 秒まで待ちます)。",
+        ),
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
 ];
 
 /// ps1 の締めの行から読んだ、直すこと。
@@ -1896,6 +1983,8 @@ mod tests {
     //! - codex は Windows にしか無い手順で、道具の switch (windowsCodex) で on/off。fzf と同じく入れる・揃える (codex と打てる形が無い形・
     //!   同梱の rg の置き場所が PATH に無い形も「→ Install-Codex で揃える」で揃える)。UAC は出さない。winget を打てない締めの行 (昇格した会話・
     //!   古い winget。「→ ※ の手順で直す」だけ) なら打たずに知らせ、その印ごとの直し方を出す
+    //! - chrome・1password は Windows にしか無い手順で、道具の switch (windowsChrome・windowsOnePassword) で on/off。版は固定しない。0 は
+    //!   -Check だけ、3 は -IfMissing で入れ (chrome は UAC を先に知らせる)、入れる前の行は「そのときの最新版を入れます」。2 は確かめられなかった
     //! - claude-desktop は Windows にしか無い手順で、道具の switch (windowsClaudeDesktop) で on/off。3 は UAC を先に知らせて -IfMissing で
     //!   入れ (固定した版が winget に無ければ打たない)、1 は知らせるだけ。旧来の exe の Claude が残っている (締めの行。入っていなくても 1) なら、
     //!   check も apply もその外し方の行にして何も打たない。仮想マシン プラットフォームが off (出力の印) なら、状態の表が出たときだけ
@@ -2649,7 +2738,9 @@ mod tests {
                 "starship",
                 "codex",
                 "agy",
-                "thorium"
+                "thorium",
+                "chrome",
+                "1password"
             ]
         );
         let framed: Vec<&str> = SPECS
@@ -2703,6 +2794,83 @@ mod tests {
             {
                 assert!(text.contains(marker), "{} に「{marker}」が無い", s.script);
             }
+        }
+    }
+
+    /// chrome・1password: 道具の switch (windowsChrome・windowsOnePassword) で on/off の Windows にしか無い手順で、版は固定しない。0 は
+    /// -Check だけを打ち、3 は apply で -IfMissing で入れる (chrome は UAC を先に知らせ、1password は知らせない)。入れる前の行は「そのときの
+    /// 最新版を入れます」で、「固定した版」と言わない。入らなければ打ち直し方を出す。2 (1password が MSIX を読めず exe も無い) は確かめられ
+    /// なかった扱いで、何も打たない
+    #[test]
+    fn chrome_and_1password_install_only_when_missing_without_a_pinned_version() {
+        for (id, gate, command, uac) in [
+            ("chrome", "windowsChrome", "Install-Chrome", true),
+            (
+                "1password",
+                "windowsOnePassword",
+                "Install-1Password",
+                false,
+            ),
+        ] {
+            let s = spec(id);
+            assert_eq!(s.gate, Gate::Tool(gate), "{id}");
+            assert_eq!(s.policy, Policy::Warn, "{id}");
+            assert_eq!(s.uac, uac, "{id}");
+            assert_eq!(s.command, command, "{id}");
+
+            let sys0 = sys((0, vec![header_line(s), "入っている".into()]), (9, vec![]));
+            let (o, out, calls) = run(id, &sys0, APPLY);
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃っている")], "{id}");
+            assert_eq!(ends(&calls), vec!["-Check"], "{id}");
+            assert!(out.contains(s.ok_text), "{id}: {out}");
+
+            let missing = (
+                3,
+                vec![
+                    header_line(s),
+                    format!("⚠️ 入っていない → {command} で入れる ⚠️"),
+                ],
+            );
+            let sys1 = sys(missing.clone(), (0, vec!["入った".into()]));
+            let (o, _, calls) = run(id, &sys1, Mode::Check);
+            assert_eq!(
+                o,
+                vec![Outcome::new(
+                    Kind::Missing,
+                    format!("入っていない → apply で入れる ({command}.ps1 -IfMissing)")
+                )],
+                "{id}"
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{id}");
+
+            let sys2 = sys(missing.clone(), (0, vec!["入った".into()]));
+            let (o, out, calls) = run(id, &sys2, APPLY);
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")], "{id}");
+            assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"], "{id}");
+            assert!(out.contains("そのときの最新版を入れます"), "{id}: {out}");
+            assert!(!out.contains("固定した版"), "{id}: {out}");
+            assert_eq!(out.contains("UAC の確認が出ます"), uac, "{id}: {out}");
+            for l in s.installed {
+                assert!(out.contains(l), "{id}: {out}");
+            }
+
+            let sys3 = sys(missing, (1, vec!["入らなかった".into()]));
+            let (o, _, _) = run(id, &sys3, APPLY);
+            assert_eq!(o.len(), 1, "{id}");
+            assert_eq!(o[0].kind, Kind::Failed, "{id}");
+            assert_eq!(
+                o[0].notes,
+                s.sync_fix.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+                "{id}"
+            );
+
+            let sys4 = sys(
+                (2, vec![header_line(s), "⚠️ 確かめられない ⚠️".into()]),
+                (0, vec![]),
+            );
+            let (o, _, calls) = run(id, &sys4, APPLY);
+            assert_eq!(o[0].kind, Kind::Failed, "{id}");
+            assert_eq!(ends(&calls), vec!["-Check"], "{id}");
         }
     }
 
