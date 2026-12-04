@@ -57,6 +57,8 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `google-japanese-input/Set-GoogleImeOnly.ps1` | `%USERPROFILE%\.config\powershell\Set-GoogleImeOnly.ps1` | 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。Google 日本語入力が入っていなければ外さない)。PowerShell の `Set-GoogleImeOnly` から呼ぶ。揃えるのは runner の `google-ime-only` で、`[tools] windowsGoogleImeOnly` が on (all で on) のマシンだけ ([後述](#microsoft-ime-を外す)) |
 | `utf8-locale/Set-Utf8Locale.ps1` | `%USERPROFILE%\.config\powershell\Set-Utf8Locale.ps1` | 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 (65001) にする (HKLM。UAC の確認が 1 回出る。効くのは再起動の後)。PowerShell の `Set-Utf8Locale` から呼ぶ。揃えるのは runner の `utf8-locale` で、`[tools] windowsUtf8Locale` が on (all で on) のマシンだけ ([後述](#utf-8-の既定の文字コード)) |
 | `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (all で on) のマシンだけ ([後述](#onedrive-を外す)) |
+| `wsl/Install-Wsl.ps1` | `%USERPROFILE%\.config\powershell\Install-Wsl.ps1` | WSL と distro (runner はホストの値の `[wsl]`。既定は `Ubuntu-24.04` を `u24` の名前で) が入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後。distro は `--no-launch` で入れ、初めてのユーザーは手で作る)。PowerShell の `Install-Wsl` から呼ぶ。入れるのは runner の `wsl` で、`[tools] windowsWsl` が on (all で on) のマシンだけ ([後述](#wsl)) |
+| `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | WSL の op (自作の OSS の op-reason。1Password CLI の wrapper) の Windows の部品 `op-reason-windows.zip` を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
@@ -672,6 +674,10 @@ sleepMinutes = 300            # スリープするまで (書かなければ 300
 hibernateMinutes = 0          # 休止状態にするまで (書かなければ 0 = しない)
 screenSaver = false           # false はスクリーンセーバーをなしにする (既定)。true は dotfiles が触らない
 
+[wsl]                         # WSL に入れる distro (効くのは [tools] windowsWsl = true のとき)
+distribution = "Ubuntu-24.04" # wsl --install --distribution に渡す名前 (書かなければ Ubuntu-24.04)
+name = "u24"                  # 登録する名前 (wsl --install --name。書かなければ u24)
+
 [notion]                      # Notion へ書く skill の宛先 (Nix の dotfiles.notion と同じ名前と形。旧 [claude.notion] も後方互換エイリアスとして受理)
 profile = "personal"          # このマシンの既定のプロファイル (書かなければ null)
 routes = { "pollenjp/some-repo" = "work" }   # このマシンだけの宛先の規則 (書かなければ空)
@@ -688,8 +694,8 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval` と、
+- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
@@ -705,7 +711,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   TOML にだけ書く。[後述](#claude-desktop))
 - `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
-  - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) を流さず (↷)、`google-ime` は辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
+  - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) と、ssh の設定と一緒に置く github.com の known_hosts (`ssh-known-hosts`) を流さず (↷)、`google-ime` は辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
   - `windowsGh` が on で `pjpPrivateRepos` が off の PC は、bootstrap を `-Gh` で流す (runner の手順 `bootstrap` も `-Check -Gh` を流す)。`pin-updates` は任意のアカウントの gh ログインだけで動くため `windowsGh` で on/off する
 - 道具どうしの要る・要らないは `nix/lib/groups.nix` の表 (`runnerRequires` / `runnerRequiresAny` / `runnerOnlyTools`。runner には `groups.json` の `requires` / `requiresAny` で渡る) で決まる。on の道具の要る道具が
   off なら、runner がどれがなぜ要るかと直し方を出して止める (終了コード 2)。今の組:
@@ -758,6 +764,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
   300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
   [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)
+- `windowsWsl` も all で on、minimum では off。入れる distro は `[wsl]` (`distribution`・`name`。書かなければ `Ubuntu-24.04` を `u24` の名前で。どちらも
+  英数字と `. _ -` だけの 1〜64 字で、ほかの字・知らないキーは runner が止める)。その名前の distro が無いときだけ入れるので、前から WSL を使っている PC は、
+  使っている distro の名前を `name` に書けば何も足さない。WSL の機能を入れるときは UAC の確認が出て、効くのは再起動の後 ([WSL](#wsl))
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
   (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
   ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
@@ -906,6 +915,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>`: WSL の op の Windows の部品 (op-reason の zip) を、入っていなければ入れ、版がずれていれば入れ替える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
 | 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `pjpPrivateRepos` | 有る |
+| 91 | `ssh-known-hosts` | clone の `openssh/github-known-hosts` (GitHub が公開しているホスト鍵。`github.com` と、443 番でつなぐときの `[ssh.github.com]:443` など) のうち、`%USERPROFILE%\.ssh\known_hosts` の同じ鍵の行が受け持っていないホストの行だけを末尾に足す (ほかの行は変えない)。GitHub が 2023 年に替えた前の RSA の鍵が残っていれば ⚠ で `ssh-keygen -R github.com` を案内する ([github.com の known_hosts](#githubcom-の-known_hosts)) | `pjpPrivateRepos` (`ssh-config` と同じ) | 有る (Windows だけ) |
 | 92 | `fancyzones` | FancyZones の持つキー・カスタムレイアウト (uuid ごとに足す)・横向きの既定・ディスプレイへのあて方 (解像度の決まり・組の無い仮想デスクトップに組を作る) を書く ([FancyZones](#fancyzones) と同じ判定・PowerToys の形のバイト列。`--force` は直した・消したレイアウトと手であてた組も上書き。取り込みは `dotfiles import fancyzones <名前>…`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は `…\state\windows-fancyzones\backup\` (10 回分) | いつも | 有る |
 | 94 | `starship-init` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に、starship を起こす 1 行 (`Get-Command starship` で囲む) を、`dotfiles.ps1` を読む行より前に足す (無ければ末尾に。新しい PC では、続く `powershell-profile` がその後ろに足す)。starship の init の行 (手で書いた行も) があれば何もせず、`dotfiles.ps1` を読む行より後ろにあれば前へ移すよう知らせる。足した後で消した 1 行は足し直さない (`--force` で足す)。差し込むときは前の中身を `%LOCALAPPDATA%\dotfiles\state\starship-init\backup\` へ写す。記録は `%LOCALAPPDATA%\dotfiles\state\starship-init.added.json` ([starship](#starship)) | いつも | 有る (Windows だけ) |
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
@@ -956,12 +966,13 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `power` | `Set-Power.ps1`: 電源 (今の電源プランの、電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、ホストの値の `[power]` に揃える (`powercfg /change` と HKCU。管理者の権限は要らない。グループ ポリシーで決まったスクリーンセーバーは書かずに知らせる。[電源とスクリーンセーバー](#電源とスクリーンセーバー)) | `windowsPower` | 有る (Windows だけ) |
 | 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 | 99 | `utf8-locale` | `Set-Utf8Locale.ps1`: 既定の文字コード (HKLM の ACP・OEMCP・MACCP) を UTF-8 (65001) にする (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る)。効くのは再起動の後で、「再起動で効く」の ⚠ を出す (runner は再起動しない)。書く前の値を残す ([UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)) | `windowsUtf8Locale` | 有る (Windows だけ) |
+| 99 | `wsl` | `Install-Wsl.ps1`: WSL が入っていなければ、System32 の `wsl.exe` を UAC で昇格させて `wsl --install --no-distribution` を流す (確認が 1 回出る。効くのは再起動の後で、「再起動で効く」の ⚠ を出す。runner は再起動しない)。その名前の distro (ホストの値の `[wsl]`) が無ければ、昇格せずに `wsl --install --distribution <distro> --name <名前> --no-launch` で入れ、初めてのユーザーを作る手を出す ([WSL](#wsl)) | `windowsWsl` | 有る (Windows だけ) |
 
 - ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、WSL の wrapper と同じ判断で `-IfMissing` か
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す (WSL の wrapper と同じ約束)
 - 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`)・字体
-  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`)・WSL (`wsl`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)
 - 待つ上限も WSL と同じ (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
@@ -3542,6 +3553,25 @@ Windows で `config` や dotfiles のファイルを直していたら、触ら�
 判定だけ見るなら `--dry-run` を付ける。受け持ちを runner に切り替えたホストでは、Windows の PowerShell で `dotfiles apply --steps ssh-config --force`
 (判定だけなら `dotfiles check --steps ssh-config`)。runner の退避の名前の日時は UTC (末尾に `Z`。`config.dotfiles-bak-20261120-003512Z` など)。
 
+### github.com の known_hosts
+
+runner の手順 `ssh-known-hosts` (order 91。`ssh-config` と同じ道具の switch `pjpPrivateRepos`) は、GitHub が公開している SSH のホスト鍵 (clone の
+`openssh/github-known-hosts`。ed25519・ecdsa・rsa の 3 つ) のうち、`%USERPROFILE%\.ssh\known_hosts` に足りないものを末尾に足す。初めて github.com に ssh で
+つなぐとき (ssh の URL の git clone・ghq get) に、ホスト鍵を確かめる問いで止まらず、偽の相手にも気づけるようにする。
+
+- 鍵の行のホストの欄は `github.com,ssh.github.com,[ssh.github.com]:443`。ssh の設定で github.com を 443 番へつなぐ (`Hostname ssh.github.com`・`Port 443`) と、
+  ssh は `known_hosts` を `[ssh.github.com]:443` の名前で引くため (GitHub の文書「HTTPS ポートを介して SSH を使用する」のとおり、鍵は github.com と同じ)
+- 鍵 (種類と base64) ごとに、同じ鍵の行が名前をそのまま書いて受け持っていないホストだけを、1 行にして足す (行が分かれていても、大文字小文字が
+  違っても受け持つ。前に `github.com` だけの行を足した PC には、`ssh.github.com,[ssh.github.com]:443` の行を足す)。`HashKnownHosts` で名前を隠した行・
+  ワイルドカード・否定の名前は読まないので、その行しか無ければ名前を書いた行を足す (同じ鍵の行が重なっても ssh は困らない)。ほかの行は変えない。
+  `known_hosts` と `.ssh` が無ければ作る
+- GitHub が 2023-03-24 に替えた前の RSA の鍵 (秘密の鍵が漏れた鍵。指紋 `SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8`) が残っていれば、⚠ (manual)
+  で `ssh-keygen -R github.com` を案内する (runner は消さない。消した後の apply で今の鍵を足し直す)
+- 鍵の値は GitHub の文書「GitHub の SSH キーのフィンガープリント」と `https://api.github.com/meta` の `ssh_keys` と同じ。runner の試験
+  (`runner/src/steps/ssh_known_hosts.rs`) が、3 つの鍵の指紋を GitHub の公開している値と突き合わせる。GitHub が鍵を替えたら、`openssh/github-known-hosts` と
+  試験の指紋を直す (`gh api meta --jq '.ssh_keys[]'`・`gh api meta --jq '.ssh_key_fingerprints'`)
+- WSL の setup には同じ手順は無い (受け持ちによらず runner が流す)
+
 ## port forwarding (pf)
 
 PowerShell 7 で `pf` を打つと、ssh の Host と port の組を選んで、`ssh -NT -o ExitOnForwardFailure=yes -L … <Host>` を
@@ -4571,6 +4601,42 @@ all で on) が流す。
 
   ```sh
   nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/onedrive/Remove-OneDrive.Tests.ps1
+  ```
+
+## WSL
+
+`wsl/Install-Wsl.ps1` は、WSL と distro が入っていなければ入れる。runner の手順 `wsl` (道具の switch `windowsWsl`。all で on) が、ホストの値の
+`[wsl]` (`distribution`・`name`。書かなければ `Ubuntu-24.04` を `u24` の名前で) を渡して流す。
+
+1. WSL が入っていなければ (`%ProgramFiles%\WSL\wsl.exe` が無い)、System32 の `wsl.exe` を UAC で昇格させて `wsl --install --no-distribution` を流す
+   (Virtual Machine Platform と WSL を入れる。確認が 1 回出る。SSH の会話では UAC を出せないので、デスクトップの端末で流す)。入っているかと版は
+   `%ProgramFiles%\WSL\wsl.exe --version` で見て、確かめるとき (`-Check`・`dotfiles check`) は System32 の `wsl.exe` を打たない (WSL が無いと、入れるかを
+   聞いてキーを待つことがある)
+2. **効くのは Windows を再起動した後。** script も runner も再起動しない。入れたら印 (`%LOCALAPPDATA%\dotfiles\state\wsl-install.pending`) を置き、
+   印があって再起動を待っている間 (`HKLM\…\Component Based Servicing\RebootPending`) は「再起動で効く」と出して止まり、runner は ⚠ の行を足す。
+   再起動の後に `dotfiles apply` (か `--steps wsl`) をもう一度流すと、印を外して 3 へ進む (Virtual Machine Platform が初めから on の PC は、再起動を
+   待たずに続けて 3 へ進む)。WSL が無いのに、ほかのわけ (Windows Update など) で再起動を待っていれば、入れずに ※ で再起動してから流し直すよう出す
+3. その名前の distro が無ければ (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss` の `DistributionName`)、昇格せずに
+   `wsl --install --distribution <distro> --name <名前> --no-launch` で入れる (このユーザーに登録する。`--name` は WSL 2.4.4 から。古ければ
+   `wsl --update` を ※ で案内する)
+4. **初めてのユーザーを作るのは手作業。** `wsl -d <名前>` を開くと、Linux のユーザー名とパスワードを聞かれる (対話なので runner はしない。`--no-launch` で
+   入れたので、開くまで聞かれない)。WSL の中の dotfiles は、その中で [`nix/README.md`](../nix/README.md) の手順で入れる (WSL の中の `sudo` の
+   NOPASSWD なども、そこで手でする)
+
+- 前から WSL を使っている PC で、別の名前の distro しか無ければ、`[wsl] name` を使っている distro の名前にする (書かないと `u24` を足す)
+- 外すときは `wsl --unregister <名前>` (distro の中のファイルは全部消える)。runner は外さない (`windowsWsl = false` にすると見なくなるだけ)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps wsl` | 入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後) |
+| `Install-Wsl -Check` (PowerShell) | 入っているかを出すだけ (入っている・入れた後の再起動を待っていれば終了コード 0、入っていなければ 3、WSL が古い・WSL が無く、ほかのわけで再起動を待っていれば 1) |
+| `Install-Wsl` (PowerShell) | 入っていなければ入れる (既定は `Ubuntu-24.04` を `u24` で。ホストの値を変えたなら `-Distribution`・`-Name` で同じ値を渡す) |
+
+- 試験は `wsl/Install-Wsl.Tests.ps1` (名前・`wsl --version` の版の読み方 (英語・日本語)・状態 (入れた印と再起動待ち)・置き場所・引数と、wsl.exe・
+  レジストリ・昇格・印を偽物にした流れ):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/wsl/Install-Wsl.Tests.ps1
   ```
 
 ## type-clipboard
