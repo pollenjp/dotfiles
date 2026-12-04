@@ -450,6 +450,10 @@ function Set-Utf8Locale { & "$HOME\.config\powershell\Set-Utf8Locale.ps1" @args 
 # (win/README.md の「OneDrive を外す」)。-Check なら確かめるだけ。
 function Remove-OneDrive { & "$HOME\.config\powershell\Remove-OneDrive.ps1" @args }
 
+# WSL と distro (既定は Ubuntu-24.04 を u24 の名前で) が入っていなければ入れる。中身は同じ場所へ配る Install-Wsl.ps1 (win/README.md の
+# 「WSL」)。-Check なら確かめるだけ。WSL の機能は UAC の確認が出て、効くのは再起動の後 (再起動はしない)。初めてのユーザーは wsl -d <名前> で手で作る。
+function Install-Wsl { & "$HOME\.config\powershell\Install-Wsl.ps1" @args }
+
 # Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
 # (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher

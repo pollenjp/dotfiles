@@ -56,6 +56,7 @@ pub mod ps1;
 pub mod release_bin;
 pub mod skill_deploy;
 pub mod ssh_config;
+pub mod ssh_known_hosts;
 pub mod sshd_allow;
 pub mod sshd_keys;
 pub mod starship_init;
@@ -291,6 +292,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(powertoys::PowerToys),
         Box::new(fancyzones::FancyZones),
         Box::new(ssh_config::SshConfig),
+        // github.com の SSH のホスト鍵を known_hosts に足す (Windows にしか無い手順。ssh-config と同じ pjpPrivateRepos で on/off)
+        Box::new(ssh_known_hosts::SshKnownHosts),
         Box::new(port_forward::PortForward),
         Box::new(terminal::Terminal),
         Box::new(international::International),
@@ -374,6 +377,7 @@ mod tests {
                 (90, "op-reason"),
                 (91, "powertoys"),
                 (91, "ssh-config"),
+                (91, "ssh-known-hosts"),
                 (92, "fancyzones"),
                 (94, "starship-init"),
                 (95, "google-ime-install"),
@@ -428,6 +432,7 @@ mod tests {
                 (99, "power"),
                 (99, "terminal"),
                 (99, "utf8-locale"),
+                (99, "wsl"),
             ]
         );
     }
@@ -472,8 +477,8 @@ mod tests {
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
-    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive。
-    /// ensure の手順) だけ
+    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive)・
+    /// WSL (ensure の手順) と github.com の known_hosts (ssh-known-hosts) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
     #[test]
     fn windows_only_steps() {
@@ -512,6 +517,7 @@ mod tests {
                 "pjp",
                 "claude-skill-overrides",
                 "hc-hub",
+                "ssh-known-hosts",
                 "starship-init",
                 "1password",
                 "7zip",
@@ -551,6 +557,7 @@ mod tests {
                 "pjp-ghq-pull",
                 "power",
                 "utf8-locale",
+                "wsl",
             ]
         );
         for s in all() {
@@ -674,7 +681,7 @@ mod tests {
                 .info()
                 .gate
         };
-        for id in ["ssh-config", "port-forward"] {
+        for id in ["ssh-config", "ssh-known-hosts", "port-forward"] {
             assert_eq!(gate_of(id), Gate::Tool("pjpPrivateRepos"), "{id}");
             assert_eq!(
                 gate_of(id).off_reason(&minimum).unwrap(),
