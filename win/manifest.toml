@@ -136,6 +136,16 @@ dst = "%USERPROFILE%/.config/powershell/Install-ClaudeDesktop.ps1"
 hint = "PowerShell で Install-ClaudeDesktop -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsClaudeDesktop が on のマシン (既定はグループで決まり、all で on) だけで、入っていないときだけ MSIX を入れる (UAC の確認が 1 回出る)。入っていれば上げない。サインインは手でする)"
 
 [[files]]
+src = "chrome/Install-Chrome.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Chrome.ps1"
+hint = "PowerShell で Install-Chrome -Check を打つと、Google Chrome が入っているかが分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsChrome が on のマシン (既定はどのグループでも on) だけで、入っていないときだけ入れる (UAC の確認が 1 回出る)。版は固定しない: Chrome が自分で上げる)"
+
+[[files]]
+src = "1password/Install-1Password.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-1Password.ps1"
+hint = "PowerShell で Install-1Password -Check を打つと、1Password のデスクトップアプリが入っているかが分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsOnePassword が on のマシン (既定はグループで決まり、all で on) だけで、入っていないときだけ MSIX を入れる (UAC の確認は出ない)。版は固定しない: 1Password が自分で上げる。サインインは手でする)"
+
+[[files]]
 src = "ghq/Install-Ghq.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Ghq.ps1"
 hint = "PowerShell で Install-Ghq -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れて揃える。cdrepo が使う。ghq.exe が動いていれば揃えずに知らせる)"
