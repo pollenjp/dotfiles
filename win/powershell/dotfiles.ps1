@@ -433,6 +433,22 @@ function Install-WingetApp { & "$HOME\.config\powershell\Install-WingetApp.ps1" 
 # Install-NerdFont.ps1 (win/README.md の「Nerd Font」)。-Check なら確かめるだけ。zip と中の字体の SHA-256 は固定。UAC の確認は出ない。
 function Install-NerdFont { & "$HOME\.config\powershell\Install-NerdFont.ps1" @args }
 
+# 電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを揃える。中身は同じ場所へ配る Set-Power.ps1
+# (win/README.md の「電源とスクリーンセーバー」)。-Check なら確かめるだけ。値の既定は新しい PC の手順の値 (runner はホストの値の [power] を渡す)。
+function Set-Power { & "$HOME\.config\powershell\Set-Power.ps1" @args }
+
+# 日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す)。中身は同じ場所へ配る Set-GoogleImeOnly.ps1 (win/README.md の
+# 「Microsoft IME を外す」)。-Check なら確かめるだけ。Google 日本語入力が入っていなければ外さない。
+function Set-GoogleImeOnly { & "$HOME\.config\powershell\Set-GoogleImeOnly.ps1" @args }
+
+# 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 にする。中身は同じ場所へ配る Set-Utf8Locale.ps1 (win/README.md の
+# 「UTF-8 の既定の文字コード」)。-Check なら確かめるだけ。UAC の確認が 1 回出て、効くのは再起動の後 (再起動はしない)。
+function Set-Utf8Locale { & "$HOME\.config\powershell\Set-Utf8Locale.ps1" @args }
+
+# このユーザーに入った OneDrive を外す (リンクしている・PC 全体に入っていれば外さない)。中身は同じ場所へ配る Remove-OneDrive.ps1
+# (win/README.md の「OneDrive を外す」)。-Check なら確かめるだけ。
+function Remove-OneDrive { & "$HOME\.config\powershell\Remove-OneDrive.ps1" @args }
+
 # Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
 # (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher
