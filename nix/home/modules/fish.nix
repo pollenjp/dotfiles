@@ -207,8 +207,8 @@ in
       #########################
       # c・cs・claude-selector はいずれも agent-selector claude (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
       # 組み立てる claude のコマンド行をいつも見せ、アカウント・effort・モデル・権限・Remote Control を矢印キーで選んで起こす。
-      # effort・model の既定は「付けない」(CLI 側の既定に任せる) で、打ってすぐ Enter で
-      # `claude --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
+      # effort・model の既定は値を明示し、打ってすぐ Enter で
+      # `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
       # 端末でないとき (パイプ・hc exec など) は agent-selector が 2 で止まるので、claude を直に打つ。
       # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell (win/powershell/dotfiles.ps1 の
       # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験
@@ -224,7 +224,7 @@ in
       # Antigravity (agy)
       #########################
       # a・agy-selector は agent-selector agy (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
-      # 既定は `agy-git --dangerously-skip-permissions` (effort・model・--remote-control は付けない)。
+      # 既定は `agy-git --model gemini-4-neon-high --dangerously-skip-permissions` (effort・--remote-control は付けない)。
       # `as` は /usr/bin/as (GNU assembler) と衝突するため作らない。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
       a = "agent-selector agy";
@@ -236,7 +236,7 @@ in
       # Codex CLI
       #########################
       # x・codex-selector は agent-selector codex (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
-      # 既定は `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon` (effort・model・--search は付けない)。
+      # 既定は `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` (--search は付けない)。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
       x = "agent-selector codex";
       codex-selector = "agent-selector codex";

@@ -14,7 +14,8 @@ function e { exit }
 # Claude Code・Antigravity (agy)・Codex CLI。単一バイナリ agent-selector.exe (runner の手順 agent-selector が
 # nix/pkgs/agent-selector から作って %LOCALAPPDATA%\dotfiles\bin に置く) を、短縮形・別名から呼び分ける。
 # 組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで起こす。
-# 3 つとも effort と model の既定は「付けない」(CLI 側の設定に任せる) で、後ろの引数はそのまま透過する。
+# effort と model の既定は値を明示する (claude は high と claude-opus-5-5、codex は high と gpt-6.2-astra、agy は gemini-4-neon-high
+# だけ。nix/pkgs/agent-selector/src/choice.rs)。後ろの引数はそのまま透過する。
 # WSL の fish の abbr (nix/home/modules/fish.nix)・bash の alias (nix/home/modules/bash.nix)・下の略語の表 ($DotfilesAbbr) と
 # 名前・中身をそろえる (`as` は /usr/bin/as と衝突するため作らない)。herdr-app の prefix の mod
 # (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) は画面を挟まず、selector の既定と同じ引数で直に claude を起こす。

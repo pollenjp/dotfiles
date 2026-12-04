@@ -1,11 +1,13 @@
 //! エージェント (`claude`・`agy`・`codex`) ごとの選択肢・既定・引数仕様 (`AgentSpec`)。
 //!
-//! 3 エージェントとも `effort` と `model` の既定は「付けない」(CLI 側の設定・既定に任せる) とし、コマンド行では
-//! 灰色の括弧 (`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`) で先頭付近に表示してすぐ選べるようにする。
+//! `effort` と `model` は既定の値を明示して渡す (CLI 側の設定に任せない。ADR 143)。「付けない」は選択肢として残し、
+//! 選んだときはコマンド行に灰色の括弧 (`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`) で出す。
+//! agy はモデル名が effort を含むので、effort の既定だけ「付けない」のまま。
+//! 選択肢の一覧は repo skill `pjp-agent-models-check` (`.claude/skills/`) で月 1 回、各 CLI の一覧と突き合わせる。
 //!
-//! - `claude`: 既定 `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
-//! - `agy`:    既定 `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: effort)
-//! - `codex`:  既定 `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
+//! - `claude`: 既定 `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
+//! - `agy`:    既定 `$ agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: effort)
+//! - `codex`:  既定 `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
 
 use crate::accounts::{self, Defaults, Found, Mode};
 use std::ffi::{OsStr, OsString};
@@ -61,29 +63,58 @@ pub const CLAUDE_MODELS: [&str; 5] = [
     "claude-fable-5-2",
     "claude-fable-5-1",
 ];
-/// claude の既定で渡す引数 (effort・model・Remote Control は付けず、権限確認だけ飛ばす)。
+/// claude の既定の effort (`CLAUDE_EFFORTS` の値)
+pub const CLAUDE_DEFAULT_EFFORT: &str = "high";
+/// claude の既定のモデル (`CLAUDE_MODELS` の値)
+pub const CLAUDE_DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// claude の既定で渡す引数 (effort・model を明示し、権限確認を飛ばす。Remote Control は付けない)。
 /// herdr-app の prefix の mod (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) と runner の試験
-/// claude_argv_matches_selector_default が突き合わせる
-pub const CLAUDE_DEFAULT_ARGS: [&str; 1] = ["--dangerously-skip-permissions"];
+/// claude_argv_matches_selector_default が突き合わせる (試験は字面の "…" を拾うので、値は文字列で並べる)。
+/// 各項目の既定と同じかは tests/choice.rs が見る
+pub const CLAUDE_DEFAULT_ARGS: [&str; 5] = [
+    "--effort",
+    "high",
+    "--model",
+    "claude-opus-5-5",
+    "--dangerously-skip-permissions",
+];
 
 /// agy の effort 選択肢 (`agy models` に `max` 対応モデルが無いため `max` は除外)
 pub const AGY_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
-/// agy のモデル選択肢
-pub const AGY_MODELS: [&str; 8] = [
+/// agy のモデル選択肢 (`agy models` の一覧から)
+pub const AGY_MODELS: [&str; 6] = [
     "gemini-4-neon-high",
     "gemini-4-neon-xhigh",
     "gemini-4-carbon-high",
-    "gemini-4-argon-high",
     "gemini-4-hydrogen-high",
-    "gemini-3.8-flash-high",
     "claude-opus-5-5-high",
     "claude-sonnet-5-5-high",
 ];
+/// agy の既定のモデル (`AGY_MODELS` の値。名前が effort を含むので `--effort` は付けない)
+pub const AGY_DEFAULT_MODEL: &str = "gemini-4-neon-high";
 
-/// codex の effort 選択肢 (Codex には `max` が無い)
-pub const CODEX_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
-/// codex のモデル選択肢
-pub const CODEX_MODELS: [&str; 4] = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "o3"];
+/// codex の effort 選択肢 (`codex debug models` の多くのモデルが持つ値。luna は `ultra`、gpt-5.5 は `max` 以上を持たない)
+pub const CODEX_EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+/// codex のモデル選択肢 (`codex debug models` で visibility が list のものから)
+pub const CODEX_MODELS: [&str; 5] = [
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-luna",
+];
+/// codex の既定の effort (`CODEX_EFFORTS` の値)
+pub const CODEX_DEFAULT_EFFORT: &str = "high";
+/// codex の既定のモデル (`CODEX_MODELS` の値)
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-astra";
+
+/// 「付けない」を先頭 (index 0) に置いた選択肢の一覧で、`values` の `value` を選ぶ index
+fn index_after_absent(values: &[&str], value: &str) -> usize {
+    1 + values
+        .iter()
+        .position(|v| *v == value)
+        .expect("既定の値が選択肢の一覧に無い")
+}
 
 /// コマンド (先頭項目) の選択肢 1 つ。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,13 +368,13 @@ pub fn claude_spec(found: &Found, note: &str) -> AgentSpec {
                 title: "effort",
                 absent_flag: "--effort",
                 options: efforts,
-                default: 0,
+                default: index_after_absent(&CLAUDE_EFFORTS, CLAUDE_DEFAULT_EFFORT),
             },
             PartSpec {
                 title: "モデル",
                 absent_flag: "--model",
                 options: models,
-                default: 0,
+                default: index_after_absent(&CLAUDE_MODELS, CLAUDE_DEFAULT_MODEL),
             },
             PartSpec {
                 title: "権限",
@@ -465,7 +496,7 @@ pub fn agy_spec(
                 title: "モデル",
                 absent_flag: "--model",
                 options: models,
-                default: 0,
+                default: index_after_absent(&AGY_MODELS, AGY_DEFAULT_MODEL),
             },
             PartSpec {
                 title: "権限",
@@ -539,10 +570,10 @@ pub fn codex_spec(
     );
     models.push(OptionSpec::input(
         "手で打つ",
-        "名前を入れる (gpt-5.4・o3 など)",
+        "名前を入れる (codex debug models で一覧)",
         InputSpec {
             prompt: "  モデルの名前: ",
-            hint: "  codex -m に渡す名前 (gpt-5.4・o3 など)",
+            hint: "  codex -m に渡す名前 (gpt-6.2-astra など)",
             what: "モデルの名前",
             placeholder: "<モデル名>",
             format: InputFormat::ModelFlag("-m"),
@@ -597,13 +628,13 @@ pub fn codex_spec(
                 title: "effort",
                 absent_flag: "-c model_reasoning_effort",
                 options: efforts,
-                default: 0,
+                default: index_after_absent(&CODEX_EFFORTS, CODEX_DEFAULT_EFFORT),
             },
             PartSpec {
                 title: "モデル",
                 absent_flag: "--model",
                 options: models,
-                default: 0,
+                default: index_after_absent(&CODEX_MODELS, CODEX_DEFAULT_MODEL),
             },
             PartSpec {
                 title: "権限 / サンドボックス",

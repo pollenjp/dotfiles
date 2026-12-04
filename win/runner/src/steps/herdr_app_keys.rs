@@ -1600,13 +1600,16 @@ mod tests {
             .map(|s| s.trim().trim_matches('"'))
             .collect();
         let choice = read("nix/pkgs/agent-selector/src/choice.rs");
-        // `pub const CLAUDE_DEFAULT_ARGS: [&str; N] = ["…"];` の "…" を並びのまま拾う
-        let line = choice
-            .lines()
-            .find(|l| l.starts_with("pub const CLAUDE_DEFAULT_ARGS: "))
-            .expect("choice.rs に CLAUDE_DEFAULT_ARGS が無い");
-        let (_, value) = line.split_once('=').unwrap();
+        // `pub const CLAUDE_DEFAULT_ARGS: [&str; N] = ["…", …];` の "…" を並びのまま拾う (rustfmt が行を割っても `];` まで読む)
+        let head = "pub const CLAUDE_DEFAULT_ARGS: ";
+        let start = choice
+            .find(&format!("\n{head}"))
+            .expect("choice.rs に CLAUDE_DEFAULT_ARGS が無い")
+            + 1;
+        let end = start + choice[start..].find("];").unwrap();
+        let (_, value) = choice[start..end].split_once('=').unwrap();
         let default_args: Vec<&str> = value.split('"').skip(1).step_by(2).collect();
+        assert!(!default_args.is_empty(), "CLAUDE_DEFAULT_ARGS が空");
         let mut want = vec!["claude"];
         want.extend(default_args);
         assert_eq!(argv, want);

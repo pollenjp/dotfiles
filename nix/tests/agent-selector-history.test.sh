@@ -21,8 +21,8 @@
 #     0 でもファイルが空なら何も打たない
 #   - 非対話の bash・fish: --emit-line を付けずに selector を呼ぶだけ (selector が起こす)。終了コードは selector のもの
 #   - fish の function は fish_indent の形
-#   - 本物の selector (3 つ目のパス): 擬似端末で Enter だけ押すと、claude の既定の行 (claude --dangerously-skip-permissions と
-#     透過の引数) を bash・fish の history に入れ、偽の claude がその引数を受ける。function は偽の claude の終了コードで返る
+#   - 本物の selector (3 つ目のパス): 擬似端末で Enter だけ押すと、claude の既定の行 (claude --effort high --model claude-opus-5-5
+#     --dangerously-skip-permissions と透過の引数) を bash・fish の history に入れ、偽の claude がその引数を受ける。function は偽の claude の終了コードで返る
 
 set -u -o pipefail
 
@@ -292,10 +292,10 @@ EOF
     lines_to_nul
     same "${shell}: 擬似端末の shell が終わる" "0" "${drive}"
     same "${shell}: Enter だけで、偽の claude が既定の引数と透過の引数を受ける" \
-      "--dangerously-skip-permissions|-c|a b" "$(joined "${logs}/claude-args")"
+      "--effort|high|--model|claude-opus-5-5|--dangerously-skip-permissions|-c|a b" "$(joined "${logs}/claude-args")"
     same "${shell}: function は偽の claude の終了コードで返る" "3" "$(cat "${logs}/code" 2>/dev/null)"
     same "${shell}: history に、選んだ行 (bash と fish で同じ字) が入る" \
-      "claude --dangerously-skip-permissions -c 'a b'" "$(joined "${logs}/history")"
+      "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions -c 'a b'" "$(joined "${logs}/history")"
     if [[ ${drive} -ne 0 ]]; then
       echo "       stderr: $(cat "${logs}/drive-err")"
     fi
