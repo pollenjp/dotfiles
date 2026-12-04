@@ -424,6 +424,11 @@ function Install-ClaudeDesktop { & "$HOME\.config\powershell\Install-ClaudeDeskt
 # どおりに置く (受け持ちが WSL のホストは WSL の setup が、runner のホストは dotfiles apply の手順 sshd が置く)。iPhone の Herdr のアプリや hc からつなぐときは、この PC で Herdr を開いたままにしておく。
 function Install-Sshd { & "$HOME\.config\powershell\Install-Sshd.ps1" @args }
 
+# winget のアプリ (版を固定しないもの) が入っていなければ入れる。中身は同じ場所へ配る Install-WingetApp.ps1 (win/README.md の
+# 「winget のアプリ」)。-Id に winget の ID を渡す (Install-WingetApp -Id voidtools.Everything -Check)。-Check なら確かめるだけ。machine
+# スコープのインストーラーは、入れるときに Windows に UAC の確認が出る。
+function Install-WingetApp { & "$HOME\.config\powershell\Install-WingetApp.ps1" @args }
+
 # Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
 # (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher
