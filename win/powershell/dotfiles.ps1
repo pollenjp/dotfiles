@@ -429,6 +429,10 @@ function Install-Sshd { & "$HOME\.config\powershell\Install-Sshd.ps1" @args }
 # スコープのインストーラーは、入れるときに Windows に UAC の確認が出る。
 function Install-WingetApp { & "$HOME\.config\powershell\Install-WingetApp.ps1" @args }
 
+# MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ) が入っていなければ、このユーザーに入れる。中身は同じ場所へ配る
+# Install-NerdFont.ps1 (win/README.md の「Nerd Font」)。-Check なら確かめるだけ。zip と中の字体の SHA-256 は固定。UAC の確認は出ない。
+function Install-NerdFont { & "$HOME\.config\powershell\Install-NerdFont.ps1" @args }
+
 # Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
 # (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher

@@ -15,8 +15,13 @@
 //!   | managed.json と同じ値 | 何もしない (記録が無ければ記録だけする) |
 //!   | 前回書いた値 (記録) と同じ | managed.json が更新された。書き換える |
 //!   | 値が無く、記録も無い | 書き足す |
+//!   | `initial.json` の値 (Windows Terminal の初期値) で、記録が無い | 書き換える (人が選んだ値ではない) |
 //!   | 途中が object でない | 書けない (manual) |
 //!   | それ以外 | 衝突。両方の値を出して触らない (`--force` なら書く) |
+//!
+//! - 初期値 (`win/windows-terminal/initial.json`。無ければ空): Windows Terminal が settings.json を初めて作るときに書く値のうち、dotfiles が持つ
+//!   キーのもの (defaultProfile の Windows PowerShell。新しい PC で pwsh を入れる前に Windows Terminal を起こすとそうなる)。managed.json と同じ形で、
+//!   managed.json に無いキーは書けない (止める)
 //!
 //! - 書くときは settings.json を `%LOCALAPPDATA%\dotfiles\state\windows-terminal\backup\<UTC の時刻>-<pid>\` へ写してから (新しい方から 10 回分)、
 //!   jq の `--indent 4` と同じ形で書く (`jv`。WSL が書くバイト列と同じ)。Windows Terminal は settings.json を見張っていて、その場で読み直す
@@ -39,6 +44,8 @@ use std::time::Duration;
 
 /// 持つキー (repo からの相対)
 pub const MANAGED_REL: &str = "win/windows-terminal/managed.json";
+/// Windows Terminal の初期値 (repo からの相対。無ければ空)
+pub const INITIAL_REL: &str = "win/windows-terminal/initial.json";
 /// Store 版の Windows Terminal の settings.json (`%LOCALAPPDATA%` からの相対。WSL の `settings_rel` の `AppData/Local/` の後ろ)
 pub const SETTINGS_REL: &str =
     "Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json";
@@ -74,6 +81,8 @@ enum Action {
     Same,
     Update,
     Add,
+    /// Windows Terminal の初期値 (`initial.json`) で、記録が無い。書き換える
+    Initial,
     Conflict,
     Blocked,
 }
@@ -160,6 +169,46 @@ fn load_managed(path: &Path) -> Result<Jv, Vec<String>> {
     } else {
         let mut lines = vec![format!("!! {MANAGED_REL} に誤りがあります:")];
         lines.extend(problems.into_iter().map(|p| format!("   {p}")));
+        Err(lines)
+    }
+}
+
+/// initial.json を読んで確かめる (WSL の `load_initial` と同じ決まりと文)。無ければ空の object。誤りなら出す行を返す。
+fn load_initial(path: &Path, managed: &Jv) -> Result<Jv, Vec<String>> {
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Jv::Object(Vec::new()));
+        }
+        r => r,
+    };
+    let doc = match text.map_err(|e| e.to_string()).and_then(|t| Jv::parse(&t)) {
+        Ok(v @ Jv::Object(_)) => v,
+        Ok(_) => {
+            return Err(vec![format!(
+                "!! {INITIAL_REL} が JSON の object ではありません。"
+            )]);
+        }
+        Err(e) => {
+            return Err(vec![
+                format!("!! {INITIAL_REL} が JSON の object ではありません。"),
+                format!("   {e}"),
+            ]);
+        }
+    };
+    let keys = managed.leaf_paths();
+    let extra: Vec<String> = doc
+        .leaf_paths()
+        .into_iter()
+        .filter(|p| !keys.contains(p))
+        .map(|p| format!("   {}", show_path(&p)))
+        .collect();
+    if extra.is_empty() {
+        Ok(doc)
+    } else {
+        let mut lines = vec![format!(
+            "!! {INITIAL_REL} に、managed.json に無いキーがあります (初期値は dotfiles が持つキーにだけ書ける):"
+        )];
+        lines.extend(extra);
         Err(lines)
     }
 }
@@ -266,8 +315,8 @@ fn read_settings(path: &Path) -> Settings {
     }
 }
 
-/// 持つキーごとの計画 (WSL の `plan` と同じ判定の順: 書けない → 同じ → 記録どおり → 無くて記録も無い → 衝突)。
-fn plan(managed: &Jv, settings: &Jv, record: &Record) -> Vec<Entry> {
+/// 持つキーごとの計画 (WSL の `plan` と同じ判定の順: 書けない → 同じ → 記録どおり → 無くて記録も無い → 初期値で記録が無い → 衝突)。
+fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &Jv) -> Vec<Entry> {
     managed
         .leaf_paths()
         .into_iter()
@@ -287,6 +336,10 @@ fn plan(managed: &Jv, settings: &Jv, record: &Record) -> Vec<Entry> {
                 Action::Update
             } else if cur.is_none() && rec.is_none() {
                 Action::Add
+            } else if let (Some(c), None, Some(i)) = (&cur, &rec, initial.lookup(&path))
+                && jv::jq_eq(c, i)
+            {
+                Action::Initial
             } else {
                 Action::Conflict
             };
@@ -390,8 +443,8 @@ impl Tally {
     }
 }
 
-/// 手順の前半 (managed.json → settings.json → 記録)。止まるときは締めの行を返す。
-fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record), Outcome> {
+/// 手順の前半 (managed.json → 初期値 → settings.json → 記録)。止まるときは締めの行を返す。
+fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record, Jv), Outcome> {
     let managed_path = ctx.repo_path(MANAGED_REL);
     let managed = match load_managed(&managed_path) {
         Ok(m) => m,
@@ -400,6 +453,17 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record), Outcome> {
                 ctx.say(l);
             }
             let mut o = Outcome::new(Kind::Failed, format!("{MANAGED_REL} に誤りがある"));
+            o.notes = lines.iter().skip(1).map(|l| l.trim().to_string()).collect();
+            return Err(o);
+        }
+    };
+    let initial = match load_initial(&ctx.repo_path(INITIAL_REL), &managed) {
+        Ok(i) => i,
+        Err(lines) => {
+            for l in &lines {
+                ctx.say(l);
+            }
+            let mut o = Outcome::new(Kind::Failed, format!("{INITIAL_REL} に誤りがある"));
             o.notes = lines.iter().skip(1).map(|l| l.trim().to_string()).collect();
             return Err(o);
         }
@@ -448,7 +512,7 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record), Outcome> {
             return Err(o);
         }
     };
-    Ok((managed, settings_path, settings, record))
+    Ok((managed, settings_path, settings, record, initial))
 }
 
 /// 記録から、managed.json から消したキーを外して書く (変わったときだけ)。
@@ -472,11 +536,11 @@ fn save_record(ctx: &mut Ctx, record: &mut Record, managed: &Jv) -> Result<(), O
 
 /// 手順の中身。WSL の script と同じ順に確かめる (managed.json → settings.json → 記録 → キーごとの判定 → 書く → 記録)。
 fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
-    let (managed, settings_path, settings, mut record) = match prepare(ctx) {
+    let (managed, settings_path, settings, mut record, initial) = match prepare(ctx) {
         Ok(p) => p,
         Err(o) => return o,
     };
-    let entries = plan(&managed, &settings, &record);
+    let entries = plan(&managed, &settings, &record, &initial);
     let n = entries.len();
     let pre = if matches!(mode, Mode::DryRun { .. }) {
         "[dry-run] "
@@ -502,11 +566,15 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                     }
                 }
             }
-            Action::Add | Action::Update => {
+            Action::Add | Action::Update | Action::Initial => {
                 let label = match (mode, e.action) {
                     (Mode::Check, Action::Add) => "無い (apply で書き足す)",
+                    (Mode::Check, Action::Initial) => {
+                        "Windows Terminal の初期値 (apply で書き換える)"
+                    }
                     (Mode::Check, _) => "managed.json が更新された (apply で書き換える)",
                     (_, Action::Add) => "書き足す",
+                    (_, Action::Initial) => "書き換える (Windows Terminal の初期値)",
                     _ => "書き換える (managed.json が更新された)",
                 };
                 if e.action == Action::Add {
@@ -726,7 +794,7 @@ pub fn uncommitted(ctx: &Ctx, rel: &str) -> Result<(), Vec<String>> {
 
 /// 取り込み (`dotfiles import terminal`。WSL の `--import`): 衝突したキーの値を settings.json から managed.json へ写す。settings.json には書かない。
 pub fn import(ctx: &mut Ctx) -> Outcome {
-    let (mut managed, _settings_path, settings, mut record) = match prepare(ctx) {
+    let (mut managed, _settings_path, settings, mut record, initial) = match prepare(ctx) {
         Ok(p) => p,
         Err(o) => return o,
     };
@@ -743,7 +811,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
         o.notes = vec![lines[0].trim_start_matches("!! ").to_string()];
         return o;
     }
-    let entries = plan(&managed, &settings, &record);
+    let entries = plan(&managed, &settings, &record, &initial);
     let mut imports: Vec<&Entry> = Vec::new();
     let mut pending = Vec::new();
     let mut blocked = Vec::new();
@@ -754,7 +822,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
                     record.set(&e.key, e.want.clone());
                 }
             }
-            Action::Add | Action::Update => pending.push(e.name.clone()),
+            Action::Add | Action::Update | Action::Initial => pending.push(e.name.clone()),
             Action::Conflict => imports.push(e),
             Action::Blocked => blocked.push(format!(
                 "{} (途中の {} が object ではない)",
@@ -861,6 +929,9 @@ mod tests {
     //! - profiles.list を持とうとする managed.json は止まる。settings.json の途中が object でなくて書けないキーは manual
     //! - 退避は新しい方から 10 回分だけ残す。壊れた記録では止まる
     //! - Windows Terminal が文字列を 1 要素の配列へ書き直した PC と、配列にした managed.json
+    //! - settings.json の値が initial.json の値 (Windows Terminal の初期値) で記録が無ければ、衝突にせず書き換える (check は書き換えると出す
+    //!   だけ。取り込みは取り込まない)。記録があれば (書いた後に Windows 側で戻した) 衝突、ほかの値も衝突。managed.json に無いキーを持つ
+    //!   initial.json は止まる
     //! - 受け持ちが WSL のホストでは、記録が無いことと衝突の解き方を WSL の側で出す
     //! - WSL の script (bash と jq) と同じ状態から流し、同じバイト列の settings.json・記録・取り込んだ managed.json を書く。WSL の script が書いた
     //!   settings.json を、記録の無い runner が変えずに引き継ぐ (bash・jq がある Linux)
@@ -958,6 +1029,20 @@ mod tests {
         fn set_managed(&self, s: &str) {
             std::fs::create_dir_all(self.managed().parent().unwrap()).unwrap();
             std::fs::write(self.managed(), s).unwrap();
+        }
+
+        fn set_initial(&self, s: &str) {
+            let p = join_segments(&self.repo(), INITIAL_REL);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        }
+
+        /// settings.json の defaultProfile を `guid` にする (jq の --indent 4 の形で書き直す)
+        fn set_default_profile(&self, guid: &str) {
+            let mut doc = Jv::parse(&self.read_settings()).unwrap();
+            doc.set_path(&["defaultProfile".to_string()], Jv::from(guid))
+                .unwrap();
+            self.set_settings(&format!("{}\n", doc.indent(4)));
         }
 
         fn settings(&self) -> PathBuf {
@@ -1567,6 +1652,96 @@ mod tests {
         assert_eq!(e.bell(), Some(Jv::Array(vec![Jv::from(SOUND)])));
     }
 
+    const PWSH: &str = "{574e775e-4f2a-5b96-ac1e-a2962a402336}";
+    const WINPS: &str = "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}";
+    const CMD: &str = "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}";
+
+    /// managed.json に defaultProfile (pwsh) と bellSound を、initial.json に defaultProfile (Windows PowerShell) を持つ。settings.json の
+    /// defaultProfile は `current`
+    fn initial_env(current: &str) -> Env {
+        let e = Env::new();
+        let mut m = Jv::parse(&bell(Jv::from(SOUND))).unwrap();
+        m.set_path(&["defaultProfile".to_string()], Jv::from(PWSH))
+            .unwrap();
+        e.set_managed(&managed_of(&m));
+        e.set_initial(&format!("{{\n    \"defaultProfile\": \"{WINPS}\"\n}}\n"));
+        e.set_default_profile(current);
+        e
+    }
+
+    #[test]
+    fn initial_values_are_rewritten_without_a_record() {
+        let e = initial_env(WINPS);
+        let before = e.read_settings();
+        let (o, out) = e.run(RUNNER_HOST, Mode::Check);
+        assert_eq!(o.kind, Kind::Fix, "{out}");
+        assert!(
+            out.contains("defaultProfile: Windows Terminal の初期値 (apply で書き換える)"),
+            "{out}"
+        );
+        assert_eq!(e.read_settings(), before);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert!(
+            out.contains("defaultProfile: 書き換える (Windows Terminal の初期値)"),
+            "{out}"
+        );
+        assert!(o.text.contains("書き換える 1"), "{}", o.text);
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(PWSH)));
+        // 書いた後に Windows 側で初期値へ戻したのは衝突 (記録がある)
+        e.set_default_profile(WINPS);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Manual, "{out}");
+        assert!(
+            out.contains("!! 衝突: defaultProfile は Windows 側で変わっています"),
+            "{out}"
+        );
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(WINPS)));
+
+        // 初期値でない値 (Windows 側で選んだ profile) は、記録が無くても衝突
+        let e = initial_env(CMD);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Manual, "{out}");
+        assert!(
+            out.contains("!! 衝突: defaultProfile は、書いた記録が無く"),
+            "{out}"
+        );
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(CMD)));
+
+        // 取り込みは初期値のキーを取り込まない
+        let e = initial_env(WINPS);
+        let before = std::fs::read_to_string(e.managed()).unwrap();
+        let (o, out) = e.import((0, vec![]));
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert_eq!(std::fs::read_to_string(e.managed()).unwrap(), before);
+
+        // initial.json が無ければ今までどおり衝突
+        let e = initial_env(WINPS);
+        std::fs::remove_file(join_segments(&e.repo(), INITIAL_REL)).unwrap();
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Manual, "{out}");
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(WINPS)));
+    }
+
+    #[test]
+    fn initial_keys_must_be_managed_keys() {
+        let e = initial_env(WINPS);
+        e.set_initial("{\n    \"copyOnSelect\": true,\n    \"defaultProfile\": \"x\"\n}\n");
+        let before = e.read_settings();
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert_eq!(o.text, format!("{INITIAL_REL} に誤りがある"));
+        assert_eq!(o.notes, vec!["copyOnSelect"]);
+        assert!(
+            out.contains("initial.json に、managed.json に無いキーがあります"),
+            "{out}"
+        );
+        assert_eq!(e.read_settings(), before);
+        e.set_initial("[]\n");
+        let (o, _) = e.apply();
+        assert_eq!(o.kind, Kind::Failed);
+    }
+
     #[test]
     fn show_path_quotes_like_jq() {
         let p = |keys: &[&str]| keys.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1600,6 +1775,10 @@ mod tests {
         assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
         assert_eq!(info.gate, Gate::Always);
         assert!(text.contains(&format!("managed_rel=\"{MANAGED_REL}\"")));
+        assert!(text.contains(&format!("initial_rel=\"{INITIAL_REL}\"")));
+        assert!(text.contains(
+            "elif .has_cur and (.has_rec | not) and .has_initial and .cur == .initial then \"initial\""
+        ));
         assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
         assert!(text.contains(&format!("backup_root=\"${{state_dir}}/{BACKUP_REL}\"")));
         assert!(text.contains(&format!("keep_backups={KEEP_BACKUPS}\n")));
@@ -1727,6 +1906,18 @@ mod tests {
             (
                 "キーを消した",
                 Box::new(|e: &Env| e.set_managed("{\n    \"initialCols\": 120\n}\n")),
+                APPLY,
+                0,
+            ),
+            (
+                "Windows Terminal の初期値",
+                Box::new(|e: &Env| {
+                    e.set_managed(&format!(
+                        "{{\n    \"defaultProfile\": \"{PWSH}\",\n    \"initialCols\": 120\n}}\n"
+                    ));
+                    e.set_initial(&format!("{{\n    \"defaultProfile\": \"{WINPS}\"\n}}\n"));
+                    e.set_default_profile(WINPS);
+                }),
                 APPLY,
                 0,
             ),
