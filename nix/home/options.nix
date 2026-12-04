@@ -14,6 +14,14 @@
 #   dotfiles.wsl.windowsFiles.ntn.enable         Windows に ntn (Notion の CLI) を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.codex.enable       Windows に Codex CLI を winget で固定した版で入れるか (runner だけ。既定は all だけ on。UAC の確認は出ない)
 #   dotfiles.wsl.windowsFiles.agy.enable         Windows に Antigravity (agy) を winget で固定した版で入れ、~/.gemini/ の設定一式を置くか (runner だけ。既定は all だけ on。UAC の確認は出ない)
+#   dotfiles.wsl.windowsFiles.everything.enable  Windows に Everything を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
+#   dotfiles.wsl.windowsFiles.sevenZip.enable    Windows に 7-Zip を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
+#   dotfiles.wsl.windowsFiles.notionApp.enable   Windows に Notion のデスクトップ版を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
+#   dotfiles.wsl.windowsFiles.discord.enable     Windows に Discord を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
+#   dotfiles.wsl.windowsFiles.obsStudio.enable   Windows に OBS Studio を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
+#   dotfiles.wsl.windowsFiles.slack.enable       Windows に Slack を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
+#   dotfiles.wsl.windowsFiles.screenToGif.enable Windows に ScreenToGif を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出ることがある)
+#   dotfiles.wsl.windowsFiles.voicemeeter.enable Windows に Voicemeeter Banana を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認と再起動が要る)
 #   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
@@ -100,6 +108,34 @@ let
       (dotfiles-private の ADR 109)。group = "minimum"; にして、使う道具の switch (${tools} など) をホストのファイルに書いてください
       (dotfiles の nix/README.md の「設定グループ」の「前のグループから移す」)。
     '';
+
+  # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」) の switch。読むのは Windows の runner
+  # だけ (手順 step)。既定は all で win/ を配るマシンだけ on (lib/groups.nix の表と同じ。tests/groups.nix が突き合わせる)
+  wingetAppOption =
+    {
+      key,
+      name,
+      package,
+      step,
+      install,
+    }:
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows に ${name} (winget の `${package}`) が入っていなければ入れるマシンか。既定はグループで決まる (all なら win/ を配る
+        マシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
+
+        読むのは Windows の runner だけ (手順 `${step}`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.${key}` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `${key} = true` を書く (all のホストで入れたくなければ false)。版は固定しない (アプリが自分で上げるか、winget upgrade で
+        上げる。winget pin も足さない)。${install} (win/README.md の「winget のアプリ」)。
+
+        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
+      '';
+    };
 
   # やめた道具の switch (旧 herdr をやめたときの dotfiles.herdr.enable・dotfiles.devTracker.inbox.enable)。removedTier と違って評価を
   # 止めない (dotfiles-private のホストの多くが書いている。止めると、ホストのファイルを直すまで全部のホストの setup が通らない)。
@@ -1369,6 +1405,70 @@ in
 
         false に戻しても、入れたものと設定は消さない (runner が見なくなるだけ)。
       '';
+    };
+
+    windowsFiles.everything.enable = wingetAppOption {
+      key = "windowsEverything";
+      name = "Everything (ファイル名の検索)";
+      package = "voidtools.Everything";
+      step = "everything";
+      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
+    };
+
+    windowsFiles.sevenZip.enable = wingetAppOption {
+      key = "windowsSevenZip";
+      name = "7-Zip";
+      package = "7zip.7zip";
+      step = "7zip";
+      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
+    };
+
+    windowsFiles.notionApp.enable = wingetAppOption {
+      key = "windowsNotionApp";
+      name = "Notion のデスクトップ版";
+      package = "Notion.Notion";
+      step = "notion-app";
+      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
+    };
+
+    windowsFiles.discord.enable = wingetAppOption {
+      key = "windowsDiscord";
+      name = "Discord";
+      package = "Discord.Discord";
+      step = "discord";
+      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
+    };
+
+    windowsFiles.obsStudio.enable = wingetAppOption {
+      key = "windowsObsStudio";
+      name = "OBS Studio";
+      package = "OBSProject.OBSStudio";
+      step = "obs-studio";
+      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
+    };
+
+    windowsFiles.slack.enable = wingetAppOption {
+      key = "windowsSlack";
+      name = "Slack";
+      package = "SlackTechnologies.Slack";
+      step = "slack";
+      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
+    };
+
+    windowsFiles.screenToGif.enable = wingetAppOption {
+      key = "windowsScreenToGif";
+      name = "ScreenToGif";
+      package = "NickeManarin.ScreenToGif";
+      step = "screentogif";
+      install = "winget が machine スコープの MSI を選ぶと、入れるときに UAC の確認が出る";
+    };
+
+    windowsFiles.voicemeeter.enable = wingetAppOption {
+      key = "windowsVoicemeeter";
+      name = "Voicemeeter Banana (仮想の音声のミキサー)";
+      package = "VB-Audio.Voicemeeter.Banana";
+      step = "voicemeeter";
+      install = "machine スコープのインストーラーで、入れるときに UAC の確認が出る。仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後 (runner は再起動しない)";
     };
 
     windowsFiles.thorium.enable = lib.mkOption {

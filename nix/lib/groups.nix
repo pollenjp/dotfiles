@@ -146,6 +146,14 @@ let
     windowsChrome = "Win の Chrome";
     windowsOnePassword = "Win の 1Password";
     gitIdentity = "git の名前とメール";
+    windowsEverything = "Win の Everything";
+    windowsSevenZip = "Win の 7-Zip";
+    windowsNotionApp = "Win の Notion";
+    windowsDiscord = "Win の Discord";
+    windowsObsStudio = "Win の OBS Studio";
+    windowsSlack = "Win の Slack";
+    windowsScreenToGif = "Win の ScreenToGif";
+    windowsVoicemeeter = "Win の Voicemeeter";
   };
 
   # Windows の runner が手順の gate で読む道具 (win/README.md の「ホストの値」の一覧と同じ)。ホストの要約は、dotfiles-private の
@@ -173,6 +181,14 @@ let
     "windowsChrome"
     "windowsOnePassword"
     "gitIdentity"
+    "windowsEverything"
+    "windowsSevenZip"
+    "windowsNotionApp"
+    "windowsDiscord"
+    "windowsObsStudio"
+    "windowsSlack"
+    "windowsScreenToGif"
+    "windowsVoicemeeter"
     "pjpPrivateRepos"
     "windowsGh"
   ];
@@ -448,6 +464,16 @@ let
     # (onePassword。WSL の op の wrapper・git の署名・SSH の agent) とは別の switch (アプリを入れるだけで、設定には触らない)
     (windowsFilesTool "windowsOnePassword" "Windows の 1Password (デスクトップアプリ)" "onePassword" { })
     (tool "gitIdentity" "git の名前とメール (pollenjp・pollenjp-sub)" [ "git" "identity" "enable" ] { })
+    # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」)。アプリごとの switch で、all で on、
+    # minimum では off。Windows の runner の手順 (アプリごとに 1 つ。runner の steps/ensure.rs) だけが読む switch (WSL の setup に同じ手順は無い)
+    (windowsFilesTool "windowsEverything" "Windows の Everything" "everything" { })
+    (windowsFilesTool "windowsSevenZip" "Windows の 7-Zip" "sevenZip" { })
+    (windowsFilesTool "windowsNotionApp" "Windows の Notion (デスクトップ版)" "notionApp" { })
+    (windowsFilesTool "windowsDiscord" "Windows の Discord" "discord" { })
+    (windowsFilesTool "windowsObsStudio" "Windows の OBS Studio" "obsStudio" { })
+    (windowsFilesTool "windowsSlack" "Windows の Slack" "slack" { })
+    (windowsFilesTool "windowsScreenToGif" "Windows の ScreenToGif" "screenToGif" { })
+    (windowsFilesTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" "voicemeeter" { })
   ];
 
   groupNamed =
