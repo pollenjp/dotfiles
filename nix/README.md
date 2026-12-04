@@ -5028,7 +5028,7 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 
 単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
 Windows の PowerShell にも同じ短縮形・別名があり、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
-設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。
+設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。effort・model の既定を値にしたのは ADR 143（`docs/adr/143_*`）。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。
 
 ```sh
 agent-selector <claude|agy|codex> [EXTRA_ARGS...]
@@ -5041,7 +5041,7 @@ c -c            # 第 2 引数以降は一切パースせず、起動コマン�
 
 ```text
 agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 起こす   Esc やめる
-$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]
+$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]
 
   アカウント
 > claude           (既定)  ~/.claude
@@ -5049,18 +5049,18 @@ $ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] 
   claude-work              ~/.claude-work
 ```
 
-3 エージェントとも `effort` と `model` の既定は **「付けない」**（CLI 側の設定・既定に任せる）とし、先頭付近に灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）で並べてすぐ選べるようにしている。
+`effort` と `model` の既定は値を明示して渡す（CLI 側の設定に任せない。dotfiles-private の ADR 143 が ADR 132 の「付けない」を改めた）。claude は `--effort high --model claude-opus-5-5`、codex は `-c model_reasoning_effort="high" -m gpt-6.2-astra`、agy は `--model gemini-4-neon-high` だけ（agy のモデル名が effort を含むので、effort の既定は「付けない」のまま）。「付けない」は各項目の先頭に残り、選ぶと灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）でコマンド行に出る。選択肢のモデルの一覧は、repo skill `pjp-agent-models-check`（`.claude/skills/`）で月 1 回、各 CLI の一覧と突き合わせる。
 
 | エージェント | 既定コマンド行 (初期カーソル) | 項目と主な選択肢 (太字が既定) |
 | --- | --- | --- |
-| `claude` (`c`・`cs`・`claude-selector`) | `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (**付けない** / low〜max)・モデル (**付けない** / 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`)・追加引数 (**付けない** / 手で打つ) |
-| `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (**付けない** (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / 主要 8 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`)・追加引数 (**付けない** / 手で打つ) |
-| `codex` (`x`・`codex-selector`) | `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (**付けない** / `-c model_reasoning_effort="<値>"` (low〜xhigh))・モデル (**付けない** (`~/.codex/config.toml` の既定を表示) / `-m` 主要 4 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`)・追加引数 (**付けない** / 手で打つ) |
+| `claude` (`c`・`cs`・`claude-selector`) | `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (付けない / low・medium・**high**・xhigh・max)・モデル (付けない / **`claude-opus-5-5`** ほか 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`)・追加引数 (**付けない** / 手で打つ) |
+| `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (付けない (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / **`gemini-4-neon-high`** ほか主要 6 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`)・追加引数 (**付けない** / 手で打つ) |
+| `codex` (`x`・`codex-selector`) | `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (付けない (`~/.codex/config.toml` の既定を表示) / `-c model_reasoning_effort="<値>"` (low・medium・**high**・xhigh・max・ultra))・モデル (付けない (`~/.codex/config.toml` の既定を表示) / `-m` **`gpt-6.2-astra`** ほか主要 5 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`)・追加引数 (**付けない** / 手で打つ) |
 
 - キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、`+` でどの項目からでも追加引数 (`[+ args]`) の自由入力へ一発で移る、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
-- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない。第 2 引数以降の透過引数は `[+ args]` の直前に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
+- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない（既定が値の項目でも、「付けない」を選べば括弧に戻る）。第 2 引数以降の透過引数は `[+ args]` の直前に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
 - 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」・末尾の追加引数 `[+ args]` の「手で打つ」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`・`<追加引数>`）のまま Enter を押すと、起こさずにその項目の入力へ移る。追加引数は空白区切り・`'...'` / `"..."` 引用・`\` エスケープのシェル風分割で複数の引数へ分け、空のまま確定すると「付けない」へ戻る
-- herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --dangerously-skip-permissions`）で直に `claude` を起こす
+- herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`）で直に `claude` を起こす
 - `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
 - 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
 - **history に入れる**: 対話の fish・bash では、略語が呼ぶ `agent-selector` は shell の function（`nix/pkgs/agent-selector/shell/` の `agent-selector.fish`・`agent-selector.sh`。`modules/agent-selector.nix` が fish の functions と `~/.bashrc` に置く）で、selector に `--emit-line <一時ファイル>` を付けて呼ぶ。selector は起こさず、組み立てた 1 行（bash と fish のどちらで読んでも同じ引数になる形。画面の `$ …` と同じ字）を書いて 0 で終わり、function がそれを history に入れてから `eval` で打つ。上矢印で同じ組をそのまま打ち直せる（Windows の PowerShell も同じ。`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）
@@ -5629,7 +5629,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
   - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
-  - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --dangerously-skip-permissions`）
+  - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
   - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）

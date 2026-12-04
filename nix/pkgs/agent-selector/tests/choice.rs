@@ -4,10 +4,13 @@
 //!
 //! 各エージェント (`claude`・`agy`・`codex`) の選択肢・既定・引数仕様 (`choice`) と CLI 引数解釈 (`app::parse_args`)。
 //!
-//! - 3 エージェントすべてで effort・model の既定は「付けない」(引数に含まれない)
-//! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--dangerously-skip-permissions`) のみ
-//! - agy の既定引数は `--dangerously-skip-permissions` のみ (Remote Control は既定 off・effort に `max` が無い・`--remote-control` に `=` を付けない)
-//! - codex の既定引数は `--dangerously-bypass-approvals-and-sandbox --no-daemon` (effort に `max` が無く `-c model_reasoning_effort="<値>"` の 2 引数)
+//! - effort・model の既定は値を明示する (ADR 143)。「付けない」は選択肢の先頭 (index 0) に残る
+//! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--effort high --model claude-opus-5-5 --dangerously-skip-permissions`)
+//! - agy の既定引数は `--model gemini-4-neon-high --dangerously-skip-permissions` (effort は既定で付けない・Remote Control は既定 off・
+//!   effort に `max` が無い・`--remote-control` に `=` を付けない)
+//! - codex の既定引数は `-c model_reasoning_effort="high" -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
+//!   (effort は `-c model_reasoning_effort="<値>"` の 2 引数で、`max`・`ultra` も選べる)
+//! - 既定の値 (`*_DEFAULT_*`) は選択肢の一覧にある
 //! - `parse_args` はサブコマンドとその前の option (`--emit-line <FILE>`・`-h`・`-V`) だけを解釈し、サブコマンドの後ろは `--help`・`-V`・
 //!   `--emit-line`・非 UTF-8 を含め全透過する。`--emit-line` は FILE が無い・空・2 つあるなら誤り
 //! - 手で打つモデルの名前の確かめ (空・`-` で始まる・空白・制御文字はだめ)
@@ -16,13 +19,24 @@
 use agent_selector::accounts::Found;
 use agent_selector::app::{Command, parse_args};
 use agent_selector::choice::{
-    self, AGY_EFFORTS, Agent, CLAUDE_DEFAULT_ARGS, CLAUDE_EFFORTS, CODEX_EFFORTS, OptionKind,
-    agy_spec, claude_spec, codex_spec,
+    self, AGY_DEFAULT_MODEL, AGY_EFFORTS, AGY_MODELS, Agent, CLAUDE_DEFAULT_ARGS,
+    CLAUDE_DEFAULT_EFFORT, CLAUDE_DEFAULT_MODEL, CLAUDE_EFFORTS, CLAUDE_MODELS,
+    CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, CODEX_EFFORTS, CODEX_MODELS, OptionKind, agy_spec,
+    claude_spec, codex_spec,
 };
 use std::path::PathBuf;
 
 #[test]
-fn claude_defaults_have_no_effort_or_model() {
+fn default_values_are_in_the_option_lists() {
+    assert!(CLAUDE_EFFORTS.contains(&CLAUDE_DEFAULT_EFFORT));
+    assert!(CLAUDE_MODELS.contains(&CLAUDE_DEFAULT_MODEL));
+    assert!(AGY_MODELS.contains(&AGY_DEFAULT_MODEL));
+    assert!(CODEX_EFFORTS.contains(&CODEX_DEFAULT_EFFORT));
+    assert!(CODEX_MODELS.contains(&CODEX_DEFAULT_MODEL));
+}
+
+#[test]
+fn claude_defaults_name_effort_and_model() {
     let spec = claude_spec(
         &Found {
             claude: Some(PathBuf::from("/bin/claude")),
@@ -33,7 +47,19 @@ fn claude_defaults_have_no_effort_or_model() {
     assert_eq!(spec.agent, Agent::Claude);
     assert_eq!(spec.initial_field, 0);
     assert_eq!(spec.default_args(), CLAUDE_DEFAULT_ARGS);
-    assert_eq!(spec.default_args(), ["--dangerously-skip-permissions"]);
+    assert_eq!(
+        spec.default_args(),
+        [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-5",
+            "--dangerously-skip-permissions"
+        ]
+    );
+    // 「付けない」は選択肢の先頭に残る
+    assert_eq!(spec.parts[0].options[0].label, "付けない");
+    assert_eq!(spec.parts[1].options[0].label, "付けない");
     assert_eq!(
         spec.parts.iter().map(|p| p.absent_flag).collect::<Vec<_>>(),
         [
@@ -56,7 +82,17 @@ fn agy_defaults_and_options() {
     );
     assert_eq!(spec.agent, Agent::Agy);
     assert_eq!(spec.initial_field, 1);
-    assert_eq!(spec.default_args(), ["--dangerously-skip-permissions"]);
+    assert_eq!(
+        spec.default_args(),
+        [
+            "--model",
+            "gemini-4-neon-high",
+            "--dangerously-skip-permissions"
+        ]
+    );
+    // effort の既定は「付けない」(モデル名が effort を含む)
+    assert_eq!(spec.parts[0].default, 0);
+    assert_eq!(spec.parts[1].options[0].label, "付けない");
     assert_eq!(
         spec.parts.iter().map(|p| p.absent_flag).collect::<Vec<_>>(),
         [
@@ -85,15 +121,24 @@ fn codex_defaults_and_options() {
     let spec = codex_spec(
         Some(PathBuf::from("/bin/codex-git")),
         Some(PathBuf::from("/bin/codex")),
-        Some("gpt-5.4"),
-        Some("high"),
+        Some("gpt-5.5"),
+        Some("medium"),
     );
     assert_eq!(spec.agent, Agent::Codex);
     assert_eq!(spec.initial_field, 1);
     assert_eq!(
         spec.default_args(),
-        ["--dangerously-bypass-approvals-and-sandbox", "--no-daemon"]
+        [
+            "-c",
+            "model_reasoning_effort=\"high\"",
+            "-m",
+            "gpt-6.2-astra",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--no-daemon"
+        ]
     );
+    assert_eq!(spec.parts[0].options[0].label, "付けない");
+    assert_eq!(spec.parts[1].options[0].label, "付けない");
     assert_eq!(
         spec.parts.iter().map(|p| p.absent_flag).collect::<Vec<_>>(),
         [
@@ -105,7 +150,8 @@ fn codex_defaults_and_options() {
             "+ args"
         ]
     );
-    assert!(!CODEX_EFFORTS.contains(&"max"));
+    assert!(CODEX_EFFORTS.contains(&"max"));
+    assert!(CODEX_EFFORTS.contains(&"ultra"));
     // effort high は -c と model_reasoning_effort="high" の 2 引数
     assert_eq!(
         spec.parts[0].options[3].kind,
@@ -114,10 +160,11 @@ fn codex_defaults_and_options() {
             "model_reasoning_effort=\"high\"".to_string()
         ])
     );
-    assert_eq!(spec.parts[0].options[0].note, "config.toml の既定 (high)");
+    // 「付けない」の説明に config.toml の値が入る
+    assert_eq!(spec.parts[0].options[0].note, "config.toml の既定 (medium)");
     assert_eq!(
         spec.parts[1].options[0].note,
-        "config.toml の既定 (gpt-5.4)"
+        "config.toml の既定 (gpt-5.5)"
     );
 }
 

@@ -9,8 +9,9 @@
 #   agent-selector [--emit-line <FILE>] <claude|agy|codex> [EXTRA_ARGS...]
 #
 # サブコマンド (<agent>) とその前の option だけを解釈し、サブコマンドの後ろは一切パースせずそのまま起動コマンドの末尾に付ける。
-# 3 エージェントとも effort・model の既定は「付けない」(CLI 側の既定に任せる) とし、先頭付近に灰色の括弧
-# ([--effort]・[--model] など) で並べてすぐ選べるようにする。
+# effort・model の既定は値を明示する (claude は --effort high --model claude-opus-5-5、codex は -c model_reasoning_effort="high"
+# -m gpt-6.2-astra、agy は --model gemini-4-neon-high だけ。dotfiles-private の ADR 143)。「付けない」も選べ、選ぶと灰色の括弧
+# ([--effort]・[--model] など) で出る。選択肢のモデルの一覧は repo skill pjp-agent-models-check で月 1 回点検する。
 #
 # 対話の shell では、選んだコマンド行を shell の history に入れる (上矢印で打ち直せる)。shell ごとの function agent-selector
 # (fish・bash は shell/ の 2 つで、home には modules/agent-selector.nix が置く。PowerShell は win/powershell/dotfiles.ps1) が --emit-line <一時ファイル> を付けて呼び、

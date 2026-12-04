@@ -1435,7 +1435,7 @@ dotfiles apply --steps claude-accounts
 
 ### agent-selector (c / cs / a / x)
 
-単一バイナリ `agent-selector.exe` と、PowerShell の function・略語 (`c`・`cs`・`claude-selector` = `agent-selector claude`、`a`・`agy-selector` = `agent-selector agy`、`x`・`codex-selector` = `agent-selector codex`) は、組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで Claude Code・Antigravity CLI・Codex CLI を起こす。Linux と同じ crate (`nix/pkgs/agent-selector`) の同じ画面で、選べるもの・既定・キーは nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」と同じ。設計は dotfiles-private の ADR 132 (`docs/adr/132_agent_selector_*`。前身は ADR 087・116・131)。
+単一バイナリ `agent-selector.exe` と、PowerShell の function・略語 (`c`・`cs`・`claude-selector` = `agent-selector claude`、`a`・`agy-selector` = `agent-selector agy`、`x`・`codex-selector` = `agent-selector codex`) は、組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで Claude Code・Antigravity CLI・Codex CLI を起こす。Linux と同じ crate (`nix/pkgs/agent-selector`) の同じ画面で、選べるもの・既定・キーは nix/README.md の「[コマンドと option を矢印キーで選んで起こす (agent-selector)](../nix/README.md#コマンドと-option-を矢印キーで選んで起こす-agent-selector)」と同じ。設計は dotfiles-private の ADR 132 (`docs/adr/132_agent_selector_*`。前身は ADR 087・116・131) と、effort・model の既定を値にした ADR 143 (`docs/adr/143_*`)。
 
 ```powershell
 dotfiles check --steps agent-selector          # 写しと印・bin の一致と旧ファイルの残りを見る (落とさず・cargo を打たない)
@@ -1929,7 +1929,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
      WSL・SSH の先の machine の space でも同じに動く (git はその machine で打つ)
 - `Shift+G` で起動するのは、`c` (`agent-selector claude`) で打ってすぐ Enter したときと同じ引数の claude
-  (`claude --dangerously-skip-permissions`。effort・model・Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
+  (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。effort と model を明示し、Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
   argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
   端末のエラーを出し、shell が残る。selector の既定 (`nix/pkgs/agent-selector/src/choice.rs` の `CLAUDE_DEFAULT_ARGS`) を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる
   (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)
@@ -2554,12 +2554,12 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | 名前 | 中身 |
 | --- | --- |
 | `e` | `exit` (シェルを抜ける。`exit` はキーワードなので function にしてある) |
-| `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
+| `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
 | `cs` | `agent-selector claude` (`c` と同じ) |
 | `claude-selector` | `agent-selector claude` (`c` と同じ) |
-| `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --dangerously-skip-permissions`) |
+| `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`) |
 | `agy-selector` | `agent-selector agy` (`a` と同じ) |
-| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
+| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
 `c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
@@ -4984,7 +4984,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
   - `agy-hc-skill`・`agy-herdr-app-skill` (98、`windowsAgy` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を生成
-- 起動略語/関数 `a` (`win/powershell/dotfiles.ps1`) は `agy-git --dangerously-skip-permissions --remote-control` を呼ぶ (`agy-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `agy.exe` を起動する)。
+- 起動略語/関数 `a` (`win/powershell/dotfiles.ps1`) は `agent-selector agy` を呼び、打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions` を起こす (`agy-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `agy.exe` を起動する)。
 
 ### Antigravity (agy) の新しい版が出たとき
 

@@ -5,12 +5,13 @@
 //! 選ぶ画面 (ui::Ui) にキーを並べて流し、3 エージェント (`claude`・`agy`・`codex`) の起こすもの (launch::Plan) と
 //! 描く中身 (Frame の字と見せ方) を見る。端末には触らない。
 //!
-//! - claude: 初期カーソルはアカウント。打ってすぐ Enter 1 回で `claude --dangerously-skip-permissions`
-//!   (コマンド行は `$ claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]`)
+//! - claude: 初期カーソルはアカウント。打ってすぐ Enter 1 回で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`
+//!   (コマンド行は `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]`)
 //! - agy: 初期カーソルは effort (`↓` で即 effort、`→↓` で即モデル、`←` で `agy-git` / `agy` 切替)。
-//!   打ってすぐ Enter 1 回で `agy-git --dangerously-skip-permissions`。`agy-git` が無く `agy` があれば自動で `agy` を選ぶ
-//! - codex: 初期カーソルは effort。打ってすぐ Enter 1 回で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`。
-//!   コマンド行は `$ codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]`
+//!   打ってすぐ Enter 1 回で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`。`agy-git` が無く `agy` があれば自動で `agy` を選ぶ
+//! - codex: 初期カーソルは effort。打ってすぐ Enter 1 回で
+//!   `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
+//! - effort・model の既定が値でも、「付けない」を選ぶとコマンド行に灰色の括弧 (`[--effort]`・`[--model]` など) が戻り、起こす引数から外れる
 //! - NO_COLOR で選んでいる項目を `{ }` で囲む。狭い端末での折り返し・高さ固定・カーソル行スクロール
 //! - 選べないコマンドの飛ばしと、全コマンド不在時の拒否 (コマンド項目へ移動して知らせる)
 //! - 字を打つ値 (モデルを手で打つ・Remote Control の名前を付ける・`[+ args]` 追加引数) の入力・検証・空 Enter・プレースホルダ拒否・`just_typed`
@@ -157,18 +158,27 @@ fn claude_default_enter_and_initial_frame() {
     assert!(f.lines[0].text().starts_with("agent-selector claude"));
     assert_eq!(
         command_text(&f),
-        "claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
+        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]"
     );
     assert_eq!(selected_text(&f), "claude");
-    assert_eq!(
-        absent_texts(&f),
-        ["[--effort]", "[--model]", "[--remote-control]", "[+ args]"]
-    );
+    assert_eq!(absent_texts(&f), ["[--remote-control]", "[+ args]"]);
     assert!(f.text().contains("  アカウント"));
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(plan.program, PathBuf::from("/bin/claude"));
-    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions"]);
-    assert_eq!(plan.shown, "claude --dangerously-skip-permissions");
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-5",
+            "--dangerously-skip-permissions"
+        ]
+    );
+    assert_eq!(
+        plan.shown,
+        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions"
+    );
 }
 
 #[test]
@@ -176,9 +186,9 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
     let mut ui = ui_claude(vec!["-c".into(), "質問 です".into()]);
     // アカウント: work (disabled) を飛ばして personal → token1
     press(&mut ui, &[Key::Down, Key::Down]);
-    // effort: 付けない → low → medium → high
-    press(&mut ui, &[Key::Right, Key::Down, Key::Down, Key::Down]);
-    // model: 付けない → claude-opus-5-5
+    // effort: high (既定) → medium
+    press(&mut ui, &[Key::Right, Key::Up]);
+    // model: claude-opus-5-5 (既定) → claude-sonnet-5-5
     press(&mut ui, &[Key::Right, Key::Down]);
     // permission: Skip → Auto → Ask (付けない)
     press(&mut ui, &[Key::Right, Key::Down, Key::Down]);
@@ -192,9 +202,9 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
         strs(&plan.args),
         [
             "--effort",
-            "high",
+            "medium",
             "--model",
-            "claude-opus-5-5",
+            "claude-sonnet-5-5",
             "--remote-control=作業 1",
             "-c",
             "質問 です"
@@ -202,7 +212,7 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
     );
     assert_eq!(
         plan.shown,
-        "claude-token1 --effort high --model claude-opus-5-5 '--remote-control=作業 1' -c '質問 です'"
+        "claude-token1 --effort medium --model claude-sonnet-5-5 '--remote-control=作業 1' -c '質問 です'"
     );
 }
 
@@ -213,21 +223,29 @@ fn agy_default_initial_cursor_and_quick_flows() {
     assert!(f.lines[0].text().starts_with("agent-selector agy"));
     assert_eq!(
         command_text(&f),
-        "agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
+        "agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]"
     );
-    // 初期カーソルは effort ([--effort])
+    // 初期カーソルは effort ([--effort]。effort の既定は付けない)
     assert_eq!(selected_text(&f), "[--effort]");
+    assert_eq!(absent_texts(&f), ["[--remote-control]", "[+ args]"]);
     assert!(f.text().contains("  effort"));
 
     // 打ってすぐ Enter
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(plan.program, PathBuf::from("/bin/agy-git"));
-    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions"]);
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--model",
+            "gemini-4-neon-high",
+            "--dangerously-skip-permissions"
+        ]
+    );
 
     // ↓ で即 effort (low → medium → high)、→↓ で即モデル、←← で素の agy、→→→→↓ で RC on
     let mut ui = ui_agy(vec!["-p".into(), "hi".into()]);
     press(&mut ui, &[Key::Down, Key::Down, Key::Down]); // effort = high
-    press(&mut ui, &[Key::Right, Key::Down]); // model = gemini-4-neon-high
+    press(&mut ui, &[Key::Right, Key::Down]); // model = gemini-4-neon-high (既定) → gemini-4-neon-xhigh
     let f_model = ui.frame(COLS, ROWS);
     assert!(
         f_model
@@ -250,7 +268,7 @@ fn agy_default_initial_cursor_and_quick_flows() {
             "--effort",
             "high",
             "--model",
-            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
             "--mode",
             "auto",
             "--remote-control",
@@ -279,23 +297,31 @@ fn codex_default_initial_cursor_and_options() {
     assert!(f.lines[0].text().starts_with("agent-selector codex"));
     assert_eq!(
         command_text(&f),
-        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
     );
-    // 初期カーソルは effort
-    assert_eq!(selected_text(&f), "[-c model_reasoning_effort]");
+    // 初期カーソルは effort (既定の high)
+    assert_eq!(selected_text(&f), "-c 'model_reasoning_effort=\"high\"'");
+    assert_eq!(absent_texts(&f), ["[--search]", "[+ args]"]);
     assert!(f.text().contains("  effort"));
 
-    // 打ってすぐ Enter: --no-daemon が既定で付く
+    // 打ってすぐ Enter: effort・model と --no-daemon が既定で付く
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(plan.program, PathBuf::from("/bin/codex-git"));
     assert_eq!(
         strs(&plan.args),
-        ["--dangerously-bypass-approvals-and-sandbox", "--no-daemon"]
+        [
+            "-c",
+            "model_reasoning_effort=\"high\"",
+            "-m",
+            "gpt-6.2-astra",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--no-daemon"
+        ]
     );
 
-    // effort = xhigh、model = 手で打つ (o4-mini)、権限 = workspace-write、デーモン = 付けない、Web 検索 = 付ける
+    // effort = ultra、model = 手で打つ (o4-mini)、権限 = workspace-write、デーモン = 付けない、Web 検索 = 付ける
     let mut ui = ui_codex(vec!["hello".into()]);
-    press(&mut ui, &[Key::End]); // effort = xhigh
+    press(&mut ui, &[Key::End]); // effort = ultra
     press(&mut ui, &[Key::Right, Key::End, Key::Enter]); // model = 手で打つ
     typed(&mut ui, "o4-mini");
     press(&mut ui, &[Key::Enter]);
@@ -314,7 +340,7 @@ fn codex_default_initial_cursor_and_options() {
         strs(&plan.args),
         [
             "-c",
-            "model_reasoning_effort=\"xhigh\"",
+            "model_reasoning_effort=\"ultra\"",
             "-m",
             "o4-mini",
             "-s",
@@ -346,6 +372,69 @@ fn no_color_wraps_selected_with_braces() {
 }
 
 #[test]
+fn no_color_wraps_a_default_value_with_braces() {
+    let ui = ui_codex(Vec::new()).with_color(false);
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(selected_text(&f), "{-c 'model_reasoning_effort=\"high\"'}");
+}
+
+/// 既定が値の項目で「付けない」(先頭) を選ぶと、灰色の括弧が戻り、起こす引数から外れる
+#[test]
+fn choosing_absent_brings_back_the_gray_brackets() {
+    // claude: アカウント → effort → Home (付けない) → モデル → Home (付けない)
+    let mut ui = ui_claude(Vec::new());
+    press(&mut ui, &[Key::Right, Key::Home, Key::Right, Key::Home]);
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(
+        command_text(&f),
+        "claude [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
+    );
+    assert_eq!(selected_text(&f), "[--model]");
+    assert_eq!(
+        absent_texts(&f),
+        ["[--effort]", "[--remote-control]", "[+ args]"]
+    );
+    // 一覧の既定の印は値の行 (claude-opus-5-5) に残る
+    let opus = f
+        .lines
+        .iter()
+        .find(|l| l.text().contains("claude-opus-5-5"))
+        .expect("一覧に claude-opus-5-5 がある");
+    assert!(
+        opus.spans.iter().any(|s| s.style == Style::DefaultMark),
+        "{}",
+        opus.text()
+    );
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions"]);
+
+    // agy: effort (初期カーソル) → モデル → Home (付けない)
+    let mut ui = ui_agy(Vec::new());
+    press(&mut ui, &[Key::Right, Key::Home]);
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(
+        command_text(&f),
+        "agy-git [--effort] [--model] --dangerously-skip-permissions [--remote-control] [+ args]"
+    );
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions"]);
+
+    // codex: effort (初期カーソル) → Home (付けない) → モデル → Home (付けない)
+    let mut ui = ui_codex(Vec::new());
+    press(&mut ui, &[Key::Home, Key::Right, Key::Home]);
+    let f = ui.frame(COLS, ROWS);
+    assert_eq!(
+        command_text(&f),
+        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
+    );
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(
+        strs(&plan.args),
+        ["--dangerously-bypass-approvals-and-sandbox", "--no-daemon"]
+    );
+}
+
+#[test]
 fn typed_model_validation_and_placeholder_guard() {
     let mut ui = ui_claude(Vec::new());
     // モデル → 手で打つ
@@ -373,7 +462,13 @@ fn typed_model_validation_and_placeholder_guard() {
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(
         strs(&plan.args),
-        ["--model", "opus", "--dangerously-skip-permissions"]
+        [
+            "--effort",
+            "high",
+            "--model",
+            "opus",
+            "--dangerously-skip-permissions"
+        ]
     );
 }
 
@@ -395,7 +490,14 @@ fn remote_control_empty_enter_falls_back_to_unnamed() {
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(
         strs(&plan.args),
-        ["--dangerously-skip-permissions", "--remote-control="]
+        [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-5",
+            "--dangerously-skip-permissions",
+            "--remote-control="
+        ]
     );
 }
 
@@ -458,6 +560,10 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     assert_eq!(
         strs(&plan.args),
         [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-5",
             "--dangerously-skip-permissions",
             "-p",
             "hello world",
@@ -467,7 +573,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     );
     assert_eq!(
         plan.shown,
-        "claude --dangerously-skip-permissions -p 'hello world' --tag a+b"
+        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions -p 'hello world' --tag a+b"
     );
     assert_eq!(plan.line().as_deref(), Some(plan.shown.as_str()));
 
@@ -480,7 +586,13 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(
         strs(&plan.args),
-        ["--dangerously-skip-permissions", "--resume", "session 1"]
+        [
+            "--model",
+            "gemini-4-neon-high",
+            "--dangerously-skip-permissions",
+            "--resume",
+            "session 1"
+        ]
     );
 
     // codex: + キー一発で入力し、起動時の透過引数と併用 (透過引数の後ろに [+ args] が並ぶ)
@@ -488,7 +600,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     let f0 = ui.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f0),
-        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 [+ args]"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 [+ args]"
     );
     assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
     typed(&mut ui, "\"fix bug\" --verbose");
@@ -496,12 +608,16 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     let f1 = ui.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f1),
-        "codex-git [-c model_reasoning_effort] [--model] --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 'fix bug' --verbose"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 'fix bug' --verbose"
     );
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(
         strs(&plan.args),
         [
+            "-c",
+            "model_reasoning_effort=\"high\"",
+            "-m",
+            "gpt-6.2-astra",
             "--dangerously-bypass-approvals-and-sandbox",
             "--no-daemon",
             "-c",
@@ -570,7 +686,12 @@ fn extra_args_reedit_clear_cancel_and_placeholder_guard() {
     let plan_empty_arg = launched(ui.handle(Key::Enter));
     assert_eq!(
         strs(&plan_empty_arg.args),
-        ["--dangerously-skip-permissions", ""]
+        [
+            "--model",
+            "gemini-4-neon-high",
+            "--dangerously-skip-permissions",
+            ""
+        ]
     );
 
     // 3) プレースホルダのまま別項目で Enter すると追加引数入力へ誘導され起動しない
@@ -596,7 +717,17 @@ fn extra_args_reedit_clear_cancel_and_placeholder_guard() {
     typed(&mut ui, "foo\\ ");
     press(&mut ui, &[Key::Enter]);
     let plan = launched(ui.handle(Key::Enter));
-    assert_eq!(strs(&plan.args), ["--dangerously-skip-permissions", "foo "]);
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-5",
+            "--dangerously-skip-permissions",
+            "foo "
+        ]
+    );
 }
 
 #[test]
