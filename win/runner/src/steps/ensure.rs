@@ -1,5 +1,5 @@
 //! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97・99)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI)・
-//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
+//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
 //! 写さず、1 つの約束で ps1 を流す:
 //!
 //! | `-Check` の終了コード | 意味 | apply がすること |
@@ -14,6 +14,9 @@
 //!   一重引用符で囲む (`ps1::ps_quote`)
 //! - 再起動で効くもの (ps1 が印 [`REBOOT_MARK`] の行を出したとき) は、check でも apply でも ⚠ の行を足す。`reboot` の手順 (入れた後に
 //!   再起動が要るアプリ) は、apply で入れた・揃えた後にも同じ行を足す。runner は再起動しない
+//! - apply で入れた・揃えた (0 で終わった) 後にも ps1 が ※ の行を出していれば (揃えられないものが残った・サインインし直すなど)、その行を添えた
+//!   ⚠ (manual) の行を足す (揃えたことだけを出して、残った手を落とさない)。check・dry-run で入れる・揃えるときも、-Check が ※ の行を
+//!   出していれば (揃えても残るもの: 組織の管理で決まっている値・画面でだけ切れる値など)、同じく ⚠ の行に添える (apply の後に残る手を前にも見せる)
 //! - ps1 の締めの行の文言 (「→ <command> で入れる」「→ <command> で揃える」「→ ※ の手順で直す」) と見出しを変えるときは、ここも直す
 //!   (試験が ps1 の字と突き合わせる)
 
@@ -32,6 +35,9 @@ const REBOOT_TEXT: &str = "再起動で効く (Windows を再起動する。runn
 
 /// winget のアプリの ps1 (版を固定しないアプリを、入っていなければ入れる。win/README.md の「winget のアプリ」)
 const WINGET_APP: &str = "win/winget-app/Install-WingetApp.ps1";
+
+/// プライバシーの設定の ps1 (-Scope User と -Scope Machine の 2 つの手順で流す。win/README.md の「プライバシーの設定」)
+const PRIVACY: &str = "win/privacy/Set-Privacy.ps1";
 
 /// ホストの値から ps1 の引数 (名前, 値) を作る関数
 pub type HostParams = fn(&HostValues) -> Vec<(&'static str, String)>;
@@ -316,6 +322,61 @@ pub const SPECS: &[EnsureSpec] = &[
             "外すには PowerShell で Remove-OneDrive を打つか、dotfiles apply --steps onedrive-removal を流し直す (Windows の「設定」→「アプリ」から外してもよい)",
         ],
     },
+    // プライバシーの設定 (新しい PC のセットアップ (OOBE) の「デバイスのプライバシー設定の選択」で選ぶもの) を、共有しない側に揃える。1 つの ps1 を、
+    // このユーザーの値 (HKCU。UAC は出ない) と PC 全体の値 (HKLM。ps1 が System32 の Windows PowerShell を UAC で昇格させる) の 2 つの手順に分けて
+    // 流す (SSH の会話でも、このユーザーの値は揃う)。組織の管理 (グループ ポリシー・MDM) が共有する側に決めた値は書かずに、ps1 が ※ の手順で直すと
+    // 出す。書く前の値は ps1 が %LOCALAPPDATA%\dotfiles\state\privacy.previous.json に残す
+    EnsureSpec {
+        id: "privacy-user",
+        order: 99,
+        title: "このユーザーのプライバシーの設定 (手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識) を共有しない側に揃える",
+        gate: Gate::Tool("windowsPrivacy"),
+        script: PRIVACY,
+        params: &[("Scope", "User")],
+        host_params: None,
+        command: "Set-Privacy -Scope User",
+        sync_notice: "このユーザーのプライバシーの設定に共有する側のものがあるので、共有しない側に揃えます",
+        header: "プライバシーの設定 (このユーザー",
+        check_secs: 60,
+        apply_secs: 120,
+        uac: false,
+        reboot: false,
+        ok_text: "このユーザーのプライバシーの設定は、共有しない側に揃っています。",
+        install_notice: "",
+        drift: "共有する側の設定がある",
+        done: &[
+            "このユーザーのプライバシーの設定を共有しない側に揃えました (「設定」を開いていれば、開き直すと新しい値が出る)。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\privacy.previous.json にある (戻し方は win/README.md の「プライバシーの設定」)。",
+        ],
+        fix: &[
+            "揃えるには PowerShell で Set-Privacy -Scope User を打つか、dotfiles apply --steps privacy-user を流し直す",
+        ],
+    },
+    EnsureSpec {
+        id: "privacy-machine",
+        order: 99,
+        title: "PC 全体のプライバシーの設定 (位置情報・デバイスの検索・診断データ) を共有しない側に揃える (UAC の確認が出る)",
+        gate: Gate::Tool("windowsPrivacy"),
+        script: PRIVACY,
+        params: &[("Scope", "Machine")],
+        host_params: None,
+        command: "Set-Privacy -Scope Machine",
+        sync_notice: "PC 全体のプライバシーの設定に共有する側のものがあるので、共有しない側に揃えます",
+        header: "プライバシーの設定 (PC 全体",
+        check_secs: 60,
+        // UAC の確認を押すまでの間も待つ
+        apply_secs: 600,
+        uac: true,
+        reboot: false,
+        ok_text: "PC 全体のプライバシーの設定は、共有しない側に揃っています。",
+        install_notice: "",
+        drift: "共有する側の設定がある",
+        done: &[
+            "PC 全体のプライバシーの設定を共有しない側に揃えました。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\privacy.previous.json にある (戻し方は win/README.md の「プライバシーの設定」)。",
+        ],
+        fix: &[
+            "揃えるには PowerShell で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流し直す (UAC の確認で「はい」を押す。管理者でない SSH の会話では出せないので、デスクトップの端末で流す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
+        ],
+    },
     // WSL と distro (ホストの値の [wsl]。書かなければ Ubuntu-24.04 を u24 の名前で)。WSL の機能が無ければ (%ProgramFiles%\WSL に無い) ps1 が
     // System32 の wsl.exe を UAC で昇格させて wsl --install --no-distribution を流し (確認が 1 回出る)、効くのは再起動の後 (ps1 が入れた印を置き、
     // 「再起動で効く」と出す。runner は再起動しない。再起動の後の apply で distro を入れる)。WSL が無いのに、ほかのわけで再起動を待っていれば
@@ -483,7 +544,7 @@ impl Step for EnsureStep {
                     ("", "揃える")
                 };
                 let shown = format!("{name}{args}");
-                match mode {
+                let mut rows = match mode {
                     Mode::Check => vec![self.pending(plan, &shown)],
                     Mode::DryRun { .. } => {
                         ctx.say(format!("[dry-run] {shown} を流す ({label})"));
@@ -492,7 +553,23 @@ impl Step for EnsureStep {
                     Mode::Apply { .. } => {
                         return self.act(ctx, shell, &script_str, plan, args);
                     }
+                };
+                // -Check が ※ の行も出していれば (揃えても残るもの)、apply の後と同じく ※ の行を添えた ⚠ の行を足す
+                let notes = manual_notes(&r.output);
+                if !notes.is_empty() {
+                    let even = if plan == Plan::Install {
+                        "入れても"
+                    } else {
+                        "揃えても"
+                    };
+                    let mut o =
+                        Outcome::new(Kind::Manual, format!("{even}、※ の手順ですることが残る"));
+                    for n in notes {
+                        o = o.note(n);
+                    }
+                    rows.push(o);
                 }
+                rows
             }
         };
         if plan != Plan::CheckFailed && has_reboot_mark(&r.output) {
@@ -635,6 +712,17 @@ impl EnsureStep {
             let mut out = vec![Outcome::new(Kind::Ok, format!("{did}た"))];
             if s.reboot || has_reboot_mark(&r.output) {
                 out.push(Outcome::new(Kind::Manual, REBOOT_TEXT));
+            }
+            let notes = manual_notes(&r.output);
+            if !notes.is_empty() {
+                let mut o = Outcome::new(
+                    Kind::Manual,
+                    format!("{did}たが、※ の手順ですることが残っている"),
+                );
+                for n in notes {
+                    o = o.note(n);
+                }
+                out.push(o);
             }
             return out;
         }
@@ -926,6 +1014,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn notes_left_after_sync_are_shown_before_apply() {
+        // 揃えられる差と、揃えても残るもの (※) が両方あれば、check・dry-run は揃える行に加えて、※ を添えた ⚠ の行を出す
+        let both = (
+            1,
+            vec![
+                "作り物の設定 (ホストの値)".to_string(),
+                "⚠️ 作り物の設定がホストの値と違う → Set-Fake で揃える ⚠️".to_string(),
+                "※ 画面で切る".to_string(),
+            ],
+        );
+        for mode in [Mode::Check, DRY] {
+            let (o, _, calls) = run_spec(&SETTING, &sys(both.clone(), (0, vec![])), mode);
+            assert_eq!(
+                o,
+                vec![
+                    Outcome::new(
+                        Kind::Fix,
+                        "ホストの値と違う → apply で揃える (Set-Fake.ps1)"
+                    ),
+                    Outcome::new(Kind::Manual, "揃えても、※ の手順ですることが残る")
+                        .note("画面で切る"),
+                ],
+                "{mode:?}"
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
+        }
+        // apply は、揃えた後に ps1 が出した ※ を添える (前からの形)
+        let after = (0, vec!["※ 画面で切る".to_string()]);
+        let (o, _, calls) = run_spec(&SETTING, &sys(both, after), APPLY);
+        assert_eq!(
+            o,
+            vec![
+                Outcome::new(Kind::Ok, "揃えた"),
+                Outcome::new(Kind::Manual, "揃えたが、※ の手順ですることが残っている")
+                    .note("画面で切る"),
+            ]
+        );
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+    }
+
     /// onedrive-removal: リンク・バックアップで外さないときは、どれで外さないかを締めの表の行に出す (ps1 の締めの行の字)
     #[test]
     fn onedrive_manual_row_names_the_link_and_backup() {
@@ -1199,12 +1328,15 @@ mod tests {
         // 字体はどのホストでも (minimum でも) 入れる
         assert_eq!(spec("nerd-font").gate, Gate::Always);
         assert!(!spec("nerd-font").uac);
-        // Windows の設定: 道具の switch・UAC (既定の文字コードは HKLM。OneDrive はこのユーザーのものだけを外すので出ない)・揃える前の行がある
+        // Windows の設定: 道具の switch・UAC (既定の文字コードとプライバシーの PC 全体の値は HKLM。OneDrive はこのユーザーのものだけを外すので
+        // 出ない)・揃える前の行がある
         for (id, gate, uac) in [
             ("power", "windowsPower", false),
             ("google-ime-only", "windowsGoogleImeOnly", false),
             ("utf8-locale", "windowsUtf8Locale", true),
             ("onedrive-removal", "windowsOneDriveRemoval", false),
+            ("privacy-user", "windowsPrivacy", false),
+            ("privacy-machine", "windowsPrivacy", true),
         ] {
             let s = spec(id);
             assert_eq!(s.gate, Gate::Tool(gate), "{id}");
@@ -1315,6 +1447,175 @@ mod tests {
                 "{c}"
             );
         }
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+    }
+
+    /// privacy-user・privacy-machine: 1 つの ps1 に -Scope User・-Scope Machine を渡す 2 つの手順 (同じ switch)。UAC を先に知らせるのは PC 全体の
+    /// 値だけ。組織の管理で決まっていて揃えられないものだけなら、揃えにいかずに ※ の行を添えて知らせる
+    #[test]
+    fn privacy_splits_the_user_and_machine_values() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = std::fs::read_to_string(repo.join(PRIVACY)).unwrap();
+        for (id, scope, uac) in [
+            ("privacy-user", "User", false),
+            ("privacy-machine", "Machine", true),
+        ] {
+            let s = spec(id);
+            assert_eq!(s.gate, Gate::Tool("windowsPrivacy"), "{id}");
+            assert_eq!(s.script, PRIVACY, "{id}");
+            assert_eq!(s.params, &[("Scope", scope)], "{id}");
+            assert_eq!(s.command, format!("Set-Privacy -Scope {scope}"), "{id}");
+            assert_eq!(s.uac, uac, "{id}");
+            assert!(s.host_params.is_none(), "{id}");
+            // ps1 の手で打つ形 (Get-PrivacyCommand) と同じ字
+            assert!(text.contains(&format!("'{}'", s.command)), "{id}");
+            let fixable = (
+                1,
+                vec![
+                    format!("{}。共有しない側に揃える)", s.header),
+                    format!(
+                        "⚠️ プライバシーの設定に、共有する側のものがある → {} で揃える ⚠️",
+                        s.command
+                    ),
+                ],
+            );
+            let (o, out, calls) = run(id, &sys(fixable, (0, vec![])), APPLY);
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{id}");
+            assert_eq!(ends(&calls), vec!["-Check", ""], "{id}");
+            for c in &calls {
+                assert!(
+                    c.contains(&format!("Set-Privacy.ps1' -Scope '{scope}'")),
+                    "{c}"
+                );
+            }
+            assert_eq!(out.contains("UAC の確認が出ることがあります"), uac, "{out}");
+        }
+        // 組織の管理が共有する側に決めたものだけ: 揃えにいかず、※ の行を添えて知らせる (ps1 の締めの行の字)
+        let line = "⚠️ プライバシーの設定に、ここでは揃えられないものがある → ※ の手順で直す ⚠️";
+        assert!(text.contains(line));
+        let manual = (
+            1,
+            vec![
+                "プライバシーの設定 (PC 全体。共有しない側に揃える。書くときは UAC の確認が出る)".to_string(),
+                "⚠ デバイスの検索 : 組織の管理で共有する側に決まっている (runner は書かない)".to_string(),
+                line.to_string(),
+                "※ デバイスの検索は、組織の管理 (グループ ポリシーか MDM: …) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く".to_string(),
+            ],
+        );
+        for mode in [Mode::Check, DRY, APPLY] {
+            let (o, _, calls) = run("privacy-machine", &sys(manual.clone(), (0, vec![])), mode);
+            assert_eq!(o.len(), 1, "{mode:?}");
+            assert_eq!(o[0].kind, Kind::Manual, "{mode:?}");
+            // 行には ps1 の締めの行のわけを出す
+            assert_eq!(
+                o[0].text,
+                "プライバシーの設定に、ここでは揃えられないものがある → ※ の手順で直す (runner は揃えない)"
+            );
+            assert!(
+                o[0].notes[0].starts_with("デバイスの検索は、組織の管理"),
+                "{:?}",
+                o[0].notes
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
+        }
+        // 揃えた後にも組織の管理で揃えられないものが残れば、揃えた行に加えて ※ の行を添えた manual の行を出す
+        let fixable = (
+            1,
+            vec![
+                "プライバシーの設定 (PC 全体。共有しない側に揃える。書くときは UAC の確認が出る)".to_string(),
+                "⚠️ PC 全体のプライバシーの設定に、共有する側のものがある → Set-Privacy -Scope Machine で揃える (UAC の確認が出る) ⚠️".to_string(),
+            ],
+        );
+        let after = (
+            0,
+            vec![
+                "※ デバイスの検索は、組織の管理 (…) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く".to_string(),
+                "揃えた".to_string(),
+            ],
+        );
+        let (o, _, _) = run("privacy-machine", &sys(fixable, after), APPLY);
+        assert_eq!(o.len(), 2);
+        assert_eq!(o[0], Outcome::new(Kind::Ok, "揃えた"));
+        assert_eq!(o[1].kind, Kind::Manual);
+        assert_eq!(o[1].text, "揃えたが、※ の手順ですることが残っている");
+        assert_eq!(
+            o[1].notes,
+            vec![
+                "デバイスの検索は、組織の管理 (…) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く"
+            ]
+        );
+    }
+
+    /// privacy-machine: 位置情報サービスのトグルは書かない (書いても Windows が戻す)。on なら、どのモードでも「揃えた」と出さずに、
+    /// ※ の手順 (「設定」の画面で切る) を添えた ⚠ の行を出す
+    #[test]
+    fn privacy_location_toggle_is_left_to_the_settings_screen() {
+        let header =
+            "プライバシーの設定 (PC 全体。共有しない側に揃える。書くときは UAC の確認が出る)";
+        let note = "位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)";
+        let row = "⚠ 位置情報 (位置情報サービスのトグル) : on → 「設定」の画面で off にする (runner は書かない)";
+        // トグルだけが on: ps1 を流さずに ⚠ の行 (行のわけは ps1 の締めの行の → の前)
+        let only = (
+            1,
+            vec![
+                header.to_string(),
+                row.to_string(),
+                "⚠️ 位置情報 (位置情報サービスのトグル)は、「設定」の画面でだけ off にできる → ※ の手順で直す ⚠️".to_string(),
+                format!("※ {note}"),
+            ],
+        );
+        for mode in [Mode::Check, DRY, APPLY] {
+            let (o, _, calls) = run("privacy-machine", &sys(only.clone(), (0, vec![])), mode);
+            assert_eq!(
+                o,
+                vec![
+                    Outcome::new(
+                        Kind::Manual,
+                        "位置情報 (位置情報サービスのトグル)は、「設定」の画面でだけ off にできる → ※ の手順で直す (runner は揃えない)"
+                    )
+                    .note(note)
+                ],
+                "{mode:?}"
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
+        }
+        // ほかの値の差もある: check・dry-run は揃える行とトグルの ⚠ の行、apply は揃えた行とトグルの ⚠ の行
+        let both = (
+            1,
+            vec![
+                header.to_string(),
+                "⚠ 位置情報 (位置情報サービス) : on → off にする (UAC の確認が出る)".to_string(),
+                row.to_string(),
+                "⚠️ PC 全体のプライバシーの設定に、共有する側のものがある → Set-Privacy -Scope Machine で揃える (UAC の確認が出る) ⚠️".to_string(),
+                format!("※ {note}"),
+            ],
+        );
+        for mode in [Mode::Check, DRY] {
+            let (o, _, _) = run("privacy-machine", &sys(both.clone(), (0, vec![])), mode);
+            assert_eq!(o.len(), 2, "{mode:?}");
+            assert_eq!(o[0].kind, Kind::Fix, "{mode:?}");
+            assert_eq!(
+                o[1],
+                Outcome::new(Kind::Manual, "揃えても、※ の手順ですることが残る").note(note),
+                "{mode:?}"
+            );
+        }
+        let after = (
+            0,
+            vec![
+                row.to_string(),
+                format!("※ {note}"),
+                "書ける値は揃えた (※ の手順ですることが残っている)".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("privacy-machine", &sys(both, after), APPLY);
+        assert_eq!(
+            o,
+            vec![
+                Outcome::new(Kind::Ok, "揃えた"),
+                Outcome::new(Kind::Manual, "揃えたが、※ の手順ですることが残っている").note(note),
+            ]
+        );
         assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 }
