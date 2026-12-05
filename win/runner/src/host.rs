@@ -755,7 +755,7 @@ pub struct HostValues {
     /// T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code] clearClaudeEntrypoint`。書かなければ false)。クレジットを使う間
     /// だけの手当て (dotfiles-private の docs/adr/091_t3_code_opt_in_*)。Linux の `dotfiles.t3Code.clearClaudeEntrypoint` と同じ
     pub t3_clear_claude_entrypoint: bool,
-    /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ新しい PC の手順の値)。使うのは道具の switch `windowsPower` の手順 power だけ
+    /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ `PowerValues::default` の値)。使うのは道具の switch `windowsPower` の手順 power だけ
     pub power: PowerValues,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,
@@ -1219,10 +1219,11 @@ pub struct PowerValues {
 }
 
 impl Default for PowerValues {
-    /// 書かなければ、新しい PC の手順の値 (画面を消すのもスリープも 5 時間後・休止状態にしない・スクリーンセーバーなし)
+    /// 書かなければ、画面を消すのは 2 時間後・スリープは 5 時間後・休止状態にしない・スクリーンセーバーなし
+    /// (Set-Power.ps1 の引数の既定と同じ)
     fn default() -> Self {
         PowerValues {
-            monitor_off_minutes: 300,
+            monitor_off_minutes: 120,
             sleep_minutes: 300,
             hibernate_minutes: 0,
             screen_saver: false,
@@ -1735,9 +1736,9 @@ mod tests {
     }
 
     #[test]
-    fn power_values_default_to_the_new_pc_values_and_are_checked() {
+    fn power_values_have_defaults_and_are_checked() {
         let want = PowerValues {
-            monitor_off_minutes: 300,
+            monitor_off_minutes: 120,
             sleep_minutes: 300,
             hibernate_minutes: 0,
             screen_saver: false,

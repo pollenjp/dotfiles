@@ -1482,7 +1482,7 @@ in
       example = true;
       description = ''
         Windows の電源 (電源につないだときの、画面を消すまで・スリープするまで・休止状態にするまでの時間) とスクリーンセーバーを、
-        runner のホストの値の `[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`。書かなければ 300 分・300 分・
+        runner のホストの値の `[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`。書かなければ 120 分・300 分・
         しない・なし) に揃えるマシンか。`powercfg /change` (今の電源プランの AC の値) と HKCU のスクリーンセーバーの値を書く。管理者の権限は要らない
         (win/README.md の「電源とスクリーンセーバー」)。
 

@@ -16,7 +16,7 @@ dotfiles の win/power/Set-Power.ps1 を %USERPROFILE%\.config\powershell\ へ�
 BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無い UTF-8 を CP932 として読む)。
 
 .PARAMETER MonitorOffMinutes
-電源につないだとき、画面を消すまでの分 (0 は消さない)。既定は新しい PC の手順の値 (300 分 = 5 時間)。
+電源につないだとき、画面を消すまでの分 (0 は消さない)。既定は 120 分 (2 時間)。
 
 .PARAMETER SleepMinutes
 電源につないだとき、スリープするまでの分 (0 はしない)。既定は 300 分。
@@ -32,7 +32,7 @@ off (なしにする。既定) か keep (触らない)。
 #>
 [CmdletBinding()]
 param(
-    [int]$MonitorOffMinutes = 300,
+    [int]$MonitorOffMinutes = 120,
     [int]$SleepMinutes = 300,
     [int]$HibernateMinutes = 0,
     [ValidateSet('off', 'keep')][string]$ScreenSaver = 'off',

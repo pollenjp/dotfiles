@@ -193,7 +193,7 @@ hint = "PowerShell で Install-NerdFont -Check を打つと、MesloLGM Nerd Font
 [[files]]
 src = "power/Set-Power.ps1"
 dst = "%USERPROFILE%/.config/powershell/Set-Power.ps1"
-hint = "PowerShell で Set-Power -Check を打つと、電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーの、新しい PC の手順の値との差が分かる (runner の dotfiles apply が揃えるのはホストの値の [tools] windowsPower が on のマシンだけで、値はホストの値の [power]。管理者の権限は要らない)"
+hint = "PowerShell で Set-Power -Check を打つと、電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーの、既定の値 (画面を消すまで 120 分・スリープ 300 分・休止状態にしない・スクリーンセーバーなし) との差が分かる (runner の dotfiles apply が揃えるのはホストの値の [tools] windowsPower が on のマシンだけで、値はホストの値の [power]。管理者の権限は要らない)"
 
 [[files]]
 src = "google-japanese-input/Set-GoogleImeOnly.ps1"

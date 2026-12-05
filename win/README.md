@@ -667,7 +667,7 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
 [power]                       # 電源とスクリーンセーバー (効くのは [tools] windowsPower = true のとき。電源につないだときの値で、分。0 はしない)
-monitorOffMinutes = 300       # 画面を消すまで (書かなければ 300)
+monitorOffMinutes = 120       # 画面を消すまで (書かなければ 120)
 sleepMinutes = 300            # スリープするまで (書かなければ 300)
 hibernateMinutes = 0          # 休止状態にするまで (書かなければ 0 = しない)
 screenSaver = false           # false はスクリーンセーバーをなしにする (既定)。true は dotfiles が触らない
@@ -755,7 +755,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))
 - Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`) も all で on、minimum では off
   (新しい PC の手順の手作業を移したもの。WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。`windowsUtf8Locale` は揃えるときに
-  UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。電源の値は `[power]` (書かなければ新しい PC の手順の値: 画面を消すのもスリープも
+  UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
   300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
   [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
@@ -4439,7 +4439,7 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
 
 | 値 (`[power]`) | 既定 (書かなければ) | 書く先 |
 | --- | --- | --- |
-| `monitorOffMinutes` | 300 (5 時間) | 今の電源プランの「電源につないだとき、画面を消す」(`powercfg /change monitor-timeout-ac`) |
+| `monitorOffMinutes` | 120 (2 時間) | 今の電源プランの「電源につないだとき、画面を消す」(`powercfg /change monitor-timeout-ac`) |
 | `sleepMinutes` | 300 (5 時間) | 「電源につないだとき、スリープ」(`powercfg /change standby-timeout-ac`) |
 | `hibernateMinutes` | 0 (しない) | 「電源につないだとき、休止状態」(`powercfg /change hibernate-timeout-ac`) |
 | `screenSaver` | `false` (なしにする) | `HKCU\Control Panel\Desktop` の `SCRNSAVE.EXE` を消し、`ScreenSaveActive` を `0` にする (Windows の設定で「(なし)」を選んだときと同じ)。`true` なら触らない |
@@ -4457,8 +4457,8 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
 | コマンド | すること |
 | --- | --- |
 | `dotfiles apply --steps power` | ホストの値の `[power]` に揃える |
-| `Set-Power -Check` (PowerShell) | 新しい PC の手順の値 (既定) との差を出すだけ (揃っていれば終了コード 0、差があれば 1、読めなければ 2)。ホストの値を変えたなら、同じ値を `-MonitorOffMinutes`・`-SleepMinutes`・`-HibernateMinutes`・`-ScreenSaver off\|keep` で渡す |
-| `Set-Power` (PowerShell) | 渡した値 (既定は新しい PC の手順の値) に揃える |
+| `Set-Power -Check` (PowerShell) | 既定の値との差を出すだけ (揃っていれば終了コード 0、差があれば 1、読めなければ 2)。ホストの値を変えたなら、同じ値を `-MonitorOffMinutes`・`-SleepMinutes`・`-HibernateMinutes`・`-ScreenSaver off\|keep` で渡す |
+| `Set-Power` (PowerShell) | 渡した値 (渡さなければ既定の値) に揃える |
 
 - 試験は `power/Set-Power.Tests.ps1` (powercfg の出力の読み方 (英語・日本語)・差・終了コード・状態の表と、powercfg とレジストリを偽物にした流れ):
 
