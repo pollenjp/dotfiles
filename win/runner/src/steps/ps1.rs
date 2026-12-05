@@ -180,7 +180,7 @@ pub const ONE_PASSWORD_INSTALLED: &str = "1Password の鍵は、1Password の SS
 
 /// claude-desktop の、Claude の設定 > デスクトップアプリ の 2 つの切り替え (システムトレイ・スタートアップ時に実行) の行に添える、
 /// 設定の開き方 (Windows 11 の VM で確かめた)。設定の窓は前に開いていた節で開くので、左の一覧で選ぶ一手が要る
-const CLAUDE_DESKTOP_SETTINGS_HOW: &str = "[段 2: 画面] Claude の設定は、Claude の窓の ☰ → ファイル → 設定 (Ctrl+,) で開き、左の一覧で「デスクトップアプリ」を選ぶ (設定の窓は前に開いていた節で開く)";
+const CLAUDE_DESKTOP_SETTINGS_HOW: &str = "[段 2: 画面] Claude の設定は、Claude の窓の ☰ → ファイル → 設定 (Ctrl+カンマ) で開き、左の一覧で「デスクトップアプリ」を選ぶ (設定の窓は前に開いていた節で開く)";
 
 /// 1Password を使わないホストで、ps1 に渡す引数と、手で打つ直し方のコマンドに添える字
 const NO_ONE_PASSWORD: &str = " -NoOnePassword";
@@ -3115,8 +3115,9 @@ mod tests {
             o.iter().map(|x| (x.kind, x.text.clone())).collect()
         };
 
-        // 1 のわけが設定だけ: 揃っている行の後ろに、印ごとの ⚠ の行 (トレイ・スタートアップの順)。check も apply も打つのは -Check だけ
-        for mode in [Mode::Check, APPLY] {
+        // 1 のわけが設定だけ: 揃っている行の後ろに、印ごとの ⚠ の行 (トレイ・スタートアップの順)。check・dry-run・apply とも打つのは
+        // -Check だけで、設定 1 つに 1 行 (同じ行を重ねない)
+        for mode in [Mode::Check, Mode::DryRun { force: false }, APPLY] {
             let sys1 = sys(
                 (1, vec![header_line(s), tray.into(), startup.into()]),
                 (9, vec![]),
