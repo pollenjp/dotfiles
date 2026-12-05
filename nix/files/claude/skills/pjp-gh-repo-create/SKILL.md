@@ -10,6 +10,8 @@ description: GitHub に新しい repo を作るときに読む。gh repo create 
 
 GitHub に repo を作ったら、続けて下の表の設定を on にする。ユーザーの既定なので、打つ前に確認を取らない。
 
+private な repo を作って CI を用意する場合、skill の一覧に `pjp-actions-runner` があれば続けて読む。
+
 ## 設定
 
 | 画面での名前 (Settings → General → Pull Requests) | API のフィールド | `gh repo edit` のフラグ |
