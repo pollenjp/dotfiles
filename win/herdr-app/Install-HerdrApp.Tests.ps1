@@ -538,6 +538,31 @@ Test-Case '-Uninstall と -IfMissing を一緒に打つと、状態も読まず�
 
 Remove-Item -LiteralPath 'Env:HERDR_RELEASES_URL' -ErrorAction SilentlyContinue
 
+# Assert-HerdrAppExe: 落とした exe の版を読めなければ、待つ時間を延ばして読み直す (入れたばかりの exe は初めて起こすときに遅れることがある)。
+# 署名と版の読み取りは偽物にする
+function Get-HerdrAppSignature { param($Path) $null }
+function Test-HerdrAppSignature { param($Signature) $null }
+function Get-HerdrAppExeVersion {
+    param($Exe, $Name, $TimeoutMs = 10000)
+    $script:Timeouts.Add("$TimeoutMs")
+    if ($script:Reads.Count -gt 0) { return $script:Reads.Dequeue() }
+    $null
+}
+function Wait-HerdrAppRetry { $script:Waits++ }
+function Invoke-Assert {
+    param([object[]]$Reads)
+    $script:Timeouts = [System.Collections.Generic.List[string]]::new()
+    $script:Waits = 0
+    $script:Reads = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($r in $Reads) { $script:Reads.Enqueue($r) }
+    $result = try { $null = Assert-HerdrAppExe -Exe 'C:\x\herdr-app.exe' -Name 'herdr-app' -Version '0.1.16' 6>&1; 'ok' } catch { $_.Exception.Message }
+    "$result | $($script:Timeouts -join ',') | $($script:Waits)"
+}
+Test-Case '落とした exe の版が 1 回目で読めれば、読み直さない' 'ok | 10000 | 0' { Invoke-Assert -Reads @('0.1.16') }
+Test-Case '初めは読めず、読み直して読めれば入れる (待つ時間を延ばす)' 'ok | 10000,30000 | 1' { Invoke-Assert -Reads @($null, '0.1.16') }
+Test-Case '3 回とも読めなければ、読めないと出して入れない' '落とした herdr-app.exe の版を読めない (herdr-app.exe --version が 60 秒までに答えない・起こせない)。入れない | 10000,30000,60000 | 2' { Invoke-Assert -Reads @($null, $null, $null) }
+Test-Case '違う版は読み直さずに入れない' '落とした herdr-app.exe の版が 0.1.15 で、固定した版 0.1.16 と違う。入れない | 10000 | 0' { Invoke-Assert -Reads @('0.1.15') }
+
 if ($script:Failures -gt 0) {
     Write-Host "$($script:Failures) 件失敗"
     exit 1
