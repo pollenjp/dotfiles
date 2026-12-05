@@ -80,6 +80,9 @@ export const ScrollHandle = { new: () => { const items = []; return { items, scr
   );
   pkg("herdr", FAKE_HERDR);
   copyFileSync(join(modDir, "main.js"), join(work, "main.mjs"));
+  // main.js が読む隣の marks.js (ES module。一時ディレクトリの package.json の type で .js を ES module として読ませる)
+  copyFileSync(join(modDir, "marks.js"), join(work, "marks.js"));
+  writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   const store = new Map();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,

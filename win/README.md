@@ -33,10 +33,11 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `herdr-app/mods/pjp-hub-panel/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-hub-panel\` (herdr-app の home の `mods\`。manifest では配らず、runner の `herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。ハブの Claude がユーザーに見せる panel (質問・チケットと進み具合と PR の木・問いへの答え (Q&A)・状況の説明・進み具合・一覧・図) ([後述](#herdr-app-の-mod)) |
 | `herdr-app/mods/pjp-prefix/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-prefix\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。旧 herdr の prefix (`Ctrl+K`) の小窓で、次の 1 キーで分割・タブ・worktree などの命令を流す ([後述](#herdr-app-のキー)) |
 | `herdr-app/mods/pjp-worktree-remove/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-worktree-remove\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。prefix の後の `d` と `Ctrl+Q` が開く小窓で、今の space の端末を全部止め、終わるのを待ってから space を閉じて worktree を消す ([後述](#herdr-app-のキー)) |
-| `herdr-app/mods/pjp-sidebar-tabs/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-sidebar-tabs\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。左のサイドパネルの上端に、Spaces と Agents を切り替えるアイコンのタブを描く (layout pjp-main の stack `sidebar-lists` の header。[後述](#サイドパネルのタブ-pjp-sidebar-tabs)) |
-| `herdr-app/keys.json` | `%USERPROFILE%\.config\herdr-app\keys.json` の一部のキー (herdr-app の home。manifest では配らず、runner の `herdr-app-keys` の手順が書き足す) | herdr-app のキーのうち、dotfiles が持つキーだけ (space とタブの移動・prefix の `Ctrl+K`・worktree を消す確かめの小窓の `Ctrl+Q`・サイドパネルのタブを切り替える `Ctrl+Alt+←→`) ([後述](#herdr-app-のキー)) |
+| `herdr-app/mods/pjp-sidebar-tabs/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-sidebar-tabs\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。左のサイドパネルの上端に、会話の木・Spaces・Agents を切り替えるアイコンのタブを描く (layout pjp-main の stack `sidebar-lists` の header。[後述](#サイドパネルのタブ-pjp-sidebar-tabs)) |
+| `herdr-app/mods/pjp-convo-tree/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-convo-tree\` (`herdr-app-mods` の手順が配る) | 自作の herdr-app の mod。左のサイドパネルの一番左の (既定で開く) タブで、ハブの会話の space から、そのペインと、会話が立てた子の space を 1 本の木に描く (Spaces と Agents を合わせたもの。試験は `herdr-app/pjp-convo-tree.test.mjs`。[後述](#会話の木-pjp-convo-tree)) |
+| `herdr-app/keys.json` | `%USERPROFILE%\.config\herdr-app\keys.json` の一部のキー (herdr-app の home。manifest では配らず、runner の `herdr-app-keys` の手順が書き足す) | herdr-app のキーのうち、dotfiles が持つキーだけ (space とタブの移動・prefix の `Ctrl+K`・worktree を消す確かめの小窓の `Ctrl+Q`・サイドパネルのタブを左右に送る `Ctrl+Alt+←→`) ([後述](#herdr-app-のキー)) |
 | `herdr-app/keys.defaults.json` | (配らない。runner の `herdr-app-keys` の手順が読む) | herdr-app の既定の値のうち、dotfiles が上書きしてよいもの (`Ctrl+PageUp`・`Ctrl+PageDown` のタブの移動) ([後述](#herdr-app-のキー)) |
-| `herdr-app/mods/pjp-spaces/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-spaces\` と、同梱の `layouts\main.json` を写した `layouts\pjp-main.json` (manifest でも `herdr-app-mods` でも配らず、runner の `herdr-app-pjp-spaces` の手順が `herdrHub` のホストに置く) | ハブの herdr-app の mod (herdr-app の同梱の spaces を写したもの。写した元は `herdr-app/upstream/spaces/` に元のまま置き、試験は `herdr-app/pjp-spaces.test.mjs`)。sidebar の space の行の 2 行目にハブと子の印を出す。pjp-main は sidebar の spaces を pjp-spaces に替え、Spaces と Agents を上端のタブ (`pjp-sidebar-tabs`) で切り替える layout で、初めて置くときに表示する layout にする ([後述](#herdr-app-の印-pjp-spaces)) |
+| `herdr-app/mods/pjp-spaces/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-spaces\` と、同梱の `layouts\main.json` を写した `layouts\pjp-main.json` (manifest でも `herdr-app-mods` でも配らず、runner の `herdr-app-pjp-spaces` の手順が `herdrHub` のホストに置く) | ハブの herdr-app の mod (herdr-app の同梱の spaces を写したもの。写した元は `herdr-app/upstream/spaces/` に元のまま置き、試験は `herdr-app/pjp-spaces.test.mjs`)。sidebar の space の行の 2 行目にハブと子の印を出す (印の計算は `marks.js` に分け、会話の木の mod `pjp-convo-tree` に同じ中身の写しを置く)。pjp-main は sidebar の spaces を pjp-spaces に替え、会話の木・Spaces・Agents を上端のタブ (`pjp-sidebar-tabs`) で切り替える layout で、初めて置くときに表示する layout にする ([後述](#herdr-app-の印-pjp-spaces)) |
 | `herdr-app/Install-HerdrApp.ps1` | `%USERPROFILE%\.config\powershell\Install-HerdrApp.ps1` | Windows の herdr-app (herdr の desktop app) と herdr-core を、dotfiles が固定した版で公式の install.ps1 と同じ置き場所に入れる・外す。自己更新の取得元を、固定した版だけを載せた手元のフィードに替える。PowerShell の `Install-HerdrApp` から呼ぶ。setup が入れて揃えるのは herdr と同じ `dotfiles.wsl.windowsFiles.herdr.enable = true` のマシン ([後述](#herdr-app)) |
 | (`nix/pkgs/herdr-core/releases.json`) | `%USERPROFILE%\.config\powershell\herdr-releases.json` | herdr-app と herdr-core の固定した版と sha256。`Install-HerdrApp.ps1` が読む。Linux の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#固定した版を上げる)) |
 | `powertoys/keyboard-manager/default.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\Keyboard Manager\default.json` | PowerToys の Keyboard Manager の割り当て (CapsLock → F13 など)。エンジンが読む ([後述](#powertoys)、[TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b)) |
@@ -1564,7 +1565,8 @@ dotfiles apply --steps herdr-app-mods             # 置く
 | `pjp-hub-panel` | `main.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A の項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケットの行の ID の右のボタンで、ID だけをクリップボードへ写せる。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送る (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末を全部止め、終わるのを待ってから space を閉じて worktree を消す ([次節](#herdr-app-のキー))。止める端末・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
-| `pjp-sidebar-tabs` | `main.js`・`mod.json`・`spaces.svg`・`agents.svg` | 左のサイドパネルの Spaces と Agents を切り替える、上端のアイコンのタブ (layout pjp-main の stack `sidebar-lists` の header。layout に置くのは `herdr-app-pjp-spaces`)。選んでいるタブはアイコン + 名前、ほかはアイコンだけで、Agents のタブに blocked の agent の数の印を出す。Agents を出していない間は、agents の一覧の順 (`agent.next` の順) を代わりに渡す ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs))。herdr-app の決まりと見た目の正本は `main.js` の頭のコメント |
+| `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「会話の木」のタブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([会話の木](#会話の木-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
+| `pjp-sidebar-tabs` | `main.js`・`mod.json`・`tree.svg`・`spaces.svg`・`agents.svg` | 左のサイドパネルの会話の木・Spaces・Agents を切り替える、上端のアイコンのタブ (layout pjp-main の stack `sidebar-lists` の header。layout に置くのは `herdr-app-pjp-spaces`)。`Ctrl+Alt+←→` の命令 (`pjp-sidebar-tabs.prev`・`.next`) を受けて、出ているタブの左右へ送る。選んでいるタブはアイコン + 名前、ほかはアイコンだけで、Agents のタブに blocked の agent の数の印を出す。Agents を出していない間は、agents の一覧の順 (`agent.next` の順) を代わりに渡す ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs))。herdr-app の決まりと見た目の正本は `main.js` の頭のコメント |
 
 - `herdr-app/mods/pjp-spaces/` (ハブの mod) はこの手順では配らない。置くのは `herdr-app-pjp-spaces` で、`herdrHub` のホストだけ (`windowsHerdr`
   だけのホストには置かない。[herdr-app の印 (pjp-spaces)](#herdr-app-の印-pjp-spaces))
@@ -1860,7 +1862,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
 | `Ctrl+Alt+↑`・`Ctrl+Alt+↓` | 同じく前・次の space | 同じキー (`previous_workspace`・`next_workspace`) |
 | `Ctrl+↑`・`Ctrl+↓` | 前・次のタブ (`tab.prev`・`tab.next`) | `previous_tab`・`next_tab` |
 | `Ctrl+K` | prefix の小窓を開く (`mod.open:pjp-prefix`) | `prefix` |
-| `Ctrl+Alt+←`・`Ctrl+Alt+→` | layout pjp-main を出している間だけ、左のサイドパネルのタブの Spaces・Agents を出す (`layout.select` で stack `sidebar-lists` の子 `spaces`・`agents` を選ぶ。端で回らない。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | (無い) |
+| `Ctrl+Alt+←`・`Ctrl+Alt+→` | layout pjp-main を出している間だけ、左のサイドパネルのタブを 1 つ左・右へ送る (会話の木 ⇄ Spaces ⇄ Agents。タブの mod に `pjp-sidebar-tabs.prev`・`.next` を渡し、mod が `layout.select` で stack `sidebar-lists` の子を選ぶ。端で回らない。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | (無い) |
 | `Ctrl+Q` | prefix の後の `d` と同じ確かめの小窓を開く (`mod.open:pjp-worktree-remove`。今の space の端末を全部止めて worktree を消す。下の `d` の説明) | (無い) |
 | prefix → `Shift+C` | 名前を自動で付けた worktree を作り、新しい space で開く | `new_worktree` |
 | prefix → `Shift+G` | 同じく worktree を作り、新しい space の最初のタブで Claude Code を起動する | `new_worktree` (旧 herdr は `Shift+C` と同じ) |
@@ -1889,9 +1891,10 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   閉じない)。無いと `global` の `Ctrl+Q` (mod.open の 2 回目) が小窓を閉じ、止めている途中の仕事を打ち切る。focus が小窓の外 (端末を押した後など) に
   あるときの `Ctrl+Q` は `global` のまま小窓を閉じるので、止めている間は押さない (途中で止まったら通知が出て、もう一度開いて続きを流せる)
 - `Ctrl+Alt+←→` (サイドパネルのタブ) は keys.json の section `layout:pjp-main` に書く (その layout を出している間だけ効き、`global` より勝つ)。
-  action は名前つきの引数のオブジェクト (`{"command": "layout.select", "args": {"stack": "sidebar-lists", "child": "spaces"}}`)。左のタブが Spaces、
-  右が Agents なので、`←` で Spaces、`→` で Agents (今出ているタブで押しても何も替わらない)。**pjp-main を出している間は、このキーは端末のプログラムに
-  届かない**。表示を main に戻せば、section が効かず端末に届く。section `terminal` に同じキーを書くと (herdr-app の既定には無い)、そちらが勝って
+  action は mod への命令 (`"pjp-sidebar-tabs.prev"`・`"pjp-sidebar-tabs.next"`。herdr-app が、出ているタブの mod の `nextCommand()` に渡す)。タブは
+  左から会話の木・Spaces・Agents で、`←` で 1 つ左、`→` で 1 つ右 (端のタブで押しても何も替わらない)。前はキーごとに決まった子を選ぶ
+  `layout.select` (`←` で Spaces、`→` で Agents) を書いていたが、タブが 3 つになって左右に送れなくなったので命令にした (記録どおりの前の値は、次の
+  apply で書き換わる)。**pjp-main を出している間は、このキーは端末のプログラムに届かない**。表示を main に戻せば、section が効かず端末に届く。section `terminal` に同じキーを書くと (herdr-app の既定には無い)、そちらが勝って
   タブは替わらない。`Ctrl+Alt+↑↓` (space の移動) と同じく、Ctrl+Alt は Windows で AltGr として読まれるが、矢印は字を打たないので打てなくなる字は無い。
   グラフィックのドライバーなどが `Ctrl+Alt+矢印` を global hotkey に取っている PC では、herdr-app に届かずタブが替わらない。前に当てた
   `Ctrl+Shift+←→` は割り当てない (記録どおりの値なら、次の apply で keys.json から外れ、端末のプログラムに届く)
@@ -1990,8 +1993,8 @@ dotfiles apply --steps herdr-app-pjp-spaces             # 置く。初めて置�
 
 | 置くもの | 置き先 (herdr-app の home の下) | 置き方 |
 | --- | --- | --- |
-| dotfiles の `herdr-app/mods/pjp-spaces/` (`main.js`・`mod.json`) | `mods\pjp-spaces\` | `herdr-app-mods` と同じ記録つきのコピー (記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json`。前の runner が claude-skills の clone から置いたものも、同じ記録で引き継ぐ) |
-| 同梱の `layouts\main.json` の、spaces を指す block (`content.mod` が `spaces`) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
+| dotfiles の `herdr-app/mods/pjp-spaces/` (`main.js`・`marks.js`・`mod.json`) | `mods\pjp-spaces\` | `herdr-app-mods` と同じ記録つきのコピー (記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json`。前の runner が claude-skills の clone から置いたものも、同じ記録で引き継ぐ) |
+| 同梱の `layouts\main.json` の、spaces を指す block (`content.mod` が `spaces`) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの (`pjp-convo-tree` も置けていれば、一番左に会話の木のタブを足して既定で開く。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
 
 - **初めて置く apply は、表示する layout を main から pjp-main に替える** (`layout.clone` は写した layout へ表示を替える)。sidebar の幅などの clicks
   (`layouts\.state\`) は herdr-app が clone で写すので、main で広げた幅のまま。表示を替えるのはこの 1 回だけ。表示が main でない (ほかの layout を
@@ -2046,10 +2049,11 @@ dotfiles check --steps herdr-app-pjp-spaces             # · で「mod も layou
 
 #### サイドパネルのタブ (pjp-sidebar-tabs)
 
-pjp-main の左のサイドパネルの Spaces と Agents を、上端のアイコンのタブで切り替える (出すのはどちらか 1 つで、縦いっぱいに出す)。選んでいる
+pjp-main の左のサイドパネルの会話の木・Spaces・Agents を、上端のアイコンのタブで切り替える (出すのはどれか 1 つで、縦いっぱいに出す)。選んでいる
 タブはアイコン + 名前 (薄い地の角丸)、ほかはアイコンだけ (hover で名前)。Agents のタブには、確認の画面で止まっている (status が `blocked` の)
 agent の数を赤い丸の数の印で出す (0 なら出さない)。タブを描くのは dotfiles の mod `pjp-sidebar-tabs` (`herdr-app-mods` が置く)、layout を直すのは
-`herdr-app-pjp-spaces`。経緯は dotfiles-private の ADR 106 (`docs/adr/106_win_herdr_app_sidebar_tabs_*`)。
+`herdr-app-pjp-spaces`。会話の木のタブの中身は [次節](#会話の木-pjp-convo-tree)。経緯は dotfiles-private の ADR 106
+(`docs/adr/106_win_herdr_app_sidebar_tabs_*`) と、会話の木を足した ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。
 
 ```powershell
 dotfiles check --steps herdr-app-mods,herdr-app-pjp-spaces   # 差を見る (何も書かない)
@@ -2057,17 +2061,26 @@ dotfiles apply --steps herdr-app-mods,herdr-app-pjp-spaces   # mod を置き、p
 ```
 
 pjp-main の `sidebar-lists` (同梱の main では spaces と agents を縦に並べる column) を、herdr-app の layout の `stack` (子を 1 つだけ出し、上端に
-header の mod を置く) にする。子 (spaces・agents の block) はそのまま:
+header の mod を置く) にする。子 (spaces・agents の block) はそのままで、`pjp-convo-tree` が置けていれば、頭に会話の木の block (id は `convo`。
+大きさなどの欄は spaces の block を写す) を足して `active` にする:
 
 ```json
-{ "id": "sidebar-lists", "type": "stack", "active": "spaces",
+{ "id": "sidebar-lists", "type": "stack", "active": "convo",
   "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
-  "children": [ { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } }, { "id": "agents", "…": "…", "content": { "mod": "agents" } } ] }
+  "children": [ { "id": "convo", "…": "…", "content": { "mod": "pjp-convo-tree" } },
+                { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } }, { "id": "agents", "…": "…", "content": { "mod": "agents" } } ] }
 ```
 
 - タブを押すと `layout.select {stack: "sidebar-lists", child}` で出す子を替える。選んだ子は herdr-app が clicks (`layouts\.state\pjp-main.json`) に
-  残し、herdr-app を上げ直しても残る。runner はファイルの `active` をいつも `spaces` にし (main の子の並びが替わっても)、clicks に触らない。
-  herdr-app はファイルの `active` が前と同じなら clicks の選んだ子を残すので、main が変わって pjp-main を書き直しても、選んだタブはそのまま
+  残し、herdr-app を上げ直しても残る。runner はファイルの `active` をいつも同じ値 (会話の木があれば `convo`、無ければ `spaces`) にし (main の子の
+  並びが替わっても)、clicks に触らない。herdr-app はファイルの `active` が前と同じなら clicks の選んだ子を残すので、main が変わって pjp-main を
+  書き直しても、選んだタブはそのまま
+- 会話の木を足す apply (と外す apply) ではファイルの `active` が替わるので、herdr-app は clicks の選んだ子を捨て、前に Spaces・Agents を選んでいた
+  人も会話の木から始まる (herdr-app 0.1.16 の `src/layout_sync.rs` の `forget_edited`)。その後に選んだタブは残る
+- 会話の木を足すのは、タブにするときで、herdr-app の home に `mods\pjp-convo-tree\` が置けている (`main.js` があり、`mod.json` の `place` が
+  `none`) ときだけ。置けていなければ Spaces と Agents の 2 つのまま、pjp-main の行に ※ でわけを添える。前に作った pjp-main (2 つのタブ) も、記録
+  どおりなら次の apply で足す (`増えた node: convo`)。pjp-main を手で直していて書き直せないときに mod が無くなると、子は無い mod を指したままに
+  なるので、※ がそう言う (mod を置き直すか、`--force` で外す)
 - タブにするのは、herdr-app の home に `mods\pjp-sidebar-tabs\` が置けている (`main.js` があり、`mod.json` の `place` が `none`) ときだけ。置くのは
   `herdr-app-mods` (同じ order 98 で、名前の辞書順で `herdr-app-pjp-spaces` より先に流れる。on/off は `windowsHerdr`)。置けていなければ column の
   まま、pjp-main の行に ※ でわけを添える (layout から無い mod を指すと sidebar が壊れる)。check と dry-run は今の置き先で判定するので、まだ
@@ -2079,10 +2092,11 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   まま ⚠ で知らせる。タブにする所を決め直す
 - 今どちらが出ているかは layout から読むので、ほかの手 (コマンドの `layout.select`・clicks の復元) で替わっても描き直しで追いつく。blocked の
   数も agent の状態が変わるたびに描き直る (timer は回さない)。sidebar を 160px 未満 (rail) に細めると、タブは小さなアイコンだけになり、数の印は
-  点になる (数は hover で出る。rail から広げるのは brand の行の sidebar のボタン)
-- キーでも切り替えられる: `Ctrl+Alt+←` で Spaces、`Ctrl+Alt+→` で Agents (タブの左右の位置どおり。端で回らない)。タブを押したときと同じ
-  `layout.select {stack: "sidebar-lists", child}` を、keys.json の section `layout:pjp-main` に書いてある (runner の `herdr-app-keys` が書き足す。
-  [herdr-app のキー](#herdr-app-のキー))。pjp-main を出している間、このキーは端末のプログラムに届かない
+  点になる (数は hover で出る。rail から広げるのは brand の行の sidebar のボタン)。タブが 3 つのときは、折りたたんだ sidebar (44px) に収まるよう、
+  rail のタブを一辺 13px (アイコン 10px) にする
+- キーでも切り替えられる: `Ctrl+Alt+←` で 1 つ左、`Ctrl+Alt+→` で 1 つ右のタブ (端で回らない)。keys.json の section `layout:pjp-main` が
+  `pjp-sidebar-tabs.prev`・`.next` を mod に渡し、mod がタブを押したときと同じ `layout.select {stack: "sidebar-lists", child}` を打つ (runner の
+  `herdr-app-keys` が書き足す。[herdr-app のキー](#herdr-app-のキー))。pjp-main を出している間、このキーは端末のプログラムに届かない
 - Agents のタブを出していない間は、`pjp-sidebar-tabs` が agents の一覧の順 (`agent.next`・`agent.prev` が辿る順。prefix の小窓の `Shift+O`) を
   代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の agents は描くときにだけ順を渡すため。並べ方は同梱の agents の既定 (ピン留め →
   blocked → done → working → idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
@@ -2092,6 +2106,46 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   同じ apply の続きで `herdr-app-pjp-spaces` が `sidebar-lists` を column に戻す)。`--steps herdr-app-mods` だけを流さない (mod だけが消え、pjp-main が
   無い mod を指したまま残る)。`herdr-app-pjp-spaces` が途中で止まる (pjp-spaces が無い・`herdrHub` が off など) ホストでは、先に表示を main に戻して
   おく (上の切り戻しの 1)。すぐ見えなくするだけなら、表示を main に戻す
+
+#### 会話の木 (pjp-convo-tree)
+
+pjp-main の左のサイドパネルの一番左の (既定で開く) タブ。Spaces (space の一覧) と Agents (agent と sub-agent の木) を合わせ、ハブの会話の
+space から、その space のペイン、会話の agent が立てた子の space とそのペイン (孫も同じ) を 1 本の木に描く。描くのは dotfiles の mod
+`pjp-convo-tree` (`herdr-app-mods` が置く)、タブにするのは `herdr-app-pjp-spaces` ([前節](#サイドパネルのタブ-pjp-sidebar-tabs))。経緯は
+dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木の決まりの正本は `main.js` の頭のコメント。
+
+```text
+~/h                                        ← 根の群 (このマシンのハブ。ほかのマシンのハブは「<machine> · ~/h」)
+▾ (T) TKT-1 ハブの題                        ← 会話の space の行。2 行目からは pjp-spaces と同じ
+      t1 🌳[2]🔄                  hc/hub-1
+  ├ ▭ panel (まとめ)
+  ├ ▾ [agent] Claude Code                ●  ← agent の端末のペイン (状態の印は同梱の agents と同じ)
+  │   ├ ▾ (A) A dotfiles: 子の題             ← その端末を parent に持つ端末のいる space (子の space)
+  │   │     <machine>/t11 🌱 ↑ TKT-1
+  │   │   ├ ▭ pwsh
+  │   │   └ [agent] Claude Code          ○
+  │   └ ▸ (B) B infra: 子の題                ← 畳んだ行
+  └ ▭ 問い
+▸ その他 5                                  ← どの会話の木にも入らない space (既定で畳む)
+```
+
+- 根 (会話) は、label `pjp.role=hub` の生きている端末 (`pjp mark name` が付ける) と、旧い形のハブ (`pjp.role` の無い、親の無い端末で、
+  `pjp.role=child` の子がいるもの)。根の端末のいる space を会話の space の行にし、マシンごとの群に分ける (このマシンが先)
+- space の行の下にその space のペインを tab の順に並べ、agent の端末のペインの下に、その端末を `parent` に持つ端末を作った順に入れ子にする。
+  別の space にいればその space の行、ペインの無い端末 (`hc run --bg`・ペインの無い sub-agent) なら端末の行 (押すと `terminal.peek`)。1 つの
+  space は木に 1 回だけ出す
+- ハブの panel のペイン (mod `pjp-hub-panel`) は、`panes()` に mod の名前しか出ないので、同じ tab で端末のペインより前なら「panel (まとめ)」、
+  後ろなら「問い」とみる (ハブはまとめを端末の左、問いを右に開く)
+- space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は pjp-spaces と同じ計算
+  (`marks.js`。herdr-app は mod のフォルダの外を import させないので、`pjp-spaces/marks.js` の写しを置く。直すときは pjp-spaces の方を直して
+  写す。同じ中身かは試験と runner の試験が見る)。2 行目の右は space の branch (main・master と名前と同じものは出さない。ahead/behind は出さない)
+- 最後の agent: 端末で agent が動いている間に、mod がその端末の hc の label `pjp.agent.last` に agent の program (key・name・icon・tint の
+  JSON) を控える (2 秒ごと。ほかのマシンの端末にも付ける。`herdr-app check` の間は打たない)。agent を抜けて shell に戻った端末には、控えた
+  agent のアイコンと名前を半透明で出し、後ろに「今は pwsh」のように今のプログラムを添える
+- 押すと、space の行は `space.select`、ペインの行は `pane.focus`。行の頭の `▾`・`▸` で畳み、畳みは mod の localStorage に残る。sidebar を
+  160px 未満 (rail) に細めると、space の色の印と agent の状態の印だけを縦に並べる (名前と会話の印は hover)
+- 置いた後は `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-convo-tree | Out-String` で確かめ、`herdr-app shot <png> | Out-Null` で
+  見た目を見る。試験は `node --test win/herdr-app/pjp-convo-tree.test.mjs` (CI の `pjp-spaces`)
 
 ## 配る
 

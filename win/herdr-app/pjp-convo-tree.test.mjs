@@ -1,0 +1,489 @@
+// pjp-convo-tree (herdr-app の mod。隣の mods/pjp-convo-tree/) の木の組み方・最後の agent の控え・描き方と、pjp-sidebar-tabs のキーの命令
+// (prev・next) を、herdr-app の外 (node) で確かめる。
+//
+//   node --test win/herdr-app/pjp-convo-tree.test.mjs
+//
+// CI の workflow pjp-spaces が流す。pjp-spaces.test.mjs と同じく、一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、
+// mod のファイルを写して読む。見た目 (並び・色・線) は herdr-app で確かめる (win/README.md の「会話の木 (pjp-convo-tree)」)。
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const mods = join(here, "mods");
+
+const FAKE_UI = `
+const NODE = Symbol.for("pjp-convo-tree.fake-node");
+export function el(kind, arg) {
+  const node = { kind, arg, calls: [], kids: [], props: {} };
+  const proxy = new Proxy(node, {
+    get(target, prop) {
+      if (prop === NODE) return target;
+      if (typeof prop === "symbol" || prop === "then") return undefined;
+      return (...args) => {
+        target.calls.push([prop, ...args]);
+        if (prop === "when") return args[0] ? args[1](proxy) : proxy;
+        if (prop === "child") target.kids.push(args[0]);
+        else if (prop === "children") target.kids.push(...(args[0] ?? []));
+        else target.props[prop] = args.length <= 1 ? args[0] : args;
+        return proxy;
+      };
+    },
+  });
+  return proxy;
+}
+`;
+
+const FAKE_HERDR = `
+const S = () => globalThis.__herdr;
+export const spaces = () => S().spaces;
+export const panes = () => S().panes ?? [];
+export const terminals = () => S().terminals ?? [];
+export const agents = () => S().agents ?? [];
+export const run = (name, args) => { S().ran.push([name, args]); return null; };
+export const hc = async (args) => { S().hc.push(args); return { code: 0, stdout: "", stderr: "" }; };
+export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? "#" + k : undefined) });
+export const shared = (k) => S().shared[k];
+export const setAgentOrder = (list) => { S().order = list; return null; };
+export const layout = () => S().layout;
+export const props = () => S().props ?? {};
+export const checking = () => Boolean(S().checking);
+export const nextCommand = () => S().commands.shift() ?? new Promise(() => {});
+`;
+
+let work;
+let tree;
+let tabs;
+
+before(async () => {
+  work = mkdtempSync(join(tmpdir(), "pjp-convo-tree-test-"));
+  const pkg = (name, body) => {
+    const dir = join(work, "node_modules", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
+    writeFileSync(join(dir, "index.js"), body);
+  };
+  pkg("fake-ui", FAKE_UI);
+  pkg("gpui-kit", `import { el } from "fake-ui"; export class View {} export const div = () => el("div"); export const svg = (p) => el("svg", p); export const image = (p) => el("image", p);`);
+  pkg("gpui-base", `import { el } from "fake-ui"; export const v_flex = () => el("v_flex"); export const h_flex = () => el("h_flex");`);
+  pkg("herdr", FAKE_HERDR);
+  // mod の .js を ES module として読ませる
+  writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
+  for (const [dir, files] of [
+    ["pjp-convo-tree", ["main.js", "marks.js"]],
+    ["pjp-sidebar-tabs", ["main.js"]],
+  ]) {
+    mkdirSync(join(work, dir));
+    for (const f of files) copyFileSync(join(mods, dir, f), join(work, dir, f));
+  }
+  const store = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  });
+  tree = await import(pathToFileURL(join(work, "pjp-convo-tree", "main.js")).href);
+  tabs = await import(pathToFileURL(join(work, "pjp-sidebar-tabs", "main.js")).href);
+});
+
+after(() => {
+  if (work) rmSync(work, { recursive: true, force: true });
+});
+
+// ---- 場面の部品 ----------------------------------------------------------------------------------------------------
+
+function space(id, name, { machine = null, tabs: n = 1, branch = null, active = false } = {}) {
+  const q = (s) => (machine ? `${machine}/${s}` : s);
+  return {
+    id: q(id),
+    name,
+    machine,
+    index: 1,
+    named: true,
+    folder: "",
+    branch,
+    active,
+    status: null,
+    tabs: Array.from({ length: n }, (_, i) => ({ id: q(`${id}-tab${i + 1}`), index: i + 1 })),
+  };
+}
+
+const CLAUDE = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, shell: false, agent: true };
+const AGY = { key: "agy", name: "Antigravity", icon: "icons/agy.svg", tint: true, shell: false, agent: true };
+const PWSH = { key: "shell", name: "pwsh", icon: "icons/pwsh.svg", tint: true, shell: true, agent: false };
+
+function term(address, { space: sp, tab = 1, parent = null, role, letter, ticket, program = PWSH, status = null, state = "live", name, labels = {} } = {}) {
+  const l = { ...labels };
+  if (sp) {
+    l["herdr.space"] = sp;
+    l["herdr.tab"] = `${sp}-tab${tab}`;
+  }
+  if (role) l["pjp.role"] = role;
+  if (letter) l["pjp.letter"] = letter;
+  if (ticket) l["pjp.ticket"] = ticket;
+  return { address, parent, state, status, name, program, labels: l };
+}
+
+function pane(id, tab, { terminal = null, mod, program = PWSH, status = null, focused = false } = {}) {
+  return terminal ? { pane: id, terminal, tab, title: "", cwd: null, program, status, focused } : { pane: id, terminal: null, mod, tab, title: mod, focused };
+}
+
+// ハブの space h (panel・会話 t1・問い)、子 A の space (wsl1。最初の shell と子の claude)、A の孫 A1 の space、子 B の space (agent を抜けた)、
+// 素の space x
+function world() {
+  return {
+    spaces: [
+      space("sh", "TKT-1 ハブの題", { branch: "hc/hub-1" }),
+      space("sx", "~"),
+      space("sa", "A dotfiles: 子の題", { machine: "wsl1", branch: "feat/a" }),
+      space("sb", "B infra: 子の題", { machine: "wsl1" }),
+      space("sg", "A1 孫の題", { machine: "wsl1" }),
+    ],
+    terminals: [
+      term("t1", { space: "sh", role: "hub", ticket: "TKT-1", program: CLAUDE, status: "working" }),
+      term("t9", { space: "sx" }),
+      term("wsl1/t10", { space: "sa" }),
+      term("wsl1/t11", { space: "sa", parent: "t1", role: "child", letter: "A", program: CLAUDE, status: "done" }),
+      term("wsl1/t20", { space: "sb", parent: "t1", role: "child", letter: "B", labels: { "pjp.agent.last": JSON.stringify({ key: "agy", name: "Antigravity", icon: "icons/agy.svg", tint: true }) } }),
+      term("wsl1/t30", { space: "sg", parent: "wsl1/t11", role: "child", letter: "A1", program: CLAUDE, status: "blocked" }),
+      // 子 A の手伝いの端末 (ペインが無い)
+      term("wsl1/t12", { parent: "wsl1/t11", name: "helper", program: PWSH, status: "working" }),
+    ],
+    panes: [
+      pane("p1", "sh-tab1", { mod: "pjp-hub-panel" }),
+      pane("p2", "sh-tab1", { terminal: "t1", program: CLAUDE, status: "working" }),
+      pane("p3", "sh-tab1", { mod: "pjp-hub-panel" }),
+      pane("p9", "sx-tab1", { terminal: "t9" }),
+      pane("wsl1/p10", "wsl1/sa-tab1", { terminal: "wsl1/t10" }),
+      pane("wsl1/p11", "wsl1/sa-tab1", { terminal: "wsl1/t11", program: CLAUDE, status: "done" }),
+      pane("wsl1/p20", "wsl1/sb-tab1", { terminal: "wsl1/t20" }),
+      pane("wsl1/p30", "wsl1/sg-tab1", { terminal: "wsl1/t30", program: CLAUDE, status: "blocked" }),
+    ],
+  };
+}
+
+const build = (w) => tree.convoTree(w.terminals, w.spaces, w.panes);
+// 木を 1 行 1 つの字に (段の深さで字下げ)
+function outline(nodes, depth = 0, out = []) {
+  for (const n of nodes) {
+    const what =
+      n.kind === "space" ? `space ${n.space.id}` : n.kind === "pane" ? `${n.role} ${n.pane.pane}${n.last ? ` (${n.last.key})` : ""}` : `sub ${n.term.address}`;
+    out.push(`${"  ".repeat(depth)}${what}`);
+    outline(n.children, depth + 1, out);
+  }
+  return out;
+}
+
+// ---- 木の組み方 ----------------------------------------------------------------------------------------------------
+
+test("marks.js は pjp-spaces の写しと同じ中身 (herdr-app は mod のフォルダの外を import させない)", () => {
+  assert.equal(readFileSync(join(mods, "pjp-convo-tree", "marks.js"), "utf8"), readFileSync(join(mods, "pjp-spaces", "marks.js"), "utf8"));
+});
+
+test("ハブの space の下にペイン、agent の端末の下に子の space (孫も入れ子)、どの木にも入らない space はその他", () => {
+  const t = build(world());
+  assert.equal(t.groups.length, 1);
+  assert.equal(t.groups[0].label, "~/h");
+  assert.deepEqual(outline(t.groups[0].children), [
+    "space sh",
+    "  panel p1",
+    "  agent p2",
+    "    space wsl1/sa",
+    "      terminal wsl1/p10",
+    "      agent wsl1/p11",
+    "        sub wsl1/t12",
+    "        space wsl1/sg",
+    "          agent wsl1/p30",
+    "    space wsl1/sb",
+    "      last wsl1/p20 (agy)",
+    "  question p3",
+  ]);
+  assert.deepEqual(outline(t.other.children), ["space sx", "  terminal p9"]);
+  assert.equal(t.other.key, tree.OTHER);
+});
+
+test("同じ space にペインのある子は二重に出さず、1 つの space は木に 1 回だけ出す", () => {
+  const w = world();
+  // 子 A の claude が、同じ space に手伝いの端末をペインで開いた
+  w.terminals.push(term("wsl1/t13", { space: "sa", parent: "wsl1/t11" }));
+  w.panes.push(pane("wsl1/p13", "wsl1/sa-tab1", { terminal: "wsl1/t13" }));
+  // B の space に、A の子もいる (先に辿った A の下に出る)
+  w.terminals.push(term("wsl1/t21", { space: "sb", parent: "wsl1/t11", role: "child", letter: "C" }));
+  const lines = outline(build(w).groups[0].children);
+  assert.equal(lines.filter((l) => l.includes("wsl1/p13")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("space wsl1/sb")).length, 1);
+  assert.ok(lines.indexOf("        space wsl1/sb") > lines.indexOf("      agent wsl1/p11"), lines.join("\n"));
+});
+
+test("旧い形のハブ (pjp.role なし・親なしで child の子がいる) も根にし、根はマシンごとの群 (このマシンが先)", () => {
+  const w = world();
+  w.spaces.push(space("so", "旧いハブ"), space("sr", "遠いハブ", { machine: "vps" }));
+  w.terminals.push(term("t5", { space: "so", program: CLAUDE }), term("wsl1/t50", { parent: "t5", role: "child", space: "sb" }));
+  w.terminals.push(term("vps/t2", { space: "sr", role: "hub", program: CLAUDE }));
+  w.panes.push(pane("p5", "so-tab1", { terminal: "t5", program: CLAUDE }), pane("vps/p2", "vps/sr-tab1", { terminal: "vps/t2", program: CLAUDE }));
+  const t = build(w);
+  assert.deepEqual(
+    t.groups.map((g) => [g.label, g.children.map((n) => n.space.id)]),
+    [
+      ["~/h", ["sh", "so"]],
+      ["vps · ~/h", ["vps/sr"]],
+    ],
+  );
+});
+
+test("終わった端末 (state が live でない) は根にも子にもしない (ペインが残れば、その下に生きている子はつながる)", () => {
+  const w = world();
+  w.terminals = w.terminals.map((x) => (x.address === "t1" ? { ...x, state: "exited" } : x));
+  w.terminals = w.terminals.map((x) => (x.address === "wsl1/t20" ? { ...x, state: "exited" } : x));
+  const t = build(w);
+  assert.deepEqual(t.groups, []);
+  const lines = outline(t.other.children);
+  assert.equal(lines[0], "space sh");
+  assert.ok(lines.includes("    space wsl1/sa"), lines.join("\n"));
+  // 終わった子 B は子にしないので、B の space は木の下に出ず、その他の並びに出る
+  assert.ok(lines.includes("space wsl1/sb"), lines.join("\n"));
+});
+
+test("ペインに映っていない端末のうち、その space にいて親が同じ space にいないものは、space の末尾に端末の行で出す", () => {
+  const w = world();
+  w.terminals.push(term("t40", { space: "sx", program: AGY, status: "idle" }));
+  assert.deepEqual(outline(build(w).other.children), ["space sx", "  terminal p9", "  sub t40"]);
+});
+
+test("ほかの mod のペインは mod の名前で、pjp-hub-panel の写しも panel と問いに見分ける", () => {
+  const w = world();
+  w.panes = w.panes.map((p) => (p.pane === "p3" ? { ...p, mod: "pjp-hub-panel-dev", title: "pjp-hub-panel-dev" } : p));
+  w.panes.push(pane("p4", "sh-tab1", { mod: "files" }));
+  const kids = build(w).groups[0].children[0].children;
+  assert.deepEqual(
+    kids.map((n) => n.role),
+    ["panel", "agent", "question", "mod"],
+  );
+});
+
+// ---- 畳みと並べ方 --------------------------------------------------------------------------------------------------
+
+test("行の頭の線: 兄弟の後ろは ├、最後は └、上の段の続きは │", () => {
+  const t = build(world());
+  const rows = tree.flatten(t.groups[0].children, () => true);
+  const at = (key) => rows.find((r) => r.node.key === key).guides.map((g) => g || " ").join("");
+  assert.equal(at("space:sh"), "");
+  assert.equal(at("pane:p1"), "├");
+  assert.equal(at("pane:p3"), "└");
+  assert.equal(at("space:wsl1/sa"), "│├");
+  assert.equal(at("space:wsl1/sb"), "│└");
+  assert.equal(at("pane:wsl1/p20"), "│ └");
+  assert.equal(at("space:wsl1/sg"), "││ └");
+});
+
+test("畳んだ行の子は並べない", () => {
+  const t = build(world());
+  const rows = tree.flatten(t.groups[0].children, (n) => n.key !== "pane:p2");
+  assert.deepEqual(
+    rows.map((r) => r.node.key),
+    ["space:sh", "pane:p1", "pane:p2", "pane:p3"],
+  );
+  assert.equal(rows[2].open, false);
+});
+
+test("2 行目の右の branch は main・master と名前と同じものを除く", () => {
+  assert.equal(tree.branchOf({ name: "x", branch: "feat/a" }), "feat/a");
+  for (const b of ["main", "master", "", null]) assert.equal(tree.branchOf({ name: "x", branch: b }), "");
+  assert.equal(tree.branchOf({ name: "Feat/A", branch: "feat/a" }), "");
+});
+
+// ---- 最後の agent --------------------------------------------------------------------------------------------------
+
+test("agent が動いている端末で、label が今の agent と違うものだけ控える (ほかのマシンの端末も)", () => {
+  const w = world();
+  const writes = tree.lastToWrite(w.terminals);
+  assert.deepEqual(
+    writes.map(([a]) => a),
+    ["t1", "wsl1/t11", "wsl1/t30"],
+  );
+  assert.deepEqual(JSON.parse(writes[0][1]), { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false });
+  // 書いてあれば控えない
+  w.terminals = w.terminals.map((x) => (x.address === "t1" ? { ...x, labels: { ...x.labels, [tree.LAST]: writes[0][1] } } : x));
+  assert.deepEqual(
+    tree.lastToWrite(w.terminals).map(([a]) => a),
+    ["wsl1/t11", "wsl1/t30"],
+  );
+});
+
+test("label の読めない値は最後の agent にしない", () => {
+  for (const raw of ["", "x", "[]", "{}", '{"key":""}', "null", 3]) assert.equal(tree.parseLast(raw), null, String(raw));
+  assert.deepEqual(tree.parseLast('{"key":"agy"}'), { key: "agy", name: "agy", icon: null, tint: false });
+});
+
+test("timer は label を hc label で打ち、返るまで (30 秒) 同じ値を打ち直さない。herdr-app check の間は timer を回さない", async () => {
+  const w = world();
+  const timers = [];
+  const spawned = [];
+  const cx = { timer: { every: (ms, f) => timers.push([ms, f]) }, spawn: (f) => spawned.push(f(cx)), notify() {} };
+  globalThis.__herdr = { ...w, shared: {}, ran: [], hc: [], layout: { id: "root" }, checking: true };
+  new tree.default().init({}, cx);
+  assert.equal(timers.length, 0, "check の間は回さない");
+  globalThis.__herdr.checking = false;
+  const view = new tree.default();
+  view.init({}, cx);
+  assert.equal(timers.length, 1);
+  timers[0][1](cx);
+  await Promise.all(spawned);
+  assert.deepEqual(
+    globalThis.__herdr.hc.map((a) => a.slice(0, 2)),
+    [
+      ["label", "t1"],
+      ["label", "wsl1/t11"],
+      ["label", "wsl1/t30"],
+    ],
+  );
+  assert.match(globalThis.__herdr.hc[0][2], /^pjp\.agent\.last=\{"key":"claude"/);
+  timers[0][1](cx);
+  assert.equal(globalThis.__herdr.hc.length, 3, "返るまで打ち直さない");
+});
+
+// ---- 描き方 --------------------------------------------------------------------------------------------------------
+
+const NODE = Symbol.for("pjp-convo-tree.fake-node");
+const nodeOf = (el) => (el && typeof el === "object" ? el[NODE] : undefined);
+function* walk(el) {
+  const n = nodeOf(el) ?? (el && Array.isArray(el.kids) ? el : undefined);
+  if (!n) return;
+  yield n;
+  for (const k of n.kids) yield* walk(k);
+}
+const findId = (root, id) => [...walk(root)].find((n) => n.props.id === id);
+function texts(n) {
+  const out = [];
+  for (const k of n.kids) {
+    if (typeof k === "string") out.push(k);
+    else if (nodeOf(k)) out.push(...texts(nodeOf(k)));
+  }
+  return out;
+}
+const CX = { timer: { every() {} }, spawn() {}, notify() {}, stop_propagation() {} };
+function draw(w, { sidebar = 480 } = {}) {
+  globalThis.__herdr = { ...w, shared: {}, ran: [], hc: [], layout: { id: "root", children: [{ id: "sidebar", size: { px: sidebar } }] } };
+  const view = new tree.default();
+  view.init({}, CX);
+  return { view, root: view.render(CX) };
+}
+
+test("会話の space の行は 2 行目に pjp-spaces と同じ印と branch、押すと space.select", () => {
+  const { root } = draw(world());
+  const hub = findId(root, "space-sh");
+  assert.equal(hub.props.h, 44);
+  // 子 A の手伝いの端末が working なので 👀 (子に working がいないので 🔄 は無い)
+  assert.deepEqual(texts(hub), ["T", "TKT-1 ハブの題", "t1 🌳[2]👀", "hc/hub-1"]);
+  const child = findId(root, "space-wsl1/sa");
+  assert.deepEqual(texts(child), ["A", "A dotfiles: 子の題", "wsl1/t11 🌱🌳[1]👀 ↑ TKT-1", "feat/a"]);
+  hub.props.on_click();
+  assert.deepEqual(globalThis.__herdr.ran.at(-1), ["space.select", { id: "sh" }]);
+});
+
+test("agent のペインは名前と状態の印、agent を抜けた端末は最後の agent を半透明で「今は …」、押すと pane.focus", () => {
+  const { root } = draw(world());
+  const agent = findId(root, "pane-p2");
+  assert.deepEqual(texts(agent), ["Claude Code"]);
+  assert.ok([...walk(agent)].some((n) => n.kind === "svg" && n.arg === "mods/workspace-chrome/spinner.svg"), "working は回る印");
+  const last = findId(root, "pane-wsl1/p20");
+  assert.deepEqual(texts(last), ["Antigravity", "今は pwsh"]);
+  assert.ok([...walk(last)].some((n) => n.props.opacity === 0.45), "アイコンを半透明に");
+  assert.ok([...walk(last)].some((n) => n.kind === "svg" && n.arg === "icons/agy.svg"));
+  const blocked = findId(root, "pane-wsl1/p30");
+  assert.ok(texts(blocked).includes("Needs you"));
+  last.props.on_click();
+  assert.deepEqual(globalThis.__herdr.ran.at(-1), ["pane.focus", { pane: "wsl1/p20" }]);
+  assert.deepEqual(texts(findId(root, "pane-p1")), ["panel (まとめ)"]);
+  assert.deepEqual(texts(findId(root, "pane-p3")), ["問い"]);
+});
+
+test("その他の節は既定で畳み、見出しを押すと開き、畳みは localStorage に残る", () => {
+  const { view, root } = draw(world());
+  const other = findId(root, tree.OTHER);
+  assert.deepEqual(texts(other), ["その他", "1"]);
+  assert.equal(findId(root, "space-sx"), undefined);
+  other.props.on_click({}, CX);
+  const again = view.render(CX);
+  assert.ok(findId(again, "space-sx"));
+  assert.equal(JSON.parse(localStorage.getItem("opened"))[tree.OTHER], true);
+  // 次に開いた view も覚えている
+  assert.ok(findId(draw(world()).root, "space-sx"));
+});
+
+test("行の頭の ▾ で畳む (行を押した扱いにしない)", () => {
+  const { view, root } = draw(world());
+  const fold = findId(root, "fold-pane:p2");
+  let stopped = false;
+  fold.props.on_click({}, { ...CX, stop_propagation: () => (stopped = true) });
+  assert.ok(stopped);
+  const again = view.render(CX);
+  assert.equal(findId(again, "space-wsl1/sa"), undefined);
+  assert.ok(findId(again, "pane-p2"));
+});
+
+test("rail (sidebar が 160px 未満) では、space の色の印と agent の状態の印だけを並べ、名前はホバー", () => {
+  localStorage.removeItem("opened");
+  const { root } = draw(world(), { sidebar: 44 });
+  const hub = findId(root, "space-sh");
+  assert.match(hub.props.tooltip, /^TKT-1 ハブの題\nt1 🌳\[2\]👀/);
+  assert.ok(findId(root, "pane-p2"));
+  assert.equal(findId(root, "pane-p1"), undefined, "agent でないペインは出さない");
+  assert.equal(findId(root, "tree-header"), undefined);
+});
+
+test("会話が無ければ、そう書き、space はその他に入る", () => {
+  localStorage.removeItem("opened");
+  const w = world();
+  w.terminals = w.terminals.filter((x) => x.address !== "t1");
+  const { root } = draw(w);
+  assert.ok(texts(nodeOf(root)).includes("会話 (label pjp.role=hub の端末) がまだ無い"));
+  assert.ok(findId(root, tree.OTHER));
+});
+
+// ---- pjp-sidebar-tabs のキーの命令 --------------------------------------------------------------------------------
+
+test("pjp-sidebar-tabs: prev・next は出ている子の 1 つ左・右 (端で回らない。隠れた子は飛ばす)", () => {
+  const node = { id: "sidebar-lists", active: "spaces", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] };
+  assert.equal(tabs.stepTo(node, "prev"), "convo");
+  assert.equal(tabs.stepTo(node, "next"), "agents");
+  assert.equal(tabs.stepTo({ ...node, active: "convo" }, "prev"), null);
+  assert.equal(tabs.stepTo({ ...node, active: "agents" }, "next"), null);
+  assert.equal(tabs.stepTo({ ...node, children: [{ id: "convo" }, { id: "spaces", hidden: true }, { id: "agents" }], active: "convo" }, "next"), "agents");
+  assert.equal(tabs.stepTo(node, "other"), null);
+  // active が無ければ最初の子 (herdr-app の active_child と同じ) から
+  assert.equal(tabs.stepTo({ ...node, active: undefined }, "next"), "spaces");
+});
+
+test("pjp-sidebar-tabs: 命令を受けると layout.select を打つ", async () => {
+  const layout = { id: "root", children: [{ id: "sidebar", size: { px: 268 }, children: [{ id: "sidebar-lists", active: "convo", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] }] }] };
+  globalThis.__herdr = { spaces: [], shared: {}, ran: [], hc: [], layout, props: { stack: "sidebar-lists" }, commands: [Promise.resolve("next")] };
+  let loop;
+  new tabs.default().init({}, { spawn: (f) => (loop = f({ notify() {} })) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.select", { stack: "sidebar-lists", child: "spaces" }]]);
+  assert.ok(loop);
+});
+
+test("pjp-sidebar-tabs: 会話の木のタブは名前とアイコン、rail で 3 つのタブは小さくする", () => {
+  const layout = (px) => ({
+    id: "root",
+    children: [{ id: "sidebar", size: { px }, children: [{ id: "sidebar-lists", active: "convo", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] }] }],
+  });
+  globalThis.__herdr = { spaces: [], shared: {}, ran: [], hc: [], agents: [], layout: layout(268), props: { stack: "sidebar-lists" } };
+  const view = new tabs.default();
+  const wide = view.render();
+  assert.ok(texts(findId(wide, "tab-convo")).includes("会話の木"));
+  assert.ok([...walk(wide)].some((n) => n.kind === "svg" && n.arg === "mods/pjp-sidebar-tabs/tree.svg"));
+  globalThis.__herdr.layout = layout(44);
+  const rail = view.render();
+  assert.equal(findId(rail, "tab-convo").props.size, 13);
+});

@@ -10,14 +10,8 @@
     "ctrl-pagedown": "space.next"
   },
   "layout:pjp-main": {
-    "ctrl-alt-left": {
-      "command": "layout.select",
-      "args": { "stack": "sidebar-lists", "child": "spaces" }
-    },
-    "ctrl-alt-right": {
-      "command": "layout.select",
-      "args": { "stack": "sidebar-lists", "child": "agents" }
-    }
+    "ctrl-alt-left": "pjp-sidebar-tabs.prev",
+    "ctrl-alt-right": "pjp-sidebar-tabs.next"
   },
   "mod:pjp-prefix": {
     "ctrl-k": "pjp-prefix.literal"
