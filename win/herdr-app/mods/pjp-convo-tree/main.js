@@ -3,15 +3,14 @@
 // 一番左の子 (既定で開くタブ)。layout に置くのは dotfiles の runner の herdr-app-pjp-spaces、mod を配るのは herdr-app-mods。
 //
 //   ~/h                                       ← 根の群 (このマシンのハブ。ほかのマシンのハブは「<machine> · ~/h」の群)
-//   ▾ (A) <space の名前>                       ← 会話の space の行。2 行目と 3 行目からは mod pjp-spaces と同じ (marks.js)
+//   ▾ (A) <space の名前>                       ← 会話の space の行 (根。背景を accent で薄く塗る)。2 行目と 3 行目からは mod pjp-spaces と同じ (marks.js)
 //         t11 🌳[2]                 <branch>
-//     ├ ▭ panel (まとめ)                       ← ペインの行 (mod pjp-hub-panel のペイン)
-//     ├ ▭ 問い
-//     └ ▾ [agent のアイコン] Claude Code    ●   ← agent の端末のペイン。状態の印は同梱の agents と同じ
+//     ├ ▾ [agent のアイコン] Claude Code    ●   ← agent の端末のペイン。状態の印は同梱の agents と同じ
 //         ├ ▾ (B) <子の space の名前>          ← その端末を parent に持つ端末のいる space (子の space)
 //         │     <machine>/t28 🌱
 //         │   └ [agent のアイコン] …       ○
 //         └ ▸ (C) <子の space の名前>          ← 畳んだ行
+//     └ ▭ 問い                                 ← 問いのペインの行 (mod pjp-hub-panel のペイン。panel (まとめ) のペインは出さない)
 //   ▸ その他 5                                 ← どの会話の木にも入らない space (既定で畳む)
 //
 // 木の決まり (herdr-app 0.1.16 の herdr.d.ts と、同梱の agents・spaces の mod で確かめた):
@@ -26,7 +25,10 @@
 //   木に 1 回だけ出す (先に辿った所)。ペインに映っていない生きている端末のうち、その space にいて親が同じ space にいないものは、space の行の末尾に
 //   端末の行で出す
 // - mod のペインは panes() に mod の名前しか出ない (props は出ない)。mod pjp-hub-panel (と写しの pjp-hub-panel-<何か>) のペインは、同じ tab で
-//   端末のペインより前 (panes() の順) なら「panel (まとめ)」、後ろなら「問い」とみる (ハブはまとめを端末の左、問いを右に開く)。ほかの mod は名前
+//   端末のペインより前 (panes() の順) なら panel (まとめ) とみて木に出さず、後ろなら「問い」の行で出す (ハブはまとめを端末の左、問いを右に
+//   開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)。ほかの mod は名前
+// - 字と行は同梱の Agents・pjp-spaces より一回り小さく詰める (ROW・LINE・TEXT)。根 (会話の群の一番上の段の space) の行は、背景を theme の
+//   accent を薄くした色にし (#rrggbb でない theme では raised)、名前を太くする
 // - どの会話の木にも入らない space は、木の下の 1 つの節「その他 N」(既定で畳む) に spaces() の順で出す (その中でも子の space は入れ子)
 // - 押すと: space の行は space.select、ペインの行は pane.focus、ペインの無い端末の行は terminal.peek。行の頭の ▾ / ▸ で畳む (畳んだ行は
 //   この mod の localStorage に残す。消えた行の分は、次に畳むときに捨てる)
@@ -51,7 +53,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, terminals, run, hc, theme, shared, layout, checking } from "herdr";
-import { VIDEO_LINE, byAddress, isLive, labelsOf, machineOf, rowHeight2, spaceMarks, wordOf } from "./marks.js";
+import { byAddress, isLive, labelsOf, machineOf, spaceMarks, wordOf } from "./marks.js";
 
 // 最後の agent を控える hc の label
 export const LAST = "pjp.agent.last";
@@ -64,15 +66,28 @@ const PANEL_MOD = "pjp-hub-panel";
 const HUB_LABEL = "~/h";
 // その他の節の key (既定で畳む)
 export const OTHER = "group:other";
-// 行の高さ (px)。2 行の space の行は marks.js の rowHeight2 と動画の行 (VIDEO_LINE) の分
-const ROW = { space: 30, pane: 26, sub: 24 };
+// 行の高さ (px)。同梱の Agents・pjp-spaces より一回り詰める。会話の印のある space の行は、名前の行 (LINE.name) と印の行・動画の行
+// (1 行 LINE.mark) と上下の空き (LINE.pad) の分
+const ROW = { space: 22, pane: 20, sub: 18 };
+const LINE = { name: 16, mark: 13, pad: 2 };
+// 字の大きさ (px)
+const TEXT = { space: 12, mark: 10.5, pane: 11.5, sub: 11, detail: 10, group: 10.5 };
 // 木の 1 段の幅 (px) と、線の x (段の頭から)
-const GUIDE = 14;
-const GUIDE_X = 6;
+const GUIDE = 12;
+const GUIDE_X = 5;
+// 畳む印と avatar の大きさ (px)
+const CHEVRON = 10;
+const AVATAR = 14;
 // rail のときの 1 つの印の幅 (同梱の spaces と同じ)
 const RAIL_CELL = 32;
 // 同梱の spaces の avatar の色 (shared の space.colors の名前 → 色)
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+
+// 根 (会話の space) の行の背景: theme の accent を薄く (#rrggbb のときだけ。ほかの書き方の theme では raised)
+function tint(t, alpha) {
+  const c = t.accent;
+  return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c + alpha : t.raised;
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -234,8 +249,10 @@ export function convoTree(ts, sp, ps) {
       let before = true;
       for (const p of paneList) {
         if (p.tab !== tab.id) continue;
-        children.push(paneNode(p, id, before));
+        const n = paneNode(p, id, before);
         if (p.terminal) before = false;
+        // panel (まとめ) のペインは木に出さない (問いのペインは答え待ちの印として出す)
+        if (n.role !== "panel") children.push(n);
       }
     }
     // ペインに映っていない端末のうち、この space にいて親が同じ space にいないもの
@@ -389,27 +406,28 @@ export default class ConvoTree extends View {
         continue;
       }
       items.push(this.groupRow(g, open, t));
-      items.push(...rows.map((r) => this.row(r, t, marks)));
+      // 根 (会話の space) の行: 会話の群の一番上の段。その他の節の space は根にしない
+      items.push(...rows.map((r) => this.row(r, t, marks, g.key !== OTHER && r.guides.length === 0)));
     }
     return v_flex()
       .id("pjp-convo-tree")
       .size_full()
       .min_h(0)
       .bg(t.chrome)
-      .text_size(13)
+      .text_size(TEXT.pane)
       .when(!collapsed, (el) =>
-        el.child(h_flex().h(31).flex_none().pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim).child("会話の木")),
+        el.child(h_flex().h(26).flex_none().pl(14).pr(10).items_center().text_size(11).text_color(t.dim).child("会話の木")),
       )
       .when(!collapsed && tree.groups.length === 0, (el) =>
-        el.child(div().px(16).pb(6).text_size(12).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
+        el.child(div().px(14).pb(6).text_size(TEXT.sub).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
       )
       .child(
         v_flex()
           .id("convo-list")
           .flex_1()
           .min_h(0)
-          .px(collapsed ? 0 : 8)
-          .pb(14)
+          .px(collapsed ? 0 : 6)
+          .pb(12)
           .overflow_y_scrollbar()
           .mode("always")
           .children(items),
@@ -420,13 +438,13 @@ export default class ConvoTree extends View {
   groupRow(g, open, t) {
     return h_flex()
       .id(g.key)
-      .px(8)
-      .pt(8)
-      .h(30)
+      .px(6)
+      .pt(4)
+      .h(22)
       .flex_none()
-      .gap(6)
+      .gap(5)
       .items_center()
-      .text_size(11)
+      .text_size(TEXT.group)
       .font_medium()
       .text_color(t.dim)
       .cursor_pointer()
@@ -435,13 +453,13 @@ export default class ConvoTree extends View {
         this.toggle(g.key, open);
         cx.notify();
       })
-      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(CHEVRON).flex_none())
       .child(div().truncate().child(g.label))
       .when(g.key === OTHER, (el) => el.child(div().flex_none().child(String(g.children.length))));
   }
 
-  row(r, t, marks) {
-    if (r.node.kind === "space") return this.spaceRow(r, t, marks);
+  row(r, t, marks, root) {
+    if (r.node.kind === "space") return this.spaceRow(r, t, marks, root);
     if (r.node.kind === "pane") return this.paneRow(r, t);
     return this.subRow(r, t);
   }
@@ -452,8 +470,8 @@ export default class ConvoTree extends View {
       .id(id)
       .h(h)
       .flex_none()
-      .px(6)
-      .rounded(7)
+      .px(4)
+      .rounded(5)
       .items_center()
       .children(r.guides.map((g) => this.guide(g, h, mid, t)))
       .child(content);
@@ -464,17 +482,17 @@ export default class ConvoTree extends View {
     if (!g) return cell;
     const color = t.input;
     return cell
-      .child(div().absolute().left(GUIDE_X).top(0).w(1.5).h(g === "└" ? mid : h).bg(color))
-      .when(g !== "│", (el) => el.child(div().absolute().left(GUIDE_X).top(mid).w(GUIDE - GUIDE_X - 1).h(1.5).bg(color)));
+      .child(div().absolute().left(GUIDE_X).top(0).w(1).h(g === "└" ? mid : h).bg(color))
+      .when(g !== "│", (el) => el.child(div().absolute().left(GUIDE_X).top(mid).w(GUIDE - GUIDE_X - 1).h(1).bg(color)));
   }
 
   // 畳む印 (子が無ければ同じ幅の空き)
   chevron(r, t) {
-    if (r.node.children.length === 0) return div().w(12).flex_none();
+    if (r.node.children.length === 0) return div().w(CHEVRON).flex_none();
     return div()
       .id(`fold-${r.node.key}`)
-      .w(12)
-      .h(16)
+      .w(CHEVRON)
+      .h(14)
       .flex_none()
       .flex()
       .items_center()
@@ -488,7 +506,7 @@ export default class ConvoTree extends View {
         this.toggle(r.node.key, r.open);
         cx.notify();
       })
-      .child(svg(`mods/workspace-chrome/chevron-${r.open ? "down" : "right"}.svg`).size(11).flex_none());
+      .child(svg(`mods/workspace-chrome/chevron-${r.open ? "down" : "right"}.svg`).size(CHEVRON).flex_none());
   }
 
   avatar(s, size, t) {
@@ -497,7 +515,7 @@ export default class ConvoTree extends View {
     return h_flex()
       .size(size)
       .flex_none()
-      .rounded(5)
+      .rounded(4)
       .bg(fill)
       .items_center()
       .justify_center()
@@ -507,30 +525,31 @@ export default class ConvoTree extends View {
       .child([...String(s.name ?? "")][0]?.toUpperCase() ?? "?");
   }
 
-  // space の行: 1 行目に名前、会話の端末がいれば 2 行目に会話の印と branch、3 行目から解説動画 (pjp-spaces と同じ計算)
-  spaceRow(r, t, marks) {
+  // space の行: 1 行目に名前、会話の端末がいれば 2 行目に会話の印と branch、3 行目から解説動画 (pjp-spaces と同じ計算)。
+  // root: 根 (会話の space) の行。背景を accent で薄く塗り、名前を太くして子の行と見分ける
+  spaceRow(r, t, marks, root = false) {
     const s = r.node.space;
     const m = marks.get(s.id) ?? null;
     const videos = m?.videos ?? [];
-    const h = m ? rowHeight2({ tree: null }) + VIDEO_LINE * videos.length : ROW.space;
-    const mid = m ? 13 : h / 2;
-    const indent = 12 + 5 + 16 + 7; // 畳む印・間・avatar・間 (2 行目からを名前の頭にそろえる)
+    const h = m ? LINE.pad * 2 + LINE.name + LINE.mark * (1 + videos.length) : ROW.space;
+    const mid = m ? LINE.pad + LINE.name / 2 : h / 2;
+    const indent = CHEVRON + 4 + AVATAR + 2 + 4; // 畳む印・間・avatar・間 (2 行目からを名前の頭にそろえる)
     const branch = branchOf(s);
-    const line = (el) => el.h(16).line_height("16px").pl(indent).items_center().text_size(11.5);
+    const line = (el) => el.h(LINE.mark).line_height(`${LINE.mark}px`).pl(indent).items_center().text_size(TEXT.mark);
     const content = v_flex()
       .flex_1()
       .min_w(0)
       .justify_center()
-      .gap(1)
       .child(
         h_flex()
-          .h(18)
-          .line_height("18px")
-          .gap(5)
+          .h(LINE.name)
+          .line_height(`${LINE.name}px`)
+          .gap(4)
           .items_center()
+          .text_size(TEXT.space)
           .child(this.chevron(r, t))
-          .child(div().mr(2).child(this.avatar(s, 16, t)))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(s.name)),
+          .child(div().mr(2).child(this.avatar(s, AVATAR, t)))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(root, (e) => e.font_semibold()).child(s.name)),
       )
       .when(Boolean(m), (el) =>
         el
@@ -546,10 +565,14 @@ export default class ConvoTree extends View {
             ),
           ),
       );
+    const rest = root ? tint(t, "1f") : null;
+    const hover = root ? tint(t, "33") : t.hover;
     return this.frame(r, `space-${s.id}`, h, mid, t, content)
       .cursor_pointer()
+      .when(Boolean(root), (el) => el.mt(2))
       .when(s.active, (el) => el.bg(t.selected))
-      .when(!s.active, (el) => el.hover((st) => st.bg(t.hover)))
+      .when(!s.active && Boolean(rest), (el) => el.bg(rest))
+      .when(!s.active, (el) => el.hover((st) => st.bg(hover)))
       .on_click(() => run("space.select", { id: s.id }));
   }
 
@@ -558,16 +581,14 @@ export default class ConvoTree extends View {
     const p = n.pane;
     const x = n.term;
     const prog = n.program;
-    const fallback = (name) => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none().text_color(t.dim);
+    const fallback = (name) => svg(`mods/workspace-chrome/${name}.svg`).size(12).flex_none().text_color(t.dim);
     switch (n.role) {
       case "agent":
-        return { icon: progIcon(prog, 14, t.foreground) ?? fallback("terminal"), name: x?.name || prog?.name || p.title || "agent", dim: false };
+        return { icon: progIcon(prog, 12, t.foreground) ?? fallback("terminal"), name: x?.name || prog?.name || p.title || "agent", dim: false };
       case "last":
-        return { icon: progIcon(n.last, 14, t.foreground) ?? fallback("terminal"), name: n.last.name, dim: true, detail: `今は ${prog?.name || "shell"}` };
+        return { icon: progIcon(n.last, 12, t.foreground) ?? fallback("terminal"), name: n.last.name, dim: true, detail: `今は ${prog?.name || "shell"}` };
       case "terminal":
         return { icon: fallback("terminal"), name: x?.name || prog?.name || p.title || "terminal", dim: false };
-      case "panel":
-        return { icon: fallback("panel-left"), name: "panel (まとめ)", dim: false };
       case "question":
         return { icon: fallback("panel-right"), name: "問い", dim: false };
       default:
@@ -587,9 +608,9 @@ export default class ConvoTree extends View {
       .flex_1()
       .min_w(0)
       .h(h)
-      .gap(6)
+      .gap(5)
       .items_center()
-      .text_size(12.5)
+      .text_size(TEXT.pane)
       .child(this.chevron(r, t))
       .child(div().flex_none().when(look.dim, (el) => el.opacity(0.45)).child(look.icon))
       .child(
@@ -601,7 +622,7 @@ export default class ConvoTree extends View {
           .when(look.dim, (el) => el.opacity(0.55))
           .child(look.name),
       )
-      .when(Boolean(look.detail), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().text_size(11).text_color(t.dim).child(look.detail)))
+      .when(Boolean(look.detail), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().text_size(TEXT.detail).text_color(t.dim).child(look.detail)))
       .child(div().flex_1())
       .when(n.role === "agent", (el) => el.child(this.status(t, p.status ?? wordOf(n.term) ?? "idle")));
     return this.frame(r, `pane-${p.pane}`, h, h / 2, t, content)
@@ -621,11 +642,11 @@ export default class ConvoTree extends View {
       .flex_1()
       .min_w(0)
       .h(h)
-      .gap(6)
+      .gap(5)
       .items_center()
-      .text_size(12)
+      .text_size(TEXT.sub)
       .child(this.chevron(r, t))
-      .child(progIcon(k.program, 13, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.dim))
+      .child(progIcon(k.program, 11, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(11).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(k.name || k.template || k.program?.name || k.address))
       .when(Boolean(st) && Boolean(k.program?.agent || st !== "idle"), (el) => el.child(this.status(t, st)));
     return this.frame(r, `term-${k.address}`, h, h / 2, t, content)
@@ -682,11 +703,11 @@ export default class ConvoTree extends View {
   // 状態の印 (同梱の agents の status と同じ。compact: blocked を ! にする)
   status(t, word, compact = false) {
     const color = t[word] ?? t.dim;
-    if (word === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+    if (word === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).mx(1).flex_none().text_color(t.working).spin(900);
     if (word === "blocked" && compact)
       return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
     if (word === "blocked")
-      return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
+      return div().flex_none().px(5).h(15).rounded(4).bg(t.blocked + "26").text_size(9.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
     if (word === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
     return div().size(7).mx(3).flex_none().rounded(4).bg(word === "done" ? color : t.dim + "00");
   }

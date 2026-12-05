@@ -194,7 +194,6 @@ test("ハブの space の下にペイン、agent の端末の下に子の space 
   assert.equal(t.groups[0].label, "~/h");
   assert.deepEqual(outline(t.groups[0].children), [
     "space sh",
-    "  panel p1",
     "  agent p2",
     "    space wsl1/sa",
     "      terminal wsl1/p10",
@@ -297,15 +296,18 @@ test("ペインに映っていない端末のうち、その space にいて親�
   assert.deepEqual(outline(build(w).other.children), ["space sx", "  terminal p9", "  sub t40"]);
 });
 
-test("ほかの mod のペインは mod の名前で、pjp-hub-panel の写しも panel と問いに見分ける", () => {
+test("ほかの mod のペインは mod の名前で、pjp-hub-panel の写しも panel (出さない) と問いに見分ける", () => {
   const w = world();
   w.panes = w.panes.map((p) => (p.pane === "p3" ? { ...p, mod: "pjp-hub-panel-dev", title: "pjp-hub-panel-dev" } : p));
   w.panes.push(pane("p4", "sh-tab1", { mod: "files" }));
+  // 端末のペインより前の pjp-hub-panel の写しは panel (まとめ) とみて出さない
+  w.panes.unshift(pane("p0", "sh-tab1", { mod: "pjp-hub-panel-dev" }));
   const kids = build(w).groups[0].children[0].children;
   assert.deepEqual(
     kids.map((n) => n.role),
-    ["panel", "agent", "question", "mod"],
+    ["agent", "question", "mod"],
   );
+  assert.ok(!kids.some((n) => n.pane?.pane === "p0" || n.pane?.pane === "p1"));
 });
 
 // ---- 畳みと並べ方 --------------------------------------------------------------------------------------------------
@@ -315,7 +317,7 @@ test("行の頭の線: 兄弟の後ろは ├、最後は └、上の段の続�
   const rows = tree.flatten(t.groups[0].children, () => true);
   const at = (key) => rows.find((r) => r.node.key === key).guides.map((g) => g || " ").join("");
   assert.equal(at("space:sh"), "");
-  assert.equal(at("pane:p1"), "├");
+  assert.equal(at("pane:p2"), "├");
   assert.equal(at("pane:p3"), "└");
   assert.equal(at("space:wsl1/sa"), "│├");
   assert.equal(at("space:wsl1/sb"), "│└");
@@ -328,9 +330,9 @@ test("畳んだ行の子は並べない", () => {
   const rows = tree.flatten(t.groups[0].children, (n) => n.key !== "pane:p2");
   assert.deepEqual(
     rows.map((r) => r.node.key),
-    ["space:sh", "pane:p1", "pane:p2", "pane:p3"],
+    ["space:sh", "pane:p2", "pane:p3"],
   );
-  assert.equal(rows[2].open, false);
+  assert.equal(rows[1].open, false);
 });
 
 test("2 行目の右の branch は main・master と名前と同じものを除く", () => {
@@ -423,13 +425,28 @@ function draw(w, { sidebar = 480 } = {}) {
 test("会話の space の行は 2 行目に pjp-spaces と同じ印と branch、押すと space.select", () => {
   const { root } = draw(world());
   const hub = findId(root, "space-sh");
-  assert.equal(hub.props.h, 44);
+  // 名前の行 16・印の行 13・上下の空き 2 ずつ
+  assert.equal(hub.props.h, 33);
   // 子 A の手伝いの端末が working なので 👀 (子に working がいないので 🔄 は無い)
   assert.deepEqual(texts(hub), ["T", "TKT-1 ハブの題", "t1 🌳[2]👀", "hc/hub-1"]);
   const child = findId(root, "space-wsl1/sa");
   assert.deepEqual(texts(child), ["A", "A dotfiles: 子の題", "wsl1/t11 🌱🌳[1]👀 ↑ TKT-1", "feat/a"]);
   hub.props.on_click();
   assert.deepEqual(globalThis.__herdr.ran.at(-1), ["space.select", { id: "sh" }]);
+});
+
+test("根 (会話の space) の行だけ背景を accent で薄く塗る。子の space とその他の節の space は塗らない", () => {
+  const w = world();
+  w.spaces = w.spaces.map((s) => ({ ...s, active: false }));
+  globalThis.__herdr = { ...w, shared: {}, ran: [], hc: [], layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] } };
+  const view = new tree.default();
+  view.init({}, CX);
+  view.opened = { [tree.OTHER]: true };
+  const root = view.render(CX);
+  // fake の theme は名前に # を付けて返す (#rrggbb でないので raised になる)
+  assert.equal(findId(root, "space-sh").props.bg, "#raised");
+  assert.equal(findId(root, "space-wsl1/sa").props.bg, undefined);
+  assert.equal(findId(root, "space-sx").props.bg, undefined);
 });
 
 test("agent のペインは名前と状態の印、agent を抜けた端末は最後の agent を半透明で「今は …」、押すと pane.focus", () => {
@@ -445,7 +462,7 @@ test("agent のペインは名前と状態の印、agent を抜けた端末は�
   assert.ok(texts(blocked).includes("Needs you"));
   last.props.on_click();
   assert.deepEqual(globalThis.__herdr.ran.at(-1), ["pane.focus", { pane: "wsl1/p20" }]);
-  assert.deepEqual(texts(findId(root, "pane-p1")), ["panel (まとめ)"]);
+  assert.equal(findId(root, "pane-p1"), undefined, "panel (まとめ) の行は出さない");
   assert.deepEqual(texts(findId(root, "pane-p3")), ["問い"]);
 });
 

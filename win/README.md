@@ -2180,16 +2180,15 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 
 ```text
 ~/h                                        ← 根の群 (このマシンのハブ。ほかのマシンのハブは「<machine> · ~/h」)
-▾ (T) TKT-1 ハブの題                        ← 会話の space の行。2 行目からは pjp-spaces と同じ
+▾ (T) TKT-1 ハブの題                        ← 会話の space の行 (根。背景を薄く塗る)。2 行目からは pjp-spaces と同じ
       t1 🌳[2]🔄                  hc/hub-1
-  ├ ▭ panel (まとめ)
   ├ ▾ [agent] Claude Code                ●  ← agent の端末のペイン (状態の印は同梱の agents と同じ)
   │   ├ ▾ (A) A dotfiles: 子の題             ← その端末を parent に持つ端末のいる space (子の space)
   │   │     <machine>/t11 🌱 ↑ TKT-1
   │   │   ├ ▭ pwsh
   │   │   └ [agent] Claude Code          ○
   │   └ ▸ (B) B infra: 子の題                ← 畳んだ行
-  └ ▭ 問い
+  └ ▭ 問い                                  ← 問いのペイン (panel (まとめ) のペインは出さない)
 ▸ その他 5                                  ← どの会話の木にも入らない space (既定で畳む)
 ```
 
@@ -2199,8 +2198,10 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 - space の行の下にその space のペインを tab の順に並べ、agent の端末のペインの下に、その端末を `parent` に持つ端末を作った順に入れ子にする。
   別の space にいればその space の行、ペインの無い端末 (`hc run --bg`・ペインの無い sub-agent) なら端末の行 (押すと `terminal.peek`)。1 つの
   space は木に 1 回だけ出す
-- ハブの panel のペイン (mod `pjp-hub-panel`) は、`panes()` に mod の名前しか出ないので、同じ tab で端末のペインより前なら「panel (まとめ)」、
-  後ろなら「問い」とみる (ハブはまとめを端末の左、問いを右に開く)
+- ハブの panel のペイン (mod `pjp-hub-panel`) は、`panes()` に mod の名前しか出ないので、同じ tab で端末のペインより前なら panel (まとめ) とみて
+  木に出さず、後ろなら「問い」の行で出す (ハブはまとめを端末の左、問いを右に開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)
+- 字と行は同梱の Agents・pjp-spaces より一回り小さく詰める。根 (会話の space) の行は、背景を theme の accent を薄くした色にし、名前を太くして
+  子の行と見分ける
 - space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は pjp-spaces と同じ計算
   (`marks.js`。herdr-app は mod のフォルダの外を import させないので、`pjp-spaces/marks.js` の写しを置く。直すときは pjp-spaces の方を直して
   写す。同じ中身かは試験と runner の試験が見る)。2 行目の右は space の branch (main・master と名前と同じものは出さない。ahead/behind は出さない)
