@@ -418,6 +418,14 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 ```
 
 - 最後に手順ごとの表 (⚠ = 直すことがある・✔ = 揃っている・↷ = このホストでは off・· = 知らせるだけ (runner にまだ無い・受け持ちは WSL の setup・前提がまだ無いので流さない・固定した版より新しい版がある (`pin-updates`))) と、種類ごとの締めの行を出す
+- 表の ※ の行の頭の段の印 (`[段 1: コマンド]`・`[段 2: 画面]`・`[段 3: 人]`) は、誰が直すか。段 1 はコマンドで済む (Claude Code が流してよい)、
+  段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の
+  管理者に聞く)。コマンドで済んでも UAC の確認が出るものは段 1 にして、字に UAC と書く (「はい」は人が押す)。行の末尾の印は、その行の ※ の
+  うちいちばん人の手が要る段。新しい PC の手順書 (dotfiles-private の `docs/runbooks/new-pc-windows.md`) の段の表と同じ分け方
+  - 印を付けているのは、新しい PC の流れで出る ※: `onedrive-removal`・`privacy-user`・`privacy-machine`・`power`・`wsl` の ps1 の ※ の行と、
+    `openssh`・`claude-desktop` の ※ (runner の表の字)、Windows にしか無い設定の手順 (ensure の型) の直し方と再起動の行、`-Check` の打ち方の行、
+    UAC の確認が残ったときの行。ほかの手順の ※ には、まだ付けていない (印が無ければ、手順書の段の表に照らして読む)
+  - ps1 に ※ の行を足すときは「※ [段 N: …] …」と書く (runner の試験 `new_pc_notes_carry_a_tier` が、上の 4 つの ps1 (`privacy-user` と `privacy-machine` は同じ ps1) の ※ の行に印があるかを見る)
 - 出す先が端末なら色を付ける (nix の setup.sh と同じ割り当て: ⚠ の行と ⚠️ の締めの行は太い黄 (落ちた・止めたものは赤)・runner が動けないときと
   `dotfiles manifest` の誤りの stderr の `!!` の行は赤・✔ は緑・↷ と · は薄く・見出しは太字・手順の途中の `!!` の行は黄。※ の行と pwsh の手順の出力には
   付けない)。パイプやファイルに流すときと、環境変数 `NO_COLOR` が空でないときは付けない (色の字が `←[1;33m` のように化ける端末では `$env:NO_COLOR = '1'`)

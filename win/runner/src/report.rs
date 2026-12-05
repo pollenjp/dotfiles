@@ -85,6 +85,28 @@ impl Row {
     }
 }
 
+/// ※ の行の頭に付ける段の印。誰が直すかを、新しい PC の手順書 (dotfiles-private の docs/runbooks/new-pc-windows.md) の段の表と
+/// 同じ 3 段で示す: 段 1 は Claude Code がコマンドで済ませる、段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か
+/// 人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の管理者に聞く)。ps1 は「※ [段 2: 画面] …」と書く
+pub const TIERS: [&str; 3] = ["[段 1: コマンド]", "[段 2: 画面]", "[段 3: 人]"];
+
+/// ※ の行 (頭の「※ 」を落とした字) の段の印の段 (1〜3)。印が無ければ None
+pub fn note_tier(note: &str) -> Option<usize> {
+    TIERS
+        .iter()
+        .position(|t| note.starts_with(t))
+        .map(|i| i + 1)
+}
+
+/// 行の ※ の行のうち、いちばん人の手が要る段の印 (印のある ※ の行が無ければ None)
+fn row_tier(notes: &[String]) -> Option<&'static str> {
+    notes
+        .iter()
+        .filter_map(|n| note_tier(n))
+        .max()
+        .map(|t| TIERS[t - 1])
+}
+
 /// 終了コード。直すことが無ければ 0、入っていない・無いものだけなら 3、ほかがあれば 1。
 pub fn exit_code(rows: &[Row]) -> i32 {
     let kinds: Vec<Kind> = rows
@@ -102,6 +124,7 @@ pub fn exit_code(rows: &[Row]) -> i32 {
 }
 
 /// 締めの表。行ごとに「頭の 2 字・印・順番・id・文」を並べ、※ の行は字下げして続ける (色なし。端末に出すときは `paint_table`)。
+/// ※ の行に段の印 ([`TIERS`]) があれば、行の末尾に、そのうちいちばん人の手が要る段の印を足す。
 pub fn format_table(rows: &[Row]) -> Vec<String> {
     paint_table(rows, Paint::OFF)
 }
@@ -116,7 +139,10 @@ pub fn paint_table(rows: &[Row], paint: Paint) -> Vec<String> {
             Some(n) => format!("[{n:>2}]"),
             None => "    ".to_string(),
         };
-        let body = format!("{order} {:<width$}  {}", r.id, r.text);
+        let tier = row_tier(&r.notes)
+            .map(|t| format!(" {t}"))
+            .unwrap_or_default();
+        let body = format!("{order} {:<width$}  {}{tier}", r.id, r.text);
         let line = match r.kind {
             // 揃っている行は数が多いので、印だけを緑にして、直すことがある行を目立たせる (setup.sh の結果の ✔ と同じ)
             Kind::Ok => format!("{} {body}", r.kind.paint(paint, r.kind.mark())),
@@ -189,6 +215,7 @@ mod tests {
     //! - 締めの行: 種類ごとに 1 行・混ざれば並べる・止めた行があればそれだけ・直すことが無ければ 1 行
     //! - 締めの表: 直すことがあれば ⚠、順番の無い行は欄を空け、※ の行を字下げして続ける
     //! - 端末に出す表と締めの行の色: 行の種類で色を付け、色を落とすと色なしの字と同じ
+    //! - ※ の行の段の印: 行の末尾に、印のある ※ の行のうちいちばん人の手が要る段を足す。印が無ければ足さない
 
     use super::*;
 
@@ -268,6 +295,28 @@ mod tests {
         assert_eq!(lines[2], "      ※ Install-Ntn で入れる");
         assert_eq!(lines[3], "  ⚠      host            無い");
         assert_eq!(lines[4], "  ↷ [ 5] bootstrap       off");
+    }
+
+    /// ※ の行の段の印: 行の末尾に、印のある ※ の行のうちいちばん人の手が要る段を足す。印の無い ※ の行だけなら足さない
+    #[test]
+    fn table_adds_the_heaviest_tier_of_the_notes() {
+        let rows = vec![
+            Row::new(Some(99), "onedrive-removal", Kind::Manual, "外さない").with_notes(vec![
+                "[段 1: コマンド] ホストの値に書く".to_string(),
+                "[段 2: 画面] リンクを解除する".to_string(),
+                "印なし".to_string(),
+            ]),
+            Row::new(Some(99), "power", Kind::Manual, "読めない")
+                .with_notes(vec!["印なし".to_string()]),
+        ];
+        let lines = format_table(&rows);
+        assert_eq!(lines[0], "  ⚠ [99] onedrive-removal  外さない [段 2: 画面]");
+        assert_eq!(lines[1], "      ※ [段 1: コマンド] ホストの値に書く");
+        assert_eq!(lines[3], "      ※ 印なし");
+        assert_eq!(lines[4], "  ⚠ [99] power             読めない");
+        assert_eq!(note_tier("[段 3: 人] 再起動する"), Some(3));
+        assert_eq!(note_tier("段 3: 人 再起動する"), None);
+        assert_eq!(note_tier(" [段 1: コマンド] 頭に空白"), None);
     }
 
     /// 端末に出す締めの表: ✔ は印だけ緑、直すことがある行は太い黄、落ちた・止めた行は赤、↷ と · は薄く、※ の行は色なし。色を落とすと

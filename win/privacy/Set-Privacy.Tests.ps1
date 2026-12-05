@@ -147,16 +147,16 @@ Test-Case '締めの行は範囲ごとの手で打つ形を持つ' 'True True Tr
 }
 
 # Format-PrivacyManualNotes: 書けないものの ※ の行
-Test-Case '組織の管理が共有する側に決めていれば、どの値かを ※ で出す (グループ ポリシー)' '※ デバイスの検索は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Policies\Microsoft\FindMyDevice\AllowFindMyDevice = 1) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く' {
+Test-Case '組織の管理が共有する側に決めていれば、どの値かを ※ で出す (グループ ポリシー)' '※ [段 3: 人] デバイスの検索は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Policies\Microsoft\FindMyDevice\AllowFindMyDevice = 1) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く' {
     $s = New-State $off -Policies @{ $gpFindMyDevice = '1'; $gpLocation = '1'; $gpTelemetry = '3' }
     @(Format-PrivacyManualNotes -Items $items -Statuses (Get-PrivacyStatuses -Items $items -State $s) -PolicyValues $s.PolicyValues)
 }
-Test-Case '組織の管理が共有する側に決めていれば、どの値かを ※ で出す (MDM。位置情報の 2 つの値とも)' '※ 位置情報 (位置情報サービス)は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\System\AllowLocation = 2) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く ※ 位置情報 (位置情報サービスのトグル)は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\System\AllowLocation = 2) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く' {
+Test-Case '組織の管理が共有する側に決めていれば、どの値かを ※ で出す (MDM。位置情報の 2 つの値とも)' '※ [段 3: 人] 位置情報 (位置情報サービス)は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\System\AllowLocation = 2) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く ※ [段 3: 人] 位置情報 (位置情報サービスのトグル)は、組織の管理 (グループ ポリシーか MDM: HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\System\AllowLocation = 2) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く' {
     $s = New-State $off -Policies @{ $mdmLocation = '2' }
     @(Format-PrivacyManualNotes -Items $items -Statuses (Get-PrivacyStatuses -Items $items -State $s) -PolicyValues $s.PolicyValues)
 }
 
-Test-Case '画面でだけ直せる値が off でなければ、画面の手順を ※ で出す' '※ 位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)' {
+Test-Case '画面でだけ直せる値が off でなければ、画面の手順を ※ で出す' '※ [段 2: 画面] 位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)' {
     $s = New-State $off -Change @{ LocationService = '1' }
     @(Format-PrivacyManualNotes -Items $items -Statuses (Get-PrivacyStatuses -Items $items -State $s) -PolicyValues $s.PolicyValues)
 }
@@ -173,7 +173,7 @@ Test-Case '組織の管理で書けないものも残れば、まとめた締め
 Test-Case 'PC 全体の値を書けるのは、管理者の権限で動いているか、SSH の会話でないとき' 'True True False True' {
     (Test-PrivacyCanWriteMachine -Elevated $true -Ssh $true), (Test-PrivacyCanWriteMachine -Elevated $false -Ssh $false), (Test-PrivacyCanWriteMachine -Elevated $false -Ssh $true), (Test-PrivacyCanWriteMachine -Elevated $true -Ssh $false)
 }
-Test-Case 'SSH の会話の ※ は、差のある PC 全体の値を並べ、このユーザーの値だけなら出さない' '※ PC 全体の値 (位置情報 (位置情報サービス)・診断データ) は UAC の確認が要るが、管理者でない SSH の会話では出せない。デスクトップの端末で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流す|0' {
+Test-Case 'SSH の会話の ※ は、差のある PC 全体の値を並べ、このユーザーの値だけなら出さない' '※ [段 1: コマンド] PC 全体の値 (位置情報 (位置情報サービス)・診断データ) は UAC の確認が要るが、管理者でない SSH の会話では出せない。デスクトップの端末で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流す|0' {
     $note = Format-PrivacySshNote -Items @($location, $diag, $ad)
     $none = @(Format-PrivacySshNote -Items @($ad))
     "$note|$($none.Count)"
@@ -260,11 +260,11 @@ try {
     Test-Case '-Check は揃っていれば 0 で、何も書かない' '0 0  揃っている' { $r = Invoke-Flow -States @((New-State $off)) -Check; "$($r.Code) $($r.Elevated) $($r.Writes) $(Get-LastLine $r.Text)" }
     Test-Case '-Check は差があれば 1 で、何も書かず、Set-Privacy で揃えると出し、画面のトグルの手順を ※ で添える' '1 0  True True' {
         $r = Invoke-Flow -States @((New-State $shared)) -Check
-        "$($r.Code) $($r.Elevated) $($r.Writes) $($r.Text.Contains('→ Set-Privacy で揃える')) $((Get-LastLine $r.Text).StartsWith('※ 位置情報サービスのトグルは、'))"
+        "$($r.Code) $($r.Elevated) $($r.Writes) $($r.Text.Contains('→ Set-Privacy で揃える')) $((Get-LastLine $r.Text).StartsWith('※ [段 2: 画面] 位置情報サービスのトグルは、'))"
     }
     Test-Case '-Check は、画面のトグルだけが on なら 1 で、何も書かず、どの値かと ※ の手順で直すと出す' '1 0  True True' {
         $r = Invoke-Flow -States @((New-State $off -Change @{ LocationService = '1' })) -Scope Machine -Check
-        "$($r.Code) $($r.Elevated) $($r.Writes) $($r.Text.Contains('(位置情報サービスのトグル)は、「設定」の画面でだけ off にできる → ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ 位置情報サービスのトグルは、'))"
+        "$($r.Code) $($r.Elevated) $($r.Writes) $($r.Text.Contains('(位置情報サービスのトグル)は、「設定」の画面でだけ off にできる → ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ [段 2: 画面] 位置情報サービスのトグルは、'))"
     }
     Test-Case '揃える流れでも、画面のトグルだけなら書かず・昇格せず・読み直さずに 1' '1  0 0' {
         $r = Invoke-Flow -States @((New-State $off -Change @{ LocationService = '1' })) -Scope Machine
@@ -309,7 +309,7 @@ try {
     $blocked = New-State $off -Policies @{ $gpFindMyDevice = '1' } -Change @{ FindMyDevice = '1' }
     Test-Case '組織の管理が共有する側に決めたものだけなら、-Check は 1 で ※ の手順で直すと出し、どの値かを ※ で出す' '1 True True' {
         $r = Invoke-Flow -States @($blocked) -Scope Machine -Check
-        "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ デバイスの検索は、組織の管理'))"
+        "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ [段 3: 人] デバイスの検索は、組織の管理'))"
     }
     Test-Case '揃える流れでも書きにいかず (昇格しない・読み直さない)、1 で知らせる' '1 0 0 True' {
         $r = Invoke-Flow -States @($blocked) -Scope Machine
@@ -319,7 +319,7 @@ try {
         $before = New-State $off -Policies @{ $gpFindMyDevice = '1' } -Change @{ FindMyDevice = '1'; Location = 'Allow' }
         $after = New-State $off -Policies @{ $gpFindMyDevice = '1' } -Change @{ FindMyDevice = '1' }
         $r = Invoke-Flow -States @($before, $after) -Scope Machine
-        "$($r.Code) $($r.Elevated) $($r.Script.Contains('ConsentStore\location')) $($r.Script.Contains('LocationSyncEnabled')) $($r.Text.Contains('※ デバイスの検索は、組織の管理')) $(Get-LastLine $r.Text)"
+        "$($r.Code) $($r.Elevated) $($r.Script.Contains('ConsentStore\location')) $($r.Script.Contains('LocationSyncEnabled')) $($r.Text.Contains('※ [段 3: 人] デバイスの検索は、組織の管理')) $(Get-LastLine $r.Text)"
     }
     Test-Case '診断データの組織の管理が上限 3 なら、「設定」の値を書いて下げる' '0 1 True' {
         $r = Invoke-Flow -States @((New-State $off -Policies @{ $gpTelemetry = '3' } -Change @{ DiagnosticData = '3' }), (New-State $off -Policies @{ $gpTelemetry = '3' })) -Scope Machine
@@ -341,7 +341,7 @@ try {
     }
     Test-Case '管理者でない SSH の会話では、PC 全体の差を揃えにいかず、-Check は ※ の手順で直すと出す' '1 True True' {
         $r = Invoke-Flow -States @((New-State $shared)) -Scope Machine -Check -Ssh
-        "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ PC 全体の値 (位置情報 (位置情報サービス)・デバイスの検索・診断データ) は UAC の確認が要るが'))"
+        "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $((Get-LastLine $r.Text).StartsWith('※ [段 1: コマンド] PC 全体の値 (位置情報 (位置情報サービス)・デバイスの検索・診断データ) は UAC の確認が要るが'))"
     }
     Test-Case '管理者でない SSH の会話の揃える流れも、昇格せず・書かず・読み直さずに 1' '1  0 0' {
         $r = Invoke-Flow -States @((New-State $shared)) -Scope Machine -Ssh
@@ -354,7 +354,7 @@ try {
     Test-Case 'All の管理者でない SSH の会話は、このユーザーの値だけを書いて 0 で、PC 全体は ※ で知らせる' '0 4 0 True 書ける値は揃えた (※ の手順ですることが残っている)' {
         $after = New-State $shared -Change @{ InkingTyping = '0'; TailoredExperiences = '0'; AdvertisingId = '0'; OnlineSpeech = '0' }
         $r = Invoke-Flow -States @((New-State $shared), $after) -Ssh
-        "$($r.Code) $(@($r.Writes -split ' ').Count) $($r.Elevated) $($r.Text.Contains('※ PC 全体の値')) $(Get-LastLine $r.Text)"
+        "$($r.Code) $(@($r.Writes -split ' ').Count) $($r.Elevated) $($r.Text.Contains('※ [段 1: コマンド] PC 全体の値')) $(Get-LastLine $r.Text)"
     }
 
     Test-Case 'UAC で断ったら、書けずに 1 で、打ち直し方を出す' '1 1 True True' {
