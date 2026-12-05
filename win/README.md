@@ -50,7 +50,9 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | (dotfiles-private の `ssh/*.ssh_config`) | `%USERPROFILE%\.ssh\config` と `config.d\` | ssh の接続先。manifest では配らず、`bootstrap-windows-ssh-config.sh` (受け持ちを runner に切り替えたホストは runner の `ssh-config`) がコピーする ([後述](#ssh-の設定)、[TKT-145](https://app.notion.com/p/Windows-OS-Windows-ssh-3f779149a66f81c4a2cff0233027c26e)) |
 | `port-forward/Start-PortForward.ps1` | `%USERPROFILE%\.config\powershell\Start-PortForward.ps1` | ssh の Host と port の組を選んで port forwarding を張る。PowerShell 7 の `pf` から呼ぶ ([後述](#port-forwarding-pf)) |
 | (dotfiles-private の `ssh/port-forward.toml`) | `%USERPROFILE%\.config\port-forward\hosts.json` | `pf` が出す port の組 (共有の組)。manifest では配らず、`bootstrap-windows-port-forward.sh` (受け持ちを runner に切り替えたホストは runner の `port-forward`) が JSON にして置く ([後述](#port-forwarding-pf)) |
-| `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (今は bell の音)。manifest では配らず、`bootstrap-windows-terminal.sh` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
+| `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (既定の profile (pwsh)・bell の音・字体 (MesloLGM Nerd Font))。manifest では配らず、`bootstrap-windows-terminal.sh` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
+| `windows-terminal/initial.json` | (配らない。`bootstrap-windows-terminal.sh` と runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell)。この値なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
+| `nerd-font/Install-NerdFont.ps1` | `%USERPROFILE%\.config\powershell\Install-NerdFont.ps1` | MesloLGM Nerd Font (Nerd Fonts の Release の `Meslo.zip` の 4 つ) を、固定した版 (zip と中の 4 つの SHA-256 も固定) で、入っていなければこのユーザーに入れる (UAC は出ない)。PowerShell の `Install-NerdFont` から呼ぶ。入れるのは runner の `nerd-font` (いつも。minimum でも) ([後述](#nerd-font)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | WSL の op (自作の OSS の op-reason。1Password CLI の wrapper) の Windows の部品 `op-reason-windows.zip` を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
@@ -908,6 +910,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `fzf` | `Install-Fzf.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の fzf が入っていれば入れずに、外し方を知らせる。[ghq・fzf](#ghqfzf)) | いつも | 有る (Windows だけ) |
 | 97 | `ghq` | `Install-Ghq.ps1`: 入れる・揃える (PATH のずれは知らせるだけ。[ghq・fzf](#ghqfzf)) | いつも | 有る (Windows だけ) |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
+| 97 | `nerd-font` | `Install-NerdFont.ps1`: MesloLGM Nerd Font が入っていなければ、固定した版の Nerd Fonts の `Meslo.zip` を落とし、zip と中の 4 つの SHA-256 を確かめてから、このユーザーの字体として入れる (`%LOCALAPPDATA%\Microsoft\Windows\Fonts` と HKCU の登録。UAC は出ない)。すべてのユーザーに入っていれば何もしない ([Nerd Font](#nerd-font)) | いつも | 有る (Windows だけ) |
 | 97 | `notion-app` | `Install-WingetApp.ps1 -Id Notion.Notion`: Notion のデスクトップ版が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsNotionApp` | 有る (Windows だけ) |
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る (Windows だけ) |
@@ -933,13 +936,13 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
-| 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す ([Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
+| 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 
 - ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、WSL の wrapper と同じ判断で `-IfMissing` か
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す (WSL の wrapper と同じ約束)
-- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`) は、
-  WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`) と字体
+  (`nerd-font`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)
 - 待つ上限も WSL と同じ (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
@@ -4184,6 +4187,41 @@ pjp-google-ime digest --kind config <config1.db>                # 比べるた�
   中身は出さない (列がずれると品詞の列に語が入るので、品詞の値も出さない)
 - テストは `nix build ./nix#checks.x86_64-linux.pjp-google-ime-unittest`
 
+## Nerd Font
+
+`nerd-font/Install-NerdFont.ps1` は、MesloLGM Nerd Font を、入っていなければこのユーザーに入れる。starship のプロンプトの記号 (git の
+branch・言語のアイコンなど) を出すための字体で、Windows Terminal の字体 (`windows-terminal/managed.json` の `profiles.defaults.font.face`。
+[Windows Terminal](#windows-terminal)) にする。starship はどのホストにも入るので、runner の手順 `nerd-font` もいつも on (minimum でも)。
+
+| すること | 中身 |
+| --- | --- |
+| 取得元 | GitHub の `ryanoasis/nerd-fonts` の Release `v<固定した版>` の `Meslo.zip` (約 116 MB。Meslo の 72 の字体が入っている) |
+| 確かめ | zip の SHA-256 (GitHub の Release の digest と同じ値) と、取り出す 4 つのファイルの SHA-256 を、`Install-NerdFont.ps1` の表 (`Get-NerdFontReleases`) の値と比べ、違えば何も入れずに止まる |
+| 入れるもの | `MesloLGMNerdFont-Regular.ttf`・`-Bold`・`-Italic`・`-BoldItalic` の 4 つ (family は `MesloLGM Nerd Font`)。Mono・Propo と L・S の大きさは入れない |
+| 入れ方 | このユーザーの字体として入れる: `%LOCALAPPDATA%\Microsoft\Windows\Fonts\` に置き、`HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts` に「<字体の名前> (TrueType)」= <置いたパス> を書く (Windows の設定でユーザーごとに入れたときと同じ形)。管理者の権限は要らない (UAC は出ない)。入れた後、このログオンの間にも使えるように読み込ませ (`AddFontResource`)、字体が変わったと窓に知らせる。読み込ませられなければ、サインインし直すと使える |
+| 入っているか | 4 つの字体の名前ごとに、このユーザーの登録 (登録が指すファイルもあること) か、すべてのユーザーの登録 (`HKLM`。`C:\Windows\Fonts` に入れたもの) で見る。版は比べない (ほかの版が入っていても入れ直さない) |
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps nerd-font` | 入っていなければ入れる。入っていれば何もしない |
+| `Install-NerdFont -Check` (PowerShell) | 入っているかを出すだけ (入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2) |
+| `Install-NerdFont` (PowerShell) | 入っていなければ入れる (`-IfMissing` を付けても同じ) |
+
+- 新しい版の知らせ (`pin-updates`) には載せていない (字体は上げる理由が出たときだけ上げる)。上げるときは、GitHub の API で上げる版の `Meslo.zip` の
+  digest を読み (`gh api repos/ryanoasis/nerd-fonts/releases/tags/v<版> --jq '.assets[] | select(.name == "Meslo.zip") | .digest'`)、zip を落として中の
+  4 つの SHA-256 を出し、表に行を足して `-Version` の既定値を変える (古い行は消してよい)。`Install-NerdFont.Tests.ps1` を流し、Windows で `Install-NerdFont` を
+  打って確かめる
+- 外すときは、Windows の「設定」→「個人用設定」→「フォント」で `MesloLGM Nerd Font` を選んでアンインストールする (このユーザーの字体として入っている)
+- `Install-NerdFont.ps1` は副作用の無い関数 (表・URL・登録の名前・字体ごとの状態・終了コード・状態の表) と、落とす・確かめる・置くを偽物に
+  差し替えた流れを `Install-NerdFont.Tests.ps1` で確かめる:
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/nerd-font/Install-NerdFont.Tests.ps1
+  ```
+
+- runner の `runner/src/steps/ensure.rs` は、終了コードと、状態の表の見出し (`MesloLGM Nerd Font (Nerd Fonts の Meslo.zip`) で分かれる。変えるときは
+  向こうも直す (試験が ps1 の字と突き合わせる)
+
 ## Windows Terminal
 
 `windows-terminal/managed.json` は、Windows Terminal の `settings.json` のうち、dotfiles が持つキーだけを書いたもの。
@@ -4198,7 +4236,16 @@ GUID は、distro を登録したときの ID から作られる)。
 
 | キー | 値 | 何のため |
 | --- | --- | --- |
+| `defaultProfile` | `{574e775e-4f2a-5b96-ac1e-a2962a402336}` | 新しいタブと窓を PowerShell 7 (pwsh) にする。Windows Terminal は、見つけた pwsh のうち「いちばん良い 1 つ」(版・入れ方で選ぶ) の profile に、入れ方 (MSIX・MSI) によらずこの GUID と名前 `PowerShell` を振る |
 | `profiles.defaults.bellSound` | `["C:\\Windows\\Media\\Windows Information Bar.wav"]` (1 要素の配列) | BEL で鳴る音を、既定のエラー音 (SystemHand。この PC では `Windows Foreground.wav` で 2.1 秒) から 0.1 秒の短い音に替える。`bellStyle` は既定の `audible` のまま |
+| `profiles.defaults.font.face` | `MesloLGM Nerd Font` | starship のプロンプトの記号を出せる字体にする。字体は runner の手順 `nerd-font` がこのユーザーに入れる ([Nerd Font](#nerd-font)) |
+
+`defaultProfile` の初期値: Windows Terminal は `settings.json` を初めて作るとき、pwsh の profile があれば `defaultProfile` をそれに、無ければ
+Windows PowerShell (`{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`) にする。新しい PC では bootstrap を Windows PowerShell (Windows Terminal の中) で流すので、
+pwsh を入れる前に `settings.json` ができ、`defaultProfile` は Windows PowerShell になる。この値は人が選んだものではないので、`windows-terminal/initial.json`
+(Windows Terminal が初めに書く値のうち、dotfiles が持つキーのもの) に書いておき、`settings.json` の値がそれで記録が無ければ、衝突にせず
+`managed.json` の値で書き換える (`initial.json` には `managed.json` に無いキーを書けない。`--check` が見る)。書いた後に設定画面で Windows PowerShell に
+戻したのは (記録があるので) 衝突になる
 
 `bellSound` を配列で持つのは、Windows Terminal が保存するときの形に揃えるため。Windows Terminal は読むときは文字列も
 配列も受けるが、`settings.json` を保存するときは、音が 1 つでも配列で書く。script は値を形も含めて比べる (文字列と
@@ -4213,6 +4260,8 @@ GUID は、distro を登録したときの ID から作られる)。
 | `nix/scripts/bootstrap-windows-terminal.sh --check` | `managed.json` の検証だけ (CI の lint でも走る) |
 
 - 書くのは `managed.json` に書いたキーだけで、ほかのキーには触らない。`profiles.defaults` に書けば全 profile に効く
+- `settings.json` の値が `initial.json` の値 (Windows Terminal の初期値) で、書いた記録が無ければ、書き換える (出力は「書き換える (Windows Terminal の
+  初期値)」)。`--import` は取り込まない (人が選んだ値ではないので)
 - `managed.json` は `settings.json` と同じ形で書く。object を辿った先の、object でない値 1 つが、持つキー 1 つ。
   配列 (`actions`・`keybindings` など) は中を見ず、丸ごと 1 つの値として持つ
 - 値は Windows Terminal が保存するときの形で書く (`bellSound` の配列など)。形が違うと、次の保存の後で衝突する
@@ -4273,9 +4322,11 @@ commit しない。この repo は public で、Windows に付いてくる音は
 1. Windows Terminal の設定画面で値を決めて保存する (その場で効く)
 2. `settings.json` の同じ場所の値を、同じ形で `managed.json` に写す。`settings.json` を手で書いた値は、Windows Terminal が
    次に保存するまで手で書いた形のままなので、設定画面で保存した後の形を写す
-3. `nix/scripts/bootstrap-windows-terminal.sh --check` で検証し、`--dry-run` で「揃っています」と出るのを見る
+3. Windows Terminal が `settings.json` を初めて作るときに、そのキーに値を書くなら (`defaultProfile` のように)、その値を同じ形で
+   `initial.json` に写す (新しい PC で、その値が衝突にならず書き換わる)
+4. `nix/scripts/bootstrap-windows-terminal.sh --check` で検証し、`--dry-run` で「揃っています」と出るのを見る
    (設定画面で入れた値と同じなので、記録だけが作られる)
-4. commit して `~/dotfiles/setup --update`
+5. commit して `~/dotfiles/setup --update`
 
 ## 日付と時刻の形式
 

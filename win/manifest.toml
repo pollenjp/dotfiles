@@ -184,3 +184,8 @@ hint = "PowerShell で Install-Thorium -Check を打つと、固定した版と�
 src = "winget-app/Install-WingetApp.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-WingetApp.ps1"
 hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと、そのアプリが入っているかが分かる (runner の dotfiles apply が入れるのは、ホストの値の [tools] でアプリごとの switch (windowsEverything など。既定はグループで決まり、all で on) が on のマシンだけで、入っていないときだけ入れる。版は固定しない: アプリが自分で上げるか winget upgrade で上げる。machine スコープのものは UAC の確認が出る)"
+
+[[files]]
+src = "nerd-font/Install-NerdFont.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-NerdFont.ps1"
+hint = "PowerShell で Install-NerdFont -Check を打つと、MesloLGM Nerd Font が入っているかが分かる (runner の dotfiles apply がどのホストでも、入っていないときだけ固定した版の Nerd Fonts の Meslo.zip を SHA-256 で確かめてから、このユーザーに入れる。UAC の確認は出ない)"

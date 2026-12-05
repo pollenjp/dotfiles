@@ -30,6 +30,9 @@
 #   - 退避は新しい方から 10 回分だけ残す。壊れた記録では止まる。引数の組み合わせの誤りは exit 2
 #   - setup から走るとき (DOTFILES_SETUP_WARNINGS がある) は、exit 0 で続ける警告を続きの行ごと
 #     setup の最後のまとめ用のファイルにも残す
+#   - settings.json の値が initial.json の値 (Windows Terminal が初めに書く値) で記録が無ければ、衝突にせず書き換える
+#     (--dry-run は書かない。--import は取り込まない)。記録があれば (書いた後に Windows 側で戻した) 衝突、ほかの値も衝突。
+#     managed.json に無いキーを持つ initial.json は、--check でも本番でも止まる。initial.json が無ければ今までどおり
 #   - Windows Terminal が保存で文字列を 1 要素の配列へ書き直すと、文字列の managed.json とは衝突する (形も比べる)。
 #     managed.json を配列にすると、settings.json が配列の PC は書かずに記録だけ配列に直し、settings.json が文字列の
 #     ままの PC は配列で書き換える。どちらも、その後に Windows Terminal が保存しても衝突しない
@@ -612,6 +615,99 @@ if [[ $(rc "${c}") == 0 ]] && has "${c}" '揃っています (持つキー 1 件
   ok "配列で書き換えた後は、Windows Terminal が保存しても衝突しない"
 else
   ng "配列で書き換えた後の保存" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 29〜32. Windows Terminal の初期値 (initial.json)。新しい PC で pwsh より先に Windows Terminal を起こすと、defaultProfile は
+# Windows PowerShell になる
+pwsh_guid='{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+winps_guid='{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+cmd_guid='{0caa0dad-35be-5f56-a8ff-afceeeaa6101}'
+# managed.json に defaultProfile (pwsh) と bellSound を、initial.json に defaultProfile (Windows PowerShell) を持つケース。$1: 名前、$2: settings.json の defaultProfile
+initial_case() {
+  local c
+  c=$(new_case "$1")
+  jq -n --indent 4 --arg p "${pwsh_guid}" --arg v "${sound}" '{defaultProfile: $p, profiles: {defaults: {bellSound: $v}}}' >"$(managed "${c}")"
+  jq -n --indent 4 --arg p "${winps_guid}" '{defaultProfile: $p}' >"${c}/repo/win/windows-terminal/initial.json"
+  jq --indent 4 --arg p "$2" '.defaultProfile = $p' "$(settings "${c}")" >"${c}/tmp" && mv "${c}/tmp" "$(settings "${c}")"
+  echo "${c}"
+}
+default_profile() { val "$1" '.defaultProfile'; }
+
+c=$(initial_case t29 "${winps_guid}")
+snap "${c}"
+run "${c}" --dry-run
+if [[ $(rc "${c}") == 0 ]] && untouched "${c}" && [[ ! -e $(record "${c}") ]] \
+  && has "${c}" '[dry-run] defaultProfile: 書き換える (Windows Terminal の初期値)'; then
+  ok "--dry-run は、Windows Terminal の初期値を書き換えると出すだけ"
+else
+  ng "初期値の --dry-run" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+run "${c}"
+recorded=$(jq -c '.keys["[\"defaultProfile\"]"]' "$(record "${c}")" 2>/dev/null)
+if [[ $(rc "${c}") == 0 && $(default_profile "${c}") == "\"${pwsh_guid}\"" && ${recorded} == "\"${pwsh_guid}\"" ]] \
+  && [[ $(bell "${c}") == "\"${sound//\\/\\\\}\"" ]] \
+  && has "${c}" 'defaultProfile: 書き換える (Windows Terminal の初期値)'; then
+  ok "settings.json の値が Windows Terminal の初期値で記録が無ければ、衝突にせず書き換える"
+else
+  ng "初期値の書き換え" "rc=$(rc "${c}") profile=$(default_profile "${c}") recorded=${recorded} $(outerr "${c}")"
+fi
+# 書いた後に Windows 側で初期値へ戻した: 記録があるので衝突
+jq --indent 4 --arg p "${winps_guid}" '.defaultProfile = $p' "$(settings "${c}")" >"${c}/tmp" && mv "${c}/tmp" "$(settings "${c}")"
+snap "${c}"
+run "${c}"
+if [[ $(rc "${c}") == 1 ]] && untouched "${c}" \
+  && grep -qF '!! 衝突: defaultProfile は Windows 側で変わっています' "${c}/err"; then
+  ok "書いた後に Windows 側で初期値へ戻したのは衝突 (記録がある)"
+else
+  ng "書いた後に初期値へ戻した" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 30. 初期値でない値 (Windows 側で選んだ profile) は、記録が無くても衝突
+c=$(initial_case t30 "${cmd_guid}")
+run "${c}"
+if [[ $(rc "${c}") == 1 && $(default_profile "${c}") == "\"${cmd_guid}\"" ]] \
+  && grep -qF '!! 衝突: defaultProfile は、書いた記録が無く、managed.json と値が違います' "${c}/err"; then
+  ok "初期値でない値は、記録が無くても衝突"
+else
+  ng "初期値でない値" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 31. --import は初期値のキーを取り込まない (書き換えを待つキーとして出す)
+c=$(initial_case t31 "${winps_guid}")
+git_init "${c}"
+cp "$(managed "${c}")" "${c}/managed.before"
+run "${c}" --import
+if [[ $(rc "${c}") == 0 ]] && cmp -s "${c}/managed.before" "$(managed "${c}")" \
+  && [[ $(default_profile "${c}") == "\"${winps_guid}\"" ]]; then
+  ok "--import は初期値のキーを取り込まない"
+else
+  ng "初期値と --import" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 32. managed.json に無いキーを持つ initial.json は止まる (--check でも本番でも)。initial.json が無ければ今までどおり
+c=$(initial_case t32 "${winps_guid}")
+jq -n --indent 4 '{defaultProfile: "x", copyOnSelect: true}' >"${c}/repo/win/windows-terminal/initial.json"
+snap "${c}"
+run "${c}" --check
+check_rc=$(rc "${c}")
+check_has=0
+if has "${c}" 'initial.json に、managed.json に無いキーがあります' && has "${c}" 'copyOnSelect'; then
+  check_has=1
+fi
+run "${c}"
+if [[ ${check_rc} == 1 && ${check_has} == 1 && $(rc "${c}") == 1 ]] && untouched "${c}" \
+  && has "${c}" 'initial.json に、managed.json に無いキーがあります'; then
+  ok "managed.json に無いキーを持つ initial.json は、--check でも本番でも止まる"
+else
+  ng "initial.json の余分なキー" "check_rc=${check_rc} rc=$(rc "${c}") $(outerr "${c}")"
+fi
+rm -f "${c}/repo/win/windows-terminal/initial.json"
+run "${c}"
+if [[ $(rc "${c}") == 1 && $(default_profile "${c}") == "\"${winps_guid}\"" ]] \
+  && grep -qF '!! 衝突: defaultProfile は、書いた記録が無く、managed.json と値が違います' "${c}/err"; then
+  ok "initial.json が無ければ、初期値も衝突のまま (今までどおり)"
+else
+  ng "initial.json が無い" "rc=$(rc "${c}") $(outerr "${c}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
