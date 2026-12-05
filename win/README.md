@@ -63,6 +63,8 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.tailscale.enable = true` (minimum では既定で false) のマシンだけ ([後述](#tailscale)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
+| `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。minimum でも on。[後述](#google-chrome)) |
+| `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
@@ -674,11 +676,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
-- 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
-  `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
+- 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
+  `windowsChrome` (どの PC にも初めからあってほしい Google Chrome) のほかは全部 false、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
@@ -729,6 +731,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (WSL の setup には Thorium Reader の
   手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
+- `windowsChrome` は minimum でも on (Google Chrome が入っていなければ入れる。入れるときだけ UAC の確認が出る)。入れたくないホストは `[tools]` に
+  `windowsChrome = false` を書く (WSL の setup には Chrome の手順が無いので、受け持ちによらず TOML にだけ書く。[後述](#google-chrome))
+- `windowsOnePassword` は、1Password のデスクトップアプリを入れるホストが `[tools]` に `windowsOnePassword = true` を書く (all では on。WSL の setup には
+  手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `1password` の行は off。MSIX はこのユーザーに入り、UAC の確認は出ない。
+  1Password を使う設定の `onePassword` (op-reason・git の署名) とは別の switch で、アプリを入れるだけ。[後述](#1password))
 - 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
   (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
   ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
@@ -884,7 +891,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 96 | `openssh` | `Install-OpenSSH.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ。`onePassword` が off のホストは `-NoOnePassword` を付けて流し、1Password の SSH agent の案内を出さない ([OpenSSH](#openssh)) | `windowsOpenssh` | 有る |
 | 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。受け持ちが runner のホストでは、先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを置く (受け持ちが WSL のホストは、鍵の写しは WSL の setup が置き、ユーザーと送り元は既定) | `windowsSshd` | 有る |
 | 96 | `tailscale` | `Install-Tailscale.ps1`: 入っていなければ入れる (UAC)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsTailscale` | 有る |
+| 97 | `1password` | `Install-1Password.ps1`: 入っていなければ MSIX を入れる (このユーザーに入る。UAC は出ない)。MSIX (Get-AppxPackage) か `1Password.exe` (旧来の exe・machine スコープの MSI) があれば何もしない。版は固定しない (1Password が自分で上げる。[1Password](#1password)) | `windowsOnePassword` | 有る (Windows だけ) |
 | 97 | `agy` | `Install-Agy.ps1`: 入っていなければ入れる (UAC は出ない)。古いときは知らせるだけ (自己更新で固定版より新しければ揃っている扱い。[Antigravity (agy)](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
+| 97 | `chrome` | `Install-Chrome.ps1`: 入っていなければ入れる (machine スコープの MSI。UAC の確認が 1 回出る)。`chrome.exe` が Program Files か `%LOCALAPPDATA%` にあれば (winget 以外で入れたものも) 何もしない。版は固定しない (Chrome が自分で上げる。[Google Chrome](#google-chrome)) | `windowsChrome` (minimum でも on) | 有る (Windows だけ) |
 | 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る (Windows だけ) |
 | 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (winget の portable を昇格せずに入れる。`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) が無い形は入れ直し、hardlink の形では同梱の rg の置き場所をユーザーの PATH に足す。昇格した会話で winget が 1.30 以降か、開発者モードが off で winget が 1.29 以前なら入れずに知らせる。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る (Windows だけ) |
@@ -3363,9 +3372,9 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1` と、winget の portable の
-  道具の共通の枠 `win/winget/WingetPortable.ps1` など 10 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
-  ps1 の数 (bootstrap と合わせて 11 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
+  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1` と、winget の portable の
+  道具の共通の枠 `win/winget/WingetPortable.ps1` など 12 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
+  ps1 の数 (bootstrap と合わせて 13 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
 - `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 が読む。変えるときは
@@ -5106,6 +5115,81 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/thorium/Install-Thoriu
   (キーが無ければ `DisplayName` が `Thorium` に一致、または `Thorium Reader` / `Thorium <数字>` で始まるものを拾う)
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Thorium Reader (winget の EDRLab.Thorium)`) と印 (`winget show --versions に無い`・
   `比べられない`) で分かれる。変えるときは向こうも直す
+
+## Google Chrome
+
+`chrome/Install-Chrome.ps1` は、Google Chrome が入っていなければ winget の `Google.Chrome` (machine スコープの wix。Google の enterprise の MSI) で
+入れる。版は固定しない (`winget pin` も足さない)。Chrome は自分で上がる (Google の自動更新) うえ、winget の `Google.Chrome` は Google の「最新版」の
+URL の MSI を指すので、winget には新しい版しか残らない。そのため `skipped-versions.txt`・新しい版の知らせ (`pin-updates`・`winget-versions`) にも
+載せない ([PowerToys を入れる](#powertoys-を入れる-winget)と同じ形)。
+
+- 入っているかは、`chrome.exe` が `%ProgramFiles%\Google\Chrome\Application\`・`%ProgramFiles(x86)%\Google\Chrome\Application\`・
+  `%LOCALAPPDATA%\Google\Chrome\Application\` のどれかにあるかで見る。winget 以外で入れた Chrome (Google の配布ページの installer など) も
+  「入っている」とみて、何もしない (上げも入れ直しもしない)
+- 入れるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る (per-machine の MSI なので `--silent` を付けない。
+  [Tailscale](#tailscale) と同じ)。SSH の会話では UAC を出せないので、デスクトップの端末で流す
+- 入れるのは Windows の runner だけ (手順 `chrome`。WSL の setup には無い)。道具の switch `windowsChrome` は minimum でも on で、どのホストも
+  既定で入れる。入れたくないホストは dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsChrome = false
+  ```
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps chrome` | 入っていなければ入れる (UAC の確認が 1 回出る)。入っていれば何もしない |
+| `Install-Chrome -Check` (PowerShell) | 入っているかを出すだけ (入っていれば終了コード 0、入っていなければ 3) |
+| `Install-Chrome` (PowerShell) | 入っていなければ入れる (`-IfMissing` を付けても同じ) |
+
+- `Install-Chrome.ps1` は副作用の無い関数 (置き場所の候補・winget の引数・終了コード・状態の表) と流れを `Install-Chrome.Tests.ps1` で確かめる:
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/chrome/Install-Chrome.Tests.ps1
+  ```
+
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Google Chrome (winget の Google.Chrome`) と締めの行
+  (`→ Install-Chrome で入れる`) で分かれる。変えるときは向こうも直す
+
+## 1Password
+
+`1password/Install-1Password.ps1` は、1Password のデスクトップアプリが入っていなければ winget の `AgileBits.1Password` の MSIX
+(`--installer-type msix`。manifest は MSIX と machine スコープの MSI を並べる) で入れる。版は固定しない (`winget pin` も足さない。1Password は
+自分で上がる)。`skipped-versions.txt`・新しい版の知らせ (`pin-updates`・`winget-versions`) にも載せない。
+
+- 入っているかは 2 つの形で見て、どちらかがあれば何もしない (winget 以外で入れた 1Password も数える):
+  - MSIX: `Get-AppxPackage -Name Agilebits.1Password` の `PackageFamilyName` が `Agilebits.1Password_amwd9z03whsfe` のもの (置き場所は
+    `C:\Program Files\WindowsApps\Agilebits.1Password_…`)。PowerShell 7 から打ったときは、Windows PowerShell 5.1 に読ませる
+    ([Claude Desktop](#claude-desktop) と同じ)
+  - exe: `1Password.exe` が `%LOCALAPPDATA%\1Password\app\8\` (旧来の exe の installer) か `%ProgramFiles%\1Password\app\8\` (machine スコープの MSI) にある
+- MSIX を読めず (Get-AppxPackage を打てない)、exe も無ければ、入っているか分からないので入れにいかない (終了コード 2。runner は確かめられなかったと出す)
+- MSIX は打ったユーザーに入り、管理者の権限は要らないので UAC の確認は出ない (Claude Desktop の MSIX は Cowork の常駐を Windows のサービスとして
+  登録するために昇格して入れるが、1Password の MSIX はサービスを持たない)。サインインは 1Password を開いて手でする
+- 1Password を使う設定の道具の switch `onePassword` (WSL の op の wrapper の op-reason・git の署名・SSH の agent) とは別の switch で、こちらは
+  アプリを入れるだけ (設定には触らない)
+- 入れるのは Windows の runner だけ (手順 `1password`。WSL の setup には無い)。道具の switch `windowsOnePassword` は all で on、minimum では off。
+  minimum のホストで入れるなら、dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsOnePassword = true
+  ```
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps 1password` | 入っていなければ MSIX を入れる (UAC は出ない)。入っていれば何もしない |
+| `Install-1Password -Check` (PowerShell) | 入っているかを出すだけ (入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2) |
+| `Install-1Password` (PowerShell) | 入っていなければ入れる (`-IfMissing` を付けても同じ) |
+
+- `Install-1Password.ps1` は副作用の無い関数 (置き場所の候補・Get-AppxPackage の行の読み方・winget の引数・終了コード・状態の表) と流れを
+  `Install-1Password.Tests.ps1` で確かめる:
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/1password/Install-1Password.Tests.ps1
+  ```
+
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`1Password (winget の AgileBits.1Password`) と締めの行
+  (`→ Install-1Password で入れる`) で分かれる。変えるときは向こうも直す
 
 ## Claude Desktop
 

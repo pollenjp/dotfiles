@@ -13,7 +13,7 @@
 #   - 「–」(効かない): all で環境が合わない道具 (WSL でない Linux の Windows の道具・WSL だけの道具、win/ を配る WSL の SSH の中継) と、
 #     ホストで on にしたのに環境が合わない道具 (win/ を配らないホストの Windows の ntn) は「–」で、合わない条件の文を持つ。グループに入らない
 #     道具の off は「–」でない
-#   - 図の列: 基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)・Windows の道具 (win)。どの道具も箱に出す短い名前を
+#   - 図の列: 基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)・Windows の道具 (win。minimum の Windows の道具 windowsChrome は min)。どの道具も箱に出す短い名前を
 #     持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
 #   - pages (setup.sh が比べる 1 台ぶん) は nix/<名前>.md と nix/html/<名前>.html だけで、files (summaries が書く全部) の同じ
 #     ファイルと 1 字も違わない
@@ -231,7 +231,9 @@ let
           (builtins.elemAt carolFig.columns 1).tools == [
             "osCaBundle"
             "cleanup"
+            "windowsChrome"
           ]
+        && !(builtins.elem "windowsChrome" (builtins.elemAt carolFig.columns 4).tools)
         && builtins.all (r: r.short != "") carolData.tools
         && builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -261,7 +263,7 @@ let
         && builtins.elemAt (lines carolMd) 2 == "🌐 [HTML 版: carol@three の道具](./html/carol@three.html)"
         && hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
         && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
-        && hasInfix "- 入る道具: 5 / 32 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
+        && hasInfix "- 入る道具: 6 / 34 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
         && hasInfix "ntn (Notion の CLI) on" carolMd
         && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
         && !(hasInfix "効かない道具" carolMd)
@@ -536,7 +538,7 @@ let
           ]
         && lib.hasPrefix "# 登録したホストの道具\n\n🌐 [HTML 版: 登録したホストの道具](./html/hosts.html)\n" files."README.md"
         &&
-          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 5 / 32 |"
+          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 6 / 34 |"
             files."README.md"
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"

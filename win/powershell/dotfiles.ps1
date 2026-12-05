@@ -405,6 +405,14 @@ function Install-T3Code { & "$HOME\.config\powershell\Install-T3Code.ps1" @args 
 # 「Thorium Reader」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。上げるときは Thorium Reader を閉じてから打つ。
 function Install-Thorium { & "$HOME\.config\powershell\Install-Thorium.ps1" @args }
 
+# Windows の Google Chrome (winget の Google.Chrome) が入っていなければ入れる。中身は同じ場所へ配る Install-Chrome.ps1 (win/README.md の
+# 「Google Chrome」)。-Check なら確かめるだけ。版は固定しない (Chrome が自分で上げる)。入れるときは Windows に UAC の確認が 1 回出る。
+function Install-Chrome { & "$HOME\.config\powershell\Install-Chrome.ps1" @args }
+
+# Windows の 1Password のデスクトップアプリ (winget の AgileBits.1Password の MSIX) が入っていなければ入れる。中身は同じ場所へ配る
+# Install-1Password.ps1 (win/README.md の「1Password」)。-Check なら確かめるだけ。版は固定しない (1Password が自分で上げる)。UAC の確認は出ない。
+function Install-1Password { & "$HOME\.config\powershell\Install-1Password.ps1" @args }
+
 # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX) を固定した版で入れる。中身は同じ場所へ配る Install-ClaudeDesktop.ps1
 # (win/README.md の「Claude Desktop」)。-Check なら確かめるだけ。入れる・上げるときは Windows に UAC の確認が 1 回出る (管理者の権限で
 # 入れないと Cowork が使えない)。上げるときは Claude を終えてから打つ。
