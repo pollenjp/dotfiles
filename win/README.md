@@ -2200,7 +2200,8 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
   space は木に 1 回だけ出す
 - ハブの panel のペイン (mod `pjp-hub-panel`) は、`panes()` に mod の名前しか出ないので、同じ tab で端末のペインより前なら panel (まとめ) とみて
   木に出さず、後ろなら「問い」の行で出す (ハブはまとめを端末の左、問いを右に開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)
-- 字と行は同梱の Agents・pjp-spaces より一回り小さく詰める。根 (会話の space) の行は、背景を theme の accent を薄くした色にし、名前を太くして
+- 字と行は、木の一番上の段 (根の行) と一段下より下の行とで大きさを分け、倍率を `main.js` の頭の定数 `SCALE` (`top`・`below`・`lead` (行間))
+  の 1 か所で決める (アイコン・状態の印・2 行目からの印も字と同じ倍率)。根 (会話の space) の行は、背景を theme の accent を薄くした色にし、名前を太くして
   子の行と見分ける。選んでいる行 (今出している space の行と、キーボードのあるペインの行) は、theme の `blocked` (赤) の枠で囲む
 - space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は pjp-spaces と同じ計算
   (`marks.js`。herdr-app は mod のフォルダの外を import させないので、`pjp-spaces/marks.js` の写しを置く。直すときは pjp-spaces の方を直して

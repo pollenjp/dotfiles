@@ -426,14 +426,31 @@ function draw(w, { sidebar = 480 } = {}) {
 test("会話の space の行は 2 行目に pjp-spaces と同じ印と branch、押すと space.select", () => {
   const { root } = draw(world());
   const hub = findId(root, "space-sh");
-  // 名前の行 16・印の行 13・上下の空き 2 ずつ
-  assert.equal(hub.props.h, 33);
+  // 一番上の段 (×0.8・行間 ×0.3): 上下の空き 0.6 ずつ・名前の行 9.6+4×0.3・印の行 8.4+2.5×0.3
+  assert.ok(Math.abs(hub.props.h - (0.6 * 2 + 10.8 + 9.15)) < 1e-9, String(hub.props.h));
   // 子 A の手伝いの端末が working なので 👀 (子に working がいないので 🔄 は無い)
   assert.deepEqual(texts(hub), ["T", "TKT-1 ハブの題", "t1 🌳[2]👀", "hc/hub-1"]);
   const child = findId(root, "space-wsl1/sa");
   assert.deepEqual(texts(child), ["A", "A dotfiles: 子の題", "wsl1/t11 🌱🌳[1]👀 ↑ TKT-1", "feat/a"]);
   hub.props.on_click();
   assert.deepEqual(globalThis.__herdr.ran.at(-1), ["space.select", { id: "sh" }]);
+});
+
+test("字と行の大きさ: 一番上の段は ×0.8、一段下より下は ×0.5、行間は ×0.3 (倍率は SCALE の 1 か所)", () => {
+  assert.deepEqual(tree.SCALE, { top: 0.8, below: 0.5, lead: 0.3 });
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+  const top = tree.sizes(true);
+  near(top.text.space, 9.6);
+  near(top.row.space, 9.6 + 10 * 0.3);
+  const below = tree.sizes(false);
+  near(below.text.pane, 5.75);
+  near(below.row.pane, 5.75 + 8.5 * 0.3);
+  near(below.icon.pane, 6);
+  // 描いた行にも効く: 子の space (一段下) は ×0.5 の字、ペインの行は ×0.5 の高さ
+  const { root } = draw(world());
+  const child = findId(root, "space-wsl1/sa");
+  near(child.props.h, 0.6 * 2 + (6 + 4 * 0.3) + (5.25 + 2.5 * 0.3));
+  near(findId(root, "pane-p2").props.h, below.row.pane);
 });
 
 test("根 (会話の space) の行だけ背景を accent で薄く塗る。子の space とその他の節の space は塗らない", () => {

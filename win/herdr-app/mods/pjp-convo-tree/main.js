@@ -27,7 +27,8 @@
 // - mod のペインは panes() に mod の名前しか出ない (props は出ない)。mod pjp-hub-panel (と写しの pjp-hub-panel-<何か>) のペインは、同じ tab で
 //   端末のペインより前 (panes() の順) なら panel (まとめ) とみて木に出さず、後ろなら「問い」の行で出す (ハブはまとめを端末の左、問いを右に
 //   開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)。ほかの mod は名前
-// - 字と行は同梱の Agents・pjp-spaces より一回り小さく詰める (ROW・LINE・TEXT)。根 (会話の群の一番上の段の space) の行は、背景を theme の
+// - 字と行の大きさは BASE の px に SCALE の倍率を掛ける (木の一番上の段は top、一段下より下は below、行間は lead)。アイコン・状態の印・
+//   2 行目からの印も字と同じ倍率。木の線の段の幅・群の見出し・rail は倍率を掛けない。根 (会話の群の一番上の段の space) の行は、背景を theme の
 //   accent を薄くした色にし (#rrggbb でない theme では raised)、名前を太くする
 // - 選んでいる行 (今出している space (spaces() の active) の行と、キーボードのあるペイン (focused() の pane) の行) は、theme の blocked
 //   (赤。無ければ ansi1) の 1.5px の枠で囲む (rail の印も)。根の行の accent の背景と重なっても、枠の色で見分ける
@@ -68,18 +69,48 @@ const PANEL_MOD = "pjp-hub-panel";
 const HUB_LABEL = "~/h";
 // その他の節の key (既定で畳む)
 export const OTHER = "group:other";
-// 行の高さ (px)。同梱の Agents・pjp-spaces より一回り詰める。会話の印のある space の行は、名前の行 (LINE.name) と印の行・動画の行
-// (1 行 LINE.mark) と上下の空き (LINE.pad) の分
-const ROW = { space: 22, pane: 20, sub: 18 };
-const LINE = { name: 16, mark: 13, pad: 2 };
-// 字の大きさ (px)
-const TEXT = { space: 12, mark: 10.5, pane: 11.5, sub: 11, detail: 10, group: 10.5 };
-// 木の 1 段の幅 (px) と、線の x (段の頭から)
+// 字と行の大きさの倍率 (ここ 1 か所で変える)。BASE の px に掛ける。
+// - top: 木の一番上の段 (根の会話の space の行と、その他の節の直下の space の行) の字・アイコン・状態の印・行の中の横の間
+// - below: 一段下より下の行 (ペイン・子の space・孫・ペインの無い端末) の字・アイコン・状態の印・行の中の横の間
+// - lead: 行間 (行の高さのうち字の外の上下の空き、会話の印のある space の行の上下の空き、根の行の上の間)
+export const SCALE = { top: 0.8, below: 0.5, lead: 0.3 };
+// 倍率を掛ける前の px (同梱の Agents・pjp-spaces より一回り詰めた値)
+const BASE = {
+  // 字: space の名前・2 行目からの印と動画・ペインの行・ペインの無い端末の行・「今は …」
+  text: { space: 12, mark: 10.5, pane: 11.5, sub: 11, detail: 10 },
+  // 1 行の行の高さ (字の大きさ + 上下の空き)
+  row: { space: 22, pane: 20, sub: 18 },
+  // 会話の印のある space の行: 名前の行・印と動画の行 (1 行ずつ) の高さと、上下の空き
+  line: { name: 16, mark: 13, pad: 2 },
+  // 畳む印・avatar・ペインの行のアイコン・端末の行のアイコン・回る印 (点と札も同じ倍率)
+  icon: { chevron: 10, avatar: 14, pane: 12, sub: 11, status: 11 },
+  // 行の中の横の間
+  gap: 5,
+  // 根の行の上の間
+  top: 2,
+};
+// 群の見出しの字 (倍率を掛けない)
+const GROUP_TEXT = 10.5;
+// 木の 1 段の幅 (px) と、線の x (段の頭から)。横の幅なので倍率を掛けない
 const GUIDE = 12;
 const GUIDE_X = 5;
-// 畳む印と avatar の大きさ (px)
-const CHEVRON = 10;
-const AVATAR = 14;
+
+// 行の大きさ (px)。top: 木の一番上の段の行か。行の高さは「倍率を掛けた字 + 前の字の外の空き × lead」
+export function sizes(top) {
+  const f = top ? SCALE.top : SCALE.below;
+  const l = SCALE.lead;
+  const fit = (h, text) => text * f + (h - text) * l;
+  const tx = BASE.text;
+  return {
+    f,
+    text: { space: tx.space * f, mark: tx.mark * f, pane: tx.pane * f, sub: tx.sub * f, detail: tx.detail * f },
+    row: { space: fit(BASE.row.space, tx.space), pane: fit(BASE.row.pane, tx.pane), sub: fit(BASE.row.sub, tx.sub) },
+    line: { name: fit(BASE.line.name, tx.space), mark: fit(BASE.line.mark, tx.mark), pad: BASE.line.pad * l },
+    icon: Object.fromEntries(Object.entries(BASE.icon).map(([k, v]) => [k, v * f])),
+    gap: BASE.gap * f,
+    top: BASE.top * l,
+  };
+}
 // rail のときの 1 つの印の幅 (同梱の spaces と同じ)
 const RAIL_CELL = 32;
 // 同梱の spaces の avatar の色 (shared の space.colors の名前 → 色)
@@ -424,12 +455,12 @@ export default class ConvoTree extends View {
       .size_full()
       .min_h(0)
       .bg(t.chrome)
-      .text_size(TEXT.pane)
+      .text_size(BASE.text.pane)
       .when(!collapsed, (el) =>
         el.child(h_flex().h(26).flex_none().pl(14).pr(10).items_center().text_size(11).text_color(t.dim).child("会話の木")),
       )
       .when(!collapsed && tree.groups.length === 0, (el) =>
-        el.child(div().px(14).pb(6).text_size(TEXT.sub).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
+        el.child(div().px(14).pb(6).text_size(BASE.text.sub).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
       )
       .child(
         v_flex()
@@ -454,7 +485,7 @@ export default class ConvoTree extends View {
       .flex_none()
       .gap(5)
       .items_center()
-      .text_size(TEXT.group)
+      .text_size(GROUP_TEXT)
       .font_medium()
       .text_color(t.dim)
       .cursor_pointer()
@@ -463,7 +494,7 @@ export default class ConvoTree extends View {
         this.toggle(g.key, open);
         cx.notify();
       })
-      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(CHEVRON).flex_none())
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(BASE.icon.chevron).flex_none())
       .child(div().truncate().child(g.label))
       .when(g.key === OTHER, (el) => el.child(div().flex_none().child(String(g.children.length))));
   }
@@ -497,12 +528,13 @@ export default class ConvoTree extends View {
   }
 
   // 畳む印 (子が無ければ同じ幅の空き)
-  chevron(r, t) {
-    if (r.node.children.length === 0) return div().w(CHEVRON).flex_none();
+  chevron(r, t, z) {
+    const w = z.icon.chevron;
+    if (r.node.children.length === 0) return div().w(w).flex_none();
     return div()
       .id(`fold-${r.node.key}`)
-      .w(CHEVRON)
-      .h(14)
+      .w(w)
+      .h(w * 1.4)
       .flex_none()
       .flex()
       .items_center()
@@ -516,7 +548,7 @@ export default class ConvoTree extends View {
         this.toggle(r.node.key, r.open);
         cx.notify();
       })
-      .child(svg(`mods/workspace-chrome/chevron-${r.open ? "down" : "right"}.svg`).size(CHEVRON).flex_none());
+      .child(svg(`mods/workspace-chrome/chevron-${r.open ? "down" : "right"}.svg`).size(w).flex_none());
   }
 
   avatar(s, size, t) {
@@ -541,31 +573,34 @@ export default class ConvoTree extends View {
     const s = r.node.space;
     const m = marks.get(s.id) ?? null;
     const videos = m?.videos ?? [];
-    const h = m ? LINE.pad * 2 + LINE.name + LINE.mark * (1 + videos.length) : ROW.space;
-    const mid = m ? LINE.pad + LINE.name / 2 : h / 2;
-    const indent = CHEVRON + 4 + AVATAR + 2 + 4; // 畳む印・間・avatar・間 (2 行目からを名前の頭にそろえる)
+    const z = sizes(r.guides.length === 0);
+    const L = z.line;
+    const h = m ? L.pad * 2 + L.name + L.mark * (1 + videos.length) : z.row.space;
+    const mid = m ? L.pad + L.name / 2 : h / 2;
+    const gap = z.gap * 0.8;
+    const indent = z.icon.chevron + gap + z.icon.avatar + 2 * z.f + gap; // 畳む印・間・avatar・間 (2 行目からを名前の頭にそろえる)
     const branch = branchOf(s);
-    const line = (el) => el.h(LINE.mark).line_height(`${LINE.mark}px`).pl(indent).items_center().text_size(TEXT.mark);
+    const line = (el) => el.h(L.mark).line_height(`${L.mark}px`).pl(indent).items_center().text_size(z.text.mark);
     const content = v_flex()
       .flex_1()
       .min_w(0)
       .justify_center()
       .child(
         h_flex()
-          .h(LINE.name)
-          .line_height(`${LINE.name}px`)
-          .gap(4)
+          .h(L.name)
+          .line_height(`${L.name}px`)
+          .gap(gap)
           .items_center()
-          .text_size(TEXT.space)
-          .child(this.chevron(r, t))
-          .child(div().mr(2).child(this.avatar(s, AVATAR, t)))
+          .text_size(z.text.space)
+          .child(this.chevron(r, t, z))
+          .child(div().mr(2 * z.f).child(this.avatar(s, z.icon.avatar, t)))
           .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(root, (e) => e.font_semibold()).child(s.name)),
       )
       .when(Boolean(m), (el) =>
         el
           .child(
             line(h_flex())
-              .gap(8)
+              .gap(z.gap * 1.6)
               .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.muted).when(Boolean(m.text), (e) => e.tooltip(m.tip)).child(m.text))
               .child(h_flex().flex_1().min_w(0).justify_end().text_color(t.dim).when(Boolean(branch), (e) => e.child(div().min_w(0).truncate().child(branch)))),
           )
@@ -579,7 +614,7 @@ export default class ConvoTree extends View {
     const hover = root ? tint(t, "33") : t.hover;
     return this.frame(r, `space-${s.id}`, h, mid, t, content)
       .cursor_pointer()
-      .when(Boolean(root), (el) => el.mt(2))
+      .when(Boolean(root), (el) => el.mt(z.top))
       .when(s.active, (el) => el.bg(t.selected).border(PICKED).border_color(picked(t)))
       .when(!s.active && Boolean(rest), (el) => el.bg(rest))
       .when(!s.active, (el) => el.hover((st) => st.bg(hover)))
@@ -587,16 +622,16 @@ export default class ConvoTree extends View {
   }
 
   // ペインの行の見せ方 (アイコン・名前・添え字・ホバー)
-  paneLook(n, t) {
+  paneLook(n, t, z = sizes(false)) {
     const p = n.pane;
     const x = n.term;
     const prog = n.program;
-    const fallback = (name) => svg(`mods/workspace-chrome/${name}.svg`).size(12).flex_none().text_color(t.dim);
+    const fallback = (name) => svg(`mods/workspace-chrome/${name}.svg`).size(z.icon.pane).flex_none().text_color(t.dim);
     switch (n.role) {
       case "agent":
-        return { icon: progIcon(prog, 12, t.foreground) ?? fallback("terminal"), name: x?.name || prog?.name || p.title || "agent", dim: false };
+        return { icon: progIcon(prog, z.icon.pane, t.foreground) ?? fallback("terminal"), name: x?.name || prog?.name || p.title || "agent", dim: false };
       case "last":
-        return { icon: progIcon(n.last, 12, t.foreground) ?? fallback("terminal"), name: n.last.name, dim: true, detail: `今は ${prog?.name || "shell"}` };
+        return { icon: progIcon(n.last, z.icon.pane, t.foreground) ?? fallback("terminal"), name: n.last.name, dim: true, detail: `今は ${prog?.name || "shell"}` };
       case "terminal":
         return { icon: fallback("terminal"), name: x?.name || prog?.name || p.title || "terminal", dim: false };
       case "question":
@@ -609,8 +644,9 @@ export default class ConvoTree extends View {
   paneRow(r, t) {
     const n = r.node;
     const p = n.pane;
-    const look = this.paneLook(n, t);
-    const h = ROW.pane;
+    const z = sizes(r.guides.length === 0);
+    const look = this.paneLook(n, t, z);
+    const h = z.row.pane;
     const tip = [look.name, n.term?.address, n.program?.name, n.role === "last" ? `前に開いていた agent: ${n.last.name}` : null, p.cwd]
       .filter(Boolean)
       .join(" · ");
@@ -618,10 +654,10 @@ export default class ConvoTree extends View {
       .flex_1()
       .min_w(0)
       .h(h)
-      .gap(5)
+      .gap(z.gap)
       .items_center()
-      .text_size(TEXT.pane)
-      .child(this.chevron(r, t))
+      .text_size(z.text.pane)
+      .child(this.chevron(r, t, z))
       .child(div().flex_none().when(look.dim, (el) => el.opacity(0.45)).child(look.icon))
       .child(
         div()
@@ -632,9 +668,9 @@ export default class ConvoTree extends View {
           .when(look.dim, (el) => el.opacity(0.55))
           .child(look.name),
       )
-      .when(Boolean(look.detail), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().text_size(TEXT.detail).text_color(t.dim).child(look.detail)))
+      .when(Boolean(look.detail), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().text_size(z.text.detail).text_color(t.dim).child(look.detail)))
       .child(div().flex_1())
-      .when(n.role === "agent", (el) => el.child(this.status(t, p.status ?? wordOf(n.term) ?? "idle")));
+      .when(n.role === "agent", (el) => el.child(this.status(t, p.status ?? wordOf(n.term) ?? "idle", false, z.f)));
     return this.frame(r, `pane-${p.pane}`, h, h / 2, t, content)
       .cursor_pointer()
       .when(Boolean(p.focused), (el) => el.bg(t.raised))
@@ -647,19 +683,20 @@ export default class ConvoTree extends View {
   // ペインの無い端末の行 (hc run --bg・ペインの無い sub-agent)。押すと terminal.peek
   subRow(r, t) {
     const k = r.node.term;
-    const h = ROW.sub;
+    const z = sizes(r.guides.length === 0);
+    const h = z.row.sub;
     const st = kidStatus(k);
     const content = h_flex()
       .flex_1()
       .min_w(0)
       .h(h)
-      .gap(5)
+      .gap(z.gap)
       .items_center()
-      .text_size(TEXT.sub)
-      .child(this.chevron(r, t))
-      .child(progIcon(k.program, 11, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(11).flex_none().text_color(t.dim))
+      .text_size(z.text.sub)
+      .child(this.chevron(r, t, z))
+      .child(progIcon(k.program, z.icon.sub, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(z.icon.sub).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .when(Boolean(st) && Boolean(k.program?.agent || st !== "idle"), (el) => el.child(this.status(t, st)));
+      .when(Boolean(st) && Boolean(k.program?.agent || st !== "idle"), (el) => el.child(this.status(t, st, false, z.f)));
     return this.frame(r, `term-${k.address}`, h, h / 2, t, content)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
@@ -693,7 +730,7 @@ export default class ConvoTree extends View {
     }
     if (n.kind !== "pane" || n.role !== "agent") return null;
     const p = n.pane;
-    const look = this.paneLook(n, t);
+    const look = this.paneLook(n, t, sizes(true));
     return cell(
       h_flex()
         .id(`pane-${p.pane}`)
@@ -712,15 +749,16 @@ export default class ConvoTree extends View {
     );
   }
 
-  // 状態の印 (同梱の agents の status と同じ。compact: blocked を ! にする)
-  status(t, word, compact = false) {
+  // 状態の印 (同梱の agents の status と同じ。compact: blocked を ! にする (rail)。f: 大きさの倍率 (行の字の倍率。rail は 1))
+  status(t, word, compact = false, f = 1) {
     const color = t[word] ?? t.dim;
-    if (word === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).mx(1).flex_none().text_color(t.working).spin(900);
+    if (word === "working")
+      return svg("mods/workspace-chrome/spinner.svg").size(BASE.icon.status * f).mx(f).flex_none().text_color(t.working).spin(900);
     if (word === "blocked" && compact)
       return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
     if (word === "blocked")
-      return div().flex_none().px(5).h(15).rounded(4).bg(t.blocked + "26").text_size(9.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
-    if (word === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
-    return div().size(7).mx(3).flex_none().rounded(4).bg(word === "done" ? color : t.dim + "00");
+      return div().flex_none().px(5 * f).h(15 * f).rounded(4 * f).bg(t.blocked + "26").text_size(9.5 * f).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
+    if (word === "idle") return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).border(1.5 * f).border_color(t.idle ?? t.dim);
+    return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).bg(word === "done" ? color : t.dim + "00");
   }
 }
