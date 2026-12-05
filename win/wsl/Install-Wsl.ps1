@@ -305,12 +305,12 @@ function Invoke-InstallWsl {
         'Pending' { Write-WslReboot -Name $Name; Write-Host '揃っている (再起動を待っている)'; return 0 }
         'Old' {
             Write-Host "⚠️ WSL が古い ($($state.Version)) → ※ の手順で直す ⚠️" -ForegroundColor Yellow
-            Write-Host '※ PowerShell で wsl --update を打って WSL を上げてから、流し直す'
+            Write-Host '※ [段 1: コマンド] PowerShell で wsl --update を打って WSL を上げてから、流し直す'
             return 1
         }
         'RebootFirst' {
             Write-Host '⚠️ Windows が再起動を待っている (WSL を入れる前の、ほかの更新) → ※ の手順で直す ⚠️' -ForegroundColor Yellow
-            Write-Host '※ Windows を再起動してから、dotfiles apply (Install-Wsl) を流し直す (WSL の機能を入れるのは、ほかの再起動待ちが済んでから)'
+            Write-Host '※ [段 3: 人] Windows を再起動してから、dotfiles apply (Install-Wsl) を流し直す (WSL の機能を入れるのは、ほかの再起動待ちが済んでから)'
             return 1
         }
     }

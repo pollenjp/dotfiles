@@ -215,7 +215,7 @@ public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntP
         # SPI_SETSCREENSAVEACTIVE (0x0011) を FALSE に。SPIF_SENDCHANGE (0x02) で知らせる (ファイルは上で書いた)
         [void][DotfilesPower.Native]::SystemParametersInfo(0x0011, 0, [IntPtr]::Zero, 0x02)
     } catch {
-        Write-Host '※ このログオンの間にはスクリーンセーバーを止めると知らせられなかった。次にサインインしたときから効く'
+        Write-Host '※ [段 3: 人] このログオンの間にはスクリーンセーバーを止めると知らせられなかった。次にサインインしたときから効く (すぐ効かせるなら、サインインし直す)'
     }
 }
 
@@ -231,10 +231,10 @@ function Write-PowerState {
 function Write-PowerManualNotes {
     param([object[]]$Diffs, [string]$ScreenSaverStatus)
     foreach ($d in @($Diffs | Where-Object { $_.Status -eq 'Unknown' })) {
-        Write-Host "※ $($d.Item.Label)の値を読めない。PowerShell で powercfg /qh SCHEME_CURRENT $($d.Item.Sub) $($d.Item.Setting) を打って確かめ、要るなら powercfg /change $($d.Item.Change) $($d.Want) を手で打つ"
+        Write-Host "※ [段 1: コマンド] $($d.Item.Label)の値を読めない。PowerShell で powercfg /qh SCHEME_CURRENT $($d.Item.Sub) $($d.Item.Setting) を打って確かめ、要るなら powercfg /change $($d.Item.Change) $($d.Want) を手で打つ"
     }
     if ($ScreenSaverStatus -eq 'Policy') {
-        Write-Host '※ スクリーンセーバーは方針 (グループ ポリシー・組織の管理) で決まっている。外せるなら管理者に聞く (runner は書かない)'
+        Write-Host '※ [段 3: 人] スクリーンセーバーは方針 (グループ ポリシー・組織の管理) で決まっている。外せるなら管理者に聞く (runner は書かない)'
     }
 }
 
@@ -259,7 +259,7 @@ function Invoke-SetPower {
     }
     if ($code -eq 2) {
         Write-Host '⚠️ 電源の値を読めない → ※ の手順で直す ⚠️' -ForegroundColor Yellow
-        Write-Host '※ PowerShell で powercfg /q SCHEME_CURRENT SUB_VIDEO VIDEOIDLE を打って、答えるかを確かめる'
+        Write-Host '※ [段 1: コマンド] PowerShell で powercfg /q SCHEME_CURRENT SUB_VIDEO VIDEOIDLE を打って、答えるかを確かめる'
         return 2
     }
     $fixable = Test-PowerFixable -Diffs $diffs -ScreenSaverStatus $saver

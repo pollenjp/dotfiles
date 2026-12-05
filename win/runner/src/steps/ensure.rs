@@ -32,6 +32,13 @@ use std::time::Duration;
 pub const REBOOT_MARK: &str = "再起動で効く";
 /// 再起動で効くときに足す行
 const REBOOT_TEXT: &str = "再起動で効く (Windows を再起動する。runner は再起動しない)";
+/// 再起動で効くときの行に添える ※ の行 (再起動は人がする。段 3)
+const REBOOT_NOTE: &str = "[段 3: 人] Windows を再起動し、サインインし直してから dotfiles apply を流し直す (揃ったかを見る)";
+
+/// 再起動で効くときに足す ⚠ の行
+fn reboot_outcome() -> Outcome {
+    Outcome::new(Kind::Manual, REBOOT_TEXT).note(REBOOT_NOTE)
+}
 
 /// winget のアプリの ps1 (版を固定しないアプリを、入っていなければ入れる。win/README.md の「winget のアプリ」)
 const WINGET_APP: &str = "win/winget-app/Install-WingetApp.ps1";
@@ -124,7 +131,7 @@ macro_rules! winget_app {
                 " を入れました (版はアプリか winget upgrade で上げる)。"
             )],
             fix: &[concat!(
-                "入れるには PowerShell で Install-WingetApp -Id ",
+                "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id ",
                 $package,
                 " を打つか、dotfiles apply --steps ",
                 $id,
@@ -174,7 +181,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "MesloLGM Nerd Font をこのユーザーに入れました。Windows Terminal を開き直すと使える (字体の設定は手順 terminal が書く)。",
         ],
         fix: &[
-            "入れるには PowerShell で Install-NerdFont を打つか、dotfiles apply --steps nerd-font を流し直す",
+            "[段 1: コマンド] 入れるには PowerShell で Install-NerdFont を打つか、dotfiles apply --steps nerd-font を流し直す",
         ],
     },
     // 1Password CLI (op)。WSL の op の wrapper (op-reason) が Windows の op.exe を起こすので、1Password を使う設定の switch (onePassword) で
@@ -206,7 +213,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "Windows に 1Password CLI (op) を入れました。op は新しく開いた端末から引ける (winget が PATH に足す)。1Password のアプリの「開発者」の設定で「1Password CLI と連携」を on にする",
         ],
         fix: &[
-            "入れるには PowerShell で Install-WingetApp -Id AgileBits.1Password.CLI -Command op を打つか、dotfiles apply --steps op-cli を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
+            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id AgileBits.1Password.CLI -Command op を打つか、dotfiles apply --steps op-cli を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
     // Windows の設定 (新しい PC の手順の手作業を移したもの。道具の switch はどれも all で on、minimum では off)。差があれば 1 を返し、締めの行が
@@ -234,7 +241,7 @@ pub const SPECS: &[EnsureSpec] = &[
         drift: "ホストの値の [power] と違う",
         done: &["Windows の電源とスクリーンセーバーを、ホストの値の [power] に揃えました。"],
         fix: &[
-            "揃えるには dotfiles apply --steps power を流し直す (PowerShell の Set-Power には、ホストの値と同じ値を -MonitorOffMinutes・-SleepMinutes・-HibernateMinutes・-ScreenSaver で渡す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
+            "[段 1: コマンド] 揃えるには dotfiles apply --steps power を流し直す (PowerShell の Set-Power には、ホストの値と同じ値を -MonitorOffMinutes・-SleepMinutes・-HibernateMinutes・-ScreenSaver で渡す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
         ],
     },
     // 日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す)。Google 日本語入力を入れる google-ime-install (95)・設定を置く
@@ -261,7 +268,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "日本語の入力方式を Google 日本語入力だけにしました (開いているアプリには、開き直すまで前の入力方式が残ることがある)。",
         ],
         fix: &[
-            "揃えるには PowerShell で Set-GoogleImeOnly を打つか、dotfiles apply --steps google-ime-only を流し直す",
+            "[段 1: コマンド] 揃えるには PowerShell で Set-GoogleImeOnly を打つか、dotfiles apply --steps google-ime-only を流し直す",
         ],
     },
     // 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 にする。HKLM を書くので、ps1 が System32 の Windows PowerShell を UAC で
@@ -291,7 +298,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "再起動の後は、Windows PowerShell 5.1 のメッセージと UI カルチャが英語になる (コンソールの文字コードが 65001 になるため。画面と PowerShell 7 は日本語のまま)。",
         ],
         fix: &[
-            "揃えるには PowerShell で Set-Utf8Locale を打つか、dotfiles apply --steps utf8-locale を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
+            "[段 1: コマンド] 揃えるには PowerShell で Set-Utf8Locale を打つか、dotfiles apply --steps utf8-locale を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
     },
     // OneDrive を外す。アカウントをリンクしている・フォルダーのバックアップを使っているときは、ファイルを失わないよう外さない (ps1 が ※ の
@@ -319,7 +326,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "Windows の OneDrive を外しました (%USERPROFILE%\\OneDrive の中のファイルは消していない)。",
         ],
         fix: &[
-            "外すには PowerShell で Remove-OneDrive を打つか、dotfiles apply --steps onedrive-removal を流し直す (Windows の「設定」→「アプリ」から外してもよい)",
+            "[段 1: コマンド] 外すには PowerShell で Remove-OneDrive を打つか、dotfiles apply --steps onedrive-removal を流し直す (Windows の「設定」→「アプリ」から外してもよい)",
         ],
     },
     // プライバシーの設定 (新しい PC のセットアップ (OOBE) の「デバイスのプライバシー設定の選択」で選ぶもの) を、共有しない側に揃える。1 つの ps1 を、
@@ -348,7 +355,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "このユーザーのプライバシーの設定を共有しない側に揃えました (「設定」を開いていれば、開き直すと新しい値が出る)。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\privacy.previous.json にある (戻し方は win/README.md の「プライバシーの設定」)。",
         ],
         fix: &[
-            "揃えるには PowerShell で Set-Privacy -Scope User を打つか、dotfiles apply --steps privacy-user を流し直す",
+            "[段 1: コマンド] 揃えるには PowerShell で Set-Privacy -Scope User を打つか、dotfiles apply --steps privacy-user を流し直す",
         ],
     },
     EnsureSpec {
@@ -374,7 +381,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "PC 全体のプライバシーの設定を共有しない側に揃えました。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\privacy.previous.json にある (戻し方は win/README.md の「プライバシーの設定」)。",
         ],
         fix: &[
-            "揃えるには PowerShell で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流し直す (UAC の確認で「はい」を押す。管理者でない SSH の会話では出せないので、デスクトップの端末で流す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
+            "[段 1: コマンド] 揃えるには PowerShell で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流し直す (UAC の確認で「はい」を押す。管理者でない SSH の会話では出せないので、デスクトップの端末で流す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
         ],
     },
     // WSL と distro (ホストの値の [wsl]。書かなければ Ubuntu-24.04 を u24 の名前で)。WSL の機能が無ければ (%ProgramFiles%\WSL に無い) ps1 が
@@ -404,7 +411,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "上の出力のとおり入れました (再起動を待っていれば、再起動の後にもう一度流すと distro を入れる。distro の初めてのユーザーは「次にすること」のとおり手で作る)。",
         ],
         fix: &[
-            "入れるには dotfiles apply --steps wsl を流し直す (PowerShell の Install-Wsl には、ホストの値と同じ -Distribution・-Name を渡す。WSL の機能は UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
+            "[段 1: コマンド] 入れるには dotfiles apply --steps wsl を流し直す (PowerShell の Install-Wsl には、ホストの値と同じ -Distribution・-Name を渡す。WSL の機能は UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
     },
 ];
@@ -573,7 +580,7 @@ impl Step for EnsureStep {
             }
         };
         if plan != Plan::CheckFailed && has_reboot_mark(&r.output) {
-            out.push(Outcome::new(Kind::Manual, REBOOT_TEXT));
+            out.push(reboot_outcome());
         }
         out
     }
@@ -624,7 +631,7 @@ impl EnsureStep {
     /// 手で打つ -Check
     fn manual_command(&self) -> String {
         format!(
-            "PowerShell で {} -Check を打つと、同じことを確かめられる",
+            "[段 1: コマンド] PowerShell で {} -Check を打つと、同じことを確かめられる",
             self.0.command
         )
     }
@@ -711,7 +718,7 @@ impl EnsureStep {
             }
             let mut out = vec![Outcome::new(Kind::Ok, format!("{did}た"))];
             if s.reboot || has_reboot_mark(&r.output) {
-                out.push(Outcome::new(Kind::Manual, REBOOT_TEXT));
+                out.push(reboot_outcome());
             }
             let notes = manual_notes(&r.output);
             if !notes.is_empty() {
@@ -759,6 +766,7 @@ mod tests {
     //! - 表: id が重ならない・ps1 が repo にある・winget のアプリは Install-WingetApp.ps1 に -Id と -Name を渡し、道具の switch が
     //!   groups.json にある・見出しと締めの行は ps1 の字の形 (「<名前> (winget の <ID>」「→ Install-WingetApp -Id <ID> で入れる」)
     //! - 1Password CLI は onePassword で on/off し、-Command op を渡す
+    //! - 段の印: 新しい PC の流れの ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行・手順の fix・再起動の行・manual_command は、頭に段の印を付ける
 
     use super::*;
     use crate::host::{Groups, HostValues};
@@ -1055,6 +1063,49 @@ mod tests {
         assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 
+    /// 段の印: 新しい PC の流れで出る ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行と、手順の fix・再起動の行・manual_command は、
+    /// どれも頭に段の印 (report::TIERS) を付ける。印は ps1 の「※ 」のすぐ後ろで、runner は「※ 」を落として表に写す
+    #[test]
+    fn new_pc_notes_carry_a_tier() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        for id in ["onedrive-removal", "privacy-user", "power", "wsl"] {
+            let text = std::fs::read_to_string(repo.join(spec(id).script)).unwrap();
+            let mut seen = 0;
+            for (i, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with('#') {
+                    continue;
+                }
+                for q in ["'※ ", "\"※ "] {
+                    for (at, _) in line.match_indices(q) {
+                        seen += 1;
+                        let rest = &line[at + q.len()..];
+                        assert!(
+                            crate::report::note_tier(rest).is_some(),
+                            "{}:{}: {line}",
+                            spec(id).script,
+                            i + 1
+                        );
+                    }
+                }
+            }
+            assert!(seen > 0, "{id}");
+        }
+        for s in SPECS {
+            for n in s.fix {
+                assert_eq!(crate::report::note_tier(n), Some(1), "{}: {n}", s.id);
+            }
+        }
+        let step = EnsureStep(spec("power"));
+        assert_eq!(crate::report::note_tier(&step.manual_command()), Some(1));
+        assert_eq!(
+            reboot_outcome().notes,
+            vec![REBOOT_NOTE.to_string()],
+            "再起動の行は段 3 の ※ を添える"
+        );
+        assert_eq!(crate::report::note_tier(REBOOT_NOTE), Some(3));
+        assert_eq!(crate::report::note_tier(UAC_LEFT), Some(3));
+    }
+
     /// onedrive-removal: リンク・バックアップで外さないときは、どれで外さないかを締めの表の行に出す (ps1 の締めの行の字)
     #[test]
     fn onedrive_manual_row_names_the_link_and_backup() {
@@ -1105,7 +1156,7 @@ mod tests {
             assert_eq!(o[0].text, want);
             assert_eq!(
                 o[0].notes.last().unwrap(),
-                "PowerShell で Install-WingetApp -Id Discord.Discord -Check を打つと、同じことを確かめられる"
+                "[段 1: コマンド] PowerShell で Install-WingetApp -Id Discord.Discord -Check を打つと、同じことを確かめられる"
             );
             assert_eq!(ends(&calls), vec!["-Check"]);
         }
@@ -1176,10 +1227,7 @@ mod tests {
         let (o, _, _) = run_spec(&SETTING, &sys(pending, (0, vec![])), Mode::Check);
         assert_eq!(
             o,
-            vec![
-                Outcome::new(Kind::Ok, "揃っている"),
-                Outcome::new(Kind::Manual, REBOOT_TEXT),
-            ]
+            vec![Outcome::new(Kind::Ok, "揃っている"), reboot_outcome(),]
         );
         // apply: 揃えた後に印があれば足す
         let fixable = (
@@ -1194,13 +1242,7 @@ mod tests {
             &sys(fixable.clone(), (0, vec!["再起動で効く".into()])),
             APPLY,
         );
-        assert_eq!(
-            o,
-            vec![
-                Outcome::new(Kind::Ok, "揃えた"),
-                Outcome::new(Kind::Manual, REBOOT_TEXT),
-            ]
-        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた"), reboot_outcome(),]);
         let (o, _, _) = run_spec(&SETTING, &sys(fixable, (0, vec![])), APPLY);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
 
@@ -1212,13 +1254,7 @@ mod tests {
             &sys((3, vec![header_line(v)]), (0, vec![])),
             APPLY,
         );
-        assert_eq!(
-            o,
-            vec![
-                Outcome::new(Kind::Ok, "入れた"),
-                Outcome::new(Kind::Manual, REBOOT_TEXT),
-            ]
-        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた"), reboot_outcome(),]);
     }
 
     #[test]
@@ -1379,13 +1415,7 @@ mod tests {
             &sys(missing, (0, vec!["再起動で効く: WSL の機能は…".into()])),
             APPLY,
         );
-        assert_eq!(
-            o,
-            vec![
-                Outcome::new(Kind::Ok, "入れた"),
-                Outcome::new(Kind::Manual, REBOOT_TEXT),
-            ]
-        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた"), reboot_outcome(),]);
         assert!(out.contains("UAC の確認が出ることがあります"), "{out}");
         assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
         for c in &calls {
@@ -1552,7 +1582,7 @@ mod tests {
     fn privacy_location_toggle_is_left_to_the_settings_screen() {
         let header =
             "プライバシーの設定 (PC 全体。共有しない側に揃える。書くときは UAC の確認が出る)";
-        let note = "位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)";
+        let note = "[段 2: 画面] 位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)";
         let row = "⚠ 位置情報 (位置情報サービスのトグル) : on → 「設定」の画面で off にする (runner は書かない)";
         // トグルだけが on: ps1 を流さずに ⚠ の行 (行のわけは ps1 の締めの行の → の前)
         let only = (
