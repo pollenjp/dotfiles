@@ -156,7 +156,7 @@ Test-Case '組織の管理が共有する側に決めていれば、どの値か
     @(Format-PrivacyManualNotes -Items $items -Statuses (Get-PrivacyStatuses -Items $items -State $s) -PolicyValues $s.PolicyValues)
 }
 
-Test-Case '画面でだけ直せる値が off でなければ、画面の手順を ※ で出す' '※ 位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner は直さない。値を書いても Windows が戻す)' {
+Test-Case '画面でだけ直せる値が off でなければ、画面の手順を ※ で出す' '※ 位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)' {
     $s = New-State $off -Change @{ LocationService = '1' }
     @(Format-PrivacyManualNotes -Items $items -Statuses (Get-PrivacyStatuses -Items $items -State $s) -PolicyValues $s.PolicyValues)
 }

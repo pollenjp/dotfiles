@@ -69,7 +69,7 @@ function Get-PrivacyItems {
             # 書けば効く (アプリに位置情報を渡さない)
             Path = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}'; Name = 'SensorPermissionState'; Type = 'DWord'
             Want = '0'; Ok = @('0'); Show = $toggle
-            Screen = '位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner は直さない。値を書いても Windows が戻す)'
+            Screen = '位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner がアプリへの許可を止めた後は、「プライバシーとセキュリティ」の一覧の「位置情報」の行とホームの「推奨の設定」が、トグルがオンでも「オフ」と出る。一覧に「オフ」と出ていても、位置情報の画面のトグルを見る。runner はトグルを直さない。値を書いても Windows が戻す)'
             Policies = @(
                 # 上の位置情報と同じ組織の管理 (グループ ポリシーの「位置情報をオフにする」・MDM の System/AllowLocation)
                 @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'; Name = 'DisableLocation'; Ok = @('1'); Block = @() }
