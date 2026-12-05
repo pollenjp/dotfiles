@@ -2130,7 +2130,8 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 ```
 
 - 根 (会話) は、label `pjp.role=hub` の生きている端末 (`pjp mark name` が付ける) と、旧い形のハブ (`pjp.role` の無い、親の無い端末で、
-  `pjp.role=child` の子がいるもの)。根の端末のいる space を会話の space の行にし、マシンごとの群に分ける (このマシンが先)
+  `pjp.role=child` の子がいるもの)。生きている親のいる端末は根にせず、親の下に入れ子にする。根の端末のいる space を会話の space の行にし、
+  マシンごとの群に分ける (このマシンが先)。端末のいる space は映っているペインの space (無ければ label `herdr.space`)
 - space の行の下にその space のペインを tab の順に並べ、agent の端末のペインの下に、その端末を `parent` に持つ端末を作った順に入れ子にする。
   別の space にいればその space の行、ペインの無い端末 (`hc run --bg`・ペインの無い sub-agent) なら端末の行 (押すと `terminal.peek`)。1 つの
   space は木に 1 回だけ出す
@@ -2141,9 +2142,12 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
   写す。同じ中身かは試験と runner の試験が見る)。2 行目の右は space の branch (main・master と名前と同じものは出さない。ahead/behind は出さない)
 - 最後の agent: 端末で agent が動いている間に、mod がその端末の hc の label `pjp.agent.last` に agent の program (key・name・icon・tint の
   JSON) を控える (2 秒ごと。ほかのマシンの端末にも付ける。`herdr-app check` の間は打たない)。agent を抜けて shell に戻った端末には、控えた
-  agent のアイコンと名前を半透明で出し、後ろに「今は pwsh」のように今のプログラムを添える
+  agent のアイコンと名前を半透明で出し、後ろに「今は pwsh」のように今のプログラムを添える。控えるのは、herdr-app を起こしてから会話の木の
+  タブを一度出した後だけ (herdr-app は mod を、その slot を初めて出したときに起こす。一度出せば、ほかのタブを出している間も控え続ける)。
+  ほかのタブを選んだまま herdr-app を上げ直し、会話の木を出さないうちに agent を抜けた端末には、控えが無い
 - 押すと、space の行は `space.select`、ペインの行は `pane.focus`。行の頭の `▾`・`▸` で畳み、畳みは mod の localStorage に残る。sidebar を
-  160px 未満 (rail) に細めると、space の色の印と agent の状態の印だけを縦に並べる (名前と会話の印は hover)
+  160px 未満 (rail) に細めると、space の色の印と agent の状態の印だけを縦に並べる (名前と会話の印は hover。群の見出しは出さず、その他の節も
+  畳まずに並べる)
 - 置いた後は `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-convo-tree | Out-String` で確かめ、`herdr-app shot <png> | Out-Null` で
   見た目を見る。試験は `node --test win/herdr-app/pjp-convo-tree.test.mjs` (CI の `pjp-spaces`)
 
