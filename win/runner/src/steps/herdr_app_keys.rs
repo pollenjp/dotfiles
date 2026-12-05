@@ -664,8 +664,8 @@ mod tests {
     //!   割り当てない。
     //!   prefix なしの Ctrl+Q が worktree を消す確かめの小窓 (pjp-worktree-remove) を開き、小窓の section の Ctrl+Q をその mod が受ける。
     //!   prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が c の 3 か所 (fish・bash・PowerShell) と同じ引数。
-    //!   section `layout:pjp-main` の Ctrl+Alt+← / → が、サイドパネルの stack (sidebar-lists) の Spaces / Agents を layout.select で選ぶ
-    //!   (タブの mod pjp-sidebar-tabs と同じ命令)。前に当てた Ctrl+Shift+← / → は割り当てない
+    //!   section `layout:pjp-main` の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を渡す (mod が出ている子の
+    //!   1 つ左 / 右を layout.select で選ぶ)。前に当てた Ctrl+Shift+← / → は割り当てない
     //! - object の action を、無い `layout:<name>` の section に足し、記録し、記録どおりなら書き換える。section のキーを替えると、前のキーを外して
     //!   新しいキーを同じ section に足す
 
@@ -1736,12 +1736,13 @@ mod tests {
         }
     }
 
-    /// 本物の repo のキー: layout pjp-main を出している間の Ctrl+Alt+← / → が、サイドパネルの stack (herdr-app-pjp-spaces が書く
-    /// sidebar-lists) の 1 つ目の子 (Spaces) / 2 つ目の子 (Agents) を選ぶ (タブの mod pjp-sidebar-tabs が押されたときに打つのと同じ
-    /// layout.select)。端で回らない。前に当てた Ctrl+Shift+← / → は割り当てない (端末のプログラムに返す)
+    /// 本物の repo のキー: layout pjp-main を出している間の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を
+    /// 渡し (`<mod>.<command>`)、mod がその命令を受けて、出ている子の 1 つ左 / 右を layout.select {stack, child} で出す (サイドパネルの stack は
+    /// herdr-app-pjp-spaces が書く sidebar-lists。子は会話の木・Spaces・Agents の 3 つで、キーごとに決まった子を選ぶ layout.select では左右に
+    /// 送れない)。前に当てた Ctrl+Shift+← / → は割り当てない (端末のプログラムに返す)
     #[test]
-    fn real_repo_keys_select_the_sidebar_tabs() {
-        use super::super::herdr_app_pjp_spaces::{LAYOUT, LISTS, TAB_CHILDREN};
+    fn real_repo_keys_step_the_sidebar_tabs() {
+        use super::super::herdr_app_pjp_spaces::{LAYOUT, TABS};
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let wanted = load_wanted(&join_segments(&repo, KEYS)).unwrap();
         let section = format!("layout:{LAYOUT}");
@@ -1757,13 +1758,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{section} に {key} が無い"));
             serde_json::to_value(v).unwrap()
         };
-        for (key, child) in [
-            ("ctrl-alt-left", TAB_CHILDREN[0]),
-            ("ctrl-alt-right", TAB_CHILDREN[1]),
-        ] {
+        for (key, command) in [("ctrl-alt-left", "prev"), ("ctrl-alt-right", "next")] {
             assert_eq!(
                 action(key),
-                serde_json::json!({ "command": "layout.select", "args": { "stack": LISTS, "child": child } }),
+                serde_json::json!(format!("{TABS}.{command}")),
                 "{section} の {key}"
             );
         }
@@ -1775,15 +1773,21 @@ mod tests {
                 "{key} がある"
             );
         }
-        // タブの mod が押されたときに打つのも layout.select {stack, child}
+        // タブの mod が命令 (nextCommand の prev / next) を受け、押されたときと同じ layout.select {stack, child} を打つ
         let main = std::fs::read_to_string(
-            join_segments(&repo, "win/herdr-app/mods/pjp-sidebar-tabs").join("main.js"),
+            join_segments(&repo, "win/herdr-app/mods")
+                .join(TABS)
+                .join("main.js"),
         )
         .unwrap();
-        assert!(
-            main.contains(r#"run("layout.select", { stack, child"#),
-            "main.js が layout.select {{stack, child}} を打たない"
-        );
+        for needle in [
+            "await nextCommand()",
+            r#"command === "prev""#,
+            r#"command === "next""#,
+            r#"run("layout.select", { stack, child"#,
+        ] {
+            assert!(main.contains(needle), "main.js に {needle} が無い");
+        }
     }
 
     #[test]
