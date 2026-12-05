@@ -58,6 +58,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `utf8-locale/Set-Utf8Locale.ps1` | `%USERPROFILE%\.config\powershell\Set-Utf8Locale.ps1` | 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 (65001) にする (HKLM。UAC の確認が 1 回出る。効くのは再起動の後)。PowerShell の `Set-Utf8Locale` から呼ぶ。揃えるのは runner の `utf8-locale` で、`[tools] windowsUtf8Locale` が on (all で on) のマシンだけ ([後述](#utf-8-の既定の文字コード)) |
 | `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (all で on) のマシンだけ ([後述](#onedrive-を外す)) |
 | `wsl/Install-Wsl.ps1` | `%USERPROFILE%\.config\powershell\Install-Wsl.ps1` | WSL と distro (runner はホストの値の `[wsl]`。既定は `Ubuntu-24.04` を `u24` の名前で) が入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後。distro は `--no-launch` で入れ、初めてのユーザーは手で作る)。PowerShell の `Install-Wsl` から呼ぶ。入れるのは runner の `wsl` で、`[tools] windowsWsl` が on (all で on) のマシンだけ ([後述](#wsl)) |
+| `privacy/Set-Privacy.ps1` | `%USERPROFILE%\.config\powershell\Set-Privacy.ps1` | プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶものと、オンライン音声認識) を共有しない側に揃える (このユーザーの値は HKCU。PC 全体の値は HKLM で、UAC の確認が 1 回出る。組織の管理で決まっている値は書かない)。PowerShell の `Set-Privacy` から呼ぶ。揃えるのは runner の `privacy-user`・`privacy-machine` で、`[tools] windowsPrivacy` が on (all で on) のマシンだけ ([後述](#プライバシーの設定)) |
 | `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
@@ -695,7 +696,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
@@ -759,11 +760,12 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `windowsScreenToGif`・`windowsVoicemeeter`) は all で on、minimum では off。minimum のホストで入れるアプリは `[tools]` に `true` で、all のホストで入れたくない
   アプリは `false` で書く (WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。1Password CLI (`op`) は、別の switch を持たず `onePassword`
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))
-- Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`) も all で on、minimum では off
+- Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsPrivacy`) も all で on、minimum では off
   (新しい PC の手順の手作業を移したもの。WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。`windowsUtf8Locale` は揃えるときに
-  UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
+  UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。`windowsPrivacy` は、PC 全体の値 (`privacy-machine`) を揃えるときに UAC の確認が出る。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
   300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
-  [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)
+  [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)・
+  [プライバシーの設定](#プライバシーの設定)
 - `windowsWsl` も all で on、minimum では off。入れる distro は `[wsl]` (`distribution`・`name`。書かなければ `Ubuntu-24.04` を `u24` の名前で。どちらも
   英数字と `. _ -` だけの 1〜64 字で、ほかの字・知らないキーは runner が止める)。その名前の distro が無いときだけ入れるので、前から WSL を使っている PC は、
   使っている distro の名前を `name` に書けば何も足さない。WSL の機能を入れるときは UAC の確認が出て、効くのは再起動の後 ([WSL](#wsl))
@@ -964,6 +966,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
 | 99 | `power` | `Set-Power.ps1`: 電源 (今の電源プランの、電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、ホストの値の `[power]` に揃える (`powercfg /change` と HKCU。管理者の権限は要らない。グループ ポリシーで決まったスクリーンセーバーは書かずに知らせる。[電源とスクリーンセーバー](#電源とスクリーンセーバー)) | `windowsPower` | 有る (Windows だけ) |
+| 99 | `privacy-machine` | `Set-Privacy.ps1 -Scope Machine`: PC 全体のプライバシーの設定 (位置情報サービス・デバイスの検索・診断データを必須だけに。HKLM) を共有しない側に揃える (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)。組織の管理 (グループ ポリシー・MDM) が共有する側に決めた値は書かずに知らせる。書く前の値を残す ([プライバシーの設定](#プライバシーの設定)) | `windowsPrivacy` | 有る (Windows だけ) |
+| 99 | `privacy-user` | `Set-Privacy.ps1 -Scope User`: このユーザーのプライバシーの設定 (手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識。HKCU) を共有しない側に揃える (管理者の権限は要らない。[プライバシーの設定](#プライバシーの設定)) | `windowsPrivacy` | 有る (Windows だけ) |
 | 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 | 99 | `utf8-locale` | `Set-Utf8Locale.ps1`: 既定の文字コード (HKLM の ACP・OEMCP・MACCP) を UTF-8 (65001) にする (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る)。効くのは再起動の後で、「再起動で効く」の ⚠ を出す (runner は再起動しない)。書く前の値を残す ([UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)) | `windowsUtf8Locale` | 有る (Windows だけ) |
 | 99 | `wsl` | `Install-Wsl.ps1`: WSL が入っていなければ、System32 の `wsl.exe` を UAC で昇格させて `wsl --install --no-distribution` を流す (確認が 1 回出る。効くのは再起動の後で、「再起動で効く」の ⚠ を出す。runner は再起動しない)。その名前の distro (ホストの値の `[wsl]`) が無ければ、昇格せずに `wsl --install --distribution <distro> --name <名前> --no-launch` で入れ、初めてのユーザーを作る手を出す ([WSL](#wsl)) | `windowsWsl` | 有る (Windows だけ) |
@@ -972,9 +976,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す (WSL の wrapper と同じ約束)
 - 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`)・字体
-  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`)・WSL (`wsl`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
-  ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)
+  ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
+  入れた・揃えた後にも ※ の行が残れば (揃えられないものが残った・サインインし直すなど)、その行を添えた ⚠ の行を足す
 - 待つ上限も WSL と同じ (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
   無い Claude Desktop も 1800 秒 (約 300 MB の MSIX と、UAC の確認を押すまでの間))。
   時間切れなら pwsh を止める (子の winget までは止めない)。秒数は試験が WSL の wrapper の `timeout` と突き合わせる
@@ -4601,6 +4606,73 @@ all で on) が流す。
 
   ```sh
   nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/onedrive/Remove-OneDrive.Tests.ps1
+  ```
+
+## プライバシーの設定
+
+`privacy/Set-Privacy.ps1` は、Windows のプライバシーの設定を共有しない側 (off) に揃える。揃えるのは、新しい PC のセットアップ (OOBE) の
+「デバイスのプライバシー設定の選択」で選ぶものと、その仲間のオンライン音声認識で、OOBE の画面では何を選んでもよい (`dotfiles apply` が揃える)。
+runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine` (PC 全体の値) が流す (道具の switch はどちらも `windowsPrivacy`。all で on)。
+
+| 設定 | 範囲と手順 | 書く値 (Windows の「設定」のトグルが書くのと同じ場所) |
+| --- | --- | --- |
+| 位置情報 (位置情報サービス) | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location` の `Value` を `Deny` |
+| デバイスの検索 | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\MdmCommon\SettingValues` の `LocationSyncEnabled` を `0` |
+| 診断データ (必須の診断データだけ) | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection` の `AllowTelemetry` を `1` (`0` も揃っている扱い) |
+| 手書き入力とタイピングの改善 | このユーザー (`privacy-user`) | `HKCU\Software\Microsoft\Input\TIPC` の `Enabled` を `0` |
+| エクスペリエンスのカスタマイズ | このユーザー (`privacy-user`) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy` の `TailoredExperiencesWithDiagnosticDataEnabled` を `0` |
+| 広告 ID | このユーザー (`privacy-user`) | `HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo` の `Enabled` を `0` |
+| オンライン音声認識 | このユーザー (`privacy-user`) | `HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy` の `HasAccepted` を `0` |
+
+- このユーザーの値は、管理者の権限が要らない (SSH の会話でも揃う)。PC 全体の値は HKLM なので、System32 の Windows PowerShell を UAC で昇格させて書く
+  (確認が 1 回出る。普段のアカウントが管理者でない PC では、管理者の資格情報を入れる)。管理者の権限で動いていれば (昇格した端末・管理者の SSH の会話)、
+  昇格させずに直に書く。管理者でない SSH の会話では UAC を出せないので、PC 全体の値は揃えにいかず ※ の行で知らせる (デスクトップの端末で流す)
+- 書けない値があっても、残りの値は書く (揃わなかった値は、読み直した表と終了コード 1 で分かる)
+- 書くのは「設定」のトグルが書く値だけで、組織の管理の値 (グループ ポリシーの `HKLM\SOFTWARE\Policies\…`・MDM の
+  `HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\…`) は書かない。PC 全体の 3 つは組織の管理の値も読む:
+  - 共有しない側に決まっていれば、書かずに揃っている扱い (位置情報の `DisableLocation` が `1`・MDM の `AllowLocation` が `0`・デバイスの検索の
+    `AllowFindMyDevice` が `0`・診断データの `AllowTelemetry` が `0` か `1`)
+  - 共有する側に決まっていれば、書かずに ⚠ と ※ の行で知らせる (位置情報の MDM の `AllowLocation` が `2`・デバイスの検索の `AllowFindMyDevice`
+    (グループ ポリシーか MDM) が `1`)。書いても組織の管理が勝つので、流すたびに書きにいかない。知らせを止めるなら `windowsPrivacy = false`
+  - 診断データの `AllowTelemetry` は上限で、`2`・`3` でもユーザーは「設定」の値で下げられるので、「設定」の値を書く
+  - このユーザーの 4 つは、組織の管理が共有する側に決めることが無い (off に決めるか、ユーザーに任せるだけ) ので見ない
+- 揃えた後にも組織の管理で揃えられないものが残れば、runner は揃えた行に加えて、※ の行を添えた ⚠ の行を出す
+- 書く前の値を `%LOCALAPPDATA%\dotfiles\state\privacy.previous.json` に残す (初めて書くときだけ。7 つ全部で、値が無かったものは `null`)
+- 「設定」を開いていれば、開き直すと新しい値が出る
+- アクティビティの履歴と、Start と検索のためのアプリの起動の記録は揃えない (どちらもこの PC の中に残るもので、Microsoft へは送らない)
+
+### プライバシーの設定を戻す
+
+1. ホストの値の `[tools]` に `windowsPrivacy = false` を書く (書かないと、次の apply でまた共有しない側に揃える)
+2. Windows の「設定」→「プライバシーとセキュリティ」で、戻したいものを on にする (「位置情報」・「デバイスの検索」・「診断とフィードバック」(診断データ・
+   手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ)・「全般」(広告 ID)・「音声認識」。版によっては、エクスペリエンスのカスタマイズと
+   広告 ID は「推奨事項とオファー」にある)。PC 全体のもの (位置情報・デバイスの検索・診断データ) は管理者の権限が要る
+   - デバイスの検索は、位置情報が off の間は on にできない。位置情報を先に戻す
+   - 広告 ID は「設定」で戻す (「設定」で on にすると、新しい ID を作り直す。値を直に書くと、前の ID がそのまま戻る)
+3. 「設定」で戻せないときは、残した値 (`privacy.previous.json`) を書く。PC 全体の値は管理者の PowerShell で書く。下は OOBE で全部「はい」にした
+   PC の値で、残した値が違えば、その値を書く:
+
+   ```powershell
+   Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -Name Value -Value 'Allow'
+   Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\MdmCommon\SettingValues' -Name LocationSyncEnabled -Value 1
+   Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -Name AllowTelemetry -Value 3
+   ```
+
+   - 残した値が `null` (前は値が無かった) のものは、書かずに値を消す (HKLM・HKCU とも。例: `Remove-ItemProperty -LiteralPath
+     'HKLM:\SOFTWARE\Microsoft\MdmCommon\SettingValues' -Name LocationSyncEnabled`)
+   - このユーザーの値は、普段の PowerShell で同じように書く
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps privacy-user,privacy-machine` | 共有しない側に揃える (PC 全体の値は UAC の確認が 1 回出る) |
+| `Set-Privacy -Check` (PowerShell) | 今の値を出すだけ (揃っていれば終了コード 0、差があるか組織の管理で揃えられないものがあれば 1、読めなければ 2)。`-Scope User`・`-Scope Machine` で片方だけ |
+| `Set-Privacy` (PowerShell) | 共有しない側に揃える (`-Scope` を付けなければ両方。PC 全体の値は UAC の確認が 1 回出る) |
+
+- 試験は `privacy/Set-Privacy.Tests.ps1` (表 (書く値の場所・組織の管理の鍵に書かない)・状態 (組織の管理)・状態の表・書く前の値・昇格した側の本文と、
+  レジストリ・書き込み・昇格を偽物にした流れ (範囲・昇格は 1 回・組織の管理・管理者の権限と SSH の会話・UAC で断ったとき)):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/privacy/Set-Privacy.Tests.ps1
   ```
 
 ## WSL
