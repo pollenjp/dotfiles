@@ -163,6 +163,12 @@ function Write-Utf8LocaleReboot {
     Write-Host '再起動で効く: 既定の文字コードは、Windows を再起動すると UTF-8 になる (この script も runner も再起動しない)'
 }
 
+# UTF-8 にした後の Windows PowerShell 5.1 の言語の知らせ (5.1 のコンソールのホストは、コンソールの文字コードで出せない言語を英語に替える。
+# 日本語は CP932 のコンソールでしか出せないと見るので、既定の文字コードが 65001 になると英語になる)
+function Write-Utf8LocaleConsoleNote {
+    Write-Host 'Windows PowerShell 5.1 のメッセージと UI カルチャは英語になる (コンソールの文字コードが 65001 になるため。画面・PowerShell 7・日付と時刻の形式は日本語のまま。win/README.md の「UTF-8 の既定の文字コード」)'
+}
+
 function Invoke-SetUtf8Locale {
     param([switch]$Check, [string]$StateDir)
     if (-not $StateDir) { $StateDir = "$env:LOCALAPPDATA\dotfiles\state" }
@@ -206,6 +212,7 @@ function Invoke-SetUtf8Locale {
     Write-Utf8LocaleState -Values $after -RunningAcp $running -Status $afterStatus
     if ($afterStatus -in @('Ok', 'Pending')) {
         if ($afterStatus -eq 'Pending') { Write-Utf8LocaleReboot }
+        Write-Utf8LocaleConsoleNote
         Write-Host '揃えた'
         return 0
     }

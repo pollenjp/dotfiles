@@ -61,6 +61,11 @@ $backed = @([pscustomobject]@{ Name = 'Desktop'; Path = "$Folder\Desktop" })
 Test-Case '入っていなければ Absent' 'Absent' { Get-OneDriveStatus -UserExe '' -MachineExe '' -Folders @($Folder) -BackedUp @() -ReadError '' }
 Test-Case 'リンクしていれば外さない' 'Linked' { Get-OneDriveStatus -UserExe $UserExe -MachineExe '' -Folders @($Folder) -BackedUp @() -ReadError '' }
 Test-Case 'バックアップしていれば外さない' 'Linked' { Get-OneDriveStatus -UserExe $UserExe -MachineExe '' -Folders @() -BackedUp $backed -ReadError '' }
+Test-Case '外さないわけ (リンクだけ・バックアップだけ・両方)' 'OneDrive にリンクしているので外さない|フォルダー (デスクトップ・ドキュメント) を OneDrive にバックアップしているので外さない|OneDrive にリンクしていて、フォルダー (デスクトップ・ドキュメント・ピクチャ) もバックアップしているので外さない' {
+    $two = @([pscustomobject]@{ Name = 'Desktop'; Path = 'x' }, [pscustomobject]@{ Name = 'Personal'; Path = 'y' })
+    $three = $two + @([pscustomobject]@{ Name = 'My Pictures'; Path = 'z' })
+    (Get-OneDriveKeepReason -Folders @($Folder) -BackedUp @()), (Get-OneDriveKeepReason -Folders @() -BackedUp $two), (Get-OneDriveKeepReason -Folders @($Folder) -BackedUp $three) -join '|'
+}
 Test-Case 'リンクを読めなければ外さない' 'Unknown' { Get-OneDriveStatus -UserExe $UserExe -MachineExe '' -Folders @() -BackedUp @() -ReadError 'denied' }
 Test-Case 'このユーザーに入っていて、リンクしていなければ外す' 'Remove' { Get-OneDriveStatus -UserExe $UserExe -MachineExe '' -Folders @() -BackedUp @() -ReadError '' }
 Test-Case 'PC 全体に入っていれば外さない (ほかのユーザーにも効く)' 'Machine' { Get-OneDriveStatus -UserExe '' -MachineExe $MachineExe -Folders @() -BackedUp @() -ReadError '' }

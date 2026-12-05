@@ -4508,6 +4508,11 @@ all で on) が流す。
 - 書く前の値を `%LOCALAPPDATA%\dotfiles\state\utf8-locale.previous.json` に残す (初めて書くときだけ。日本語の Windows の既定は ACP `932`・OEMCP `932`・
   MACCP `10001`)
 - UTF-8 にすると、古いアプリ (Shift_JIS を前提にしたもの) の文字が化けることがある
+- **UTF-8 にすると、Windows PowerShell 5.1 のメッセージと UI カルチャ (`Get-UICulture`) は英語 (en-US) になる。** 5.1 のコンソールのホストは、
+  今のコンソールの文字コードで出せない言語を英語に替える (`SetThreadPreferredUILanguages` の `MUI_CONSOLE_FILTER`。日本語は CP932 のコンソール
+  でしか出せないと見る) ので、コンソールの既定の文字コードが 65001 になると日本語を外す。画面 (エクスプローラー・設定)・PowerShell 7・日付と時刻の
+  形式 (`Get-Culture`) は日本語のままで、言語の設定 (表示言語・言語の一覧) も変わらない。5.1 のメッセージを日本語で読みたい PC は
+  `windowsUtf8Locale = false` にする (コンソールの文字コードを 65001 にした窓 (`chcp 65001` など) で起こした 5.1 も、同じわけで英語になる)
 
 ### UTF-8 の既定の文字コードを戻す
 
@@ -4554,6 +4559,7 @@ all で on) が流す。
 - PC 全体に入っていれば (`Program Files`)、外すとほかのユーザーにも効くので外さない。※ の行で、ほかのユーザーが使っていなければ Windows の「設定」→「アプリ」→
   「インストールされているアプリ」から外す (UAC の確認が出る) よう出す。残すなら、ホストの値の `[tools]` に `windowsOneDriveRemoval = false` を書く
 - Windows の大きな更新で OneDrive が入り直ることがある。次の apply でまた外す (リンクしていなければ)
+- 外さないときは、runner の締めの表の ⚠ の行に、どれで外さないか (リンク・バックアップしているフォルダー・PC 全体) を出す
 
 | コマンド | すること |
 | --- | --- |

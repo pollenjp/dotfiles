@@ -67,6 +67,27 @@ function Find-OneDriveBackedUpFolders {
     }
 }
 
+# バックアップするフォルダー (User Shell Folders の値の名前) を、表に出す字にする
+function Get-OneDriveBackupLabel {
+    param([string]$Name)
+    switch ($Name) {
+        'Desktop' { return 'デスクトップ' }
+        'Personal' { return 'ドキュメント' }
+        'My Pictures' { return 'ピクチャ' }
+    }
+    $Name
+}
+
+# リンク・バックアップがあって外さないわけ (締めの行の → の前。runner は締めの表の ⚠ の行にこの字を出す)
+function Get-OneDriveKeepReason {
+    param([string[]]$Folders, [object[]]$BackedUp)
+    $linked = @($Folders | Where-Object { $_ }).Count -gt 0
+    $names = @($BackedUp | ForEach-Object { Get-OneDriveBackupLabel -Name $_.Name }) -join '・'
+    if ($linked -and $names) { return "OneDrive にリンクしていて、フォルダー ($names) もバックアップしているので外さない" }
+    if ($linked) { return 'OneDrive にリンクしているので外さない' }
+    "フォルダー ($names) を OneDrive にバックアップしているので外さない"
+}
+
 # 状態。Absent (入っていない)・Unknown (入っているが、リンクを読めない。外さない)・Linked (リンクしているかバックアップを使っている。
 # 外さない)・Machine (PC 全体に入っている。外すとほかのユーザーにも効くので外さない)・Remove (このユーザーに入っているものを外す)
 function Get-OneDriveStatus {
@@ -246,7 +267,7 @@ function Invoke-RemoveOneDrive {
         return 2
     }
     if ($status -eq 'Linked') {
-        Write-Host '⚠️ OneDrive にリンクしている (かフォルダーをバックアップしている) ので外さない → ※ の手順で直す ⚠️' -ForegroundColor Yellow
+        Write-Host "⚠️ $(Get-OneDriveKeepReason -Folders $state.Folders -BackedUp $state.BackedUp) → ※ の手順で直す ⚠️" -ForegroundColor Yellow
         Write-Host '※ OneDrive のファイルを残したいなら、先に OneDrive の外へ写す (リンクを解除しても、%USERPROFILE%\OneDrive に落としてあるファイルは残る)'
         Write-Host '※ フォルダーのバックアップを止める: タスクトレイの OneDrive → 設定 → 「同期とバックアップ」→「バックアップを管理」で、デスクトップ・ドキュメント・画像を止める'
         Write-Host '※ リンクを解除する: タスクトレイの OneDrive → 設定 → 「アカウント」→「この PC からリンクを解除」。終わったら dotfiles apply --steps onedrive-removal (Remove-OneDrive) を流し直す'
