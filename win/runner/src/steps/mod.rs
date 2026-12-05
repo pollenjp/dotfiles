@@ -308,7 +308,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     for spec in ps1::SPECS {
         steps.push(Box::new(ps1::Ps1Step(spec)));
     }
-    // 確かめて揃える ps1 の手順 (版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font。Windows にしか無い手順)
+    // 確かめて揃える ps1 の手順 (版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定。Windows にしか無い手順)
     for spec in ensure::SPECS {
         steps.push(Box::new(ensure::EnsureStep(spec)));
     }
@@ -419,11 +419,15 @@ mod tests {
                 (99, "agent-selector"),
                 (99, "claude-accounts"),
                 (99, "claude-tokens"),
+                (99, "google-ime-only"),
                 (99, "herdr-app-keys"),
                 (99, "international"),
+                (99, "onedrive-removal"),
                 (99, "pjp-ghq-pull"),
                 (99, "port-forward"),
+                (99, "power"),
                 (99, "terminal"),
+                (99, "utf8-locale"),
             ]
         );
     }
@@ -468,7 +472,8 @@ mod tests {
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
-    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font (ensure の手順) だけ
+    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive。
+    /// ensure の手順) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
     #[test]
     fn windows_only_steps() {
@@ -540,8 +545,12 @@ mod tests {
                 "agent-selector",
                 "claude-accounts",
                 "claude-tokens",
+                "google-ime-only",
                 "herdr-app-keys",
+                "onedrive-removal",
                 "pjp-ghq-pull",
+                "power",
+                "utf8-locale",
             ]
         );
         for s in all() {
