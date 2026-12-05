@@ -15,10 +15,11 @@
 //   ▸ その他 5                                 ← どの会話の木にも入らない space (既定で畳む)
 //
 // 木の決まり (herdr-app 0.1.16 の herdr.d.ts と、同梱の agents・spaces の mod で確かめた):
-// - 根 (会話) は、生きている端末のうち label pjp.role が hub のもの (pjp mark name が付ける) と、pjp.role の無い親の無い端末で pjp.role が
-//   child の生きている子を持つもの (pjp mark name の前に子を立てた旧い形のハブ)。根の端末のいる space を会話の space の行にする。根は
+// - 根 (会話) は、生きている親のいない生きている端末のうち、label pjp.role が hub のもの (pjp mark name が付ける) と、pjp.role の無い親の無い
+//   端末で pjp.role が child の生きている子を持つもの (pjp mark name の前に子を立てた旧い形のハブ)。生きている親のいる hub は親の下に入れ子にする。根の端末のいる space を会話の space の行にする。根は
 //   マシンごとの群に分け (address の頭の <machine>/。このマシンは素の ID)、このマシンの群を先、ほかはマシンの名前の順。群の中は spaces() の順
-// - 端末のいる space は label herdr.space (ほかのマシンの端末は頭に <machine>/ を足す。pjp-spaces と同じ)、無ければ映っているペイン (panes()) から
+// - 端末のいる space は映っているペイン (panes()) の space、無ければ label herdr.space (ほかのマシンの端末は頭に <machine>/ を足す)。pjp-spaces
+//   (label が先) と逆なのは、ペインを動かした後の古い label で、木の行がペインと違う space に付かないようにするため
 // - space の行の下に、その space のペインを tab の順・panes() の順に並べる。agent の端末のペインの下に、その端末を parent に持つ生きている端末を、
 //   作った順 (address の順) に入れ子にする: 別の space にいれば、その space の行 (子の space。その下にまたペイン)、ペインの無い端末 (hc run --bg・
 //   ペインの無い sub-agent) なら端末の行。同じ space にペインのある子は、その space のペインの行に出ているので二重に出さない。1 つの space は
@@ -30,13 +31,15 @@
 // - 押すと: space の行は space.select、ペインの行は pane.focus、ペインの無い端末の行は terminal.peek。行の頭の ▾ / ▸ で畳む (畳んだ行は
 //   この mod の localStorage に残す。消えた行の分は、次に畳むときに捨てる)
 // - sidebar が 160px 未満 (rail。同梱の spaces・agents と同じ見分け方) では、木の線と字を出さず、space を色の印、agent のペインを状態の印で
-//   縦に並べる (名前と会話の印はホバー)
+//   縦に並べる (名前と会話の印はホバー)。群の見出しは出さず、その他の節も畳まずに並べる (rail では開け閉めできないため。行の畳みは効く)
 //
 // 最後の agent: 端末で agent が動いている (terminals() の program.agent が true) 間に、その端末の hc の label `pjp.agent.last` へ、agent の
 // program (key・name・icon・tint の 1 行の JSON) を控える (hc label。ほかのマシンの端末にも <machine>/<ID> で付ける)。agent を抜けて shell などに
 // 戻った端末 (hc ls の agent が shell に戻り、何の agent だったかが hc に残らない) のペインの行には、控えた agent のアイコンと名前を半透明で出し、
-// 後ろに今のプログラムを「今は <名前>」で添える。控えるのは 2 秒ごとの timer で (描き直しの外。タブを出していない間も控える)、同じ端末に同じ値を
-// 30 秒のうちに 2 度打たない。`herdr-app check` の間 (checking()) は打たない。
+// 後ろに今のプログラムを「今は <名前>」で添える。控えるのは 2 秒ごとの timer で (描き直しの外)、同じ端末に同じ値を 30 秒のうちに 2 度打たない。
+// `herdr-app check` の間 (checking()) は打たない。herdr-app は mod の copy を、その slot を初めて出したときに起こし、layout に置かれている間は
+// 出していなくても生かす (AGENTS.md)。なので控えるのは、herdr-app を起こしてから (layout を替えてから) 会話の木のタブを一度出した後だけ。
+// 一度も出さない間に agent を抜けた端末には控えが無い (会話の木のタブは既定で開くので、選び替えて上げ直したときだけ当たる)。
 //
 // space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は、mod pjp-spaces と同じ計算
 // (隣の marks.js。pjp-spaces の marks.js の写しで、同じ中身かは win/herdr-app/pjp-convo-tree.test.mjs が確かめる)。2 行目の右の branch は
@@ -151,14 +154,14 @@ export function convoTree(ts, sp, ps) {
   const paneList = (Array.isArray(ps) ? ps : []).filter((p) => p && tabSpace.has(p.tab));
   const paneOf = new Map();
   for (const p of paneList) if (p.terminal && !paneOf.has(p.terminal)) paneOf.set(p.terminal, p);
+  // 端末のいる space: 映っているペインの space、無ければ label herdr.space (ペインを動かした後の古い label より、今のペインを信じる)
   const spaceOf = (x) => {
-    const l = labelsOf(x);
+    const p = paneOf.get(x.address);
+    if (p) return tabSpace.get(p.tab);
     const m = machineOf(x.address);
     const qualify = (id) => (id && m && !String(id).startsWith(`${m}/`) ? `${m}/${id}` : id || null);
-    const labeled = qualify(l["herdr.space"]);
-    if (labeled && spaceById.has(labeled)) return labeled;
-    const p = paneOf.get(x.address);
-    return p ? tabSpace.get(p.tab) : null;
+    const labeled = qualify(labelsOf(x)["herdr.space"]);
+    return labeled && spaceById.has(labeled) ? labeled : null;
   };
   const kidsOf = new Map();
   for (const x of live) {
@@ -169,7 +172,12 @@ export function convoTree(ts, sp, ps) {
   for (const list of kidsOf.values()) list.sort(byAddress);
   const kids = (x) => kidsOf.get(x.address) ?? [];
   const role = (x) => labelsOf(x)["pjp.role"];
-  const isRoot = (x) => role(x) === "hub" || (!x.parent && !role(x) && kids(x).some((k) => role(k) === "child"));
+  const liveParent = (x) => {
+    const p = x.parent ? terminal.get(x.parent) : null;
+    return Boolean(p && isLive(p));
+  };
+  // 生きている親のいる端末は根にしない (pjp.role=hub でも、親の下に入れ子にする)
+  const isRoot = (x) => !liveParent(x) && (role(x) === "hub" || (!x.parent && !role(x) && kids(x).some((k) => role(k) === "child")));
 
   const used = new Set(); // 木に出した space
   const seen = new Set(); // 木に出した端末
@@ -246,7 +254,7 @@ export function convoTree(ts, sp, ps) {
   const groups = [];
   for (const x of roots) {
     const machine = machineOf(x.address);
-    const key = `group:${machine ?? ""}`;
+    const key = `hub:${machine ?? ""}`;
     let g = groups.find((it) => it.key === key);
     if (!g) {
       g = { kind: "group", key, label: machine ? `${machine} · ${HUB_LABEL}` : HUB_LABEL, machine, children: [] };
@@ -326,7 +334,11 @@ export default class ConvoTree extends View {
   // 最後の agent を label pjp.agent.last に控える (頭のコメント)
   recordLast(cx) {
     const now = Date.now();
-    for (const [address, value] of lastToWrite(terminals())) {
+    const writes = lastToWrite(terminals());
+    // 書き終えた (label が返った)・消えた端末の控えは捨てる
+    const want = new Set(writes.map(([address]) => address));
+    for (const address of [...this.pending.keys()]) if (!want.has(address)) this.pending.delete(address);
+    for (const [address, value] of writes) {
       const p = this.pending.get(address);
       if (p && p.value === value && now - p.at < LAST_RETRY) continue;
       this.pending.set(address, { value, at: now });
@@ -334,7 +346,7 @@ export default class ConvoTree extends View {
         try {
           await hc(["label", address, `${LAST}=${value}`]);
         } catch {
-          // 打てない (hc が無い・マシンが離れている): LAST_RETRY の後で打ち直す
+          // hc を起こせない。落ちても (終了コードが 0 でなくても) label が返らなければ、LAST_RETRY の後で打ち直す
         }
       });
     }
@@ -369,7 +381,8 @@ export default class ConvoTree extends View {
     const items = [];
     for (const g of [...tree.groups, tree.other]) {
       if (g.children.length === 0) continue;
-      const open = this.isOpen(g.key);
+      // rail は群の見出しを描かない (開け閉めできない) ので、群の畳みを見ずに並べる
+      const open = collapsed || this.isOpen(g.key);
       const rows = open ? flatten(g.children, isOpen) : [];
       if (collapsed) {
         items.push(...rows.map((r) => this.railRow(r, t, marks)).filter(Boolean));

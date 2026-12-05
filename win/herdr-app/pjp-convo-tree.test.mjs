@@ -239,6 +239,45 @@ test("旧い形のハブ (pjp.role なし・親なしで child の子がいる) 
   );
 });
 
+test("label の space とペインの space が違えば、ペインを信じる (ペインを動かした後の古い label で子が消えない)", () => {
+  const w = world();
+  // ハブ t1 の label は子 B の space を指したまま (古い)、ペインはハブの space。ペインの無い子 t60 の label も B の space
+  w.terminals = w.terminals.map((x) => (x.address === "t1" ? { ...x, labels: { ...x.labels, "herdr.space": "wsl1/sb" } } : x));
+  w.terminals.push(term("wsl1/t60", { space: "sb", parent: "t1", name: "bg" }));
+  const lines = outline(build(w).groups[0].children);
+  assert.equal(lines[0], "space sh");
+  assert.ok(lines.includes("      sub wsl1/t60"), lines.join("\n"));
+});
+
+test("生きている親のいる pjp.role=hub の端末は根にせず、親の下に入れ子にする (spaces() の並びによらない)", () => {
+  for (const first of [true, false]) {
+    const w = world();
+    const extra = space("s2", "二つ目のハブ");
+    w.spaces = first ? [extra, ...w.spaces] : [...w.spaces, extra];
+    w.terminals.push(term("t2", { space: "s2", role: "hub", parent: "t1", program: CLAUDE }));
+    w.panes.push(pane("p20", "s2-tab1", { terminal: "t2", program: CLAUDE }));
+    const t = build(w);
+    assert.deepEqual(
+      t.groups[0].children.map((n) => n.space.id),
+      ["sh"],
+      String(first),
+    );
+    assert.ok(outline(t.groups[0].children).includes("    space s2"), String(first));
+  }
+});
+
+test("マシンの名前が other でも、根の群の key はその他の節と重ならない", () => {
+  const w = world();
+  w.spaces.push(space("sr", "遠いハブ", { machine: "other" }));
+  w.terminals.push(term("other/t2", { space: "sr", role: "hub", program: CLAUDE }));
+  const t = build(w);
+  assert.deepEqual(
+    t.groups.map((g) => g.key),
+    ["hub:", "hub:other"],
+  );
+  assert.notEqual(t.groups[1].key, tree.OTHER);
+});
+
 test("終わった端末 (state が live でない) は根にも子にもしない (ペインが残れば、その下に生きている子はつながる)", () => {
   const w = world();
   w.terminals = w.terminals.map((x) => (x.address === "t1" ? { ...x, state: "exited" } : x));
@@ -348,6 +387,10 @@ test("timer は label を hc label で打ち、返るまで (30 秒) 同じ値�
   assert.match(globalThis.__herdr.hc[0][2], /^pjp\.agent\.last=\{"key":"claude"/);
   timers[0][1](cx);
   assert.equal(globalThis.__herdr.hc.length, 3, "返るまで打ち直さない");
+  // label が返ったら控えを捨てる (消えた端末の控えも残さない)
+  globalThis.__herdr.terminals = globalThis.__herdr.terminals.map((x) => (x.program?.agent ? { ...x, labels: { ...x.labels, [tree.LAST]: tree.lastValue(x.program) } } : x));
+  timers[0][1](cx);
+  assert.equal(view.pending.size, 0);
 });
 
 // ---- 描き方 --------------------------------------------------------------------------------------------------------
@@ -437,7 +480,8 @@ test("rail (sidebar が 160px 未満) では、space の色の印と agent の�
   assert.match(hub.props.tooltip, /^TKT-1 ハブの題\nt1 🌳\[2\]👀/);
   assert.ok(findId(root, "pane-p2"));
   assert.equal(findId(root, "pane-p1"), undefined, "agent でないペインは出さない");
-  assert.equal(findId(root, "tree-header"), undefined);
+  assert.equal(findId(root, tree.OTHER), undefined, "群の見出しは出さない");
+  assert.ok(findId(root, "space-sx"), "見出しで開けないので、その他の節も畳まずに並べる");
 });
 
 test("会話が無ければ、そう書き、space はその他に入る", () => {
