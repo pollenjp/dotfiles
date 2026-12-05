@@ -1,18 +1,18 @@
 {
   "comment": "dotfiles が固定した herdr-app と herdr-core の版と、公式の版つきの成果物の sha256。読むのは nix/pkgs/herdr-core (Linux の home-manager)・win/herdr-app/Install-HerdrApp.ps1 (Windows。win/manifest.toml が herdr-releases.json として配る)・nix/scripts/check-herdr-app-version.sh (CI)。上げ方は win/README.md の「固定した版を上げる」",
   "app": {
-    "version": "0.1.16",
+    "version": "0.1.18",
     "sha256": {
-      "windows-x86_64": "abdc5400679cb730223a43b2a5216999a1edad3c2e80368f0ad3c43ea9895fe3"
+      "windows-x86_64": "e6e78e1bec1f47bd0d94dbc872a5670f4ac9c8f6740210b62365ab8b28f897c1"
     }
   },
   "core": {
-    "version": "0.1.21",
+    "version": "0.1.22",
     "generation": 1,
     "sha256": {
-      "linux-aarch64": "e844a2bfab48a226097679d076bc83042fe57fccef5387ef802e5b24e78b529a",
-      "linux-x86_64": "78424755c10a40dde38a0bdb55c20ac19706e9ae05ed68fc2acf1fcff0d941c1",
-      "windows-x86_64": "a8984634c35b58ba82d0aec078d5a5e6004da01d5a25b3daf822ab5e31c7312b"
+      "linux-aarch64": "98757985245d45f8d73dd85e68b139b7f167c28488bb89edd9834c3f5a5cf4cf",
+      "linux-x86_64": "3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df",
+      "windows-x86_64": "37cae9d6c522e205efcdb55a42d354285f41b8cbb4c6e60fb505b73b151966c9"
     }
   }
 }
