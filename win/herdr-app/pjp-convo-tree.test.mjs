@@ -70,7 +70,7 @@ before(async () => {
   };
   pkg("fake-ui", FAKE_UI);
   pkg("gpui-kit", `import { el } from "fake-ui"; export class View {} export const div = () => el("div"); export const svg = (p) => el("svg", p); export const image = (p) => el("image", p);`);
-  pkg("gpui-base", `import { el } from "fake-ui"; export const v_flex = () => el("v_flex"); export const h_flex = () => el("h_flex");`);
+  pkg("gpui-base", `import { el } from "fake-ui"; export const v_flex = () => el("v_flex"); export const h_flex = () => el("h_flex"); export const ScrollHandle = { new: () => ({ to: [], scroll_to_item(i) { this.to.push(i); } }) };`);
   pkg("herdr", FAKE_HERDR);
   // mod の .js を ES module として読ませる
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
@@ -120,6 +120,8 @@ function space(id, name, { machine = null, tabs: n = 1, branch = null, active = 
 const CLAUDE = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, shell: false, agent: true };
 const AGY = { key: "agy", name: "Antigravity", icon: "icons/agy.svg", tint: true, shell: false, agent: true };
 const PWSH = { key: "shell", name: "pwsh", icon: "icons/pwsh.svg", tint: true, shell: true, agent: false };
+// hc run --bg の常駐のプログラム (shell でない)
+const BGPROG = { key: "program", name: "node", icon: null, tint: false, shell: false, agent: false };
 
 function term(address, { space: sp, tab = 1, parent = null, role, letter, ticket, program = PWSH, status = null, state = "live", name, labels = {} } = {}) {
   const l = { ...labels };
@@ -155,8 +157,8 @@ function world() {
       term("wsl1/t11", { space: "sa", parent: "t1", role: "child", letter: "A", program: CLAUDE, status: "done" }),
       term("wsl1/t20", { space: "sb", parent: "t1", role: "child", letter: "B", labels: { "pjp.agent.last": JSON.stringify({ key: "agy", name: "Antigravity", icon: "icons/agy.svg", tint: true }) } }),
       term("wsl1/t30", { space: "sg", parent: "wsl1/t11", role: "child", letter: "A1", program: CLAUDE, status: "blocked" }),
-      // 子 A の手伝いの端末 (ペインが無い)
-      term("wsl1/t12", { parent: "wsl1/t11", name: "helper", program: PWSH, status: "working" }),
+      // 子 A の手伝いの常駐の端末 (ペインが無い。hc run --bg)
+      term("wsl1/t12", { parent: "wsl1/t11", name: "helper", program: BGPROG, status: "working" }),
     ],
     panes: [
       pane("p1", "sh-tab1", { mod: "pjp-hub-panel" }),
@@ -197,7 +199,6 @@ test("ハブの space の下にペイン、agent の端末の下に子の space 
     "space sh",
     "  agent p2",
     "    space wsl1/sa",
-    "      terminal wsl1/p10",
     "      agent wsl1/p11",
     "        sub wsl1/t12",
     "        space wsl1/sg",
@@ -206,15 +207,16 @@ test("ハブの space の下にペイン、agent の端末の下に子の space 
     "      last wsl1/p20 (agy)",
     "  question p3",
   ]);
-  assert.deepEqual(outline(t.other.children), ["space sx", "  terminal p9"]);
+  // 素の shell だけの端末 (子 A の最初の pwsh wsl1/p10・素の space の p9) は空の端末として出さない
+  assert.deepEqual(outline(t.other.children), ["space sx"]);
   assert.equal(t.other.key, tree.OTHER);
 });
 
 test("同じ space にペインのある子は二重に出さず、1 つの space は木に 1 回だけ出す", () => {
   const w = world();
   // 子 A の claude が、同じ space に手伝いの端末をペインで開いた
-  w.terminals.push(term("wsl1/t13", { space: "sa", parent: "wsl1/t11" }));
-  w.panes.push(pane("wsl1/p13", "wsl1/sa-tab1", { terminal: "wsl1/t13" }));
+  w.terminals.push(term("wsl1/t13", { space: "sa", parent: "wsl1/t11", program: BGPROG }));
+  w.panes.push(pane("wsl1/p13", "wsl1/sa-tab1", { terminal: "wsl1/t13", program: BGPROG }));
   // B の space に、A の子もいる (先に辿った A の下に出る)
   w.terminals.push(term("wsl1/t21", { space: "sb", parent: "wsl1/t11", role: "child", letter: "C" }));
   const lines = outline(build(w).groups[0].children);
@@ -243,7 +245,7 @@ test("label の space とペインの space が違えば、ペインを信じる
   const w = world();
   // ハブ t1 の label は子 B の space を指したまま (古い)、ペインはハブの space。ペインの無い子 t60 の label も B の space
   w.terminals = w.terminals.map((x) => (x.address === "t1" ? { ...x, labels: { ...x.labels, "herdr.space": "wsl1/sb" } } : x));
-  w.terminals.push(term("wsl1/t60", { space: "sb", parent: "t1", name: "bg" }));
+  w.terminals.push(term("wsl1/t60", { space: "sb", parent: "t1", name: "bg", program: BGPROG }));
   const lines = outline(build(w).groups[0].children);
   assert.equal(lines[0], "space sh");
   assert.ok(lines.includes("      sub wsl1/t60"), lines.join("\n"));
@@ -294,7 +296,26 @@ test("終わった端末 (state が live でない) は根にも子にもしな�
 test("ペインに映っていない端末のうち、その space にいて親が同じ space にいないものは、space の末尾に端末の行で出す", () => {
   const w = world();
   w.terminals.push(term("t40", { space: "sx", program: AGY, status: "idle" }));
-  assert.deepEqual(outline(build(w).other.children), ["space sx", "  terminal p9", "  sub t40"]);
+  assert.deepEqual(outline(build(w).other.children), ["space sx", "  sub t40"]);
+});
+
+test("空の端末 (前面が shell だけで、agent も最後の agent の控えも子も無い) は出さない。常駐・shell の中のコマンド・控えのある端末は出す", () => {
+  const w = world();
+  const NVIM = { key: "nvim", name: "Neovim", icon: "icons/nvim.svg", tint: false, shell: false, agent: false };
+  // 子 A の space: 最初の pwsh (空)・pwsh の中で nvim が前面 (出す)。子 A の claude が立てた、ペインの無い素の pwsh (空) と常駐の node (出す)
+  w.terminals.push(term("wsl1/t14", { space: "sa", program: NVIM }));
+  w.panes.push(pane("wsl1/p14", "wsl1/sa-tab1", { terminal: "wsl1/t14", program: NVIM }));
+  w.terminals.push(term("wsl1/t15", { parent: "wsl1/t11", name: "idle-shell", program: PWSH }));
+  // 素の pwsh でも、子 (常駐の端末) を立てていれば出す
+  w.terminals.push(term("t16", { space: "sx", program: PWSH }), term("t17", { parent: "t16", program: BGPROG }));
+  w.panes.push(pane("p16", "sx-tab1", { terminal: "t16", program: PWSH }));
+  const t = build(w);
+  const lines = outline([...t.groups[0].children, ...t.other.children]);
+  assert.ok(!lines.some((l) => l.includes("wsl1/p10") || l.includes("wsl1/t15") || l.includes(" p9")), lines.join("\n"));
+  assert.ok(lines.includes("      terminal wsl1/p14"), lines.join("\n"));
+  assert.ok(lines.includes("        sub wsl1/t12"), lines.join("\n"));
+  assert.ok(lines.includes("      last wsl1/p20 (agy)"), lines.join("\n"));
+  assert.ok(lines.includes("  terminal p16") && lines.includes("    sub t17"), lines.join("\n"));
 });
 
 test("ほかの mod のペインは mod の名前で、pjp-hub-panel の写しも panel (出さない) と問いに見分ける", () => {
@@ -436,21 +457,44 @@ test("会話の space の行は 2 行目に pjp-spaces と同じ印と branch、
   assert.deepEqual(globalThis.__herdr.ran.at(-1), ["space.select", { id: "sh" }]);
 });
 
-test("字と行の大きさ: 一番上の段は ×0.8、一段下より下は ×0.5、行間は ×0.3 (倍率は SCALE の 1 か所)", () => {
-  assert.deepEqual(tree.SCALE, { top: 0.8, below: 0.5, lead: 0.3 });
+test("字と行の大きさ: 一番上の段は ×0.8、一段下より下は ×0.6、行間は ×0.3 (倍率は SCALE の 1 か所)", () => {
+  assert.deepEqual(tree.SCALE, { top: 0.8, below: 0.6, lead: 0.3 });
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
   const top = tree.sizes(true);
   near(top.text.space, 9.6);
   near(top.row.space, 9.6 + 10 * 0.3);
   const below = tree.sizes(false);
-  near(below.text.pane, 5.75);
-  near(below.row.pane, 5.75 + 8.5 * 0.3);
-  near(below.icon.pane, 6);
-  // 描いた行にも効く: 子の space (一段下) は ×0.5 の字、ペインの行は ×0.5 の高さ
+  near(below.text.pane, 6.9);
+  near(below.row.pane, 6.9 + 8.5 * 0.3);
+  near(below.icon.pane, 7.2);
+  // 描いた行にも効く: 子の space (一段下) は ×0.6 の字、ペインの行は ×0.6 の字の高さ
   const { root } = draw(world());
   const child = findId(root, "space-wsl1/sa");
-  near(child.props.h, 0.6 * 2 + (6 + 4 * 0.3) + (5.25 + 2.5 * 0.3));
+  near(child.props.h, 0.6 * 2 + (7.2 + 4 * 0.3) + (6.3 + 2.5 * 0.3));
   near(findId(root, "pane-p2").props.h, below.row.pane);
+});
+
+test("選び (今の space・キーボードのあるペイン) が替わったときだけ、その行が見える所までスクロールする", () => {
+  const w = world();
+  w.spaces = w.spaces.map((s) => ({ ...s, active: s.id === "sh" }));
+  globalThis.__herdr = { ...w, focused: { pane: "wsl1/p30" }, shared: {}, ran: [], hc: [], layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] } };
+  const view = new tree.default();
+  view.init({}, CX);
+  const root = view.render(CX);
+  const list = findId(root, "convo-list");
+  const kids = list.kids;
+  // キーボードのあるペインの行の位置へ (space の行より先)
+  assert.equal(view.scroll.to.length, 1);
+  assert.equal(nodeOf(kids[view.scroll.to[0]]).props.id, "pane-wsl1/p30");
+  // 選びが同じなら動かさない (手でスクロールしても引き戻さない)
+  view.render(CX);
+  assert.equal(view.scroll.to.length, 1);
+  // ペインの無い space に移ったら、その space の行へ
+  globalThis.__herdr.focused = null;
+  globalThis.__herdr.spaces = w.spaces.map((s) => ({ ...s, active: s.id === "wsl1/sb" }));
+  const again = view.render(CX);
+  assert.equal(view.scroll.to.length, 2);
+  assert.equal(nodeOf(findId(again, "convo-list").kids[view.scroll.to[1]]).props.id, "space-wsl1/sb");
 });
 
 test("根 (会話の space) の行だけ背景を accent で薄く塗る。子の space とその他の節の space は塗らない", () => {

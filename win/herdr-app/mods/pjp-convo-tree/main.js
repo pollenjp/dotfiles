@@ -38,6 +38,11 @@
 // - sidebar が 160px 未満 (rail。同梱の spaces・agents と同じ見分け方) では、木の線と字を出さず、space を色の印、agent のペインを状態の印で
 //   縦に並べる (名前と会話の印はホバー)。群の見出しは出さず、その他の節も畳まずに並べる (rail では開け閉めできないため。行の畳みは効く)
 //
+// - 空の端末 (前面が shell だけで、agent も最後の agent の控えも木に出す子も無い端末。emptyTerm) の行は出さない。hc run --bg の常駐の端末
+//   (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末・program の分からない端末は出す
+// - 選び (今の space・キーボードのあるペイン) が替わったら、その行 (ペインの行、無ければ space の行) が見える所まで木をスクロールする
+//   (ScrollHandle.scroll_to_item。見えていれば動かさず、外れていれば最小だけ)。選びが替わらない間は動かさない (手のスクロールを引き戻さない)
+//
 // 最後の agent: 端末で agent が動いている (terminals() の program.agent が true) 間に、その端末の hc の label `pjp.agent.last` へ、agent の
 // program (key・name・icon・tint の 1 行の JSON) を控える (hc label。ほかのマシンの端末にも <machine>/<ID> で付ける)。agent を抜けて shell などに
 // 戻った端末 (hc ls の agent が shell に戻り、何の agent だったかが hc に残らない) のペインの行には、控えた agent のアイコンと名前を半透明で出し、
@@ -54,7 +59,7 @@
 // 経緯は dotfiles-private の ADR 144 (docs/adr/144_win_herdr_app_convo_tree_*)。win/README.md の「会話の木 (pjp-convo-tree)」。
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking } from "herdr";
 import { byAddress, isLive, labelsOf, machineOf, spaceMarks, wordOf } from "./marks.js";
 
@@ -73,7 +78,7 @@ export const OTHER = "group:other";
 // - top: 木の一番上の段 (根の会話の space の行と、その他の節の直下の space の行) の字・アイコン・状態の印・行の中の横の間
 // - below: 一段下より下の行 (ペイン・子の space・孫・ペインの無い端末) の字・アイコン・状態の印・行の中の横の間
 // - lead: 行間 (行の高さのうち字の外の上下の空き、会話の印のある space の行の上下の空き、根の行の上の間)
-export const SCALE = { top: 0.8, below: 0.5, lead: 0.3 };
+export const SCALE = { top: 0.8, below: 0.6, lead: 0.3 };
 // 倍率を掛ける前の px (同梱の Agents・pjp-spaces より一回り詰めた値)
 const BASE = {
   // 字: space の名前・2 行目からの印と動画・ペインの行・ペインの無い端末の行・「今は …」
@@ -249,7 +254,8 @@ export function convoTree(ts, sp, ps) {
       }
       if (paneOf.has(k.address)) continue;
       seen.add(k.address);
-      out.push({ kind: "sub", key: `term:${k.address}`, term: k, children: below(k, here) });
+      const n = { kind: "sub", key: `term:${k.address}`, term: k, children: below(k, here) };
+      if (!emptyTerm(n)) out.push(n);
     }
     return out;
   };
@@ -291,7 +297,7 @@ export function convoTree(ts, sp, ps) {
         const n = paneNode(p, id, before);
         if (p.terminal) before = false;
         // panel (まとめ) のペインは木に出さない (問いのペインは答え待ちの印として出す)
-        if (n.role !== "panel") children.push(n);
+        if (n.role !== "panel" && !emptyTerm(n)) children.push(n);
       }
     }
     // ペインに映っていない端末のうち、この space にいて親が同じ space にいないもの
@@ -300,7 +306,8 @@ export function convoTree(ts, sp, ps) {
       const parent = x.parent ? terminal.get(x.parent) : null;
       if (parent && isLive(parent) && spaceOf(parent) === id) continue;
       seen.add(x.address);
-      children.push({ kind: "sub", key: `term:${x.address}`, term: x, children: below(x, id) });
+      const n = { kind: "sub", key: `term:${x.address}`, term: x, children: below(x, id) };
+      if (!emptyTerm(n)) children.push(n);
     }
     return { kind: "space", key: `space:${id}`, space: s, children };
   };
@@ -331,6 +338,18 @@ export function convoTree(ts, sp, ps) {
  * @param {(node: any) => boolean} isOpen
  * @returns {{ node: any, guides: string[], open: boolean }[]}
  */
+// 空の端末の行 (出さない): 前面のプログラムが shell (terminals()・panes() の program.shell) だけで、agent が動いておらず、最後の agent の
+// 控え (label pjp.agent.last) も、木に出す子 (子の space・子の端末) も無い端末。shell の中で shell でないコマンドが前面にいる端末・hc run --bg
+// の常駐の端末 (program が shell でない)・program の分からない端末は出す
+export function emptyTerm(n) {
+  if (n.kind === "pane") return n.role === "terminal" && n.program?.shell === true && n.children.length === 0;
+  if (n.kind === "sub") {
+    const prog = n.term?.program;
+    return prog?.shell === true && !prog.agent && !parseLast(labelsOf(n.term)[LAST]) && n.children.length === 0;
+  }
+  return false;
+}
+
 export function flatten(nodes, isOpen, lead = [], depth = 0, out = []) {
   nodes.forEach((n, i) => {
     const last = i === nodes.length - 1;
@@ -383,6 +402,9 @@ export default class ConvoTree extends View {
     if (!this.opened || typeof this.opened !== "object" || Array.isArray(this.opened)) this.opened = {};
     this.keys = new Set(); // 最後に描いた木のすべての行の key (opened の控えから、消えた行を捨てる)
     this.pending = new Map(); // address -> { value, at }: 打った label (返るまで打ち直さない)
+    // 木のスクロール。選び (今の space・キーボードのあるペイン) が替わったときだけ、その行が見える所まで最小だけ動かす
+    this.scroll = ScrollHandle.new();
+    this.lastPick = null;
     if (checking()) return;
     cx.timer.every(LAST_EVERY, (cx) => this.recordLast(cx));
   }
@@ -437,18 +459,42 @@ export default class ConvoTree extends View {
     const isOpen = (n) => this.isOpen(n.key);
     this.keys = allKeys(tree);
     const items = [];
+    // 選んでいる行の items の中の位置 (キーボードのあるペインの行、無ければ今の space の行)
+    let pickPane = null;
+    let pickSpace = null;
+    const note = (r) => {
+      const n = r.node;
+      if (n.kind === "pane" && n.pane.pane === this.focusedPane) pickPane = items.length;
+      if (n.kind === "space" && n.space.active && pickSpace === null) pickSpace = items.length;
+    };
     for (const g of [...tree.groups, tree.other]) {
       if (g.children.length === 0) continue;
       // rail は群の見出しを描かない (開け閉めできない) ので、群の畳みを見ずに並べる
       const open = collapsed || this.isOpen(g.key);
       const rows = open ? flatten(g.children, isOpen) : [];
       if (collapsed) {
-        items.push(...rows.map((r) => this.railRow(r, t, marks)).filter(Boolean));
+        for (const r of rows) {
+          const el = this.railRow(r, t, marks);
+          if (!el) continue;
+          note(r);
+          items.push(el);
+        }
         continue;
       }
       items.push(this.groupRow(g, open, t));
       // 根 (会話の space) の行: 会話の群の一番上の段。その他の節の space は根にしない
-      items.push(...rows.map((r) => this.row(r, t, marks, g.key !== OTHER && r.guides.length === 0)));
+      for (const r of rows) {
+        note(r);
+        items.push(this.row(r, t, marks, g.key !== OTHER && r.guides.length === 0));
+      }
+    }
+    // 選びが替わったら (キーで space・ペインを移った・押した・ほかの手で移った)、その行が見える所まで動かす。手でスクロールしている間は
+    // 選びが替わらないので引き戻さない。scroll_to_item は見えている行なら動かさず、外れていれば最小だけ動かす
+    const pick = `${sp.find((s) => s.active)?.id ?? ""}|${this.focusedPane ?? ""}`;
+    const target = pickPane ?? pickSpace;
+    if (pick !== this.lastPick) {
+      this.lastPick = pick;
+      if (target !== null) this.scroll.scroll_to_item(target);
     }
     return v_flex()
       .id("pjp-convo-tree")
@@ -471,6 +517,7 @@ export default class ConvoTree extends View {
           .pb(12)
           .overflow_y_scrollbar()
           .mode("always")
+          .track_scroll(this.scroll)
           .children(items),
       );
   }

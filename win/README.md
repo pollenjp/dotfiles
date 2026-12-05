@@ -2203,6 +2203,11 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 - 字と行は、木の一番上の段 (根の行) と一段下より下の行とで大きさを分け、倍率を `main.js` の頭の定数 `SCALE` (`top`・`below`・`lead` (行間))
   の 1 か所で決める (アイコン・状態の印・2 行目からの印も字と同じ倍率)。根 (会話の space) の行は、背景を theme の accent を薄くした色にし、名前を太くして
   子の行と見分ける。選んでいる行 (今出している space の行と、キーボードのあるペインの行) は、theme の `blocked` (赤) の枠で囲む
+- 空の端末の行は出さない。空の端末は、前面のプログラムが shell だけ (`terminals()`・`panes()` の `program.shell`) で、agent が動いておらず、
+  最後の agent の控え (label `pjp.agent.last`) も、木に出す子 (子の space・子の端末) も無い端末 (子の space の最初の `fish`・ハブの tab の `pwsh` など)。
+  `hc run --bg` の常駐の端末 (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末 (nvim など)・program の分からない端末は出す
+- 選び (今の space・キーボードのあるペイン) が替わったら (`Ctrl+Alt+↑↓` などのキー・押した・ほかの手で移った)、その行 (ペインの行、無ければ space の
+  行) が見える所まで木をスクロールする。見えていれば動かさず、外れていれば最小だけ動かす。選びが替わらない間は動かさない (手のスクロールを引き戻さない)
 - space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は pjp-spaces と同じ計算
   (`marks.js`。herdr-app は mod のフォルダの外を import させないので、`pjp-spaces/marks.js` の写しを置く。直すときは pjp-spaces の方を直して
   写す。同じ中身かは試験と runner の試験が見る)。2 行目の右は space の branch (main・master と名前と同じものは出さない。ahead/behind は出さない)
