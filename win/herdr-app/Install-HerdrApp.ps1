@@ -946,13 +946,31 @@ function Assert-HerdrAppSha256 {
     if ($got -ne $Expected) { throw "落としたファイルの sha256 が $got で、dotfiles の値 $Expected と違う。入れない (取得元で差し替えられたかもしれない)" }
 }
 
-# 落とした exe が、herdr の署名と固定した版を持つか。違えば例外
+# 落とした exe の版を読むときに待つ時間 (ミリ秒) の並び。入れたばかりの exe は、初めて起こすときに Windows の走査 (Defender など) で
+# 遅れる・起こせないことがあるので、読めなければ待つ時間を延ばして読み直す
+function Get-HerdrAppVersionTimeouts { @(10000, 30000, 60000) }
+
+# 読み直す前に待つ (試験は差し替える)
+function Wait-HerdrAppRetry { Start-Sleep -Seconds 3 }
+
+# 落とした exe が、herdr の署名と固定した版を持つか。違えば例外。版を読めなければ、待つ時間を延ばして読み直す
 function Assert-HerdrAppExe {
     param([string]$Exe, [string]$Name, [string]$Version)
+    $leaf = Split-Path $Exe -Leaf
     $reason = Test-HerdrAppSignature -Signature (Get-HerdrAppSignature -Path $Exe)
-    if ($reason) { throw "落とした $(Split-Path $Exe -Leaf) の $reason。入れない" }
-    $got = Get-HerdrAppExeVersion -Exe $Exe -Name $Name
-    if ($got -cne $Version) { throw "落とした $(Split-Path $Exe -Leaf) の版が $got で、固定した版 $Version と違う。入れない" }
+    if ($reason) { throw "落とした $leaf の $reason。入れない" }
+    $timeouts = @(Get-HerdrAppVersionTimeouts)
+    $got = $null
+    for ($i = 0; $i -lt $timeouts.Count; $i++) {
+        $got = Get-HerdrAppExeVersion -Exe $Exe -Name $Name -TimeoutMs $timeouts[$i]
+        if ($got) { break }
+        if ($i -lt ($timeouts.Count - 1)) {
+            Write-Host "    落とした $leaf の版をまだ読めない (入れたばかりの exe は、初めて起こすときに遅れることがある)。読み直す"
+            Wait-HerdrAppRetry
+        }
+    }
+    if (-not $got) { throw "落とした $leaf の版を読めない ($leaf --version が $([int]($timeouts[-1] / 1000)) 秒までに答えない・起こせない)。入れない" }
+    if ($got -cne $Version) { throw "落とした $leaf の版が $got で、固定した版 $Version と違う。入れない" }
 }
 
 # app を固定した版で入れる (上げる・入れ直すも同じ): 版つき URL の tar.gz を落とす → dotfiles の sha256 → System32\tar.exe で

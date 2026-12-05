@@ -564,6 +564,7 @@ function Invoke-Winget {
     [pscustomobject]@{ ExitCode = $code; Lines = $lines }
 }
 function Get-PortableState { param($Tool, $Target) $script:States.Dequeue() }
+function Wait-PortableRetry { $script:Calls.Add('wait') }
 function Get-PortableBusyProcess { param($Tool) @($script:Busy) }
 function Get-CimInstance { [pscustomobject]@{ CommandLine = 'tool.exe run' } }
 # custom の口 (どの段で呼ばれたかを記録する)
@@ -599,6 +600,16 @@ Test-Case '-Check は winget を打たない' '1 []' { $r = Invoke-Flow -States 
 Test-Case '-Check で揃っていれば 0 と「揃っている」' '0 True' { $r = Invoke-Flow -States @($synced) -Check -ExeExists; "$($r.Code) $($r.Text -like '*揃っている*')" }
 Test-Case '-IfMissing は入っていれば何も打たない (版がずれていても入れ替えない)' '1 []' { $r = Invoke-Flow -States @($changeState) -IfMissing -ExeExists; "$($r.Code) [$($r.Calls)]" }
 Test-Case '-IfMissing は入っていなければ install して pin を足す' '0 [install pin list pin add]' { $r = Invoke-Flow -States @((New-State $missing), $synced) -IfMissing; "$($r.Code) [$($r.Calls)]" }
+# 入れたばかりの exe は、初めて起こすときに Windows の走査で起こせない・遅れることがある (版を読めない)
+$unreadAfter = New-State @{ Installed = $null; Plan = 'change'; Direction = 'unknown' }
+Test-Case '入れた後に版を読めなければ、待って読み直し、読めれば 0' '0 [install pin list pin add wait] True' {
+    $r = Invoke-Flow -States @((New-State $missing), $unreadAfter, $synced) -IfMissing
+    "$($r.Code) [$($r.Calls)] $($r.Text.Contains('版をまだ読めない'))"
+}
+Test-Case '読み直すのは 2 回までで、読めなければ 1' '1 [install pin list pin add wait wait]' {
+    $r = Invoke-Flow -States @((New-State $missing), $unreadAfter, $unreadAfter, $unreadAfter) -IfMissing
+    "$($r.Code) [$($r.Calls)]"
+}
 Test-Case '揃っていれば何も打たない' '0 []' { $r = Invoke-Flow -States @($synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
 Test-Case 'pin だけ無ければ pin を足すだけ' '0 [pin list pin add]' { $r = Invoke-Flow -States @((New-State @{ Pinned = $false }), $synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
 Test-Case '下げる入れ替えも、取得を確かめてから uninstall → install して pin を足す' '0 [download uninstall install pin list pin add]' { $r = Invoke-Flow -States @($changeState, $synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
