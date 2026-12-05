@@ -73,10 +73,18 @@ Test-Case '分で割り切れない秒はそのまま' '90 秒' { Format-PowerSe
 
 # Get-PowerDiffs
 $items = Get-PowerItems
-$want = @{ MonitorOff = 300; Sleep = 300; Hibernate = 0 }
+$want = @{ MonitorOff = 120; Sleep = 300; Hibernate = 0 }
 Test-Case '/change の名前' 'monitor-timeout-ac standby-timeout-ac hibernate-timeout-ac' { @($items | ForEach-Object { $_.Change }) }
 Test-Case '値ごとに、揃っている・違う・読めない' 'Ok Diff Unknown' {
-    @(Get-PowerDiffs -Items $items -Want $want -Have @{ MonitorOff = 18000; Sleep = 600; Hibernate = $null } | ForEach-Object { $_.Status })
+    @(Get-PowerDiffs -Items $items -Want $want -Have @{ MonitorOff = 7200; Sleep = 600; Hibernate = $null } | ForEach-Object { $_.Status })
+}
+
+# 引数の既定 (runner の [power] の既定 (win/runner/src/host.rs の PowerValues::default) と同じにする)
+Test-Case '引数の既定は、画面を消すまで 120 分・スリープ 300 分・休止状態にしない・スクリーンセーバーなし' '120 300 0 off' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Set-Power.ps1'), [ref]$null, [ref]$null)
+    foreach ($name in @('MonitorOffMinutes', 'SleepMinutes', 'HibernateMinutes', 'ScreenSaver')) {
+        @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $name })[0].DefaultValue.Value
+    }
 }
 
 # Get-ScreenSaverStatus
@@ -89,7 +97,7 @@ Test-Case 'keep なら触らない' 'Keep' { Get-ScreenSaverStatus -Mode 'keep' 
 
 # Get-PowerExitCode・Test-PowerFixable
 function New-Diffs { param([hashtable]$Have) @(Get-PowerDiffs -Items $items -Want $want -Have $Have) }
-$okHave = @{ MonitorOff = 18000; Sleep = 18000; Hibernate = 0 }
+$okHave = @{ MonitorOff = 7200; Sleep = 18000; Hibernate = 0 }
 Test-Case '全部揃っていれば 0' 0 { Get-PowerExitCode -Diffs (New-Diffs $okHave) -ScreenSaverStatus 'Ok' }
 Test-Case '電源の値が違えば 1' 1 { Get-PowerExitCode -Diffs (New-Diffs @{ MonitorOff = 600; Sleep = 18000; Hibernate = 0 }) -ScreenSaverStatus 'Ok' }
 Test-Case 'スクリーンセーバーが違えば 1' 1 { Get-PowerExitCode -Diffs (New-Diffs $okHave) -ScreenSaverStatus 'Diff' }
@@ -97,7 +105,7 @@ Test-Case '方針で決まったスクリーンセーバーも 1' 1 { Get-PowerE
 Test-Case 'keep なら、ほかが揃っていれば 0' 0 { Get-PowerExitCode -Diffs (New-Diffs $okHave) -ScreenSaverStatus 'Keep' }
 Test-Case '電源の値がどれも読めなければ 2' 2 { Get-PowerExitCode -Diffs (New-Diffs @{ MonitorOff = $null; Sleep = $null; Hibernate = $null }) -ScreenSaverStatus 'Ok' }
 Test-Case '方針のスクリーンセーバーだけなら揃えられない' 'False' { Test-PowerFixable -Diffs (New-Diffs $okHave) -ScreenSaverStatus 'Policy' }
-$unknownHave = @{ MonitorOff = 18000; Sleep = 18000; Hibernate = $null }
+$unknownHave = @{ MonitorOff = 7200; Sleep = 18000; Hibernate = $null }
 Test-Case '読めない値は 1 (揃っていない)' 1 { Get-PowerExitCode -Diffs (New-Diffs $unknownHave) -ScreenSaverStatus 'Ok' }
 Test-Case '読めない値だけなら揃えにいかない (書いても読み直せない)' 'False' { Test-PowerFixable -Diffs (New-Diffs $unknownHave) -ScreenSaverStatus 'Ok' }
 Test-Case '読めない値があっても、読めた値の差は揃えにいく' 'True' { Test-PowerFixable -Diffs (New-Diffs @{ MonitorOff = 600; Sleep = 18000; Hibernate = $null }) -ScreenSaverStatus 'Ok' }
@@ -112,7 +120,7 @@ Test-Case '揃えた後、keep は揃っている' 'True' { Test-PowerSettled -D
 function Get-Rows { param($Diffs, [string]$Saver = 'Ok', [string]$Exe = '') @(Format-PowerState -Diffs $Diffs -ScreenSaverStatus $Saver -Exe $Exe) }
 Test-Case '見出し (runner が見出しとして探す字)' '電源とスクリーンセーバー (電源につないだとき。ホストの値の [power])' { (Get-Rows (New-Diffs $okHave))[0].Text }
 Test-Case '揃っていれば 5 行で、⚠ は無い' '5 0' { $r = Get-Rows (New-Diffs $okHave); "$($r.Count) $(@($r | Where-Object { $_.Warn }).Count)" }
-Test-Case '違う値は今の値と揃える値' '⚠ 画面を消すまで  : 10 分 → 5 時間 (300 分) にする' { (Get-Rows (New-Diffs @{ MonitorOff = 600; Sleep = 18000; Hibernate = 0 }))[1].Text }
+Test-Case '違う値は今の値と揃える値' '⚠ 画面を消すまで  : 10 分 → 2 時間 (120 分) にする' { (Get-Rows (New-Diffs @{ MonitorOff = 600; Sleep = 18000; Hibernate = 0 }))[1].Text }
 Test-Case 'しないのは「しない」' '  休止状態まで   : しない (0)' { (Get-Rows (New-Diffs $okHave))[3].Text }
 Test-Case 'スクリーンセーバーをなしにする行' '⚠ スクリーンセーバー : C:\x.scr → なしにする' { (Get-Rows (New-Diffs $okHave) -Saver 'Diff' -Exe 'C:\x.scr')[4].Text }
 Test-Case '方針で決まったスクリーンセーバーの行' '⚠ スクリーンセーバー : グループ ポリシーで決まっている (runner は書かない)' { (Get-Rows (New-Diffs $okHave) -Saver 'Policy')[4].Text }
@@ -165,7 +173,7 @@ Test-Case '-Check は差があれば 1 で、何も打たず、Set-Power で揃�
     $r = Invoke-Flow -States @($drift) -Check
     "$($r.Code) [$($r.Calls)] $($r.Text.Contains('⚠️ 電源の設定がホストの値と違う → Set-Power で揃える ⚠️'))"
 }
-Test-Case '揃えるときは違う値だけを powercfg /change で書き、スクリーンセーバーをなしにする' '0 [/change monitor-timeout-ac 300, /change standby-timeout-ac 300, screensaver none] 揃えた' {
+Test-Case '揃えるときは違う値だけを powercfg /change で書き、スクリーンセーバーをなしにする' '0 [/change monitor-timeout-ac 120, /change standby-timeout-ac 300, screensaver none] 揃えた' {
     $r = Invoke-Flow -States @($drift, (New-State)); "$($r.Code) [$($r.Calls)] $(Get-LastLine $r.Text)"
 }
 Test-Case 'keep ならスクリーンセーバーに触らない' '0 []' { $r = Invoke-Flow -States @((New-State -Exe 'C:\x.scr')) -Mode 'keep'; "$($r.Code) [$($r.Calls)]" }
@@ -182,7 +190,7 @@ Test-Case '読めない値だけなら、-Check は ※ の手順で直すと出
     "$($r.Code) $($r.Text.Contains('→ Set-Power で揃える')) $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ 休止状態までの値を読めない。PowerShell で powercfg /qh SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE'))"
 }
 Test-Case '読めない値だけなら、揃えるときも何も打たない (毎回落ちない)' '1 []' { $r = Invoke-Flow -States @($unknownOnly); "$($r.Code) [$($r.Calls)]" }
-Test-Case '読めない値と読めた値の差があれば、読めた値だけを書き、読めない値は数えずに揃えたとする' '0 [/change monitor-timeout-ac 300] 揃えた' {
+Test-Case '読めない値と読めた値の差があれば、読めた値だけを書き、読めない値は数えずに揃えたとする' '0 [/change monitor-timeout-ac 120] 揃えた' {
     $mixed = New-State -Have @{ MonitorOff = 600; Sleep = 18000; Hibernate = $null }
     $r = Invoke-Flow -States @($mixed, $unknownOnly); "$($r.Code) [$($r.Calls)] $(Get-LastLine $r.Text)"
 }

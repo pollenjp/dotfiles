@@ -206,7 +206,7 @@ pub const SPECS: &[EnsureSpec] = &[
     // Windows の設定 (新しい PC の手順の手作業を移したもの。道具の switch はどれも all で on、minimum では off)。差があれば 1 を返し、締めの行が
     // 「→ <command> で揃える」なら apply が引数なし (と手順ごとの引数) で揃える
     //
-    // 電源とスクリーンセーバー。値はホストの値の [power] (書かなければ新しい PC の手順の値)。今の電源プランの AC の値を powercfg /change で、
+    // 電源とスクリーンセーバー。値はホストの値の [power] (書かなければ画面を消すまで 120 分・スリープ 300 分・休止状態にしない・スクリーンセーバーなし)。今の電源プランの AC の値を powercfg /change で、
     // スクリーンセーバーを HKCU で書く (管理者の権限は要らない)
     EnsureSpec {
         id: "power",
@@ -1176,7 +1176,7 @@ mod tests {
         }
     }
 
-    /// power: ホストの値の [power] (書かなければ新しい PC の手順の値) を -Check にも揃える流れにも渡す。screenSaver = true は keep
+    /// power: ホストの値の [power] (書かなければ既定の値) を -Check にも揃える流れにも渡す。screenSaver = true は keep
     #[test]
     fn power_passes_the_host_power_values() {
         let groups = Groups::embedded().unwrap();
@@ -1184,7 +1184,7 @@ mod tests {
         assert_eq!(
             power_params(&default),
             vec![
-                ("MonitorOffMinutes", "300".to_string()),
+                ("MonitorOffMinutes", "120".to_string()),
                 ("SleepMinutes", "300".to_string()),
                 ("HibernateMinutes", "0".to_string()),
                 ("ScreenSaver", "off".to_string()),
@@ -1223,7 +1223,7 @@ mod tests {
         assert_eq!(calls.len(), 2);
         for c in &calls {
             assert!(
-                c.contains("Set-Power.ps1' -MonitorOffMinutes '300' -SleepMinutes '300' -HibernateMinutes '0' -ScreenSaver 'off'"),
+                c.contains("Set-Power.ps1' -MonitorOffMinutes '120' -SleepMinutes '300' -HibernateMinutes '0' -ScreenSaver 'off'"),
                 "{c}"
             );
         }

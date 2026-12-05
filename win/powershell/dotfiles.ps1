@@ -434,7 +434,8 @@ function Install-WingetApp { & "$HOME\.config\powershell\Install-WingetApp.ps1" 
 function Install-NerdFont { & "$HOME\.config\powershell\Install-NerdFont.ps1" @args }
 
 # 電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを揃える。中身は同じ場所へ配る Set-Power.ps1
-# (win/README.md の「電源とスクリーンセーバー」)。-Check なら確かめるだけ。値の既定は新しい PC の手順の値 (runner はホストの値の [power] を渡す)。
+# (win/README.md の「電源とスクリーンセーバー」)。-Check なら確かめるだけ。値の既定は画面を消すまで 120 分・スリープ 300 分・
+# 休止状態にしない・スクリーンセーバーなし (runner はホストの値の [power] を渡す)。
 function Set-Power { & "$HOME\.config\powershell\Set-Power.ps1" @args }
 
 # 日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す)。中身は同じ場所へ配る Set-GoogleImeOnly.ps1 (win/README.md の
