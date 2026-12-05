@@ -430,6 +430,8 @@ mod tests {
                 (99, "pjp-ghq-pull"),
                 (99, "port-forward"),
                 (99, "power"),
+                (99, "privacy-machine"),
+                (99, "privacy-user"),
                 (99, "terminal"),
                 (99, "utf8-locale"),
                 (99, "wsl"),
@@ -477,7 +479,7 @@ mod tests {
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
-    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive)・
+    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー)・
     /// WSL (ensure の手順) と github.com の known_hosts (ssh-known-hosts) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
     #[test]
@@ -556,6 +558,8 @@ mod tests {
                 "onedrive-removal",
                 "pjp-ghq-pull",
                 "power",
+                "privacy-machine",
+                "privacy-user",
                 "utf8-locale",
                 "wsl",
             ]
