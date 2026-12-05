@@ -2203,6 +2203,8 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 - 字と行は、木の一番上の段 (根の行) と一段下より下の行とで大きさを分け、倍率を `main.js` の頭の定数 `SCALE` (`top`・`below`・`lead` (行間))
   の 1 か所で決める (アイコン・状態の印・2 行目からの印も字と同じ倍率)。根 (会話の space) の行は、背景を theme の accent を薄くした色にし、名前を太くして
   子の行と見分ける。選んでいる行 (今出している space の行と、キーボードのあるペインの行) は、theme の `blocked` (赤) の枠で囲む
+- 見出し「会話の木」の右端の `− 100% +` で、見る人ごとに木の字・アイコン・状態の印・行の高さを 10% ずつ (50%〜200%) 上げ下げする (`%` を押すと
+  100% に戻る)。`SCALE` の `top`・`below`・`lead` にまとめて掛け、mod の localStorage に残す (壊れた値・範囲の外は 100%)。rail では出さない
 - 空の端末の行は出さない。空の端末は、前面のプログラムが shell だけ (`terminals()`・`panes()` の `program.shell`) で、agent が動いておらず、
   最後の agent の控え (label `pjp.agent.last`) も、木に出す子 (子の space・子の端末) も無い端末 (子の space の最初の `fish`・ハブの tab の `pwsh` など)。
   `hc run --bg` の常駐の端末 (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末 (nvim など)・program の分からない端末は出す

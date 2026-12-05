@@ -38,6 +38,8 @@
 // - sidebar が 160px 未満 (rail。同梱の spaces・agents と同じ見分け方) では、木の線と字を出さず、space を色の印、agent のペインを状態の印で
 //   縦に並べる (名前と会話の印はホバー)。群の見出しは出さず、その他の節も畳まずに並べる (rail では開け閉めできないため。行の畳みは効く)
 //
+// - 見出し「会話の木」の右端の「− <今の %> +」で、見る人ごとに木の字・アイコン・状態の印・行の高さを 10% ずつ (50%〜200%) 上げ下げし、% で
+//   100% に戻す (SCALE の top・below・lead にまとめて掛ける。localStorage の zoom に残す。壊れた値・範囲の外は 100%)。rail では出さない
 // - 空の端末 (前面が shell だけで、agent も最後の agent の控えも木に出す子も無い端末。emptyTerm) の行は出さない。hc run --bg の常駐の端末
 //   (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末・program の分からない端末は出す
 // - 選び (今の space・キーボードのあるペイン) が替わったら、その行 (ペインの行、無ければ space の行) が見える所まで木をスクロールする
@@ -100,10 +102,20 @@ const GROUP_TEXT = 10.5;
 const GUIDE = 12;
 const GUIDE_X = 5;
 
-// 行の大きさ (px)。top: 木の一番上の段の行か。行の高さは「倍率を掛けた字 + 前の字の外の空き × lead」
-export function sizes(top) {
-  const f = top ? SCALE.top : SCALE.below;
-  const l = SCALE.lead;
+// 見る人ごとの字の大きさ (%)。見出しの「− % +」で 10% ずつ、50%〜200%。SCALE の top・below・lead にまとめて掛ける (localStorage の zoom)
+export const ZOOM = { min: 50, max: 200, step: 10, def: 100 };
+// localStorage の値を % に読む (数でない・範囲の外は既定の 100%)
+export function readZoom(raw) {
+  const n = Number(raw);
+  return raw !== null && raw !== "" && Number.isFinite(n) && n >= ZOOM.min && n <= ZOOM.max ? Math.round(n) : ZOOM.def;
+}
+
+// 行の大きさ (px)。top: 木の一番上の段の行か。zoom: 見る人ごとの % (見出しの「− % +」)。
+// 行の高さは「倍率を掛けた字 + 前の字の外の空き × lead」(倍率と lead に zoom / 100 を掛ける)
+export function sizes(top, zoom = ZOOM.def) {
+  const k = zoom / 100;
+  const f = (top ? SCALE.top : SCALE.below) * k;
+  const l = SCALE.lead * k;
   const fit = (h, text) => text * f + (h - text) * l;
   const tx = BASE.text;
   return {
@@ -405,6 +417,12 @@ export default class ConvoTree extends View {
     // 木のスクロール。選び (今の space・キーボードのあるペイン) が替わったときだけ、その行が見える所まで最小だけ動かす
     this.scroll = ScrollHandle.new();
     this.lastPick = null;
+    // 見る人ごとの字の大きさ (%)。上げ直しても残す
+    try {
+      this.zoom = readZoom(localStorage.getItem("zoom"));
+    } catch {
+      this.zoom = ZOOM.def;
+    }
     if (checking()) return;
     cx.timer.every(LAST_EVERY, (cx) => this.recordLast(cx));
   }
@@ -503,7 +521,19 @@ export default class ConvoTree extends View {
       .bg(t.chrome)
       .text_size(BASE.text.pane)
       .when(!collapsed, (el) =>
-        el.child(h_flex().h(26).flex_none().pl(14).pr(10).items_center().text_size(11).text_color(t.dim).child("会話の木")),
+        el.child(
+          h_flex()
+            .h(26)
+            .flex_none()
+            .pl(14)
+            .pr(8)
+            .items_center()
+            .justify_between()
+            .text_size(11)
+            .text_color(t.dim)
+            .child("会話の木")
+            .child(this.zoomControls(t)),
+        ),
       )
       .when(!collapsed && tree.groups.length === 0, (el) =>
         el.child(div().px(14).pb(6).text_size(BASE.text.sub).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
@@ -520,6 +550,62 @@ export default class ConvoTree extends View {
           .track_scroll(this.scroll)
           .children(items),
       );
+  }
+
+  // 見る人ごとの字の大きさを替える
+  setZoom(v, cx) {
+    this.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, v));
+    try {
+      localStorage.setItem("zoom", String(this.zoom));
+    } catch {
+      // 残せなくても今の表示は替える
+    }
+    cx?.notify?.();
+  }
+
+  // 見出しの右端の「− <今の %> +」(pjp-hub-panel の上の行の組に寄せる)。押すと木の字・アイコン・状態の印・行の高さを 10% ずつ上げ下げし、% で
+  // 100% に戻す。組そのものの大きさは % に従わない (押してもボタンがポインタの下から動かない)
+  zoomControls(t) {
+    const z = this.zoom;
+    const seg = (id, label, tip, enabled, onClick, color, offColor = t.dim) =>
+      h_flex()
+        .id(id)
+        .flex_none()
+        .h(18)
+        .min_w(18)
+        .px(4)
+        .justify_center()
+        .items_center()
+        .rounded(4)
+        .text_size(11)
+        .text_color(enabled ? color : offColor)
+        .tooltip(tip)
+        .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.raised)).on_click(onClick))
+        .child(label);
+    const changed = z !== ZOOM.def;
+    const step = (dir) => (_e, cx) => this.setZoom(this.zoom + dir * ZOOM.step, cx);
+    return h_flex()
+      .id("convo-zoom")
+      .flex_none()
+      .gap(1)
+      .p(1)
+      .items_center()
+      .rounded(5)
+      .border_1()
+      .border_color(t.border)
+      .child(seg("convo-zoom-out", "−", `木の字を小さく (${ZOOM.min}% まで)`, z > ZOOM.min, step(-1), t.foreground))
+      .child(
+        seg(
+          "convo-zoom-reset",
+          `${z}%`,
+          changed ? `既定 (${ZOOM.def}%) に戻す` : `木の字の大きさ (既定 ${ZOOM.def}%)`,
+          changed,
+          (_e, cx) => this.setZoom(ZOOM.def, cx),
+          t.accent,
+          t.muted,
+        ).min_w(38),
+      )
+      .child(seg("convo-zoom-in", "+", `木の字を大きく (${ZOOM.max}% まで)`, z < ZOOM.max, step(1), t.foreground));
   }
 
   // 群の見出し (押すと畳む)。その他の節は space の数も出す
@@ -620,7 +706,7 @@ export default class ConvoTree extends View {
     const s = r.node.space;
     const m = marks.get(s.id) ?? null;
     const videos = m?.videos ?? [];
-    const z = sizes(r.guides.length === 0);
+    const z = sizes(r.guides.length === 0, this.zoom);
     const L = z.line;
     const h = m ? L.pad * 2 + L.name + L.mark * (1 + videos.length) : z.row.space;
     const mid = m ? L.pad + L.name / 2 : h / 2;
@@ -691,7 +777,7 @@ export default class ConvoTree extends View {
   paneRow(r, t) {
     const n = r.node;
     const p = n.pane;
-    const z = sizes(r.guides.length === 0);
+    const z = sizes(r.guides.length === 0, this.zoom);
     const look = this.paneLook(n, t, z);
     const h = z.row.pane;
     const tip = [look.name, n.term?.address, n.program?.name, n.role === "last" ? `前に開いていた agent: ${n.last.name}` : null, p.cwd]
@@ -730,7 +816,7 @@ export default class ConvoTree extends View {
   // ペインの無い端末の行 (hc run --bg・ペインの無い sub-agent)。押すと terminal.peek
   subRow(r, t) {
     const k = r.node.term;
-    const z = sizes(r.guides.length === 0);
+    const z = sizes(r.guides.length === 0, this.zoom);
     const h = z.row.sub;
     const st = kidStatus(k);
     const content = h_flex()

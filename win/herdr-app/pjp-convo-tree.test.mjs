@@ -497,6 +497,40 @@ test("選び (今の space・キーボードのあるペイン) が替わった�
   assert.equal(nodeOf(findId(again, "convo-list").kids[view.scroll.to[1]]).props.id, "space-wsl1/sb");
 });
 
+test("見出しの − % + で木の字と行を 10% ずつ (50%〜200%) 替え、% で戻し、localStorage に残す。rail では出さない", () => {
+  localStorage.removeItem("zoom");
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+  // 読み: 壊れた値・範囲の外は 100
+  assert.equal(tree.readZoom(null), 100);
+  assert.equal(tree.readZoom("abc"), 100);
+  assert.equal(tree.readZoom("40"), 100);
+  assert.equal(tree.readZoom("210"), 100);
+  assert.equal(tree.readZoom("120"), 120);
+  // 倍率は top・below・lead にまとめて掛かる
+  near(tree.sizes(false, 120).text.pane, 11.5 * 0.6 * 1.2);
+  near(tree.sizes(false, 120).row.pane, 11.5 * 0.6 * 1.2 + 8.5 * 0.3 * 1.2);
+  const { view, root } = draw(world());
+  assert.deepEqual(texts(findId(root, "convo-zoom")), ["−", "100%", "+"]);
+  const h0 = findId(root, "pane-p2").props.h;
+  findId(root, "convo-zoom-in").props.on_click({}, CX);
+  let again = view.render(CX);
+  assert.equal(view.zoom, 110);
+  near(findId(again, "pane-p2").props.h, h0 * 1.1);
+  assert.equal(localStorage.getItem("zoom"), "110");
+  // 次に開いた view も覚えている
+  assert.equal(draw(world()).view.zoom, 110);
+  // % で戻す・端で止まる
+  findId(again, "convo-zoom-reset").props.on_click({}, CX);
+  assert.equal(view.zoom, 100);
+  for (let i = 0; i < 20; i++) view.setZoom(view.zoom - 10, CX);
+  assert.equal(view.zoom, 50);
+  again = view.render(CX);
+  assert.equal(findId(again, "convo-zoom-out").props.on_click, undefined, "50% では − を押せない");
+  // rail では出さない
+  assert.equal(findId(draw(world(), { sidebar: 100 }).root, "convo-zoom"), undefined);
+  localStorage.removeItem("zoom");
+});
+
 test("根 (会話の space) の行だけ背景を accent で薄く塗る。子の space とその他の節の space は塗らない", () => {
   const w = world();
   w.spaces = w.spaces.map((s) => ({ ...s, active: false }));
