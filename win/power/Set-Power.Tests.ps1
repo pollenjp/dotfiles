@@ -179,7 +179,7 @@ Test-Case '揃えるときは違う値だけを powercfg /change で書き、ス
 Test-Case 'keep ならスクリーンセーバーに触らない' '0 []' { $r = Invoke-Flow -States @((New-State -Exe 'C:\x.scr')) -Mode 'keep'; "$($r.Code) [$($r.Calls)]" }
 Test-Case '方針で決まったスクリーンセーバーだけなら、-Check は ※ の手順で直すと出す (揃えない)' '1 True True' {
     $r = Invoke-Flow -States @((New-State -Exe 'C:\x.scr' -PolicyExe 'C:\x.scr')) -Check
-    "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ スクリーンセーバーは方針'))"
+    "$($r.Code) $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ [段 3: 人] スクリーンセーバーは方針'))"
 }
 Test-Case '方針で決まったスクリーンセーバーだけなら、揃えるときも何も打たない' '1 [] True' {
     $r = Invoke-Flow -States @((New-State -Exe 'C:\x.scr' -PolicyExe 'C:\x.scr')); "$($r.Code) [$($r.Calls)] $($r.Text.Contains('→ ※ の手順で直す'))"
@@ -187,7 +187,7 @@ Test-Case '方針で決まったスクリーンセーバーだけなら、揃え
 $unknownOnly = New-State -Have $unknownHave
 Test-Case '読めない値だけなら、-Check は ※ の手順で直すと出す (Set-Power で揃えるとは出さない)' '1 False True True' {
     $r = Invoke-Flow -States @($unknownOnly) -Check
-    "$($r.Code) $($r.Text.Contains('→ Set-Power で揃える')) $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ 休止状態までの値を読めない。PowerShell で powercfg /qh SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE'))"
+    "$($r.Code) $($r.Text.Contains('→ Set-Power で揃える')) $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ [段 1: コマンド] 休止状態までの値を読めない。PowerShell で powercfg /qh SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE'))"
 }
 Test-Case '読めない値だけなら、揃えるときも何も打たない (毎回落ちない)' '1 []' { $r = Invoke-Flow -States @($unknownOnly); "$($r.Code) [$($r.Calls)]" }
 Test-Case '読めない値と読めた値の差があれば、読めた値だけを書き、読めない値は数えずに揃えたとする' '0 [/change monitor-timeout-ac 120] 揃えた' {

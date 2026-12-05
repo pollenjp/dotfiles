@@ -146,7 +146,7 @@ Test-Case '-Check は WSL が無ければ 3 で、何も打たず、Install-Wsl 
 Test-Case '入れた後の再起動を待っていれば 0 で、何も打たず「再起動で効く」と出す' '0 [] True' { $r = Invoke-Flow -States @($pending); "$($r.Code) [$($r.Calls)] $($r.Text.Contains('再起動で効く'))" }
 Test-Case 'WSL が無く、ほかのわけで再起動を待っていれば、何も打たずに 1 で、再起動してから流し直すと出す' '1 [] True True' {
     $r = Invoke-Flow -States @((New-State -Version $null -Pending $true))
-    "$($r.Code) [$($r.Calls)] $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ Windows を再起動してから'))"
+    "$($r.Code) [$($r.Calls)] $($r.Text.Contains('→ ※ の手順で直す')) $($r.Text.Contains('※ [段 3: 人] Windows を再起動してから'))"
 }
 Test-Case 'WSL が無ければ、昇格した wsl.exe で WSL の機能だけを入れ、印を置き、再起動を待つなら「再起動で効く」と出して 0 (distro は入れない・再起動しない)' '0 [elevated --install --no-distribution, marker set] True' {
     $r = Invoke-Flow -States @($noWsl, $pending); "$($r.Code) [$($r.Calls)] $($r.Text.Contains('再起動で効く'))"
@@ -164,7 +164,7 @@ Test-Case '-Check は再起動の後でも印を外さない (何も変えない
 Test-Case 'distro が無ければ昇格せずに入れる' '0 [wsl --install --distribution Ubuntu-24.04 --name u24 --no-launch] 入った' { $r = Invoke-Flow -States @($noDistro, $ok); "$($r.Code) [$($r.Calls)] $(Get-LastLine $r.Text)" }
 Test-Case 'UAC で断ったら、入らずに 1' '1 True' { $r = Invoke-Flow -States @($noWsl, $noWsl) -Declined; "$($r.Code) $($r.Text -like '*UAC で断った*')" }
 Test-Case '古い WSL は何も打たずに 1 で、wsl --update を案内する' '1 [] True' {
-    $r = Invoke-Flow -States @((New-State -Version '2.0.14.0')); "$($r.Code) [$($r.Calls)] $($r.Text.Contains('※ PowerShell で wsl --update'))"
+    $r = Invoke-Flow -States @((New-State -Version '2.0.14.0')); "$($r.Code) [$($r.Calls)] $($r.Text.Contains('※ [段 1: コマンド] PowerShell で wsl --update'))"
 }
 Test-Case 'distro を入れても入っていなければ 1 で、打ち直し方を出す' '1 True' { $r = Invoke-Flow -States @($noDistro, $noDistro); "$($r.Code) $($r.Text -like '*Install-Wsl を打ち直す*')" }
 
