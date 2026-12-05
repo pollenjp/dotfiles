@@ -7,10 +7,13 @@
 #
 # ## 確かめること
 #
-#   - ~/.codex/config.toml が無いときに新規作成し project_doc_fallback_filenames = ["CLAUDE.md"] を書く
-#   - 既存の他キー・テーブル・コメントを保持して project_doc_fallback_filenames を追加・更新し、退避ファイルを作る
+#   - ~/.codex/config.toml が無いときに新規作成し project_doc_fallback_filenames と [tui.keymap.composer] を書く
 #   - 既に期待値と同じときは変更せず退避ファイルも作らない (冪等)
-#   - TOML が壊れているときは上書きせずエラー終了する
+#   - 既存の他キー・テーブル・コメントを保持して project_doc_fallback_filenames と [tui.keymap.composer] を追加・更新し、退避ファイルを作る
+#   - 複数行配列の project_doc_fallback_filenames を期待値へ更新し他キーを保持する
+#   - 既存の [tui.keymap.composer] セクションがある場合、他キーとコメントを保持しつつ queue / submit のみを追加・更新する
+#   - 既存の [tui] や [tui.keymap] がある場合でも [tui.keymap.composer] を衝突なく追記できる
+#   - 壊れた TOML やインラインテーブル等で定義済みの tui.keymap.composer は上書きせずエラー終了する
 
 set -u -o pipefail
 
@@ -42,7 +45,8 @@ h1="${work}/h1"
 mkdir -p "${h1}"
 HOME="${h1}" bash "${script}" >/dev/null 2>&1
 rc=$?
-if [[ ${rc} == 0 && $(cat "${h1}/.codex/config.toml") == 'project_doc_fallback_filenames = ["CLAUDE.md"]' ]]; then
+if [[ ${rc} == 0 ]] \
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d == {"project_doc_fallback_filenames": ["CLAUDE.md"], "tui": {"keymap": {"composer": {"queue": "enter", "submit": "ctrl-enter"}}}}' "${h1}/.codex/config.toml"; then
   ok "config.toml が無いときに新規作成する"
 else
   ng "新規作成" "rc=${rc} body=$(cat "${h1}/.codex/config.toml" 2>&1)"
@@ -75,7 +79,7 @@ if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && grep -qF '# ユーザー設定コメント' "${h2}/.codex/config.toml" \
   && grep -qF 'model = "gpt-5"' "${h2}/.codex/config.toml" \
   && grep -qF '[mcp_servers.demo]' "${h2}/.codex/config.toml" \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo"' "${h2}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo" and d["tui"]["keymap"]["composer"] == {"queue": "enter", "submit": "ctrl-enter"}' "${h2}/.codex/config.toml"; then
   ok "既存キー・コメント・テーブルを保持して追記し退避ファイルを作る"
 else
   ng "追記と保持" "rc=${rc} bak=${bak_cnt} body=$(cat "${h2}/.codex/config.toml")"
@@ -93,13 +97,69 @@ EOF
 HOME="${h3}" bash "${script}" >/dev/null 2>&1
 rc=$?
 if [[ ${rc} == 0 ]] \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "o3"' "${h3}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "o3" and d["tui"]["keymap"]["composer"] == {"queue": "enter", "submit": "ctrl-enter"}' "${h3}/.codex/config.toml"; then
   ok "既存の複数行配列を期待値へ更新し他キーを保持する"
 else
   ng "複数行配列更新" "rc=${rc} body=$(cat "${h3}/.codex/config.toml")"
 fi
 
-# 5. 壊れた TOML は上書きせず exit 1
+# 5. 既存の [tui.keymap.composer] セクションの他キー・コメントを保持しつつ queue/submit のみ更新・追加
+h5="${work}/h5"
+mkdir -p "${h5}/.codex"
+cat >"${h5}/.codex/config.toml" <<'EOF'
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+[tui.keymap.composer] # ユーザーコメント
+# composer 内のコメント
+other_action = "ctrl-x"
+queue = "tab"
+
+[mcp_servers.demo]
+command = "demo"
+EOF
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+rc=$?
+bak_cnt=$(find "${h5}/.codex" -name 'config.toml.bak.*' | wc -l)
+if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
+  && grep -qF '# composer 内のコメント' "${h5}/.codex/config.toml" \
+  && grep -qF 'other_action = "ctrl-x"' "${h5}/.codex/config.toml" \
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"other_action": "ctrl-x", "queue": "enter", "submit": "ctrl-enter"} and d["mcp_servers"]["demo"]["command"] == "demo"' "${h5}/.codex/config.toml"; then
+  ok "既存の [tui.keymap.composer] の他キーとコメントを保持して queue/submit を更新・追加する"
+else
+  ng "既存 composer 更新" "rc=${rc} bak=${bak_cnt} body=$(cat "${h5}/.codex/config.toml")"
+fi
+
+# 2 回目で冪等
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+bak_cnt2=$(find "${h5}/.codex" -name 'config.toml.bak.*' | wc -l)
+if [[ ${bak_cnt2} == 1 ]]; then
+  ok "既存 composer 更新後の 2 回目は冪等で退避が増えない"
+else
+  ng "既存 composer 冪等性" "bak_cnt2=${bak_cnt2}"
+fi
+
+# 6. 既存の [tui]・[tui.keymap] がある場合でも [tui.keymap.composer] を追記できる
+h6="${work}/h6"
+mkdir -p "${h6}/.codex"
+cat >"${h6}/.codex/config.toml" <<'EOF'
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+[tui]
+notifications = true
+
+[tui.keymap.editor]
+insert_newline = "ctrl-j"
+EOF
+HOME="${h6}" bash "${script}" >/dev/null 2>&1
+rc=$?
+if [[ ${rc} == 0 ]] \
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["notifications"] is True and d["tui"]["keymap"]["editor"]["insert_newline"] == "ctrl-j" and d["tui"]["keymap"]["composer"] == {"queue": "enter", "submit": "ctrl-enter"}' "${h6}/.codex/config.toml"; then
+  ok "既存の [tui] と [tui.keymap.editor] を保持して [tui.keymap.composer] を追記する"
+else
+  ng "既存 tui 保持" "rc=${rc} body=$(cat "${h6}/.codex/config.toml")"
+fi
+
+# 7. 壊れた TOML は上書きせず exit 1
 h4="${work}/h4"
 mkdir -p "${h4}/.codex"
 printf 'model = [\n' >"${h4}/.codex/config.toml"
@@ -109,6 +169,24 @@ if [[ ${rc} != 0 && $(cat "${h4}/.codex/config.toml") == 'model = [' ]]; then
   ok "壊れた TOML は上書きせずエラー終了する"
 else
   ng "壊れた TOML" "rc=${rc} body=$(cat "${h4}/.codex/config.toml")"
+fi
+
+# 8. インラインテーブルで既に定義された tui.keymap.composer (異なる値) は上書きせずエラー終了する
+h7="${work}/h7"
+mkdir -p "${h7}/.codex"
+cat >"${h7}/.codex/config.toml" <<'EOF'
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+[tui.keymap]
+composer = { queue = "tab", submit = "enter" }
+EOF
+before_h7=$(cat "${h7}/.codex/config.toml")
+HOME="${h7}" bash "${script}" >/dev/null 2>&1
+rc=$?
+if [[ ${rc} != 0 && $(cat "${h7}/.codex/config.toml") == "${before_h7}" ]]; then
+  ok "インラインテーブルで別値が定義済みの tui.keymap.composer は上書きせずエラー終了する"
+else
+  ng "インラインテーブル衝突" "rc=${rc} body=$(cat "${h7}/.codex/config.toml")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

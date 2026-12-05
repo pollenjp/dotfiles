@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"] のみを部分管理する。
+# Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"] と
+# [tui.keymap.composer] の queue = "enter" / submit = "ctrl-enter" を部分管理する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -12,7 +13,9 @@
 #
 # ~/.codex/config.toml にはモデル選択・プロファイル・承認ポリシー・MCP サーバーなどユーザー自身や
 # Codex CLI が書き換える設定が入る。dotfiles が管理するのは repo 直下の CLAUDE.md を拾うための
-# `project_doc_fallback_filenames = ["CLAUDE.md"]` だけとし、既存のキー・テーブル・コメントは一切変えない。
+# `project_doc_fallback_filenames = ["CLAUDE.md"]` と、処理中の即時送信を Claude Code / agy と
+# Ctrl+Enter へ揃える `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) だけとし、
+# 既存のキー・テーブル・コメントは一切変えない。
 # 変更があるときだけ config.toml.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # TOML として壊れているときは上書きせずエラー終了する。
 
@@ -44,12 +47,173 @@ import tomllib
 
 src_path = sys.argv[1]
 dst_path = sys.argv[2]
-WANT_VAL = ["CLAUDE.md"]
-WANT_LINE = 'project_doc_fallback_filenames = ["CLAUDE.md"]'
+WANT_FALLBACK = ["CLAUDE.md"]
+WANT_FALLBACK_LINE = 'project_doc_fallback_filenames = ["CLAUDE.md"]'
+WANT_COMPOSER_HEADER = "[tui.keymap.composer]"
+WANT_COMPOSER_ITEMS = [
+    ("queue", "enter"),
+    ("submit", "ctrl-enter"),
+]
+
+
+def strip_toml_comment(line: str) -> str:
+    in_double = False
+    in_single = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == "#":
+                return line[:idx].strip()
+    return line.strip()
+
+
+def split_table_segments(inner: str) -> list[str] | None:
+    segments: list[str] = []
+    cur: list[str] = []
+    in_double = False
+    in_single = False
+    escaped = False
+    for ch in inner:
+        if in_double:
+            cur.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            cur.append(ch)
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+                cur.append(ch)
+            elif ch == "'":
+                in_single = True
+                cur.append(ch)
+            elif ch == ".":
+                seg = "".join(cur).strip()
+                if not seg:
+                    return None
+                segments.append(seg)
+                cur = []
+            else:
+                cur.append(ch)
+    if in_double or in_single:
+        return None
+    seg = "".join(cur).strip()
+    if not seg:
+        return None
+    segments.append(seg)
+    unquoted: list[str] = []
+    for seg in segments:
+        if len(seg) >= 2 and seg[0] == '"' and seg[-1] == '"':
+            unquoted.append(seg[1:-1])
+        elif len(seg) >= 2 and seg[0] == "'" and seg[-1] == "'":
+            unquoted.append(seg[1:-1])
+        else:
+            unquoted.append(seg)
+    return unquoted
+
+
+def parse_table_header(line: str) -> str:
+    """'target' ([tui.keymap.composer]), 'other' (他のテーブル / テーブル配列), 'none' を返す。"""
+    s = strip_toml_comment(line)
+    if not s.startswith("["):
+        return "none"
+    if s.startswith("[[") and s.endswith("]]"):
+        return "other"
+    if s.endswith("]"):
+        inner = s[1:-1].strip()
+        segs = split_table_segments(inner)
+        if segs is None:
+            return "none"
+        if segs == ["tui", "keymap", "composer"]:
+            return "target"
+        return "other"
+    return "none"
+
+
+def is_fallback_ok(parsed: dict) -> bool:
+    return parsed.get("project_doc_fallback_filenames") == WANT_FALLBACK
+
+
+def get_composer_table(parsed: dict) -> dict | None:
+    tui = parsed.get("tui")
+    if not isinstance(tui, dict):
+        return None
+    keymap = tui.get("keymap")
+    if not isinstance(keymap, dict):
+        return None
+    composer = keymap.get("composer")
+    if not isinstance(composer, dict):
+        return None
+    return composer
+
+
+def is_composer_ok(parsed: dict) -> bool:
+    composer = get_composer_table(parsed)
+    if composer is None:
+        return False
+    return all(composer.get(k) == v for k, v in WANT_COMPOSER_ITEMS)
+
+
+def find_key_range(lines: list[str], start: int, end: int, key: str) -> tuple[int, int] | None:
+    pattern = re.compile(rf'''^\s*(?:{re.escape(key)}|"{re.escape(key)}"|'{re.escape(key)}')\s*=''')
+    for idx in range(start, end):
+        if pattern.match(lines[idx]):
+            val_part = strip_toml_comment(lines[idx]).split("=", 1)[1].strip()
+            range_end = idx + 1
+            if val_part.startswith('"""'):
+                if val_part.count('"""') < 2:
+                    while range_end < end:
+                        if '"""' in lines[range_end]:
+                            range_end += 1
+                            break
+                        range_end += 1
+            elif val_part.startswith("'''"):
+                if val_part.count("'''") < 2:
+                    while range_end < end:
+                        if "'''" in lines[range_end]:
+                            range_end += 1
+                            break
+                        range_end += 1
+            else:
+                bracket_depth = val_part.count("[") - val_part.count("]")
+                while bracket_depth > 0 and range_end < end:
+                    clean = strip_toml_comment(lines[range_end])
+                    bracket_depth += clean.count("[") - clean.count("]")
+                    range_end += 1
+            return (idx, range_end)
+    return None
+
 
 if not os.path.exists(src_path):
+    body = (
+        WANT_FALLBACK_LINE
+        + "\n\n"
+        + WANT_COMPOSER_HEADER
+        + "\n"
+        + "".join(f'{k} = "{v}"\n' for k, v in WANT_COMPOSER_ITEMS)
+    )
     with open(dst_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(WANT_LINE + "\n")
+        f.write(body)
     sys.exit(0)
 
 with open(src_path, "r", encoding="utf-8") as f:
@@ -61,56 +225,110 @@ except Exception as e:
     print(f"{src_path} が TOML として壊れています: {e}", file=sys.stderr)
     sys.exit(2)
 
-if parsed.get("project_doc_fallback_filenames") == WANT_VAL:
+fallback_ok = is_fallback_ok(parsed)
+composer_ok = is_composer_ok(parsed)
+
+if fallback_ok and composer_ok:
     # 変更不要
     sys.exit(10)
 
-lines = raw.splitlines(keepends=True)
-# トップレベル (最初の [table] ヘッダより前) の範囲を特定する
-first_table_idx = len(lines)
-for idx, line in enumerate(lines):
-    if re.match(r"^\s*\[", line):
-        first_table_idx = idx
-        break
-
-# トップレベルに既存の project_doc_fallback_filenames 定義があれば置換範囲を特定する
-key_start = None
-key_end = None
-for idx in range(first_table_idx):
-    if re.match(r"^\s*project_doc_fallback_filenames\s*=", lines[idx]):
-        key_start = idx
-        # 配列が複数行にわたる場合は閉じる ']' まで含める
-        val_part = lines[idx].split("=", 1)[1]
-        bracket_depth = val_part.count("[") - val_part.count("]")
-        end = idx + 1
-        while bracket_depth > 0 and end < first_table_idx:
-            bracket_depth += lines[end].count("[") - lines[end].count("]")
-            end += 1
-        key_end = end
-        break
-
 newline = "\r\n" if "\r\n" in raw else "\n"
-if key_start is not None:
-    new_lines = lines[:key_start] + [WANT_LINE + newline] + lines[key_end:]
-else:
-    prefix = lines[:first_table_idx]
-    suffix = lines[first_table_idx:]
-    if prefix and not prefix[-1].endswith(("\n", "\r")):
-        prefix[-1] = prefix[-1] + newline
-    if suffix and (not prefix or prefix[-1].strip() != ""):
-        insert = [WANT_LINE + newline, newline] if not prefix else [WANT_LINE + newline]
-    else:
-        insert = [WANT_LINE + newline]
-    new_lines = prefix + insert + suffix
+lines = raw.splitlines(keepends=True)
 
-new_raw = "".join(new_lines)
+# 1. トップレベルの project_doc_fallback_filenames
+if not fallback_ok:
+    first_table_idx = len(lines)
+    for idx, line in enumerate(lines):
+        if parse_table_header(line) != "none":
+            first_table_idx = idx
+            break
+
+    found = find_key_range(lines, 0, first_table_idx, "project_doc_fallback_filenames")
+    if found is not None:
+        key_start, key_end = found
+        lines = lines[:key_start] + [WANT_FALLBACK_LINE + newline] + lines[key_end:]
+    else:
+        prefix = lines[:first_table_idx]
+        suffix = lines[first_table_idx:]
+        if prefix and not prefix[-1].endswith(("\n", "\r")):
+            prefix[-1] = prefix[-1] + newline
+        if suffix and (not prefix or prefix[-1].strip() != ""):
+            insert = [WANT_FALLBACK_LINE + newline, newline] if not prefix else [WANT_FALLBACK_LINE + newline]
+        else:
+            insert = [WANT_FALLBACK_LINE + newline]
+        lines = prefix + insert + suffix
+
+# 2. [tui.keymap.composer] の queue / submit
+if not composer_ok:
+    tui = parsed.get("tui")
+    if tui is not None and not isinstance(tui, dict):
+        print(f"{src_path} の tui がテーブルではないため更新できません", file=sys.stderr)
+        sys.exit(2)
+    keymap = tui.get("keymap") if isinstance(tui, dict) else None
+    if keymap is not None and not isinstance(keymap, dict):
+        print(f"{src_path} の tui.keymap がテーブルではないため更新できません", file=sys.stderr)
+        sys.exit(2)
+    composer = keymap.get("composer") if isinstance(keymap, dict) else None
+    if composer is not None and not isinstance(composer, dict):
+        print(f"{src_path} の tui.keymap.composer がテーブルではないため更新できません", file=sys.stderr)
+        sys.exit(2)
+
+    sec_start = None
+    for idx, line in enumerate(lines):
+        if parse_table_header(line) == "target":
+            sec_start = idx
+            break
+
+    if sec_start is not None:
+        sec_end = len(lines)
+        for idx in range(sec_start + 1, len(lines)):
+            if parse_table_header(lines[idx]) != "none":
+                sec_end = idx
+                break
+
+        for k, v in WANT_COMPOSER_ITEMS:
+            if isinstance(composer, dict) and composer.get(k) == v:
+                continue
+            want_kv_line = f'{k} = "{v}"{newline}'
+            found = find_key_range(lines, sec_start + 1, sec_end, k)
+            if found is not None:
+                k_start, k_end = found
+                lines = lines[:k_start] + [want_kv_line] + lines[k_end:]
+                sec_end += 1 - (k_end - k_start)
+            else:
+                ins_idx = sec_end
+                while ins_idx > sec_start + 1 and lines[ins_idx - 1].strip() == "":
+                    ins_idx -= 1
+                if ins_idx > 0 and not lines[ins_idx - 1].endswith(("\n", "\r")):
+                    lines[ins_idx - 1] = lines[ins_idx - 1] + newline
+                lines = lines[:ins_idx] + [want_kv_line] + lines[ins_idx:]
+                sec_end += 1
+    else:
+        if composer is not None:
+            print(
+                f"{src_path} の tui.keymap.composer が [tui.keymap.composer] 以外の形式 (インラインテーブルまたはドットキー) で既に定義されているため自動更新できません。手で直してください。",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] = lines[-1] + newline
+        if lines and lines[-1].strip() != "":
+            lines.append(newline)
+        lines.append(WANT_COMPOSER_HEADER + newline)
+        for k, v in WANT_COMPOSER_ITEMS:
+            lines.append(f'{k} = "{v}"{newline}')
+
+new_raw = "".join(lines)
 try:
     check = tomllib.loads(new_raw)
 except Exception as e:
     print(f"生成した TOML の検証に失敗しました: {e}", file=sys.stderr)
     sys.exit(2)
-if check.get("project_doc_fallback_filenames") != WANT_VAL:
-    print("生成した TOML の project_doc_fallback_filenames が期待値と一致しません", file=sys.stderr)
+if not (is_fallback_ok(check) and is_composer_ok(check)):
+    print(
+        "生成した TOML の project_doc_fallback_filenames または [tui.keymap.composer] が期待値と一致しません",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 with open(dst_path, "w", encoding="utf-8", newline="") as f:
@@ -119,7 +337,7 @@ sys.exit(0)
 PY
 
 if [[ ${rc} == 10 ]]; then
-  echo "設定済みです: ${config_toml} の project_doc_fallback_filenames"
+  echo "設定済みです: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]"
   exit 0
 elif [[ ${rc} != 0 ]]; then
   exit 1
@@ -132,4 +350,4 @@ if [[ ${had_file} == 1 ]]; then
 fi
 
 mv -f "${tmp}" "${config_toml}"
-echo "更新しました: ${config_toml} の project_doc_fallback_filenames"
+echo "更新しました: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]"
