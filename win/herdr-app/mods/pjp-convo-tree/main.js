@@ -29,6 +29,8 @@
 //   開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)。ほかの mod は名前
 // - 字と行は同梱の Agents・pjp-spaces より一回り小さく詰める (ROW・LINE・TEXT)。根 (会話の群の一番上の段の space) の行は、背景を theme の
 //   accent を薄くした色にし (#rrggbb でない theme では raised)、名前を太くする
+// - 選んでいる行 (今出している space (spaces() の active) の行と、キーボードのあるペイン (focused() の pane) の行) は、theme の blocked
+//   (赤。無ければ ansi1) の 1.5px の枠で囲む (rail の印も)。根の行の accent の背景と重なっても、枠の色で見分ける
 // - どの会話の木にも入らない space は、木の下の 1 つの節「その他 N」(既定で畳む) に spaces() の順で出す (その中でも子の space は入れ子)
 // - 押すと: space の行は space.select、ペインの行は pane.focus、ペインの無い端末の行は terminal.peek。行の頭の ▾ / ▸ で畳む (畳んだ行は
 //   この mod の localStorage に残す。消えた行の分は、次に畳むときに捨てる)
@@ -52,7 +54,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, terminals, run, hc, theme, shared, layout, checking } from "herdr";
+import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking } from "herdr";
 import { byAddress, isLive, labelsOf, machineOf, spaceMarks, wordOf } from "./marks.js";
 
 // 最後の agent を控える hc の label
@@ -87,6 +89,12 @@ const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b
 function tint(t, alpha) {
   const c = t.accent;
   return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c + alpha : t.raised;
+}
+
+// 選んでいる行 (今出している space の行と、キーボードのあるペインの行) を囲む赤 (theme の blocked。無ければ ansi1) と枠の太さ (px)
+const PICKED = 1.5;
+function picked(t) {
+  return t.blocked ?? t.ansi1 ?? "#e06c75";
 }
 
 function find(node, id) {
@@ -393,6 +401,8 @@ export default class ConvoTree extends View {
     const tree = convoTree(ts, sp, ps);
     const marks = spaceMarks(ts, sp, ps);
     const collapsed = narrow();
+    // キーボードのあるペイン (panes() の focused は tab ごとに立ちうるので、focused() で 1 つに決める)
+    this.focusedPane = focused()?.pane ?? null;
     const isOpen = (n) => this.isOpen(n.key);
     this.keys = allKeys(tree);
     const items = [];
@@ -570,7 +580,7 @@ export default class ConvoTree extends View {
     return this.frame(r, `space-${s.id}`, h, mid, t, content)
       .cursor_pointer()
       .when(Boolean(root), (el) => el.mt(2))
-      .when(s.active, (el) => el.bg(t.selected))
+      .when(s.active, (el) => el.bg(t.selected).border(PICKED).border_color(picked(t)))
       .when(!s.active && Boolean(rest), (el) => el.bg(rest))
       .when(!s.active, (el) => el.hover((st) => st.bg(hover)))
       .on_click(() => run("space.select", { id: s.id }));
@@ -628,6 +638,7 @@ export default class ConvoTree extends View {
     return this.frame(r, `pane-${p.pane}`, h, h / 2, t, content)
       .cursor_pointer()
       .when(Boolean(p.focused), (el) => el.bg(t.raised))
+      .when(p.pane === this.focusedPane, (el) => el.border(PICKED).border_color(picked(t)))
       .hover((st) => st.bg(t.hover))
       .tooltip(tip)
       .on_click(() => run("pane.focus", { pane: p.pane }));
@@ -673,7 +684,7 @@ export default class ConvoTree extends View {
           .items_center()
           .justify_center()
           .cursor_pointer()
-          .when(s.active, (el) => el.bg(t.selected))
+          .when(s.active, (el) => el.bg(t.selected).border(PICKED).border_color(picked(t)))
           .when(!s.active, (el) => el.hover((st) => st.bg(t.hover)))
           .tooltip(tip)
           .on_click(() => run("space.select", { id: s.id }))
@@ -693,6 +704,7 @@ export default class ConvoTree extends View {
         .justify_center()
         .cursor_pointer()
         .when(Boolean(p.focused), (el) => el.bg(t.raised))
+        .when(p.pane === this.focusedPane, (el) => el.border(PICKED).border_color(picked(t)))
         .hover((st) => st.bg(t.hover))
         .tooltip(look.name)
         .on_click(() => run("pane.focus", { pane: p.pane }))

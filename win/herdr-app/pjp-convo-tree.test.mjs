@@ -44,6 +44,7 @@ export const spaces = () => S().spaces;
 export const panes = () => S().panes ?? [];
 export const terminals = () => S().terminals ?? [];
 export const agents = () => S().agents ?? [];
+export const focused = () => S().focused ?? null;
 export const run = (name, args) => { S().ran.push([name, args]); return null; };
 export const hc = async (args) => { S().hc.push(args); return { code: 0, stdout: "", stderr: "" }; };
 export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? "#" + k : undefined) });
@@ -447,6 +448,28 @@ test("根 (会話の space) の行だけ背景を accent で薄く塗る。子�
   assert.equal(findId(root, "space-sh").props.bg, "#raised");
   assert.equal(findId(root, "space-wsl1/sa").props.bg, undefined);
   assert.equal(findId(root, "space-sx").props.bg, undefined);
+});
+
+test("選んでいる space の行と、キーボードのあるペイン (focused()) の行だけを赤 (blocked) の枠で囲む", () => {
+  const w = world();
+  w.spaces = w.spaces.map((s) => ({ ...s, active: s.id === "sh" }));
+  globalThis.__herdr = {
+    ...w,
+    focused: { space: "sh", tab: "sh-tab1", pane: "p2", terminal: "t1" },
+    shared: {},
+    ran: [],
+    hc: [],
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] },
+  };
+  const view = new tree.default();
+  view.init({}, CX);
+  const root = view.render(CX);
+  const hub = findId(root, "space-sh");
+  assert.equal(hub.props.border, 1.5);
+  assert.equal(hub.props.border_color, "#blocked");
+  assert.equal(findId(root, "pane-p2").props.border_color, "#blocked");
+  assert.equal(findId(root, "pane-p3").props.border_color, undefined);
+  assert.equal(findId(root, "space-wsl1/sa").props.border_color, undefined);
 });
 
 test("agent のペインは名前と状態の印、agent を抜けた端末は最後の agent を半透明で「今は …」、押すと pane.focus", () => {
