@@ -4616,7 +4616,8 @@ runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine`
 
 | 設定 | 範囲と手順 | 書く値 (Windows の「設定」のトグルが書くのと同じ場所) |
 | --- | --- | --- |
-| 位置情報 (位置情報サービス) | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location` の `Value` を `Deny` |
+| 位置情報 (位置情報サービス) | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location` の `Value` を `Deny` (アプリに位置情報を渡さない) |
+| 位置情報 (位置情報サービスのトグル) | PC 全体 (`privacy-machine`) | 書かずに読むだけ (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}` の `SensorPermissionState`。`1` で on・`0` で off)。on なら「設定」の画面で切るよう知らせる (下の箇条書き) |
 | デバイスの検索 | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\MdmCommon\SettingValues` の `LocationSyncEnabled` を `0` |
 | 診断データ (必須の診断データだけ) | PC 全体 (`privacy-machine`) | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection` の `AllowTelemetry` を `1` (`0` も揃っている扱い) |
 | 手書き入力とタイピングの改善 | このユーザー (`privacy-user`) | `HKCU\Software\Microsoft\Input\TIPC` の `Enabled` を `0` |
@@ -4629,15 +4630,20 @@ runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine`
   昇格させずに直に書く。管理者でない SSH の会話では UAC を出せないので、PC 全体の値は揃えにいかず ※ の行で知らせる (デスクトップの端末で流す)
 - 書けない値があっても、残りの値は書く (揃わなかった値は、読み直した表と終了コード 1 で分かる)
 - 書くのは「設定」のトグルが書く値だけで、組織の管理の値 (グループ ポリシーの `HKLM\SOFTWARE\Policies\…`・MDM の
-  `HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\…`) は書かない。PC 全体の 3 つは組織の管理の値も読む:
+  `HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\…`) は書かない。PC 全体の値は組織の管理の値も読む (位置情報の 2 つの値は、同じ組織の管理の値を見る):
   - 共有しない側に決まっていれば、書かずに揃っている扱い (位置情報の `DisableLocation` が `1`・MDM の `AllowLocation` が `0`・デバイスの検索の
     `AllowFindMyDevice` が `0`・診断データの `AllowTelemetry` が `0` か `1`)
   - 共有する側に決まっていれば、書かずに ⚠ と ※ の行で知らせる (位置情報の MDM の `AllowLocation` が `2`・デバイスの検索の `AllowFindMyDevice`
     (グループ ポリシーか MDM) が `1`)。書いても組織の管理が勝つので、流すたびに書きにいかない。知らせを止めるなら `windowsPrivacy = false`
   - 診断データの `AllowTelemetry` は上限で、`2`・`3` でもユーザーは「設定」の値で下げられるので、「設定」の値を書く
   - このユーザーの 4 つは、組織の管理が共有する側に決めることが無い (off に決めるか、ユーザーに任せるだけ) ので見ない
-- 揃えた後にも組織の管理で揃えられないものが残れば、runner は揃えた行に加えて、※ の行を添えた ⚠ の行を出す
-- 書く前の値を `%LOCALAPPDATA%\dotfiles\state\privacy.previous.json` に残す (初めて書くときだけ。7 つ全部で、値が無かったものは `null`)
+- 位置情報サービスのトグル (「設定」→「プライバシーとセキュリティ」→「位置情報」の「位置情報サービス」) は書かない。`SensorPermissionState` を `0` に
+  書いてもトグルは on のままで、位置情報のサービスを起こし直すか再起動すると `1` に戻る (トグルの状態はレジストリの外にあり、サービスがそこから書き直す)。
+  on なら、`-Check` と runner は ⚠ の行と ※ の手順 (「設定」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す) で知らせ、揃えたとは
+  出さない。アプリに位置情報を渡さない値 (上の `ConsentStore` の `Value`) は runner が揃える
+- 揃えた後にも組織の管理で揃えられないもの・画面で切るものが残れば、runner は揃えた行に加えて、※ の行を添えた ⚠ の行を出す (check・dry-run でも、
+  揃える行に加えて同じ ⚠ の行を出す)。ps1 の最後の行も「揃えた」でなく「書ける値は揃えた (※ の手順ですることが残っている)」になる
+- 書く前の値を `%LOCALAPPDATA%\dotfiles\state\privacy.previous.json` に残す (初めて書くときだけ。書く 7 つ全部で、値が無かったものは `null`。読むだけの位置情報サービスのトグルは残さない)
 - 「設定」を開いていれば、開き直すと新しい値が出る
 - アクティビティの履歴と、Start と検索のためのアプリの起動の記録は揃えない (どちらもこの PC の中に残るもので、Microsoft へは送らない)
 
@@ -4665,7 +4671,7 @@ runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine`
 | コマンド | すること |
 | --- | --- |
 | `dotfiles apply --steps privacy-user,privacy-machine` | 共有しない側に揃える (PC 全体の値は UAC の確認が 1 回出る) |
-| `Set-Privacy -Check` (PowerShell) | 今の値を出すだけ (揃っていれば終了コード 0、差があるか組織の管理で揃えられないものがあれば 1、読めなければ 2)。`-Scope User`・`-Scope Machine` で片方だけ |
+| `Set-Privacy -Check` (PowerShell) | 今の値を出すだけ (揃っていれば終了コード 0、差があるか、組織の管理で揃えられないもの・画面で切る位置情報サービスのトグルが on なら 1、読めなければ 2)。`-Scope User`・`-Scope Machine` で片方だけ |
 | `Set-Privacy` (PowerShell) | 共有しない側に揃える (`-Scope` を付けなければ両方。PC 全体の値は UAC の確認が 1 回出る) |
 
 - 試験は `privacy/Set-Privacy.Tests.ps1` (表 (書く値の場所・組織の管理の鍵に書かない)・状態 (組織の管理)・状態の表・書く前の値・昇格した側の本文と、
