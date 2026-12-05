@@ -9,14 +9,16 @@ dotfiles の win/privacy/Set-Privacy.ps1 を %USERPROFILE%\.config\powershell\ �
 揃える値は Get-PrivacyItems の表で、どれも Windows の「設定」のトグルが書く値と同じ場所 (OOBE で何を選んでも、ここで揃う):
 
   - このユーザー (HKCU。-Scope User): 手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識。管理者の権限は要らない
-  - PC 全体 (HKLM。-Scope Machine): 位置情報 (位置情報サービス)・デバイスの検索・診断データ (必須の診断データだけ)。管理者の権限で動いていれば
+  - PC 全体 (HKLM。-Scope Machine): 位置情報 (位置情報サービスの許可の値)・デバイスの検索・診断データ (必須の診断データだけ)。管理者の権限で動いていれば
     (昇格した端末・管理者の SSH の会話) 直に書き、ほかは System32 の Windows PowerShell を UAC で昇格させて書く (確認が 1 回出る)。管理者でない
     SSH の会話では UAC を出せないので、揃えずに ※ の手順で知らせる
+  - 位置情報サービスのトグル (「設定」の「位置情報サービス」) は読むだけで書かない (書いても Windows が戻す)。on なら ⚠ と ※ の手順 (「設定」の
+    画面で切る) で知らせ、揃えたとは出さない
 
-  - 組織の管理 (グループ ポリシー・MDM) の値は書かない。PC 全体の 3 つは、組織の管理が共有しない側に決めていれば揃っている扱い、共有する側に決めて
+  - 組織の管理 (グループ ポリシー・MDM) の値は書かない。PC 全体の値は、組織の管理が共有しない側に決めていれば揃っている扱い、共有する側に決めて
     いれば書かずに ※ の手順で知らせる (書いても組織の管理が勝つので、流すたびに書きにいかない)。このユーザーの 4 つは、組織の管理が共有する側に
     決めることが無い (off に決めるか、ユーザーに任せるだけ) ので、見ない
-  - 書く前の値を %LOCALAPPDATA%\dotfiles\state\privacy.previous.json に残す (初めて書くときだけ。7 つ全部。戻し方は win/README.md)
+  - 書く前の値を %LOCALAPPDATA%\dotfiles\state\privacy.previous.json に残す (初めて書くときだけ。書く 7 つ全部。戻し方は win/README.md)
 
 BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無い UTF-8 を CP932 として読む)。
 
@@ -24,7 +26,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 User (このユーザーの値だけ)・Machine (PC 全体の値だけ。書くときは UAC の確認が出る)・All (両方。既定)。
 
 .PARAMETER Check
-今の値を出すだけで、何も変えない。揃っていれば終了コード 0、差があれば 1 (組織の管理で決まっていて揃えられないものも 1)、レジストリを読めなければ 2。
+今の値を出すだけで、何も変えない。揃っていれば終了コード 0、差があれば 1 (組織の管理で決まっていて揃えられないもの・画面で切る位置情報サービスのトグルが on のときも 1)、レジストリを読めなければ 2。
 
 .PARAMETER StateDir
 書く前の値を残すディレクトリ。既定は %LOCALAPPDATA%\dotfiles\state。
@@ -42,7 +44,8 @@ param(
 
 # 揃える値の表。Scope は User (HKCU) か Machine (HKLM)、Path・Name・Type は「設定」のトグルが書く値、Want は揃える値の字、Ok は揃っているとみる
 # 値の字 (Want を含む)、Show は値の字 → 表に出す字。Policies は組織の管理の値 (Ok はその値なら共有しない側に、Block は共有する側に決まっている)。
-# 方針の鍵 (HKLM\SOFTWARE\Policies・PolicyManager) には書かない
+# 方針の鍵 (HKLM\SOFTWARE\Policies・PolicyManager) には書かない。Screen を持つ値は読むだけで書かず、差があれば Screen の字 (「設定」の画面で直す
+# 手順) を ※ の行で出す
 function Get-PrivacyItems {
     $mdm = 'HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device'
     $toggle = @{ '0' = 'off'; '1' = 'on' }
@@ -55,6 +58,21 @@ function Get-PrivacyItems {
                 # グループ ポリシーの「位置情報をオフにする」(1 で止める)
                 @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'; Name = 'DisableLocation'; Ok = @('1'); Block = @() }
                 # MDM の System/AllowLocation (0 で止める・1 はユーザーに任せる・2 で on に決める)
+                @{ Path = "$mdm\System"; Name = 'AllowLocation'; Ok = @('0'); Block = @('2') }
+            )
+        }
+        @{
+            Key = 'LocationService'; Scope = 'Machine'; Label = '位置情報 (位置情報サービスのトグル)'
+            # 「設定」→「プライバシーとセキュリティ」→「位置情報」の「位置情報サービス」のトグルの値 (1 で on・0 で off)。画面で切ると、この値と上の
+            # ConsentStore の値が書かれる。読むだけで書かない: この値を 0 に書いてもトグルは on のままで、位置情報のサービスを起こし直すか再起動すると
+            # 1 に戻る (トグルの状態はレジストリの外にあり、サービスがそこから書き直す。Windows 11 の VM で確かめた)。上の ConsentStore の値 (Deny) は
+            # 書けば効く (アプリに位置情報を渡さない)
+            Path = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}'; Name = 'SensorPermissionState'; Type = 'DWord'
+            Want = '0'; Ok = @('0'); Show = $toggle
+            Screen = '位置情報サービスのトグルは、「設定」→「プライバシーとセキュリティ」→「位置情報」で「位置情報サービス」をオフにし、確認の窓で「オフにする」を押す (runner は直さない。値を書いても Windows が戻す)'
+            Policies = @(
+                # 上の位置情報と同じ組織の管理 (グループ ポリシーの「位置情報をオフにする」・MDM の System/AllowLocation)
+                @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'; Name = 'DisableLocation'; Ok = @('1'); Block = @() }
                 @{ Path = "$mdm\System"; Name = 'AllowLocation'; Ok = @('0'); Block = @('2') }
             )
         }
@@ -129,8 +147,8 @@ function Get-PrivacyHeader {
     'プライバシーの設定 (PC 全体。共有しない側に揃える。書くときは UAC の確認が出る)'
 }
 
-# 1 つの値の状態。Ok (揃っている)・Diff (揃える)・PolicyOk (組織の管理が共有しない側に決めている)・Policy (組織の管理が共有する側に決めていて
-# 書けない)。$Value は今の値の字 (無ければ $null)、$PolicyValues は「<鍵>\<名前>」→ 値の字 (あるものだけ)。共有する側に決めた値は、共有しない側に
+# 1 つの値の状態。Ok (揃っている)・Diff (揃える)・Screen (差があるが、読むだけの値なので書かずに画面で直す)・PolicyOk (組織の管理が共有しない側に
+# 決めている)・Policy (組織の管理が共有する側に決めていて書けない)。$Value は今の値の字 (無ければ $null)、$PolicyValues は「<鍵>\<名前>」→ 値の字 (あるものだけ)。共有する側に決めた値は、共有しない側に
 # 決めた値より強く見る (書かずに知らせる側に倒す)
 function Get-PrivacyItemStatus {
     param([hashtable]$Item, $Value, [hashtable]$PolicyValues)
@@ -141,6 +159,7 @@ function Get-PrivacyItemStatus {
     if (@($found | Where-Object { @($_.Policy.Block) -contains $_.Value }).Count -gt 0) { return 'Policy' }
     if (@($found | Where-Object { @($_.Policy.Ok) -contains $_.Value }).Count -gt 0) { return 'PolicyOk' }
     if ($null -ne $Value -and @($Item.Ok) -contains "$Value") { return 'Ok' }
+    if ($Item.ContainsKey('Screen')) { return 'Screen' }
     'Diff'
 }
 
@@ -180,6 +199,7 @@ function Format-PrivacyState {
             'Ok' { [pscustomobject]@{ Text = "  $label : $(Format-PrivacyValue -Item $item -Value $Values[$item.Key])"; Warn = $false } }
             'PolicyOk' { [pscustomobject]@{ Text = "  $label : 共有しない (組織の管理で決まっている)"; Warn = $false } }
             'Policy' { [pscustomobject]@{ Text = "⚠ $label : 組織の管理で共有する側に決まっている (runner は書かない)"; Warn = $true } }
+            'Screen' { [pscustomobject]@{ Text = "⚠ $label : $(Format-PrivacyValue -Item $item -Value $Values[$item.Key]) → 「設定」の画面で off にする (runner は書かない)"; Warn = $true } }
             default {
                 $uac = if ($item.Scope -eq 'Machine') { ' (UAC の確認が出る)' } else { '' }
                 $have = Format-PrivacyValue -Item $item -Value $Values[$item.Key]
@@ -200,10 +220,26 @@ function Get-PrivacySyncLine {
     '⚠️ プライバシーの設定に、共有する側のものがある → Set-Privacy で揃える (PC 全体のものは UAC の確認が出る) ⚠️'
 }
 
-# 組織の管理が共有する側に決めている値の ※ の行
+# 揃えられる差が無く、揃っていないものが残るときの締めの行 (runner は「→ ※ の手順で直す」の前を、揃えないわけとして行に出す)。残っているのが
+# 画面でだけ直せる値だけなら、どの値かを出す
+function Get-PrivacyManualLine {
+    param([object[]]$Items, [hashtable]$Statuses)
+    $left = @($Items | Where-Object { $Statuses[$_.Key] -notin @('Ok', 'PolicyOk') })
+    $screen = @($left | Where-Object { $Statuses[$_.Key] -eq 'Screen' })
+    if ($left.Count -gt 0 -and $screen.Count -eq $left.Count) {
+        return "⚠️ $(@($screen | ForEach-Object { $_.Label }) -join '・')は、「設定」の画面でだけ off にできる → ※ の手順で直す ⚠️"
+    }
+    '⚠️ プライバシーの設定に、ここでは揃えられないものがある → ※ の手順で直す ⚠️'
+}
+
+# 組織の管理が共有する側に決めている値と、画面でだけ直せる値の ※ の行
 function Format-PrivacyManualNotes {
     param([object[]]$Items, [hashtable]$Statuses, [hashtable]$PolicyValues)
     foreach ($item in $Items) {
+        if ($Statuses[$item.Key] -eq 'Screen') {
+            "※ $($item.Screen)"
+            continue
+        }
         if ($Statuses[$item.Key] -ne 'Policy') { continue }
         $set = @(foreach ($p in @($item.Policies)) {
                 $k = "$($p.Path)\$($p.Name)"
@@ -229,11 +265,11 @@ function Format-PrivacySshNote {
     "※ PC 全体の値 ($labels) は UAC の確認が要るが、管理者でない SSH の会話では出せない。デスクトップの端末で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流す"
 }
 
-# 書く前の値を残す JSON (戻すときの値)。値の無いものは null
+# 書く前の値を残す JSON (戻すときの値)。値の無いものは null。読むだけの値 (Screen を持つもの) は書かないので残さない
 function ConvertTo-PrivacyPrevious {
     param([object[]]$Items, [hashtable]$Values, [string]$SavedAt)
     $o = [ordered]@{}
-    foreach ($item in $Items) { $o[$item.Key] = $Values[$item.Key] }
+    foreach ($item in @($Items | Where-Object { -not $_.ContainsKey('Screen') })) { $o[$item.Key] = $Values[$item.Key] }
     $o['savedAt'] = $SavedAt
     $o | ConvertTo-Json -Compress
 }
@@ -357,7 +393,7 @@ function Invoke-SetPrivacy {
         Write-Host "※ Windows の PowerShell で $self -Check を打って、答えるかを確かめる"
         return 2
     }
-    # 書く前の値を残すときに 7 つ全部を残すので、読むのはいつも全部
+    # 書く前の値を残すときに書く 7 つ全部を残すので、読むのはいつも全部
     $state = Get-PrivacyState -Items $all
     $statuses = Get-PrivacyStatuses -Items $items -State $state
     Write-PrivacyState -Scopes $scopes -Items $items -Values $state.Values -Statuses $statuses
@@ -374,7 +410,7 @@ function Invoke-SetPrivacy {
         if ($fixable.Count -gt 0) {
             Write-Host (Get-PrivacySyncLine -Scope $Scope) -ForegroundColor Yellow
         } else {
-            Write-Host '⚠️ プライバシーの設定に、ここでは揃えられないものがある → ※ の手順で直す ⚠️' -ForegroundColor Yellow
+            Write-Host (Get-PrivacyManualLine -Items $items -Statuses $statuses) -ForegroundColor Yellow
         }
         foreach ($n in @(Format-PrivacyManualNotes -Items $items -Statuses $statuses -PolicyValues $state.PolicyValues)) { Write-Host $n }
         if (-not $canMachine) { foreach ($n in @(Format-PrivacySshNote -Items $diff)) { Write-Host $n } }
@@ -411,7 +447,8 @@ function Invoke-SetPrivacy {
         }
     }
 
-    # 揃ったかを読み直して確かめる。組織の管理で決まっていて揃えられないものと、管理者でない SSH の会話の PC 全体の値は数えない (※ で知らせる)
+    # 揃ったかを読み直して確かめる。組織の管理で決まっていて揃えられないもの・画面でだけ直せる値と、管理者でない SSH の会話の PC 全体の値は
+    # 数えない (※ で知らせる)
     Write-Host ''
     $after = Get-PrivacyState -Items $all
     $afterStatuses = Get-PrivacyStatuses -Items $items -State $after
@@ -420,7 +457,12 @@ function Invoke-SetPrivacy {
     $left = @($items | Where-Object { $afterStatuses[$_.Key] -eq 'Diff' })
     if (-not $canMachine) { foreach ($n in @(Format-PrivacySshNote -Items $left)) { Write-Host $n } }
     if (@($left | Where-Object { $_.Scope -eq 'User' -or $canMachine }).Count -eq 0) {
-        Write-Host '揃えた'
+        # 数えないものが残れば (※ の行を出した)、揃えたのは書ける値だけと出す
+        if ((Get-PrivacyExitCode -Statuses @($items | ForEach-Object { $afterStatuses[$_.Key] })) -ne 0) {
+            Write-Host '書ける値は揃えた (※ の手順ですることが残っている)'
+        } else {
+            Write-Host '揃えた'
+        }
         return 0
     }
     Write-Host "揃わなかった。PC 全体の値なら UAC の確認で「はい」を押したかを確かめて、$self を打ち直す"
