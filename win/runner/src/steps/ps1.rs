@@ -178,6 +178,10 @@ pub(super) const UAC_LEFT: &str = "[段 3: 人] Windows のデスクトップに
 /// (WSL の bootstrap-windows-openssh.sh の入れた後の行と同じ字)
 pub const ONE_PASSWORD_INSTALLED: &str = "1Password の鍵は、1Password の SSH agent を有効にしてから PowerShell の Install-OpenSSH -Check で確かめる";
 
+/// claude-desktop の、Claude の設定 > デスクトップアプリ の 2 つの切り替え (システムトレイ・スタートアップ時に実行) の行に添える、
+/// 設定の開き方 (Windows 11 の VM で確かめた)。設定の窓は前に開いていた節で開くので、左の一覧で選ぶ一手が要る
+const CLAUDE_DESKTOP_SETTINGS_HOW: &str = "[段 2: 画面] Claude の設定は、Claude の窓の ☰ → ファイル → 設定 (Ctrl+,) で開き、左の一覧で「デスクトップアプリ」を選ぶ (設定の窓は前に開いていた節で開く)";
+
 /// 1Password を使わないホストで、ps1 に渡す引数と、手で打つ直し方のコマンドに添える字
 const NO_ONE_PASSWORD: &str = " -NoOnePassword";
 
@@ -789,6 +793,7 @@ pub const SPECS: &[Ps1Spec] = &[
                 text: "Claude Desktop のシステムトレイの設定が読めない (claude_desktop_config.json の preferences.menuBarEnabled)",
                 notes: &[
                     "[段 2: 画面] Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
+                    CLAUDE_DESKTOP_SETTINGS_HOW,
                 ],
             },
             Marked {
@@ -796,6 +801,7 @@ pub const SPECS: &[Ps1Spec] = &[
                 text: "Claude Desktop のスタートアップ時に実行の状態が読めない (startup task ClaudeStartup の State)",
                 notes: &[
                     "[段 2: 画面] Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
+                    CLAUDE_DESKTOP_SETTINGS_HOW,
                 ],
             },
         ],
@@ -807,6 +813,7 @@ pub const SPECS: &[Ps1Spec] = &[
                 text: "Claude Desktop のシステムトレイが on → Claude の設定 > デスクトップアプリ の「システムトレイ」を off にする (runner は設定を書き換えない)",
                 notes: &[
                     "[段 2: 画面] 窓を閉じても Claude は終わらずにトレイで動き続ける。開いていないときにリモートから操作されないよう、off にしておく (win/README.md の「Claude Desktop」)",
+                    CLAUDE_DESKTOP_SETTINGS_HOW,
                 ],
             },
             Marked {
@@ -814,6 +821,7 @@ pub const SPECS: &[Ps1Spec] = &[
                 text: "Claude Desktop のスタートアップ時に実行が on → Claude の設定 > デスクトップアプリ の「スタートアップ時に実行」を off にする (runner は設定を書き換えない)",
                 notes: &[
                     "[段 2: 画面] Windows にサインインしたときに Claude が起きる (win/README.md の「Claude Desktop」)",
+                    CLAUDE_DESKTOP_SETTINGS_HOW,
                 ],
             },
         ],
@@ -3133,6 +3141,14 @@ mod tests {
                 "{:?}",
                 o[2].notes
             );
+            for r in &o[1..] {
+                assert_eq!(
+                    r.notes.last().map(String::as_str),
+                    Some(CLAUDE_DESKTOP_SETTINGS_HOW),
+                    "{:?}",
+                    r.notes
+                );
+            }
             assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
             assert!(
                 out.contains(
@@ -3286,6 +3302,14 @@ mod tests {
             "{:?}",
             o[1].notes
         );
+        for r in &o[1..] {
+            assert_eq!(
+                r.notes.last().map(String::as_str),
+                Some(CLAUDE_DESKTOP_SETTINGS_HOW),
+                "{:?}",
+                r.notes
+            );
+        }
     }
 
     #[test]
