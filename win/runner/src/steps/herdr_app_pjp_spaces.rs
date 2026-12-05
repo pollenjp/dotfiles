@@ -33,9 +33,14 @@
 //!   先に流れる)。置けていなければ column のまま ※ でわけを添える (layout から無い mod を指すと sidebar が壊れる)。前に作った pjp-main も、
 //!   次の apply でタブにする・column に戻す (記録どおりなら書き直し、column の形のままのものは引き取る)。タブにするとき、main に sidebar-lists
 //!   が無ければ (herdr-app の形が変わった) pjp-main は前のまま ⚠
-//! - タブの選んだ子は herdr-app が clicks (`layouts\.state\`) に残す。runner はファイルの active をいつも spaces にし (子の並びが替わっても)、
-//!   clicks に触らない。herdr-app はファイルの active が前と同じなら clicks の active を残すので、main が変わって書き直してもユーザーが選んだ
-//!   タブが残る (herdr-app 0.1.16 の src/layout_sync.rs の forget_edited)
+//! - 会話の木: タブにするとき、herdr-app の home に `mods\pjp-convo-tree\` が置けていれば (main.js があり、mod.json の place が none。置くのは
+//!   herdr-app-mods)、`sidebar-lists` の子の頭に会話の木の block (id は convo、content.mod は pjp-convo-tree。大きさなどの欄は spaces の block を
+//!   写す) を足し、active を convo にする (一番左の、既定で開くタブ)。置けていなければ Spaces と Agents の 2 つのまま ※ でわけを添える。前に
+//!   作った pjp-main も、記録どおりなら次の apply で足す・外す (dotfiles-private の docs/adr/144_win_herdr_app_convo_tree_*)
+//! - タブの選んだ子は herdr-app が clicks (`layouts\.state\`) に残す。runner はファイルの active をいつも同じ値 (会話の木があれば convo、
+//!   無ければ spaces) にし (子の並びが替わっても)、clicks に触らない。herdr-app はファイルの active が前と同じなら clicks の active を残すので、
+//!   main が変わって書き直してもユーザーが選んだタブが残る (herdr-app 0.1.16 の src/layout_sync.rs の forget_edited)。会話の木を足した・外した
+//!   apply では active が替わるので、clicks の選んだ子は捨てられ、ファイルの active (会話の木・Spaces) から始まる
 //!
 //! 記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json` (mod のファイルと layout の sha256)。layout の記録は home の綴りの
 //! 違い (`/` と `\`・Windows の大文字小文字) を見ずに引く。dotfiles-private の docs/adr/072_win_herdr_app_pjp_spaces_*。タブは
@@ -71,8 +76,13 @@ pub const RECORD_FILE: &str = "herdr-app-pjp-spaces.deployed.json";
 pub const LISTS: &str = "sidebar-lists";
 /// sidebar-lists の上端に Spaces と Agents のタブを描く mod (dotfiles の `win/herdr-app/mods/pjp-sidebar-tabs/`。herdr-app-mods が置く)
 pub const TABS: &str = "pjp-sidebar-tabs";
-/// タブで切り替える子 (sidebar-lists の子の id)。最初の子を、ファイルに書く stack の active にする
+/// タブで切り替える子 (sidebar-lists の子の id)。会話の木を足さないときは、最初の子を、ファイルに書く stack の active にする
 pub const TAB_CHILDREN: [&str; 2] = ["spaces", "agents"];
+/// 会話の木のタブの mod (dotfiles の `win/herdr-app/mods/pjp-convo-tree/`。herdr-app-mods が置く)。置けていれば sidebar-lists の一番左の子にして
+/// active にする
+pub const TREE: &str = "pjp-convo-tree";
+/// 会話の木のタブの子の id (sidebar-lists の子)
+pub const TREE_CHILD: &str = "convo";
 /// タブの帯の高さ (px。herdr-app の header の既定は 30)
 const TABS_HEIGHT: u32 = 36;
 /// herdr-app do の待ちの上限
@@ -314,9 +324,11 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
             ),
         );
     }
-    let unfit = tabs_unfit(home);
+    let unfit = mod_unfit(home, TABS);
     let tabs = unfit.is_none();
-    if tabs && !stack_lists(&mut wanted) {
+    let tree_unfit = mod_unfit(home, TREE);
+    let tree = tabs && tree_unfit.is_none();
+    if tabs && !stack_lists(&mut wanted, tree) {
         return say_out(
             ctx,
             Kind::Manual,
@@ -329,34 +341,50 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
     let wanted = Wanted {
         layout: wanted,
         tabs,
+        tree,
     };
-    let (o, stuck) = match std::fs::read(&dest) {
+    let (o, stuck, tree_stuck) = match std::fs::read(&dest) {
         Ok(bytes) => {
             let pointed = points_to_tabs(&bytes);
+            let tree_pointed = points_to_tree(&bytes);
             match update_layout(ctx, w, &dest, &label, wanted, &bytes) {
-                (o, _) if o.kind == Kind::Failed => (o, pointed),
+                (o, _) if o.kind == Kind::Failed => (o, pointed, tree_pointed),
                 (o, wrote) => {
-                    let stuck = pointed && !wrote && o.kind == Kind::Manual;
-                    (annotate(home, o, wrote), stuck)
+                    let kept = !wrote && o.kind == Kind::Manual;
+                    (
+                        annotate(home, o, wrote),
+                        pointed && kept,
+                        tree_pointed && kept,
+                    )
                 }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
             create_layout(ctx, w, home, &dest, &label, wanted, mod_ok),
             false,
+            false,
         ),
         Err(e) => (
             say_out(ctx, Kind::Failed, format!("{label} が読めない ({e})")),
             false,
+            false,
         ),
     };
-    tabs_note(o, unfit.as_deref(), stuck)
+    let o = tabs_note(o, unfit.as_deref(), stuck);
+    // タブにしないときは、会話の木もタブの ※ に含まれる (stack にしない)
+    if tabs {
+        tree_note(o, tree_unfit.as_deref(), tree_stuck)
+    } else {
+        o
+    }
 }
 
-/// 書きたい layout (今の main に、この手順の差し替えをした形。cloned_from は除く) と、sidebar-lists をタブの stack にしたか。
+/// 書きたい layout (今の main に、この手順の差し替えをした形。cloned_from は除く) と、sidebar-lists をタブの stack にしたか・会話の木のタブを
+/// 足したか。
 struct Wanted {
     layout: OValue,
     tabs: bool,
+    tree: bool,
 }
 
 /// layout が無いとき (初めて。前に作って外したものは run が先に止める): main を clone して表示を替え、spaces を指す block を pjp-spaces に
@@ -370,7 +398,7 @@ fn create_layout(
     wanted: Wanted,
     mod_ok: bool,
 ) -> Outcome {
-    let shape = shape_label(wanted.tabs);
+    let shape = shape_label(wanted.tabs, wanted.tree);
     let mode = w.mode;
     match shown_layout(home) {
         Ok(name) if name == BASE => {}
@@ -435,7 +463,11 @@ fn create_layout(
             format!("mod {MOD} を置けていないので、{label} は作らない (上の mod の行を見る)"),
         );
     }
-    let effect = if wanted.tabs {
+    let effect = if wanted.tree {
+        format!(
+            "画面の sidebar の spaces が {MOD} になり、会話の木・Spaces・Agents が上端のタブで切り替わる (会話の木から始まる)"
+        )
+    } else if wanted.tabs {
         format!(
             "画面の sidebar の spaces が {MOD} になり、Spaces と Agents が上端のタブで切り替わる"
         )
@@ -516,6 +548,7 @@ fn update_layout(
 ) -> (Outcome, bool) {
     let mode = w.mode;
     let tabs = wanted.tabs;
+    let tree = wanted.tree;
     let key_now = dest.to_string_lossy().into_owned();
     let found = record_key(&w.records, dest);
     let have = fsutil::sha256_bytes(bytes);
@@ -541,7 +574,7 @@ fn update_layout(
             Kind::Ok,
             format!(
                 "layout {LAYOUT} は今の {BASE} と同じ形 ({})",
-                shape_label(tabs)
+                shape_label(tabs, tree)
             ),
         );
         return (o, false);
@@ -553,20 +586,23 @@ fn update_layout(
             changed_nodes(c, &desired_value)
         )),
         // 差し替えると今の形になる: 人が clone し直した (逃げ道のキーの後など)・clone の後で書けなかった・保存し直した
-        Some(c) if same(&shaped(c, tabs), &desired_value) => Some(if same(c, &desired_value) {
-            "中身は同じで書き方だけが違う (保存し直された) ので、runner の形に書き直す".to_string()
-        } else if same(&shaped(c, false), c) {
-            // spaces はもう pjp-spaces: 前の runner が書いた column の形 (記録が消えた・別の綴りの home)
-            format!(
-                "前に runner が書いた形 ({SHIPPED} → {MOD}) を引き取り、差し替える ({})",
-                shape_label(tabs)
-            )
-        } else {
-            format!(
-                "{BASE} の写し (layout.clone) を引き取り、差し替える ({})",
-                shape_label(tabs)
-            )
-        }),
+        Some(c) if same(&shaped(c, tabs, tree), &desired_value) => {
+            Some(if same(c, &desired_value) {
+                "中身は同じで書き方だけが違う (保存し直された) ので、runner の形に書き直す"
+                    .to_string()
+            } else if same(&shaped(c, false, false), c) {
+                // spaces はもう pjp-spaces: 前の runner が書いた column の形 (記録が消えた・別の綴りの home)
+                format!(
+                    "前に runner が書いた形 ({SHIPPED} → {MOD}) を引き取り、差し替える ({})",
+                    shape_label(tabs, tree)
+                )
+            } else {
+                format!(
+                    "{BASE} の写し (layout.clone) を引き取り、差し替える ({})",
+                    shape_label(tabs, tree)
+                )
+            })
+        }
         _ if mode.force() => Some("--force で上書き (Windows 側の中身は残らない)".to_string()),
         _ => None,
     };
@@ -726,12 +762,15 @@ fn point_to(v: &mut OValue, from: &str, to: &str) -> usize {
     }
 }
 
-/// `v` の sidebar-lists (spaces と agents を子に持つ column) を、タブで切り替える stack にする: type を stack に替え、その後ろに active (spaces)
-/// と header (mod pjp-sidebar-tabs) を入れる。子とほかのキーはそのまま。替えたら true。無い・column でない・子が揃わないなら何もせずに false。
+/// `v` の sidebar-lists (spaces と agents を子に持つ column) を、タブで切り替える stack にする: type を stack に替え、その後ろに active と
+/// header (mod pjp-sidebar-tabs) を入れる。`tree` なら、子の頭に会話の木の block (id は convo、mod は pjp-convo-tree。大きさなどの欄は spaces の
+/// block を写す) を足し、active を convo にする。ほかの子とキーはそのまま。替えたら true。無い・column でない・子が揃わないなら何もせずに false。
 ///
-/// active は、ファイルに書く値をいつも spaces にする (子の並びが替わっても)。herdr-app はファイルの active が前と同じなら、ユーザーが選んだ子
-/// (clicks の active) を残す。header の mod は layout に書いた props しか受けないので、props の stack でどの stack の header かを渡す。
-fn stack_lists(v: &mut OValue) -> bool {
+/// active は、ファイルに書く値をいつも同じにする (会話の木があれば convo、無ければ spaces。子の並びが替わっても)。herdr-app はファイルの active
+/// が前と同じなら、ユーザーが選んだ子 (clicks の active) を残し、替わったら捨てる (0.1.16 の src/layout_sync.rs の forget_edited)。なので会話の木を
+/// 足した apply の後は、前に Spaces・Agents を選んでいた人も会話の木から始まり、その後に選んだ子は残る。header の mod は layout に書いた props
+/// しか受けないので、props の stack でどの stack の header かを渡す。
+fn stack_lists(v: &mut OValue, tree: bool) -> bool {
     let Some(OValue::Object(entries)) = find_node_mut(v, LISTS) else {
         return false;
     };
@@ -752,6 +791,29 @@ fn stack_lists(v: &mut OValue) -> bool {
     if !TAB_CHILDREN.iter().all(|want| ids.contains(want)) {
         return false;
     }
+    if tree && ids.contains(&TREE_CHILD) {
+        return false;
+    }
+    let tree_block = if tree {
+        let Some(OValue::Array(items)) = get("children") else {
+            return false;
+        };
+        let Some(mut block) = items
+            .iter()
+            .find(|c| matches!(c.get("id"), Some(OValue::String(id)) if id == TAB_CHILDREN[0]))
+            .cloned()
+        else {
+            return false;
+        };
+        block.set("id", OValue::String(TREE_CHILD.to_string()));
+        block.set(
+            "content",
+            OValue::parse(&format!(r#"{{"mod":"{TREE}"}}"#)).expect("content の JSON"),
+        );
+        Some(block)
+    } else {
+        None
+    };
     // column には無い欄だが、あれば二重にしない
     entries.retain(|(k, _)| k != "active" && k != "header");
     let Some(at) = entries.iter().position(|(k, _)| k == "type") else {
@@ -762,14 +824,17 @@ fn stack_lists(v: &mut OValue) -> bool {
         r#"{{"content":{{"mod":"{TABS}","props":{{"stack":"{LISTS}"}}}},"height":{TABS_HEIGHT}}}"#
     ))
     .expect("header の JSON");
+    let active = if tree { TREE_CHILD } else { TAB_CHILDREN[0] };
     entries.insert(
         at + 1,
-        (
-            "active".to_string(),
-            OValue::String(TAB_CHILDREN[0].to_string()),
-        ),
+        ("active".to_string(), OValue::String(active.to_string())),
     );
     entries.insert(at + 2, ("header".to_string(), header));
+    if let Some(block) = tree_block
+        && let Some((_, OValue::Array(items))) = entries.iter_mut().find(|(k, _)| k == "children")
+    {
+        items.insert(0, block);
+    }
     true
 }
 
@@ -795,39 +860,43 @@ fn find_node_mut<'a>(v: &'a mut OValue, id: &str) -> Option<&'a mut OValue> {
     None
 }
 
-/// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え、`tabs` なら sidebar-lists をタブの stack にする。
-fn shaped(v: &OValue, tabs: bool) -> OValue {
+/// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え、`tabs` なら sidebar-lists をタブの stack にする
+/// (`tree` なら会話の木のタブも足す)。
+fn shaped(v: &OValue, tabs: bool, tree: bool) -> OValue {
     let mut p = v.clone();
     point_to(&mut p, SHIPPED, MOD);
     if tabs {
-        stack_lists(&mut p);
+        stack_lists(&mut p, tree);
     }
     p
 }
 
 /// 差し替えの中身 (行に出す)。
-fn shape_label(tabs: bool) -> String {
-    if tabs {
-        format!("{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ")
-    } else {
-        format!("{SHIPPED} → {MOD}")
+fn shape_label(tabs: bool, tree: bool) -> String {
+    match (tabs, tree) {
+        (true, true) => {
+            format!("{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ (一番左に {TREE} の会話の木)")
+        }
+        (true, false) => format!("{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ"),
+        _ => format!("{SHIPPED} → {MOD}"),
     }
 }
 
-/// タブの mod (pjp-sidebar-tabs) を layout から指してよいか: herdr-app の home に置けていて (main.js がある)、mod.json の place が none。置くのは
-/// herdr-app-mods (同じ order 98 で、名前の辞書順でこの手順より先に流れる)。指せなければ、そのわけ。
-fn tabs_unfit(home: &Path) -> Option<String> {
-    let dir = home.join("mods").join(TABS);
+/// herdr-app-mods が置く mod (タブの pjp-sidebar-tabs・会話の木の pjp-convo-tree) を layout から指してよいか: herdr-app の home に置けていて
+/// (main.js がある)、mod.json の place が none。置くのは herdr-app-mods (同じ order 98 で、名前の辞書順でこの手順より先に流れる)。指せなければ、
+/// そのわけ。
+fn mod_unfit(home: &Path, name: &str) -> Option<String> {
+    let dir = home.join("mods").join(name);
     if !dir.join("main.js").is_file() {
         return Some(format!(
-            "{TABS} が herdr-app の home に無い ({})",
+            "{name} が herdr-app の home に無い ({})",
             dir.display()
         ));
     }
-    match read_place(TABS, &dir) {
+    match read_place(name, &dir) {
         Ok(Some(place)) if place == "none" => None,
         Ok(other) => Some(format!(
-            "置いた {TABS} の mod.json の place が none でない ({})",
+            "置いた {name} の mod.json の place が none でない ({})",
             other.as_deref().unwrap_or("書いていない")
         )),
         Err(why) => Some(why),
@@ -846,6 +915,36 @@ fn tabs_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
         )),
         None => o,
     }
+}
+
+/// タブにしたが会話の木を足さなかった行に、わけと戻し方を ※ で添える。`stuck` は、書かなかった (衝突・書けない) ので、今のファイルが無い mod の
+/// 会話の木を指したままのとき。
+fn tree_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
+    match unfit {
+        Some(why) if stuck => o.note(format!(
+            "layouts/{LAYOUT}.json は {LISTS} の子 {TREE_CHILD} に今も {TREE} を指したまま ({why}。上の行のとおり書かなかった) → {TREE} を置き直すか (dotfiles apply --steps herdr-app-mods)、dotfiles apply --steps herdr-app-pjp-spaces --force で会話の木を外す"
+        )),
+        Some(why) => o.note(format!(
+            "{LISTS} に会話の木のタブを足さない ({why}。layout から無い mod を指すと sidebar が壊れる) → herdr-app-mods (windowsHerdr) が {TREE} を置けば、同じ dotfiles apply の続きで一番左に足す"
+        )),
+        None => o,
+    }
+}
+
+/// layout のファイルの中身が、sidebar-lists の子に会話の木 (TREE) を指しているか。
+fn points_to_tree(bytes: &[u8]) -> bool {
+    let Ok(mut v) = OValue::parse(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    let Some(OValue::Object(entries)) = find_node_mut(&mut v, LISTS) else {
+        return false;
+    };
+    let Some((_, OValue::Array(items))) = entries.iter().find(|(k, _)| k == "children") else {
+        return false;
+    };
+    items.iter().any(|c| {
+        matches!(c.get("content").and_then(|ct| ct.get("mod")), Some(OValue::String(m)) if m == TREE)
+    })
 }
 
 /// layout のファイルの中身が、sidebar-lists の header に TABS を指しているか。
@@ -1053,6 +1152,40 @@ mod tests {
   ]
 }
 "#;
+    /// 会話の木の mod (pjp-convo-tree) も置けているときの形: タブの stack の子の頭に会話の木 (大きさなどの欄は spaces の block の写し)、active は
+    /// convo (手で書いた期待値。cloned_from は除く)
+    const TREE_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "brand", "type": "block", "size": { "px": 46 }, "content": { "mod": "workspace-chrome" } },
+        {
+          "id": "sidebar-lists",
+          "type": "stack",
+          "active": "convo",
+          "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
+          "children": [
+            { "id": "convo", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-convo-tree" } },
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "agents" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "type": "block",
+      "content": { "tab": "active", "pane": { "header": { "content": { "mod": "pane" } } } }
+    }
+  ]
+}
+"#;
     /// タブにしないとき (pjp-sidebar-tabs が置けていない) の形: spaces → pjp-spaces だけ (手で書いた期待値。cloned_from は除く)
     const COLUMN_JSON: &str = r#"{
   "id": "root",
@@ -1116,6 +1249,23 @@ mod tests {
                 "home/.config/herdr-app/mods/pjp-sidebar-tabs/mod.json",
                 mod_json,
             );
+        }
+
+        /// herdr-app の home に pjp-convo-tree を置く (herdr-app-mods の代わり)
+        fn place_tree(&self, mod_json: &str) {
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-convo-tree/main.js",
+                "// pjp-convo-tree\n",
+            );
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-convo-tree/mod.json",
+                mod_json,
+            );
+        }
+
+        /// herdr-app の home から pjp-convo-tree を外す
+        fn remove_tree(&self) {
+            std::fs::remove_dir_all(self.home("mods/pjp-convo-tree")).unwrap();
         }
 
         /// herdr-app の home から pjp-sidebar-tabs を外す (herdr-app-mods が流れていない・repo から消えた)
@@ -1338,7 +1488,12 @@ mod tests {
             let (o, out, calls) = e.run(mode);
             assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{mode:?} {o:?}\n{out}");
             assert!(calls.is_empty(), "{calls:?}");
-            assert!(o[1].notes.is_empty(), "表示は pjp-main: {o:?}");
+            assert!(
+                o[1].notes
+                    .iter()
+                    .all(|n| n.contains("会話の木のタブを足さない")),
+                "表示は pjp-main (会話の木の mod は置いていない): {o:?}"
+            );
         }
     }
 
@@ -1761,7 +1916,12 @@ mod tests {
         );
         let (o, out, _) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
-        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .all(|n| n.contains("会話の木のタブを足さない")),
+            "{o:?}"
+        );
         // pjp-main を表示している間は、home の layout.error も見る
         std::fs::remove_file(e.home("layouts/pjp-main.error")).unwrap();
         e.t.write("home/.config/herdr-app/layout.error", "bad node\n");
@@ -1854,7 +2014,12 @@ mod tests {
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert!(calls.is_empty(), "{calls:?}");
         assert_eq!(e.layout(), expected(TABBED_JSON));
-        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .all(|n| n.contains("会話の木のタブを足さない")),
+            "{o:?}"
+        );
         let (o, _, _) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
         assert!(
@@ -2053,13 +2218,140 @@ mod tests {
         assert_eq!(mod_of(&e.layout(), "spaces").as_deref(), Some("pjp-spaces"));
     }
 
+    /// 会話の木の mod が置けていれば、初めて作る pjp-main の sidebar-lists の一番左に会話の木を足し、active (既定で開くタブ) にする
+    #[test]
+    fn tree_tab_goes_first_and_opens_by_default() {
+        let e = Env::new();
+        e.place_tree(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(calls, vec![CLONE_ARGS.to_string()]);
+        assert_eq!(e.layout(), expected(TREE_JSON));
+        assert_eq!(
+            mod_of(&e.layout(), "convo").as_deref(),
+            Some("pjp-convo-tree")
+        );
+        assert!(
+            out.contains("会話の木・Spaces・Agents が上端のタブで切り替わる"),
+            "{out}"
+        );
+        assert!(o[1].notes.is_empty(), "{o:?}");
+        let (o, _, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert!(calls.is_empty());
+        assert!(
+            o[1].text.contains("一番左に pjp-convo-tree の会話の木"),
+            "{o:?}"
+        );
+    }
+
+    /// 前に作った pjp-main (Spaces と Agents の 2 つのタブ) にも、会話の木の mod を置いた後の apply で足す (clone し直さない)。mod が無くなれば
+    /// 外して 2 つのタブに戻し、※ でわけを添える
+    #[test]
+    fn adds_and_drops_the_tree_tab_on_later_applies() {
+        let e = Env::new();
+        e.run(APPLY);
+        assert_eq!(e.layout(), expected(TABBED_JSON));
+        e.place_tree(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text.contains("変わった node: sidebar-lists")
+                && o[1].text.contains("増えた node: convo"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty(), "{calls:?}");
+        assert_eq!(e.layout(), expected(TREE_JSON));
+        // place が none でない会話の木は指さない
+        e.place_tree("{ \"place\": \"left\" }\n");
+        let (o, out, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(e.layout(), expected(TABBED_JSON));
+        assert!(
+            o[1].notes
+                .iter()
+                .any(|n| n.contains("会話の木のタブを足さない")
+                    && n.contains("place が none でない (left)")),
+            "{o:?}"
+        );
+        e.remove_tree();
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(e.layout(), expected(TABBED_JSON));
+        assert!(
+            o[1].notes
+                .iter()
+                .any(|n| n.contains("pjp-convo-tree が herdr-app の home に無い")),
+            "{o:?}"
+        );
+    }
+
+    /// 会話の木はタブの stack の子なので、タブの mod が無ければ (column のまま) 足さず、※ はタブのわけだけ
+    #[test]
+    fn tree_tab_needs_the_tabs() {
+        let e = Env::new();
+        e.remove_tabs();
+        e.place_tree(TABS_MOD_JSON);
+        let (o, out, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(e.layout(), expected(COLUMN_JSON));
+        assert!(!o[1].notes.iter().any(|n| n.contains("会話の木")), "{o:?}");
+    }
+
+    /// 手で直した pjp-main は書かないので、会話の木の mod が無くなっても子は無い mod を指したまま。※ はそう言い、--force で外す
+    #[test]
+    fn notes_a_tree_tab_left_pointing_at_a_missing_mod() {
+        let e = Env::new();
+        e.place_tree(TABS_MOD_JSON);
+        e.run(APPLY);
+        let mut edited = e.layout();
+        edited.set("theme", OValue::String("graphite".into()));
+        std::fs::write(e.home("layouts/pjp-main.json"), edited.to_pretty()).unwrap();
+        e.remove_tree();
+        let (o, out, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}\n{out}");
+        assert!(
+            o[1].notes
+                .iter()
+                .any(|n| n.contains("pjp-convo-tree を指したまま") && n.contains("--force")),
+            "{o:?}"
+        );
+        assert_eq!(e.layout(), edited, "衝突したら書かない");
+        let (o, out, _) = e.run(FORCE);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(e.layout(), expected(TABBED_JSON));
+    }
+
+    #[test]
+    fn stack_lists_puts_the_tree_first() {
+        let mut v = OValue::parse(
+            r#"{"id":"sidebar-lists","type":"column","children":[{"id":"spaces","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-spaces","props":{"x":1}}},{"id":"agents"}]}"#,
+        )
+        .unwrap();
+        assert!(stack_lists(&mut v, true));
+        assert_eq!(
+            v,
+            OValue::parse(
+                r#"{"id":"sidebar-lists","type":"stack","active":"convo","header":{"content":{"mod":"pjp-sidebar-tabs","props":{"stack":"sidebar-lists"}},"height":36},"children":[{"id":"convo","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-convo-tree"}},{"id":"spaces","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-spaces","props":{"x":1}}},{"id":"agents"}]}"#,
+            )
+            .unwrap()
+        );
+        // convo の子がもうある column は替えない (二重にしない)
+        let json = r#"{"id":"sidebar-lists","type":"column","children":[{"id":"convo"},{"id":"spaces"},{"id":"agents"}]}"#;
+        let mut v = OValue::parse(json).unwrap();
+        assert!(!stack_lists(&mut v, true));
+        assert_eq!(v, OValue::parse(json).unwrap());
+    }
+
     #[test]
     fn stack_lists_turns_only_the_lists_column() {
         let mut v = OValue::parse(
             r#"{"id":"root","children":[{"id":"sidebar-lists","type":"column","size":{"weight":1},"children":[{"id":"spaces"},{"id":"agents"}]}]}"#,
         )
         .unwrap();
-        assert!(stack_lists(&mut v));
+        assert!(stack_lists(&mut v, false));
         assert_eq!(
             v,
             OValue::parse(
@@ -2068,14 +2360,14 @@ mod tests {
             .unwrap()
         );
         let once = v.clone();
-        assert!(!stack_lists(&mut v), "もう stack");
+        assert!(!stack_lists(&mut v, false), "もう stack");
         assert_eq!(v, once);
         // column に active・header の欄があっても二重にしない
         let mut v = OValue::parse(
             r#"{"id":"sidebar-lists","type":"column","active":"agents","header":"tabs","children":[{"id":"spaces"},{"id":"agents"}]}"#,
         )
         .unwrap();
-        assert!(stack_lists(&mut v));
+        assert!(stack_lists(&mut v, false));
         assert_eq!(
             v,
             OValue::parse(
@@ -2091,20 +2383,27 @@ mod tests {
         ] {
             let mut v = OValue::parse(json).unwrap();
             let before = v.clone();
-            assert!(!stack_lists(&mut v), "{json}");
+            assert!(!stack_lists(&mut v, false), "{json}");
             assert_eq!(v, before, "{json}");
         }
     }
 
-    /// dotfiles の repo の pjp-spaces: 置いてよい形 (main.js と place が none の mod.json)。写した元の同梱の spaces (herdr-app を上げたときに
-    /// 元との差を取り込む 3-way の元) が win/herdr-app/upstream/spaces/ にある
+    /// dotfiles の repo の pjp-spaces: 置いてよい形 (main.js と place が none の mod.json)・main.js が読む印の計算 (marks.js)。写した元の同梱の
+    /// spaces (herdr-app を上げたときに元との差を取り込む 3-way の元) が win/herdr-app/upstream/spaces/ にある
     #[test]
     fn real_repo_carries_the_mod() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let src = join_segments(&repo, crate::steps::herdr_app_mods::MODS).join(MOD);
         assert_eq!(check_mod(&src), Ok(()));
         let m = list_mod(src.parent().unwrap(), MOD).unwrap();
-        assert_eq!(m.files, vec!["main.js".to_string(), "mod.json".to_string()]);
+        assert_eq!(
+            m.files,
+            vec![
+                "main.js".to_string(),
+                "marks.js".to_string(),
+                "mod.json".to_string()
+            ]
+        );
         let upstream = join_segments(&repo, UPSTREAM);
         for f in ["main.js", "mod.json"] {
             assert!(upstream.join(f).is_file(), "{f} が {UPSTREAM} に無い");
@@ -2132,10 +2431,33 @@ mod tests {
             assert!(dir.join(file).is_file(), "main.js が使う {file} が無い");
             icons += 1;
         }
-        assert!(icons >= 2, "Spaces と Agents のアイコン: {icons}");
+        assert!(
+            icons >= 3,
+            "会話の木と Spaces と Agents のアイコン: {icons}"
+        );
+        assert!(
+            main.contains(&format!("  {TREE_CHILD}: {{ label:")),
+            "main.js の TABS に会話の木の子 {TREE_CHILD} が無い"
+        );
         assert!(
             main.contains(&format!("const STACK = \"{LISTS}\";")),
             "main.js の既定の stack が {LISTS} でない"
+        );
+    }
+
+    /// dotfiles の repo の pjp-convo-tree (herdr-app-mods が置く): layout から指せる形 (main.js と place が none の mod.json)・印の計算 (marks.js)
+    /// が pjp-spaces の marks.js と同じ中身 (herdr-app は mod のフォルダの外を import させないので写しを置く)
+    #[test]
+    fn real_repo_carries_the_tree_mod() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let mods = join_segments(&repo, crate::steps::herdr_app_mods::MODS);
+        let dir = mods.join(TREE);
+        assert!(dir.join("main.js").is_file());
+        assert_eq!(read_place(TREE, &dir).unwrap().as_deref(), Some("none"));
+        assert_eq!(
+            std::fs::read(dir.join("marks.js")).expect("pjp-convo-tree の marks.js"),
+            std::fs::read(mods.join(MOD).join("marks.js")).expect("pjp-spaces の marks.js"),
+            "pjp-convo-tree/marks.js が pjp-spaces/marks.js の写しでない"
         );
     }
 
