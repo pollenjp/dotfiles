@@ -757,6 +757,8 @@ pub struct HostValues {
     pub t3_clear_claude_entrypoint: bool,
     /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ `PowerValues::default` の値)。使うのは道具の switch `windowsPower` の手順 power だけ
     pub power: PowerValues,
+    /// WSL に入れる distro と名前 (`[wsl]`。書かなければ Ubuntu-24.04 を u24 で)。使うのは道具の switch `windowsWsl` の手順 wsl だけ
+    pub wsl: WslValues,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,
     /// claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。アカウントの名前 → 宣言。値 (token) は持たない)
@@ -784,6 +786,7 @@ impl HostValues {
             sshd_allow_from: None,
             t3_clear_claude_entrypoint: false,
             power: PowerValues::default(),
+            wsl: WslValues::default(),
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
             source: Source::Missing(paths),
@@ -1282,6 +1285,63 @@ fn parse_power(v: &toml::Value) -> Result<PowerValues, String> {
     Ok(p)
 }
 
+/// WSL に入れる distro と、登録する名前 (`[wsl]`)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WslValues {
+    /// `wsl --install --distribution` に渡す名前 (`wsl --list --online` の名前。`distribution`)
+    pub distribution: String,
+    /// `wsl --install --name` に渡す、登録する名前 (`name`)
+    pub name: String,
+}
+
+impl Default for WslValues {
+    /// 書かなければ、新しい PC の手順の値 (Ubuntu-24.04 を u24 の名前で)
+    fn default() -> Self {
+        WslValues {
+            distribution: "Ubuntu-24.04".to_string(),
+            name: "u24".to_string(),
+        }
+    }
+}
+
+/// WSL の distro の名前に書ける字か (英数字と . _ - だけ。1〜64 字)。wsl.exe に渡すので、引用の要る字を入れない
+pub fn wsl_name_ok(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// `[wsl]` を読む。書けるのは distribution・name (英数字と . _ - の 1〜64 字) だけ。書かないキーは既定 (`WslValues::default`)
+fn parse_wsl(v: &toml::Value) -> Result<WslValues, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("wsl は [wsl] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !["distribution", "name"].contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[wsl] に知らないキーがあります: {} (書けるのは distribution・name)",
+            unknown.join(", ")
+        ));
+    }
+    let mut w = WslValues::default();
+    for (key, slot) in [("distribution", &mut w.distribution), ("name", &mut w.name)] {
+        match t.get(key) {
+            None => {}
+            Some(toml::Value::String(s)) if wsl_name_ok(s) => *slot = s.clone(),
+            Some(_) => {
+                return Err(format!(
+                    "[wsl] の {key} は英数字と . _ - だけの 1〜64 字の文字列で書いてください"
+                ));
+            }
+        }
+    }
+    Ok(w)
+}
+
 /// ホストの値の既定の置き場所: dotfiles-private の clone の `win/hosts/<user>@<pc>.toml`。dotfiles-private は dotfiles の clone の隣、
 /// 無ければ bootstrap の置き場 (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles-private`) で探す (`context::clone_dir`)。
 pub fn default_path(repo: &Path, user_profile: Option<&Path>, user: &str, pc: &str) -> PathBuf {
@@ -1449,7 +1509,7 @@ pub fn parse_with_version(
         .map(String::as_str)
         .filter(|k| {
             ![
-                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "notion",
+                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "wsl", "notion",
                 "claude",
             ]
             .contains(k)
@@ -1457,7 +1517,7 @@ pub fn parse_with_version(
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1563,6 +1623,10 @@ pub fn parse_with_version(
         None => PowerValues::default(),
         Some(v) => parse_power(v).map_err(fail)?,
     };
+    let wsl = match t.get("wsl") {
+        None => WslValues::default(),
+        Some(v) => parse_wsl(v).map_err(fail)?,
+    };
     let top_notion = match t.get("notion") {
         None => None,
         Some(v) => Some(parse_notion(v, "notion").map_err(fail)?),
@@ -1589,6 +1653,7 @@ pub fn parse_with_version(
         sshd_allow_from: sshd.allow_from,
         t3_clear_claude_entrypoint,
         power,
+        wsl,
         notion,
         claude_tokens,
         source: Source::File(path.to_path_buf()),
@@ -1642,7 +1707,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 35] = [
+    const RUNNER_TOOLS: [&str; 36] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1676,6 +1741,7 @@ mod tests {
         "windowsGoogleImeOnly",
         "windowsUtf8Locale",
         "windowsOneDriveRemoval",
+        "windowsWsl",
         "pjpPrivateRepos",
         "windowsGh",
     ];
@@ -1788,6 +1854,48 @@ mod tests {
         );
         let e = host("power = 1\n").unwrap_err();
         assert!(e.contains("[power] の表"), "{e}");
+    }
+
+    #[test]
+    fn wsl_values_default_to_the_new_pc_values_and_are_checked() {
+        let want = WslValues {
+            distribution: "Ubuntu-24.04".to_string(),
+            name: "u24".to_string(),
+        };
+        assert_eq!(host("").unwrap().wsl, want);
+        assert_eq!(HostValues::missing(Path::new("h.toml"), groups()).wsl, want);
+        assert_eq!(
+            host("[wsl]\nname = \"dev_2.u\"\n").unwrap().wsl,
+            WslValues {
+                name: "dev_2.u".to_string(),
+                ..want.clone()
+            }
+        );
+        assert_eq!(
+            host("[wsl]\ndistribution = \"Debian\"\nname = \"deb\"\n")
+                .unwrap()
+                .wsl,
+            WslValues {
+                distribution: "Debian".to_string(),
+                name: "deb".to_string(),
+            }
+        );
+        for bad in [
+            "name = \"\"",
+            "name = \"a b\"",
+            "name = \"x'y\"",
+            "name = 1",
+            "distribution = \"Ubuntu;calc\"",
+        ] {
+            let e = host(&format!("[wsl]\n{bad}\n")).unwrap_err();
+            assert!(e.contains("英数字と . _ - だけの 1〜64 字"), "{bad}: {e}");
+        }
+        let long = "a".repeat(65);
+        assert!(host(&format!("[wsl]\nname = \"{long}\"\n")).is_err());
+        let e = host("[wsl]\nuser = \"x\"\n").unwrap_err();
+        assert!(e.contains("[wsl] に知らないキーがあります: user"), "{e}");
+        let e = host("wsl = 1\n").unwrap_err();
+        assert!(e.contains("[wsl] の表"), "{e}");
     }
 
     #[test]
@@ -2546,7 +2654,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",

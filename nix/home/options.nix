@@ -26,6 +26,7 @@
 #   dotfiles.wsl.windowsFiles.googleImeOnly.enable  Windows の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す) か (runner だけ。既定は all だけ on)
 #   dotfiles.wsl.windowsFiles.utf8Locale.enable  Windows の既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にするか (runner だけ。既定は all だけ on。UAC の確認が出て、効くのは再起動の後)
 #   dotfiles.wsl.windowsFiles.oneDriveRemoval.enable  Windows の OneDrive を外すか (runner だけ。既定は all だけ on。リンクしていれば外さずに知らせる)
+#   dotfiles.wsl.windowsFiles.wsl.enable         Windows に WSL と distro (runner のホストの値の [wsl]。既定は Ubuntu-24.04 を u24 で) を入れるか (runner だけ。既定は all だけ on。UAC の確認と再起動が要る)
 #   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
@@ -1549,6 +1550,27 @@ in
         `tools.windowsOneDriveRemoval` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
         `[tools]` に `windowsOneDriveRemoval = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
         minimum なら off)。
+      '';
+    };
+
+    windowsFiles.wsl.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows に WSL と distro を入れるマシンか。distro は runner のホストの値の `[wsl]` (`distribution`・`name`。書かなければ
+        `Ubuntu-24.04` を `u24` の名前で) で、その名前の distro が無いときだけ `wsl --install --distribution <distro> --name <名前> --no-launch` で
+        入れる。WSL そのもの (Virtual Machine Platform) が無ければ、先に `wsl --install --no-distribution` を UAC で昇格させて入れる (確認が 1 回
+        出る)。効くのは Windows を再起動した後で、runner は再起動しない (再起動の後の apply で distro を入れる)。distro の初めてのユーザーを作るのは
+        対話なので手作業 (`wsl -d <名前>` を開く。win/README.md の「WSL」)。
+
+        読むのは Windows の runner だけ (手順 `wsl`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsWsl` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsWsl = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+
+        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
       '';
     };
 

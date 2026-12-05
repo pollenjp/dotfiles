@@ -158,6 +158,7 @@ let
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
     windowsUtf8Locale = "Win の UTF-8";
     windowsOneDriveRemoval = "Win の OneDrive を外す";
+    windowsWsl = "Win の WSL (u24)";
   };
 
   # Windows の runner が手順の gate で読む道具 (win/README.md の「ホストの値」の一覧と同じ)。ホストの要約は、dotfiles-private の
@@ -197,6 +198,7 @@ let
     "windowsGoogleImeOnly"
     "windowsUtf8Locale"
     "windowsOneDriveRemoval"
+    "windowsWsl"
     "pjpPrivateRepos"
     "windowsGh"
   ];
@@ -491,6 +493,9 @@ let
     (windowsFilesTool "windowsOneDriveRemoval" "Windows の OneDrive を外す (リンクしていなければ)" "oneDriveRemoval"
       { }
     )
+    # WSL を入れ、distro (ホストの値の [wsl]。既定は Ubuntu-24.04 を u24 の名前で) を入れる。WSL の機能を入れるときだけ UAC の確認が出て、
+    # 効くのは再起動の後。distro の初めてのユーザーを作るのは対話なので手作業。Windows の runner の手順 wsl だけが読む switch
+    (windowsFilesTool "windowsWsl" "Windows に WSL と distro (ホストの値の [wsl]) を入れる (UAC・再起動)" "wsl" { })
   ];
 
   groupNamed =

@@ -316,7 +316,45 @@ pub const SPECS: &[EnsureSpec] = &[
             "外すには PowerShell で Remove-OneDrive を打つか、dotfiles apply --steps onedrive-removal を流し直す (Windows の「設定」→「アプリ」から外してもよい)",
         ],
     },
+    // WSL と distro (ホストの値の [wsl]。書かなければ Ubuntu-24.04 を u24 の名前で)。WSL の機能が無ければ (%ProgramFiles%\WSL に無い) ps1 が
+    // System32 の wsl.exe を UAC で昇格させて wsl --install --no-distribution を流し (確認が 1 回出る)、効くのは再起動の後 (ps1 が入れた印を置き、
+    // 「再起動で効く」と出す。runner は再起動しない。再起動の後の apply で distro を入れる)。WSL が無いのに、ほかのわけで再起動を待っていれば
+    // 入れずに ※ の手順で知らせる。distro は昇格せずに --no-launch で入れ、初めてのユーザーを作る対話は手作業 (ps1 が次にすることを出す)
+    EnsureSpec {
+        id: "wsl",
+        order: 99,
+        title: "WSL と distro (ホストの値の [wsl]) を入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後)",
+        gate: Gate::Tool("windowsWsl"),
+        script: "win/wsl/Install-Wsl.ps1",
+        params: &[],
+        host_params: Some(wsl_params),
+        command: "Install-Wsl",
+        sync_notice: "",
+        header: "WSL (distro ",
+        check_secs: 60,
+        // distro を落として登録する (数百 MB)。UAC の確認を押すまでの間も待つ
+        apply_secs: 1800,
+        uac: true,
+        reboot: false,
+        ok_text: "WSL と distro (ホストの値の [wsl]) は入っています。",
+        install_notice: "WSL か distro (ホストの値の [wsl]) が入っていないので、入れます",
+        drift: "揃っていない",
+        done: &[
+            "上の出力のとおり入れました (再起動を待っていれば、再起動の後にもう一度流すと distro を入れる。distro の初めてのユーザーは「次にすること」のとおり手で作る)。",
+        ],
+        fix: &[
+            "入れるには dotfiles apply --steps wsl を流し直す (PowerShell の Install-Wsl には、ホストの値と同じ -Distribution・-Name を渡す。WSL の機能は UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
+        ],
+    },
 ];
+
+/// 手順 wsl に渡す、ホストの値の [wsl] の値 (どちらも英数字と . _ - だけ。host.rs が確かめる)
+fn wsl_params(h: &HostValues) -> Vec<(&'static str, String)> {
+    vec![
+        ("Distribution", h.wsl.distribution.clone()),
+        ("Name", h.wsl.name.clone()),
+    ]
+}
 
 /// 手順 power に渡す、ホストの値の [power] の値
 fn power_params(h: &HostValues) -> Vec<(&'static str, String)> {
@@ -1173,6 +1211,56 @@ mod tests {
             assert_eq!(s.uac, uac, "{id}");
             assert_eq!(s.order, 99, "{id}");
             assert!(!s.sync_notice.is_empty(), "{id}");
+        }
+    }
+
+    /// wsl: ホストの値の [wsl] (書かなければ Ubuntu-24.04 を u24 で) を渡し、3 (入っていない) は -IfMissing で入れる (UAC を先に知らせる)。
+    /// 出力に「再起動で効く」があれば ⚠ の行を足す
+    #[test]
+    fn wsl_passes_the_host_wsl_values_and_reports_reboots() {
+        let groups = Groups::embedded().unwrap();
+        let h = crate::host::parse(
+            "[wsl]\ndistribution = \"Debian\"\nname = \"deb\"\n",
+            Path::new("h.toml"),
+            groups.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            wsl_params(&h),
+            vec![
+                ("Distribution", "Debian".to_string()),
+                ("Name", "deb".to_string())
+            ]
+        );
+        let s = spec("wsl");
+        assert_eq!(s.gate, Gate::Tool("windowsWsl"));
+        assert!(s.uac);
+        let missing = (
+            3,
+            vec![
+                "WSL (distro Ubuntu-24.04 を u24 の名前で)".to_string(),
+                "⚠️ WSL が入っていない → Install-Wsl で入れる ⚠️".to_string(),
+            ],
+        );
+        let (o, out, calls) = run(
+            "wsl",
+            &sys(missing, (0, vec!["再起動で効く: WSL の機能は…".into()])),
+            APPLY,
+        );
+        assert_eq!(
+            o,
+            vec![
+                Outcome::new(Kind::Ok, "入れた"),
+                Outcome::new(Kind::Manual, REBOOT_TEXT),
+            ]
+        );
+        assert!(out.contains("UAC の確認が出ることがあります"), "{out}");
+        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
+        for c in &calls {
+            assert!(
+                c.contains("Install-Wsl.ps1' -Distribution 'Ubuntu-24.04' -Name 'u24'"),
+                "{c}"
+            );
         }
     }
 
