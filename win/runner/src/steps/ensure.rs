@@ -1,5 +1,5 @@
-//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI) の
-//! 型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
+//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI) と、
+//! 字体 (MesloLGM Nerd Font) を入れる手順の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
 //! 写さず、1 つの約束で ps1 を流す:
 //!
 //! | `-Check` の終了コード | 意味 | apply がすること |
@@ -141,6 +141,35 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
     winget_app!("voicemeeter", "windowsVoicemeeter", "Voicemeeter Banana", "VB-Audio.Voicemeeter.Banana", uac: true, reboot: true),
+    // MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ)。starship のプロンプトの記号に要り、starship はいつも入るので、どのホストでも
+    // (minimum でも) このユーザーに入れる (UAC は出ない)。Windows Terminal の字体にするのは手順 terminal (win/windows-terminal/managed.json の
+    // profiles.defaults.font.face。order 99 で、この手順の後)。版と SHA-256 (zip と中の 4 つ) は ps1 の表に固定する
+    EnsureSpec {
+        id: "nerd-font",
+        order: 97,
+        title: "MesloLGM Nerd Font を入っていなければこのユーザーに入れる (Nerd Fonts の Release の Meslo.zip。SHA-256 を固定)",
+        gate: Gate::Always,
+        script: "win/nerd-font/Install-NerdFont.ps1",
+        params: &[],
+        host_params: None,
+        command: "Install-NerdFont",
+        subject: "MesloLGM Nerd Font",
+        header: "MesloLGM Nerd Font (Nerd Fonts の Meslo.zip",
+        check_secs: 60,
+        // zip は約 116 MB
+        apply_secs: 900,
+        uac: false,
+        reboot: false,
+        ok_text: "MesloLGM Nerd Font は入っています。",
+        install_notice: "このユーザーに MesloLGM Nerd Font が入っていないので、固定した版の Nerd Fonts の Meslo.zip (約 116 MB) を落として入れます",
+        drift: "揃っていない",
+        done: &[
+            "MesloLGM Nerd Font をこのユーザーに入れました。Windows Terminal を開き直すと使える (字体の設定は手順 terminal が書く)。",
+        ],
+        fix: &[
+            "入れるには PowerShell で Install-NerdFont を打つか、dotfiles apply --steps nerd-font を流し直す",
+        ],
+    },
     // 1Password CLI (op)。WSL の op の wrapper (op-reason) が Windows の op.exe を起こすので、1Password を使う設定の switch (onePassword) で
     // on/off する (op-reason の手順と同じ)。zip の portable で、このユーザーに入る (UAC は出ない。昇格した PowerShell の winget 1.30 以降は
     // 断る)。PATH で op が引ければ、winget 以外で入れたものも入っているとみる
@@ -940,5 +969,19 @@ mod tests {
             assert!(s.host_params.is_none(), "{}", s.id);
         }
         assert_eq!(spec("op-cli").gate, Gate::Tool("onePassword"));
+        // winget のアプリでない手順は、ps1 が見出しと「→ <command> で入れる」(か「で揃える」) の字を持つ
+        for s in SPECS.iter().filter(|s| s.script != WINGET_APP) {
+            let text = std::fs::read_to_string(repo.join(s.script)).unwrap();
+            assert!(text.contains(s.header), "{}: {}", s.id, s.header);
+            assert!(
+                text.contains(&format!("→ {} で入れる", s.command))
+                    || text.contains(&format!("→ {} で揃える", s.command)),
+                "{}",
+                s.id
+            );
+        }
+        // 字体はどのホストでも (minimum でも) 入れる
+        assert_eq!(spec("nerd-font").gate, Gate::Always);
+        assert!(!spec("nerd-font").uac);
     }
 }
