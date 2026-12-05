@@ -5637,6 +5637,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
   - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）
+  - `bootstrap-agy-keybindings.sh` (order 50): `~/.gemini/antigravity-cli/keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみ部分管理（他キーと順序を維持、変更時のみ退避）
   - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
 
 ### Codex CLI の設定と導入
@@ -5649,7 +5650,7 @@ OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言�
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
-  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` のみを部分管理（他設定を保持、変更時のみ退避）
+  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）
   - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse` の `dotfiles-*` コマンド登録のみを部分管理（他設定を保持、変更時のみ退避）
 
 ### python3 と uv

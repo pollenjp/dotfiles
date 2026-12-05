@@ -6,6 +6,7 @@
 pub mod agent_selector;
 pub mod agy_files;
 pub mod agy_hooks;
+pub mod agy_keybindings;
 pub mod agy_settings;
 pub mod agy_skills;
 pub mod bootstrap;
@@ -222,6 +223,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Antigravity (agy) の設定一式 (Windows にしか無い手順)
         Box::new(agy_files::AgyFiles),
         Box::new(agy_hooks::AgyHooks),
+        Box::new(agy_keybindings::AgyKeybindings),
         Box::new(agy_settings::AgySettings),
         Box::new(agy_skills::AgySkills),
         // Codex CLI の設定一式 (Windows にしか無い手順)
@@ -340,6 +342,7 @@ mod tests {
                 (6, "winget"),
                 (50, "agy-files"),
                 (50, "agy-hooks"),
+                (50, "agy-keybindings"),
                 (50, "agy-settings"),
                 (50, "agy-skills"),
                 (50, "claude-env"),
@@ -464,6 +467,7 @@ mod tests {
                 "winget",
                 "agy-files",
                 "agy-hooks",
+                "agy-keybindings",
                 "agy-settings",
                 "agy-skills",
                 "claude-env",

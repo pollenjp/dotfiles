@@ -1356,11 +1356,11 @@ in
       example = true;
       description = ''
         Windows に Antigravity (`agy`。winget の `Google.AntigravityCLI` の portable) を dotfiles が固定した版で入れ、
-        `%USERPROFILE%\.gemini\` の設定一式 (`AGENTS.md`・skills・rules・`hooks.json`・`settings.json` の statusLine) と
+        `%USERPROFILE%\.gemini\` の設定一式 (`AGENTS.md`・skills・rules・`hooks.json`・`keybindings.json`・`settings.json` の statusLine) と
         `agy-git.exe` を置くマシンか。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで
         入れるなら true を書く。
 
-        読むのは Windows の runner だけ (手順 `agy`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-settings`・`agy-hc-skill`・
+        読むのは Windows の runner だけ (手順 `agy`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-keybindings`・`agy-settings`・`agy-hc-skill`・
         `agy-herdr-app-skill`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の `tools.windowsAgy` に落ちる。
         Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く。
         `agy` は自己更新で上がるため、runner は入っていないときだけ入れ、入っている版の方が新しくても下げない (win/README.md の「Antigravity (agy)」)。

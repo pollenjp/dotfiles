@@ -19,9 +19,9 @@
 #   - ~/.local/state/dotfiles/agy-skills.json (無効 skill 一覧。bootstrap-agy-skills.sh が読む)
 #   - PATH の agy-git (git の環境変数だけを agy へ渡して起動するラッパー)
 #
-# ~/.gemini/config/hooks.json・~/.gemini/antigravity-cli/settings.json・claude-skills からの
+# ~/.gemini/config/hooks.json・~/.gemini/antigravity-cli/{keybindings,settings}.json・claude-skills からの
 # skills / rules 配布は、agy やユーザーが実行時に書き換える領域のため、setup の
-# bootstrap-agy-{skills,hooks,settings}.sh が管理する。
+# bootstrap-agy-{skills,hooks,keybindings,settings}.sh が管理する。
 {
   config,
   lib,
