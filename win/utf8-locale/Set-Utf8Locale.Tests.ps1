@@ -114,6 +114,10 @@ try {
     Test-Case '揃えるときは 1 回だけ昇格し、書けたら再起動で効くと出して 0 (再起動はしない)' '0 1 True 揃えた' {
         $r = Invoke-Flow -States @($ja, $utf8); "$($r.Code) $($r.Elevated) $($r.Text.Contains('再起動で効く')) $(Get-LastLine $r.Text)"
     }
+    Test-Case '揃えたら、Windows PowerShell 5.1 のメッセージが英語になることを知らせる (※ の行にはしない)' 'True False' {
+        $r = Invoke-Flow -States @($ja, $utf8)
+        "$($r.Text.Contains('Windows PowerShell 5.1 のメッセージと UI カルチャは英語になる')) $($r.Text.Contains('※ Windows PowerShell'))"
+    }
     Test-Case '書く前の値を残す' 'True' {
         (Get-Content -LiteralPath (Join-Path $StateDir 'utf8-locale.previous.json') -Raw).StartsWith('{"ACP":"932","OEMCP":"932","MACCP":"10001","savedAt":')
     }

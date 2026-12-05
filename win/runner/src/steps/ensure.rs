@@ -6,7 +6,7 @@
 //! | --- | --- | --- |
 //! | 0 | 揃っている | 何もしない |
 //! | 3 | 入っていない | `-IfMissing` を付けて流す |
-//! | 1 | 差がある | 締めの行が「→ <command> で揃える」なら引数なしで流す。「→ ※ の手順で直す」だけなら知らせる (出力の ※ の行を添える) |
+//! | 1 | 差がある | 締めの行が「→ <command> で揃える」なら引数なしで流す。「→ ※ の手順で直す」だけなら知らせる (締めの行の → の前 (揃えないわけ) を行に出し、出力の ※ の行を添える) |
 //! | 2・ほか | 確かめられない | 何もしない |
 //!
 //! - ps1 は状態の表の見出し (`header`) を出す。1 と 3 は、見出しが無ければ確かめられなかった扱い (ps1 が動いていない)
@@ -65,7 +65,8 @@ pub struct EnsureSpec {
     pub ok_text: &'static str,
     /// 入れる前に出す行 (後ろに「(<ps1> -IfMissing。<秒> 秒まで待ちます)。」を足す)
     pub install_notice: &'static str,
-    /// 1 (差がある) の行の頭 (「固定した版と揃っていない」の代わり。「電源の設定がホストの値と違う」)
+    /// 1 (差がある) の行の頭 (「固定した版と揃っていない」の代わり。「電源の設定がホストの値と違う」)。※ の手順で直すときは ps1 の締めの行の
+    /// わけを使い、締めの行が無ければこれを使う
     pub drift: &'static str,
     /// 入れた・揃えた後に添える行
     pub done: &'static [&'static str],
@@ -281,6 +282,7 @@ pub const SPECS: &[EnsureSpec] = &[
         drift: "UTF-8 でない",
         done: &[
             "既定の文字コードを UTF-8 (65001) にしました。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\utf8-locale.previous.json にある (戻し方は win/README.md の「UTF-8 の既定の文字コード」)。",
+            "再起動の後は、Windows PowerShell 5.1 のメッセージと UI カルチャが英語になる (コンソールの文字コードが 65001 になるため。画面と PowerShell 7 は日本語のまま)。",
         ],
         fix: &[
             "揃えるには PowerShell で Set-Utf8Locale を打つか、dotfiles apply --steps utf8-locale を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
@@ -421,9 +423,11 @@ impl Step for EnsureStep {
                 vec![o.note(self.manual_command())]
             }
             Plan::Manual => {
+                // ps1 の締めの行の → の前 (揃えないわけ。「OneDrive にリンクしているので外さない」) を出す。無ければ drift
+                let reason = manual_reason(&r.output).unwrap_or_else(|| s.drift.to_string());
                 let mut o = Outcome::new(
                     Kind::Manual,
-                    format!("{} → ※ の手順で直す (runner は揃えない)", s.drift),
+                    format!("{reason} → ※ の手順で直す (runner は揃えない)"),
                 );
                 let notes = manual_notes(&r.output);
                 if notes.is_empty() {
@@ -467,6 +471,17 @@ fn manual_notes(lines: &[String]) -> Vec<String> {
         .filter_map(|l| l.trim_start().strip_prefix("※ "))
         .map(|n| n.trim_end().to_string())
         .collect()
+}
+
+/// ※ の手順で直すときの締めの行 (「⚠️ <わけ> → ※ の手順で直す ⚠️」) のわけ。いちばん後ろの締めの行を見る。無ければ None
+fn manual_reason(lines: &[String]) -> Option<String> {
+    lines.iter().rev().find_map(|l| {
+        let (head, _) = l.split_once("→ ※ の手順で直す")?;
+        let reason = head
+            .trim_start_matches(|c: char| c == '⚠' || c == '\u{fe0f}' || c.is_whitespace())
+            .trim_end();
+        (!reason.is_empty()).then(|| reason.to_string())
+    })
 }
 
 /// 出力に「再起動で効く」の印の行があるか
@@ -850,13 +865,53 @@ mod tests {
             let (o, _, calls) = run_spec(&SETTING, &sys(manual.clone(), (0, vec![])), mode);
             assert_eq!(o.len(), 1, "{mode:?}");
             assert_eq!(o[0].kind, Kind::Manual, "{mode:?}");
+            // 行には ps1 の締めの行のわけ (→ の前) を出す
             assert_eq!(
                 o[0].text,
-                "ホストの値と違う → ※ の手順で直す (runner は揃えない)"
+                "作り物の設定がホストの値と違う → ※ の手順で直す (runner は揃えない)"
             );
             assert_eq!(o[0].notes, vec!["方針で止められている。管理者に聞く"]);
             assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
         }
+        // 締めの行が無ければ drift を出す
+        let bare = (
+            1,
+            vec![
+                "作り物の設定 (ホストの値)".to_string(),
+                "※ 方針で止められている。管理者に聞く".to_string(),
+            ],
+        );
+        let (o, _, _) = run_spec(&SETTING, &sys(bare, (0, vec![])), Mode::Check);
+        assert_eq!(
+            o[0].text,
+            "ホストの値と違う → ※ の手順で直す (runner は揃えない)"
+        );
+    }
+
+    /// onedrive-removal: リンク・バックアップで外さないときは、どれで外さないかを締めの表の行に出す (ps1 の締めの行の字)
+    #[test]
+    fn onedrive_manual_row_names_the_link_and_backup() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = std::fs::read_to_string(repo.join(spec("onedrive-removal").script)).unwrap();
+        assert!(text.contains("\"⚠️ $(Get-OneDriveKeepReason -Folders $state.Folders -BackedUp $state.BackedUp) → ※ の手順で直す ⚠️\""));
+        let linked = (
+            1,
+            vec![
+                "OneDrive (外す。リンクしていれば外さない)".to_string(),
+                "⚠ リンクしている     : C:\\Users\\a\\OneDrive (同期するフォルダー)".to_string(),
+                "⚠️ OneDrive にリンクしていて、フォルダー (デスクトップ・ドキュメント・ピクチャ) もバックアップしているので外さない → ※ の手順で直す ⚠️".to_string(),
+                "※ リンクを解除する: …".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("onedrive-removal", &sys(linked, (0, vec![])), APPLY);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Manual);
+        assert_eq!(
+            o[0].text,
+            "OneDrive にリンクしていて、フォルダー (デスクトップ・ドキュメント・ピクチャ) もバックアップしているので外さない → ※ の手順で直す (runner は揃えない)"
+        );
+        assert_eq!(o[0].notes, vec!["リンクを解除する: …"]);
+        assert_eq!(ends(&calls), vec!["-Check"]);
     }
 
     #[test]
