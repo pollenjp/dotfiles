@@ -719,6 +719,9 @@ function Write-PortableVerdict {
     }
 }
 
+# 入れた後に版を読み直す前に待つ (試験は差し替える)
+function Wait-PortableRetry { Start-Sleep -Seconds 5 }
+
 # 揃える流れ (頭の「流れ」の ①〜⑥)。終了コードを返す。-Check は何も変えない。-IfMissing は入っていないときだけ入れ、入っていれば -Check と同じ
 function Invoke-WingetPortable {
     param([hashtable]$Tool, [string]$Version, [switch]$Check, [switch]$IfMissing)
@@ -828,9 +831,15 @@ function Invoke-WingetPortable {
     }
     $null = Invoke-PortableHook -Tool $Tool -Name 'AfterWinget' -State $state
 
-    # ⑥ 揃ったかを読み直して確かめる
+    # ⑥ 揃ったかを読み直して確かめる。入れたばかりの exe は、初めて起こすときに Windows の走査 (Defender など) で起こせない・遅れる
+    # ことがあるので、exe があるのに版を読めなければ、少し待って 2 回まで読み直す
     Write-Host ''
     $after = Get-PortableState -Tool $Tool -Target $Version
+    for ($retry = 0; ($retry -lt 2) -and $after.Exists -and (-not $after.Installed); $retry++) {
+        Write-Host "入れた $($Tool.ExeName) の版をまだ読めない (入れたばかりの exe は、初めて起こすときに遅れることがある)。少し待って読み直す"
+        Wait-PortableRetry
+        $after = Get-PortableState -Tool $Tool -Target $Version
+    }
     Write-PortableState -Tool $Tool -State $after -Target $Version
     if ((Get-PortableExitCode -Tool $Tool -State $after) -eq 0) {
         Write-Host '揃った'
