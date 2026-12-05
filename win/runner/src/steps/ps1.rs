@@ -172,7 +172,7 @@ const RELAY_SYNCED: &str = "Windows の op-reason の SSH の中継を揃えま�
 const SSHD_BAD_KEYS: &str = "鍵の写しに読めない行がある";
 const SSHD_BAD_KEYS_RUNNER: &str = "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] authorizedKeys どおりに置き直す";
 
-pub(super) const UAC_LEFT: &str = "Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
+pub(super) const UAC_LEFT: &str = "[段 3: 人] Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
 
 /// 1Password の鍵を確かめる手順 (`one_password`) で、入れた後に 1Password を使うホスト (道具の switch onePassword が on) にだけ添える行
 /// (WSL の bootstrap-windows-openssh.sh の入れた後の行と同じ字)
@@ -319,10 +319,10 @@ pub const SPECS: &[Ps1Spec] = &[
         ],
         synced: &[],
         manual_fix: &[
-            "揃えるには PowerShell で Install-OpenSSH を打つ (差があれば Windows に UAC が 1 回出る。runner は揃えない: UAC を押すまで止まり、動いている ssh も巻き込むため)",
+            "[段 1: コマンド] 揃えるには PowerShell で Install-OpenSSH を打つ (差があれば Windows に UAC が 1 回出る。runner は揃えない: UAC を押すまで止まり、動いている ssh も巻き込むため)",
         ],
         sync_fix: &[
-            "入れ直すには PowerShell で Install-OpenSSH -IfMissing を打つ (Windows に UAC が 1 回出る)",
+            "[段 1: コマンド] 入れ直すには PowerShell で Install-OpenSSH -IfMissing を打つ (Windows に UAC が 1 回出る)",
         ],
         releases_file: false,
         ssh_relay: false,
@@ -739,10 +739,10 @@ pub const SPECS: &[Ps1Spec] = &[
         installed: &["Windows に Claude Desktop (MSIX) を入れました。"],
         synced: &[],
         manual_fix: &[
-            "揃えるには PowerShell で Install-ClaudeDesktop を打つ (上げるときは先に Claude を終え (☰ > File > Exit)、UAC の確認が 1 回出る。pin を足すだけなら UAC は出ない。runner は上げない: Claude Desktop は自動更新で自分で上がる)",
+            "[段 1: コマンド] 揃えるには PowerShell で Install-ClaudeDesktop を打つ (上げるときは先に Claude を終え (☰ > File > Exit)、UAC の確認が 1 回出る。pin を足すだけなら UAC は出ない。runner は上げない: Claude Desktop は自動更新で自分で上がる)",
         ],
         sync_fix: &[
-            "入れるには PowerShell で Install-ClaudeDesktop を打つか、dotfiles apply --steps claude-desktop を流し直す (Windows のデスクトップに UAC の確認が出る。SSH の会話では出せないので、デスクトップの端末で流す)",
+            "[段 1: コマンド] 入れるには PowerShell で Install-ClaudeDesktop を打つか、dotfiles apply --steps claude-desktop を流し直す (Windows のデスクトップに UAC の確認が出る。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
         releases_file: false,
         ssh_relay: false,
@@ -752,15 +752,15 @@ pub const SPECS: &[Ps1Spec] = &[
         output_fixes: &[
             (
                 "winget show --versions に無い",
-                "固定した版が winget に無いので、入れることも上げることもできない。repo の版 (Install-ClaudeDesktop.ps1 の -Version) を winget show --id Anthropic.Claude --versions にある版 (7 日の猶予を過ぎたもの) へ変える",
+                "[段 1: コマンド] 固定した版が winget に無いので、入れることも上げることもできない。repo の版 (Install-ClaudeDesktop.ps1 の -Version) を winget show --id Anthropic.Claude --versions にある版 (7 日の猶予を過ぎたもの) へ変える",
             ),
             (
                 "比べられない",
-                "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で Get-AppxPackage -Name Claude を打って入っている版を確かめる",
+                "[段 1: コマンド] 入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で Get-AppxPackage -Name Claude を打って入っている版を確かめる",
             ),
             (
                 "UAC の確認を断った",
-                "UAC の確認で「はい」を押さなかったか、出せなかった (SSH の会話など)。デスクトップの PowerShell で Install-ClaudeDesktop を打つか、dotfiles apply --steps claude-desktop を流し直して「はい」を押す",
+                "[段 1: コマンド] UAC の確認で「はい」を押さなかったか、出せなかった (SSH の会話など)。デスクトップの PowerShell で Install-ClaudeDesktop を打つか、dotfiles apply --steps claude-desktop を流し直して「はい」を押す",
             ),
         ],
         install_notice: None,
@@ -770,8 +770,8 @@ pub const SPECS: &[Ps1Spec] = &[
             mark: "旧来の exe の Claude が残っている",
             text: "旧来の exe の Claude (Squirrel。%LOCALAPPDATA%\\AnthropicClaude) が残っている → ※ の手順で外す (runner は外さない。MSIX が入っていなければ、外した後の dotfiles apply で入れる)",
             notes: &[
-                "旧来の exe の Claude を開くと Cowork が無い。外すには、Claude を終えてから (☰ > File > Exit)、管理者でない PowerShell で & \"$env:LOCALAPPDATA\\AnthropicClaude\\Update.exe\" --uninstall -s を打つ",
-                "終わったら %LOCALAPPDATA%\\AnthropicClaude と、スタートメニューの %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Claude.lnk を消す (win/README.md の「Claude Desktop」)",
+                "[段 1: コマンド] 旧来の exe の Claude を開くと Cowork が無い。外すには、Claude を終えてから (☰ > File > Exit)、管理者でない PowerShell で & \"$env:LOCALAPPDATA\\AnthropicClaude\\Update.exe\" --uninstall -s を打つ",
+                "[段 1: コマンド] 終わったら %LOCALAPPDATA%\\AnthropicClaude と、スタートメニューの %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Claude.lnk を消す (win/README.md の「Claude Desktop」)",
             ],
         }),
         notices: &[
@@ -779,7 +779,8 @@ pub const SPECS: &[Ps1Spec] = &[
                 mark: "仮想マシン プラットフォーム (VirtualMachinePlatform) が off",
                 text: "仮想マシン プラットフォーム (VirtualMachinePlatform) が off なので、Cowork は使えない (runner は on にしない)",
                 notes: &[
-                    "on にするには、管理者の PowerShell で Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All を打ち、Windows を再起動する (シャットダウンでなく再起動。win/README.md の「Claude Desktop」)",
+                    "[段 1: コマンド] on にするには、管理者の PowerShell で Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All を打つ (UAC の確認が出る)",
+                    "[段 3: 人] 続けて Windows を再起動する (シャットダウンでなく再起動。win/README.md の「Claude Desktop」)",
                 ],
             },
             // 下の 2 つの設定が読めない (書いている途中など。⚠ にはしないが、締めの表で無事に見えないように知らせる)
@@ -787,14 +788,14 @@ pub const SPECS: &[Ps1Spec] = &[
                 mark: "システムトレイの設定 (claude_desktop_config.json の preferences.menuBarEnabled) が読めない",
                 text: "Claude Desktop のシステムトレイの設定が読めない (claude_desktop_config.json の preferences.menuBarEnabled)",
                 notes: &[
-                    "Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
+                    "[段 2: 画面] Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
                 ],
             },
             Marked {
                 mark: "スタートアップ時に実行の状態 (startup task ClaudeStartup の State) が読めない",
                 text: "Claude Desktop のスタートアップ時に実行の状態が読めない (startup task ClaudeStartup の State)",
                 notes: &[
-                    "Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
+                    "[段 2: 画面] Claude の設定 > デスクトップアプリ で確かめる (on なら off にする。runner は書き換えない)",
                 ],
             },
         ],
@@ -805,14 +806,14 @@ pub const SPECS: &[Ps1Spec] = &[
                 mark: "Claude Desktop のシステムトレイが on",
                 text: "Claude Desktop のシステムトレイが on → Claude の設定 > デスクトップアプリ の「システムトレイ」を off にする (runner は設定を書き換えない)",
                 notes: &[
-                    "窓を閉じても Claude は終わらずにトレイで動き続ける。開いていないときにリモートから操作されないよう、off にしておく (win/README.md の「Claude Desktop」)",
+                    "[段 2: 画面] 窓を閉じても Claude は終わらずにトレイで動き続ける。開いていないときにリモートから操作されないよう、off にしておく (win/README.md の「Claude Desktop」)",
                 ],
             },
             Marked {
                 mark: "Claude Desktop のスタートアップ時に実行が on",
                 text: "Claude Desktop のスタートアップ時に実行が on → Claude の設定 > デスクトップアプリ の「スタートアップ時に実行」を off にする (runner は設定を書き換えない)",
                 notes: &[
-                    "Windows にサインインしたときに Claude が起きる (win/README.md の「Claude Desktop」)",
+                    "[段 2: 画面] Windows にサインインしたときに Claude が起きる (win/README.md の「Claude Desktop」)",
                 ],
             },
         ],
@@ -1560,7 +1561,7 @@ impl Ps1Step {
             relay.push_str(" -KeysFrom runner");
         }
         format!(
-            "PowerShell で {} -Check{relay} を打つと、同じことを確かめられる",
+            "[段 1: コマンド] PowerShell で {} -Check{relay} を打つと、同じことを確かめられる",
             self.0.command
         )
     }
@@ -1999,6 +2000,8 @@ mod tests {
     //! - PowerShell のコマンドの組み立て (UTF-8・$LASTEXITCODE = 2・' の重ね・herdr-app の -ReleasesFile・pwsh が無ければ powershell)
     //! - -EncodedCommand の本文 (UTF-16LE の base64。PowerShell の [Convert]::ToBase64String と同じ字。本物の PowerShell が " と改行を含む本文を
     //!   そのまま流す (Windows))
+    //! - 段の印: openssh・claude-desktop の ※ の行 (manual_fix・sync_fix・出力の印ごとの直し方・旧来の exe・知らせるだけの行・人が切り替える
+    //!   設定) と UAC_LEFT は、頭に段の印を付ける
 
     use super::*;
     use crate::host::{Groups, HostValues};
@@ -2009,6 +2012,26 @@ mod tests {
 
     fn spec(id: &str) -> &'static Ps1Spec {
         SPECS.iter().find(|s| s.id == id).unwrap()
+    }
+
+    /// 段の印: 新しい PC の流れで出る openssh・claude-desktop の ※ の行は、どれも頭に段の印 (report::TIERS) を付ける
+    #[test]
+    fn new_pc_ps1_notes_carry_a_tier() {
+        for id in ["openssh", "claude-desktop"] {
+            let s = spec(id);
+            let mut notes: Vec<&str> = Vec::new();
+            notes.extend(s.manual_fix.iter().copied());
+            notes.extend(s.sync_fix.iter().copied());
+            notes.extend(s.output_fixes.iter().map(|(_, f)| *f));
+            for m in s.leftover.iter().chain(s.notices).chain(s.alerts) {
+                notes.extend(m.notes.iter().copied());
+            }
+            assert!(!notes.is_empty(), "{id}");
+            for n in notes {
+                assert!(crate::report::note_tier(n).is_some(), "{id}: {n}");
+            }
+        }
+        assert_eq!(crate::report::note_tier(UAC_LEFT), Some(3));
     }
 
     fn header_line(s: &Ps1Spec) -> String {

@@ -263,21 +263,21 @@ function Invoke-RemoveOneDrive {
     }
     if ($status -eq 'Unknown') {
         Write-Host '⚠️ OneDrive にリンクしているかを読めないので外さない → ※ の手順で直す ⚠️' -ForegroundColor Yellow
-        Write-Host '※ タスクトレイの OneDrive → 設定 →「アカウント」でリンクしているかを見て、していなければ Windows の「設定」→「アプリ」から Microsoft OneDrive を外す'
+        Write-Host '※ [段 2: 画面] タスクトレイの OneDrive → 設定 →「アカウント」でリンクしているかを見て、していなければ Windows の「設定」→「アプリ」から Microsoft OneDrive を外す'
         return 2
     }
     if ($status -eq 'Linked') {
         Write-Host "⚠️ $(Get-OneDriveKeepReason -Folders $state.Folders -BackedUp $state.BackedUp) → ※ の手順で直す ⚠️" -ForegroundColor Yellow
-        Write-Host '※ OneDrive のファイルを残したいなら、先に OneDrive の外へ写す (リンクを解除しても、%USERPROFILE%\OneDrive に落としてあるファイルは残る)'
-        Write-Host '※ フォルダーのバックアップを止める: タスクトレイの OneDrive → 設定 → 「同期とバックアップ」→「バックアップを管理」で、デスクトップ・ドキュメント・画像を止める'
-        Write-Host '※ リンクを解除する: タスクトレイの OneDrive → 設定 → 「アカウント」→「この PC からリンクを解除」。終わったら dotfiles apply --steps onedrive-removal (Remove-OneDrive) を流し直す'
-        Write-Host '※ OneDrive をこのまま使うなら、ホストの値の [tools] に windowsOneDriveRemoval = false を書くと、runner はこの手順を流さなくなる'
+        Write-Host '※ [段 1: コマンド] OneDrive のファイルを残したいなら、先に OneDrive の外へ写す (リンクを解除しても、%USERPROFILE%\OneDrive に落としてあるファイルは残る)'
+        Write-Host '※ [段 2: 画面] フォルダーのバックアップを止める: タスクトレイの OneDrive → 設定 → 「同期とバックアップ」→「バックアップを管理」で、デスクトップ・ドキュメント・画像を止める'
+        Write-Host '※ [段 2: 画面] リンクを解除する: タスクトレイの OneDrive → 設定 → 「アカウント」→「この PC からリンクを解除」。終わったら dotfiles apply --steps onedrive-removal (Remove-OneDrive) を流し直す'
+        Write-Host '※ [段 1: コマンド] OneDrive をこのまま使うなら、ホストの値の [tools] に windowsOneDriveRemoval = false を書くと、runner はこの手順を流さなくなる'
         return 1
     }
     if ($status -eq 'Machine') {
         Write-Host '⚠️ OneDrive が PC 全体に入っている (外すとほかのユーザーにも効くので、runner は外さない) → ※ の手順で直す ⚠️' -ForegroundColor Yellow
-        Write-Host '※ この PC のほかのユーザーが OneDrive を使っていなければ、Windows の「設定」→「アプリ」→「インストールされているアプリ」の Microsoft OneDrive から外す (UAC の確認が出る)'
-        Write-Host '※ 残すなら、ホストの値の [tools] に windowsOneDriveRemoval = false を書くと、runner はこの手順を流さなくなる'
+        Write-Host '※ [段 2: 画面] この PC のほかのユーザーが OneDrive を使っていなければ、Windows の「設定」→「アプリ」→「インストールされているアプリ」の Microsoft OneDrive から外す (UAC の確認が出る)'
+        Write-Host '※ [段 1: コマンド] 残すなら、ホストの値の [tools] に windowsOneDriveRemoval = false を書くと、runner はこの手順を流さなくなる'
         return 1
     }
     if ($Check) {

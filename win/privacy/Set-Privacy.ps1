@@ -237,7 +237,7 @@ function Format-PrivacyManualNotes {
     param([object[]]$Items, [hashtable]$Statuses, [hashtable]$PolicyValues)
     foreach ($item in $Items) {
         if ($Statuses[$item.Key] -eq 'Screen') {
-            "※ $($item.Screen)"
+            "※ [段 2: 画面] $($item.Screen)"
             continue
         }
         if ($Statuses[$item.Key] -ne 'Policy') { continue }
@@ -246,7 +246,7 @@ function Format-PrivacyManualNotes {
                 $v = $PolicyValues[$k]
                 if ($null -ne $v -and @($p.Block) -contains "$v") { "$k = $v" }
             }) -join '・'
-        "※ $($item.Label)は、組織の管理 (グループ ポリシーか MDM: $set) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く"
+        "※ [段 3: 人] $($item.Label)は、組織の管理 (グループ ポリシーか MDM: $set) が共有する側に決めている (runner は書かない)。外せるなら管理者に聞く"
     }
 }
 
@@ -262,7 +262,7 @@ function Format-PrivacySshNote {
     param([object[]]$Items)
     $labels = @($Items | Where-Object { $_.Scope -eq 'Machine' } | ForEach-Object { $_.Label }) -join '・'
     if (-not $labels) { return }
-    "※ PC 全体の値 ($labels) は UAC の確認が要るが、管理者でない SSH の会話では出せない。デスクトップの端末で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流す"
+    "※ [段 1: コマンド] PC 全体の値 ($labels) は UAC の確認が要るが、管理者でない SSH の会話では出せない。デスクトップの端末で Set-Privacy -Scope Machine を打つか、dotfiles apply --steps privacy-machine を流す"
 }
 
 # 書く前の値を残す JSON (戻すときの値)。値の無いものは null。読むだけの値 (Screen を持つもの) は書かないので残さない
@@ -390,7 +390,7 @@ function Invoke-SetPrivacy {
     if (-not (Test-PrivacyRegistry)) {
         foreach ($s in $scopes) { Write-Host (Get-PrivacyHeader -Scope $s) }
         Write-Host '⚠️ プライバシーの設定 (レジストリ) を読めない → ※ の手順で直す ⚠️' -ForegroundColor Yellow
-        Write-Host "※ Windows の PowerShell で $self -Check を打って、答えるかを確かめる"
+        Write-Host "※ [段 1: コマンド] Windows の PowerShell で $self -Check を打って、答えるかを確かめる"
         return 2
     }
     # 書く前の値を残すときに書く 7 つ全部を残すので、読むのはいつも全部
