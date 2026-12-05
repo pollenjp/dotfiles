@@ -454,6 +454,10 @@ function Remove-OneDrive { & "$HOME\.config\powershell\Remove-OneDrive.ps1" @arg
 # 「WSL」)。-Check なら確かめるだけ。WSL の機能は UAC の確認が出て、効くのは再起動の後 (再起動はしない)。初めてのユーザーは wsl -d <名前> で手で作る。
 function Install-Wsl { & "$HOME\.config\powershell\Install-Wsl.ps1" @args }
 
+# プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶもの) を共有しない側に揃える。中身は同じ場所へ配る
+# Set-Privacy.ps1 (win/README.md の「プライバシーの設定」)。-Check なら確かめるだけ。-Scope User・Machine で片方だけ (PC 全体の値は UAC の確認が 1 回出る)。
+function Set-Privacy { & "$HOME\.config\powershell\Set-Privacy.ps1" @args }
+
 # Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
 # (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher

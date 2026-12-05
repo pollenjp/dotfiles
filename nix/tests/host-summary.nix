@@ -263,7 +263,7 @@ let
         && builtins.elemAt (lines carolMd) 2 == "🌐 [HTML 版: carol@three の道具](./html/carol@three.html)"
         && hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
         && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
-        && hasInfix "- 入る道具: 6 / 47 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
+        && hasInfix "- 入る道具: 6 / 48 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
         && hasInfix "ntn (Notion の CLI) on" carolMd
         && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
         && !(hasInfix "効かない道具" carolMd)
@@ -538,7 +538,7 @@ let
           ]
         && lib.hasPrefix "# 登録したホストの道具\n\n🌐 [HTML 版: 登録したホストの道具](./html/hosts.html)\n" files."README.md"
         &&
-          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 6 / 47 |"
+          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 6 / 48 |"
             files."README.md"
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"

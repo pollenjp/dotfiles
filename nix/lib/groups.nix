@@ -159,6 +159,7 @@ let
     windowsUtf8Locale = "Win の UTF-8";
     windowsOneDriveRemoval = "Win の OneDrive を外す";
     windowsWsl = "Win の WSL (u24)";
+    windowsPrivacy = "Win のプライバシー";
   };
 
   # Windows の runner が手順の gate で読む道具 (win/README.md の「ホストの値」の一覧と同じ)。ホストの要約は、dotfiles-private の
@@ -199,6 +200,7 @@ let
     "windowsUtf8Locale"
     "windowsOneDriveRemoval"
     "windowsWsl"
+    "windowsPrivacy"
     "pjpPrivateRepos"
     "windowsGh"
   ];
@@ -496,6 +498,9 @@ let
     # WSL を入れ、distro (ホストの値の [wsl]。既定は Ubuntu-24.04 を u24 の名前で) を入れる。WSL の機能を入れるときだけ UAC の確認が出て、
     # 効くのは再起動の後。distro の初めてのユーザーを作るのは対話なので手作業。Windows の runner の手順 wsl だけが読む switch
     (windowsFilesTool "windowsWsl" "Windows に WSL と distro (ホストの値の [wsl]) を入れる (UAC・再起動)" "wsl" { })
+    # プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶもの) を共有しない側に揃える。このユーザーの値は
+    # privacy-user、PC 全体の値は privacy-machine (UAC の確認が出る) が書く。Windows の runner の 2 つの手順だけが読む switch
+    (windowsFilesTool "windowsPrivacy" "Windows のプライバシーの設定を共有しない側に揃える (PC 全体のものは UAC)" "privacy" { })
   ];
 
   groupNamed =

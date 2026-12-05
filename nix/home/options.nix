@@ -27,6 +27,7 @@
 #   dotfiles.wsl.windowsFiles.utf8Locale.enable  Windows の既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にするか (runner だけ。既定は all だけ on。UAC の確認が出て、効くのは再起動の後)
 #   dotfiles.wsl.windowsFiles.oneDriveRemoval.enable  Windows の OneDrive を外すか (runner だけ。既定は all だけ on。リンクしていれば外さずに知らせる)
 #   dotfiles.wsl.windowsFiles.wsl.enable         Windows に WSL と distro (runner のホストの値の [wsl]。既定は Ubuntu-24.04 を u24 で) を入れるか (runner だけ。既定は all だけ on。UAC の確認と再起動が要る)
+#   dotfiles.wsl.windowsFiles.privacy.enable     Windows のプライバシーの設定 (位置情報・診断データ・広告 ID など) を共有しない側に揃えるか (runner だけ。既定は all だけ on。PC 全体のものは UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
@@ -1571,6 +1572,28 @@ in
         minimum なら off)。
 
         false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
+      '';
+    };
+
+    windowsFiles.privacy.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows のプライバシーの設定 (新しい PC のセットアップ (OOBE) の「デバイスのプライバシー設定の選択」で選ぶもの) を、共有しない側に
+        揃えるマシンか。このユーザーの値 (手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識。HKCU) は
+        手順 `privacy-user` が、PC 全体の値 (位置情報サービス・デバイスの検索・診断データを必須だけに。HKLM) は手順 `privacy-machine` が書く
+        (PC 全体の値は UAC の確認が 1 回出る)。書くのは Windows の「設定」のトグルが書く値で、組織の管理 (グループ ポリシー・MDM) の値は書かない
+        (共有する側に決まっていれば、書かずに知らせる)。前の値は `%LOCALAPPDATA%\dotfiles\state\privacy.previous.json` に残す (win/README.md の
+        「プライバシーの設定」に戻し方)。
+
+        読むのは Windows の runner だけ (WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsPrivacy` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsPrivacy = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+
+        false に戻しても、書いた値は戻さない (runner が見なくなるだけ。戻し方は win/README.md)。
       '';
     };
 
