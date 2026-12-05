@@ -172,7 +172,7 @@ const RELAY_SYNCED: &str = "Windows の op-reason の SSH の中継を揃えま�
 const SSHD_BAD_KEYS: &str = "鍵の写しに読めない行がある";
 const SSHD_BAD_KEYS_RUNNER: &str = "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] authorizedKeys どおりに置き直す";
 
-const UAC_LEFT: &str = "Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
+pub(super) const UAC_LEFT: &str = "Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
 
 /// 1Password の鍵を確かめる手順 (`one_password`) で、入れた後に 1Password を使うホスト (道具の switch onePassword が on) にだけ添える行
 /// (WSL の bootstrap-windows-openssh.sh の入れた後の行と同じ字)

@@ -10,8 +10,8 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 3 / 34 |
-| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 34 / 34 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 3 / 42 |
+| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 42 / 42 |
 
 `minimum` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -70,6 +70,14 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の Google Chrome | `wsl.windowsFiles.chrome.enable` | on | on | `wsl.windowsFiles.enable` |
 | Windows の 1Password (デスクトップアプリ) | `wsl.windowsFiles.onePassword.enable` | off | on | `wsl.windowsFiles.enable` |
 | git の名前とメール (pollenjp・pollenjp-sub) | `git.identity.enable` | off | on |  |
+| Windows の Everything | `wsl.windowsFiles.everything.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の 7-Zip | `wsl.windowsFiles.sevenZip.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の Notion (デスクトップ版) | `wsl.windowsFiles.notionApp.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の Discord | `wsl.windowsFiles.discord.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の OBS Studio | `wsl.windowsFiles.obsStudio.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の Slack | `wsl.windowsFiles.slack.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の ScreenToGif | `wsl.windowsFiles.screenToGif.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の Voicemeeter Banana | `wsl.windowsFiles.voicemeeter.enable` | off | on | `wsl.windowsFiles.enable` |
 
 ## 作り物のホストの値
 
@@ -118,3 +126,11 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の Google Chrome | on | on | on | – |
 | Windows の 1Password (デスクトップアプリ) | off | off | on | – |
 | git の名前とメール (pollenjp・pollenjp-sub) | off | off | on | on |
+| Windows の Everything | off | off | on | – |
+| Windows の 7-Zip | off | off | on | – |
+| Windows の Notion (デスクトップ版) | off | off | on | – |
+| Windows の Discord | off | off | on | – |
+| Windows の OBS Studio | off | off | on | – |
+| Windows の Slack | off | off | on | – |
+| Windows の ScreenToGif | off | off | on | – |
+| Windows の Voicemeeter Banana | off | off | on | – |
