@@ -10,8 +10,8 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 3 / 42 |
-| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 42 / 42 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 3 / 46 |
+| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 46 / 46 |
 
 `minimum` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -78,6 +78,10 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の Slack | `wsl.windowsFiles.slack.enable` | off | on | `wsl.windowsFiles.enable` |
 | Windows の ScreenToGif | `wsl.windowsFiles.screenToGif.enable` | off | on | `wsl.windowsFiles.enable` |
 | Windows の Voicemeeter Banana | `wsl.windowsFiles.voicemeeter.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の電源とスクリーンセーバー (ホストの値の [power]) | `wsl.windowsFiles.power.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の日本語の入力方式を Google 日本語入力だけにする | `wsl.windowsFiles.googleImeOnly.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の既定の文字コードを UTF-8 にする (UAC・再起動) | `wsl.windowsFiles.utf8Locale.enable` | off | on | `wsl.windowsFiles.enable` |
+| Windows の OneDrive を外す (リンクしていなければ) | `wsl.windowsFiles.oneDriveRemoval.enable` | off | on | `wsl.windowsFiles.enable` |
 
 ## 作り物のホストの値
 
@@ -134,3 +138,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の Slack | off | off | on | – |
 | Windows の ScreenToGif | off | off | on | – |
 | Windows の Voicemeeter Banana | off | off | on | – |
+| Windows の電源とスクリーンセーバー (ホストの値の [power]) | off | off | on | – |
+| Windows の日本語の入力方式を Google 日本語入力だけにする | off | off | on | – |
+| Windows の既定の文字コードを UTF-8 にする (UAC・再起動) | off | off | on | – |
+| Windows の OneDrive を外す (リンクしていなければ) | off | off | on | – |

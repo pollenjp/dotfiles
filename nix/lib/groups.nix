@@ -154,6 +154,10 @@ let
     windowsSlack = "Win の Slack";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
+    windowsPower = "Win の電源";
+    windowsGoogleImeOnly = "Win の IME (Google だけ)";
+    windowsUtf8Locale = "Win の UTF-8";
+    windowsOneDriveRemoval = "Win の OneDrive を外す";
   };
 
   # Windows の runner が手順の gate で読む道具 (win/README.md の「ホストの値」の一覧と同じ)。ホストの要約は、dotfiles-private の
@@ -189,6 +193,10 @@ let
     "windowsSlack"
     "windowsScreenToGif"
     "windowsVoicemeeter"
+    "windowsPower"
+    "windowsGoogleImeOnly"
+    "windowsUtf8Locale"
+    "windowsOneDriveRemoval"
     "pjpPrivateRepos"
     "windowsGh"
   ];
@@ -474,6 +482,15 @@ let
     (windowsFilesTool "windowsSlack" "Windows の Slack" "slack" { })
     (windowsFilesTool "windowsScreenToGif" "Windows の ScreenToGif" "screenToGif" { })
     (windowsFilesTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" "voicemeeter" { })
+    # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
+    # utf8-locale・onedrive-removal だけが読む switch (WSL の setup に同じ手順は無い)。電源の値はホストの値の [power]
+    (windowsFilesTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" "power" { })
+    (windowsFilesTool "windowsGoogleImeOnly" "Windows の日本語の入力方式を Google 日本語入力だけにする" "googleImeOnly" { })
+    # 既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にする。HKLM を書くので UAC の確認が出て、効くのは再起動の後
+    (windowsFilesTool "windowsUtf8Locale" "Windows の既定の文字コードを UTF-8 にする (UAC・再起動)" "utf8Locale" { })
+    (windowsFilesTool "windowsOneDriveRemoval" "Windows の OneDrive を外す (リンクしていなければ)" "oneDriveRemoval"
+      { }
+    )
   ];
 
   groupNamed =

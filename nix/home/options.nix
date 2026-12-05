@@ -22,6 +22,10 @@
 #   dotfiles.wsl.windowsFiles.slack.enable       Windows に Slack を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
 #   dotfiles.wsl.windowsFiles.screenToGif.enable Windows に ScreenToGif を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出ることがある)
 #   dotfiles.wsl.windowsFiles.voicemeeter.enable Windows に Voicemeeter Banana を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認と再起動が要る)
+#   dotfiles.wsl.windowsFiles.power.enable       Windows の電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを runner のホストの値の [power] に揃えるか (runner だけ。既定は all だけ on)
+#   dotfiles.wsl.windowsFiles.googleImeOnly.enable  Windows の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す) か (runner だけ。既定は all だけ on)
+#   dotfiles.wsl.windowsFiles.utf8Locale.enable  Windows の既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にするか (runner だけ。既定は all だけ on。UAC の確認が出て、効くのは再起動の後)
+#   dotfiles.wsl.windowsFiles.oneDriveRemoval.enable  Windows の OneDrive を外すか (runner だけ。既定は all だけ on。リンクしていれば外さずに知らせる)
 #   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
 #   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
@@ -1469,6 +1473,83 @@ in
       package = "VB-Audio.Voicemeeter.Banana";
       step = "voicemeeter";
       install = "machine スコープのインストーラーで、入れるときに UAC の確認が出る。仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後 (runner は再起動しない)";
+    };
+
+    windowsFiles.power.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows の電源 (電源につないだときの、画面を消すまで・スリープするまで・休止状態にするまでの時間) とスクリーンセーバーを、
+        runner のホストの値の `[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`。書かなければ 120 分・300 分・
+        しない・なし) に揃えるマシンか。`powercfg /change` (今の電源プランの AC の値) と HKCU のスクリーンセーバーの値を書く。管理者の権限は要らない
+        (win/README.md の「電源とスクリーンセーバー」)。
+
+        false に戻しても、書いた値は戻さない (runner が見なくなるだけ)。
+
+        読むのは Windows の runner だけ (手順 `power`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsPower` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsPower = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+      '';
+    };
+
+    windowsFiles.googleImeOnly.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows のこのユーザーの言語の一覧の日本語の入力方式 (InputMethodTips) を Google 日本語入力だけにする (Microsoft IME を外す) マシンか。
+        Google 日本語入力が入っていなければ外さない (日本語を打てなくなるため)。`Set-WinUserLanguageList` で書く (win/README.md の
+        「Microsoft IME を外す」)。
+
+        false に戻しても、外した入力方式は足し直さない (Windows の「設定」→「時刻と言語」→「言語と地域」で足す)。
+
+        読むのは Windows の runner だけ (手順 `google-ime-only`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsGoogleImeOnly` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsGoogleImeOnly = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+      '';
+    };
+
+    windowsFiles.utf8Locale.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows の既定の文字コード (システム ロケールの ACP・OEMCP・MACCP。「ベータ: ワールドワイド言語サポートで Unicode UTF-8 を使用」と同じ) を
+        UTF-8 (65001) にするマシンか。HKLM を書くので、揃えるときに UAC の確認が 1 回出る。効くのは Windows を再起動した後 (runner は再起動しない)。
+        前の値は `%LOCALAPPDATA%\dotfiles\state\utf8-locale.previous.json` に残す (win/README.md の「UTF-8 の既定の文字コード」に戻し方)。
+
+        false に戻しても、書いた値は戻さない (runner が見なくなるだけ。戻し方は win/README.md)。
+
+        読むのは Windows の runner だけ (手順 `utf8-locale`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsUtf8Locale` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsUtf8Locale = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+      '';
+    };
+
+    windowsFiles.oneDriveRemoval.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
+      description = ''
+        Windows の OneDrive を外す (winget の `Microsoft.OneDrive` を uninstall する) マシンか。OneDrive にアカウントをリンクしている・
+        フォルダーのバックアップ (デスクトップ・ドキュメント・画像を OneDrive へ移す) を使っているときは、ファイルを失わないよう外さずに
+        知らせる (リンクの解除は OneDrive の画面の手作業。win/README.md の「OneDrive を外す」)。
+
+        false に戻しても、外したものは入れ直さない (runner が見なくなるだけ)。
+
+        読むのは Windows の runner だけ (手順 `onedrive-removal`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
+        `tools.windowsOneDriveRemoval` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
+        `[tools]` に `windowsOneDriveRemoval = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
+        minimum なら off)。
+      '';
     };
 
     windowsFiles.thorium.enable = lib.mkOption {

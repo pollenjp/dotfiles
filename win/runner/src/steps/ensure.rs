@@ -1,12 +1,12 @@
-//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI) と、
-//! 字体 (MesloLGM Nerd Font) を入れる手順の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
+//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97・99)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI)・
+//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
 //! 写さず、1 つの約束で ps1 を流す:
 //!
 //! | `-Check` の終了コード | 意味 | apply がすること |
 //! | --- | --- | --- |
 //! | 0 | 揃っている | 何もしない |
 //! | 3 | 入っていない | `-IfMissing` を付けて流す |
-//! | 1 | 差がある | 締めの行が「→ <command> で揃える」なら引数なしで流す。「→ ※ の手順で直す」だけなら知らせる (出力の ※ の行を添える) |
+//! | 1 | 差がある | 締めの行が「→ <command> で揃える」なら引数なしで流す。「→ ※ の手順で直す」だけなら知らせる (締めの行の → の前 (揃えないわけ) を行に出し、出力の ※ の行を添える) |
 //! | 2・ほか | 確かめられない | 何もしない |
 //!
 //! - ps1 は状態の表の見出し (`header`) を出す。1 と 3 は、見出しが無ければ確かめられなかった扱い (ps1 が動いていない)
@@ -51,8 +51,8 @@ pub struct EnsureSpec {
     pub host_params: Option<HostParams>,
     /// 締めの行と直し方に出す、PowerShell で手で打つ形 (`Install-WingetApp -Id voidtools.Everything`)
     pub command: &'static str,
-    /// 確かめるもの (「Windows の Everything」)
-    pub subject: &'static str,
+    /// 揃える前に出す行 (後ろに「(<ps1>。<秒> 秒まで待ちます)。」を足す。1 (差がある) で揃えるときだけ。入れるだけの手順は空)
+    pub sync_notice: &'static str,
     /// 出力の状態の表の見出し (どこかの行がこれを含む)
     pub header: &'static str,
     pub check_secs: u64,
@@ -65,7 +65,8 @@ pub struct EnsureSpec {
     pub ok_text: &'static str,
     /// 入れる前に出す行 (後ろに「(<ps1> -IfMissing。<秒> 秒まで待ちます)。」を足す)
     pub install_notice: &'static str,
-    /// 1 (差がある) の行の頭 (「固定した版と揃っていない」の代わり。「電源の設定がホストの値と違う」)
+    /// 1 (差がある) の行の頭 (「固定した版と揃っていない」の代わり。「電源の設定がホストの値と違う」)。※ の手順で直すときは ps1 の締めの行の
+    /// わけを使い、締めの行が無ければこれを使う
     pub drift: &'static str,
     /// 入れた・揃えた後に添える行
     pub done: &'static [&'static str],
@@ -91,7 +92,7 @@ macro_rules! winget_app {
             params: &[("Id", $package), ("Name", $name)],
             host_params: None,
             command: concat!("Install-WingetApp -Id ", $package),
-            subject: concat!("Windows の ", $name),
+            sync_notice: "",
             header: concat!($name, " (winget の ", $package),
             check_secs: 120,
             // インストーラーを落として入れる。UAC の確認を押すまでの間も待つ
@@ -153,7 +154,7 @@ pub const SPECS: &[EnsureSpec] = &[
         params: &[],
         host_params: None,
         command: "Install-NerdFont",
-        subject: "MesloLGM Nerd Font",
+        sync_notice: "",
         header: "MesloLGM Nerd Font (Nerd Fonts の Meslo.zip",
         check_secs: 60,
         // zip は約 116 MB
@@ -186,7 +187,7 @@ pub const SPECS: &[EnsureSpec] = &[
         ],
         host_params: None,
         command: "Install-WingetApp -Id AgileBits.1Password.CLI -Command op",
-        subject: "Windows の 1Password CLI",
+        sync_notice: "",
         header: "1Password CLI (winget の AgileBits.1Password.CLI",
         check_secs: 120,
         apply_secs: 600,
@@ -202,7 +203,134 @@ pub const SPECS: &[EnsureSpec] = &[
             "入れるには PowerShell で Install-WingetApp -Id AgileBits.1Password.CLI -Command op を打つか、dotfiles apply --steps op-cli を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
+    // Windows の設定 (新しい PC の手順の手作業を移したもの。道具の switch はどれも all で on、minimum では off)。差があれば 1 を返し、締めの行が
+    // 「→ <command> で揃える」なら apply が引数なし (と手順ごとの引数) で揃える
+    //
+    // 電源とスクリーンセーバー。値はホストの値の [power] (書かなければ画面を消すまで 120 分・スリープ 300 分・休止状態にしない・スクリーンセーバーなし)。今の電源プランの AC の値を powercfg /change で、
+    // スクリーンセーバーを HKCU で書く (管理者の権限は要らない)
+    EnsureSpec {
+        id: "power",
+        order: 99,
+        title: "電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを、ホストの値の [power] に揃える",
+        gate: Gate::Tool("windowsPower"),
+        script: "win/power/Set-Power.ps1",
+        params: &[],
+        host_params: Some(power_params),
+        command: "Set-Power",
+        sync_notice: "Windows の電源とスクリーンセーバーがホストの値の [power] と違うので、揃えます",
+        header: "電源とスクリーンセーバー (電源につないだとき",
+        check_secs: 60,
+        apply_secs: 120,
+        uac: false,
+        reboot: false,
+        ok_text: "Windows の電源とスクリーンセーバーは、ホストの値の [power] と揃っています。",
+        install_notice: "",
+        drift: "ホストの値の [power] と違う",
+        done: &["Windows の電源とスクリーンセーバーを、ホストの値の [power] に揃えました。"],
+        fix: &[
+            "揃えるには dotfiles apply --steps power を流し直す (PowerShell の Set-Power には、ホストの値と同じ値を -MonitorOffMinutes・-SleepMinutes・-HibernateMinutes・-ScreenSaver で渡す)。組織の管理 (グループ ポリシー・MDM) で決まっている値は揃わない",
+        ],
+    },
+    // 日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す)。Google 日本語入力を入れる google-ime-install (95)・設定を置く
+    // google-ime (98) の後。Google 日本語入力が入っていなければ外さない (ps1 が ※ の手順で直すと出す)
+    EnsureSpec {
+        id: "google-ime-only",
+        order: 99,
+        title: "日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。Google 日本語入力が入っていなければ外さない)",
+        gate: Gate::Tool("windowsGoogleImeOnly"),
+        script: "win/google-japanese-input/Set-GoogleImeOnly.ps1",
+        params: &[],
+        host_params: None,
+        command: "Set-GoogleImeOnly",
+        sync_notice: "日本語の入力方式に Google 日本語入力でないものがあるので、Google 日本語入力だけにします",
+        header: "日本語の入力方式 (Google 日本語入力だけにする)",
+        check_secs: 60,
+        apply_secs: 120,
+        uac: false,
+        reboot: false,
+        ok_text: "日本語の入力方式は Google 日本語入力だけです。",
+        install_notice: "",
+        drift: "Google 日本語入力でない入力方式がある",
+        done: &[
+            "日本語の入力方式を Google 日本語入力だけにしました (開いているアプリには、開き直すまで前の入力方式が残ることがある)。",
+        ],
+        fix: &[
+            "揃えるには PowerShell で Set-GoogleImeOnly を打つか、dotfiles apply --steps google-ime-only を流し直す",
+        ],
+    },
+    // 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 にする。HKLM を書くので、ps1 が System32 の Windows PowerShell を UAC で
+    // 昇格させる (確認が 1 回出る)。効くのは再起動の後で、ps1 が「再起動で効く」と出す (runner は再起動しない)。書く前の値は ps1 が
+    // %LOCALAPPDATA%\dotfiles\state\utf8-locale.previous.json に残す
+    EnsureSpec {
+        id: "utf8-locale",
+        order: 99,
+        title: "既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 にする (UAC の確認が出る。効くのは再起動の後)",
+        gate: Gate::Tool("windowsUtf8Locale"),
+        script: "win/utf8-locale/Set-Utf8Locale.ps1",
+        params: &[],
+        host_params: None,
+        command: "Set-Utf8Locale",
+        sync_notice: "既定の文字コードが UTF-8 でないので、UTF-8 (65001) にします",
+        header: "既定の文字コード (システム ロケール",
+        check_secs: 60,
+        // UAC の確認を押すまでの間も待つ
+        apply_secs: 600,
+        uac: true,
+        reboot: false,
+        ok_text: "既定の文字コードは UTF-8 (65001) です。",
+        install_notice: "",
+        drift: "UTF-8 でない",
+        done: &[
+            "既定の文字コードを UTF-8 (65001) にしました。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\utf8-locale.previous.json にある (戻し方は win/README.md の「UTF-8 の既定の文字コード」)。",
+            "再起動の後は、Windows PowerShell 5.1 のメッセージと UI カルチャが英語になる (コンソールの文字コードが 65001 になるため。画面と PowerShell 7 は日本語のまま)。",
+        ],
+        fix: &[
+            "揃えるには PowerShell で Set-Utf8Locale を打つか、dotfiles apply --steps utf8-locale を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
+        ],
+    },
+    // OneDrive を外す。アカウントをリンクしている・フォルダーのバックアップを使っているときは、ファイルを失わないよう外さない (ps1 が ※ の
+    // 手順で直すと出す。リンクの解除は OneDrive の画面の手作業)。外すのはこのユーザーに入ったものだけ (UAC は出ない)。PC 全体に入って
+    // いれば、外すとほかのユーザーにも効くので外さず、※ の手順で知らせる
+    EnsureSpec {
+        id: "onedrive-removal",
+        order: 99,
+        title: "OneDrive を外す (このユーザーに入ったものだけ。アカウントをリンクしている・フォルダーをバックアップしているときは外さずに知らせる)",
+        gate: Gate::Tool("windowsOneDriveRemoval"),
+        script: "win/onedrive/Remove-OneDrive.ps1",
+        params: &[],
+        host_params: None,
+        command: "Remove-OneDrive",
+        sync_notice: "OneDrive が入っていて、リンクしていないので、外します",
+        header: "OneDrive (外す。リンクしていれば外さない)",
+        check_secs: 60,
+        apply_secs: 600,
+        uac: false,
+        reboot: false,
+        ok_text: "Windows の OneDrive は入っていません。",
+        install_notice: "",
+        drift: "OneDrive が入っている",
+        done: &[
+            "Windows の OneDrive を外しました (%USERPROFILE%\\OneDrive の中のファイルは消していない)。",
+        ],
+        fix: &[
+            "外すには PowerShell で Remove-OneDrive を打つか、dotfiles apply --steps onedrive-removal を流し直す (Windows の「設定」→「アプリ」から外してもよい)",
+        ],
+    },
 ];
+
+/// 手順 power に渡す、ホストの値の [power] の値
+fn power_params(h: &HostValues) -> Vec<(&'static str, String)> {
+    let p = h.power;
+    vec![
+        ("MonitorOffMinutes", p.monitor_off_minutes.to_string()),
+        ("SleepMinutes", p.sleep_minutes.to_string()),
+        ("HibernateMinutes", p.hibernate_minutes.to_string()),
+        (
+            "ScreenSaver",
+            if p.screen_saver { "keep" } else { "off" }.to_string(),
+        ),
+    ]
+}
 
 pub struct EnsureStep(pub &'static EnsureSpec);
 
@@ -295,9 +423,11 @@ impl Step for EnsureStep {
                 vec![o.note(self.manual_command())]
             }
             Plan::Manual => {
+                // ps1 の締めの行の → の前 (揃えないわけ。「OneDrive にリンクしているので外さない」) を出す。無ければ drift
+                let reason = manual_reason(&r.output).unwrap_or_else(|| s.drift.to_string());
                 let mut o = Outcome::new(
                     Kind::Manual,
-                    format!("{} → ※ の手順で直す (runner は揃えない)", s.drift),
+                    format!("{reason} → ※ の手順で直す (runner は揃えない)"),
                 );
                 let notes = manual_notes(&r.output);
                 if notes.is_empty() {
@@ -341,6 +471,17 @@ fn manual_notes(lines: &[String]) -> Vec<String> {
         .filter_map(|l| l.trim_start().strip_prefix("※ "))
         .map(|n| n.trim_end().to_string())
         .collect()
+}
+
+/// ※ の手順で直すときの締めの行 (「⚠️ <わけ> → ※ の手順で直す ⚠️」) のわけ。いちばん後ろの締めの行を見る。無ければ None
+fn manual_reason(lines: &[String]) -> Option<String> {
+    lines.iter().rev().find_map(|l| {
+        let (head, _) = l.split_once("→ ※ の手順で直す")?;
+        let reason = head
+            .trim_start_matches(|c: char| c == '⚠' || c == '\u{fe0f}' || c.is_whitespace())
+            .trim_end();
+        (!reason.is_empty()).then(|| reason.to_string())
+    })
 }
 
 /// 出力に「再起動で効く」の印の行があるか
@@ -421,10 +562,7 @@ impl EnsureStep {
         if installing {
             ctx.say(format!("{} ({wait})。", s.install_notice));
         } else {
-            ctx.say(format!(
-                "{}が{}ので、揃えます ({wait})。",
-                s.subject, s.drift
-            ));
+            ctx.say(format!("{} ({wait})。", s.sync_notice));
         }
         if s.uac {
             ctx.say(
@@ -593,7 +731,7 @@ mod tests {
         params: &[("Mode", "it's")],
         host_params: Some(|h| vec![("Group", h.group.clone())]),
         command: "Set-Fake",
-        subject: "作り物の設定",
+        sync_notice: "作り物の設定がホストの値と違うので、揃えます",
         header: "作り物の設定 (",
         check_secs: 30,
         apply_secs: 60,
@@ -727,13 +865,53 @@ mod tests {
             let (o, _, calls) = run_spec(&SETTING, &sys(manual.clone(), (0, vec![])), mode);
             assert_eq!(o.len(), 1, "{mode:?}");
             assert_eq!(o[0].kind, Kind::Manual, "{mode:?}");
+            // 行には ps1 の締めの行のわけ (→ の前) を出す
             assert_eq!(
                 o[0].text,
-                "ホストの値と違う → ※ の手順で直す (runner は揃えない)"
+                "作り物の設定がホストの値と違う → ※ の手順で直す (runner は揃えない)"
             );
             assert_eq!(o[0].notes, vec!["方針で止められている。管理者に聞く"]);
             assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
         }
+        // 締めの行が無ければ drift を出す
+        let bare = (
+            1,
+            vec![
+                "作り物の設定 (ホストの値)".to_string(),
+                "※ 方針で止められている。管理者に聞く".to_string(),
+            ],
+        );
+        let (o, _, _) = run_spec(&SETTING, &sys(bare, (0, vec![])), Mode::Check);
+        assert_eq!(
+            o[0].text,
+            "ホストの値と違う → ※ の手順で直す (runner は揃えない)"
+        );
+    }
+
+    /// onedrive-removal: リンク・バックアップで外さないときは、どれで外さないかを締めの表の行に出す (ps1 の締めの行の字)
+    #[test]
+    fn onedrive_manual_row_names_the_link_and_backup() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = std::fs::read_to_string(repo.join(spec("onedrive-removal").script)).unwrap();
+        assert!(text.contains("\"⚠️ $(Get-OneDriveKeepReason -Folders $state.Folders -BackedUp $state.BackedUp) → ※ の手順で直す ⚠️\""));
+        let linked = (
+            1,
+            vec![
+                "OneDrive (外す。リンクしていれば外さない)".to_string(),
+                "⚠ リンクしている     : C:\\Users\\a\\OneDrive (同期するフォルダー)".to_string(),
+                "⚠️ OneDrive にリンクしていて、フォルダー (デスクトップ・ドキュメント・ピクチャ) もバックアップしているので外さない → ※ の手順で直す ⚠️".to_string(),
+                "※ リンクを解除する: …".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("onedrive-removal", &sys(linked, (0, vec![])), APPLY);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Manual);
+        assert_eq!(
+            o[0].text,
+            "OneDrive にリンクしていて、フォルダー (デスクトップ・ドキュメント・ピクチャ) もバックアップしているので外さない → ※ の手順で直す (runner は揃えない)"
+        );
+        assert_eq!(o[0].notes, vec!["リンクを解除する: …"]);
+        assert_eq!(ends(&calls), vec!["-Check"]);
     }
 
     #[test]
@@ -983,5 +1161,72 @@ mod tests {
         // 字体はどのホストでも (minimum でも) 入れる
         assert_eq!(spec("nerd-font").gate, Gate::Always);
         assert!(!spec("nerd-font").uac);
+        // Windows の設定: 道具の switch・UAC (既定の文字コードは HKLM。OneDrive はこのユーザーのものだけを外すので出ない)・揃える前の行がある
+        for (id, gate, uac) in [
+            ("power", "windowsPower", false),
+            ("google-ime-only", "windowsGoogleImeOnly", false),
+            ("utf8-locale", "windowsUtf8Locale", true),
+            ("onedrive-removal", "windowsOneDriveRemoval", false),
+        ] {
+            let s = spec(id);
+            assert_eq!(s.gate, Gate::Tool(gate), "{id}");
+            assert_eq!(s.uac, uac, "{id}");
+            assert_eq!(s.order, 99, "{id}");
+            assert!(!s.sync_notice.is_empty(), "{id}");
+        }
+    }
+
+    /// power: ホストの値の [power] (書かなければ既定の値) を -Check にも揃える流れにも渡す。screenSaver = true は keep
+    #[test]
+    fn power_passes_the_host_power_values() {
+        let groups = Groups::embedded().unwrap();
+        let default = HostValues::missing(Path::new("h.toml"), groups.clone());
+        assert_eq!(
+            power_params(&default),
+            vec![
+                ("MonitorOffMinutes", "120".to_string()),
+                ("SleepMinutes", "300".to_string()),
+                ("HibernateMinutes", "0".to_string()),
+                ("ScreenSaver", "off".to_string()),
+            ]
+        );
+        let h = crate::host::parse(
+            "[power]\nmonitorOffMinutes = 10\nscreenSaver = true\n",
+            Path::new("h.toml"),
+            groups,
+        )
+        .unwrap();
+        assert_eq!(
+            power_params(&h),
+            vec![
+                ("MonitorOffMinutes", "10".to_string()),
+                ("SleepMinutes", "300".to_string()),
+                ("HibernateMinutes", "0".to_string()),
+                ("ScreenSaver", "keep".to_string()),
+            ]
+        );
+        let (_, _, calls) = run(
+            "power",
+            &sys(
+                (
+                    1,
+                    vec![
+                        "電源とスクリーンセーバー (電源につないだとき。ホストの値の [power])"
+                            .into(),
+                        "⚠️ 電源の設定がホストの値と違う → Set-Power で揃える ⚠️".into(),
+                    ],
+                ),
+                (0, vec![]),
+            ),
+            APPLY,
+        );
+        assert_eq!(calls.len(), 2);
+        for c in &calls {
+            assert!(
+                c.contains("Set-Power.ps1' -MonitorOffMinutes '120' -SleepMinutes '300' -HibernateMinutes '0' -ScreenSaver 'off'"),
+                "{c}"
+            );
+        }
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 }
