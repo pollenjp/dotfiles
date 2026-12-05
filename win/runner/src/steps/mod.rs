@@ -27,6 +27,7 @@ pub mod codex_files;
 pub mod codex_hooks;
 pub mod codex_skills;
 pub mod deploy;
+pub mod ensure;
 pub mod fancyzones;
 pub mod files;
 pub mod generated;
@@ -307,6 +308,10 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     for spec in ps1::SPECS {
         steps.push(Box::new(ps1::Ps1Step(spec)));
     }
+    // 確かめて揃える ps1 の手順 (版を固定しない winget のアプリと 1Password CLI。Windows にしか無い手順)
+    for spec in ensure::SPECS {
+        steps.push(Box::new(ensure::EnsureStep(spec)));
+    }
     for p in pending::PENDING {
         steps.push(Box::new(pending::Pending(p)));
     }
@@ -377,20 +382,29 @@ mod tests {
                 (96, "sshd"),
                 (96, "tailscale"),
                 (97, "1password"),
+                (97, "7zip"),
                 (97, "agy"),
                 (97, "chrome"),
                 (97, "claude-code"),
                 (97, "claude-desktop"),
                 (97, "codex"),
+                (97, "discord"),
+                (97, "everything"),
                 (97, "fzf"),
                 (97, "ghq"),
                 (97, "herdr-app"),
+                (97, "notion-app"),
                 (97, "ntn"),
+                (97, "obs-studio"),
+                (97, "op-cli"),
                 (97, "pin-updates"),
+                (97, "screentogif"),
+                (97, "slack"),
                 (97, "starship"),
                 (97, "t3-code"),
                 (97, "thorium"),
                 (97, "type-clipboard"),
+                (97, "voicemeeter"),
                 (98, "agy-hc-skill"),
                 (98, "agy-herdr-app-skill"),
                 (98, "codex-hc-skill"),
@@ -453,7 +467,7 @@ mod tests {
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
-    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) だけ
+    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI (ensure の手順) だけ
     /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
     #[test]
     fn windows_only_steps() {
@@ -494,15 +508,24 @@ mod tests {
                 "hc-hub",
                 "starship-init",
                 "1password",
+                "7zip",
                 "agy",
                 "chrome",
                 "claude-desktop",
                 "codex",
+                "discord",
+                "everything",
                 "fzf",
                 "ghq",
+                "notion-app",
+                "obs-studio",
+                "op-cli",
+                "screentogif",
+                "slack",
                 "starship",
                 "t3-code",
                 "thorium",
+                "voicemeeter",
                 "agy-hc-skill",
                 "agy-herdr-app-skill",
                 "codex-hc-skill",
