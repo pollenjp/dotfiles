@@ -1863,7 +1863,10 @@ mod tests {
             .filter_map(|d| d.get("defaultProfile"))
             .collect();
         assert_eq!(initials, vec![&Jv::from(WINPS), &Jv::from(PWSH)]);
-        let manifest = std::fs::read_to_string(repo.join("win").join("manifest.toml")).unwrap();
+        // Windows の checkout は CRLF のことがある
+        let manifest = std::fs::read_to_string(repo.join("win").join("manifest.toml"))
+            .unwrap()
+            .replace("\r\n", "\n");
         let rel = FRAGMENT_REL.strip_prefix("win/").unwrap();
         assert!(
             manifest.contains(&format!(
@@ -2054,7 +2057,10 @@ mod tests {
             ),
             (
                 "defaultProfile を持つのをやめた",
-                Box::new(|e: &Env| e.set_managed("{\n    \"initialCols\": 120\n}\n")),
+                Box::new(|e: &Env| {
+                    e.set_managed("{\n    \"initialCols\": 120\n}\n");
+                    e.set_initial("{}\n");
+                }),
                 APPLY,
                 0,
             ),
