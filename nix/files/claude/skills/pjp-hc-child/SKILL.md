@@ -95,7 +95,7 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
               [--cli claude|agy|codex] [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
 ```
 
-- **子の CLI (`--cli`):** `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると、親の端末の CLI (`agy` / `codex` / `claude`) を引き継ぐ。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (細部は `references/delegate.md`)
+- **子の CLI (`--cli`):** `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると、親の端末の CLI (`agy` / `codex` / `claude`) を引き継ぐ。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (`agy` のブラウザ操作は子を立てずローカルハブ自身の `/browser` を使う。細部は `references/delegate.md`・`references/chrome.md`)
 
 - **子のマシン:** `--on` を省くと (hub.toml の `default_machine` も無ければ) 自動で選ぶ: `hc machine ls` の SSH 先の
   Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB・ディスクの空き 10% 以上で、ハブと同じ
@@ -124,7 +124,7 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
 - 出力の `note 用:` の行 (`子 A = <repo> (<子の端末>・<worktree>・effort …)`) は、子を記録するときにそのまま貼れる 1 行
 - effort (既定 high。深い思考が要る・ミスが致命的な作業は max をそこそこの頻度で選び、言い切れる作業は medium。`--effort` は 5 つを
   受けるが、指揮役が選ぶのは high・max・medium)・pack・`--chrome` の選び方は `references/common.md`。起動の細部・立った直後の画面・罠は
-  **`references/delegate.md`** (子を立てるときに読む)。Claude in Chrome を使わせる子は **`references/chrome.md`** も読む
+  **`references/delegate.md`** (子を立てるときに読む)。ブラウザ操作 (Claude in Chrome を使う `claude` の子、`agy` ハブ自身の `/browser`、およびエージェントごとの使い分け) は **`references/chrome.md`** も読む
 - 作業場所が repo の worktree でない子: `--checkout '<子のマシンの repo>'` (origin の無い `~/h` などから worktree を切る)・
   `--dir '<子のマシンのディレクトリ>'` (worktree を作らない)。PowerShell では `~` を引用符で囲む。どちらもパスはあるマシンの
   ものなので、既にあるパス (`~/h`・checkout・前からある作業ディレクトリ) は `--on <machine>` で名指しする (自動は、同じパスの
