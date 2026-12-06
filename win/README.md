@@ -115,7 +115,8 @@ ADR 117 (`docs/adr/117_win_runner_exe_release_*`)。
   [runner の手順](#runner-の手順))
 - 既定の形で揃えた PC で、後から gh だけを使いたくなったら `-Gh` で、runner を手元で build したくなったら `-Rust` で流し直す (`-Gh -Rust` で両方も可)
 - 既定の形や `-Gh` で流した PC で後から pollenjp の private な repo を使うなら、`-Private` で流し直す (gh を入れてログインし、無い clone を足す)。手元の `host.toml` が
-  残っていて dotfiles-private にもホストの値を書くと、runner の apply は止まる (どちらを使うか決まらない。手元の方を退ける)
+  残っていて dotfiles-private にもホストの値を書くと、runner の apply は止まる (どちらを使うか決まらない。手元の方を退ける)。既定の形で始めて
+  後から private な repo を足す流れの例は、[例: minimum から始めて、後から private な repo を足す](#例-minimum-から始めて後から-private-な-repo-を足す)
 - 普通の (管理者でない) PowerShell で流す。管理者の PowerShell だと何も変えずに止まる (clone と rustup が管理者の持ち物になり、普通の
   権限の git が `dubious ownership` で止まるため)。UAC は道具ごとに出る (普段のアカウントが管理者の PC の PowerShell 7 (MSIX) と rustup は
   ユーザー単位に入るので出ない。管理者でない PC の PowerShell 7 は MSI なので出る)。入れたての Windows 11 で Git だけは、昇格した winget で
@@ -181,6 +182,41 @@ dotfiles apply
 
 - 道具を入れるときの UAC で「はい」を押さない・installer の窓を閉じると、その道具は入らず「インストーラーが取り消された」と出て、
   締めの表の ⚠ とともに終了コード 1 で終わる。流し直すと、もう一度入れる
+
+### 例: minimum から始めて、後から private な repo を足す
+
+pollenjp の private な repo を使う PC を、初めから `-Private` で揃える代わりに、既定の形で始め、ブラウザと 1Password と AI (Claude Code・Codex CLI・
+Antigravity CLI のどれか) を揃えてから private な repo を足す流れ。gh のログインを、ブラウザと 1Password が使えるようになった後に回せる。
+上の「既定の形や `-Gh` で流した PC で後から pollenjp の private な repo を使うなら、`-Private` で流し直す」の 1 例で、新しい PC の手順の細部
+(OOBE・画面でだけ変えられる設定・WSL の中) は dotfiles-private の `docs/runbooks/new-pc-windows.md`。
+
+1. 既定の形 (引数なし) で bootstrap を流す ([bootstrap を流す](#bootstrap-を流す))。手元の `%USERPROFILE%\.config\dotfiles\host.toml` に minimum の
+   雛形ができる
+2. 手元の `host.toml` の `[tools]` に、1Password と使う AI の switch だけを足して `dotfiles apply` を流す。Google Chrome は minimum でも入る
+   (`windowsChrome`)。どれも gh 無しで入る (winget と、public な repo の Release から落とす):
+
+   ```toml
+   [tools]
+   windowsOnePassword = true   # 1Password のデスクトップアプリ (MSIX。UAC は出ない)
+   onePassword = true          # 1Password CLI (op) と op-reason
+   windowsAgy = true           # 使う AI (windowsClaudeCode・windowsCodex・windowsAgy のどれか)
+   ```
+
+3. Chrome・1Password・AI に人がログインする
+4. clone の bootstrap を `-Private` で流し直す (gh を入れてログインし、dotfiles-private と agent-skills-private を clone し、Build Tools と rustup を
+   入れる)。gh のログインは、3. で揃えた Chrome と 1Password で通せる。続けて `host.toml` の `[tools]` に `windowsGh`・`pjpPrivateRepos`・
+   `privateSkills` を `true` で足し、`dotfiles apply` を流す
+5. AI に `host.toml` をその PC の設定 (`group = "all"` や道具の switch) にさせて apply し、同じ値を dotfiles-private の
+   `win/hosts/<ユーザー>@<PC>.toml` (example-host なら `alice@example-host.toml`) に足す。dotfiles-private の main に入ったら、`dotfiles --self-update` で
+   clone を進めて手元の `host.toml` を退ける (両方あると apply が止まる。[ホストの値](#ホストの値))
+6. 以降は AI と一緒に、ホストの値を直して apply する
+
+- gh・private な clone・Build Tools と rustup (4.) は bootstrap の分なので、runner の apply だけでは入らない (手順 `bootstrap` は `-Check -Private` で
+  確かめて ⚠ を出すだけ)
+- skill `pjp-dotfiles-register-host` とホストの要約 (dotfiles-private の `docs/hosts/`) の出し直しは Nix を前提にするので、Windows の AI には無い
+  ([claude-code/skip-skills.txt](claude-code/skip-skills.txt))。5. で dotfiles-private に足すのは、Linux の PC の AI にさせる
+- gh にログインできない PC は 4. を飛ばし、5. は手元の `host.toml` だけを直す。`-Gh` の PC は 1. を `-Gh` で流し、2. で `windowsGh = true` を足す
+  (`pjpPrivateRepos` は off のまま)
 
 ### bootstrap がすること
 
