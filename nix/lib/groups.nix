@@ -154,6 +154,7 @@ let
     windowsSlack = "Win の Slack";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
+    windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
     windowsUtf8Locale = "Win の UTF-8";
@@ -195,6 +196,7 @@ let
     "windowsSlack"
     "windowsScreenToGif"
     "windowsVoicemeeter"
+    "windowsNodejs"
     "windowsPower"
     "windowsGoogleImeOnly"
     "windowsUtf8Locale"
@@ -455,7 +457,12 @@ let
     # Google の Antigravity (agy) CLI と ~/.gemini/ の設定一式。Linux は mise (aqua:google-antigravity/antigravity-cli) と
     # home/modules/agy.nix + bootstrap-agy-*、Windows は winget (Google.AntigravityCLI) と Windows の runner の手順 agy* だけが読む switch
     (tool "agy" "Antigravity (agy) 一式" [ "agy" "enable" ] { })
-    (windowsFilesTool "windowsAgy" "Windows の Antigravity (agy)" "agy" { })
+    (windowsFilesTool "windowsAgy" "Windows の Antigravity (agy)" "agy" {
+      runnerRequires = {
+        windowsNodejs = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
+        windowsChrome = "Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する";
+      };
+    })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
     # 初めから入っているので、版を上げるのは minimum の役目にしない (UAC の確認が出て、Windows Installer の不調な PC では落ちる)
     (windowsFilesTool "windowsOpenssh" "Windows の OpenSSH (固定した版)" "openssh" { })
@@ -486,6 +493,7 @@ let
     (windowsFilesTool "windowsSlack" "Windows の Slack" "slack" { })
     (windowsFilesTool "windowsScreenToGif" "Windows の ScreenToGif" "screenToGif" { })
     (windowsFilesTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" "voicemeeter" { })
+    (windowsFilesTool "windowsNodejs" "Windows の Node.js (LTS)" "nodejs" { })
     # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
     # utf8-locale・onedrive-removal だけが読む switch (WSL の setup に同じ手順は無い)。電源の値はホストの値の [power]
     (windowsFilesTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" "power" { })

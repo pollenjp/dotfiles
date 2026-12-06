@@ -530,7 +530,12 @@ mod tests {
         assert!(i.gate.off_reason(&min).is_some());
 
         for key in TOOLS {
-            let toml = format!("group = \"minimum\"\n[tools]\n{key} = true\n");
+            let extra = if *key == "windowsAgy" {
+                "windowsNodejs = true\n"
+            } else {
+                ""
+            };
+            let toml = format!("group = \"minimum\"\n[tools]\n{key} = true\n{extra}");
             let host = parse(&toml, Path::new("h.toml"), groups.clone()).unwrap();
             assert!(i.gate.off_reason(&host).is_none(), "{key}");
         }
