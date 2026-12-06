@@ -206,15 +206,16 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
 4. clone の bootstrap を `-Private` で流し直す (gh を入れてログインし、dotfiles-private と agent-skills-private を clone し、Build Tools と rustup を
    入れる)。gh のログインは、3. で揃えた Chrome と 1Password で通せる。続けて `host.toml` の `[tools]` に `windowsGh`・`pjpPrivateRepos`・
    `privateSkills` を `true` で足し、`dotfiles apply` を流す
-5. AI に `host.toml` をその PC の設定 (`group = "all"` や道具の switch) にさせて apply し、同じ値を dotfiles-private の
-   `win/hosts/<ユーザー>@<PC>.toml` (example-host なら `alice@example-host.toml`) に足す。dotfiles-private の main に入ったら、`dotfiles --self-update` で
-   clone を進めて手元の `host.toml` を退ける (両方あると apply が止まる。[ホストの値](#ホストの値))
+5. AI に `host.toml` をその PC の設定 (`group = "all"` や道具の switch) にさせて apply し、Windows の AI に配る skill `pjp-dotfiles-register-win-host` で
+   dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` (example-host なら `alice@example-host.toml`) へ移す (登録する)。下書きを人と確かめ、
+   `dotfiles check --host-file <下書き>` で検査して PR を出す。ホストの要約 (dotfiles-private の `docs/hosts/`) は、その PR の CI が出し直す。merge の後に
+   `dotfiles --self-update` で clone を進めてから、手元の `host.toml` を退ける (両方あると apply が止まる。[ホストの値](#ホストの値))
 6. 以降は AI と一緒に、ホストの値を直して apply する
 
 - gh・private な clone・Build Tools と rustup (4.) は bootstrap の分なので、runner の apply だけでは入らない (手順 `bootstrap` は `-Check -Private` で
   確かめて ⚠ を出すだけ)
-- skill `pjp-dotfiles-register-host` とホストの要約 (dotfiles-private の `docs/hosts/`) の出し直しは Nix を前提にするので、Windows の AI には無い
-  ([claude-code/skip-skills.txt](claude-code/skip-skills.txt))。5. で dotfiles-private に足すのは、Linux の PC の AI にさせる
+- 登録 (5.) の細部は、[ホストの値](#ホストの値) の登録の行と skill `pjp-dotfiles-register-win-host` (Nix の要らない手順だけで書いてあり、Windows の
+  Claude Code・agy・Codex で使える)
 - gh にログインできない PC は 4. を飛ばし、5. は手元の `host.toml` だけを直す。`-Gh` の PC は 1. を `-Gh` で流し、2. で `windowsGh = true` を足す
   (`pjpPrivateRepos` は off のまま)
 
