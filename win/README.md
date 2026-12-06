@@ -650,6 +650,10 @@ runner は、ホストの値を次の順に引く (経緯は dotfiles-private �
 - 2 と 3 の両方があれば、`check` は 2 の値で確かめて ⚠ (ホストの値が 2 つある) を出し、`apply` は止まる (どちらを使うか決まらないので)。使わない方を
   退ける (`--host-file` でどちらかを渡せば、その 1 つだけを読む)
 - どちらも無ければ、`check` は ⚠ を出してグループ minimum の既定で確かめ、`apply` は止まる (行に 2 つの置き場を出す)
+- 手元の `host.toml` を dotfiles-private の `win/hosts/` へ移す (登録する)・登録した値を直すのは、Windows の AI に配る skill
+  `pjp-dotfiles-register-win-host` の手順 (下書きを人と確かめ、`dotfiles check --host-file <下書き>` で検査して dotfiles-private に PR を出し、
+  merge の後に `dotfiles --self-update` で clone を進めてから手元の `host.toml` を退ける)。ホストの要約のページ (dotfiles-private の
+  `docs/hosts/`) は Nix で作るので、Windows では作らず、dotfiles-private の PR の CI が出し直して commit を足す
 
 ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。
 

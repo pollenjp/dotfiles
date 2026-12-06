@@ -1474,6 +1474,9 @@ bash $p summaries --private <dotfiles-private の作業ツリー>   # 全ホス�
   （dotfiles-private の `docs/` の同期。md の跡の行の位置に HTML 版が埋め込まれる）。どれも生成物で、ホストのファイル（`nix/hosts/` の `.nix`・
   `win/hosts/` の `.toml`）を足す・直すときは同じ PR で `summaries` を流す（`pjp-dotfiles-register-host` skill）。`docs/hosts/` は全部が生成物で、
   作らなくなったページは `summaries` が消す
+- dotfiles-private の PR では、CI（workflow `host-summaries`。self-hosted の runner）がホストのファイルの変更を見て dotfiles の main の本体で
+  `summaries` を流し、古ければ PR の branch に commit を足す。Nix の無い Windows の AI が出す登録の PR（`pjp-dotfiles-register-win-host` skill）の
+  ためで、Nix のある会話の出し忘れも拾う。Notion への写しは CI ではせず、merge の後に docs の同期を流す
 - md の 3 行目の「📝 [Notion で開く](…)」の行（Notion に写す道具がページを作ると書く）は、`summaries` が残して書き直し、`--check` と setup は
   外して比べる
 - md と HTML 版のリンク先（相対パス・GitHub の blob の URL）は、ホストの名前の空白や記号（`#`・`%` など。`/` と `@` は残す）を `%XX` に
@@ -1481,7 +1484,7 @@ bash $p summaries --private <dotfiles-private の作業ツリー>   # 全ホス�
   HTML 版が埋め込まれる。リンクの字は名前のまま
 - setup は switch のたびに、この PC のホスト（dotfiles-private に登録したもの）のページ（`docs/hosts/nix/<ホスト>.md` と HTML 版）を作り直して
   clone のものと比べ、違えば・無ければ警告のまとめに 1 件出す（`pjp-dotfiles-register-host` skill の名前と出し直すコマンドつき）。dotfiles-private
-  には CI が無く、本体の変更（グループの表・既定・図の作り）でもページは古くなるため。本体の checkout が upstream より遅れていれば、出し直さずに
+  の CI はホストのファイルを変えた PR でしか流れず、本体の変更（グループの表・既定・図の作り）でもページは古くなるため。本体の checkout が upstream より遅れていれば、出し直さずに
   先に本体を進める（`--self-update`）よう出す（古い本体で出し直すと、新しいページを古い形に戻す。出し直すときは dotfiles の origin/main の本体で
   `summaries` を流す）。Windows のホストのページは setup では見ない（`summaries --check` で見る）
 

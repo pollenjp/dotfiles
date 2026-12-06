@@ -10,6 +10,7 @@ description: この PC (Linux / macOS / WSL) の home-manager のホストを、
   仕上げるとき、新しい PC を登録するときに読む。machine (PC・VM・WSL) を足す・外す・作り直すときは、ここと一緒に
   pjp-machine-add-remove (一緒に直すものの表) をなぞる。
   ローカル flake を今の雛形へ移すだけの話は pjp-dotfiles-local-flake-migrate の側。
+  Windows のホストの値 (win/hosts/*.toml) を手元の host.toml から移す・直すのは pjp-dotfiles-register-win-host の側。
 metadata:
   pjp-pack: machine
 ---
@@ -32,12 +33,23 @@ shared/ が足す値は compare が別に出す (dotfiles の ADR 031)。
 dotfiles-private の `docs/hosts/` には、ホストの要約 (設定グループ・道具の on/off と、その値がどこで決まったか。dotfiles の ADR 057・
 ADR 093・ADR 109) を置く: ホストごとの `nix/<名前>.md` と図の HTML 版 `nix/html/<名前>.html` (グループの入れ子の領域・道具の箱・ホストの囲みの線)、
 Windows のホスト (`win/hosts/<ユーザー>@<PC>.toml`) の `win/<名前>.md` と HTML 版、全ホストの入口 `README.md` と `html/hosts.html`。
-どれも生成物で、**ホストのファイル (`nix/hosts/` の `.nix`・`win/hosts/` の `.toml`) を足す・直すときは、同じ PR で出し直す** (下の手順 3)。
+どれも生成物で、**ホストのファイル (`nix/hosts/` の `.nix`・`win/hosts/` の `.toml`) を足す・直すときは、同じ PR で出し直す** (下の手順 3。Nix の無い Windows の AI が出す PR では、CI が出し直す)。
 本体の変更 (グループの表・既定・図の作り) でも古くなるので、setup は switch のたびにこの PC の `docs/hosts/nix/<名前>.md` と HTML 版を比べ、
 違えば警告のまとめに出す (そのときは下の「要約だけを出し直す」)。md の 3 行目の「📝 [Notion で開く](…)」の行は、`docs/` を Notion に写す
 道具が書くもので、`summaries` は残して書き直す (比べるときは外す)。
 
+dotfiles-private の PR では、CI (workflow `host-summaries`。self-hosted の runner) もホストのファイルの変更を見て `summaries` を流し、
+要約が古ければ PR の branch に commit を足す (dotfiles-private の ADR 145)。Nix の無い Windows の AI が出した登録の PR のためのもので、
+Nix のある会話は今までどおり同じ PR で出し直す (CI は出し忘れを拾う)。Notion への写しは CI ではせず、merge の後に docs-notion の sync を流す。
+
 決まった処理 (名前・調べる・下書き・比べる・要約) は本体の `nix/scripts/private-host.sh` が持つ。この skill は手順・判断・確認の取り方を教える。
+
+## Windows のホスト
+
+Windows の runner が読むホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) を、その PC の手元の
+`%USERPROFILE%\.config\dotfiles\host.toml` から移す・直すのは、公開の skill `pjp-dotfiles-register-win-host` (Windows の AI に配る。
+Nix の要らない手順だけ)。この skill の手順 (inspect・draft・compare・ローカル flake) は `nix/hosts/` のホストのもので、Windows の
+ホストには使わない。この skill が Windows のホストで受け持つのは、要約を出し直すこと (下の「要約だけを出し直す」。CI が動かないときの代わり) だけ。
 
 ## machine を足す・外す・作り直すとき
 
