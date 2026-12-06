@@ -160,7 +160,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   直す作業・Windows の WSL に依る作業) だけ `--on wsl` を付ける (`wsl` は、`hc machine ls` の手元の WSL の machine を名前によらず選ぶ
   語)。1 行の変更でも自分では直さない。依頼文・子への答えは scratchpad のファイルに書いて渡す (`--brief <ファイル>`・
   `pjp child send <英字> --file <ファイル>`)。子の claude は既定で `--no-chrome` で立ち、Claude in Chrome を使わせる作業の子だけ
-  `--chrome` を付ける (ユーザーの決まり 2026-11-15)
+  `--chrome` を付ける (ユーザーの決まり 2026-11-15)。`--chrome` は `claude` の子専用で、`agy` のハブでブラウザ操作をするときは子を立てず、
+  ローカルのハブ自身がユーザー起動の `/browser` を使う (詳細は `pjp-hc-child` の `references/chrome.md`)
 - 子はハブと同じ Claude のアカウントで立つ (ユーザーの決まり 2026-11-19)。`~/.claude` が既定で、ほかのアカウントのハブは、
   herdr-app で worktree を切った後に、その端末で `claude-work` などを手で打って起こす (herdr-app の新規の menu は素の claude の
   まま。複数のアカウントを同時に使うため)。`pjp child new` はハブの `CLAUDE_CONFIG_DIR` から子のマシンの `claude-<名前>` を
