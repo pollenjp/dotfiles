@@ -52,7 +52,8 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `port-forward/Start-PortForward.ps1` | `%USERPROFILE%\.config\powershell\Start-PortForward.ps1` | ssh の Host と port の組を選んで port forwarding を張る。PowerShell 7 の `pf` から呼ぶ ([後述](#port-forwarding-pf)) |
 | (dotfiles-private の `ssh/port-forward.toml`) | `%USERPROFILE%\.config\port-forward\hosts.json` | `pf` が出す port の組 (共有の組)。manifest では配らず、`bootstrap-windows-port-forward.sh` (受け持ちを runner に切り替えたホストは runner の `port-forward`) が JSON にして置く ([後述](#port-forwarding-pf)) |
 | `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (既定の profile (pwsh)・bell の音・字体 (MesloLGM Nerd Font))。manifest では配らず、`bootstrap-windows-terminal.sh` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
-| `windows-terminal/initial.json` | (配らない。`bootstrap-windows-terminal.sh` と runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell)。この値なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
+| `windows-terminal/initial.json` | (配らない。`bootstrap-windows-terminal.sh` と runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell と、Windows Terminal が作った pwsh の profile)。この値 (のどれか) なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
+| `windows-terminal/fragments/pwsh.json` | `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` | Windows Terminal の pwsh の profile (JSON fragment)。`managed.json` の `defaultProfile` がこの profile を指す ([後述](#windows-terminal)) |
 | `nerd-font/Install-NerdFont.ps1` | `%USERPROFILE%\.config\powershell\Install-NerdFont.ps1` | MesloLGM Nerd Font (Nerd Fonts の Release の `Meslo.zip` の 4 つ) を、固定した版 (zip と中の 4 つの SHA-256 も固定) で、入っていなければこのユーザーに入れる (UAC は出ない)。PowerShell の `Install-NerdFont` から呼ぶ。入れるのは runner の `nerd-font` (いつも。minimum でも) ([後述](#nerd-font)) |
 | `power/Set-Power.ps1` | `%USERPROFILE%\.config\powershell\Set-Power.ps1` | 電源 (電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、渡した値 (runner はホストの値の `[power]`) に揃える (管理者の権限は要らない)。PowerShell の `Set-Power` から呼ぶ。揃えるのは runner の `power` で、ホストの値の `[tools] windowsPower` が on (all で on) のマシンだけ ([後述](#電源とスクリーンセーバー)) |
 | `google-japanese-input/Set-GoogleImeOnly.ps1` | `%USERPROFILE%\.config\powershell\Set-GoogleImeOnly.ps1` | 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。Google 日本語入力が入っていなければ外さない)。PowerShell の `Set-GoogleImeOnly` から呼ぶ。揃えるのは runner の `google-ime-only` で、`[tools] windowsGoogleImeOnly` が on (all で on) のマシンだけ ([後述](#microsoft-ime-を外す)) |
@@ -4406,16 +4407,20 @@ GUID は、distro を登録したときの ID から作られる)。
 
 | キー | 値 | 何のため |
 | --- | --- | --- |
-| `defaultProfile` | `{574e775e-4f2a-5b96-ac1e-a2962a402336}` | 新しいタブと窓を PowerShell 7 (pwsh) にする。Windows Terminal は、見つけた pwsh のうち「いちばん良い 1 つ」(版・入れ方で選ぶ) の profile に、入れ方 (MSIX・MSI) によらずこの GUID と名前 `PowerShell` を振る |
+| `defaultProfile` | `{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}` | 新しいタブと窓を PowerShell 7 (pwsh) にする。dotfiles が fragment で置く pwsh の profile ([下](#pwsh-の-profile-fragment)) の GUID |
+| `disabledProfileSources` | `["Windows.Terminal.PowershellCore"]` | Windows Terminal の pwsh の profile の生成を止める。pwsh を MSI か Microsoft Store の `Microsoft.PowerShell` で入れた PC で、生成の profile と fragment の profile が 2 つ並ばないように |
 | `profiles.defaults.bellSound` | `["C:\\Windows\\Media\\Windows Information Bar.wav"]` (1 要素の配列) | BEL で鳴る音を、既定のエラー音 (SystemHand。この PC では `Windows Foreground.wav` で 2.1 秒) から 0.1 秒の短い音に替える。`bellStyle` は既定の `audible` のまま |
 | `profiles.defaults.font.face` | `MesloLGM Nerd Font` | starship のプロンプトの記号を出せる字体にする。字体は runner の手順 `nerd-font` がこのユーザーに入れる ([Nerd Font](#nerd-font)) |
 
-`defaultProfile` の初期値: Windows Terminal は `settings.json` を初めて作るとき、pwsh の profile があれば `defaultProfile` をそれに、無ければ
-Windows PowerShell (`{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`) にする。新しい PC では bootstrap を Windows PowerShell (Windows Terminal の中) で流すので、
-pwsh を入れる前に `settings.json` ができ、`defaultProfile` は Windows PowerShell になる。この値は人が選んだものではないので、`windows-terminal/initial.json`
-(Windows Terminal が初めに書く値のうち、dotfiles が持つキーのもの) に書いておき、`settings.json` の値がそれで記録が無ければ、衝突にせず
-`managed.json` の値で書き換える (`initial.json` には `managed.json` に無いキーを書けない。`--check` が見る)。書いた後に設定画面で Windows PowerShell に
-戻したのは (記録があるので) 衝突になる
+`defaultProfile` の初期値: Windows Terminal は `settings.json` を初めて作るとき、pwsh の profile を作れれば `defaultProfile` をそれ
+(`{574e775e-4f2a-5b96-ac1e-a2962a402336}`) に、作れなければ Windows PowerShell (`{61c54bbd-c2c6-5271-96e7-009a87ff44bf}`) にする。新しい PC では
+bootstrap を Windows PowerShell (Windows Terminal の中) で流すので、pwsh を入れる前に `settings.json` ができ、`defaultProfile` は Windows PowerShell になる。
+これらの値は人が選んだものではないので、`windows-terminal/initial.json` (Windows Terminal が初めに書く値のうち、dotfiles が持つキーのもの) に書いておき、
+`settings.json` の値がどれかと同じで記録が無ければ、衝突にせず `managed.json` の値で書き換える (`initial.json` には `managed.json` に無いキーを書けない。
+`--check` が見る)。`initial.json` は `managed.json` と同じ形の object 1 つか、その形の object の配列 (同じキーに初期値が幾つもあるとき) で書く。
+`{574e775e-…}` は前に `managed.json` が持っていた値でもあり、それを書いた記録のある PC は「`managed.json` が更新された」として、記録が無い PC
+(受け持ちを runner に切り替えたばかりで runner の記録が無い・pwsh を入れてから Windows Terminal を初めて起こした) は初期値として、どちらも衝突にせず
+fragment の profile へ移る。書いた後に設定画面で Windows PowerShell に戻したのは (記録があるので) 衝突になる
 
 `bellSound` を配列で持つのは、Windows Terminal が保存するときの形に揃えるため。Windows Terminal は読むときは文字列も
 配列も受けるが、`settings.json` を保存するときは、音が 1 つでも配列で書く。script は値を形も含めて比べる (文字列と
@@ -4449,6 +4454,30 @@ pwsh を入れる前に `settings.json` ができ、`defaultProfile` は Windows
   `dotfiles apply --steps terminal` (`--dry-run`・`--force`)・`dotfiles import terminal` (`--import` の代わり)。記録は
   `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `%LOCALAPPDATA%\dotfiles\state\windows-terminal\backup\<UTC の時刻>-<pid>\`
   (10 回分)。`settings.json` が無い・JSON として読めないときは ⚠ (manual) で、書かずに進む
+
+### pwsh の profile (fragment)
+
+Windows Terminal は、見つけた pwsh のうち「いちばん良い 1 つ」の profile に GUID `{574e775e-…}` と名前 `PowerShell` を振るが、pwsh を探す所は
+決まっていて、bootstrap が管理者の PC で入れる 7.6 (LTS) の MSIX (package `Microsoft.PowerShell-LTS`) を見ない (見るのは、実行エイリアスの
+`Microsoft.PowerShell`・`Microsoft.PowerShellPreview` の package、`%ProgramFiles%\PowerShell\*`、dotnet の global tool、scoop。Windows Terminal の
+source の `PowershellCoreProfileGenerator.cpp`)。その PC では pwsh の profile が無く、`defaultProfile` が何も指さずに「既定のプロファイルが
+見つかりませんでした」と出る (新しいタブは一覧の先頭の profile で、`C:\Windows\System32` で始まることがある)。
+
+そこで pwsh の profile を、dotfiles が JSON fragment `windows-terminal/fragments/pwsh.json` で置く。`manifest.toml` で
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` へ配り (runner の `files`・WSL の `bootstrap-windows-files.sh`。衝突の扱いも
+ほかの配るファイルと同じ)、Windows Terminal は `settings.json` を読み直すたびに Fragments の下も読む。
+
+- `commandline` は `pwsh.exe` (PATH で探す)。MSIX は実行エイリアス (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`)、MSI は `%ProgramFiles%\PowerShell\7\`
+  が PATH にあるので、入れ方によらず動く
+- `startingDirectory` は `%USERPROFILE%`。書かないと Windows Terminal を起こした場所 (スタートメニューからなら `C:\Windows\System32`) で始まる
+- 名前は `PowerShell`、アイコンは Windows Terminal が pwsh の profile に使うもの (`ms-appx:///ProfileIcons/pwsh.png`)
+- GUID は fragment に書く。値は Windows Terminal が fragment の profile に GUID を書かないときに作るもの (UUIDv5 で、名前空間
+  `{f65ddb7e-706b-4499-8a50-40313caf510a}` とアプリの名前 (Fragments の下のフォルダーの名前 `dotfiles`) の UTF-16LE から作った名前空間と、profile の
+  名前 `PowerShell` の UTF-16LE から作る) と同じにしてある。名前を変えても GUID (`defaultProfile`) は変わらない
+- pwsh を MSI か Microsoft Store の `Microsoft.PowerShell` で入れた PC では、Windows Terminal の生成の profile も作られて 2 つ並ぶので、`managed.json` の
+  `disabledProfileSources` で生成を止める。fragment の `updates` で生成の profile に `hidden` を付けても、`settings.json` の一覧に Windows Terminal が書いた
+  `"hidden": false` の方が勝つので隠れない。生成を止めると、`settings.json` の一覧に残る生成の profile は出なくなる (Windows Terminal が消さずに残す)
+- 生成を止めるので、pwsh の Preview・scoop・dotnet の global tool の pwsh の profile も出なくなる。要るなら設定画面で profile を足す
 
 ### 音のファイルは repo に入れない
 
@@ -4493,7 +4522,8 @@ commit しない。この repo は public で、Windows に付いてくる音は
 2. `settings.json` の同じ場所の値を、同じ形で `managed.json` に写す。`settings.json` を手で書いた値は、Windows Terminal が
    次に保存するまで手で書いた形のままなので、設定画面で保存した後の形を写す
 3. Windows Terminal が `settings.json` を初めて作るときに、そのキーに値を書くなら (`defaultProfile` のように)、その値を同じ形で
-   `initial.json` に写す (新しい PC で、その値が衝突にならず書き換わる)
+   `initial.json` に写す (新しい PC で、その値が衝突にならず書き換わる)。PC によって初期値が変わるキーは、初期値ごとに object を分けて
+   配列に並べる
 4. `nix/scripts/bootstrap-windows-terminal.sh --check` で検証し、`--dry-run` で「揃っています」と出るのを見る
    (設定画面で入れた値と同じなので、記録だけが作られる)
 5. commit して `~/dotfiles/setup --update`

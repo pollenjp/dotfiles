@@ -1,5 +1,8 @@
 {
-    "defaultProfile": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+    "defaultProfile": "{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}",
+    "disabledProfileSources": [
+        "Windows.Terminal.PowershellCore"
+    ],
     "profiles": {
         "defaults": {
             "bellSound": [

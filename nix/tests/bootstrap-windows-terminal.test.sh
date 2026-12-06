@@ -33,6 +33,8 @@
 #   - settings.json の値が initial.json の値 (Windows Terminal が初めに書く値) で記録が無ければ、衝突にせず書き換える
 #     (--dry-run は書かない。--import は取り込まない)。記録があれば (書いた後に Windows 側で戻した) 衝突、ほかの値も衝突。
 #     managed.json に無いキーを持つ initial.json は、--check でも本番でも止まる。initial.json が無ければ今までどおり
+#   - initial.json は object の配列でもよく、どれかの値と同じなら初期値 (Windows PowerShell と、前の既定の pwsh の GUID の
+#     どちらからも fragment の profile へ移る)。object でも object の配列でもない initial.json は止まる
 #   - Windows Terminal が保存で文字列を 1 要素の配列へ書き直すと、文字列の managed.json とは衝突する (形も比べる)。
 #     managed.json を配列にすると、settings.json が配列の PC は書かずに記録だけ配列に直し、settings.json が文字列の
 #     ままの PC は配列で書き換える。どちらも、その後に Windows Terminal が保存しても衝突しない
@@ -708,6 +710,60 @@ if [[ $(rc "${c}") == 1 && $(default_profile "${c}") == "\"${winps_guid}\"" ]] \
   ok "initial.json が無ければ、初期値も衝突のまま (今までどおり)"
 else
   ng "initial.json が無い" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 33〜34. 初期値が幾つもある (initial.json が object の配列)。Windows Terminal は pwsh の profile を作れた PC では defaultProfile を
+# その pwsh (前に managed.json が持っていた値) にするので、どちらの初期値からも、fragment の profile へ衝突にせず移る
+dotfiles_pwsh_guid='{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}'
+# initial_case に、managed.json の defaultProfile を fragment の profile に、initial.json を 2 つの初期値の配列にしたもの
+several_case() {
+  local c
+  c=$(initial_case "$1" "$2")
+  jq --indent 4 --arg p "${dotfiles_pwsh_guid}" '.defaultProfile = $p' "$(managed "${c}")" >"${c}/tmp" && mv "${c}/tmp" "$(managed "${c}")"
+  jq -n --indent 4 --arg w "${winps_guid}" --arg p "${pwsh_guid}" '[{defaultProfile: $w}, {defaultProfile: $p}]' \
+    >"${c}/repo/win/windows-terminal/initial.json"
+  echo "${c}"
+}
+
+for g in "${winps_guid}" "${pwsh_guid}"; do
+  c=$(several_case "t33-${g:1:8}" "${g}")
+  run "${c}" --check
+  check_rc=$(rc "${c}")
+  run "${c}"
+  if [[ ${check_rc} == 0 && $(rc "${c}") == 0 && $(default_profile "${c}") == "\"${dotfiles_pwsh_guid}\"" ]] \
+    && has "${c}" 'defaultProfile: 書き換える (Windows Terminal の初期値)'; then
+    ok "初期値が幾つもあれば、どれと同じでも記録が無ければ書き換える (${g})"
+  else
+    ng "幾つもの初期値 (${g})" "check_rc=${check_rc} rc=$(rc "${c}") profile=$(default_profile "${c}") $(outerr "${c}")"
+  fi
+done
+c=$(several_case t33-cmd "${cmd_guid}")
+run "${c}"
+if [[ $(rc "${c}") == 1 && $(default_profile "${c}") == "\"${cmd_guid}\"" ]] \
+  && grep -qF '!! 衝突: defaultProfile は、書いた記録が無く、managed.json と値が違います' "${c}/err"; then
+  ok "初期値のどれでもない値は、記録が無ければ衝突"
+else
+  ng "幾つもの初期値のどれでもない値" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+
+# 34. object でも object の配列でもない initial.json は止まる。配列のどの object の余分なキーも止め、同じキーは 1 行だけ出す
+c=$(several_case t34 "${winps_guid}")
+printf '[1]\n' >"${c}/repo/win/windows-terminal/initial.json"
+run "${c}" --check
+if [[ $(rc "${c}") == 1 ]] && has "${c}" 'initial.json が JSON の object (か object の配列) ではありません'; then
+  ok "object でも object の配列でもない initial.json は止まる"
+else
+  ng "initial.json の形" "rc=$(rc "${c}") $(outerr "${c}")"
+fi
+jq -n --indent 4 --arg w "${winps_guid}" '[{defaultProfile: $w}, {copyOnSelect: true}, {copyOnSelect: false}]' \
+  >"${c}/repo/win/windows-terminal/initial.json"
+snap "${c}"
+run "${c}"
+if [[ $(rc "${c}") == 1 ]] && untouched "${c}" && has "${c}" 'initial.json に、managed.json に無いキーがあります' \
+  && [[ $(grep -cF '   copyOnSelect' "${c}/err") == 1 ]]; then
+  ok "配列の initial.json のどの object の余分なキーも止まる (同じキーは 1 行)"
+else
+  ng "配列の initial.json の余分なキー" "rc=$(rc "${c}") $(outerr "${c}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

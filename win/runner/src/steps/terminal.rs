@@ -15,12 +15,13 @@
 //!   | managed.json と同じ値 | 何もしない (記録が無ければ記録だけする) |
 //!   | 前回書いた値 (記録) と同じ | managed.json が更新された。書き換える |
 //!   | 値が無く、記録も無い | 書き足す |
-//!   | `initial.json` の値 (Windows Terminal の初期値) で、記録が無い | 書き換える (人が選んだ値ではない) |
+//!   | `initial.json` の値 (Windows Terminal の初期値。のどれか) で、記録が無い | 書き換える (人が選んだ値ではない) |
 //!   | 途中が object でない | 書けない (manual) |
 //!   | それ以外 | 衝突。両方の値を出して触らない (`--force` なら書く) |
 //!
 //! - 初期値 (`win/windows-terminal/initial.json`。無ければ空): Windows Terminal が settings.json を初めて作るときに書く値のうち、dotfiles が持つ
-//!   キーのもの (defaultProfile の Windows PowerShell。新しい PC で pwsh を入れる前に Windows Terminal を起こすとそうなる)。managed.json と同じ形で、
+//!   キーのもの (defaultProfile の Windows PowerShell (新しい PC で pwsh を入れる前に Windows Terminal を起こすとそうなる) と、Windows Terminal が
+//!   pwsh の profile を作れた PC の pwsh)。managed.json と同じ形の object 1 つか、その形の object の配列 (同じキーに初期値が幾つもあるとき)。
 //!   managed.json に無いキーは書けない (止める)
 //!
 //! - 書くときは settings.json を `%LOCALAPPDATA%\dotfiles\state\windows-terminal\backup\<UTC の時刻>-<pid>\` へ写してから (新しい方から 10 回分)、
@@ -173,42 +174,38 @@ fn load_managed(path: &Path) -> Result<Jv, Vec<String>> {
     }
 }
 
-/// initial.json を読んで確かめる (WSL の `load_initial` と同じ決まりと文)。無ければ空の object。誤りなら出す行を返す。
-fn load_initial(path: &Path, managed: &Jv) -> Result<Jv, Vec<String>> {
+/// initial.json を読んで確かめる (WSL の `load_initial` と同じ決まりと文)。object 1 つか object の配列で、object の並びにして返す (無ければ空、
+/// object 1 つなら 1 つの並び)。誤りなら出す行を返す。
+fn load_initial(path: &Path, managed: &Jv) -> Result<Vec<Jv>, Vec<String>> {
     let text = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Jv::Object(Vec::new()));
+            return Ok(Vec::new());
         }
         r => r,
     };
-    let doc = match text.map_err(|e| e.to_string()).and_then(|t| Jv::parse(&t)) {
-        Ok(v @ Jv::Object(_)) => v,
-        Ok(_) => {
-            return Err(vec![format!(
-                "!! {INITIAL_REL} が JSON の object ではありません。"
-            )]);
-        }
-        Err(e) => {
-            return Err(vec![
-                format!("!! {INITIAL_REL} が JSON の object ではありません。"),
-                format!("   {e}"),
-            ]);
-        }
+    let not_object =
+        || format!("!! {INITIAL_REL} が JSON の object (か object の配列) ではありません。");
+    let docs = match text.map_err(|e| e.to_string()).and_then(|t| Jv::parse(&t)) {
+        Ok(v @ Jv::Object(_)) => vec![v],
+        Ok(Jv::Array(items)) if items.iter().all(Jv::is_object) => items,
+        Ok(_) => return Err(vec![not_object()]),
+        Err(e) => return Err(vec![not_object(), format!("   {e}")]),
     };
     let keys = managed.leaf_paths();
-    let extra: Vec<String> = doc
-        .leaf_paths()
-        .into_iter()
-        .filter(|p| !keys.contains(p))
-        .map(|p| format!("   {}", show_path(&p)))
-        .collect();
+    // 同じキーが幾つもの object にあっても 1 行だけ出す (出てきた順)
+    let mut extra: Vec<Vec<String>> = Vec::new();
+    for p in docs.iter().flat_map(Jv::leaf_paths) {
+        if !keys.contains(&p) && !extra.contains(&p) {
+            extra.push(p);
+        }
+    }
     if extra.is_empty() {
-        Ok(doc)
+        Ok(docs)
     } else {
         let mut lines = vec![format!(
             "!! {INITIAL_REL} に、managed.json に無いキーがあります (初期値は dotfiles が持つキーにだけ書ける):"
         )];
-        lines.extend(extra);
+        lines.extend(extra.iter().map(|p| format!("   {}", show_path(p))));
         Err(lines)
     }
 }
@@ -315,8 +312,8 @@ fn read_settings(path: &Path) -> Settings {
     }
 }
 
-/// 持つキーごとの計画 (WSL の `plan` と同じ判定の順: 書けない → 同じ → 記録どおり → 無くて記録も無い → 初期値で記録が無い → 衝突)。
-fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &Jv) -> Vec<Entry> {
+/// 持つキーごとの計画 (WSL の `plan` と同じ判定の順: 書けない → 同じ → 記録どおり → 無くて記録も無い → 初期値 (のどれか) で記録が無い → 衝突)。
+fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &[Jv]) -> Vec<Entry> {
     managed
         .leaf_paths()
         .into_iter()
@@ -336,8 +333,11 @@ fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &Jv) -> Vec<Entry
                 Action::Update
             } else if cur.is_none() && rec.is_none() {
                 Action::Add
-            } else if let (Some(c), None, Some(i)) = (&cur, &rec, initial.lookup(&path))
-                && jv::jq_eq(c, i)
+            } else if let (Some(c), None) = (&cur, &rec)
+                && initial
+                    .iter()
+                    .filter_map(|doc| doc.lookup(&path))
+                    .any(|i| jv::jq_eq(c, i))
             {
                 Action::Initial
             } else {
@@ -444,7 +444,7 @@ impl Tally {
 }
 
 /// 手順の前半 (managed.json → 初期値 → settings.json → 記録)。止まるときは締めの行を返す。
-fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record, Jv), Outcome> {
+fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record, Vec<Jv>), Outcome> {
     let managed_path = ctx.repo_path(MANAGED_REL);
     let managed = match load_managed(&managed_path) {
         Ok(m) => m,
@@ -932,6 +932,10 @@ mod tests {
     //! - settings.json の値が initial.json の値 (Windows Terminal の初期値) で記録が無ければ、衝突にせず書き換える (check は書き換えると出す
     //!   だけ。取り込みは取り込まない)。記録があれば (書いた後に Windows 側で戻した) 衝突、ほかの値も衝突。managed.json に無いキーを持つ
     //!   initial.json は止まる
+    //! - initial.json は object の配列でもよく、どれかの値と同じなら初期値 (前の既定の pwsh の生成の GUID から fragment の profile へ移る)。
+    //!   前の値を書いた記録があれば managed.json の更新として書き換える。object でも object の配列でもない initial.json は止まる
+    //! - repo の managed.json の既定の profile は、manifest.toml で配る fragment の pwsh の profile の GUID
+    //!   (pwsh.exe・%USERPROFILE% で始まる)。pwsh の profile の生成は止め、前の既定と Windows PowerShell は初期値
     //! - 受け持ちが WSL のホストでは、記録が無いことと衝突の解き方を WSL の側で出す
     //! - WSL の script (bash と jq) と同じ状態から流し、同じバイト列の settings.json・記録・取り込んだ managed.json を書く。WSL の script が書いた
     //!   settings.json を、記録の無い runner が変えずに引き継ぐ (bash・jq がある Linux)
@@ -1655,6 +1659,10 @@ mod tests {
     const PWSH: &str = "{574e775e-4f2a-5b96-ac1e-a2962a402336}";
     const WINPS: &str = "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}";
     const CMD: &str = "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}";
+    /// dotfiles が fragment で置く pwsh の profile (アプリの名前 dotfiles・profile の名前 PowerShell から Windows Terminal が作るのと同じ GUID)
+    const DOTFILES_PWSH: &str = "{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}";
+    /// fragment (repo からの相対)
+    const FRAGMENT_REL: &str = "win/windows-terminal/fragments/pwsh.json";
 
     /// managed.json に defaultProfile (pwsh) と bellSound を、initial.json に defaultProfile (Windows PowerShell) を持つ。settings.json の
     /// defaultProfile は `current`
@@ -1737,9 +1745,132 @@ mod tests {
             "{out}"
         );
         assert_eq!(e.read_settings(), before);
+        // 配列なら、どの object の余分なキーも止める (同じキーは 1 行だけ)
+        e.set_initial(&format!(
+            "[\n    {{\n        \"defaultProfile\": \"{WINPS}\"\n    }},\n    {{\n        \"copyOnSelect\": true\n    }},\n    {{\n        \"copyOnSelect\": false\n    }}\n]\n"
+        ));
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert_eq!(o.notes, vec!["copyOnSelect"]);
+        assert_eq!(e.read_settings(), before);
+        // object でも object の配列でもないものは止める
+        for bad in ["\"x\"\n", "[1]\n", "[{}, []]\n"] {
+            e.set_initial(bad);
+            let (o, out) = e.apply();
+            assert_eq!(o.kind, Kind::Failed, "{bad}: {out}");
+            assert!(
+                out.contains("initial.json が JSON の object (か object の配列) ではありません"),
+                "{bad}: {out}"
+            );
+        }
+        // 空の配列は初期値が無いのと同じ (defaultProfile は衝突のまま。bellSound は書き足す)
         e.set_initial("[]\n");
-        let (o, _) = e.apply();
-        assert_eq!(o.kind, Kind::Failed);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Manual, "{out}");
+        assert!(
+            out.contains("!! 衝突: defaultProfile は、書いた記録が無く"),
+            "{out}"
+        );
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(WINPS)));
+    }
+
+    /// 初期値が幾つもある (配列の initial.json): どれと同じでも、記録が無ければ書き換える。dotfiles が前に既定にした pwsh の profile の GUID
+    /// (Windows Terminal が pwsh の profile を作れた PC の初期値でもある) から、fragment の profile へ衝突にせず移る
+    #[test]
+    fn any_of_several_initial_values_is_rewritten() {
+        let several = format!(
+            "[\n    {{\n        \"defaultProfile\": \"{WINPS}\"\n    }},\n    {{\n        \"defaultProfile\": \"{PWSH}\"\n    }}\n]\n"
+        );
+        for current in [WINPS, PWSH] {
+            let e = initial_env(current);
+            let mut m = Jv::parse(&std::fs::read_to_string(e.managed()).unwrap()).unwrap();
+            m.set_path(&["defaultProfile".to_string()], Jv::from(DOTFILES_PWSH))
+                .unwrap();
+            e.set_managed(&managed_of(&m));
+            e.set_initial(&several);
+            let (o, out) = e.apply();
+            assert_eq!(o.kind, Kind::Ok, "{current}: {out}");
+            assert!(
+                out.contains("defaultProfile: 書き換える (Windows Terminal の初期値)"),
+                "{current}: {out}"
+            );
+            assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(DOTFILES_PWSH)));
+        }
+        // 初期値のどれでもない値は、記録が無ければ衝突
+        let e = initial_env(CMD);
+        e.set_initial(&several);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Manual, "{out}");
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(CMD)));
+    }
+
+    /// 前の managed.json の値 (pwsh の生成の GUID) を書いた記録がある PC は、managed.json の更新として書き換える (衝突にしない)
+    #[test]
+    fn the_old_default_profile_with_a_record_is_updated() {
+        let e = initial_env(WINPS);
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(PWSH)));
+        let mut m = Jv::parse(&std::fs::read_to_string(e.managed()).unwrap()).unwrap();
+        m.set_path(&["defaultProfile".to_string()], Jv::from(DOTFILES_PWSH))
+            .unwrap();
+        e.set_managed(&managed_of(&m));
+        e.set_initial(&format!("{{\n    \"defaultProfile\": \"{WINPS}\"\n}}\n"));
+        let (o, out) = e.apply();
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert!(
+            out.contains("defaultProfile: 書き換える (managed.json が更新された)"),
+            "{out}"
+        );
+        assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(DOTFILES_PWSH)));
+    }
+
+    /// repo の managed.json・initial.json・fragment・manifest.toml が噛み合っている: 既定の profile は dotfiles が fragment で置く pwsh の profile で、
+    /// fragment は manifest.toml で Windows Terminal の Fragments の dotfiles の下へ配り、pwsh の profile の生成は止め、前の既定 (pwsh の生成の GUID) と
+    /// Windows PowerShell は初期値
+    #[test]
+    fn repo_default_profile_is_the_fragment_profile() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let read = |rel: &str| {
+            Jv::parse(&std::fs::read_to_string(join_segments(&repo, rel)).unwrap()).unwrap()
+        };
+        let managed = read(MANAGED_REL);
+        let fragment = read(FRAGMENT_REL);
+        let profiles = match fragment.get("profiles") {
+            Some(Jv::Array(p)) => p.clone(),
+            other => panic!("fragment の profiles が配列でない: {other:?}"),
+        };
+        assert_eq!(profiles.len(), 1, "{profiles:?}");
+        let p = &profiles[0];
+        assert_eq!(p.get("guid"), Some(&Jv::from(DOTFILES_PWSH)));
+        assert_eq!(p.get("name"), Some(&Jv::from("PowerShell")));
+        // MSIX (実行エイリアス) でも MSI (Program Files の PATH) でも PATH で見つかる形
+        assert_eq!(p.get("commandline"), Some(&Jv::from("pwsh.exe")));
+        assert_eq!(p.get("startingDirectory"), Some(&Jv::from("%USERPROFILE%")));
+        assert_eq!(
+            managed.get("defaultProfile"),
+            Some(&Jv::from(DOTFILES_PWSH))
+        );
+        assert_eq!(
+            managed.get("disabledProfileSources"),
+            Some(&Jv::Array(vec![Jv::from(
+                "Windows.Terminal.PowershellCore"
+            )]))
+        );
+        let initial = load_initial(&join_segments(&repo, INITIAL_REL), &managed).unwrap();
+        let initials: Vec<&Jv> = initial
+            .iter()
+            .filter_map(|d| d.get("defaultProfile"))
+            .collect();
+        assert_eq!(initials, vec![&Jv::from(WINPS), &Jv::from(PWSH)]);
+        let manifest = std::fs::read_to_string(repo.join("win").join("manifest.toml")).unwrap();
+        let rel = FRAGMENT_REL.strip_prefix("win/").unwrap();
+        assert!(
+            manifest.contains(&format!(
+                "src = \"{rel}\"\ndst = \"%LOCALAPPDATA%/Microsoft/Windows Terminal/Fragments/dotfiles/pwsh.json\""
+            )),
+            "manifest.toml に fragment の行が無い"
+        );
     }
 
     #[test]
@@ -1777,7 +1908,7 @@ mod tests {
         assert!(text.contains(&format!("managed_rel=\"{MANAGED_REL}\"")));
         assert!(text.contains(&format!("initial_rel=\"{INITIAL_REL}\"")));
         assert!(text.contains(
-            "elif .has_cur and (.has_rec | not) and .has_initial and .cur == .initial then \"initial\""
+            "elif .has_cur and (.has_rec | not) and (.cur as $c | .initials | any(. == $c)) then \"initial\""
         ));
         assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
         assert!(text.contains(&format!("backup_root=\"${{state_dir}}/{BACKUP_REL}\"")));
@@ -1917,6 +2048,25 @@ mod tests {
                     ));
                     e.set_initial(&format!("{{\n    \"defaultProfile\": \"{WINPS}\"\n}}\n"));
                     e.set_default_profile(WINPS);
+                }),
+                APPLY,
+                0,
+            ),
+            (
+                "defaultProfile を持つのをやめた",
+                Box::new(|e: &Env| e.set_managed("{\n    \"initialCols\": 120\n}\n")),
+                APPLY,
+                0,
+            ),
+            (
+                "Windows Terminal の初期値が幾つも (配列の initial.json)",
+                Box::new(|e: &Env| {
+                    e.set_managed(&format!(
+                        "{{\n    \"defaultProfile\": \"{DOTFILES_PWSH}\",\n    \"initialCols\": 120\n}}\n"
+                    ));
+                    e.set_initial(&format!(
+                        "[\n    {{\n        \"defaultProfile\": \"{WINPS}\"\n    }},\n    {{\n        \"defaultProfile\": \"{PWSH}\"\n    }}\n]\n"
+                    ));
                 }),
                 APPLY,
                 0,
