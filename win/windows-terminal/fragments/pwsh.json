@@ -1,0 +1,11 @@
+{
+    "profiles": [
+        {
+            "guid": "{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}",
+            "name": "PowerShell",
+            "commandline": "pwsh.exe",
+            "startingDirectory": "%USERPROFILE%",
+            "icon": "ms-appx:///ProfileIcons/pwsh.png"
+        }
+    ]
+}

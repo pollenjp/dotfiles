@@ -83,6 +83,15 @@ src = "powertoys/keyboard-manager/editorSettings.json"
 dst = "%LOCALAPPDATA%/Microsoft/PowerToys/Keyboard Manager/editorSettings.json"
 hint = "Keyboard Manager のエディタを開いていたら、閉じて開き直す"
 
+# Windows Terminal の pwsh の profile (JSON fragment)。Windows Terminal の pwsh の profile の生成は MSIX の 7.6 (LTS) の pwsh
+# (package Microsoft.PowerShell-LTS) を見つけないので、dotfiles が置く。Windows Terminal は Fragments の下のフォルダーの名前 (dotfiles) を
+# アプリの名前として読む。既定の profile にするのは windows-terminal/managed.json の defaultProfile (README.md の「Windows Terminal」)
+[[files]]
+src = "windows-terminal/fragments/pwsh.json"
+dst = "%LOCALAPPDATA%/Microsoft/Windows Terminal/Fragments/dotfiles/pwsh.json"
+hint = "Windows Terminal は settings.json を読み直すときに fragment も読む (setup で流したなら、続く bootstrap-windows-terminal.sh が settings.json を書くと読み直す。何も書かなかったときは Windows Terminal を開き直す)"
+runnerHint = "Windows Terminal は settings.json を読み直すときに fragment も読む (同じ dotfiles apply の手順 terminal が settings.json を書くと読み直す。何も書かなかったときは Windows Terminal を開き直す)"
+
 [[files]]
 src = "google-japanese-input/Install-GoogleJapaneseInput.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-GoogleJapaneseInput.ps1"
