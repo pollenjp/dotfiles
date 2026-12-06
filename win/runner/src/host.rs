@@ -1707,7 +1707,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 37] = [
+    const RUNNER_TOOLS: [&str; 38] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1737,6 +1737,7 @@ mod tests {
         "windowsSlack",
         "windowsScreenToGif",
         "windowsVoicemeeter",
+        "windowsNodejs",
         "windowsPower",
         "windowsGoogleImeOnly",
         "windowsUtf8Locale",
@@ -2065,20 +2066,43 @@ mod tests {
     /// privateSkills は pjpPrivateRepos と 3 agent のいずれかが必要。devTracker は privateSkills が必要。
     #[test]
     fn hub_needs_claude_code_and_herdr() {
-        // minimum に 3 つを足したホスト (pjpPrivateRepos は既定の off) は通る (agy や codex でも通る)
-        for agent in ["windowsClaudeCode", "windowsAgy", "windowsCodex"] {
+        // minimum に 3 つを足したホスト (pjpPrivateRepos は既定の off) は通る (agy や codex でも通る。windowsAgy は windowsNodejs も必須)
+        for (agent, extra) in [
+            ("windowsClaudeCode", ""),
+            ("windowsAgy", "windowsNodejs = true\n"),
+            ("windowsCodex", ""),
+        ] {
             let h = host(&format!(
-                "[tools]\n{agent} = true\nwindowsHerdr = true\nherdrHub = true\n"
+                "[tools]\n{agent} = true\n{extra}windowsHerdr = true\nherdrHub = true\n"
             ))
             .unwrap();
             assert!(h.tool("herdrHub"));
             assert!(!h.tool(PJP_PRIVATE_REPOS));
             let h = host(&format!(
-                "[tools]\n{agent} = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n"
+                "[tools]\n{agent} = true\n{extra}pjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n"
             ))
             .unwrap();
             assert!(h.tool("privateSkills"));
         }
+        // windowsAgy は windowsNodejs と windowsChrome (/browser 用) が必須
+        let e = host("[tools]\nwindowsAgy = true\n").unwrap_err();
+        assert!(
+            e.starts_with(
+                "h.toml: [tools] windowsNodejs が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy ("
+            ),
+            "{e}"
+        );
+        let e = host("[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = false\n")
+            .unwrap_err();
+        assert!(
+            e.starts_with(
+                "h.toml: [tools] windowsChrome が off (ホストの値) なのに、それを要る道具が on です: windowsAgy ("
+            ),
+            "{e}"
+        );
+        assert!(host("[tools]\nwindowsAgy = true\nwindowsNodejs = true\n").is_ok());
+        assert!(host("group = \"all\"\n[tools]\nwindowsNodejs = false\n").is_err());
+        assert!(host("group = \"all\"\n[tools]\nwindowsChrome = false\n").is_err());
         let e = host("[tools]\nwindowsClaudeCode = true\nherdrHub = true\n").unwrap_err();
         assert_eq!(
             e,
@@ -2122,19 +2146,19 @@ mod tests {
     fn legacy_aliases_and_conflicts() {
         // claudePrivateSkills のみ → privateSkills として受理
         let h = host(
-            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\npjpPrivateRepos = true\nwindowsGh = true\nclaudePrivateSkills = true\n",
         )
         .unwrap();
         assert!(h.tool("privateSkills"));
         // 同じ値なら両方書いても通る
         let h = host(
-            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
         )
         .unwrap();
         assert!(h.tool("privateSkills"));
         // 異なる値なら明確なエラー
         let e = host(
-            "[tools]\nwindowsAgy = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
         )
         .unwrap_err();
         assert!(

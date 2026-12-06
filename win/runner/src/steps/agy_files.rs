@@ -571,7 +571,10 @@ mod tests {
     #[test]
     fn deploys_agents_skills_and_exes() {
         let e = Env::new();
-        let (o, out) = e.run(Mode::Apply { force: false }, "[tools]\nwindowsAgy = true\n");
+        let (o, out) = e.run(
+            Mode::Apply { force: false },
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\n",
+        );
         assert_eq!(o.len(), 1, "{o:?}\n{out}");
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
         let gemini = e.home().join(".gemini");
@@ -592,7 +595,10 @@ mod tests {
             .join(LAUNCHER_EXE);
         assert_eq!(std::fs::read(&bin_exe).unwrap(), b"EXE1");
 
-        let (o, _) = e.run(Mode::Check, "[tools]\nwindowsAgy = true\n");
+        let (o, _) = e.run(
+            Mode::Check,
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\n",
+        );
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
     }
 

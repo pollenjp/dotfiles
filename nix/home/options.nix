@@ -22,6 +22,7 @@
 #   dotfiles.wsl.windowsFiles.slack.enable       Windows に Slack を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
 #   dotfiles.wsl.windowsFiles.screenToGif.enable Windows に ScreenToGif を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出ることがある)
 #   dotfiles.wsl.windowsFiles.voicemeeter.enable Windows に Voicemeeter Banana を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認と再起動が要る)
+#   dotfiles.wsl.windowsFiles.nodejs.enable      Windows に Node.js (LTS) を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.power.enable       Windows の電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを runner のホストの値の [power] に揃えるか (runner だけ。既定は all だけ on)
 #   dotfiles.wsl.windowsFiles.googleImeOnly.enable  Windows の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す) か (runner だけ。既定は all だけ on)
 #   dotfiles.wsl.windowsFiles.utf8Locale.enable  Windows の既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にするか (runner だけ。既定は all だけ on。UAC の確認が出て、効くのは再起動の後)
@@ -1404,9 +1405,10 @@ in
         `agy-git.exe` を置くマシンか。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで
         入れるなら true を書く。
 
-        読むのは Windows の runner だけ (手順 `agy`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-keybindings`・`agy-settings`・`agy-hc-skill`・
+        読むのは Windows の runner だけ (手順 `agy`・`agy-browser`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-keybindings`・`agy-settings`・`agy-hc-skill`・
         `agy-herdr-app-skill`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の `tools.windowsAgy` に落ちる。
-        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く。
+        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く
+        (`/browser` の依存として `windowsNodejs` と `windowsChrome` (minimum で既定 on) が要る)。
         `agy` は自己更新で上がるため、runner は入っていないときだけ入れ、入っている版の方が新しくても下げない (win/README.md の「Antigravity (agy)」)。
 
         false に戻しても、入れたものと設定は消さない (runner が見なくなるだけ)。
@@ -1475,6 +1477,14 @@ in
       package = "VB-Audio.Voicemeeter.Banana";
       step = "voicemeeter";
       install = "machine スコープのインストーラーで、入れるときに UAC の確認が出る。仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後 (runner は再起動しない)";
+    };
+
+    windowsFiles.nodejs.enable = wingetAppOption {
+      key = "windowsNodejs";
+      name = "Node.js (LTS)";
+      package = "OpenJS.NodeJS.LTS";
+      step = "nodejs";
+      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で `npx` が引ければ winget 以外で入れたものも入っているとみる (`-Command npx`)。Antigravity (`windowsAgy`) の `/browser` 機能が `npx` 経由で Chrome DevTools MCP を起動するために依存する";
     };
 
     windowsFiles.power.enable = lib.mkOption {

@@ -25,11 +25,11 @@
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
-#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (37)
+#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (38)
 #   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (pjpPrivateRepos・windowsGh) を持つ。どちらも minimum で false、
 #     all で true。group.json の tools には入らない (上の「表の key を全部持つ tools だけ」。Linux の世代を変えない)
 #   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
-#     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
+#     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills、windowsAgy が windowsChrome・windowsNodejs (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
 #     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
 #   - herdrHub の runner の側の依存は Linux の既定を変えない: all の Linux のホストで herdr.hub.enable は on、minimum では off (Nix の
 #     requires は持たない)
@@ -323,7 +323,7 @@ let
         });
     }
     {
-      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (37)";
+      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (38)";
       ok =
         builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -331,7 +331,7 @@ let
         &&
           builtins.length (builtins.filter (t: t.runner) groups.tools)
           + builtins.length groups.runnerOnlyTools == builtins.length groups.runnerTools
-        && builtins.length groups.runnerTools == 37
+        && builtins.length groups.runnerTools == 38
         && builtins.all (r: builtins.elem r.key groups.runnerTools) groups.runnerOnlyTools
         && builtins.all (r: !(builtins.any (t: t.key == r.key) groups.tools)) groups.runnerOnlyTools;
     }
@@ -361,6 +361,10 @@ let
             opReasonSshRelay = [ "pjpPrivateRepos" ];
             pjpPrivateRepos = [ "windowsGh" ];
             privateSkills = [ "pjpPrivateRepos" ];
+            windowsAgy = [
+              "windowsChrome"
+              "windowsNodejs"
+            ];
           }
         && lib.mapAttrs (_: builtins.attrNames) windowsGroups.requiresWhy == windowsGroups.requires
         && builtins.all (

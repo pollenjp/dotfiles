@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+- **Windows の Antigravity CLI (`agy`) の `/browser` 機能に必要な前提を runner と設定グループに組み込みました。**
+  - 版を固定しない winget のアプリとして Node.js (LTS) (`OpenJS.NodeJS.LTS`、`-Command npx`、machine スコープで UAC の確認あり) を入っていなければ入れる手順 `nodejs` と道具の switch `windowsNodejs` (`dotfiles.wsl.windowsFiles.nodejs.enable`。**all で on、minimum では off**) を追加しました。
+  - `windowsAgy` に runner 側の依存 (`runnerRequires`) として `windowsNodejs` (`npx` 経由で Chrome DevTools MCP を起動する) と `windowsChrome` (ローカルの Google Chrome (v144+) へ接続する) を追加しました。
+  - Chrome のリモートデバッグ有効化 (`%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled`) を読み取り専用で確認する手順 `agy-browser` (order 50、`windowsAgy`) を追加しました。未有効・不在・破損時は ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内します (`win/README.md` の「winget のアプリ」「Antigravity (agy)」)。
+
 - **Windows Terminal が「既定のプロファイルが見つかりませんでした」と出す不具合を直しました。** bootstrap が管理者の PC で入れる 7.6 (LTS) の MSIX の pwsh (package `Microsoft.PowerShell-LTS`) は、Windows Terminal の pwsh の profile の生成が見ないので、`defaultProfile` の `{574e775e-4f2a-5b96-ac1e-a2962a402336}` の profile が作られていませんでした (新しいタブが `C:\Windows\System32` で始まり、starship の走査が時間切れになっていました)。pwsh の profile を dotfiles が JSON fragment (`win/windows-terminal/fragments/pwsh.json`。`commandline` は `pwsh.exe` で、MSIX でも MSI でも動く) で置き、`win/manifest.toml` で `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` へ配ります。`managed.json` の `defaultProfile` をその profile の GUID (`{8f7d9b5a-0d26-5d3e-adf0-6567cbedf5e8}`) にし、pwsh の profile が 2 つ並ばないよう `disabledProfileSources` で Windows Terminal の pwsh の profile の生成を止めました。`initial.json` は object の配列 (初期値が幾つも) も書けるようにし、前の既定 (`{574e775e-…}`。Windows Terminal が pwsh の profile を作れた PC の初期値でもある) を書いた記録の無い PC でも、衝突にせず移ります (WSL の `bootstrap-windows-terminal.sh` と runner の `terminal` の両方。`win/README.md` の「Windows Terminal」)。
 
 - **入れたばかりの exe の版を、読めなければ少し待って読み直すようにしました。** 初めて起こす exe は、Windows の走査 (Defender など) で起こせない・遅れることがあり、新しい PC の初めての `dotfiles apply` で、入れた直後の版を読めずに ⚠ になる・入れるのを断ることがありました。winget の portable で入れる道具 (`ntn`・`ghq`・`fzf` など。`win/winget/WingetPortable.ps1`) は、入れた後に版を読めなければ 5 秒待って 2 回まで読み直し、herdr-app と herdr-core (`win/herdr-app/Install-HerdrApp.ps1`) は、落とした exe の版を読む待ち時間を 10・30・60 秒と延ばして 3 回まで読みます (読めなければ「版を読めない」と出して入れません)。

@@ -155,6 +155,38 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
     winget_app!("voicemeeter", "windowsVoicemeeter", "Voicemeeter Banana", "VB-Audio.Voicemeeter.Banana", uac: true, reboot: true),
+    // Node.js (LTS)。Antigravity (agy) の /browser が npx 経由で Chrome DevTools MCP を起動するのに要る (windowsAgy の runnerRequires)。
+    // machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で npx が引ければ、winget 以外で入れたものも入っているとみる
+    EnsureSpec {
+        id: "nodejs",
+        order: 97,
+        title: "Node.js (LTS) を入っていなければ入れる (winget の OpenJS.NodeJS.LTS。版は固定しない)",
+        gate: Gate::Tool("windowsNodejs"),
+        script: WINGET_APP,
+        params: &[
+            ("Id", "OpenJS.NodeJS.LTS"),
+            ("Name", "Node.js (LTS)"),
+            ("Command", "npx"),
+        ],
+        host_params: None,
+        command: "Install-WingetApp -Id OpenJS.NodeJS.LTS -Command npx",
+        sync_notice: "",
+        header: "Node.js (LTS) (winget の OpenJS.NodeJS.LTS",
+        check_secs: 120,
+        // インストーラーを落として入れる。UAC の確認を押すまでの間も待つ
+        apply_secs: 1200,
+        uac: true,
+        reboot: false,
+        ok_text: "Windows の Node.js (LTS) は入っています (版は winget upgrade で上げる)。",
+        install_notice: "Windows に Node.js (LTS) (winget の OpenJS.NodeJS.LTS) が入っていないので、そのときの最新版を入れます",
+        drift: "揃っていない",
+        done: &[
+            "Windows に Node.js (LTS) を入れました (版は winget upgrade で上げる)。node・npx は新しく開いた端末から引ける。",
+        ],
+        fix: &[
+            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id OpenJS.NodeJS.LTS -Command npx を打つか、dotfiles apply --steps nodejs を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
+        ],
+    },
     // MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ)。starship のプロンプトの記号に要り、starship はいつも入るので、どのホストでも
     // (minimum でも) このユーザーに入れる (UAC は出ない)。Windows Terminal の字体にするのは手順 terminal (win/windows-terminal/managed.json の
     // profiles.defaults.font.face。order 99 で、この手順の後)。版と SHA-256 (zip と中の 4 つ) は ps1 の表に固定する
@@ -1296,6 +1328,21 @@ mod tests {
             "{}",
             calls[0]
         );
+        let (_, _, calls) = run(
+            "nodejs",
+            &sys(
+                (0, vec![header_line(spec("nodejs")), "入っている".into()]),
+                (0, vec![]),
+            ),
+            Mode::Check,
+        );
+        assert!(
+            calls[0].contains(
+                "Install-WingetApp.ps1' -Id 'OpenJS.NodeJS.LTS' -Name 'Node.js (LTS)' -Command 'npx' -Check;"
+            ),
+            "{}",
+            calls[0]
+        );
     }
 
     /// 表: id が重ならない・ps1 が repo にある・winget のアプリの形・道具の switch が groups.json にある・見出しと締めの行が ps1 の字の形
@@ -1323,7 +1370,7 @@ mod tests {
         assert!(text.contains("\"Install-WingetApp -Id $PackageId\""));
         assert!(text.contains("\" -Command $CommandName\""));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 9);
+        assert_eq!(apps.len(), 10);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1350,6 +1397,9 @@ mod tests {
             assert!(s.host_params.is_none(), "{}", s.id);
         }
         assert_eq!(spec("op-cli").gate, Gate::Tool("onePassword"));
+        assert_eq!(spec("nodejs").gate, Gate::Tool("windowsNodejs"));
+        assert!(spec("nodejs").uac);
+        assert!(!spec("nodejs").reboot);
         // winget のアプリでない手順は、ps1 が見出しと「→ <command> で入れる」(か「で揃える」) の字を持つ
         for s in SPECS.iter().filter(|s| s.script != WINGET_APP) {
             let text = std::fs::read_to_string(repo.join(s.script)).unwrap();

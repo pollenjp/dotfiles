@@ -4,6 +4,7 @@
 //! 手順を足すときは、この下に module を 1 つ書き、`all()` に 1 行足す (win/README.md の「runner の手順を足す」)。
 
 pub mod agent_selector;
+pub mod agy_browser;
 pub mod agy_files;
 pub mod agy_hooks;
 pub mod agy_keybindings;
@@ -223,6 +224,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     let mut steps: Vec<Box<dyn Step>> = vec![
         Box::new(bootstrap::Bootstrap),
         // Antigravity (agy) の設定一式 (Windows にしか無い手順)
+        Box::new(agy_browser::AgyBrowser),
         Box::new(agy_files::AgyFiles),
         Box::new(agy_hooks::AgyHooks),
         Box::new(agy_keybindings::AgyKeybindings),
@@ -348,6 +350,7 @@ mod tests {
             vec![
                 (5, "bootstrap"),
                 (6, "winget"),
+                (50, "agy-browser"),
                 (50, "agy-files"),
                 (50, "agy-hooks"),
                 (50, "agy-keybindings"),
@@ -398,6 +401,7 @@ mod tests {
                 (97, "ghq"),
                 (97, "herdr-app"),
                 (97, "nerd-font"),
+                (97, "nodejs"),
                 (97, "notion-app"),
                 (97, "ntn"),
                 (97, "obs-studio"),
@@ -494,6 +498,7 @@ mod tests {
             vec![
                 "bootstrap",
                 "winget",
+                "agy-browser",
                 "agy-files",
                 "agy-hooks",
                 "agy-keybindings",
@@ -532,6 +537,7 @@ mod tests {
                 "fzf",
                 "ghq",
                 "nerd-font",
+                "nodejs",
                 "notion-app",
                 "obs-studio",
                 "op-cli",
