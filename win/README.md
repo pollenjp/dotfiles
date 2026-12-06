@@ -202,7 +202,7 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
    windowsAgy = true           # 使う AI (windowsClaudeCode・windowsCodex・windowsAgy のどれか)
    ```
 
-3. Chrome・1Password・AI に人がログインする
+3. 人がログインする (1Password にサインイン → パスキーのアプリを 1Password にする → Chrome にサインイン → AI にログイン)
 4. clone の bootstrap を `-Private` で流し直す (gh を入れてログインし、dotfiles-private と agent-skills-private を clone し、Build Tools と rustup を
    入れる)。gh のログインは、3. で揃えた Chrome と 1Password で通せる。続けて `host.toml` の `[tools]` に `windowsGh`・`pjpPrivateRepos`・
    `privateSkills` を `true` で足し、`dotfiles apply` を流す
