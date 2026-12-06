@@ -10,7 +10,8 @@ hc 版 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-
 
 | もの | 置き場所 |
 | --- | --- |
-| mod (herdr-app が読むファイルだけ: `main.js`・`mod.json`) | dotfiles の `win/herdr-app/mods/pjp-spaces/` |
+| mod (herdr-app が読むファイルだけ: `main.js`・`marks.js`・`mod.json`) | dotfiles の `win/herdr-app/mods/pjp-spaces/` |
+| 印の計算 (`marks.js`) の写し | dotfiles の `win/herdr-app/mods/pjp-convo-tree/marks.js` (会話の木のタブの mod。herdr-app は mod のフォルダの外を import させないので、同じ中身を置く) |
 | 写した元 (herdr-app 0.1.16 の同梱の spaces。元のまま、改行は LF) | dotfiles の `win/herdr-app/upstream/spaces/` |
 | test | dotfiles の `win/herdr-app/pjp-spaces.test.mjs` (dotfiles の root で `node --test win/herdr-app/pjp-spaces.test.mjs`。CI の workflow pjp-spaces も流す) |
 
@@ -22,6 +23,10 @@ hc 版 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-
 - mod を直したら、dotfiles の PR を merge → Windows で clone を進めて runner を流す (`dotfiles --self-update apply`) の順で配る。
   手で写さない (runner の記録とずれる)
 - mod のフォルダには herdr-app が読むファイルだけを置く (説明はこのファイル)。`mod.json` の title は `Spaces (pjp)`
+- 印の計算 (この下の「印」の節の全部と、動画の行) は `marks.js` に分けてあり、`main.js` は描くだけ (元 (同梱の spaces) に無いものを分けた
+  ので、「herdr-app を上げたら」の 3-way の差は `main.js` だけ)。`marks.js` を直したら、会話の木の mod へ写す
+  (`cp win/herdr-app/mods/pjp-spaces/marks.js win/herdr-app/mods/pjp-convo-tree/marks.js`)。2 つが同じかは `win/herdr-app/pjp-convo-tree.test.mjs`
+  と runner の試験が見る
 - pjp-spaces の入っていない herdr-app (同梱の spaces のまま) では、親子・子の数・動いている子は Agents 欄 (hc の親子の木) で見る
 
 ## 印
@@ -331,8 +336,9 @@ tr -d '\r' <"$new/mod.json" >win/herdr-app/upstream/spaces/mod.json
 
 ## 直したら
 
-- `node --test win/herdr-app/pjp-spaces.test.mjs` (dotfiles の root で。CI の workflow pjp-spaces も流す): 印の計算 (`spaceMarks`) と、
-  偽の要素で `render` を通した行の形 (高さ・2 行目と動画の行の文字・ホバー・rail・props) を見る
+- `node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs` (dotfiles の root で。CI の workflow pjp-spaces も
+  流す): 印の計算 (`spaceMarks`) と、偽の要素で `render` を通した行の形 (高さ・2 行目と動画の行の文字・ホバー・rail・props) と、会話の木の
+  `marks.js` が写しと同じかを見る
 - 型 (herdr-app の型が手元にあるとき): herdr-app が mod のフォルダに書く `gpui-kit.d.ts` (herdr の型も入る) を `main.js` と同じ
   一時ディレクトリに写し、次の tsconfig で `tsc -p <dir>/tsconfig.json` (tsc は dotfiles の devShell に無い。手元に無ければこの確かめを
   飛ばし、PR の本文にそう書く)。同梱の spaces でも出る色の型の

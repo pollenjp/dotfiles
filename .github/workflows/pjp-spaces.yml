@@ -1,7 +1,9 @@
 name: pjp-spaces
 
 # ハブの herdr-app の mod pjp-spaces (win/herdr-app/mods/pjp-spaces/。runner の手順 herdr-app-pjp-spaces が herdrHub のホストに置く) の印の
-# 計算と描き方を、herdr-app の外 (node) で確かめる (win/herdr-app/pjp-spaces.test.mjs。dotfiles-private の docs/adr/124_*)。
+# 計算と描き方を、herdr-app の外 (node) で確かめる (win/herdr-app/pjp-spaces.test.mjs。dotfiles-private の docs/adr/124_*)。印の計算
+# (marks.js) を分け合う会話の木の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令も確かめる
+# (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
@@ -12,14 +14,20 @@ on:
     branches: [main]
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
+      - "win/herdr-app/mods/pjp-convo-tree/**"
+      - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
+      - "win/herdr-app/pjp-convo-tree.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   pull_request:
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
+      - "win/herdr-app/mods/pjp-convo-tree/**"
+      - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
+      - "win/herdr-app/pjp-convo-tree.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   workflow_dispatch:
 
@@ -32,7 +40,7 @@ permissions:
 
 jobs:
   test:
-    name: node --test (pjp-spaces.test.mjs)
+    name: node --test (pjp-spaces.test.mjs・pjp-convo-tree.test.mjs)
     runs-on: ubuntu-latest
     # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
     timeout-minutes: 5
@@ -45,4 +53,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs
