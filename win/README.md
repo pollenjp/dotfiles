@@ -5214,7 +5214,7 @@ op-reason (0.10.0 から) の hook `op-reason.exe --hook claude|codex|agy` を�
 tool、Codex のシェル、agy の `run_command`) を打つ前に動き、理由の無いコマンドの頭に tool の説明を理由として付け (`$env:OPREASON_SSH_REASON = '<説明>'; …`。
 Codex は説明の欄が無いので付けない)、ssh が見えるコマンドに理由が無ければ止め、`hc exec` に `--env` で理由を渡す。理由が見えるのは
 中継の窓だけなので、ほかのホストには登録せず、前に登録したものは外す。WSL の側 (`nix/README.md`「SSH の呼び出しに理由を付けるフック」) と
-同じ決まり。
+同じ決まり (dotfiles-private の ADR 147)。
 
 | 手順 | 置くもの |
 | --- | --- |

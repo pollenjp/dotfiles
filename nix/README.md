@@ -3768,8 +3768,8 @@ ssh で入ったマシンの agent は手元の PC から転送された接続�
 op-reason（0.10.0 から）の hook `op-reason --hook claude|codex|agy`。エージェントがシェルのコマンドを打つ前に動き、SSH の中継の窓に出る
 理由（`OPREASON_SSH_REASON`）を呼び出しごとに付ける（細部は op-reason の README の「Coding agents: a reason for each SSH call」）。理由が
 見えるのは中継の窓だけなので、dotfiles が登録するのは [SSH の中継を使うマシン](#ssh-の中継を使う)（`dotfiles.opReason.sshRelay.enable`）だけで、
-ほかのマシンでは前に登録したものを外す（中継の無いマシンで登録すると、ssh と git push を止めるだけになる）。Windows の側は runner が同じ
-決まりで登録する（[`win/README.md`「op-reason の SSH の理由の hook」](../win/README.md#op-reason-の-ssh-の理由の-hook)）。
+ほかのマシンでは前に登録したものを外す（中継の無いマシンで登録すると、ssh と git push を止めるだけになる。dotfiles-private の ADR 147）。
+Windows の側は runner が同じ決まりで登録する（[`win/README.md`「op-reason の SSH の理由の hook」](../win/README.md#op-reason-の-ssh-の理由の-hook)）。
 
 | すること | 中身 |
 | --- | --- |
