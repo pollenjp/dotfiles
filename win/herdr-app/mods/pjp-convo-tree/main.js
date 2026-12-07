@@ -15,8 +15,11 @@
 //
 // 木の決まり (herdr-app 0.1.16 の herdr.d.ts と、同梱の agents・spaces の mod で確かめた):
 // - 根 (会話) は、生きている親のいない生きている端末のうち、label pjp.role が hub のもの (pjp mark name が付ける) と、pjp.role の無い親の無い
-//   端末で pjp.role が child の生きている子を持つもの (pjp mark name の前に子を立てた旧い形のハブ)。生きている親のいる hub は親の下に入れ子にする。根の端末のいる space を会話の space の行にする。根は
-//   マシンごとの群に分け (address の頭の <machine>/。このマシンは素の ID)、このマシンの群を先、ほかはマシンの名前の順。群の中は spaces() の順
+//   端末で pjp.role が child の生きている子を持つもの (pjp mark name の前に子を立てた旧い形のハブ) に加え、それらの木に入っていない space のうち、
+//   folder が ~/h の worktree (既定 ~/.herdr/worktrees/h/<名前>、または settings.json の worktrees.directory 配下の h/<名前>) で、生きている端末が
+//   1 つ以上あるもの (worktree を作った直後、pjp mark name を打つ前の初期状態から載せる。本体の ~/h や他 repo の worktree・端末がすべて exited の
+//   space は除く)。生きている親のいる hub は親の下に入れ子にする。根の端末のいる space・該当する worktree の space を会話の space の行にする。根は
+//   マシンごとの群に分け (address の頭の <machine>/ や space.machine。このマシンは素の ID)、このマシンの群を先、ほかはマシンの名前の順。群の中は spaces() の順
 // - 端末のいる space は映っているペイン (panes()) の space、無ければ label herdr.space (ほかのマシンの端末は頭に <machine>/ を足す)。pjp-spaces
 //   (label が先) と逆なのは、ペインを動かした後の古い label で、木の行がペインと違う space に付かないようにするため
 // - space の行の下に、その space のペインを tab の順・panes() の順に並べる。agent の端末のペインの下に、その端末を parent に持つ生きている端末を、
@@ -62,7 +65,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking } from "herdr";
+import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking, appHome, home, readTextFile } from "herdr";
 import { byAddress, isLive, labelsOf, machineOf, spaceMarks, wordOf } from "./marks.js";
 
 // 最後の agent を控える hc の label
@@ -74,6 +77,8 @@ const LAST_RETRY = 30000;
 const PANEL_MOD = "pjp-hub-panel";
 // 根の群の名前 (ハブの置き場所)
 const HUB_LABEL = "~/h";
+// 既定の worktree の置き場所 (herdr-app の settings.json の worktrees.directory が未設定のとき)
+export const DEFAULT_WORKTREE_DIR = "~/.herdr/worktrees";
 // その他の節の key (既定で畳む)
 export const OTHER = "group:other";
 // 字と行の大きさの倍率 (ここ 1 か所で変える)。BASE の px に掛ける。
@@ -200,11 +205,99 @@ export function lastToWrite(ts) {
   return out;
 }
 
+// パスを比べる形: \ を / に、連続する / を 1 つに (先頭の UNC // は残す)、末尾の / を外す
+const normPath = (p) => {
+  const s = String(p ?? "").replace(/\\/g, "/");
+  const unc = s.startsWith("//");
+  const collapsed = (unc ? s.slice(2) : s).replace(/\/+/g, "/").replace(/\/+$/, "");
+  return unc ? `//${collapsed}` : collapsed;
+};
+const isWinPath = (p) => /^[A-Za-z]:(\/|$)/.test(p);
+
+/**
+ * herdr-app の settings.json から worktrees.directory を読む。読めない・未設定なら null。
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function parseWorktreeDir(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const d = v?.worktrees?.directory;
+  return typeof d === "string" && d.trim() ? d.trim() : null;
+}
+
+// folder が base 配下の h/<単一フォルダ名> に一致するか
+function matchesWorktreeBase(folder, base, userHome) {
+  const f = normPath(folder);
+  const b = normPath(base);
+  if (!f || !b) return false;
+  const ci = isWinPath(f) || isWinPath(b);
+  const fold = (s) => (ci ? s.toLowerCase() : s);
+  const matchTail = (rest) => {
+    const r = fold(rest);
+    if (!r.startsWith("h/")) return false;
+    const name = rest.slice(2);
+    return name.length > 0 && name !== "." && name !== ".." && !name.includes("/");
+  };
+
+  if (b.startsWith("~/")) {
+    const rel = b.slice(2);
+    if (!rel) return false;
+    const prefix = `${fold(rel)}/`;
+    if (f.startsWith("~/")) {
+      const rest = f.slice(2);
+      if (fold(rest).startsWith(prefix)) return matchTail(rest.slice(rel.length + 1));
+      return false;
+    }
+    const h = normPath(userHome);
+    if (h) {
+      const hp = `${fold(h)}/${prefix}`;
+      if (fold(f).startsWith(hp)) return matchTail(f.slice(h.length + 1 + rel.length + 1));
+    }
+    // リモートマシンのホームや userHome が未指定のときにも効かせる
+    const m = isWinPath(f)
+      ? /^[a-z]:\/users\/[^/]+\/(.+)$/i.exec(f)
+      : /^\/(?:home\/[^/]+|Users\/[^/]+|root)\/(.+)$/.exec(f);
+    if (m) {
+      const rest = m[1];
+      if (fold(rest).startsWith(prefix)) return matchTail(rest.slice(rel.length + 1));
+    }
+    return false;
+  }
+
+  if (isWinPath(b) || b.startsWith("/")) {
+    const prefix = `${fold(b)}/`;
+    if (fold(f).startsWith(prefix)) return matchTail(f.slice(b.length + 1));
+  }
+  return false;
+}
+
+/**
+ * space.folder が ~/h の worktree (既定 ~/.herdr/worktrees/h/<名前>、または worktreeDir 配下の h/<名前>) か。
+ * 本体の ~/h や他 repo の worktree (dotfiles など) は false。
+ * @param {unknown} folder
+ * @param {{ worktreeDir?: string | null, home?: string | null }} [opts]
+ * @returns {boolean}
+ */
+export function isHubWorktreeFolder(folder, opts) {
+  if (typeof folder !== "string" || !folder) return false;
+  const worktreeDir = opts?.worktreeDir ?? null;
+  const userHome = opts?.home ?? null;
+  if (worktreeDir && matchesWorktreeBase(folder, worktreeDir, userHome)) return true;
+  return matchesWorktreeBase(folder, DEFAULT_WORKTREE_DIR, userHome);
+}
+
 /**
  * 会話の木。
  * @param {any[]} ts terminals()
  * @param {any[]} sp spaces()
  * @param {any[]} ps panes()
+ * @param {{ worktreeDir?: string | null, home?: string | null }} [opts]
  * @returns {{ groups: Group[], other: Group }} groups は根の群 (マシンごと)、other はどの会話の木にも入らない space の節
  *
  * @typedef {{ kind: "group", key: string, label: string, machine: string | null, children: Space[] }} Group
@@ -213,7 +306,8 @@ export function lastToWrite(ts) {
  *   last: { key: string, name: string, icon: string | null, tint: boolean } | null, children: (Space | Sub)[] }} Pane
  * @typedef {{ kind: "sub", key: string, term: any, children: (Space | Sub)[] }} Sub
  */
-export function convoTree(ts, sp, ps) {
+export function convoTree(ts, sp, ps, opts) {
+  const worktreeOpts = opts && typeof opts === "object" ? opts : {};
   const all = (Array.isArray(ts) ? ts : []).filter((x) => x && typeof x.address === "string");
   const live = all.filter(isLive);
   const terminal = new Map(all.map((x) => [x.address, x]));
@@ -327,16 +421,34 @@ export function convoTree(ts, sp, ps) {
   const order = (x) => spaceIndex.get(spaceOf(x)) ?? Number.MAX_SAFE_INTEGER;
   const roots = live.filter(isRoot).sort((a, b) => order(a) - order(b) || byAddress(a, b));
   const groups = [];
-  for (const x of roots) {
-    const machine = machineOf(x.address);
+  const groupFor = (machine) => {
     const key = `hub:${machine ?? ""}`;
     let g = groups.find((it) => it.key === key);
     if (!g) {
       g = { kind: "group", key, label: machine ? `${machine} · ${HUB_LABEL}` : HUB_LABEL, machine, children: [] };
       groups.push(g);
     }
+    return g;
+  };
+  for (const x of roots) {
+    const g = groupFor(machineOf(x.address));
     const n = spaceNode(spaceOf(x));
     if (n) g.children.push(n);
+  }
+  // 生きている端末がある ~/h の worktree の space は、pjp.role=hub 付与前の初期状態でも根に足す (既に別の木に入っているものは除く)
+  const liveSpaces = new Set();
+  for (const x of live) {
+    const id = spaceOf(x);
+    if (id) liveSpaces.add(id);
+  }
+  for (const s of spaceList) {
+    if (!s || used.has(s.id) || !liveSpaces.has(s.id)) continue;
+    if (!isHubWorktreeFolder(s.folder, worktreeOpts)) continue;
+    const n = spaceNode(s.id);
+    if (n) groupFor(s.machine || machineOf(s.id)).children.push(n);
+  }
+  for (const g of groups) {
+    g.children.sort((a, b) => (spaceIndex.get(a.space.id) ?? Number.MAX_SAFE_INTEGER) - (spaceIndex.get(b.space.id) ?? Number.MAX_SAFE_INTEGER));
   }
   groups.sort((a, b) => (a.machine === null ? -1 : b.machine === null ? 1 : a.machine < b.machine ? -1 : a.machine > b.machine ? 1 : 0));
   const other = { kind: "group", key: OTHER, label: "その他", machine: null, children: spaceList.map((s) => spaceNode(s.id)).filter(Boolean) };
@@ -423,8 +535,41 @@ export default class ConvoTree extends View {
     } catch {
       this.zoom = ZOOM.def;
     }
+    // settings.json の worktrees.directory (非同期で読む。既定 ~/.herdr/worktrees は初回描画から同期的に効く)
+    this.worktreeDir = null;
+    try {
+      const h = home();
+      this.userHome = typeof h === "string" && h ? h : null;
+    } catch {
+      this.userHome = null;
+    }
     if (checking()) return;
     cx.timer.every(LAST_EVERY, (cx) => this.recordLast(cx));
+    this.loadWorktreeDir(cx);
+  }
+
+  // settings.json の worktrees.directory を非同期に読む (checking() の間は呼ばない)
+  loadWorktreeDir(cx) {
+    let base;
+    try {
+      base = appHome();
+    } catch {
+      return;
+    }
+    if (typeof base !== "string" || !base) return;
+    const file = `${base.replace(/[\\/]+$/, "")}/settings.json`;
+    cx.spawn(async (cx) => {
+      try {
+        const text = await readTextFile(file);
+        const dir = parseWorktreeDir(text);
+        if (dir && dir !== this.worktreeDir) {
+          this.worktreeDir = dir;
+          cx?.notify?.();
+        }
+      } catch {
+        // settings.json が無い・読めないときは既定 (~/.herdr/worktrees) のまま
+      }
+    });
   }
 
   // 最後の agent を label pjp.agent.last に控える (頭のコメント)
@@ -469,7 +614,7 @@ export default class ConvoTree extends View {
     const sp = spaces();
     const ps = panes();
     const ts = terminals();
-    const tree = convoTree(ts, sp, ps);
+    const tree = convoTree(ts, sp, ps, { worktreeDir: this.worktreeDir, home: this.userHome });
     const marks = spaceMarks(ts, sp, ps);
     const collapsed = narrow();
     // キーボードのあるペイン (panes() の focused は tab ごとに立ちうるので、focused() で 1 つに決める)
@@ -536,7 +681,7 @@ export default class ConvoTree extends View {
         ),
       )
       .when(!collapsed && tree.groups.length === 0, (el) =>
-        el.child(div().px(14).pb(6).text_size(BASE.text.sub).text_color(t.dim).child("会話 (label pjp.role=hub の端末) がまだ無い")),
+        el.child(div().px(14).pb(6).text_size(BASE.text.sub).text_color(t.dim).child("会話 (~/h の worktree や label pjp.role=hub の端末) がまだ無い")),
       )
       .child(
         v_flex()

@@ -54,6 +54,13 @@ export const layout = () => S().layout;
 export const props = () => S().props ?? {};
 export const checking = () => Boolean(S().checking);
 export const nextCommand = () => S().commands.shift() ?? new Promise(() => {});
+export const appHome = () => S().appHome ?? "";
+export const home = () => S().home ?? "";
+export const readTextFile = async (p) => {
+  S().read?.push(p);
+  if (S().readTextFile) return S().readTextFile(p);
+  return S().files?.[p] ?? null;
+};
 `;
 
 let work;
@@ -101,7 +108,7 @@ after(() => {
 
 // ---- 場面の部品 ----------------------------------------------------------------------------------------------------
 
-function space(id, name, { machine = null, tabs: n = 1, branch = null, active = false } = {}) {
+function space(id, name, { machine = null, tabs: n = 1, branch = null, active = false, folder = "" } = {}) {
   const q = (s) => (machine ? `${machine}/${s}` : s);
   return {
     id: q(id),
@@ -109,7 +116,7 @@ function space(id, name, { machine = null, tabs: n = 1, branch = null, active = 
     machine,
     index: 1,
     named: true,
-    folder: "",
+    folder,
     branch,
     active,
     status: null,
@@ -330,6 +337,123 @@ test("ほかの mod のペインは mod の名前で、pjp-hub-panel の写し�
     ["agent", "question", "mod"],
   );
   assert.ok(!kids.some((n) => n.pane?.pane === "p0" || n.pane?.pane === "p1"));
+});
+
+test("isHubWorktreeFolder / parseWorktreeDir: ~/h の worktree 判定 (Windows・Linux・カスタム worktrees.directory・除外ケース)", () => {
+  // settings.json の読み取り
+  assert.equal(tree.parseWorktreeDir('{"worktrees":{"directory":"D:\\\\wt"}}'), "D:\\wt");
+  assert.equal(tree.parseWorktreeDir('{"worktrees":{"directory":"  ~/custom-wt  "}}'), "~/custom-wt");
+  for (const raw of [null, "", "{}", '{"worktrees":{}}', '{"worktrees":{"directory":""}}', '{"worktrees":{"directory":123}}', "broken"]) {
+    assert.equal(tree.parseWorktreeDir(raw), null, String(raw));
+  }
+  // 既定 ~/.herdr/worktrees の一致 (Windows の / と \ の混在・大文字小文字、Linux・macOS・~)
+  for (const ok of [
+    "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-brave-cloud-7d08",
+    "C:/Users/polle/.herdr/worktrees/h/hc-brave-cloud-7d08",
+    "C:\\Users/polle/.herdr\\worktrees/h\\hc-mixed\\",
+    "c:/USERS/Polle/.HERDR/WORKTREES/H/hc-upper/",
+    "/home/pollenjp/.herdr/worktrees/h/hc-linux",
+    "/root/.herdr/worktrees/h/hc-root",
+    "/Users/alice/.herdr/worktrees/h/hc-mac",
+    "~/.herdr/worktrees/h/hc-tilde",
+  ]) {
+    assert.equal(tree.isHubWorktreeFolder(ok), true, ok);
+  }
+  // 除外: 本体の ~/h、他 repo の worktree、h 直下でないもの、Linux の大文字 H、不正値
+  for (const ng of [
+    "",
+    null,
+    "C:\\Users\\polle\\h",
+    "~/h",
+    "/home/pollenjp/h",
+    "C:\\Users\\polle\\.herdr\\worktrees\\dotfiles\\feat-a",
+    "/home/pollenjp/.herdr/worktrees/dotfiles/feat-a",
+    "~/.herdr/worktrees/hub/hc-a",
+    "C:\\Users\\polle\\.herdr\\worktrees\\h",
+    "C:\\Users\\polle\\.herdr\\worktrees\\h\\",
+    "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-a\\sub",
+    "C:\\Users\\polle\\.herdr\\worktrees\\h\\..",
+    "C:\\Users\\polle\\.herdr\\worktrees\\h\\.",
+    "/home/pollenjp/.herdr/worktrees/H/hc-upper-linux",
+  ]) {
+    assert.equal(tree.isHubWorktreeFolder(ng), false, String(ng));
+  }
+  // カスタム worktrees.directory (絶対パス・~ 始まり・任意の home)
+  assert.equal(tree.isHubWorktreeFolder("d:/MY-WT/H/hc-1", { worktreeDir: "D:\\my-wt" }), true);
+  assert.equal(tree.isHubWorktreeFolder("D:\\my-wt\\dotfiles\\feat-1", { worktreeDir: "D:\\my-wt" }), false);
+  assert.equal(tree.isHubWorktreeFolder("/srv/wt/h/hc-1", { worktreeDir: "/srv/wt/" }), true);
+  assert.equal(tree.isHubWorktreeFolder("/srv/wt/H/hc-1", { worktreeDir: "/srv/wt" }), false);
+  assert.equal(tree.isHubWorktreeFolder("C:\\Users\\polle\\custom-wt\\h\\hc-1", { worktreeDir: "~/custom-wt" }), true);
+  assert.equal(tree.isHubWorktreeFolder("/home/pollenjp/custom-wt/h/hc-1", { worktreeDir: "~/custom-wt" }), true);
+  assert.equal(tree.isHubWorktreeFolder("D:\\Homes\\polle\\.herdr\\worktrees\\h\\hc-1", { home: "D:\\Homes\\polle" }), true);
+  // カスタム worktreeDir があっても既定 ~/.herdr/worktrees (リモートマシン等) も一致する
+  assert.equal(tree.isHubWorktreeFolder("/home/pollenjp/.herdr/worktrees/h/hc-remote", { worktreeDir: "D:\\my-wt" }), true);
+});
+
+test("~/h の新規 worktree space は pjp.role=hub 付与前から根になり、spaces() 順に並ぶ (リモート・除外・重複防止・exited)", () => {
+  const w = world();
+  // spaces() の先頭と末尾に新規 ~/h worktree を置き、途中の既存 sh (pjp.role=hub) と spaces() 順に揃うか確かめる
+  const sFirst = space("sn1", "hc-first", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-first" });
+  const sLast = space("sn2", "hc-last", { folder: "C:/Users/polle/.herdr/worktrees/h/hc-last" });
+  // リモートの ~/h worktree (Linux)
+  const sRemote = space("sr", "hc-remote", { machine: "wsl1", folder: "/home/pollenjp/.herdr/worktrees/h/hc-remote" });
+  // 除外されるべき space: 本体 ~/h・他 repo の worktree・端末がすべて exited・端末なし
+  const sMain = space("smain", "h", { folder: "C:\\Users\\polle\\h" });
+  const sOtherRepo = space("sdot", "dotfiles-wt", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\dotfiles\\feat-x" });
+  const sDead = space("sdead", "hc-dead", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-dead" });
+  const sEmpty = space("sempty", "hc-empty", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-empty" });
+  // 既に sh の子として入れ子になっている space に ~/h worktree の folder が付いていても二重に出さない
+  w.spaces = w.spaces.map((s) => (s.id === "wsl1/sa" ? { ...s, folder: "/home/pollenjp/.herdr/worktrees/h/nested-child" } : s));
+  // 既存ハブ sh 自身も ~/h worktree の folder を持っていても二重に出さない
+  w.spaces = w.spaces.map((s) => (s.id === "sh" ? { ...s, folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-hub" } : s));
+  w.spaces = [sFirst, ...w.spaces, sLast, sRemote, sMain, sOtherRepo, sDead, sEmpty];
+  w.terminals.push(
+    term("tn1", { space: "sn1", program: PWSH }),
+    term("tn2", { space: "sn2", program: CLAUDE, status: "idle" }),
+    term("wsl1/tr", { space: "sr", program: PWSH }),
+    term("tmain", { space: "smain", program: PWSH }),
+    term("tdot", { space: "sdot", program: PWSH }),
+    term("tdead", { space: "sdead", state: "exited", program: PWSH }),
+  );
+  w.panes.push(
+    pane("pn1", "sn1-tab1", { terminal: "tn1", program: PWSH }),
+    pane("pn2", "sn2-tab1", { terminal: "tn2", program: CLAUDE, status: "idle" }),
+    pane("wsl1/pr", "wsl1/sr-tab1", { terminal: "wsl1/tr", program: PWSH }),
+    pane("pmain", "smain-tab1", { terminal: "tmain", program: PWSH }),
+    pane("pdot", "sdot-tab1", { terminal: "tdot", program: PWSH }),
+    pane("pdead", "sdead-tab1", { terminal: "tdead", program: PWSH }),
+  );
+  const t = build(w);
+  assert.deepEqual(
+    t.groups.map((g) => [g.key, g.label, g.children.map((n) => n.space.id)]),
+    [
+      ["hub:", "~/h", ["sn1", "sh", "sn2"]],
+      ["hub:wsl1", "wsl1 · ~/h", ["wsl1/sr"]],
+    ],
+  );
+  // sn2 には Claude のペインがぶら下がり、sn1 は空の shell なので子ペインなし
+  assert.deepEqual(outline(t.groups[0].children.filter((n) => n.space.id !== "sh")), ["space sn1", "space sn2", "  agent pn2"]);
+  // 除外ケースはすべてその他に入る
+  assert.deepEqual(
+    t.other.children.map((n) => n.space.id),
+    ["sx", "smain", "sdot", "sdead", "sempty"],
+  );
+});
+
+test("convoTree の第 4 引数でカスタム worktreeDir を渡せる", () => {
+  const w = {
+    spaces: [space("sc", "hc-custom", { folder: "D:\\worktrees\\h\\hc-custom" })],
+    terminals: [term("tc", { space: "sc", program: PWSH })],
+    panes: [pane("pc", "sc-tab1", { terminal: "tc", program: PWSH })],
+  };
+  // 既定のみではその他
+  assert.equal(tree.convoTree(w.terminals, w.spaces, w.panes).groups.length, 0);
+  // カスタム worktreeDir を渡すと根になる
+  const t = tree.convoTree(w.terminals, w.spaces, w.panes, { worktreeDir: "D:\\worktrees" });
+  assert.deepEqual(
+    t.groups.map((g) => [g.label, g.children.map((n) => n.space.id)]),
+    [["~/h", ["sc"]]],
+  );
 });
 
 // ---- 畳みと並べ方 --------------------------------------------------------------------------------------------------
@@ -624,8 +748,75 @@ test("会話が無ければ、そう書き、space はその他に入る", () =>
   const w = world();
   w.terminals = w.terminals.filter((x) => x.address !== "t1");
   const { root } = draw(w);
-  assert.ok(texts(nodeOf(root)).includes("会話 (label pjp.role=hub の端末) がまだ無い"));
+  assert.ok(texts(nodeOf(root)).includes("会話 (~/h の worktree や label pjp.role=hub の端末) がまだ無い"));
   assert.ok(findId(root, tree.OTHER));
+});
+
+test("ConvoTree は初回描画で既定 ~/.herdr/worktrees を同期的に効かせ、settings.json の worktrees.directory を非同期に読む (checking 中は読まない)", async () => {
+  localStorage.removeItem("opened");
+  const w = {
+    spaces: [
+      space("sdef", "hc-default", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-default" }),
+      space("scust", "hc-custom", { folder: "D:\\my-wt\\h\\hc-custom" }),
+    ],
+    terminals: [
+      term("tdef", { space: "sdef", program: PWSH }),
+      term("tcust", { space: "scust", program: PWSH }),
+    ],
+    panes: [
+      pane("pdef", "sdef-tab1", { terminal: "tdef", program: PWSH }),
+      pane("pcust", "scust-tab1", { terminal: "tcust", program: PWSH }),
+    ],
+  };
+  const files = { "C:\\Users\\polle\\.config\\herdr-app/settings.json": JSON.stringify({ worktrees: { directory: "D:\\my-wt" } }) };
+  // checking() の間は readTextFile を呼ばず、既定だけ効く
+  const readDuringCheck = [];
+  globalThis.__herdr = {
+    ...w,
+    shared: {},
+    ran: [],
+    hc: [],
+    read: readDuringCheck,
+    appHome: "C:\\Users\\polle\\.config\\herdr-app",
+    home: "C:\\Users\\polle",
+    files,
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] },
+    checking: true,
+  };
+  const checkView = new tree.default();
+  checkView.init({}, CX);
+  assert.equal(readDuringCheck.length, 0, "checking() 中は settings.json を読まない");
+  const checkRoot = checkView.render(CX);
+  assert.ok(findId(checkRoot, "space-sdef"), "初回描画から既定 worktree は根に出る");
+  assert.equal(findId(checkRoot, "space-scust"), undefined, "settings.json 未読時はカスタム先はまだその他 (畳み)");
+
+  // 通常起動: init() の非同期読み込み後に notify() され、カスタム先も根に出る
+  const readNormal = [];
+  const spawned = [];
+  let notified = 0;
+  const cx = {
+    timer: { every() {} },
+    spawn: (f) => spawned.push(f(cx)),
+    notify: () => {
+      notified += 1;
+    },
+    stop_propagation() {},
+  };
+  globalThis.__herdr = { ...globalThis.__herdr, checking: false, read: readNormal };
+  const view = new tree.default();
+  view.init({}, cx);
+  // 初回描画 (非同期完了前) でも既定 worktree は根に出る
+  const first = view.render(cx);
+  assert.ok(findId(first, "space-sdef"));
+  assert.equal(findId(first, "space-scust"), undefined);
+  await Promise.all(spawned);
+  assert.deepEqual(readNormal, ["C:\\Users\\polle\\.config\\herdr-app/settings.json"]);
+  assert.equal(notified, 1);
+  const after = view.render(cx);
+  assert.ok(findId(after, "space-sdef"));
+  assert.ok(findId(after, "space-scust"));
+  // 根の行の背景が付く
+  assert.equal(findId(after, "space-scust").props.bg, "#raised");
 });
 
 // ---- pjp-sidebar-tabs のキーの命令 --------------------------------------------------------------------------------

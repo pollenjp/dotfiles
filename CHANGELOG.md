@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- **herdr-app の会話の木 (`pjp-convo-tree`) に、`~/h` の新規 worktree の space を初期状態から載せるようにしました。** これまで `label pjp.role=hub` (`pjp mark name` が付ける) が付く前の `~/h` worktree は畳んだ節「その他」に入っていましたが、生きている端末が 1 つ以上あり、`space.folder` が worktree 配下の `h/<名前>` (既定 `~/.herdr/worktrees/h/<名前>`、および `settings.json` の `worktrees.directory` 配下) に一致する space も根の群 (`~/h` / `<machine> · ~/h`) へ `spaces()` 順で並べるようにしました。本体の `~/h`・他 repo の worktree・端末がすべて終了した space・既に別の木に入れ子になっている space は対象外です (`win/README.md` の「会話の木 (pjp-convo-tree)」)。
+
 - **op-reason を 0.10.0 に上げ、SSH の中継を使うホストの Claude Code・Codex CLI・Antigravity (`agy`) に op-reason の SSH の理由の hook (`op-reason --hook claude|codex|agy`) を登録するようにしました。**
   - WSL の実行ファイル (`nix/pkgs/op-reason/`) と Windows の zip (`win/op-reason/Install-OpReason.ps1`) を同じ版にしました。0.10.0 の `op-reason-ssh` は呼び出しの事実を `ssh.exe` の環境でなく頭の引数 `-o#OPREASON_SSH_CALL=<base64>` で渡すので、**SSH の中継を使うホストでは Windows の `dotfiles apply` を先に、WSL の `setup --update` を後に**流してください (前の中継は WSL からの ssh を `op-reason-ssh` を通らないものとして聞きます)。中継を使わないホストはどちらが先でも構いません。
   - hook は、理由 (`OPREASON_SSH_REASON`) の無いコマンドの頭に tool の説明を理由として付け (Codex は説明の欄が無いので付けません)、ssh が見えるコマンド (`ssh`・`scp`・`rsync` の `<host>:`・`git push` など) に理由が無ければ止め、`hc exec` に `--env` で理由を渡します。登録するのは SSH の中継を使うホスト (WSL は `dotfiles.opReason.sshRelay.enable`、Windows はホストの値の `[tools] opReasonSshRelay`) だけで、ほかのホストでは前に登録したものを外します。Linux は setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が `~/.local/state/dotfiles/op-reason.json` の新しい欄 `hook` を読んで登録し、Windows は runner の手順 `claude-hook`・`codex-hooks`・`agy-hooks` が登録します。Codex に足したときは、Codex の `/hooks` で信頼し直してください。

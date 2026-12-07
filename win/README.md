@@ -2240,8 +2240,12 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 ```
 
 - 根 (会話) は、label `pjp.role=hub` の生きている端末 (`pjp mark name` が付ける) と、旧い形のハブ (`pjp.role` の無い、親の無い端末で、
-  `pjp.role=child` の子がいるもの)。生きている親のいる端末は根にせず、親の下に入れ子にする。根の端末のいる space を会話の space の行にし、
-  マシンごとの群に分ける (このマシンが先)。端末のいる space は映っているペインの space (無ければ label `herdr.space`)
+  `pjp.role=child` の子がいるもの) に加え、それらの木に入っていない space のうち、`folder` が `~/h` の worktree (既定 `~/.herdr/worktrees/h/<名前>`、
+  または `settings.json` の `worktrees.directory` 配下の `h/<名前>`) で、生きている端末が 1 つ以上あるもの (`pjp mark name` を打つ前の初期状態から
+  載せる。本体の `~/h`・他 repo の worktree・端末がすべて終了した space は除く)。生きている親のいる端末は根にせず、親の下に入れ子にする。
+  根の端末のいる space・該当する worktree の space を会話の space の行にし、マシンごとの群に分ける (このマシンが先。各群の中は `spaces()` 順)。
+  端末のいる space は映っているペインの space (無ければ label `herdr.space`)。`settings.json` の `worktrees.directory` は `init()` で非同期に読み
+  (`herdr-app check` の間は読まない)、既定の `~/.herdr/worktrees` は初回描画から同期的に効く
 - space の行の下にその space のペインを tab の順に並べ、agent の端末のペインの下に、その端末を `parent` に持つ端末を作った順に入れ子にする。
   別の space にいればその space の行、ペインの無い端末 (`hc run --bg`・ペインの無い sub-agent) なら端末の行 (押すと `terminal.peek`)。1 つの
   space は木に 1 回だけ出す
