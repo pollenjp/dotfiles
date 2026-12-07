@@ -2756,8 +2756,7 @@ xdg-open 'https://example.com/?a=1&b=2'   # 既定のブラウザのタブが開
 WSL で 1Password を使うマシン（`wsl.enable` と `onePassword.enable` が両方 true。[ssh の wrapper](#wsl-では-ssh-自体を-windows-側に差し替える)
 と同じ）の PATH に、呼ぶ理由を必須にした `op` と、その記録を見る `op-reason-log` と、SSH の中継の入口 `op-reason-ssh`
 （[後述](#dotfiles-が入れるもの)）を置く。中身は自作の OSS の [op-reason](https://github.com/pollenjp/op-reason)
-（`nix/pkgs/op-reason/`。GitHub の Release の静的な実行ファイルを版と SHA-256 で固定したもの）で、Windows の側（`op-reason-windows.zip` の `op-reason.exe`・
-`launcher.ps1`）も同じ版を `setup --update` が入れる（[`win/README.md`「op-reason」](../win/README.md#op-reason)）。op の option は無い（SSH の中継は[後述](#ssh-の中継を使う)の `dotfiles.opReason.sshRelay`。[設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-07-op-wrapper-reason-design.md)・[ADR 044](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/044_op_reason_wrapper_20261108T010145JST/README.md)。
+（`nix/pkgs/op-reason/`。GitHub の Release の静的な実行ファイルを版と SHA-256 で固定したもの）で、Windows の側（既定は v0.11.0 以降の Per-User MSI インストーラー `op-reason-windows.msi`、Smart App Control 向けの `op-reason-windows.zip` フォールバックあり）も同じ版を `setup --update` または Windows runner の `dotfiles apply` が入れる（[`win/README.md`「op-reason」](../win/README.md#op-reason)）。op の option は無い（SSH の中継は[後述](#ssh-の中継を使う)の `dotfiles.opReason.sshRelay`。[設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-07-op-wrapper-reason-design.md)・[ADR 044](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/044_op_reason_wrapper_20261108T010145JST/README.md)。
 dotfiles の中の wrapper（pjp-op）から op-reason へ移したときに決めたことは、dotfiles-private の
 `docs/superpowers/specs/2026-11-15-op-reason-switch-design.md`）。
 
@@ -2791,7 +2790,7 @@ op の stdout（binary も）・stderr・終了コードは変えない。終了
 | もの | 中身 |
 | --- | --- |
 | `op`・`op-reason`・`op-reason-log`・`op-reason-ssh`（PATH） | `nix/pkgs/op-reason/` を `nix/home/modules/op-reason.nix` が包んだもの。1 つの実行ファイルを呼び名で切り替える（`op-reason-log` は記録を見る道具。`op-reason-ssh` は下の行）。包みは `OPREASON_EXE` を既定にする（`--set-default`。環境に値があればそちらが勝つ）: Windows の `op-reason.exe` の WSL のパス。`Install-OpReason.ps1` の既定の置き場所 `%LOCALAPPDATA%\Programs\op-reason` を `wsl.windowsUserName` で組み立てた `/mnt/c/Users/<名前>/AppData/Local/Programs/op-reason/op-reason.exe`。表示の言語は決めない（[後述](#表示の言語)） |
-| Windows の `op-reason.exe`・`launcher.ps1`・`powershell-entry\` | `%LOCALAPPDATA%\Programs\op-reason`。`setup --update` の `nix/scripts/bootstrap-windows-op-reason.sh` が `Install-OpReason.ps1` で、WSL と同じ版を Release から落として SHA-256 を確かめて入れ、版がずれていれば入れ替える（win/ を配るマシンだけ。受け持ちを Windows の runner に切り替えたホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じく揃える。[`win/README.md`「op-reason」](../win/README.md#op-reason)）。Windows の PATH には足さない（WSL は `OPREASON_EXE` で見つけ、`launcher.ps1` はその隣から探す） |
+| Windows の `op-reason.exe`・`launcher.ps1`・`powershell-entry\` | `%LOCALAPPDATA%\Programs\op-reason`。`setup --update` の `nix/scripts/bootstrap-windows-op-reason.sh` が `Install-OpReason.ps1` で、WSL と同じ版を Release から落として SHA-256 を確かめて入れ、版や導入方式がずれていれば入れ替え・自動移行する（win/ を配るマシンだけ。受け持ちを Windows の runner に切り替えたホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じく揃える。[`win/README.md`「op-reason」](../win/README.md#op-reason)）。既定の Per-User MSI は Windows のユーザー `PATH` にも追加する（新しい Windows 端末から `op-reason` を直接呼べる。WSL の `op` は `OPREASON_EXE` で直接指し、`launcher.ps1` はその隣から探すため `wsl --shutdown` 前でも動く） |
 | `op-reason-ssh`（0.4.0 から） | Windows の `ssh.exe` を、引数と stdin・stdout・stderr をそのままに、呼び出しの事実（Linux の側の根のプロセス・呼び手・herdr・場所・distro・理由。0.10.0 からは `ssh.exe` の頭の引数 `-o#OPREASON_SSH_CALL=<base64>`（OpenSSH は注釈と読み、中継が外してから窓に出す）で渡し、`ssh.exe` の環境には置かない。0.9.1 までは `OPREASON_SSH_CALL` に入れて `WSLENV` で渡した）を付けて起こす。Windows の SSH の中継（`op-reason.exe --ssh-agent`）が、見えない Linux のプロセスを窓に出すためのもの。SSH の中継を使うマシン（`dotfiles.opReason.sshRelay.enable`。[後述](#ssh-の中継を使う)）では WSL の `ssh` の wrapper がこれを起こし（`git`・`rsync` も PATH の `ssh` なので通る）、ほかのマシンでは名前を PATH に置くだけ。中継へ向けるのは Windows の ssh の設定の `IdentityAgent` で、`op-reason-ssh` 自身は向けない（中継を使わないマシンでは、ふつうの `ssh.exe` と同じに動く）。`ssh.exe` は PATH（Windows の PATH を残した WSL の PATH）か `OPREASON_SSH_EXE` で探し、無ければ 127 で断る |
 | fish の補完 | `~/.config/fish/completions/op.fish`・`op-reason.fish`（op-reason が `--completion fish` で出した、op を呼ばない補完）。fish に同梱の op の補完は `op completion fish` を打ち、wrapper が理由なしとして断った文が端末に出るので、それより先に読まれる場所に置く |
 | `~/.local/state/dotfiles/op-reason.json` | この `op` があるマシンか・`op-reason.exe` の WSL のパス・SSH の中継を使うか・SSH の理由の hook を登録するか（`{"enable": <bool>, "exe": "<パス>" \| null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}, "hook": {"enable": <bool>, "command": "<op-reason のパス>" \| null}}`。`hook` は中継を使うマシンだけ on で、`command` は profile の bin の `op-reason`。`exe` は上の `OPREASON_EXE` の既定と同じ）。hook（[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)・[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh`・`bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh` が読む |
@@ -2887,7 +2886,7 @@ home.sessionVariables.OPREASON_RUNNER = "launcher";   # exe を試さず launche
 
 ### 反映
 
-`~/dotfiles/setup --self-update --update` で入る（WSL の `op` は switch、Windows の zip は `bootstrap-windows-op-reason.sh`）。
+`~/dotfiles/setup --self-update --update` で入る（WSL の `op` は switch、Windows の MSI は `bootstrap-windows-op-reason.sh`）。
 版を上げたときは、Windows の側を先に上げる版がある（0.3.0 と、SSH の中継を使うマシンの 0.10.0 がそれ。0.5.0〜0.9.1 はどちらが先でもよい。[後述](#op-reason-の新しい版を出したとき)）。
 Claude の hook の登録も同じコマンドが行う（Claude Code を起こし直すと効く。SSH の理由の hook を Codex に足したときは、Codex の `/hooks` で信頼し直す）。fish の補完は新しく起こした fish から効く。前の wrapper
 （pjp-op）の記録 `~/.local/state/pjp-op/` は読まなくなる（要らなければ消してよい）。
@@ -2924,9 +2923,9 @@ op.exe whoami                              # WSL の直の op.exe は account is
 ### op-reason の新しい版を出したとき
 
 dotfiles が入れる版は自動では上がらない。op-reason の repo で新しい版の Release を出したら、WSL と Windows の両方を **同じ PR で**
-上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.10.0
+上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.11.0
 まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin`、0.10.0 で欄 `who` と mode `batch` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した
-`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.10.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった）。自作のアプリの
+`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.11.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった。0.11.0 は Windows 向け Per-User MSI インストーラーの追加が中心で、payload・SSH 中継プロトコルは 0.10.0 と同じ）。自作のアプリの
 Release なので、依存の公開からの猶予（7 日）は置かず、中身を SHA-256 で固定する（type-clipboard と同じ。依存の更新の skill
 `pjp-dotfiles-deps` も見ない）。
 

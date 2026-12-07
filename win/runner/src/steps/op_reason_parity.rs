@@ -235,7 +235,7 @@ exit "${rc}"
 
     /// WSL の script が出す字 (nix/scripts/bootstrap-windows-op-reason.sh)
     const WSL_OK: &str = "Windows の op-reason は、dotfiles で固定した版に揃っています。";
-    const WSL_INSTALLED: &str = "Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。WSL の op が OPREASON_EXE で使う)。";
+    const WSL_INSTALLED: &str = "Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。新しい端末から op-reason を呼べ、WSL の op は OPREASON_EXE で使う)。";
     const WSL_SYNCED: &str = "Windows の op-reason を、dotfiles で固定した版に揃えました。";
     const WSL_INSTALL_FAILED: &str = "⚠️  Windows に op-reason を入れられませんでした (終了コード ";
     const WSL_SYNC_FAILED: &str =

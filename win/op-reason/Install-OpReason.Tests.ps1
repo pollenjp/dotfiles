@@ -89,17 +89,27 @@ Test-Case '0.9.1 の Zip は Release の op-reason-windows.zip.sha256 と同じ�
 Test-Case '0.9.1 の Tree は Release の zip を展開した中身の値' 'b38465b8b3b8b70cc061781cc67ad64eb251cb8f7d61a562a965e0bd5452998e' { (Get-OpReasonReleases)['0.9.1'].Tree }
 Test-Case '0.10.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' 'bad1d7f0521775a76ab5c93ed55c7caf4b9145026fe6c15a4e676cea51ee8568' { (Get-OpReasonReleases)['0.10.0'].Zip }
 Test-Case '0.10.0 の Tree は Release の zip を展開した中身の値' '5f42ca74b30050727771371f37e243c18c187064d70bc524187027696eb60407' { (Get-OpReasonReleases)['0.10.0'].Tree }
+Test-Case '0.11.0 の Msi は Release の op-reason-windows.msi.sha256 と同じ値' '7b9e0476b7930c498fe44565238ff2f9f471d886ed733fbb33cc9dd769e7f510' { (Get-OpReasonReleases)['0.11.0'].Msi }
+Test-Case '0.11.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' '89d2e1c43fbaeb1f313ef1e07b7f851d5d14d3031201ac350cca78510df26a78' { (Get-OpReasonReleases)['0.11.0'].Zip }
+Test-Case '0.11.0 の Tree は Release の zip を展開した中身の値' 'b66a41c1719874abcd855ba0b9909d002306923ede4d8b123c442d3ea544c794' { (Get-OpReasonReleases)['0.11.0'].Tree }
 Test-Case '表のどの版にも Zip と Tree がある' 0 { @((Get-OpReasonReleases).Values | Where-Object { -not ($_.Zip -and $_.Tree) }).Count }
-Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-OpReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
+Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-OpReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree; if ($_.ContainsKey('Msi')) { $_.Msi } } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-OpReasonReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
 
-# -Version の既定値 (固定した版) が表にある。既定値は param の AST から読む (関数からは見えない)
+# -Version の既定値 (固定した版) が表にあり、Msi を持つ。既定値は param の AST から読む (関数からは見えない)
 function Get-DefaultVersion {
     $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
     $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
     $param.DefaultValue.Value
 }
+function Get-DefaultMethod {
+    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Method' }
+    $param.DefaultValue.Value
+}
 Test-Case '-Version の既定値は表にある' 'True' { (Get-OpReasonReleases).Contains((Get-DefaultVersion)) }
+Test-Case '-Version の既定値は Msi を持つ' 'True' { [bool](Get-OpReasonReleases)[(Get-DefaultVersion)]['Msi'] }
+Test-Case '-Method の既定値は msi' 'msi' { Get-DefaultMethod }
 # WSL の実行ファイル (repo の nix/pkgs/op-reason/default.nix の version) と同じ版にそろえる (呼び出しの取り決めが変わった版どうしでは断られる)
 Test-Case '-Version の既定値は、WSL の nix/pkgs/op-reason/default.nix の version と同じ' 'True' {
     $nix = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../nix/pkgs/op-reason/default.nix'))
@@ -107,8 +117,9 @@ Test-Case '-Version の既定値は、WSL の nix/pkgs/op-reason/default.nix の
     $m.Success -and ($m.Groups[1].Value -ceq (Get-DefaultVersion))
 }
 
-# Get-OpReasonDownloadUrl: 版ごとの Release の zip
-Test-Case '落とす先は版の tag の Release の op-reason-windows.zip' 'https://github.com/pollenjp/op-reason/releases/download/v0.1.0/op-reason-windows.zip' { Get-OpReasonDownloadUrl -Version $V }
+# Get-OpReasonDownloadUrl: 版ごとの Release の msi / zip
+Test-Case '落とす先 (既定 msi) は版の tag の Release の op-reason-windows.msi' 'https://github.com/pollenjp/op-reason/releases/download/v0.11.0/op-reason-windows.msi' { Get-OpReasonDownloadUrl -Version '0.11.0' }
+Test-Case '落とす先 (zip) は版の tag の Release の op-reason-windows.zip' 'https://github.com/pollenjp/op-reason/releases/download/v0.1.0/op-reason-windows.zip' { Get-OpReasonDownloadUrl -Version $V -Method 'zip' }
 
 # ---------------------------------------------------------------------------
 # 中身の値 (Tree) の作り方
@@ -156,11 +167,51 @@ Test-Case '違えば False' 'False' { Test-OpReasonHashMatch -Expected $H1 -Actu
 Test-Case '出せなければ (空) False' 'False' { Test-OpReasonHashMatch -Expected $H1 -Actual '' }
 Test-Case '固定した値が空なら False (空どうしを同じと見ない)' 'False' { Test-OpReasonHashMatch -Expected '' -Actual '' }
 
-# Get-OpReasonPlan: することを決める
-Test-Case '入っていなければ install' 'install' { Get-OpReasonPlan -Exists $false -Installed $null -Target $V }
-Test-Case '同じ版なら none' 'none' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V }
-Test-Case '違う版なら change' 'change' { Get-OpReasonPlan -Exists $true -Installed $Older -Target $V }
-Test-Case '置き場所があるのに表のどの版でもなければ change' 'change' { Get-OpReasonPlan -Exists $true -Installed $null -Target $V }
+# MSI ヘルパー関数
+Test-Case '4 要素の末尾 .0 の版は 3 要素に揃える' '0.11.0 0.11.0 0.11.0.1' {
+    @('0.11.0.0', '0.11.0', '0.11.0.1') | ForEach-Object { ConvertTo-OpReasonShortVersion -Version $_ }
+}
+Test-Case 'MSI 登録の InstallDir 一致判定 (末尾 \ と大小無視)' 'True True False False' {
+    @(
+        (Test-OpReasonMsiPathMatch -RegisteredDir "$Dir\" -InstallDir $Dir),
+        (Test-OpReasonMsiPathMatch -RegisteredDir $Dir.ToUpperInvariant() -InstallDir $Dir),
+        (Test-OpReasonMsiPathMatch -RegisteredDir 'C:\Other\op-reason' -InstallDir $Dir),
+        (Test-OpReasonMsiPathMatch -RegisteredDir '' -InstallDir $Dir)
+    )
+}
+Test-Case 'MSI 既定 Feature は Core,PathExe,StartMenuShortcut' 'Core,PathExe,StartMenuShortcut' { (Get-OpReasonMsiFeatures -PowerShellEntry $false) -join ',' }
+Test-Case 'MSI -PowerShellEntry ありは PathPowerShellEntry を含む' 'Core,PathExe,PathPowerShellEntry,StartMenuShortcut' { (Get-OpReasonMsiFeatures -PowerShellEntry $true) -join ',' }
+Test-Case 'msiexec 引数 (既定)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u\AppData\Local\Programs\op-reason" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v "C:\t\a.log"' {
+    (Get-OpReasonMsiArguments -MsiPath 'C:\t\a.msi' -InstallDir "$Dir\" -PowerShellEntry $false -LogPath 'C:\t\a.log') -join ' '
+}
+Test-Case 'msiexec 引数 (-PowerShellEntry あり)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u\AppData\Local\Programs\op-reason" ADDLOCAL=Core,PathExe,PathPowerShellEntry,StartMenuShortcut' {
+    (Get-OpReasonMsiArguments -MsiPath 'C:\t\a.msi' -InstallDir $Dir -PowerShellEntry $true) -join ' '
+}
+Test-Case 'msiexec 引数 (REMOVE 付き)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u\AppData\Local\Programs\op-reason" ADDLOCAL=Core,PathExe,StartMenuShortcut REMOVE=PathPowerShellEntry' {
+    (Get-OpReasonMsiArguments -MsiPath 'C:\t\a.msi' -InstallDir $Dir -PowerShellEntry $false -RemoveFeatures @('PathPowerShellEntry')) -join ' '
+}
+
+function New-MsiReg {
+    param([string]$Ver = $V, [string]$RegDir = $Dir, [bool]$PathExe = $true, [bool]$PsEntry = $false, [bool]$StartMenu = $true, [string]$Code = '{11111111-1111-1111-1111-111111111111}')
+    [pscustomobject]@{ ProductCode = $Code; Version = $Ver; InstallDir = $RegDir; PathExe = $PathExe; PathPowerShellEntry = $PsEntry; StartMenuShortcut = $StartMenu }
+}
+
+# Get-OpReasonPlan: することを決める (zip / msi 全マトリクス)
+Test-Case 'zip: 入っていなければ install' 'install' { Get-OpReasonPlan -Exists $false -Installed $null -Target $V -Method 'zip' }
+Test-Case 'zip: 同じ版なら none' 'none' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'zip' }
+Test-Case 'zip: 違う版なら change' 'change' { Get-OpReasonPlan -Exists $true -Installed $Older -Target $V -Method 'zip' }
+Test-Case 'zip: 置き場所があるのに表のどの版でもなければ change' 'change' { Get-OpReasonPlan -Exists $true -Installed $null -Target $V -Method 'zip' }
+Test-Case 'zip: MSI 登録があれば change (MSI→zip 切替)' 'change' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'zip' -MsiReg (New-MsiReg) }
+Test-Case 'msi: 入っていなければ install' 'install' { Get-OpReasonPlan -Exists $false -Installed $null -Target $V -Method 'msi' }
+Test-Case 'msi: 置き場所があるのに MSI 登録が無ければ migrate (zip→MSI 自動移行)' 'migrate' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' }
+Test-Case 'msi: 版・Tree・Feature が揃っていれば none' 'none' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg) }
+Test-Case 'msi: 登録の版が 4 要素 (0.1.0.0) でも一致なら none' 'none' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg -Ver "$V.0") }
+Test-Case 'msi: MSI 登録の版が違えば change' 'change' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg -Ver $Older) }
+Test-Case 'msi: Tree が違えば change' 'change' { Get-OpReasonPlan -Exists $true -Installed $Older -Target $V -Method 'msi' -MsiReg (New-MsiReg) }
+Test-Case 'msi: PathPowerShellEntry が望みと違えば change' 'change' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg -PsEntry $false) -PowerShellEntry $true }
+Test-Case 'msi: PathPowerShellEntry が揃っていれば none' 'none' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg -PsEntry $true) -PowerShellEntry $true }
+Test-Case 'msi: StartMenuShortcut が欠けていれば change' 'change' { Get-OpReasonPlan -Exists $true -Installed $V -Target $V -Method 'msi' -MsiReg (New-MsiReg -StartMenu $false) }
+Test-Case 'msi: 登録だけあって置き場所が無ければ change' 'change' { Get-OpReasonPlan -Exists $false -Installed $null -Target $V -Method 'msi' -MsiReg (New-MsiReg) }
 
 # Get-OpReasonDirection: 入れ替えの向き (版を [version] で比べる)
 Test-Case '固定した版が新しければ up' 'up' { Get-OpReasonDirection -Installed $Older -Target $V }
@@ -181,45 +232,53 @@ Test-Case 'パスが読めなければ (管理者で動いているなど) 念�
 
 # Test-OpReasonLeftoverName: 前の実行が残した途中の物か
 Test-Case '落とした zip は途中の物' 'True' { Test-OpReasonLeftoverName -Name 'op-reason.download-123.zip' -Leaf 'op-reason' }
+Test-Case '落とした msi は途中の物' 'True' { Test-OpReasonLeftoverName -Name 'op-reason.download-123.msi' -Leaf 'op-reason' }
+Test-Case 'msi ログは途中の物' 'True' { Test-OpReasonLeftoverName -Name 'op-reason.msi-123.log' -Leaf 'op-reason' }
 Test-Case '展開した物は途中の物' 'True' { Test-OpReasonLeftoverName -Name 'op-reason.new-123' -Leaf 'op-reason' }
 Test-Case '前の中身は途中の物' 'True' { Test-OpReasonLeftoverName -Name 'op-reason.old-123' -Leaf 'op-reason' }
 Test-Case '置き場所そのものは途中の物ではない' 'False' { Test-OpReasonLeftoverName -Name 'op-reason' -Leaf 'op-reason' }
 Test-Case '名前が前方一致するだけのものは途中の物ではない' 'False' { Test-OpReasonLeftoverName -Name 'op-reason-dev' -Leaf 'op-reason' }
 Test-Case 'ほかのアプリの物は途中の物ではない' 'False' { Test-OpReasonLeftoverName -Name 'type-clipboard' -Leaf 'op-reason' }
 
-# 状態の既定 (揃っている)。テストごとに一部を差し替える
+# 状態の既定 (揃っている・MSI)。テストごとに一部を差し替える
 function New-State {
     param([hashtable]$Change = @{})
-    $s = [ordered]@{ Exists = $true; Tree = $TreeV1; Installed = $V; Plan = 'none'; Direction = 'same'; BusyCount = 0 }
+    $s = [ordered]@{ Exists = $true; Tree = $TreeV1; Installed = $V; Method = 'msi'; PowerShellEntry = $false; MsiReg = (New-MsiReg); CurrentMethod = 'msi'; FeaturesMatch = $true; Plan = 'none'; Direction = 'same'; BusyCount = 0 }
     foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] }
     [pscustomobject]$s
 }
-$missing = @{ Exists = $false; Tree = $null; Installed = $null; Plan = 'install'; Direction = 'unknown' }
-$old = @{ Installed = $Older; Tree = $TreeOld9; Plan = 'change'; Direction = 'up' }
+$missing = @{ Exists = $false; Tree = $null; Installed = $null; MsiReg = $null; CurrentMethod = 'none'; FeaturesMatch = $false; Plan = 'install'; Direction = 'unknown' }
+$old = @{ Installed = $Older; Tree = $TreeOld9; MsiReg = (New-MsiReg -Ver $Older); Plan = 'change'; Direction = 'up' }
+$migrate = @{ Installed = $Older; Tree = $TreeOld9; MsiReg = $null; CurrentMethod = 'zip'; FeaturesMatch = $false; Plan = 'migrate'; Direction = 'up' }
 
 # Get-OpReasonExitCode: 終了コード
 Test-Case '揃っていれば 0' 0 { Get-OpReasonExitCode -State (New-State) }
 Test-Case '版が違えば 1' 1 { Get-OpReasonExitCode -State (New-State $old) }
+Test-Case 'zip からの移行なら 1' 1 { Get-OpReasonExitCode -State (New-State $migrate) }
 Test-Case '表のどの版でもなければ 1' 1 { Get-OpReasonExitCode -State (New-State @{ Installed = $null; Tree = $H3; Plan = 'change'; Direction = 'unknown' }) }
 Test-Case '入っていなければ 3' 3 { Get-OpReasonExitCode -State (New-State $missing) }
 
 # Format-OpReasonState: 状態の表の行
 function Get-Rows { param($State) @(Format-OpReasonState -State $State -Target $V -InstallDir $Dir) }
 Test-Case '揃っていれば ⚠ の行は無い' 0 { @((Get-Rows (New-State)) | Where-Object { $_.Warn }).Count }
-Test-Case '揃っていれば表の 3 行だけ' 3 { (Get-Rows (New-State)).Count }
+Test-Case '揃っていれば表の 4 行だけ' 4 { (Get-Rows (New-State)).Count }
 Test-Case '見出しは取り先と置き場所' "op-reason (GitHub の Release、$Dir)" { (Get-Rows (New-State))[0].Text }
-Test-Case '揃っているときの入っている版の行' "  入っている版     : $V" { (Get-Rows (New-State))[1].Text }
-Test-Case '揃っているときの固定した版の行' "  固定した版       : $V → そのまま" { (Get-Rows (New-State))[2].Text }
-Test-Case '入っていなければ「入っていない」' '  入っている版     : 入っていない' { (Get-Rows (New-State $missing))[1].Text }
-Test-Case '入っていなければ「入れる」で ⚠' "⚠ 固定した版       : $V → 入れる" { (Get-Rows (New-State $missing))[2].Text }
-Test-Case '古い版から上げるとき' "⚠ 固定した版       : $V → 入れ替える (上げる)" { (Get-Rows (New-State $old))[2].Text }
-Test-Case '古い版は名前で出す' "  入っている版     : $Older" { (Get-Rows (New-State $old))[1].Text }
-Test-Case '新しい版から下げるとき' "⚠ 固定した版       : $V → 入れ替える (下げる)" { (Get-Rows (New-State @{ Installed = $Newer; Plan = 'change'; Direction = 'down' }))[2].Text }
-Test-Case '表のどの版でもない中身のとき' '  入っている版     : 不明 (中身が表のどの版とも合わない)' { (Get-Rows (New-State @{ Tree = $H3; Installed = $null; Plan = 'change'; Direction = 'unknown' }))[1].Text }
-Test-Case '中身が読めないときは、表と合わないとは言わない' '  入っている版     : 不明 (中身を読めない)' { (Get-Rows (New-State @{ Tree = $null; Installed = $null; Plan = 'change'; Direction = 'unknown' }))[1].Text }
-Test-Case '表のどの版でもない中身は「入れ替える」(向きは出さない)' "⚠ 固定した版       : $V → 入れ替える" { (Get-Rows (New-State @{ Installed = $null; Plan = 'change'; Direction = 'unknown' }))[2].Text }
+Test-Case '揃っているときの導入方式の行' '  導入方式         : msi (PATH・スタートメニュー)' { (Get-Rows (New-State))[1].Text }
+Test-Case '揃っているときの入っている版の行' "  入っている版     : $V" { (Get-Rows (New-State))[2].Text }
+Test-Case '揃っているときの固定した版の行' "  固定した版       : $V → そのまま" { (Get-Rows (New-State))[3].Text }
+Test-Case '入っていなければ「入っていない」' '  入っている版     : 入っていない' { (Get-Rows (New-State $missing))[2].Text }
+Test-Case '入っていなければ「入れる」で ⚠' "⚠ 固定した版       : $V → 入れる" { (Get-Rows (New-State $missing))[3].Text }
+Test-Case '古い版から上げるとき' "⚠ 固定した版       : $V → 入れ替える (上げる)" { (Get-Rows (New-State $old))[3].Text }
+Test-Case '古い版は名前で出す' "  入っている版     : $Older" { (Get-Rows (New-State $old))[2].Text }
+Test-Case 'zip から MSI へ移行するとき導入方式が ⚠' '⚠ 導入方式         : zip → msi (PATH・スタートメニュー) (自動移行)' { (Get-Rows (New-State $migrate))[1].Text }
+Test-Case '同版の zip から MSI へ移行するとき固定した版は「そのまま (MSI へ移行)」' "  固定した版       : $V → そのまま (MSI へ移行)" { (Get-Rows (New-State @{ Installed = $V; Tree = $TreeV1; MsiReg = $null; CurrentMethod = 'zip'; FeaturesMatch = $false; Plan = 'migrate'; Direction = 'same' }))[3].Text }
+Test-Case '新しい版から下げるとき' "⚠ 固定した版       : $V → 入れ替える (下げる)" { (Get-Rows (New-State @{ Installed = $Newer; MsiReg = (New-MsiReg -Ver $Newer); Plan = 'change'; Direction = 'down' }))[3].Text }
+Test-Case '表のどの版でもない中身のとき' '  入っている版     : 不明 (中身が表のどの版とも合わない)' { (Get-Rows (New-State @{ Tree = $H3; Installed = $null; Plan = 'change'; Direction = 'unknown' }))[2].Text }
+Test-Case '中身が読めないときは、表と合わないとは言わない' '  入っている版     : 不明 (中身を読めない)' { (Get-Rows (New-State @{ Tree = $null; Installed = $null; Plan = 'change'; Direction = 'unknown' }))[2].Text }
+Test-Case '表のどの版でもない中身は「入れ替える」(向きは出さない)' "⚠ 固定した版       : $V → 入れ替える" { (Get-Rows (New-State @{ Installed = $null; Plan = 'change'; Direction = 'unknown' }))[3].Text }
 Test-Case '入れ替えが要るのに動いていれば ※ で待ち方を添える (止めはしない)' '※ op-reason.exe が 2 個動いている (op の呼び出しの途中)。入れ替えるには、その呼び出しが終わってから打ち直す (このスクリプトは止めない)' { (Get-Rows (New-State ($old + @{ BusyCount = 2 })))[-1].Text }
-Test-Case '入れ替えが要らなければ動いている数は出さない' 3 { (Get-Rows (New-State @{ BusyCount = 2 })).Count }
+Test-Case '移行が要るのに動いていれば ※ で待ち方を添える' '※ op-reason.exe が 1 個動いている (op の呼び出しの途中)。入れ替えるには、その呼び出しが終わってから打ち直す (このスクリプトは止めない)' { (Get-Rows (New-State ($migrate + @{ BusyCount = 1 })))[-1].Text }
+Test-Case '入れ替えが要らなければ動いている数は出さない' 4 { (Get-Rows (New-State @{ BusyCount = 2 })).Count }
 Test-Case '動いているのが task の中継だけなら、※ で止めて起こし直すことを添える' '※ 動いている op-reason.exe は SSH の中継だけ。入れ替えるときは中継を止め、入れ替えてから起こし直す (中継が窓を開いていれば止めない)' {
     (@(Format-OpReasonState -State (New-State ($old + @{ BusyCount = 1 })) -Target $V -InstallDir $Dir -BusyNote 'relay'))[-1].Text
 }
@@ -549,17 +608,95 @@ $FlowParent = Join-Path $work 'Programs'
 $FlowInstallDir = Join-Path $FlowParent 'op-reason'
 $FlowExe = Join-Path $FlowInstallDir 'op-reason.exe'
 
-# 表は作り物の zip の値にする (本物の値で落とせる zip はテストに無い)。テストごとに $script:Table を差し替えられる
+# 表は作り物の zip / MSI の値にする (本物の値で落とせるファイルはテストに無い)。テストごとに $script:Table を差し替えられる
+function New-FixtureMsi {
+    param([string]$Tag, $ZipFixture)
+    $msiBytes = [Text.Encoding]::UTF8.GetBytes("fake msi payload $Tag")
+    [pscustomobject]@{
+        Tag      = $Tag
+        Content  = $ZipFixture.Content
+        Bytes    = $ZipFixture.Bytes
+        Zip      = $ZipFixture.Zip
+        Tree     = $ZipFixture.Tree
+        MsiBytes = $msiBytes
+        Msi      = (Get-TestSha256 $msiBytes)
+    }
+}
+$FixR6 = New-Fixture -Tag '0.6.0'
+$FixR7 = New-Fixture -Tag '0.7.0'
+$FixR8 = New-Fixture -Tag '0.8.0'
+$FixR11 = New-FixtureMsi -Tag '0.11.0' -ZipFixture (New-Fixture -Tag '0.11.0')
+$FixR12 = New-FixtureMsi -Tag '0.12.0' -ZipFixture (New-Fixture -Tag '0.12.0')
+
 function New-FlowTable {
     [ordered]@{
-        $Older  = @{ Zip = $FixOld.Zip; Tree = $FixOld.Tree }
-        $V      = @{ Zip = $FixV.Zip; Tree = $FixV.Tree }
-        '0.6.0' = @{ Zip = $FixR6.Zip; Tree = $FixR6.Tree }
-        '0.7.0' = @{ Zip = $FixR7.Zip; Tree = $FixR7.Tree }
-        '0.8.0' = @{ Zip = $FixR8.Zip; Tree = $FixR8.Tree }
+        $Older   = @{ Zip = $FixOld.Zip; Tree = $FixOld.Tree }
+        $V       = @{ Zip = $FixV.Zip; Tree = $FixV.Tree }
+        '0.6.0'  = @{ Zip = $FixR6.Zip; Tree = $FixR6.Tree }
+        '0.7.0'  = @{ Zip = $FixR7.Zip; Tree = $FixR7.Tree }
+        '0.8.0'  = @{ Zip = $FixR8.Zip; Tree = $FixR8.Tree }
+        '0.11.0' = @{ Msi = $FixR11.Msi; Zip = $FixR11.Zip; Tree = $FixR11.Tree }
+        '0.12.0' = @{ Msi = $FixR12.Msi; Zip = $FixR12.Zip; Tree = $FixR12.Tree }
     }
 }
 function Get-OpReasonReleases { $script:Table }
+function Get-OpReasonMsiRegistration { $script:MsiReg }
+function Invoke-OpReasonMsiExec {
+    param([string[]]$Arguments)
+    $joined = $Arguments -join ' '
+    $script:MsiCalls.Add($joined)
+    if ($Arguments[0] -eq '/x') {
+        $script:Calls.Add("MsiUninstall $($Arguments[1])")
+        if ($script:MsiUninstallFailCode -ne 0) {
+            return [pscustomobject]@{ Code = $script:MsiUninstallFailCode; Failure = '' }
+        }
+        $script:MsiReg = $null
+        if (Test-Path -LiteralPath $FlowInstallDir) {
+            Remove-Item -LiteralPath $FlowInstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return [pscustomobject]@{ Code = 0; Failure = '' }
+    }
+    $script:Calls.Add('MsiInstall')
+    # /l*v のログファイルがあればダミーログを書く (失敗時のログ残置と成功時の掃除を確かめるため)
+    for ($i = 0; $i -lt $Arguments.Count - 1; $i++) {
+        if ($Arguments[$i] -eq '/l*v') {
+            $lp = $Arguments[$i + 1].Trim('"')
+            Write-TestFile $lp "fake msi log: $joined"
+        }
+    }
+    if ($script:MsiFailMsg) {
+        return [pscustomobject]@{ Code = $null; Failure = $script:MsiFailMsg }
+    }
+    if ($script:MsiFailCode -ne 0) {
+        if ($script:MsiPartialDir) {
+            Write-TestFile (Join-Path $FlowInstallDir 'partial.tmp') 'broken'
+        }
+        return [pscustomobject]@{ Code = $script:MsiFailCode; Failure = '' }
+    }
+    $targetDir = $FlowInstallDir
+    $addLocal = @()
+    $removeList = @()
+    foreach ($a in $Arguments) {
+        if ($a -match '^INSTALLFOLDER=(.+)$') { $targetDir = $Matches[1].Trim('"') }
+        if ($a -match '^ADDLOCAL=(.+)$') { $addLocal = $Matches[1] -split ',' }
+        if ($a -match '^REMOVE=(.+)$') { $removeList = $Matches[1] -split ',' }
+    }
+    $src = if ($script:MsiBadTree) { $FixBad.Content } else { $script:MsiInstallContent }
+    if (Test-Path -LiteralPath $targetDir) {
+        Remove-Item -LiteralPath $targetDir -Recurse -Force
+    }
+    Copy-Item -LiteralPath $src -Destination $targetDir -Recurse
+    $psEntryOn = ($addLocal -contains 'PathPowerShellEntry') -and (-not ($removeList -contains 'PathPowerShellEntry'))
+    $script:MsiReg = [pscustomobject]@{
+        ProductCode         = "{MSI-$($script:MsiInstallVersion)}"
+        Version             = $script:MsiInstallVersion
+        InstallDir          = $targetDir
+        PathExe             = ($addLocal -contains 'PathExe')
+        PathPowerShellEntry = $psEntryOn
+        StartMenuShortcut   = ($addLocal -contains 'StartMenuShortcut')
+    }
+    [pscustomobject]@{ Code = 0; Failure = '' }
+}
 # 落とす: 頼まれた URL を記録し、$script:Serve の中身を書く ($script:DownloadError があれば例外。$script:Serve が
 # $null なら何も書かない = 落とした物が読めない)
 function Invoke-OpReasonDownload {
@@ -584,9 +721,6 @@ function Get-OpReasonBusyProcess { param([string]$InstallDir) @($script:Busy) }
 $RelayOldPid = 4242
 $RelayNewPid = 5151
 $LegacyPath = '\pjp\op-reason-ssh-relay'
-$FixR6 = New-Fixture -Tag '0.6.0'
-$FixR7 = New-Fixture -Tag '0.7.0'
-$FixR8 = New-Fixture -Tag '0.8.0'
 
 function Get-OpReasonUserSid { $script:Sid }
 function Get-OpReasonDefaultInstallDir { $script:DefaultDir }
@@ -796,30 +930,47 @@ function Invoke-OpReasonSettings {
 #   既定でないものにする。-LockHeld・-NoAnswer・-StopHangs・-CheckFails・-Blocked・-RegisterFails・-Drains は上の偽物の説明
 function Invoke-Flow {
     param(
-        [string]$Have = '', [byte[]]$Serve = $FixV.Bytes, [int]$Busy = 0, [string]$DownloadError = '',
+        [string]$Have = '', [byte[]]$Serve = $null, [int]$Busy = 0, [string]$DownloadError = '',
         [string]$Version = $V, [switch]$Check, [switch]$ServeNothing, [switch]$NoParent, [switch]$Stale, [switch]$Fresh,
         [string]$SshRelay = '', [string]$Legacy = '', [string]$Own = '', [string]$FileMode = '', [string]$RelayMode = '',
         [switch]$Terminal, [switch]$RelayElsewhere, [switch]$NotDefault, [switch]$LockHeld, [switch]$NoAnswer, [switch]$StopHangs, [switch]$CheckFails,
-        [switch]$Blocked, [switch]$RegisterFails, [switch]$Drains
+        [switch]$Blocked, [switch]$RegisterFails, [switch]$Drains,
+        [string]$Method = 'zip', [switch]$PowerShellEntry, $MsiReg = $null,
+        [int]$MsiFailCode = 0, [string]$MsiFailMsg = '', [switch]$MsiBadTree, [switch]$MsiPartialDir, [int]$MsiUninstallFailCode = 0
     )
     Remove-Item -LiteralPath $FlowParent -Recurse -Force -ErrorAction SilentlyContinue
     if (-not $NoParent) { New-Item -ItemType Directory -Force -Path $FlowParent | Out-Null }
     $from = switch ($Have) {
         'V' { $FixV.Content } 'Old' { $FixOld.Content } 'Bad' { $FixBad.Content }
         'R6' { $FixR6.Content } 'R7' { $FixR7.Content } 'R8' { $FixR8.Content }
+        'R11' { $FixR11.Content } 'R12' { $FixR12.Content }
         default { $null }
     }
     if ($from) { Copy-Item -LiteralPath $from -Destination $FlowInstallDir -Recurse }
     if ($Stale) {
-        foreach ($n in 'op-reason.download-99999.zip', 'op-reason.new-99999', 'op-reason.old-99999') {
+        foreach ($n in 'op-reason.download-99999.zip', 'op-reason.download-99999.msi', 'op-reason.msi-99999.log', 'op-reason.new-99999', 'op-reason.old-99999') {
             $p = Join-Path $FlowParent $n
-            if ($n.EndsWith('.zip')) { Write-TestFile $p 'stale' } else { Write-TestFile (Join-Path $p 'x') 'stale' }
+            if (($n.EndsWith('.zip')) -or ($n.EndsWith('.msi')) -or ($n.EndsWith('.log'))) { Write-TestFile $p 'stale' } else { Write-TestFile (Join-Path $p 'x') 'stale' }
             (Get-Item -LiteralPath $p).LastWriteTime = (Get-Date).AddHours(-1)
         }
     }
     if ($Fresh) { Write-TestFile (Join-Path $FlowParent 'op-reason.download-88888.zip') 'fresh' }
     $script:Downloads = [System.Collections.Generic.List[string]]::new()
-    $script:Serve = if ($ServeNothing) { $null } else { $Serve }
+    $script:MsiCalls = [System.Collections.Generic.List[string]]::new()
+    $defaultServe = if ($Method -eq 'msi') {
+        if ($Version -eq '0.12.0') { $FixR12.MsiBytes } else { $FixR11.MsiBytes }
+    } else {
+        if ($Version -eq '0.11.0') { $FixR11.Bytes } elseif ($Version -eq '0.12.0') { $FixR12.Bytes } else { $FixV.Bytes }
+    }
+    $script:Serve = if ($ServeNothing) { $null } elseif ($null -ne $Serve) { $Serve } else { $defaultServe }
+    $script:MsiInstallVersion = $Version
+    $script:MsiInstallContent = if ($Version -eq '0.12.0') { $FixR12.Content } else { $FixR11.Content }
+    $script:MsiReg = $MsiReg
+    $script:MsiFailCode = $MsiFailCode
+    $script:MsiFailMsg = $MsiFailMsg
+    $script:MsiBadTree = [bool]$MsiBadTree
+    $script:MsiPartialDir = [bool]$MsiPartialDir
+    $script:MsiUninstallFailCode = $MsiUninstallFailCode
     $script:DownloadError = $DownloadError
     $script:Busy = @()
     if ($Busy -gt 0) { $script:Busy = @(1..$Busy | ForEach-Object { [pscustomobject]@{ Id = 1000 + $_; Path = $FlowExe } }) }
@@ -853,9 +1004,10 @@ function Invoke-Flow {
     }
     # 置き場所から動いている中継は、入れ替えの邪魔になる op-reason.exe でもある
     if ($script:RelayPid -and $from -and -not $RelayElsewhere) { $script:Busy = @([pscustomobject]@{ Id = $RelayOldPid; Path = $FlowExe }) + @($script:Busy) }
-    $relayArgs = @{}
-    if ($SshRelay) { $relayArgs['SshRelay'] = $SshRelay }
-    $out = @(Invoke-InstallOpReason -Version $Version -Check:$Check -InstallDir $FlowInstallDir @relayArgs 6>&1)
+    $extraArgs = @{ Method = $Method }
+    if ($SshRelay) { $extraArgs['SshRelay'] = $SshRelay }
+    if ($PowerShellEntry) { $extraArgs['PowerShellEntry'] = $true }
+    $out = @(Invoke-InstallOpReason -Version $Version -Check:$Check -InstallDir $FlowInstallDir @extraArgs 6>&1)
     $leftover = @()
     if (Test-Path -LiteralPath $FlowParent) {
         $leftover = @(Get-ChildItem -LiteralPath $FlowParent -Force | Where-Object { $_.Name -ne 'op-reason' } | ForEach-Object { $_.Name } | Sort-Object)
@@ -873,6 +1025,8 @@ function Invoke-Flow {
         Outputs      = @($out | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }).Count
         # 偽物が呼ばれた順 (Download と中継の偽物)・終わった後の 2 つの task (状態/有効。無ければ none)・答える中継 (PID/持ち主)
         Calls        = ($script:Calls -join ' ')
+        MsiCalls     = ($script:MsiCalls -join ' | ')
+        MsiRegAfter  = $script:MsiReg
         LegacyAfter  = $(if ($script:Legacy) { "$($script:Legacy.State)/$($script:Legacy.Enabled)" } else { 'none' })
         OwnAfter     = $(if ($script:Own) { "$($script:Own.State)/$($script:Own.Enabled)" } else { 'none' })
         RelayAfter   = "$($script:RelayPid)/$($script:RelayOwner)"
@@ -890,8 +1044,8 @@ Test-Case '-Check は入っていなければ 3 で、何も落とさず、置�
 Test-Case '-Check は揃っていれば 0' '0 []' { $r = Invoke-Flow -Have V -Check; "$($r.Code) [$($r.Downloads)]" }
 Test-Case '-Check は古い版なら 1 で、入れ替えない' "1 [] $exeOld" { $r = Invoke-Flow -Have Old -Check; "$($r.Code) [$($r.Downloads)] $($r.Exe)" }
 Test-Case '-Check は表のどの版でもない中身なら 1' '1 []' { $r = Invoke-Flow -Have Bad -Check; "$($r.Code) [$($r.Downloads)]" }
-Test-Case '-Check の締めは、入っていなければ入れ方を出す' $true { $r = Invoke-Flow -Check; $r.Text -like '*⚠️ op-reason が入っていない → Install-OpReason で入れる ⚠️*' }
-Test-Case '-Check の締めは、差があれば揃え方を出す' $true { $r = Invoke-Flow -Have Old -Check; $r.Text -like '*⚠️ 固定した版と揃っていない → Install-OpReason で揃える ⚠️*' }
+Test-Case '-Check の締めは、入っていなければ入れ方を出す' $true { $r = Invoke-Flow -Check; $r.Text -like '*⚠️ op-reason が入っていない → Install-OpReason -Method zip で入れる ⚠️*' }
+Test-Case '-Check の締めは、差があれば揃え方を出す' $true { $r = Invoke-Flow -Have Old -Check; $r.Text -like '*⚠️ 固定した版と揃っていない → Install-OpReason -Method zip で揃える ⚠️*' }
 Test-Case '-Check は入れ替えが要るのに動いていても 1 で、※ で待ち方を添える' $true { $r = Invoke-Flow -Have Old -Busy 1 -Check; ($r.Code -eq 1) -and ($r.Text -like '*※ op-reason.exe が 1 個動いている*') }
 
 # 揃える (引数なし)
@@ -962,7 +1116,7 @@ Test-Case '置き場所を相対パスで渡しても、今の場所から解い
     $script:Busy = @()
     Push-Location -LiteralPath $rel
     try {
-        $out = @(Invoke-InstallOpReason -Version $V -InstallDir 'Programs/op-reason' 6>&1)
+        $out = @(Invoke-InstallOpReason -Version $V -InstallDir 'Programs/op-reason' -Method 'zip' 6>&1)
     } finally {
         Pop-Location
     }
@@ -1191,13 +1345,13 @@ Test-Case '-Check (初めて) は版の差で 1。前の task を移すことと
     ($r.Text -like '*⚠ 前の task        : \pjp\op-reason-ssh-relay (動いている) → 中継を止めて消す (op-reason の task に移す)*') -and
     ($r.Text -like '*  設定             : 版を揃えてから確かめる (入っている op-reason.exe は --settings を持たない)*') -and
     ($r.Text -like '*※ 動いている op-reason.exe は SSH の中継だけ*') -and
-    ($r.Text -like '*⚠️ 固定した版と揃っていない → Install-OpReason -SshRelay per-call で揃える ⚠️*')
+    ($r.Text -like '*⚠️ 固定した版と揃っていない → Install-OpReason -Method zip -SshRelay per-call で揃える ⚠️*')
 }
 Test-Case '-Check で揃っていれば 0' '0 Check@0.7.0' { $r = Invoke-Flow -Have R7 -SshRelay per-call -Own running -Check -Version '0.7.0'; "$($r.Code) $($r.Calls)" }
 Test-Case '-Check で中継だけ違えば 1 で、締めの行は中継の揃え方 (何も変えない)' $true {
     $r = Invoke-Flow -Have R7 -SshRelay per-call -Own running -FileMode show-only -Check -Version '0.7.0'
     ($r.Code -eq 1) -and ($r.Calls -eq 'Check@0.7.0') -and ($r.FileMode -eq 'show-only') -and
-    ($r.Text -like '*⚠ relay.mode       : show-only → per-call*') -and ($r.Text -like '*⚠️ SSH の中継が揃っていない → Install-OpReason -SshRelay per-call で揃える ⚠️*')
+    ($r.Text -like '*⚠ relay.mode       : show-only → per-call*') -and ($r.Text -like '*⚠️ SSH の中継が揃っていない → Install-OpReason -Method zip -SshRelay per-call で揃える ⚠️*')
 }
 Test-Case '-Check で確かめられなければ 2 で、締めの行はわけの見方' $true {
     $r = Invoke-Flow -Have R7 -SshRelay per-call -Own running -CheckFails -Check -Version '0.7.0'
@@ -1237,6 +1391,173 @@ Test-Case '中継の流れでも、パイプラインに出すのは終了コー
         (Invoke-Flow -Have R7 -Version '0.8.0' -Serve $S8 -SshRelay per-call -Own running).Outputs,
         (Invoke-Flow -Have R7 -Version '0.8.0' -Serve $S8 -SshRelay per-call -Own running -LockHeld).Outputs,
         (Invoke-Flow -Have R7 -SshRelay per-call -Own running -CheckFails -Version '0.7.0').Outputs)
+}
+
+# ---------------------------------------------------------------------------
+# MSI 既定導入・既存 zip 自動移行・失敗時ロールバック・SAC フォールバック・Feature 変更
+# ---------------------------------------------------------------------------
+
+$msiUrl11 = 'https://github.com/pollenjp/op-reason/releases/download/v0.11.0/op-reason-windows.msi'
+$msiUrl12 = 'https://github.com/pollenjp/op-reason/releases/download/v0.12.0/op-reason-windows.msi'
+$exe11 = 'fake op-reason.exe 0.11.0'
+$exe12 = 'fake op-reason.exe 0.12.0'
+$reg11 = New-MsiReg -Ver '0.11.0' -RegDir $FlowInstallDir
+$reg11Ps = New-MsiReg -Ver '0.11.0' -RegDir $FlowInstallDir -PsEntry $true
+$reg12 = New-MsiReg -Ver '0.12.0' -RegDir $FlowInstallDir
+$regOther = New-MsiReg -Ver '0.11.0' -RegDir (Join-Path $work 'other-dir/op-reason') -Code '{OTHER-MSI}'
+
+# MSI の無い旧版に -Method msi を渡すと終了コード 2 で拒否する
+Test-Case 'MSI の無い旧版 (0.8.0) に -Method msi を渡すと何も見ずに 2 (-Method zip を案内)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.8.0'
+    ($r.Code -eq 2) -and ($r.Calls -eq '') -and ($r.Text -like '*MSI インストーラーが無い*') -and ($r.Text -like '*-Method zip*')
+}
+
+# MSI 新規導入
+Test-Case 'MSI -Check は未導入なら 3 で、Install-OpReason を案内する' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Check
+    ($r.Code -eq 3) -and ($r.Calls -eq '') -and ($r.Text -like '*⚠️ op-reason が入っていない → Install-OpReason で入れる ⚠️*')
+}
+Test-Case 'MSI 新規導入: SHA-256 を検証して msiexec /i ... /qn を実行し、Tree 検証して 0 (途中の物とログも掃除)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0'
+    ($r.Code -eq 0) -and ($r.Downloads -eq $msiUrl11) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.Exe -eq $exe11) -and ($r.Tree -eq $FixR11.Tree) -and ($r.Leftover -eq '') -and
+    ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,StartMenuShortcut*') -and
+    ($r.MsiCalls -notlike '*PathPowerShellEntry*') -and
+    ($null -ne $r.MsiRegAfter) -and ($r.MsiRegAfter.Version -eq '0.11.0') -and ($r.Text -like '*揃った*')
+}
+Test-Case 'MSI -PowerShellEntry 新規導入: ADDLOCAL に PathPowerShellEntry が含まれる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -PowerShellEntry
+    ($r.Code -eq 0) -and ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,PathPowerShellEntry,StartMenuShortcut*') -and
+    ($r.MsiRegAfter.PathPowerShellEntry -eq $true)
+}
+Test-Case 'MSI SHA-256 不一致なら msiexec を打たずに 1 で何も変えない' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Serve ([Text.Encoding]::UTF8.GetBytes('tampered msi'))
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download') -and ($r.Exe -eq 'none') -and ($r.Leftover -eq '') -and ($r.Text -like '*MSI の SHA-256 が固定した値と合わない*')
+}
+
+# 既存 MSI が揃っているとき (-Check / 冪等)
+Test-Case 'MSI 導入済みで揃っていれば -Check は 0、本体も何もしない (ダウンロードもしない)' '0 [] / 0 []' {
+    $c = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11 -Check
+    $a = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11
+    "$($c.Code) [$($c.Downloads)] / $($a.Code) [$($a.Downloads)]"
+}
+
+# 既存 zip 環境からの自動移行
+Test-Case '既存 zip (0.8.0) の -Check は 1 で、自動移行の締めを出す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -Check
+    ($r.Code -eq 1) -and ($r.Calls -eq '') -and
+    ($r.Text -like '*⚠ 導入方式         : zip → msi (PATH・スタートメニュー) (自動移行)*') -and
+    ($r.Text -like '*⚠️ zip 版から MSI 版へ移行する → Install-OpReason で揃える ⚠️*')
+}
+Test-Case '既存 zip (0.8.0) から v0.11.0 MSI へ自動移行成功: バックアップ退避→MSI 導入→バックアップ削除で 0' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.Exe -eq $exe11) -and
+    ($r.Tree -eq $FixR11.Tree) -and ($r.Leftover -eq '') -and ($r.MsiRegAfter.Version -eq '0.11.0') -and
+    ($r.Text -like '*旧 zip 環境をバックアップ退避した*') -and ($r.Text -like '*揃った*')
+}
+Test-Case '同版の zip (0.11.0・MSI 未登録) も MSI へ自動移行する' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.MsiRegAfter.Version -eq '0.11.0') -and ($r.Leftover -eq '')
+}
+
+# 自動移行の安全中断とロールバック
+Test-Case '既存 zip 自動移行時に承認ダイアログ表示中 (busy) なら止めずに 1 で中断 (ダウンロードもしない)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -Busy 1
+    ($r.Code -eq 1) -and ($r.Calls -eq '') -and ($r.Exe -eq $exe8) -and ($null -eq $r.MsiRegAfter) -and ($r.Text -like '*1001*')
+}
+Test-Case '既存 zip 自動移行時に msiexec が失敗 (SAC ブロック 1625) → 旧 zip 環境へロールバック復元 + SAC フォールバック案内 + ログ残置' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiFailCode 1625 -MsiPartialDir
+    ($r.Code -eq 1) -and ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and ($null -eq $r.MsiRegAfter) -and
+    ($r.Text -like '*MSI の導入が失敗した (終了コード 1625)*') -and
+    ($r.Text -like '*Install-OpReason -Method zip*') -and
+    ($r.Text -like '*installMethod = "zip"*') -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*') -and
+    ($r.Leftover -eq "op-reason.msi-$PID.log")
+}
+Test-Case '既存 zip 自動移行時に msiexec が Tree 不一致を配置 → 新 MSI を外して旧 zip 環境へロールバック復元' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiBadTree
+    ($r.Code -eq 1) -and ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and ($null -eq $r.MsiRegAfter) -and
+    ($r.Calls -eq 'Download MsiInstall MsiUninstall {MSI-0.11.0}') -and
+    ($r.Text -like '*MSI で入れた中身が固定した値 (Tree) と合わない*') -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '既存 zip 自動移行時に msiexec 自体を起こせない → ロールバック復元 + SAC フォールバック案内' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiFailMsg 'Access is denied.'
+    ($r.Code -eq 1) -and ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and
+    ($r.Text -like '*msiexec を起こせなかった: Access is denied.*') -and
+    ($r.Text -like '*Install-OpReason -Method zip*') -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '既存 zip 自動移行のロールバック復元にも失敗したら .old-PID を消さずに残す' $true {
+    function Move-OpReasonDirectory {
+        param([string]$Source, [string]$Destination)
+        if ($Destination -eq $FlowInstallDir) { throw 'Access denied on restore' }
+        [IO.Directory]::Move($Source, $Destination)
+    }
+    try {
+        $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiFailCode 1625
+    } finally {
+        function Move-OpReasonDirectory { param([string]$Source, [string]$Destination) [IO.Directory]::Move($Source, $Destination) }
+    }
+    ($r.Code -eq 1) -and ($r.Exe -eq 'none') -and ($r.Leftover -like "*op-reason.old-$PID*") -and
+    ($r.Text -like '*前の中身を戻せなかった*') -and ($r.Text -like "*op-reason.old-$PID*")
+}
+
+# SSH 中継稼働中での zip→MSI 自動移行 (成功とロールバック)
+Test-Case 'SSH 中継稼働中の zip (0.8.0) → MSI (0.11.0) 自動移行: relay stop → 退避 → MSI → set で 0' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -SshRelay per-call -Own running
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Get@0.8.0 Download Stop@0.8.0 MsiInstall Set@0.11.0 Check@0.11.0') -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.Version -eq '0.11.0') -and ($r.OwnAfter -eq 'Running/True')
+}
+Test-Case 'SSH 中継稼働中の zip → MSI 自動移行で msiexec 失敗 → ロールバックして前の exe で relay start して 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -SshRelay per-call -Own running -MsiFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Get@0.8.0 Download Stop@0.8.0 MsiInstall Start@0.8.0') -and
+    ($r.Exe -eq $exe8) -and ($null -eq $r.MsiRegAfter) -and ($r.OwnAfter -eq 'Running/True')
+}
+
+# MSI アップグレード・ダウングレード・Feature 変更
+Test-Case 'MSI アップグレード (0.11.0 → 0.12.0): MajorUpgrade で /x せずに直接 /i で上がる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11
+    ($r.Code -eq 0) -and ($r.Downloads -eq $msiUrl12) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.Exe -eq $exe12) -and ($r.MsiRegAfter.Version -eq '0.12.0')
+}
+Test-Case 'MSI ダウングレード (0.12.0 → 0.11.0): 先に /x でアンインストールしてから /i で入れる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg12.ProductCode) MsiInstall") -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.Version -eq '0.11.0')
+}
+Test-Case '同版 MSI の Feature 変更 (PowerShellEntry OFF → ON): ADDLOCAL に PathPowerShellEntry を足す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11 -PowerShellEntry
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,PathPowerShellEntry,StartMenuShortcut*') -and
+    ($r.MsiRegAfter.PathPowerShellEntry -eq $true)
+}
+Test-Case '同版 MSI の Feature 変更 (PowerShellEntry ON → OFF): REMOVE=PathPowerShellEntry を渡す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11Ps
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.MsiCalls -like '*REMOVE=PathPowerShellEntry*') -and
+    ($r.MsiRegAfter.PathPowerShellEntry -eq $false)
+}
+
+# SAC フォールバック (-Method zip): MSI から zip への切り替えと他 Dir 登録隔離
+Test-Case 'MSI から -Method zip へ切り替え: 先に /x で MSI を外してから zip を展開して 0' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and
+    ($r.Exe -eq $exe11) -and ($null -eq $r.MsiRegAfter) -and ($r.Leftover -eq '')
+}
+Test-Case '別ディレクトリに MSI 登録があっても、対象ディレクトリが無ければ -Check は 3 (未導入)' '3 1' {
+    $c1 = Invoke-Flow -Method 'msi' -Version '0.11.0' -MsiReg $regOther -Check
+    $c2 = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regOther -Check
+    "$($c1.Code) $($c2.Code)"
+}
+Test-Case 'MSI のどの流れでも、パイプラインに出すのは終了コードの 1 つだけ' '1 1 1 1 1' {
+    @(
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Check).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0').Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiFailCode 1625).Outputs,
+        (Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11).Outputs
+    )
 }
 
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,9 +1,9 @@
 # op-reason (1Password CLI の wrapper。呼ぶ理由を必須にし、承認を呼び出しごとに閉じる自作の OSS。pollenjp/op-reason) の WSL の側。
 #
 # GitHub の Release に置いた静的な実行ファイル (musl。op-reason-<arch>-linux) を、版と system ごとの SHA-256 で固定して入れる。
-# SHA-256 は Release の隣の .sha256 の値。Windows の側 (op-reason-windows.zip の op-reason.exe と launcher.ps1) は
+# SHA-256 は Release の隣の .sha256 の値。Windows の側 (op-reason-windows.msi・SAC 向け op-reason-windows.zip の op-reason.exe と launcher.ps1) は
 # win/op-reason/Install-OpReason.ps1 が同じ版で入れ、WSL の実行ファイルはそれを起こして窓を出す。呼び出しの取り決め (payload の版。
-# 0.1.0 から 0.10.0 まで同じ 1) が変わった版どうしでは断るので、版を上げるときは version とこの表を、Install-OpReason.ps1 の表と同じ
+# 0.1.0 から 0.11.0 まで同じ 1) が変わった版どうしでは断るので、版を上げるときは version とこの表を、Install-OpReason.ps1 の表と同じ
 # PR で上げる (手順は nix/README.md の「op-reason の新しい版を出したとき」)。
 #
 # op-reason の flake (packages.op) を input にしないのは、flake-lock-age.sh が github の input に commit から 7 日の猶予を課すため
@@ -28,17 +28,17 @@
 }:
 
 let
-  version = "0.10.0";
+  version = "0.11.0";
   # system → Release の asset の名前と、その .sha256 の値
   # (https://github.com/pollenjp/op-reason/releases/download/v<version>/<name>.sha256)
   assets = {
     x86_64-linux = {
       name = "op-reason-x86_64-linux";
-      sha256 = "66c70413bf52b5038351980836d494f49d78be572a72c1f6c07b4a7f9c3069ce";
+      sha256 = "6ff532f0881d79990f415788994e66f0163a16f577f09c35a32ed54c12da5222";
     };
     aarch64-linux = {
       name = "op-reason-aarch64-linux";
-      sha256 = "ac1ef6fb4cf052d81c52d948f9c229ae501b30d4157720581ec2c635e6d9dd99";
+      sha256 = "342d8266a528587592fe8680a2291035f2e4b748d9dc884bdb25bfe07c97e048";
     };
   };
   system = stdenvNoCC.hostPlatform.system;
