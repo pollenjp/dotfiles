@@ -47,6 +47,11 @@
 //   (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末・program の分からない端末は出す
 // - 選び (今の space・キーボードのあるペイン) が替わったら、その行 (ペインの行、無ければ space の行) が見える所まで木をスクロールする
 //   (ScrollHandle.scroll_to_item。見えていれば動かさず、外れていれば最小だけ)。選びが替わらない間は動かさない (手のスクロールを引き戻さない)
+// - キーボード上下移動: layout:pjp-main の Ctrl+Alt+↑↓ / Alt+↑↓ は pjp-sidebar-tabs が受け、会話の木タブ表示中だけこの mod の nextCommand() へ
+//   "root-prev" / "root-next" / "item-prev" / "item-next" を委譲する。root 移動は開いている群 (rail 時は全群、「その他」は開いているときのみ) の
+//   最上位 space の間を上下端ループで移り (子孫 space にいるときは上=親 root、下=次の root)、space.select を打つ。item 移動は表示中のペイン行
+//   (rail 時は agent のみ) と配下に表示対象ペイン子行が無い space 行 (畳み・空・sub のみ) の間を上下端ループで移り、pane.focus / space.select を打つ
+//   (展開中で表示ペインを持つ space 行は Alt+↑ での行き詰まりを防ぐため対象外、sub 行は terminal.peek が勝手に開くためスキップ)
 //
 // 最後の agent: 端末で agent が動いている (terminals() の program.agent が true) 間に、その端末の hc の label `pjp.agent.last` へ、agent の
 // program (key・name・icon・tint の 1 行の JSON) を控える (hc label。ほかのマシンの端末にも <machine>/<ID> で付ける)。agent を抜けて shell などに
@@ -65,7 +70,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking, appHome, home, readTextFile } from "herdr";
+import { spaces, panes, terminals, focused, run, hc, theme, shared, layout, checking, appHome, home, readTextFile, nextCommand } from "herdr";
 import { byAddress, isLive, labelsOf, machineOf, spaceMarks, wordOf } from "./marks.js";
 
 // 最後の agent を控える hc の label
@@ -503,6 +508,115 @@ export function branchOf(s) {
   return b;
 }
 
+// node 配下 (自身を含む) に spaceId を持つ space 行があるか
+function containsSpace(node, spaceId) {
+  if (node.kind === "space" && node.space.id === spaceId) return true;
+  return node.children.some((c) => containsSpace(c, spaceId));
+}
+
+/**
+ * 表示中の群 (rail 時はすべて、それ以外は開いている群。「その他」は開いているときのみ) の最上位 space を表示順に集める。
+ * @param {{ groups: Group[], other: Group }} tree
+ * @param {(key: string) => boolean} isOpenKey
+ * @param {boolean} collapsed
+ * @returns {Space[]}
+ */
+export function visibleRoots(tree, isOpenKey, collapsed = false) {
+  const out = [];
+  for (const g of [...tree.groups, tree.other]) {
+    if (g.children.length === 0) continue;
+    if (!collapsed && !isOpenKey(g.key)) continue;
+    out.push(...g.children);
+  }
+  return out;
+}
+
+/**
+ * root 上下移動 (dir: -1 = root-prev / +1 = root-next) の移動先 space id。移動しないときは null。
+ * @param {{ groups: Group[], other: Group }} tree
+ * @param {{ isOpenKey: (key: string) => boolean, collapsed?: boolean, activeSpaceId: string | null }} state
+ * @param {-1 | 1} dir
+ * @returns {string | null}
+ */
+export function stepRoot(tree, { isOpenKey, collapsed = false, activeSpaceId }, dir) {
+  if (dir !== -1 && dir !== 1) return null;
+  const roots = visibleRoots(tree, isOpenKey, collapsed);
+  const len = roots.length;
+  if (len === 0) return null;
+  if (activeSpaceId != null) {
+    const exact = roots.findIndex((r) => r.space.id === activeSpaceId);
+    if (exact >= 0) {
+      if (len <= 1) return null;
+      return roots[(exact + dir + len) % len].space.id;
+    }
+    const ancestor = roots.findIndex((r) => containsSpace(r, activeSpaceId));
+    if (ancestor >= 0) {
+      const idx = dir > 0 ? (ancestor + 1) % len : ancestor;
+      return roots[idx].space.id;
+    }
+  }
+  return (dir > 0 ? roots[0] : roots[len - 1]).space.id;
+}
+
+/**
+ * item 上下移動の対象 (表示中の pane 行と、配下に表示対象 pane 子行が無い space 行。sub 行はスキップ) を表示順に集める。
+ * @param {{ groups: Group[], other: Group }} tree
+ * @param {(key: string) => boolean} isOpenKey
+ * @param {boolean} collapsed
+ * @returns {({ kind: "pane", paneId: string, spaceId: string | null } | { kind: "space", spaceId: string })[]}
+ */
+export function itemTargets(tree, isOpenKey, collapsed = false) {
+  const isOpen = (n) => isOpenKey(n.key);
+  const isVisiblePane = (n) => n.kind === "pane" && (!collapsed || n.role === "agent");
+  const paneSpace = new Map();
+  const mapSpaces = (nodes, spaceId) => {
+    for (const n of nodes) {
+      const here = n.kind === "space" ? n.space.id : spaceId;
+      if (n.kind === "pane" && here != null) paneSpace.set(n.key, here);
+      mapSpaces(n.children, here);
+    }
+  };
+  const targets = [];
+  for (const g of [...tree.groups, tree.other]) {
+    if (g.children.length === 0) continue;
+    if (!collapsed && !isOpenKey(g.key)) continue;
+    mapSpaces(g.children, null);
+    for (const r of flatten(g.children, isOpen)) {
+      const n = r.node;
+      if (isVisiblePane(n)) {
+        targets.push({ kind: "pane", paneId: n.pane.pane, spaceId: paneSpace.get(n.key) ?? null });
+      } else if (n.kind === "space" && (!r.open || !n.children.some(isVisiblePane))) {
+        targets.push({ kind: "space", spaceId: n.space.id });
+      }
+    }
+  }
+  return targets;
+}
+
+/**
+ * item 上下移動 (dir: -1 = item-prev / +1 = item-next) の移動先。移動しないときは null。
+ * @param {{ groups: Group[], other: Group }} tree
+ * @param {{ isOpenKey: (key: string) => boolean, collapsed?: boolean, activeSpaceId: string | null, focusedPaneId: string | null }} state
+ * @param {-1 | 1} dir
+ * @returns {{ kind: "pane", paneId: string, spaceId: string | null } | { kind: "space", spaceId: string } | null}
+ */
+export function stepItem(tree, { isOpenKey, collapsed = false, activeSpaceId, focusedPaneId }, dir) {
+  if (dir !== -1 && dir !== 1) return null;
+  const targets = itemTargets(tree, isOpenKey, collapsed);
+  const len = targets.length;
+  if (len === 0) return null;
+  if (len === 1) {
+    const only = targets[0];
+    if (only.kind === "pane" ? only.paneId === focusedPaneId : only.spaceId === activeSpaceId) return null;
+    return only;
+  }
+  let idx = focusedPaneId != null ? targets.findIndex((t) => t.kind === "pane" && t.paneId === focusedPaneId) : -1;
+  if (idx < 0 && activeSpaceId != null) idx = targets.findIndex((t) => t.kind === "space" && t.spaceId === activeSpaceId);
+  if (idx < 0 && activeSpaceId != null) idx = targets.findIndex((t) => t.kind === "pane" && t.spaceId === activeSpaceId);
+  if (idx >= 0) return targets[(idx + dir + len) % len];
+  return dir > 0 ? targets[0] : targets[len - 1];
+}
+
 // ペインの無い端末の状態 (同梱の agents の kidStatus と同じ: error は blocked、done は idle)
 const kidStatus = (k) => {
   const s = wordOf(k);
@@ -546,6 +660,13 @@ export default class ConvoTree extends View {
     if (checking()) return;
     cx.timer.every(LAST_EVERY, (cx) => this.recordLast(cx));
     this.loadWorktreeDir(cx);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        this.handleCommand(command);
+        cx.notify();
+      }
+    });
   }
 
   // settings.json の worktrees.directory を非同期に読む (checking() の間は呼ばない)
@@ -1038,5 +1159,26 @@ export default class ConvoTree extends View {
       return div().flex_none().px(5 * f).h(15 * f).rounded(4 * f).bg(t.blocked + "26").text_size(9.5 * f).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
     if (word === "idle") return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).border(1.5 * f).border_color(t.idle ?? t.dim);
     return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).bg(word === "done" ? color : t.dim + "00");
+  }
+
+  // キーの命令 ("root-prev" / "root-next" / "item-prev" / "item-next")。pjp-sidebar-tabs が会話の木タブ表示中だけ委譲してくる
+  handleCommand(command) {
+    const dir = command === "root-prev" || command === "item-prev" ? -1 : command === "root-next" || command === "item-next" ? 1 : 0;
+    if (!dir) return;
+    const sp = spaces() ?? [];
+    const tree = convoTree(terminals(), sp, panes(), { worktreeDir: this.worktreeDir, home: this.userHome });
+    const activeSpaceId = sp.find((s) => s.active)?.id ?? null;
+    const collapsed = narrow();
+    const isOpenKey = (key) => this.isOpen(key);
+    if (command.startsWith("root-")) {
+      const id = stepRoot(tree, { isOpenKey, collapsed, activeSpaceId }, dir);
+      if (id) run("space.select", { id });
+      return;
+    }
+    const focusedPaneId = focused()?.pane ?? null;
+    const target = stepItem(tree, { isOpenKey, collapsed, activeSpaceId, focusedPaneId }, dir);
+    if (!target) return;
+    if (target.kind === "pane") run("pane.focus", { pane: target.paneId });
+    else run("space.select", { id: target.spaceId });
   }
 }

@@ -665,7 +665,9 @@ mod tests {
     //!   prefix なしの Ctrl+Q が worktree を消す確かめの小窓 (pjp-worktree-remove) を開き、小窓の section の Ctrl+Q をその mod が受ける。
     //!   prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が c の 3 か所 (fish・bash・PowerShell) と同じ引数。
     //!   section `layout:pjp-main` の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を渡す (mod が出ている子の
-    //!   1 つ左 / 右を layout.select で選ぶ)。前に当てた Ctrl+Shift+← / → は割り当てない
+    //!   1 つ左 / 右を layout.select で選ぶ)。前に当てた Ctrl+Shift+← / → は割り当てない。同じ section の Ctrl+Alt+↑ / ↓・Alt+↑ / ↓ も
+    //!   pjp-sidebar-tabs に root-prev / root-next / item-prev / item-next を渡し、会話の木表示中のみ pjp-convo-tree へ委譲して、
+    //!   別タブ表示中は space.prev/next・agent.prev/next へフォールバックする
     //! - object の action を、無い `layout:<name>` の section に足し、記録し、記録どおりなら書き換える。section のキーを替えると、前のキーを外して
     //!   新しいキーを同じ section に足す
 
@@ -1739,10 +1741,12 @@ mod tests {
     /// 本物の repo のキー: layout pjp-main を出している間の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を
     /// 渡し (`<mod>.<command>`)、mod がその命令を受けて、出ている子の 1 つ左 / 右を layout.select {stack, child} で出す (サイドパネルの stack は
     /// herdr-app-pjp-spaces が書く sidebar-lists。子は会話の木・Spaces・Agents の 3 つで、キーごとに決まった子を選ぶ layout.select では左右に
-    /// 送れない)。前に当てた Ctrl+Shift+← / → は割り当てない (端末のプログラムに返す)
+    /// 送れない)。前に当てた Ctrl+Shift+← / → は割り当てない (端末のプログラムに返す)。
+    /// 同じ layout:pjp-main の Ctrl+Alt+↑ / ↓・Alt+↑ / ↓ も pjp-sidebar-tabs に root-prev / root-next / item-prev / item-next を渡し、
+    /// 会話の木 (convo) 表示中だけ pjp-convo-tree へ委譲し、他タブでは既存の space.prev/next・agent.prev/next を実行する
     #[test]
     fn real_repo_keys_step_the_sidebar_tabs() {
-        use super::super::herdr_app_pjp_spaces::{LAYOUT, TABS};
+        use super::super::herdr_app_pjp_spaces::{LAYOUT, TABS, TREE};
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let wanted = load_wanted(&join_segments(&repo, KEYS)).unwrap();
         let section = format!("layout:{LAYOUT}");
@@ -1758,7 +1762,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("{section} に {key} が無い"));
             serde_json::to_value(v).unwrap()
         };
-        for (key, command) in [("ctrl-alt-left", "prev"), ("ctrl-alt-right", "next")] {
+        for (key, command) in [
+            ("ctrl-alt-left", "prev"),
+            ("ctrl-alt-right", "next"),
+            ("ctrl-alt-up", "root-prev"),
+            ("ctrl-alt-down", "root-next"),
+            ("alt-up", "item-prev"),
+            ("alt-down", "item-next"),
+        ] {
             assert_eq!(
                 action(key),
                 serde_json::json!(format!("{TABS}.{command}")),
@@ -1773,7 +1784,7 @@ mod tests {
                 "{key} がある"
             );
         }
-        // タブの mod が命令 (nextCommand の prev / next) を受け、押されたときと同じ layout.select {stack, child} を打つ
+        // タブの mod が命令 (nextCommand の prev / next と上下移動 4 命令) を受け、タブ切替と会話の木委譲/フォールバックを行う
         let main = std::fs::read_to_string(
             join_segments(&repo, "win/herdr-app/mods")
                 .join(TABS)
@@ -1785,8 +1796,42 @@ mod tests {
             r#"command === "prev""#,
             r#"command === "next""#,
             r#"run("layout.select", { stack, child"#,
+            r#""root-prev""#,
+            r#""root-next""#,
+            r#""item-prev""#,
+            r#""item-next""#,
+            r#""pjp-convo-tree.root-prev""#,
+            r#""pjp-convo-tree.root-next""#,
+            r#""pjp-convo-tree.item-prev""#,
+            r#""pjp-convo-tree.item-next""#,
+            r#""space.prev""#,
+            r#""space.next""#,
+            r#""agent.prev""#,
+            r#""agent.next""#,
         ] {
-            assert!(main.contains(needle), "main.js に {needle} が無い");
+            assert!(
+                main.contains(needle),
+                "pjp-sidebar-tabs/main.js に {needle} が無い"
+            );
+        }
+        // 会話の木の mod が委譲された 4 命令を nextCommand() で受ける
+        let tree_main = std::fs::read_to_string(
+            join_segments(&repo, "win/herdr-app/mods")
+                .join(TREE)
+                .join("main.js"),
+        )
+        .unwrap();
+        for needle in [
+            "await nextCommand()",
+            r#""root-prev""#,
+            r#""root-next""#,
+            r#""item-prev""#,
+            r#""item-next""#,
+        ] {
+            assert!(
+                tree_main.contains(needle),
+                "pjp-convo-tree/main.js に {needle} が無い"
+            );
         }
     }
 

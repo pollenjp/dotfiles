@@ -1679,7 +1679,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「会話の木」のタブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([会話の木](#会話の木-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
-| `pjp-sidebar-tabs` | `main.js`・`mod.json`・`tree.svg`・`spaces.svg`・`agents.svg` | 左のサイドパネルの会話の木・Spaces・Agents を切り替える、上端のアイコンのタブ (layout pjp-main の stack `sidebar-lists` の header。layout に置くのは `herdr-app-pjp-spaces`)。`Ctrl+Alt+←→` の命令 (`pjp-sidebar-tabs.prev`・`.next`) を受けて、出ているタブの左右へ送る。選んでいるタブはアイコン + 名前、ほかはアイコンだけで、Agents のタブに blocked の agent の数の印を出す。Agents を出していない間は、agents の一覧の順 (`agent.next` の順) を代わりに渡す ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs))。herdr-app の決まりと見た目の正本は `main.js` の頭のコメント |
+| `pjp-sidebar-tabs` | `main.js`・`mod.json`・`tree.svg`・`spaces.svg`・`agents.svg` | 左のサイドパネルの会話の木・Spaces・Agents を切り替える、上端のアイコンのタブ (layout pjp-main の stack `sidebar-lists` の header。layout に置くのは `herdr-app-pjp-spaces`)。`Ctrl+Alt+←→` の命令 (`pjp-sidebar-tabs.prev`・`.next`) を受けて出ているタブの左右へ送り、`Ctrl+Alt+↑↓` (`root-prev`・`root-next`) と `Alt+↑↓` (`item-prev`・`item-next`) を会話の木表示中のみ `pjp-convo-tree` へ委譲し、別タブ表示中は `space.prev/next`・`agent.prev/next` へ回す。選んでいるタブはアイコン + 名前、ほかはアイコンだけで、Agents のタブに blocked の agent の数の印を出す。Agents を出していない間は、agents の一覧の順 (`agent.next` の順) を代わりに渡す ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs))。herdr-app の決まりと見た目の正本は `main.js` の頭のコメント |
 
 - `herdr-app/mods/pjp-spaces/` (ハブの mod) はこの手順では配らない。置くのは `herdr-app-pjp-spaces` で、`herdrHub` のホストだけ (`windowsHerdr`
   だけのホストには置かない。[herdr-app の印 (pjp-spaces)](#herdr-app-の印-pjp-spaces))
@@ -1972,7 +1972,8 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
 | キー | herdr-app ですること | 旧 herdr |
 | --- | --- | --- |
 | `Ctrl+PageUp`・`Ctrl+PageDown` | 前・次の space (`space.prev`・`space.next`。herdr-app の既定ではタブの移動) | `previous_workspace`・`next_workspace` (旧 herdr は `Ctrl+Alt+↑↓`。旧 herdr は PageUp・PageDown をキーに使えない) |
-| `Ctrl+Alt+↑`・`Ctrl+Alt+↓` | 同じく前・次の space | 同じキー (`previous_workspace`・`next_workspace`) |
+| `Ctrl+Alt+↑`・`Ctrl+Alt+↓` | `global` では前・次の space (`space.prev`・`space.next`)。`layout:pjp-main` では `pjp-sidebar-tabs.root-prev`・`.root-next` になり、会話の木タブ表示中のみ会話の木の root (開いている群の最上位 space) を上下端ループで移動し、他タブ表示中は既存の `space.prev`・`space.next` へフォールバックする ([会話の木](#会話の木-pjp-convo-tree)) | 同じキー (`previous_workspace`・`next_workspace`) |
+| `Alt+↑`・`Alt+↓` | `layout:pjp-main` を出している間だけ `pjp-sidebar-tabs.item-prev`・`.item-next` になり、会話の木タブ表示中のみ会話の木の表示中 item (ペインと畳み/空 space、子孫含む) を上下端ループで移動し、他タブ表示中は既存の `agent.prev`・`agent.next` へフォールバックする ([会話の木](#会話の木-pjp-convo-tree)) | (無い) |
 | `Ctrl+↑`・`Ctrl+↓` | 前・次のタブ (`tab.prev`・`tab.next`) | `previous_tab`・`next_tab` |
 | `Ctrl+K` | prefix の小窓を開く (`mod.open:pjp-prefix`) | `prefix` |
 | `Ctrl+Alt+←`・`Ctrl+Alt+→` | layout pjp-main を出している間だけ、左のサイドパネルのタブを 1 つ左・右へ送る (会話の木 ⇄ Spaces ⇄ Agents。タブの mod に `pjp-sidebar-tabs.prev`・`.next` を渡し、mod が `layout.select` で stack `sidebar-lists` の子を選ぶ。端で回らない。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | (無い) |
@@ -2011,6 +2012,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   タブは替わらない。`Ctrl+Alt+↑↓` (space の移動) と同じく、Ctrl+Alt は Windows で AltGr として読まれるが、矢印は字を打たないので打てなくなる字は無い。
   グラフィックのドライバーなどが `Ctrl+Alt+矢印` を global hotkey に取っている PC では、herdr-app に届かずタブが替わらない。前に当てた
   `Ctrl+Shift+←→` は割り当てない (記録どおりの値なら、次の apply で keys.json から外れ、端末のプログラムに届く)
+- `Ctrl+Alt+↑↓` (root 移動) と `Alt+↑↓` (item 移動) も keys.json の section `layout:pjp-main` に置き (`pjp-sidebar-tabs.root-prev` / `.root-next`・`.item-prev` / `.item-next`)、サイドパネル上端に常駐する `pjp-sidebar-tabs` が表示中のタブを見て振り分ける。会話の木 (`convo`) を開いているときだけ `pjp-convo-tree.<命令>` へ委譲し、Spaces・Agents 等の別タブ表示中は既存の `space.prev` / `space.next`・`agent.prev` / `agent.next` を実行する (`global` の `ctrl-alt-up/down` は残すため `main` レイアウトには影響しない)。**制約**: `Ctrl+Shift+B` でサイドバー自体を完全に非表示にしている間は `pjp-sidebar-tabs` も非表示になるため、これら 4 キーは発火しない (rail 最小化時は動作する)
 - space の移動は `Ctrl+PageUp`・`Ctrl+PageDown` と `Ctrl+Alt+↑↓` の両方。`Ctrl+PageUp`・`Ctrl+PageDown` は herdr-app の既定ではタブの移動
   (`tab.prev`・`tab.next`) に使うキーなので、repo の `herdr-app/keys.defaults.json` にその既定の値を書いて上書きする (下の「書き足し方」)。タブの移動は
   `Ctrl+↑↓` と、herdr-app の既定の `Ctrl+Tab`・`Ctrl+Shift+Tab`・`Alt+]`・`Alt+[` が残る。`Ctrl+PageUp`・`Ctrl+PageDown` は herdr-app の既定でも取って
@@ -2214,7 +2216,10 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   rail のタブを一辺 13px (アイコン 10px) にする
 - キーでも切り替えられる: `Ctrl+Alt+←` で 1 つ左、`Ctrl+Alt+→` で 1 つ右のタブ (端で回らない)。keys.json の section `layout:pjp-main` が
   `pjp-sidebar-tabs.prev`・`.next` を mod に渡し、mod がタブを押したときと同じ `layout.select {stack: "sidebar-lists", child}` を打つ (runner の
-  `herdr-app-keys` が書き足す。[herdr-app のキー](#herdr-app-のキー))。pjp-main を出している間、このキーは端末のプログラムに届かない
+  `herdr-app-keys` が書き足す。[herdr-app のキー](#herdr-app-のキー))。同じ `layout:pjp-main` の `Ctrl+Alt+↑↓` (`root-prev`・`root-next`) と
+  `Alt+↑↓` (`item-prev`・`item-next`) もこの mod が受け、出ている子が会話の木 (`convo`) のときだけ `pjp-convo-tree` へ委譲し、他タブ表示中 (または
+  stack 不在時) は既存の `space.prev` / `space.next`・`agent.prev` / `agent.next` を実行する。pjp-main を出している間、これらのキーは端末のプログラムに
+  届かない。`Ctrl+Shift+B` でサイドバー自体を完全に非表示にしている間は、この mod も非表示になるため上下移動の 4 キーは発火しない (rail 最小化時は動く)
 - Agents のタブを出していない間は、`pjp-sidebar-tabs` が agents の一覧の順 (`agent.next`・`agent.prev` が辿る順。prefix の小窓の `Shift+O`) を
   代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の agents は描くときにだけ順を渡すため。並べ方は同梱の agents の既定 (ピン留め →
   blocked → done → working → idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
@@ -2279,6 +2284,10 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 - 押すと、space の行は `space.select`、ペインの行は `pane.focus`。行の頭の `▾`・`▸` で畳み、畳みは mod の localStorage に残る。sidebar を
   160px 未満 (rail) に細めると、space の色の印と agent の状態の印だけを縦に並べる (名前と会話の印は hover。群の見出しは出さず、その他の節も
   畳まずに並べる)
+- キーボード上下移動 (会話の木タブ表示中のみ、`pjp-sidebar-tabs` 経由で `nextCommand()` に届く。[herdr-app のキー](#herdr-app-のキー)):
+  - `Ctrl+Alt+↑`・`Ctrl+Alt+↓` (`root-prev`・`root-next`): 開いている群 (rail 時は全群、「その他」節は開いているときのみ) の最上位 space の間を上下端ループで移る (`space.select`)。子・孫 space にいるときは上 (`↑`) で親の root、下 (`↓`) で次の root へ移る
+  - `Alt+↑`・`Alt+↓` (`item-prev`・`item-next`): 表示中のペイン行 (rail 時は agent ペインのみ) と、配下に表示対象のペイン子行が無い space 行 (畳み・空・`sub` のみ) の間を上下端ループで移る (`pane.focus` / `space.select`)。展開中で表示ペインを持つ space 行は `Alt+↑` での行き詰まりを防ぐため対象外にし、`sub` 行 (ペインの無い端末) は `terminal.peek` ポップアップが勝手に開くのを避けるためスキップする。隠している `panel (まとめ)` ペイン等にフォーカスがあるときは同じ space の最初の表示ペインを現在位置とみなす
+  - `Ctrl+Shift+B` でサイドバー自体を完全に非表示にしている間は `pjp-sidebar-tabs` も非表示となるため、これら 4 キーは発火しない (rail 最小化時は動作する)
 - 置いた後は `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-convo-tree | Out-String` で確かめ、`herdr-app shot <png> | Out-Null` で
   見た目を見る。試験は `node --test win/herdr-app/pjp-convo-tree.test.mjs` (CI の `pjp-spaces`)
 
