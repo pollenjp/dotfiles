@@ -60,6 +60,13 @@
 #     中継に届かないとして、op-reason の task が 1 分のうちに起こし直すと言い、待つか起こし直してから (起き直った中継の最初の署名は
 #     1Password の承認がもう一度要る) 打ち直す選択肢にする。答えれば (たいてい相手に鍵が無いだけ) 黙る。exe が無ければ答えないとみなす
 #
+#   op-reason の SSH の理由の hook と並べたとき (claude-op-reason.json の hook.enable が true):
+#   - hook も止める接続 (ssh・scp・rsync の <host>:・ssh の remote の git push など) で、コマンドが OPREASON_SSH_REASON に触れていなければ
+#     黙る (会話の環境に理由があっても。中継を通らない scp も)。触れていれば今までどおり理由を出して知らせる
+#   - hook が止めない中継を通る接続 (設定の一覧の道具・nixos-rebuild の --target-host) は、説明を「理由 (Bash の説明から): <説明>」と
+#     出し、次から付けるよう Claude に足す 1 文は出さない。説明が空なら今までどおり (理由なしと、Claude に足す 1 文)
+#   - hook.enable が false・欄が無いときは今までどおり
+#
 #   - Bash 以外・壊れた入力・空の入力・jq が無いときは黙り、いつも exit 0
 
 set -u -o pipefail
@@ -95,13 +102,14 @@ ng() {
   fi
 }
 
-# pre <コマンド> [<cwd>] [NAME=VALUE…]: PreToolUse の入力で流す (NAME=VALUE は hook の env に足す)
+# pre <コマンド> [<cwd>] [NAME=VALUE…]: PreToolUse の入力で流す (NAME=VALUE は hook の env に足す)。tool の説明は pre_desc (既定 d)
+pre_desc=d
 pre() {
   local cmd=$1 cwd=${2:-${work}}
   shift
   (($# > 0)) && shift
-  jq -cn --arg c "${cmd}" --arg d "${cwd}" \
-    '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c, description: "d"}, cwd: $d}' \
+  jq -cn --arg c "${cmd}" --arg d "${cwd}" --arg desc "${pre_desc}" \
+    '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c, description: $desc}, cwd: $d}' \
     >"${work}/in"
   env "$@" bash "${script}" <"${work}/in" >"${work}/stdout" 2>"${work}/stderr"
   echo $? >"${work}/rc"
@@ -752,6 +760,63 @@ if [[ $(notice) == '🔑 op-reason の SSH の中継に届かない: ssh h true 
   ok "claude-op-reason.json に exe が無ければ (Windows のユーザー名の無いマシン)、中継に届かないとみなす"
 else
   ng "exe が無い" "$(detail) calls=$(cat "${work}/relay-calls" 2>/dev/null)"
+fi
+
+echo "== ssh-agent-notice.sh: op-reason の SSH の理由の hook と並べたとき (claude-op-reason.json の hook.enable)"
+
+relay_hook='{"enable":true,"sshRelay":{"enable":true,"mode":"per-call"},"hook":{"enable":true,"command":"/p/bin/op-reason"}}'
+relay_state "${relay_hook}"
+pre 'ssh example-laptop.local true' "${work}" WSL_DISTRO_NAME=Ubuntu
+s1=$(silent && echo yes)
+pre 'ssh h true' "${work}" WSL_DISTRO_NAME=Ubuntu OPREASON_SSH_REASON=会話の環境
+s2=$(silent && echo yes)
+pre 'scp a h:b' "${work}" WSL_DISTRO_NAME=Ubuntu
+s3=$(silent && echo yes)
+pre 'rsync -a a h:b' "${work}" WSL_DISTRO_NAME=Ubuntu
+s4=$(silent && echo yes)
+if [[ ${s1} == yes && ${s2} == yes && ${s3} == yes && ${s4} == yes ]]; then
+  ok "hook を登録したマシンでは、hook も止める接続 (ssh・scp・rsync の <host>:) に理由の無いコマンドで黙る (会話の環境に理由があっても)"
+else
+  ng "hook が止める接続で黙る" "s1=${s1} s2=${s2} s3=${s3} s4=${s4} $(detail)"
+fi
+
+pre "OPREASON_SSH_REASON='example-laptop のログを見る' ssh example-laptop.local true" "${work}" WSL_DISTRO_NAME=Ubuntu
+if noticed && [[ $(notice) == "${relay_title} (ssh の接続): ssh example-laptop.local true — 許可はユーザーが op-reason の窓で押す (理由: example-laptop のログを見る)。${relay_tray}" ]]; then
+  ok "hook を登録したマシンでも、コマンドが OPREASON_SSH_REASON に触れていれば今までどおり理由を出して知らせる"
+else
+  ng "hook と理由つきの ssh" "$(detail)"
+fi
+
+jq -cn '{extraCommands: ["nix run .#vm"]}' >"${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json"
+pre_desc='infra-v2 の VM を作る'
+pre 'nix run .#vm -- create a' "${work}" WSL_DISTRO_NAME=Ubuntu
+if noticed && [[ $(notice) == "${relay_title} (設定の一覧): nix run .#vm -- create a — 許可はユーザーが op-reason の窓で押す (理由 (Bash の説明から): infra-v2 の VM を作る)。${relay_tray}" ]]; then
+  ok "hook が止めない道具 (設定の一覧) は、説明を「理由 (Bash の説明から)」と出し、Claude には足さない"
+else
+  ng "設定の一覧と説明の理由" "$(detail)"
+fi
+pre 'nixos-rebuild switch --target-host h' "${work}" WSL_DISTRO_NAME=Ubuntu
+if noticed && [[ $(notice) == *"(理由 (Bash の説明から): infra-v2 の VM を作る)。${relay_tray}" ]]; then
+  ok "nixos-rebuild の --target-host (hook は止めない) も、説明を理由として出す"
+else
+  ng "nixos-rebuild と説明の理由" "$(detail)"
+fi
+pre_desc=' '
+pre 'nix run .#vm -- create a' "${work}" WSL_DISTRO_NAME=Ubuntu
+if [[ $(notice) == *"(理由なし)。${relay_tray}" && $(pre_ctx) == *"${relay_hint}"* ]]; then
+  ok "説明が空なら (hook は付けない)、今までどおり理由なしと出し、次から付けるよう Claude に足す"
+else
+  ng "説明が空" "$(detail)"
+fi
+pre_desc=d
+rm -f "${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json"
+
+relay_state '{"enable":true,"sshRelay":{"enable":true,"mode":"per-call"},"hook":{"enable":false,"command":null}}'
+pre 'ssh h true' "${work}" WSL_DISTRO_NAME=Ubuntu
+if [[ $(notice) == "${relay_title} (ssh の接続): ssh h true — 許可はユーザーが op-reason の窓で押す (理由なし)。${relay_tray}" && $(pre_ctx) == *"${relay_hint}"* ]]; then
+  ok "hook.enable が false なら今までどおり (理由なしと、次から付けるよう Claude に足す)"
+else
+  ng "hook.enable が false" "$(detail)"
 fi
 relay_state ""
 

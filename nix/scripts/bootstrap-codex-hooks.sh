@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の guard フックを ~/.codex/hooks.json の hooks.PreToolUse へ部分管理で登録する。
+# Codex CLI の guard フックと op-reason の SSH の理由の hook を ~/.codex/hooks.json の hooks.PreToolUse へ部分管理で登録する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -15,6 +15,15 @@
 # エントリだけを差し替え・掃除し、ユーザー定義のエントリや他イベントには一切触れない。
 # 変更があるときだけ hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # JSON が壊れているときは上書きせずエラー終了する。
+#
+# ## op-reason の SSH の理由の hook (op-reason --hook codex。0.10.0 から)
+#
+# SSH の中継を使うマシン (home-manager が ~/.local/state/dotfiles/op-reason.json の hook に書く) だけ、matcher Bash に
+# `<op-reason> --hook codex` (timeout 10) を足す。ssh が見えるコマンドに理由 (OPREASON_SSH_REASON) が無ければ止め、hc exec に
+# --env で理由を渡す (~/.config/op-reason/hook.json の forward)。Codex の呼び出しには説明の欄が無いので、説明を理由にはしない。
+# <op-reason> は op-reason.json の hook.command (profile の bin の op-reason。版を上げても変わらない)。コマンドが
+# `…/op-reason --hook codex` のエントリも dotfiles の管理として差し替え・掃除し、ほかのマシンでは外す。
+# Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の /hooks で信頼し直す。
 
 set -eu -o pipefail
 
@@ -71,6 +80,21 @@ shell_cmd() {
 }
 
 adapter_prefix=$(shell_cmd "${adapter}")
+
+# op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら足さない (前に足したものは掃除で外れる)
+op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
+op_hook=""
+if [[ -f ${op_reason_state} ]]; then
+  op_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${op_reason_state}" 2>/dev/null) || op_hook=""
+fi
+if [[ -n ${op_hook} && ! -x ${op_hook} ]]; then
+  echo "op-reason の hook を登録しません: ${op_hook} がありません (先に home-manager switch を実行してください)" >&2
+  op_hook=""
+fi
+cmd_op_hook=""
+if [[ -n ${op_hook} ]]; then
+  cmd_op_hook=$(shell_cmd "${op_hook}" --hook codex)
+fi
 cmd_docs=$(shell_cmd "${adapter}" "${hooks_dir}/docs-guard.sh")
 cmd_xref=$(shell_cmd "${adapter}" "${hooks_dir}/xref-guard.sh")
 cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
@@ -85,6 +109,7 @@ managed_entries=$(jq -n \
   --arg cmd_iac "${cmd_iac}" \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
+  --arg cmd_op_hook "${cmd_op_hook}" \
   '[
     {
       "matcher": "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
@@ -110,14 +135,23 @@ managed_entries=$(jq -n \
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_op}]
     }
-  ]')
+  ]
+  + (if $cmd_op_hook == "" then [] else [
+    {
+      "matcher": "Bash",
+      "hooks": [{"type": "command", "command": $cmd_op_hook, "timeout": 10}]
+    }
+  ] end)')
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
 
+# 前に足した op-reason の hook のコマンド (`<パス>/op-reason --hook codex`。パスに空白などがあれば '<パス>/op-reason' --hook codex)
+op_hook_re="(^|/)op-reason'? --hook codex\$"
+
 # shellcheck disable=SC2016 # jq の式の $ は jq の変数
 merge_filter='
-  def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ")));
+  def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ") or test($op_hook_re)));
   .hooks = ((.hooks // {}) | if type == "object" then . else error("hooks must be object") end)
   | .hooks.PreToolUse = (
       [
@@ -130,7 +164,7 @@ merge_filter='
 '
 
 if [[ ${had_file} == 1 ]]; then
-  if ! jq --arg prefix "${adapter_prefix}" --argjson managed "${managed_entries}" "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
+  if ! jq --arg prefix "${adapter_prefix}" --arg op_hook_re "${op_hook_re}" --argjson managed "${managed_entries}" "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
     echo "${hooks_json} の hooks.PreToolUse の形が不正です。手で直してください。" >&2
     exit 1
   fi
@@ -148,4 +182,7 @@ else
 fi
 
 mv -f "${tmp}" "${hooks_json}"
-echo "登録しました: ${hooks_json} の dotfiles フック (6 件)"
+echo "登録しました: ${hooks_json} の dotfiles フック ($(jq length <<<"${managed_entries}") 件)"
+if [[ -n ${cmd_op_hook} ]]; then
+  echo "op-reason の hook (${cmd_op_hook}) は、Codex の /hooks で信頼すると動きます (足したとき・中身を変えたときだけ)。"
+fi

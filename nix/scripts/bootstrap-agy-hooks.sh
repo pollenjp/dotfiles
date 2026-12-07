@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Antigravity (agy) の guard フックを ~/.gemini/config/hooks.json の dotfiles-* キーへ登録する。
+# Antigravity (agy) の guard フックと op-reason の SSH の理由の hook を ~/.gemini/config/hooks.json の dotfiles-* キーへ登録する。
 #
 # tool: agy (dotfiles.agy.enable)
 #
@@ -17,6 +17,16 @@
 #
 # 変更があるときだけ既存の hooks.json を hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから
 # 原子的に書き換える。JSON が壊れているときは上書きせずエラー終了する。
+#
+# ## op-reason の SSH の理由の hook (op-reason --hook agy。0.10.0 から)
+#
+# SSH の中継を使うマシン (home-manager が ~/.local/state/dotfiles/op-reason.json の hook に書く) だけ、キー dotfiles-op-reason に
+# matcher run_command の `<op-reason> --hook agy` (timeout 10) を置く。理由の無いコマンドの頭に agy のコマンドの要約 (toolSummary) を
+# 理由として付け、ssh が見えるコマンドに理由が無ければ止め、hc exec に --env で理由を渡す (~/.config/op-reason/hook.json の
+# forward)。<op-reason> は op-reason.json の hook.command (profile の bin の op-reason)。ほかのマシンでは置かない (上の掃除で外れる)。
+# agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない。dotfiles-op-reason は dotfiles-op-reason-guard と
+# dotfiles-xref-guard より前に流れる (agy が書き換えたコマンドを後ろの hook に渡すなら、それらが読む。頭に足すのは export の 1 文だけで、
+# 引用符の中の要約は guard が読まないので、判定は変わらない)。
 
 set -eu -o pipefail
 
@@ -80,6 +90,21 @@ cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
 cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
 cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
 
+# op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない
+op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
+op_hook=""
+if [[ -f ${op_reason_state} ]]; then
+  op_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${op_reason_state}" 2>/dev/null) || op_hook=""
+fi
+if [[ -n ${op_hook} && ! -x ${op_hook} ]]; then
+  echo "op-reason の hook を登録しません: ${op_hook} がありません (先に home-manager switch を実行してください)" >&2
+  op_hook=""
+fi
+cmd_op_hook=""
+if [[ -n ${op_hook} ]]; then
+  cmd_op_hook=$(shell_cmd "${op_hook}" --hook agy)
+fi
+
 managed_json=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
   --arg cmd_xref "${cmd_xref}" \
@@ -87,6 +112,7 @@ managed_json=$(jq -n \
   --arg cmd_iac "${cmd_iac}" \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
+  --arg cmd_op_hook "${cmd_op_hook}" \
   '{
     "dotfiles-docs-guard": {
       "PreToolUse": [
@@ -136,7 +162,17 @@ managed_json=$(jq -n \
         }
       ]
     }
-  }')
+  }
+  + (if $cmd_op_hook == "" then {} else {
+    "dotfiles-op-reason": {
+      "PreToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_op_hook, "timeout": 10}]
+        }
+      ]
+    }
+  } end)')
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
@@ -159,4 +195,4 @@ else
 fi
 
 mv "${tmp}" "${hooks_json}"
-echo "登録しました: ${hooks_json} の dotfiles-* フック (6 件)"
+echo "登録しました: ${hooks_json} の dotfiles-* フック ($(jq length <<<"${managed_json}") 件)"

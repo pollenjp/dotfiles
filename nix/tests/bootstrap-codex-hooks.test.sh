@@ -11,6 +11,10 @@
 #   - ユーザー定義の PreToolUse エントリや他イベントを壊さずに dotfiles 分だけを差し替える
 #   - 既に登録済みなら無変更で退避ファイルも作らない (冪等)
 #   - hooks.json が壊れているとき・hook スクリプトが欠けているときはエラー終了する
+#   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、matcher Bash に
+#     `<hook.command> --hook codex` (timeout 10) を 1 件足す (2 回目は無変更)。パスに空白があれば一重引用符で囲む。前に足した
+#     op-reason の hook (別のパスも) は今の形に差し替え、hook.enable が false になれば外す (ユーザーの hook は残す)。
+#     hook.command が無ければ足さずに知らせる (exit 0)
 
 set -u -o pipefail
 
@@ -114,6 +118,82 @@ if [[ ${rc} != 0 ]]; then
   ok "hook スクリプトが未配置ならエラー終了する"
 else
   ng "hook 未配置" "rc=${rc}"
+fi
+
+# 6. op-reason の hook (op-reason.json の hook.enable)
+# op_state <HOME> <hook.enable> <hook.command>: op-reason.json を置く
+op_state() {
+  mkdir -p "$1/.local/state/dotfiles"
+  jq -cn --argjson e "$2" --arg c "$3" \
+    '{enable: true, exe: null, sshRelay: {enable: $e, mode: "per-call"}, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    >"$1/.local/state/dotfiles/op-reason.json"
+}
+# fake_op <パス>: 実行できる偽の op-reason を置く
+fake_op() {
+  mkdir -p "${1%/*}"
+  printf '#!%s\nexit 0\n' "${BASH}" >"$1"
+  chmod +x "$1"
+}
+h5="${work}/h5"
+setup_hooks "${h5}"
+op="${h5}/profile/bin/op-reason"
+fake_op "${op}"
+op_state "${h5}" true "${op}"
+jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "my-custom-hook"}]}]}}' >"${h5}/.codex/hooks.json"
+HOME="${h5}" bash "${script}" >"${h5}/out" 2>&1
+rc=$?
+want_op="${op} --hook codex"
+if [[ ${rc} == 0 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 8 ]] \
+  && [[ $(jq -c --arg c "${want_op}" '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command == $c)]' "${h5}/.codex/hooks.json") == "$(jq -cn --arg c "${want_op}" '[{type: "command", command: $c, timeout: 10}]')" ]] \
+  && grep -qF '/hooks' "${h5}/out"; then
+  ok "op-reason.json の hook.enable が true なら、matcher Bash に <hook.command> --hook codex (timeout 10) を足し、/hooks の信頼し直しを知らせる"
+else
+  ng "op-reason の hook を足す" "rc=${rc} out=$(cat "${h5}/out") json=$(cat "${h5}/.codex/hooks.json")"
+fi
+cp "${h5}/.codex/hooks.json" "${work}/h5-first.json"
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+if cmp -s "${h5}/.codex/hooks.json" "${work}/h5-first.json"; then
+  ok "op-reason の hook を足した後の 2 回目は無変更"
+else
+  ng "op-reason の hook の冪等" "$(diff "${work}/h5-first.json" "${h5}/.codex/hooks.json")"
+fi
+
+# 別のパス (空白入りの profile) へ移る: 前の op-reason の hook は差し替わり、1 件だけになる。パスは一重引用符で囲む
+op2="${h5}/my profile/bin/op-reason"
+fake_op "${op2}"
+op_state "${h5}" true "${op2}"
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+want_op2="'${op2}' --hook codex"
+if [[ $(jq '[.hooks.PreToolUse[] | .hooks[] | select(.command | test("op-reason.? --hook codex$"))] | length' "${h5}/.codex/hooks.json") == 1 ]] \
+  && [[ $(jq --arg c "${want_op2}" '[.hooks.PreToolUse[] | .hooks[] | select(.command == $c)] | length' "${h5}/.codex/hooks.json") == 1 ]]; then
+  ok "別のパスの op-reason の hook は今の形に差し替わる (空白のあるパスは一重引用符で囲む)"
+else
+  ng "op-reason の hook の差し替え" "$(cat "${h5}/.codex/hooks.json")"
+fi
+
+# hook.enable が false になれば外す (ユーザーの hook と 6 guard は残る)
+op_state "${h5}" false ""
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+if [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 7 ]] \
+  && ! grep -qF -- '--hook codex' "${h5}/.codex/hooks.json" \
+  && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h5}/.codex/hooks.json") == "my-custom-hook" ]]; then
+  ok "hook.enable が false になれば op-reason の hook を外し、ユーザーの hook と 6 guard は残す"
+else
+  ng "op-reason の hook を外す" "$(cat "${h5}/.codex/hooks.json")"
+fi
+
+# hook.command が無い (switch の前): 足さずに知らせ、exit 0
+h6="${work}/h6"
+setup_hooks "${h6}"
+op_state "${h6}" true "${h6}/profile/bin/op-reason"
+HOME="${h6}" bash "${script}" >"${h6}/out" 2>&1
+rc=$?
+if [[ ${rc} == 0 ]] && [[ $(jq '.hooks.PreToolUse | length' "${h6}/.codex/hooks.json") == 6 ]] \
+  && grep -qF 'op-reason の hook を登録しません' "${h6}/out"; then
+  ok "hook.command が無ければ op-reason の hook を足さずに知らせ、exit 0"
+else
+  ng "hook.command が無い" "rc=${rc} out=$(cat "${h6}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

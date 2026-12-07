@@ -87,6 +87,8 @@ Test-Case '0.9.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ�
 Test-Case '0.9.0 の Tree は Release の zip を展開した中身の値' 'd7276a312b9ec761940d7b4199fdc3fa1d2bed89f8e1baedb11dc628a9891b91' { (Get-OpReasonReleases)['0.9.0'].Tree }
 Test-Case '0.9.1 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' '60a360b5533e5b0555d487ddc5eb6e82f7cd9c24a59dfedfcdfa11526e6e00b4' { (Get-OpReasonReleases)['0.9.1'].Zip }
 Test-Case '0.9.1 の Tree は Release の zip を展開した中身の値' 'b38465b8b3b8b70cc061781cc67ad64eb251cb8f7d61a562a965e0bd5452998e' { (Get-OpReasonReleases)['0.9.1'].Tree }
+Test-Case '0.10.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' 'bad1d7f0521775a76ab5c93ed55c7caf4b9145026fe6c15a4e676cea51ee8568' { (Get-OpReasonReleases)['0.10.0'].Zip }
+Test-Case '0.10.0 の Tree は Release の zip を展開した中身の値' '5f42ca74b30050727771371f37e243c18c187064d70bc524187027696eb60407' { (Get-OpReasonReleases)['0.10.0'].Tree }
 Test-Case '表のどの版にも Zip と Tree がある' 0 { @((Get-OpReasonReleases).Values | Where-Object { -not ($_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-OpReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-OpReasonReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }

@@ -71,6 +71,21 @@
 # 使わないよう Claude に言う (中継が止まっていると鍵が使えないので、エージェントが自分で回り道をしない)。scp・sftp・autossh は
 # /usr/bin/ssh を起こして中継を通らず、署名 (op-ssh-sign-wsl.exe・ssh-add -T) も 1Password と直に話すので、今の文のまま。
 #
+# ## op-reason の SSH の理由の hook と並べたとき (op-reason.json の hook.enable)
+#
+# 中継を使うマシンでは、dotfiles が op-reason の hook (op-reason --hook claude。0.10.0 から) も PreToolUse の matcher Bash に登録する
+# (bootstrap-claude-hook.sh)。Claude Code は合う hook を並べて流し、どれも同じ元のコマンドを読む。hook はコマンドが OPREASON_SSH_REASON に
+# 触れていなければ、ssh が見えるもの (ssh・scp・sftp・rsync の <host>:・git の push / pull / fetch / clone / ls-remote など) を止め
+# (理由を付けて打ち直すよう Claude に返す)、ほかは tool の説明 (description) を理由としてコマンドの頭に付ける。この hook と言うことが
+# 食い違わないよう、op-reason.json の hook.enable が true のマシンでは、打つ前の知らせを次のようにする:
+#
+#   - 当たったのが hook も止める接続 (頭の語が ssh・scp・sftp・ssh-copy-id・sshfs・autossh・mosh・rsync・git の「ssh の接続」) で、
+#     コマンドが OPREASON_SSH_REASON に触れていなければ、黙る (止める文と打ち直し方は hook が返す。打ち直したコマンドで知らせる)
+#   - 中継を通る接続で、コマンドが OPREASON_SSH_REASON に触れておらず説明があれば、理由に「理由 (Bash の説明から): <説明>」と出し
+#     (中継の窓の見出しと同じ言い方)、次から付けるよう Claude に足す 1 文は出さない (hook が付ける)
+#
+# 断られたあとの指示は、hook があっても同じ。
+#
 # ## 断られたあと (PostToolUse・PostToolUseFailure・matcher Bash)
 #
 # 0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure が来る (入力の error に出力が入る。Claude Code
@@ -703,6 +718,40 @@ via_relay() {
   return 1
 }
 
+# load_hook: op-reason の SSH の理由の hook (op-reason --hook claude) を dotfiles が登録したマシンか (home-manager が op-reason.json の
+# hook.enable に書く。中継を使うマシンだけ。旧名 claude-op-reason.json へもフォールバック) を hook_on に読む。1 なら登録した
+hook_on=0
+load_hook() {
+  local f="${HOME}/.local/state/dotfiles/op-reason.json"
+  if [[ ! -f ${f} ]]; then
+    f="${HOME}/.local/state/dotfiles/claude-op-reason.json"
+  fi
+  hook_on=0
+  [[ -f ${f} ]] || return 0
+  if [[ $(jq -r 'if (.hook | type) == "object" and .hook.enable == true then "on" else "" end' "${f}" 2>/dev/null) == on ]]; then
+    hook_on=1
+  fi
+  return 0
+}
+
+# mentions_reason: コマンドが OPREASON_SSH_REASON に触れているか (op-reason の hook と同じ見方: 後ろに英数字と _ が続かない
+# OPREASON_SSH_REASON がどこかにある)。触れていれば hook は止めも書き足しもせず、エージェントに任せる
+mentions_reason() {
+  [[ ${cmd} =~ OPREASON_SSH_REASON([^A-Za-z0-9_]|$) ]]
+}
+
+# hook_denies: op-reason の hook がこの呼び出しを止めるか。hook を登録したマシンで、当たったのが hook も ssh と見る接続で、コマンドが
+# OPREASON_SSH_REASON に触れていないとき
+hook_denies() {
+  ((hook_on)) || return 1
+  [[ ${hit_kind} == "ssh の接続" ]] || return 1
+  mentions_reason && return 1
+  case ${hit_base} in
+    ssh | scp | sftp | ssh-copy-id | sshfs | autossh | mosh | rsync | git) return 0 ;;
+  esac
+  return 1
+}
+
 # reason_of <コマンド>: 中継の窓に出る理由 (OPREASON_SSH_REASON) を出す。コマンドの文字の VAR=・env・export のどれか (bash -c の
 # 中も) を先に見て、無ければこの会話の環境。空なら 1
 reason_of() {
@@ -741,8 +790,15 @@ relay_tray='1Password の画面が出なければ、タスクバーの 1Password
 
 # relay_before <頭>: 中継を通る接続を打つ前の知らせ (会話の 1 行と、理由が無ければ Claude への 1 文)
 relay_before() {
-  local head=$1 reason reason_text msg note rctx
-  if reason=$(reason_of "${cmd}"); then
+  local head=$1 reason reason_text msg note rctx desc
+  desc=$(field '.tool_input.description')
+  # 改行・タブは空白にする (op-reason も理由の制御文字を空白にする。会話の 1 行に収める)
+  desc=${desc//[$'\n\r\t']/ }
+  if ((hook_on)) && ! mentions_reason && [[ -n ${desc//[[:space:]]/} ]]; then
+    # op-reason の hook が、説明を理由としてコマンドの頭に付ける (コマンドの頭の export が会話の環境の値に勝つ)
+    reason=${desc}
+    reason_text="理由 (Bash の説明から): $(clip "${desc}")"
+  elif reason=$(reason_of "${cmd}"); then
     reason_text="理由: $(clip "${reason}")"
   else
     reason=""
@@ -1145,6 +1201,11 @@ before() {
   hit_base=""
   match_command "${cwd}" 0 "${cmd}" || return 0
   head=$(clip "${hit_head}")
+  load_hook
+  # op-reason の hook が止める呼び出しでは黙る (止める文と打ち直し方は hook が返す。理由を付けて打ち直したコマンドで知らせる)
+  if hook_denies; then
+    return 0
+  fi
   load_relay
   if via_relay; then
     relay_before "${head}"

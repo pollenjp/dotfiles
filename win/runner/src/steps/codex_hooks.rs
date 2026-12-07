@@ -4,8 +4,15 @@
 //!
 //! ユーザー定義の PreToolUse エントリや他イベントは `ojson` で保持し、dotfiles 管理エントリだけを差し替える。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\codex-hooks\backup\` へ退避してから原子的に書き換える。
+//!
+//! op-reason の SSH の理由の hook (`op-reason.exe --hook codex`。0.10.0 から。`super::op_reason_hook`) も、SSH の中継を使うホストでだけ
+//! matcher `Bash` に置く (`& '<op-reason.exe>' '--hook' 'codex'` に `EXIT_SUFFIX`、timeout 10)。ssh が見えるコマンドに理由が無ければ止め、
+//! hc exec に `--env` で理由を渡す (Codex の呼び出しには説明の欄が無いので、説明を理由にはしない)。Linux の bootstrap-codex-hooks.sh に当たる。
+//! 前に置いたもの (別の場所の exe も) は dotfiles の管理として差し替え、中継を使わないホストでは外す。Codex は hook ごとに中身の hash で
+//! 信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す。
 
 use super::codex_files::hook_exe;
+use super::op_reason_hook;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -76,6 +83,27 @@ pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
 pub const EXIT_SUFFIX: &str =
     "; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
 
+/// op-reason の SSH の理由の hook の command: `& '<op-reason.exe>' '--hook' 'codex'` に `EXIT_SUFFIX` を足したもの (`hook_command` と同じく
+/// winquote の `powershell::join` で組む)。op-reason.exe が起きない (Smart App Control に止められた・まだ入っていない) と 1 で返り、Codex は
+/// hook の失敗として元のコマンドを流す
+pub fn op_reason_command(exe: &Path) -> Result<String, String> {
+    let program = exe.to_str().ok_or_else(|| {
+        format!(
+            "op-reason.exe のパス {} が UTF-8 でないので、hooks.json の command に書けない",
+            exe.display()
+        )
+    })?;
+    let code = winquote::powershell::join(program, ["--hook", "codex"]).map_err(|e| {
+        format!(
+            "op-reason.exe のパス {program} と引数 (--hook codex) を、PowerShell の command に組めない (winquote が断った: {e})"
+        )
+    })?;
+    Ok(format!("{code}{EXIT_SUFFIX}"))
+}
+
+/// op-reason の hook の組の matcher (Codex はシェルのコマンドを Bash の名で渡す。op-reason も Bash だけを読む)
+pub const OP_REASON_MATCHER: &str = "Bash";
+
 /// dotfiles の登録か。runner が書いてきた 3 つの形のどれも dotfiles の登録と認め、apply で今の形に置き換える:
 ///
 /// - 最初の形: `"<exe>" codex-hook <guard>`
@@ -86,6 +114,9 @@ pub const EXIT_SUFFIX: &str =
 ///   `… -LiteralPath $('…'+[char]0x…+'…\dotfiles-codex.exe')}) 'codex-hook' …`)
 ///
 /// どれも「exe の名前の直後に引数の codex-hook」の並びを含む。ユーザーが自分で書いた hook はこの並びを含まないので触らない。
+///
+/// op-reason の hook (`op_reason_command` の形。パスの字で exe の部分の形が変わるのは同じ) も dotfiles の登録と認める: 「op-reason.exe の名前の
+/// 直後に引数の '--hook' 'codex'」の並び。
 fn is_managed_cmd(cmd: &str) -> bool {
     const MARKERS: &[&str] = &[
         "dotfiles-codex.exe\" codex-hook ",
@@ -94,6 +125,10 @@ fn is_managed_cmd(cmd: &str) -> bool {
         "dotfiles-codex.exe') 'codex-hook' ",
         "dotfiles-codex.exe'}) 'codex-hook' ",
         "dotfiles-codex.exe')}) 'codex-hook' ",
+        "op-reason.exe' '--hook' 'codex'",
+        "op-reason.exe') '--hook' 'codex'",
+        "op-reason.exe'}) '--hook' 'codex'",
+        "op-reason.exe')}) '--hook' 'codex'",
     ];
     MARKERS.iter().any(|m| cmd.contains(m))
 }
@@ -115,8 +150,9 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
-/// 既存の他キー・他イベント・ユーザー定義 PreToolUse を保持し、dotfiles 管理 4 件を反映した JSON を返す。
-pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
+/// 既存の他キー・他イベント・ユーザー定義 PreToolUse を保持し、dotfiles 管理 4 件 (と、`op` があれば op-reason の hook) を反映した JSON を
+/// 返す。`op` は置く op-reason の hook の op-reason.exe (None なら前に置いたものを外すだけ)
+pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OValue, String> {
     let OValue::Object(top_entries) = before else {
         return Err("object でない (中身が {…} でない)".to_string());
     };
@@ -201,6 +237,26 @@ pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
         ]);
         kept_pre.push(group);
     }
+    if let Some(op_exe) = op {
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(op_reason_command(op_exe)?),
+            ),
+            (
+                "timeout".to_string(),
+                OValue::Number(op_reason_hook::TIMEOUT_SECS.into()),
+            ),
+        ]);
+        kept_pre.push(OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String(OP_REASON_MATCHER.to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]));
+    }
 
     let mut next_hooks_obj = Vec::new();
     for (ev, val) in existing_hooks_obj {
@@ -254,14 +310,17 @@ impl Step for CodexHooks {
             }
         };
         let exe = hook_exe(ctx);
-        let after = match with_hooks(&before, &exe) {
+        let op_exe = op_reason_hook::wanted(ctx);
+        let count = REGISTRATIONS.len() + usize::from(op_exe.is_some());
+        let after = match with_hooks(&before, &exe, op_exe.as_deref()) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {shown}: {why}"));
                 return vec![Outcome::new(Kind::Failed, format!("{shown}: {why}"))];
             }
         };
-        let mut o = if existed && before.to_value() == after.to_value() {
+        let unchanged = existed && before.to_value() == after.to_value();
+        let mut o = if unchanged {
             ctx.say(format!("登録済みです: {shown} の dotfiles フック"));
             Outcome::new(Kind::Ok, "hooks.json の dotfiles フックは登録済み")
         } else {
@@ -295,7 +354,9 @@ impl Step for CodexHooks {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            ctx.say(format!("登録しました: {shown} の dotfiles フック (4 件)"));
+                            ctx.say(format!(
+                                "登録しました: {shown} の dotfiles フック ({count} 件)"
+                            ));
                             Outcome::new(Kind::Ok, "hooks.json の dotfiles フックを書いた")
                         }
                         Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
@@ -308,6 +369,14 @@ impl Step for CodexHooks {
                 "hook の口 {} が無い。codex-files の手順が写す (dotfiles apply)",
                 exe.display()
             ));
+        }
+        if let Some(op) = op_exe.as_ref().filter(|p| !p.is_file()) {
+            o = o.note(op_reason_hook::missing_note(op));
+        }
+        if op_exe.is_some() && !unchanged && o.kind != Kind::Failed {
+            o = o.note(
+                "op-reason の SSH の理由の hook は、Codex の /hooks で信頼すると動く (足したとき・中身を変えたときだけ)".to_string(),
+            );
         }
         vec![o]
     }
@@ -327,6 +396,9 @@ mod tests {
     //!   `[ ]` のあるパスで書いた登録は、打ち直しても変わらない
     //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
     //! - 壊れた JSON は上書きせず Failed になる
+    //! - op-reason の SSH の理由の hook: 中継を使うホストでは matcher Bash に `& '<op-reason.exe>' '--hook' 'codex'` と `EXIT_SUFFIX` を
+    //!   timeout 10 で 1 件置き (2 回目は同じ)、別の場所の exe のものは今の形に差し替え、中継を使わないホストでは外す (ユーザーの hook は残す)。
+    //!   置き場所に op-reason.exe が無ければ締めの行に知らせ、書き換えたら /hooks で信頼し直すよう添える
     //!
     //! 本物の PowerShell (pwsh と Windows PowerShell 5.1) に `-Command` で渡して exe に届く argv と終了コードを見る試験は
     //! `tests/codex_hook_powershell.rs` (Windows だけ)。
@@ -337,6 +409,129 @@ mod tests {
     use crate::testutil::{FakeSys, TempDir};
 
     const EXE: &str = r"C:\Users\a b\.codex\hooks\dotfiles-codex.exe";
+    const OP: &str = r"C:\Users\a b\AppData\Local\Programs\op-reason\op-reason.exe";
+
+    /// PreToolUse の op-reason の hook (op-reason.exe の '--hook' 'codex') を、組の matcher・timeout と一緒に並べる
+    fn op_hooks(v: &serde_json::Value) -> Vec<(String, String, serde_json::Value)> {
+        let mut found = Vec::new();
+        for g in v["hooks"]["PreToolUse"].as_array().into_iter().flatten() {
+            for h in g["hooks"].as_array().into_iter().flatten() {
+                let cmd = h["command"].as_str().unwrap_or("");
+                if cmd.contains("'--hook' 'codex'") {
+                    found.push((
+                        g["matcher"].as_str().unwrap_or("").to_string(),
+                        cmd.to_string(),
+                        h["timeout"].clone(),
+                    ));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn op_reason_command_is_powershell_call_with_exit_code() {
+        let cmd = op_reason_command(Path::new(OP)).unwrap();
+        assert_eq!(
+            cmd,
+            r"& 'C:\Users\a b\AppData\Local\Programs\op-reason\op-reason.exe' '--hook' 'codex'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1"
+        );
+        assert!(is_managed_cmd(&cmd), "{cmd}");
+        for exe in [
+            r"C:\Users\café\AppData\Local\Programs\op-reason\op-reason.exe",
+            r"C:\Users\a[1]\AppData\Local\Programs\op-reason\op-reason.exe",
+            r"C:\Users\café[\AppData\Local\Programs\op-reason\op-reason.exe",
+        ] {
+            let cmd = op_reason_command(Path::new(exe)).unwrap();
+            assert!(cmd.is_ascii(), "{cmd}");
+            assert!(is_managed_cmd(&cmd), "{cmd}");
+        }
+        // ユーザーが自分で書いた op-reason の hook (引数の形が違う) には触らない
+        assert!(!is_managed_cmd(r"& 'C:\t\op-reason.exe' --hook codex"));
+        assert!(!is_managed_cmd(r"op-reason --hook codex"));
+        let err = op_reason_command(Path::new("C:\\a\0b\\op-reason.exe")).unwrap_err();
+        assert!(
+            err.contains("winquote が断った") && err.contains("--hook codex"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn places_moves_and_removes_the_op_reason_hook() {
+        let exe = Path::new(EXE);
+        let before = OValue::parse(
+            r#"{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "my-custom"}]}]}}"#,
+        )
+        .unwrap();
+        let after = with_hooks(&before, exe, Some(Path::new(OP))).unwrap();
+        let v = after.to_value();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2 + REGISTRATIONS.len(), "{v}");
+        assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
+        assert_eq!(
+            op_hooks(&v),
+            vec![(
+                "Bash".to_string(),
+                op_reason_command(Path::new(OP)).unwrap(),
+                serde_json::json!(10)
+            )]
+        );
+        assert_eq!(
+            with_hooks(&after, exe, Some(Path::new(OP)))
+                .unwrap()
+                .to_value(),
+            v
+        );
+        // 別の場所の op-reason.exe へ移ると、前のものは差し替わって 1 件のまま
+        let moved = Path::new(r"D:\op\op-reason.exe");
+        let v2 = with_hooks(&after, exe, Some(moved)).unwrap().to_value();
+        assert_eq!(op_hooks(&v2).len(), 1, "{v2}");
+        assert_eq!(op_hooks(&v2)[0].1, op_reason_command(moved).unwrap());
+        // 中継を使わないホストでは外す (ユーザーの hook と 4 guard は残る)
+        let v3 = with_hooks(&after, exe, None).unwrap().to_value();
+        assert!(op_hooks(&v3).is_empty(), "{v3}");
+        assert_eq!(v3, with_hooks(&before, exe, None).unwrap().to_value());
+    }
+
+    #[test]
+    fn step_places_op_reason_hook_on_relay_hosts() {
+        let t = TempDir::new("codex-hooks-op");
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let host = crate::host::parse(
+            "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host,
+            sys: &sys,
+            out: &mut out,
+        };
+        let o = CodexHooks
+            .run(&mut ctx, Mode::Apply { force: false })
+            .remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(
+            o.notes.iter().any(|n| n.contains("Codex の /hooks")),
+            "{o:?}"
+        );
+        assert!(o.notes.iter().any(|n| n.contains("op-reason.exe")), "{o:?}");
+        let text = std::fs::read_to_string(t.path().join("home/.codex/hooks.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(op_hooks(&v).len(), 1, "{text}");
+        // 2 回目は書き換えないので、信頼し直しの知らせも出ない
+        let o = CodexHooks.run(&mut ctx, Mode::Check).remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(
+            !o.notes.iter().any(|n| n.contains("Codex の /hooks")),
+            "{o:?}"
+        );
+    }
 
     #[test]
     fn manages_pretooluse_and_preserves_user_entries() {
@@ -353,14 +548,14 @@ mod tests {
         )
         .unwrap();
         let exe = Path::new(EXE);
-        let after = with_hooks(&before, exe).unwrap();
+        let after = with_hooks(&before, exe, None).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 5);
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
-        assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+        assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
     }
 
     #[test]
@@ -421,7 +616,7 @@ mod tests {
 
         // with_hooks も誤りを返す (古い形で書かない)
         let before = OValue::parse("{}").unwrap();
-        let err = with_hooks(&before, Path::new("C:\\a\0b\\dotfiles-codex.exe")).unwrap_err();
+        let err = with_hooks(&before, Path::new("C:\\a\0b\\dotfiles-codex.exe"), None).unwrap_err();
         assert!(err.contains("winquote が断った"), "{err}");
     }
 
@@ -504,7 +699,7 @@ mod tests {
             let before =
                 OValue::parse(&serde_json::json!({"hooks": {"PreToolUse": groups}}).to_string())
                     .unwrap();
-            let after = with_hooks(&before, exe).unwrap();
+            let after = with_hooks(&before, exe, None).unwrap();
             let v = after.to_value();
             let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
             assert_eq!(pre.len(), 1 + REGISTRATIONS.len(), "{v}");
@@ -518,14 +713,14 @@ mod tests {
                 );
             }
             assert_ne!(before.to_value(), v);
-            assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+            assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
         }
     }
 
     #[test]
     fn hooks_at_a_wildcard_path_stay_and_move() {
         let wild = Path::new(r"C:\Users\a[1] b]\.codex\hooks\dotfiles-codex.exe");
-        let first = with_hooks(&OValue::parse("{}").unwrap(), wild).unwrap();
+        let first = with_hooks(&OValue::parse("{}").unwrap(), wild, None).unwrap();
         let v = first.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), REGISTRATIONS.len(), "{v}");
@@ -534,9 +729,9 @@ mod tests {
             assert!(cmd.contains("-LiteralPath"), "{cmd}");
         }
         // 同じパスで打ち直しても変わらない
-        assert_eq!(with_hooks(&first, wild).unwrap().to_value(), v);
+        assert_eq!(with_hooks(&first, wild, None).unwrap().to_value(), v);
         // 別のパスへは置き換わる (`[ ]` の形を残さない)
-        let moved = with_hooks(&first, Path::new(EXE)).unwrap().to_value();
+        let moved = with_hooks(&first, Path::new(EXE), None).unwrap().to_value();
         let pre = moved["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), REGISTRATIONS.len(), "{moved}");
         assert!(!moved.to_string().contains("LiteralPath"), "{moved}");

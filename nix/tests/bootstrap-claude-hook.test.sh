@@ -37,6 +37,11 @@
 #     前の形の登録は、どの形でも event ごとの先頭にそのまま残す
 #   - hook が配置されていない (1 つ前の世代で install-iac-guard.sh・lang-nudge.sh だけが無いときも)・settings.json が
 #     壊れているときは止まり、ファイルを変えない
+#   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、PreToolUse の matcher Bash に
+#     exec form の {type: command, command: <hook.command>, args: [--hook, claude], timeout: 10} を 1 件足す (2 回目は無変更)。
+#     op-reason.json が無い・hook.enable が false なら足さない。前に足した op-reason の hook (別のパス・別の timeout も) は今の形に
+#     差し替え、hook.enable が false になれば外す (同じ組のほかの hook は残し、外して空になった組は消す)。hook.command が
+#     無ければ足さずに知らせる (exit 0)
 
 set -u -o pipefail
 
@@ -605,6 +610,86 @@ if [[ $(cat "${h}/rc") != 0 ]] && [[ $(cat "${h}/.claude/settings.json") == '{"h
   ok "壊れた settings.json では止まり、ファイルを変えない"
 else
   ng "壊れた settings.json では止まり、ファイルを変えない" "rc=$(cat "${h}/rc")"
+fi
+
+# 7. op-reason の SSH の理由の hook (op-reason.json の hook.enable)
+# op_state <HOME> <hook.enable> <hook.command>: op-reason.json を置く
+op_state() {
+  mkdir -p "$1/.local/state/dotfiles"
+  jq -cn --argjson e "$2" --arg c "$3" \
+    '{enable: true, exe: null, sshRelay: {enable: $e, mode: "per-call"}, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    >"$1/.local/state/dotfiles/op-reason.json"
+}
+# op_hooks <settings.json>: op-reason の hook (command の名前が op-reason、args が --hook claude) を、組の matcher と一緒に並べる
+op_hooks() {
+  jq -c '[.hooks.PreToolUse // [] | .[] | (.matcher // "") as $m | .hooks[]? | select((.command | split("/") | last) == "op-reason" and .args == ["--hook", "claude"]) | {m: $m, h: .}]' "$1"
+}
+h=$(new_home t7 '{}' yes)
+op="${h}/profile/bin/op-reason"
+mkdir -p "${op%/*}"
+printf '#!/bin/sh\n' >"${op}"
+chmod +x "${op}"
+op_state "${h}" true "${op}"
+run "${h}"
+s="${h}/.claude/settings.json"
+want=$(jq -cn --arg c "${op}" '[{m: "Bash", h: {type: "command", command: $c, args: ["--hook", "claude"], timeout: 10}}]')
+if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == "${want}" ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]]; then
+  ok "hook.enable が true なら、PreToolUse の Bash に op-reason --hook claude を exec form (timeout 10) で 1 件足す"
+else
+  ng "op-reason の hook を足す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") err=$(cat "${h}/err")"
+fi
+cp "${s}" "${work}/t7-first.json"
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 ]] && cmp -s "${s}" "${work}/t7-first.json"; then
+  ok "op-reason の hook を足した後の 2 回目は settings.json を変えない"
+else
+  ng "op-reason の hook の冪等" "$(diff "${work}/t7-first.json" "${s}")"
+fi
+
+# 前に足した op-reason の hook (別のパス・別の timeout) と同じ組のほかの hook: op-reason の分は今の形に差し替わり、ほかの hook は残る
+jq --arg c "/old/bin/op-reason" '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "mine.sh"}, {type: "command", command: $c, args: ["--hook", "claude"], timeout: 5}]}]' \
+  "${work}/t7-first.json" >"${s}"
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == "${want}" ]] \
+  && [[ $(jq '[.hooks.PreToolUse[] | .hooks[] | select(.command == "mine.sh")] | length' "${s}") == 1 ]]; then
+  ok "前に足した op-reason の hook (別のパス・別の timeout) は今の形の 1 件に差し替わり、同じ組のほかの hook は残る"
+else
+  ng "op-reason の hook の差し替え" "$(op_hooks "${s}")"
+fi
+
+# hook.enable が false になれば外す (外して空になった組は消す。ほかの登録は残る)
+op_state "${h}" false ""
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == '[]' ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
+  && [[ $(jq '[.hooks.PreToolUse[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]] \
+  && grep -qF '外しました' "${h}/out"; then
+  ok "hook.enable が false になれば op-reason の hook を外し、空になった組を消す (ほかの登録は残る)"
+else
+  ng "op-reason の hook を外す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") $(jq -c '.hooks.PreToolUse' "${s}")"
+fi
+
+# op-reason.json が無いマシン (op-reason を入れないマシン) と hook.enable が false のマシンでは足さない (19 件のまま)
+h=$(new_home t7b '{}' yes)
+op_state "${h}" false ""
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${h}/.claude/settings.json") == '[]' ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 19 ]]; then
+  ok "hook.enable が false なら op-reason の hook を足さない"
+else
+  ng "hook.enable が false" "rc=$(cat "${h}/rc") $(op_hooks "${h}/.claude/settings.json")"
+fi
+
+# hook.command が無い (switch の前): 足さずに知らせ、exit 0
+h=$(new_home t7c '{}' yes)
+op_state "${h}" true "${h}/profile/bin/op-reason"
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${h}/.claude/settings.json") == '[]' ]] \
+  && grep -qF 'op-reason の hook を登録しません' "${h}/err"; then
+  ok "hook.command が無ければ op-reason の hook を足さずに知らせ、exit 0"
+else
+  ng "hook.command が無い" "rc=$(cat "${h}/rc") err=$(cat "${h}/err")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

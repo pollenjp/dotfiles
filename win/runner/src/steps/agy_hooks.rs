@@ -4,8 +4,16 @@
 //!
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
+//!
+//! op-reason の SSH の理由の hook (`op-reason.exe --hook agy`。0.10.0 から。`super::op_reason_hook`) も、SSH の中継を使うホストでだけ
+//! キー `dotfiles-op-reason` に置く (matcher `run_command`、`<op-reason.exe> --hook agy`、timeout 10)。理由の無いコマンドの頭に agy の
+//! コマンドの要約を理由として付け、ssh が見えるコマンドに理由が無ければ止め、hc exec に `--env` で理由を渡す。Linux の
+//! bootstrap-agy-hooks.sh に当たる。agy は `cmd /c` で command を流し、二重引用符を含められない (guard と同じ) ので、op-reason.exe の
+//! パスも引用符を付けずに書く (空白などがあれば 8.3 の短いパスか hooks.json からの相対パス。`resolve_hook_exe`。op-reason の README の
+//! 引用符で囲んだ形は使わない)。どちらにもできなければ置かずに締めの行に知らせる。中継を使わないホストでは置かない (上の掃除で外れる)。
 
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_hook_exe};
+use super::op_reason_hook;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -35,6 +43,21 @@ pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
         "install-iac-guard",
     ),
 ];
+
+/// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-op-reason-guard・dotfiles-xref-guard より前に流れる)
+pub const OP_REASON_KEY: &str = "dotfiles-op-reason";
+
+/// op-reason の SSH の理由の hook の command (`<op-reason.exe> --hook agy`。`hook_command` と同じく引用符を付けない)。空白や cmd の特殊な
+/// 字を含むパスはそのまま書けないので `Err` (呼ぶ側が `resolve_hook_exe` で短いパスか相対パスにしてから渡す)
+pub fn op_reason_command(exe: &Path) -> Result<String, String> {
+    if !is_safe_unquoted_cmd_path(exe) {
+        return Err(format!(
+            "hooks.json の command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
+            exe.display()
+        ));
+    }
+    Ok(format!("{} --hook agy", exe.display()))
+}
 
 /// hooks.json の置き場
 pub fn path(ctx: &Ctx) -> PathBuf {
@@ -76,8 +99,9 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
-/// `dotfiles-*` 以外のキーと順序を保持し、4 件の `dotfiles-*` エントリを反映した JSON を返す。
-pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
+/// `dotfiles-*` 以外のキーと順序を保持し、4 件の `dotfiles-*` エントリ (と、`op` があれば op-reason の hook) を反映した JSON を返す。
+/// `op` は置く op-reason の hook の op-reason.exe (引用符なしで書けるパス。None なら置かない)
+pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OValue, String> {
     let OValue::Object(entries) = before else {
         return Err("object でない (中身が {…} でない)".to_string());
     };
@@ -101,6 +125,28 @@ pub fn with_hooks(before: &OValue, exe: &Path) -> Result<OValue, String> {
         ]);
         let body = OValue::Object(vec![("PreToolUse".to_string(), OValue::Array(vec![group]))]);
         out.push(((*key).to_string(), body));
+    }
+    if let Some(op_exe) = op {
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(op_reason_command(op_exe)?),
+            ),
+            (
+                "timeout".to_string(),
+                OValue::Number(op_reason_hook::TIMEOUT_SECS.into()),
+            ),
+        ]);
+        let group = OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String("run_command".to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]);
+        let body = OValue::Object(vec![("PreToolUse".to_string(), OValue::Array(vec![group]))]);
+        out.push((OP_REASON_KEY.to_string(), body));
     }
     Ok(OValue::Object(out))
 }
@@ -138,7 +184,20 @@ impl Step for AgyHooks {
                 return vec![Outcome::new(Kind::Failed, format!("{shown}: {why}"))];
             }
         };
-        let after = match with_hooks(&before, &resolved_exe) {
+        // op-reason の hook (中継を使うホストだけ)。引用符なしで書けるパスにできなければ置かずに知らせる
+        let mut op_note = None;
+        let op_exe = op_reason_hook::wanted(ctx);
+        let resolved_op = match &op_exe {
+            None => None,
+            Some(op) => match resolve_hook_exe(hooks_dir, op, ctx.sys) {
+                Ok(v) => Some(v),
+                Err(why) => {
+                    op_note = Some(format!("op-reason の SSH の理由の hook を置かない: {why}"));
+                    None
+                }
+            },
+        };
+        let after = match with_hooks(&before, &resolved_exe, resolved_op.as_deref()) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {shown}: {why}"));
@@ -179,7 +238,10 @@ impl Step for AgyHooks {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            ctx.say(format!("登録しました: {shown} の dotfiles-* フック (4 件)"));
+                            let count = REGISTRATIONS.len() + usize::from(resolved_op.is_some());
+                            ctx.say(format!(
+                                "登録しました: {shown} の dotfiles-* フック ({count} 件)"
+                            ));
                             Outcome::new(Kind::Ok, "hooks.json の dotfiles-* フックを書いた")
                         }
                         Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
@@ -192,6 +254,12 @@ impl Step for AgyHooks {
                 "hook の口 {} が無い。agy-files の手順が写す (dotfiles apply)",
                 exe.display()
             ));
+        }
+        if let Some(op) = op_exe.as_ref().filter(|p| !p.is_file()) {
+            o = o.note(op_reason_hook::missing_note(op));
+        }
+        if let Some(note) = op_note {
+            o = o.note(note);
         }
         vec![o]
     }
@@ -206,6 +274,9 @@ mod tests {
     //! - 空白入りホームでは 8.3 短縮パスを使い、8.3 取得不可時は hooks\dotfiles-agy.exe 相対パスへフォールバックする
     //! - 壊れた JSON は上書きせず Failed になる
     //! - Windows 上で Go の exec.Command("cmd", "/c", cmd) 相当 (引数エスケープ付き) で hook コマンド (通常パス・相対パス・8.3 短縮パス) が実行でき、旧二重引用符形式が失敗することを再現できる
+    //! - op-reason の SSH の理由の hook: 中継を使うホストでは dotfiles-op-reason に run_command の `<op-reason.exe> --hook agy` (引用符なし・
+    //!   timeout 10) を guard の後ろに置き (2 回目は同じ)、中継を使わないホストでは外す。空白のあるパスは 8.3 の短いパスにし、それも取れなければ
+    //!   置かずに締めの行に知らせる (guard は置く)。置き場所に op-reason.exe が無ければ知らせる
 
     use super::*;
     use crate::host::{Groups, HostValues};
@@ -224,7 +295,7 @@ mod tests {
         )
         .unwrap();
         let exe = Path::new(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe");
-        let after = with_hooks(&before, exe).unwrap();
+        let after = with_hooks(&before, exe, None).unwrap();
         let pretty = after.to_pretty();
         assert!(pretty.find("\"z-user\"").unwrap() < pretty.find("\"a-user\"").unwrap());
         assert!(
@@ -240,7 +311,7 @@ mod tests {
             r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook docs-guard"
         );
         assert!(!cmd.contains('"'));
-        assert_eq!(with_hooks(&after, exe).unwrap().to_value(), v);
+        assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
 
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
         assert!(
@@ -251,6 +322,103 @@ mod tests {
             .is_err()
         );
         assert!(hook_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe"), "docs-guard").is_err());
+    }
+
+    #[test]
+    fn places_and_removes_the_op_reason_hook() {
+        let exe = Path::new(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe");
+        let op = Path::new(r"C:\Users\alice\AppData\Local\Programs\op-reason\op-reason.exe");
+        let before = OValue::parse(r#"{"z-user": {"PreToolUse": []}}"#).unwrap();
+        let after = with_hooks(&before, exe, Some(op)).unwrap();
+        let v = after.to_value();
+        assert_eq!(
+            v[OP_REASON_KEY],
+            serde_json::json!({"PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\Programs\op-reason\op-reason.exe --hook agy", "timeout": 10}]}]})
+        );
+        // キーの順 (to_value は名前の順に並べ直すので、OValue の並びで見る): ユーザーのキー → guard → dotfiles-op-reason
+        let OValue::Object(entries) = &after else {
+            panic!("object でない")
+        };
+        assert_eq!(entries.first().map(|(k, _)| k.as_str()), Some("z-user"));
+        assert_eq!(entries.last().map(|(k, _)| k.as_str()), Some(OP_REASON_KEY));
+        assert_eq!(with_hooks(&after, exe, Some(op)).unwrap().to_value(), v);
+        // 中継を使わないホストでは外す
+        let removed = with_hooks(&after, exe, None).unwrap().to_value();
+        assert!(removed.get(OP_REASON_KEY).is_none(), "{removed}");
+        assert_eq!(removed, with_hooks(&before, exe, None).unwrap().to_value());
+        // 空白や cmd 特殊文字を含むパスはそのまま書けない
+        assert!(op_reason_command(Path::new(r"C:\Users\John Doe\op-reason.exe")).is_err());
+        assert!(with_hooks(&before, exe, Some(Path::new(r"C:\a&b\op-reason.exe"))).is_err());
+    }
+
+    /// 中継を使うホスト: dotfiles-op-reason を置き、op-reason.exe が無ければ知らせる。空白のあるホームで 8.3 の短いパスが取れなければ、
+    /// op-reason の hook は置かずに知らせる (guard は相対パスで置く)
+    #[test]
+    fn step_places_op_reason_hook_on_relay_hosts() {
+        let host = || {
+            crate::host::parse(
+                "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
+                Path::new("h.toml"),
+                Groups::embedded().unwrap(),
+            )
+            .unwrap()
+        };
+        let t = TempDir::new("agy-hooks-op");
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host: host(),
+            sys: &sys,
+            out: &mut out,
+        };
+        let o = AgyHooks
+            .run(&mut ctx, Mode::Apply { force: false })
+            .remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(o.notes.iter().any(|n| n.contains("op-reason.exe")), "{o:?}");
+        let text =
+            std::fs::read_to_string(t.path().join("home/.gemini/config/hooks.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let op = op_reason_hook::exe(&ctx);
+        assert_eq!(
+            v[OP_REASON_KEY]["PreToolUse"][0]["hooks"][0]["command"],
+            format!("{} --hook agy", op.display())
+        );
+
+        let spaced = TempDir::new("agy-hooks-op-spaced");
+        let spaced_home = spaced.path().join("John Doe");
+        std::fs::create_dir_all(&spaced_home).unwrap();
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(1),
+            output: vec![],
+        })
+        .with_program("pwsh", "pwsh");
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: spaced.path().join("dotfiles"),
+            roots: Roots::from_home(&spaced_home),
+            state_dir: spaced.path().join("state"),
+            host: host(),
+            sys: &sys,
+            out: &mut out,
+        };
+        let o = AgyHooks
+            .run(&mut ctx, Mode::Apply { force: false })
+            .remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(
+            o.notes
+                .iter()
+                .any(|n| n.contains("op-reason の SSH の理由の hook を置かない")),
+            "{o:?}"
+        );
+        let text = std::fs::read_to_string(spaced_home.join(".gemini/config/hooks.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(v.get(OP_REASON_KEY).is_none(), "{text}");
+        assert!(v.get("dotfiles-docs-guard").is_some(), "{text}");
     }
 
     #[test]
