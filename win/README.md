@@ -1284,7 +1284,7 @@ dotfiles apply                                                                  
 | 手順 | すること | 気をつけること |
 | --- | --- | --- |
 | `claude-files` | `CLAUDE.md` を、`claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) (+ `devTracker` のホストは空行と `nix/files/agents/INSTRUCTIONS.dev-tracker.md`) にして置く (改行は LF)。公開 skill (`nix/files/claude/skills/`) は `claude` 向けに実体ビルド展開 (`@SKILL_DIR@` 置換・旧 junction 安全移行。`.claude-plugin/plugin.json` がある skill のみ junction 例外)、`agents/`・`commands/` は従来どおり置く (`claude-code/skip-skills.txt` と `groups.json` の依存表で選別)。runner の exe を `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写す (hook と status line の口) | `CLAUDE.md` と展開ファイルは記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles に取り込むか、`dotfiles apply --steps claude-files --force` で上書き)。exe は dotfiles が持つ生成物で、違えば書き直す。動いている exe は上書きできないので、退けてから置く (退けたものは次に消す)。土台の skill は `agent-skills-private` (旧 `claude-skills`) にも同じ名前がある間はその写しに譲る |
-| `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge は `PowerShell(gh pr create *)` の組も足す) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
+| `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge は `PowerShell(gh pr create *)` の組も足す)。SSH の中継を使うホスト (`opReasonSshRelay`) では、op-reason の SSH の理由の hook も `PreToolUse` の `Bash\|PowerShell` に置く ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
 | `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く |
 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は cc-pages の既定の 7777) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
 | `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
@@ -1316,6 +1316,7 @@ Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は
 | `nix-managed-guard.sh` | 入れない | `/nix/store` が無い。runner が置くのはコピー (変えると次の apply が衝突で知らせる) と clone への junction で、直し方は `CLAUDE.md` の冒頭に書いた |
 | `op-reason-guard.sh` | 入れない | WSL の op の包み (op-reason) を守るもの。Windows の op は op.exe そのもの |
 | `footer-links-archive.sh` | 入れない | cc-pages が Windows に無い (claude-skills の spec も Windows の cc-pages は扱わない) |
+| op-reason の SSH の理由の hook (`op-reason.exe --hook claude`) | SSH の中継を使うホストだけ入れる (op-reason の exe を exec form で。Rust に写さない) | dotfiles の hook ではなく op-reason の機能。Linux も中継を使うマシンだけ登録する ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) |
 | `ssh-agent-notice.sh` | 入れない (前提が違う) | WSL の ssh は Windows の ssh.exe を包み、承認の画面がどこに出るかを知らせる hook。Windows の Claude の git は gh の HTTPS (`claude-env`) で SSH の鍵を使わず、Git Bash の ssh は 1Password の agent (Windows の named pipe) を使わない (git だけは `git-config` が書く `core.sshCommand` で Windows の OpenSSH の ssh を使う。[git の設定](#git-の設定))。承認の画面は、ユーザーが見ている Windows の画面に出る |
 
 #### T3 Code の会話だけの設定
@@ -4987,7 +4988,7 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 ([`nix/README.md`「WSL の op を理由つきで呼ぶ (1Password CLI)」](../nix/README.md#wsl-の-op-を理由つきで呼ぶ-1password-cli)) は、
 呼び出しごとに Windows の `op-reason.exe` (動かないときは隣の `launcher.ps1`) を起こして承認の窓を出す。zip の中身は
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.9.1 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.10.0 まで同じ取り決め)。
 
 - setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true。
   home-manager が書く `~/.local/state/dotfiles/op-reason.json` の `enable`) のうち、win/ を配るマシン。option は無い。
@@ -5000,7 +5001,7 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
   (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`。`home/modules/op-reason.nix` が包みに入れる既定)
   で見つけ、`launcher.ps1` はその隣から探す。Windows の PATH には足さない (WSL が Windows の PATH を読み直す `wsl --shutdown` も
   待たずに済む)
-- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.9.1`) の 1 か所で、その版の zip の SHA-256 (`Zip`) と、展開した
+- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.10.0`) の 1 か所で、その版の zip の SHA-256 (`Zip`) と、展開した
   中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Zip` は Release に置いた `op-reason-windows.zip.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
@@ -5189,8 +5190,9 @@ switch は 2 つ。どちらも既定は off で、同じ PC で両方を on に
 - WSL の ssh・git push・pf のたびに、op-reason の窓で許可を押す。端末で打った ssh の仲間のコマンドは「この端末を 60 分」も選べる
 - herdr-app の example-laptop へのつなぎは、herdr-app を起こしたときと、許可から 60 分たってつなぎ直すときに窓が出る。example-laptop から転送された
   署名 (agent の転送) は 1 つずつ窓が出る
-- Claude の git は gh の HTTPS なので、窓は出ない。Claude が打つ ssh には、hook (ssh-agent-notice) が理由 (`OPREASON_SSH_REASON`) を
-  付けさせる
+- Claude の git は gh の HTTPS なので、窓は出ない。Claude Code・Codex・agy が打つ ssh には、op-reason の SSH の理由の hook が理由
+  (`OPREASON_SSH_REASON`) を付ける (説明を理由にする・ssh が見えるコマンドは理由を付けるまで止める。[op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook))。
+  WSL の Claude には hook (ssh-agent-notice) も知らせる
 
 #### やめ方
 
@@ -5204,6 +5206,29 @@ commit の署名 (`op-ssh-sign-wsl.exe`。1Password と直に話す)・`ssh-add`
 
 Git for Windows の同梱の ssh は、中継にも 1Password の pipe にも届かない (MSYS2 の ssh は Windows の named pipe の agent を使えない)。Windows の
 git は、`git-config` の手順が書く `core.sshCommand` で Windows の OpenSSH の ssh を使うので、中継を通る ([git の設定](#git-の設定))。
+
+### op-reason の SSH の理由の hook
+
+op-reason (0.10.0 から) の hook `op-reason.exe --hook claude|codex|agy` を、SSH の中継を使うホスト (ホストの値の `[tools] opReasonSshRelay`。
+`onePassword` も要る) の Windows の Claude Code・Codex・agy に登録する。エージェントがシェルのコマンド (Claude Code の PowerShell・Bash の
+tool、Codex のシェル、agy の `run_command`) を打つ前に動き、理由の無いコマンドの頭に tool の説明を理由として付け (`$env:OPREASON_SSH_REASON = '<説明>'; …`。
+Codex は説明の欄が無いので付けない)、ssh が見えるコマンドに理由が無ければ止め、`hc exec` に `--env` で理由を渡す。理由が見えるのは
+中継の窓だけなので、ほかのホストには登録せず、前に登録したものは外す。WSL の側 (`nix/README.md`「SSH の呼び出しに理由を付けるフック」) と
+同じ決まり。
+
+| 手順 | 置くもの |
+| --- | --- |
+| `claude-hook` | `%USERPROFILE%\.claude\settings.json` の `PreToolUse` の matcher `Bash\|PowerShell` に exec form の `{"type": "command", "command": "<%LOCALAPPDATA%\Programs\op-reason\op-reason.exe>", "args": ["--hook", "claude"], "timeout": 10, "onFailure": "continue"}`。op-reason.exe が起きない (Smart App Control に止められた・まだ入っていない) ときも tool を止めない (Claude Code 2.1.295 から) |
+| `codex-hooks` | `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の matcher `Bash` に `& '<op-reason.exe>' '--hook' 'codex'` (guard と同じく winquote で組み、終了コードを返す行を足す。timeout 10)。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す (締めの行が知らせる) |
+| `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` のキー `dotfiles-op-reason` に、matcher `run_command` の `<op-reason.exe> --hook agy` (timeout 10)。agy は `cmd /c` で流し二重引用符を含められないので (guard と同じ)、引用符を付けずに書く。パスに空白などがあれば 8.3 の短いパスにし、それも取れなければ置かずに締めの行に知らせる (op-reason の README の引用符で囲んだ形は使わない) |
+| `files` | `%LOCALAPPDATA%\op-reason\hook.json` (`nix/files/op-reason/hook.json`。Linux の `~/.config/op-reason/hook.json` と同じファイル。どのホストにも配るが、hook を登録しないホストでは読まれない)。forward は `hc exec` だけ (hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる)。`ssh-commands` は `pf` |
+
+- hook の command は Install-OpReason.ps1 の既定の置き場所の `op-reason.exe` (版を上げても変わらないので、登録は書き換わらず Codex の信頼も外れない)。
+  置き場所に無ければ、登録して締めの行に知らせる (手順 `op-reason` が入れる)
+- hook は承認しない。書き換えたコマンドには、エージェントの権限の規則とモードがそのまま当たる。同じ呼び出しを書き換えるほかの hook と並べない
+  (dotfiles の hook は書き換えを返さない)
+- 確かめる: `dotfiles check --steps claude-hook,codex-hooks,agy-hooks` が揃っていると出る。Claude Code の `/hooks` に op-reason の行がある。Claude Code に
+  「`ssh <host> true` を打って」と頼むと、まず hook に止められ、理由を付けて打ち直したコマンドで中継の窓に理由が出る
 
 ### op-reason の新しい版を出したとき
 
@@ -5225,7 +5250,8 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 5. `Install-OpReason.Tests.ps1` を流して PR を出す
 6. merge したら、入れるマシンで `setup --update` を流す (WSL の実行ファイルが上がり、Windows の部品も入れ替わる)。op の呼び出しの
    途中で止まったら、終わってから `Install-OpReason` か `bootstrap-windows-op-reason.sh --apply` で揃える。WSL の側で入るものが新しい
-   版の窓に頼る版 (0.3.0。`pjp-op-env` が理由から読む参照を外した。0.5.0〜0.9.1 は頼らない) では、Windows の部品を先に揃えてから switch する
+   版の窓に頼る版 (0.3.0。`pjp-op-env` が理由から読む参照を外した。0.5.0〜0.9.1 は頼らない) と、SSH の中継を使うホストの 0.10.0 (WSL の
+   `op-reason-ssh` が呼び出しの事実を `ssh.exe` の頭の引数で渡し、前の中継は環境からしか読まない) では、Windows の部品を先に揃えてから switch する
    ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき)の 5.)。setup が揃えない
    ホスト (win/ を配らない・受け持ちを runner に切り替えた) では、switch の前に Windows で揃える (受け持ちを runner に切り替えたホストは `dotfiles apply`、ほかは `Install-OpReason`)
 
