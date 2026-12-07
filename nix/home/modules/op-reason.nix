@@ -4,7 +4,7 @@
 #
 # WSL から直に op.exe を打つと、1Password の承認がどの pane にも共通の wslhost に付き、1 回の許可が後の呼び出しとほかの pane に
 # 効く。op は呼び出しごとに Windows の op-reason.exe (動かないときは launcher.ps1) を起こして承認を閉じ、承認の画面と一緒に呼び手と
-# 理由の窓を出して記録する。Windows の側 (op-reason-windows.zip) は、setup --update の nix/scripts/bootstrap-windows-op-reason.sh が
+# 理由の窓を出して記録する。Windows の側 (既定は v0.11.0 以降の op-reason-windows.msi、SAC 向け zip フォールバックあり) は、setup --update の nix/scripts/bootstrap-windows-op-reason.sh が
 # win/op-reason/Install-OpReason.ps1 で同じ版を入れる (win/ を配るマシンだけ)。使い方と守る決まりは nix/README.md
 # 「WSL の op を理由つきで呼ぶ (1Password CLI)」、op-reason の細部はその README (`op-reason --skill` は AI エージェント向けの手引き)。
 #

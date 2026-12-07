@@ -64,7 +64,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
-| `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | WSL の op (自作の OSS の op-reason。1Password CLI の wrapper) の Windows の部品 `op-reason-windows.zip` を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
+| `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.ntn.enable = true` (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.claudeCode.enable = true` (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも。WSL の setup は入れない)。`cdrepo` が使う ([後述](#ghqfzf)) |
@@ -708,8 +708,10 @@ pjpPrivateRepos = true        # pollenjp の private な repo (dotfiles-private�
 [runner]
 enable = false                # 受け持ちの印。true で WSL の setup と同じ手順も apply で書く
 
-[opReason]                    # op-reason の SSH の中継のモード (効くのは [tools] opReasonSshRelay = true のとき)
-sshRelayMode = "per-call"     # per-call (既定)・show-only
+[opReason]                    # op-reason の設定
+sshRelayMode = "per-call"     # SSH の中継のモード: per-call (既定)・show-only (効くのは [tools] opReasonSshRelay = true のとき)
+installMethod = "msi"         # 導入方式: msi (既定)・zip (Smart App Control で未署名 MSI が止められる環境向けのフォールバック)
+powershellEntry = false       # MSI 導入時に PathPowerShellEntry (powershell-entry を PATH 先頭) を有効にするか: false (既定)・true
 
 [sshd]                        # sshd の値 (使うのは受け持ちが runner で [tools] windowsSshd = true のホストだけ)
 authorizedKeys = [            # 入れる公開鍵。authorized_keys の 1 行を 1 つの文字列で。書かなければ null (鍵を置かない)・[] は 0 本
@@ -747,9 +749,9 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason] sshRelayMode`・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] enable`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
-  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` の知らない値・`authorizedKeys` の読めない値・
+  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
   `windowsChrome` (どの PC にも初めからあってほしい Google Chrome) のほかは全部 false、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
@@ -968,7 +970,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る (Windows だけ) |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。`privateSkills` のホストで clone 直下の雛形の重ね (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) が無く、作り済みのハブに `skillOverrides` があれば init を打たない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る (Windows だけ) |
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、WSL が配った LF と合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
-| 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>`: WSL の op の Windows の部品 (op-reason の zip) を、入っていなければ入れ、版がずれていれば入れ替える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
+| 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>` (非既定時のみ `-Method zip`・`-PowerShellEntry` を付与): Windows の op-reason (既定は Per-User MSI インストーラー、SAC 向け zip フォールバックあり) を、入っていなければ入れ、既存 zip からの自動移行や版・Feature のずれも揃える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
 | 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `pjpPrivateRepos` | 有る |
 | 91 | `ssh-known-hosts` | clone の `openssh/github-known-hosts` (GitHub が公開しているホスト鍵。`github.com` と、443 番でつなぐときの `[ssh.github.com]:443` など) のうち、`%USERPROFILE%\.ssh\known_hosts` の同じ鍵の行が受け持っていないホストの行だけを末尾に足す (ほかの行は変えない)。GitHub が 2023 年に替えた前の RSA の鍵が残っていれば ⚠ で `ssh-keygen -R github.com` を案内する ([github.com の known_hosts](#githubcom-の-known_hosts)) | `pjpPrivateRepos` (`ssh-config` と同じ) | 有る (Windows だけ) |
@@ -4987,12 +4989,14 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 
 ## op-reason
 
-`op-reason/Install-OpReason.ps1` は、WSL の op (自作の OSS の op-reason ([pollenjp/op-reason](https://github.com/pollenjp/op-reason))。
-1Password CLI の wrapper) の Windows の部品 `op-reason-windows.zip` を、GitHub の Release から固定した版で入れる。WSL の op
+`op-reason/Install-OpReason.ps1` は、Windows の op-reason (自作の OSS ([pollenjp/op-reason](https://github.com/pollenjp/op-reason))。
+1Password CLI の wrapper) を、GitHub の Release から固定した版で入れる。WSL の op
 ([`nix/README.md`「WSL の op を理由つきで呼ぶ (1Password CLI)」](../nix/README.md#wsl-の-op-を理由つきで呼ぶ-1password-cli)) は、
-呼び出しごとに Windows の `op-reason.exe` (動かないときは隣の `launcher.ps1`) を起こして承認の窓を出す。zip の中身は
+呼び出しごとに Windows の `op-reason.exe` (動かないときは隣の `launcher.ps1`) を起こして承認の窓を出す。v0.11.0 から既定の導入方式は
+**Per-User x64 MSI インストーラー** (`op-reason-windows.msi`・管理者権限・UAC 不要) で、Smart App Control (SAC) 向けの
+`op-reason-windows.zip` フォールバック (`-Method zip`) も維持する。どちらの中身も完全 1:1 の
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.10.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.11.0 まで同じ取り決め)。
 
 - setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true。
   home-manager が書く `~/.local/state/dotfiles/op-reason.json` の `enable`) のうち、win/ を配るマシン。option は無い。
@@ -5001,55 +5005,64 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 - Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)) も、同じ判断で入れて揃える (同じ `Install-OpReason.ps1` を clone から呼ぶ。
   on/off はホストの値の `onePassword` で、WSL の記録 `op-reason.json` は読まない)。受け持ちが WSL のホストでは `dotfiles check` で確かめる
   だけで、受け持ちを runner に切り替えたホストでは `dotfiles apply` が揃える (WSL の setup は Windows に配らないので揃えない)
-- 置き場所は `%LOCALAPPDATA%\Programs\op-reason`。WSL の op は、ここの `op-reason.exe` を `OPREASON_EXE`
-  (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`。`home/modules/op-reason.nix` が包みに入れる既定)
-  で見つけ、`launcher.ps1` はその隣から探す。Windows の PATH には足さない (WSL が Windows の PATH を読み直す `wsl --shutdown` も
-  待たずに済む)
-- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.10.0`) の 1 か所で、その版の zip の SHA-256 (`Zip`) と、展開した
-  中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Zip` は Release に置いた `op-reason-windows.zip.sha256`
+- 置き場所は `%LOCALAPPDATA%\Programs\op-reason`。MSI は既定で `ADDLOCAL=Core,PathExe,StartMenuShortcut` を導入し、このフォルダーを
+  **ユーザーの `PATH` 末尾に自動追加**し、スタートメニューに `op-reason.lnk` (`op-reason.exe --settings`) を置き、「インストールされているアプリ」にも
+  登録する。新しく開く Windows 端末から `op-reason` をそのまま呼べる (WSL の `PATH` にも反映する場合は `wsl --shutdown`。ただし WSL の `op` は
+  `home/modules/op-reason.nix` が設定する `OPREASON_EXE` (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`) で直接見つけ、
+  `launcher.ps1` はその隣から探すため、再起動前でも動作する)
+- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.11.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・
+  中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Msi` と `Zip` はそれぞれ Release に置いた `.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
-- WSL の実行ファイルは switch で上がるので、Windows の部品も setup のたびに揃える (type-clipboard と違い、版がずれていれば
-  入れ替えまでする)。`op-reason.exe` は op の呼び出しの間しか動かない
+- WSL の実行ファイルは switch で上がるので、Windows の部品も setup / apply のたびに揃える (type-clipboard と違い、版や導入方式がずれていれば
+  入れ替え・自動移行までする)。`op-reason.exe` は op の呼び出しの間しか動かない
 - 0.4.0 からの `op-reason.exe` は SSH の中継 (`op-reason.exe --ssh-agent`。1Password の SSH agent の前に立ち、鍵を使うたびに呼び手と
   理由を窓に出す) にもなる。中継を使うホスト (受け持ちを runner に切り替え、ホストの値の `opReasonSshRelay` が on) では、runner が
   op-reason 自身の task (0.7.0 から。op-reason の CLI で揃える) で中継を常に動かし、Windows と WSL の ssh を中継へ向ける。そのホストでは
-  上の「op の呼び出しの間しか動かない」が崩れるので、入れ替えるときは中継を止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))。中継を使わないホストでは、
+  上の「op の呼び出しの間しか動かない」が崩れるので、入れ替えや移行のときは中継を止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))。中継を使わないホストでは、
   dotfiles は中継を起こさず、ssh をそこへ向けもしない (WSL の側の入口 `op-reason-ssh` は名前を PATH に置くだけ)
-- `op-reason.exe` には署名が無い。Smart App Control に止められると、WSL からの呼び出しはひとりでに `launcher.ps1` に回り、
-  そのたびに stderr に 1 行出る (止められる間は、窓が launcher の窓になる)。毎回の試しをやめるなら、そのホストの WSL の環境に
-  `OPREASON_RUNNER=launcher` を置く (nix/README.md)。`Install-OpReason.ps1` は、中継を使わないホスト (`-SshRelay` を渡さないか `off` で、
-  中継の task が無い) では exe を起こさないので、止められても入れて揃えられる (中継を使うホストでは `op-reason.exe --settings` を打つ。
-  中継そのものが exe を動かすので、止められるホストでは中継を使えない)
-- Windows から直に呼ぶ (Windows の Claude Code など) ときは、op-reason の README の「Windows で」のとおり置き場所を Windows の
-  PATH に足す。Smart App Control に止められるマシンでは、`<置き場所>\powershell-entry` を置き場所より前に足す。dotfiles はどちらも
-  足さない
+- **Smart App Control (SAC) への対処**: `op-reason.exe` と `op-reason-windows.msi` には署名が無い。
+  - MSI 自体は動くが `op-reason.exe` が SAC に止められる環境: ホストの `[opReason]` に `powershellEntry = true` を書く (または
+    `Install-OpReason -PowerShellEntry`) と、MSI が `PathPowerShellEntry` Feature を有効にして `<置き場所>\powershell-entry` を
+    ユーザーの `PATH` 先頭へ追加する。WSL からの呼び出しはひとりでに `launcher.ps1` に回る (毎回の試しをやめるなら `OPREASON_RUNNER=launcher`)
+  - 未署名 MSI 自体が SAC に止められる環境 (`msiexec` が 1625 等で失敗): ホストの `[opReason]` に `installMethod = "zip"` を書く (または
+    `Install-OpReason -Method zip`) と、従来の `op-reason-windows.zip` 展開方式へフォールバックする。zip 方式では `PATH` を自動で変えないため、
+    Windows から直に呼ぶときは `<置き場所>\powershell-entry` (および `<置き場所>`) を必要に応じて `PATH` に足す
+  - `Install-OpReason.ps1` は、中継を使わないホスト (`-SshRelay` を渡さないか `off` で、中継の task が無い) では `op-reason.exe` を起こさないので、
+    `op-reason.exe` が止められても入れて揃えられる (中継を使うホストでは `op-reason.exe --settings` を打つ。中継そのものが exe を動かすので、
+    止められるホストでは中継を使えない)
 
 | 打つもの | すること |
 | --- | --- |
-| `Install-OpReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (`-SshRelay` で中継を確かめられなければ 2) |
-| `Install-OpReason` (PowerShell) | 揃える (入れる・入れ替える) |
+| `Install-OpReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版ズレ・Feature ズレ・zip→MSI 自動移行が要れば 1、入っていなければ 3 (`-SshRelay` で中継を確かめられなければ 2) |
+| `Install-OpReason` (PowerShell) | 既定の MSI で揃える (新規導入・既存 zip からの自動移行・MSI アップグレード) |
+| `Install-OpReason -PowerShellEntry` (PowerShell) | MSI に `PathPowerShellEntry` Feature を含めて揃える (SAC で `op-reason.exe` が止められる環境向け) |
+| `Install-OpReason -Method zip` (PowerShell) | zip 展開方式で揃える (SAC で未署名 MSI が止められる環境向け。既に MSI が入っていれば先にアンインストールする) |
 | `Install-OpReason [-Check] -SshRelay per-call\|show-only\|off` (PowerShell) | SSH の中継も揃える (モードなら op-reason の CLI で op-reason 自身の task と中継を揃え、`off` なら残った task を消す。0.6.0 までの task は 1 回だけ移す。[SSH の中継](#ssh-の中継))。`-SshRelay` を渡さなければ task を置きも消しもしない |
-| `nix/scripts/bootstrap-windows-op-reason.sh` (WSL) | `setup --update` でも毎回走る (order 90)。WSL の op を入れて win/ を配るマシンだけ、入っていなければ入れ、差があれば入れ替える。揃えられなければ ⚠ で囲んで知らせる |
+| `nix/scripts/bootstrap-windows-op-reason.sh` (WSL) | `setup --update` でも毎回走る (order 90)。WSL の op を入れて win/ を配るマシンだけ、入っていなければ入れ、差や zip からの移行があれば揃える。揃えられなければ ⚠ で囲んで知らせる |
 | `nix/scripts/bootstrap-windows-op-reason.sh --apply` (WSL) | WSL から揃える (確かめずに流す) |
 | `dotfiles check --steps op-reason` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す (何も変えない) |
-| `dotfiles apply --steps op-reason` (PowerShell。runner) | 受け持ちを runner に切り替えたホストで、WSL の setup と同じ判断で入れる・入れ替える (揃えられなければ締めの表の ⚠ に直し方を出す)。`-SshRelay` にホストの値の中継のモードか `off` を渡すので、中継の task も揃える |
+| `dotfiles apply --steps op-reason` (PowerShell。runner) | 受け持ちを runner に切り替えたホストで、WSL の setup と同じ判断で導入・移行・入れ替えする (揃えられなければ締めの表の ⚠ に直し方を出す)。`-SshRelay` にホストの値の中継のモードか `off`、非既定時のみ `-Method zip`・`-PowerShellEntry` を渡す |
 
-揃えるときにすること:
+揃えるときにすること (既定 MSI):
 
-1. 置き場所の中身の値 (`Tree`) を表と突き合わせ、入っている版を決める (中の全部のファイルの SHA-256 と相対パスから作る値。表に無い
-   値は「不明」)。`op-reason.exe --version` は聞かない (署名が無く止められうる)
-2. 固定した版でなければ、Release (`https://github.com/pollenjp/op-reason/releases/download/v<版>/op-reason-windows.zip`) から置き場所の
-   隣 (`op-reason.download-<PID>.zip`) に落とし、SHA-256 が表の `Zip` と合うときだけ隣 (`op-reason.new-<PID>`) に展開する。展開した
-   `op-reason-windows` の中身の値が表の `Tree` と合えば、前の置き場所を `op-reason.old-<PID>` によけ、展開した物を置き場所の名前に
-   して、よけた物を消す。合わない・落とせない・展開できないときは、落とした物と展開した物を消して何も変えずに止まる。展開した物を
-   置けなければ、よけた物を元に戻す (戻せなければ、`op-reason.old-<PID>` に残したことを出す)
-3. 読み直して、版を確かめる
+1. 置き場所の中身の値 (`Tree`) と HKCU の MSI 登録 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` および
+   `HKCU\Software\pollenjp\op-reason`) を読み、入っている版・導入方式 (msi / zip)・Feature の状態を判定する (`op-reason.exe --version` は聞かない)
+2. 導入・移行・入れ替えが必要なら、Release (`https://github.com/pollenjp/op-reason/releases/download/v<版>/op-reason-windows.msi`) から置き場所の
+   隣 (`op-reason.download-<PID>.msi`) に落とし、SHA-256 が表の `Msi` と合うときだけ次へ進む (合わなければ落とした物を消して何も変えずに止まる)
+3. 管理下の SSH 中継が動いていれば安全に止める (承認ダイアログ表示中や管理外の `op-reason.exe` が動いていれば止めずに中断)
+4. 既存の zip 環境 (置き場所があるのに MSI 登録が無い) からの自動移行なら、旧ディレクトリを隣 (`op-reason.old-<PID>`) にバックアップ退避する
+   (ダウングレードや別ディレクトリからの移動時は既存 MSI を `msiexec /x <ProductCode> /qn /norestart` で外す)
+5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v <ログ>` (`-PowerShellEntry` 時は
+   `PathPowerShellEntry` を追加、外すときは `REMOVE=PathPowerShellEntry`) でサイレント導入し、配置後のディレクトリが表の `Tree` と一致するかを確かめる。
+   失敗した場合、zip 移行で退避していた旧ディレクトリがあれば部分生成物を掃除して元通りに復元 (ロールバック) し、ログの場所と SAC フォールバック
+   (`Install-OpReason -Method zip` / `[opReason] installMethod = "zip"`) を案内して止める
+6. 成功したらバックアップ・落とした MSI・ログを消し、止めた SSH 中継を起こし直してから状態を読み直して確かめる
 
-- 入れ替えが要るときに置き場所の `op-reason.exe` が動いている (op の呼び出しの途中) と、何も変えずに止まって PID を出す (管理者
+- 入れ替えや移行が要るときに置き場所の `op-reason.exe` が動いている (op の呼び出しの途中) と、何も変えずに止まって PID を出す (管理者
   として動いていてパスが読めないものも数える)。呼び出しが終わってから打ち直す。スクリプトは止めない (承認を待っている途中かも
   しれない)。動いているのが SSH の中継の task の中継だけなら、lock を取れたときだけ止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))
-- 止められた実行 (setup の時間切れなど) が隣に残した途中の物 (`op-reason.download-*`・`op-reason.new-*`・`op-reason.old-*`) は、
+- 止められた実行 (setup の時間切れなど) が隣に残した途中の物 (`op-reason.download-*`・`op-reason.new-*`・`op-reason.old-*`・`op-reason.msi-*`) は、
   次に入れるときに 10 分より古ければ消す
 - Invoke-WebRequest で落とすので、展開した物に Mark of the Web (`Zone.Identifier`) は付かない。`powershell-entry` の `.ps1` も
   `Unblock-File` せずに RemoteSigned で動く (中身は SHA-256 で確かめてある)
@@ -5057,8 +5070,10 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
   アカウントの ID の `account.json`・0.4.0 からは中継の記録の `ssh-log.jsonl` など) は op-reason が置く別の場所で、触らない
 - PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 と展開は .NET で行う (PowerShell 7 から起こした 5.1 は PSModulePath を
   継ぎ、`Get-FileHash`・`Expand-Archive` が見つからないことがある)
-- 入れるのをやめる (WSL の op を入れないマシンにする) ときも、setup は消さない。消すなら op の呼び出しが無いときに
-  `%LOCALAPPDATA%\Programs\op-reason` を消す (記録の `%LOCALAPPDATA%\op-reason` も要らなければ消す)
+- 入れるのをやめる (WSL の op を入れないマシンにする) ときも、setup / runner は消さない。MSI で入れたものを消すなら Windows の
+  **設定 → アプリ → インストールされているアプリ → op-reason → アンインストール** でファイル・`PATH`・ショートカットをまとめて外せる
+  (zip で入れた場合は op の呼び出しが無いときに `%LOCALAPPDATA%\Programs\op-reason` を消す。記録の `%LOCALAPPDATA%\op-reason` も要らなければ消す)
+- 設計の経緯とロールバック・SAC フォールバックの細部は dotfiles-private の ADR 148 (`docs/adr/148_op_reason_msi_installer_*`)
 
 ### SSH の中継
 
@@ -5239,15 +5254,15 @@ Codex は説明の欄が無いので付けない)、ssh が見えるコマンド
 dotfiles が入れる版は自動では上がらない (依存の更新も見ない)。op-reason の repo で新しい版の Release を出したら、WSL の実行ファイルと
 同じ PR で上げる:
 
-1. Release の `op-reason-windows.zip` を落とし、SHA-256 を自分でも出して `op-reason-windows.zip.sha256` と同じかを確かめる
-   (`sha256sum op-reason-windows.zip`)
+1. Release の `op-reason-windows.msi` と `op-reason-windows.zip` を落とし、それぞれの SHA-256 を自分でも出して `.sha256` と同じかを確かめる
+   (`sha256sum op-reason-windows.msi op-reason-windows.zip`)
 2. zip を展開し、`op-reason-windows` の中身の値を出す (`Get-OpReasonTreeHash` と同じ値):
 
    ```sh
    cd op-reason-windows && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do sha256sum -- "$f"; done | sha256sum
    ```
 
-3. `op-reason/Install-OpReason.ps1` の表 (`Get-OpReasonReleases`) に「版 = Zip と Tree」の行を足し (古い版の行は、入っている版を
+3. `op-reason/Install-OpReason.ps1` の表 (`Get-OpReasonReleases`) に「版 = Msi・Zip・Tree」の行を足し (古い版の行は、入っている版を
    名前で出すために残す)、`-Version` の既定値と、上の「今は」を新しい版にする。`Install-OpReason.Tests.ps1` にも新しい版の値の行を足す
 4. WSL の実行ファイル (`nix/pkgs/op-reason/default.nix` の `version` と 2 つの SHA-256) も同じ版にする
    ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき))

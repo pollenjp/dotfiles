@@ -29,6 +29,8 @@
 //!
 //! [opReason]
 //! sshRelayMode = "per-call"     # SSH の中継のモード (per-call・show-only。書かなければ per-call)。効くのは [tools] opReasonSshRelay = true のとき
+//! installMethod = "msi"         # 導入方式 (msi・zip。書かなければ msi。Smart App Control で未署名 MSI が止められる環境では "zip")
+//! powershellEntry = false       # MSI 導入時に PathPowerShellEntry を足すか (true・false。書かなければ false)
 //!
 //! [sshd]
 //! authorizedKeys = ["from=\"100.64.0.1\" ssh-ed25519 AAAA… iphone"]   # sshd に入れる公開鍵 (1 つが authorized_keys の 1 行)。書かなければ null
@@ -740,9 +742,8 @@ pub struct HostValues {
     pub runner_enable: bool,
     /// このホスト定義が要求する dotfiles の最小バージョン (`[runner] min_version`。書かなければ None)
     pub min_version: Option<String>,
-    /// op-reason の SSH の中継のモード (`[opReason] sshRelayMode`。`SSH_RELAY_MODES` のどれか。書かなければ per-call)。
-    /// 効くかは `ssh_relay` で引く
-    ssh_relay_mode: String,
+    /// op-reason の設定 (`[opReason]`。`sshRelayMode`・`installMethod`・`powershellEntry`)。
+    op_reason: OpReasonValues,
     /// sshd に入れる公開鍵 (`[sshd] authorizedKeys`。1 つが authorized_keys の 1 行)。None は書いていない (dotfiles は鍵を置かない。Nix の
     /// null と同じ)、空の Vec は鍵 0 本。使うのは受け持ちが runner のホストの手順 sshd だけ (`steps::sshd_keys`)
     pub sshd_keys: Option<Vec<String>>,
@@ -780,7 +781,7 @@ impl HostValues {
             overrides: BTreeMap::new(),
             runner_enable: false,
             min_version: None,
-            ssh_relay_mode: SSH_RELAY_MODES[0].to_string(),
+            op_reason: OpReasonValues::default(),
             sshd_keys: None,
             sshd_allow_users: None,
             sshd_allow_from: None,
@@ -810,7 +811,17 @@ impl HostValues {
     /// off なら None。1Password (`onePassword`) が off なら効かない (Nix の groups.nix の requires と同じ。op-reason の手順も走らない)
     pub fn ssh_relay(&self) -> Option<&str> {
         (self.tool("onePassword") && self.tool("opReasonSshRelay"))
-            .then_some(self.ssh_relay_mode.as_str())
+            .then_some(self.op_reason.ssh_relay_mode.as_str())
+    }
+
+    /// op-reason の導入方式 (`[opReason] installMethod`。`msi`・`zip`。書かなければ `msi`)
+    pub fn op_reason_install_method(&self) -> &str {
+        self.op_reason.install_method.as_str()
+    }
+
+    /// op-reason の MSI 導入時に `PathPowerShellEntry` を足すか (`[opReason] powershellEntry`。書かなければ `false`)
+    pub fn op_reason_powershell_entry(&self) -> bool {
+        self.op_reason.powershell_entry
     }
 
     /// skill name を Claude Code の一覧に出すか (`groups.json` の skills の windows の道具が全部 on。表に無い skill はいつも出す)
@@ -917,36 +928,87 @@ fn requires_errors(h: &HostValues) -> Vec<String> {
 /// op-reason の SSH の中継のモード (`op-reason.exe --ssh-agent --mode` の値。先頭が書かなかったときの既定)
 pub const SSH_RELAY_MODES: [&str; 2] = ["per-call", "show-only"];
 
-/// `[opReason]` を読む (中継のモード)。書けるのは sshRelayMode だけ
-fn parse_op_reason(v: &toml::Value) -> Result<String, String> {
+/// op-reason の導入方式 (`Install-OpReason.ps1 -Method` の値。先頭が書かなかったときの既定)
+pub const OP_REASON_INSTALL_METHODS: [&str; 2] = ["msi", "zip"];
+
+/// `[opReason]` の値 (SSH の中継のモード・導入方式・Smart App Control 向けの PowerShell 入口優先)。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpReasonValues {
+    ssh_relay_mode: String,
+    install_method: String,
+    powershell_entry: bool,
+}
+
+impl Default for OpReasonValues {
+    fn default() -> Self {
+        Self {
+            ssh_relay_mode: SSH_RELAY_MODES[0].to_string(),
+            install_method: OP_REASON_INSTALL_METHODS[0].to_string(),
+            powershell_entry: false,
+        }
+    }
+}
+
+/// `[opReason]` を読む (書けるのは sshRelayMode・installMethod・powershellEntry)
+fn parse_op_reason(v: &toml::Value) -> Result<OpReasonValues, String> {
     let toml::Value::Table(t) = v else {
         return Err("opReason は [opReason] の表で書いてください".to_string());
     };
     let unknown: Vec<&str> = t
         .keys()
         .map(String::as_str)
-        .filter(|k| *k != "sshRelayMode")
+        .filter(|k| !["sshRelayMode", "installMethod", "powershellEntry"].contains(k))
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[opReason] に知らないキーがあります: {} (書けるのは sshRelayMode だけ)",
+            "[opReason] に知らないキーがあります: {} (書けるのは sshRelayMode・installMethod・powershellEntry)",
             unknown.join(", ")
         ));
     }
-    match t.get("sshRelayMode") {
-        None => Ok(SSH_RELAY_MODES[0].to_string()),
-        Some(toml::Value::String(m)) if SSH_RELAY_MODES.contains(&m.as_str()) => Ok(m.clone()),
+    let ssh_relay_mode = match t.get("sshRelayMode") {
+        None => SSH_RELAY_MODES[0].to_string(),
+        Some(toml::Value::String(m)) if SSH_RELAY_MODES.contains(&m.as_str()) => m.clone(),
         Some(other) => {
             let shown = match other {
                 toml::Value::String(s) => s.clone(),
                 other => format!("{other:?}"),
             };
-            Err(format!(
+            return Err(format!(
                 "[opReason] の sshRelayMode は {} で書いてください: {shown}",
                 SSH_RELAY_MODES.join(" か ")
-            ))
+            ));
         }
-    }
+    };
+    let install_method = match t.get("installMethod") {
+        None => OP_REASON_INSTALL_METHODS[0].to_string(),
+        Some(toml::Value::String(m)) if OP_REASON_INSTALL_METHODS.contains(&m.as_str()) => {
+            m.clone()
+        }
+        Some(other) => {
+            let shown = match other {
+                toml::Value::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            };
+            return Err(format!(
+                "[opReason] の installMethod は {} で書いてください: {shown}",
+                OP_REASON_INSTALL_METHODS.join(" か ")
+            ));
+        }
+    };
+    let powershell_entry = match t.get("powershellEntry") {
+        None => false,
+        Some(toml::Value::Boolean(b)) => *b,
+        Some(_) => {
+            return Err(
+                "[opReason] の powershellEntry は true か false で書いてください".to_string(),
+            );
+        }
+    };
+    Ok(OpReasonValues {
+        ssh_relay_mode,
+        install_method,
+        powershell_entry,
+    })
 }
 
 /// authorized_keys の鍵の種類 (win/openssh/Install-Sshd.ps1 の `$script:KeyTypePattern` と同じ)
@@ -1607,8 +1669,8 @@ pub fn parse_with_version(
         }
         Some(_) => return Err(fail("runner は [runner] の表で書いてください".to_string())),
     };
-    let ssh_relay_mode = match t.get("opReason") {
-        None => SSH_RELAY_MODES[0].to_string(),
+    let op_reason = match t.get("opReason") {
+        None => OpReasonValues::default(),
         Some(v) => parse_op_reason(v).map_err(fail)?,
     };
     let sshd = match t.get("sshd") {
@@ -1647,7 +1709,7 @@ pub fn parse_with_version(
         overrides,
         runner_enable,
         min_version,
-        ssh_relay_mode,
+        op_reason,
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
@@ -1940,6 +2002,22 @@ mod tests {
             HostValues::missing(Path::new("h.toml"), groups()).ssh_relay(),
             None
         );
+    }
+
+    #[test]
+    fn op_reason_install_method_and_powershell_entry() {
+        let def = host("").unwrap();
+        assert_eq!(def.op_reason_install_method(), "msi");
+        assert!(!def.op_reason_powershell_entry());
+        let missing = HostValues::missing(Path::new("h.toml"), groups());
+        assert_eq!(missing.op_reason_install_method(), "msi");
+        assert!(!missing.op_reason_powershell_entry());
+        let zip = host("[opReason]\ninstallMethod = \"zip\"\n").unwrap();
+        assert_eq!(zip.op_reason_install_method(), "zip");
+        assert!(!zip.op_reason_powershell_entry());
+        let sac = host("[opReason]\ninstallMethod = \"msi\"\npowershellEntry = true\n").unwrap();
+        assert_eq!(sac.op_reason_install_method(), "msi");
+        assert!(sac.op_reason_powershell_entry());
     }
 
     #[test]
@@ -2714,7 +2792,19 @@ mod tests {
             ),
             (
                 "[opReason]\nmode = \"per-call\"",
-                "[opReason] に知らないキーがあります: mode (書けるのは sshRelayMode だけ)",
+                "[opReason] に知らないキーがあります: mode (書けるのは sshRelayMode・installMethod・powershellEntry)",
+            ),
+            (
+                "[opReason]\ninstallMethod = \"winget\"",
+                "[opReason] の installMethod は msi か zip で書いてください: winget",
+            ),
+            (
+                "[opReason]\ninstallMethod = 1",
+                "[opReason] の installMethod は msi か zip で書いてください",
+            ),
+            (
+                "[opReason]\npowershellEntry = \"yes\"",
+                "[opReason] の powershellEntry は true か false で書いてください",
             ),
             (
                 "opReason = \"per-call\"",

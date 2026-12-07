@@ -583,7 +583,7 @@ pub const SPECS: &[Ps1Spec] = &[
         // WSL の script と同じ 90 (files の後・ssh-config (91) の前)。SSH の中継を使うホストでは、ここで起こした中継が答えるのを
         // 手順 ssh-config が見てから IdentityAgent を書く
         order: 90,
-        title: "WSL の op の Windows の部品 (op-reason の zip) を固定した版に揃える",
+        title: "Windows の op-reason (既定 MSI・SAC 向け zip) を固定した版に揃える",
         // WSL の script の `# tool: onePassword`。WSL の script は、さらに WSL の op の wrapper を入れるマシン (claude-op-reason.json の enable。
         // wsl.enable と onePassword.enable が両方 true) に絞るが、runner は WSL の記録を読まず、ホストの値の onePassword で決める (Windows の
         // claude-<名前> の op の token も op-reason.exe で読む)
@@ -593,7 +593,7 @@ pub const SPECS: &[Ps1Spec] = &[
         subject: "Windows の op-reason",
         package: "op-reason (GitHub の Release)",
         header: Header::Contains("op-reason (GitHub の Release"),
-        // -Check はネットワークを使わない。落とすのは 500 KB ほどの zip 1 つ (中の Invoke-WebRequest は 120 秒で切る)
+        // -Check はネットワークを使わない。落とすのは 1 MB ほどの MSI (または zip) 1 つ (中の Invoke-WebRequest は 120 秒で切る)
         check_secs: 60,
         install_secs: 300,
         // WSL の op の実行ファイルは switch で上がり、呼び出しの取り決め (payload の版) が変わった版どうしでは断られるので、版のずれも
@@ -603,7 +603,7 @@ pub const SPECS: &[Ps1Spec] = &[
         // 前に出す行・揃ったときの行・揃っているときの行は WSL の bootstrap-windows-op-reason.sh と同じ字 (op_reason_parity が突き合わせる)
         ok_text: "Windows の op-reason は、dotfiles で固定した版に揃っています。",
         installed: &[
-            "Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。WSL の op が OPREASON_EXE で使う)。",
+            "Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。新しい端末から op-reason を呼べ、WSL の op は OPREASON_EXE で使う)。",
         ],
         synced: &["Windows の op-reason を、dotfiles で固定した版に揃えました。"],
         manual_fix: &[],
@@ -1490,6 +1490,12 @@ impl Ps1Step {
                 " -SshRelay '{}'",
                 ctx.host.ssh_relay().unwrap_or("off")
             ));
+            if ctx.host.op_reason_install_method() == "zip" {
+                a.push_str(" -Method 'zip'");
+            }
+            if ctx.host.op_reason_powershell_entry() {
+                a.push_str(" -PowerShellEntry");
+            }
         }
         if self.0.sshd_keys {
             a.push_str(&format!(" -KeysFrom '{}'", keys_from(ctx)));
@@ -1565,6 +1571,14 @@ impl Ps1Step {
             Some(m) if self.0.ssh_relay => format!(" -SshRelay {m}"),
             _ => String::new(),
         };
+        if self.0.ssh_relay {
+            if ctx.host.op_reason_install_method() == "zip" {
+                relay.push_str(" -Method zip");
+            }
+            if ctx.host.op_reason_powershell_entry() {
+                relay.push_str(" -PowerShellEntry");
+            }
+        }
         if self.0.sshd_keys && ctx.host.runner_enable {
             relay.push_str(" -KeysFrom runner");
         }
@@ -3955,6 +3969,57 @@ mod tests {
             "{:?}",
             o[0].notes
         );
+    }
+
+    /// op-reason の `[opReason] installMethod` と `powershellEntry`: 既定 (msi・false) のときは引数を省略し、
+    /// 非既定値 (zip・true) が設定されたホストには `-Method 'zip'`・`-PowerShellEntry` を `-Check` と揃える流れと手打ち案内の両方に渡す
+    #[test]
+    fn op_reason_passes_install_method_and_powershell_entry() {
+        let s = spec("op-reason");
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠ 導入方式         : zip → msi (PATH・スタートメニュー) (自動移行)".into(),
+            ],
+        );
+        let zip_host = "[tools]\nonePassword = true\n[runner]\nenable = true\n[opReason]\ninstallMethod = \"zip\"\n";
+        let sac_msi_host = "[tools]\nonePassword = true\n[runner]\nenable = true\n[opReason]\ninstallMethod = \"msi\"\npowershellEntry = true\n";
+        let both_host = format!(
+            "{RELAY_ON}[opReason]\nsshRelayMode = \"show-only\"\ninstallMethod = \"zip\"\npowershellEntry = true\n"
+        );
+        for (host, check_end, apply_end, manual_needle) in [
+            (
+                zip_host,
+                "-Check -SshRelay 'off' -Method 'zip'",
+                "-SshRelay 'off' -Method 'zip'",
+                "Install-OpReason -Check -Method zip を打つ",
+            ),
+            (
+                sac_msi_host,
+                "-Check -SshRelay 'off' -PowerShellEntry",
+                "-SshRelay 'off' -PowerShellEntry",
+                "Install-OpReason -Check -PowerShellEntry を打つ",
+            ),
+            (
+                both_host.as_str(),
+                "-Check -SshRelay 'show-only' -Method 'zip' -PowerShellEntry",
+                "-SshRelay 'show-only' -Method 'zip' -PowerShellEntry",
+                "Install-OpReason -Check -SshRelay show-only -Method zip -PowerShellEntry を打つ",
+            ),
+        ] {
+            let sys1 = sys(drift.clone(), (0, vec!["揃った".into()]));
+            let (o, _, calls) = run_host("op-reason", &sys1, APPLY, Some(host));
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{host}");
+            assert_eq!(ends(&calls), vec![check_end, apply_end], "{host}");
+            let sys2 = sys((-1, vec![]), (9, vec![]));
+            let (o, _, _) = run_host("op-reason", &sys2, Mode::Check, Some(host));
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(manual_needle)),
+                "{host}: {:?}",
+                o[0].notes
+            );
+        }
     }
 
     /// 版は揃っていて SSH の中継だけが違う (ps1 の締めの行「SSH の中継が揃っていない」) なら、行と前に出す行を中継の字にする

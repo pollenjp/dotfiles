@@ -19,10 +19,11 @@
 # ## 何のために
 #
 # WSL の op (home/modules/op-reason.nix が入れる op-reason の Release の Linux の実行ファイル) は、呼び出しごとに Windows の
-# op-reason.exe (動かないときは隣の launcher.ps1) を起こして承認の窓を出す。その Windows の部品 (op-reason-windows.zip) を、
+# op-reason.exe (動かないときは隣の launcher.ps1) を起こして承認の窓を出す。その Windows の部品 (既定は v0.11.0 以降の
+# op-reason-windows.msi、Smart App Control 環境向けの op-reason-windows.zip フォールバックあり) を、
 # win/op-reason/Install-OpReason.ps1 が GitHub の Release から固定した版で落とし、SHA-256 を確かめて
-# %LOCALAPPDATA%\Programs\op-reason に置く (WSL の op は OPREASON_EXE でここを指す)。版と SHA-256 はその ps1 の表と
-# -Version の既定値で固定する (win/README.md の「op-reason」)。
+# %LOCALAPPDATA%\Programs\op-reason に置く (MSI はユーザーの PATH とスタートメニューにも登録し、WSL の op は OPREASON_EXE でここを指す)。
+# 版と SHA-256 はその ps1 の表と -Version の既定値で固定する (win/README.md の「op-reason」)。
 #
 # WSL の実行ファイルは switch で上がり、呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。そこで
 # type-clipboard と違い、版がずれていれば setup のたびに入れ替えまでする。op-reason.exe は op の呼び出しの間しか動かないので、
@@ -132,7 +133,7 @@ fi
 if [[ $(jq -r '.enable' "${state_file}") != true ]]; then
   echo "このマシンは Windows 側へ配りません (dotfiles.wsl.windowsFiles.enable = false)。"
   if [[ ${op_reason} == true ]]; then
-    echo "Windows 側へ配らないので op-reason の zip は入れません。WSL の op を使うなら、受け持ちを Windows の runner に切り替えたホストでは Windows の dotfiles apply が入れ (Windows のホストの値に onePassword = true)、ほかは Windows に手で入れます (nix/README.md の「WSL の op を理由つきで呼ぶ」)。"
+    echo "Windows 側へ配らないので op-reason は入れません。WSL の op を使うなら、受け持ちを Windows の runner に切り替えたホストでは Windows の dotfiles apply が入れ (Windows のホストの値に onePassword = true)、ほかは Windows に手で入れます (nix/README.md の「WSL の op を理由つきで呼ぶ」)。"
   fi
   exit 0
 fi
@@ -227,14 +228,14 @@ fi
 if ((header)) && ((rc == 1 || rc == 3)); then
   if ((rc == 3)); then
     echo "Windows に op-reason が入っていないので、GitHub の Release から固定した版を入れます (Install-OpReason.ps1)。"
-    done_msg="Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。WSL の op が OPREASON_EXE で使う)。"
+    done_msg="Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。新しい端末から op-reason を呼べ、WSL の op は OPREASON_EXE で使う)。"
     fail_msg="Windows に op-reason を入れられませんでした"
   else
     echo "Windows の op-reason が dotfiles で固定した版と揃っていないので、入れ替えます (Install-OpReason.ps1)。"
     done_msg="Windows の op-reason を、dotfiles で固定した版に揃えました。"
     fail_msg="Windows の op-reason を、dotfiles で固定した版に揃えられませんでした"
   fi
-  # 落とすのは 500 KB ほどの zip 1 つだが、回線が遅いときに備えて長めに待つ (中の Invoke-WebRequest は 120 秒で切る)
+  # 落とすのは 1 MB ほどの MSI (または zip) 1 つだが、回線が遅いときに備えて長めに待つ (中の Invoke-WebRequest は 120 秒で切る)
   rc=0
   captured=$(timeout 300 pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$(pwsh_command "")" </dev/null 2>&1) || rc=$?
   captured=$(printf '%s\n' "${captured}" | clean)

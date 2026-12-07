@@ -10,6 +10,11 @@
 
 - **herdr-app の会話の木 (`pjp-convo-tree`) に、`~/h` の新規 worktree の space を初期状態から載せるようにしました。** これまで `label pjp.role=hub` (`pjp mark name` が付ける) が付く前の `~/h` worktree は畳んだ節「その他」に入っていましたが、生きている端末が 1 つ以上あり、`space.folder` が worktree 配下の `h/<名前>` (既定 `~/.herdr/worktrees/h/<名前>`、および `settings.json` の `worktrees.directory` 配下) に一致する space も根の群 (`~/h` / `<machine> · ~/h`) へ `spaces()` 順で並べるようにしました。本体の `~/h`・他 repo の worktree・端末がすべて終了した space・既に別の木に入れ子になっている space は対象外です (`win/README.md` の「会話の木 (pjp-convo-tree)」)。
 
+- **op-reason を v0.11.0 に上げ、Windows の導入方式を Per-User MSI インストーラー (`op-reason-windows.msi`) 既定へ移行しました。**
+  - `win/op-reason/Install-OpReason.ps1` の既定導入方式を Per-User x64 MSI インストーラー (`op-reason-windows.msi`、管理者権限・UAC 不要、既定 Feature `ADDLOCAL=Core,PathExe,StartMenuShortcut`) へ切り替えました。ピン留めした MSI の SHA-256 を検証後に `msiexec /i ... /qn` で `%LOCALAPPDATA%\Programs\op-reason` へ導入し、ユーザーの `PATH` 末尾への自動追加・スタートメニューの `op-reason` ショートカット (`op-reason.exe --settings`)・「インストールされているアプリ」への登録を行います。配置後は `Tree` ハッシュも検証します。配置先パスは従来と同じため、WSL の `OPREASON_EXE` や SSH の理由の hook (`claude-hook`・`codex-hooks`・`agy-hooks`) はそのまま動作します。
+  - **既存 zip 環境からの自動移行**: 既存の `%LOCALAPPDATA%\Programs\op-reason` が zip 展開 (MSI 登録なし) の場合は、① 承認ダイアログ表示中または管理外の `op-reason.exe` が動いていれば止めずに安全中断 → ② 管理下の SSH 中継が動いていれば安全停止 (`--settings relay stop` 等) → ③ 旧ディレクトリを隣 (`op-reason.old-<PID>`) へバックアップ退避 → ④ `msiexec /i ... /qn` 導入と `Tree` 検証 (失敗時は部分生成物を掃除してバックアップから自動復元ロールバックし、ログとフォールバック手順を案内) → ⑤ バックアップ削除と SSH 中継の再開・設定の順で自動移行します。
+  - **Smart App Control (SAC) フォールバックとホスト設定 `[opReason]` 拡張**: 未署名 `op-reason.exe` や未署名 MSI が SAC に止められる環境向けに、`Install-OpReason.ps1` に `-PowerShellEntry` (`PathPowerShellEntry` Feature を追加して `powershell-entry` をユーザー `PATH` 先頭へ登録) と `-Method zip` (`op-reason-windows.zip` 展開方式へのフォールバック。既存 MSI 登録があれば先にアンインストール) を追加しました。あわせて `win/runner` のホスト設定 `[opReason]` に省略可能な `installMethod = "msi" | "zip"` (既定 `"msi"`) と `powershellEntry = true | false` (既定 `false`) を追加しました (既存のホスト定義は変更不要でそのまま MSI 既定へ移行します)。
+  - **WSL 側の同期**: `nix/pkgs/op-reason/default.nix` を `0.11.0` (`x86_64-linux`・`aarch64-linux`) に更新しました (`win/README.md` の「op-reason」・`nix/README.md` の「op-reason の新しい版を出したとき」)。
 - **op-reason を 0.10.0 に上げ、SSH の中継を使うホストの Claude Code・Codex CLI・Antigravity (`agy`) に op-reason の SSH の理由の hook (`op-reason --hook claude|codex|agy`) を登録するようにしました。**
   - WSL の実行ファイル (`nix/pkgs/op-reason/`) と Windows の zip (`win/op-reason/Install-OpReason.ps1`) を同じ版にしました。0.10.0 の `op-reason-ssh` は呼び出しの事実を `ssh.exe` の環境でなく頭の引数 `-o#OPREASON_SSH_CALL=<base64>` で渡すので、**SSH の中継を使うホストでは Windows の `dotfiles apply` を先に、WSL の `setup --update` を後に**流してください (前の中継は WSL からの ssh を `op-reason-ssh` を通らないものとして聞きます)。中継を使わないホストはどちらが先でも構いません。
   - hook は、理由 (`OPREASON_SSH_REASON`) の無いコマンドの頭に tool の説明を理由として付け (Codex は説明の欄が無いので付けません)、ssh が見えるコマンド (`ssh`・`scp`・`rsync` の `<host>:`・`git push` など) に理由が無ければ止め、`hc exec` に `--env` で理由を渡します。登録するのは SSH の中継を使うホスト (WSL は `dotfiles.opReason.sshRelay.enable`、Windows はホストの値の `[tools] opReasonSshRelay`) だけで、ほかのホストでは前に登録したものを外します。Linux は setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が `~/.local/state/dotfiles/op-reason.json` の新しい欄 `hook` を読んで登録し、Windows は runner の手順 `claude-hook`・`codex-hooks`・`agy-hooks` が登録します。Codex に足したときは、Codex の `/hooks` で信頼し直してください。
@@ -58,6 +63,47 @@
 - **既定のアカウント (`personal`・`work`) を、ホストの宣言 `dotfiles.claude.tokens.<名前>` で `claude setup-token` の token のアカウントにできるようにしました (Linux)。** 宣言したホストでは `claude-<名前>` が `~/.config/claude-accounts/<名前>.env` の token で起き、`claude-account` の `list` (種類が `token`)・`check`・`set-token`・`audit` もそのアカウントを token のアカウントとして扱います (`pjp token-push` もそのまま流せます)。宣言の無いホストと Windows の既定のアカウントは今までどおり subscription (`/login`) です。T3 Code を入れるホストの `t3` は宣言できません (評価で止まります)。
 
 - **`agent-selector` で選んだコマンド行を、呼んだ shell (fish・bash・PowerShell) の history に入れるようにしました。** 略語 (`c`・`a`・`x` など) が呼ぶ `agent-selector` を shell ごとの function (fish・bash は `nix/pkgs/agent-selector/shell/`、PowerShell は `win/powershell/dotfiles.ps1`) にし、selector の新しい option `--emit-line <FILE>` で組み立てた 1 行を受け取って、history に入れてから shell が打ちます (上矢印で同じ組を打ち直せます)。bash は改行を含む行、PowerShell は CR を含む行を history に入れずに打ちます。非対話の shell・fish 4.0 より前・Windows PowerShell 5.1 (引数の渡し方が Legacy の PowerShell) では、今どおり selector が起こします。あわせて PowerShell の書き方の引用を直しました (`’` などの一重引用符も 2 つ重ね、`-` で始まり `.`・`:` を含む語と数に見える語を囲む)。
+
+### 移行手順 (Migration)
+
+#### op-reason v0.11.0 Per-User MSI への移行 (既存 zip 環境)
+
+既存のホスト定義は変更不要です。通常どおり以下を実行すると、既存 zip 環境のバックアップ退避・MSI 導入・SSH 中継の再開まで自動で行われます (承認ダイアログ表示中や `op` 呼び出し中は止めずに中断するため、その場合は呼び出しが終わってから再実行してください)。
+
+1. **自動移行の実行**:
+   - Windows (runner 管理ホスト・PowerShell):
+     ```powershell
+     dotfiles --self-update apply
+     # op-reason だけ先に試す場合:
+     dotfiles apply --steps op-reason
+     ```
+   - WSL (`win/` 配布ホスト・bash):
+     ```sh
+     ~/dotfiles/setup --self-update --update
+     ```
+2. **移行の確認**:
+   - PowerShell で状態を確認します (終了コード `0`・`導入方式 : msi (PATH・スタートメニュー)`・`固定した版 : 0.11.0 → そのまま` になっていれば完了):
+     ```powershell
+     Install-OpReason -Check
+     ```
+   - スタートメニューの「op-reason」ショートカットから設定ウィンドウが開けることも確認できます。
+3. **`PATH` の反映 (端末再起動 / `wsl --shutdown`)**:
+   - MSI が追加したユーザー `PATH` は、**新しく開く Windows 端末 (PowerShell / Windows Terminal / herdr-app 再起動後)** から有効になります。新しい PowerShell で以下を確認してください:
+     ```powershell
+     Get-Command op-reason
+     op-reason --version   # op-reason 0.11.0
+     ```
+   - WSL の Windows 側 `PATH` にも反映したい場合は、PowerShell で `wsl --shutdown` を実行して WSL を再起動します (なお dotfiles の WSL `op` は `OPREASON_EXE` で直接指すため、`wsl --shutdown` 前でも動作します)。
+4. **Smart App Control (SAC) 環境でのフォールバックとロールバック**:
+   - **MSI は動くが `op-reason.exe` が SAC に止められる場合**: ホスト定義 (`win/hosts/<user>@<pc>.toml` または `%USERPROFILE%\.config\dotfiles\host.toml`) の `[opReason]` に `powershellEntry = true` を書き、`dotfiles apply --steps op-reason` (または PowerShell で `Install-OpReason -PowerShellEntry`) を実行してください。`<インストール先>\powershell-entry` がユーザー `PATH` の先頭に追加されます。
+   - **未署名の MSI 自体が SAC に止められる場合 (`msiexec` が終了コード 1625 等で失敗)**: 自動移行が失敗した時点で旧 zip 環境は自動で復元 (ロールバック) されます。ホスト定義の `[opReason]` に `installMethod = "zip"` を書き、`dotfiles apply --steps op-reason` (または PowerShell で `Install-OpReason -Method zip`) を実行して zip 展開方式へ切り替えてください。
+   - **MSI 導入後に手動で zip 方式へロールバックする場合**: ホスト定義の `[opReason]` に `installMethod = "zip"` を設定して `dotfiles apply --steps op-reason` (または `Install-OpReason -Method zip`) を実行すると、既存 MSI を自動アンインストールしたうえで v0.11.0 の zip 展開へ安全に切り替えます。
+5. **WSL 側の同期**:
+   - Windows と WSL でバージョンを揃えるため、WSL 側も更新します (v0.10.0 と v0.11.0 は payload・SSH 中継プロトコルが同じため、Windows・WSL のどちらを先に更新しても互換性があります):
+     ```sh
+     ~/dotfiles/setup --self-update --update
+     op-reason --version   # op-reason 0.11.0
+     ```
 
 ## 1.0.0 — 2026-12-01
 
