@@ -11,7 +11,11 @@
   },
   "layout:pjp-main": {
     "ctrl-alt-left": "pjp-sidebar-tabs.prev",
-    "ctrl-alt-right": "pjp-sidebar-tabs.next"
+    "ctrl-alt-right": "pjp-sidebar-tabs.next",
+    "ctrl-alt-up": "pjp-sidebar-tabs.root-prev",
+    "ctrl-alt-down": "pjp-sidebar-tabs.root-next",
+    "alt-up": "pjp-sidebar-tabs.item-prev",
+    "alt-down": "pjp-sidebar-tabs.item-next"
   },
   "mod:pjp-prefix": {
     "ctrl-k": "pjp-prefix.literal"

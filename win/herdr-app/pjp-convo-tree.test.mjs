@@ -53,7 +53,7 @@ export const setAgentOrder = (list) => { S().order = list; return null; };
 export const layout = () => S().layout;
 export const props = () => S().props ?? {};
 export const checking = () => Boolean(S().checking);
-export const nextCommand = () => S().commands.shift() ?? new Promise(() => {});
+export const nextCommand = () => S().commands?.shift() ?? new Promise(() => {});
 export const appHome = () => S().appHome ?? "";
 export const home = () => S().home ?? "";
 export const readTextFile = async (p) => {
@@ -518,10 +518,13 @@ test("timer は label を hc label で打ち、返るまで (30 秒) 同じ値�
   globalThis.__herdr = { ...w, shared: {}, ran: [], hc: [], layout: { id: "root" }, checking: true };
   new tree.default().init({}, cx);
   assert.equal(timers.length, 0, "check の間は回さない");
+  assert.equal(spawned.length, 0, "check の間は命令待ちも起こさない");
   globalThis.__herdr.checking = false;
   const view = new tree.default();
   view.init({}, cx);
   assert.equal(timers.length, 1);
+  // init() が起こす nextCommand() の待ちは終わらないので、timer の spawn だけを待つ
+  spawned.length = 0;
   timers[0][1](cx);
   await Promise.all(spawned);
   assert.deepEqual(
@@ -809,7 +812,8 @@ test("ConvoTree は初回描画で既定 ~/.herdr/worktrees を同期的に効�
   const first = view.render(cx);
   assert.ok(findId(first, "space-sdef"));
   assert.equal(findId(first, "space-scust"), undefined);
-  await Promise.all(spawned);
+  // spawned[0] が loadWorktreeDir の非同期読み込み (後ろの nextCommand() 待ちは終わらない)
+  await spawned[0];
   assert.deepEqual(readNormal, ["C:\\Users\\polle\\.config\\herdr-app/settings.json"]);
   assert.equal(notified, 1);
   const after = view.render(cx);
@@ -856,4 +860,314 @@ test("pjp-sidebar-tabs: 会話の木のタブは名前とアイコン、rail で
   globalThis.__herdr.layout = layout(44);
   const rail = view.render();
   assert.equal(findId(rail, "tab-convo").props.size, 13);
+});
+
+// ---- pjp-sidebar-tabs の上下移動ディスパッチ -----------------------------------------------------------------------
+
+test("pjp-sidebar-tabs: routeNav は会話の木表示中のみ pjp-convo-tree へ委譲し、他タブ・stack 不在時は既存の space/agent 移動へ回す", () => {
+  const mk = (active, children = [{ id: "convo" }, { id: "spaces" }, { id: "agents" }]) => ({ id: "sidebar-lists", active, children });
+  // 会話の木表示中 (明示 active / active 省略で先頭が convo)
+  for (const node of [mk("convo"), mk(undefined)]) {
+    assert.equal(tabs.routeNav(node, "root-prev"), "pjp-convo-tree.root-prev");
+    assert.equal(tabs.routeNav(node, "root-next"), "pjp-convo-tree.root-next");
+    assert.equal(tabs.routeNav(node, "item-prev"), "pjp-convo-tree.item-prev");
+    assert.equal(tabs.routeNav(node, "item-next"), "pjp-convo-tree.item-next");
+  }
+  // 別タブ表示中・convo 非表示・convo 不在・stack 不在
+  for (const node of [
+    mk("spaces"),
+    mk("agents"),
+    mk("convo", [{ id: "convo", hidden: true }, { id: "spaces" }, { id: "agents" }]),
+    mk("spaces", [{ id: "spaces" }, { id: "agents" }]),
+    null,
+  ]) {
+    assert.equal(tabs.routeNav(node, "root-prev"), "space.prev");
+    assert.equal(tabs.routeNav(node, "root-next"), "space.next");
+    assert.equal(tabs.routeNav(node, "item-prev"), "agent.prev");
+    assert.equal(tabs.routeNav(node, "item-next"), "agent.next");
+  }
+  assert.equal(tabs.routeNav(mk("convo"), "other"), null);
+});
+
+test("pjp-sidebar-tabs: 上下移動の命令を受けると表示中タブに応じて委譲・フォールバックを run する", async () => {
+  const mkLayout = (active) => ({
+    id: "root",
+    children: [{ id: "sidebar", size: { px: 268 }, children: [{ id: "sidebar-lists", active, children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] }] }],
+  });
+  globalThis.__herdr = {
+    spaces: [],
+    shared: {},
+    ran: [],
+    hc: [],
+    layout: mkLayout("convo"),
+    props: { stack: "sidebar-lists" },
+    commands: [Promise.resolve("root-next"), Promise.resolve("item-prev")],
+  };
+  new tabs.default().init({}, { spawn: (f) => f({ notify() {} }) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(globalThis.__herdr.ran, [["pjp-convo-tree.root-next", undefined], ["pjp-convo-tree.item-prev", undefined]]);
+
+  globalThis.__herdr = {
+    spaces: [],
+    shared: {},
+    ran: [],
+    hc: [],
+    layout: mkLayout("spaces"),
+    props: { stack: "sidebar-lists" },
+    commands: [Promise.resolve("root-prev"), Promise.resolve("item-next")],
+  };
+  new tabs.default().init({}, { spawn: (f) => f({ notify() {} }) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(globalThis.__herdr.ran, [["space.prev", undefined], ["agent.next", undefined]]);
+});
+
+// ---- pjp-convo-tree のキーボード上下移動 (root / item) -------------------------------------------------------------
+
+function multiRootWorld() {
+  const w = world();
+  w.spaces.push(space("sh2", "TKT-2 二つ目のハブ"), space("sr", "遠いハブ", { machine: "vps" }));
+  w.terminals.push(
+    term("t2", { space: "sh2", role: "hub", ticket: "TKT-2", program: CLAUDE, status: "idle" }),
+    term("vps/t1", { space: "sr", role: "hub", ticket: "TKT-3", program: CLAUDE, status: "done" }),
+  );
+  w.panes.push(
+    pane("p2b", "sh2-tab1", { terminal: "t2", program: CLAUDE, status: "idle" }),
+    pane("vps/p1", "vps/sr-tab1", { terminal: "vps/t1", program: CLAUDE, status: "done" }),
+  );
+  return w;
+}
+
+test("pjp-convo-tree: stepRoot は開いている群の最上位 space を上下端ループで移り、「その他」は開いているとき・rail 時のみ含める", () => {
+  const t = build(multiRootWorld());
+  const defaultOpen = (k) => k !== tree.OTHER;
+  const allOpen = () => true;
+  assert.deepEqual(
+    tree.visibleRoots(t, defaultOpen, false).map((n) => n.space.id),
+    ["sh", "sh2", "vps/sr"],
+  );
+  assert.deepEqual(
+    tree.visibleRoots(t, allOpen, false).map((n) => n.space.id),
+    ["sh", "sh2", "vps/sr", "sx"],
+  );
+  // rail 時は「その他」が畳み状態でも含める
+  assert.deepEqual(
+    tree.visibleRoots(t, defaultOpen, true).map((n) => n.space.id),
+    ["sh", "sh2", "vps/sr", "sx"],
+  );
+  // 通常移動と上下端ループ
+  assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: "sh" }, 1), "sh2");
+  assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: "sh2" }, 1), "vps/sr");
+  assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: "vps/sr" }, 1), "sh");
+  assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: "sh" }, -1), "vps/sr");
+  // 「その他」が開いているときは sx も循環対象
+  assert.equal(tree.stepRoot(t, { isOpenKey: allOpen, activeSpaceId: "vps/sr" }, 1), "sx");
+  assert.equal(tree.stepRoot(t, { isOpenKey: allOpen, activeSpaceId: "sx" }, 1), "sh");
+  assert.equal(tree.stepRoot(t, { isOpenKey: allOpen, activeSpaceId: "sh" }, -1), "sx");
+});
+
+test("pjp-convo-tree: stepRoot は子孫 space からは上=親 root・下=次の root へ移り、対象外 space からは先頭/末尾へ移る", () => {
+  const t = build(multiRootWorld());
+  const defaultOpen = (k) => k !== tree.OTHER;
+  // 子・孫 space (sh 配下)
+  for (const childId of ["wsl1/sa", "wsl1/sb", "wsl1/sg"]) {
+    assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: childId }, -1), "sh", `${childId} prev`);
+    assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId: childId }, 1), "sh2", `${childId} next`);
+  }
+  // 畳まれた「その他」の space sx・null からは next=先頭、prev=末尾
+  for (const activeSpaceId of ["sx", null]) {
+    assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId }, 1), "sh");
+    assert.equal(tree.stepRoot(t, { isOpenKey: defaultOpen, activeSpaceId }, -1), "vps/sr");
+  }
+  // root が 1 つだけ: すでにその root なら null、子 space や対象外からはその root へ移る
+  const one = build(world());
+  assert.equal(tree.stepRoot(one, { isOpenKey: defaultOpen, activeSpaceId: "sh" }, 1), null);
+  assert.equal(tree.stepRoot(one, { isOpenKey: defaultOpen, activeSpaceId: "sh" }, -1), null);
+  assert.equal(tree.stepRoot(one, { isOpenKey: defaultOpen, activeSpaceId: "wsl1/sa" }, -1), "sh");
+  assert.equal(tree.stepRoot(one, { isOpenKey: defaultOpen, activeSpaceId: "wsl1/sa" }, 1), "sh");
+  assert.equal(tree.stepRoot(one, { isOpenKey: defaultOpen, activeSpaceId: "sx" }, 1), "sh");
+  // 表示中の root が 0 個なら null
+  assert.equal(tree.stepRoot(one, { isOpenKey: () => false, activeSpaceId: "sh" }, 1), null);
+});
+
+test("pjp-convo-tree: itemTargets・stepItem は展開中ペインと畳み/空 space を順に巡り、sub 行をスキップする", () => {
+  const t = build(world());
+  const defaultOpen = (k) => k !== tree.OTHER;
+  // 全展開 (「その他」畳み): space 行は配下にペインがあるのでスキップ、sub (wsl1/t12) もスキップ
+  // question p3 は子 space の後ろに並ぶが所属 spaceId は sh のまま
+  assert.deepEqual(tree.itemTargets(t, defaultOpen, false), [
+    { kind: "pane", paneId: "p2", spaceId: "sh" },
+    { kind: "pane", paneId: "wsl1/p11", spaceId: "wsl1/sa" },
+    { kind: "pane", paneId: "wsl1/p30", spaceId: "wsl1/sg" },
+    { kind: "pane", paneId: "wsl1/p20", spaceId: "wsl1/sb" },
+    { kind: "pane", paneId: "p3", spaceId: "sh" },
+  ]);
+  // ループ確認
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p2" }, 1), {
+    kind: "pane",
+    paneId: "wsl1/p11",
+    spaceId: "wsl1/sa",
+  });
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p2" }, -1), {
+    kind: "pane",
+    paneId: "p3",
+    spaceId: "sh",
+  });
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p3" }, 1), {
+    kind: "pane",
+    paneId: "p2",
+    spaceId: "sh",
+  });
+  // space:wsl1/sa を畳むと、sa が space 候補になり、配下 (wsl1/p11・wsl1/p30) は消える
+  const foldSa = (k) => k !== tree.OTHER && k !== "space:wsl1/sa";
+  assert.deepEqual(tree.itemTargets(t, foldSa, false), [
+    { kind: "pane", paneId: "p2", spaceId: "sh" },
+    { kind: "space", spaceId: "wsl1/sa" },
+    { kind: "pane", paneId: "wsl1/p20", spaceId: "wsl1/sb" },
+    { kind: "pane", paneId: "p3", spaceId: "sh" },
+  ]);
+  // 畳んだ sa の中のペインにフォーカスがあっても activeSpaceId=wsl1/sa で現在位置を掴み次/前へ移れる
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: foldSa, activeSpaceId: "wsl1/sa", focusedPaneId: "wsl1/p11" }, 1), {
+    kind: "pane",
+    paneId: "wsl1/p20",
+    spaceId: "wsl1/sb",
+  });
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: foldSa, activeSpaceId: "wsl1/sa", focusedPaneId: "wsl1/p11" }, -1), {
+    kind: "pane",
+    paneId: "p2",
+    spaceId: "sh",
+  });
+});
+
+test("pjp-convo-tree: stepItem の特殊場面 (隠れ panel フォーカス・空/sub のみ space・rail モード・要素 1 件・対象外)", () => {
+  const w = world();
+  // sx にペインの無い端末 (sub) だけを足し、「その他」を開いた状態でも sx が space 候補になり sub はスキップされる
+  w.terminals.push(term("t40", { space: "sx", program: AGY, status: "idle" }));
+  const t = build(w);
+  const allOpen = () => true;
+  const defaultOpen = (k) => k !== tree.OTHER;
+  assert.deepEqual(tree.itemTargets(t, allOpen, false).at(-1), { kind: "space", spaceId: "sx" });
+  // 隠している panel (まとめ) ペイン p1 にフォーカスがあるときは、sh の最初のペイン p2 を現在位置とみなす
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p1" }, 1), {
+    kind: "pane",
+    paneId: "wsl1/p11",
+    spaceId: "wsl1/sa",
+  });
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p1" }, -1), {
+    kind: "pane",
+    paneId: "p3",
+    spaceId: "sh",
+  });
+  // rail モード: agent ペインのみが pane 候補。agent ペインが無い wsl1/sb (last のみ) と sx (その他) は space 候補、question p3 は除外
+  assert.deepEqual(tree.itemTargets(t, defaultOpen, true), [
+    { kind: "pane", paneId: "p2", spaceId: "sh" },
+    { kind: "pane", paneId: "wsl1/p11", spaceId: "wsl1/sa" },
+    { kind: "pane", paneId: "wsl1/p30", spaceId: "wsl1/sg" },
+    { kind: "space", spaceId: "wsl1/sb" },
+    { kind: "space", spaceId: "sx" },
+  ]);
+  // 畳まれた「その他」の sx にいて候補外 → next は先頭、prev は末尾
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sx", focusedPaneId: null }, 1), {
+    kind: "pane",
+    paneId: "p2",
+    spaceId: "sh",
+  });
+  assert.deepEqual(tree.stepItem(t, { isOpenKey: defaultOpen, activeSpaceId: "sx", focusedPaneId: null }, -1), {
+    kind: "pane",
+    paneId: "p3",
+    spaceId: "sh",
+  });
+  // 候補が 1 件だけ (空の space が 1 つ): すでにそこなら null、他からならその 1 件へ
+  const single = build({ spaces: [space("sx", "~")], terminals: [], panes: [] });
+  assert.equal(tree.stepItem(single, { isOpenKey: allOpen, activeSpaceId: "sx", focusedPaneId: null }, 1), null);
+  assert.deepEqual(tree.stepItem(single, { isOpenKey: allOpen, activeSpaceId: "other", focusedPaneId: null }, 1), {
+    kind: "space",
+    spaceId: "sx",
+  });
+  // 候補が 1 件だけ (ペイン 1 つ): 隠れ panel からならそのペインへ、すでにフォーカス中なら null
+  const singlePane = build({
+    spaces: [space("sh", "H")],
+    terminals: [term("t1", { space: "sh", role: "hub", program: CLAUDE })],
+    panes: [pane("p1", "sh-tab1", { mod: "pjp-hub-panel" }), pane("p2", "sh-tab1", { terminal: "t1", program: CLAUDE })],
+  });
+  assert.equal(tree.stepItem(singlePane, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p2" }, 1), null);
+  assert.deepEqual(tree.stepItem(singlePane, { isOpenKey: defaultOpen, activeSpaceId: "sh", focusedPaneId: "p1" }, 1), {
+    kind: "pane",
+    paneId: "p2",
+    spaceId: "sh",
+  });
+});
+
+test("pjp-convo-tree: nextCommand で root-next / item-next / item-prev を受けて space.select・pane.focus を打つ", async () => {
+  localStorage.removeItem("opened");
+  const w = multiRootWorld();
+  w.spaces = w.spaces.map((s) => ({ ...s, active: s.id === "sh" }));
+  globalThis.__herdr = {
+    ...w,
+    focused: { pane: "p2" },
+    shared: {},
+    ran: [],
+    hc: [],
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] },
+    checking: false,
+    commands: [Promise.resolve("root-next"), Promise.resolve("item-next"), Promise.resolve("unknown")],
+  };
+  const view = new tree.default();
+  view.init({}, { timer: { every() {} }, spawn: (f) => f({ notify() {} }), notify() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(globalThis.__herdr.ran, [
+    ["space.select", { id: "sh2" }],
+    ["pane.focus", { pane: "wsl1/p11" }],
+  ]);
+  // 畳んだ space を item-next で踏むときは space.select を打つ
+  view.opened = { "space:wsl1/sa": false };
+  globalThis.__herdr.ran = [];
+  view.handleCommand("item-next");
+  assert.deepEqual(globalThis.__herdr.ran, [["space.select", { id: "wsl1/sa" }]]);
+});
+
+test("pjp-convo-tree: handleCommand も render() と同じ worktreeDir・home の opts を convoTree へ渡す", async () => {
+  localStorage.removeItem("opened");
+  const w = {
+    spaces: [
+      space("sdef", "hc-default", { folder: "C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-default", active: true }),
+      space("scust", "hc-custom", { folder: "D:\\my-wt\\h\\hc-custom" }),
+    ],
+    terminals: [
+      term("tdef", { space: "sdef", program: PWSH }),
+      term("tcust", { space: "scust", program: PWSH }),
+    ],
+    panes: [
+      pane("pdef", "sdef-tab1", { terminal: "tdef", program: PWSH }),
+      pane("pcust", "scust-tab1", { terminal: "tcust", program: PWSH }),
+    ],
+  };
+  const files = { "C:\\Users\\polle\\.config\\herdr-app/settings.json": JSON.stringify({ worktrees: { directory: "D:\\my-wt" } }) };
+  const spawned = [];
+  const cx = { timer: { every() {} }, spawn: (f) => spawned.push(f(cx)), notify() {} };
+  globalThis.__herdr = {
+    ...w,
+    focused: null,
+    shared: {},
+    ran: [],
+    hc: [],
+    read: [],
+    appHome: "C:\\Users\\polle\\.config\\herdr-app",
+    home: "C:\\Users\\polle",
+    files,
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 480 } }] },
+    checking: false,
+  };
+  const view = new tree.default();
+  view.init({}, cx);
+  // settings.json 読み込み完了前: scust は畳まれた「その他」側なので root が 1 件だけで root-next は何もしない
+  view.handleCommand("root-next");
+  assert.deepEqual(globalThis.__herdr.ran, []);
+  // settings.json 読み込み完了後: worktreeDir が効いて scust も根になり、root-next・item-next で移れる
+  await spawned[0];
+  view.handleCommand("root-next");
+  view.handleCommand("item-next");
+  assert.deepEqual(globalThis.__herdr.ran, [
+    ["space.select", { id: "scust" }],
+    ["space.select", { id: "scust" }],
+  ]);
 });

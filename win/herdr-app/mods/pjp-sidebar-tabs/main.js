@@ -24,6 +24,10 @@
 //   当てる (runner の herdr-app-keys が書き足す)。herdr-app は `<mod>.<command>` を、出ているこの mod の nextCommand() に "prev" / "next" で
 //   渡す。この mod は並べている子 (隠れていない子) のうち、出ている子の 1 つ左 / 右を layout.select で出す (端で回らない)。子が 3 つに
 //   なって、キーごとに決まった子を選ぶ layout.select では左右に送れなくなったので、命令にした
+// - 同じ仕組みで layout:pjp-main の Ctrl+Alt+↑ / ↓ ("root-prev" / "root-next") と Alt+↑ / ↓ ("item-prev" / "item-next") もこの mod が受ける。
+//   出ている子が会話の木 ("convo") のときだけ pjp-convo-tree.<command> へ委譲し、ほかのタブを出している間 (または stack が無いとき) は
+//   既存の space.prev / space.next・agent.prev / agent.next を実行する。サイドバー自体を Ctrl+Shift+B で完全に隠している間は、この mod も
+//   非表示になり 4 キーは発火しない (rail 最小化時は動く)
 // - herdr-app は出ていない slot の copy を描かない (一度も出していなければ起こしもしない)。同梱の agents は描くときにだけ setAgentOrder を呼んで
 //   agent.next・agent.prev が辿る順 (一覧の順) を渡すので、agents の子を隠している間は順が届かず、space・tab の順に落ちる (prefix の小窓の
 //   Shift+O = agent.next が、確認待ちを先に辿らなくなる)。そこで stack に agents の子があって出ていない間は、この mod が同梱の agents の並べ方に
@@ -61,6 +65,13 @@ const MAX_COUNT = 99;
 const RAIL = { few: { cell: 20, icon: 14, gap: 2 }, many: { cell: 13, icon: 10, gap: 1 } };
 // 同梱の agents の急ぎ順 (大きいほど先)
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
+// 上下移動の命令と振り分け先 (会話の木を表示中 → convo、それ以外 → fallback)
+const NAV = {
+  "root-prev": { convo: "pjp-convo-tree.root-prev", fallback: "space.prev" },
+  "root-next": { convo: "pjp-convo-tree.root-next", fallback: "space.next" },
+  "item-prev": { convo: "pjp-convo-tree.item-prev", fallback: "agent.prev" },
+  "item-next": { convo: "pjp-convo-tree.item-next", fallback: "agent.next" },
+};
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -123,6 +134,20 @@ export function stepTo(node, command) {
   return at < 0 ? null : (kids[at + by]?.id ?? null);
 }
 
+/**
+ * 上下移動の命令 ("root-prev" / "root-next" / "item-prev" / "item-next") の振り分け先コマンド。
+ * 会話の木 ("convo") を表示中なら pjp-convo-tree へ委譲し、それ以外 (別タブ表示中・stack 不在) は既存の space / agent 移動を返す。
+ * 対象外の命令は null。
+ * @param {any} node layout の stack の node
+ * @param {string} command
+ * @returns {string | null}
+ */
+export function routeNav(node, command) {
+  const entry = Object.hasOwn(NAV, command) ? NAV[command] : null;
+  if (!entry) return null;
+  return node && tabsOf(node).active === "convo" ? entry.convo : entry.fallback;
+}
+
 export default class SidebarTabs extends View {
   // キーの命令を受ける (頭のコメントの「キーでも替わる」)
   init(_props, cx) {
@@ -132,7 +157,12 @@ export default class SidebarTabs extends View {
         const stack = props()?.stack ?? STACK;
         const node = find(layout(), stack);
         const child = node ? stepTo(node, command) : null;
-        if (child) run("layout.select", { stack, child });
+        if (child) {
+          run("layout.select", { stack, child });
+        } else {
+          const action = routeNav(node, command);
+          if (action) run(action);
+        }
         cx.notify();
       }
     });
