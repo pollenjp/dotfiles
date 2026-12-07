@@ -1675,7 +1675,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 | --- | --- | --- |
 | `pjp-hub-panel` | `main.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A の項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケットの行の ID の右のボタンで、ID だけをクリップボードへ写せる。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送る (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
-| `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末を全部止め、終わるのを待ってから space を閉じて worktree を消す ([次節](#herdr-app-のキー))。止める端末・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
+| `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「会話の木」のタブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([会話の木](#会話の木-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
 | `pjp-sidebar-tabs` | `main.js`・`mod.json`・`tree.svg`・`spaces.svg`・`agents.svg` | 左のサイドパネルの会話の木・Spaces・Agents を切り替える、上端のアイコンのタブ (layout pjp-main の stack `sidebar-lists` の header。layout に置くのは `herdr-app-pjp-spaces`)。`Ctrl+Alt+←→` の命令 (`pjp-sidebar-tabs.prev`・`.next`) を受けて、出ているタブの左右へ送る。選んでいるタブはアイコン + 名前、ほかはアイコンだけで、Agents のタブに blocked の agent の数の印を出す。Agents を出していない間は、agents の一覧の順 (`agent.next` の順) を代わりに渡す ([サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs))。herdr-app の決まりと見た目の正本は `main.js` の頭のコメント |
 
@@ -2044,14 +2044,19 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   Enter を受けなかったときは小窓にわけが出る。わざと消すときは、`Ctrl+K` → `d` か `Ctrl+Q` で開き、小窓を見てから Enter を押す。進めた後は、済むまで
   Esc で閉じない (小窓を閉じると、小窓の仕事は herdr-app に打ち切られる)。済めば小窓は自分で閉じ、済んだ・止まったは通知で出る。layout の切り替え
   などで閉じられたら、どこで止まったかを通知で出す (残っていれば、もう一度 prefix の後の `d` か `Ctrl+Q` で続きを流す)
-  1. 止める端末: space の全タブの端末 (ペインの無い space の端末も) と、同じ machine の生きた端末のうちフォルダが worktree の中のもの (ほかの space の
-     端末・`hc run` の手伝いの端末。小窓では分けて出し、ほかの space の端末は赤い警告にも出す)。全部に `hc kill` を打ち、`hc` で全部が finished に
-     なるまで待つ。60 秒で止まらなければ、space と worktree に触らずに止まり、残った端末を出す (小窓で Enter を押すとやり直す)
+  1. 止める端末と裏セッション: space の全タブの端末 (ペインの無い space の端末も) と、同じ machine の生きた端末のうちフォルダが worktree の中のもの (ほかの space の
+     端末・`hc run` の手伝いの端末。小窓では分けて出し、ほかの space の端末は赤い警告にも出す) に加え、同じ machine の `$HOME/.claude*` のうち `daemon/roster.json` に
+     worktree 配下の `cwd` と生きたプロセスがあるアカウントの Claude Code 裏セッション (`background`) も確認一覧に出す (休止中の daemon は起こさず、該当が無ければ
+     `claude` コマンドを呼ばない)。端末には `hc kill`、裏セッションには該当アカウントの `CLAUDE_CONFIG_DIR` で `claude stop <id>` を並べて打ち (会話履歴は残り後で
+     再開できる。他 worktree や daemon 本体は止めない)、全部が終わる (`hc` が finished、裏セッションは PID 終了かつ `roster.json` / `claude agents` から消える) まで待つ。
+     60 秒で止まらなければ、space と worktree に触らずに止まり、残った端末・裏セッションを出す (小窓で Enter を押すとやり直す)
   2. space を閉じる (`space.close`)。`git worktree remove` は、同梱の Remove と同じく未 commit の変更か submodule があるときだけ `--force`
      (小窓が警告を出す)。git の登録が残ったまま落ちる間は、間を置いてやり直す。git が登録を消してフォルダだけが残ったら、中身が空のフォルダだけを
-     消す (ファイル・symlink・junction が残っていれば消さずに知らせる)。`git worktree prune` は打たない (repo の全部の worktree に効くため)
+     消す (ファイル・symlink・junction が残っていれば消さずに知らせる)。Windows の `powershell.exe` は先頭で BOM 無し UTF-8 (`[Console]::OutputEncoding` と
+     `$OutputEncoding`) に揃えて文字化けを防ぎ、最終試行でも消せないときだけ自ユーザーのプロセスの CWD を調べて worktree 配下を握る `プロセス名 (PID)` をエラー文に
+     添える。`git worktree prune` は打たない (repo の全部の worktree に効くため)
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
-     WSL・SSH の先の machine の space でも同じに動く (git はその machine で打つ)
+     WSL・SSH の先の machine の space でも同じに動く (git・`claude`・フォルダ削除はその machine で打つ。経緯は dotfiles-private の ADR 100・102・103・149)
 - `Shift+G` で起動するのは、`c` (`agent-selector claude`) で打ってすぐ Enter したときと同じ引数の claude
   (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。effort と model を明示し、Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
   argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
