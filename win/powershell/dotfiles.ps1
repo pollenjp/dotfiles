@@ -4,6 +4,63 @@
 # BOM 付きの UTF-8 で保存すること。Windows PowerShell 5.1 は BOM の無い UTF-8 を
 # CP932 として読み、日本語コメントの次の行を黙って読み飛ばすことがある。
 
+# 始まりの場所。対話の PowerShell が System32 ($env:SystemRoot\System32) で起動したら $HOME へ移す (win/README.md の
+# 「始まりの場所」)。スタートメニュー・タスクバーの「PowerShell LTS」(MSIX) から開くと、Windows が起こした pwsh を既定のターミナル
+# (Windows Terminal) のタブに引き渡すだけなので、Windows Terminal の profile の startingDirectory が効かず System32 のまま始まる
+# (starship もそこを走査して「Scanning current directory timed out」を出す)。
+#
+# 移すのは対話の起動だけ。コマンドラインの引数 (起動した exe の後ろ) が、下の表の値を取らないスイッチだけ (引数なしも) のときに
+# 対話とみなす。-Command・-c・-File・-f・-EncodedCommand・script のパス・-NonInteractive・知らない引数が 1 つでもあれば移さない。標準入力を
+# 受けている (echo … | pwsh のように、コマンドを標準入力から読む) ときも移さない
+# (hook・道具・runner・CI は pwsh -Command / -File で profile を読み、作業ディレクトリに頼る。[Environment]::UserInteractive は
+# pwsh -Command でも True なので使えない)。ほかに、host が ConsoleHost (VS Code の拡張の host などは除く) で、今の場所が FileSystem の
+# System32 (大文字小文字と末尾の \ を問わない) のときだけ。starship の init ($PROFILE でこの script より前) は prompt の関数を置くだけで
+# 走査しない。走査は profile を読み終えた後の最初の prompt なので、ここで移せば System32 を走査しない。
+$DotfilesInteractiveStartSwitches = @('-nologo', '-noexit', '-login', '-l', '-interactive', '-i', '-sta', '-mta', '-noprofileloadtime')
+
+# 引数 (起動した exe・dll の後ろ) が対話の起動か。/NoLogo・--nologo のように / や -- で始まる形も - の形に寄せて比べる
+function Test-DotfilesInteractiveStartArgs {
+    param([string[]]$Arguments)
+    foreach ($arg in @($Arguments)) {
+        $name = "$arg".ToLowerInvariant()
+        if ($name.StartsWith('--')) { $name = $name.Substring(1) }
+        elseif ($name.StartsWith('/')) { $name = '-' + $name.Substring(1) }
+        if ($DotfilesInteractiveStartSwitches -notcontains $name) { return $false }
+    }
+    return $true
+}
+
+# 移す先 ($HOME) を返す。移さないなら何も返さない
+function Get-DotfilesStartLocation {
+    param(
+        [string]$Location,
+        [string]$Provider,
+        [string]$SystemRoot,
+        [string[]]$Arguments,
+        [string]$HostName,
+        [bool]$InputRedirected,
+        [string]$HomeDir
+    )
+    if ($HostName -ne 'ConsoleHost' -or $Provider -ne 'FileSystem' -or $InputRedirected) { return }
+    if (-not $SystemRoot -or -not $Location -or -not $HomeDir) { return }
+    $system32 = (Join-Path $SystemRoot 'System32').TrimEnd('\', '/')
+    if (-not [string]::Equals($Location.TrimEnd('\', '/'), $system32, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+    if (-not (Test-DotfilesInteractiveStartArgs -Arguments $Arguments)) { return }
+    if (-not (Test-Path -LiteralPath $HomeDir -PathType Container)) { return }
+    $HomeDir
+}
+
+function Invoke-DotfilesStartLocation {
+    try {
+        $target = Get-DotfilesStartLocation -Location $PWD.ProviderPath -Provider $PWD.Provider.Name -SystemRoot $env:SystemRoot `
+            -Arguments @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1) -HostName $Host.Name -InputRedirected ([Console]::IsInputRedirected) -HomeDir $HOME
+        if ($target) { Set-Location -LiteralPath $target }
+    } catch {
+        # 始まりの場所で profile の残りを止めない
+    }
+}
+Invoke-DotfilesStartLocation
+
 # e でシェルを抜ける。WSL の fish の abbr (nix/home/modules/fish.nix) と bash の alias
 # (nix/home/modules/bash.nix) の e と同じ。下の略語の表 ($DotfilesAbbr) にも同じ中身で置く。
 # exit はコマンドではなくキーワードなので、Set-Alias では指せない (e を打つと

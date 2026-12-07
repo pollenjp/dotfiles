@@ -25,7 +25,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。WSL の setup の Windows の手順を写したもので、`dotfiles check` で確かめ、受け持ちを切り替えたホストでは `dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
-| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
+| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
 | `powershell/Invoke-DotfilesSelfUpdate.ps1` | (配らない。`dotfiles --self-update` が clone の中のものを呼ぶ) | `dotfiles --self-update` の中身。dotfiles・dotfiles-private・claude-skills の clone を gh の資格情報 (gh が無ければ資格情報なし) で fetch して fast-forward し、後ろの引数があればその後に runner に渡す。private な repo の clone が無いのは「このホストでは使わない」 ([後述](#clone-を進める-dotfiles---self-update)) |
 | `openssh/Install-OpenSSH.ps1` | `%USERPROFILE%\.config\powershell\Install-OpenSSH.ps1` | Windows の OpenSSH を winget で固定した版に揃える。PowerShell の `Install-OpenSSH` から呼ぶ ([後述](#openssh)、[TKT-109](https://app.notion.com/p/winget-Windows-OpenSSH-win-3f179149a66f812fba25c6b2d6ce5d31)) |
@@ -2824,6 +2824,24 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 `c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
 dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの。
 
+### 始まりの場所
+
+`dotfiles.ps1` は、対話の PowerShell が System32 (`$env:SystemRoot\System32`。大文字小文字と末尾の `\` を問わない) で起動したら、`$HOME` へ移す。
+
+- スタートメニュー・タスクバーの「PowerShell LTS」(MSIX の pwsh) から開くと、Windows が起こした pwsh を既定のターミナル (Windows Terminal) の
+  タブに引き渡すだけなので、Windows Terminal の profile の `startingDirectory` ([Windows Terminal](#windows-terminal) の fragment) が効かず、
+  作業ディレクトリが `C:\Windows\System32` のまま始まる。starship もそこを走査して「Scanning current directory timed out」を出す
+- 移すのは対話の起動だけ。起動したときのコマンドラインの引数が、値を取らない次のスイッチだけ (引数なしも) のときに対話とみなす:
+  `-NoLogo`・`-NoExit`・`-Login` (`-l`)・`-Interactive` (`-i`)・`-STA`・`-MTA`・`-NoProfileLoadTime` (`/NoLogo`・`--nologo` の形も)。
+  `-Command`・`-c`・`-File`・`-f`・`-EncodedCommand`・script のパス・`-NonInteractive`・ほかの引数が 1 つでもあれば移さない。
+  Claude Code・Codex の hook や道具・runner・CI は `pwsh -Command` / `-File` で `$PROFILE` を読み、作業ディレクトリに頼るため
+  (`[Environment]::UserInteractive` は `pwsh -Command` でも True なので、判定に使わない)
+- ほかに、host が `ConsoleHost` (VS Code の拡張の host などは除く)・標準入力を受けていない (`echo … | pwsh` ではない)・今の場所が
+  FileSystem のときだけ。System32 の下 (`System32\drivers` など) は移さない
+- `dotfiles.ps1` の頭で移す。`$PROFILE` でその前に読む starship の init は prompt の関数を置くだけで走査しないので、`$PROFILE` の行の並びは
+  変えていない (走査は `$PROFILE` を読み終えた後の最初の prompt)
+- Windows PowerShell 5.1 でも同じに動く。`-NoExit -Command …` のような開き方は移さない (知らない引数を含む)。そのときは `cd ~` で移る
+- 試験は `win/powershell/dotfiles.Tests.ps1` の「始まりの場所」
 ### cdrepo (ghq の repo を選んで移る)
 
 `cdrepo` は、ghq の repo の一覧 (`ghq list`) を fzf で絞り込んで 1 つ選び、`ghq root` の下のその repo へ移る。WSL の fish と bash の `cdrepo`

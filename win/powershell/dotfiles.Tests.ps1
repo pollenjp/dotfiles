@@ -8,6 +8,9 @@
 #
 # ## 確かめること
 #
+#   - 始まりの場所: 対話の起動 (引数なしか、-NoLogo・-NoExit・-Login・-Interactive などの値を取らないスイッチだけ) で、ConsoleHost・
+#     標準入力を受けていない・今の場所が FileSystem の System32 (大文字小文字と末尾の区切りを問わない) のときだけ $HOME へ移す。
+#     -Command・-c・-File・-f・-EncodedCommand・-ec・script のパス・-NonInteractive では移さない。子の pwsh -Command で読んでも移らない
 #   - PowerShell が配列にした `--steps files,ntn` (`--steps=files,ntn` も) を、runner には , でつないだ 1 つの引数で渡す
 #   - clone に launcher (win/powershell/Invoke-DotfilesRunner.ps1) があれば、clone と引数を渡して呼び、$LASTEXITCODE は launcher のもの
 #     (cargo は自分で打たない。今いる場所は動かない)
@@ -73,6 +76,68 @@ Test-Case '配列は , でつなぐ' 'check|--steps|files,ntn' { (ConvertTo-Dotf
 Test-Case '--steps= の形の配列も , でつなぐ' 'check|--steps=files,ntn' { (ConvertTo-DotfilesRunnerArgs -Arguments @('check', @('--steps=files', 'ntn'))) -join '|' }
 Test-Case '配列でない引数はそのまま' 'apply|--dry-run' { (ConvertTo-DotfilesRunnerArgs -Arguments @('apply', '--dry-run')) -join '|' }
 Test-Case '引数が無ければ何も渡さない' 0 { @(ConvertTo-DotfilesRunnerArgs -Arguments @()).Count }
+
+# 始まりの場所: 対話の起動で System32 にいれば $HOME へ移す。判定 (Get-DotfilesStartLocation) は引数で受けるので、ここで直に確かめる
+$startRoot = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-tests-" + [Guid]::NewGuid())
+$startHome = Join-Path $startRoot 'home'
+$startSys = Join-Path $startRoot 'Windows'
+$startSys32 = Join-Path $startSys 'System32'
+$null = New-Item -ItemType Directory -Force -Path $startHome, $startSys32
+function Get-StartCase {
+    param(
+        [string]$Location = $startSys32,
+        [string[]]$Arguments = @(),
+        [string]$HostName = 'ConsoleHost',
+        [string]$Provider = 'FileSystem',
+        [bool]$InputRedirected = $false,
+        [string]$HomeDir = $startHome
+    )
+    $got = Get-DotfilesStartLocation -Location $Location -Provider $Provider -SystemRoot $startSys -Arguments $Arguments `
+        -HostName $HostName -InputRedirected $InputRedirected -HomeDir $HomeDir
+    if ($got) { "move=$got" } else { 'stay' }
+}
+try {
+    Test-Case '始まりの場所: 引数なしで System32 なら $HOME へ' "move=$startHome" { Get-StartCase }
+    Test-Case '始まりの場所: 大文字小文字と末尾の区切りを問わない' "move=$startHome" { Get-StartCase -Location ($startSys32.ToUpperInvariant() + [IO.Path]::DirectorySeparatorChar) }
+    Test-Case '始まりの場所: -NoLogo・/NoExit・--login・-Interactive は対話' "move=$startHome" { Get-StartCase -Arguments @('-NoLogo', '/NoExit', '--login', '-Interactive') }
+    Test-Case '始まりの場所: -Command は移さない' 'stay' { Get-StartCase -Arguments @('-NoLogo', '-Command', 'Get-Date') }
+    Test-Case '始まりの場所: -c は移さない' 'stay' { Get-StartCase -Arguments @('-c', 'Get-Date') }
+    Test-Case '始まりの場所: -File は移さない' 'stay' { Get-StartCase -Arguments @('-File', 'hook.ps1') }
+    Test-Case '始まりの場所: -f は移さない' 'stay' { Get-StartCase -Arguments @('-f', 'hook.ps1') }
+    Test-Case '始まりの場所: -EncodedCommand・-ec は移さない' 'stay stay' { Get-StartCase -Arguments @('-EncodedCommand', 'ZQBjAGgAbwA='); Get-StartCase -Arguments @('-ec', 'ZQBjAGgAbwA=') }
+    Test-Case '始まりの場所: script のパス (位置の引数) は移さない' 'stay' { Get-StartCase -Arguments @('hook.ps1') }
+    Test-Case '始まりの場所: -NonInteractive は移さない' 'stay' { Get-StartCase -Arguments @('-NonInteractive') }
+    Test-Case '始まりの場所: -NoExit -Command も移さない (知らない引数を含む)' 'stay' { Get-StartCase -Arguments @('-NoExit', '-Command', 'Get-Date') }
+    Test-Case '始まりの場所: 標準入力を受けていれば移さない' 'stay' { Get-StartCase -InputRedirected $true }
+    Test-Case '始まりの場所: ConsoleHost でなければ移さない' 'stay' { Get-StartCase -HostName 'Visual Studio Code Host' }
+    Test-Case '始まりの場所: FileSystem でなければ移さない' 'stay' { Get-StartCase -Provider 'Registry' }
+    Test-Case '始まりの場所: System32 でなければ移さない' 'stay' { Get-StartCase -Location $startSys }
+    Test-Case '始まりの場所: System32 の下は移さない' 'stay' { Get-StartCase -Location (Join-Path $startSys32 'drivers') }
+    Test-Case '始まりの場所: $HOME が無ければ移さない' 'stay' { Get-StartCase -HomeDir (Join-Path $startRoot 'missing') }
+
+    # 子の PowerShell (pwsh -Command) で System32 にいて dotfiles.ps1 を読んでも移らない (hook が pwsh -Command で profile を読む形)。
+    # Windows は本物の System32 から読む (SystemRoot を替えると Windows PowerShell 5.1 が起動できない)。SystemRoot の無い Linux の pwsh では、
+    # 子の SystemRoot を一時ディレクトリにし、その System32 から読む
+    $pwshExe = (Get-Process -Id $PID).Path
+    $savedSystemRoot = $env:SystemRoot
+    try {
+        $childSys32 = $startSys32
+        if ($env:SystemRoot -and (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32') -PathType Container)) {
+            $childSys32 = (Get-Item -LiteralPath (Join-Path $env:SystemRoot 'System32')).FullName
+        } else {
+            $env:SystemRoot = $startSys
+        }
+        # 5.1 は外のコマンドへの引数の " を落とすので、子のコマンドに " を使わない
+        $childCmd = "Set-Location -LiteralPath '$childSys32'; . '$dotfiles'; 'after=' + (Get-Location).ProviderPath"
+        Test-Case '始まりの場所: pwsh -Command で読んでも移らない' "after=$childSys32" {
+            & $pwshExe -NoProfile -NoLogo -NonInteractive -Command $childCmd 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -clike 'after=*' }
+        }
+    } finally {
+        $env:SystemRoot = $savedSystemRoot
+    }
+} finally {
+    Remove-Item -LiteralPath $startRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # HOME を一時ディレクトリにした子の pwsh で dotfiles を打つ。cargo は打たれた場所と引数を出す偽物の関数。
 # Windows PowerShell 5.1 は $HOME を HOMEDRIVE と HOMEPATH から引くので、Windows ではその 2 つも一時ディレクトリにする。子の $HOME が一時ディレクトリで
