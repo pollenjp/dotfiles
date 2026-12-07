@@ -1393,7 +1393,7 @@ mod tests {
                 .find(|l| l.contains("] op-reason "))
                 .unwrap_or_else(|| panic!("{out}"));
             assert!(
-                op_reason.contains("  off  WSL の op の Windows の部品 (op-reason の zip) を固定した版に揃える (onePassword = false。グループ minimum の既定)"),
+                op_reason.contains("  off  Windows の op-reason (既定 MSI・SAC 向け zip) を固定した版に揃える (onePassword = false。グループ minimum の既定)"),
                 "{op_reason}"
             );
             assert!(out.contains("[97] type-clipboard"));
