@@ -11,8 +11,17 @@
 //! Linux と同じく、同じ event・matcher・if・command (と args) の組が既にあれば足さない。Linux と違い、この手順の口 (command の名前が
 //! `dotfiles-claude.exe`) の登録で、今は入れない組 (前の版で入れた hook・別の場所の exe) は外す (この手順が持つ口なので)。ほかの hook と
 //! キーの順は残す。
+//!
+//! op-reason の SSH の理由の hook (`op-reason.exe --hook claude`。0.10.0 から。`super::op_reason_hook`) も、SSH の中継を使うホストでだけ
+//! PreToolUse の matcher `Bash|PowerShell` に exec form で 1 件置く ({type, command: op-reason.exe のフルパス, args: [--hook, claude],
+//! timeout: 10, onFailure: continue})。Linux の bootstrap-claude-hook.sh の sync_op_reason_hook に当たる (Linux は matcher Bash で、
+//! onFailure を書かない)。前に置いた op-reason の hook (command の名前が op-reason.exe で args が --hook claude の組。別の場所の exe も) は、
+//! 今の形でなければ外し、中継を使わないホストでは外す。onFailure を continue にするのは、op-reason.exe が起きない (Smart App Control に
+//! 止められた・まだ入っていない) ときに tool を止めないため (exec form では既定も止めないが、op-reason の README の Windows の形に合わせる。
+//! Claude Code 2.1.295 から)。
 
 use super::claude_settings::{self, HOOK_EXE, hook_exe};
+use super::op_reason_hook;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::ojson::OValue;
@@ -99,7 +108,9 @@ impl Step for ClaudeHook {
             }
         };
         let exe = hook_exe(ctx);
-        let after = match with_hooks(&before, &exe.to_string_lossy()) {
+        let op_exe = op_reason_hook::wanted(ctx);
+        let op_cmd = op_exe.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let after = match with_hooks(&before, &exe.to_string_lossy(), op_cmd.as_deref()) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {}: {why}", path.display()));
@@ -124,8 +135,53 @@ impl Step for ClaudeHook {
                 exe.display()
             ));
         }
+        if let Some(op) = op_exe.filter(|p| !p.is_file()) {
+            o = o.note(op_reason_hook::missing_note(&op));
+        }
         vec![o]
     }
+}
+
+/// op-reason の SSH の理由の hook の組の matcher (コマンドを読むほかの hook と同じく、PowerShell の tool も読む。Linux は Bash)
+pub const OP_REASON_MATCHER: &str = "Bash|PowerShell";
+
+/// op-reason の hook に渡す引数 (`--hook claude`)
+fn op_reason_args() -> OValue {
+    OValue::Array(vec![
+        OValue::String("--hook".to_string()),
+        OValue::String("claude".to_string()),
+    ])
+}
+
+/// op-reason の hook の登録の 1 件 (`{type, command, args, timeout, onFailure}`)
+fn op_reason_entry(exe: &str) -> OValue {
+    OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        ("command".to_string(), OValue::String(exe.to_string())),
+        ("args".to_string(), op_reason_args()),
+        (
+            "timeout".to_string(),
+            OValue::Number(op_reason_hook::TIMEOUT_SECS.into()),
+        ),
+        (
+            "onFailure".to_string(),
+            OValue::String("continue".to_string()),
+        ),
+    ])
+}
+
+/// op-reason の hook の登録か (command の名前が op-reason.exe で、args が `--hook claude`。別の場所の exe も)
+fn is_op_reason(h: &OValue) -> bool {
+    let command = str_of(h, "command");
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    name.eq_ignore_ascii_case(op_reason_hook::EXE_NAME) && h.get("args") == Some(&op_reason_args())
+}
+
+/// この組 (`event` の `matcher` の組) の hook `h` が、置きたい op-reason の hook そのものか
+fn is_wanted_op_reason(event: &str, matcher: &str, h: &OValue, op: Option<&str>) -> bool {
+    op.is_some_and(|exe| {
+        event == "PreToolUse" && matcher == OP_REASON_MATCHER && *h == op_reason_entry(exe)
+    })
 }
 
 /// command の名前が hook の口か (この手順の登録か。別の場所の口も)。
@@ -183,15 +239,19 @@ fn registered(
     })
 }
 
-/// settings.json に、この手順の登録を入れたもの (ほかの hook とキーの順は残す)。
-fn with_hooks(settings: &OValue, exe: &str) -> Result<OValue, String> {
+/// settings.json に、この手順の登録を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe
+/// (None なら前に置いたものを外すだけ)
+fn with_hooks(settings: &OValue, exe: &str, op: Option<&str>) -> Result<OValue, String> {
     let mut hooks = match settings.get("hooks") {
         None | Some(OValue::Null) => OValue::Object(Vec::new()),
         Some(v @ OValue::Object(_)) => v.clone(),
         Some(_) => return Err("hooks が object でない".to_string()),
     };
-    // 1. この手順の口の登録で、今は入れない組を外す。外して空になった組と event は消す (もとから空のものは残す)
+    // 1. この手順の口の登録と op-reason の hook で、今は入れない組を外す。外して空になった組と event は消す (もとから空のものは残す)
     let keep = |event: &str, matcher: &str, h: &OValue| -> bool {
+        if is_op_reason(h) {
+            return is_wanted_op_reason(event, matcher, h, op);
+        }
         !is_ours(str_of(h, "command"))
             || REGISTRATIONS.iter().any(|(ev, m, cond, name)| {
                 *ev == event
@@ -245,6 +305,33 @@ fn with_hooks(settings: &OValue, exe: &str) -> Result<OValue, String> {
         list.push(OValue::Object(group));
         hooks.set(event, OValue::Array(list));
     }
+    // 3. op-reason の hook が無ければ足す (PreToolUse の末尾に、1 件だけの組として)
+    if let Some(op_exe) = op {
+        let mut list = match hooks.get("PreToolUse") {
+            Some(OValue::Array(a)) => a.clone(),
+            None | Some(OValue::Null) => Vec::new(),
+            Some(_) => return Err("hooks.PreToolUse が配列でない".to_string()),
+        };
+        let present = list.iter().any(|g| {
+            let matcher = str_of(g, "matcher");
+            matches!(g.get("hooks"), Some(OValue::Array(hs)) if hs
+                .iter()
+                .any(|h| is_wanted_op_reason("PreToolUse", matcher, h, op)))
+        });
+        if !present {
+            list.push(OValue::Object(vec![
+                (
+                    "matcher".to_string(),
+                    OValue::String(OP_REASON_MATCHER.to_string()),
+                ),
+                (
+                    "hooks".to_string(),
+                    OValue::Array(vec![op_reason_entry(op_exe)]),
+                ),
+            ]));
+            hooks.set("PreToolUse", OValue::Array(list));
+        }
+    }
     let mut result = settings.clone();
     result.set("hooks", hooks);
     Ok(result)
@@ -259,6 +346,11 @@ mod tests {
     //! - hooks が object でない・event が配列でない settings.json は failed (書かない)
     //! - 登録する組 (event・matcher・if) は Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ (matcher の Bash|PowerShell は Bash と読み、
     //!   PowerShell だけの組は除く)。コマンドを読む hook は PowerShell の tool でも走る
+    //! - op-reason の SSH の理由の hook: 中継を使うホストでは PreToolUse の Bash|PowerShell に exec form で 1 件置き (op-reason.exe のフルパス・
+    //!   args の --hook claude・timeout 10・onFailure continue)、2 回目は同じ。前に置いたもの (別の場所の exe・別の timeout) は今の形の
+    //!   1 件に差し替え、同じ組のほかの hook は残す。中継を使わないホストでは外し、外して空になった組は消す。Linux の
+    //!   bootstrap-claude-hook.sh の登録と、event・args・timeout が同じ (matcher は Bash を Bash|PowerShell と読む)
+    //! - 中継を使うホストで op-reason.exe が無ければ、登録して締めの行に知らせる
 
     use super::*;
     use crate::hooks;
@@ -268,6 +360,106 @@ mod tests {
     use std::path::Path;
 
     const EXE: &str = "C:\\Users\\u\\.claude\\hooks\\dotfiles-claude.exe";
+    const OP: &str = "C:\\Users\\u\\AppData\\Local\\Programs\\op-reason\\op-reason.exe";
+
+    /// PreToolUse の op-reason の hook (command の名前が op-reason.exe で args が --hook claude) を、組の matcher と一緒に並べる
+    fn op_hooks(v: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+        v["hooks"]["PreToolUse"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| {
+                let m = g["matcher"].as_str().unwrap_or("").to_string();
+                g["hooks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|h| {
+                        h["command"]
+                            .as_str()
+                            .is_some_and(|c| c.to_ascii_lowercase().ends_with("op-reason.exe"))
+                            && h["args"] == serde_json::json!(["--hook", "claude"])
+                    })
+                    .map(move |h| (m.clone(), h.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn op_wanted() -> (String, serde_json::Value) {
+        (
+            "Bash|PowerShell".to_string(),
+            serde_json::json!({"type": "command", "command": OP, "args": ["--hook", "claude"], "timeout": 10, "onFailure": "continue"}),
+        )
+    }
+
+    #[test]
+    fn places_and_removes_the_op_reason_hook() {
+        // 中継を使うホスト: 1 件置き、2 回目は同じ
+        let before = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"pjp hub guard\"}]}]}}").unwrap();
+        let after = with_hooks(&before, EXE, Some(OP)).unwrap();
+        let v = after.to_value();
+        assert_eq!(op_hooks(&v), vec![op_wanted()], "{v}");
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.last().unwrap()["matcher"], "Bash|PowerShell");
+        assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
+        assert_eq!(with_hooks(&after, EXE, Some(OP)).unwrap().to_value(), v);
+
+        // 前に置いたもの (別の場所の exe・別の timeout。同じ組にほかの hook) は、今の形の 1 件に差し替わり、ほかの hook は残る
+        let mut stale = v.clone();
+        stale["hooks"]["PreToolUse"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"matcher": "Bash", "hooks": [
+                {"type": "command", "command": "mine.exe"},
+                {"type": "command", "command": "D:/old/OP-REASON.EXE", "args": ["--hook", "claude"], "timeout": 5}
+            ]}));
+        let after2 = with_hooks(&OValue::parse(&stale.to_string()).unwrap(), EXE, Some(OP))
+            .unwrap()
+            .to_value();
+        assert_eq!(op_hooks(&after2), vec![op_wanted()], "{after2}");
+        assert!(after2.to_string().contains("mine.exe"), "{after2}");
+        assert!(!after2.to_string().contains("D:/old"), "{after2}");
+
+        // 中継を使わないホスト: 外し、外して空になった組は消す (ほかの登録は残る)
+        let removed = with_hooks(&after, EXE, None).unwrap().to_value();
+        assert!(op_hooks(&removed).is_empty(), "{removed}");
+        assert_eq!(
+            removed["hooks"]["PreToolUse"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|g| g["hooks"].as_array().is_some_and(|h| h.is_empty()))
+                .count(),
+            0,
+            "{removed}"
+        );
+        assert_eq!(removed, with_hooks(&before, EXE, None).unwrap().to_value());
+
+        // args の違う op-reason.exe の登録 (ほかの道具が置いたもの) には触らない
+        let other = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"C:\\\\x\\\\op-reason.exe\", \"args\": [\"--hook\", \"codex\"]}]}]}}").unwrap();
+        let kept = with_hooks(&other, EXE, None).unwrap().to_value();
+        assert!(kept.to_string().contains("\"codex\""), "{kept}");
+    }
+
+    /// Linux の bootstrap-claude-hook.sh の sync_op_reason_hook が置く形と、event・args・timeout が同じ
+    #[test]
+    fn op_reason_hook_follows_linux() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../nix/scripts/bootstrap-claude-hook.sh"),
+        )
+        .unwrap();
+        assert!(
+            text.contains(".hooks.PreToolUse += [{matcher: \"Bash\", hooks: [{type: \"command\", command: $cmd, args: [\"--hook\", \"claude\"], timeout: 10}]}]"),
+            "Linux の登録の形が変わった (event・matcher・args・timeout をここと揃える)"
+        );
+        assert_eq!(
+            linux_form(OP_REASON_MATCHER, ""),
+            Some(("Bash".to_string(), String::new()))
+        );
+        assert_eq!(op_reason_hook::TIMEOUT_SECS, 10);
+    }
 
     #[test]
     fn adds_exec_form_entries_and_keeps_others() {
@@ -275,7 +467,7 @@ mod tests {
             "{\"theme\": \"dark\", \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"pjp hub guard\"}]}]}, \"env\": {}}",
         )
         .unwrap();
-        let after = with_hooks(&before, EXE).unwrap();
+        let after = with_hooks(&before, EXE, None).unwrap();
         let text = after.to_pretty();
         assert!(text.find("\"theme\"").unwrap() < text.find("\"hooks\"").unwrap());
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
@@ -303,7 +495,7 @@ mod tests {
             "pr-assignee-nudge"
         );
         // 2 回目は同じ
-        assert_eq!(with_hooks(&after, EXE).unwrap().to_value(), v);
+        assert_eq!(with_hooks(&after, EXE, None).unwrap().to_value(), v);
     }
 
     #[test]
@@ -313,7 +505,7 @@ mod tests {
             old = "D:/old/dotfiles-claude.exe"
         ))
         .unwrap();
-        let after = with_hooks(&before, EXE).unwrap().to_value();
+        let after = with_hooks(&before, EXE, None).unwrap().to_value();
         let pre = after["hooks"]["PreToolUse"].as_array().unwrap();
         // 前の口だけの組は消え、ほかの hook がある組は残る
         assert_eq!(
@@ -331,11 +523,20 @@ mod tests {
 
     #[test]
     fn rejects_odd_shapes() {
-        assert!(with_hooks(&OValue::parse("{\"hooks\": []}").unwrap(), EXE).is_err());
+        assert!(with_hooks(&OValue::parse("{\"hooks\": []}").unwrap(), EXE, None).is_err());
         assert!(
             with_hooks(
                 &OValue::parse("{\"hooks\": {\"PostToolUse\": {}}}").unwrap(),
-                EXE
+                EXE,
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            with_hooks(
+                &OValue::parse("{\"hooks\": {\"PreToolUse\": {}}}").unwrap(),
+                EXE,
+                Some(OP)
             )
             .is_err()
         );
@@ -363,6 +564,48 @@ mod tests {
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         let o = ClaudeHook.run(&mut ctx, Mode::Check).remove(0);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        // 中継を使わないホストには op-reason の hook を置かない
+        let text = std::fs::read_to_string(t.path().join("home/.claude/settings.json")).unwrap();
+        assert!(!text.contains("op-reason"), "{text}");
+    }
+
+    /// 中継を使うホスト: op-reason の hook を置き、op-reason.exe が無ければ締めの行に知らせる。入っていれば知らせない
+    #[test]
+    fn step_places_op_reason_hook_on_relay_hosts() {
+        let t = TempDir::new("claude-hook-op");
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let host = crate::host::parse(
+            "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host,
+            sys: &sys,
+            out: &mut out,
+        };
+        let o = ClaudeHook
+            .run(&mut ctx, Mode::Apply { force: false })
+            .remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(o.notes.iter().any(|n| n.contains("op-reason.exe")), "{o:?}");
+        let op = op_reason_hook::exe(&ctx);
+        let text = std::fs::read_to_string(t.path().join("home/.claude/settings.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(op_hooks(&v).len(), 1, "{text}");
+        assert_eq!(op_hooks(&v)[0].1["command"], op.to_string_lossy().as_ref());
+        t.write("home/AppData/Local/Programs/op-reason/op-reason.exe", "x");
+        let o = ClaudeHook.run(&mut ctx, Mode::Check).remove(0);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert!(
+            !o.notes.iter().any(|n| n.contains("op-reason.exe")),
+            "{o:?}"
+        );
     }
 
     /// Linux の bootstrap-claude-hook.sh の `register <event> <matcher> <if> "${…}"` の行と、同じ hook の組が同じ

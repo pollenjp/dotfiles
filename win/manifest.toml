@@ -122,6 +122,16 @@ dst = "%USERPROFILE%/.config/powershell/Install-OpReason.ps1"
 hint = "PowerShell で Install-OpReason -Check を打つと、固定した版との差が分かる (setup --update が入れて揃えるのは、WSL の op の wrapper (op-reason) を入れるマシンだけ。ほかのマシンでも Install-OpReason で入れられる)"
 runnerHint = "PowerShell で Install-OpReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 op-reason が入れて揃えるのは、ホストの値の [tools] onePassword が on のホストだけ。ほかのホストでも Install-OpReason で入れられる)"
 
+# op-reason の SSH の理由の hook (op-reason.exe --hook claude|codex|agy。0.10.0 から) の設定 (forward・ssh-commands)。op-reason は読むだけで
+# 書かない。Linux の home-manager (nix/home/modules/op-reason.nix) も同じファイルを ~/.config/op-reason/hook.json に置くので、nix/ に置いて
+# base = "nix" で配る。hook を登録するのは SSH の中継を使うホストだけ (runner の手順 claude-hook・codex-hooks・agy-hooks。README.md の
+# 「op-reason の SSH の理由の hook」)。登録しないホストでは読まれない
+[[files]]
+base = "nix"
+src = "files/op-reason/hook.json"
+dst = "%LOCALAPPDATA%/op-reason/hook.json"
+hint = "op-reason の SSH の理由の hook が呼び出しのたびに読む (読み直しは要らない)。hook を登録するのは、op-reason の SSH の中継を使う Windows の runner のホストだけ"
+
 [[files]]
 src = "openssh/Install-Sshd.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Sshd.ps1"

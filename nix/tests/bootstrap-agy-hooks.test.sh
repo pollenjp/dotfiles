@@ -12,6 +12,9 @@
 #   - 既存の他キー (ユーザー定義 hook) と順序を維持し、古い dotfiles-* キーを掃除し、変更時に退避ファイルを作る
 #   - hooks.json が JSON として壊れているときは上書きせず非 0 で終了する
 #   - guard スクリプトが欠けているときは非 0 で終了する
+#   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、キー dotfiles-op-reason に
+#     matcher run_command の `<hook.command> --hook agy` (timeout 10) を置く (2 回目は無変更。ユーザーのキーは残す)。hook.enable が
+#     false になれば外す。hook.command が無ければ置かずに知らせる (exit 0)
 
 set -u -o pipefail
 
@@ -118,6 +121,59 @@ if HOME="${h4}" bash "${script}" >/dev/null 2>&1; then
   ng "guard 欠落" "0 で終了した"
 else
   ok "guard 未配置なら非 0 で終了する"
+fi
+
+# 5. op-reason の hook (op-reason.json の hook.enable)
+op_state() {
+  mkdir -p "$1/.local/state/dotfiles"
+  jq -cn --argjson e "$2" --arg c "$3" \
+    '{enable: true, exe: null, sshRelay: {enable: $e, mode: "per-call"}, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    >"$1/.local/state/dotfiles/op-reason.json"
+}
+h5="${work}/h5"
+setup_home "${h5}"
+op="${h5}/profile/bin/op-reason"
+mkdir -p "${op%/*}"
+printf '#!%s\nexit 0\n' "${BASH}" >"${op}"
+chmod +x "${op}"
+op_state "${h5}" true "${op}"
+mkdir -p "${h5}/.gemini/config"
+jq -n '{"z-user-hook": {PreToolUse: []}}' >"${h5}/.gemini/config/hooks.json"
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+rc=$?
+hooks5="${h5}/.gemini/config/hooks.json"
+want=$(jq -cn --arg c "${op} --hook agy" '{PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 10}]}]}')
+if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-op-reason"]' "${hooks5}") == "${want}" ]] \
+  && [[ $(jq -r 'keys_unsorted[0]' "${hooks5}") == z-user-hook ]] \
+  && [[ $(jq 'keys | length' "${hooks5}") == 8 ]]; then
+  ok "hook.enable が true なら、dotfiles-op-reason に run_command の <hook.command> --hook agy (timeout 10) を置き、ユーザーのキーを残す"
+else
+  ng "op-reason の hook を置く" "rc=${rc} $(cat "${hooks5}")"
+fi
+cp "${hooks5}" "${work}/h5-first.json"
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+if cmp -s "${hooks5}" "${work}/h5-first.json"; then
+  ok "op-reason の hook を置いた後の 2 回目は無変更"
+else
+  ng "op-reason の hook の冪等" "$(diff "${work}/h5-first.json" "${hooks5}")"
+fi
+op_state "${h5}" false ""
+HOME="${h5}" bash "${script}" >/dev/null 2>&1
+if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 7 ]]; then
+  ok "hook.enable が false になれば dotfiles-op-reason を外す"
+else
+  ng "op-reason の hook を外す" "$(cat "${hooks5}")"
+fi
+h6="${work}/h6"
+setup_home "${h6}"
+op_state "${h6}" true "${h6}/profile/bin/op-reason"
+HOME="${h6}" bash "${script}" >"${h6}/out" 2>&1
+rc=$?
+if [[ ${rc} == 0 ]] && [[ $(jq 'has("dotfiles-op-reason")' "${h6}/.gemini/config/hooks.json") == false ]] \
+  && grep -qF 'op-reason の hook を登録しません' "${h6}/out"; then
+  ok "hook.command が無ければ dotfiles-op-reason を置かずに知らせ、exit 0"
+else
+  ng "hook.command が無い" "rc=${rc} out=$(cat "${h6}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

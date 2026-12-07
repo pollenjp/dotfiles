@@ -43,6 +43,7 @@ pub mod linker;
 pub mod local_env;
 pub mod notion;
 pub mod notion_tokens;
+pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_parity;
 pub mod pending;

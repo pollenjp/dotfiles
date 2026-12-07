@@ -10,10 +10,11 @@
 #
 # 入る条件は ssh.nix の ssh・ssh-add の wrapper と同じ (dotfiles.wsl.enable と dotfiles.onePassword.enable が両方 true)。
 # op そのものの option は持たない。Claude の hook (files/claude/hooks/op-reason-guard.sh・ssh-agent-notice.sh) はどのマシンにも
-# 置くので (claude.nix)、この op があるかと SSH の中継を使うかを ~/.local/state/dotfiles/claude-op-reason.json
-# ({"enable": <bool>, "exe": "<op-reason.exe の WSL のパス>" | null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}}) で
-# 知らせる。false でも必ず書く。exe は下の OPREASON_EXE と同じ (Windows のユーザー名が無ければ null。hook が中継の --status を
-# 打つ)。pjp-op-env・pjp-op-ref (home/modules/op-env.nix) と bootstrap-windows-op-reason.sh も、同じファイルを読む。
+# 置くので (claude.nix)、この op があるかと SSH の中継を使うかを ~/.local/state/dotfiles/op-reason.json
+# ({"enable": <bool>, "exe": "<op-reason.exe の WSL のパス>" | null, "sshRelay": {"enable": <bool>, "mode": "<モード>"},
+# "hook": {"enable": <bool>, "command": "<op-reason のパス>" | null}}) で知らせる。false でも必ず書く。exe は下の OPREASON_EXE と
+# 同じ (Windows のユーザー名が無ければ null。hook が中継の --status を打つ)。hook は下の SSH の理由の hook。pjp-op-env・pjp-op-ref
+# (home/modules/op-env.nix)・bootstrap-windows-op-reason.sh・bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh も、同じファイルを読む。
 #
 # SSH の中継 (dotfiles.opReason.sshRelay。Windows の op-reason.exe --ssh-agent を logon の task で起こし、WSL と Windows の
 # ssh を向ける) は、Windows の受け持ちを runner に切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ使える (下の
@@ -32,6 +33,18 @@
 #
 # 表示の言語 (OPREASON_LANG) は既定にしない。op-reason が窓で選んだ言語、無ければ OPREASON_LANG、無ければ英語で決める
 # (nix/README.md の「表示の言語」)。
+#
+# SSH の理由の hook (0.10.0 からの op-reason --hook claude|codex|agy。エージェントがシェルのコマンドを打つ前に動き、理由の無い
+# コマンドの頭に tool の説明を理由として付け、ssh が見えるコマンドに理由が無ければ止め、hc exec に --env で理由を渡す) は、SSH の
+# 中継を使うマシン (dotfiles.opReason.sshRelay.enable) だけ登録する (理由が見えるのは中継の窓だけで、ほかのマシンでは止めるだけに
+# なる)。登録するのは setup の bootstrap-claude-hook.sh・bootstrap-codex-hooks.sh・bootstrap-agy-hooks.sh で、op-reason.json の
+# hook ({"enable": <bool>, "command": "<profile の bin の op-reason>" | null}) を読んで、足す・外す。command を profile の bin に
+# するのは、世代を切り替えても変わらず、Codex が hook の中身で覚える信頼が版上げで外れないため。
+#
+# hook の設定 ~/.config/op-reason/hook.json (files/op-reason/hook.json。op-reason は読むだけで書かない) は、op-reason を入れる
+# マシンに置く (hook を登録しないマシンでは読まれない)。forward は hc exec だけ (hc run は --env を受けない。hc 0.1.22)、
+# ssh-commands は dotfiles の中の ssh の包みのうち名前が ssh でないもの (Windows の pf)。Windows は同じファイルを win/manifest.toml が
+# %LOCALAPPDATA%\op-reason\hook.json へ配る。
 #
 # fish の op と op-reason の補完 (op を呼ばない。pkgs/op-reason が出したもの) も、入るマシンにだけ ~/.config/fish/completions に置く。
 # fish に同梱の op の補完は、補完を初めて使うときに op completion fish を打ち、wrapper が理由なしとして断った文を端末に出す。fish は
@@ -61,6 +74,10 @@ let
       null
     else
       "/mnt/c/Users/${windowsUserName}/AppData/Local/Programs/op-reason/op-reason.exe";
+
+  # SSH の理由の hook を登録するか (中継を使うマシンだけ) と、hook が起こす op-reason (profile の bin。世代を切り替えても変わらない)
+  hook = relay.enable;
+  hookCommand = "${config.home.profileDirectory}/bin/op-reason";
 
   wrapped =
     pkgs.runCommand "op-reason-dotfiles-${opReason.version}"
@@ -99,11 +116,17 @@ in
 
   home.packages = lib.optional enable wrapped;
 
-  xdg.configFile = lib.mkIf (enable && config.programs.fish.enable) {
-    "fish/completions/op.fish".source = "${opReason}/share/fish/vendor_completions.d/op.fish";
-    "fish/completions/op-reason.fish".source =
-      "${opReason}/share/fish/vendor_completions.d/op-reason.fish";
-  };
+  xdg.configFile = lib.mkMerge [
+    (lib.mkIf (enable && config.programs.fish.enable) {
+      "fish/completions/op.fish".source = "${opReason}/share/fish/vendor_completions.d/op.fish";
+      "fish/completions/op-reason.fish".source =
+        "${opReason}/share/fish/vendor_completions.d/op-reason.fish";
+    })
+    # SSH の理由の hook の設定 (forward と ssh-commands)。op-reason を入れるマシンに置く (hook を登録しないマシンでは読まれない)
+    (lib.mkIf enable {
+      "op-reason/hook.json".source = ../../files/op-reason/hook.json;
+    })
+  ];
 
   # sshRelay は中継を使わないマシンにも書く (hook は enable が true のときだけ中継の文にする)。
   # pjp-op-env・pjp-op-ref は "enable": true をファイルのどこかに探す (jq を使わない) が、sshRelay.enable が true なら上の
@@ -116,6 +139,11 @@ in
       sshRelay = {
         enable = relay.enable;
         inherit (relay) mode;
+      };
+      # SSH の理由の hook (bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh と ssh-agent-notice.sh が読む)。登録しないマシンも書く
+      hook = {
+        enable = hook;
+        command = if hook then hookCommand else null;
       };
     }
     + "\n";

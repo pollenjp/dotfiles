@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- **op-reason を 0.10.0 に上げ、SSH の中継を使うホストの Claude Code・Codex CLI・Antigravity (`agy`) に op-reason の SSH の理由の hook (`op-reason --hook claude|codex|agy`) を登録するようにしました。**
+  - WSL の実行ファイル (`nix/pkgs/op-reason/`) と Windows の zip (`win/op-reason/Install-OpReason.ps1`) を同じ版にしました。0.10.0 の `op-reason-ssh` は呼び出しの事実を `ssh.exe` の環境でなく頭の引数 `-o#OPREASON_SSH_CALL=<base64>` で渡すので、**SSH の中継を使うホストでは Windows の `dotfiles apply` を先に、WSL の `setup --update` を後に**流してください (前の中継は WSL からの ssh を `op-reason-ssh` を通らないものとして聞きます)。中継を使わないホストはどちらが先でも構いません。
+  - hook は、理由 (`OPREASON_SSH_REASON`) の無いコマンドの頭に tool の説明を理由として付け (Codex は説明の欄が無いので付けません)、ssh が見えるコマンド (`ssh`・`scp`・`rsync` の `<host>:`・`git push` など) に理由が無ければ止め、`hc exec` に `--env` で理由を渡します。登録するのは SSH の中継を使うホスト (WSL は `dotfiles.opReason.sshRelay.enable`、Windows はホストの値の `[tools] opReasonSshRelay`) だけで、ほかのホストでは前に登録したものを外します。Linux は setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が `~/.local/state/dotfiles/op-reason.json` の新しい欄 `hook` を読んで登録し、Windows は runner の手順 `claude-hook`・`codex-hooks`・`agy-hooks` が登録します。Codex に足したときは、Codex の `/hooks` で信頼し直してください。
+  - hook の設定 `hook.json` (`nix/files/op-reason/hook.json`。forward は `hc exec` だけで、`--env` を受けない `hc run` は書きません。`ssh-commands` に `pf`) を、Linux は `~/.config/op-reason/hook.json` (op-reason を入れるマシン)、Windows は `%LOCALAPPDATA%\op-reason\hook.json` (手順 `files`) に置きます。
+  - Claude の hook `ssh-agent-notice.sh` は、op-reason の hook を登録したマシンでは、その hook が止める呼び出しで黙り、ほかは説明を「理由 (Bash の説明から)」として知らせるようにしました (次から理由を付けるよう Claude に足す 1 文は出しません)。手順と確かめ方は `nix/README.md` の「SSH の呼び出しに理由を付けるフック」と `win/README.md` の「op-reason の SSH の理由の hook」です。
+
 - **Windows の Antigravity CLI (`agy`) の `/browser` 機能に必要な前提を runner と設定グループに組み込みました。**
   - 版を固定しない winget のアプリとして Node.js (LTS) (`OpenJS.NodeJS.LTS`、`-Command npx`、machine スコープで UAC の確認あり) を入っていなければ入れる手順 `nodejs` と道具の switch `windowsNodejs` (`dotfiles.wsl.windowsFiles.nodejs.enable`。**all で on、minimum では off**) を追加しました。
   - `windowsAgy` に runner 側の依存 (`runnerRequires`) として `windowsNodejs` (`npx` 経由で Chrome DevTools MCP を起動する) と `windowsChrome` (ローカルの Google Chrome (v144+) へ接続する) を追加しました。

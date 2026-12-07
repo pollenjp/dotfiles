@@ -17,6 +17,10 @@
 #     - claude-op-reason.json の exe は、包みが既定にする OPREASON_EXE と同じ op-reason.exe の WSL のパス (Windows のユーザー名の
 #       無いマシンは null。hook が中継の --status を打つ op-reason.exe)
 #     - SSH の中継 (dotfiles.opReason.sshRelay) を使うマシンの sshRelay は enable が true で、mode は option の値 (show-only も)
+#     - op-reason.json の hook (SSH の理由の hook を登録するか) は、中継を使うマシンだけ enable が true で、command は profile の
+#       bin の op-reason。ほかのマシン (入らないマシンも) は enable が false・command が null
+#     - hook の設定 ~/.config/op-reason/hook.json は、入るマシン (中継を使わないマシンも) に files/op-reason/hook.json を置き、
+#       入らないマシンには置かない
 #     - 中継を使うマシンの ~/.local/bin/ssh は op-reason-ssh を起こす files/bin/ssh-wsl-op-reason.sh、使わない WSL + 1Password の
 #       マシンは今の files/bin/ssh-wsl.sh のまま (WSL + 1Password でないマシンには置かない)
 #     - 中継は、Windows の受け持ちを runner に切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ使える (win/ を配る WSL・
@@ -36,7 +40,10 @@
 #       OPREASON_EXE があれば、そちらを探す (既定は --set-default)
 #     - profile の op-reason-log は、呼び名どおり記録を見る道具として動き、上の断りを表に出す
 #     - profile の op-reason-ssh は、呼び名どおり ssh.exe (OPREASON_SSH_EXE の偽物) を引数そのままで起こしてその終了コードで終わり、
-#       呼び出しの事実 (OPREASON_SSH_CALL) を渡す。ssh.exe が無ければ 127 で断る。op の記録には書かない
+#       呼び出しの事実を頭の引数 -o#OPREASON_SSH_CALL=<base64> で渡す (0.10.0 から。事実と理由は ssh.exe の環境に置かない)。
+#       ssh.exe が無ければ 127 で断る。op の記録には書かない
+#     - 置いた hook.json を、この版の op-reason --hook claude が読む: hc exec には --env で理由 (pct:) と出どころを足し、hc run には
+#       足さない (hc run は --env を受けない)。ssh-commands の pf は ssh として、理由が無ければ止める
 #     - 置いた補完を fish が読むと、op を呼ばずに op <Tab> の候補 (item など) と --reason を出す
 {
   lib,
@@ -119,6 +126,16 @@ let
   opOf = cfg: builtins.filter isOp cfg.home.packages;
   state = cfg: cfg.home.file.".local/state/dotfiles/op-reason.json".text;
   hook = cfg: cfg.home.file.".claude/hooks/op-reason-guard.sh";
+  hookJson = cfg: cfg.xdg.configFile."op-reason/hook.json" or null;
+  hookState = cfg: (builtins.fromJSON (state cfg)).hook;
+  hookOff = {
+    enable = false;
+    command = null;
+  };
+  hookOn = cfg: {
+    enable = true;
+    command = "${cfg.home.profileDirectory}/bin/op-reason";
+  };
   fishCompletion = cfg: name: cfg.xdg.configFile."fish/completions/${name}.fish" or null;
   hasFishCompletion = cfg: fishCompletion cfg "op" != null || fishCompletion cfg "op-reason" != null;
   exeFor = user: "/mnt/c/Users/${user}/AppData/Local/Programs/op-reason/op-reason.exe";
@@ -163,6 +180,7 @@ let
                 enable = false;
                 mode = "per-call";
               };
+              hook = hookOff;
             }
           )
           [
@@ -183,6 +201,7 @@ let
                 enable = false;
                 mode = "per-call";
               };
+              hook = hookOff;
             }
           )
           [
@@ -203,6 +222,29 @@ let
             enable = true;
             mode = "show-only";
           };
+    }
+    {
+      name = "op-reason.json の hook は、中継を使うマシンだけ enable が true で command が profile の bin の op-reason (show-only も)";
+      ok =
+        hookState wslRelay == hookOn wslRelay
+        && hookState wslRelayShowOnly == hookOn wslRelayShowOnly
+        && lib.hasSuffix "/bin/op-reason" (hookState wslRelay).command;
+    }
+    {
+      name = "hook.json は入るマシン (中継を使わないマシンも) に files/op-reason/hook.json を置き、入らないマシンには置かない";
+      ok =
+        lib.all
+          (cfg: hookJson cfg != null && "${(hookJson cfg).source}" == "${../files/op-reason/hook.json}")
+          [
+            wslOp
+            wslRunnerNoRelay
+            wslRelay
+          ]
+        && lib.all (cfg: hookJson cfg == null) [
+          wslOnly
+          opOnly
+          plain
+        ];
     }
     {
       name = "claude-op-reason.json の exe は包みの OPREASON_EXE と同じ (wsl.onePassword.windowsUserName だけのマシンも。中継を使うマシンも)";
@@ -353,17 +395,20 @@ pkgs.runCommand "op-reason-state" { nativeBuildInputs = lib.optional buildChecks
     fi
     echo "ok   profile の op-reason-log は記録を見る道具として動き、上の断りを表に出す"
 
-    # op-reason-ssh: 偽の ssh.exe (引数と OPREASON_SSH_CALL の有る無しを書いて 7 で終わる) を引数そのままで起こす。無ければ 127
+    # op-reason-ssh: 偽の ssh.exe (引数と、環境に OPREASON_SSH_CALL・OPREASON_SSH_REASON があるかを書いて 7 で終わる) を、頭に事実の引数
+    # -o#OPREASON_SSH_CALL=<base64> を足して (0.10.0 から)、続く引数そのままで起こす。事実と理由は ssh.exe の環境に置かない。無ければ 127
     home=$TMPDIR/h2
     mkdir -p "$home"
-    printf '#!%s\nprintf "%%s\\n" "$@" >"%s/ssh-args"\n[[ -n $OPREASON_SSH_CALL ]] && echo call >"%s/ssh-call"\nexit 7\n' \
+    printf '#!%s\nprintf "%%s\\n" "$@" >"%s/ssh-args"\n[[ -n $OPREASON_SSH_CALL$OPREASON_SSH_REASON ]] && echo env >"%s/ssh-env"\nexit 7\n' \
       "$BASH" "$TMPDIR" "$TMPDIR" >"$TMPDIR/ssh.exe"
     chmod +x "$TMPDIR/ssh.exe"
     rc=0
-    env -i PATH=/nonexistent HOME="$home" OPREASON_SSH_EXE="$TMPDIR/ssh.exe" "$profile/bin/op-reason-ssh" -o "BatchMode yes" host true \
-      >"$TMPDIR/out" 2>"$TMPDIR/err" || rc=$?
-    if [[ $rc != 7 ]] || [[ $(cat "$TMPDIR/ssh-args") != $'-o\nBatchMode yes\nhost\ntrue' ]] || [[ ! -e $TMPDIR/ssh-call ]]; then
-      echo "op-reason-state: profile の op-reason-ssh が ssh.exe を引数そのままで、OPREASON_SSH_CALL を付けて起こさない (rc=$rc): $(cat "$TMPDIR/err")" >&2
+    env -i PATH=/nonexistent HOME="$home" OPREASON_SSH_EXE="$TMPDIR/ssh.exe" OPREASON_SSH_REASON="試す" \
+      "$profile/bin/op-reason-ssh" -o "BatchMode yes" host true >"$TMPDIR/out" 2>"$TMPDIR/err" || rc=$?
+    args=$(cat "$TMPDIR/ssh-args")
+    if [[ $rc != 7 ]] || [[ $args != '-o#OPREASON_SSH_CALL='* ]] || [[ ''${args#*$'\n'} != $'-o\nBatchMode yes\nhost\ntrue' ]] \
+      || [[ -e $TMPDIR/ssh-env ]]; then
+      echo "op-reason-state: profile の op-reason-ssh が ssh.exe を、頭に事実の引数を足して続く引数そのままで、環境に事実と理由を置かずに起こさない (rc=$rc): $args $(cat "$TMPDIR/err")" >&2
       exit 1
     fi
     rc=0
@@ -376,7 +421,31 @@ pkgs.runCommand "op-reason-state" { nativeBuildInputs = lib.optional buildChecks
       echo "op-reason-state: op-reason-ssh が op の記録 (log.jsonl) に書いた" >&2
       exit 1
     fi
-    echo "ok   profile の op-reason-ssh は ssh.exe を引数そのままで OPREASON_SSH_CALL を付けて起こし、その終了コードで終わる。無ければ 127"
+    echo "ok   profile の op-reason-ssh は ssh.exe を、頭の -o#OPREASON_SSH_CALL=<base64> と続く引数そのままで起こし (環境に事実と理由を置かない)、その終了コードで終わる。無ければ 127"
+
+    # 置いた hook.json を、この版の op-reason --hook claude が読む (OPREASON_HOOK_CONFIG で渡す)
+    hookcfg=${(hookJson wslOp).source}
+    hookrun() {
+      env -i PATH=/nonexistent HOME="$TMPDIR/h3" OPREASON_HOOK_CONFIG="$hookcfg" "$profile/bin/op-reason" --hook claude
+    }
+    q=\'
+    got=$(hookrun <<<'{"hook_event_name":"PreToolUse","tool_name":"Bash","permission_mode":"default","tool_input":{"command":"hc exec --on m -- make deploy","description":"Deploy it"}}')
+    want='hc exec --env OPREASON_SSH_REASON=pct:Deploy%20it --env OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy'
+    if [[ $got != *"export OPREASON_SSH_REASON=$q"'Deploy it'"$q"' OPREASON_SSH_REASON_SOURCE=bash-description; '"$want"* ]]; then
+      echo "op-reason-state: hook.json の forward で、hc exec に --env の理由と出どころが付かない: $got" >&2
+      exit 1
+    fi
+    got=$(hookrun <<<'{"hook_event_name":"PreToolUse","tool_name":"Bash","permission_mode":"default","tool_input":{"command":"hc run --on m -- make deploy","description":"Deploy it"}}')
+    if [[ $got != *"; hc run --on m -- make deploy"'"'* ]] || [[ $got == *'--env'* ]]; then
+      echo "op-reason-state: hc run に --env が付いた (hc run は --env を受けない): $got" >&2
+      exit 1
+    fi
+    got=$(hookrun <<<'{"hook_event_name":"PreToolUse","tool_name":"Bash","permission_mode":"default","tool_input":{"command":"pf web","description":"Forward"}}')
+    if [[ $got != *'"permissionDecision":"deny"'* ]] || [[ $got != *'(pf)'* ]]; then
+      echo "op-reason-state: hook.json の ssh-commands の pf を、理由が無いのに止めない: $got" >&2
+      exit 1
+    fi
+    echo "ok   置いた hook.json を op-reason --hook claude が読む: hc exec に --env の理由 (pct:) と出どころを足し、hc run には足さず、pf は理由が無ければ止める"
 
     # 置いた補完を fish の補完の置き場の頭に足し、偽の op (呼ばれたら印を書いて 2 で終わる) で op <Tab> の候補を見る
     mkdir -p "$TMPDIR/comp" "$TMPDIR/bin" "$TMPDIR/fish-home"

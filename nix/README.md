@@ -1895,6 +1895,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `op`・`op-reason`・`op-reason-log` (PATH) | `nix/pkgs/op-reason/` (WSL + 1Password のマシンだけ。自作の OSS の op-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/op-reason.nix` が包む。[後述](#wsl-の-op-を理由つきで呼ぶ-1password-cli)) |
 | `~/.config/fish/completions/op.fish`・`op-reason.fish` | `nix/pkgs/op-reason/` (上の `op` があるマシンだけ。op-reason が出した、op を呼ばない補完。同上) |
 | `~/.local/state/dotfiles/op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。hook・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
+| `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json` (上の `op` があるマシンだけ。op-reason の SSH の理由の hook の設定。[後述](#ssh-の呼び出しに理由を付けるフック)) |
 | `pjp-google-ime` (PATH) | `nix/pkgs/pjp-google-ime/` (`wsl.windowsFiles.enable` のマシンだけ。[後述](#windows-側のファイルを配る)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
@@ -2791,9 +2792,10 @@ op の stdout（binary も）・stderr・終了コードは変えない。終了
 | --- | --- |
 | `op`・`op-reason`・`op-reason-log`・`op-reason-ssh`（PATH） | `nix/pkgs/op-reason/` を `nix/home/modules/op-reason.nix` が包んだもの。1 つの実行ファイルを呼び名で切り替える（`op-reason-log` は記録を見る道具。`op-reason-ssh` は下の行）。包みは `OPREASON_EXE` を既定にする（`--set-default`。環境に値があればそちらが勝つ）: Windows の `op-reason.exe` の WSL のパス。`Install-OpReason.ps1` の既定の置き場所 `%LOCALAPPDATA%\Programs\op-reason` を `wsl.windowsUserName` で組み立てた `/mnt/c/Users/<名前>/AppData/Local/Programs/op-reason/op-reason.exe`。表示の言語は決めない（[後述](#表示の言語)） |
 | Windows の `op-reason.exe`・`launcher.ps1`・`powershell-entry\` | `%LOCALAPPDATA%\Programs\op-reason`。`setup --update` の `nix/scripts/bootstrap-windows-op-reason.sh` が `Install-OpReason.ps1` で、WSL と同じ版を Release から落として SHA-256 を確かめて入れ、版がずれていれば入れ替える（win/ を配るマシンだけ。受け持ちを Windows の runner に切り替えたホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じく揃える。[`win/README.md`「op-reason」](../win/README.md#op-reason)）。Windows の PATH には足さない（WSL は `OPREASON_EXE` で見つけ、`launcher.ps1` はその隣から探す） |
-| `op-reason-ssh`（0.4.0 から） | Windows の `ssh.exe` を、引数と stdin・stdout・stderr をそのままに、呼び出しの事実（Linux の側の根のプロセス・呼び手・herdr・場所・distro・理由。`OPREASON_SSH_CALL` に入れて `WSLENV` で渡す）を付けて起こす。Windows の SSH の中継（`op-reason.exe --ssh-agent`）が、見えない Linux のプロセスを窓に出すためのもの。SSH の中継を使うマシン（`dotfiles.opReason.sshRelay.enable`。[後述](#ssh-の中継を使う)）では WSL の `ssh` の wrapper がこれを起こし（`git`・`rsync` も PATH の `ssh` なので通る）、ほかのマシンでは名前を PATH に置くだけ。中継へ向けるのは Windows の ssh の設定の `IdentityAgent` で、`op-reason-ssh` 自身は向けない（中継を使わないマシンでは、ふつうの `ssh.exe` と同じに動く）。`ssh.exe` は PATH（Windows の PATH を残した WSL の PATH）か `OPREASON_SSH_EXE` で探し、無ければ 127 で断る |
+| `op-reason-ssh`（0.4.0 から） | Windows の `ssh.exe` を、引数と stdin・stdout・stderr をそのままに、呼び出しの事実（Linux の側の根のプロセス・呼び手・herdr・場所・distro・理由。0.10.0 からは `ssh.exe` の頭の引数 `-o#OPREASON_SSH_CALL=<base64>`（OpenSSH は注釈と読み、中継が外してから窓に出す）で渡し、`ssh.exe` の環境には置かない。0.9.1 までは `OPREASON_SSH_CALL` に入れて `WSLENV` で渡した）を付けて起こす。Windows の SSH の中継（`op-reason.exe --ssh-agent`）が、見えない Linux のプロセスを窓に出すためのもの。SSH の中継を使うマシン（`dotfiles.opReason.sshRelay.enable`。[後述](#ssh-の中継を使う)）では WSL の `ssh` の wrapper がこれを起こし（`git`・`rsync` も PATH の `ssh` なので通る）、ほかのマシンでは名前を PATH に置くだけ。中継へ向けるのは Windows の ssh の設定の `IdentityAgent` で、`op-reason-ssh` 自身は向けない（中継を使わないマシンでは、ふつうの `ssh.exe` と同じに動く）。`ssh.exe` は PATH（Windows の PATH を残した WSL の PATH）か `OPREASON_SSH_EXE` で探し、無ければ 127 で断る |
 | fish の補完 | `~/.config/fish/completions/op.fish`・`op-reason.fish`（op-reason が `--completion fish` で出した、op を呼ばない補完）。fish に同梱の op の補完は `op completion fish` を打ち、wrapper が理由なしとして断った文が端末に出るので、それより先に読まれる場所に置く |
-| `~/.local/state/dotfiles/op-reason.json` | この `op` があるマシンか・`op-reason.exe` の WSL のパス・SSH の中継を使うか（`{"enable": <bool>, "exe": "<パス>" \| null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}}`。`exe` は上の `OPREASON_EXE` の既定と同じ）。hook（[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)・[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh` が読む |
+| `~/.local/state/dotfiles/op-reason.json` | この `op` があるマシンか・`op-reason.exe` の WSL のパス・SSH の中継を使うか・SSH の理由の hook を登録するか（`{"enable": <bool>, "exe": "<パス>" \| null, "sshRelay": {"enable": <bool>, "mode": "<モード>"}, "hook": {"enable": <bool>, "command": "<op-reason のパス>" \| null}}`。`hook` は中継を使うマシンだけ on で、`command` は profile の bin の `op-reason`。`exe` は上の `OPREASON_EXE` の既定と同じ）。hook（[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)・[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）・`pjp-op-env`・`pjp-op-ref`・`bootstrap-windows-op-reason.sh`・`bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh` が読む |
+| op-reason の SSH の理由の hook（0.10.0 から） | `op-reason --hook claude\|codex\|agy` を、SSH の中継を使うマシンの Claude Code・Codex・agy に登録する（setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh`）。設定の `~/.config/op-reason/hook.json`（`nix/files/op-reason/hook.json`）は、この `op` があるマシンに置く（[後述](#ssh-の呼び出しに理由を付けるフック)） |
 
 win/ を配らないマシン（`wsl.windowsFiles.enable = false`）では、Windows の側を setup が入れない。受け持ちを Windows の runner に切り替えた
 ホストでは、Windows の `dotfiles apply` の手順 `op-reason` が同じ場所に入れて揃える（Windows のホストの値の `[tools]` に `onePassword = true`。
@@ -2819,6 +2821,9 @@ on のマシンでは:
   `ssh-add`（`ssh-add.exe`）は今のまま。git・rsync は PATH の `ssh` を使うので通る。`scp`・`sftp` は `/usr/bin/ssh` を起こすので通らない
 - `op-reason.json` の `sshRelay` が on になり、hook（[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック)）が、ssh を打つ前に
   「op-reason の窓が出るかも」と知らせ、理由（`OPREASON_SSH_REASON`）を付けさせる
+- `op-reason.json` の `hook` が on になり、setup が op-reason の SSH の理由の hook（`op-reason --hook claude|codex|agy`）を Claude Code・
+  Codex・agy に登録する。理由の無いコマンドには tool の説明が理由として付き、ssh が見えるコマンドは理由を付けるまで止まる
+  （[後述](#ssh-の呼び出しに理由を付けるフック)）
 - Windows の側は、Windows のホストの値の `[tools] opReasonSshRelay = true` で runner が置く。WSL の setup は Windows に触らない（`bootstrap-windows-op-reason.sh`
   は中継の引数を渡さない）。当てる順は Windows の `dotfiles apply` が先で、WSL の `setup --update` が後
 - 中継が動いていなければ鍵は使えない（黙って 1Password に直に回らない）。1 回だけ直につなぐ書き方は
@@ -2883,15 +2888,15 @@ home.sessionVariables.OPREASON_RUNNER = "launcher";   # exe を試さず launche
 ### 反映
 
 `~/dotfiles/setup --self-update --update` で入る（WSL の `op` は switch、Windows の zip は `bootstrap-windows-op-reason.sh`）。
-版を上げたときは、Windows の側を先に上げる版がある（0.3.0 がそれ。0.5.0〜0.9.1 はどちらが先でもよい。[後述](#op-reason-の新しい版を出したとき)）。
-Claude の hook の登録も同じコマンドが行う（Claude Code を起こし直すと効く）。fish の補完は新しく起こした fish から効く。前の wrapper
+版を上げたときは、Windows の側を先に上げる版がある（0.3.0 と、SSH の中継を使うマシンの 0.10.0 がそれ。0.5.0〜0.9.1 はどちらが先でもよい。[後述](#op-reason-の新しい版を出したとき)）。
+Claude の hook の登録も同じコマンドが行う（Claude Code を起こし直すと効く。SSH の理由の hook を Codex に足したときは、Codex の `/hooks` で信頼し直す）。fish の補完は新しく起こした fish から効く。前の wrapper
 （pjp-op）の記録 `~/.local/state/pjp-op/` は読まなくなる（要らなければ消してよい）。
 
 ### 確かめる
 
 ```sh
 command -v op op-reason-log op-reason-ssh  # ~/.nix-profile/bin/op・op-reason-log・op-reason-ssh
-op-reason --version                        # op-reason 0.9.1 (Windows を起こさない)
+op-reason --version                        # op-reason 0.10.0 (Windows を起こさない)
 op                                         # wrapper の使い方 (Windows を起こさない)
 fish -c 'complete -C "op "'                # fish の op の補完の候補。op を呼ばず、断りの文も出ない
 op --reason "動くかを確かめる" vault list  # 窓と承認の画面が出る。許可すると vault の一覧が出る
@@ -2919,9 +2924,9 @@ op.exe whoami                              # WSL の直の op.exe は account is
 ### op-reason の新しい版を出したとき
 
 dotfiles が入れる版は自動では上がらない。op-reason の repo で新しい版の Release を出したら、WSL と Windows の両方を **同じ PR で**
-上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.9.1
-まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した `op-reason-ssh` が中継へ渡す
-`OPREASON_SSH_CALL` も、0.4.0 から 0.9.1 まで同じ版 1）。自作のアプリの
+上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.10.0
+まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin`、0.10.0 で欄 `who` と mode `batch` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した
+`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.10.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった）。自作のアプリの
 Release なので、依存の公開からの猶予（7 日）は置かず、中身を SHA-256 で固定する（type-clipboard と同じ。依存の更新の skill
 `pjp-dotfiles-deps` も見ない）。
 
@@ -2943,7 +2948,13 @@ Release なので、依存の公開からの猶予（7 日）は置かず、中�
    `allow-ssh` と欄の `by`）と、`--skill` の案内の文だけ。0.9.1 も同じで、WSL の `op` が呼び出しの payload に欄 `stdin`（`inherit` か
 `null`）を書き、Windows の `op-reason.exe --run` と `launcher.ps1` がそれに従って `op.exe` に `NUL` を渡す。欄の無い payload（0.9.0 までの
 WSL）は `inherit` と読み、0.9.0 までの Windows の部品は欄を読み飛ばすので、片方だけ上がっても断られず、前の動きのまま。直したこと
-（WSL からの `op item edit`・`op item create` が承認の後に `invalid JSON provided` で落ちる）は、両方が 0.9.1 になって効く）:
+（WSL からの `op item edit`・`op item create` が承認の後に `invalid JSON provided` で落ちる）は、両方が 0.9.1 になって効く。0.10.0 は、SSH の
+中継を使うマシンでは Windows の側を先に上げる: 0.10.0 の `op-reason-ssh` は呼び出しの事実を `ssh.exe` の頭の引数 `-o#OPREASON_SSH_CALL=…` で
+渡し、0.9.1 までの中継は環境からしか読まないので、WSL の側だけ先に上がると、WSL からの ssh は `op-reason-ssh` を通らない WSL の ssh として
+聞かれ (理由も呼び手も出ない)、窓の ssh のコマンドに `-o#OPREASON_SSH_CALL=…` が出る。0.10.0 の中継は前の `op-reason-ssh` の環境の
+`OPREASON_SSH_CALL` も読むので、Windows の側が先なら崩れない。中継を使わないマシンはどちらが先でもよい (`op` の payload の欄 `who`・
+mode `batch` は省ける欄で、前の版の Windows の部品は欄を読み飛ばす。`op-reason --batch`・`--pre-approve` は、両方が 0.10.0 になって
+使える)）:
 
    ```sh
    ~/dotfiles/setup --self-update --steps bootstrap-windows-files,bootstrap-windows-op-reason   # Windows の op-reason を上げる
@@ -3742,10 +3753,47 @@ ssh で入ったマシンの agent は手元の PC から転送された接続�
   （1Password が画面を伏せたまま約 60 秒で時間切れになったのかもしれない）と言う。鍵の認証の失敗は、`op-reason.exe --ssh-agent --status`
   （`op-reason.exe` は `op-reason.json` の `exe`）が答えなければ中継に届かないとして、op-reason の task が 1 分のうちに起こし直す（止めた中継は `op-reason --settings relay start` で起こす）と言う。
   どちらも、中継を通さずに 1Password に直につなぐ回り道をユーザーが言わない限り使わないよう言う。`scp`・`sftp`・`autossh` と署名は今の文のまま
+- [SSH の理由の hook](#ssh-の呼び出しに理由を付けるフック) を登録したマシン（`op-reason.json` の `hook` が on）では、その hook と言うことが
+  食い違わないようにする: hook も止める接続（頭の語が `ssh`・`scp`・`sftp`・`ssh-copy-id`・`sshfs`・`autossh`・`mosh`・`rsync`・`git` の
+  「ssh の接続」）で、コマンドが `OPREASON_SSH_REASON` に触れていなければ黙る（止める文と打ち直し方は hook が返す）。中継を通るほかの
+  接続（設定の一覧の道具・`nixos-rebuild` の `--target-host` など）は、説明を「理由 (Bash の説明から): <説明>」と出し、次から付けるよう
+  Claude に足す 1 文は出さない（hook が付ける）
 - 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない（Bash を待たせないため）
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure`
   に 1 件ずつ（`Bash`）足す。0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure だけが来る
   （Claude Code 2.1.306 で確かめた）
+
+#### SSH の呼び出しに理由を付けるフック
+
+op-reason（0.10.0 から）の hook `op-reason --hook claude|codex|agy`。エージェントがシェルのコマンドを打つ前に動き、SSH の中継の窓に出る
+理由（`OPREASON_SSH_REASON`）を呼び出しごとに付ける（細部は op-reason の README の「Coding agents: a reason for each SSH call」）。理由が
+見えるのは中継の窓だけなので、dotfiles が登録するのは [SSH の中継を使うマシン](#ssh-の中継を使う)（`dotfiles.opReason.sshRelay.enable`）だけで、
+ほかのマシンでは前に登録したものを外す（中継の無いマシンで登録すると、ssh と git push を止めるだけになる。dotfiles-private の ADR 147）。
+Windows の側は runner が同じ決まりで登録する（[`win/README.md`「op-reason の SSH の理由の hook」](../win/README.md#op-reason-の-ssh-の理由の-hook)）。
+
+| すること | 中身 |
+| --- | --- |
+| 説明を理由にする | コマンドが `OPREASON_SSH_REASON` に触れていなければ、tool の説明を理由として頭に付ける（`export OPREASON_SSH_REASON='<説明>' OPREASON_SSH_REASON_SOURCE=bash-description; <コマンド>`）。script・git・ansible の中の ssh にも届く。中継の窓は「理由 (Bash の説明から)」と出す。agy はコマンドの要約（`toolSummary`）を付ける。Codex は呼び出しに説明の欄が無いので付けない |
+| ssh が見えるコマンドに理由を求める | `ssh`・`scp`・`sftp`・`rsync` の `<host>:`・git の push・pull・fetch・clone・ls-remote・ansible など（包むコマンドと `bash -c` の中も）に理由が無ければ止め、理由（何のために・どこへ）を付けて打ち直すよう返す。git の相手が HTTPS でも止める（コマンドからは分からない） |
+| 別のマシンへ理由を渡す | `hc exec` に `--env OPREASON_SSH_REASON=pct:…`・`--env OPREASON_SSH_REASON_SOURCE=…` を足す（`hook.json` の forward。値は percent-encoding で、向こうの `op-reason-ssh` と中継が戻す） |
+
+| 置くもの | 中身 |
+| --- | --- |
+| Claude Code | `~/.claude/settings.json` の `PreToolUse` の matcher `Bash` に、exec form の `{"type": "command", "command": "<profile>/bin/op-reason", "args": ["--hook", "claude"], "timeout": 10}`（`bootstrap-claude-hook.sh`） |
+| Codex CLI | `~/.codex/hooks.json` の `PreToolUse` の matcher `Bash` に `<profile>/bin/op-reason --hook codex`（timeout 10。`bootstrap-codex-hooks.sh`）。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき（と中身を変えたとき）は Codex の `/hooks` で信頼し直す |
+| agy | `~/.gemini/config/hooks.json` のキー `dotfiles-op-reason` に、matcher `run_command` の `<profile>/bin/op-reason --hook agy`（timeout 10。`bootstrap-agy-hooks.sh`）。agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない |
+| `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json`（op-reason を入れるマシンに置く。op-reason は読むだけで書かない）。forward は `hc exec` だけ（hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる）。`ssh-commands` は、dotfiles の中の ssh の包みのうち名前が ssh でない `pf`（Windows の PowerShell の関数） |
+
+- `<profile>/bin/op-reason` は `op-reason.json` の `hook.command`（home-manager の profile の bin）。世代を切り替えても変わらないので、版を
+  上げても登録は書き換わらない（Codex の信頼も外れない）。`op-reason.json` の `hook` が on なのに無ければ、setup は登録せずにそう 1 行出す
+- hook は承認しない。Claude Code には permissionDecision を付けずに書き換えたコマンドを返すので、権限の規則は頭の `export …;` を含めた
+  コマンドに当たる（書き換えで確認が増えるなら、`hook.json` の `"describe": false` で説明を理由にするのをやめる）。`plan`・`dontAsk` の
+  モードでは何もしない
+- 同じ呼び出しを書き換えるほかの hook と並べない（どのエージェントも、どちらの書き換えが勝つかを決めていない）。dotfiles の hook は書き換えを
+  返さない（止める・知らせるだけ）。[ssh-agent-notice](#1password-の-ssh-承認を知らせるフック) は、この hook が止める呼び出しでは黙り、ほかは
+  説明を理由として知らせる。[op-reason-guard](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック) は `op.exe` の直打ちを止める hook で、役目は重ならない
+- 確かめる: SSH の中継を使うマシンで `jq '.hooks.PreToolUse[] | select(.hooks[].args? == ["--hook", "claude"])' ~/.claude/settings.json`。
+  Claude Code に「`ssh <host> true` を打って」と頼むと、まず hook に止められ、理由を付けて打ち直したコマンドで中継の窓に理由が出る
 
 #### ほかの repo への参照で push・PR を止めるフック
 

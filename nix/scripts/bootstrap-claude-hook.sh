@@ -63,6 +63,14 @@
 #                会話に出たリンク (footer のバッジと同じ規則で拾う PR・チケット・cc-page) を、cc-pages の会話の
 #                トップページに全部残す (footer は 5 個まで)。Stop は matcher を使わないので付けない。turn の終わりを
 #                遅らせないよう async で走らせる (Claude を止める答えは返さない hook)
+#   PreToolUse          Bash                     op-reason --hook claude (exec form・timeout 10)
+#                op-reason (0.10.0 から) の SSH の理由の hook。理由の無いコマンドの頭に Bash の説明を理由として付け、ssh が見える
+#                コマンドに理由が無ければ止め、hc exec に --env で理由を渡す (~/.config/op-reason/hook.json の forward)。SSH の
+#                中継を使うマシン (home-manager が ~/.local/state/dotfiles/op-reason.json の hook に書く) だけ登録し、ほかでは外す
+#                (理由は中継の窓にだけ出る)。command は op-reason.json の hook.command (profile の bin の op-reason) で、args は
+#                --hook claude。ほかの hook と違い ~/.claude/hooks/ の script ではないので、下の register でなく
+#                sync_op_reason_hook が受け持つ (前に登録した op-reason の hook (command の名前が op-reason、args が --hook claude)
+#                は、今の形でなければ外す)
 #
 # 既存の設定は保持する。同じ event・matcher・if・command の組が既にあれば足さない (matcher の無い組は
 # matcher が空と見る)。
@@ -159,6 +167,69 @@ register PreToolUse "mcp__.*[Gg]ist.*" "" "${gist_guard}"
 register Stop "" "" "${links_archive}" async
 register PreToolUse "Bash" "" "${iac_guard}"
 register PreToolUse "Bash" "" "${lang_nudge}"
+
+# sync_op_reason_hook <command (空なら外すだけ)>: op-reason の SSH の理由の hook を、PreToolUse の matcher Bash に exec form
+# ({type: command, command: <command>, args: ["--hook", "claude"], timeout: 10}) で 1 件だけ置く。前に登録した op-reason の hook
+# (command の名前が op-reason で args が --hook claude の組。別のパス・別の timeout のものも) は、今の形でなければ外し、外して空に
+# なった組は消す。ほかの hook と組は残す
+sync_op_reason_hook() {
+  local want=$1 tmp
+  # shellcheck disable=SC2016 # jq の式の $ は jq の変数
+  local filter='
+    def is_op_hook: ((.command // "") | type) == "string"
+      and ((.command // "") | split("/") | last) == "op-reason"
+      and .args == ["--hook", "claude"];
+    def is_wanted($m): $cmd != "" and $m == "Bash" and . == {type: "command", command: $cmd, args: ["--hook", "claude"], timeout: 10};
+    .hooks //= {}
+    | .hooks.PreToolUse //= []
+    | .hooks.PreToolUse |= [
+        .[]
+        | (.matcher // "") as $m
+        | if (.hooks | type) == "array" and any(.hooks[]; is_op_hook and (is_wanted($m) | not)) then
+            .hooks |= map(select((is_op_hook | not) or is_wanted($m)))
+            | select((.hooks | length) > 0)
+          else
+            .
+          end
+      ]
+    | if $cmd == "" or any(.hooks.PreToolUse[]; (.matcher // "") as $m | (.hooks // []) | any(.[]; is_wanted($m))) then
+        .
+      else
+        .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: $cmd, args: ["--hook", "claude"], timeout: 10}]}]
+      end
+  '
+  tmp=$(mktemp "${settings}.XXXXXX")
+  if ! jq --arg cmd "${want}" "${filter}" "${settings}" >"${tmp}"; then
+    rm -f "${tmp}"
+    echo "${settings} の hooks.PreToolUse の形が不正で、op-reason の hook を登録できません。手で直してください。" >&2
+    exit 1
+  fi
+  if [[ $(jq -S . "${settings}") == "$(jq -S . "${tmp}")" ]]; then
+    rm -f "${tmp}"
+    if [[ -n ${want} ]]; then
+      echo "登録済みです: PreToolUse Bash -> ${want} --hook claude"
+    fi
+    return 0
+  fi
+  mv "${tmp}" "${settings}"
+  if [[ -n ${want} ]]; then
+    echo "登録しました: PreToolUse Bash -> ${want} --hook claude (exec form・timeout 10)"
+  else
+    echo "外しました: op-reason の hook (op-reason --hook claude。SSH の中継を使わないマシン)"
+  fi
+  changed=1
+}
+
+op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
+op_hook=""
+if [[ -f ${op_reason_state} ]]; then
+  op_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${op_reason_state}" 2>/dev/null) || op_hook=""
+fi
+if [[ -n ${op_hook} && ! -x ${op_hook} ]]; then
+  echo "op-reason の hook を登録しません: ${op_hook} がありません (先に home-manager switch を実行してください)" >&2
+  op_hook=""
+fi
+sync_op_reason_hook "${op_hook}"
 
 if [[ ${changed} == 1 ]]; then
   echo
