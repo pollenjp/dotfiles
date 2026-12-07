@@ -3,7 +3,9 @@ name: pjp-spaces
 # ハブの herdr-app の mod pjp-spaces (win/herdr-app/mods/pjp-spaces/。runner の手順 herdr-app-pjp-spaces が herdrHub のホストに置く) の印の
 # 計算と描き方を、herdr-app の外 (node) で確かめる (win/herdr-app/pjp-spaces.test.mjs。dotfiles-private の docs/adr/124_*)。印の計算
 # (marks.js) を分け合う会話の木の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令も確かめる
-# (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。
+# (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。worktree 削除の mod pjp-worktree-remove の
+# PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内も確かめる
+# (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
@@ -16,18 +18,22 @@ on:
       - "win/herdr-app/mods/pjp-spaces/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
+      - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
+      - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   pull_request:
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
+      - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
+      - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   workflow_dispatch:
 
@@ -40,7 +46,7 @@ permissions:
 
 jobs:
   test:
-    name: node --test (pjp-spaces.test.mjs・pjp-convo-tree.test.mjs)
+    name: node --test (pjp-spaces・pjp-convo-tree・pjp-worktree-remove)
     runs-on: ubuntu-latest
     # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
     timeout-minutes: 5
@@ -53,4 +59,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs
