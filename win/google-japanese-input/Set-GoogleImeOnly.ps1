@@ -114,9 +114,10 @@ function Format-ImeState {
     }
 }
 
-# Windows PowerShell 5.1 に打たせる本文 (読む)。言語ごとに "<LanguageTag><TAB><TIP>,<TIP>…" の 1 行
+# Windows PowerShell 5.1 に打たせる本文 (読む)。言語ごとに "<LanguageTag><TAB><TIP>,<TIP>…" の 1 行。
+# Get-WinUserLanguageList は List<WinUserLanguage> を展開せず単一オブジェクトのままパイプに流すため、変数に受けて foreach で回す
 function Get-ImeReadScript {
-    "`$ErrorActionPreference = 'Stop'; Get-WinUserLanguageList | ForEach-Object { '{0}`t{1}' -f `$_.LanguageTag, (@(`$_.InputMethodTips) -join ',') }"
+    "`$ErrorActionPreference = 'Stop'; `$list = Get-WinUserLanguageList; foreach (`$l in `$list) { '{0}`t{1}' -f `$l.LanguageTag, (@(`$l.InputMethodTips) -join ',') }"
 }
 
 # Windows PowerShell 5.1 に打たせる本文 (書く)。$Tag の言語の InputMethodTips を Google 日本語入力だけにする (同じ一覧を書き戻すので、

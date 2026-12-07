@@ -84,18 +84,89 @@ Test-Case '書く本文は PowerShell として読める' 0 {
     $null = [System.Management.Automation.Language.Parser]::ParseInput($write, [ref]$null, [ref]$errors)
     @($errors).Count
 }
-Test-Case '読む本文は PowerShell として読め、言語ごとに TAB と , で 1 行にする' '0 True' {
+Test-Case '読む本文は PowerShell として読める' 0 {
     $errors = $null
-    $read = Get-ImeReadScript
-    $null = [System.Management.Automation.Language.Parser]::ParseInput($read, [ref]$null, [ref]$errors)
-    "$(@($errors).Count) $($read.Contains("'{0}`t{1}' -f `$_.LanguageTag, (@(`$_.InputMethodTips) -join ',')"))"
+    $null = [System.Management.Automation.Language.Parser]::ParseInput((Get-ImeReadScript), [ref]$null, [ref]$errors)
+    @($errors).Count
+}
+Test-Case '読む本文は List を単一オブジェクトで返す複数言語 (ja・en-US) を 1 言語 1 行で出し、日本語の差を拾える' "2 ja`t$msime,$google en-US`t0409:00000409 ja Diff" {
+    function Get-WinUserLanguageList {
+        $l = [System.Collections.Generic.List[object]]::new()
+        $l.Add([pscustomobject]@{ LanguageTag = 'ja'; InputMethodTips = [System.Collections.Generic.List[string]]@($msime, $google) })
+        $l.Add([pscustomobject]@{ LanguageTag = 'en-US'; InputMethodTips = [System.Collections.Generic.List[string]]@('0409:00000409') })
+        Write-Output -NoEnumerate $l
+    }
+    $got = @(& ([scriptblock]::Create((Get-ImeReadScript))))
+    $ja = Select-JapaneseLanguage -Languages @(ConvertFrom-ImeLanguageLines -Lines $got)
+    $st = Get-ImeStatus -Japanese $ja -GoogleInstalled $true
+    "$($got.Count) $($got -join ' ') $($ja.LanguageTag) $st"
+}
+Test-Case '読む本文は単一言語と空の List でも正しく扱う' "1 ja`t$google 0" {
+    function Get-WinUserLanguageList {
+        $l = [System.Collections.Generic.List[object]]::new()
+        $l.Add([pscustomobject]@{ LanguageTag = 'ja'; InputMethodTips = [System.Collections.Generic.List[string]]@($google) })
+        Write-Output -NoEnumerate $l
+    }
+    $one = @(& ([scriptblock]::Create((Get-ImeReadScript))))
+    function Get-WinUserLanguageList {
+        $l = [System.Collections.Generic.List[object]]::new()
+        Write-Output -NoEnumerate $l
+    }
+    $empty = @(& ([scriptblock]::Create((Get-ImeReadScript))))
+    "$($one.Count) $($one -join ' ') $($empty.Count)"
+}
+Test-Case '書く本文は List を単一オブジェクトで返す複数言語から ja だけを書き換え、他言語と並びを保つ' "0 2|ja=$google;en-US=0409:00000409" {
+    $pwsh = (Get-Process -Id $PID).Path
+    $harness = @"
+function Get-WinUserLanguageList {
+    `$l = [System.Collections.Generic.List[object]]::new()
+    `$jaTips = [System.Collections.Generic.List[string]]::new()
+    `$jaTips.Add('$msime')
+    `$jaTips.Add('$google')
+    `$enTips = [System.Collections.Generic.List[string]]::new()
+    `$enTips.Add('0409:00000409')
+    `$l.Add([pscustomobject]@{ LanguageTag = 'ja'; InputMethodTips = `$jaTips })
+    `$l.Add([pscustomobject]@{ LanguageTag = 'en-US'; InputMethodTips = `$enTips })
+    Write-Output -NoEnumerate `$l
+}
+function Set-WinUserLanguageList {
+    param(`$LanguageList, [switch]`$Force)
+    `$pairs = @(foreach (`$x in `$LanguageList) { "`$(`$x.LanguageTag)=`$(`$x.InputMethodTips -join ',')" }) -join ';'
+    Write-Output "`$(`$LanguageList.Count)|`$pairs"
+}
+$write
+"@
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($harness))
+    $out = @(& $pwsh -NoProfile -NonInteractive -EncodedCommand $b64 2>&1 | ForEach-Object { "$_" })
+    "$LASTEXITCODE $($out -join ' ')"
+}
+Test-Case '書く本文は対象の言語が無ければ書き戻さずに終了コード 3' '3 ' {
+    $pwsh = (Get-Process -Id $PID).Path
+    $missing = Get-ImeWriteScript -Tag 'fr-FR'
+    $harness = @"
+function Get-WinUserLanguageList {
+    `$l = [System.Collections.Generic.List[object]]::new()
+    `$l.Add([pscustomobject]@{ LanguageTag = 'en-US'; InputMethodTips = [System.Collections.Generic.List[string]]@('0409:00000409') })
+    Write-Output -NoEnumerate `$l
+}
+function Set-WinUserLanguageList { param(`$LanguageList, [switch]`$Force) Write-Output 'CALLED' }
+$missing
+"@
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($harness))
+    $out = @(& $pwsh -NoProfile -NonInteractive -EncodedCommand $b64 2>&1 | ForEach-Object { "$_" })
+    "$LASTEXITCODE $($out -join ' ')"
 }
 
-# 本体の入口: Linux の pwsh には Windows PowerShell が無いので、言語の一覧を読めず終了コード 2
-Test-Case '入口: -Check は言語の一覧を読めなければ終了コード 2' '2 True' {
-    $pwsh = (Get-Process -Id $PID).Path
-    $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Set-GoogleImeOnly.ps1') -Check 2>&1 | ForEach-Object { "$_" })
-    "$LASTEXITCODE $(($out -join "`n") -like '*言語の一覧を読めない*')"
+# 本体の入口: Linux の pwsh には Windows PowerShell が無いので、言語の一覧を読めず終了コード 2。
+# Windows では本物の Windows PowerShell が実機の一覧を読むため飛ばす (5.1 には $IsWindows が無いので先に版を見る)
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
+    Test-Case '入口: -Check は言語の一覧を読めなければ終了コード 2' '2 True' {
+        $pwsh = (Get-Process -Id $PID).Path
+        $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Set-GoogleImeOnly.ps1') -Check 2>&1 | ForEach-Object { "$_" })
+        "$LASTEXITCODE $(($out -join "`n") -like '*言語の一覧を読めない*')"
+    }
+} else {
+    Write-Host 'skip 入口: -Check は言語の一覧を読めなければ終了コード 2 (Windows では実機の Windows PowerShell が一覧を読むため)'
 }
 
 # ---------------------------------------------------------------------------
