@@ -427,7 +427,7 @@ $badJson.app.version = 'latest'
 Test-Case '思わぬ例外では終了コード 2 で止まる' '2' { $null = & $pwsh -NoProfile -File $entry -Check -ReleasesFile $ReleasesJson 2>&1; $LASTEXITCODE }
 Test-Case '-Uninstall と -Check を一緒に打つと終了コード 2' '2' { $null = & $pwsh -NoProfile -File $entry -Uninstall -Check -ReleasesFile $ReleasesJson 2>&1; $LASTEXITCODE }
 Test-Case '固定した版の書き方が誤っていれば終了コード 2 (状態も読まない)' $true { $o = & $pwsh -NoProfile -File $entry -Check -ReleasesFile $badReleases 2>&1; ($LASTEXITCODE -eq 2) -and ("$o" -like '*AppVersion が版の形*latest*') }
-Test-Case '固定した版のファイルが無ければ終了コード 2 で、配り方を出す' $true { $o = & $pwsh -NoProfile -File $entry -Check -ReleasesFile (Join-Path $tmpBin 'missing.json') 2>&1; ($LASTEXITCODE -eq 2) -and ("$o" -like '*setup --update で配る*') }
+Test-Case '固定した版のファイルが無ければ終了コード 2 で、配り方を出す' $true { $o = & $pwsh -NoProfile -File $entry -Check -ReleasesFile (Join-Path $tmpBin 'missing.json') 2>&1; ($LASTEXITCODE -eq 2) -and ("$o" -like '*dotfiles apply で配る*') }
 # 相対パスの -ReleasesFile は PowerShell の今の場所で解く (Set-Location はプロセスの作業ディレクトリを変えない)。読めれば、その先の
 # Linux に無い LOCALAPPDATA で止まる (ファイルが見つからないとは言わない)
 $relDir = Join-Path ([IO.Path]::GetTempPath()) "install-herdr-app-tests-rel-$PID"
@@ -529,7 +529,7 @@ $full3 = New-State @{ AppPathsPresent = @($App, "$App.old") }
 Test-Case '-Uninstall は動いていれば何も外さずに 1' '1 []' { $r = Invoke-Flow -States @($full3) -Uninstall -Busy $busy; "$($r.Code) [$($r.Calls)]" }
 Test-Case '-Uninstall は動いていれば止め方と PID を出す' $true { $r = Invoke-Flow -States @($full3) -Uninstall -Busy $busy; ($r.Text -like '*server stop*') -and ($r.Text -like '*1002*herdr-core.exe serve*') }
 Test-Case '-Uninstall は止まっていれば、app と隣のもの・lnk・core・フィード・環境変数・PATH の 2 行を外して 0' '0 [rm:herdr-app rm:herdr-app.old rm:Herdr.lnk rm:herdr-core rm:herdr-releases rm-parent env- path-app,core]' { $r = Invoke-Flow -States @($full3, $missing) -Uninstall; "$($r.Code) [$($r.Calls)]" }
-Test-Case '-Uninstall は外したものと、setup が入れ直すことを出す' $true { $r = Invoke-Flow -States @($full3, $missing) -Uninstall; ($r.Text -like "*外した: $Feed*") -and ($r.Text -like '*外した: ユーザーの環境変数 HERDR_RELEASES_URL*') -and ($r.Text -like '*次の setup --update が入れ直す*') }
+Test-Case '-Uninstall は外したものと、dotfiles apply が入れ直すことを出す' $true { $r = Invoke-Flow -States @($full3, $missing) -Uninstall; ($r.Text -like "*外した: $Feed*") -and ($r.Text -like '*外した: ユーザーの環境変数 HERDR_RELEASES_URL*') -and ($r.Text -like '*次の dotfiles apply が入れ直す*') }
 Test-Case '-Uninstall はフィードを指していない環境変数に触らない' '0 [rm:herdr-app rm:Herdr.lnk rm:herdr-core rm:herdr-releases rm-parent path-app,core]' { $s = New-State @{ EnvValue = 'https://example.test' }; $r = Invoke-Flow -States @($s, (New-State $none @{ EnvValue = 'https://example.test' })) -Uninstall; "$($r.Code) [$($r.Calls)]" }
 Test-Case '-Uninstall は何も無ければ何もせずに 0 (動いているかも見ない)' '0 []' { $r = Invoke-Flow -States @($missing) -Uninstall -Busy $busy; "$($r.Code) [$($r.Calls)]" }
 Test-Case '-Uninstall で外せないものがあれば 1 で、外せなかったものを出す' $true { $r = Invoke-Flow -States @($full3, (New-State $none @{ CoreDirExists = $true })) -Uninstall -Fail @{ 'rm:herdr-core' = 1 }; ($r.Code -eq 1) -and ($r.Text -like "*外せなかった: $Core*") }

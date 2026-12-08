@@ -8,39 +8,8 @@
 #   dotfiles.opReason.sshRelay.mode              その中継のモード (per-call・show-only。既定 per-call)
 #   dotfiles.git.identity.enable                 git の名前とメールを個人のアカウント (pollenjp・pollenjp-sub) にするか (既定は all だけ on)
 #   dotfiles.wsl.enable                          WSL か
-#   dotfiles.wsl.windowsUserName                 ホスト側 Windows のユーザー名 (/mnt/c/Users/<名前>)
-#   dotfiles.wsl.windowsFiles.enable             repo 直下の win/ を Windows 側へ配るか
-#   dotfiles.wsl.windowsFiles.typeClipboard.enable  Windows に自作の type-clipboard を固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.ntn.enable         Windows に ntn (Notion の CLI) を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.codex.enable       Windows に Codex CLI を winget で固定した版で入れるか (runner だけ。既定は all だけ on。UAC の確認は出ない)
-#   dotfiles.wsl.windowsFiles.agy.enable         Windows に Antigravity (agy) を winget で固定した版で入れ、~/.gemini/ の設定一式を置くか (runner だけ。既定は all だけ on。UAC の確認は出ない)
-#   dotfiles.wsl.windowsFiles.everything.enable  Windows に Everything を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.sevenZip.enable    Windows に 7-Zip を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.notionApp.enable   Windows に Notion のデスクトップ版を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
-#   dotfiles.wsl.windowsFiles.discord.enable     Windows に Discord を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
-#   dotfiles.wsl.windowsFiles.obsStudio.enable   Windows に OBS Studio を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.slack.enable       Windows に Slack を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない)
-#   dotfiles.wsl.windowsFiles.screenToGif.enable Windows に ScreenToGif を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出ることがある)
-#   dotfiles.wsl.windowsFiles.voicemeeter.enable Windows に Voicemeeter Banana を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認と再起動が要る)
-#   dotfiles.wsl.windowsFiles.nodejs.enable      Windows に Node.js (LTS) を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.power.enable       Windows の電源 (電源につないだときの画面を消す・スリープ・休止状態) とスクリーンセーバーを runner のホストの値の [power] に揃えるか (runner だけ。既定は all だけ on)
-#   dotfiles.wsl.windowsFiles.googleImeOnly.enable  Windows の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す) か (runner だけ。既定は all だけ on)
-#   dotfiles.wsl.windowsFiles.utf8Locale.enable  Windows の既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にするか (runner だけ。既定は all だけ on。UAC の確認が出て、効くのは再起動の後)
-#   dotfiles.wsl.windowsFiles.oneDriveRemoval.enable  Windows の OneDrive を外すか (runner だけ。既定は all だけ on。リンクしていれば外さずに知らせる)
-#   dotfiles.wsl.windowsFiles.wsl.enable         Windows に WSL と distro (runner のホストの値の [wsl]。既定は Ubuntu-24.04 を u24 で) を入れるか (runner だけ。既定は all だけ on。UAC の確認と再起動が要る)
-#   dotfiles.wsl.windowsFiles.privacy.enable     Windows のプライバシーの設定 (位置情報・診断データ・広告 ID など) を共有しない側に揃えるか (runner だけ。既定は all だけ on。PC 全体のものは UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.claudeCode.enable  Windows に Claude Code を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.claudeAccounts.enable  Windows の runner が claude-personal・claude-work を用意するか (既定は all だけ on。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.claudeDesktop.enable  Windows に Claude Desktop を winget の MSIX で入れるか (runner だけ。既定は all だけ on。UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.herdr.enable       Windows に herdr と herdr-app を固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.openssh.enable     Windows の OpenSSH を winget で固定した版に入れ替えるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.tailscale.enable   Windows に Tailscale を winget で固定した版で入れるか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.sshd.enable        Windows に sshd (OpenSSH Server) を入れ、Tailscale から鍵でだけ入れるようにするか (既定は all だけ on。win/ を配るマシン)
-#   dotfiles.wsl.windowsFiles.sshd.authorizedKeys  その sshd に入れる公開鍵 (authorized_keys の行。既定 null: dotfiles は鍵を置かない)
-#   dotfiles.wsl.windowsFiles.t3Code.enable      Windows に T3 Code を winget で固定した版で入れ、設定を合わせるか (runner だけ。既定は all だけ on)
-#   dotfiles.wsl.windowsFiles.thorium.enable     Windows に Thorium Reader を winget で固定した版で入れるか (runner だけ。既定は all だけ on。UAC の確認は出ない)
-#   dotfiles.wsl.windowsFiles.chrome.enable      Windows に Google Chrome を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。入れるときだけ UAC の確認が出る)
-#   dotfiles.wsl.windowsFiles.onePassword.enable Windows に 1Password のデスクトップアプリを winget の MSIX で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認は出ない)
+#   dotfiles.wsl.windowsUserName                 ホスト側 Windows のユーザー名 (1Password の op-ssh-sign のパスに使う)
+#   dotfiles.wsl.windowsFiles                    やめた (WSL から win/ を Windows へ配る仕組み。書いても何もせず、消すよう警告する)
 #   dotfiles.wsl.onePassword.windowsUserName     WSL で 1Password のパスに要る Windows ユーザー名 (既定は上の windowsUserName)
 #   dotfiles.wsl.exeExecTrace.enable             WSL から起動された .exe を祖先付きで常時記録するか (ADR 012。既定は all だけ on。WSL)
 #   dotfiles.wsl.mtuGuard.enable                 WSL の eth0 の MTU を上限まで下げ続ける見張り (system の unit) を置くか (既定は all だけ on。WSL)
@@ -78,7 +47,7 @@
 #   dotfiles.osCaBundle.enable                   自前の証明書の束を持つツールを、環境変数で OS の信頼ストアに寄せるか (Linux。minimum の道具。既定 true)
 #   dotfiles.osCaBundle.requestsCaBundle.enable  そのうち REQUESTS_CA_BUNDLE も入れるか
 #
-# 道具の switch の既定は、グループ (lib/groups.nix の表) に入るかと、そのマシンの環境 (WSL か・win/ を配るか・Linux か) で決まる。
+# 道具の switch の既定は、グループ (lib/groups.nix の表) に入るかと、そのマシンの環境 (WSL か・Linux か) で決まる。
 # 式は表を読まずに素で書く (`config.dotfiles.group == "all" && …`。dotfiles-private の hostmap の読み手がたどれる形)。表と合うかは
 # tests/groups.nix (flake の checks の groups-state) が確かめる。どれも option の既定 (優先度 1500) なので、ホストの素の値が勝つ。
 #
@@ -116,35 +85,8 @@ let
       (dotfiles の nix/README.md の「設定グループ」の「前のグループから移す」)。
     '';
 
-  # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」) の switch。読むのは Windows の runner
-  # だけ (手順 step)。既定は all で win/ を配るマシンだけ on (lib/groups.nix の表と同じ。tests/groups.nix が突き合わせる)
-  wingetAppOption =
-    {
-      key,
-      name,
-      package,
-      step,
-      install,
-    }:
-    lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に ${name} (winget の `${package}`) が入っていなければ入れるマシンか。既定はグループで決まる (all なら win/ を配る
-        マシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `${step}`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.${key}` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `${key} = true` を書く (all のホストで入れたくなければ false)。版は固定しない (アプリが自分で上げるか、winget upgrade で
-        上げる。winget pin も足さない)。${install} (win/README.md の「winget のアプリ」)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-  # やめた道具の switch (旧 herdr をやめたときの dotfiles.herdr.enable・dotfiles.devTracker.inbox.enable)。removedTier と違って評価を
+  # やめた道具の switch (旧 herdr をやめたときの dotfiles.herdr.enable・dotfiles.devTracker.inbox.enable)。WSL から win/ を配る仕組みを
+  # やめたときの dotfiles.wsl.windowsFiles (下の名前を全部まとめて受ける attrs。options.dotfiles.wsl の中) も同じ扱い。removedTier と違って評価を
   # 止めない (dotfiles-private のホストの多くが書いている。止めると、ホストのファイルを直すまで全部のホストの setup が通らない)。
   # 何もしない option として受け、書いたホストには消すよう警告する (下の config.warnings)。既定を持たないので、書かなければ値も
   # 警告も無い。値はどこからも読まない (読むと「値が無い」で止まる)
@@ -167,7 +109,20 @@ let
       text = ''
         dotfiles.herdr.enable はやめました (旧 herdr の TUI。herdr の包み・設定・abbr・herdr の skill と、ssh の agent の固定名の仕組み)。
         書いても何も入らないので、ホストのファイルからこの行を消してください。hc (herdr-core) は dotfiles.herdrCore.enable、
-        Windows の herdr-app・herdr-core は dotfiles.wsl.windowsFiles.herdr.enable のままです (nix/README.md の「旧 herdr をやめた」)。
+        Windows の herdr-app・herdr-core は Windows の runner のホストの値の [tools] windowsHerdr です (nix/README.md の「旧 herdr をやめた」)。
+      '';
+    }
+    {
+      path = [
+        "dotfiles"
+        "wsl"
+        "windowsFiles"
+      ];
+      text = ''
+        dotfiles.wsl.windowsFiles はやめました (WSL の setup が repo 直下の win/ を Windows へ配る仕組みと、Windows の道具の switch)。
+        書いても何もしないので、ホストのファイルから wsl.windowsFiles の行を全部消してください。Windows は Windows の runner
+        (dotfiles apply) が受け持ち、Windows の道具はホストの値 (dotfiles-private の win/hosts/*.toml) の [tools] windowsXxx で
+        選びます (win/README.md の「ホストの値」)。
       '';
     }
     {
@@ -290,8 +245,9 @@ in
       | all | 道具を全部 (minimum の全部と、ほかの道具の switch の全部) |
 
       ほとんどのホストは minimum にして、使う道具をホストのファイルで足す (`claude.enable = true;` など)。グループを書かないホストは
-      minimum。グループに入る道具でも、そのマシンの環境 (WSL か・win/ を配るか・Linux か) で効かないものは既定で off になる
-      (`exeExecTrace` は WSL だけ、Windows の道具は `wsl.windowsFiles.enable` のマシンだけ、など)。
+      minimum。グループに入る道具でも、そのマシンの環境 (WSL か・Linux か) で効かないものは既定で off になる
+      (`exeExecTrace` は WSL だけ、など)。Windows の道具 (`windowsXxx`) は Nix の option を持たず、Windows の runner のホストの値
+      (`win/hosts/*.toml` の `[tools]`) で選ぶ (既定は同じ表から書き出す `win/runner/groups.json`)。
 
       mkHome の引数で `group = "minimum";` のように選ぶ (dotfiles-private に登録したファイルか、ローカル flake の tmp)。どれも option の
       既定なので、ホストのファイルはどの道具も素の値で上書きできる。値は `~/.local/state/dotfiles/group.json` (home/modules/group.nix) に
@@ -349,18 +305,14 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default =
-        config.dotfiles.group == "all"
-        && config.dotfiles.onePassword.enable
-        && config.dotfiles.wsl.enable
-        && !config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable && !config.dotfiles.wsl.windowsFiles.enable'';
+        config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable'';
       example = true;
       description = ''
         op-reason (自作の OSS。WSL の op の wrapper) の SSH の中継 (`op-reason.exe --ssh-agent`。1Password の SSH agent の前に
         立ち、鍵を使う呼び出しごとに「誰が・何のために」を窓に出して許可させる) を、WSL の側で使うマシンか。既定はグループで決まる
-        (all なら、下の使えるマシンで on。minimum なら off で、ssh は 1Password の agent に直に行く)。使えるのは、Windows の受け持ちを runner に切り替えた WSL +
-        1Password のマシン (`wsl.enable`・`onePassword.enable` が true で `wsl.windowsFiles.enable` が false) だけ (ほかで true に
-        すると評価で止まる)。
+        (all なら、下の使えるマシンで on。minimum なら off で、ssh は 1Password の agent に直に行く)。使えるのは WSL +
+        1Password のマシン (`wsl.enable`・`onePassword.enable` が true) だけ (ほかで true にすると評価で止まる)。
 
         Windows の側は、Windows の runner (`dotfiles apply`) が、ホストの値 (`win/hosts/*.toml`) の `[tools] opReasonSshRelay = true`
         で置く (win/README.md の「SSH の中継」)。同じ PC で両方を on にする (片方だけだと、中継を通らないのに窓の知らせが出る・
@@ -905,7 +857,7 @@ in
       ntn (Notion の CLI。nix/pkgs/ntn) を入れるか。既定はグループで決まる (all なら on、minimum なら off)。
 
       true のとき home.packages に ntn を入れ、`~/.local/state/dotfiles/ntn.json` (`ntn.keyring`) を置く。false ならどちらも置かず、
-      setup は bootstrap-ntn・bootstrap-path-shadow を飛ばす。Windows の ntn は `wsl.windowsFiles.ntn.enable`。
+      setup は bootstrap-ntn・bootstrap-path-shadow を飛ばす。Windows の ntn は Windows の runner のホストの値の `[tools] windowsNtn`。
     '';
   };
 
@@ -946,8 +898,8 @@ in
       off)。minimum のホストで入れるなら true を書く。
 
       true のとき home.packages に nixpkgs の codex を入れる (版は nixpkgs の pin に従う。`codex` の自己更新では上がらない)。設定とログイン
-      (`~/.codex`) は dotfiles では扱わない (codex を起こして手でログインする)。Windows の Codex CLI は `wsl.windowsFiles.codex.enable`
-      (Windows の runner のホストの値では `[tools] windowsCodex`)。
+      (`~/.codex`) は dotfiles では扱わない (codex を起こして手でログインする)。Windows の Codex CLI は Windows の runner の
+      ホストの値の `[tools] windowsCodex`。
     '';
   };
 
@@ -966,8 +918,8 @@ in
       `~/.gemini/config/hooks.json` の登録・`~/.gemini/antigravity-cli/settings.json` の statusLine)。
 
       `claude.enable = false` のホストでも単独で動く。false ならどれも入れず、setup は `bootstrap-agy-*` を飛ばして mise の agy を入れない
-      (前に入れたものは消さない)。Windows の Antigravity (`agy`) は `wsl.windowsFiles.agy.enable` (Windows の runner のホストの値では
-      `[tools] windowsAgy`)。
+      (前に入れたものは消さない)。Windows の Antigravity (`agy`) は Windows の runner のホストの値の
+      `[tools] windowsAgy`。
     '';
   };
 
@@ -1098,10 +1050,7 @@ in
         ホスト側 Windows のユーザー名。`/mnt/c/Users/<名前>/...` の組み立てに使う。
         `wsl.enable = true` のときだけ意味を持つ。
 
-        使うところは 2 つ:
-
-        - `windowsFiles.enable` の配り先 (`/mnt/c/Users/<名前>`)。未設定なら評価時に止まる
-        - `onePassword.windowsUserName` の既定値 (1Password の op-ssh-sign のパス)
+        使うのは `onePassword.windowsUserName` の既定値 (1Password の op-ssh-sign のパス)。
 
         Linux 側のユーザー名 (home.username) とは別物なので、マシンごとに
         mkHome の引数で指定する (dotfiles-private に登録したファイルか、ローカル flake の
@@ -1114,555 +1063,14 @@ in
       '';
     };
 
-    windowsFiles.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      example = true;
-      description = ''
-        repo 直下の `win/` を Windows 側 (`/mnt/c/Users/<windowsUserName>`) へ配るマシンか。
-        `wsl.enable = true` と `windowsUserName` が要る (欠けていれば評価時に止まる)。
-
-        switch は Windows 側に触らない。home-manager は配り先を
-        `~/.local/state/dotfiles/windows-files.json` に置き、Google 日本語入力の設定を
-        組み立てる `pjp-google-ime` を PATH に入れるだけで (home/modules/windows-files.nix)、
-        `win/` を読んで /mnt/c へコピーするのは nix/scripts/bootstrap-windows-files.sh、
-        Google 日本語入力の設定を組み立てて置くのは nix/scripts/bootstrap-windows-google-ime.sh
-        (dotfiles-private の docs/adr/015_win_google_ime_powertoys_*)。`~/dotfiles/setup --update`
-        (bootstrap まで走る) で揃う。
-
-        `win/` を home-manager で読まないのは、ローカル flake が本体を
-        `path:<repo>/nix` で読むので、その評価から repo 直下が見えないため
-        (dotfiles-private の docs/adr/010_win_files_from_wsl_*)。
-      '';
-    };
-
-    windowsFiles.typeClipboard.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に type-clipboard (クリップボードの文字を選んだ窓へキー入力として打ち込む自作のアプリ。
-        pollenjp/type-clipboard の GitHub の Release の exe) を入れるマシンか。`windowsFiles.enable = true` の
-        マシンでだけ使える (false のマシンで true にすると評価時に止まる)。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/windows-files.json` の `typeClipboard` に
-        落ち、`~/dotfiles/setup --update` で走る nix/scripts/bootstrap-windows-type-clipboard.sh が読む。
-        true のマシンでは、配った `Install-TypeClipboard.ps1` (win/type-clipboard/) で、固定した版の exe を
-        Release から落とし、SHA-256 が合えば `%LOCALAPPDATA%\Programs\type-clipboard` に置いてスタートメニューに
-        出す (入っていなければ入れ、版がずれていれば ⚠ で知らせるだけ)。版と SHA-256 は ps1 で固定する
-        (win/README.md の「type-clipboard」)。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.ntn.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = false;
-      description = ''
-        Windows に ntn (Notion の CLI。winget の `Notion.ntn`) を、dotfiles が固定した版で入れるマシンか。
-        効くのは `windowsFiles.enable = true` のマシンだけ。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/windows-files.json` の `ntn` に落ち、
-        `~/dotfiles/setup --update` で走る nix/scripts/bootstrap-windows-ntn.sh が読む。true のマシンでは、配った
-        `Install-Ntn.ps1` (win/ntn/) が、入っていなければ入れ、版がずれていれば固定した版に揃えて winget の pin を足す
-        (ntn.exe が動いていれば揃えずに ⚠ で知らせる)。版は ps1 の `-Version` の既定値で固定する (win/README.md の「ntn」)。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.claudeCode.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = false;
-      description = ''
-        Windows に Claude Code (winget の `Anthropic.ClaudeCode`) を、dotfiles が固定した版で入れるマシンか。
-        効くのは `windowsFiles.enable = true` のマシンだけ。WSL の claude (mise が入れる。`claude.enable`) とは別のもの。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/windows-files.json` の `claudeCode` に落ち、
-        `~/dotfiles/setup --update` で走る nix/scripts/bootstrap-windows-claude-code.sh が読む。true のマシンでは、配った
-        `Install-ClaudeCode.ps1` (win/claude-code/) が、入っていなければ入れ、版がずれていれば固定した版に揃えて winget の pin を
-        足す (Windows の Claude Code が動いていれば揃えずに ⚠ で知らせる)。版は ps1 の `-Version` の既定値で固定し、
-        `CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE` は設定しない (win/README.md の「Claude Code」)。Claude Code の設定
-        (`%USERPROFILE%\.claude`) とログインには触らない。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.claudeAccounts.enable = lib.mkOption {
-      type = lib.types.bool;
-      default =
-        config.dotfiles.group == "all"
-        && config.dotfiles.wsl.windowsFiles.enable
-        && config.dotfiles.wsl.windowsFiles.claudeCode.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable && config.dotfiles.wsl.windowsFiles.claudeCode.enable'';
-      example = false;
-      description = ''
-        Windows の claude-personal・claude-work (ログインだけを分けて Windows の Claude Code を起こすコマンド。Linux の
-        `claude-<名前>` と同じ考え) を、Windows の runner が用意するマシンか。runner の手順 `claude-accounts` が
-        `%USERPROFILE%\.claude-<名前>` と `claude-<名前>.exe` を置き、その置き場をユーザーの PATH に足す (win/README.md の
-        「claude-personal・claude-work」)。効くのは Windows の Claude Code を入れるマシン (`windowsFiles.claudeCode.enable`) だけ。
-
-        settings.json と CLAUDE.md をファイルの symlink で `~/.claude` と共有するので、初回の apply で UAC の確認が 1 回出る。
-        既定はグループで決まる (all なら、win/ を配り Windows の Claude Code を入れるマシンで on。minimum なら off で、使うホストが
-        true を書く)。
-
-        WSL の setup はこの switch を読まない (Windows にしか無い手順)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsClaudeAccounts` と、Windows の runner が読むグループの既定 (win/runner/groups.json) に落ちる。Windows の runner
-        では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsClaudeAccounts = true` (か false) を書く。
-
-        false に戻しても、作った `~/.claude-<名前>` とコマンドは消さない (runner が見なくなるだけ。片付け方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.claudeDesktop.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = false;
-      description = ''
-        Windows に Claude Desktop (Claude のデスクトップ版。winget の `Anthropic.Claude` の MSIX) を、dotfiles が固定した版で入れるマシンか。
-        Cowork (VM の中で動くエージェント) は MSIX でしか動かないので、winget に `--installer-type msix` で名指しし、管理者の権限で入れる
-        (Cowork の常駐 `CoworkVMService` は管理者の権限で入れたときだけ登録される)。そのため入れるときに UAC の確認が 1 回出る。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `claude-desktop`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsClaudeDesktop` と、Windows の runner が読むグループの既定 (win/runner/groups.json) に落ちる。Windows の runner では、
-        ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsClaudeDesktop = true` (か false) を書く。入れるのは入って
-        いないときだけで、入れた後の更新は Claude Desktop の自動更新に任せる (win/README.md の「Claude Desktop」)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.herdr.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = false;
-      description = ''
-        Windows に herdr-app と herdr-core (hc) を、dotfiles が固定した版で入れるマシンか (herdr-app の mod・キー・skill の手順の on/off も兼ねる)。
-        効くのは `windowsFiles.enable = true` のマシンだけ (配らないマシンでは true でも何もしない)。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。
-        WSL の旧 herdr の TUI (やめた `herdr.enable`) とは別のもの。前は Windows の herdr の TUI (winget の `Herdr.Herdr`) も入れていたが、
-        やめた (Windows の PC から外す手順は win/README.md の「herdr の TUI をやめた」)。名前は前のまま。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsHerdr` に落ち (home/modules/group.nix。
-        `windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら
-        bootstrap-windows-herdr-app.sh を飛ばす (script の冒頭の `# tool: windowsHerdr`)。bootstrap-windows-pin-updates.sh も、false なら
-        herdr-app・herdr-core の新しい版を確かめない。group.json が無い前の世代では、今までどおり入れる。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.openssh.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows の OpenSSH を、dotfiles が固定した版 (winget の `Microsoft.OpenSSH.Preview`。`C:\Program Files\OpenSSH` に入る MSI) に
-        入れ替えるマシンか。効くのは `windowsFiles.enable = true` のマシンだけ (配らないマシンでは true でも何もしない)。Windows には
-        OpenSSH (`C:\Windows\System32\OpenSSH`。Windows の機能) が初めから入っていて、WSL の ssh の wrapper も git も、固定した版が無ければ
-        それを使う。版を上げるのは minimum の役目にしない (入れるときに UAC の確認が出て、Windows Installer の不調な PC では落ちる)。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsOpenssh` に落ち
-        (home/modules/group.nix。`windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら
-        bootstrap-windows-openssh.sh を飛ばす (script の冒頭の `# tool: windowsOpenssh`。group.json やその欄が無い前の世代では、今までどおり
-        流す)。true のマシンでは、配った `Install-OpenSSH.ps1` (win/openssh/) が、入っていなければ固定した版を入れ (UAC の確認が出る)、
-        ずれていれば ⚠ で知らせる (揃えはしない。win/README.md の「OpenSSH」)。bootstrap-windows-pin-updates.sh も、false なら OpenSSH の
-        新しい版を確かめない (欄が無い前の世代は確かめる)。sshd (`windowsFiles.sshd.enable`) は固定した版の MSI に Server を足すので、sshd を
-        入れるホストでは true にする。
-
-        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsOpenssh = true` を書く。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。外し方は win/README.md の「OpenSSH」)。
-      '';
-    };
-
-    windowsFiles.tailscale.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に Tailscale (winget の `Tailscale.Tailscale`。machine スコープの MSI) を、dotfiles が固定した版で入れるマシンか。
-        効くのは `windowsFiles.enable = true` のマシンだけ (配らないマシンでは true でも何もしない)。tailnet にログインして使う
-        VPN の道具。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsTailscale` に落ち
-        (home/modules/group.nix。`windows-files.json` には入れない)、`~/dotfiles/setup --update` は false なら
-        bootstrap-windows-tailscale.sh を飛ばす (script の冒頭の `# tool: windowsTailscale`。group.json やその欄が無い前の世代でも、
-        script が入れないマシンとして飛ばす)。true のマシンでは、配った `Install-Tailscale.ps1` (win/tailscale/) が、入っていなければ
-        固定した版を入れて winget の pin を足す (UAC の確認が出る)。入っていれば上げない (Tailscale が自分で上がる。入っている版の方が
-        新しくても下げない)。版は ps1 の `-Version` の既定値で固定する (win/README.md の「Tailscale」)。bootstrap-windows-pin-updates.sh も、
-        true のときだけ Tailscale の新しい版を確かめる。tailnet へのログインには触らない (入れた後に手でする)。
-
-        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsTailscale = true` を書く。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.sshd.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に sshd (OpenSSH Server) を入れ、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れるようにするマシンか。
-        iPhone の Herdr のアプリや hc が、Windows の herdr-core に SSH でつなぐのに使う。効くのは `windowsFiles.enable = true` の
-        マシンだけ (配らないマシンでは true でも何もしない)。PC に外から入る口を開ける。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら
-        true を書く。入る経路の Tailscale も入れるホスト (`windowsFiles.tailscale.enable`) で使う。
-
-        switch は Windows 側に触らない。値は `~/.local/state/dotfiles/group.json` の `tools.windowsSshd` に落ち (home/modules/group.nix)、
-        `~/dotfiles/setup --update` は false なら bootstrap-windows-sshd.sh を飛ばす (script の冒頭の `# tool: windowsSshd`)。true の
-        マシンでは、配った `Install-Sshd.ps1` (win/openssh/) が、dotfiles が winget で固定した OpenSSH (`Install-OpenSSH.ps1` が入れる
-        `C:\Program Files\OpenSSH`) に server を足して入れ、sshd の設定 (鍵だけ・AllowUsers と Match Address で tailnet と localhost に限る)・Windows Firewall の
-        拒否の規則・自動起動を揃える (入っていないときだけ setup が入れる。UAC の確認が出る。ずれていれば ⚠ で知らせ、揃えはしない)。
-        Windows の機能 (System32) の OpenSSH Server とは二重にしない (win/README.md の「sshd」)。
-
-        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsSshd = true` を書く。
-
-        false に戻しても、入れたものは消さない (setup が見なくなるだけ。止め方・消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.sshd.authorizedKeys = lib.mkOption {
-      type = lib.types.nullOr (lib.types.listOf lib.types.str);
-      default = null;
-      example = lib.literalExpression ''
-        [ "from=\"100.64.0.1,fd7a:115c:a1e0::1\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... phone (Herdr)" ]
-      '';
-      description = ''
-        `windowsFiles.sshd.enable` の sshd に入れる公開鍵。authorized_keys の 1 行を 1 つの文字列で書く (先頭に `from="<端末の
-        Tailscale の IP>"` を付けると、鍵が漏れてもその端末からしか使えない)。Windows のユーザーは管理者なので、sshd は
-        `C:\ProgramData\ssh\administrators_authorized_keys` を読む。
-
-        null (既定) なら dotfiles は鍵を置かない (そのファイルが無ければ空で作り、権限だけ揃える。中身は手で置く)。list なら、
-        bootstrap-windows-sshd.sh が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` へ写しを置き、`Install-Sshd.ps1` が
-        その写しどおりに administrators_authorized_keys を書く (写しに無い鍵は消す。空の list なら鍵は 0 本で、誰も入れない)。
-        値は `~/.local/state/dotfiles/windows-sshd.json` の `authorizedKeys` に落ちる (home/modules/windows-files.nix)。
-
-        公開鍵と、from= に書く端末の IP は public な dotfiles には書かず、dotfiles-private のホストの値に書く (端末の足し引きが PR に
-        残る)。1 行に改行は入れられない (評価で止まる)。
-      '';
-    };
-
-    windowsFiles.t3Code.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に T3 Code (winget の `T3Tools.T3Code`。user スコープ) を dotfiles が固定した版で入れ、テレメトリを切るユーザー環境変数
-        (`T3CODE_TELEMETRY_ENABLED=false`) と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・新しいスレッドの
-        既定) を合わせるマシンか。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `t3-code` と `t3-code-settings`。WSL の setup に同じ手順は無い)。値は
-        `~/.local/state/dotfiles/group.json` の `tools.windowsT3Code` に落ちるが、WSL の setup は使わない。Windows の runner では、
-        ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsT3Code = true` を書く。Claude に
-        `CLAUDE_CODE_ENTRYPOINT=""` を渡すかはホストの値の `[t3Code] clearClaudeEntrypoint` (win/README.md の「T3 Code」)。
-
-        false に戻しても、入れたものと書いた設定は消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.codex.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に Codex CLI (OpenAI のコーディング エージェントの CLI。winget の `OpenAI.Codex` の portable) を dotfiles が固定した版で入れ、
-        `codex` と打てる形 (winget が置く `%LOCALAPPDATA%\Microsoft\WinGet\Links\codex.exe` の symlink か、置き場所の `codex.exe` の hardlink) を揃えるマシンか。既定はグループで決まる (all なら
-        win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `codex`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsCodex` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsCodex = true` を書く。winget は昇格せずに打つ (UAC の確認は出ない。win/README.md の「Codex CLI」)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ。消し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.agy.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に Antigravity (`agy`。winget の `Google.AntigravityCLI` の portable) を dotfiles が固定した版で入れ、
-        `%USERPROFILE%\.gemini\` の設定一式 (`AGENTS.md`・skills・rules・`hooks.json`・`keybindings.json`・`settings.json` の statusLine) と
-        `agy-git.exe` を置くマシンか。既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで
-        入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `agy`・`agy-browser`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-keybindings`・`agy-settings`・`agy-hc-skill`・
-        `agy-herdr-app-skill`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の `tools.windowsAgy` に落ちる。
-        Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く
-        (`/browser` の依存として `windowsNodejs` と `windowsChrome` が要る。minimum のホストでは、その 2 つも `true` で書く)。
-        `agy` は自己更新で上がるため、runner は入っていないときだけ入れ、入っている版の方が新しくても下げない (win/README.md の「Antigravity (agy)」)。
-
-        false に戻しても、入れたものと設定は消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.everything.enable = wingetAppOption {
-      key = "windowsEverything";
-      name = "Everything (ファイル名の検索)";
-      package = "voidtools.Everything";
-      step = "everything";
-      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
-    };
-
-    windowsFiles.sevenZip.enable = wingetAppOption {
-      key = "windowsSevenZip";
-      name = "7-Zip";
-      package = "7zip.7zip";
-      step = "7zip";
-      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
-    };
-
-    windowsFiles.notionApp.enable = wingetAppOption {
-      key = "windowsNotionApp";
-      name = "Notion のデスクトップ版";
-      package = "Notion.Notion";
-      step = "notion-app";
-      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
-    };
-
-    windowsFiles.discord.enable = wingetAppOption {
-      key = "windowsDiscord";
-      name = "Discord";
-      package = "Discord.Discord";
-      step = "discord";
-      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
-    };
-
-    windowsFiles.obsStudio.enable = wingetAppOption {
-      key = "windowsObsStudio";
-      name = "OBS Studio";
-      package = "OBSProject.OBSStudio";
-      step = "obs-studio";
-      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る";
-    };
-
-    windowsFiles.slack.enable = wingetAppOption {
-      key = "windowsSlack";
-      name = "Slack";
-      package = "SlackTechnologies.Slack";
-      step = "slack";
-      install = "user スコープなので UAC の確認は出ない。サインインは手でする";
-    };
-
-    windowsFiles.screenToGif.enable = wingetAppOption {
-      key = "windowsScreenToGif";
-      name = "ScreenToGif";
-      package = "NickeManarin.ScreenToGif";
-      step = "screentogif";
-      install = "winget が machine スコープの MSI を選ぶと、入れるときに UAC の確認が出る";
-    };
-
-    windowsFiles.voicemeeter.enable = wingetAppOption {
-      key = "windowsVoicemeeter";
-      name = "Voicemeeter Banana (仮想の音声のミキサー)";
-      package = "VB-Audio.Voicemeeter.Banana";
-      step = "voicemeeter";
-      install = "machine スコープのインストーラーで、入れるときに UAC の確認が出る。仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後 (runner は再起動しない)";
-    };
-
-    windowsFiles.nodejs.enable = wingetAppOption {
-      key = "windowsNodejs";
-      name = "Node.js (LTS)";
-      package = "OpenJS.NodeJS.LTS";
-      step = "nodejs";
-      install = "machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で `npx` が引ければ winget 以外で入れたものも入っているとみる (`-Command npx`)。Antigravity (`windowsAgy`) の `/browser` 機能が `npx` 経由で Chrome DevTools MCP を起動するために依存する";
-    };
-
-    windowsFiles.power.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows の電源 (電源につないだときの、画面を消すまで・スリープするまで・休止状態にするまでの時間) とスクリーンセーバーを、
-        runner のホストの値の `[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`。書かなければ 120 分・300 分・
-        しない・なし) に揃えるマシンか。`powercfg /change` (今の電源プランの AC の値) と HKCU のスクリーンセーバーの値を書く。管理者の権限は要らない
-        (win/README.md の「電源とスクリーンセーバー」)。
-
-        false に戻しても、書いた値は戻さない (runner が見なくなるだけ)。
-
-        読むのは Windows の runner だけ (手順 `power`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsPower` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsPower = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-      '';
-    };
-
-    windowsFiles.googleImeOnly.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows のこのユーザーの言語の一覧の日本語の入力方式 (InputMethodTips) を Google 日本語入力だけにする (Microsoft IME を外す) マシンか。
-        Google 日本語入力が入っていなければ外さない (日本語を打てなくなるため)。`Set-WinUserLanguageList` で書く (win/README.md の
-        「Microsoft IME を外す」)。
-
-        false に戻しても、外した入力方式は足し直さない (Windows の「設定」→「時刻と言語」→「言語と地域」で足す)。
-
-        読むのは Windows の runner だけ (手順 `google-ime-only`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsGoogleImeOnly` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsGoogleImeOnly = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-      '';
-    };
-
-    windowsFiles.utf8Locale.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows の既定の文字コード (システム ロケールの ACP・OEMCP・MACCP。「ベータ: ワールドワイド言語サポートで Unicode UTF-8 を使用」と同じ) を
-        UTF-8 (65001) にするマシンか。HKLM を書くので、揃えるときに UAC の確認が 1 回出る。効くのは Windows を再起動した後 (runner は再起動しない)。
-        前の値は `%LOCALAPPDATA%\dotfiles\state\utf8-locale.previous.json` に残す (win/README.md の「UTF-8 の既定の文字コード」に戻し方)。
-
-        false に戻しても、書いた値は戻さない (runner が見なくなるだけ。戻し方は win/README.md)。
-
-        読むのは Windows の runner だけ (手順 `utf8-locale`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsUtf8Locale` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsUtf8Locale = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-      '';
-    };
-
-    windowsFiles.oneDriveRemoval.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows の OneDrive を外す (winget の `Microsoft.OneDrive` を uninstall する) マシンか。OneDrive にアカウントをリンクしている・
-        フォルダーのバックアップ (デスクトップ・ドキュメント・画像を OneDrive へ移す) を使っているときは、ファイルを失わないよう外さずに
-        知らせる (リンクの解除は OneDrive の画面の手作業。win/README.md の「OneDrive を外す」)。
-
-        false に戻しても、外したものは入れ直さない (runner が見なくなるだけ)。
-
-        読むのは Windows の runner だけ (手順 `onedrive-removal`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsOneDriveRemoval` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsOneDriveRemoval = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-      '';
-    };
-
-    windowsFiles.wsl.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に WSL と distro を入れるマシンか。distro は runner のホストの値の `[wsl]` (`distribution`・`name`。書かなければ
-        `Ubuntu-24.04` を `u24` の名前で) で、その名前の distro が無いときだけ `wsl --install --distribution <distro> --name <名前> --no-launch` で
-        入れる。WSL そのもの (Virtual Machine Platform) が無ければ、先に `wsl --install --no-distribution` を UAC で昇格させて入れる (確認が 1 回
-        出る)。効くのは Windows を再起動した後で、runner は再起動しない (再起動の後の apply で distro を入れる)。distro の初めてのユーザーを作るのは
-        対話なので手作業 (`wsl -d <名前>` を開く。win/README.md の「WSL」)。
-
-        読むのは Windows の runner だけ (手順 `wsl`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsWsl` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsWsl = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.privacy.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows のプライバシーの設定 (新しい PC のセットアップ (OOBE) の「デバイスのプライバシー設定の選択」で選ぶもの) を、共有しない側に
-        揃えるマシンか。このユーザーの値 (手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識。HKCU) は
-        手順 `privacy-user` が、PC 全体の値 (位置情報サービス・デバイスの検索・診断データを必須だけに。HKLM) は手順 `privacy-machine` が書く
-        (PC 全体の値は UAC の確認が 1 回出る)。書くのは Windows の「設定」のトグルが書く値で、組織の管理 (グループ ポリシー・MDM) の値は書かない
-        (共有する側に決まっていれば、書かずに知らせる)。前の値は `%LOCALAPPDATA%\dotfiles\state\privacy.previous.json` に残す (win/README.md の
-        「プライバシーの設定」に戻し方)。
-
-        読むのは Windows の runner だけ (WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsPrivacy` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の
-        `[tools]` に `windowsPrivacy = true` を書く (all のホストで使わないなら false)。既定はグループで決まる (all なら win/ を配るマシンで on、
-        minimum なら off)。
-
-        false に戻しても、書いた値は戻さない (runner が見なくなるだけ。戻し方は win/README.md)。
-      '';
-    };
-
-    windowsFiles.thorium.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に Thorium Reader (winget の `EDRLab.Thorium`。user スコープの nullsoft installer) を dotfiles が固定した版で入れるマシンか。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `thorium`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsThorium` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の
-        `win/hosts/*.toml`) の `[tools]` に `windowsThorium = true` を書く。user スコープなので UAC の確認は出ない。runner は入っていないときだけ
-        入れ、入っている版の方が新しくても下げない (win/README.md の「Thorium Reader」)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.chrome.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に Google Chrome (winget の `Google.Chrome`。machine スコープの MSI) が入っていなければ入れるマシンか。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-        入れるときに UAC の確認が出るので、UAC の確認を通せない PC (会社の PC など) では書かない。
-
-        読むのは Windows の runner だけ (手順 `chrome`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsChrome` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の
-        `win/hosts/*.toml`) の `[tools]` に `windowsChrome = true` を書く (`windowsAgy` の `/browser` も要る)。版は固定しない (Chrome が
-        自分で上げる。winget pin も足さない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れた Chrome も)
-        何もしない。入れるときだけ UAC の確認が 1 回出る (win/README.md の「Google Chrome」)。
-
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
-    };
-
-    windowsFiles.onePassword.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
-      example = true;
-      description = ''
-        Windows に 1Password のデスクトップアプリ (winget の `AgileBits.1Password` の MSIX) が入っていなければ入れるマシンか。
-        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
-
-        読むのは Windows の runner だけ (手順 `1password`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
-        `tools.windowsOnePassword` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の
-        `win/hosts/*.toml`) の `[tools]` に `windowsOnePassword = true` を書く。版は固定しない (1Password が自分で上げる。winget pin も
-        足さない)。MSIX (Get-AppxPackage) か 1Password.exe (旧来の exe・machine スコープの MSI) があれば何もしない。MSIX はこのユーザーに
-        入るので UAC の確認は出ない。サインインは手でする (win/README.md の「1Password」)。
-
-        1Password を使う設定 (`onePassword.enable`。WSL の op の wrapper・git の署名) とは別の switch で、こちらはアプリを入れるだけ。
-        false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
-      '';
+    # やめた (WSL の setup が repo 直下の win/ を Windows へ配る仕組みと、Windows の道具の switch。上の retiredWarnings)。Windows の
+    # 受け持ちは Windows の runner (win/runner/。ホストの値は dotfiles-private の win/hosts/*.toml) だけになった。Windows の道具の
+    # switch は表 (lib/groups.nix の runnerOnlyTools) にだけ残り、runner の [tools] windowsXxx で書く。どの下の名前を書いても
+    # 何もせず、消すよう警告する (書いたホストの評価は止めない)
+    windowsFiles = lib.mkOption {
+      type = lib.types.attrs;
+      visible = false;
+      description = "やめた (WSL から win/ を Windows へ配る仕組みと、Windows の道具の switch)。書いても何もしない (書いたホストには消すよう警告する)。";
     };
 
     exeExecTrace.enable = lib.mkOption {

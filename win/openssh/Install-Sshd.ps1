@@ -5,8 +5,8 @@ localhost からだけ、鍵でだけ SSH で入れるようにする。
 
 .DESCRIPTION
 dotfiles の win/openssh/Install-Sshd.ps1 を %USERPROFILE%\.config\powershell\ へ配り、PowerShell では dotfiles.ps1 の Install-Sshd
-から呼ぶ (win/README.md の「sshd」)。setup (bootstrap-windows-sshd.sh・runner の sshd) が流すのは、道具の switch windowsSshd
-(dotfiles.wsl.windowsFiles.sshd.enable) が on のマシンだけ。iPhone の Herdr のアプリや hc が、この PC の herdr-core に SSH で
+から呼ぶ (win/README.md の「sshd」)。runner の手順 sshd が流すのは、道具の switch windowsSshd が
+on のマシンだけ。iPhone の Herdr のアプリや hc が、この PC の herdr-core に SSH で
 つなぐのに使う (dotfiles-private の ADR 078)。
 
 揃えるもの:
@@ -53,13 +53,12 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 sshd が入っていなければ入れて揃える (UAC の確認が 1 回出る)。入っていれば -Check と同じ (何も変えない)。setup が使う。
 
 .PARAMETER KeysCopy
-鍵の写し。既定は %LOCALAPPDATA%\dotfiles\sshd\authorized_keys。受け持ちが WSL のホストは setup の bootstrap-windows-sshd.sh が
-ホストの値の wsl.windowsFiles.sshd.authorizedKeys から、受け持ちが runner のホストは runner の手順 sshd が dotfiles-private の
-win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys から置く (どちらも null・書かないホストでは置かない)。
+鍵の写し。既定は %LOCALAPPDATA%\dotfiles\sshd\authorized_keys。受け持ちが runner のホストで、runner の手順 sshd が dotfiles-private の
+win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys から置く (書かないホストでは置かない)。印の無い写しは、前に WSL の setup が置いたもの。
 
 .PARAMETER KeysFrom
-鍵の写しを置く受け持ち (runner・wsl)。鍵の足し方・直し方の案内 (※ の行と締めの行) を、TOML の値と dotfiles apply か、Nix の値と
-WSL の setup にする。runner の手順 sshd が渡す。渡さなければ写しの頭の印 (runner が書く) で見分け、写しが無ければ両方を出す。
+鍵の写しを置く受け持ち (runner・wsl)。鍵の足し方・直し方の案内 (※ の行と締めの行) を、TOML の値と dotfiles apply か、受け持ちを
+runner に切り替える案内にする。runner の手順 sshd が渡す。渡さなければ写しの頭の印 (runner が書く) で見分け、写しが無ければ両方を出す。
 
 .PARAMETER AllowCopy
 ユーザーと送り元の写し (JSON)。既定は %LOCALAPPDATA%\dotfiles\sshd\allow.json。受け持ちが runner のホストで、runner の手順 sshd が
@@ -437,11 +436,11 @@ function Get-KeysHint {
     switch ("$Kind/$From") {
         'zero/runner' { return '※ 鍵が 0 本 (誰も入れない)。入れる端末の公開鍵は、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys) に足して dotfiles apply を流し、Install-Sshd で揃える' }
         'null/runner' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (ホストの値の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無い。書いて dotfiles apply を流すと runner が写しを置く)" }
-        'null/' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (受け持ちが runner なら dotfiles-private の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無い。WSL の setup ならホストの値の wsl.windowsFiles.sshd.authorizedKeys が null)" }
+        'null/' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無いか、受け持ちが runner でない ([runner] enable = true でない))" }
         'bad/runner' { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️' }
-        { $_ -like 'zero/*' } { return '※ 鍵が 0 本 (誰も入れない)。入れる端末の公開鍵は、ホストの値 (dotfiles-private の wsl.windowsFiles.sshd.authorizedKeys) に足して setup を流す' }
-        { $_ -like 'null/*' } { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (ホストの値の wsl.windowsFiles.sshd.authorizedKeys が null)" }
-        default { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (wsl.windowsFiles.sshd.authorizedKeys) を直して setup を流し直す ⚠️' }
+        { $_ -like 'zero/*' } { return '※ 鍵が 0 本 (誰も入れない)。この写しは前に WSL の setup が置いたもので、今は誰も置き直さない。入れる端末の公開鍵は、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し、Install-Sshd で揃える' }
+        { $_ -like 'null/*' } { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (鍵を置くのは受け持ちが runner のホストだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流すと runner が写しを置く)" }
+        default { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し直す (この写しは前に WSL の setup が置いたもの) ⚠️' }
     }
 }
 
@@ -938,7 +937,7 @@ function Get-SshdVerdict {
         $notes.Add("※ 鍵の写しの読めない行: $(if ("$line".Length -gt 40) { "$line".Substring(0, 40) + '…' } else { $line })")
     }
     if (-not $Facts.Tailscale) {
-        $notes.Add('※ Tailscale が入っていない。この sshd には tailnet と localhost からしか入れない (Tailscale は Install-Tailscale・dotfiles.wsl.windowsFiles.tailscale.enable)')
+        $notes.Add('※ Tailscale が入っていない。この sshd には tailnet と localhost からしか入れない (Tailscale は Install-Tailscale・ホストの値の [tools] windowsTailscale)')
     }
 
     [pscustomobject]@{
@@ -973,7 +972,7 @@ function Get-SshdExitCode {
     1
 }
 
-# -Check の締めの 1 行。揃っていれば「揃っている」、ほかは ⚠️ で囲んで直し方を出す (bootstrap-windows-sshd.sh と runner の
+# -Check の締めの 1 行。揃っていれば「揃っている」、ほかは ⚠️ で囲んで直し方を出す (runner の
 # ps1.rs が「→ Install-Sshd で揃える」「→ Install-Sshd -IfMissing で入れる」と、先に直すことの文言で分かれる)
 function Get-SshdCheckMessage {
     param($Verdict)

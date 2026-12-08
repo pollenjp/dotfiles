@@ -10,8 +10,8 @@
 //! - 空の list: ユーザー 0 人 (誰も入れない)・送り元 0 (どこからも入れない)
 //!
 //! 写しは中身が同じなら書かない。check と dry-run は差を出すだけ、apply は置く・消す。値を sshd_config に揃えるのは、PowerShell の
-//! `Install-Sshd` (UAC。手順 sshd はずれを知らせるだけ)。受け持ちが WSL のホストでは触らない (WSL の `bootstrap-windows-sshd.sh` は、
-//! 受け持ちが runner だったときの写しが残っていれば消す。WSL のホストのユーザーと送り元は既定のまま)。
+//! `Install-Sshd` (UAC。手順 sshd はずれを知らせるだけ)。受け持ちが runner でないホストでは触らない (ユーザーと送り元は
+//! 既定のまま)。
 
 use super::{Mode, Outcome};
 use crate::context::Ctx;

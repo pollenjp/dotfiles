@@ -1,6 +1,5 @@
-//! 記録つきのコピーの判定 (files・ssh-config・port-forward で共通)。WSL の `bootstrap-windows-files.sh`・`bootstrap-windows-ssh-config.sh`・
-//! `bootstrap-windows-port-forward.sh` が同じ形で持つ判定を写したもの (dotfiles-private の docs/adr/060_win_runner_core_* の §2 A「files の判定を、
-//! 書く中身を渡せる形に広げる」)。
+//! 記録つきのコピーの判定 (files・ssh-config・port-forward で共通)。もとは WSL の script (今は無い) が同じ形で持っていた判定を写したもの
+//! (dotfiles-private の docs/adr/060_win_runner_core_* の §2 A「files の判定を、書く中身を渡せる形に広げる」)。
 //!
 //! 置き先の中身と「前回ここへ置いた中身の sha256」の記録を比べて決める (`judge`):
 //!
@@ -166,19 +165,14 @@ fn utc_stamp(t: SystemTime) -> String {
     format!("{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}Z")
 }
 
-/// bash の一重引用符で囲む (`'` は `'\''` にする。jq の `@sh` と同じ形。WSL の script に渡す名前の案内)
-pub fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// 衝突を上書きする (消した 1 行を足し直す) コマンド。受け持ちが WSL の間は、runner の apply はこの手順を流さないので、WSL の script の
-/// `--force` を出す。
+/// 衝突を上書きする (消した 1 行を足し直す) コマンド。受け持ちが runner でない間は、runner の apply はこの手順を流さないので、ホストの値の
+/// `[runner] enable = true` を先に添える。
 pub fn force_command(ctx: &Ctx, id: &str) -> String {
     if ctx.host.runner_enable {
         format!("dotfiles apply --steps {id} --force")
     } else {
         format!(
-            "WSL で nix/scripts/bootstrap-windows-{id}.sh --force (受け持ちが WSL の setup の間。runner の apply は {id} を流さない)"
+            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps {id} --force (受け持ちが runner でない間は、runner の apply は {id} を流さない)"
         )
     }
 }
@@ -232,7 +226,7 @@ pub fn conflict_note(ctx: &Ctx, id: &str, keep: &str, clone: &str) -> String {
         format!("衝突は上の出力の解き方で直す ({keep}か、dotfiles apply --steps {id} --force)")
     } else {
         format!(
-            "受け持ちは WSL の setup (runner.enable が true でない)。WSL が配った中身と{clone}の中身が違うなら、clone を同じ commit にそろえて見直す。衝突を解くのは WSL の側 (bootstrap-windows-{id}.sh)"
+            "受け持ちは WSL の setup (runner.enable が true でない)。WSL が配った中身と{clone}の中身が違うなら、clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから ({keep}か、dotfiles apply --steps {id} --force)"
         )
     }
 }
@@ -497,7 +491,7 @@ mod tests {
         }
     }
 
-    /// 受け持ちが runner なら runner の apply、WSL なら WSL の script の --force (runner の apply はその手順を流さない)
+    /// 受け持ちが runner なら runner の apply、runner でなければ [runner] enable = true を先に添える (runner の apply はその手順を流さない)
     #[test]
     fn force_command_follows_the_owner() {
         let sys = FakeSys::new(|_| unreachable!());
@@ -511,7 +505,7 @@ mod tests {
         let ctx = ctx_for("group = \"minimum\"\n", &sys, &mut out);
         assert_eq!(
             force_command(&ctx, "files"),
-            "WSL で nix/scripts/bootstrap-windows-files.sh --force (受け持ちが WSL の setup の間。runner の apply は files を流さない)"
+            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps files --force (受け持ちが runner でない間は、runner の apply は files を流さない)"
         );
     }
 

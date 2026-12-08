@@ -24,7 +24,6 @@
     ./modules/agent-selector.nix
     ./modules/pjp-tools.nix
     ./modules/cc-pages.nix
-    ./modules/windows-files.nix
     ./modules/exe-exec-trace.nix
     ./modules/wsl-mtu-guard.nix
     ./modules/wsl-xdg-open.nix

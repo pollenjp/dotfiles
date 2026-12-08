@@ -17,7 +17,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 入っているかを出すだけで、何も変えない。入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2。
 
 .PARAMETER IfMissing
-入っていなければ入れる。入っていれば -Check と同じ (setup --update の bootstrap-windows-powertoys.sh が使う)。
+入っていなければ入れる。入っていれば -Check と同じ (runner の手順 powertoys が使う)。
 版を固定しないので揃えることが他に無く、付けずに打っても同じことをする。
 #>
 [CmdletBinding()]
@@ -165,7 +165,7 @@ function Invoke-InstallPowerToys {
         Write-Host '入った'
         return 0
     }
-    Write-Host '入らなかった。ネットワークを確かめて Install-PowerToys を打ち直す (setup --update でも、もう一度入れにいく)'
+    Write-Host '入らなかった。ネットワークを確かめて Install-PowerToys を打ち直す (dotfiles apply でも、もう一度入れにいく)'
     return 1
 }
 

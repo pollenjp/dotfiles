@@ -103,16 +103,16 @@
         in
         hostSummary.groupsDoc {
           examples = [
-            (example "minimum" "minimum (グループの既定のまま。WSL で win/ を配る)")
-            (example "minimum-claude" "minimum に Claude Code だけを足したホスト (`claude.enable = true`。WSL で win/ を配る)")
-            (example "all-wsl" "all (WSL で win/ を配る)")
+            (example "minimum" "minimum (グループの既定のまま。WSL)")
+            (example "minimum-claude" "minimum に Claude Code だけを足したホスト (`claude.enable = true`。WSL)")
+            (example "all-wsl" "all (WSL)")
             (example "all-linux" "all (WSL でない Linux)")
           ];
         };
 
       # win/runner/groups.json (生成物) の中身。グループごとの道具の既定 (グループに入るか) を、表 (lib/groups.nix) から作る。Windows の
       # runner が、ホストの値 (dotfiles-private の win/hosts/*.toml) に書いていない道具の既定を引くのに使う (dotfiles-private の
-      # docs/adr/060_win_runner_core_*)。ホストを評価せずに表から作るのは、runner は Nix の環境の switch (WSL か・win/ を配るか) を
+      # docs/adr/060_win_runner_core_*)。ホストを評価せずに表から作るのは、runner は Nix の環境の switch (WSL か・Linux か) を
       # 持たず、all では runner が読む道具が全部 on であってほしいため (ADR 109)。flake からは win/ が見えないので、古いかは CI の lint が
       # 見る。出し直すのは dotfiles の root で `nix eval --raw ./nix#lib.windowsGroupsJson > win/runner/groups.json`
       windowsGroupsJson = builtins.toJSON windowsGroups + "\n";
@@ -195,7 +195,7 @@
       #   <名前>.nix       home の設定が作るもの。評価時に assert するので全 system (ビルドして
       #                    確かめる項目は、その system のランナーだけ)
       #
-      # pjp-google-ime (ADR 015) の unittest と bootstrap-windows-google-ime.test.sh は、protobuf の入った
+      # pjp-google-ime (ADR 015。Windows の runner の google-ime が突き合わせる Python の版) の unittest は、protobuf の入った
       # python と記述子 (Mozc の .proto から作る) が要るので、unittest / scriptTest ではなく専用に組む。
       checks = forAllSystems (
         system:
@@ -242,7 +242,7 @@
         lib.mapAttrs' (name: cfg: lib.nameValuePair "home-${name}" cfg.activationPackage) (
           lib.filterAttrs (_: cfg: cfg.pkgs.stdenv.hostPlatform.system == system) self.homeConfigurations
         )
-        # 登録簿は型と sandbox だけ (実機は dotfiles-private。ADR 027) なので、WSL・1Password・windowsFiles (typeClipboard も)・
+        # 登録簿は型と sandbox だけ (実機は dotfiles-private。ADR 027) なので、WSL・1Password・
         # exeExecTrace・mtuGuard を入れた作り物のホストを build する (前は登録簿の実機が受け持っていた。ADR 012)。homeConfigurations には出さない
         # (setup の一覧に出さない・--host で選ばせない)。macOS のランナーで x86_64-linux を build しないよう、
         # x86_64-linux の checks にだけ置く
@@ -254,8 +254,6 @@
               wsl = {
                 enable = true;
                 windowsUserName = "user";
-                windowsFiles.enable = true;
-                windowsFiles.typeClipboard.enable = true;
                 exeExecTrace.enable = true;
                 mtuGuard.enable = true;
               };
@@ -266,8 +264,8 @@
           home-wsl-initial-example =
             (import ./tests/fixtures/local-flake-initial/initial.nix { dotfiles.lib = { inherit mkHome; }; })
             .initial.activationPackage;
-          # 設定グループの作り物のホスト (lib/group-examples.nix) を build する (ADR 109): minimum (WSL で win/ を配る) と、all の 2 つ
-          # (WSL で win/ を配る・WSL でない Linux。道具が全部 on でも、環境が合わない道具で止まらない)。minimum に入らない道具のものが
+          # 設定グループの作り物のホスト (lib/group-examples.nix) を build する (ADR 109): minimum (WSL) と、all の 2 つ
+          # (WSL・WSL でない Linux。道具が全部 on でも、環境が合わない道具で止まらない)。minimum に入らない道具のものが
           # 入らないこと・入るものの並びが fixture と同じことは group-minimum-state が評価で見る
           home-group-minimum-example =
             (import ./lib/group-examples.nix { inherit mkHome; }).minimum.activationPackage;
@@ -423,8 +421,6 @@
           warn-helpers-test = scriptTest "warn-helpers" ./scripts;
           # これも scripts/ を丸ごと渡す (git_github() を持つ script を全部見る)
           git-github-helpers-test = scriptTest "git-github-helpers" ./scripts;
-          bootstrap-windows-powershell-profile-test = scriptTest "bootstrap-windows-powershell-profile" ./scripts/bootstrap-windows-powershell-profile.sh;
-          bootstrap-windows-openssh-test = scriptTest "bootstrap-windows-openssh" ./scripts/bootstrap-windows-openssh.sh;
           check-winget-version-test = scriptTest "check-winget-version" ./scripts/check-winget-version.sh;
           check-herdr-app-installers-test = scriptTest "check-herdr-app-installers" ./scripts/check-herdr-app-installers.sh;
           check-herdr-app-version-test = scriptTest "check-herdr-app-version" ./scripts/check-herdr-app-version.sh;
@@ -501,11 +497,8 @@
                 touch $out
               '';
           agent-render-test = scriptTest "agent-render" ./scripts/agent-render.sh;
-          bootstrap-windows-herdr-app-test = scriptTest "bootstrap-windows-herdr-app" ./scripts/bootstrap-windows-herdr-app.sh;
-          bootstrap-windows-ntn-test = scriptTest "bootstrap-windows-ntn" ./scripts/bootstrap-windows-ntn.sh;
-          bootstrap-windows-claude-code-test = scriptTest "bootstrap-windows-claude-code" ./scripts/bootstrap-windows-claude-code.sh;
           # 隣の check-winget-version.sh・check-herdr-app-version.sh を呼ぶ script だが、テストは script を写した場所に偽物を置く
-          bootstrap-windows-pin-updates-test = scriptTest "bootstrap-windows-pin-updates" ./scripts/bootstrap-windows-pin-updates.sh;
+          windows-pin-updates-test = scriptTest "windows-pin-updates" ./scripts/windows-pin-updates.sh;
           video-offer-nudge-test = scriptTest "video-offer-nudge" ./files/claude/hooks/video-offer-nudge.sh;
           run-through-nudge-test = scriptTest "run-through-nudge" ./files/claude/hooks/run-through-nudge.sh;
           ssh-agent-notice-test = scriptTest "ssh-agent-notice" ./files/claude/hooks/ssh-agent-notice.sh;
@@ -568,23 +561,6 @@
                 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
                 touch $out
               '';
-          # 偽の repo と dotfiles-private を git の checkout にし、build では作れない形の辞書
-          # (単語登録で足した語など) を protobuf の入った python で組む
-          bootstrap-windows-google-ime-test =
-            pkgs.runCommand "bootstrap-windows-google-ime-test"
-              {
-                nativeBuildInputs = [
-                  pkgs.jq
-                  pkgs.git
-                  googleIme
-                  googleIme.python
-                ];
-                PJP_GOOGLE_IME_DESCRIPTORS = googleIme.descriptors;
-              }
-              ''
-                bash ${./tests/bootstrap-windows-google-ime.test.sh} ${./scripts/bootstrap-windows-google-ime.sh}
-                touch $out
-              '';
           bootstrap-dotfiles-private-test = scriptTest "bootstrap-dotfiles-private" ./scripts/bootstrap-dotfiles-private.sh;
           bootstrap-cc-pages-test = scriptTest "bootstrap-cc-pages" ./scripts/bootstrap-cc-pages.sh;
           bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts;
@@ -616,18 +592,6 @@
           # setup.sh の手順の並び (bootstrap-mise・bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
           bootstrap-pjp-test = scriptTest "bootstrap-pjp" ./scripts;
           bootstrap-ssh-config-test = scriptTest "bootstrap-ssh-config" ./scripts/bootstrap-ssh-config.sh;
-          bootstrap-windows-ssh-config-test = scriptTest "bootstrap-windows-ssh-config" ./scripts/bootstrap-windows-ssh-config.sh;
-          bootstrap-windows-powertoys-test = scriptTest "bootstrap-windows-powertoys" ./scripts/bootstrap-windows-powertoys.sh;
-          bootstrap-windows-fancyzones-test = scriptTest "bootstrap-windows-fancyzones" ./scripts/bootstrap-windows-fancyzones.sh;
-          bootstrap-windows-google-ime-install-test = scriptTest "bootstrap-windows-google-ime-install" ./scripts/bootstrap-windows-google-ime-install.sh;
-          bootstrap-windows-tailscale-test = scriptTest "bootstrap-windows-tailscale" ./scripts/bootstrap-windows-tailscale.sh;
-          bootstrap-windows-sshd-test = scriptTest "bootstrap-windows-sshd" ./scripts/bootstrap-windows-sshd.sh;
-          bootstrap-windows-files-test = scriptTest "bootstrap-windows-files" ./scripts/bootstrap-windows-files.sh;
-          bootstrap-windows-terminal-test = scriptTest "bootstrap-windows-terminal" ./scripts/bootstrap-windows-terminal.sh;
-          bootstrap-windows-international-test = scriptTest "bootstrap-windows-international" ./scripts/bootstrap-windows-international.sh;
-          bootstrap-windows-port-forward-test = scriptTest "bootstrap-windows-port-forward" ./scripts/bootstrap-windows-port-forward.sh;
-          bootstrap-windows-type-clipboard-test = scriptTest "bootstrap-windows-type-clipboard" ./scripts/bootstrap-windows-type-clipboard.sh;
-          bootstrap-windows-op-reason-test = scriptTest "bootstrap-windows-op-reason" ./scripts/bootstrap-windows-op-reason.sh;
           # repo の dotfiles.txt も渡し、警告なしに欄へ入ることを確かめる
           bootstrap-local-env-test = pkgs.runCommand "bootstrap-local-env-test" { } ''
             bash ${./tests/bootstrap-local-env.test.sh} ${./scripts/bootstrap-local-env.sh} ${./pjp-env/dotfiles.txt}
@@ -1101,14 +1065,6 @@
               windowsGroups
               ;
           };
-          windows-files-state = import ./tests/windows-files.nix {
-            inherit
-              lib
-              pkgs
-              mkHome
-              system
-              ;
-          };
           private-hosts-state = import ./tests/private-hosts.nix { inherit lib pkgs privateHosts; };
           local-flake-tmp-state = import ./tests/local-flake-tmp.nix { inherit lib pkgs mkHome; };
           local-flake-initial-state = import ./tests/local-flake-initial.nix { inherit lib pkgs mkHome; };
@@ -1279,8 +1235,8 @@
         #   sudo "$(nix build --no-link --print-out-paths ./nix#pjp-exe-exec-trace)/bin/pjp-exe-exec-trace"
         #   nix run ./nix#pjp-who-is-asking
         #
-        # Google 日本語入力の設定とテキストを行き来させる道具 (ADR 015) も、WSL のマシンでしか使わない。
-        # home には home/modules/windows-files.nix が入れる。CI の lint は nix shell ./nix#pjp-google-ime で借りる。
+        # Google 日本語入力の設定とテキストを行き来させる道具 (ADR 015)。home には入れない (Windows の runner の google-ime が
+        # 同じバイト列を Rust で組み立て、runner の試験がこれと突き合わせる)。単体で試すなら nix run ./nix#pjp-google-ime -- <引数>。
         #
         # WSL の eth0 の MTU を上限まで下げ続ける見張りは iproute2 を使う (Linux だけ)。PATH には置かず、
         # home/modules/wsl-mtu-guard.nix が system の unit の ExecStart にする。単体で試すなら (root が要る):

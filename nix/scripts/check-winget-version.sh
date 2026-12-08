@@ -100,7 +100,7 @@
 # ## JSON の口 (--json)
 #
 # 固定した版より新しい winget の版を、JSON 1 つで stdout に出す (知らせるか・猶予がたったかは決めない)。
-# bootstrap-windows-pin-updates.sh が、setup の知らせ (出た日なし) と、猶予ごとの上げ先の候補 (--dates) に使う。
+# windows-pin-updates.sh が、猶予ごとの上げ先の候補 (--dates) に使う。
 #
 #   {"name", "title", "packageId", "pinned", "pinnedFile", "skippedFile", "pinnedListed", "readmeSection",
 #    "datesFrom": "github" | "winget", "datesChecked", "datesProblem": 文字列 | null,
@@ -113,7 +113,7 @@
 #
 # --offline (--json と一緒に使う) は、ネットワークを使わずに repo の中のファイル (ps1 と見送りの一覧) だけを読み、同じ形の
 # JSON を出す。引かないものは pinnedListed・newer が null、datesChecked が false。gh が無くても動く。ps1 か見送りの一覧が
-# 読めなければ、何も出さずに exit 2。bootstrap-windows-pin-updates.sh --list --json (固定した版の一覧) に使う。
+# 読めなければ、何も出さずに exit 2。windows-pin-updates.sh --list --json (固定した版の一覧) に使う。
 #
 # 確かめられなかったとき (ps1 が読めない・見送りの一覧が壊れている・API の失敗・gh が無い・猶予の日数が
 # 読めない) は exit 2。揃っている扱いにはしない。出た日を引く一覧 (GitHub の release・winget-pkgs の commit)

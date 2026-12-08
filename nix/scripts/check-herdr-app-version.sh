@@ -45,11 +45,11 @@
 # herdr-core、packageId は null、datesFrom は last-modified)。1. と 2. (固定した版の成果物の照らし直し) はしない。
 # 成果物があるかを HEAD で見るので、出た日 (Last-Modified) は --dates の有無によらず入れる (--dates は受けるだけ)。
 # HEAD が 404 のほかで失敗した版は、出た日を null にして datesProblem にわけを入れる。tag が読めなければ、何も出さずに exit 2。
-# bootstrap-windows-pin-updates.sh が、setup の知らせと猶予ごとの上げ先の候補に使う。
+# windows-pin-updates.sh が、猶予ごとの上げ先の候補に使う。
 #
 # --offline (--json と一緒に使う) は、ネットワークを使わずに releases.json と見送りの一覧だけを読み、同じ形の 2 行を出す。引かない
 # ものは pinnedListed・newer が null、datesChecked が false。どちらかが読めなければ、何も出さずに exit 2。
-# bootstrap-windows-pin-updates.sh --list --json (固定した版の一覧) に使う。
+# windows-pin-updates.sh --list --json (固定した版の一覧) に使う。
 #
 # 署名 (Authenticode) はここでは見ない。Linux の信頼の束に Microsoft のコード署名の root が無いので、Windows の
 # Install-HerdrApp.ps1 が入れる前と -Check で見る。

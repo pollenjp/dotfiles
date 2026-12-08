@@ -1,29 +1,25 @@
 # win/
 
-Windows 側のアプリの設定を置く場所。WSL から `/mnt/c` 越しにコピーして配る
-(経緯は [ADR 010](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/010_win_files_from_wsl_20260928T003933JST/README.md))。
+Windows 側のアプリの設定を置く場所。Windows 側の runner (`runner/`) が配る (WSL から `/mnt/c` 越しにコピーして配る形
+([ADR 010](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/010_win_files_from_wsl_20260928T003933JST/README.md)) はやめた)。
 
 新しい Windows で最初に流す bootstrap も置く ([後述](#bootstrap-新しい-windows-で最初に流す))。Windows の環境は Windows 側の runner
-(`runner/`。Rust。[後述](#runner-windows-の側で確かめて揃える)) で作る途中で、ホストごとに受け持ちを runner へ切り替えるまでは、WSL の setup と
-同じ手順 (files・`Install-*.ps1`・`$PROFILE` の 1 行など) は今までどおり WSL が配り、runner は確かめるだけ。Windows にしか無い手順 (claude-skills を Windows の
-Claude Code で使う W0-2 の手順・Windows の Claude Code に dotfiles の設定を配る手順・git の設定・herdr-app の mod とキーとハブの印など) は、受け持ちによらず
-runner が流す (経緯は [ADR 058](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/058_win_runner_bootstrap_20261115T225331JST/README.md) と
+(`runner/`。Rust。[後述](#runner-windows-の側で確かめて揃える)) で作る (経緯は [ADR 058](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/058_win_runner_bootstrap_20261115T225331JST/README.md) と
 dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`)・ADR 065
 (`docs/adr/065_win_claude_config_*`)・ADR 066 (`docs/adr/066_win_git_config_*`)・ADR 068 (`docs/adr/068_win_herdr_app_mods_*`)・ADR 070
 (`docs/adr/070_win_herdr_app_keys_*`)・ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)・ADR 090 (`docs/adr/090_win_claude_t3_launch_args_*`))。
 
-受け持ちを runner に切り替えたホスト (ホストの値 (dotfiles-private の `win/hosts/*.toml` か手元の `%USERPROFILE%\.config\dotfiles\host.toml`) で `[runner] enable = true`) では、WSL の setup は Windows に触らない。
-この README で「`~/dotfiles/setup --update` で配る・入れる・揃える」と書いた Windows の手順は、そのホストでは PowerShell の
+Windows のホストは、ホストの値 (dotfiles-private の `win/hosts/*.toml` か手元の `%USERPROFILE%\.config\dotfiles\host.toml`) で `[runner] enable = true` にする
+(WSL の setup が Windows へ配る道はやめた。[受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))。Windows の手順は PowerShell の
 `dotfiles --self-update apply` (Windows の 3 つの clone を進めてから `dotfiles apply`。[clone を進める](#clone-を進める-dotfiles---self-update)) で揃え、
-`dotfiles check` で確かめる (固定した版より新しい版の知らせもここに出る)。WSL の `bootstrap-windows-*.sh` を
-手で打つ手順は、`dotfiles apply --steps <id> --force` (`--force`)・`dotfiles import <id>` (`--import`)・PowerShell の `Install-*` (`--apply`) に
-読み替える ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))。
+`dotfiles check` で確かめる (固定した版より新しい版の知らせもここに出る)。手で打つ手順は、`dotfiles apply --steps <id> --force`・`dotfiles import <id>`・
+PowerShell の `Install-*`。
 
 | ファイル | 置き先 (Windows) | 中身 |
 | --- | --- | --- |
 | `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
-| `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。WSL の setup の Windows の手順を写したもので、`dotfiles check` で確かめ、受け持ちを切り替えたホストでは `dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
+| `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
 | `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
@@ -38,21 +34,21 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `herdr-app/keys.json` | `%USERPROFILE%\.config\herdr-app\keys.json` の一部のキー (herdr-app の home。manifest では配らず、runner の `herdr-app-keys` の手順が書き足す) | herdr-app のキーのうち、dotfiles が持つキーだけ (space とタブの移動・prefix の `Ctrl+K`・worktree を消す確かめの小窓の `Ctrl+Q`・サイドパネルのタブを左右に送る `Ctrl+Alt+←→`) ([後述](#herdr-app-のキー)) |
 | `herdr-app/keys.defaults.json` | (配らない。runner の `herdr-app-keys` の手順が読む) | herdr-app の既定の値のうち、dotfiles が上書きしてよいもの (`Ctrl+PageUp`・`Ctrl+PageDown` のタブの移動) ([後述](#herdr-app-のキー)) |
 | `herdr-app/mods/pjp-spaces/` | `%USERPROFILE%\.config\herdr-app\mods\pjp-spaces\` と、同梱の `layouts\main.json` を写した `layouts\pjp-main.json` (manifest でも `herdr-app-mods` でも配らず、runner の `herdr-app-pjp-spaces` の手順が `herdrHub` のホストに置く) | ハブの herdr-app の mod (herdr-app の同梱の spaces を写したもの。写した元は `herdr-app/upstream/spaces/` に元のまま置き、試験は `herdr-app/pjp-spaces.test.mjs`)。sidebar の space の行の 2 行目にハブと子の印を出す (印の計算は `marks.js` に分け、会話の木の mod `pjp-convo-tree` に同じ中身の写しを置く)。pjp-main は sidebar の spaces を pjp-spaces に替え、会話の木・Spaces・Agents を上端のタブ (`pjp-sidebar-tabs`) で切り替える layout で、初めて置くときに表示する layout にする ([後述](#herdr-app-の印-pjp-spaces)) |
-| `herdr-app/Install-HerdrApp.ps1` | `%USERPROFILE%\.config\powershell\Install-HerdrApp.ps1` | Windows の herdr-app (herdr の desktop app) と herdr-core を、dotfiles が固定した版で公式の install.ps1 と同じ置き場所に入れる・外す。自己更新の取得元を、固定した版だけを載せた手元のフィードに替える。PowerShell の `Install-HerdrApp` から呼ぶ。setup が入れて揃えるのは herdr と同じ `dotfiles.wsl.windowsFiles.herdr.enable = true` のマシン ([後述](#herdr-app)) |
+| `herdr-app/Install-HerdrApp.ps1` | `%USERPROFILE%\.config\powershell\Install-HerdrApp.ps1` | Windows の herdr-app (herdr の desktop app) と herdr-core を、dotfiles が固定した版で公式の install.ps1 と同じ置き場所に入れる・外す。自己更新の取得元を、固定した版だけを載せた手元のフィードに替える。PowerShell の `Install-HerdrApp` から呼ぶ。入れて揃えるのは runner の `herdr-app` で、ホストの値の `[tools] windowsHerdr` が on のマシン ([後述](#herdr-app)) |
 | (`nix/pkgs/herdr-core/releases.json`) | `%USERPROFILE%\.config\powershell\herdr-releases.json` | herdr-app と herdr-core の固定した版と sha256。`Install-HerdrApp.ps1` が読む。Linux の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#固定した版を上げる)) |
 | `powertoys/keyboard-manager/default.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\Keyboard Manager\default.json` | PowerToys の Keyboard Manager の割り当て (CapsLock → F13 など)。エンジンが読む ([後述](#powertoys)、[TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b)) |
 | `powertoys/keyboard-manager/editorSettings.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\Keyboard Manager\editorSettings.json` | Keyboard Manager の新しいエディタが持つ割り当ての一覧 ([後述](#powertoys)) |
-| `powertoys/fancyzones/custom-layouts.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\custom-layouts.json` の中のレイアウト | FancyZones のエディターの「カスタム」に登録したレイアウト。manifest では配らず、`bootstrap-windows-fancyzones.sh` が uuid ごとに足す (PC にだけあるレイアウトには触らない。[後述](#fancyzones)) |
-| `powertoys/fancyzones/layout-rules.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\applied-layouts.json` の組と、`default-layouts.json` の横向きの既定 | ディスプレイの解像度から、あてるレイアウトを決める決まり。manifest では配らず、`bootstrap-windows-fancyzones.sh` が横向きの既定を決まりの `default` にそろえ、テンプレートのままのディスプレイの組を決まりのレイアウトで埋め、組の無い仮想デスクトップに組を作る (手であてたものは残す。[後述](#ディスプレイへのあて方)) |
-| `powertoys/fancyzones/managed.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\settings.json` の一部のキー | FancyZones の設定のうち、dotfiles が持つキーだけ (今は「Windows スナップのオーバーライド」)。manifest では配らず、`bootstrap-windows-fancyzones.sh` が書く ([後述](#fancyzones)) |
+| `powertoys/fancyzones/custom-layouts.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\custom-layouts.json` の中のレイアウト | FancyZones のエディターの「カスタム」に登録したレイアウト。manifest では配らず、runner の `fancyzones` が uuid ごとに足す (PC にだけあるレイアウトには触らない。[後述](#fancyzones)) |
+| `powertoys/fancyzones/layout-rules.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\applied-layouts.json` の組と、`default-layouts.json` の横向きの既定 | ディスプレイの解像度から、あてるレイアウトを決める決まり。manifest では配らず、runner の `fancyzones` が横向きの既定を決まりの `default` にそろえ、テンプレートのままのディスプレイの組を決まりのレイアウトで埋め、組の無い仮想デスクトップに組を作る (手であてたものは残す。[後述](#ディスプレイへのあて方)) |
+| `powertoys/fancyzones/managed.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\settings.json` の一部のキー | FancyZones の設定のうち、dotfiles が持つキーだけ (今は「Windows スナップのオーバーライド」)。manifest では配らず、runner の `fancyzones` が書く ([後述](#fancyzones)) |
 | `powertoys/Install-PowerToys.ps1` | `%USERPROFILE%\.config\powershell\Install-PowerToys.ps1` | Windows の PowerToys が入っていなければ winget で入れる。PowerShell の `Install-PowerToys` から呼ぶ ([後述](#powertoys-を入れる-winget)、[TKT-143](https://app.notion.com/p/winget-Windows-Google-PowerToys-Google-dotfiles-3f779149a66f817a8944c9e4e460383f)) |
 | `google-japanese-input/` | `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` | Google 日本語入力の設定とキー設定のテキスト (`config.txtpb`・`keymap.tsv`)。manifest では配らず、組み立てて配る ([後述](#google-日本語入力)、[TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b)) |
 | `google-japanese-input/Install-GoogleJapaneseInput.ps1` | `%USERPROFILE%\.config\powershell\Install-GoogleJapaneseInput.ps1` | Windows の Google 日本語入力を winget で固定した版に揃える。PowerShell の `Install-GoogleJapaneseInput` から呼ぶ ([後述](#google-日本語入力を入れる-winget)、[TKT-143](https://app.notion.com/p/winget-Windows-Google-PowerToys-Google-dotfiles-3f779149a66f817a8944c9e4e460383f)) |
-| (dotfiles-private の `ssh/*.ssh_config`) | `%USERPROFILE%\.ssh\config` と `config.d\` | ssh の接続先。manifest では配らず、`bootstrap-windows-ssh-config.sh` (受け持ちを runner に切り替えたホストは runner の `ssh-config`) がコピーする ([後述](#ssh-の設定)、[TKT-145](https://app.notion.com/p/Windows-OS-Windows-ssh-3f779149a66f81c4a2cff0233027c26e)) |
+| (dotfiles-private の `ssh/*.ssh_config`) | `%USERPROFILE%\.ssh\config` と `config.d\` | ssh の接続先。manifest では配らず、runner の `ssh-config` がコピーする ([後述](#ssh-の設定)、[TKT-145](https://app.notion.com/p/Windows-OS-Windows-ssh-3f779149a66f81c4a2cff0233027c26e)) |
 | `port-forward/Start-PortForward.ps1` | `%USERPROFILE%\.config\powershell\Start-PortForward.ps1` | ssh の Host と port の組を選んで port forwarding を張る。PowerShell 7 の `pf` から呼ぶ ([後述](#port-forwarding-pf)) |
-| (dotfiles-private の `ssh/port-forward.toml`) | `%USERPROFILE%\.config\port-forward\hosts.json` | `pf` が出す port の組 (共有の組)。manifest では配らず、`bootstrap-windows-port-forward.sh` (受け持ちを runner に切り替えたホストは runner の `port-forward`) が JSON にして置く ([後述](#port-forwarding-pf)) |
-| `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (既定の profile (pwsh)・bell の音・字体 (MesloLGM Nerd Font))。manifest では配らず、`bootstrap-windows-terminal.sh` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
-| `windows-terminal/initial.json` | (配らない。`bootstrap-windows-terminal.sh` と runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell と、Windows Terminal が作った pwsh の profile)。この値 (のどれか) なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
+| (dotfiles-private の `ssh/port-forward.toml`) | `%USERPROFILE%\.config\port-forward\hosts.json` | `pf` が出す port の組 (共有の組)。manifest では配らず、runner の `port-forward` が JSON にして置く ([後述](#port-forwarding-pf)) |
+| `windows-terminal/managed.json` | Store 版の `settings.json` (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`) の一部のキー | Windows Terminal の設定のうち、dotfiles が持つキーだけ (既定の profile (pwsh)・bell の音・字体 (MesloLGM Nerd Font))。manifest では配らず、runner の `terminal` がキーごとに書き足す ([後述](#windows-terminal)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef)) |
+| `windows-terminal/initial.json` | (配らない。runner の `terminal` が読む) | Windows Terminal が `settings.json` を初めて作るときに書く値のうち、dotfiles が持つキーのもの (`defaultProfile` の Windows PowerShell と、Windows Terminal が作った pwsh の profile)。この値 (のどれか) なら、書いた記録が無くても衝突にせず書き換える ([後述](#windows-terminal)) |
 | `windows-terminal/fragments/pwsh.json` | `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` | Windows Terminal の pwsh の profile (JSON fragment)。`managed.json` の `defaultProfile` がこの profile を指す ([後述](#windows-terminal)) |
 | `nerd-font/Install-NerdFont.ps1` | `%USERPROFILE%\.config\powershell\Install-NerdFont.ps1` | MesloLGM Nerd Font (Nerd Fonts の Release の `Meslo.zip` の 4 つ) を、固定した版 (zip と中の 4 つの SHA-256 も固定) で、入っていなければこのユーザーに入れる (UAC は出ない)。PowerShell の `Install-NerdFont` から呼ぶ。入れるのは runner の `nerd-font` (いつも。minimum でも) ([後述](#nerd-font)) |
 | `power/Set-Power.ps1` | `%USERPROFILE%\.config\powershell\Set-Power.ps1` | 電源 (電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、渡した値 (runner はホストの値の `[power]`) に揃える (管理者の権限は要らない)。PowerShell の `Set-Power` から呼ぶ。揃えるのは runner の `power` で、ホストの値の `[tools] windowsPower` が on (all で on) のマシンだけ ([後述](#電源とスクリーンセーバー)) |
@@ -62,16 +58,16 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `wsl/Install-Wsl.ps1` | `%USERPROFILE%\.config\powershell\Install-Wsl.ps1` | WSL と distro (runner はホストの値の `[wsl]`。既定は `Ubuntu-24.04` を `u24` の名前で) が入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後。distro は `--no-launch` で入れ、初めてのユーザーは手で作る)。PowerShell の `Install-Wsl` から呼ぶ。入れるのは runner の `wsl` で、`[tools] windowsWsl` が on (all で on) のマシンだけ ([後述](#wsl)) |
 | `privacy/Set-Privacy.ps1` | `%USERPROFILE%\.config\powershell\Set-Privacy.ps1` | プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶものと、オンライン音声認識) を共有しない側に揃える (このユーザーの値は HKCU。PC 全体の値は HKLM で、UAC の確認が 1 回出る。組織の管理で決まっている値は書かない)。PowerShell の `Set-Privacy` から呼ぶ。揃えるのは runner の `privacy-user`・`privacy-machine` で、`[tools] windowsPrivacy` が on (all で on) のマシンだけ ([後述](#プライバシーの設定)) |
 | `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
-| `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、`bootstrap-windows-international.sh` (受け持ちを runner に切り替えたホストは runner の `international`) が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
-| `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ ([後述](#type-clipboard)) |
-| `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true) だけ ([後述](#op-reason)) |
-| `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.ntn.enable = true` (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
-| `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.claudeCode.enable = true` (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
-| `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも。WSL の setup は入れない)。`cdrepo` が使う ([後述](#ghqfzf)) |
-| `fzf/Install-Fzf.ps1` | `%USERPROFILE%\.config\powershell\Install-Fzf.ps1` | fzf を winget の `junegunn.fzf` の portable で固定した版に揃える (MSI の fzf が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Fzf` から呼ぶ。入れて揃えるのは runner の `fzf` (いつも。WSL の setup は入れない)。`cdrepo` が使う ([後述](#ghqfzf)) |
-| `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも。WSL の setup は入れない)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
-| `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.sshd.enable = true` (minimum では既定で false) のマシンだけ (runner はホストの値の `windowsSshd`。[後述](#sshd)) |
-| `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.tailscale.enable = true` (minimum では既定で false) のマシンだけ ([後述](#tailscale)) |
+| `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
+| `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
+| `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
+| `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
+| `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
+| `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
+| `fzf/Install-Fzf.ps1` | `%USERPROFILE%\.config\powershell\Install-Fzf.ps1` | fzf を winget の `junegunn.fzf` の portable で固定した版に揃える (MSI の fzf が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Fzf` から呼ぶ。入れて揃えるのは runner の `fzf` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
+| `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
+| `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
+| `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
@@ -94,8 +90,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 新しい Windows で最初に流す PowerShell の script (`bootstrap/Install-Bootstrap.ps1`)。Rust の runner を動かせるところまで (Git for Windows・
 PowerShell 7 と dotfiles の clone。runner の exe は `dotfiles` 関数が GitHub の Release から落とす。[runner の exe (Release)](#runner-の-exe-release))
 を揃える。WSL は要らない。Windows の環境を Windows 側の runner で作る最初の段で、
-その後は runner (`runner/`。[後述](#runner-windows-の側で確かめて揃える)) が受け持つ。ホストごとに受け持ちを runner に切り替えるまで、Windows の
-アプリと設定を配るのは今までどおり WSL の setup ([配る](#配る))。経緯は
+その後は runner (`runner/`。[後述](#runner-windows-の側で確かめて揃える)) が揃える。経緯は
 [ADR 058](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/058_win_runner_bootstrap_20261115T225331JST/README.md)
 (ADR 010 の前提「WSL のある Windows だけ」を改めた) と、gh にログインできない PC でも流せる形にした dotfiles-private の ADR 111
 (`docs/adr/111_win_runner_without_gh_*`)、runner を build 済みの exe で配り、既定の形から Build Tools と rustup を外した dotfiles-private の
@@ -261,7 +256,7 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
      で clone する。origin もその URL。プロキシの内側の PC は、git の `http.proxy` を自分で設定してから流す
    - `-Private` は、gh の資格情報で HTTPS を通す組 (`nix/pkgs/git-gh` と同じ) を、clone のときだけ `-c` で渡す。origin は WSL と同じ ssh の URL
      (`git@github.com:pollenjp/<repo>.git`) のまま。`~/.gitconfig` は書かない
-   - `core.autocrlf=false` をその repo に書く。Git for Windows の既定 (`true`) のままだと LF が CRLF で取り出され、WSL が配ったものと
+   - `core.autocrlf=false` をその repo に書く。Git for Windows の既定 (`true`) のままだと LF が CRLF で取り出され、repo の中身と
      バイト列がずれる
    - あるディレクトリと clone には触らない (取得もしない)。git の repo でない・origin が別の repo・`core.autocrlf` が `true` なら ⚠ で
      知らせる (退けて流し直すと clone し直す)。origin は ssh と https のどちらの URL でもよい (既定の形で clone した後に `-Private` で流してもよい)
@@ -344,7 +339,7 @@ MSIX は使う人ごとに登録され、実体は `C:\Program Files\WindowsApps
   | MSI・Windows PowerShell 5.1・ほかの pwsh | 問わない | 問わない | 今の pwsh |
 
   管理者でない PC には bootstrap が MSI を入れる ([PowerShell 7 (入れ方を問わず認める)](#powershell-7-入れ方を問わず認める))。bootstrap を
-  流さない PC (WSL の setup で揃える PC など) は、MSI を手で足し、新しい窓で流し直す。MSI の置き場所はマシンの PATH に入り、新しい窓では
+  流さない PC は、MSI を手で足し、新しい窓で流し直す。MSI の置き場所はマシンの PATH に入り、新しい窓では
   ユーザーの PATH の実行エイリアスより先に当たる:
 
   ```powershell
@@ -392,7 +387,7 @@ winget upgrade --id Rustlang.Rustup --exact --version <版> --include-pinned --c
 ### bootstrap の固定した版の新しい版が出たとき
 
 5 つの版も、ほかの Windows のアプリと同じく新しい版の知らせに乗る ([winget の新しい版を確かめる](#winget-の新しい版を確かめる)・
-[固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。setup の手順 97 の知らせは、Windows の ghq に dotfiles の clone がある
+[固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。runner の手順 `pin-updates` の知らせは、Windows の ghq に dotfiles の clone がある
 (bootstrap を流した) マシンでだけ出る。
 
 - 出た日は、`git` が GitHub (`git-for-windows/git`) の release (tag `v<X.Y.Z>.windows.<N>` を winget の版 `X.Y.Z` (N が 1) か `X.Y.Z.N` に
@@ -425,15 +420,14 @@ winget upgrade --id Rustlang.Rustup --exact --version <版> --include-pinned --c
 
 ## runner (Windows の側で確かめて揃える)
 
-`runner/` は Windows の側から Windows の環境を作る Rust の runner (`dotfiles-win`)。WSL の setup の Windows の手順
-(`nix/scripts/bootstrap-windows-*.sh`。order 90〜99) を 1 つずつ写したもので、判定と文言をそろえている。経緯は
+`runner/` は Windows の側から Windows の環境を作る Rust の runner (`dotfiles-win`)。前に WSL の setup が流した Windows の手順
+(`nix/scripts/bootstrap-windows-*.sh`。order 90〜99。WSL の側はやめた) を 1 つずつ写したもの。経緯は
 [ADR 058](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/058_win_runner_bootstrap_20261115T225331JST/README.md) §2 H・I と
 dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)。
 
-- 受け持ちはホストごとに一度に切り替える ([後述](#受け持ちを-runner-に切り替える))。切り替えるまでは、WSL の setup と同じ手順 (files・
-  `Install-*.ps1`・`$PROFILE` の 1 行など) は今までどおり WSL の setup が配り ([配る](#配る))、runner は `dotfiles check` で確かめるだけ (同じ commit の clone なら、WSL と
-  同じ判定を出すかを突き合わせられる)。Windows にしか無い手順 (claude-skills を Windows の Claude Code で使う W0-2 の手順など。[後述](#claude-skills-と-windows-のハブ-w0-2))
-  は、WSL の setup が Windows に配らないので、受け持ちによらず runner の `dotfiles apply` が流す (dotfiles-private の ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`))
+- Windows のホストは、ホストの値で `[runner] enable = true` にする ([後述](#受け持ちを-runner-に切り替える))。Windows にしか無い手順 (claude-skills を
+  Windows の Claude Code で使う W0-2 の手順など。[後述](#claude-skills-と-windows-のハブ-w0-2)) は、`[runner] enable` によらず `dotfiles apply` が流す
+  (dotfiles-private の ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`))
 - 流すのは、bootstrap が clone した dotfiles (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles`) の HEAD の runner に合う exe。PowerShell の
   `dotfiles` 関数 (`powershell/dotfiles.ps1`) が clone の launcher (`powershell/Invoke-DotfilesRunner.ps1`) を呼び、launcher が CI の作った exe を
   GitHub の Release から落として起こす (合う exe が無ければ、cargo があれば `win\runner` で `cargo run --quiet --release --locked` で build する。
@@ -447,18 +441,18 @@ dotfiles --self-update apply           # 3 つの clone を進めてから揃え
 dotfiles list                          # 手順と、このホストでの on/off・runner に移したか
 dotfiles check                         # 手順を順に確かめる (何も書かない)
 dotfiles check --steps files,ntn       # 手順を id で絞る (PowerShell が配列にした files,ntn は dotfiles 関数が , でつなぎ直す)
-dotfiles apply --dry-run               # apply がすることを出す (何も書かない。受け持ちによらず流せる)
-dotfiles apply                         # 揃える (受け持ちが WSL のホストでは Windows にしか無い手順だけ。ホストの値が無い・2 つあれば止まって 1)
+dotfiles apply --dry-run               # apply がすることを出す (何も書かない)
+dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1)
 dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わっていた) も上書きする
-dotfiles import terminal               # Windows Terminal の衝突したキーの値を managed.json へ取り込む (受け持ちが runner のホストだけ)
-dotfiles import fancyzones '4k-43inch' # PC の FancyZones のレイアウトを名前で選び、repo へ写す (同上。名前は繰り返せる)
-dotfiles import international          # 日付と時刻の形式の衝突した値を managed.json へ取り込む (同上)
-dotfiles import google-ime             # Google 日本語入力の設定と辞書をテキストへ取り込む (同上)
+dotfiles import terminal               # Windows Terminal の衝突したキーの値を managed.json へ取り込む
+dotfiles import fancyzones '4k-43inch' # PC の FancyZones のレイアウトを名前で選び、repo へ写す (名前は繰り返せる)
+dotfiles import international          # 日付と時刻の形式の衝突した値を managed.json へ取り込む
+dotfiles import google-ime             # Google 日本語入力の設定と辞書をテキストへ取り込む
 dotfiles check --steps google-ime --show-words  # Google 日本語入力の辞書の衝突で語の diff も出す (自分の端末で打つ)
 dotfiles manifest                      # manifest.toml を検証する (--json は置き先を解いた計画)
 ```
 
-- 最後に手順ごとの表 (⚠ = 直すことがある・✔ = 揃っている・↷ = このホストでは off・· = 知らせるだけ (runner にまだ無い・受け持ちは WSL の setup・前提がまだ無いので流さない・固定した版より新しい版がある (`pin-updates`))) と、種類ごとの締めの行を出す
+- 最後に手順ごとの表 (⚠ = 直すことがある・✔ = 揃っている・↷ = このホストでは off・· = 知らせるだけ (runner にまだ無い・前提がまだ無いので流さない・固定した版より新しい版がある (`pin-updates`))) と、種類ごとの締めの行を出す
 - 表の ※ の行の頭の段の印 (`[段 1: コマンド]`・`[段 2: 画面]`・`[段 3: 人]`) は、誰が直すか。段 1 はコマンドで済む (Claude Code が流してよい)、
   段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の
   管理者に聞く)。コマンドで済んでも UAC の確認が出るものは段 1 にして、字に UAC と書く (「はい」は人が押す)。行の末尾の印は、その行の ※ の
@@ -473,13 +467,13 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 - 終了コードは bootstrap と同じ: 0 = 直すことが無い・3 = 入っていない・無いものだけ (apply で揃う)・1 = ほかに直すことがある (足りない・
   ずれている・runner では直らない差・落ちた手順・apply を止めた)・2 = runner が動けない (引数・ホストの値・`groups.json` の誤り、Windows の
   環境変数が無い)
-- 1 つの手順が落ちても、残りの手順も流す (ps1 は clone の中のものを呼ぶので、files に頼らない。WSL の setup は files の衝突で後ろを止める)
-- 受け持ちが WSL のホストの apply は、Windows にしか無い手順 (`dotfiles list` の「(Windows だけ)」) だけを流し、WSL の setup と同じ手順は流さずに
-  `·` の行 (受け持ちは WSL の setup) を出す。選んだ手順 (`--steps`) に Windows にしか無い手順が無ければ止まる (1)。WSL の setup と同じ手順に直すことが
-  あれば、締めの行の下に WSL の `~/dotfiles/setup --update` で揃える道を添える (files・ssh-config・port-forward・terminal・fancyzones・international・google-ime の衝突の解き方と、powershell-profile の消した 1 行の足し直しも、WSL の `bootstrap-windows-*.sh --force` (取り込みは `--import`) を出す)
-- `dotfiles import <id>` は、WSL の script の `--import` を写したもの (`terminal`・`fancyzones`・`international`・`google-ime`)。Windows 側の値を repo のファイルへ写し、PC の設定の
-  ファイル (settings.json など) やレジストリには書かない (terminal・international・google-ime は runner の記録を取り込んだ値にする。WSL の `--import` も記録は書く)。repo のファイルに commit して
-  いない変更があると止まる。`-` で始まるレイアウトの名前は `--` の後ろに書く。受け持ちが WSL のホストでは止まり (1)、WSL の script の `--import` を出す
+- 1 つの手順が落ちても、残りの手順も流す (ps1 は clone の中のものを呼ぶので、files に頼らない)
+- `[runner] enable` が true でないホストの apply は、Windows にしか無い手順 (`dotfiles list` の「(Windows だけ)」) だけを流し、ほかの手順は流さずに
+  `·` の行を出す。選んだ手順 (`--steps`) に Windows にしか無い手順が無ければ止まる (1)。WSL の setup が Windows へ配る道はやめたので、Windows のホストは
+  `[runner] enable = true` にする
+- `dotfiles import <id>` (`terminal`・`fancyzones`・`international`・`google-ime`) は、Windows 側の値を repo のファイルへ写し、PC の設定の
+  ファイル (settings.json など) やレジストリには書かない (terminal・international・google-ime は runner の記録を取り込んだ値にする)。repo のファイルに commit して
+  いない変更があると止まる。`-` で始まるレイアウトの名前は `--` の後ろに書く。`[runner] enable` が true でないホストでは止まる (1)
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
 
@@ -512,8 +506,7 @@ dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply
   だけが進み、branch と作業ツリーは動かない)
 - 終了コード: runner の終了コード (runner の引数が無ければ 0)。進めなかった clone があれば、0 と 3 を 1 にする。引数の誤り・runner が無いときは 2
 - `dotfiles.ps1` が変わったら、締めに新しい PowerShell を開くよう出す (開いている PowerShell の関数・略語・キーの割り当ては、開いたときに読んだ古いまま)。
-  配った写し (`%USERPROFILE%\.config\powershell\dotfiles.ps1`) がまだ古ければ、先に配るよう添える (受け持ちが runner のホストは `dotfiles apply`、WSL の
-  ホストは WSL の `~/dotfiles/setup --self-update --update`。WSL は WSL の clone から配る)
+  配った写し (`%USERPROFILE%\.config\powershell\dotfiles.ps1`) がまだ古ければ、先に `dotfiles apply` で配るよう添える
 - 中身は clone の中の `powershell/Invoke-DotfilesSelfUpdate.ps1` (配らない)。`dotfiles` 関数は配った写しでなく clone の中のものを呼ぶので、更新の処理を直した
   pull は、開いている PowerShell の関数が古いままでも、次の `dotfiles --self-update` から効く (その回は、pull する前に読み込んだ script のまま流れる)。runner は
   進めた後の clone の launcher で起こすので、進めた後の clone に合う exe で動く (合う exe がまだ無ければ cargo で build する。[runner の exe (Release)](#runner-の-exe-release))
@@ -526,7 +519,7 @@ foreach ($r in 'dotfiles', 'dotfiles-private', 'claude-skills') {
     git -c url.https://github.com/.insteadOf=git@github.com: -c credential.helper= -c 'credential.helper=!gh auth git-credential' `
         -C "$HOME\ghq\github.com\pollenjp\$r" pull --ff-only
 }
-dotfiles apply                     # dotfiles.ps1 を配る (受け持ちが WSL のホストは、WSL で ~/dotfiles/setup --self-update --update)
+dotfiles apply                     # dotfiles.ps1 を配る
 # 新しい PowerShell を開いて
 dotfiles --self-update --dry-run   # 3 つの clone が最新と出る
 ```
@@ -596,8 +589,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
-GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub` か `privateSkills` のホスト。Windows にしか無い手順なので、受け持ちが
-WSL のホストでも `dotfiles apply` が流す) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
+GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub` か `privateSkills` のホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
 
 ```powershell
@@ -707,14 +699,14 @@ windowsGh = true              # Windows の gh の導入とログインを使う
 pjpPrivateRepos = true        # pollenjp の private な repo (dotfiles-private・agent-skills-private) を使う PC (windowsGh = true が必須。-Private で bootstrap を流した PC)
 
 [runner]
-enable = false                # 受け持ちの印。true で WSL の setup と同じ手順も apply で書く
+enable = true                 # true で apply が全部の手順を書く (false は Windows にしか無い手順だけ)
 
 [opReason]                    # op-reason の設定
 sshRelayMode = "per-call"     # SSH の中継のモード: per-call (既定)・show-only (効くのは [tools] opReasonSshRelay = true のとき)
 installMethod = "msi"         # 導入方式: msi (既定)・zip (Smart App Control で未署名 MSI が止められる環境向けのフォールバック)
 powershellEntry = false       # MSI 導入時に PathPowerShellEntry (powershell-entry を PATH 先頭) を有効にするか: false (既定)・true
 
-[sshd]                        # sshd の値 (使うのは受け持ちが runner で [tools] windowsSshd = true のホストだけ)
+[sshd]                        # sshd の値 (使うのは [tools] windowsSshd = true のホストだけ)
 authorizedKeys = [            # 入れる公開鍵。authorized_keys の 1 行を 1 つの文字列で。書かなければ null (鍵を置かない)・[] は 0 本
   'from="100.64.0.1,fd7a:115c:a1e0::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... herdr@phone',
 ]
@@ -759,12 +751,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
-- 受け持ちが WSL のホストは、WSL の Nix の値で on にした道具と同じ値を `[tools]` に書く (Nix の `wsl.windowsFiles.claudeCode.enable` なら
-  `windowsClaudeCode`、`privateSkills.enable` なら `privateSkills`、`devTracker.enable` なら `devTracker`、`onePassword.enable` なら
-  `onePassword`、`git.identity.enable` なら `gitIdentity`、`wsl.windowsFiles.openssh.enable` なら `windowsOpenssh`、`wsl.windowsFiles.tailscale.enable` なら `windowsTailscale` など)
 - `windowsClaudeAccounts` (claude-personal・claude-work) は初回の apply で UAC の確認が出る手順 ([後述](#claude-personalclaude-work))。
-  `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る (WSL の setup には Claude Desktop の手順が無いので、受け持ちによらず
-  TOML にだけ書く。[後述](#claude-desktop))
+  `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る ([後述](#claude-desktop))
 - `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
   - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) と、ssh の設定と一緒に置く github.com の known_hosts (`ssh-known-hosts`) を流さず (↷)、`google-ime` は辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
@@ -783,43 +771,36 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
-- `opReasonSshRelay` (op-reason の SSH の中継) を使うホスト (受け持ちを runner に切り替えたホストだけ) は、`[tools]` に `opReasonSshRelay = true` を
+- `opReasonSshRelay` (op-reason の SSH の中継) を使うホストは、`[tools]` に `opReasonSshRelay = true` を
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
   `IdentityAgent` のファイルを置かない (前に置いたものは消す。[後述](#ssh-の中継))
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
-- `[sshd] authorizedKeys` は sshd に入れる公開鍵 (Nix の `wsl.windowsFiles.sshd.authorizedKeys` と同じ意味。[鍵の置き方](#鍵の置き方))。使うのは受け持ちが
-  runner のホストだけで、runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しを置く。書かなければ null で、写しを
+- `[sshd] authorizedKeys` は sshd に入れる公開鍵 ([鍵の置き方](#鍵の置き方))。runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しを置く。書かなければ null で、写しを
   置かない (前の写しは消す)。`[]` は鍵 0 本 (誰も入れない)。1 つの文字列が authorized_keys の 1 行 (前に `from="…"` を付けてよい) で、改行を含む値・
-  authorized_keys の行として読めない値 (鍵の種類と base64 が無い・`#` で始まる) は runner が止める。受け持ちが WSL のホストは WSL の setup が
-  Nix の値から写しを置くので、TOML に書いても使わない (`sshd` の手順がそう 1 行出す)。実機の鍵と `from=` の IP は dotfiles-private にだけ書く
+  authorized_keys の行として読めない値 (鍵の種類と base64 が無い・`#` で始まる) は runner が止める。実機の鍵と `from=` の IP は dotfiles-private にだけ書く
 - `[sshd] allowUsers`・`allowFrom` は、sshd_config の `AllowUsers` に書くユーザーと、入ってよい送り元 (`Match Address` で絞る相手のアドレス)
-  ([ユーザーと送り元](#ユーザーと送り元))。使うのは受け持ちが runner のホストだけで、runner の手順 `sshd` が Windows の
+  ([ユーザーと送り元](#ユーザーと送り元))。runner の手順 `sshd` が Windows の
   `%LOCALAPPDATA%\dotfiles\sshd\allow.json` に写しを置き、`Install-Sshd` がそれを読む。書かなければ null で既定 (`Install-Sshd` を流したユーザー・
   tailnet と localhost)、`[]` は誰も・どこからも入れない。どちらも書かなければ写しを置かない (前の写しは消す)。`allowUsers` は英小文字・数字・`. _ -` の
-  名前、`allowFrom` は IPv4・IPv6 のアドレスか CIDR (範囲の頭のアドレスで書く) だけで、ほかは runner が止める。受け持ちが WSL のホストは既定のまま
-  (TOML に書いても使わない。Nix の値には無い)。実機のユーザー名と端末の IP は dotfiles-private にだけ書く
-- `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (WSL の setup には Codex CLI の手順が無いので、受け持ちに
-  よらず TOML にだけ書く。書かなければ `codex` の行は off。UAC の確認は出ない。[後述](#codex-cli))
-- `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (WSL の setup には T3 Code の
-  手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
+  名前、`allowFrom` は IPv4・IPv6 のアドレスか CIDR (範囲の頭のアドレスで書く) だけで、ほかは runner が止める。実機のユーザー名と端末の IP は dotfiles-private にだけ書く
+- `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (書かなければ `codex` の行は off。UAC の確認は出ない。[後述](#codex-cli))
+- `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
-- `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (WSL の setup には Thorium Reader の
-  手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。WSL の setup には Chrome の手順が
-  無いので、受け持ちによらず TOML にだけ書く。書かなければ `chrome` の行は off。入れるときだけ UAC の確認が出るので、minimum には入れず、
-  UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。[後述](#google-chrome))
-- `windowsOnePassword` は、1Password のデスクトップアプリを入れるホストが `[tools]` に `windowsOnePassword = true` を書く (all では on。WSL の setup には
-  手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `1password` の行は off。MSIX はこのユーザーに入り、UAC の確認は出ない。
+- `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
+- `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
+  入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
+  [後述](#google-chrome))
+- `windowsOnePassword` は、1Password のデスクトップアプリを入れるホストが `[tools]` に `windowsOnePassword = true` を書く (all では on。書かなければ `1password` の行は off。MSIX はこのユーザーに入り、UAC の確認は出ない。
   1Password を使う設定の `onePassword` (op-reason・git の署名) とは別の switch で、アプリを入れるだけ。[後述](#1password))
 - winget のアプリの switch (`windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・
   `windowsScreenToGif`・`windowsVoicemeeter`・`windowsNodejs`) は all で on、minimum では off。minimum のホストで入れるアプリは `[tools]` に `true` で、all のホストで入れたくない
-  アプリは `false` で書く (WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。1Password CLI (`op`) は、別の switch を持たず `onePassword`
+  アプリは `false` で書く。1Password CLI (`op`) は、別の switch を持たず `onePassword`
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))
 - Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsPrivacy`) も all で on、minimum では off
-  (新しい PC の手順の手作業を移したもの。WSL の setup には手順が無いので、受け持ちによらず TOML にだけ書く)。`windowsUtf8Locale` は揃えるときに
+  (新しい PC の手順の手作業を移したもの)。`windowsUtf8Locale` は揃えるときに
   UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。`windowsPrivacy` は、PC 全体の値 (`privacy-machine`) を揃えるときに UAC の確認が出る。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
   300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
   [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)・
@@ -827,9 +808,6 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsWsl` も all で on、minimum では off。入れる distro は `[wsl]` (`distribution`・`name`。書かなければ `Ubuntu-24.04` を `u24` の名前で。どちらも
   英数字と `. _ -` だけの 1〜64 字で、ほかの字・知らないキーは runner が止める)。その名前の distro が無いときだけ入れるので、前から WSL を使っている PC は、
   使っている distro の名前を `name` に書けば何も足さない。WSL の機能を入れるときは UAC の確認が出て、効くのは再起動の後 ([WSL](#wsl))
-- 上の「WSL の Nix の値と同じ値を書く」は、受け持ちが WSL のホストのこと。受け持ちを runner に切り替えたホストでは、Windows の道具の値
-  (`windowsTypeClipboard`・`windowsTailscale`・`windowsSshd` など) は TOML にだけ書き、WSL の Nix の値の `wsl.windowsFiles.*` は外す
-  ([受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
 - `[notion]` (旧 `[claude.notion]`) は `notion` の手順が `%USERPROFILE%\.local\state\dotfiles\notion.json` に書く (Linux の home-manager が書くのと同じ中身。残存する旧 `claude-notion.json` は apply 時に消す)。
   runner が確かめるのは Nix の option と同じ型だけ (`profile` は `[a-z0-9][a-z0-9_-]*`・`routes` は文字列の表・`override` は表。日時は書けない)。
   プロファイルの名前やキーの綴りは、agent-skills-private の pjp-notion-profile が使うときに確かめる。TOML に null は無いので、`override` で値を消す形
@@ -854,95 +832,23 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 ### 受け持ちを runner に切り替える
 
-ホストごとに、dotfiles-private の同じ PR で 2 つを変える (同じものを WSL と Windows の両方が配らないように):
+WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) はやめた。Windows のホストは、ホストの値を `[runner] enable = true` にし、
+Windows の手順を runner の `dotfiles apply` で揃える (`dotfiles --self-update apply` で、clone を進めてから流す)。
 
-1. そのホストの Nix の値 (`nix/hosts/<user>@<hostname>.nix`) を `wsl.windowsFiles.enable = false` にする (WSL が Windows に触らない)。同じファイルの
-   Windows の道具の switch (`wsl.windowsFiles.typeClipboard.enable`・`tailscale.enable`・`sshd.enable` など) は外し、値は 2 のファイルの `[tools]` にだけ
-   書く。`typeClipboard.enable = true` を残すと、`windowsFiles.enable = false` では評価が止まる (assertion)。ほかは残しても効かない
-2. Windows のホストの値を `[runner] enable = true` にする (runner の apply を許す)
-
-- WSL の setup の Windows の手順は、後から足した `op-reason` まで全部 runner に移した (下の表に「まだ」の行は無い)。WSL の側に手順を足して runner に
-  まだ無い間は「まだ」の行になり、切り替えたホストでは誰も流さないので ⚠ (runner では直らない差) になる。切り替えるのは、そのホストで on の手順を
-  全部移してから (ADR 060)。切り替える前に `dotfiles check` を流し、WSL の setup と同じ判定になっていることを確かめる
-- Windows にしか無い手順 (下の表の「有る (Windows だけ)」) は、切り替える前から apply で流れる (ホストの値は要る。`runner.enable = false` のままでよい)
-- 初めて apply するときは記録が無いので、中身が repo と同じファイルは「同じ」(記録だけ作る) になる。WSL と Windows の clone を同じ commit に
-  しておく。違う中身は「置いた記録が無く」の衝突になる ([衝突したら](#衝突したら)と同じ解き方。PowerShell では `Copy-Item` か `--force`)
-- `powershell-profile` も、初めての apply は記録が無いので、WSL の setup が `$PROFILE` に足した読み込みの行を見て記録だけ作る (行は足さない。
-  runner は WSL の記録 `~/.local/state/dotfiles/windows-powershell-profile.json` を読まず、自分の記録を `%LOCALAPPDATA%\dotfiles\state\` に作る)。
-  WSL の setup が「以前 `$PROFILE` に足した 1 行が見当たりません」と出していたホスト (Windows 側で行を消した) は、runner に足した記録が無いので、
-  切り替えた後の apply が足し直す (受け持ちが WSL の間の check も、行が無ければそう添える)。消したままにするなら、切り替える前に、頭に `#` を
-  付けた同じ行を `$PROFILE` に置く (`.config\powershell\dotfiles.ps1` を含む行があれば、WSL も runner も足さない)
-- `ssh-config`・`port-forward` も、初めての apply は記録が無いので、WSL の setup が置いた `.ssh\config`・`.ssh\config.d\<名前>.ssh_config`・
-  `.config\port-forward\hosts.json` を「同じ」と見て記録だけ作る (runner は WSL の記録 `~/.local/state/dotfiles/windows-{ssh-config,port-forward}.deployed.json`
-  を読まず、同じ名前・形・鍵 (`.ssh` からの相対パス・`hosts.json`) の記録を `%LOCALAPPDATA%\dotfiles\state\` に作る)。正本は dotfiles-private なので、
-  WSL と Windows の dotfiles-private の clone も同じ commit にしておく (違う中身は「置いた記録が無く」の衝突になる)。WSL の記録だけが知っている
-  「前に置いた」は引き継げないので、WSL の setup が最後に流れた後で dotfiles-private の `ssh/` から消したファイルは、切り替えた後の runner が消さない
-  (`config.d` に残ると ssh が読み続ける)。切り替える直前に WSL の `~/dotfiles/setup --update` を流しておく
-- `terminal`・`fancyzones`・`powertoys` も、初めての apply は記録が無い (WSL の記録 `~/.local/state/dotfiles/windows-terminal.applied.json`・
-  `windows-fancyzones.{applied,assigned}.json`・`powertoys-keyboard-manager.reloaded` は読まず、同じ名前と形の記録を `%LOCALAPPDATA%\dotfiles\state\` に作る)。
-  WSL の setup が書いた値・足したレイアウト・あてた組は「同じ」と見て記録だけ作り、Keyboard Manager には一度だけ読み直させる (PowerToys は止めない)。
-  WSL の記録だけが知っている「前に書いた」は引き継げないので、切り替える直前に WSL の `~/dotfiles/setup --update` を流し、次の ⚠ が出ていないことを
-  確かめる (出ていれば、切り替える前に WSL の `--import` か `--force` で解く):
-  - Windows Terminal の衝突 (特に「Windows 側で消えています」: runner は記録が無いので、消したキーを書き足し直す。`managed.json` の更新が WSL に
-    届く前に切り替えると、更新も「書いた記録が無く」の衝突になる)
-  - FancyZones の「PC から消えています」(runner はレイアウトを足し直す)・「PC のエディターで直されています」(runner は「足す前からあった」として
-    知らせる)。WSL が決まりであてた組は、runner の初めての apply が「同じ」と見て記録するので、その前に解像度や決まりを変えると、記録の無い
-    runner には見分けられず「手であてた組」として残る (`--force` で決まりのレイアウトにする)
-  - PowerToys の「前の回は PowerToys の起動を確かめられなかった」(WSL の印 `~/.local/state/dotfiles/powertoys-enable.pending`)・「自動起動のタスクが
-    ありません」・「Keyboard Manager の設定 (settings.json) がまだ無い」。runner は WSL の印を読まないので、全体の設定が両方オンなら起動と確認を
-    やり直さず、そのまま読み直させて記録する
-- `international` も、初めての apply は記録が無い (WSL の記録 `~/.local/state/dotfiles/windows-international.applied.json` は読まず、同じ名前と形の
-  記録を `%LOCALAPPDATA%\dotfiles\state\` に作る)。WSL の setup が書いた日付と時刻の形式は「同じ」と見て記録だけ作る (書き直さない)。WSL の記録だけが
-  知っている「前に書いた」は引き継げないので、切り替える直前に WSL の `~/dotfiles/setup --update` を流し、日付と時刻の形式の ⚠ (衝突) が出ていない
-  ことを確かめる (出ていれば、切り替える前に WSL の `bootstrap-windows-international.sh --import` か `--force` で解く)。特に:
-  - 「前回書いた値から地域の既定に戻っています」(設定画面で既定に戻した・地域を変えた): runner は記録が無いので、初めて書く値と見て `managed.json` の
-    値で書き直す
-  - `managed.json` の更新が WSL に届く前に切り替えると、更新も「書いた記録が無く」の衝突になる (`dotfiles apply --steps international --force` で書く)
-  - WSL が書いた後に設定画面で変えた値は、runner でも衝突になる (WSL の「Windows 側で変わっています」の代わりに「書いた記録が無く」と出る)
-- `google-ime` も、初めての apply は記録が無い (WSL の記録 `~/.local/state/dotfiles/google-japanese-input/deployed.json` と落とし直しの印 `restart-pending` は
-  読まず、同じ名前と形の記録と印を `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` に作る)。WSL の setup が置いた `config1.db`・`user_dictionary.db` は、
-  中身 (時刻などを外した digest) が repo のテキストから組み立てたものと同じなら「同じ」と見て記録だけ作る (置き直さない・変換サーバーも落とさない)。WSL と
-  Windows の dotfiles と dotfiles-private の clone を同じ commit にしておく。WSL の記録だけが知っている「前に置いた」は引き継げないので、切り替える直前に
-  WSL の `~/dotfiles/setup --update` を流し、Google 日本語入力の ⚠ が出ていないことを確かめる (出ていれば、切り替える前に WSL の
-  `bootstrap-windows-google-ime.sh --import` か `--force` で解く)。特に:
-  - テキストの更新が WSL に届く前に切り替えると、更新も「前回置いた記録が無い」の衝突になる (`dotfiles apply --steps google-ime --force` で置く)
-  - WSL が置いた後に設定画面で変えた (単語を登録した) ものは、runner でも衝突になる (`dotfiles import google-ime` で取り込む)
-  - WSL が「変換サーバーを落とせませんでした」と出したまま切り替えると、runner は WSL の印を読まないので落とし直さない。WSL の setup を流し直して落とせた
-    ことを確かめるか、タスクマネージャーで `GoogleIMEJaConverter.exe` を終了してから切り替える
-- `pin-updates` は記録を持たない (GitHub を読んで知らせるだけ) ので、引き継ぐものは無い (切り替える直前に WSL の setup を流す要も無い)。切り替えた後は、
-  WSL の `setup --update` の警告のまとめの代わりに、`dotfiles check`・`dotfiles apply` の締めの表の `pin-updates` の行 (`·` と ※) に出る。Windows の gh が
-  ログインしている要がある (bootstrap がログインする)。依存の更新の skill が読む JSON の口 (`nix/scripts/bootstrap-windows-pin-updates.sh --list --json`・
-  `--candidates --json`) と `--candidates` は WSL の script のまま (Linux の repo で打つ。WSL の記録を見ないので、切り替えた後も動く)
-- `op-reason` も記録を持たない (入っている版は、置き場所 `%LOCALAPPDATA%\Programs\op-reason` の中身の値で `Install-OpReason.ps1` が決める) ので、
-  引き継ぐものは無い (切り替える直前に WSL の setup を流す要も無い)。切り替えた後は、WSL の `setup --update` が WSL の op の実行ファイルを上げても
-  Windows の部品は揃わない (WSL の `bootstrap-windows-op-reason.sh` は Windows に配らないマシンとして飛ばす) ので、Windows でも同じ commit の clone で
-  `dotfiles apply` を流す。WSL の側が新しい版の窓に頼る版では、switch の前に流す ([op-reason の新しい版を出したとき](#op-reason-の新しい版を出したとき))
-- 切り替える日の順。WSL が最後に配る中身と、runner が初めて apply する中身を、同じ commit にそろえるのが要 (runner は記録が無いので、repo と違う
-  中身を「置いた記録が無く」の衝突と見る。WSL が古い commit のまま配った後に切り替えると、その後に repo で変わったファイルが衝突になる):
-  1. merge の前に、WSL の `~/dotfiles/setup --self-update --update` で最後に配る (`--self-update` が dotfiles を、`--update` の手順 private-fetch が
-     dotfiles-private を main へ進める)。上の項の ⚠ (衝突) が出ていないことを確かめ、2 つの clone の commit を控える
-  2. Windows の 3 つの clone を `dotfiles --self-update` で進め、dotfiles・dotfiles-private の commit が 1 と同じかを見て、`dotfiles check` が 0 になること
-  3. PR を merge し、両方の clone を進める。1 の commit から入った merge が切り替えの PR だけか (`git log --first-parent`) と、配るもの (dotfiles の
-     `win/` の配るファイル・runner のコード・`nix/pkgs/herdr-core/releases.json`、dotfiles-private の `ssh/`・`google-japanese-input/`) が変わっていないか
-     (`git diff --stat`) を見る。配るファイルが変わっていれば、そのファイルは 5 で「置いた記録が無く」の衝突になる (中身が repo のものなら
-     `dotfiles apply --steps <id> --force` で置く)。1 より先に merge しない (WSL の `setup --update` は dotfiles-private を自分で進めるので、merge の後に流した
-     回から Windows の手順を飛ばす)
-  4. WSL の `~/dotfiles/setup --update`。Windows の手順は「このマシンは Windows 側へ配りません (dotfiles.wsl.windowsFiles.enable = false)。」と出して ✔ に
-     なり、1 で外した道具の switch を `# tool:` に持つ手順 (`tailscale`・`sshd` など) は ↷ (このホストでは off) になる。Windows の exe は呼ばない
-  5. Windows の `dotfiles apply --dry-run`。WSL と同じ手順は ✔ (「同じです」「揃っています」、記録がまだ無い手順は「記録だけ作ります」を添える) になり、
-     直すことの行は `powertoys` の「Keyboard Manager に default.json を読み直させる」1 つだけ (記録が無いので一度読み直させる。終了コードは 1)。ps1 の
-     手順は、入っていて固定した版なら何もしない (版がずれていれば揃える・知らせる。入っていない道具は入れ、Google 日本語入力・OpenSSH (`windowsOpenssh`
-     のホスト)・Tailscale を入れるときは UAC の確認が出る)。見てから `dotfiles apply`
-  6. `dotfiles check` が 0 (直すことはありません) になること。記録は `%LOCALAPPDATA%\dotfiles\state\` に、WSL と同じ名前と形でできる
-- 戻すとき: 切り替えた PR のうち、ホストの値の commit (と、それに合わせて出し直した生成物の commit) だけを revert する PR を merge する (PR 全体を戻すと、
-  同じ PR に入れた文書や古さの直しまで戻る)。両方の clone を同じ commit に進め、Windows で runner が作った記録 (`%LOCALAPPDATA%\dotfiles\state\` の WSL と
-  同じ手順の分) を別のディレクトリへ退けてから (残すと、受け持ちが WSL の間の `dotfiles check` が古い記録と比べて直すことを出し続ける)、WSL の
-  `~/dotfiles/setup --update` (WSL がまた配る。中身がその commit の repo と同じなら「同じ」) → Windows の `dotfiles check` (受け持ちが WSL の setup に戻る)
-- 切り替えた後は、Windows の手順を揃えるのは Windows の `dotfiles apply` だけ (`dotfiles --self-update apply` で、clone を進めてから流す)。WSL の setup は Windows の手順をどれも飛ばす。
-  全部を流す `dotfiles apply` は、WSL の `setup --update` と同じく、道具の入れ替え・設定とレジストリの書き込み・入っていない道具を入れるときの UAC を
-  含む。先に `dotfiles apply --dry-run` で、WSL と同じ手順に直すことがあるかを見る (Windows にしか無い手順だけを当てるなら `--steps` で絞る)。
-  版の知らせは上の `pin-updates` の項、op-reason の版を上げた後は上の `op-reason` の項、依存の更新の PR を merge した後も Windows で `dotfiles apply`
-- WSL の無い Windows は、はじめから 2 だけを書く
+- Nix のホストの値 (`nix/hosts/<user>@<hostname>.nix`) に残った `wsl.windowsFiles.*` の行は消す (書いても何もせず、home-manager が消すよう警告を出す)。
+  on にしていた Windows の道具は、Windows のホストの値の `[tools]` にだけ書く (`claudeCode` → `windowsClaudeCode`、`herdr` → `windowsHerdr`、
+  `openssh` → `windowsOpenssh`、`tailscale` → `windowsTailscale`、`sshd` → `windowsSshd`、`typeClipboard` → `windowsTypeClipboard` など)。
+  `sshd.authorizedKeys` は `[sshd] authorizedKeys` に移す
+- Windows にしか無い手順 (下の表の「有る (Windows だけ)」) は、`runner.enable = false` のままでも apply で流れる (ホストの値は要る)
+- 初めて apply するときは記録が無いので、中身が repo と同じファイル・値は「同じ」(記録だけ作る) になり、違う中身は「置いた記録が無く」の衝突になる
+  ([衝突したら](#衝突したら)と同じ解き方。PowerShell では `Copy-Item` か `--force`、取り込むなら `dotfiles import <id>`)。前に WSL の setup が置いたものも
+  同じ扱い (runner は WSL の記録 `~/.local/state/dotfiles/windows-*` を読まず、自分の記録を `%LOCALAPPDATA%\dotfiles\state\` に作る)。`powertoys` は
+  Keyboard Manager に一度だけ読み直させる
+- `powershell-profile` も、初めての apply は `$PROFILE` の読み込みの行を見て記録だけ作る (行は足さない)。前に Windows 側で消した 1 行は、runner に
+  足した記録が無いので足し直す。消したままにするなら、頭に `#` を付けた同じ行を `$PROFILE` に置く (`.config\powershell\dotfiles.ps1` を含む行があれば足さない)
+- 前に WSL の setup が置いた後で dotfiles-private の `ssh/` から消したファイルは、runner が消さない (WSL の記録だけが知っている。`config.d` に残ると
+  ssh が読み続けるので、手で消す)
+- WSL の無い Windows も同じ (Nix のホストの値は無い)
 
 ### runner の手順
 
@@ -972,7 +878,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る (Windows だけ) |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る (Windows だけ) |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。`privateSkills` のホストで clone 直下の雛形の重ね (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) が無く、作り済みのハブに `skillOverrides` があれば init を打たない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る (Windows だけ) |
-| 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、WSL が配った LF と合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
+| 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、前に置いた LF のファイルと合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>` (非既定時のみ `-Method zip`・`-PowerShellEntry` を付与): Windows の op-reason (既定は Per-User MSI インストーラー、SAC 向け zip フォールバックあり) を、入っていなければ入れ、既存 zip からの自動移行や版・Feature のずれも揃える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
 | 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `pjpPrivateRepos` | 有る |
@@ -982,7 +888,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
 | 95 | `powershell-profile` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に `dotfiles.ps1` を読む 1 行を足す。読む行があれば何もせず、足した後で消した 1 行は足し直さない (`--force` で足す)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-powershell-profile.json` ([PowerShell](#powershell)) | いつも | 有る |
 | 96 | `openssh` | `Install-OpenSSH.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ。`onePassword` が off のホストは `-NoOnePassword` を付けて流し、1Password の SSH agent の案内を出さない ([OpenSSH](#openssh)) | `windowsOpenssh` | 有る |
-| 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。受け持ちが runner のホストでは、先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを置く (受け持ちが WSL のホストは、鍵の写しは WSL の setup が置き、ユーザーと送り元は既定) | `windowsSshd` | 有る |
+| 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを置く | `windowsSshd` | 有る |
 | 96 | `tailscale` | `Install-Tailscale.ps1`: 入っていなければ入れる (UAC)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsTailscale` | 有る |
 | 97 | `1password` | `Install-1Password.ps1`: 入っていなければ MSIX を入れる (このユーザーに入る。UAC は出ない)。MSIX (Get-AppxPackage) か `1Password.exe` (旧来の exe・machine スコープの MSI) があれば何もしない。版は固定しない (1Password が自分で上げる。[1Password](#1password)) | `windowsOnePassword` | 有る (Windows だけ) |
 | 97 | `7zip` | `Install-WingetApp.ps1 -Id 7zip.7zip`: 7-Zip が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSevenZip` | 有る (Windows だけ) |
@@ -1021,7 +927,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る (Windows だけ) |
 | 99 | `google-ime-only` | `Set-GoogleImeOnly.ps1`: 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。`Set-WinUserLanguageList` を Windows PowerShell で)。Google 日本語入力が入っていなければ外さずに知らせ、日本語が一覧に無ければ何もしない ([Microsoft IME を外す](#microsoft-ime-を外す)) | `windowsGoogleImeOnly` | 有る (Windows だけ) |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る (Windows だけ) |
-| 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。WSL と同じ PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
+| 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
 | 99 | `onedrive-removal` | `Remove-OneDrive.ps1`: このユーザーに OneDrive が入っていれば外す (`winget uninstall --id Microsoft.OneDrive`。管理者の権限は要らない)。アカウントをリンクしている・フォルダーをバックアップしている・リンクを読めない・PC 全体に入っている (外すとほかのユーザーにも効く) ときは外さずに知らせる ([OneDrive を外す](#onedrive-を外す)) | `windowsOneDriveRemoval` | 有る (Windows だけ) |
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る (Windows だけ) |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
@@ -1032,50 +938,37 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 99 | `utf8-locale` | `Set-Utf8Locale.ps1`: 既定の文字コード (HKLM の ACP・OEMCP・MACCP) を UTF-8 (65001) にする (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る)。効くのは再起動の後で、「再起動で効く」の ⚠ を出す (runner は再起動しない)。書く前の値を残す ([UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)) | `windowsUtf8Locale` | 有る (Windows だけ) |
 | 99 | `wsl` | `Install-Wsl.ps1`: WSL が入っていなければ、System32 の `wsl.exe` を UAC で昇格させて `wsl --install --no-distribution` を流す (確認が 1 回出る。効くのは再起動の後で、「再起動で効く」の ⚠ を出す。runner は再起動しない)。その名前の distro (ホストの値の `[wsl]`) が無ければ、昇格せずに `wsl --install --distribution <distro> --name <名前> --no-launch` で入れ、初めてのユーザーを作る手を出す ([WSL](#wsl)) | `windowsWsl` | 有る (Windows だけ) |
 
-- ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、WSL の wrapper と同じ判断で `-IfMissing` か
+- ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、`-IfMissing` か
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
-  `runner/src/steps/ps1.rs` も直す (WSL の wrapper と同じ約束)
+  `runner/src/steps/ps1.rs` も直す
 - 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`notion-app`・`obs-studio`・`op-cli`・`screentogif`・`slack`・`voicemeeter`)・字体
-  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`) は、WSL の wrapper を持たない Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Command`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
   入れた・揃えた後にも ※ の行が残れば (揃えられないものが残った・サインインし直すなど)、その行を添えた ⚠ の行を足す
-- 待つ上限も WSL と同じ (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
+- 待つ上限は手順ごとに決める (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
   無い Claude Desktop も 1800 秒 (約 300 MB の MSIX と、UAC の確認を押すまでの間))。
-  時間切れなら pwsh を止める (子の winget までは止めない)。秒数は試験が WSL の wrapper の `timeout` と突き合わせる
-- WSL にしか無かった手順のうち 9 つは、移す順と移し方を ADR 060 に決めてある (powershell-profile → ssh-config・port-forward → terminal・powertoys・
-  fancyzones → international → google-ime → pin-updates)。9 つとも移し、その後に足した `op-reason` も ps1 の手順として移した。WSL の setup の
-  Windows の手順は、全部 runner にある (まだ無い手順は無い)
-- まだ無い手順の on/off は、WSL の script の `# tool:` と同じ道具の switch (行が無ければいつも)。`# tool:` のある手順は、移した後も同じ道具の
-  switch で on/off する (試験が突き合わせる)
+  時間切れなら pwsh を止める (子の winget までは止めない)
 
 ### runner の手順を足す
 
-1. `runner/src/steps/<名前>.rs` に trait `Step` を書く (id・order・題・on/off (`Gate`)・`windows_only` (WSL の setup に同じ手順が無く、受け持ちによらず
-   runner が流すなら true) と、`Mode` (check・dry-run・apply) ごとの中身)。外の
+1. `runner/src/steps/<名前>.rs` に trait `Step` を書く (id・order・題・on/off (`Gate`)・`windows_only` (`[runner] enable` によらず
+   流すなら true) と、`Mode` (check・dry-run・apply) ごとの中身)。外の
    コマンドは `ctx.sys` で打ち (試験で偽物に差し替えられる)、置き場所は `ctx` から引く (`ctx.repo_path(…)`・隣の clone の
    `ctx.sibling("claude-skills")` (隣に無ければ bootstrap の置き場)・`ctx.roots`・記録の置き場の `ctx.state_dir`)。記録が要れば `record::Records` (files と同じ形の JSON)。
-   WSL の記録が版つき・入れ子 (`{"version":1,"files":{…}}`) なら `record::FileRecords`。置き先の中身と記録で書く・衝突を決めるコピー (files・ssh-config・
-   port-forward の形) は `steps/deploy.rs` の判定 (`judge`。退避・消すことと、受け持ちで替える `--force` の案内も) を使う。WSL が jq で書く JSON を
-   写すときは `runner/src/jv.rs` (数の字を保ち、jq と同じく比べて同じ形で書く) を使い、1 回ぶんの退避は `fsutil::backup_run_dir` (WSL の
-   `<UTC の時刻>-<pid>` のディレクトリと同じ形) を使う
-2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と script の名前の順に並ぶ)。同じファイルの試験 (`order_matches_wsl_setup`) の並びにも
-   足す。Windows にしか無い手順 (W0-2 など) は WSL の script を持たなくてよい (試験が WSL の script を求めるのは、WSL から写した手順とまだ無い手順だけ)
+   記録が版つき・入れ子 (`{"version":1,"files":{…}}`) なら `record::FileRecords`。置き先の中身と記録で書く・衝突を決めるコピー (files・ssh-config・
+   port-forward の形) は `steps/deploy.rs` の判定 (`judge`。退避・消すことと `--force` の案内も) を使う。JSON を
+   書くときは `runner/src/jv.rs` (数の字を保ち、jq と同じく比べて同じ形で書く) を使い、1 回ぶんの退避は `fsutil::backup_run_dir`
+   (`<UTC の時刻>-<pid>` のディレクトリ) を使う
+2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)
 3. 偽の `Sys` (`testutil::FakeSys`) で分かれ道を試す (偽のコマンドの stderr の行は `testutil::stderr_line` で印を付ける。`stdout_only` の写しに入らず、
    流す口には届く本物の口と同じになる)
 4. この節の表に行を足す
 
-手順の順は WSL の `# order:` にそろえるので、前の手順が書く中身が、後ろの手順の入れるもので変わることがある (`git-config` (50) の `core.sshCommand` と、
+手順は order の順に流すので、前の手順が書く中身が、後ろの手順の入れるもので変わることがある (`git-config` (50) の `core.sshCommand` と、
 OpenSSH を入れる `openssh` (96))。そのときは前の手順に trait `Step` の `rerun_after` を書く: apply で後ろの手順が流れた直後に runner が聞き、true なら
 その場でもう一度流す (締めの表では、前の手順の行を「<後ろの手順> の後に流し直した: 」の行に置き換える。1 回目の出力は見出しの上に残る。check と
 dry-run では聞かない)。書き直すものが無ければ false を返す (毎回流し直さない)。相手の手順の id と順は、前の手順の試験で確かめる (変わると黙って効かなくなる)
-
-WSL の側に Windows の手順 (`nix/scripts/bootstrap-windows-<id>.sh`) を足したときは、runner に写すまで `runner/src/steps/pending.rs` の `PENDING`
-に足し (gate は script の `# tool:` と同じにする)、`order_matches_wsl_setup` の並びと上の表にも足す。WSL の script が一覧に無い・`# tool:` と
-gate が違うと、試験が落ちる
-
-まだ無い手順を runner に移すときは、`PENDING` の行を消して 1〜3 のとおり module を足し、上の表の行を「有る」にする (`order_matches_wsl_setup` の
-並びは変わらない)。判定・文言・記録の名前と形は WSL の script にそろえる (受け持ちを切り替えた後に、WSL が書いたものをそのまま引き継ぐ)
 
 ### runner を直すとき
 
@@ -1087,8 +980,7 @@ gate が違うと、試験が落ちる
 - C ランタイムは `runner/.cargo/config.toml` で静的にリンクする (MSVC の target だけ。環境変数 `RUSTFLAGS` を置くと無視される)。Release の exe の CI が
   `dumpbin /dependents` で確かめる
 - `win/runner` で `cargo fmt`・`cargo clippy --all-targets -- -D warnings`・`cargo test`。CI
-  ([`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml)) は Linux と `windows-latest` (MSVC) で流し、Linux では manifest の
-  読み方を `nix-instantiate` (`nix/lib/windows-files.nix`) と突き合わせる (`DOTFILES_WIN_NIX_PARITY=1`。手元でも nix-instantiate があれば流れる)
+  ([`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml)) は Linux と `windows-latest` (MSVC) で流す
 - WSL や Linux で build するには C のリンカ (`cc`) が要る。無ければ flake の nixpkgs の gcc を借りる:
   `nix shell --inputs-from ../../nix nixpkgs#gcc --command cargo test`
 - toolchain は `runner/rust-toolchain.toml` (1.99.1。claude-skills と同じ)、crate は `toml`・`serde_json`・`sha2`・`winquote` と、trait だけを使う `serde`
@@ -1100,7 +992,6 @@ gate が違うと、試験が落ちる
 - `Cargo.lock` (runner と agent-selector と pjp-ghq-pull の) の版に届け出の済んだ脆弱性が無いかは、CI の `cargo-lock-vulns`
   ([`.github/workflows/cargo-lock-vulns.yml`](../.github/workflows/cargo-lock-vulns.yml)) が PR と毎朝照らす。落ちたときの直し方 (直した版へ上げる・
   理由と期限をつけて受け入れる) は [`nix/README.md`「Cargo.lock の既知の脆弱性 (osv-scanner)」](../nix/README.md#cargolock-の既知の脆弱性-osv-scanner)
-- `manifest.toml` の書き方の決まりを変えるときは、`nix/lib/windows-files.nix` と `runner/src/manifest.rs` の両方を直す (CI が突き合わせる)
 - settings.json の env に足す git の組と notion.json の中身も、Linux の CI が `tests/claude_parity.rs` で、Linux の
   `nix/home/modules/claude.nix` / `nix/home/modules/agents.nix` が sandbox のホストに書く claude-env.json・notion.json (`nix eval`) と突き合わせる
 - git の設定 (`git-config`) は、Linux の CI が `tests/git_parity.rs` で、Linux の home-manager の `programs.git` (sandbox と作り物のホスト。`nix eval`) と
@@ -1110,31 +1001,15 @@ gate が違うと、試験が落ちる
   bash の版 (`nix/files/claude/hooks/*.sh`・`statusline-command.sh`・`nix/scripts/bootstrap-claude-skill-overrides.sh`) と突き合わせる
   (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 3 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
   に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
-  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる。`powershell-profile`
-  (`src/steps/powershell_profile.rs`) は、`nix/scripts/bootstrap-windows-powershell-profile.sh` を偽の `pwsh.exe`・`wslpath` で流し、同じ `$PROFILE` から
-  同じバイト列を書いて同じく記録するかを突き合わせる。`ssh-config`・`port-forward` (`src/steps/ssh_config.rs`・`port_forward.rs`) は、
-  `bootstrap-windows-ssh-config.sh` (偽の `ssh.exe`)・`bootstrap-windows-port-forward.sh` (本物の `nix-instantiate` と jq。`DOTFILES_WIN_NIX_PARITY=1`) を同じ
-  状態から流し、同じファイルを書き・消し・退避して同じ記録を書くか、正本の誤りの文が同じかを突き合わせる。`terminal`・`powertoys`・`fancyzones`
-  (`src/steps/terminal.rs`・`powertoys.rs`・`fancyzones/`) は、`bootstrap-windows-terminal.sh` (bash と jq)・`bootstrap-windows-powertoys.sh` (偽の
-  `powershell.exe`・`pwsh.exe`・`sleep`)・`bootstrap-windows-fancyzones.sh` (偽の `powershell.exe`・`sleep`) を同じ状態から流し、書く JSON のバイト列・
-  記録・退避・PowerToys を止める・起こす・イベントを送る順・計画の行と、取り込み (`--import`) が同じかを突き合わせる (偽の exe は要るコマンドだけを
-  並べた PATH で流し、本物の Windows の exe を見せない)。jq は 1.7 から数の字を保って書く (`1e2` → `1E+2`・`1.50` はそのまま。CI の Linux の
-  ubuntu の jq 1.7.1 も手元の 1.8.2 も同じ)。その書き方は `jv.rs` の単体の試験でも比べる。`international` (`src/steps/international.rs`) は、
-  `bootstrap-windows-international.sh` と runner を同じ偽の `pwsh.exe` (WSL の試験の偽物と同じ振る舞い) で同じ状態から流し、pwsh に渡す本文 (バイト単位)・
-  書く値とその順・Windows の値・記録・取り込んだ `managed.json` が同じかと、WSL が書いた値を記録の無い runner が書き直さずに引き継ぐかを突き合わせる。
-  PowerShell の本文と表 (`table`) は、bash の版が流れない Windows の CI でも WSL の script の字と比べ、Windows の CI では本物の `pwsh` に本文を流して
-  読む (書かない)。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・取り込みが pjp-google-ime と 1 バイトも
-  違わないかと、`bootstrap-windows-google-ime.sh` と runner を同じ偽の `tasklist.exe`・`taskkill.exe` (WSL の試験から抜き出す) で同じ状態から流し、置いた
-  ファイル・記録・印・退避・打った引数・取り込んだテキストが同じかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
+  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる。JSON の数の字の書き方
+  (jq 1.7 から数の字を保って書く。`1e2` → `1E+2`・`1.50` はそのまま) は `jv.rs` の単体の試験で比べる。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・
+  取り込みが pjp-google-ime と 1 バイトも違わないかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
   repo の flake (`nix/`) から作る (`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる)。protobuf の型の表 (`pb.rs`) は `nix/pkgs/pjp-google-ime/proto/` の
   .proto の写しと突き合わせるので、.proto を写し直したら表も直す。`pin-updates` (`src/steps/pin_updates/`) は、`check-winget-version.sh --json <名前>`・
-  `check-herdr-app-version.sh --json` と `bootstrap-windows-pin-updates.sh` (setup の手順) を runner と同じ偽の `gh`・`curl` と同じ repo のファイルで流し、
-  新しい版と見送り・確かめられなかったときの stderr の行・知らせる文・打った gh と curl の引数と順が同じかを突き合わせる (作り物の repo と、本物の
-  ps1・見送りの一覧・`releases.json`)。版の並べ方は `sort -V` と比べる。名前ごとの題・ps1・param・変数・版の形・知らせる文は、bash の版が流れない
-  Windows の CI でも WSL の script の字と比べる。`op-reason` (ps1 の手順の型の `src/steps/ps1.rs`。突き合わせは `src/steps/op_reason_parity.rs`) は、
-  `bootstrap-windows-op-reason.sh` と runner を同じ偽の `pwsh.exe` (`-Check` と揃える流れに、決めた出力と終了コードを返す) で流し、同じ判定と終了コード・
-  打った pwsh の引数と順・手順の行・見せた pwsh の出力・直し方が同じかを突き合わせる。PATH に `pwsh` があれば、本物の `Install-OpReason.ps1` の
-  `-Check` (置き場所を一時ディレクトリに向ける。揃える流れは偽物が打たずに断る) でも突き合わせる (Windows の CI では runner の側だけ)。`local-env`
+  `check-herdr-app-version.sh --json` を runner と同じ偽の `gh`・`curl` と同じ repo のファイルで流し、新しい版と見送り・確かめられなかったときの
+  stderr の行が同じかを突き合わせる (作り物の repo と、本物の ps1・見送りの一覧・`releases.json`)。版の並べ方は `sort -V` と比べる。名前ごとの題・ps1・
+  param・変数・版の形は、bash の版が流れない Windows の CI でも `check-winget-version.sh` の字と比べる。`op-reason` (ps1 の手順の型の `src/steps/ps1.rs`) は、
+  PATH に `pwsh` があれば、本物の `Install-OpReason.ps1` の `-Check` (置き場所を一時ディレクトリに向ける) で流す (`src/steps/op_reason_ps1.rs`)。`local-env`
   (`src/steps/local_env.rs`) は、`nix/scripts/bootstrap-local-env.sh` を同じ skill の断片と同じ env のファイルから流し、何をしたか・欄の外のバイト・
   skill の節・欄に入れなかった断片・移した名前・印の行番号が同じかを突き合わせる (欄の前置きと dotfiles の節は Windows のものなので比べない)。
   `notion-tokens` (`src/steps/notion_tokens.rs`) は、runner が書いた `notion-tokens.json` と同じ env から `nix/scripts/bootstrap-notion-tokens.sh` を流し、
@@ -1151,7 +1026,7 @@ gate が違うと、試験が落ちる
 claude-skills (private な skill 置き場。Rust の道具の shim `pjp-skills`) を Windows の Claude Code で使い、herdr-app と hc のハブ `%USERPROFILE%\h` を
 作る手順 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §9 の Windows の項目。経緯は dotfiles-private の
 ADR 064 (`docs/adr/064_win_w02_claude_skills_hub_*`)。ハブと子の道具・mod pjp-spaces・土台の skill を公開の dotfiles に移した経緯は ADR 124
-(`docs/adr/124_*`))。どれも Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す (ホストの値は要る。
+(`docs/adr/124_*`))。どれも Windows にしか無い手順で、`dotfiles apply` が流す (ホストの値は要る。
 [ホストの値](#ホストの値))。agent-skills-private (旧 claude-skills) は private な repo なので、`privateSkills` のホストは `pjpPrivateRepos = true` と `windowsGh = true` も書き、bootstrap を
 `-Private` で流す。ハブ (`herdrHub`) は `pjpPrivateRepos` も `windowsGh` も要らない: 道具 (`pjp`・`pjp-hub` など) は手順 `pjp-tools` が公開の Release から置き、
 mod `pjp-spaces` と土台の skill (`pjp-hc-hub` ほか) は dotfiles にある (claude-skills の足し分があれば、それも重ねる)。Linux の側は `nix/README.md` の
@@ -1161,7 +1036,7 @@ mod `pjp-spaces` と土台の skill (`pjp-hc-hub` ほか) は dotfiles にある
 dotfiles --self-update             # runner は clone を取得しない。先に 3 つの clone を進める (gh の資格情報で HTTPS を通す。上の「clone を進める」)
 dotfiles check                     # W0-2 の手順の差も出る (何も書かない)
 dotfiles apply --dry-run           # することを出す
-dotfiles apply                     # 受け持ちが WSL なら、Windows にしか無い手順だけを流す
+dotfiles apply                     # 揃える
 pjp doctor                         # shim・clone・toolchain・外の道具を確かめる (新しい PowerShell で)
 ```
 
@@ -1188,7 +1063,7 @@ pjp doctor                         # shim・clone・toolchain・外の道具を�
 (`XDG_CONFIG_HOME` があれば `<XDG_CONFIG_HOME>\pjp\env`) で、claude-skills の pjp がこのファイルを直に読む (Windows ではシェルが環境へ読み込まない)。
 runner の手順 `local-env` (`privateSkills` のホスト) がファイルを置き、頭の「dotfiles が書く欄」を書き直す。Linux の `bootstrap-local-env`
 ([`nix/README.md`「マシンローカルの環境変数」](../nix/README.md#マシンローカルの環境変数-configpjpenv)) と同じ印と書き直し方で、Windows で変えたところと
-その経緯は dotfiles-private の ADR 105 (`docs/adr/105_win_local_env_*`)。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す。
+その経緯は dotfiles-private の ADR 105 (`docs/adr/105_win_local_env_*`)。Windows にしか無い手順で、`dotfiles apply` が流す。
 
 ```powershell
 dotfiles check --steps local-env              # 差を見る (何も書かない)
@@ -1277,7 +1152,7 @@ Windows の Claude Code (herdr-app のハブ) に、WSL の Claude Code と同�
 hook・status line・skillOverrides・footer のリンク・モデルごとの値) を配る手順。Linux では `nix/home/modules/claude.nix` (home-manager) がファイルを置き、
 `nix/scripts/bootstrap-claude-{hook,statusline,footer-links,model-settings,skill-overrides}.sh` が settings.json に書く。Windows では runner の 6 つの手順が同じことをする
 (経緯は dotfiles-private の ADR 065 (`docs/adr/065_win_claude_config_*`))。T3 Code の会話だけに足す設定は、Linux に無い手順 `claude-t3` が置く
-([T3 Code の会話だけの設定](#t3-code-の会話だけの設定))。どれも Windows にしか無い手順なので、受け持ちが WSL のホストでも
+([T3 Code の会話だけの設定](#t3-code-の会話だけの設定))。どれも Windows にしか無い手順で、
 `dotfiles apply` が流す (ホストの値は要る)。
 
 ```powershell
@@ -1364,7 +1239,7 @@ Launch arguments の文 (T3 の `%USERPROFILE%\.t3\userdata\settings.json` の `
 Claude Code のログインを個人と会社のアカウントで分けるコマンド (Linux の `claude-personal`・`claude-work` と同じ考え。nix/README.md の
 「[Claude Code のアカウントを分ける](../nix/README.md#claude-code-のアカウントを分ける-claude-personal--claude-work)」)。**分かれるのはログインだけ**で、
 CLAUDE.md・skill・hook・設定・履歴と auto memory は素の `claude` (`%USERPROFILE%\.claude`) と同じものが効く。runner の手順 `claude-accounts`
-(order 99。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す) が用意する。on/off は道具の switch
+(order 99。Windows にしか無い手順) が用意する。on/off は道具の switch
 `windowsClaudeAccounts` (グループ all なら既定で on、minimum では使うホストが書く。初回の apply で UAC の確認が出る) と `windowsClaudeCode` の両方
 (経緯は dotfiles-private の ADR 081 (`docs/adr/081_win_claude_accounts_*`))。
 
@@ -1466,7 +1341,7 @@ claude-account help token [token1]             # token をこの PC とほかの
   Windows Terminal で打つか、`winpty claude-account set-token <名前>` で打つ。パイプ (`… | claude-account set-token <名前>`) はどこでも使える
 - 復号と set-token の PowerShell は System32 の Windows PowerShell 5.1 で、受け継いだ `PSModulePath` を外して起こす (pwsh 7 から打っても
   `ConvertTo-SecureString` を読めるように)
-- op-reason.exe は PATH か `%LOCALAPPDATA%\Programs\op-reason` (WSL の setup の `Install-OpReason` が入れる所) から探す。Smart App Control に
+- op-reason.exe は PATH か `%LOCALAPPDATA%\Programs\op-reason` (runner の `op-reason` が `Install-OpReason` で入れる所) から探す。Smart App Control に
   止められるマシンの PowerShell の入口への回り道は、まだ無い (`set-token` でこの PC に置く)
 - token の会話の注意 (Remote Control・connector・`/login`・`auth status`・env を出さない) と、シークレットの決まりの例外・漏れたときは Linux と同じ
 
@@ -1614,7 +1489,7 @@ pjp-ghq-pull --root $env:TEMP\ghq-try          # 試すときは ~\ghq でなく
 ### git の設定
 
 WSL の home-manager の `programs.git` (`nix/home/modules/git.nix`) と同じ中身の git の設定を、Windows の `%USERPROFILE%\.config\git\` に置く手順
-`git-config`。Windows にしか無い手順なので、受け持ちが WSL のホストでも `dotfiles apply` が流す (ホストの値は要る)。どの OS でも同じにする値
+`git-config`。Windows にしか無い手順で、`dotfiles apply` が流す (ホストの値は要る)。どの OS でも同じにする値
 (名前とメール・pollenjp-sub の名前とメール・alias・core など・ignore) は `nix/home/modules/git.toml` にだけ書き、git.nix と runner が同じファイルを読む
 (経緯は dotfiles-private の ADR 066 (`docs/adr/066_win_git_config_*`))。
 
@@ -1651,7 +1526,7 @@ WSL と違うもの:
   `~/.gitconfig` が勝ち、`~/.gitconfig` があれば `git config --global` もそこへ書く。`~/.gitconfig` がある間は、締めの表の ※ にそう添える
 - 入れたての Windows 11 には Windows の機能の版 (`System32\OpenSSH`) が既定で入っていて、winget の版は同じ apply の手順 `openssh` (order 96。
   `windowsOpenssh` が on のホストだけ。off のホストは Windows の機能の版のまま) が後から入れる。そこで apply は、`openssh` の後に、置いた `config` (記録どおりのもの) の `core.sshCommand` が今選ぶ `ssh.exe` と違えば `git-config` をもう一度
-  流す (見出しに「(openssh の後に流し直す)」と出て、締めの表の git-config の行は「openssh の後に流し直した: 」の行に置き換わる)。受け持ちが runner のホストなら、入れたての Windows でも
+  流す (見出しに「(openssh の後に流し直す)」と出て、締めの表の git-config の行は「openssh の後に流し直した: 」の行に置き換わる)。入れたての Windows でも
   1 回の apply で揃う。順は 50 のまま (ハブを作る `hc-hub` (60) の `pjp hub init` の commit を、ここで書く名前とメールにする。ADR 066)。check と dry-run は
   流し直さないので、Windows の機能の版を選んだときは、その行に「apply の手順 openssh (96) が winget の版を入れた後に書き直す」と添える
 - `core.sshCommand` を書くようになる前に置いた `config` も、中身が記録どおりなら次の `dotfiles apply` で書き換わる (衝突にならない)。`OpenSSH` を後から入れた・
@@ -1667,7 +1542,7 @@ WSL と違うもの:
 ### herdr-app の mod
 
 dotfiles の自作の herdr-app の mod (`herdr-app/mods/<名前>/`) を、herdr-app の home の `mods\<名前>\` に置く手順 `herdr-app-mods`。herdr-app は
-Windows だけなので Windows にしか無い手順で、受け持ちが WSL のホストでも `dotfiles apply` が流す (ホストの値は要る。on/off は herdr-app を入れる
+Windows だけなので Windows にしか無い手順で、`dotfiles apply` が流す (ホストの値は要る。on/off は herdr-app を入れる
 手順と同じ `windowsHerdr`)。経緯は dotfiles-private の ADR 068 (`docs/adr/068_win_herdr_app_mods_*`)。
 
 ```powershell
@@ -1956,7 +1831,7 @@ $pressed | ForEach-Object { "押した: $($_.answer)" }
 
 旧 herdr (外した `herdr/config.toml` の `[keys]`。[herdr の TUI をやめた](#herdr-の-tui-をやめた)) と同じ手で herdr-app を操るキー。herdr-app の `keys.json` には 2 回に分けて打つキー (prefix) の
 仕組みが無いので、prefix は自作の mod `pjp-prefix` (小窓) で作る。keys.json に dotfiles のキーを書き足すのは runner の手順 `herdr-app-keys` (order 99)、
-mod を置くのは `herdr-app-mods` ([前節](#herdr-app-の-mod))。どちらも Windows にしか無い手順で、受け持ちが WSL のホストでも `dotfiles apply` が流す
+mod を置くのは `herdr-app-mods` ([前節](#herdr-app-の-mod))。どちらも Windows にしか無い手順で、`dotfiles apply` が流す
 (on/off は `windowsHerdr`)。経緯は dotfiles-private の ADR 070 (`docs/adr/070_win_herdr_app_keys_*`) と、space の移動を `Ctrl+PageUp/Down` と
 `Ctrl+Alt+↑↓` にした ADR 085 (`docs/adr/085_win_herdr_app_space_ctrl_alt_*`)、prefix の後の `c` (新しいタブ) を足した ADR 086
 (`docs/adr/086_win_herdr_app_prefix_c_new_tab_*`)、`Shift+C`・`Shift+G` の worktree の名前の頭を `hc/` にした ADR 088
@@ -2085,7 +1960,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   (Settings → Updates の What's new。命令は `app.whats_new`) を見る。既定のキーが増えた版は「keys.json を書き換えたなら自分で足す」として、足すキーと
   section を書いている (例: section `terminal` に `"ctrl-shift-f": "terminal.search"`)。要るものを手で足す (どの PC でも使うなら repo の
   `herdr-app/keys.json` に足す)。dotfiles が固定した版を上げる PR では、上げる版までの CHANGELOG で見て、その PR で repo に足す
-  ([固定した版を上げる](#固定した版を上げる)の 3)。setup の新しい版の知らせも、herdr-app に新しい版があればこの注意を添える
+  ([固定した版を上げる](#固定した版を上げる)の 3)。runner の新しい版の知らせ (`pin-updates`) も、herdr-app に新しい版があればこの注意を添える
   ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))
 - keys.json が無ければ書かない (herdr-app をまだ起こしていない新しい PC)。herdr-app は keys.json をキーの全部として読むので、dotfiles のキーだけの
   ファイルを作ると既定のキーが無くなる。herdr-app を一度起こしてから `dotfiles apply --steps herdr-app-keys`。herdr-app の逃げ道のキー
@@ -2104,7 +1979,7 @@ herdr-app の sidebar の space の行の 2 行目に、旧 herdr の sidebar �
 印を出すのは dotfiles のハブの mod `pjp-spaces` (`herdr-app/mods/pjp-spaces/`。herdr-app の同梱の mod `spaces` を写して印を足したもの。claude-skills の
 spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.5・W2-4)。runner の手順 `herdr-app-pjp-spaces` (order 98) がそれを
 herdr-app の home に置き、同梱の layout `main` を写した自分の layout `pjp-main` の sidebar の spaces を pjp-spaces に替える。Windows にしか無い手順で、
-受け持ちが WSL のホストでも `dotfiles apply` が流す (on/off はハブの手順 `hc-hub` と同じ `herdrHub`。`windowsHerdr` だけのホストには置かない。
+`dotfiles apply` が流す (on/off はハブの手順 `hc-hub` と同じ `herdrHub`。`windowsHerdr` だけのホストには置かない。
 `herdr-app-mods` はこの mod を配らない)。経緯は dotfiles-private の ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)。claude-skills から dotfiles に
 移した経緯は ADR 124 (`docs/adr/124_*`)。
 
@@ -2296,48 +2171,37 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 
 ## 配る
 
-WSL で流す。`home-manager switch` だけでは Windows 側に届かない。runner の `dotfiles check --steps files` は、同じ判定を Windows の側で出す
+Windows の runner の手順 `files` (order 90) が、runner の clone の `win/` から `manifest.toml` のファイルを Windows 側へ配る
 ([runner](#runner-windows-の側で確かめて揃える))。
 
-```sh
-~/dotfiles/setup --update                          # switch + bootstrap をまとめて
-nix/scripts/bootstrap-windows-files.sh             # 配る部分だけ (この checkout の win/ を配る)
-nix/scripts/bootstrap-windows-files.sh --dry-run   # 判定だけ見る
+```powershell
+dotfiles --self-update apply             # clone を進めてから、配る手順も含めて揃える
+dotfiles apply --steps files             # 配る部分だけ
+dotfiles apply --dry-run --steps files   # 判定だけ見る
 ```
 
-- 配るのは `dotfiles.wsl.windowsFiles.enable = true` のマシンだけ (dotfiles-private に登録したファイルか、
-  `~/dotfiles/flake.nix` に足したホストで書く。公開の登録簿の型には入らない)。SSH 鍵も gh のログインもまだの新しい
-  WSL の PC は、`setup-local-flake.sh --initial` が書く初期用のホスト `initial` が有効にするので、1 回目の setup から配って
-  Windows のアプリも入れる ([`nix/README.md`「新しい WSL の PC」](../nix/README.md#新しい-wsl-の-pc))
-- 受け持ちを runner に切り替えたホストは `windowsFiles.enable = false` で、WSL は配らない。配るのは Windows の `dotfiles apply` の手順 `files` (同じ判定。
-  記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`。[受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))
-- 配り先の `/mnt/c/Users/<名前>` は `dotfiles.wsl.windowsUserName` で決まる
-- 配るのは setup を流した checkout の作業ツリー。commit していない変更も配られる
+- 記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`
+- 配るのは runner の clone の作業ツリー。commit していない変更も配られる
 - 置いたファイルをアプリが読み直すとは限らない。書き換えたときは manifest の `hint` が出る
-  (Orca なら「設定 → キーボードショートカット → ディスクから再読み込み」)。runner の手順 `files` は、`runnerHint` があればそちらを出す
-  (`hint` が WSL の setup の手 (`setup --update`・`bootstrap-windows-*.sh` など) を指す項に、runner の手で書く。WSL の無いホストにも出るため。
-  runner が出す案内に WSL の手が残っていないかは、runner の試験が本物の manifest で確かめる)
+  (Orca なら「設定 → キーボードショートカット → ディスクから再読み込み」)
 
 ## ファイルを足す
 
 1. `win/<アプリ>/` に置く。今の設定から始めるなら Windows 側からコピーする
 2. `manifest.toml` に `[[files]]` を 1 つ足す
-3. `nix/scripts/bootstrap-windows-files.sh --check` で検証し、`--dry-run` で判定を見る
-4. commit して `~/dotfiles/setup --update`
+3. `dotfiles manifest` で検証し、`dotfiles apply --dry-run --steps files` で判定を見る
+4. commit して、Windows で `dotfiles --self-update apply`
 
 ```toml
 [[files]]
 src = "orca/keybindings.json"                  # win/ からの相対パス
 dst = "%USERPROFILE%/.orca/keybindings.json"   # Windows 側の置き先
 hint = "Orca の設定 → キーボードショートカット → 「ディスクから再読み込み」"   # 任意
-# runnerHint = "…"   # 任意。runner が hint の代わりに出す文 (hint が WSL の setup の手を指すとき)
 ```
 
 - `dst` は `%USERPROFILE%` / `%APPDATA%` / `%LOCALAPPDATA%` のどれかで始める。区切りは `/`
-- 書けるキーは `src` / `dst` / `hint` / `runnerHint` / `base` だけ。`..` と `\` は書けない
-- `hint` は WSL の setup (`bootstrap-windows-files.sh`) と runner の両方が出す。`setup --update`・`bootstrap-windows-*.sh`・`dotfiles.wsl.*` を書くなら、
-  runner の手 (dotfiles apply の手順の名前と、on/off を決めるホストの値の `[tools]`) で `runnerHint` も書く (runner の試験が、runner の出す案内に
-  WSL の手が残っていると落ちる)
+- 書けるキーは `src` / `dst` / `hint` / `base` (と、前の名残の `runnerHint`。書けば `hint` の代わりに出す) だけ。`..` と `\` は書けない
+- `hint` には runner の手 (dotfiles apply の手順の名前と、on/off を決めるホストの値の `[tools]`) を書く
 - `base = "nix"` の表だけ、`src` は repo 直下の `nix/` からの相対パスになる (既定は `"win"`)。Linux の home-manager も同じファイルを
   読むときに使う (home-manager からは `nix/` しか見えないので、1 か所は `nix/` に置く。今は herdr-app・herdr-core の固定した版の `releases.json` と、
   [starship](#starship) の `starship.toml`)。`src` は `win/` の外なので、[`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml) の
@@ -2348,22 +2212,20 @@ hint = "Orca の設定 → キーボードショートカット → 「ディス
 
 ## 衝突したら
 
-Windows 側でファイルが変わっていた (アプリの設定画面で変えた、など) と、上書きせずに
-diff を出して止まる。`setup --update` はこの手順 (order 90) で失敗して止まる。前の手順は済んで
-いるが、後ろの bootstrap (91〜99) と wsl-mtu-guard・exe-exec-trace、最後の「残りの手作業」は、直して
-流し直すまで走らない。
+Windows 側でファイルが変わっていた (アプリの設定画面で変えた、など) と、上書きせずに diff を出し、その手順の行を ⚠ にする
+(ほかの手順は進む)。
 
-```sh
+```powershell
 # Windows 側の変更を残す: win/ へ取り込んで流し直す (中身が揃うので記録だけ更新される)
-cp /mnt/c/Users/<名前>/.orca/keybindings.json win/orca/keybindings.json
-nix/scripts/bootstrap-windows-files.sh
-git add win/orca/keybindings.json && git commit
+Copy-Item $env:USERPROFILE\.orca\keybindings.json $HOME\ghq\github.com\pollenjp\dotfiles\win\orca\keybindings.json
+dotfiles apply --steps files
+git -C $HOME\ghq\github.com\pollenjp\dotfiles add win/orca/keybindings.json   # commit して PR に
 
 # repo 側で上書きする
-nix/scripts/bootstrap-windows-files.sh --force
+dotfiles apply --steps files --force
 ```
 
-判定は「前回ここへ置いた中身の sha256」(`~/.local/state/dotfiles/windows-files.deployed.json`)
+判定は「前回ここへ置いた中身の sha256」(`%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)
 と比べて行う。置き先が記録どおりなら、変えたのは repo 側なので黙って上書きする。
 
 置いた記録が無いのに、repo と違う中身の置き先が既にある (初めて配るマシンで、アプリが作っていた・
@@ -2465,7 +2327,7 @@ winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者
 
 - `-Check` の表に「⚠ 昇格した PowerShell では winget が <道具> を入れない」と打ち直し方の ※ が出る。締めの行はその 1 行 (「→ ※ の手順で直す」) だけで、
   終了コードは入っていなくても 1 (runner が `-IfMissing` で入れにいかない)
-- runner (`dotfiles apply`) と WSL の setup は入れずに知らせる。昇格していない PowerShell (デスクトップの普通の端末) か、そこから開いた WSL で流し直す
+- runner (`dotfiles apply`) は入れずに知らせる。昇格していない PowerShell (デスクトップの普通の端末) で流し直す
 - pin を足す・外すだけなら止めない (winget 1.30.310 で、昇格した会話からの `winget pin add` が通ることを確かめた)。UAC の分かれていない管理者
   (Administrator・UAC が off) は昇格した会話に当たらない (winget も断らない)。見分けは winget と同じ (`Runtime::IsRunningWithNonDefaultFullToken`)
 - winget の版が読めなければ、止めずに打ってみる。token を読めない (`Add-Type` が方針で止められたなど) ときも昇格していないとして打つ (管理者の
@@ -2516,8 +2378,8 @@ PATH は `.exe` のほか `.cmd`・`.bat`・`.ps1` も、PowerShell と同じく
   ```
 
 - 状態の表の見出し (`<Name> (winget の <PackageId>`)・締めの行 (`→ <Command> で入れる`・`→ <Command> で揃える`・`→ ※ の手順で直す`)・見張りの行
-  (`MSI の <Name> (machine スコープ) が入っている`・`昇格した PowerShell では winget が <Name> を入れない`) は、runner の `runner/src/steps/ps1.rs` と WSL の
-  wrapper (`nix/scripts/bootstrap-windows-ntn.sh` など) が読む。runner の試験 (`scripts_carry_the_phrases_the_runner_reads`) は、枠の字の `$($Tool.Name)`・
+  (`MSI の <Name> (machine スコープ) が入っている`・`昇格した PowerShell では winget が <Name> を入れない`) は、runner の `runner/src/steps/ps1.rs` が
+  読む。runner の試験 (`scripts_carry_the_phrases_the_runner_reads`) は、枠の字の `$($Tool.Name)`・
   `$($Tool.Command)`・`$($Tool.PackageId)` を入口の表の値に替えてから突き合わせるので、この 3 つはこの形のまま書く (変えるときは向こうも直す)
 - `Invoke-Winget` の本文は `openssh/Install-OpenSSH.ps1` と同じ ([Install-OpenSSH.ps1 を書くときの注意](#install-opensshps1-を書くときの注意))
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
@@ -2557,7 +2419,7 @@ Windows の `op.exe` を起こすので)。
   ([昇格した PowerShell では入れない](#昇格した-powershell-では入れない)) ので、普通の PowerShell で流す。1Password のアプリと連携させるのは手作業
   (1Password の「設定」→「開発者」の「1Password CLI と連携」を on にする)
 - サインイン (Notion・Discord・Slack) と、アプリの中の設定は手でする
-- 入れるのは Windows の runner だけ (WSL の setup には無い)。ホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` で、アプリごとに
+- 入れるのは Windows の runner。ホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` で、アプリごとに
   on/off を書く:
 
   ```toml
@@ -2588,10 +2450,10 @@ Windows の `op.exe` を起こすので)。
 1. `runner/src/steps/ensure.rs` の `SPECS` に `winget_app!` の行を足す (手順の名前・道具の switch・名前・winget の ID・UAC の確認が出るか・入れた後に
    再起動が要るか)。winget の manifest (`microsoft/winget-pkgs` の `manifests/<頭の字>/<発行元>/<名前>/<版>/<ID>.installer.yaml`) の `Scope` と
    `InstallerType` で、UAC の確認が出るかを決める
-2. `nix/lib/groups.nix` の表 (`windowsFilesTool`)・`shorts`・`runnerTools` と、`nix/home/options.nix` の option (`wingetAppOption`) と頭のコメントに足す。
+2. `nix/lib/groups.nix` の `runnerOnlyTools` (`winTool` の行)・`shorts`・`runnerTools` に足す。
    dotfiles の root で `nix eval --raw ./nix#lib.windowsGroupsJson > win/runner/groups.json` と `nix eval --raw ./nix#lib.groupsDoc > nix/groups.md` で出し直す
 3. 道具の数を数える試験 (`nix/tests/groups.nix` の runnerTools の数・`nix/tests/host-summary.nix` の「入る道具」の分母・runner の `host.rs` の
-   `RUNNER_TOOLS`) と、`runner/src/steps/mod.rs` の並びの試験 (`order_matches_wsl_setup`・`windows_only_steps`) を直す
+   `RUNNER_TOOLS`) と、`runner/src/steps/mod.rs` の並びの試験を直す
 4. この節の表と、[runner の手順](#runner-の手順)・[ホストの値](#ホストの値)の表と一覧に足す
 
 ## winget の pin
@@ -2619,7 +2481,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 ## winget の新しい版を確かめる
 
 winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
-入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出ると `setup --update` が
+入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出ると runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
 `winget-versions` ([`.github/workflows/winget-versions.yml`](../.github/workflows/winget-versions.yml)) が
@@ -2688,18 +2550,10 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 
 ## 固定した版より新しい版の知らせ
 
-Windows に固定した版で入れているものに新しい版が出たら、`setup --update` の手順 `nix/scripts/bootstrap-windows-pin-updates.sh`
-(order 97) が、その旨だけを短く出す。上げるかは、コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。
+Windows に固定した版で入れているものに新しい版が出たら、Windows の runner の手順 `pin-updates` (order 97) が、`dotfiles check`・`dotfiles apply` の
+締めの表にその旨だけを短く出す ([runner の pin-updates](#runner-の-pin-updates))。上げるかは、コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。
 依存の更新の skill がこの repo の拡張 (`.claude/skills/pjp-dotfiles-deps/`) を読み、猶予ごと (1 日・3 日・7 日) の上げ先の候補を
 出して、上げるか (どの版か・上げないか) を聞き、選んだ版で PR を作る ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md)・[ADR 056](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/056_dep_update_repo_extension_20261115T100845JST/README.md))。
-
-```text
-⚠️  [bootstrap-windows-pin-updates] Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
-    Windows の ntn: 0.23.28 → 0.23.29・0.23.30
-    Windows の herdr-app: 0.1.13 → 0.1.14・0.1.15
-    ※ herdr-app を上げるなら、新しい既定のキーも足す (dotfiles がキーを書き足した keys.json には、herdr-app を上げても新しい既定のキーが足されない)
-      → 上げる版までの更新ノート (What's new。中身は herdrdev/herdr-app の CHANGELOG.md) で keys.json に触れた項 (「if you edited keys.json, add …」など) を探し、Windows で効くキーを win/herdr-app/keys.json に足す (dotfiles のキーと重なる既定のキーは、その既定の値を keys.defaults.json に書く。win/README.md の「固定した版を上げる」)
-```
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
@@ -2707,40 +2561,28 @@ Windows に固定した版で入れているものに新しい版が出たら、
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
-- 対象は Windows へ配るマシン (`dotfiles.wsl.windowsFiles.enable = true`) だけ。ntn・Claude Code・herdr-app・herdr-core・Tailscale・Codex CLI・Antigravity (agy)・Thorium Reader は、
-  入れるマシン (`windowsFiles.ntn.enable`・`windowsFiles.claudeCode.enable`・`windowsFiles.herdr.enable`・`windowsFiles.tailscale.enable`・
-  `windowsFiles.codex.enable`・`windowsFiles.agy.enable`・`windowsFiles.thorium.enable`) でだけ確かめる。bootstrap の
-  5 つ (git・gh・pwsh・vs-buildtools・rustup) は、Windows の ghq に dotfiles の clone がある (`<windowsHome>/ghq/github.com/pollenjp/dotfiles/.git`
-  がある。bootstrap を流した) マシンでだけ確かめる。ghq・fzf・starship も同じマシンでだけ確かめる (入れるのは bootstrap の clone の runner の手順
-  `ghq`・`fzf`・`starship` だけで、WSL の setup は入れない)。下の `--candidates` と JSON の口は、このマシンで入れるかによらず全部を出す
-- 知らせるのは、固定した版より新しく、見送っていない版。新しい版の数が 4 つ以上なら、頭と末尾と個数だけを出す。無ければ「無い」の
-  1 行だけ (警告のまとめには載らない)
-- herdr-app に見送っていない新しい版があるときは、続きの行の末尾に keys.json の注意を 2 行添える (上の例の ※ と →)。dotfiles がキーを
+- 知らせるのは、固定した版より新しく、見送っていない版。新しい版の数が 4 つ以上なら、頭と末尾と個数だけを出す
+- herdr-app に見送っていない新しい版があるときは、続きの行の末尾に keys.json の注意 (※ と →) を添える。dotfiles がキーを
   書き足した keys.json には、herdr-app を上げても新しい既定のキーが足されない ([herdr-app のキー](#herdr-app-のキー))。上げる作業の中で、上げる版
   までの更新ノートの既定のキーを repo の `win/herdr-app/keys.json` に足す ([固定した版を上げる](#固定した版を上げる)の 3)。herdr-core だけのとき・
-  herdr-app は見送った版だけのときは添えない。末尾に置くのは、警告のまとめが続きの行の長い警告の間を省いても、末尾は残すため
-- setup では出た日を引かない (GitHub API を名前ごとに 1〜2 回。合わせて数秒)。gh のログインが要る
-- 確かめられないとき (gh が無い・ログインしていない・ネットに出られない・API の制限) は、setup を止めずに、確かめられなかった名前と
-  わけを 1 行出す (警告のまとめにも載る)
-- 猶予ごとの上げ先の候補は、次で出す (手で打ってよい):
+  herdr-app は見送った版だけのときは添えない
+- 猶予ごとの上げ先の候補は、Linux の repo で次で出す (手で打ってよい。gh のログインが要る):
 
   ```sh
-  nix/scripts/bootstrap-windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]
+  nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]
   ```
 
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
-  JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)
-- 見送ると、今出ている新しい版は次から setup も CI も知らせない (もっと新しい版が出たらまた知らせる)
+  JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す
+- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たらまた知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
 - 週 1 回の CI (`winget-versions`・`herdr-app-installers`) は今までどおり、猶予 (30 日・7 日) がたつと落ちて知らせる
 
 ### runner の pin-updates
 
-Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) も、同じ名前・判定・文で知らせる。受け持ちを runner に切り替えたホストでは
-`dotfiles check`・`dotfiles apply` が流し、受け持ちが WSL の間も `dotfiles check` で同じものを見られる (Windows のホストの値と WSL の記録、Windows の
-dotfiles の clone と WSL の `~/dotfiles` が揃っていれば、WSL の setup と同じ名前と版が出る)。
+Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は、`dotfiles check`・`dotfiles apply` が流す (`windowsGh` のホスト)。
 
 ```text
 ━━ [97] pin-updates: 固定した版より新しい版が出ていないかを知らせる ━━
@@ -2751,21 +2593,19 @@ dotfiles の clone と WSL の `~/dotfiles` が揃っていれば、WSL の setu
       ※ Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 ```
 
-- 名前の on/off は、WSL の記録の代わりに Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
-  herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
+- 名前の on/off は、Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
+  herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`、Antigravity (agy) は `windowsAgy`、Thorium Reader は
+  `windowsThorium`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship` が入れる ghq・fzf・starship) で決める
-- GitHub は Windows の gh (`gh api`。bootstrap が入れてログインする) で読む。herdr-app・herdr-core の版ごとの Windows の成果物があるかは、WSL と
-  同じ引数の curl (PATH で最初に見つかるもの。ふつうは System32 の `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で
+- GitHub は Windows の gh (`gh api`。bootstrap が入れてログインする) で読む。herdr-app・herdr-core の版ごとの Windows の成果物があるかは、
+  curl (PATH で最初に見つかるもの。ふつうは System32 の `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で
   見る (runner に HTTP の crate を足さない)
 - 締めの表の行: 見送っていない新しい版があれば `·` (知らせるだけで、終了コードに数えない。上げるのは repo の PR なので、`dotfiles apply` では直らない)。
   無ければ ✔。gh が無い・ログインしていない・確かめられなかった名前があれば ⚠ (出力の `!!` の行がわけ)。何も書かず、check・dry-run・apply は同じ
-- 手順の出力は WSL の script と同じ字。違うのは、gh が無いときの直し方 (WSL は home-manager switch、runner は bootstrap)・確かめられなかったときに
-  「setup は続けます。」を書かないこと・`releases.json` の誤りの文のパス (runner の clone の Windows のパス)・runner にしか無い失敗の文 (見送りの一覧が
-  読めない・gh や curl を起こせない・curl が無い)。空白は WSL の setup が流れる C.UTF-8 の bash の `[[:space:]]` と同じに読む (見送りの一覧の全角の
-  空白だけの行も読み飛ばす)
+- 見送りの一覧の空白は、C.UTF-8 の bash の `[[:space:]]` と同じに読む (全角の空白だけの行も読み飛ばす)
 - SSH の会話 (鍵で入った会話) では、gh の資格情報 (Windows の資格情報マネージャー) を読めず、gh がログインしていないように見えるかもしれない
   (確かめていない)。そのときは ⚠ の行にその旨を添える。デスクトップの端末で流す
-- `--candidates` と JSON の口は runner に写していない。依存の更新の skill は今までどおり Linux の repo で WSL の script の口を打つ
+- `--candidates` と JSON の口は runner に写していない。依存の更新の skill は Linux の repo で `nix/scripts/windows-pin-updates.sh` の口を打つ
 
 ## PowerShell のテスト
 
@@ -2802,9 +2642,8 @@ jq --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 
 `$PROFILE` はドキュメントの下にあり、ドキュメントの位置は OneDrive の設定でマシンごとに
 変わる (この PC では `OneDrive\ドキュメント`) ので、manifest の `dst` に書けない。
 
-`$PROFILE` に読み込みの 1 行を足すのは、`setup --update` の
-`nix/scripts/bootstrap-windows-powershell-profile.sh` (`dotfiles.ps1` を配る手順の後に走る)。受け持ちを runner に切り替えたホストでは、
-runner の `powershell-profile` の手順が同じ判定で足す ([runner の手順](#runner-の手順))。
+`$PROFILE` に読み込みの 1 行を足すのは、runner の `powershell-profile` の手順 (`dotfiles.ps1` を配る手順の後に流れる。
+[runner の手順](#runner-の手順))。
 `pwsh.exe` に `$PROFILE` の場所を聞き、次の 1 行が無ければ足す:
 
 ```powershell
@@ -2820,10 +2659,9 @@ if (Test-Path "$HOME\.config\powershell\dotfiles.ps1") { . "$HOME\.config\powers
   (`dotfiles.ps1` が EditMode を Vi に替え、PSReadLine は EditMode を替えるとそのモードの既定の割り当てに戻すので、前に置いた割り当ては消える。
   [Vi モード](#vi-モード))
 - 足した 1 行を消すと、次からは足し直さない (Windows 側で外したものとして扱う)。戻すなら
-  `nix/scripts/bootstrap-windows-powershell-profile.sh --force` (受け持ちを runner に切り替えたホストでは
-  `dotfiles apply --steps powershell-profile --force`)
-- WSL の setup は `$PROFILE` の場所を WSL の interop で聞く (runner は pwsh に直に聞く)。聞けないと足せないので、そのときは
-  setup (runner) が出す次のコマンドを PowerShell 7 で 1 回打つ:
+  `dotfiles apply --steps powershell-profile --force`
+- runner は `$PROFILE` の場所を pwsh に直に聞く。聞けないと足せないので、そのときは
+  runner が出す次のコマンドを PowerShell 7 で 1 回打つ:
 
   ```powershell
   Add-Content -Path $PROFILE -Value 'if (Test-Path "$HOME\.config\powershell\dotfiles.ps1") { . "$HOME\.config\powershell\dotfiles.ps1" }'
@@ -3117,8 +2955,8 @@ Windows の starship (プロンプト) を、Linux と同じ形に揃える (dot
 | init の 1 行 | runner の `starship-init` (`$PROFILE`。order 94。[後述](#profile-の-init-の-1-行)) | home-manager が fish・bash の init を書く |
 | 設定 `starship.toml` | manifest の `base = "nix"` の表 (手順 `files`。[後述](#starshiptoml)) | home-manager が同じ `nix/files/starship.toml` を `~/.config/starship.toml` に置く |
 
-本体と init の 1 行は Windows にしか無い手順 (WSL の setup には無い) で、minimum の基本の道具 (Linux もどのグループでも入れる) なので道具の switch を
-持たない (どのホストでもいつも on。受け持ちが WSL のホストでも `dotfiles apply` が入れる)。
+本体と init の 1 行は Windows にしか無い手順で、minimum の基本の道具 (Linux もどのグループでも入れる) なので道具の switch を
+持たない (どのホストでもいつも on)。
 
 ### starship を入れる (winget)
 
@@ -3185,8 +3023,8 @@ if (Get-Command starship -CommandType Application -ErrorAction SilentlyContinue)
 ### starship.toml
 
 starship の設定 `starship.toml` を、Linux と同じファイル (`nix/files/starship.toml`) から `%USERPROFILE%\.config\starship.toml` に配る。starship は環境変数
-`STARSHIP_CONFIG` が無ければここを読む。配るのは manifest の `base = "nix"` の表 ([ファイルを足す](#ファイルを足す)) で、受け持ちを runner に切り替えた
-ホストは `dotfiles apply` の手順 `files`、ほかは WSL の `~/dotfiles/setup --update` ([配る](#配る))。初めて配るときは、`dotfiles apply --dry-run` に
+`STARSHIP_CONFIG` が無ければここを読む。配るのは manifest の `base = "nix"` の表 ([ファイルを足す](#ファイルを足す)) で、`dotfiles apply` の
+手順 `files` が配る ([配る](#配る))。初めて配るときは、`dotfiles apply --dry-run` に
 `[dry-run] コピー: …\.config\starship.toml`、`dotfiles check` に `無い (apply でコピーする): …\.config\starship.toml` と出る。
 
 - starship はプロンプトのたびに設定を読むので、置いたら次のプロンプトから効く (読み直しは要らない)
@@ -3206,7 +3044,7 @@ starship の設定 `starship.toml` を、Linux と同じファイル (`nix/files
 
 固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の starship` の job が落ちて知らせる。出た日は
 winget-pkgs に載った日 (GitHub にも release を出すが、winget に載らない版 (1.10.0・1.20.0 など) があるので、GitHub とは比べない)。固定した版より
-新しい版の知らせ (runner の `pin-updates`。WSL の setup では、Windows の ghq に dotfiles の clone があるマシンだけ) にも出る。猶予・落ちる場合・
+新しい版の知らせ (runner の `pin-updates`) にも出る。猶予・落ちる場合・
 見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
@@ -3235,7 +3073,7 @@ winget-pkgs に載った日 (GitHub にも release を出すが、winget に載�
 
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`starship (winget の Starship.Starship`) と、締めの行の文言
   (`→ Install-Starship で入れる`・`→ Install-Starship で揃える`・`→ ※ の手順で直す`・`MSI の starship (machine スコープ) が入っている`・
-  `昇格した PowerShell では winget が starship を入れない`) で分かれる。字は共通の枠が組む。変えるときは向こうも直す (WSL の wrapper は無いので、runner の
+  `昇格した PowerShell では winget が starship を入れない`) で分かれる。字は共通の枠が組む。変えるときは向こうも直す (runner の
   試験が入口と枠の字を突き合わせる)
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
@@ -3256,24 +3094,24 @@ Windows の分もやめた。代わりは [herdr-app](#herdr-app) と hc (herdr-
 
 | 残したもの | わけ |
 | --- | --- |
-| herdr-app・herdr-core (hc)・herdr-app の mod・キー・skill | TUI の代わり。on/off のホストの値は今までどおり `windowsHerdr` (WSL は `dotfiles.wsl.windowsFiles.herdr.enable`)。名前は前のまま |
+| herdr-app・herdr-core (hc)・herdr-app の mod・キー・skill | TUI の代わり。on/off のホストの値は今までどおり `windowsHerdr`。名前は前のまま |
 | `%USERPROFILE%\.herdr\worktrees\` | herdr-app と hc の worktree の置き場所 ([herdr-app のキー](#herdr-app-のキー)) |
 | sshd の `authorizedKeys` の iPhone・iPad の Herdr のアプリの鍵 | Windows の herdr-core につなぐ鍵で、TUI とは別のもの ([Herdr のアプリと hc からつなぐ](#herdr-のアプリと-hc-からつなぐ)) |
 
 ### 配ったファイルは残る
 
-`herdr/config.toml` と `Install-Herdr.ps1` は manifest から外したが、runner も setup も manifest から消したファイルを Windows 側から
+`herdr/config.toml` と `Install-Herdr.ps1` は manifest から外したが、runner は manifest から消したファイルを Windows 側から
 消さない ([ファイルを足す](#ファイルを足す)の「manifest から消したファイル」)。`%APPDATA%\herdr\config.toml` と
 `%USERPROFILE%\.config\powershell\Install-Herdr.ps1` は、下の手順で手で消す (`dotfiles check`・`apply` は何も出さない)。
 残しても、読む `herdr.exe` と呼ぶ `Install-Herdr` が無くなるだけで害は無い。
 
-`%USERPROFILE%\.ssh\config` は記録どおりなら、次の `dotfiles apply` (受け持ちが WSL のホストは `setup --update`) が `SetEnv` の無い
-中身に上書きする (手で直していれば衝突として止まる)。WSL から runner に受け持ちを切り替えて初めての apply では、runner に記録が無いので
+`%USERPROFILE%\.ssh\config` は記録どおりなら、次の `dotfiles apply` が `SetEnv` の無い
+中身に上書きする (手で直していれば衝突として止まる)。runner に記録が無い (前に WSL の setup が置いた) ときは
 衝突になる。中身を見て `dotfiles apply --steps ssh-config --force` で上書きしてよい ([ssh の設定が衝突したら](#ssh-の設定が衝突したら))。
 
 ### Windows の PC から手で外す
 
-runner も setup も winget の package は外さない。入れていた PC では、herdr を使い終えてから PowerShell (昇格しない) で外す:
+runner は winget の package を外さない。入れていた PC では、herdr を使い終えてから PowerShell (昇格しない) で外す:
 
 1. herdr の server を止め、`herdr --remote` の窓も閉じる (外の PowerShell で `herdr server stop`。`hsvstop` はもう無い)
 2. pin と package を外す:
@@ -3314,8 +3152,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `Install-HerdrApp -Check` (PowerShell) | 今の状態と固定どおりかを出すだけ。揃っていれば終了コード 0、揃っていないものがあれば 1、app が入っていなければ 3、確かめられない (引数や固定した版の書き方の誤り・思わぬ例外) なら 2 |
 | `Install-HerdrApp` (PowerShell) | 揃える: フィードと環境変数を固定どおりに書き、公式から受け取った更新を消し、入っていなければ入れ、固定より古いか署名が合わなければ入れ直し (下げはしない)、足りない `Herdr.lnk`・PATH の行を足す (`-IfMissing` を付けても同じ) |
 | `Install-HerdrApp -Uninstall` (PowerShell) | 外す ([後述](#herdr-app-を外す)) |
-| `nix/scripts/bootstrap-windows-herdr-app.sh` (WSL) | `setup --update` でも毎回走る。揃っていなければ `-IfMissing` で揃え、揃いきらなければ (固定より新しい版が入っている・入れられない) ⚠ で囲んで知らせる |
-| `nix/scripts/bootstrap-windows-herdr-app.sh --apply` (WSL) | WSL から揃える |
+| `dotfiles apply` (runner の手順 `herdr-app`) | 揃っていなければ `-IfMissing` で揃え、揃いきらなければ (固定より新しい版が入っている・入れられない) ⚠ で知らせる |
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる)) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
@@ -3347,10 +3184,10 @@ core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の s
   待つか、`Install-HerdrApp -Uninstall` の後に入れ直す。取得元の変数を置く前に上がったか、変数が効いていない (公式から上がった) ときに起きる。
   署名は合うが版が読めない (`--version` の形が変わった・終わらない) ときも、新しい版かもしれないので入れ替えず ⚠ で知らせる
 - `-Check` はネットワークを使わない。公式と違う置き場所 (winget など) の core は ⚠ にせず、※ で添えて触らない
-- 入れられなかったら (ネットワーク・署名や sha256 が合わない・x64 でない PC)、⚠ で囲んで知らせ、そのまま次へ進む (setup は止めない)。
-  core だけ入れられなかったときは、app は入れたまま終了コード 1 になる (次の `setup --update` でもう一度入れにいく)
+- 入れられなかったら (ネットワーク・署名や sha256 が合わない・x64 でない PC)、⚠ で囲んで知らせ、そのまま次へ進む (runner は止めない)。
+  core だけ入れられなかったときは、app は入れたまま終了コード 1 になる (次の `dotfiles apply` でもう一度入れにいく)
 - 落とすのは公式と同じく `curl.exe` だが、つながらない (30 秒)・転送が止まった (60 秒のあいだ 1 KB/s を下回る) ときは打ち切る
-  (公式は待ち続ける。setup が止まったままにならないよう)
+  (公式は待ち続ける。runner が止まったままにならないよう)
 - 新しく開くシェルから `herdr-app` と `hc` が引ける (`Install-HerdrApp` を打った PowerShell には、script が今のプロセスの PATH にも足す)
 - 設定 (`~/.config/herdr-app`。テレメトリは既定で有効で、Settings → Privacy で変える) は dotfiles では配らない。自作の mod (`~/.config/herdr-app/mods/`
   の下) は runner の `herdr-app-mods` の手順が配り、`keys.json` には runner の `herdr-app-keys` の手順が dotfiles のキーだけを書き足す。ハブの
@@ -3377,11 +3214,11 @@ app も core (`hc update`) も、取得元の manifest にある sha256 しか�
 - 環境変数は、置いた後に開いた app と core からしか効かない。開いている app は、閉じて開き直す (置く前に開いた app は、公式から上がりうる)
 - 置く前に開いた app が公式から落とした版を待たせていると (`herdr-app.new` と受け取りの `herdr-app.new.json`)、固定した版を入れた後でも、
   閉じるか開き直すときに差し替わる (app は、受け取りの版が動いている版より新しければ、変数も署名も見ずに差し替える)。`Install-HerdrApp`
-  (setup) は、固定した版で署名の合うもの、のほかの受け取りを消し、`-Check` は「受け取った更新」の行の ⚠ で知らせる。消してから app を
+  (runner) は、固定した版で署名の合うもの、のほかの受け取りを消し、`-Check` は「受け取った更新」の行の ⚠ で知らせる。消してから app を
   閉じて開き直す (消す前に閉じると差し替わる。開いたままだと、また公式から受け取りうる)
 - ユーザーが自分で `HERDR_RELEASES_URL` を置いていても、揃えるときにフィードの URL に替える (前の値は状態の表に出る。`-Uninstall` では戻らない)
 - `HERDR_RELEASES_URL` は、公式の install.ps1 が「(tests)」と書くテスト用の変数で、将来読まれなくなりうる。読まれなくなると app は公式の
-  最新へ上がるので、次の `setup --update` の `-Check` が「入っている版が固定より新しい」で知らせる。版を上げる前には、新しい版のソース
+  最新へ上がるので、次の `dotfiles check` (`-Check`) が「入っている版が固定より新しい」で知らせる。版を上げる前には、新しい版のソース
   (app は `src/update.rs`、core は `crates/herdr-core/src/releases.rs`) がこの変数を読むかを CI が確かめる
 - 7 日の猶予の分だけ、直りが届くのも遅れる。急ぎの修正は、ユーザーが決めて猶予を外して上げる
 
@@ -3425,7 +3262,7 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
 3. app を上げるときは、既定のキーが増えた・変わったかも、上げる版までの app の CHANGELOG で見る。dotfiles がキーを書き足した keys.json には、
    herdr-app を上げても新しい既定のキーが足されない ([herdr-app のキー](#herdr-app-のキー))。app の CHANGELOG は、herdr-app の更新ノート
    (Settings → Updates の What's new) と同じ中身で、足すキーを「if you edited keys.json, add …」のように keys.json に触れて書く
-   (setup の新しい版の知らせも、app に新しい版があればこの注意を添える)
+   (runner の新しい版の知らせも、app に新しい版があればこの注意を添える)
    - Windows で効くキー (macOS だけの `cmd-` のキーと、Linux だけの項は除く) を、repo の `win/herdr-app/keys.json` の同じ section に足す。
      merge の後、Windows の runner の `herdr-app-keys` が各 PC の keys.json に書き足す (新しい PC は、herdr-app が新しい版の既定で keys.json を
      書くので、そのままでも入る。足すのは、keys.json を書き足し済みの PC のため)
@@ -3440,16 +3277,15 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
    `nix build ./nix#checks.x86_64-linux.herdr-core-test` (Linux の build と `hc --version`) を流して PR を出す (CI の `version` の job が、書いた版の
    成果物と manifest が合うかを target ごとに確かめる)
-5. merge したら、各マシンで `setup --update` を流す。Windows ではフィードが新しい版に書き換わり、`-IfMissing` が app と core を上げる (署名と
+5. merge したら、Windows で `dotfiles --self-update apply` を流す。フィードが新しい版に書き換わり、`-IfMissing` が app と core を上げる (署名と
    sha256 を確かめてから。動いている app は置き場所の rename で入れ替わり、再起動で新しい版になる)。開いている app も、1 時間以内にフィードの版へ
-   上がる。Linux のホストでは、home-manager の switch が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。
-   machine としてつなぐホストは続けて上げる (版が混ざると、つなぐときに写し直しを聞かれる)。3 で keys.json にキーを足したなら、Windows で
-   clone (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles`) を pull し、`dotfiles apply --steps herdr-app-keys` を流す (受け持ちが WSL のホストでも
-   流す。[herdr-app のキー](#herdr-app-のキー))
+   上がる。Linux のホストでは、`~/dotfiles/setup --self-update --update` (home-manager の switch) が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。
+   machine としてつなぐホストは続けて上げる (版が混ざると、つなぐときに写し直しを聞かれる)。3 で keys.json に足したキーは、
+   同じ `dotfiles apply` の手順 `herdr-app-keys` が書き足す ([herdr-app のキー](#herdr-app-のキー))
 6. `-Check` が「揃っている」になり、app が起動することを確かめる
 
 見送るとき (1・2 で上げないと決めたとき): `nix/pkgs/herdr-core/skipped-versions.txt` に「app か core・版・理由」を 1 行足して commit する
-(`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版では `version` の job も setup の知らせも黙り、もっと新しい版が
+(`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版では `version` の job も runner の知らせも黙り、もっと新しい版が
 出るとまた知らせる。固定した版以下になった行は消してよい (job が知らせる)。
 
 ### 固定した版の成果物が変わったとき
@@ -3466,7 +3302,7 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
 
 ### herdr-app を外す
 
-`Install-HerdrApp -Uninstall` で、公式の置き場所に置いたものと、dotfiles のフィード・環境変数だけを外す。setup からは打たない (人が打つときだけ)。
+`Install-HerdrApp -Uninstall` で、公式の置き場所に置いたものと、dotfiles のフィード・環境変数だけを外す。runner からは打たない (人が打つときだけ)。
 
 | 外すもの | 残すもの |
 | --- | --- |
@@ -3485,10 +3321,10 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
 - 消すときはリンク (junction・symlink) の先をたどらない (リンクだけを消す)。公式の置き場所の外は消さない
 - PATH は外した行のほかは変えない。ただし入れるときに、前からあった末尾の `;` は落ちている (公式と同じ足し方)
 - 外したものと残したものを出し、読み直して外しきれたかを確かめる (残っていれば終了コード 1)
-- dotfiles が管理する間は、外した後の `setup --update` が入れ直す (bootstrap は app が無ければ入れる)。入れ直させたくないとき
+- dotfiles が管理する間は、外した後の `dotfiles apply` が入れ直す (runner の手順 `herdr-app` は app が無ければ入れる)。入れ直させたくないとき
   (winget に移るなど) は、次の「winget に載ったら」の順で進める
 - `Install-HerdrApp` は隣の固定した版のファイル (`herdr-releases.json`) を読むので、それが無いと `-Uninstall` も終了コード 2 で止まる。配り直すか
-  (`setup --update`)、repo の `nix/pkgs/herdr-core/releases.json` を `-ReleasesFile <Windows のパス>` で渡せば外せる
+  (`dotfiles apply`)、repo の `nix/pkgs/herdr-core/releases.json` を `-ReleasesFile <Windows のパス>` で渡せば外せる
 
 ### winget に載ったら
 
@@ -3499,7 +3335,7 @@ herdr-app が winget に載ったら、dotfiles の管理を winget の形 (ntn�
    script には、公式の置き場所の残りを見つけたら ⚠ で外し方を出させると、外し忘れた PC に気付ける
 2. 各 PC で、dotfiles を pull する前に、app の窓を閉じて `herdr-core.exe server stop` を打ち (core の中の terminal も終わる)、今の
    `Install-HerdrApp -Uninstall` で外す (設定は残るので、winget で入れた app がそのまま読む。フィードと環境変数も外れる)
-3. pull して `setup --update` を流す (winget で入る)。2 と 3 の間に、pull せずに `setup --update` を流さない (今の bootstrap が公式の
+3. `dotfiles --self-update apply` を流す (winget で入る)。2 と 3 の間に、clone を進めずに `dotfiles apply` を流さない (今の runner の手順が公式の
    置き場所に入れ直す)
 
 移る前に確かめること:
@@ -3554,11 +3390,10 @@ WSL の `ssh` は Windows の `ssh.exe` (`C:\Program Files\OpenSSH`) を呼ん�
 winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
 `openssh/Install-OpenSSH.ps1` の `-Version` の既定値 (今は `10.4.0.0`) の 1 か所だけに書く。
 
-固定した版に入れ替えるのは、道具の switch `windowsOpenssh` が on のホストだけ (Windows の runner はホストの値の `[tools] windowsOpenssh = true`、
-WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グループ `all` では on、`minimum` では off。Windows には OpenSSH (Windows の機能。
+固定した版に入れ替えるのは、道具の switch `windowsOpenssh` が on のホストだけ (ホストの値の `[tools] windowsOpenssh = true`)。グループ `all` では on、`minimum` では off。Windows には OpenSSH (Windows の機能。
 `C:\Windows\System32\OpenSSH`) が初めから入っていて、WSL の `ssh` の wrapper (`ssh.exe` を PATH で引く) も runner の `git-config` が書く
 `core.sshCommand` も、固定した版が無ければそれを使う。版を上げるのは minimum の役目にしない (入れるときに UAC の確認が出て、Windows Installer の
-不調な PC では落ちる)。off のホストでは、runner の手順 `openssh`・WSL の `bootstrap-windows-openssh.sh` は流れず (↷)、`pin-updates` も OpenSSH の
+不調な PC では落ちる)。off のホストでは、runner の手順 `openssh` は流れず (↷)、`pin-updates` も OpenSSH の
 新しい版を確かめない。`Install-OpenSSH.ps1` は off のホストにも配る (手で `Install-OpenSSH -Check` を打てる)。off に戻しても、入れた版は消さない
 (外すなら `winget pin remove --id Microsoft.OpenSSH.Preview` の後に `winget uninstall --id Microsoft.OpenSSH.Preview`。sshd を入れたホストでは先に
 [sshd を止める・外す](#sshd-を止める外す))。sshd ([sshd](#sshd)) は固定した版の MSI に Server を足すので、`windowsSshd` を on にするホストは
@@ -3570,8 +3405,7 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 | `Install-OpenSSH -IfMissing` (PowerShell) | 入っていなければ固定した版を入れる (UAC が 1 回出る)。ssh-agent を止めて無効にし、pin も足す。入っていれば `-Check` と同じ。入れたあとは、1Password の鍵が見えなくても成功にする (新しい PC ではまだ 1Password を入れていない) |
 | `Install-OpenSSH` (PowerShell) | 揃える。直すことがあるときだけ UAC が 1 回出る |
 | `-NoOnePassword` を足す (PowerShell) | 1Password の SSH agent を使わないホスト向け。入れた・揃えた後に `ssh-add -l` で 1Password の鍵を見ず、1Password の案内も出さない (引数なしの「揃った」も鍵で決めない)。runner の手順 `openssh` は、ホストの値の道具の switch `onePassword` が off なら `-Check` にも `-IfMissing` にも付け、直し方のコマンドにも添える |
-| `nix/scripts/bootstrap-windows-openssh.sh` (WSL) | `setup --update` でも毎回走る (order 96)。`-Check` を流し、入っていなければ `-IfMissing` で入れ (UAC が出る。待つのは 600 秒まで)、差があれば ⚠ で囲んで知らせる (揃えはしない) |
-| `nix/scripts/bootstrap-windows-openssh.sh --apply` (WSL) | WSL から揃える。UAC は Windows のデスクトップに出る |
+| `dotfiles apply` (runner の手順 `openssh`。order 96) | `-Check` を流し、入っていなければ `-IfMissing` で入れ (UAC が出る。待つのは 600 秒まで)、差があれば ⚠ で知らせる (揃えはしない) |
 | `nix/scripts/check-winget-version.sh openssh` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が GitHub に出て 30 日たつと落ちて知らせる ([後述](#openssh-の新しい版が出たとき)) |
 
 - UAC で管理者に昇格し直すのは、今の pwsh (`Install-Sshd` も同じ)。ただし今の pwsh が MSIX なら MSI の pwsh で昇格し直し、MSI の pwsh も無く
@@ -3596,13 +3430,13 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 - 入れ替える (上げる・下げる) ときに `ssh.exe` などが動いていると、閉じるよう出して止まる (`-Force` で進む)。
   使用中のファイルは再起動まで置き換わらないことがある。入っていない PC に入れるときは、置き換えるファイルが無いので見ない
   (Windows の機能の OpenSSH (`System32\OpenSSH`) の `ssh.exe` が動いていても入れられる)
-- 新しい PC では、`setup --new-machine` (96) が入れるところまでする。1Password の SSH agent はまだ無いので、鍵は
+- 新しい PC では、`dotfiles apply` の手順 `openssh` (96) が入れるところまでする。1Password の SSH agent はまだ無いので、鍵は
   1Password を入れて SSH agent を有効にしてから `Install-OpenSSH -Check` で確かめる (Windows の ssh-agent サービスは、
   入れたときに止めて無効にしてある)。流れは [`nix/README.md`「新しい WSL の PC」](../nix/README.md#新しい-wsl-の-pc)
 - 終わったら WSL で `ssh.exe -V` と `ssh-add -l` を確かめる。鍵が見えなければ、1Password をトレイから
   終了して起動し直す
 - 版を変える・新しい版を見送るときは、次の「OpenSSH の新しい版が出たとき」の手順で
-- 手元でも、`-Check` の「winget の最新版」と ※ の行で新しい版が出たことが分かる (`setup --update` で流したときだけ)
+- 手元でも、`-Check` の「winget の最新版」と ※ の行で新しい版が出たことが分かる (`dotfiles check` で流したときだけ)
 
 ### OpenSSH の新しい版が出たとき
 
@@ -3617,7 +3451,7 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 - GitHub に出た版が 30 日たっても winget に無いと落ちるのは、パッケージ ID の移動を捕まえるため
   (2024-10 に Preview ができてから、Beta には新しい版が来なかった)。`winget search OpenSSH` で今のパッケージ ID を
   確かめ、移るなら `git grep Microsoft.OpenSSH.Preview` で出る所 (`Install-OpenSSH.ps1` の `$packageId` と状態の表の
-  見出し・`bootstrap-windows-openssh.sh` の見分け・テスト) と固定した版を直す
+  見出し・runner の見分け・テスト) と固定した版を直す
 - GitHub の最新の release に `OpenSSH-Win64-v<版>.msi` が無いと、猶予を置かずに落ちる (名前の付け方が変わると、
   版も出た日も引けない)
 
@@ -3636,8 +3470,8 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
    - GitHub へつなぐ (`ssh.exe -T git@github.com`)
 4. `openssh/Install-OpenSSH.ps1` の `-Version` の既定値と、「OpenSSH」の冒頭の「今は」を新しい版にし、
    `Install-OpenSSH.Tests.ps1` を流して PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
-5. merge したら、各マシンで `setup --update` を流す (差が ⚠ で出る)。Windows で動いている `ssh.exe`
-   (ssh の接続など) を閉じてから、`Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` で揃える
+5. merge したら、Windows で `dotfiles --self-update apply` を流す (差が ⚠ で出る)。Windows で動いている `ssh.exe`
+   (ssh の接続など) を閉じてから、`Install-OpenSSH` で揃える
    (UAC が 1 回出る)
 6. WSL で `ssh.exe -V`・`ssh-add -l`・GitHub への ssh を確かめる。鍵が見えなければ、1Password を
    トレイから終了して起動し直す
@@ -3663,13 +3497,13 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner と WSL の wrapper は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1`・`Remove-OneDrive.ps1` と、winget の portable の
+  runner は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1`・`Remove-OneDrive.ps1` と、winget の portable の
   道具の共通の枠 `win/winget/WingetPortable.ps1` など 14 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
   ps1 の数 (bootstrap と合わせて 15 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
-- `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 が読む。変えるときは
-  `nix/scripts/bootstrap-windows-openssh.sh` とそのテストも直す
+- `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 (runner の `runner/src/steps/ps1.rs`) が読む。変えるときは
+  向こうも直す
 - winget やサービスに触る部分は、実機で `-Check` と本番を打って確かめる
 
 ## ssh の設定
@@ -3677,29 +3511,28 @@ WSL の setup は Nix の `wsl.windowsFiles.openssh.enable = true`)。グルー�
 1Password を使う WSL のマシンでは、WSL の `ssh` は Windows の `ssh.exe` を呼ぶ ([OpenSSH](#openssh))。
 `ssh.exe` が読むのは Windows 側の `%USERPROFILE%\.ssh\config` なので、そこにも WSL と同じ形を置く
 (経緯は [ADR 016](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/016_ssh_config_from_dotfiles_private_20261012T131912JST/README.md))。
-`manifest.toml` では配らず、`nix/scripts/bootstrap-windows-ssh-config.sh` (order 91) が
-`setup --update` のたびにコピーする。受け持ちを runner に切り替えたホストでは、runner の `ssh-config` (同じ order) が
-同じ中身・判定・記録の形で置く ([runner の手順](#runner-の手順)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`)。
+`manifest.toml` では配らず、runner の `ssh-config` (order 91) が `dotfiles apply` のたびにコピーする ([runner の手順](#runner-の手順)。
+記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`)。
 
 | Windows 側 | 中身 | 出所 |
 | --- | --- | --- |
-| `%USERPROFILE%\.ssh\config` | `Include config.d/*.ssh_config` の 1 行と、説明のコメント | script が置く |
+| `%USERPROFILE%\.ssh\config` | `Include config.d/*.ssh_config` の 1 行と、説明のコメント | runner が置く |
 | `%USERPROFILE%\.ssh\config.d\<名前>.ssh_config` | 接続先 | private な dotfiles-private の `ssh/` からコピー |
 | `%USERPROFILE%\.ssh\config.d\00-op-reason-ssh-relay.ssh_config` | どの接続先にも効く `IdentityAgent \\\\.\pipe\op-reason-ssh-agent` (op-reason の SSH の中継)。ホストの値の `opReasonSshRelay` が on のホストだけ | runner の `ssh-config` が置く ([SSH の中継](#ssh-の中継)) |
-| `%USERPROFILE%\.ssh\config.d\` のほかのファイル | マシン固有の接続先 | my-cloud の `ssh-config.sh` などが書く。script は触らない |
+| `%USERPROFILE%\.ssh\config.d\` のほかのファイル | マシン固有の接続先 | my-cloud の `ssh-config.sh` などが書く。runner は触らない |
 
 - `config.d` はファイル名の順に読まれ、同じキーは先に読んだ値が効く (WSL と同じ)
 - 前は `Include` の後ろに `Host *` の `SetEnv PJP_SSH_CLIENT=%u@%L` も書いていた (ssh 先の herdr が「同じマシンから来た接続」を
   見分けるのにこの PC を名乗るためのもの。[ADR 025](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/025_herdr_agent_borrow_20261020T210555JST/README.md))。
   受け取る側の仕組み (Linux の ssh の agent の固定名) を旧 herdr とともにやめ、Windows の herdr の TUI もやめたので外した
   ([herdr の TUI をやめた](#herdr-の-tui-をやめた))。前の版 (`SetEnv` つきの `config`) は、記録と同じ中身なら正本の更新として上書きされる
-- 置いたファイルは、中身の sha256 を WSL の `~/.local/state/dotfiles/windows-ssh-config.deployed.json` に覚える。
+- 置いたファイルは、中身の sha256 を記録 (上の `windows-ssh-config.deployed.json`) に覚える。
   正本が変われば上書きし、正本から消えれば消す
 - 旧経路が置いた `Include ~/dotfiles/ssh_config` の 1 行だけの `config` は、衝突にせず置き換える
-- SSH の中継を使うホスト (受け持ちを runner に切り替え、ホストの値の `opReasonSshRelay` が on) では、runner の `ssh-config` が `config.d` の最初に読まれる
+- SSH の中継を使うホスト (ホストの値の `opReasonSshRelay` が on) では、runner の `ssh-config` が `config.d` の最初に読まれる
   `00-op-reason-ssh-relay.ssh_config` に中継の `IdentityAgent` を書く (接続先ごとの `IdentityAgent` より先に効く。dotfiles-private の `ssh/` には同じ名前を
-  置かない)。`config` は変えない (WSL の script と同じ字のまま)。置く前に中継が答えるかを見て、初めてで答えなければ置かずに ⚠、前に置いたものがあれば
-  消さずに ⚠ を出す (細部は [SSH の中継](#ssh-の中継))。switch を切れば、記録どおりに消す。WSL の script はこのファイルを置かない
+  置かない)。`config` は変えない。置く前に中継が答えるかを見て、初めてで答えなければ置かずに ⚠、前に置いたものがあれば
+  消さずに ⚠ を出す (細部は [SSH の中継](#ssh-の中継))。switch を切れば、記録どおりに消す
 - 書いたあとに `ssh.exe -v -G nonexistent.invalid` を流し、`config` と置いたファイルが読まれること、
   旧 clone (`C:\Users\<名前>\dotfiles`) の `ssh_config` を読んでいないことを確かめる。アクセス権で弾かれる
   (`Bad owner or permissions`)・設定の誤りで読み終えられない、などがあれば ⚠ の枠で出して止まる。
@@ -3715,12 +3548,11 @@ Windows で `config` や dotfiles のファイルを直していたら、触ら�
    `Host` は `config.d\<名前>.ssh_config` へ移す
 2. 上書きする。元は `<名前>.dotfiles-bak-<日時>` に退避される (`*.ssh_config` で終わらないので読まれない)
 
-```sh
-~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-windows-ssh-config.sh --force
+```powershell
+dotfiles apply --steps ssh-config --force
 ```
 
-判定だけ見るなら `--dry-run` を付ける。受け持ちを runner に切り替えたホストでは、Windows の PowerShell で `dotfiles apply --steps ssh-config --force`
-(判定だけなら `dotfiles check --steps ssh-config`)。runner の退避の名前の日時は UTC (末尾に `Z`。`config.dotfiles-bak-20261120-003512Z` など)。
+判定だけなら `dotfiles check --steps ssh-config`。退避の名前の日時は UTC (末尾に `Z`。`config.dotfiles-bak-20261120-003512Z` など)。
 
 ### github.com の known_hosts
 
@@ -3739,7 +3571,7 @@ runner の手順 `ssh-known-hosts` (order 91。`ssh-config` と同じ道具の s
 - 鍵の値は GitHub の文書「GitHub の SSH キーのフィンガープリント」と `https://api.github.com/meta` の `ssh_keys` と同じ。runner の試験
   (`runner/src/steps/ssh_known_hosts.rs`) が、3 つの鍵の指紋を GitHub の公開している値と突き合わせる。GitHub が鍵を替えたら、`openssh/github-known-hosts` と
   試験の指紋を直す (`gh api meta --jq '.ssh_keys[]'`・`gh api meta --jq '.ssh_key_fingerprints'`)
-- WSL の setup には同じ手順は無い (受け持ちによらず runner が流す)
+- `[runner] enable` によらず runner が流す (Windows にしか無い手順)
 
 ## port forwarding (pf)
 
@@ -3818,40 +3650,30 @@ Space 切り替え  a 足す  e 直す  d 消す  Enter つなぐ  Esc 戻る
 | ファイル | 中身 | 書くもの |
 | --- | --- | --- |
 | dotfiles-private の `ssh/port-forward.toml` | 共有の組の正本 (`[hosts]` の下に `<Host 名> = ["3000", …]`) | 手で書いて commit・push する |
-| `%USERPROFILE%\.config\port-forward\hosts.json` | 共有の組 (正本を JSON にしたもの) | `setup --update` の `bootstrap-windows-port-forward.sh` (order 99。受け持ちを runner に切り替えたホストは runner の `port-forward`)。pf は書かない |
+| `%USERPROFILE%\.config\port-forward\hosts.json` | 共有の組 (正本を JSON にしたもの) | runner の `port-forward` (order 99)。pf は書かない |
 | `%USERPROFILE%\.config\port-forward\local.json` | その PC で足した・直した・隠した組と、前回つないだ port・最近つないだ Host | pf |
 
-- 共有の組を足す・直すときは、dotfiles-private の `ssh/port-forward.toml` を直して `--check` で確かめ、commit・push して、
-  各 Windows の PC の WSL で `~/dotfiles/setup --update` を流す (受け持ちを runner に切り替えた PC は、`dotfiles --self-update apply` で dotfiles-private の
-  clone を進めてから `dotfiles apply`)。Host 名は ssh の設定と同じ綴りで書き、`.` を含むときは
-  `"…"` で囲む (囲まないと TOML の入れ子の表になり、止まる):
-
-  ```sh
-  ~/dotfiles/nix/scripts/bootstrap-windows-port-forward.sh --check   # 正本の書き方を確かめるだけ (Windows には触らない)
-  ```
+- 共有の組を足す・直すときは、dotfiles-private の `ssh/port-forward.toml` を直して `dotfiles check --steps port-forward` で確かめ、commit・push して、
+  各 Windows の PC で `dotfiles --self-update apply` (dotfiles-private の clone を進めてから `dotfiles apply`) を流す。Host 名は ssh の設定と同じ綴りで書き、
+  `.` を含むときは `"…"` で囲む (囲まないと TOML の入れ子の表になり、止まる)
 
 - pf の画面で足した組は local.json に残り、dotfiles-private へは書き戻さない (共有したくなったら正本に書く)
 - 共有の組を画面で直す・消すと、その PC でだけ上書きする・隠す。共有と同じ中身に直す・隠した port を a で足し直すと、共有の組に戻る
 - pf は組を変えるたびに local.json を読み直してから書く (別の窓で開いた pf の変更を消さない)。local.json が読めないときは、
   上書きせずに止まる (直すか消してから打ち直す)。hosts.json が読めないときは、注意を 1 行出して共有の組なしで開く
 
-| 打つもの (WSL) | すること |
+| 打つもの (PowerShell) | すること |
 | --- | --- |
-| `nix/scripts/bootstrap-windows-port-forward.sh` | 写す (`setup --update` でも毎回走る) |
-| `nix/scripts/bootstrap-windows-port-forward.sh --dry-run` | 判定だけ見る |
-| `nix/scripts/bootstrap-windows-port-forward.sh --force` | 衝突でも、元を `hosts.json.dotfiles-bak-<日時>` に退避して上書きする |
-| `nix/scripts/bootstrap-windows-port-forward.sh --check` | 正本の検証だけ (Windows の側も記録も見ない) |
+| `dotfiles apply --steps port-forward` | 写す (`dotfiles apply` でも毎回流れる) |
+| `dotfiles apply --dry-run --steps port-forward` | 判定だけ見る |
+| `dotfiles apply --steps port-forward --force` | 衝突でも、元を `hosts.json.dotfiles-bak-<日時>` (日時は UTC。末尾に `Z`) に退避して上書きする |
+| `dotfiles check --steps port-forward` | 正本の書き方と、Windows の側を確かめる (何も書かない) |
 
-- 写すのは `dotfiles.wsl.windowsFiles.enable = true` のマシンだけ。dotfiles-private が無い・正本が無いマシンでは何もしない
-  (置いてある hosts.json も消さない)
-- 受け持ちを runner に切り替えたホストでは、runner の `port-forward` が同じ確かめ・中身 (バイト列まで)・判定・記録の形で置く (Windows の PowerShell で
-  `dotfiles apply --steps port-forward`。`--dry-run`・`--force` も同じ。正本の書き方は `dotfiles check --steps port-forward` でも確かめられる (Windows の
-  側も見る))。runner は正本を Nix ではなく Rust の TOML の読み手で読む (Nix が止める `\e` などの書き方も通す)。runner の退避の名前の日時は UTC (末尾に `Z`)
-- 正本に書き方の誤り・手元の port の重なりがあると、何も書かずに誤りを全部並べて止まる (exit 1)
-- 置いた中身の sha256 を `~/.local/state/dotfiles/windows-port-forward.deployed.json` に覚える。hosts.json を Windows で書き換えて
+- 写すのは `pjpPrivateRepos` のホストだけ。dotfiles-private が無い・正本が無いマシンでは何もしない (置いてある hosts.json も消さない)
+- runner は正本を Rust の TOML の読み手で読む
+- 正本に書き方の誤り・手元の port の重なりがあると、何も書かずに誤りを全部並べて止まる (その手順の行が ⚠)
+- 置いた中身の sha256 を `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` に覚える。hosts.json を Windows で書き換えて
   いた (か、置く前からあった) ら、触らずに diff を出して止まる (衝突)。Windows 側の中身を正本へ取り込んで commit・push するか、`--force` で解く
-- 止まると (exit 1)、setup はこの手順 (order 99) で止まり、後ろの [Windows Terminal](#windows-terminal) の手順・wsl-mtu-guard・
-  exe-exec-trace と最後の「残りの手作業」は、直して流し直すまで走らない
 
 ### Start-PortForward.ps1 を書くときの注意
 
@@ -3891,7 +3713,7 @@ IME のキー設定の F13 ([Google 日本語入力](#google-日本語入力)) �
 - **PowerToys が書いたバイト列のまま置く。** `default.json` は改行の無い 1 行、`editorSettings.json` は
   CRLF で、どちらも末尾に改行が無い。エディタで同じ内容を保存し直してもバイト列が変わらず、衝突に
   ならない。`.gitattributes` (改行を変えない) と `.editorconfig` (末尾に改行を足さない・CRLF) で守っている
-- 配ったあと、続く `nix/scripts/bootstrap-windows-powertoys.sh` (order 91) が、PowerToys が入っていなければ先に入れ
+- 配ったあと、続く runner の手順 `powertoys` (order 91) が、PowerToys が入っていなければ先に入れ
   ([PowerToys を入れる](#powertoys-を入れる-winget))、Keyboard Manager と自動起動がオフならオンにして
   ([Keyboard Manager と自動起動をオンにする](#keyboard-manager-と自動起動をオンにする))、名前付きイベント
   `PowerToys_KeyboardManager_Event_Settings` を `powershell.exe` から送って読み直させる (エンジンは
@@ -3900,21 +3722,20 @@ IME のキー設定の F13 ([Google 日本語入力](#google-日本語入力)) �
 - エンジンが読むのは、同じディレクトリの `settings.json` が指す有効なプロファイル (`activeConfiguration`) の JSON。
   `settings.json` が無い (PowerToys の設定画面をまだ開いていない) ときと、プロファイルが `default` でないときは、
   送っても起動し直しても `default.json` は読まれない。91 は送る前にこれを確かめ、読まれないときは送らず記録もせずに
-  案内して飛ばす (exit 0。入れたばかりのマシンは[PowerToys を入れる](#powertoys-を入れる-winget))
-- interop が落ちていて送れないときは、PowerToys の設定 → Keyboard Manager を一度オフにしてオンに戻す
-- エディタで割り当てを変えると、次の `setup --update` が衝突として止まる ([衝突したら](#衝突したら))。
-  `cp` で取り込むときは 2 つとも取り込む
+  案内して飛ばす (入れたばかりのマシンは[PowerToys を入れる](#powertoys-を入れる-winget))
+- エディタで割り当てを変えると、次の `dotfiles apply` の手順 `files` が衝突として止まる ([衝突したら](#衝突したら))。
+  取り込むときは 2 つとも取り込む
 
-  ```sh
-  d='/mnt/c/Users/<名前>/AppData/Local/Microsoft/PowerToys/Keyboard Manager'
-  cp "${d}/default.json" "${d}/editorSettings.json" win/powertoys/keyboard-manager/
+  ```powershell
+  $d = "$env:LOCALAPPDATA\Microsoft\PowerToys\Keyboard Manager"
+  Copy-Item "$d\default.json", "$d\editorSettings.json" $HOME\ghq\github.com\pollenjp\dotfiles\win\powertoys\keyboard-manager\
   ```
 
 - PowerToys のエディタで同じ割り当てを手で作ってあったマシンでは、初めて配るときに 2 つとも衝突になる
   (「置いた記録が無く」と出る)。`editorSettings.json` の id (GUID) は割り当てを作るたびに振られ、
   `default.json` は `"operationType":0` (普通の割り当て) の有無が違うことがあり、同じ割り当てでも
   バイト列が揃わない。diff がこれだけ (id とその並び・`operationType`) なら、
-  `nix/scripts/bootstrap-windows-files.sh --force` で上書きしてよい (取り込むより、repo もほかのマシンも
+  `dotfiles apply --steps files --force` で上書きしてよい (取り込むより、repo もほかのマシンも
   変えずに済む)
 
 ### Keyboard Manager と自動起動をオンにする
@@ -3927,16 +3748,16 @@ Keyboard Manager は PowerToys の既定でオフで、オフだとエンジン�
 - 両方 `true` なら何もしない (止めない・書かない)
 - どちらかが `true` でなければ、PowerToys を止める → 両方を `true` にする → 起動する → 確かめる。PowerToys の本体は、
   このファイルを起動したときに読み、動いている間に書いても効かないため。PowerToys は数秒止まり、設定画面を開いていれば閉じる
-- 手で Keyboard Manager か自動起動をオフにしていても、次の `setup --update` でオンに戻す。動いていなくても起動する
+- 手で Keyboard Manager か自動起動をオフにしていても、次の `dotfiles apply` でオンに戻す。動いていなくても起動する
 - ほかのモジュールとほかの項目の値は変えない。ファイルが無ければ、2 つだけのファイルを作って起動する (PowerToys は無い項目を
   既定値で読み、設定画面が起動したときに全部書く)
 - 止めるのはトレイのウィンドウ (`PToyTrayIconWindow`) への `WM_CLOSE` で、終わらなければ強制で止める。見るのは今のセッションの
-  プロセスだけ。起動は `Start-Process` で、setup が終わっても残る。Keyboard Manager のエンジンが動くのを 30 秒まで待ち、設定を読み直し、自動起動のタスク
+  プロセスだけ。起動は `Start-Process` で、runner が終わっても残る。Keyboard Manager のエンジンが動くのを 30 秒まで待ち、設定を読み直し、自動起動のタスク
   (タスク スケジューラの `\PowerToys\Autorun for <ユーザー>`) があるかも見る
 
-できないときは警告して (setup の最後のまとめにも残す)、後ろの手順へ進む。Keyboard Manager がオフのままなら、記録も
-イベントも触らず、「読み直し済み」とも出さない。書いた後に起動や確認でつまずいたら印 (`~/.local/state/dotfiles/powertoys-enable.pending`)
-を残し、次の `setup --update` は両方 `true` でも起動と確認をやり直す (動いていれば起動し直さない)。
+できないときは ⚠ を出して、後ろの手順へ進む。Keyboard Manager がオフのままなら、記録も
+イベントも触らず、「読み直し済み」とも出さない。書いた後に起動や確認でつまずいたら印 (`%LOCALAPPDATA%\dotfiles\state\powertoys-enable.pending`)
+を残し、次の `dotfiles apply` は両方 `true` でも起動と確認をやり直す (動いていれば起動し直さない)。
 
 | 起きたこと | 91 がすること |
 | --- | --- |
@@ -3949,11 +3770,11 @@ Keyboard Manager は PowerToys の既定でオフで、オフだとエンジン�
 | エンジンが動かない・起動の後にオフへ戻っている・タスクが無い | 手で確かめる手順を出す |
 
 手でオンにするときは、PowerToys の設定画面で「入出力」→「Keyboard Manager」と、「全般」→「起動時に実行」(Run at startup) を
-オンにしてから、`setup --update` (か `nix/scripts/bootstrap-windows-powertoys.sh`) を流し直す。
+オンにしてから、`dotfiles apply --steps powertoys` を流し直す。
 
-受け持ちを runner に切り替えたホストでは、runner の手順 `powertoys` (order 91) が同じことを同じ順にする (`dotfiles apply --steps powertoys`。
-`--force` は変わっていなくても読み直させる)。入っているかは clone の `win/powertoys/Install-PowerToys.ps1 -Check` で見る。止める・起動する・待つ・
-イベントを送る PowerShell の本文は WSL と同じで、Windows PowerShell に `-EncodedCommand` で渡す。記録と印は `%LOCALAPPDATA%\dotfiles\state\`
+runner の手順 `powertoys` (order 91。`dotfiles apply --steps powertoys`。`--force` は変わっていなくても読み直させる) は、入っているかを clone の
+`win/powertoys/Install-PowerToys.ps1 -Check` で見る。止める・起動する・待つ・イベントを送る PowerShell の本文は、Windows PowerShell に
+`-EncodedCommand` で渡す。記録と印は `%LOCALAPPDATA%\dotfiles\state\`
 (`powertoys-keyboard-manager.reloaded`・`powertoys-enable.pending`)。`dotfiles check` と `apply --dry-run` は全体の設定・Keyboard Manager の
 `settings.json`・記録を読むだけで、PowerToys を止めない・起こさない・イベントを送らない・winget を打たない。
 
@@ -3964,12 +3785,12 @@ Keyboard Manager は PowerToys の既定でオフで、オフだとエンジン�
 
 ### FancyZones
 
-`powertoys/fancyzones/` は PowerToys の FancyZones の設定で、`windowsFiles` が有効なマシン全部に同じものを配る。PC ごとの切り替えは
+`powertoys/fancyzones/` は PowerToys の FancyZones の設定で、どの Windows のホストにも同じものを配る。PC ごとの切り替えは
 無い ([ADR 042](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/042_win_powertoys_fancyzones_20261106T100504JST/README.md)、
 カスタムレイアウトの足し方は [ADR 046](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/046_win_fancyzones_layouts_by_uuid_20261109T200910JST/README.md)、
 ディスプレイへのあて方は [ADR 053](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/053_win_fancyzones_layout_by_resolution_20261110T213751JST/README.md)、
 横向きの既定と、全部の仮想デスクトップへの組の作り方は [ADR 054](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/054_win_fancyzones_renumber_20261113T061644JST/README.md))。
-どれも manifest では配らず、`nix/scripts/bootstrap-windows-fancyzones.sh` (order 92) が `setup --update` のたびに書く。
+どれも manifest では配らず、runner の手順 `fancyzones` (order 92) が `dotfiles apply` のたびに書く (PowerToys の形のバイト列)。
 
 | ファイル | 中身 | 書き方 |
 | --- | --- | --- |
@@ -3979,15 +3800,14 @@ Keyboard Manager は PowerToys の既定でオフで、オフだとエンジン�
 
 | 打つもの | すること |
 | --- | --- |
-| `nix/scripts/bootstrap-windows-fancyzones.sh` | 持つキーの値が違えば書き、PC に無いレイアウトを足し、横向きの既定をそろえ、埋める組にレイアウトをあて、組の無い仮想デスクトップに組を作る (`setup --update` でも毎回走る) |
-| `nix/scripts/bootstrap-windows-fancyzones.sh --dry-run` | 判定だけ見る (ディスプレイの解像度と仮想デスクトップの一覧は `powershell.exe` で聞く) |
-| `nix/scripts/bootstrap-windows-fancyzones.sh --force` | PC のエディターで直した・消したレイアウトも repo の中身にし、手であてたカスタムレイアウト・blank の組も決まりのレイアウトにする (書き換える前のファイルは退避する。先に `--dry-run --force` で見られる) |
-| `nix/scripts/bootstrap-windows-fancyzones.sh --import <名前>` | PC のレイアウトを名前で選び、repo の `custom-layouts.json` へ写す (繰り返せる。commit は自分で) |
-| `nix/scripts/bootstrap-windows-fancyzones.sh --check` | `managed.json`・`custom-layouts.json`・`layout-rules.json` の検証だけ (CI の lint でも走る) |
+| `dotfiles apply --steps fancyzones` | 持つキーの値が違えば書き、PC に無いレイアウトを足し、横向きの既定をそろえ、埋める組にレイアウトをあて、組の無い仮想デスクトップに組を作る (`dotfiles apply` でも毎回流れる) |
+| `dotfiles apply --steps fancyzones --dry-run` | 判定だけ見る |
+| `dotfiles apply --steps fancyzones --force` | PC のエディターで直した・消したレイアウトも repo の中身にし、手であてたカスタムレイアウト・blank の組も決まりのレイアウトにする (書き換える前のファイルは退避する。先に `--dry-run --force` で見られる) |
+| `dotfiles import fancyzones <名前>…` | PC のレイアウトを名前で選び、repo の `custom-layouts.json` へ写す (繰り返せる。commit は自分で) |
 
-受け持ちを runner に切り替えたホストでは、runner の手順 `fancyzones` (order 92) が同じことをする (同じ判定・PowerToys の形のバイト列)。打つものは
-`dotfiles apply --steps fancyzones` (`--dry-run`・`--force`)・`dotfiles import fancyzones <名前>…` (`--import <名前>` の代わり)。ディスプレイと
-仮想デスクトップは WSL と同じ PowerShell の本文を Windows PowerShell の `-EncodedCommand` で聞く (`dotfiles check` と `apply --dry-run` も聞く。
+`managed.json`・`custom-layouts.json`・`layout-rules.json` の誤りは、runner が書く前に止めて ⚠ で知らせる (CI では `win-runner` の試験が repo の
+ファイルを確かめる)。ディスプレイと
+仮想デスクトップは PowerShell の本文を Windows PowerShell の `-EncodedCommand` で聞く (`dotfiles check` と `apply --dry-run` も聞く。
 読むだけ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は
 `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones\backup\<UTC の時刻>-<pid>\` (10 回分)。
 
@@ -3996,14 +3816,14 @@ Keyboard Manager は PowerToys の既定でオフで、オフだとエンジン�
 | ファイル | わけ |
 | --- | --- |
 | `applied-layouts.json` | どのモニター × 仮想デスクトップの組にどのレイアウトをあてたか。モニターのシリアルが入り、PC ごとに違う (この repo は public)。持つのは、解像度であてるレイアウトを決める決まり (`layout-rules.json`) だけ |
-| `default-layouts.json` | 組の無い画面にあてる横向き・縦向きの既定。横向きの既定だけを、setup が `layout-rules.json` の `default` にそろえる ([ディスプレイへのあて方](#ディスプレイへのあて方))。縦向きは FancyZones の既定のまま |
+| `default-layouts.json` | 組の無い画面にあてる横向き・縦向きの既定。横向きの既定だけを、runner が `layout-rules.json` の `default` にそろえる ([ディスプレイへのあて方](#ディスプレイへのあて方))。縦向きは FancyZones の既定のまま |
 | `layout-hotkeys.json`・`layout-templates.json` | 今は空か既定のまま |
 | `settings.json` のほかのキー | 持ちたくなったら `managed.json` に足す ([キーを足す](#fancyzones-のキーを足す)) |
 
 #### カスタムレイアウト
 
 repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.json` と uuid で突き合わせ、レイアウトごとに足す。前に足した中身は
-`~/.local/state/dotfiles/windows-fancyzones.applied.json` に uuid ごとに覚え、PC のエディターで直したものと見分ける (Windows Terminal の
+`%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.applied.json` に uuid ごとに覚え、PC のエディターで直したものと見分ける (Windows Terminal の
 キーごとの記録と同じ見分け方。違うのは、止めずに知らせて先へ進むところ)。
 
 | PC 側の、そのレイアウト | すること |
@@ -4016,22 +3836,22 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
 
 - **PC にだけあるレイアウト (そのマシンのエディターで作ったもの) には触らない。** 足したレイアウトをどのディスプレイにあてるかは、
   [ディスプレイへのあて方](#ディスプレイへのあて方)
-- 知らせたものは、setup の最後の「警告のまとめ」にも出す。手順は止めない (exit 0)。違い (diff) は、その場の出力にだけ出す。解き方:
+- 知らせたものは ⚠ の行にする。手順は止めない。違い (diff) は、その場の出力にだけ出す。解き方:
 
-  ```sh
+  ```powershell
   # PC の中身を残す: repo へ取り込んで commit する (名前は PC のエディターに出る名前。⚠ の文にそのまま打てる形で出る)
-  nix/scripts/bootstrap-windows-fancyzones.sh --import '4k-43inch'
-  git add win/powertoys/fancyzones/custom-layouts.json && git commit
+  dotfiles import fancyzones '4k-43inch'
+  git -C $HOME\ghq\github.com\pollenjp\dotfiles add win/powertoys/fancyzones/custom-layouts.json   # commit して PR に
 
   # repo の中身にする (直したものは戻し、消したものは足し直す。書き換える前のファイルは退避する)。
   # --force は、手でディスプレイにあてたカスタムレイアウト・blank の組も決まりのレイアウトで上書きするので、先に --dry-run --force で見る
-  nix/scripts/bootstrap-windows-fancyzones.sh --dry-run --force
-  nix/scripts/bootstrap-windows-fancyzones.sh --force
+  dotfiles apply --steps fancyzones --dry-run --force
+  dotfiles apply --steps fancyzones --force
   ```
 
-- PC で作ったレイアウトをほかの PC にも配るときも、`--import` で取り込んで commit する。repo の同じ uuid は同じ位置で置き換え、無ければ
+- PC で作ったレイアウトをほかの PC にも配るときも、`dotfiles import fancyzones` で取り込んで commit する。repo の同じ uuid は同じ位置で置き換え、無ければ
   末尾に足す。PC に同じ名前が 2 つあるとき・repo に同じ名前の別のレイアウトがあるときは、エディターで名前を変えてから取り込む。
-  `custom-layouts.json` に commit していない変更があると、何も書かずに止まる。PC のファイルと記録には書かない (次の setup が、同じ中身と見て記録する)
+  `custom-layouts.json` に commit していない変更があると、何も書かずに止まる。PC のファイルと記録には書かない (次の apply が、同じ中身と見て記録する)
 - 中身は JSON として読んだ値で比べる (キーの順・字下げ・改行・エスケープの違いは同じとみなす)。エディターは閉じるたびに 5 つのファイルを
   書き直すが、中身が同じなら、開いて閉じただけでは知らせない
 - **エディターを開いたまま流さない。** エディターは閉じるときに、開いたときの中身で書き直すので、足したレイアウトが消える (次の回に
@@ -4041,8 +3861,8 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
   PowerToys の設定を消したとき)
 - 書く形は PowerToys の形 (字下げ 2・CRLF・末尾に改行なし)。隣に書いて `mv` した後に `touch` する。動いている FancyZones は `LastWriteTime` の
   変更しか見ていないので、`mv` だけでは気づかない。エディターは起動するたびに読む。書き換える前のファイルは
-  `~/.local/state/dotfiles/windows-fancyzones/backup/<UTC の時刻>-<pid>/` に退避する (新しい方から 10 回分)
-- repo の `custom-layouts.json` も PowerToys の形で置く (`--check` が見る。`--import` が書き直したときの差分を、中身の変更だけにするため)。
+  `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones\backup\<UTC の時刻>-<pid>\` に退避する (新しい方から 10 回分)
+- repo の `custom-layouts.json` も PowerToys の形で置く (runner の試験が見る。取り込みが書き直したときの差分を、中身の変更だけにするため)。
   uuid は大文字の `{…}` で、uuid と名前は重ねない。`.gitattributes` (改行を変えない) と `.editorconfig` (CRLF・末尾に改行を足さない) で守っている
 - PC のファイルを読めない (エディターが書いている途中なら、5 回まで読む)・記録が壊れている・repo のファイルに誤りがあるときは、レイアウトを
   書かずに ⚠ で知らせる。記録が壊れたら、消して流し直す (repo と違うレイアウトは、PC で直したものとして知らせる)
@@ -4051,7 +3871,7 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
 
 FancyZones は、レイアウトを「モニター × 仮想デスクトップ」の組ごとにあてる (PC の `applied-layouts.json`)。組の無い画面 (新しいモニター・
 開いたことの無い仮想デスクトップ・番号が振り直された画面) には、横向き・縦向きの既定 (`default-layouts.json`。FancyZones の既定は priority-grid と
-rows) をあてる。エディターを開いてディスプレイの数だけあてて回らずに済むよう、`bootstrap-windows-fancyzones.sh` が次の 3 つをする
+rows) をあてる。エディターを開いてディスプレイの数だけあてて回らずに済むよう、runner の手順 `fancyzones` が次の 3 つをする
 ([ADR 053](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/053_win_fancyzones_layout_by_resolution_20261110T213751JST/README.md)・
 [ADR 054](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/054_win_fancyzones_renumber_20261113T061644JST/README.md))。
 
@@ -4072,7 +3892,7 @@ rows) をあてる。エディターを開いてディスプレイの数だけ�
 
 - `resolution` は今の表示の解像度 (`幅x高さ`。物理の値で、拡大率に左右されない)。ちょうど一致したら、その `layout`。どれにも当たらなければ `default`
 - `layout`・`default` は `custom-layouts.json` のレイアウトの名前 (canvas のものだけ。あてる値をエディターで確かめたのが canvas だけのため)。
-  `--check` が確かめる (CI の lint でも走る)
+  runner が確かめる
 - 解像度と仮想デスクトップの一覧は `powershell.exe` で Windows に聞く (FancyZones と同じ手順で、1 回の呼び出しで両方を聞く。0.6〜0.8 秒ほど
   かかる)。`applied-layouts.json` に組があれば毎回聞く (組の無い仮想デスクトップと、ディスプレイの番号の振り直しは、Windows に聞かないと分からない)
 
@@ -4081,27 +3901,27 @@ rows) をあてる。エディターを開いてディスプレイの数だけ�
 | 合うディスプレイが無い (つながっていない)・縦向き | 触らない | 触らない |
 | 決まりのレイアウトがあたっている | 何もしない | 何もしない |
 | テンプレートのまま (blank を除く。エディターで選んだものも) | 決まりのレイアウトにする | 同じ |
-| 前に setup があてたままで、決まりか解像度が変わった | 新しい決まりのレイアウトにする | 同じ |
-| 横向きの既定 (`default` のレイアウト) があたり、setup があてた記録と違う (4K の画面の新しい組が `1080p` で始まったとき) | 決まりのレイアウトにする | 同じ |
-| 手であてたカスタムレイアウト (PC にだけあるものも)・blank | 残し、まとめて 1 行知らせる (警告のまとめには載せない) | 決まりのレイアウトにする |
+| 前に runner があてたままで、決まりか解像度が変わった | 新しい決まりのレイアウトにする | 同じ |
+| 横向きの既定 (`default` のレイアウト) があたり、runner があてた記録と違う (4K の画面の新しい組が `1080p` で始まったとき) | 決まりのレイアウトにする | 同じ |
+| 手であてたカスタムレイアウト (PC にだけあるものも)・blank | 残し、まとめて 1 行知らせる | 決まりのレイアウトにする |
 | 組が無い (つながっている横向きのディスプレイで、その仮想デスクトップに今の番号の組が無い) | 組を作り、決まりのレイアウトにする (そのデスクトップの番号の違う古い組が手であてたものなら、そのレイアウトを写す) | 組を作り、決まりのレイアウトにする |
 | 決まりのレイアウトが PC の `custom-layouts.json` に無い (PC で消した) | 飛ばして ⚠ で知らせる | `--force` が足し直してから、あてる |
 
 - **手であてたものは、既定では残す。** blank (レイアウトなし) も、そのディスプレイではゾーンを使わないと選んだ印として残す。上書きするなら:
 
-  ```sh
-  nix/scripts/bootstrap-windows-fancyzones.sh --dry-run --force   # 何が変わるかを先に見る
-  nix/scripts/bootstrap-windows-fancyzones.sh --force             # 上書きする (PC で直した・消したカスタムレイアウトも repo の中身に戻る)
+  ```powershell
+  dotfiles apply --steps fancyzones --dry-run --force   # 何が変わるかを先に見る
+  dotfiles apply --steps fancyzones --force             # 上書きする (PC で直した・消したカスタムレイアウトも repo の中身に戻る)
   ```
 
-- setup があてた組・作った組は `~/.local/state/dotfiles/windows-fancyzones.assigned.json` に覚える (キーはモニターの ID と仮想デスクトップで、
-  シリアルは入れない)。後で決まりを足したとき・ディスプレイの解像度を変えたときに、setup があてたままの組は新しい決まりへ移り、手であてた組は残る
+- runner があてた組・作った組は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.assigned.json` に覚える (キーはモニターの ID と仮想デスクトップで、
+  シリアルは入れない)。後で決まりを足したとき・ディスプレイの解像度を変えたときに、runner があてたままの組は新しい決まりへ移り、手であてた組は残る
 - シリアルは見ない・読まない・出さない (FancyZones は同じ型のモニターに同じシリアルを入れるので、見分けにも使えない)。シリアルだけが違う
   古い組も、同じレイアウトにする
 - 変えた組・作った組は 1 組 1 行で出す (モニター ID・解像度・仮想デスクトップの GUID の頭 8 桁・前 → 後。作った組の前は「組なし」)。書き方
   (隣に書いて `mv` → `touch`・退避・PowerToys の形) はカスタムレイアウトと同じで、FancyZones はその場で読み直す
 - `powershell.exe` が無い・失敗する・60 秒たっても終わらない・`applied-layouts.json` を読めない・記録が壊れている・`layout-rules.json` に
-  誤りがあるときは、書かずに ⚠ で知らせて先へ進む (exit 0)
+  誤りがあるときは、書かずに ⚠ で知らせて先へ進む
 
 **番号の振り直しと横向きの既定。** Windows は、ディスプレイの番号 (`\\.\DISPLAY1` の 1) を振り直すことがある。FancyZones の本体は番号が
 変わっても、同じポート (instance) の組をそのまま使う。エディターは組を番号の一致で引くので、振り直しの後に
@@ -4109,8 +3929,8 @@ rows) をあてる。エディターを開いてディスプレイの数だけ�
 変わる。
 
 - 横向きの既定を `default` (`1080p`) にそろえておくので、そのときも `1080p` で始まる (1920x1080 の画面はそのまま正しい)。4K の画面は次の
-  setup まで `1080p` のままで、次の setup が `4k-43inch` にする
-- 4K の画面にエディターで手で `1080p` をあてると、横向きの既定と見分けられず、次の setup で `4k-43inch` に戻る (残したいなら `layout-rules.json`
+  apply まで `1080p` のままで、次の apply が `4k-43inch` にする
+- 4K の画面にエディターで手で `1080p` をあてると、横向きの既定と見分けられず、次の apply で `4k-43inch` に戻る (残したいなら `layout-rules.json`
   を変える)
 - 横向きの既定に書く値は、エディターがカスタムレイアウトを既定にしたときと同じ (`zone-count`・`sensitivity-radius` は 0。FancyZones はゾーンを
   計算するときに `custom-layouts.json` から引き直す)。エディターは閉じるたびに `default-layouts.json` を書き直すので、値をそろえて書き戻しを
@@ -4127,19 +3947,19 @@ rows) をあてる。エディターを開いてディスプレイの数だけ�
   手であてたカスタムレイアウト・blank なら、作る組もそのレイアウトにし、記録しない (手であてたものとして残る。`--force` なら決まりのレイアウトにする)。
   エディターは今の番号の組を引くので、決まりのレイアウトで作ると、次にエディターを開いたときに手であてたものが消えるため
 - 作った組は末尾に足す。先頭に置くと、本体が同じとみなす古い組より先に使い、手であてたレイアウトを隠しうるため。本体が `applied-layouts.json` を
-  書き直すと (組の無い画面に既定をあてたときなど)、同じとみなす古い組の後ろにある組は捨てられるが、次の setup がまた作る (そのたびに書き換え、
+  書き直すと (組の無い画面に既定をあてたときなど)、同じとみなす古い組の後ろにある組は捨てられるが、次の apply がまた作る (そのたびに書き換え、
   退避が 1 つ増える。退避は新しい方から 10 回分なので、前の退避を残したいときは別に写しておく)
-- 同じ画面の組がどこにも無いディスプレイ (FancyZones がまだその画面の組を書いていない) には作らず、1 行で知らせる (警告のまとめには載せない)。
+- 同じ画面の組がどこにも無いディスプレイ (FancyZones がまだその画面の組を書いていない) には作らず、1 行で知らせる。
   縦向き・つながっていないディスプレイには作らない
-- 仮想デスクトップを足したら、次の setup (か `~/dotfiles/setup --steps bootstrap-windows-fancyzones`) でそのデスクトップの組もそろう
+- 仮想デスクトップを足したら、次の `dotfiles apply` (か `dotfiles apply --steps fancyzones`) でそのデスクトップの組もそろう
 
 #### 持つキー
 
-`bootstrap-windows-fancyzones.sh` は `managed.json` のキーを `settings.json` と比べ、値が違えばそのキーだけを書く。
+runner の手順 `fancyzones` は `managed.json` のキーを `settings.json` と比べ、値が違えばそのキーだけを書く。
 
-- **設定画面で手で変えていても、次の `setup --update` で dotfiles の値へ戻す。** 戻したことを 1 行出し、衝突では止めない。別の値にしたいなら
+- **設定画面で手で変えていても、次の `dotfiles apply` で dotfiles の値へ戻す。** 戻したことを 1 行出し、衝突では止めない。別の値にしたいなら
   `managed.json` を直して commit する。持つキーには、Windows Terminal と違い、記録・取り込み・退避が無い (PowerToys は `settings.json` に全部のキーを
-  書くので、Terminal の判定のままだと初回に既定の `false` と衝突する。`--force` はカスタムレイアウトとディスプレイへのあて方の、`--import` は
+  書くので、Terminal の判定のままだと初回に既定の `false` と衝突する。`--force` はカスタムレイアウトとディスプレイへのあて方の、取り込みは
   カスタムレイアウトのもの)
 - 値が同じなら書かない (`LastWriteTime` も変えない)
 - ほかのキーの値・キーの順・1 行で末尾に改行なしの形は変えない
@@ -4148,19 +3968,19 @@ rows) をあてる。エディターを開いてディスプレイの数だけ�
 - `settings.json` が無ければ、持つキーと `name`・`version` だけのファイルを作る。FancyZones は無いキーを今の値のまま読み、設定画面は既定値で読んで、
   開いたときに全部のキーを書く (持つキーの値はそのまま)。FancyZones は `name` が無いとエラーのダイアログを出す
 - `managed.json` から消したキーは、`settings.json` からは消さない。最後の値が残り、以後は戻さない
-- 読めない (JSON でない)・書けないときは、警告して書かずに進む (exit 0)。設定画面が書いている途中に当たっても読めるよう、5 回まで読む
-- FancyZones がオフ (全体の `settings.json` の `enabled.FancyZones` が `false`) のマシンでは、設定が効かないので警告する (setup の最後のまとめにも残す)。
+- 読めない (JSON でない)・書けないときは、⚠ を出して書かずに進む。設定画面が書いている途中に当たっても読めるよう、5 回まで読む
+- FancyZones がオフ (全体の `settings.json` の `enabled.FancyZones` が `false`) のマシンでは、設定が効かないので ⚠ を出す。
   自動でオンにはしない。オンにするのは PowerToys の設定画面の「ウィンドウとレイアウト」→「FancyZones」。FancyZones は既定でオンなので、キーやファイルが無ければ警告しない。読めないときは、確かめられないと警告する
-- 設定画面を開いたまま流すと、設定画面が前の値を持ったままになることがある (確かめていない)。そのまま何かを変えて前の値へ戻っても、次の `setup --update` で戻す
+- 設定画面を開いたまま流すと、設定画面が前の値を持ったままになることがある (確かめていない)。そのまま何かを変えて前の値へ戻っても、次の `dotfiles apply` で戻す
 - 効いているかは、Win + 矢印キーで窓がゾーンの間を動くかで確かめる
 
 #### FancyZones のキーを足す
 
 1. PowerToys の設定画面で値を決める (その場で `settings.json` に書かれる)
-2. `settings.json` の `properties` の同じキーを、同じ形 (`{"value": …}`) で `managed.json` に写す。script は直さない。object を辿った先の、object でない値 1 つが
+2. `settings.json` の `properties` の同じキーを、同じ形 (`{"value": …}`) で `managed.json` に写す。runner は直さない。object を辿った先の、object でない値 1 つが
    持つキー 1 つなので、ホットキーのように値が object のキーは、持ちたい項目だけを書いてよい
-3. `nix/scripts/bootstrap-windows-fancyzones.sh --check` で検証し、`--dry-run` で「揃っています」と出るのを見る
-4. commit して `~/dotfiles/setup --update`
+3. `dotfiles apply --steps fancyzones --dry-run` で「揃っています」と出るのを見る
+4. commit して PR を出し、merge した後に `dotfiles --self-update apply`
 
 ### PowerToys を入れる (winget)
 
@@ -4172,22 +3992,22 @@ PowerToys は winget の `Microsoft.PowerToys` を user スコープ (`PowerToys
 | --- | --- |
 | `Install-PowerToys -Check` (PowerShell) | 入っているかを出すだけ。入っていれば終了コード 0、入っていなければ 3 |
 | `Install-PowerToys` (PowerShell) | 入っていなければ入れる (`-IfMissing` を付けても同じ) |
-| `nix/scripts/bootstrap-windows-powertoys.sh` (WSL) | `setup --update` でも毎回走る。先に `-Check` を流し、入っていなければ `-IfMissing` で入れる |
+| `dotfiles apply` (runner の手順 `powertoys`) | 先に `-Check` を流し、入っていなければ `-IfMissing` で入れる |
 
 - 入っているかは、`PowerToys.exe` が `%LOCALAPPDATA%\PowerToys\` (user スコープ) か `C:\Program Files\PowerToys\`
   (machine スコープ) にあるかで見る。この PC は user スコープ
-- 入れられなかったら (ネットワーク・winget の失敗)、⚠ で囲んで知らせ、そのまま次へ進む
-  (setup は止めない)。次の `setup --update` でも、もう一度入れにいく
-- setup が待つ上限は、`-Check` が 60 秒、`-IfMissing` が 600 秒。時間切れになったらそう出して、そのまま次へ進む
-  (どちらでも setup は止めない)
+- 入れられなかったら (ネットワーク・winget の失敗)、⚠ で知らせ、そのまま次へ進む
+  (runner は止めない)。次の `dotfiles apply` でも、もう一度入れにいく
+- runner が待つ上限は、`-Check` が 60 秒、`-IfMissing` が 600 秒。時間切れになったらそう出して、そのまま次へ進む
+  (どちらでも runner は止めない)
 - 入れた直後に PowerToys が動いていなくても、91 が Keyboard Manager と自動起動をオンにするときに起動する
 - 入れたばかりのマシンでは、PowerToys の設定画面が一度開くまで、Keyboard Manager は配った割り当てを読まない。
   エンジンが読む `settings.json` (有効なプロファイルの名前) を作るのは設定画面だけで、作っても読み直しはしないため
   ([ADR 017](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/017_win_apps_winget_20261012T115007JST/README.md) §1 の 7)。設定画面は最初の起動で開くので、
   91 は入れた直後 (止める前) と起動した直後に、`settings.json` が読めるようになるのを 30 秒まで待つ。エンジンはこのファイルが無い間に
   起動すると何も読まないので、待つときは記録を消す (`default.json` が同じでも、できた後に必ず読み直させる)。できれば読み直させ、できなければ
-  記録せずに「設定画面を一度開いてから流し直す」よう案内するので、開いてから `setup --update`
-  (か `nix/scripts/bootstrap-windows-powertoys.sh`) を流し直す。そのときに 91 が読み直させる
+  記録せずに「設定画面を一度開いてから流し直す」よう案内するので、開いてから `dotfiles apply --steps powertoys`
+  を流し直す。そのときに 91 が読み直させる
 
 ### Install-PowerToys.ps1 を書くときの注意
 
@@ -4204,9 +4024,8 @@ PowerToys は winget の `Microsoft.PowerToys` を user スコープ (`PowerToys
 ## Google 日本語入力
 
 `google-japanese-input/` は Google 日本語入力の設定とキー設定のテキストで、manifest では配らない。
-Windows 側の `config1.db` は protobuf のバイナリで、保存のたびに時刻が入るので、テキストから組み立てて配る。受け持ちが
-WSL のホストでは `nix/scripts/bootstrap-windows-google-ime.sh` (order 98) が、受け持ちを runner に切り替えたホストでは runner の手順
-`google-ime` (同じ order。[runner の手順](#runner-の手順)) が、同じ判定・同じバイト列・同じ形の記録で配る
+Windows 側の `config1.db` は protobuf のバイナリで、保存のたびに時刻が入るので、テキストから組み立てて配る。runner の手順
+`google-ime` (order 98。[runner の手順](#runner-の手順)) が配る
 ([ADR 015](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/015_win_google_ime_powertoys_20261011T234247JST/README.md)、
 [TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b))。
 
@@ -4217,28 +4036,21 @@ WSL のホストでは `nix/scripts/bootstrap-windows-google-ime.sh` (order 98) 
 | `romaji.tsv` | ローマ字テーブル。カスタムしたときだけ置く (今は無い) |
 
 ユーザー辞書は公開しないので、private な `pollenjp/dotfiles-private` の
-`google-japanese-input/dictionaries/<名前>.tsv` (辞書ツールのエクスポートと同じ形) に置く。
-`nix/scripts/bootstrap-dotfiles-private.sh` (order 50) が `$(ghq root)/github.com/pollenjp/dotfiles-private`
-へ clone / pull する。取れないマシンでは辞書だけ飛ばす。
+`google-japanese-input/dictionaries/<名前>.tsv` (辞書ツールのエクスポートと同じ形) に置く。runner は Windows の
+dotfiles-private の clone (`-Private` の bootstrap が clone し、`dotfiles --self-update` が進める) から読む。clone の無いマシン
+(`pjpPrivateRepos` が off) では辞書だけ飛ばす。
 
 | 打つもの | すること |
 | --- | --- |
-| `nix/scripts/bootstrap-windows-google-ime.sh` | 組み立てて配る (`setup --update` でも毎回走る) |
-| `nix/scripts/bootstrap-windows-google-ime.sh --dry-run` | 判定だけ見る |
-| `nix/scripts/bootstrap-windows-google-ime.sh --dry-run --show-words` | 辞書の衝突でも語の diff を出す。自分の端末で打つ (Claude などのログに残る場所では流さない) |
-| `nix/scripts/bootstrap-windows-google-ime.sh --import` | 画面で変えた分を、テキストへ取り込む |
-| `nix/scripts/bootstrap-windows-google-ime.sh --force` | 衝突でも repo の中身で置き直す |
-| `nix/scripts/bootstrap-windows-google-ime.sh --check` | テキストの検証だけ (CI の lint でも走る。`config.txtpb` が無ければ exit 1) |
-| `dotfiles apply --steps google-ime` (runner) | 組み立てて配る (受け持ちを runner に切り替えたホスト) |
-| `dotfiles check --steps google-ime` (runner) | 判定だけ見る (`apply --dry-run` も同じ。受け持ちによらず流せる) |
-| `dotfiles check --steps google-ime --show-words` (runner) | 辞書の衝突でも語の diff を出す。自分の端末で打つ (Claude などのログに残る場所では流さない) |
-| `dotfiles import google-ime` (runner) | 画面で変えた分を、テキストへ取り込む (受け持ちが runner のホストだけ) |
-| `dotfiles apply --steps google-ime --force` (runner) | 衝突でも repo の中身で置き直す |
+| `dotfiles apply --steps google-ime` | 組み立てて配る (`dotfiles apply` でも毎回流れる) |
+| `dotfiles check --steps google-ime` | 判定だけ見る (`apply --dry-run` も同じ) |
+| `dotfiles check --steps google-ime --show-words` | 辞書の衝突でも語の diff を出す。自分の端末で打つ (Claude などのログに残る場所では流さない) |
+| `dotfiles import google-ime` | 画面で変えた分を、テキストへ取り込む |
+| `dotfiles apply --steps google-ime --force` | 衝突でも repo の中身で置き直す |
 
 runner に `--check` は無い。runner の check と apply は、置き先がある (Google 日本語入力を使っている) PC ではテキストを組み立ててから
 判定するので、テキストの誤りはその行に出る (入っていない・まだ使っていない PC と、apply で設定画面が開いている・`tasklist` で確かめられない
-ときは、組み立てる前に止まる)。CI では `win/runner` の試験が repo のテキストを組み立てる (WSL の `--check` は、WSL の script を残す間は nix の
-CI の lint で流れ続ける)。
+ときは、組み立てる前に止まる)。CI では `win/runner` の試験が repo のテキストを組み立てる。
 
 - 辞書の名前は、Windows のファイル名にできるものにする (runner は `<>:"|?*`・制御文字・`CON`・`NUL`・`COM1` などの名前と、大文字小文字だけが違う
   2 つの名前を止める。画面で名前を変える)。画面で辞書の名前の大文字小文字だけを変えて取り込むと、runner は TSV の名前を替える
@@ -4250,43 +4062,37 @@ CI の lint で流れ続ける)。
   ときも 0 で埋める)。設定画面は保存のたびに入れるが、持たない `config1.db` もあった (手で設定してあった
   マシンに初めて配ったとき、差がこれだけで衝突になった)
 - 読みか単語が空の語 (辞書ツールで行を足して何も入れずに閉じると残る) は、無いものとして扱う。Mozc は
-  変換に使わず、TSV にも書けないため。比べるときに外し、`--import` でも TSV に書かない (前は
-  `--import` が「1 列目の読みと2 列目の単語が空」で止まっていた)
+  変換に使わず、TSV にも書けないため。比べるときに外し、取り込み (`dotfiles import google-ime`) でも TSV に書かない
 - 置いたら `taskkill.exe /F` で変換サーバー (`GoogleIMEJaConverter.exe`) を落とす。次のキー入力で
   起動し直し、置いた設定を読む。変換サーバーは設定を起動時にしか読まず、落とさないまま設定画面で
   OK を押すと、置いた設定が古い設定で上書きされるため
-- 落とせなかったら exit 1 にし、落とし直しの印 (`~/.local/state/dotfiles/google-japanese-input/restart-pending`)
-  を残す。次の `setup --update` は、置くものが無くても印があれば落とし直し、落とせたら印を消す。
-  印がある回の衝突は、古い設定が書き戻されたものかもしれない (repo 側を残すなら `--force`)。runner は ⚠ の行にし、印は
-  `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\restart-pending` (次の `dotfiles apply` が落とし直す。check と dry-run は落とし直すと出すだけ)
+- 落とせなかったら ⚠ の行にし、落とし直しの印 (`%LOCALAPPDATA%\dotfiles\state\google-japanese-input\restart-pending`) を残す。
+  次の `dotfiles apply` は、置くものが無くても印があれば落とし直し、落とせたら印を消す (check と dry-run は落とし直すと出すだけ)。
+  印がある回の衝突は、古い設定が書き戻されたものかもしれない (repo 側を残すなら `--force`)
 - runner は SSH の会話 (Windows のセッション 0) からもデスクトップと同じに流す。`tasklist` は全部のセッションのプロセスを数え、`taskkill` は同じ
   ユーザーの別のセッションの変換サーバーも止められる見込み (実機では確かめていない。止められなければ上の印が残り、次の apply が落とし直す)
 - 直接入力モードのキー (F13 → IMEOn など) を変えたときは、アプリを起動し直すと効く
-- 設定画面か辞書ツール (`GoogleIMEJaTool.exe`) が開いていると、閉じるよう出して止まる (exit 1)。
-  interop が落ちていると置かない (exit 0。落とし直しの印は残る)。`--import` と `--dry-run` は一緒に
-  使えない (exit 2)。runner は `tasklist` で見て、開いていれば ⚠ (何も置かない)、`tasklist` が無い・落ちたときも置かずに ⚠ にする
+- 設定画面か辞書ツール (`GoogleIMEJaTool.exe`) が開いていると (`tasklist` で見る)、閉じるよう出して何も置かずに ⚠ にする。
+  `tasklist` が無い・落ちたときも置かずに ⚠ にする
 - Google 日本語入力は入っているが置き先 (`%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input`) がまだ無い
-  (入れただけで一度も使っていない) ときは、一度使ってから流し直すよう出して飛ばす (exit 0)。置き先は Google 日本語入力が
+  (入れただけで一度も使っていない) ときは、一度使ってから流し直すよう出して飛ばす。置き先は Google 日本語入力が
   初めて起動したときに作るので、先に作って置くことはしない (作るときの権限と揃わないおそれがある)。新しいマシンの流れは
   [Google 日本語入力を入れる](#google-日本語入力を入れる-winget)
-- 置き換える前のファイルは `~/.local/state/dotfiles/google-japanese-input/backup/<UTC の時刻>-<pid>/` に
-  退避する (新しい方から 10 回分。runner は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\backup\<UTC の時刻>-<pid>\`)。退避から戻すときは:
+- 置き換える前のファイルは `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\backup\<UTC の時刻>-<pid>\` に
+  退避する (新しい方から 10 回分)。退避から戻すときは:
   1. 設定画面と辞書ツールを閉じる
-  2. 退避したファイルを IME のディレクトリ (`%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input`。
-     WSL からは `/mnt/c/Users/<名前>/AppData/LocalLow/Google/Google Japanese Input`) へ `cp` する
+  2. 退避したファイルを IME のディレクトリ (`%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input`) へ `Copy-Item` する
   3. `taskkill.exe /F /IM GoogleIMEJaConverter.exe` で変換サーバーを落とす (次のキー入力で起き直して読む)
 
-  戻すと repo のテキストと違うので、次の `setup --update` は衝突になる (戻した中身を残すなら `--import`。runner は `dotfiles import google-ime`)
-- 画面で変えたら、次の `setup --update` がこの手順 (order 98) で衝突として止まる。98 より前の bootstrap は
-  済んでいるが、後ろの [日付と時刻の形式](#日付と時刻の形式)・[port forwarding の組](#port-forwarding-pf)・[Windows Terminal](#windows-terminal) の手順 (どれも order 99) と wsl-mtu-guard・exe-exec-trace、最後の「残りの手作業」は、解いて流し直すまで走らない。衝突で
+  戻すと repo のテキストと違うので、次の `dotfiles apply` は衝突になる (戻した中身を残すなら `dotfiles import google-ime`)
+- 画面で変えたら、次の `dotfiles apply` がこの手順 (order 98) で衝突にし、⚠ の行を出してほかの手順を流し続ける。衝突で
   出すのは、設定は diff、辞書は辞書ごとの行の数 (「Windows 側にだけある行 N・repo 側にだけある行 M」
-  など) だけで、辞書の語は setup の出力に出さない。語の diff は、自分の端末で `--dry-run --show-words`。runner は ⚠ の行を出して
-  ほかの手順を流し続け、語の diff は自分の端末で `dotfiles check --steps google-ime --show-words`
-- `--import` (runner は `dotfiles import google-ime`) で取り込み、最後の行に出た repo (テキストが変わった側。dotfiles・dotfiles-private・両方) で `git diff` を見て commit する (dotfiles-private の diff には辞書の語が出るので、自分の端末で見る)。どちらも変わらなければ「取り込みの分で commit するものはありません」と出る
-  - `--import` は repo のテキストを Windows 側の中身で置き換える (diff の + の行は消える)。両方を
+  など) だけで、辞書の語は出力に出さない。語の diff は、自分の端末で `dotfiles check --steps google-ime --show-words`
+- `dotfiles import google-ime` で取り込み、最後の行に出た repo (テキストが変わった側。dotfiles・dotfiles-private・両方) で `git diff` を見て commit する (dotfiles-private の diff には辞書の語が出るので、自分の端末で見る)。どちらも変わらなければ「取り込みの分で commit するものはありません」と出る
+  - 取り込みは repo のテキストを Windows 側の中身で置き換える (diff の + の行は消える)。両方を
     残すなら、テキストを手で直してから `--force`
   - repo 側 (`win/google-japanese-input/` の `config.txtpb`・`keymap.tsv`・`romaji.tsv` と dotfiles-private の辞書) に
-    commit していない変更 (未追跡のファイルも) があると、変わったファイル名を出して何も書かずに止まる (exit 1)。
+    commit していない変更 (未追跡のファイルも) があると、変わったファイル名を出して何も書かずに止まる。
     先に commit するか、戻してから流し直す。git の checkout か確かめられないときも止まる。同じディレクトリの
     `Install-GoogleJapaneseInput.ps1` の変更では止まらない (版を上げる途中でも取り込めるように)
   - Windows 側に `user_dictionary.db` が無ければ、辞書は取り込まない (TSV はそのまま)
@@ -4303,53 +4109,52 @@ UAC の確認が出る) で入れ、版を `google-japanese-input/Install-Google
 | --- | --- |
 | `Install-GoogleJapaneseInput -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 |
 | `Install-GoogleJapaneseInput` (PowerShell) | 揃える (入れる・上げる・pin を足す)。入れる・上げるときは UAC の確認が出る |
-| `nix/scripts/bootstrap-windows-google-ime-install.sh` (WSL) | `setup --update` でも毎回走る (order 95)。入っていなければ入れ (UAC の確認が出る)、差があれば ⚠ で囲んで知らせる (上げはしない) |
-| `nix/scripts/bootstrap-windows-google-ime-install.sh --apply` (WSL) | WSL から揃える。UAC の確認は Windows のデスクトップに出る |
+| `dotfiles apply` (runner の手順 `google-ime-install`。order 95) | 入っていなければ入れ (UAC の確認が出る)、差があれば ⚠ で知らせる (上げはしない) |
 | `nix/scripts/check-winget-version.sh google-japanese-input` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#google-日本語入力の新しい版が出たとき)) |
 
 - 版は `GoogleIMEJaConverter.exe` の ProductVersion で読む。`C:\Program Files\` と `C:\Program Files (x86)\` の
   `Google\Google Japanese Input\` の両方を見る (版によって、入る先が違うため)
-- 上げるのは setup からはしない。日本語入力は全部のアプリに読み込まれていて、入れ替えるとアプリや Windows の
+- 上げるのは runner からはしない。日本語入力は全部のアプリに読み込まれていて、入れ替えるとアプリや Windows の
   再起動が要ることがあるため。上げる前に、日本語入力を使っているアプリをできるだけ閉じる。上げた後も `-Check` が
   古い版を出すなら、Windows を再起動してからもう一度 `-Check` で確かめる
 - 入れた後と上げた後に `winget pin add` で `winget upgrade --all` から外す (上げるときは先に pin を外し、上げた後に足し直す。上げる
   upgrade には `--include-pinned` も付け、外せなかったときも pin に止められない。[winget の pin](#winget-の-pin))
-- 入っている版の方が新しい (Google 日本語入力が自分で上がった) ときは下げない。`-Check` と setup が ⚠ で知らせ続けるので、
+- 入っている版の方が新しい (Google 日本語入力が自分で上がった) ときは下げない。`-Check` と runner が ⚠ で知らせ続けるので、
   下の「版を上げる」で repo の版を追いつかせる
-- 入っていなくても、固定した版が winget に無い (`-Version` の書き間違いか、winget から消えた) ときは、setup は入れにいかず
+- 入っていなくても、固定した版が winget に無い (`-Version` の書き間違いか、winget から消えた) ときは、runner は入れにいかず
   (UAC も出さず)、repo の版 (`-Version` の既定値) の直し方を出す
 - 入っている版が読めないときと、固定した版が winget に無いときは、揃えるコマンドを打っても直らないので、
   その代わりにそれぞれの直し方 (入っている版の確かめ方・repo の版の直し方) を出す
-- setup が待つ上限は、`-Check` が 120 秒、入れる `-IfMissing` が 600 秒。時間切れになったらそう出して先へ進む (setup は止めない)。
+- runner が待つ上限は、`-Check` が 120 秒、入れる `-IfMissing` が 600 秒。時間切れになったらそう出して先へ進む (runner は止めない)。
   入れるときに UAC の確認を押さないまま 600 秒たった場合は、⚠ で囲んで、手で打つコマンドも出す
 
-新しいマシンでは、98 の置き先がまだ無ければ setup を 2 回流す (受け持ちが runner のホストでは `dotfiles apply` を 2 回。置き先は、Google 日本語入力が初めて起動したときにできる。
+新しいマシンでは、98 の置き先がまだ無ければ `dotfiles apply` を 2 回流す (置き先は、Google 日本語入力が初めて起動したときにできる。
 固定した版の MSI は入れる途中で作る見込みで、そのときは 1 回で済む。ADR 017 §1 の 8):
 
-1. `~/dotfiles/setup --update` を流す。UAC の確認が出たら「はい」を押す
-2. `bootstrap-windows-google-ime.sh` が「まだ使われていません」と出したら、Google 日本語入力で一度何か打つ
+1. `dotfiles apply` を流す。UAC の確認が出たら「はい」を押す
+2. 手順 `google-ime` が「まだ使われていません」と出したら、Google 日本語入力で一度何か打つ
    (入力方式が別なら切り替えてから)
-3. 2 で打ったら、もう一度 `~/dotfiles/setup --update` を流す。`bootstrap-windows-google-ime.sh` が設定と辞書を置く
+3. 2 で打ったら、もう一度 `dotfiles apply` を流す。手順 `google-ime` が設定と辞書を置く
 
 PowerToys の割り当ては、これとは別に、91 が Keyboard Manager と自動起動をオンにして PowerToys を起動し直す
 ([Keyboard Manager と自動起動をオンにする](#keyboard-manager-と自動起動をオンにする))。Keyboard Manager の設定 (`settings.json`) が
 まだ無いと出たら、設定画面を一度開いてから 91 を流し直すと効く ([PowerToys を入れる](#powertoys-を入れる-winget))。
 
 新しいマシンで通しては、まだ確かめていない (ADR 017 §6)。98 が衝突を出したら (初回の起動で `config1.db` ができていると、
-置いた記録が無いので衝突になる)、`--import` (Windows 側を残す。[Google 日本語入力](#google-日本語入力)) か
-`--force` (repo 側で置き直す) を選ぶ
+置いた記録が無いので衝突になる)、`dotfiles import google-ime` (Windows 側を残す。[Google 日本語入力](#google-日本語入力)) か
+`dotfiles apply --steps google-ime --force` (repo 側で置き直す) を選ぶ
 
 版を上げる:
 
 1. `Install-GoogleJapaneseInput.ps1` の `-Version` の既定値を、`winget show --id Google.JapaneseIME --versions` にある新しい版にする
-2. `nix/scripts/bootstrap-windows-files.sh` を流して、書き換えた `Install-GoogleJapaneseInput.ps1` を Windows へ配る
+2. Windows の clone で 1 を直し、`dotfiles apply --steps files` を流して、書き換えた `Install-GoogleJapaneseInput.ps1` を配る
    (commit していなくても、作業ツリーのものが配られる。PowerShell の `Install-GoogleJapaneseInput` は配った方を呼ぶので、
    配るまでは古い `-Version` のまま動く)
-3. この PC で `Install-GoogleJapaneseInput` を打って揃え、`nix/scripts/bootstrap-windows-google-ime.sh --dry-run` と
-   `--import` で設定を読み書きできるかを見る (`--import` は `Install-GoogleJapaneseInput.ps1` の変更では止まらない)
-4. `--import` が「今の .proto に無い項目がある」で止まったら、`nix/pkgs/pjp-google-ime/proto/` の写しを新しくする
+3. この PC で `Install-GoogleJapaneseInput` を打って揃え、`dotfiles check --steps google-ime` と
+   `dotfiles import google-ime` で設定を読み書きできるかを見る (取り込みは `Install-GoogleJapaneseInput.ps1` の変更では止まらない)
+4. 取り込みが「今の .proto に無い項目がある」で止まったら、`nix/pkgs/pjp-google-ime/proto/` の写しを新しくする
    ([pjp-google-ime](#pjp-google-ime))
-5. commit して `~/dotfiles/setup --update` を流し、`bootstrap-windows-google-ime-install.sh` が「揃っています」の 1 行
+5. commit して `dotfiles apply` を流し、手順 `google-ime-install` が「揃っています」の 1 行
    (winget にもっと新しい版があれば ※ の補足も) で終わることを見る
 
 ### Google 日本語入力の新しい版が出たとき
@@ -4389,18 +4194,18 @@ PowerToys の割り当ては、これとは別に、91 が Keyboard Manager と�
 
 ### pjp-google-ime
 
-テキストとバイナリを行き来させる CLI (`nix/pkgs/pjp-google-ime/`)。`windowsFiles.enable` のマシンでは
-home-manager が PATH に入れる。Windows には触らない。受け持ちを runner に切り替えたホストでは PATH に入らない (runner の `google-ime` は
-同じバイト列を Rust で組み立てる)。そのホストで使うなら、dotfiles の root で `nix run ./nix#pjp-google-ime -- <引数>`。
+テキストとバイナリを行き来させる CLI (`nix/pkgs/pjp-google-ime/`)。runner の `google-ime` が同じバイト列を Rust で組み立てるときの手本で、
+runner の試験が突き合わせる ([runner を直すとき](#runner-を直すとき))。Windows には触らない。PATH には入れないので、使うなら dotfiles の root で
+`nix run ./nix#pjp-google-ime -- <引数>`。
 
 ```sh
-pjp-google-ime check --config-dir win/google-japanese-input     # 検証だけ
-pjp-google-ime decode --kind config <config1.db> --out <dir>    # バイナリをテキストに戻す
-pjp-google-ime digest --kind config <config1.db>                # 比べるための sha256
+nix run ./nix#pjp-google-ime -- check --config-dir win/google-japanese-input     # 検証だけ
+nix run ./nix#pjp-google-ime -- decode --kind config <config1.db> --out <dir>    # バイナリをテキストに戻す
+nix run ./nix#pjp-google-ime -- digest --kind config <config1.db>                # 比べるための sha256
 ```
 
 - Mozc の `.proto` の写しは `nix/pkgs/pjp-google-ime/proto/` にある (写した commit と、新しくする手順は
-  そこの README)。新しい版の Google 日本語入力が項目を足すと、`--import` が止まって知らせる
+  そこの README)。新しい版の Google 日本語入力が項目を足すと、取り込み (`dotfiles import google-ime`) が止まって知らせる
 - 辞書の TSV のエラーは、ファイル・行・列の数・どの列が悪いかまでを出し、読み・単語・品詞・コメントの
   中身は出さない (列がずれると品詞の列に語が入るので、品詞の値も出さない)
 - テストは `nix build ./nix#checks.x86_64-linux.pjp-google-ime-unittest`
@@ -4443,7 +4248,7 @@ branch・言語のアイコンなど) を出すための字体で、Windows Term
 ## Windows Terminal
 
 `windows-terminal/managed.json` は、Windows Terminal の `settings.json` のうち、dotfiles が持つキーだけを書いたもの。
-`manifest.toml` では配らず、`nix/scripts/bootstrap-windows-terminal.sh` (order 99) が `setup --update` のたびに、
+`manifest.toml` では配らず、runner の手順 `terminal` (order 99) が `dotfiles apply` のたびに、
 そのキーだけを Store 版の `settings.json`
 (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json`) へ書き足す
 (経緯は [ADR 018](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/018_win_terminal_settings_keys_20261016T105116JST/README.md)、[TKT-167](https://app.notion.com/p/Windows-Terminal-settings-json-dotfiles-bell-3fb79149a66f81e6a695c581b5ab5cef))。
@@ -4464,43 +4269,38 @@ GUID は、distro を登録したときの ID から作られる)。
 bootstrap を Windows PowerShell (Windows Terminal の中) で流すので、pwsh を入れる前に `settings.json` ができ、`defaultProfile` は Windows PowerShell になる。
 これらの値は人が選んだものではないので、`windows-terminal/initial.json` (Windows Terminal が初めに書く値のうち、dotfiles が持つキーのもの) に書いておき、
 `settings.json` の値がどれかと同じで記録が無ければ、衝突にせず `managed.json` の値で書き換える (`initial.json` には `managed.json` に無いキーを書けない。
-`--check` が見る)。`initial.json` は `managed.json` と同じ形の object 1 つか、その形の object の配列 (同じキーに初期値が幾つもあるとき) で書く。
+runner の試験が見る)。`initial.json` は `managed.json` と同じ形の object 1 つか、その形の object の配列 (同じキーに初期値が幾つもあるとき) で書く。
 `{574e775e-…}` は前に `managed.json` が持っていた値でもあり、それを書いた記録のある PC は「`managed.json` が更新された」として、記録が無い PC
-(受け持ちを runner に切り替えたばかりで runner の記録が無い・pwsh を入れてから Windows Terminal を初めて起こした) は初期値として、どちらも衝突にせず
+(runner の記録がまだ無い・pwsh を入れてから Windows Terminal を初めて起こした) は初期値として、どちらも衝突にせず
 fragment の profile へ移る。書いた後に設定画面で Windows PowerShell に戻したのは (記録があるので) 衝突になる
 
 `bellSound` を配列で持つのは、Windows Terminal が保存するときの形に揃えるため。Windows Terminal は読むときは文字列も
-配列も受けるが、`settings.json` を保存するときは、音が 1 つでも配列で書く。script は値を形も含めて比べる (文字列と
+配列も受けるが、`settings.json` を保存するときは、音が 1 つでも配列で書く。runner は値を形も含めて比べる (文字列と
 1 要素の配列は別の値) ので、文字列で持つと、音が同じでも Windows Terminal の次の保存の後で衝突して止まる。
 
 | 打つもの | すること |
 | --- | --- |
-| `nix/scripts/bootstrap-windows-terminal.sh` | 書き足す (`setup --update` でも毎回走る) |
-| `nix/scripts/bootstrap-windows-terminal.sh --dry-run` | 判定だけ見る |
-| `nix/scripts/bootstrap-windows-terminal.sh --import` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#windows-terminal-の設定が衝突したら)) |
-| `nix/scripts/bootstrap-windows-terminal.sh --force` | 衝突でも `managed.json` の値で書く |
-| `nix/scripts/bootstrap-windows-terminal.sh --check` | `managed.json` の検証だけ (CI の lint でも走る) |
+| `dotfiles apply --steps terminal` | 書き足す (`dotfiles apply` でも毎回流れる) |
+| `dotfiles apply --steps terminal --dry-run` | 判定だけ見る |
+| `dotfiles import terminal` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#windows-terminal-の設定が衝突したら)) |
+| `dotfiles apply --steps terminal --force` | 衝突でも `managed.json` の値で書く |
 
 - 書くのは `managed.json` に書いたキーだけで、ほかのキーには触らない。`profiles.defaults` に書けば全 profile に効く
 - `settings.json` の値が `initial.json` の値 (Windows Terminal の初期値) で、書いた記録が無ければ、書き換える (出力は「書き換える (Windows Terminal の
-  初期値)」)。`--import` は取り込まない (人が選んだ値ではないので)
+  初期値)」)。取り込みは取り込まない (人が選んだ値ではないので)
 - `managed.json` は `settings.json` と同じ形で書く。object を辿った先の、object でない値 1 つが、持つキー 1 つ。
   配列 (`actions`・`keybindings` など) は中を見ず、丸ごと 1 つの値として持つ
 - 値は Windows Terminal が保存するときの形で書く (`bellSound` の配列など)。形が違うと、次の保存の後で衝突する
-- `profiles.list` (profile の一覧) は持てない (`--check` が落ちる)。PC ごとに違うため
-- 形は `jq --indent 4` の出力に揃える。`--import` が書き直したときの差分を、値の変更だけにするため (`--check` が見る)
+- `profiles.list` (profile の一覧) は持てない (runner が止める)。PC ごとに違うため
+- 形は `jq --indent 4` の出力に揃える。取り込みが書き直したときの差分を、値の変更だけにするため (runner の試験が見る)
 - Windows Terminal は `settings.json` を見張っていて、書いたらその場で読み直す
-- 書く前の `settings.json` は `~/.local/state/dotfiles/windows-terminal/backup/<UTC の時刻>-<pid>/` に退避する
-  (新しい方から 10 回分)。書くと字下げなどの形が jq のものに変わるが、Windows Terminal は気にせず読む
-- 書いた値は `~/.local/state/dotfiles/windows-terminal.applied.json` に覚える。`managed.json` から消したキーは、
+- 書く前の `settings.json` は `%LOCALAPPDATA%\dotfiles\state\windows-terminal\backup\<UTC の時刻>-<pid>\` に退避する
+  (新しい方から 10 回分)。書くと字下げなどの形が `jq --indent 4` のものに変わるが、Windows Terminal は気にせず読む
+- 書いた値は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json` に覚える。`managed.json` から消したキーは、
   `settings.json` からは消さない (記録からだけ消す)
 - `settings.json` がまだ無い (Windows Terminal を一度も起動していない) ときと、JSON として読めない (手で書いた
-  コメントや末尾のカンマがある) ときは、⚠ で知らせて書かずに進む
+  コメントや末尾のカンマがある) ときは、⚠ (manual) で知らせて書かずに進む
 - 見るのは Store 版だけ。Preview (`Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe`) と zip 版は見ない
-- 受け持ちを runner に切り替えたホストでは、runner の手順 `terminal` (order 99) が同じことをする (同じ判定・同じバイト列)。打つものは
-  `dotfiles apply --steps terminal` (`--dry-run`・`--force`)・`dotfiles import terminal` (`--import` の代わり)。記録は
-  `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `%LOCALAPPDATA%\dotfiles\state\windows-terminal\backup\<UTC の時刻>-<pid>\`
-  (10 回分)。`settings.json` が無い・JSON として読めないときは ⚠ (manual) で、書かずに進む
 
 ### pwsh の profile (fragment)
 
@@ -4511,7 +4311,7 @@ source の `PowershellCoreProfileGenerator.cpp`)。その PC では pwsh の pro
 見つかりませんでした」と出る (新しいタブは一覧の先頭の profile で、`C:\Windows\System32` で始まることがある)。
 
 そこで pwsh の profile を、dotfiles が JSON fragment `windows-terminal/fragments/pwsh.json` で置く。`manifest.toml` で
-`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` へ配り (runner の `files`・WSL の `bootstrap-windows-files.sh`。衝突の扱いも
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\dotfiles\pwsh.json` へ配り (runner の `files`。衝突の扱いも
 ほかの配るファイルと同じ)、Windows Terminal は `settings.json` を読み直すたびに Fragments の下も読む。
 
 - `commandline` は `pwsh.exe` (PATH で探す)。MSIX は実行エイリアス (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`)、MSI は `%ProgramFiles%\PowerShell\7\`
@@ -4533,29 +4333,21 @@ commit しない。この repo は public で、Windows に付いてくる音は
 なる。パスを書くだけなら、各 PC の Windows に入っている音をその PC で鳴らすだけで済む。
 
 - パスのファイルが無い PC では、その音は鳴らない
-- 候補は WSL から鳴らして聞き比べられる:
+- 候補は PowerShell で鳴らして聞き比べられる:
 
-  ```sh
-  powershell.exe -NoProfile -Command '(New-Object Media.SoundPlayer "C:\Windows\Media\Windows Information Bar.wav").PlaySync()'
+  ```powershell
+  (New-Object Media.SoundPlayer "C:\Windows\Media\Windows Information Bar.wav").PlaySync()
   ```
 
 ### Windows Terminal の設定が衝突したら
 
 `managed.json` が持つキーを設定画面で変えていた (か、既定に戻していた) と、触らずに両方の値を出して止まる。
 書いた記録が無いのに違う値が先にある (初めて書くマシンで、手で設定してあった) ときも同じで、「書いた記録が無く」と
-出る。`setup --update` はこの手順 (order 99) で止まり、後ろの wsl-mtu-guard・exe-exec-trace と最後の「残りの手作業」は、
-解いて流し直すまで走らない。衝突しないキーは書いてある。どちらかで解く。
+出る。その手順の行は ⚠ になり、ほかの手順は流れる。衝突しないキーは書いてある。どちらかで解く。
 
-1. Windows 側の値を残す: `--import` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
+1. Windows 側の値を残す: `dotfiles import terminal` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
    `managed.json` に commit していない変更があると、取り込みは何も書かずに止まる
-2. `managed.json` の値で書く: `--force`。元の `settings.json` は退避される
-
-```sh
-~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-windows-terminal.sh --import
-~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-windows-terminal.sh --force
-```
-
-受け持ちを runner に切り替えたホストでは、PowerShell で `dotfiles import terminal` (1) か `dotfiles apply --steps terminal --force` (2)。
+2. `managed.json` の値で書く: `dotfiles apply --steps terminal --force`。元の `settings.json` は退避される
 
 中身が同じで形だけが違う (`"…"` と `["…"]` など) ときは、Windows Terminal が保存するときの形の方を残す。Windows 側が
 その形なら 1、`managed.json` がその形なら 2 で解く。逆にすると、次の保存でまた衝突する。
@@ -4571,16 +4363,16 @@ commit しない。この repo は public で、Windows に付いてくる音は
 3. Windows Terminal が `settings.json` を初めて作るときに、そのキーに値を書くなら (`defaultProfile` のように)、その値を同じ形で
    `initial.json` に写す (新しい PC で、その値が衝突にならず書き換わる)。PC によって初期値が変わるキーは、初期値ごとに object を分けて
    配列に並べる
-4. `nix/scripts/bootstrap-windows-terminal.sh --check` で検証し、`--dry-run` で「揃っています」と出るのを見る
+4. `dotfiles apply --steps terminal --dry-run` で「揃っています」と出るのを見る
    (設定画面で入れた値と同じなので、記録だけが作られる)
-5. commit して `~/dotfiles/setup --update`
+5. commit して PR を出し、merge した後に `dotfiles --self-update apply`
 
 ## 日付と時刻の形式
 
 `international/managed.json` は、Windows の日付と時刻の形式 (設定の「時刻と言語」→「言語と地域」の地域設定の形式) のうち、
 dotfiles が持つ値だけを書いたもの。キーはユーザーごとのレジストリ `HKCU\Control Panel\International` の値の名前。
-`manifest.toml` では配らず、`nix/scripts/bootstrap-windows-international.sh` (order 99) が `setup --update` のたびに、`pwsh.exe` で
-SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
+`manifest.toml` では配らず、runner の手順 `international` (order 99) が `dotfiles apply` のたびに、`pwsh` (PowerShell の本文を
+`-EncodedCommand` で渡す) で SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
 ([設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-07-windows-international-format-design.md))。
 
 | 名前 | 値 | 形式 | 出る形 |
@@ -4597,17 +4389,16 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
   (`-`・`2`・`1`・`1`。この 3 つの形式を既定に持つ sv-SE の既定と同じ)。dotfiles では持たない
 - 形式の書き方は Microsoft の文書の [日付](https://learn.microsoft.com/en-us/windows/win32/intl/day--month--year--and-era-format-pictures)・
   [時刻](https://learn.microsoft.com/en-us/windows/win32/intl/hour--minute--and-second-format-pictures) の format picture。
-  形は `jq --indent 4` の出力に揃える (`--import` が書き直したときの差分を値だけにするため。`--check` が見る)
+  形は `jq --indent 4` の出力に揃える (取り込みが書き直したときの差分を値だけにするため。runner の試験が見る)
 
 | 打つもの | すること |
 | --- | --- |
-| `nix/scripts/bootstrap-windows-international.sh` | 書く (`setup --update` でも毎回走る) |
-| `nix/scripts/bootstrap-windows-international.sh --dry-run` | 判定だけ見る (Windows の値は読む) |
-| `nix/scripts/bootstrap-windows-international.sh --import` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#日付と時刻の形式が衝突したら)) |
-| `nix/scripts/bootstrap-windows-international.sh --force` | 衝突でも `managed.json` の値で書く |
-| `nix/scripts/bootstrap-windows-international.sh --check` | `managed.json` の検証だけ (CI の lint でも走る) |
+| `dotfiles apply --steps international` | 書く (`dotfiles apply` でも毎回流れる) |
+| `dotfiles apply --steps international --dry-run` | 判定だけ見る (Windows の値は読む。書かず、WM_SETTINGCHANGE も送らない。`dotfiles check` も同じ) |
+| `dotfiles import international` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#日付と時刻の形式が衝突したら)) |
+| `dotfiles apply --steps international --force` | 衝突でも `managed.json` の値で書く |
 
-値ごとに、Windows の今の値を `managed.json`・前回書いた値 (`~/.local/state/dotfiles/windows-international.applied.json`)・
+値ごとに、Windows の今の値を `managed.json`・前回書いた値 (`%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json`)・
 地域の既定と比べる。Windows Terminal の判定に「記録が無く、地域の既定のまま」の行を足したもので、初めて書くマシンでも
 手で変えていなければ止まらない。
 
@@ -4619,16 +4410,11 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
 | それ以外 | 衝突。書かずに止まる ([衝突したら](#日付と時刻の形式が衝突したら)) |
 
 - 書くときは、衝突でない値を全部、表の順 (`sShortDate`・`sTimeFormat`・`sShortTime`) に書き直してから読み戻して比べる。書けない・
-  読み戻すと違う値は ⚠ で知らせて止まる (exit 1)。記録は書けた値だけ
+  読み戻すと違う値は ⚠ で知らせる。記録は書けた値だけ
 - グループポリシーで止められている値 (Win32 のエラー 1260) は、流し直しても書けず dotfiles では直せないので、⚠ で知らせて
-  飛ばす (setup は止めない。毎回同じ警告が出る)
+  飛ばす (毎回同じ ⚠ が出る)
 - `managed.json` から消した値は、Windows では戻さない (記録からだけ消す)
-- `pwsh.exe` が無い・WSL の interop が落ちていて読めないときは、⚠ で知らせて書かずに進む
-- 受け持ちを runner に切り替えたホストでは、runner の手順 `international` (order 99) が同じことをする (同じ判定・同じ PowerShell の本文を `pwsh` に
-  `-EncodedCommand` で渡す)。打つものは `dotfiles apply --steps international` (`--dry-run`・`--force`)・`dotfiles import international` (`--import` の
-  代わり)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json`。`dotfiles check` と `apply --dry-run` は読むだけで、書かず、
-  WM_SETTINGCHANGE も送らない。`pwsh` が無いときと読めないときは ⚠ で、書かずに進む (グループポリシーで止められた値も ⚠。runner には setup を
-  止めることが無いので、警告の代わりに ⚠ の行で毎回知らせる)
+- `pwsh` が無い・読めないときは、⚠ で知らせて書かずに進む
 - SSH の会話 (`SSH_CONNECTION`・`SSH_CLIENT` がある) の runner の apply は、書く値があれば書かずに ⚠ を出す (`apply --dry-run` はそう予告する)。Win32-OpenSSH の会話はセッション 0 で、WM_SETTINGCHANGE が
   デスクトップの会話のアプリ (タスクバーの時計など) に届かないため。PC のデスクトップの PowerShell で `dotfiles apply --steps international` を流す
 
@@ -4636,29 +4422,20 @@ SetLocaleInfoW を呼んで書き、WM_SETTINGCHANGE (`"intl"`) を送る
 
 `managed.json` が持つ値を設定画面で変えていた (か、地域を変えて新しい地域の既定に戻った) と、触らずに Windows 側・
 `managed.json`・前回書いた値・地域の既定を出して止まる。書いた記録が無いのに、地域の既定とも違う値が先にある (初めて書く
-マシンで、手で設定してあった) ときも同じで、「書いた記録が無く」と出る。`setup --update` はこの手順 (order 99) で止まり、
-後ろの [port forwarding の組](#port-forwarding-pf)・[Windows Terminal](#windows-terminal) の手順・wsl-mtu-guard・exe-exec-trace と最後の
-「残りの手作業」は、解いて流し直すまで走らない。衝突しない値は書いてある。どちらかで解く。
+マシンで、手で設定してあった) ときも同じで、「書いた記録が無く」と出る。その手順の行は ⚠ になり、ほかの手順は流れる。
+衝突しない値は書いてある。どちらかで解く。
 
-1. Windows 側の値を残す: `--import` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
+1. Windows 側の値を残す: `dotfiles import international` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
    `managed.json` に commit していない変更があると、取り込みは何も書かずに止まる
-2. `managed.json` の値で書く: `--force`
-
-```sh
-~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-windows-international.sh --import
-~/ghq/github.com/pollenjp/dotfiles/nix/scripts/bootstrap-windows-international.sh --force
-```
-
-受け持ちを runner に切り替えたホストでは、PowerShell で `dotfiles import international` (1) か `dotfiles apply --steps international --force` (2)。
+2. `managed.json` の値で書く: `dotfiles apply --steps international --force`
 
 ### 形式の値を足す
 
-持てる名前は script の表 (`table`) にあるものだけ (今は上の 3 つ)。長い日付 (`sLongDate`) などを持つときは:
+持てる名前は runner の表 (`runner/src/steps/international.rs` の `TABLE`) にあるものだけ (今は上の 3 つ)。長い日付 (`sLongDate`) などを持つときは:
 
-1. `nix/scripts/bootstrap-windows-international.sh` の `table` に、名前と LCType (winnls.h の `LOCALE_*` の値) を 1 行足す。
-   書く順も表の順。runner の `runner/src/steps/international.rs` の `TABLE` にも同じ順で足す (試験が WSL の script の表と突き合わせる)
-2. `managed.json` に同じ名前で値を書き、`--check` で検証して `--dry-run` で判定を見る
-3. commit して `~/dotfiles/setup --update`
+1. `TABLE` に、名前と LCType (winnls.h の `LOCALE_*` の値) を 1 行足す。書く順も表の順
+2. `managed.json` に同じ名前で値を書き、`dotfiles apply --steps international --dry-run` で判定を見る
+3. commit して PR を出し、merge した後に `dotfiles --self-update apply`
 
 ## 電源とスクリーンセーバー
 
@@ -4918,19 +4695,16 @@ runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine`
 type-clipboard はクリップボードの文字を、選んだ窓へキー入力として 1 文字ずつ打ち込む (Hyper-V の VMConnect や RDP の
 サインイン画面など、貼り付けが効かない所にパスワードを入れるため)。単一の exe で、インストーラも署名も無く、winget にも無い。
 
-- setup が入れるのは `dotfiles.wsl.windowsFiles.typeClipboard.enable = true` のマシンだけ (既定は設定グループで決まり、グループ all の win/ を
-  配るマシンで true。minimum では入れるホストが書く)。値は dotfiles-private に登録したホストのファイルか、`~/dotfiles/flake.nix` に
-  足したホストの `wsl` に書く:
+- 入れるのは runner の手順 `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard = true` のマシンだけ (既定は設定グループで決まり、
+  グループ all で true。minimum では入れるホストが書く)。値は dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` に書く:
 
-  ```nix
-  wsl = {
-    windowsFiles.enable = true;
-    windowsFiles.typeClipboard.enable = true;
-  };
+  ```toml
+  [tools]
+  windowsTypeClipboard = true
   ```
 
-- `Install-TypeClipboard.ps1` 自体は win/ を配るマシンのどれにも配る (manifest)。false のマシンでも、PowerShell で
-  `Install-TypeClipboard` を打てば入る (setup が見ないだけ)
+- `Install-TypeClipboard.ps1` 自体はどの Windows のホストにも配る (manifest)。false のマシンでも、PowerShell で
+  `Install-TypeClipboard` を打てば入る (runner が見ないだけ)
 - 置き場所は `%LOCALAPPDATA%\Programs\type-clipboard\type-clipboard.exe`。スタートメニューの `type-clipboard`
   (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\type-clipboard.lnk`) から起こす。設定は type-clipboard が自分で
   `%APPDATA%\type-clipboard\settings.ini` に置き、dotfiles は触らない
@@ -4943,8 +4717,7 @@ type-clipboard はクリップボードの文字を、選んだ窓へキー入�
 | --- | --- |
 | `Install-TypeClipboard -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 |
 | `Install-TypeClipboard` (PowerShell) | 揃える (入れる・入れ替える・ショートカットを作る) |
-| `nix/scripts/bootstrap-windows-type-clipboard.sh` (WSL) | `setup --update` でも毎回走る (order 97)。true のマシンだけ、入っていなければ入れ、差があれば ⚠ で囲んで知らせる (入れ替えはしない) |
-| `nix/scripts/bootstrap-windows-type-clipboard.sh --apply` (WSL) | WSL から揃える |
+| `dotfiles apply` (runner の手順 `type-clipboard`。order 97) | true のマシンだけ、入っていなければ入れ、差があれば ⚠ で知らせる (入れ替えはしない) |
 
 揃えるときにすること:
 
@@ -4961,27 +4734,27 @@ type-clipboard はクリップボードの文字を、選んだ窓へキー入�
 - 入れ替えが要るときに置き場所の type-clipboard.exe が動いていると、何も変えずに止まって PID を出す (管理者として動いていて
   パスが読めないものも、置き場所のものかもしれないので数える)。スクリプトは type-clipboard を止めない (打っている途中かも
   しれない)。窓を閉じてから打ち直す
-- 止められた実行 (setup の時間切れなど) が置き場所に残した途中の物 (`type-clipboard.exe.download-<PID>`) は、次に入れるときに
+- 止められた実行 (runner の時間切れなど) が置き場所に残した途中の物 (`type-clipboard.exe.download-<PID>`) は、次に入れるときに
   10 分より古ければ消す
 - Invoke-WebRequest で落とすので、置いた exe に Mark of the Web (`Zone.Identifier`) は付かず、起こしても SmartScreen の警告は
   出ない (中身は SHA-256 で確かめてある)
 - PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 は .NET で出す (PowerShell 7 から起こした 5.1 は PSModulePath を
   継ぎ、`Get-FileHash` が見つからないことがある)
-- 入れるのをやめる (option を false に戻す) ときも、setup は消さない。消すなら type-clipboard を閉じて、
+- 入れるのをやめる (`windowsTypeClipboard` を false に戻す) ときも、runner は消さない。消すなら type-clipboard を閉じて、
   `%LOCALAPPDATA%\Programs\type-clipboard` とスタートメニューの `type-clipboard.lnk` を消す (設定の `%APPDATA%\type-clipboard` も
   要らなければ消す)
 
 ### type-clipboard の新しい版を出したとき
 
-dotfiles が入れる版は自動では上がらない (setup は差を知らせるだけ)。type-clipboard の repo で新しい版の Release を出したら:
+dotfiles が入れる版は自動では上がらない (runner は差を知らせるだけ)。type-clipboard の repo で新しい版の Release を出したら:
 
 1. Release の `type-clipboard.exe` を落とし、SHA-256 を自分でも出して `type-clipboard.exe.sha256` と同じかを確かめる
    (`sha256sum type-clipboard.exe`)
 2. `type-clipboard/Install-TypeClipboard.ps1` の表 (`Get-TypeClipboardReleases`) に「版 = SHA-256」の行を足し (古い版の行は、
    入っている版を名前で出すために残す)、`-Version` の既定値と、上の「今は」を新しい版にする
 3. `Install-TypeClipboard.Tests.ps1` を流して PR を出す
-4. merge したら、入れるマシンで `setup --update` を流す (差が ⚠ で出る)。type-clipboard の窓を閉じてから、
-   `Install-TypeClipboard` か `bootstrap-windows-type-clipboard.sh --apply` で揃える
+4. merge したら、入れるマシンで `dotfiles --self-update apply` を流す (差が ⚠ で出る)。type-clipboard の窓を閉じてから、
+   `Install-TypeClipboard` で揃える
 
 ### Install-TypeClipboard.ps1 を書くときの注意
 
@@ -5015,13 +4788,9 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
 (呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.11.0 まで同じ取り決め)。
 
-- setup が入れて揃えるのは、WSL の op の wrapper を入れるマシン (`dotfiles.wsl.enable` と `dotfiles.onePassword.enable` が両方 true。
-  home-manager が書く `~/.local/state/dotfiles/op-reason.json` の `enable`) のうち、win/ を配るマシン。option は無い。
-  win/ を配らないマシンでは setup がそう 1 行出す。受け持ちを runner に切り替えたホストでは runner が入れる (次の箇条)。ほかは
-  op-reason の README の「Windows で」の手順で手で入れる (置き場所を下の既定にすれば、WSL の op の既定の `OPREASON_EXE` のまま使える)
-- Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)) も、同じ判断で入れて揃える (同じ `Install-OpReason.ps1` を clone から呼ぶ。
-  on/off はホストの値の `onePassword` で、WSL の記録 `op-reason.json` は読まない)。受け持ちが WSL のホストでは `dotfiles check` で確かめる
-  だけで、受け持ちを runner に切り替えたホストでは `dotfiles apply` が揃える (WSL の setup は Windows に配らないので揃えない)
+- 入れて揃えるのは Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)。clone の `Install-OpReason.ps1` を呼ぶ)。on/off は
+  ホストの値の `[tools] onePassword` (WSL の記録 `op-reason.json` は読まない)。runner を使わない Windows では、op-reason の README の「Windows で」の
+  手順で手で入れる (置き場所を下の既定にすれば、WSL の op の既定の `OPREASON_EXE` のまま使える)
 - 置き場所は `%LOCALAPPDATA%\Programs\op-reason`。MSI は既定で `ADDLOCAL=Core,PathExe,StartMenuShortcut` を導入し、このフォルダーを
   **ユーザーの `PATH` 末尾に自動追加**し、スタートメニューに `op-reason.lnk` (`op-reason.exe --settings`) を置き、「インストールされているアプリ」にも
   登録する。新しく開く Windows 端末から `op-reason` をそのまま呼べる (WSL の `PATH` にも反映する場合は `wsl --shutdown`。ただし WSL の `op` は
@@ -5031,10 +4800,10 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
   中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Msi` と `Zip` はそれぞれ Release に置いた `.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
-- WSL の実行ファイルは switch で上がるので、Windows の部品も setup / apply のたびに揃える (type-clipboard と違い、版や導入方式がずれていれば
+- WSL の実行ファイルは switch で上がるので、Windows の部品も `dotfiles apply` のたびに揃える (type-clipboard と違い、版や導入方式がずれていれば
   入れ替え・自動移行までする)。`op-reason.exe` は op の呼び出しの間しか動かない
 - 0.4.0 からの `op-reason.exe` は SSH の中継 (`op-reason.exe --ssh-agent`。1Password の SSH agent の前に立ち、鍵を使うたびに呼び手と
-  理由を窓に出す) にもなる。中継を使うホスト (受け持ちを runner に切り替え、ホストの値の `opReasonSshRelay` が on) では、runner が
+  理由を窓に出す) にもなる。中継を使うホスト (ホストの値の `opReasonSshRelay` が on) では、runner が
   op-reason 自身の task (0.7.0 から。op-reason の CLI で揃える) で中継を常に動かし、Windows と WSL の ssh を中継へ向ける。そのホストでは
   上の「op の呼び出しの間しか動かない」が崩れるので、入れ替えや移行のときは中継を止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))。中継を使わないホストでは、
   dotfiles は中継を起こさず、ssh をそこへ向けもしない (WSL の側の入口 `op-reason-ssh` は名前を PATH に置くだけ)
@@ -5056,10 +4825,8 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 | `Install-OpReason -PowerShellEntry` (PowerShell) | MSI に `PathPowerShellEntry` Feature を含めて揃える (SAC で `op-reason.exe` が止められる環境向け) |
 | `Install-OpReason -Method zip` (PowerShell) | zip 展開方式で揃える (SAC で未署名 MSI が止められる環境向け。既に MSI が入っていれば先にアンインストールする) |
 | `Install-OpReason [-Check] -SshRelay per-call\|show-only\|off` (PowerShell) | SSH の中継も揃える (モードなら op-reason の CLI で op-reason 自身の task と中継を揃え、`off` なら残った task を消す。0.6.0 までの task は 1 回だけ移す。[SSH の中継](#ssh-の中継))。`-SshRelay` を渡さなければ task を置きも消しもしない |
-| `nix/scripts/bootstrap-windows-op-reason.sh` (WSL) | `setup --update` でも毎回走る (order 90)。WSL の op を入れて win/ を配るマシンだけ、入っていなければ入れ、差や zip からの移行があれば揃える。揃えられなければ ⚠ で囲んで知らせる |
-| `nix/scripts/bootstrap-windows-op-reason.sh --apply` (WSL) | WSL から揃える (確かめずに流す) |
 | `dotfiles check --steps op-reason` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す (何も変えない) |
-| `dotfiles apply --steps op-reason` (PowerShell。runner) | 受け持ちを runner に切り替えたホストで、WSL の setup と同じ判断で導入・移行・入れ替えする (揃えられなければ締めの表の ⚠ に直し方を出す)。`-SshRelay` にホストの値の中継のモードか `off`、非既定時のみ `-Method zip`・`-PowerShellEntry` を渡す |
+| `dotfiles apply --steps op-reason` (PowerShell。runner) | 導入・移行・入れ替えする (`dotfiles apply` でも毎回流れる。order 90) (揃えられなければ締めの表の ⚠ に直し方を出す)。`-SshRelay` にホストの値の中継のモードか `off`、非既定時のみ `-Method zip`・`-PowerShellEntry` を渡す |
 
 揃えるときにすること (既定 MSI):
 
@@ -5079,7 +4846,7 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 - 入れ替えや移行が要るときに置き場所の `op-reason.exe` が動いている (op の呼び出しの途中) と、何も変えずに止まって PID を出す (管理者
   として動いていてパスが読めないものも数える)。呼び出しが終わってから打ち直す。スクリプトは止めない (承認を待っている途中かも
   しれない)。動いているのが SSH の中継の task の中継だけなら、lock を取れたときだけ止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))
-- 止められた実行 (setup の時間切れなど) が隣に残した途中の物 (`op-reason.download-*`・`op-reason.new-*`・`op-reason.old-*`・`op-reason.msi-*`) は、
+- 止められた実行 (runner の時間切れなど) が隣に残した途中の物 (`op-reason.download-*`・`op-reason.new-*`・`op-reason.old-*`・`op-reason.msi-*`) は、
   次に入れるときに 10 分より古ければ消す
 - Invoke-WebRequest で落とすので、展開した物に Mark of the Web (`Zone.Identifier`) は付かない。`powershell-entry` の `.ps1` も
   `Unblock-File` せずに RemoteSigned で動く (中身は SHA-256 で確かめてある)
@@ -5087,7 +4854,7 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
   アカウントの ID の `account.json`・0.4.0 からは中継の記録の `ssh-log.jsonl` など) は op-reason が置く別の場所で、触らない
 - PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 と展開は .NET で行う (PowerShell 7 から起こした 5.1 は PSModulePath を
   継ぎ、`Get-FileHash`・`Expand-Archive` が見つからないことがある)
-- 入れるのをやめる (WSL の op を入れないマシンにする) ときも、setup / runner は消さない。MSI で入れたものを消すなら Windows の
+- 入れるのをやめる (WSL の op を入れないマシンにする) ときも、runner は消さない。MSI で入れたものを消すなら Windows の
   **設定 → アプリ → インストールされているアプリ → op-reason → アンインストール** でファイル・`PATH`・ショートカットをまとめて外せる
   (zip で入れた場合は op の呼び出しが無いときに `%LOCALAPPDATA%\Programs\op-reason` を消す。記録の `%LOCALAPPDATA%\op-reason` も要らなければ消す)
 - 設計の経緯とロールバック・SAC フォールバックの細部は dotfiles-private の ADR 148 (`docs/adr/148_op_reason_msi_installer_*`)
@@ -5096,7 +4863,7 @@ dotfiles が入れる版は自動では上がらない (setup は差を知らせ
 
 0.4.0 からの `op-reason.exe` は SSH の中継 (`op-reason.exe --ssh-agent`) にもなる。1Password の SSH agent (`\\.\pipe\openssh-ssh-agent`)
 の前に立ち、鍵を使う呼び出しごとに、呼び手と理由を op-reason の窓に出す (op-reason の README の「SSH keys: the relay」)。dotfiles は、
-受け持ちを runner に切り替えたホストでだけ、中継を op-reason 自身の task (logon と 1 分ごと) で起こし、Windows と WSL の ssh を中継へ向ける
+switch を on にしたホストでだけ、runner が中継を op-reason 自身の task (logon と 1 分ごと) で起こし、Windows と WSL の ssh を中継へ向ける
 (dotfiles-private の ADR 089・ADR 098)。
 
 - per-call (既定) では、鍵を使ってよいかを決めるのが 1Password の画面から op-reason の窓に移る。1Password は中継 (op-reason) を
@@ -5114,8 +4881,7 @@ switch は 2 つ。どちらも既定は off で、同じ PC で両方を on に
 | Windows | `win/hosts/<user>@<pc>.toml` の `[tools]` に `opReasonSshRelay = true` (`onePassword = true` も要る)。モードは `[opReason] sshRelayMode` (`per-call`・`show-only`。書かなければ per-call) | runner の手順 `op-reason` が op-reason の CLI で op-reason 自身の task を作って中継を起こし、手順 `ssh-config` が中継を指す `IdentityAgent` のファイルを置く |
 | WSL | `nix/hosts/<user>@<hostname>.nix` の `modules` に `{ dotfiles.opReason.sshRelay.enable = true; }` (モードは `.mode`。Windows と同じ値にする) | WSL の `ssh` の wrapper が `op-reason-ssh` を起こす・Claude の hook (ssh-agent-notice) の知らせ ([`nix/README.md`「SSH の中継を使う」](../nix/README.md#ssh-の中継を使う)) |
 
-- 使えるのは、受け持ちを runner に切り替えたホストだけ (WSL の option は `wsl.windowsFiles.enable = false` のホストでだけ on にでき、
-  ほかでは評価で止まる。WSL の setup は中継に触らない)
+- Windows の側を揃えるのは runner の `dotfiles apply` だけ (WSL の setup は中継に触らない)
 - dotfiles の変更が main に入ってから dotfiles-private で on にする (先に on にすると、runner は知らないキーで、setup は評価で止まる)。
   当てるのは Windows の `dotfiles apply` (task・中継・`IdentityAgent`) が先で、WSL の `setup --update` (wrapper) が後
 
@@ -5123,7 +4889,7 @@ switch は 2 つ。どちらも既定は off で、同じ PC で両方を on に
 
 0.7.0 から、中継の task は op-reason 自身が持つ (root のフォルダの `\op-reason-ssh-relay-<SID>`。`<SID>` はユーザーの SID)。
 `Install-OpReason.ps1 -SshRelay <モード>` は task を自分で置かず、op-reason の CLI で比べて揃える (dotfiles-private の ADR 098。op-reason の
-設計の §18)。runner は switch が on ならモード、off なら `off` をいつも渡す (WSL の setup と、手で打つ `Install-OpReason` は渡さない。
+設計の §18)。runner は switch が on ならモード、off なら `off` をいつも渡す (手で打つ `Install-OpReason` は渡さない。
 渡さなければ task を作りも消しもしない)。
 
 - モード: `op-reason.exe --settings check relay.autostart=on relay.mode=<モード> relay.running=on --json` で比べ (0 同じ・1 違う・2 読めない)、
@@ -5284,12 +5050,12 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 4. WSL の実行ファイル (`nix/pkgs/op-reason/default.nix` の `version` と 2 つの SHA-256) も同じ版にする
    ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき))
 5. `Install-OpReason.Tests.ps1` を流して PR を出す
-6. merge したら、入れるマシンで `setup --update` を流す (WSL の実行ファイルが上がり、Windows の部品も入れ替わる)。op の呼び出しの
-   途中で止まったら、終わってから `Install-OpReason` か `bootstrap-windows-op-reason.sh --apply` で揃える。WSL の側で入るものが新しい
+6. merge したら、入れるマシンで Windows の `dotfiles --self-update apply` (Windows の部品が入れ替わる) と WSL の `~/dotfiles/setup --self-update --update`
+   (WSL の実行ファイルが上がる) を流す。op の呼び出しの途中で止まったら、終わってから `Install-OpReason` で揃える。WSL の側で入るものが新しい
    版の窓に頼る版 (0.3.0。`pjp-op-env` が理由から読む参照を外した。0.5.0〜0.9.1 は頼らない) と、SSH の中継を使うホストの 0.10.0 (WSL の
    `op-reason-ssh` が呼び出しの事実を `ssh.exe` の頭の引数で渡し、前の中継は環境からしか読まない) では、Windows の部品を先に揃えてから switch する
-   ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき)の 5.)。setup が揃えない
-   ホスト (win/ を配らない・受け持ちを runner に切り替えた) では、switch の前に Windows で揃える (受け持ちを runner に切り替えたホストは `dotfiles apply`、ほかは `Install-OpReason`)
+   ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき)の 5.)。そのときは、
+   switch の前に Windows で `dotfiles apply` (runner を使わない Windows は `Install-OpReason`) で揃える
 
 ### Install-OpReason.ps1 を書くときの注意
 
@@ -5312,7 +5078,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   Remove-Item -Recurse -Force $t
   ```
 
-- `bootstrap-windows-op-reason.sh` と runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3) と、状態の表の見出し (`op-reason (GitHub の Release`)
+- runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3) と、状態の表の見出し (`op-reason (GitHub の Release`)
   で分かれる (締めの行は見ない。runner は、版は揃っていて SSH の中継だけが違うときの「⚠️ SSH の中継が揃っていない」を、行の字を替えるのに
   だけ見る)。変えるときは向こうも直す (runner の試験が本物の ps1 の `-Check` を流して確かめる)
 - SSH の中継の流れ (前の task からの移し・版上げで止めて起こし直す・off) は、偽の task と偽の lock と、op-reason の CLI (check・set・
@@ -5327,18 +5093,15 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 (install script は Windows に対応しない)。WSL・Linux の ntn は別に `nix/pkgs/ntn` が入れる
 ([`nix/README.md`「ntn (Notion CLI) を Nix で入れる」](../nix/README.md#ntn-notion-cli-を-nix-で入れる))。
 
-- setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.ntn.enable = true` のマシン。既定は設定グループで決まり、グループ all の win/ を
-  配るマシンで true (minimum では使うホストが書く。[`nix/README.md` の「設定グループ」](../nix/README.md#設定グループ))。
-  既定と違う値にするなら、dotfiles-private に登録したホストのファイルか、`~/dotfiles/flake.nix` に足したホストの `wsl` に書く:
+- 入れて揃えるのは runner の手順 `ntn` で、ホストの値の `[tools] windowsNtn = true` のマシン。既定は設定グループで決まり、グループ all で
+  true (minimum では使うホストが書く。[ホストの値](#ホストの値))。既定と違う値にするなら、dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` に書く:
 
-  ```nix
-  wsl = {
-    windowsFiles.enable = true;
-    windowsFiles.ntn.enable = false;
-  };
+  ```toml
+  [tools]
+  windowsNtn = false
   ```
 
-- false に戻しても setup は消さない (見なくなるだけ)。消すなら PowerShell で `winget pin remove --id Notion.ntn --exact` の後に
+- false に戻しても runner は消さない (見なくなるだけ)。消すなら PowerShell で `winget pin remove --id Notion.ntn --exact` の後に
   `winget uninstall --id Notion.ntn --exact` を打つ
 - ntn のログイン (`ntn login`) と設定は dotfiles では扱わない
 - 置き場所は `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Notion.ntn_Microsoft.Winget.Source_8wekyb3d8bbwe\ntn-x86_64-pc-windows-msvc\ntn.exe`
@@ -5348,8 +5111,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 | --- | --- |
 | `Install-Ntn -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Ntn` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
-| `nix/scripts/bootstrap-windows-ntn.sh` (WSL) | `setup --update` でも毎回走る (order 97)。入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で囲んで知らせる (setup は止めない) |
-| `nix/scripts/bootstrap-windows-ntn.sh --apply` (WSL) | WSL から揃える (確かめずに流す) |
+| `dotfiles apply` (runner の手順 `ntn`。order 97) | 入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で知らせる (runner は止めない) |
 | `nix/scripts/check-winget-version.sh ntn` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#ntn-の新しい版が出たとき)) |
 
 揃えるときにすること ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。ghq・fzf・starship も同じ):
@@ -5359,18 +5121,18 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 2. 入れた後に `winget pin add` で `winget upgrade --all` から外す
 3. 読み直して、版・pin・PATH で引かれる ntn を確かめる
 
-- setup は版のずれも揃える (常駐するものも UAC も無いので)。手で `winget upgrade` した新しい版も、固定した版に下げる
+- runner は版のずれも揃える (常駐するものも UAC も無いので)。手で `winget upgrade` した新しい版も、固定した版に下げる
 - 入れ替えるときに置き場所の `ntn.exe` が動いていると、置き換えられないので何も変えずに止まり、PID とコマンドラインを出す
-  (setup は ⚠ で知らせる)。終わらせてから `Install-Ntn` か `bootstrap-windows-ntn.sh --apply` を打つ
+  (runner は ⚠ で知らせる)。終わらせてから `Install-Ntn` を打つ
 - PATH で別の ntn (npm の global の `ntn.cmd`・cargo で入れた `ntn.exe` など) が先に引かれると、`-Check` の「PATH の ntn」が ⚠ に
-  なり、外すディレクトリが ※ の行に出る。揃える手順では直らない (setup は揃えずに ⚠ で知らせる)。PATH は `.exe` のほか `.cmd`・
+  なり、外すディレクトリが ※ の行に出る。揃える手順では直らない (runner は揃えずに ⚠ で知らせる)。PATH は `.exe` のほか `.cmd`・
   `.bat`・`.ps1` も、PowerShell と同じくディレクトリの順に見る
 - winget が置き場所をユーザーの PATH に足すマシン (example-host) と、`%LOCALAPPDATA%\Microsoft\WinGet\Links` に symlink を置くマシン
   (開発者モードなど) がある。どちらも winget のものとして読む
 - 入れ替えの途中で `winget install` が落ちると、ntn が入っていない状態で止まることがある (取得は先に確かめてあるので稀)。そのときは
-  `Install-Ntn` を打ち直す (`dotfiles apply`・`setup --update` でも入る)
-- 昇格した会話 (管理者として実行した端末と、そこから開いた WSL) では、winget を打たずに止まる ([昇格した PowerShell では入れない](#昇格した-powershell-では入れない))。
-  setup は ⚠ で知らせるので、昇格していない端末から開いた WSL で流し直す
+  `Install-Ntn` を打ち直す (`dotfiles apply` でも入る)
+- 昇格した会話 (管理者として実行した端末) では、winget を打たずに止まる ([昇格した PowerShell では入れない](#昇格した-powershell-では入れない))。
+  runner は ⚠ で知らせるので、昇格していない端末で流し直す
 
 ### ntn の新しい版が出たとき
 
@@ -5384,11 +5146,10 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
    Windows で試して確かめる
 2. `ntn/Install-Ntn.ps1` の `-Version` の既定値と、上の「今は」を新しい版にし、`Install-Ntn.Tests.ps1` を流して PR を出す
    (`winget-versions` が、書いた版が winget にあるかを確かめる)
-3. merge したら、各マシンで `setup --update` を流す (setup が揃える)。ntn が動いていて止まったら、終わらせてから `Install-Ntn` か
-   `bootstrap-windows-ntn.sh --apply`
+3. merge したら、各マシンで `dotfiles --self-update apply` を流す (runner が揃える)。ntn が動いていて止まったら、終わらせてから `Install-Ntn`
 4. `-Check` が「揃っている」になり、`ntn --version` が新しい版を出すことを確かめる
 
-見送るとき: `ntn/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、setup が下げる。
+見送るとき: `ntn/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、runner が下げる。
 
 ### Install-Ntn.ps1 を書くときの注意
 
@@ -5402,7 +5163,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   ```
 
 - 締めの行 (`→ Install-Ntn で入れる`・`→ Install-Ntn で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が ntn を入れない`) の文言は
-  `bootstrap-windows-ntn.sh` と runner が読む。字は共通の枠が組む。変えるときは向こうも直す
+  runner が読む。字は共通の枠が組む。変えるときは向こうも直す
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
 ## Claude Code
@@ -5416,10 +5177,9 @@ x64 と arm64) で入れ、版を `-Version` の既定値 (今は `2.1.330`) の
   `%USERPROFILE%\.claude\settings.json` の `env` で有効になっていれば、`-Check` が ※ の行で知らせる (固定した版から外れうるので消す)
 - Git for Windows は入れない。無ければ Claude Code は Bash tool の代わりに PowerShell tool で動く (公式)
 - Claude Code の設定 (`%USERPROFILE%\.claude`) とログインは dotfiles では扱わない
-- setup が入れて揃えるのは `dotfiles.wsl.windowsFiles.claudeCode.enable = true` のマシン。既定は設定グループで決まり、グループ all の
-  win/ を配るマシンで true (minimum では使うホストが書く。[`nix/README.md` の「設定グループ」](../nix/README.md#設定グループ))。
-  既定と違う値にするなら `wsl` に `windowsFiles.claudeCode.enable = false;` (か `true`) を書く ([ntn](#ntn) と同じ)。false に戻しても
-  setup は消さない。消すなら PowerShell で
+- 入れて揃えるのは runner の手順 `claude-code` で、ホストの値の `[tools] windowsClaudeCode = true` のマシン。既定は設定グループで決まり、
+  グループ all で true (minimum では使うホストが書く。[ホストの値](#ホストの値))。false に戻しても
+  runner は消さない。消すなら PowerShell で
   `winget pin remove --id Anthropic.ClaudeCode --exact` の後に `winget uninstall --id Anthropic.ClaudeCode --exact`
 - 置き場所は `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\claude.exe`
 
@@ -5427,18 +5187,16 @@ x64 と arm64) で入れ、版を `-Version` の既定値 (今は `2.1.330`) の
 | --- | --- |
 | `Install-ClaudeCode -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-ClaudeCode` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
-| `nix/scripts/bootstrap-windows-claude-code.sh` (WSL) | `setup --update` でも毎回走る (order 97)。入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で囲んで知らせる (setup は止めない) |
-| `nix/scripts/bootstrap-windows-claude-code.sh --apply` (WSL) | WSL から揃える (確かめずに流す) |
+| `dotfiles apply` (runner の手順 `claude-code`。order 97) | 入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で知らせる (runner は止めない) |
 | `nix/scripts/check-winget-version.sh claude-code` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が GitHub に出て 30 日たつと落ちて知らせる ([後述](#claude-code-の新しい版が出たとき)) |
 
 揃えるときにすることは [ntn](#ntn) と同じ ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。取得を確かめてから外して入れ、
 pin を足し、読み直す。昇格した PowerShell では入れない)。違うところ:
 
 - 入れ替えるときに置き場所の `claude.exe` が動いている (Windows で Claude Code の会話を開いている) と、Windows が exe を lock するので、
-  何も変えずに止まって PID とコマンドラインを出す (setup は ⚠ で知らせる)。会話を閉じてから `Install-ClaudeCode` か
-  `bootstrap-windows-claude-code.sh --apply` を打つ。WSL の claude の中で `setup --update` を流すのは構わない (別のもの)。
+  何も変えずに止まって PID とコマンドラインを出す (runner は ⚠ で知らせる)。会話を閉じてから `Install-ClaudeCode` を打つ。
   pin を足すだけなら、動いていても進む
-- `claude.exe` は 340 MB ほどあり、入れ替えでは取得の確かめと install で 2 回落とす。setup は 1800 秒まで待つ
+- `claude.exe` は 340 MB ほどあり、入れ替えでは取得の確かめと install で 2 回落とす。runner は 1800 秒まで待つ
 - PATH で別の claude (native の installer か `claude install` の `%USERPROFILE%\.local\bin\claude.exe`・npm の global の `claude.cmd`) が
   先に引かれると、`-Check` の「PATH の claude」が ⚠ になる。揃える手順では直らないので、その claude を外す: native なら
   `%USERPROFILE%\.local\bin\claude.exe` と `%USERPROFILE%\.local\share\claude` を消し、npm なら `npm uninstall -g @anthropic-ai/claude-code`
@@ -5456,12 +5214,12 @@ pin を足し、読み直す。昇格した PowerShell では入れない)。違
 1. release notes (GitHub の release か、Claude Code の CHANGELOG) で、Windows・PowerShell tool・設定に触る変更が無いかを見る
 2. `claude-code/Install-ClaudeCode.ps1` の `-Version` の既定値と、上の「今は」を新しい版にし、`Install-ClaudeCode.Tests.ps1` を流して
    PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
-3. merge したら、各マシンで `setup --update` を流す (setup が揃える)。Windows の Claude Code が動いていて止まったら、会話を閉じてから
-   `Install-ClaudeCode` か `bootstrap-windows-claude-code.sh --apply`
+3. merge したら、各マシンで `dotfiles --self-update apply` を流す (runner が揃える)。Windows の Claude Code が動いていて止まったら、会話を閉じてから
+   `Install-ClaudeCode`
 4. `-Check` が「揃っている」になり、`claude --version` が新しい版を出すことを確かめる
 
 見送るとき: `claude-code/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、
-setup が下げる。
+runner が下げる。
 
 ### Install-ClaudeCode.ps1 を書くときの注意
 
@@ -5475,7 +5233,7 @@ setup が下げる。
   ```
 
 - 締めの行の文言 (`→ Install-ClaudeCode で入れる`・`→ Install-ClaudeCode で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が Claude Code を入れない`)
-  は `bootstrap-windows-claude-code.sh` と runner が読む。字は共通の枠が組む。変えるときは向こうも直す
+  は runner が読む。字は共通の枠が組む。変えるときは向こうも直す
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
 ## ghq・fzf
@@ -5491,8 +5249,8 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 | ghq | `x-motemen.ghq` | `1.12.0` | `x-motemen.ghq_Microsoft.Winget.Source_8wekyb3d8bbwe\ghq_windows_amd64\ghq.exe` (zip の中のディレクトリの下) |
 | fzf | `junegunn.fzf` | `0.75.0` | `junegunn.fzf_Microsoft.Winget.Source_8wekyb3d8bbwe\fzf.exe` |
 
-- 入れて揃えるのは Windows の runner の手順 `ghq`・`fzf` (order 97。Windows にしか無い手順で、WSL の setup には無い)。minimum の基本の道具の CLI で、
-  Linux もどのグループでも入れるので、道具の switch は持たない (どのホストでもいつも on)。受け持ちが WSL のホストでも `dotfiles apply` が入れる
+- 入れて揃えるのは Windows の runner の手順 `ghq`・`fzf` (order 97。Windows にしか無い手順)。minimum の基本の道具の CLI で、
+  Linux もどのグループでも入れるので、道具の switch は持たない (どのホストでもいつも on)
 - ghq の設定 (git config の `ghq.*`) と fzf の設定 (環境変数 `FZF_DEFAULT_OPTS` など) は dotfiles では扱わない。ghq の root は既定の
   `%USERPROFILE%\ghq` で、bootstrap が clone する所と同じ
 - 入れた後は、新しい PowerShell を開くと使える (winget がユーザーの PATH に足すのは、これから開く PowerShell の分)
@@ -5527,8 +5285,8 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 
 固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の ghq`・`Windows の fzf` の job が落ちて
 知らせる。出た日は winget-pkgs に載った日 (どちらも GitHub に release を出すが、winget に載らない版がある (ghq は 1.9.x・1.10.0・1.11.x、fzf は
-0.65.2・0.66.1) ので、GitHub とは比べない)。固定した版より新しい版の知らせ (runner の `pin-updates`。WSL の setup では、Windows の ghq に
-dotfiles の clone があるマシンだけ) にも出る。猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+0.65.2・0.66.1) ので、GitHub とは比べない)。固定した版より新しい版の知らせ (runner の `pin-updates`)
+にも出る。猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
 
@@ -5556,7 +5314,7 @@ dotfiles の clone があるマシンだけ) にも出る。猶予・落ちる�
 
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`ghq (winget の x-motemen.ghq`・`fzf (winget の junegunn.fzf`) と、
   締めの行の文言 (`→ Install-Ghq で入れる`・`→ Install-Ghq で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が ghq を入れない`。fzf は
-  `MSI の fzf (machine スコープ) が入っている` も) で分かれる。字は共通の枠が組む。変えるときは向こうも直す (WSL の wrapper は無いので、runner の試験が
+  `MSI の fzf (machine スコープ) が入っている` も) で分かれる。字は共通の枠が組む。変えるときは向こうも直す (runner の試験が
   入口と枠の字を突き合わせる)
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
@@ -5567,19 +5325,16 @@ MSI。入れる・上げるときは Windows のデスクトップに UAC の確
 の 1 か所で固定する (dotfiles-private の ADR 069 (`docs/adr/069_win_tailscale_*`))。固定した版は新しく入れるときの版で、入れた後の更新は
 Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を入れる-winget))。
 
-- setup が入れるのは `dotfiles.wsl.windowsFiles.tailscale.enable = true` のマシンだけ。tailnet にログインして使う VPN の道具で、既定は
-  グループ all の win/ を配るマシンだけ true (minimum では入れるホストが書く。[`nix/README.md` の「設定グループ」](../nix/README.md#設定グループ))。入れるホストは、
-  dotfiles-private に登録したホストのファイルか、`~/dotfiles/flake.nix` に足したホストの `wsl` に書く:
+- 入れるのは runner の手順 `tailscale` で、ホストの値の `[tools] windowsTailscale = true` のマシンだけ。tailnet にログインして使う VPN の道具で、
+  既定はグループ all だけ true (minimum では入れるホストが書く。[ホストの値](#ホストの値))。入れるホストは、dotfiles-private の
+  `win/hosts/<ユーザー>@<PC>.toml` に書く:
 
-  ```nix
-  wsl = {
-    windowsFiles.enable = true;
-    windowsFiles.tailscale.enable = true;
-  };
+  ```toml
+  [tools]
+  windowsTailscale = true
   ```
 
-  Windows の runner では、ホストの値の `[tools]` に `windowsTailscale = true` を書く ([ホストの値](#ホストの値))
-- false に戻しても setup は消さない (見なくなるだけ)。消すなら PowerShell で `winget pin remove --id Tailscale.Tailscale --exact` の後に
+- false に戻しても runner は消さない (見なくなるだけ)。消すなら PowerShell で `winget pin remove --id Tailscale.Tailscale --exact` の後に
   `winget uninstall --id Tailscale.Tailscale --exact` を打つ (UAC の確認が出る)
 - tailnet へのログイン (タスクトレイの Tailscale のアイコンからの Log in・`tailscale up`・auth key) と Tailscale の設定は dotfiles では扱わない。
   入れた後に、ユーザーが手でログインする
@@ -5592,8 +5347,7 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 | --- | --- |
 | `Install-Tailscale -Check` (PowerShell) | 差を出すだけ。揃っていれば (入っている版の方が新しいときも) 終了コード 0、差があれば 1、入っていなければ 3 |
 | `Install-Tailscale` (PowerShell) | 揃える (入れる・古ければ上げる・pin を足す)。入っている版の方が新しければ下げない。入れる・上げるときは UAC の確認が出る |
-| `nix/scripts/bootstrap-windows-tailscale.sh` (WSL) | `setup --update` でも毎回走る (order 96。`windowsFiles.tailscale.enable = true` のマシンだけ)。入っていなければ入れ (UAC の確認が出る)、古ければ ⚠ で囲んで知らせる (上げはしない) |
-| `nix/scripts/bootstrap-windows-tailscale.sh --apply` (WSL) | WSL から揃える (確かめずに流す)。UAC の確認は Windows のデスクトップに出る |
+| `dotfiles apply` (runner の手順 `tailscale`。order 96。`windowsTailscale` のマシンだけ) | 入っていなければ入れ (UAC の確認が出る)、古ければ ⚠ で知らせる (上げはしない) |
 | `nix/scripts/check-winget-version.sh tailscale` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#tailscale-の新しい版が出たとき)) |
 
 - winget の manifest は burn (exe の束) と wix (MSI) の 2 つの installer を並べるので、入れるときは `--installer-type wix` で MSI を名指しする
@@ -5606,13 +5360,13 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 - Tailscale は Windows で自分を更新する。既定は tailnet の管理画面の Settings → Device management の「Auto-update new devices」で決まり
   (2024-02 より後に作った tailnet は既定で on)、端末ごとには Tailscale のタスクトレイの Preferences → Automatically install updates で変えられる。
   自動更新はリリースのおよそ 1 週間後に届く。そのため、入っている版の方が新しいときは下げず、`-Check` は揃っている扱い (終了コード 0) にして
-  ※ で添えるだけにする (setup も ⚠ を出さない)
-- 古いとき (自動更新を切っている・repo の版を上げた) は ⚠ で知らせるが、setup は上げない (上げる間、Tailscale の接続が少しの間切れる。
+  ※ で添えるだけにする (runner も ⚠ を出さない)
+- 古いとき (自動更新を切っている・repo の版を上げた) は ⚠ で知らせるが、runner は上げない (上げる間、Tailscale の接続が少しの間切れる。
   Tailscale 越しにこの PC へつないでいる接続も切れる)。自動更新を待つか、`Install-Tailscale` で上げる (upgrade は installer を名指しせず
   入っている形で上げ、`--include-pinned` を付ける。[winget の pin](#winget-の-pin))
-- 入っていなくても、固定した版が winget に無い (`-Version` の書き間違いか、winget から消えた) ときは、setup は入れにいかず (UAC も出さず)、
+- 入っていなくても、固定した版が winget に無い (`-Version` の書き間違いか、winget から消えた) ときは、runner は入れにいかず (UAC も出さず)、
   repo の版 (`-Version` の既定値) の直し方を出す。入っている版が読めないときは、確かめ方 (`winget list --id Tailscale.Tailscale`) を出す
-- setup が待つ上限は、`-Check` が 120 秒、入れる `-IfMissing` が 600 秒。時間切れになったらそう出して先へ進む (setup は止めない)。
+- runner が待つ上限は、`-Check` が 120 秒、入れる `-IfMissing` が 600 秒。時間切れになったらそう出して先へ進む (runner は止めない)。
   入れるときに UAC の確認を押さないまま 600 秒たった場合は、⚠ で囲んで、手で打つコマンドも出す
 
 ### Tailscale の新しい版が出たとき
@@ -5628,7 +5382,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
 1. changelog (`https://tailscale.com/changelog`) で、Windows の installer・自動更新・ログインに触る変更が無いかを見る
 2. `tailscale/Install-Tailscale.ps1` の `-Version` の既定値と、上の「今は」を新しい版にし、`Install-Tailscale.Tests.ps1` を流して PR を出す
    (`winget-versions` が、書いた版が winget にあるかを確かめる)
-3. merge したら、各マシンで `setup --update` を流す。入っているマシンでは何も変わらない (古ければ ⚠ が出るので、自動更新を待つか
+3. merge したら、各マシンで `dotfiles --self-update apply` を流す。入っているマシンでは何も変わらない (古ければ ⚠ が出るので、自動更新を待つか
    `Install-Tailscale` で上げる)
 
 見送るとき: `tailscale/skipped-versions.txt` に「版 理由」を 1 行足して commit する。
@@ -5646,17 +5400,16 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
 
 - winget の引数 (`Get-WingetCommands`) の install には `--installer-type wix` を付け、`--silent` と `--include-pinned` は付けない。upgrade には
   `--include-pinned` を付ける ([winget の pin](#winget-の-pin))
-- `bootstrap-windows-tailscale.sh` と runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し
-  (`Tailscale (winget の Tailscale.Tailscale)`) と印 (`winget show --versions に無い`・`比べられない`) で分かれる。変えるときは向こうも直す。
-  締めの行 (`⚠️ ` で始まる行) は、WSL の wrapper が枠に入れるときに落とす (下に出す揃えるコマンドと重なるので)
-- tailnet へのログインの案内は、入れ終えたときに ps1 が 1 行出す (wrapper と runner は重ねて出さない)
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し
+  (`Tailscale (winget の Tailscale.Tailscale)`) と印 (`winget show --versions に無い`・`比べられない`) で分かれる。変えるときは向こうも直す
+- tailnet へのログインの案内は、入れ終えたときに ps1 が 1 行出す (runner は重ねて出さない)
 - winget やファイルに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
 ## Antigravity (agy)
 
 `agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.5.14`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
 
-- 入れるのは Windows の runner だけ (WSL の setup には `bootstrap-windows-agy.sh` を置かない)。minimum では既定で off。有効にするホストは `win/hosts/<ユーザー>@<PC>.toml` の `[tools]` に書く:
+- 入れるのは Windows の runner。minimum では既定で off。有効にするホストは `win/hosts/<ユーザー>@<PC>.toml` の `[tools]` に書く:
 
   ```toml
   [tools]
@@ -5695,7 +5448,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/agy/Install-Agy.Tests.
 Linux の `nix/pkgs/t3-code` の `version` の 2 か所で、同じ版にする。固定した版は新しく入れるときの版で、入れた後の更新は T3 Code の自動更新に任せる
 (dotfiles-private の ADR 091 (`docs/adr/091_t3_code_opt_in_*`))。
 
-- 入れるのは Windows の runner だけ (手順 `t3-code` と `t3-code-settings`。WSL の setup には無い)。minimum では既定で入れず、入れるホストは
+- 入れるのは Windows の runner (手順 `t3-code` と `t3-code-settings`)。minimum では既定で入れず、入れるホストは
   dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
 
   ```toml
@@ -5767,7 +5520,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/t3-code/Install-T3Code
 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。固定した版は新しく入れるときの版で、入っている版の方が
 新しくても下げずに揃っている扱いにする (dotfiles-private の ADR 130 (`docs/adr/130_win_thorium_winget_*`))。
 
-- 入れるのは Windows の runner だけ (手順 `thorium`。WSL の setup には無い)。minimum では既定で入れず、入れるホストは
+- 入れるのは Windows の runner (手順 `thorium`)。minimum では既定で入れず、入れるホストは
   dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
 
   ```toml
@@ -5811,7 +5564,7 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
   「入っている」とみて、何もしない (上げも入れ直しもしない)
 - 入れるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る (per-machine の MSI なので `--silent` を付けない。
   [Tailscale](#tailscale) と同じ)。SSH の会話では UAC を出せないので、デスクトップの端末で流す
-- 入れるのは Windows の runner だけ (手順 `chrome`。WSL の setup には無い)。道具の switch `windowsChrome` は all で on、minimum では off
+- 入れるのは Windows の runner (手順 `chrome`)。道具の switch `windowsChrome` は all で on、minimum では off
   (入れるときの UAC の確認を通せない PC (会社の PC など) があるので、minimum に入れない)。minimum のホストで入れるなら、ホストの値
   (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` か、手元の `host.toml`) の `[tools]` に書く (`windowsAgy` を使うホストは要る):
 
@@ -5851,7 +5604,7 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
   登録するために昇格して入れるが、1Password の MSIX はサービスを持たない)。サインインは 1Password を開いて手でする
 - 1Password を使う設定の道具の switch `onePassword` (WSL の op の wrapper の op-reason・git の署名・SSH の agent) とは別の switch で、こちらは
   アプリを入れるだけ (設定には触らない)
-- 入れるのは Windows の runner だけ (手順 `1password`。WSL の setup には無い)。道具の switch `windowsOnePassword` は all で on、minimum では off。
+- 入れるのは Windows の runner (手順 `1password`)。道具の switch `windowsOnePassword` は all で on、minimum では off。
   minimum のホストで入れるなら、dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
 
   ```toml
@@ -5881,7 +5634,7 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
 `Anthropic.Claude` の MSIX で入れる。版は `-Version` の既定値 (今は `5.11492.5`) の 1 か所で固定する。固定した版は新しく入れるときの版で、入れた後の
 更新は Claude Desktop の自動更新 (約 4 時間ごと) に任せる (dotfiles-private の ADR 099 (`docs/adr/099_win_claude_desktop_msix_*`))。
 
-- 入れるのは Windows の runner だけ (手順 `claude-desktop`。WSL の setup には無い)。既定はグループ all だけ on (入れるときに UAC の確認が
+- 入れるのは Windows の runner (手順 `claude-desktop`)。既定はグループ all だけ on (入れるときに UAC の確認が
   出る手順)。minimum のホストで入れるなら、dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`)
   に書く ([ホストの値](#ホストの値)):
 
@@ -6006,9 +5759,8 @@ Windows の版とは揃えない)。
 | --- | --- | --- | --- |
 | Codex CLI | `OpenAI.Codex` | `0.170.0` | 本体は `Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-x86_64-pc-windows-msvc.exe` (arm64 は `codex-aarch64-pc-windows-msvc.exe`。同じ所に helper の `codex-command-runner.exe`・`codex-windows-sandbox-setup.exe` と `codex-resources\`・`codex-path\rg.exe`)。`codex` の名前は `Links\codex.exe` (本体への symlink) か、置き場所の `codex.exe` (本体の hardlink。winget 1.30 から)。どちらも winget が置く ([次の節](#codex-と打てる形-winget-の-symlink-か-hardlink)) |
 
-- 入れて揃えるのは Windows の runner の手順 `codex` (order 97。Windows にしか無い手順で、WSL の setup には無い)。minimum では既定で入れず、入れるホストは
-  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く (受け持ちが WSL のホストは、WSL の Nix の値にも `wsl.windowsFiles.codex.enable = true`
-  を書く。新しい版の知らせが、それで決まる):
+- 入れて揃えるのは Windows の runner の手順 `codex` (order 97)。minimum では既定で入れず、入れるホストは
+  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
 
   ```toml
   [tools]
@@ -6085,7 +5837,7 @@ winget の portable は、`codex` という名前 (manifest の `PortableCommand
 
 固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の Codex CLI` の job が落ちて知らせる。出た日は
 winget-pkgs に載った日 (GitHub の release には winget に載らない版 (0.35.0・0.43.0 など) があるので、GitHub とは比べない)。固定した版より新しい版の
-知らせ (runner の `pin-updates`・WSL の setup では、`windowsFiles.codex.enable` のマシンだけ) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
+知らせ (runner の `pin-updates`) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
 猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
@@ -6126,30 +5878,28 @@ winget-pkgs に載った日 (GitHub の release には winget に載らない版
 する (dotfiles-private の ADR 078 (`docs/adr/078_win_sshd_tailscale_*`))。iPhone の Herdr のアプリや hc (`hc machine add`) が、この PC の herdr-core に
 SSH で直につなぐのに使う (Herdr のアプリは各マシンの herdr-core に SSH でつなぎ、Tailscale SSH のサーバーに Windows はなれない)。
 
-- setup が入れるのは `dotfiles.wsl.windowsFiles.sshd.enable = true` のマシンだけ。PC に外から入る口を開ける。既定は
-  グループ all の win/ を配るマシンだけ true (minimum では入れるホストが書く。[`nix/README.md` の「設定グループ」](../nix/README.md#設定グループ))。入る経路の Tailscale も入れる
+- 入れるのは runner の手順 `sshd` で、ホストの値の `[tools] windowsSshd = true` のマシンだけ。PC に外から入る口を開ける。既定は
+  グループ all だけ true (minimum では入れるホストが書く。[ホストの値](#ホストの値))。入る経路の Tailscale も入れる
   ([Tailscale](#tailscale))。sshd は dotfiles が固定した OpenSSH の MSI に足すので、OpenSSH を固定した版に入れ替える switch
-  (`windowsFiles.openssh.enable`・runner の `windowsOpenssh`) も on にする ([OpenSSH](#openssh))。入れるホストは、dotfiles-private に登録したホストのファイルか、`~/dotfiles/flake.nix` に足したホストの `wsl` に書く
+  (`windowsOpenssh`) も on にする ([OpenSSH](#openssh))。入れるホストは、dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` に書く
   (鍵の例は作り物。実機の鍵と IP は dotfiles-private に書く):
 
-  ```nix
-  wsl = {
-    windowsFiles.enable = true;
-    windowsFiles.openssh.enable = true;
-    windowsFiles.tailscale.enable = true;
-    windowsFiles.sshd.enable = true;
-    # 入れる端末の公開鍵。authorized_keys の 1 行を 1 つの文字列で書く (null なら dotfiles は鍵を置かない。空の list なら 0 本で、誰も入れない)
-    windowsFiles.sshd.authorizedKeys = [
-      "from=\"100.64.0.1,fd7a:115c:a1e0::1\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... phone (Herdr)"
-    ];
-  };
+  ```toml
+  [tools]
+  windowsOpenssh = true
+  windowsTailscale = true
+  windowsSshd = true
+
+  [sshd]
+  # 入れる端末の公開鍵。authorized_keys の 1 行を 1 つの文字列で書く (書かなければ dotfiles は鍵を置かない。[] なら 0 本で、誰も入れない)
+  authorizedKeys = [
+    'from="100.64.0.1,fd7a:115c:a1e0::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... phone (Herdr)',
+  ]
   ```
 
-  Windows の runner では、ホストの値の `[tools]` に `windowsSshd = true` (と `windowsOpenssh = true`) を書き、受け持ちを runner に切り替えたホストでは鍵を `[sshd] authorizedKeys` に
-  書く ([ホストの値](#ホストの値))
 - sshd は、dotfiles が winget で固定した OpenSSH (`Install-OpenSSH.ps1` が入れる `C:\Program Files\OpenSSH`。[OpenSSH](#openssh)) の MSI に、Server の
   機能を足して入れる。Windows の機能 (System32) の OpenSSH Server とは二重にしない (入っていれば揃えずに止まり、外し方を出す)
-- false に戻しても setup は消さない (見なくなるだけ)。止め方・消し方は[後述](#sshd-を止める外す)
+- false に戻しても runner は消さない (見なくなるだけ)。止め方・消し方は[後述](#sshd-を止める外す)
 
 ### sshd で揃えるもの
 
@@ -6203,38 +5953,34 @@ AllowUsers に `<ユーザー>@<CIDR>` を書かない: Win32-OpenSSH は sshd_c
 
 ### 鍵の置き方
 
-鍵の足し引きは、dotfiles-private のホストの値でする。端末の足し引きが dotfiles-private の PR に残る。書く所は Windows の受け持ちで違う:
-
-| 受け持ち | 書く所 | 写しを置くもの |
-| --- | --- | --- |
-| WSL の setup | Nix の値の `dotfiles.wsl.windowsFiles.sshd.authorizedKeys` | WSL の `bootstrap-windows-sshd.sh` (`setup --update`) |
-| runner | Windows のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[sshd] authorizedKeys` ([ホストの値](#ホストの値)) | runner の手順 `sshd` (`dotfiles apply`) |
+鍵の足し引きは、dotfiles-private のホストの値でする。端末の足し引きが dotfiles-private の PR に残る。書く所は Windows のホストの値
+(`win/hosts/<ユーザー>@<PC>.toml`) の `[sshd] authorizedKeys` ([ホストの値](#ホストの値)) で、写しを置くのは runner の手順 `sshd` (`dotfiles apply`)。
 
 1. 端末で鍵を作る (iPhone の Herdr のアプリは、アプリの中で鍵を作って公開鍵を出す)
 2. 公開鍵の行の先頭に `from="<端末の Tailscale の IP (IPv4 と IPv6 を , でつなぐ)>"` を付け、上の list に足して PR を出す (鍵が漏れても、
    その端末の IP からしか使えない。IP は Tailscale の管理画面か `tailscale status` で見る。CIDR の `/` は使わない)
-3. merge したら、受け持ちが WSL なら `~/dotfiles/setup --update`、runner なら Windows で `dotfiles --self-update apply` (dotfiles-private の clone を進めてから
+3. merge したら、Windows で `dotfiles --self-update apply` (dotfiles-private の clone を進めてから
    流す。鍵だけなら `dotfiles --self-update apply --steps sshd`) を流す。Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しが置かれ (中身が同じなら書かない)、
    `Install-Sshd -Check` が写しとの差を ⚠ で出す。写しの鍵は全部、※ の行にコメントと鍵の種類と指紋 (`ssh-keygen -l` と同じ `SHA256:…`) で出る
-   (setup・runner の `-Check` は管理者でなく、今の鍵のファイルを読めないので、足す鍵と消す鍵には分けない。管理者の PowerShell の `-Check` は分けて出す)
-4. ※ の行に覚えのない鍵が無いのを見てから、PowerShell の `Install-Sshd` (受け持ちが WSL なら `bootstrap-windows-sshd.sh --apply` でもよい) で揃える
+   (runner の `-Check` は管理者でなく、今の鍵のファイルを読めないので、足す鍵と消す鍵には分けない。管理者の PowerShell の `-Check` は分けて出す)
+4. ※ の行に覚えのない鍵が無いのを見てから、PowerShell の `Install-Sshd` で揃える
    (UAC の確認が 1 回出る)。端末を失くしたら、その行を消して同じ手順を流し、Tailscale の管理画面からも端末を消す
 
 - `dotfiles check` は、写しがホストの値と違えば `sshd` の手順に「鍵の写しが … → apply で置く」の行を出す (その下の sshd の行は、写しの今の中身で
   確かめた結果)。`dotfiles apply` は写しを置いてから `-Check` を流すので、鍵を足した後は「揃っていない → Install-Sshd」を出す (runner は揃えない)
 - 写しの頭には、どちらが書いたかの行がある。runner は `# dotfiles-keys-from: runner` を書き、`Install-Sshd` はそれ (か runner が渡す `-KeysFrom`) で、
-  鍵が 0 本・写しが無い・読めない行の案内を TOML の値と `dotfiles apply` にする (印の無い写しは Nix の値と setup。写しが無く `-KeysFrom` も無ければ両方を出す)
+  鍵が 0 本・写しが無い・読めない行の案内を TOML の値と `dotfiles apply` にする
 
 - 写しは利用者が書けるファイル (administrators_authorized_keys は管理者でないと書けないので、間に挟む)。sshd は写しを読まない
 - `authorizedKeys` が null (既定。TOML では書かない) のホストでは写しを置かず (前に置いた写しは消す)、`Install-Sshd` は鍵の中身に触らない (鍵は管理者のメモ帳などで
   `administrators_authorized_keys` に手で書く。権限だけ揃える)
-- 管理者でない PowerShell (setup・runner) の `-Check` は administrators_authorized_keys を読めないので、揃えたときに書いた中身の sha256 の記録
+- 管理者でない PowerShell (runner) の `-Check` は administrators_authorized_keys を読めないので、揃えたときに書いた中身の sha256 の記録
   (`%LOCALAPPDATA%\dotfiles\sshd\deployed.json`) と比べる。管理者の PowerShell で `Install-Sshd -Check` を打つと、中身そのものと比べる
 - 鍵が 0 本でも揃っている扱い (※ で、誰も入れないと添える)。from= の無い鍵は ※ で本数を添える
 
 ### ユーザーと送り元
 
-sshd_config の `AllowUsers` に書くユーザーと、入ってよい送り元 (`Match Address` の否定に並べる相手のアドレス) は、受け持ちが runner のホストでは
+sshd_config の `AllowUsers` に書くユーザーと、入ってよい送り元 (`Match Address` の否定に並べる相手のアドレス) は、
 Windows のホストの値の `[sshd] allowUsers`・`allowFrom` に書く ([ホストの値](#ホストの値))。ホストごとの値なので、ユーザー名と端末の IP は
 dotfiles-private にだけ置く。
 
@@ -6259,8 +6005,6 @@ dotfiles-private にだけ置く。
 - 送り元の値は sshd_config の `Match Address` にだけ効き、拒否の規則 ([sshd で揃えるもの](#sshd-で揃えるもの) の表) には混ぜない。拒否の規則の `LocalAddress` は、この PC の側の tailnet の
   アドレス (送り元とは別の意味) で、`dotfiles-sshd-outside-tcp22` は tailnet と localhost の外から来る 22 番を止めたまま。送り元の値で絞れるのは
   tailnet と localhost の中で、外を含む値には ※ で「拒否の規則が止めるので、sshd に届かない」と添える
-- 受け持ちが WSL の setup のホストは、ユーザーと送り元をホストの値で持たない (Nix の値には無い。`Install-Sshd` は既定で書く)。受け持ちを runner から
-  WSL に戻したときは、WSL の `bootstrap-windows-sshd.sh` が残った写しを消す
 
 ### sshd を入れる・揃える
 
@@ -6269,11 +6013,10 @@ dotfiles-private にだけ置く。
 | `Install-Sshd -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、sshd が入っていなければ 3、ほかの差があれば (先に直すことがあって揃えられないときも) 1 |
 | `Install-Sshd -IfMissing` (PowerShell) | sshd が入っていなければ入れて揃える (UAC の確認が 1 回出る)。入っていれば `-Check` と同じ |
 | `Install-Sshd` (PowerShell) | 揃える (直すことがあるときだけ UAC の確認が 1 回出る) |
-| `nix/scripts/bootstrap-windows-sshd.sh` (WSL) | `setup --update` でも毎回走る (order 96。`windowsFiles.sshd.enable = true` のマシンだけ)。鍵の写しを置き、受け持ちが runner だったときのユーザーと送り元の写しが残っていれば消してから `-Check` を流し、sshd が入っていなければ `-IfMissing` で入れて揃える (UAC の確認が出る。待つのは 600 秒まで)。入っていてずれていれば ⚠ で囲んで知らせる (揃えはしない) |
-| `nix/scripts/bootstrap-windows-sshd.sh --apply` (WSL) | 鍵の写しを置いてから揃える。UAC の確認は Windows のデスクトップに出る |
+| `dotfiles apply` (runner の手順 `sshd`。order 96。`windowsSshd` のマシンだけ) | 鍵の写しとユーザーと送り元の写しを置いてから `-Check` を流し、sshd が入っていなければ `-IfMissing` で入れて揃える (UAC の確認が出る)。入っていてずれていれば ⚠ で知らせる (揃えはしない) |
 
-- setup はずれを揃えない。揃えるには UAC の確認が要り (外の端末から setup を流すと、押す人がいないまま待つ)、sshd を起こし直すと、つないでいる SSH が
-  切れることがあるため (runner も同じ)
+- runner はずれを揃えない。揃えるには UAC の確認が要り (外の端末から流すと、押す人がいないまま待つ)、sshd を起こし直すと、つないでいる SSH が
+  切れることがあるため
 - 揃える順は、拒否の規則 → sshd_config → 鍵 → server → 22 番の許可を無効にする → ssh-agent → サービス。MSI は Server を足した時点で sshd を起こし、
   22 番の許可も作るので、その前に拒否の規則と sshd_config と鍵を置く (sshd は最初から dotfiles の設定で起き、LAN からの 22 番は拒否の規則が止める)
 - sshd_config は、書き換える前に作った中身を `sshd -t` で試す (`Invoke-SshdConfigTest`)。書くのと同じ中身の一時のファイルと、使い捨てのホストの鍵 (ed25519。
@@ -6284,7 +6027,7 @@ dotfiles-private にだけ置く。
 - MSI を流すと ssh-agent のサービスが自動・実行中に戻りうるので、`Install-OpenSSH` と同じく停止・無効に戻す (1Password の agent と pipe を取り合う)
 - 揃える前に人が直すこと (OpenSSH が無い・Windows の機能の OpenSSH Server がある・ユーザーと送り元の写しの読めない値・AllowUsers に書けない
   ユーザー名・鍵の写しの読めない行・拒否の規則が効かない Windows Firewall のプロファイル・サービスの無い `sshd.exe`) があれば、揃えずに 1 で止まり、
-  締めの行と ※ で直し方を出す (setup と runner もその直し方を出す)
+  締めの行と ※ で直し方を出す (runner もその直し方を出す)
 - SSH の会話の中 (`SSH_CONNECTION` がある) で揃えるときは、sshd を起こし直さない (起こし直すと会話ごと切れ、止めてから起こす間に落ちると sshd が
   止まったままになる)。書き直した sshd_config を効かせるには、PC の管理者の PowerShell で `Restart-Service sshd` を打つ
 - 管理者で起動し直した子の思わぬ失敗も、親が `[管理者]` の行で出す (子の窓はすぐ閉じる)
@@ -6338,11 +6081,11 @@ dotfiles-private にだけ置く。
 - 外から読んだ値 (ユーザーと送り元の写しの JSON・レジストリ・MSI) を検める正規表現は、`$` でなく `\z` で終える (.NET の `$` は末尾の改行の前でも
   当たる。写しの JSON に `"alice\n"` と書くと `$` で終える検めは通し、sshd_config の行が割れて sshd が起動しなくなる)。runner の検め (`runner/src/host.rs`) と
   同じ例 (末尾の改行) を両方の試験に置く
-- `bootstrap-windows-sshd.sh` と runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`sshd (OpenSSH Server`) と、締めの行の文言
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`sshd (OpenSSH Server`) と、締めの行の文言
   (`→ Install-Sshd で揃える`・`→ Install-Sshd -IfMissing で入れる`・揃える前に人が直すことの文言) で分かれる。変えるときは向こうも直す
-- Herdr を開いたままにする案内は、入れ終えたときに ps1 が 1 行出す (wrapper と runner は重ねて出さない)
-- 管理者でない PowerShell (setup・runner の `-Check`) では、`Get-NetFirewallPortFilter -All` が PermissionDenied で落ちる (`Get-NetFirewallProfile`・
+- Herdr を開いたままにする案内は、入れ終えたときに ps1 が 1 行出す (runner は重ねて出さない)
+- 管理者でない PowerShell (runner の `-Check`) では、`Get-NetFirewallPortFilter -All` が PermissionDenied で落ちる (`Get-NetFirewallProfile`・
   `Get-NetFirewallRule -Name`・規則からパイプで引く filter は通る)。22 番を許す受信の規則は COM (`HNetCfg.FwPolicy2` の `Rules`) で読み、無効にするのも
   COM の規則の `Enabled` で書く (COM の規則は `Get-NetFirewallRule` の `Name` を持たない)。規則ごとに `Get-NetFirewallPortFilter` を引く形は、管理者で
-  なくても通るが、有効な受信の許可に絞っても 10 秒を超え、毎回の setup に乗る
+  なくても通るが、有効な受信の許可に絞っても 10 秒を超え、毎回の apply に乗る
 - サービス・ファイル・権限・Windows Firewall・winget・msiexec に触る本物の部分は、実機で `-Check` と本番を打って確かめる

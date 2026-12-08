@@ -6,7 +6,6 @@ mkHome {
   system = "x86_64-linux";
   wsl = {
     enable = true;
-    windowsFiles.enable = true;
     windowsUserName = "dave";
   };
   onePassword.enable = true;

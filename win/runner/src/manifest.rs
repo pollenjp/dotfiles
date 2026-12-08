@@ -1,15 +1,9 @@
 //! `win/manifest.toml` を読み、置き先を解いた計画にする。
 //!
-//! 検証の決まりと文言は `nix/lib/windows-files.nix` (WSL の `bootstrap-windows-files.sh` が使う) と同じにする。CI の Linux の job は
-//! `tests/manifest_parity.rs` で、同じ manifest を両方に通して突き合わせる (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H)。
-//! 加えて、Windows のパスの要素として読めないもの (`:` を含む要素。ドライブや代替データストリームに読まれる) も止める (Nix の側には無い)。
-//!
-//! Nix との違いで、残しているもの (どちらも本物の manifest は CI の `bootstrap-windows-files.sh --check` が守るので、困らない):
-//!
-//! - 置き先の重複を比べる小文字化は Unicode 全体 (Nix は ASCII だけ)。NTFS は `Ä.json` と `ä.json` も同じファイルとして扱うので、
-//!   runner は止める
-//! - TOML は 1.1 として読む (toml の crate の版)。`"\e"` や改行を含む inline table など、Nix の fromTOML (TOML 1.0) が止める書き方を
-//!   runner は通す
+//! 検証の決まりと文言は、もとは WSL の setup が使っていた Nix の版 (今は無い) から写したもの (dotfiles-private の
+//! docs/adr/058_win_runner_bootstrap_* §2 H)。加えて、Windows のパスの要素として読めないもの (`:` を含む要素。ドライブや代替データストリーム
+//! に読まれる) も止める。置き先の重複を比べる小文字化は Unicode 全体 (NTFS は `Ä.json` と `ä.json` も同じファイルとして扱う)。
+//! TOML は 1.1 として読む (toml の crate の版)。本物の manifest が通ることは、試験 (`real_manifest_is_valid`) が見る。
 //!
 //! パスは要素ごとに `push` する。`Path::join` に `C:/…` のような要素を渡すと、Windows では前のパスが捨てられるため。
 
@@ -74,10 +68,9 @@ pub struct PlanFile {
     pub repo_path: String,
     /// 置き先 (Windows のパス)
     pub dst: PathBuf,
-    /// 置き先を書き換えたときに出す文 (WSL の setup と共有)
+    /// 置き先を書き換えたときに出す文
     pub hint: Option<String>,
-    /// runner が置き先を書き換えたときに `hint` の代わりに出す文 (`runnerHint`。WSL の setup の手 (`setup --update`・
-    /// `bootstrap-windows-*.sh`) でなく、runner の手を案内する。無ければ `hint`)
+    /// 置き先を書き換えたときに `hint` の代わりに出す文 (`runnerHint`。WSL の setup と hint を共有していたころの名残。無ければ `hint`)
     pub runner_hint: Option<String>,
 }
 
@@ -284,7 +277,7 @@ fn to_file(i: usize, entry: &toml::Value, repo: &Path, roots: &Roots) -> Result<
     })
 }
 
-/// 計画を `nix/lib/windows-files.nix` と同じ形の JSON にする (`manifest --json`)。
+/// 計画を JSON にする (`manifest --json`。形はもとの Nix の版と同じ)。
 pub fn plan_json(plan: &Plan) -> serde_json::Value {
     let files: Vec<serde_json::Value> = plan
         .files
@@ -306,12 +299,12 @@ pub fn plan_json(plan: &Plan) -> serde_json::Value {
 mod tests {
     //! ## 確かめること
     //!
-    //! - `nix/lib/windows-files.nix` の誤りを、同じ文で全部止める (知らない top のキー・files が表の並びでない・表でない・知らないキー・
-    //!   src/dst なし・文字列でない・base の値・src の `\`・絶対・空の要素/./..・無い/通常でない・dst の `\`・根が違う・dst の要素・
-    //!   大文字小文字だけ違う重複)
-    //! - `:` を含む要素も止める (Nix には無い決まり)
+    //! - 誤りを全部止める (知らない top のキー・files が表の並びでない・表でない・知らないキー・src/dst なし・文字列でない・base の値・
+    //!   src の `\`・絶対・空の要素/./..・無い/通常でない・dst の `\`・根が違う・dst の要素・大文字小文字だけ違う重複)
+    //! - `:` を含む要素も止める
     //! - 置き先の根 (`%APPDATA%` → `<home>/AppData/Roaming`)・`base = "nix"`・hint の有無・files が無い manifest
-    //! - Nix と同じ形の JSON
+    //! - `manifest --json` の形
+    //! - 本物の `win/manifest.toml` が通り、ファイルが 1 件以上ある
 
     use super::*;
     use crate::testutil::TempDir;
@@ -401,7 +394,7 @@ dst = \"%LOCALAPPDATA%/x/releases.json\"
     }
 
     #[test]
-    fn rejects_like_nix() {
+    fn rejects_mistakes() {
         let cases: Vec<(String, &str)> = vec![
             (
                 "x = 1\n".into(),
@@ -546,7 +539,7 @@ dst = \"%LOCALAPPDATA%/x/releases.json\"
     }
 
     #[test]
-    fn plan_json_has_nix_shape() {
+    fn plan_json_shape() {
         let r = repo();
         let plan = parse(
             &file(
@@ -578,5 +571,17 @@ dst = \"%LOCALAPPDATA%/x/releases.json\"
         assert_eq!(plan_json(&with)["files"][0]["runnerHint"], "r");
         assert!(f["src"].as_str().unwrap().ends_with("keybindings.json"));
         assert!(f["dst"].as_str().unwrap().ends_with("keybindings.json"));
+    }
+
+    /// 本物の `win/manifest.toml` (dotfiles の repo の) が通る: src が全部あり、置き先が重ならない。WSL の setup が CI で確かめていた分を、
+    /// runner の検証で見る
+    #[test]
+    fn real_manifest_is_valid() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let plan = load(&repo, &roots()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!plan.files.is_empty());
+        for f in &plan.files {
+            assert!(f.src.is_file(), "{}", f.repo_path);
+        }
     }
 }

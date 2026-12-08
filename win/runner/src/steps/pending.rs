@@ -1,9 +1,8 @@
-//! runner にまだ無い手順 (WSL の `bootstrap-windows-*.sh` にしか無いもの)。
+//! runner にまだ無い手順 (WSL の setup にしか無かったもの。今は無い)。
 //!
-//! 一覧 (`list`) と締めの表 (`check`・`apply`) に出し、受け持ちを切り替える前に取りこぼしに気づけるようにする。受け持ちが WSL のホスト
-//! (`runner.enable` が true でない) では知らせるだけ (WSL が流す)。切り替えたホストでは誰も流さないので、runner では直らない差として
+//! 一覧 (`list`) と締めの表 (`check`・`apply`) に出し、取りこぼしに気づけるようにする。受け持ちが runner でないホスト
+//! (`runner.enable` が true でない) では知らせるだけ。切り替えたホストでは誰も流さないので、runner では直らない差として
 //! 終了コードに数える。移す順と移し方は dotfiles-private の docs/adr/060_win_runner_core_* (spec の §8)。
-//! on/off は WSL の script の `# tool:` と同じ道具の switch (行が無ければいつも)。試験が script と突き合わせる。
 
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
@@ -15,12 +14,11 @@ pub struct PendingSpec {
     pub id: &'static str,
     pub order: u16,
     pub title: &'static str,
-    /// WSL の script の `# tool:` (無ければ `Gate::Always`)
+    /// 道具の switch (無ければ `Gate::Always`)
     pub gate: Gate,
 }
 
-/// 今は空 (WSL の setup の Windows の手順は、後から足した op-reason まで全部 runner に移した)。WSL の側に Windows の手順を足したら、runner に
-/// 移すまでここに足す (win/README.md の「runner の手順を足す」)
+/// 今は空 (WSL の setup の Windows の手順は、後から足した op-reason まで全部 runner に移し、WSL の側は消した)
 pub const PENDING: &[PendingSpec] = &[];
 
 pub struct Pending(pub &'static PendingSpec);
@@ -38,20 +36,16 @@ impl Step for Pending {
     }
 
     fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
-        let script = format!("bootstrap-windows-{}.sh", self.0.id);
         if ctx.host.runner_enable {
             vec![
                 Outcome::new(
                     Kind::Manual,
-                    format!("runner にまだ無いので、受け持ちを切り替えたこのホストでは誰も流さない (WSL の {script})"),
+                    "runner にまだ無いので、受け持ちを切り替えたこのホストでは誰も流さない",
                 )
-                .note("移すまでは、このホストの受け持ちを WSL の setup に戻すか (runner.enable = false と windowsFiles.enable = true)、手で揃える"),
+                .note("移すまでは、手で揃える"),
             ]
         } else {
-            vec![Outcome::new(
-                Kind::Info,
-                format!("runner にまだ無い (WSL の {script} が受け持つ)"),
-            )]
+            vec![Outcome::new(Kind::Info, "runner にまだ無い")]
         }
     }
 }

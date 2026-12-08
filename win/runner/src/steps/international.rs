@@ -1,6 +1,6 @@
 //! international (order 99): `win/international/managed.json` の値だけを、Windows の日付と時刻の形式 (`HKCU\Control Panel\International`) へ
-//! 書く。WSL の `nix/scripts/bootstrap-windows-international.sh` を写したもの (持つ値・PowerShell の本文・判定・記録の名前と形・`--force`・取り込み・
-//! 文言をそろえる。受け持ちを runner に切り替えた後に、WSL の setup が書いた値を同じものとして引き継ぐため)。設計は dotfiles-private の
+//! 書く。もとは WSL の script (今は無い) を写したもの (持つ値・PowerShell の本文・判定・記録の名前と形・`--force`・取り込み・文言を
+//! そろえた。受け持ちを runner に切り替えた後に、WSL の setup が書いた値を同じものとして引き継ぐため)。設計は dotfiles-private の
 //! docs/superpowers/specs/2026-11-07-windows-international-format-design.md、移し方は docs/adr/060_win_runner_core_* の spec §8 の 4。
 //!
 //! - 持つ値: managed.json のキー (レジストリの値の名前) のうち `TABLE` にあるもの (短い日付・長い時刻・短い時刻)。地域そのものと持たない値
@@ -567,12 +567,12 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, Record, Option<PathBuf>), Outcome> {
     Ok((managed, record, Some(shell)))
 }
 
-/// 取り込みのコマンド (受け持ちで替える。受け持ちが WSL の間は WSL の script の `--import`)
+/// 取り込みのコマンド (受け持ちで替える)
 fn import_command(ctx: &Ctx) -> String {
     if ctx.host.runner_enable {
         "dotfiles import international".to_string()
     } else {
-        "WSL で nix/scripts/bootstrap-windows-international.sh --import (受け持ちが WSL の setup の間。runner の取り込みは止まる)".to_string()
+        "ホストの値を [runner] enable = true にしてから dotfiles import international (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
     }
 }
 
@@ -981,7 +981,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 force_command(ctx)
             )
         } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違う値・WSL が書いた後に設定画面で変えた値は衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは WSL の側 (bootstrap-windows-international.sh の --import か --force)".to_string()
+            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違う値・WSL が書いた後に設定画面で変えた値は衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import international か dotfiles apply --steps international --force)".to_string()
         });
     }
     if !written.failures.is_empty() {
@@ -1118,7 +1118,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-international.test.sh と同じケースに、受け持ち・SSH の会話・runner の行の種類を足したもの)
+    //! ## 確かめること
     //!
     //! - managed.json の誤り (知らない名前・文字列でない値・空・長すぎる値・制御文字・object でない・ファイルが無い) では pwsh を呼ばずに止まる
     //! - pwsh が無い・失敗する・時間切れ・決めた形の JSON を返さないときは何も書かない。pwsh のエラーは平文で出す (CLIXML でも色付きでもない)
@@ -1135,15 +1135,12 @@ mod tests {
     //!   WM_SETTINGCHANGE を送れないときは ※ で知らせる
     //! - 日本語や ' を含む形式も、そのまま届いて読み戻せる
     //! - managed.json から消した値は Windows では戻さず、記録からだけ消す。壊れた記録では止まる。持つ値が無ければ pwsh を呼ばない
-    //! - 受け持ちが WSL のホストでは、記録が無いことと衝突の解き方を WSL の側で出す
+    //! - 受け持ちが runner でないホストでは、記録が無いことと、衝突の解き方に [runner] enable = true を先に添えて出す
     //! - SSH の会話の apply は、書く値があれば書かずに manual (同じ値の記録だけする)。dry-run はそう予告する
-    //! - WSL の script (bash と jq) を同じ状態から同じ偽の pwsh.exe で流し、同じ本文を渡して同じ値を書き、同じ記録と managed.json を書く。WSL が
-    //!   書いた値を、記録の無い runner が書き直さずに引き継ぐ。引き継げない場面 (既定に戻した値・WSL の後に変えた値・WSL に届く前の managed.json の
-    //!   更新) も確かめる (bash・jq がある Linux)
+    //! - repo の managed.json が runner の検証を通る
 
     use super::*;
     use crate::context::join_segments;
-    use crate::hooks::parity;
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::{CommandSpec, Exit, RunResult};
@@ -1733,7 +1730,7 @@ mod tests {
         assert_eq!(e.read_record().as_deref(), Some(RECORD3));
     }
 
-    /// 受け持ちが WSL のホストの check: runner の記録が無いことと、衝突を解くのは WSL の側だと出す
+    /// 受け持ちが runner でないホストの check: runner の記録が無いことと、衝突を解くには [runner] enable = true が先に要ると出す
     #[test]
     fn wsl_host_check_points_to_the_wsl_side() {
         let e = Env::new();
@@ -1759,12 +1756,12 @@ mod tests {
         let (o, out) = e.run(WSL_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual, "{out}");
         assert!(out.contains("受け持ちを切り替える前なら、WSL が書いた値とこの dotfiles の clone の managed.json が違うか、WSL が書いた後に設定画面で変えた"), "{out}");
-        assert!(out.contains("WSL で nix/scripts/bootstrap-windows-international.sh --import (受け持ちが WSL の setup の間。runner の取り込みは止まる)"), "{out}");
-        assert!(out.contains("WSL で nix/scripts/bootstrap-windows-international.sh --force (受け持ちが WSL の setup の間。runner の apply は international を流さない)"), "{out}");
+        assert!(out.contains("ホストの値を [runner] enable = true にしてから dotfiles import international (受け持ちが runner でない間は、runner の取り込みは止まる)"), "{out}");
+        assert!(out.contains("ホストの値を [runner] enable = true にしてから dotfiles apply --steps international --force (受け持ちが runner でない間は、runner の apply は international を流さない)"), "{out}");
         assert!(
-            o.notes
-                .iter()
-                .any(|n| n.contains("bootstrap-windows-international.sh の --import か --force")),
+            o.notes.iter().any(|n| n.contains(
+                "衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import international か dotfiles apply --steps international --force)"
+            )),
             "{o:?}"
         );
         assert!(e.read_record().is_none());
@@ -2239,50 +2236,13 @@ mod tests {
         assert_eq!(o.kind, Kind::Ok);
     }
 
-    /// PowerShell の本文・表・記録と持つ値の名前・長さの上限・pwsh の引数と秒数が WSL の script と同じ (bash の版が流れない Windows の CI でも比べる)
+    /// repo の managed.json が runner の検証を通る (表の名前・文字列・長さ・制御文字)。値が 1 つ以上ある
     #[test]
-    fn matches_the_wsl_script_text() {
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/scripts/bootstrap-windows-international.sh",
-        ))
-        .unwrap()
-        .replace("\r\n", "\n");
-        let info = International.info();
-        assert!(
-            text.lines()
-                .any(|l| l == format!("# order: {}", info.order))
-        );
-        assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
-        assert!(
-            text.contains(&format!(
-                "IFS= read -r -d '' ps_body <<'EOS' || true\n{PS_BODY}EOS\n"
-            )),
-            "WSL の script の本文と違う"
-        );
-        let rows: Vec<String> = TABLE
-            .iter()
-            .map(|(n, t)| format!("  {{\"name\": \"{n}\", \"lctype\": {t}}}"))
-            .collect();
-        assert!(
-            text.contains(&format!("table='[\n{}\n]'\n", rows.join(",\n"))),
-            "WSL の script の table と違う"
-        );
-        assert!(text.contains(&format!("managed_rel=\"{MANAGED_REL}\"\n")));
-        assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"\n")));
-        assert!(text.contains(&format!("max_len={MAX_LEN}\n")));
-        assert!(text.contains(&format!("ps_out=$(timeout {PS_SECS} pwsh.exe -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand \"${{enc}}\" </dev/null 2>\"${{ps_err_file}}\")")));
-        assert!(text.contains("input=$(jq -c -a . <<<\"$2\")\n"));
-        assert!(text.contains("quoted=${input//\\'/\\'\\'}\n"));
-        assert!(text.contains("if ! enc=$(encode_ps \"\\$Mode = '$1'\"$'\\n'\"\\$InputJson = '${quoted}'\"$'\\n'\"${ps_body}\"); then\n"));
-        assert!(text.contains("if [[ ${err} == 1260 ]]; then\n"));
-        // repo の managed.json は WSL の --check を通る形 (表の名前だけ)
-        let managed = std::fs::read_to_string(parity::repo_file(MANAGED_REL))
-            .unwrap()
-            .replace("\r\n", "\n");
-        let doc = Jv::parse(&managed).unwrap();
-        for (k, _) in doc.as_object().unwrap() {
-            assert!(TABLE.iter().any(|(n, _)| n == k), "{k}");
-        }
+    fn real_repo_managed_is_valid() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let doc = load_managed(&join_segments(&repo, MANAGED_REL))
+            .unwrap_or_else(|lines| panic!("{}", lines.join("\n")));
+        assert!(!doc.as_object().unwrap().is_empty());
     }
 
     /// 本物の pwsh が、本文を -EncodedCommand で受けて今の値・地域の既定・地域の名前を返す (Windows だけ。読むだけで、日付と時刻の形式は
@@ -2346,591 +2306,6 @@ mod tests {
         assert!(
             !text.contains("CLIXML") && !text.contains("<Objs"),
             "{text}"
-        );
-    }
-
-    // ---- WSL の script との突き合わせ (bash と jq がある Linux。CI の Linux の job は飛ばさない) ----
-
-    /// 偽の pwsh.exe: WSL の試験 (nix/tests/bootstrap-windows-international.test.sh) の make_fake_pwsh の本体に、受けた本文を pwsh-codes に残す
-    /// 1 行を足したもの。写しを持たず毎回抜き出すので、WSL の試験の偽物とずれない。WSL の script と runner の両方がこれを呼ぶ
-    #[cfg(unix)]
-    fn fake_pwsh() -> String {
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/tests/bootstrap-windows-international.test.sh",
-        ))
-        .unwrap()
-        .replace("\r\n", "\n");
-        let func = text
-            .find("\nmake_fake_pwsh() {\n")
-            .expect("WSL の試験に make_fake_pwsh が無い");
-        let open = "    cat <<'EOF'\n";
-        let start = func
-            + text[func..]
-                .find(open)
-                .expect("make_fake_pwsh の heredoc が無い")
-            + open.len();
-        let end = start
-            + text[start..]
-                .find("\nEOF\n")
-                .expect("heredoc の終わりが無い")
-            + 1;
-        let body = &text[start..end];
-        let read = "code=$(base64 -d <<<\"${enc}\" | tr -d '\\0')\n";
-        assert_eq!(
-            body.matches(read).count(),
-            1,
-            "偽の pwsh.exe が本文を読む行が無い"
-        );
-        body.replace(
-            read,
-            &format!("{read}printf '%s\\n----\\n' \"${{code}}\" >>\"${{HOME}}/pwsh-codes\"\n"),
-        )
-    }
-
-    /// 偽の Windows の初めの状態 (WSL の試験の fake_windows と同じ en-US の既定のまま)
-    #[cfg(unix)]
-    const FAKE_WINDOWS: &str = r#"{"locale":"en-US","values":{"sShortDate":{"current":"M/d/yyyy","default":"M/d/yyyy"},"sTimeFormat":{"current":"h:mm:ss tt","default":"h:mm:ss tt"},"sShortTime":{"current":"h:mm tt","default":"h:mm tt"}},"deny":{},"stuck":[],"broadcast_error":0}"#;
-
-    /// runner の側の外のコマンドの口: 本物の口で打つ (偽の pwsh.exe は bash の script)。HOME と PATH は WSL の側と同じ形にする
-    #[cfg(unix)]
-    struct ParitySys {
-        home: PathBuf,
-        path: String,
-        pwsh: PathBuf,
-        git: PathBuf,
-        envs: Vec<(String, String)>,
-    }
-
-    #[cfg(unix)]
-    impl crate::process::Sys for ParitySys {
-        fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
-            let mut s = spec.clone().env("HOME", &self.home).env("PATH", &self.path);
-            for (k, v) in &self.envs {
-                s = s.env(k, v);
-            }
-            crate::process::RealSys.run(&s, on_line)
-        }
-
-        fn which(&self, name: &str) -> Option<PathBuf> {
-            match name {
-                "pwsh" => Some(self.pwsh.clone()),
-                "git" => Some(self.git.clone()),
-                _ => None,
-            }
-        }
-
-        fn env(&self, _name: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// 流し方 (WSL の script の引数と、runner の流し方の組)
-    #[cfg(unix)]
-    #[derive(Clone, Copy, Debug)]
-    enum Run {
-        Apply,
-        Force,
-        Dry,
-        Import,
-    }
-
-    /// WSL の script と runner を、別々の (同じ中身の) 偽の Windows・checkout・記録で流す組。`wsl/` と `rn/` に分ける
-    #[cfg(unix)]
-    struct Pair {
-        t: TempDir,
-        sys_bin: PathBuf,
-        /// 両側の偽の pwsh.exe に渡す env (FAKE_PWSH_RC など)
-        envs: Vec<(String, String)>,
-    }
-
-    #[cfg(unix)]
-    impl Pair {
-        fn new() -> Pair {
-            use std::os::unix::fs::PermissionsExt;
-            let t = TempDir::new("international-parity");
-            // 要るコマンドだけを並べた PATH (本物の pwsh.exe を見せない。WSL の /mnt の下も見ない)
-            let sys_bin = t.path().join("sys-bin");
-            std::fs::create_dir_all(&sys_bin).unwrap();
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            for c in [
-                "bash", "env", "jq", "git", "cat", "mkdir", "mktemp", "mv", "cp", "rm", "date",
-                "sort", "sed", "cmp", "dirname", "od", "base64", "tr", "timeout", "awk", "touch",
-            ] {
-                let found = std::env::split_paths(&path)
-                    .filter(|d| !d.starts_with("/mnt"))
-                    .map(|d| d.join(c))
-                    .find(|p| p.is_file())
-                    .unwrap_or_else(|| panic!("{c} が無い"));
-                std::os::unix::fs::symlink(found, sys_bin.join(c)).unwrap();
-            }
-            let bash = sys_bin.join("bash");
-            for side in ["wsl", "rn"] {
-                let home = t.path().join(side).join("home");
-                std::fs::create_dir_all(home.join("bin")).unwrap();
-                let fake = home.join("bin").join("pwsh.exe");
-                std::fs::write(&fake, format!("#!{}\n{}", bash.display(), fake_pwsh())).unwrap();
-                std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-                std::fs::write(home.join("fake-windows.json"), FAKE_WINDOWS).unwrap();
-            }
-            let wsl_state = t.path().join("wsl/home/.local/state/dotfiles");
-            std::fs::create_dir_all(&wsl_state).unwrap();
-            std::fs::write(
-                wsl_state.join("windows-files.json"),
-                "{\"enable\":true,\"version\":1,\"windowsHome\":null}\n",
-            )
-            .unwrap();
-            let scripts = t.path().join("wsl/repo/nix/scripts");
-            std::fs::create_dir_all(&scripts).unwrap();
-            std::fs::copy(
-                parity::repo_file("nix/scripts/bootstrap-windows-international.sh"),
-                scripts.join("bootstrap-windows-international.sh"),
-            )
-            .unwrap();
-            let p = Pair {
-                t,
-                sys_bin,
-                envs: Vec::new(),
-            };
-            p.set_managed(MANAGED3);
-            p
-        }
-
-        fn side(&self, s: &str) -> PathBuf {
-            self.t.path().join(s)
-        }
-
-        fn managed(&self, s: &str) -> PathBuf {
-            join_segments(&self.side(s).join("repo"), MANAGED_REL)
-        }
-
-        fn record(&self, s: &str) -> PathBuf {
-            if s == "wsl" {
-                self.side(s)
-                    .join("home/.local/state/dotfiles")
-                    .join(RECORD_FILE)
-            } else {
-                self.side(s).join("state").join(RECORD_FILE)
-            }
-        }
-
-        fn read(p: &Path) -> Option<String> {
-            std::fs::read_to_string(p).ok()
-        }
-
-        fn set_managed(&self, text: &str) {
-            for s in ["wsl", "rn"] {
-                let m = self.managed(s);
-                std::fs::create_dir_all(m.parent().unwrap()).unwrap();
-                std::fs::write(m, text).unwrap();
-            }
-        }
-
-        fn set_record(&self, text: &str) {
-            for s in ["wsl", "rn"] {
-                let r = self.record(s);
-                std::fs::create_dir_all(r.parent().unwrap()).unwrap();
-                std::fs::write(r, text).unwrap();
-            }
-        }
-
-        /// 片側の偽の Windows を書き換える
-        fn edit_win_of(&self, s: &str, f: &dyn Fn(&mut serde_json::Value)) {
-            let p = self.side(s).join("home/fake-windows.json");
-            let mut v: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-            f(&mut v);
-            std::fs::write(&p, v.to_string()).unwrap();
-        }
-
-        /// 両側の偽の Windows を同じく書き換える
-        fn edit_win(&self, f: &dyn Fn(&mut serde_json::Value)) {
-            self.edit_win_of("wsl", f);
-            self.edit_win_of("rn", f);
-        }
-
-        /// WSL の側の偽の Windows を、runner の側へ写す (同じ PC を、WSL の setup の後に runner が見る)
-        fn copy_win_to_runner(&self) {
-            std::fs::copy(
-                self.side("wsl").join("home/fake-windows.json"),
-                self.side("rn").join("home/fake-windows.json"),
-            )
-            .unwrap();
-        }
-
-        /// 両側の repo を、managed.json を commit した git の checkout にする
-        fn git_init(&self) {
-            for s in ["wsl", "rn"] {
-                let repo = self.side(s).join("repo");
-                for args in [
-                    &["init", "-q"][..],
-                    &["add", "win"][..],
-                    &[
-                        "-c",
-                        "user.name=test",
-                        "-c",
-                        "user.email=test@example.com",
-                        "commit",
-                        "-qm",
-                        "init",
-                    ][..],
-                ] {
-                    let o = std::process::Command::new(self.sys_bin.join("git"))
-                        .arg("-C")
-                        .arg(&repo)
-                        .args(args)
-                        .env_clear()
-                        .env("HOME", self.side(s))
-                        .env("PATH", &self.sys_bin)
-                        .output()
-                        .unwrap();
-                    assert!(o.status.success(), "{o:?}");
-                }
-            }
-        }
-
-        fn wsl(&self, run: Run) -> (i32, String) {
-            let args: &[&str] = match run {
-                Run::Apply => &[],
-                Run::Force => &["--force"],
-                Run::Dry => &["--dry-run"],
-                Run::Import => &["--import"],
-            };
-            let home = self.side("wsl").join("home");
-            let mut c = std::process::Command::new(self.sys_bin.join("bash"));
-            c.arg(
-                self.side("wsl")
-                    .join("repo/nix/scripts/bootstrap-windows-international.sh"),
-            )
-            .args(args)
-            .env_clear()
-            .env("HOME", &home)
-            .env(
-                "PATH",
-                format!("{}:{}", home.join("bin").display(), self.sys_bin.display()),
-            )
-            .stdin(std::process::Stdio::null());
-            for (k, v) in &self.envs {
-                c.env(k, v);
-            }
-            let o = c.output().unwrap();
-            (
-                o.status.code().unwrap_or(-1),
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&o.stdout),
-                    String::from_utf8_lossy(&o.stderr)
-                ),
-            )
-        }
-
-        fn runner(&self, run: Run) -> (Outcome, String) {
-            let home = self.side("rn").join("home");
-            let sys = ParitySys {
-                path: format!("{}:{}", home.join("bin").display(), self.sys_bin.display()),
-                pwsh: home.join("bin").join("pwsh.exe"),
-                git: self.sys_bin.join("git"),
-                envs: self.envs.clone(),
-                home,
-            };
-            let mut out = Vec::new();
-            let o = {
-                let mut ctx = Ctx {
-                    repo: self.side("rn").join("repo"),
-                    roots: Roots::from_home(&self.side("rn").join("win")),
-                    state_dir: self.side("rn").join("state"),
-                    host: parse(
-                        RUNNER_HOST,
-                        Path::new("h.toml"),
-                        Groups::embedded().unwrap(),
-                    )
-                    .unwrap(),
-                    sys: &sys,
-                    out: &mut out,
-                };
-                match run {
-                    Run::Apply => International.run(&mut ctx, APPLY).remove(0),
-                    Run::Force => International.run(&mut ctx, FORCE).remove(0),
-                    Run::Dry => International.run(&mut ctx, DRY).remove(0),
-                    Run::Import => import(&mut ctx),
-                }
-            };
-            (o, String::from_utf8(out).unwrap())
-        }
-
-        /// 両側を同じ流し方で流し、WSL の終了コードと runner の行の種類を確かめ、書いたもの・pwsh に渡したものが同じかを比べる
-        fn step(&self, label: &str, run: Run, rc: i32, kind: Kind) {
-            let (wrc, wout) = self.wsl(run);
-            let (o, rout) = self.runner(run);
-            assert_eq!(wrc, rc, "{label}: WSL の終了コード\n{wout}");
-            assert_eq!(o.kind, kind, "{label}: runner の行\n{rout}");
-            let w = self.side("wsl").join("home");
-            let r = self.side("rn").join("home");
-            for f in [
-                "fake-windows.json",
-                "pwsh-modes",
-                "writes",
-                "pwsh-args",
-                "pwsh-codes",
-            ] {
-                assert_eq!(
-                    Self::read(&w.join(f)),
-                    Self::read(&r.join(f)),
-                    "{label}: {f} が違う\n--- WSL\n{wout}\n--- runner\n{rout}"
-                );
-            }
-            assert!(
-                !w.join("bad-encoding").exists() && !r.join("bad-encoding").exists(),
-                "{label}: ASCII の UTF-16LE でない本文を渡した"
-            );
-            assert_eq!(
-                Self::read(&self.record("wsl")),
-                Self::read(&self.record("rn")),
-                "{label}: 記録が違う\n--- WSL\n{wout}\n--- runner\n{rout}"
-            );
-            assert_eq!(
-                Self::read(&self.managed("wsl")),
-                Self::read(&self.managed("rn")),
-                "{label}: managed.json が違う"
-            );
-        }
-    }
-
-    /// WSL の script と同じ状態から流し、同じ本文を pwsh に渡し、同じ値を書き、同じ記録と managed.json を書く (一続きの流れ)
-    #[cfg(unix)]
-    #[test]
-    fn does_what_the_wsl_script_does() {
-        if !parity::available() {
-            return;
-        }
-        let p = Pair::new();
-        p.step("初めて書く", Run::Apply, 0, Kind::Ok);
-        p.step("揃っている", Run::Apply, 0, Kind::Ok);
-        p.set_managed("{\n    \"sShortDate\": \"yyyy-MM-dd\",\n    \"sTimeFormat\": \"HH:mm:ss\",\n    \"sShortTime\": \"H:mm\"\n}\n");
-        p.step("managed.json を変えた", Run::Apply, 0, Kind::Ok);
-        p.edit_win(&|v| v["values"]["sShortDate"]["current"] = "yyyy/MM/dd".into());
-        p.step("Windows で変えた", Run::Apply, 1, Kind::Manual);
-        p.step("--force", Run::Force, 0, Kind::Ok);
-        p.edit_win(&|v| {
-            v["locale"] = "ja-JP".into();
-            for (n, d) in [
-                ("sShortDate", "yyyy/MM/dd"),
-                ("sTimeFormat", "H:mm:ss"),
-                ("sShortTime", "H:mm"),
-            ] {
-                v["values"][n] = serde_json::json!({"current": d, "default": d});
-            }
-        });
-        p.step("地域を変えた", Run::Apply, 1, Kind::Manual);
-        p.step("dry-run の衝突", Run::Dry, 1, Kind::Manual);
-        p.git_init();
-        p.step("取り込む", Run::Import, 0, Kind::Ok);
-        p.step("取り込んだ後", Run::Apply, 0, Kind::Ok);
-    }
-
-    /// WSL の試験のほかのケースも、同じ状態から流して突き合わせる
-    #[cfg(unix)]
-    #[test]
-    fn matches_the_wsl_script_in_each_case() {
-        if !parity::available() {
-            return;
-        }
-        type Prep = Box<dyn Fn(&Pair)>;
-        /// 名前・用意・流し方 (WSL の終了コードと runner の行の種類) の組
-        type Case = (&'static str, Prep, Vec<(Run, i32, Kind)>);
-        let want_all: Prep = Box::new(|p| {
-            p.edit_win(&|v| {
-                for (n, w) in [
-                    ("sShortDate", "yyyy-MM-dd"),
-                    ("sTimeFormat", "HH:mm:ss"),
-                    ("sShortTime", "HH:mm"),
-                ] {
-                    v["values"][n]["current"] = w.into();
-                }
-            })
-        });
-        let deny = |e: i64| -> Prep {
-            Box::new(move |p| p.edit_win(&|v| v["deny"] = serde_json::json!({"sShortTime": e})))
-        };
-        let cases: Vec<Case> = vec![
-            ("もう持つ値", want_all, vec![(Run::Apply, 0, Kind::Ok)]),
-            (
-                "記録の無い衝突",
-                Box::new(|p| {
-                    p.edit_win(&|v| v["values"]["sShortDate"]["current"] = "yyyy/MM/dd".into())
-                }),
-                vec![(Run::Apply, 1, Kind::Manual), (Run::Force, 0, Kind::Ok)],
-            ),
-            (
-                "dry-run",
-                Box::new(|_| {}),
-                vec![(Run::Dry, 0, Kind::Missing), (Run::Apply, 0, Kind::Ok)],
-            ),
-            ("書けない値", deny(87), vec![(Run::Apply, 1, Kind::Failed)]),
-            (
-                "グループポリシー",
-                deny(1260),
-                vec![(Run::Apply, 0, Kind::Manual), (Run::Apply, 0, Kind::Manual)],
-            ),
-            (
-                "読み戻すと違う値",
-                Box::new(|p| p.edit_win(&|v| v["stuck"] = serde_json::json!(["sShortDate"]))),
-                vec![(Run::Apply, 1, Kind::Failed)],
-            ),
-            (
-                "WM_SETTINGCHANGE を送れない",
-                Box::new(|p| p.edit_win(&|v| v["broadcast_error"] = 1460.into())),
-                vec![(Run::Apply, 0, Kind::Ok)],
-            ),
-            (
-                "日本語や ' を含む形式",
-                Box::new(|p| {
-                    p.set_managed("{\n    \"sShortDate\": \"yyyy'年'M'月'd'日'\",\n    \"sTimeFormat\": \"HH:mm:ss\",\n    \"sShortTime\": \"HH'h'mm 😀\"\n}\n")
-                }),
-                vec![(Run::Apply, 0, Kind::Ok), (Run::Apply, 0, Kind::Ok)],
-            ),
-            (
-                "壊れた記録",
-                Box::new(|p| p.set_record("[]\n")),
-                vec![(Run::Apply, 1, Kind::Failed)],
-            ),
-            (
-                "持つ値が無い",
-                Box::new(|p| p.set_managed("{}\n")),
-                vec![(Run::Apply, 0, Kind::Ok)],
-            ),
-        ];
-        for (label, prep, runs) in cases {
-            let p = Pair::new();
-            prep(&p);
-            for (i, (run, rc, kind)) in runs.into_iter().enumerate() {
-                p.step(&format!("{label} ({}: {run:?})", i + 1), run, rc, kind);
-            }
-        }
-
-        // managed.json から消した値: Windows では戻さず、記録からだけ消す
-        let p = Pair::new();
-        p.step("消す前", Run::Apply, 0, Kind::Ok);
-        p.set_managed("{\n    \"sShortDate\": \"yyyy-MM-dd\",\n    \"sShortTime\": \"HH:mm\"\n}\n");
-        p.step("managed.json から消した値", Run::Apply, 0, Kind::Ok);
-
-        // 取り込み: 衝突が無い (何も取り込まない)・managed.json に commit していない変更がある (止まる)
-        let p = Pair::new();
-        p.git_init();
-        p.step("取り込むものが無い", Run::Import, 0, Kind::Ok);
-        p.edit_win(&|v| v["values"]["sShortDate"]["current"] = "yyyy/MM/dd".into());
-        p.set_managed("{\n    \"sShortDate\": \"yyyy-MM-dd\",\n    \"sTimeFormat\": \"HH:mm:ss\",\n    \"sShortTime\": \"H:mm\"\n}\n");
-        p.step("commit していない変更", Run::Import, 1, Kind::Failed);
-
-        // 書く途中で pwsh が落ちる: どの値が書けたか分からないので記録しない
-        let mut p = Pair::new();
-        p.envs = vec![("FAKE_PWSH_WRITE_RC".into(), "1".into())];
-        p.step("書く途中で落ちる", Run::Apply, 1, Kind::Failed);
-
-        // pwsh が落ちる・決めた形の JSON を返さない: どちらも書かない (WSL は警告して 0、runner は failed)
-        let mut p = Pair::new();
-        p.envs = vec![
-            ("FAKE_PWSH_RC".into(), "1".into()),
-            ("FAKE_PWSH_ERR".into(), "Add-Type: boom".into()),
-        ];
-        p.step("pwsh が落ちる", Run::Apply, 0, Kind::Failed);
-        let mut p = Pair::new();
-        p.envs = vec![("FAKE_PWSH_RAW".into(), "oops".into())];
-        p.step("JSON でない返り", Run::Apply, 0, Kind::Failed);
-    }
-
-    /// WSL の setup が書いた PC を、記録の無い runner が引き継ぐ (受け持ちを切り替えた後の初めての apply)
-    #[cfg(unix)]
-    #[test]
-    fn takes_over_what_the_wsl_script_wrote() {
-        if !parity::available() {
-            return;
-        }
-        let rn_home = |p: &Pair, f: &str| Pair::read(&p.side("rn").join("home").join(f));
-        // 書き直さず、WSL と同じバイト列の記録を作る
-        let p = Pair::new();
-        let (rc, out) = p.wsl(Run::Apply);
-        assert_eq!(rc, 0, "{out}");
-        p.copy_win_to_runner();
-        let (o, out) = p.runner(Run::Apply);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert_eq!(rn_home(&p, "pwsh-modes").as_deref(), Some("read\n"));
-        assert_eq!(rn_home(&p, "writes"), None);
-        assert_eq!(Pair::read(&p.record("rn")), Pair::read(&p.record("wsl")));
-        assert_eq!(Pair::read(&p.record("rn")).as_deref(), Some(RECORD3));
-
-        // WSL が書いた後に設定画面で変えた値: どちらも衝突として触らない (WSL は前回書いた値と比べ、runner は記録が無いので地域の既定と比べる)
-        let p = Pair::new();
-        p.wsl(Run::Apply);
-        p.edit_win_of("wsl", &|v| {
-            v["values"]["sShortDate"]["current"] = "yyyy/MM/dd".into()
-        });
-        p.copy_win_to_runner();
-        let (rc, wout) = p.wsl(Run::Apply);
-        assert_eq!(rc, 1, "{wout}");
-        assert!(
-            wout.contains("!! 衝突: sShortDate は Windows 側で変わっています"),
-            "{wout}"
-        );
-        let (o, rout) = p.runner(Run::Apply);
-        assert_eq!(o.kind, Kind::Manual, "{rout}");
-        assert!(
-            rout.contains(
-                "!! 衝突: sShortDate は、書いた記録が無く、地域 (en-US) の既定とも違います"
-            ),
-            "{rout}"
-        );
-        assert_eq!(rn_home(&p, "writes"), None, "{rout}");
-
-        // managed.json の更新が WSL に届く前に切り替えた: WSL なら記録どおりに書き換えるが、記録の無い runner は「書いた記録が無く」の衝突にする
-        let p = Pair::new();
-        p.wsl(Run::Apply);
-        p.set_managed("{\n    \"sShortDate\": \"yyyy-MM-dd\",\n    \"sTimeFormat\": \"HH:mm:ss\",\n    \"sShortTime\": \"H:mm\"\n}\n");
-        p.copy_win_to_runner();
-        let (o, rout) = p.runner(Run::Apply);
-        assert_eq!(o.kind, Kind::Manual, "{rout}");
-        assert!(
-            rout.contains(
-                "!! 衝突: sShortTime は、書いた記録が無く、地域 (en-US) の既定とも違います"
-            ),
-            "{rout}"
-        );
-        assert!(
-            rout.contains(
-                "managed.json の値で書くなら: dotfiles apply --steps international --force"
-            ),
-            "{rout}"
-        );
-        assert_eq!(rn_home(&p, "writes"), None, "{rout}");
-        let (rc, wout) = p.wsl(Run::Apply);
-        assert_eq!(rc, 0, "{wout}");
-        assert!(
-            wout.contains("sShortTime: \"HH:mm\" → \"H:mm\" (managed.json が更新された)"),
-            "{wout}"
-        );
-
-        // WSL が書いた後に地域の既定に戻した値: WSL は衝突、記録の無い runner は初めて書く (WSL の記録だけが知っている「前に書いた」は
-        // 引き継げない。切り替える直前に WSL の setup を流して解いておく。win/README.md の「受け持ちを runner に切り替える」)
-        let p = Pair::new();
-        p.wsl(Run::Apply);
-        p.edit_win_of("wsl", &|v| {
-            v["values"]["sShortDate"]["current"] = "M/d/yyyy".into()
-        });
-        p.copy_win_to_runner();
-        let (rc, wout) = p.wsl(Run::Apply);
-        assert_eq!(rc, 1, "{wout}");
-        assert!(
-            wout.contains(
-                "!! 衝突: sShortDate は、前回書いた値から地域 (en-US) の既定に戻っています"
-            ),
-            "{wout}"
-        );
-        let (o, rout) = p.runner(Run::Apply);
-        assert_eq!(o.kind, Kind::Ok, "{rout}");
-        assert!(
-            rout.contains(
-                "  sShortDate: \"M/d/yyyy\" → \"yyyy-MM-dd\" (初めて書く。今の値は地域の既定)"
-            ),
-            "{rout}"
         );
     }
 }

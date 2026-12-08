@@ -84,7 +84,7 @@
 # ## 本物の gh を見せない
 #
 # 手元では PATH に本物の gh があり、見えると本物の GitHub API を呼ぶ。要るコマンドだけを
-# symlink で並べた PATH で流す (bootstrap-windows-openssh.test.sh と同じ作り)。偽の gh の shebang は
+# symlink で並べた PATH で流す。偽の gh の shebang は
 # $BASH から作る (サンドボックスに /usr/bin/env が無い)。偽の gh が返す JSON は、本物の API の
 # 応答 (2026-10-15・16 に取ったもの) と同じ形にしてある。
 

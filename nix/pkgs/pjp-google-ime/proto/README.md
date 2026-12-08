@@ -13,7 +13,7 @@ Mozc の protobuf の定義。手を加えずに写している (ライセンス
 
 ## 新しくするとき
 
-新しい版の Google 日本語入力が項目を足すと、`bootstrap-windows-google-ime.sh --import` が
+新しい版の Google 日本語入力が項目を足すと、取り込み (Windows の `dotfiles import google-ime`) が
 「今の .proto に無い項目がある」で止まる。そのときは同じ 3 つを新しい commit から写し直し、
 上の commit を書き換えて、`nix build ./nix#checks.x86_64-linux.pjp-google-ime-unittest` を流す。
 

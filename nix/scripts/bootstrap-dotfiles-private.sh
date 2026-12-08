@@ -5,8 +5,7 @@
 #
 # order: 50
 #
-# ^ setup.sh が読む実行順 (既定と同じ)。中身を読む bootstrap-ssh-config.sh (order: 60)・
-#   bootstrap-windows-ssh-config.sh (order: 91)・bootstrap-windows-google-ime.sh (order: 98) より
+# ^ setup.sh が読む実行順 (既定と同じ)。中身を読む bootstrap-ssh-config.sh (order: 60) より
 #   先に走ればよい。仕組みは nix/README.md「bootstrap の実行順」。
 #
 # ## 何のために
@@ -23,7 +22,7 @@
 #
 # ## 何をするか
 #
-# clone の場所は上から順に決める (bootstrap-windows-google-ime.sh も同じ決め方で読む):
+# clone の場所は上から順に決める:
 #
 #   1. $DOTFILES_PRIVATE_DIR
 #   2. $(ghq root)/github.com/pollenjp/dotfiles-private

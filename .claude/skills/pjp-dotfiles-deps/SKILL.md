@@ -33,7 +33,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 
 | 対象 | わけ |
 | --- | --- |
-| Windows に固定した版 (`deps.toml` の `[[pins]]` の `windows`): OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・Antigravity (agy)・Thorium Reader・herdr-app・herdr-core と、bootstrap の git・gh・pwsh・vs-buildtools・rustup | 版を `win/<名前>/Install-*.ps1`・`win/bootstrap/Install-Bootstrap.ps1` (bootstrap の 5 つ。名前ごとの param) と `nix/pkgs/herdr-core/releases.json` に固定している。repo の口 (`nix/scripts/bootstrap-windows-pin-updates.sh --candidates --json`) が、猶予ごとの上げ先を出す |
+| Windows に固定した版 (`deps.toml` の `[[pins]]` の `windows`): OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・Antigravity (agy)・Thorium Reader・herdr-app・herdr-core と、bootstrap の git・gh・pwsh・vs-buildtools・rustup | 版を `win/<名前>/Install-*.ps1`・`win/bootstrap/Install-Bootstrap.ps1` (bootstrap の 5 つ。名前ごとの param) と `nix/pkgs/herdr-core/releases.json` に固定している。repo の口 (`nix/scripts/windows-pin-updates.sh --candidates --json`) が、猶予ごとの上げ先を出す |
 
 外すもの:
 
@@ -120,11 +120,11 @@ merge の後に、ユーザーが各マシンで打つ。Claude は打たない 
 
 - flake.lock・`nix/pkgs/ntn`・Linux の herdr-core は switch で入る (`--self-update` が本体を pull し、switch が `~/dotfiles` の
   lock も張り直す)
-- Windows に固定した版は、名前ごとに揃い方が違う (`references/windows-pins.md` の「merge の後」)。受け持ちを Windows の runner に切り替えた
-  ホストでは setup は Windows に触らないので、Windows で `dotfiles --self-update apply` (3 つの clone を進めてから `dotfiles apply`) を流す (同じ節)
+- Windows に固定した版は setup が触らない。Windows で `dotfiles --self-update apply` (3 つの clone を進めてから `dotfiles apply`) を流す。
+  名前ごとに揃い方が違う (`references/windows-pins.md` の「merge の後」)
 - mise のグローバルの go・node は setup が上げない (`bootstrap-mise.sh` は claude だけを猶予 1 日で上げ、go・node・usage は入っている
   版のまま)。依存の更新の skill の PC の範囲の案 (上げ先と打つコマンド) を見せ、ユーザーの了承を得てから `mise up go node` を
   打つ (mise の猶予 `dotfiles.mise.minimumReleaseAge` が効く)。了承が無ければ打たない
 - 設定グループ・道具の switch で入れないホスト (グループ minimum でその道具を足していないホストなど。`nix/README.md` の「設定グループ」) では、入れていないもの (ntn・
-  herdr-core・mise の claude・Windows の Claude Code と herdr-app など) を setup も switch も揃えず、上げもしない。この節と
+  herdr-core・mise の claude・Windows の Claude Code と herdr-app など) を setup も switch も runner も揃えず、上げもしない。この節と
   `references/windows-pins.md` の「merge の後」は、入れているホストでのこと

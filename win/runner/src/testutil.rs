@@ -136,9 +136,9 @@ impl Sys for FakeSys {
     }
 }
 
-/// 本物の口 (`RealSys`) で、出す先を端末と見ないもの (`is_terminal` は既定の false)。本物のコマンドを打つ試験 (WSL の script との突き合わせ
-/// など) が `Ctx` に渡す。`RealSys` を渡すと、試験を端末で流したときに `Ctx::say` が `!!` の行を色の字で包み、出力を比べる試験が端末でだけ
-/// 落ちる
+/// 本物の口 (`RealSys`) で、出す先を端末と見ないもの (`is_terminal` は既定の false)。本物のコマンドを打つ試験 (今は Windows だけ) が
+/// `Ctx` に渡す。`RealSys` を渡すと、試験を端末で流したときに `Ctx::say` が `!!` の行を色の字で包み、出力を比べる試験が端末でだけ落ちる
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct RealSysPlain;
 
 impl Sys for RealSysPlain {

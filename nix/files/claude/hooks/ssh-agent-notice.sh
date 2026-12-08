@@ -766,7 +766,7 @@ reason_of() {
 }
 
 # relay_down: 中継が答えないか (op-reason.exe --ssh-agent --status。5 秒で切る)。op-reason.exe は op-reason.json (旧名 claude-op-reason.json) の exe
-# (home-manager が書く WSL のパス。windows-files.json の Windows のホームは、Windows の受け持ちが runner のマシンでは null)。
+# (home-manager が書く WSL のパス)。
 # exe が無い・op-reason.exe が見つからないのも答えないとみなす
 relay_down() {
   local f="${HOME}/.local/state/dotfiles/op-reason.json" exe

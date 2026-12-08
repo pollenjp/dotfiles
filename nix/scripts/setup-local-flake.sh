@@ -43,20 +43,18 @@
 #
 # ## 初期用のホスト initial (--initial)
 #
-# SSH 鍵 (1Password) も gh のログインもまだ無い新しい WSL の PC で、Windows のアプリまで入れるための踏み台。
+# SSH 鍵 (1Password) も gh のログインもまだ無い新しい WSL の PC で、WSL の側の道具を入れるための踏み台 (Windows の側は Windows の runner)。
 # --initial を付けると、雛形を描いたあとで、tmp の例の終わり (「        # };」の行) の後ろに次の塊を差し込む
 # (雛形の heredoc は変えない。変えると雛形の版の印が変わり、全 PC に移す知らせが出るため。ADR 024)。
 #
 #   initial = dotfiles.lib.mkHome {
 #     username = "<$USER>";  system = "<private-host.sh system>";  group = "minimum";
-#     wsl = { enable = true; windowsUserName = "<private-host.sh windows-user か --windows-user>"; windowsFiles.enable = true;
-#             windowsFiles.{claudeCode,herdr,claudeAccounts,claudeDesktop,ntn,openssh}.enable = true; };
+#     wsl = { enable = true; windowsUserName = "<private-host.sh windows-user か --windows-user>"; };
 #     claude = { enable = true; privateSkills.enable = true; };
 #     modules = [ { dotfiles.{herdrCore,ccPages,ntn,git.identity}.enable = true; } ];
 #   };
 #
-# 道具は、設定グループの既定が personal (ADR 057) だったときに入っていたものと同じ (minimum に足す。ADR 109)。Windows の OpenSSH を
-# 固定した版に入れ替える道具 (windowsFiles.openssh) は、前はどのグループでも入れていたので足す (dotfiles-private に登録するホストは全部 on)。
+# 道具は、設定グループの既定が personal (ADR 057) だったときに入っていたものと同じ (minimum に足す。ADR 109)。
 #
 # setup はローカル flake の一番上のホストを既定の対象ホストにするので、initial で当たる。dotfiles-private に登録して merge
 # したら、--force で作り直して外す (initial のほかに手で足した値の無い雛形なので、作り直せば clone の nix/ を読む形になる)。
@@ -66,7 +64,7 @@
 #     手で足す塊を出す
 #   - 書く前に確かめる: Windows のユーザー名が引ける (WSL でなければ private-host.sh が止める)・<Windows のユーザーの
 #     フォルダの親 (DOTFILES_WINDOWS_USERS_DIR。既定 /mnt/c/Users)>/<名前> がある・名前を Nix の文字列にそのまま書ける
-#     (" \ $ と制御文字が無い)。pwsh.exe (PowerShell 7) が無ければ警告する (setup の Windows の手順が pwsh.exe で流すため)
+#     (" \ $ と制御文字が無い)
 #
 # ## tmp の例の Windows のユーザー名
 #
@@ -261,11 +259,6 @@ initial_values() {
     } >&2
     exit 1
   fi
-  if ! command -v pwsh.exe &>/dev/null; then
-    warn "pwsh.exe (PowerShell 7) が見つかりません。setup の Windows の手順 (bootstrap-windows-*) は pwsh.exe で流すので、先に Windows で入れてください:" \
-      "winget install --id Microsoft.PowerShell --exact --source winget" \
-      "(普段のアカウントが管理者でない PC は MSI で入れる。win/README.md の「PowerShell 7 の MSIX の限り」のコマンド)"
-  fi
 }
 
 # 初期用のホスト initial の塊 (先頭の空行・コメント 3 行・mkHome)。字下げは 8 桁 (雛形の homeConfigurations の中)
@@ -273,26 +266,17 @@ initial_block() {
   cat <<EOB
 
         # 初期用のホスト (setup-local-flake.sh --initial が書いた)。SSH 鍵 (1Password) も gh のログインもまだ無い
-        # 新しい WSL の PC で、win/ を配り、Windows のアプリを winget で入れる。dotfiles-private に登録して merge したら、
+        # 新しい WSL の PC で、WSL の側の道具を入れる (Windows の側は Windows の runner)。dotfiles-private に登録して merge したら、
         # setup-local-flake.sh --force で作り直して外す (nix/README.md「新しい WSL の PC」)。
         initial = dotfiles.lib.mkHome {
           username = "${initial_username}";
           system = "${initial_system}";
-          # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr-core・
-          # Windows の Claude Code と herdr-app など) を足す
+          # 設定グループは minimum に、新しい PC の手順で使う道具 (Claude Code 一式・dotfiles の skill の claude-skills・herdr-core
+          # など) を足す
           group = "minimum";
           wsl = {
             enable = true;
             windowsUserName = "${initial_windows_user}";
-            windowsFiles.enable = true;
-            windowsFiles.claudeCode.enable = true;
-            windowsFiles.herdr.enable = true;
-            # claude-personal・claude-work と Claude Desktop は Windows の runner の道具 (WSL の setup は入れない。要約に出る)
-            windowsFiles.claudeAccounts.enable = true;
-            windowsFiles.claudeDesktop.enable = true;
-            windowsFiles.ntn.enable = true;
-            # Windows の OpenSSH を固定した版に入れ替える (minimum では既定で off。登録するホストは on にする)
-            windowsFiles.openssh.enable = true;
           };
           claude.enable = true;
           privateSkills.enable = true;
@@ -724,19 +708,10 @@ if [[ ${write_flake} == 1 ]]; then
         #   wsl = {
         #     enable = true;
         #     # ホスト側 Windows のユーザー名 (例は作り物)。/mnt/c/Users/<名前>/... の組み立てに使う
-        #     # (1Password の op-ssh-sign のパスと、win/ の配り先)。値はこのマシンで:
+        #     # (1Password の op-ssh-sign のパス)。Windows の側の道具は Windows の runner のホストの値 (win/hosts の toml)。
+        #     # 値はこのマシンで:
         #     #   pwsh.exe -NoProfile -Command '\$env:USERNAME'
         #     windowsUserName = "alice";
-        #     # repo 直下の win/ を Windows 側へ配る (反映は ~/dotfiles/setup --update)。
-        #     windowsFiles.enable = true;
-        #     # win/ を配るマシンで入れる Windows の道具 (minimum に入らないので足す。使わない行は消す):
-        #     # Claude Code・herdr と herdr-app・ntn・claude-personal と claude-work・Claude Desktop。最後の 2 つは Windows の
-        #     # runner の道具で、WSL の setup は入れない (要約に出る。runner では win/hosts の toml の [tools] に書く)。
-        #     windowsFiles.claudeCode.enable = true;
-        #     windowsFiles.herdr.enable = true;
-        #     windowsFiles.ntn.enable = true;
-        #     windowsFiles.claudeAccounts.enable = true;
-        #     windowsFiles.claudeDesktop.enable = true;
         #     # WSL から起動された Windows の .exe を、起動元の祖先付きで journald に常時記録する (ADR 012)。
         #     # unit を /etc へ入れるのは ~/dotfiles/setup --update の最後の手順 exe-exec-trace (中で sudo を呼ぶ)。
         #     exeExecTrace.enable = true;
@@ -867,6 +842,6 @@ echo "  ~/dotfiles/setup --update   既存マシンの更新"
 echo "  home-manager switch --flake ~/dotfiles#<ホスト>"
 if [[ ${initial} == 1 ]]; then
   echo
-  echo "次は Nix を入れて、初期用のホスト initial で当てる (Windows のアプリも入る):"
+  echo "次は Nix を入れて、初期用のホスト initial で当てる:"
   echo "  ~/dotfiles/setup --new-machine"
 fi

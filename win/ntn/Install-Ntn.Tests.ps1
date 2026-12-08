@@ -11,7 +11,7 @@
 #     探す)。MSI は見ない。winget のパッケージは zip の中の portable なので、portable を名指しする
 #   - ntn.exe --version の出力 (ntn <版>) から版を拾い、winget show --versions の版の行だけを新しい順に拾う
 #   - PATH で引かれる ntn (winget の置き場所・WinGet\Links なら winget のもの。npm の global の ntn.cmd・cargo のものは other)
-#   - 状態の表の見出しと行・締めの行 (WSL の bootstrap-windows-ntn.sh と runner が読む字)・昇格した PowerShell の締めの行
+#   - 状態の表の見出しと行・締めの行 (runner が読む字)・昇格した PowerShell の締めの行
 #   - 流れ: 入っていなければ入れて pin を足す。動いている ntn があれば何も変えずに止まる。install が落ちたら、打ち直し方を出す
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
@@ -137,7 +137,7 @@ $handNewer = @{ Installed = $Newer; Plan = 'change'; Direction = 'down'; Pinned 
 
 # 状態の表の行
 function Get-Rows { param($State) @(Format-PortableState -Tool $T -State $State -Target $V) }
-Test-Case '見出しはパッケージ名と置き場所 (bootstrap-windows-ntn.sh と runner がこの頭で見分ける)' "ntn (winget の Notion.ntn、$Pkg)" { (Get-Rows (New-State))[0].Text }
+Test-Case '見出しはパッケージ名と置き場所 (runner がこの頭で見分ける)' "ntn (winget の Notion.ntn、$Pkg)" { (Get-Rows (New-State))[0].Text }
 Test-Case '揃っているときの PATH の行' '  PATH の ntn     : winget の portable のもの (置き場所)' { (Get-Rows (New-State))[5].Text }
 Test-Case '版が読めないとき' '  入っている版    : 不明 (ntn.exe --version が読めない)' { (Get-Rows (New-State @{ Installed = $null; Plan = 'change'; Direction = 'unknown' }))[1].Text }
 Test-Case 'PATH でほかの ntn が先なら、その場所を ⚠ で出す' '⚠ PATH の ntn     : C:\Users\u\.cargo\bin\ntn.exe (winget の portable のものではない)' { (Get-Rows (New-State @{ PathKind = 'other'; PathResolved = 'C:\Users\u\.cargo\bin\ntn.exe' }))[5].Text }
@@ -145,7 +145,7 @@ Test-Case 'PATH でほかの ntn が先なら、直し方を ※ で添える' '
 Test-Case '置き場所が PATH に無ければ、足し直し方を ※ で添える' "※ ntn の置き場所がユーザーの PATH に無い。PATH に足すか、winget uninstall --id $Id の後に Install-Ntn で入れ直す" { (Get-Rows (New-State @{ PathKind = 'none'; PathResolved = $null }))[-1].Text }
 Test-Case '入れ替えが要るのに ntn が動いていれば ※ で添える' '※ ntn.exe が 1 個動いている。入れ替えるには、動いている ntn を終わらせる' { (Get-Rows (New-State ($handNewer + @{ BusyCount = 1 })))[-1].Text }
 
-# 締めの行。WSL の bootstrap-windows-ntn.sh と Windows の runner がこの字で、入れるか・揃えるか・知らせるだけかを決め、昇格の行で直し方を選ぶ
+# 締めの行。Windows の runner がこの字で、入れるか・揃えるか・知らせるだけかを決め、昇格の行で直し方を選ぶ
 function Get-Verdict { param($State) (@(Format-PortableVerdict -Tool $T -State $State) | ForEach-Object { "$_" }) -join "`n" }
 Test-Case '入っていなければ、Install-Ntn で入れると出す' '⚠️ ntn が入っていない → Install-Ntn で入れる ⚠️' { Get-Verdict (New-State $missing) }
 Test-Case '版か pin の差があれば、Install-Ntn で揃えると出す' '⚠️ 固定した版と揃っていない → Install-Ntn で揃える ⚠️' { Get-Verdict (New-State $handNewer) }
@@ -207,7 +207,7 @@ function Invoke-Flow {
 $synced = New-State
 Test-Case '-IfMissing は入っていなければ portable を入れ、manifest の場所の ntn.exe を見て pin を足す' "0|install $common --version $V --installer-type portable --accept-package-agreements|pin add --id $Id --exact --accept-source-agreements --disable-interactivity" { $r = Invoke-Flow -States @((New-State $missing), $synced) -IfMissing; "$($r.Code)|$($r.Calls[0])|$($r.Calls[-1])" }
 Test-Case '動いている ntn があれば、winget を 1 つも打たずに止まり、PID とコマンドラインを出す' '1 0 True' { $r = Invoke-Flow -States @((New-State ($handNewer + @{ BusyCount = 1 }))) -Busy 1 -ExeExists; "$($r.Code) $($r.Calls.Count) $($r.Text -like '*1001*ntn.exe api*')" }
-Test-Case 'install が落ちたら、WSL の setup でも runner でも入ると添えて打ち直し方を出す' 'True' { $r = Invoke-Flow -States @((New-State $missing), (New-State $missing)) -FailInstall; $r.Text -like '*ntn が入っていないことがある。ネットワークを確かめて Install-Ntn を打ち直す (dotfiles apply・setup --update でも入る)*' }
+Test-Case 'install が落ちたら、runner でも入ると添えて打ち直し方を出す' 'True' { $r = Invoke-Flow -States @((New-State $missing), (New-State $missing)) -FailInstall; $r.Text -like '*ntn が入っていないことがある。ネットワークを確かめて Install-Ntn を打ち直す (dotfiles apply でも入る)*' }
 Remove-Item -LiteralPath $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($script:Failures -gt 0) {

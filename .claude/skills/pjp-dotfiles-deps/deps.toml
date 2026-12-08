@@ -23,11 +23,11 @@ pkgs_dir = "nix/pkgs/upstream"
 
 # Windows に固定した版 (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・herdr-app・herdr-core と、bootstrap が入れる
 # Git for Windows (git)・GitHub CLI (gh)・Visual Studio Build Tools (vs-buildtools)・rustup)。口の JSON の形は
-# nix/scripts/bootstrap-windows-pin-updates.sh の先頭。会話では名前ごとに聞く (問いの中身は SKILL.md の「人が決めること」)
+# nix/scripts/windows-pin-updates.sh の先頭。会話では名前ごとに聞く (問いの中身は SKILL.md の「人が決めること」)
 [[pins]]
 name = "windows"
-list = ["nix/scripts/bootstrap-windows-pin-updates.sh", "--list", "--json"]
-candidates = ["nix/scripts/bootstrap-windows-pin-updates.sh", "--candidates", "--json"]
+list = ["nix/scripts/windows-pin-updates.sh", "--list", "--json"]
+candidates = ["nix/scripts/windows-pin-updates.sh", "--candidates", "--json"]
 grace_flag = "--grace"
 ask = "interactive"
 

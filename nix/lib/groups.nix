@@ -9,7 +9,7 @@
 #
 # 道具の既定は「グループに入る && そのマシンで効く」。効くかは 2 つで決まる:
 #
-#   env       環境の条件 (下の envs の名前)。そのマシンの事実 (WSL か・win/ を配るか・Linux か) で、グループでは決めない。合わなければ
+#   env       環境の条件 (下の envs の名前)。そのマシンの事実 (WSL か・Linux か) で、グループでは決めない。合わなければ
 #             グループに入っていても既定で off にする (評価で止めない。assertion は、ホストが素の値で書いた誤りのためにだけ残る)
 #   requires  効く条件。ほかの道具の switch (option の path)。どれかが false なら値によらず効かない (既定も off)
 #
@@ -39,7 +39,7 @@
 #               意味を持たせる道具があり (herdrHub は Windows の herdr-app のハブで、Linux では何もしない)、Linux の既定を変えないため
 #     runnerRequiresAny  Windows の runner の側だけの「いずれか 1 つ以上が on」の依存 ([ { tools = [ ... ]; why = "..."; } ])。この道具が on なのに、
 #               tools のすべてが off なら、runner はホストの値を読むときに止める (終了コード 2)。3 agent 横断 (Claude Code・Antigravity・Codex) 用
-#   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。pjpPrivateRepos・windowsGh。下の runnerOnlyTools)
+#   runnerOnlyTools  Windows の runner だけが読む道具 (Nix の option が無く、group.json にも入らない。Windows のアプリと設定の windowsXxx・pjpPrivateRepos・windowsGh。下の runnerOnlyTools)
 #   runnerDeps     runner の止める条件の表 (runner の道具の key → 要る道具の key → わけ)。runnerRequires と runnerOnlyTools の requiredBy を
 #                  合わせたもの。flake の lib.windowsGroups (groups.json の requires・requiresWhy) と lib/host-summary/ が読む
 #   runnerDepsAny  runner の「いずれか 1 つ以上が on」の止める条件の表 (runner の道具の key → [ { tools; why; } ])。
@@ -55,7 +55,7 @@ let
     {
       name = "all";
       label = "全部";
-      description = "道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
+      description = "道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
     }
   ];
 
@@ -63,8 +63,8 @@ let
 
   # 前のグループ (ADR 057) と同じ道具にするために足す道具。書き方は nix/README.md の「設定グループ」の「前のグループから移す」
   removedGroups = {
-    personal = "前の personal と同じにするなら Claude Code・herdr-core・claude-skills・cc-pages・ntn・git の名前とメール (win/ を配るマシンは Windows の Claude Code・herdr-app・claude アカウント・Claude Desktop・ntn も)";
-    company = "前の company と同じにするなら Claude Code・herdr-core (win/ を配るマシンは Windows の Claude Code・herdr-app も) と、ホストで足していた道具";
+    personal = "前の personal と同じにするなら Claude Code・herdr-core・claude-skills・cc-pages・ntn・git の名前とメール (Windows は runner のホストの値の [tools] で Windows の Claude Code・herdr-app・claude アカウント・Claude Desktop・ntn も)";
+    company = "前の company と同じにするなら Claude Code・herdr-core (Windows は runner のホストの値の [tools] で Windows の Claude Code・herdr-app も) と、ホストで足していた道具";
     client = "前の client と同じにするなら、ホストで足していた道具だけ";
   };
 
@@ -79,22 +79,25 @@ let
       doc = "`wsl.enable`";
       off = "WSL でない";
     };
-    windowsFiles = {
-      label = "win/ を配る";
-      doc = "`wsl.windowsFiles.enable`";
-      off = "win/ を配らない";
-    };
-    noWindowsFiles = {
-      label = "win/ を配らない (Windows は runner)";
-      doc = "`wsl.windowsFiles.enable` が false";
-      off = "win/ を配る (Windows は WSL の setup)";
-    };
     windowsUser = {
       label = "Windows のユーザー名がある (WSL)";
       doc = "WSL なら `wsl.onePassword.windowsUserName` (既定は `wsl.windowsUserName`) が null でない (WSL でなければいつも)";
       off = "Windows のユーザー名が無い";
     };
   };
+
+  # Windows のアプリと設定の道具 (runnerOnlyTools の行)。Windows の runner の手順が読む
+  winTool =
+    key: label: extra:
+    {
+      inherit key label;
+      short = shorts.${key} or label;
+      minimum = false;
+      windows = true;
+      requires = [ ];
+      requiredBy = { };
+    }
+    // extra;
 
   tool =
     key: label: option: extra:
@@ -209,12 +212,78 @@ let
 
   # Windows の runner だけが読む道具 (dotfiles-private の docs/adr/111_win_runner_without_gh_*)。Nix の option を持たず、group.json にも
   # 入らない (Linux の setup は読まない。Linux で private な repo を読めない PC は、ローカルの flake で扱う)。runner の groups.json (flake の
-  # lib.windowsGroups) と、ホストの要約の Windows のホストのページにだけ出る
+  # lib.windowsGroups) と、ホストの要約の Windows のホストのページにだけ出る。Windows のアプリと設定の道具 (windowsXxx) もここ (前は
+  # WSL の setup が win/ を配るマシンの option dotfiles.wsl.windowsFiles.<名前>.enable も持っていたが、その仕組みをやめて外した)
   #   key         groups.json の tools のキーと、ホストの値 (win/hosts/*.toml) の [tools] の名前
+  #   label・short  表とポップアップに出す名前・ホストの要約の図の箱に出す短い名前
   #   minimum     minimum に入るか (all には必ず入る)
+  #   windows     ホストの要約の図で「Windows のアプリ」の列に置くか (winTool の道具)
+  #   requires    効く条件 (runner の道具の key)。ホストの要約で、off なら「–」(効かない) と見せるだけで、runner は止めない
   #   requiredBy  この道具が off なのに on にできない道具 (runner の道具の key → わけ)。runner はホストの値を読むときに止め (終了コード 2)、
   #               ホストの要約は評価で止める。わけは runner の止める文に出す
   runnerOnlyTools = [
+    (winTool "windowsClaudeCode" "Windows の Claude Code" { })
+    (winTool "windowsHerdr" "Windows の herdr-app・herdr-core" { })
+    # Windows の T3 Code (desktop app と設定)。Windows の runner の手順 t3-code・t3-code-settings が読む
+    (winTool "windowsT3Code" "Windows の T3 Code" { })
+    # 初回の apply で UAC の確認 (管理者の権限) が出る手順。Windows の runner の手順 claude-accounts が読む。Windows の Claude Code を
+    # 入れるマシンでだけ効く
+    (winTool "windowsClaudeAccounts" "Windows の claude-personal・claude-work" {
+      requires = [ "windowsClaudeCode" ];
+    })
+    # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX。Cowork も使う)。入れるときに UAC の確認 (管理者の権限) が出る。
+    # Windows の runner の手順 claude-desktop だけが読む switch
+    (winTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" { })
+    (winTool "windowsNtn" "Windows の ntn" { })
+    (winTool "windowsCodex" "Windows の Codex CLI" { })
+    (winTool "windowsAgy" "Windows の Antigravity (agy)" { })
+    # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
+    # 初めから入っているので、版を上げるのは minimum の役目にしない (UAC の確認が出て、Windows Installer の不調な PC では落ちる)
+    (winTool "windowsOpenssh" "Windows の OpenSSH (固定した版)" { })
+    # tailnet にログインして使う VPN の道具
+    (winTool "windowsTailscale" "Windows の Tailscale" { })
+    # tailnet から鍵でだけ入れる sshd。PC に外から入る口を開ける
+    (winTool "windowsSshd" "Windows の sshd (Tailscale から鍵で入る)" { })
+    # 自作のアプリ type-clipboard (個人の GitHub の repo の Release の exe)
+    (winTool "windowsTypeClipboard" "Windows の type-clipboard" { })
+    # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch
+    (winTool "windowsThorium" "Windows の Thorium Reader" { })
+    # Windows の Google Chrome (winget の Google.Chrome。machine スコープの MSI で、入れるときだけ UAC の確認が出る)。入っていなければ入れるだけで、
+    # 版は固定しない (Chrome が自分で上げる)。UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない (使うホストが書く。
+    # windowsAgy の /browser も要る)。Windows の runner の手順 chrome が読む
+    (winTool "windowsChrome" "Windows の Google Chrome" {
+      requiredBy.windowsAgy = "Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する";
+    })
+    # Windows の 1Password のデスクトップアプリ (winget の AgileBits.1Password の MSIX。UAC は出ない)。入っていなければ入れるだけで、版は固定しない
+    # (1Password が自分で上げる)。Windows の runner の手順 1password だけが読む switch。1Password を使う設定
+    # (onePassword。WSL の op の wrapper・git の署名・SSH の agent) とは別の switch (アプリを入れるだけで、設定には触らない)
+    (winTool "windowsOnePassword" "Windows の 1Password (デスクトップアプリ)" { })
+    # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」)。アプリごとの switch で、all で on、
+    # minimum では off。Windows の runner の手順 (アプリごとに 1 つ。runner の steps/ensure.rs) だけが読む switch
+    (winTool "windowsEverything" "Windows の Everything" { })
+    (winTool "windowsSevenZip" "Windows の 7-Zip" { })
+    (winTool "windowsNotionApp" "Windows の Notion (デスクトップ版)" { })
+    (winTool "windowsDiscord" "Windows の Discord" { })
+    (winTool "windowsObsStudio" "Windows の OBS Studio" { })
+    (winTool "windowsSlack" "Windows の Slack" { })
+    (winTool "windowsScreenToGif" "Windows の ScreenToGif" { })
+    (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
+    (winTool "windowsNodejs" "Windows の Node.js (LTS)" {
+      requiredBy.windowsAgy = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
+    })
+    # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
+    # utf8-locale・onedrive-removal だけが読む switch。電源の値はホストの値の [power]
+    (winTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" { })
+    (winTool "windowsGoogleImeOnly" "Windows の日本語の入力方式を Google 日本語入力だけにする" { })
+    # 既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にする。HKLM を書くので UAC の確認が出て、効くのは再起動の後
+    (winTool "windowsUtf8Locale" "Windows の既定の文字コードを UTF-8 にする (UAC・再起動)" { })
+    (winTool "windowsOneDriveRemoval" "Windows の OneDrive を外す (リンクしていなければ)" { })
+    # WSL を入れ、distro (ホストの値の [wsl]。既定は Ubuntu-24.04 を u24 の名前で) を入れる。WSL の機能を入れるときだけ UAC の確認が出て、
+    # 効くのは再起動の後。distro の初めてのユーザーを作るのは対話なので手作業。Windows の runner の手順 wsl だけが読む switch
+    (winTool "windowsWsl" "Windows に WSL と distro (ホストの値の [wsl]) を入れる (UAC・再起動)" { })
+    # プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶもの) を共有しない側に揃える。このユーザーの値は
+    # privacy-user、PC 全体の値は privacy-machine (UAC の確認が出る) が書く。Windows の runner の 2 つの手順だけが読む switch
+    (winTool "windowsPrivacy" "Windows のプライバシーの設定を共有しない側に揃える (PC 全体のものは UAC)" { })
     {
       key = "pjpPrivateRepos";
       label = "pollenjp の private な repo (dotfiles-private・agent-skills-private) (Windows)";
@@ -335,10 +404,6 @@ let
     }
   ];
 
-  windowsFilesTool =
-    key: label: name: extra:
-    tool key label [ "wsl" "windowsFiles" name "enable" ] ({ env = [ "windowsFiles" ]; } // extra);
-
   tools = [
     # WSL だけの道具 (WSL でないマシンでは、all でも既定で off)
     (tool "exeExecTrace" ".exe の起動の記録 (WSL)" [ "wsl" "exeExecTrace" "enable" ] { env = [ "wsl" ]; })
@@ -357,8 +422,6 @@ let
       env = [ "linux" ];
       follows = "herdrCore";
     })
-    (windowsFilesTool "windowsClaudeCode" "Windows の Claude Code" "claudeCode" { })
-    (windowsFilesTool "windowsHerdr" "Windows の herdr-app・herdr-core" "herdr" { })
     (tool "cursorAgent" "cursor-agent" [ "cursorAgent" "enable" ] { })
     # T3 Code (CLI と常駐の service・設定)。公式の配布物は Linux 版だけ。claude のアカウント t3 と Claude の設定を前提にするので、
     # claude が off なら効かない
@@ -371,9 +434,6 @@ let
         ]
       ];
     })
-    # Windows の T3 Code (desktop app と設定)。Windows の runner の手順 t3-code・t3-code-settings だけが読む switch (WSL の setup に同じ
-    # 手順は無い)
-    (windowsFilesTool "windowsT3Code" "Windows の T3 Code" "t3Code" { })
     (tool "privateSkills" "private な skill (agent-skills-private の clone)"
       [
         "privateSkills"
@@ -411,21 +471,6 @@ let
         }
       ];
     })
-    # 初回の apply で UAC の確認 (管理者の権限) が出る手順。Windows の runner の手順 claude-accounts だけが読む switch (WSL の setup に
-    # 同じ手順は無い)。Windows の Claude Code を入れるマシンでだけ効く
-    (windowsFilesTool "windowsClaudeAccounts" "Windows の claude-personal・claude-work" "claudeAccounts" {
-      requires = [
-        [
-          "wsl"
-          "windowsFiles"
-          "claudeCode"
-          "enable"
-        ]
-      ];
-    })
-    # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX。Cowork も使う)。入れるときに UAC の確認 (管理者の権限) が出る。
-    # Windows の runner の手順 claude-desktop だけが読む switch (WSL の setup に同じ手順は無い)
-    (windowsFilesTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" "claudeDesktop" { })
     (tool "devTracker" "Notion Dev Tracker" [ "devTracker" "enable" ] {
       runnerRequires = {
         privateSkills = "Dev Tracker の skill と pjp ticket を持つ agent-skills-private";
@@ -434,13 +479,9 @@ let
     # WSL では Windows の 1Password を使い、git の署名の道具の場所を Windows のユーザー名で組み立てる
     (tool "onePassword" "1Password" [ "onePassword" "enable" ] { env = [ "windowsUser" ]; })
     # op-reason の SSH の中継 (Windows の logon の task と、ssh の設定の IdentityAgent・WSL の ssh の向け先)。鍵を使う ssh の通り道を
-    # 替える。Windows の側は runner が置くので、Windows の受け持ちを runner に切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ
-    # 効く。Windows の runner の手順 op-reason・ssh-config と、WSL の option (home/modules/op-reason.nix) が同じ名前で引く
+    # 替える。Windows の側は runner が置き、WSL + 1Password のマシンでだけ効く。Windows の runner の手順 op-reason・ssh-config と、WSL の option (home/modules/op-reason.nix) が同じ名前で引く
     (tool "opReasonSshRelay" "op-reason の SSH の中継" [ "opReason" "sshRelay" "enable" ] {
-      env = [
-        "wsl"
-        "noWindowsFiles"
-      ];
+      env = [ "wsl" ];
       requires = [
         [
           "onePassword"
@@ -449,66 +490,13 @@ let
       ];
     })
     (tool "ntn" "ntn (Notion の CLI)" [ "ntn" "enable" ] { })
-    (windowsFilesTool "windowsNtn" "Windows の ntn" "ntn" { })
     # OpenAI のコーディング エージェントの CLI。Linux は nixpkgs の codex、Windows は winget の OpenAI.Codex (Windows の runner の手順 codex
-    # だけが読む switch。WSL の setup に同じ手順は無い)
+    # が読む)
     (tool "codex" "Codex CLI (OpenAI)" [ "codex" "enable" ] { })
-    (windowsFilesTool "windowsCodex" "Windows の Codex CLI" "codex" { })
     # Google の Antigravity (agy) CLI と ~/.gemini/ の設定一式。Linux は mise (aqua:google-antigravity/antigravity-cli) と
     # home/modules/agy.nix + bootstrap-agy-*、Windows は winget (Google.AntigravityCLI) と Windows の runner の手順 agy* だけが読む switch
     (tool "agy" "Antigravity (agy) 一式" [ "agy" "enable" ] { })
-    (windowsFilesTool "windowsAgy" "Windows の Antigravity (agy)" "agy" {
-      runnerRequires = {
-        windowsNodejs = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
-        windowsChrome = "Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する";
-      };
-    })
-    # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
-    # 初めから入っているので、版を上げるのは minimum の役目にしない (UAC の確認が出て、Windows Installer の不調な PC では落ちる)
-    (windowsFilesTool "windowsOpenssh" "Windows の OpenSSH (固定した版)" "openssh" { })
-    # tailnet にログインして使う VPN の道具
-    (windowsFilesTool "windowsTailscale" "Windows の Tailscale" "tailscale" { })
-    # tailnet から鍵でだけ入れる sshd。PC に外から入る口を開ける
-    (windowsFilesTool "windowsSshd" "Windows の sshd (Tailscale から鍵で入る)" "sshd" { })
-    # 自作のアプリ type-clipboard (個人の GitHub の repo の Release の exe)
-    (windowsFilesTool "windowsTypeClipboard" "Windows の type-clipboard" "typeClipboard" { })
-    # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch (WSL の setup に同じ手順は無い)
-    (windowsFilesTool "windowsThorium" "Windows の Thorium Reader" "thorium" { })
-    # Windows の Google Chrome (winget の Google.Chrome。machine スコープの MSI で、入れるときだけ UAC の確認が出る)。入っていなければ入れるだけで、
-    # 版は固定しない (Chrome が自分で上げる)。UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない (使うホストが書く。
-    # windowsAgy の /browser も要る)。Windows の runner の手順 chrome だけが読む switch (WSL の setup に同じ手順は無い)
-    (windowsFilesTool "windowsChrome" "Windows の Google Chrome" "chrome" { })
-    # Windows の 1Password のデスクトップアプリ (winget の AgileBits.1Password の MSIX。UAC は出ない)。入っていなければ入れるだけで、版は固定しない
-    # (1Password が自分で上げる)。Windows の runner の手順 1password だけが読む switch (WSL の setup に同じ手順は無い)。1Password を使う設定
-    # (onePassword。WSL の op の wrapper・git の署名・SSH の agent) とは別の switch (アプリを入れるだけで、設定には触らない)
-    (windowsFilesTool "windowsOnePassword" "Windows の 1Password (デスクトップアプリ)" "onePassword" { })
     (tool "gitIdentity" "git の名前とメール (pollenjp・pollenjp-sub)" [ "git" "identity" "enable" ] { })
-    # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」)。アプリごとの switch で、all で on、
-    # minimum では off。Windows の runner の手順 (アプリごとに 1 つ。runner の steps/ensure.rs) だけが読む switch (WSL の setup に同じ手順は無い)
-    (windowsFilesTool "windowsEverything" "Windows の Everything" "everything" { })
-    (windowsFilesTool "windowsSevenZip" "Windows の 7-Zip" "sevenZip" { })
-    (windowsFilesTool "windowsNotionApp" "Windows の Notion (デスクトップ版)" "notionApp" { })
-    (windowsFilesTool "windowsDiscord" "Windows の Discord" "discord" { })
-    (windowsFilesTool "windowsObsStudio" "Windows の OBS Studio" "obsStudio" { })
-    (windowsFilesTool "windowsSlack" "Windows の Slack" "slack" { })
-    (windowsFilesTool "windowsScreenToGif" "Windows の ScreenToGif" "screenToGif" { })
-    (windowsFilesTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" "voicemeeter" { })
-    (windowsFilesTool "windowsNodejs" "Windows の Node.js (LTS)" "nodejs" { })
-    # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
-    # utf8-locale・onedrive-removal だけが読む switch (WSL の setup に同じ手順は無い)。電源の値はホストの値の [power]
-    (windowsFilesTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" "power" { })
-    (windowsFilesTool "windowsGoogleImeOnly" "Windows の日本語の入力方式を Google 日本語入力だけにする" "googleImeOnly" { })
-    # 既定の文字コード (ACP・OEMCP・MACCP) を UTF-8 にする。HKLM を書くので UAC の確認が出て、効くのは再起動の後
-    (windowsFilesTool "windowsUtf8Locale" "Windows の既定の文字コードを UTF-8 にする (UAC・再起動)" "utf8Locale" { })
-    (windowsFilesTool "windowsOneDriveRemoval" "Windows の OneDrive を外す (リンクしていなければ)" "oneDriveRemoval"
-      { }
-    )
-    # WSL を入れ、distro (ホストの値の [wsl]。既定は Ubuntu-24.04 を u24 の名前で) を入れる。WSL の機能を入れるときだけ UAC の確認が出て、
-    # 効くのは再起動の後。distro の初めてのユーザーを作るのは対話なので手作業。Windows の runner の手順 wsl だけが読む switch
-    (windowsFilesTool "windowsWsl" "Windows に WSL と distro (ホストの値の [wsl]) を入れる (UAC・再起動)" "wsl" { })
-    # プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶもの) を共有しない側に揃える。このユーザーの値は
-    # privacy-user、PC 全体の値は privacy-machine (UAC の確認が出る) が書く。Windows の runner の 2 つの手順だけが読む switch
-    (windowsFilesTool "windowsPrivacy" "Windows のプライバシーの設定を共有しない側に揃える (PC 全体のものは UAC)" "privacy" { })
   ];
 
   groupNamed =
@@ -558,8 +546,6 @@ in
     {
       linux = isLinux;
       wsl = cfg.wsl.enable;
-      windowsFiles = cfg.wsl.windowsFiles.enable;
-      noWindowsFiles = !cfg.wsl.windowsFiles.enable;
       windowsUser = !cfg.wsl.enable || cfg.wsl.onePassword.windowsUserName != null;
     }
     .${name};

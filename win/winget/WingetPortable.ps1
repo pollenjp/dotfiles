@@ -24,7 +24,7 @@ winget の portable の道具を固定した版に揃える、共通の枠。道
 1 (runner が -IfMissing で入れにいかない)。
 
 状態の表の見出し (「<Name> (winget の <PackageId>、…」) と締めの行の字 (「→ <Command> で入れる」「→ <Command> で揃える」「→ ※ の手順で直す」と、
-見張りの行) は、Windows の runner (win/runner/src/steps/ps1.rs) と WSL の wrapper (nix/scripts/bootstrap-windows-*.sh) が読む。runner の試験は、
+見張りの行) は、Windows の runner (win/runner/src/steps/ps1.rs) が読む。runner の試験は、
 この ps1 の字の $($Tool.Name) と $($Tool.Command) を道具の表の値に替えてから突き合わせるので、その 2 つはこの形のまま書く (変えるときは向こうも直す)。
 
 BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無い UTF-8 を CP932 として読む)。Windows PowerShell 5.1 と PowerShell 7 の
@@ -495,7 +495,7 @@ function Format-PortableState {
 }
 
 # 締めの行 (-Check の最後と、揃えた後の最後)。揃っていれば何も返さない。直すことごとに ⚠️ で始まる行を返す。Windows の runner
-# (win/runner/src/steps/ps1.rs) と WSL の wrapper (nix/scripts/bootstrap-windows-*.sh) は「→ <Command> で入れる」「→ <Command> で揃える」
+# (win/runner/src/steps/ps1.rs) は「→ <Command> で入れる」「→ <Command> で揃える」
 # 「→ ※ の手順で直す」の字で、入れるか・揃えるか・知らせるだけかを決め、見張りの行 (MSI・昇格・道具の見張り) の字で直し方を選ぶ (字を変えるときは
 # 向こうも直す)。見張りに当たれば、その 1 行だけ
 function Format-PortableVerdict {

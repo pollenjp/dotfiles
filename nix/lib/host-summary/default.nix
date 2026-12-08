@@ -22,7 +22,7 @@
 #
 # md は短くする (ホストの値へのリンク・グループと環境・HTML 版の跡の行・図に描けない注記)。図は HTML 版の JS (page.js) が #data の
 # JSON から描く: グループを入れ子の領域 (all ⊃ minimum)、道具を箱、ホストを「入る道具だけを囲む色の線」にし、タブで見せる線を替える。
-# 基本の道具 (switch なし) は minimum の領域に「常に入る」の箱で出す。環境 (WSL か・win/ を配るか・Linux か) は道具でなくマシンの事実
+# 基本の道具 (switch なし) は minimum の領域に「常に入る」の箱で出す。環境 (WSL か・Linux か) は道具でなくマシンの事実
 # なので、図の領域には描かず、ホストの値の節と図の下の説明に 1 行で出す。HTML 版は雛形 page.html に page.css・page.js・本文・JSON を
 # 差し込んだ 1 ファイル (CDN も外のファイルも読まない)。
 #
@@ -82,8 +82,8 @@ let
   ];
 
   # 図の列。minimum の領域に基本の道具 (switch なし) と minimum の道具の switch、all の領域にほかの道具を 2 列と Windows の道具を 1 列。
-  # 列は箱を並べる場所で、道具の種類のラベルではない (Windows の道具の列だけ、効く環境 (win/ を配るマシン・runner) で分け、見出しを
-  # 「Windows のアプリ」にする。効く環境は箱の「–」と環境の行で見せる)
+  # 列は箱を並べる場所で、道具の種類のラベルではない (Windows の道具の列だけ、効く環境 (Windows の runner) で分け、見出しを
+  # 「Windows のアプリ」にする。Windows の道具は Windows のホストのページにだけ出る)
   columnsFor =
     base: rows:
     let
@@ -162,7 +162,7 @@ let
     if !env.linux then
       "macOS"
     else if env.wsl then
-      "WSL · ${if env.windowsFiles then "win/ を配る" else "win/ を配らない (Windows は runner)"}"
+      "WSL"
     else
       "Linux (WSL でない)";
 
@@ -201,7 +201,6 @@ let
       };
       env = {
         wsl = cfg.wsl.enable;
-        windowsFiles = cfg.wsl.windowsFiles.enable;
         linux = isLinux;
       };
       base = map (b: { inherit (b) key label short; }) groups.base;
@@ -223,7 +222,7 @@ let
             short
             minimum
             ;
-          windows = builtins.elem "windowsFiles" t.env;
+          windows = false;
           option = dotted t.option;
           inherit
             value
@@ -911,7 +910,7 @@ let
               short
               minimum
               ;
-            windows = builtins.elem "windowsFiles" t.env;
+            windows = false;
             option = "[tools] ${t.key}";
             inherit
               value
@@ -935,11 +934,12 @@ let
             follows = null;
           }
         ) runnerRows
-        # Windows の runner だけが読む道具 (pjpPrivateRepos・windowsGh)。runner の止める条件 (pjpPrivateRepos は windowsGh が要る) は depReq で引く
+        # Windows の runner だけが読む道具 (Windows のアプリと設定の windowsXxx・pjpPrivateRepos・windowsGh)。効く条件は表の requires (runner の
+        # 道具の key) と、runner の止める条件 (pjpPrivateRepos は windowsGh が要る・windowsAgy は windowsNodejs と windowsChrome が要る) の depReq
         ++ map (
           r:
           let
-            req = depReq r.key;
+            req = lib.unique ((r.requires or [ ]) ++ depReq r.key);
             value = val r.key;
             default = def r.key;
             reqOff = builtins.filter (k: !(val k)) req;
@@ -955,7 +955,7 @@ let
               short
               minimum
               ;
-            windows = false;
+            windows = r.windows or false;
             option = "[tools] ${r.key}";
             inherit
               value
@@ -985,9 +985,9 @@ let
           k = "受け持ち ([runner] enable)";
           v =
             if (toml.runner or { }).enable or false then
-              "runner (dotfiles apply が WSL の setup と同じ手順も書く。WSL の setup は Windows に触らない)"
+              "runner (dotfiles apply が全部の手順を流す)"
             else
-              "WSL の setup (runner は Windows にしか無い手順だけを流す。WSL と同じ手順の道具は Nix のホストの値で決まる)";
+              "書いていない (runner は前に WSL の setup が受け持っていた手順を流さない。WSL から win/ を配る仕組みはやめたので true にする)";
         }
         {
           k = "op-reason の SSH の中継のモード ([opReason] sshRelayMode)";
@@ -1156,7 +1156,7 @@ let
       winRow =
         e:
         "| ${page' "win" e.name} | `${e.d.group.value}` (${groupSource e.d}) | ${
-          if e.d.runner then "runner" else "WSL の setup"
+          if e.d.runner then "runner" else "runner (一部。[runner] enable が false)"
         } | ${countText e.d} | ${listOr "—" (map (x: page' "nix" x.name) (nixOf e.name))} |\n";
     in
     "# 登録したホストの道具\n\n"
@@ -1203,7 +1203,7 @@ let
       winRow =
         e:
         "<tr><td>${page' "win" e.name}</td><td>${codeTag e.d.group.value} (${esc (groupSource e.d)})</td><td>${
-          if e.d.runner then "runner" else "WSL の setup"
+          if e.d.runner then "runner" else "runner (一部。[runner] enable が false)"
         }</td><td>${countText e.d}</td><td>${
           listOr "—" (map (x: page' "nix" x.name) (nixOf e.name))
         }</td></tr>";
@@ -1355,6 +1355,24 @@ let
     } | 効く条件 |\n"
     + "| --- | --- | ${lib.concatMapStringsSep " | " (_: "---") groups.groups} | --- |\n"
     + lib.concatMapStrings (t: toolRow t + "\n") groups.tools
+    + "\n## Windows の runner だけが読む道具\n\n"
+    + "Nix の option を持たず、Windows の runner のホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` で選ぶ。"
+    + "グループごとの既定は、同じ表から書き出す `win/runner/groups.json` (書き方は [win/README.md の「ホストの値」](../win/README.md#ホストの値))。"
+    + "表の道具のうち runner も読むもの (`privateSkills`・`herdrHub` など) は、上の表と同じ名前で `[tools]` に書く。\n\n"
+    + "| 道具 | `[tools]` | ${lib.concatMapStringsSep " | " (g: "`${g.name}`") groups.groups} | 効く条件 |\n"
+    + "| --- | --- | ${lib.concatMapStringsSep " | " (_: "---") groups.groups} | --- |\n"
+    + lib.concatMapStrings (
+      r:
+      "| ${r.label} | `${r.key}` | ${
+        lib.concatMapStringsSep " | " (g: onoff (groups.inGroup g.name r)) groups.groups
+      } | ${
+        lib.concatStringsSep "・" (
+          map (k: "`${k}`") (
+            lib.unique ((r.requires or [ ]) ++ builtins.attrNames (groups.runnerDeps.${r.key} or { }))
+          )
+        )
+      } |\n"
+    ) groups.runnerOnlyTools
     + "\n## 作り物のホストの値\n\n"
     + "`nix/lib/group-examples.nix` のホスト (値は作り物)。**太字**はホストで決めた値。"
     + "「–」は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない)。\n\n"

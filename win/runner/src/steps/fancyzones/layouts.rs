@@ -1,5 +1,5 @@
 //! repo のファイルの確かめ (managed.json・custom-layouts.json・layout-rules.json)、カスタムレイアウトの段 (`custom-layouts.json` に uuid ごとに足す)、
-//! 横向きの既定の段 (`default-layouts.json`)、取り込み。WSL の `bootstrap-windows-fancyzones.sh` の `managed_problems`・`layout_problems`・
+//! 横向きの既定の段 (`default-layouts.json`)、取り込み。もとの WSL の script (今は無い) の `managed_problems`・`layout_problems`・
 //! `rules_problems`・`sync_layouts`・`sync_default_layout`・`import_layouts` を写したもの (判定・文言・書く中身をそろえる)。
 //!
 //! カスタムレイアウトは、レイアウトごとに PC の中身・repo の中身・前に足した中身 (記録) で決める (中身は jq と同じく値で比べる):

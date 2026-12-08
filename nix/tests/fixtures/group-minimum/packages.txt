@@ -28,7 +28,6 @@ man-db
 mise
 neovim
 pjp-ghq-pull
-pjp-google-ime
 pjp-pr-diff
 pjp-who-is-asking
 procs

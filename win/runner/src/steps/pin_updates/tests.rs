@@ -1,7 +1,7 @@
 //! ## 確かめること
 //!
-//! runner だけの試験 (偽の Sys。Windows の CI でも流れる。WSL の nix/tests/bootstrap-windows-pin-updates.test.sh の setup の手順のケースと、
-//! check-winget-version.test.sh・check-herdr-app-version.test.sh の JSON の口のうち setup が使うもの):
+//! runner だけの試験 (偽の Sys。Windows の CI でも流れる。もとは WSL の setup の手順の試験のケースと、check-winget-version.test.sh・
+//! check-herdr-app-version.test.sh の JSON の口のうち setup が使うもの):
 //! - gh が無い・ログインしていないなら、確かめられないと 1 行出して manual (名前は確かめない)。SSH の会話なら見込みを添える。token は出さない
 //! - 見送っていない新しい版があれば、頼み方の見出しと名前ごとの 1 行 (4 つ以上は頭と末尾と個数) を出し、行は · (終了コードに数えない)。出た日は引かず、
 //!   herdr-app と herdr-core は 1 回で読む
@@ -19,14 +19,11 @@
 //!   打たない。curl が落ちた・無いときは数える。releases.json の誤り・見送りの一覧の誤り・tag を読めない (gh の stderr が先) は 2 つとも確かめられない
 //! - check・dry-run・apply は同じで、何も書かない
 //! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of
-//! - WSL の script の字と比べる (見出し・keys.json の注意・知らせる文・名前の並び・名前ごとの題と ps1 と param と変数と版の形と例と Preview・herdr-app・herdr-core の
-//!   取得元と title・誤りの文の形)
+//! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview・herdr-app・herdr-core の取得元と title・誤りの文の形)
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
 //! - WSL の check-winget-version.sh --json <名前>・check-herdr-app-version.sh --json と runner の口を、同じ偽の gh・curl と同じ repo のファイルで流し、
 //!   新しい版 (と見送った理由) か、確かめられなかったときの stderr の行が同じ
-//! - WSL の bootstrap-windows-pin-updates.sh (本物の check-*.sh を呼ぶ) と runner の手順を同じ状態から流し、知らせる文と、打った gh・curl の引数と順が
-//!   同じ (repo の本物の ps1・見送りの一覧・releases.json でも)
 //! - 比べ方が sort -V と同じ
 
 use super::herdr::{SHA_KEYS, artifact_url, final_status, title_of};
@@ -1377,7 +1374,7 @@ fn run_split_separates_stderr() {
     assert!(sys.calls.borrow()[0].stdout_only);
 }
 
-// ------------------------------------------------------------------ WSL の script の字
+// ------------------------------------------------------------------ check-*.sh の字
 
 fn script_text(rel: &str) -> String {
     let p = crate::context::join_segments(
@@ -1388,55 +1385,6 @@ fn script_text(rel: &str) -> String {
     std::fs::read_to_string(&p)
         .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
         .replace("\r\n", "\n")
-}
-
-/// 知らせる文・名前の並びは WSL の bootstrap-windows-pin-updates.sh と同じ字
-#[test]
-fn notice_texts_match_the_wsl_script() {
-    let s = script_text("nix/scripts/bootstrap-windows-pin-updates.sh");
-    assert!(s.contains(&format!("all_names=({})", NAMES.join(" "))));
-    assert!(s.contains(&format!("warn \"{HEADING}\" \\")));
-    for note in KEYS_NOTE {
-        assert!(s.contains(&format!("\"{note}\"")), "{note}");
-    }
-    assert!(s.contains(&format!("warn \"{NOT_LOGGED_IN}\"")));
-    // gh が無いときは、直し方だけが違う
-    let (head, _) = NO_GH.split_once("gh が見つからない。").unwrap();
-    assert!(s.contains(&format!(
-        "warn \"{head}gh が見つからない。home-manager switch の後に流し直す)。\""
-    )));
-    assert!(s.contains(&format!(
-        "echo \"{NONE_PREFIX}$(printf '%s・' \"${{names[@]}}\" | sed 's/・$//'))。\""
-    )));
-    assert!(s.contains(&format!(
-        "warn \"{FAILED_PREFIX}$(printf '%s・' \"${{failed[@]}}\" | sed 's/・$//') ($(reason_of \"${{failed[0]}}\"))。setup は続けます。\""
-    )));
-    // 1 行の形 (3 つまでは並べ、4 つ以上は頭と末尾と個数)・名前ごとの待つ上限・gh のログインの見方
-    assert!(
-        s.contains(r#"elif ($n | length) <= 3 then "\(.title): \(.pinned) → \($n | join("・"))""#)
-    );
-    assert!(s.contains(
-        r#"else "\(.title): \(.pinned) → \($n[0])・…・\($n[-1]) (新しい版 \($n | length) 個)""#
-    ));
-    assert!(s.contains(&format!("if ! fetch \"${{name}}\" {LIMIT_SECS} 0; then")));
-    assert!(s.contains("if ! gh auth token &>/dev/null; then"));
-    assert!(s.contains("echo \"${limit} 秒で返らなかった\" >\"${tmp}/${name}.err\""));
-    // 名前の on/off (WSL の記録の欄) と bootstrap の clone の場所
-    assert!(s.contains("ntn) key=ntn ;;") && s.contains("claude-code) key=claudeCode ;;"));
-    assert!(
-        s.contains("herdr-app | herdr-core)\n      [[ ${windows_herdr} != false ]] || continue")
-    );
-    assert!(s.contains("tailscale)\n      [[ ${windows_tailscale} == true ]] || continue"));
-    assert!(s.contains(
-        "git | gh | pwsh | vs-buildtools | rustup | ghq | fzf | starship)\n      ((bootstrapped)) || continue"
-    ));
-    assert!(s.contains("${windows_home}/ghq/github.com/pollenjp/dotfiles/.git"));
-    // reason_of は空でない最初の 2 行を「 / 」でつなぐ
-    assert!(
-        s.contains("line=${line#'!! '}")
-            && s.contains("out+=\"${out:+ / }${line}\"")
-            && s.contains("if ((n == 2)); then")
-    );
 }
 
 /// 版の正規表現を、runner の欄の数にする
@@ -1677,7 +1625,7 @@ fn reads_the_real_repo_files() {
     }
 }
 
-// ------------------------------------------------------------------ WSL の版との突き合わせ
+// ------------------------------------------------------------------ check-*.sh との突き合わせ
 
 #[cfg(unix)]
 mod parity {
@@ -1766,7 +1714,7 @@ exit "${rc}"
         sys_bin: PathBuf,
         fake_bin: PathBuf,
         repo: PathBuf,
-        /// WSL の HOME (windows-files.json・group.json)
+        /// check-*.sh を流す HOME
         wsl_home: PathBuf,
         /// Windows のホーム (bootstrap の clone を見る所。WSL の windowsHome と runner の %USERPROFILE%)
         win_home: PathBuf,
@@ -1809,11 +1757,7 @@ exit "${rc}"
                 write_repo(&repo);
                 let scripts = repo.join("nix").join("scripts");
                 std::fs::create_dir_all(&scripts).unwrap();
-                for s in [
-                    "bootstrap-windows-pin-updates.sh",
-                    "check-winget-version.sh",
-                    "check-herdr-app-version.sh",
-                ] {
+                for s in ["check-winget-version.sh", "check-herdr-app-version.sh"] {
                     std::fs::copy(
                         bash::repo_file(&format!("nix/scripts/{s}")),
                         scripts.join(s),
@@ -1897,39 +1841,6 @@ exit "${rc}"
             }
         }
 
-        /// WSL の記録 (windows-files.json・group.json) と、Windows の bootstrap の clone。`opt_in` は tailscale・codex・agy・thorium の switch (どれも
-        /// minimum では off の道具で、同じ値にして流す)
-        fn state(&self, ntn: bool, claude: bool, herdr: bool, opt_in: bool, boot: bool) {
-            let d = self.wsl_home.join(".local/state/dotfiles");
-            std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(
-                d.join("windows-files.json"),
-                json!({"claudeCode": claude, "enable": true, "ntn": ntn, "typeClipboard": false, "version": 1,
-                       "windowsHome": self.win_home.display().to_string()})
-                .to_string(),
-            )
-            .unwrap();
-            std::fs::write(
-                d.join("group.json"),
-                json!({"group": "minimum", "tools": {"windowsHerdr": herdr, "windowsOpenssh": herdr, "windowsTailscale": opt_in, "windowsCodex": opt_in, "windowsAgy": opt_in, "windowsThorium": opt_in}, "version": 2})
-                    .to_string(),
-            )
-            .unwrap();
-            let git = self.win_home.join("ghq/github.com/pollenjp/dotfiles/.git");
-            if boot {
-                std::fs::create_dir_all(&git).unwrap();
-            } else if git.exists() {
-                std::fs::remove_dir_all(&git).unwrap();
-            }
-        }
-
-        /// 同じ状態の、runner のホストの値 (`opt_in` は tailscale・codex・agy・thorium の switch。openssh の switch は `herdr` に合わせる)
-        fn host(ntn: bool, claude: bool, herdr: bool, opt_in: bool) -> String {
-            format!(
-                "[tools]\nwindowsNtn = {ntn}\nwindowsClaudeCode = {claude}\nwindowsHerdr = {herdr}\nwindowsOpenssh = {herdr}\nwindowsTailscale = {opt_in}\nwindowsCodex = {opt_in}\nwindowsAgy = {opt_in}\nwindowsNodejs = {opt_in}\nwindowsChrome = {opt_in}\nwindowsThorium = {opt_in}\n"
-            )
-        }
-
         fn log(&self, side: &str) -> Vec<String> {
             std::fs::read_to_string(self.root.join(format!("{side}.log")))
                 .unwrap_or_default()
@@ -1971,37 +1882,6 @@ exit "${rc}"
                 lines(&o.stdout),
                 lines(&o.stderr),
             )
-        }
-
-        /// WSL の setup の手順 (stdout と stderr を届いた順に 1 つの pipe で)
-        fn wsl_setup(&self, gh: bool) -> Vec<String> {
-            let mut path = self.sys_bin.display().to_string();
-            if gh {
-                path = format!("{}:{path}", self.fake_bin.display());
-            }
-            let o = Command::new(self.sys_bin.join("bash"))
-                .arg("-c")
-                .arg("exec 2>&1; exec \"$0\" \"$@\"")
-                .arg(self.sys_bin.join("bash"))
-                .arg(
-                    self.repo
-                        .join("nix/scripts/bootstrap-windows-pin-updates.sh"),
-                )
-                .env_clear()
-                .env("HOME", &self.wsl_home)
-                .env("PATH", path)
-                .env("FAKE_DIR", self.fx())
-                .env("FAKE_LOG", self.root.join("wsl.log"))
-                .env("TMPDIR", self.root.join("tmp"))
-                .env("LC_ALL", "C.UTF-8")
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            assert_eq!(o.status.code(), Some(0), "WSL の setup の手順は exit 0");
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect()
         }
 
         /// runner の側の外のコマンドの口 (偽の gh・curl を本物の口で打つ)
@@ -2050,11 +1930,6 @@ exit "${rc}"
                     .map(str::to_string)
                     .collect(),
             )
-        }
-
-        /// runner の手順の出力
-        fn runner_setup(&self, host: &str, gh: bool) -> (Vec<Outcome>, Vec<String>) {
-            self.with_ctx(host, gh, |ctx| PinUpdates.run(ctx, Mode::Check))
         }
 
         /// winget の 1 つの名前の口を両方で流して比べる
@@ -2146,37 +2021,6 @@ exit "${rc}"
                 }
             }
             assert_eq!(self.log("wsl"), self.log("rn"), "打った gh と curl");
-        }
-
-        /// setup の手順を両方で流し、知らせる文と、打った gh・curl を比べる
-        fn same_setup(
-            &self,
-            ntn: bool,
-            claude: bool,
-            herdr: bool,
-            opt_in: bool,
-            boot: bool,
-            gh: bool,
-        ) -> Vec<String> {
-            self.state(ntn, claude, herdr, opt_in, boot);
-            self.reset_logs();
-            let wsl = self.wsl_setup(gh);
-            let (outcomes, rn) = self.runner_setup(&Self::host(ntn, claude, herdr, opt_in), gh);
-            // runner が変えたのは、確かめられなかったときの「setup は続けます。」と、gh が無いときの直し方だけ
-            let wsl: Vec<String> = wsl
-                .into_iter()
-                .map(|l| l.replace("。setup は続けます。", "。"))
-                .map(|l| {
-                    l.replace(
-                        "gh が見つからない。home-manager switch の後に流し直す",
-                        "gh が見つからない。gh は -Gh または -Private の bootstrap (win/bootstrap/Install-Bootstrap.ps1 -Gh) が入れる。入れた後に流し直す",
-                    )
-                })
-                .collect();
-            assert_eq!(wsl, rn, "知らせる文");
-            assert_eq!(self.log("wsl"), self.log("rn"), "打った gh と curl");
-            assert!(!outcomes.is_empty());
-            rn
         }
     }
 
@@ -2417,116 +2261,6 @@ exit "${rc}"
             herdr::RELEASES_REL,
             releases_json("0.1.15", "0.1.21", "\"2\""),
         );
-        p.same_herdr();
-    }
-
-    /// setup の手順: 新しい版 (4 つ以上・見送り・Preview・keys.json の注意)・確かめられない名前・新しい版が無い・名前の on/off・gh が無い・ログインしていない
-    #[test]
-    fn setup_matches_bootstrap_windows_pin_updates() {
-        let Some(p) = Pw::new(false) else { return };
-        for s in SPECS {
-            p.contents(s.name, &[pinned_of(s.name)]);
-        }
-        p.tags("herdr-app", &["v0.1.15"]);
-        p.tags("herdr-core", &["v0.1.21"]);
-        // 新しい版が無い
-        let rn = p.same_setup(true, true, true, true, true, true);
-        assert!(rn[0].starts_with(NONE_PREFIX), "{rn:?}");
-        // 新しい版がある (4 つ以上・見送り・Preview・ファイル・keys.json の注意・成果物の無い版)
-        p.contents("ghq", &["1.12.0", "1.12.1", "Preview", "file:1.12.2"]);
-        p.contents(
-            "claude-code",
-            &[
-                "2.1.318", "2.1.321", "2.1.322", "2.1.323", "2.1.325", "2.1.330",
-            ],
-        );
-        p.contents("gh", &["2.103.3", "2.104.0", "2.105.0"]);
-        p.contents(
-            "ntn",
-            &["0.23.28", "0.23.29", "0.23.30", "0.23.31", "0.23.32"],
-        );
-        p.contents("openssh", &["10.1.0.0", "10.1.0.1", "10.1.0.2", "10.1.0.3"]);
-        p.contents("codex", &["0.169.1", "0.170.0", "0.171.0", "0.172.0"]);
-        p.write(
-            "win/bootstrap/skipped-versions/gh.txt",
-            "2.104.0 速すぎた\n",
-        );
-        p.tags("herdr-app", &["v0.1.15", "v0.1.16"]);
-        p.tags("herdr-core", &["v0.1.21", "v0.1.22", "v0.1.23"]);
-        p.head(&artifact_url("core", "0.1.23"), "HTTP/2 404\r\n\r\n", 0, "");
-        let rn = p.same_setup(true, true, true, true, true, true);
-        assert!(rn.iter().any(|l| l.ends_with(KEYS_NOTE[1])), "{rn:?}");
-        // 名前の on/off
-        p.same_setup(false, false, true, false, false, true);
-        p.same_setup(true, true, false, true, true, true);
-        // 確かめられない名前 (ほかの新しい版は知らせる)
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("openssh"))),
-            "{}",
-            1,
-            "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n",
-        );
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("ntn"))),
-            "not json",
-            0,
-            "",
-        );
-        let rn = p.same_setup(true, true, true, true, true, true);
-        assert!(
-            rn.last()
-                .unwrap()
-                .starts_with(&format!("!! {FAILED_PREFIX}openssh・ntn (")),
-            "{rn:?}"
-        );
-        p.api(
-            "repos/herdrdev/herdr-app/tags?per_page=100",
-            "{}",
-            1,
-            "gh: Bad credentials (HTTP 401)\n",
-        );
-        p.same_setup(true, true, true, true, true, true);
-        // gh が無い・ログインしていない
-        p.same_setup(true, true, true, true, true, false);
-        std::fs::write(p.fx().join("nologin"), "").unwrap();
-        let rn = p.same_setup(true, true, true, true, true, true);
-        assert_eq!(rn, vec![format!("!! {NOT_LOGGED_IN}")]);
-    }
-
-    /// repo の本物の ps1・見送りの一覧・releases.json で、setup の手順を両方で流す (どの名前にも新しい版 99.0.0 を答えさせる)
-    #[test]
-    fn setup_matches_on_the_real_repo_files() {
-        let Some(p) = Pw::new(true) else { return };
-        p.api(
-            "default-contents",
-            &json!([{"name": "0.0.1", "type": "dir"}, {"name": "99.0.0", "type": "dir"}])
-                .to_string(),
-            0,
-            "",
-        );
-        p.api(
-            "default-tags",
-            &json!([{"name": "v0.0.1"}, {"name": "v99.0.0"}]).to_string(),
-            0,
-            "",
-        );
-        // pwsh は 7.6 の線の 4 つの数の版だけを読む (7.7 の版と Preview は数えない)
-        p.contents("pwsh", &["7.6.9.0", "7.6.99.0", "7.7.0.0", "Preview"]);
-        // 作り物の名前は default のファイルを指す (偽の gh が default-contents.json・default-tags.json を読む)
-        let rn = p.same_setup(true, true, true, true, true, true);
-        assert_eq!(rn[0], format!("!! {HEADING}"));
-        assert_eq!(rn.len(), 1 + NAMES.len() + 2, "{rn:?}");
-        for l in &rn[1..=NAMES.len()] {
-            let want = if l.contains("PowerShell 7") {
-                " → 7.6.99.0"
-            } else {
-                " → 99.0.0"
-            };
-            assert!(l.ends_with(want), "{l}");
-        }
-        for s in SPECS {
-            p.same_winget(s.name);
-        }
         p.same_herdr();
     }
 

@@ -246,12 +246,6 @@ jobs:
             exit 1
           fi
 
-      # win/manifest.toml の検証 (ADR 010)。home-manager の評価は manifest を読まない
-      # (ローカル flake からは repo 直下が見えない) ので、flake check では誤りが見つからない。
-      # nix-instantiate だけで動くので devShell は要らない。
-      - name: win/manifest.toml
-        run: ./nix/scripts/bootstrap-windows-files.sh --check
-
       # win/runner/groups.json (Windows の runner が読む設定グループの写し。生成物) が、nix/lib/groups.nix の表から作ったもの
       # (flake の lib.windowsGroupsJson) と同じか (dotfiles-private の docs/adr/060_win_runner_core_*)。flake からは win/ が見えないので
       # checkout の上で比べる。runner の manifest の読み方と Nix の突き合わせは win-runner.yml の Linux の job
@@ -280,27 +274,6 @@ jobs:
             exit 1
           fi
           nix shell --inputs-from ./nix nixpkgs#jq --command ./.github/scripts/release-notes.sh --check
-
-      # win/google-japanese-input/ のテキストの検証 (ADR 015)。flake からは win/ が見えないので
-      # checkout の上で流す。組み立てる道具 (pjp-google-ime) は nix shell で借りる。
-      # CI で確かめるのは config.txtpb と keymap.tsv だけ (辞書は private repo にあり、ランナーに無い)。
-      - name: win/google-japanese-input/
-        run: nix shell ./nix#pjp-google-ime --command ./nix/scripts/bootstrap-windows-google-ime.sh --check
-
-      # win/windows-terminal/managed.json の検証 (ADR 018)。flake からは win/ が見えないので、上と同じく
-      # checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
-      - name: win/windows-terminal/
-        run: nix shell --inputs-from ./nix nixpkgs#jq --command ./nix/scripts/bootstrap-windows-terminal.sh --check
-
-      # win/international/managed.json (Windows の日付と時刻の形式) の検証。flake からは win/ が見えないので、
-      # 上と同じく checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
-      - name: win/international/
-        run: nix shell --inputs-from ./nix nixpkgs#jq --command ./nix/scripts/bootstrap-windows-international.sh --check
-
-      # win/powertoys/fancyzones/ の検証 (ADR 042)。flake からは win/ が見えないので、上と同じく
-      # checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
-      - name: win/powertoys/fancyzones/
-        run: nix shell --inputs-from ./nix nixpkgs#jq --command ./nix/scripts/bootstrap-windows-fancyzones.sh --check
 
       # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-HerdrApp など)。
       # Linux の pwsh で流すので Windows には触らない。flake からは win/ が見えないので、上と同じく checkout の上で

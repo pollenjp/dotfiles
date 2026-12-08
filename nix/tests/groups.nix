@@ -6,13 +6,13 @@
 #
 # ## 確かめること
 #
-#   - 表の各道具の既定が、環境の組 5 つ (WSL で win/ を配る・WSL で win/ を配らない・WSL で Windows のユーザー名を書かない・WSL でない
-#     Linux・macOS) と 2 つのグループのどれでも「グループに入る && 全部の環境の条件 && 全部の効く条件の値」になる (従う道具 (follows) は、
+#   - 表の各道具の既定が、環境の組 4 つ (WSL・WSL で Windows のユーザー名を書かない・WSL でない Linux・macOS) と 2 つのグループの
+#     どれでも「グループに入る && 全部の環境の条件 && 全部の効く条件の値」になる (従う道具 (follows) は、
 #     従う先の道具の値)。options.nix の既定の式と表がずれたら、ここで落ちる
-#   - all を選んだホストは、5 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
+#   - all を選んだホストは、4 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
 #     来た値で assertion が起きず、その system に無い package も入らない)
-#   - minimum に入る道具は osCaBundle・cleanup だけで、minimum で on の道具は、WSL でない Linux でも WSL で win/ を配るマシンでもその 2 つ
-#     (Windows の道具は minimum に入らない。Windows の Chrome (windowsChrome) も all だけ)
+#   - 表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on。runner だけの道具は groups.json の
+#     minimum で全部 off (Windows の Chrome (windowsChrome) も all だけ)
 #   - 表の option が全部ホストの options.dotfiles にあり、bool の option
 #   - グループを書かないホストと group = "minimum" のホストで、表の全 option の値が同じ
 #   - group.json は version 2・group・表の key を全部持つ tools だけで、改行で終わる (段の tiers は無い)
@@ -22,6 +22,7 @@
 #     も書けば通る。herdr.hub.enable (Windows の runner だけが読む) は何も要らない (minimum に herdr.hub.enable だけを書いても通る)
 #   - やめた switch (herdr.enable・devTracker.inbox.enable と、その旧名 claude.devTracker.inbox.enable) は、書いても評価が止まらず、
 #     書いた switch ごとに「はやめました」の警告が 1 つ出る。書かなければ出ない
+#   - やめた dotfiles.wsl.windowsFiles (WSL から win/ を配る仕組み) は、下のどの名前を書いても評価が止まらず、警告が 1 つ出る
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
@@ -66,15 +67,7 @@ let
   # 環境の組 (グループのほかは書かない)。system はどの組も書く (WSL と Linux の組は x86_64-linux。check の system が macOS でも、
   # WSL の組を macOS で組まない)。system が違う組も評価だけなら、どの system のランナーでも流せる
   envs = {
-    wsl-win = {
-      system = "x86_64-linux";
-      wsl = {
-        enable = true;
-        windowsUserName = "user";
-        windowsFiles.enable = true;
-      };
-    };
-    wsl-runner = {
+    wsl = {
       system = "x86_64-linux";
       wsl = {
         enable = true;
@@ -160,25 +153,26 @@ let
   cases = [
     {
       name =
-        "表の各道具の既定が、環境の組 5 つと 2 つのグループで「グループに入る && 環境の条件 && 効く条件」になる"
+        "表の各道具の既定が、環境の組 4 つと 2 つのグループで「グループに入る && 環境の条件 && 効く条件」になる"
         + lib.optionalString (mismatches != [ ]) " (ずれ: ${lib.concatStringsSep "・" mismatches})";
       ok = mismatches == [ ];
     }
     {
       name =
-        "all を選んだホストは、環境の組 5 つのどれでも世代の derivation まで評価できる"
+        "all を選んだホストは、環境の組 4 つのどれでも世代の derivation まで評価できる"
         + lib.optionalString (allStops != [ ]) " (止まる組: ${lib.concatStringsSep "・" allStops})";
       ok = allStops == [ ];
     }
     {
-      name = "minimum に入る道具は osCaBundle・cleanup だけで、minimum で on の道具は、WSL でない Linux でも win/ を配る WSL でもその 2 つ";
+      name = "表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on (runner だけの道具は groups.json の minimum で全部 off)";
       ok =
         minimumKeys == [
           "osCaBundle"
           "cleanup"
         ]
         && onIn minimum == minimumKeys
-        && onIn (cfgOf (envs.wsl-win // { group = "minimum"; })) == minimumKeys;
+        && onIn (cfgOf (envs.wsl // { group = "minimum"; })) == minimumKeys
+        && builtins.all (r: !windowsGroups.groups.minimum.tools.${r.key}) groups.runnerOnlyTools;
     }
     {
       name =
@@ -296,6 +290,27 @@ let
           }) == 1
         && retired { group = "all"; } == [ ]
         && retired { group = "minimum"; } == [ ];
+    }
+    {
+      name = "やめた dotfiles.wsl.windowsFiles は書いても評価が止まらず、警告が 1 つ出る (書かなければ出ない)";
+      ok =
+        let
+          retired =
+            args: builtins.filter (lib.hasInfix "dotfiles.wsl.windowsFiles はやめました") (cfgOf args).warnings;
+          withFiles = envs.wsl // {
+            group = "all";
+            wsl = envs.wsl.wsl // {
+              windowsFiles = {
+                enable = true;
+                claudeCode.enable = false;
+                sshd.authorizedKeys = [ "ssh-ed25519 AAAA test" ];
+              };
+            };
+          };
+        in
+        drvEvaluates withFiles
+        && builtins.length (retired withFiles) == 1
+        && retired (envs.wsl // { group = "all"; }) == [ ];
     }
     {
       name = "ホストが素の値で書いた環境の誤り (WSL でないのに exeExecTrace) は、今までどおり評価で止まる";

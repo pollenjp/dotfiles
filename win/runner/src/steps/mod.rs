@@ -45,7 +45,7 @@ pub mod notion;
 pub mod notion_tokens;
 pub mod op_reason_hook;
 #[cfg(test)]
-mod op_reason_parity;
+mod op_reason_ps1;
 pub mod pending;
 pub mod pin_updates;
 pub mod pjp;
@@ -135,14 +135,14 @@ impl Gate {
 pub struct StepInfo {
     /// `--steps` に渡す名前
     pub id: &'static str,
-    /// 順番 (WSL の `# order:` と同じ数)
+    /// 順番 (もとの WSL の script の `# order:` と同じ数)
     pub order: u16,
     pub title: &'static str,
     pub gate: Gate,
-    /// runner に移したか (false は WSL にしか無い手順)
+    /// runner に移したか (false はまだ無い手順)
     pub ported: bool,
     /// Windows にしか無い手順か (WSL の setup に同じ手順が無い。bootstrap の確かめ・W0-2)。受け持ちによらず runner が受け持ち、
-    /// 受け持ちが WSL のホストの apply でも流す。false は WSL の `bootstrap-windows-*.sh` を写した手順とまだ無い手順で、受け持ちを
+    /// 受け持ちが WSL のホストの apply でも流す。false はもとの WSL の script を写した手順とまだ無い手順で、受け持ちを
     /// runner に切り替えたホストでだけ apply が書く (dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
     pub windows_only: bool,
 }
@@ -321,7 +321,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     for p in pending::PENDING {
         steps.push(Box::new(pending::Pending(p)));
     }
-    // 同じ order は WSL と同じく script の名前 (bootstrap-windows-<id>.sh) の辞書順。id だけで比べると、ある id が別の id の頭に
+    // 同じ order は、もとの WSL の setup と同じく script の名前 (`<id>.sh`) の辞書順。id だけで比べると、ある id が別の id の頭に
     // なっているとき (foo と foo-bar) に順が変わる (script の名前では foo-bar.sh が先。'-' が '.' より前)
     steps.sort_by_key(|s| (s.info().order, format!("{}.sh", s.info().id)));
     steps
@@ -331,9 +331,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 一覧の順番が WSL の setup と同じ (order・同じ order は script の名前の辞書順)・id が重ならない
-    //! - 移した手順と、まだ無い手順の id が WSL の bootstrap-windows-*.sh の名前と同じ
-    //! - WSL の script に `# tool:` があれば、写した手順もまだ無い手順も gate がその道具の switch (まだ無い手順は、行が無ければいつも)
+    //! - 一覧の順番 (order・同じ order は `<id>.sh` の辞書順)・id が重ならない
+    //! - Windows にしか無い手順の一覧
     //! - on/off の決め方 (道具の switch・グループ)
 
     use super::*;
@@ -341,7 +340,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn order_matches_wsl_setup() {
+    fn order_of_steps() {
         let ids: Vec<(u16, &str)> = all()
             .iter()
             .map(|s| (s.info().order, s.info().id))
@@ -444,42 +443,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wsl_scripts_exist_for_every_windows_step() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        // WSL から写した手順 (files・ps1・powershell-profile など) と、まだ無い手順には、同じ名前の WSL の script がある。bootstrap と、
-        // W0-2 などで足す Windows にしか無い手順は WSL の script を持たないので見ない
-        let from_wsl: Vec<&str> = all()
-            .iter()
-            .map(|s| s.info())
-            .filter(|i| !i.windows_only)
-            .map(|i| i.id)
-            .collect();
-        assert!(from_wsl.contains(&"files") && from_wsl.contains(&"powershell-profile"));
-        assert!(from_wsl.contains(&"ssh-config") && from_wsl.contains(&"port-forward"));
-        assert!(from_wsl.contains(&"terminal") && from_wsl.contains(&"powertoys"));
-        assert!(from_wsl.contains(&"fancyzones") && from_wsl.contains(&"international"));
-        assert!(from_wsl.contains(&"google-ime") && from_wsl.contains(&"pin-updates"));
-        for id in from_wsl {
-            let script = repo
-                .join("nix")
-                .join("scripts")
-                .join(format!("bootstrap-windows-{id}.sh"));
-            assert!(script.is_file(), "{} が無い", script.display());
-        }
-        // WSL の Windows の手順は全部、一覧にある (移したか、まだ無いかのどちらか)
-        let ids: Vec<&str> = all().iter().map(|s| s.info().id).collect();
-        for entry in std::fs::read_dir(repo.join("nix").join("scripts")).unwrap() {
-            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-            if let Some(id) = name
-                .strip_prefix("bootstrap-windows-")
-                .and_then(|n| n.strip_suffix(".sh"))
-            {
-                assert!(ids.contains(&id), "{name} が一覧に無い");
-            }
-        }
-    }
-
     /// Windows にしか無い手順は bootstrap と W0-2 の手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
@@ -574,51 +537,6 @@ mod tests {
         for s in all() {
             assert!(s.info().ported || !s.info().windows_only, "{}", s.info().id);
         }
-    }
-
-    /// WSL の script に `# tool:` (setup.sh が読む道具の switch) があれば、写した手順もまだ無い手順も、gate の頭がその道具 (op-reason の
-    /// onePassword・herdr-app の windowsHerdr など)。行が無いまだ無い手順はいつも on (移した手順は windows-files.json の欄に当たる switch でもよい)
-    #[test]
-    fn gates_follow_wsl_tool_lines() {
-        let scripts = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("nix")
-            .join("scripts");
-        let mut tooled = Vec::new();
-        for info in all().iter().map(|s| s.info()).filter(|i| !i.windows_only) {
-            let path = scripts.join(format!("bootstrap-windows-{}.sh", info.id));
-            let text = std::fs::read_to_string(&path).unwrap();
-            // 「# tool: onePassword (dotfiles.onePassword.enable)」の道具の名前
-            let tool = text
-                .lines()
-                .find_map(|l| l.strip_prefix("# tool: "))
-                .and_then(|t| t.split_whitespace().next());
-            match (tool, info.gate) {
-                (Some(t), Gate::Tool(key)) => {
-                    assert_eq!(key, t, "{} の # tool: と gate が違う", path.display());
-                    tooled.push(info.id);
-                }
-                (Some(t), Gate::AllTools(keys)) => {
-                    assert_eq!(keys[0], t, "{} の # tool: と gate が違う", path.display());
-                    tooled.push(info.id);
-                }
-                (Some(_), gate) => {
-                    panic!("{}: # tool: があるのに gate が {gate:?}", path.display())
-                }
-                (None, gate) if !info.ported => assert_eq!(
-                    gate,
-                    Gate::Always,
-                    "{}: まだ無い手順は WSL の # tool: で決める",
-                    info.id
-                ),
-                (None, _) => {}
-            }
-        }
-        assert_eq!(
-            tooled,
-            vec!["op-reason", "openssh", "sshd", "tailscale", "herdr-app"]
-        );
     }
 
     #[test]

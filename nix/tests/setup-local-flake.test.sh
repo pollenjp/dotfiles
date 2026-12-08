@@ -43,7 +43,7 @@
 #     手を入れた flake.nix には書かずに 1 で、手で足す塊と --force --initial を出す。--force --initial は作り直して差し込む
 #   - WSL でない・Windows のユーザー名を引けない・<DOTFILES_WINDOWS_USERS_DIR (既定 /mnt/c/Users)>/<名前> が無い
 #     (候補を出す。Public などは出さない)・名前に " \ $ がある、なら書かずに 1 (flake.nix を作らない)
-#   - pwsh.exe (PowerShell 7) が無ければ、書いたうえで警告する (DOTFILES_SETUP_WARNINGS にも)。日本語と空白を含む名前も書ける
+#   - pwsh.exe (PowerShell 7) が無くても (powershell.exe だけでも)、警告せずに書く。日本語と空白を含む名前も書ける
 #   - tmp の例の Windows のユーザー名: WSL の PC で雛形を描くと (flake.nix が無い・--force)、tmp の例 (コメント) の
 #     windowsUserName の行の名前を、引いた名前 (偽の pwsh.exe が返す値) にする。行はコメントのまま、ほかは render --file と
 #     同じで、ファイル全体が render --file --windows-user <名前> と 1 バイトも違わない (雛形の版の印も変えない)。入れた名前を出す
@@ -566,13 +566,13 @@ else
   ng "--initial (書けない文字)" "rc=$(rc "${c}") $(err "${c}")"
 fi
 
-# 18. pwsh.exe が無く powershell.exe だけ: 書いたうえで PowerShell 7 の警告 (まとめにも)
+# 18. pwsh.exe が無く powershell.exe だけ: 警告せずに書く (setup は Windows の手順を流さない)
 c=$(new_win_case i9)
 : >"${c}/warnings"
 WIN_BIN=${win_ps_bin} DOTFILES_SETUP_WARNINGS="${c}/warnings" run_win "${c}" --initial
-if [[ $(rc "${c}") == 0 && -f ${c}/local/flake.nix ]] && grep -qF 'PowerShell 7' "${c}/err" \
-  && grep -qF 'PowerShell 7' "${c}/warnings"; then
-  ok "--initial: pwsh.exe が無ければ、書いたうえで PowerShell 7 を入れるよう警告する (まとめにも)"
+if [[ $(rc "${c}") == 0 && -f ${c}/local/flake.nix ]] && ! grep -qF 'PowerShell 7' "${c}/err" \
+  && ! grep -qF 'PowerShell 7' "${c}/warnings"; then
+  ok "--initial: pwsh.exe が無くても、警告せずに書く"
 else
   ng "--initial (pwsh.exe が無い)" "rc=$(rc "${c}") $(err "${c}") warnings=$(cat "${c}/warnings")"
 fi

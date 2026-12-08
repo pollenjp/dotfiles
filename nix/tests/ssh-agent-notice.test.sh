@@ -56,7 +56,7 @@
 #     (/usr/bin/ssh を起こす) と署名は今の文のまま。WSL でない・off・欄が無いときも今の文のまま
 #   - 断られたら、op-reason の窓か 1Password に断られた (1Password が画面を伏せたまま約 60 秒で時間切れになったのかもしれない) と言い、
 #     許可して、1Password の画面が出なければアイコンから承認して打ち直す選択肢と回り道を使わない指示を足す。鍵の認証の失敗は、
-#     op-reason.exe --ssh-agent --status (op-reason.exe は claude-op-reason.json の exe。windows-files.json は読まない) が答えなければ
+#     op-reason.exe --ssh-agent --status (op-reason.exe は claude-op-reason.json の exe) が答えなければ
 #     中継に届かないとして、op-reason の task が 1 分のうちに起こし直すと言い、待つか起こし直してから (起き直った中継の最初の署名は
 #     1Password の承認がもう一度要る) 打ち直す選択肢にする。答えれば (たいてい相手に鍵が無いだけ) 黙る。exe が無ければ答えないとみなす
 #
@@ -656,7 +656,7 @@ relay_state() {
   if [[ -n $1 ]]; then printf '%s\n' "$1" >"${f}"; else rm -f "${f}"; fi
 }
 # 偽の op-reason.exe と、それを exe に書いた claude-op-reason.json (中継は on・per-call)。$1: 1 なら --status に答える (0)、
-# 0 なら答えない (1)。windows-files.json は置かない (Windows の受け持ちが runner のマシンでは、そこに Windows のホームが無い)
+# 0 なら答えない (1)
 relay_exe="${work}/relay-win/AppData/Local/Programs/op-reason/op-reason.exe"
 relay_exe_set() {
   mkdir -p "${relay_exe%/*}"

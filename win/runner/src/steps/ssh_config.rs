@@ -1,6 +1,6 @@
-//! ssh-config (order 91): dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`%USERPROFILE%\.ssh\config` を置く。WSL の
-//! `nix/scripts/bootstrap-windows-ssh-config.sh` を写したもの (書く中身・書く先・記録・判定・退避と消し方・確かめをそろえる。受け持ちを runner に
-//! 切り替えた後に、WSL の setup が置いたものを同じものとして引き継ぐため)。
+//! ssh-config (order 91): dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`%USERPROFILE%\.ssh\config` を置く。もとは WSL の
+//! script (今は無い) を写したもの (書く中身・書く先・記録・判定・退避と消し方・確かめをそろえた。受け持ちを runner に切り替えた後に、WSL の
+//! setup が置いたものを同じものとして引き継ぐため)。
 //!
 //! Windows の `ssh.exe` は `%USERPROFILE%\.ssh\config` を読む。そこに WSL と同じ形 (`config` は Include の 1 行、接続先は
 //! `config.d\<名前>.ssh_config`) を置く。`config` と `config.d\<名前>.ssh_config` の 1 つずつを、files と同じ判定 (`deploy::judge`) で決める:
@@ -868,7 +868,7 @@ fn normalize(p: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-ssh-config.test.sh と同じケースに、受け持ちで替える案内を足したもの)
+    //! ## 確かめること
     //!
     //! - 正本 (ssh/) が無い・空なら、何も書かず消さずに · で知らせる
     //! - 初めは config と ssh/ 直下の *.ssh_config (通常のファイル。README・下のディレクトリ・symlink・. で始まる名前は除く) をコピーし、記録を
@@ -879,10 +879,8 @@ mod tests {
     //!   無ければ記録から外すだけ)。.ssh の外を指す記録の鍵には触らない
     //! - check と dry-run は何も書かない (dry-run は --force の上書きと削除を予告する)。壊れた記録・ディレクトリの置き先は止める
     //! - 確かめ: 揃っている / アクセス権 / 読まれないファイル / 旧 clone / 読み終えられない / 呼べない・無い・時間切れ / 区切りと大小の違い
-    //! - 受け持ちが WSL のホストでは、衝突の解き方に WSL の script の --force を出す
-    //! - 順番・on/off・config の中身・旧経路の 1 行・記録の名前・確かめのコマンドと秒数が WSL の script と同じ
-    //! - WSL の script と同じ状態から、同じファイルを書き・消し・退避して同じく記録する。WSL の script が置いたものを、記録の無い runner が変えずに
-    //!   引き継ぐ (bash の版と突き合わせる。bash と jq がある Linux)
+    //! - 受け持ちが runner でないホストでは、衝突の解き方に [runner] enable = true を先に添える
+    //! - on/off は pjpPrivateRepos
     //! - SSH の中継 (ホストの値の opReasonSshRelay。1Password の switch も要る): off なら中継のファイルを置かず、op-reason.exe も呼ばない。on で
     //!   中継が --status に答えれば config.d/00-op-reason-ssh-relay.ssh_config (IdentityAgent が中継の pipe) を置いて記録し、config は変えない。
     //!   2 回目は揃っている。置いた後に答えなければ残して ⚠ (鍵は使えない)。off に戻すと記録どおりに消す。初めてで答えなければ置かずに ⚠。
@@ -891,7 +889,6 @@ mod tests {
     //!   off なのに残っているときは ⚠
 
     use super::*;
-    use crate::hooks::parity;
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::RunResult;
@@ -1648,15 +1645,15 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Copy-Item -LiteralPath '"), "{out}");
-        // 受け持ちが WSL の間は、WSL の script の --force を出す
+        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
         assert!(
-            out.contains("WSL で nix/scripts/bootstrap-windows-ssh-config.sh --force (受け持ちが WSL の setup の間。runner の apply は ssh-config を流さない)"),
+            out.contains("ホストの値を [runner] enable = true にしてから dotfiles apply --steps ssh-config --force (受け持ちが runner でない間は、runner の apply は ssh-config を流さない)"),
             "{out}"
         );
         assert!(
             has_note(
                 &o,
-                "衝突を解くのは WSL の側 (bootstrap-windows-ssh-config.sh)"
+                "衝突を解くのは、ホストの値を [runner] enable = true にしてから ("
             ),
             "{o:?}"
         );
@@ -2050,6 +2047,12 @@ mod tests {
         assert!(c.stderr_only);
     }
 
+    /// private な repo を使わない PC のために pjpPrivateRepos で on/off する (dotfiles-private の docs/adr/111_win_runner_without_gh_*)
+    #[test]
+    fn gate_is_pjp_private_repos() {
+        assert_eq!(SshConfig.info().gate, Gate::Tool("pjpPrivateRepos"));
+    }
+
     #[test]
     fn normalizes_paths_like_the_wsl_script() {
         assert_eq!(
@@ -2059,283 +2062,6 @@ mod tests {
         assert_eq!(
             normalize("c:\\users\\TESTER\\.SSH\\config.d\\B C.ssh_config"),
             "c:/users/tester/.ssh/config.d/b c.ssh_config"
-        );
-    }
-
-    /// 順番・on/off・config の中身・旧経路の 1 行・記録の名前・確かめのコマンドと秒数は WSL の script と同じ (bash の版との突き合わせは Linux でだけ
-    /// 流れるので、Windows の CI でも字で比べる)
-    #[test]
-    fn settings_match_the_wsl_script() {
-        // windows-latest の checkout は CRLF なので、改行をそろえてから比べる
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/scripts/bootstrap-windows-ssh-config.sh",
-        ))
-        .unwrap()
-        .replace("\r\n", "\n");
-        let info = SshConfig.info();
-        assert!(
-            text.lines()
-                .any(|l| l == format!("# order: {}", info.order))
-        );
-        assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
-        // WSL の script は `# tool:` を持たない (win/ を配る WSL は dotfiles-private を読める)。runner は private な repo を使わない PC のために
-        // pjpPrivateRepos で on/off する (dotfiles-private の docs/adr/111_win_runner_without_gh_*)
-        assert_eq!(info.gate, Gate::Tool("pjpPrivateRepos"));
-        let body = text
-            .split_once("config_body() {\n  cat <<'EOF'\n")
-            .and_then(|(_, rest)| rest.split_once("\nEOF\n"))
-            .map(|(body, _)| format!("{body}\n"))
-            .expect("WSL の script に config_body の heredoc が無い");
-        assert_eq!(body, CONFIG_BODY, "WSL の script の config_body と違う");
-        assert!(text.contains(&format!("legacy_line='{LEGACY_LINE}'")));
-        assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
-        assert!(text.contains(&format!(
-            "check_timeout=${{BOOTSTRAP_SSH_CHECK_TIMEOUT:-{CHECK_SECS}}}"
-        )));
-        assert!(text.contains("ssh.exe -v -G nonexistent.invalid </dev/null 2>&1 >/dev/null"));
-        assert!(text.contains(&format!("echo \"  {MANUAL_CHECK}\"")));
-    }
-
-    /// `.ssh` の下のファイル (相対パス → 中身) と、退避 (退避した元の相対パスと中身。名前の日時は WSL と runner で違うので落とす)
-    #[cfg(unix)]
-    type Snapshot = (
-        std::collections::BTreeMap<String, Vec<u8>>,
-        Vec<(String, Vec<u8>)>,
-    );
-
-    /// `.ssh` の下のファイルを、退避 (名前に日時が入る) と、それ以外 (相対パス → 中身) に分けて並べる
-    #[cfg(unix)]
-    fn snapshot(dir: &Path) -> Snapshot {
-        let mut files = std::collections::BTreeMap::new();
-        let mut baks = Vec::new();
-        let mut stack = vec![dir.to_path_buf()];
-        while let Some(d) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for e in entries.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                    continue;
-                }
-                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
-                let bytes = std::fs::read(&p).unwrap();
-                match rel.split_once(".dotfiles-bak-") {
-                    Some((head, _)) => baks.push((head.to_string(), bytes)),
-                    None => {
-                        files.insert(rel, bytes);
-                    }
-                }
-            }
-        }
-        baks.sort();
-        (files, baks)
-    }
-
-    /// WSL の script と runner を同じ状態から流して見比べる 2 つの場所。`root` の下に dotfiles-private・Windows のホーム (`home`)・runner の記録
-    /// (`state`)・WSL の HOME (`wsl`)・偽の ssh.exe (`bin`) を置く
-    #[cfg(unix)]
-    struct Twin {
-        wsl: Env,
-        runner: Env,
-    }
-
-    #[cfg(unix)]
-    impl Twin {
-        fn new() -> Self {
-            Twin {
-                wsl: Env::new(),
-                runner: Env::new(),
-            }
-        }
-
-        /// 両方に同じ変更をする (`f` は場所の root を受ける)
-        fn both(&self, f: impl Fn(&Path)) {
-            f(self.wsl.t.path());
-            f(self.runner.t.path());
-        }
-
-        /// 両方を apply し、終わり方・.ssh の中身・退避・記録が同じかを見る
-        fn apply(&self, force: bool, what: &str) {
-            let mut args = Vec::new();
-            if force {
-                args.push("--force");
-            }
-            let (code, wsl_out) = wsl_run(self.wsl.t.path(), &args);
-            let (o, out) = self.runner.run(
-                &self.runner.sys(Ssh::Ok),
-                RUNNER_HOST,
-                Mode::Apply { force },
-            );
-            assert_eq!(
-                code == 0,
-                o.kind == Kind::Ok,
-                "{what}: WSL の終了コード {code} と runner の行 {o:?}\n--- WSL\n{wsl_out}\n--- runner\n{out}"
-            );
-            assert_eq!(
-                snapshot(&self.runner.ssh()),
-                snapshot(&self.wsl.ssh()),
-                "{what}\n--- WSL\n{wsl_out}\n--- runner\n{out}"
-            );
-            assert_eq!(
-                std::fs::read_to_string(self.runner.record()).ok(),
-                std::fs::read_to_string(wsl_record(self.wsl.t.path())).ok(),
-                "{what}: 記録"
-            );
-        }
-    }
-
-    #[cfg(unix)]
-    fn wsl_record(root: &Path) -> PathBuf {
-        root.join("wsl/.local/state/dotfiles").join(RECORD_FILE)
-    }
-
-    /// WSL の script を、使い捨ての HOME (`<root>/wsl`)・Windows のホーム (`<root>/home`)・dotfiles-private と偽の ssh.exe で流す
-    /// (nix/tests/bootstrap-windows-ssh-config.test.sh と同じ形)。偽の ssh.exe を PATH の頭に置くので、WSL の本物の ssh.exe は呼ばれない
-    #[cfg(unix)]
-    fn wsl_run(root: &Path, args: &[&str]) -> (i32, String) {
-        use std::os::unix::fs::PermissionsExt;
-        let state = root.join("wsl/.local/state/dotfiles/windows-files.json");
-        // WSL の script は Windows のホームが無いと止まる (/mnt/c が見えないとき)
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        if !state.exists() {
-            std::fs::create_dir_all(state.parent().unwrap()).unwrap();
-            std::fs::write(
-                &state,
-                serde_json::json!({"enable": true, "version": 1, "windowsHome": root.join("home")})
-                    .to_string(),
-            )
-            .unwrap();
-        }
-        let bash = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|d| d.join("bash"))
-            .find(|p| p.is_file())
-            .unwrap();
-        let fake = root.join("bin").join("ssh.exe");
-        if !fake.exists() {
-            std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
-            std::fs::write(
-                &fake,
-                format!(
-                    "#!{}\n{}",
-                    bash.display(),
-                    r#"echo "debug1: Reading configuration data C:\\Users\\tester/.ssh/config" >&2
-for f in "${FAKE_WIN_HOME}"/.ssh/config.d/*.ssh_config; do
-  [[ -f ${f} ]] || continue
-  echo "debug1: Reading configuration data C:\\Users\\tester/.ssh/config.d/${f##*/}" >&2
-done
-exit 0
-"#
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let mut path = std::ffi::OsString::from(root.join("bin"));
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap());
-        let o = std::process::Command::new(&bash)
-            .arg(parity::repo_file(
-                "nix/scripts/bootstrap-windows-ssh-config.sh",
-            ))
-            .args(args)
-            .env("HOME", root.join("wsl"))
-            .env("PATH", path)
-            .env("DOTFILES_PRIVATE_DIR", root.join("dotfiles-private"))
-            .env("FAKE_WIN_HOME", root.join("home"))
-            .env_remove("DOTFILES_SETUP_WARNINGS")
-            .env_remove("BOOTSTRAP_SSH_CHECK_TIMEOUT")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        (
-            o.status.code().unwrap_or(-1),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ),
-        )
-    }
-
-    /// WSL の script と同じ状態から、同じファイルを書き・消し・退避して同じく記録する (bash の版と突き合わせる。bash と jq が無ければ飛ばし、CI の
-    /// Linux の job は DOTFILES_WIN_BASH_PARITY=1 で飛ばさない)
-    #[cfg(unix)]
-    #[test]
-    fn writes_the_same_files_as_the_wsl_script() {
-        if !parity::available() {
-            return;
-        }
-        let w = Twin::new();
-        w.both(|r| {
-            let p = r.join("home/.ssh/config.d/zz-tool.ssh_config");
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, "Host tool\n").unwrap();
-        });
-        w.apply(false, "初回");
-        w.apply(false, "2 回目");
-        w.both(|r| {
-            std::fs::write(r.join("dotfiles-private/ssh/a.ssh_config"), "Host a2\n").unwrap()
-        });
-        w.apply(false, "正本の更新");
-        w.both(|r| std::fs::remove_file(r.join("dotfiles-private/ssh/b c.ssh_config")).unwrap());
-        w.apply(false, "正本から消えた");
-        w.both(|r| {
-            std::fs::write(r.join("home/.ssh/config.d/a.ssh_config"), "Host changed\n").unwrap();
-            std::fs::remove_file(r.join("dotfiles-private/ssh/a.ssh_config")).unwrap();
-            std::fs::write(r.join("dotfiles-private/ssh/c.ssh_config"), "Host c\n").unwrap();
-        });
-        w.apply(false, "Windows で変えたものが正本から消えた (衝突)");
-        w.apply(true, "--force で退避して消す");
-        w.both(|r| std::fs::write(r.join("home/.ssh/config"), "Host mine\n").unwrap());
-        w.apply(false, "手で書いた config (衝突)");
-        w.apply(true, "--force で退避して上書き");
-
-        // 旧経路の config・記録の無い同じ中身・記録の無い違う中身
-        let w = Twin::new();
-        w.both(|r| {
-            let ssh = r.join("home/.ssh");
-            std::fs::create_dir_all(ssh.join("config.d")).unwrap();
-            std::fs::write(
-                ssh.join("config"),
-                "\u{feff} Include ~/dotfiles/ssh_config \r\n\r\n",
-            )
-            .unwrap();
-            std::fs::write(ssh.join("config.d/a.ssh_config"), A).unwrap();
-            std::fs::write(ssh.join("config.d/b c.ssh_config"), "Host other\n").unwrap();
-        });
-        w.apply(false, "旧経路の config と、記録の無いファイル");
-        w.apply(true, "--force");
-    }
-
-    /// 受け持ちを切り替えた後の引き継ぎ: WSL の script が置いたものを、記録の無い runner が自分のものとして読む (受け持ちが WSL の間の check は ✔、
-    /// 切り替えた後の apply は変えずに記録だけ作り、記録は WSL の記録と同じ。2 回目も変えない)。bash と jq が無ければ飛ばす
-    #[cfg(unix)]
-    #[test]
-    fn takes_over_what_the_wsl_script_wrote() {
-        if !parity::available() {
-            return;
-        }
-        let e = Env::new();
-        e.put("config.d/zz-tool.ssh_config", "Host tool\n");
-        let (code, out) = wsl_run(e.t.path(), &[]);
-        assert_eq!(code, 0, "{out}");
-        let written = snapshot(&e.ssh());
-        assert_eq!(written.0.len(), 4);
-        let sys = e.sys(Ssh::Ok);
-        let (o, out) = e.run(&sys, WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert_eq!(out.matches("同じです: ").count(), 3, "{out}");
-        assert!(!e.record().exists());
-        for _ in 0..2 {
-            let (o, out) = e.run(&sys, RUNNER_HOST, APPLY);
-            assert_eq!(o.kind, Kind::Ok, "{out}");
-            assert_eq!(snapshot(&e.ssh()), written);
-        }
-        assert_eq!(
-            std::fs::read_to_string(e.record()).unwrap(),
-            std::fs::read_to_string(wsl_record(e.t.path())).unwrap()
         );
     }
 }

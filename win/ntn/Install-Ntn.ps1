@@ -4,8 +4,8 @@ Windows の ntn (Notion の CLI。winget の Notion.ntn) を、決めた版に�
 
 .DESCRIPTION
 dotfiles の win/ntn/Install-Ntn.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
-PowerShell では dotfiles.ps1 の Install-Ntn から呼ぶ (win/README.md の「ntn」)。入れて揃えるのは WSL の setup --update
-(bootstrap-windows-ntn.sh) か、受け持ちを runner に切り替えたホストでは Windows の runner の手順 ntn (dotfiles apply)。
+PowerShell では dotfiles.ps1 の Install-Ntn から呼ぶ (win/README.md の「ntn」)。入れて揃えるのは、受け持ちを runner に切り替えた
+ホストの Windows の runner の手順 ntn (dotfiles apply)。
 
 中身は winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1。win/README.md の「winget の portable の道具」) で、ここは ntn の表だけを
 持つ。常駐も UAC も無いので、版のずれも揃える (herdr のように知らせるだけにしない)。
@@ -36,7 +36,7 @@ param(
 $frame = @((Join-Path $PSScriptRoot 'WingetPortable.ps1'), (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'winget') 'WingetPortable.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $frame) {
-    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply (受け持ちが WSL のホストは WSL の setup --update) で配り直す"
+    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す (受け持ちが runner でないホストは、ホストの値を [runner] enable = true にしてから)"
     if ($MyInvocation.InvocationName -eq '.') { throw $missing }
     Write-Host $missing -ForegroundColor Red
     exit 2
@@ -59,7 +59,7 @@ function Get-NtnTool {
         # manifest の RelativeFilePath。zip の中の形が変わっても読めるよう、無ければ置き場所の下を探す
         ExePath        = 'ntn-x86_64-pc-windows-msvc\ntn.exe'
         ExeSearch      = $true
-        Retry          = 'dotfiles apply・setup --update'
+        Retry          = 'dotfiles apply'
     }
 }
 

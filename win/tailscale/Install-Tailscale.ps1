@@ -11,7 +11,7 @@ winget の Tailscale.Tailscale は machine スコープで、installer は burn 
 管理者でない PowerShell から quiet で流すと UAC が出ずに落ちる。Install-Bootstrap.ps1 の gh と同じ)。入れる・上げるときは
 Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る。
 
-setup (bootstrap-windows-tailscale.sh・runner の tailscale) は入っていないときだけ -IfMissing で入れ、上げはしない。Tailscale は
+runner の手順 tailscale は入っていないときだけ -IfMissing で入れ、上げはしない。Tailscale は
 自分で上がる (自動更新。2024-02 以後に作った tailnet は既定で有効) ので、入っている版の方が新しくても下げず、揃っている扱いにする
 (固定した版は、新しく入れるときの版)。古いときは知らせ、上げるのは人がこのスクリプトを打つ。tailnet へのログインには触らない。
 
@@ -28,7 +28,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 差があれば 1、入っていなければ 3、確かめられなければ 2。
 
 .PARAMETER IfMissing
-入っていなければ固定した版を入れて pin を足す。入っていれば -Check と同じで、上げはしない (setup --update が使う)。
+入っていなければ固定した版を入れて pin を足す。入っていれば -Check と同じで、上げはしない (runner の dotfiles apply が使う)。
 #>
 [CmdletBinding()]
 param(

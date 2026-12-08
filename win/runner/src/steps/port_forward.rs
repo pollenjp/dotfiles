@@ -1,6 +1,6 @@
 //! port-forward (order 99): dotfiles-private の `ssh/port-forward.toml` (ssh の Host 名ごとの port forwarding の組) を JSON にして、
-//! `%USERPROFILE%\.config\port-forward\hosts.json` に置く。WSL の `nix/scripts/bootstrap-windows-port-forward.sh` を写したもの (確かめ・書く中身・
-//! 書く先・記録・判定と退避をそろえる。受け持ちを runner に切り替えた後に、WSL の setup が置いたものを同じものとして引き継ぐため)。
+//! `%USERPROFILE%\.config\port-forward\hosts.json` に置く。もとは WSL の script (今は無い) を写したもの (確かめ・書く中身・書く先・
+//! 記録・判定と退避をそろえた。受け持ちを runner に切り替えた後に、WSL の setup が置いたものを同じものとして引き継ぐため)。
 //!
 //! PowerShell 7 のコマンド pf (`win/port-forward/Start-PortForward.ps1`) は、ssh の Host を選んだ次の画面にこの組を出す。その PC で足した組は pf が
 //! 同じ場所の `local.json` に持ち、この手順は触らない。
@@ -485,7 +485,7 @@ fn counts(hosts: &Hosts) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-port-forward.test.sh と同じケースに、受け持ちで替える案内を足したもの)
+    //! ## 確かめること
     //!
     //! - 正本 (dotfiles-private の ssh/port-forward.toml) が無ければ、何も書かず消さずに · で知らせる
     //! - 初めは hosts.json (version・note・hosts。日本語のメモはそのまま・組の前後の空白は落とす。jq の --indent 2 の形) と記録を書く。2 回目は同じ
@@ -494,13 +494,10 @@ mod tests {
     //! - 正本の誤り (hosts の外のキー・hosts が無い / 表でない・値が配列でない (. の Host 名を囲み忘れた入れ子の表を含む)・文字列でない要素・書き方の
     //!   誤り・port の範囲・同じ手元の port・Host 名の空白・ワイルドカード・- の頭・全角の数字) は、何も書かずに全部を並べる。TOML として読めないときも
     //! - 組の書き方の読み取りが WSL の正規表現と同じ (つなぎ先・IPv6・メモ・空白と改行の扱い)・文字列の逃がし方が jq と同じ
-    //! - 壊れた記録・ディレクトリの置き先は止める。受け持ちが WSL のホストでは、衝突の解き方に WSL の script の --force を出す
-    //! - 順番・on/off・note・記録の名前が WSL の script と同じ
-    //! - WSL の script (本物の nix-instantiate と jq) と同じ正本から、同じバイト列の hosts.json と記録を書き、誤りの文も同じ。WSL の script が置いた
-    //!   hosts.json を、記録の無い runner が変えずに引き継ぐ (bash・jq・nix-instantiate がある Linux)
+    //! - 壊れた記録・ディレクトリの置き先は止める。受け持ちが runner でないホストでは、衝突の解き方に [runner] enable = true を先に添える
+    //! - on/off は pjpPrivateRepos
 
     use super::*;
-    use crate::hooks::parity;
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
@@ -718,16 +715,18 @@ mod tests {
             "{o:?}"
         );
         assert_eq!(e.read(), changed);
-        // 受け持ちが WSL の間は、WSL の script の --force を出す
+        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
         let (o, out) = e.run(WSL_HOST, Mode::Check);
         assert!(
-            out.contains("WSL で nix/scripts/bootstrap-windows-port-forward.sh --force"),
+            out.contains(
+                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps port-forward --force"
+            ),
             "{out}"
         );
         assert!(
             has_note(
                 &o,
-                "衝突を解くのは WSL の側 (bootstrap-windows-port-forward.sh)"
+                "衝突を解くのは、ホストの値を [runner] enable = true にしてから ("
             ),
             "{o:?}"
         );
@@ -891,6 +890,12 @@ mod tests {
         assert!(!in_range("0") && !in_range("65536") && !in_range("00000"));
     }
 
+    /// private な repo を使わない PC のために pjpPrivateRepos で on/off する (dotfiles-private の docs/adr/111_win_runner_without_gh_*)
+    #[test]
+    fn gate_is_pjp_private_repos() {
+        assert_eq!(PortForward.info().gate, Gate::Tool("pjpPrivateRepos"));
+    }
+
     #[test]
     fn writes_strings_like_jq() {
         assert_eq!(jq_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
@@ -914,174 +919,5 @@ mod tests {
         let names: Vec<&str> = hosts.iter().map(|(h, _)| h.as_str()).collect();
         assert_eq!(names, vec!["Zeta", "example", "z日本"]);
         assert_eq!(hosts[1].1, vec!["1"]);
-    }
-
-    /// 順番・on/off・note・記録の名前・置き先は WSL の script と同じ (bash の版との突き合わせは Linux でだけ流れるので、Windows の CI でも字で比べる)
-    #[test]
-    fn settings_match_the_wsl_script() {
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/scripts/bootstrap-windows-port-forward.sh",
-        ))
-        .unwrap()
-        .replace("\r\n", "\n");
-        let info = PortForward.info();
-        assert!(
-            text.lines()
-                .any(|l| l == format!("# order: {}", info.order))
-        );
-        assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
-        // WSL の script は `# tool:` を持たない (win/ を配る WSL は dotfiles-private を読める)。runner は private な repo を使わない PC のために
-        // pjpPrivateRepos で on/off する (dotfiles-private の docs/adr/111_win_runner_without_gh_*)
-        assert_eq!(info.gate, Gate::Tool("pjpPrivateRepos"));
-        assert!(
-            text.contains(&format!("\nnote='{NOTE}'\n")),
-            "WSL の script の note と違う"
-        );
-        assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
-        assert!(text.contains(&format!("dst=\"${{windows_home}}/{DST}\"")));
-        assert!(text.contains(&format!(".files[\"{KEY}\"]")));
-        assert!(text.contains(
-            r#"def spec_re: "^\\s*(?<l>[0-9]{1,5})(?::(?:(?<h>\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+):)?(?<r>[0-9]{1,5}))?(?:\\s+(?<m>.*?))?\\s*$";"#
-        ), "WSL の script の spec_re が変わった (parse_spec も直す)");
-    }
-
-    /// nix-instantiate が使えるか (WSL の script は正本を Nix の fromTOML で読む)。DOTFILES_WIN_NIX_PARITY=1 なら無いと落ちる (CI の Linux の job)
-    #[cfg(unix)]
-    fn nix_available() -> bool {
-        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .any(|d| d.join("nix-instantiate").is_file());
-        if !found && std::env::var("DOTFILES_WIN_NIX_PARITY").as_deref() == Ok("1") {
-            panic!("DOTFILES_WIN_NIX_PARITY=1 なのに nix-instantiate が PATH にありません");
-        }
-        found
-    }
-
-    /// WSL の script を、使い捨ての HOME (`<root>/wsl`)・Windows のホーム (`<root>/home`)・dotfiles-private で流す (本物の nix-instantiate と jq)
-    #[cfg(unix)]
-    fn wsl_run(root: &Path, args: &[&str]) -> (i32, String) {
-        let state = root.join("wsl/.local/state/dotfiles/windows-files.json");
-        // WSL の script は Windows のホームが無いと止まる (/mnt/c が見えないとき)
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        if !state.exists() {
-            std::fs::create_dir_all(state.parent().unwrap()).unwrap();
-            std::fs::write(
-                &state,
-                serde_json::json!({"enable": true, "version": 1, "windowsHome": root.join("home")})
-                    .to_string(),
-            )
-            .unwrap();
-        }
-        let o = std::process::Command::new("bash")
-            .arg(parity::repo_file(
-                "nix/scripts/bootstrap-windows-port-forward.sh",
-            ))
-            .args(args)
-            .env("HOME", root.join("wsl"))
-            .env("DOTFILES_PRIVATE_DIR", root.join("dotfiles-private"))
-            .env_remove("DOTFILES_SETUP_WARNINGS")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        (
-            o.status.code().unwrap_or(-1),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ),
-        )
-    }
-
-    #[cfg(unix)]
-    fn wsl_record(root: &Path) -> PathBuf {
-        root.join("wsl/.local/state/dotfiles").join(RECORD_FILE)
-    }
-
-    /// WSL の script (本物の nix-instantiate と jq) と同じ正本から、同じバイト列の hosts.json と記録を書く。誤りのある正本は、どちらも何も書かずに同じ
-    /// 誤りの文を並べる (bash・jq・nix-instantiate が無ければ飛ばし、CI の Linux の job は飛ばさない)
-    #[cfg(unix)]
-    #[test]
-    fn writes_the_same_bytes_as_the_wsl_script() {
-        if !parity::available() || !nix_available() {
-            return;
-        }
-        let ok = [
-            OK_TOML,
-            "[hosts]\n",
-            "[hosts]\nexample-a = [\"3000\", \" 8080 api \"]\n\"example.b\" = [\"15432:db:5432  ポスグレ\", \"2:[::1]:3\", \"4:host-name.local:5 memo\\twith tab\", \"\\u3000 9000 全角の空白\\u3000\"]\nZeta = []\n\"z日本\" = [\"7 x\\u007fy\", \"8 \\\"q\\\" \\\\ b\", \" 3000\\n x\"]\n",
-        ];
-        for toml in ok {
-            let wsl = Env::new(Some(toml));
-            let (code, out) = wsl_run(wsl.t.path(), &[]);
-            assert_eq!(code, 0, "{toml}: {out}");
-            let e = Env::new(Some(toml));
-            let (o, out) = e.apply();
-            assert_eq!(o.kind, Kind::Ok, "{toml}: {out}");
-            assert_eq!(e.read(), wsl.read(), "{toml}");
-            assert_eq!(
-                std::fs::read_to_string(e.record()).unwrap(),
-                std::fs::read_to_string(wsl_record(wsl.t.path())).unwrap(),
-                "{toml}"
-            );
-            // --check の数も同じ
-            let (_, checked) = wsl_run(wsl.t.path(), &["--check"]);
-            assert!(
-                checked.contains(&format!(
-                    "ssh/port-forward.toml: OK ({})",
-                    counts(&hosts_of(toml).unwrap())
-                )),
-                "{checked}"
-            );
-        }
-
-        let bad = [
-            "other = 1\n[hosts]\n\"bad host\" = [\"3000\"]\n\"web-*\" = [\"1\"]\n\"-x\" = [\"1\"]\nn = \"3000\"\nexample-c = [3000, \"0\", \"65536\", \"3000:\", \"x\", \"1:db:2 ok\", \"1\", \"2:[::1]:3\"]\n[hosts.example]\ntest = [\"1\"]\n",
-            "",
-            "hosts = [\"x\"]\n",
-            "[hosts]\nexample-a = [\"３０００\", \"3000:db:５４３２\", \"x\\n3000\", \"3000 a\\nb\"]\n\"\" = []\n",
-        ];
-        for toml in bad {
-            let wsl = Env::new(Some(toml));
-            let (code, out) = wsl_run(wsl.t.path(), &[]);
-            assert_eq!(code, 1, "{toml}: {out}");
-            let wsl_errors: Vec<&str> = out
-                .lines()
-                .skip_while(|l| !l.contains("に誤りがあります。何も書いていません:"))
-                .skip(1)
-                .map(|l| l.trim_start_matches("   "))
-                .collect();
-            let e = Env::new(Some(toml));
-            let (o, out) = e.apply();
-            assert_eq!(o.kind, Kind::Failed, "{toml}: {out}");
-            // 改行を含む組の誤りは、WSL では 2 行に割れて出る (行ごとに字下げする) ので、つないで比べる
-            assert_eq!(o.notes.join("\n"), wsl_errors.join("\n"), "{toml}");
-            assert!(!e.dst().exists() && !wsl.dst().exists(), "{toml}");
-        }
-    }
-
-    /// 受け持ちを切り替えた後の引き継ぎ: WSL の script が置いた hosts.json を、記録の無い runner が自分のものとして読む (受け持ちが WSL の間の check は
-    /// ✔、切り替えた後の apply は変えずに記録だけ作り、記録は WSL の記録と同じ)
-    #[cfg(unix)]
-    #[test]
-    fn takes_over_what_the_wsl_script_wrote() {
-        if !parity::available() || !nix_available() {
-            return;
-        }
-        let e = Env::new(Some(OK_TOML));
-        let (code, out) = wsl_run(e.t.path(), &[]);
-        assert_eq!(code, 0, "{out}");
-        let written = e.read();
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert!(!e.record().exists());
-        for _ in 0..2 {
-            let (o, out) = e.apply();
-            assert_eq!(o.kind, Kind::Ok, "{out}");
-            assert_eq!(e.read(), written);
-        }
-        assert_eq!(
-            std::fs::read_to_string(e.record()).unwrap(),
-            std::fs::read_to_string(wsl_record(e.t.path())).unwrap()
-        );
     }
 }

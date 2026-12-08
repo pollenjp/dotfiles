@@ -4,7 +4,7 @@
 #
 # 宣言を home-manager で置かないのは、版を setup のたびに決めて書き換えるため (latest を宣言すると、素の mise install が
 # 遅延で落ちる。bootstrap-mise.sh の cursor-agent の節)。false のホストにも置くのは、bootstrap が「false」と「この option を
-# 含む世代へまだ switch していない (ファイルが無い)」を見分けるため (ntn.json・windows-files.json と同じ)。
+# 含む世代へまだ switch していない (ファイルが無い)」を見分けるため (ntn.json と同じ)。
 #
 # 形は option の名前のまま:
 #

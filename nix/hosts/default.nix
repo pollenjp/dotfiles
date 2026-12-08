@@ -51,17 +51,8 @@
 #   wsl.enable = true;                                                        WSL / 1Password 無し
 #   wsl = { enable = true; windowsUserName = "…"; }; onePassword.enable = true;  WSL / 1Password 有り (op-ssh-sign-wsl.exe)
 #
-# wsl.windowsFiles.enable = true で、repo 直下の win/ を Windows 側へ配るマシンになる
-# (windowsUserName が要る。dotfiles-private の docs/adr/010_win_files_from_wsl_*)。
-# そのうえで wsl.windowsFiles.typeClipboard.enable = true にすると、Windows に自作の type-clipboard を
-# 固定した版で入れる (minimum では既定で入れない。入れるのは `~/dotfiles/setup --update` の bootstrap。win/README.md の「type-clipboard」)。
-# Windows の道具 (wsl.windowsFiles.<道具>.enable) は、グループ all のマシンでだけ既定で入る (minimum のマシンは使うものを true にする):
-# ntn と Claude Code と herdr-app (winget などで固定した版。win/README.md の「ntn」「Claude Code」「herdr-app」)・OpenSSH (固定した版への入れ替え。
-# minimum のマシンは Windows に初めからある OpenSSH のまま。win/README.md の「OpenSSH」)・Tailscale (VPN の道具。
-# win/README.md の「Tailscale」)・sshd (OpenSSH Server。PC に外から入る口で、鍵は wsl.windowsFiles.sshd.authorizedKeys。Tailscale と
-# localhost からだけ、鍵でだけ入れる。win/README.md の「sshd」)・type-clipboard。T3 Code と Thorium Reader と Claude Desktop (MSIX) と Google Chrome と
-# 1Password のデスクトップアプリと claude-personal・claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の
-# 「T3 Code」「Thorium Reader」「Claude Desktop」「Google Chrome」「1Password」)。
+# Windows の側 (Windows のアプリと設定) は、ここでなく Windows の runner (win/runner/。dotfiles apply) が受け持つ。Windows の道具は
+# Windows のホストの値 (dotfiles-private の win/hosts/*.toml) の [tools] windowsXxx で選ぶ (win/README.md の「ホストの値」)。
 { mkHome }:
 
 # 型と sandbox は minimum に、前の既定 (ADR 057 の personal) で入っていた道具を足した形 (Claude Code 一式・claude-skills・

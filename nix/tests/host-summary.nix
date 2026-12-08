@@ -9,12 +9,14 @@
 #   - どこで決まったか: グループを書かないホストのグループは「選んでいない」(unset) で minimum。道具の値はグループの既定 (group)・
 #     ホストのファイル (host)・dotfiles-private の nix/shared/ の module (shared)・従う道具 (follows。linger は herdrCore) のどれか
 #   - 既定 (道具を何も書かなかったときの値。グループと環境はホストのまま): minimum のホストで足した道具の既定は off、minimum の道具は on。
-#     all のホストでも、環境 (WSL か・win/ を配るか) が合わない道具の既定は off
-#   - 「–」(効かない): all で環境が合わない道具 (WSL でない Linux の Windows の道具・WSL だけの道具、win/ を配る WSL の SSH の中継) と、
-#     ホストで on にしたのに環境が合わない道具 (win/ を配らないホストの Windows の ntn) は「–」で、合わない条件の文を持つ。グループに入らない
+#     all のホストでも、環境 (WSL か・Linux か) が合わない道具の既定は off
+#   - 「–」(効かない): all で環境が合わない道具 (WSL でない Linux の WSL だけの道具と SSH の中継) と、ホストで on にしたのに効く条件が
+#     合わない道具 (claude を書かないホストの T3 Code) は「–」で、合わない条件の文を持つ。Windows の道具 (windowsXxx) は Nix のホストの
+#     ページに出ない (Windows のホストのページだけ)。グループに入らない
 #     道具の off は「–」でない
-#   - 図の列: 基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)・Windows の道具 (win。Windows の Chrome (windowsChrome) もここ)。
-#     どの道具も 1 つの列にだけ出て、箱に出す短い名前を持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
+#   - 図の列: Nix のホストは基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)。Windows のホストは Windows の道具の列
+#     (win。Windows の Chrome (windowsChrome) もここ) も持つ。どの道具も 1 つの列にだけ出て、箱に出す短い名前を
+#     持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
 #   - pages (setup.sh が比べる 1 台ぶん) は nix/<名前>.md と nix/html/<名前>.html だけで、files (summaries が書く全部) の同じ
 #     ファイルと 1 字も違わない
 #   - md は h1 (code span のホスト名) から始まり、3 行目が HTML 版の跡の行 (Notion に写す道具が h1 の下に行を足せるように)、
@@ -66,10 +68,9 @@ let
   wslWin = {
     enable = true;
     windowsUserName = "tester";
-    windowsFiles.enable = true;
   };
   unset = dataOf { };
-  # all を選んだホスト (WSL で win/ を配る・WSL でない Linux)
+  # all を選んだホスト (WSL・WSL でない Linux)
   allWsl = dataOf {
     group = "all";
     wsl = wslWin;
@@ -79,12 +80,13 @@ let
     group = "all";
     notion.profile = "personal";
   };
-  # win/ を配らないのに Windows の ntn を on にしたホスト (効かない)
-  winNtnNoFiles = {
+  # claude を書かないのに T3 Code を on にしたホスト (効かない。T3 Code は Linux だけなので Linux で組む)
+  t3NoClaude = {
+    system = "x86_64-linux";
     group = "minimum";
-    wsl.windowsFiles.ntn.enable = true;
+    modules = [ { dotfiles.t3Code.enable = true; } ];
   };
-  winNtnNoFilesData = dataOf winNtnNoFiles;
+  t3NoClaudeData = dataOf t3NoClaude;
 
   # ホストのファイルと shared/ (fixtures/host-summary) から組み立てた、minimum に道具を足したホスト
   private = privateHosts ./fixtures/host-summary;
@@ -116,6 +118,7 @@ let
       )
     );
   carolFig = builtins.head (dataOfHtml carolHtml).figures;
+  daveFig = builtins.head (dataOfHtml files.win.html."dave@three.html").figures;
   indexFigs = (dataOfHtml files.html."hosts.html").figures;
   lines = s: lib.splitString "\n" s;
   # nixpkgs の lib.hasInfix は builtins.match ".*...*" (std::regex) を使うため、
@@ -189,57 +192,69 @@ let
         (rowOf carolData "ntn").default == false
         && !(rowOf carolData "ntn").defaultEffective
         && (rowOf carolData "claude").default == false
-        && (rowOf carolData "windowsNtn").effective
-        && (rowOf carolData "windowsNtn").default == false
         && (rowOf carolData "cleanup").default
-        && (rowOf allWsl "windowsClaudeCode").default
+        && (rowOf allWsl "opReasonSshRelay").default
         && (rowOf allWsl "exeExecTrace").default
-        && !(rowOf allLinux "windowsClaudeCode").default
-        && (rowOf allLinux "windowsClaudeCode").defaultBlocked
-        && !(rowOf allLinux "exeExecTrace").default;
+        && !(rowOf allLinux "opReasonSshRelay").default
+        && (rowOf allLinux "opReasonSshRelay").defaultBlocked
+        && !(rowOf allLinux "exeExecTrace").default
+        && !(builtins.any (r: r.key == "windowsClaudeCode") allWsl.tools);
     }
     {
       name = "all で環境が合わない道具と、ホストで on にしたのに環境が合わない道具は「–」で、合わない条件の文を持つ";
       ok =
-        (rowOf allLinux "windowsClaudeCode").blocked
-        && (rowOf allLinux "windowsClaudeCode").envOff == [ "win/ を配らない" ]
+        (rowOf allLinux "opReasonSshRelay").blocked
+        && (rowOf allLinux "opReasonSshRelay").envOff == [ "WSL でない" ]
         && (rowOf allLinux "exeExecTrace").blocked
         && (rowOf allLinux "exeExecTrace").envOff == [ "WSL でない" ]
-        && (rowOf allWsl "opReasonSshRelay").blocked
-        && (rowOf allWsl "opReasonSshRelay").envOff == [ "win/ を配る (Windows は WSL の setup)" ]
-        && !(rowOf allWsl "windowsClaudeCode").blocked
-        && (rowOf allWsl "windowsClaudeCode").effective
-        && (rowOf winNtnNoFilesData "windowsNtn").value
-        && (rowOf winNtnNoFilesData "windowsNtn").blocked
-        && (rowOf winNtnNoFilesData "windowsNtn").source == "host"
+        && !(rowOf allWsl "opReasonSshRelay").blocked
+        && (rowOf allWsl "opReasonSshRelay").effective
+        && (rowOf t3NoClaudeData "t3Code").value
+        && (rowOf t3NoClaudeData "t3Code").blocked
+        && (rowOf t3NoClaudeData "t3Code").source == "host"
+        && (rowOf t3NoClaudeData "t3Code").requiresOff == [ "claude.enable" ]
         && !(rowOf unset "claude").blocked
-        && !(rowOf carolData "windowsNtn").blocked;
+        && !(rowOf carolData "ntn").blocked;
     }
     {
-      name = "図の列は base・min・a1・a2・win で (Windows の Chrome は win)、どの道具も 1 つの列にだけ出て短い名前を持つ。runnerTools は表の道具か runner だけの道具で、runner の印と runner だけの道具の数の和";
+      name = "図の列は Nix のホストが base・min・a1・a2、Windows のホストは win も持ち、どの道具も短い名前を持つ。runnerTools は表の道具か runner だけの道具で、runner の印と runner だけの道具の数の和";
       ok =
         map (c: c.id) carolFig.columns == [
           "base"
           "min"
           "a1"
           "a2"
-          "win"
         ]
         && builtins.elem "claude" (builtins.elemAt carolFig.columns 2).tools
-        && builtins.elem "windowsNtn" (builtins.elemAt carolFig.columns 4).tools
         &&
           (builtins.elemAt carolFig.columns 1).tools == [
             "osCaBundle"
             "cleanup"
           ]
-        && builtins.elem "windowsChrome" (builtins.elemAt carolFig.columns 4).tools
-        && (
-          let
-            placed = lib.concatMap (c: c.tools) carolFig.columns;
-          in
-          builtins.length placed == builtins.length (lib.unique placed)
-        )
+        &&
+          map (c: c.id) daveFig.columns == [
+            "base"
+            "a1"
+            "a2"
+            "win"
+          ]
+        && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 3).tools
+        && builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 3).tools
+        &&
+          builtins.all
+            (
+              fig:
+              let
+                placed = lib.concatMap (c: c.tools) fig.columns;
+              in
+              builtins.length placed == builtins.length (lib.unique placed)
+            )
+            [
+              carolFig
+              daveFig
+            ]
         && builtins.all (r: r.short != "") carolData.tools
+        && builtins.all (r: r.short != "") dave.tools
         && builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
         ) groups.runnerTools
@@ -267,14 +282,15 @@ let
         && builtins.elemAt (lines carolMd) 1 == ""
         && builtins.elemAt (lines carolMd) 2 == "🌐 [HTML 版: carol@three の道具](./html/carol@three.html)"
         && hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
-        && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
-        && hasInfix "- 入る道具: 5 / 49 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
+        && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL\n" carolMd
+        && hasInfix "- 入る道具: 4 / 19 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
         && hasInfix "ntn (Notion の CLI) on" carolMd
         && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
         && !(hasInfix "効かない道具" carolMd)
         &&
-          hasInfix "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): Windows の ntn (win/ を配らない)"
-            ((hostWith winNtnNoFiles).hostSummary.pages "tester@box").nix."tester@box.md"
+          hasInfix
+            "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): T3 Code (t3 と t3code.service) (`dotfiles.claude.enable` が off)"
+            ((hostWith t3NoClaude).hostSummary.pages "tester@box").nix."tester@box.md"
         && lib.hasSuffix "skill pjp-dotfiles-register-host)。\n" carolMd
         && !(hasInfix "<!--" carolMd);
     }
@@ -575,12 +591,13 @@ let
           ]
         && lib.hasPrefix "# 登録したホストの道具\n\n🌐 [HTML 版: 登録したホストの道具](./html/hosts.html)\n" files."README.md"
         &&
-          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 5 / 49 |"
+          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL | 4 / 19 |"
             files."README.md"
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | WSL の setup |"
+          hasInfix
+            "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | runner (一部。[runner] enable が false) |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&
@@ -614,7 +631,7 @@ let
         && hasInfix "[`win/hosts/Frank Example@three.toml`](../../../win/hosts/Frank%20Example@three.toml)" frankMd
         &&
           hasInfix
-            "| [`Frank Example@three`](./win/Frank%20Example@three.md) | `minimum` (ホストで選んだ) | WSL の setup |"
+            "| [`Frank Example@three`](./win/Frank%20Example@three.md) | `minimum` (ホストで選んだ) | runner (一部。[runner] enable が false) |"
             files."README.md"
         &&
           hasInfix
@@ -658,7 +675,7 @@ let
           env = if lib.hasSuffix "-darwin" system then "macOS" else "Linux (WSL でない)";
         in
         (hostWith { group = "minimum"; }).hostSummary.line == "minimum (ホストで選んだ) · 環境: ${env}"
-        && hasInfix "    Windows の ntn: – (win/ を配らない) (ホストのファイル) [wsl.windowsFiles.ntn.enable]" (hostWith winNtnNoFiles)
+        && hasInfix "    T3 Code (t3 と t3code.service): – (claude.enable が off) (ホストのファイル) [t3Code.enable]" (hostWith t3NoClaude)
         .hostSummary.text
         && hasInfix "  環境: ${env}\n" (hostWith { }).hostSummary.text;
     }

@@ -34,7 +34,7 @@
 #   - 鍵の写しの読み方: コメントと空の行を除き、authorized_keys の行として読めない行は分ける。from= の有無を見分ける。名札はコメント
 #     (無ければ base64 の末尾) と鍵の種類。写しを置く受け持ち (-KeysFrom が先。無ければ写しの頭の runner の印で runner、印の無い写しは
 #     wsl、写しが無ければ分からない) を見分け、鍵が 0 本・写しが無い・読めない行の案内を、runner なら TOML の [sshd] authorizedKeys と
-#     dotfiles apply、wsl なら Nix の値と setup にする (分からなければ両方)。runner の写しの管理者の鍵のファイルの見出しは TOML を指す
+#     dotfiles apply、wsl と分からないときは受け持ちを runner に切り替える案内にする。runner の写しの管理者の鍵のファイルの見出しは TOML を指す
 #   - administrators_authorized_keys に書く中身 (鍵の行と ASCII の見出し) と、鍵の行の差 (足す・消す・並びも同じか)
 #   - Windows Firewall のアドレスを数の区間にそろえて比べる (マスク表記・範囲・サブネットのどれで返っても同じ。隣り合う区間はつなぐ)。
 #     外のアドレスは、tailnet・localhost と合わせて全部の空間をちょうど覆う。拒否の規則は 3 つで、読んだ規則が同じかを、有効・向き・
@@ -1184,11 +1184,11 @@ Test-Case '記録が無ければ、読めない sshd_config は ⚠' '⚠ sshd_c
 
 # 鍵の写しが無い (ホストの値が null): 鍵の中身は見ない
 $unmanaged = [pscustomobject]@{ Managed = $false; Lines = @(); Bad = @(); Path = $copyPath; From = 'wsl' }
-Test-Case '写しが無いとき、鍵を置かない ※ は受け持ちごとに足し方を出す (分からなければ両方)' 'True True True True' {
+Test-Case '写しが無いとき、鍵を置かない ※ は受け持ちごとに足し方を出す (wsl と分からないときは runner に切り替える案内)' 'True True True True' {
     $hint = { param($from) @(Get-Notes (New-Facts -Change @{ Copy = [pscustomobject]@{ Managed = $false; Lines = @(); Bad = @(); Path = $copyPath; From = $from } }) | Where-Object { $_.Contains('dotfiles は鍵を置かない') })[0] }
-    (& $hint 'wsl').Contains('wsl.windowsFiles.sshd.authorizedKeys が null')
+    (& $hint 'wsl').Contains('[runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply')
     (& $hint 'runner').Contains('[sshd] authorizedKeys が無い。書いて dotfiles apply を流すと runner が写しを置く')
-    (& $hint '').Contains('[sshd] authorizedKeys が無い。WSL の setup')
+    (& $hint '').Contains('[sshd] authorizedKeys が無いか、受け持ちが runner でない')
     -not (& $hint 'runner').Contains('wsl.windowsFiles')
 }
 Test-Case '写しが無ければ、鍵のファイルの中身が何でも揃っている扱い (※ で、鍵を置かないと添える)' "0 True" {
@@ -1247,10 +1247,10 @@ Test-Case '鍵の写しに読めない行があれば 1 で、ホストの値を
     (Get-SshdCheckMessage -Verdict $v).Contains('鍵の写しに読めない行がある → ホストの値')
     [bool](@(Get-Notes $f | Where-Object { $_.Contains('鍵の写しの読めない行: garbage line') }).Count -eq 1)
 }
-Test-Case '鍵の写しの読めない行の締めの行は、runner の写しなら TOML と dotfiles apply、wsl なら Nix の値と setup' 'True True' {
+Test-Case '鍵の写しの読めない行の締めの行は、runner の写しなら TOML と dotfiles apply、wsl なら runner に切り替える案内' 'True True' {
     $msg = { param($from) Get-SshdCheckMessage -Verdict (Get-SshdVerdict -Facts (New-Facts -Change @{ Copy = [pscustomobject]@{ Managed = $true; Lines = @($key1); Bad = @('garbage line'); Path = $copyPath; From = $from } })) }
     (& $msg 'runner') -ceq '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️'
-    (& $msg 'wsl') -ceq '⚠️ 鍵の写しに読めない行がある → ホストの値 (wsl.windowsFiles.sshd.authorizedKeys) を直して setup を流し直す ⚠️'
+    (& $msg 'wsl') -ceq '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し直す (この写しは前に WSL の setup が置いたもの) ⚠️'
 }
 
 Test-Case '拒否の規則が効かないプロファイルがあれば 1 で止まり (server が無くても 3 にしない)、有効にするコマンドを ※ で出す' '1 True True' {

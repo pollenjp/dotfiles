@@ -39,7 +39,7 @@ param(
 $frame = @((Join-Path $PSScriptRoot 'WingetPortable.ps1'), (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'winget') 'WingetPortable.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $frame) {
-    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply (受け持ちが WSL のホストは WSL の setup --update) で配り直す"
+    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す (受け持ちが runner でないホストは、ホストの値を [runner] enable = true にしてから)"
     if ($MyInvocation.InvocationName -eq '.') { throw $missing }
     Write-Host $missing -ForegroundColor Red
     exit 2

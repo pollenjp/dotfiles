@@ -1,11 +1,10 @@
 //! pin-updates (order 97): Windows に固定した版で入れているものに、固定した版より新しい版 (見送っていないもの) が出ていないかを GitHub で
-//! 確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方を知らせる。WSL の `nix/scripts/bootstrap-windows-pin-updates.sh` の setup の手順
-//! (引数なし) を写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられないときの文をそろえる)。新しい版の
+//! 確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方を知らせる。もとは WSL の setup の手順 (今は無い) を
+//! 写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられないときの文をそろえる)。新しい版の
 //! 一覧は、WSL が呼ぶ `check-winget-version.sh --json` (`winget.rs`) と `check-herdr-app-version.sh --json` (`herdr.rs`) を、setup と同じく出た日を
 //! 引かない形で写した。移し方は dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6。
 //!
-//! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、WSL の記録 (windows-files.json の ntn・claudeCode、group.json の tools.windowsHerdr・
-//!   windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy) の代わりに、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
+//! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
 //!   herdr-app・herdr-core は windowsHerdr、openssh は windowsOpenssh、tailscale は windowsTailscale、codex は windowsCodex、agy は windowsAgy)。bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) と、runner の手順 ghq・fzf・
 //!   starship が入れる ghq・fzf・starship は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
@@ -22,8 +21,8 @@
 //!   Windows のパス)・runner にしか無い失敗の文 (見送りの一覧が読めない・gh や curl を起こせない・curl が無い)
 //! - 空白の読み方 (見送りの一覧の注釈と空行・ps1 の行頭と `=` の前後・わけの行頭) は、WSL の setup が流れる C.UTF-8 の bash の `[[:space:]]` と同じ
 //!   (`is_space`。全角の空白なども数える)
-//! - 依存の更新の skill が読む JSON の口 (`--list --json`・`--candidates --json`) と、人が読む `--candidates` は写さない (WSL の script に残す)。
-//!   読む側は Linux の会話から repo の root で打ち、口は WSL の記録を見ないので、受け持ちを runner に切り替えた後も Linux で動く
+//! - 依存の更新の skill が読む JSON の口 (`--list --json`・`--candidates --json`) と、人が読む `--candidates` は写さない
+//!   (`nix/scripts/windows-pin-updates.sh` にある)。読む側は Linux の会話から repo の root で打つ
 //! - Windows にも記録の置き場にも何も書かない。check・dry-run・apply は同じことをする (GitHub を読んで知らせるだけ)
 //! - on/off は道具の switch `windowsGh` (gh の導入とログインを使うホスト。任意のアカウントで動く。dotfiles-private の
 //!   docs/adr/111_win_runner_without_gh_*)。gh にログインできない PC (客先の PC など) では流さない (↷)
@@ -91,7 +90,7 @@ pub const FAILED_PREFIX: &str =
 /// SSH の会話の中で gh がログインしていないと読んだときに添える (確かめていない見込み)
 const SSH_NOTE: &str = "SSH の会話の中 (SSH_CONNECTION・SSH_CLIENT がある) では、鍵で入った会話が Windows の資格情報マネージャーを読めず、gh がログインしていないように見えることがある (確かめていない)。デスクトップの端末で流す";
 
-/// 名前ごとの on/off (WSL は windows-files.json・group.json で決める)。
+/// 名前ごとの on/off。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameGate {
     /// いつも確かめる
@@ -189,7 +188,7 @@ impl Step for PinUpdates {
     }
 }
 
-/// このホストで確かめる名前 (WSL の setup の手順が windows-files.json・group.json で決めるのと同じ並び)。
+/// このホストで確かめる名前 (`NAMES` の並び)。
 pub fn selected(ctx: &Ctx) -> Vec<&'static str> {
     let bootstrapped = ghq_owner_dir(&ctx.roots.user_profile)
         .join("dotfiles")

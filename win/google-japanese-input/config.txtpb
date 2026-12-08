@@ -1,6 +1,6 @@
 # Google 日本語入力の設定 (config1.db) のうち、キー設定 (keymap.tsv)・ローマ字テーブル (romaji.tsv)・
 # general_config を除いた全項目。protobuf のテキスト形式 (Mozc の mozc.config.Config)。
-# 画面で変えたら nix/scripts/bootstrap-windows-google-ime.sh --import で書き直す (ADR 015)。
+# 画面で変えたら Windows で dotfiles import google-ime を打って書き直す (ADR 015)。
 verbose_level: 0
 incognito_mode: false
 check_default: true
