@@ -2,7 +2,8 @@
 //! clone の `skills/` を、Claude Code・Antigravity (agy)・Codex CLI 向けにビルド展開して、それぞれの skill 置き場
 //! (`~/.claude/skills`・`~/.gemini/config/skills`・`~/.codex/skills`) へ実体出力する。Linux の `nix/scripts/bootstrap-agent-skills.sh` に当たる。
 //!
-//! - clone は bootstrap (`Install-Bootstrap.ps1`) が作り、`dotfiles --self-update` が進める (runner は clone を取得しない)。場所は
+//! - clone は bootstrap (`Install-Bootstrap.ps1`) が作り、`dotfiles --self-update` が進める (無ければ資格情報なしで clone する。runner は clone を
+//!   取得しない)。clone に `skills/` が無い (agent-skills の main がまだ skill を持たない) ときは配らず、前に配ったものも片付けない。場所は
 //!   `AGENT_SKILLS_DIR` → dotfiles の clone の隣の `agent-skills` → 控え (`.local/state/dotfiles/agent-skills-dir`) の順に探し、控えに
 //!   今の場所を書く (agent-skills-private の skill も、この控えから clone を探す)
 //! - 道具の switch は各エージェントの switch (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`)。agent-skills は public なので
@@ -113,12 +114,21 @@ impl Step for AgentSkills {
             return vec![Outcome::new(
                 Kind::Manual,
                 format!(
-                    "agent-skills の clone が無い ({}) → bootstrap (Install-Bootstrap.ps1) を流し直すと clone する",
+                    "agent-skills の clone が無い ({}) → dotfiles --self-update が clone する (bootstrap を流し直しても clone する)",
                     clone.display()
                 ),
             )];
         }
         ctx.say(format!("clone: {}", clone.display()));
+        if !clone.join("skills").is_dir() {
+            // 消えたと読んで片付けると、前に配ったものが全部消える (merge の順の取り違えなど)
+            let why = format!(
+                "agent-skills の clone に skills/ が無い ({}) → 配らず、前に配ったものも残す。agent-skills の main に skill が入っているか確かめる",
+                clone.display()
+            );
+            ctx.say(format!("!! {why}"));
+            return vec![Outcome::new(Kind::Manual, why)];
+        }
         let skip_skills = if self.0 == Agent::Claude {
             Vec::new()
         } else {
@@ -217,7 +227,8 @@ mod tests {
     //!   前に配っていたら片付ける
     //! - agy と codex は無効 skill (pjp-t3-hub・devTracker が off なら pjp-dev-tracker) を配らない
     //! - clone から消えた skill は片付け、手で置いた skill には触らない
-    //! - clone が無ければ manual。clone の場所は AGENT_SKILLS_DIR が隣より先に効く
+    //! - clone が無ければ manual (dotfiles --self-update を勧める)。clone に skills/ が無ければ manual で、前に配ったものを残す。
+    //!   clone の場所は AGENT_SKILLS_DIR が隣より先に効く
     //! - 3 つの手順は order 51 で、同じ名前の skill を配る claude-files・agy-files・codex-files と private の手順 (50) の後、
     //!   claude-skill-overrides (60) の前。claude-files が前に置いたコピー (dotfiles から消えた skill) を片付けた後、同じ apply で置ける
 
@@ -476,8 +487,26 @@ mod tests {
         std::fs::remove_file(e.home(STATE_FILE_REL)).unwrap();
         let (o, _) = e.run(Agent::Codex, TOOLS, apply());
         assert_eq!(kinds(&o), vec![Kind::Manual], "{o:?}");
-        assert!(o[0].text.contains("Install-Bootstrap.ps1"), "{o:?}");
+        assert!(o[0].text.contains("dotfiles --self-update"), "{o:?}");
         assert!(!e.home(".codex").exists());
+    }
+
+    #[test]
+    fn clone_without_skills_dir_keeps_previous_copies() {
+        let e = Env::new();
+        let (o, out) = e.run(Agent::Claude, TOOLS, apply());
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(e.home(".claude/skills/pjp-pub/SKILL.md").is_file());
+
+        // agent-skills の main がまだ skill を持たない clone (skills/ が無い)
+        std::fs::remove_dir_all(e.clone().join("skills")).unwrap();
+        let (o, out) = e.run(Agent::Claude, TOOLS, apply());
+        assert_eq!(kinds(&o), vec![Kind::Manual], "{o:?}\n{out}");
+        assert!(o[0].text.contains("skills/ が無い"), "{o:?}");
+        assert!(
+            e.home(".claude/skills/pjp-pub/SKILL.md").is_file(),
+            "前に配ったものは残す"
+        );
     }
 
     #[test]

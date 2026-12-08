@@ -12,10 +12,11 @@
 #   - 引数: --self-update の直後の --dry-run・-h・--help を読み、- で始まらない最初の引数から後ろを runner の引数にする (runner の引数の中の
 #     --dry-run は runner のもの)。知らない option は誤り (大文字小文字を区別する)
 #   - GitHub の URL (ssh・ssh://・https) だけを gh の資格情報で通し、組は nix/lib/git-via-gh.nix と同じ (前に github.com の helper を空にする 1 組)
+#   - 公開の agent-skills の clone が無ければ、資格情報なしの HTTPS で clone する (--dry-run では clone すると出すだけ。git が無い・clone が落ちたら ⚠)
 #   - 4 つの clone を fetch して fast-forward し、進めた commit を新しい順に出す。最新なら最新と出す。未追跡のファイルは数えない
 #   - clone が無い・git の repo でない・未 commit の変更 (作業ツリー・index)・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できない
 #     (分かれた・進めると上書きされる未追跡のファイル) ものは ⚠ を出して進めず、ほかの clone は続け、終了コードは 1
-#   - private な repo (dotfiles-private・claude-skills) と公開の agent-skills の clone が無いのは「このホストでは使わない」の · (色なし) で、終了コードを変えず、締めの
+#   - private な repo (dotfiles-private・claude-skills) の clone が無いのは「このホストでは使わない」の · (色なし) で、終了コードを変えず、締めの
 #     ⚠️ の行にも runner の後の繰り返しにも出さない。dotfiles の clone が無いのは今までどおり ⚠
 #   - 見出しは gh の有無で替える (gh が無ければ、GitHub の remote は資格情報なしの HTTPS で取ると出す)
 #   - --dry-run は fetch だけして (remote-tracking の ref は進む)、進める commit を出し、HEAD も runner も動かさない
@@ -188,8 +189,29 @@ Test-Case '結果の行: 使わない clone は · で、色なし' '· claude-s
 
 # Update-DotfilesClone: private な repo の clone が無いのは使わない (unused)、dotfiles の clone が無いのは ⚠ (skipped)
 $noDir = Join-Path ([IO.Path]::GetTempPath()) ('self-update-none-' + [guid]::NewGuid())
-Test-Case 'clone が無い: dotfiles-private と agent-skills-private と claude-skills と agent-skills は使わない clone (unused)' 'unused unused unused unused' {
-    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
+Test-Case 'clone が無い: dotfiles-private と agent-skills-private と claude-skills は使わない clone (unused)' 'unused unused unused' {
+    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
+}
+# agent-skills の clone が無ければ clone する。ここでは --dry-run と git が無いときだけ見る (clone するのは下の「clone を進める流れ」で手元の remote から)
+$savedAgentSkillsUrl = $env:AGENT_SKILLS_URL
+$env:AGENT_SKILLS_URL = ''
+try {
+    Test-Case 'clone が無い: agent-skills は --dry-run なら clone すると出すだけ (would-clone。既定の URL は資格情報なしの HTTPS)' 'would-clone|clone が無い (https://github.com/pollenjp/agent-skills.git を資格情報なしの HTTPS で clone する。--dry-run なので clone しない)|False' {
+        $r = Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git 'git' -GhPath '' -DryRun
+        "$($r.State)|$($r.Message)|$(Test-Path -LiteralPath $noDir)"
+    }
+    Test-Case 'clone が無い: agent-skills は git が無ければ ⚠ (skipped)' 'skipped|clone が無く、git も見つからない → win\bootstrap\Install-Bootstrap.ps1 で Git for Windows を入れる' {
+        $r = Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git '' -GhPath ''
+        "$($r.State)|$($r.Message)"
+    }
+} finally {
+    $env:AGENT_SKILLS_URL = $savedAgentSkillsUrl
+}
+Test-Case '結果の行: clone した clone は ✔ で緑、--dry-run の clone するは · で色なし' '✔ agent-skills: clone した (u)|Green|· agent-skills: clone が無い (u)|' {
+    $make = { param($State, $Message) [pscustomobject]@{ Name = 'agent-skills'; Directory = 'x'; State = $State; Branch = ''; Before = ''; After = ''; Count = 0; Ahead = 0; Log = @(); Message = $Message; Detail = @(); WatchChanged = $false } }
+    $done = @(Format-DotfilesCloneResult -Result (& $make 'cloned' 'clone した (u)'))[0]
+    $would = @(Format-DotfilesCloneResult -Result (& $make 'would-clone' 'clone が無い (u)'))[0]
+    "$($done.Text)|$($done.Color)|$($would.Text)|$($would.Color)"
 }
 # Resolve-DotfilesCloneNames: agent-skills-private があればそれを、無ければ claude-skills を選ぶ
 $resolveRoot = Join-Path ([IO.Path]::GetTempPath()) ('self-update-resolve-' + [guid]::NewGuid())
@@ -203,9 +225,6 @@ try {
 }
 Test-Case 'clone が無い: 使わない clone の文は -Private の bootstrap を指す' 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 -Private で clone する)' {
     (Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').Message
-}
-Test-Case 'clone が無い: agent-skills の文は (-Private でない) bootstrap を指す' 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 で clone する)' {
-    (Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git 'git' -GhPath '').Message
 }
 Test-Case 'clone が無い: dotfiles は ⚠ (skipped) のまま' 'skipped' { (Update-DotfilesClone -Name 'dotfiles' -Directory $noDir -Git 'git' -GhPath '').State }
 
@@ -593,6 +612,32 @@ if ($realGit.Count -eq 0) {
             "$missing $code"
         }
     } finally {
+        Remove-Fixture $fx
+    }
+
+    # --- agent-skills の clone が無い PC (この手順を足す前に bootstrap を流した PC): 資格情報なしで clone してから runner を流す
+    $fx = New-Fixture
+    $savedAgentSkillsUrl = $env:AGENT_SKILLS_URL
+    try {
+        $agentSkills = Join-Path $fx.Clones 'agent-skills'
+        $agentBare = Join-Path $fx.Remotes 'agent-skills.git'
+        Remove-Item -LiteralPath $agentSkills -Recurse -Force
+        $a1 = Add-RemoteCommit $fx 'agent-skills' 'README.md' "v2`n" 'agent-skills 2'
+        $env:AGENT_SKILLS_URL = $agentBare
+        $dry = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script --dry-run')
+        Test-Case 'agent-skills の clone が無い: --dry-run は clone すると出すだけ' "· agent-skills: clone が無い ($agentBare を資格情報なしの HTTPS で clone する。--dry-run なので clone しない)|False" {
+            "$(Get-CloneLines $dry 'agent-skills')|$(Test-Path -LiteralPath $agentSkills)"
+        }
+        $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script apply')
+        Test-Case 'agent-skills の clone が無い: clone して ✔ を出す' "✔ agent-skills: clone した ($agentBare)" { Get-CloneLines $out 'agent-skills' }
+        Test-Case 'agent-skills の clone が無い: clone の HEAD は remote の main で、core.autocrlf は false' "$a1 false" {
+            "$(Get-Rev $agentSkills) $(@(Invoke-TestGit @('-C', $agentSkills, 'config', '--get', 'core.autocrlf'))[0])"
+        }
+        Test-Case 'agent-skills の clone が無い: clone してから runner を流し、終了コードは runner のもの (0)' '0 True' {
+            "$(Get-ChildValue $out 'code') $((Get-LineIndex $out '✔ agent-skills*') -lt (Get-LineIndex $out 'cargo-cwd=*'))"
+        }
+    } finally {
+        $env:AGENT_SKILLS_URL = $savedAgentSkillsUrl
         Remove-Fixture $fx
     }
 
