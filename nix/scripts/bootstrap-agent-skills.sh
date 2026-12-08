@@ -28,13 +28,15 @@
 #
 #   - dotfiles の nix/files/claude/skills/ か agent-skills-private の skills/ に同じ名前があるもの。dotfiles の写しは home-manager が、
 #     private の写しは private の bootstrap が配るので、agent-skills の方を配らない (移した後に古い写しが残る事故を、黙って片方に
-#     せずに知らせる)。どちらかから消せば、次の setup で揃う
+#     せずに知らせる)。どちらかから消せば、次の setup で揃う。ただし dotfiles に足し直した名前は、ここが前に置いた実体に当たって
+#     home-manager の switch が先に止まる (Existing file … is in the way)。その名前の写し (~/.claude/skills/<名前> など) を消してから switch する
 #   - .claude-plugin/plugin.json を持つもの (mod を兼ねる skill は dotfiles か agent-skills-private に置く)
 #   - 置き場所に、記録に無い中身のあるディレクトリ・別の symlink・Nix 管理のもの (store を指す) があるもの。空のディレクトリ
 #     (home-manager が中のリンクを外した後の残り) は使う
 #
 # 取得できないとき (オフライン・git が無い・未 commit の変更・履歴の分岐) はエラーにせず、警告を出して手元の clone のまま配置する。
-# clone が無ければ配置もせず、前に出したものも消さない。
+# clone が無い・clone に skills/ が無い (agent-skills の main がまだ skill を持たない) ときは配置もせず、前に出したものも消さない。
+# 手元の clone の origin が ssh の URL でも、取得は HTTPS に読み替える (public なので資格情報は要らない。ssh の鍵の承認を出さない)。
 #
 # 冪等。macOS の /bin/bash (3.2) でも動くように書く (連想配列・mapfile・名前参照・大文字小文字変換を使わない)。
 # Windows では runner の手順 claude-agent-skills・agy-agent-skills・codex-agent-skills (win/runner/src/steps/agent_skills.rs) が配る。
@@ -43,6 +45,7 @@
 set -eu -o pipefail
 
 export GIT_TERMINAL_PROMPT=0
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes"
 
 script_dir=$(
   cd -- "$(dirname -- "$0")" &>/dev/null
@@ -306,7 +309,8 @@ ensure_clone() {
       note "pull は飛ばします (--no-pull)"
       return 0
     fi
-    if [[ -n $(git -C "${dir}" status --porcelain) ]]; then
+    # 未追跡のファイルは数えない (進めると上書きされるなら merge --ff-only が断る。setup.sh の pull_repo と同じ)
+    if [[ -n $(git -C "${dir}" status --porcelain --untracked-files=no) ]]; then
       warn "未コミットの変更があるので pull を飛ばします: ${dir}"
       stale=1
       return 0
@@ -316,7 +320,9 @@ ensure_clone() {
       stale=1
       return 0
     fi
-    if ! run git -C "${dir}" fetch; then
+    # 手元の clone の origin が ssh の URL (開発に使っている clone など) でも、HTTPS で取る
+    if ! run git -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/ \
+      -C "${dir}" fetch; then
       warn "取得 (fetch) に失敗しました。手元のクローンのまま続けます: ${dir}" \
         "github.com につながるか確かめてください (public な repo なので資格情報は要りません)。"
       stale=1
@@ -508,6 +514,20 @@ deploy_agent() {
       removed=$((removed + 1))
     fi
   done
+  # 手で張った clone (か前の clone) への symlink のうち、今回は出さない名前のものを外す (向き先には触らない)
+  if [[ -d ${dest_dir} ]]; then
+    for dest in "${dest_dir}"/*; do
+      [[ -L ${dest} ]] || continue
+      name=$(basename -- "${dest}")
+      if in_list "${name}" ${cur_skills[@]+"${cur_skills[@]}"}; then
+        continue
+      fi
+      if is_ours "$(readlink -- "${dest}")"; then
+        run rm -f "${dest}"
+        removed=$((removed + 1))
+      fi
+    done
+  fi
 
   if [[ ${dry_run} == 0 ]]; then
     if ((${#cur_skills[@]} == 0)); then
@@ -598,6 +618,13 @@ fi
 # 控えに書く場所を実体の絶対パスにそろえる (--dir に相対パスや .. を渡したとき。@SKILL_DIR@ も agent-render.sh が実体のパスで書く)
 dir=$(cd -- "${dir}" && pwd -P)
 write_clone_state
+if [[ ! -d ${dir}/skills ]]; then
+  # agent-skills の main がまだ skill を持たない (merge の順の取り違えなど)。消えたと読んで片付けると、前に出したものが全部消える
+  echo
+  warn "agent-skills の clone に skills/ がありません (${dir})。agent-skills の skill は配置せず (前に配置したものは残して) 続けます。" \
+    "agent-skills の main に skill が入っているか、clone の branch を確かめてください: git -C ${dir} log -1"
+  exit 0
+fi
 collect_skills
 for agent in "${agents[@]}"; do
   if tool_off "${agent}"; then

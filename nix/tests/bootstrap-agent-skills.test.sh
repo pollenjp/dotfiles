@@ -13,13 +13,15 @@
 #     metadata.pjp-targets に無いエージェントと、agy・codex の無効 skill (disabledSkills) には出さない
 #   - dotfiles (DOTFILES_SKILLS_DIR) か agent-skills-private (agent-skills-private-dir) に同じ名前がある skill・
 #     .claude-plugin/plugin.json を持つ skill は、どのエージェントにも出さず、stderr と setup のまとめ (DOTFILES_SETUP_WARNINGS) で知らせる
-#   - 2 回目は fetch して fast-forward し、増えた skill を出し、clone から消えた skill を片付ける。記録に無いもの (手で置いた skill) には触らない
+#   - 2 回目は fetch して fast-forward し (clone の未追跡のファイルは数えない)、増えた skill を出し、clone から消えた skill を片付ける。記録に無いもの
+#     (手で置いた skill) には触らない
 #   - group.json で off のエージェントの置き場所 (~/.gemini・~/.codex) は作らない
 #   - 置き先が空のディレクトリなら使い、記録に無い中身のある実体・別の symlink・Nix 管理 (store を指す SKILL.md) は飛ばして知らせる。
-#     記録にある名前でも、Nix 管理になっていれば片付けない
+#     記録にある名前でも、Nix 管理になっていれば片付けない。手で張った clone への symlink は、出さない名前なら外す
+#   - clone に skills/ が無い (agent-skills の main がまだ skill を持たない) ときは exit 0 で知らせ、前に出したものと記録を残す
 #   - clone を取れない (取得元が無い) ときは exit 0 で知らせ、前に出したものを消さない。未 commit の変更・分岐した履歴は
 #     取得を飛ばして知らせ、手元の clone のまま出す
-#   - --dry-run は clone も配置も記録もせず、走るコマンドを見せるだけ。--status は配ったものを出す
+#   - --dry-run は clone も配置も記録もせず、走るコマンドを見せるだけ (取得は HTTPS に読み替えて打つ)。--status は配ったものを出す
 #   - --dir に相対パスを渡しても、控え (agent-skills-dir) には実体の絶対パスを書く
 #   - macOS の /bin/bash (3.2) でも動く書き方 (連想配列・mapfile・名前参照・大文字小文字変換を使わない)
 
@@ -41,7 +43,8 @@ fi
 script="$(cd -- "$(dirname -- "${script}")" && pwd -P)/$(basename -- "${script}")"
 agent_render="$(cd -- "$(dirname -- "${agent_render}")" && pwd -P)/$(basename -- "${agent_render}")"
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-agent-skills-test.XXXXXX")
+# script は clone の場所を実体のパスにそろえるので、TMPDIR が symlink でも比べられるよう実体のパスにする
+work=$(cd -- "$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-agent-skills-test.XXXXXX")" && pwd -P)
 trap 'rm -rf "${work}"' EXIT
 
 pass=0
@@ -189,6 +192,7 @@ fi
 # 2. 2 回目: fetch して進め、増えた skill を出し、消えた skill を片付ける。手で置いた skill には触らない
 mkdir -p "${c}/user-custom"
 printf 'mine\n' >"${c}/user-custom/SKILL.md"
+printf 'scratch\n' >"${clone}/untracked.txt"
 skill pjp-beta
 skill pjp-gamma
 git -C "${author}" rm --quiet -r skills/pjp-claude-only
@@ -228,15 +232,17 @@ printf 'nix\n' >"${work}/store/aaaa-skill/SKILL.md"
 ln -s "${work}/store/aaaa-skill/SKILL.md" "${x}/pjp-alpha/SKILL.md"
 ln -s "${work}/store/aaaa-skill/SKILL.md" "${x}/pjp-old/SKILL.md"
 printf '{"version":1,"skills":["pjp-old"]}\n' >"${h}/.local/state/dotfiles/codex-agent-skills.deployed.json"
+ln -s "${clone}/skills/pjp-gone" "${c}/pjp-gone"
 run "${h}" --dir "${clone}" --no-pull
 if [[ $(rc "${h}") == 0 && -f ${c}/pjp-alpha/SKILL.md ]] && grep -qxF 'other-body' "${c}/pjp-alpha/SKILL.md" \
+  && [[ ! -L ${c}/pjp-gone && ! -e ${c}/pjp-gone ]] \
   && [[ $(cat "${c}/pjp-beta/SKILL.md") == hand && $(readlink "${c}/pjp-gamma") == "${work}/elsewhere" ]] \
   && [[ -L ${x}/pjp-alpha/SKILL.md && -L ${x}/pjp-old/SKILL.md ]] \
   && grep -qF 'claude: skills/pjp-beta: 実体が既にあります' "${h}/err" \
   && grep -qF 'claude: skills/pjp-gamma: 別の symlink が既にあります' "${h}/err" \
   && grep -qF 'codex: skills/pjp-alpha: Nix 管理のものと名前が衝突しています' "${h}/err" \
   && ! record_has "${h}" claude pjp-beta && ! record_has "${h}" codex pjp-old; then
-  ok "空のディレクトリは使い、手で置いた実体・別の symlink・Nix 管理は飛ばして知らせ、Nix 管理は片付けない"
+  ok "空のディレクトリは使い、手で置いた実体・別の symlink・Nix 管理は飛ばして知らせ、Nix 管理は片付けず、clone への切れた symlink は外す"
 else
   ng "置き先の扱い" "$(detail "${h}")"
 fi
@@ -282,6 +288,26 @@ else
   ng "分岐" "$(detail "${h}")"
 fi
 
+# 5c. clone に skills/ が無い: exit 0 で知らせ、前に出したものと記録を残す
+noskills="${work}/noskills"
+git init --quiet "${noskills}"
+printf 'readme\n' >"${noskills}/README.md"
+git -C "${noskills}" add -A
+git -C "${noskills}" commit --quiet -m readme
+h="${work}/t5c"
+setup_home "${h}"
+mkdir -p "${h}/.claude/skills/pjp-alpha"
+printf 'old\n' >"${h}/.claude/skills/pjp-alpha/SKILL.md"
+printf '{"version":1,"skills":["pjp-alpha"]}\n' >"${h}/.local/state/dotfiles/claude-agent-skills.deployed.json"
+run "${h}" --dir "${noskills}" --no-pull
+if [[ $(rc "${h}") == 0 ]] && grep -qF 'agent-skills の clone に skills/ がありません' "${h}/err" \
+  && grep -qF 'skills/ がありません' "${h}/warnings" \
+  && [[ $(cat "${h}/.claude/skills/pjp-alpha/SKILL.md") == old ]] && record_has "${h}" claude pjp-alpha; then
+  ok "clone に skills/ が無ければ exit 0 で知らせ、前に出したものと記録を残す"
+else
+  ng "skills/ が無い clone" "$(detail "${h}")"
+fi
+
 # 6. --dry-run と --status
 h="${work}/t6"
 setup_home "${h}"
@@ -294,9 +320,10 @@ else
 fi
 run "${h}" --dry-run --dir "${clone}"
 if [[ $(rc "${h}") == 0 ]] && grep -qF "build-skill --agent claude --src ${clone}/skills/pjp-alpha" "${h}/out" \
+  && grep -qF "+ git -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/ -C ${clone} fetch" "${h}/out" \
   && [[ ! -e ${h}/.claude && ! -e ${h}/.local/state/dotfiles/agent-skills-dir ]] \
   && [[ ! -e ${h}/.local/state/dotfiles/claude-agent-skills.deployed.json ]]; then
-  ok "--dry-run は配置も記録もせず、走るコマンドを見せるだけ"
+  ok "--dry-run は配置も記録もせず、走るコマンド (HTTPS に読み替えた取得) を見せるだけ"
 else
   ng "--dry-run (clone 後)" "$(detail "${h}")"
 fi
