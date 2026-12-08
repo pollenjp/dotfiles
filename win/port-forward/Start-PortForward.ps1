@@ -113,7 +113,9 @@ function Format-CommandLine {
 
 # ssh の設定の 1 行を、キーワード (小文字) と引数の語に分ける。空行とコメントの行は $null。
 # OpenSSH (readconf.c) と同じく、キーワードの後ろは空白か = で区切り、"…" は囲みを外し、
-# # で始まる語から後ろはコメントとして捨てる
+# # で始まる語から後ろはコメントとして捨てる。
+# dotfiles.ps1 の ssh の Host の補完 (Split-DotfilesSshConfigLine・Get-DotfilesSshConfigHost) が、この行の分け方を写して持つ
+# (dotfiles.ps1 は Windows PowerShell 5.1 も読む)。直すときは両方を見る
 function Split-SshConfigLine {
     param([string]$Line)
     $text = $Line.Trim()

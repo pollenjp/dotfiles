@@ -42,6 +42,28 @@
 #     ghq と fzf を呼ぶ間だけ [Console]::OutputEncoding と global の $OutputEncoding を BOM の無い UTF-8 にし、終わったらどちらも元に戻す
 #     (移らずに抜けるときも)。ghq と fzf が PATH にあれば、本物でも 1 回流す (ASCII でない名前の repo が 1 つの ghq の root で、
 #     fzf -1 が選ぶ画面を出さずに返す形)
+#   - ssh の Host の一覧: <家>/.ssh/config から Include を辿る (相対パスは入れ子の中でも <家>/.ssh から、~ と絶対パス、1 行に並べた語、
+#     どの段のワイルドカードも広げてパスの順に読む。glob と同じく * は名前の頭の . に当てない)。Match の中の Include も辿り、輪になる
+#     Include で止まらず、16 段より深くは辿らない。Include の 1 語を広げるところで落ちても (5.1 の .NET の使えない字)、ほかの行は読む。
+#     Host の行の名前を出てくる順に出し、* ? ! を含む名前・- で始まる名前・空白を含む名前・空の名前は出さず、同じ名前は最初の 1 つにする
+#     (大文字小文字だけ違う名前は別に出す。ssh は Host の照合で大文字小文字を区別する)。名前を見つけたファイルも持つ。キーワードの
+#     大文字小文字・= の形・"…" の囲み・行末のコメントを読む。config が無い・読めない (ディレクトリ)・家が空 (今の場所の .ssh/config を
+#     読まない) なら何も出さず、落ちない
+#   - ssh・scp・sftp の Host の補完の候補: 打ちかけの語 (user@ の後ろ。引用符で始めた語は引用符を外す) で大文字小文字を問わずに前方一致で
+#     絞り、打った字と大文字小文字まで合う名前を先に、その中は名前の順 (大文字小文字を問わない。同じなら序数) に並べ、user@ を残す。
+#     ssh は宛先 (オプションの後の最初の語) と -J の値、sftp は 1 つ目のオペランドと -J の値に、名前だけを出す。scp はどのオペランドにも
+#     host: の形と手元のファイルの補完を並べ (語の : / \ の後ろに @ があっても user@ と読まない)、-J の値には名前だけを出す。値を取る
+#     オプションの値 (-p 22・-vp 22・-p22 の形)・ssh の宛先より後ろ (コマンド)・sftp の 2 つ目のオペランド・打ちかけのオプションには
+#     何も出さない (PowerShell のファイルの補完に任せる)。OpenSSH の BSD の getopt のとおり、scp・sftp は最初のオペランドの後ろを
+#     オペランドとして、ssh は宛先の後ろでもう一度オプションとして読む (-- の後なら読まない)。値を取るオプションはコマンドごとに違う
+#     (ssh の -s はフラグ、sftp の -s は値を取る。scp の -p はフラグ)。PowerShell の引数として打てない字を含む名前は '…' で囲む。
+#     一覧の字は user@ と囲みを除いた字 (scp は host:)、説明は名前を見つけたファイル
+#   - ssh・scp・sftp (ssh.exe も) の Tab の補完: dotfiles.ps1 を読んだ子の pwsh の TabExpansion2 で、%USERPROFILE% (無ければ $HOME) の
+#     .ssh の Host が出る (引用符で始めた語にも)。オプションの値ではファイルの補完に落ちる。.ssh が無ければファイルの補完に落ちる。
+#     読み込んだ後に足した Host も出る (読み込むときに読まず、Tab のときに読む)
+#   - dotfiles.ps1 は BOM 付きの UTF-8 で、PowerShell 7 にしか無い書き方 (??・?.・三項演算子・&&・||・-AsHashtable・Join-Path の 3 つ目の
+#     引数) を使わない (Windows PowerShell 5.1 も読む)。Join-Path の検査は、位置の 3 つ目の引数と -AdditionalChildPath を見つけ、名前を
+#     付けた引数とスイッチは数えない
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 $ErrorActionPreference = 'Stop'
@@ -800,6 +822,352 @@ try { & (Get-PSReadLineOption).ViModeChangeHandler ([Microsoft.PowerShell.ViMode
 "cursor=$($writer.ToString().Replace([string][char]27, 'ESC'))"
 '@)
 Test-Case 'Vi モード: 先に置かれた handler (starship の init) を包まず、読み直しても入れ子にならない' 'cursor=ESC[2 q' { $reloadOut | Where-Object { $_ -clike 'cursor=*' } }
+
+# ssh・scp・sftp の Host の補完。一時の家の .ssh に設定を置き、Host の一覧 (Get-DotfilesSshConfigHost)・候補 (Get-DotfilesSshCompletion)・
+# 子の pwsh の Tab の補完 (TabExpansion2) を見る
+$sshRoot = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-tests-" + [Guid]::NewGuid())
+
+# 一時の家を作り、.ssh の下にファイルを置く。$Files は .ssh からの相対パス (区切りは /) → 中身の行。家のパスを返す
+function New-SshHome {
+    param([hashtable]$Files = @{})
+    $dir = Join-Path $sshRoot ([Guid]::NewGuid().ToString())
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $dir '.ssh')
+    foreach ($rel in $Files.Keys) {
+        $path = [IO.Path]::Combine($dir, '.ssh', $rel)
+        $null = New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($path))
+        Set-Content -LiteralPath $path -Value $Files[$rel] -Encoding utf8
+    }
+    $dir
+}
+
+# Host の一覧の名前を、出てきた順に空白でつなぐ
+function Format-SshHost {
+    param([string]$HomeDir)
+    @(Get-DotfilesSshConfigHost -HomeDir $HomeDir | ForEach-Object { $_.Name }) -join ' '
+}
+
+# 補完の候補の字 (CompletionText) を空白でつなぐ。$Arguments はカーソルの語より前の引数、$Word はカーソルの語
+function Format-SshCompletion {
+    param([string]$Command, [string[]]$Arguments = @(), [string]$Word = '', [string]$HomeDir = $sshComp)
+    @(Get-DotfilesSshCompletion -Command $Command -Arguments $Arguments -WordToComplete $Word -HomeDir $HomeDir | ForEach-Object { $_.CompletionText }) -join ' '
+}
+
+# dotfiles.ps1 を読んだ子の pwsh で、TabExpansion2 の候補を見る。子の HOME と USERPROFILE を $HomeDir・$UserProfile に (空なら消す)、
+# 今の場所を $Start にする。$Body の中の Show-Tab '<行>' は、行末にカーソルを置いたときの候補の字を「<行>=<字> <字>…」で出す
+function Invoke-SshTabChild {
+    param([string]$HomeDir, [string]$UserProfile, [string]$Start, [string]$Body)
+    $child = Join-Path $sshRoot ("child-" + [Guid]::NewGuid() + '.ps1')
+    Set-Content -LiteralPath $child -Encoding utf8 -Value @(
+        'param([string]$Dotfiles, [string]$Start)'
+        '. $Dotfiles'
+        'Set-Location -LiteralPath $Start'
+        'function Show-Tab { param([string]$Line) $r = TabExpansion2 -inputScript $Line -cursorColumn $Line.Length; "$Line=$(@($r.CompletionMatches | ForEach-Object { $_.CompletionText }) -join '' '')" }'
+        $Body
+    )
+    $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE }
+    try {
+        $env:HOME = $HomeDir
+        $env:USERPROFILE = $UserProfile
+        # 5.1 では Stop のままだと、子の stderr の 1 行目で止まる
+        $ErrorActionPreference = 'Continue'
+        $pwsh = (Get-Process -Id $PID).Path
+        & $pwsh -NoProfile -NonInteractive -File $child -Dotfiles $dotfiles -Start $Start 2>&1 | ForEach-Object { "$_" }
+    } finally {
+        $env:HOME = $saved.HOME
+        $env:USERPROFILE = $saved.USERPROFILE
+    }
+}
+
+$sep = [IO.Path]::DirectorySeparatorChar
+try {
+    # Host の一覧: config から Include を辿る。config.d のファイルは名前の逆の順に作る (ディレクトリを読む順は FS で違い、作った順に返す
+    # FS (Linux の tmpfs) もある。並べ替えなければ落ちるように)
+    $sshCase = New-SshHome @{ 'config' = @('# dotfiles が置く config と同じ形', 'Include config.d/*.ssh_config') }
+    $null = New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($sshCase, '.ssh', 'config.d'))
+    foreach ($sshFile in '50-e', '40-d', '30-c', '20-b', '10-a') {
+        Set-Content -LiteralPath ([IO.Path]::Combine($sshCase, '.ssh', 'config.d', "$sshFile.ssh_config")) -Value @("Host $($sshFile.Substring(3))-host", '    HostName 192.0.2.1') -Encoding utf8
+    }
+    Test-Case 'ssh の Host: config の Include の glob を <家>/.ssh から辿り、ファイルの名前の順に読む' 'a-host b-host c-host d-host e-host' { Format-SshHost $sshCase }
+    Test-Case 'ssh の Host: 名前を見つけたファイル (File) を持つ' ([IO.Path]::Combine($sshCase, '.ssh', 'config.d', '10-a.ssh_config')) {
+        @(Get-DotfilesSshConfigHost -HomeDir $sshCase | Select-Object -First 1 | ForEach-Object { $_.File }) -join ' '
+    }
+
+    $sshCase = New-SshHome @{ 'config' = @('Host one two *.example.com ?x !three -dash four') }
+    Test-Case 'ssh の Host: 1 行の名前をみな出し、* ? ! を含む名前と - で始まる名前は出さない' 'one two four' { Format-SshHost $sshCase }
+    $sshCase = New-SshHome @{ 'config' = @('Host "spaced name" plain') }
+    Test-Case 'ssh の Host: 空白を含む名前 ("…" で囲んだもの) は出さない' 'plain' { Format-SshHost $sshCase }
+    # 空の名前は出さない (補完の候補 (CompletionResult) は空の一覧の字で作れず、ほかの名前も出なくなる)
+    $sshCase = New-SshHome @{ 'config' = @('Host "" real') }
+    Test-Case 'ssh の Host: 空の名前 ("") は出さない' 'real' { Format-SshHost $sshCase }
+    # ssh は Host の照合で大文字小文字を区別する (ssh -G pjp-fox は Host Pjp-Fox に当たらない) ので、大文字小文字だけ違う名前は別の名前
+    $sshCase = New-SshHome @{ 'config' = @('Host Pjp-Fox', 'Host pjp-fox other', 'Host OTHER', 'Host pjp-fox') }
+    Test-Case 'ssh の Host: 同じ名前は最初の 1 つにし、大文字小文字だけ違う名前は別に出す' 'Pjp-Fox pjp-fox other OTHER' { Format-SshHost $sshCase }
+    $sshCase = New-SshHome @{ 'config' = @('HOST upper', 'Host=eq', '  host "quoted" # comment', '# Host commented', 'Host after # trailing', 'HostName not-a-host') }
+    Test-Case 'ssh の Host: キーワードの大文字小文字・= の形・"…" の囲み・行末のコメントを読み、コメントの行と HostName は読まない' 'upper eq quoted after' { Format-SshHost $sshCase }
+
+    $sshCase = New-SshHome @{
+        'config'          = @('Include sub/nested.conf')
+        'sub/nested.conf' = @('Host nested', 'Include second.conf')
+        'second.conf'     = @('Host second')
+        'sub/second.conf' = @('Host wrong-base')
+    }
+    Test-Case 'ssh の Host: 入れ子の Include の相対パスも <家>/.ssh から (Include したファイルの場所からではない)' 'nested second' { Format-SshHost $sshCase }
+
+    $sshCase = New-SshHome @{ 'tilde.conf' = @('Host tilde') }
+    $sshOutside = Join-Path $sshCase 'elsewhere'
+    $null = New-Item -ItemType Directory -Force -Path $sshOutside
+    Set-Content -LiteralPath (Join-Path $sshOutside 'outside.conf') -Value 'Host outside' -Encoding utf8
+    Set-Content -LiteralPath ([IO.Path]::Combine($sshCase, '.ssh', 'config')) -Encoding utf8 -Value @(
+        "Include ~/.ssh/tilde.conf `"$(Join-Path $sshOutside 'outside.conf')`" missing.conf"
+    )
+    Test-Case 'ssh の Host: Include の ~/ と絶対パス ("…" で囲んだもの)・1 行に並べた語を読み、無いファイルは飛ばす' 'tilde outside' { Format-SshHost $sshCase }
+
+    # Include の 1 語を広げるところで落ちても、ほかの行は読む。Windows PowerShell 5.1 (.NET Framework) の [IO.Path]::Combine は " < > | を含む
+    # パスで例外を投げる (Linux の pwsh の .NET は投げないので、広げる関数を、その語で投げるものに差し替えて見る)
+    $sshCase = New-SshHome @{ 'config' = @('Include bad.conf', 'Include good.conf', 'Host top'); 'good.conf' = @('Host good'); 'bad.conf' = @('Host bad') }
+    Test-Case 'ssh の Host: Include の 1 語を広げるところで落ちても、ほかの行は読む' 'good top' {
+        & {
+            function Resolve-DotfilesSshInclude {
+                param([string]$Pattern, [string]$HomeDir)
+                if ($Pattern -eq 'bad.conf') { throw 'Illegal characters in path.' }
+                [IO.Path]::Combine($HomeDir, '.ssh', $Pattern)
+            }
+            Format-SshHost $sshCase
+        }
+    }
+
+    $sshCase = New-SshHome @{
+        'config'      = @('Include loop-a.conf', 'Include config', 'Host top')
+        'loop-a.conf' = @('Host loop-a', 'Include loop-b.conf')
+        'loop-b.conf' = @('Host loop-b', 'Include loop-a.conf')
+    }
+    Test-Case 'ssh の Host: 輪になる Include (互いに・自分を Include する) で止まらない' 'loop-a loop-b top' { Format-SshHost $sshCase }
+
+    $sshCase = New-SshHome @{
+        'config'     = @('Match host x exec "true"', '    Include match.conf', 'Host after-match')
+        'match.conf' = @('Host matched')
+    }
+    Test-Case 'ssh の Host: Match の中の Include も辿り、Match の行の語は出さない' 'matched after-match' { Format-SshHost $sshCase }
+
+    $sshCase = New-SshHome @{
+        'config'                      = @('Include config.d/*.ssh_config dirs/*/host.conf')
+        'config.d/a.ssh_config'       = @('Host shown')
+        'config.d/.hidden.ssh_config' = @('Host hidden')
+        'config.d/b.conf'             = @('Host not-matched')
+        'dirs/y/host.conf'            = @('Host dir-y')
+        'dirs/x/host.conf'            = @('Host dir-x')
+        'dirs/.z/host.conf'           = @('Host dir-hidden')
+    }
+    Test-Case 'ssh の Host: ディレクトリの段のワイルドカードも広げてパスの順に読み、* は名前の頭の . に当てない' 'shown dir-x dir-y' { Format-SshHost $sshCase }
+
+    # config (0 段) → chain-1.conf (1 段) → … → chain-16.conf (16 段) は読み、chain-17.conf (17 段) は読まない
+    $sshChain = @{ 'config' = @('Include chain-1.conf') }
+    foreach ($i in 1..17) { $sshChain["chain-$i.conf"] = @("Host c$i", "Include chain-$($i + 1).conf") }
+    $sshCase = New-SshHome $sshChain
+    Test-Case 'ssh の Host: Include は 16 段まで辿る (OpenSSH と同じ)' 'c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16' { Format-SshHost $sshCase }
+
+    $sshNoSsh = Join-Path $sshRoot ([Guid]::NewGuid().ToString())
+    $null = New-Item -ItemType Directory -Force -Path $sshNoSsh
+    Test-Case 'ssh の Host: .ssh が無ければ何も出さない' '' { Format-SshHost $sshNoSsh }
+    $sshCase = New-SshHome @{}
+    $null = New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($sshCase, '.ssh', 'config'))
+    Test-Case 'ssh の Host: config が読めない (ディレクトリ) なら何も出さない' '' { Format-SshHost $sshCase }
+    # 家が空なら、今の場所からの相対パス (.ssh/config) を読まない。.NET のパスの関数は、PowerShell の今の場所でなく process の今の場所
+    # ([Environment]::CurrentDirectory) から解くので、そちらも移す
+    $sshCase = New-SshHome @{ 'config' = @('Host relative') }
+    $sshSavedCwd = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath $sshCase
+    try {
+        [Environment]::CurrentDirectory = $sshCase
+        Test-Case 'ssh の Host: 家が空なら何も出さない (今の場所の .ssh/config を読まない)' '' { Format-SshHost '' }
+    } finally {
+        [Environment]::CurrentDirectory = $sshSavedCwd
+        Pop-Location
+    }
+
+    # 補完の候補。名前の順 (大文字小文字を問わない) は pjp-fox pjp-lynx PJP-Raiden web。scp が並べるファイルの補完が混ざらないよう、
+    # 空のディレクトリで流す
+    $sshComp = New-SshHome @{
+        'config'                = @('Include config.d/*.ssh_config')
+        'config.d/a.ssh_config' = @('Host web pjp-lynx', 'Host pjp-fox')
+        'config.d/b.ssh_config' = @('Host PJP-Raiden')
+    }
+    $sshEmptyCwd = Join-Path $sshRoot 'empty-cwd'
+    $null = New-Item -ItemType Directory -Force -Path $sshEmptyCwd
+    Push-Location -LiteralPath $sshEmptyCwd
+    try {
+        Test-Case 'ssh の補完: 宛先の空の語には、Host をみな名前の順 (大文字小文字を問わない) に出す' 'pjp-fox pjp-lynx PJP-Raiden web' { Format-SshCompletion ssh }
+        Test-Case 'ssh の補完: 打ちかけの語で、大文字小文字を問わずに前方一致で絞る' 'pjp-fox pjp-lynx PJP-Raiden | pjp-lynx' { "$(Format-SshCompletion ssh -Word 'pj') | $(Format-SshCompletion ssh -Word 'PJP-L')" }
+        Test-Case 'ssh の補完: 当たる Host が無ければ何も出さない (ファイルの補完に任せる)' '' { Format-SshCompletion ssh -Word 'zzz' }
+        Test-Case 'ssh の補完: user@ の後ろで絞り、user@ を残す (最後の @ で切る)' 'me@pjp-fox me@pjp-lynx me@PJP-Raiden | a@b@web' {
+            "$(Format-SshCompletion ssh -Word 'me@pj') | $(Format-SshCompletion ssh -Word 'a@b@w')"
+        }
+        Test-Case 'ssh の補完: 値を取るオプションとその値の後の語は宛先' 'pjp-fox pjp-lynx PJP-Raiden' { Format-SshCompletion ssh -Arguments '-p', '22', '-l', 'me' -Word 'pj' }
+        Test-Case 'ssh の補完: 値を取るオプション (-p・-i・-F・-o・-l) の値には出さない' '||||' {
+            @('-p', '-i', '-F', '-o', '-l' | ForEach-Object { Format-SshCompletion ssh -Arguments $_ -Word 'w' }) -join '|'
+        }
+        Test-Case 'ssh の補完: まとめたフラグの最後が値を取るオプション (-vp) なら、次の語はその値' '' { Format-SshCompletion ssh -Arguments '-vp' -Word 'w' }
+        Test-Case 'ssh の補完: 値をくっつけたオプション (-p22・-vp22) の次の語は宛先' 'web | web' { "$(Format-SshCompletion ssh -Arguments '-p22' -Word 'w') | $(Format-SshCompletion ssh -Arguments '-vp22' -Word 'w')" }
+        Test-Case 'ssh の補完: ssh の -s (サブシステム) は値を取らない' 'web' { Format-SshCompletion ssh -Arguments '-s' -Word 'w' }
+        Test-Case 'ssh の補完: -J の値 (踏み台) にも Host を出す' 'pjp-fox pjp-lynx PJP-Raiden | web' { "$(Format-SshCompletion ssh -Arguments '-J' -Word 'pj') | $(Format-SshCompletion ssh -Arguments '-vJ' -Word 'w')" }
+        Test-Case 'ssh の補完: 宛先の後ろ (コマンド) には出さない' '' { Format-SshCompletion ssh -Arguments 'pjp-fox' -Word 'w' }
+        Test-Case 'ssh の補完: 宛先の後ろもオプションとして読む (ssh <宛先> -J の値に出す)' 'web' { Format-SshCompletion ssh -Arguments 'pjp-fox', '-J' -Word 'w' }
+        Test-Case 'ssh の補完: コマンドが始まった後の -J はコマンドの引数 (出さない)' '' { Format-SshCompletion ssh -Arguments 'pjp-fox', 'ls', '-J' -Word 'w' }
+        Test-Case 'ssh の補完: -- の後の語は宛先' 'web' { Format-SshCompletion ssh -Arguments '--' -Word 'w' }
+        Test-Case 'ssh の補完: -- の後の宛先の後ろはコマンド (-J も読まない)' '' { Format-SshCompletion ssh -Arguments '--', 'pjp-fox', '-J' -Word 'w' }
+        Test-Case 'ssh の補完: 打ちかけのオプション (-lme@pj) には出さない' '' { Format-SshCompletion ssh -Word '-lme@pj' }
+
+        Test-Case 'scp の補完: オペランドには host: の形で出す' 'pjp-fox: pjp-lynx: PJP-Raiden:' { Format-SshCompletion scp -Word 'pj' }
+        Test-Case 'scp の補完: 2 つ目のオペランド (送り先) にも出す' 'web:' { Format-SshCompletion scp -Arguments 'local.txt' -Word 'w' }
+        Test-Case 'scp の補完: user@ を残して host: の形で出す' 'me@web:' { Format-SshCompletion scp -Word 'me@w' }
+        Test-Case 'scp の補完: 値を取るオプション (-P) の後のオペランドに出し、値には出さない' 'web: | ' { "$(Format-SshCompletion scp -Arguments '-P', '22' -Word 'w') | $(Format-SshCompletion scp -Arguments '-P' -Word 'w')" }
+        Test-Case 'scp の補完: scp の -p (時刻を残す) は値を取らない' 'web:' { Format-SshCompletion scp -Arguments '-p' -Word 'w' }
+        Test-Case 'scp の補完: -J の値には名前だけ (host: にしない)' 'web' { Format-SshCompletion scp -Arguments '-J' -Word 'w' }
+        Test-Case 'scp の補完: : / \ の後ろに @ がある語 (遠くのパス・手元のパス) には出さない' '||' {
+            @('web:/x@w', 'dir/a@w', 'dir\a@w' | ForEach-Object { Format-SshCompletion scp -Word $_ }) -join '|'
+        }
+        Test-Case 'scp の補完: 最初のオペランドの後ろは、- で始まる語もオペランド (-i の次にも出す)' 'web:' { Format-SshCompletion scp -Arguments 'a.txt', '-i' -Word 'w' }
+
+        Test-Case 'sftp の補完: 宛先には名前だけ出す' 'web' { Format-SshCompletion sftp -Word 'w' }
+        Test-Case 'sftp の補完: 値を取るオプション (-P・-b) の後の宛先に出し、値には出さない' 'web | ' { "$(Format-SshCompletion sftp -Arguments '-P', '22', '-b', 'batch.txt' -Word 'w') | $(Format-SshCompletion sftp -Arguments '-b' -Word 'w')" }
+        Test-Case 'sftp の補完: sftp の -s (サブシステム) は値を取る' '' { Format-SshCompletion sftp -Arguments '-s' -Word 'w' }
+        Test-Case 'sftp の補完: 2 つ目のオペランド (手元のファイル) には出さない' '' { Format-SshCompletion sftp -Arguments 'web' -Word 'w' }
+        Test-Case 'sftp の補完: -J の値にも出す' 'web' { Format-SshCompletion sftp -Arguments '-J' -Word 'w' }
+
+        # 大文字小文字だけ違う名前はどちらも出し、打った字と大文字小文字まで合う名前を先に出す (正しく打った web を Web に替えない)。
+        # 合うものどうしは名前の順 (大文字小文字を問わない。同じなら序数で、大文字が先)
+        $sshCaseHome = New-SshHome @{ 'config' = @('Host Web', 'Host web') }
+        Test-Case 'ssh の補完: 大文字小文字だけ違う名前はどちらも出し、打った字と大文字小文字まで合う名前を先に出す' 'web Web | Web web | Web web' {
+            "$(Format-SshCompletion ssh -Word 'web' -HomeDir $sshCaseHome) | $(Format-SshCompletion ssh -Word 'We' -HomeDir $sshCaseHome) | $(Format-SshCompletion ssh -HomeDir $sshCaseHome)"
+        }
+
+        # 引用符で始めた語 (PowerShell 7 は閉じる引用符まで足して渡す) は、引用符を外して絞る。候補は囲みの要るときだけ囲む
+        Test-Case 'ssh の補完: 引用符で始めた語も、引用符を外して絞る' "pjp-fox pjp-lynx PJP-Raiden | me@web: | web" {
+            "$(Format-SshCompletion ssh -Word "'pj'") | $(Format-SshCompletion scp -Word '"me@w') | $(Format-SshCompletion sftp -Word "'w")"
+        }
+
+        $sshOdd = New-SshHome @{ 'config' = @("Host a;b it's") }
+        Test-Case 'ssh の補完: PowerShell の引数として打てない字を含む名前は ''…'' で囲む' "'a;b' 'it''s'" { Format-SshCompletion ssh -HomeDir $sshOdd }
+        Test-Case 'ssh の補完: 一覧の字 (ListItemText) は user@ と囲みを除き、scp は host: の形' 'a;b | web:' {
+            "$(@(Get-DotfilesSshCompletion -Command ssh -WordToComplete 'me@a' -HomeDir $sshOdd | ForEach-Object { $_.ListItemText }) -join ' ') | $(@(Get-DotfilesSshCompletion -Command scp -WordToComplete 'me@w' -HomeDir $sshComp | ForEach-Object { $_.ListItemText }) -join ' ')"
+        }
+        Test-Case 'ssh の補完: 説明 (ToolTip) は名前を見つけたファイル' ([IO.Path]::Combine($sshComp, '.ssh', 'config.d', 'b.ssh_config')) {
+            @(Get-DotfilesSshCompletion -Command ssh -WordToComplete 'PJP-R' -HomeDir $sshComp | ForEach-Object { $_.ToolTip }) -join ' '
+        }
+    } finally {
+        Pop-Location
+    }
+
+    # scp は、Host の候補の後ろに手元のファイルの補完を並べる (オペランドは手元のファイルでもよい)
+    $sshFileCwd = Join-Path $sshRoot 'file-cwd'
+    $null = New-Item -ItemType Directory -Force -Path $sshFileCwd
+    Set-Content -LiteralPath (Join-Path $sshFileCwd 'web.key') -Value '' -Encoding utf8
+    Push-Location -LiteralPath $sshFileCwd
+    try {
+        Test-Case 'scp の補完: Host (host:) の後ろに手元のファイルの補完を並べる' "web: .${sep}web.key" { Format-SshCompletion scp -Word 'w' }
+        Test-Case 'ssh の補完: ssh の宛先には手元のファイルを並べない' 'web' { Format-SshCompletion ssh -Word 'w' }
+    } finally {
+        Pop-Location
+    }
+
+    # 子の pwsh の Tab の補完 (dotfiles.ps1 が登録した completer)。オプションの値ではファイルの補完に落ちる
+    $sshTabOut = @(Invoke-SshTabChild -HomeDir $sshComp -UserProfile $sshComp -Start $sshFileCwd -Body @'
+Show-Tab 'ssh pj'
+Show-Tab 'ssh.exe pj'
+Show-Tab 'scp me@w'
+Show-Tab 'scp w'
+Show-Tab 'sftp -P 22 w'
+Show-Tab 'ssh -i w'
+Show-Tab "ssh 'pj"
+'@)
+    Test-Case 'ssh の Tab: ssh の後に Host が出る' 'ssh pj=pjp-fox pjp-lynx PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh pj=*' } }
+    Test-Case 'ssh の Tab: ssh.exe の後にも Host が出る' 'ssh.exe pj=pjp-fox pjp-lynx PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh.exe pj=*' } }
+    Test-Case 'ssh の Tab: scp の後に user@host: が出る' 'scp me@w=me@web:' { $sshTabOut | Where-Object { $_ -like 'scp me@w=*' } }
+    Test-Case 'ssh の Tab: scp は host: の後ろに手元のファイルを並べる' "scp w=web: .${sep}web.key" { $sshTabOut | Where-Object { $_ -like 'scp w=*' } }
+    Test-Case 'ssh の Tab: sftp の値を取るオプションの後に Host が出る' 'sftp -P 22 w=web' { $sshTabOut | Where-Object { $_ -like 'sftp -P 22 w=*' } }
+    Test-Case 'ssh の Tab: -i の値はファイルの補完に落ちる (Host は出ない)' "ssh -i w=.${sep}web.key" { $sshTabOut | Where-Object { $_ -like 'ssh -i w=*' } }
+    Test-Case "ssh の Tab: 引用符で始めた語 (ssh 'pj) にも Host が出る" "ssh 'pj=pjp-fox pjp-lynx PJP-Raiden" { $sshTabOut | Where-Object { $_ -like "ssh 'pj=*" } }
+    Test-Case 'ssh の Tab: 誤りを出さない' '' { @($sshTabOut | Where-Object { $_ -notlike '*=*' }) -join ' | ' }
+
+    # 読み込んだ後に足した Host も出る (読み込むときに読まず、Tab のときに読む)
+    $sshLazy = New-SshHome @{ 'config' = @('Include config.d/*.ssh_config'); 'config.d/a.ssh_config' = @('Host pjp-old') }
+    $sshLazyOut = @(Invoke-SshTabChild -HomeDir $sshLazy -UserProfile $sshLazy -Start $sshEmptyCwd -Body @'
+Set-Content -LiteralPath ([IO.Path]::Combine($env:USERPROFILE, '.ssh', 'config.d', 'b.ssh_config')) -Value 'Host pjp-new' -Encoding utf8
+Show-Tab 'ssh pjp-'
+'@)
+    Test-Case 'ssh の Tab: 読み込んだ後に足した Host も出る (Tab のときに読む)' 'ssh pjp-=pjp-new pjp-old' { $sshLazyOut -join ' | ' }
+
+    # Windows の OpenSSH は %USERPROFILE%\.ssh を読む (Windows PowerShell 5.1 の $HOME は HOMEDRIVE・HOMEPATH から引き、%USERPROFILE% と違うことがある)
+    $sshFromHome = New-SshHome @{ 'config' = @('Host from-home') }
+    $sshFromProfile = New-SshHome @{ 'config' = @('Host from-profile') }
+    $sshPrefOut = @(Invoke-SshTabChild -HomeDir $sshFromHome -UserProfile $sshFromProfile -Start $sshEmptyCwd -Body "Show-Tab 'ssh from-'")
+    Test-Case 'ssh の Tab: $HOME と違っても %USERPROFILE% の .ssh を読む' 'ssh from-=from-profile' { $sshPrefOut -join ' | ' }
+    if ($sep -ne '\') {
+        $sshNoProfileOut = @(Invoke-SshTabChild -HomeDir $sshFromHome -UserProfile '' -Start $sshEmptyCwd -Body "Show-Tab 'ssh from-'")
+        Test-Case 'ssh の Tab: USERPROFILE が無ければ $HOME の .ssh を読む (Linux の pwsh)' 'ssh from-=from-home' { $sshNoProfileOut -join ' | ' }
+    } else {
+        Write-Host 'skip ssh の Tab: USERPROFILE が無ければ $HOME の .ssh を読む (Windows では USERPROFILE を消さない)'
+    }
+
+    # .ssh が無ければ、何も出さずにファイルの補完に落ちる (誤りも出さない)
+    $sshNoSshOut = @(Invoke-SshTabChild -HomeDir $sshNoSsh -UserProfile $sshNoSsh -Start $sshFileCwd -Body "Show-Tab 'ssh w'")
+    Test-Case 'ssh の Tab: .ssh が無ければファイルの補完に落ちる' "ssh w=.${sep}web.key" { $sshNoSshOut -join ' | ' }
+} finally {
+    Remove-Item -LiteralPath $sshRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# dotfiles.ps1 は Windows PowerShell 5.1 も読む ($PROFILE から dot-source する)。5.1 は BOM の無い UTF-8 を CP932 として読み、日本語のコメントの
+# 次の行を黙って読み飛ばすことがある。7 にしか無い書き方のうち ??・?.・三項演算子・&&・|| は 5.1 で構文エラーになり、profile のどこも動かない。
+# -AsHashtable と Join-Path の 3 つ目の引数は、5.1 ではその文が引数の誤りで落ちる
+Test-Case 'dotfiles.ps1: BOM 付きの UTF-8 で保存してある (BOM は 1 つだけ)' 'EF BB BF 23 20' {
+    $bytes = [IO.File]::ReadAllBytes($dotfiles)
+    ($bytes[0..4] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '
+}
+Test-Case 'dotfiles.ps1: PowerShell 7 にしか無い書き方 (??・?.・三項演算子・&&・||・-AsHashtable) を使っていない' '' {
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($dotfiles, [ref]$tokens, [ref]$errors)
+    $bad = @('QuestionQuestion', 'QuestionQuestionEquals', 'QuestionDot', 'QuestionLBracket', 'AndAnd', 'OrOr', 'QuestionMark')
+    @($tokens | Where-Object { ("$($_.Kind)" -in $bad) -or ($_.Text -eq '-AsHashtable') } |
+            ForEach-Object { "$($_.Text)@$($_.Extent.StartLineNumber)" }) -join ' '
+}
+# Join-Path に 3 つ目の引数 (位置で 3 つ目、か -AdditionalChildPath) を渡している行の番号。5.1 の Join-Path は -Path と -ChildPath の 2 つまで。
+# 名前を付けた引数 (-Path $a -ChildPath $b) とスイッチ (-Resolve) は位置の引数に数えない
+function Get-JoinPathThirdArgumentLine {
+    param([string]$Script)
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Script, [ref]$null, [ref]$null)
+    @($ast.FindAll({
+                param($n)
+                ($n -is [System.Management.Automation.Language.CommandAst]) -and ($n.GetCommandName() -eq 'Join-Path')
+            }, $true) | Where-Object {
+            $positional = 0
+            $value = $false
+            $additional = $false
+            foreach ($element in @($_.CommandElements | Select-Object -Skip 1)) {
+                if ($value) {
+                    $value = $false
+                    continue
+                }
+                if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    # -AdditionalChildPath は略した形 (-a・-add など) も同じ
+                    if ($element.ParameterName -and 'AdditionalChildPath'.StartsWith($element.ParameterName, [System.StringComparison]::OrdinalIgnoreCase)) { $additional = $true }
+                    # 値を取る引数 (-Path・-ChildPath・-Credential など) は、-Path:x の形でなければ次の語が値。スイッチは値を取らない
+                    if ($null -eq $element.Argument -and $element.ParameterName -notin 'Resolve', 'Verbose', 'Debug') { $value = $true }
+                    continue
+                }
+                $positional++
+            }
+            $additional -or ($positional -gt 2)
+        } | ForEach-Object { $_.Extent.StartLineNumber }) -join ' '
+}
+Test-Case 'Join-Path の 3 つ目の引数の検査: 位置の 3 つ目と -AdditionalChildPath を見つけ、名前を付けた引数とスイッチは数えない' '2 3 |' {
+    $flagged = Get-JoinPathThirdArgumentLine -Script ("Join-Path `$a `$b`nJoin-Path `$a `$b `$c`nJoin-Path `$a `$b -AdditionalChildPath `$c")
+    $clean = Get-JoinPathThirdArgumentLine -Script ("Join-Path -Path `$a -ChildPath `$b`nJoin-Path `$a `$b -Resolve`nJoin-Path -Resolve `$a `$b`nJoin-Path -Path:`$a `$b")
+    "$flagged |$clean"
+}
+Test-Case 'dotfiles.ps1: Join-Path に 3 つ目の引数を渡していない (5.1 は 2 つまで)' '' {
+    Get-JoinPathThirdArgumentLine -Script ([IO.File]::ReadAllText($dotfiles))
+}
 
 if ($script:Failures -gt 0) {
     Write-Host "$($script:Failures) 件失敗"
