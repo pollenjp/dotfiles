@@ -14,15 +14,18 @@ Windows の部品 (op-reason.exe・launcher.ps1・powershell-entry\・SKILL.md�
 v0.11.0 から既定の導入方式は Per-User x64 MSI インストーラー (op-reason-windows.msi、管理者権限・UAC 不要)。固定した版の MSI を
 GitHub の Release から落とし、SHA-256 が表 (Get-OpReasonReleases) の Msi と合うときだけ msiexec /i ... /qn で %LOCALAPPDATA%\Programs\op-reason
 へ導入し (既定の Feature は Core,PathExe,StartMenuShortcut。-PowerShellEntry 指定時は PathPowerShellEntry を追加)、導入後のディレクトリが表の
-Tree と合うことを確かめる。既存の zip 展開環境 (MSI 登録が無い) が入っていれば、旧ディレクトリをバックアップ退避してから MSI を導入し、
-失敗時はバックアップから復元してロールバックする。
+Tree と合うことを確かめる。置き場所に中身があれば (既存の zip 展開環境からの移行も、MSI 版の入れ替えも)、旧ディレクトリをバックアップ退避して
+から MSI を導入し、失敗時は入れかけた MSI の登録を外し、バックアップから復元してロールバックする。登録済みの MSI が新しい MSI の MajorUpgrade で
+上がれない (同じ版・新しい版・別の置き場所) ときは、先に msiexec /x で外してから入れる (同じ版の /i は入れ直し (再構成) になり、入れたときの
+MSI を探して 1603 で落ちるため)。
 
 Smart App Control (SAC) で未署名の MSI 自体が止められる環境では、-Method zip で従来の op-reason-windows.zip 展開方式へフォールバックできる。
 zip 方式では SHA-256 が表の Zip と合うときだけ隣に展開し、展開した中身が表の Tree と合えば置き場所と入れ替える (既に MSI 登録があれば先にアンインストールする)。
 
 入っている版は、置き場所の中身の Tree (全部のファイルの SHA-256 と相対パスから作る値。Get-OpReasonTreeHash) を表と
 突き合わせて決める (MSI と zip は完全 1:1 のファイル構成のため同じ Tree になる)。op-reason.exe は署名が無く Smart App Control に
-止められうるので、--version は聞かない。MSI 登録と Feature の状態は HKCU の Uninstall キーと HKCU\Software\pollenjp\op-reason から読む。
+止められうるので、--version は聞かない。MSI 登録は Windows Installer の API (UpgradeCode から。COM を使えなければ Uninstall の情報) から、
+Feature の状態は HKCU\Software\pollenjp\op-reason から読む。
 動いている op-reason.exe (op の呼び出しの途中) があると置き場所を入れ替えられないので、入れ替えや移行が要るときに動いていれば、
 何も変えずに止まって知らせる (止めはしない。承認を待っている途中かもしれないため)。記録 (%LOCALAPPDATA%\op-reason) には
 触らない。
@@ -232,14 +235,13 @@ function Test-OpReasonMsiFeaturesMatch {
 }
 
 # msiexec.exe に渡すサイレント導入引数 (Start-Process -ArgumentList は要素を空白で結合するだけなので、空白を含みうるパスは二重引用符で囲む)。
-# RemoveFeatures は同版 MSI の Feature 再構成で外したい Feature があるときだけ渡す (例: @('PathPowerShellEntry'))
+# 同じ版の Feature を変えるときも、入れ直し (再構成。REMOVE=…) はせず、外してから入れ直す (Save-OpReasonMsi)
 function Get-OpReasonMsiArguments {
     param(
         [string]$MsiPath,
         [string]$InstallDir,
         [bool]$PowerShellEntry = $false,
-        [string]$LogPath = '',
-        [string[]]$RemoveFeatures = @()
+        [string]$LogPath = ''
     )
     $dir = $InstallDir.TrimEnd('\', '/')
     $features = Get-OpReasonMsiFeatures -PowerShellEntry $PowerShellEntry
@@ -251,10 +253,6 @@ function Get-OpReasonMsiArguments {
         "INSTALLFOLDER=`"$dir`"",
         "ADDLOCAL=$($features -join ',')"
     )
-    $rem = @($RemoveFeatures | Where-Object { $_ })
-    if ($rem.Count -gt 0) {
-        $args += "REMOVE=$($rem -join ',')"
-    }
     if ($LogPath) {
         $args += '/l*v'
         $args += "`"$LogPath`""
@@ -968,40 +966,158 @@ function Stop-OpReasonLegacyRelay {
     $true
 }
 
-# Windows Installer (Per-User MSI) の登録状態を読む (HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\* と
-# HKCU\Software\pollenjp\op-reason)。未登録または HKCU が無い環境 (Linux の pwsh テスト) では $null
-function Get-OpReasonMsiRegistration {
-    if (-not (Test-Path -LiteralPath 'HKCU:\')) { return $null }
-    $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-    if (-not (Test-Path -LiteralPath $uninstallRoot)) { return $null }
-    $entry = $null
-    foreach ($key in @(Get-ChildItem -LiteralPath $uninstallRoot -ErrorAction SilentlyContinue)) {
-        $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
-        if (-not $p) { continue }
-        $wi = Get-OpReasonField $p 'WindowsInstaller'
-        $pub = "$(Get-OpReasonField $p 'Publisher')"
-        $name = "$(Get-OpReasonField $p 'DisplayName')"
-        if (($wi -eq 1) -and ($pub -ceq 'pollenjp') -and ($name -ceq 'op-reason')) {
-            $entry = [pscustomobject]@{
-                ProductCode = $key.PSChildName
-                Version     = "$(Get-OpReasonField $p 'DisplayVersion')"
-            }
-            break
+# op-reason の MSI の UpgradeCode (op-reason の installer/windows/op-reason.wxs。版を上げても変わらない。ProductCode は版ごとに変わる)
+function Get-OpReasonUpgradeCode { '{7B94B729-8D4C-469E-A8F6-71A79E160354}' }
+
+# Windows か (Linux の pwsh のテストでは COM も HKCU も無い)。Windows PowerShell 5.1 には $IsWindows が無いので OSVersion で見る
+function Test-OpReasonWindows { [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT }
+
+# Windows Installer の API (COM の WindowsInstaller.Installer) で、UpgradeCode に結ばれた製品 (ProductCode と版) を並べる。
+# msiexec と同じ登録を読む。PowerShell 7 の COM の遅延束縛は WindowsInstaller.Installer のメソッドを見つけられないことがあるので、
+# InvokeMember で呼ぶ (RelatedProducts・ProductInfo・Count・Item はどれも引数つきのプロパティ)。COM を使えなければ例外
+function Get-OpReasonMsiRelatedProducts {
+    param([string]$UpgradeCode)
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $get = [Reflection.BindingFlags]::GetProperty
+    $type = $installer.GetType()
+    $list = $type.InvokeMember('RelatedProducts', $get, $null, $installer, @($UpgradeCode))
+    $count = [int]$list.GetType().InvokeMember('Count', $get, $null, $list, $null)
+    for ($i = 0; $i -lt $count; $i++) {
+        $code = "$($list.GetType().InvokeMember('Item', $get, $null, $list, @($i)))"
+        $version = ''
+        try { $version = "$($type.InvokeMember('ProductInfo', $get, $null, $installer, @($code, 'VersionString')))" } catch { $version = '' }
+        [pscustomobject]@{ ProductCode = $code; Version = $version }
+    }
+}
+
+# Uninstall の情報 (キーの名前と値) が op-reason の MSI のものなら、ProductCode と版を返す (違えば $null)。
+# ProductCode は、キーの名前が {GUID} ならそれ、ほか (UserData の InstallProperties のキーは詰めた GUID) は UninstallString
+# (MsiExec.exe /X{GUID} か /I{GUID}) から取る
+function ConvertFrom-OpReasonUninstallEntry {
+    param([string]$KeyName, $Props)
+    if (-not $Props) { return $null }
+    if ((Get-OpReasonField $Props 'WindowsInstaller') -ne 1) { return $null }
+    if ("$(Get-OpReasonField $Props 'Publisher')" -cne 'pollenjp') { return $null }
+    if ("$(Get-OpReasonField $Props 'DisplayName')" -cne 'op-reason') { return $null }
+    $guid = '\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}'
+    $code = ''
+    if ($KeyName -match "^$guid$") {
+        $code = $KeyName
+    } elseif ("$(Get-OpReasonField $Props 'UninstallString')" -match $guid) {
+        $code = $Matches[0]
+    }
+    if (-not $code) { return $null }
+    [pscustomobject]@{ ProductCode = $code.ToUpperInvariant(); Version = "$(Get-OpReasonField $Props 'DisplayVersion')" }
+}
+
+# COM を使えないときの控え: Uninstall の情報を、per-user の MSI が置きうる所 (HKCU と HKLM の Uninstall、今のユーザーの
+# Installer\UserData\<SID>\Products\*\InstallProperties) から探す
+function Get-OpReasonMsiProductFromRegistry {
+    $roots = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            $entry = ConvertFrom-OpReasonUninstallEntry -KeyName $key.PSChildName -Props $p
+            if ($entry) { return $entry }
         }
     }
-    if (-not $entry) { return $null }
+    $sid = try { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' }
+    if (-not $sid) { return $null }
+    $products = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\$sid\Products"
+    if (-not (Test-Path -LiteralPath $products)) { return $null }
+    foreach ($key in @(Get-ChildItem -LiteralPath $products -ErrorAction SilentlyContinue)) {
+        $propsKey = Join-Path $key.PSPath 'InstallProperties'
+        if (-not (Test-Path -LiteralPath $propsKey)) { continue }
+        $p = Get-ItemProperty -LiteralPath $propsKey -ErrorAction SilentlyContinue
+        $entry = ConvertFrom-OpReasonUninstallEntry -KeyName $key.PSChildName -Props $p
+        if ($entry) { return $entry }
+    }
+    $null
+}
+
+# Windows Installer に登録された op-reason の製品 (ProductCode と版) を返す (無ければ $null)。
+# per-user の MSI の登録は HKCU の Uninstall キーに出るとは限らない。前はそこだけを読んでいたので、MSI で入れた後も「zip」と読み、
+# 次の apply が同じ ProductCode の MSI を /i で入れ直そうとして (元の MSI を探す再構成になり) 1603 で落ちていた。
+# そのため msiexec と同じ登録を UpgradeCode から API で引き、COM を使えないときだけレジストリを探す
+function Get-OpReasonMsiProduct {
+    if (-not (Test-OpReasonWindows)) { return $null }
+    $products = $null
+    try {
+        $products = @(Get-OpReasonMsiRelatedProducts -UpgradeCode (Get-OpReasonUpgradeCode))
+    } catch {
+        $products = $null
+    }
+    if ($null -eq $products) { return Get-OpReasonMsiProductFromRegistry }
+    if ($products.Count -eq 0) { return $null }
+    $products[0]
+}
+
+# op-reason の MSI が書く HKCU\Software\pollenjp\op-reason (InstallDir と Feature ごとの印) を読む。無ければ $null
+function Get-OpReasonAppKey {
+    if (-not (Test-OpReasonWindows)) { return $null }
     $appKey = 'HKCU:\Software\pollenjp\op-reason'
-    $app = if (Test-Path -LiteralPath $appKey) { Get-ItemProperty -LiteralPath $appKey -ErrorAction SilentlyContinue } else { $null }
-    $rawDir = "$(Get-OpReasonField $app 'InstallDir')"
+    if (-not (Test-Path -LiteralPath $appKey)) { return $null }
+    Get-ItemProperty -LiteralPath $appKey -ErrorAction SilentlyContinue
+}
+
+# 製品 (ProductCode と版) と HKCU\Software\pollenjp\op-reason の値から、MSI 登録の形にする
+function ConvertTo-OpReasonMsiRegistration {
+    param($Product, $App)
+    if (-not $Product) { return $null }
+    $rawDir = "$(Get-OpReasonField $App 'InstallDir')"
     $installDir = if ($rawDir) { $rawDir.TrimEnd('\', '/') } else { $null }
     [pscustomobject]@{
-        ProductCode         = $entry.ProductCode
-        Version             = $entry.Version
+        ProductCode         = "$($Product.ProductCode)"
+        Version             = "$($Product.Version)"
         InstallDir          = $installDir
-        PathExe             = ((Get-OpReasonField $app 'PathExe') -eq 1)
-        PathPowerShellEntry = ((Get-OpReasonField $app 'PathPowerShellEntry') -eq 1)
-        StartMenuShortcut   = ((Get-OpReasonField $app 'StartMenuShortcut') -eq 1)
+        PathExe             = ((Get-OpReasonField $App 'PathExe') -eq 1)
+        PathPowerShellEntry = ((Get-OpReasonField $App 'PathPowerShellEntry') -eq 1)
+        StartMenuShortcut   = ((Get-OpReasonField $App 'StartMenuShortcut') -eq 1)
     }
+}
+
+# Windows Installer (Per-User MSI) の登録状態を読む。未登録または Windows でない環境 (Linux の pwsh テスト) では $null
+function Get-OpReasonMsiRegistration {
+    $product = Get-OpReasonMsiProduct
+    if (-not $product) { return $null }
+    ConvertTo-OpReasonMsiRegistration -Product $product -App (Get-OpReasonAppKey)
+}
+
+# 登録してある版から、新しい MSI の /i が MajorUpgrade で上がれるか (登録の版が固定した版より古いときだけ)。
+# 同じ版は同じ ProductCode なので /i が入れ直し (再構成) になり、元の MSI (入れたときの一時ファイル) を探して落ちる。
+# 新しい版は MajorUpgrade が下げるのを断る。読めない版も上がれないとみなす (どれも先に /x で外す)
+function Test-OpReasonMsiUpgradable {
+    param([string]$Registered, [string]$Target)
+    $r = $null
+    $t = $null
+    if (-not [version]::TryParse((ConvertTo-OpReasonShortVersion -Version $Registered), [ref]$r)) { return $false }
+    if (-not [version]::TryParse($Target, [ref]$t)) { return $false }
+    $r -lt $t
+}
+
+# 登録した製品を msiexec /x で外す (Windows Installer の手元の控え (C:\Windows\Installer の .msi) で外すので、入れたときの MSI は要らない)。
+# 外せたら (登録が無かった 1605 も) $true。外せなければ、わけを出して $false
+function Remove-OpReasonMsiProduct {
+    param([string]$ProductCode, [string]$Why, [string]$LogPath = '')
+    $arguments = @('/x', $ProductCode, '/qn', '/norestart')
+    if ($LogPath) {
+        $arguments += '/l*v'
+        $arguments += "`"$LogPath`""
+    }
+    Write-Host "${Why}: msiexec $($arguments -join ' ')"
+    $r = Invoke-OpReasonMsiExec -Arguments $arguments
+    if ($r.Code -in 0, 3010, 1605) { return $true }
+    if ($null -eq $r.Code) {
+        Write-Host "msiexec を起こせなかった: $($r.Failure)"
+    } else {
+        Write-Host "MSI を外せなかった (終了コード $($r.Code))"
+    }
+    if ($LogPath -and (Test-Path -LiteralPath $LogPath -PathType Leaf)) { Write-Host "  ログ: $LogPath" }
+    $false
 }
 
 # msiexec.exe を実行して終了コードを返す。起こせなければ Code は $null で Failure にわけ
@@ -1241,8 +1357,9 @@ function Start-OpReasonLegacyRelay {
 }
 
 # 固定した版の MSI を落として SHA-256 を確かめ、msiexec /i ... /qn で導入する。置けたら $true。
-# 既存 zip 環境 (MSI 未登録で InstallDir が存在) の場合は、旧ディレクトリを .old-<PID> に退避してから MSI を導入し、
-# 失敗時は部分生成物を掃除して旧ディレクトリを復元する。
+# 置き場所があれば (zip 版でも MSI 版でも)、msiexec の前に隣の .old-<PID> へ退避し、失敗したら入れかけた MSI の登録を外して戻す。
+# 登録が残っていて新しい MSI の /i が MajorUpgrade で上がれない (同じ版・新しい版・読めない版・別の置き場所の登録) ときは、先に /x で外す
+# (同じ版の /i は同じ ProductCode の入れ直し (再構成) になり、入れたときの一時ファイルの MSI を探して 1603 で落ちる)。
 # BeforeSwap は、MSI の SHA-256 を確かめた後・退避や msiexec の前に呼ぶ (SSH の中継を止める)。$true を返さなければ何も変えずに $false
 function Save-OpReasonMsi {
     param(
@@ -1267,14 +1384,23 @@ function Save-OpReasonMsi {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     $download = Join-Path $parent "$leaf.download-$PID.msi"
     $log = Join-Path $parent "$leaf.msi-$PID.log"
+    $uninstallLog = Join-Path $parent "$leaf.msi-$PID-uninstall.log"
+    $undoLog = Join-Path $parent "$leaf.msi-$PID-undo.log"
     $old = Join-Path $parent "$leaf.old-$PID"
-    $tx = @{ KeepOld = $false; KeepLog = $false; BackedUp = $false }
-    $restoreBackup = {
-        if (-not $tx.BackedUp) { return }
-        $newReg = Get-OpReasonMsiRegistration
-        if ($newReg -and (Test-OpReasonMsiPathMatch -RegisteredDir "$(Get-OpReasonField $newReg 'InstallDir')" -InstallDir $InstallDir)) {
-            [void](Invoke-OpReasonMsiExec -Arguments @('/x', $newReg.ProductCode, '/qn', '/norestart'))
+    # KeptCode: 前からあって外していない登録 (MajorUpgrade で上げる前の版。/i が落ちれば Windows Installer が戻す)。
+    # 落ちたときに外すのは、それと違う登録 (この実行が入れかけたもの) だけ
+    $before = if ($State.MsiReg) { $State.MsiReg } else { $State.OtherMsiReg }
+    $tx = @{ KeepOld = $false; KeepLogs = @(); BackedUp = $false; KeptCode = $(if ($before) { "$($before.ProductCode)" } else { '' }) }
+    $undo = {
+        $now = Get-OpReasonMsiRegistration
+        if ($now -and ("$($now.ProductCode)" -ne $tx.KeptCode)) {
+            if (-not (Remove-OpReasonMsiProduct -ProductCode $now.ProductCode -Why '入れかけた MSI を外す' -LogPath $undoLog)) {
+                $tx.KeepLogs += $undoLog
+                Write-Host "⚠️ 入れかけた MSI の登録 ($($now.ProductCode)) が残った。登録だけが残ると、置き場所の中身と食い違う ⚠️" -ForegroundColor Yellow
+                Write-Host "  外すには: msiexec /x $($now.ProductCode) /qn /norestart (外した後に Install-OpReason を打ち直す)"
+            }
         }
+        if (-not $tx.BackedUp) { return }
         if (Test-Path -LiteralPath $InstallDir) {
             Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -1313,47 +1439,37 @@ function Save-OpReasonMsi {
             Write-Host '置き場所は何も変えていない'
             return $false
         }
-        # 既存 zip 環境 (MSI 登録なし) からの自動移行: 旧ディレクトリをバックアップ退避する
-        if ($State.Exists -and (-not $State.MsiReg)) {
+        # 今の中身 (zip 版も MSI 版も) を退避する。/x と /i が置き場所を消しても、落ちたら戻せるように
+        if ($State.Exists) {
+            $what = if ($State.MsiReg) { '前の中身 (MSI 版)' } else { '旧 zip 環境' }
             try {
                 Move-OpReasonDirectory -Source $InstallDir -Destination $old
                 $tx.BackedUp = $true
-                Write-Host "旧 zip 環境をバックアップ退避した: $old"
+                Write-Host "${what}をバックアップ退避した: $old"
             } catch {
-                Write-Host "旧 zip 環境を退避できなかった: $($_.Exception.Message)"
+                Write-Host "${what}を退避できなかった: $($_.Exception.Message)"
                 Write-Host 'op の呼び出し (op-reason.exe か launcher.ps1) が動いていれば、終わってから打ち直す (何も変えていない)'
                 return $false
             }
         }
-        # ダウングレードまたは別ディレクトリに既存 MSI 登録がある場合は先にアンインストールする (MajorUpgrade はダウングレードを拒否するため)
-        $uninstallCode = ''
+        # 新しい MSI の /i で上がれない登録は先に外す
+        $uninstall = $null
         if ($State.OtherMsiReg) {
-            $uninstallCode = $State.OtherMsiReg.ProductCode
-        } elseif ($State.MsiReg -and ($State.Direction -eq 'down')) {
-            $uninstallCode = $State.MsiReg.ProductCode
+            $uninstall = @{ Code = "$($State.OtherMsiReg.ProductCode)"; Why = '別の置き場所の MSI の登録を外す' }
+        } elseif ($State.MsiReg -and -not (Test-OpReasonMsiUpgradable -Registered "$(Get-OpReasonField $State.MsiReg 'Version')" -Target $Target)) {
+            $regVer = ConvertTo-OpReasonShortVersion -Version "$(Get-OpReasonField $State.MsiReg 'Version')"
+            $why = if ($regVer -ceq $Target) { '同じ版の MSI は入れ直せない (元の MSI を探す) ので、先に外す' } else { "登録の版 ($regVer) から上げられないので、先に外す" }
+            $uninstall = @{ Code = "$($State.MsiReg.ProductCode)"; Why = $why }
         }
-        if ($uninstallCode) {
-            Write-Host "既存の MSI を外す: msiexec /x $uninstallCode /qn /norestart"
-            $ur = Invoke-OpReasonMsiExec -Arguments @('/x', $uninstallCode, '/qn', '/norestart')
-            if ($ur.Code -notin 0, 3010) {
-                if ($null -eq $ur.Code) {
-                    Write-Host "msiexec を起こせなかった: $($ur.Failure)"
-                } else {
-                    Write-Host "既存の MSI を外せなかった (終了コード $($ur.Code))"
-                }
-                . $restoreBackup
+        if ($uninstall) {
+            if (-not (Remove-OpReasonMsiProduct -ProductCode $uninstall.Code -Why $uninstall.Why -LogPath $uninstallLog)) {
+                $tx.KeepLogs += $uninstallLog
+                . $undo
                 return $false
             }
+            $tx.KeptCode = ''
         }
-        # 同版 MSI で PathPowerShellEntry を外すときだけ REMOVE=PathPowerShellEntry を渡す
-        $removeFeatures = @()
-        if ($State.MsiReg -and (-not $uninstallCode)) {
-            $regVer = ConvertTo-OpReasonShortVersion -Version "$(Get-OpReasonField $State.MsiReg 'Version')"
-            if (($regVer -ceq $Target) -and [bool]$State.MsiReg.PathPowerShellEntry -and (-not $PowerShellEntry)) {
-                $removeFeatures = @('PathPowerShellEntry')
-            }
-        }
-        $msiArgs = Get-OpReasonMsiArguments -MsiPath $download -InstallDir $InstallDir -PowerShellEntry $PowerShellEntry -LogPath $log -RemoveFeatures $removeFeatures
+        $msiArgs = Get-OpReasonMsiArguments -MsiPath $download -InstallDir $InstallDir -PowerShellEntry $PowerShellEntry -LogPath $log
         Write-Host "MSI を入れる: msiexec $($msiArgs -join ' ')"
         $mr = Invoke-OpReasonMsiExec -Arguments $msiArgs
         if ($mr.Code -notin 0, 3010) {
@@ -1363,13 +1479,13 @@ function Save-OpReasonMsi {
                 Write-Host "MSI の導入が失敗した (終了コード $($mr.Code))"
             }
             if (Test-Path -LiteralPath $log -PathType Leaf) {
-                $tx.KeepLog = $true
+                $tx.KeepLogs += $log
                 Write-Host "  ログ: $log"
             }
             Write-Host '  Smart App Control に未署名の MSI が止められた場合は、zip フォールバックで導入できる:'
             Write-Host '    PowerShell: Install-OpReason -Method zip'
             Write-Host '    ホスト設定: [opReason] に installMethod = "zip" を書いて dotfiles apply --steps op-reason'
-            . $restoreBackup
+            . $undo
             return $false
         }
         $tree = Get-OpReasonTreeHash -Dir $InstallDir
@@ -1378,17 +1494,19 @@ function Save-OpReasonMsi {
             Write-Host "  固定した値 : $ExpectedTree"
             Write-Host "  入った物   : $(if ($tree) { $tree } else { '(置き場所が無いか、読めない)' })"
             if (Test-Path -LiteralPath $log -PathType Leaf) {
-                $tx.KeepLog = $true
+                $tx.KeepLogs += $log
                 Write-Host "  ログ: $log"
             }
-            . $restoreBackup
+            . $undo
             return $false
         }
         Write-Host "入れた (MSI): $InstallDir"
         return $true
     } finally {
         Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
-        if (-not $tx.KeepLog) { Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue }
+        foreach ($l in @($log, $uninstallLog, $undoLog)) {
+            if ($tx.KeepLogs -notcontains $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue }
+        }
         if (-not $tx.KeepOld) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
         if ($createdParent -and -not (Get-ChildItem -LiteralPath $parent -Force -ErrorAction SilentlyContinue)) {
             Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue

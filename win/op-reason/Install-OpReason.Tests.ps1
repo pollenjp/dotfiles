@@ -187,8 +187,70 @@ Test-Case 'msiexec 引数 (既定)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDE
 Test-Case 'msiexec 引数 (-PowerShellEntry あり)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u\AppData\Local\Programs\op-reason" ADDLOCAL=Core,PathExe,PathPowerShellEntry,StartMenuShortcut' {
     (Get-OpReasonMsiArguments -MsiPath 'C:\t\a.msi' -InstallDir $Dir -PowerShellEntry $true) -join ' '
 }
-Test-Case 'msiexec 引数 (REMOVE 付き)' '/i "C:\t\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u\AppData\Local\Programs\op-reason" ADDLOCAL=Core,PathExe,StartMenuShortcut REMOVE=PathPowerShellEntry' {
-    (Get-OpReasonMsiArguments -MsiPath 'C:\t\a.msi' -InstallDir $Dir -PowerShellEntry $false -RemoveFeatures @('PathPowerShellEntry')) -join ' '
+
+# MSI の登録の読み方。per-user の MSI の登録は HKCU の Uninstall キーに出るとは限らない (2026-12-09 に、MSI で入れた後も「zip」と読み、
+# 同じ ProductCode の /i が入れ直しになって 1603 で落ちた)。Windows Installer の API (UpgradeCode から) で読み、COM を使えないときだけ
+# Uninstall の情報を探す。COM・レジストリの本物は Windows の実機で確かめる (win/README.md の「op-reason」)
+$GuidA = '{EB7779AB-BBE7-4408-8647-2FA3A7E29B18}'
+Test-Case 'UpgradeCode は op-reason.wxs の値' '{7B94B729-8D4C-469E-A8F6-71A79E160354}' { Get-OpReasonUpgradeCode }
+Test-Case 'Uninstall の情報: キーの名前が {GUID} ならそれを ProductCode にする' "$GuidA 0.11.0" {
+    $e = ConvertFrom-OpReasonUninstallEntry -KeyName $GuidA -Props ([pscustomobject]@{ WindowsInstaller = 1; Publisher = 'pollenjp'; DisplayName = 'op-reason'; DisplayVersion = '0.11.0' })
+    "$($e.ProductCode) $($e.Version)"
+}
+Test-Case 'Uninstall の情報: UserData の詰めた GUID のキーは、UninstallString から ProductCode を取る (大文字にそろえる)' $GuidA {
+    $e = ConvertFrom-OpReasonUninstallEntry -KeyName 'BA9777EB7EBB80446874F2A37A2EB181' -Props ([pscustomobject]@{ WindowsInstaller = 1; Publisher = 'pollenjp'; DisplayName = 'op-reason'; DisplayVersion = '0.11.0'; UninstallString = "MsiExec.exe /X$($GuidA.ToLowerInvariant())" })
+    $e.ProductCode
+}
+Test-Case 'Uninstall の情報: ほかの製品・MSI でない・ProductCode の取れないものは $null' 'True True True True' {
+    @(
+        ($null -eq (ConvertFrom-OpReasonUninstallEntry -KeyName $GuidA -Props ([pscustomobject]@{ WindowsInstaller = 1; Publisher = 'someone'; DisplayName = 'op-reason' }))),
+        ($null -eq (ConvertFrom-OpReasonUninstallEntry -KeyName $GuidA -Props ([pscustomobject]@{ WindowsInstaller = 0; Publisher = 'pollenjp'; DisplayName = 'op-reason' }))),
+        ($null -eq (ConvertFrom-OpReasonUninstallEntry -KeyName 'op-reason' -Props ([pscustomobject]@{ WindowsInstaller = 1; Publisher = 'pollenjp'; DisplayName = 'op-reason' }))),
+        ($null -eq (ConvertFrom-OpReasonUninstallEntry -KeyName $GuidA -Props $null))
+    )
+}
+Test-Case 'Windows でなければ (Linux の pwsh) 登録は読まない ($null)' 'True True' { ($null -eq (Get-OpReasonMsiProduct)), ($null -eq (Get-OpReasonMsiRegistration)) }
+Test-Case 'Windows Installer の API が UpgradeCode の製品を返せば、それを使う (レジストリは探さない)' "$GuidA 0.11.0 api" {
+    function Test-OpReasonWindows { $true }
+    function Get-OpReasonMsiRelatedProducts { param([string]$UpgradeCode) if ($UpgradeCode -eq (Get-OpReasonUpgradeCode)) { [pscustomobject]@{ ProductCode = $GuidA; Version = '0.11.0' } } }
+    function Get-OpReasonMsiProductFromRegistry { [pscustomobject]@{ ProductCode = '{REGISTRY}'; Version = '' } }
+    $p = Get-OpReasonMsiProduct
+    "$($p.ProductCode) $($p.Version) $(if ($p.ProductCode -eq $GuidA) { 'api' } else { 'registry' })"
+}
+Test-Case 'Windows Installer の API が何も返さなければ未登録 ($null。レジストリは探さない)' 'True' {
+    function Test-OpReasonWindows { $true }
+    function Get-OpReasonMsiRelatedProducts { param([string]$UpgradeCode) }
+    function Get-OpReasonMsiProductFromRegistry { [pscustomobject]@{ ProductCode = '{REGISTRY}'; Version = '' } }
+    $null -eq (Get-OpReasonMsiProduct)
+}
+Test-Case 'COM を使えなければ、Uninstall の情報を探す' '{REGISTRY}' {
+    function Test-OpReasonWindows { $true }
+    function Get-OpReasonMsiRelatedProducts { param([string]$UpgradeCode) throw 'COM なし' }
+    function Get-OpReasonMsiProductFromRegistry { [pscustomobject]@{ ProductCode = '{REGISTRY}'; Version = '' } }
+    (Get-OpReasonMsiProduct).ProductCode
+}
+Test-Case 'HKCU の Uninstall キーに無くても、Windows Installer の登録と HKCU\Software\pollenjp\op-reason から MSI 登録を作る' "$GuidA 0.11.0 $Dir True False True" {
+    function Get-OpReasonMsiProduct { [pscustomobject]@{ ProductCode = $GuidA; Version = '0.11.0' } }
+    function Get-OpReasonAppKey { [pscustomobject]@{ InstallDir = "$Dir\"; PathExe = 1; StartMenuShortcut = 1; TopFiles = 1 } }
+    $r = Get-OpReasonMsiRegistration
+    "$($r.ProductCode) $($r.Version) $($r.InstallDir) $($r.PathExe) $($r.PathPowerShellEntry) $($r.StartMenuShortcut)"
+}
+Test-Case 'Windows Installer の登録があって HKCU\Software\pollenjp\op-reason が無ければ、置き場所の分からない登録 (InstallDir が空)' "$GuidA True False" {
+    function Get-OpReasonMsiProduct { [pscustomobject]@{ ProductCode = $GuidA; Version = '0.11.0' } }
+    function Get-OpReasonAppKey { $null }
+    $r = Get-OpReasonMsiRegistration
+    "$($r.ProductCode) $($null -eq $r.InstallDir) $($r.PathExe)"
+}
+# Test-OpReasonMsiUpgradable: 新しい MSI の /i が MajorUpgrade で上がれるのは、登録の版が古いときだけ
+Test-Case 'MajorUpgrade で上がれるのは登録の版が古いときだけ (同じ版・新しい版・読めない版は外してから入れる)' 'True True False False False False' {
+    @(
+        (Test-OpReasonMsiUpgradable -Registered '0.11.0' -Target '0.12.0'),
+        (Test-OpReasonMsiUpgradable -Registered '0.9.0.0' -Target '0.10.0'),
+        (Test-OpReasonMsiUpgradable -Registered '0.11.0' -Target '0.11.0'),
+        (Test-OpReasonMsiUpgradable -Registered '0.11.0.0' -Target '0.11.0'),
+        (Test-OpReasonMsiUpgradable -Registered '0.12.0' -Target '0.11.0'),
+        (Test-OpReasonMsiUpgradable -Registered '' -Target '0.11.0')
+    )
 }
 
 function New-MsiReg {
@@ -1526,17 +1588,66 @@ Test-Case 'MSI ダウングレード (0.12.0 → 0.11.0): 先に /x でアンイ
     ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg12.ProductCode) MsiInstall") -and
     ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.Version -eq '0.11.0')
 }
-Test-Case '同版 MSI の Feature 変更 (PowerShellEntry OFF → ON): ADDLOCAL に PathPowerShellEntry を足す' $true {
+# 同じ版の MSI は同じ ProductCode なので、/i は入れ直し (再構成) になり、入れたときの MSI (消した一時ファイル) を探して落ちる。
+# Feature を変えるときも、前の中身を退避して /x で外してから /i で入れる
+Test-Case '同版 MSI の Feature 変更 (PowerShellEntry OFF → ON): 退避して /x で外し、ADDLOCAL に PathPowerShellEntry を足して /i' $true {
     $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11 -PowerShellEntry
-    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiInstall") -and
     ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,PathPowerShellEntry,StartMenuShortcut*') -and
-    ($r.MsiRegAfter.PathPowerShellEntry -eq $true)
+    ($r.MsiCalls -notlike '*REMOVE=*') -and
+    ($r.MsiRegAfter.PathPowerShellEntry -eq $true) -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*前の中身 (MSI 版)をバックアップ退避した*') -and ($r.Text -like '*同じ版の MSI は入れ直せない*')
 }
-Test-Case '同版 MSI の Feature 変更 (PowerShellEntry ON → OFF): REMOVE=PathPowerShellEntry を渡す' $true {
+Test-Case '同版 MSI の Feature 変更 (PowerShellEntry ON → OFF): /x で外してから PathPowerShellEntry を含めずに /i (REMOVE= は使わない)' $true {
     $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11Ps
-    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and
-    ($r.MsiCalls -like '*REMOVE=PathPowerShellEntry*') -and
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11Ps.ProductCode) MsiInstall") -and
+    ($r.MsiCalls -notlike '*REMOVE=*') -and
     ($r.MsiRegAfter.PathPowerShellEntry -eq $false)
+}
+
+# 登録だけが残った・中身と食い違う (2026-12-09 の 1603)。同じ版の登録は /i で入れ直さず、先に /x で外す
+Test-Case '同じ版の登録だけが残り、置き場所が無い: /x で外してから /i で入れて 0' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -MsiReg $reg11
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiInstall") -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}') -and ($r.Leftover -eq '') -and ($r.Text -like '*揃った*')
+}
+Test-Case '同じ版の登録があり、置き場所の中身が別の版 (0.8.0): 退避・/x・/i で 0' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $reg11
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiInstall") -and
+    ($r.Exe -eq $exe11) -and ($r.Tree -eq $FixR11.Tree) -and ($r.Leftover -eq '')
+}
+Test-Case '同じ版の登録を /x で外せない: /i を打たずに前の中身に戻して 1 (登録はそのまま・/x のわけを出す)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $reg11 -MsiUninstallFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and
+    ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and
+    ($r.Text -like '*MSI を外せなかった (終了コード 1603)*') -and ($r.Text -like '*前の中身に戻した (ロールバック完了)*') -and
+    ($r.Leftover -eq '')
+}
+Test-Case '/x が 1605 (もう登録が無い) なら外せたとみなして /i へ進む' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11 -PowerShellEntry -MsiUninstallFailCode 1605
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiInstall") -and ($r.MsiRegAfter.PathPowerShellEntry -eq $true)
+}
+Test-Case '置き場所が分からない登録 (HKCU\Software\pollenjp\op-reason が無い) と zip の中身: 別の登録として /x で外してから /i' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg (New-MsiReg -Ver '0.11.0' -RegDir '' -Code '{NO-DIR}')
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiUninstall {NO-DIR} MsiInstall') -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}')
+}
+# 登録だけが残る道を塞ぐ: 落ちたら入れかけた MSI の登録を外し、外せなければ残ったことと外し方を出す
+Test-Case '入れた中身が Tree と合わず、入れかけた MSI を /x で外せない: 前の中身に戻し、登録が残ったことと外し方を出す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiBadTree -MsiUninstallFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall MsiUninstall {MSI-0.11.0}') -and
+    ($r.Exe -eq $exe8) -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}') -and
+    ($r.Text -like '*入れかけた MSI の登録 ({MSI-0.11.0}) が残った*') -and ($r.Text -like '*msiexec /x {MSI-0.11.0} /qn /norestart*') -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '置き場所が無いところへの新規導入で Tree が合わない: 入れかけた MSI を /x で外す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -MsiBadTree
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall MsiUninstall {MSI-0.11.0}') -and ($null -eq $r.MsiRegAfter)
+}
+Test-Case 'MajorUpgrade (0.11.0 → 0.12.0) の /i が落ちた: 前の版の登録は外さず (Windows Installer が戻す)、前の中身に戻して 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11 -MsiFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.Exe -eq $exe11) -and ($r.Tree -eq $FixR11.Tree) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
 }
 
 # SAC フォールバック (-Method zip): MSI から zip への切り替えと他 Dir 登録隔離
