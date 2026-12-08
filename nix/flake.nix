@@ -526,6 +526,7 @@
                 touch $out
               '';
           bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts;
+          bootstrap-agent-skills-test = scriptTest "bootstrap-agent-skills" ./scripts;
           bootstrap-agy-hooks-test = scriptTest "bootstrap-agy-hooks" ./scripts/bootstrap-agy-hooks.sh;
           bootstrap-agy-keybindings-test = scriptTest "bootstrap-agy-keybindings" ./scripts/bootstrap-agy-keybindings.sh;
           bootstrap-agy-settings-test = scriptTest "bootstrap-agy-settings" ./scripts/bootstrap-agy-settings.sh;
