@@ -4,6 +4,7 @@
 //! 手順を足すときは、この下に module を 1 つ書き、`all()` に 1 行足す (win/README.md の「runner の手順を足す」)。
 
 pub mod agent_selector;
+pub mod agent_skills;
 pub mod agy_browser;
 pub mod agy_files;
 pub mod agy_hooks;
@@ -67,6 +68,7 @@ pub mod terminal;
 pub mod tool_skill;
 pub mod user_path;
 
+use crate::agent_render::Agent;
 use crate::context::Ctx;
 use crate::host::HostValues;
 use crate::report::Kind;
@@ -240,6 +242,11 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(claude_env::ClaudeEnv),
         Box::new(notion::Notion),
         Box::new(claude_skills::ClaudeSkills),
+        // 公開の agent-skills の clone の skill を 3 エージェントへ配る (Windows にしか無い手順。Linux は setup の bootstrap-agent-skills.sh。
+        // dotfiles-private の docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md)
+        Box::new(agent_skills::AgentSkills(Agent::Claude)),
+        Box::new(agent_skills::AgentSkills(Agent::Agy)),
+        Box::new(agent_skills::AgentSkills(Agent::Codex)),
         // ハブと子の道具 (nix/pkgs/pjp-tools) の exe を、key ごとの Release から落として dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/124_*)。手順 pjp・hc-hub より先
         Box::new(pjp_tools::PjpTools),
@@ -371,6 +378,9 @@ mod tests {
                 (50, "git-config"),
                 (50, "local-env"),
                 (50, "notion"),
+                (51, "agy-agent-skills"),
+                (51, "claude-agent-skills"),
+                (51, "codex-agent-skills"),
                 (54, "pjp-tools"),
                 (55, "notion-tokens"),
                 (55, "pjp"),
@@ -443,7 +453,7 @@ mod tests {
         );
     }
 
-    /// Windows にしか無い手順は bootstrap と W0-2 の手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
+    /// Windows にしか無い手順は bootstrap と W0-2 の手順と公開の agent-skills の skill を配る手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
     /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
     /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
     /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
@@ -483,6 +493,9 @@ mod tests {
                 "git-config",
                 "local-env",
                 "notion",
+                "agy-agent-skills",
+                "claude-agent-skills",
+                "codex-agent-skills",
                 "pjp-tools",
                 "notion-tokens",
                 "pjp",
