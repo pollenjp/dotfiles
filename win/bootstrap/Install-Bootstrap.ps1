@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
-新しい Windows で最初に流す setup。Rust の runner を動かせるところまで (Git for Windows・PowerShell 7 と、dotfiles の clone。runner の exe は
-dotfiles 関数が GitHub の Release から落とす) を揃える。-Gh では GitHub CLI とそのログインを、-Rust では runner を手元で build する Visual Studio
+新しい Windows で最初に流す setup。Rust の runner を動かせるところまで (Git for Windows・PowerShell 7 と、dotfiles と公開の skill 置き場
+agent-skills の clone。runner の exe は dotfiles 関数が GitHub の Release から落とす) を揃える。-Gh では GitHub CLI とそのログインを、-Rust では runner を手元で build する Visual Studio
 Build Tools と rustup を足す。-Private では GitHub CLI とそのログイン・dotfiles-private・agent-skills-private の clone と、Build Tools・rustup を揃える。
 
 .DESCRIPTION
@@ -11,7 +11,8 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
 
 形は 4 つ (-Gh と -Rust は組み合わせられる):
   既定 (引数なし)  gh を入れず、ログインもしない (gh にログインできない PC・pollenjp の private な repo を取れない PC でも流せる)。public な
-                   dotfiles だけを匿名の HTTPS で clone し (origin は https://github.com/pollenjp/dotfiles.git)、雛形
+                   dotfiles と agent-skills (公開の skill 置き場。runner の手順 *-agent-skills が配る) だけを匿名の HTTPS で clone し (origin は
+                   https://github.com/pollenjp/<名前>.git)、雛形
                    win/templates/host.minimum.toml を %USERPROFILE%\.config\dotfiles\host.toml に写す (あれば上書きしない。dotfiles-private の
                    clone がある PC でも写さない: ホストの値はそこから引く)。Visual Studio Build Tools と rustup は入れない・確かめない (runner は
                    dotfiles 関数が GitHub の Release から落とした exe で動く)
@@ -21,7 +22,7 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
   -Rust            既定の形に、Visual Studio Build Tools と rustup を足す (runner を手元で build する・agent-selector を作るとき。-Gh と
                    組み合わせると gh の導入・ログインも行う)
   -Private         -Gh と -Rust を含む。gh を入れて github.com にログインし、dotfiles・dotfiles-private・agent-skills-private (旧 claude-skills) を
-                   gh の資格情報で clone する (origin は WSL と同じ ssh の URL)。ホストの値は dotfiles-private の win/hosts/ から引くので、雛形は
+                   gh の資格情報で clone する (origin は WSL と同じ ssh の URL。public な agent-skills は既定の形と同じく匿名の HTTPS で)。ホストの値は dotfiles-private の win/hosts/ から引くので、雛形は
                    写さない。Build Tools と rustup も入れる (agent-skills-private の道具を cargo で作るため)。ホストの値の道具の switch
                    pjpPrivateRepos (と windowsGh) を on にした PC で流す
 
@@ -43,9 +44,9 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
      toolchain に同梱のものだけでは作れないため
   3. (-Gh・-Private だけ) gh が github.com にログインしていなければ gh auth login を流す (一回限りのコードはクリップボードに入る。ブラウザーで
      認める)。ログインの途中で Ctrl+C を押すと gh は止まるが、この script は止まらずに締めの表まで出し、終了コード 1 で終える
-  4. clone する。-Private 以外は dotfiles を資格情報なしの HTTPS で、-Private は dotfiles・dotfiles-private・agent-skills-private を gh の資格情報で
-     HTTPS を通す組 (dotfiles の nix/pkgs/git-gh と同じ) を -c で渡して (origin は ssh の URL のまま)、%USERPROFILE%\ghq\github.com\pollenjp\ に
-     clone する。core.autocrlf=false で、WSL が配ったものとバイト列をそろえる。~/.gitconfig は書かない
+  4. clone する。-Private 以外は dotfiles と agent-skills を資格情報なしの HTTPS で、-Private は dotfiles・dotfiles-private・agent-skills-private を
+     gh の資格情報で HTTPS を通す組 (dotfiles の nix/pkgs/git-gh と同じ) を -c で渡して (origin は ssh の URL のまま。public な agent-skills は
+     資格情報なしの HTTPS で)、%USERPROFILE%\ghq\github.com\pollenjp\ に clone する。core.autocrlf=false で、WSL が配ったものとバイト列をそろえる。~/.gitconfig は書かない
   5. (-Private 以外) 雛形を手元のホストの値に写す (上の「形は 4 つ」)
   6. 揃え終えたら (終了コード 0)、次に打つコマンド (clone の dotfiles.ps1 を読み込んで dotfiles apply) を出す。-Private 以外は、初めての
      dotfiles apply が runner の exe を GitHub の Release から落とすことも添える。-Check では出さない (runner の手順 bootstrap が毎回 -Check を
@@ -572,24 +573,30 @@ function Get-BootstrapPackages {
     $all | Where-Object { ($withGh -or ($_.Name -ne 'gh')) -and ($withRust -or ($script:RustToolNames -notcontains $_.Name)) }
 }
 
-# clone する repo と置き場 (ghq の既定の root の下。後で ghq を入れても ghq root は同じ所を指す)。既定の形は public な dotfiles だけを
-# 資格情報なしの HTTPS の URL で、-Private は 3 つを WSL と同じ ssh の URL で。
-# 3 つ目の private skills repo は、既に agent-skills-private が存在すればそれを対象とし、無ければ claude-skills を使う
+# clone する repo と置き場 (ghq の既定の root の下。後で ghq を入れても ghq root は同じ所を指す)。既定の形は public な dotfiles と agent-skills を
+# 資格情報なしの HTTPS の URL で、-Private は dotfiles と private な 2 つを WSL と同じ ssh の URL で (public な agent-skills は既定の形と同じ)。
+# private skills repo は、既に agent-skills-private が存在すればそれを対象とし、無ければ claude-skills を使う
 # (新規 clone 時は agent-skills-private を先に試し、失敗したら claude-skills へ fallback する)
 function Get-RepoTargets {
     param([string]$GhqRoot, [switch]$Private)
     $root = $GhqRoot.TrimEnd('\')
     if (-not $Private) {
-        return [pscustomobject]@{ Name = 'dotfiles'; Url = 'https://github.com/pollenjp/dotfiles.git'; Directory = "$root\github.com\pollenjp\dotfiles" }
+        [pscustomobject]@{ Name = 'dotfiles'; Url = 'https://github.com/pollenjp/dotfiles.git'; Directory = "$root\github.com\pollenjp\dotfiles" }
+    } else {
+        $skillsName = 'claude-skills'
+        if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'github.com', 'pollenjp', 'agent-skills-private')) -PathType Container) {
+            $skillsName = 'agent-skills-private'
+        }
+        foreach ($name in @('dotfiles', 'dotfiles-private', $skillsName)) {
+            [pscustomobject]@{ Name = $name; Url = "git@github.com:pollenjp/$name.git"; Directory = "$root\github.com\pollenjp\$name" }
+        }
     }
-    $skillsName = 'claude-skills'
-    if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'github.com', 'pollenjp', 'agent-skills-private')) -PathType Container) {
-        $skillsName = 'agent-skills-private'
-    }
-    foreach ($name in @('dotfiles', 'dotfiles-private', $skillsName)) {
-        [pscustomobject]@{ Name = $name; Url = "git@github.com:pollenjp/$name.git"; Directory = "$root\github.com\pollenjp\$name" }
-    }
+    [pscustomobject]@{ Name = $script:AgentSkillsName; Url = 'https://github.com/pollenjp/agent-skills.git'; Directory = "$root\github.com\pollenjp\agent-skills" }
 }
+
+# 公開の skill 置き場 agent-skills の clone の名前。public なので、どの形でも資格情報なしの HTTPS で clone する (origin も HTTPS の URL。Linux の
+# nix/scripts/bootstrap-agent-skills.sh と同じ)
+$script:AgentSkillsName = 'agent-skills'
 
 # origin (設定ファイルの値) が、その repo の GitHub の URL (ssh・ssh://・https。.git の有無と大文字小文字は問わない) か
 function Test-RepoOrigin {
@@ -618,7 +625,7 @@ function Get-GitCloneArguments {
 # dotfiles の clone の中の launcher (win/README.md の「runner の exe (Release)」)。これが無い clone は launcher より前のもので、その clone の
 # dotfiles 関数は runner を cargo run で build して起こす (既定の形の PC には Build Tools が無いので、link.exe が無くて落ちる)
 $script:DotfilesLauncher = 'win\powershell\Invoke-DotfilesRunner.ps1'
-# 3 つの clone を進める script (dotfiles --self-update の中身。gh があれば gh の資格情報、無ければ資格情報なしの HTTPS で取る)
+# clone を進める script (dotfiles --self-update の中身。gh があれば gh の資格情報、無ければ資格情報なしの HTTPS で取る)
 $script:DotfilesSelfUpdate = 'win\powershell\Invoke-DotfilesSelfUpdate.ps1'
 # origin の既定の branch の先頭を読む先 (dotfiles は public なので、どの形でも資格情報なしの HTTPS で読める)
 $script:DotfilesPublicUrl = 'https://github.com/pollenjp/dotfiles.git'
@@ -1446,15 +1453,15 @@ function Invoke-InstallBootstrap {
     $packages = @(Get-BootstrapPackages -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin)
     $paths = Get-BootstrapPaths
     if ($Private) {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Private。gh で github.com にログインし、dotfiles・dotfiles-private・claude-skills を clone する)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Private。gh で github.com にログインし、dotfiles・dotfiles-private・claude-skills と、public な agent-skills を clone する)'
     } elseif ($Gh -and $Rust) {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh -Rust。gh で github.com にログインし、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。pollenjp の private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh -Rust。gh で github.com にログインし、public な dotfiles と agent-skills だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。pollenjp の private な repo も使う PC は -Private)'
     } elseif ($Gh) {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh。gh で github.com にログインし、public な dotfiles だけを clone する。pollenjp の private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Gh。gh で github.com にログインし、public な dotfiles と agent-skills だけを clone する。pollenjp の private な repo も使う PC は -Private)'
     } elseif ($Rust) {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles と agent-skills だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
     } else {
-        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1。gh を使わず、public な dotfiles だけを clone する。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
+        Write-Host 'Windows の bootstrap (dotfiles の win/bootstrap/Install-Bootstrap.ps1。gh を使わず、public な dotfiles と agent-skills だけを clone する。gh だけ使う PC は -Gh、pollenjp の private な repo も使う PC は -Private)'
     }
 
     $state = Get-BootstrapState -Packages $packages -Paths $paths -Arch $arch -Private:$Private -Gh:$Gh -Rust:$Rust -AccountAdmin $accountAdmin
@@ -1584,7 +1591,7 @@ function Invoke-InstallBootstrap {
         }
     }
 
-    # 4. 無い repo を clone する。-Private は gh の資格情報で HTTPS を通し (origin は ssh の URL のまま)、既定の形は public な dotfiles を
+    # 4. 無い repo を clone する。-Private は gh の資格情報で HTTPS を通し (origin は ssh の URL のまま)、既定の形と public な agent-skills は
     # 資格情報なしの HTTPS で
     $missingRepos = @($state.Repos | Where-Object { $_.State -eq 'missing' })
     if ($missingRepos.Count -gt 0) {
@@ -1622,7 +1629,8 @@ function Invoke-InstallBootstrap {
                 }
                 if (-not $cloned) {
                     Write-Host "clone: $($r.Url) → $($r.Directory)"
-                    if ($Private) {
+                    $withGhCredential = $Private -and ($r.Name -ne $script:AgentSkillsName)
+                    if ($withGhCredential) {
                         $cloneArgs = @(Get-GitCloneArguments -GhPath $paths.Gh -Url $r.Url -Directory $r.Directory)
                     } else {
                         $cloneArgs = @(Get-GitAnonymousCloneArguments -Url $r.Url -Directory $r.Directory)
@@ -1630,7 +1638,7 @@ function Invoke-InstallBootstrap {
                     $result = Invoke-GitClone -GitPath $paths.Git -Arguments $cloneArgs
                     if ($result.ExitCode -ne 0) {
                         Write-Tail -Lines $result.Lines
-                        if ($Private) {
+                        if ($withGhCredential) {
                             Write-Host "clone が失敗した (終了コード $($result.ExitCode))。gh auth status で、この repo を読めるアカウントか確かめる"
                         } else {
                             Write-Host "clone が失敗した (終了コード $($result.ExitCode))。github.com につながるか確かめる (プロキシの内側なら、git の http.proxy)"

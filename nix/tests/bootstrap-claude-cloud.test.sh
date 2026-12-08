@@ -9,24 +9,28 @@
 # flake の checks (bootstrap-claude-cloud-test) が Nix のサンドボックスで流す。使うのは bash・jq・coreutils・awk だけ。
 # script は自分の在る checkout を dotfiles とみなすので、渡された一式を使い捨ての checkout (空白を含む「dot files」)
 # の nix/ の下へ写し、そこの script を流す。共通指示・hook・skill と、skillOverrides・agent-render の script は本物を使い、
-# agent-skills-private / claude-skills は偽物を作る。
+# agent-skills-private / claude-skills と agent-skills は偽物を作る。
 #
 # ## 確かめること
 #
-#   - dotfiles と agent-skills-private / claude-skills の skill・rule は agent-render.sh で claude 向けに展開して実体出力し、
-#     agent は symlink を張る。README.md は配らない。@SKILL_DIR@ が正本ディレクトリ絶対パスへ展開される
+#   - dotfiles と agent-skills-private / claude-skills・agent-skills の skill と、dotfiles と private の rule は agent-render.sh で
+#     claude 向けに展開して実体出力し、agent は symlink を張る。README.md は配らない。@SKILL_DIR@ が正本ディレクトリ絶対パスへ展開される
 #   - mod を兼ねる skill (.claude-plugin/plugin.json がある) と skip-skills.txt の名前 (dotfiles の pjp-dotfiles-register-host・
 #     claude-skills の pjp-cc-page) と pjp-targets に claude を含まない skill は配らない
 #   - pjp-dev-tracker と CLAUDE.md の「## タスク管理」の節は --dev-tracker のときだけ。外して流し直すと削除する
-#   - dotfiles と private に同じ名前があれば dotfiles を配り、警告に名前を出す
-#   - 未管理の実体とほかを指す symlink は上書きせず警告する。切れた symlink は実体展開に置き換える
+#   - dotfiles と private に同じ名前があれば dotfiles を配り、agent-skills は dotfiles・private と同じ名前を配らず、警告に名前と
+#     どちらにあったかを出す
+#   - 未管理の実体とほかを指す symlink は上書きせず警告する。切れた symlink は実体展開に置き換える。agent-skills の中を指す
+#     symlink は、配らない名前なら外す
 #   - 流し直すと、repo から消えた管理対象 skill を外し、足した skill を配る。ほかを指す symlink と未管理の実体は残す
 #   - CLAUDE.md は CLAUDE.cloud.md + 空行 + INSTRUCTIONS.md (claude 展開) で始まる。nix-managed-guard.sh に触れない
 #   - claude-notion.json に --notion-profile の値を書く (無ければ profile は null)。claude-iac-guard.json は既定で
 #     {"enable":true}、--no-iac-guard なら {"enable":false}
 #   - 同じ option で流し直すと CLAUDE.md・claude-notion.json・claude-iac-guard.json を書き直さない (inode が変わらない)
-#   - private checkout が無ければ dotfiles の分だけ配り、警告して 0 で終わる
-#   - private checkout の場所は --claude-skills > AGENT_SKILLS_PRIVATE_DIR > CLAUDE_SKILLS_DIR > 隣の agent-skills-private > 隣の claude-skills
+#   - private checkout が無ければ dotfiles と agent-skills の分を配り (agent-skills が private に譲っていた名前も配る)、警告して 0 で終わる。
+#     agent-skills の checkout が無ければ dotfiles と private の分を配り、警告して 0 で終わる
+#   - private checkout の場所は --claude-skills > AGENT_SKILLS_PRIVATE_DIR > CLAUDE_SKILLS_DIR > 隣の agent-skills-private > 隣の claude-skills。
+#     agent-skills の checkout の場所は --agent-skills > AGENT_SKILLS_DIR > 隣の agent-skills。既定から決まらなかった場所は SessionStart にも渡す
 #   - --quiet は stdout に何も出さない
 #   - ~/.claude/CLAUDE.md が /nix/store を指す symlink (home-manager のマシン)・共通指示の条件ブロック構文エラー・
 #     知らない引数のときは、何も書かずに 1 で終わる。--help は 0
@@ -106,12 +110,32 @@ agent_render="${dot}/nix/scripts/agent-render.sh"
 
 # dotfiles の checkout の隣 (既定の場所) に、偽の claude-skills を置く
 sk="${work}/claude-skills"
-new_skills "${sk}" pjp-fake-one pjp-fake-mod pjp-cc-page pjp-dev-tracker pjp-nix-flake
+new_skills "${sk}" pjp-fake-one pjp-fake-mod pjp-cc-page pjp-dev-tracker pjp-secrets pjp-fake-shared
 mkdir -p "${sk}/skills/pjp-fake-mod/.claude-plugin"
 printf '{"name":"pjp-fake-mod"}\n' >"${sk}/skills/pjp-fake-mod/.claude-plugin/plugin.json"
 mkdir -p "${sk}/skills/pjp-agy-only"
 printf -- '---\nname: pjp-agy-only\ndescription: agy only\nmetadata:\n  pjp-targets: agy\n---\n' >"${sk}/skills/pjp-agy-only/SKILL.md"
 sk_p=$(cd -- "${sk}" && pwd -P)
+
+# new_agent_skills <dir> <skill の名前…>: 偽の agent-skills を作る (skills/ だけ。本文に印 agent-skills-copy を入れる)
+new_agent_skills() {
+  local d=$1 s
+  shift
+  mkdir -p "${d}/skills"
+  for s in "$@"; do
+    mkdir -p "${d}/skills/${s}"
+    printf -- '---\nname: %s\ndescription: x\n---\n\nagent-skills-copy @SKILL_DIR@/scripts/run.sh\n' "${s}" >"${d}/skills/${s}/SKILL.md"
+  done
+  printf '# skills\n' >"${d}/skills/README.md"
+}
+
+# dotfiles の checkout の隣 (既定の場所) に、偽の agent-skills を置く。pjp-dotfiles-apply-all は dotfiles と、pjp-fake-shared は
+# private と同じ名前
+as="${work}/agent-skills"
+new_agent_skills "${as}" pjp-fake-pub pjp-fake-shared pjp-dotfiles-apply-all
+mkdir -p "${as}/skills/pjp-fake-diagram"
+printf -- '---\nname: pjp-fake-diagram\ndescription: x\nmetadata:\n  pjp-pack: diagram\n---\n' >"${as}/skills/pjp-fake-diagram/SKILL.md"
+as_p=$(cd -- "${as}" && pwd -P)
 
 # case_home <名前>: そのケースの HOME を作って出す
 case_home() {
@@ -124,7 +148,7 @@ run_case() {
   local c="${work}/$1"
   shift
   mkdir -p "${c}/home"
-  env -u CLAUDE_SKILLS_DIR -u AGENT_SKILLS_PRIVATE_DIR "${case_env[@]}" HOME="${c}/home" bash "${run_script}" "$@" >"${c}/out" 2>"${c}/err"
+  env -u CLAUDE_SKILLS_DIR -u AGENT_SKILLS_PRIVATE_DIR -u AGENT_SKILLS_DIR "${case_env[@]}" HOME="${c}/home" bash "${run_script}" "$@" >"${c}/out" 2>"${c}/err"
   echo $? >"${c}/rc"
 }
 rc_of() { cat "${work}/$1/rc"; }
@@ -138,19 +162,21 @@ untouched() {
 
 echo "== bootstrap-claude-cloud.sh"
 
-# 1. 初回: dotfiles と private の中身を配る
+# 1. 初回: dotfiles と private と agent-skills の中身を配る
 h=$(case_home t1)
 run_case t1 --notion-profile personal --claude-skills "${sk}"
 if [[ $(rc_of t1) == 0 ]] \
-  && [[ -f ${h}/.claude/skills/pjp-d3js/SKILL.md && ! -L ${h}/.claude/skills/pjp-d3js ]] \
-  && grep -q -F "${dot_p}/nix/files/claude/skills/pjp-d3js" "${h}/.claude/skills/pjp-d3js/SKILL.md" \
+  && [[ -f ${h}/.claude/skills/pjp-hc-hub/SKILL.md && ! -L ${h}/.claude/skills/pjp-hc-hub ]] \
+  && grep -q -F "${dot_p}/nix/files/claude/skills/pjp-hc-hub" "${h}/.claude/skills/pjp-hc-hub/SKILL.md" \
   && [[ -f ${h}/.claude/skills/pjp-fake-one/SKILL.md && ! -L ${h}/.claude/skills/pjp-fake-one ]] \
   && grep -q -F "${sk_p}/skills/pjp-fake-one/scripts/run.sh" "${h}/.claude/skills/pjp-fake-one/SKILL.md" \
+  && [[ -f ${h}/.claude/skills/pjp-fake-pub/SKILL.md && ! -L ${h}/.claude/skills/pjp-fake-pub ]] \
+  && grep -q -F "agent-skills-copy ${as_p}/skills/pjp-fake-pub/scripts/run.sh" "${h}/.claude/skills/pjp-fake-pub/SKILL.md" \
   && link_to "${h}/.claude/agents/pjp-fake-agent.md" "${sk_p}/agents/pjp-fake-agent.md" \
   && [[ ! -e ${h}/.claude/skills/README.md && ! -e ${h}/.claude/agents/README.md && ! -e ${h}/.claude/commands/README.md ]]; then
-  ok "dotfiles と private の skill を実体展開 (@SKILL_DIR@ 展開)・agent を symlink し、README.md は配らない"
+  ok "dotfiles と private と agent-skills の skill を実体展開 (@SKILL_DIR@ 展開)・agent を symlink し、README.md は配らない"
 else
-  ng "dotfiles と private の skill・agent" "rc=$(rc_of t1) $(ls -la "${h}/.claude/skills" 2>&1) $(err_of t1)"
+  ng "dotfiles と private と agent-skills の skill・agent" "rc=$(rc_of t1) $(ls -la "${h}/.claude/skills" 2>&1) $(err_of t1)"
 fi
 
 if [[ -f ${h}/.claude/rules/pjp-fake-rule.md && ! -L ${h}/.claude/rules/pjp-fake-rule.md ]] \
@@ -172,12 +198,21 @@ else
   ng "除外 skill" "$(ls -la "${h}/.claude/skills" 2>&1)"
 fi
 
-if [[ -f ${h}/.claude/skills/pjp-nix-flake/SKILL.md ]] \
-  && ! grep -q -F "${sk_p}/skills/pjp-nix-flake" "${h}/.claude/skills/pjp-nix-flake/SKILL.md" \
-  && grep -q -F 'pjp-nix-flake' "${work}/t1/err"; then
+if [[ -f ${h}/.claude/skills/pjp-secrets/SKILL.md ]] \
+  && ! grep -q -F "${sk_p}/skills/pjp-secrets" "${h}/.claude/skills/pjp-secrets/SKILL.md" \
+  && grep -q -F 'skills/pjp-secrets は dotfiles にもあるので、agent-skills-private の方は配りません' "${work}/t1/err"; then
   ok "dotfiles と private の同じ名前は dotfiles を配り、警告に名前を出す"
 else
   ng "重複 skill" "$(err_of t1)"
+fi
+if [[ -f ${h}/.claude/skills/pjp-dotfiles-apply-all/SKILL.md ]] \
+  && ! grep -q -F 'agent-skills-copy' "${h}/.claude/skills/pjp-dotfiles-apply-all/SKILL.md" \
+  && grep -q -F "${sk_p}/skills/pjp-fake-shared/scripts/run.sh" "${h}/.claude/skills/pjp-fake-shared/SKILL.md" \
+  && grep -q -F 'skills/pjp-dotfiles-apply-all は dotfiles にもあるので、agent-skills の方は配りません' "${work}/t1/err" \
+  && grep -q -F 'skills/pjp-fake-shared は agent-skills-private にもあるので、agent-skills の方は配りません' "${work}/t1/err"; then
+  ok "agent-skills は dotfiles・private と同じ名前を配らず、警告に名前とどちらにあったかを出す"
+else
+  ng "agent-skills の重複" "$(err_of t1)"
 fi
 
 if [[ -f ${h}/.claude/CLAUDE.md ]] \
@@ -257,23 +292,29 @@ fi
 
 # 4. 未管理の実体・ほかを指す symlink は残して警告し、切れた symlink は実体展開へ置き換える
 h=$(case_home t4)
-mkdir -p "${h}/.claude/skills/pjp-fake-one" "${work}/elsewhere/pjp-d3js"
+mkdir -p "${h}/.claude/skills/pjp-fake-one" "${work}/elsewhere/pjp-secrets"
 printf 'mine\n' >"${h}/.claude/skills/pjp-fake-one/SKILL.md"
-ln -s "${work}/elsewhere/pjp-d3js" "${h}/.claude/skills/pjp-d3js"
-ln -s "${work}/gone/pjp-plantuml" "${h}/.claude/skills/pjp-plantuml"
+ln -s "${work}/elsewhere/pjp-secrets" "${h}/.claude/skills/pjp-secrets"
+ln -s "${work}/gone/pjp-hc-child" "${h}/.claude/skills/pjp-hc-child"
+ln -s "${as_p}/skills/pjp-old-pub" "${h}/.claude/skills/pjp-old-pub"
 run_case t4 --claude-skills "${sk}"
 if [[ $(rc_of t4) == 0 ]] \
   && [[ ! -L ${h}/.claude/skills/pjp-fake-one && $(cat "${h}/.claude/skills/pjp-fake-one/SKILL.md") == mine ]] \
-  && link_to "${h}/.claude/skills/pjp-d3js" "${work}/elsewhere/pjp-d3js" \
-  && grep -q -F 'pjp-fake-one' "${work}/t4/err" && grep -q -F 'pjp-d3js' "${work}/t4/err"; then
+  && link_to "${h}/.claude/skills/pjp-secrets" "${work}/elsewhere/pjp-secrets" \
+  && grep -q -F 'pjp-fake-one' "${work}/t4/err" && grep -q -F 'pjp-secrets' "${work}/t4/err"; then
   ok "未管理の実体とほかを指す symlink は上書きせず警告する"
 else
   ng "未管理実体とほか symlink 保護" "rc=$(rc_of t4) $(err_of t4)"
 fi
-if [[ -f ${h}/.claude/skills/pjp-plantuml/SKILL.md && ! -L ${h}/.claude/skills/pjp-plantuml ]]; then
+if [[ -f ${h}/.claude/skills/pjp-hc-child/SKILL.md && ! -L ${h}/.claude/skills/pjp-hc-child ]]; then
   ok "切れた symlink は実体展開へ置き換える"
 else
-  ng "切れた symlink" "$(ls -la "${h}/.claude/skills/pjp-plantuml" 2>&1)"
+  ng "切れた symlink" "$(ls -la "${h}/.claude/skills/pjp-hc-child" 2>&1)"
+fi
+if [[ ! -e ${h}/.claude/skills/pjp-old-pub && ! -L ${h}/.claude/skills/pjp-old-pub ]]; then
+  ok "agent-skills の中を指す symlink は、配らない名前なら外す"
+else
+  ng "agent-skills を指す symlink" "$(ls -la "${h}/.claude/skills" 2>&1)"
 fi
 
 # 5. 流し直すと、消えた skill を外し、足した skill を配る。ほかを指す symlink と未管理実体は残す
@@ -298,16 +339,27 @@ else
   ng "再実行の増減と保護" "rc=$(rc_of t5) $(ls -la "${h}/.claude/skills" 2>&1)"
 fi
 
-# 6. private checkout が無い → dotfiles の分だけ配り、警告して 0
+# 6. private checkout が無い → dotfiles と agent-skills の分を配り、警告して 0
 h=$(case_home t6)
 run_case t6 --claude-skills "${work}/no-such-skills"
 if [[ $(rc_of t6) == 0 ]] \
-  && [[ -f ${h}/.claude/skills/pjp-d3js/SKILL.md ]] \
+  && [[ -f ${h}/.claude/skills/pjp-hc-hub/SKILL.md && -f ${h}/.claude/skills/pjp-fake-pub/SKILL.md ]] \
   && [[ ! -e ${h}/.claude/skills/pjp-fake-one ]] \
+  && grep -q -F "${as_p}/skills/pjp-fake-shared/scripts/run.sh" "${h}/.claude/skills/pjp-fake-shared/SKILL.md" \
   && grep -q -F "${work}/no-such-skills" "${work}/t6/err"; then
-  ok "private checkout が無ければ dotfiles の分だけ配り、警告して 0 で終わる"
+  ok "private checkout が無ければ dotfiles と agent-skills の分を配り、警告して 0 で終わる"
 else
   ng "private checkout なし" "rc=$(rc_of t6) $(err_of t6)"
+fi
+h=$(case_home t6b)
+run_case t6b --claude-skills "${sk}" --agent-skills "${work}/no-such-agent-skills"
+if [[ $(rc_of t6b) == 0 ]] \
+  && [[ -f ${h}/.claude/skills/pjp-hc-hub/SKILL.md && -f ${h}/.claude/skills/pjp-fake-one/SKILL.md ]] \
+  && [[ ! -e ${h}/.claude/skills/pjp-fake-pub ]] \
+  && grep -q -F "agent-skills の checkout がありません: ${work}/no-such-agent-skills" "${work}/t6b/err"; then
+  ok "agent-skills の checkout が無ければ dotfiles と private の分を配り、警告して 0 で終わる"
+else
+  ng "agent-skills の checkout なし" "rc=$(rc_of t6b) $(err_of t6b)"
 fi
 
 # 7. private checkout の場所の決まり方 (agent-skills-private 優先・新旧両対応)
@@ -344,6 +396,27 @@ if [[ $(rc_of t7c) == 0 ]] && [[ -f ${h}/.claude/skills/pjp-fake-arg/SKILL.md &&
   ok "--claude-skills は環境変数より先に効く"
 else
   ng "--claude-skills 優先" "rc=$(rc_of t7c) $(ls "${h}/.claude/skills" 2>&1)"
+fi
+
+new_agent_skills "${work}/env-agent-skills" pjp-fake-pub-env
+new_agent_skills "${work}/arg-agent-skills" pjp-fake-pub-arg
+h=$(case_home t7d)
+case_env=(AGENT_SKILLS_DIR="${work}/env-agent-skills")
+run_case t7d --claude-skills "${sk}"
+if [[ $(rc_of t7d) == 0 ]] && [[ -f ${h}/.claude/skills/pjp-fake-pub-env/SKILL.md && ! -e ${h}/.claude/skills/pjp-fake-pub ]] \
+  && jq -e --arg c "--agent-skills ${work}/env-agent-skills" '[.hooks.SessionStart[].hooks[].command | select(contains($c))] | length == 1' \
+    "${h}/.claude/settings.json" >/dev/null; then
+  ok "AGENT_SKILLS_DIR を使い、SessionStart に --agent-skills で渡す"
+else
+  ng "AGENT_SKILLS_DIR" "rc=$(rc_of t7d) $(ls "${h}/.claude/skills" 2>&1) $(jq -c '.hooks.SessionStart' "${h}/.claude/settings.json" 2>&1)"
+fi
+h=$(case_home t7e)
+run_case t7e --claude-skills "${sk}" --agent-skills "${work}/arg-agent-skills"
+case_env=()
+if [[ $(rc_of t7e) == 0 ]] && [[ -f ${h}/.claude/skills/pjp-fake-pub-arg/SKILL.md && ! -e ${h}/.claude/skills/pjp-fake-pub-env ]]; then
+  ok "--agent-skills は AGENT_SKILLS_DIR より先に効く"
+else
+  ng "--agent-skills 優先" "rc=$(rc_of t7e) $(ls "${h}/.claude/skills" 2>&1)"
 fi
 
 # 8. --quiet は stdout に何も出さない
@@ -492,7 +565,7 @@ fi
 # ---- skillOverrides ----
 
 sk_pack="${work}/pack-skills"
-new_skills "${sk_pack}" pjp-fake-one pjp-pack-diagram
+new_skills "${sk_pack}" pjp-fake-one pjp-pack-diagram pjp-pack-machine
 mkdir -p "${sk_pack}/skills/pjp-fake-multi"
 printf -- '---\nname: pjp-fake-multi\ndescription: x\nmetadata:\n  pjp-pack: video diagram\n---\n' \
   >"${sk_pack}/skills/pjp-fake-multi/SKILL.md"
@@ -502,11 +575,11 @@ printf -- '---\nname: pdf\ndescription: x\n---\n' >"${h}/.claude/skills/synced/b
 run_case t17 --claude-skills "${sk_pack}"
 settings="${h}/.claude/settings.json"
 if [[ $(rc_of t17) == 0 ]] \
-  && [[ $(jq -r '.skillOverrides["pjp-plantuml"]' "${settings}") == name-only ]] \
-  && [[ $(jq -r '.skillOverrides["pjp-d3js"]' "${settings}") == name-only ]] \
+  && [[ $(jq -r '.skillOverrides["pjp-fake-diagram"]' "${settings}") == name-only ]] \
+  && [[ $(jq -r '.skillOverrides["pjp-dotfiles-apply-all"]' "${settings}") == name-only ]] \
   && [[ $(jq -r '.skillOverrides["pjp-fake-multi"]' "${settings}") == name-only ]] \
   && [[ $(jq -r '.skillOverrides["anthropic-skills:pdf"]' "${settings}") == user-invocable-only ]] \
-  && [[ $(jq '.skillOverrides | has("pjp-dotfiles-register-host") or has("pjp-nix-flake") or has("pjp-pack-diagram")' "${settings}") == false ]] \
+  && [[ $(jq '.skillOverrides | has("pjp-dotfiles-register-host") or has("pjp-secrets") or has("pjp-pack-diagram")' "${settings}") == false ]] \
   && ! grep -q -F '生成ファイル' "${work}/t17/err"; then
   ok "入口のある pack の skill を name-only に、同期された skill を user-invocable-only にし、張らない skill・常駐の skill には書かない"
 else
@@ -518,7 +591,7 @@ rm -rf "${h}/.claude/skills/synced/b1/pdf"
 run_case t17 --quiet --claude-skills "${sk_pack}"
 if [[ $(rc_of t17) == 0 && ! -s ${work}/t17/out ]] \
   && [[ $(jq -r '.skillOverrides["anthropic-skills:pdf"]' "${settings}") == on ]] \
-  && [[ $(jq -r '.skillOverrides["pjp-plantuml"]' "${settings}") == name-only ]]; then
+  && [[ $(jq -r '.skillOverrides["pjp-fake-diagram"]' "${settings}") == name-only ]]; then
   ok "--quiet なら skillOverrides の分も stdout に出さない (手で書いた値は残す)"
 else
   ng "--quiet の skillOverrides" "rc=$(rc_of t17) out=$(cat "${work}/t17/out") $(jq -c '.skillOverrides' "${settings}" 2>&1)"

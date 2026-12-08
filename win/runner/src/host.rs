@@ -2295,7 +2295,7 @@ mod tests {
             assert!(!minimum.skill_on(name), "{name}");
             assert!(hub.skill_on(name), "{name}");
         }
-        assert!(minimum.skill_on("pjp-nix-flake"));
+        assert!(minimum.skill_on("pjp-secrets"));
         assert!(host("group = \"all\"\n").unwrap().skill_on("pjp-hc-hub"));
     }
 
@@ -2314,7 +2314,7 @@ mod tests {
         );
         assert_eq!(minimum.skill_off_tools("pjp-hc-hub"), vec!["herdrHub"]);
         assert!(
-            minimum.skill_off_tools("pjp-nix-flake").is_empty(),
+            minimum.skill_off_tools("pjp-secrets").is_empty(),
             "表に無い"
         );
         let hub = host("[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n")

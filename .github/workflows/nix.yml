@@ -141,12 +141,13 @@ jobs:
   # lock に書く pin でしか表現されていない。つまり素で `nix flake update` を
   # 叩くと遅延は黙って外れる。それに気付くための番人がこのジョブ。
   #
-  # 下限日数と例外は nix/release-age.nix から読む (./nix は flake の隣の設定として、skill の flake は
-  # 隣に設定が無いので script の隣の設定として。ADR 032・037)。
+  # 下限日数と例外は nix/release-age.nix から読む (./nix は flake の隣の設定として。隣に設定の無い flake を足したら、
+  # script の隣の設定として読む。ADR 032・037)。
   # 承認済みの例外 (全体・一部 nixpkgs) の date までの pin はここで通る。
   #
   # 対象はリポジトリ内の flake **すべて**。本体だけ見ていると、skill 側の
-  # flake が先端に張り付いたままになる。flake を足したらここへも足すこと。
+  # flake が先端に張り付いたままになる。flake を足したらここへも足すこと
+  # (今は本体だけ。図の skill の flake は skill と一緒に public な agent-skills へ移し、そちらの CI が見る)。
   #
   # 判定に使う lastModified は commit 時刻なので、チャンネル公開時刻より
   # 1〜2 日古い側に出る (= 判定は少し緩い)。先端への事故を捕まえるには十分。
@@ -166,10 +167,7 @@ jobs:
           FLAKE_MIN_RELEASE_AGE_DAYS: ${{ inputs.min_release_age_days }}
         run: |
           ./nix/scripts/flake-lock-age.sh check \
-            ./nix \
-            ./nix/files/claude/skills/pjp-d3js \
-            ./nix/files/claude/skills/pjp-drawio \
-            ./nix/files/claude/skills/pjp-plantuml
+            ./nix
 
   # devShell に入っている nixfmt / shfmt / shellcheck で整形と静的解析を確認する。
   lint:

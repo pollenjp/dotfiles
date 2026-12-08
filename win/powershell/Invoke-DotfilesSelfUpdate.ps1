@@ -4,13 +4,15 @@
 #
 #   dotfiles --self-update [--dry-run] [<runner の引数>…]
 #
-# 1. dotfiles・dotfiles-private・claude-skills の clone (%USERPROFILE%\ghq\github.com\pollenjp\<名前>。bootstrap が clone する所) を、upstream から
+# 1. dotfiles・dotfiles-private・claude-skills・agent-skills の clone (%USERPROFILE%\ghq\github.com\pollenjp\<名前>。bootstrap が clone する所) を、upstream から
 #    fetch して fast-forward する。remote が GitHub なら gh の資格情報 (HTTPS) で通す (bootstrap の clone と同じ組。nix/pkgs/git-gh)。git にも
 #    Git Credential Manager にも対話のプロンプトを出させない (資格情報が無ければ、待たずに落ちて ⚠ になる)
 # 2. clone が無い・git の repo でない・未 commit の変更がある・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できないものは、⚠ を
 #    出して飛ばし、ほかの clone と runner は続ける (Linux の nix/scripts/setup.sh の --self-update と同じ扱い。未追跡のファイルは数えない)。
 #    ただし private な repo (dotfiles-private・claude-skills) の clone が無いのは「このホストでは使わない」の · にし、終了コードを変えない (gh に
 #    ログインできない PC は -Private でない bootstrap で dotfiles だけを clone する。dotfiles-private の docs/adr/111_win_runner_without_gh_*)。
+#    公開の skill 置き場 agent-skills の clone が無ければ、資格情報なしの HTTPS で clone する (public なので gh も UAC も要らない。どの形の
+#    bootstrap も clone するが、足す前に bootstrap を流した PC には無い。進めた dotfiles の runner の手順 *-agent-skills が、同じ apply で配れるように)。
 #    gh が無ければ GitHub の remote を資格情報なしの HTTPS で取る (public な dotfiles は取れる。gh があってログインしていなくても、public な repo は
 #    資格情報を求められないので gh の helper は呼ばれない)
 # 3. 後ろに runner の引数があれば、進めた後に runner に渡す (dotfiles 関数と同じく、進めた後の clone の launcher Invoke-DotfilesRunner.ps1 で
@@ -25,10 +27,10 @@
 # BOM 付きの UTF-8 で保存すること。Windows PowerShell 5.1 でも動かす (7 にしか無い書き方を使わない。Invoke-DotfilesSelfUpdate.Tests.ps1 が見る)。
 # dot-source したとき (テスト) は関数だけを読み、本体は走らせない (末尾)。
 
-# 進める clone (bootstrap の Get-RepoTargets -Private と同じ 3 つ。runner と pjp が読む)。進める順に並べる。
+# 進める clone (bootstrap の Get-RepoTargets -Private と同じ 4 つ。runner と pjp が読む)。進める順に並べる。
 # agent-skills-private が存在すればそれを、無ければ claude-skills を対象にする (Resolve-DotfilesCloneNames)。
 function Get-DotfilesCloneNames {
-    @('dotfiles', 'dotfiles-private', 'claude-skills')
+    @('dotfiles', 'dotfiles-private', 'claude-skills', 'agent-skills')
 }
 
 # 置き場の状態を見て、3 つ目の private skills repo の名前を解決する (agent-skills-private 優先、無ければ claude-skills)
@@ -38,7 +40,7 @@ function Resolve-DotfilesCloneNames {
     if ($Root -and (Test-Path -LiteralPath ([IO.Path]::Combine($Root, 'agent-skills-private')) -PathType Container)) {
         $skillsName = 'agent-skills-private'
     }
-    @('dotfiles', 'dotfiles-private', $skillsName)
+    @('dotfiles', 'dotfiles-private', $skillsName, 'agent-skills')
 }
 
 # private な repo の clone (無ければ「このホストでは使わない」。gh にログインできない PC には無い)
@@ -46,11 +48,55 @@ function Get-DotfilesPrivateCloneNames {
     @('dotfiles-private', 'agent-skills-private', 'claude-skills')
 }
 
+# clone が無いときに「このホストでは使わない」(·) とする clone の文。private な repo (-Private の bootstrap が clone する)。ほか (dotfiles) は空
+# (無いのは ⚠。agent-skills は無ければ clone する: Add-DotfilesAgentSkillsClone)
+function Get-DotfilesUnusedCloneMessage {
+    param([string]$Name)
+    if (@(Get-DotfilesPrivateCloneNames) -ccontains $Name) {
+        return 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 -Private で clone する)'
+    }
+    ''
+}
+
+# 公開の skill 置き場 agent-skills の URL (bootstrap の Get-RepoTargets と同じ)。環境変数 AGENT_SKILLS_URL があれば、それにする (試験が手元の remote を
+# 渡す。Linux の nix/scripts/bootstrap-agent-skills.sh と同じ名前)
+function Get-DotfilesAgentSkillsUrl {
+    if ($env:AGENT_SKILLS_URL) { return "$env:AGENT_SKILLS_URL" }
+    'https://github.com/pollenjp/agent-skills.git'
+}
+
+# agent-skills の clone が無いとき、資格情報なしの HTTPS で clone する (bootstrap の既定の形の clone と同じ組: github.com の credential helper を空にし、
+# core.autocrlf=false を repo に書く)。結果の State は cloned (clone した)・would-clone (--dry-run。clone しない)・skipped (⚠。git が無い・clone が落ちた)
+function Add-DotfilesAgentSkillsClone {
+    param($Result, [string]$Directory, [string]$Git, [switch]$DryRun)
+    $url = Get-DotfilesAgentSkillsUrl
+    if (-not $Git) {
+        $Result.Message = 'clone が無く、git も見つからない → win\bootstrap\Install-Bootstrap.ps1 で Git for Windows を入れる'
+        return $Result
+    }
+    if ($DryRun) {
+        $Result.State = 'would-clone'
+        $Result.Message = "clone が無い ($url を資格情報なしの HTTPS で clone する。--dry-run なので clone しない)"
+        return $Result
+    }
+    $parent = Split-Path -Parent $Directory
+    $null = New-Item -ItemType Directory -Force -Path $parent
+    $run = Invoke-DotfilesGit -Git $Git -Directory $parent -Arguments @('clone', '--quiet', '-c', 'core.autocrlf=false', $url, $Directory) -ConfigArguments @('-c', 'credential.https://github.com.helper=')
+    if ($run.ExitCode -ne 0) {
+        $Result.Message = "clone が無く、git clone が落ちた (終了コード $($run.ExitCode)) → github.com につながるか確かめて、dotfiles --self-update を打ち直す"
+        $Result.Detail = @(Select-DotfilesTail -Lines $run.Lines)
+        return $Result
+    }
+    $Result.State = 'cloned'
+    $Result.Message = "clone した ($url)"
+    $Result
+}
+
 # 使い方 (--help と、引数の誤りで出す)
 function Get-DotfilesSelfUpdateUsage {
     @(
         '使い方: dotfiles --self-update [--dry-run] [<runner の引数>…]'
-        '  dotfiles・dotfiles-private・claude-skills の clone を fetch して fast-forward し、runner の引数があれば、その後に runner に渡す'
+        '  dotfiles・dotfiles-private・claude-skills・agent-skills の clone を fetch して fast-forward し、runner の引数があれば、その後に runner に渡す'
         '  (dotfiles --self-update apply・dotfiles --self-update check --steps files,ntn など)'
         '  --dry-run   fetch して、進める commit を出すだけ (fast-forward も runner もしない。--self-update の直後に書く)'
         '  -h, --help  この使い方を出す'
@@ -213,7 +259,8 @@ function Set-DotfilesCloneFailure {
 }
 
 # clone を 1 つ進める (-DryRun なら fetch して、進める commit を数えるだけ)。結果の State は updated (進めた)・current (最新)・would-update
-# (--dry-run で、進められる)・unused (private な repo の clone が無い。このホストでは使わない · で、終了コードに数えない)・skipped (⚠。Message に、
+# (--dry-run で、進められる)・cloned / would-clone (agent-skills の clone が無く、clone した / --dry-run で clone する)・unused (private な repo の clone が無い。
+# このホストでは使わない · で、終了コードに数えない)・skipped (⚠。Message に、
 # わけと直し方)。-WatchPath のファイルが進める commit で変わるなら WatchChanged
 # (dotfiles の clone の win/powershell/dotfiles.ps1)。順と飛ばす条件は Linux の setup.sh の pull_repo と同じ
 function Update-DotfilesClone {
@@ -223,9 +270,13 @@ function Update-DotfilesClone {
         Log = @(); Message = ''; Detail = @(); WatchChanged = $false
     }
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
-        if (@(Get-DotfilesPrivateCloneNames) -ccontains $Name) {
+        if ($Name -ceq 'agent-skills') {
+            return (Add-DotfilesAgentSkillsClone -Result $r -Directory $Directory -Git $Git -DryRun:$DryRun)
+        }
+        $unused = Get-DotfilesUnusedCloneMessage -Name $Name
+        if ($unused) {
             $r.State = 'unused'
-            $r.Message = 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 -Private で clone する)'
+            $r.Message = $unused
             return $r
         }
         $r.Message = "clone が無い ($Directory) → win\bootstrap\Install-Bootstrap.ps1 で clone する"
@@ -379,6 +430,8 @@ function Format-DotfilesCloneResult {
             $lines += New-DotfilesLine $text 'Green'
         }
         'unused' { $lines += New-DotfilesLine "· $($label): $($Result.Message)" }
+        'cloned' { $lines += New-DotfilesLine "✔ $($label): $($Result.Message)" 'Green' }
+        'would-clone' { $lines += New-DotfilesLine "· $($label): $($Result.Message)" }
         default { $lines += New-DotfilesLine "⚠ $($label): $($Result.Message)" 'Yellow' }
     }
     if (($Result.State -eq 'updated') -or ($Result.State -eq 'would-update')) {
@@ -427,12 +480,12 @@ function Get-DotfilesProfileNotice {
 function Get-DotfilesSelfUpdateHeading {
     param([bool]$HaveGh)
     if ($HaveGh) {
-        return '==> dotfiles --self-update: 3 つの clone を進める (fetch して fast-forward。GitHub の remote は gh の資格情報で HTTPS を通す)'
+        return '==> dotfiles --self-update: clone を進める (fetch して fast-forward。GitHub の remote は gh の資格情報で HTTPS を通す)'
     }
-    '==> dotfiles --self-update: 3 つの clone を進める (fetch して fast-forward。gh が無いので、GitHub の remote は資格情報なしの HTTPS で取る。public な repo だけ取れる)'
+    '==> dotfiles --self-update: clone を進める (fetch して fast-forward。gh が無いので、GitHub の remote は資格情報なしの HTTPS で取る。public な repo だけ取れる)'
 }
 
-# 引数を読み、3 つの clone を進めて、行を出す。runner を流すかと、締めに使うものを返す (ExitCode が $null でなければ、引数の誤りか --help で、
+# 引数を読み、clone を進めて、行を出す。runner を流すかと、締めに使うものを返す (ExitCode が $null でなければ、引数の誤りか --help で、
 # そこで終わる)。runner は呼び出し元 (末尾) が流す: ここで流すと、この関数の戻り値を受けるために PowerShell が cargo の出力をパイプで受け、
 # runner が端末を見られない (色が付かない・出力が戻り値に混ざる)
 function Invoke-DotfilesSelfUpdate {
@@ -461,7 +514,7 @@ function Invoke-DotfilesSelfUpdate {
     $git = Find-DotfilesApplication -Name 'git'
     $gh = Find-DotfilesApplication -Name 'gh'
     if ($state.DryRun) {
-        Write-DotfilesLine '==> dotfiles --self-update --dry-run: 3 つの clone の進める commit を出す (fetch だけ。fast-forward も runner もしない)'
+        Write-DotfilesLine '==> dotfiles --self-update --dry-run: clone の進める commit を出す (fetch だけ。fast-forward も runner もしない)'
     } else {
         Write-DotfilesLine (Get-DotfilesSelfUpdateHeading -HaveGh ([bool]$gh))
     }

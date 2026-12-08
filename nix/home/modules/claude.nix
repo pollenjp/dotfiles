@@ -34,6 +34,8 @@
 #                                     (settings.json の modelSettings に足す、モデルごとの値。auto-compact の窓を 1M に
 #                                     固定する autoCompactWindow。写すのは scripts/bootstrap-claude-model-settings.sh。下記)
 #   files/claude/skills/<name>/ -> ~/.claude/skills/<name>  (ディレクトリ単位)
+#                                     (どの環境でも使える公開の skill は public な agent-skills にあり、setup の
+#                                     scripts/bootstrap-agent-skills.sh が clone から配る。ここでは配らない。下の「管理しないもの」)
 #   files/claude/agents/<name>.md   -> ~/.claude/agents/<name>.md
 #   files/claude/commands/<name>.md -> ~/.claude/commands/<name>.md
 #   pkgs/herdr-core の `hc --skill` から作る SKILL.md -> ~/.claude/skills/hc  (herdr-core を入れるホストだけ。下記)
@@ -78,6 +80,10 @@
 #                    載せると CI の nix flake check も fetch できずに落ちる。
 #                    scripts/bootstrap-claude-skills.sh が作業クローンへ
 #                    symlink を張る。詳細は nix/README.md
+#   agent-skills の skill : public な pollenjp/agent-skills (Claude Code の plugin としても配る) にある。flake の入力にすると
+#                    skill を直すたびに dotfiles の flake.lock を上げる PR が要るので、scripts/bootstrap-agent-skills.sh が
+#                    作業クローンから、ここと同じ render で配る (dotfiles-private の
+#                    docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md)
 #   ~/.claude-<名前>/ : 下の claude-<名前> コマンドが使う dir。中身の symlink と plugin は
 #                    scripts/bootstrap-claude-accounts.sh が用意する (次節)
 #   ~/.config/claude-accounts/ : claude-account add で足したアカウントの登録 (accounts.json) と token のファイル
@@ -501,8 +507,8 @@ lib.mkMerge [
       }
 
       # PostToolUse・PostToolUseFailure フック (matcher Bash)。gh pr create が assignee を指定せずに PR を作ったら、
-      # gh の認証ユーザーを Assignees に付けて確かめるよう Claude に念を押す (ADR 039)。決まりの正本は同じ dotfiles の
-      # skill pjp-gh-pr-create で、settings.json の skillOverrides でその skill を止めたマシンでは黙る (option は無い)。
+      # gh の認証ユーザーを Assignees に付けて確かめるよう Claude に念を押す (ADR 039)。決まりの正本は public な agent-skills の
+      # skill pjp-gh-pr-create (setup の bootstrap-agent-skills が配る) で、settings.json の skillOverrides でその skill を止めたマシンでは黙る (option は無い)。
       # 登録は上と同じく scripts/bootstrap-claude-hook.sh。
       {
         ".claude/hooks/pr-assignee-nudge.sh" = {

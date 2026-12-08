@@ -11,3 +11,5 @@
 `~/.gemini/config/skills/` と `~/.gemini/config/rules/` には private リポジトリ
 （`agent-skills-private` / 旧 `claude-skills`）から Antigravity (`agy`) 向けにビルド出力されたファイルも入る。
 直接編集せず、作業クローン側を編集して `~/dotfiles/setup --steps bootstrap-agy-skills` で再出力し、commit すること。
+どの環境でも使える公開の skill は public リポジトリ（`agent-skills`）から出力したもので、同じく作業クローン
+（`$(ghq root)/github.com/pollenjp/agent-skills`）側で直し、`~/dotfiles/setup --steps bootstrap-agent-skills` で再出力する。

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills) の Claude の設定を組み立てる。
+# Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills)・agent-skills の Claude の設定を
+# 組み立てる。
 # 冪等。環境の setup script から流す (nix/README.md「Claude Code on the web (cloud) で使う」)。
 #
 # 手元のマシンでは使わない。setup.sh は nix/scripts/ の直下の bootstrap-*.sh だけを手順にするので、claude-cloud/ の
@@ -15,8 +16,9 @@
 #
 # ## 何をするか
 #
-#   1. dotfiles の nix/files/claude/skills/ と agent-skills-private (旧 claude-skills) の skills/ を agent-render.sh で
-#      claude 向けにビルド展開して ~/.claude/skills/<名前>/ へ実体出力する。rules/ も agent-render.sh render-rule で
+#   1. dotfiles の nix/files/claude/skills/ と agent-skills-private (旧 claude-skills)・agent-skills (public) の skills/ を agent-render.sh で
+#      claude 向けにビルド展開して ~/.claude/skills/<名前>/ へ実体出力する (同じ名前は、この並びの先のものを配り、後ろは警告して
+#      配らない。agent-skills は dotfiles と private に譲る。手元の bootstrap-agent-skills.sh と同じ)。rules/ も agent-render.sh render-rule で
 #      展開して ~/.claude/rules/<名前>.md へ実体出力する。agents/・commands/ は 1 つずつ symlink する。repo から消えた
 #      管理対象は外す (管理記録 ~/.local/state/dotfiles/claude-cloud-{skills,rules}.deployed.json で追跡)。
 #   2. ~/.claude/CLAUDE.md を書く。CLAUDE.cloud.md + 空行 + nix/files/agents/INSTRUCTIONS.md の claude 向け展開結果。
@@ -73,17 +75,18 @@ set -eu -o pipefail
 
 usage() {
   cat <<'EOS'
-Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills) の Claude の設定を組み立てる。
+Claude Code on the web (cloud) の VM の ~/.claude/ に、dotfiles と agent-skills-private (旧 claude-skills)・agent-skills の Claude の設定を組み立てる。
 
 使い方:
-  bootstrap-claude-cloud.sh [--notion-profile <名前>] [--dev-tracker] [--no-iac-guard] [--claude-skills <dir>] [--dotfiles <dir>]
-                            [--quiet]
+  bootstrap-claude-cloud.sh [--notion-profile <名前>] [--dev-tracker] [--no-iac-guard] [--claude-skills <dir>] [--agent-skills <dir>]
+                            [--dotfiles <dir>] [--quiet]
   bootstrap-claude-cloud.sh -h, --help   これ
 
   --notion-profile <名前>          claude-notion.json の profile (repo の外と、規則に当たらない repo の宛先)。無ければ null
   --dev-tracker                    pjp-dev-tracker を配り、CLAUDE.md に「タスク管理」の節を足す
   --no-iac-guard                   install-iac-guard.sh の IaC の分 (terraform などの apply を止める) を外す (install は止める)
   --claude-skills <dir>            agent-skills-private (旧 claude-skills) の checkout (--agent-skills-private も可)
+  --agent-skills <dir>             agent-skills (public) の checkout (無ければ AGENT_SKILLS_DIR、dotfiles の隣の agent-skills)
   --dotfiles <dir>                 dotfiles の checkout (無ければ、この script の在る checkout)
   --quiet                          stdout に何も出さない (警告は stderr に出す)
 
@@ -116,14 +119,16 @@ notion_profile=""
 dev_tracker=0
 iac_guard=1
 claude_skills_arg=""
+agent_skills_arg=""
 dotfiles_arg=""
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --notion-profile | --claude-skills | --agent-skills-private | --dotfiles)
+    --notion-profile | --claude-skills | --agent-skills-private | --agent-skills | --dotfiles)
       [[ $# -ge 2 ]] || die "$1 に値を渡してください"
       case $1 in
         --notion-profile) notion_profile=$2 ;;
         --claude-skills | --agent-skills-private) claude_skills_arg=$2 ;;
+        --agent-skills) agent_skills_arg=$2 ;;
         --dotfiles) dotfiles_arg=$2 ;;
       esac
       shift 2
@@ -186,6 +191,17 @@ claude_skills_dir=""
 if [[ -d ${claude_skills_want} ]]; then
   claude_skills_dir=$(cd -- "${claude_skills_want}" && pwd -P)
 fi
+if [[ -n ${agent_skills_arg} ]]; then
+  agent_skills_want=${agent_skills_arg}
+elif [[ -n ${AGENT_SKILLS_DIR:-} ]]; then
+  agent_skills_want=${AGENT_SKILLS_DIR}
+else
+  agent_skills_want="${parent_dir}/agent-skills"
+fi
+agent_skills_dir=""
+if [[ -d ${agent_skills_want} ]]; then
+  agent_skills_dir=$(cd -- "${agent_skills_want}" && pwd -P)
+fi
 
 # ---- 書く前に全部確かめる ----
 
@@ -208,7 +224,11 @@ fi
 
 if [[ -z ${claude_skills_dir} ]]; then
   warn "agent-skills-private / claude-skills の checkout がありません: ${claude_skills_want}" \
-    "dotfiles の分だけ配ります。環境の Repositories に agent-skills-private (または claude-skills) を足すか、--claude-skills で場所を渡してください。"
+    "private の skill は配りません。環境の Repositories に agent-skills-private (または claude-skills) を足すか、--claude-skills で場所を渡してください。"
+fi
+if [[ -z ${agent_skills_dir} ]]; then
+  warn "agent-skills の checkout がありません: ${agent_skills_want}" \
+    "agent-skills の skill は配りません。環境の Repositories に pollenjp/agent-skills を足すか、--agent-skills で場所を渡してください。"
 fi
 
 # ---- ファイル書き込み補助 ----
@@ -246,10 +266,20 @@ if [[ ${dev_tracker} == 0 ]]; then
   skip["pjp-dev-tracker"]=1
 fi
 
-# managed_target <symlink の向き先>: dotfiles の nix/files/claude/ か agent-skills-private / claude-skills の中を指すか
+# managed_target <symlink の向き先>: dotfiles の nix/files/claude/ か agent-skills-private / claude-skills・agent-skills の中を指すか
 managed_target() {
   [[ $1 == "${files}/"* ]] && return 0
-  [[ -n ${claude_skills_dir} && $1 == "${claude_skills_dir}/"* ]]
+  [[ -n ${claude_skills_dir} && $1 == "${claude_skills_dir}/"* ]] && return 0
+  [[ -n ${agent_skills_dir} && $1 == "${agent_skills_dir}/"* ]]
+}
+
+# root_label <根>: 警告に出す置き場の名前
+root_label() {
+  case $1 in
+    "${files}") printf 'dotfiles' ;;
+    "${agent_skills_dir}") printf 'agent-skills' ;;
+    *) printf 'agent-skills-private' ;;
+  esac
 }
 
 # link_one <張る元> <置き場所>: 置き場所を張る元への symlink にする。張れた (同じだった) なら 0、飛ばしたら 1
@@ -307,7 +337,7 @@ done < <(load_deployed "${skills_state}")
 declare -A seen_skills=()
 deployed_skills=()
 mkdir -p -- "${HOME}/.claude/skills"
-for root in "${files}" ${claude_skills_dir:+"${claude_skills_dir}"}; do
+for root in "${files}" ${claude_skills_dir:+"${claude_skills_dir}"} ${agent_skills_dir:+"${agent_skills_dir}"}; do
   for src in "${root}/skills"/*; do
     [[ -d ${src} ]] || continue
     name=$(basename -- "${src}")
@@ -318,10 +348,11 @@ for root in "${files}" ${claude_skills_dir:+"${claude_skills_dir}"}; do
     targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null || true)
     [[ " ${targets_str} " == *" claude "* ]] || continue
     if [[ -n ${seen_skills["${name}"]+x} ]]; then
-      warn "skills/${name} は dotfiles にもあるので、${root} の方は配りません"
+      warn "skills/${name} は $(root_label "${seen_skills["${name}"]}") にもあるので、$(root_label "${root}") の方は配りません (${src})" \
+        "どちらかから消してください。"
       continue
     fi
-    seen_skills["${name}"]=1
+    seen_skills["${name}"]=${root}
     dest="${HOME}/.claude/skills/${name}"
     if [[ -L ${dest} ]]; then
       cur=$(readlink -- "${dest}")
@@ -522,8 +553,8 @@ hook_cmd() {
   printf 'bash %q' "${HOME}/.claude/hooks/$1.sh"
 }
 
-# SessionStart で流し直すコマンド。今回と同じ option を渡す。agent-skills-private / claude-skills と dotfiles の場所は、既定から決まったとき
-# 以外だけ渡す (AGENT_SKILLS_PRIVATE_DIR / CLAUDE_SKILLS_DIR は SessionStart の環境に無いかもしれないので、決まった場所を渡す)
+# SessionStart で流し直すコマンド。今回と同じ option を渡す。agent-skills-private / claude-skills・agent-skills と dotfiles の場所は、既定から決まったとき
+# 以外だけ渡す (AGENT_SKILLS_PRIVATE_DIR / CLAUDE_SKILLS_DIR・AGENT_SKILLS_DIR は SessionStart の環境に無いかもしれないので、決まった場所を渡す)
 self_cmd="bash $(printf %q "${self}")"
 session_cmd="${self_cmd} --quiet"
 if [[ -n ${notion_profile} ]]; then
@@ -542,6 +573,15 @@ if [[ -n ${claude_skills_arg} || -n ${AGENT_SKILLS_PRIVATE_DIR:-} || -n ${CLAUDE
     session_cmd+=" --claude-skills $(printf %q "${claude_skills_want}")"
   else
     session_cmd+=" --claude-skills $(printf %q "${PWD}/${claude_skills_want}")"
+  fi
+fi
+if [[ -n ${agent_skills_arg} || -n ${AGENT_SKILLS_DIR:-} ]]; then
+  if [[ -n ${agent_skills_dir} ]]; then
+    session_cmd+=" --agent-skills $(printf %q "${agent_skills_dir}")"
+  elif [[ ${agent_skills_want} == /* ]]; then
+    session_cmd+=" --agent-skills $(printf %q "${agent_skills_want}")"
+  else
+    session_cmd+=" --agent-skills $(printf %q "${PWD}/${agent_skills_want}")"
   fi
 fi
 if [[ -n ${dotfiles_arg} ]]; then

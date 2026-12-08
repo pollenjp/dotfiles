@@ -5,7 +5,7 @@
 # 1 文で Claude の文脈へ差し込む。止めない。
 #
 # 言語・道具ごとの好み (これでなく、これ) と tips の正本は、claude-skills の pack lang の skill (pjp-rust・pjp-go・pjp-node・
-# pjp-python・pjp-ansible。一覧では名前だけ) と、依存を足す前に読む pjp-dep-release-age (dotfiles の skill) の側。ここは
+# pjp-python・pjp-ansible。一覧では名前だけ) と、依存を足す前に読む pjp-dep-release-age (public な agent-skills の skill) の側。ここは
 # その瞬間を知らせるだけ (pr-assignee-nudge.sh と同じ考え)。設計は claude-skills の
 # docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md の §3.6、dotfiles の分で決めたことは dotfiles-private の
 # docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles.md。
@@ -59,7 +59,7 @@ command -v jq &>/dev/null || exit 0
 
 config="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 
-# 名指しする skill が 1 つも無いマシン (claude-skills を取れず、dotfiles の pjp-dep-release-age も無い) では読まない
+# 名指しする skill が 1 つも無いマシン (claude-skills も agent-skills の pjp-dep-release-age も配っていない) では読まない
 have_any=0
 for s in pjp-rust pjp-go pjp-node pjp-python pjp-ansible pjp-dep-release-age; do
   if [[ -f ${config}/skills/${s}/SKILL.md ]]; then

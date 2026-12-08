@@ -48,7 +48,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |
 | mise のグローバルの道具 (go・node・usage・claude) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」) |
 
-ほかの対象 (`nix/flake.lock` と skill の flake の `flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions) は、
+ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions) は、
 依存の更新の skill のいつもの扱いのまま。
 
 ## 人が決めること
@@ -56,7 +56,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 ### 閉包スキャンの findings
 
 flake.lock を上げる `update` (`deps.toml` の `flake_lock_age`) の最後に、閉包スキャンがゲートとして挟まる。whitelist
-(`nix/vulnxscan-whitelist.csv`) に無い findings があると落ちる (skill の flake は whitelist が無く、表示だけ)。
+(`nix/vulnxscan-whitelist.csv`) に無い findings があると落ちる (図の skill の flake は skill と一緒に public な agent-skills へ移したので、ここには無い)。
 
 - 会話: `references/closure-scan.md` の「切り分け」で全件を A (誤マッチ) と B (実在) に分け、表を出して止まり、2 択 (pin を
   動かす・意図して受け入れる) をユーザーに聞く。承認を得るまでしないことも、そこに並べた
