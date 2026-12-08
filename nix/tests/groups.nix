@@ -295,7 +295,8 @@ let
       name = "やめた dotfiles.wsl.windowsFiles は書いても評価が止まらず、警告が 1 つ出る (書かなければ出ない)";
       ok =
         let
-          retired = args: builtins.filter (lib.hasInfix "dotfiles.wsl.windowsFiles はやめました") (cfgOf args).warnings;
+          retired =
+            args: builtins.filter (lib.hasInfix "dotfiles.wsl.windowsFiles はやめました") (cfgOf args).warnings;
           withFiles = envs.wsl // {
             group = "all";
             wsl = envs.wsl.wsl // {

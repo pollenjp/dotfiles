@@ -305,9 +305,7 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default =
-        config.dotfiles.group == "all"
-        && config.dotfiles.onePassword.enable
-        && config.dotfiles.wsl.enable;
+        config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable;
       defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable'';
       example = true;
       description = ''

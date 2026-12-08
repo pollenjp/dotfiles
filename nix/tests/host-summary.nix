@@ -231,24 +231,28 @@ let
             "osCaBundle"
             "cleanup"
           ]
-        && map (c: c.id) daveFig.columns == [
-          "base"
-          "a1"
-          "a2"
-          "win"
-        ]
+        &&
+          map (c: c.id) daveFig.columns == [
+            "base"
+            "a1"
+            "a2"
+            "win"
+          ]
         && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 3).tools
         && builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 3).tools
-        && builtins.all (
-          fig:
-          let
-            placed = lib.concatMap (c: c.tools) fig.columns;
-          in
-          builtins.length placed == builtins.length (lib.unique placed)
-        ) [
-          carolFig
-          daveFig
-        ]
+        &&
+          builtins.all
+            (
+              fig:
+              let
+                placed = lib.concatMap (c: c.tools) fig.columns;
+              in
+              builtins.length placed == builtins.length (lib.unique placed)
+            )
+            [
+              carolFig
+              daveFig
+            ]
         && builtins.all (r: r.short != "") carolData.tools
         && builtins.all (r: r.short != "") dave.tools
         && builtins.all (
@@ -284,7 +288,8 @@ let
         && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
         && !(hasInfix "効かない道具" carolMd)
         &&
-          hasInfix "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): T3 Code (t3 と t3code.service) (`dotfiles.claude.enable` が off)"
+          hasInfix
+            "- 効かない道具 (値は on か、グループに入るが、そのマシンで効かない): T3 Code (t3 と t3code.service) (`dotfiles.claude.enable` が off)"
             ((hostWith t3NoClaude).hostSummary.pages "tester@box").nix."tester@box.md"
         && lib.hasSuffix "skill pjp-dotfiles-register-host)。\n" carolMd
         && !(hasInfix "<!--" carolMd);
@@ -591,7 +596,8 @@ let
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | runner (一部。[runner] enable が false) |"
+          hasInfix
+            "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | runner (一部。[runner] enable が false) |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&

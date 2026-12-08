@@ -1367,7 +1367,9 @@ let
         lib.concatMapStringsSep " | " (g: onoff (groups.inGroup g.name r)) groups.groups
       } | ${
         lib.concatStringsSep "・" (
-          map (k: "`${k}`") (lib.unique ((r.requires or [ ]) ++ builtins.attrNames (groups.runnerDeps.${r.key} or { })))
+          map (k: "`${k}`") (
+            lib.unique ((r.requires or [ ]) ++ builtins.attrNames (groups.runnerDeps.${r.key} or { }))
+          )
         )
       } |\n"
     ) groups.runnerOnlyTools
