@@ -11,7 +11,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 
 Windows のホストは、ホストの値 (dotfiles-private の `win/hosts/*.toml` か手元の `%USERPROFILE%\.config\dotfiles\host.toml`) で `[runner] enable = true` にする
 (WSL の setup が Windows へ配る道はやめた。[受け持ちを runner に切り替える](#受け持ちを-runner-に切り替える))。Windows の手順は PowerShell の
-`dotfiles --self-update apply` (Windows の 3 つの clone を進めてから `dotfiles apply`。[clone を進める](#clone-を進める-dotfiles---self-update)) で揃え、
+`dotfiles --self-update apply` (Windows の clone を進めてから `dotfiles apply`。[clone を進める](#clone-を進める-dotfiles---self-update)) で揃え、
 `dotfiles check` で確かめる (固定した版より新しい版の知らせもここに出る)。手で打つ手順は、`dotfiles apply --steps <id> --force`・`dotfiles import <id>`・
 PowerShell の `Install-*`。
 
@@ -21,7 +21,7 @@ PowerShell の `Install-*`。
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
-| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は 3 つの clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
+| `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
 | `powershell/Invoke-DotfilesSelfUpdate.ps1` | (配らない。`dotfiles --self-update` が clone の中のものを呼ぶ) | `dotfiles --self-update` の中身。dotfiles・dotfiles-private・claude-skills の clone を gh の資格情報 (gh が無ければ資格情報なし) で fetch して fast-forward し、後ろの引数があればその後に runner に渡す。private な repo の clone が無いのは「このホストでは使わない」 ([後述](#clone-を進める-dotfiles---self-update)) |
 | `openssh/Install-OpenSSH.ps1` | `%USERPROFILE%\.config\powershell\Install-OpenSSH.ps1` | Windows の OpenSSH を winget で固定した版に揃える。PowerShell の `Install-OpenSSH` から呼ぶ ([後述](#openssh)、[TKT-109](https://app.notion.com/p/winget-Windows-OpenSSH-win-3f179149a66f812fba25c6b2d6ce5d31)) |
@@ -100,10 +100,10 @@ ADR 117 (`docs/adr/117_win_runner_exe_release_*`)。
 
 | 形 | 使う PC | gh | Build Tools と rustup | clone | ホストの値 |
 | --- | --- | --- | --- | --- | --- |
-| 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、gh も private な repo も使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/dotfiles.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
-| `-Gh` | 社用の GitHub アカウントだけを使う PC など、gh の導入・ログインだけを使いたい PC (ホストの値の `windowsGh = true`、`pjpPrivateRepos = false`。[ホストの値](#ホストの値)) | 入れて、その PC で使うアカウントで github.com にログインする | 既定と同じ (`-Gh -Rust` で併用可) | 既定と同じ (public な dotfiles だけ) | 既定と同じ (`templates/host.minimum.toml` を写す) |
+| 既定 (引数なし) | gh にログインできない PC (客先の PC など。pollenjp の private な repo を取れない) と、gh も private な repo も使わない PC | 入れない・ログインしない | 入れない・確かめない (runner は配った exe で動く) | public な dotfiles と agent-skills (公開の skill 置き場。[後述](#公開の-skill-置き場-agent-skills)) だけを、資格情報なしの HTTPS で (origin は `https://github.com/pollenjp/<名前>.git`) | 雛形 `templates/host.minimum.toml` を `%USERPROFILE%\.config\dotfiles\host.toml` に写す (あれば上書きしない。dotfiles-private の clone がある PC でも写さない) |
+| `-Gh` | 社用の GitHub アカウントだけを使う PC など、gh の導入・ログインだけを使いたい PC (ホストの値の `windowsGh = true`、`pjpPrivateRepos = false`。[ホストの値](#ホストの値)) | 入れて、その PC で使うアカウントで github.com にログインする | 既定と同じ (`-Gh -Rust` で併用可) | 既定と同じ (public な dotfiles と agent-skills だけ) | 既定と同じ (`templates/host.minimum.toml` を写す) |
 | `-Rust` | 既定の形の PC のうち、runner を手元で build する (win/runner を直して試す)・agent-selector (`nix/pkgs/agent-selector`) やハブと子の道具 (`nix/pkgs/pjp-tools`) を手元で直して試す PC | 既定と同じ (`-Gh -Rust` で併用可) | 入れる | 既定と同じ | 既定と同じ |
-| `-Private` | pollenjp の private な repo (dotfiles-private・agent-skills-private) を使う PC (ホストの値の `pjpPrivateRepos` と `windowsGh` が on のもの。[ホストの値](#ホストの値)) | 入れて、pollenjp のアカウントで github.com にログインする (`-Gh` を含む) | 入れる (`-Rust` を含む。agent-skills-private の道具を cargo で作るため) | dotfiles・dotfiles-private・agent-skills-private を gh の資格情報で (origin は WSL と同じ ssh の URL) | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
+| `-Private` | pollenjp の private な repo (dotfiles-private・agent-skills-private) を使う PC (ホストの値の `pjpPrivateRepos` と `windowsGh` が on のもの。[ホストの値](#ホストの値)) | 入れて、pollenjp のアカウントで github.com にログインする (`-Gh` を含む) | 入れる (`-Rust` を含む。agent-skills-private の道具を cargo で作るため) | dotfiles・dotfiles-private・agent-skills-private を gh の資格情報で (origin は WSL と同じ ssh の URL)。public な agent-skills は既定の形と同じ | dotfiles-private の `win/hosts/` から引く (雛形は写さない) |
 
 - bootstrap はホストの値を読まない (clone する前に流すので)。どの形で流すかは、人がこの表で決める。runner の手順 `bootstrap` (`-Check` で確かめる
   だけ) はいつも on で、`pjpPrivateRepos` が on のホストでは `-Check -Private`、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストでは
@@ -250,12 +250,13 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
    するため (前にログインしたマシンで足りなければ `gh auth refresh -h github.com -s workflow`)
    - コードを写そうとして Ctrl+C を押すと gh が止まる。そのときも bootstrap は止まらずに読み直しと締めの表まで出し、clone はせずに終了コード
      1 で終える (流し直すと、ログインからやり直す)。ログインのほかの所で Ctrl+C を押したときは、止めたことを 1 行出して終了コード 1 で終える
-4. 無い repo を `%USERPROFILE%\ghq\github.com\pollenjp\` に clone する (ghq の既定の root。既定の形は dotfiles だけ、`-Private` は dotfiles・
-   dotfiles-private・claude-skills)
+4. 無い repo を `%USERPROFILE%\ghq\github.com\pollenjp\` に clone する (ghq の既定の root。既定の形は dotfiles と agent-skills、`-Private` は
+   dotfiles・dotfiles-private・claude-skills と agent-skills)
    - 既定の形は、github.com の credential helper を空にして (Git Credential Manager を呼ばない)、資格情報なしの HTTPS (`https://github.com/pollenjp/dotfiles.git`)
      で clone する。origin もその URL。プロキシの内側の PC は、git の `http.proxy` を自分で設定してから流す
    - `-Private` は、gh の資格情報で HTTPS を通す組 (`nix/pkgs/git-gh` と同じ) を、clone のときだけ `-c` で渡す。origin は WSL と同じ ssh の URL
-     (`git@github.com:pollenjp/<repo>.git`) のまま。`~/.gitconfig` は書かない
+     (`git@github.com:pollenjp/<repo>.git`) のまま。`~/.gitconfig` は書かない。public な agent-skills は、どの形でも既定の形と同じく資格情報なしの
+     HTTPS で clone する (Linux の `nix/scripts/bootstrap-agent-skills.sh` と同じく、origin も HTTPS の URL)
    - `core.autocrlf=false` をその repo に書く。Git for Windows の既定 (`true`) のままだと LF が CRLF で取り出され、repo の中身と
      バイト列がずれる
    - あるディレクトリと clone には触らない (取得もしない)。git の repo でない・origin が別の repo・`core.autocrlf` が `true` なら ⚠ で
@@ -431,13 +432,13 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)。
 - 流すのは、bootstrap が clone した dotfiles (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles`) の HEAD の runner に合う exe。PowerShell の
   `dotfiles` 関数 (`powershell/dotfiles.ps1`) が clone の launcher (`powershell/Invoke-DotfilesRunner.ps1`) を呼び、launcher が CI の作った exe を
   GitHub の Release から落として起こす (合う exe が無ければ、cargo があれば `win\runner` で `cargo run --quiet --release --locked` で build する。
-  [後述](#runner-の-exe-release))。clone を pull すれば、次の呼び出しから新しい clone に合う exe で動く。runner は clone を取得しない。3 つの clone を
+  [後述](#runner-の-exe-release))。clone を pull すれば、次の呼び出しから新しい clone に合う exe で動く。runner は clone を取得しない。clone を
   進めるのは `dotfiles --self-update` ([後述](#clone-を進める-dotfiles---self-update))
 
 ### runner を流す
 
 ```powershell
-dotfiles --self-update apply           # 3 つの clone を進めてから揃える (後ろの引数は runner に渡す。下の「clone を進める」)
+dotfiles --self-update apply           # clone を進めてから揃える (後ろの引数は runner に渡す。下の「clone を進める」)
 dotfiles list                          # 手順と、このホストでの on/off・runner に移したか
 dotfiles check                         # 手順を順に確かめる (何も書かない)
 dotfiles check --steps files,ntn       # 手順を id で絞る (PowerShell が配列にした files,ntn は dotfiles 関数が , でつなぎ直す)
@@ -479,25 +480,27 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 
 ### clone を進める (`dotfiles --self-update`)
 
-runner は clone を取得しない。dotfiles・dotfiles-private・claude-skills の 3 つの clone を進めるのは、PowerShell の `dotfiles --self-update`
+runner は clone を取得しない。dotfiles・dotfiles-private・claude-skills・agent-skills の clone を進めるのは、PowerShell の `dotfiles --self-update`
 (Linux の `~/dotfiles/setup --self-update` に当たる。経緯は dotfiles-private の ADR 104 (`docs/adr/104_win_dotfiles_self_update_*`)・
 gh にログインできない PC の扱いは ADR 111 (`docs/adr/111_win_runner_without_gh_*`))。
 
 ```powershell
-dotfiles --self-update                          # 3 つの clone を fetch して fast-forward する
+dotfiles --self-update                          # clone を fetch して fast-forward する
 dotfiles --self-update apply                    # 進めてから dotfiles apply (後ろの引数は、そのまま runner に渡す)
 dotfiles --self-update check --steps files,ntn  # 進めてから dotfiles check --steps files,ntn
 dotfiles --self-update --dry-run                # fetch して、進める commit を出すだけ (fast-forward も runner もしない)
 dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply --dry-run (後ろの --dry-run は runner のもの)
 ```
 
-- 進めるのは `%USERPROFILE%\ghq\github.com\pollenjp\` の 3 つの clone (bootstrap が clone する所)。今の branch を upstream から fetch して fast-forward し、
+- 進めるのは `%USERPROFILE%\ghq\github.com\pollenjp\` の 4 つの clone (bootstrap が clone する所)。今の branch を upstream から fetch して fast-forward し、
   clone ごとに進めた commit を出す (新しい順に 15 まで)。GitHub の remote は gh の資格情報 (HTTPS) で通し (bootstrap の clone と同じ組。SSH の鍵は使わず、
   origin の URL も git の設定も書き換えない)、git にも Git Credential Manager にも対話のプロンプトを出させない (資格情報が無ければ、待たずに ⚠ になる)
 - gh が無い PC (既定の形の bootstrap で揃えた PC) は、GitHub の remote を資格情報なしの HTTPS で取る (見出しにそう出る)。public な dotfiles は取れる。
   gh があってログインしていなくても、public な repo は資格情報を求められないので匿名で取れる
 - private な repo (dotfiles-private・claude-skills) の clone が無いのは、「このホストでは使わない」の `·` にし、終了コードを変えない (締めの ⚠️ の行にも
-  出さない)。使う PC は `-Private` の bootstrap で clone する。dotfiles の clone が無いのは ⚠
+  出さない)。使う PC は `-Private` の bootstrap で clone する。public な agent-skills の clone が無いのも同じ `·` (どの形の bootstrap も clone するが、
+  足す前に bootstrap を流した PC には無い。エージェントを使うホストでは runner の手順 `*-agent-skills` が、bootstrap を流し直すよう知らせる)。
+  dotfiles の clone が無いのは ⚠
 - 未 commit の変更がある (未追跡のファイルは数えない)・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できない (ローカルにだけ commit が
   ある・進めると上書きされる未追跡のファイルがある)・clone が無い (dotfiles)・git の repo でない clone は、⚠ で直し方を出して進めず、ほかの clone と runner は続ける
   (Linux の setup と同じ扱い)。runner を流したら、⚠ は runner の出力の後にもう一度出す
@@ -515,13 +518,13 @@ dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply
 dotfiles 関数が受け持つが、…古いもの」(runner も古ければ「知らないコマンドです: --self-update」) で止まる。そのときは一度だけ手で進めて配る:
 
 ```powershell
-foreach ($r in 'dotfiles', 'dotfiles-private', 'claude-skills') {
+foreach ($r in 'dotfiles', 'dotfiles-private', 'claude-skills', 'agent-skills') {
     git -c url.https://github.com/.insteadOf=git@github.com: -c credential.helper= -c 'credential.helper=!gh auth git-credential' `
         -C "$HOME\ghq\github.com\pollenjp\$r" pull --ff-only
 }
 dotfiles apply                     # dotfiles.ps1 を配る
 # 新しい PowerShell を開いて
-dotfiles --self-update --dry-run   # 3 つの clone が最新と出る
+dotfiles --self-update --dry-run   # clone が最新と出る
 ```
 
 ### runner の exe (Release)
@@ -768,7 +771,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   - `devTracker` は `privateSkills` が要る (Dev Tracker の skill と `pjp ticket` を持つ `agent-skills-private`)
   - `windowsAgy` は `windowsNodejs` と `windowsChrome` が要る (Antigravity (`agy`) の `/browser` が `npx` (Node.js) 経由で Chrome DevTools MCP を起動し、ローカルの Google Chrome (v144+) へ接続する)。minimum のホストで `windowsAgy = true` にするときは `windowsNodejs = true` と `windowsChrome = true` も書く (どちらも minimum では既定で off。
     書かなければ、runner は自動で on にせず、上のとおり止まる)
-- `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる
+- `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる。public な agent-skills の skill を配る `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills` は `privateSkills` によらず、各エージェントの道具だけで on になる ([後述](#公開の-skill-置き場-agent-skills))
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
 - `opReasonSshRelay` (op-reason の SSH の中継) を使うホストは、`[tools]` に `opReasonSshRelay = true` を
@@ -854,7 +857,7 @@ Windows の手順を runner の `dotfiles apply` で揃える (`dotfiles --self-
 
 | order | id | すること | on/off | runner |
 | --- | --- | --- | --- | --- |
-| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・3 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る (Windows だけ) |
+| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles と agent-skills の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る (Windows だけ) |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る (Windows だけ) |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
@@ -873,6 +876,9 @@ Windows の手順を runner の `dotfiles apply` で揃える (`dotfiles --self-
 | 50 | `git-config` | git の設定 (`%USERPROFILE%\.config\git\config`・`ignore`) を、WSL の home-manager と同じ `nix/home/modules/git.toml` から置く (署名と delta は除く。Windows だけ `core.sshCommand` に Windows の OpenSSH の `ssh.exe` を足す。apply では `openssh` (96) の後に、その `ssh.exe` が変わっていればもう一度流す。[後述](#git-の設定)) | いつも (名前とメールは `gitIdentity`) | 有る (Windows だけ) |
 | 50 | `local-env` | マシンローカルの環境変数のファイル `%USERPROFILE%\.config\pjp\env` を、無ければ作り、頭の「dotfiles が書く欄」を、つないだ skill の `pjp-env.txt` から書き直す (Linux の `bootstrap-local-env` と同じ印と書き直し方。欄の外の行と値には触れない。dotfiles の節は入れない。[後述](#マシンローカルの環境変数-configpjpenv)) | `privateSkills` | 有る (Windows だけ) |
 | 50 | `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `%USERPROFILE%\.local\state\dotfiles\notion.json` を書き、残存する旧 `claude-notion.json` を削除する | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る (Windows だけ) |
+| 51 | `agy-agent-skills` | public な agent-skills の clone の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開する (無効 skill は `agy-skills` と同じく除く)。dotfiles・agent-skills-private と同じ名前の skill と mod を兼ねる skill は配らず ⚠ で知らせる。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` に書く ([後述](#公開の-skill-置き場-agent-skills)) | `windowsAgy` | 有る (Windows だけ) |
+| 51 | `claude-agent-skills` | 同じく `%USERPROFILE%\.claude\skills\` へ (claude 向け)。`claude-files`・`claude-skills` (50) の後なので、dotfiles か private から agent-skills へ移った skill は、同じ apply で入れ替わる ([後述](#公開の-skill-置き場-agent-skills)) | `windowsClaudeCode` | 有る (Windows だけ) |
+| 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る (Windows だけ) |
 | 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る (Windows だけ) |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る (Windows だけ) |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る (Windows だけ) |
@@ -1033,7 +1039,7 @@ mod `pjp-spaces` と土台の skill (`pjp-hc-hub` ほか) は dotfiles にある
 「claude-skills の Rust の道具 (shim の pjp)」と「hc の skill」。
 
 ```powershell
-dotfiles --self-update             # runner は clone を取得しない。先に 3 つの clone を進める (gh の資格情報で HTTPS を通す。上の「clone を進める」)
+dotfiles --self-update             # runner は clone を取得しない。先に clone を進める (gh の資格情報で HTTPS を通す。上の「clone を進める」)
 dotfiles check                     # W0-2 の手順の差も出る (何も書かない)
 dotfiles apply --dry-run           # することを出す
 dotfiles apply                     # 揃える
@@ -1145,6 +1151,25 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
   ([`nix/files/agents/INSTRUCTIONS.md`](../nix/files/agents/INSTRUCTIONS.md) の「シークレット」の例外と `pjp-secrets`。わけと守りは dotfiles-private の ADR 112 と、
   それを Windows へ広げた ADR 114)
 - env に行が入るまで、Windows の pjp は今までどおり `ntn login` で Notion に入る
+
+### 公開の skill 置き場 (agent-skills)
+
+どの環境でも使える公開の skill (`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`・`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
+`pjp-repo-multi-agent`) は、public な [pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) にある (Linux の側と考え方は
+[`nix/README.md`「公開の skill 置き場 (agent-skills)」](../nix/README.md#公開の-skill-置き場-agent-skills))。Windows では次のように揃える。
+
+- clone は bootstrap が作る (どの形でも資格情報なしの HTTPS で `%USERPROFILE%\ghq\github.com\pollenjp\agent-skills`。[bootstrap](#bootstrap-新しい-windows-で最初に流す))。
+  この節を足す前に bootstrap を流した PC は、bootstrap を流し直すと足りない clone だけを足す (手順 `bootstrap` の `-Check` も agent-skills の行を出す)
+- 進めるのは `dotfiles --self-update` ([clone を進める](#clone-を進める-dotfiles---self-update))。runner は clone を取得しない
+- 配るのは runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills` (order 51。各エージェントの道具 `windowsClaudeCode`・
+  `windowsAgy`・`windowsCodex` で on になり、`privateSkills` によらない)。clone の `skills/` を各エージェント向けに実体ビルド展開して
+  `~/.claude/skills\`・`~/.gemini\config\skills\`・`~/.codex\skills\` へ記録つきで置き (記録 `%LOCALAPPDATA%\dotfiles\state\<手順の id>.deployed.json`)、clone から消えた
+  ものを片付ける。clone の場所は `AGENT_SKILLS_DIR`・dotfiles の clone の隣・控え `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` の順に探し、
+  控えに今の場所を書く (agent-skills-private の skill もここから clone を探す)。clone が無ければ manual で、bootstrap を流し直すよう出す
+- dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/` (`privateSkills` のホスト) に同じ名前がある skill と、mod を兼ねる skill
+  (`.claude-plugin/plugin.json` がある) は配らず ⚠ で知らせる (agent-skills の方が譲る。どちらかから消す)
+- dotfiles の `claude-files`・`agy-files`・`codex-files` と private の `*-skills` (order 50) の後に流れるので、それらから agent-skills へ移った skill は
+  同じ apply で入れ替わる (前のコピーを片付けた後に置く)。`local-env` (50) より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の apply から
 
 ### Claude Code の設定
 
@@ -5470,10 +5495,11 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   どちらも minimum では既定で off なので、minimum のホストは 3 つとも書く。どちらかが off なら、runner は自動で on にせず、ホストの値を読むときに
   止まる (`dotfiles check`・`dotfiles apply`・`dotfiles list` とも、手順を流す前に終了コード 2)。要る道具ごとに 1 行出る:
   `[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する)。[tools] に windowsChrome = true を書くか、その道具を false にしてください (…)`
-- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 8 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
+- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 9 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
   - `agy-browser` (50): `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` を読み、JSON の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply いずれも同じ判定)。無効・未設定・ファイル不在・読込失敗のときは ⚠ と `[段 3: 人]` の ※ で、**Google Chrome で `chrome://inspect/#remote-debugging` にアクセスし、リモートデバッグを ON にする** 手順を案内する (`Local State` が無いときは Chrome を一度起動してからアクセスする)
   - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
   - `agy-skills` (50、`windowsAgy` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除。clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
+  - `agy-agent-skills` (51、`windowsAgy`): public な agent-skills の `skills/` を `agy` 向けに `~/.gemini/config/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
   - `agy-keybindings` (50): `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
@@ -5815,9 +5841,10 @@ Windows の版とは揃えない)。
   windowsCodex = true
   ```
 
-- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 6 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
+- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 7 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
   - `codex-files` (50): `AGENTS.md` (`win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `codex` 展開 + `devTracker` 節、32,768 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.codex/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`hooks\dotfiles-codex.exe`・`%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` とユーザー PATH 追加
   - `codex-skills` (50、`windowsCodex` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開し、clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
+  - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他設定を保持、変更時のみバックアップ)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成

@@ -153,8 +153,7 @@ root で single-user install する場合は `/etc/nix/nix.conf` に `build-user
 | --- | --- | --- |
 | 本体の checkout（`setup.sh` と各モジュール） | `git pull` | `~/dotfiles/setup --self-update`（[後述](#本体を最新にする---self-update)） |
 | `nix/flake.lock`（nixpkgs / home-manager のバージョン） | `flake-lock-age.sh update` | `~/dotfiles/setup --flake-update`（[後述](#依存-flakelock-の更新)）か手で実行 |
-| skill 側の `flake.lock`（`pjp-d3js` / `pjp-drawio` / `pjp-plantuml`） | `flake-lock-age.sh update <そのディレクトリ>` | 手で実行（`setup` は本体しか見ない） |
-| `pjp-d3js` の `package-lock.json`（d3・Observable Plot・linkedom） | `npm install --package-lock-only`（skill の `SKILL.md`「版」） | 手で実行（`setup` も CI も見ない） |
+| 公開の skill 置き場 agent-skills の clone | `git fetch` と fast-forward | `~/dotfiles/setup --update` の手順 `bootstrap-agent-skills`（[後述](#公開の-skill-置き場-agent-skills)） |
 | `~/dotfiles/flake.lock` | `nix flake update` | `setup.sh` が `switch` の前に張り直す（[後述](#ローカル-flake-の-lock-も張り直す)。本体を編集しただけでも要る） |
 
 **`~/dotfiles/setup` は本体の `setup.sh` への symlink なので、それ自体が古くなることはない。**
@@ -271,15 +270,12 @@ git の repo の中では nix が repo 全体（追跡しているファイル�
 `update` で作ること。** 先に `nix flake lock` を打つと一度先端へ pin されるので、
 遅延が最初から外れた lock を commit することになる（`check` も落ちる）。
 
-ディレクトリを省くと `nix/` が対象。**リポジトリ内の flake は本体だけではない**ので、
-まとめて見るときは並べて渡す（CI の `lock-age` はこの形で回している）。
+ディレクトリを省くと `nix/` が対象。flake が複数あるリポジトリでは並べて渡す（CI の `lock-age` はこの形で回している。今の dotfiles の
+flake は本体だけで、図の skill（`pjp-d3js`・`pjp-drawio`・`pjp-plantuml`）の flake は skill と一緒に public な agent-skills へ移し、
+そちらの CI が見る）。
 
 ```sh
-./nix/scripts/flake-lock-age.sh check \
-  ./nix \
-  ./nix/files/claude/skills/pjp-d3js \
-  ./nix/files/claude/skills/pjp-drawio \
-  ./nix/files/claude/skills/pjp-plantuml
+./nix/scripts/flake-lock-age.sh check ./nix
 ```
 
 この道具は dotfiles 専用ではない。**他のリポジトリからも同じものを呼べる**ように
@@ -551,8 +547,7 @@ typepy 2.0.0 で sqliteschema が組めなかった）でも、スキャンそ�
 
 dotfiles 本体の既定対象 `homeConfigurations.sandbox` は、パッケージ集合が
 全ホスト共通（ホスト差は設定側にしか無い）なので x86_64-linux の代表として使う。
-skill 側 flake（`pjp-d3js` / `pjp-drawio` / `pjp-plantuml`）は `update` 時の自動スキャン
-（whitelist が無いので表示のみ）だけで、**CI の定期スキャンは本体の閉包しか
+（図の skill の flake は agent-skills へ移したので、ここでは見ない。）**CI の定期スキャンは本体の閉包しか
 見ていない**。
 
 他のリポジトリからは flake の app として呼べる（`flake-lock-age` と同じ形）。
@@ -882,8 +877,9 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-dotfiles-private.sh` | 50 | private な dotfiles-private を取る。中身を読む `bootstrap-ssh-config.sh` (60) より先ならよい (既定と同じ値を書いてある)。clone があれば、手順 2.4 `private-fetch` が同じ script を switch の前にも流し、そのときはこの手順を飛ばす |
 | `bootstrap-pjp.sh` | 55 | `bootstrap-claude-skills.sh`（50）が取得した claude-skills の clone から、shim を `pjp-skills` として入れて (前の `~/.cargo/bin/pjp` は外す) 道具を作る。cargo は `bootstrap-mise.sh`（10）の rust が入れる（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | `bootstrap-notion-tokens.sh` | 55 | `bootstrap-local-env.sh`（50）が `~/.config/pjp/env` を置き、group と other の権限を外した後に、Notion の API キーの行と権限を見る（[後述](#notion-の-api-キーの種類を宣言する)）。同じ 55 は辞書順なので `bootstrap-pjp.sh` より先（どちらも相手を使わない） |
-| `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）が `~/.claude/skills` へ張ったリンクを写す |
-| `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）が張った skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
+| `bootstrap-agent-skills.sh` | 56 | public な agent-skills を取って 3 エージェントへ配る。private の `bootstrap-claude-skills.sh`（50）・`bootstrap-agy-skills.sh` と `bootstrap-codex-skills.sh`（55）の後（skill が private から agent-skills へ移ったとき、private の側が片付けた後に置く）で、`~/.claude/skills` を読む 60 の 2 つの前。`bootstrap-local-env.sh`（50）より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の実行から（[後述](#公開の-skill-置き場-agent-skills)） |
+| `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
+| `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 
@@ -990,6 +986,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5 | `./nix/scripts/bootstrap-claude-skills.sh` | `bootstrap-claude-skills` | private な skill 置き場の取得（後述） |
 | 6.5.1 | `./nix/scripts/bootstrap-dotfiles-private.sh` | `bootstrap-dotfiles-private` | private な dotfiles-private の取得 (取れなくても止めない。[`win/README.md`](../win/README.md#google-日本語入力)) |
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
+| 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
@@ -1155,6 +1152,20 @@ marketplace の clone は SSH（`git@github.com:`）で行われるので GitHub
 取れた clone に Rust の道具 (claude-skills の W0-1 から) があれば、続く手順 6.5.2 (`bootstrap-pjp`) が shim を `pjp-skills` として入れて道具を作る
 （[後述](#claude-skills-の-rust-の道具-shim-の-pjp)）。clone を取り直したあとに流し直すなら `--steps bootstrap-claude-skills,bootstrap-pjp`。
 
+#### 3.1 public な skill の取得 (手順 6.5.3)
+
+```sh
+./nix/scripts/bootstrap-agent-skills.sh
+```
+
+`pollenjp/agent-skills`（public）を HTTPS で clone して、Claude Code・Antigravity・Codex CLI の skill 置き場へ配る。public なので
+鍵も gh のログインも要らない。取れなくても**エラーにはならない**（警告を出して正常終了し、前に配ったものは残す）。詳細は後述の
+「Claude Code > 公開の skill 置き場 (agent-skills)」を参照。
+
+```sh
+~/dotfiles/setup --steps bootstrap-agent-skills
+```
+
 #### 4. ログインシェルの変更 (手順 7)
 
 `programs.fish.enable` は fish を**インストールするだけ**で、ログインシェルには設定しない
@@ -1306,7 +1317,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | 道具の switch | 止めるもの |
 | --- | --- |
-| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude |
+| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
 | `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
@@ -1859,6 +1870,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
+| `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
 | `~/.local/share/dotfiles/systemd/dotfiles-exe-exec-trace.service` | `nix/home/modules/exe-exec-trace.nix` (生成。`/etc` へは setup の手順が入れる。[後述](#wsl-の-exe-の起動を常時記録する)) |
 | `~/.local/share/dotfiles/systemd/dotfiles-wsl-mtu-guard.service` | `nix/home/modules/wsl-mtu-guard.nix` (生成。`wsl.mtuGuard.enable` のマシンだけ。`/etc` へは setup の手順が入れる。[後述](#wsl-の-eth0-の-mtu-を上限まで下げ続ける)) |
@@ -3371,7 +3383,7 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 | `~/.local/state/dotfiles/heavy-jobs.json` | `dotfiles.agents.heavyJobs.limitPercent` から生成（`nix/home/modules/agents.nix`） | ファイル（重い処理の資源の上限の割合。[後述](#重い処理の資源の上限を-host-ごとに決める)） |
 | `~/.local/state/dotfiles/ssh-agent-notice.json` | `dotfiles.agents.sshAgentNotice.extraCommands` から生成（`nix/home/modules/agents.nix`） | ファイル（中で ssh を打つ道具の一覧。[後述](#1password-の-ssh-承認を知らせるフック)） |
 | `~/.local/state/dotfiles/iac-guard.json` | `dotfiles.agents.iacGuard.enable` から生成（`nix/home/modules/agents.nix`） | ファイル（IaC の実物を変える操作を止めるか。[後述](#venv-の外への-install-と-iac-の実物を変える操作を止めるフック)） |
-| `~/.claude/skills/pjp-<名前>/` | `nix/files/claude/skills/pjp-<名前>/` | ディレクトリ |
+| `~/.claude/skills/pjp-<名前>/` | `nix/files/claude/skills/pjp-<名前>/` | ディレクトリ（どの環境でも使える公開の skill は public な agent-skills にあり、setup の `bootstrap-agent-skills` が clone から配る。[後述](#公開の-skill-置き場-agent-skills)） |
 | `~/.claude/agents/pjp-<名前>.md` | `nix/files/claude/agents/pjp-<名前>.md` | ファイル |
 | `~/.claude/commands/pjp-<名前>.md` | `nix/files/claude/commands/pjp-<名前>.md` | ファイル（サブディレクトリで名前空間も可） |
 
@@ -3668,8 +3680,8 @@ Claude が `Write`・`Edit`・`MultiEdit`・`NotebookEdit` でこの repo（work
 #### PR に gh の認証ユーザーを assignee で付けさせるフック
 
 Claude が PR を作るたびに、gh で認証しているユーザー（`@me`。アカウントは gh の認証で決まる）を Assignees に付ける（ユーザーの
-既定）。決まりと付け方・確かめ方の正本は、同じ dotfiles の skill `pjp-gh-pr-create`（`nix/files/claude/skills/pjp-gh-pr-create/`）
-で、`gh pr create` に `--assignee @me` を足し、`gh pr view` で付いたかを確かめさせる（経緯は dotfiles-private の
+既定）。決まりと付け方・確かめ方の正本は、public な agent-skills の skill `pjp-gh-pr-create`（setup の `bootstrap-agent-skills` が配る。
+[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills)）で、`gh pr create` に `--assignee @me` を足し、`gh pr view` で付いたかを確かめさせる（経緯は dotfiles-private の
 [ADR 039](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/039_claude_pr_assignee_20261030T172236JST/README.md)）。
 
 skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUseFailure` フック（`nix/files/claude/hooks/pr-assignee-nudge.sh`）。
@@ -4951,6 +4963,39 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
   - 設計は dotfiles-private の ADR 137（`docs/adr/137_agent_selector_shell_history_*`。ADR 132 の後続）
 - 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`。1 行を本物の bash・fish に読ませる `tests/shell_line.rs` もこの中）と、shell の function の `nix/tests/agent-selector-history.test.sh`（`agent-selector-history-test`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
 
+### 公開の skill 置き場 (agent-skills)
+
+どの環境でも使える公開の skill（図の `pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・
+`pjp-gh-repo-create`・`pjp-repo-multi-agent`）は、public な [pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) に置く。
+そこでは Claude Code の plugin `pjp`（`/pjp:drawio` の形）としても配るが、dotfiles のマシンでは plugin を入れず、setup の手順
+`bootstrap-agent-skills` が clone から、`nix/files/claude/skills/` と同じ render（名前は `pjp-<名前>` のまま・`@SKILL_DIR@`・条件ブロック・
+`pjp-targets`）で配る（plugin も入れると、同じ skill が `pjp-drawio` と `/pjp:drawio` の 2 つ並ぶ）。dotfiles に残すのは、dotfiles の道具
+（setup・hc とハブの道具・1Password の wrapper）と一緒に直す skill だけ（[`files/claude/skills/README.md`](files/claude/skills/README.md)）。
+設計は dotfiles-private の `docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md`。
+
+```sh
+./nix/scripts/bootstrap-agent-skills.sh            # 取得 / 更新して配る
+./nix/scripts/bootstrap-agent-skills.sh --status   # いま何を配ったか
+~/dotfiles/setup --steps bootstrap-agent-skills    # 入口 (symlink) から呼ぶ場合
+```
+
+| 項目 | 中身 |
+| --- | --- |
+| clone | `https://github.com/pollenjp/agent-skills.git` を `$(ghq root)/github.com/pollenjp/agent-skills` へ（あれば fetch して fast-forward）。public なので HTTPS で、鍵も gh の資格情報も使わない。場所は `--dir`・`AGENT_SKILLS_DIR`・控え `~/.local/state/dotfiles/agent-skills-dir`（agent-skills-private の skill も、ここから clone を探す）・ghq の既定の順 |
+| 配る先 | `claude.enable` なら `~/.claude/skills/<名前>/`、`agy.enable` なら `~/.gemini/config/skills/<名前>/`、`codex.enable` なら `~/.codex/skills/<名前>/`（`privateSkills.enable` によらない。off のエージェントの置き場所には触らない）。実体で書くのは `SKILL.md`・`references/**`・`pjp-env.txt` で、`scripts/`・`assets/` は clone を指す。agy と codex は無効 skill（`agy-skills.json`・`codex-skills.json` の `disabledSkills`）を除く |
+| 片付け | 配った名前を `~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json` に控え、clone から消えた・配らなくなったものだけを消す（手で置いた skill・Nix 管理のものには触らない） |
+| 配らないもの | dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/`（`privateSkills.enable` のマシン）に同じ名前があるもの（agent-skills の方が譲り、setup が `!!` で知らせる。どちらかから消す）・`.claude-plugin/plugin.json` を持つもの・置き先に、控えに無い中身のあるディレクトリや別の symlink・Nix 管理のものがあるもの（空のディレクトリは使う） |
+| 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る。clone が無ければ何も配らず、前に配ったものも消さない（exit 0） |
+
+- Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`（clone は bootstrap が作り、`dotfiles --self-update` が
+  進める。[`win/README.md`](../win/README.md#公開の-skill-置き場-agent-skills)）、Claude Code on the web は `claude-cloud/bootstrap-claude-cloud.sh`
+  （[後述](#claude-code-on-the-web-cloud-で使う)）が同じものを配る
+- skill を直すのは agent-skills の作業クローン（と、その PR）。配られた `~/.claude/skills/<名前>/` は写しなので、直しても次の setup で戻る
+- skill の試験・skill の `flake.lock` の遅延の検査（`lock-age`）・plugin 向けの render は agent-skills の CI が受け持つ
+- flake input にしないのは、skill を直すたびに dotfiles の `flake.lock` を上げる PR が要るのを避けるため（agent-skills の PR だけで届く）
+- 順は private の bootstrap の後（[bootstrap の実行順](#bootstrap-の実行順)）。skill が private から agent-skills へ移ったとき、1 回の setup で
+  入れ替わる
+
 ### private な skill 置き場 (claude-skills)
 
 公開できない skill / agent / command は [`pollenjp/claude-skills`](https://github.com/pollenjp/claude-skills)（private）に置き、
@@ -4973,10 +5018,11 @@ skill を足したあとや別マシンの変更を取り込むときに何度�
 ├── pdf/ docx/ ...     <- Anthropic 配信 (実ディレクトリ)
 ├── <公開してよいもの> -> /nix/store/…                       (nix/files/claude/skills/)
 ├── hc                 -> /nix/store/…-hc-claude-skill-<版>   (hc --skill から build。claude.nix)
+├── <公開>/            <- ~/ghq/…/agent-skills/skills/… から実体展開 (bootstrap-agent-skills.sh)
 └── <private>          -> ~/ghq/…/claude-skills/skills/…     (bootstrap-claude-skills.sh)
 ```
 
-`nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、4 系統が兄弟として
+`nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、5 系統が兄弟として
 並ぶだけで衝突しない。同名のものが既にある場合は上書きせず警告して飛ばす。
 
 `rules/` は拡張子・置き場所（frontmatter の `paths`）で絞った rule で、合うファイルを Claude が読み書きしたときに読まれる
@@ -5203,7 +5249,7 @@ setup script から `nix/scripts/claude-cloud/bootstrap-claude-cloud.sh` を呼�
 
 | 組み立てるもの | 中身 |
 | --- | --- |
-| `~/.claude/skills/`・`rules/` など | dotfiles の `nix/files/claude/` と claude-skills の中身への symlink（手元と同じ単位）。mod を兼ねる skill・`claude-cloud/skip-skills.txt` の skill・（`--dev-tracker` でなければ）`pjp-dev-tracker` は張らない |
+| `~/.claude/skills/`・`rules/` など | dotfiles の `nix/files/claude/` と claude-skills の中身と agent-skills の `skills/` を claude 向けに展開したもの（手元と同じ単位。同じ名前は dotfiles・claude-skills・agent-skills の順に先のものを配る。agent-skills の checkout は `--agent-skills`・`AGENT_SKILLS_DIR`・dotfiles の隣の `agent-skills`）。mod を兼ねる skill・`claude-cloud/skip-skills.txt` の skill・（`--dev-tracker` でなければ）`pjp-dev-tracker` は配らない |
 | `~/.claude/CLAUDE.md` | 共通の `CLAUDE.md` の最初の `## ` の行より前を `claude-cloud/CLAUDE.cloud.md` に差し替えたもの（`--dev-tracker` なら「タスク管理」の節も足す） |
 | `~/.claude/hooks/` と `settings.json` | xref-guard・run-through-nudge・video-offer-nudge・docs-guard・gist-guard・install-iac-guard・lang-nudge を `bash <パス>` で登録する。SessionStart に自分を `--quiet` で登録し、session ごとに張り直す |
 | `settings.json` の `skillOverrides` | pack の skill を `name-only`、claude.ai から同期された skill を `user-invocable-only` にする（手元と同じ `nix/scripts/bootstrap-claude-skill-overrides.sh` を `--no-host-option` で流す。[前述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
@@ -5218,7 +5264,8 @@ git の設定と `settings.json` の `env` には触らない（cloud の git �
 claude.ai/code の環境の設定（[手順](https://code.claude.com/docs/en/cloud-environments#configure-your-environment)）で:
 
 1. 専用の環境を作る（Default の環境には Repositories の欄が無い）
-2. **Repositories** に `pollenjp/dotfiles` と `pollenjp/claude-skills` を足す（setup script が private な repo を読むのに要る）。
+2. **Repositories** に `pollenjp/dotfiles` と `pollenjp/claude-skills`（setup script が private な repo を読むのに要る）と、public な
+   `pollenjp/agent-skills`（どの環境でも使える公開の skill。無ければ setup script が警告して、その分を配らない）を足す。
    dotfiles の設計の文書も書くなら `pollenjp/dotfiles-private` も足す（置き場は dotfiles-private の `docs/`。直下の `CLAUDE.md`）
 3. **Network access** の Allowed domains に `ntn.dev`（ntn の install script）・`api.notion.com`・`developers.notion.com`（ntn が
    Notion-Version を決めるのに OpenAPI を取る）を足す。既定の一覧を含めるチェックは付けたまま
@@ -5979,7 +6026,7 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 | --- | --- | --- | --- | --- |
 | `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
 | `check` | flake check (aarch64-darwin) | macos-latest | push / PR | aarch64-darwin のビルド |
-| `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体と skill（`pjp-d3js` / `pjp-drawio` / `pjp-plantuml`）の `flake.lock` の pin が下限日数を満たすか（`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
+| `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
 | `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
 | `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
