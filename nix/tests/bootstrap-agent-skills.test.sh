@@ -20,6 +20,7 @@
 #   - clone を取れない (取得元が無い) ときは exit 0 で知らせ、前に出したものを消さない。未 commit の変更・分岐した履歴は
 #     取得を飛ばして知らせ、手元の clone のまま出す
 #   - --dry-run は clone も配置も記録もせず、走るコマンドを見せるだけ。--status は配ったものを出す
+#   - --dir に相対パスを渡しても、控え (agent-skills-dir) には実体の絶対パスを書く
 #   - macOS の /bin/bash (3.2) でも動く書き方 (連想配列・mapfile・名前参照・大文字小文字変換を使わない)
 
 set -u -o pipefail
@@ -36,6 +37,9 @@ else
   script="${scripts_arg}"
   agent_render="${here}/../scripts/agent-render.sh"
 fi
+# 試験の中で cd するので、絶対パスにする
+script="$(cd -- "$(dirname -- "${script}")" && pwd -P)/$(basename -- "${script}")"
+agent_render="$(cd -- "$(dirname -- "${agent_render}")" && pwd -P)/$(basename -- "${agent_render}")"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-agent-skills-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
@@ -304,7 +308,17 @@ else
   ng "--status" "$(detail "${h}")"
 fi
 
-# 7. macOS の /bin/bash (3.2) 互換チェック
+# 7. --dir の相対パスは、控えに実体の絶対パスで書く
+h="${work}/t7"
+setup_home "${h}"
+(cd "${work}/t1" && run "${h}" --dir "ghq-root/github.com/pollenjp/agent-skills/" --no-pull)
+if [[ $(rc "${h}") == 0 && $(cat "${h}/.local/state/dotfiles/agent-skills-dir") == "$(cd "${clone}" && pwd -P)" ]]; then
+  ok "--dir の相対パスは、控えに実体の絶対パスで書く"
+else
+  ng "--dir の相対パス" "$(detail "${h}") state=$(cat "${h}/.local/state/dotfiles/agent-skills-dir" 2>&1)"
+fi
+
+# 8. macOS の /bin/bash (3.2) 互換チェック
 if bad=$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|declare -n|local -n|\$\{[^}]*(,,|\^\^)\}' "${script}" \
   | grep -vE '^[0-9]+:[[:space:]]*#'); then
   ng "macOS の /bin/bash (3.2) で動かない書き方がある" "${bad}"

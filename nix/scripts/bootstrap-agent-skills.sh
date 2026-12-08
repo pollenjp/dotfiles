@@ -595,6 +595,8 @@ if [[ ${unreachable} == 1 || ! -d ${dir} ]]; then
   exit 0
 fi
 
+# 控えに書く場所を実体の絶対パスにそろえる (--dir に相対パスや .. を渡したとき。@SKILL_DIR@ も agent-render.sh が実体のパスで書く)
+dir=$(cd -- "${dir}" && pwd -P)
 write_clone_state
 collect_skills
 for agent in "${agents[@]}"; do
