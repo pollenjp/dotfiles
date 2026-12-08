@@ -244,6 +244,18 @@ jobs:
             exit 1
           fi
 
+      # nix/scripts/ の *.sh が git に実行できる mode (100755) で入っているか。setup.sh の step_script は [[ -x ]] で
+      # 確かめてから直に起こすので、100644 で入れると手元 (chmod 済み) では通り、clone した先の setup だけが
+      # 「実行できません」で落ちる。bash だけで動くので devShell は要らない。
+      - name: nix/scripts/ の *.sh の実行の mode
+        run: |
+          files=$(git ls-files -s -- 'nix/scripts/*.sh' | awk '$1 != "100755" { print $4 }')
+          if [[ -n ${files} ]]; then
+            echo "::error::nix/scripts/ の *.sh は実行できる mode で入れる (setup.sh の step_script が直に起こす)。直し方: git update-index --chmod=+x <file>"
+            printf '%s\n' "${files}"
+            exit 1
+          fi
+
       # win/runner/groups.json (Windows の runner が読む設定グループの写し。生成物) が、nix/lib/groups.nix の表から作ったもの
       # (flake の lib.windowsGroupsJson) と同じか (dotfiles-private の docs/adr/060_win_runner_core_*)。flake からは win/ が見えないので
       # checkout の上で比べる。runner の manifest の読み方と Nix の突き合わせは win-runner.yml の Linux の job
