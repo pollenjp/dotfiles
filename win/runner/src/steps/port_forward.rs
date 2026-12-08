@@ -1,6 +1,6 @@
 //! port-forward (order 99): dotfiles-private の `ssh/port-forward.toml` (ssh の Host 名ごとの port forwarding の組) を JSON にして、
 //! `%USERPROFILE%\.config\port-forward\hosts.json` に置く。もとは WSL の script (今は無い) を写したもの (確かめ・書く中身・書く先・
-//! 記録・判定と退避をそろえた。受け持ちを runner に切り替えた後に、WSL の setup が置いたものを同じものとして引き継ぐため)。
+//! 記録・判定と退避をそろえた。前に WSL の script が置いたものを同じものとして引き継ぐため)。
 //!
 //! PowerShell 7 のコマンド pf (`win/port-forward/Start-PortForward.ps1`) は、ssh の Host を選んだ次の画面にこの組を出す。その PC で足した組は pf が
 //! 同じ場所の `local.json` に持ち、この手順は触らない。
@@ -18,7 +18,7 @@
 //! - 判定は files・ssh-config と同じ (`deploy::judge`)。衝突は diff を出して触らず、`--force` なら元を `hosts.json.dotfiles-bak-<日時>` に退避して
 //!   上書きする
 //! - 記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` (`{"version":1,"files":{"hosts.json":"<sha256>"}}`。WSL の
-//!   `~/.local/state/dotfiles/` の記録と同じ名前・形・鍵。`record::FileRecords`)。WSL の記録は読まない: 切り替えた後の初めての apply は、WSL が
+//!   `~/.local/state/dotfiles/` の記録と同じ名前・形・鍵。`record::FileRecords`)。WSL の記録は読まない: runner の記録が無いときの初めての apply は、WSL が
 //!   置いた hosts.json を「同じ」と見て記録だけ作る
 
 use super::deploy::{self, Action, Problem, Tally};
@@ -53,7 +53,6 @@ impl Step for PortForward {
             // 正本は private な dotfiles-private。pjpPrivateRepos が off のホストでは流さない (ADR 111。前に置いた hosts.json はそのまま)
             gate: Gate::Tool(PJP_PRIVATE_REPOS),
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -167,12 +166,12 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 ));
             } else {
                 ctx.say(format!(
-                    "!! 衝突: {shown} は、置いた記録が無く、正本と中身が違います (置く前から Windows 側にあった。手で書いたものなど。受け持ちを切り替える前なら、WSL が置いた中身とこの dotfiles-private の clone の中身が違う)。"
+                    "!! 衝突: {shown} は、置いた記録が無く、正本と中身が違います (置く前から Windows 側にあった。手で書いたものなど)。"
                 ));
             }
             deploy::show_diff_bytes(ctx, &dst, &bytes, KEY);
             ctx.say("   Windows 側の中身を残すなら: dotfiles-private の ssh/port-forward.toml へ取り込み、commit して push する (その PC だけの組は、pf の画面で足すと local.json に残る)");
-            let again = deploy::force_command(ctx, "port-forward");
+            let again = deploy::force_command("port-forward");
             ctx.say(format!(
                 "   正本で上書きするなら:   {again} (元は hosts.json.dotfiles-bak-<日時> に残る)"
             ));
@@ -230,10 +229,8 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     let mut outcome = Outcome::new(tally.kind(mode), summary);
     if tally.conflicts > 0 {
         outcome = outcome.note(deploy::conflict_note(
-            ctx,
             "port-forward",
             "Windows 側の中身を dotfiles-private の ssh/port-forward.toml へ取り込む",
-            "この dotfiles-private の clone",
         ));
     }
     outcome
@@ -494,7 +491,7 @@ mod tests {
     //! - 正本の誤り (hosts の外のキー・hosts が無い / 表でない・値が配列でない (. の Host 名を囲み忘れた入れ子の表を含む)・文字列でない要素・書き方の
     //!   誤り・port の範囲・同じ手元の port・Host 名の空白・ワイルドカード・- の頭・全角の数字) は、何も書かずに全部を並べる。TOML として読めないときも
     //! - 組の書き方の読み取りが WSL の正規表現と同じ (つなぎ先・IPv6・メモ・空白と改行の扱い)・文字列の逃がし方が jq と同じ
-    //! - 壊れた記録・ディレクトリの置き先は止める。受け持ちが runner でないホストでは、衝突の解き方に [runner] enable = true を先に添える
+    //! - 壊れた記録・ディレクトリの置き先は止める
     //! - on/off は pjpPrivateRepos
 
     use super::*;
@@ -504,8 +501,7 @@ mod tests {
     use crate::testutil::{FakeSys, TempDir};
     use std::path::PathBuf;
 
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
     const OK_TOML: &str = "[hosts]\nexample-a = [\"3000\", \"8080 api\"]\nexample-b = [\" 15432:db:5432  ポスグレ \"]\n";
 
@@ -715,21 +711,6 @@ mod tests {
             "{o:?}"
         );
         assert_eq!(e.read(), changed);
-        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
-        assert!(
-            out.contains(
-                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps port-forward --force"
-            ),
-            "{out}"
-        );
-        assert!(
-            has_note(
-                &o,
-                "衝突を解くのは、ホストの値を [runner] enable = true にしてから ("
-            ),
-            "{o:?}"
-        );
 
         let (o, out) = e.run(RUNNER_HOST, Mode::DryRun { force: true });
         assert!(out.contains("[dry-run] 上書き (--force): "), "{out}");

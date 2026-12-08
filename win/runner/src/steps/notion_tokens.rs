@@ -68,7 +68,6 @@ impl Step for NotionTokens {
                 "privateSkills",
             ]),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -705,7 +704,7 @@ mod tests {
                 "privateSkills",
             ])
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 
     /// 宣言から notion-tokens.json を書き、入っている行と ACL を ✔ にする (check と dry-run は書かない。env には触れない)

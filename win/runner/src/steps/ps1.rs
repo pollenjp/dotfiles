@@ -15,10 +15,10 @@
 //!   もの (`leftover`) の印を見て、締めの行が人の切り替える設定 (`alerts`) だけなら揃っている扱いにする (設定の行は後ろに足す)
 //! - 出力に状態の表の見出しが無い・ほかの終了コード: ps1 が動いていない (確かめられなかった)
 //!
-//! sshd は、受け持ちが runner のホストでは ps1 を流す前に鍵の写し (`sshd_keys`。WSL の wrapper が写しを置くのと同じ段) と、ユーザーと送り元の
+//! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・chrome・1password。`windows_only`) は WSL の wrapper を持たないので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -103,9 +103,8 @@ pub struct Ps1Spec {
     /// `-SshRelay` に、ホストの値の SSH の中継 (道具の switch opReasonSshRelay と `[opReason] sshRelayMode`) のモードを渡す。off なら
     /// `off` (残った task を止めて消す)。-Check にも揃える流れにも渡す (op-reason。WSL の script は渡さない)
     pub ssh_relay: bool,
-    /// sshd の鍵の写し (`sshd_keys`) とユーザーと送り元の写し (`sshd_allow`) を、ps1 を流す前に揃え (受け持ちが runner のホストだけ)、
-    /// `-KeysFrom` に受け持ち (runner・wsl) を渡す (Install-Sshd.ps1 が鍵とユーザー・送り元の直し方を、TOML の値と dotfiles apply か、Nix の値と
-    /// WSL の setup で案内する)。sshd だけ
+    /// sshd の鍵の写し (`sshd_keys`) とユーザーと送り元の写し (`sshd_allow`) を、ps1 を流す前に揃える (Install-Sshd.ps1 は鍵とユーザー・送り元の
+    /// 直し方を、TOML の値と dotfiles apply で案内する)。sshd だけ
     pub sshd_keys: bool,
     /// 1Password の SSH agent の鍵を確かめる手順か (openssh)。道具の switch `onePassword` が off のホストでは、ps1 に `-NoOnePassword` を渡し
     /// (-Check にも入れる・揃える流れにも。ps1 は `ssh-add -l` の行と 1Password の案内を出さない)、手で打つ直し方のコマンドにも添える。入れた後に
@@ -123,8 +122,6 @@ pub struct Ps1Spec {
     pub sync_notice: Option<&'static str>,
     /// `-Check` が時間切れのときに添える見込み (無ければ「winget の応答が止まっているかもしれない」)
     pub check_hang: Option<&'static str>,
-    /// Windows にしか無い手順か (もとの WSL の script を持たなかった。`StepInfo::windows_only`。受け持ちによらず runner が受け持つ)
-    pub windows_only: bool,
     /// ps1 も runner も直さず、残っている間は揃わないもの (claude-desktop の旧来の exe の Claude)。ps1 は、それが残っているとき締めの行に
     /// `mark` を書いて 1 を返す (入っていなくても 3 にしない。入れられないので)。check も apply も、その 1 を「固定した版と揃っていない」の
     /// 代わりにこの行にし、何も打たない (人が外すまで知らせる)
@@ -168,10 +165,10 @@ const RELAY_PENDING: &str = "SSH の中継が揃っていない";
 const RELAY_NOTICE: &str = "Windows の op-reason の SSH の中継 (op-reason の task) が揃っていないので、揃えます (Install-OpReason.ps1)。";
 const RELAY_SYNCED: &str = "Windows の op-reason の SSH の中継を揃えました。";
 
-/// Install-Sshd.ps1 の締めの行「鍵の写しに読めない行がある」と、受け持ちが runner のホストでの直し方 (runner は TOML の読めない値を
-/// 読む時点で止め、apply は -Check の前に写しを置き直すので、出るのは写しを手で書き換えた後の check)
+/// Install-Sshd.ps1 の締めの行「鍵の写しに読めない行がある」と、その直し方 (runner は TOML の読めない値を読む時点で止め、apply は -Check の
+/// 前に写しを置き直すので、出るのは写しを手で書き換えた後の check)
 const SSHD_BAD_KEYS: &str = "鍵の写しに読めない行がある";
-const SSHD_BAD_KEYS_RUNNER: &str = "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] authorizedKeys どおりに置き直す";
+const SSHD_BAD_KEYS_FIX: &str = "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] authorizedKeys どおりに置き直す";
 
 pub(super) const UAC_LEFT: &str = "[段 3: 人] Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
 
@@ -209,7 +206,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 固定した sha256 で確かめ、Add-AppxPackage でこのユーザーに入れる (UAC は出ない。下げない。dotfiles-private の docs/adr/121_win_winget_pin_*)
     Ps1Spec {
         id: "winget",
-        windows_only: true,
         order: 6,
         title: "winget (アプリ インストーラー) を固定した版以上に揃える (GitHub の Release から。下げない)",
         gate: Gate::Always,
@@ -250,7 +246,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "google-ime-install",
-        windows_only: false,
         order: 95,
         title: "Google 日本語入力を固定した版で入れる (ずれていても上げない)",
         gate: Gate::Always,
@@ -265,7 +260,7 @@ pub const SPECS: &[Ps1Spec] = &[
         uac: true,
         ok_text: "Windows の Google 日本語入力は、dotfiles で固定した版に揃っています。",
         installed: &[
-            "設定を置く手順 (google-ime。受け持ちが runner でない間は、ホストの値を [runner] enable = true にしてから dotfiles apply) が「まだ使われていません」と出したら、Google 日本語入力で一度何か打ってから流し直す",
+            "設定を置く手順 (google-ime) が「まだ使われていません」と出したら、Google 日本語入力で一度何か打ってから流し直す",
         ],
         synced: &[],
         manual_fix: &[
@@ -302,7 +297,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "openssh",
-        windows_only: false,
         order: 96,
         title: "OpenSSH を固定した版で入れる (ずれていても揃えない)",
         // Windows には OpenSSH (System32) が初めから入っているので、固定した版に入れ替えるのは使うホストだけ (minimum では off)
@@ -343,7 +337,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "sshd",
-        windows_only: false,
         order: 96,
         title: "sshd を OpenSSH の MSI に足し、Tailscale と localhost からだけ鍵で入れる形に揃える (ずれていても揃えない)",
         gate: Gate::Tool("windowsSshd"),
@@ -398,16 +391,12 @@ pub const SPECS: &[Ps1Spec] = &[
                 "sshd.exe はあるがサービス sshd が無い",
                 "MSI の入り方が崩れている。win/README.md の「sshd を止める・外す」の手順で Server の機能を外してから、PowerShell で Install-Sshd を打つ",
             ),
-            // 受け持ちが runner のホストでは SSHD_BAD_KEYS_RUNNER に替える (`fixes`)
-            (
-                SSHD_BAD_KEYS,
-                "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) は WSL の setup が置いたもので、今は誰も置き直さない。ホストの値を [runner] enable = true にし、[sshd] authorizedKeys に鍵を書いて dotfiles apply で置き直す",
-            ),
+            (SSHD_BAD_KEYS, SSHD_BAD_KEYS_FIX),
             // ユーザーと送り元の写しは runner だけが置く (runner は TOML の書けない値を読む時点で止め、apply は -Check の前に写しを置き直すので、
             // 出るのは写しを手で書き換えた後の check)
             (
                 "ユーザーと送り元の写しに読めない値がある",
-                "ユーザーと送り元の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\allow.json) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] allowUsers・allowFrom どおりに置き直す (受け持ちが WSL のホストなら、WSL の setup が消す)",
+                "ユーザーと送り元の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\allow.json) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] allowUsers・allowFrom どおりに置き直す",
             ),
         ],
         install_notice: None,
@@ -419,7 +408,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "tailscale",
-        windows_only: false,
         order: 96,
         title: "Tailscale を固定した版で入れる (ずれていても上げない)",
         gate: Gate::Tool("windowsTailscale"),
@@ -467,7 +455,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "claude-code",
-        windows_only: false,
         order: 97,
         title: "Claude Code を固定した版に揃える",
         gate: Gate::Tool("windowsClaudeCode"),
@@ -505,7 +492,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "herdr-app",
-        windows_only: false,
         order: 97,
         title: "herdr-app と herdr-core を固定した版と取得元 (手元のフィード) に揃える",
         gate: Gate::Tool("windowsHerdr"),
@@ -542,7 +528,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "ntn",
-        windows_only: false,
         order: 97,
         title: "ntn (Notion の CLI) を固定した版に揃える",
         gate: Gate::Tool("windowsNtn"),
@@ -579,7 +564,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "op-reason",
-        windows_only: false,
         // WSL の script と同じ 90 (files の後・ssh-config (91) の前)。SSH の中継を使うホストでは、ここで起こした中継が答えるのを
         // 手順 ssh-config が見てから IdentityAgent を書く
         order: 90,
@@ -629,7 +613,6 @@ pub const SPECS: &[Ps1Spec] = &[
     },
     Ps1Spec {
         id: "type-clipboard",
-        windows_only: false,
         order: 97,
         title: "type-clipboard を固定した版で入れる (ずれていても入れ替えない)",
         gate: Gate::Tool("windowsTypeClipboard"),
@@ -668,7 +651,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // settings.json は t3-code-settings が合わせる
     Ps1Spec {
         id: "t3-code",
-        windows_only: true,
         order: 97,
         title: "T3 Code を固定した版で入れる (ずれていても上げない)",
         gate: Gate::Tool("windowsT3Code"),
@@ -722,7 +704,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // on なら直すことがある行で off にする手を出す (dotfiles-private の docs/adr/099_win_claude_desktop_msix_*)
     Ps1Spec {
         id: "claude-desktop",
-        windows_only: true,
         order: 97,
         title: "Claude Desktop (MSIX) を固定した版で入れる (ずれていても上げない)",
         gate: Gate::Tool("windowsClaudeDesktop"),
@@ -831,7 +812,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 常駐も UAC も無いので、版のずれも揃える (Policy::Sync)
     Ps1Spec {
         id: "ghq",
-        windows_only: true,
         order: 97,
         title: "ghq (cdrepo が使う) を固定した版に揃える",
         gate: Gate::Always,
@@ -870,7 +850,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 入れずに 1 を返し、締めの行は「→ ※ の手順で直す」だけになる (PATH のずれと同じく知らせるだけ)。その行の印で外し方を出す
     Ps1Spec {
         id: "fzf",
-        windows_only: true,
         order: 97,
         title: "fzf (cdrepo が使う) を固定した版 (portable) に揃える",
         gate: Gate::Always,
@@ -917,7 +896,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 「→ ※ の手順で直す」だけになる。その行の印で外し方を出す
     Ps1Spec {
         id: "starship",
-        windows_only: true,
         order: 97,
         title: "starship (プロンプト) を固定した版 (portable) に揃える",
         gate: Gate::Always,
@@ -969,7 +947,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 120_codex_cli_without_uac_*)
     Ps1Spec {
         id: "codex",
-        windows_only: true,
         order: 97,
         title: "Codex CLI を固定した版 (portable) に揃え、codex と打てる形 (winget の symlink か hardlink) を置く",
         gate: Gate::Tool("windowsCodex"),
@@ -1022,7 +999,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 入れて上げない (Policy::Warn)。昇格した会話で winget が 1.30 以降なら入れずに知らせる
     Ps1Spec {
         id: "agy",
-        windows_only: true,
         order: 97,
         title: "Antigravity (agy) を固定した版 (portable) で入れる (ずれていても上げない)",
         gate: Gate::Tool("windowsAgy"),
@@ -1072,7 +1048,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 固定版より新しいときは ps1 が 0 を返し (下げない)、runner は入っていないときだけ -IfMissing で入れて上げない (Policy::Warn)
     Ps1Spec {
         id: "thorium",
-        windows_only: true,
         order: 97,
         title: "Thorium Reader を固定した版で入れる (ずれていても上げない)",
         gate: Gate::Tool("windowsThorium"),
@@ -1123,7 +1098,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 1 回出る。-Check は 0 か 3 か 2 (1 は返さない)
     Ps1Spec {
         id: "chrome",
-        windows_only: true,
         order: 97,
         title: "Google Chrome を入っていなければ入れる (版は固定しない。Chrome が自分で上げる)",
         gate: Gate::Tool("windowsChrome"),
@@ -1165,7 +1139,6 @@ pub const SPECS: &[Ps1Spec] = &[
     // 読めず exe も無いときは 2 (入っているか分からないので入れにいかない)。-Check は 0 か 3 か 2 (1 は返さない)
     Ps1Spec {
         id: "1password",
-        windows_only: true,
         order: 97,
         title: "1Password のデスクトップアプリを入っていなければ入れる (MSIX。版は固定しない。1Password が自分で上げる)",
         gate: Gate::Tool("windowsOnePassword"),
@@ -1498,9 +1471,6 @@ impl Ps1Step {
                 a.push_str(" -PowerShellEntry");
             }
         }
-        if self.0.sshd_keys {
-            a.push_str(&format!(" -KeysFrom '{}'", keys_from(ctx)));
-        }
         if self.without_one_password(&ctx.host) {
             a.push_str(NO_ONE_PASSWORD);
         }
@@ -1512,8 +1482,7 @@ impl Ps1Step {
         self.0.one_password && !host.tool("onePassword")
     }
 
-    /// 直し方: 出力の印 (`output_fixes`) に当たればそれ、無ければ `default`。sshd の鍵の写しの読めない行は、受け持ちが runner の
-    /// ホストなら TOML の値と dotfiles apply で直す。1Password を使わないホストの openssh は、手で打つコマンド (`<command> を打つ`・
+    /// 直し方: 出力の印 (`output_fixes`) に当たればそれ、無ければ `default`。1Password を使わないホストの openssh は、手で打つコマンド (`<command> を打つ`・
     /// `<command> -IfMissing を打つ`) に -NoOnePassword を添える
     fn fixes(&self, host: &HostValues, lines: &[String], default: &[&'static str]) -> Vec<String> {
         let found = self
@@ -1522,11 +1491,6 @@ impl Ps1Step {
             .iter()
             .find(|(marker, _)| lines.iter().any(|l| l.contains(marker)));
         let picked: Vec<String> = match found {
-            Some((marker, _))
-                if self.0.sshd_keys && host.runner_enable && *marker == SSHD_BAD_KEYS =>
-            {
-                vec![SSHD_BAD_KEYS_RUNNER.to_string()]
-            }
             Some((_, fix)) => vec![fix.to_string()],
             None => default.iter().map(|n| n.to_string()).collect(),
         };
@@ -1566,7 +1530,7 @@ impl Ps1Step {
             .collect()
     }
 
-    /// 手で打つ -Check (SSH の中継を渡す手順で中継が on なら、そのモードも添える。sshd は受け持ちが runner なら -KeysFrom runner も)
+    /// 手で打つ -Check (SSH の中継を渡す手順で中継が on なら、そのモードも添える)
     fn manual_command(&self, ctx: &Ctx) -> String {
         let mut relay = match ctx.host.ssh_relay() {
             Some(m) if self.0.ssh_relay => format!(" -SshRelay {m}"),
@@ -1579,9 +1543,6 @@ impl Ps1Step {
             if ctx.host.op_reason_powershell_entry() {
                 relay.push_str(" -PowerShellEntry");
             }
-        }
-        if self.0.sshd_keys && ctx.host.runner_enable {
-            relay.push_str(" -KeysFrom runner");
         }
         format!(
             "[段 1: コマンド] PowerShell で {} -Check{relay} を打つと、同じことを確かめられる",
@@ -1655,7 +1616,6 @@ impl Step for Ps1Step {
             title: self.0.title,
             gate: self.0.gate,
             ported: true,
-            windows_only: self.0.windows_only,
         }
     }
 
@@ -1671,15 +1631,6 @@ impl Step for Ps1Step {
         };
         out.extend(self.run_ps1(ctx, mode));
         out
-    }
-}
-
-/// sshd の鍵の写しをどの受け持ちが置くか (Install-Sshd.ps1 の -KeysFrom)
-fn keys_from(ctx: &Ctx) -> &'static str {
-    if ctx.host.runner_enable {
-        "runner"
-    } else {
-        "wsl"
     }
 }
 
@@ -1988,15 +1939,15 @@ mod tests {
     //! - sshd は道具の switch (windowsSshd) で on/off し、3 は UAC を先に知らせて -IfMissing で入れる。1 は知らせるだけで、揃える前に人が
     //!   直すこと (OpenSSH が無い・Windows の機能の OpenSSH Server がある・書けないユーザー名・鍵の写しの読めない行・拒否の規則が効かない
     //!   プロファイル・サービスの無い sshd.exe) はその直し方を出す。入れかけで止まったら、引数なしの Install-Sshd を案内する
-    //! - sshd は -KeysFrom に受け持ち (runner・wsl) を渡す。受け持ちが runner のホストでは、ps1 を流す前にホストの値の [sshd] authorizedKeys
-    //!   から鍵の写しを置き (apply。PowerShell が無くても)、check は差の行を前に足す。鍵の写しの読めない行の直し方は TOML と dotfiles apply、
-    //!   手で打つ -Check に -KeysFrom runner を添える。受け持ちが WSL のホストでは写しに触らない (写しの置き方は `sshd_keys`)
-    //! - sshd は、受け持ちが runner のホストでは、ps1 を流す前にホストの値の [sshd] allowUsers・allowFrom からユーザーと送り元の写しも置き
+    //! - sshd は、ps1 を流す前にホストの値の [sshd] authorizedKeys から鍵の写しを置き (apply。PowerShell が無くても)、check は差の行を
+    //!   前に足す。鍵の写しの読めない行の直し方は TOML と dotfiles apply。ps1 にも手で打つ -Check にも、写しを置く者の印 (前の -KeysFrom) は
+    //!   渡さない (写しの置き方は `sshd_keys`)
+    //! - sshd は、ps1 を流す前にホストの値の [sshd] allowUsers・allowFrom からユーザーと送り元の写しも置き
     //!   (apply。PowerShell が無くても。鍵の写しの後)、check は差の行を前に足す。写しの読めない値の直し方は、写しを置き直す dotfiles apply
     //!   (写しの置き方は `sshd_allow`)
     //! - op-reason は道具の switch (onePassword) で on/off し、3 も 1 (締めの行を見ない) も -SshRelay だけで流す (ps1 は -IfMissing を持たない)。
     //!   -SshRelay は、-Check にも揃える流れにも、SSH の中継の switch (opReasonSshRelay) が on ならモード (per-call・show-only)、off なら off を
-    //!   渡す (受け持ちが WSL のホストの check も同じ)。ほかの手順には渡さない。版は揃っていて中継だけが違えば (ps1 の「SSH の中継が
+    //!   渡す (check も同じ)。ほかの手順には渡さない。版は揃っていて中継だけが違えば (ps1 の「SSH の中継が
     //!   揃っていない」)、行と前に出す行を中継の字にする。手で打つ -Check にも中継のモードを添える。前に出す行は手順の字 (無い手順は型の字と
     //!   待つ秒数)、-Check の時間切れに winget の見込みを添えない。本物の Install-OpReason.ps1 で流す試験は `op_reason_ps1`
     //! - openssh は道具の switch (windowsOpenssh) で on/off する (minimum では off。Windows に初めからある OpenSSH のまま)
@@ -2273,7 +2224,6 @@ mod tests {
             ),
         ] {
             let s = spec(id);
-            assert!(s.windows_only, "{id}");
             assert_eq!(s.gate, Gate::Always, "{id}");
             assert_eq!(s.order, 97, "{id}");
             assert_eq!(s.policy, Policy::Sync, "{id}");
@@ -2481,7 +2431,6 @@ mod tests {
     #[test]
     fn codex_syncs_without_uac_and_reports_when_winget_cannot_make_the_alias() {
         let s = spec("codex");
-        assert!(s.windows_only);
         assert_eq!(s.gate, Gate::Tool("windowsCodex"));
         assert_eq!(s.order, 97);
         assert_eq!(s.policy, Policy::Sync);
@@ -2605,7 +2554,6 @@ mod tests {
     #[test]
     fn winget_runs_first_and_upgrades_without_uac() {
         let s = spec("winget");
-        assert!(s.windows_only);
         assert_eq!(s.gate, Gate::Always);
         assert_eq!(s.policy, Policy::Sync);
         assert!(!s.uac);
@@ -2766,29 +2714,12 @@ mod tests {
         assert_eq!(table_value(text, "$packageId"), "junegunn.fzf");
     }
 
-    /// Windows にしか無い手順の ps1 (WSL の wrapper との突き合わせの代わり) と、winget の portable の道具の ps1 (締めの行と見張りの行を共通の枠が
-    /// 組む) は、runner が読む締めの行の文言と出力の印を、コメントでない行に持つ (文言を変えたら両方を直す)。portable の道具は、状態の表の見出し
+    /// どの手順の ps1 も、runner が読む締めの行の文言と出力の印を、コメントでない行に持つ (文言を変えたら両方を直す)。winget の portable の
+    /// 道具の ps1 (締めの行と見張りの行を共通の枠が組む) は、枠の字に道具の表の値を入れてから見る。portable の道具は、状態の表の見出し
     /// (手順の出力と見分ける頭) と、昇格した会話で止めたときの印 (`elevated_fix!`) も見る
     #[test]
     fn scripts_carry_the_phrases_the_runner_reads() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let only: Vec<&Ps1Spec> = SPECS.iter().filter(|s| s.windows_only).collect();
-        assert_eq!(
-            only.iter().map(|s| s.id).collect::<Vec<_>>(),
-            vec![
-                "winget",
-                "t3-code",
-                "claude-desktop",
-                "ghq",
-                "fzf",
-                "starship",
-                "codex",
-                "agy",
-                "thorium",
-                "chrome",
-                "1password"
-            ]
-        );
         let framed: Vec<&str> = SPECS
             .iter()
             .filter(|s| script_text(&repo, s.script).1)
@@ -2798,10 +2729,7 @@ mod tests {
             framed,
             vec!["claude-code", "ntn", "ghq", "fzf", "starship", "codex"]
         );
-        for s in SPECS
-            .iter()
-            .filter(|s| s.windows_only || framed.contains(&s.id))
-        {
+        for s in SPECS {
             let (text, framed) = script_text(&repo, s.script);
             if framed {
                 let header = match s.header {
@@ -2926,7 +2854,6 @@ mod tests {
     #[test]
     fn claude_desktop_installs_with_uac_and_reports_leftovers_and_notices() {
         let s = spec("claude-desktop");
-        assert!(s.windows_only);
         assert_eq!(s.gate, Gate::Tool("windowsClaudeDesktop"));
         assert_eq!(s.order, 97);
         assert_eq!(s.policy, Policy::Warn);
@@ -3357,10 +3284,8 @@ mod tests {
             let sys1 = sys((1, vec![header_line(s)]), (0, vec![]));
             let (o, _, calls) = run(id, &sys1, APPLY);
             assert_eq!(o[0].kind, Kind::Manual, "{id}");
-            // sshd は受け持ち (ファイルが無いホストは WSL) も渡す。openssh は、1Password を使わないホスト (ファイルが無いときは minimum の
-            // 既定で onePassword が off) なので -NoOnePassword も渡す
+            // openssh は、1Password を使わないホスト (ファイルが無いときは minimum の既定で onePassword が off) なので -NoOnePassword も渡す
             let check = match id {
-                "sshd" => "-Check -KeysFrom 'wsl'",
                 "openssh" => "-Check -NoOnePassword",
                 _ => "-Check",
             };
@@ -3487,10 +3412,7 @@ mod tests {
         );
         let (o, out, calls) = run("sshd", &sys1, APPLY);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
-        assert_eq!(
-            ends(&calls),
-            vec!["-Check -KeysFrom 'wsl'", "-IfMissing -KeysFrom 'wsl'"]
-        );
+        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
         assert!(out.contains("UAC の確認が出ます"));
         assert!(out.contains("Windows に sshd を入れて揃えました"));
         // check では -Check だけを打ち、apply で入れると出す
@@ -3501,7 +3423,7 @@ mod tests {
             o[0].text,
             "入っていない → apply で入れる (Install-Sshd.ps1 -IfMissing)"
         );
-        assert_eq!(ends(&calls), vec!["-Check -KeysFrom 'wsl'"]);
+        assert_eq!(ends(&calls), vec!["-Check"]);
         // 1: ずれは Install-Sshd を案内する (runner は揃えない)。揃える前に人が直すことは、その直し方
         for (line, want) in [
             (
@@ -3529,8 +3451,8 @@ mod tests {
                 "sshd を止める・外す",
             ),
             (
-                "⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し直す (この写しは前に WSL の setup が置いたもの) ⚠️",
-                "今は誰も置き直さない。ホストの値を [runner] enable = true にし",
+                "⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️",
+                "[sshd] authorizedKeys どおりに置き直す",
             ),
             (
                 "⚠️ ユーザーと送り元の写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] allowUsers・allowFrom) を直して dotfiles apply を流し直す ⚠️",
@@ -3540,7 +3462,7 @@ mod tests {
             let sys2 = sys((1, vec![header_line(s), line.to_string()]), (0, vec![]));
             let (o, _, calls) = run("sshd", &sys2, APPLY);
             assert_eq!(o[0].kind, Kind::Manual, "{line}");
-            assert_eq!(ends(&calls), vec!["-Check -KeysFrom 'wsl'"], "{line}");
+            assert_eq!(ends(&calls), vec!["-Check"], "{line}");
             assert_eq!(o[0].notes.len(), 1, "{line}");
             assert!(o[0].notes[0].contains(want), "{line}: {:?}", o[0].notes);
         }
@@ -3551,10 +3473,7 @@ mod tests {
         );
         let (o, _, calls) = run("sshd", &sys4, APPLY);
         assert_eq!(o[0].kind, Kind::Failed);
-        assert_eq!(
-            ends(&calls),
-            vec!["-Check -KeysFrom 'wsl'", "-IfMissing -KeysFrom 'wsl'"]
-        );
+        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
         assert!(
             o[0].notes
                 .iter()
@@ -3567,21 +3486,19 @@ mod tests {
         let sys3 = sys((0, vec![header_line(s), "揃っている".into()]), (9, vec![]));
         let (o, out, calls) = run("sshd", &sys3, APPLY);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃っている")]);
-        assert_eq!(ends(&calls), vec!["-Check -KeysFrom 'wsl'"]);
+        assert_eq!(ends(&calls), vec!["-Check"]);
         assert!(out.contains("Windows の sshd は、dotfiles の形"));
     }
 
-    /// sshd の鍵の写し: 受け持ちが runner のホストでは、ps1 を流す前に TOML の [sshd] authorizedKeys から写しを置き (apply)、check は
-    /// 差の行を前に足す。-KeysFrom は runner を渡し、手で打つ -Check にも添える。鍵の写しの読めない行の直し方は TOML と dotfiles apply。
-    /// PowerShell が無くても写しは先に揃える。受け持ちが WSL のホストでは写しに触らず、-KeysFrom wsl
+    /// sshd の鍵の写し: ps1 を流す前に TOML の [sshd] authorizedKeys から写しを置き (apply)、check は差の行を前に足す。ps1 には -Check だけを
+    /// 渡し、手で打つ -Check にも何も添えない。鍵の写しの読めない行の直し方は TOML と dotfiles apply。PowerShell が無くても写しは先に揃える
     #[test]
-    fn sshd_places_the_keys_copy_on_runner_hosts() {
+    fn sshd_places_the_keys_copy() {
         let s = spec("sshd");
         let key =
             r#"from="100.64.0.1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE herdr@phone"#;
-        let runner_host = format!(
-            "[runner]\nenable = true\n[tools]\nwindowsSshd = true\n[sshd]\nauthorizedKeys = ['{key}']\n"
-        );
+        let runner_host =
+            format!("[tools]\nwindowsSshd = true\n[sshd]\nauthorizedKeys = ['{key}']\n");
         let go = |sys: &FakeSys, mode: Mode, host: &str, home: &Path| {
             let t = TempDir::new("ps1");
             t.write(s.script, "# ps1\n");
@@ -3618,9 +3535,10 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .any(|c| c.contains("-Check -KeysFrom 'runner'")),
+                .any(|c| c.contains("Install-Sshd.ps1' -Check; exit")),
             "{calls:?}"
         );
+        assert!(!calls.iter().any(|c| c.contains("KeysFrom")), "{calls:?}");
         // apply: 写しを置いてから -Check (ずれは Install-Sshd を案内するだけ)
         let sys1 = sys((1, vec![header_line(s), drift.into()]), (0, vec![]));
         let (o, out) = go(&sys1, APPLY, &runner_host, home.path());
@@ -3632,7 +3550,7 @@ mod tests {
             std::fs::read_to_string(&copy).unwrap(),
             super::super::sshd_keys::copy_text(&[key.to_string()])
         );
-        // 鍵の写しの読めない行: 受け持ちが runner なら TOML と dotfiles apply で直す
+        // 鍵の写しの読めない行: TOML と dotfiles apply で直す
         let bad = "⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️";
         let sys2 = sys((1, vec![header_line(s), bad.into()]), (0, vec![]));
         let (o, _) = go(&sys2, Mode::Check, &runner_host, home.path());
@@ -3642,48 +3560,31 @@ mod tests {
             "{:?}",
             o[0].notes
         );
-        // -Check の時間切れ: 手で打つ -Check に -KeysFrom runner
+        // -Check の時間切れ: 手で打つ -Check には何も添えない
         let sys3 = sys((-1, vec![]), (0, vec![]));
         let (o, _) = go(&sys3, Mode::Check, &runner_host, home.path());
         assert!(
-            o[0].notes[0].contains("Install-Sshd -Check -KeysFrom runner"),
+            o[0].notes[0].contains("PowerShell で Install-Sshd -Check を打つと"),
             "{:?}",
             o[0].notes
         );
         // PowerShell が無くても、写しは先に揃える (鍵を外すと写しを消す)
         let nopwsh = FakeSys::new(|_| unreachable!());
-        let (o, out) = go(
-            &nopwsh,
-            APPLY,
-            "[runner]\nenable = true\n[tools]\nwindowsSshd = true\n",
-            home.path(),
-        );
+        let (o, out) = go(&nopwsh, APPLY, "[tools]\nwindowsSshd = true\n", home.path());
         assert!(out.contains("鍵の写しを消しました"), "{out}");
         assert!(!copy.exists());
         assert_eq!(o.last().unwrap().kind, Kind::Failed);
-        // 受け持ちが WSL のホスト: 写しに触らず、-KeysFrom wsl
-        std::fs::write(&copy, "x\n").unwrap();
-        let sys4 = sys((0, vec![header_line(s), "揃っている".into()]), (9, vec![]));
-        let (o, _) = go(&sys4, APPLY, "[tools]\nwindowsSshd = true\n", home.path());
-        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃っている")]);
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "x\n");
-        assert!(
-            sys4.call_args()
-                .iter()
-                .any(|c| c.contains("-Check -KeysFrom 'wsl'"))
-        );
     }
 
-    /// sshd のユーザーと送り元の写し: 受け持ちが runner のホストでは、ps1 を流す前に TOML の [sshd] allowUsers・allowFrom から写しを置き
-    /// (apply。鍵の写しの後。PowerShell が無くても)、check は差の行を鍵の写しの行の後ろ・ps1 の行の前に足す。受け持ちが WSL のホストでは
-    /// 写しに触らない
+    /// sshd のユーザーと送り元の写し: ps1 を流す前に TOML の [sshd] allowUsers・allowFrom から写しを置き (apply。鍵の写しの後。PowerShell が
+    /// 無くても)、check は差の行を鍵の写しの行の後ろ・ps1 の行の前に足す
     #[test]
-    fn sshd_places_the_allow_copy_on_runner_hosts() {
+    fn sshd_places_the_allow_copy() {
         let s = spec("sshd");
         let key =
             r#"from="100.64.0.1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE herdr@phone"#;
         let runner_host = format!(
-            "[runner]\nenable = true\n[tools]\nwindowsSshd = true\n[sshd]\nauthorizedKeys = ['{key}']\nallowUsers = [\"alice\"]\nallowFrom = [\"100.64.0.1\", \"::1\"]\n"
+            "[tools]\nwindowsSshd = true\n[sshd]\nauthorizedKeys = ['{key}']\nallowUsers = [\"alice\"]\nallowFrom = [\"100.64.0.1\", \"::1\"]\n"
         );
         let go = |sys: &FakeSys, mode: Mode, host: &str, home: &Path| {
             let t = TempDir::new("ps1");
@@ -3738,30 +3639,10 @@ mod tests {
         );
         // PowerShell が無くても、写しは先に揃える (値を外すと写しを消す)
         let nopwsh = FakeSys::new(|_| unreachable!());
-        let (o, out) = go(
-            &nopwsh,
-            APPLY,
-            "[runner]\nenable = true\n[tools]\nwindowsSshd = true\n",
-            home.path(),
-        );
+        let (o, out) = go(&nopwsh, APPLY, "[tools]\nwindowsSshd = true\n", home.path());
         assert!(out.contains("ユーザーと送り元の写しを消しました"), "{out}");
         assert!(!allow.exists());
         assert_eq!(o.last().unwrap().kind, Kind::Failed);
-        // 受け持ちが WSL のホスト: 写しに触らない (TOML の値は使わないと出す)
-        std::fs::write(&allow, "x\n").unwrap();
-        let sys2 = sys((0, vec![header_line(s), "揃っている".into()]), (9, vec![]));
-        let (o, out) = go(
-            &sys2,
-            APPLY,
-            "[tools]\nwindowsSshd = true\n[sshd]\nallowUsers = [\"alice\"]\n",
-            home.path(),
-        );
-        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃っている")]);
-        assert!(
-            out.contains("[sshd] allowUsers・allowFrom は使わない"),
-            "{out}"
-        );
-        assert_eq!(std::fs::read_to_string(&allow).unwrap(), "x\n");
     }
 
     /// op-reason: 道具の switch (onePassword) で on/off。Install-OpReason.ps1 は -IfMissing を持たないので、3 (入っていない) も 1 (揃って
@@ -3885,7 +3766,7 @@ mod tests {
     const OFF_CHECK: &str = "-Check -SshRelay 'off'";
     const OFF: &str = "-SshRelay 'off'";
     /// 中継を使うホスト (1Password の switch も要る)
-    const RELAY_ON: &str = "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[runner]\nenable = true\n";
+    const RELAY_ON: &str = "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n";
 
     /// op-reason は、中継の switch が on ならモードを、off なら off を、-Check にも揃える流れにも -SshRelay で渡す
     #[test]
@@ -3899,15 +3780,14 @@ mod tests {
             ],
         );
         let show_only = format!("{RELAY_ON}[opReason]\nsshRelayMode = \"show-only\"\n");
-        let off_switch =
-            "[tools]\nonePassword = true\nopReasonSshRelay = false\n[runner]\nenable = true\n";
+        let off_switch = "[tools]\nonePassword = true\nopReasonSshRelay = false\n";
         for (host, mode) in [
             (RELAY_ON, "per-call"),
             (show_only.as_str(), "show-only"),
             (off_switch, "off"),
             // 1Password が off なら中継は効かない (groups.nix の requires)。手順そのものは走らせて確かめる
             (
-                "[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[runner]\nenable = true\n",
+                "[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
                 "off",
             ),
         ] {
@@ -3933,7 +3813,7 @@ mod tests {
                 );
             }
         }
-        // 受け持ちが WSL のホスト (runner は check だけ) も、同じ引数で確かめる
+        // check も、同じ引数で確かめる
         let sys3 = sys(drift.clone(), (9, vec![]));
         let (_, _, calls) = run_host(
             "op-reason",
@@ -3983,8 +3863,8 @@ mod tests {
                 "⚠ 導入方式         : zip → msi (PATH・スタートメニュー) (自動移行)".into(),
             ],
         );
-        let zip_host = "[tools]\nonePassword = true\n[runner]\nenable = true\n[opReason]\ninstallMethod = \"zip\"\n";
-        let sac_msi_host = "[tools]\nonePassword = true\n[runner]\nenable = true\n[opReason]\ninstallMethod = \"msi\"\npowershellEntry = true\n";
+        let zip_host = "[tools]\nonePassword = true\n[opReason]\ninstallMethod = \"zip\"\n";
+        let sac_msi_host = "[tools]\nonePassword = true\n[opReason]\ninstallMethod = \"msi\"\npowershellEntry = true\n";
         let both_host = format!(
             "{RELAY_ON}[opReason]\nsshRelayMode = \"show-only\"\ninstallMethod = \"zip\"\npowershellEntry = true\n"
         );
@@ -4126,7 +4006,7 @@ mod tests {
                 "⚠️ OpenSSH が入っていない → Install-OpenSSH -IfMissing で入れる (UAC が 1 回出る) ⚠️".into(),
             ],
         );
-        let off = Some("[runner]\nenable = true\n");
+        let off = Some("");
         let sys1 = sys(missing.clone(), (0, vec!["入れた".into()]));
         let (o, out, calls) = run_host("openssh", &sys1, APPLY, off);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
@@ -4155,7 +4035,7 @@ mod tests {
             "{o:?}"
         );
         // on: 渡さず、入れた後に 1Password の行を出す
-        let on = Some("[runner]\nenable = true\n[tools]\nonePassword = true\n");
+        let on = Some("[tools]\nonePassword = true\n");
         let sys4 = sys(missing, (0, vec!["入れた".into()]));
         let (o, out, calls) = run_host("openssh", &sys4, APPLY, on);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);

@@ -1,6 +1,6 @@
 //! terminal (order 99): `win/windows-terminal/managed.json` のキーだけを、Windows Terminal の settings.json へ書き足す。もとは WSL の
-//! script (今は無い) を写したもの (持つキー・書く中身・書く先・判定・記録・退避・`--force`・`--import` をそろえた。受け持ちを runner に
-//! 切り替えた後に、WSL の setup が書いたものを同じものとして引き継ぐため)。
+//! script (今は無い) を写したもの (持つキー・書く中身・書く先・判定・記録・退避・`--force`・`--import` をそろえた。前に WSL の
+//! script が書いたものを同じものとして引き継ぐため)。
 //!
 //! Windows Terminal の settings.json は Windows Terminal 自身も書き換え、PC ごとに違う profile の一覧も入るので、ファイルごとは配らない。
 //! dotfiles が持つキーだけを managed.json に書き、そのキーだけを書き足す (dotfiles-private の docs/adr/018_win_terminal_settings_keys_*)。
@@ -67,7 +67,6 @@ impl Step for Terminal {
             title: "Windows Terminal の settings.json に持つキーを書き足す",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -357,30 +356,21 @@ fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &[Jv]) -> Vec<Ent
         .collect()
 }
 
-/// 取り込みのコマンド (受け持ちで替える)
-fn import_command(ctx: &Ctx) -> String {
-    if ctx.host.runner_enable {
-        "dotfiles import terminal".to_string()
-    } else {
-        "ホストの値を [runner] enable = true にしてから dotfiles import terminal (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
-    }
+/// 取り込みのコマンド
+fn import_command() -> String {
+    "dotfiles import terminal".to_string()
 }
 
-/// --force のコマンド (受け持ちで替える)
-fn force_command(ctx: &Ctx) -> String {
-    super::deploy::force_command(ctx, "terminal")
+/// --force のコマンド
+fn force_command() -> String {
+    super::deploy::force_command("terminal")
 }
 
 /// 衝突したキーの、両方の値を出す (WSL の `report_conflict`)
 fn report_conflict(ctx: &mut Ctx, e: &Entry) {
     if e.rec.is_none() {
-        let before = if ctx.host.runner_enable {
-            ""
-        } else {
-            "。受け持ちを切り替える前なら、WSL が書いた値とこの dotfiles の clone の managed.json が違う"
-        };
         ctx.say(format!(
-            "!! 衝突: {} は、書いた記録が無く、managed.json と値が違います (dotfiles が書く前から Windows 側にあった。設定画面で変えたもの、など{before})。",
+            "!! 衝突: {} は、書いた記録が無く、managed.json と値が違います (dotfiles が書く前から Windows 側にあった。設定画面で変えたもの、など)。",
             e.name
         ));
     } else if e.cur.is_some() {
@@ -648,15 +638,9 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
         }
     }
     if unrecorded > 0 {
-        if ctx.host.runner_enable {
-            ctx.say(format!(
-                "書いた記録がまだ無いキーが {unrecorded} 件あります (apply で、今の値を見て記録だけ作ります)。"
-            ));
-        } else {
-            ctx.say(format!(
-                "runner の記録はまだありません ({unrecorded} 件。受け持ちを runner に切り替えた後の apply で、今の値を見て記録だけ作ります。WSL の setup の記録は WSL の ~/.local/state/dotfiles/{RECORD_FILE})。"
-            ));
-        }
+        ctx.say(format!(
+            "書いた記録がまだ無いキーが {unrecorded} 件あります (apply で、今の値を見て記録だけ作ります)。"
+        ));
     }
     let backup_root = join_segments(&ctx.state_dir, BACKUP_REL);
     if !conflicts.is_empty() {
@@ -666,12 +650,12 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
         ));
         ctx.say(format!(
             "   Windows 側の値を残すなら (managed.json へ取り込み、commit して push する): {}",
-            import_command(ctx)
+            import_command()
         ));
         ctx.say(format!(
             "   managed.json の値で書くなら (元の settings.json は {} に退避する): {}",
             backup_root.display(),
-            force_command(ctx)
+            force_command()
         ));
     }
     if !blocked.is_empty() {
@@ -687,15 +671,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     ctx.say(&summary);
     let mut outcome = Outcome::new(tally.kind(mode), summary);
     if !conflicts.is_empty() {
-        outcome = outcome.note(if ctx.host.runner_enable {
-            format!(
-                "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
-                import_command(ctx),
-                force_command(ctx)
-            )
-        } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違うキーは衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import terminal か dotfiles apply --steps terminal --force)".to_string()
-        });
+        outcome = outcome.note(format!(
+            "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
+            import_command(),
+            force_command()
+        ));
     }
     if !blocked.is_empty() {
         outcome = outcome.note("Windows Terminal の設定画面で何か 1 つ変えて保存すると、profiles を object の形 (defaults と list) で書き直す");
@@ -936,7 +916,7 @@ mod tests {
     //!   前の値を書いた記録があれば managed.json の更新として書き換える。object でも object の配列でもない initial.json は止まる
     //! - repo の managed.json と initial.json が runner の検証を通り、既定の profile は、manifest.toml で配る fragment の pwsh の profile の GUID
     //!   (pwsh.exe・%USERPROFILE% で始まる)。pwsh の profile の生成は止め、前の既定と Windows PowerShell は初期値
-    //! - 受け持ちが runner でないホストでは、記録が無いことと、衝突の解き方に [runner] enable = true を先に添えて出す
+    //! - 記録が無い check は、apply で記録だけ作ると出す。衝突の解き方 (dotfiles import terminal・--force) を添える
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -944,8 +924,7 @@ mod tests {
     use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
 
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
     const SOUND: &str = r"C:\Windows\Media\Windows Information Bar.wav";
     const OTHER: &str = r"C:\Windows\Media\ding.wav";
@@ -1228,10 +1207,7 @@ mod tests {
         .unwrap();
         let text = format!("{}\n", doc.indent(4));
         e.set_settings(&text);
-        // 受け持ちが WSL の間の check は、記録がまだ無いことと、いつ作るかを出す
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert!(out.contains("runner の記録はまだありません"), "{out}");
+        // 記録の無い check は、記録がまだ無いことと、いつ作るかを出す
         let (o, out) = e.run(RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Ok, "{out}");
         assert!(
@@ -1327,26 +1303,15 @@ mod tests {
             out.contains("書いた記録が無く、managed.json と値が違います"),
             "{out}"
         );
-        assert!(!out.contains("受け持ちを切り替える前なら"), "{out}");
-        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Manual);
-        assert!(
-            out.contains("受け持ちを切り替える前なら、WSL が書いた値と"),
-            "{out}"
-        );
-        assert!(
-            out.contains("ホストの値を [runner] enable = true にしてから dotfiles import terminal"),
-            "{out}"
-        );
+        assert!(!out.contains("受け持ち"), "{out}");
         assert!(
             out.contains(
-                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps terminal --force"
+                "(managed.json へ取り込み、commit して push する): dotfiles import terminal"
             ),
             "{out}"
         );
         assert!(
-            o.notes[0].contains("衝突を解くのは、ホストの値を [runner] enable = true にしてから"),
+            o.notes[0].contains("衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (dotfiles import terminal) か、dotfiles apply --steps terminal --force)"),
             "{:?}",
             o.notes
         );

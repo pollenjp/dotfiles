@@ -37,7 +37,6 @@ impl Step for Files {
             title: "win/manifest.toml のファイルを配る",
             gate: super::Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -113,7 +112,7 @@ impl Step for Files {
                         ));
                     } else {
                         ctx.say(format!(
-                            "!! 衝突: {dst_key} は、置いた記録が無く、repo と中身が違います (置く前から Windows 側にあった。アプリが作ったか、手で設定したもの。受け持ちを切り替える前なら、WSL が配った中身とこの clone の中身が違う)。"
+                            "!! 衝突: {dst_key} は、置いた記録が無く、repo と中身が違います (置く前から Windows 側にあった。アプリが作ったか、手で設定したもの)。"
                         ));
                     }
                     deploy::show_diff(ctx, &f.dst, &f.src);
@@ -123,8 +122,7 @@ impl Step for Files {
                         ps_quote(&dst_key),
                         ps_quote(&repo_file.to_string_lossy())
                     ));
-                    // 受け持ちが runner でない間は runner の apply は files を流さないので、[runner] enable = true を先に添える
-                    let again = deploy::force_command(ctx, "files");
+                    let again = deploy::force_command("files");
                     ctx.say(format!("   repo 側で上書きするなら:   {again}"));
                 }
                 Action::Copy | Action::Update | Action::Replace | Action::Force => {
@@ -192,10 +190,8 @@ impl Step for Files {
         let mut outcome = Outcome::new(tally.kind(mode), summary);
         if tally.conflicts > 0 {
             outcome = outcome.note(deploy::conflict_note(
-                ctx,
                 "files",
                 "Windows 側の中身を repo へ取り込む",
-                "この clone",
             ));
         }
         crlf.into_iter().chain(std::iter::once(outcome)).collect()
@@ -220,7 +216,7 @@ mod tests {
     //!   置く。Unix の shell で判定・出力する custom module は `os` で Windows では出さない
 
     use super::*;
-    use crate::host::{Groups, HostValues};
+    use crate::host::Groups;
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir};
     use std::path::{Path, PathBuf};
@@ -280,18 +276,8 @@ mod tests {
         }
 
         fn run(&self, mode: Mode) -> (Vec<Outcome>, String) {
-            self.run_as(mode, false)
-        }
-
-        /// `runner_enable` はホストの値の [runner] enable (false は受け持ちが WSL)
-        fn run_as(&self, mode: Mode, runner_enable: bool) -> (Vec<Outcome>, String) {
             let groups = Groups::embedded().unwrap();
-            let host = if runner_enable {
-                crate::host::parse("[runner]\nenable = true\n", Path::new("h.toml"), groups)
-                    .unwrap()
-            } else {
-                HostValues::missing(Path::new("h.toml"), groups)
-            };
+            let host = crate::host::parse("", Path::new("h.toml"), groups).unwrap();
             let mut out = Vec::new();
             let outcomes = {
                 let mut ctx = Ctx {
@@ -379,7 +365,7 @@ mod tests {
             "repo/win/manifest.toml",
             "[[files]]\nsrc = \"app/a.json\"\ndst = \"%USERPROFILE%/.app/a.json\"\nhint = \"ほかの手でも確かめる\"\nrunnerHint = \"dotfiles check の手順 a でも確かめる\"\n\n[[files]]\nsrc = \"app/b.toml\"\ndst = \"%APPDATA%/app/b.toml\"\nhint = \"読み直す\"\n",
         );
-        let (_, out) = e.run_as(APPLY, true);
+        let (_, out) = e.run(APPLY);
         assert!(
             out.contains("a.json: dotfiles check の手順 a でも確かめる"),
             "{out}"
@@ -434,7 +420,7 @@ mod tests {
         let e = Env::new();
         e.run(APPLY);
         write(&e.dst_a(), "changed on windows\n");
-        let (o, out) = e.run_as(APPLY, true);
+        let (o, out) = e.run(APPLY);
         assert_eq!(
             std::fs::read_to_string(e.dst_a()).unwrap(),
             "changed on windows\n"
@@ -445,13 +431,10 @@ mod tests {
         assert!(out.contains("   diff diff --no-index --no-color -- "));
         assert!(out.contains("dotfiles apply --steps files --force"));
         assert!(out.contains("Copy-Item -LiteralPath"));
-        // 受け持ちが runner でないホストでは、[runner] enable = true を先に添える
-        let (o, out) = e.run_as(Mode::Check, false);
-        assert!(out.contains(
-            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps files --force"
-        ));
-        assert!(!out.contains("上書きするなら:   dotfiles apply"), "{out}");
-        assert!(o[0].notes[0].contains("受け持ちは WSL の setup"));
+        assert_eq!(
+            o[0].notes[0],
+            "衝突は上の出力の解き方で直す (Windows 側の中身を repo へ取り込むか、dotfiles apply --steps files --force)"
+        );
         assert_eq!(
             e.records()[e.dst_a().to_string_lossy().as_ref()],
             fsutil::sha256_bytes(b"A1\n")
@@ -469,7 +452,7 @@ mod tests {
         assert!(
             o[0].notes
                 .iter()
-                .any(|n| n.contains("受け持ちは WSL の setup"))
+                .any(|n| n.contains("dotfiles apply --steps files --force"))
         );
     }
 

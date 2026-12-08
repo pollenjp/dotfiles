@@ -380,7 +380,7 @@ function Get-PlanText {
     $p = Get-OpReasonRelayPlan -Want $Want -InScope $InScope -OwnTask $Own -LegacyTask $Legacy -Capable $Capable -Check $Check
     "$($p.Legacy)/$($p.Own)"
 }
-Test-Case '渡さなければ (WSL の setup・手で打つとき) task があっても何もしない' 'none/none' { Get-PlanText -Want '' -Own $TaskRun -Legacy $TaskRun -Check $CkDifferent }
+Test-Case '渡さなければ (手で打つとき) task があっても何もしない' 'none/none' { Get-PlanText -Want '' -Own $TaskRun -Legacy $TaskRun -Check $CkDifferent }
 Test-Case '置き場所が既定でなければ何もしない' 'none/none' { Get-PlanText -InScope $false -Legacy $TaskRun -Check $CkDifferent }
 Test-Case 'モードで check が同じで前の task が無ければ何もしない' 'none/none' { Get-PlanText -Own $TaskRun -Check $CkSame }
 Test-Case 'モードで check が違えば set' 'none/set' { Get-PlanText -Check $CkDifferent }
@@ -1177,7 +1177,7 @@ $exe8 = 'fake op-reason.exe 0.8.0'
 $StopLegacy = "Lock LegacyEnabled False Drain $RelayOldPid LegacyStop WaitExit $RelayOldPid"
 $RestartLegacy = 'LegacyEnabled True LegacyStart Wait'
 
-# -SshRelay を渡さず task も無いホスト (WSL の setup と、中継を使ったことの無いホスト) は今までどおり
+# -SshRelay を渡さず task も無いとき (手で打つときと、中継を使ったことの無いホスト) は今までどおり
 Test-Case '-SshRelay も task も無ければ、中継の行を出さず、op-reason.exe も task も呼ばない' $true {
     $r = Invoke-Flow -Have R6 -Version '0.7.0' -Serve $S7
     ($r.Code -eq 0) -and ($r.Calls -eq 'Download') -and ($r.Text -notlike '*SSH の中継*') -and ($r.Exe -eq $exe7)

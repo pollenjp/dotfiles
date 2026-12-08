@@ -1,6 +1,6 @@
 //! dotfiles の Windows 側の runner (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H と docs/adr/060_win_runner_core_*)。
 //!
-//! Windows の環境を Windows の側から作る。手順 (`steps`) を順に確かめ (`check`)、`runner.enable = true` のホストでは揃える (`apply`)。
+//! Windows の環境を Windows の側から作る。手順 (`steps`) を順に確かめ (`check`)、揃える (`apply`)。
 //! 手順の多くは、もとは WSL の setup の script (今は無い) を 1 つずつ写したもの。使い方は `win/README.md` の「runner」。
 
 pub mod account_cli;

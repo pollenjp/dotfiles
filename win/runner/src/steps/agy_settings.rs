@@ -65,7 +65,6 @@ impl Step for AgySettings {
             title: "Antigravity (agy) の settings.json の statusLine を dotfiles-agy.exe agy-statusline へ向ける",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
-            windows_only: true,
         }
     }
 

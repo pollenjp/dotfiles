@@ -30,7 +30,6 @@ impl Step for ClaudeTokens {
             // claude.enable のホスト
             gate: Gate::AllTools(&["windowsClaudeAccounts", "windowsClaudeCode"]),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -119,6 +118,6 @@ mod tests {
         let accounts = crate::steps::claude_accounts::ClaudeAccounts.info();
         assert_eq!(ours.gate, accounts.gate);
         assert_eq!(ours.order, accounts.order);
-        assert!(ours.windows_only);
+        assert!(ours.ported);
     }
 }

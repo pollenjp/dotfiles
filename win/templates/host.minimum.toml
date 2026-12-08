@@ -17,7 +17,3 @@ group = "minimum"
 # windowsChrome (Google Chrome) は、入れる PC で true にする (入れるときに UAC の確認が出る。UAC の確認を通せない PC (会社の PC など) では書かない)。
 # windowsAgy は windowsNodejs と windowsChrome が要る (agy の /browser 用。3 つとも true で書く。足りなければ runner が止める)。
 # windowsOpenssh を書かなければ、Windows に初めからある OpenSSH のまま使う (固定した版に入れ替えない。入れ替えると UAC の確認が出る)。
-
-[runner]
-# 受け持ちは runner (dotfiles apply が全部の手順を揃える)。
-enable = true

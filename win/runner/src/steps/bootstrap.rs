@@ -39,9 +39,8 @@ impl Step for Bootstrap {
             order: 5,
             title: "bootstrap の道具と clone を確かめる (Install-Bootstrap.ps1 -Check。pjpPrivateRepos のホストは -Private、windowsGh のみは -Gh も。揃えるのは人)",
             gate: Gate::Always,
+            // 確かめるだけで書かない
             ported: true,
-            // 確かめるだけで書かない。WSL の setup に同じ手順は無い
-            windows_only: true,
         }
     }
 

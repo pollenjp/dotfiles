@@ -146,7 +146,6 @@ impl Step for ToolSkill {
             title: self.0.title,
             gate: self.0.gate,
             ported: true,
-            windows_only: true,
         }
     }
 

@@ -35,7 +35,6 @@ impl Step for AgyBrowser {
             title: "Google Chrome のリモートデバッグ有効化 (agy の /browser 用) を確認する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -134,7 +133,7 @@ mod tests {
     //! - `false`・キー無し・非 bool 値のときは Manual (⚠) を返し、`[段 3: 人]` と `chrome://inspect/#remote-debugging` の案内を添え、ファイルを書き換えない
     //! - `Local State` ファイル不在時は Manual (⚠) を返し、Chrome を一度起動してから `chrome://inspect/#remote-debugging` へアクセスする案内を添え、ファイルを作らない
     //! - 壊れた JSON のときは Manual (⚠) を返し、`[段 3: 人]` と `chrome://inspect/#remote-debugging` の案内を添え、ファイルを書き換えない
-    //! - StepInfo の id・order・gate・ported・windows_only が規約どおり
+    //! - StepInfo の id・order・gate・ported が規約どおり
 
     use super::*;
     use crate::host::{Groups, HostValues};
@@ -172,7 +171,6 @@ mod tests {
         assert_eq!(info.order, 50);
         assert_eq!(info.gate, Gate::Tool("windowsAgy"));
         assert!(info.ported);
-        assert!(info.windows_only);
     }
 
     #[test]

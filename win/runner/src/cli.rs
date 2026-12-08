@@ -20,15 +20,14 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles check   [--steps <id>,…] [--show-words] [--host-file <path>]
                                                           手順を順に確かめる (何も書かない)
   dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--show-words] [--host-file <path>]
-                                                          手順を順に揃える (受け持ちが WSL のホスト (runner.enable が true でない) では、
-                                                          Windows にしか無い手順だけ。ホストの値が無ければ止まる)
-  dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off・受け持ちを出す
+                                                          手順を順に揃える (ホストの値が無ければ止まる)
+  dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off を出す
   dotfiles import terminal [--host-file <path>]           Windows Terminal の settings.json の、衝突したキーの値を
                                                           win/windows-terminal/managed.json へ取り込む (settings.json には書かない。
-                                                          commit は自分で。受け持ちが runner のホストだけ)
+                                                          commit は自分で)
   dotfiles import international [--host-file <path>]      Windows の日付と時刻の形式の、衝突した値を
                                                           win/international/managed.json へ取り込む (Windows には書かない。commit は
-                                                          自分で。受け持ちが runner のホストだけ)
+                                                          自分で)
   dotfiles import fancyzones <名前>… [--host-file <path>] PC の FancyZones のカスタムレイアウトを名前で選び、
                                                           win/powertoys/fancyzones/custom-layouts.json へ写す (同上。- で始まる
                                                           名前は -- の後ろに書く)
@@ -39,7 +38,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles manifest [--json] [--windows-home <path>]      win/manifest.toml を検証する (--json は置き先を解いた計画)
   dotfiles --self-update [--dry-run] [<上の引数>…]        dotfiles・dotfiles-private・claude-skills の clone を fetch して fast-forward し、
                                                           上の引数があれば、その後にこの runner を流す (PowerShell の dotfiles 関数が
-                                                          受け持ち、runner には来ない。win/README.md の「clone を進める」)
+                                                          扱う。runner には来ない。win/README.md の「clone を進める」)
   dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
   dotfiles-win claude-statusline                          Claude Code の status line (同じ口)
@@ -59,7 +58,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           同じ写し。アカウントを足す・消す・確かめる (claude-account.exe --help)
   dotfiles-win version                                    この exe の版と、作った key・commit (Release の exe か手元の build か) を出す
 
-  --dry-run         apply がすることを出すだけ (何も書かない。runner.enable によらない)
+  --dry-run         apply がすることを出すだけ (何も書かない)
   --force           衝突 (Windows 側で変わっていた・置いた記録が無い) も上書きする (files・ssh-config・port-forward・terminal・fancyzones・
                     記録つきのコピーの手順 (claude-skills・claude-accounts など)・herdr-app-keys ほか。手順ごとの中身は win/README.md)。
                     ssh-config・port-forward は元を <名前>.dotfiles-bak-<日時> に退避してから上書きし、ssh-config は、正本から消えたが
@@ -98,7 +97,7 @@ pub const IMPORTABLE: &[&str] = &["terminal", "fancyzones", "international", "go
 
 /// `--self-update` が runner に来たときの誤り (開いている PowerShell の dotfiles 関数が古い)
 const SELF_UPDATE_OLD_FUNCTION: &str = "--self-update は PowerShell の dotfiles 関数が受け持つが、この PowerShell の dotfiles 関数は --self-update を\
-知らない古いもの → dotfiles apply で dotfiles.ps1 を配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)、\
+知らない古いもの → dotfiles apply で dotfiles.ps1 を配ってから、\
 新しい PowerShell を開く。clone も古ければ、先に一度だけ手で pull する (win/README.md の「clone を進める (dotfiles --self-update)」)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,7 +163,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             }
             return Ok(a);
         }
-        // --self-update は PowerShell の dotfiles 関数 (win/powershell/dotfiles.ps1) が受け持ち、runner には渡さない。ここに来たのは、開いている
+        // --self-update は PowerShell の dotfiles 関数 (win/powershell/dotfiles.ps1) が扱い、runner には渡さない。ここに来たのは、開いている
         // PowerShell の dotfiles 関数が --self-update を知らない古いもの
         "--self-update" => return Err(SELF_UPDATE_OLD_FUNCTION.to_string()),
         other => return Err(format!("知らないコマンドです: {other}")),
@@ -772,10 +771,8 @@ fn steps_command(
         _ if a.dry_run => {
             ctx.heading("==> dotfiles apply --dry-run (することを出すだけ。何も書かない)");
             runner::describe_host(&mut ctx);
-            if let Some(b) = runner::apply_blocker(&ctx.host, &selected) {
+            if let Some(b) = runner::apply_blocker(&ctx.host) {
                 ctx.say(format!("※ 本番の apply は止まる: {}", b.text));
-            } else if !ctx.host.runner_enable {
-                ctx.say("※ 本番の apply は、受け持ちが WSL の setup なので Windows にしか無い手順だけを流す。WSL の setup と同じ手順 (files・ps1・powershell-profile など) の [dry-run] は、受け持ちを runner に切り替えたときにすること");
             }
             let rows = runner::execute(&mut ctx, Mode::DryRun { force: a.force }, &selected);
             Ok(runner::finish(&mut ctx, "apply --dry-run", &rows))
@@ -783,7 +780,7 @@ fn steps_command(
         _ => {
             ctx.heading("==> dotfiles apply");
             runner::describe_host(&mut ctx);
-            if let Some(b) = runner::apply_blocker(&ctx.host, &selected) {
+            if let Some(b) = runner::apply_blocker(&ctx.host) {
                 let mut rows = runner::host_rows(&ctx.host);
                 rows.push(b);
                 return Ok(runner::finish(&mut ctx, "apply", &rows));
@@ -1161,9 +1158,9 @@ mod tests {
     mod flow {
         //! ## 確かめること (コマンドの流れ。偽の Sys と一時ディレクトリで)
         //!
-        //! - check は何も書かず、入っていないものだけなら 3。apply は、受け持ちが WSL のホストでは Windows にしか無い手順だけを流し、
-        //!   それを選んでいなければ止めて 1。runner.enable = true のホストは全部を揃える
-        //! - apply --dry-run は何も書かず、本番が止まる・Windows にしか無い手順だけを流すことを知らせる
+        //! - check は何も書かず、入っていないものだけなら 3。apply は全部を揃える。やめた設定 ([runner] enable) は値によらず止めずに
+        //!   知らせるだけ (false でも全部を揃え、終了コードは変えない)
+        //! - apply --dry-run は何も書かず、本番が止まることを知らせる
         //! - 相対パスの --repo は絶対パスにしてから使う (隣の clone と控えに相対パスを書かない)
         //! - ホストの値の既定の場所は、USERNAME と hostname (小文字) から。list は環境変数が無くても流せる
         //! - 知らない手順・ホストの値の誤り・環境変数が無いのは 2。manifest の誤りは 1
@@ -1265,35 +1262,18 @@ mod tests {
             assert_eq!(code, 3, "{out}");
             assert!(out.contains("==> dotfiles check"));
             assert!(out.contains("alice@example-host.toml (グループ minimum)"));
-            assert!(out.contains("受け持ち: WSL の setup"));
+            assert!(!out.contains("受け持ち"), "{out}");
             assert!(out.contains("⚠️ 入っていない・無いものがある → dotfiles apply で揃える ⚠️"));
             assert!(!w.dst().exists());
             assert!(!w.record().exists());
         }
 
+        /// やめた設定 ([runner] enable = false) を書いていても、apply は全部の手順 (files も notion も) を揃え、終了コードは変えない。
+        /// 知らせは表の前の ※ の行と、表の host の · の行 (check・dry-run・apply のどれでも)
         #[test]
-        fn apply_stops_unless_runner_enabled() {
-            let w = World::new(Some(""));
-            let (code, out, _) = w.run(&["apply", "--steps", "files"]);
-            assert_eq!(code, 1);
-            assert!(out.contains(
-                "受け持ちは WSL の setup (runner.enable が true でない) なので apply は止めた"
-            ));
-            assert!(out.contains("止めたので何も変えていない"));
-            assert!(!w.dst().exists());
-
-            let (code, out, _) = w.run(&["apply", "--dry-run", "--steps", "files"]);
-            assert_eq!(code, 3);
-            assert!(out.contains("※ 本番の apply は止まる"));
-            assert!(out.contains("[dry-run] コピー: "));
-            assert!(!w.dst().exists());
-        }
-
-        /// 受け持ちが WSL のホストでも、Windows にしか無い手順 (notion) は apply が書き、WSL と同じ手順 (files) は流さない
-        #[test]
-        fn wsl_host_applies_windows_only_steps() {
+        fn retired_runner_enable_only_informs() {
             let w = World::new(Some(
-                "[tools]\nwindowsClaudeCode = true\n[notion]\nprofile = \"personal\"\n",
+                "[tools]\nwindowsClaudeCode = true\n[notion]\nprofile = \"personal\"\n[runner]\nenable = false\n",
             ));
             let notion =
                 w.t.path()
@@ -1302,26 +1282,38 @@ mod tests {
                     .join("state")
                     .join("dotfiles")
                     .join("notion.json");
+            let warning = "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える。false はもう効かない)。";
             let (code, out, _) = w.run(&["apply", "--dry-run", "--steps", "files,notion"]);
             assert_eq!(code, 3, "{out}");
-            assert!(out.contains("※ 本番の apply は、受け持ちが WSL の setup なので Windows にしか無い手順だけを流す"), "{out}");
+            assert!(out.contains(&format!("\n※ {warning}")), "{out}");
+            assert!(!out.contains("本番の apply は止まる"), "{out}");
             assert!(!notion.exists());
 
             let (code, out, _) = w.run(&["apply", "--steps", "files,notion"]);
             assert_eq!(code, 0, "{out}");
-            assert!(out.contains("受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)"), "{out}");
-            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (files を流すのは、ホストの値を [runner] enable = true にしてから)"), "{out}");
+            assert!(out.contains(&format!("\n※ {warning}")), "{out}");
+            assert!(
+                out.lines()
+                    .any(|l| l.starts_with("  · ") && l.contains(" host ") && l.contains(warning)),
+                "{out}"
+            );
+            assert!(!out.contains("受け持ち"), "{out}");
+            assert!(out.contains("✔ 直すことはありません"), "{out}");
             assert_eq!(
                 std::fs::read_to_string(&notion).unwrap(),
                 "{\"override\":{},\"profile\":\"personal\",\"routes\":{}}\n"
             );
-            assert!(!w.dst().exists());
-            assert!(!w.record().exists());
+            assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), "A\n");
+            assert!(w.record().exists());
+
+            let (code, out, _) = w.run(&["check", "--steps", "files,notion"]);
+            assert_eq!(code, 0, "{out}");
+            assert!(out.contains(warning), "{out}");
         }
 
         #[test]
-        fn apply_copies_when_runner_enabled() {
-            let w = World::new(Some("[runner]\nenable = true\n"));
+        fn apply_copies() {
+            let w = World::new(Some(""));
             let (code, out, _) = w.run(&["apply", "--steps", "files"]);
             assert_eq!(code, 0, "{out}");
             assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), "A\n");
@@ -1407,98 +1399,10 @@ mod tests {
             assert!(!profile.contains("runner にまだ無い"), "{profile}");
         }
 
-        /// runner に移した WSL と同じ手順 (powershell-profile) は、受け持ちが WSL のホストの apply では流さず ($PROFILE に触らず、pwsh も
-        /// 呼ばない)、check は今の $PROFILE を確かめて、揃えるには [runner] enable = true が先に要ると添える
+        /// 取り込みは Windows 側には書かず、repo のファイルを書く
         #[test]
-        fn wsl_host_leaves_powershell_profile_to_wsl() {
-            let w = World::new(Some(
-                "[tools]\nwindowsClaudeCode = true\n[claude.notion]\nprofile = \"personal\"\n",
-            ));
-            w.t.write("home/.config/powershell/dotfiles.ps1", "# dotfiles.ps1\n");
-            let home = w.t.path().join("home");
-            let profile = home
-                .join("Documents")
-                .join("PowerShell")
-                .join("Microsoft.PowerShell_profile.ps1");
-            let answer = profile.to_string_lossy().into_owned();
-            let sys = FakeSys::new(move |c| {
-                let output = if c.program == Path::new("hostname") {
-                    vec!["Example-Host".to_string()]
-                } else {
-                    vec![answer.clone()]
-                };
-                RunResult {
-                    exit: Exit::Code(0),
-                    output,
-                }
-            })
-            .with_program("pwsh", "/fake/pwsh")
-            .with_env("USERNAME", "alice")
-            .with_env("USERPROFILE", &home.to_string_lossy())
-            .with_env(
-                "APPDATA",
-                &home.join("AppData").join("Roaming").to_string_lossy(),
-            )
-            .with_env(
-                "LOCALAPPDATA",
-                &home.join("AppData").join("Local").to_string_lossy(),
-            );
-            let pwsh_calls = |sys: &FakeSys| {
-                sys.calls
-                    .borrow()
-                    .iter()
-                    .filter(|c| c.program == Path::new("/fake/pwsh"))
-                    .count()
-            };
-
-            let (code, out, _) =
-                w.run_with(&sys, &["apply", "--steps", "notion,powershell-profile"]);
-            assert_eq!(code, 0, "{out}");
-            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (powershell-profile を流すのは、ホストの値を [runner] enable = true にしてから)"), "{out}");
-            assert!(!profile.exists());
-            assert_eq!(pwsh_calls(&sys), 0);
-
-            let (code, out, _) = w.run_with(&sys, &["check", "--steps", "powershell-profile"]);
-            assert_eq!(code, 3, "{out}");
-            assert!(
-                out.contains(
-                    "━━ [95] powershell-profile: $PROFILE から dotfiles.ps1 を読ませる ━━"
-                ),
-                "{out}"
-            );
-            assert!(
-                out.contains(
-                    "揃えるのは、ホストの値を [runner] enable = true にしてから dotfiles apply"
-                ),
-                "{out}"
-            );
-            assert_eq!(pwsh_calls(&sys), 1);
-            assert!(!profile.exists());
-        }
-
-        /// 取り込みは受け持ちが runner のホストだけ (runner でない間は [runner] enable = true を案内して止める)。Windows 側には書かず、repo のファイルを書く
-        #[test]
-        fn import_terminal_needs_the_runner() {
+        fn import_terminal_writes_the_repo_file() {
             let w = World::new(Some(""));
-            let (code, out, _) = w.run(&["import", "terminal"]);
-            assert_eq!(code, 1, "{out}");
-            assert!(out.contains("==> dotfiles import terminal"), "{out}");
-            assert!(out.contains("なので取り込みは止めた"), "{out}");
-            assert!(
-                out.contains(
-                    "ホストの値を [runner] enable = true にしてから dotfiles import terminal を打つ"
-                ),
-                "{out}"
-            );
-            // fancyzones は名前を PowerShell の一重引用符で囲んで添える
-            let (code, out, _) = w.run(&["import", "fancyzones", "a b", "it's"]);
-            assert_eq!(code, 1, "{out}");
-            assert!(
-                out.contains("dotfiles import fancyzones 'a b' 'it''s' を打つ"),
-                "{out}"
-            );
-
-            let w = World::new(Some("[runner]\nenable = true\n"));
             let managed = w.t.write(
                 "g/dotfiles/win/windows-terminal/managed.json",
                 "{\n    \"copyOnSelect\": true\n}\n",
@@ -1522,36 +1426,6 @@ mod tests {
             assert!(sys.call_args().iter().any(|a| a.contains(
                 "status --porcelain --untracked-files=normal -- win/windows-terminal/managed.json"
             )));
-        }
-
-        /// international も、受け持ちが runner でない間は [runner] enable = true を案内して止める (名前は取らない)
-        #[test]
-        fn import_international_needs_the_runner() {
-            let w = World::new(Some(""));
-            let (code, out, _) = w.run(&["import", "international"]);
-            assert_eq!(code, 1, "{out}");
-            assert!(out.contains("==> dotfiles import international"), "{out}");
-            assert!(
-                out.contains(
-                    "ホストの値を [runner] enable = true にしてから dotfiles import international を打つ"
-                ),
-                "{out}"
-            );
-        }
-
-        /// google-ime も、受け持ちが runner でない間は [runner] enable = true を案内して止める (名前は取らない)
-        #[test]
-        fn import_google_ime_needs_the_runner() {
-            let w = World::new(Some(""));
-            let (code, out, _) = w.run(&["import", "google-ime"]);
-            assert_eq!(code, 1, "{out}");
-            assert!(out.contains("==> dotfiles import google-ime"), "{out}");
-            assert!(
-                out.contains(
-                    "ホストの値を [runner] enable = true にしてから dotfiles import google-ime を打つ"
-                ),
-                "{out}"
-            );
         }
 
         #[test]
@@ -1665,10 +1539,7 @@ mod tests {
         #[test]
         fn local_host_file_is_read_before_dotfiles_private() {
             let w = World::new(None);
-            let local = w.t.write(
-                "home/.config/dotfiles/host.toml",
-                "[runner]\nenable = true\n",
-            );
+            let local = w.t.write("home/.config/dotfiles/host.toml", "");
             let (code, out, _) = w.run(&["list"]);
             assert_eq!(code, 0, "{out}");
             assert!(
@@ -1678,7 +1549,6 @@ mod tests {
                 )),
                 "{out}"
             );
-            assert!(out.contains("受け持ち: runner"), "{out}");
             // 手元の値で apply できる
             let (code, out, _) = w.run(&["apply", "--steps", "files"]);
             assert_eq!(code, 0, "{out}");
@@ -1688,11 +1558,8 @@ mod tests {
         /// 手元の host.toml と dotfiles-private の両方があれば、check は手元の値で確かめて ⚠ を出し、apply は書かずに止まる。--host-file なら 1 つだけ読む
         #[test]
         fn both_host_files_warn_on_check_and_stop_apply() {
-            let w = World::new(Some("[runner]\nenable = true\n"));
-            w.t.write(
-                "home/.config/dotfiles/host.toml",
-                "group = \"all\"\n[runner]\nenable = true\n",
-            );
+            let w = World::new(Some(""));
+            w.t.write("home/.config/dotfiles/host.toml", "group = \"all\"\n");
             let (code, out, _) = w.run(&["check", "--steps", "files"]);
             assert_eq!(code, 1, "{out}");
             assert!(out.contains("ホストの値が 2 つある ("), "{out}");

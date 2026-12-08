@@ -14,7 +14,7 @@
 //! - 辞書の衝突は語を出さず辞書ごとの行の数だけ (--show-words なら diff)。TSV に出ない項目だけの違いはそう出す
 //! - 取り込み: Windows 側をテキストへ写して記録し、次は同じ。commit していない変更があれば何も書かずに止まる。テキストが変わった repo でだけ commit を
 //!   促す。単語登録の形 (コメントの無い語) の辞書も取り込める
-//! - 受け持ちが runner でないホストでは、記録が無いことと、衝突の解き方に [runner] enable = true を先に添えて出す
+//! - 記録が無い check は、apply で記録だけ作ると出し、衝突の解き方 (dotfiles import google-ime・--force) を添える
 //! - 記録と印と退避の名前・待つ秒数・置き先・config.txtpb の頭 (google_ime.py と同じ字)
 //!
 //! pjp-google-ime との突き合わせ (Linux。pjp-google-ime は nix で repo の flake から作る。`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる):
@@ -29,13 +29,10 @@ use crate::testutil::TempDir;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// 辞書の正本 (dotfiles-private) を使うホスト (pjpPrivateRepos が on)。受け持ちは runner
-const RUNNER_HOST: &str =
-    "[runner]\nenable = true\n[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
-/// 同じく辞書を使うホストで、受け持ちは WSL の setup
-const WSL_HOST: &str = "group = \"minimum\"\n[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
-/// 辞書を扱わないホスト (pjpPrivateRepos が off。pollenjp の private な repo を取らない PC など)。受け持ちは runner
-const NO_PRIVATE_HOST: &str = "[runner]\nenable = true\n";
+/// 辞書の正本 (dotfiles-private) を使うホスト (pjpPrivateRepos が on)
+const RUNNER_HOST: &str = "[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
+/// 辞書を扱わないホスト (pjpPrivateRepos が off。pollenjp の private な repo を取らない PC など)
+const NO_PRIVATE_HOST: &str = "";
 const APPLY: Mode = Mode::Apply { force: false };
 const FORCE: Mode = Mode::Apply { force: true };
 const DRY: Mode = Mode::DryRun { force: false };
@@ -913,34 +910,34 @@ fn word_registered_dictionary_conflicts_then_imports_cleanly() {
 }
 
 #[test]
-fn wsl_host_check_explains_missing_runner_records_and_wsl_side_fixes() {
+fn check_without_records_explains_and_points_to_the_fixes() {
     let mut pc = Pc::new(true);
     pc.host = RUNNER_HOST;
     pc.run(APPLY);
     std::fs::remove_file(pc.record()).unwrap();
-    pc.host = WSL_HOST;
     let (o, out) = pc.run(CHECK);
     assert_eq!(o.kind, Kind::Ok, "{out}");
-    assert!(out.contains("runner の記録はまだありません (2 件。") && out.contains("deployed.json"));
+    assert!(
+        out.contains("置いた記録がまだ無いファイルが 2 件あります"),
+        "{out}"
+    );
     pc.put_windows_config(KEYMAP_GUI);
     let (o, out) = pc.run(CHECK);
     assert_eq!(o.kind, Kind::Manual, "{out}");
     assert!(
-        out.contains("ホストの値を [runner] enable = true にしてから dotfiles import google-ime")
+        out.contains("   Windows 側の変更を残すなら: dotfiles import google-ime"),
+        "{out}"
     );
     assert!(
+        o.notes.iter().any(|n| n.contains(
+            "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む (dotfiles import google-ime) か、dotfiles apply --steps google-ime --force)"
+        )),
+        "{:?}",
         o.notes
-            .iter()
-            .any(|n| n.contains("受け持ちは WSL の setup"))
     );
-    // 受け持ちが runner なら、記録だけ作ると出す
-    pc.host = RUNNER_HOST;
-    pc.put_windows_config(KEYMAP);
-    let (_, out) = pc.run(CHECK);
-    assert!(out.contains("置いた記録がまだ無いファイルが"), "{out}");
 }
 
-/// 記録と印と退避の名前・待つ秒数・置き先 (受け持ちを runner に切り替えた後も、WSL の setup が使っていた名前のまま)
+/// 記録と印と退避の名前・待つ秒数・置き先 (前に WSL の script が使っていた名前のまま)
 #[test]
 fn texts_and_names() {
     assert_eq!(

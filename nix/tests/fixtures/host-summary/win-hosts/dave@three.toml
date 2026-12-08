@@ -10,6 +10,7 @@ opReasonSshRelay = true
 pjpPrivateRepos = true
 windowsGh = true
 
+# やめた設定 [runner] enable を残した (要約は「やめた設定」の行を出す)
 [runner]
 enable = true
 

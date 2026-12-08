@@ -178,7 +178,6 @@ impl Step for PinUpdates {
             // GitHub は gh (ログイン) で読む。windowsGh (gh のログインを使うホスト) が off なら流さない (ADR 111)
             gate: Gate::Tool(WINDOWS_GH),
             ported: true,
-            windows_only: false,
         }
     }
 

@@ -26,7 +26,7 @@
 #     リンクは新しいタブで開く GitHub の URL
 #   - winData: グループ・[tools] の上書き (host) とグループの既定 (group)・効く条件 (opReasonSshRelay は onePassword と pjpPrivateRepos、
 #     pjpPrivateRepos は windowsGh) で効かない道具・runner の道具だけ (runner だけが読む pjpPrivateRepos・windowsGh の行は最後)・図に描けない値
-#     (受け持ち・鍵の本数とコメント (鍵そのものは出さない)・ユーザー・送り元の数)。group を書かないホストは minimum で unset。やめたグループ
+#     (やめた設定 [runner] enable の印・鍵の本数とコメント (鍵そのものは出さない)・ユーザー・送り元の数)。group を書かないホストは minimum で unset。やめたグループ
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
@@ -402,15 +402,15 @@ let
           map (r: r.key) dave.tools
           == builtins.filter (k: builtins.elem k groups.runnerTools) (map (t: t.key) groups.tools)
           ++ map (r: r.key) groups.runnerOnlyTools
-        && dave.runner;
+        && dave.retiredRunnerEnable;
     }
     {
-      name = "winData: 図に描けない値 (受け持ち・鍵の本数とコメントだけ・ユーザー・送り元の数)。group を書かなければ minimum で unset";
+      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数)。group を書かなければ minimum で unset";
       ok =
         let
           v = k: (builtins.head (builtins.filter (x: hasInfix k x.k) dave.extras)).v;
         in
-        lib.hasPrefix "runner" (v "[runner]")
+        lib.hasPrefix "書いてある" (v "[runner] enable")
         && v "authorizedKeys" == "1 本 (コメント: dave@example)"
         && !(hasInfix "AAAA" (builtins.toJSON dave))
         && v "allowUsers" == "dave"
@@ -421,7 +421,8 @@ let
             source = "unset";
           }
         && (rowOf erin "windowsTypeClipboard").source == "host"
-        && !erin.runner;
+        && !erin.retiredRunnerEnable
+        && !(builtins.any (x: hasInfix "[runner]" x.k) erin.extras);
     }
     {
       name = "Windows のホストの図の領域は、minimum がいつも on で、all はグループが all のときだけ on";
@@ -596,8 +597,7 @@ let
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix
-            "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | runner (一部。[runner] enable が false) |"
+          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 38 |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&
@@ -630,8 +630,7 @@ let
           == "🌐 [HTML 版: Frank Example@three の道具 (Windows)](./html/Frank%20Example@three.html)"
         && hasInfix "[`win/hosts/Frank Example@three.toml`](../../../win/hosts/Frank%20Example@three.toml)" frankMd
         &&
-          hasInfix
-            "| [`Frank Example@three`](./win/Frank%20Example@three.md) | `minimum` (ホストで選んだ) | runner (一部。[runner] enable が false) |"
+          hasInfix "| [`Frank Example@three`](./win/Frank%20Example@three.md) | `minimum` (ホストで選んだ) |"
             files."README.md"
         &&
           hasInfix

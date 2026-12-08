@@ -1,7 +1,7 @@
 //! google-ime (order 98): Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、repo のテキストから組み立てて
 //! `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` に置く。もとは WSL の script (今は無い) と、それが呼ぶ
 //! pjp-google-ime (`nix/pkgs/pjp-google-ime/`。Python と protobuf) を写したもの (組み立てるバイト列・digest・判定・記録の名前と形・退避・衝突・
-//! `--force`・取り込み・変換サーバーの落とし方と落とし直しの印・文言をそろえる。受け持ちを runner に切り替えた後に、WSL の setup が置いたものを
+//! `--force`・取り込み・変換サーバーの落とし方と落とし直しの印・文言をそろえる。前に WSL の script が置いたものを
 //! 同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/015_win_google_ime_powertoys_*、移し方は docs/adr/060_win_runner_core_* の
 //! spec §8 の 5 (protobuf は要るメッセージだけを手で読み書きする。`pb.rs`・`textpb.rs`・`ime.rs`)。
 //!
@@ -86,7 +86,6 @@ impl Step for GoogleIme {
             title: "Google 日本語入力の設定とユーザー辞書を組み立てて置く",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -360,16 +359,12 @@ fn kill_converter(ctx: &mut Ctx) -> Killed {
     Killed::Failed(why, readable(&r.output))
 }
 
-/// 取り込みのコマンド (受け持ちで替える)
-fn import_command(ctx: &Ctx) -> String {
-    if ctx.host.runner_enable {
-        "dotfiles import google-ime".to_string()
-    } else {
-        "ホストの値を [runner] enable = true にしてから dotfiles import google-ime (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
-    }
+/// 取り込みのコマンド
+fn import_command() -> String {
+    "dotfiles import google-ime".to_string()
 }
 
-/// 辞書の語の diff を出すコマンド (check は受け持ちによらず流せる)
+/// 辞書の語の diff を出すコマンド
 const SHOW_WORDS_COMMAND: &str = "dotfiles check --steps google-ime --show-words";
 
 /// 1 ファイルの判定 (WSL の action)。
@@ -691,17 +686,10 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
     }
 
     if tally.unrecorded > 0 {
-        if ctx.host.runner_enable {
-            ctx.say(format!(
-                "置いた記録がまだ無いファイルが {} 件あります (apply で、今の中身を見て記録だけ作ります)。",
-                tally.unrecorded
-            ));
-        } else {
-            ctx.say(format!(
-                "runner の記録はまだありません ({} 件。受け持ちを runner に切り替えた後の apply で、今の中身を見て記録だけ作ります。WSL の setup の記録は WSL の ~/.local/state/dotfiles/{STATE_REL}/{RECORD_FILE})。",
-                tally.unrecorded
-            ));
-        }
+        ctx.say(format!(
+            "置いた記録がまだ無いファイルが {} 件あります (apply で、今の中身を見て記録だけ作ります)。",
+            tally.unrecorded
+        ));
     }
 
     let dict_use = match (&dict, dict_unused) {
@@ -714,15 +702,11 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
     ctx.say(&summary);
     let mut outcome = Outcome::new(tally.kind(mode, dict_use == DictUse::Skipped), summary);
     if tally.conflicts > 0 {
-        outcome = outcome.note(if ctx.host.runner_enable {
-            format!(
-                "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む ({}) か、{})",
-                import_command(ctx),
-                super::deploy::force_command(ctx, "google-ime")
-            )
-        } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が置いた中身とこの clone のテキストから組み立てた中身が違えば衝突と読む。clone (dotfiles と dotfiles-private) を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import google-ime か dotfiles apply --steps google-ime --force)".to_string()
-        });
+        outcome = outcome.note(format!(
+            "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む ({}) か、{})",
+            import_command(),
+            super::deploy::force_command("google-ime")
+        ));
         if tally.dictionary_conflict && !show_words {
             outcome = outcome.note(format!(
                 "辞書の衝突は、辞書ごとの行の数だけを出す。語の diff は自分の端末で {SHOW_WORDS_COMMAND} (Claude などのログに残る場所では流さない)"
@@ -811,11 +795,11 @@ fn report_conflict(
     }
     ctx.say(format!(
         "   Windows 側の変更を残すなら: {}",
-        import_command(ctx)
+        import_command()
     ));
     ctx.say(format!(
         "   repo 側で上書きするなら:   {}",
-        super::deploy::force_command(ctx, "google-ime")
+        super::deploy::force_command("google-ime")
     ));
     ctx.say("   取り込みは repo のテキストを Windows 側の中身で置き換えます (diff の + の行は消えます)。両方を残すなら、テキストを手で直してから --force。");
 }

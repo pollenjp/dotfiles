@@ -295,7 +295,6 @@ impl Step for CodexHooks {
             title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ 4 件の guard を登録する",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
-            windows_only: true,
         }
     }
 

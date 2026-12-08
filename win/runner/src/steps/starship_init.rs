@@ -27,7 +27,6 @@
 //!   記録する (人が書いた行も、外したら足し直さない)
 //! - pwsh に `$PROFILE` の場所を聞く式・拾い方・書かない場所 (読めない文字・ディレクトリ) は powershell-profile と同じ (`powershell_profile::locate`)。
 //!   自動で足せないときは、`dotfiles.ps1` を読む行より前に同じ 1 行を手で足す道を添える
-//! - Windows にしか無い手順なので、受け持ちによらず runner が流す (受け持ちが WSL のホストの apply でも書く。足し直す `--force` も runner のもの)
 
 use super::powershell_profile::{self, MARKER, Manual, contains, is_utf16, warn};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
@@ -51,7 +50,7 @@ const KEEP_BACKUPS: usize = 10;
 const ADDED: &str = "added";
 /// 記録が壊れていたときの直し方 (powershell-profile と同じ)
 const BROKEN_HINT: &str = "消してから流し直してください (足した記録が無いものとして扱います)";
-/// 足し直すコマンド (Windows にしか無い手順なので、受け持ちによらず runner の apply)
+/// 足し直すコマンド
 const AGAIN: &str = "dotfiles apply --steps starship-init --force";
 /// 頭の UTF-8 の BOM
 const BOM: &[u8] = b"\xef\xbb\xbf";
@@ -66,7 +65,6 @@ impl Step for StarshipInit {
             title: "$PROFILE に starship の init の 1 行を足す (dotfiles.ps1 を読む行より前)",
             gate: Gate::Always,
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -455,8 +453,7 @@ mod tests {
     const DOTFILES_LINE: &str = r#"if (Test-Path "$HOME\.config\powershell\dotfiles.ps1") { . "$HOME\.config\powershell\dotfiles.ps1" }"#;
     /// この PC の $PROFILE にユーザーが手で書いた starship の init の行 (starship の README の形)
     const HAND_LINE: &str = "Invoke-Expression (&starship init powershell)";
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
 
     struct Env {
@@ -566,11 +563,11 @@ mod tests {
     }
 
     #[test]
-    fn info_is_a_windows_only_step_before_powershell_profile() {
+    fn info_runs_before_powershell_profile() {
         let i = StarshipInit.info();
         assert_eq!(i.id, "starship-init");
         assert_eq!(i.gate, Gate::Always);
-        assert!(i.windows_only && i.ported);
+        assert!(i.ported);
         // 新しい PC で init の行を dotfiles.ps1 を読む行より先に足すため、powershell-profile より前に流れる
         assert!(i.order < PowershellProfile.info().order);
     }
@@ -880,13 +877,6 @@ mod tests {
         let (o, _) = e.run(&sys, APPLY);
         assert_eq!(o.kind, Kind::Manual);
         assert_eq!(e.profile_text(), removed);
-        // 受け持ちが WSL のホストでも、Windows にしか無い手順なので runner の --force を案内する
-        let (o, _) = e.ctx_run(&sys, WSL_HOST, Mode::Check, &StarshipInit);
-        assert!(
-            has_note(&o, "dotfiles apply --steps starship-init --force"),
-            "{o:?}"
-        );
-
         let (o, out) = e.run(&sys, Mode::DryRun { force: true });
         assert_eq!(o.kind, Kind::Missing, "{out}");
         assert_eq!(e.profile_text(), removed);

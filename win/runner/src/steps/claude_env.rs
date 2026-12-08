@@ -53,7 +53,6 @@ impl Step for ClaudeEnv {
             title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定を足す",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

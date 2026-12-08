@@ -60,7 +60,6 @@ impl Step for AgyKeybindings {
             title: "Antigravity (agy) の keybindings.json の prompt.submit_alternate を設定する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
-            windows_only: true,
         }
     }
 

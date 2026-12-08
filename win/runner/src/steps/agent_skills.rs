@@ -100,7 +100,6 @@ impl Step for AgentSkills {
             title,
             gate: Gate::Tool(tool),
             ported: true,
-            windows_only: true,
         }
     }
 
