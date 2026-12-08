@@ -14,7 +14,8 @@ group = "minimum"
 # pjpPrivateRepos (pollenjp の private な repo: dotfiles-private・agent-skills-private) は、pollenjp のアカウントで gh にログインできる PC でだけ true にする (windowsGh = true も必須。bootstrap は -Private で流す)。
 # privateSkills・opReasonSshRelay は pjpPrivateRepos が要る (pjpPrivateRepos が off なのに足すと、runner が止める)。
 # privateSkills・herdrHub は 3 エージェント (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが要る。
-# windowsAgy は windowsNodejs と windowsChrome (minimum で既定 on) が要る (agy の /browser 用)。
+# windowsChrome (Google Chrome) は、入れる PC で true にする (入れるときに UAC の確認が出る。UAC の確認を通せない PC (会社の PC など) では書かない)。
+# windowsAgy は windowsNodejs と windowsChrome が要る (agy の /browser 用。3 つとも true で書く。足りなければ runner が止める)。
 # windowsOpenssh を書かなければ、Windows に初めからある OpenSSH のまま使う (固定した版に入れ替えない。入れ替えると UAC の確認が出る)。
 
 [runner]
