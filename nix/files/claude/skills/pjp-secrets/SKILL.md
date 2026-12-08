@@ -37,11 +37,12 @@ program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環
 **例外: Claude Code の token のファイル。** `~/.config/claude-accounts/<名前>.env` (Windows は `%USERPROFILE%\.config\claude-accounts\<名前>.env`) の
 `CLAUDE_CODE_OAUTH_TOKEN` は、ユーザーの決定 (2026-11-19) でローカルに値を置く (Linux は権限 600 の平文、Windows は DPAPI の暗号文。`op://…` の
 参照も置ける)。素の claude (`~/.claude`) の token は名前 `default` (`default.env`。ホストの宣言 `dotfiles.claude.tokens.default` のある
-ホストだけ)。既定のアカウント (`personal`・`work`) も、Linux のホストの宣言 `dotfiles.claude.tokens.<名前>` があれば、そのホストでは token
-(`<名前>.env`) で起きる。値はユーザーが自分の端末で入れ (`claude-account set-token <名前>`。宣言の `item` に 1Password の参照があれば、Windows のハブで
-`pjp token-push` を打って全ホストへまとめて入れられる)、Claude は `set-token` を打たず (`pjp token-push` は `--dry-run` だけ)、そのファイルを開かず
-(Read・cat も)、値を読まない・書かない・出さない (確かめるのは `claude-account check <名前>`・`claude-account audit` で、有る無しと権限と
-入れてからの日数だけ。入れた時刻の控え `~/.local/state/claude-accounts/tokens.json` は値を持たない)。どのホストのどのアカウントにどの token を
+ホストだけ)。既定のアカウント (`personal`・`work`) も、ホストの宣言 (Linux は `dotfiles.claude.tokens.<名前>`、Windows はホストの値の
+`[claude.tokens.<名前>]`) があれば、そのホストでは token (`<名前>.env`) で起きる。値はユーザーが自分の端末で入れ
+(`claude-account set-token <名前>`。宣言の `item` に 1Password の参照があれば、Windows のハブで `pjp token-push` を打って全ホストへまとめて
+入れられる)、Claude は `set-token` を打たず (`pjp token-push` は `--dry-run` だけ)、そのファイルを開かず (Read・cat も)、値を読まない・書かない・
+出さない (確かめるのは `claude-account check <名前>`・`claude-account audit` で、有る無しと権限と入れてからの日数だけ。入れた時刻の控え
+`~/.local/state/claude-accounts/tokens.json` は値を持たない)。どのホストのどのアカウントにどの token を
 置いたかは、ホストの設定 (Linux は dotfiles の `dotfiles.claude.tokens`、Windows は dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` の
 `[claude.tokens.<名前>]`) で宣言する。わけと守り・漏れたときは dotfiles-private の ADR 082 (`docs/adr/082_claude_token_accounts_*`)、宣言と
 棚卸し・回し方は ADR 123 (`docs/adr/123_claude_token_watch_*`)。

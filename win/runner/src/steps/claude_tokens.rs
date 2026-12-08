@@ -3,8 +3,9 @@
 //!
 //! Linux の home/modules/claude.nix が `dotfiles.claude.tokens` から書く中身と同じ (nix/lib/claude-tokens.nix の stateText。
 //! `host::claude_tokens_json`)。dotfiles が持つ生成物なので、違えば書き直す (claude-notion.json・notion-tokens.json と同じ `generated::sync`)。
-//! 読むのは `claude-account audit` (Linux と同じく、ホームからの固定の場所で読む)。宣言が無くても `{"accounts":{}}` を書く (ファイルが無いのは、
-//! dotfiles が古い印)。
+//! 読むのは `claude-account audit` と、既定のアカウント (personal・work) の種類を決める launcher (`claude-<名前>.exe`)・`claude-account`
+//! (名前のある既定のアカウントは token のアカウント。`accounts::token_defaults`。dotfiles-private の docs/adr/150_win_default_account_token_*)。
+//! どれも Linux と同じく、ホームからの固定の場所で読む。宣言が無くても `{"accounts":{}}` を書く (ファイルが無いのは、dotfiles が古い印)。
 //!
 //! 値 (token) は持たない。token のファイル (`%USERPROFILE%\.config\claude-accounts\<名前>.env`) と入れた時刻の控えは見ない (見るのは
 //! `claude-account audit`)。`claude-account add` が流すのは手順 claude-accounts の本体だけなので、空の宣言で上書きしない。
@@ -24,7 +25,7 @@ impl Step for ClaudeTokens {
             id: "claude-tokens",
             // 読むのは claude-account.exe (手順 claude-accounts (99) が置く)。同じ数の中では名前の順で claude-accounts の後
             order: 99,
-            title: "claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (claude-account audit が読む)",
+            title: "claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (claude-account audit と、既定のアカウントを token にするかを決める launcher・claude-account が読む)",
             // claude-account.exe を置くホスト (手順 claude-accounts と同じ道具)。Linux の home/modules/claude.nix が claude-tokens.json を置くのは
             // claude.enable のホスト
             gate: Gate::AllTools(&["windowsClaudeAccounts", "windowsClaudeCode"]),
