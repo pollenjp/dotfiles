@@ -342,6 +342,257 @@ function Install-PowerToys { & "$HOME\.config\powershell\Install-PowerToys.ps1" 
 # pf <Host> で Host を選ぶ画面を飛ばす。張った後は Ctrl+C で止める。WSL・Linux の版は無い。
 function pf { & "$HOME\.config\powershell\Start-PortForward.ps1" @args }
 
+# ssh・scp・sftp の Host の補完 (win/README.md の「ssh の Host の補完」)。ssh の後で Tab を押すと、ssh の設定の Host の名前が候補に出る。
+# PowerShell 本体にも Windows の OpenSSH にも Host の補完は無く、何も登録しないとファイルの名前の補完に落ちる。
+# %USERPROFILE%\.ssh\config (Windows の OpenSSH が読む所。dotfiles はここに Include config.d/*.ssh_config の 1 行だけを置き、Host は
+# config.d の下にある) から Include を辿って Host の行の名前を集め、打ちかけの語で前方一致で絞る。設定は Tab を押したときに読み、
+# profile を読み込むときには読まない (起動を遅くしない)。ファイルが無い・読めないときは何も返さず、PowerShell のファイルの補完に任せる。
+# 行の分け方と名前の選び方 (* ? ! を含む名前・- で始まる名前を出さず、大文字小文字だけ違う名前は最初の 1 つ) は Start-PortForward.ps1 (pf)
+# の Split-SshConfigLine・Get-SshConfigHost と同じ (pf は PowerShell 7 だけで動き、dotfiles.ps1 は 5.1 も読むので、写して持つ。直すときは
+# 両方を見る)。補完ではほかに空白を含む名前も出さず、Include のワイルドカードは pf より広く、どの段でも広げて名前の頭の . に当てない (glob と
+# 同じ)。試験は win/powershell/dotfiles.Tests.ps1 の「ssh の Host」「ssh の補完」「ssh の Tab」。
+
+# ssh の設定の 1 行を、キーワード (小文字) と引数の語に分ける。空行とコメントの行は何も返さない。OpenSSH (readconf.c) と同じく、
+# キーワードの後ろは空白か = で区切り、"…" は囲みを外し、# で始まる語から後ろはコメントとして捨てる
+function Split-DotfilesSshConfigLine {
+    param([string]$Line)
+    $text = $Line.Trim()
+    if ($text -eq '' -or $text.StartsWith('#')) { return }
+    $m = [regex]::Match($text, '^([^\s=]+)\s*(?:=\s*)?(.*)$')
+    if (-not $m.Success) { return }
+    $words = [System.Collections.Generic.List[string]]::new()
+    foreach ($t in [regex]::Matches($m.Groups[2].Value, '"([^"]*)"|(\S+)')) {
+        if ($t.Groups[1].Success) {
+            $words.Add($t.Groups[1].Value)
+            continue
+        }
+        if ($t.Groups[2].Value.StartsWith('#')) { break }
+        $words.Add($t.Groups[2].Value)
+    }
+    [pscustomobject]@{ Keyword = $m.Groups[1].Value.ToLowerInvariant(); Words = $words.ToArray() }
+}
+
+# Include の 1 語を、読むファイルのパスに広げる (OpenSSH のユーザーの設定と同じ)。相対パスは <家>/.ssh から (Include したファイルの場所
+# からではない)、~ と ~/ は家から。ワイルドカード (* ? [ ]) はどの段にあってもよく、大文字小文字を問わずに当てる (Windows のファイルの
+# 名前と同じ)。glob と同じく、名前の頭の . には . で始まる語でなければ当てない。見つかったファイルを、パスの順 (序数) に返す。
+# 無いもの・読めないディレクトリ・ワイルドカードの誤りは何も返さない
+function Resolve-DotfilesSshInclude {
+    param([string]$Pattern, [string]$HomeDir)
+    if ($Pattern -eq '~') {
+        $path = $HomeDir
+    } elseif ($Pattern.StartsWith('~/') -or $Pattern.StartsWith('~\')) {
+        $path = [IO.Path]::Combine($HomeDir, $Pattern.Substring(2))
+    } elseif ([IO.Path]::IsPathRooted($Pattern)) {
+        $path = $Pattern
+    } else {
+        $path = [IO.Path]::Combine($HomeDir, '.ssh', $Pattern)
+    }
+    $root = [IO.Path]::GetPathRoot($path)
+    if (-not $root) { return }
+    $current = @($root)
+    $segments = @($path.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
+    for ($i = 0; $i -lt $segments.Count; $i++) {
+        $segment = $segments[$i]
+        $next = [System.Collections.Generic.List[string]]::new()
+        if (-not [System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($segment)) {
+            foreach ($dir in $current) { $next.Add([IO.Path]::Combine($dir, $segment)) }
+        } else {
+            $wildcard = [System.Management.Automation.WildcardPattern]::new($segment, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+            $last = ($i -eq $segments.Count - 1)
+            foreach ($dir in $current) {
+                try {
+                    $entries = if ($last) { [IO.Directory]::GetFiles($dir) } else { [IO.Directory]::GetDirectories($dir) }
+                    foreach ($entry in $entries) {
+                        $leaf = [IO.Path]::GetFileName($entry)
+                        if ($leaf.StartsWith('.') -and -not $segment.StartsWith('.')) { continue }
+                        if ($wildcard.IsMatch($leaf)) { $next.Add($entry) }
+                    }
+                } catch {
+                    # 読めないディレクトリ・ワイルドカードの誤りは飛ばす
+                }
+            }
+        }
+        $current = $next.ToArray()
+    }
+    $files = [string[]]@($current | Where-Object { [IO.File]::Exists($_) })
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    $files
+}
+
+# Get-DotfilesSshConfigHost の 1 ファイルぶん。Include は 16 段まで辿る (OpenSSH の READCONF_MAX_DEPTH と同じ)。同じファイルは 2 度読まない
+# (輪になる Include で止まらない。名前は最初に出てきた所で出るので、2 度読んでも増えない)。無い・読めないファイルは飛ばす
+function Read-DotfilesSshConfigFile {
+    param([string]$Path, [string]$HomeDir, [int]$Depth, $Visited, $Seen, $Out)
+    if ($Depth -gt 16) { return }
+    try {
+        $full = [IO.Path]::GetFullPath($Path)
+        if (-not $Visited.Add($full)) { return }
+        $lines = [IO.File]::ReadAllLines($full)
+    } catch {
+        return
+    }
+    foreach ($line in $lines) {
+        $parsed = Split-DotfilesSshConfigLine $line
+        if ($null -eq $parsed) { continue }
+        if ($parsed.Keyword -eq 'host') {
+            foreach ($word in $parsed.Words) {
+                # ワイルドカード・否定 (* ? !) を含む名前、- で始まる名前 (ssh がオプションとして読む)、空白を含む名前 (宛先にならない) は出さない
+                if (-not $word -or $word -match '[*?!\s]' -or $word.StartsWith('-')) { continue }
+                if ($Seen.Add($word)) { $Out.Add([pscustomobject]@{ Name = $word; File = $full }) }
+            }
+        } elseif ($parsed.Keyword -eq 'include') {
+            foreach ($pattern in $parsed.Words) {
+                foreach ($file in @(Resolve-DotfilesSshInclude -Pattern $pattern -HomeDir $HomeDir)) {
+                    Read-DotfilesSshConfigFile -Path $file -HomeDir $HomeDir -Depth ($Depth + 1) -Visited $Visited -Seen $Seen -Out $Out
+                }
+            }
+        }
+    }
+}
+
+# ssh の設定 (<家>/.ssh/config と Include の先) の Host の名前を、出てくる順に返す (名前の Name と、見つけたファイルの File)。
+# 大文字小文字だけ違う名前は最初の 1 つにする (ssh は Host の照合で大文字小文字を区別しない)。Match の行は名前を出さないが、その中の
+# Include は辿る。家が空なら何も返さない (今の場所からの相対パスを読まない)
+function Get-DotfilesSshConfigHost {
+    param([string]$HomeDir)
+    if (-not $HomeDir) { return }
+    $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $out = [System.Collections.Generic.List[object]]::new()
+    Read-DotfilesSshConfigFile -Path ([IO.Path]::Combine($HomeDir, '.ssh', 'config')) -HomeDir $HomeDir -Depth 0 -Visited $visited -Seen $seen -Out $out
+    $out.ToArray()
+}
+
+# ssh の設定を探す家。Windows の OpenSSH は %USERPROFILE%\.ssh を読む (Windows PowerShell 5.1 の $HOME は HOMEDRIVE・HOMEPATH から引くので、
+# 家をネットワークのドライブに向けた PC などでは %USERPROFILE% と違う)。USERPROFILE の無い所 (Linux の pwsh で試すとき) は $HOME
+function Get-DotfilesSshHome {
+    if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+}
+
+# 補完の字を、PowerShell の引数としてそのまま打てる形にする。英数字と . _ - : / \ % + = ~ と (頭でない) @ だけなら、そのまま。ほかの字
+# (空白・;・$・引用符・括弧など) を含めば '…' で囲む
+function ConvertTo-DotfilesSshCompletionText {
+    param([string]$Text)
+    if ($Text -cmatch '^[A-Za-z0-9._:/\\%+=~-][A-Za-z0-9._:/\\%+=~@-]*$') { return $Text }
+    "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
+}
+
+# ssh・scp・sftp の Tab の補完の候補 (下の Register-ArgumentCompleter から呼ぶ)。$Arguments はカーソルの語より前の引数 (コマンドの名前は
+# 含まない)、$WordToComplete はカーソルの語。候補が無ければ何も返さない (PowerShell のファイルの補完に任せる)。
+#
+#   - 候補を出す所: ssh は宛先 (オプションの後の最初の語)、sftp は 1 つ目のオペランド (宛先)、scp はどのオペランドにも (送り元も送り先も
+#     遠くを指せる)。どれも -J の値 (踏み台の宛先) にも出す
+#   - 出さない所: 値を取るオプションの値 (-p 22 の 22・-i の鍵のファイル・-F の設定のファイルなど)、ssh の宛先より後ろ (遠くで動かす
+#     コマンド)、sftp の 2 つ目のオペランド (手元のファイル)、打ちかけのオプション (- で始まる語)、scp の遠くのパス (: を含む語) と手元の
+#     パス (/ \ を含む語)
+#   - 引数は OpenSSH (10.6) の getopt (BSD の形) のとおりに読む。オプションは最初のオペランドか -- で終わり、並べ替えない。まとめたフラグ
+#     (-vp) で値を取る文字が最後なら次の語がその値、後ろに字があれば (-p22) それが値。ssh だけは宛先を読んだ後にもう一度オプションを読む
+#     (ssh <宛先> -v も効く。宛先の前に -- があれば読まない)
+#   - 打ちかけの語の最後の @ の後ろ (user@ の後ろ) で、大文字小文字を問わずに前方一致で絞り、名前の順 (大文字小文字を問わない) に並べる。
+#     user@ は残す。scp は host: の形にして、後ろに手元のファイルの補完を並べる (オペランドは手元のファイルでもよい。scp では : の無い名前は
+#     手元のファイルになるので、名前だけは出さない)。sftp と -J の値は名前だけ (sftp <host> で入れる)
+#   - 一覧の字 (ListItemText) は user@ と囲みを除いた字、説明 (ToolTip) は名前を見つけたファイル
+function Get-DotfilesSshCompletion {
+    param(
+        [string]$Command,
+        [string[]]$Arguments = @(),
+        [string]$WordToComplete = '',
+        [string]$HomeDir
+    )
+    # 値を取るオプション (OpenSSH 10.6 の ssh.c・scp.c・sftp.c の getopt の文字列で : の付く文字)
+    if ($Command -eq 'ssh') {
+        $valueOptions = 'BDEFIJLOPQRSWbceilmopw'
+    } elseif ($Command -eq 'scp') {
+        $valueOptions = 'DFJMPSXcilo'
+    } elseif ($Command -eq 'sftp') {
+        $valueOptions = 'BDFJPRSXbcilos'
+    } else {
+        return
+    }
+    $pending = $null
+    $options = $true
+    $dashDash = $false
+    $operands = 0
+    foreach ($item in $Arguments) {
+        $arg = "$item"
+        if ($null -ne $pending) {
+            $pending = $null
+            continue
+        }
+        if ($options -and $arg.Length -gt 1 -and $arg.StartsWith('-')) {
+            if ($arg -ceq '--') {
+                $options = $false
+                $dashDash = $true
+                continue
+            }
+            for ($i = 1; $i -lt $arg.Length; $i++) {
+                if ($valueOptions.IndexOf($arg[$i]) -ge 0) {
+                    if ($i -eq $arg.Length - 1) { $pending = $arg[$i] }
+                    break
+                }
+            }
+            continue
+        }
+        $operands++
+        $options = ($Command -eq 'ssh') -and ($operands -eq 1) -and -not $dashDash
+    }
+    $word = "$WordToComplete"
+    $suffix = ''
+    $withFiles = $false
+    if ($null -ne $pending) {
+        if ($pending -cne 'J') { return }
+    } elseif ($options -and $word.Length -gt 1 -and $word.StartsWith('-')) {
+        return
+    } elseif ($Command -eq 'scp') {
+        if ($word.IndexOfAny([char[]]@(':', '/', '\')) -ge 0) { return }
+        $suffix = ':'
+        $withFiles = $true
+    } elseif ($operands -gt 0) {
+        return
+    }
+    $at = $word.LastIndexOf('@')
+    $user = $word.Substring(0, $at + 1)
+    $prefix = $word.Substring($at + 1)
+    # 名前だけの配列を並べ替え、名前から引く ([Array]::Sort に名前と項目の 2 つの配列を渡すと、PowerShell は項目の配列を写して渡すので、
+    # 項目の方が並び替わらない)。名前は大文字小文字を問わずに 1 つずつ (Get-DotfilesSshConfigHost が最初の 1 つにしてある)
+    $byName = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in @(Get-DotfilesSshConfigHost -HomeDir $HomeDir)) {
+        if ($entry.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $byName[$entry.Name] = $entry }
+    }
+    $hostNames = [string[]]@($byName.Keys)
+    [Array]::Sort($hostNames, [StringComparer]::OrdinalIgnoreCase)
+    foreach ($hostName in $hostNames) {
+        $entry = $byName[$hostName]
+        [System.Management.Automation.CompletionResult]::new((ConvertTo-DotfilesSshCompletionText ($user + $entry.Name + $suffix)),
+            ($entry.Name + $suffix), [System.Management.Automation.CompletionResultType]::ParameterValue, $entry.File)
+    }
+    if ($withFiles) {
+        try { [System.Management.Automation.CompletionCompleters]::CompleteFilename($word) } catch { }
+    }
+}
+
+# ssh・scp・sftp の Tab の補完を登録する (読み込むときは登録するだけで、設定は読まない)。PowerShell は ssh.exe・C:\…\ssh.exe の後ろの語も、
+# 拡張子を除いた名前 (ssh) でここに渡す。カーソルの語より前の引数を、打った字のまま (引用符で囲んだ語は囲みを外して) 渡す。
+# 落ちても打っている行を止めない (PowerShell のファイルの補完に落ちる)
+Register-ArgumentCompleter -Native -CommandName ssh, scp, sftp -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    try {
+        $command = [IO.Path]::GetFileNameWithoutExtension("$($commandAst.GetCommandName())").ToLowerInvariant()
+        $arguments = [System.Collections.Generic.List[string]]::new()
+        foreach ($element in @($commandAst.CommandElements | Select-Object -Skip 1)) {
+            if ($element.Extent.EndOffset -ge $cursorPosition) { break }
+            if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                $arguments.Add($element.Value)
+            } else {
+                $arguments.Add($element.Extent.Text)
+            }
+        }
+        Get-DotfilesSshCompletion -Command $command -Arguments $arguments.ToArray() -WordToComplete $wordToComplete -HomeDir (Get-DotfilesSshHome)
+    } catch {
+        # 補完で落ちても、打っている行を止めない
+    }
+}
+
 # Windows の type-clipboard (クリップボードの文字を選んだ窓へキー入力として打ち込む自作のアプリ) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-TypeClipboard.ps1 (win/README.md の「type-clipboard」)。-Check なら確かめるだけ。
 # GitHub の Release から落とし、SHA-256 が合うときだけ置く。入れ替えが要るときは、先に type-clipboard の窓を閉じる (動いていると止まる)。

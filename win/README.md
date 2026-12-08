@@ -2725,6 +2725,43 @@ PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
   のままでは `ghq is not installed` になる
 - 略語ではない (fish でも function) ので、上の表と略語の表 (`$DotfilesAbbr`) には入れていない
 
+### ssh の Host の補完
+
+`ssh`・`scp`・`sftp` の後で Tab を押すと、ssh の設定 (`%USERPROFILE%\.ssh\config` と、そこから `Include` する `config.d\*.ssh_config`。
+[ssh の設定](#ssh-の設定)) の `Host` の名前が候補に出る。PowerShell 本体にも Windows の OpenSSH にも Host の補完は無く、何もしないと
+ファイルの名前の補完に落ちる。`dotfiles.ps1` が `Register-ArgumentCompleter -Native` で登録する (`ssh.exe` と打っても効く)。
+PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
+
+| 打った行 (行末で Tab) | 候補 |
+| --- | --- |
+| `ssh pj` | `pjp-fox`・`pjp-lynx` … (打ちかけの語で前方一致。大文字小文字を問わず、名前の順に並べる) |
+| `ssh me@pj` | `me@pjp-fox` … (`user@` を残す) |
+| `ssh -p 22 pj`・`ssh -J pj` | `pjp-fox` … (値を取るオプションの後の宛先と、`-J` の踏み台) |
+| `scp ./a.txt pj` | `pjp-fox:` … (`host:` の形。後ろに手元のファイルの補完も並ぶ) |
+| `sftp pj` | `pjp-fox` … |
+| `ssh -i k`・`ssh pjp-fox l`・`scp pjp-fox:/tmp/a` | 出さない (PowerShell のファイルの補完のまま) |
+
+- 名前は `Host` の行から集める。1 行に並べた名前はみな出し、`*`・`?`・`!` を含む名前 (ワイルドカード・否定)・`-` で始まる名前・空白を含む
+  名前は出さない。大文字小文字だけ違う名前は最初の 1 つ (ssh は Host の照合で大文字小文字を区別しない)
+- `Include` は ssh と同じに辿る。相対パスは入れ子の中でも `%USERPROFILE%\.ssh` から、`~` は `%USERPROFILE%`。ワイルドカードはどの段でも
+  広げてパスの順に読み、glob と同じく名前の頭の `.` には当てない。`Match` の中の `Include` も辿る。入れ子は 16 段まで (ssh と同じ) で、
+  輪になっても止まらない
+- 設定は Tab を押したときに読む。`$PROFILE` を読み込むときには読まないので、PowerShell の起動は遅くならない (`config.d` に足した Host も、
+  開いている PowerShell ですぐ出る)。設定が無い・読めないときは何も出さず、ファイルの名前の補完に落ちる (誤りも出さない)
+- 候補を出す所は、OpenSSH (10.6) の引数の読み方 (BSD の getopt。オプションは最初のオペランドか `--` で終わる) に合わせてある
+  - `ssh`: 宛先 (オプションの後の最初の語) と `-J` の値。宛先より後ろ (遠くで動かすコマンド) には出さない。ssh は宛先の後ろにもオプションを
+    書けるので、`ssh pjp-fox -J …` の `-J` の値にも出す
+  - `scp`: どのオペランド (送り元・送り先) にも `host:` の形で出し、後ろに手元のファイルの補完を並べる (scp では `:` の無い名前は手元の
+    ファイルになる)。`:`・`/`・`\` を含む語 (遠くのパス・手元のパス) には出さない。`-J` の値には名前だけ
+  - `sftp`: 1 つ目のオペランド (宛先) と `-J` の値に、名前だけ (`sftp <Host>` で入れる)。2 つ目のオペランド (手元のファイル) には出さない
+  - 値を取るオプションの値 (`-p 22`・`-i <鍵>`・`-F <設定>`・`-o <option>`・`-l <user>` など) には出さない。まとめたフラグ (`-vp 22`) と
+    値をくっつけた形 (`-p22`) も読む。値を取るオプションはコマンドごとに違う (scp・sftp の port は `-P`、scp の `-p` は時刻を残すフラグ)
+- 家は `%USERPROFILE%` (Windows の OpenSSH と同じ。Windows PowerShell 5.1 の `$HOME` は `HOMEDRIVE`・`HOMEPATH` から引くので、違うことがある)
+- `-F <設定>` で別の設定を渡しても、補完は `%USERPROFILE%\.ssh\config` を読む。PC 全体の設定 (`%ProgramData%\ssh\ssh_config`) は読まない
+- 行の分け方と名前の選び方は `pf` の Host の一覧 (`Start-PortForward.ps1` の `Get-SshConfigHost`) と同じ。`pf` は PowerShell 7 だけで
+  動き、`dotfiles.ps1` は 5.1 も読むので、`dotfiles.ps1` は写して持っている (直すときは両方を見る)
+- 試験は `win/powershell/dotfiles.Tests.ps1` の「ssh の Host」「ssh の補完」「ssh の Tab」
+
 ### 略語を広げる (fish の abbr に似せる)
 
 上の表の略語は、打った所 (入力行の中) で中身に広げてから実行する (WSL の fish の abbr と同じ)。`cs` と打って Space を押すと、
@@ -2926,6 +2963,8 @@ Set-PSReadLineOption -EditMode Windows
   `-ViMode Command`)
 - 5.1 の PSReadLine 2.0.0 に無い関数・引数を使うなら、有るかを見て分ける (Ctrl+u の `BackwardKillInput` のように。`-Function` に無い名前を
   渡すと落ちる)。`dotfiles.Tests.ps1` は 5.1 でも流す (Windows で `powershell.exe -NoProfile -ExecutionPolicy Bypass -File …\dotfiles.Tests.ps1`)
+- PowerShell 7 にしか無い書き方 (`??`・`?.`・三項演算子・`&&`・`||`・`-AsHashtable`・`Join-Path` の 3 つ目の引数) は使わない。5.1 では構文の
+  誤りになり、`dotfiles.ps1` のどこも動かなくなる (`dotfiles.Tests.ps1` が見る。CI の Linux の pwsh でも見つかる)
 - `dotfiles` 関数の runner の流し方 (launcher を呼ぶ行と、launcher の無い clone の `cargo run …` の行) を直すときは、`Invoke-DotfilesSelfUpdate.ps1` の
   末尾の runner の行も同じに直す (`dotfiles --self-update` は進めた後に、その行で runner を流す。`Invoke-DotfilesSelfUpdate.Tests.ps1` が、同じものを
   同じ引数で打つかを突き合わせる)。launcher (`Invoke-DotfilesRunner.ps1`) も 5.1 で動かし、引数は `$args` で受ける (param ブロックを置くと、runner の
@@ -3537,6 +3576,7 @@ winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
   旧 clone (`C:\Users\<名前>\dotfiles`) の `ssh_config` を読んでいないことを確かめる。アクセス権で弾かれる
   (`Bad owner or permissions`)・設定の誤りで読み終えられない、などがあれば ⚠ の枠で出して止まる。
   ssh.exe を呼べない・応答しないときは、手で打つコマンドを出して進む
+- PowerShell で `ssh`・`scp`・`sftp` の後に Tab を押すと、ここに置いた `Host` の名前が候補に出る ([ssh の Host の補完](#ssh-の-host-の補完))
 
 ### ssh の設定が衝突したら
 
@@ -3686,6 +3726,8 @@ Space 切り替え  a 足す  e 直す  d 消す  Enter つなぐ  Esc 戻る
   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/port-forward/Start-PortForward.Tests.ps1
   ```
 
+- ssh の設定の行の分け方と Host の名前の選び方 (`Split-SshConfigLine`・`Get-SshConfigHost`) を直すときは、`dotfiles.ps1` の
+  [ssh の Host の補完](#ssh-の-host-の補完) (`Split-DotfilesSshConfigLine`・`Get-DotfilesSshConfigHost`) も見る (5.1 でも動くように写して持っている)
 - 画面は Linux の pwsh でも動かして見られる。`-HomeDir` で `.ssh/config` と `.config/port-forward/` を探す家を、`-Ssh` で動かす
   ssh を差し替え、tmux の中で起こして `send-keys` と `capture-pane` で見る。偽の ssh は、受けた引数を出して待つ script でよい
   (`-G` を受けたら、設定の転送を `localforward 6000 [localhost]:6000` の形で出す):
