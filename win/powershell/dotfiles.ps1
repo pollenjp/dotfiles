@@ -442,7 +442,11 @@ function Read-DotfilesSshConfigFile {
             }
         } elseif ($parsed.Keyword -eq 'include') {
             foreach ($pattern in $parsed.Words) {
-                foreach ($file in @(Resolve-DotfilesSshInclude -Pattern $pattern -HomeDir $HomeDir)) {
+                # 1 語を広げるところで落ちても、ほかの行は読む (Windows PowerShell 5.1 の .NET Framework の [IO.Path]::Combine は、" < > | を
+                # 含むパスで例外を投げる)
+                $files = @()
+                try { $files = @(Resolve-DotfilesSshInclude -Pattern $pattern -HomeDir $HomeDir) } catch { }
+                foreach ($file in $files) {
                     Read-DotfilesSshConfigFile -Path $file -HomeDir $HomeDir -Depth ($Depth + 1) -Visited $Visited -Seen $Seen -Out $Out
                 }
             }

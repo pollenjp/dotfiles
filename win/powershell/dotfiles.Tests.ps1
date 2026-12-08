@@ -44,7 +44,7 @@
 #     fzf -1 が選ぶ画面を出さずに返す形)
 #   - ssh の Host の一覧: <家>/.ssh/config から Include を辿る (相対パスは入れ子の中でも <家>/.ssh から、~ と絶対パス、1 行に並べた語、
 #     どの段のワイルドカードも広げてパスの順に読む。glob と同じく * は名前の頭の . に当てない)。Match の中の Include も辿り、輪になる
-#     Include で止まらず、16 段より深くは辿らない。Host の行の名前を出てくる順に出し、* ? ! を含む名前・- で始まる名前・空白を含む名前・
+#     Include で止まらず、16 段より深くは辿らない。Include の 1 語を広げるところで落ちても (5.1 の .NET の使えない字)、ほかの行は読む。Host の行の名前を出てくる順に出し、* ? ! を含む名前・- で始まる名前・空白を含む名前・
 #     空の名前は出さず、大文字小文字だけ違う名前は最初の 1 つにする。名前を見つけたファイルも持つ。キーワードの大文字小文字・= の形・"…" の
 #     囲み・行末のコメントを読む。config が無い・読めない (ディレクトリ)・家が空 (今の場所の .ssh/config を読まない) なら何も出さず、落ちない
 #   - ssh・scp・sftp の Host の補完の候補: 打ちかけの語 (user@ の後ろ) で大文字小文字を問わずに前方一致で絞り、名前の順 (大文字小文字を問わない)
@@ -915,6 +915,20 @@ try {
         "Include ~/.ssh/tilde.conf `"$(Join-Path $sshOutside 'outside.conf')`" missing.conf"
     )
     Test-Case 'ssh の Host: Include の ~/ と絶対パス ("…" で囲んだもの)・1 行に並べた語を読み、無いファイルは飛ばす' 'tilde outside' { Format-SshHost $sshCase }
+
+    # Include の 1 語を広げるところで落ちても、ほかの行は読む。Windows PowerShell 5.1 (.NET Framework) の [IO.Path]::Combine は " < > | を含む
+    # パスで例外を投げる (Linux の pwsh の .NET は投げないので、広げる関数を、その語で投げるものに差し替えて見る)
+    $sshCase = New-SshHome @{ 'config' = @('Include bad.conf', 'Include good.conf', 'Host top'); 'good.conf' = @('Host good'); 'bad.conf' = @('Host bad') }
+    Test-Case 'ssh の Host: Include の 1 語を広げるところで落ちても、ほかの行は読む' 'good top' {
+        & {
+            function Resolve-DotfilesSshInclude {
+                param([string]$Pattern, [string]$HomeDir)
+                if ($Pattern -eq 'bad.conf') { throw 'Illegal characters in path.' }
+                [IO.Path]::Combine($HomeDir, '.ssh', $Pattern)
+            }
+            Format-SshHost $sshCase
+        }
+    }
 
     $sshCase = New-SshHome @{
         'config'      = @('Include loop-a.conf', 'Include config', 'Host top')
