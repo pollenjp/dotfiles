@@ -712,7 +712,7 @@ fn names_follow_the_host_switches() {
             contents_call("google-japanese-input"),
         ]
     );
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsThorium = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -1598,7 +1598,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsThorium = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\n",
                 Path::new("h.toml"),
                 groups,
             )

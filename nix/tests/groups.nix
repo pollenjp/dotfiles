@@ -11,8 +11,8 @@
 #     従う先の道具の値)。options.nix の既定の式と表がずれたら、ここで落ちる
 #   - all を選んだホストは、4 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
 #     来た値で assertion が起きず、その system に無い package も入らない)
-#   - 表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on。runner だけの道具の windowsChrome は
-#     groups.json の minimum で true
+#   - 表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on。runner だけの道具は groups.json の
+#     minimum で全部 off (Windows の Chrome (windowsChrome) も all だけ)
 #   - 表の option が全部ホストの options.dotfiles にあり、bool の option
 #   - グループを書かないホストと group = "minimum" のホストで、表の全 option の値が同じ
 #   - group.json は version 2・group・表の key を全部持つ tools だけで、改行で終わる (段の tiers は無い)
@@ -164,7 +164,7 @@ let
       ok = allStops == [ ];
     }
     {
-      name = "表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on (windowsChrome は groups.json の minimum で true)";
+      name = "表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on (runner だけの道具は groups.json の minimum で全部 off)";
       ok =
         minimumKeys == [
           "osCaBundle"
@@ -172,7 +172,7 @@ let
         ]
         && onIn minimum == minimumKeys
         && onIn (cfgOf (envs.wsl // { group = "minimum"; })) == minimumKeys
-        && windowsGroups.groups.minimum.tools.windowsChrome;
+        && builtins.all (r: !windowsGroups.groups.minimum.tools.${r.key}) groups.runnerOnlyTools;
     }
     {
       name =

@@ -15,7 +15,7 @@
 #     ページに出ない (Windows のホストのページだけ)。グループに入らない
 #     道具の off は「–」でない
 #   - 図の列: Nix のホストは基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)。Windows のホストは Windows の道具の列
-#     (win。minimum の Windows の道具 windowsChrome は min) も持つ。どの道具も箱に出す短い名前を
+#     (win。Windows の Chrome (windowsChrome) もここ) も持つ。どの道具も 1 つの列にだけ出て、箱に出す短い名前を
 #     持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
 #   - pages (setup.sh が比べる 1 台ぶん) は nix/<名前>.md と nix/html/<名前>.html だけで、files (summaries が書く全部) の同じ
 #     ファイルと 1 字も違わない
@@ -30,7 +30,7 @@
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
-#     windowsHerdr が off) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
+#     windowsHerdr が off。windowsAgy が on で windowsNodejs か windowsChrome が off (minimum の既定の off も)) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
 #     図の領域の値は、minimum がいつも on、all はグループが all のときだけ on
 #   - files: 入口 (README.md と html/hosts.html)・Nix と Windows のホストのページを出し、入口の表で同じ PC (@ の後ろを小文字で比べる)
 #     の Nix と Windows のホストを結ぶ。入口の図は Nix と Windows の 2 つで、重ねるタブは 2 台以上のときだけ。ホストが 0 台でも
@@ -233,14 +233,22 @@ let
           ]
         && map (c: c.id) daveFig.columns == [
           "base"
-          "min"
           "a1"
           "a2"
           "win"
         ]
-        && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 4).tools
-        && (builtins.elemAt daveFig.columns 1).tools == [ "windowsChrome" ]
-        && !(builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 4).tools)
+        && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 3).tools
+        && builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 3).tools
+        && builtins.all (
+          fig:
+          let
+            placed = lib.concatMap (c: c.tools) fig.columns;
+          in
+          builtins.length placed == builtins.length (lib.unique placed)
+        ) [
+          carolFig
+          daveFig
+        ]
         && builtins.all (r: r.short != "") carolData.tools
         && builtins.all (r: r.short != "") dave.tools
         && builtins.all (
@@ -476,12 +484,22 @@ let
             };
           }
         )
+        # windowsChrome は minimum の既定で off なので、書かなくても止まる
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              windowsAgy = true;
+              windowsNodejs = true;
+            };
+          }
+        )
         && !(throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               herdrHub = true;
               windowsAgy = true;
               windowsNodejs = true;
+              windowsChrome = true;
               windowsHerdr = true;
             };
           }

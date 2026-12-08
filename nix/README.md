@@ -1283,7 +1283,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | グループ | 入る道具 |
 | --- | --- |
-| `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux と zellij・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`）・Windows の Google Chrome（Windows のホストの値の `[tools] windowsChrome`。入っていなければ Windows の runner が入れる） |
+| `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux と zellij・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
 | `all` | 道具を全部（`minimum` の全部と、ほかの道具の switch の全部） |
 
 ほとんどのホストは `minimum` にして、使う道具をホストのファイルで 1 つずつ足す（何に頼っているかが、ホストのファイルで分かる）。`all` は

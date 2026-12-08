@@ -1116,10 +1116,11 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
-    // Google Chrome (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsChrome で on/off (minimum でも on。どの PC にも
-    // 初めからあってほしいブラウザ)。版は固定しない (Chrome が自分で上げる。winget の Google.Chrome は最新版の MSI しか持たない)。chrome.exe が
-    // Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れたものも) ps1 は 0 を返し、入っていなければ 3 で、runner は -IfMissing で入れる。
-    // machine スコープの MSI なので、入れるときだけ UAC の確認が 1 回出る。-Check は 0 か 3 か 2 (1 は返さない)
+    // Google Chrome (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsChrome で on/off (all で on、minimum では off。
+    // UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない)。版は固定しない (Chrome が自分で上げる。winget の
+    // Google.Chrome は最新版の MSI しか持たない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れたものも)
+    // ps1 は 0 を返し、入っていなければ 3 で、runner は -IfMissing で入れる。machine スコープの MSI なので、入れるときだけ UAC の確認が
+    // 1 回出る。-Check は 0 か 3 か 2 (1 は返さない)
     Ps1Spec {
         id: "chrome",
         windows_only: true,

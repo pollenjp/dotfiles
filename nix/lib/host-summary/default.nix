@@ -120,7 +120,7 @@ let
         id = "win";
         region = "all";
         head = "Windows のアプリ";
-        # minimum の Windows の道具 (windowsChrome) は min の列に出す (1 つの道具は 1 つの列にだけ置く)
+        # minimum に入る Windows の道具があれば、min の列に出す (1 つの道具は 1 つの列にだけ置く)
         tools = keys (builtins.filter (r: r.windows && !r.minimum) rows);
       }
     ];

@@ -138,7 +138,7 @@ hint = "PowerShell で Install-ClaudeDesktop -Check を打つと、固定した�
 [[files]]
 src = "chrome/Install-Chrome.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Chrome.ps1"
-hint = "PowerShell で Install-Chrome -Check を打つと、Google Chrome が入っているかが分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsChrome が on のマシン (既定はどのグループでも on) だけで、入っていないときだけ入れる (UAC の確認が 1 回出る)。版は固定しない: Chrome が自分で上げる)"
+hint = "PowerShell で Install-Chrome -Check を打つと、Google Chrome が入っているかが分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsChrome が on のマシン (既定はグループで決まり、all で on) だけで、入っていないときだけ入れる (UAC の確認が 1 回出る)。版は固定しない: Chrome が自分で上げる)"
 
 [[files]]
 src = "1password/Install-1Password.ps1"

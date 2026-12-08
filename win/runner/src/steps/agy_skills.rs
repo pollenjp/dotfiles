@@ -427,7 +427,7 @@ mod tests {
             (o, String::from_utf8(out).unwrap())
         };
 
-        let host = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
+        let host = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
         let (o, out) = run(Mode::Apply { force: false }, host);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
 
