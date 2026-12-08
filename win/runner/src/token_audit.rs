@@ -9,7 +9,9 @@
 //! 棚卸しは宣言・登録 (`accounts.json`) の token のアカウント・token のファイル (`<名前>.env`) を和にして、名前ごとに置き方・ACL・入れた時刻と
 //! 経った日数を値を見ずに並べ、判定 (ok・回す・入れる・直す・宣言漏れ) を出す。Linux との違いは、頭の行のホスト (`<PC の名前> (Windows)`)・
 //! 置き方 (DPAPI と平文を分け、平文は直す)・権限の列 (mode でなく ACL の要約。読み方と「広い」の数え方は手順 notion-tokens と同じ)・宣言の書き場所
-//! (`[claude.tokens.<名前>]`)・素の claude (`default`。Windows の素の claude は token を読まない) だけ。
+//! (`[claude.tokens.<名前>]`)・素の claude (`default`。Windows の素の claude は token を読まない) だけ。既定のアカウント (personal・work) は Linux と
+//! 同じく、宣言があれば token のアカウントとして並べ、宣言の無いものの token のファイルは宣言漏れ (ファイルを消す手を出す。dotfiles-private の
+//! docs/adr/150_win_default_account_token_*)。
 //!
 //! 終了コード: 0 = 手を入れるものが無い / 1 = ある / 2 = 宣言・登録・控えを読めない (stderr に 1 行)。
 
@@ -225,20 +227,29 @@ struct Decl {
     item: Option<String>,
 }
 
-/// 宣言のファイルを読む。無ければ None、形が違えば Err (文)。形は Linux の decl_shape と同じ (名前・label・item は値を書けない形に限る)
+/// 宣言のファイルを読む。無ければ None、形が違えば Err (文。頭に誰の文かは付けない)。形は Linux の decl_shape と同じ (名前・label・item は
+/// 値を書けない形に限る)
 fn load_decl(path: &Path) -> Result<Option<BTreeMap<String, Decl>>, String> {
     let bad = || {
         format!(
-            "claude-account: 宣言 ({}) が読めない形です (dotfiles の runner の手順 claude-tokens が書く形でない)。dotfiles apply --steps claude-tokens で書き直してください。",
+            "宣言 ({}) が読めない形です (dotfiles の runner の手順 claude-tokens が書く形でない)。dotfiles apply --steps claude-tokens で書き直してください。",
             path.display()
         )
     };
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(bad()),
+        // 形の誤りと分ける (置き先がディレクトリ・ほかのプログラムが開いている、など。書き直す前に置き場を確かめる)
+        Err(e) => {
+            return Err(format!(
+                "宣言 ({}) が読めません ({e})。置き場を確かめてから、dotfiles apply --steps claude-tokens で書き直してください。",
+                path.display()
+            ));
+        }
     };
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    // PowerShell 5.1 の Set-Content -Encoding UTF8・メモ帳は頭に BOM を付ける (Linux の jq は読むので、そろえる。登録の一覧と同じ)
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|_| bad())?;
     let Some(accounts) = v.get("accounts").and_then(serde_json::Value::as_object) else {
         return Err(bad());
     };
@@ -267,6 +278,14 @@ fn load_decl(path: &Path) -> Result<Option<BTreeMap<String, Decl>>, String> {
         );
     }
     Ok(Some(out))
+}
+
+/// 宣言した名前 (claude-tokens.json の accounts のキー)。宣言のファイルが無ければ空。読めない形なら Err (文。頭に誰の文かは付けない)。
+/// 既定のアカウントの種類を決める `accounts::token_defaults` が読む
+pub fn declared_names(home: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(load_decl(&decl_path(home))?
+        .map(|d| d.into_keys().collect())
+        .unwrap_or_default())
 }
 
 // --- 棚卸し
@@ -313,7 +332,7 @@ pub fn audit(home: &Path, io: &mut AuditIo) -> i32 {
     let decl = match load_decl(&decl_path(home)) {
         Ok(d) => d,
         Err(e) => {
-            let _ = writeln!(io.err, "{e}");
+            let _ = writeln!(io.err, "claude-account: {e}");
             return 2;
         }
     };
@@ -338,11 +357,12 @@ pub fn audit(home: &Path, io: &mut AuditIo) -> i32 {
     if let Some(d) = &decl {
         names.extend(d.keys().cloned());
     }
+    // 登録にある既定の名前は読まない (既定のアカウントの種類は登録でなく宣言で決まる。accounts::lookup)
     names.extend(
         registry
             .accounts
             .iter()
-            .filter(|(_, m)| **m == Mode::Token)
+            .filter(|(n, m)| **m == Mode::Token && !DEFAULT_ACCOUNTS.contains(&n.as_str()))
             .map(|(n, _)| n.clone()),
     );
     if let Ok(entries) = std::fs::read_dir(&conf) {
@@ -428,23 +448,17 @@ pub fn audit(home: &Path, io: &mut AuditIo) -> i32 {
         let mut fix: Vec<String> = Vec::new();
         let mut token_reason = String::new();
         let mut rotate_reason = String::new();
-        // 登録 (素の claude は宣言できない)
+        let is_default = DEFAULT_ACCOUNTS.contains(&name.as_str());
+        // 宣言の無い既定のアカウントの token のファイルは、この PC の claude-account が token を読まず set-token も断るので、入れる・回す手と
+        // 中身の直し方 (set-token で入れ直す) を出さない (Linux の cmd_audit の unread と同じ。宣言漏れの文が、消すか宣言する手を出す)
+        let unread = is_default && d.is_none();
+        // 登録 (素の claude は宣言できない。既定のアカウントは登録を見ず、宣言があれば token のアカウント (accounts::token_defaults))
         if name == BARE_NAME {
             if d.is_some() {
                 fix.push("Windows の素の claude は token を読まない (宣言から外す。Windows の素の claude は /login で使う)".to_string());
             }
-        } else {
-            let reg_mode = if DEFAULT_ACCOUNTS.contains(&name.as_str()) {
-                None
-            } else {
-                registry.accounts.get(name).copied()
-            };
-            match reg_mode {
-                // 既定のアカウント (personal・work) は remove も add も断るので、打っても通らない手を出さない (Linux の cmd_audit と同じ文)
-                None if DEFAULT_ACCOUNTS.contains(&name.as_str()) => fix.push(
-                    "既定のアカウント (subscription。dotfiles が作る) で、token を置かない (宣言から外すか、別の名前で claude-account add <名前> --mode token を打って宣言し直す)"
-                        .to_string(),
-                ),
+        } else if !is_default {
+            match registry.accounts.get(name).copied() {
                 None => {
                     missing_setup = format!(
                         "登録が無い (claude-account add {name} --mode token を打ってから claude-account set-token {name})"
@@ -468,11 +482,18 @@ pub fn audit(home: &Path, io: &mut AuditIo) -> i32 {
             Err(_) => "形が違う",
         };
         match &stored {
+            // 宣言で token にした既定のアカウントは、ブラウザの無いホストでも使う (Linux と同じ文)
+            Err(Problem::Missing | Problem::NoLine | Problem::Empty) if is_default => {
+                token_reason = format!(
+                    "token が無い (ブラウザのある端末で claude setup-token を打ち、このホストで claude-account set-token {name} で入れる)"
+                );
+            }
             Err(Problem::Missing | Problem::NoLine | Problem::Empty) => {
                 token_reason = format!(
                     "token が無い (claude setup-token で出し、このホストで claude-account set-token {name} で入れる)"
                 );
             }
+            _ if unread => {}
             Err(p) => fix.push(format!("token のファイルの {}", p.why(&file.display().to_string()))),
             Ok(Stored::Plain(_)) => fix.push(format!(
                 "token が平文で置かれている (claude-account set-token {name} で入れ直すと DPAPI の暗号文になる)"
@@ -569,15 +590,25 @@ pub fn audit(home: &Path, io: &mut AuditIo) -> i32 {
                 reasons.push(format!(
                     "素の claude ({BARE_NAME}) の token のファイルがある (Windows の素の claude は token を読まず、/login で使う。要らなければ消す)"
                 ));
+            } else if is_default {
+                // 既定のアカウントは remove で消せないので、ファイルを消す手を出す (Linux の cmd_audit と同じ組み立て。宣言の書き方は Windows のもの)
+                reasons.push(format!(
+                    "宣言 ([claude.tokens.{name}]) が無いのに、既定のアカウント {name} の token のファイルがある (この PC の claude-{name} は token を読まない。要らなければ {} を消す。token で起こすなら、ホストの値に [claude.tokens.{name}] を書いて dotfiles apply する)",
+                    file.display()
+                ));
             } else {
                 reasons.push(format!(
                     "宣言 ([claude.tokens.{name}]) が無い token の置き場 (回す対象から漏れている。宣言に足すか、要らなければ claude-account remove {name} --purge)"
                 ));
             }
-            for r in [&token_reason, &fix_reason, &rotate_reason] {
-                if !r.is_empty() {
-                    reasons.push(r.clone());
-                }
+            if !unread && !token_reason.is_empty() {
+                reasons.push(token_reason.clone());
+            }
+            if !fix_reason.is_empty() {
+                reasons.push(fix_reason.clone());
+            }
+            if !unread && !rotate_reason.is_empty() {
+                reasons.push(rotate_reason.clone());
             }
             Verdict::Undeclared
         } else if !missing_setup.is_empty() || !token_reason.is_empty() {
@@ -663,6 +694,7 @@ mod tests {
     //! - 控え: 無ければ空。名前ごとの値が set_at (文字列) の object でなければ読めない形。書くと 1 行の JSON (キーの順) と改行で、ほかの名前と
     //!   ほかのキーは残し、外すとその名前だけが消える。無い控えから外すのは何もしない
     //! - 置き場: 宣言は ~/.local/state/dotfiles/claude-tokens.json、控えは ~/.local/state/claude-accounts/tokens.json
+    //! - 宣言の名前: 無ければ空。頭の BOM は読む。読み誤り (置き先がディレクトリなど) は形の誤りと分け、わけを出す
 
     use super::*;
     use crate::testutil::TempDir;
@@ -699,6 +731,32 @@ mod tests {
         assert_eq!(now_epoch(&env_ok), Ok(jst));
         let env_bad = |k: &str| (k == NOW_ENV).then(|| "now".to_string());
         assert!(now_epoch(&env_bad).unwrap_err().contains(NOW_ENV));
+    }
+
+    /// 宣言のファイル: 頭の BOM (PowerShell 5.1 の Set-Content -Encoding UTF8・メモ帳) は読む (Linux の jq と同じ)。読み誤り (置き先が
+    /// ディレクトリなど) は形の誤りと分けて、わけを出す
+    #[test]
+    fn reads_declared_names() {
+        let t = TempDir::new("declared-names");
+        let home = t.path().join("home");
+        assert!(declared_names(&home).unwrap().is_empty());
+        t.write(
+            "home/.local/state/dotfiles/claude-tokens.json",
+            "\u{feff}{\"accounts\":{\"personal\":{\"item\":null,\"label\":\"personal\"}}}\n",
+        );
+        assert_eq!(
+            declared_names(&home)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["personal".to_string()]
+        );
+        std::fs::remove_file(decl_path(&home)).unwrap();
+        std::fs::create_dir_all(decl_path(&home)).unwrap();
+        let e = declared_names(&home).unwrap_err();
+        assert!(e.contains("読めません ("), "{e}");
+        assert!(!e.contains("読めない形"), "{e}");
+        assert!(e.contains("claude-tokens.json"), "{e}");
     }
 
     #[test]

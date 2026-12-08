@@ -14,7 +14,7 @@
 //! 文に出さない。`claude-account set-token` ([`set_token`]) は PowerShell が見えない入力で読み、DPAPI の暗号文だけを launcher に渡す
 //! (平文は PowerShell の中だけにある)。
 
-use crate::accounts;
+use crate::accounts::{self, Origin};
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -254,11 +254,36 @@ pub fn guidance(cmd: &str, name: &str, file: &Path, why: &str) -> String {
     .join("\n")
 }
 
-/// token のファイルが読めないときの文。置き方の忠告か、わけと直し方
-pub fn problem_message(cmd: &str, name: &str, file: &Path, p: &Problem) -> String {
+/// 宣言 (ホストの値の `[claude.tokens.<名前>]`) で token にした既定のアカウントの、token が無いときの忠告 (Linux の claude-account の guidance の
+/// 既定のアカウントの段と同じ組み立て。宣言の書き方と置き方は Windows のもの。dotfiles-private の docs/adr/150_win_default_account_token_*)
+pub fn default_guidance(cmd: &str, name: &str, file: &Path, why: &str) -> String {
+    let f = file.display();
+    [
+        format!("{cmd}: token がありません ({why})。"),
+        format!(
+            "  この PC の {cmd} は、ホストの値の [claude.tokens.{name}] により claude setup-token で出した token (1 年有効) で起きます。初めに 1 回だけ:"
+        ),
+        format!(
+            "    1. ブラウザのある端末で claude setup-token を打ち、{cmd} で使う Claude のアカウントで承認して token を出す"
+        ),
+        "       (Claude Code の会話の中では打たない。token は画面に出るだけで、どこにも保存されない)".to_string(),
+        format!(
+            "    2. この PC の端末 (PowerShell か Windows Terminal) で claude-account set-token {name} を打ち、token を貼る (見えない入力。DPAPI で暗号化して {f} に書く。このユーザーとこの PC でだけ読める)"
+        ),
+        "    3. token は 1Password にも入れておく (この PC から消したときに入れ直せる)".to_string(),
+        format!("  /login で起こすなら、ホストの値から [claude.tokens.{name}] を外して dotfiles apply する。"),
+    ]
+    .join("\n")
+}
+
+/// token のファイルが読めないときの文。置き方の忠告か、わけと直し方。`origin` が既定なら、宣言で token にした既定のアカウントの忠告
+pub fn problem_message(cmd: &str, name: &str, file: &Path, p: &Problem, origin: Origin) -> String {
     let f = file.display().to_string();
     if p.needs_guidance() {
-        return guidance(cmd, name, file, &p.why(&f));
+        return match origin {
+            Origin::Default => default_guidance(cmd, name, file, &p.why(&f)),
+            Origin::Registered => guidance(cmd, name, file, &p.why(&f)),
+        };
     }
     format!(
         "{cmd}: token のファイル ({f}) の {}。\n  直すか、claude-account set-token {name} で入れ直してください (値は出しません)。",
@@ -302,6 +327,45 @@ pub fn help_text(name: Option<&str>) -> String {
             "  1Password から毎回読むなら (起こすたびに承認が出る): 参照を token のファイル ({n}.env) に 1 行で書く:"
         ),
         format!("    {KEY}=op://…"),
+    ]
+    .join("\n")
+}
+
+/// `claude-account help token <既定の名前>` の文 (宣言で token にする既定のアカウントに token を置く手順。Linux の claude-account の
+/// default_token_help と同じ組み立てで、宣言の書き方と置き方は Windows のもの。add は出さない)。`here` はこの PC の宣言の有る無し (宣言の
+/// ファイルが読めなければ None)
+pub fn default_help_text(name: &str, here: Option<bool>) -> String {
+    let here = match here {
+        Some(true) => "この PC は宣言があるので token で起きる",
+        Some(false) => "この PC には宣言が無いので /login で起きる",
+        None => {
+            "この PC の宣言 (claude-tokens.json) を読めないので、dotfiles apply --steps claude-tokens で書き直す"
+        }
+    };
+    [
+        format!("既定のアカウント claude-{name} (%USERPROFILE%\\.claude-{name}) に token を置く手順"),
+        String::new(),
+        format!(
+            "既定のアカウントが token で起きるのは、ホストの宣言を書いて当てたホストだけ (Windows はホストの値に [claude.tokens.{name}] を書いて"
+        ),
+        format!(
+            "dotfiles apply、Linux は dotfiles.claude.tokens.{name} を書いて switch)。宣言の無いホストの claude-{name} は /login で使う"
+        ),
+        format!("({here})。アカウントは dotfiles が作るので、add は要らない。"),
+        String::new(),
+        format!("token を出す (ブラウザのある端末で。claude-{name} で使う Claude のアカウントで承認する):"),
+        "  claude setup-token".to_string(),
+        "    出た token は画面に出るだけで保存されないので、1Password にも入れておく".to_string(),
+        String::new(),
+        "宣言した PC の端末 (PowerShell か Windows Terminal。Claude Code の ! と Git Bash (mintty) では打たない) で:".to_string(),
+        format!("  claude-account set-token {name}"),
+        format!(
+            "    見えない入力で token を貼る (DPAPI で暗号化して %USERPROFILE%\\.config\\claude-accounts\\{name}.env に書き、入れた時刻を控える。このユーザーとこの PC でだけ読める)"
+        ),
+        format!("  1Password から移すなら (PowerShell で): op read '<参照>' | claude-account set-token {name}"),
+        "  この PC が Windows のハブで、宣言に item があれば: pjp token-push --host local --label <呼び名>".to_string(),
+        "    (--host で絞らないと、同じ呼び名の全ホストに入れ直し、入れた時刻がどれもいまになる。棚卸しの回すまでの日数が狂う)".to_string(),
+        format!("  置けたかは claude-account check {name} (0 なら使える。値は出さない)"),
     ]
     .join("\n")
 }
@@ -664,6 +728,8 @@ mod tests {
     //!   引用符・空白のある値・使えない字のある参照。どの文にも値が無い
     //! - 忠告: claude setup-token・claude-account set-token <名前>・DPAPI・op の参照の形を出す。help token はこの PC とほかのマシン (claude-account
     //!   の無いマシンの 1 行も)・check・値の取り方を、名前を埋めて出す
+    //! - 宣言で token にした既定のアカウントの忠告は、宣言 ([claude.tokens.<名前>])・ブラウザのある端末の setup-token・set-token・宣言を外す手を出し、
+    //!   op の参照の段は出さない。help token <既定の名前> は宣言で token にする手順とこの PC の宣言の有る無し (読めなければ書き直す手) で、add は出さない
     //! - op-reason の探し方: PATH の絶対の要素 → %LOCALAPPDATA%\Programs\op-reason。無ければ 127 (op.exe に落とさない)
     //! - (unix) 偽の op-reason で read が理由・read・参照を渡し、値を返す。75 なら 75 で値を返さない。token の形でない出力は 70。偽の
     //!   PowerShell で DPAPI の道が暗号文を env で渡して値を返し、落ちれば 1
@@ -741,7 +807,7 @@ mod tests {
         for (text, want) in cases {
             let got = parse(text).unwrap_err();
             assert_eq!(got, want, "{text:?}");
-            let msg = problem_message("claude-token1", "token1", f, &got);
+            let msg = problem_message("claude-token1", "token1", f, &got, Origin::Registered);
             assert!(!msg.contains("dummy"), "{msg}");
             assert!(msg.contains("claude-account set-token token1"), "{msg}");
         }
@@ -760,7 +826,7 @@ mod tests {
         std::fs::write(&p, bytes).unwrap();
         let e = load(&p).unwrap_err();
         assert_eq!(e, Problem::Utf16);
-        let msg = problem_message("claude-token1", "token1", &p, &e);
+        let msg = problem_message("claude-token1", "token1", &p, &e, Origin::Registered);
         assert!(msg.contains("UTF-8"), "{msg}");
         assert!(!msg.contains("dummy"), "{msg}");
         #[cfg(unix)]
@@ -775,7 +841,13 @@ mod tests {
     #[test]
     fn guidance_says_where_and_how() {
         let f = Path::new("C:\\Users\\u\\.config\\claude-accounts\\token1.env");
-        let g = problem_message("claude-token1", "token1", f, &Problem::Missing);
+        let g = problem_message(
+            "claude-token1",
+            "token1",
+            f,
+            &Problem::Missing,
+            Origin::Registered,
+        );
         for want in [
             "claude-token1: token がありません",
             "token1.env が無い",
@@ -801,6 +873,83 @@ mod tests {
             assert!(h.contains(want), "{want}: {h}");
         }
         assert!(help_text(None).contains("claude-account set-token <名前>"));
+    }
+
+    /// 宣言で token にした既定のアカウントの忠告は、宣言 (ホストの値の [claude.tokens.<名前>])・ブラウザのある端末の setup-token・この PC の
+    /// set-token・宣言を外せば /login に戻ることを出す (登録のアカウントの op の参照の段は出さない)。形が違うときの直し方は登録と同じ
+    #[test]
+    fn guidance_for_declared_default_accounts() {
+        let f = Path::new("C:\\Users\\u\\.config\\claude-accounts\\personal.env");
+        let g = problem_message(
+            "claude-personal",
+            "personal",
+            f,
+            &Problem::Missing,
+            Origin::Default,
+        );
+        for want in [
+            "claude-personal: token がありません (C:\\Users\\u\\.config\\claude-accounts\\personal.env が無い)。",
+            "この PC の claude-personal は、ホストの値の [claude.tokens.personal] により claude setup-token で出した token (1 年有効) で起きます",
+            "ブラウザのある端末で claude setup-token を打ち、claude-personal で使う Claude のアカウントで承認して token を出す",
+            "claude-account set-token personal を打ち、token を貼る",
+            "DPAPI",
+            "/login で起こすなら、ホストの値から [claude.tokens.personal] を外して dotfiles apply する",
+        ] {
+            assert!(g.contains(want), "{want}: {g}");
+        }
+        assert!(!g.contains("Copy Secret Reference"), "{g}");
+        let r = problem_message(
+            "claude-token1",
+            "token1",
+            f,
+            &Problem::Missing,
+            Origin::Registered,
+        );
+        assert!(r.contains("Copy Secret Reference"), "{r}");
+        assert!(!r.contains("[claude.tokens."), "{r}");
+        let bad = problem_message(
+            "claude-personal",
+            "personal",
+            f,
+            &Problem::BadValue,
+            Origin::Default,
+        );
+        assert!(
+            bad.contains("直すか、claude-account set-token personal で入れ直してください"),
+            "{bad}"
+        );
+    }
+
+    /// `help token <既定の名前>` は宣言で token にする手順 (add は出さない) と、この PC に宣言があるか (読めなければそう言う)
+    #[test]
+    fn help_for_default_accounts() {
+        let h = default_help_text("personal", Some(true));
+        for want in [
+            "既定のアカウント claude-personal (%USERPROFILE%\\.claude-personal) に token を置く手順",
+            "[claude.tokens.personal]",
+            "dotfiles apply",
+            "dotfiles.claude.tokens.personal",
+            "この PC は宣言があるので token で起きる",
+            "claude setup-token",
+            "claude-account set-token personal",
+            "op read '<参照>' | claude-account set-token personal",
+            "pjp token-push --host local --label <呼び名>",
+            "claude-account check personal",
+        ] {
+            assert!(h.contains(want), "{want}: {h}");
+        }
+        assert!(!h.contains("claude-account add personal"), "{h}");
+        // --host で絞らない token-push は、同じ呼び名の全ホストの入れた時刻を書き換えるので出さない
+        assert!(!h.contains("pjp token-push --label"), "{h}");
+        let w = default_help_text("work", Some(false));
+        assert!(
+            w.contains("この PC には宣言が無いので /login で起きる"),
+            "{w}"
+        );
+        assert!(w.contains("[claude.tokens.work]"), "{w}");
+        let u = default_help_text("work", None);
+        assert!(u.contains("claude-tokens.json"), "{u}");
+        assert!(u.contains("dotfiles apply --steps claude-tokens"), "{u}");
     }
 
     #[test]

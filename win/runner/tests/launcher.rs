@@ -12,6 +12,9 @@
 //!   PATH の op-reason に理由・read・参照を渡して読んだ値が届き、op-reason が 75 なら 75 で claude は起きない
 //! - exe の名前が claude-account なら管理のコマンド (help token を出す・知らない名前の check は 2・素の claude の check default は ~/.claude の
 //!   ログインが無ければ 1・audit は宣言の無い token のアカウント (token1) を宣言漏れとして並べて 1)
+//! - (Unix) 宣言 (claude-tokens.json) のある既定のアカウント claude-personal は、token のファイルが無ければ 1 と宣言の忠告、あれば claude に
+//!   CLAUDE_CODE_OAUTH_TOKEN が届く。宣言の無い claude-work には token のファイルがあっても届かない。claude-account list も personal を token、
+//!   work を subscription と出す
 
 mod common;
 
@@ -33,7 +36,7 @@ impl World {
         );
         std::fs::create_dir_all(t.join("bin")).unwrap();
         std::fs::create_dir_all(t.join("fakebin")).unwrap();
-        for name in ["tester", "token1", "nosuch", "account"] {
+        for name in ["tester", "token1", "nosuch", "account", "personal", "work"] {
             let exe = t
                 .join("bin")
                 .join(format!("claude-{name}{}", std::env::consts::EXE_SUFFIX));
@@ -177,13 +180,19 @@ fn manager_runs_under_its_name() {
 /// token1 (登録の token のアカウント) の用意 (settings.json と projects のリンク) と偽の claude
 #[cfg(unix)]
 fn prepare_token1(w: &World) {
+    prepare_account(w, "token1");
+}
+
+/// アカウント `name` の用意 (settings.json と projects のリンク) と偽の claude (CLAUDE_CONFIG_DIR と認証の env を出して 5 で終わる)
+#[cfg(unix)]
+fn prepare_account(w: &World, name: &str) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(w.home().join(".claude-token1")).unwrap();
+    std::fs::create_dir_all(w.home().join(format!(".claude-{name}"))).unwrap();
     std::fs::create_dir_all(w.home().join(".claude").join("projects")).unwrap();
     for rel in ["settings.json", "projects"] {
         std::os::unix::fs::symlink(
             w.home().join(".claude").join(rel),
-            w.home().join(".claude-token1").join(rel),
+            w.home().join(format!(".claude-{name}")).join(rel),
         )
         .unwrap();
     }
@@ -192,6 +201,65 @@ fn prepare_token1(w: &World) {
         "#!/bin/sh\necho \"dir=$CLAUDE_CONFIG_DIR\"\necho \"key=${ANTHROPIC_API_KEY-unset}\"\necho \"oauth=${CLAUDE_CODE_OAUTH_TOKEN-unset}\"\nexit 5\n",
     );
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// 宣言 (runner の手順 claude-tokens が書く claude-tokens.json) のある既定のアカウント claude-personal は、token のファイルの token を渡して
+/// 起こす (無ければ起こさずに宣言の忠告)。宣言の無い claude-work は token を渡さない (subscription)。管理のコマンドの list も同じ種類を出す
+#[cfg(unix)]
+#[test]
+fn declared_default_account_passes_the_token() {
+    let w = World::new();
+    w.t.write(
+        "home/.local/state/dotfiles/claude-tokens.json",
+        "{\"accounts\":{\"personal\":{\"item\":null,\"label\":\"personal\"}}}\n",
+    );
+    prepare_account(&w, "personal");
+    prepare_account(&w, "work");
+    let (code, out, err) = w.run_as("personal", &["-p", "hi"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("[claude.tokens.personal]"), "{err}");
+    assert!(err.contains("claude-account set-token personal"), "{err}");
+    w.t.write(
+        "home/.config/claude-accounts/personal.env",
+        "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-11\n",
+    );
+    w.t.write(
+        "home/.config/claude-accounts/work.env",
+        "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-12\n",
+    );
+    let (code, out, err) = w.run_as("personal", &["-p", "hi"]);
+    assert_eq!(code, 5, "{out}\n{err}");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        vec![
+            format!("dir={}", w.home().join(".claude-personal").display()).as_str(),
+            "key=unset",
+            "oauth=dummy-plain-11",
+        ]
+    );
+    assert!(!err.contains("dummy"), "{err}");
+    let (code, out, err) = w.run_as("work", &[]);
+    assert_eq!(code, 5, "{out}\n{err}");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        vec![
+            format!("dir={}", w.home().join(".claude-work").display()).as_str(),
+            "key=unset",
+            "oauth=unset",
+        ]
+    );
+    let (code, out, err) = w.run_as("account", &["list"]);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("personal ") && l.contains(" token ") && l.contains("既定")),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("work ") && l.contains(" subscription ")),
+        "{out}"
+    );
 }
 
 #[cfg(unix)]
