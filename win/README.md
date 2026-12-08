@@ -1429,7 +1429,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   決めるので、宣言に `item` があればそのまま流せる
 - ホストの値に宣言を書いただけでは効かない。`dotfiles apply` (手順 `claude-tokens`) で `claude-tokens.json` を書き直してから効く (dotfiles-private の
   ホストの値なら、先に `dotfiles --self-update` で clone を進める)
-- token が無い・形が違うと、`claude-<名前>` は Claude Code を起こさずに置き方を出して止まる (`/login` に黙って落とさない)
+- token が無いと置き方を、形が違うとわけと直し方を出して、`claude-<名前>` は Claude Code を起こさずに止まる (`/login` に黙って落とさない)
 - `claude-tokens.json` が読めない形なら、既定のアカウントの launcher・`check`・`set-token` は止まり (どちらの認証で起こすかを決められない)、`list` は
   種類を `?` と出す。`dotfiles apply --steps claude-tokens` で書き直す。登録のアカウントは宣言を読まない
 - `remove` で既定のアカウントは消せない。token をやめるなら宣言を外して `dotfiles apply` し、`%USERPROFILE%\.config\claude-accounts\<名前>.env` を消す
@@ -1445,10 +1445,13 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 ```powershell
 claude-account list                   # personal の種類が token
-claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push でも入る)
+claude-account set-token personal     # 見えない入力で token を貼る
 claude-account check personal         # 0 なら使える (値は出さない)
 claude-personal                       # token で起きる
 ```
+
+- この PC が Windows のハブで、宣言に `item` があれば、`set-token` の代わりに `pjp token-push --host local --label <呼び名>` でも入る
+  (`--host` で絞らないと、同じ呼び名を宣言した全ホストに入れ直し、入れた時刻がどれもいまになる。棚卸しの回すまでの日数が狂う)
 
 #### 既に ~/.claude-<名前> があるとき
 

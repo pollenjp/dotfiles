@@ -4857,7 +4857,7 @@ claude                                # token で起きる
 
 ```sh
 claude-account list                   # personal の種類が token
-claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push でも入る)
+claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push --host <このホストの machine> --label <呼び名> でも入る)
 claude-account check personal         # 0 なら使える (値は出さない)
 claude-personal                       # token で起きる
 ```

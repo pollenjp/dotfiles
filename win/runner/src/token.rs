@@ -363,7 +363,8 @@ pub fn default_help_text(name: &str, here: Option<bool>) -> String {
             "    見えない入力で token を貼る (DPAPI で暗号化して %USERPROFILE%\\.config\\claude-accounts\\{name}.env に書き、入れた時刻を控える。このユーザーとこの PC でだけ読める)"
         ),
         format!("  1Password から移すなら (PowerShell で): op read '<参照>' | claude-account set-token {name}"),
-        "  宣言に item があれば、Windows のハブの pjp token-push --label <呼び名> でも入る".to_string(),
+        "  この PC が Windows のハブで、宣言に item があれば: pjp token-push --host local --label <呼び名>".to_string(),
+        "    (--host で絞らないと、同じ呼び名の全ホストに入れ直し、入れた時刻がどれもいまになる。棚卸しの回すまでの日数が狂う)".to_string(),
         format!("  置けたかは claude-account check {name} (0 なら使える。値は出さない)"),
     ]
     .join("\n")
@@ -932,11 +933,14 @@ mod tests {
             "claude setup-token",
             "claude-account set-token personal",
             "op read '<参照>' | claude-account set-token personal",
+            "pjp token-push --host local --label <呼び名>",
             "claude-account check personal",
         ] {
             assert!(h.contains(want), "{want}: {h}");
         }
         assert!(!h.contains("claude-account add personal"), "{h}");
+        // --host で絞らない token-push は、同じ呼び名の全ホストの入れた時刻を書き換えるので出さない
+        assert!(!h.contains("pjp token-push --label"), "{h}");
         let w = default_help_text("work", Some(false));
         assert!(
             w.contains("この PC には宣言が無いので /login で起きる"),

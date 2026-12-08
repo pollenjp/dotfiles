@@ -239,9 +239,17 @@ fn load_decl(path: &Path) -> Result<Option<BTreeMap<String, Decl>>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(bad()),
+        // 形の誤りと分ける (置き先がディレクトリ・ほかのプログラムが開いている、など。書き直す前に置き場を確かめる)
+        Err(e) => {
+            return Err(format!(
+                "宣言 ({}) が読めません ({e})。置き場を確かめてから、dotfiles apply --steps claude-tokens で書き直してください。",
+                path.display()
+            ));
+        }
     };
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    // PowerShell 5.1 の Set-Content -Encoding UTF8・メモ帳は頭に BOM を付ける (Linux の jq は読むので、そろえる。登録の一覧と同じ)
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|_| bad())?;
     let Some(accounts) = v.get("accounts").and_then(serde_json::Value::as_object) else {
         return Err(bad());
     };
@@ -686,6 +694,7 @@ mod tests {
     //! - 控え: 無ければ空。名前ごとの値が set_at (文字列) の object でなければ読めない形。書くと 1 行の JSON (キーの順) と改行で、ほかの名前と
     //!   ほかのキーは残し、外すとその名前だけが消える。無い控えから外すのは何もしない
     //! - 置き場: 宣言は ~/.local/state/dotfiles/claude-tokens.json、控えは ~/.local/state/claude-accounts/tokens.json
+    //! - 宣言の名前: 無ければ空。頭の BOM は読む。読み誤り (置き先がディレクトリなど) は形の誤りと分け、わけを出す
 
     use super::*;
     use crate::testutil::TempDir;
@@ -722,6 +731,32 @@ mod tests {
         assert_eq!(now_epoch(&env_ok), Ok(jst));
         let env_bad = |k: &str| (k == NOW_ENV).then(|| "now".to_string());
         assert!(now_epoch(&env_bad).unwrap_err().contains(NOW_ENV));
+    }
+
+    /// 宣言のファイル: 頭の BOM (PowerShell 5.1 の Set-Content -Encoding UTF8・メモ帳) は読む (Linux の jq と同じ)。読み誤り (置き先が
+    /// ディレクトリなど) は形の誤りと分けて、わけを出す
+    #[test]
+    fn reads_declared_names() {
+        let t = TempDir::new("declared-names");
+        let home = t.path().join("home");
+        assert!(declared_names(&home).unwrap().is_empty());
+        t.write(
+            "home/.local/state/dotfiles/claude-tokens.json",
+            "\u{feff}{\"accounts\":{\"personal\":{\"item\":null,\"label\":\"personal\"}}}\n",
+        );
+        assert_eq!(
+            declared_names(&home)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["personal".to_string()]
+        );
+        std::fs::remove_file(decl_path(&home)).unwrap();
+        std::fs::create_dir_all(decl_path(&home)).unwrap();
+        let e = declared_names(&home).unwrap_err();
+        assert!(e.contains("読めません ("), "{e}");
+        assert!(!e.contains("読めない形"), "{e}");
+        assert!(e.contains("claude-tokens.json"), "{e}");
     }
 
     #[test]

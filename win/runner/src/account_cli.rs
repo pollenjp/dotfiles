@@ -16,8 +16,8 @@
 //!
 //! 既定のアカウント (personal・work) は subscription で、ホストの値に `[claude.tokens.<名前>]` のあるもの (runner の手順 claude-tokens が書く
 //! claude-tokens.json に名前があるもの) は token のアカウント (`accounts::token_defaults`): list の種類・check・set-token・audit が token として
-//! 扱い、launcher も token を渡す。add・remove は今までどおり断り、宣言の有る無しで set-token の手・宣言の手を添える。宣言が読めない形なら、既定の
-//! アカウントの種類を決めずに止まる (Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ決まり。dotfiles-private の
+//! 扱い、launcher も token を渡す。add・remove は今までどおり断る (add は宣言の有る無しで set-token の手か宣言の手を、remove は宣言のある PC で
+//! token をやめる手を添える)。宣言が読めない形なら、既定のアカウントの種類を決めずに止まる (Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ決まり。dotfiles-private の
 //! docs/adr/136_default_account_token_*・docs/adr/150_win_default_account_token_*)。
 //!
 //! 終了コード: 0 = 済んだ・使える / 1 = できなかった・用意が無い / 2 = 使い方の誤り・知らない名前 (set-token は PowerShell が無ければ 127)。
@@ -114,7 +114,7 @@ pub fn run(args: &[String], io: &mut Io) -> i32 {
                 0
             }
             [t, n] if t == "token" && claude_accounts::DEFAULT_ACCOUNTS.contains(&n.as_str()) => {
-                let here = home(io).ok().and_then(|h| declared(&h, n));
+                let here = declared_here(io, n).and_then(Result::ok);
                 let _ = writeln!(io.out, "{}", token::default_help_text(n, here));
                 0
             }
@@ -167,11 +167,14 @@ fn lookup_name(home: &Path, name: &str) -> Result<Option<(Mode, Origin)>, String
     Ok(accounts::lookup(name, defaults, &[], &registry(home)?))
 }
 
-/// 既定のアカウント `name` を、この PC の宣言で token のアカウントにしているか。宣言が読めなければ None (文に添える手を選ぶだけに使う)
-fn declared(home: &Path, name: &str) -> Option<bool> {
-    accounts::token_defaults(home, &claude_accounts::DEFAULT_ACCOUNTS)
-        .ok()
-        .map(|t| t.iter().any(|d| d == name))
+/// 既定のアカウント `name` を、この PC の宣言で token のアカウントにしているか (Ok)。宣言が読めなければ Err (文。頭に誰の文かは付けない)。
+/// 家が分からなければ None。文に添える手を選ぶのに使う
+fn declared_here(io: &Io, name: &str) -> Option<Result<bool, String>> {
+    let home = home(io).ok()?;
+    Some(
+        accounts::token_defaults(&home, &claude_accounts::DEFAULT_ACCOUNTS)
+            .map(|t| t.iter().any(|d| d == name)),
+    )
 }
 
 /// 既定のアカウント `name` を token で起こす手 (文に添える 1 文。終わりの「。」は付けない。Linux の claude-account の default_token_way の
@@ -467,17 +470,22 @@ fn new_name_ok(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// add に既定の名前を渡したときの断りの文。この PC の宣言の有る無しで、set-token の手か宣言の手を添える (Linux の cmd_add と同じ組み立て)
+/// add に既定の名前を渡したときの断りの文。この PC の宣言の有る無しで、set-token の手か宣言の手を添える (Linux の cmd_add と同じ組み立て)。
+/// 宣言が読めなければ、そのわけと直し方を添える
 fn default_add_refusal(io: &Io, name: &str) -> String {
-    let tail = match home(io).ok().and_then(|h| declared(&h, name)) {
-        Some(true) => format!(
-            "。この PC ではホストの値の [claude.tokens.{name}] により token のアカウントで、token は claude-account set-token {name} で入れる"
+    let (tail, unreadable) = match declared_here(io, name) {
+        Some(Ok(true)) => (
+            format!(
+                "。この PC ではホストの値の [claude.tokens.{name}] により token のアカウントで、token は claude-account set-token {name} で入れる"
+            ),
+            String::new(),
         ),
-        Some(false) => format!("。{}", default_token_way(name)),
-        None => String::new(),
+        Some(Ok(false)) => (format!("。{}", default_token_way(name)), String::new()),
+        Some(Err(e)) => (String::new(), format!("\n  {e}")),
+        None => (String::new(), String::new()),
     };
     format!(
-        "claude-account: {name} は既定のアカウントです (dotfiles apply が作るので、足さなくてよい{tail})。"
+        "claude-account: {name} は既定のアカウントです (dotfiles apply が作るので、足さなくてよい{tail})。{unreadable}"
     )
 }
 
@@ -828,21 +836,23 @@ fn remove(args: &[String], io: &mut Io) -> i32 {
         return 2;
     }
     if claude_accounts::DEFAULT_ACCOUNTS.contains(&name) {
-        // 宣言で token にしたものは、token をやめる手 (宣言を外し、token のファイルを消す) を添える (Linux の cmd_remove と同じ組み立て)
-        let tail = home(io)
-            .ok()
-            .filter(|h| declared(h, name) == Some(true))
-            .map(|h| {
+        // 宣言で token にしたものは、token をやめる手 (宣言を外し、token のファイルを消す) を添える (Linux の cmd_remove と同じ組み立て)。
+        // 宣言が読めなければ、そのわけと直し方を添える
+        let (tail, unreadable) = match (home(io).ok(), declared_here(io, name)) {
+            (Some(h), Some(Ok(true))) => (
                 format!(
                     "。token をやめるなら、ホストの値から [claude.tokens.{name}] を外して dotfiles apply し、{} を消す",
                     token::file(&h, name).display()
-                )
-            })
-            .unwrap_or_default();
+                ),
+                String::new(),
+            ),
+            (_, Some(Err(e))) => (String::new(), format!("\n  {e}")),
+            _ => (String::new(), String::new()),
+        };
         say_err(
             io,
             &format!(
-                "claude-account: {name} は既定のアカウントなので消せません (dotfiles apply が作る{tail})。"
+                "claude-account: {name} は既定のアカウントなので消せません (dotfiles apply が作る{tail})。{unreadable}"
             ),
         );
         return 2;
@@ -975,7 +985,8 @@ mod tests {
     //!   setup-token と、この PC で set-token)・(unix) set-token は受けて入れた時刻を控える (宣言を外すと 2)・add と remove は 2 (宣言の有る無しで
     //!   set-token の手・宣言を外す手を添える)・help token は宣言で token にする手順とこの PC の宣言の有る無し。宣言の無い既定 (work) は
     //!   subscription のまま (set-token は宣言の手を出して 2)
-    //! - 宣言が読めない形なら、既定の check・set-token は 1 (直し方)、list は既定の種類を ? にして 1。登録のアカウントは宣言を読まない
+    //! - 宣言が読めない形なら、既定の check・set-token は 1 (直し方)、list は既定の種類を ? にして 1。add・remove は 2 のまま、読めないわけと直し方を
+    //!   添え、help token は書き直す手を出す。登録のアカウントは宣言を読まない
     //! - audit の既定のアカウント: 宣言したものは token のアカウントとして ok・入れる (ブラウザのある端末で setup-token)。宣言の無いものの token の
     //!   ファイルは宣言漏れで、ファイルを消す手と宣言の手を出し、入れる・回す・平文の直し方 (set-token) は出さない (ACL の直し方は出す)。登録に
     //!   ある既定の名前は並べない
@@ -1584,6 +1595,25 @@ mod tests {
         let (code, _, err) = w.run(&["check", "sub2"]);
         assert_eq!(code, 1, "{err}");
         assert!(!err.contains("claude-tokens.json"), "{err}");
+        // add・remove は今までどおり 2 で断り、宣言が読めないことと直し方を添える。help token は書き直す手を出す
+        for args in [
+            vec!["add", "personal", "--mode", "token"],
+            vec!["remove", "personal"],
+        ] {
+            let (code, _, err) = w.run(&args);
+            assert_eq!(code, 2, "{args:?}: {err}");
+            assert!(err.contains("claude-tokens.json"), "{args:?}: {err}");
+            assert!(
+                err.contains("dotfiles apply --steps claude-tokens"),
+                "{args:?}: {err}"
+            );
+        }
+        let (code, out, _) = w.run(&["help", "token", "personal"]);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("dotfiles apply --steps claude-tokens"),
+            "{out}"
+        );
     }
 
     /// 偽の System32 の PowerShell (set-token の script の代わりに、暗号文の形の字を DOTFILES_TOKEN_OUT に書く。起こされたら印を残す)
