@@ -8,7 +8,8 @@
 #
 #   - hook は ~/.claude/hooks/pr-assignee-nudge.sh に、repo の script から実行できるファイルとして置かれる (option は
 #     無く、どのホストにも置く。登録は bootstrap-claude-hook.sh)
-#   - hook が名指しする skill pjp-gh-pr-create も ~/.claude/skills/ に置かれる (skill が無いと hook は黙る)
+#   - hook が名指しする skill pjp-gh-pr-create は public な agent-skills にあり、setup の bootstrap-agent-skills が
+#     ~/.claude/skills/ へ配る (home-manager は配らないので、ここでは見ない。skill が無いと hook は黙る)
 {
   lib,
   pkgs,
@@ -26,7 +27,6 @@ let
     }).config;
 
   hook = cfg.home.file.".claude/hooks/pr-assignee-nudge.sh" or null;
-  skill = cfg.home.file.".claude/skills/pjp-gh-pr-create/SKILL.md" or null;
 
   cases = [
     {
@@ -39,10 +39,6 @@ let
         hook != null
         && hook.executable
         && "${hook.source}" == "${../files/claude/hooks/pr-assignee-nudge.sh}";
-    }
-    {
-      name = "skill pjp-gh-pr-create は ~/.claude/skills/pjp-gh-pr-create/SKILL.md に展開される";
-      ok = skill != null && lib.hasInfix "name: pjp-gh-pr-create" (skill.text or "");
     }
   ];
 

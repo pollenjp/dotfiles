@@ -10,7 +10,7 @@
 #       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md)
 #   - ~/.gemini/config/skills/<name>
 #       files/claude/skills/* のうち無効 skill (pjp-t3-hub) と README.md を除いた公開 skill、
-#       および hc (herdrCore.enable) の skill。
+#       および hc (herdrCore.enable) の skill。public な agent-skills の skill は setup の bootstrap-agent-skills.sh が配る。
 #       ハブと子の土台の skill (groups.skills) は claude.nix と同じく、privateSkills が on のときは
 #       ~/.local/state/dotfiles/agy-base-skills.tsv 経由で bootstrap-agy-skills.sh が張る。
 #   - ~/.gemini/antigravity-cli/hooks/{agy-pretool-adapter,docs-guard,xref-guard,gist-guard,

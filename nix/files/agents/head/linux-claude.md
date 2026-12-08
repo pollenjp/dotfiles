@@ -11,3 +11,5 @@
 `~/.claude/skills/`・`~/.claude/rules/` には private リポジトリ（`agent-skills-private` / 旧 `claude-skills`）
 から Claude 向けにビルド出力されたファイル（および plugin を兼ねる skill への symlink）も入る。
 編集は作業クローン側で行い、`~/dotfiles/setup --steps bootstrap-claude-skills` で再出力し、commit すること。
+どの環境でも使える公開の skill は public リポジトリ（`agent-skills`）から出力したもので、同じく作業クローン
+（`$(ghq root)/github.com/pollenjp/agent-skills`）側で直し、`~/dotfiles/setup --steps bootstrap-agent-skills` で再出力する。

@@ -14,7 +14,8 @@
 #     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず agy-skills.json の disabledSkills に
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
 #       disabledSkills は pjp-t3-hub のみになる
-#     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-nix-flake) は張られる
+#     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-secrets) は張られる。hc が入り
+#       privateSkills が off なら、土台 skill (pjp-hc-hub) も @SKILL_DIR@ を展開して張られる (Linux だけ)
 #     - herdrCore.enable に応じて ~/.gemini/config/skills/hc が張られる (旧 herdr の skill ~/.gemini/config/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を ~/.gemini/config/skills/ に張らず agy-base-skills.tsv に書く
 {
@@ -56,6 +57,16 @@ let
         dotfiles.claude.enable = true;
         dotfiles.privateSkills.enable = true;
         dotfiles.devTracker.enable = true;
+        dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+  # hc が入り privateSkills が off: 土台 skill (pjp-hc-hub。@SKILL_DIR@ を書いた skill) を home-manager が張る
+  agyHub = mkAgy {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.claude.enable = false;
         dotfiles.herdrCore.enable = isLinux;
       }
     ];
@@ -143,13 +154,16 @@ let
         && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker);
     }
     {
-      name = "公開 skill (pjp-nix-flake) は SKILL.md 実体配置され、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
+      name = "公開 skill (pjp-secrets) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
       ok =
-        hasFile agyOnly ".gemini/config/skills/pjp-nix-flake/SKILL.md"
+        hasFile agyOnly ".gemini/config/skills/pjp-secrets/SKILL.md"
         && !(hasFile agyOnly ".gemini/config/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/README.md")
-        && !(lib.hasInfix "@SKILL_DIR@" (files agyOnly).".gemini/config/skills/pjp-d3js/SKILL.md".text)
+        && (
+          !isLinux
+          || !(lib.hasInfix "@SKILL_DIR@" (files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".text)
+        )
         && !(lib.hasInfix "<!-- @agent:" (agentsText agyOnly));
     }
     {

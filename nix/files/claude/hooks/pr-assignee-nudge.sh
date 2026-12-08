@@ -5,7 +5,7 @@
 # 「gh の認証ユーザーを Assignees に付けて確かめよ」と Claude の文脈へ 1 文を差し込む (ADR 039)。
 #
 # PR を作るたびに gh の認証ユーザー (@me) を Assignees に付ける決まりと、付け方・確かめ方の正本は skill
-# (pjp-gh-pr-create) の側。ここは skill が読まれずに PR が出来た瞬間を見つけて知らせるだけで、PR はもう
+# (public な agent-skills の pjp-gh-pr-create) の側。ここは skill が読まれずに PR が出来た瞬間を見つけて知らせるだけで、PR はもう
 # 出来ているので止めない。
 #
 # ## 知らせる場面

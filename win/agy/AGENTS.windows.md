@@ -8,7 +8,7 @@
 - 直接編集せず、repo の側を直して PR にする (repo の作業は Linux の子に任せる)。merge の後、Windows の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\<repo>`) を pull して `dotfiles apply` で配り直す
 - この `AGENTS.md` は組み立てた写し。直すのは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か `win/agy/AGENTS.windows.md`
-  (この冒頭)。`config\skills\` と `config\rules\` は dotfiles と `agent-skills-private` (旧 `claude-skills`) の clone から Antigravity 向けにビルド出力した実体ファイルで、
+  (この冒頭)。`config\skills\` と `config\rules\` は dotfiles と `agent-skills-private` (旧 `claude-skills`)・`agent-skills` の clone から Antigravity 向けにビルド出力した実体ファイルで、
   runner が写したファイルを変えると次の apply が衝突として知らせる
 - hook と status line は、runner が写した `config\hooks\dotfiles-agy.exe` が動かす。入れたのは Linux の guard のうち Windows 向けの 4 件だけ
   (どれを入れたかは dotfiles の `win/README.md` の「Antigravity (agy) の設定」)
