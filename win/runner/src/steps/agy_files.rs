@@ -573,7 +573,7 @@ mod tests {
         let e = Env::new();
         let (o, out) = e.run(
             Mode::Apply { force: false },
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n",
         );
         assert_eq!(o.len(), 1, "{o:?}\n{out}");
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
@@ -597,7 +597,7 @@ mod tests {
 
         let (o, _) = e.run(
             Mode::Check,
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n",
         );
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
     }

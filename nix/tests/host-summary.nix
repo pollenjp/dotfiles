@@ -13,8 +13,8 @@
 #   - 「–」(効かない): all で環境が合わない道具 (WSL でない Linux の Windows の道具・WSL だけの道具、win/ を配る WSL の SSH の中継) と、
 #     ホストで on にしたのに環境が合わない道具 (win/ を配らないホストの Windows の ntn) は「–」で、合わない条件の文を持つ。グループに入らない
 #     道具の off は「–」でない
-#   - 図の列: 基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)・Windows の道具 (win。minimum の Windows の道具 windowsChrome は min)。どの道具も箱に出す短い名前を
-#     持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
+#   - 図の列: 基本の道具 (base)・minimum の道具の switch (min)・all の道具 2 列 (a1・a2)・Windows の道具 (win。Windows の Chrome (windowsChrome) もここ)。
+#     どの道具も 1 つの列にだけ出て、箱に出す短い名前を持つ。groups.nix の runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、runner の印と runner だけの道具の数の和
 #   - pages (setup.sh が比べる 1 台ぶん) は nix/<名前>.md と nix/html/<名前>.html だけで、files (summaries が書く全部) の同じ
 #     ファイルと 1 字も違わない
 #   - md は h1 (code span のホスト名) から始まり、3 行目が HTML 版の跡の行 (Notion に写す道具が h1 の下に行を足せるように)、
@@ -28,7 +28,7 @@
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
-#     windowsHerdr が off) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
+#     windowsHerdr が off。windowsAgy が on で windowsNodejs か windowsChrome が off (minimum の既定の off も)) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
 #     図の領域の値は、minimum がいつも on、all はグループが all のときだけ on
 #   - files: 入口 (README.md と html/hosts.html)・Nix と Windows のホストのページを出し、入口の表で同じ PC (@ の後ろを小文字で比べる)
 #     の Nix と Windows のホストを結ぶ。入口の図は Nix と Windows の 2 つで、重ねるタブは 2 台以上のときだけ。ホストが 0 台でも
@@ -216,7 +216,7 @@ let
         && !(rowOf carolData "windowsNtn").blocked;
     }
     {
-      name = "図の列は base・min・a1・a2・win で、どの道具も短い名前を持つ。runnerTools は表の道具か runner だけの道具で、runner の印と runner だけの道具の数の和";
+      name = "図の列は base・min・a1・a2・win で (Windows の Chrome は win)、どの道具も 1 つの列にだけ出て短い名前を持つ。runnerTools は表の道具か runner だけの道具で、runner の印と runner だけの道具の数の和";
       ok =
         map (c: c.id) carolFig.columns == [
           "base"
@@ -231,9 +231,14 @@ let
           (builtins.elemAt carolFig.columns 1).tools == [
             "osCaBundle"
             "cleanup"
-            "windowsChrome"
           ]
-        && !(builtins.elem "windowsChrome" (builtins.elemAt carolFig.columns 4).tools)
+        && builtins.elem "windowsChrome" (builtins.elemAt carolFig.columns 4).tools
+        && (
+          let
+            placed = lib.concatMap (c: c.tools) carolFig.columns;
+          in
+          builtins.length placed == builtins.length (lib.unique placed)
+        )
         && builtins.all (r: r.short != "") carolData.tools
         && builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -263,7 +268,7 @@ let
         && builtins.elemAt (lines carolMd) 2 == "🌐 [HTML 版: carol@three の道具](./html/carol@three.html)"
         && hasInfix "[`nix/hosts/carol@three.nix`](../../../nix/hosts/carol@three.nix)" carolMd
         && hasInfix "- グループ: `minimum` (ホストで選んだ) · 環境: WSL · win/ を配る\n" carolMd
-        && hasInfix "- 入る道具: 6 / 49 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
+        && hasInfix "- 入る道具: 5 / 49 (ほかに基本の道具 (switch なし) が 10 個いつも入る)\n" carolMd
         && hasInfix "ntn (Notion の CLI) on" carolMd
         && hasInfix "dotfiles-private の `nix/shared/` で決めた値: 使わない store path・mise の版の掃除 off" carolMd
         && !(hasInfix "効かない道具" carolMd)
@@ -468,12 +473,22 @@ let
             };
           }
         )
+        # windowsChrome は minimum の既定で off なので、書かなくても止まる
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              windowsAgy = true;
+              windowsNodejs = true;
+            };
+          }
+        )
         && !(throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               herdrHub = true;
               windowsAgy = true;
               windowsNodejs = true;
+              windowsChrome = true;
               windowsHerdr = true;
             };
           }
@@ -560,7 +575,7 @@ let
           ]
         && lib.hasPrefix "# 登録したホストの道具\n\n🌐 [HTML 版: 登録したホストの道具](./html/hosts.html)\n" files."README.md"
         &&
-          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 6 / 49 |"
+          hasInfix "| [`carol@three`](./nix/carol@three.md) | `minimum` (ホストで選んだ) | WSL · win/ を配る | 5 / 49 |"
             files."README.md"
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"

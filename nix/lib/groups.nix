@@ -4,7 +4,7 @@
 # なる。グループはカテゴリのラベルでなく、道具の集合。2 つで、minimum ⊂ all:
 #
 #   minimum   どの PC にも初めからあってほしいもの。switch の無い基本の道具 (下の base。常に入る) と、minimum = true の道具の switch
-#             (証明書の束・掃除・Windows の Chrome)。グループを書かないホストもこれ。ほとんどのホストは minimum にして、使う道具をホストのファイルで足す
+#             (証明書の束・掃除)。グループを書かないホストもこれ。ほとんどのホストは minimum にして、使う道具をホストのファイルで足す
 #   all       道具を全部 (minimum の全部と、ほかの道具の switch の全部)
 #
 # 道具の既定は「グループに入る && そのマシンで効く」。効くかは 2 つで決まる:
@@ -50,7 +50,7 @@ let
     {
       name = "minimum";
       label = "最低限";
-      description = "どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ)";
+      description = "どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ)";
     }
     {
       name = "all";
@@ -475,9 +475,9 @@ let
     # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch (WSL の setup に同じ手順は無い)
     (windowsFilesTool "windowsThorium" "Windows の Thorium Reader" "thorium" { })
     # Windows の Google Chrome (winget の Google.Chrome。machine スコープの MSI で、入れるときだけ UAC の確認が出る)。入っていなければ入れるだけで、
-    # 版は固定しない (Chrome が自分で上げる)。どの PC にも初めからあってほしいブラウザなので minimum に入れる。Windows の runner の手順 chrome
-    # だけが読む switch (WSL の setup に同じ手順は無い)
-    (windowsFilesTool "windowsChrome" "Windows の Google Chrome" "chrome" { minimum = true; })
+    # 版は固定しない (Chrome が自分で上げる)。UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない (使うホストが書く。
+    # windowsAgy の /browser も要る)。Windows の runner の手順 chrome だけが読む switch (WSL の setup に同じ手順は無い)
+    (windowsFilesTool "windowsChrome" "Windows の Google Chrome" "chrome" { })
     # Windows の 1Password のデスクトップアプリ (winget の AgileBits.1Password の MSIX。UAC は出ない)。入っていなければ入れるだけで、版は固定しない
     # (1Password が自分で上げる)。Windows の runner の手順 1password だけが読む switch (WSL の setup に同じ手順は無い)。1Password を使う設定
     # (onePassword。WSL の op の wrapper・git の署名・SSH の agent) とは別の switch (アプリを入れるだけで、設定には触らない)

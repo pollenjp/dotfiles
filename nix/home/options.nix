@@ -39,7 +39,7 @@
 #   dotfiles.wsl.windowsFiles.sshd.authorizedKeys  その sshd に入れる公開鍵 (authorized_keys の行。既定 null: dotfiles は鍵を置かない)
 #   dotfiles.wsl.windowsFiles.t3Code.enable      Windows に T3 Code を winget で固定した版で入れ、設定を合わせるか (runner だけ。既定は all だけ on)
 #   dotfiles.wsl.windowsFiles.thorium.enable     Windows に Thorium Reader を winget で固定した版で入れるか (runner だけ。既定は all だけ on。UAC の確認は出ない)
-#   dotfiles.wsl.windowsFiles.chrome.enable      Windows に Google Chrome を winget で、入っていなければ入れるか (runner だけ。既定は minimum でも on。版は固定しない。入れるときだけ UAC の確認が出る)
+#   dotfiles.wsl.windowsFiles.chrome.enable      Windows に Google Chrome を winget で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。入れるときだけ UAC の確認が出る)
 #   dotfiles.wsl.windowsFiles.onePassword.enable Windows に 1Password のデスクトップアプリを winget の MSIX で、入っていなければ入れるか (runner だけ。既定は all だけ on。版は固定しない。UAC の確認は出ない)
 #   dotfiles.wsl.onePassword.windowsUserName     WSL で 1Password のパスに要る Windows ユーザー名 (既定は上の windowsUserName)
 #   dotfiles.wsl.exeExecTrace.enable             WSL から起動された .exe を祖先付きで常時記録するか (ADR 012。既定は all だけ on。WSL)
@@ -1408,7 +1408,7 @@ in
         読むのは Windows の runner だけ (手順 `agy`・`agy-browser`・`agy-files`・`agy-skills`・`agy-hooks`・`agy-keybindings`・`agy-settings`・`agy-hc-skill`・
         `agy-herdr-app-skill`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の `tools.windowsAgy` に落ちる。
         Windows の runner では、ホストの値 (dotfiles-private の `win/hosts/*.toml`) の `[tools]` に `windowsAgy = true` を書く
-        (`/browser` の依存として `windowsNodejs` と `windowsChrome` (minimum で既定 on) が要る)。
+        (`/browser` の依存として `windowsNodejs` と `windowsChrome` が要る。minimum のホストでは、その 2 つも `true` で書く)。
         `agy` は自己更新で上がるため、runner は入っていないときだけ入れ、入っている版の方が新しくても下げない (win/README.md の「Antigravity (agy)」)。
 
         false に戻しても、入れたものと設定は消さない (runner が見なくなるだけ)。
@@ -1627,19 +1627,19 @@ in
 
     windowsFiles.chrome.enable = lib.mkOption {
       type = lib.types.bool;
-      # minimum の道具 (lib/groups.nix の minimum = true)。どのグループでも、win/ を配るマシンで on
-      default = config.dotfiles.wsl.windowsFiles.enable;
-      defaultText = lib.literalExpression "config.dotfiles.wsl.windowsFiles.enable";
-      example = false;
+      default = config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable;
+      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.windowsFiles.enable'';
+      example = true;
       description = ''
         Windows に Google Chrome (winget の `Google.Chrome`。machine スコープの MSI) が入っていなければ入れるマシンか。
-        既定はどのグループでも on (minimum の道具。win/ を配るマシン)。入れたくないホストは false を書く。
+        既定はグループで決まる (all なら win/ を配るマシンで on、minimum なら off)。minimum のホストで入れるなら true を書く。
+        入れるときに UAC の確認が出るので、UAC の確認を通せない PC (会社の PC など) では書かない。
 
         読むのは Windows の runner だけ (手順 `chrome`。WSL の setup に同じ手順は無い)。値は `~/.local/state/dotfiles/group.json` の
         `tools.windowsChrome` に落ちるが、WSL の setup は使わない。Windows の runner では、ホストの値 (dotfiles-private の
-        `win/hosts/*.toml`) の `[tools]` に `windowsChrome = false` を書くと止まる。版は固定しない (Chrome が自分で上げる。winget pin も
-        足さない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れた Chrome も) 何もしない。入れるときだけ
-        UAC の確認が 1 回出る (win/README.md の「Google Chrome」)。
+        `win/hosts/*.toml`) の `[tools]` に `windowsChrome = true` を書く (`windowsAgy` の `/browser` も要る)。版は固定しない (Chrome が
+        自分で上げる。winget pin も足さない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れた Chrome も)
+        何もしない。入れるときだけ UAC の確認が 1 回出る (win/README.md の「Google Chrome」)。
 
         false に戻しても、入れたものは消さない (runner が見なくなるだけ)。
       '';
