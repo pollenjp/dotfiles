@@ -19,6 +19,9 @@
 //!
 //! - 既定のアカウントの名前 (steps::claude_accounts::DEFAULT_ACCOUNTS) が、Linux の claude.nix が sandbox のホストに書く claude-accounts.json と
 //!   同じ並び (claude-account の既定の personal・work)
+//! - 宣言のある既定のアカウント (token のアカウントにするもの。accounts::token_defaults が runner の書く claude-tokens.json から読む) が、同じ
+//!   宣言の Linux の claude.nix が claude-account の package に渡す tokenDefaults (lib.mkHome で組んだ作り物のホストの passthru) と同じ並び
+//!   (dotfiles-private の ADR 136・150)
 //! - agent-selector (nix/pkgs/agent-selector) が Windows で並べる既定のアカウント (WINDOWS_DEFAULT_ACCOUNTS) とアカウントに使えない名前
 //!   (RESERVED) が、runner の DEFAULT_ACCOUNTS・accounts::RESERVED と同じ並び (selector は別の crate なので、源の const の行を読む。nix は要らない)
 //! - 略語 c・cs・claude-selector・a・agy-selector・x・codex-selector の中身が、fish の abbr (nix/home/modules/fish.nix)・bash の alias
@@ -34,8 +37,9 @@
 
 mod common;
 
-use common::which;
+use common::{TempDir, which};
 use dotfiles_win::host::{Groups, claude_tokens_json, parse};
+use dotfiles_win::steps::claude_accounts::DEFAULT_ACCOUNTS;
 use dotfiles_win::steps::claude_env::{GIT_CONFIG, VARS};
 use std::path::Path;
 use std::process::Command;
@@ -698,6 +702,77 @@ fn claude_tokens_shapes_reject_like_nix() {
         linux,
         vec![false, false, false, false, false, false, true, true]
     );
+}
+
+/// Linux の dotfiles の `lib.mkHome` で claude.tokens に宣言を書いた作り物のホスト (Claude Code あり) を組み、claude-account の package に
+/// 渡った tokenDefaults (passthru) を返す `tokenDefaultsOf` を使う Nix の式 `expr` を評価した JSON (読み方は claude_tokens_nix と同じ)
+fn claude_home_nix(expr: &str) -> serde_json::Value {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; lib = flake.inputs.nixpkgs.lib; \
+         tokenDefaultsOf = tokens: (lib.findFirst (p: (p.name or \"\") == \"claude-account\") {{ tokenDefaults = null; }} \
+         (flake.lib.mkHome {{ username = \"tester\"; system = builtins.currentSystem; claude = {{ enable = true; inherit tokens; }}; }}).config.home.packages).tokenDefaults; \
+         in {expr}"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない")
+}
+
+/// 既定のアカウントのうち token のアカウントにするもの (宣言がスイッチ。dotfiles-private の ADR 136・150) が、同じ宣言の Linux の claude.nix が
+/// claude-account の package に渡す tokenDefaults と同じ並び (宣言なし・personal・work・両方 (宣言の並びは逆)・既定でない名前だけ・既定と既定で
+/// ない名前)。runner の側は、ホストの値から runner が書く claude-tokens.json を、launcher・claude-account と同じ口 (accounts::token_defaults) で読む
+#[test]
+fn token_defaults_match_claude_nix() {
+    if !nix_available() {
+        return;
+    }
+    let n = |names: &[&'static str]| -> Vec<ClaudeTokenDecl<'static>> {
+        names.iter().map(|x| (*x, None, None)).collect()
+    };
+    let cases: Vec<Vec<ClaudeTokenDecl>> = vec![
+        vec![],
+        n(&["personal"]),
+        n(&["work"]),
+        n(&["work", "personal"]),
+        n(&["alt"]),
+        n(&["alt", "personal"]),
+    ];
+    let mut ours: Vec<Vec<String>> = Vec::new();
+    let mut nix_list = String::from("map tokenDefaultsOf [ ");
+    for decls in &cases {
+        let (toml_text, nix) = claude_token_decls(decls);
+        let json = claude_tokens_json(
+            &parse(&toml_text, Path::new("h.toml"), Groups::embedded().unwrap())
+                .unwrap()
+                .claude_tokens,
+        );
+        let t = TempDir::new("token-defaults");
+        t.write("home/.local/state/dotfiles/claude-tokens.json", &json);
+        ours.push(
+            dotfiles_win::accounts::token_defaults(&t.join("home"), &DEFAULT_ACCOUNTS).unwrap(),
+        );
+        nix_list.push_str(&format!("({nix}) "));
+    }
+    nix_list.push(']');
+    let linux: Vec<Vec<String>> = serde_json::from_value(claude_home_nix(&nix_list)).unwrap();
+    assert_eq!(ours, linux);
+    // 宣言した既定のアカウントが token になる場合と、ならない場合の両方がある (どちらかに寄った比べ方になっていない)
+    assert!(linux.iter().any(Vec::is_empty) && linux.iter().any(|v| v.len() == 2));
 }
 
 #[test]

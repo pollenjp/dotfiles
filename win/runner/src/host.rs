@@ -54,6 +54,8 @@
 //! [claude.tokens.alt]                  # この PC のアカウント alt (claude-account add alt --mode token) に置いた claude setup-token の token (Nix の dotfiles.claude.tokens と同じ)
 //! label = "alt"                        # token の呼び名 (同じ token を置いたホスト・アカウントで同じにする)。書かなければアカウントの名前
 //! item = "op://<vault>/<項目>/<欄>"     # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
+//!
+//! [claude.tokens.personal]             # 既定のアカウント claude-personal を token で起こす (宣言がスイッチ。accounts::token_defaults)
 //! ```
 
 use std::collections::BTreeMap;

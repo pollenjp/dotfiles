@@ -77,7 +77,7 @@ AI は sync を流さず、PR の本文と報告に「merge の後に Linux の 
 | 値の表 | `[power]` (画面を消す・スリープ・休止状態の分とスクリーンセーバー)・`[wsl]` (distro と名前)・`[notion] profile`・`[sshd]` など、on にした道具の効く値。書かなければ README の既定 |
 | `[runner] enable` | 書かない (やめた設定。runner がいつも全部の手順を流す。書いてあれば runner は読まずに警告するので、移すときに行を消す) |
 | `[runner] min_version` | 書くなら、その TOML が要る dotfiles の版 (dotfiles-private の `win/hosts/README.md`) |
-| token の宣言 | この PC に置く Notion の API キー・claude の token があれば、`[notion.tokens.*]`・`[claude.tokens.*]` に種類と 1Password の参照を書く (値は書かない) |
+| token の宣言 | この PC に置く Notion の API キー・claude の token があれば、`[notion.tokens.*]`・`[claude.tokens.*]` に種類と 1Password の参照を書く (値は書かない)。既定のアカウントを token で起こすなら `[claude.tokens.personal]`・`[claude.tokens.work]` (素の claude の `default` は書けない) |
 
 ### 3. 確かめる (確認の形)
 

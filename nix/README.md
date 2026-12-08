@@ -4847,7 +4847,8 @@ claude                                # token で起きる
 - `remove` で既定のアカウントは消せない。token をやめるなら宣言を外して switch し、`~/.config/claude-accounts/<名前>.env` を消す
 - T3 Code を入れるホストの `t3`（T3 Code の Claude のアカウント）は宣言できない（評価で止まる）。T3 Code は `claude-t3` の launcher を
   通らずに `~/.claude-t3` で Claude を起こすので、token が届かない
-- Windows の既定のアカウントは今までどおり subscription（Windows のホストの宣言に `personal` を書くと、Windows の棚卸しが「直す」と出す）
+- Windows の既定のアカウントも同じ決まり（ホストの値に `[claude.tokens.<名前>]` を書いて `dotfiles apply`。launcher と `claude-account` が
+  手順 `claude-tokens` の書く `claude-tokens.json` を使うたびに読む。[`win/README.md`「既定のアカウントを token で起こす」](../win/README.md#既定のアカウントを-token-で起こす-personalwork)）
 - 前に `/login` していたアカウントを宣言で token にしても、`~/.claude-<名前>/.credentials.json` は残る。token（`CLAUDE_CODE_OAUTH_TOKEN`）は
   `/login` の資格情報より先に効く
 
@@ -4856,7 +4857,7 @@ claude                                # token で起きる
 
 ```sh
 claude-account list                   # personal の種類が token
-claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push でも入る)
+claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push --host <このホストの machine> --label <呼び名> でも入る)
 claude-account check personal         # 0 なら使える (値は出さない)
 claude-personal                       # token で起きる
 ```

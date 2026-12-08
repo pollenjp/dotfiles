@@ -3,7 +3,7 @@
 //! | | 既定 | 登録 (`claude-account add` で足す) |
 //! | --- | --- | --- |
 //! | 名前 | `personal`・`work` (`steps::claude_accounts::DEFAULT_ACCOUNTS`) | 名前の規則に合い、[`RESERVED`] (`account`・`selector`) と既定の名前でないもの |
-//! | 種類 | subscription | subscription か token |
+//! | 種類 | subscription。ホストの値の宣言 `[claude.tokens.<名前>]` のあるものは token ([`token_defaults`]。Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ。dotfiles-private の docs/adr/150_win_default_account_token_*) | subscription か token |
 //! | 置き場 | runner の手順 `claude-accounts` が作る | `%USERPROFILE%\.config\claude-accounts\accounts.json` (マシンごと) |
 //!
 //! 登録の形は `{"version":1,"accounts":{"<名前>":{"mode":"subscription"|"token"}}}` (Linux の claude-account と同じ。書くのは
@@ -172,15 +172,40 @@ fn parse(text: &str) -> Result<Registry, String> {
     Ok(Registry { accounts: out })
 }
 
-/// 名前の種類と元。既定でも登録でもなければ None
-pub fn lookup(name: &str, defaults: &[&str], registry: &Registry) -> Option<(Mode, Origin)> {
+/// 名前の種類と元。既定は subscription で、`token_defaults` (この PC で token のアカウントにする既定。[`token_defaults`]) にあれば token。
+/// 登録は既定でない名前だけを見る。既定でも登録でもなければ None
+pub fn lookup(
+    name: &str,
+    defaults: &[&str],
+    token_defaults: &[String],
+    registry: &Registry,
+) -> Option<(Mode, Origin)> {
     if defaults.contains(&name) {
-        return Some((Mode::Subscription, Origin::Default));
+        let mode = if token_defaults.iter().any(|t| t == name) {
+            Mode::Token
+        } else {
+            Mode::Subscription
+        };
+        return Some((mode, Origin::Default));
     }
     registry
         .accounts
         .get(name)
         .map(|m| (*m, Origin::Registered))
+}
+
+/// 既定のアカウント (`defaults`) のうち、この PC では token のアカウントにするもの (既定の並び)。ホストの値の宣言 `[claude.tokens.<名前>]` が
+/// スイッチ (Linux の claude.nix が claude-account に渡す tokenDefaults と同じ決まり。dotfiles-private の docs/adr/136_default_account_token_*・
+/// docs/adr/150_win_default_account_token_*)。Windows には Nix の評価のような時が無いので、runner の手順 claude-tokens が宣言から書く
+/// claude-tokens.json (`token_audit::decl_path`) を、使うたびに読む。ファイルが無ければ空 (宣言の入る前の dotfiles。今までどおり subscription)。
+/// 読めない形なら Err (直し方つきの文。頭に誰の文かは付けない): 宣言したのかを決められないので、呼ぶ側は既定のアカウントを使わずに止まる
+pub fn token_defaults(home: &Path, defaults: &[&str]) -> Result<Vec<String>, String> {
+    let declared = crate::token_audit::declared_names(home)?;
+    Ok(defaults
+        .iter()
+        .filter(|d| declared.contains(**d))
+        .map(|d| d.to_string())
+        .collect())
 }
 
 /// 既定と登録の名前 (既定の順のあと、登録を名前の順。既定と同じ名前は 1 つ)
@@ -200,7 +225,10 @@ mod tests {
     //!
     //! - 名前の形 (英小文字・数字で始まり、英小文字・数字・- と _ だけ)
     //! - 登録: 無ければ空・書いて読み直すと同じ・version・accounts・mode が違う形と、使えない名前 (account・selector も) は Err (パスを出す)
-    //! - 種類と元: 既定は subscription、登録はその種類、どちらでもなければ None。名前の並び (既定のあとに登録)
+    //! - 種類と元: 既定は subscription で、宣言のある既定 (token_defaults) は token。登録はその種類 (既定と同じ名前の登録は読まない)、
+    //!   どちらでもなければ None。名前の並び (既定のあとに登録)
+    //! - 宣言のある既定: claude-tokens.json の名前のうち既定のもの (既定の並び)。ファイルが無ければ空、読めない形なら Err (直し方つき。
+    //!   中身の字は出さない)
 
     use super::*;
     use crate::testutil::TempDir;
@@ -271,19 +299,79 @@ mod tests {
         let mut r = Registry::default();
         r.accounts.insert("token1".into(), Mode::Token);
         r.accounts.insert("a2".into(), Mode::Subscription);
+        // 既定と同じ名前の登録は読まない (既定の種類は宣言で決まる)
+        r.accounts.insert("work".into(), Mode::Token);
         let d = ["personal", "work"];
+        let none: [String; 0] = [];
         assert_eq!(
-            lookup("work", &d, &r),
+            lookup("work", &d, &none, &r),
             Some((Mode::Subscription, Origin::Default))
         );
+        // 宣言のある既定のアカウント (token_defaults) は token。宣言の無い既定は subscription のまま
+        let personal = ["personal".to_string()];
         assert_eq!(
-            lookup("token1", &d, &r),
+            lookup("personal", &d, &personal, &r),
+            Some((Mode::Token, Origin::Default))
+        );
+        assert_eq!(
+            lookup("work", &d, &personal, &r),
+            Some((Mode::Subscription, Origin::Default))
+        );
+        // 既定でない名前は、token_defaults に紛れても登録で決まる
+        assert_eq!(
+            lookup("token1", &d, &none, &r),
             Some((Mode::Token, Origin::Registered))
         );
-        assert_eq!(lookup("nosuch", &d, &r), None);
+        assert_eq!(
+            lookup("a2", &d, &["a2".to_string()], &r),
+            Some((Mode::Subscription, Origin::Registered))
+        );
+        assert_eq!(lookup("nosuch", &d, &["nosuch".to_string()], &r), None);
         assert_eq!(all_names(&d, &r), ["personal", "work", "a2", "token1"]);
         assert_eq!(Mode::parse("token"), Some(Mode::Token));
         assert_eq!(Mode::parse("x"), None);
         assert_eq!(Mode::Subscription.as_str(), "subscription");
+    }
+
+    /// 宣言 (runner の手順 claude-tokens が書く claude-tokens.json) のある既定のアカウントだけが token になる (既定の並び)。ファイルが
+    /// 無ければ空、読めない形なら直し方つきの Err (中身の字は出さない)
+    #[test]
+    fn token_defaults_follow_the_declarations() {
+        let t = TempDir::new("token-defaults");
+        let home = t.path().join("home");
+        let decl = "home/.local/state/dotfiles/claude-tokens.json";
+        let d = ["personal", "work"];
+        assert_eq!(token_defaults(&home, &d), Ok(vec![]));
+        t.write(decl, "{\"accounts\":{}}\n");
+        assert_eq!(token_defaults(&home, &d), Ok(vec![]));
+        t.write(
+            decl,
+            "{\"accounts\":{\"3s\":{\"item\":null,\"label\":\"3s\"},\"personal\":{\"item\":\"op://v/i/f\",\"label\":\"personal\"}}}\n",
+        );
+        assert_eq!(token_defaults(&home, &d), Ok(vec!["personal".to_string()]));
+        // 宣言のファイルの並びによらず、既定の並び
+        t.write(
+            decl,
+            "{\"accounts\":{\"work\":{\"item\":null,\"label\":\"w\"},\"personal\":{\"item\":null,\"label\":\"p\"}}}\n",
+        );
+        assert_eq!(
+            token_defaults(&home, &["work", "personal"]),
+            Ok(vec!["work".to_string(), "personal".to_string()])
+        );
+        assert_eq!(
+            token_defaults(&home, &d),
+            Ok(vec!["personal".to_string(), "work".to_string()])
+        );
+        for bad in [
+            "{\"accounts\":[",
+            "{\"accounts\":{\"sk-ant-oat01-do-not-print\":{\"item\":null,\"label\":\"x\"}}}\n",
+        ] {
+            t.write(decl, bad);
+            let e = token_defaults(&home, &d).unwrap_err();
+            assert!(e.contains("claude-tokens.json"), "{e}");
+            assert!(e.contains("dotfiles apply --steps claude-tokens"), "{e}");
+            assert!(!e.contains("sk-ant-"), "{e}");
+            assert!(!e.starts_with("claude-account: "), "{e}");
+        }
     }
 }

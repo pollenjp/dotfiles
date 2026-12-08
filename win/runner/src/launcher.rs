@@ -10,8 +10,11 @@
 //! 「バッチ ジョブを終了しますか」を出すため。
 //!
 //! アカウントの種類 (`crate::accounts`。dotfiles-private の docs/adr/082_claude_token_accounts_*): 既定 (personal・work) と、`claude-account add`
-//! で足した登録 (`%USERPROFILE%\.config\claude-accounts\accounts.json`)。どちらでもない名前は起こさない (2)。token のアカウントは、token のファイル
-//! を読み (`crate::token`)、`CLAUDE_CODE_OAUTH_TOKEN` に入れて起こす。exe の名前が `claude-account` なら管理のコマンド (`crate::account_cli`)。
+//! で足した登録 (`%USERPROFILE%\.config\claude-accounts\accounts.json`)。どちらでもない名前は起こさない (2)。既定は subscription で、ホストの値の
+//! 宣言 `[claude.tokens.<名前>]` のあるもの (runner の手順 claude-tokens が書く claude-tokens.json に名前があるもの) は token
+//! (`accounts::token_defaults`。dotfiles-private の docs/adr/150_win_default_account_token_*)。token のアカウントは、token のファイルを読み
+//! (`crate::token`)、`CLAUDE_CODE_OAUTH_TOKEN` に入れて起こす。token が無ければ起こさずに置き方を出す (`/login` に黙って落とさない)。exe の名前が
+//! `claude-account` なら管理のコマンド (`crate::account_cli`)。
 
 use crate::accounts::{self, Mode, Registry};
 use crate::link::{link_target, same_path};
@@ -175,13 +178,16 @@ pub fn prepare(
             format!("{cmd}: 環境変数 USERPROFILE がありません (~/.claude-{name} を決められない)"),
         ));
     };
-    // 既定か登録か (どちらでもなければ起こさない)。既定は登録を読まずに決める (登録が壊れていても既定は起きる)
+    // 既定か登録か (どちらでもなければ起こさない)。既定は登録を読まずに、宣言 (claude-tokens.json) で種類を決める (登録が壊れていても既定は
+    // 起きる。宣言が読めなければ、どちらの認証で起こすかを決められないので起こさない。/login に黙って落とさない)
     let found = if DEFAULT_ACCOUNTS.contains(&name) {
-        Some((Mode::Subscription, accounts::Origin::Default))
+        let tokens = accounts::token_defaults(&home, &DEFAULT_ACCOUNTS)
+            .map_err(|e| (1, format!("{cmd}: {e}")))?;
+        accounts::lookup(name, &DEFAULT_ACCOUNTS, &tokens, &Registry::default())
     } else {
         let registry = Registry::load(&accounts::registry_path(&home))
             .map_err(|e| (1, format!("{cmd}: {e}")))?;
-        accounts::lookup(name, &DEFAULT_ACCOUNTS, &registry)
+        accounts::lookup(name, &DEFAULT_ACCOUNTS, &[], &registry)
     };
     let Some((mode, origin)) = found else {
         return Err((
@@ -240,7 +246,7 @@ pub fn prepare(
         Mode::Token => {
             let file = token::file(&home, name);
             let stored = token::load(&file)
-                .map_err(|p| (1, token::problem_message(&cmd, name, &file, &p)))?;
+                .map_err(|p| (1, token::problem_message(&cmd, name, &file, &p, origin)))?;
             Some(token::plan(&cmd, name, stored, env, path)?)
         }
     };
@@ -399,6 +405,8 @@ mod tests {
     //!   通るときは PATH の最初の claude と薄い dir
     //! - 既定でも登録でもない名前は 2 (claude-account add を出す)。登録の一覧が壊れていれば 1
     //! - token のアカウント: token のファイルが無ければ 1 と忠告 (set-token)。平文なら Plan::Plain を返す (読むのは run)
+    //! - 宣言 (claude-tokens.json) のある既定のアカウントは token のアカウント (忠告は宣言とブラウザのある端末の setup-token)。宣言の無い既定は
+    //!   subscription (token のファイルを読まない)。既定は登録を読まない。宣言が読めない形なら、既定は 1 (直し方つき)
 
     use super::*;
     use crate::testutil::{FakeSys, TempDir, fake_file_symlink, fake_mklink};
@@ -611,6 +619,61 @@ mod tests {
         let l = prepare("token1", &h.env(), Some(&path)).unwrap();
         assert_eq!(l.token, Some(token::Plan::Plain("dummy-plain-9".into())));
         assert_eq!(l.config_dir, h.home().join(".claude-token1"));
+    }
+
+    /// 宣言 (claude-tokens.json) のある既定のアカウントは token のアカウント: token のファイルが無ければ 1 と宣言の忠告、平文なら Plan::Plain。
+    /// 宣言の無い既定のアカウントは subscription (token のファイルがあっても読まない)。既定は登録を読まない。宣言が読めない形なら、既定は
+    /// どちらの認証で起こすかを決められないので 1 (直し方つき)
+    #[test]
+    fn prepare_declared_default_uses_the_token() {
+        let h = Home::new();
+        h.t.write(
+            "home/.local/state/dotfiles/claude-tokens.json",
+            "{\"accounts\":{\"personal\":{\"item\":null,\"label\":\"personal\"}}}\n",
+        );
+        h.t.write(
+            "home/.config/claude-accounts/accounts.json",
+            "{\"version\":1,\"accounts\":[",
+        );
+        for name in ["personal", "work"] {
+            if !h.prepare_link(name, &h.home().join(".claude").join("settings.json")) {
+                return;
+            }
+            h.link_projects(name);
+        }
+        let path = h.path_var();
+        let (code, msg) = prepare("personal", &h.env(), Some(&path)).unwrap_err();
+        assert_eq!(code, 1, "{msg}");
+        assert!(msg.contains("token がありません"), "{msg}");
+        assert!(msg.contains("[claude.tokens.personal]"), "{msg}");
+        assert!(msg.contains("claude-account set-token personal"), "{msg}");
+        assert!(!msg.contains("accounts.json"), "{msg}");
+        h.t.write(
+            "home/.config/claude-accounts/personal.env",
+            "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-8\n",
+        );
+        let l = prepare("personal", &h.env(), Some(&path)).unwrap();
+        assert_eq!(l.token, Some(token::Plan::Plain("dummy-plain-8".into())));
+        assert_eq!(l.config_dir, h.home().join(".claude-personal"));
+        h.t.write(
+            "home/.config/claude-accounts/work.env",
+            "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-9\n",
+        );
+        assert_eq!(prepare("work", &h.env(), Some(&path)).unwrap().token, None);
+        h.t.write(
+            "home/.local/state/dotfiles/claude-tokens.json",
+            "{\"accounts\":[",
+        );
+        for name in ["personal", "work"] {
+            let (code, msg) = prepare(name, &h.env(), Some(&path)).unwrap_err();
+            assert_eq!(code, 1, "{msg}");
+            assert!(msg.starts_with(&format!("claude-{name}: ")), "{msg}");
+            assert!(msg.contains("claude-tokens.json"), "{msg}");
+            assert!(
+                msg.contains("dotfiles apply --steps claude-tokens"),
+                "{msg}"
+            );
+        }
     }
 
     #[test]
