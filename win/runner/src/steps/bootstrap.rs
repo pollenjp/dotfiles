@@ -5,8 +5,8 @@
 //! 確かめるだけ。apply でも bootstrap は流さない (UAC と gh のログインを runner の中で待たない。揃えるのは人が bootstrap を流す)。
 //! どのホストでも on。道具の switch `pjpPrivateRepos` (pollenjp の private な repo を使うホスト) が on なら `-Private` を付けて、
 //! gh とそのログイン・dotfiles-private・agent-skills-private の clone と、Build Tools・rustup (agent-skills-private の道具を cargo で作る) も確かめる。
-//! `pjpPrivateRepos` が off で `windowsGh` が on なら `-Gh` を付けて、gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。
-//! 両方 off なら gh を使わない既定の形 (public な dotfiles の clone と、手元のホストの値 `%USERPROFILE%\.config\dotfiles\host.toml`。Build Tools と
+//! `pjpPrivateRepos` が off で `windowsGh` が on なら `-Gh` を付けて、gh とそのログイン・public な dotfiles と agent-skills の clone と手元のホストの値を確かめる。
+//! 両方 off なら gh を使わない既定の形 (public な dotfiles と agent-skills の clone と、手元のホストの値 `%USERPROFILE%\.config\dotfiles\host.toml`。Build Tools と
 //! rustup は見ない: runner は配った exe で動けるので、`-Rust` は付けない) を確かめる (win/README.md の
 //! 「bootstrap (新しい Windows で最初に流す)」・dotfiles-private の docs/adr/111_win_runner_without_gh_*・docs/adr/117_win_runner_exe_release_*。
 //! 前は claudePrivateSkills のホストだけ on だった: ADR 094)。

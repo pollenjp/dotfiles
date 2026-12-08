@@ -12,10 +12,10 @@
 #   - 引数: --self-update の直後の --dry-run・-h・--help を読み、- で始まらない最初の引数から後ろを runner の引数にする (runner の引数の中の
 #     --dry-run は runner のもの)。知らない option は誤り (大文字小文字を区別する)
 #   - GitHub の URL (ssh・ssh://・https) だけを gh の資格情報で通し、組は nix/lib/git-via-gh.nix と同じ (前に github.com の helper を空にする 1 組)
-#   - 3 つの clone を fetch して fast-forward し、進めた commit を新しい順に出す。最新なら最新と出す。未追跡のファイルは数えない
+#   - 4 つの clone を fetch して fast-forward し、進めた commit を新しい順に出す。最新なら最新と出す。未追跡のファイルは数えない
 #   - clone が無い・git の repo でない・未 commit の変更 (作業ツリー・index)・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できない
 #     (分かれた・進めると上書きされる未追跡のファイル) ものは ⚠ を出して進めず、ほかの clone は続け、終了コードは 1
-#   - private な repo (dotfiles-private・claude-skills) の clone が無いのは「このホストでは使わない」の · (色なし) で、終了コードを変えず、締めの
+#   - private な repo (dotfiles-private・claude-skills) と公開の agent-skills の clone が無いのは「このホストでは使わない」の · (色なし) で、終了コードを変えず、締めの
 #     ⚠️ の行にも runner の後の繰り返しにも出さない。dotfiles の clone が無いのは今までどおり ⚠
 #   - 見出しは gh の有無で替える (gh が無ければ、GitHub の remote は資格情報なしの HTTPS で取ると出す)
 #   - --dry-run は fetch だけして (remote-tracking の ref は進む)、進める commit を出し、HEAD も runner も動かさない
@@ -188,27 +188,30 @@ Test-Case '結果の行: 使わない clone は · で、色なし' '· claude-s
 
 # Update-DotfilesClone: private な repo の clone が無いのは使わない (unused)、dotfiles の clone が無いのは ⚠ (skipped)
 $noDir = Join-Path ([IO.Path]::GetTempPath()) ('self-update-none-' + [guid]::NewGuid())
-Test-Case 'clone が無い: dotfiles-private と agent-skills-private と claude-skills は使わない clone (unused)' 'unused unused unused' {
-    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
+Test-Case 'clone が無い: dotfiles-private と agent-skills-private と claude-skills と agent-skills は使わない clone (unused)' 'unused unused unused unused' {
+    "$((Update-DotfilesClone -Name 'dotfiles-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills-private' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').State) $((Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git 'git' -GhPath '').State)"
 }
 # Resolve-DotfilesCloneNames: agent-skills-private があればそれを、無ければ claude-skills を選ぶ
 $resolveRoot = Join-Path ([IO.Path]::GetTempPath()) ('self-update-resolve-' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Force -Path $resolveRoot
 try {
-    Test-Case 'clone 名の解決: 何も無ければ claude-skills' 'dotfiles dotfiles-private claude-skills' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
+    Test-Case 'clone 名の解決: 何も無ければ claude-skills (agent-skills は最後)' 'dotfiles dotfiles-private claude-skills agent-skills' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $resolveRoot 'agent-skills-private')
-    Test-Case 'clone 名の解決: agent-skills-private があればそれを優先' 'dotfiles dotfiles-private agent-skills-private' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
+    Test-Case 'clone 名の解決: agent-skills-private があればそれを優先' 'dotfiles dotfiles-private agent-skills-private agent-skills' { (Resolve-DotfilesCloneNames -Root $resolveRoot) -join ' ' }
 } finally {
     Remove-Item -LiteralPath $resolveRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 Test-Case 'clone が無い: 使わない clone の文は -Private の bootstrap を指す' 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 -Private で clone する)' {
     (Update-DotfilesClone -Name 'claude-skills' -Directory $noDir -Git 'git' -GhPath '').Message
 }
+Test-Case 'clone が無い: agent-skills の文は (-Private でない) bootstrap を指す' 'clone が無い (このホストでは使わない。使うホストは win\bootstrap\Install-Bootstrap.ps1 で clone する)' {
+    (Update-DotfilesClone -Name 'agent-skills' -Directory $noDir -Git 'git' -GhPath '').Message
+}
 Test-Case 'clone が無い: dotfiles は ⚠ (skipped) のまま' 'skipped' { (Update-DotfilesClone -Name 'dotfiles' -Directory $noDir -Git 'git' -GhPath '').State }
 
 # Get-DotfilesSelfUpdateHeading: gh の有無で見出しを替える
-Test-Case '見出し: gh があれば gh の資格情報で通す' '==> dotfiles --self-update: 3 つの clone を進める (fetch して fast-forward。GitHub の remote は gh の資格情報で HTTPS を通す)' { Get-DotfilesSelfUpdateHeading -HaveGh $true }
-Test-Case '見出し: gh が無ければ資格情報なしの HTTPS で取る' '==> dotfiles --self-update: 3 つの clone を進める (fetch して fast-forward。gh が無いので、GitHub の remote は資格情報なしの HTTPS で取る。public な repo だけ取れる)' { Get-DotfilesSelfUpdateHeading -HaveGh $false }
+Test-Case '見出し: gh があれば gh の資格情報で通す' '==> dotfiles --self-update: clone を進める (fetch して fast-forward。GitHub の remote は gh の資格情報で HTTPS を通す)' { Get-DotfilesSelfUpdateHeading -HaveGh $true }
+Test-Case '見出し: gh が無ければ資格情報なしの HTTPS で取る' '==> dotfiles --self-update: clone を進める (fetch して fast-forward。gh が無いので、GitHub の remote は資格情報なしの HTTPS で取る。public な repo だけ取れる)' { Get-DotfilesSelfUpdateHeading -HaveGh $false }
 
 $noticeDir = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-self-update-tests-" + [Guid]::NewGuid())
 $null = New-Item -ItemType Directory -Force -Path $noticeDir
@@ -272,7 +275,7 @@ if ($realGit.Count -eq 0) {
         [IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
     }
 
-    # 一時の HOME に、3 つの repo の remote (bare) と、それを clone した ghq の clone を作る。seed は remote に commit を足すための作業場。
+    # 一時の HOME に、4 つの repo の remote (bare) と、それを clone した ghq の clone を作る。seed は remote に commit を足すための作業場。
     # dotfiles には runner の Cargo.toml (-NoRunner なら無し)・dotfiles.ps1・この script の写し (dotfiles 関数が clone の中から呼ぶ) を置く
     function New-Fixture {
         param([switch]$NoRunner, [switch]$WithLauncher)
@@ -424,7 +427,7 @@ if ($realGit.Count -eq 0) {
     # 子の pwsh は同じ PATH を継ぐので、見出しは gh の有無で決まる
     $heading = Get-DotfilesSelfUpdateHeading -HaveGh ([bool](Find-DotfilesApplication -Name 'gh'))
 
-    # --- 3 つとも遅れている: 進め、進めた commit を出す。dotfiles.ps1 が変わり、配った写しが無いので、配ってから新しい PowerShell を開く
+    # --- 4 つとも遅れている: 進め、進めた commit を出す。dotfiles.ps1 が変わり、配った写しが無いので、配ってから新しい PowerShell を開く
     $fx = New-Fixture
     try {
         $start = @{}
@@ -433,6 +436,7 @@ if ($realGit.Count -eq 0) {
         $d2 = Add-RemoteCommit $fx 'dotfiles' 'docs.txt' "docs`n" 'dotfiles 3'
         $p1 = Add-RemoteCommit $fx 'dotfiles-private' 'README.md' "v2`n" 'private 2'
         $c1 = Add-RemoteCommit $fx 'claude-skills' 'README.md' "v2`n" 'skills 2'
+        $a1 = Add-RemoteCommit $fx 'agent-skills' 'README.md' "v2`n" 'agent-skills 2'
         Write-TestFile (Join-Path (Join-Path $fx.Clones 'dotfiles-private') 'untracked.txt') "x`n"
         $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
         Test-Case '子の pwsh の $HOME は一時の HOME (本物の clone に触らない)' '(home-mismatch= の行が無い)' { Get-ChildValue $out 'home-mismatch' }
@@ -445,7 +449,7 @@ if ($realGit.Count -eq 0) {
         Test-Case '進める: 未追跡のファイルがあっても進める (数えない)' "✔ dotfiles-private (main): 1 commit 進めた ($(Get-Short $start['dotfiles-private']) → $(Get-Short $p1))|    $(Get-Abbrev $fx 'dotfiles-private' $p1) private 2" {
             Get-CloneLines $out 'dotfiles-private'
         }
-        Test-Case '進める: 3 つの clone の HEAD が remote の main になる' "$d2 $p1 $c1" { @($names | ForEach-Object { Get-Rev (Join-Path $fx.Clones $_) }) -join ' ' }
+        Test-Case '進める: 4 つの clone の HEAD が remote の main になる' "$d2 $p1 $c1 $a1" { @($names | ForEach-Object { Get-Rev (Join-Path $fx.Clones $_) }) -join ' ' }
         $deployed = [IO.Path]::Combine($fx.Home, '.config', 'powershell', 'dotfiles.ps1')
         Test-Case '進める: dotfiles.ps1 が変わり、配った写しが無ければ、配ってから新しい PowerShell を開くと締めに出す' "※ dotfiles.ps1 が変わった。配った写し ($deployed) はまだ古いので、dotfiles apply で配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)" {
             $out | Where-Object { $_ -clike '※ *' }
@@ -458,7 +462,7 @@ if ($realGit.Count -eq 0) {
 
         # もう一度流すと、どれも最新。dotfiles.ps1 は変わらないので締めの行を出さない
         $again = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
-        Test-Case '進める: 最新なら最新と出す' '✔ dotfiles (main): 最新|✔ dotfiles-private (main): 最新|✔ claude-skills (main): 最新' {
+        Test-Case '進める: 最新なら最新と出す' '✔ dotfiles (main): 最新|✔ dotfiles-private (main): 最新|✔ claude-skills (main): 最新|✔ agent-skills (main): 最新' {
             @($names | ForEach-Object { Get-CloneLines $again $_ }) -join '|'
         }
         Test-Case '進める: dotfiles.ps1 が変わらなければ締めの行を出さない' 0 { @($again | Where-Object { $_ -clike '※ *' }).Count }
@@ -604,7 +608,7 @@ if ($realGit.Count -eq 0) {
         $null = New-Item -ItemType Directory -Force -Path $private
         $null = Invoke-TestGit @('-C', $skills, 'commit', '--quiet', '--allow-empty', '-m', 'local')
         $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script --dry-run apply')
-        Test-Case '--dry-run: 見出し' '==> dotfiles --self-update --dry-run: 3 つの clone の進める commit を出す (fetch だけ。fast-forward も runner もしない)' { $out | Where-Object { $_ -clike '==> *' } }
+        Test-Case '--dry-run: 見出し' '==> dotfiles --self-update --dry-run: clone の進める commit を出す (fetch だけ。fast-forward も runner もしない)' { $out | Where-Object { $_ -clike '==> *' } }
         Test-Case '--dry-run: 進められる commit を出す' "· dotfiles (main): 1 commit 進められる ($(Get-Short $startDot) → $(Get-Short $d1)。--dry-run なので進めない)|    $(Get-Abbrev $fx 'dotfiles' $d1) dotfiles 2" {
             Get-CloneLines $out 'dotfiles'
         }

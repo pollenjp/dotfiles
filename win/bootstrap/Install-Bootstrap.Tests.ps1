@@ -422,16 +422,16 @@ Test-Case 'pin add は版を渡さなければ pinning、渡せば gating (そ�
 # ---------------------------------------------------------------------------
 
 # Get-RepoTargets: clone する repo と置き場 (ghq の既定の root の下)
-Test-Case '-Private で clone するのは dotfiles・dotfiles-private・claude-skills (ssh の URL)' 'dotfiles|git@github.com:pollenjp/dotfiles.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles dotfiles-private|git@github.com:pollenjp/dotfiles-private.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles-private claude-skills|git@github.com:pollenjp/claude-skills.git|C:\Users\u\ghq\github.com\pollenjp\claude-skills' {
+Test-Case '-Private で clone するのは dotfiles・dotfiles-private・claude-skills (ssh の URL) と、public な agent-skills (HTTPS の URL)' 'dotfiles|git@github.com:pollenjp/dotfiles.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles dotfiles-private|git@github.com:pollenjp/dotfiles-private.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles-private claude-skills|git@github.com:pollenjp/claude-skills.git|C:\Users\u\ghq\github.com\pollenjp\claude-skills agent-skills|https://github.com/pollenjp/agent-skills.git|C:\Users\u\ghq\github.com\pollenjp\agent-skills' {
     (Get-RepoTargets -GhqRoot 'C:\Users\u\ghq' -Private | ForEach-Object { "$($_.Name)|$($_.Url)|$($_.Directory)" }) -join ' '
 }
-Test-Case '既定の形で clone するのは public な dotfiles だけ (資格情報なしの HTTPS の URL)' 'dotfiles|https://github.com/pollenjp/dotfiles.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles' {
+Test-Case '既定の形で clone するのは public な dotfiles と agent-skills だけ (資格情報なしの HTTPS の URL)' 'dotfiles|https://github.com/pollenjp/dotfiles.git|C:\Users\u\ghq\github.com\pollenjp\dotfiles agent-skills|https://github.com/pollenjp/agent-skills.git|C:\Users\u\ghq\github.com\pollenjp\agent-skills' {
     (Get-RepoTargets -GhqRoot 'C:\Users\u\ghq' | ForEach-Object { "$($_.Name)|$($_.Url)|$($_.Directory)" }) -join ' '
 }
 $agentSkillsGhq = Join-Path ([IO.Path]::GetTempPath()) ('install-bootstrap-agent-skills-' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($agentSkillsGhq, 'github.com', 'pollenjp', 'agent-skills-private'))
 try {
-    Test-Case '-Private で agent-skills-private が既にあればそれを対象にする' 'dotfiles dotfiles-private agent-skills-private' {
+    Test-Case '-Private で agent-skills-private が既にあればそれを対象にする' 'dotfiles dotfiles-private agent-skills-private agent-skills' {
         (Get-RepoTargets -GhqRoot $agentSkillsGhq -Private | ForEach-Object { $_.Name }) -join ' '
     }
 } finally {
@@ -498,10 +498,17 @@ function New-HostFile {
     foreach ($k in $Change.Keys) { $h[$k] = $Change[$k] }
     [pscustomobject]$h
 }
-# -Private の形で揃っている状態 (gh とログイン・3 つの clone と、Rust の道具の Build Tools・rustup)。手元のホストの値は無い (ホストの値は
+# -Private の形で揃っている状態 (gh とログイン・4 つの clone と、Rust の道具の Build Tools・rustup)。手元のホストの値は無い (ホストの値は
 # dotfiles-private から引く)
+# public な agent-skills の clone (どの形でも資格情報なしの HTTPS の URL)
+function New-AgentSkillsRepo {
+    param([hashtable]$Change = @{})
+    $repo = @{ Url = 'https://github.com/pollenjp/agent-skills.git'; Origin = 'https://github.com/pollenjp/agent-skills.git' }
+    foreach ($k in $Change.Keys) { $repo[$k] = $Change[$k] }
+    New-Repo 'agent-skills' $repo
+}
 function New-State {
-    param([hashtable]$Change = @{}, [hashtable]$Git = @{}, [hashtable]$Gh = @{}, [hashtable]$Pwsh = @{}, [hashtable]$Vs = @{}, [hashtable]$Rustup = @{}, [hashtable]$Dotfiles = @{}, [hashtable]$Private = @{})
+    param([hashtable]$Change = @{}, [hashtable]$Git = @{}, [hashtable]$Gh = @{}, [hashtable]$Pwsh = @{}, [hashtable]$Vs = @{}, [hashtable]$Rustup = @{}, [hashtable]$Dotfiles = @{}, [hashtable]$Private = @{}, [hashtable]$AgentSkills = @{})
     $s = [ordered]@{
         Elevated     = $false
         AccountAdmin = $true
@@ -518,7 +525,7 @@ function New-State {
             (New-Package 'rustup' 'rustup' 'Rustlang.Rustup' '1.29.3' $Rustup)
         )
         GhLoggedIn   = $true
-        Repos        = @((New-Repo 'dotfiles' $Dotfiles), (New-Repo 'dotfiles-private' $Private), (New-Repo 'claude-skills'))
+        Repos        = @((New-Repo 'dotfiles' $Dotfiles), (New-Repo 'dotfiles-private' $Private), (New-Repo 'claude-skills'), (New-AgentSkillsRepo $AgentSkills))
         HostFile     = (New-HostFile @{ Exists = $false; PrivateClone = $true })
     }
     foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] }
@@ -527,7 +534,7 @@ function New-State {
 # 既定の形 (-Private なし) で揃っている状態: 既定では gh も Build Tools も rustup も読まず、dotfiles を https の URL で clone し、
 # 手元のホストの値がある。-Gh は gh とそのログインを、-Rust は Build Tools と rustup を足す (-GhPkg / -Vs / -Rustup はそのときだけ効く)
 function New-PublicState {
-    param([hashtable]$Change = @{}, [hashtable]$Git = @{}, [hashtable]$GhPkg = @{}, [hashtable]$Pwsh = @{}, [hashtable]$Vs = @{}, [hashtable]$Rustup = @{}, [hashtable]$Dotfiles = @{}, [hashtable]$HostFile = @{}, [switch]$Gh, [switch]$Rust)
+    param([hashtable]$Change = @{}, [hashtable]$Git = @{}, [hashtable]$GhPkg = @{}, [hashtable]$Pwsh = @{}, [hashtable]$Vs = @{}, [hashtable]$Rustup = @{}, [hashtable]$Dotfiles = @{}, [hashtable]$AgentSkills = @{}, [hashtable]$HostFile = @{}, [switch]$Gh, [switch]$Rust)
     $repo = @{ Url = 'https://github.com/pollenjp/dotfiles.git'; Origin = 'https://github.com/pollenjp/dotfiles.git' }
     foreach ($k in $Dotfiles.Keys) { $repo[$k] = $Dotfiles[$k] }
     $items = @((New-Package 'git' 'Git for Windows' 'Git.Git' '2.56.0.4' $Git))
@@ -551,7 +558,7 @@ function New-PublicState {
         Rust         = [bool]$Rust
         Packages     = $items
         GhLoggedIn   = if ($Gh) { $true } else { $null }
-        Repos        = @((New-Repo 'dotfiles' $repo))
+        Repos        = @((New-Repo 'dotfiles' $repo), (New-AgentSkillsRepo $AgentSkills))
         HostFile     = (New-HostFile $HostFile)
     }
     foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] }
@@ -563,13 +570,14 @@ function New-FreshState {
     $s = New-State -Git $fresh -Gh $fresh -Pwsh $fresh -Vs $fresh -Rustup ($fresh + @{ SelfUpdateDisabled = $false; DefaultHost = $null }) -Dotfiles $freshRepo -Private $freshRepo
     $s.GhLoggedIn = $null
     $s.Repos[2] = New-Repo 'claude-skills' $freshRepo
+    $s.Repos[3] = New-AgentSkillsRepo $freshRepo
     $s.HostFile = New-HostFile @{ Exists = $false; PrivateClone = $false }
     $s
 }
 # まっさらな PC の既定の形 (手元のホストの値も dotfiles-private の clone も無い)。-Gh は gh も、-Rust は Build Tools と rustup も入っていない
 function New-FreshPublicState {
     param([switch]$Gh, [switch]$Rust)
-    $s = New-PublicState -Gh:$Gh -Rust:$Rust -Git $fresh -GhPkg $fresh -Pwsh $fresh -Vs $fresh -Rustup ($fresh + @{ SelfUpdateDisabled = $false; DefaultHost = $null }) -Dotfiles $freshRepo -HostFile @{ Exists = $false }
+    $s = New-PublicState -Gh:$Gh -Rust:$Rust -Git $fresh -GhPkg $fresh -Pwsh $fresh -Vs $fresh -Rustup ($fresh + @{ SelfUpdateDisabled = $false; DefaultHost = $null }) -Dotfiles $freshRepo -AgentSkills $freshRepo -HostFile @{ Exists = $false }
     $s.GhLoggedIn = $null
     $s
 }
@@ -578,22 +586,22 @@ function New-FreshPublicState {
 function Get-Kinds { param($State) (@(Get-BootstrapRows -State $State | Where-Object { $_.Kind }) | ForEach-Object { "$($_.Label)=$($_.Kind)" }) -join ' ' }
 
 Test-Case '揃っていれば直すことは無い' '' { Get-Kinds (New-State) }
-Test-Case 'まっさらな PC (-Private) は、入っていない・無いものだけ' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing gh のログイン=missing dotfiles=missing dotfiles-private=missing claude-skills=missing' { Get-Kinds (New-FreshState) }
-Test-Case 'まっさらな PC (既定の形) は gh・Build Tools・rustup の行が無く、手元のホストの値を写す (終了コード 3)' 'Git for Windows=missing PowerShell 7=missing dotfiles=missing ホストの値 (手元)=missing|3|0' {
+Test-Case 'まっさらな PC (-Private) は、入っていない・無いものだけ' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing gh のログイン=missing dotfiles=missing dotfiles-private=missing claude-skills=missing agent-skills=missing' { Get-Kinds (New-FreshState) }
+Test-Case 'まっさらな PC (既定の形) は gh・Build Tools・rustup の行が無く、手元のホストの値を写す (終了コード 3)' 'Git for Windows=missing PowerShell 7=missing dotfiles=missing agent-skills=missing ホストの値 (手元)=missing|3|0' {
     $s = New-FreshPublicState
     $rows = @(Get-BootstrapRows -State $s)
     "$(Get-Kinds $s)|$(Get-BootstrapExitCode -Rows $rows)|$(@($rows | Where-Object { $_.Label -like '*Build Tools*' -or $_.Label -like 'rustup*' }).Count)"
 }
-Test-Case 'まっさらな PC (-Rust) は、既定の形に Build Tools と rustup の行が足される (終了コード 3)' 'Git for Windows=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing dotfiles=missing ホストの値 (手元)=missing|3' {
+Test-Case 'まっさらな PC (-Rust) は、既定の形に Build Tools と rustup の行が足される (終了コード 3)' 'Git for Windows=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing dotfiles=missing agent-skills=missing ホストの値 (手元)=missing|3' {
     $s = New-FreshPublicState -Rust
     "$(Get-Kinds $s)|$(Get-BootstrapExitCode -Rows @(Get-BootstrapRows -State $s))"
 }
-Test-Case 'まっさらな PC (-Gh) は、既定の形に GitHub CLI と gh のログインの行が足される (Build Tools・rustup は無く、終了コード 3)' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing gh のログイン=missing dotfiles=missing ホストの値 (手元)=missing|3|0' {
+Test-Case 'まっさらな PC (-Gh) は、既定の形に GitHub CLI と gh のログインの行が足される (Build Tools・rustup は無く、終了コード 3)' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing gh のログイン=missing dotfiles=missing agent-skills=missing ホストの値 (手元)=missing|3|0' {
     $s = New-FreshPublicState -Gh
     $rows = @(Get-BootstrapRows -State $s)
     "$(Get-Kinds $s)|$(Get-BootstrapExitCode -Rows $rows)|$(@($rows | Where-Object { $_.Label -like '*Build Tools*' -or $_.Label -like 'rustup*' }).Count)"
 }
-Test-Case 'まっさらな PC (-Gh -Rust) は、gh と Build Tools と rustup の行が足され、手元のホストの値を写す (終了コード 3)' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing gh のログイン=missing dotfiles=missing ホストの値 (手元)=missing|3' {
+Test-Case 'まっさらな PC (-Gh -Rust) は、gh と Build Tools と rustup の行が足され、手元のホストの値を写す (終了コード 3)' 'Git for Windows=missing GitHub CLI=missing PowerShell 7=missing Visual Studio Build Tools 2022=missing rustup=missing gh のログイン=missing dotfiles=missing agent-skills=missing ホストの値 (手元)=missing|3' {
     $s = New-FreshPublicState -Gh -Rust
     "$(Get-Kinds $s)|$(Get-BootstrapExitCode -Rows @(Get-BootstrapRows -State $s))"
 }
@@ -970,7 +978,7 @@ Test-Case '既定の形は Build Tools と rustup を読まない (vswhere も r
 Test-Case '状態の Gh は、gh を入れる形 (-Gh・-Private) のときだけ真 (既定・-Gh・-Rust・-Private の順)' 'False|True|False|True' {
     "$($defaultState.Gh)|$($ghState.Gh)|$($readState.Gh)|$($privateState.Gh)"
 }
-Test-Case '-Gh は gh とそのログインを読み、Build Tools と rustup は読まず、clone 対象は dotfiles だけ' 'git gh pwsh|True|0|0|True|Git.Git GitHub.cli|dotfiles' {
+Test-Case '-Gh は gh とそのログインを読み、Build Tools と rustup は読まず、clone 対象は public な dotfiles と agent-skills だけ' 'git gh pwsh|True|0|0|True|Git.Git GitHub.cli|dotfiles agent-skills' {
     "$((@($ghState.Packages) | ForEach-Object { $_.Name }) -join ' ')|$($ghState.GhLoggedIn)|$ghVsWhereReads|$(@($ghNative | Where-Object { $_ -like 'rustup.exe *' }).Count)|$(@($ghNative | Where-Object { $_ -like 'gh.exe auth status --hostname github.com *' }).Count -gt 0)|$((@($ghWinget | Where-Object { $_ -like 'pin list *' }) | ForEach-Object { ($_ -split ' ')[3] }) -join ' ')|$((@($ghState.Repos) | ForEach-Object { $_.Name }) -join ' ')"
 }
 Test-Case '状態の Rust は、Rust の道具を入れる形 (-Rust・-Private) のときだけ真 (既定・-Gh・-Rust・-Private の順)' 'False|False|True|True' {
@@ -1094,31 +1102,32 @@ function New-InstalledState {
     $s = New-State -Git @{ Pinned = $false } -Gh @{ Pinned = $false } -Pwsh @{ Pinned = $false } -Vs @{ Pinned = $false } -Rustup @{ Pinned = $false; SelfUpdateDisabled = $false } -Dotfiles $freshRepo -Private $freshRepo
     $s.GhLoggedIn = $false
     $s.Repos[2] = New-Repo 'claude-skills' $freshRepo
+    $s.Repos[3] = New-AgentSkillsRepo $freshRepo
     $s
 }
 function New-LoggedInState {
-    $s = New-State -Dotfiles $freshRepo -Private $freshRepo
+    $s = New-State -Dotfiles $freshRepo -Private $freshRepo -AgentSkills $freshRepo
     $s.Repos[2] = New-Repo 'claude-skills' $freshRepo
     $s
 }
 # PowerShell 7 は MSIX を --silent で入れ、入れた直後に 7.6 の線に留める pin を足す (後の pin の段では足さない)
-$freshCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone dotfiles | clone dotfiles-private | clone agent-skills-private'
+$freshCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone dotfiles | clone dotfiles-private | clone agent-skills-private | clone-anon agent-skills'
 # 既定の形の、道具が入ったが pin が無く、clone も手元のホストの値も無い状態 (入れた直後)。-Gh は gh も入ったが pin が無く未ログイン、
 # -Rust は Build Tools と rustup も入ったが、pin が無く、rustup の自己更新が止まっていない
 function New-PublicInstalledState {
     param([switch]$Gh, [switch]$Rust)
-    $s = New-PublicState -Gh:$Gh -Rust:$Rust -Git @{ Pinned = $false } -GhPkg @{ Pinned = $false } -Pwsh @{ Pinned = $false } -Vs @{ Pinned = $false } -Rustup @{ Pinned = $false; SelfUpdateDisabled = $false } -Dotfiles $freshRepo -HostFile @{ Exists = $false }
+    $s = New-PublicState -Gh:$Gh -Rust:$Rust -Git @{ Pinned = $false } -GhPkg @{ Pinned = $false } -Pwsh @{ Pinned = $false } -Vs @{ Pinned = $false } -Rustup @{ Pinned = $false; SelfUpdateDisabled = $false } -Dotfiles $freshRepo -AgentSkills $freshRepo -HostFile @{ Exists = $false }
     if ($Gh) { $s.GhLoggedIn = $false }
     $s
 }
 # 既定の形は Git と PowerShell 7 だけを入れる (gh・Build Tools・rustup は入れず、rustup の設定もしない)
-$freshPublicCalls = 'install Git.Git | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | pin-add Git.Git | clone-anon dotfiles | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
+$freshPublicCalls = 'install Git.Git | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | pin-add Git.Git | clone-anon dotfiles | clone-anon agent-skills | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
 # -Gh は、既定の形に GitHub CLI と gh のログインを足す (private な repo の clone と Build Tools・rustup は入れない)
-$freshGhCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | pin-add Git.Git | pin-add GitHub.cli | gh-login | clone-anon dotfiles | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
+$freshGhCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | pin-add Git.Git | pin-add GitHub.cli | gh-login | clone-anon dotfiles | clone-anon agent-skills | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
 # -Rust は、既定の形に Build Tools と rustup を足す (入れる順と入れ方は -Private と同じ。Build Tools を rustup より先に)
-$freshRustCalls = 'install Git.Git | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | clone-anon dotfiles | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
+$freshRustCalls = 'install Git.Git | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | clone-anon dotfiles | clone-anon agent-skills | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
 # -Gh -Rust は、既定の形に gh と Build Tools と rustup を足す (clone は public な dotfiles だけで、雛形を写す)
-$freshGhRustCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone-anon dotfiles | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
+$freshGhRustCalls = 'install Git.Git | install-with-progress GitHub.cli | install Microsoft.PowerShell | pin-add Microsoft.PowerShell 7.6.* | install-with-progress Microsoft.VisualStudio.2022.BuildTools | install Rustlang.Rustup | pin-add Git.Git | pin-add GitHub.cli | pin-add Microsoft.VisualStudio.2022.BuildTools | pin-add Rustlang.Rustup | native set auto-self-update disable | gh-login | clone-anon dotfiles | clone-anon agent-skills | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml'
 
 Test-Case '-Check は何も打たない (まっさらな PC は 3)' '3 []' { $r = Invoke-Flow -States @((New-FreshState)) -Check; "$($r.Code) [$($r.Calls)]" }
 Test-Case '-Check で揃っていれば 0' '0 []' { $r = Invoke-Flow -States @((New-State)) -Check; "$($r.Code) [$($r.Calls)]" }
@@ -1237,7 +1246,7 @@ Test-Case 'winget が無ければ、何も読まずに 2' '2 [] True' { $r = Inv
 Test-Case '既定の形のまっさらな PC は、Git と PowerShell 7 だけを入れ (Build Tools と rustup は入れない)、ログインせずに dotfiles を匿名で clone し、雛形を写して 0' "0 [$freshPublicCalls] True" {
     $cloned = New-PublicState -HostFile @{ Exists = $false }
     $r = Invoke-Flow -Public $true -States @((New-FreshPublicState), (New-PublicInstalledState), $cloned, (New-PublicState))
-    "$($r.Code) [$($r.Calls)] $($r.Text -like '*gh を使わず、public な dotfiles だけを clone する*')"
+    "$($r.Code) [$($r.Calls)] $($r.Text -like '*gh を使わず、public な dotfiles と agent-skills だけを clone する*')"
 }
 Test-Case '既定の形の -Check は何も打たず (まっさらな PC は 3)、表に Build Tools と rustup の行を出さない' '3 [] False False' {
     $r = Invoke-Flow -Public $true -States @((New-FreshPublicState)) -Check
@@ -1245,17 +1254,17 @@ Test-Case '既定の形の -Check は何も打たず (まっさらな PC は 3)�
 }
 # -Gh: 既定の形に GitHub CLI と gh のログインを足す (社用の GitHub アカウントだけを使う PC など。private repo や Build Tools・rustup は入れない)
 Test-Case '-Gh のまっさらな PC は、Git・gh・PowerShell 7 を入れ、ログインし、dotfiles を匿名で clone し、雛形を写して 0' "0 [$freshGhCalls] True" {
-    $loggedIn = New-PublicState -Gh -Dotfiles $freshRepo -HostFile @{ Exists = $false }
+    $loggedIn = New-PublicState -Gh -Dotfiles $freshRepo -AgentSkills $freshRepo -HostFile @{ Exists = $false }
     $cloned = New-PublicState -Gh -HostFile @{ Exists = $false }
     $r = Invoke-Flow -Public $true -Gh $true -States @((New-FreshPublicState -Gh), (New-PublicInstalledState -Gh), $loggedIn, $cloned, (New-PublicState -Gh))
-    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Gh。gh で github.com にログインし、public な dotfiles だけを clone する*')"
+    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Gh。gh で github.com にログインし、public な dotfiles と agent-skills だけを clone する*')"
 }
 Test-Case '-Gh の -Check は何も打たず (まっさらな PC は 3)、表に GitHub CLI と gh のログインを出し、Build Tools と rustup は出さない' '3 [] True True False False' {
     $r = Invoke-Flow -Public $true -Gh $true -States @((New-FreshPublicState -Gh)) -Check
     "$($r.Code) [$($r.Calls)] $($r.Text.Contains('⚠ GitHub CLI : 入っていない → 2.103.3 を入れる')) $($r.Text.Contains('⚠ gh のログイン : gh を入れた後にログインする')) $($r.Text.Contains('Build Tools')) $($r.Text.Contains('rustup'))"
 }
-Test-Case '-Gh でログインを止めても public な dotfiles は匿名で clone し、雛形を写して 1 で終える' '1 [gh-login | clone-anon dotfiles | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml] True False' {
-    $before = New-PublicState -Gh -Change @{ GhLoggedIn = $false } -Dotfiles $freshRepo -HostFile @{ Exists = $false }
+Test-Case '-Gh でログインを止めても public な dotfiles と agent-skills は匿名で clone し、雛形を写して 1 で終える' '1 [gh-login | clone-anon dotfiles | clone-anon agent-skills | copy-template dotfiles\win\templates\host.minimum.toml -> C:\Users\u\.config\dotfiles\host.toml] True False' {
+    $before = New-PublicState -Gh -Change @{ GhLoggedIn = $false } -Dotfiles $freshRepo -AgentSkills $freshRepo -HostFile @{ Exists = $false }
     $cloned = New-PublicState -Gh -Change @{ GhLoggedIn = $false } -HostFile @{ Exists = $false }
     $after = New-PublicState -Gh -Change @{ GhLoggedIn = $false }
     $r = Invoke-Flow -Public $true -Gh $true -States @($before, $before, $before, $cloned, $after) -LoginCode 1
@@ -1263,16 +1272,16 @@ Test-Case '-Gh でログインを止めても public な dotfiles は匿名で c
 }
 # -Gh -Rust: 既定の形に gh と Build Tools と rustup を足す
 Test-Case '-Gh -Rust のまっさらな PC は、Git・gh・PowerShell 7・Build Tools・rustup を入れ、ログインし、dotfiles を匿名で clone し、雛形を写して 0' "0 [$freshGhRustCalls] True" {
-    $loggedIn = New-PublicState -Gh -Rust -Dotfiles $freshRepo -HostFile @{ Exists = $false }
+    $loggedIn = New-PublicState -Gh -Rust -Dotfiles $freshRepo -AgentSkills $freshRepo -HostFile @{ Exists = $false }
     $cloned = New-PublicState -Gh -Rust -HostFile @{ Exists = $false }
     $r = Invoke-Flow -Public $true -Gh $true -Rust $true -States @((New-FreshPublicState -Gh -Rust), (New-PublicInstalledState -Gh -Rust), $loggedIn, $cloned, (New-PublicState -Gh -Rust))
-    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Gh -Rust。gh で github.com にログインし、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる*')"
+    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Gh -Rust。gh で github.com にログインし、public な dotfiles と agent-skills だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる*')"
 }
 # -Rust: 既定の形に Build Tools と rustup を足す (gh の無い PC で、runner を手元で build する・claude-selector を作る)
 Test-Case '-Rust のまっさらな PC は、既定の形に Build Tools と rustup を足して入れ (Build Tools を rustup より先に)、pin と rustup の自己更新の止めを足して 0' "0 [$freshRustCalls] True" {
     $cloned = New-PublicState -Rust -HostFile @{ Exists = $false }
     $r = Invoke-Flow -Public $true -Rust $true -States @((New-FreshPublicState -Rust), (New-PublicInstalledState -Rust), $cloned, (New-PublicState -Rust))
-    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる*')"
+    "$($r.Code) [$($r.Calls)] $($r.Text -like '*Install-Bootstrap.ps1 -Rust。gh を使わず、public な dotfiles と agent-skills だけを clone し、runner を手元で build する Visual Studio Build Tools と rustup も入れる*')"
 }
 Test-Case '-Rust の -Check は何も打たず (まっさらな PC は 3)、表に Build Tools と rustup の行を出す' '3 [] True True' {
     $r = Invoke-Flow -Public $true -Rust $true -States @((New-FreshPublicState -Rust)) -Check
