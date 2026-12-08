@@ -23,8 +23,7 @@
 #       入らないマシンには置かない
 #     - 中継を使うマシンの ~/.local/bin/ssh は op-reason-ssh を起こす files/bin/ssh-wsl-op-reason.sh、使わない WSL + 1Password の
 #       マシンは今の files/bin/ssh-wsl.sh のまま (WSL + 1Password でないマシンには置かない)
-#     - 中継は、Windows の受け持ちを runner に切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ使える (win/ を配る WSL・
-#       1Password の無い WSL・WSL でないマシンで on にすると評価で止まる)
+#     - 中継は WSL + 1Password のマシンでだけ使える (1Password の無い WSL・WSL でないマシンで on にすると評価で止まる)
 #     - Claude の hook (op-reason-guard.sh) は、入らないマシンにも repo の script から実行できるファイルとして置かれる
 #       (hook は claude-op-reason.json を読んで黙る)
 #     - fish の op と op-reason の補完 (~/.config/fish/completions/op.fish・op-reason.fish) は入るマシンにだけ置き、中身は
@@ -84,12 +83,10 @@ let
   opOnly = configWith { onePassword.enable = true; };
   plain = configWith { };
 
-  # op-reason の SSH の中継を使うマシン (Windows の受け持ちを runner に切り替えた WSL + 1Password。win/ は配らない。
-  # dotfiles.opReason.sshRelay。ホストは modules で書く)
+  # op-reason の SSH の中継を使うマシン (WSL + 1Password。dotfiles.opReason.sshRelay。ホストは modules で書く)
   relayWsl = {
     enable = true;
     windowsUserName = "alice";
-    windowsFiles.enable = false;
   };
   relayWith =
     sshRelay:
@@ -103,7 +100,7 @@ let
     enable = true;
     mode = "show-only";
   };
-  # Windows の受け持ちが runner の WSL + 1Password で、中継を使わないマシン
+  # WSL + 1Password で、中継を使わないマシン
   wslRunnerNoRelay = relayWith { };
   # home-manager は assertion が落ちていると config を読んだ時点で throw する ("Failed assertions")。評価で止まれば success が false
   relayRefused =
@@ -111,13 +108,7 @@ let
     builtins.tryEval
       (configWith (args // { modules = [ { dotfiles.opReason.sshRelay.enable = true; } ]; }))
       .home.username;
-  # win/ を配る (Windows の受け持ちが WSL の) WSL・1Password の無い WSL・WSL でないマシンで中継を on にする
-  relayWithFiles = relayRefused {
-    wsl = relayWsl // {
-      windowsFiles.enable = true;
-    };
-    onePassword.enable = true;
-  };
+  # 1Password の無い WSL・WSL でないマシンで中継を on にする
   relayWithoutOp = relayRefused { wsl = relayWsl; };
   relayNotWsl = relayRefused { onePassword.enable = true; };
   sshWrapper = cfg: cfg.home.file.".local/bin/ssh" or null;
@@ -265,8 +256,8 @@ let
         && sshWrapper plain == null;
     }
     {
-      name = "win/ を配る WSL・1Password の無い WSL・WSL でないマシンで中継を on にすると、評価で止まる";
-      ok = !relayWithFiles.success && !relayWithoutOp.success && !relayNotWsl.success;
+      name = "1Password の無い WSL・WSL でないマシンで中継を on にすると、評価で止まる";
+      ok = !relayWithoutOp.success && !relayNotWsl.success;
     }
     {
       name = "claude-op-reason.json は改行で終わる";

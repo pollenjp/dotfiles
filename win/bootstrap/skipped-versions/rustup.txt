@@ -1,7 +1,7 @@
 ﻿# Windows の rustup (winget の Rustlang.Rustup) で、上げずに見送った版 (win/bootstrap/Install-Bootstrap.ps1 が入れるもの)。
 #
-# nix/scripts/check-winget-version.sh rustup (GitHub Actions の winget-versions が週 1 回流す) と、setup の
-# bootstrap-windows-pin-updates.sh が読み、ここに書いた版は、固定した版より新しくても知らせない。
+# nix/scripts/check-winget-version.sh rustup (GitHub Actions の winget-versions が週 1 回流す) と、Windows の runner の
+# pin-updates (固定した版より新しい版の知らせ) が読み、ここに書いた版は、固定した版より新しくても知らせない。
 # 手順は win/README.md の「bootstrap の固定した版の新しい版が出たとき」。
 #
 # 1 行に 1 つ、「版 理由」を空白で区切って書く。版は winget の版 (X.Y.Z) の形で書く。

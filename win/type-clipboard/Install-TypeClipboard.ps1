@@ -25,7 +25,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 今の状態と固定した版との差を出すだけで、何も変えない。揃っていれば終了コード 0、差があれば 1、入っていなければ 3。
 
 .PARAMETER IfMissing
-入っていなければ固定した版を入れ、ショートカットを作る。入っていれば -Check と同じで、何も変えない (setup --update が使う)。
+入っていなければ固定した版を入れ、ショートカットを作る。入っていれば -Check と同じで、何も変えない (runner の dotfiles apply が使う)。
 
 .PARAMETER InstallDir
 exe を置くディレクトリ。既定は %LOCALAPPDATA%\Programs\type-clipboard。試すときだけ一時ディレクトリへ向ける。
@@ -333,7 +333,7 @@ function Save-TypeClipboardExe {
             Write-Host "置けなかった: $($_.Exception.Message)"
             if ($existed -and -not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
                 # Windows PowerShell 5.1 の Move-Item -Force が、古い exe を消した後で落ちたとき
-                Write-Host '入っていた exe は消えた。Install-TypeClipboard を打ち直せば入る (setup --update でも入る)'
+                Write-Host '入っていた exe は消えた。Install-TypeClipboard を打ち直せば入る (dotfiles apply でも入る)'
             } else {
                 Write-Host 'type-clipboard が動いていれば、窓を閉じてから打ち直す (何も変えていない)'
             }

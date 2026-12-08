@@ -8,7 +8,7 @@ PowerShell では dotfiles.ps1 の Install-GoogleJapaneseInput から呼ぶ (win
 
 winget の Google.JapaneseIME は machine スコープの MSI (wix) だけで、入れる・上げるときは Windows の
 デスクトップに UAC の確認が出る。日本語入力は全部のアプリに読み込まれているので、上げるとアプリや
-Windows の再起動が要ることがある。そこで setup (bootstrap-windows-google-ime-install.sh) は入っていない
+Windows の再起動が要ることがある。そこで runner の手順 google-ime-install は入っていない
 ときだけ -IfMissing で入れ、上げるのは人がこのスクリプトを打つ (ADR 017)。入っている版の方が新しくても
 下げない (repo の版を上げるよう案内する)。
 
@@ -26,7 +26,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 入っていなければ 3、確かめられなければ 2。
 
 .PARAMETER IfMissing
-入っていなければ固定した版を入れて pin を足す。入っていれば -Check と同じで、上げはしない (setup --update が使う)。
+入っていなければ固定した版を入れて pin を足す。入っていれば -Check と同じで、上げはしない (runner の dotfiles apply が使う)。
 #>
 [CmdletBinding()]
 param(
@@ -198,7 +198,7 @@ function Format-GoogleImeState {
         [pscustomobject]@{ Text = "※ winget に固定した版より新しい $($versions[0]) がある。上げるなら Install-GoogleJapaneseInput.ps1 の -Version の既定値を変える"; Warn = $false }
     }
     if ($State.Plan -eq 'newer') {
-        [pscustomobject]@{ Text = "※ 入っている版の方が新しい (Google 日本語入力が自分で上がった?)。下げずに、Install-GoogleJapaneseInput.ps1 の -Version の既定値を $($State.Installed) に上げ、bootstrap-windows-google-ime.sh の --dry-run と --import で設定を読み書きできるかを確かめてから commit する"; Warn = $false }
+        [pscustomobject]@{ Text = "※ 入っている版の方が新しい (Google 日本語入力が自分で上がった?)。下げずに、Install-GoogleJapaneseInput.ps1 の -Version の既定値を $($State.Installed) に上げ、dotfiles apply --dry-run --steps google-ime と dotfiles import google-ime で設定を読み書きできるかを確かめてから commit する"; Warn = $false }
     }
     if ($State.Plan -eq 'unknown') {
         [pscustomobject]@{ Text = '※ 版が読めないので比べられない。winget list --id Google.JapaneseIME で入っている版を確かめる'; Warn = $false }

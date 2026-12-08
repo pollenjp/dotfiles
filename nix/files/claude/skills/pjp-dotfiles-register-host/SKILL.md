@@ -181,9 +181,9 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 
 | 値 | 足すとき |
 | --- | --- |
-| `group = "minimum";` と、使う道具の行 | グループは道具の集合 (dotfiles の ADR 109)。どの PC も `"minimum"` にして、使う道具を 1 つずつ聞いて足す: `claude.enable`・`claude.privateSkills.enable` (Dev Tracker に要る)・`modules` の `dotfiles.herdrCore.enable` (Linux)・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable`、win/ を配る PC は `wsl.windowsFiles.claudeCode.enable`・`herdr.enable`・`ntn.enable` など (個人の開発用の PC なら、本体の `nix/README.md`「前のグループから移す」の personal の行が目安)。道具を全部入れてよい PC だけ `"all"`。dotfiles-private を読めない PC は登録しない (`~/dotfiles/flake.nix` の `tmp`)。本体の `nix/README.md`「設定グループ」・`nix/groups.md` |
+| `group = "minimum";` と、使う道具の行 | グループは道具の集合 (dotfiles の ADR 109)。どの PC も `"minimum"` にして、使う道具を 1 つずつ聞いて足す: `claude.enable`・`claude.privateSkills.enable` (Dev Tracker に要る)・`modules` の `dotfiles.herdrCore.enable` (Linux)・`dotfiles.ccPages.enable`・`dotfiles.ntn.enable`・`dotfiles.git.identity.enable` など (Windows の道具 (Claude Code・herdr-app・ntn など) はここに書かず、Windows のホストの値の `[tools]` に書く。pjp-dotfiles-register-win-host。個人の開発用の PC なら、本体の `nix/README.md`「前のグループから移す」の personal の行が目安)。道具を全部入れてよい PC だけ `"all"`。dotfiles-private を読めない PC は登録しない (`~/dotfiles/flake.nix` の `tmp`)。本体の `nix/README.md`「設定グループ」・`nix/groups.md` |
 | `wsl = { enable = true; windowsUserName = "<inspect の値>"; };` | WSL の PC (inspect の「WSL: はい」)。Windows のユーザー名は inspect が出す |
-| `wsl.windowsFiles.enable = true;`・`wsl.exeExecTrace.enable = true;` | WSL の PC で、win/ を Windows へ配る・.exe の起動を記録する (ADR 010・012。exeExecTrace は setup が sudo を呼ぶ) か聞く。Windows の受け持ちを runner に切り替えた PC (dotfiles-private の `win/hosts/*.toml` で `[runner] enable = true`) は `wsl.windowsFiles.enable = false` のままにし、Windows の道具の switch (`wsl.windowsFiles.*`) は書かない (本体の `win/README.md`「受け持ちを runner に切り替える」) |
+| `wsl.exeExecTrace.enable = true;` | WSL の PC で、.exe の起動を記録する (ADR 012。setup が sudo を呼ぶ) か聞く。`wsl.windowsFiles` (WSL から win/ を配る仕組みと Windows の道具の switch) はやめたので書かない。下書き・元のホストにあれば行を消す (書いても何もせず、switch のたびに消すよう警告が出る。本体の `nix/README.md`「Windows 側のファイルを配る」) |
 | `wsl.mtuGuard.enable = true;` | WSL の PC で、VPN をつないでいる間に小さい通信は通るのに大きな送信 (Claude Code の API など) だけが止まる (PMTU ブラックホール) か聞く。eth0 の MTU を上限 (`wsl.mtuGuard.maxMtu`。既定 1350) まで下げ続ける。setup が sudo を呼ぶ |
 | `onePassword.enable = true;` | 1Password で git の署名をする PC か聞く (WSL なら Windows 側の 1Password。`windowsUserName` が要る) |
 | `claude.devTracker.enable = true;` | Notion Dev Tracker を使う PC (minimum では使わない)。使うなら `claude.enable`・`claude.privateSkills.enable` と `claude.notion.profile` も |
@@ -195,9 +195,9 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 #### initial を元にする登録 (新しい WSL の PC)
 
 初期用のホスト `initial` (`setup-local-flake.sh --initial` が書く。dotfiles の `nix/README.md`「新しい WSL の PC」) は、SSH 鍵も gh の
-ログインもまだの段で Windows のアプリを入れるための踏み台で、値は `username`・`system`・`group = "minimum"`・`wsl.enable`・
-`wsl.windowsUserName`・`wsl.windowsFiles.enable` と、minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・
-ntn・git の名前とメール・Windows の Claude Code・herdr-app・ntn・claude アカウント・Claude Desktop) だけ。下書きにはこれらが出るので、要らない道具の
+ログインもまだの段で WSL の側の道具を入れるための踏み台で、値は `username`・`system`・`group = "minimum"`・`wsl.enable`・
+`wsl.windowsUserName` と、minimum に足す道具 (Claude Code 一式・claude-skills・herdr-core・cc-pages・ntn・git の名前とメール) だけ
+(前の版の `initial` には `wsl.windowsFiles` の行もある。下書きに出たら消す)。下書きにはこれらが出るので、要らない道具の
 行を外し、残りを上の「型を元にする登録」の表から足す (`wsl.exeExecTrace`・`wsl.mtuGuard`・`onePassword`・Dev Tracker・Notion の宛先)。この段では 1Password の SSH agent を有効にしてあるはずなので、
 `onePassword.enable = true;` を推奨に挙げる。足した分だけ compare は 1 になる (それで正しい)。
 

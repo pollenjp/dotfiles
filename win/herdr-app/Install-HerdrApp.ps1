@@ -45,7 +45,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 揃っていないものがあれば 1、app が入っていなければ 3、確かめられない (引数や固定した版の書き方の誤り・思わぬ例外) なら 2。
 
 .PARAMETER IfMissing
-付けなくても同じ (揃える)。setup --update の bootstrap-windows-herdr-app.sh が、herdr と同じ形で呼ぶために受け取る。
+付けなくても同じ (揃える)。ほかの Install-* と同じ形で呼べるように受け取る。
 揃えるときは、フィードと環境変数を固定どおりに書き、公式から受け取った更新を消し、入っていなければ入れ、固定より古いか署名が
 合わなければ入れ直し (下げない)、足りない Herdr.lnk・PATH の行を足す。
 
@@ -1103,7 +1103,7 @@ function Invoke-UninstallHerdrApp {
     $left = @(Get-HerdrAppUninstallPlan -State $after -AppDir $Locations.AppDir -CoreDir $Locations.CoreDir -Menu $Locations.Menu -FeedDir $Locations.FeedDir)
     if (($left.Count -eq 0) -and -not $failed) {
         Write-Host '外した'
-        Write-Host '※ dotfiles が管理する間は、次の setup --update が入れ直す (winget に移るときは win/README.md の「winget に載ったら」の順で)'
+        Write-Host '※ dotfiles が管理する間は、次の dotfiles apply が入れ直す (winget に移るときは win/README.md の「winget に載ったら」の順で)'
         return 0
     }
     foreach ($step in $left) {
@@ -1181,7 +1181,7 @@ function Invoke-InstallHerdrApp {
             Install-HerdrAppPackage -Pins $Pins -AppDir $locations.AppDir -Releases $releases -Tar $tar
         } catch {
             Write-Host "herdr-app を入れられなかった: $($_.Exception.Message)" -ForegroundColor Yellow
-            Write-Host 'ネットワークを確かめて Install-HerdrApp を打ち直す (setup --update でも、もう一度入れにいく)'
+            Write-Host 'ネットワークを確かめて Install-HerdrApp を打ち直す (dotfiles apply でも、もう一度入れにいく)'
             return 1
         }
     }
@@ -1223,7 +1223,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         $file = if ($ReleasesFile) { $ReleasesFile } else { Join-Path $PSScriptRoot 'herdr-releases.json' }
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-            Write-Host "固定した版のファイル $file が無い (setup --update で配る。repo では nix/pkgs/herdr-core/releases.json)" -ForegroundColor Red
+            Write-Host "固定した版のファイル $file が無い (dotfiles apply で配る。repo では nix/pkgs/herdr-core/releases.json)" -ForegroundColor Red
             exit 2
         }
         # 相対パスは PowerShell の今の場所で解く (.NET の ReadAllText はプロセスの作業ディレクトリで解くので、cd の後にずれる)

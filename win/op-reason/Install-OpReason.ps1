@@ -58,7 +58,7 @@ set relay.autostart=off (op-reason が中継を止めて task を消す)、前�
 op-reason.exe にだけ渡す (入れ替えが要れば、入れ替えた後の exe で打つ)。置き場所が既定 (%LOCALAPPDATA%\Programs\op-reason)
 でなければ、task にも中継にも触らない (一時の置き場所で試すときに、本物の task をその置き場所の exe に向けない)。
 Windows の runner の手順 op-reason が、ホストの値の道具の switch opReasonSshRelay と [opReason] sshRelayMode から渡す (switch が off
-なら off)。渡さなければ (WSL の setup の bootstrap-windows-op-reason.sh・手で打つ Install-OpReason) task を作りも消しもしない
+なら off)。渡さなければ (手で打つ Install-OpReason) task を作りも消しもしない
 (入れ替えのときに中継を止めて起こし直すのは同じ)。
 
 .PARAMETER Method

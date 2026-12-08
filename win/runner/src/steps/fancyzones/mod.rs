@@ -1,7 +1,7 @@
 //! fancyzones (order 92): PowerToys の FancyZones へ、`win/powertoys/fancyzones/` の持つキー (settings.json)・カスタムレイアウト (uuid ごとに足す)・
-//! 横向きの既定・ディスプレイへのあて方 (解像度で決める。全部の仮想デスクトップの組) を書く。WSL の `nix/scripts/bootstrap-windows-fancyzones.sh` を
-//! 写したもの (段の順・判定・書く中身 (PowerToys の形のバイト列)・記録・退避・`--force`・`--import`・文言をそろえる。受け持ちを runner に切り替えた後に、
-//! WSL の setup が書いたものを同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/042_*・046_*・053_*・054_*。
+//! 横向きの既定・ディスプレイへのあて方 (解像度で決める。全部の仮想デスクトップの組) を書く。もとは WSL の
+//! script (今は無い) を写したもの (段の順・判定・書く中身 (PowerToys の形のバイト列)・記録・退避・`--force`・`--import`・文言をそろえた。受け持ちを
+//! runner に切り替えた後に、WSL の setup が書いたものを同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/042_*・046_*・053_*・054_*。
 //!
 //! 1. 設定 (`settings.json`): managed.json の持つキーだけを書く。値が違えば、手で変えていても dotfiles の値へ戻す (衝突にしない)。ほかのキーの値・
 //!    キーの順・1 行で末尾に改行なしの形は変えない。無ければ持つキーと name・version だけで作る
@@ -220,26 +220,22 @@ fn dry_force_command(ctx: &Ctx) -> String {
     if ctx.host.runner_enable {
         "dotfiles apply --dry-run --steps fancyzones --force".to_string()
     } else {
-        "WSL で nix/scripts/bootstrap-windows-fancyzones.sh --dry-run --force".to_string()
+        "ホストの値を [runner] enable = true にしてから dotfiles apply --dry-run --steps fancyzones --force".to_string()
     }
 }
 
-/// 取り込みのコマンド (受け持ちで替える。runner は PowerShell の一重引用符、WSL の script は bash の一重引用符で名前を囲む)
+/// 取り込みのコマンド (受け持ちで替える。名前は PowerShell の一重引用符で囲む)
 fn import_command(ctx: &Ctx, names: &[String]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .map(|n| format!("'{}'", super::ps1::ps_quote(n)))
+        .collect();
     if ctx.host.runner_enable {
-        let quoted: Vec<String> = names
-            .iter()
-            .map(|n| format!("'{}'", super::ps1::ps_quote(n)))
-            .collect();
         format!("dotfiles import fancyzones {}", quoted.join(" "))
     } else {
-        let args: Vec<String> = names
-            .iter()
-            .map(|n| format!("--import {}", super::deploy::sh_quote(n)))
-            .collect();
         format!(
-            "WSL で nix/scripts/bootstrap-windows-fancyzones.sh {} (受け持ちが WSL の setup の間。runner の取り込みは止まる)",
-            args.join(" ")
+            "ホストの値を [runner] enable = true にしてから dotfiles import fancyzones {} (受け持ちが runner でない間は、runner の取り込みは止まる)",
+            quoted.join(" ")
         )
     }
 }

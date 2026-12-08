@@ -22,7 +22,7 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 /// `path` に書く。置き先と同じディレクトリの一時ファイル (`<名前>.dotfiles-tmp.<pid>.<n>`) に書いてから rename する (途中で落ちても
-/// 壊れたファイルを残さない。WSL の `bootstrap-windows-files.sh` の place と同じ)。親のディレクトリが無ければ作る。
+/// 壊れたファイルを残さない)。親のディレクトリが無ければ作る。
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "親のディレクトリが無い")

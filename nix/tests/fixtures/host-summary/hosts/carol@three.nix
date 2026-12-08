@@ -1,5 +1,5 @@
 # nix/tests/host-summary.nix の作り物 (dotfiles-private の nix/hosts/<user>@<hostname>.nix の形)。グループを minimum にし、
-# 使う道具を 1 つずつ足したホスト (WSL で win/ を配る)
+# 使う道具を 1 つずつ足したホスト (WSL)
 { mkHome, ... }:
 mkHome {
   username = "carol";
@@ -8,8 +8,6 @@ mkHome {
   wsl = {
     enable = true;
     windowsUserName = "carol";
-    windowsFiles.enable = true;
-    windowsFiles.ntn.enable = true;
   };
   claude.enable = true;
   privateSkills.enable = true;

@@ -31,7 +31,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 
 .PARAMETER IfMissing
 入っていなければ固定した版を入れ (UAC が 1 回出る)、ssh-agent を止めて無効にし、winget pin を足す。入っていれば -Check と
-同じ (何も変えない)。新しい PC で setup (bootstrap-windows-openssh.sh) が呼ぶ。入れたあとの成否は版・ssh-agent・pin で決め、
+同じ (何も変えない)。新しい PC で runner の手順 openssh が呼ぶ。入れたあとの成否は版・ssh-agent・pin で決め、
 1Password の鍵が ssh-add -l で見えるかは数えない (新しい PC では 1Password をまだ入れていない)。
 
 .PARAMETER Force

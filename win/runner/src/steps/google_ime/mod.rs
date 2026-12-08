@@ -1,5 +1,5 @@
 //! google-ime (order 98): Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、repo のテキストから組み立てて
-//! `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` に置く。WSL の `nix/scripts/bootstrap-windows-google-ime.sh` と、それが呼ぶ
+//! `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` に置く。もとは WSL の script (今は無い) と、それが呼ぶ
 //! pjp-google-ime (`nix/pkgs/pjp-google-ime/`。Python と protobuf) を写したもの (組み立てるバイト列・digest・判定・記録の名前と形・退避・衝突・
 //! `--force`・取り込み・変換サーバーの落とし方と落とし直しの印・文言をそろえる。受け持ちを runner に切り替えた後に、WSL の setup が置いたものを
 //! 同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/015_win_google_ime_powertoys_*、移し方は docs/adr/060_win_runner_core_* の
@@ -365,7 +365,7 @@ fn import_command(ctx: &Ctx) -> String {
     if ctx.host.runner_enable {
         "dotfiles import google-ime".to_string()
     } else {
-        "WSL で nix/scripts/bootstrap-windows-google-ime.sh --import (受け持ちが WSL の setup の間。runner の取り込みは止まる)".to_string()
+        "ホストの値を [runner] enable = true にしてから dotfiles import google-ime (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
     }
 }
 
@@ -721,7 +721,7 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
                 super::deploy::force_command(ctx, "google-ime")
             )
         } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が置いた中身とこの clone のテキストから組み立てた中身が違えば衝突と読む。clone (dotfiles と dotfiles-private) を同じ commit にそろえて見直す。衝突を解くのは WSL の側 (bootstrap-windows-google-ime.sh の --import か --force)".to_string()
+            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が置いた中身とこの clone のテキストから組み立てた中身が違えば衝突と読む。clone (dotfiles と dotfiles-private) を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import google-ime か dotfiles apply --steps google-ime --force)".to_string()
         });
         if tally.dictionary_conflict && !show_words {
             outcome = outcome.note(format!(

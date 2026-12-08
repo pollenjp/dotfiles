@@ -18,6 +18,5 @@ group = "minimum"
 # windowsOpenssh を書かなければ、Windows に初めからある OpenSSH のまま使う (固定した版に入れ替えない。入れ替えると UAC の確認が出る)。
 
 [runner]
-# 受け持ちは runner (WSL の setup が Windows に配らない PC。dotfiles apply が全部の手順を揃える)。WSL の setup が Windows に配る PC
-# (Nix のホストの値の wsl.windowsFiles.enable が true) では false にする。
+# 受け持ちは runner (dotfiles apply が全部の手順を揃える)。
 enable = true

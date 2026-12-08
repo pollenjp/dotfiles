@@ -1,6 +1,6 @@
-//! terminal (order 99): `win/windows-terminal/managed.json` のキーだけを、Windows Terminal の settings.json へ書き足す。WSL の
-//! `nix/scripts/bootstrap-windows-terminal.sh` を写したもの (持つキー・書く中身・書く先・判定・記録・退避・`--force`・`--import` をそろえる。
-//! 受け持ちを runner に切り替えた後に、WSL の setup が書いたものを同じものとして引き継ぐため)。
+//! terminal (order 99): `win/windows-terminal/managed.json` のキーだけを、Windows Terminal の settings.json へ書き足す。もとは WSL の
+//! script (今は無い) を写したもの (持つキー・書く中身・書く先・判定・記録・退避・`--force`・`--import` をそろえた。受け持ちを runner に
+//! 切り替えた後に、WSL の setup が書いたものを同じものとして引き継ぐため)。
 //!
 //! Windows Terminal の settings.json は Windows Terminal 自身も書き換え、PC ごとに違う profile の一覧も入るので、ファイルごとは配らない。
 //! dotfiles が持つキーだけを managed.json に書き、そのキーだけを書き足す (dotfiles-private の docs/adr/018_win_terminal_settings_keys_*)。
@@ -357,12 +357,12 @@ fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &[Jv]) -> Vec<Ent
         .collect()
 }
 
-/// 取り込みのコマンド (受け持ちで替える。受け持ちが WSL の間は WSL の script の `--import`)
+/// 取り込みのコマンド (受け持ちで替える)
 fn import_command(ctx: &Ctx) -> String {
     if ctx.host.runner_enable {
         "dotfiles import terminal".to_string()
     } else {
-        "WSL で nix/scripts/bootstrap-windows-terminal.sh --import (受け持ちが WSL の setup の間。runner の取り込みは止まる)".to_string()
+        "ホストの値を [runner] enable = true にしてから dotfiles import terminal (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
     }
 }
 
@@ -694,7 +694,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 force_command(ctx)
             )
         } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違うキーは衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは WSL の側 (bootstrap-windows-terminal.sh の --import か --force)".to_string()
+            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違うキーは衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import terminal か dotfiles apply --steps terminal --force)".to_string()
         });
     }
     if !blocked.is_empty() {
@@ -914,7 +914,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-terminal.test.sh と同じケースに、受け持ちで替える案内を足したもの)
+    //! ## 確かめること
     //!
     //! - settings.json が無い・JSON として読めないときは、書かずに manual
     //! - 値が無ければ書き足し (ほかのキーは値も順も変えない。jq の --indent 4 の形)、記録と退避を残す。同じ値なら settings.json に触らず記録だけする
@@ -934,14 +934,11 @@ mod tests {
     //!   initial.json は止まる
     //! - initial.json は object の配列でもよく、どれかの値と同じなら初期値 (前の既定の pwsh の生成の GUID から fragment の profile へ移る)。
     //!   前の値を書いた記録があれば managed.json の更新として書き換える。object でも object の配列でもない initial.json は止まる
-    //! - repo の managed.json の既定の profile は、manifest.toml で配る fragment の pwsh の profile の GUID
+    //! - repo の managed.json と initial.json が runner の検証を通り、既定の profile は、manifest.toml で配る fragment の pwsh の profile の GUID
     //!   (pwsh.exe・%USERPROFILE% で始まる)。pwsh の profile の生成は止め、前の既定と Windows PowerShell は初期値
-    //! - 受け持ちが WSL のホストでは、記録が無いことと衝突の解き方を WSL の側で出す
-    //! - WSL の script (bash と jq) と同じ状態から流し、同じバイト列の settings.json・記録・取り込んだ managed.json を書く。WSL の script が書いた
-    //!   settings.json を、記録の無い runner が変えずに引き継ぐ (bash・jq がある Linux)
+    //! - 受け持ちが runner でないホストでは、記録が無いことと、衝突の解き方に [runner] enable = true を先に添えて出す
 
     use super::*;
-    use crate::hooks::parity;
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
@@ -1331,7 +1328,7 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("受け持ちを切り替える前なら"), "{out}");
-        // 受け持ちが WSL の間は、WSL の側で解くと出す
+        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
         let (o, out) = e.run(WSL_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual);
         assert!(
@@ -1339,15 +1336,17 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("bootstrap-windows-terminal.sh --import"),
+            out.contains("ホストの値を [runner] enable = true にしてから dotfiles import terminal"),
             "{out}"
         );
         assert!(
-            out.contains("bootstrap-windows-terminal.sh --force"),
+            out.contains(
+                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps terminal --force"
+            ),
             "{out}"
         );
         assert!(
-            o.notes[0].contains("衝突を解くのは WSL の側"),
+            o.notes[0].contains("衝突を解くのは、ホストの値を [runner] enable = true にしてから"),
             "{:?}",
             o.notes
         );
@@ -1825,7 +1824,7 @@ mod tests {
         assert_eq!(e.value(&["defaultProfile"]), Some(Jv::from(DOTFILES_PWSH)));
     }
 
-    /// repo の managed.json・initial.json・fragment・manifest.toml が噛み合っている: 既定の profile は dotfiles が fragment で置く pwsh の profile で、
+    /// repo の managed.json・initial.json・fragment・manifest.toml が噛み合っている: managed.json と initial.json は runner の検証を通り、既定の profile は dotfiles が fragment で置く pwsh の profile で、
     /// fragment は manifest.toml で Windows Terminal の Fragments の dotfiles の下へ配り、pwsh の profile の生成は止め、前の既定 (pwsh の生成の GUID) と
     /// Windows PowerShell は初期値
     #[test]
@@ -1834,7 +1833,7 @@ mod tests {
         let read = |rel: &str| {
             Jv::parse(&std::fs::read_to_string(join_segments(&repo, rel)).unwrap()).unwrap()
         };
-        let managed = read(MANAGED_REL);
+        let managed = load_managed(&join_segments(&repo, MANAGED_REL)).unwrap();
         let fragment = read(FRAGMENT_REL);
         let profiles = match fragment.get("profiles") {
             Some(Jv::Array(p)) => p.clone(),
@@ -1891,312 +1890,5 @@ mod tests {
         assert_eq!(show_path(&p(&["", "x"])), "\"\".x");
         assert_eq!(show_path(&p(&["abc\n"])), "abc\n");
         assert_eq!(show_path(&p(&["x\ny"])), "\"x\\ny\"");
-    }
-
-    /// 順番・on/off・記録と退避の名前・書く先・持つキーの決まりが WSL の script と同じ (bash の版が流れない Windows の CI でも比べる)
-    #[test]
-    fn matches_the_wsl_script_text() {
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/scripts/bootstrap-windows-terminal.sh",
-        ))
-        .unwrap()
-        .replace("\r\n", "\n");
-        let info = Terminal.info();
-        assert!(
-            text.lines()
-                .any(|l| l == format!("# order: {}", info.order))
-        );
-        assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
-        assert_eq!(info.gate, Gate::Always);
-        assert!(text.contains(&format!("managed_rel=\"{MANAGED_REL}\"")));
-        assert!(text.contains(&format!("initial_rel=\"{INITIAL_REL}\"")));
-        assert!(text.contains(
-            "elif .has_cur and (.has_rec | not) and (.cur as $c | .initials | any(. == $c)) then \"initial\""
-        ));
-        assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
-        assert!(text.contains(&format!("backup_root=\"${{state_dir}}/{BACKUP_REL}\"")));
-        assert!(text.contains(&format!("keep_backups={KEEP_BACKUPS}\n")));
-        assert!(text.contains(&format!("settings_rel=\"AppData/Local/{SETTINGS_REL}\"")));
-        assert!(text.contains("jq --indent 4 --argjson w"));
-        assert!(text.contains("new_records=$(jq -S '.version = 1' <<<\"${records}\")"));
-        assert!(
-            text.contains(
-                r#"map(if test("^[A-Za-z0-9_-]+$") then . else tojson end) | join(".");"#
-            )
-        );
-    }
-
-    /// WSL の script を、使い捨ての HOME (`<root>/home`)・Windows のホーム (`<root>/win`)・checkout (`<root>/repo`) で流す (bash と jq と git)
-    #[cfg(unix)]
-    fn wsl_run(root: &Path, args: &[&str]) -> (i32, String) {
-        let state = root.join("home/.local/state/dotfiles/windows-files.json");
-        if !state.exists() {
-            std::fs::create_dir_all(state.parent().unwrap()).unwrap();
-            std::fs::write(
-                &state,
-                serde_json::json!({"enable": true, "version": 1, "windowsHome": root.join("win")})
-                    .to_string(),
-            )
-            .unwrap();
-        }
-        let script = root.join("repo/nix/scripts/bootstrap-windows-terminal.sh");
-        if !script.exists() {
-            std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-            std::fs::copy(
-                parity::repo_file("nix/scripts/bootstrap-windows-terminal.sh"),
-                &script,
-            )
-            .unwrap();
-        }
-        // 要るコマンドだけを並べた PATH と空の環境で流す (WSL の試験と同じ。本物の Windows の exe を見せず、手元の git の設定も読ませない)
-        let bin = root.join(format!("sys-bin-{}", std::process::id()));
-        std::fs::create_dir_all(&bin).unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        for c in [
-            "bash", "jq", "git", "cat", "mkdir", "mktemp", "mv", "cp", "rm", "date", "find",
-            "sort", "sed", "cmp", "dirname",
-        ] {
-            let link = bin.join(c);
-            if link.exists() {
-                continue;
-            }
-            let found = std::env::split_paths(&path)
-                .filter(|d| !d.starts_with("/mnt"))
-                .map(|d| d.join(c))
-                .find(|p| p.is_file())
-                .unwrap_or_else(|| panic!("{c} が無い"));
-            std::os::unix::fs::symlink(found, link).unwrap();
-        }
-        let o = std::process::Command::new(bin.join("bash"))
-            .arg(&script)
-            .args(args)
-            .env_clear()
-            .env("HOME", root.join("home"))
-            .env("PATH", &bin)
-            .env("NO_COLOR", "1")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        (
-            o.status.code().unwrap_or(-1),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ),
-        )
-    }
-
-    #[cfg(unix)]
-    fn wsl_record(root: &Path) -> PathBuf {
-        root.join("home/.local/state/dotfiles").join(RECORD_FILE)
-    }
-
-    #[cfg(unix)]
-    fn read(p: &Path) -> String {
-        std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-    }
-
-    /// WSL の script (bash と jq) と同じ状態から流し、同じバイト列の settings.json と記録を書く (書き足す・同じ・managed.json の更新・衝突と --force・
-    /// 消したキー・数の字と . を含むキー)。bash・jq が無ければ飛ばし、CI の Linux の job は飛ばさない
-    #[cfg(unix)]
-    #[test]
-    fn writes_the_same_bytes_as_the_wsl_script() {
-        if !parity::available() {
-            return;
-        }
-        let wsl = Env::new();
-        let ours = Env::new();
-        let managed2 = "{\n    \"compatibility.allowHeadless\": true,\n    \"initialCols\": 120,\n    \"newTabMenu\": [\n        {\n            \"type\": \"remainingProfiles\"\n        }\n    ],\n    \"profiles\": {\n        \"defaults\": {\n            \"bellSound\": \"C:\\\\Windows\\\\Media\\\\ding.wav\",\n            \"opacity\": 85,\n            \"padding\": \"8, 8, 8, 8\",\n            \"tabColor\": null\n        }\n    }\n}\n";
-        type Change = Box<dyn Fn(&Env)>;
-        let steps: Vec<(&str, Change, Mode, i32)> = vec![
-            ("書き足す", Box::new(|_| {}), APPLY, 0),
-            ("同じ", Box::new(|_| {}), APPLY, 0),
-            (
-                "managed.json の更新",
-                Box::new(|e: &Env| e.set_managed(&bell(Jv::from(OTHER)))),
-                APPLY,
-                0,
-            ),
-            (
-                "いくつかのキー",
-                Box::new(move |e: &Env| e.set_managed(managed2)),
-                APPLY,
-                0,
-            ),
-            (
-                "Windows で変えた",
-                Box::new(|e: &Env| {
-                    e.set_settings(
-                        &e.read_settings()
-                            .replace("\"opacity\": 85", "\"opacity\": 1.50"),
-                    )
-                }),
-                APPLY,
-                1,
-            ),
-            ("--force", Box::new(|_| {}), Mode::Apply { force: true }, 0),
-            (
-                "キーを消した",
-                Box::new(|e: &Env| e.set_managed("{\n    \"initialCols\": 120\n}\n")),
-                APPLY,
-                0,
-            ),
-            (
-                "Windows Terminal の初期値",
-                Box::new(|e: &Env| {
-                    e.set_managed(&format!(
-                        "{{\n    \"defaultProfile\": \"{PWSH}\",\n    \"initialCols\": 120\n}}\n"
-                    ));
-                    e.set_initial(&format!("{{\n    \"defaultProfile\": \"{WINPS}\"\n}}\n"));
-                    e.set_default_profile(WINPS);
-                }),
-                APPLY,
-                0,
-            ),
-            (
-                "defaultProfile を持つのをやめた",
-                Box::new(|e: &Env| {
-                    e.set_managed("{\n    \"initialCols\": 120\n}\n");
-                    e.set_initial("{}\n");
-                }),
-                APPLY,
-                0,
-            ),
-            (
-                "Windows Terminal の初期値が幾つも (配列の initial.json)",
-                Box::new(|e: &Env| {
-                    e.set_managed(&format!(
-                        "{{\n    \"defaultProfile\": \"{DOTFILES_PWSH}\",\n    \"initialCols\": 120\n}}\n"
-                    ));
-                    e.set_initial(&format!(
-                        "[\n    {{\n        \"defaultProfile\": \"{WINPS}\"\n    }},\n    {{\n        \"defaultProfile\": \"{PWSH}\"\n    }}\n]\n"
-                    ));
-                }),
-                APPLY,
-                0,
-            ),
-        ];
-        for (name, change, mode, code) in steps {
-            change(&wsl);
-            change(&ours);
-            let args: &[&str] = if mode.force() { &["--force"] } else { &[] };
-            let (c, out) = wsl_run(wsl.t.path(), args);
-            assert_eq!(c, code, "{name}: {out}");
-            let (o, out2) = ours.run(RUNNER_HOST, mode);
-            assert_eq!(o.kind == Kind::Ok, code == 0, "{name}: {out2}");
-            assert_eq!(ours.read_settings(), wsl.read_settings(), "{name}");
-            assert_eq!(
-                read(&ours.record()),
-                read(&wsl_record(wsl.t.path())),
-                "{name}"
-            );
-            assert_eq!(
-                ours.backups().len(),
-                std::fs::read_dir(
-                    wsl.t
-                        .path()
-                        .join("home/.local/state/dotfiles")
-                        .join(BACKUP_REL)
-                )
-                .map(|d| d.count())
-                .unwrap_or(0),
-                "{name}"
-            );
-        }
-    }
-
-    /// 取り込みも WSL の --import と同じバイト列の managed.json と記録を書く (git の checkout にした repo で、本物の git)
-    #[cfg(unix)]
-    #[test]
-    fn imports_the_same_bytes_as_the_wsl_script() {
-        if !parity::available() {
-            return;
-        }
-        let git = |dir: &Path, args: &[&str]| {
-            let o = std::process::Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        };
-        let managed = "{\n    \"copyOnSelect\": true,\n    \"profiles\": {\n        \"defaults\": {\n            \"bellSound\": \"x\"\n        }\n    }\n}\n";
-        let mut envs = Vec::new();
-        for _ in 0..2 {
-            let e = Env::new();
-            e.set_managed(managed);
-            let mut doc = Jv::parse(BASE).unwrap();
-            doc.set("copyOnSelect", Jv::from(true));
-            doc.set_path(
-                &["profiles".into(), "defaults".into(), "bellSound".into()],
-                Jv::from("x"),
-            )
-            .unwrap();
-            e.set_settings(&format!("{}\n", doc.indent(4)));
-            envs.push(e);
-        }
-        let (wsl, ours) = (&envs[0], &envs[1]);
-        let (c, out) = wsl_run(wsl.t.path(), &[]);
-        assert_eq!(c, 0, "{out}");
-        ours.apply();
-        for e in [wsl, ours] {
-            // Windows で値を変え、bellSound を消す
-            let mut doc = Jv::parse(BASE).unwrap();
-            doc.set("copyOnSelect", Jv::from(false));
-            doc.set("newKey", Jv::from(1));
-            e.set_settings(&format!("{}\n", doc.indent(4)));
-            git(&e.repo(), &["init", "-q"]);
-            git(&e.repo(), &["add", "win"]);
-            git(
-                &e.repo(),
-                &[
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@example.invalid",
-                    "commit",
-                    "-q",
-                    "-m",
-                    "m",
-                ],
-            );
-        }
-        let (c, out) = wsl_run(wsl.t.path(), &["--import"]);
-        assert_eq!(c, 0, "{out}");
-        let (o, out) = ours.ctx_run(&crate::testutil::RealSysPlain, RUNNER_HOST, import);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert_eq!(read(&ours.managed()), read(&wsl.managed()));
-        assert_eq!(read(&ours.managed()), "{\n    \"copyOnSelect\": false\n}\n");
-        assert_eq!(read(&ours.record()), read(&wsl_record(wsl.t.path())));
-        assert_eq!(ours.read_settings(), wsl.read_settings());
-    }
-
-    /// 受け持ちを切り替えた後の引き継ぎ: WSL の script が書いた settings.json を、記録の無い runner が自分のものとして読む (受け持ちが WSL の間の check
-    /// は ✔、切り替えた後の apply は変えずに記録だけ作り、記録は WSL の記録と同じ)
-    #[cfg(unix)]
-    #[test]
-    fn takes_over_what_the_wsl_script_wrote() {
-        if !parity::available() {
-            return;
-        }
-        let e = Env::new();
-        let (c, out) = wsl_run(e.t.path(), &[]);
-        assert_eq!(c, 0, "{out}");
-        let written = e.read_settings();
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert!(!e.record().exists());
-        for _ in 0..2 {
-            let (o, out) = e.apply();
-            assert_eq!(o.kind, Kind::Ok, "{out}");
-            assert_eq!(e.read_settings(), written);
-        }
-        assert!(e.backups().is_empty());
-        assert_eq!(read(&e.record()), read(&wsl_record(e.t.path())));
     }
 }

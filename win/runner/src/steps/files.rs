@@ -1,4 +1,4 @@
-//! files (order 90): `win/manifest.toml` のファイルを Windows に配る。WSL の `nix/scripts/bootstrap-windows-files.sh` を写したもの。
+//! files (order 90): `win/manifest.toml` のファイルを Windows に配る。もとは WSL の script (今は無い) を写したもの。
 //!
 //! 計画の 1 件ごとに、置き先の中身と「前回ここへ置いた中身の sha256」の記録 (`%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)
 //! を比べて決める:
@@ -123,7 +123,7 @@ impl Step for Files {
                         ps_quote(&dst_key),
                         ps_quote(&repo_file.to_string_lossy())
                     ));
-                    // 受け持ちが WSL の間は runner の apply は files を流さないので、WSL の手順を出す
+                    // 受け持ちが runner でない間は runner の apply は files を流さないので、[runner] enable = true を先に添える
                     let again = deploy::force_command(ctx, "files");
                     ctx.say(format!("   repo 側で上書きするなら:   {again}"));
                 }
@@ -146,8 +146,7 @@ impl Step for Files {
                             Ok(_) => {
                                 records.set(&dst_key, &want);
                                 ctx.say(format!("{label}: {dst_key}"));
-                                // runner の案内 (runnerHint) があれば、hint (WSL の setup と共有。setup --update などを指す) の代わりに出す
-                                // (runner が files を置くのは受け持ちが runner のホストだけ)。空の案内は出さない (WSL の [[ -n ${hint} ]] と同じ)
+                                // runnerHint があれば hint の代わりに出す (WSL の setup と hint を共有していたころの名残)。空の案内は出さない
                                 if let Some(h) = f
                                     .runner_hint
                                     .as_deref()
@@ -205,7 +204,7 @@ impl Step for Files {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-files.test.sh と同じケース)
+    //! ## 確かめること
     //!
     //! - 置き先が無ければコピーして記録する。同じ中身なら書かずに記録だけする
     //! - 置き先が記録どおりなら (repo 側が更新された) 上書きして記録を更新する
@@ -372,21 +371,20 @@ mod tests {
         assert_eq!(o.len(), 1);
     }
 
-    /// runner の案内 (runnerHint) があれば hint (WSL の setup と共有) の代わりに出し、無ければ hint を出す。runner が files を置くのは受け持ちが
-    /// runner のホストだけなので、WSL の setup の手 (setup --update・bootstrap-windows-*.sh) を案内しない
+    /// runnerHint があれば hint の代わりに出し、無ければ hint を出す
     #[test]
     fn runner_hint_replaces_the_shared_hint() {
         let e = Env::new();
         e.t.write(
             "repo/win/manifest.toml",
-            "[[files]]\nsrc = \"app/a.json\"\ndst = \"%USERPROFILE%/.app/a.json\"\nhint = \"setup --update でも確かめる\"\nrunnerHint = \"dotfiles check の手順 a でも確かめる\"\n\n[[files]]\nsrc = \"app/b.toml\"\ndst = \"%APPDATA%/app/b.toml\"\nhint = \"読み直す\"\n",
+            "[[files]]\nsrc = \"app/a.json\"\ndst = \"%USERPROFILE%/.app/a.json\"\nhint = \"ほかの手でも確かめる\"\nrunnerHint = \"dotfiles check の手順 a でも確かめる\"\n\n[[files]]\nsrc = \"app/b.toml\"\ndst = \"%APPDATA%/app/b.toml\"\nhint = \"読み直す\"\n",
         );
         let (_, out) = e.run_as(APPLY, true);
         assert!(
             out.contains("a.json: dotfiles check の手順 a でも確かめる"),
             "{out}"
         );
-        assert!(!out.contains("setup --update"), "{out}");
+        assert!(!out.contains("ほかの手でも確かめる"), "{out}");
         assert!(out.contains("b.toml: 読み直す"), "{out}");
     }
 
@@ -447,10 +445,12 @@ mod tests {
         assert!(out.contains("   diff diff --no-index --no-color -- "));
         assert!(out.contains("dotfiles apply --steps files --force"));
         assert!(out.contains("Copy-Item -LiteralPath"));
-        // 受け持ちが WSL のホストでは、止まる apply ではなく WSL の手順を出す
+        // 受け持ちが runner でないホストでは、[runner] enable = true を先に添える
         let (o, out) = e.run_as(Mode::Check, false);
-        assert!(out.contains("WSL で nix/scripts/bootstrap-windows-files.sh --force"));
-        assert!(!out.contains("dotfiles apply --steps files --force"));
+        assert!(out.contains(
+            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps files --force"
+        ));
+        assert!(!out.contains("上書きするなら:   dotfiles apply"), "{out}");
         assert!(o[0].notes[0].contains("受け持ちは WSL の setup"));
         assert_eq!(
             e.records()[e.dst_a().to_string_lossy().as_ref()],
@@ -584,8 +584,8 @@ mod tests {
     /// custom module の `shell` に書くと、Windows の starship が PATH から引いてしまう Unix の shell (拡張子を除いた名前を小文字で比べる)
     const UNIX_SHELLS: [&str; 8] = ["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish"];
 
-    /// 本物の manifest で runner が出す案内 (runnerHint、無ければ hint) は、WSL の setup の手を指さない (runner が files を置くのは受け持ちが
-    /// runner のホストだけで、WSL の無いホストもある)
+    /// 本物の manifest で runner が出す案内 (runnerHint、無ければ hint) は、WSL の setup の手を指さない (WSL の setup は Windows へ配らない。
+    /// WSL の無いホストもある)
     #[test]
     fn real_repo_runner_hints_do_not_point_to_wsl() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");

@@ -1,7 +1,7 @@
 # Windows の fzf (winget の junegunn.fzf) で、上げずに見送った版。
 #
 # nix/scripts/check-winget-version.sh fzf (GitHub Actions の winget-versions が週 1 回流す) と、固定した版より新しい版の知らせ
-# (Windows の runner の pin-updates・nix/scripts/bootstrap-windows-pin-updates.sh) が読み、ここに書いた版は、固定した版より新しくても
+# (Windows の runner の pin-updates・nix/scripts/windows-pin-updates.sh の --candidates) が読み、ここに書いた版は、固定した版より新しくても
 # 知らせない。手順は win/README.md の「ghq・fzf の新しい版が出たとき」。
 #
 # 1 行に 1 つ、「版 理由」を空白で区切って書く。版は winget の版 (X.Y.Z) の形で書く。

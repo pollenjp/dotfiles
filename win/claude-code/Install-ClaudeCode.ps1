@@ -4,8 +4,8 @@ Windows の Claude Code (winget の Anthropic.ClaudeCode) を、決めた版に�
 
 .DESCRIPTION
 dotfiles の win/claude-code/Install-ClaudeCode.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
-PowerShell では dotfiles.ps1 の Install-ClaudeCode から呼ぶ (win/README.md の「Claude Code」)。入れて揃えるのは WSL の setup --update
-(bootstrap-windows-claude-code.sh) か、受け持ちを runner に切り替えたホストでは Windows の runner の手順 claude-code (dotfiles apply)。
+PowerShell では dotfiles.ps1 の Install-ClaudeCode から呼ぶ (win/README.md の「Claude Code」)。入れて揃えるのは、受け持ちを runner に
+切り替えたホストの Windows の runner の手順 claude-code (dotfiles apply)。
 
 中身は winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1。win/README.md の「winget の portable の道具」) で、ここは Claude Code の
 表と、自動更新の変数を見る custom の関数 (Read-ClaudeCodeState・Format-ClaudeCodeNotes) を持つ。常駐も UAC も無いので、版のずれも揃える。
@@ -41,7 +41,7 @@ param(
 $frame = @((Join-Path $PSScriptRoot 'WingetPortable.ps1'), (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'winget') 'WingetPortable.ps1')) |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $frame) {
-    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply (受け持ちが WSL のホストは WSL の setup --update) で配り直す"
+    $missing = "winget の portable の道具の共通の枠 (WingetPortable.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す (受け持ちが runner でないホストは、ホストの値を [runner] enable = true にしてから)"
     if ($MyInvocation.InvocationName -eq '.') { throw $missing }
     Write-Host $missing -ForegroundColor Red
     exit 2
@@ -66,7 +66,7 @@ function Get-ClaudeCodeTool {
         BusyFix        = 'Windows で開いている Claude Code の会話を閉じる (WSL の claude は別のもの)'
         # native の installer・claude install は %USERPROFILE%\.local\bin に、npm の global は claude.cmd を置く
         PathOtherFix   = '{0} の {1} を外す (native の installer・claude install・npm で入れたものの外し方は win/README.md の「Claude Code」)'
-        Retry          = 'dotfiles apply・setup --update'
+        Retry          = 'dotfiles apply'
         Hooks          = @{ ReadState = 'Read-ClaudeCodeState'; Notes = 'Format-ClaudeCodeNotes' }
     }
 }

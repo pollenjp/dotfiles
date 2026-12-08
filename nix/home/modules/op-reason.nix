@@ -4,8 +4,8 @@
 #
 # WSL から直に op.exe を打つと、1Password の承認がどの pane にも共通の wslhost に付き、1 回の許可が後の呼び出しとほかの pane に
 # 効く。op は呼び出しごとに Windows の op-reason.exe (動かないときは launcher.ps1) を起こして承認を閉じ、承認の画面と一緒に呼び手と
-# 理由の窓を出して記録する。Windows の側 (既定は v0.11.0 以降の op-reason-windows.msi、SAC 向け zip フォールバックあり) は、setup --update の nix/scripts/bootstrap-windows-op-reason.sh が
-# win/op-reason/Install-OpReason.ps1 で同じ版を入れる (win/ を配るマシンだけ)。使い方と守る決まりは nix/README.md
+# 理由の窓を出して記録する。Windows の側 (既定は v0.11.0 以降の op-reason-windows.msi、SAC 向け zip フォールバックあり) は、Windows の runner
+# (dotfiles apply の手順 op-reason) が win/op-reason/Install-OpReason.ps1 で同じ版を入れる。使い方と守る決まりは nix/README.md
 # 「WSL の op を理由つきで呼ぶ (1Password CLI)」、op-reason の細部はその README (`op-reason --skill` は AI エージェント向けの手引き)。
 #
 # 入る条件は ssh.nix の ssh・ssh-add の wrapper と同じ (dotfiles.wsl.enable と dotfiles.onePassword.enable が両方 true)。
@@ -14,11 +14,10 @@
 # ({"enable": <bool>, "exe": "<op-reason.exe の WSL のパス>" | null, "sshRelay": {"enable": <bool>, "mode": "<モード>"},
 # "hook": {"enable": <bool>, "command": "<op-reason のパス>" | null}}) で知らせる。false でも必ず書く。exe は下の OPREASON_EXE と
 # 同じ (Windows のユーザー名が無ければ null。hook が中継の --status を打つ)。hook は下の SSH の理由の hook。pjp-op-env・pjp-op-ref
-# (home/modules/op-env.nix)・bootstrap-windows-op-reason.sh・bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh も、同じファイルを読む。
+# (home/modules/op-env.nix)・bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh も、同じファイルを読む。
 #
 # SSH の中継 (dotfiles.opReason.sshRelay。Windows の op-reason.exe --ssh-agent を logon の task で起こし、WSL と Windows の
-# ssh を向ける) は、Windows の受け持ちを runner に切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ使える (下の
-# assertion)。task を置くのと IdentityAgent を書くのは Windows の runner (dotfiles apply の手順 op-reason・ssh-config。ホストの値の
+# ssh を向ける) は、WSL + 1Password のマシンでだけ使える (下の assertion)。task を置くのと IdentityAgent を書くのは Windows の runner (dotfiles apply の手順 op-reason・ssh-config。ホストの値の
 # [tools] opReasonSshRelay)、WSL の ssh の wrapper を op-reason-ssh に向けるのは ssh.nix (win/README.md の「SSH の中継」)。
 #
 # op・op-reason・op-reason-log・op-reason-ssh は、op-reason の実行ファイルを makeWrapper で包み、既定の環境変数を 1 つ足す
@@ -100,16 +99,15 @@ let
       '';
 in
 {
-  # 中継の Windows の側 (logon の task・IdentityAgent のファイル) は Windows の runner だけが置く。WSL の setup は置かないので、
-  # Windows の受け持ちが WSL (win/ を配る) のマシンで on にすると、wrapper だけが中継に向いて鍵が使えなくなる
+  # 中継の Windows の側 (logon の task・IdentityAgent のファイル) は Windows の runner だけが置く。WSL の ssh を中継に向けるのは、
+  # 1Password を使う WSL のマシンだけ
   assertions = [
     {
-      assertion = relay.enable -> (enable && !cfg.wsl.windowsFiles.enable);
+      assertion = relay.enable -> enable;
       message = ''
-        dotfiles.opReason.sshRelay.enable が true ですが、dotfiles.wsl.enable・dotfiles.onePassword.enable のどれかが false か、
-        dotfiles.wsl.windowsFiles.enable が true です。op-reason の SSH の中継の Windows の側 (logon の task と ssh の設定) は
-        Windows の runner (dotfiles apply。ホストの値の [tools] opReasonSshRelay) が置くので、Windows の受け持ちを runner に
-        切り替えた (win/ を配らない) WSL + 1Password のマシンでだけ有効にしてください。
+        dotfiles.opReason.sshRelay.enable が true ですが、dotfiles.wsl.enable・dotfiles.onePassword.enable のどれかが false です。
+        op-reason の SSH の中継の Windows の側 (logon の task と ssh の設定) は Windows の runner (dotfiles apply。ホストの値の
+        [tools] opReasonSshRelay) が置き、WSL の側はそれを使うので、WSL + 1Password のマシンでだけ有効にしてください。
       '';
     }
   ];

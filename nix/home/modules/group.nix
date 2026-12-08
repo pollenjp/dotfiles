@@ -13,7 +13,7 @@
 # tools.claude を読んで、claude を入れるかを決める。
 #
 # どのホストにも置く。ファイルが無いのは「この仕組みの前の世代へ switch したまま」で、setup は今までどおり全部流す
-# (windows-files.json・cursor-agent.json と同じく、無いことと off を見分ける)。
+# (cursor-agent.json と同じく、無いことと off を見分ける)。
 { config, lib, ... }:
 
 let

@@ -11,7 +11,8 @@
 #     cc-pages の config.toml と unit が無い。package に ntn・herdr-core・claude-account (claude-personal・claude-work を
 #     含む) が無い。systemd の user unit に cc-pages が無い。fish の abbr と bash の alias に c が無い。
 #     git の設定に名前とメール (settings.user) と pollenjp-sub の includes が無い
-#   - minimum の group.json で on の道具は minimum に入る道具だけ、windows-files.json の claudeCode・ntn が false (win/ は配る)
+#   - minimum の group.json で on の道具は minimum に入る道具だけ。WSL から win/ を配る仕組みの state (windows-files.json・
+#     windows-sshd.json) はどのホストにも無い
 #   - minimum に入る package の名前・home.file の置き先・systemd の user unit の名前が、fixture
 #     (tests/fixtures/group-minimum/*.txt) と同じ。新しい道具を switch で止め忘れると、どの PC にも入り、ここで違いとして出る
 #     (minimum に入れるかの決め忘れの見張り)。minimum に入れる道具なら fixture に足し、入れないなら switch で止める
@@ -101,7 +102,6 @@ let
     ) (files cfg);
 
   groupJson = cfg: builtins.fromJSON cfg.home.file.".local/state/dotfiles/group.json".text;
-  windowsJson = cfg: builtins.fromJSON cfg.home.file.".local/state/dotfiles/windows-files.json".text;
   groups = import ../lib/groups.nix;
   onKeys =
     cfg: lib.sort (a: b: a < b) (lib.attrNames (lib.filterAttrs (_: v: v) (groupJson cfg).tools));
@@ -154,14 +154,12 @@ let
       name = "minimum の group.json で on の道具は minimum に入る道具だけ";
       ok = onKeys minimum == minimumKeys;
     }
-    {
-      name = "minimum の windows-files.json は win/ を配り、claudeCode・ntn が false";
-      ok =
-        let
-          w = windowsJson minimum;
-        in
-        w.enable && !w.claudeCode && !w.ntn;
-    }
+    (noneOf "WSL から win/ を配る仕組みの state (windows-files.json・windows-sshd.json)" (
+      builtins.filter (hasFile minimum) [
+        ".local/state/dotfiles/windows-files.json"
+        ".local/state/dotfiles/windows-sshd.json"
+      ]
+    ))
     (snapshot "packages" (packages minimum))
     (snapshot "files" (files minimum))
     (snapshot "units" (units minimum))

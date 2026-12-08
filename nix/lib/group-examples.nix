@@ -4,10 +4,10 @@
 # 2 つ build し、全部 on でも止まらないことを確かめる) と、グループの説明の生成物 (nix/groups.md) が使う。homeConfigurations には
 # 出さない (setup の一覧に出さない・--host で選ばせない)。名前と値は作り物 (ユーザー名・Windows のユーザー名は user)。
 #
-#   minimum         group = "minimum" (書かないホストと同じ)。WSL で win/ を配る (Windows の道具もグループで決まる値を見せるため)
-#   minimum-claude  minimum に Claude Code だけを足したホスト (group = "minimum" と claude.enable = true。WSL で win/ を配る)
-#   all-wsl         group = "all"。WSL で win/ を配る (Windows の道具・WSL だけの道具も入る。SSH の中継は win/ を配るので効かない)
-#   all-linux       group = "all"。WSL でない Linux (Windows の道具・WSL だけの道具は、グループに入っても効かない)
+#   minimum         group = "minimum" (書かないホストと同じ)。WSL
+#   minimum-claude  minimum に Claude Code だけを足したホスト (group = "minimum" と claude.enable = true。WSL)
+#   all-wsl         group = "all"。WSL (WSL だけの道具と SSH の中継も入る)
+#   all-linux       group = "all"。WSL でない Linux (WSL だけの道具は、グループに入っても効かない)
 #
 # all の 2 つは Dev Tracker も入るので、Notion の宛先を選んでおく (選ばないと評価のたびに警告が出る)。
 { mkHome }:
@@ -25,7 +25,6 @@ let
   wsl = {
     enable = true;
     windowsUserName = "user";
-    windowsFiles.enable = true;
   };
 in
 {

@@ -170,7 +170,7 @@ Test-Case 'この PC: pin が無くて ⚠' '⚠ winget pin      : 無し → �
 Test-Case '入っていなければ「入っていない」' '  入っている版    : 入っていない' { (Get-Rows (New-State $missing))[1].Text }
 Test-Case '入っていなければ「入れる」で ⚠' "⚠ 固定した版      : $V → 入れる" { (Get-Rows (New-State $missing))[2].Text }
 Test-Case '新しければ「下げない」で ⚠' "⚠ 固定した版      : $V → 入っている版の方が新しい (下げない)" { (Get-Rows (New-State $newer))[2].Text }
-Test-Case '新しければ ※ で repo の版の上げ方を添える' '※ 入っている版の方が新しい (Google 日本語入力が自分で上がった?)。下げずに、Install-GoogleJapaneseInput.ps1 の -Version の既定値を 3.35.0.0 に上げ、bootstrap-windows-google-ime.sh の --dry-run と --import で設定を読み書きできるかを確かめてから commit する' { (Get-Rows (New-State $newer))[-1].Text }
+Test-Case '新しければ ※ で repo の版の上げ方を添える' '※ 入っている版の方が新しい (Google 日本語入力が自分で上がった?)。下げずに、Install-GoogleJapaneseInput.ps1 の -Version の既定値を 3.35.0.0 に上げ、dotfiles apply --dry-run --steps google-ime と dotfiles import google-ime で設定を読み書きできるかを確かめてから commit する' { (Get-Rows (New-State $newer))[-1].Text }
 Test-Case '版が読めなければ「不明」' '  入っている版    : 不明 (GoogleIMEJaConverter.exe の ProductVersion が読めない。C:\Program Files\Google\Google Japanese Input)' { (Get-Rows (New-State @{ Installed = $null; Plan = 'unknown' }))[1].Text }
 Test-Case '版が読めなければ ※ で確かめ方を添える' '※ 版が読めないので比べられない。winget list --id Google.JapaneseIME で入っている版を確かめる' { (Get-Rows (New-State @{ Installed = $null; Plan = 'unknown' }))[-1].Text }
 Test-Case 'winget show が失敗したら最新版は不明' '  winget の最新版 : 不明 (winget show が失敗)' { (Get-Rows (New-State @{ Versions = @(); Latest = $null }))[3].Text }

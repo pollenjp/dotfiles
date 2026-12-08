@@ -9,8 +9,7 @@
 # ## 確かめること
 #
 #   - initial は評価でき、activationPackage の drvPath が出る
-#   - WSL の値 (windowsUserName・windowsFiles) が入り、windows-files.json が win/ を配るマシンとして配り先
-#     (/mnt/c/Users/alice) を持つ。type-clipboard (windowsFiles.typeClipboard) は入れず、ntn と Claude Code は既定どおり入れる
+#   - WSL の値 (windowsUserName) が入り、やめた WSL から win/ を配る仕組みの state (windows-files.json) は置かない
 #   - 1Password・exeExecTrace・mtuGuard は無効 (鍵も sudo の手順も要らない初回)。git の署名を既定にせず、ssh のラッパー
 #     (~/.local/bin/ssh) も置かない
 #   - Dev Tracker は使わず、gitViaGh は本体の既定 (true) のまま
@@ -34,20 +33,11 @@ let
       ok = lib.hasSuffix ".drv" initial.activationPackage.drvPath;
     }
     {
-      name = "WSL の値 (windowsUserName・windowsFiles) が入る";
-      ok = d.wsl.enable && d.wsl.windowsUserName == "alice" && d.wsl.windowsFiles.enable;
-    }
-    {
-      name = "windows-files.json は win/ を配るマシンとして配り先 (/mnt/c/Users/alice) を持ち、type-clipboard は入れず、ntn と Claude Code は入れる";
+      name = "WSL の値 (windowsUserName) が入り、windows-files.json は置かない";
       ok =
-        builtins.fromJSON cfg.home.file.".local/state/dotfiles/windows-files.json".text == {
-          claudeCode = true;
-          enable = true;
-          ntn = true;
-          typeClipboard = false;
-          version = 1;
-          windowsHome = "/mnt/c/Users/alice";
-        };
+        d.wsl.enable
+        && d.wsl.windowsUserName == "alice"
+        && !(cfg.home.file ? ".local/state/dotfiles/windows-files.json");
     }
     {
       name = "1Password・exeExecTrace・mtuGuard は無効";

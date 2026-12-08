@@ -1310,7 +1310,7 @@ mod tests {
             let (code, out, _) = w.run(&["apply", "--steps", "files,notion"]);
             assert_eq!(code, 0, "{out}");
             assert!(out.contains("受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)"), "{out}");
-            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-files.sh が流す)"), "{out}");
+            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (files を流すのは、ホストの値を [runner] enable = true にしてから)"), "{out}");
             assert_eq!(
                 std::fs::read_to_string(&notion).unwrap(),
                 "{\"override\":{},\"profile\":\"personal\",\"routes\":{}}\n"
@@ -1380,10 +1380,7 @@ mod tests {
             match crate::steps::pending::PENDING.first() {
                 None => assert!(!out.contains("runner にまだ無い"), "{out}"),
                 Some(p) => assert!(
-                    out.contains(&format!(
-                        "runner にまだ無い。WSL の bootstrap-windows-{}.sh",
-                        p.id
-                    )),
+                    out.contains(&format!("] {} ", p.id)) && out.contains("runner にまだ無い"),
                     "{out}"
                 ),
             }
@@ -1411,7 +1408,7 @@ mod tests {
         }
 
         /// runner に移した WSL と同じ手順 (powershell-profile) は、受け持ちが WSL のホストの apply では流さず ($PROFILE に触らず、pwsh も
-        /// 呼ばない)、check は今の $PROFILE を確かめて、揃えるのは WSL の setup だと添える
+        /// 呼ばない)、check は今の $PROFILE を確かめて、揃えるには [runner] enable = true が先に要ると添える
         #[test]
         fn wsl_host_leaves_powershell_profile_to_wsl() {
             let w = World::new(Some(
@@ -1457,7 +1454,7 @@ mod tests {
             let (code, out, _) =
                 w.run_with(&sys, &["apply", "--steps", "notion,powershell-profile"]);
             assert_eq!(code, 0, "{out}");
-            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-powershell-profile.sh が流す)"), "{out}");
+            assert!(out.contains("受け持ちは WSL の setup なので apply では流さない (powershell-profile を流すのは、ホストの値を [runner] enable = true にしてから)"), "{out}");
             assert!(!profile.exists());
             assert_eq!(pwsh_calls(&sys), 0);
 
@@ -1470,14 +1467,16 @@ mod tests {
                 "{out}"
             );
             assert!(
-                out.contains("揃えるのは WSL の ~/dotfiles/setup --update"),
+                out.contains(
+                    "揃えるのは、ホストの値を [runner] enable = true にしてから dotfiles apply"
+                ),
                 "{out}"
             );
             assert_eq!(pwsh_calls(&sys), 1);
             assert!(!profile.exists());
         }
 
-        /// 取り込みは受け持ちが runner のホストだけ (WSL の間は WSL の script の --import を案内して止める)。Windows 側には書かず、repo のファイルを書く
+        /// 取り込みは受け持ちが runner のホストだけ (runner でない間は [runner] enable = true を案内して止める)。Windows 側には書かず、repo のファイルを書く
         #[test]
         fn import_terminal_needs_the_runner() {
             let w = World::new(Some(""));
@@ -1486,16 +1485,16 @@ mod tests {
             assert!(out.contains("==> dotfiles import terminal"), "{out}");
             assert!(out.contains("なので取り込みは止めた"), "{out}");
             assert!(
-                out.contains("nix/scripts/bootstrap-windows-terminal.sh --import を打つ"),
+                out.contains(
+                    "ホストの値を [runner] enable = true にしてから dotfiles import terminal を打つ"
+                ),
                 "{out}"
             );
-            // fancyzones は名前ごとに --import を付け、bash の一重引用符で囲む
+            // fancyzones は名前を PowerShell の一重引用符で囲んで添える
             let (code, out, _) = w.run(&["import", "fancyzones", "a b", "it's"]);
             assert_eq!(code, 1, "{out}");
             assert!(
-                out.contains(
-                    "nix/scripts/bootstrap-windows-fancyzones.sh --import 'a b' --import 'it'\\''s' を打つ"
-                ),
+                out.contains("dotfiles import fancyzones 'a b' 'it''s' を打つ"),
                 "{out}"
             );
 
@@ -1525,7 +1524,7 @@ mod tests {
             )));
         }
 
-        /// international も、受け持ちが WSL の間は WSL の script の --import を案内して止める (名前は取らない)
+        /// international も、受け持ちが runner でない間は [runner] enable = true を案内して止める (名前は取らない)
         #[test]
         fn import_international_needs_the_runner() {
             let w = World::new(Some(""));
@@ -1533,12 +1532,14 @@ mod tests {
             assert_eq!(code, 1, "{out}");
             assert!(out.contains("==> dotfiles import international"), "{out}");
             assert!(
-                out.contains("nix/scripts/bootstrap-windows-international.sh --import を打つ"),
+                out.contains(
+                    "ホストの値を [runner] enable = true にしてから dotfiles import international を打つ"
+                ),
                 "{out}"
             );
         }
 
-        /// google-ime も、受け持ちが WSL の間は WSL の script の --import を案内して止める (名前は取らない)
+        /// google-ime も、受け持ちが runner でない間は [runner] enable = true を案内して止める (名前は取らない)
         #[test]
         fn import_google_ime_needs_the_runner() {
             let w = World::new(Some(""));
@@ -1546,7 +1547,9 @@ mod tests {
             assert_eq!(code, 1, "{out}");
             assert!(out.contains("==> dotfiles import google-ime"), "{out}");
             assert!(
-                out.contains("nix/scripts/bootstrap-windows-google-ime.sh --import を打つ"),
+                out.contains(
+                    "ホストの値を [runner] enable = true にしてから dotfiles import google-ime を打つ"
+                ),
                 "{out}"
             );
         }

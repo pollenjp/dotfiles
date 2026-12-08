@@ -11,7 +11,7 @@
 #   - claude.exe --version の出力 (<版> (Claude Code)) から版を拾い、winget show --versions の版の行だけを新しい順に拾う
 #   - PATH で引かれる claude (winget の置き場所・WinGet\Links なら winget のもの。native の installer・npm のものは other)
 #   - CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE が有効 (環境変数か settings.json の env) なら ※ で知らせる (差には数えない)
-#   - 状態の表の見出しと行・締めの行 (WSL の bootstrap-windows-claude-code.sh と runner が読む字)・昇格した PowerShell の締めの行
+#   - 状態の表の見出しと行・締めの行 (runner が読む字)・昇格した PowerShell の締めの行
 #   - 流れ: 入っていなければ入れて pin を足す。pin を足すだけなら claude が動いていても止めない。入れ替えが要るのに動いていれば止まる
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
@@ -143,7 +143,7 @@ Test-Case 'pin を足すだけなら、動いていても止めない' '' { Get-
 # 状態の表の行
 function Get-Rows { param($State) @(Format-PortableState -Tool $T -State $State -Target $V) }
 Test-Case '揃っていれば ⚠ の行は無く、表の 6 行だけ' '0 6' { $r = Get-Rows (New-State); "$(@($r | Where-Object { $_.Warn }).Count) $($r.Count)" }
-Test-Case '見出しはパッケージ名と置き場所 (bootstrap-windows-claude-code.sh と runner がこの頭で見分ける)' "Claude Code (winget の Anthropic.ClaudeCode、$Pkg)" { (Get-Rows (New-State))[0].Text }
+Test-Case '見出しはパッケージ名と置き場所 (runner がこの頭で見分ける)' "Claude Code (winget の Anthropic.ClaudeCode、$Pkg)" { (Get-Rows (New-State))[0].Text }
 Test-Case '同じ版で pin が無ければ、pin の行だけ ⚠' '⚠ winget pin      : 無し → 足す 1' { $r = Get-Rows (New-State $handSame); "$($r[4].Text) $(@($r | Where-Object { $_.Warn }).Count)" }
 Test-Case '古い版から上げるとき' "⚠ 固定した版      : $V → 入れ替える (上げる)" { (Get-Rows (New-State $changeUp))[2].Text }
 Test-Case 'PATH の行の幅はほかの行と同じにそろえる' '  PATH の claude  : winget の portable のもの (置き場所)' { (Get-Rows (New-State))[5].Text }
@@ -155,7 +155,7 @@ Test-Case '入れ替えが要るのに claude が動いていれば、会話を�
 Test-Case '自動更新の変数が有効なら ※ で知らせる (⚠ にしない)' '※ CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE が User の環境変数 で有効になっている。Claude Code が自分で winget upgrade を打ち、固定した版から外れうる (dotfiles は設定しない。外すなら消す) 0' { $r = Get-Rows (New-State @{ AutoUpdate = 'User の環境変数' }); "$($r[-1].Text) $(@($r | Where-Object { $_.Warn }).Count)" }
 Test-Case '自動更新の ※ は、動いている claude の ※ の後ろ' '※ claude.exe が 1 個動いている。入れ替えるには、Windows で開いている Claude Code の会話を閉じる (WSL の claude は別のもの)|※ CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE が User の環境変数 で有効になっている。Claude Code が自分で winget upgrade を打ち、固定した版から外れうる (dotfiles は設定しない。外すなら消す)' { $r = Get-Rows (New-State ($changeUp + @{ BusyCount = 1; AutoUpdate = 'User の環境変数' })); "$($r[-2].Text)|$($r[-1].Text)" }
 
-# 締めの行。WSL の bootstrap-windows-claude-code.sh と Windows の runner がこの字で、入れるか・揃えるか・知らせるだけかを決め、昇格の行で直し方を選ぶ
+# 締めの行。Windows の runner がこの字で、入れるか・揃えるか・知らせるだけかを決め、昇格の行で直し方を選ぶ
 function Get-Verdict { param($State) (@(Format-PortableVerdict -Tool $T -State $State) | ForEach-Object { "$_" }) -join "`n" }
 Test-Case '揃っていれば締めの行は出さない (自動更新の変数があっても)' '' { Get-Verdict (New-State @{ AutoUpdate = 'User の環境変数' }) }
 Test-Case '入っていなければ、Install-ClaudeCode で入れると出す' '⚠️ Claude Code が入っていない → Install-ClaudeCode で入れる ⚠️' { Get-Verdict (New-State $missing) }
@@ -232,7 +232,7 @@ Test-Case '入れ替えは取得を確かめてから uninstall → install し�
 Test-Case '入れ替えが要るのに claude が動いていれば、winget を打たずに止まり、会話を閉じるよう出す' '1 [] True True' { $r = Invoke-Flow -States @((New-State ($changeUp + @{ BusyCount = 1 }))) -Busy 1 -ExeExists; "$($r.Code) [$($r.Calls)] $($r.Text -like '*会話を閉じる*') $($r.Text -like '*1001*claude.exe --dangerously*')" }
 Test-Case '取得が落ちたら、何も変えずに止まる' '1 [download]' { $r = Invoke-Flow -States @((New-State $changeUp)) -Fail @{ download = 1 } -ExeExists; "$($r.Code) [$($r.Calls)]" }
 Test-Case 'native の claude が先なだけなら、winget を打たずに 1 で止まる' '1 []' { $r = Invoke-Flow -States @((New-State @{ PathKind = 'other'; PathResolved = $Native })) -ExeExists -PinListed; "$($r.Code) [$($r.Calls)]" }
-Test-Case 'install が落ちたら、WSL の setup でも runner でも入ると添えて打ち直し方を出す' 'True' { $r = Invoke-Flow -States @((New-State $missing), (New-State $missing)) -Fail @{ install = 1 } -IfMissing; $r.Text -like '*Claude Code が入っていないことがある。ネットワークを確かめて Install-ClaudeCode を打ち直す (dotfiles apply・setup --update でも入る)*' }
+Test-Case 'install が落ちたら、runner でも入ると添えて打ち直し方を出す' 'True' { $r = Invoke-Flow -States @((New-State $missing), (New-State $missing)) -Fail @{ install = 1 } -IfMissing; $r.Text -like '*Claude Code が入っていないことがある。ネットワークを確かめて Install-ClaudeCode を打ち直す (dotfiles apply でも入る)*' }
 Remove-Item -LiteralPath $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($script:Failures -gt 0) {

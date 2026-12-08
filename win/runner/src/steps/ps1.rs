@@ -1,4 +1,5 @@
-//! `win/*/Install-*.ps1` を `-Check` してから入れる・揃える手順 (order 95〜97。winget は 6、op-reason は 90)。WSL の `nix/scripts/bootstrap-windows-<id>.sh` を写したもの。
+//! `win/*/Install-*.ps1` を `-Check` してから入れる・揃える手順 (order 95〜97。winget は 6、op-reason は 90)。Windows にしか無い手順のほかは、もとは WSL の script (今は無い)
+//! を写したもの。
 //!
 //! clone の中の ps1 を、PATH の pwsh (無ければ Windows PowerShell) の `-Command` で呼ぶ。出力は UTF-8 にしてから流し (捕まえると
 //! PowerShell は端末の code page で書くため)、`$LASTEXITCODE` を 2 にしておく (ps1 が exit まで届かずに終わったとき、中の winget の 0 を
@@ -122,7 +123,7 @@ pub struct Ps1Spec {
     pub sync_notice: Option<&'static str>,
     /// `-Check` が時間切れのときに添える見込み (無ければ「winget の応答が止まっているかもしれない」)
     pub check_hang: Option<&'static str>,
-    /// Windows にしか無い手順か (WSL の `bootstrap-windows-<id>.sh` を持たない。`StepInfo::windows_only`。受け持ちによらず runner が受け持つ)
+    /// Windows にしか無い手順か (もとの WSL の script を持たなかった。`StepInfo::windows_only`。受け持ちによらず runner が受け持つ)
     pub windows_only: bool,
     /// ps1 も runner も直さず、残っている間は揃わないもの (claude-desktop の旧来の exe の Claude)。ps1 は、それが残っているとき締めの行に
     /// `mark` を書いて 1 を返す (入っていなくても 3 にしない。入れられないので)。check も apply も、その 1 を「固定した版と揃っていない」の
@@ -175,7 +176,6 @@ const SSHD_BAD_KEYS_RUNNER: &str = "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd
 pub(super) const UAC_LEFT: &str = "[段 3: 人] Windows のデスクトップに UAC の確認が残っていれば、先に押すか閉じてから流し直す (残ったまま流し直すと、別のインストールが進行中 (1618) で落ちる)";
 
 /// 1Password の鍵を確かめる手順 (`one_password`) で、入れた後に 1Password を使うホスト (道具の switch onePassword が on) にだけ添える行
-/// (WSL の bootstrap-windows-openssh.sh の入れた後の行と同じ字)
 pub const ONE_PASSWORD_INSTALLED: &str = "1Password の鍵は、1Password の SSH agent を有効にしてから PowerShell の Install-OpenSSH -Check で確かめる";
 
 /// claude-desktop の、Claude の設定 > デスクトップアプリ の 2 つの切り替え (システムトレイ・スタートアップ時に実行) の行に添える、
@@ -265,7 +265,7 @@ pub const SPECS: &[Ps1Spec] = &[
         uac: true,
         ok_text: "Windows の Google 日本語入力は、dotfiles で固定した版に揃っています。",
         installed: &[
-            "設定を置く手順 (google-ime。受け持ちが WSL の間は WSL の bootstrap-windows-google-ime.sh) が「まだ使われていません」と出したら、Google 日本語入力で一度何か打ってから流し直す",
+            "設定を置く手順 (google-ime。受け持ちが runner でない間は、ホストの値を [runner] enable = true にしてから dotfiles apply) が「まだ使われていません」と出したら、Google 日本語入力で一度何か打ってから流し直す",
         ],
         synced: &[],
         manual_fix: &[
@@ -401,7 +401,7 @@ pub const SPECS: &[Ps1Spec] = &[
             // 受け持ちが runner のホストでは SSHD_BAD_KEYS_RUNNER に替える (`fixes`)
             (
                 SSHD_BAD_KEYS,
-                "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) の元、ホストの値の wsl.windowsFiles.sshd.authorizedKeys の、authorized_keys の行として読めない値を直す",
+                "鍵の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\authorized_keys) は WSL の setup が置いたもので、今は誰も置き直さない。ホストの値を [runner] enable = true にし、[sshd] authorizedKeys に鍵を書いて dotfiles apply で置き直す",
             ),
             // ユーザーと送り元の写しは runner だけが置く (runner は TOML の書けない値を読む時点で止め、apply は -Check の前に写しを置き直すので、
             // 出るのは写しを手で書き換えた後の check)
@@ -477,7 +477,7 @@ pub const SPECS: &[Ps1Spec] = &[
         package: "Claude Code (winget の Anthropic.ClaudeCode)",
         header: Header::Contains("Claude Code (winget の Anthropic.ClaudeCode"),
         check_secs: 120,
-        // claude.exe は約 340 MB で、winget download と install で 2 回落とす (WSL の bootstrap-windows-claude-code.sh の apply_timeout)
+        // claude.exe は約 340 MB で、winget download と install で 2 回落とす (もとの WSL の script の apply_timeout と同じ)
         install_secs: 1800,
         policy: Policy::Sync,
         uac: false,
@@ -600,7 +600,7 @@ pub const SPECS: &[Ps1Spec] = &[
         // 入れ替える (type-clipboard と違う)。op-reason.exe は op の呼び出しの間しか動かない
         policy: Policy::Replace,
         uac: false,
-        // 前に出す行・揃ったときの行・揃っているときの行は WSL の bootstrap-windows-op-reason.sh と同じ字 (op_reason_parity が突き合わせる)
+        // 前に出す行・揃ったときの行・揃っているときの行は、もとの WSL の script と同じ字
         ok_text: "Windows の op-reason は、dotfiles で固定した版に揃っています。",
         installed: &[
             "Windows に op-reason を入れました (%LOCALAPPDATA%\\Programs\\op-reason。新しい端末から op-reason を呼べ、WSL の op は OPREASON_EXE で使う)。",
@@ -1977,7 +1977,7 @@ impl Ps1Step {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の bootstrap-windows-<id>.sh の分かれ道と同じ)
+    //! ## 確かめること (もとの WSL の script の分かれ道と同じ)
     //!
     //! - 0 は揃っている。check と dry-run は -Check だけを打つ (dry-run は打つはずのものを出す)
     //! - 3 は apply で -IfMissing を打つ。google-ime-install・tailscale は、固定した版が winget に無ければ打たずに知らせる
@@ -1997,7 +1997,7 @@ mod tests {
     //!   -SshRelay は、-Check にも揃える流れにも、SSH の中継の switch (opReasonSshRelay) が on ならモード (per-call・show-only)、off なら off を
     //!   渡す (受け持ちが WSL のホストの check も同じ)。ほかの手順には渡さない。版は揃っていて中継だけが違えば (ps1 の「SSH の中継が
     //!   揃っていない」)、行と前に出す行を中継の字にする。手で打つ -Check にも中継のモードを添える。前に出す行は手順の字 (無い手順は型の字と
-    //!   待つ秒数)、-Check の時間切れに winget の見込みを添えない。WSL の script との突き合わせは `op_reason_parity`
+    //!   待つ秒数)、-Check の時間切れに winget の見込みを添えない。本物の Install-OpReason.ps1 で流す試験は `op_reason_ps1`
     //! - openssh は道具の switch (windowsOpenssh) で on/off する (minimum では off。Windows に初めからある OpenSSH のまま)
     //! - openssh は、1Password を使わないホスト (道具の switch onePassword が off) では -Check にも入れる流れにも -NoOnePassword を渡し、入れた後の
     //!   1Password の行を出さず、手で打つ直し方のコマンドにも -NoOnePassword を添える。on のホストは渡さず、入れた後に 1Password の行を出す
@@ -3528,8 +3528,8 @@ mod tests {
                 "sshd を止める・外す",
             ),
             (
-                "⚠️ 鍵の写しに読めない行がある → ホストの値 (wsl.windowsFiles.sshd.authorizedKeys) を直して setup を流し直す ⚠️",
-                "wsl.windowsFiles.sshd.authorizedKeys",
+                "⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し直す (この写しは前に WSL の setup が置いたもの) ⚠️",
+                "今は誰も置き直さない。ホストの値を [runner] enable = true にし",
             ),
             (
                 "⚠️ ユーザーと送り元の写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] allowUsers・allowFrom) を直して dotfiles apply を流し直す ⚠️",
@@ -3764,8 +3764,7 @@ mod tests {
     }
 
     /// op-reason: 道具の switch (onePassword) で on/off。Install-OpReason.ps1 は -IfMissing を持たないので、3 (入っていない) も 1 (揃って
-    /// いない。締めの行は見ない) も引数なしで流す (WSL の bootstrap-windows-op-reason.sh と同じ)。前に出す行は手順の字 (WSL と同じ字かは
-    /// op_reason_parity が WSL の script を流して比べる)
+    /// いない。締めの行は見ない) も引数なしで流す (もとの WSL の script と同じ)。前に出す行は手順の字
     #[test]
     fn op_reason_installs_and_replaces_with_only_the_relay_argument() {
         let s = spec("op-reason");
@@ -4264,60 +4263,6 @@ mod tests {
             fake.calls.borrow()[0].program,
             PathBuf::from("C:/Windows/powershell.exe")
         );
-    }
-
-    /// 待つ秒数が WSL の wrapper (nix/scripts/bootstrap-windows-<id>.sh の timeout) と同じ
-    #[test]
-    fn timeouts_match_wsl_wrappers() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        // Windows にしか無い手順 (t3-code) は WSL の wrapper を持たない
-        for s in SPECS.iter().filter(|s| !s.windows_only) {
-            let script = repo
-                .join("nix")
-                .join("scripts")
-                .join(format!("bootstrap-windows-{}.sh", s.id));
-            let text = std::fs::read_to_string(&script).unwrap();
-            // apply_timeout=1800 のような、数を入れる変数
-            let vars: std::collections::BTreeMap<&str, u64> = text
-                .lines()
-                .filter_map(|l| {
-                    let (k, v) = l.trim().split_once('=')?;
-                    if k.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-                        Some((k, v.parse().ok()?))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let secs = |line: &str| -> Option<u64> {
-                let rest = line.split("timeout ").nth(1)?;
-                let tok = rest.split_whitespace().next()?.trim_matches('"');
-                match tok.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
-                    Some(var) => vars.get(var).copied(),
-                    None => tok.parse().ok(),
-                }
-            };
-            let timed = |l: &&str| l.contains("timeout ") && l.contains("pwsh.exe");
-            let checks: Vec<u64> = text
-                .lines()
-                .filter(timed)
-                .filter(|l| l.contains("pwsh_command \" -Check\""))
-                .filter_map(secs)
-                .collect();
-            let acts: Vec<u64> = text
-                .lines()
-                .filter(timed)
-                .filter(|l| {
-                    l.contains("pwsh_command \" -IfMissing\"") || l.contains("pwsh_command \"\")")
-                })
-                .filter_map(secs)
-                .collect();
-            assert_eq!(checks, vec![s.check_secs], "{} の -Check", s.id);
-            assert!(!acts.is_empty(), "{} の入れる・揃える", s.id);
-            for a in acts {
-                assert_eq!(a, s.install_secs, "{} の入れる・揃える", s.id);
-            }
-        }
     }
 
     #[test]

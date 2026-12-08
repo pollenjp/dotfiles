@@ -1,6 +1,6 @@
 # Google 日本語入力の設定 (config1.db) とユーザー辞書 (user_dictionary.db) を、repo のテキストと
 # 行き来させる CLI (ADR 015)。Windows には触らない (置くのと変換サーバーを落とすのは
-# scripts/bootstrap-windows-google-ime.sh)。
+# Windows の runner の手順 google-ime。runner の試験は、この CLI と同じバイト列になるかを突き合わせる)。
 #
 # Mozc の .proto の写し (proto/) から、ビルドのときに protoc で記述子 (FileDescriptorSet) を作り、
 # Python の protobuf がそれを読む。protoc で *_pb2.py を生成しないのは、生成したコードが

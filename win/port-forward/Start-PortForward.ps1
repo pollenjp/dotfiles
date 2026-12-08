@@ -11,7 +11,7 @@ Host を選ぶ画面と port を選ぶ画面 (タスクリスト) を PowerShell
 ssh -NT -o ExitOnForwardFailure=yes -L … <Host> を動かす。Ctrl+C で止める。
 
   Host の一覧   %USERPROFILE%\.ssh\config と、そこから Include するファイルの Host
-  共有の組      %USERPROFILE%\.config\port-forward\hosts.json。setup の bootstrap-windows-port-forward.sh が
+  共有の組      %USERPROFILE%\.config\port-forward\hosts.json。runner の手順 port-forward が
                 dotfiles-private の ssh/port-forward.toml から書く。pf は書かない
   手元の組      %USERPROFILE%\.config\port-forward\local.json。この PC で足した・直した・隠した組と、
                 前回つないだ port・最近つないだ Host。pf が書く

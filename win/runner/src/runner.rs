@@ -112,7 +112,7 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
                 info.id,
                 Kind::Info,
                 format!(
-                    "受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-{}.sh が流す)",
+                    "受け持ちは WSL の setup なので apply では流さない ({} を流すのは、ホストの値を [runner] enable = true にしてから)",
                     info.id
                 ),
             ));
@@ -188,7 +188,7 @@ pub fn finish(ctx: &mut Ctx, title: &str, rows: &[Row]) -> i32 {
         .iter()
         .any(|r| matches!(r.kind, Kind::Missing | Kind::Fix) && shared_with_wsl(&r.id));
     if fixable && !ctx.host.runner_enable {
-        ctx.say("※ このホストの受け持ちは WSL の setup なので、WSL の setup と同じ手順 (files・ps1・powershell-profile など。dotfiles list で「(Windows だけ)」の付かない手順) は dotfiles apply では流さない。揃えるのは WSL の ~/dotfiles/setup --update (受け持ちを runner に切り替えるまで)");
+        ctx.say("※ このホストの受け持ちは WSL の setup なので、WSL の setup と同じ手順 (files・ps1・powershell-profile など。dotfiles list で「(Windows だけ)」の付かない手順) は dotfiles apply では流さない。揃えるのは、ホストの値を [runner] enable = true にしてから dotfiles apply");
     }
     report::exit_code(rows)
 }
@@ -226,7 +226,7 @@ pub fn apply_blocker(host: &HostValues, steps: &[Box<dyn Step>]) -> Option<Row> 
                 .with_notes(vec![
                     "check と apply --dry-run は流せる".to_string(),
                     format!(
-                        "受け持ちを runner に切り替えるのは dotfiles-private の同じ PR で: このホストの Nix の値の wsl.windowsFiles.enable = false と、{} の [runner] enable = true (win/README.md の「runner」)",
+                        "受け持ちを runner に切り替えるのは {} の [runner] enable = true (win/README.md の「runner」)",
                         p.display()
                     ),
                 ]),
@@ -236,8 +236,8 @@ pub fn apply_blocker(host: &HostValues, steps: &[Box<dyn Step>]) -> Option<Row> 
     }
 }
 
-/// 取り込み (`dotfiles import <id> [<名前>…]`。WSL の script の `--import`): Windows 側の値を repo のファイルへ写す。受け持ちが runner のホスト
-/// でだけ流す (受け持ちが WSL の間は WSL の script で取り込む。runner の記録を書かない)。
+/// 取り込み (`dotfiles import <id> [<名前>…]`): Windows 側の値を repo のファイルへ写す。受け持ちが runner のホストでだけ流す (受け持ちが
+/// runner でない間は止める。runner の記録を書かない)。
 pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
     let order = crate::steps::all()
@@ -246,16 +246,11 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
         .find(|i| i.id == id)
         .map(|i| i.order);
     if !ctx.host.runner_enable {
-        // WSL の script の --import は名前を 1 つずつ取る (fancyzones は --import <名前> を繰り返す。terminal・international・google-ime は名前を
-        // 取らない)
-        let args: String = if names.is_empty() {
-            " --import".to_string()
-        } else {
-            names
-                .iter()
-                .map(|n| format!(" --import {}", crate::steps::deploy::sh_quote(n)))
-                .collect()
-        };
+        // 案内する dotfiles import に、受けた名前をそのまま (PowerShell の一重引用符で囲んで) 添える (名前を取るのは fancyzones だけ)
+        let args: String = names
+            .iter()
+            .map(|n| format!(" '{}'", crate::steps::ps1::ps_quote(n)))
+            .collect();
         rows.push(
             Row::new(
                 order,
@@ -264,7 +259,7 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
                 "受け持ちは WSL の setup (runner.enable が true でない) なので取り込みは止めた",
             )
             .with_notes(vec![format!(
-                "受け持ちが WSL の間は、WSL で nix/scripts/bootstrap-windows-{id}.sh{args} を打つ"
+                "取り込むのは、ホストの値を [runner] enable = true にしてから dotfiles import {id}{args} を打つ"
             )]),
         );
         return rows;
@@ -290,13 +285,7 @@ pub fn list(ctx: &mut Ctx, steps: &[Box<dyn Step>]) {
     for step in steps {
         let info = step.info();
         let (state, extra) = if !info.ported {
-            (
-                "—  ",
-                format!(
-                    " (runner にまだ無い。WSL の bootstrap-windows-{}.sh)",
-                    info.id
-                ),
-            )
+            ("—  ", " (runner にまだ無い)".to_string())
         } else if let Some(reason) = info.gate.off_reason(&ctx.host) {
             (
                 "off",
@@ -322,7 +311,7 @@ pub fn list(ctx: &mut Ctx, steps: &[Box<dyn Step>]) {
     }
     ctx.say("");
     ctx.say("on/off の決め方: いつも・設定グループ・道具の switch (ホストの値の [tools] か、win/runner/groups.json のグループの既定)");
-    ctx.say("Windows だけ: WSL の setup に同じ手順が無いので、受け持ちによらず runner の apply が流す (ほかの手順は、受け持ちを runner に切り替えたホストでだけ apply が書く)");
+    ctx.say("Windows だけ: 受け持ちによらず runner の apply が流す (ほかの手順は、受け持ちを runner に切り替えたホストでだけ apply が書く)");
 }
 
 #[cfg(test)]
@@ -509,7 +498,7 @@ mod tests {
         assert_eq!(rows[1].kind, Kind::Info);
         assert_eq!(
             rows[1].text,
-            "受け持ちは WSL の setup なので apply では流さない (WSL の setup の bootstrap-windows-s.sh が流す)"
+            "受け持ちは WSL の setup なので apply では流さない (s を流すのは、ホストの値を [runner] enable = true にしてから)"
         );
         assert_eq!(report::exit_code(&rows), 0);
 
@@ -604,10 +593,9 @@ mod tests {
         };
         assert!(line("w").ends_with("x (Windows だけ)"), "{out}");
         assert!(line("s").ends_with(" x"), "{out}");
-        // まだ無い手順は on/off の代わりに — と、受け持つ WSL の script を出す (今の PENDING は空なので、作り物で見る)
+        // まだ無い手順は on/off の代わりに — を出す (今の PENDING は空なので、作り物で見る)
         assert!(
-            line("x-pending")
-                .ends_with("  —    x (runner にまだ無い。WSL の bootstrap-windows-x-pending.sh)"),
+            line("x-pending").ends_with("  —    x (runner にまだ無い)"),
             "{out}"
         );
         assert!(out.contains("受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)"));

@@ -20,19 +20,10 @@
     wsl = {
       enable = true;
       # ホスト側 Windows のユーザー名 (例は作り物)。/mnt/c/Users/<名前>/... の組み立てに使う
-      # (1Password の op-ssh-sign のパスと、win/ の配り先)。値はこのマシンで:
+      # (1Password の op-ssh-sign のパス)。Windows の側の道具は Windows の runner のホストの値 (win/hosts の toml)。
+      # 値はこのマシンで:
       #   pwsh.exe -NoProfile -Command '$env:USERNAME'
       windowsUserName = "alice";
-      # repo 直下の win/ を Windows 側へ配る (反映は ~/dotfiles/setup --update)。
-      windowsFiles.enable = true;
-      # win/ を配るマシンで入れる Windows の道具 (minimum に入らないので足す。使わない行は消す):
-      # Claude Code・herdr と herdr-app・ntn・claude-personal と claude-work・Claude Desktop。最後の 2 つは Windows の
-      # runner の道具で、WSL の setup は入れない (要約に出る。runner では win/hosts の toml の [tools] に書く)。
-      windowsFiles.claudeCode.enable = true;
-      windowsFiles.herdr.enable = true;
-      windowsFiles.ntn.enable = true;
-      windowsFiles.claudeAccounts.enable = true;
-      windowsFiles.claudeDesktop.enable = true;
       # WSL から起動された Windows の .exe を、起動元の祖先付きで journald に常時記録する (ADR 012)。
       # unit を /etc へ入れるのは ~/dotfiles/setup --update の最後の手順 exe-exec-trace (中で sudo を呼ぶ)。
       exeExecTrace.enable = true;

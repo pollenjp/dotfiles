@@ -24,10 +24,10 @@ pub const TXTPB: &str = "config.txtpb";
 pub const KEYMAP: &str = "keymap.tsv";
 pub const ROMAJI: &str = "romaji.tsv";
 
-/// `config.txtpb` の頭 (google_ime.py の TXTPB_HEADER と同じ字。WSL と同じテキストを書くため、WSL の --import を指したまま)
+/// `config.txtpb` の頭 (google_ime.py の TXTPB_HEADER と同じ字。変えるなら google_ime.py と repo の config.txtpb も同じ字にそろえる)
 pub const TXTPB_HEADER: &str = "# Google 日本語入力の設定 (config1.db) のうち、キー設定 (keymap.tsv)・ローマ字テーブル (romaji.tsv)・\n\
 # general_config を除いた全項目。protobuf のテキスト形式 (Mozc の mozc.config.Config)。\n\
-# 画面で変えたら nix/scripts/bootstrap-windows-google-ime.sh --import で書き直す (ADR 015)。\n";
+# 画面で変えたら Windows で dotfiles import google-ime を打って書き直す (ADR 015)。\n";
 
 pub const KEYMAP_HEADER: &str = "status\tkey\tcommand";
 /// Mozc の session/keymap.cc が受け付ける状態名 (Direct は DirectInput の別名)。コマンド名は確かめない

@@ -17,7 +17,7 @@
 #
 #     Include config.d/*.ssh_config
 #
-# Windows 側 (%USERPROFILE%\.ssh) へは bootstrap-windows-ssh-config.sh (order: 91) がコピーする。
+# Windows 側 (%USERPROFILE%\.ssh) へは Windows の runner の手順 ssh-config がコピーする。
 #
 # ## 何をするか
 #

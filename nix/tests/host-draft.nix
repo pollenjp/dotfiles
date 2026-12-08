@@ -72,7 +72,6 @@ let
     wsl = {
       enable = true;
       windowsUserName = "dave";
-      windowsFiles.enable = true;
     };
     onePassword.enable = true;
     devTracker.enable = false;

@@ -1,6 +1,6 @@
-//! powershell-profile (order 95): win/ から配った PowerShell の共有設定 (`dotfiles.ps1`) を、PowerShell 7 の `$PROFILE` から読ませる。WSL の
-//! `nix/scripts/bootstrap-windows-powershell-profile.sh` を写したもの (書く行・書く先・記録・判定と文言をそろえる。受け持ちを runner に切り替えた
-//! 後に、WSL の setup が足した行と同じものとして引き継ぐため)。
+//! powershell-profile (order 95): win/ から配った PowerShell の共有設定 (`dotfiles.ps1`) を、PowerShell 7 の `$PROFILE` から読ませる。もとは WSL
+//! の script (今は無い) を写したもの (書く行・書く先・記録・判定と文言をそろえた。受け持ちを runner に切り替えた後に、WSL の setup が足した行と
+//! 同じものとして引き継ぐため)。
 //!
 //! `dotfiles.ps1` は files の手順が `%USERPROFILE%\.config\powershell\` へ配るが、PowerShell が自分で読むのは `$PROFILE` だけ。`$PROFILE` は
 //! ドキュメントの下にあり、ドキュメントの位置は OneDrive の設定でマシンごとに変わるので、manifest の dst には書けない。そこで pwsh に `$PROFILE`
@@ -344,7 +344,8 @@ pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])
 }
 
-/// 足し直すコマンド。受け持ちが WSL の間は、runner の apply はこの手順を流さないので、WSL の script を出す (files などと同じ `deploy::force_command`)。
+/// 足し直すコマンド。受け持ちが runner でない間は、runner の apply はこの手順を流さないので、[runner] enable = true を先に添える
+/// (files などと同じ `deploy::force_command`)。
 fn again_command(ctx: &Ctx) -> String {
     super::deploy::force_command(ctx, "powershell-profile")
 }
@@ -388,7 +389,7 @@ fn record_failed(ctx: &mut Ctx, path: &Path, e: std::io::Error) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (WSL の nix/tests/bootstrap-windows-powershell-profile.test.sh と同じケースに、受け持ちで替える案内を足したもの)
+    //! ## 確かめること
     //!
     //! - dotfiles.ps1 が配られていなければ pwsh を呼ばずに飛ばす (· で知らせる)
     //! - pwsh が無い・失敗する・時間切れ・パスを返さないときは、何も書かずに手で打つコマンドを添える
@@ -402,18 +403,14 @@ mod tests {
     //! - check と --dry-run は $PROFILE も記録も書かない。UTF-16 の $PROFILE には書かない。壊れた記録・ディレクトリの置き先・読めない文字の混じった
     //!   場所では止まる
     //! - pwsh の出力から、最後の絶対パスの行を $PROFILE の場所として拾う。本物の pwsh が返す場所も読める (pwsh が PATH にあるとき)
-    //! - 順番・on/off・聞く式と秒数・記録の名前・書く行と読む行の印が WSL の script と同じ
-    //! - WSL の script と同じ $PROFILE から、同じバイト列を書いて同じく記録する。WSL の script が書いた $PROFILE を、記録の無い runner が変えずに
-    //!   引き継ぐ (bash の版と突き合わせる。bash と jq がある Linux)
 
     use super::*;
-    use crate::hooks::parity;
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::RunResult;
     use crate::testutil::{FakeSys, TempDir};
 
-    /// WSL の script が足す 1 行 (nix/tests/bootstrap-windows-powershell-profile.test.sh の `line` と同じ字を手で書いたもの)
+    /// WSL の script が足していた 1 行 (runner の LINE と同じ字を手で書いたもの)
     const WSL_LINE: &str = r#"if (Test-Path "$HOME\.config\powershell\dotfiles.ps1") { . "$HOME\.config\powershell\dotfiles.ps1" }"#;
     const RUNNER_HOST: &str = "[runner]\nenable = true\n";
     const WSL_HOST: &str = "group = \"minimum\"\n";
@@ -761,13 +758,13 @@ mod tests {
         let (o, _) = e.run(&sys, RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Manual);
         assert_eq!(e.read_profile(), removed.as_bytes());
-        // 受け持ちが WSL の間は、runner の apply はこの手順を流さないので、WSL の script の --force を案内する
+        // 受け持ちが runner でない間は、runner の apply はこの手順を流さないので、[runner] enable = true を先に添える
         let (o, _) = e.run(&sys, WSL_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual);
         assert!(
             has_note(
                 &o,
-                "WSL で nix/scripts/bootstrap-windows-powershell-profile.sh --force"
+                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps powershell-profile --force"
             ),
             "{o:?}"
         );
@@ -860,38 +857,6 @@ mod tests {
         }
     }
 
-    /// 手順の順番・on/off・聞く式と秒数は WSL の script と同じ (違うと、切り替えた後に別の $PROFILE へ書いたり、判定がずれたりする)
-    #[test]
-    fn settings_match_the_wsl_script() {
-        let text = std::fs::read_to_string(parity::repo_file(
-            "nix/scripts/bootstrap-windows-powershell-profile.sh",
-        ))
-        .unwrap();
-        let info = PowershellProfile.info();
-        assert!(
-            text.lines()
-                .any(|l| l == format!("# order: {}", info.order))
-        );
-        assert!(!text.lines().any(|l| l.starts_with("# tool: ")));
-        assert_eq!(info.gate, Gate::Always);
-        assert!(
-            text.contains(&format!(
-                "timeout {QUERY_SECS} pwsh.exe -NoProfile -NonInteractive -Command '{QUERY}'"
-            )),
-            "WSL の script の pwsh.exe の行と違う"
-        );
-        assert!(text.contains(&format!("record_file=\"${{state_dir}}/{RECORD_FILE}\"")));
-        // 書く行と読む行の印 (bash の版との突き合わせは Linux でだけ流れるので、Windows の CI でも字で比べる)
-        assert!(
-            text.contains(&format!("line='{LINE}'")),
-            "WSL の script の line と違う"
-        );
-        assert!(
-            text.contains(&format!("marker='{MARKER}'")),
-            "WSL の script の marker と違う"
-        );
-    }
-
     /// 本物の pwsh が返す $PROFILE の場所を読める (出力の文字コード・BOM・改行)。聞くだけで $PROFILE には触らない。pwsh が PATH に
     /// 無ければ飛ばす (GitHub Actions の ubuntu と windows の image にはある)
     #[test]
@@ -904,160 +869,5 @@ mod tests {
         assert_eq!(r.exit, Exit::Code(0), "{:?}", r.output);
         let p = profile_path(&r.output).unwrap_or_else(|| panic!("{:?}", r.output));
         assert!(p.ends_with("Microsoft.PowerShell_profile.ps1"), "{p}");
-    }
-
-    /// WSL の script と同じ $PROFILE から、同じバイト列を書いて同じく記録する (bash の版と突き合わせる。bash と jq が無ければ飛ばし、
-    /// CI の Linux の job は DOTFILES_WIN_BASH_PARITY=1 で飛ばさない)
-    #[cfg(unix)]
-    #[test]
-    fn writes_the_same_bytes_as_the_wsl_script() {
-        if !parity::available() {
-            return;
-        }
-        let script = parity::repo_file("nix/scripts/bootstrap-windows-powershell-profile.sh");
-        let cases: Vec<(&str, Option<&[u8]>)> = vec![
-            ("無い", None),
-            ("空", Some(b"")),
-            (
-                "LF・末尾の改行あり",
-                Some(b"Set-PSReadLineOption -EditMode Emacs\n"),
-            ),
-            (
-                "CRLF・末尾の改行なし",
-                Some(
-                    "Invoke-Expression (&starship init powershell)\r\n# 末尾に改行なし".as_bytes(),
-                ),
-            ),
-            (
-                "書き方の違う行がある",
-                Some(b". \"$HOME\\.config\\powershell\\dotfiles.ps1\"\n"),
-            ),
-            (
-                "頭に # を付けた行がある",
-                Some(b"# if (Test-Path \"$HOME\\.config\\powershell\\dotfiles.ps1\") { }\r\n"),
-            ),
-            ("UTF-16LE", Some(b"\xff\xfe#\x00\n\x00")),
-        ];
-        for (name, before) in cases {
-            let wsl = wsl_run(&script, before);
-            let e = Env::new(true);
-            if let Some(b) = before {
-                e.write_profile(b);
-            }
-            let (o, out) = e.run(&e.sys(), RUNNER_HOST, APPLY);
-            let runner = (std::fs::read(e.profile()).ok(), e.recorded());
-            assert_eq!(runner, wsl, "{name}: {o:?}\n{out}");
-        }
-    }
-
-    /// 受け持ちを切り替えた後の引き継ぎ: WSL の script が書いた $PROFILE を、記録の無い runner が自分のものとして読む (受け持ちが WSL の間の check は
-    /// ✔、切り替えた後の apply は変えずに記録だけ作り、2 回目も変えない。読む行は 1 つのまま)。bash と jq が無ければ飛ばす
-    #[cfg(unix)]
-    #[test]
-    fn takes_over_what_the_wsl_script_wrote() {
-        if !parity::available() {
-            return;
-        }
-        let script = parity::repo_file("nix/scripts/bootstrap-windows-powershell-profile.sh");
-        let cases: Vec<(&str, Option<&[u8]>)> = vec![
-            ("無かった", None),
-            (
-                "CRLF・末尾の改行なし",
-                Some(b"Invoke-Expression (&starship init powershell)\r\n# x"),
-            ),
-            (
-                "UTF-8 の BOM つき",
-                Some("\u{feff}Set-PSReadLineOption -EditMode Emacs\n".as_bytes()),
-            ),
-        ];
-        for (name, before) in cases {
-            let (written, recorded) = wsl_run(&script, before);
-            let written = written.unwrap();
-            assert!(recorded, "{name}");
-            let marked = written
-                .split(|b| *b == b'\n')
-                .filter(|l| contains(l, MARKER.as_bytes()))
-                .count();
-            assert_eq!(marked, 1, "{name}: WSL が書いた読む行");
-
-            let e = Env::new(true);
-            e.write_profile(&written);
-            let sys = e.sys();
-            let (o, out) = e.run(&sys, WSL_HOST, Mode::Check);
-            assert_eq!(o.kind, Kind::Ok, "{name}: {out}");
-            for _ in 0..2 {
-                let (o, out) = e.run(&sys, RUNNER_HOST, APPLY);
-                assert_eq!(o.kind, Kind::Ok, "{name}: {out}");
-                assert_eq!(e.read_profile(), written, "{name}");
-            }
-            assert!(e.recorded(), "{name}");
-        }
-    }
-
-    /// WSL の script を、使い捨ての HOME と偽の pwsh.exe・wslpath で流し (nix/tests/bootstrap-windows-powershell-profile.test.sh と同じ形)、
-    /// 流した後の $PROFILE の中身と、足した印を記録したかを返す
-    #[cfg(unix)]
-    fn wsl_run(script: &Path, before: Option<&[u8]>) -> (Option<Vec<u8>>, bool) {
-        use std::os::unix::fs::PermissionsExt;
-        let t = TempDir::new("pwsh-profile-wsl");
-        let h = t.path();
-        t.write("win/.config/powershell/dotfiles.ps1", "# dotfiles.ps1\n");
-        t.write(
-            ".local/state/dotfiles/windows-files.json",
-            &serde_json::json!({"enable": true, "version": 1, "windowsHome": h.join("win")})
-                .to_string(),
-        );
-        let profile = h
-            .join("mnt/c/Users/tester/OneDrive")
-            .join("ドキュメント")
-            .join("PowerShell")
-            .join("Microsoft.PowerShell_profile.ps1");
-        if let Some(b) = before {
-            std::fs::create_dir_all(profile.parent().unwrap()).unwrap();
-            std::fs::write(&profile, b).unwrap();
-        }
-        // 偽の pwsh.exe は Windows のパスを CRLF で答え、偽の wslpath は C:\… を <HOME>/mnt/c/… にする。PATH の頭に置くので、
-        // WSL の本物の pwsh.exe は呼ばれない (本物の $PROFILE に触らない)
-        let bash = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|d| d.join("bash"))
-            .find(|p| p.is_file())
-            .unwrap();
-        let fakes = [
-            (
-                "bin/pwsh.exe",
-                r"printf '%s\r\n' 'C:\Users\tester\OneDrive\ドキュメント\PowerShell\Microsoft.PowerShell_profile.ps1'",
-            ),
-            (
-                "bin/wslpath",
-                "[[ $1 == -u ]] || exit 1\np=${2//\\\\//}\nprintf '%s\\n' \"${HOME}/mnt/c${p#C:}\"",
-            ),
-        ];
-        for (rel, body) in fakes {
-            let p = t.write(rel, &format!("#!{}\n{body}\n", bash.display()));
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let mut path = std::ffi::OsString::from(h.join("bin"));
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap());
-        let o = std::process::Command::new(&bash)
-            .arg(script)
-            .env("HOME", h)
-            .env("PATH", path)
-            .env_remove("DOTFILES_SETUP_WARNINGS")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(
-            o.status.code(),
-            Some(0),
-            "{}{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        );
-        let recorded = std::fs::read_to_string(h.join(".local/state/dotfiles").join(RECORD_FILE))
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .is_some_and(|v| v[profile.to_string_lossy().as_ref()] == "added");
-        (std::fs::read(&profile).ok(), recorded)
     }
 }

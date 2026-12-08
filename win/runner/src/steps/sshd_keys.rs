@@ -1,8 +1,7 @@
 //! 手順 sshd の前段: ホストの値の `[sshd] authorizedKeys` から、sshd の鍵の写し (`%LOCALAPPDATA%\dotfiles\sshd\authorized_keys`) を置く・消す。
 //!
-//! WSL の `nix/scripts/bootstrap-windows-sshd.sh` の「鍵の写しを置く」を写したもの。受け持ちが runner のホストでだけ流す (受け持ちが WSL の
-//! ホストは WSL の setup が写しを置く。runner は写しに触らない)。意味は Nix の `wsl.windowsFiles.sshd.authorizedKeys` と同じ
-//! (dotfiles-private の docs/adr/078_win_sshd_tailscale_* §2 E):
+//! もとは WSL の script (今は無い) の「鍵の写しを置く」を写したもの。受け持ちが runner のホストでだけ流す (受け持ちが runner でないホストの
+//! 写しには触らない) (dotfiles-private の docs/adr/078_win_sshd_tailscale_* §2 E):
 //!
 //! - 書かない (None): dotfiles は鍵を置かない。写しを置かず、前の写しは消す (Install-Sshd.ps1 は写しが無ければ鍵の中身に触らない)
 //! - list: その鍵だけ。空の list は鍵 0 本 (誰も入れない)
@@ -48,7 +47,7 @@ pub fn copy_text(keys: &[String]) -> String {
 pub fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     if !ctx.host.runner_enable {
         if ctx.host.sshd_keys.is_some() {
-            ctx.say("※ ホストの値の [sshd] authorizedKeys は使わない (受け持ちが WSL の setup のホストでは、WSL の setup が Nix の wsl.windowsFiles.sshd.authorizedKeys から鍵の写しを置く)");
+            ctx.say("※ ホストの値の [sshd] authorizedKeys は使わない (使うのは、ホストの値を [runner] enable = true にしてから)");
         }
         return Vec::new();
     }

@@ -17,8 +17,8 @@
 #     ~/ghq/github.com/pollenjp/dotfiles-private
 #   - input-dir は clone の nix/ が directory ならそれ、無ければ本体の stub (<script の repo>/nix/private-stub か、
 #     --nix-dir <dir> の <dir>/private-stub)
-#   - private_dir() の本文が、clone を読む bootstrap-*.sh (dotfiles-private・ssh-config・windows-ssh-config・
-#     windows-google-ime) の private_dir() と 1 字も違わない (clone の場所の決め方を 1 つにする)
+#   - private_dir() の本文が、clone を読む bootstrap-*.sh (dotfiles-private・ssh-config) の private_dir() と 1 字も違わない
+#     (clone の場所の決め方を 1 つにする)
 #   - system は uname から <arch>-linux・<arch>-darwin を出す (x86_64・aarch64。macOS の arm64 は aarch64)。引数を付けると 2
 #   - windows-user は、WSL (WSL_DISTRO_NAME があるか、DOTFILES_PROC_VERSION (既定 /proc/version) に microsoft がある) なら、
 #     pwsh.exe → powershell.exe の順に $env:USERNAME を引き、CR と末尾の空白を落として出す (日本語と途中の空白はそのまま。
@@ -305,7 +305,7 @@ body_of() {
 }
 want=$(body_of "${src}")
 differ=""
-for f in bootstrap-dotfiles-private.sh bootstrap-ssh-config.sh bootstrap-windows-ssh-config.sh bootstrap-windows-google-ime.sh; do
+for f in bootstrap-dotfiles-private.sh bootstrap-ssh-config.sh; do
   if [[ ! -f ${dir}/${f} || $(body_of "${dir}/${f}") != "${want}" ]]; then
     differ+=" ${f}"
   fi

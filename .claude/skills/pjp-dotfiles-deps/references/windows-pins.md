@@ -3,10 +3,10 @@
 dotfiles は Windows のアプリを版を固定して入れる (`win/README.md` の「固定した版より新しい版の知らせ」)。対象は OpenSSH・
 Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI (`codex`)・Antigravity (agy) (`agy`)・Thorium Reader (`thorium`)・herdr-app・herdr-core と、新しい Windows で最初に流す bootstrap (`win/bootstrap/Install-Bootstrap.ps1`) が
 入れる Git for Windows (`git`)・GitHub CLI (`gh`)・PowerShell 7 (`pwsh`)・Visual Studio Build Tools 2022 (`vs-buildtools`)・rustup (`rustup`)。新しい版の候補と猶予ごとの上げ先は、依存の更新の skill が repo の口
-(`deps.toml` の `[[pins]]` の `windows`。`nix/scripts/bootstrap-windows-pin-updates.sh --candidates --json`) から出す。どの版を
+(`deps.toml` の `[[pins]]` の `windows`。`nix/scripts/windows-pin-updates.sh --candidates --json`) から出す。どの版を
 入れるか (上げないかも) はユーザーが決めること。候補を出して推奨を添えるまでが Claude で、黙って猶予より新しい版にしない。
 
-- 人が読んで確かめるなら、同じ候補を文で出せる: `nix/scripts/bootstrap-windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]`
+- 人が読んで確かめるなら、同じ候補を文で出せる: `nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]`
   (gh のログインが要る。見送った版の理由・上げ方の README の節・見送りの一覧の場所も出る)
 - 出た日は、OpenSSH・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・pwsh・vs-buildtools・rustup が winget-pkgs に
   載った日、herdr-app・herdr-core が成果物の Last-Modified。winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)
@@ -71,36 +71,31 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 
 ## merge の後
 
-ユーザーが各マシンで `~/dotfiles/setup --self-update --update` を流す。名前ごとに揃い方が違うので、PR を返すときに添える。
+Windows に固定した版は、Windows の runner が揃える。ユーザーが Windows で PowerShell の `dotfiles --self-update apply` (3 つの clone を
+進めてから `dotfiles apply`) を流す (`win/README.md` の「clone を進める (dotfiles --self-update)」)。Linux のホストの herdr-core は
+`~/dotfiles/setup --self-update --update` (switch) で入る。名前ごとに揃い方が違うので、PR を返すときに添える。
 
-受け持ちを Windows の runner に切り替えたホスト (dotfiles-private の `win/hosts/*.toml` で `[runner] enable = true`) では、WSL の setup は Windows に
-触らない。そのホストでは、Windows で PowerShell の `dotfiles --self-update apply` (3 つの clone を進めてから `dotfiles apply`) を流す (`win/README.md` の
-「受け持ちを runner に切り替える」・「clone を進める (dotfiles --self-update)」)。
-下の表の「setup」は、そのホストでは `dotfiles apply` と読む (runner の ps1 の手順は WSL の setup と同じ判断で揃える・知らせる)。
-`bootstrap-windows-*.sh --apply` は PowerShell の `Install-*` と読む。PR を返すときは、両方の道を添える。
-
-| 名前 | setup --update (切り替えたホストは dotfiles apply) のあと |
+| 名前 | dotfiles apply のあと |
 | --- | --- |
-| `ntn`・`claude-code` | setup が揃える。exe が動いていると (Windows の Claude Code の会話を開いている・ntn が動いている) ⚠ で止まるので、閉じてから `Install-Ntn`・`Install-ClaudeCode` か `bootstrap-windows-*.sh --apply` |
-| `openssh` | 差が ⚠ で出る (固定した版に入れ替えるホスト (`windowsOpenssh`) だけ。off のホストは Windows に初めからある OpenSSH のまま)。Windows で動いている `ssh.exe` (ssh の接続など) を閉じてから `Install-OpenSSH` か `bootstrap-windows-openssh.sh --apply` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では Server も一緒に入れ直るので、続けて `Install-Sshd` か `bootstrap-windows-sshd.sh --apply` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
+| `ntn`・`claude-code` | `dotfiles apply` が揃える。exe が動いていると (Windows の Claude Code の会話を開いている・ntn が動いている) ⚠ で止まるので、閉じてから `Install-Ntn`・`Install-ClaudeCode` |
+| `openssh` | 差が ⚠ で出る (固定した版に入れ替えるホスト (`windowsOpenssh`) だけ。off のホストは Windows に初めからある OpenSSH のまま)。Windows で動いている `ssh.exe` (ssh の接続など) を閉じてから `Install-OpenSSH` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では Server も一緒に入れ直るので、続けて `Install-Sshd` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
 | `google-japanese-input` | 差が ⚠ で出る。日本語入力を使っているアプリをできるだけ閉じてから `Install-GoogleJapaneseInput` (UAC の確認が出る) |
-| `tailscale` | 入っている版の方が新しければ揃っている扱い (※ だけ)。古ければ差が ⚠ で出るので、Tailscale の自動更新を待つか `Install-Tailscale` (UAC の確認が出て、上げる間 Tailscale の接続が少しの間切れる)。新しいマシンは setup が固定した版で入れる |
-| `ghq`・`fzf` | WSL の setup は入れない (Windows の runner の手順 `ghq`・`fzf` だけが入れる)。受け持ちによらず、Windows で `dotfiles --self-update apply` (clone を進めてから流す。`--steps ghq,fzf` で絞れる) を流すと揃える。exe が動いていると (別の端末の cdrepo の選ぶ画面など) ⚠ で止まるので、閉じてから `Install-Ghq`・`Install-Fzf` |
-| `starship` | ghq・fzf と同じ (Windows の runner の手順 `starship` だけが入れる。`--steps starship` で絞れる)。starship.exe はプロンプトを描く間だけ動くので、ふつうは止まらない。止まったら描き終わらないプロンプトを閉じてから `Install-Starship` |
-| `codex` | WSL の setup は入れない (Windows の runner の手順 `codex` だけが入れる。ホストの値の `[tools] windowsCodex` が on のマシンだけ)。Windows で `dotfiles --self-update apply` (`--steps codex` で絞れる) を流すと、外してから入れ直す (UAC の確認は出ない。昇格していない PowerShell で流す。winget 1.30 は昇格した会話からの user スコープの portable を断る)。codex が動いていると ⚠ で止まるので、会話を終えてから `Install-Codex` |
-| `agy` | WSL の setup は入れない (Windows の runner の手順 `agy` だけが入れる。ホストの値の `[tools] windowsAgy` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、自動更新を待つか、動いている agy を終えてから昇格していない PowerShell で `Install-Agy` を打つ。新しいマシンは `dotfiles apply` が固定した版で入れる |
-| `thorium` | WSL の setup は入れない (Windows の runner の手順 `thorium` だけが入れる。ホストの値の `[tools] windowsThorium` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、Thorium Reader を閉じてから PowerShell で `Install-Thorium` を打つ (user スコープで UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
-| `herdr-app`・`herdr-core` | setup がフィードを書き直して揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、Windows で `dotfiles --self-update apply --steps herdr-app-keys` (clone を進めてから流す) を流す (受け持ちが WSL のホストでも流す) |
-| `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | setup は揃えない (WSL の setup は Windows のこの 5 つを入れない)。新しい Windows は、bootstrap が新しい版で入れる。入っている Windows では bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える (runner の `bootstrap` の手順も `-Check` で確かめるだけで、揃えない)。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
+| `tailscale` | 入っている版の方が新しければ揃っている扱い (※ だけ)。古ければ差が ⚠ で出るので、Tailscale の自動更新を待つか `Install-Tailscale` (UAC の確認が出て、上げる間 Tailscale の接続が少しの間切れる)。新しいマシンは `dotfiles apply` が固定した版で入れる |
+| `ghq`・`fzf` | Windows の runner の手順 `ghq`・`fzf` が入れる。Windows で `dotfiles --self-update apply` (clone を進めてから流す。`--steps ghq,fzf` で絞れる) を流すと揃える。exe が動いていると (別の端末の cdrepo の選ぶ画面など) ⚠ で止まるので、閉じてから `Install-Ghq`・`Install-Fzf` |
+| `starship` | ghq・fzf と同じ (Windows の runner の手順 `starship` が入れる。`--steps starship` で絞れる)。starship.exe はプロンプトを描く間だけ動くので、ふつうは止まらない。止まったら描き終わらないプロンプトを閉じてから `Install-Starship` |
+| `codex` | Windows の runner の手順 `codex` が入れる (ホストの値の `[tools] windowsCodex` が on のマシンだけ)。Windows で `dotfiles --self-update apply` (`--steps codex` で絞れる) を流すと、外してから入れ直す (UAC の確認は出ない。昇格していない PowerShell で流す。winget 1.30 は昇格した会話からの user スコープの portable を断る)。codex が動いていると ⚠ で止まるので、会話を終えてから `Install-Codex` |
+| `agy` | Windows の runner の手順 `agy` が入れる (ホストの値の `[tools] windowsAgy` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、自動更新を待つか、動いている agy を終えてから昇格していない PowerShell で `Install-Agy` を打つ。新しいマシンは `dotfiles apply` が固定した版で入れる |
+| `thorium` | Windows の runner の手順 `thorium` が入れる (ホストの値の `[tools] windowsThorium` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、Thorium Reader を閉じてから PowerShell で `Install-Thorium` を打つ (user スコープで UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
+| `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる) |
+| `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `dotfiles apply` は揃えない。新しい Windows は、bootstrap が新しい版で入れる。入っている Windows では bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える (runner の `bootstrap` の手順も `-Check` で確かめるだけで、揃えない)。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 
 - winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`codex`。共通の枠 `win/winget/WingetPortable.ps1`) は、
   昇格していない端末 (デスクトップの普通の PowerShell か、そこから開いた WSL) で流す。winget 1.30 は昇格した会話からの user スコープの portable を
   `0x8A15007D` で断り、枠の道具は winget を打たずに「昇格した PowerShell では winget が <道具> を入れない」と ⚠ で止まる (`win/README.md` の
   「winget の portable の道具」)。版は今までどおり各 `Install-*.ps1` の `-Version` の既定値に書く (`$packageId` の行も残す)
-- 設定グループ・道具の switch でその名前を入れないマシン (`dotfiles.wsl.windowsFiles` の `ntn`・`claudeCode`・`herdr`・`tailscale` の
-  `enable` が false。herdr-app・herdr-core は `herdr` の値 (名前は Windows の herdr の TUI をやめる前のまま)。グループ minimum では、どれも足さなければ false) では、setup はその名前を確かめも
-  揃えもしない (`nix/README.md` の「設定グループ」)。受け持ちを runner に切り替えたホストでは、Nix の値でなく、Windows のホストの値の `[tools]`
-  (`windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`) と `win/runner/groups.json` の既定で決まる (`win/README.md` の「ホストの値」)
+- 設定グループ・道具の switch でその名前を入れないマシン (Windows のホストの値の `[tools]` の `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・
+  `windowsTailscale` が off。herdr-app・herdr-core は `windowsHerdr` (名前は Windows の herdr の TUI をやめる前のまま)。既定は `win/runner/groups.json`
+  で、グループ minimum では、どれも足さなければ off) では、runner はその名前を確かめも揃えもしない (`win/README.md` の「ホストの値」)
 
 ## 対象の外
 

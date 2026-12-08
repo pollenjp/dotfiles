@@ -37,7 +37,7 @@
 # ## 本物の curl と gh を見せない
 #
 # 手元の PATH には本物の curl と gh があり、見えると releases.herdr.dev と GitHub へ取りにいく。要るコマンドだけを symlink で
-# 並べた PATH で流す (bootstrap-windows-herdr-app.test.sh と同じ作り)。偽物の shebang は $BASH から作る (サンドボックスに
+# 並べた PATH で流す。偽物の shebang は $BASH から作る (サンドボックスに
 # /usr/bin/env が無い)。
 
 set -u -o pipefail

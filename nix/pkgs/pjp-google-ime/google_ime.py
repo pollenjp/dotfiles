@@ -2,7 +2,7 @@
 行き来させる (dotfiles-private の docs/adr/015_win_google_ime_powertoys_20261011T234247JST/README.md)。
 
 Windows には触らない。読み書きするのは渡されたパスのファイルだけで、Windows 側へ置くのと
-変換サーバーを落とすのは nix/scripts/bootstrap-windows-google-ime.sh がやる。
+変換サーバーを落とすのは Windows の runner の手順 google-ime がやる。
 
 テキストの形:
 
@@ -40,7 +40,7 @@ ROMAJI = "romaji.tsv"
 TXTPB_HEADER = (
     "# Google 日本語入力の設定 (config1.db) のうち、キー設定 (keymap.tsv)・ローマ字テーブル (romaji.tsv)・\n"
     "# general_config を除いた全項目。protobuf のテキスト形式 (Mozc の mozc.config.Config)。\n"
-    "# 画面で変えたら nix/scripts/bootstrap-windows-google-ime.sh --import で書き直す (ADR 015)。\n"
+    "# 画面で変えたら Windows で dotfiles import google-ime を打って書き直す (ADR 015)。\n"
 )
 
 KEYMAP_HEADER = "status\tkey\tcommand"

@@ -83,8 +83,8 @@ impl Records {
     }
 }
 
-/// 版つき・入れ子の配った記録 (`{"version":1,"files":{"<鍵>":"<sha256>"}}`)。WSL の `bootstrap-windows-ssh-config.sh`・
-/// `bootstrap-windows-port-forward.sh` の記録 (`~/.local/state/dotfiles/windows-{ssh-config,port-forward}.deployed.json`) と同じ名前と形。
+/// 版つき・入れ子の配った記録 (`{"version":1,"files":{"<鍵>":"<sha256>"}}`)。もとの WSL の script の記録
+/// (`~/.local/state/dotfiles/windows-{ssh-config,port-forward}.deployed.json`) と同じ名前と形。
 ///
 /// 鍵は置き先の基準の場所からの相対パス (`/` 区切り。ssh-config は `.ssh` からの `config`・`config.d/<名前>.ssh_config`、port-forward は
 /// `hosts.json`)。どのマシンのパスでもないので、WSL と同じ鍵のまま持つ (ADR 058 §2 H の「Windows のパスを鍵に」は、鍵が WSL のパスだった
