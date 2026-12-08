@@ -75,7 +75,7 @@ AI は sync を流さず、PR の本文と報告に「merge の後に Linux の 
 | 登録に要る道具 | `windowsGh = true`・`pjpPrivateRepos = true` (ここに登録する PC の印)。足りなければ足す |
 | 使う道具の足し引き | 道具の名前と中身は `win/README.md` の「ホストの値」と「runner の手順」の表。新しい PC の手作業を移した道具 (`windowsOnePassword`・`windowsPower`・`windowsWsl`・`windowsPrivacy` など) は、新しい PC の手順の 5. の表 |
 | 値の表 | `[power]` (画面を消す・スリープ・休止状態の分とスクリーンセーバー)・`[wsl]` (distro と名前)・`[notion] profile`・`[sshd]` など、on にした道具の効く値。書かなければ README の既定 |
-| `[runner] enable` | runner が受け持つ PC は `true` (雛形のまま)。WSL の setup が Windows に配る PC だけ `false` |
+| `[runner] enable` | 書かない (やめた設定。runner がいつも全部の手順を流す。書いてあれば runner は読まずに警告するので、移すときに行を消す) |
 | `[runner] min_version` | 書くなら、その TOML が要る dotfiles の版 (dotfiles-private の `win/hosts/README.md`) |
 | token の宣言 | この PC に置く Notion の API キー・claude の token があれば、`[notion.tokens.*]`・`[claude.tokens.*]` に種類と 1Password の参照を書く (値は書かない) |
 

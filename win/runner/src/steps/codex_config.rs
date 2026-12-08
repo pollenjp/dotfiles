@@ -385,7 +385,6 @@ impl Step for CodexConfig {
             title: "Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames と [tui.keymap.composer] を設定する",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
-            windows_only: true,
         }
     }
 

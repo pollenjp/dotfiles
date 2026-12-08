@@ -1,7 +1,7 @@
 //! fancyzones (order 92): PowerToys の FancyZones へ、`win/powertoys/fancyzones/` の持つキー (settings.json)・カスタムレイアウト (uuid ごとに足す)・
 //! 横向きの既定・ディスプレイへのあて方 (解像度で決める。全部の仮想デスクトップの組) を書く。もとは WSL の
-//! script (今は無い) を写したもの (段の順・判定・書く中身 (PowerToys の形のバイト列)・記録・退避・`--force`・`--import`・文言をそろえた。受け持ちを
-//! runner に切り替えた後に、WSL の setup が書いたものを同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/042_*・046_*・053_*・054_*。
+//! script (今は無い) を写したもの (段の順・判定・書く中身 (PowerToys の形のバイト列)・記録・退避・`--force`・`--import`・文言をそろえた。前に
+//! WSL の script が書いたものを同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/042_*・046_*・053_*・054_*。
 //!
 //! 1. 設定 (`settings.json`): managed.json の持つキーだけを書く。値が違えば、手で変えていても dotfiles の値へ戻す (衝突にしない)。ほかのキーの値・
 //!    キーの順・1 行で末尾に改行なしの形は変えない。無ければ持つキーと name・version だけで作る
@@ -60,7 +60,6 @@ impl Step for FancyZones {
             title: "FancyZones の持つキー・カスタムレイアウト・横向きの既定・ディスプレイへのあて方を書く",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -210,34 +209,23 @@ fn row(kind: Kind, text: impl Into<String>, notes: &[String]) -> Outcome {
     o
 }
 
-/// `--force` のコマンド (受け持ちで替える)
-fn force_command(ctx: &Ctx) -> String {
-    super::deploy::force_command(ctx, "fancyzones")
+/// `--force` のコマンド
+fn force_command() -> String {
+    super::deploy::force_command("fancyzones")
 }
 
-/// `--dry-run --force` のコマンド (受け持ちで替える)
-fn dry_force_command(ctx: &Ctx) -> String {
-    if ctx.host.runner_enable {
-        "dotfiles apply --dry-run --steps fancyzones --force".to_string()
-    } else {
-        "ホストの値を [runner] enable = true にしてから dotfiles apply --dry-run --steps fancyzones --force".to_string()
-    }
+/// `--dry-run --force` のコマンド
+fn dry_force_command() -> String {
+    "dotfiles apply --dry-run --steps fancyzones --force".to_string()
 }
 
-/// 取り込みのコマンド (受け持ちで替える。名前は PowerShell の一重引用符で囲む)
-fn import_command(ctx: &Ctx, names: &[String]) -> String {
+/// 取り込みのコマンド (名前は PowerShell の一重引用符で囲む)
+fn import_command(names: &[String]) -> String {
     let quoted: Vec<String> = names
         .iter()
         .map(|n| format!("'{}'", super::ps1::ps_quote(n)))
         .collect();
-    if ctx.host.runner_enable {
-        format!("dotfiles import fancyzones {}", quoted.join(" "))
-    } else {
-        format!(
-            "ホストの値を [runner] enable = true にしてから dotfiles import fancyzones {} (受け持ちが runner でない間は、runner の取り込みは止まる)",
-            quoted.join(" ")
-        )
-    }
+    format!("dotfiles import fancyzones {}", quoted.join(" "))
 }
 
 /// jq の `apply($m)`: `$m` の持つキーだけを書き込む (途中が object でも null でもなければ書けない)

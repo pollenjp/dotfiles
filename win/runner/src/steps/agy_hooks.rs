@@ -161,7 +161,6 @@ impl Step for AgyHooks {
             title: "Antigravity (agy) の ~/.gemini/config/hooks.json の dotfiles-* キーへ 4 件の guard を登録する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
-            windows_only: true,
         }
     }
 

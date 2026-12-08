@@ -32,7 +32,6 @@ impl Step for Notion {
                 "privateSkills",
             ]),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -142,7 +141,7 @@ mod tests {
                 "privateSkills",
             ])
         );
-        assert!(Notion.info().windows_only);
+        assert!(Notion.info().ported);
     }
 
     #[test]

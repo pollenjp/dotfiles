@@ -96,7 +96,6 @@ impl Step for ClaudeSkills {
             title: "agent-skills-private (旧 claude-skills) の skill・rule などを claude 向けに展開して ~/.claude/ へ配置する",
             gate: Gate::AllTools(&["windowsClaudeCode", "privateSkills"]),
             ported: true,
-            windows_only: true,
         }
     }
 

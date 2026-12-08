@@ -20,9 +20,9 @@ fn spec() -> &'static Ps1Spec {
     SPECS.iter().find(|s| s.id == "op-reason").unwrap()
 }
 
-/// ホストの値 (受け持ちは runner。apply も流す)
+/// ホストの値
 fn host(one_password: bool) -> String {
-    format!("[tools]\nonePassword = {one_password}\n\n[runner]\nenable = true\n")
+    format!("[tools]\nonePassword = {one_password}\n\n")
 }
 
 /// runner の外のコマンドの口: 本物の口で打ち、env を足す。`which` は pwsh だけを答える (Windows PowerShell へは落とさない)

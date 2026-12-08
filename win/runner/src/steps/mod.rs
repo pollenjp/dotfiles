@@ -141,10 +141,6 @@ pub struct StepInfo {
     pub gate: Gate,
     /// runner に移したか (false はまだ無い手順)
     pub ported: bool,
-    /// Windows にしか無い手順か (WSL の setup に同じ手順が無い。bootstrap の確かめ・W0-2)。受け持ちによらず runner が受け持ち、
-    /// 受け持ちが WSL のホストの apply でも流す。false はもとの WSL の script を写した手順とまだ無い手順で、受け持ちを
-    /// runner に切り替えたホストでだけ apply が書く (dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
-    pub windows_only: bool,
 }
 
 /// 流し方。
@@ -289,8 +285,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // $PROFILE に starship の init の 1 行を、dotfiles.ps1 を読む行より前に足す (Windows にしか無い手順。starship を入れるのは ps1 の手順
         // starship。dotfiles-private の docs/superpowers/specs/2026-11-25-win-starship-install-design.md)
         Box::new(starship_init::StarshipInit),
-        // WSL の setup の手順を写したもの (受け持ちを runner に切り替えたホストでだけ apply が書く。移す順と移し方は dotfiles-private の
-        // docs/adr/060_win_runner_core_* の §2 A)
+        // WSL の setup の手順を写したもの (移す順と移し方は dotfiles-private の docs/adr/060_win_runner_core_* の §2 A)
         Box::new(powershell_profile::PowershellProfile),
         Box::new(powertoys::PowerToys),
         Box::new(fancyzones::FancyZones),
@@ -441,102 +436,6 @@ mod tests {
                 (99, "wsl"),
             ]
         );
-    }
-
-    /// Windows にしか無い手順は bootstrap と W0-2 の手順と Claude Code の設定の手順 (T3 Code の会話だけの設定も) と git の設定とマシンローカルの
-    /// 環境変数のファイル (local-env) とハブと子の道具の exe (pjp-tools) と Notion の API キーの宣言と知らせ (notion-tokens) と herdr-app の mod
-    /// (pjp-spaces と layout も) とキーと claude-personal・claude-work と agent-selector と pjp-ghq-pull と claude の token の置き場の宣言 (claude-tokens) と T3 Code (入れる ps1 の手順と設定) と ghq・fzf (cdrepo が
-    /// 使う。入れる ps1 の手順) と Claude Desktop (入れる ps1 の手順) と starship (入れる ps1 の手順と、$PROFILE の init の 1 行の starship-init) と
-    /// Codex CLI (入れる ps1 の手順) と winget 自身 (入れる ps1 の手順) と、版を固定しない winget のアプリと 1Password CLI・MesloLGM Nerd Font・Windows の設定 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー)・
-    /// WSL (ensure の手順) と github.com の known_hosts (ssh-known-hosts) だけ
-    /// (WSL から写した手順・まだ無い手順は受け持ちに従う)
-    #[test]
-    fn windows_only_steps() {
-        let only: Vec<&str> = all()
-            .iter()
-            .filter(|s| s.info().windows_only)
-            .map(|s| s.info().id)
-            .collect();
-        assert_eq!(
-            only,
-            vec![
-                "bootstrap",
-                "winget",
-                "agy-browser",
-                "agy-files",
-                "agy-hooks",
-                "agy-keybindings",
-                "agy-settings",
-                "agy-skills",
-                "claude-env",
-                "claude-files",
-                "claude-footer-links",
-                "claude-hook",
-                "claude-model-settings",
-                "claude-skills",
-                "claude-statusline",
-                "claude-t3",
-                "codex-config",
-                "codex-files",
-                "codex-hooks",
-                "codex-skills",
-                "git-config",
-                "local-env",
-                "notion",
-                "pjp-tools",
-                "notion-tokens",
-                "pjp",
-                "claude-skill-overrides",
-                "hc-hub",
-                "ssh-known-hosts",
-                "starship-init",
-                "1password",
-                "7zip",
-                "agy",
-                "chrome",
-                "claude-desktop",
-                "codex",
-                "discord",
-                "everything",
-                "fzf",
-                "ghq",
-                "nerd-font",
-                "nodejs",
-                "notion-app",
-                "obs-studio",
-                "op-cli",
-                "screentogif",
-                "slack",
-                "starship",
-                "t3-code",
-                "thorium",
-                "voicemeeter",
-                "agy-hc-skill",
-                "agy-herdr-app-skill",
-                "codex-hc-skill",
-                "codex-herdr-app-skill",
-                "hc-skill",
-                "herdr-app-mods",
-                "herdr-app-pjp-spaces",
-                "herdr-app-skill",
-                "t3-code-settings",
-                "agent-selector",
-                "claude-accounts",
-                "claude-tokens",
-                "google-ime-only",
-                "herdr-app-keys",
-                "onedrive-removal",
-                "pjp-ghq-pull",
-                "power",
-                "privacy-machine",
-                "privacy-user",
-                "utf8-locale",
-                "wsl",
-            ]
-        );
-        for s in all() {
-            assert!(s.info().ported || !s.info().windows_only, "{}", s.info().id);
-        }
     }
 
     #[test]

@@ -24,7 +24,6 @@ impl Step for ClaudeStatusline {
             title: "Claude Code の settings.json の statusLine を、runner が写した hook の口 (dotfiles-claude.exe claude-statusline) へ向ける",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

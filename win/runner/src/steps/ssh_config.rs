@@ -1,6 +1,6 @@
 //! ssh-config (order 91): dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`%USERPROFILE%\.ssh\config` を置く。もとは WSL の
-//! script (今は無い) を写したもの (書く中身・書く先・記録・判定・退避と消し方・確かめをそろえた。受け持ちを runner に切り替えた後に、WSL の
-//! setup が置いたものを同じものとして引き継ぐため)。
+//! script (今は無い) を写したもの (書く中身・書く先・記録・判定・退避と消し方・確かめをそろえた。前に WSL の script が置いたものを同じものとして
+//! 引き継ぐため)。
 //!
 //! Windows の `ssh.exe` は `%USERPROFILE%\.ssh\config` を読む。そこに WSL と同じ形 (`config` は Include の 1 行、接続先は
 //! `config.d\<名前>.ssh_config`) を置く。`config` と `config.d\<名前>.ssh_config` の 1 つずつを、files と同じ判定 (`deploy::judge`) で決める:
@@ -15,7 +15,7 @@
 //!
 //! - 記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json` (`{"version":1,"files":{"<.ssh からの相対パス>":"<sha256>"}}`)。名前・形・鍵は
 //!   WSL の `~/.local/state/dotfiles/windows-ssh-config.deployed.json` と同じ (`record::FileRecords`)。WSL の記録は読まない (dotfiles-private の
-//!   docs/adr/058_win_runner_bootstrap_* §2 H): 受け持ちを切り替えた後の初めての apply は、WSL が置いたファイルを「同じ」と見て記録だけ作る
+//!   docs/adr/058_win_runner_bootstrap_* §2 H): runner の記録が無いときの初めての apply は、WSL が置いたファイルを「同じ」と見て記録だけ作る
 //! - 記録にあって正本から消えたファイルは、置き先が記録と同じなら消す。違えば衝突 (`--force` なら退避して消す)。記録に無いファイル (ほかの道具が
 //!   書いたもの) には触らない
 //! - 正本は dotfiles-private の clone (runner の clone の隣か bootstrap の置き場。`Ctx::sibling`) の `ssh/` 直下の `*.ssh_config` (通常のファイル
@@ -104,7 +104,6 @@ impl Step for SshConfig {
             // 正本は private な dotfiles-private。pjpPrivateRepos が off のホストでは流さない (ADR 111。前に置いたファイルはそのまま)
             gate: Gate::Tool(PJP_PRIVATE_REPOS),
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -359,10 +358,8 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     notes.extend(relay_notes);
     if tally.conflicts > 0 {
         notes.push(deploy::conflict_note(
-            ctx,
             "ssh-config",
             "Windows 側の中身を dotfiles-private の ssh/ へ取り込む",
-            "この dotfiles-private の clone",
         ));
     }
     let mut outcome = Outcome::new(kind, summary);
@@ -416,7 +413,7 @@ fn place_one(
                 ));
             } else {
                 ctx.say(format!(
-                    "!! 衝突: {shown} は、置いた記録が無く、正本と中身が違います (置く前から Windows 側にあった。手で書いたものなど。受け持ちを切り替える前なら、WSL が配った中身とこの dotfiles-private の clone の中身が違う)。"
+                    "!! 衝突: {shown} は、置いた記録が無く、正本と中身が違います (置く前から Windows 側にあった。手で書いたものなど)。"
                 ));
             }
             match &item.src {
@@ -437,7 +434,7 @@ fn place_one(
                     ctx.say("   Windows 側の中身を残すなら: config に手で書いた Host を config.d\\<名前>.ssh_config へ移し、dotfiles-private の ssh/ へ取り込んで commit して push する");
                 }
             }
-            let again = deploy::force_command(ctx, "ssh-config");
+            let again = deploy::force_command("ssh-config");
             ctx.say(format!(
                 "   正本で上書きするなら:   {again} (元は <名前>.dotfiles-bak-<日時> に残る)"
             ));
@@ -533,7 +530,7 @@ fn remove_gone(
                     "!! 衝突: {shown} は正本から消えましたが、Windows 側で変わっているので消していません。"
                 ));
             }
-            let again = deploy::force_command(ctx, "ssh-config");
+            let again = deploy::force_command("ssh-config");
             ctx.say(format!(
                 "   消してよいなら:   {again} (元は <名前>.dotfiles-bak-<日時> に残る)"
             ));
@@ -879,7 +876,6 @@ mod tests {
     //!   無ければ記録から外すだけ)。.ssh の外を指す記録の鍵には触らない
     //! - check と dry-run は何も書かない (dry-run は --force の上書きと削除を予告する)。壊れた記録・ディレクトリの置き先は止める
     //! - 確かめ: 揃っている / アクセス権 / 読まれないファイル / 旧 clone / 読み終えられない / 呼べない・無い・時間切れ / 区切りと大小の違い
-    //! - 受け持ちが runner でないホストでは、衝突の解き方に [runner] enable = true を先に添える
     //! - on/off は pjpPrivateRepos
     //! - SSH の中継 (ホストの値の opReasonSshRelay。1Password の switch も要る): off なら中継のファイルを置かず、op-reason.exe も呼ばない。on で
     //!   中継が --status に答えれば config.d/00-op-reason-ssh-relay.ssh_config (IdentityAgent が中継の pipe) を置いて記録し、config は変えない。
@@ -894,10 +890,9 @@ mod tests {
     use crate::process::RunResult;
     use crate::testutil::{FakeSys, TempDir};
 
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
+    const RUNNER_HOST: &str = "";
     /// SSH の中継を使うホスト (1Password の switch も要る)
-    const RELAY_HOST: &str = "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RELAY_HOST: &str = "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n";
     const APPLY: Mode = Mode::Apply { force: false };
     const FORCE: Mode = Mode::Apply { force: true };
     const A: &str = "Host a\n  HostName a.example.test\n";
@@ -1183,8 +1178,8 @@ mod tests {
     fn relay_off_places_nothing_and_does_not_call_op_reason() {
         for host in [
             RUNNER_HOST,
-            "[tools]\nonePassword = true\nopReasonSshRelay = false\n[runner]\nenable = true\n",
-            "[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n[runner]\nenable = true\n",
+            "[tools]\nonePassword = true\nopReasonSshRelay = false\n",
+            "[tools]\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
         ] {
             let e = Env::new();
             e.put_relay_exe();
@@ -1638,25 +1633,18 @@ mod tests {
         assert_eq!(e.read("config.d/a.ssh_config"), "Host a2\n");
 
         e.put("config.d/a.ssh_config", "Host changed\n");
-        let (o, out) = e.run(&e.sys(Ssh::Ok), WSL_HOST, Mode::Check);
+        let (o, out) = e.run(&e.sys(Ssh::Ok), RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual, "{out}");
         assert!(
             out.contains("は Windows 側で変わっています (前回ここへ置いた中身と違う)。"),
             "{out}"
         );
         assert!(out.contains("Copy-Item -LiteralPath '"), "{out}");
-        // 受け持ちが runner でない間は、[runner] enable = true を先に添える
         assert!(
-            out.contains("ホストの値を [runner] enable = true にしてから dotfiles apply --steps ssh-config --force (受け持ちが runner でない間は、runner の apply は ssh-config を流さない)"),
+            out.contains("正本で上書きするなら:   dotfiles apply --steps ssh-config --force"),
             "{out}"
         );
-        assert!(
-            has_note(
-                &o,
-                "衝突を解くのは、ホストの値を [runner] enable = true にしてから ("
-            ),
-            "{o:?}"
-        );
+        assert!(has_note(&o, "衝突は上の出力の解き方で直す ("), "{o:?}");
         let (o, _) = e.apply();
         assert_eq!(o.kind, Kind::Manual);
         assert_eq!(e.read("config.d/a.ssh_config"), "Host changed\n");

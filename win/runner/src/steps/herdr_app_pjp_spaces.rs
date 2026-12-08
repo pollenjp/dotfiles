@@ -106,7 +106,6 @@ impl Step for HerdrAppPjpSpaces {
             // 印はハブの道具 (pjp child・pjp mark) が付ける label を読む。ハブの手順 (hc-hub) と同じ switch (windowsHerdr だけのホストには置かない)
             gate: Gate::Tool("herdrHub"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -2468,7 +2467,7 @@ mod tests {
             (i.id, i.order, i.gate),
             ("herdr-app-pjp-spaces", 98, Gate::Tool("herdrHub"))
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
         // windowsHerdr だけのホストには置かない
         let host = |text: &str| {
             crate::host::parse(text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap()

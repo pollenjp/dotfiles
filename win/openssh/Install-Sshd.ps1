@@ -21,15 +21,15 @@ on のマシンだけ。iPhone の Herdr のアプリや hc が、この PC の 
    DenyUsers で入ってよい送り元の外を断る) に
    する。違えば sshd_config.dotfiles-bak-<日時> に退避して書き直す。MSI は Server を足した時点で sshd を起こし、sshd は
    sshd_config が無ければ既定 (パスワードでも入れる) を写すので、server を足す前に書いておく (ディレクトリが無ければ、sshd が作るのと
-   同じ権限で作る)。AllowUsers のユーザーと入ってよい送り元は、ユーザーと送り元の写し (-AllowCopy。受け持ちが runner のホストで、
+   同じ権限で作る)。AllowUsers のユーザーと入ってよい送り元は、ユーザーと送り元の写し (-AllowCopy。
    runner の手順 sshd がホストの値の [sshd] allowUsers・allowFrom から置く) があればその値、無ければ既定 (このスクリプトを流したユーザーと、
    tailnet と localhost)。書き換える前に、作った中身を sshd -t (使い捨てのホストの鍵を -h で渡す。Invoke-SshdConfigTest) で試し、断られたら
    書き換えずに止まる (sshd.exe がまだ無い、server を足す前は試せないので、そう出して書く)
 3. Windows Firewall: 拒否の規則を 3 つ置き (Get-SshdFirewallSpecs)、22 番を許す受信の規則 (MSI が作るものなど) を無効にする。
    block は allow より強いので、Tailscale の ACL を誤っても、tailnet からは 22 番にしか届かず、22 番には tailnet と localhost
    からしか届かない
-4. C:\ProgramData\ssh\administrators_authorized_keys (Windows の管理者の鍵の置き場): 鍵の写し (-KeysCopy。受け持ちが WSL の
-   ホストは WSL の setup が、runner のホストは runner の手順 sshd が置く) があれば、その中身どおりに書く (写しに無い鍵は消す。
+4. C:\ProgramData\ssh\administrators_authorized_keys (Windows の管理者の鍵の置き場): 鍵の写し (-KeysCopy。
+   runner の手順 sshd が置く) があれば、その中身どおりに書く (写しに無い鍵は消す。
    元は .dotfiles-bak-<日時> に退避する)。写しが無ければ中身に触らず、ファイルが無ければ空で作る。どちらも、読み書きできるのを管理者と SYSTEM だけにする
 5. サービス sshd: 自動で起こし、動かす。sshd_config を書き直したら起こし直す (つないでいる SSH が切れることがある)
 
@@ -53,15 +53,12 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 sshd が入っていなければ入れて揃える (UAC の確認が 1 回出る)。入っていれば -Check と同じ (何も変えない)。setup が使う。
 
 .PARAMETER KeysCopy
-鍵の写し。既定は %LOCALAPPDATA%\dotfiles\sshd\authorized_keys。受け持ちが runner のホストで、runner の手順 sshd が dotfiles-private の
-win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys から置く (書かないホストでは置かない)。印の無い写しは、前に WSL の setup が置いたもの。
-
-.PARAMETER KeysFrom
-鍵の写しを置く受け持ち (runner・wsl)。鍵の足し方・直し方の案内 (※ の行と締めの行) を、TOML の値と dotfiles apply か、受け持ちを
-runner に切り替える案内にする。runner の手順 sshd が渡す。渡さなければ写しの頭の印 (runner が書く) で見分け、写しが無ければ両方を出す。
+鍵の写し。既定は %LOCALAPPDATA%\dotfiles\sshd\authorized_keys。runner の手順 sshd が dotfiles-private の
+win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys から置く (書かないホストでは置かない)。鍵の足し方・直し方の案内 (※ の行と締めの行) は、
+いつも TOML の値と dotfiles apply で出す。
 
 .PARAMETER AllowCopy
-ユーザーと送り元の写し (JSON)。既定は %LOCALAPPDATA%\dotfiles\sshd\allow.json。受け持ちが runner のホストで、runner の手順 sshd が
+ユーザーと送り元の写し (JSON)。既定は %LOCALAPPDATA%\dotfiles\sshd\allow.json。runner の手順 sshd が
 dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] allowUsers・allowFrom から置く (どちらも書かないホストでは置かない)。
 欄が null (書いていない) なら既定 (-AllowUser と、tailnet と localhost)、[] なら誰も・どこからも入れない。管理者で起動し直した子には、
 親の場所を渡す。
@@ -81,8 +78,6 @@ param(
     [switch]$Check,
     [switch]$IfMissing,
     [string]$KeysCopy,
-    [ValidateSet('runner', 'wsl')]
-    [string]$KeysFrom,
     [string]$AllowCopy,
     [string]$AllowUser,
     [string]$StateDir,
@@ -117,8 +112,6 @@ $script:SshDirSddl = 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;
 $script:AdminDirSddl = 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 # 管理者 (BUILTIN\Administrators) と SYSTEM の SID (表示の言語によらない)
 $script:AdminSids = @('S-1-5-32-544', 'S-1-5-18')
-# runner の手順 sshd が鍵の写しの頭に書く印 (win/runner/src/steps/sshd_keys.rs の RUNNER_MARK と同じ字)
-$script:RunnerCopyMark = '# dotfiles-keys-from: runner'
 # 鍵の種類 (authorized_keys の行で、オプションの後ろに来る語)
 $script:KeyTypePattern = 'ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com'
 
@@ -324,10 +317,10 @@ function Test-SshdFromOutside {
     $false
 }
 
-# ユーザーと送り元の ※ の行 (鍵の ※ の行と同じく、使う値をいつも出す)。$Access は Resolve-SshdAccess、$From は受け持ち (runner・wsl・'')。
-# ホストの値に書いていない (既定の) 値があれば、変え方を受け持ちごとに添える
+# ユーザーと送り元の ※ の行 (鍵の ※ の行と同じく、使う値をいつも出す)。$Access は Resolve-SshdAccess。
+# ホストの値に書いていない (既定の) 値があれば、変え方を添える
 function Get-SshdAccessNotes {
-    param($Access, [string]$From)
+    param($Access)
     $users = @($Access.Users)
     $addresses = @($Access.Addresses)
     $why = {
@@ -341,11 +334,7 @@ function Get-SshdAccessNotes {
     "※ AllowUsers: $usersText ($(& $why $Access.UsersSet $users.Count 'Install-Sshd を流したユーザー' '誰も入れない'))"
     "※ 送り元: $addressesText ($(& $why $Access.AddressesSet $addresses.Count 'tailnet と localhost' 'どこからも入れない'))"
     if ((-not $Access.UsersSet) -or (-not $Access.AddressesSet)) {
-        switch ($From) {
-            'runner' { '※ ユーザー・送り元を変えるなら、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] allowUsers・allowFrom) に書いて dotfiles apply を流し、Install-Sshd で揃える' }
-            'wsl' { '※ 受け持ちが WSL の setup のホストでは、ユーザー・送り元は既定のまま (ホストの値の [sshd] allowUsers・allowFrom で変えられるのは、受け持ちが runner のホストだけ)' }
-            default { '※ ユーザー・送り元は、受け持ちが runner のホストなら、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] allowUsers・allowFrom) で変えられる (受け持ちが WSL の setup のホストは既定のまま)' }
-        }
+        '※ ユーザー・送り元を変えるなら、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] allowUsers・allowFrom) に書いて dotfiles apply を流し、Install-Sshd で揃える'
     }
     if ($Access.AddressesSet) {
         foreach ($a in @($addresses | Where-Object { Test-SshdFromOutside -Address $_ })) {
@@ -420,43 +409,24 @@ function Test-KeyWithoutFrom {
     -not ("$Line" -match '(^|[\s,])from="')
 }
 
-# 鍵の写しを置く受け持ち: -KeysFrom があればそれ、無ければ写しの頭の印 (runner が書く) で runner、印の無い写しは wsl、写しが無ければ
-# '' (分からない)
-function Resolve-KeysFrom {
-    param([string]$KeysFrom, [bool]$Exists, [string[]]$Lines)
-    if ($KeysFrom) { return $KeysFrom }
-    if (-not $Exists) { return '' }
-    if (@($Lines | Where-Object { "$_".Trim() -ceq $script:RunnerCopyMark }).Count -gt 0) { return 'runner' }
-    'wsl'
-}
-
-# 鍵の足し方・直し方の案内 (受け持ちごと)。Kind は zero (鍵が 0 本)・null (写しが無い)・bad (写しに読めない行がある)
+# 鍵の足し方・直し方の案内。Kind は zero (鍵が 0 本)・null (写しが無い)・bad (写しに読めない行がある)
 function Get-KeysHint {
-    param([string]$Kind, [string]$From, [string]$CopyPath)
-    switch ("$Kind/$From") {
-        'zero/runner' { return '※ 鍵が 0 本 (誰も入れない)。入れる端末の公開鍵は、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys) に足して dotfiles apply を流し、Install-Sshd で揃える' }
-        'null/runner' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (ホストの値の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無い。書いて dotfiles apply を流すと runner が写しを置く)" }
-        'null/' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無いか、受け持ちが runner でない ([runner] enable = true でない))" }
-        'bad/runner' { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️' }
-        { $_ -like 'zero/*' } { return '※ 鍵が 0 本 (誰も入れない)。この写しは前に WSL の setup が置いたもので、今は誰も置き直さない。入れる端末の公開鍵は、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し、Install-Sshd で揃える' }
-        { $_ -like 'null/*' } { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (鍵を置くのは受け持ちが runner のホストだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流すと runner が写しを置く)" }
-        default { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML) に [runner] enable = true と [sshd] authorizedKeys を書いて dotfiles apply を流し直す (この写しは前に WSL の setup が置いたもの) ⚠️' }
+    param([string]$Kind, [string]$CopyPath)
+    switch ($Kind) {
+        'zero' { return '※ 鍵が 0 本 (誰も入れない)。入れる端末の公開鍵は、ホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] authorizedKeys) に足して dotfiles apply を流し、Install-Sshd で揃える' }
+        'null' { return "※ 鍵の写し ($CopyPath) が無いので、dotfiles は鍵を置かない (ホストの値の win/hosts/<ユーザー>@<PC>.toml に [sshd] authorizedKeys が無い。書いて dotfiles apply を流すと runner が写しを置く)" }
+        default { return '⚠️ 鍵の写しに読めない行がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] authorizedKeys) を直して dotfiles apply を流し直す ⚠️' }
     }
 }
 
-# administrators_authorized_keys に書く中身 (改行は LF)。$Managed が偽なら、鍵の写しが無いときに空で作る中身。$From は写しを置く受け持ち
-# (runner なら見出しに TOML の値を書く。ほかは前からの見出しのまま。揃えたときの記録の sha256 が変わらないように)
+# administrators_authorized_keys に書く中身 (改行は LF)。$Managed が偽なら、鍵の写しが無いときに空で作る中身。見出しの字は、揃えたときの
+# 記録の sha256 が変わらないように変えない
 function Get-AdminKeysText {
-    param([string[]]$KeyLines, [bool]$Managed = $true, [string]$From = 'wsl')
-    if ($Managed -and $From -eq 'runner') {
+    param([string[]]$KeyLines, [bool]$Managed = $true)
+    if ($Managed) {
         $head = @(
             '# Written by dotfiles (Install-Sshd.ps1) from the keys copy that the Windows runner puts in %LOCALAPPDATA%\dotfiles\sshd\authorized_keys.'
             '# Add or remove keys in the host values (dotfiles-private, win/hosts/<user>@<pc>.toml [sshd] authorizedKeys), not here.'
-        )
-    } elseif ($Managed) {
-        $head = @(
-            '# Written by dotfiles (Install-Sshd.ps1) from the keys copy that setup puts in %LOCALAPPDATA%\dotfiles\sshd\authorized_keys.'
-            '# Add or remove keys in the host values (dotfiles-private, wsl.windowsFiles.sshd.authorizedKeys), not here.'
         )
     } else {
         $head = @('# Created empty by dotfiles (Install-Sshd.ps1). One public key per line, prefixed with from="<the device''s Tailscale IP>".')
@@ -830,7 +800,7 @@ function Get-SshdVerdict {
     if ($allowBad) {
         foreach ($why in @($Facts.Allow.Bad)) { $notes.Add("※ ユーザーと送り元の写し ($($Facts.Allow.Path)) の読めない値: $why") }
     } else {
-        foreach ($line in @(Get-SshdAccessNotes -Access $access -From $Facts.Copy.From)) { $notes.Add($line) }
+        foreach ($line in @(Get-SshdAccessNotes -Access $access)) { $notes.Add($line) }
     }
 
     # 4. 鍵 (administrators_authorized_keys)
@@ -838,7 +808,7 @@ function Get-SshdVerdict {
     $keys = $Facts.Keys
     $wantLines = @($copy.Lines)
     if ($copy.Managed) {
-        $keysText = Get-AdminKeysText -KeyLines $wantLines -From $copy.From
+        $keysText = Get-AdminKeysText -KeyLines $wantLines
         if (-not $keys.Exists) {
             & $add 'keys' $false "鍵              : ファイルが無い → 写しの $($wantLines.Count) 本を書く"
         } elseif ($keys.Readable) {
@@ -863,7 +833,7 @@ function Get-SshdVerdict {
         # 分けられないので、ここで覚えのない鍵が無いかを見る (揃えたときの記録は利用者が書けるので、記録と比べて分けることはしない)
         foreach ($line in $wantLines) { $notes.Add("※ 鍵: $(Get-KeyLabel -Line $line)") }
         if ($wantLines.Count -eq 0) {
-            $notes.Add((Get-KeysHint -Kind 'zero' -From $copy.From))
+            $notes.Add((Get-KeysHint -Kind 'zero'))
         }
         $noFrom = @($wantLines | Where-Object { Test-KeyWithoutFrom -Line $_ })
         if ($noFrom.Count -gt 0) {
@@ -877,7 +847,7 @@ function Get-SshdVerdict {
         } else {
             & $add 'keys' $true '鍵              : ある (読めない。鍵の写しが無いので、中身は見ない)'
         }
-        $notes.Add((Get-KeysHint -Kind 'null' -From $copy.From -CopyPath $copy.Path))
+        $notes.Add((Get-KeysHint -Kind 'null' -CopyPath $copy.Path))
     }
 
     # 5. 鍵の権限 (ファイルがあるときだけ。無ければ作るときに揃える)
@@ -942,7 +912,6 @@ function Get-SshdVerdict {
 
     [pscustomobject]@{
         InstallDir = $Facts.InstallDir
-        KeysFrom   = $Facts.Copy.From
         Blocked    = $blocked
         Installed  = [bool]($Facts.OpenSsh -and (-not $Facts.Inbox) -and $Facts.Server)
         Items      = @($items)
@@ -995,7 +964,7 @@ function Get-SshdCheckMessage {
         return '⚠️ sshd.exe はあるがサービス sshd が無い → Server の機能を外してから入れ直す (上の ※ の行) ⚠️'
     }
     if ($Verdict.Blocked -eq 'bad-keys') {
-        return (Get-KeysHint -Kind 'bad' -From $Verdict.KeysFrom)
+        return (Get-KeysHint -Kind 'bad')
     }
     switch (Get-SshdExitCode -Verdict $Verdict) {
         0 { '揃っている' }
@@ -1134,15 +1103,15 @@ function Write-TextReplacing {
     }
 }
 
-# 鍵の写しを読む。無ければ Managed が偽 (dotfiles は鍵を置かない)。From は写しを置く受け持ち (Resolve-KeysFrom)
+# 鍵の写しを読む。無ければ Managed が偽 (dotfiles は鍵を置かない)
 function Read-KeysCopy {
-    param([string]$Path, [string]$KeysFrom)
+    param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        return [pscustomobject]@{ Managed = $false; Lines = @(); Bad = @(); Path = $Path; From = (Resolve-KeysFrom -KeysFrom $KeysFrom -Exists $false) }
+        return [pscustomobject]@{ Managed = $false; Lines = @(); Bad = @(); Path = $Path }
     }
     $raw = @([IO.File]::ReadAllLines($Path))
     $parsed = ConvertFrom-KeysCopy -Lines $raw
-    [pscustomobject]@{ Managed = $true; Lines = @($parsed.Lines); Bad = @($parsed.Bad); Path = $Path; From = (Resolve-KeysFrom -KeysFrom $KeysFrom -Exists $true -Lines $raw) }
+    [pscustomobject]@{ Managed = $true; Lines = @($parsed.Lines); Bad = @($parsed.Bad); Path = $Path }
 }
 
 # ユーザーと送り元の写し (JSON) を読む。無ければ Managed が偽で、ユーザーも送り元も既定 (Users・Addresses が $null)。読めない JSON は Bad に理由
@@ -1317,7 +1286,7 @@ function Write-SshdRecord {
 
 # 今の状態を読む (何も変えない。管理者は要らない)
 function Get-SshdFacts {
-    param([string]$InstallDir, [string]$CopyPath, [string]$StateDir, [string]$User, [string]$KeysFrom, [string]$AllowPath)
+    param([string]$InstallDir, [string]$CopyPath, [string]$StateDir, [string]$User, [string]$AllowPath)
     $sshDir = Join-Path $env:ProgramData 'ssh'
     $keysPath = Join-Path $sshDir 'administrators_authorized_keys'
     $svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
@@ -1365,7 +1334,7 @@ function Get-SshdFacts {
         Keys             = $keys
         Acl              = $acl
         Record           = Read-SshdRecord -Dir $StateDir
-        Copy             = Read-KeysCopy -Path $CopyPath -KeysFrom $KeysFrom
+        Copy             = Read-KeysCopy -Path $CopyPath
         Allow            = Read-AllowCopy -Path $AllowPath
         FirewallReadable = $firewallReadable
         FirewallError    = $firewallError
@@ -1568,7 +1537,7 @@ function Invoke-MsiAddServer {
 # MSI は Server を足した時点で sshd を起こし、22 番の受信の許可も作るので、拒否の規則と sshd_config と鍵は server より先に置く
 # (sshd は最初から dotfiles の設定で起き、LAN からの 22 番は拒否の規則が止める)
 function Invoke-SshdFix {
-    param([string]$InstallDir, [string]$User, [string]$CopyPath, [string]$StateDir, [string]$KeysFrom, [string]$AllowPath)
+    param([string]$InstallDir, [string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath)
     $allow = Read-AllowCopy -Path $AllowPath
     if (@($allow.Bad).Count -gt 0) {
         Write-Step "ユーザーと送り元の写し ($AllowPath) に読めない値がある。何もしない"
@@ -1579,7 +1548,7 @@ function Invoke-SshdFix {
         Write-Step "AllowUsers に書けないユーザー名: $User。何もしない"
         return $false
     }
-    $copy = Read-KeysCopy -Path $CopyPath -KeysFrom $KeysFrom
+    $copy = Read-KeysCopy -Path $CopyPath
     if (@($copy.Bad).Count -gt 0) {
         Write-Step "鍵の写し ($CopyPath) に読めない行がある。何もしない"
         return $false
@@ -1594,7 +1563,7 @@ function Invoke-SshdFix {
     }
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
     $configText = Get-SshdConfigText -AllowUsers $access.Users -AllowFrom $access.Addresses
-    $keysText = if ($copy.Managed) { Get-AdminKeysText -KeyLines @($copy.Lines) -From $copy.From } else { Get-AdminKeysText -KeyLines @() -Managed $false }
+    $keysText = if ($copy.Managed) { Get-AdminKeysText -KeyLines @($copy.Lines) } else { Get-AdminKeysText -KeyLines @() -Managed $false }
     $sshDir = Join-Path $env:ProgramData 'ssh'
     $configPath = Join-Path $sshDir 'sshd_config'
     $keysPath = Join-Path $sshDir 'administrators_authorized_keys'
@@ -1744,7 +1713,7 @@ function Invoke-SshdFix {
 # 自分を管理者で起動し直して終わるのを待ち、子が書いたログを出す。成功なら $true。起動し直す host は Select-ElevationHost で選ぶ (今の pwsh が
 # MSIX なら MSI の pwsh を使い、それも無い管理者でない PC では UAC を出さずに止める。win/README.md の「PowerShell 7 の MSIX の限り」)
 function Invoke-Elevated {
-    param([string]$User, [string]$CopyPath, [string]$StateDir, [string]$KeysFrom, [string]$AllowPath)
+    param([string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath)
     $current = (Get-Process -Id $PID).Path
     # MSI の既定の置き場所 (字でつなぐ。Join-Path は、テストを流す Linux の pwsh で ProgramFiles が無いと落ちる)
     $msiPwsh = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
@@ -1761,7 +1730,6 @@ function Invoke-Elevated {
     $argumentList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath),
         '-LogPath', ('"{0}"' -f $log), '-KeysCopy', ('"{0}"' -f $CopyPath), '-AllowCopy', ('"{0}"' -f $AllowPath),
         '-AllowUser', $User, '-StateDir', ('"{0}"' -f $StateDir))
-    if ($KeysFrom) { $argumentList += @('-KeysFrom', $KeysFrom) }
     if ($hostExe -ne $current) {
         Write-Host "昇格した側は MSI の PowerShell 7 ($hostExe) で動かす (今の pwsh は MSIX で、UAC で別の管理者のアカウントに昇格すると起こせない)"
     }
@@ -1782,7 +1750,7 @@ function Invoke-Elevated {
 }
 
 function Invoke-InstallSshd {
-    param([switch]$Check, [switch]$IfMissing, [string]$KeysCopy, [string]$KeysFrom, [string]$AllowCopy, [string]$AllowUser, [string]$StateDir, [string]$LogPath)
+    param([switch]$Check, [switch]$IfMissing, [string]$KeysCopy, [string]$AllowCopy, [string]$AllowUser, [string]$StateDir, [string]$LogPath)
     $installDir = Join-Path $env:ProgramFiles 'OpenSSH'
     if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd' }
     if (-not $KeysCopy) { $KeysCopy = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd\authorized_keys' }
@@ -1792,11 +1760,11 @@ function Invoke-InstallSshd {
     if ($LogPath) {
         # 管理者で起動し直された子: 揃える段だけをして、結果を $LogPath に書く
         $script:StepLog = $LogPath
-        if (Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -KeysFrom $KeysFrom -AllowPath $AllowCopy) { return 0 }
+        if (Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy) { return 0 }
         return 1
     }
 
-    $facts = Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -KeysFrom $KeysFrom -AllowPath $AllowCopy
+    $facts = Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy
     $verdict = Get-SshdVerdict -Facts $facts
     Write-SshdState -Verdict $verdict
     $code = Get-SshdExitCode -Verdict $verdict
@@ -1817,14 +1785,14 @@ function Invoke-InstallSshd {
 
     if (Test-IsAdmin) {
         $script:StepLog = $null
-        [void](Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -KeysFrom $KeysFrom -AllowPath $AllowCopy)
+        [void](Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy)
     } else {
-        [void](Invoke-Elevated -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -KeysFrom $KeysFrom -AllowPath $AllowCopy)
+        [void](Invoke-Elevated -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy)
     }
 
     # 揃ったかを読み直して確かめる
     Write-Host ''
-    $after = Get-SshdVerdict -Facts (Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -KeysFrom $KeysFrom -AllowPath $AllowCopy)
+    $after = Get-SshdVerdict -Facts (Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy)
     Write-SshdState -Verdict $after
     if ((Get-SshdExitCode -Verdict $after) -eq 0) {
         if ($code -eq 3) { Write-Host '入れた' } else { Write-Host '揃った' }
@@ -1842,7 +1810,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     try {
-        exit (Invoke-InstallSshd -Check:$Check -IfMissing:$IfMissing -KeysCopy $KeysCopy -KeysFrom $KeysFrom -AllowCopy $AllowCopy -AllowUser $AllowUser -StateDir $StateDir -LogPath $LogPath)
+        exit (Invoke-InstallSshd -Check:$Check -IfMissing:$IfMissing -KeysCopy $KeysCopy -AllowCopy $AllowCopy -AllowUser $AllowUser -StateDir $StateDir -LogPath $LogPath)
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

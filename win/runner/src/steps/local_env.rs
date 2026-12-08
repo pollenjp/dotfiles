@@ -87,7 +87,6 @@ impl Step for LocalEnv {
             // 読むのは claude-skills の pjp だけ (pjp を入れる手順 pjp と同じ switch)
             gate: Gate::Tool("privateSkills"),
             ported: true,
-            windows_only: true,
         }
     }
 

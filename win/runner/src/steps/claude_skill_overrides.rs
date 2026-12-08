@@ -34,7 +34,6 @@ impl Step for ClaudeSkillOverrides {
             title: "Claude Code の settings.json の skillOverrides (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

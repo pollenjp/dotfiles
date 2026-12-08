@@ -14,7 +14,7 @@
 //! 記録にあって書くものから消えた鍵 (ssh-config) は `judge_gone` で決める: 置き先が無い → 記録から外すだけ・記録と同じ中身 → 消す・違う →
 //! 衝突 (`--force` なら退避して消す)。
 //!
-//! 書く中身・記録の鍵・出力の文は手順が持ち、ここは判定・書き込み (退避・消す)・衝突の diff・受け持ちで替える `--force` の案内・締めの行の数を持つ。
+//! 書く中身・記録の鍵・出力の文は手順が持ち、ここは判定・書き込み (退避・消す)・衝突の diff・`--force` の案内・締めの行の数を持つ。
 
 use super::ps1::ps_quote;
 use super::{Mode, Outcome};
@@ -165,16 +165,9 @@ fn utc_stamp(t: SystemTime) -> String {
     format!("{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}Z")
 }
 
-/// 衝突を上書きする (消した 1 行を足し直す) コマンド。受け持ちが runner でない間は、runner の apply はこの手順を流さないので、ホストの値の
-/// `[runner] enable = true` を先に添える。
-pub fn force_command(ctx: &Ctx, id: &str) -> String {
-    if ctx.host.runner_enable {
-        format!("dotfiles apply --steps {id} --force")
-    } else {
-        format!(
-            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps {id} --force (受け持ちが runner でない間は、runner の apply は {id} を流さない)"
-        )
-    }
+/// 衝突を上書きする (消した 1 行を足し直す) コマンド。
+pub fn force_command(id: &str) -> String {
+    format!("dotfiles apply --steps {id} --force")
 }
 
 /// clone (`name` は出力に出す呼び名。`dotfiles`・`dotfiles-private`) の core.autocrlf が true なら、そう出して `manual` の行を返す (bootstrap の
@@ -219,16 +212,9 @@ pub fn autocrlf_outcome(ctx: &mut Ctx, clone: &Path, name: &str) -> Option<Outco
     )
 }
 
-/// 衝突の行に添える ※ (受け持ちで替える)。`keep` は Windows 側の中身を残す道 (「Windows 側の中身を repo へ取り込む」)、`clone` は WSL が配った
-/// 中身と比べた clone の呼び名 (「この clone」)。
-pub fn conflict_note(ctx: &Ctx, id: &str, keep: &str, clone: &str) -> String {
-    if ctx.host.runner_enable {
-        format!("衝突は上の出力の解き方で直す ({keep}か、dotfiles apply --steps {id} --force)")
-    } else {
-        format!(
-            "受け持ちは WSL の setup (runner.enable が true でない)。WSL が配った中身と{clone}の中身が違うなら、clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから ({keep}か、dotfiles apply --steps {id} --force)"
-        )
-    }
+/// 衝突の行に添える ※。`keep` は Windows 側の中身を残す道 (「Windows 側の中身を repo へ取り込む」)。
+pub fn conflict_note(id: &str, keep: &str) -> String {
+    format!("衝突は上の出力の解き方で直す ({keep}か、dotfiles apply --steps {id} --force)")
 }
 
 /// 衝突の diff を `git diff --no-index` で出す (左は Windows 側、右は書く中身。git が無ければ、そう出して進む)。
@@ -365,7 +351,7 @@ mod tests {
     //! - 判定の順 (無い → 同じ → 記録どおり → 置き換えてよい → --force → 衝突)・ディレクトリと読めない置き先
     //! - 消えた鍵の判定 (無い・記録どおり・--force・衝突)
     //! - 書く・消すときの退避 (`<名前>.dotfiles-bak-<日時>`。同じ名前なら -n を足す)・UTC の日時
-    //! - `--force` の案内を受け持ちで替える・締めの行の文と種類
+    //! - `--force` の案内・締めの行の文と種類
 
     use super::*;
     use crate::host::{Groups, HostValues, parse};
@@ -491,21 +477,12 @@ mod tests {
         }
     }
 
-    /// 受け持ちが runner なら runner の apply、runner でなければ [runner] enable = true を先に添える (runner の apply はその手順を流さない)
+    /// 上書きするコマンドは dotfiles apply --steps <id> --force
     #[test]
-    fn force_command_follows_the_owner() {
-        let sys = FakeSys::new(|_| unreachable!());
-        let mut out = Vec::new();
-        let ctx = ctx_for("[runner]\nenable = true\n", &sys, &mut out);
+    fn force_command_is_apply_with_force() {
         assert_eq!(
-            force_command(&ctx, "ssh-config"),
+            force_command("ssh-config"),
             "dotfiles apply --steps ssh-config --force"
-        );
-        let mut out = Vec::new();
-        let ctx = ctx_for("group = \"minimum\"\n", &sys, &mut out);
-        assert_eq!(
-            force_command(&ctx, "files"),
-            "ホストの値を [runner] enable = true にしてから dotfiles apply --steps files --force (受け持ちが runner でない間は、runner の apply は files を流さない)"
         );
     }
 

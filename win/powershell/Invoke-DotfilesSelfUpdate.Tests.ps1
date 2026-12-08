@@ -219,7 +219,7 @@ try {
     [IO.File]::WriteAllText($newPs1, "# v2`n")
     [IO.File]::WriteAllText($samePs1, "# v2`n")
     [IO.File]::WriteAllText($oldPs1, "# v1`n")
-    $deploy = 'dotfiles apply で配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)'
+    $deploy = 'dotfiles apply で配ってから'
     Test-Case 'dotfiles.ps1: 配った写しが clone と同じなら、新しい PowerShell を開く' '※ dotfiles.ps1 が変わった (配った写しも新しい)。新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)' {
         Get-DotfilesProfileNotice -DryRun $false -CloneFile $newPs1 -DeployedFile $samePs1
     }
@@ -447,7 +447,7 @@ if ($realGit.Count -eq 0) {
         }
         Test-Case '進める: 3 つの clone の HEAD が remote の main になる' "$d2 $p1 $c1" { @($names | ForEach-Object { Get-Rev (Join-Path $fx.Clones $_) }) -join ' ' }
         $deployed = [IO.Path]::Combine($fx.Home, '.config', 'powershell', 'dotfiles.ps1')
-        Test-Case '進める: dotfiles.ps1 が変わり、配った写しが無ければ、配ってから新しい PowerShell を開くと締めに出す' "※ dotfiles.ps1 が変わった。配った写し ($deployed) はまだ古いので、dotfiles apply で配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)" {
+        Test-Case '進める: dotfiles.ps1 が変わり、配った写しが無ければ、配ってから新しい PowerShell を開くと締めに出す' "※ dotfiles.ps1 が変わった。配った写し ($deployed) はまだ古いので、dotfiles apply で配ってから、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)" {
             $out | Where-Object { $_ -clike '※ *' }
         }
         Test-Case '進める: 締めの行は最後の行' $true { (Get-LineIndex $out '※ *') -eq ((Get-LineIndex $out 'code=*') - 1) }
@@ -615,7 +615,7 @@ if ($realGit.Count -eq 0) {
             "$($out | Where-Object { $_ -clike '· --dry-run *' })|$(@($out | Where-Object { $_ -like 'cargo-*' }).Count)"
         }
         $deployed = [IO.Path]::Combine($fx.Home, '.config', 'powershell', 'dotfiles.ps1')
-        Test-Case '--dry-run: dotfiles.ps1 が変わるなら、進めると変わると出す' "※ 進めると dotfiles.ps1 も変わる。進めた後は、配った写し ($deployed) を dotfiles apply で配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)" {
+        Test-Case '--dry-run: dotfiles.ps1 が変わるなら、進めると変わると出す' "※ 進めると dotfiles.ps1 も変わる。進めた後は、配った写し ($deployed) を dotfiles apply で配ってから、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)" {
             $out | Where-Object { $_ -clike '※ *' }
         }
         Test-Case '--dry-run: 進めない clone があれば終了コードは 1' '1' { Get-ChildValue $out 'code' }

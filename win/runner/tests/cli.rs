@@ -3,9 +3,9 @@
 //! ## 確かめること
 //!
 //! - manifest: 本物の win/manifest.toml を通し、件数を出す
-//! - files の手順の一通り: check は書かずに 3、runner.enable = true の apply は置いて記録して 0、もう一度の check は 0、Windows 側で
+//! - files の手順の一通り: check は書かずに 3、apply は置いて記録して 0、もう一度の check は 0、Windows 側で
 //!   変えると衝突 (diff と解き方) で 1 で書き戻さない、--force で上書き
-//! - ホストの値の既定の場所 (USERNAME と hostname の小文字)。runner.enable でないホストの apply は止まり、何も書かない
+//! - ホストの値の既定の場所 (USERNAME と hostname の小文字)。やめた設定 ([runner] enable = false) は apply を止めず、知らせるだけ
 //! - 知らない引数は 2
 
 mod common;
@@ -97,7 +97,7 @@ fn manifest_of_the_repo_is_valid() {
 
 #[test]
 fn files_flow() {
-    let w = World::new("[runner]\nenable = true\n");
+    let w = World::new("");
     let (code, out, err) = w.run(&["check", "--steps", "files"], true);
     assert_eq!(code, 3, "{out}{err}");
     assert!(!w.dst().exists());
@@ -129,14 +129,16 @@ fn files_flow() {
     assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), "{\"a\": 1}\n");
 }
 
+/// やめた設定 ([runner] enable = false) は apply を止めず (全部を揃える)、知らせるだけで終了コードを変えない
 #[test]
-fn apply_is_blocked_while_wsl_owns_the_host() {
-    let w = World::new("group = \"minimum\"\n");
-    let (code, out, _) = w.run(&["apply", "--steps", "files"], true);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("apply は止めた"));
-    assert!(!w.dst().exists());
-    assert!(!w.record().exists());
+fn retired_runner_enable_does_not_block_apply() {
+    let w = World::new("group = \"minimum\"\n[runner]\nenable = false\n");
+    let (code, out, err) = w.run(&["apply", "--steps", "files"], true);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("[runner] enable はやめた設定です"), "{out}");
+    assert!(!out.contains("apply は止めた"), "{out}");
+    assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), "{\"a\": 1}\n");
+    assert!(w.record().exists());
 }
 
 #[test]
@@ -176,7 +178,7 @@ fn bad_arguments_exit_2() {
 
 #[test]
 fn version_outputs_dotfiles_version_from_repo() {
-    let w = World::new("[runner]\nenable = true\n");
+    let w = World::new("");
     w.t.write("g/dotfiles/VERSION", "1.0.0\n");
     let (code, out, err) = w.run(&["version"], false);
     assert_eq!(code, 0, "{out}{err}");
@@ -187,9 +189,7 @@ fn version_outputs_dotfiles_version_from_repo() {
 
 #[test]
 fn min_version_mismatch_exits_2_before_unknown_keys() {
-    let w = World::new(
-        "[tools]\nfutureUnknownTool = true\n\n[runner]\nenable = true\nmin_version = \"9.0.0\"\n",
-    );
+    let w = World::new("[tools]\nfutureUnknownTool = true\n\n[runner]\nmin_version = \"9.0.0\"\n");
     w.t.write("g/dotfiles/VERSION", "1.0.0\n");
     let (code, out, err) = w.run(&["list"], true);
     assert_eq!(code, 2, "out={out}\nerr={err}");

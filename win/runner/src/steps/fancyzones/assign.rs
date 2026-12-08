@@ -473,7 +473,7 @@ pub(super) fn assign_layouts(ctx: &mut Ctx, fz: &mut Fz) {
                 ),
                 format!(
                     "消してから流し直してください (前に決まりであてた組も、手であてたものとして残します。決まりのレイアウトにし直すなら {})。",
-                    super::force_command(ctx)
+                    super::force_command()
                 ),
             ],
             "FancyZones のディスプレイへのあて方の記録が壊れている",
@@ -812,7 +812,7 @@ pub(super) fn assign_layouts(ctx: &mut Ctx, fz: &mut Fz) {
             ),
             format!(
                 "PC で消したものなら、--force で足し直すとあてます (先に {} で何が変わるかを見られます)。",
-                super::dry_force_command(ctx)
+                super::dry_force_command()
             ),
         ];
         warn(ctx, &lines);
@@ -825,14 +825,14 @@ pub(super) fn assign_layouts(ctx: &mut Ctx, fz: &mut Fz) {
             ),
             &[format!(
                 "PC で消したものなら、{} で足し直してからあてる",
-                super::force_command(ctx)
+                super::force_command()
             )],
         ));
     }
     let kept_line = format!(
         "手であてたカスタムレイアウト・blank の組 ({nkept} 組) は残しました。決まりのレイアウトで上書きするなら: {} (--force は、PC で直した・消した dotfiles のカスタムレイアウトも repo の中身に戻します。先に {} で何が変わるかを見られます)",
-        super::force_command(ctx),
-        super::dry_force_command(ctx)
+        super::force_command(),
+        super::dry_force_command()
     );
     let nosrc_line = format!(
         "次の画面は、同じ画面 (モニター ID と instance が同じ) の組がどの仮想デスクトップにも無いので、組を作りません: {}",
@@ -1079,7 +1079,7 @@ fn save_assigned(
             ),
             format!(
                 "次の回は、決まりであてた組を手であてたものとして残すことがあります ({} で決まりのレイアウトにし直せます)。",
-                super::force_command(ctx)
+                super::force_command()
             ),
         ];
         warn(ctx, &lines);

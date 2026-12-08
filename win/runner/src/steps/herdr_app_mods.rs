@@ -48,7 +48,6 @@ impl Step for HerdrAppMods {
             // herdr-app を入れる手順・herdr-app の skill と同じ switch
             gate: Gate::Tool("windowsHerdr"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -918,6 +917,6 @@ mod tests {
             (i.id, i.order, i.gate),
             ("herdr-app-mods", 98, Gate::Tool("windowsHerdr"))
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 }

@@ -1,22 +1,21 @@
 //! 手順 sshd の前段: ホストの値の `[sshd] authorizedKeys` から、sshd の鍵の写し (`%LOCALAPPDATA%\dotfiles\sshd\authorized_keys`) を置く・消す。
 //!
-//! もとは WSL の script (今は無い) の「鍵の写しを置く」を写したもの。受け持ちが runner のホストでだけ流す (受け持ちが runner でないホストの
-//! 写しには触らない) (dotfiles-private の docs/adr/078_win_sshd_tailscale_* §2 E):
+//! もとは WSL の script (今は無い) の「鍵の写しを置く」を写したもの (dotfiles-private の docs/adr/078_win_sshd_tailscale_* §2 E):
 //!
 //! - 書かない (None): dotfiles は鍵を置かない。写しを置かず、前の写しは消す (Install-Sshd.ps1 は写しが無ければ鍵の中身に触らない)
 //! - list: その鍵だけ。空の list は鍵 0 本 (誰も入れない)
 //!
 //! 写しは中身が同じなら書かない。check と dry-run は差を出すだけ、apply は置く・消す。写しを置いた後に
 //! `administrators_authorized_keys` へ揃えるのは、PowerShell の `Install-Sshd` (UAC。手順 sshd はずれを知らせるだけ)。
-//! 写しの頭には runner が書いた印 (`RUNNER_MARK`) を入れ、Install-Sshd.ps1 は、手で打たれたときもその印で、鍵の直し方を
-//! TOML の値と dotfiles apply で案内する。
+//! 写しの頭には runner が書いた印 (`RUNNER_MARK`) を入れる (前に WSL の script が置いた写しと見分けるために入れたもの。今は Install-Sshd.ps1 は
+//! 読まないが、写しの中身を変えないように残す)。
 
 use super::{Mode, Outcome};
 use crate::context::Ctx;
 use crate::report::Kind;
 use std::path::PathBuf;
 
-/// 写しの頭の印 (Install-Sshd.ps1 の `$script:RunnerCopyMark` と同じ字)
+/// 写しの頭の印 (Install-Sshd.ps1 はコメントとして読み飛ばす)
 pub const RUNNER_MARK: &str = "# dotfiles-keys-from: runner";
 
 /// 写しの置き場 (Install-Sshd.ps1 の -KeysCopy の既定と同じ)
@@ -43,14 +42,7 @@ pub fn copy_text(keys: &[String]) -> String {
 }
 
 /// 写しを揃える。check・dry-run は差の行を返し、apply は置く・消す (落ちたときだけ行を返す)。揃っていれば行は無い。
-/// 受け持ちが WSL のホストでは何もしない (TOML に鍵を書いていれば、使わないことを 1 行出す)。
 pub fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-    if !ctx.host.runner_enable {
-        if ctx.host.sshd_keys.is_some() {
-            ctx.say("※ ホストの値の [sshd] authorizedKeys は使わない (使うのは、ホストの値を [runner] enable = true にしてから)");
-        }
-        return Vec::new();
-    }
     let path = copy_path(ctx);
     let shown = path.display().to_string();
     let current = match std::fs::read(&path) {
@@ -140,9 +132,8 @@ pub fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 受け持ちが runner のホスト: list は写しを置き (頭に runner の印。改行は LF)、中身が同じなら書かない。空の list は頭だけ。
+    //! - list は写しを置き (頭に runner の印。改行は LF)、中身が同じなら書かない。空の list は頭だけ。
     //!   書かない (None) は前の写しを消し、無ければ何もしない。check と dry-run は差の行を出すだけで書かない
-    //! - 受け持ちが WSL のホスト: 写しに触らない (TOML に鍵があれば、使わないと 1 行出す)
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -178,7 +169,7 @@ mod tests {
     }
 
     const APPLY: Mode = Mode::Apply { force: false };
-    const RUNNER: &str = "[runner]\nenable = true\n";
+    const RUNNER: &str = "";
 
     #[test]
     fn copy_text_has_the_runner_mark_and_lf() {
@@ -264,18 +255,5 @@ mod tests {
         assert!(o.is_empty());
         assert!(out.contains("鍵の写しを消しました"));
         assert!(!copy(&t).exists());
-    }
-
-    #[test]
-    fn wsl_host_does_not_touch_the_copy() {
-        let t = TempDir::new("sshd-keys");
-        std::fs::create_dir_all(copy(&t).parent().unwrap()).unwrap();
-        std::fs::write(copy(&t), "x\n").unwrap();
-        let (o, out) = run(&t, "", APPLY);
-        assert!(o.is_empty() && out.is_empty());
-        let (o, out) = run(&t, &format!("[sshd]\nauthorizedKeys = ['{KEY}']\n"), APPLY);
-        assert!(o.is_empty());
-        assert!(out.contains("[sshd] authorizedKeys は使わない"));
-        assert_eq!(std::fs::read_to_string(copy(&t)).unwrap(), "x\n");
     }
 }

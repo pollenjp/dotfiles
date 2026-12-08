@@ -772,15 +772,14 @@ fn name_switches_match_the_install_steps() {
     for name in ["git", "gh", "pwsh", "vs-buildtools", "rustup"] {
         assert_eq!(name_gate(name), NameGate::Bootstrapped);
     }
-    // ghq・fzf・starship を入れる手順はいつも on の Windows にしか無い手順で、bootstrap が clone した dotfiles の runner が流す。知らせるのも、bootstrap の
-    // 4 つと同じく clone があるときだけ (WSL の setup も同じ)
+    // ghq・fzf・starship を入れる手順はいつも on の手順で、bootstrap が clone した dotfiles の runner が流す。知らせるのも、bootstrap の
+    // 4 つと同じく clone があるときだけ
     for name in ["ghq", "fzf", "starship"] {
         let step = crate::steps::ps1::SPECS
             .iter()
             .find(|s| s.id == name)
             .unwrap_or_else(|| panic!("{name} の手順が無い"));
         assert_eq!(step.gate, Gate::Always, "{name}");
-        assert!(step.windows_only, "{name}");
         assert_eq!(name_gate(name), NameGate::Bootstrapped, "{name}");
     }
 }
@@ -1263,14 +1262,8 @@ fn every_mode_only_reads() {
     }
     let info = PinUpdates.info();
     assert_eq!(
-        (
-            info.id,
-            info.order,
-            info.gate,
-            info.ported,
-            info.windows_only
-        ),
-        ("pin-updates", 97, Gate::Tool("windowsGh"), true, false)
+        (info.id, info.order, info.gate, info.ported,),
+        ("pin-updates", 97, Gate::Tool("windowsGh"), true)
     );
 }
 

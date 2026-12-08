@@ -25,7 +25,6 @@ impl Step for ClaudeFooterLinks {
             title: "Claude Code の settings.json の footerLinksRegexes (チケット・PR・cc-page のバッジ) を nix/files/claude/footer-links.json にする",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 
