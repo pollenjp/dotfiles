@@ -17,7 +17,7 @@ PowerShell の `Install-*`。
 
 | ファイル | 置き先 (Windows) | 中身 |
 | --- | --- | --- |
-| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
+| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値・受け持ちは runner)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド ([TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
@@ -88,7 +88,7 @@ PowerShell の `Install-*`。
 ## bootstrap (新しい Windows で最初に流す)
 
 新しい Windows で最初に流す PowerShell の script (`bootstrap/Install-Bootstrap.ps1`)。Rust の runner を動かせるところまで (Git for Windows・
-PowerShell 7 と dotfiles の clone。runner の exe は `dotfiles` 関数が GitHub の Release から落とす。[runner の exe (Release)](#runner-の-exe-release))
+PowerShell 7 と dotfiles・agent-skills の clone。runner の exe は `dotfiles` 関数が GitHub の Release から落とす。[runner の exe (Release)](#runner-の-exe-release))
 を揃える。WSL は要らない。Windows の環境を Windows 側の runner で作る最初の段で、
 その後は runner (`runner/`。[後述](#runner-windows-の側で確かめて揃える)) が揃える。経緯は
 [ADR 058](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/058_win_runner_bootstrap_20261115T225331JST/README.md)
@@ -498,9 +498,9 @@ dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply
 - gh が無い PC (既定の形の bootstrap で揃えた PC) は、GitHub の remote を資格情報なしの HTTPS で取る (見出しにそう出る)。public な dotfiles は取れる。
   gh があってログインしていなくても、public な repo は資格情報を求められないので匿名で取れる
 - private な repo (dotfiles-private・claude-skills) の clone が無いのは、「このホストでは使わない」の `·` にし、終了コードを変えない (締めの ⚠️ の行にも
-  出さない)。使う PC は `-Private` の bootstrap で clone する。public な agent-skills の clone が無いのも同じ `·` (どの形の bootstrap も clone するが、
-  足す前に bootstrap を流した PC には無い。エージェントを使うホストでは runner の手順 `*-agent-skills` が、bootstrap を流し直すよう知らせる)。
-  dotfiles の clone が無いのは ⚠
+  出さない)。使う PC は `-Private` の bootstrap で clone する。dotfiles の clone が無いのは ⚠
+- public な agent-skills の clone が無ければ、資格情報なしの HTTPS で clone する (bootstrap の既定の形の clone と同じ組。public なので gh も UAC も要らない。
+  `--dry-run` では clone すると出すだけ)。どの形の bootstrap も clone するが、足す前に bootstrap を流した PC には無いため。git が無い・clone が落ちたら ⚠
 - 未 commit の変更がある (未追跡のファイルは数えない)・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できない (ローカルにだけ commit が
   ある・進めると上書きされる未追跡のファイルがある)・clone が無い (dotfiles)・git の repo でない clone は、⚠ で直し方を出して進めず、ほかの clone と runner は続ける
   (Linux の setup と同じ扱い)。runner を流したら、⚠ は runner の出力の後にもう一度出す
@@ -1159,13 +1159,18 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
 [`nix/README.md`「公開の skill 置き場 (agent-skills)」](../nix/README.md#公開の-skill-置き場-agent-skills))。Windows では次のように揃える。
 
 - clone は bootstrap が作る (どの形でも資格情報なしの HTTPS で `%USERPROFILE%\ghq\github.com\pollenjp\agent-skills`。[bootstrap](#bootstrap-新しい-windows-で最初に流す))。
-  この節を足す前に bootstrap を流した PC は、bootstrap を流し直すと足りない clone だけを足す (手順 `bootstrap` の `-Check` も agent-skills の行を出す)
-- 進めるのは `dotfiles --self-update` ([clone を進める](#clone-を進める-dotfiles---self-update))。runner は clone を取得しない
+  進めるのは `dotfiles --self-update` で、clone が無ければ同じく資格情報なしで clone する ([clone を進める](#clone-を進める-dotfiles---self-update))。runner は clone を
+  取得しない。手順 `bootstrap` の `-Check` も agent-skills の行を出す
+- この節を足す前の PC は、初めの 1 回を `dotfiles --self-update` (apply を付けない) にする。開いている `dotfiles` 関数が呼ぶ self-update の script は
+  pull する前に読んだ古いもので agent-skills を知らず、dotfiles を進めるだけだから。続けて `dotfiles --self-update apply` を打つと、新しい script が
+  agent-skills を clone してから揃える。初めから `dotfiles --self-update apply` を打つと、その apply では dotfiles の `*-files` が前に置いた 8 個を
+  片付け、`*-agent-skills` は clone が無くて置けない (manual で `dotfiles --self-update` を勧める)。もう一度 `dotfiles --self-update apply` を打てば揃う
 - 配るのは runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills` (order 51。各エージェントの道具 `windowsClaudeCode`・
   `windowsAgy`・`windowsCodex` で on になり、`privateSkills` によらない)。clone の `skills/` を各エージェント向けに実体ビルド展開して
   `~/.claude/skills\`・`~/.gemini\config\skills\`・`~/.codex\skills\` へ記録つきで置き (記録 `%LOCALAPPDATA%\dotfiles\state\<手順の id>.deployed.json`)、clone から消えた
   ものを片付ける。clone の場所は `AGENT_SKILLS_DIR`・dotfiles の clone の隣・控え `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` の順に探し、
-  控えに今の場所を書く (agent-skills-private の skill もここから clone を探す)。clone が無ければ manual で、bootstrap を流し直すよう出す
+  控えに今の場所を書く (agent-skills-private の skill もここから clone を探す)。clone が無ければ manual で `dotfiles --self-update` を勧め、clone に
+  `skills/` が無ければ (agent-skills の main がまだ skill を持たない) manual で、前に配ったものを片付けない
 - dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/` (`privateSkills` のホスト) に同じ名前がある skill と、mod を兼ねる skill
   (`.claude-plugin/plugin.json` がある) は配らず ⚠ で知らせる (agent-skills の方が譲る。どちらかから消す)
 - dotfiles の `claude-files`・`agy-files`・`codex-files` と private の `*-skills` (order 50) の後に流れるので、それらから agent-skills へ移った skill は

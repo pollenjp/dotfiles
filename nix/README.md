@@ -4985,7 +4985,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | 配る先 | `claude.enable` なら `~/.claude/skills/<名前>/`、`agy.enable` なら `~/.gemini/config/skills/<名前>/`、`codex.enable` なら `~/.codex/skills/<名前>/`（`privateSkills.enable` によらない。off のエージェントの置き場所には触らない）。実体で書くのは `SKILL.md`・`references/**`・`pjp-env.txt` で、`scripts/`・`assets/` は clone を指す。agy と codex は無効 skill（`agy-skills.json`・`codex-skills.json` の `disabledSkills`）を除く |
 | 片付け | 配った名前を `~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json` に控え、clone から消えた・配らなくなったものだけを消す（手で置いた skill・Nix 管理のものには触らない） |
 | 配らないもの | dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/`（`privateSkills.enable` のマシン）に同じ名前があるもの（agent-skills の方が譲り、setup が `!!` で知らせる。どちらかから消す）・`.claude-plugin/plugin.json` を持つもの・置き先に、控えに無い中身のあるディレクトリや別の symlink・Nix 管理のものがあるもの（空のディレクトリは使う） |
-| 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る。clone が無ければ何も配らず、前に配ったものも消さない（exit 0） |
+| 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る（未追跡のファイルは数えない。origin が ssh の URL の clone も HTTPS に読み替えて取る）。clone が無い・clone に `skills/` が無い（agent-skills の main がまだ skill を持たない）なら何も配らず、前に配ったものも消さない（exit 0） |
 
 - Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`（clone は bootstrap が作り、`dotfiles --self-update` が
   進める。[`win/README.md`](../win/README.md#公開の-skill-置き場-agent-skills)）、Claude Code on the web は `claude-cloud/bootstrap-claude-cloud.sh`
@@ -4995,6 +4995,9 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 - flake input にしないのは、skill を直すたびに dotfiles の `flake.lock` を上げる PR が要るのを避けるため（agent-skills の PR だけで届く）
 - 順は private の bootstrap の後（[bootstrap の実行順](#bootstrap-の実行順)）。skill が private から agent-skills へ移ったとき、1 回の setup で
   入れ替わる
+- agent-skills にある名前の skill を dotfiles の `nix/files/claude/skills/` に足し直すと、agent-skills が前に置いた実体に当たって、bootstrap が
+  知らせるより先に home-manager の switch が止まる（`Existing file '…/.claude/skills/<名前>/SKILL.md' is in the way`）。どちらか一方に寄せ、dotfiles に
+  戻すなら agent-skills の写し（`~/.claude/skills/<名前>`・`~/.gemini/config/skills/<名前>`・`~/.codex/skills/<名前>`）を消してから switch する
 
 ### private な skill 置き場 (claude-skills)
 

@@ -18,7 +18,8 @@ wrapper）と一緒に直す skill だけ。**どの環境でも使える skill 
 `pjp-repo-multi-agent` はそちらに移した）。dotfiles のマシンには、setup の手順 `bootstrap-agent-skills`
 （`nix/scripts/bootstrap-agent-skills.sh`。Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`）が
 agent-skills の clone から、ここと同じ render（名前・`@SKILL_DIR@`・条件ブロック・`pjp-targets`）で配る。ここと agent-skills・
-agent-skills-private に同じ名前の skill を置かない（置くと agent-skills の方は配られず、setup が知らせる）。
+agent-skills-private に同じ名前の skill を置かない（置くと agent-skills の方は配られず、setup が知らせる。agent-skills が前に置いた名前を
+ここに足し直すと、その写しに当たって switch が先に止まる。`nix/README.md` の「公開の skill 置き場 (agent-skills)」）。
 
 Linux で公開 skill を配置しているのは `nix/home/modules/{claude,agy,codex}.nix`。**このディレクトリを `readDir` して
 サブディレクトリを自動列挙する**ので、skill を足すときに `.nix` を編集する必要はない。
