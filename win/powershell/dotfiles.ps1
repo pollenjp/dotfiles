@@ -347,10 +347,11 @@ function pf { & "$HOME\.config\powershell\Start-PortForward.ps1" @args }
 # %USERPROFILE%\.ssh\config (Windows の OpenSSH が読む所。dotfiles はここに Include config.d/*.ssh_config の 1 行だけを置き、Host は
 # config.d の下にある) から Include を辿って Host の行の名前を集め、打ちかけの語で前方一致で絞る。設定は Tab を押したときに読み、
 # profile を読み込むときには読まない (起動を遅くしない)。ファイルが無い・読めないときは何も返さず、PowerShell のファイルの補完に任せる。
-# 行の分け方と名前の選び方 (* ? ! を含む名前・- で始まる名前を出さず、大文字小文字だけ違う名前は最初の 1 つ) は Start-PortForward.ps1 (pf)
-# の Split-SshConfigLine・Get-SshConfigHost と同じ (pf は PowerShell 7 だけで動き、dotfiles.ps1 は 5.1 も読むので、写して持つ。直すときは
-# 両方を見る)。補完ではほかに空白を含む名前も出さず、Include のワイルドカードは pf より広く、どの段でも広げて名前の頭の . に当てない (glob と
-# 同じ)。試験は win/powershell/dotfiles.Tests.ps1 の「ssh の Host」「ssh の補完」「ssh の Tab」。
+# 行の分け方は Start-PortForward.ps1 (pf) の Split-SshConfigLine と同じで、* ? ! を含む名前・- で始まる名前を出さないのも pf の
+# Get-SshConfigHost と同じ (pf は PowerShell 7 だけで動き、dotfiles.ps1 は 5.1 も読むので、写して持つ。直すときは両方を見る)。補完では
+# ほかに空白を含む名前・空の名前も出さず、同じ名前を大文字小文字を区別して 1 つにする (pf は区別しない)。Include のワイルドカードは pf より
+# 広く、どの段でも広げて名前の頭の . に当てない (glob と同じ)。Include の % の字 (%d など) と ${…} (環境変数) は広げない (%h などは宛先で
+# 決まり、宛先を補完している間は決められない)。試験は win/powershell/dotfiles.Tests.ps1 の「ssh の Host」「ssh の補完」「ssh の Tab」。
 
 # ssh の設定の 1 行を、キーワード (小文字) と引数の語に分ける。空行とコメントの行は何も返さない。OpenSSH (readconf.c) と同じく、
 # キーワードの後ろは空白か = で区切り、"…" は囲みを外し、# で始まる語から後ろはコメントとして捨てる
@@ -455,13 +456,14 @@ function Read-DotfilesSshConfigFile {
 }
 
 # ssh の設定 (<家>/.ssh/config と Include の先) の Host の名前を、出てくる順に返す (名前の Name と、見つけたファイルの File)。
-# 大文字小文字だけ違う名前は最初の 1 つにする (ssh は Host の照合で大文字小文字を区別しない)。Match の行は名前を出さないが、その中の
-# Include は辿る。家が空なら何も返さない (今の場所からの相対パスを読まない)
+# 同じ名前は最初の 1 つにする。大文字小文字だけ違う名前は別の名前として出す (ssh は Host の照合で大文字小文字を区別する。OpenSSH 10.6 の
+# match_pattern は字をそのまま比べ、ssh pjp-fox は Host Pjp-Fox に当たらない)。Match の行は名前を出さないが、その中の Include は辿る。
+# 家が空なら何も返さない (今の場所からの相対パスを読まない)
 function Get-DotfilesSshConfigHost {
     param([string]$HomeDir)
     if (-not $HomeDir) { return }
     $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $out = [System.Collections.Generic.List[object]]::new()
     Read-DotfilesSshConfigFile -Path ([IO.Path]::Combine($HomeDir, '.ssh', 'config')) -HomeDir $HomeDir -Depth 0 -Visited $visited -Seen $seen -Out $out
     $out.ToArray()
@@ -492,9 +494,10 @@ function ConvertTo-DotfilesSshCompletionText {
 #   - 引数は OpenSSH (10.6) の getopt (BSD の形) のとおりに読む。オプションは最初のオペランドか -- で終わり、並べ替えない。まとめたフラグ
 #     (-vp) で値を取る文字が最後なら次の語がその値、後ろに字があれば (-p22) それが値。ssh だけは宛先を読んだ後にもう一度オプションを読む
 #     (ssh <宛先> -v も効く。宛先の前に -- があれば読まない)
-#   - 打ちかけの語の最後の @ の後ろ (user@ の後ろ) で、大文字小文字を問わずに前方一致で絞り、名前の順 (大文字小文字を問わない) に並べる。
-#     user@ は残す。scp は host: の形にして、後ろに手元のファイルの補完を並べる (オペランドは手元のファイルでもよい。scp では : の無い名前は
-#     手元のファイルになるので、名前だけは出さない)。sftp と -J の値は名前だけ (sftp <host> で入れる)
+#   - 打ちかけの語の最後の @ の後ろ (user@ の後ろ) で、大文字小文字を問わずに前方一致で絞る。user@ は残す。打った字と大文字小文字まで合う
+#     名前を先に、その中は名前の順 (大文字小文字を問わない) に並べる。引用符で始めた語は、引用符を外して絞る。scp は host: の形にして、
+#     後ろに手元のファイルの補完を並べる (オペランドは手元のファイルでもよい。scp では : の無い名前は手元のファイルになるので、名前だけは
+#     出さない)。sftp と -J の値は名前だけ (sftp <host> で入れる)
 #   - 一覧の字 (ListItemText) は user@ と囲みを除いた字、説明 (ToolTip) は名前を見つけたファイル
 function Get-DotfilesSshCompletion {
     param(
@@ -540,7 +543,13 @@ function Get-DotfilesSshCompletion {
         $operands++
         $options = ($Command -eq 'ssh') -and ($operands -eq 1) -and -not $dashDash
     }
+    # 引用符で始めた語 ('pj。PowerShell 7 は閉じる引用符まで足して 'pj' で渡す) は、引用符を外して絞る (候補は囲みの要るときだけ囲み直す)
     $word = "$WordToComplete"
+    if ($word.Length -gt 0 -and ($word[0] -eq [char]"'" -or $word[0] -eq [char]'"')) {
+        $quote = $word[0]
+        $word = $word.Substring(1)
+        if ($word.Length -gt 0 -and $word[$word.Length - 1] -eq $quote) { $word = $word.Substring(0, $word.Length - 1) }
+    }
     $suffix = ''
     $withFiles = $false
     if ($null -ne $pending) {
@@ -557,16 +566,19 @@ function Get-DotfilesSshCompletion {
     $at = $word.LastIndexOf('@')
     $user = $word.Substring(0, $at + 1)
     $prefix = $word.Substring($at + 1)
-    # 名前だけの配列を並べ替え、名前から引く ([Array]::Sort に名前と項目の 2 つの配列を渡すと、PowerShell は項目の配列を写して渡すので、
-    # 項目の方が並び替わらない)。名前は大文字小文字を問わずに 1 つずつ (Get-DotfilesSshConfigHost が最初の 1 つにしてある)
-    $byName = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    # 並べる順: 打った字と大文字小文字まで合う名前を先に (正しく打った web を、大文字小文字だけ違う Web に替えない)。その中は名前の順
+    # (大文字小文字を問わない。同じなら序数)。並べる鍵 (合うかの印・大文字にした名前・NUL・名前) の配列を序数で並べ替え、鍵から引く
+    # ([Array]::Sort に鍵と項目の 2 つの配列を渡すと、PowerShell は項目の配列を写して渡すので、項目の方が並び替わらない)
+    $byKey = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     foreach ($entry in @(Get-DotfilesSshConfigHost -HomeDir $HomeDir)) {
-        if ($entry.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $byName[$entry.Name] = $entry }
+        if (-not $entry.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $rank = if ($entry.Name.StartsWith($prefix, [StringComparison]::Ordinal)) { '0' } else { '1' }
+        $byKey[$rank + $entry.Name.ToUpperInvariant() + [char]0 + $entry.Name] = $entry
     }
-    $hostNames = [string[]]@($byName.Keys)
-    [Array]::Sort($hostNames, [StringComparer]::OrdinalIgnoreCase)
-    foreach ($hostName in $hostNames) {
-        $entry = $byName[$hostName]
+    $keys = [string[]]@($byKey.Keys)
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    foreach ($key in $keys) {
+        $entry = $byKey[$key]
         [System.Management.Automation.CompletionResult]::new((ConvertTo-DotfilesSshCompletionText ($user + $entry.Name + $suffix)),
             ($entry.Name + $suffix), [System.Management.Automation.CompletionResultType]::ParameterValue, $entry.File)
     }
