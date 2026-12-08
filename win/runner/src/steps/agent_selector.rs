@@ -531,7 +531,7 @@ mod tests {
 
         for key in TOOLS {
             let extra = if *key == "windowsAgy" {
-                "windowsNodejs = true\n"
+                "windowsNodejs = true\nwindowsChrome = true\n"
             } else {
                 ""
             };

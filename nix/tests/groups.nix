@@ -11,8 +11,8 @@
 #     従う先の道具の値)。options.nix の既定の式と表がずれたら、ここで落ちる
 #   - all を選んだホストは、5 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
 #     来た値で assertion が起きず、その system に無い package も入らない)
-#   - minimum に入る道具は osCaBundle・cleanup・windowsChrome。minimum で on の道具は、その中でそのマシンで効く道具だけ (WSL でない Linux は
-#     osCaBundle・cleanup、WSL で win/ を配るマシンは windowsChrome も)
+#   - minimum に入る道具は osCaBundle・cleanup だけで、minimum で on の道具は、WSL でない Linux でも WSL で win/ を配るマシンでもその 2 つ
+#     (Windows の道具は minimum に入らない。Windows の Chrome (windowsChrome) も all だけ)
 #   - 表の option が全部ホストの options.dotfiles にあり、bool の option
 #   - グループを書かないホストと group = "minimum" のホストで、表の全 option の値が同じ
 #   - group.json は version 2・group・表の key を全部持つ tools だけで、改行で終わる (段の tiers は無い)
@@ -171,18 +171,13 @@ let
       ok = allStops == [ ];
     }
     {
-      name = "minimum に入る道具は osCaBundle・cleanup・windowsChrome で、minimum で on の道具はそのうちそのマシンで効く道具だけ";
+      name = "minimum に入る道具は osCaBundle・cleanup だけで、minimum で on の道具は、WSL でない Linux でも win/ を配る WSL でもその 2 つ";
       ok =
         minimumKeys == [
           "osCaBundle"
           "cleanup"
-          "windowsChrome"
         ]
-        &&
-          onIn minimum == [
-            "osCaBundle"
-            "cleanup"
-          ]
+        && onIn minimum == minimumKeys
         && onIn (cfgOf (envs.wsl-win // { group = "minimum"; })) == minimumKeys;
     }
     {

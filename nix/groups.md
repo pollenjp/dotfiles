@@ -10,7 +10,7 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除・Windows の Chrome)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 3 / 49 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 49 |
 | `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・win/ を配るマシンだけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 49 / 49 |
 
 `minimum` ⊂ `all`。グループを書かないホストは `minimum`。
@@ -67,7 +67,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の sshd (Tailscale から鍵で入る) | `wsl.windowsFiles.sshd.enable` | off | on | `wsl.windowsFiles.enable` |
 | Windows の type-clipboard | `wsl.windowsFiles.typeClipboard.enable` | off | on | `wsl.windowsFiles.enable` |
 | Windows の Thorium Reader | `wsl.windowsFiles.thorium.enable` | off | on | `wsl.windowsFiles.enable` |
-| Windows の Google Chrome | `wsl.windowsFiles.chrome.enable` | on | on | `wsl.windowsFiles.enable` |
+| Windows の Google Chrome | `wsl.windowsFiles.chrome.enable` | off | on | `wsl.windowsFiles.enable` |
 | Windows の 1Password (デスクトップアプリ) | `wsl.windowsFiles.onePassword.enable` | off | on | `wsl.windowsFiles.enable` |
 | git の名前とメール (pollenjp・pollenjp-sub) | `git.identity.enable` | off | on |  |
 | Windows の Everything | `wsl.windowsFiles.everything.enable` | off | on | `wsl.windowsFiles.enable` |
@@ -130,7 +130,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Windows の sshd (Tailscale から鍵で入る) | off | off | on | – |
 | Windows の type-clipboard | off | off | on | – |
 | Windows の Thorium Reader | off | off | on | – |
-| Windows の Google Chrome | on | on | on | – |
+| Windows の Google Chrome | off | off | on | – |
 | Windows の 1Password (デスクトップアプリ) | off | off | on | – |
 | git の名前とメール (pollenjp・pollenjp-sub) | off | off | on | on |
 | Windows の Everything | off | off | on | – |

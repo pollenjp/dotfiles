@@ -715,7 +715,7 @@ fn names_follow_the_host_switches() {
             contents_call("google-japanese-input"),
         ]
     );
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsThorium = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -1650,7 +1650,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsThorium = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\n",
                 Path::new("h.toml"),
                 groups,
             )
@@ -1926,7 +1926,7 @@ exit "${rc}"
         /// 同じ状態の、runner のホストの値 (`opt_in` は tailscale・codex・agy・thorium の switch。openssh の switch は `herdr` に合わせる)
         fn host(ntn: bool, claude: bool, herdr: bool, opt_in: bool) -> String {
             format!(
-                "[tools]\nwindowsNtn = {ntn}\nwindowsClaudeCode = {claude}\nwindowsHerdr = {herdr}\nwindowsOpenssh = {herdr}\nwindowsTailscale = {opt_in}\nwindowsCodex = {opt_in}\nwindowsAgy = {opt_in}\nwindowsNodejs = {opt_in}\nwindowsThorium = {opt_in}\n"
+                "[tools]\nwindowsNtn = {ntn}\nwindowsClaudeCode = {claude}\nwindowsHerdr = {herdr}\nwindowsOpenssh = {herdr}\nwindowsTailscale = {opt_in}\nwindowsCodex = {opt_in}\nwindowsAgy = {opt_in}\nwindowsNodejs = {opt_in}\nwindowsChrome = {opt_in}\nwindowsThorium = {opt_in}\n"
             )
         }
 

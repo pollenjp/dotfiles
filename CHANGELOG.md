@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- **Windows の道具の switch `windowsChrome` (Google Chrome を入っていなければ入れる手順 `chrome`) を設定グループ minimum から外し、既定を all だけ on にしました。** Chrome は winget の `Google.Chrome` (machine スコープの MSI) で入れるので入れるときに UAC の確認が出て、UAC の確認を通せない PC (会社の PC など) では入れられないためです。minimum のホストで Chrome を入れるなら、ホストの値 (dotfiles-private の `win/hosts/*.toml` か手元の `host.toml`) の `[tools]` に `windowsChrome = true` を書いてください (Nix の `dotfiles.wsl.windowsFiles.chrome.enable` の既定も all だけ on)。**minimum で `windowsAgy = true` にしているホストは、`windowsNodejs = true` に加えて `windowsChrome = true` も書く必要があります。** 書かないと、runner は `windowsChrome` を自動で on にせず、ホストの値を読むときに「`[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (…)`」と出して止まります (`dotfiles check`・`dotfiles apply` とも終了コード 2)。入っている Chrome は消しません (runner が見なくなるだけ)。雛形 `win/templates/host.minimum.toml`・`win/README.md` の「ホストの値」「Antigravity (agy)」「Google Chrome」・`nix/groups.md` を新しい既定に合わせました。
+
 ## 1.1.0 — 2026-12-08
 
 - **herdr-app の「会話の木」(`pjp-convo-tree`) を開いているときのみ、`Ctrl+Alt+↑↓` で root 上下移動・`Alt+↑↓` で子等も含めた item 上下移動ができるようにしました。** `win/herdr-app/keys.json` の `layout:pjp-main` に 4 キー (`pjp-sidebar-tabs.root-prev` / `.root-next`・`.item-prev` / `.item-next`) を追加し、サイドパネル上端に常駐する `pjp-sidebar-tabs` が表示中タブを見て振り分けます (会話の木表示中のみ `pjp-convo-tree` へ委譲し、Spaces・Agents 等の別タブ表示中は既存の `space.prev/next`・`agent.prev/next` へフォールバックします。`global` の割り当ては残るため `main` レイアウトにも影響しません)。上下端はループし、「その他」節は開いているとき (または rail 最小化時) のみ対象になります。`Alt+↑↓` は展開中で表示ペインを持つ space 行と `sub` 行 (ペインの無い端末) をスキップし、隠れた `panel (まとめ)` ペイン等からのフォールバックにも対応します (`Ctrl+Shift+B` でサイドバーを完全非表示にしている間は発火しません)。説明は `win/README.md` の「herdr-app のキー」「サイドパネルのタブ (pjp-sidebar-tabs)」「会話の木 (pjp-convo-tree)」、設計は dotfiles-private の ADR 144 (`docs/adr/144_*`) 補記です。

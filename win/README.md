@@ -74,7 +74,7 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)・ADR 064 (`docs
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。setup が入れるのは `dotfiles.wsl.windowsFiles.tailscale.enable = true` (minimum では既定で false) のマシンだけ ([後述](#tailscale)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
-| `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。minimum でも on。[後述](#google-chrome)) |
+| `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
 | `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`screentogif`・`voicemeeter`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
@@ -193,15 +193,16 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
 
 1. 既定の形 (引数なし) で bootstrap を流す ([bootstrap を流す](#bootstrap-を流す))。手元の `%USERPROFILE%\.config\dotfiles\host.toml` に minimum の
    雛形ができる
-2. 手元の `host.toml` の `[tools]` に、1Password と使う AI の switch だけを足して `dotfiles apply` を流す。Google Chrome は minimum でも入る
-   (`windowsChrome`)。どれも gh 無しで入る (winget と、public な repo の Release から落とす):
+2. 手元の `host.toml` の `[tools]` に、Google Chrome と 1Password と使う AI の switch だけを足して `dotfiles apply` を流す。どれも gh 無しで入る
+   (winget と、public な repo の Release から落とす):
 
    ```toml
    [tools]
+   windowsChrome = true        # Google Chrome (minimum に入らない。machine スコープの MSI で、入れるときに UAC の確認が 1 回出る)
    windowsOnePassword = true   # 1Password のデスクトップアプリ (MSIX。UAC は出ない)
    onePassword = true          # 1Password CLI (op) と op-reason
    windowsAgy = true           # 使う AI (windowsClaudeCode・windowsCodex・windowsAgy のどれか)
-   windowsNodejs = true        # windowsAgy の /browser に要る Node.js (LTS) (windowsChrome は minimum で既定 on)
+   windowsNodejs = true        # windowsAgy の /browser に要る Node.js (LTS) (windowsChrome も要る)
    ```
 
 3. 人がログインする (1Password にサインイン → パスキーのアプリを 1Password にする → Chrome にサインイン → AI にログイン)
@@ -753,8 +754,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
-- 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は
-  `windowsChrome` (どの PC にも初めからあってほしい Google Chrome) のほかは全部 false、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
+- 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
+  `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
@@ -777,7 +778,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
     pjp-spaces と hc を入れる herdr-app と、ハブの会話のエージェント・土台の skill 配布手順)。`pjpPrivateRepos`・`windowsGh` は要らない (ハブと子の道具・mod・土台の skill は公開の dotfiles にある。
     [claude-skills と Windows のハブ](#claude-skills-と-windows-のハブ-w0-2))。minimum のホストなら `[tools]` に `herdrHub`・`windowsHerdr` と使うエージェントを書く
   - `devTracker` は `privateSkills` が要る (Dev Tracker の skill と `pjp ticket` を持つ `agent-skills-private`)
-  - `windowsAgy` は `windowsNodejs` と `windowsChrome` が要る (Antigravity (`agy`) の `/browser` が `npx` (Node.js) 経由で Chrome DevTools MCP を起動し、ローカルの Google Chrome (v144+) へ接続する)。minimum のホストで `windowsAgy = true` にするときは `windowsNodejs = true` も書く (`windowsChrome` は minimum で既定 on)
+  - `windowsAgy` は `windowsNodejs` と `windowsChrome` が要る (Antigravity (`agy`) の `/browser` が `npx` (Node.js) 経由で Chrome DevTools MCP を起動し、ローカルの Google Chrome (v144+) へ接続する)。minimum のホストで `windowsAgy = true` にするときは `windowsNodejs = true` と `windowsChrome = true` も書く (どちらも minimum では既定で off。
+    書かなければ、runner は自動で on にせず、上のとおり止まる)
 - `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
@@ -806,8 +808,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (WSL の setup には Thorium Reader の
   手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsChrome` は minimum でも on (Google Chrome が入っていなければ入れる。入れるときだけ UAC の確認が出る)。入れたくないホストは `[tools]` に
-  `windowsChrome = false` を書く (WSL の setup には Chrome の手順が無いので、受け持ちによらず TOML にだけ書く。[後述](#google-chrome))
+- `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。WSL の setup には Chrome の手順が
+  無いので、受け持ちによらず TOML にだけ書く。書かなければ `chrome` の行は off。入れるときだけ UAC の確認が出るので、minimum には入れず、
+  UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。[後述](#google-chrome))
 - `windowsOnePassword` は、1Password のデスクトップアプリを入れるホストが `[tools]` に `windowsOnePassword = true` を書く (all では on。WSL の setup には
   手順が無いので、受け持ちによらず TOML にだけ書く。書かなければ `1password` の行は off。MSIX はこのユーザーに入り、UAC の確認は出ない。
   1Password を使う設定の `onePassword` (op-reason・git の署名) とは別の switch で、アプリを入れるだけ。[後述](#1password))
@@ -984,7 +987,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 | 97 | `1password` | `Install-1Password.ps1`: 入っていなければ MSIX を入れる (このユーザーに入る。UAC は出ない)。MSIX (Get-AppxPackage) か `1Password.exe` (旧来の exe・machine スコープの MSI) があれば何もしない。版は固定しない (1Password が自分で上げる。[1Password](#1password)) | `windowsOnePassword` | 有る (Windows だけ) |
 | 97 | `7zip` | `Install-WingetApp.ps1 -Id 7zip.7zip`: 7-Zip が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSevenZip` | 有る (Windows だけ) |
 | 97 | `agy` | `Install-Agy.ps1`: 入っていなければ入れる (UAC は出ない)。古いときは知らせるだけ (自己更新で固定版より新しければ揃っている扱い。[Antigravity (agy)](#antigravity-agy)) | `windowsAgy` | 有る (Windows だけ) |
-| 97 | `chrome` | `Install-Chrome.ps1`: 入っていなければ入れる (machine スコープの MSI。UAC の確認が 1 回出る)。`chrome.exe` が Program Files か `%LOCALAPPDATA%` にあれば (winget 以外で入れたものも) 何もしない。版は固定しない (Chrome が自分で上げる。[Google Chrome](#google-chrome)) | `windowsChrome` (minimum でも on) | 有る (Windows だけ) |
+| 97 | `chrome` | `Install-Chrome.ps1`: 入っていなければ入れる (machine スコープの MSI。UAC の確認が 1 回出る)。`chrome.exe` が Program Files か `%LOCALAPPDATA%` にあれば (winget 以外で入れたものも) 何もしない。版は固定しない (Chrome が自分で上げる。[Google Chrome](#google-chrome)) | `windowsChrome` | 有る (Windows だけ) |
 | 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る (Windows だけ) |
 | 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (winget の portable を昇格せずに入れる。`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) が無い形は入れ直し、hardlink の形では同梱の rg の置き場所をユーザーの PATH に足す。昇格した会話で winget が 1.30 以降か、開発者モードが off で winget が 1.29 以前なら入れずに知らせる。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る (Windows だけ) |
@@ -5658,10 +5661,14 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   ```toml
   [tools]
   windowsAgy = true
-  windowsNodejs = true   # /browser が npx 経由で Chrome DevTools MCP を起動する (windowsChrome は minimum で既定 on)
+  windowsNodejs = true   # /browser が npx 経由で Chrome DevTools MCP を起動する
+  windowsChrome = true   # /browser がローカルの Google Chrome (v144+) へ接続する
   ```
 
 - `windowsAgy` は runner 側の依存 (`runnerRequires`) として `windowsNodejs` と `windowsChrome` を要求する (`/browser` 機能が `npx` 経由で Chrome DevTools MCP を起動し、ローカルの Google Chrome (v144+) へ接続するため)。
+  どちらも minimum では既定で off なので、minimum のホストは 3 つとも書く。どちらかが off なら、runner は自動で on にせず、ホストの値を読むときに
+  止まる (`dotfiles check`・`dotfiles apply`・`dotfiles list` とも、手順を流す前に終了コード 2)。要る道具ごとに 1 行出る:
+  `[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する)。[tools] に windowsChrome = true を書くか、その道具を false にしてください (…)`
 - 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 8 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
   - `agy-browser` (50): `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` を読み、JSON の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply いずれも同じ判定)。無効・未設定・ファイル不在・読込失敗のときは ⚠ と `[段 3: 人]` の ※ で、**Google Chrome で `chrome://inspect/#remote-debugging` にアクセスし、リモートデバッグを ON にする** 手順を案内する (`Local State` が無いときは Chrome を一度起動してからアクセスする)
   - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
@@ -5804,12 +5811,13 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
   「入っている」とみて、何もしない (上げも入れ直しもしない)
 - 入れるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る (per-machine の MSI なので `--silent` を付けない。
   [Tailscale](#tailscale) と同じ)。SSH の会話では UAC を出せないので、デスクトップの端末で流す
-- 入れるのは Windows の runner だけ (手順 `chrome`。WSL の setup には無い)。道具の switch `windowsChrome` は minimum でも on で、どのホストも
-  既定で入れる。入れたくないホストは dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+- 入れるのは Windows の runner だけ (手順 `chrome`。WSL の setup には無い)。道具の switch `windowsChrome` は all で on、minimum では off
+  (入れるときの UAC の確認を通せない PC (会社の PC など) があるので、minimum に入れない)。minimum のホストで入れるなら、ホストの値
+  (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` か、手元の `host.toml`) の `[tools]` に書く (`windowsAgy` を使うホストは要る):
 
   ```toml
   [tools]
-  windowsChrome = false
+  windowsChrome = true
   ```
 
 | コマンド | すること |

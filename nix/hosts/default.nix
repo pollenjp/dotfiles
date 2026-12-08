@@ -59,10 +59,9 @@
 # ntn と Claude Code と herdr-app (winget などで固定した版。win/README.md の「ntn」「Claude Code」「herdr-app」)・OpenSSH (固定した版への入れ替え。
 # minimum のマシンは Windows に初めからある OpenSSH のまま。win/README.md の「OpenSSH」)・Tailscale (VPN の道具。
 # win/README.md の「Tailscale」)・sshd (OpenSSH Server。PC に外から入る口で、鍵は wsl.windowsFiles.sshd.authorizedKeys。Tailscale と
-# localhost からだけ、鍵でだけ入れる。win/README.md の「sshd」)・type-clipboard。T3 Code と Thorium Reader と Claude Desktop (MSIX) と 1Password の
-# デスクトップアプリと claude-personal・claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の「T3 Code」
-# 「Thorium Reader」「Claude Desktop」「1Password」)。Google Chrome (wsl.windowsFiles.chrome.enable) だけは minimum のマシンでも既定で on で、
-# Windows の runner が入っていないときだけ入れる (win/README.md の「Google Chrome」)。
+# localhost からだけ、鍵でだけ入れる。win/README.md の「sshd」)・type-clipboard。T3 Code と Thorium Reader と Claude Desktop (MSIX) と Google Chrome と
+# 1Password のデスクトップアプリと claude-personal・claude-work は Windows の runner だけが入れる (Windows のホストの値の [tools]。win/README.md の
+# 「T3 Code」「Thorium Reader」「Claude Desktop」「Google Chrome」「1Password」)。
 { mkHome }:
 
 # 型と sandbox は minimum に、前の既定 (ADR 057 の personal) で入っていた道具を足した形 (Claude Code 一式・claude-skills・
