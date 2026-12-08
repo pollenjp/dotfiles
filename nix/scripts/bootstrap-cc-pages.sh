@@ -311,7 +311,11 @@ if [[ ${unreachable} == 0 ]]; then
     no_go=1
   else
     note "go: $(go version 2>/dev/null)"
-    if run env -C "${dir}" go build -o "${dir}/cc-pages" .; then
+    # go が mise の shim なら、clone の mise.toml を読む。cc-pages の mise.toml は [settings] を持つので、trust して
+    # いないと mise が「not trusted」で止める。clone はこの script が取るユーザー自身の repo なので、このビルドの
+    # 間だけ clone を trust する (MISE_TRUSTED_CONFIG_PATHS)。mise trust のように控えは書かず、ほかの repo も通さない
+    trusted="${dir}${MISE_TRUSTED_CONFIG_PATHS:+:${MISE_TRUSTED_CONFIG_PATHS}}"
+    if run env -C "${dir}" MISE_TRUSTED_CONFIG_PATHS="${trusted}" go build -o "${dir}/cc-pages" .; then
       run mkdir -p "$(dirname "${bin_link}")"
       run ln -sfn "${dir}/cc-pages" "${bin_link}"
       note "${bin_link} -> ${dir}/cc-pages"

@@ -7,7 +7,7 @@
 #
 # flake の checks (bootstrap-cc-pages-test) が Nix のサンドボックスで流す。
 # 使うのは bash・coreutils・sed・git だけ。GitHub には出ない (取得は手元の bare repo から)。ビルドはしない
-# (go を PATH に入れず、ビルドの手前の「go が見つかりません」で止まる形で流す)。
+# (go を PATH に入れず、ビルドの手前の「go が見つかりません」で止まる形で流す。ビルドの起こし方だけは偽の go で見る)。
 #
 # ## 確かめること
 #
@@ -25,6 +25,9 @@
 #     (git gh) で取得して fast-forward する
 #   - git gh で取れなければ ssh (git) で取り直し、setup の最後のまとめにも警告を残す
 #   - 履歴が分岐していたら fast-forward できない警告だけを出し、ssh で取り直さない (手元の commit は残す)
+#
+# ビルド: go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS の頭に足して起こす (前の値は後ろに残す)。
+# go が mise の shim でも、[settings] を持つ clone の mise.toml を「not trusted」で止めないため。
 #
 # git gh の代わりに偽の git-gh を置く (引数を書き留めて本物の git に渡すか、落ちる)。gh も偽物で、
 # auth token の終了コードだけを返す。
@@ -204,6 +207,33 @@ if [[ $(cat "${h}/rc") == 0 && $(git -C "${work}/cc" rev-parse HEAD) == "${local
   ok "履歴が分岐していたら fast-forward できない警告だけを出し、ssh で取り直さない"
 else
   ng "履歴の分岐" "$(fetch_detail "${h}")"
+fi
+
+# 8. ビルド: go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS の頭に足して (前の値は後ろに残して) 起こす。
+# 偽の go は build なら cwd と MISE_TRUSTED_CONFIG_PATHS を書き留めて -o のファイルを作る
+gobin="${work}/go-bin"
+mkdir -p "${gobin}"
+{
+  printf '#!%s\n' "${BASH}"
+  cat <<'EOF'
+if [[ ${1-} == build ]]; then
+  printf 'cwd=%s\ntrusted=%s\n' "${PWD}" "${MISE_TRUSTED_CONFIG_PATHS-}" >"${GO_LOG}"
+  : >"$3"
+fi
+exit 0
+EOF
+} >"${gobin}/go"
+chmod +x "${gobin}/go"
+h="${work}/t8"
+mkdir -p "${h}"
+env HOME="${h}" PATH="${gobin}:${fakebin}:${sys_bin}" GO_LOG="${h}/go.log" MISE_TRUSTED_CONFIG_PATHS=/before \
+  "${BASH}" "${script}" --dir "${work}/cc" --no-pull >"${h}/out" 2>"${h}/err"
+echo $? >"${h}/rc"
+if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/go.log" 2>/dev/null) == "cwd=${work}/cc"$'\n'"trusted=${work}/cc:/before" ]] \
+  && [[ -L ${h}/bin/cc-pages ]]; then
+  ok "go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS に足して起こす"
+else
+  ng "ビルドの trust" "$(fetch_detail "${h}")"$'\n'"go.log=$(cat "${h}/go.log" 2>/dev/null)"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
