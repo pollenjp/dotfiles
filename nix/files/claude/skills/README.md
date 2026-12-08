@@ -11,6 +11,16 @@
 > ここではなく [`pollenjp/agent-skills-private`](https://github.com/pollenjp/agent-skills-private)（旧 `pollenjp/claude-skills`、private）へ置く。
 > 配置は `nix/scripts/bootstrap-{claude,agy,codex}-skills.sh`（Windows は `win/runner`）が行う（詳細は `nix/README.md`）。
 
+ここに置くのは、dotfiles の道具（`setup`・hc とハブの道具 `nix/pkgs/pjp-tools`・ハブの雛形・herdr-app の mod・1Password の
+wrapper）と一緒に直す skill だけ。**どの環境でも使える skill は public な
+[`pollenjp/agent-skills`](https://github.com/pollenjp/agent-skills) に置く**（Claude Code の plugin `pjp` としても配る。図の
+`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
+`pjp-repo-multi-agent` はそちらに移した）。dotfiles のマシンには、setup の手順 `bootstrap-agent-skills`
+（`nix/scripts/bootstrap-agent-skills.sh`。Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`）が
+agent-skills の clone から、ここと同じ render（名前・`@SKILL_DIR@`・条件ブロック・`pjp-targets`）で配る。ここと agent-skills・
+agent-skills-private に同じ名前の skill を置かない（置くと agent-skills の方は配られず、setup が知らせる。agent-skills が前に置いた名前を
+ここに足し直すと、その写しに当たって switch が先に止まる。`nix/README.md` の「公開の skill 置き場 (agent-skills)」）。
+
 Linux で公開 skill を配置しているのは `nix/home/modules/{claude,agy,codex}.nix`。**このディレクトリを `readDir` して
 サブディレクトリを自動列挙する**ので、skill を足すときに `.nix` を編集する必要はない。
 
@@ -22,15 +32,15 @@ Linux で公開 skill を配置しているのは `nix/home/modules/{claude,agy,
 **自作 skill の名前は `pjp-` で始める**（`pjp-drawio` `pjp-plantuml` など）。
 ディレクトリ名と `SKILL.md` の `name` の両方。
 
-`~/.claude/skills/` には Anthropic 配信・このリポジトリ・`claude-skills`・
-パッケージ同梱（下の「パッケージ同梱の skill」）の 4 系統が同じ名前空間で並ぶ。
+`~/.claude/skills/` には Anthropic 配信・このリポジトリ・`agent-skills`・`claude-skills`・
+パッケージ同梱（下の「パッケージ同梱の skill」）の 5 系統が同じ名前空間で並ぶ。
 prefix が無いと、`/skills` の一覧やセッション冒頭の skill 一覧を見ても
 **どれが自分のものか判らない**。配信物は増減するので、
 「今ぶつかっていないこと」を確認しても将来ぶつかる（`dataviz` `run` `init` など、
 一般名詞は取られていくと思っておく）。prefix を付けておけば衝突しない。
 
 こちらは `nix/scripts/check-claude-frontmatter.sh`（下の「skill の追加」）が検査する。
-`claude-skills`（private）側も同じ規約で、あちらは `scripts/lint.sh` が検査する。
+`agent-skills`（public）・`claude-skills`（private）側も同じ規約で、あちらはそれぞれの `scripts/lint.sh` が検査する。
 
 > agent / command も同じ名前空間の問題を持つので、足すときは `pjp-` を付ける。
 > command は `/pjp-<名前>` で呼ぶことになる。
@@ -170,6 +180,8 @@ metadata:
 | 常用する / 他からも使う | `nix/home/modules/packages.nix` の `home.packages` |
 | その skill でしか使わない | `nix/files/claude/skills/pjp-<名前>/flake.nix` + **`flake.lock`** |
 
+今ここに flake を持つ skill は無い（図の skill の flake は、skill と一緒に agent-skills へ移した。lock の更新と `lock-age` の
+検査も agent-skills の側）。
 前者で済むならその方が単純。skill を消したときにツールも一緒に消えてほしい、
 バージョンをこの skill だけで固定したい、といった理由があるときに後者。
 
@@ -280,9 +292,10 @@ skill を同梱せず、CLI が手引きを出すだけのパッケージ（今�
 ~/.claude/skills/
 ├── manifest.json      <- Claude Code 管理
 ├── pdf/  docx/  ...   <- Claude Code 管理 (Anthropic 配信)
-├── <自作>/            <- Nix 管理 (store への symlink)
+├── <自作>/            <- Nix 管理 (このディレクトリの skill。store への symlink)
 ├── hc/                <- Nix 管理 (hc --skill から build した dir への symlink)
-└── <private>/         <- claude-skills の作業クローンへの symlink
+├── <公開>/            <- agent-skills の作業クローンから実体展開 (bootstrap-agent-skills.sh)
+└── <private>/         <- claude-skills の作業クローンから実体展開 (bootstrap-claude-skills.sh)
 ```
 
 いずれも兄弟として並ぶだけなので衝突しない。

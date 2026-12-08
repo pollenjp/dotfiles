@@ -98,10 +98,10 @@ is_nix_managed() {
 # 指す .claude パスがある」で判定していた。この 2 つは互いに無関係なので、
 # **読み取りや実行まで巻き込んで拒否していた**。
 #
-#   ~/.claude/skills/pjp-plantuml/scripts/plantuml-export.sh -f png 2>&1 | tail
+#   ~/.claude/skills/<名前>/scripts/export.sh -f png 2>&1 | tail
 #     -> 2>&1 の "2>" が演算子に一致し、script のパスが store なので deny
 #
-#   printf '@startuml' > 01.puml && ~/.claude/skills/pjp-drawio/scripts/...
+#   printf '@startuml' > 01.puml && ~/.claude/skills/<名前>/scripts/...
 #     -> 書き込み先はカレントの 01.puml なのに deny
 #
 # skill の script を叩く形は SKILL.md が案内している通常の使い方なので、
@@ -197,6 +197,12 @@ reason=$(
 このガードは働きません。固まってから上記の手順でリポジトリへ移してください。
 (claude-personal / claude-work からも使いたい試作は ~/.claude/skills/pjp-<仮名>/ に置くと、
  次の setup --update でそれぞれの ~/.claude-<名前>/skills/ へ写ります)
+
+どの環境でも使える公開の skill (dotfiles の道具に頼らないもの) は dotfiles ではなく
+agent-skills (public) 側へ置きます。そちらの作業クローンを編集し、setup --update
+(または \${REPO}/nix/scripts/bootstrap-agent-skills.sh) で反映します (commit も必要)。
+場所は次で判ります:
+  \${REPO}/nix/scripts/bootstrap-agent-skills.sh --status
 
 公開できない内容 (業務固有の手順や社内の名前など) は dotfiles ではなく
 agent-skills-private (旧 claude-skills, private) 側へ置きます。そちらの作業クローンを

@@ -7,7 +7,7 @@
 #     - 表の skill は全部 nix/files/claude/skills/<名前>/SKILL.md にある
 #     - claude-skills を使わないホスト (claude.privateSkills.enable = false) で hc が入る (herdrCore) なら、表の skill を全部
 #       ~/.claude/skills/<名前> に張り、claude-base-skills.tsv は書かない
-#     - herdrCore が off なら (macOS の既定も)、表の skill は張らない。表に無い skill (pjp-nix-flake) は、どの組でも張る
+#     - herdrCore が off なら (macOS の既定も)、表の skill は張らない。表に無い skill (pjp-secrets) は、どの組でも張る
 #     - claude-skills を使うホストでは、表の skill を ~/.claude/skills/ に張らず、~/.local/state/dotfiles/claude-base-skills.tsv に
 #       「名前<TAB>store のパス」の行を名前の順で書く (パスは名前で終わる store のパス。bootstrap-claude-skills.sh が、claude-skills に
 #       同じ名前が無ければ張る)。herdrCore が off なら表は空 (前に張った土台のリンクを、bootstrap-claude-skills.sh が外す)
@@ -91,7 +91,7 @@ let
       name = "herdrCore が off なら表の skill は張らず、表に無い skill はどの組でも張る";
       ok =
         !(builtins.any (linked publicNoCore) names)
-        && builtins.all (cfg: linked cfg "pjp-nix-flake") [
+        && builtins.all (cfg: linked cfg "pjp-secrets") [
           publicCore
           publicNoCore
           privateCore

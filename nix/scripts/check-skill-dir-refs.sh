@@ -12,11 +12,11 @@
 # Claude が開こうとして「パスが存在しない」で落ちる。
 #
 # 見るのは <skills> の直下の skill のディレクトリごとの SKILL.md と references/**/*.md。写さないディレクトリは、その skill の
-# 直下のディレクトリのうち references でないもの (pjp-d3js なら scripts と tests)。そのディレクトリの名前で始まる相対パス
+# 直下のディレクトリのうち references でないもの (pjp-hc-hub なら assets)。そのディレクトリの名前で始まる相対パス
 # (`scripts/x.sh`・`./scripts/x.sh`) のうち、その skill の中に在るもの (名前の次の 1 段が在る。`*` を含めば glob で当たる)
 # を見つけたら落とす。次のものは数えない:
 #
-#   - 前に / や英数字・@ などが付くもの (repo の root からのパス `nix/files/claude/skills/pjp-d3js/tests/run.sh`・
+#   - 前に / や英数字・@ などが付くもの (repo の root からのパス `nix/files/claude/skills/pjp-hc-hub/assets/panel`・
 #     `@SKILL_DIR@/scripts/x.sh`・`$dir/assets`・`../scripts/x`)
 #   - その skill の中に無いもの (利用者のプロジェクトの `assets/d3.min.js`・ほかの skill の `assets/hub/…`)
 #   - ディレクトリの名前だけのもの (`scripts/ を直したとき`)

@@ -14,8 +14,8 @@
 #     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず codex-skills.json の disabledSkills に
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
 #       disabledSkills は pjp-t3-hub のみになる
-#     - 公開 skill (pjp-nix-flake・pjp-d3js) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、
-#       pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
+#     - 公開 skill (pjp-secrets) は SKILL.md 実体配置され、hc が入り privateSkills が off なら土台 skill (pjp-hc-hub) も
+#       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
 #     - herdrCore.enable に応じて ~/.codex/skills/hc が張られる (旧 herdr の skill ~/.codex/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)
 #     - claude・agy・codex の 3 つを同時に有効にしても claude-iac-guard.json 等が衝突せず評価できる
@@ -49,6 +49,17 @@ let
         dotfiles.codex.enable = true;
         dotfiles.claude.enable = false;
         dotfiles.agy.enable = false;
+      }
+    ];
+  };
+  # hc が入り privateSkills が off: 土台 skill (pjp-hc-hub。@SKILL_DIR@ を書いた skill) を home-manager が配置する
+  codexHub = mkCodex {
+    modules = [
+      {
+        dotfiles.codex.enable = true;
+        dotfiles.claude.enable = false;
+        dotfiles.agy.enable = false;
+        dotfiles.herdrCore.enable = isLinux;
       }
     ];
   };
@@ -148,9 +159,10 @@ let
     {
       name = "公開 skill は実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc と pjp-t3-hub は入らない";
       ok =
-        hasFile codexOnly ".codex/skills/pjp-nix-flake/SKILL.md"
-        && hasFile codexOnly ".codex/skills/pjp-d3js/SKILL.md"
-        && !(lib.hasInfix "@SKILL_DIR@" (files codexOnly).".codex/skills/pjp-d3js/SKILL.md".text)
+        hasFile codexOnly ".codex/skills/pjp-secrets/SKILL.md"
+        && (
+          !isLinux || !(lib.hasInfix "@SKILL_DIR@" (files codexHub).".codex/skills/pjp-hc-hub/SKILL.md".text)
+        )
         && !(hasFile codexOnly ".codex/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/README.md");
@@ -179,9 +191,9 @@ let
         hasFile allThree ".claude/CLAUDE.md"
         && hasFile allThree ".gemini/AGENTS.md"
         && hasFile allThree ".codex/AGENTS.md"
-        && hasFile allThree ".claude/skills/pjp-nix-flake/SKILL.md"
-        && hasFile allThree ".gemini/config/skills/pjp-nix-flake/SKILL.md"
-        && hasFile allThree ".codex/skills/pjp-nix-flake/SKILL.md"
+        && hasFile allThree ".claude/skills/pjp-secrets/SKILL.md"
+        && hasFile allThree ".gemini/config/skills/pjp-secrets/SKILL.md"
+        && hasFile allThree ".codex/skills/pjp-secrets/SKILL.md"
         && hasFile allThree ".local/state/dotfiles/iac-guard.json";
     }
   ];

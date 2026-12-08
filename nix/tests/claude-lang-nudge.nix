@@ -8,8 +8,9 @@
 #
 #   - hook は ~/.claude/hooks/lang-nudge.sh に、repo の script から実行できるファイルとして置かれる (option は無く、
 #     どのホストにも置く。登録は bootstrap-claude-hook.sh)
-#   - hook が依存を足すコマンドで名指しする skill pjp-dep-release-age も ~/.claude/skills/ に置かれる (skill が無いと、その
-#     文は出ない)。言語の skill (pjp-rust など) は claude-skills にあり、ここでは見ない
+#   - hook が依存を足すコマンドで名指しする skill pjp-dep-release-age は public な agent-skills にあり、setup の
+#     bootstrap-agent-skills が ~/.claude/skills/ へ配る (home-manager は配らないので、ここでは見ない)。言語の skill (pjp-rust など)
+#     は claude-skills にあり、同じく見ない
 {
   lib,
   pkgs,
@@ -27,7 +28,6 @@ let
     }).config;
 
   hook = cfg.home.file.".claude/hooks/lang-nudge.sh" or null;
-  skill = cfg.home.file.".claude/skills/pjp-dep-release-age/SKILL.md" or null;
 
   cases = [
     {
@@ -38,10 +38,6 @@ let
       name = "hook は repo の script から、実行できるファイルとして置かれる";
       ok =
         hook != null && hook.executable && "${hook.source}" == "${../files/claude/hooks/lang-nudge.sh}";
-    }
-    {
-      name = "skill pjp-dep-release-age は ~/.claude/skills/pjp-dep-release-age/SKILL.md に展開される";
-      ok = skill != null && lib.hasInfix "name: pjp-dep-release-age" (skill.text or "");
     }
   ];
 

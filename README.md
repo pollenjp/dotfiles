@@ -29,6 +29,12 @@ SSH 鍵も gh のログインもまだの新しい WSL の PC は、`setup-local
 登録した全 PC に効かせる値（mise の遅延を期間付きで緩める上書きなど）は、dotfiles-private の `nix/shared/*.nix` に置く
 （[`nix/README.md`](./nix/README.md#dotfiles-private-に登録したホスト)）。
 
+Claude Code・Antigravity・Codex CLI の skill のうち、どの環境でも使える公開の skill は public な
+[pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) に置き（Claude Code の plugin `pjp` としても入れられる）、dotfiles のマシンには
+`setup` の手順 `bootstrap-agent-skills`（Windows は runner の `*-agent-skills`）が clone から、dotfiles の skill と同じ形で配る
+（[`nix/README.md`](./nix/README.md#公開の-skill-置き場-agent-skills) の「公開の skill 置き場 (agent-skills)」。dotfiles のマシンでは plugin を入れない）。
+dotfiles の道具と一緒に直す skill は [`nix/files/claude/skills/`](./nix/files/claude/skills/README.md) に置く。
+
 集約ハブ `~/h` は herdr-app と hc のハブで、Windows では runner が公開の `pjp hub init` で作る（[`win/README.md`](./win/README.md)）。
 WSL・Linux の herdr の TUI（旧 herdr）とそのハブ・子の仕組みはやめた（[`nix/README.md`](./nix/README.md#旧-herdr-をやめた) の「旧 herdr をやめた」）。
 Windows の herdr の TUI（winget の `Herdr.Herdr`）もやめた（[`win/README.md`](./win/README.md#herdr-の-tui-をやめた) の「herdr の TUI をやめた」）。

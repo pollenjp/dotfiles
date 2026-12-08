@@ -8,7 +8,7 @@ dotfiles の Windows の runner (`win/runner/`。PowerShell の `dotfiles apply`
 - 直接編集せず、repo の側を直して PR にする (repo の作業は Linux の子に任せる)。merge の後、Windows の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\<repo>`) を pull して `dotfiles apply` で配り直す
 - この `AGENTS.md` は組み立てた写し。直すのは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か `win/codex/AGENTS.windows.md`
-  (この冒頭)。`skills\` は dotfiles と `agent-skills-private` (旧 `claude-skills`) の clone から Codex 向けにビルド出力した実体ファイルで、
+  (この冒頭)。`skills\` は dotfiles と `agent-skills-private` (旧 `claude-skills`)・`agent-skills` の clone から Codex 向けにビルド出力した実体ファイルで、
   runner が写したファイルを変えると次の apply が衝突として知らせる
 - hook は runner が写した `hooks\dotfiles-codex.exe` が動かす。入れたのは Linux の guard のうち Windows 向けの 4 件だけ
   (どれを入れたかは dotfiles の `win/README.md` の「Codex CLI の設定」)

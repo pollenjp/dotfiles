@@ -511,7 +511,6 @@
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
-          pjp-drawio-export-test = scriptTest "pjp-drawio-export" ./files/claude/skills/pjp-drawio/scripts/drawio-export.sh;
           bootstrap-claude-hook-test = scriptTest "bootstrap-claude-hook" ./scripts/bootstrap-claude-hook.sh;
           agy-pretool-adapter-test =
             pkgs.runCommand "agy-pretool-adapter-test"
@@ -526,6 +525,7 @@
                 touch $out
               '';
           bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts;
+          bootstrap-agent-skills-test = scriptTest "bootstrap-agent-skills" ./scripts;
           bootstrap-agy-hooks-test = scriptTest "bootstrap-agy-hooks" ./scripts/bootstrap-agy-hooks.sh;
           bootstrap-agy-keybindings-test = scriptTest "bootstrap-agy-keybindings" ./scripts/bootstrap-agy-keybindings.sh;
           bootstrap-agy-settings-test = scriptTest "bootstrap-agy-settings" ./scripts/bootstrap-agy-settings.sh;

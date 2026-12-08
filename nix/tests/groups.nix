@@ -454,7 +454,7 @@ let
         )
         && groups.linuxSkillOn core.dotfiles "pjp-hc-hub"
         && !(groups.linuxSkillOn minimum.dotfiles "pjp-hc-hub")
-        && groups.linuxSkillOn minimum.dotfiles "pjp-nix-flake";
+        && groups.linuxSkillOn minimum.dotfiles "pjp-secrets";
     }
   ];
 
