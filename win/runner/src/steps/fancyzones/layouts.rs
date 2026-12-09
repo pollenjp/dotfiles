@@ -468,17 +468,17 @@ fn report_kept(ctx: &mut Ctx, fz: &mut Fz, entries: &[Entry]) {
         lines.join("\n"),
         format!(
             "repo の中身にするなら (PC のファイルは退避します): {}",
-            super::force_command(ctx)
+            super::force_command()
         ),
         format!(
             "--force は、手でディスプレイにあてたカスタムレイアウト・blank の組も、解像度の決まりのレイアウトで上書きします。先に {} で何が変わるかを見られます。",
-            super::dry_force_command(ctx)
+            super::dry_force_command()
         ),
     ];
     if !pc_names.is_empty() {
         out.push(format!(
             "PC の中身を repo へ取り込むなら (commit は自分で): {}",
-            super::import_command(ctx, &pc_names)
+            super::import_command(&pc_names)
         ));
     }
     warn(ctx, &out);
@@ -968,7 +968,7 @@ pub(super) fn sync_default_layout(ctx: &mut Ctx, fz: &mut Fz) {
                 ),
                 format!(
                     "PC で消したものなら、--force で足し直してください (先に {} で何が変わるかを見られます)。",
-                    super::dry_force_command(ctx)
+                    super::dry_force_command()
                 ),
             ]
         } else {
@@ -978,7 +978,7 @@ pub(super) fn sync_default_layout(ctx: &mut Ctx, fz: &mut Fz) {
                 ),
                 format!(
                     "PC で消したものなら、--force で足し直すと既定にします (先に {} で何が変わるかを見られます)。",
-                    super::dry_force_command(ctx)
+                    super::dry_force_command()
                 ),
             ]
         };
@@ -986,7 +986,7 @@ pub(super) fn sync_default_layout(ctx: &mut Ctx, fz: &mut Fz) {
         fz.rows.push(row(
             Kind::Manual,
             format!("決まりの既定のレイアウト「{tname_s}」が PC に無い (か canvas でない) ので、横向きの既定が使えない"),
-            &[format!("PC で消したものなら、{} で足し直す", super::force_command(ctx))],
+            &[format!("PC で消したものなら、{} で足し直す", super::force_command())],
         ));
         return;
     }

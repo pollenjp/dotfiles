@@ -1,6 +1,5 @@
 //! powershell-profile (order 95): win/ から配った PowerShell の共有設定 (`dotfiles.ps1`) を、PowerShell 7 の `$PROFILE` から読ませる。もとは WSL
-//! の script (今は無い) を写したもの (書く行・書く先・記録・判定と文言をそろえた。受け持ちを runner に切り替えた後に、WSL の setup が足した行と
-//! 同じものとして引き継ぐため)。
+//! の script (今は無い) を写したもの (書く行・書く先・記録・判定と文言をそろえた。前に WSL の script が足した行と同じものとして引き継ぐため)。
 //!
 //! `dotfiles.ps1` は files の手順が `%USERPROFILE%\.config\powershell\` へ配るが、PowerShell が自分で読むのは `$PROFILE` だけ。`$PROFILE` は
 //! ドキュメントの下にあり、ドキュメントの位置は OneDrive の設定でマシンごとに変わるので、manifest の dst には書けない。そこで pwsh に `$PROFILE`
@@ -17,7 +16,7 @@
 //!   同期するファイルを置き換えない)
 //! - 記録は `%LOCALAPPDATA%\dotfiles\state\windows-powershell-profile.json` (`$PROFILE` の Windows のパス → `"added"`)。名前と形は WSL の
 //!   `~/.local/state/dotfiles/windows-powershell-profile.json` と同じで、鍵だけが Windows のパス。WSL の記録は読まない (dotfiles-private の
-//!   docs/adr/058_win_runner_bootstrap_* §2 H。行があれば記録は作り直せる): 受け持ちを runner に切り替えた後の初めての apply は、WSL の setup が
+//!   docs/adr/058_win_runner_bootstrap_* §2 H。行があれば記録は作り直せる): runner の記録が無いときの初めての apply は、前に WSL の script が
 //!   足した行を見て記録だけ作る (行を二重にしない)
 //! - `dotfiles.ps1` がまだ無ければ飛ばす (files の手順が置いてから)。Windows PowerShell 5.1 の `$PROFILE` は扱わない (5.1 は実行ポリシーの既定が
 //!   Restricted で、足しても読まれない。実行ポリシーはセキュリティの設定なので変えない。WSL と同じ)
@@ -51,8 +50,6 @@ const QUERY_SECS: u64 = 60;
 const ADDED: &str = "added";
 /// 記録が壊れていたときの直し方 (WSL と同じ)
 const BROKEN_HINT: &str = "消してから流し直してください (足した記録が無いものとして扱います)";
-/// 受け持ちが WSL のホストで行が無いときに添える、切り替えた後にすること
-const SWITCH_NOTE: &str = "WSL の setup が「以前 $PROFILE に足した 1 行が見当たりません」と出すなら Windows 側で消した行で、runner は WSL の記録を読まないので、受け持ちを runner に切り替えた後の初めての apply が足し直す。消したままにするなら、切り替える前に頭に # を付けた同じ行を $PROFILE に置く (win/README.md の「受け持ちを runner に切り替える」)";
 
 pub struct PowershellProfile;
 
@@ -64,7 +61,6 @@ impl Step for PowershellProfile {
             title: "$PROFILE から dotfiles.ps1 を読ませる",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -119,17 +115,15 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 if let Err(e) = records.save_if_changed() {
                     return record_failed(ctx, &record_path, e);
                 }
-            } else if ctx.host.runner_enable {
-                ctx.say("足した記録はまだありません (apply で、この行を見て記録だけ作ります)。");
             } else {
-                ctx.say("runner の記録はまだありません (受け持ちを runner に切り替えた後の apply で、この行を見て記録だけ作ります。WSL の setup の記録は WSL の ~/.local/state/dotfiles/windows-powershell-profile.json)。");
+                ctx.say("足した記録はまだありません (apply で、この行を見て記録だけ作ります)。");
             }
         }
         return Outcome::new(Kind::Ok, "読み込み済み");
     }
 
     if recorded && !mode.force() {
-        let again = again_command(ctx);
+        let again = super::deploy::force_command("powershell-profile");
         warn(
             ctx,
             &[
@@ -159,15 +153,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             .note(manual.note.clone());
     }
 
-    // runner は WSL の記録を読まないので、受け持ちが WSL の間は、Windows 側で消した行と初めから無い行を見分けられない。WSL の setup は消した
-    // 行を足し直さないが、切り替えた後の runner は足し直すので、そう添える
-    let switch_note = !ctx.host.runner_enable && !recorded;
     let pending = || {
-        let o = Outcome::new(
+        Outcome::new(
             Kind::Missing,
             "読み込みの 1 行が無い → apply で $PROFILE に足す",
-        );
-        if switch_note { o.note(SWITCH_NOTE) } else { o }
+        )
     };
     match mode {
         Mode::Check => {
@@ -344,12 +334,6 @@ pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])
 }
 
-/// 足し直すコマンド。受け持ちが runner でない間は、runner の apply はこの手順を流さないので、[runner] enable = true を先に添える
-/// (files などと同じ `deploy::force_command`)。
-fn again_command(ctx: &Ctx) -> String {
-    super::deploy::force_command(ctx, "powershell-profile")
-}
-
 /// 手順を止めない警告を、WSL の script の warn と同じ形で出す (1 行目の頭に `!!`、続きの行は 3 字下げ)。
 pub(crate) fn warn(ctx: &mut Ctx, lines: &[String]) {
     for (i, l) in lines.iter().enumerate() {
@@ -398,8 +382,7 @@ mod tests {
     //! - 改行は $PROFILE に合わせる (CRLF / LF。末尾に改行が無ければ先に補う)
     //! - 1 行が既にあれば変えない (書き方が違っても dotfiles.ps1 を指していればよい)。記録が無ければ apply で記録だけ付け、check は書かずに
     //!   いつ記録を作るかを出す
-    //! - 足した記録があって消えていたら足し直さず、--force を案内する (受け持ちで案内を替える)。--force なら足し直す
-    //! - 受け持ちが WSL のホストの check で行が無ければ、Windows 側で消した行なら切り替えた後の apply が足し直すことと、消したままにする道を添える
+    //! - 足した記録があって消えていたら足し直さず、--force を案内する。--force なら足し直す
     //! - check と --dry-run は $PROFILE も記録も書かない。UTF-16 の $PROFILE には書かない。壊れた記録・ディレクトリの置き先・読めない文字の混じった
     //!   場所では止まる
     //! - pwsh の出力から、最後の絶対パスの行を $PROFILE の場所として拾う。本物の pwsh が返す場所も読める (pwsh が PATH にあるとき)
@@ -412,8 +395,7 @@ mod tests {
 
     /// WSL の script が足していた 1 行 (runner の LINE と同じ字を手で書いたもの)
     const WSL_LINE: &str = r#"if (Test-Path "$HOME\.config\powershell\dotfiles.ps1") { . "$HOME\.config\powershell\dotfiles.ps1" }"#;
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
 
     struct Env {
@@ -592,26 +574,14 @@ mod tests {
         assert!(!e.record().exists());
     }
 
-    /// 受け持ちが WSL のホストの check で行が無ければ、Windows 側で消した行なら切り替えた後の apply が足し直すことと、消したままにする道を
-    /// 添える (runner は WSL の記録を読まないので、消したのか初めから無いのかを見分けられない。WSL の setup は消した行を足し直さない)
+    /// 行が無ければ apply が足すだけ (記録が無くても、※ は添えない)
     #[test]
-    fn wsl_host_check_warns_that_switching_adds_the_line_back() {
+    fn missing_line_is_added_by_apply_without_notes() {
         let e = Env::new(true);
         e.write_profile(b"Invoke-Expression (&starship init powershell)\n");
         let sys = e.sys();
-        let (o, out) = e.run(&sys, WSL_HOST, Mode::Check);
+        let (o, out) = e.run(&sys, RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Missing, "{out}");
-        assert!(
-            has_note(&o, "「以前 $PROFILE に足した 1 行が見当たりません」"),
-            "{o:?}"
-        );
-        assert!(
-            has_note(&o, "頭に # を付けた同じ行を $PROFILE に置く"),
-            "{o:?}"
-        );
-        // 受け持ちが runner なら、apply が足すだけ (添えない)
-        let (o, _) = e.run(&sys, RUNNER_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Missing);
         assert!(o.notes.is_empty(), "{o:?}");
     }
 
@@ -707,15 +677,7 @@ mod tests {
         let before = b". \"$HOME\\.config\\powershell\\dotfiles.ps1\"\n";
         e.write_profile(before);
         let sys = e.sys();
-        // check は書かず、記録がまだ無いことと、いつ作るかを出す (受け持ちで替える)
-        let (o, out) = e.run(&sys, WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert!(
-            out.contains(
-                "受け持ちを runner に切り替えた後の apply で、この行を見て記録だけ作ります"
-            ),
-            "{out}"
-        );
+        // check は書かず、記録がまだ無いことと、いつ作るかを出す
         let (o, out) = e.run(&sys, RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Ok, "{out}");
         assert!(
@@ -758,16 +720,6 @@ mod tests {
         let (o, _) = e.run(&sys, RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Manual);
         assert_eq!(e.read_profile(), removed.as_bytes());
-        // 受け持ちが runner でない間は、runner の apply はこの手順を流さないので、[runner] enable = true を先に添える
-        let (o, _) = e.run(&sys, WSL_HOST, Mode::Check);
-        assert_eq!(o.kind, Kind::Manual);
-        assert!(
-            has_note(
-                &o,
-                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps powershell-profile --force"
-            ),
-            "{o:?}"
-        );
 
         let (o, out) = e.run(&sys, RUNNER_HOST, Mode::DryRun { force: true });
         assert_eq!(o.kind, Kind::Missing, "{out}");

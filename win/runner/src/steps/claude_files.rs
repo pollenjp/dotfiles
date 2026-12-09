@@ -48,7 +48,6 @@ impl Step for ClaudeFiles {
             title: "dotfiles の CLAUDE.md・skill・agent・command と hook の口 (dotfiles-claude.exe) を ~/.claude/ へ置く",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

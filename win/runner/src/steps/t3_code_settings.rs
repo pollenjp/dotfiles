@@ -76,7 +76,6 @@ impl Step for T3CodeSettings {
             title: "T3 Code のテレメトリを切る環境変数と、settings.json の Claude の home・Launch arguments・新しいスレッドの既定を合わせる",
             gate: Gate::Tool("windowsT3Code"),
             ported: true,
-            windows_only: true,
         }
     }
 

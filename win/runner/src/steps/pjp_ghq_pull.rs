@@ -107,7 +107,6 @@ impl Step for PjpGhqPull {
             title: "pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の nix/pkgs/pjp-ghq-pull に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
             gate: Gate::Always,
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -376,7 +375,7 @@ mod tests {
         let i = PjpGhqPull.info();
         assert_eq!((i.id, i.order), ("pjp-ghq-pull", 99));
         assert_eq!(i.gate, Gate::Always);
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
 
         let groups = Groups::embedded().unwrap();
         let min = parse("group = \"minimum\"\n", Path::new("h.toml"), groups).unwrap();

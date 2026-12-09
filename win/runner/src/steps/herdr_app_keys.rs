@@ -57,7 +57,6 @@ impl Step for HerdrAppKeys {
             // herdr-app を入れる手順・herdr-app の mod と同じ switch
             gate: Gate::Tool("windowsHerdr"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -1842,6 +1841,6 @@ mod tests {
             (i.id, i.order, i.gate),
             ("herdr-app-keys", 99, Gate::Tool("windowsHerdr"))
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 }

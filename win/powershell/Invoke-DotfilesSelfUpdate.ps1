@@ -462,11 +462,11 @@ function Test-DotfilesSameFile {
 }
 
 # dotfiles.ps1 が変わったときの締めの行。今の PowerShell の関数 (dotfiles・略語・Vi モードの割り当てなど) は、開いたときに配った写し
-# (%USERPROFILE%\.config\powershell\dotfiles.ps1) から読んだものなので、写しを新しくしてから新しい PowerShell を開く。写しを配るのは、受け持ちが
-# runner のホストは dotfiles apply (files)、WSL のホストは WSL の setup (WSL の clone から配るので、WSL の本体も進める)
+# (%USERPROFILE%\.config\powershell\dotfiles.ps1) から読んだものなので、写しを新しくしてから新しい PowerShell を開く。写しを配るのは
+# dotfiles apply (files)
 function Get-DotfilesProfileNotice {
     param([bool]$DryRun, [string]$CloneFile, [string]$DeployedFile)
-    $deploy = 'dotfiles apply で配ってから (受け持ちが WSL のホストは WSL の ~/dotfiles/setup --self-update --update)'
+    $deploy = 'dotfiles apply で配ってから'
     if ($DryRun) {
         return "※ 進めると dotfiles.ps1 も変わる。進めた後は、配った写し ($DeployedFile) を $deploy、新しい PowerShell を開く (今の PowerShell の dotfiles 関数などは古いまま)"
     }

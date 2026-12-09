@@ -401,7 +401,6 @@ impl Step for GitConfig {
             // Linux の git.nix (minimum の基本の道具) と同じくどのホストにも置く。名前とメールだけ gitIdentity で切り替える
             gate: Gate::Always,
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -430,7 +429,7 @@ impl Step for GitConfig {
         match &ssh {
             // Windows の機能の版 (winget の版が無い。入れたての Windows 11)。windows_ssh はそこで作ったパスを返すので、要素で見分ける
             Some(exe) if exe.ends_with(SSH_EXES[1].1) => ctx.say(format!(
-                "git の ssh (core.sshCommand): {} (Windows の機能の OpenSSH。winget の版 (%ProgramFiles%\\OpenSSH\\ssh.exe) が無い。受け持ちが runner なら、apply の手順 openssh (96) が winget の版を入れた後に書き直す)",
+                "git の ssh (core.sshCommand): {} (Windows の機能の OpenSSH。winget の版 (%ProgramFiles%\\OpenSSH\\ssh.exe) が無い。apply の手順 openssh (96) が winget の版を入れた後に書き直す)",
                 exe.display()
             )),
             Some(exe) => ctx.say(format!(
@@ -646,7 +645,7 @@ mod tests {
     //!   [core] に書く。どちらも無ければ書かずに知らせる。ssh.exe が増えた・減ったときは、記録どおりの config を書き換える (衝突にしない)。
     //!   git.toml の [settings.core] の sshCommand は文を返す。Windows の機能の版を選んだら、openssh が winget の版を入れた後に書き直すと添える
     //! - apply の openssh の後に流し直すのは、記録どおりの config の core.sshCommand が今選ぶ ssh.exe と違うときだけ (ほかの手順の後・衝突した
-    //!   config・無い config では流し直さない)。入れたての Windows で受け持ちが runner の apply を 1 回流すと、続く check の git-config が揃う
+    //!   config・無い config では流し直さない)。入れたての Windows で apply を 1 回流すと、続く check の git-config が揃う
     //! - repo の git.toml を読める (本物の repo)
 
     use super::*;
@@ -1106,7 +1105,7 @@ postBuffer = 524288000
         // winget の版が無いので Windows の機能の版を選んだ。apply では openssh の後に書き直すことを添える
         assert!(
             out.contains(
-                "(Windows の機能の OpenSSH。winget の版 (%ProgramFiles%\\OpenSSH\\ssh.exe) が無い。受け持ちが runner なら、apply の手順 openssh (96) が winget の版を入れた後に書き直す)"
+                "(Windows の機能の OpenSSH。winget の版 (%ProgramFiles%\\OpenSSH\\ssh.exe) が無い。apply の手順 openssh (96) が winget の版を入れた後に書き直す)"
             ),
             "{out}"
         );
@@ -1187,7 +1186,6 @@ postBuffer = 524288000
                 title: "OpenSSH",
                 gate: Gate::Always,
                 ported: true,
-                windows_only: false,
             }
         }
         fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
@@ -1199,7 +1197,7 @@ postBuffer = 524288000
         }
     }
 
-    /// 入れたての Windows (Windows の機能の版だけがある) で、受け持ちが runner のホストの apply を 1 回流すと、openssh の後に git-config を
+    /// 入れたての Windows (Windows の機能の版だけがある) で apply を 1 回流すと、openssh の後に git-config を
     /// 流し直して winget の版を書き、続く check の git-config が揃っている
     #[test]
     fn one_apply_settles_the_ssh_on_a_fresh_windows() {
@@ -1213,7 +1211,7 @@ postBuffer = 524288000
         let winget = join_segments(&pf, "OpenSSH/ssh.exe");
         let steps: Vec<Box<dyn Step>> =
             vec![Box::new(GitConfig), Box::new(FakeOpenssh(winget.clone()))];
-        let runner_host = "[runner]\nenable = true\n";
+        let runner_host = "";
         let run = |mode: Mode| {
             let mut out = Vec::new();
             let rows = {
@@ -1325,6 +1323,6 @@ postBuffer = 524288000
     fn step_info() {
         let i = GitConfig.info();
         assert_eq!((i.id, i.order, i.gate), ("git-config", 50, Gate::Always));
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 }

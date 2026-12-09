@@ -125,7 +125,6 @@ impl Step for AgentSelector {
             title: "agent-selector (c・cs・a・x。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の nix/pkgs/agent-selector に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す (旧 claude-selector・旧控えも掃除する)",
             gate: Gate::AnyTool(TOOLS),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -523,7 +522,7 @@ mod tests {
         let i = AgentSelector.info();
         assert_eq!((i.id, i.order), ("agent-selector", 99));
         assert_eq!(i.gate, Gate::AnyTool(TOOLS));
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
 
         let groups = Groups::embedded().unwrap();
         let min = parse("group = \"minimum\"\n", Path::new("h.toml"), groups.clone()).unwrap();

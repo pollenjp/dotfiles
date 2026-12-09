@@ -27,7 +27,6 @@ impl Step for CodexSkills {
             title: "agent-skills-private (旧 claude-skills) の skill を codex 向けに展開して ~/.codex/skills/ へ配置する",
             gate: Gate::AllTools(&["windowsCodex", "privateSkills"]),
             ported: true,
-            windows_only: true,
         }
     }
 

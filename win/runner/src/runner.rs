@@ -14,7 +14,7 @@ fn joined(paths: &[std::path::PathBuf]) -> String {
         .join("・")
 }
 
-/// ホストの値と受け持ちを 2 行で出す (表の前)。
+/// ホストの値を出す (表の前)。やめた設定を書いていれば、その知らせも 1 行ずつ添える (止めない)。
 pub fn describe_host(ctx: &mut Ctx) {
     let h = ctx.host.clone();
     match &h.source {
@@ -35,30 +35,22 @@ pub fn describe_host(ctx: &mut Ctx) {
             h.group
         )),
     }
-    if h.runner_enable {
-        ctx.say("受け持ち: runner (runner.enable = true。apply で揃える)");
-    } else {
-        ctx.say(
-            "受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)",
-        );
+    for r in &h.retired {
+        ctx.say(format!("※ {r}"));
     }
 }
 
-/// 受け持ちが WSL のホストの apply で流さない手順か (runner に移した、WSL の setup と同じ手順)。
-fn deferred_to_wsl(host: &HostValues, info: &crate::steps::StepInfo) -> bool {
-    !host.runner_enable && info.ported && !info.windows_only
-}
-
-/// その id の手順が、WSL の setup と同じ手順 (Windows にしか無い手順でない) か。手順でない行 (host) は false。
-fn shared_with_wsl(id: &str) -> bool {
-    crate::steps::all()
+/// ホストの値のやめた設定の行 (知らせるだけ。終了コードに数えない)。
+fn retired_rows(host: &HostValues) -> Vec<Row> {
+    host.retired
         .iter()
-        .any(|s| s.info().id == id && !s.info().windows_only)
+        .map(|r| Row::new(None, "host", Kind::Info, r.clone()))
+        .collect()
 }
 
-/// ホストの値が無い・2 つあるときの行。
+/// ホストの値が無い・2 つあるときの行と、やめた設定の行。
 pub fn host_rows(host: &HostValues) -> Vec<Row> {
-    match &host.source {
+    let mut rows = match &host.source {
         Source::File(_) => Vec::new(),
         Source::Both { used, other } => vec![
             Row::new(
@@ -90,11 +82,12 @@ pub fn host_rows(host: &HostValues) -> Vec<Row> {
                 "書き方は win/README.md の「ホストの値」。無い間は、グループの既定で確かめ、apply は止める".to_string(),
             ]),
         ],
-    }
+    };
+    rows.extend(retired_rows(host));
+    rows
 }
 
-/// 手順を順に流して行を返す。off の手順は流さずに ↷ の行、まだ無い手順は見出しを出さずに行だけ。受け持ちが WSL のホストの apply は、
-/// WSL の setup と同じ手順を流さずに · の行 (Windows にしか無い手順だけを流す)。apply では、手順を流すたびに、前に流した手順に
+/// 手順を順に流して行を返す。off の手順は流さずに ↷ の行、まだ無い手順は見出しを出さずに行だけ。apply では、手順を流すたびに、前に流した手順に
 /// もう一度流すか (`Step::rerun_after`) を聞き、流すならその場で流し直して、その手順の行を流し直した行に置き換える (`rerun`)。
 pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
@@ -104,18 +97,6 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
         let info = step.info();
         if let Some(reason) = info.gate.off_reason(&ctx.host) {
             rows.push(Row::new(Some(info.order), info.id, Kind::Off, reason));
-            continue;
-        }
-        if matches!(mode, Mode::Apply { .. }) && deferred_to_wsl(&ctx.host, &info) {
-            rows.push(Row::new(
-                Some(info.order),
-                info.id,
-                Kind::Info,
-                format!(
-                    "受け持ちは WSL の setup なので apply では流さない ({} を流すのは、ホストの値を [runner] enable = true にしてから)",
-                    info.id
-                ),
-            ));
             continue;
         }
         if info.ported {
@@ -182,20 +163,11 @@ pub fn finish(ctx: &mut Ctx, title: &str, rows: &[Row]) -> i32 {
     for l in report::paint_verdict(rows, paint) {
         ctx.say(l);
     }
-    // 受け持ちが WSL のホストでは、WSL の setup と同じ手順は apply で流さないので、締めの行の「dotfiles apply で揃える・直す」の代わりの
-    // 道を添える (Windows にしか無い手順は apply で揃う)
-    let fixable = rows
-        .iter()
-        .any(|r| matches!(r.kind, Kind::Missing | Kind::Fix) && shared_with_wsl(&r.id));
-    if fixable && !ctx.host.runner_enable {
-        ctx.say("※ このホストの受け持ちは WSL の setup なので、WSL の setup と同じ手順 (files・ps1・powershell-profile など。dotfiles list で「(Windows だけ)」の付かない手順) は dotfiles apply では流さない。揃えるのは、ホストの値を [runner] enable = true にしてから dotfiles apply");
-    }
     report::exit_code(rows)
 }
 
-/// apply を止めるわけ (無ければ流してよい)。ホストの値が無い・2 つある (手元と dotfiles-private) とき・受け持ちが WSL のホストで Windows に
-/// しか無い手順を選んでいないとき (`apply --steps files` が黙って何もせずに 0 で終わらないように)。
-pub fn apply_blocker(host: &HostValues, steps: &[Box<dyn Step>]) -> Option<Row> {
+/// apply を止めるわけ (無ければ流してよい)。ホストの値が無い・2 つある (手元と dotfiles-private) とき。
+pub fn apply_blocker(host: &HostValues) -> Option<Row> {
     match &host.source {
         Source::Missing(_) => Some(Row::new(
             None,
@@ -209,35 +181,11 @@ pub fn apply_blocker(host: &HostValues, steps: &[Box<dyn Step>]) -> Option<Row> 
             Kind::Blocker,
             "ホストの値が 2 つある (手元の host.toml と dotfiles-private) ので apply は止めた (check と apply --dry-run は流せる)",
         )),
-        Source::File(p)
-            if !host.runner_enable
-                && !steps.iter().any(|s| {
-                    let info = s.info();
-                    info.windows_only && info.gate.off_reason(host).is_none()
-                }) =>
-        {
-            Some(
-                Row::new(
-                    None,
-                    "host",
-                    Kind::Blocker,
-                    "受け持ちは WSL の setup (runner.enable が true でない) なので apply は止めた (選んだ手順に、このホストで on の Windows にしか無い手順が無い)",
-                )
-                .with_notes(vec![
-                    "check と apply --dry-run は流せる".to_string(),
-                    format!(
-                        "受け持ちを runner に切り替えるのは {} の [runner] enable = true (win/README.md の「runner」)",
-                        p.display()
-                    ),
-                ]),
-            )
-        }
         Source::File(_) => None,
     }
 }
 
-/// 取り込み (`dotfiles import <id> [<名前>…]`): Windows 側の値を repo のファイルへ写す。受け持ちが runner のホストでだけ流す (受け持ちが
-/// runner でない間は止める。runner の記録を書かない)。
+/// 取り込み (`dotfiles import <id> [<名前>…]`): Windows 側の値を repo のファイルへ写す。
 pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
     let order = crate::steps::all()
@@ -245,25 +193,6 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
         .map(|s| s.info())
         .find(|i| i.id == id)
         .map(|i| i.order);
-    if !ctx.host.runner_enable {
-        // 案内する dotfiles import に、受けた名前をそのまま (PowerShell の一重引用符で囲んで) 添える (名前を取るのは fancyzones だけ)
-        let args: String = names
-            .iter()
-            .map(|n| format!(" '{}'", crate::steps::ps1::ps_quote(n)))
-            .collect();
-        rows.push(
-            Row::new(
-                order,
-                id,
-                Kind::Blocker,
-                "受け持ちは WSL の setup (runner.enable が true でない) なので取り込みは止めた",
-            )
-            .with_notes(vec![format!(
-                "取り込むのは、ホストの値を [runner] enable = true にしてから dotfiles import {id}{args} を打つ"
-            )]),
-        );
-        return rows;
-    }
     ctx.say("");
     let o = match id {
         "terminal" => crate::steps::terminal::import(ctx),
@@ -299,29 +228,24 @@ pub fn list(ctx: &mut Ctx, steps: &[Box<dyn Step>]) {
         } else {
             ("on ", String::new())
         };
-        let only = if info.ported && info.windows_only {
-            " (Windows だけ)"
-        } else {
-            ""
-        };
         ctx.say(format!(
-            "  [{:>2}] {:<width$}  {state}  {}{extra}{only}",
+            "  [{:>2}] {:<width$}  {state}  {}{extra}",
             info.order, info.id, info.title
         ));
     }
     ctx.say("");
     ctx.say("on/off の決め方: いつも・設定グループ・道具の switch (ホストの値の [tools] か、win/runner/groups.json のグループの既定)");
-    ctx.say("Windows だけ: 受け持ちによらず runner の apply が流す (ほかの手順は、受け持ちを runner に切り替えたホストでだけ apply が書く)");
 }
 
 #[cfg(test)]
 mod tests {
     //! ## 確かめること
     //!
-    //! - off の手順は流さずに ↷、まだ無い手順は受け持ちで info と manual、ホストの値が無ければ host の行
+    //! - off の手順は流さずに ↷、まだ無い手順は manual、ホストの値が無ければ host の行。やめた設定 ([runner] enable) は host の · の行と
+    //!   表の前の ※ の行で知らせ、終了コードも apply も変えない
     //! - apply では、前に流した手順が頼めば (rerun_after) 後ろの手順の直後に流し直し、前の手順の行を流し直した行に置き換える。check・dry-run と、
     //!   後ろの手順が流れなかったときは流し直さない
-    //! - apply は、ホストの値が無い・runner.enable が true でないなら止める
+    //! - apply は、ホストの値が無い・2 つあるなら止める
     //! - 出力が端末なら、見出しは太字、締めの表と締めの行は行の種類の色。色を落とすと端末でないときと同じ字
 
     use super::*;
@@ -351,14 +275,6 @@ mod tests {
             title: "x",
             gate,
             ported,
-            windows_only: false,
-        }
-    }
-
-    fn windows_only(id: &'static str) -> StepInfo {
-        StepInfo {
-            windows_only: true,
-            ..info(id, Gate::Always, true)
         }
     }
 
@@ -404,7 +320,7 @@ mod tests {
             Rerun {
                 info: StepInfo {
                     order,
-                    ..windows_only(id)
+                    ..info(id, Gate::Always, true)
                 },
                 after,
                 runs: std::cell::Cell::new(0),
@@ -434,10 +350,10 @@ mod tests {
 
     /// apply で、前の手順が後ろの手順の後に流し直してほしいと言えば (rerun_after)、後ろの手順の直後にもう一度流し、前の手順の行を流し直した
     /// 行に置き換える (文の頭に「<後ろの手順> の後に流し直した: 」。1 回目の行は残さないので、同じ注記や直すことがある行が二重に出ない)。
-    /// check・dry-run と、後ろの手順が流れなかった (受け持ちが WSL) ときは流し直さない
+    /// check・dry-run と、後ろの手順が流れなかった (off) ときは流し直さない
     #[test]
     fn apply_reruns_an_earlier_step_after_the_step_it_waits_for() {
-        let runner_host = Some("[runner]\nenable = true\n");
+        let runner_host = Some("");
         let steps = || -> Vec<Box<dyn Step>> {
             vec![
                 Box::new(Rerun::new("early", 50, "late")),
@@ -477,47 +393,84 @@ mod tests {
             assert_eq!(out.matches("ran-early").count(), 1, "{mode:?}: {out}");
             assert_eq!(rows.len(), 5, "{mode:?}");
         }
-        // 受け持ちが WSL のホストの apply は、後ろの手順 (WSL と同じ手順) を流さないので、流し直さない
-        let (rows, out) = run_steps(Some(""), Mode::Apply { force: false }, &steps());
+        // 後ろの手順が off なら流れないので、流し直さない
+        let off_late = || -> Vec<Box<dyn Step>> {
+            vec![
+                Box::new(Rerun::new("early", 50, "late")),
+                Box::new(Fixed(
+                    info("late", Gate::Tool("windowsTypeClipboard"), true),
+                    Kind::Ok,
+                )),
+            ]
+        };
+        let (rows, out) = run_steps(runner_host, Mode::Apply { force: false }, &off_late());
         assert_eq!(out.matches("ran-early").count(), 1, "{out}");
-        assert_eq!(rows.len(), 5);
+        assert_eq!(rows.len(), 3);
     }
 
-    /// 受け持ちが WSL のホストの apply は、Windows にしか無い手順だけを流し、WSL と同じ手順は流さずに · の行を出す (ADR 064)
+    /// やめた設定 ([runner] enable) は、値によらず全部の手順を流し (前の enable = false の分けは無い)、表の前に ※ の行、表に host の · の行を
+    /// 出す。終了コードは変えず、apply も止めない
     #[test]
-    fn wsl_host_apply_runs_windows_only_steps() {
-        let steps: Vec<Box<dyn Step>> = vec![
-            Box::new(Fixed(windows_only("w"), Kind::Ok)),
-            Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok)),
-        ];
-        let (rows, out) = run_steps(Some(""), Mode::Apply { force: false }, &steps);
-        assert_eq!(out.matches("ran").count(), 1, "{out}");
-        assert!(out.contains("━━ [97] w: x ━━"));
-        assert!(!out.contains("━━ [97] s: x ━━"));
-        assert_eq!(rows[0].kind, Kind::Ok);
-        assert_eq!(rows[1].kind, Kind::Info);
-        assert_eq!(
-            rows[1].text,
-            "受け持ちは WSL の setup なので apply では流さない (s を流すのは、ホストの値を [runner] enable = true にしてから)"
-        );
-        assert_eq!(report::exit_code(&rows), 0);
-
-        // check と dry-run は受け持ちによらず全部を流す。受け持ちを切り替えたホストの apply も全部を流す
-        for (host, mode) in [
-            (Some(""), Mode::Check),
-            (Some(""), Mode::DryRun { force: false }),
-            (
-                Some("[runner]\nenable = true\n"),
+    fn retired_runner_enable_only_informs() {
+        let steps = || -> Vec<Box<dyn Step>> {
+            vec![
+                Box::new(Fixed(info("w", Gate::Always, true), Kind::Ok)),
+                Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok)),
+            ]
+        };
+        for value in ["true", "false"] {
+            let text = format!("[runner]\nenable = {value}\n");
+            let host = host_of(Some(&text));
+            assert!(apply_blocker(&host).is_none(), "{value}");
+            for mode in [
+                Mode::Check,
+                Mode::DryRun { force: false },
                 Mode::Apply { force: false },
-            ),
-        ] {
-            let (rows, out) = run_steps(host, mode, &steps);
-            assert_eq!(out.matches("ran").count(), 2, "{mode:?}: {out}");
-            assert!(rows.iter().all(|r| r.kind == Kind::Ok), "{mode:?}");
+            ] {
+                let (rows, out) = run_steps(Some(&text), mode, &steps());
+                assert_eq!(out.matches("ran").count(), 2, "{value} {mode:?}: {out}");
+                assert_eq!(rows[0].id, "host", "{value} {mode:?}");
+                assert_eq!(rows[0].kind, Kind::Info, "{value} {mode:?}");
+                assert!(
+                    rows[0]
+                        .text
+                        .starts_with("[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える"),
+                    "{}",
+                    rows[0].text
+                );
+                assert!(
+                    rows[1..].iter().all(|r| r.kind == Kind::Ok),
+                    "{value} {mode:?}"
+                );
+                assert_eq!(report::exit_code(&rows), 0, "{value} {mode:?}");
+            }
         }
+        // describe_host は、表の前に ※ の行で同じ知らせを出す
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("[runner]\nenable = false\n")),
+                sys: &sys,
+                out: &mut out,
+            };
+            describe_host(&mut ctx);
+        }
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("\n※ [runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える。false はもう効かない)。h.toml の [runner] から enable の行を消してください\n"),
+            "{out}"
+        );
+        assert!(!out.contains("受け持ち"), "{out}");
+        // やめた設定を書いていなければ、行も ※ も出さない
+        let (rows, _) = run_steps(Some(""), Mode::Check, &steps());
+        assert!(rows.iter().all(|r| r.id != "host"));
     }
 
-    /// `f` に受け持ちが runner のホストの文脈を渡し、出した字を返す
+    /// `f` にホストの値のある文脈を渡し、出した字を返す
     fn output_of(sys: &FakeSys, f: impl FnOnce(&mut Ctx)) -> String {
         let mut out = Vec::new();
         {
@@ -525,7 +478,7 @@ mod tests {
                 repo: "/r".into(),
                 roots: Roots::from_home(Path::new("/h")),
                 state_dir: "/s".into(),
-                host: host_of(Some("[runner]\nenable = true\n")),
+                host: host_of(Some("")),
                 sys,
                 out: &mut out,
             };
@@ -565,9 +518,9 @@ mod tests {
     }
 
     #[test]
-    fn list_marks_windows_only_steps() {
+    fn list_shows_steps() {
         let steps: Vec<Box<dyn Step>> = vec![
-            Box::new(Fixed(windows_only("w"), Kind::Ok)),
+            Box::new(Fixed(info("w", Gate::Always, true), Kind::Ok)),
             Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok)),
             Box::new(crate::steps::pending::Pending(always_pending())),
         ];
@@ -591,14 +544,15 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        assert!(line("w").ends_with("x (Windows だけ)"), "{out}");
-        assert!(line("s").ends_with(" x"), "{out}");
+        assert!(line("w").ends_with("on   x"), "{out}");
+        assert!(line("s").ends_with("on   x"), "{out}");
+        assert!(!out.contains("Windows だけ"), "{out}");
         // まだ無い手順は on/off の代わりに — を出す (今の PENDING は空なので、作り物で見る)
         assert!(
             line("x-pending").ends_with("  —    x (runner にまだ無い)"),
             "{out}"
         );
-        assert!(out.contains("受け持ち: WSL の setup (runner.enable が true でない。apply は Windows にしか無い手順だけを流す)"));
+        assert!(!out.contains("受け持ち"), "{out}");
     }
 
     /// いつも on の、runner にまだ無い手順 (試験のための作り物。今の PENDING に、いつも on のものが残っているとは限らない)
@@ -651,18 +605,12 @@ mod tests {
         let pending = always_pending().id;
         assert_eq!(
             kinds,
-            vec![("a", Kind::Ok), ("b", Kind::Off), (pending, Kind::Info)]
+            vec![("a", Kind::Ok), ("b", Kind::Off), (pending, Kind::Manual)]
         );
         assert_eq!(out.matches("ran").count(), 1);
         assert!(out.contains("━━ [97] a: x ━━"));
         assert!(!out.contains(&format!("{pending}:")));
-        assert_eq!(report::exit_code(&rows), 0);
-    }
-
-    #[test]
-    fn pending_counts_once_switched() {
-        let (rows, _) = rows_for(Some("[runner]\nenable = true\n"));
-        assert_eq!(rows[2].kind, Kind::Manual);
+        // まだ無い手順は誰も流さないので、runner では直らない差として数える
         assert_eq!(report::exit_code(&rows), 1);
     }
 
@@ -681,7 +629,7 @@ mod tests {
     /// 手元の host.toml と dotfiles-private の両方があれば、行は manual (使わない方を退ける) で、apply は止める
     #[test]
     fn both_host_files_add_a_row_and_block_apply() {
-        let mut h = host_of(Some("[runner]\nenable = true\n"));
+        let mut h = host_of(Some(""));
         h.source = Source::Both {
             used: "/h/.config/dotfiles/host.toml".into(),
             other: "/p/win/hosts/alice@example-host.toml".into(),
@@ -699,42 +647,19 @@ mod tests {
             "{:?}",
             rows[0].notes
         );
-        let steps: Vec<Box<dyn Step>> = vec![Box::new(Fixed(windows_only("w"), Kind::Ok))];
-        let b = apply_blocker(&h, &steps).unwrap();
+        let b = apply_blocker(&h).unwrap();
         assert_eq!(b.kind, Kind::Blocker);
         assert!(b.text.contains("ホストの値が 2 つある"), "{}", b.text);
     }
 
-    /// apply を止めるのは、ホストの値が無いときと、受け持ちが WSL のホストで Windows にしか無い手順を選んでいないとき
+    /// apply を止めるのは、ホストの値が無い・2 つあるときだけ (書いてある手順や道具の on/off によらない)
     #[test]
     fn apply_blockers() {
-        let shared: Vec<Box<dyn Step>> =
-            vec![Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok))];
-        let mixed: Vec<Box<dyn Step>> = vec![
-            Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok)),
-            Box::new(Fixed(windows_only("w"), Kind::Ok)),
-        ];
-        let missing = apply_blocker(&host_of(None), &mixed).unwrap();
+        let missing = apply_blocker(&host_of(None)).unwrap();
         assert_eq!(missing.kind, Kind::Blocker);
         assert!(missing.text.contains("ホストの値が無い"));
-        let wsl = apply_blocker(&host_of(Some("")), &shared).unwrap();
-        assert_eq!(wsl.kind, Kind::Blocker);
-        assert!(wsl.text.contains("受け持ちは WSL の setup"), "{}", wsl.text);
-        assert!(apply_blocker(&host_of(Some("")), &mixed).is_none());
-        let runner = host_of(Some("[runner]\nenable = true"));
-        assert!(apply_blocker(&runner, &shared).is_none());
-        // Windows にしか無い手順が、このホストでは off (グループ minimum の道具の既定) なら、流すものが無いので止める
-        let off: Vec<Box<dyn Step>> = vec![
-            Box::new(Fixed(info("s", Gate::Always, true), Kind::Ok)),
-            Box::new(Fixed(
-                StepInfo {
-                    gate: Gate::Tool("windowsClaudeCode"),
-                    ..windows_only("w")
-                },
-                Kind::Ok,
-            )),
-        ];
-        assert!(apply_blocker(&host_of(Some("group = \"minimum\"")), &off).is_some());
-        assert!(apply_blocker(&host_of(Some("group = \"all\"")), &off).is_none());
+        for text in ["", "group = \"minimum\"", "group = \"all\""] {
+            assert!(apply_blocker(&host_of(Some(text))).is_none(), "{text}");
+        }
     }
 }

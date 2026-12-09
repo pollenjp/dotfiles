@@ -94,7 +94,6 @@ impl Step for ClaudeHook {
             title: "Claude Code の settings.json の hooks に、runner が写した hook の口 (dotfiles-claude.exe) を登録する",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

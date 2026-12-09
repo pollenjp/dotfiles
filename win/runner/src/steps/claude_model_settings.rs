@@ -28,7 +28,6 @@ impl Step for ClaudeModelSettings {
             title: "Claude Code の settings.json の modelSettings に nix/files/claude/model-settings.json の値 (auto-compact の窓を 1M に固定) を書く",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 

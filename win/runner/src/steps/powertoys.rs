@@ -1,7 +1,7 @@
 //! powertoys (order 91): win/ から配った PowerToys の Keyboard Manager の割り当て (default.json) を効かせる。PowerToys が入っていなければ winget で
 //! 入れ (Install-PowerToys.ps1 -IfMissing)、Keyboard Manager と自動起動をオンにし、Keyboard Manager に default.json を読み直させる。もとは
-//! WSL の script (今は無い) を写したもの (判定の順・PowerShell の本文・記録と印の名前と形・文言をそろえた。受け持ちを runner に切り替えた後に、
-//! WSL の setup が入れたもの・オンにしたものを同じものとして引き継ぐため)。
+//! WSL の script (今は無い) を写したもの (判定の順・PowerShell の本文・記録と印の名前と形・文言をそろえた。前に
+//! WSL の script が入れたもの・オンにしたものを同じものとして引き継ぐため)。
 //!
 //! Keyboard Manager のエンジンは、起動したときと名前付きイベント `PowerToys_KeyboardManager_Event_Settings` を受けたときにしか default.json を読まない
 //! (dotfiles-private の docs/adr/015_win_google_ime_powertoys_*)。読むのは同じディレクトリの settings.json が指す有効なプロファイルで、settings.json は
@@ -110,14 +110,12 @@ impl Step for PowerToys {
             title: "PowerToys を入れ、Keyboard Manager と自動起動をオンにして割り当てを読み直させる",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         // SSH の会話 (Win32-OpenSSH はセッション 0) からは、デスクトップの会話の PowerToys のプロセスも名前付きイベントも見えない。止める・
         // 起こすと 2 つ目の PowerToys をセッション 0 に起こし、イベントは「無い」と読んで読み直させないまま記録してしまうので、確かめるだけにする
-        // (WSL の setup はデスクトップの端末からしか流れないので、この分かれ道は runner にだけある)
         if mode.writes() && ctx.in_ssh() {
             ctx.say("SSH の会話の中なので、PowerToys に触ること (入れる・止める・起こす・読み直させる) はせず、確かめるだけにします (デスクトップの会話の PowerToys とイベントは、SSH の会話から見えないため)。");
             let mut rows = sync(ctx, Mode::Check);
@@ -217,14 +215,8 @@ fn warn(ctx: &mut Ctx, lines: &[String]) {
     }
 }
 
-/// 流し直すコマンド (受け持ちで替える)
-fn rerun(ctx: &Ctx) -> &'static str {
-    if ctx.host.runner_enable {
-        "dotfiles apply --steps powertoys"
-    } else {
-        "ホストの値を [runner] enable = true にしてから dotfiles apply --steps powertoys"
-    }
-}
+/// 流し直すコマンド
+const RERUN: &str = "dotfiles apply --steps powertoys";
 
 /// 読み直させられないときに、手で読み直す方法 (WSL の `manual`)
 const MANUAL: &str =
@@ -237,10 +229,10 @@ fn install_manual() -> String {
 }
 
 /// Keyboard Manager と自動起動を手でオンにする手順 (WSL の `enable_manual`。文言は日本語の設定画面に合わせている)
-fn enable_manual(ctx: &Ctx) -> String {
+fn enable_manual() -> String {
     format!(
         "PowerToys の設定画面で 2 つをオンにしてください: 「入出力」→「Keyboard Manager」、「全般」→「起動時に実行」(Run at startup)。\nオンにしたら、{} を流し直してください。配った割り当てを読み直させます。",
-        rerun(ctx)
+        RERUN
     )
 }
 
@@ -312,7 +304,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
                 ),
                 format!(
                     "PowerToys の設定画面を一度開いてから、{} を流し直してください。",
-                    rerun(ctx)
+                    RERUN
                 ),
             ],
         );
@@ -323,7 +315,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
             )
             .note(format!(
                 "PowerToys の設定画面を一度開いてから、{} を流し直す ({shown} を作る)",
-                rerun(ctx)
+                RERUN
             )),
         );
         return st.rows;
@@ -372,26 +364,14 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     }
     match mode {
         Mode::Check => {
-            if !ctx.host.runner_enable && recorded.is_none() {
-                ctx.say(format!(
-                    "runner の記録はまだありません (受け持ちを runner に切り替えた後の初めての apply で、一度読み直させて記録します。WSL の setup の記録は WSL の ~/.local/state/dotfiles/{RECORD_FILE})。"
-                ));
-                st.rows.push(Outcome::new(
-                    Kind::Ok,
-                    "Keyboard Manager の設定は揃っている (読み直させた runner の記録はまだ無い。切り替えた後の apply で一度読み直させる)",
-                ));
+            ctx.say("今の default.json を読み直させた記録がありません (apply で読み直させる)。");
+            // オンにする (起動し直す) 行があるときは、止めないとは言わない
+            let text = if st.rows.iter().any(|r| r.kind == Kind::Fix) {
+                "今の default.json を Keyboard Manager に読み直させていない → apply で読み直させる"
             } else {
-                ctx.say(
-                    "今の default.json を読み直させた記録がありません (apply で読み直させる)。",
-                );
-                // オンにする (起動し直す) 行があるときは、止めないとは言わない
-                let text = if st.rows.iter().any(|r| r.kind == Kind::Fix) {
-                    "今の default.json を Keyboard Manager に読み直させていない → apply で読み直させる"
-                } else {
-                    "今の default.json を Keyboard Manager に読み直させていない → apply で読み直させる (PowerToys は止めない)"
-                };
-                st.rows.push(Outcome::new(Kind::Fix, text));
-            }
+                "今の default.json を Keyboard Manager に読み直させていない → apply で読み直させる (PowerToys は止めない)"
+            };
+            st.rows.push(Outcome::new(Kind::Fix, text));
         }
         Mode::DryRun { .. } => {
             ctx.say(
@@ -540,7 +520,7 @@ fn install(ctx: &mut Ctx, st: &mut St) {
                 };
                 let fix = format!(
                     "入れるには PowerShell で Install-PowerToys を打つか、{} を流し直す (もう一度入れにいく。管理者は要らない)",
-                    rerun(ctx)
+                    RERUN
                 );
                 warn(
                     ctx,
@@ -658,7 +638,7 @@ fn ensure_enabled(ctx: &mut Ctx, st: &mut St) {
             format!(
                 "PowerToys の全体の設定を読めないので、Keyboard Manager と自動起動がオンかを確かめられません ({global})。"
             ),
-            enable_manual(ctx),
+            enable_manual(),
         ];
         give_up(
             ctx,
@@ -707,7 +687,7 @@ fn ensure_enabled(ctx: &mut Ctx, st: &mut St) {
             format!(
                 "PowerToys が管理者として実行する設定 (run_elevated) なので、{offs}をオンにしません (起動すると UAC の確認が出るため)。"
             ),
-            enable_manual(ctx),
+            enable_manual(),
         ];
         give_up(
             ctx,
@@ -774,7 +754,7 @@ fn ensure_enabled(ctx: &mut Ctx, st: &mut St) {
                 format!(
                     "PowerToys を止められないので、{offs}をオンにできませんでした (管理者として動いているかもしれません)。"
                 ),
-                enable_manual(ctx),
+                enable_manual(),
             ];
             give_up(
                 ctx,
@@ -796,7 +776,7 @@ fn ensure_enabled(ctx: &mut Ctx, st: &mut St) {
             if !stop_out.is_empty() {
                 lines.push(stop_out);
             }
-            lines.push(enable_manual(ctx));
+            lines.push(enable_manual());
             give_up(
                 ctx,
                 st,
@@ -816,7 +796,7 @@ fn ensure_enabled(ctx: &mut Ctx, st: &mut St) {
         run_ps(ctx, &ps_start());
         let lines = [
             format!("全体の設定に書けないので、{offs}をオンにできませんでした ({global})。"),
-            enable_manual(ctx),
+            enable_manual(),
         ];
         give_up(
             ctx,
@@ -863,7 +843,7 @@ fn start_and_confirm(ctx: &mut Ctx, st: &mut St, offs: &str, done: &str) {
         if rc == 0 && out.starts_with("absent ") {
             let lines = [
                 "PowerToys を起動しましたが、Keyboard Manager のエンジンが 30 秒たっても動いていません。".to_string(),
-                enable_manual(ctx),
+                enable_manual(),
             ];
             give_up(
                 ctx,
@@ -880,7 +860,7 @@ fn start_and_confirm(ctx: &mut Ctx, st: &mut St, offs: &str, done: &str) {
             if !out.is_empty() {
                 lines.push(out);
             }
-            lines.push(enable_manual(ctx));
+            lines.push(enable_manual());
             give_up(
                 ctx,
                 st,
@@ -905,7 +885,7 @@ fn start_and_confirm(ctx: &mut Ctx, st: &mut St, offs: &str, done: &str) {
                 "PowerToys を起動しましたが、{offs_now}が全体の設定でオンになっていません ({})。",
                 st.global.display()
             ),
-            enable_manual(ctx),
+            enable_manual(),
         ];
         give_up(
             ctx,
@@ -920,14 +900,14 @@ fn start_and_confirm(ctx: &mut Ctx, st: &mut St, offs: &str, done: &str) {
         st.km_before = true;
         let lines = [
             "PowerToys を起動しましたが、自動起動のタスクがありません (タスク スケジューラの \\PowerToys)。サインインしても PowerToys が動かないかもしれません。".to_string(),
-            enable_manual(ctx),
+            enable_manual(),
         ];
         warn(ctx, &lines);
         let mut o = Outcome::new(
             Kind::Manual,
             "PowerToys を起動したが、自動起動のタスクが無い (サインインしても動かないかもしれない)",
         );
-        o.notes = enable_manual(ctx).split('\n').map(str::to_string).collect();
+        o.notes = enable_manual().split('\n').map(str::to_string).collect();
         st.rows.push(o);
         return;
     }
@@ -982,8 +962,8 @@ mod tests {
     //!   全体の設定が無ければ 2 つだけで作る。オンにできないとき (run_elevated・止められない・失敗する・起動できない・エンジンが動かない) は
     //!   手順を出し、止めた後は起動する。書いた後につまずいたら印を残し、次の回が起動と確認をやり直す。自動起動のタスクが無いと知らせる
     //! - 入れた直後と起動した直後は、Keyboard Manager の settings.json ができるのを 30 秒まで待つ (待つときは記録を消す)
-    //! - check と dry-run は、印・記録・settings.json の有無や全体の設定の形によらず何も書かず、-Check のほかの本文を流さない。受け持ちが WSL の
-    //!   間の check は、runner の記録が無いことを ✔ で知らせる。起動し直す行があるときは「止めない」と言わない
+    //! - check と dry-run は、印・記録・settings.json の有無や全体の設定の形によらず何も書かず、-Check のほかの本文を流さない。
+    //!   起動し直す行があるときは「止めない」と言わない
     //! - SSH の会話の中の apply は、PowerToys に触らずに確かめるだけにして manual を足す
     //! - 本物の Windows PowerShell が、PowerToys の入っていないマシンで本文を -EncodedCommand で流す (Windows の CI)
 
@@ -995,8 +975,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
     /// Install-PowerToys.ps1 -Check の出力 (入っている / 入っていない)
     const INSTALLED_OUT: &str = "PowerToys (winget の Microsoft.PowerToys。版は固定しない)\n  入っている場所 : C:\\Users\\u\\AppData\\Local\\PowerToys\\PowerToys.exe\n  入っている版   : 0.100.2.0\n入っている";
@@ -1640,24 +1619,11 @@ mod tests {
                 assert!(!e.record().exists() && !e.pending().exists());
             }
         }
-        // 受け持ちが WSL の間の check: runner の記録が無いのは、切り替えた後に読み直させると出す (✔)
+        // 流し直すコマンドは dotfiles apply --steps powertoys
         let e = Env::new();
-        let (rows, out, steps, _) = e.run(&Fake::default(), WSL_HOST, Mode::Check);
-        assert_eq!(steps, vec!["check"]);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].kind, Kind::Ok, "{out}");
-        assert!(out.contains("runner の記録はまだありません"), "{out}");
-        // 流し直すコマンドは受け持ちで替える
         std::fs::remove_file(e.km_settings()).unwrap();
-        let (rows, out, _, _) = e.run(&Fake::default(), WSL_HOST, Mode::Check);
+        let (rows, out, _, _) = e.run(&Fake::default(), RUNNER_HOST, Mode::Check);
         assert_eq!(rows[0].kind, Kind::Manual, "{out}");
-        assert!(
-            out.contains(
-                "ホストの値を [runner] enable = true にしてから dotfiles apply --steps powertoys を流し直して"
-            ),
-            "{out}"
-        );
-        let (_, out, _, _) = e.run(&Fake::default(), RUNNER_HOST, Mode::Check);
         assert!(
             out.contains("dotfiles apply --steps powertoys を流し直して"),
             "{out}"
@@ -1761,28 +1727,26 @@ mod tests {
             ),
         ];
         for (name, prep, fake) in &preps {
-            for host in [RUNNER_HOST, WSL_HOST] {
-                for mode in [
-                    Mode::Check,
-                    Mode::DryRun { force: false },
-                    Mode::DryRun { force: true },
-                ] {
-                    let e = Env::new();
-                    prep(&e);
-                    let snap = |e: &Env| {
-                        (
-                            e.read(&e.global()),
-                            e.read(&e.km_settings()),
-                            e.read(&e.record()),
-                            e.pending().exists(),
-                        )
-                    };
-                    let before = snap(&e);
-                    let (rows, out, steps, _) = e.run(fake, host, mode);
-                    assert_eq!(snap(&e), before, "{name} {mode:?}\n{out}");
-                    assert_eq!(steps, vec!["check"], "{name} {mode:?}\n{out}");
-                    assert!(!rows.is_empty(), "{name} {mode:?}");
-                }
+            for mode in [
+                Mode::Check,
+                Mode::DryRun { force: false },
+                Mode::DryRun { force: true },
+            ] {
+                let e = Env::new();
+                prep(&e);
+                let snap = |e: &Env| {
+                    (
+                        e.read(&e.global()),
+                        e.read(&e.km_settings()),
+                        e.read(&e.record()),
+                        e.pending().exists(),
+                    )
+                };
+                let before = snap(&e);
+                let (rows, out, steps, _) = e.run(fake, RUNNER_HOST, mode);
+                assert_eq!(snap(&e), before, "{name} {mode:?}\n{out}");
+                assert_eq!(steps, vec!["check"], "{name} {mode:?}\n{out}");
+                assert!(!rows.is_empty(), "{name} {mode:?}");
             }
         }
         // 自動起動だけオフで記録も違うときは、起動し直す行があるので「止めない」とは言わない

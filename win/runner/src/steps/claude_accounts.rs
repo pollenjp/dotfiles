@@ -183,7 +183,6 @@ impl Step for ClaudeAccounts {
             // Windows の Claude Code を入れないホストでは効かない (Nix の表の requires)
             gate: Gate::AllTools(&["windowsClaudeAccounts", "windowsClaudeCode"]),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -1059,10 +1058,7 @@ mod tests {
     #[test]
     fn info_runs_after_the_tool_skills() {
         let i = ClaudeAccounts.info();
-        assert_eq!(
-            (i.id, i.order, i.windows_only, i.ported),
-            ("claude-accounts", 99, true, true)
-        );
+        assert_eq!((i.id, i.order, i.ported), ("claude-accounts", 99, true));
         assert_eq!(
             i.gate,
             Gate::AllTools(&["windowsClaudeAccounts", "windowsClaudeCode"])

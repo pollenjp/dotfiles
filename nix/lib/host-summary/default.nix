@@ -978,73 +978,71 @@ let
             follows = null;
           }
         ) groups.runnerOnlyTools;
-      runner = (toml.runner or { }).enable or false;
+      # やめた設定 [runner] enable (runner と WSL の setup のどちらが配るかの switch) が残っているか。runner は読まずに警告だけ出す
+      retiredRunnerEnable = (toml.runner or { }) ? enable;
       # 図に描けない値 (md と HTML 版の「ホストの値」の節に並べる)
-      extras = [
-        {
-          k = "受け持ち ([runner] enable)";
-          v =
-            if (toml.runner or { }).enable or false then
-              "runner (dotfiles apply が全部の手順を流す)"
-            else
-              "書いていない (runner は前に WSL の setup が受け持っていた手順を流さない。WSL から win/ を配る仕組みはやめたので true にする)";
+      extras =
+        lib.optional ((toml.runner or { }) ? enable) {
+          k = "やめた設定 ([runner] enable)";
+          v = "書いてある (runner は読まずに警告する。runner がいつも全部の手順を流すので、行を消す)";
         }
-        {
-          k = "op-reason の SSH の中継のモード ([opReason] sshRelayMode)";
-          v =
-            if (toml.opReason or { }) ? sshRelayMode then
-              "${toml.opReason.sshRelayMode} (効くのは opReasonSshRelay が効くとき)"
-            else
-              "per-call (書いていない。効くのは opReasonSshRelay が効くとき)";
-        }
-        {
-          k = "sshd に入れる鍵 ([sshd] authorizedKeys)";
-          v =
-            if sshd ? authorizedKeys then
-              "${toString (builtins.length sshd.authorizedKeys)} 本"
-              +
-                lib.optionalString (sshd.authorizedKeys != [ ])
-                  " (コメント: ${lib.concatMapStringsSep "・" keyComment sshd.authorizedKeys})"
-            else
-              "書いていない (鍵を置かない)";
-        }
-        {
-          k = "sshd に入れるユーザー ([sshd] allowUsers)";
-          v = listText "書いていない (Install-Sshd を流したユーザー)" "誰も入れない" (sshd.allowUsers or null);
-        }
-        {
-          k = "sshd に入ってよい送り元 ([sshd] allowFrom)";
-          v =
-            if sshd ? allowFrom then
-              (if sshd.allowFrom == [ ] then "どこからも入れない" else "${toString (builtins.length sshd.allowFrom)} 個")
-            else
-              "書いていない (tailnet と localhost)";
-        }
-        {
-          k = "T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT を空で渡すか ([t3Code] clearClaudeEntrypoint)";
-          v = if (toml.t3Code or { }).clearClaudeEntrypoint or false then "渡す" else "渡さない";
-        }
-        {
-          k = "Notion へ書く skill の宛先 ([notion])";
-          v =
-            "profile: ${notion.profile or "書いていない"}"
-            + lib.optionalString (
-              notion ? routes
-            ) " · routes: ${toString (builtins.length (builtins.attrNames notion.routes))} 本"
-            + lib.optionalString (
-              notion ? override
-            ) " · override: ${lib.concatStringsSep "・" (builtins.attrNames notion.override)}";
-        }
-      ]
-      ++
-        lib.optional
-          (builtins.any (k: !(builtins.elem k groups.runnerTools)) (builtins.attrNames overrides))
+        ++ [
           {
-            k = "runner が読まない道具の上書き ([tools])";
-            v = lib.concatStringsSep "・" (
-              builtins.filter (k: !(builtins.elem k groups.runnerTools)) (builtins.attrNames overrides)
-            );
-          };
+            k = "op-reason の SSH の中継のモード ([opReason] sshRelayMode)";
+            v =
+              if (toml.opReason or { }) ? sshRelayMode then
+                "${toml.opReason.sshRelayMode} (効くのは opReasonSshRelay が効くとき)"
+              else
+                "per-call (書いていない。効くのは opReasonSshRelay が効くとき)";
+          }
+          {
+            k = "sshd に入れる鍵 ([sshd] authorizedKeys)";
+            v =
+              if sshd ? authorizedKeys then
+                "${toString (builtins.length sshd.authorizedKeys)} 本"
+                +
+                  lib.optionalString (sshd.authorizedKeys != [ ])
+                    " (コメント: ${lib.concatMapStringsSep "・" keyComment sshd.authorizedKeys})"
+              else
+                "書いていない (鍵を置かない)";
+          }
+          {
+            k = "sshd に入れるユーザー ([sshd] allowUsers)";
+            v = listText "書いていない (Install-Sshd を流したユーザー)" "誰も入れない" (sshd.allowUsers or null);
+          }
+          {
+            k = "sshd に入ってよい送り元 ([sshd] allowFrom)";
+            v =
+              if sshd ? allowFrom then
+                (if sshd.allowFrom == [ ] then "どこからも入れない" else "${toString (builtins.length sshd.allowFrom)} 個")
+              else
+                "書いていない (tailnet と localhost)";
+          }
+          {
+            k = "T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT を空で渡すか ([t3Code] clearClaudeEntrypoint)";
+            v = if (toml.t3Code or { }).clearClaudeEntrypoint or false then "渡す" else "渡さない";
+          }
+          {
+            k = "Notion へ書く skill の宛先 ([notion])";
+            v =
+              "profile: ${notion.profile or "書いていない"}"
+              + lib.optionalString (
+                notion ? routes
+              ) " · routes: ${toString (builtins.length (builtins.attrNames notion.routes))} 本"
+              + lib.optionalString (
+                notion ? override
+              ) " · override: ${lib.concatStringsSep "・" (builtins.attrNames notion.override)}";
+          }
+        ]
+        ++
+          lib.optional
+            (builtins.any (k: !(builtins.elem k groups.runnerTools)) (builtins.attrNames overrides))
+            {
+              k = "runner が読まない道具の上書き ([tools])";
+              v = lib.concatStringsSep "・" (
+                builtins.filter (k: !(builtins.elem k groups.runnerTools)) (builtins.attrNames overrides)
+              );
+            };
     };
 
   winMd =
@@ -1155,9 +1153,9 @@ let
         } |\n";
       winRow =
         e:
-        "| ${page' "win" e.name} | `${e.d.group.value}` (${groupSource e.d}) | ${
-          if e.d.runner then "runner" else "runner (一部。[runner] enable が false)"
-        } | ${countText e.d} | ${listOr "—" (map (x: page' "nix" x.name) (nixOf e.name))} |\n";
+        "| ${page' "win" e.name} | `${e.d.group.value}` (${groupSource e.d}) | ${countText e.d} | ${
+          listOr "—" (map (x: page' "nix" x.name) (nixOf e.name))
+        } |\n";
     in
     "# 登録したホストの道具\n\n"
     + "🌐 ${mdLink "HTML 版: 登録したホストの道具" "./html/hosts.html"}\n\n"
@@ -1179,7 +1177,7 @@ let
       if winEntries == [ ] then
         "登録したホストはありません。\n"
       else
-        "| ホスト | グループ | 受け持ち | 入る道具 | 同じ PC の Nix のホスト |\n| --- | --- | --- | --- | --- |\n"
+        "| ホスト | グループ | 入る道具 | 同じ PC の Nix のホスト |\n| --- | --- | --- | --- |\n"
         + lib.concatMapStrings winRow winEntries
     )
     + "\n## 図の読み方\n\n"
@@ -1202,9 +1200,7 @@ let
         }</td></tr>";
       winRow =
         e:
-        "<tr><td>${page' "win" e.name}</td><td>${codeTag e.d.group.value} (${esc (groupSource e.d)})</td><td>${
-          if e.d.runner then "runner" else "runner (一部。[runner] enable が false)"
-        }</td><td>${countText e.d}</td><td>${
+        "<tr><td>${page' "win" e.name}</td><td>${codeTag e.d.group.value} (${esc (groupSource e.d)})</td><td>${countText e.d}</td><td>${
           listOr "—" (map (x: page' "nix" x.name) (nixOf e.name))
         }</td></tr>";
       tableCols =
@@ -1230,7 +1226,7 @@ let
     )
     + lib.optionalString (winEntries != [ ]) (
       "<h3>Windows のホスト (dotfiles-private の win/hosts/)</h3>\n"
-      + ''<div class="tablewrap"><table><thead><tr><th>ホスト</th><th>グループ</th><th>受け持ち</th><th>入る道具</th><th>同じ PC の Nix のホスト</th></tr></thead><tbody>''
+      + ''<div class="tablewrap"><table><thead><tr><th>ホスト</th><th>グループ</th><th>入る道具</th><th>同じ PC の Nix のホスト</th></tr></thead><tbody>''
       + lib.concatMapStrings winRow winEntries
       + "</tbody></table></div>\n"
     )

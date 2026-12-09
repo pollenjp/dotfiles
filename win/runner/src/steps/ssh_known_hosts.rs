@@ -38,7 +38,6 @@ impl Step for SshKnownHosts {
             // ssh の設定の手順 (ssh-config) と同じ。github.com に ssh でつなぐ設定を置くホスト
             gate: Gate::Tool(PJP_PRIVATE_REPOS),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -538,6 +537,6 @@ mod tests {
         let (o, _) = e.run(Mode::Check);
         assert_eq!(o[0].kind, Kind::Failed);
         assert_eq!(SshKnownHosts.info().gate, Gate::Tool("pjpPrivateRepos"));
-        assert!(SshKnownHosts.info().windows_only);
+        assert!(SshKnownHosts.info().ported);
     }
 }

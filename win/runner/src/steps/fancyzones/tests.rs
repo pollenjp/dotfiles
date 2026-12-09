@@ -20,7 +20,7 @@ use crate::process::{Exit, RunResult};
 use crate::steps::ps1;
 use crate::testutil::{FakeSys, TempDir};
 
-const RUNNER_HOST: &str = "[runner]\nenable = true\n";
+const RUNNER_HOST: &str = "";
 const APPLY: Mode = Mode::Apply { force: false };
 const FORCE: Mode = Mode::Apply { force: true };
 

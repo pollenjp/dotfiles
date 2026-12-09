@@ -617,8 +617,8 @@ function Install-TypeClipboard { & "$HOME\.config\powershell\Install-TypeClipboa
 # Windows の op-reason (WSL の op の Windows の部品。1Password CLI の wrapper の自作の OSS) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-OpReason.ps1 (win/README.md の「op-reason」)。-Check なら確かめるだけ。
 # GitHub の Release の zip を、SHA-256 が合うときだけ %LOCALAPPDATA%\Programs\op-reason に展開する。op の呼び出しの途中
-# (op-reason.exe が動いている) なら止まるので、終わってから打ち直す。dotfiles apply (受け持ちを runner に切り替えた
-# ホスト) でも揃える。-SshRelay per-call|show-only|off で SSH の中継も揃える (op-reason 0.7.0 の op-reason.exe --settings で
+# (op-reason.exe が動いている) なら止まるので、終わってから打ち直す。dotfiles apply
+# でも揃える。-SshRelay per-call|show-only|off で SSH の中継も揃える (op-reason 0.7.0 の op-reason.exe --settings で
 # op-reason 自身の task と中継を揃え、0.6.0 までの task は 1 回だけ消して移す。runner はホストの値から渡す。動いているのが中継だけなら、
 # 止めて入れ替えて起こし直す。win/README.md の「SSH の中継」)。
 function Install-OpReason { & "$HOME\.config\powershell\Install-OpReason.ps1" @args }
@@ -744,8 +744,8 @@ function Install-ClaudeDesktop { & "$HOME\.config\powershell\Install-ClaudeDeskt
 
 # Windows に sshd (OpenSSH Server) を入れ、Tailscale と localhost からだけ、鍵でだけ SSH で入れる形に揃える。
 # 中身は同じ場所へ配る Install-Sshd.ps1 (win/README.md の「sshd」)。-Check なら確かめるだけ。揃えるときは Windows に UAC の確認が
-# 1 回出る (sshd を起こし直すと、つないでいる SSH が切れることがある)。鍵は setup が置く写し (%LOCALAPPDATA%\dotfiles\sshd\authorized_keys)
-# どおりに置く (受け持ちが WSL のホストは WSL の setup が、runner のホストは dotfiles apply の手順 sshd が置く)。iPhone の Herdr のアプリや hc からつなぐときは、この PC で Herdr を開いたままにしておく。
+# 1 回出る (sshd を起こし直すと、つないでいる SSH が切れることがある)。鍵は dotfiles apply の手順 sshd が置く写し
+# (%LOCALAPPDATA%\dotfiles\sshd\authorized_keys) どおりに置く。iPhone の Herdr のアプリや hc からつなぐときは、この PC で Herdr を開いたままにしておく。
 function Install-Sshd { & "$HOME\.config\powershell\Install-Sshd.ps1" @args }
 
 # winget のアプリ (版を固定しないもの) が入っていなければ入れる。中身は同じ場所へ配る Install-WingetApp.ps1 (win/README.md の
@@ -782,8 +782,7 @@ function Install-Wsl { & "$HOME\.config\powershell\Install-Wsl.ps1" @args }
 # Set-Privacy.ps1 (win/README.md の「プライバシーの設定」)。-Check なら確かめるだけ。-Scope User・Machine で片方だけ (PC 全体の値は UAC の確認が 1 回出る)。
 function Set-Privacy { & "$HOME\.config\powershell\Set-Privacy.ps1" @args }
 
-# Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え
-# (このホストの受け持ちが runner のときだけ。dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [runner] enable = true)、
+# Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher
 # (win\powershell\Invoke-DotfilesRunner.ps1) に clone と引数を渡し、launcher が clone の HEAD の runner に合う exe を GitHub の Release から落として
 # 起こす (合う exe が無ければ cargo で build する。win/README.md の「runner の exe (Release)」)。launcher は配った写しでなく clone のものを呼ぶ

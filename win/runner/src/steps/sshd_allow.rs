@@ -1,7 +1,7 @@
 //! 手順 sshd の前段: ホストの値の `[sshd] allowUsers`・`allowFrom` から、sshd のユーザーと送り元の写し
 //! (`%LOCALAPPDATA%\dotfiles\sshd\allow.json`) を置く・消す。
 //!
-//! 鍵の写し (`sshd_keys`) と同じ段・同じ置き場で、受け持ちが runner のホストでだけ流す。`Install-Sshd.ps1` は既定でこの写しを読み、
+//! 鍵の写し (`sshd_keys`) と同じ段・同じ置き場で流す。`Install-Sshd.ps1` は既定でこの写しを読み、
 //! sshd_config の AllowUsers と Match Address に書く (手で打つ `Install-Sshd` (UAC で揃える本番) も同じ値を使う。引数で渡すだけだと、手で
 //! 打つ `Install-Sshd` が値を知らず既定に書き戻す)。意味は `[sshd] authorizedKeys` と同じ流儀:
 //!
@@ -10,8 +10,7 @@
 //! - 空の list: ユーザー 0 人 (誰も入れない)・送り元 0 (どこからも入れない)
 //!
 //! 写しは中身が同じなら書かない。check と dry-run は差を出すだけ、apply は置く・消す。値を sshd_config に揃えるのは、PowerShell の
-//! `Install-Sshd` (UAC。手順 sshd はずれを知らせるだけ)。受け持ちが runner でないホストでは触らない (ユーザーと送り元は
-//! 既定のまま)。
+//! `Install-Sshd` (UAC。手順 sshd はずれを知らせるだけ)。
 
 use super::{Mode, Outcome};
 use crate::context::Ctx;
@@ -75,16 +74,9 @@ fn describe(users: Option<&[String]>, from: Option<&[String]>) -> String {
 }
 
 /// 写しを揃える。check・dry-run は差の行を返し、apply は置く・消す (落ちたときだけ行を返す)。揃っていれば行は無い。
-/// 受け持ちが WSL のホストでは何もしない (TOML に値を書いていれば、使わないことを 1 行出す)。
 pub fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let users = ctx.host.sshd_allow_users.clone();
     let from = ctx.host.sshd_allow_from.clone();
-    if !ctx.host.runner_enable {
-        if users.is_some() || from.is_some() {
-            ctx.say("※ ホストの値の [sshd] allowUsers・allowFrom は使わない (受け持ちが WSL の setup のホストでは、Install-Sshd が既定 (流したユーザーと、tailnet と localhost) で書く)");
-        }
-        return Vec::new();
-    }
     let path = copy_path(ctx);
     let shown = path.display().to_string();
     let current = match std::fs::read(&path) {
@@ -182,9 +174,8 @@ mod tests {
     //!
     //! - 写しの中身は 2 字下げの JSON (version・note・allowUsers・allowFrom の並び) と末尾の改行で、書かない欄は null、[] は空の配列
     //!   (Install-Sshd.Tests.ps1 が読む写しと 1 バイトも違わない)
-    //! - 受け持ちが runner のホスト: 値を書けば写しを置き (片方だけでも。もう片方は null)、中身が同じなら書かない。どちらも書かなければ前の
+    //! - 値を書けば写しを置き (片方だけでも。もう片方は null)、中身が同じなら書かない。どちらも書かなければ前の
     //!   写しを消し、無ければ何もしない。check と dry-run は差の行を出すだけで書かない (check はホストの値を添える)
-    //! - 受け持ちが WSL のホスト: 写しに触らない (TOML に値があれば、使わないと 1 行出す)
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -217,7 +208,7 @@ mod tests {
     }
 
     const APPLY: Mode = Mode::Apply { force: false };
-    const RUNNER: &str = "[runner]\nenable = true\n";
+    const RUNNER: &str = "";
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -353,21 +344,5 @@ mod tests {
         assert!(o.is_empty());
         assert!(out.contains("ユーザーと送り元の写しを消しました"));
         assert!(!copy(&t).exists());
-    }
-
-    #[test]
-    fn wsl_host_does_not_touch_the_copy() {
-        let t = TempDir::new("sshd-allow");
-        std::fs::create_dir_all(copy(&t).parent().unwrap()).unwrap();
-        std::fs::write(copy(&t), "x\n").unwrap();
-        let (o, out) = run(&t, "", APPLY);
-        assert!(o.is_empty() && out.is_empty());
-        let (o, out) = run(&t, "[sshd]\nallowUsers = [\"alice\"]\n", APPLY);
-        assert!(o.is_empty());
-        assert!(
-            out.contains("[sshd] allowUsers・allowFrom は使わない"),
-            "{out}"
-        );
-        assert_eq!(std::fs::read_to_string(copy(&t)).unwrap(), "x\n");
     }
 }

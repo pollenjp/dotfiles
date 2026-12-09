@@ -1,6 +1,6 @@
 //! international (order 99): `win/international/managed.json` の値だけを、Windows の日付と時刻の形式 (`HKCU\Control Panel\International`) へ
 //! 書く。もとは WSL の script (今は無い) を写したもの (持つ値・PowerShell の本文・判定・記録の名前と形・`--force`・取り込み・文言を
-//! そろえた。受け持ちを runner に切り替えた後に、WSL の setup が書いた値を同じものとして引き継ぐため)。設計は dotfiles-private の
+//! そろえた。前に WSL の script が書いた値を同じものとして引き継ぐため)。設計は dotfiles-private の
 //! docs/superpowers/specs/2026-11-07-windows-international-format-design.md、移し方は docs/adr/060_win_runner_core_* の spec §8 の 4。
 //!
 //! - 持つ値: managed.json のキー (レジストリの値の名前) のうち `TABLE` にあるもの (短い日付・長い時刻・短い時刻)。地域そのものと持たない値
@@ -30,7 +30,7 @@
 //!   Windows には書かない)。managed.json に commit していない変更があると止まる
 //! - check と dry-run は読むだけで、何も書かない (レジストリも記録も。WM_SETTINGCHANGE も送らない)
 //! - SSH の会話の apply は、書く値があれば書かずに manual (Win32-OpenSSH の会話はセッション 0 で、WM_SETTINGCHANGE がデスクトップの会話の
-//!   アプリに届かない。WSL の setup はデスクトップの端末からしか流れないので、runner にだけある分かれ道。powertoys と同じ形)。dry-run は、SSH の
+//!   アプリに届かない。powertoys と同じ形)。dry-run は、SSH の
 //!   会話の中なら本番の apply が書かないことを予告する
 
 use super::ps1;
@@ -134,7 +134,6 @@ impl Step for International {
             title: "日付と時刻の形式 (HKCU\\Control Panel\\International) の持つ値を書く",
             gate: Gate::Always,
             ported: true,
-            windows_only: false,
         }
     }
 
@@ -567,31 +566,21 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, Record, Option<PathBuf>), Outcome> {
     Ok((managed, record, Some(shell)))
 }
 
-/// 取り込みのコマンド (受け持ちで替える)
-fn import_command(ctx: &Ctx) -> String {
-    if ctx.host.runner_enable {
-        "dotfiles import international".to_string()
-    } else {
-        "ホストの値を [runner] enable = true にしてから dotfiles import international (受け持ちが runner でない間は、runner の取り込みは止まる)".to_string()
-    }
+/// 取り込みのコマンド
+fn import_command() -> String {
+    "dotfiles import international".to_string()
 }
 
-/// --force のコマンド (受け持ちで替える)
-fn force_command(ctx: &Ctx) -> String {
-    super::deploy::force_command(ctx, "international")
+/// --force のコマンド
+fn force_command() -> String {
+    super::deploy::force_command("international")
 }
 
 /// 衝突した値の、Windows 側・managed.json・前回書いた値・地域の既定を出す (WSL の `report_conflict`)。
 fn report_conflict(ctx: &mut Ctx, e: &Entry, locale: &str) {
     if e.rec.is_none() {
-        // runner は WSL の記録を読まないので、受け持ちが WSL の間は、WSL が書いた後で設定画面で変えた値もここに来る
-        let before = if ctx.host.runner_enable {
-            ""
-        } else {
-            "。受け持ちを切り替える前なら、WSL が書いた値とこの dotfiles の clone の managed.json が違うか、WSL が書いた後に設定画面で変えた"
-        };
         ctx.say(format!(
-            "!! 衝突: {} は、書いた記録が無く、地域 ({locale}) の既定とも違います (設定画面で変えた・手で設定してあった、など{before})。",
+            "!! 衝突: {} は、書いた記録が無く、地域 ({locale}) の既定とも違います (設定画面で変えた・手で設定してあった、など)。",
             e.name
         ));
     } else if e.cur == e.def {
@@ -911,15 +900,9 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
         ctx.say("   この PC で持たないなら、managed.json からその値を消す (ほかの PC にも効く) しかありません。");
     }
     if unrecorded > 0 {
-        if ctx.host.runner_enable {
-            ctx.say(format!(
-                "書いた記録がまだ無い値が {unrecorded} 件あります (apply で、今の値を見て記録だけ作ります)。"
-            ));
-        } else {
-            ctx.say(format!(
-                "runner の記録はまだありません ({unrecorded} 件。受け持ちを runner に切り替えた後の apply で、今の値を見て記録だけ作ります。WSL の setup の記録は WSL の ~/.local/state/dotfiles/{RECORD_FILE})。"
-            ));
-        }
+        ctx.say(format!(
+            "書いた記録がまだ無い値が {unrecorded} 件あります (apply で、今の値を見て記録だけ作ります)。"
+        ));
     }
     if !conflicts.is_empty() {
         ctx.say(format!(
@@ -928,11 +911,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
         ));
         ctx.say(format!(
             "   Windows 側の値を残すなら (managed.json へ取り込み、commit して push する): {}",
-            import_command(ctx)
+            import_command()
         ));
         ctx.say(format!(
             "   managed.json の値で書くなら: {}",
-            force_command(ctx)
+            force_command()
         ));
     }
     if !written.failures.is_empty() {
@@ -974,15 +957,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     ctx.say(&summary);
     let mut outcome = Outcome::new(tally.kind(mode), summary);
     if !conflicts.is_empty() {
-        outcome = outcome.note(if ctx.host.runner_enable {
-            format!(
-                "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
-                import_command(ctx),
-                force_command(ctx)
-            )
-        } else {
-            "受け持ちは WSL の setup (runner.enable が true でない)。runner の記録はまだ無いので、WSL が書いた値とこの clone の managed.json が違う値・WSL が書いた後に設定画面で変えた値は衝突と読む。clone を同じ commit にそろえて見直す。衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import international か dotfiles apply --steps international --force)".to_string()
-        });
+        outcome = outcome.note(format!(
+            "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
+            import_command(),
+            force_command()
+        ));
     }
     if !written.failures.is_empty() {
         outcome = outcome.note("書けなかった値は上の出力を見る (流し直すと、読み直して判定する)");
@@ -1135,7 +1114,7 @@ mod tests {
     //!   WM_SETTINGCHANGE を送れないときは ※ で知らせる
     //! - 日本語や ' を含む形式も、そのまま届いて読み戻せる
     //! - managed.json から消した値は Windows では戻さず、記録からだけ消す。壊れた記録では止まる。持つ値が無ければ pwsh を呼ばない
-    //! - 受け持ちが runner でないホストでは、記録が無いことと、衝突の解き方に [runner] enable = true を先に添えて出す
+    //! - 記録が無い check は、apply で記録だけ作ると出す。衝突の解き方 (dotfiles import international・--force) を添える
     //! - SSH の会話の apply は、書く値があれば書かずに manual (同じ値の記録だけする)。dry-run はそう予告する
     //! - repo の managed.json が runner の検証を通る
 
@@ -1150,8 +1129,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
 
-    const RUNNER_HOST: &str = "[runner]\nenable = true\n";
-    const WSL_HOST: &str = "group = \"minimum\"\n";
+    const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
     const FORCE: Mode = Mode::Apply { force: true };
     const DRY: Mode = Mode::DryRun { force: false };
@@ -1545,7 +1523,7 @@ mod tests {
         );
     }
 
-    /// 記録が無く、Windows がもう持つ値 (WSL の setup が書いた PC を、受け持ちを切り替えた後に初めて流す形): 書かずに記録だけ
+    /// 記録が無く、Windows がもう持つ値 (前に WSL の script が書いた PC で、runner を初めて流す形): 書かずに記録だけ
     #[test]
     fn values_already_set_are_recorded_without_writing() {
         let e = Env::new();
@@ -1730,9 +1708,9 @@ mod tests {
         assert_eq!(e.read_record().as_deref(), Some(RECORD3));
     }
 
-    /// 受け持ちが runner でないホストの check: runner の記録が無いことと、衝突を解くには [runner] enable = true が先に要ると出す
+    /// 記録の無い check: 記録だけ作ると出す。衝突は取り込みと --force の 2 つの解き方を出す
     #[test]
-    fn wsl_host_check_points_to_the_wsl_side() {
+    fn check_without_records_points_to_the_fixes() {
         let e = Env::new();
         for (n, v) in [
             ("sShortDate", "yyyy-MM-dd"),
@@ -1741,10 +1719,8 @@ mod tests {
         ] {
             e.set_win(n, v);
         }
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
+        let (o, out) = e.run(RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert!(out.contains("runner の記録はまだありません (3 件。受け持ちを runner に切り替えた後の apply で、今の値を見て記録だけ作ります。WSL の setup の記録は WSL の ~/.local/state/dotfiles/windows-international.applied.json)。"), "{out}");
-        let (_, out) = e.run(RUNNER_HOST, Mode::Check);
         assert!(
             out.contains(
                 "書いた記録がまだ無い値が 3 件あります (apply で、今の値を見て記録だけ作ります)。"
@@ -1753,14 +1729,12 @@ mod tests {
         );
 
         e.set_win("sShortDate", "yyyy/MM/dd");
-        let (o, out) = e.run(WSL_HOST, Mode::Check);
+        let (o, out) = e.run(RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual, "{out}");
-        assert!(out.contains("受け持ちを切り替える前なら、WSL が書いた値とこの dotfiles の clone の managed.json が違うか、WSL が書いた後に設定画面で変えた"), "{out}");
-        assert!(out.contains("ホストの値を [runner] enable = true にしてから dotfiles import international (受け持ちが runner でない間は、runner の取り込みは止まる)"), "{out}");
-        assert!(out.contains("ホストの値を [runner] enable = true にしてから dotfiles apply --steps international --force (受け持ちが runner でない間は、runner の apply は international を流さない)"), "{out}");
+        assert!(!out.contains("受け持ち"), "{out}");
         assert!(
             o.notes.iter().any(|n| n.contains(
-                "衝突を解くのは、ホストの値を [runner] enable = true にしてから (dotfiles import international か dotfiles apply --steps international --force)"
+                "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (dotfiles import international) か、dotfiles apply --steps international --force)"
             )),
             "{o:?}"
         );

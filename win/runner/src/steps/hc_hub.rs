@@ -199,7 +199,6 @@ impl Step for HcHub {
             // pjp-hub.exe を置く pjp-tools (54) と、雛形の重ねのファイルのある足し分の skill を張る claude-skills (50) の後
             gate: Gate::Tool("herdrHub"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -715,6 +714,6 @@ mod tests {
             (i.id, i.order, i.gate),
             ("hc-hub", 60, Gate::Tool("herdrHub"))
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 }

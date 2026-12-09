@@ -166,7 +166,6 @@ impl Step for AgySkills {
             title: "agent-skills-private (旧 claude-skills) の skill を ~/.gemini/config/skills/ へ実体展開し、rules/*.md を Antigravity 形式へ変換して配置する",
             gate: Gate::AllTools(&["windowsAgy", "privateSkills"]),
             ported: true,
-            windows_only: true,
         }
     }
 

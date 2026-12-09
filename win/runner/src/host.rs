@@ -9,7 +9,7 @@
 //! (dotfiles-private の docs/adr/111_win_runner_without_gh_*・docs/adr/124_*)。
 //!
 //! ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。書けるのは設定グループ (`group`)・道具の switch の上書き
-//! (`[tools]`。`group.json` の `tools` と同じ名前)・受け持ちの印 (`[runner] enable`)・op-reason の SSH の中継のモード (`[opReason]`)・
+//! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
 //! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・
 //! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
@@ -25,7 +25,7 @@
 //! windowsTypeClipboard = true
 //!
 //! [runner]
-//! enable = false                # true で apply を許す
+//! min_version = "1.0.0"         # このホストの値が求める dotfiles の版 (書かなければ問わない)。前の enable はやめた設定 (読めるが、消すように知らせるだけ)
 //!
 //! [opReason]
 //! sshRelayMode = "per-call"     # SSH の中継のモード (per-call・show-only。書かなければ per-call)。効くのは [tools] opReasonSshRelay = true のとき
@@ -741,16 +741,17 @@ pub enum Source {
 pub struct HostValues {
     pub group: String,
     pub overrides: BTreeMap<String, bool>,
-    pub runner_enable: bool,
     /// このホスト定義が要求する dotfiles の最小バージョン (`[runner] min_version`。書かなければ None)
     pub min_version: Option<String>,
+    /// やめた設定を書いていたときの知らせ (`[runner] enable` など。止めずに読み、check・apply の表の前と表に出す。終了コードは変えない)
+    pub retired: Vec<String>,
     /// op-reason の設定 (`[opReason]`。`sshRelayMode`・`installMethod`・`powershellEntry`)。
     op_reason: OpReasonValues,
     /// sshd に入れる公開鍵 (`[sshd] authorizedKeys`。1 つが authorized_keys の 1 行)。None は書いていない (dotfiles は鍵を置かない。Nix の
-    /// null と同じ)、空の Vec は鍵 0 本。使うのは受け持ちが runner のホストの手順 sshd だけ (`steps::sshd_keys`)
+    /// null と同じ)、空の Vec は鍵 0 本。使うのは手順 sshd だけ (`steps::sshd_keys`)
     pub sshd_keys: Option<Vec<String>>,
     /// sshd_config の AllowUsers に書くユーザー (`[sshd] allowUsers`)。None は書いていない (Install-Sshd.ps1 の既定: 流したユーザー)、空の Vec は
-    /// 誰も入れない。使うのは受け持ちが runner のホストの手順 sshd だけ (`steps::sshd_allow`)
+    /// 誰も入れない。使うのは手順 sshd だけ (`steps::sshd_allow`)
     pub sshd_allow_users: Option<Vec<String>>,
     /// 入ってよい送り元 (`[sshd] allowFrom`。sshd_config の Match Address に書く IPv4・IPv6 のアドレスか CIDR)。None は書いていない
     /// (Install-Sshd.ps1 の既定: tailnet と localhost)、空の Vec はどこからも入れない。使うのは `allow_users` と同じ
@@ -771,7 +772,7 @@ pub struct HostValues {
 }
 
 impl HostValues {
-    /// ファイルが無いときの値 (グループの既定・受け持ちは WSL・Notion の宛先は選んでいない)。
+    /// ファイルが無いときの値 (グループの既定・Notion の宛先は選んでいない)。
     pub fn missing(path: &Path, groups: Groups) -> Self {
         Self::missing_at(vec![path.to_path_buf()], groups)
     }
@@ -781,8 +782,8 @@ impl HostValues {
         HostValues {
             group: groups.default.clone(),
             overrides: BTreeMap::new(),
-            runner_enable: false,
             min_version: None,
+            retired: Vec::new(),
             op_reason: OpReasonValues::default(),
             sshd_keys: None,
             sshd_allow_users: None,
@@ -1648,8 +1649,9 @@ pub fn parse_with_version(
         }
         Some(_) => return Err(fail("tools は [tools] の表で書いてください".to_string())),
     }
-    let runner_enable = match t.get("runner") {
-        None => false,
+    let mut retired = Vec::new();
+    match t.get("runner") {
+        None => {}
         Some(toml::Value::Table(r)) => {
             let unknown: Vec<&str> = r
                 .keys()
@@ -1658,19 +1660,25 @@ pub fn parse_with_version(
                 .collect();
             if !unknown.is_empty() {
                 return Err(fail(format!(
-                    "[runner] に知らないキーがあります: {} (書けるのは enable・min_version)",
+                    "[runner] に知らないキーがあります: {} (書けるのは min_version)",
                     unknown.join(", ")
                 )));
             }
-            match r.get("enable") {
-                None => false,
-                Some(v) => v.as_bool().ok_or_else(|| {
-                    fail("[runner] の enable は true か false で書いてください".to_string())
-                })?,
+            // enable はやめた設定 (runner がいつも Windows の手順を全部揃える)。値によらず止めずに読み、消すように知らせる
+            if let Some(v) = r.get("enable") {
+                let no_effect = match v.as_bool() {
+                    Some(true) => "",
+                    Some(false) => "。false はもう効かない",
+                    None => "。書いた値は効かない",
+                };
+                retired.push(format!(
+                    "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える{no_effect})。{} の [runner] から enable の行を消してください",
+                    path.display()
+                ));
             }
         }
         Some(_) => return Err(fail("runner は [runner] の表で書いてください".to_string())),
-    };
+    }
     let op_reason = match t.get("opReason") {
         None => OpReasonValues::default(),
         Some(v) => parse_op_reason(v).map_err(fail)?,
@@ -1709,8 +1717,8 @@ pub fn parse_with_version(
     let h = HostValues {
         group,
         overrides,
-        runner_enable,
         min_version,
+        retired,
         op_reason,
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
@@ -1735,7 +1743,8 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 埋めた groups.json が読め、グループは minimum と all の 2 つ。runner が読む道具は、minimum では全部 off、all では全部 on
-    //! - group を書かなければ minimum、上書きはグループの既定より先に効く、runner.enable の既定は false
+    //! - group を書かなければ minimum、上書きはグループの既定より先に効く
+    //! - [runner] enable はやめた設定: 値によらず読めて、知らせ (retired) を 1 つ足す。[runner] の min_version は今までどおり、知らないキーは誤り
     //! - 前のグループの名前 (personal・company・client) は、書き直し方 (group = "minimum" と [tools]) を案内して止まる
     //! - 知らないキー・グループ・道具と、bool でない値は誤り。ファイルが無いのは誤りでなく「無い」
     //! - op-reason の SSH の中継 (道具の switch opReasonSshRelay。minimum では既定で off、all では on) は、on なら [opReason] sshRelayMode のモード
@@ -2350,7 +2359,7 @@ mod tests {
 
         t.write(
             "home/.config/dotfiles/host.toml",
-            "[runner]\nenable = true\n",
+            "[tools]\nwindowsNtn = true\n",
         );
         let h = resolve(&local, &private, groups()).unwrap();
         assert_eq!(
@@ -2362,7 +2371,7 @@ mod tests {
         );
         // 値は引く順の先 (手元) のもの
         assert_eq!(h.group, "minimum");
-        assert!(h.runner_enable);
+        assert!(h.tool("windowsNtn"));
 
         std::fs::remove_file(&private).unwrap();
         let h = resolve(&local, &private, groups()).unwrap();
@@ -2379,9 +2388,9 @@ mod tests {
         );
     }
 
-    /// 雛形 (win/templates/host.minimum.toml。bootstrap が手元の host.toml に写す) は minimum で道具を足さず、受け持ちは runner
+    /// 雛形 (win/templates/host.minimum.toml。bootstrap が手元の host.toml に写す) は minimum で道具を足さず、やめた設定 ([runner] enable) も書かない
     #[test]
-    fn template_is_minimum_with_runner_enabled() {
+    fn template_is_minimum() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("templates")
@@ -2390,7 +2399,7 @@ mod tests {
         assert_eq!(h.source, Source::File(path.clone()));
         assert_eq!(h.group, "minimum");
         assert!(h.overrides.is_empty());
-        assert!(h.runner_enable);
+        assert!(h.retired.is_empty(), "{:?}", h.retired);
         assert!(!h.tool(PJP_PRIVATE_REPOS));
         assert!(!h.tool(WINDOWS_GH));
         assert_eq!(h.sshd_keys, None);
@@ -2401,15 +2410,16 @@ mod tests {
     fn defaults_and_overrides() {
         let h = host("").unwrap();
         assert_eq!(h.group, "minimum");
-        assert!(!h.runner_enable);
+        assert!(h.retired.is_empty());
         assert_eq!(h.source, Source::File(PathBuf::from("h.toml")));
         assert_eq!(h.tool_origin("windowsNtn"), "グループ minimum の既定");
 
-        let h = host("group = \"minimum\"\n[tools]\nwindowsNtn = true\nwindowsTypeClipboard = true\n[runner]\nenable = true\n").unwrap();
+        let h =
+            host("group = \"minimum\"\n[tools]\nwindowsNtn = true\nwindowsTypeClipboard = true\n")
+                .unwrap();
         assert!(h.tool("windowsNtn"));
         assert!(h.tool("windowsTypeClipboard"));
         assert!(!h.tool("windowsClaudeCode"));
-        assert!(h.runner_enable);
         assert_eq!(h.tool_origin("windowsNtn"), "ホストの値");
         assert!(!h.tool("no-such-tool"));
     }
@@ -2796,11 +2806,7 @@ mod tests {
             ("tools = 1", "tools は [tools] の表で書いてください"),
             (
                 "[runner]\nenabled = true",
-                "[runner] に知らないキーがあります: enabled",
-            ),
-            (
-                "[runner]\nenable = 1",
-                "[runner] の enable は true か false で書いてください",
+                "[runner] に知らないキーがあります: enabled (書けるのは min_version)",
             ),
             ("runner = true", "runner は [runner] の表で書いてください"),
             (
@@ -3088,9 +3094,7 @@ mod tests {
         let h = load(&path, groups()).unwrap();
         assert_eq!(h.source, Source::Missing(vec![path.clone()]));
         assert_eq!(h.group, "minimum");
-        assert!(!h.runner_enable);
-        std::fs::write(&path, "[runner]\nenable = true\n").unwrap();
-        assert!(load(&path, groups()).unwrap().runner_enable);
+        assert!(h.retired.is_empty());
     }
 
     #[test]
@@ -3172,10 +3176,10 @@ mod tests {
     #[test]
     fn min_version_allows_equal_or_newer_clone() {
         let g = Groups::embedded().unwrap();
-        let toml = "group = \"minimum\"\n[runner]\nenable = true\nmin_version = \"1.0.0\"\n";
+        let toml = "group = \"minimum\"\n[runner]\nmin_version = \"1.0.0\"\n";
         let h = parse_with_version(toml, Path::new("h.toml"), g.clone(), Some("1.0.0")).unwrap();
         assert_eq!(h.min_version.as_deref(), Some("1.0.0"));
-        assert!(h.runner_enable);
+        assert!(h.retired.is_empty());
         let h2 = parse_with_version(toml, Path::new("h.toml"), g, Some("1.2.3")).unwrap();
         assert_eq!(h2.min_version.as_deref(), Some("1.0.0"));
     }
@@ -3193,7 +3197,6 @@ group = \"minimum\"
 futureBrandNewTool = true
 
 [runner]
-enable = true
 min_version = \"9.0.0\"
 futureRunnerKey = true
 ";
@@ -3225,5 +3228,49 @@ futureRunnerKey = true
         )
         .unwrap_err();
         assert!(err2.contains("文字列"), "{err2}");
+    }
+
+    /// [runner] enable はやめた設定: true・false・bool でない値のどれでも止めずに読み、消すように知らせる (false と bool でない値は効かないと
+    /// 添える)。[runner] が無ければ知らせない。min_version は enable と並べても読め、[runner] の知らないキーは今までどおり誤り
+    #[test]
+    fn runner_enable_is_retired() {
+        let tail = "h.toml の [runner] から enable の行を消してください";
+        for (text, want) in [
+            (
+                "[runner]\nenable = true\n",
+                "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える)。",
+            ),
+            (
+                "[runner]\nenable = false\n",
+                "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える。false はもう効かない)。",
+            ),
+            (
+                "[runner]\nenable = 1\n",
+                "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える。書いた値は効かない)。",
+            ),
+            (
+                "[runner]\nenable = \"yes\"\n",
+                "[runner] enable はやめた設定です (runner がいつも Windows の手順を全部揃える。書いた値は効かない)。",
+            ),
+        ] {
+            let h = host(text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert_eq!(h.retired, vec![format!("{want}{tail}")], "{text:?}");
+        }
+        assert!(host("").unwrap().retired.is_empty());
+        assert!(host("group = \"all\"\n").unwrap().retired.is_empty());
+        assert!(host("[runner]\n").unwrap().retired.is_empty());
+
+        let h = host("[runner]\nenable = true\nmin_version = \"1.0.0\"\n").unwrap();
+        assert_eq!(h.min_version.as_deref(), Some("1.0.0"));
+        assert_eq!(h.retired.len(), 1);
+        let h = host("[runner]\nmin_version = \"1.0.0\"\n").unwrap();
+        assert_eq!(h.min_version.as_deref(), Some("1.0.0"));
+        assert!(h.retired.is_empty());
+
+        let e = host("[runner]\nenable = true\nenabled = true\n").unwrap_err();
+        assert!(
+            e.contains("[runner] に知らないキーがあります: enabled (書けるのは min_version)"),
+            "{e}"
+        );
     }
 }

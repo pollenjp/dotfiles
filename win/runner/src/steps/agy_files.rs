@@ -242,7 +242,6 @@ impl Step for AgyFiles {
             title: "dotfiles の AGENTS.md・公開 skill (実体展開)・hook の口 (dotfiles-agy.exe)・agy-git.exe を ~/.gemini/ 等へ置く",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
-            windows_only: true,
         }
     }
 

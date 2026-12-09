@@ -58,7 +58,6 @@ impl Step for CodexFiles {
             title: "dotfiles の AGENTS.md・公開 skill (実体展開)・hook の口 (dotfiles-codex.exe)・codex-git.exe を ~/.codex/ 等へ置く",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
-            windows_only: true,
         }
     }
 

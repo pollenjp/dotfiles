@@ -52,7 +52,6 @@ impl Step for ClaudeT3 {
             // ほかの Claude Code の設定の手順と同じ switch
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
-            windows_only: true,
         }
     }
 
@@ -639,6 +638,6 @@ mod tests {
             (i.id, i.order, i.gate),
             ("claude-t3", 50, Gate::Tool("windowsClaudeCode"))
         );
-        assert!(i.ported && i.windows_only);
+        assert!(i.ported);
     }
 }
