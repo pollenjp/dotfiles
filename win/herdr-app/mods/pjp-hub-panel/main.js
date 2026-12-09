@@ -28,6 +28,21 @@
 //   では閉じない (端末で直に答えたときと同じく、閉じるのはハブ)。閉じたら、ユーザーがその時にハブの端末のある tab を見ているとき
 //   (閉じる前の focused() の tab に、props.terminal を出すペインがある) だけ、キーボードを terminal へ戻す (pane.focus)。見ていない・
 //   分からないときは戻さない (pane.focus は、その端末のある space・tab へ画面を移すので、送る間に別の space へ移ったユーザーを引き戻す)。
+// 問いを開くボタン: まとめのペイン (role summary) は、panel.json の questions が 1 つ以上あり、同じ tab に問いのペインが無いときだけ、
+//   上の帯のすぐ下に「問い N 件」と「開く」のボタンを出す (ハブが問いを書いたのに問いのペインを開き忘れた・割るのに失敗した・ユーザーが
+//   閉じたときに、ユーザーが自分で開けるように)。自動では開かない (ユーザーが閉じた問いのペインを勝手に開き直さない)。
+//   - 問いのペインがあるかは、ハブの端末 (props.terminal) のペインと同じ tab にある、この mod (名前が同じもの。写しは数えない) のペインの
+//     数で見る。panes() は mod のペインの props も role も返さないので、まとめのペイン 1 つに加えて 2 つ目があれば、問いのペインがあるとみる
+//     (まとめがハブの端末と同じ tab にある、ハブの並びを当てにする)。計算は隣の questions-pane.js
+//   - 押すと、ハブの「端末を割って開く」と同じく、ハブの端末のペインを right に割り、この mod を props { file, terminal, role: "questions" }
+//     (file と terminal はこのペインの props のまま) で開く ([まとめ | 端末 | 問い])。割る前と後の panes() を比べて新しいペインの ID を
+//     引き (0.1 秒ごとに 3 秒まで)、わけの行に「問いのペインを開いた (<ID>)」と出す。引けなければ、確かめられないとわけを出す
+//   - 割ると、ユーザーが見ている tab ではキーボードが新しいペインへ動く。割る前のキーボードの先 (focused() の pane。ふつうはボタンを押した
+//     このまとめのペイン) があり、割った後のキーボードの先が新しいペインなら、pane.focus で前のペインへ戻す (どの role のペインも、開いたときに
+//     自分からキーボードを取らない決まりと同じ)
+//   - 開いたペインの ID はファイルに書かない。herdr-app は mod のペインも props ごと hc の core の doc herdr-app に書くので、ハブは
+//     pjp hub panel questions で doc から問いのペインを引き、控え (panes.json) を合わせる (pjp-hc-hub の references/panel.md の「問いを出す」)
+//   - ハブの端末のペインが panes() に無い (端末をしまった・別の窓) ときは、ボタンの代わりに「問い N 件 (開けない: <わけ>)」と薄く出す
 // props.image (ハブは渡さない): 図の節 (panel.json の sections の type "image" の 1 つ) がオブジェクトで来たら、その図だけを出す
 //   小窓になる (panel の図のクリックで、この mod が自分を開くときに渡す。下の「図の大きさと、大きく見る小窓」)。
 //
@@ -400,6 +415,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { writeTextFile } from "herdr"; // 節を消す印・段の押した印のファイル (panel.json の隣) を書く
 import { v_flex, h_flex, TextView } from "gpui-base";
+import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, shouldRefocus } from "./questions-pane.js"; // 問いを開くボタン
 import { hc, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -692,6 +708,11 @@ const blockedOf = (out) => {
     return false;
   }
 };
+
+// ---- 問いを開くボタン (頭のコメントの「問いを開くボタン」) ----
+// 割った後に新しいペインを panes() で探す間 (ms) と回数 (0.1 秒ごとに 3 秒まで)
+const OPEN_POLL_MS = 100;
+const OPEN_TRIES = 30;
 
 // ---- ID を写すボタン (頭のコメントの「ID を写すボタン」) ----
 // 写せた ✓・写さなかった ✗ を出しておく長さ (ms)
@@ -1222,6 +1243,7 @@ export default class HubPanel extends View {
     this.copied = null;
     this.copyMsg = null;
     this.closed = false;
+    this.opening = false; // 問いを開くボタンで割ってから、新しいペインを確かめ終えるまで true (続けて押しても割らない)
     this.handle = cx.focus_handle();
     // 図を大きく見る小窓 (panel の図のクリックで、この mod が自分を開いたもの)。panel.json は読まず見張らず、渡された図だけを出す
     this.big = bigOf(props());
@@ -1584,6 +1606,81 @@ export default class HubPanel extends View {
       }
     });
     cx.notify();
+  }
+
+  // 問いを開くボタン (頭のコメントの「問いを開くボタン」)。まとめのペインの帯に出すものを決める
+  openPlan() {
+    try {
+      return openButtonPlan(panes(), props()?.terminal, NAME, questionCount(this.data));
+    } catch (e) {
+      return { kind: "blocked", count: questionCount(this.data), why: `panes() を読めない: ${e}` };
+    }
+  }
+
+  // 「開く」を押した: ハブの端末のペインを right に割り、問いのペインを開く。キーボードが新しいペインへ動いたら前のペインへ戻す
+  openQuestions(cx, plan) {
+    if (this.opening) return;
+    const p = props() ?? {};
+    let before;
+    let prev = null;
+    try {
+      before = ownPanesIn(panes(), plan.tab, NAME);
+      prev = focused()?.pane ?? null;
+    } catch (e) {
+      this.status = `問いのペインを開けない: ${e}`;
+      cx.notify();
+      return;
+    }
+    try {
+      run("pane.split", splitArgs(plan.terminalPane, NAME, p.file, p.terminal));
+    } catch (e) {
+      this.status = `問いのペインを開けない: ${e}`;
+      cx.notify();
+      return;
+    }
+    this.opening = true;
+    this.status = "問いのペインを開いています…";
+    cx.spawn(async (cx) => {
+      try {
+        let created = null;
+        for (let i = 0; i < OPEN_TRIES && !created; i++) {
+          if (i > 0) await cx.sleep(OPEN_POLL_MS);
+          created = newPaneAfter(before, panes(), plan.tab, NAME);
+        }
+        if (!created) {
+          this.status = `問いのペインが開いたか確かめられない (${(OPEN_TRIES * OPEN_POLL_MS) / 1000} 秒のうちに、端末の tab にこの mod のペインが 1 つだけ増えなかった)`;
+          return;
+        }
+        let now = null;
+        try {
+          now = focused()?.pane ?? null;
+        } catch {
+          now = null;
+        }
+        if (shouldRefocus(prev, now, created)) run("pane.focus", { pane: prev });
+        this.status = `問いのペインを開いた (${created})`;
+      } catch (e) {
+        this.status = `問いのペインを確かめられない: ${e}`;
+      } finally {
+        this.opening = false;
+        if (!this.closed) cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  // まとめのペインの、上の帯のすぐ下の「問い N 件 · 開く」の帯 (出さないときは null)
+  openBar(c) {
+    const plan = this.openPlan();
+    if (plan.kind === "none") return null;
+    const label = div().flex_auto().min_w(0).text_size(this.fs(12)).font_semibold().text_color(c.accent).child(`問い ${plan.count} 件`);
+    const bar = h_flex().flex_none().flex_wrap().px(14).py(8).gap(8).items_center().border_b_1().border_color(c.border);
+    if (plan.kind === "blocked") {
+      return bar.child(label).child(div().min_w(0).text_size(this.fs(11)).text_color(c.dim).child(`開けない: ${plan.why}`));
+    }
+    return bar
+      .child(label)
+      .child(div().ml_auto().child(this.button("hp-open-questions", this.opening ? "開いています…" : "開く", true, !this.opening && !this.error, c, (_, cx) => this.openQuestions(cx, plan))));
   }
 
   colors() {
@@ -3850,6 +3947,8 @@ export default class HubPanel extends View {
     // 上の帯の開け閉めのボタン (panel 全体)。節を出し、開け閉めを覚えるペインで、節が 1 つでもあるときだけ (頭のコメントの「開け閉めの覚え」。
     // 題の行の下の 1 行に右寄せで並べる)
     const foldAll = r !== "questions" && this.marksOn() && this.treeOf(d).roots.length > 0;
+    // 問いを開くボタンの帯 (まとめのペインだけ。頭のコメントの「問いを開くボタン」)
+    const openBar = r === "summary" && d ? this.openBar(c) : null;
 
     const hint = this.status || (text ? "Enter (このペインで) か「送信」で送る" : "");
     // 答えの欄: 上の帯のすぐ下に置き、下の区切りで一覧と分ける (頭のコメントの role の「答えの欄」。下端は herdr-app の通知と重なる)
@@ -3938,6 +4037,7 @@ export default class HubPanel extends View {
           .when(foldAll, (el) => el.child(this.foldButtons("hp-fold-all", this.panelActions(), c, null, true))),
       )
       .when(!!answerBar, (el) => el.child(answerBar))
+      .when(!!openBar, (el) => el.child(openBar))
       .child(this.listView(body, pins, c))
       // 答えの欄が無いとき (問いが無い・まとめのペイン) のわけの行は、今までどおり一番下に出す
       .when(!answerBar && !!this.status, (el) =>

@@ -5,7 +5,8 @@ name: pjp-spaces
 # (marks.js) を分け合う会話の木の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令も確かめる
 # (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。worktree 削除の mod pjp-worktree-remove の
 # PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内も確かめる
-# (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*)。
+# (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
+# 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command も確かめる (win/herdr-app/pjp-hub-panel.test.mjs)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
@@ -19,10 +20,12 @@ on:
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
+      - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
+      - "win/herdr-app/pjp-hub-panel.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   pull_request:
     paths:
@@ -30,10 +33,12 @@ on:
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
+      - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
+      - "win/herdr-app/pjp-hub-panel.test.mjs"
       - ".github/workflows/pjp-spaces.yml"
   workflow_dispatch:
 
@@ -59,4 +64,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs
