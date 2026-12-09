@@ -12,6 +12,7 @@ pub mod agy_keybindings;
 pub mod agy_settings;
 pub mod agy_skills;
 pub mod bootstrap;
+pub mod cc_pages;
 pub mod claude_accounts;
 pub mod claude_env;
 pub mod claude_files;
@@ -286,6 +287,10 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // pjp-ghq-pull (ghq の repo をまとめて最新にする TUI) を、Linux と同じ crate の key ごとの Release から落として dotfiles\bin に置く
         // (Windows にしか無い手順。dotfiles-private の docs/adr/138_*)
         Box::new(pjp_ghq_pull::PjpGhqPull),
+        // cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を、版を固定した Release から dotfiles\bin に置き、ログオンの
+        // task で cc-pages serve を常駐させる (Windows にしか無い手順。Linux は home/modules/cc-pages.nix と bootstrap-cc-pages.sh。
+        // dotfiles-private の docs/superpowers/specs/2026-12-09-win-cc-pages-design.md)
+        Box::new(cc_pages::CcPages),
         // claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (Linux の home/modules/claude.nix を写した、Windows にしか無い
         // 手順。読むのは claude-account audit。dotfiles-private の docs/adr/123_claude_token_watch_*)
         Box::new(claude_tokens::ClaudeTokens),
@@ -415,6 +420,7 @@ mod tests {
                 (97, "ntn"),
                 (97, "obs-studio"),
                 (97, "op-cli"),
+                (97, "orca"),
                 (97, "pin-updates"),
                 (97, "rufus"),
                 (97, "screentogif"),
@@ -436,6 +442,7 @@ mod tests {
                 (98, "herdr-app-skill"),
                 (98, "t3-code-settings"),
                 (99, "agent-selector"),
+                (99, "cc-pages"),
                 (99, "claude-accounts"),
                 (99, "claude-tokens"),
                 (99, "google-ime-only"),

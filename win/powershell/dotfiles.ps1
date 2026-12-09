@@ -729,6 +729,10 @@ function Install-T3Code { & "$HOME\.config\powershell\Install-T3Code.ps1" @args 
 # 「Thorium Reader」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。上げるときは Thorium Reader を閉じてから打つ。
 function Install-Thorium { & "$HOME\.config\powershell\Install-Thorium.ps1" @args }
 
+# Windows の Orca (winget の StablyAI.Orca) を固定した版で入れる。中身は同じ場所へ配る Install-Orca.ps1 (win/README.md の「Orca」)。
+# -Check なら確かめるだけ。per-user の installer なので UAC の確認は出ない。上げるときは Orca を閉じてから打つ。
+function Install-Orca { & "$HOME\.config\powershell\Install-Orca.ps1" @args }
+
 # Windows の Google Chrome (winget の Google.Chrome) が入っていなければ入れる。中身は同じ場所へ配る Install-Chrome.ps1 (win/README.md の
 # 「Google Chrome」)。-Check なら確かめるだけ。版は固定しない (Chrome が自分で上げる)。入れるときは Windows に UAC の確認が 1 回出る。
 function Install-Chrome { & "$HOME\.config\powershell\Install-Chrome.ps1" @args }

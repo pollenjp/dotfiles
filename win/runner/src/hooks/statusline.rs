@@ -6,14 +6,34 @@
 //! ```
 //!
 //! 📄top (cc-pages の会話のトップページへのリンク) は、session_id が英数字と - だけで、cc-pages が PATH にあり、CC_PAGES_DISABLE が空のときだけ
-//! (Windows には今 cc-pages が無いので出ない)。port は Linux で `dotfiles.ccPages.port` が null のときと同じ cc-pages の既定の 7777。
+//! (cc-pages は runner の手順 cc-pages が `%LOCALAPPDATA%\dotfiles\bin` に置く)。port は口の引数 `--cc-pages-port <port>` (ホストの値の
+//! `[ccPages] port` を書いたホストだけ、claude-statusline・agy-settings の手順が statusLine の command に足す。`port_arg`)。無ければ Linux で
+//! `dotfiles.ccPages.port` が null のときと同じ cc-pages の既定の 7777。
 
 use crate::process::{CommandSpec, Sys};
 use serde_json::Value;
 use std::time::Duration;
 
-/// cc-pages の port (Linux の home/modules/claude.nix が @ccPagesPort@ を埋める値の既定)
+/// cc-pages の port の既定 (Linux の home/modules/claude.nix が @ccPagesPort@ を埋める値の既定。ホストの値の `[ccPages] port` を書かないとき)
 pub const CC_PAGES_PORT: u16 = 7777;
+
+/// 口の引数で port を渡す option (`claude-statusline --cc-pages-port <port>`・`agy-statusline --cc-pages-port <port>`)
+pub const PORT_OPTION: &str = "--cc-pages-port";
+
+/// statusLine の command に足す引数 (port を書いたホストだけ。書かなければ空で、command を前のまま変えない)
+pub fn port_arg(port: Option<u16>) -> String {
+    port.map(|p| format!(" {PORT_OPTION} {p}"))
+        .unwrap_or_default()
+}
+
+/// 口の引数 (コマンドの名前の後ろ) から port を読む。`--cc-pages-port <1〜65535>` が無い・読めないときは既定の 7777 (status line は落とさない)
+pub fn port_from_args(args: &[String]) -> u16 {
+    args.windows(2)
+        .find(|w| w[0] == PORT_OPTION)
+        .and_then(|w| w[1].parse::<u16>().ok())
+        .filter(|p| *p != 0)
+        .unwrap_or(CC_PAGES_PORT)
+}
 
 const RESET: &str = "\x1b[0m";
 const C_MODEL: &str = "\x1b[2m";
@@ -91,8 +111,8 @@ fn is_decimal(s: &str) -> bool {
         && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// status line の 1 行 (改行なし)。
-pub fn line(input: &str, sys: &dyn Sys) -> String {
+/// status line の 1 行 (改行なし)。`port` は 📄top のリンクの cc-pages の port。
+pub fn line(input: &str, sys: &dyn Sys, port: u16) -> String {
     let [model, cwd, remaining, session_id] = fields(input);
     let dir_name = if cwd.is_empty() {
         String::new()
@@ -147,7 +167,7 @@ pub fn line(input: &str, sys: &dyn Sys) -> String {
         && sys.which("cc-pages").is_some()
     {
         format!(
-            "\x1b]8;;http://localhost:{CC_PAGES_PORT}/s/{session_id}/\x07{C_LINK}📄top{RESET}\x1b]8;;\x07"
+            "\x1b]8;;http://localhost:{port}/s/{session_id}/\x07{C_LINK}📄top{RESET}\x1b]8;;\x07"
         )
     } else {
         String::new()
@@ -211,20 +231,25 @@ mod tests {
         })
         .with_program("git", "git");
         let input = json!({"model": {"display_name": "Opus"}, "workspace": {"current_dir": "/w/proj"}, "context_window": {"remaining_percentage": 42.5}, "session_id": "s-1"});
-        let l = line(&input.to_string(), &sys);
+        let l = line(&input.to_string(), &sys, CC_PAGES_PORT);
         assert_eq!(
             l,
             format!(
                 "{C_MODEL}Opus{RESET}{C_SEP} · {RESET}{C_DIR}proj{RESET}{C_SEP} · {RESET}{C_BRANCH}main*{RESET}{C_SEP} · {RESET}{C_CTX}42% left{RESET}"
             )
         );
-        assert_eq!(line("{}", &no_git()), "");
-        assert_eq!(line("not json", &no_git()), "");
-        let l = line(&json!({"model": "x", "cwd": "/w/a"}).to_string(), &no_git());
+        assert_eq!(line("{}", &no_git(), CC_PAGES_PORT), "");
+        assert_eq!(line("not json", &no_git(), CC_PAGES_PORT), "");
+        let l = line(
+            &json!({"model": "x", "cwd": "/w/a"}).to_string(),
+            &no_git(),
+            CC_PAGES_PORT,
+        );
         assert_eq!(l, "", "model が object でなければ jq が落ちて全部が空");
         let l = line(
             &json!({"cwd": "/w/a/", "context_window": {"remaining_percentage": "n/a"}}).to_string(),
             &no_git(),
+            CC_PAGES_PORT,
         );
         assert_eq!(l, format!("{C_DIR}a{RESET}"));
     }
@@ -232,20 +257,82 @@ mod tests {
     #[test]
     fn top_link_needs_cc_pages_and_a_plain_session_id() {
         let with = FakeSys::new(|_| unreachable!()).with_program("cc-pages", "/bin/cc-pages");
-        let l = line(&json!({"session_id": "abc-1"}).to_string(), &with);
+        let l = line(
+            &json!({"session_id": "abc-1"}).to_string(),
+            &with,
+            CC_PAGES_PORT,
+        );
         assert_eq!(
             l,
             format!("\x1b]8;;http://localhost:7777/s/abc-1/\x07{C_LINK}📄top{RESET}\x1b]8;;\x07")
         );
-        assert_eq!(line(&json!({"session_id": "a/b"}).to_string(), &with), "");
         assert_eq!(
-            line(&json!({"session_id": "abc"}).to_string(), &no_git()),
+            line(
+                &json!({"session_id": "a/b"}).to_string(),
+                &with,
+                CC_PAGES_PORT
+            ),
+            ""
+        );
+        assert_eq!(
+            line(
+                &json!({"session_id": "abc"}).to_string(),
+                &no_git(),
+                CC_PAGES_PORT
+            ),
             ""
         );
         let off = FakeSys::new(|_| unreachable!())
             .with_program("cc-pages", "/bin/cc-pages")
             .with_env("CC_PAGES_DISABLE", "1");
-        assert_eq!(line(&json!({"session_id": "abc"}).to_string(), &off), "");
+        assert_eq!(
+            line(
+                &json!({"session_id": "abc"}).to_string(),
+                &off,
+                CC_PAGES_PORT
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn top_link_uses_the_given_port() {
+        let with = FakeSys::new(|_| unreachable!()).with_program("cc-pages", "/bin/cc-pages");
+        assert_eq!(
+            line(&json!({"session_id": "abc-1"}).to_string(), &with, 7790),
+            format!("\x1b]8;;http://localhost:7790/s/abc-1/\x07{C_LINK}📄top{RESET}\x1b]8;;\x07")
+        );
+    }
+
+    #[test]
+    fn port_comes_from_the_entry_args() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // 引数が無ければ既定の 7777 (port を書かないホストの command は前のまま)
+        assert_eq!(port_from_args(&args(&["claude-statusline"])), 7777);
+        assert_eq!(
+            port_from_args(&args(&["claude-statusline", "--cc-pages-port", "7790"])),
+            7790
+        );
+        assert_eq!(
+            port_from_args(&args(&["agy-statusline", "--cc-pages-port", "1"])),
+            1
+        );
+        // 読めない値・0・値の無い option は既定 (status line は落とさない)
+        for bad in [
+            &["claude-statusline", "--cc-pages-port"][..],
+            &["claude-statusline", "--cc-pages-port", "0"],
+            &["claude-statusline", "--cc-pages-port", "65536"],
+            &["claude-statusline", "--cc-pages-port", "x"],
+            &["claude-statusline", "--port", "7790"],
+        ] {
+            assert_eq!(port_from_args(&args(bad)), 7777, "{bad:?}");
+        }
+        assert_eq!(port_arg(None), "");
+        assert_eq!(port_arg(Some(7790)), " --cc-pages-port 7790");
+        // 足した引数を読み戻すと同じ port
+        let cmd = format!("claude-statusline{}", port_arg(Some(7790)));
+        let back: Vec<String> = cmd.split(' ').map(str::to_string).collect();
+        assert_eq!(port_from_args(&back), 7790);
     }
 
     #[test]
@@ -339,7 +426,7 @@ mod tests {
                 ];
                 let bash = parity::run_bash(&script, &text, &envs, None);
                 let sys = FakeSysEnv::new(&envs);
-                let ours = line(&text, &sys);
+                let ours = line(&text, &sys, CC_PAGES_PORT);
                 assert_eq!(ours, bash, "入力: {text} CC_PAGES_DISABLE={disable:?}");
             }
         }
