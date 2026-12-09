@@ -798,7 +798,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca` の行は off。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-settings` の行は off。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -941,6 +941,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
+| 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -980,7 +981,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
    記録が版つき・入れ子 (`{"version":1,"files":{…}}`) なら `record::FileRecords`。置き先の中身と記録で書く・衝突を決めるコピー (files・ssh-config・
    port-forward の形) は `steps/deploy.rs` の判定 (`judge`。退避・消すことと `--force` の案内も) を使う。JSON を
    書くときは `runner/src/jv.rs` (数の字を保ち、jq と同じく比べて同じ形で書く) を使い、1 回ぶんの退避は `fsutil::backup_run_dir`
-   (`<UTC の時刻>-<pid>` のディレクトリ) を使う
+   (`<UTC の時刻>-<pid>` のディレクトリ) を使う。ユーザー環境変数を確かめて書くなら `steps/user_env.rs` の `env_row` を使う
 2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)
 3. 偽の `Sys` (`testutil::FakeSys`) で分かれ道を試す (偽のコマンドの stderr の行は `testutil::stderr_line` で印を付ける。`stdout_only` の写しに入らず、
    流す口には届く本物の口と同じになる)
@@ -5926,7 +5927,8 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
   知らせ、押すと上げる)。そのため、入っている版の方が固定した版より新しいのがふつうで、runner はそれを揃っている扱いにして下げない
   (dotfiles-private の ADR 153 (`docs/adr/153_win_orca_winget_*`))
 - dotfiles の版の猶予 (公開から 7 日) に合わせるため、入れたら Orca の Settings → Updates の「Update delay」を `7 days` にする (手作業。
-  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない
+  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない (テレメトリはユーザー環境変数で切る。
+  [後述](#orca-のテレメトリ))
 
 ### Orca を入れる
 
@@ -5935,6 +5937,33 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 | `dotfiles apply --steps orca` | 入っていなければ固定した版を入れ (per-user。UAC は出ない)、`winget pin` を足す。入っていれば上げない (古ければ知らせる) |
 | `Install-Orca -Check` (PowerShell) | 固定した版との差を出すだけ |
 | `Install-Orca` (PowerShell) | 固定した版に揃える (上げるときは Orca を閉じてから。pin も足す) |
+
+### Orca のテレメトリ
+
+Orca の Settings →「プライバシーとテレメトリ」→「匿名の使用状況データを共有する」の値は、Orca の SQLite
+(`%APPDATA%\orca\profiles\local-default\profile-state.db` の `telemetry.optedIn`) にあり、ファイルで書く形ではない。Orca は、環境変数
+`ORCA_TELEMETRY_DISABLED` か `DO_NOT_TRACK` の値が (前後の空白を除き小文字にして) `1` か `true` なら、画面の値より先に送信を止める
+(Orca 1.4.286 の main の `chat-ui-launch-tip-cohort-*.js` で確かめた。`1`・`true` 以外の値は警告して無いものとみなす)。runner の手順
+`orca-settings` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、この 2 つをユーザー環境変数に置く
+(dotfiles-private の ADR 154 (`docs/adr/154_win_orca_telemetry_env_*`))。
+
+| ユーザー環境変数 | 値 | 備考 |
+| --- | --- | --- |
+| `ORCA_TELEMETRY_DISABLED` | `1` | Orca だけが読む |
+| `DO_NOT_TRACK` | `1` | Orca のほかの道具も読む汎用の変数。このユーザーで動く、この変数を読むほかの道具 (CLI など) の送信も止まりうる |
+
+- 読み書きと、別の値が入っているときの扱いは `t3-code-settings` の `T3CODE_TELEMETRY_ENABLED` と同じ (runner の `steps/user_env.rs`)。
+  `[Environment]::GetEnvironmentVariable(…, 'User')` で読み、`1` でなければ (`true` でも、Orca が認めない値でも) `1` で上書きする
+- ユーザー環境変数は、書いた後に起こしたプロセスから見える。動いている Orca には効かないので、書いたら Orca を終えて (× で閉じてもタスクトレイに
+  残るので、タスクトレイのアイコンからも終える) 起こし直す (apply の行の ※ が知らせる)
+- 手元の診断ファイルを止める `ORCA_DIAGNOSTICS_DISABLED` は触らない
+- やめるときは、ホストの値で `windowsOrca` を off にしても変数は残る (runner は消さない)。消すなら PowerShell で
+  `[Environment]::SetEnvironmentVariable('ORCA_TELEMETRY_DISABLED', $null, 'User')` (`DO_NOT_TRACK` も同じ)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-settings` | 2 つの変数の今の値を出す。何も書かない |
+| `dotfiles apply --steps orca-settings` | `1` でない変数を `1` にする (書いたら Orca を起こし直す) |
 
 ### Orca の新しい版が出たとき
 
