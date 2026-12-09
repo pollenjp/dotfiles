@@ -50,7 +50,7 @@
 #   - 読む長さ (64 KB) を超えたコマンドは、行に install・IaC の形があれば止め (理由に「長すぎて」)、無ければ通す。区切りの
 #     多い 80 KB の 1 行も 20 秒のうちに読み終える。sudo -E pip install・FOO="a b" terraform apply・bash -c 'terraform apply'
 #     は止め、npm ls -g・init -migrate-state=false・activate の後の素の pip・terraform plan・npm install foo は通す
-#   - lexer の本文は xref-guard.sh と同じ (hook-lexer-copy.test.sh が確かめる)。IaC を止めた理由に --no-iac-guard も書く
+#   - lexer の本文は xref-guard.sh と同じ (hook-lexer-copy.test.sh が確かめる)。IaC を止めた理由に外す option (iacGuard.enable) も書く
 #   - Bash でない tool・壊れた入力・どのコマンドにも当たらない入力は黙って exit 0
 
 set -u -o pipefail
@@ -375,7 +375,7 @@ pre 'pip install foo && terraform apply'
 r=$(reason)
 if denied && [[ ${r} == "[install-iac-guard] "* && ${r} == *'pip install'* && ${r} == *'terraform apply'* ]] \
   && [[ ${r} == *'PJP_ALLOW_INSTALL=1'* && ${r} == *'PJP_ALLOW_IAC=1'* && ${r} == *'自分の判断では付けない'* ]] \
-  && [[ ${r} == *venv* && ${r} == *plan* && ${r} == *'--no-iac-guard'* ]]; then
+  && [[ ${r} == *venv* && ${r} == *plan* && ${r} == *'iacGuard.enable = false'* ]]; then
   ok "理由に止めたものを並べ、代わりの手と通す口を書く"
 else
   ng "理由に止めたものを並べ、代わりの手と通す口を書く" "$(detail)"

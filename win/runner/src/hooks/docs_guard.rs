@@ -149,7 +149,6 @@ pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
 書き先: {home} の {rel}
   手元: $(ghq root)/github.com/{home} の clone から worktree を切り、その branch で書いて PR を出す
         (clone が無ければ ghq get {home})
-  cloud: session に {home} を足し (add_repo)、その clone に書いて PR を出す
 取れなければ書かずに、そのことをユーザーに伝える (この repo には置かない)。
 
 Bash (cat > … など) に書き換えて回り込まない (CI の lint も、この repo に docs/ があれば落ちる)。

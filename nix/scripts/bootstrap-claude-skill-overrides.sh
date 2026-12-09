@@ -39,10 +39,9 @@
 #   ~/.local/state/dotfiles/claude-skill-overrides.json
 #       home-manager が置く host option の値 (nix/home/modules/claude.nix)。skillOverrides に merge する map そのもの
 #       ({"pjp-dev-tracker":"off","pjp-t3-hub":"off"})。無ければ、option を含む世代へまだ switch していないので、警告してこの分だけ飛ばす。
-#       --no-host-option では読まない (home-manager の無い cloud の VM。claude-cloud/bootstrap-claude-cloud.sh が渡す)
 #   ~/.claude/skills/*/SKILL.md
-#       frontmatter の metadata の pjp-pack (pack の割り当て。空白で区切って複数の pack を書ける)。yq の無いマシン (cloud の
-#       VM) でも読めるよう、決まった形だけを awk で読む (下の skill_pack)。pack の入口は ~/.claude/skills/pjp-pack-<pack>/SKILL.md
+#       frontmatter の metadata の pjp-pack (pack の割り当て。空白で区切って複数の pack を書ける)。yq の無いマシンでも
+#       読めるよう、決まった形だけを awk で読む (下の skill_pack)。pack の入口は ~/.claude/skills/pjp-pack-<pack>/SKILL.md
 #   ~/.claude/skills/synced/*/<名前>/SKILL.md と ~/.claude-<アカウント>/skills/synced/*/<名前>/SKILL.md
 #       claude.ai から同期された skill。アカウントは ~/.local/state/dotfiles/claude-accounts.json の一覧と、claude-account add で
 #       足したアカウントの登録 (~/.config/claude-accounts/accounts.json。bootstrap-claude-accounts.sh と同じ)。settings.json は
@@ -107,10 +106,9 @@ usage() {
 Claude Code の skill の見え方 (skillOverrides) を ~/.claude/settings.json に書く。
 
 使い方:
-  bootstrap-claude-skill-overrides.sh                   書く
-  bootstrap-claude-skill-overrides.sh --no-host-option  host option の値 (home-manager が置くファイル) を読まない (cloud の VM)
-  bootstrap-claude-skill-overrides.sh --quiet           stdout に何も出さない (警告は stderr に出す)
-  bootstrap-claude-skill-overrides.sh -h, --help        これ
+  bootstrap-claude-skill-overrides.sh             書く
+  bootstrap-claude-skill-overrides.sh --quiet     stdout に何も出さない (警告は stderr に出す)
+  bootstrap-claude-skill-overrides.sh -h, --help  これ
 
 書く key と値:
   host option の skill (pjp-dev-tracker)        on / off (dotfiles.claude.devTracker.enable)
@@ -123,11 +121,9 @@ Claude Code の skill の見え方 (skillOverrides) を ~/.claude/settings.json 
 EOS
 }
 
-host_option=1
 quiet=0
 for arg in "$@"; do
   case ${arg} in
-    --no-host-option) host_option=0 ;;
     --quiet) quiet=1 ;;
     -h | --help)
       usage
@@ -184,7 +180,7 @@ summary_warn() {
 # skill_pack <SKILL.md>: frontmatter の metadata の pjp-pack の値 (空白で区切った pack の名前の並び) を 1 行で出す (無ければ
 # 何も出さない)。名前に分けるのは呼ぶ側。
 #
-# yq を前提にしない (cloud の VM には無い) ので、次の形だけを読む。値は引用符で囲んでもよく、値の後ろの「 #」から先は
+# yq を前提にしない (yq の無いマシンでも動かす) ので、次の形だけを読む。値は引用符で囲んでもよく、値の後ろの「 #」から先は
 # コメントとして外す。metadata の直下 (最初の子の字下げ) の pjp-pack だけを見る。
 #
 #   metadata:
@@ -256,15 +252,13 @@ if [[ -e ${settings} ]]; then
 fi
 
 host_values='{}'
-if [[ ${host_option} == 1 ]]; then
-  if [[ ! -r ${generated} ]]; then
-    warn "生成ファイルがありません: ${generated}" \
-      "dotfiles.claude.devTracker.enable を持つ世代へ先に home-manager switch してください。" \
-      "host option の skill (pjp-dev-tracker・pjp-t3-hub) の分は飛ばします。"
-  elif ! host_values=$(jq -c -e 'if type == "object" then . else error("not an object") end' "${generated}" 2>/dev/null); then
-    echo "${generated} が skillOverrides の map (JSON object) ではありません。" >&2
-    exit 1
-  fi
+if [[ ! -r ${generated} ]]; then
+  warn "生成ファイルがありません: ${generated}" \
+    "dotfiles.claude.devTracker.enable を持つ世代へ先に home-manager switch してください。" \
+    "host option の skill (pjp-dev-tracker・pjp-t3-hub) の分は飛ばします。"
+elif ! host_values=$(jq -c -e 'if type == "object" then . else error("not an object") end' "${generated}" 2>/dev/null); then
+  echo "${generated} が skillOverrides の map (JSON object) ではありません。" >&2
+  exit 1
 fi
 
 record='{}'

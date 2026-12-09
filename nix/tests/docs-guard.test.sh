@@ -10,10 +10,10 @@
 # ## 確かめること
 #
 #   - 表の repo (pollenjp/dotfiles) の work tree の直下の docs/ への Write・Edit・MultiEdit・NotebookEdit を止め
-#     (permissionDecision の deny)、理由に書き先 (pollenjp/dotfiles-private の docs/ の同じ相対パス)・手元と cloud での
+#     (permissionDecision の deny)、理由に書き先 (pollenjp/dotfiles-private の docs/ の同じ相対パス)・手元での
 #     取り方・Bash で回り込まないこと・CLAUDE.md を返す
 #   - docs/ がまだ無い repo の深い新しいファイル・worktree・symlink の祖先を通した path・cwd から解く相対パスでも止める
-#   - origin の URL の形 (https・ssh・.git 付き・cloud の proxy・大文字) によらず、owner/repo で当てる
+#   - origin の URL の形 (https・ssh・.git 付き・proxy の URL・大文字) によらず、owner/repo で当てる
 #   - docs/ の外・下の階層の docs/・docs.md・docsite/、表に無い repo (owner だけ違う dotfiles も)・origin の無い repo・
 #     git の外、ほかのツール (Read・Bash)、path の無い入力・cwd の無い相対パス・壊れた入力・空の入力・jq が無いときは
 #     黙って通す
@@ -127,7 +127,7 @@ git -C "${dot}" commit -q -m init
 # 1. 4 つのツールで docs/ の既存のファイル → 止め、書き先・取り方・回り込まないこと・CLAUDE.md を返す
 for t in Write Edit MultiEdit NotebookEdit; do
   expect_deny "${t} で dotfiles の docs/ のファイルに書くと止める" "$(input "${t}" "${dot}/docs/adr/README.md")" \
-    "pollenjp/dotfiles-private の docs/adr/README.md" "ghq" "cloud" "Bash" "CLAUDE.md"
+    "pollenjp/dotfiles-private の docs/adr/README.md" "ghq" "worktree" "Bash" "CLAUDE.md"
 done
 
 # 2. docs/ がまだ無い repo の深い新しいファイル → 止め、その相対パスを書き先に出す

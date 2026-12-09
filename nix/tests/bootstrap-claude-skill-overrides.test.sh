@@ -11,8 +11,7 @@
 # ## 確かめること
 #
 #   - host option の値 (claude-skill-overrides.json) を skillOverrides に上書きし、settings.json のほかのキーと手で足した
-#     key は残す。host option のファイルが無ければ警告して (setup の最後のまとめにも残し)、ほかの分は書いて 0 で終わる。
-#     --no-host-option では読まず、警告もしない
+#     key は残す。host option のファイルが無ければ警告して (setup の最後のまとめにも残し)、ほかの分は書いて 0 で終わる
 #   - SKILL.md の metadata の pjp-pack を持つ skill は、その pack の入口 (pjp-pack-<pack>/SKILL.md) があれば name-only に
 #     し、控え (claude-skill-overrides.applied.json) に書く。pack の無い skill には書かない
 #   - 入口の無い pack の skill は名前だけにしない。ほかの pack の入口があれば、その pack と skill の名前を警告し (setup の
@@ -205,10 +204,11 @@ fi
 h=$(new_home t3)
 skill "${h}" pjp-a diagram
 skill "${h}" pjp-m machine
-run "${h}" --no-host-option
+host_file "${h}" '{}'
+run "${h}"
 if [[ $(rc "${h}") == 0 && -z $(err "${h}") ]] && grep -q '1 つも無い' "${work}/t3/out" \
   && [[ ! -e ${h}/.claude/settings.json && ! -e ${h}/.local/state/dotfiles/claude-skill-overrides.applied.json ]]; then
-  ok "入口が 1 つも無ければ警告せずに 1 行出し、書くものが無ければ何も作らない (--no-host-option は host option を読まない)"
+  ok "入口が 1 つも無ければ警告せずに 1 行出し、書くものが無ければ何も作らない"
 else
   ng "入口が 1 つも無い" "$(detail "${h}")"
 fi
@@ -586,7 +586,8 @@ fi
 h=$(new_home t16)
 skill "${h}" pjp-two 'diagram notion'
 skill "${h}" pjp-one machine
-run "${h}" --no-host-option
+host_file "${h}" '{}'
+run "${h}"
 if [[ $(rc "${h}") == 0 && -z $(err "${h}") ]] && grep -q -F '(2 本)' "${work}/t16/out"; then
   ok "入口が 1 つも無いときは、pack を複数書いた skill も 1 本と数える"
 else
