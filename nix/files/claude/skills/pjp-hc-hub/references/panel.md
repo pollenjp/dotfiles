@@ -176,8 +176,10 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
 
 ## いつ使うか
 
-- 使えるのは mod のあるハブだけ: `<home>\mods\pjp-hub-panel\main.js` がある所 (今は Windows の runner が配った所だけ)。無ければ
-  panel を使わず、返答の文だけで進める
+- 使えるのは mod のあるハブだけ: `<home>\mods\pjp-hub-panel\main.js` がある所 (今は Windows の runner が配った所だけ) で、PATH に
+  herdr-app と pwsh (7.3 以降) があり、hc の端末の中の会話 (T3 Code の会話でない)。無ければ panel を使わず、返答の文だけで進める
+  (`pjp hub panel open` と `pjp hub hello` の panel の行が、同じ決まりで「使わない」と出す)
+- 使えるハブでは、会話の一発目 (最初の返答の前) にまとめを開く (下の「開く」。ユーザーの確認 2026-12-09。SKILL.md の「1. 会話の始め」)
 - 使う場面:
   - ユーザーに問いを出す (子の PR を merge してよいか・選択肢から選んでもらう)
   - ユーザーの問い (知りたいこと・確かめたいこと) に答える: まとめの一番上の Q&A の節に項目を足して書き、端末には
@@ -190,7 +192,7 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
   詳細をその下に一段下げた子の項目にする (ユーザーの指示 2026-11-19。見出しの項目は「いま」が 1〜3 つ・図に描けないことが 3〜5 つ、
   詳細はそれぞれ 1〜3 行)。文だけで足りるのは 1〜3 行の知らせなどに限る。何を図にするか・1 枚の形・色・動き・箇条書きの形・
   雛形 (`@SKILL_DIR@/assets/panel/`) は `panel-figures.md` (panel に説明を書く前に読む)
-- panel のペインが無ければ開く (下の「開く」)。ペインを作る・閉じるのはユーザーの画面を変える操作だが、ユーザーの指示 (2026-11-17。
+- panel のペインが無ければ開く (下の「開く」。開き忘れた会話には hook が開くコマンドを差し込む。「開いていない会話の hook」)。ペインを作る・閉じるのはユーザーの画面を変える操作だが、ユーザーの指示 (2026-11-17。
   問いだけでなく、今の状況の解説と図 (動く図も) を出せる panel にして状況を分かりやすくする指示と、上の 2 つのペインに分ける指示) を、ハブの会話で panel のペインを開け閉めする依頼とみなす
 - panel は返答の補い。問いは返答の文にも短く書く (ユーザーが panel を見ていないことがある)。ユーザーの問いへの答えだけは
   逆で、答えの本文を panel の Q&A に書き、端末には 1 行だけ返す (ユーザーの指示 2026-11-23。端末では子の返答と重なって、どこで
@@ -200,8 +202,8 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
 
 | もの | 置き場所 | わけ |
 | --- | --- | --- |
-| panel.json | scratchpad の panel だけのフォルダ (例 `<scratchpad>\hub-panel\panel.json`)。props には絶対パスで渡す | panel はファイルのフォルダを見張り、同じフォルダのほかのファイルが変わっても読み直す。ハブの中・repo の中には置かない (ハブの決まり) |
-| ペインの控え (panes.json) | panel のフォルダの隣 (例 `<scratchpad>\hub-panel-panes.json`) | panel のペインの ID は `herdr-app ls` に出ず、開いたときの結果からしか引けない。会話が要約されても引けるようファイルに控える。panel のペインを開くときに割る端末のペインの ID も控える。panel のフォルダに置くと、書くたびに panel が読み直す |
+| panel.json | scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く)。props には絶対パスで渡す | panel はファイルのフォルダを見張り、同じフォルダのほかのファイルが変わっても読み直す。ハブの中・repo の中には置かない (ハブの決まり) |
+| ペインの控え (panes.json) | panel のフォルダの隣 (`<scratchpad>\hub-panel-panes.json`。同じ道具が書く) | panel のペインの ID は `herdr-app ls` に出ず、開いたときの結果か hc の doc herdr-app からしか引けない。会話が要約されても引けるようファイルに控える。panel のペインを開くときに割る端末のペインの ID も控える。panel のフォルダに置くと、書くたびに panel が読み直す |
 | 図 (SVG) | `<home>\pjp-hub-panel-media\<会話の名前>\<名前>.svg`。panel.json の src には `<会話の名前>/<名前>.svg` と書く。ミニ絵は名前を `mini-<名前>.svg` にし、markdown の絵の行に同じ形で書く (「ミニ絵」) | panel の `image()` は herdr-app の home の下しか読めない (scratchpad の絶対パスを渡すと何も出ない) |
 | 消す印 (panel.dismiss.json) | panel.json の隣。panel が書き、ハブは読むだけ (「節を消す印 (×)」) | panel が props の file の名前から決める |
 | 段を押した印 (panel.steps.json) | panel.json の隣。panel が書き、ハブは読むだけ (「段を押した印 (panel.steps.json)」) | 消す印と同じ |
@@ -229,7 +231,10 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
 
 ### 端末を割って開く (split・キーボードの先・まとめは入れ替え)
 
-panel のペインは、まとめも問いも、この会話の端末のペイン (控えの `terminalPane`。初めて開くときは「開く」の 2. で引く) を `right` に
+まとめのペインは、`pjp hub panel open` がこの節の手順 (割る・キーボードを戻す・入れ替える・控え・label) を 1 手で打つ (下の「開く」)。
+この節の script を手で流すのは、問いのペインを開くときと、道具が `panel` を知らないとき (古い pjp-tools) だけ。
+
+panel のペインは、まとめも問いも、この会話の端末のペイン (控えの `terminalPane`。初めて開くときは `herdr-app ls` で引く) を `right` に
 割って開く。herdr-app 0.1.15 の `pane.split` は元のペインを半分に割り、新しいペインを右か下に置くだけで (左・上は無い)、幅を
 決める・そろえる command も無い (`layout.resize` は窓の layout の node だけで、タブのペインには効かない)。まとめは端末の左に置く
 ので、割ってから `pane.swap` で新しいペインと端末の場所を入れ替える。問いは割ったまま端末の右に置く。まとめを開くと
@@ -244,13 +249,13 @@ panel のペインは、まとめも問いも、この会話の端末のペイ�
 ユーザーが見ていない tab で split しても、表示の space・tab と `focused_pane` (ユーザーが今いるタブのキーボードの先) は動かな
 かった。ただし割ったタブの中のキーボードの先は新しいペインへ移り、ユーザーがそのタブに戻ると、キーボードは端末でなく新しい
 ペインにあった (2026-11-18。見ていない間に開き直したまとめで、戻った 3 回とも)。split の前後の status はユーザーの見ている
-別のタブを返すので、下の script の「戻す」の条件に当たらない。そこで script は、割ったのが見ていない tab なら
-`見ていない tab で割った` の行を出す。その行が出たら「見ていない tab で開いたとき」の script を裏で流し、ユーザーが来たときに
+別のタブを返すので、下の script の「戻す」の条件に当たらない。そこで script (と `pjp hub panel open`) は、割ったのが見ていない tab なら
+`見ていない tab で割った` の行を出す。その行が出たら「見ていない tab で開いたとき」の道具を裏で流し、ユーザーが来たときに
 端末へ戻す。
 
 ```powershell
 # 埋めるもの: <端末のペイン>・<summary か questions>・<panel.json の絶対パス>
-# <端末のペイン>: 「開く」では 2. で引いたペイン、ほかでは控えの terminalPane
+# <端末のペイン>: 控えの terminalPane (道具の無いときにまとめを開くなら、herdr-app ls で引いたこの端末のペイン)
 # まとめ (summary) は割った後に端末と入れ替えて左へ移す。問い (questions) は入れ替えず、端末の右に置く
 $t = '<端末のペイン>'
 $role = '<summary か questions>'
@@ -292,8 +297,8 @@ else {
 }
 ```
 
-- `割らない` で止まったら、`terminalPane` が古い (端末のペインでない) か空。「開く」の 2. のとおり `herdr-app ls` で今の端末の
-  ペインを引き直し、控えを直してから打つ。今の端末のペインかどうか (別の端末のペインでないか) は、会話を立て直したときの props の
+- `割らない` で止まったら、`terminalPane` が古い (端末のペインでない) か空。`herdr-app ls` (spaces > tabs > terminals の JSON。
+  端末ごとに `terminal` と `pane` が出る。panel などの mod のペインは出ない) で今の端末のペインを引き直し、控えを直してから打つ。今の端末のペインかどうか (別の端末のペインでないか) は、会話を立て直したときの props の
   確かめ (「開き直す・置き場所を移す」) で見る
 - split の結果は `{"pane": "<作ったペインの ID>"}` (失敗なら `{ "error": "…" }` と終了コード 1)。出た ID をすぐ控え (panes.json)
   に書く。swap の結果は `{ "ok": true }` だった
@@ -317,7 +322,7 @@ else {
   それでも入れ替わらなければ、まとめは端末の右に開いたまま (panel は使える)。控えはふだんどおり書き、返答に 1 行添えて進める。
   ユーザーは、ペインの上端の真ん中のつまみをドラッグし、相手のペインの真ん中に落とせば入れ替えられる
 - terminal は問いのペインが答えを送る先。まとめのペインには要らないが、古い mod (role を見ない) でも答えが届くように付ける
-- `見ていない tab で割った` の行が出たら、控えを書いてから、下の「見ていない tab で開いたとき」の script を裏で流す
+- `見ていない tab で割った` の行が出たら、控えを書いてから、下の「見ていない tab で開いたとき」の道具を裏で流す
 - `panel の印:` は、まとめを開いたときに、この端末に label `pjp.panel` (panel.json の絶対パス) を付けた結果。終了コードが 0 で
   なければ、出た文のとおり直して `pjp mark panel '<panel.json の絶対パス>'` を打ち直す (panel は使える。付かないと、木の漏れの
   hook が働かない)
@@ -327,37 +332,21 @@ else {
 ユーザーがハブのタブに来るまで裏で待ち、来たときにキーボードが panel のペイン (控えの `summary`・`questions`) にあれば、端末の
 ペイン (控えの `terminalPane`) へ戻す。来たタブはユーザーが見ているタブなので、`pane.focus` は上の script で戻すのと同じ手に
 なる。見ていないタブのペインに `pane.focus` を打つと、ユーザーの画面がそのタブへ移るかもしれない (試していない) ので、来る前には
-打たない。PowerShell tool の run_in_background で流す (終わると知らせが来る)。ユーザーが別の space を見ている間に開き直した
-まとめで流すと、ユーザーが来たときに `キーボードを <まとめ> から <端末> へ戻した: 0` が出て、キーボードは端末に戻り、画面は
-ユーザーが来たときのままだった (2026-11-18)。
+打たない。道具の `refocus` を、Bash か PowerShell の tool の run_in_background で流す (終わると知らせが来る):
 
-```powershell
-# 埋めるもの: <panes.json の絶対パス>
-$me = hc get $env:HC_TERMINAL_ID --json | Out-String | ConvertFrom-Json
-$sp = "$($me.labels.'herdr.space')"; $tb = "$($me.labels.'herdr.tab')"
-$deadline = (Get-Date).AddMinutes(60)
-$done = $false
-if (-not $sp -or -not $tb) { 'ハブの端末の space・tab を引けない (hc get の labels)。見張らない'; $done = $true }
-while (-not $done -and (Get-Date) -lt $deadline) {
-  $s = herdr-app status | ConvertFrom-Json
-  if ($s -and "$($s.space)".EndsWith($sp) -and "$($s.tab)".EndsWith($tb)) {
-    $c = Get-Content -Raw '<panes.json の絶対パス>' -ErrorAction SilentlyContinue | ConvertFrom-Json
-    if ($c -and $c.terminalPane -and $s.focused_pane -and $s.focused_pane -in @($c.summary, $c.questions)) {
-      $o = (herdr-app do pane.focus (@{ pane = $c.terminalPane } | ConvertTo-Json -Compress) | Out-String).Trim()
-      "ユーザーが来た。キーボードを $($s.focused_pane) から $($c.terminalPane) へ戻した: $LASTEXITCODE $o"
-    } else { "ユーザーが来た。キーボードは $($s.focused_pane) にあった (戻さない)" }
-    $done = $true
-  } else {
-    Start-Sleep -Milliseconds 500
-  }
-}
-if (-not $done) { '60 分のうちに、ユーザーがハブのタブに来なかった (戻していない)' }
+```text
+pjp hub panel refocus --scratchpad '<この会話の scratchpad の絶対パス>'
 ```
 
+- 0.5 秒ごとに `herdr-app status` を見て、ユーザーがこの会話の端末のある space・tab を見ていたら、控え (`<scratchpad>\hub-panel-panes.json`)
+  を読み、キーボードが panel のペインにあれば `ユーザーが来た。キーボードを <panel> から <端末> へ戻した` と出して戻す。panel のペインに
+  なければ `… にあった (戻さない)` と出す。ユーザーが別の space を見ている間に開き直したまとめで同じ手を流すと、ユーザーが来たときに
+  キーボードは端末に戻り、画面はユーザーが来たときのままだった (2026-11-18。PowerShell の script で)
 - ユーザーが来た最初の 1 回だけ見て終わる。来てから戻すまでに 0.5 秒ほどかかり、その間に打った字は panel へ行く
 - panel のペインを続けて開いたとき (開き直しと問いなど) も 1 つ流せば足りる (来たときの控えを読む)。2 つ流しても、どちらも端末へ
   戻すだけで害は無い
-- 60 分のうちに来なければ終わる。その後に来たときは、キーボードは panel に残っている (ユーザーが端末を押せば戻る)
+- 60 分 (`--minutes N` で替える) のうちに来なければ終わる。その後に来たときは、キーボードは panel に残っている (ユーザーが端末を押せば戻る)
+- 道具が `panel` を知らない (古い pjp-tools) ときは流さない (ユーザーが来たら、端末を押せば戻る)
 
 ### panel のペインを閉じる
 
@@ -404,25 +393,70 @@ else { $o = (herdr-app do pane.close --pane $id | Out-String).Trim(); "close: $L
 
 ## 開く (まとめのペイン)
 
-開く前に控え (panes.json) を読む。`summary` に ID があれば開かない (まとめはもうある。props が今の scratchpad・端末と違えば
-「開き直す・置き場所を移す」)。会話が要約された後に覚えで開くと、まとめが 2 つになり、古い方の ID は控えから消えて閉じられなくなる。
+panel を使えるハブ (「いつ使うか」) の会話は、一発目 (最初の返答の前) にまとめを開く (ユーザーの確認 2026-12-09。SKILL.md の
+「1. 会話の始め」)。開くのは道具の 1 手で、`<…>` はこの会話の scratchpad の絶対パスに置き換える (Bash でも PowerShell でも同じ字面):
 
-1. panel.json を先に書く (下の「書き方」。図を載せるなら、その SVG をさらに先に書く)。進み具合の木の節 (`work`) もこのときから
-   一番上に置く (下の「チケット・進み具合・PR」。`work` を知らない mod なら、代わりに一覧の節 `prs` (チケットのあるハブでは `tickets` も) を図に描けないことの
-   後ろに置く)。panel は開いたときにファイルのフォルダを見張り始め、見張れないと「見張れない」と出して、その後は読み直さない
-2. `herdr-app ls` (space > tab > 端末の木。端末ごとにペインの ID が出る。panel などの mod のペインは出ない) で、この会話の端末
-   (`$env:HC_TERMINAL_ID`。例 `t1m`) が入っているペインの ID (例 `p12`) を引く。`HC_TERMINAL_ID` は端末の名前で、ペインの ID ではない
-3. 「端末を割って開く」の script で、2. のペインを割り、role `summary` で開く (端末と入れ替えて左へ移し、[まとめ | 端末] の 1:1 に
-   なる)
-4. 作ったペインの ID を控え (panes.json) の `summary` に書く (`file`・`terminal`・`terminalPane` (2. のペイン) も。`questions` は
-   `null`)。script が `panel の印:` の行で、この端末に panel.json のパス (label `pjp.panel`) も付けている (「チケット・進み具合・PR」の
-   「木の漏れの hook」)。同じ ID と props (file・terminal) と端末のペインを、返答にも 1 行で書いておく (scratchpad が消えたとき・会話を立て直した
-   とき (`claude -c` など) に、会話の記録から引く。Dev Tracker を使うホストでチケットのメモに残す手は、skill の一覧に pjp-hc-hub-private が
-   あれば、その skill)。split が `{ "error": … }` を返したら控えを書かず、返答の文
-   だけで進める
+```text
+pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
+```
 
+道具がすること (前の手 (panel.json を書く・`herdr-app ls` で端末のペインを引く・「端末を割って開く」の script・控え・label) を順に打つ):
+
+1. 使えるハブかを見る (hc の端末の中・ハブの中・mod の main.js・PATH の herdr-app と pwsh 7.3 以降)。使えなければ「panel は使わない:
+   <わけ>。返答の文だけで進める」と出して何もしない (終了コード 0)
+2. もう開いているかを見る: herdr-app はこのマシンの tab のペインを mod のペインも hc の core の doc `herdr-app` に書くので、この端末へ
+   向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) を探す。あれば開かない (覚えや控えだけで開くと、まとめが
+   2 つになり、古い方の ID は控えから消えて閉じられなくなる)
+3. `<scratchpad>\hub-panel\panel.json` が無ければ、初めの中身を書く (title は space の名前、進み具合の木 `work` の根にこの会話の行。
+   この端末に label `pjp.ticket` があれば行の id にする。Q&A の節は置かない。`work` を知らない mod なら一覧の節 `prs` (チケットが
+   あれば `tickets` も))。あれば書き換えない (panel は開いたときにフォルダを見張り始めるので、割る前に書く)
+4. `herdr-app ls` でこの会話の端末のペインを引き、`right` に割って role `summary` で開き、`pane.swap` で端末の左へ移す ([まとめ | 端末]
+   の 1:1)。ユーザーが見ている tab でキーボードが新しいペインへ動いたら前のペインへ戻す (「端末を割って開く」と同じ決まり)
+5. 控え `<scratchpad>\hub-panel-panes.json` (`file`・`terminal`・`terminalPane`・`summary`・`questions`) を書き、この端末に label
+   `pjp.panel` (panel.json の絶対パス) を付ける (「チケット・進み具合・PR」の「木の漏れの hook」の比べる先。hook が panel を開いた
+   会話と見分ける印)
+
+出た行の扱い:
+
+| 出た行 | すること |
+| --- | --- |
+| `panel のまとめを開いた: ペイン <ID> …` | 最後の行「返答にも 1 行で書く: まとめ … · file … · terminal … · 端末のペイン …」を返答に写す (scratchpad が消えたとき・会話を立て直したとき (`claude -c` など) に、会話の記録から引く。Dev Tracker を使うホストでチケットのメモに残す手は、skill の一覧に pjp-hc-hub-private があれば、その skill) |
+| `panel のまとめはもう開いている (ペイン <ID>・…)。開かない` | 何もしない (欠けた控え・label・panel.json だけを埋めた)。今の状況に書き直すなら「書き方」 |
+| `見ていない tab で割った …` | 出たコマンド (`pjp hub panel refocus --scratchpad '…'`) を裏で流す (「見ていない tab で開いたとき」) |
+| `!!  この端末のまとめは、別の panel.json (<file>) で開いている (ペイン <ID>)` (終了コード 1) | 「開き直す・置き場所を移す」で開き直す (古いまとめの ID は出た行のもの) |
+| `panel のまとめを開いた控え (…) がある。生きているかは確かめられない (…)` | 開かない (doc を読めないので、まとめを 2 つにしない)。panel が見えないと言われたら「開き直す・置き場所を移す」 |
+| `!!  まとめのペインを開けない (…)` (終了コード 1) | 控えも label も書いていない。返答の文だけで進める |
+| `!!  まとめを端末の左へ移せない (…)` | まとめは端末の右に開いている (panel は使える)。返答に 1 行添える |
+| `!!  label pjp.panel を付けられない (…)` (終了コード 1) | 出た文のとおり `pjp mark panel '<panel.json の絶対パス>'` を打ち直す (付かないと、hook が開いていない会話と読む) |
+| `!!  panel.json … を JSON として読めない (…)` | 開いたが panel の頭に「読めない」が出る。「panel.json を壊さない」の「「読めない」と出たら」で直す |
+| `!!  画面かキーボードの先が、開く前と違う (…)` | 同じ space・tab でキーボードだけが動いていれば `pane.focus` で前のペインへ戻す。space か tab が替わっていれば何も打たず、返答に 1 行書く |
+
+- 初めの中身は title と木の根の行だけ。主題が分かったら、今の状況に書き直す (下の「書き方」と「チケット・進み具合・PR」。図を載せるなら
+  その SVG を先に書く)
+- `--dry-run` を付けると、読むだけで、書かず・割らずに、することを出す (Windows で確かめるとき)
+- 道具が `知らない command: panel` と出したら (pjp-tools が古い。dotfiles の Windows の runner の手順 pjp-tools が置き直す)、前の手で
+  開く: panel.json を先に書き、`herdr-app ls` でこの端末のペインを引き、「端末を割って開く」の script で role `summary` で開き、作った
+  ペインの ID を控えの `summary` に書く (`file`・`terminal`・`terminalPane` も。`questions` は `null`)。split が `{ "error": … }` を
+  返したら控えを書かず、返答の文だけで進める
 - まとめのペインは、開き直すとき (下の「開き直す・置き場所を移す」) だけ閉じる。会話の終わりにも、最後の状況を出したまま残す
   (図のフォルダも消さなくてよい)
+
+### 開いていない会話の hook
+
+一発目に開くのを、人の注意に頼らないための hook (ユーザーの指示 2026-12-09: 集約会話で panel を開かないまま終わる会話があった)。
+ハブの雛形の答え待ちの印の hook (`pjp mark hook prompt`・`stop`。SKILL.md の 1. と 8.) と同じコマンドが続けて見る (雛形の登録は
+替えていないので、道具を新しくすれば作り済みの worktree でも効く)。
+
+| hook | 知らせるとき | すること |
+| --- | --- | --- |
+| 最初の発言 (`prompt`) | panel を使えるハブ (mod の main.js・PATH の herdr-app と pwsh) の、ハブの中の会話で、この端末に label `pjp.panel` が無く、子の会話でなく、この会話でまだ知らせていない | 文脈に「pjp mark hook prompt: この会話は panel … をまだ開いていない … `pjp hub panel open --scratchpad '<…>'` を打って開く」を差し込む (止めない) |
+| ターンの終わり (`stop`) | 同じ (続けさせた回 (`stop_hook_active`) は見ない) | 「pjp mark hook stop: この会話は panel … を開かないままターンを終えようとしている …」の文脈で、その会話で 1 回だけ続けさせる |
+
+- 知らせた hook は、この端末の label `pjp.panel.nudged` (`prompt`・`stop` をカンマでつなぐ) に残し、同じ hook からは二度と知らせない
+  (2 回目は止めない)。`pjp mark show` に出る
+- 言われたら、上の 1 手で開く。道具が断った (「panel は使わない」・開けない) なら、出た文のとおりにして、そのままターンを終えてよい
+- 子の報告 (`<hc from=…>`) が最初の入力でも数える。答え待ちの印・木の漏れの文脈と同じターンに重なると、1 つの文脈にまとまって届く
+- T3 Code の会話 (`HC_TERMINAL_ID` が無い)・mod の無いハブ・pwsh 5.1 しか無いハブでは何もしない
 
 ## 問いを出す
 
@@ -491,15 +525,15 @@ else { $o = (herdr-app do pane.close --pane $id | Out-String).Trim(); "close: $L
 入れ替えて 1:1 に戻した)。新しいまとめを開いてから古いまとめを閉じると、閉じた幅が左隣へ行くので 1:1 にならない。下の 1.〜6. は、
 ユーザーが別の space を見ている間に流して通った (2026-11-18。`closing` から古いまとめを閉じて `close: 0`、割って入れ替えて
 `swap: 0`、`!!` は出ず、ユーザーが戻ると [まとめ | 端末] の 1:1 だった)。ただし、戻ったときのキーボードは新しいまとめに残って
-いた。見ていない間に開き直したら、「見ていない tab で開いたとき」の script を裏で流す。
+いた。見ていない間に開き直したら、「見ていない tab で開いたとき」の道具を裏で流す (5. の道具が `見ていない tab で割った` の行で出す)。
 
 1. 前の控え (panes.json) から、古い問いとまとめのペインの ID を引く。控えが消えていれば、まとめの ID は開いたときに返答に書いた
    1 行から引く (問いのペインの ID は書いていない。下の「問いのペインの ID が分からない」)
-2. 新しい置き場所 (今の scratchpad の panel のフォルダ) に panel.json を書く。前の panel.json が残っていれば、前の印のファイル (前の
+2. 新しい置き場所 (今の scratchpad の panel のフォルダ `<scratchpad>\hub-panel\panel.json`) に panel.json を書く。前の panel.json が残っていれば、前の印のファイル (前の
    panel.json の隣の、段を押した印と消す印) を読み、段を押した印を処理してから印の節を外して写し (印のファイルは写さない。新しい panel は
    前の印を読まないので、写す前に処理する。「段を押した印 (panel.steps.json)」・「節を消す印 (×)」)、消えていれば今の状況から書き直す
-3. 控えを新しい置き場所の隣に書く (前の控えと同じ場所なら書き換える): `file` は 2. の panel.json、`terminal` は
-   `$env:HC_TERMINAL_ID`、`terminalPane` は今の端末のペイン (「開く」の 2. のとおり `herdr-app ls` で引き直す)、`summary` と
+3. 控えを新しい置き場所の隣 (`<scratchpad>\hub-panel-panes.json`) に書く (前の控えと同じ場所なら書き換える): `file` は 2. の panel.json、`terminal` は
+   `$env:HC_TERMINAL_ID`、`terminalPane` は今の端末のペイン (`herdr-app ls` で引き直す)、`summary` と
    `questions` は `null`、`closing` は 1. の ID を閉じる順 (古い問い、古いまとめ) に並べた配列 (例 `"closing": ["p21", "p20"]`)。
    `summary` を空けておくのは、
    「panel のペインを閉じる」が控えの `summary` と同じ ID を閉じないため
@@ -507,9 +541,12 @@ else { $o = (herdr-app do pane.close --pane $id | Out-String).Trim(); "close: $L
    のままでは、新しい問いが出ず、答えもこの会話に届かない。`閉じない` で止まったら、先へ進まずにわけを確かめる。古い問いのペインを
    閉じ終えるまで、古いまとめを閉じない (先にまとめを閉じると、閉じた幅の行き先がずれる)。閉じた幅は隣へ行き、まとめと端末だけの
    タブなら端末がタブいっぱいになる
-5. `closing` が空になったら控えから外し、「端末を割って開く」の script で、3. の `terminalPane` のペインを割り、role `summary` で
-   新しいまとめを開く
-6. 新しいまとめの ID を控えの `summary` に書き、ID と props (file・terminal) と端末のペインを、返答にも 1 行で書く (「開く」の 4.)
+5. `closing` が空になったら控えから外し、「開く」の道具 (`pjp hub panel open --scratchpad '<今の scratchpad の絶対パス>'`) で新しいまとめを
+   開く (2. の panel.json は書き換えない。古いまとめが閉じ切っていないと「別の panel.json で開いている」と出て開かないので、4. を
+   済ませてから打つ)。道具が無い (古い pjp-tools) ときは、「端末を割って開く」の script で、3. の `terminalPane` のペインを割り、
+   role `summary` で開く
+6. 道具が新しいまとめの ID を控えの `summary` に書く (script で開いたなら自分で書く)。ID と props (file・terminal) と端末のペインを、返答にも
+   1 行で書く (「開く」の出た行の表の 1 行目)
 7. questions に答えていない問いが残っていれば、「問いを出す」の 2. で問いのペインを開く
 
 - 会話が要約されて途中が分からなくなったら、控えを読む。`closing` が残っていれば 4. から続ける
@@ -1123,9 +1160,10 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 
 子を立てた・子が PR を出した後に木を直すのを、人の注意に頼らないための hook (ユーザーの指示 2026-12-04: panel に出ない事態を
 避ける hook)。ハブの雛形の答え待ちの印の hook (SKILL.md の 1.) と同じコマンドが、続けてこの照らし合わせもする (雛形の
-登録は替えていないので、道具を新しくすれば作り済みの worktree でも効く)。panel.json は、まとめを開いたときに「端末を割って開く」の
-script が付ける label `pjp.panel` から引く。label が無い・panel.json が無い・読めない会話 (panel を開いていないハブ・子・ハブの外)
-では何もしない。gh も Notion も引かず、手元の控えと panel.json だけを比べる。
+登録は替えていないので、道具を新しくすれば作り済みの worktree でも効く)。panel.json は、まとめを開いたときに `pjp hub panel open`
+(か「端末を割って開く」の script) が付ける label `pjp.panel` から引く。label が無い・panel.json が無い・読めない会話 (panel を開いていない
+ハブ・子・ハブの外) では何もしない (panel を開いていない会話に開かせるのは「開いていない会話の hook」)。gh も Notion も引かず、手元の
+控えと panel.json だけを比べる。
 
 | hook | 比べるもの | 漏れていたら |
 | --- | --- | --- |
@@ -1143,7 +1181,8 @@ script が付ける label `pjp.panel` から引く。label が無い・panel.jso
 - 答え待ちの印の後始末 (`pjp mark answered` か `asking`) と同じターンの終わりに重なると、2 つの文脈が 1 つにまとまって届く。
   続けさせた回 (`stop_hook_active`) には比べない
 - この hook の前に開いた panel (label `pjp.panel` の無い会話。`pjp mark show` の `pjp.panel: -`) は、`pjp mark panel '<panel.json の
-  絶対パス>'` を 1 回打てば効く (開き直さなくてよい)。開き直して panel.json の置き場所が替わったときは、script が付け直す
+  絶対パス>'` を 1 回打てば効く (開き直さなくてよい。panel.json が `<scratchpad>\hub-panel\panel.json` なら、`pjp hub panel open` も開かずに
+  label だけを付ける)。開き直して panel.json の置き場所が替わったときは、道具 (か script) が付け直す
 - 済んだ PR の段が `active` のまま残っているか (merge したのに段が進んでいない) は見ない
 
 ### `work` を知らない mod のとき (3 つの節)

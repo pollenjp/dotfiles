@@ -49,9 +49,12 @@ panel にも出す。panel は 2 つのペインに分ける: まとめ (進み�
 状態を進めるだけ、節は `done: true` と `collapsed: true` を付けて下へ移し、mod が小さく畳んで出す (ユーザーの指示 2026-11-27)。閉じて見えて
 いるトグル (節・木の行・Q&A の項目) は、ハブがどう書き換えても mod が閉じたままにし、中身が変わると頭に 🔔 を出す (開くのはユーザーの手
 だけ。ユーザーの指示 2026-11-28)。panel を開く・書く・閉じる前に `references/panel.md` を読む。
+まとめは、panel を使えるハブでは会話の一発目 (最初の返答の前) に、道具の 1 手 `pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'`
+で開く (ユーザーの確認 2026-12-09。下の 1.)。開き忘れた会話には、雛形の hook が最初の発言で開くコマンドを差し込み、ターンの終わりに
+1 回だけ続けさせる (8.)。
 子・子のチケット・子の報告の PR が木に無いと、雛形の hook (`pjp mark hook prompt`・`stop`) が知らせる (子の報告が届いたときは文脈に
 差し込み、ターンの終わりには同じ漏れで 1 回だけ続けさせる)。知らされたら木に足す (× で外したものなら足さずに終えてよい)。比べる先の
-panel.json は、まとめを開くときに script が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
+panel.json は、まとめを開くときに `pjp hub panel open` が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
 **panel.json は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `System.Text.Json` で読んで確かめ、
 sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
 「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。直す手・書く前に止まる雛形・「読めない」と出たときの直し方は
@@ -97,6 +100,19 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   private な足し分 (`pjp-skills`) のあるホストでは、見回り役 (`pjp-hubd`) が動いているかの行も出る (公開の道具は見回り役を立てない)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の
   machine が無いなど) だけ伝える。「この端末」の代わりに「T3 のスレッド」の行が出たら T3 Code の会話なので、`pjp-t3-hub` に移る
+- **panel を使えるハブでは、最初の返答の前に panel のまとめを開く** (ユーザーの確認 2026-12-09: 集約会話で動いていると分かったら、
+  一発目で初めの panel を開いてよい。panel を開け閉めする依頼とみなす 2026-11-17 の決まりの続き)。短い質問だけの会話でも開く (問いへの
+  答えは panel の Q&A に書く。冒頭の「ユーザーの問いへの答え」)。打つのは次の 1 手で、`<…>` はこの会話の scratchpad の絶対パスに
+  置き換える (`pjp hub hello` の panel の行が `!!` なら、同じコマンドが出る):
+
+  ```text
+  pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
+  ```
+
+  道具が、初めの panel.json (title は space の名前、進み具合の木の根にこの会話の行)・端末の左のまとめ・控え・label `pjp.panel` まで
+  1 手でする。もう開いていれば開かない。「panel は使わない: …」と出たハブ・会話 (mod の無いハブ・pwsh 5.1 しか無いハブ・T3 Code の
+  会話) では開かず、返答の文だけで進める。出た行の扱い (返答に写す 1 行・見ていない tab・別の panel.json で開いている・開けない) は
+  `references/panel.md` の「開く (まとめのペイン)」。主題が分かったら、panel.json を今の状況に書き直す (「書き方」)
 - 同じ worktree で前の会話を続けているとき (`claude -c` など) に、前の会話で panel を開いていたら、`references/panel.md` の「開き直す・
   置き場所を移す」で panel の props を確かめる
 - **会話の主題が分かったらすぐ、この会話の space に名前を付ける** (ユーザーの指示 (2026-10-28): 何の会話かが herdr-app の
@@ -213,8 +229,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 | --- | --- |
 | 依頼文・子への答え・図の下書き・控え | scratchpad (絶対パス) |
 | 動く説明・操作できる見本 (アニメーションで流す説明・案の見比べ) | scratchpad に 1 ファイルの HTML で書き、場所をユーザーに伝える (足し分の Dev Tracker のあるハブでは、会話のチケットに埋め込む)。panel には出さない |
-| panel の中身 (panel.json) | scratchpad の panel だけのフォルダ (例 `<scratchpad>\hub-panel\panel.json`。`references/panel.md`) |
-| panel のペインの控え (panes.json) | scratchpad の、panel のフォルダの隣 (例 `<scratchpad>\hub-panel-panes.json`) |
+| panel の中身 (panel.json) | scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く。`references/panel.md`) |
+| panel のペインの控え (panes.json) | scratchpad の、panel のフォルダの隣 (`<scratchpad>\hub-panel-panes.json`。同じ道具が書く) |
 | panel に出す図 (SVG) | herdr-app の home の `pjp-hub-panel-media\<会話の名前>\` (チケットがあればチケットの ID。panel は home の下の図しか読めない。mod のフォルダには置かない) |
 | 設計の文書 (spec・ADR) | 子の repo (子に commit させる)。その repo の CLAUDE.md が置き場を別の repo に決めていればそちら |
 
@@ -294,6 +310,12 @@ PowerShell に書き換えて回り込まない (hook はコマンドを見な�
 - 同じ 2 つの hook が、panel の木の漏れも比べる (子の報告の PR を控えて文脈に差し込む・ターンの終わりに木に無い子・チケット・PR を
   並べて 1 回だけ続けさせる。label `pjp.panel` の無い会話では何もしない。`references/panel.md` の「木の漏れの hook」)。続けさせた回の
   文脈は「pjp mark hook stop: panel (…) の進み具合の木 (work の節) に無い: …」で始まる
+- 同じ 2 つの hook が、panel を開いていない会話にも開かせる (panel を使えるハブで、この端末に label `pjp.panel` が無く、子の会話でない
+  とき)。`prompt` は最初の発言で、文脈に「pjp mark hook prompt: この会話は panel … をまだ開いていない … pjp hub panel open
+  --scratchpad '<…>' を打って開く」を差し込み (止めない)、`stop` はターンの終わりに、その会話で 1 回だけ続けさせる (文脈は「pjp mark
+  hook stop: この会話は panel … を開かないままターンを終えようとしている」で始まる)。知らせた hook は label `pjp.panel.nudged` に残し、
+  同じ hook からは二度と知らせない。言われたら 1. のコマンドで開き、道具が断った (使わない・開けない) なら、そのままターンを終えて
+  よい (`references/panel.md` の「開いていない会話の hook」)
 - 答え待ちの印の 2 つの hook (`pjp mark hook prompt; exit 0`・`pjp mark hook stop; exit 0`。1.) は、guard と違って何も
   止めない。どう落ちても (`pjp` が無い・道具の設定の誤り・hc が落ちた) `; exit 0` と道具の側でいつも 0 で終え、発言は
   そのまま届き、ターンの終わりで回り続けない (失敗は hook の stderr に出て、Claude には見えない)。Stop の hook が続けさせた回は、
