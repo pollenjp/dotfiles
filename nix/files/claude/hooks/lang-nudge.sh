@@ -41,6 +41,10 @@
 # ## 登録
 #
 # scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 1 件 (matcher Bash) 足す。
+#
+# Codex CLI (PreToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
+# nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき環境変数 PJP_HOOK_AGENT
+# (codex・agy) が付き、文から Claude Code 固有の言い方 (Skill tool・CLAUDE.md・.claude/rules) を外す。
 
 set -u -o pipefail
 
@@ -155,7 +159,14 @@ while IFS= read -r hit; do
         *) continue ;;
       esac
       usable "pjp-${lang}" || continue
-      msgs+=("[言語の skill] ${label} の作業は、Skill tool で \`pjp-${lang}\` を名前を指して呼んでから進める (一覧では名前だけ。repo に道具・設定の決まり (lockfile・CLAUDE.md・.claude/rules) があれば、そちらが先)。")
+      case ${PJP_HOOK_AGENT:-claude} in
+        codex | agy)
+          msgs+=("[言語の skill] ${label} の作業は、\`pjp-${lang}\` skill を読んでから進める (repo に道具・設定の決まり (lockfile・AGENTS.md・rules) があれば、そちらが先)。")
+          ;;
+        *)
+          msgs+=("[言語の skill] ${label} の作業は、Skill tool で \`pjp-${lang}\` を名前を指して呼んでから進める (一覧では名前だけ。repo に道具・設定の決まり (lockfile・CLAUDE.md・.claude/rules) があれば、そちらが先)。")
+          ;;
+      esac
       ;;
     dep)
       usable pjp-dep-release-age || continue

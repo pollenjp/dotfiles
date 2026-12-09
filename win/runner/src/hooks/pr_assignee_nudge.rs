@@ -9,9 +9,17 @@
 use super::{answer, config_dir, contains_in_order, field, is_space};
 use crate::process::Sys;
 use serde_json::Value;
+use std::path::Path;
 
+/// Claude Code の hook (設定の dir は `${CLAUDE_CONFIG_DIR:-~/.claude}`)。
 pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
-    let config = config_dir(sys)?;
+    run_in(input, &config_dir(sys)?)
+}
+
+/// `config` を設定の dir として流す (skill の有る無しを `<config>/skills/pjp-gh-pr-create`、skillOverrides を `<config>/settings.json` で見る)。
+/// Antigravity・Codex のアダプタ (`super::agy`・`super::codex`) は、そのエージェントの skill の置き場の親 (`~/.gemini/config`・`~/.codex`) を
+/// 渡す (Linux のアダプタが `CLAUDE_CONFIG_DIR` をそこにして bash の版を流すのと同じ)。
+pub fn run_in(input: &Value, config: &Path) -> Option<String> {
     if !config
         .join("skills")
         .join("pjp-gh-pr-create")

@@ -102,6 +102,11 @@ let
     ".codex/hooks/install-iac-guard.sh"
     ".codex/hooks/nix-managed-guard.sh"
     ".codex/hooks/op-reason-guard.sh"
+    # 念押しの hook (nudge) とアダプタ
+    ".codex/hooks/codex-nudge-adapter.sh"
+    ".codex/hooks/pr-assignee-nudge.sh"
+    ".codex/hooks/video-offer-nudge.sh"
+    ".codex/hooks/lang-nudge.sh"
   ];
 
   cases = [

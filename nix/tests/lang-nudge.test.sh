@@ -24,6 +24,8 @@
 #   - 名指しする skill が無い・settings.json の skillOverrides で off・user-invocable-only なら、その skill の文を出さない
 #     (全部出さないなら黙る)。name-only (pack の skill) と壊れた settings.json では知らせる
 #   - PreToolUse でない event・Bash でない tool・当たらないコマンド・壊れた入力では黙って exit 0
+#   - PJP_HOOK_AGENT が codex・agy (アダプタが付ける) なら、作り始めの文から Claude Code 固有の言い方 (Skill tool・CLAUDE.md・
+#     .claude/rules) を外す
 
 set -u -o pipefail
 
@@ -69,7 +71,7 @@ cfg=$(config_dir all '' "${all_skills[@]}")
 
 # run <設定 dir> <入力>: stdout を ${work}/out に、exit code を ${work}/rc に残す
 run() {
-  printf '%s' "$2" | HOME="${work}/home" CLAUDE_CONFIG_DIR="$1" bash "${script}" >"${work}/out" 2>"${work}/err"
+  printf '%s' "$2" | HOME="${work}/home" CLAUDE_CONFIG_DIR="$1" PJP_HOOK_AGENT="${agent:-}" bash "${script}" >"${work}/out" 2>"${work}/err"
   echo $? >"${work}/rc"
 }
 # pre <コマンド> [<event>] [<tool>]: PreToolUse の入力
@@ -250,6 +252,18 @@ run "${cfg}" "$(pre 'cargo new foo' PreToolUse Write)"
 if silent; then ok "Bash でない tool では黙る"; else ng "Bash でない tool では黙る" "$(detail)"; fi
 run "${cfg}" '{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "cargo new'
 if silent; then ok "壊れた入力では黙る"; else ng "壊れた入力では黙る" "$(detail)"; fi
+
+echo "-- Codex・agy (PJP_HOOK_AGENT)"
+for agent in codex agy; do
+  run "${cfg}" "$(pre 'cargo new foo')"
+  c=$(context)
+  if [[ ${c} == *'`pjp-rust` skill を読んでから進める'* && ${c} == *AGENTS.md* && ${c} != *'Skill tool'* && ${c} != *CLAUDE.md* && ${c} != *.claude/rules* ]]; then
+    ok "PJP_HOOK_AGENT=${agent} なら Claude Code 固有の言い方を外す"
+  else
+    ng "PJP_HOOK_AGENT=${agent} なら Claude Code 固有の言い方を外す" "$(detail)"
+  fi
+done
+agent=""
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

@@ -97,6 +97,11 @@ let
     ".gemini/antigravity-cli/hooks/install-iac-guard.sh"
     ".gemini/antigravity-cli/hooks/nix-managed-guard.sh"
     ".gemini/antigravity-cli/hooks/op-reason-guard.sh"
+    # 念押しの hook (nudge) とアダプタ
+    ".gemini/antigravity-cli/hooks/agy-nudge-adapter.sh"
+    ".gemini/antigravity-cli/hooks/pr-assignee-nudge.sh"
+    ".gemini/antigravity-cli/hooks/video-offer-nudge.sh"
+    ".gemini/antigravity-cli/hooks/lang-nudge.sh"
   ];
 
   cases = [

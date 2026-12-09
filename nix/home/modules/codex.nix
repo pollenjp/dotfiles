@@ -17,6 +17,8 @@
 #       ~/.local/state/dotfiles/codex-base-skills.tsv 経由で bootstrap-codex-skills.sh が配置する。
 #   - ~/.codex/hooks/{codex-pretool-adapter,docs-guard,xref-guard,gist-guard,
 #       install-iac-guard,nix-managed-guard,op-reason-guard}.sh
+#   - ~/.codex/hooks/{codex-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge}.sh
+#       (念押しの hook。Claude Code の nudge をアダプタで使い回す。run-through-nudge は superpowers がまだ配られていないので置かない)
 #   - ~/.local/state/dotfiles/codex-skills.json (無効 skill 一覧。bootstrap-codex-skills.sh が読む)
 #   - PATH の codex-git (git の環境変数だけを codex へ渡して起動するラッパー)
 #
@@ -123,6 +125,13 @@ let
     "nix-managed-guard.sh"
     "op-reason-guard.sh"
   ];
+
+  # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、アダプタ (codex-nudge-adapter.sh) が入力を直して流す
+  nudgeScripts = [
+    "pr-assignee-nudge.sh"
+    "video-offer-nudge.sh"
+    "lang-nudge.sh"
+  ];
 in
 
 lib.mkIf cfg.enable {
@@ -156,9 +165,13 @@ lib.mkIf cfg.enable {
         source = codexRoot + "/hooks/codex-pretool-adapter.sh";
         executable = true;
       };
+      ".codex/hooks/codex-nudge-adapter.sh" = {
+        source = codexRoot + "/hooks/codex-nudge-adapter.sh";
+        executable = true;
+      };
     }
 
-    # 6 つの既存 guard スクリプトを ~/.codex/hooks/ へ配置する
+    # 6 つの既存 guard スクリプトと念押しの hook を ~/.codex/hooks/ へ配置する
     (builtins.listToAttrs (
       map (
         name:
@@ -166,7 +179,7 @@ lib.mkIf cfg.enable {
           source = claudeRoot + "/hooks/${name}";
           executable = true;
         }
-      ) guardScripts
+      ) (guardScripts ++ nudgeScripts)
     ))
 
     (lib.mkIf config.dotfiles.herdrCore.enable {
