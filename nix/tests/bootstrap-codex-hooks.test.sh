@@ -7,7 +7,10 @@
 #
 # ## 確かめること
 #
-#   - ~/.codex/hooks/ に adapter と 6 guard が揃っているとき ~/.codex/hooks.json へ 6 件登録する
+#   - ~/.codex/hooks/ に adapter と 6 guard と念押しの hook が揃っているとき ~/.codex/hooks.json の PreToolUse へ 6 guard と
+#     lang-nudge の 7 件、PostToolUse へ pr-assignee-nudge・video-offer-nudge の 2 件を登録する (run-through は置かない)
+#   - 前に登録した念押し (codex-nudge-adapter.sh で始まるもの) は PreToolUse・PostToolUse のどちらでも差し替え、ユーザーの
+#     PostToolUse は残す
 #   - ユーザー定義の PreToolUse エントリや他イベントを壊さずに dotfiles 分だけを差し替える
 #   - 既に登録済みなら無変更で退避ファイルも作らない (冪等)
 #   - hooks.json が壊れているとき・hook スクリプトが欠けているときはエラー終了する
@@ -44,7 +47,8 @@ ng() {
 setup_hooks() {
   local h=$1 f
   mkdir -p "${h}/.codex/hooks"
-  for f in codex-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh; do
+  for f in codex-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh \
+    codex-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh; do
     printf '#!%s\nexit 0\n' "${BASH}" >"${h}/.codex/hooks/${f}"
     chmod +x "${h}/.codex/hooks/${f}"
   done
@@ -56,10 +60,24 @@ setup_hooks "${h1}"
 HOME="${h1}" bash "${script}" >/dev/null 2>&1
 rc=$?
 cnt=$(jq '.hooks.PreToolUse | length' "${h1}/.codex/hooks.json" 2>/dev/null || echo 0)
-if [[ ${rc} == 0 && ${cnt} == 6 ]]; then
-  ok "hooks.json が無いときに 6 件の PreToolUse を登録する"
+if [[ ${rc} == 0 && ${cnt} == 7 ]]; then
+  ok "hooks.json が無いときに 7 件の PreToolUse を登録する"
 else
   ng "新規登録" "rc=${rc} cnt=${cnt}"
+fi
+hd="${h1}/.codex/hooks"
+want_post=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" '[
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/pr-assignee-nudge.sh")}]},
+  {matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]}
+]')
+want_lang=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" \
+  '{matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh")}]}')
+if [[ $(jq -c '.hooks.PostToolUse' "${h1}/.codex/hooks.json") == "${want_post}" ]] \
+  && [[ $(jq -c '.hooks.PreToolUse[-1]' "${h1}/.codex/hooks.json") == "${want_lang}" ]] \
+  && ! grep -q run-through "${h1}/.codex/hooks.json"; then
+  ok "念押しを PostToolUse (pr-assignee・video-offer) と PreToolUse (lang) にアダプタ経由で置き、run-through は置かない"
+else
+  ng "念押しの登録" "$(jq -c '.hooks' "${h1}/.codex/hooks.json")"
 fi
 
 # 2. 冪等性
@@ -75,11 +93,16 @@ fi
 # 3. ユーザー定義と他イベント保持 + 古い管理エントリ差し替え + 退避
 h2="${work}/h2"
 setup_hooks "${h2}"
-jq -n --arg old "${h2}/.codex/hooks/codex-pretool-adapter.sh ${h2}/.codex/hooks/obsolete.sh" '{
+jq -n --arg old "${h2}/.codex/hooks/codex-pretool-adapter.sh ${h2}/.codex/hooks/obsolete.sh" \
+  --arg nudge_old "${h2}/.codex/hooks/codex-nudge-adapter.sh ${h2}/.codex/hooks/obsolete-nudge.sh" '{
   hooks: {
     PreToolUse: [
       {matcher: "Bash", hooks: [{type: "command", command: "my-custom-hook"}]},
       {matcher: "Bash", hooks: [{type: "command", command: $old}]}
+    ],
+    PostToolUse: [
+      {matcher: "Bash", hooks: [{type: "command", command: "my-post-hook"}]},
+      {matcher: "Bash", hooks: [{type: "command", command: $nudge_old}]}
     ],
     Stop: [{matcher: "", hooks: [{type: "command", command: "my-stop-hook"}]}]
   }
@@ -88,10 +111,11 @@ HOME="${h2}" bash "${script}" >/dev/null 2>&1
 rc=$?
 bak_cnt=$(find "${h2}/.codex" -name 'hooks.json.bak.*' | wc -l)
 if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 7 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 8 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-custom-hook" ]] \
   && [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-stop-hook" ]] \
-  && ! grep -qF 'obsolete.sh' "${h2}/.codex/hooks.json"; then
+  && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","pr-assignee-nudge.sh","video-offer-nudge.sh"]' ]] \
+  && ! grep -qF 'obsolete.sh' "${h2}/.codex/hooks.json" && ! grep -qF 'obsolete-nudge.sh' "${h2}/.codex/hooks.json"; then
   ok "ユーザー定義・他イベントを保持し、古い管理エントリを掃除して退避ファイルを作る"
 else
   ng "部分管理" "rc=${rc} bak=${bak_cnt} json=$(cat "${h2}/.codex/hooks.json")"
@@ -144,7 +168,7 @@ HOME="${h5}" bash "${script}" >"${h5}/out" 2>&1
 rc=$?
 want_op="${op} --hook codex"
 if [[ ${rc} == 0 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 8 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 9 ]] \
   && [[ $(jq -c --arg c "${want_op}" '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command == $c)]' "${h5}/.codex/hooks.json") == "$(jq -cn --arg c "${want_op}" '[{type: "command", command: $c, timeout: 10}]')" ]] \
   && grep -qF '/hooks' "${h5}/out"; then
   ok "op-reason.json の hook.enable が true なら、matcher Bash に <hook.command> --hook codex (timeout 10) を足し、/hooks の信頼し直しを知らせる"
@@ -175,7 +199,7 @@ fi
 # hook.enable が false になれば外す (ユーザーの hook と 6 guard は残る)
 op_state "${h5}" false ""
 HOME="${h5}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 7 ]] \
+if [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 8 ]] \
   && ! grep -qF -- '--hook codex' "${h5}/.codex/hooks.json" \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h5}/.codex/hooks.json") == "my-custom-hook" ]]; then
   ok "hook.enable が false になれば op-reason の hook を外し、ユーザーの hook と 6 guard は残す"
@@ -189,7 +213,7 @@ setup_hooks "${h6}"
 op_state "${h6}" true "${h6}/profile/bin/op-reason"
 HOME="${h6}" bash "${script}" >"${h6}/out" 2>&1
 rc=$?
-if [[ ${rc} == 0 ]] && [[ $(jq '.hooks.PreToolUse | length' "${h6}/.codex/hooks.json") == 6 ]] \
+if [[ ${rc} == 0 ]] && [[ $(jq '.hooks.PreToolUse | length' "${h6}/.codex/hooks.json") == 7 ]] \
   && grep -qF 'op-reason の hook を登録しません' "${h6}/out"; then
   ok "hook.command が無ければ op-reason の hook を足さずに知らせ、exit 0"
 else

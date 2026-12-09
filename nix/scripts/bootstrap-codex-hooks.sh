@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の guard フックと op-reason の SSH の理由の hook を ~/.codex/hooks.json の hooks.PreToolUse へ部分管理で登録する。
+# Codex CLI の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook を ~/.codex/hooks.json の hooks.PreToolUse・
+# hooks.PostToolUse へ部分管理で登録する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -12,9 +13,17 @@
 #
 # ~/.codex/hooks.json にはユーザー自身が追加した PreToolUse や他イベントのフックも置かれる。
 # dotfiles が管理する 6 つの guard は、コマンドが `~/.codex/hooks/codex-pretool-adapter.sh` で始まる
-# エントリだけを差し替え・掃除し、ユーザー定義のエントリや他イベントには一切触れない。
+# エントリだけを差し替え・掃除し、ユーザー定義のエントリや他イベントには一切触れない。念押しの hook は、コマンドが
+# `~/.codex/hooks/codex-nudge-adapter.sh` で始まるエントリを、PreToolUse と PostToolUse の両方で同じく差し替え・掃除する。
 # 変更があるときだけ hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # JSON が壊れているときは上書きせずエラー終了する。
+#
+# ## 念押しの hook (nudge)
+#
+# Claude Code の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を、codex-nudge-adapter.sh を挟んで
+# Claude Code と同じ event に置く: PostToolUse に pr-assignee (matcher はシェル) と video-offer (シェルと apply_patch)、PreToolUse に
+# lang (シェル)。Codex は PreToolUse・PostToolUse の additionalContext を文脈に足すので、Claude Code と同じ時に届く。
+# run-through-nudge.sh は置かない (superpowers の skill がまだ Codex に配られていない)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook codex。0.10.0 から)
 #
@@ -30,6 +39,7 @@ set -eu -o pipefail
 hooks_json="${HOME}/.codex/hooks.json"
 hooks_dir="${HOME}/.codex/hooks"
 adapter="${hooks_dir}/codex-pretool-adapter.sh"
+nudge_adapter="${hooks_dir}/codex-nudge-adapter.sh"
 
 guards=(
   docs-guard.sh
@@ -40,12 +50,18 @@ guards=(
   op-reason-guard.sh
 )
 
+nudges=(
+  pr-assignee-nudge.sh
+  video-offer-nudge.sh
+  lang-nudge.sh
+)
+
 if ! command -v jq &>/dev/null; then
   echo "jq が見つかりません。先に home-manager switch を実行してください。" >&2
   exit 1
 fi
 
-for f in "${adapter}" "${guards[@]/#/${hooks_dir}/}"; do
+for f in "${adapter}" "${nudge_adapter}" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
   if [[ ! -x ${f} ]]; then
     echo "フックが配置されていません: ${f}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -80,6 +96,7 @@ shell_cmd() {
 }
 
 adapter_prefix=$(shell_cmd "${adapter}")
+nudge_prefix=$(shell_cmd "${nudge_adapter}")
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら足さない (前に足したものは掃除で外れる)
 op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
@@ -101,6 +118,9 @@ cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
 cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
 cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
 cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
+cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh")
+cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
+cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
 
 managed_entries=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
@@ -110,6 +130,7 @@ managed_entries=$(jq -n \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
+  --arg cmd_lang "${cmd_lang}" \
   '[
     {
       "matcher": "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
@@ -141,7 +162,27 @@ managed_entries=$(jq -n \
       "matcher": "Bash",
       "hooks": [{"type": "command", "command": $cmd_op_hook, "timeout": 10}]
     }
-  ] end)')
+  ] end)
+  + [
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_lang}]
+    }
+  ]')
+
+managed_post_entries=$(jq -n \
+  --arg cmd_pr_assignee "${cmd_pr_assignee}" \
+  --arg cmd_video_offer "${cmd_video_offer}" \
+  '[
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_pr_assignee}]
+    },
+    {
+      "matcher": "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit",
+      "hooks": [{"type": "command", "command": $cmd_video_offer}]
+    }
+  ]')
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
@@ -151,21 +192,23 @@ op_hook_re="(^|/)op-reason'? --hook codex\$"
 
 # shellcheck disable=SC2016 # jq の式の $ は jq の変数
 merge_filter='
-  def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ") or test($op_hook_re)));
+  def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ")
+    or . == $nudge_prefix or startswith($nudge_prefix + " ") or test($op_hook_re)));
+  def kept($groups): [
+    ($groups // [])[]
+    | .hooks = [(.hooks // [])[] | select(is_mine | not)]
+    | select((.hooks | length) > 0)
+  ];
   .hooks = ((.hooks // {}) | if type == "object" then . else error("hooks must be object") end)
-  | .hooks.PreToolUse = (
-      [
-        (.hooks.PreToolUse // [])[]
-        | .hooks = [(.hooks // [])[] | select(is_mine | not)]
-        | select((.hooks | length) > 0)
-      ]
-      + $managed
-    )
+  | .hooks.PreToolUse = (kept(.hooks.PreToolUse) + $managed)
+  | .hooks.PostToolUse = (kept(.hooks.PostToolUse) + $managed_post)
 '
 
 if [[ ${had_file} == 1 ]]; then
-  if ! jq --arg prefix "${adapter_prefix}" --arg op_hook_re "${op_hook_re}" --argjson managed "${managed_entries}" "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
-    echo "${hooks_json} の hooks.PreToolUse の形が不正です。手で直してください。" >&2
+  if ! jq --arg prefix "${adapter_prefix}" --arg nudge_prefix "${nudge_prefix}" --arg op_hook_re "${op_hook_re}" \
+    --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
+    "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
+    echo "${hooks_json} の hooks.PreToolUse・hooks.PostToolUse の形が不正です。手で直してください。" >&2
     exit 1
   fi
 
@@ -178,11 +221,10 @@ if [[ ${had_file} == 1 ]]; then
   cp -p "${hooks_json}" "${bak}"
   echo "既存のフック定義を退避しました: ${bak}"
 else
-  jq -n --argjson managed "${managed_entries}" '{hooks: {PreToolUse: $managed}}' >"${tmp}"
+  jq -n --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
+    '{hooks: {PreToolUse: $managed, PostToolUse: $managed_post}}' >"${tmp}"
 fi
 
 mv -f "${tmp}" "${hooks_json}"
-echo "登録しました: ${hooks_json} の dotfiles フック ($(jq length <<<"${managed_entries}") 件)"
-if [[ -n ${cmd_op_hook} ]]; then
-  echo "op-reason の hook (${cmd_op_hook}) は、Codex の /hooks で信頼すると動きます (足したとき・中身を変えたときだけ)。"
-fi
+echo "登録しました: ${hooks_json} の dotfiles フック ($(($(jq length <<<"${managed_entries}") + $(jq length <<<"${managed_post_entries}"))) 件)"
+echo "足した・中身を変えた hook は、Codex の /hooks で信頼すると動きます。"

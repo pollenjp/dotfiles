@@ -42,6 +42,9 @@
 # コマンドが落ちた・作ったあとの段で落ちた) には PostToolUse が来ず、PostToolUseFailure が来る (出力は入力の
 # error に入る。ssh-agent-notice.sh と同じ)。
 #
+# Codex CLI (nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが
+# 入力の形を直してこの script を流す (CLAUDE_CONFIG_DIR をそのエージェントの skill の置き場の親にする)。
+#
 # Windows の Claude Code では、同じふるまいを Rust に写した win/runner/src/hooks/pr_assignee_nudge.rs が動く (Git Bash に jq が
 # 無いため)。ここ (コマンドの読み方の jq の式も) を直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせる)。
 

@@ -1,6 +1,10 @@
 //! codex-hooks (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\hooks.json` に、
-//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の 4 つの guard を `hooks.PreToolUse` 内へ部分管理する。
-//! Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
+//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の 4 つの guard を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
+//! `hooks.PostToolUse` 内へ部分管理する。Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
+//!
+//! 念押しは Windows の Claude Code に写したもののうち Codex に場面のある pr-assignee-nudge だけ (matcher はシェルの名前、
+//! `codex-hook pr-assignee-nudge`)。Codex の PostToolUse は additionalContext で文脈に文を足せる (`crate::hooks::codex`)。
+//! run-through-nudge は置かない (superpowers の skill がまだ Codex に配られていない)。
 //!
 //! ユーザー定義の PreToolUse エントリや他イベントは `ojson` で保持し、dotfiles 管理エントリだけを差し替える。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\codex-hooks\backup\` へ退避してから原子的に書き換える。
@@ -41,6 +45,12 @@ pub const REGISTRATIONS: &[(&str, &str)] = &[
         "install-iac-guard",
     ),
 ];
+
+/// 念押しの hook: `(PostToolUse の matcher, hook 名)`
+pub const POST_REGISTRATIONS: &[(&str, &str)] = &[(
+    "Bash|PowerShell|shell|exec_command|shell_command",
+    "pr-assignee-nudge",
+)];
 
 pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("hooks.json")
@@ -150,7 +160,59 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
-/// 既存の他キー・他イベント・ユーザー定義 PreToolUse を保持し、dotfiles 管理 4 件 (と、`op` があれば op-reason の hook) を反映した JSON を
+/// event の組の並び (`hooks.<event>` の値) から、dotfiles の登録 (`is_managed_cmd`) の hook を外す。hook が残らなくなった組は消し、
+/// hooks の配列を持たない組と object でない組はそのまま残す。配列でなければ `Err` (`what` は誤りの文に出す名前)。
+fn without_managed(val: &OValue, what: &str) -> Result<Vec<OValue>, String> {
+    let OValue::Array(groups) = val else {
+        return Err(format!("{what} が配列でない"));
+    };
+    let mut kept = Vec::new();
+    for group in groups {
+        let OValue::Object(gmap) = group else {
+            kept.push(group.clone());
+            continue;
+        };
+        let mut new_gmap = Vec::with_capacity(gmap.len());
+        let mut remaining_hooks = 0usize;
+        let mut had_hooks_arr = false;
+        for (gk, gv) in gmap {
+            if gk == "hooks"
+                && let OValue::Array(items) = gv
+            {
+                had_hooks_arr = true;
+                let filtered: Vec<OValue> = items
+                    .iter()
+                    .filter(|item| {
+                        let cmd = match item {
+                            OValue::Object(im) => im.iter().find_map(|(ik, iv)| {
+                                if ik == "command"
+                                    && let OValue::String(s) = iv
+                                {
+                                    Some(s.as_str())
+                                } else {
+                                    None
+                                }
+                            }),
+                            _ => None,
+                        };
+                        !cmd.is_some_and(is_managed_cmd)
+                    })
+                    .cloned()
+                    .collect();
+                remaining_hooks = filtered.len();
+                new_gmap.push((gk.clone(), OValue::Array(filtered)));
+            } else {
+                new_gmap.push((gk.clone(), gv.clone()));
+            }
+        }
+        if !had_hooks_arr || remaining_hooks > 0 {
+            kept.push(OValue::Object(new_gmap));
+        }
+    }
+    Ok(kept)
+}
+
+/// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse を保持し、dotfiles 管理 4 件 (と、`op` があれば op-reason の hook) を反映した JSON を
 /// 返す。`op` は置く op-reason の hook の op-reason.exe (None なら前に置いたものを外すだけ)
 pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OValue, String> {
     let OValue::Object(top_entries) = before else {
@@ -171,54 +233,15 @@ pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OVal
 
     let mut kept_pre: Vec<OValue> = Vec::new();
     let mut has_pre = false;
+    let mut kept_post: Vec<OValue> = Vec::new();
+    let mut has_post = false;
     for (ev, val) in &existing_hooks_obj {
         if ev == "PreToolUse" {
             has_pre = true;
-            let OValue::Array(groups) = val else {
-                return Err("hooks.PreToolUse が配列でない".to_string());
-            };
-            for group in groups {
-                let OValue::Object(gmap) = group else {
-                    kept_pre.push(group.clone());
-                    continue;
-                };
-                let mut new_gmap = Vec::with_capacity(gmap.len());
-                let mut remaining_hooks = 0usize;
-                let mut had_hooks_arr = false;
-                for (gk, gv) in gmap {
-                    if gk == "hooks"
-                        && let OValue::Array(items) = gv
-                    {
-                        had_hooks_arr = true;
-                        let filtered: Vec<OValue> = items
-                            .iter()
-                            .filter(|item| {
-                                let cmd = match item {
-                                    OValue::Object(im) => im.iter().find_map(|(ik, iv)| {
-                                        if ik == "command"
-                                            && let OValue::String(s) = iv
-                                        {
-                                            Some(s.as_str())
-                                        } else {
-                                            None
-                                        }
-                                    }),
-                                    _ => None,
-                                };
-                                !cmd.is_some_and(is_managed_cmd)
-                            })
-                            .cloned()
-                            .collect();
-                        remaining_hooks = filtered.len();
-                        new_gmap.push((gk.clone(), OValue::Array(filtered)));
-                    } else {
-                        new_gmap.push((gk.clone(), gv.clone()));
-                    }
-                }
-                if !had_hooks_arr || remaining_hooks > 0 {
-                    kept_pre.push(OValue::Object(new_gmap));
-                }
-            }
+            kept_pre = without_managed(val, "hooks.PreToolUse")?;
+        } else if ev == "PostToolUse" {
+            has_post = true;
+            kept_post = without_managed(val, "hooks.PostToolUse")?;
         }
     }
 
@@ -258,16 +281,38 @@ pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OVal
         ]));
     }
 
+    for (matcher, nudge) in POST_REGISTRATIONS {
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(hook_command(exe, nudge)?),
+            ),
+        ]);
+        kept_post.push(OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String((*matcher).to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]));
+    }
+
     let mut next_hooks_obj = Vec::new();
     for (ev, val) in existing_hooks_obj {
         if ev == "PreToolUse" {
             next_hooks_obj.push((ev, OValue::Array(kept_pre.clone())));
+        } else if ev == "PostToolUse" {
+            next_hooks_obj.push((ev, OValue::Array(kept_post.clone())));
         } else {
             next_hooks_obj.push((ev, val));
         }
     }
     if !has_pre {
         next_hooks_obj.push(("PreToolUse".to_string(), OValue::Array(kept_pre)));
+    }
+    if !has_post {
+        next_hooks_obj.push(("PostToolUse".to_string(), OValue::Array(kept_post)));
     }
 
     let mut next_top = Vec::new();
@@ -292,7 +337,7 @@ impl Step for CodexHooks {
         StepInfo {
             id: "codex-hooks",
             order: 50,
-            title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ 4 件の guard を登録する",
+            title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ 4 件の guard、hooks.PostToolUse へ念押しの hook を登録する",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
         }
@@ -310,7 +355,7 @@ impl Step for CodexHooks {
         };
         let exe = hook_exe(ctx);
         let op_exe = op_reason_hook::wanted(ctx);
-        let count = REGISTRATIONS.len() + usize::from(op_exe.is_some());
+        let count = REGISTRATIONS.len() + POST_REGISTRATIONS.len() + usize::from(op_exe.is_some());
         let after = match with_hooks(&before, &exe, op_exe.as_deref()) {
             Ok(v) => v,
             Err(why) => {
@@ -376,6 +421,11 @@ impl Step for CodexHooks {
             o = o.note(
                 "op-reason の SSH の理由の hook は、Codex の /hooks で信頼すると動く (足したとき・中身を変えたときだけ)".to_string(),
             );
+        } else if !unchanged && o.kind != Kind::Failed {
+            o = o.note(
+                "足した・中身を変えた hook (念押しの hook も) は、Codex の /hooks で信頼すると動く"
+                    .to_string(),
+            );
         }
         vec![o]
     }
@@ -386,6 +436,8 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
+    //! - 念押し: PostToolUse にシェルの matcher の `codex-hook pr-assignee-nudge` を 1 件置き、ユーザーの PostToolUse は残し、前に置いた
+    //!   dotfiles の PostToolUse の登録は差し替える。run-through-nudge は置かない
     //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
     //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる。
     //!   ``[ ] ` * ?`` があると、exe の部分が PowerShell の版で分けた形 (winquote 0.1.1) になる
@@ -555,6 +607,49 @@ mod tests {
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
         assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
+        // 念押しの hook は PostToolUse に 1 件 (PostToolUse が無ければ作る)
+        let post = v["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(post.len(), 1);
+        assert_eq!(
+            post[0]["matcher"],
+            "Bash|PowerShell|shell|exec_command|shell_command"
+        );
+        assert_eq!(
+            post[0]["hooks"][0]["command"],
+            hook_command(exe, "pr-assignee-nudge").unwrap()
+        );
+        assert!(!after.to_pretty().contains("run-through"));
+    }
+
+    #[test]
+    fn manages_posttooluse_and_preserves_user_entries() {
+        let before = OValue::parse(
+            r#"{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-post"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "& 'C:\\old\\dotfiles-codex.exe' 'codex-hook' 'old-nudge'; if ($?) { exit 0 }"}]}
+    ]
+  }
+}"#,
+        )
+        .unwrap();
+        let exe = Path::new(EXE);
+        let after = with_hooks(&before, exe, None).unwrap();
+        let v = after.to_value();
+        let post = v["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(post.len(), 2);
+        assert_eq!(post[0]["hooks"][0]["command"], "my-post");
+        assert_eq!(
+            post[1]["hooks"][0]["command"],
+            hook_command(exe, "pr-assignee-nudge").unwrap()
+        );
+        assert!(!after.to_pretty().contains("old-nudge"));
+        assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 4);
+        assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
+        // PostToolUse が配列でなければ断る
+        let broken = OValue::parse(r#"{"hooks": {"PostToolUse": {}}}"#).unwrap();
+        assert!(with_hooks(&broken, exe, None).is_err());
     }
 
     #[test]

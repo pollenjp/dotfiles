@@ -192,6 +192,42 @@ pub(crate) mod parity {
         String::from_utf8(out.stdout).unwrap()
     }
 
+    /// bash の script に引数 `args` を付け、stdin に `input` を渡して流し、stdout を返す (`run_bash` の引数つき。cwd は替えない)。
+    pub fn run_bash_args(
+        script: &Path,
+        args: &[&str],
+        input: &str,
+        envs: &[(&str, Option<&str>)],
+    ) -> String {
+        let mut c = Command::new("bash");
+        c.arg(script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (k, v) in envs {
+            match v {
+                Some(v) => c.env(k, v),
+                None => c.env_remove(k),
+            };
+        }
+        let mut child = c.spawn().expect("bash を起こせない");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} が 0 で終わらない",
+            script.display()
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
     /// hook の stdout を比べられる形にする (JSON なら値、空なら None)。
     pub fn parsed(out: &str) -> Option<serde_json::Value> {
         if out.trim().is_empty() {
