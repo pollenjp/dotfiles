@@ -1,0 +1,924 @@
+//! `pjp hub panel` の単体のテスト。hc・herdr-app・pwsh を偽物にし、panel.json と控えは一時ディレクトリに書く。
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use pjp_core::process::Output;
+use serde_json::{Value, json};
+
+use super::*;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// テストごとの一時ディレクトリ (Drop で消す)。
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "pjp-hc-hub-panel-{}-{n}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Tmp(dir)
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn ok(stdout: &str) -> Output {
+    Output {
+        code: Some(0),
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+        timed_out: false,
+    }
+}
+
+fn app_error(message: &str) -> Output {
+    Output {
+        code: Some(1),
+        stdout: json!({"error": message}).to_string(),
+        stderr: String::new(),
+        timed_out: false,
+    }
+}
+
+fn failed(code: i32, stderr: &str) -> Output {
+    Output {
+        code: Some(code),
+        stdout: String::new(),
+        stderr: stderr.to_owned(),
+        timed_out: false,
+    }
+}
+
+const T: &str = "t9";
+const TP: &str = "pterm";
+const NEW: &str = "pnew";
+const SP: &str = "sp1";
+const TB: &str = "tb1";
+
+/// 偽の外の場面。
+struct Fake {
+    tmp: Tmp,
+    present: HashSet<&'static str>,
+    env: HashMap<String, String>,
+    /// herdr-app の home (None は分からない)。
+    app_home: Option<PathBuf>,
+    labels: RefCell<Value>,
+    ls: Value,
+    /// doc herdr-app の中身 (None は doc.get が断る)。
+    doc: Option<Value>,
+    /// herdr-app status の答えの列 (最後の 1 つは繰り返す)。
+    status: RefCell<VecDeque<Value>>,
+    split: Output,
+    /// pane.swap があと何回落ちるか。
+    swap_fails: Cell<u32>,
+    focus_fails: bool,
+    label_fails: bool,
+    pwsh: String,
+    clock: Cell<i64>,
+    slept: RefCell<Vec<Duration>>,
+    calls: RefCell<Vec<Vec<String>>>,
+}
+
+impl Fake {
+    /// ハブの tab (sp1/tb1) にこの端末 (t9・ペイン pterm) だけがあり、ユーザーがその tab を見ていて、キーボードは端末にある。
+    /// split はキーボードを新しいペイン (pnew) へ動かす。
+    fn new(name: &str) -> Fake {
+        let tmp = Tmp::new(name);
+        let home = tmp.0.join("herdr-app");
+        let main = pjp_core::herdr::panel_mod_main(&home);
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::write(
+            &main,
+            "// pjp-hub-panel\n// チケット・進み具合・PR の木 (type: \"work\")\nimport { View } from \"gpui-kit\";\n",
+        )
+        .unwrap();
+        Fake {
+            present: ["hc", "herdr-app", "pwsh"].into_iter().collect(),
+            env: HashMap::from([("HC_TERMINAL_ID".to_owned(), T.to_owned())]),
+            app_home: Some(home),
+            labels: RefCell::new(json!({"herdr.space": SP, "herdr.tab": TB, "pjp.role": "hub"})),
+            ls: json!({"spaces": [
+                {"id": "sp0", "name": "other", "tabs": [{"id": "tb0", "terminals": [{"terminal": "t1", "pane": "p1"}]}]},
+                {"id": SP, "name": "ABC-7 panel を開く", "tabs": [
+                    {"id": TB, "terminals": [{"terminal": T, "pane": TP, "sub_agents": ["t10"]}]}
+                ]}
+            ], "recent": []}),
+            doc: Some(doc_with(vec![])),
+            status: RefCell::new(VecDeque::from([
+                json!({"space": SP, "tab": TB, "focused_pane": TP, "errors": []}),
+                json!({"space": SP, "tab": TB, "focused_pane": NEW, "errors": []}),
+                json!({"space": SP, "tab": TB, "focused_pane": TP, "errors": []}),
+            ])),
+            split: ok(&json!({"pane": NEW}).to_string()),
+            swap_fails: Cell::new(0),
+            focus_fails: false,
+            label_fails: false,
+            pwsh: "PowerShell 7.5.2\n".to_owned(),
+            clock: Cell::new(0),
+            slept: RefCell::new(Vec::new()),
+            calls: RefCell::new(Vec::new()),
+            tmp,
+        }
+    }
+
+    fn files(&self) -> Files {
+        Files::at(&self.tmp.0.join("scratchpad"))
+    }
+
+    fn ctx(&self) -> Ctx {
+        Ctx {
+            terminal: T.to_owned(),
+            app_home: self.app_home.clone().unwrap(),
+        }
+    }
+
+    fn statuses(self, list: Vec<Value>) -> Fake {
+        *self.status.borrow_mut() = list.into();
+        self
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.calls.borrow().iter().map(|c| c.join(" ")).collect()
+    }
+
+    /// `herdr-app do <command>` に渡した JSON (打った順)。
+    fn did(&self, command: &str) -> Vec<Value> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.len() == 4 && c[0] == "herdr-app" && c[1] == "do" && c[2] == command)
+            .map(|c| serde_json::from_str(&c[3]).unwrap())
+            .collect()
+    }
+
+    fn label_calls(&self) -> Vec<String> {
+        self.lines()
+            .into_iter()
+            .filter(|l| l.starts_with("hc label"))
+            .collect()
+    }
+
+    fn respond(&self, argv: &[String]) -> Output {
+        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+        match a.as_slice() {
+            ["hc", "get", id, "--json"] => {
+                ok(&json!({"address": id, "labels": *self.labels.borrow()}).to_string())
+            }
+            ["hc", "label", _, pair, "--json"] => {
+                if self.label_fails {
+                    return failed(1, r#"{"error":{"kind":"internal","message":"boom"}}"#);
+                }
+                let (k, v) = pair.split_once('=').unwrap();
+                self.labels.borrow_mut()[k] = json!(v);
+                ok("{}")
+            }
+            ["hc", "connect", line] => {
+                let req: Value = serde_json::from_str(line).unwrap();
+                assert_eq!(req["method"], "doc.get");
+                assert_eq!(req["params"], json!({"name": "herdr-app"}));
+                match &self.doc {
+                    Some(v) => ok(
+                        &json!({"id": 1, "jsonrpc": "2.0", "result": {"value": v, "version": 5}})
+                            .to_string(),
+                    ),
+                    None => ok(
+                        r#"{"id":1,"jsonrpc":"2.0","error":{"code":-32000,"message":"core is busy"}}"#,
+                    ),
+                }
+            }
+            ["herdr-app", "ls"] => ok(&serde_json::to_string_pretty(&self.ls).unwrap()),
+            ["herdr-app", "status"] => {
+                let mut q = self.status.borrow_mut();
+                let v = if q.len() > 1 {
+                    q.pop_front().unwrap()
+                } else {
+                    q.front().cloned().unwrap_or(Value::Null)
+                };
+                ok(&serde_json::to_string_pretty(&v).unwrap())
+            }
+            ["herdr-app", "do", "pane.split", _] => self.split.clone(),
+            ["herdr-app", "do", "pane.swap", _] => {
+                if self.swap_fails.get() > 0 {
+                    self.swap_fails.set(self.swap_fails.get() - 1);
+                    app_error("no pane")
+                } else {
+                    ok(r#"{ "ok": true }"#)
+                }
+            }
+            ["herdr-app", "do", "pane.focus", _] => {
+                if self.focus_fails {
+                    app_error("no such pane")
+                } else {
+                    ok(r#"{ "ok": true }"#)
+                }
+            }
+            ["pwsh", "--version"] => ok(&self.pwsh),
+            _ => failed(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
+        }
+    }
+}
+
+/// doc herdr-app: sp1/tb1 の木に、この端末のペインと `extra` の block を並べる。
+fn doc_with(extra: Vec<Value>) -> Value {
+    let mut children = vec![
+        json!({"type": "block", "id": TP, "content": {"terminal": T}, "size": {"weight": 0.5}}),
+    ];
+    children.extend(extra);
+    json!({"spaces": [
+        {"id": "sp0", "name": "", "folder": "/x", "tabs": [{"id": "tb0", "name": "", "root": {"type": "row", "id": "tb0", "children": [
+            {"type": "block", "id": "p1", "content": {"terminal": "t1"}}
+        ]}}]},
+        {"id": SP, "name": "", "folder": "/h", "tabs": [{"id": TB, "name": "", "root": {"type": "row", "id": TB, "children": children}}]}
+    ]})
+}
+
+fn panel_block(id: &str, role: &str, file: &str, terminal: &str) -> Value {
+    json!({"type": "block", "id": id, "size": {"weight": 0.5},
+           "content": {"mod": "pjp-hub-panel", "props": {"file": file, "terminal": terminal, "role": role}}})
+}
+
+impl hello::Runner for Fake {
+    fn which(&self, name: &str) -> Option<PathBuf> {
+        self.present
+            .contains(name)
+            .then(|| PathBuf::from(format!("/fake/bin/{name}")))
+    }
+
+    fn run(&self, cmd: &Cmd) -> Result<Output> {
+        let mut argv = vec![cmd.program().to_string_lossy().into_owned()];
+        argv.extend(
+            cmd.get_args()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned()),
+        );
+        if let Some(input) = cmd.get_stdin() {
+            argv.push(String::from_utf8_lossy(input).into_owned());
+        }
+        self.calls.borrow_mut().push(argv.clone());
+        Ok(self.respond(&argv))
+    }
+
+    fn env(&self, key: &str) -> Option<String> {
+        self.env.get(key).cloned()
+    }
+
+    fn windows(&self) -> bool {
+        false
+    }
+
+    fn extras(&self) -> bool {
+        false
+    }
+
+    fn herdr_app_home(&self) -> Option<PathBuf> {
+        self.app_home.clone()
+    }
+}
+
+impl Runner for Fake {
+    fn cwd(&self) -> Result<PathBuf> {
+        Ok(self.tmp.0.clone())
+    }
+
+    fn now(&self) -> Result<Timestamp> {
+        // 2026-11-16T10:05:00+09:00 から、待った分だけ進む
+        Ok(Timestamp {
+            secs: 1_794_791_100 + self.clock.get(),
+            nanos: 0,
+        })
+    }
+
+    fn sleep(&self, d: Duration) {
+        self.slept.borrow_mut().push(d);
+        self.clock
+            .set(self.clock.get() + i64::try_from(d.as_millis().div_ceil(1000)).unwrap());
+    }
+}
+
+fn hub(hc: bool) -> Hub {
+    Hub {
+        root: PathBuf::from("hub-root"),
+        top: PathBuf::from("hub-root"),
+        worktree: true,
+        hc,
+    }
+}
+
+fn run_open(f: &Fake, dry_run: bool) -> (u8, String) {
+    let mut out = Vec::new();
+    let code = open(f, &f.ctx(), &f.files(), dry_run, &mut out).unwrap();
+    (code, String::from_utf8(out).unwrap())
+}
+
+fn read(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn pwsh_version_reads_major_and_minor() {
+    assert_eq!(pwsh_version("PowerShell 7.5.2\n"), Some((7, 5)));
+    assert_eq!(pwsh_version("PowerShell 7.3.0-preview.8"), Some((7, 3)));
+    assert_eq!(pwsh_version("PowerShell 7.2.24"), Some((7, 2)));
+    assert_eq!(pwsh_version("pwsh"), None);
+    assert_eq!(pwsh_version(""), None);
+}
+
+#[test]
+fn locate_finds_the_terminal_pane_in_ls() {
+    let f = Fake::new("locate");
+    let p = locate(&f.ls, T).unwrap();
+    assert_eq!(
+        p,
+        Place {
+            pane: TP.to_owned(),
+            space: SP.to_owned(),
+            tab: TB.to_owned(),
+            space_name: "ABC-7 panel を開く".to_owned(),
+        }
+    );
+    // sub-agent はペインを持たない。別のマシンの住所も、字が違えば当たらない
+    assert_eq!(locate(&f.ls, "t10"), None);
+    assert_eq!(locate(&f.ls, "vps/t9"), None);
+    assert_eq!(locate(&json!({}), T), None);
+}
+
+#[test]
+fn read_doc_finds_this_terminals_panel_panes() {
+    let file = "/s/hub-panel/panel.json";
+    let doc = doc_with(vec![json!({"type": "column", "id": "c1", "children": [
+        panel_block("psum", "summary", file, T),
+        panel_block("pq", "questions", file, T),
+        // ほかの端末の panel・写しの mod・端末の block は数えない
+        panel_block("pother", "summary", file, "t1"),
+        {"type": "block", "id": "pcopy", "content": {"mod": "pjp-hub-panel-try", "props": {"file": file, "terminal": T, "role": "summary"}}},
+        {"type": "block", "id": "pt", "content": {"terminal": "t12"}}
+    ]})]);
+    let v = read_doc(&doc, T, TP);
+    assert!(v.has_terminal);
+    assert_eq!(
+        v.panes,
+        vec![
+            PanelPane {
+                id: "psum".to_owned(),
+                role: "summary".to_owned(),
+                file: file.to_owned()
+            },
+            PanelPane {
+                id: "pq".to_owned(),
+                role: "questions".to_owned(),
+                file: file.to_owned()
+            },
+        ]
+    );
+    // ペインの id が違えば、この端末のペインは無いとみる (doc を当てにしない)
+    assert!(!read_doc(&doc, T, "pelse").has_terminal);
+}
+
+#[test]
+fn mod_knows_work_reads_only_the_head_comment() {
+    assert!(mod_knows_work("// type: \"work\"\nimport x from \"y\";\n"));
+    assert!(!mod_knows_work(
+        "// flow だけ\nimport x from \"y\";\n// type: \"work\"\n"
+    ));
+    assert!(!mod_knows_work("import x from \"y\";\n"));
+}
+
+#[test]
+fn initial_panel_has_the_tree_with_this_conversation() {
+    let v = initial_panel("ABC-7 panel を開く", Some("ABC-7"), true, "11/16 10:05");
+    assert_eq!(
+        v,
+        json!({"version": 1, "title": "ABC-7 panel を開く", "updated": "11/16 10:05", "sections": [
+            {"type": "work", "id": "work", "title": "チケット・進み具合・PR",
+             "rows": [{"id": "ABC-7", "title": "panel を開く", "who": "ハブ"}]}
+        ]})
+    );
+    // チケットの無いハブ: 行に id を書かない
+    let v = initial_panel("hub-a", None, true, "11/16 10:05");
+    assert_eq!(
+        v["sections"][0]["rows"][0],
+        json!({"title": "hub-a", "who": "ハブ"})
+    );
+    // 名前が無い: title はチケット、行は「この会話」
+    let v = initial_panel(" ", Some("ABC-7"), true, "x");
+    assert_eq!(v["title"], "ABC-7");
+    assert_eq!(v["sections"][0]["rows"][0]["title"], "この会話");
+    assert_eq!(initial_panel("", None, true, "x")["title"], "ハブ");
+    // 名前の頭がチケットの ID でなければ、名前のまま
+    assert_eq!(
+        initial_panel("ABC-77 x", Some("ABC-7"), true, "x")["sections"][0]["rows"][0]["title"],
+        "ABC-77 x"
+    );
+    // 進み具合の木を知らない mod: PR とチケットの一覧の節
+    let v = initial_panel("ABC-7 panel を開く", Some("ABC-7"), false, "x");
+    assert_eq!(
+        v["sections"],
+        json!([
+            {"type": "prs", "id": "prs", "title": "PR", "rows": []},
+            {"type": "tickets", "id": "tickets", "title": "チケット", "rows": [{"id": "ABC-7", "title": "panel を開く", "note": "ハブ"}]}
+        ])
+    );
+    let v = initial_panel("hub-a", None, false, "x");
+    assert_eq!(v["sections"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn prepare_skips_where_the_panel_is_not_used() {
+    let skip = |f: &Fake, hub: Option<&Hub>| match prepare(f, hub) {
+        Prep::Skip(why) => why,
+        Prep::Ready(_) => panic!("Skip でない"),
+    };
+    let mut f = Fake::new("prepare");
+    assert!(matches!(prepare(&f, Some(&hub(true))), Prep::Ready(c) if c.terminal == T));
+    assert!(skip(&f, None).contains("ハブの外"));
+    assert!(skip(&f, Some(&hub(false))).contains("旧 herdr"));
+    f.pwsh = "PowerShell 7.2.24\n".to_owned();
+    assert!(
+        skip(&f, Some(&hub(true))).contains("pwsh が 7.2"),
+        "{}",
+        skip(&f, Some(&hub(true)))
+    );
+    f.pwsh = "PowerShell 7.5.2\n".to_owned();
+    f.present.remove("pwsh");
+    assert!(skip(&f, Some(&hub(true))).contains("pwsh (PowerShell 7.3 以降) が PATH に無い"));
+    f.present.insert("pwsh");
+    f.present.remove("herdr-app");
+    assert!(skip(&f, Some(&hub(true))).contains("herdr-app が PATH に無い"));
+    f.present.insert("herdr-app");
+    f.present.remove("hc");
+    assert!(skip(&f, Some(&hub(true))).contains("hc が PATH に無い"));
+    f.present.insert("hc");
+    let real = f.app_home.take();
+    f.app_home = Some(f.tmp.0.join("no-herdr-app"));
+    assert!(skip(&f, Some(&hub(true))).contains("mod pjp-hub-panel の無いハブ"));
+    f.app_home = real;
+    f.env.remove("HC_TERMINAL_ID");
+    assert!(skip(&f, Some(&hub(true))).contains("hc の端末の外"));
+    f.env
+        .insert("T3CODE_THREAD_ID".to_owned(), "th1".to_owned());
+    assert!(skip(&f, Some(&hub(true))).contains("T3 Code の会話"));
+}
+
+#[test]
+fn opens_on_the_left_of_the_terminal_and_records_it() {
+    let f = Fake::new("open");
+    let files = f.files();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    let panel = files.panel.to_string_lossy().into_owned();
+    // 割る: この端末のペインを右に、role summary で
+    assert_eq!(
+        f.did("pane.split"),
+        vec![
+            json!({"direction": "right", "pane": TP, "mod": "pjp-hub-panel",
+                    "props": {"file": panel, "terminal": T, "role": "summary"}})
+        ]
+    );
+    // キーボードが新しいペインへ動いたので端末へ戻し、まとめを端末の左へ
+    assert_eq!(f.did("pane.focus"), vec![json!({"pane": TP})]);
+    assert_eq!(f.did("pane.swap"), vec![json!({"pane": NEW, "target": TP})]);
+    // 割る前に panel.json (と panel のフォルダ) がある (panel は開いたときにフォルダを見張り始める)
+    let v = read(&files.panel);
+    assert_eq!(v["title"], "ABC-7 panel を開く");
+    assert_eq!(v["updated"], "11/16 10:05");
+    assert_eq!(v["sections"][0]["type"], "work");
+    assert_eq!(
+        read(&files.panes),
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": NEW, "questions": null})
+    );
+    assert_eq!(
+        f.label_calls(),
+        vec![format!("hc label {T} pjp.panel={panel} --json")]
+    );
+    // 打つ順: 読む (端末・ls・doc) → 割る前の画面 → 割る → 割った後の画面 → 戻す → 入れ替え → label → 終わりの画面
+    let order: Vec<String> = f
+        .lines()
+        .into_iter()
+        .map(|l| l.split(" {").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            format!("hc get {T} --json"),
+            "herdr-app ls".to_owned(),
+            "hc connect".to_owned(),
+            "herdr-app status".to_owned(),
+            "herdr-app do pane.split".to_owned(),
+            "herdr-app status".to_owned(),
+            "herdr-app do pane.focus".to_owned(),
+            "herdr-app do pane.swap".to_owned(),
+            format!("hc label {T} pjp.panel={panel} --json"),
+            "herdr-app status".to_owned(),
+        ]
+    );
+    assert!(
+        out.contains(&format!(
+            "panel のまとめを開いた: ペイン {NEW} (端末のペイン {TP} の左)"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "返答にも 1 行で書く: まとめ {NEW} · file {panel} · terminal {T} · 端末のペイン {TP}"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("!!"), "{out}");
+    assert!(!out.contains("見ていない tab"), "{out}");
+}
+
+#[test]
+fn split_in_an_unseen_tab_asks_for_refocus_and_does_not_focus() {
+    // ユーザーは別の space を見ている。split は画面もキーボードも動かさない
+    let other = json!({"space": "sp0", "tab": "tb0", "focused_pane": "p1"});
+    let f = Fake::new("unseen").statuses(vec![other]);
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(
+        f.did("pane.focus").is_empty(),
+        "見ていない tab に focus を打った"
+    );
+    assert_eq!(f.did("pane.swap").len(), 1);
+    assert!(
+        out.contains(&format!(
+            "見ていない tab で割った ({NEW})。ユーザーが来たとき、キーボードは panel のペインに残る。裏で流す (run_in_background): pjp hub panel refocus --scratchpad '{}'",
+            f.files().scratchpad.display()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("!!"), "{out}");
+}
+
+#[test]
+fn already_open_with_the_same_file_fills_only_the_gaps() {
+    let mut f = Fake::new("same");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+    ]));
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(&files.panel, "{\"version\": 1, \"sections\": []}\n").unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(f.did("pane.split").is_empty(), "開いているのに割った");
+    assert!(
+        out.contains("panel のまとめはもう開いている (ペイン psum"),
+        "{out}"
+    );
+    // 控えと label の欠けを埋める (panel.json は書き換えない)
+    assert_eq!(
+        read(&files.panes),
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": "pq"})
+    );
+    assert_eq!(f.label_calls().len(), 1);
+    assert_eq!(read(&files.panel), json!({"version": 1, "sections": []}));
+    // 打ち直すと、もう何も書かない
+    let before = f.lines().len();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    let again: Vec<String> = f.lines()[before..].to_vec();
+    assert!(
+        again
+            .iter()
+            .all(|l| !l.starts_with("hc label") && !l.contains("pane.")),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn open_with_another_file_stops_without_splitting() {
+    let mut f = Fake::new("other");
+    f.doc = Some(doc_with(vec![panel_block(
+        "pold",
+        "summary",
+        "/old/hub-panel/panel.json",
+        T,
+    )]));
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(f.did("pane.split").is_empty());
+    assert!(f.label_calls().is_empty());
+    assert!(
+        out.contains("別の panel.json (/old/hub-panel/panel.json) で開いている (ペイン pold)"),
+        "{out}"
+    );
+    assert!(out.contains("開き直す・置き場所を移す"), "{out}");
+}
+
+#[test]
+fn unreadable_doc_with_a_record_does_not_split() {
+    let mut f = Fake::new("unknown");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    f.doc = None;
+    std::fs::create_dir_all(&files.scratchpad).unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": null}).to_string(),
+    )
+    .unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(f.did("pane.split").is_empty(), "確かめられないのに割った");
+    assert!(
+        out.contains("生きているかは確かめられない (doc.get が断った: core is busy)"),
+        "{out}"
+    );
+    // 控えがこの panel.json を指すので、label の欠けだけを埋める
+    assert_eq!(
+        f.label_calls(),
+        vec![format!("hc label {T} pjp.panel={panel} --json")]
+    );
+}
+
+#[test]
+fn doc_without_this_terminal_and_no_record_opens() {
+    let mut f = Fake::new("no-terminal");
+    f.doc = Some(json!({"spaces": []}));
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(
+        out.contains("note: まとめが開いているかを doc で確かめられない"),
+        "{out}"
+    );
+    assert_eq!(f.did("pane.split").len(), 1);
+}
+
+#[test]
+fn stale_record_waits_for_the_doc_once_then_opens() {
+    let f = Fake::new("stale");
+    let files = f.files();
+    std::fs::create_dir_all(&files.scratchpad).unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"summary": "pgone", "closing": ["px"]}).to_string(),
+    )
+    .unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(
+        *f.slept.borrow(),
+        vec![DOC_LAG],
+        "doc を読み直す前に 1 回だけ待つ"
+    );
+    assert_eq!(
+        f.lines()
+            .iter()
+            .filter(|l| l.starts_with("hc connect"))
+            .count(),
+        2
+    );
+    assert!(
+        out.contains("note: 控えのまとめ (pgone) はもう無い。開き直す"),
+        "{out}"
+    );
+    // 控えのほかの欄は残す
+    let rec = read(&files.panes);
+    assert_eq!(rec["summary"], NEW);
+    assert_eq!(rec["closing"], json!(["px"]));
+}
+
+#[test]
+fn split_failure_writes_no_record_or_label() {
+    let mut f = Fake::new("split-fail");
+    f.split = app_error("no pane \"pterm\"");
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(
+        out.contains("まとめのペインを開けない (herdr-app do pane.split: no pane \"pterm\")"),
+        "{out}"
+    );
+    assert!(!f.files().panes.exists());
+    assert!(f.label_calls().is_empty());
+    assert!(f.did("pane.swap").is_empty());
+}
+
+#[test]
+fn swap_is_retried_once_then_left_on_the_right() {
+    let f = Fake::new("swap");
+    f.swap_fails.set(1);
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(f.did("pane.swap").len(), 2);
+    assert!(!out.contains("!!"), "{out}");
+
+    let f = Fake::new("swap2");
+    f.swap_fails.set(2);
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(f.did("pane.swap").len(), 2, "2 回で止める");
+    assert!(out.contains("!!  まとめを端末の左へ移せない"), "{out}");
+    assert_eq!(
+        read(&f.files().panes)["summary"],
+        NEW,
+        "開いたので控えは書く"
+    );
+}
+
+#[test]
+fn focus_back_falls_back_to_the_terminal_once() {
+    let mut f = Fake::new("focus");
+    f.focus_fails = true;
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(
+        f.did("pane.focus"),
+        vec![json!({"pane": TP}), json!({"terminal": T})]
+    );
+    assert!(out.contains("!!  キーボードを pterm へ戻せない"), "{out}");
+}
+
+#[test]
+fn label_failure_is_a_failure_after_opening() {
+    let mut f = Fake::new("label");
+    f.label_fails = true;
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(out.contains("panel のまとめを開いた"), "{out}");
+    assert!(out.contains("!!  label pjp.panel を付けられない"), "{out}");
+    assert!(f.files().panes.exists());
+}
+
+#[test]
+fn existing_panel_json_is_kept_and_a_broken_one_is_flagged() {
+    let f = Fake::new("keep");
+    let files = f.files();
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(
+        &files.panel,
+        "{\"version\": 1, \"title\": \"前の\", \"sections\": []}",
+    )
+    .unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(read(&files.panel)["title"], "前の");
+    assert!(!out.contains("初めの中身を書いた"), "{out}");
+
+    let f = Fake::new("broken");
+    let files = f.files();
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(&files.panel, "{\"text\": \"a\nb\"}").unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("を JSON として読めない"), "{out}");
+    assert_eq!(
+        f.did("pane.split").len(),
+        1,
+        "壊れていても開く (会話が直す)"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&files.panel).unwrap(),
+        "{\"text\": \"a\nb\"}"
+    );
+}
+
+#[test]
+fn old_mod_gets_the_list_sections() {
+    let f = Fake::new("old-mod");
+    std::fs::write(
+        pjp_core::herdr::panel_mod_main(f.app_home.as_ref().unwrap()),
+        "// 進み具合 (type \"flow\")\nimport { View } from \"gpui-kit\";\n",
+    )
+    .unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    let v = read(&f.files().panel);
+    assert_eq!(v["sections"][0]["type"], "prs");
+    assert_eq!(
+        v["sections"].as_array().unwrap().len(),
+        1,
+        "チケットが無ければ prs だけ"
+    );
+}
+
+#[test]
+fn ticket_label_goes_into_the_tree_row() {
+    let f = Fake::new("ticket");
+    f.labels.borrow_mut()["pjp.ticket"] = json!("ABC-7");
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(
+        read(&f.files().panel)["sections"][0]["rows"][0],
+        json!({"id": "ABC-7", "title": "panel を開く", "who": "ハブ"})
+    );
+}
+
+#[test]
+fn dry_run_reads_but_writes_and_splits_nothing() {
+    let f = Fake::new("dry");
+    let (code, out) = run_open(&f, true);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("(--dry-run) 開くなら:"), "{out}");
+    assert!(out.contains("herdr-app do pane.split {"), "{out}");
+    assert!(!f.files().panel.exists());
+    assert!(!f.files().panes.exists());
+    assert!(f.label_calls().is_empty());
+    assert!(
+        f.lines().iter().all(|l| !l.starts_with("herdr-app do")),
+        "{:?}",
+        f.lines()
+    );
+}
+
+#[test]
+fn terminal_not_in_ls_is_a_failure() {
+    let mut f = Fake::new("not-in-ls");
+    f.ls = json!({"spaces": []});
+    let e = open(&f, &f.ctx(), &f.files(), false, &mut Vec::new()).unwrap_err();
+    assert!(
+        e.message().contains("herdr-app ls にこの端末 (t9) が無い"),
+        "{}",
+        e.message()
+    );
+}
+
+#[test]
+fn refocus_returns_the_keyboard_when_the_user_comes() {
+    let f = Fake::new("refocus").statuses(vec![
+        json!({"space": "sp0", "tab": "tb0", "focused_pane": "p1"}),
+        json!({"space": "sp0", "tab": "tb0", "focused_pane": "p1"}),
+        json!({"space": SP, "tab": TB, "focused_pane": NEW}),
+    ]);
+    let files = f.files();
+    std::fs::create_dir_all(&files.scratchpad).unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"terminalPane": TP, "summary": NEW, "questions": null}).to_string(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let code = refocus(&f, T, &files, 60, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(f.did("pane.focus"), vec![json!({"pane": TP})]);
+    assert_eq!(*f.slept.borrow(), vec![POLL, POLL]);
+    assert!(
+        out.contains(&format!("キーボードを {NEW} から {TP} へ戻した")),
+        "{out}"
+    );
+}
+
+#[test]
+fn refocus_leaves_the_keyboard_outside_the_panel() {
+    let f = Fake::new("refocus-leave")
+        .statuses(vec![json!({"space": SP, "tab": TB, "focused_pane": TP})]);
+    let files = f.files();
+    std::fs::create_dir_all(&files.scratchpad).unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"terminalPane": TP, "summary": NEW}).to_string(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    assert_eq!(refocus(&f, T, &files, 60, &mut out).unwrap(), exit::OK);
+    assert!(f.did("pane.focus").is_empty());
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .contains("キーボードは pterm にあった (戻さない)")
+    );
+}
+
+#[test]
+fn refocus_gives_up_after_the_minutes() {
+    let f = Fake::new("refocus-timeout").statuses(vec![
+        json!({"space": "sp0", "tab": "tb0", "focused_pane": "p1"}),
+    ]);
+    let mut out = Vec::new();
+    assert_eq!(refocus(&f, T, &f.files(), 1, &mut out).unwrap(), exit::OK);
+    assert!(f.did("pane.focus").is_empty());
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .contains("1 分のうちに、ユーザーがこの会話の tab に来なかった")
+    );
+    // 0.5 秒ごとに見る (偽の時計は 1 回の待ちで 1 秒進む)
+    assert_eq!(f.slept.borrow().len(), 60);
+}
+
+#[test]
+fn scratchpad_must_be_absolute() {
+    let e = check_scratchpad(None, Path::new("rel/dir")).unwrap_err();
+    assert_eq!(e.code(), exit::CONFIG);
+    assert!(
+        e.message().contains("--scratchpad は絶対パスで渡す"),
+        "{}",
+        e.message()
+    );
+    let abs = std::env::temp_dir().join("pjp-panel-scratch");
+    assert_eq!(check_scratchpad(None, &abs).unwrap(), pathx::native(&abs));
+}

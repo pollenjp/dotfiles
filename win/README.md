@@ -1670,7 +1670,12 @@ $p.ExitCode; Get-Content "$env:TEMP\herdr-app-check.out", "$env:TEMP\herdr-app-c
   `$x = (herdr-app …)`・`$null = herdr-app …` は待たずに次へ進み、出力は空・`$LASTEXITCODE` は前のコマンドの値のままで、herdr-app は後から書こうと
   して `failed printing to stdout: … (os error 232)` で panic する (2026-11-18。herdr-app 0.1.15・pwsh 7)。`check` は上の `Start-Process -Wait` の形でよい
 
-ハブの panel (`pjp-hub-panel`) の使い方 (ハブの Claude がすること。手順の正本は claude-skills の pjp-hc-hub の `references/panel.md`):
+ハブの panel (`pjp-hub-panel`) の使い方 (ハブの Claude がすること。手順の正本は dotfiles の skill pjp-hc-hub の `references/panel.md`):
+
+ハブの Claude は、まとめのペインを会話の一発目に `pjp hub panel open --scratchpad '<会話の scratchpad の絶対パス>'` の 1 手で開く
+(pjp-tools の道具が、初めの panel.json を書き、下の split と swap を打ち、キーボードを戻し、控えと label `pjp.panel` を書く。開いていれば
+開かない)。開かないまま会話を進めると、ハブの雛形の hook (`pjp mark hook prompt`・`stop`) が開くコマンドを知らせる。下は道具が中で打つ
+herdr-app の命令と、問いのペインの手:
 
 ```powershell
 # 会話の scratchpad に panel.json を書き、まとめのペインを開く。split は right と down だけなので、ハブの端末を right に split してまとめの

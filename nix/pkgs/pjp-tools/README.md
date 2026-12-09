@@ -6,7 +6,7 @@ ADR 124 (`docs/adr/124_*`) と spec (`docs/superpowers/specs/2026-11-28-hub-tool
 | crate | bin | 道具 |
 | --- | --- | --- |
 | `crates/pjp` | `pjp` | 入口。`pjp hub|child|mark|pack …` は同じディレクトリの `pjp-<道具>` を起こし、ほかの `pjp …` は private な claude-skills の shim (`pjp-skills`) へそのまま渡す |
-| `crates/pjp-hc-hub` | `pjp-hub` | `pjp hub init|check|guard|hello|bake` (ハブを作る・守る・会話の始めに点検する・panel の図を焼く) |
+| `crates/pjp-hc-hub` | `pjp-hub` | `pjp hub init|check|guard|hello|bake|panel` (ハブを作る・守る・会話の始めに点検する・panel の図を焼く・panel のまとめを開く) |
 | `crates/pjp-hc-child` | `pjp-child`・`pjp-mark`・`pjp-pack` | `pjp child …` (子を立てる・読む・送る・片付ける)・`pjp mark …` (space の名前と印)・`pjp pack …` (pack の JSON) |
 | `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・時刻・private な足し分があるか) |
 
