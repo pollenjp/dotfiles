@@ -4954,17 +4954,26 @@ dotfiles が入れる版は自動では上がらない (runner は差を知ら�
 
 揃えるときにすること (既定 MSI):
 
-1. 置き場所の中身の値 (`Tree`) と HKCU の MSI 登録 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` および
-   `HKCU\Software\pollenjp\op-reason`) を読み、入っている版・導入方式 (msi / zip)・Feature の状態を判定する (`op-reason.exe --version` は聞かない)
+1. 置き場所の中身の値 (`Tree`) と MSI の登録を読み、入っている版・導入方式 (msi / zip)・Feature の状態を判定する (`op-reason.exe --version` は聞かない)。
+   登録は Windows Installer の API (COM の `WindowsInstaller.Installer` の `RelatedProducts`) で、op-reason の MSI の UpgradeCode
+   (`{7B94B729-8D4C-469E-A8F6-71A79E160354}`) から ProductCode と版を引く (msiexec と同じ登録を見る。COM を使えないときだけ、HKCU・HKLM の
+   `Uninstall` と今のユーザーの `Installer\UserData\<SID>\Products\*\InstallProperties` を探す)。置き場所と Feature の状態は MSI が書く
+   `HKCU\Software\pollenjp\op-reason` から読む。per-user の MSI の登録は `HKCU\…\Uninstall` に出るとは限らず、前はそこだけを読んでいたので、
+   MSI で入れた後も「zip」と読んで毎回の apply が移行をやり直し、同じ ProductCode の `/i` が 1603 で落ちていた
 2. 導入・移行・入れ替えが必要なら、Release (`https://github.com/pollenjp/op-reason/releases/download/v<版>/op-reason-windows.msi`) から置き場所の
    隣 (`op-reason.download-<PID>.msi`) に落とし、SHA-256 が表の `Msi` と合うときだけ次へ進む (合わなければ落とした物を消して何も変えずに止まる)
 3. 管理下の SSH 中継が動いていれば安全に止める (承認ダイアログ表示中や管理外の `op-reason.exe` が動いていれば止めずに中断)
-4. 既存の zip 環境 (置き場所があるのに MSI 登録が無い) からの自動移行なら、旧ディレクトリを隣 (`op-reason.old-<PID>`) にバックアップ退避する
-   (ダウングレードや別ディレクトリからの移動時は既存 MSI を `msiexec /x <ProductCode> /qn /norestart` で外す)
+4. 置き場所に中身があれば (zip 環境からの自動移行も、MSI 版の入れ替えも)、旧ディレクトリを隣 (`op-reason.old-<PID>`) にバックアップ退避する。
+   登録済みの MSI が新しい MSI の MajorUpgrade で上がれないとき (登録の版が固定した版と同じ・新しい・読めない、または別の置き場所の登録) は、
+   先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す (外すのは Windows Installer の手元の控えで済み、入れたときの MSI は要らない。
+   登録がもう無い 1605 は外せたとみなす)。同じ版の MSI は同じ ProductCode なので、`/i` は入れ直し (再構成) になり、入れたときの MSI (消した
+   一時ファイル) を探して 1603 で落ちるため、同じ版の Feature を変えるときも外してから入れる
 5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v <ログ>` (`-PowerShellEntry` 時は
-   `PathPowerShellEntry` を追加、外すときは `REMOVE=PathPowerShellEntry`) でサイレント導入し、配置後のディレクトリが表の `Tree` と一致するかを確かめる。
-   失敗した場合、zip 移行で退避していた旧ディレクトリがあれば部分生成物を掃除して元通りに復元 (ロールバック) し、ログの場所と SAC フォールバック
-   (`Install-OpReason -Method zip` / `[opReason] installMethod = "zip"`) を案内して止める
+   `PathPowerShellEntry` を追加) でサイレント導入し、配置後のディレクトリが表の `Tree` と一致するかを確かめる。
+   `/x`・`/i` が落ちたり中身が合わなかったりしたら、入れかけた MSI の登録 (前からあって外していない登録 (MajorUpgrade の前の版) と違うもの) を
+   `/x` で外し、退避していた旧ディレクトリを元通りに復元 (ロールバック) し、ログの場所と SAC フォールバック
+   (`Install-OpReason -Method zip` / `[opReason] installMethod = "zip"`) を案内して止める。入れかけた登録を外せなければ、登録が残ったことと
+   外すコマンドを出す (登録だけが残って置き場所の中身と食い違わないように)
 6. 成功したらバックアップ・落とした MSI・ログを消し、止めた SSH 中継を起こし直してから状態を読み直して確かめる
 
 - 入れ替えや移行が要るときに置き場所の `op-reason.exe` が動いている (op の呼び出しの途中) と、何も変えずに止まって PID を出す (管理者
