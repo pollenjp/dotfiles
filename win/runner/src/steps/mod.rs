@@ -29,6 +29,7 @@ pub mod codex_files;
 pub mod codex_hooks;
 pub mod codex_skills;
 pub mod deploy;
+pub mod discord_settings;
 pub mod ensure;
 pub mod fancyzones;
 pub mod files;
@@ -309,6 +310,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // T3 Code のテレメトリの環境変数と settings.json (Windows にしか無い手順。T3 Code を入れるのは ps1 の手順 t3-code。dotfiles-private の
         // docs/adr/091_t3_code_opt_in_*)
         Box::new(t3_code_settings::T3CodeSettings),
+        // Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする (Windows にしか無い手順。Discord を入れるのは ensure の手順
+        // discord。dotfiles-private の docs/superpowers/specs/2026-12-09-win-discord-settings-design.md)
+        Box::new(discord_settings::DiscordSettings),
     ];
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
@@ -424,6 +428,7 @@ mod tests {
                 (98, "agy-herdr-app-skill"),
                 (98, "codex-hc-skill"),
                 (98, "codex-herdr-app-skill"),
+                (98, "discord-settings"),
                 (98, "google-ime"),
                 (98, "hc-skill"),
                 (98, "herdr-app-mods"),

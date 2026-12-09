@@ -14,6 +14,8 @@
 //! - panel の木の漏れ (mark/panel.rs): prompt は子の報告 (`<hc from=…>`) の PR の URL を控え、panel.json (label `pjp.panel`) の
 //!   進み具合の木に無ければ文脈で知らせる (止めない)。stop は子・子のチケット・控えた PR と木を比べ、まだ知らせていない漏れが
 //!   あれば 1 回だけ続けさせる (答え待ちの文脈と 1 つにまとめる。続けさせた回 (`stop_hook_active`) は比べない)
+//! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
+//!   開くコマンド (`pjp hub panel open`) を文脈に差し込み、stop はその会話で 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる)
 //!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
@@ -25,7 +27,7 @@ use pjp_core::exit;
 use pjp_core::text::{decode_text, json_ascii};
 use serde_json::{Value, json};
 
-use super::{LABEL_ASKED, LABEL_ASKING, USAGE, panel};
+use super::{LABEL_ASKED, LABEL_ASKING, USAGE, panel, panel_open};
 use crate::hc::{Hc, Runner, label_of};
 
 /// hook の hc の待ち (1 回ごと)。UserPromptSubmit の hook の既定の打ち切り (30 秒) より前に終える。
@@ -207,37 +209,45 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         noop(out);
         return;
     };
-    if !from_user(text) {
-        // 子の報告: PR の URL を控え、panel の木に無ければ文脈で知らせる (止めない。mark/panel.rs)
-        let ctx = panel::hc_report(text)
-            .filter(|(_, body)| !panel::pr_urls(body).is_empty())
-            .and_then(|_| this_terminal(r, note))
-            .and_then(|(_, id, term)| panel::on_report(r, &id, &term, text, note));
-        match ctx {
-            Some(ctx) => emit_prompt(out, fmt, &ctx),
-            None => noop(out),
-        }
+    let user = from_user(text);
+    // 子の報告の PR (控えて、panel の木に無ければ知らせる。mark/panel.rs)
+    let report =
+        !user && panel::hc_report(text).is_some_and(|(_, body)| !panel::pr_urls(body).is_empty());
+    // panel を使えるハブ (開いていなければ、最初の発言で開くコマンドを知らせる。mark/panel_open.rs)
+    let open = panel_open::usable(r);
+    if !(user || report || open) {
+        noop(out);
         return;
     }
     let Some((hc, id, term)) = this_terminal(r, note) else {
         noop(out);
         return;
     };
-    let Some(summary) = value_of(&term, LABEL_ASKING) else {
-        noop(out);
-        return;
-    };
-    let pairs = [
-        format!("{LABEL_ASKED}={summary}"),
-        format!("{LABEL_ASKING}="),
-    ];
-    if let Err(e) = hc.label(&id, &pairs) {
-        note(&format!("{e}。答え待ちの印は今のまま"));
-        noop(out);
-        return;
+    let mut parts = Vec::new();
+    if user && let Some(summary) = value_of(&term, LABEL_ASKING) {
+        let pairs = [
+            format!("{LABEL_ASKED}={summary}"),
+            format!("{LABEL_ASKING}="),
+        ];
+        match hc.label(&id, &pairs) {
+            Ok(_) => parts.push(prompt_context(summary, r.extras())),
+            Err(e) => note(&format!("{e}。答え待ちの印は今のまま")),
+        }
     }
-    let ctx = prompt_context(summary, r.extras());
-    emit_prompt(out, fmt, &ctx);
+    if report && let Some(ctx) = panel::on_report(r, &id, &term, text, note) {
+        parts.push(ctx);
+    }
+    if open
+        && let Some(ctx) =
+            panel_open::nudge(r, &hc, &id, &term, input, panel_open::Event::Prompt, note)
+    {
+        parts.push(ctx);
+    }
+    if parts.is_empty() {
+        noop(out);
+    } else {
+        emit_prompt(out, fmt, &parts.join("\n\n"));
+    }
 }
 
 /// 発言が届いたときの文脈を、CLI の形で書く。
@@ -300,6 +310,12 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         parts.push(stop_context(summary, r.extras()));
     }
     if let Some(ctx) = panel::on_stop(r, &id, &term, note) {
+        parts.push(ctx);
+    }
+    if panel_open::usable(r)
+        && let Some(ctx) =
+            panel_open::nudge(r, &hc, &id, &term, input, panel_open::Event::Stop, note)
+    {
         parts.push(ctx);
     }
     if parts.is_empty() {

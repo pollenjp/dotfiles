@@ -702,7 +702,7 @@ fn show_prints_labels() {
     let (code, out, _) = run(&f, &["show"]);
     assert_eq!(code, OK);
     assert!(out.starts_with("t8 (名前 hub)\n"), "{out}");
-    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.asked: -\n  pjp.panel: -\n  herdr.space: sp9"), "{out}");
+    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.asked: -\n  pjp.panel: -\n  pjp.panel.nudged: -\n  herdr.space: sp9"), "{out}");
     assert!(out.contains("  状態: idle"), "{out}");
 }
 
@@ -1098,7 +1098,7 @@ fn show_prints_asked() {
     let (code, out, _) = run(&f, &["show"]);
     assert_eq!(code, OK);
     assert!(
-        out.contains("  pjp.asking: -\n  pjp.asked: 案 A\n  pjp.panel: -\n  herdr.space:"),
+        out.contains("  pjp.asking: -\n  pjp.asked: 案 A\n  pjp.panel: -\n  pjp.panel.nudged: -\n  herdr.space:"),
         "{out}"
     );
 }

@@ -15,7 +15,8 @@
 //! pjp mark panel '<panel.json>' [--terminal <t>]           pjp.panel=<パス> を付ける (ハブが panel のまとめを開いたとき。hook が
 //!                                                          panel の木の漏れを比べる先。mark/panel.rs)
 //! pjp mark panel --clear [--terminal <t>]                  pjp.panel を外す
-//! pjp mark hook prompt|stop                                Claude Code の UserPromptSubmit・Stop の hook (mark/hook.rs)
+//! pjp mark hook prompt|stop                                Claude Code の UserPromptSubmit・Stop の hook (mark/hook.rs。panel を開いて
+//!                                                          いない会話に開かせるのは mark/panel_open.rs)
 //! ```
 //!
 //! pjp-spaces は、pjp.asking のある会話と、status が blocked (確認の画面)・error の会話の印の先頭に ❓ を出す。status の done
@@ -64,10 +65,13 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark panel --clear [--terminal <t>]                   pjp.panel を外す
   pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
                                                             ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる。
-                                                            子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる
+                                                            子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる。
+                                                            panel を使えるハブで panel のまとめを開いていなければ (pjp.panel が無い)、最初の
+                                                            発言で開くコマンド (pjp hub panel open) を文脈で知らせる
   pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。pjp.asked が残っていれば 1 回だけ
                                                             ターンを続けさせ、answered か asking を打たせる (2 回目は外す)。panel の木に
-                                                            無い子・子のチケット・控えた PR があれば、同じ漏れでは 1 回だけ続けさせる
+                                                            無い子・子のチケット・控えた PR があれば、同じ漏れでは 1 回だけ続けさせる。
+                                                            panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる
 
 端末を省くとこの端末 ($HC_TERMINAL_ID)。--checkout はこのマシンの端末のうち、cwd がそのパスの下のもの全部。
 名前は '<主題>' (ハブ。チケットがあれば 'TKT-n <主題>' と ID を頭に) の形。印 (❓・🌱・🌳・🔄・👀・🗑️・🎬) で始めない。
@@ -102,6 +106,9 @@ pub const LABEL_ASKED: &str = "pjp.asked";
 /// panel (herdr-app の mod pjp-hub-panel) の panel.json の絶対パス。ハブが panel のまとめを開いたときに `pjp mark panel` で付け、
 /// hook (`pjp mark hook prompt|stop`) が panel の木の漏れを比べる先 (mark/panel.rs)。pjp-spaces は読まない。
 pub const LABEL_PANEL: &str = "pjp.panel";
+/// panel のまとめを開いていない会話に、開くよう知らせた hook (`prompt`・`stop` をカンマでつなぐ。mark/panel_open.rs)。同じ hook
+/// からは二度と知らせない。pjp-spaces は読まない。
+pub const LABEL_PANEL_NUDGED: &str = "pjp.panel.nudged";
 
 /// pjp-spaces がホバーに出す問いの要旨の字数 (main.js の ASK_MAX と同じ)。これより長い要旨には note を出す。
 const ASKING_TIP_MAX: usize = 60;
@@ -668,6 +675,7 @@ fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
         LABEL_ASKING,
         LABEL_ASKED,
         LABEL_PANEL,
+        LABEL_PANEL_NUDGED,
         "herdr.space",
         "herdr.tab",
     ] {
@@ -687,6 +695,7 @@ fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
 
 mod hook;
 pub mod panel;
+mod panel_open;
 pub mod video;
 
 #[cfg(test)]

@@ -1165,3 +1165,280 @@ fn prompt_in_a_child_conversation_does_not_record_prs() {
             .exists()
     );
 }
+
+// ---- panel を開いていない会話 (mark/panel_open.rs) ----------------------------------------------------------------
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use pjp_core::herdr::OPEN_COMMAND;
+
+/// panel を開いていない会話の場面。
+#[derive(Clone, Copy)]
+struct Open {
+    /// cwd がハブの中か (git config pjp.devtracker.repo があり、origin が無い)。
+    hub: bool,
+    /// herdr-app の home に mod pjp-hub-panel の main.js があるか。
+    with_mod: bool,
+    /// hc label が落ちる。
+    label_fails: bool,
+}
+
+impl Default for Open {
+    fn default() -> Self {
+        Self {
+            hub: true,
+            with_mod: true,
+            label_fails: false,
+        }
+    }
+}
+
+/// panel を使えるハブ (mod・herdr-app・pwsh がある) の会話。label は hc label で書き換わる (同じ入れ物を返す)。
+fn open_fake(stdin: &[u8], labels: Value, o: Open) -> (Fake, Rc<RefCell<Value>>) {
+    let state = Rc::new(RefCell::new(labels));
+    let s = Rc::clone(&state);
+    let f = Fake::new(move |argv| {
+        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+        match a.as_slice() {
+            ["hc", "get", addr, ..] => ok(&json!({
+                "address": addr, "name": "hub", "state": "live", "labels": *s.borrow(),
+                "parent": null, "status": {"state": "working"},
+            })
+            .to_string()),
+            ["hc", "label", _, pairs @ .., "--json"] => {
+                if o.label_fails {
+                    return fail(1, r#"{"error":{"kind":"internal","message":"boom"}}"#);
+                }
+                for p in pairs {
+                    let (k, v) = p.split_once('=').unwrap();
+                    let mut labels = s.borrow_mut();
+                    if v.is_empty() {
+                        labels.as_object_mut().unwrap().remove(k);
+                    } else {
+                        labels[k] = json!(v);
+                    }
+                }
+                ok("{}")
+            }
+            ["git", "-C", _, "config", "--get", "pjp.devtracker.repo"] => {
+                if o.hub {
+                    ok("~/h\n")
+                } else {
+                    fail(1, "")
+                }
+            }
+            ["git", "-C", _, "remote"] => ok(""),
+            _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
+        }
+    })
+    .env("HC_TERMINAL_ID", "t8")
+    .stdin(stdin);
+    if o.with_mod {
+        let main = pjp_core::herdr::panel_mod_main(&f.base().join("herdr-app"));
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::write(&main, "// pjp-hub-panel\n").unwrap();
+    }
+    (f, state)
+}
+
+fn context_of(out: &str) -> String {
+    output_json(out)["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn git_calls(f: &Fake) -> usize {
+    f.calls().iter().filter(|c| c[0] == "git").count()
+}
+
+#[test]
+fn prompt_points_a_hub_without_panel_to_the_open_command_once() {
+    let (f, labels) = open_fake(&prompt_input("最初の質問"), json!({}), Open::default());
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    let ctx = context_of(&out);
+    assert!(
+        ctx.starts_with("pjp mark hook prompt: この会話は panel"),
+        "{ctx}"
+    );
+    assert!(ctx.contains(OPEN_COMMAND), "{ctx}");
+    assert_eq!(
+        label_calls(&f),
+        [["hc", "label", "t8", "pjp.panel.nudged=prompt", "--json"]]
+    );
+    assert_eq!(labels.borrow()["pjp.panel.nudged"], "prompt");
+    // 次の発言では、もう知らせない (hc を 1 回読むだけ。git も打たない)
+    let calls = f.calls().len();
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.is_empty(), "{out}");
+    let again: Vec<Vec<String>> = f.calls()[calls..].to_vec();
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(again[0][1], "get");
+}
+
+#[test]
+fn prompt_merges_the_answer_and_the_panel_contexts() {
+    let (f, _) = open_fake(
+        &prompt_input("案 A で"),
+        json!({"pjp.role": "hub", "pjp.asking": "案を選ぶ"}),
+        Open::default(),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    let ctx = context_of(&out);
+    let parts: Vec<&str> = ctx.split("\n\n").collect();
+    assert_eq!(parts.len(), 2, "{ctx}");
+    assert!(
+        parts[0].contains("答え待ちの印 (❓。label pjp.asking) を外し"),
+        "{ctx}"
+    );
+    assert!(parts[1].contains(OPEN_COMMAND), "{ctx}");
+}
+
+#[test]
+fn prompt_from_a_child_report_also_counts_as_the_first() {
+    let (f, _) = open_fake(
+        &prompt_input("<hc from=\"host-a/t13\">ABC-2: 進んだ</hc>"),
+        json!({}),
+        Open::default(),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(context_of(&out).contains(OPEN_COMMAND), "{out}");
+}
+
+#[test]
+fn panel_nudge_is_skipped_where_it_does_not_apply() {
+    // panel を開いている (label pjp.panel がある): git も打たない
+    let (f, _) = open_fake(
+        &prompt_input("x"),
+        json!({"pjp.panel": "/s/hub-panel/panel.json"}),
+        Open::default(),
+    );
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(git_calls(&f), 0);
+    // mod の無いハブ (Linux のハブ・子のマシン): 子の報告では hc も打たない
+    let (f, _) = open_fake(
+        &prompt_input("<hc from=\"host-a/t13\">x</hc>"),
+        json!({}),
+        Open {
+            with_mod: false,
+            ..Open::default()
+        },
+    );
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.is_empty(), "{out}");
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+    // pwsh (PowerShell 7) か herdr-app が PATH に無い
+    for missing in ["pwsh", "herdr-app"] {
+        let (f, _) = open_fake(&prompt_input("x"), json!({}), Open::default());
+        let f = f.without(missing);
+        let (_, out, _) = hook(&f, &["prompt"]);
+        assert!(out.is_empty(), "{missing}: {out}");
+    }
+    // 子の会話
+    let (f, _) = open_fake(
+        &prompt_input("x"),
+        json!({"pjp.role": "child"}),
+        Open::default(),
+    );
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(git_calls(&f), 0);
+    // ハブの外 (repo の checkout など)
+    let (f, _) = open_fake(
+        &prompt_input("x"),
+        json!({}),
+        Open {
+            hub: false,
+            ..Open::default()
+        },
+    );
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.is_empty(), "{out}");
+    assert!(label_calls(&f).is_empty());
+}
+
+#[test]
+fn panel_nudge_needs_a_hc_terminal() {
+    // T3 Code の会話 (HC_TERMINAL_ID が無い)
+    let (f, _) = open_fake(&prompt_input("x"), json!({}), Open::default());
+    let f = f.env("HC_TERMINAL_ID", "");
+    let (code, out, _) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK);
+    assert!(out.is_empty(), "{out}");
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+}
+
+#[test]
+fn stop_continues_once_to_open_the_panel() {
+    let (f, labels) = open_fake(
+        &stop_input(false),
+        json!({"pjp.panel.nudged": "prompt"}),
+        Open::default(),
+    );
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.starts_with("pjp mark hook stop: この会話は panel"),
+        "{ctx}"
+    );
+    assert!(ctx.contains(OPEN_COMMAND), "{ctx}");
+    assert_eq!(labels.borrow()["pjp.panel.nudged"], "prompt,stop");
+    // 次のターンの終わりでは止めない
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "{out}");
+
+    // 続けさせた回 (stop_hook_active) は知らせない
+    let (f, _) = open_fake(&stop_input(true), json!({}), Open::default());
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "{out}");
+    assert!(label_calls(&f).is_empty());
+}
+
+#[test]
+fn panel_nudge_shapes_for_antigravity_and_codex() {
+    let (f, _) = open_fake(&agy_pre_invocation("最初"), json!({}), Open::default());
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    let msg = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg.contains(OPEN_COMMAND), "{msg}");
+    // 同じターンに PreInvocation がまた呼ばれても、もう知らせない
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert_eq!(out.trim(), "{}");
+
+    let (f, _) = open_fake(&codex_stop_input(false), json!({}), Open::default());
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["decision"], "block");
+    assert!(v["reason"].as_str().unwrap().contains(OPEN_COMMAND), "{v}");
+}
+
+#[test]
+fn panel_nudge_still_speaks_when_the_label_cannot_be_written() {
+    let (f, _) = open_fake(
+        &prompt_input("x"),
+        json!({}),
+        Open {
+            label_fails: true,
+            ..Open::default()
+        },
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK);
+    assert!(context_of(&out).contains(OPEN_COMMAND), "{out}");
+    assert!(err.contains("pjp.panel.nudged は残せない"), "{err}");
+}

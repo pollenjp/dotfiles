@@ -2300,6 +2300,7 @@ mod tests {
             "pjp-hc-hub",
             "pjp-hc-child",
             "pjp-hc-hub-panel",
+            "pjp-hc-hub-panel-qa",
             "pjp-pack-hc",
         ] {
             assert!(!minimum.skill_on(name), "{name}");
@@ -2319,6 +2320,7 @@ mod tests {
                 "pjp-hc-child",
                 "pjp-hc-hub",
                 "pjp-hc-hub-panel",
+                "pjp-hc-hub-panel-qa",
                 "pjp-pack-hc"
             ]
         );

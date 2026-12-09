@@ -47,6 +47,10 @@ pub trait Runner {
     }
     /// private な足し分 (claude-skills の `pjp-skills`。[`pjp_core::extras`]) があるか。あれば足し分の案内 (pjp ticket など) も出す。
     fn extras(&self) -> bool;
+    /// herdr-app の home ([`pjp_core::herdr::app_home`]。ハブの panel の mod があるかを見る)。テストの偽物は砂場の中を返す。
+    fn herdr_app_home(&self) -> Option<PathBuf> {
+        pjp_core::herdr::app_home().ok()
+    }
     /// このマシンが Windows か (`--on local` の探り・worktree・argv の組み方が変わる)。
     fn windows(&self) -> bool {
         cfg!(windows)

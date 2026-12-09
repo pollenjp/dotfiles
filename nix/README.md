@@ -5086,7 +5086,7 @@ claude-skills の作業クローンなので **commit / push しないと他の�
 
 #### ハブと子の土台の skill（claude-skills に同じ名前がある間は譲る）
 
-ハブと子の skill（`pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel` と hc の pack の入口 `pjp-pack-hc`）は、公開できる土台を
+ハブと子の skill（`pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa` と hc の pack の入口 `pjp-pack-hc`）は、公開できる土台を
 `nix/files/claude/skills/` に置いた（private な足し分は claude-skills の `pjp-hc-hub-private`・`pjp-hc-child-private`。dotfiles-private の
 ADR 124）。どのホストに置くかは `nix/lib/groups.nix` の `skills` の表で決まる（Linux は hc が入るホスト `dotfiles.herdrCore.enable`。
 表の道具が off のホストには置かない。Windows の runner も同じ表の Windows の並びで決める）。
