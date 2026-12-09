@@ -2218,6 +2218,20 @@ dotfiles-private の ADR 144 (`docs/adr/144_win_herdr_app_convo_tree_*`)。木�
 - space の行の下にその space のペインを tab の順に並べ、agent の端末のペインの下に、その端末を `parent` に持つ端末を作った順に入れ子にする。
   別の space にいればその space の行、ペインの無い端末 (`hc run --bg`・ペインの無い sub-agent) なら端末の行 (押すと `terminal.peek`)。1 つの
   space は木に 1 回だけ出す
+- 親の無い space を寄せる。`herdr-app do space.new` で立てた端末には hc の `parent` が付かず (`hc run` で立てた端末は、打った端末が `parent`
+  になる)、hc には後から `parent` を付ける手が無いので、そのままでは「その他」に落ちる。mod は次の順で寄せる:
+  1. **明示の親** (label `pjp.parent`): hc の `parent` の無い端末に label `pjp.parent=<住所>` があり、その住所の端末が生きていれば、hc の `parent`
+     と同じに扱う (その端末のペインの下に入れ子にする。別の space にいればその space の行、ペインの無い端末なら端末の行)。住所は hc の `parent`
+     と同じ形 (herdr-app のいるマシンから見た住所。このマシンの端末は `t42`、WSL などほかのマシンの端末は `u24/t10`)。hc の `parent` があれば
+     そちらが先。後から寄せるには `hc label u24/t10 pjp.parent=t42` と打つ
+  2. **チケット ID**: 1 の後にもどの木にも入らない space のうち、生きている端末が 1 つ以上あり、チケット ID を持つもの (space の名前の頭の ID。
+     `pjp mark name` と同じ形で `TKT-1431 aws (u24)` のように `TKT-n`・`WRK-TKT-n` と空白。名前に無ければ、space の中の生きている端末の label
+     `pjp.ticket` で、1 種類のときだけ) を、同じ ID の `pjp.ticket` を持つ生きている `pjp.role=hub` の端末 (会話) がちょうど 1 つなら、その端末の
+     ペインの下の子の末尾に子の space として入れる。0 個・2 個以上なら寄せない
+  3. どちらでもない space は今までどおり「その他」
+
+  寄せた space の行は、中が空の端末 (`bash` だけなど) で子の行が無くても出し、名前のホバーに「チケット ID TKT-1431 で t42 の会話の下に寄せた」の
+  ように寄せ方を出す (rail では印のホバーの末尾)。2 行目の印 (`marks.js`) は hc の `parent` だけを見るので、`pjp.parent` で寄せた子に 🌱・↑ は付かない
 - ハブの panel のペイン (mod `pjp-hub-panel`) は、`panes()` に mod の名前しか出ないので、同じ tab で端末のペインより前なら panel (まとめ) とみて
   木に出さず、後ろなら「問い」の行で出す (ハブはまとめを端末の左、問いを右に開く。問いは答えを待つ間だけ開くので、答え待ちの印になる)
 - 字と行は、木の一番上の段 (根の行) と一段下より下の行とで大きさを分け、倍率を `main.js` の頭の定数 `SCALE` (`top`・`below`・`lead` (行間))

@@ -35,6 +35,16 @@
 //   accent を薄くした色にし (#rrggbb でない theme では raised)、名前を太くする
 // - 選んでいる行 (今出している space (spaces() の active) の行と、キーボードのあるペイン (focused() の pane) の行) は、theme の blocked
 //   (赤。無ければ ansi1) の 1.5px の枠で囲む (rail の印も)。根の行の accent の背景と重なっても、枠の色で見分ける
+// - 親の無い space を寄せる (herdr-app do space.new で立てた端末には hc の parent が付かず、hc には後から付ける手も無いため):
+//   - 明示の親: hc の parent の無い端末に label pjp.parent=<住所> があり、その住所の端末が生きていれば、hc の parent と同じに扱う (根の見分け・
+//     入れ子・同じ space の親の見分けのどれも)。住所は hc の parent と同じ形 (このマシンの端末は t42、ほかは u24/t10)。hc の parent があれば
+//     そちらが先 (親が終わっていても label は見ない)。後から hc label u24/t10 pjp.parent=t42 と打てば寄る
+//   - チケット ID: 上の木づくりの後にもどの木にも入らない space のうち、生きている端末が 1 つ以上あり、チケット ID を持つもの (space の名前の頭の
+//     ID。pjp mark name と同じ形で TKT-n・WRK-TKT-n と空白。無ければ space の中の生きている端末の label pjp.ticket で、1 種類のときだけ) を、
+//     その ID の pjp.ticket を持つ生きている pjp.role=hub の端末がちょうど 1 つで、木に出ていれば、その端末のペインの行 (ペインが無ければ端末の
+//     行) の子の末尾に子の space として足す (spaces() の順)。0 個・2 個以上・その会話自身の space なら寄せない
+//   - 寄せた space の行は、中が空の端末だけで子の行が無くても出し、名前のホバー (rail では印のホバーの末尾) に寄せ方と寄せた先の端末を出す
+//     (adoptedTip)。2 行目の印 (marks.js。pjp-spaces と同じ計算) は hc の parent だけを見るので、pjp.parent で寄せた子に 🌱・↑ は付かない
 // - どの会話の木にも入らない space は、木の下の 1 つの節「その他 N」(既定で畳む) に spaces() の順で出す (その中でも子の space は入れ子)
 // - 押すと: space の行は space.select、ペインの行は pane.focus、ペインの無い端末の行は terminal.peek。行の頭の ▾ / ▸ で畳む (畳んだ行は
 //   この mod の localStorage に残す。消えた行の分は、次に畳むときに捨てる)
@@ -297,6 +307,28 @@ export function isHubWorktreeFolder(folder, opts) {
   return matchesWorktreeBase(folder, DEFAULT_WORKTREE_DIR, userHome);
 }
 
+// 端末の明示の親の label (hc の parent が無い端末だけに効く。値は hc の parent と同じ形の住所: このマシンの端末は t42、ほかは u24/t10)
+export const PARENT_LABEL = "pjp.parent";
+// space の名前の頭のチケット ID (pjp mark name の ticket_of・marks.js の TICKET と同じ形: TKT-n・WRK-TKT-n)
+const TICKET_HEAD = /^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-[0-9]+)(?:\s|$)/;
+
+/**
+ * 親の無い space を寄せるチケット ID: space の名前の頭の ID、無ければ space の中の生きている端末の label pjp.ticket (1 種類のときだけ)。
+ * @param {any} s space
+ * @param {any[]} inside その space にいる生きている端末
+ * @returns {string | null}
+ */
+export function ticketOfSpace(s, inside) {
+  const head = String(s?.name ?? "").trim().match(TICKET_HEAD)?.[1];
+  if (head) return head;
+  const ids = new Set();
+  for (const x of inside ?? []) {
+    const id = labelsOf(x)["pjp.ticket"];
+    if (typeof id === "string" && id.trim()) ids.add(id.trim());
+  }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
 /**
  * 会話の木。
  * @param {any[]} ts terminals()
@@ -306,7 +338,8 @@ export function isHubWorktreeFolder(folder, opts) {
  * @returns {{ groups: Group[], other: Group }} groups は根の群 (マシンごと)、other はどの会話の木にも入らない space の節
  *
  * @typedef {{ kind: "group", key: string, label: string, machine: string | null, children: Space[] }} Group
- * @typedef {{ kind: "space", key: string, space: any, children: (Pane | Sub)[] }} Space
+ * @typedef {{ kind: "space", key: string, space: any, children: (Pane | Sub)[],
+ *   adopted?: { by: "parent" | "ticket", parent: string, ticket?: string } }} Space adopted は hc の parent でなく寄せて入れた space (寄せ方と寄せた先の端末)
  * @typedef {{ kind: "pane", key: string, pane: any, term: any, program: any, role: "agent" | "last" | "terminal" | "panel" | "question" | "mod",
  *   last: { key: string, name: string, icon: string | null, tint: boolean } | null, children: (Space | Sub)[] }} Pane
  * @typedef {{ kind: "sub", key: string, term: any, children: (Space | Sub)[] }} Sub
@@ -333,21 +366,32 @@ export function convoTree(ts, sp, ps, opts) {
     const labeled = qualify(labelsOf(x)["herdr.space"]);
     return labeled && spaceById.has(labeled) ? labeled : null;
   };
+  // 端末の親: hc の parent、無ければ label pjp.parent (明示の親。その住所の端末が生きているときだけ。herdr-app do space.new で立てた端末には
+  // hc の parent が付かず、hc には後から付ける手が無いので、hc label <端末> pjp.parent=<親の住所> で付ける)
+  const parentOf = (x) => {
+    if (x.parent) return x.parent;
+    const want = labelsOf(x)[PARENT_LABEL];
+    if (typeof want !== "string" || !want.trim() || want.trim() === x.address) return null;
+    const p = terminal.get(want.trim());
+    return p && isLive(p) ? p.address : null;
+  };
   const kidsOf = new Map();
   for (const x of live) {
-    if (!x.parent) continue;
-    if (!kidsOf.has(x.parent)) kidsOf.set(x.parent, []);
-    kidsOf.get(x.parent).push(x);
+    const up = parentOf(x);
+    if (!up) continue;
+    if (!kidsOf.has(up)) kidsOf.set(up, []);
+    kidsOf.get(up).push(x);
   }
   for (const list of kidsOf.values()) list.sort(byAddress);
   const kids = (x) => kidsOf.get(x.address) ?? [];
   const role = (x) => labelsOf(x)["pjp.role"];
   const liveParent = (x) => {
-    const p = x.parent ? terminal.get(x.parent) : null;
+    const up = parentOf(x);
+    const p = up ? terminal.get(up) : null;
     return Boolean(p && isLive(p));
   };
   // 生きている親のいる端末は根にしない (pjp.role=hub でも、親の下に入れ子にする)
-  const isRoot = (x) => !liveParent(x) && (role(x) === "hub" || (!x.parent && !role(x) && kids(x).some((k) => role(k) === "child")));
+  const isRoot = (x) => !liveParent(x) && (role(x) === "hub" || (!parentOf(x) && !role(x) && kids(x).some((k) => role(k) === "child")));
 
   const used = new Set(); // 木に出した space
   const seen = new Set(); // 木に出した端末
@@ -360,6 +404,8 @@ export function convoTree(ts, sp, ps, opts) {
       const at = spaceOf(k);
       if (at && at !== here) {
         const n = spaceNode(at);
+        // hc の parent でなく label pjp.parent でつないだ子の space には、寄せた印を付ける (ホバーの文)
+        if (n && !k.parent) n.adopted = { by: "parent", parent: x.address };
         if (n) out.push(n);
         continue;
       }
@@ -414,7 +460,8 @@ export function convoTree(ts, sp, ps, opts) {
     // ペインに映っていない端末のうち、この space にいて親が同じ space にいないもの
     for (const x of live) {
       if (seen.has(x.address) || paneOf.has(x.address) || spaceOf(x) !== id) continue;
-      const parent = x.parent ? terminal.get(x.parent) : null;
+      const up = parentOf(x);
+      const parent = up ? terminal.get(up) : null;
       if (parent && isLive(parent) && spaceOf(parent) === id) continue;
       seen.add(x.address);
       const n = { kind: "sub", key: `term:${x.address}`, term: x, children: below(x, id) };
@@ -452,12 +499,49 @@ export function convoTree(ts, sp, ps, opts) {
     const n = spaceNode(s.id);
     if (n) groupFor(s.machine || machineOf(s.id)).children.push(n);
   }
+  // まだどの木にも入らない space を、チケット ID で同じ ID の会話 (pjp.role=hub で pjp.ticket が同じ生きている端末) の下に寄せる。ID は space の名前の
+  // 頭 (pjp mark name と同じ形)、無ければ space の中の生きている端末の pjp.ticket (1 種類のときだけ)。会話がちょうど 1 つのときだけ寄せ、0 個・
+  // 2 個以上なら寄せない (その他に残す)。寄せる先は会話の端末のペインの行 (ペインが無ければ端末の行) の子の末尾
+  const hubsOf = new Map();
+  for (const x of live) {
+    const id = labelsOf(x)["pjp.ticket"];
+    if (role(x) !== "hub" || typeof id !== "string" || !id) continue;
+    if (!hubsOf.has(id)) hubsOf.set(id, []);
+    hubsOf.get(id).push(x);
+  }
+  const placed = new Map(); // 端末の address → 木の中のその端末の行 (ペインの行か端末の行)
+  const walk = (n) => {
+    if ((n.kind === "pane" || n.kind === "sub") && n.term && !placed.has(n.term.address)) placed.set(n.term.address, n);
+    n.children.forEach(walk);
+  };
+  groups.forEach(walk);
+  for (const s of spaceList) {
+    if (!s || used.has(s.id) || !liveSpaces.has(s.id)) continue;
+    const id = ticketOfSpace(s, live.filter((x) => spaceOf(x) === s.id));
+    const hubs = id ? (hubsOf.get(id) ?? []) : [];
+    if (hubs.length !== 1 || spaceOf(hubs[0]) === s.id) continue;
+    const at = placed.get(hubs[0].address);
+    if (!at) continue;
+    const n = spaceNode(s.id);
+    if (!n) continue;
+    n.adopted = { by: "ticket", ticket: id, parent: hubs[0].address };
+    at.children.push(n);
+    walk(n);
+  }
   for (const g of groups) {
     g.children.sort((a, b) => (spaceIndex.get(a.space.id) ?? Number.MAX_SAFE_INTEGER) - (spaceIndex.get(b.space.id) ?? Number.MAX_SAFE_INTEGER));
   }
   groups.sort((a, b) => (a.machine === null ? -1 : b.machine === null ? 1 : a.machine < b.machine ? -1 : a.machine > b.machine ? 1 : 0));
   const other = { kind: "group", key: OTHER, label: "その他", machine: null, children: spaceList.map((s) => spaceNode(s.id)).filter(Boolean) };
   return { groups: groups.filter((g) => g.children.length > 0), other };
+}
+
+// 寄せた space の行のホバーの文 (hc の parent でつながった space は空)
+export function adoptedTip(n) {
+  const a = n?.adopted;
+  if (!a) return "";
+  if (a.by === "ticket") return `チケット ID ${a.ticket} で ${a.parent} の会話の下に寄せた (hc の親が無い space)`;
+  return `label ${PARENT_LABEL} で ${a.parent} の下に寄せた (hc の親が無い端末)`;
 }
 
 /**
@@ -993,7 +1077,16 @@ export default class ConvoTree extends View {
           .text_size(z.text.space)
           .child(this.chevron(r, t, z))
           .child(div().mr(2 * z.f).child(this.avatar(s, z.icon.avatar, t)))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).when(root, (e) => e.font_semibold()).child(s.name)),
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .text_color(t.foreground)
+              .when(root, (e) => e.font_semibold())
+              .when(Boolean(adoptedTip(r.node)), (e) => e.tooltip(`${s.name}\n${adoptedTip(r.node)}`))
+              .child(s.name),
+          ),
       )
       .when(Boolean(m), (el) =>
         el
@@ -1110,7 +1203,7 @@ export default class ConvoTree extends View {
     if (n.kind === "space") {
       const s = n.space;
       const m = marks.get(s.id);
-      const tip = [s.name, m?.text, ...(m?.videos ?? []).map((v) => v.text)].filter(Boolean).join("\n");
+      const tip = [s.name, m?.text, ...(m?.videos ?? []).map((v) => v.text), adoptedTip(n)].filter(Boolean).join("\n");
       return cell(
         h_flex()
           .id(`space-${s.id}`)
