@@ -66,6 +66,7 @@ pub mod ssh_known_hosts;
 pub mod sshd_allow;
 pub mod sshd_keys;
 pub mod starship_init;
+pub mod superpowers_skills;
 pub mod t3_code_settings;
 pub mod terminal;
 pub mod tool_skill;
@@ -247,6 +248,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(agent_skills::AgentSkills(Agent::Claude)),
         Box::new(agent_skills::AgentSkills(Agent::Agy)),
         Box::new(agent_skills::AgentSkills(Agent::Codex)),
+        // superpowers の skill を agy・Codex へ配る (Windows にしか無い手順。Linux は home-manager の nix/pkgs/superpowers)
+        Box::new(superpowers_skills::SuperpowersSkills(Agent::Agy)),
+        Box::new(superpowers_skills::SuperpowersSkills(Agent::Codex)),
         // ハブと子の道具 (nix/pkgs/pjp-tools) の exe を、key ごとの Release から落として dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/124_*)。手順 pjp・hc-hub より先
         Box::new(pjp_tools::PjpTools),
@@ -390,6 +394,8 @@ mod tests {
                 (51, "agy-agent-skills"),
                 (51, "claude-agent-skills"),
                 (51, "codex-agent-skills"),
+                (52, "agy-superpowers"),
+                (52, "codex-superpowers"),
                 (54, "pjp-tools"),
                 (55, "notion-tokens"),
                 (55, "pjp"),
