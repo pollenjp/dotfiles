@@ -58,9 +58,8 @@
 # ## IaC の guard を外す
 #
 # ~/.local/state/dotfiles/iac-guard.json (旧名 claude-iac-guard.json へもフォールバック) の enable が false なら、IaC を止めない (install は止める)。値は host の
-# option dotfiles.agents.iacGuard.enable (既定 true) を home/modules/agents.nix が書く (cloud では
-# scripts/claude-cloud/bootstrap-claude-cloud.sh の --no-iac-guard)。agent が sandbox で自分でプロジェクトを作って消す
-# マシンのためのもの。ファイルが無い・読めない・壊れているときは止める (jq を使わずに読む)。
+# option dotfiles.agents.iacGuard.enable (既定 true) を home/modules/agents.nix が書く。agent が sandbox で自分でプロジェクトを
+# 作って消すマシンのためのもの。ファイルが無い・読めない・壊れているときは止める (jq を使わずに読む)。
 #
 # ## 読み方
 #
@@ -1463,8 +1462,8 @@ emit() {
     msg+=$'\n\n'"IaC の操作は実物 (資源か state) を変えるので止めた。実環境への apply は、merge の後に人が流す (Claude は検査か plan まで)。"
     msg+=$'\n'"- plan・validate・test で確かめ、流すコマンドと plan の要点をユーザーに伝える"
     msg+=$'\n'"- ユーザーがこの会話で流すと明示したときだけ、コマンドの頭に PJP_ALLOW_IAC=1 を付けて打ち直す (自分の判断では付けない)"
-    msg+=$'\n'"- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false (Claude Code"
-    msg+=" on the web では bootstrap-claude-cloud.sh の --no-iac-guard) で外せる (外すかはユーザーが決める)"
+    msg+=$'\n'"- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false で外せる"
+    msg+=" (外すかはユーザーが決める)"
   fi
   if ((long_kb)); then
     msg+=$'\n\n'"ファイルの中身は Write の tool で書いてコマンドを短くすれば、中を読んで確かめる。"

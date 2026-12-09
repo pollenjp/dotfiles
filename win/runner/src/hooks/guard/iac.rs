@@ -1235,7 +1235,7 @@ impl<'a> Iac<'a> {
             } else {
                 msg.push_str("\n- ユーザーがこの会話で流すと明示したときだけ、コマンドの頭に PJP_ALLOW_IAC=1 を付けて打ち直す (自分の判断では付けない)");
             }
-            msg.push_str("\n- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false (Claude Code on the web では bootstrap-claude-cloud.sh の --no-iac-guard) で外せる (外すかはユーザーが決める)");
+            msg.push_str("\n- agent が自分で apply してよい sandbox のマシンなら、host の option dotfiles.agents.iacGuard.enable = false で外せる (外すかはユーザーが決める)");
         }
         if self.long_kb > 0 {
             msg.push_str("\n\nファイルの中身は Write の tool で書いてコマンドを短くすれば、中を読んで確かめる。");

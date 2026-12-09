@@ -12,9 +12,8 @@
 | ADR とその textbook・図 | `docs/adr/<番号>_<題>_<時刻>JST/` (番号・名前・書き方は dotfiles-private の `docs/adr/README.md`) |
 
 - superpowers の skill が既定の置き場 (この repo の `docs/superpowers/`) を言っても、上の表に書く (ユーザーの指定)
-- 手元: `$(ghq root)/github.com/pollenjp/dotfiles-private` の clone から worktree を切り、branch で書いて PR を出す
-  (clone が無ければ `ghq get pollenjp/dotfiles-private`)。cloud: session に dotfiles-private を足し、その clone に書く。
-  取れなければ書かずにユーザーに伝える (この repo には置かない)
+- `$(ghq root)/github.com/pollenjp/dotfiles-private` の clone から worktree を切り、branch で書いて PR を出す
+  (clone が無ければ `ghq get pollenjp/dotfiles-private`)。取れなければ書かずにユーザーに伝える (この repo には置かない)
 - 文書の PR は dotfiles-private に出し、この repo の PR より先か同時に merge する
 - 指揮役から依頼を受けた子の会話でも、dotfiles-private への文書の commit・PR はこの作業の一部として自分でやる
   (書くかどうかは指揮役に聞かない。ADR の番号は指揮役に聞く。報告には書く)

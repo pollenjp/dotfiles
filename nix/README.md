@@ -3667,10 +3667,10 @@ pjp-dev-tracker の「repo に書くもの」）。判断は script がするの
 textbook・図）は private な dotfiles-private の `docs/` に置く（決まりは repo の直下の [`CLAUDE.md`](../CLAUDE.md)、経緯は
 dotfiles-private の [ADR 035](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/035_dotfiles_docs_private_20261025T150115JST/README.md)）。
 Claude が `Write`・`Edit`・`MultiEdit`・`NotebookEdit` でこの repo（worktree も）の直下の `docs/` に書こうとしたら止め
-（`permissionDecision` の deny）、書き先（dotfiles-private の `docs/` の同じ相対パス）と、手元・cloud での取り方を返す。
+（`permissionDecision` の deny）、書き先（dotfiles-private の `docs/` の同じ相対パス）と取り方を返す。
 
 - 止める repo は hook の中の表で決める（今は `pollenjp/dotfiles` → `pollenjp/dotfiles-private` の 1 行）。origin の URL の
-  `owner/repo` で当てるので、worktree・cloud の clone でも効く。公開範囲は gh で引かない（表に無い public な repo の `docs/` は
+  `owner/repo` で当てるので、worktree でも効く。公開範囲は gh で引かない（表に無い public な repo の `docs/` は
   止めない）。ほかの repo にも効かせるなら、表に足す
 - 下の階層の `docs/`（`nix/pkgs/<道具>/docs/` など）は止めない
 - Bash で書くもの（`cat > docs/…`）は見ない。抜けたものは CI の `lint` ジョブの「docs/ を置かない」が落とす
@@ -3699,8 +3699,6 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
   中を読み直す
 - 付けたくないマシンでは、user の `settings.json` の `skillOverrides` で `pjp-gh-pr-create` を `off` か `user-invocable-only` に
   する（skill が呼べなくなり、hook も黙る。dotfiles はこの key を書かない）
-- cloud（[後述](#claude-code-on-the-web-cloud-で使う)）には張らない。cloud の GitHub proxy は GraphQL を断るので、`gh pr create` が
-  PR を作れない。skill はほかの skill と同じく張る
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PostToolUse`・`PostToolUseFailure` に 1 件ずつ（`Bash` +
   `if: "Bash(gh pr create *)"`）足す。`gh pr create` の後ろにつないだコマンドが落ちると、Bash は PostToolUseFailure にだけ来る
 
@@ -3755,8 +3753,7 @@ dotfiles-private の [ADR 047](https://github.com/pollenjp/dotfiles-private/blob
   組み立てた URL・短縮 URL・一覧に無いサービスは見えない（手癖を止めるためのもので、回り込みを全部は塞げない）。64 KB（gawk・
   mawk の無いマシンでは 16 KB）を超えるコマンドは中を読まず、上げる形の文字があれば止めてコマンドを分けるよう返す
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 2 件（`Bash` と `mcp__.*[Gg]ist.*`）足す。
-  MCP の tool の名前は `mcp__<server>__<tool>` なので、gist を名前に含む tool でだけ hook が走る。cloud
-  （[後述](#claude-code-on-the-web-cloud-で使う)）にも張る
+  MCP の tool の名前は `mcp__<server>__<tool>` なので、gist を名前に含む tool でだけ hook が走る
 
 #### venv の外への install と IaC の実物を変える操作を止めるフック
 
@@ -3786,8 +3783,7 @@ dotfiles-private の `docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles
 - IaC の分は host の option `dotfiles.agents.iacGuard.enable`（既定 `true`。旧 `dotfiles.claude.iacGuard.enable` も後方互換エイリアスあり）で外せる。外すのは、agent が sandbox で自分で
   プロジェクトを作って消すマシンだけ（止めると agent が進めない）。値は `~/.local/state/dotfiles/iac-guard.json`
   （`{"enable": <bool>}`）に落ち、hook が読む（無い・壊れているときは止める）。反映は `home-manager switch`。外しても install は止める
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。cloud
-  （[後述](#claude-code-on-the-web-cloud-で使う)）にも張る（IaC の分は `--no-iac-guard` で外す）
+- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
 
 #### 作り始め・依存を足すコマンドで読む skill を知らせるフック
 
@@ -3807,14 +3803,14 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
   `mise exec --` も）を外した語を見る）。`bash -c '…'` の中と、オプションの値を前に置いたもの（`npm --prefix <dir> install …`）は
   読み落とす。32 KB を超える入力は読まない（作り始め・依存を足すコマンドは短く、jq の正規表現が長いコマンドで遅くなるため）
 - PreToolUse の `additionalContext` は tool の結果と一緒に Claude に届くので、PostToolUse と同じ時に読まれ、コマンドの成否によらない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。cloud にも張る
+- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
 
 #### footer から溢れるリンクを cc-pages の会話のトップページに残すフック
 
 `Stop` フック（`nix/files/claude/hooks/footer-links-archive.sh` と、本体の `footer-links-archive.mjs`）。会話に出たリンクを、footer の
 バッジと同じ規則で全部拾って cc-pages の会話のトップページに残す。何を拾い、どこに残し、いつ黙るかは
 [溢れたリンクを会話のトップページに残す](#溢れたリンクを会話のトップページに残す)。登録は上と同じ
-`./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に 1 件（matcher なし・`async: true`）足す。cloud には張らない（cc-pages が無い）。
+`./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に 1 件（matcher なし・`async: true`）足す。
 
 ### statusLine
 
@@ -4989,8 +4985,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る（未追跡のファイルは数えない。origin が ssh の URL の clone も HTTPS に読み替えて取る）。clone が無い・clone に `skills/` が無い（agent-skills の main がまだ skill を持たない）なら何も配らず、前に配ったものも消さない（exit 0） |
 
 - Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`（clone は bootstrap が作り、`dotfiles --self-update` が
-  進める。[`win/README.md`](../win/README.md#公開の-skill-置き場-agent-skills)）、Claude Code on the web は `claude-cloud/bootstrap-claude-cloud.sh`
-  （[後述](#claude-code-on-the-web-cloud-で使う)）が同じものを配る
+  進める。[`win/README.md`](../win/README.md#公開の-skill-置き場-agent-skills)）が同じものを配る
 - skill を直すのは agent-skills の作業クローン（と、その PR）。配られた `~/.claude/skills/<名前>/` は写しなので、直しても次の setup で戻る
 - skill の試験・skill の `flake.lock` の遅延の検査（`lock-age`）・plugin 向けの render は agent-skills の CI が受け持つ
 - flake input にしないのは、skill を直すたびに dotfiles の `flake.lock` を上げる PR が要るのを避けるため（agent-skills の PR だけで届く）
@@ -5242,86 +5237,6 @@ unit は `ConditionFileIsExecutable=%h/bin/cc-pages` でバイナリの有無を
 
 flake input にしない理由も claude-skills と同じ（[前述](#なぜ-flake-input-にしないのか)）。
 gitViaGh のマシンで gh の資格情報を先に試すのも同じ（[setup の取得も gh で先に試す](#setup-の取得も-gh-で先に試す)）。
-
-### Claude Code on the web (cloud) で使う
-
-cloud の session は毎回新しい VM で動き、ここまでの `~/.claude/`（home-manager が配るもの・bootstrap が `settings.json` に
-書くもの）は届かない（[ADR 034](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/034_claude_cloud_bootstrap_20261025T134343JST/README.md)）。専用の cloud 環境の
-setup script から `nix/scripts/claude-cloud/bootstrap-claude-cloud.sh` を呼び、VM の `~/.claude/` に組み立てる。
-`nix/scripts/claude-cloud/` には cloud でしか読まないものだけを置く（`setup` は `nix/scripts/` の直下の `bootstrap-*.sh` だけを
-手順にするので、手元では走らない）。
-
-| 組み立てるもの | 中身 |
-| --- | --- |
-| `~/.claude/skills/`・`rules/` など | dotfiles の `nix/files/claude/` と claude-skills の中身と agent-skills の `skills/` を claude 向けに展開したもの（手元と同じ単位。同じ名前は dotfiles・claude-skills・agent-skills の順に先のものを配る。agent-skills の checkout は `--agent-skills`・`AGENT_SKILLS_DIR`・dotfiles の隣の `agent-skills`）。mod を兼ねる skill・`claude-cloud/skip-skills.txt` の skill・（`--dev-tracker` でなければ）`pjp-dev-tracker` は配らない |
-| `~/.claude/CLAUDE.md` | 共通の `CLAUDE.md` の最初の `## ` の行より前を `claude-cloud/CLAUDE.cloud.md` に差し替えたもの（`--dev-tracker` なら「タスク管理」の節も足す） |
-| `~/.claude/hooks/` と `settings.json` | xref-guard・run-through-nudge・video-offer-nudge・docs-guard・gist-guard・install-iac-guard・lang-nudge を `bash <パス>` で登録する。SessionStart に自分を `--quiet` で登録し、session ごとに張り直す |
-| `settings.json` の `skillOverrides` | pack の skill を `name-only`、claude.ai から同期された skill を `user-invocable-only` にする（手元と同じ `nix/scripts/bootstrap-claude-skill-overrides.sh` を `--no-host-option` で流す。[前述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
-| `~/.local/state/dotfiles/notion.json` | `profile` は `--notion-profile` の値 |
-| `~/.local/state/dotfiles/iac-guard.json` | 既定は `{"enable":true}`（install-iac-guard が IaC の操作も止める）。`--no-iac-guard` なら `{"enable":false}` |
-
-git の設定と `settings.json` の `env` には触らない（cloud の git の proxy と commit の署名を壊すため）。plugin は claude.ai で
-有効にすると同期される。
-
-#### 環境を作る
-
-claude.ai/code の環境の設定（[手順](https://code.claude.com/docs/en/cloud-environments#configure-your-environment)）で:
-
-1. 専用の環境を作る（Default の環境には Repositories の欄が無い）
-2. **Repositories** に `pollenjp/dotfiles` と `pollenjp/claude-skills`（setup script が private な repo を読むのに要る）と、public な
-   `pollenjp/agent-skills`（どの環境でも使える公開の skill。無ければ setup script が警告して、その分を配らない）を足す。
-   dotfiles の設計の文書も書くなら `pollenjp/dotfiles-private` も足す（置き場は dotfiles-private の `docs/`。直下の `CLAUDE.md`）
-3. **Network access** の Allowed domains に `ntn.dev`（ntn の install script）・`api.notion.com`・`developers.notion.com`（ntn が
-   Notion-Version を決めるのに OpenAPI を取る）を足す。既定の一覧を含めるチェックは付けたまま
-4. Notion の token を渡す（下の表）
-5. **Setup script** に次を書く
-
-```bash
-#!/bin/bash
-curl -fsSL https://ntn.dev | bash || true
-bash dotfiles/nix/scripts/claude-cloud/bootstrap-claude-cloud.sh --notion-profile personal || true
-```
-
-手元では ntn を Nix で版を固定して入れる（[後述](#ntn-notion-cli-を-nix-で入れる)）が、cloud の VM は home-manager を通らないので、
-ntn は 1 行目の install script で入れる（版はその時の最新）。
-
-| token の渡し方 | 設定 |
-| --- | --- |
-| Network secret（勧める） | host `api.notion.com`・Bearer・値に token。加えて環境変数に `PJP_NOTION_TOKEN_PERSONAL=proxy-injected`（resolver に API キーで認証させるための中身の無い値。本物は proxy が VM の外で付ける） |
-| 環境変数 | `PJP_NOTION_TOKEN_PERSONAL=ntn_…`（その環境を使う人と、VM で動く全コマンドから読める） |
-
-`--dev-tracker` は token を渡してから setup script に足す（token の無い環境で、作業のたびにチケットを切りに行って失敗しないように）。
-
-#### 確かめる
-
-新しい session で:
-
-- `/context` の Memory files に `/root/.claude/CLAUDE.md` が出る
-- skill の一覧に `pjp-` で始まるものが出る
-- token を渡したなら `~/.claude/skills/pjp-notion-profile/scripts/notion-profile.sh check` が通る
-- hook が効く（public な repo に、ほかの repo の参照を書いた commit を push しようとすると xref-guard が止める）。VM の
-  `settings.json` に書いた hook が効くかはまだ確かめていないので、効かなければ ADR 034 に書き足す
-
-#### 制約
-
-- setup script は環境の snapshot を作るときにしか走らない（setup script か Allowed domains を変えたとき・約 7 日ごと）。その
-  あとに claude-skills に足した skill は、SessionStart の hook が張る
-- claude.ai から同期された skill は、Claude Code が session を起こすときに同期するので、setup script の時点では名前が読めず
-  `skillOverrides` に書けない。SessionStart の hook が流し直したときに書くが、その session の一覧に間に合うかは確かめていない
-  （間に合わなければ、cloud では同期された skill が説明つきのまま一覧に載る）
-- 環境変数を変えても、動いている session には VM が戻る（起動し直す）まで届かない
-- 1 つの環境で `api.notion.com` に付けられる Network secret は 1 つ（proxy は host で付ける）。personal と work は環境を分ける
-- cloud の GitHub proxy は GraphQL を断る。pjp-dev-tracker の `gh pr view`・`gh pr list`・`gh pr edit` を使う機能は落ちる
-- xref-guard（[前述](#ほかの-repo-への参照で-pushpr-を止めるフック)）は公開範囲を `gh repo view`（GraphQL）で引くので、cloud では
-  引けない。引けないときは止める側に倒れるので、ほかの repo の参照を書いた commit の push は private な repo でも止まる（参照の
-  無い push は gh を呼ばないので止まらない）。通すなら、ユーザーが明示して頭に `PJP_ALLOW_XREF=1` を付ける
-- dotfiles の devShell に入るには、`home-manager` の入力を git で取るよう差し替える（proxy は session に付いていない repo の
-  archive を、public でも断る。nixpkgs だけを入力に持つ flake はそのまま入れる）
-
-```sh
-nix develop ./nix --no-write-lock-file --override-input home-manager \
-  "git+https://github.com/nix-community/home-manager?rev=$(jq -r '.nodes["home-manager"].locked.rev' nix/flake.lock)&shallow=1"
-```
 
 ### 管理しないもの
 
@@ -5706,11 +5621,6 @@ store の binary は書き換えられないので、端末で `ntn update` を�
 無いシェル（switch の前から開いているものなど）で流したときは、別の見出しで、Nix の ntn が PATH にあることを `type -a ntn` で
 確かめてから消すよう出す。Nix で入れるようにした CLI を前にほかの方法で入れていたことがあれば、
 `scripts/bootstrap-path-shadow.sh` の `commands` に足すと同じ警告が出る。
-
-### claude.ai/code の環境
-
-cloud の VM は home-manager を通らないので、ntn は環境の setup script の install script で入れる（[前述](#環境を作る)。
-版は固定されず、その時の最新）。
 
 ## T3 Code
 

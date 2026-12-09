@@ -7,9 +7,9 @@
 #                                        dotfiles.claude.devTracker.enable のマシンでだけ
 #                                        CLAUDE.md の末尾に連結する (下記)
 #
-#   CLAUDE.md の最初の「## 」の行より前 (Nix 管理の話) は、手元だけの冒頭。Claude Code on the web (cloud)
-#   の VM では scripts/claude-cloud/bootstrap-claude-cloud.sh がそこを cloud の冒頭に差し替え、最初の「## 」
-#   から後ろを写す (ADR 034)。手元と cloud の両方に効かせたい指示は「## 」の節に書く
+#   CLAUDE.md の最初の「## 」の行より前 (Nix 管理の話) は、Linux だけの冒頭。Windows の runner (claude-files) は
+#   そこを win/claude-code/CLAUDE.windows.md に差し替え、最初の「## 」から後ろを写す。Linux と Windows の両方に
+#   効かせたい指示は「## 」の節に書く
 #   files/claude/statusline-command.sh -> ~/.claude/statusline-command.sh
 #                                     (先頭の 📄top の port を dotfiles.ccPages.port で埋める。下記)
 #   files/claude/hooks/<name>.sh   -> ~/.claude/hooks/<name>.sh   (フック。登録は bootstrap-claude-hook.sh)

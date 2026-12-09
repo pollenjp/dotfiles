@@ -21,7 +21,7 @@
 #      下の階層の docs/ は止めない)
 #   3. その work tree の origin の URL の最後の 2 つ (owner/repo。小文字) を表で引き、当たれば止める
 #
-# 公開範囲は gh で引かない。表に書いた repo だけを止めるので要らず、gh の無い cloud でも同じに動く。OSS の
+# 公開範囲は gh で引かない。表に書いた repo だけを止めるので要らず、gh の無いマシンでも同じに動く。OSS の
 # public な repo の docs/ を直す作業は止めない。ほかの repo にも効かせるなら、表に足す。
 #
 # ## 限界
@@ -124,7 +124,6 @@ reason=$(
 書き先: ${home} の ${rel}
   手元: \$(ghq root)/github.com/${home} の clone から worktree を切り、その branch で書いて PR を出す
         (clone が無ければ ghq get ${home})
-  cloud: session に ${home} を足し (add_repo)、その clone に書いて PR を出す
 取れなければ書かずに、そのことをユーザーに伝える (この repo には置かない)。
 
 Bash (cat > … など) に書き換えて回り込まない (CI の lint も、この repo に docs/ があれば落ちる)。
