@@ -2,9 +2,9 @@
 //! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の 4 つの guard を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
 //! `hooks.PostToolUse` 内へ部分管理する。Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
 //!
-//! 念押しは Windows の Claude Code に写したもののうち Codex に場面のある pr-assignee-nudge だけ (matcher はシェルの名前、
-//! `codex-hook pr-assignee-nudge`)。Codex の PostToolUse は additionalContext で文脈に文を足せる (`crate::hooks::codex`)。
-//! run-through-nudge は置かない (superpowers の skill がまだ Codex に配られていない)。
+//! 念押しは Windows の Claude Code に写したもののうち Codex に場面のある pr-assignee-nudge と run-through-nudge (matcher はシェルの名前、
+//! `codex-hook pr-assignee-nudge`・`codex-hook run-through-nudge`)。Codex の PostToolUse は additionalContext で文脈に文を足せる
+//! (`crate::hooks::codex`)。run-through-nudge は、シェルのコマンドが superpowers の skill (手順 codex-superpowers が配る) の SKILL.md を読んだとき。
 //!
 //! ユーザー定義の PreToolUse エントリや他イベントは `ojson` で保持し、dotfiles 管理エントリだけを差し替える。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\codex-hooks\backup\` へ退避してから原子的に書き換える。
@@ -47,10 +47,16 @@ pub const REGISTRATIONS: &[(&str, &str)] = &[
 ];
 
 /// 念押しの hook: `(PostToolUse の matcher, hook 名)`
-pub const POST_REGISTRATIONS: &[(&str, &str)] = &[(
-    "Bash|PowerShell|shell|exec_command|shell_command",
-    "pr-assignee-nudge",
-)];
+pub const POST_REGISTRATIONS: &[(&str, &str)] = &[
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "pr-assignee-nudge",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "run-through-nudge",
+    ),
+];
 
 pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("hooks.json")
@@ -436,8 +442,8 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
-    //! - 念押し: PostToolUse にシェルの matcher の `codex-hook pr-assignee-nudge` を 1 件置き、ユーザーの PostToolUse は残し、前に置いた
-    //!   dotfiles の PostToolUse の登録は差し替える。run-through-nudge は置かない
+    //! - 念押し: PostToolUse にシェルの matcher の `codex-hook pr-assignee-nudge`・`codex-hook run-through-nudge` の 2 件を置き、ユーザーの
+    //!   PostToolUse は残し、前に置いた dotfiles の PostToolUse の登録は差し替える
     //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
     //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる。
     //!   ``[ ] ` * ?`` があると、exe の部分が PowerShell の版で分けた形 (winquote 0.1.1) になる
@@ -607,18 +613,19 @@ mod tests {
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
         assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
-        // 念押しの hook は PostToolUse に 1 件 (PostToolUse が無ければ作る)
+        // 念押しの hook は PostToolUse に 2 件 (PostToolUse が無ければ作る)
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 1);
-        assert_eq!(
-            post[0]["matcher"],
-            "Bash|PowerShell|shell|exec_command|shell_command"
-        );
-        assert_eq!(
-            post[0]["hooks"][0]["command"],
-            hook_command(exe, "pr-assignee-nudge").unwrap()
-        );
-        assert!(!after.to_pretty().contains("run-through"));
+        assert_eq!(post.len(), 2);
+        for (entry, name) in post.iter().zip(["pr-assignee-nudge", "run-through-nudge"]) {
+            assert_eq!(
+                entry["matcher"],
+                "Bash|PowerShell|shell|exec_command|shell_command"
+            );
+            assert_eq!(
+                entry["hooks"][0]["command"],
+                hook_command(exe, name).unwrap()
+            );
+        }
     }
 
     #[test]
@@ -638,11 +645,15 @@ mod tests {
         let after = with_hooks(&before, exe, None).unwrap();
         let v = after.to_value();
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 2);
+        assert_eq!(post.len(), 3);
         assert_eq!(post[0]["hooks"][0]["command"], "my-post");
         assert_eq!(
             post[1]["hooks"][0]["command"],
             hook_command(exe, "pr-assignee-nudge").unwrap()
+        );
+        assert_eq!(
+            post[2]["hooks"][0]["command"],
+            hook_command(exe, "run-through-nudge").unwrap()
         );
         assert!(!after.to_pretty().contains("old-nudge"));
         assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 4);

@@ -2,10 +2,11 @@
 //! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の 4 つの guard と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
 //! 部分管理する。Linux の `nix/scripts/bootstrap-agy-hooks.sh` に当たる。
 //!
-//! 念押しは Windows の Claude Code に写したもののうち agy に場面のある pr-assignee-nudge だけ: キー `dotfiles-pr-assignee-nudge` の
-//! PostToolUse (matcher `run_command`) に `agy-hook pr-assignee-nudge` (文を会話ごとの控えに書く) を、キー `dotfiles-nudge-inject` の
-//! PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で差し込む) を置く (agy の PostToolUse には
-//! 文脈に文を差し込む口が無い。`crate::hooks::agy`)。run-through-nudge は置かない (superpowers の skill がまだ agy に配られていない)。
+//! 念押しは Windows の Claude Code に写したもののうち agy に場面のある pr-assignee-nudge と run-through-nudge: キー `dotfiles-pr-assignee-nudge` の
+//! PostToolUse (matcher `run_command`) に `agy-hook pr-assignee-nudge`、キー `dotfiles-run-through-nudge` の PostToolUse (matcher
+//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む) に `agy-hook run-through-nudge` (どちらも文を会話ごとの
+//! 控えに書く) を、キー `dotfiles-nudge-inject` の PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で
+//! 差し込む) を置く (agy の PostToolUse には文脈に文を差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
 //!
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
@@ -50,11 +51,18 @@ pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
 ];
 
 /// 念押しの hook: `(トップレベルキー, PostToolUse の matcher, hook 名)`
-pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[(
-    "dotfiles-pr-assignee-nudge",
-    "run_command",
-    "pr-assignee-nudge",
-)];
+pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
+    (
+        "dotfiles-pr-assignee-nudge",
+        "run_command",
+        "pr-assignee-nudge",
+    ),
+    (
+        "dotfiles-run-through-nudge",
+        "read_file|view_file",
+        "run-through-nudge",
+    ),
+];
 
 /// 念押しの控えを差し込む PreInvocation の hook のキー
 pub const INJECT_KEY: &str = "dotfiles-nudge-inject";
@@ -325,7 +333,8 @@ mod tests {
     //!
     //! - 新規作成で 4 件の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
     //! - 念押し: dotfiles-pr-assignee-nudge の PostToolUse (matcher run_command) に `agy-hook pr-assignee-nudge`、dotfiles-nudge-inject の
-    //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。run-through-nudge は置かない
+    //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。dotfiles-run-through-nudge の PostToolUse (matcher read_file|view_file) に
+    //!   `agy-hook run-through-nudge` を置く
     //! - ユーザー定義キーと順序を維持し、古い dotfiles-* キーや旧引用符付き形式を差し替え、変更時にバックアップを作成する
     //! - 空白入りホームでは 8.3 短縮パスを使い、8.3 取得不可時は hooks\dotfiles-agy.exe 相対パスへフォールバックする
     //! - 壊れた JSON は上書きせず Failed になる
@@ -380,7 +389,11 @@ mod tests {
             serde_json::json!({"PreInvocation": [{"type": "command",
                 "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook nudge-inject"}]})
         );
-        assert!(!pretty.contains("run-through"));
+        assert_eq!(
+            v["dotfiles-run-through-nudge"],
+            serde_json::json!({"PostToolUse": [{"matcher": "read_file|view_file", "hooks": [{"type": "command",
+                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook run-through-nudge"}]}]})
+        );
 
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
         assert!(
