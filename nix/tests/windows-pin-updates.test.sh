@@ -87,6 +87,7 @@ pin_json() {
     codex) id=OpenAI.Codex ;;
     agy) id=Google.AntigravityCLI ;;
     thorium) id=EDRLab.Thorium ;;
+    orca) id=StablyAI.Orca ;;
     git) id=Git.Git ;;
     gh) id=GitHub.cli ;;
     pwsh) id=Microsoft.PowerShell ;;
@@ -119,7 +120,7 @@ new_case() {
   local d="${work}/$1" n
   mkdir -p "${d}/home" "${d}/scripts" "${d}/bin" "${d}/json" "${d}/rc" "${d}/err" "${d}/rc-local" "${d}/err-local"
   cp "${script}" "${d}/scripts/windows-pin-updates.sh"
-  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium git gh pwsh vs-buildtools rustup; do
+  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium orca git gh pwsh vs-buildtools rustup; do
     pin_json "${n}" "Windows の ${n}" 1.0.0 >"${d}/json/${n}.json"
   done
   pin_json herdr-app "Windows の herdr-app" 0.1.0 >"${d}/json/herdr-app.json"
@@ -220,7 +221,7 @@ d=$(new_case t1)
 pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
   '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330|||' >"${d}/json/claude-code.json"
 run "${d}" 0 --candidates
-if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--dates' \
+if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--dates' \
   && seen "${d}" -xF '■ Windows の Claude Code (claude-code)' \
   && seen "${d}" -F '2.1.322 (見送った: 速すぎた)' && seen "${d}" -F '2.1.330 (出た日が分からない)' \
   && seen "${d}" -F '2.1.321 (2026-11-04 に出た、10 日前)  https://example.invalid/2.1.321' \
@@ -283,12 +284,12 @@ d=$(new_case t5)
 run "${d}" 1 --list --json
 d2=$(new_case t5b)
 run "${d2}" 1 --list --json ntn herdr-core
-if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
+if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "orca", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
     and (.items[] | select(.name == "ntn") | . == {name: "ntn", title: "Windows の ntn", files: ["win/ntn/Install-X.ps1"],
       pinned: "1.0.0", winget_id: "Notion.ntn", skip_file: "win/ntn/skipped-versions.txt", error: null})
     and (.items[] | select(.name == "herdr-app") | .winget_id == null and .files == ["win/herdr-app/Install-X.ps1"] and .pinned == "0.1.0")
     and ([.items[] | has("candidates") or has("targets")] | any | not)' "${d}/out" >/dev/null \
-  && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--offline' \
+  && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--offline' \
   && ! called "${d}" -F -- '--dates' && ! called "${d}" '^gh ' \
   && [[ $(rc "${d2}") == 0 ]] && jq -e '[.items[].name] == ["ntn", "herdr-core"]' "${d2}/out" >/dev/null; then
   ok "--list --json は gh が無くても --offline の口で固定した版を出し、名前を渡せばその名前だけ"
@@ -330,7 +331,7 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '
         and .targets == {"1": "2.1.325", "3": "2.1.323", "7": "2.1.321"})
     and (.items[] | select(.name == "herdr-core") | .winget_id == null and .targets == {"1": "0.1.19", "3": "0.1.19", "7": null})
     and (.items[] | select(.name == "ntn") | .candidates == [] and .targets == {"1": null, "3": null, "7": null})' "${d}/out" >/dev/null \
-  && [[ $(grep -c -- '--dates' "${d}/calls") == 17 ]]; then
+  && [[ $(grep -c -- '--dates' "${d}/calls") == 18 ]]; then
   ok "--candidates --json は candidates (age_days・url の埋め) と targets を出し、見送った版・出た日の分からない版を上げ先にしない"
 else
   ng "--candidates --json" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"

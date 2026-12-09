@@ -18,7 +18,7 @@
 //! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -1082,6 +1082,54 @@ pub const SPECS: &[Ps1Spec] = &[
             (
                 "比べられない",
                 "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で winget list --id EDRLab.Thorium を打って入っている版を確かめる",
+            ),
+        ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // Orca (stablyai/orca の desktop app。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsOrca で on/off
+    // (minimum では off)。per-user の nullsoft installer (winget の StablyAI.Orca) で UAC は出ない。入れた後は Orca が自分で上げるので、入っている版の方が
+    // 固定版より新しいときは ps1 が 0 を返し (下げない)、runner は入っていないときだけ -IfMissing で入れて上げない (Policy::Warn)
+    Ps1Spec {
+        id: "orca",
+        order: 97,
+        title: "Orca を固定した版で入れる (ずれていても上げない)",
+        gate: Gate::Tool("windowsOrca"),
+        script: "win/orca/Install-Orca.ps1",
+        command: "Install-Orca",
+        subject: "Windows の Orca",
+        package: "Orca (winget の StablyAI.Orca)",
+        header: Header::Contains("Orca (winget の StablyAI.Orca"),
+        check_secs: 120,
+        install_secs: 600,
+        policy: Policy::Warn,
+        uac: false,
+        ok_text: "Windows の Orca は、dotfiles で固定した版以上で入っています。",
+        installed: &["Windows に Orca を入れました。"],
+        synced: &[],
+        manual_fix: &[
+            "揃えるには PowerShell で Install-Orca を打つ (上げるときは先に Orca を閉じる。pin を足すだけなら閉じなくてよい。runner は上げない)",
+        ],
+        sync_fix: &[
+            "入れるには PowerShell で Install-Orca を打つか、dotfiles apply --steps orca を流し直す",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: Some("winget show --versions に無い"),
+        output_fixes: &[
+            (
+                "winget show --versions に無い",
+                "固定した版が winget に無いので、入れることも上げることもできない。repo の版 (Install-Orca.ps1 の -Version) を winget show --id StablyAI.Orca --versions にある版へ変える",
+            ),
+            (
+                "比べられない",
+                "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で winget list --id StablyAI.Orca を打って入っている版を確かめる",
             ),
         ],
         install_notice: None,
