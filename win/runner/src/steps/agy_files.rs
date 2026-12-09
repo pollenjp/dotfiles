@@ -445,10 +445,10 @@ fn sync_agents(ctx: &mut Ctx, w: &mut Linker, src_agents: &Path, dest_agents: &P
                 continue;
             }
             let label = format!("agents/{name}/agent.md");
-            let bytes = match std::fs::read_to_string(&agent_md_src) {
-                Ok(raw) => raw.replace("\r\n", "\n").into_bytes(),
-                Err(e) => {
-                    w.fail(ctx, format!("{label} が読めない ({e})"));
+            let bytes = match read_agent_md(&agent_md_src) {
+                Ok(b) => b,
+                Err(why) => {
+                    w.fail(ctx, format!("{label}: {why}"));
                     continue;
                 }
             };
@@ -459,6 +459,13 @@ fn sync_agents(ctx: &mut Ctx, w: &mut Linker, src_agents: &Path, dest_agents: &P
     }
 
     prune_deployed_agents(ctx, w, dest_agents, &kept_files);
+}
+
+/// カスタム subagent の `agent.md` を読み込み、改行を LF に正規化したバイト列を返す。
+pub fn read_agent_md(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read_to_string(path)
+        .map(|raw| raw.replace("\r\n", "\n").into_bytes())
+        .map_err(|e| format!("{} が読めない ({e})", path.display()))
 }
 
 /// カスタム subagent ディレクトリ名に安全な文字だけが使われているか。
@@ -586,7 +593,7 @@ mod tests {
     //! - AGENTS.md は Windows 冒頭 + 共通 INSTRUCTIONS.md (+ devTracker ならタスク管理節) を agy 向け展開して組み立て、24,000 bytes 上限を検査する
     //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md) が 24,000 bytes 以下で組み立てられる
     //! - カスタム subagent (`nix/files/agy/agents/<name>/agent.md`) は `~/.gemini/config/agents/<name>/agent.md` へ LF 正規化 + 記録つきコピーで配置され、check/dry-run/apply・衝突検知 (`--force` 上書き)・上流削除分の掃除が働き、ユーザー手動の subagent やリンクには触らない
-    //! - 本物の repo の `nix/files/agy/agents/pjp-chrome-browser/agent.md` が所定の frontmatter (`chrome-devtools-mcp@1.14.0`・`--autoConnect`) と LF 改行を持つ
+    //! - 本物の repo の `nix/files/agy/agents/pjp-chrome-browser/agent.md` を `read_agent_md` で読み込んだ結果が所定の frontmatter (`chrome-devtools-mcp@1.14.0`・`--autoConnect`) と LF 改行を持つ
     //! - 公開 skill は ~/.gemini/config/skills/ へ実体ファイルとして展開され (@SKILL_DIR@ 置換)、README.md・skip-skills.txt・pjp-t3-hub・claude 専用 skill は入らない
     //! - dotfiles-agy.exe と agy-git.exe が写され、%LOCALAPPDATA%\dotfiles\bin がユーザー PATH に追加される
     //! - cmd /c 向けの exe パス解決は通常パスをそのまま返し、空白や cmd 特殊文字を含む場合は 8.3 短縮パス (hooks はさらに相対パス) へフォールバックする
@@ -770,7 +777,11 @@ mod tests {
 
         let agent_dest = e
             .home()
-            .join(".gemini/config/agents/pjp-chrome-browser/agent.md");
+            .join(".gemini")
+            .join("config")
+            .join("agents")
+            .join("pjp-chrome-browser")
+            .join("agent.md");
         let rec_path = e.t.path().join("state").join(RECORD_FILE);
 
         // check / dry-run は Missing を返し、ファイルも記録も書かない
@@ -846,7 +857,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&agent_dest).unwrap(), lf_v2);
 
         // 上流から消えると check は Fix、apply でファイルと空ディレクトリが掃除される (手動 subagent は残る)
-        std::fs::remove_dir_all(e.repo().join("nix/files/agy/agents/pjp-chrome-browser")).unwrap();
+        std::fs::remove_dir_all(
+            join_segments(&e.repo(), AGY_AGENTS_DIR).join("pjp-chrome-browser"),
+        )
+        .unwrap();
         let (o, out) = e.run(Mode::Check, HOST);
         assert_eq!(o.len(), 1, "{o:?}\n{out}");
         assert_eq!(o[0].kind, Kind::Fix, "{o:?}\n{out}");
@@ -861,7 +875,10 @@ mod tests {
         assert!(!agent_dest.exists());
         assert!(
             !e.home()
-                .join(".gemini/config/agents/pjp-chrome-browser")
+                .join(".gemini")
+                .join("config")
+                .join("agents")
+                .join("pjp-chrome-browser")
                 .exists()
         );
         assert_eq!(std::fs::read_to_string(&manual_dest).unwrap(), "keep\n");
@@ -874,7 +891,7 @@ mod tests {
         let e = Env::new();
         let elsewhere = e.t.path().join("elsewhere-agents");
         std::fs::create_dir_all(&elsewhere).unwrap();
-        let agents_dir = e.home().join(".gemini/config/agents");
+        let agents_dir = e.home().join(".gemini").join("config").join("agents");
         std::fs::create_dir_all(agents_dir.parent().unwrap()).unwrap();
         let mk = FakeSys::new(|c| fake_mklink(c).unwrap());
         crate::link::create_junction(&mk, &agents_dir, &elsewhere).unwrap();
@@ -900,9 +917,9 @@ mod tests {
         let agent_md = join_segments(&repo, AGY_AGENTS_DIR)
             .join("pjp-chrome-browser")
             .join("agent.md");
-        let raw = std::fs::read_to_string(&agent_md).unwrap();
-        assert!(!raw.contains('\r'), "LF 改行であること");
-        assert!(raw.starts_with("---\n"), "YAML frontmatter で始まること");
+        let text = String::from_utf8(read_agent_md(&agent_md).unwrap()).unwrap();
+        assert!(!text.contains('\r'), "LF 改行に正規化されていること");
+        assert!(text.starts_with("---\n"), "YAML frontmatter で始まること");
         for needle in [
             "name: pjp-chrome-browser",
             "subagent: true",
@@ -914,7 +931,7 @@ mod tests {
             "\"--autoConnect\"",
             "chrome://inspect/#remote-debugging",
         ] {
-            assert!(raw.contains(needle), "{needle} が agent.md に無い");
+            assert!(text.contains(needle), "{needle} が agent.md に無い");
         }
     }
 
