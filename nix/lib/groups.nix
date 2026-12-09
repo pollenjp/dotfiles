@@ -118,6 +118,7 @@ let
   # 同じ道具だと分かる名前にする
   shorts = {
     windowsTypeClipboard = "Win の type-clipboard";
+    windowsCcPages = "Win の cc-pages";
     exeExecTrace = ".exe の起動の記録";
     mtuGuard = "MTU の見張り";
     osCaBundle = "証明書の束 (OS)";
@@ -189,6 +190,7 @@ let
     "windowsTailscale"
     "windowsSshd"
     "windowsTypeClipboard"
+    "windowsCcPages"
     "windowsThorium"
     "windowsOrca"
     "windowsChrome"
@@ -250,6 +252,10 @@ let
     (winTool "windowsSshd" "Windows の sshd (Tailscale から鍵で入る)" { })
     # 自作のアプリ type-clipboard (個人の GitHub の repo の Release の exe)
     (winTool "windowsTypeClipboard" "Windows の type-clipboard" { })
+    # 自作の OSS cc-pages (cc-page のページを見せるローカルの web ビューア。個人の GitHub の repo の Release の zip)。exe を置き、ログオンの
+    # task で cc-pages serve を常駐させる。既定は Linux の ccPages (dotfiles.ccPages.enable) と同じく all だけ on。Windows の runner の手順
+    # cc-pages だけが読む switch (待ち受けの port はホストの値の [ccPages] port で、status line と footer の規則はこの switch によらず読む)
+    (winTool "windowsCcPages" "Windows の cc-pages (exe とログオンの task の serve)" { })
     # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch
     (winTool "windowsThorium" "Windows の Thorium Reader" { })
     # Windows の Orca (stablyai/orca の desktop app。winget の StablyAI.Orca。user スコープの nullsoft)。Windows の runner の手順 orca だけが読む switch

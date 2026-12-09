@@ -12,7 +12,8 @@
 //! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
 //! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・
-//! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
+//! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
+//! `dotfiles.ccPages.port` と同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
 //! claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。Nix の `dotfiles.claude.tokens` と同じ名前と形。ただし素の claude の `default` は書けない) だけ。書いていない道具の既定は、Nix が表 (`nix/lib/groups.nix`) から書き出した `groups.json`
 //! (`nix eval --raw ./nix#lib.windowsGroupsJson`) から引く (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H・
 //! docs/adr/064_win_w02_claude_skills_hub_*)。設定グループは道具の集合で、minimum (既定) と all の 2 つ (docs/adr/109_host_groups_minimum_all_*)。
@@ -39,6 +40,9 @@
 //!
 //! [t3Code]
 //! clearClaudeEntrypoint = true  # T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT="" を渡す (書かなければ false)。効くのは [tools] windowsT3Code = true のとき
+//!
+//! [ccPages]
+//! port = 7778                   # cc-pages の待ち受けの port (1〜65535。書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
 //!
 //! [claude.notion]
 //! profile = "personal"          # Notion へ書く skill がこのマシンで既定に使うプロファイル (書かなければ null)
@@ -763,6 +767,10 @@ pub struct HostValues {
     pub power: PowerValues,
     /// WSL に入れる distro と名前 (`[wsl]`。書かなければ Ubuntu-24.04 を u24 で)。使うのは道具の switch `windowsWsl` の手順 wsl だけ
     pub wsl: WslValues,
+    /// cc-pages の待ち受けの port (`[ccPages] port`。1〜65535)。None は書いていない (Nix の `dotfiles.ccPages.port` の null と同じで、cc-pages の
+    /// 既定の 7777。config.toml は置かない)。使うのは手順 cc-pages (config.toml)・claude-statusline と agy-settings (status line の 📄top)・
+    /// claude-footer-links (footer の cc-page の規則)。後ろの 3 つは道具の switch `windowsCcPages` によらず読む (Linux と同じ)
+    pub cc_pages_port: Option<u16>,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,
     /// claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。アカウントの名前 → 宣言。値 (token) は持たない)
@@ -791,6 +799,7 @@ impl HostValues {
             t3_clear_claude_entrypoint: false,
             power: PowerValues::default(),
             wsl: WslValues::default(),
+            cc_pages_port: None,
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
             source: Source::Missing(paths),
@@ -1407,6 +1416,32 @@ fn parse_wsl(v: &toml::Value) -> Result<WslValues, String> {
     Ok(w)
 }
 
+/// `[ccPages]` を読む。書けるのは port (1〜65535 の整数) だけ。書かなければ None (cc-pages の既定の 7777)。0 は通さない (cc-pages は空いている
+/// port を選び、返すリンクが合わなくなる。Nix の `dotfiles.ccPages.port` の型 `ints.between 1 65535` と同じ)
+fn parse_cc_pages(v: &toml::Value) -> Result<Option<u16>, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("ccPages は [ccPages] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "port")
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[ccPages] に知らないキーがあります: {} (書けるのは port だけ)",
+            unknown.join(", ")
+        ));
+    }
+    match t.get("port") {
+        None => Ok(None),
+        Some(toml::Value::Integer(n)) if (1..=65535).contains(n) => {
+            Ok(Some(u16::try_from(*n).expect("範囲を確かめた")))
+        }
+        Some(_) => Err("[ccPages] の port は 1〜65535 の整数で書いてください".to_string()),
+    }
+}
+
 /// ホストの値の既定の置き場所: dotfiles-private の clone の `win/hosts/<user>@<pc>.toml`。dotfiles-private は dotfiles の clone の隣、
 /// 無ければ bootstrap の置き場 (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles-private`) で探す (`context::clone_dir`)。
 pub fn default_path(repo: &Path, user_profile: Option<&Path>, user: &str, pc: &str) -> PathBuf {
@@ -1574,15 +1609,15 @@ pub fn parse_with_version(
         .map(String::as_str)
         .filter(|k| {
             ![
-                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "wsl", "notion",
-                "claude",
+                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "wsl",
+                "ccPages", "notion", "claude",
             ]
             .contains(k)
         })
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1699,6 +1734,10 @@ pub fn parse_with_version(
         None => WslValues::default(),
         Some(v) => parse_wsl(v).map_err(fail)?,
     };
+    let cc_pages_port = match t.get("ccPages") {
+        None => None,
+        Some(v) => parse_cc_pages(v).map_err(fail)?,
+    };
     let top_notion = match t.get("notion") {
         None => None,
         Some(v) => Some(parse_notion(v, "notion").map_err(fail)?),
@@ -1726,6 +1765,7 @@ pub fn parse_with_version(
         t3_clear_claude_entrypoint,
         power,
         wsl,
+        cc_pages_port,
         notion,
         claude_tokens,
         source: Source::File(path.to_path_buf()),
@@ -1780,7 +1820,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 40] = [
+    const RUNNER_TOOLS: [&str; 41] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1798,6 +1838,7 @@ mod tests {
         "windowsTailscale",
         "windowsSshd",
         "windowsTypeClipboard",
+        "windowsCcPages",
         "windowsThorium",
         "windowsOrca",
         "windowsChrome",
@@ -1973,6 +2014,55 @@ mod tests {
         assert!(e.contains("[wsl] に知らないキーがあります: user"), "{e}");
         let e = host("wsl = 1\n").unwrap_err();
         assert!(e.contains("[wsl] の表"), "{e}");
+    }
+
+    #[test]
+    fn cc_pages_port_is_null_unless_written_and_is_checked() {
+        // 書かなければ null (cc-pages の既定の 7777)。道具の switch windowsCcPages によらず読む
+        assert_eq!(host("").unwrap().cc_pages_port, None);
+        assert_eq!(
+            HostValues::missing(Path::new("h.toml"), groups()).cc_pages_port,
+            None
+        );
+        assert_eq!(host("[ccPages]\n").unwrap().cc_pages_port, None);
+        assert_eq!(
+            host("[ccPages]\nport = 7778\n").unwrap().cc_pages_port,
+            Some(7778)
+        );
+        assert_eq!(
+            host("[tools]\nwindowsCcPages = false\n[ccPages]\nport = 1\n")
+                .unwrap()
+                .cc_pages_port,
+            Some(1)
+        );
+        assert_eq!(
+            host("ccPages = { port = 65535 }\n").unwrap().cc_pages_port,
+            Some(65535)
+        );
+        // 0 は cc-pages が空いている port を選ぶので通さない (Nix の ints.between 1 65535 と同じ)
+        for bad in [
+            "port = 0",
+            "port = 65536",
+            "port = -1",
+            "port = \"7778\"",
+            "port = 7778.0",
+        ] {
+            let e = host(&format!("[ccPages]\n{bad}\n")).unwrap_err();
+            assert!(
+                e.contains("[ccPages] の port は 1〜65535 の整数"),
+                "{bad}: {e}"
+            );
+        }
+        let e = host("[ccPages]\naddr = \"127.0.0.1:7778\"\n").unwrap_err();
+        assert!(
+            e.contains("[ccPages] に知らないキーがあります: addr (書けるのは port だけ)"),
+            "{e}"
+        );
+        let e = host("ccPages = 7778\n").unwrap_err();
+        assert!(e.contains("[ccPages] の表"), "{e}");
+        // windowsCcPages は道具の switch (minimum では off、all では on)
+        assert!(!host("").unwrap().tool("windowsCcPages"));
+        assert!(host("group = \"all\"\n").unwrap().tool("windowsCcPages"));
     }
 
     #[test]
@@ -2792,7 +2882,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",

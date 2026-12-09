@@ -4,11 +4,15 @@
 //!
 //! `settings.json` は agy 自身がモデル選択などを書き込むため、`statusLine` 以外のキーと順序を `ojson` で保持し、
 //! 不要な既定キーは書き足さない。変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\agy-settings\backup\` へ退避する。
+//!
+//! ホストの値の `[ccPages] port` を書いたホストだけ、command の後ろに `--cc-pages-port <port>` を足す (status line の 📄top が指す cc-pages の
+//! port。claude-statusline と同じ。数字だけなので cmd /c でもそのまま読める)。
 
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_cmd_exe};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
+use crate::hooks::statusline::port_arg;
 use crate::ojson::OValue;
 use crate::report::Kind;
 use std::path::{Path, PathBuf};
@@ -27,15 +31,20 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 
 /// `statusLine.command` の文字列 (Go 製 `agy` の `exec.Command("cmd", "/c", command)` 向け)。
 /// Go の `syscall.EscapeArg` は `"` を `\"` へエスケープして `cmd.exe` がコマンドを認識できなくなるため、
-/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。
-pub fn statusline_command(exe: &Path) -> Result<String, String> {
+/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。`port` はホストの値の `[ccPages] port`
+/// (書いたホストだけ `--cc-pages-port <port>` を足す)。
+pub fn statusline_command(exe: &Path, port: Option<u16>) -> Result<String, String> {
     if !is_safe_unquoted_cmd_path(exe) {
         return Err(format!(
             "statusLine.command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
             exe.display()
         ));
     }
-    Ok(format!("{} agy-statusline", exe.display()))
+    Ok(format!(
+        "{} agy-statusline{}",
+        exe.display(),
+        port_arg(port)
+    ))
 }
 
 fn load(p: &Path) -> Result<(OValue, bool), String> {
@@ -86,7 +95,7 @@ impl Step for AgySettings {
                 return vec![Outcome::new(Kind::Failed, format!("{shown}: {e}"))];
             }
         };
-        let want_cmd = match statusline_command(&resolved_exe) {
+        let want_cmd = match statusline_command(&resolved_exe, ctx.host.cc_pages_port) {
             Ok(c) => c,
             Err(e) => {
                 ctx.say(format!("!! {shown}: {e}"));
@@ -173,19 +182,25 @@ mod tests {
     #[test]
     fn formats_unquoted_statusline_command_and_rejects_unsafe_paths() {
         let exe = Path::new(r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe");
-        let cmd = statusline_command(exe).unwrap();
+        let cmd = statusline_command(exe, None).unwrap();
         assert_eq!(
             cmd,
             r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe agy-statusline"
         );
         assert!(!cmd.contains('"'));
+        // ホストの値の [ccPages] port を書いたホストは --cc-pages-port を足す
+        assert_eq!(
+            statusline_command(exe, Some(7790)).unwrap(),
+            r"C:\Users\polle\.gemini\config\hooks\dotfiles-agy.exe agy-statusline --cc-pages-port 7790"
+        );
         assert!(
-            statusline_command(Path::new(
-                r"C:\Users\John Doe\.gemini\config\hooks\dotfiles-agy.exe"
-            ))
+            statusline_command(
+                Path::new(r"C:\Users\John Doe\.gemini\config\hooks\dotfiles-agy.exe"),
+                None
+            )
             .is_err()
         );
-        assert!(statusline_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe")).is_err());
+        assert!(statusline_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe"), None).is_err());
     }
 
     #[test]
@@ -340,7 +355,7 @@ mod tests {
 
         // 修正後: 通常の引数エスケープ付き args 渡しと Go EscapeArg 厳密再現の両方で成功する
         let resolved = resolve_cmd_exe(&bat, &RealSys).unwrap();
-        let cmd_str = statusline_command(&resolved).unwrap();
+        let cmd_str = statusline_command(&resolved, None).unwrap();
         for out in [
             std::process::Command::new("cmd")
                 .args(["/d", "/c", &cmd_str])
@@ -364,7 +379,7 @@ mod tests {
         let spaced_bat = spaced_dir.join("dotfiles-agy.cmd");
         std::fs::write(&spaced_bat, "@echo off\r\necho %1\r\n").unwrap();
         if let Ok(short) = resolve_cmd_exe(&spaced_bat, &RealSys) {
-            let short_cmd = statusline_command(&short).unwrap();
+            let short_cmd = statusline_command(&short, None).unwrap();
             for out in [
                 std::process::Command::new("cmd")
                     .args(["/d", "/c", &short_cmd])

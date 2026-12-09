@@ -74,6 +74,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Tailscale | `windowsTailscale` | off | on |  |
 | Windows の sshd (Tailscale から鍵で入る) | `windowsSshd` | off | on |  |
 | Windows の type-clipboard | `windowsTypeClipboard` | off | on |  |
+| Windows の cc-pages (exe とログオンの task の serve) | `windowsCcPages` | off | on |  |
 | Windows の Thorium Reader | `windowsThorium` | off | on |  |
 | Windows の Orca | `windowsOrca` | off | on |  |
 | Windows の Google Chrome | `windowsChrome` | off | on |  |

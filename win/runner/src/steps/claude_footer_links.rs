@@ -2,8 +2,9 @@
 //! footer のバッジにする正規表現) を、dotfiles の `nix/files/claude/footer-links.json` で丸ごと置き換える。Linux の
 //! `nix/scripts/bootstrap-claude-footer-links.sh` に当たる (このキーは dotfiles が持つ。手で足した項目も次の apply で消える)。
 //!
-//! cc-page の規則の `@ccPagesPort@` は、Linux で `dotfiles.ccPages.port` が null のときと同じ cc-pages の既定の 7777 で埋める (Windows に今
-//! cc-pages は無いが、WSL の cc-pages の localhost のページは Windows のブラウザでも開ける)。
+//! cc-page の規則の `@ccPagesPort@` は、ホストの値の `[ccPages] port` で埋める (書かなければ、Linux で `dotfiles.ccPages.port` が null のときと
+//! 同じ cc-pages の既定の 7777)。Linux と同じく、道具の switch `windowsCcPages` (cc-pages を入れるか) によらず埋める (status line の 📄top も同じ
+//! port。runner の手順 cc-pages が config.toml に書くのも同じ値)。
 
 use super::claude_settings;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
@@ -30,9 +31,10 @@ impl Step for ClaudeFooterLinks {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         let src = ctx.repo_path(SOURCE);
+        let port = ctx.host.cc_pages_port.unwrap_or(CC_PAGES_PORT);
         let desired = match std::fs::read_to_string(&src)
             .map_err(|e| e.to_string())
-            .and_then(|t| OValue::parse(&t.replace("@ccPagesPort@", &CC_PAGES_PORT.to_string())))
+            .and_then(|t| OValue::parse(&t.replace("@ccPagesPort@", &port.to_string())))
         {
             Ok(v) => v,
             Err(e) => {
@@ -105,6 +107,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - repo の footer-links.json の @ccPagesPort@ を 7777 にした配列を書き、2 回目は登録済み (キーの順の違いは同じと見る)
+    //! - ホストの値の [ccPages] port を書いたホストは、その port で埋める (switch windowsCcPages によらない)
     //! - 手で足した項目は置き換える。形の合わない元は failed
     //! - repo の footer-links.json は形が合う (Claude Code が捨てない)
 
@@ -115,17 +118,40 @@ mod tests {
     use std::path::Path;
 
     fn run(t: &TempDir, repo: &Path, mode: Mode) -> Outcome {
+        run_with(t, repo, mode, None)
+    }
+
+    fn run_with(t: &TempDir, repo: &Path, mode: Mode, port: Option<u16>) -> Outcome {
         let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
+        let mut host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
+        host.cc_pages_port = port;
         let mut ctx = Ctx {
             repo: repo.to_path_buf(),
             roots: Roots::from_home(&t.path().join("home")),
             state_dir: t.path().join("state"),
-            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            host,
             sys: &sys,
             out: &mut out,
         };
         ClaudeFooterLinks.run(&mut ctx, mode).remove(0)
+    }
+
+    #[test]
+    fn fills_the_host_port() {
+        let t = TempDir::new("claude-footer-links-port");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let p = t.write("home/.claude/settings.json", "{}\n");
+        assert_eq!(
+            run_with(&t, &repo, Mode::Apply { force: false }, Some(7790)).kind,
+            Kind::Ok
+        );
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("localhost:7790/p/"), "{text}");
+        assert!(!text.contains("localhost:7777"), "{text}");
+        assert_eq!(run_with(&t, &repo, Mode::Check, Some(7790)).kind, Kind::Ok);
+        // port を外すと既定の 7777 に戻す
+        assert_eq!(run_with(&t, &repo, Mode::Check, None).kind, Kind::Fix);
     }
 
     #[test]

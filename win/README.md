@@ -726,6 +726,9 @@ screenSaver = false           # false はスクリーンセーバーをなしに
 distribution = "Ubuntu-24.04" # wsl --install --distribution に渡す名前 (書かなければ Ubuntu-24.04)
 name = "u24"                  # 登録する名前 (wsl --install --name。書かなければ u24)
 
+[ccPages]                     # cc-pages の待ち受けの port (Nix の dotfiles.ccPages.port と同じ名前と形)
+port = 7778                   # 1〜65535 (書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
+
 [notion]                      # Notion へ書く skill の宛先 (Nix の dotfiles.notion と同じ名前と形。旧 [claude.notion] も後方互換エイリアスとして受理)
 profile = "personal"          # このマシンの既定のプロファイル (書かなければ null)
 routes = { "pollenjp/some-repo" = "work" }   # このマシンだけの宛先の規則 (書かなければ空)
@@ -742,8 +745,8 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -775,6 +778,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
   `IdentityAgent` のファイルを置かない (前に置いたものは消す。[後述](#ssh-の中継))
+- `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
+  `[tools]` に `windowsCcPages = true` を書く (書かなければ `cc-pages` の行は off)。待ち受けの port は `[ccPages] port` (Linux の
+  `dotfiles.ccPages.port`。1〜65535 の整数。書かなければ null で cc-pages の既定の 7777。0 と範囲の外・数でない値・知らないキーは runner が止める)。
+  port は `windowsCcPages` によらず、status line の 📄top (`claude-statusline`・`agy-settings`) と footer の cc-page の規則 (`claude-footer-links`) にも
+  入る (Linux と同じ)。7777 がほかと重なる PC (WSL の cc-pages を wslrelay が Windows の localhost に出している、など) だけ書く ([cc-pages](#cc-pages))
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
@@ -935,6 +943,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
+| 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit` と、既定のアカウントを token にするかを決める launcher・`claude-account`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
 | 99 | `google-ime-only` | `Set-GoogleImeOnly.ps1`: 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。`Set-WinUserLanguageList` を Windows PowerShell で)。Google 日本語入力が入っていなければ外さずに知らせ、日本語が一覧に無ければ何もしない ([Microsoft IME を外す](#microsoft-ime-を外す)) | `windowsGoogleImeOnly` | 有る |
@@ -1203,8 +1212,8 @@ dotfiles apply                                                                  
 | --- | --- | --- |
 | `claude-files` | `CLAUDE.md` を、`claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) (+ `devTracker` のホストは空行と `nix/files/agents/INSTRUCTIONS.dev-tracker.md`) にして置く (改行は LF)。公開 skill (`nix/files/claude/skills/`) は `claude` 向けに実体ビルド展開 (`@SKILL_DIR@` 置換・旧 junction 安全移行。`.claude-plugin/plugin.json` がある skill のみ junction 例外)、`agents/`・`commands/` は従来どおり置く (`claude-code/skip-skills.txt` と `groups.json` の依存表で選別)。runner の exe を `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写す (hook と status line の口) | `CLAUDE.md` と展開ファイルは記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles に取り込むか、`dotfiles apply --steps claude-files --force` で上書き)。exe は dotfiles が持つ生成物で、違えば書き直す。動いている exe は上書きできないので、退けてから置く (退けたものは次に消す)。土台の skill は `agent-skills-private` (旧 `claude-skills`) にも同じ名前がある間はその写しに譲る |
 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge は `PowerShell(gh pr create *)` の組も足す)。SSH の中継を使うホスト (`opReasonSshRelay`) では、op-reason の SSH の理由の hook も `PreToolUse` の `Bash\|PowerShell` に置く ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
-| `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く |
-| `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は cc-pages の既定の 7777) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
+| `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える)。ホストの値の `[ccPages] port` を書いたホストは、後ろに `--cc-pages-port <port>` を足す (status line の 📄top が指す cc-pages の port。[cc-pages](#cc-pages)) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く。port は数字だけなので、どちらの shell でも同じに読む |
+| `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は、ホストの値の `[ccPages] port`。書かなければ cc-pages の既定の 7777。Linux と同じく `windowsCcPages` によらない) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
 | `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
 | `claude-skill-overrides` | `settings.json` の `skillOverrides` に、`pjp-dev-tracker` (ホストの値の `devTracker` で on / off)・`pjp-t3-hub` (いつも off。T3 Code の会話だけが `--settings` で on にする)・pack の skill (入口 `pjp-pack-<pack>` があれば `name-only`)・claude.ai から同期された skill (`anthropic-skills:<名前>` を `user-invocable-only`) を書く。選び方は Linux の `bootstrap-claude-skill-overrides.sh` と同じ | 書いた key は `%LOCALAPPDATA%\dotfiles\state\claude-skill-overrides.applied.json` に控え、書かなくなったら戻す (`pjp-dev-tracker`・`pjp-t3-hub` は控えずにいつも書く)。手で別の値を書いた key には触らない。order は 60 (claude-files と claude-skills が skill をつないだ後) |
 | `claude-t3` | `claude-code/t3/` の `settings.json`・`CLAUDE.t3.md` を `%USERPROFILE%\.claude\t3\` に置き (改行は LF。JSON は object かを確かめてから置く)、T3 の Launch arguments の文を出す (`windowsT3Code` のホストでは `t3-code-settings` が書く。[T3 Code の会話だけの設定](#t3-code-の会話だけの設定)) | 記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles の `win/claude-code/t3/` に取り込むか、`dotfiles apply --steps claude-t3 --force` で上書き)。置くファイルから外したものは、置いたままなら消す。T3 の設定は書かない |
@@ -1228,12 +1237,12 @@ Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は
 | `docs-guard.sh` | Rust に写して入れる | 小さい。Windows のパス (`C:\…`) も読み、`docs` の大文字小文字を区別しない (bash の版は `/` で始まらないパスを相対パスと読み、Windows では止めない) |
 | `run-through-nudge.sh` | Rust に写して入れる | 小さい (文を返すだけ) |
 | `pr-assignee-nudge.sh` | Rust に写して入れる | 小さい (コマンドの読み方の jq の式 1 つ)。Windows の会話で PR を作ったときに効く (PowerShell の tool で打った `gh pr create` にも) |
-| `statusline-command.sh` | Rust に写して入れる | 毎回の表示に要る。cc-pages の 📄top は cc-pages が PATH にあるときだけ (今の Windows には無い) |
+| `statusline-command.sh` | Rust に写して入れる | 毎回の表示に要る。cc-pages の 📄top は cc-pages が PATH にあるときだけ (手順 `cc-pages` が `%LOCALAPPDATA%\dotfiles\bin` に置く。[cc-pages](#cc-pages))。port は口の引数 `--cc-pages-port` (Linux は home-manager が script に焼き込む) |
 | `xref-guard.sh`・`gist-guard.sh`・`install-iac-guard.sh` | Rust に写して入れる (`runner/src/hooks/guard/`。awk の lexer は `lex.rs` に 1 つ) | Windows の会話で public な repo へ push・PR を出す、gist に上げる、system へ install するときも止める。bash の版の試験 (`nix/tests/<名前>.test.sh`) をそのまま Rust の口にも流す。Windows だけの足し: `pwsh -Command`・`cmd /c` の中も読む。`wsl` の後ろの git push は押す commit を Windows から読めないので、押す先が private と分からなければ止める。install-iac-guard は winget・scoop・choco の install と PowerShell の module の install も止め、IaC の guard を外す口は無い (いつも止める) |
 | `video-offer-nudge.sh`・`lang-nudge.sh` | まだ (後の PR) | Windows のハブは spec・ADR・PR・project を自分では作らない (Linux の子が作る)。解説動画は CLAUDE.md の節が聞かせる |
 | `nix-managed-guard.sh` | 入れない | `/nix/store` が無い。runner が置くのはコピー (変えると次の apply が衝突で知らせる) と clone への junction で、直し方は `CLAUDE.md` の冒頭に書いた |
 | `op-reason-guard.sh` | 入れない | WSL の op の包み (op-reason) を守るもの。Windows の op は op.exe そのもの |
-| `footer-links-archive.sh` | 入れない | cc-pages が Windows に無い (claude-skills の spec も Windows の cc-pages は扱わない) |
+| `footer-links-archive.sh` | 入れない | footer から溢れたリンクを cc-pages の会話のトップページへ残す Stop の hook。Windows にも cc-pages を入れる手順 (`cc-pages`) ができたが、hook (本体は node の script) を Windows に写すかは別に決める |
 | op-reason の SSH の理由の hook (`op-reason.exe --hook claude`) | SSH の中継を使うホストだけ入れる (op-reason の exe を exec form で。Rust に写さない) | dotfiles の hook ではなく op-reason の機能。Linux も中継を使うマシンだけ登録する ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) |
 | `ssh-agent-notice.sh` | 入れない (前提が違う) | WSL の ssh は Windows の ssh.exe を包み、承認の画面がどこに出るかを知らせる hook。Windows の Claude の git は gh の HTTPS (`claude-env`) で SSH の鍵を使わず、Git Bash の ssh は 1Password の agent (Windows の named pipe) を使わない (git だけは `git-config` が書く `core.sshCommand` で Windows の OpenSSH の ssh を使う。[git の設定](#git-の設定))。承認の画面は、ユーザーが見ている Windows の画面に出る |
 
@@ -4986,6 +4995,125 @@ dotfiles が入れる版は自動では上がらない (runner は差を知ら�
   & "$HOME\.config\powershell\Install-TypeClipboard.ps1" -InstallDir "$t\Programs\type-clipboard" -ShortcutDir "$t\StartMenu"
   Remove-Item -Recurse -Force $t
   ```
+
+## cc-pages
+
+自作の OSS cc-pages ([pollenjp/cc-pages](https://github.com/pollenjp/cc-pages)。Claude Code の長い応答を HTML のページに書き出し、ローカルの web
+ビューアで見せる。skill の `pjp-cc-page` が `cc-pages new`・`cc-pages status` を打つ) を、runner の手順 `cc-pages` が Windows に入れて常駐させる。
+Linux の `nix/home/modules/cc-pages.nix` (systemd の user service と config.toml) と `nix/scripts/bootstrap-cc-pages.sh` (clone して go build) に
+当たる。Windows では go も mise も使わず、cc-pages の CI が作った Release の exe を置く。決めたことと経緯は dotfiles-private の
+`docs/superpowers/specs/2026-12-09-win-cc-pages-design.md`。
+
+- 入れるのは道具の switch `windowsCcPages` のホストだけ (all で on、minimum では off。Linux の `dotfiles.ccPages.enable` と同じ)。待ち受けの port は
+  ホストの値の `[ccPages] port` (Linux の `dotfiles.ccPages.port`。書かなければ cc-pages の既定の 7777)。値は dotfiles-private の
+  `win/hosts/<ユーザー>@<PC>.toml` (か手元の `host.toml`) に書く:
+
+  ```toml
+  [tools]
+  windowsCcPages = true
+
+  [ccPages]
+  port = 7778        # 7777 がほかと重なる PC だけ (WSL の cc-pages を wslrelay が Windows の localhost に出している、など)
+  ```
+
+| 置くもの | 場所 | 中身 |
+| --- | --- | --- |
+| exe | `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` | 固定した版の Release の zip の `cc-pages.exe`。置き場はユーザーの PATH の末尾に足す (pjp・agent-selector と同じ置き場) |
+| config.toml | `%USERPROFILE%\.config\cc-pages\config.toml` | `addr = "127.0.0.1:<port>"` (`[ccPages] port` を書いたホストだけ。Linux の home-manager と同じ中身。serve も `cc-pages new` も読む) |
+| task | タスク スケジューラの root の `cc-pages-serve-<ユーザーの SID>` | `conhost.exe --headless "<exe>" serve`。trigger は今のユーザーのログオンと、置いた時刻から 1 分ごと (期限なし)。2 つ目を起こさない (IgnoreNew)・時間の上限なし・電池でも起こして止めない・隠す・優先度 5 (通常)・Interactive・Limited |
+| 記録 | `%LOCALAPPDATA%\dotfiles\state\cc-pages.json` | 置いた版・CPU・zip と exe の SHA-256・置いた config.toml の SHA-256 |
+
+- ページの置き場は cc-pages の既定の `%USERPROFILE%\.local\share\cc-pages` (dotfiles は触らない)
+- 窓は出さない。task が起こすのは `conhost.exe --headless` で、cc-pages の窓 (コンソール) を作らない。serve が落ちても、次の 1 分の trigger が
+  起こし直す (動いている間の trigger は IgnoreNew で何もしない。Task Scheduler の「失敗したら起こし直す」は 0 でない終わり方では効かない。0.6.0 までの
+  op-reason の中継の task と同じ形)
+- 再起動の後も、ログオンで起きる (hc の端末は再起動で戻らないので、端末で起こさない)
+
+### 版の固定
+
+- 版は `win/cc-pages/release.json` の `version` (頭に v を付けない。Release の tag は `v<版>`) と、CPU ごとの zip の SHA-256 (`sha256` の `amd64`・
+  `arm64`。Release に置いた `cc-pages-windows-<arch>.zip.sha256` の頭の 64 字と同じ) で固定する。runner は動くときに clone から読む (runner の exe には
+  埋めないので、版を上げても runner の key は変わらない)
+- `version` を null にすると (cc-pages の Windows の Release を出す前の形)、手順 `cc-pages` は「版をまだ固定していない」の · を出すだけで、何も
+  落とさず・起こさない (終了コードに数えない)
+- 自作の OSS の Release なので、type-clipboard・op-reason と同じく依存の公開からの猶予 (7 日) は置かず、中身を SHA-256 で固定する。固定した版より
+  新しい版の知らせ (`pin-updates`) にも入れない (cc-pages の Release を出したら、その流れで上げる)
+
+### 揃えるときにすること
+
+1. 記録と bin の exe を比べる (固定した版・CPU・zip を置いた exe のままなら何もしない。check はネットワークに出ない)
+2. 違えば (無い・版が違う・手で替えた)、この PC の CPU (`PROCESSOR_ARCHITEW6432`、無ければ `PROCESSOR_ARCHITECTURE`。amd64・arm64 だけ) の zip を
+   `https://github.com/pollenjp/cc-pages/releases/download/v<版>/cc-pages-windows-<arch>.zip` から落とし、SHA-256 が `release.json` の値と合うときだけ
+   解く。zip の直下の `cc-pages.exe` の `--version` が固定した版を名乗るのを確かめてから bin に置く (動いている exe は退けてから置く。退けたものは
+   serve を止めた後か、次に置くときに消す)。落とした物は成否によらず消す
+3. config.toml を、`[ccPages] port` を書いたホストは書き、書かないホストは置かない (前にこの手順が置いたものは消す)。置いた記録の無い中身・置いた後で
+   変わった中身は衝突として触らない (`dotfiles apply --steps cc-pages --force` で `config.toml.dotfiles-bak-<日時>` に退避して上書き・消す)
+4. task を置く (形が違えば置き直す。無効にしてあれば有効に戻す)
+5. `http://127.0.0.1:<port>/` が cc-pages の一覧を返すかと、port で待ち受けている process が置き場の exe の serve かを見る。exe・config.toml・task を
+   替えた・置き場の exe を書いたより前に作られた serve (前の exe の serve) が動いている・動いているのに答えないときは、置き場の exe の
+   `cc-pages.exe serve` の process を止めてから (`Stop-ScheduledTask` は conhost しか止めず、serve が port を持ったまま残りうる)、task を起こし、
+   答えるまで 30 秒待つ
+   - cc-pages の serve は、待ち受ける前に `%USERPROFILE%\.claude\projects` の会話の記録を全部読む (記録が大きいと時間がかかる)。作られて 5 分の
+     うちの serve は起動中とみなして止めず (締めの行は「起動中」の ·)、起こした serve が 30 秒のうちに答えなくても、動いていれば · にする
+     (少し後で `dotfiles check --steps cc-pages`)
+   - config.toml が衝突している間は、待ち受ける port が決まらないので serve に触らない
+
+- 版を固定していない・この CPU の SHA-256 が無い・Release が無い (HTTP 404) ときは · で知らせて続ける (Linux の「取れなければ警告して続ける」)。前に
+  置いた exe があれば、その exe で task と serve を揃える
+- 落とせない (github.com に届かない)・SHA-256 や版が合わない・exe を起こせない ときは ⚠ (置いてある exe はそのまま)。`cc-pages.exe` は署名が無いので、
+  Smart App Control がオンの PC では止められる (runner の exe と同じ。オフにする)
+- port を別のもの (cc-pages でないもの・HTTP で答えないもの・ssh の LocalForward、WSL の cc-pages を Windows の localhost に出す wslrelay など。
+  cc-pages が答えても、待ち受けている process が置き場の exe の serve でなければ別のもの) が持っていれば、serve を起こさずに ⚠ で直し方
+  (`[ccPages] port`) を出す
+- check と dry-run は何も書かず・落とさず・起こさない (task と serve の様子は PowerShell で読む)
+
+### cc-pages の様子を確かめる
+
+| 打つもの (Windows の PowerShell) | 見るもの |
+| --- | --- |
+| `dotfiles check --steps cc-pages` | 締めの行の exe・config.toml・PATH・task・serve (揃っていれば ✔) |
+| `cc-pages --version` (新しい PowerShell で) | 固定した版 |
+| `Get-ScheduledTask -TaskName 'cc-pages-serve-*' \| Get-ScheduledTaskInfo` | `LastTaskResult` (10 進で出る)。267009 (`0x00041301`) は serve が動いている、2147946720 (`0x800710E0`) は動いているので 1 分ごとの起動を退けた (失敗ではない)。ほかの値のままなら起こせていない |
+| ブラウザで `http://localhost:<port>/` | cc-pages の一覧 (port を書かなければ `http://localhost:7777/`) |
+| `Get-NetTCPConnection -LocalPort <port> -State Listen` | port の持ち主 (`OwningProcess`)。serve が起きないときに、ほかのものが持っていないかを見る |
+
+- serve が答えないときは、手で起こすと誤りが出る: `& "$env:LOCALAPPDATA\dotfiles\bin\cc-pages.exe" serve` (port の衝突・config.toml の誤りなど。
+  Ctrl+C で止める)
+
+### status line と footer
+
+- status line の 📄top (cc-pages の会話のトップページへのリンク) は、`cc-pages` が PATH にあるときに出る。PATH は新しい端末から効くので、初めて入れた後は
+  herdr-app を上げ直す (動いている Claude Code の status line には出ない)
+- 📄top と footer の cc-page の規則の port は、同じ `[ccPages] port` から埋める (`claude-statusline`・`agy-settings` が statusLine の command に
+  `--cc-pages-port <port>` を足し、`claude-footer-links` が規則の port を替える。書かなければ 7777 のまま)。`windowsCcPages` によらない (Linux と同じ)
+- port を替えると、前の port で作ったページのリンク (`http://localhost:<前の port>/…`) は開けなくなる (ページは残るので、リンクの port を今の値に
+  書き換えれば開ける。Linux と同じ)
+- footer から溢れたリンクを会話のトップページに残す Stop の hook (`footer-links-archive`) は、Windows にはまだ入れない ([Claude Code の設定](#claude-code-の設定))
+
+### 止める・やめる
+
+- いったん止める: task を無効にしてから serve の process を止める (無効にしないと、1 分のうちに起き直る)。次の `dotfiles apply` は task を有効に戻して
+  起こす:
+
+  ```powershell
+  Get-ScheduledTask -TaskName 'cc-pages-serve-*' | Disable-ScheduledTask
+  Get-CimInstance Win32_Process -Filter "Name = 'cc-pages.exe'" | Where-Object CommandLine -match '\sserve' | ForEach-Object { Stop-Process -Id $_.ProcessId }
+  ```
+
+- やめる: `windowsCcPages` を false にしても、runner は exe・config.toml・task を消さない (type-clipboard などと同じ)。上の手で止めてから
+  `Get-ScheduledTask -TaskName 'cc-pages-serve-*' | Unregister-ScheduledTask -Confirm:$false` で task を消し、`%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe`・
+  `%USERPROFILE%\.config\cc-pages\config.toml`・`%LOCALAPPDATA%\dotfiles\state\cc-pages.json` を消す (ページの `%USERPROFILE%\.local\share\cc-pages` は
+  要らなければ消す)
+
+### cc-pages の新しい版を出したとき
+
+dotfiles が入れる版は自動では上がらない。cc-pages の repo で Windows の Release (`v<版>`) を出したら:
+
+1. Release の `cc-pages-windows-amd64.zip`・`cc-pages-windows-arm64.zip` と、それぞれの `.sha256` を落とし、SHA-256 を自分でも出して `.sha256` と同じかを
+   確かめる (`gh release download v<版> -R pollenjp/cc-pages -p 'cc-pages-windows-*'` → `sha256sum -c cc-pages-windows-amd64.zip.sha256 cc-pages-windows-arm64.zip.sha256`)
+2. `win/cc-pages/release.json` の `version` (頭に v を付けない) と `sha256` の `amd64`・`arm64` を書き換える
+3. `win/runner` で `cargo test cc_pages` (repo の `release.json` が読めるかも見る) を流して PR を出す
+4. merge したら、入れる PC で `dotfiles --self-update apply` を流す (新しい exe を置き、動いている serve を止めて起こし直す)
 
 ## op-reason
 
