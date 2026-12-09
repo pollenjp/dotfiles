@@ -1058,7 +1058,8 @@ fn script_has_every_action() {
     }
 }
 
-/// 本物の PowerShell で SCRIPT を流す (Windows の CI だけ。task を置いて消すので、手元の Windows では流さない)
+/// 本物の PowerShell で SCRIPT を流す (Windows の CI だけ。task を置いて消すので、手元の Windows では流さない)。試験は同じ process の
+/// 別の thread で並んで流れるので、task の名前の頭は試験ごとに分ける (同じ頭だと、ほかの試験が置いた task を読む)
 #[cfg(windows)]
 mod real {
     use crate::process::{CommandSpec, RealSys, Sys};
@@ -1103,7 +1104,7 @@ mod real {
             }
         });
         let t = TempDir::new("cc-pages-real-status");
-        let prefix = format!("cc-pages-serve-test-{}-", std::process::id());
+        let prefix = format!("cc-pages-serve-test-status-{}-", std::process::id());
         let (code, out) = run(ps(&shell, "status", 120)
             .env(ENV_TASK_PATH, TASK_PATH)
             .env(ENV_TASK_PREFIX, &prefix)
@@ -1146,7 +1147,7 @@ mod real {
         };
         let t = TempDir::new("cc-pages-real-task");
         let exe = t.path().join("cc-pages.exe");
-        let prefix = format!("cc-pages-serve-test-{}-", std::process::id());
+        let prefix = format!("cc-pages-serve-test-task-{}-", std::process::id());
         let execute = conhost(&RealSys);
         let arguments = task_arguments(&exe).unwrap();
         let (code, out) = run(ps(&shell, "register", 120)

@@ -5033,7 +5033,7 @@ Linux の `nix/home/modules/cc-pages.nix` (systemd の user service と config.t
   待ち受けている process が置き場の exe の serve でなければ別のもの) が持っていれば、serve を起こさずに ⚠ で直し方 (`[ccPages] port`) を出す
 - check と dry-run は何も書かず・落とさず・起こさない (task と serve の様子は PowerShell で読む)
 
-### 確かめ方
+### cc-pages の様子を確かめる
 
 | 打つもの (Windows の PowerShell) | 見るもの |
 | --- | --- |
