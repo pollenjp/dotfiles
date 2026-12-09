@@ -797,7 +797,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - winget のアプリの switch (`windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・
   `windowsScreenToGif`・`windowsVoicemeeter`・`windowsNodejs`) は all で on、minimum では off。minimum のホストで入れるアプリは `[tools]` に `true` で、all のホストで入れたくない
   アプリは `false` で書く。1Password CLI (`op`) は、別の switch を持たず `onePassword`
-  (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))
+  (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))。`windowsDiscord` は、Discord の
+  自動起動とシステムトレイへの最小化を off にする手順 `discord-settings` も on/off する ([後述](#discord-の自動起動とトレイ))
 - Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsPrivacy`) も all で on、minimum では off
   (新しい PC の手順の手作業を移したもの)。`windowsUtf8Locale` は揃えるときに
   UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。`windowsPrivacy` は、PC 全体の値 (`privacy-machine`) を揃えるときに UAC の確認が出る。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
@@ -923,6 +924,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る |
+| 98 | `discord-settings` | Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする。自動起動は `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` と `…\Explorer\StartupApproved\Run` の値 `Discord` を消し (あるものだけ。PowerShell の本文で。Discord が動いていても消す)、トレイは `%APPDATA%\discord\settings.json` の `MINIMIZE_TO_TRAY` を `false` にする (ほかのキーと順は残し、Discord と同じ 2 字下げの形で書く。無ければそのキーだけで作る。前の中身は `%LOCALAPPDATA%\dotfiles\state\discord-settings\backup\` へ)。Discord が動いていれば settings.json は書かずに知らせる (Discord を終えてから流し直す)。check と dry-run は読むだけ ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ)) | `windowsDiscord` | 有る |
 | 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `pjpPrivateRepos`) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
@@ -2509,7 +2511,8 @@ Windows の `op.exe` を起こすので)。
   symlink か、置き場所を足したユーザーの PATH。[PATH の形](#path-の形))。昇格した PowerShell では winget 1.30 以降が portable を入れない
   ([昇格した PowerShell では入れない](#昇格した-powershell-では入れない)) ので、普通の PowerShell で流す。1Password のアプリと連携させるのは手作業
   (1Password の「設定」→「開発者」の「1Password CLI と連携」を on にする)
-- サインイン (Notion・Discord・Slack) と、アプリの中の設定は手でする
+- サインイン (Notion・Discord・Slack) と、アプリの中の設定は手でする。Discord の「起動時に自動で開く」と「システムトレイに最小化」だけは、
+  手順 `discord-settings` が off にする ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ))
 - 入れるのは Windows の runner。ホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` で、アプリごとに
   on/off を書く:
 
@@ -2535,6 +2538,37 @@ Windows の `op.exe` を起こすので)。
 
 - runner の `runner/src/steps/ensure.rs` は、終了コードと、状態の表の見出し (`<名前> (winget の <ID>`) で分かれ、締めの行の手で打つ形
   (`Install-WingetApp -Id <ID>`・`-Command` を渡すときは ` -Command <コマンド>`) を直し方に出す。変えるときは向こうも直す (試験が ps1 の字と突き合わせる)
+
+### Discord の自動起動とトレイ
+
+Discord の設定 (System → General) の「起動時に自動で開く」(Automatically open Discord when your computer starts up) と「システムトレイに最小化」
+(Minimize Discord to System Tray) は、どちらも既定で on。runner の手順 `discord-settings` (order 98。Discord を入れる手順 `discord` の後に流れ、道具の
+switch も同じ `windowsDiscord`) が、どちらも off にする。置き場所は Discord 本体 (app-1.0.9271 の `resources\app.asar` と `discord_desktop_core` の
+`core.asar`) を読んで確かめた。
+
+| 設定 | 置き場所 | 手順がすること |
+| --- | --- | --- |
+| 起動時に自動で開く | このユーザーのレジストリ。`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` の値 `Discord` と、`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` の値 `Discord` (タスク マネージャーのスタートアップ アプリの有効・無効) | どちらも消す (あるものだけ。Discord の画面でトグルを off にしたときと同じ)。Discord が動いていても消す |
+| システムトレイに最小化 | `%APPDATA%\discord\settings.json` のキー `MINIMIZE_TO_TRAY` (無ければ on とみなされる) | `false` にする。ほかのキーと順は残し、Discord と同じ形 (2 字下げ・末尾の改行なし) で書く。無ければ (まだ一度も起動していない) そのキーだけで作る。書く前の中身は `%LOCALAPPDATA%\dotfiles\state\discord-settings\backup\` に写す (いちばん古いものと、新しい方から 10 個) |
+
+- Discord が動いている間 (× で閉じてタスクトレイにいるときも) は settings.json を書かず、⚠ の行と `[段 2: 画面]` の ※ で知らせる。Discord は
+  起動したときに settings.json を読み、終えるときに書き戻すが、読んだ後に外から書かれていると書き戻さなくなる (その後に画面で変えた値が保存されず、
+  外から書いた値も次に起動するまで効かない) ため。タスクトレイの Discord のアイコンを右クリックして「Discord を終了」で終え、
+  `dotfiles apply --steps discord-settings` を流し直す。動いているかは、この PC のどのセッションの Discord も数える (SSH の会話から流しても、
+  デスクトップの Discord を見落とさない)。確かめられなければ書かない
+- 入れたばかりの PC では、手順 `discord` が入れた Discord がそのまま起動していることがある。そのときは自動起動の値だけを消し、トレイは上のとおり
+  Discord を終えてから流し直す
+- Discord が自動起動の値を書くのは、入れたときと画面でトグルを on にしたときだけで、起動のたびには「値があれば書き直す」だけなので、一度消せば
+  戻らない
+- 「最小化して起動」(`START_MINIMIZED`) には触らない
+- check と dry-run は読むだけ (レジストリも settings.json も書かない)。揃っていれば apply も何もしない
+- 自動起動やトレイを使いたいホストは、ホストの値の `[tools]` に `windowsDiscord = false` を書いてから、Discord の画面でトグルを on に戻す
+  (switch が on のままだと、次の apply でまた off にする。off にすると Discord を入れる手順 `discord` も流れなくなるが、入っている Discord は外さない)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps discord-settings` | 今の状態を出す (自動起動の値があるか・`MINIMIZE_TO_TRAY` の値。書くものがあれば、Discord が動いているか)。何も書かない |
+| `dotfiles apply --steps discord-settings` | 自動起動の値を消し、Discord が動いていなければ `MINIMIZE_TO_TRAY` を `false` にする |
 
 ### winget のアプリを足す
 
