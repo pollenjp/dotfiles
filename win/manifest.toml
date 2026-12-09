@@ -181,6 +181,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-Thorium.ps1"
 hint = "PowerShell で Install-Thorium -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsThorium = true のマシンだけで、入っていないときだけ入れる。user スコープなので UAC の確認は出ない。入っている版の方が新しくても下げない)"
 
 [[files]]
+src = "orca/Install-Orca.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Orca.ps1"
+hint = "PowerShell で Install-Orca -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsOrca = true のマシンだけで、入っていないときだけ入れる。per-user の installer なので UAC の確認は出ない。入れた後は Orca が自分で上げるため、入っている版の方が新しくても下げない)"
+
+[[files]]
 src = "winget-app/Install-WingetApp.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-WingetApp.ps1"
 hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと、そのアプリが入っているかが分かる (runner の dotfiles apply が入れるのは、ホストの値の [tools] でアプリごとの switch (windowsEverything など。既定はグループで決まり、all で on) が on のマシンだけで、入っていないときだけ入れる。版は固定しない: アプリが自分で上げるか winget upgrade で上げる。machine スコープのものは UAC の確認が出る)"

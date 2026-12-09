@@ -146,6 +146,7 @@ let
     windowsTailscale = "Win の Tailscale";
     windowsSshd = "Win の sshd";
     windowsThorium = "Win の Thorium";
+    windowsOrca = "Win の Orca";
     windowsChrome = "Win の Chrome";
     windowsOnePassword = "Win の 1Password";
     gitIdentity = "git の名前とメール";
@@ -189,6 +190,7 @@ let
     "windowsSshd"
     "windowsTypeClipboard"
     "windowsThorium"
+    "windowsOrca"
     "windowsChrome"
     "windowsOnePassword"
     "gitIdentity"
@@ -250,6 +252,8 @@ let
     (winTool "windowsTypeClipboard" "Windows の type-clipboard" { })
     # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch
     (winTool "windowsThorium" "Windows の Thorium Reader" { })
+    # Windows の Orca (stablyai/orca の desktop app。winget の StablyAI.Orca。user スコープの nullsoft)。Windows の runner の手順 orca だけが読む switch
+    (winTool "windowsOrca" "Windows の Orca" { })
     # Windows の Google Chrome (winget の Google.Chrome。machine スコープの MSI で、入れるときだけ UAC の確認が出る)。入っていなければ入れるだけで、
     # 版は固定しない (Chrome が自分で上げる)。UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない (使うホストが書く。
     # windowsAgy の /browser も要る)。Windows の runner の手順 chrome が読む

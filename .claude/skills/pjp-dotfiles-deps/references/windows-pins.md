@@ -1,14 +1,14 @@
 # Windows に固定した版 (pins の `windows`)
 
 dotfiles は Windows のアプリを版を固定して入れる (`win/README.md` の「固定した版より新しい版の知らせ」)。対象は OpenSSH・
-Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI (`codex`)・Antigravity (agy) (`agy`)・Thorium Reader (`thorium`)・herdr-app・herdr-core と、新しい Windows で最初に流す bootstrap (`win/bootstrap/Install-Bootstrap.ps1`) が
+Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI (`codex`)・Antigravity (agy) (`agy`)・Thorium Reader (`thorium`)・Orca (`orca`)・herdr-app・herdr-core と、新しい Windows で最初に流す bootstrap (`win/bootstrap/Install-Bootstrap.ps1`) が
 入れる Git for Windows (`git`)・GitHub CLI (`gh`)・PowerShell 7 (`pwsh`)・Visual Studio Build Tools 2022 (`vs-buildtools`)・rustup (`rustup`)。新しい版の候補と猶予ごとの上げ先は、依存の更新の skill が repo の口
 (`deps.toml` の `[[pins]]` の `windows`。`nix/scripts/windows-pin-updates.sh --candidates --json`) から出す。どの版を
 入れるか (上げないかも) はユーザーが決めること。候補を出して推奨を添えるまでが Claude で、黙って猶予より新しい版にしない。
 
 - 人が読んで確かめるなら、同じ候補を文で出せる: `nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]`
   (gh のログインが要る。見送った版の理由・上げ方の README の節・見送りの一覧の場所も出る)
-- 出た日は、OpenSSH・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・pwsh・vs-buildtools・rustup が winget-pkgs に
+- 出た日は、OpenSSH・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・orca・pwsh・vs-buildtools・rustup が winget-pkgs に
   載った日、herdr-app・herdr-core が成果物の Last-Modified。winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
 
@@ -45,6 +45,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | `codex` | `win/codex/Install-Codex.ps1` の同じ所 | 「Codex CLI」の道具の表の版 | 「Codex CLI の新しい版が出たとき」(winget の manifest が x64 の `NestedInstallerFiles` に `PortableCommandAlias: codex` と helper の exe (`codex-command-runner.exe`・`codex-windows-sandbox-setup.exe`) を持ち続けているか・exe が VC++ のランタイムを使わないままか (依存を入れないので)・zip の `codex-package.json` の `entrypoint` が置き場所の exe の名前のままか。Linux の nixpkgs の codex とは揃えなくてよい) |
 | `agy` | `win/agy/Install-Agy.ps1` の同じ所 | 「Antigravity (agy)」の道具の表の版 | 「Antigravity (agy) の新しい版が出たとき」(固定した版は新しく入れるときの版。入っている agy は自動更新で上がる。winget の manifest が `InstallerType: portable`・`Commands: [agy]`・`cli_windows_x64.exe` / `cli_windows_arm64.exe` のままかを見る) |
 | `thorium` | `win/thorium/Install-Thorium.ps1` の同じ所 | 「Thorium Reader」の「今は」 | 「Thorium Reader の新しい版が出たとき」(固定した版は新しく入れるときの版。user スコープの nullsoft installer で UAC は出ない。winget の manifest の `ProductCode` と `Scope: user` (`/currentuser`) が変わっていないかを見る) |
+| `orca` | `win/orca/Install-Orca.ps1` の同じ所 | 「Orca」の「今は」 | 「Orca の新しい版が出たとき」(winget-pkgs に載って 7 日以上たった最新の版を選ぶ。ほぼ毎日版が出る。固定した版は新しく入れるときの版で、入れた後は Orca が自分で上げる。per-user の nullsoft installer で UAC は出ない。winget の manifest の `ProductCode` が変わっていないか、`Scope` が書かれていないかを見る) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` の版と sha256 (core は 3 つの target と generation) | 「herdr-app を入れる」の「今は」。app を上げるなら、Windows で効く新しい既定のキーを `win/herdr-app/keys.json` に (dotfiles のキーと重なる既定のキーは、その既定の値を `win/herdr-app/keys.defaults.json` に) | 「固定した版を上げる」(sha256・core_min・generation・ソースが取得元の変数を読むか・既定のキーの増えを確かめる) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion`・`-GhVersion`・`-PwshVersion`・`-VsBuildToolsVersion`・`-RustupVersion`) の既定値 | 「bootstrap (新しい Windows で最初に流す)」の道具の表の版 | 「bootstrap の固定した版の新しい版が出たとき」(Build Tools はワークロードと部品の ID が残っているか、rustup は `--default-host x86_64-pc-windows-msvc --default-toolchain none` と自己更新の止めが効くかも見る。pwsh は 7.6 の線 (MSI がある。普段のアカウントが管理者でない PC には MSI で入れる) の版だけが候補に出る。線を移すなら、MSIX の package の名前と MSI があるかを確かめて `check-winget-version.sh` の `series_re` と runner の `series` も直す) |
 
@@ -86,6 +87,7 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
 | `codex` | Windows の runner の手順 `codex` が入れる (ホストの値の `[tools] windowsCodex` が on のマシンだけ)。Windows で `dotfiles --self-update apply` (`--steps codex` で絞れる) を流すと、外してから入れ直す (UAC の確認は出ない。昇格していない PowerShell で流す。winget 1.30 は昇格した会話からの user スコープの portable を断る)。codex が動いていると ⚠ で止まるので、会話を終えてから `Install-Codex` |
 | `agy` | Windows の runner の手順 `agy` が入れる (ホストの値の `[tools] windowsAgy` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、自動更新を待つか、動いている agy を終えてから昇格していない PowerShell で `Install-Agy` を打つ。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `thorium` | Windows の runner の手順 `thorium` が入れる (ホストの値の `[tools] windowsThorium` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、Thorium Reader を閉じてから PowerShell で `Install-Thorium` を打つ (user スコープで UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
+| `orca` | Windows の runner の手順 `orca` が入れる (ホストの値の `[tools] windowsOrca` が on のマシンだけ)。入れた後は Orca が自分で上げるので、入っている版の方が新しいのがふつう (揃っている扱いで下げない)。古ければ差が ⚠ で出るので、Orca を閉じてから PowerShell で `Install-Orca` を打つ (UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `dotfiles apply` は揃えない。新しい Windows は、bootstrap が新しい版で入れる。入っている Windows では bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える (runner の `bootstrap` の手順も `-Check` で確かめるだけで、揃えない)。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 

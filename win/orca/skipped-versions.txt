@@ -1,0 +1,5 @@
+# Windows の Orca (win/orca/Install-Orca.ps1) で見送った版の一覧。
+# nix/scripts/check-winget-version.sh と win/runner の pin-updates が読む。
+#
+# 書き方: 1 行に「版 理由」を空白で区切って書く (例: 1.4.299 起動しなかった)。
+# 「#」で始まる行と空行は読まない。版は X.Y.Z の形。
