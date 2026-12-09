@@ -5021,16 +5021,22 @@ Linux の `nix/home/modules/cc-pages.nix` (systemd の user service と config.t
 3. config.toml を、`[ccPages] port` を書いたホストは書き、書かないホストは置かない (前にこの手順が置いたものは消す)。置いた記録の無い中身・置いた後で
    変わった中身は衝突として触らない (`dotfiles apply --steps cc-pages --force` で `config.toml.dotfiles-bak-<日時>` に退避して上書き・消す)
 4. task を置く (形が違えば置き直す。無効にしてあれば有効に戻す)
-5. `http://127.0.0.1:<port>/` が cc-pages の一覧を返すかを見る。exe・config.toml・task を替えた・動いているのに答えないときは、置き場の exe の
+5. `http://127.0.0.1:<port>/` が cc-pages の一覧を返すかと、port で待ち受けている process が置き場の exe の serve かを見る。exe・config.toml・task を
+   替えた・置き場の exe を書いたより前に作られた serve (前の exe の serve) が動いている・動いているのに答えないときは、置き場の exe の
    `cc-pages.exe serve` の process を止めてから (`Stop-ScheduledTask` は conhost しか止めず、serve が port を持ったまま残りうる)、task を起こし、
-   答えるまで 15 秒待つ
+   答えるまで 30 秒待つ
+   - cc-pages の serve は、待ち受ける前に `%USERPROFILE%\.claude\projects` の会話の記録を全部読む (記録が大きいと時間がかかる)。作られて 5 分の
+     うちの serve は起動中とみなして止めず (締めの行は「起動中」の ·)、起こした serve が 30 秒のうちに答えなくても、動いていれば · にする
+     (少し後で `dotfiles check --steps cc-pages`)
+   - config.toml が衝突している間は、待ち受ける port が決まらないので serve に触らない
 
 - 版を固定していない・この CPU の SHA-256 が無い・Release が無い (HTTP 404) ときは · で知らせて続ける (Linux の「取れなければ警告して続ける」)。前に
   置いた exe があれば、その exe で task と serve を揃える
 - 落とせない (github.com に届かない)・SHA-256 や版が合わない・exe を起こせない ときは ⚠ (置いてある exe はそのまま)。`cc-pages.exe` は署名が無いので、
   Smart App Control がオンの PC では止められる (runner の exe と同じ。オフにする)
-- port を別のもの (cc-pages でないもの・ssh の LocalForward、WSL の cc-pages を Windows の localhost に出す wslrelay など。cc-pages が答えても、
-  待ち受けている process が置き場の exe の serve でなければ別のもの) が持っていれば、serve を起こさずに ⚠ で直し方 (`[ccPages] port`) を出す
+- port を別のもの (cc-pages でないもの・HTTP で答えないもの・ssh の LocalForward、WSL の cc-pages を Windows の localhost に出す wslrelay など。
+  cc-pages が答えても、待ち受けている process が置き場の exe の serve でなければ別のもの) が持っていれば、serve を起こさずに ⚠ で直し方
+  (`[ccPages] port`) を出す
 - check と dry-run は何も書かず・落とさず・起こさない (task と serve の様子は PowerShell で読む)
 
 ### cc-pages の様子を確かめる

@@ -16,11 +16,13 @@
 //!    起こす (窓を出さない)。trigger は今のユーザーのログオンと、置いた時刻から 1 分ごと (期限なし)。2 つ目を起こさない (IgnoreNew) ので、
 //!    serve が動いている間の 1 分ごとの trigger は何もせず、落ちた serve は次の 1 分で起き直る (Task Scheduler の「失敗したら起こし直す」は
 //!    0 でない終わり方では効かない。0.6.0 までの op-reason の SSH の中継の task と同じ形)。形が違えば置き直す
-//! 4. serve: `http://127.0.0.1:<port>/` が cc-pages の一覧 (`<title>cc-pages</title>`) を返すかを見る。exe・config.toml・task を替えたとき、
-//!    動いているのに答えないときは、置き場の exe の `serve` の process を止めて (Stop-ScheduledTask は conhost しか止めず、子の serve が port を
-//!    持ったまま残りうる)、task を起こし、答えるまで 15 秒待つ。port を別のもの (cc-pages でないもの・WSL の cc-pages を Windows の localhost に
-//!    出す wslrelay など。cc-pages が答えても、待ち受けている process が置き場の exe の serve でなければ別のもの) が持っていれば、起こさずに直し方
-//!    (`[ccPages] port`) を出す
+//! 4. serve: `http://127.0.0.1:<port>/` が cc-pages の一覧 (`<title>cc-pages</title>`) を返すかと、port で待ち受けている process が置き場の
+//!    exe の serve かを見る。exe・config.toml・task を替えたとき、置き場の exe を書いたより前に作られた serve (前の exe の serve。前の apply が
+//!    起こし直す前に止まったときも) が動いているとき、動いているのに答えないときは、置き場の exe の `serve` の process を止めて
+//!    (Stop-ScheduledTask は conhost しか止めず、子の serve が port を持ったまま残りうる)、task を起こし、答えるまで 30 秒待つ。cc-pages の serve は
+//!    待ち受ける前に `~/.claude/projects` の会話の記録を全部読むので、作られて 5 分のうちの serve は起動中とみなして止めず、待ちのうちに答えなくても
+//!    動いていれば · にする。port を別のもの (cc-pages でないもの・HTTP で答えないもの・WSL の cc-pages を Windows の localhost に出す wslrelay など)
+//!    が持っていれば、起こさずに直し方 (`[ccPages] port`) を出す。config.toml が衝突している間は、待ち受ける port が決まらないので serve に触らない
 //!
 //! - 版を固定していない (`version` が null。Release が出る前)・この CPU の zip の SHA-256 が無い・Release が無い (HTTP 404) ときは、· で知らせて
 //!   続ける (Linux の「取れなければ警告して続ける」。終了コードに数えない)。前にこの手順が置いた exe があれば、その exe で task と serve を揃える
@@ -75,8 +77,10 @@ const EXPAND_SECS: u64 = 120;
 const QUICK_SECS: u64 = 30;
 /// task と serve を読む・置く・止める PowerShell の待ちの上限
 const PS_SECS: u64 = 120;
-/// 起こした serve が答えるまで待つ秒
-const WAIT_SECS: u64 = 15;
+/// 起こした serve が答えるまで待つ秒 (cc-pages の serve は、待ち受ける前に ~/.claude/projects の会話の記録を全部読むので、大きいと時間がかかる)
+const WAIT_SECS: u64 = 30;
+/// 作られてからこの秒より若い serve は起動中とみなし、答えなくても止めない (待ち受ける前の読み込みの間)
+const YOUNG_SECS: u64 = 300;
 /// 消し残した作業の dir (止められた apply の残り) を消す古さ
 const STALE_WORK: Duration = Duration::from_secs(600);
 /// 記録の鍵 (置いた版・CPU・zip と exe の SHA-256・置いた config.toml の SHA-256)
@@ -100,6 +104,7 @@ const ENV_EXECUTE: &str = "DOTFILES_CC_PAGES_TASK_EXECUTE";
 const ENV_ARGUMENTS: &str = "DOTFILES_CC_PAGES_TASK_ARGUMENTS";
 const ENV_DESCRIPTION: &str = "DOTFILES_CC_PAGES_TASK_DESCRIPTION";
 const ENV_WAIT: &str = "DOTFILES_CC_PAGES_WAIT";
+const ENV_YOUNG: &str = "DOTFILES_CC_PAGES_YOUNG";
 
 /// 手順が流す PowerShell の本文。動きは `DOTFILES_CC_PAGES_ACTION` (download・expand・status・register・stop・start) で選ぶ。出力は
 /// `<鍵>=<値>` の行 (stdout)。task の trigger の字は 0.6.0 までの Install-OpReason.ps1 の Get-OpReasonRelayTriggerText と同じ読み方。
@@ -119,6 +124,20 @@ function Get-CcPagesServe {
         $p = [string]$_.ExecutablePath
         ($p -ne '') -and $p.StartsWith($exe, [StringComparison]::OrdinalIgnoreCase) -and ([string]$_.CommandLine -match '\sserve(\s|$)')
     })
+}
+
+function Write-CcPagesServe {
+    $young = [int]$env:DOTFILES_CC_PAGES_YOUNG
+    $exeTime = $null
+    $item = Get-Item -LiteralPath $env:DOTFILES_CC_PAGES_EXE -ErrorAction SilentlyContinue
+    if ($item) { $exeTime = $item.LastWriteTime }
+    foreach ($p in (Get-CcPagesServe)) {
+        Write-Output ('serve.pid=' + $p.ProcessId)
+        $created = $p.CreationDate
+        if ($null -eq $created) { continue }
+        if (((Get-Date) - $created).TotalSeconds -lt $young) { Write-Output ('serve.young=' + $p.ProcessId) }
+        if (($null -ne $exeTime) -and ($created -lt $exeTime)) { Write-Output ('serve.old=' + $p.ProcessId) }
+    }
 }
 
 function Test-CcPagesProbe {
@@ -207,7 +226,7 @@ try {
         }
         'status' {
             Write-CcPagesTask
-            foreach ($p in (Get-CcPagesServe)) { Write-Output ('serve.pid=' + $p.ProcessId) }
+            Write-CcPagesServe
             Write-Output ('probe=' + (Test-CcPagesProbe))
             Write-CcPagesListener
         }
@@ -242,17 +261,29 @@ try {
         }
         'start' {
             $name = Get-CcPagesTaskName
+            # 止めた serve の conhost が残って task が Running のままだと、IgnoreNew で起こすのを退けられる。serve が無いのに Running なら、
+            # 解けるのを 5 秒まで待つ
+            $linger = (Get-Date).AddSeconds(5)
+            while (((Get-Date) -lt $linger) -and (@(Get-CcPagesServe).Count -eq 0)) {
+                $t = Get-ScheduledTask -TaskPath $env:DOTFILES_CC_PAGES_TASK_PATH -TaskName $name -ErrorAction SilentlyContinue
+                if ((-not $t) -or ([string]$t.State -ne 'Running')) { break }
+                Start-Sleep -Milliseconds 200
+            }
             Start-ScheduledTask -TaskPath $env:DOTFILES_CC_PAGES_TASK_PATH -TaskName $name
-            $deadline = (Get-Date).AddSeconds([int]$env:DOTFILES_CC_PAGES_WAIT)
+            $started = Get-Date
+            $deadline = $started.AddSeconds([int]$env:DOTFILES_CC_PAGES_WAIT)
             $probe = 'none'
             do {
                 Start-Sleep -Milliseconds 500
                 $probe = Test-CcPagesProbe
-            } while (($probe -ne 'cc-pages') -and ((Get-Date) -lt $deadline))
+                if ($probe -eq 'cc-pages') { break }
+                # 起こした serve が落ちた (port の衝突など) なら待たない
+                if ((((Get-Date) - $started).TotalSeconds -gt 3) -and (@(Get-CcPagesServe).Count -eq 0)) { break }
+            } while ((Get-Date) -lt $deadline)
             Write-Output ('probe=' + $probe)
             $i = Get-ScheduledTaskInfo -TaskPath $env:DOTFILES_CC_PAGES_TASK_PATH -TaskName $name -ErrorAction SilentlyContinue
             if ($i) { Write-Output ('task.lastresult=' + $i.LastTaskResult) }
-            foreach ($p in (Get-CcPagesServe)) { Write-Output ('serve.pid=' + $p.ProcessId) }
+            Write-CcPagesServe
             Write-CcPagesListener
         }
         default {
@@ -501,6 +532,10 @@ pub struct Status {
     pub task_name: String,
     pub task: TaskSeen,
     pub serve: Vec<String>,
+    /// serve の process のうち、作られて間もない (起動中とみなす) もの
+    pub young: Vec<String>,
+    /// serve の process のうち、置き場の exe を書いたより前に作られたもの (前の exe の serve。退けた写しで動いている)
+    pub old: Vec<String>,
     pub probe: Probe,
     /// port で待ち受けている process (pid・名前)
     pub listen: Option<(String, String)>,
@@ -513,6 +548,8 @@ pub fn parse_status(lines: &[String]) -> Status {
     let mut task = TaskSeen::Unknown;
     let mut seen_task = false;
     let mut serve = Vec::new();
+    let mut young = Vec::new();
+    let mut old = Vec::new();
     let mut probe = Probe::None;
     let mut task_name = String::new();
     let (mut listen_pid, mut listen_name) = (None, String::new());
@@ -533,6 +570,8 @@ pub fn parse_status(lines: &[String]) -> Status {
             }
             "task.lastresult" => last_result = Some(v.to_string()),
             "serve.pid" => serve.push(v.to_string()),
+            "serve.young" => young.push(v.to_string()),
+            "serve.old" => old.push(v.to_string()),
             "probe" => {
                 probe = match v {
                     "cc-pages" => Probe::CcPages,
@@ -559,6 +598,8 @@ pub fn parse_status(lines: &[String]) -> Status {
         task_name,
         task,
         serve,
+        young,
+        old,
         probe,
         listen: listen_pid.map(|p| (p, listen_name)),
         last_result,
@@ -710,6 +751,8 @@ impl Step for CcPages {
         let will_place = !mode.writes()
             && matches!(ex.part.kind, Kind::Missing | Kind::Fix)
             && ex.version.is_some();
+        // config.toml が衝突している (手で書いた addr が違う) 間は、serve がどの port で待ち受けるか分からないので、serve には触らない
+        let hold_serve = cfg.kind == Kind::Manual;
         let mut parts: Vec<(&str, Part)> = vec![("exe", ex.part), ("config.toml", cfg)];
         if usable || will_place {
             ctx.say("");
@@ -718,6 +761,8 @@ impl Step for CcPages {
         if usable {
             ctx.say("");
             ctx.say(format!("==> task と serve (http://localhost:{shown_port})"));
+            // 起こし直すわけ (置いた exe より前に起こした serve が残っていれば、serve_phase が足す。前の apply が起こし直す前に落ちた・止め
+            // られたときも、次の apply で起こし直す)
             let mut reasons = Vec::new();
             if ex.placed {
                 reasons.push("exe を置き直した");
@@ -725,10 +770,19 @@ impl Step for CcPages {
             if cfg_changed {
                 reasons.push("config.toml を替えた");
             }
-            let (task, serve) =
-                serve_phase(ctx, mode, shell.as_deref(), &exe, shown_port, &reasons);
-            parts.push(("task", task));
-            parts.push(("serve", serve));
+            let s = serve_phase(
+                ctx,
+                mode,
+                ServeIn {
+                    shell: shell.as_deref(),
+                    exe: &exe,
+                    port: shown_port,
+                    reasons: &reasons,
+                    hold: hold_serve,
+                },
+            );
+            parts.push(("task", s.task));
+            parts.push(("serve", s.serve));
         } else {
             parts.push((
                 "task・serve",
@@ -1295,9 +1349,10 @@ fn unmanaged_config(ctx: &mut Ctx, path: &Path) -> Part {
         .parse::<toml::Table>()
         .ok()
         .and_then(|t| t.get("addr").and_then(|v| v.as_str()).map(str::to_string));
-    let want = format!("127.0.0.1:{CC_PAGES_PORT}");
+    // 比べるのは port だけ (`0.0.0.0:7777` のように bind 先だけを替えた addr は、リンクの port が合うので知らせない)
+    let port_of = |a: &str| a.rsplit_once(':').map(|(_, p)| p.to_string());
     match addr {
-        Some(a) if a != want => {
+        Some(a) if port_of(&a) != Some(CC_PAGES_PORT.to_string()) => {
             ctx.say(format!(
                 "!! 手で書いた config.toml の addr ({a}) が、status line と footer の規則の port ({CC_PAGES_PORT}) と違う: {}",
                 path.display()
@@ -1343,7 +1398,8 @@ fn read_status(ctx: &mut Ctx, shell: &Path, exe: &Path, port: u16) -> Result<Sta
             .env(ENV_TASK_PATH, TASK_PATH)
             .env(ENV_TASK_PREFIX, TASK_PREFIX)
             .env(ENV_EXE, exe)
-            .env(ENV_PORT, port.to_string()),
+            .env(ENV_PORT, port.to_string())
+            .env(ENV_YOUNG, YOUNG_SECS.to_string()),
         &mut |_| {},
     );
     if r.code() != Some(0) {
@@ -1355,27 +1411,38 @@ fn read_status(ctx: &mut Ctx, shell: &Path, exe: &Path, port: u16) -> Result<Sta
 /// `http://127.0.0.1:<port>/` に答えたのが、置き場の exe の serve か
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// 置き場の exe の serve が答える (待ち受けている process が serve の process。待ち受けを読めなければ、serve が動いていて cc-pages が答える)
+    /// 置き場の exe の serve が答える
     Ours,
-    /// 別のものが port を持つ (cc-pages でないもの・WSL の cc-pages を出す wslrelay・ほかの場所の cc-pages)
+    /// 別のものが port を持つ (cc-pages でないもの・WSL の cc-pages を出す wslrelay・ほかの場所の cc-pages・HTTP で答えないもの)
     Taken,
-    /// 何も答えない
+    /// 何も答えない (置き場の exe の serve が待ち受けていて答えないときも)
     None,
 }
 
-/// status の出力から、答えたのが置き場の exe の serve かを決める
+/// status の出力から、答えたのが置き場の exe の serve かを決める。port で待ち受けている process (`Get-NetTCPConnection`) が読めれば、
+/// その pid が serve の process かで決める (一覧の字が変わった版の cc-pages でも自分の serve と分かり、HTTP で答えないものが port を持つのも
+/// 別のものと分かる)。読めなければ答えの字で決める (cc-pages の一覧が返り、serve が動いていれば自分のもの)
 pub fn answer(st: &Status) -> Answer {
-    match st.probe {
-        Probe::None => Answer::None,
-        Probe::Other => Answer::Taken,
-        Probe::CcPages => {
-            let ours = !st.serve.is_empty()
-                && st
-                    .listen
-                    .as_ref()
-                    .is_none_or(|(pid, _)| st.serve.contains(pid));
-            if ours { Answer::Ours } else { Answer::Taken }
+    match &st.listen {
+        Some((pid, _)) if !st.serve.contains(pid) => Answer::Taken,
+        Some(_) => {
+            if st.probe == Probe::None {
+                Answer::None
+            } else {
+                Answer::Ours
+            }
         }
+        None => match st.probe {
+            Probe::None => Answer::None,
+            Probe::Other => Answer::Taken,
+            Probe::CcPages => {
+                if st.serve.is_empty() {
+                    Answer::Taken
+                } else {
+                    Answer::Ours
+                }
+            }
+        },
     }
 }
 
@@ -1405,44 +1472,60 @@ fn taken(port: u16, st: &Status) -> Part {
     p
 }
 
-/// task と serve を揃える (task の行の一部・serve の行の一部)。`reasons` は、この apply で起こし直すわけ (exe・config.toml を替えた)
-fn serve_phase(
-    ctx: &mut Ctx,
-    mode: Mode,
-    shell: Option<&Path>,
-    exe: &Path,
+/// serve_phase に渡すもの
+struct ServeIn<'a> {
+    shell: Option<&'a Path>,
+    exe: &'a Path,
     port: u16,
-    reasons: &[&str],
-) -> (Part, Part) {
+    /// この apply で起こし直すわけ (exe を置き直した・config.toml を替えた)
+    reasons: &'a [&'a str],
+    /// config.toml が衝突している (serve には触らない)
+    hold: bool,
+}
+
+/// serve_phase の結果 (締めの行の task と serve の一部)
+struct ServeOut {
+    task: Part,
+    serve: Part,
+}
+
+impl ServeOut {
+    fn new(task: Part, serve: Part) -> ServeOut {
+        ServeOut { task, serve }
+    }
+}
+
+/// task と serve を揃える
+fn serve_phase(ctx: &mut Ctx, mode: Mode, inp: ServeIn) -> ServeOut {
+    let ServeIn {
+        shell,
+        exe,
+        port,
+        reasons,
+        hold,
+    } = inp;
     let url = format!("http://localhost:{port}");
-    let Some(shell) = shell else {
-        let text = "PowerShell が見つからない (pwsh・powershell) ので確かめられない";
+    let failed = |ctx: &mut Ctx, text: String| {
         ctx.say(format!("!! {text}"));
-        return (
+        ServeOut::new(
             Part::new(Kind::Failed, text),
             Part::new(Kind::Failed, "確かめられない"),
+        )
+    };
+    let Some(shell) = shell else {
+        return failed(
+            ctx,
+            "PowerShell が見つからない (pwsh・powershell) ので確かめられない".to_string(),
         );
     };
     let execute = conhost(ctx.sys);
     let arguments = match task_arguments(exe) {
         Ok(a) => a,
-        Err(e) => {
-            ctx.say(format!("!! {e}"));
-            return (
-                Part::new(Kind::Failed, e),
-                Part::new(Kind::Failed, "確かめられない"),
-            );
-        }
+        Err(e) => return failed(ctx, e),
     };
     let st = match read_status(ctx, shell, exe, port) {
         Ok(s) => s,
-        Err(e) => {
-            ctx.say(format!("!! {e}"));
-            return (
-                Part::new(Kind::Failed, e),
-                Part::new(Kind::Failed, "確かめられない"),
-            );
-        }
+        Err(e) => return failed(ctx, e),
     };
     let want = want_task(&execute.to_string_lossy(), &arguments);
     let name = if st.task_name.is_empty() {
@@ -1453,11 +1536,10 @@ fn serve_phase(
     // task の様子: None は揃っている、Some は置く・置き直すわけ
     let todo: Option<(Kind, String)> = match &st.task {
         TaskSeen::Unknown => {
-            let text = "ScheduledTasks の module が無く、task を読めない (Windows の PowerShell の module)".to_string();
-            ctx.say(format!("!! {text}"));
-            return (
-                Part::new(Kind::Failed, text),
-                Part::new(Kind::Failed, "確かめられない"),
+            return failed(
+                ctx,
+                "ScheduledTasks の module が無く、task を読めない (Windows の PowerShell の module)"
+                    .to_string(),
             );
         }
         TaskSeen::Absent => Some((Kind::Missing, "無い".to_string())),
@@ -1466,6 +1548,18 @@ fn serve_phase(
             (!diff.is_empty()).then(|| (Kind::Fix, format!("形が違う ({})", diff.join("・"))))
         }
     };
+    let ans = answer(&st);
+    let running = !st.serve.is_empty();
+    // 前の exe の serve (置き場の exe を書いたより前に作られた) は、若くても起動中とみなさない
+    let starting = st.young.iter().any(|p| !st.old.contains(p));
+    let pids = st.serve.join("・");
+    let mut reasons: Vec<String> = reasons.iter().map(|s| s.to_string()).collect();
+    if !st.old.is_empty() && !reasons.iter().any(|r| r == "exe を置き直した") {
+        reasons.push(format!(
+            "置いた exe より前に起こした serve (pid {}) が動いている",
+            st.old.join("・")
+        ));
+    }
     ctx.say(format!(
         "task: {name} ({})",
         match &todo {
@@ -1473,22 +1567,32 @@ fn serve_phase(
             Some((_, why)) => why.clone(),
         }
     ));
-    let ans = answer(&st);
     ctx.say(format!(
         "serve: {} (process: {})",
         match (ans, st.probe) {
             (Answer::Ours, _) => format!("{url} で答える"),
-            (Answer::Taken, Probe::CcPages) =>
-                format!("{url} で、この手順の serve でない cc-pages が答える"),
-            (Answer::Taken, _) => format!("{url} で cc-pages でないものが答える"),
+            (Answer::Taken, Probe::CcPages) => {
+                format!("{url} で、この手順の serve でない cc-pages が答える")
+            }
+            (Answer::Taken, _) => format!("{url} を別のものが使っている"),
             (Answer::None, _) => format!("{url} で答えない"),
         },
-        if st.serve.is_empty() {
-            "無い".to_string()
-        } else {
-            st.serve.join("・")
-        }
+        if running { pids.as_str() } else { "無い" }
     ));
+    let starting_part = || {
+        Part::new(
+            Kind::Info,
+            format!(
+                "起動中 (pid {pids}。待ち受ける前に会話の記録を読んでいる) → 少し後で dotfiles check --steps cc-pages"
+            ),
+        )
+    };
+    let hold_part = || {
+        Part::new(
+            Kind::Info,
+            "config.toml が揃っていないので触らない (待ち受ける port が決まらない)",
+        )
+    };
     match mode {
         Mode::Check | Mode::DryRun { .. } => {
             let dry = matches!(mode, Mode::DryRun { .. });
@@ -1504,27 +1608,36 @@ fn serve_phase(
                     Part::new(*k, format!("{why} → 置く"))
                 }
             };
-            let serve = match ans {
-                Answer::Ours => Part::new(Kind::Ok, format!("{url} で答える")),
-                Answer::Taken => taken(port, &st),
-                Answer::None => {
-                    if dry {
-                        ctx.say(format!("[dry-run] task を起こし、{url} が答えるのを待つ"));
-                    }
-                    if st.serve.is_empty() {
-                        Part::new(Kind::Missing, "動いていない → 起こす")
-                    } else {
-                        Part::new(
-                            Kind::Fix,
-                            format!(
-                                "動いているが答えない (pid {}) → 起こし直す",
-                                st.serve.join("・")
-                            ),
-                        )
-                    }
+            let serve = if ans == Answer::Taken {
+                taken(port, &st)
+            } else if hold {
+                hold_part()
+            } else if ans == Answer::Ours && reasons.is_empty() {
+                Part::new(Kind::Ok, format!("{url} で答える"))
+            } else if ans == Answer::Ours {
+                if dry {
+                    ctx.say(format!(
+                        "[dry-run] serve を止めて起こし直す ({})",
+                        reasons.join("・")
+                    ));
+                }
+                Part::new(Kind::Fix, format!("{} → 起こし直す", reasons.join("・")))
+            } else if running && starting {
+                starting_part()
+            } else {
+                if dry {
+                    ctx.say(format!("[dry-run] task を起こし、{url} が答えるのを待つ"));
+                }
+                if running {
+                    Part::new(
+                        Kind::Fix,
+                        format!("動いているが答えない (pid {pids}) → 起こし直す"),
+                    )
+                } else {
+                    Part::new(Kind::Missing, "動いていない → 起こす")
                 }
             };
-            (task, serve)
+            ServeOut::new(task, serve)
         }
         Mode::Apply { .. } => {
             let mut task = Part::new(Kind::Ok, "揃っている");
@@ -1542,7 +1655,7 @@ fn serve_phase(
                 if r.code() != Some(0) {
                     let text = format!("task を置けない ({})", ps_error(&r));
                     ctx.say(format!("!! {text}"));
-                    return (
+                    return ServeOut::new(
                         Part::new(Kind::Failed, text),
                         Part::new(Kind::Failed, "起こせない (task が無い)"),
                     );
@@ -1555,38 +1668,44 @@ fn serve_phase(
                 ctx.say(format!(
                     "!! port {port} を別のものが使っているので、serve を起こさない"
                 ));
-                return (task, taken(port, &st));
+                return ServeOut::new(task, taken(port, &st));
             }
-            let mut why: Vec<String> = reasons.iter().map(|s| s.to_string()).collect();
+            if hold {
+                ctx.say("!! config.toml が揃っていないので、serve には触らない");
+                return ServeOut::new(task, hold_part());
+            }
+            let mut why = reasons.clone();
             if registered {
                 why.push("task を置き直した".to_string());
             }
-            if !st.serve.is_empty() && ans != Answer::Ours {
+            if running && ans == Answer::None && !starting {
                 why.push("動いているが答えない".to_string());
             }
-            let restart = !why.is_empty() && !st.serve.is_empty();
-            if restart {
-                ctx.say(format!(
-                    "serve を止める (pid {}。{})",
-                    st.serve.join("・"),
-                    why.join("・")
-                ));
+            if running && why.is_empty() {
+                return ServeOut::new(
+                    task,
+                    if ans == Answer::Ours {
+                        Part::new(Kind::Ok, format!("{url} で答える"))
+                    } else {
+                        starting_part()
+                    },
+                );
+            }
+            if running {
+                ctx.say(format!("serve を止める (pid {pids}。{})", why.join("・")));
                 let r = ctx
                     .sys
                     .run(&ps(shell, "stop", PS_SECS).env(ENV_EXE, exe), &mut |_| {});
                 if r.code() != Some(0) {
                     let text = format!("serve を止められない ({})", ps_error(&r));
                     ctx.say(format!("!! {text}"));
-                    return (
+                    return ServeOut::new(
                         task,
                         Part::new(Kind::Failed, text)
                             .note("動いている cc-pages.exe serve をタスク マネージャーで終えてから dotfiles apply --steps cc-pages を打ち直す"),
                     );
                 }
                 sweep_moved_exe(exe);
-            }
-            if !restart && ans == Answer::Ours {
-                return (task, Part::new(Kind::Ok, format!("{url} で答える")));
             }
             ctx.say(format!(
                 "task を起こし、{url} が答えるのを待つ (最大 {WAIT_SECS} 秒)"
@@ -1597,26 +1716,35 @@ fn serve_phase(
                     .env(ENV_TASK_PREFIX, TASK_PREFIX)
                     .env(ENV_EXE, exe)
                     .env(ENV_PORT, port.to_string())
-                    .env(ENV_WAIT, WAIT_SECS.to_string()),
+                    .env(ENV_WAIT, WAIT_SECS.to_string())
+                    .env(ENV_YOUNG, YOUNG_SECS.to_string()),
                 &mut |_| {},
             );
             if r.code() != Some(0) {
                 let text = format!("task を起こせない ({})", ps_error(&r));
                 ctx.say(format!("!! {text}"));
-                return (task, Part::new(Kind::Failed, text));
+                return ServeOut::new(task, Part::new(Kind::Failed, text));
             }
             let after = parse_status(&r.output);
-            let did = if restart {
+            let did = if running {
                 "起こし直した"
             } else {
                 "起こした"
             };
-            match answer(&after) {
+            let serve = match answer(&after) {
                 Answer::Ours => {
                     ctx.say(format!("{did}: {url} が答える"));
-                    (task, Part::new(Kind::Ok, format!("{did} ({url} で答える)")))
+                    Part::new(Kind::Ok, format!("{did} ({url} で答える)"))
                 }
-                Answer::Taken => (task, taken(port, &after)),
+                Answer::Taken => taken(port, &after),
+                Answer::None if !after.serve.is_empty() => {
+                    let text = format!(
+                        "{did} (pid {}。{WAIT_SECS} 秒のうちには答えなかった。待ち受ける前に会話の記録を読んでいる) → 少し後で dotfiles check --steps cc-pages",
+                        after.serve.join("・")
+                    );
+                    ctx.say(format!("· {text}"));
+                    Part::new(Kind::Info, text)
+                }
                 Answer::None => {
                     let result = after
                         .last_result
@@ -1624,20 +1752,18 @@ fn serve_phase(
                         .map(last_result_text)
                         .unwrap_or_else(|| "読めない".to_string());
                     let text = format!(
-                        "task を起こしたが {WAIT_SECS} 秒のうちに {url} が答えない (task の最後の結果 {result})"
+                        "task を起こしたが serve が動いていない ({url} が答えない。task の最後の結果 {result})"
                     );
                     ctx.say(format!("!! {text}"));
-                    (
-                        task,
-                        Part::new(Kind::Failed, text)
-                            .note(format!(
-                                "手で起こして誤りを見る: & '{}' serve (port の衝突・config.toml の誤りなら、ここに出る)",
-                                super::ps1::ps_quote(&exe.to_string_lossy())
-                            ))
-                            .note(LAUNCH_HINT),
-                    )
+                    Part::new(Kind::Failed, text)
+                        .note(format!(
+                            "手で起こして誤りを見る: & '{}' serve (port の衝突・config.toml の誤りなら、ここに出る)",
+                            super::ps1::ps_quote(&exe.to_string_lossy())
+                        ))
+                        .note(LAUNCH_HINT)
                 }
-            }
+            };
+            ServeOut::new(task, serve)
         }
     }
 }

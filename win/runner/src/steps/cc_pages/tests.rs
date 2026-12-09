@@ -37,6 +37,17 @@ enum Release {
     },
 }
 
+/// 起こした task の serve の偽物
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// 答える
+    Answers,
+    /// 動いているが、待ちのうちには答えない (待ち受ける前の読み込みが長い)
+    Slow,
+    /// すぐ落ちる (port の衝突など)
+    Dies,
+}
+
 /// 偽の Windows の様子
 struct Fake {
     release: Release,
@@ -44,10 +55,15 @@ struct Fake {
     task: Option<BTreeMap<String, String>>,
     module: bool,
     serve: Vec<String>,
+    /// serve のうち、作られて間もないもの
+    young: Vec<String>,
+    /// serve のうち、置き場の exe を書いたより前に作られたもの
+    old: Vec<String>,
     probe: &'static str,
     listen: Option<(String, String)>,
-    /// start で serve が答えるか
-    start_answers: bool,
+    start: Start,
+    /// stop が serve を止められない
+    stop_fails: bool,
     reg: String,
     actions: Vec<String>,
 }
@@ -59,13 +75,31 @@ impl Default for Fake {
             task: None,
             module: true,
             serve: Vec::new(),
+            young: Vec::new(),
+            old: Vec::new(),
             probe: "none",
             listen: None,
-            start_answers: true,
+            start: Start::Answers,
+            stop_fails: false,
             reg: String::new(),
             actions: Vec::new(),
         }
     }
+}
+
+/// serve の行 (status と start の出力)
+fn serve_lines(f: &Fake) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in &f.serve {
+        out.push(format!("serve.pid={p}"));
+    }
+    for p in &f.young {
+        out.push(format!("serve.young={p}"));
+    }
+    for p in &f.old {
+        out.push(format!("serve.old={p}"));
+    }
+    out
 }
 
 /// zip の中身 (偽物。SHA-256 を固定する値はこの字から出す)
@@ -234,9 +268,8 @@ impl World {
                         } else {
                             out.push("task=absent".into());
                         }
-                        for p in &f.serve {
-                            out.push(format!("serve.pid={p}"));
-                        }
+                        assert_eq!(c.env_value(ENV_YOUNG).as_deref(), Some("300"));
+                        out.extend(serve_lines(&f));
                         out.push(format!("probe={}", f.probe));
                         if let Some((pid, name)) = &f.listen {
                             out.push(format!("listen.pid={pid}"));
@@ -257,24 +290,38 @@ impl World {
                         done(vec![format!("task.name={TASK_PREFIX}S-1-5-21-1")])
                     }
                     "stop" => {
+                        if f.stop_fails {
+                            let out = f.serve.iter().map(|p| format!("left={p}")).collect();
+                            return fail(1, out);
+                        }
                         let out = f.serve.iter().map(|p| format!("stopped={p}")).collect();
                         f.serve.clear();
+                        f.young.clear();
+                        f.old.clear();
                         f.probe = "none";
                         done(out)
                     }
                     "start" => {
-                        assert_eq!(c.env_value(ENV_WAIT).as_deref(), Some("15"));
-                        if f.start_answers {
-                            f.serve = vec!["4242".to_string()];
-                            f.probe = "cc-pages";
+                        assert_eq!(c.env_value(ENV_WAIT).as_deref(), Some("30"));
+                        assert_eq!(c.env_value(ENV_YOUNG).as_deref(), Some("300"));
+                        match f.start {
+                            Start::Answers => {
+                                f.serve = vec!["4242".to_string()];
+                                f.young = vec!["4242".to_string()];
+                                f.probe = "cc-pages";
+                            }
+                            Start::Slow => {
+                                f.serve = vec!["4242".to_string()];
+                                f.young = vec!["4242".to_string()];
+                                f.probe = "none";
+                            }
+                            Start::Dies => {}
                         }
                         let mut out = vec![
                             format!("probe={}", f.probe),
                             "task.lastresult=2147942402".to_string(),
                         ];
-                        for p in &f.serve {
-                            out.push(format!("serve.pid={p}"));
-                        }
+                        out.extend(serve_lines(&f));
                         done(out)
                     }
                     other => panic!("知らない動き: {other}"),
@@ -984,42 +1031,71 @@ fn decides_whose_answer_it_is() {
         task_name: String::new(),
         task: TaskSeen::Absent,
         serve: serve.iter().map(|s| s.to_string()).collect(),
+        young: Vec::new(),
+        old: Vec::new(),
         probe,
         listen: listen.map(|p| (p.to_string(), "x".to_string())),
         last_result: None,
     };
     assert_eq!(answer(&st(Probe::CcPages, &["1"], Some("1"))), Answer::Ours);
-    // 待ち受けを読めなければ、serve が動いていて cc-pages が答えるなら自分のもの
-    assert_eq!(answer(&st(Probe::CcPages, &["1"], None)), Answer::Ours);
+    // 待ち受けている process が serve なら、一覧の字が違っても (cc-pages が字を変えた版) 自分のもの
+    assert_eq!(answer(&st(Probe::Other, &["1"], Some("1"))), Answer::Ours);
+    // 自分の serve が待ち受けていて答えない
+    assert_eq!(answer(&st(Probe::None, &["1"], Some("1"))), Answer::None);
+    // 待ち受けている process が serve でなければ、cc-pages が答えても・HTTP で答えなくても別のもの
     assert_eq!(
         answer(&st(Probe::CcPages, &["1"], Some("2"))),
         Answer::Taken
     );
+    assert_eq!(answer(&st(Probe::None, &[], Some("2"))), Answer::Taken);
+    // 待ち受けを読めなければ、答えの字で決める
+    assert_eq!(answer(&st(Probe::CcPages, &["1"], None)), Answer::Ours);
     assert_eq!(answer(&st(Probe::CcPages, &[], None)), Answer::Taken);
-    assert_eq!(answer(&st(Probe::Other, &["1"], Some("1"))), Answer::Taken);
+    assert_eq!(answer(&st(Probe::Other, &["1"], None)), Answer::Taken);
     assert_eq!(answer(&st(Probe::None, &["1"], None)), Answer::None);
+}
+
+#[test]
+fn a_port_held_by_a_silent_program_is_taken() {
+    // HTTP で答えないもの (固まったもの・HTTP でないもの) が port を持つ: 起こしても待ち受けられないので、起こさずに port を替える案内
+    let w = World::new("cc-pages-silent-holder");
+    w.released("0.1.0");
+    w.fake.borrow_mut().listen = Some(("990".into(), "nc".into()));
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Manual, "{o:?}");
+    assert!(
+        o.text
+            .contains("port 7777 を cc-pages でないもの (nc (pid 990)) が使っている"),
+        "{o:?}"
+    );
+    assert!(
+        !w.actions().contains(&"start".to_string()),
+        "{:?}",
+        w.actions()
+    );
 }
 
 #[test]
 fn reports_a_serve_that_does_not_answer() {
     let w = World::new("cc-pages-silent");
     w.released("0.1.0");
-    w.fake.borrow_mut().start_answers = false;
+    // 起こした serve がすぐ落ちる (port の衝突など): ⚠ で、task の最後の結果と手で起こす手を添える
+    w.fake.borrow_mut().start = Start::Dies;
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Failed, "{o:?}");
     assert!(
-        o.text.contains("15 秒のうちに http://localhost:7777 が答えない (task の最後の結果 2147942402 (0x80070002))"),
+        o.text.contains("task を起こしたが serve が動いていない (http://localhost:7777 が答えない。task の最後の結果 2147942402 (0x80070002))"),
         "{o:?}"
     );
     assert!(
         o.notes.iter().any(|n| n.contains("serve (port の衝突")),
         "{o:?}"
     );
-    // 動いているのに答えない serve は起こし直す
+    // 動いているのに答えない serve (起動中でない) は起こし直す
     {
         let mut f = w.fake.borrow_mut();
         f.serve = vec!["77".into()];
-        f.start_answers = true;
+        f.start = Start::Answers;
     }
     let (o, _) = w.run(Mode::Check, None);
     assert_eq!(o.kind, Kind::Fix, "{o:?}");
@@ -1032,6 +1108,118 @@ fn reports_a_serve_that_does_not_answer() {
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Ok, "{o:?}");
     assert_eq!(w.actions(), vec!["status", "stop", "start"]);
+}
+
+#[test]
+fn a_slow_serve_is_left_starting() {
+    // cc-pages の serve は待ち受ける前に会話の記録を全部読む。待ちのうちに答えなくても、動いていれば · で、止めない
+    let w = World::new("cc-pages-slow");
+    w.released("0.1.0");
+    w.fake.borrow_mut().start = Start::Slow;
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Info, "{o:?}");
+    assert!(
+        o.text.contains("serve: 起こした (pid 4242。30 秒のうちには答えなかった。待ち受ける前に会話の記録を読んでいる)"),
+        "{o:?}"
+    );
+    // 起動中 (作られて間もない) の serve は、check も apply も止めない
+    w.clear_actions();
+    let (o, _) = w.run(Mode::Check, None);
+    assert_eq!(o.kind, Kind::Info, "{o:?}");
+    assert!(o.text.contains("serve: 起動中 (pid 4242。"), "{o:?}");
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Info, "{o:?}");
+    assert_eq!(
+        w.actions(),
+        vec!["status", "status"],
+        "起動中の serve を止めない"
+    );
+    // 答えるようになれば揃っている
+    w.fake.borrow_mut().probe = "cc-pages";
+    let (o, _) = w.run(Mode::Check, None);
+    assert_eq!(o.kind, Kind::Ok, "{o:?}");
+}
+
+#[test]
+fn a_serve_of_the_previous_exe_is_restarted_later() {
+    // 版上げの apply が serve を止められずに終わった: 次の apply は、置き場の exe より前に作られた serve を見て起こし直す
+    let w = World::new("cc-pages-stale");
+    w.released("0.1.0");
+    w.run(APPLY, None);
+    w.released("0.2.0");
+    w.fake.borrow_mut().stop_fails = true;
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Failed, "{o:?}");
+    assert!(o.text.contains("serve を止められない"), "{o:?}");
+    assert_eq!(w.record()["version"], "0.2.0", "exe は置いた");
+    // 前の serve (4242) は置き場の exe を書いたより前に作られた
+    {
+        let mut f = w.fake.borrow_mut();
+        f.stop_fails = false;
+        f.old = vec!["4242".into()];
+    }
+    w.clear_actions();
+    let (o, _) = w.run(Mode::Check, None);
+    assert_eq!(o.kind, Kind::Fix, "{o:?}");
+    assert!(
+        o.text.contains(
+            "serve: 置いた exe より前に起こした serve (pid 4242) が動いている → 起こし直す"
+        ),
+        "{o:?}"
+    );
+    let (o, out) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
+    assert_eq!(w.actions(), vec!["status", "status", "stop", "start"]);
+    assert!(
+        out.contains("置いた exe より前に起こした serve (pid 4242) が動いている"),
+        "{out}"
+    );
+    // 起動中でも前の exe の serve なら起こし直す
+    {
+        let mut f = w.fake.borrow_mut();
+        f.serve = vec!["5000".into()];
+        f.young = vec!["5000".into()];
+        f.old = vec!["5000".into()];
+        f.probe = "none";
+    }
+    w.clear_actions();
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Ok, "{o:?}");
+    assert_eq!(w.actions(), vec!["status", "stop", "start"]);
+}
+
+#[test]
+fn a_conflicting_config_leaves_the_serve_alone() {
+    // config.toml が衝突している (手で書いた addr が違う) 間は、serve がどの port で待ち受けるか分からないので触らない
+    let w = World::new("cc-pages-hold");
+    w.released("0.1.0");
+    w.run(APPLY, None);
+    std::fs::create_dir_all(w.config().parent().unwrap()).unwrap();
+    std::fs::write(w.config(), "addr = \"127.0.0.1:7801\"\n").unwrap();
+    // serve は 7801 で待ち受け、7777 には答えない
+    w.fake.borrow_mut().probe = "none";
+    w.fake.borrow_mut().young.clear();
+    w.clear_actions();
+    let (o, _) = w.run(APPLY, None);
+    assert_eq!(o.kind, Kind::Manual, "{o:?}");
+    assert!(
+        o.text
+            .contains("serve: config.toml が揃っていないので触らない"),
+        "{o:?}"
+    );
+    assert!(
+        !w.actions().iter().any(|a| a == "stop" || a == "start"),
+        "{:?}",
+        w.actions()
+    );
+    // bind 先だけを替えた addr (port は同じ) は知らせない
+    std::fs::write(w.config(), "addr = \"0.0.0.0:7777\"\n").unwrap();
+    let (o, _) = w.run(Mode::Check, None);
+    assert!(
+        o.text
+            .contains("config.toml: 置かない (手で書いたものがあり、触らない)"),
+        "{o:?}"
+    );
 }
 
 #[test]
