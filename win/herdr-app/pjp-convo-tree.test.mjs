@@ -571,6 +571,122 @@ function draw(w, { sidebar = 480 } = {}) {
   return { view, root: view.render(CX) };
 }
 
+// ---- 親の無い space を寄せる (label pjp.parent・チケット ID) -------------------------------------------------------------
+
+// herdr-app do space.new で u24 に作った space (hc の parent の無い bash だけ)。name で space の名前、labels で端末の label
+function adrift(w, name, labels = {}, { id = "sw", machine = "u24", program = PWSH } = {}) {
+  w.spaces.push(space(id, name, { machine }));
+  w.terminals.push(term(`${machine}/t10`, { space: id, labels, program }));
+  w.panes.push(pane(`${machine}/p10`, `${machine}/${id}-tab1`, { terminal: `${machine}/t10`, program }));
+  return w;
+}
+const findSpace = (nodes, id) => {
+  for (const n of nodes) {
+    if (n.kind === "space" && n.space.id === id) return n;
+    const got = findSpace(n.children, id);
+    if (got) return got;
+  }
+  return null;
+};
+
+test("label pjp.parent: hc の parent の無い端末は、その住所の生きている端末の下に入れ子にする (bash だけでも space の行は出す)", () => {
+  const t = build(adrift(world(), "aws", { "pjp.parent": "t1" }));
+  const lines = outline(t.groups[0].children);
+  assert.equal(lines[1], "  agent p2");
+  assert.ok(lines.includes("    space u24/sw"), lines.join("\n"));
+  // 中は空の bash なので端末の行は出さず、space の行だけ
+  assert.equal(lines[lines.indexOf("    space u24/sw") + 1].startsWith("      "), false);
+  assert.deepEqual(findSpace(t.groups[0].children, "u24/sw").adopted, { by: "parent", parent: "t1" });
+  assert.deepEqual(outline(t.other.children), ["space sx"]);
+});
+
+test("label pjp.parent: hc の parent が先。住所の端末が無い・終わっている・自分なら効かない", () => {
+  // hc の parent (子 A の claude) があれば、pjp.parent (ハブ) より先
+  const w = world();
+  w.spaces.push(space("sw", "aws", { machine: "u24" }));
+  w.terminals.push(term("u24/t10", { space: "sw", parent: "wsl1/t11", program: AGY, labels: { "pjp.parent": "t1" } }));
+  w.panes.push(pane("u24/p10", "u24/sw-tab1", { terminal: "u24/t10", program: AGY }));
+  const t = build(w);
+  const lines = outline(t.groups[0].children);
+  assert.ok(lines.indexOf("        space u24/sw") > lines.indexOf("      agent wsl1/p11"), lines.join("\n"));
+  assert.equal(findSpace(t.groups[0].children, "u24/sw").adopted, undefined);
+  for (const to of ["t404", "u24/t10"]) {
+    const t2 = build(adrift(world(), "aws", { "pjp.parent": to }, { program: AGY }));
+    assert.ok(outline(t2.other.children).includes("space u24/sw"), to);
+  }
+  const w3 = adrift(world(), "aws", { "pjp.parent": "t9" }, { program: AGY });
+  w3.terminals = w3.terminals.map((x) => (x.address === "t9" ? { ...x, state: "exited" } : x));
+  assert.ok(outline(build(w3).other.children).includes("space u24/sw"));
+});
+
+test("label pjp.parent: 親がペインの無い端末なら、その端末の行の下に入る", () => {
+  const w = adrift(world(), "aws", { "pjp.parent": "wsl1/t12" });
+  const lines = outline(build(w).groups[0].children);
+  assert.ok(lines.indexOf("          space u24/sw") === lines.indexOf("        sub wsl1/t12") + 1, lines.join("\n"));
+});
+
+test("チケット ID: space の名前の頭の ID と同じ pjp.ticket の会話 (pjp.role=hub) がちょうど 1 つなら、その agent のペインの下に寄せる", () => {
+  const t = build(adrift(world(), "TKT-1 aws (u24)"));
+  const lines = outline(t.groups[0].children);
+  // ハブのペインの子の末尾 (子 A・子 B の後ろ)
+  assert.deepEqual(lines.slice(lines.indexOf("  agent p2"), lines.indexOf("  question p3")).filter((l) => l.startsWith("    space")), [
+    "    space wsl1/sa",
+    "    space wsl1/sb",
+    "    space u24/sw",
+  ]);
+  assert.deepEqual(findSpace(t.groups[0].children, "u24/sw").adopted, { by: "ticket", ticket: "TKT-1", parent: "t1" });
+  assert.deepEqual(outline(t.other.children), ["space sx"]);
+  assert.ok(tree.allKeys(t).has("space:u24/sw"));
+});
+
+test("チケット ID: 名前に ID が無ければ、中の生きている端末の label pjp.ticket で寄せる", () => {
+  const t = build(adrift(world(), "aws", { "pjp.ticket": "TKT-1" }));
+  assert.equal(findSpace(t.groups[0].children, "u24/sw")?.adopted?.by, "ticket");
+});
+
+test("チケット ID: 会話が 0 個・2 個以上、生きている端末の無い space、ID の形でない名前は寄せない", () => {
+  // 0 個
+  assert.ok(outline(build(adrift(world(), "TKT-9 aws")).other.children).includes("space u24/sw"));
+  // 2 個 (同じ ID のハブがもう 1 つ)
+  const w = adrift(world(), "TKT-1 aws");
+  w.spaces.push(space("s2", "TKT-1 二つ目"));
+  w.terminals.push(term("t2", { space: "s2", role: "hub", ticket: "TKT-1", program: CLAUDE }));
+  w.panes.push(pane("p20", "s2-tab1", { terminal: "t2", program: CLAUDE }));
+  const t = build(w);
+  assert.ok(outline(t.other.children).includes("space u24/sw"));
+  assert.equal(findSpace(t.groups[0].children, "u24/sw"), null);
+  // 生きている端末が無い
+  const w2 = adrift(world(), "TKT-1 aws");
+  w2.terminals = w2.terminals.map((x) => (x.address === "u24/t10" ? { ...x, state: "exited" } : x));
+  assert.ok(outline(build(w2).other.children).includes("space u24/sw"));
+  // ID の形でない (空白が続かない・小文字)
+  for (const name of ["TKT-1aws", "tkt-1 aws", "TKT- aws"]) assert.ok(outline(build(adrift(world(), name)).other.children).includes("space u24/sw"), name);
+});
+
+test("ticketOfSpace: 名前の頭の ID (TKT-n・WRK-TKT-n) が先、無ければ中の端末の pjp.ticket が 1 種類のときだけ", () => {
+  const x = (ticket) => term("t", { ticket });
+  assert.equal(tree.ticketOfSpace({ name: "TKT-1431 aws (u24)" }, []), "TKT-1431");
+  assert.equal(tree.ticketOfSpace({ name: "WRK-TKT-12 調べもの" }, [x("TKT-3")]), "WRK-TKT-12");
+  assert.equal(tree.ticketOfSpace({ name: "TKT-7" }, []), "TKT-7");
+  assert.equal(tree.ticketOfSpace({ name: "aws" }, [x("TKT-3"), x("TKT-3"), term("u")]), "TKT-3");
+  assert.equal(tree.ticketOfSpace({ name: "aws" }, [x("TKT-3"), x("TKT-4")]), null);
+  assert.equal(tree.ticketOfSpace({ name: "aws" }, []), null);
+});
+
+test("寄せた space の行は、名前のホバーに寄せ方を出す (rail ではホバーの末尾)", () => {
+  assert.equal(tree.adoptedTip({ adopted: { by: "ticket", ticket: "TKT-1", parent: "t1" } }), "チケット ID TKT-1 で t1 の会話の下に寄せた (hc の親が無い space)");
+  assert.equal(tree.adoptedTip({ adopted: { by: "parent", parent: "t1" } }), "label pjp.parent で t1 の下に寄せた (hc の親が無い端末)");
+  assert.equal(tree.adoptedTip({}), "");
+  const { root } = draw(adrift(world(), "TKT-1 aws (u24)"));
+  const row = findId(root, "space-u24/sw");
+  const tips = [...walk(row)].map((n) => n.props.tooltip).filter(Boolean);
+  assert.deepEqual(tips, ["TKT-1 aws (u24)\nチケット ID TKT-1 で t1 の会話の下に寄せた (hc の親が無い space)"]);
+  const { root: rail } = draw(adrift(world(), "TKT-1 aws (u24)"), { sidebar: 100 });
+  assert.match(findId(rail, "space-u24/sw").props.tooltip, /チケット ID TKT-1 で t1 の会話の下に寄せた/);
+  // ふつうの子の space には出さない
+  assert.ok(![...walk(findId(root, "space-wsl1/sb"))].some((n) => String(n.props.tooltip ?? "").includes("寄せた")));
+});
+
 test("会話の space の行は 2 行目に pjp-spaces と同じ印と branch、押すと space.select", () => {
   const { root } = draw(world());
   const hub = findId(root, "space-sh");

@@ -235,7 +235,7 @@ mod tests {
     //! - Windows 側で変えた CLAUDE.md は衝突 (--force で上書き)
     //! - hook の口は runner の exe と同じ中身に揃え、違えば書き直す。exe の場所が分からなければ failed
     //! - repo の CLAUDE.md と冒頭・skip-skills.txt から組み立てられる (本物の repo)
-    //! - skill の依存の表の skill (ハブと子の土台の 4 つ) は、表の道具 (herdrHub) が off のホストには張らず、前にこの手順が張ったものは外す
+    //! - skill の依存の表の skill (ハブと子の土台の 5 つ) は、表の道具 (herdrHub) が off のホストには張らず、前にこの手順が張ったものは外す
     //!   (ほかのリンクには触らない)。on なら張る
     //! - claude-skills の片付けの PR までは claude-skills の写しに譲る: claudePrivateSkills のホストで clone に同じ名前があれば張らず、置き先が
     //!   clone への junction なら触らずに知らせ (飛ばしたにしない)、この手順の前の junction は外す (続く claude-skills の手順が clone へ張る)。
@@ -251,10 +251,11 @@ mod tests {
     use std::path::PathBuf;
 
     /// skill の依存の表の skill (groups.json の skills。ハブと子の土台)
-    const BASE: [&str; 4] = [
+    const BASE: [&str; 5] = [
         "pjp-hc-child",
         "pjp-hc-hub",
         "pjp-hc-hub-panel",
+        "pjp-hc-hub-panel-qa",
         "pjp-pack-hc",
     ];
     /// ハブのホスト (herdrHub = true。claude-skills は使わない)
@@ -341,7 +342,7 @@ mod tests {
             )
         }
 
-        /// dotfiles にハブと子の土台の skill (表の 4 つ) を置く
+        /// dotfiles にハブと子の土台の skill (表の 5 つ) を置く
         fn add_base_skills(&self) {
             for name in BASE {
                 self.t.write(
@@ -644,7 +645,7 @@ mod tests {
         }
         let (o, out) = e.run_on(APPLY, HUB);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("追加 4"), "{o:?}");
+        assert!(o[0].text.contains("追加 5"), "{o:?}");
         for name in BASE {
             assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
             assert_eq!(
@@ -666,8 +667,13 @@ mod tests {
         );
         let (o, out) = e.run_on(APPLY, "");
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        assert!(o[0].text.contains("削除 3"), "{o:?}");
-        for name in ["pjp-hc-child", "pjp-hc-hub", "pjp-hc-hub-panel"] {
+        assert!(o[0].text.contains("削除 4"), "{o:?}");
+        for name in [
+            "pjp-hc-child",
+            "pjp-hc-hub",
+            "pjp-hc-hub-panel",
+            "pjp-hc-hub-panel-qa",
+        ] {
             assert!(!e.claude(&format!("skills/{name}")).exists(), "{name}");
             assert!(e.base_src(name).join("SKILL.md").is_file(), "先は残す");
         }
@@ -787,9 +793,14 @@ mod tests {
         e.junction("pjp-hc-hub", &e.clone_skill("pjp-hc-hub"));
         let (o, out) = e.run_on(APPLY, HUB);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
-        // CLAUDE.md・pjp-a・commands/pjp-c.md と、土台の 3 つ
-        assert!(o[0].text.contains("追加 6"), "{o:?}");
-        for name in ["pjp-hc-child", "pjp-hc-hub-panel", "pjp-pack-hc"] {
+        // CLAUDE.md・pjp-a・commands/pjp-c.md と、土台の 4 つ
+        assert!(o[0].text.contains("追加 7"), "{o:?}");
+        for name in [
+            "pjp-hc-child",
+            "pjp-hc-hub-panel",
+            "pjp-hc-hub-panel-qa",
+            "pjp-pack-hc",
+        ] {
             assert!(!is_link(&e.claude(&format!("skills/{name}"))), "{name}");
             assert_eq!(
                 std::fs::read_to_string(e.claude(&format!("skills/{name}/SKILL.md"))).unwrap(),

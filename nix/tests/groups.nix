@@ -34,7 +34,7 @@
 #     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
 #   - herdrHub の runner の側の依存は Linux の既定を変えない: all の Linux のホストで herdr.hub.enable は on、minimum では off (Nix の
 #     requires は持たない)
-#   - groups.json の skills は、ハブと子の土台の skill 3 つ (pjp-hc-child・pjp-hc-hub・pjp-hc-hub-panel) と hc の pack の入口 (pjp-pack-hc)
+#   - groups.json の skills は、ハブと子の土台の skill 4 つ (pjp-hc-child・pjp-hc-hub・pjp-hc-hub-panel・pjp-hc-hub-panel-qa) と hc の pack の入口 (pjp-pack-hc)
 #     が Windows は herdrHub、Linux は herdrCore。表の windows の key は runnerTools に、linux の key は表 (tools) にある。linuxSkillOn は herdrCore の値に従い、表に無い
 #     skill はいつも true
 {
@@ -444,6 +444,7 @@ let
           pjp-hc-child = hubAndChild;
           pjp-hc-hub = hubAndChild;
           pjp-hc-hub-panel = hubAndChild;
+          pjp-hc-hub-panel-qa = hubAndChild;
           pjp-pack-hc = hubAndChild;
         }
         && builtins.all (s: builtins.all (k: builtins.elem k groups.runnerTools) s.windows) (
