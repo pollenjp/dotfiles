@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- **固定した `herdr-core` を 0.1.22 から 0.1.23 に上げ、0.1.23 の暗黙の起動でも gitViaGh の組が hc の子に届くようにしました。** 0.1.23 は、止まった core を暗黙に起こすとき (`hc ls`・`hc run`・`herdr-core connect` など) に呼んだ process の env を捨てて login の環境だけで立つので、包み (`nix/pkgs/herdr-core`) が足していた `GIT_CONFIG_*` (GitHub を gh の資格情報で通す組) が落ちます。gitViaGh のホストでは `~/.profile` と config.fish の login の初期化に、hc が login の環境を取り込むとき (`HC_LOGIN_CAPTURE` がある) だけ同じ組を足す行を置き、package の検査が本物の binary にその名前があるかを確かめます。`herdr-app` は 0.1.18 のままです。
+
 - **ハブの panel (herdr-app の mod `pjp-hub-panel`) のまとめのペインに「問い N 件」と「開く」のボタンを足しました。** panel.json に問いがあり、同じ tab に問いのペインが無いときだけ出し (自動では開かない)、押すとハブの端末を右に割って問いのペインを開きます。ハブが問いを書いたのに問いのペインを開き忘れた・割るのに失敗した・ユーザーが閉じたときに、ユーザーが自分で開けます。合わせて pjp-tools に `pjp hub panel questions --scratchpad '<会話の scratchpad>' [--open | --close]` を足しました。問いのペインを控え (`hub-panel-panes.json`) でなく hc の doc herdr-app から引き、控えを合わせ、`--open` は無ければ開き、`--close` は全部閉じます (ボタンで開いたペインも数えるので、問いのペインが 2 つにならず、答えの後に閉じられます)。skill `pjp-hc-hub` の `references/panel.md` の「問いを出す」「答えが届いたら」「開き直す」をこの道具の手に替えました。mod の試験 `win/herdr-app/pjp-hub-panel.test.mjs` を足し、CI の workflow `pjp-spaces` が流します。
 
 - **Windows の runner に、Rufus (USB にイメージを書く道具。winget の `Rufus.Rufus`) を入っていなければ入れる手順 `rufus` を足しました。** 道具の switch は `windowsRufus` で、ほかの版を固定しない winget のアプリと同じく all で on、minimum では off です。Rufus は exe の portable で、このユーザーに入ります (入れるときに UAC の確認は出ず、Rufus を起こすたびに出ます。昇格した PowerShell では winget が入れないので、普通の PowerShell で流してください)。入っているかは `winget list` と PATH の `rufus` (`-Command rufus`) で見ます。反映は Windows で `dotfiles --self-update apply` (Rufus だけなら `dotfiles --self-update` の後に `dotfiles apply --steps rufus`) です (`win/README.md` の「winget のアプリ」)。

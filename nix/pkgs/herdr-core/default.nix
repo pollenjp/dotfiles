@@ -50,11 +50,26 @@
 #   - 署名の設定 (commit.gpgsign など) は入れない。core が立てる端末にはユーザーが自分で開く shell も入るので、ユーザーの commit の署名を
 #     変えない (無署名にするのは Claude の会話の env と agy・codex の包みだけ)
 #   - 空の並び (既定) なら包みは前と同じ (同じ store path)
+#
+# ## hc が login の環境を取り込むときの組 (login-git-config)
+#
+# hc 0.1.23 から、止まった core を暗黙に起こすとき (hc ls・hc run・herdr-core connect など。`hc server start`・`restart --fresh` の
+# ほか) は、呼んだ process の env を捨て、HOME・SHELL・HC_SESSION などの決まった名前だけを種にアカウントの shell の login 環境を
+# 取り込み (`$SHELL -l -c '…; "$HC_LOGIN_CAPTURE" --hc-dump-login-env'`)、それで core を立てる (herdr-core の platform/unix_login.rs)。
+# 包みが足した GIT_CONFIG_* は種に入らないので、上の組だけでは core の env に入らない (0.1.22 までと、明示の起動では入る)。
+#
+#   - gitConfig を渡すと $out/libexec/herdr-core/login-git-config を置く。包みと同じ組を足した GIT_CONFIG_* を、sh か fish の形で
+#     出す (後ろ半分は隣の login-git-config.bash)。home/modules/herdr-core.nix が、~/.profile (bash・sh の login) と config.fish の
+#     login の初期化から、HC_LOGIN_CAPTURE があるときだけ読ませる。hc の取り込みの shell のほかの login のシェルには足さない
+#   - HC_LOGIN_CAPTURE は hc が取り込みの shell にだけ渡す内部の名前で、取り込んだ env からは hc が外す (端末には付かない)。名前が
+#     変わると黙って組が落ちるので、installCheck が本物の binary にその名前があるかを見る (版を上げる PR の CI で落ちる)
+#   - 明示の起動や SSH の取り込み (呼んだ env を種にする形) では、種に包みの組が既にあるので、同じ組は重ねない
 {
   lib,
   stdenvNoCC,
   fetchurl,
   makeWrapper,
+  fish,
   gitConfig ? [ ],
 }:
 
@@ -145,6 +160,15 @@ stdenvNoCC.mkDerivation {
         lib.optionalString (gitConfig != [ ]) " --run ${lib.escapeShellArg gitConfigRun}"
       }
     ln -s herdr-core $out/bin/hc
+    ${lib.optionalString (gitConfig != [ ]) ''
+      # hc が login の環境を取り込むときの組 (冒頭の「hc が login の環境を取り込むときの組」)
+      {
+        printf '#!%s\nset -eu\n' ${lib.escapeShellArg stdenvNoCC.shell}
+        printf '%s\n' ${lib.escapeShellArg gitConfigRun}
+        cat ${./login-git-config.bash}
+      } >$out/libexec/herdr-core/login-git-config
+      chmod 755 $out/libexec/herdr-core/login-git-config
+    ''}
     install -Dm644 LICENSE $out/share/doc/herdr-core/LICENSE
     install -Dm644 THIRD-PARTY-NOTICES $out/share/doc/herdr-core/THIRD-PARTY-NOTICES
 
@@ -221,6 +245,42 @@ stdenvNoCC.mkDerivation {
           exit 1
         fi
         echo "包みは gitConfig の ${toString gitConfigCount} 組を GIT_CONFIG_* の後ろへ足し、同じ組は重ねない"
+
+        # hc が login の環境を取り込むときの組 (冒頭の「hc が login の環境を取り込むときの組」)。hc が取り込みの shell に渡す名前が
+        # 本物の binary に残っているか (消えると login-git-config が黙って効かなくなる)
+        if ! grep -qaF HC_LOGIN_CAPTURE $out/libexec/herdr-core/herdr-core; then
+          echo "本物の binary に HC_LOGIN_CAPTURE が無い (hc が login の環境を取り込む形が変わった。home/modules/herdr-core.nix の login の組が効かない)" >&2
+          exit 1
+        fi
+        echo "本物の binary に HC_LOGIN_CAPTURE がある"
+        lgc=$out/libexec/herdr-core/login-git-config
+        # sh の形を POSIX の sh として eval し、fish の形を fish で source して、env を出す
+        via_sh() { env -i PATH="$PATH" "$@" bash --posix -c 'eval "$("$1" sh)"; env' _ "$lgc"; }
+        via_fish() { env -i PATH="$PATH" HOME="$TMPDIR" "$@" ${lib.getExe fish} --no-config -c '$argv[1] fish | source; env' "$lgc"; }
+        for shell in sh fish; do
+          got=$("via_$shell")
+          expect "$got" "login-git-config $shell: 組の無い env には 0 から足す" ${
+            lib.escapeShellArgs ([ "GIT_CONFIG_COUNT=${toString gitConfigCount}" ] ++ gitConfigLines 0)
+          }
+          got=$("via_$shell" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.y "GIT_CONFIG_VALUE_0=it's a \\ b")
+          expect "$got" "login-git-config $shell: 前からある組 (' と \\ を含む値) は残し、後ろへ連番で足す" ${
+            lib.escapeShellArgs (
+              [
+                "GIT_CONFIG_COUNT=${toString (gitConfigCount + 1)}"
+                "GIT_CONFIG_KEY_0=x.y"
+                "GIT_CONFIG_VALUE_0=it's a \\ b"
+              ]
+              ++ gitConfigLines 1
+            )
+          }
+          got=$("via_$shell" GIT_CONFIG_COUNT=${toString gitConfigCount} ${lib.escapeShellArgs (gitConfigLines 0)})
+          expect "$got" "login-git-config $shell: 同じ組が既にあれば足さない" "GIT_CONFIG_COUNT=${toString gitConfigCount}"
+        done
+        if "$lgc" >/dev/null 2>&1; then
+          echo "login-git-config: 引数が無いのに 0 で終わった" >&2
+          exit 1
+        fi
+        echo "login-git-config は sh と fish の形で同じ組を出し、前からある組を残して同じ組は重ねない"
       ''
     }
 
