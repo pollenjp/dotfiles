@@ -151,7 +151,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
    - **ユーザーの指示 (2026-10-20):** 子は Remote Control を off で立てる (`--remote-control` を付けない)
    - **ユーザーの決まり (2026-11-15):** 子は基本 `--no-chrome` で立て、Claude in Chrome を使わせる作業の子だけ `--chrome`
      (`pjp child new --chrome`)。新しい claude は起動直後に「Claude in Chrome extension detected」の選択画面で止まることがあり
-     (Windows で見た)、選ぶとユーザーの設定になりうる。`--chrome` は `claude` の子専用 (`agy`・`codex` では設定エラー) で、`agy` でブラウザ操作をするときは子を立てずにローカルハブ自身がユーザー起動の `/browser` を使う (エージェントごとの対応は `references/chrome.md`)
+     (Windows で見た)、選ぶとユーザーの設定になりうる。`--chrome` は `claude` の子専用 (`agy`・`codex` では設定エラー) で、`agy` でブラウザ操作をするときは子を立てずにローカルハブ自身が `pjp-chrome-browser` subagent (Windows) またはユーザー起動の `/browser` を使う (エージェントごとの対応は `references/chrome.md`)
    - `env -u HERDR_*` は、旧 herdr の pane から立てた core に漏れた旧 herdr の env を子に渡さないため (旧 herdr はやめたが、前に
      旧 herdr の pane から立てた core が動いている間の守り)
    - `-u CLAUDE_CONFIG_DIR` と token の env (`ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN`) も外す。hc の子は

@@ -406,7 +406,7 @@ fn prune_old_links(
 }
 
 /// `start` から `stop_at` の手前まで、空ディレクトリを順に削除する。
-fn prune_empty_dirs(start: &Path, stop_at: &Path) {
+pub(crate) fn prune_empty_dirs(start: &Path, stop_at: &Path) {
     let mut cur = start.to_path_buf();
     while !same_path(&cur, stop_at) && cur.starts_with(stop_at) {
         if std::fs::remove_dir(&cur).is_err() {
