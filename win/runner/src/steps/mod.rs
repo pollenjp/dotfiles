@@ -412,6 +412,7 @@ mod tests {
                 (97, "obs-studio"),
                 (97, "op-cli"),
                 (97, "pin-updates"),
+                (97, "rufus"),
                 (97, "screentogif"),
                 (97, "slack"),
                 (97, "starship"),

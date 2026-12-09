@@ -157,6 +157,7 @@ let
     windowsSlack = "Win の Slack";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
+    windowsRufus = "Win の Rufus";
     windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
@@ -199,6 +200,7 @@ let
     "windowsSlack"
     "windowsScreenToGif"
     "windowsVoicemeeter"
+    "windowsRufus"
     "windowsNodejs"
     "windowsPower"
     "windowsGoogleImeOnly"
@@ -268,6 +270,8 @@ let
     (winTool "windowsSlack" "Windows の Slack" { })
     (winTool "windowsScreenToGif" "Windows の ScreenToGif" { })
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
+    # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)
+    (winTool "windowsRufus" "Windows の Rufus" { })
     (winTool "windowsNodejs" "Windows の Node.js (LTS)" {
       requiredBy.windowsAgy = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
     })
