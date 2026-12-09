@@ -41,10 +41,11 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           扱う。runner には来ない。win/README.md の「clone を進める」)
   dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
-  dotfiles-win claude-statusline                          Claude Code の status line (同じ口)
+  dotfiles-win claude-statusline [--cc-pages-port <port>] Claude Code の status line (同じ口。📄top の cc-pages の port は既定 7777。
+                                                          ホストの値の [ccPages] port を書いたホストだけ claude-statusline が足す)
   dotfiles-win agy-hook <名前>                            Antigravity (agy) の PreToolUse hook (stdin の camelCase JSON を読む。
                                                           agy-files が写した %USERPROFILE%\\.gemini\\config\\hooks\\dotfiles-agy.exe を hooks.json が呼ぶ口)
-  dotfiles-win agy-statusline                             Antigravity (agy) の status line (同じ口)
+  dotfiles-win agy-statusline [--cc-pages-port <port>]    Antigravity (agy) の status line (同じ口。port は claude-statusline と同じ)
   agy-git.exe [引数…]                                     この exe の写し (agy-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して agy.exe を起こす
   dotfiles-win codex-hook <名前>                          Codex CLI の PreToolUse hook (stdin の JSON を読む。codex-files が写した
@@ -396,7 +397,8 @@ pub fn claude_entry(
         }
         Some("claude-statusline") => {
             let input = read_stdin();
-            let _ = out.write_all(crate::hooks::statusline::line(&input, sys).as_bytes());
+            let port = crate::hooks::statusline::port_from_args(args);
+            let _ = out.write_all(crate::hooks::statusline::line(&input, sys, port).as_bytes());
             Some(0)
         }
         _ if hook_exe => {
@@ -446,7 +448,8 @@ pub fn agy_entry(
         }
         Some("agy-statusline") => {
             let input = read_stdin();
-            let _ = out.write_all(crate::hooks::statusline::line(&input, sys).as_bytes());
+            let port = crate::hooks::statusline::port_from_args(args);
+            let _ = out.write_all(crate::hooks::statusline::line(&input, sys, port).as_bytes());
             Some(0)
         }
         _ if agy_exe => {
@@ -956,6 +959,13 @@ mod tests {
         );
         assert_eq!(code, Some(0));
         assert!(out.contains("Opus") && !out.ends_with('\n'), "{out:?}");
+        // port の引数は status line の 1 行に効く (cc-pages が PATH に無いので 📄top は出ず、model だけ)
+        let (code, out, _) = call(
+            &["claude-statusline", "--cc-pages-port", "7790"],
+            true,
+            "{\"model\": {\"display_name\": \"Opus\"}}",
+        );
+        assert_eq!((code, out.contains("Opus")), (Some(0), true), "{out:?}");
         // hook の口の写しは runner のコマンドを流さず、引数が欠けても 0 で終える (PreToolUse の tool を止めない)
         for args in [&["apply"][..], &[][..]] {
             let (code, out, err) = call(args, true, "");
