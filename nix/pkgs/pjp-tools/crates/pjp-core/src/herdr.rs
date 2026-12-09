@@ -76,15 +76,17 @@ mod tests {
     #[test]
     fn app_home_order() {
         let home = Path::new("/home/u");
+        // その OS の絶対パス (Windows の `/cfg` はドライブが無く、絶対パスでない)
+        let cfg = if cfg!(windows) { r"C:\cfg" } else { "/cfg" };
         // HERDR_APP_HOME が先
         assert_eq!(
-            app_home_from(Some(OsStr::new("/x/app")), Some(OsStr::new("/cfg")), home),
+            app_home_from(Some(OsStr::new("/x/app")), Some(OsStr::new(cfg)), home),
             PathBuf::from("/x/app")
         );
         // 空の HERDR_APP_HOME は無いとみる。XDG_CONFIG_HOME は絶対パスのときだけ
         assert_eq!(
-            app_home_from(Some(OsStr::new("")), Some(OsStr::new("/cfg")), home),
-            PathBuf::from("/cfg").join("herdr-app")
+            app_home_from(Some(OsStr::new("")), Some(OsStr::new(cfg)), home),
+            PathBuf::from(cfg).join("herdr-app")
         );
         assert_eq!(
             app_home_from(None, Some(OsStr::new("rel")), home),
