@@ -26,6 +26,10 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub) の道具
                                        scratchpad の絶対パス) の hub-panel/panel.json に初めの中身を書き (無いときだけ)、
                                        この端末のペインを割って左に開き、控え (DIR/hub-panel-panes.json) と label pjp.panel
                                        を書く。もう開いていれば開かない (欠けた控えと label だけを埋める)
+  pjp hub panel questions --scratchpad DIR [--open | --close] [--dry-run]
+                                       この端末の問いのペイン (role questions) を hc の doc herdr-app から引いて出し、控えの
+                                       questions を合わせる。--open は無ければ端末のペインを割って右に開き (panel.json の
+                                       questions が空なら開かない)、--close は問いのペインを全部閉じて控えを null にする
   pjp hub panel refocus --scratchpad DIR [--minutes N]
                                        ユーザーがこの会話の tab に来るまで待ち (既定 60 分)、キーボードが panel のペインに
                                        あれば端末のペインへ戻す (見ていない tab で開いたときに、裏で流す)
@@ -49,6 +53,10 @@ pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <
 ハブ・pwsh 5.1 しか無いハブ)。開いているかは hc の doc herdr-app (herdr-app がこのマシンの tab のペインを書く) の、この端末へ
 向いたまとめで見る。別の panel.json で開いていれば開かずに終了コード 1 (開き直す手は skill の references/panel.md)。開けなかった・
 控えか label を書けなかったら終了コード 1、引数の誤りは 2。--dry-run は読むだけで、書かず・割らずに、することを出す。
+
+panel questions は、問いのペインを控えでなく doc で見る (問いのペインはまとめのペインの「開く」のボタンからも開くので、控えに
+無いことがある)。doc を読めないときだけ控えを当てにする。開けなかった・閉じられなかった・控えを書けなかった・--open で questions が
+空なら終了コード 1。
 ";
 
 /// `pjp hub <args>…` を打ち、終了コードを返す。
@@ -225,25 +233,34 @@ fn bake_command(args: &[OsString]) -> ExitCode {
     }
 }
 
-/// `panel open` / `panel refocus` の引数。None は --help を出したとき。
+/// `panel open` / `panel questions` / `panel refocus` の引数。None は --help を出したとき。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PanelArgs {
     Open(panel::OpenOptions),
+    Questions(panel::QuestionsOptions),
     Refocus(panel::RefocusOptions),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelSub {
+    Open,
+    Questions,
+    Refocus,
 }
 
 /// `panel …` の引数を読む。
 fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let Some((sub, rest)) = args.split_first() else {
-        return Err("panel の後に open か refocus を渡す".to_owned());
+        return Err("panel の後に open・questions・refocus のどれかを渡す".to_owned());
     };
-    let open = match sub.to_str() {
-        Some("open") => true,
-        Some("refocus") => false,
+    let which = match sub.to_str() {
+        Some("open") => PanelSub::Open,
+        Some("questions") => PanelSub::Questions,
+        Some("refocus") => PanelSub::Refocus,
         Some("-h" | "--help") => return Ok(None),
         _ => {
             return Err(format!(
-                "知らない panel の command: {} (open・refocus)",
+                "知らない panel の command: {} (open・questions・refocus)",
                 sub.to_string_lossy()
             ));
         }
@@ -251,6 +268,7 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let mut scratchpad: Option<OsString> = None;
     let mut dry_run = false;
     let mut minutes: u64 = 60;
+    let mut action = panel::QuestionsAction::Show;
     let mut i = 0;
     while i < rest.len() {
         let a = &rest[i];
@@ -273,7 +291,7 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
         };
         match flag.as_str() {
             "--scratchpad" => scratchpad = Some(value()?),
-            "--minutes" if !open => {
+            "--minutes" if which == PanelSub::Refocus => {
                 let v = value()?;
                 minutes = v
                     .to_str()
@@ -283,7 +301,17 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
                         format!("--minutes は 1 から 600 の整数: {}", v.to_string_lossy())
                     })?;
             }
-            "--dry-run" if open && inline.is_none() => dry_run = true,
+            "--dry-run" if which != PanelSub::Refocus && inline.is_none() => dry_run = true,
+            "--open" | "--close" if which == PanelSub::Questions && inline.is_none() => {
+                if action != panel::QuestionsAction::Show {
+                    return Err("--open と --close はどちらか 1 つ".to_owned());
+                }
+                action = if flag == "--open" {
+                    panel::QuestionsAction::Open
+                } else {
+                    panel::QuestionsAction::Close
+                };
+            }
             "-h" | "--help" => return Ok(None),
             _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
         }
@@ -292,22 +320,27 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let scratchpad = scratchpad
         .filter(|s| !s.is_empty())
         .ok_or("--scratchpad にこの会話の scratchpad の絶対パスを渡す")?;
-    Ok(Some(if open {
-        PanelArgs::Open(panel::OpenOptions {
+    Ok(Some(match which {
+        PanelSub::Open => PanelArgs::Open(panel::OpenOptions {
             scratchpad: scratchpad.into(),
             dry_run,
-        })
-    } else {
-        PanelArgs::Refocus(panel::RefocusOptions {
+        }),
+        PanelSub::Questions => PanelArgs::Questions(panel::QuestionsOptions {
+            scratchpad: scratchpad.into(),
+            action,
+            dry_run,
+        }),
+        PanelSub::Refocus => PanelArgs::Refocus(panel::RefocusOptions {
             scratchpad: scratchpad.into(),
             minutes,
-        })
+        }),
     }))
 }
 
 fn panel_command(args: &[OsString]) -> ExitCode {
     match parse_panel(args) {
         Ok(Some(PanelArgs::Open(opts))) => ExitCode::from(panel::run_open(&opts)),
+        Ok(Some(PanelArgs::Questions(opts))) => ExitCode::from(panel::run_questions(&opts)),
         Ok(Some(PanelArgs::Refocus(opts))) => ExitCode::from(panel::run_refocus(&opts)),
         Ok(None) => {
             print!("{USAGE}");
@@ -401,6 +434,36 @@ mod tests {
                 minutes: 5,
             }))
         );
+        assert_eq!(
+            parse_panel(&argv(&["questions", "--scratchpad", "/tmp/s"])).unwrap(),
+            Some(PanelArgs::Questions(panel::QuestionsOptions {
+                scratchpad: "/tmp/s".into(),
+                action: panel::QuestionsAction::Show,
+                dry_run: false,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "questions",
+                "--open",
+                "--dry-run",
+                "--scratchpad=/tmp/s"
+            ]))
+            .unwrap(),
+            Some(PanelArgs::Questions(panel::QuestionsOptions {
+                scratchpad: "/tmp/s".into(),
+                action: panel::QuestionsAction::Open,
+                dry_run: true,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&["questions", "--scratchpad", "/tmp/s", "--close"])).unwrap(),
+            Some(PanelArgs::Questions(panel::QuestionsOptions {
+                scratchpad: "/tmp/s".into(),
+                action: panel::QuestionsAction::Close,
+                dry_run: false,
+            }))
+        );
         assert_eq!(parse_panel(&argv(&["--help"])).unwrap(), None);
         assert_eq!(parse_panel(&argv(&["open", "-h"])).unwrap(), None);
         for bad in [
@@ -416,6 +479,11 @@ mod tests {
             &["refocus", "--scratchpad", "/s", "--minutes", "0"],
             &["refocus", "--scratchpad", "/s", "--minutes", "x"],
             &["open", "--scratchpad", "/s", "extra"],
+            &["open", "--scratchpad", "/s", "--open"],
+            &["refocus", "--scratchpad", "/s", "--close"],
+            &["questions", "--scratchpad", "/s", "--open", "--close"],
+            &["questions", "--scratchpad", "/s", "--minutes", "5"],
+            &["questions", "--open"],
         ] {
             assert!(parse_panel(&argv(bad)).is_err(), "{bad:?}");
         }
