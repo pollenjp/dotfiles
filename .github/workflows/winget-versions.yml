@@ -52,6 +52,8 @@ on:
       - "win/agy/skipped-versions.txt"
       - "win/thorium/Install-Thorium.ps1"
       - "win/thorium/skipped-versions.txt"
+      - "win/orca/Install-Orca.ps1"
+      - "win/orca/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
@@ -125,6 +127,11 @@ jobs:
             title: Windows の Thorium Reader
             section: Thorium Reader の新しい版が出たとき
             anchor: thorium-reader-の新しい版が出たとき
+          # Orca (Windows の runner の手順 orca が入れる。ホストの値の [tools] windowsOrca が on のマシンだけ)
+          - package: orca
+            title: Windows の Orca
+            section: Orca の新しい版が出たとき
+            anchor: orca-の新しい版が出たとき
           # bootstrap (win/bootstrap/Install-Bootstrap.ps1) が入れる 5 つ。手順の節は 1 つにまとめてある
           - package: git
             title: Windows の Git for Windows
