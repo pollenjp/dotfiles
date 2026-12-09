@@ -5006,7 +5006,7 @@ Linux の `nix/home/modules/cc-pages.nix` (systemd の user service と config.t
 - 版は `win/cc-pages/release.json` の `version` (頭に v を付けない。Release の tag は `v<版>`) と、CPU ごとの zip の SHA-256 (`sha256` の `amd64`・
   `arm64`。Release に置いた `cc-pages-windows-<arch>.zip.sha256` の頭の 64 字と同じ) で固定する。runner は動くときに clone から読む (runner の exe には
   埋めないので、版を上げても runner の key は変わらない)
-- 今は `version` が null (cc-pages の Windows の Release がまだ無い)。null の間、手順 `cc-pages` は「版をまだ固定していない」の · を出すだけで、何も
+- `version` を null にすると (cc-pages の Windows の Release を出す前の形)、手順 `cc-pages` は「版をまだ固定していない」の · を出すだけで、何も
   落とさず・起こさない (終了コードに数えない)
 - 自作の OSS の Release なので、type-clipboard・op-reason と同じく依存の公開からの猶予 (7 日) は置かず、中身を SHA-256 で固定する。固定した版より
   新しい版の知らせ (`pin-updates`) にも入れない (cc-pages の Release を出したら、その流れで上げる)

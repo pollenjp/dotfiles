@@ -441,6 +441,9 @@ fn reads_the_pin() {
 fn names_and_paths() {
     assert!(names_version("cc-pages 0.1.0", "0.1.0"));
     assert!(names_version("cc-pages v0.1.0 (abc1234)", "0.1.0"));
+    // cc-pages の Release の exe が出す 1 行 (`cc-pages <tag>`) は通し、手元の変更のある tree から版を埋めずに build した exe の版 (`+dirty`) は通さない
+    assert!(names_version("cc-pages v0.1.0\n", "0.1.0"));
+    assert!(!names_version("cc-pages v0.1.0+dirty\n", "0.1.0"));
     assert!(names_version("0.1.0\n", "0.1.0"));
     assert!(!names_version("cc-pages 10.1.0", "0.1.0"));
     assert!(!names_version("cc-pages 0.1.0-rc.1", "0.1.0"));
