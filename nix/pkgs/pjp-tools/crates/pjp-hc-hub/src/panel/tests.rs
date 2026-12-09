@@ -84,6 +84,8 @@ struct Fake {
     /// pane.swap があと何回落ちるか。
     swap_fails: Cell<u32>,
     focus_fails: bool,
+    /// pane.close の答え (ペインの ID → 答え。無い ID は ok)。
+    close: HashMap<String, Output>,
     label_fails: bool,
     pwsh: String,
     clock: Cell<i64>,
@@ -124,6 +126,7 @@ impl Fake {
             split: ok(&json!({"pane": NEW}).to_string()),
             swap_fails: Cell::new(0),
             focus_fails: false,
+            close: HashMap::new(),
             label_fails: false,
             pwsh: "PowerShell 7.5.2\n".to_owned(),
             clock: Cell::new(0),
@@ -160,6 +163,18 @@ impl Fake {
             .iter()
             .filter(|c| c.len() == 4 && c[0] == "herdr-app" && c[1] == "do" && c[2] == command)
             .map(|c| serde_json::from_str(&c[3]).unwrap())
+            .collect()
+    }
+
+    /// `herdr-app do pane.close --pane <ID>` で閉じた ID (打った順)。
+    fn closed(&self) -> Vec<String> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|c| {
+                c.len() == 5 && c[0] == "herdr-app" && c[2] == "pane.close" && c[3] == "--pane"
+            })
+            .map(|c| c[4].clone())
             .collect()
     }
 
@@ -224,6 +239,11 @@ impl Fake {
                     ok(r#"{ "ok": true }"#)
                 }
             }
+            ["herdr-app", "do", "pane.close", "--pane", id] => self
+                .close
+                .get(*id)
+                .cloned()
+                .unwrap_or_else(|| ok(r#"{ "ok": true }"#)),
             ["pwsh", "--version"] => ok(&self.pwsh),
             _ => failed(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
         }
@@ -921,4 +941,216 @@ fn scratchpad_must_be_absolute() {
     );
     let abs = std::env::temp_dir().join("pjp-panel-scratch");
     assert_eq!(check_scratchpad(None, &abs).unwrap(), pathx::native(&abs));
+}
+
+// ---- questions ------------------------------------------------------------------------------------------------------
+
+fn run_q(f: &Fake, action: QuestionsAction, dry_run: bool) -> (u8, String) {
+    let mut out = Vec::new();
+    let code = questions(f, &f.ctx(), &f.files(), action, dry_run, &mut out).unwrap();
+    (code, String::from_utf8(out).unwrap())
+}
+
+/// panel.json (問い n 件) と控えを書く。
+fn seed(f: &Fake, n: usize, record_q: Option<&str>) -> String {
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    std::fs::create_dir_all(&files.dir).unwrap();
+    let qs: Vec<Value> = (0..n)
+        .map(|i| json!({"id": format!("q{i}"), "title": "?"}))
+        .collect();
+    std::fs::write(
+        &files.panel,
+        json!({"version": 1, "questions": qs, "sections": []}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": record_q}).to_string(),
+    )
+    .unwrap();
+    panel
+}
+
+#[test]
+fn questions_show_takes_a_pane_the_mod_opened_into_the_record() {
+    // ハブの控えは null だが、まとめのペインの「開く」で mod が開いた問いのペイン (pq) が doc にある
+    let mut f = Fake::new("q-show");
+    let panel = seed(&f, 1, None);
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+        panel_block("px", "questions", &panel, "t1"),
+    ]));
+    let (code, out) = run_q(&f, QuestionsAction::Show, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("問いのペイン: pq"), "{out}");
+    assert_eq!(read(&f.files().panes)["questions"], "pq");
+    assert_eq!(read(&f.files().panes)["summary"], "psum");
+    assert!(f.did("pane.split").is_empty());
+}
+
+#[test]
+fn questions_show_clears_a_stale_record_after_waiting_once() {
+    // 控えには pold があるが、doc には無い (ユーザーが閉じた)。書き遅れを 1 回待ってから null にする
+    let mut f = Fake::new("q-stale");
+    let panel = seed(&f, 1, Some("pold"));
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    let (code, out) = run_q(&f, QuestionsAction::Show, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("問いのペイン: なし"), "{out}");
+    assert_eq!(*f.slept.borrow(), vec![DOC_LAG]);
+    assert_eq!(read(&f.files().panes)["questions"], Value::Null);
+}
+
+#[test]
+fn questions_show_without_the_doc_only_reports_the_record() {
+    let mut f = Fake::new("q-unknown");
+    seed(&f, 1, Some("pq"));
+    f.doc = None;
+    let (code, out) = run_q(&f, QuestionsAction::Show, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(
+        out.contains("確かめられない (doc.get が断った: core is busy)。控えの questions: pq"),
+        "{out}"
+    );
+    assert_eq!(read(&f.files().panes)["questions"], "pq");
+}
+
+#[test]
+fn questions_open_splits_on_the_right_without_swapping() {
+    let mut f = Fake::new("q-open");
+    let panel = seed(&f, 2, None);
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(
+        f.did("pane.split"),
+        vec![
+            json!({"direction": "right", "pane": TP, "mod": "pjp-hub-panel",
+                    "props": {"file": panel, "terminal": T, "role": "questions"}})
+        ]
+    );
+    assert!(f.did("pane.swap").is_empty(), "問いは入れ替えない");
+    assert_eq!(f.did("pane.focus"), vec![json!({"pane": TP})]);
+    assert_eq!(read(&f.files().panes)["questions"], NEW);
+    assert!(
+        out.contains(&format!(
+            "問いのペインを開いた: ペイン {NEW} (端末のペイン {TP} の右)"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("!!"), "{out}");
+}
+
+#[test]
+fn questions_open_does_not_open_a_second_pane() {
+    // mod の「開く」で開いた問いのペイン (pq) があれば、控えが null でも開かない
+    let mut f = Fake::new("q-twice");
+    let panel = seed(&f, 1, None);
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+    ]));
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(f.did("pane.split").is_empty());
+    assert!(
+        out.contains("問いのペインはもう開いている (pq)。開かない"),
+        "{out}"
+    );
+    assert_eq!(read(&f.files().panes)["questions"], "pq");
+}
+
+#[test]
+fn questions_open_needs_questions_in_the_panel_json() {
+    let mut f = Fake::new("q-empty");
+    let panel = seed(&f, 0, None);
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(out.contains("questions が空"), "{out}");
+    assert!(f.did("pane.split").is_empty());
+}
+
+#[test]
+fn questions_open_without_the_doc_trusts_the_record() {
+    let mut f = Fake::new("q-open-unknown");
+    seed(&f, 1, Some("pq"));
+    f.doc = None;
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(f.did("pane.split").is_empty());
+    assert!(out.contains("控え (pq) がある"), "{out}");
+}
+
+#[test]
+fn questions_open_failure_keeps_the_record() {
+    let mut f = Fake::new("q-open-fail");
+    let panel = seed(&f, 1, None);
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    f.split = app_error("no pane");
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert_eq!(read(&f.files().panes)["questions"], Value::Null);
+}
+
+#[test]
+fn questions_close_closes_every_questions_pane_of_this_terminal() {
+    // 今のもの (pq)・古い panel.json のもの (pold)・もう無いもの (pgone) を閉じ、まとめ・ほかの端末のものは閉じない
+    let mut f = Fake::new("q-close");
+    let panel = seed(&f, 1, Some("pq"));
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+        panel_block("pold", "questions", "/old/hub-panel/panel.json", T),
+        panel_block("pgone", "questions", &panel, T),
+        panel_block("px", "questions", &panel, "t1"),
+    ]));
+    f.close
+        .insert("pgone".to_owned(), app_error("no pane \"pgone\""));
+    let (code, out) = run_q(&f, QuestionsAction::Close, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(f.closed(), vec!["pq", "pgone", "pold"]);
+    assert!(out.contains("問いのペイン pgone はもう無い"), "{out}");
+    assert_eq!(read(&f.files().panes)["questions"], Value::Null);
+}
+
+#[test]
+fn questions_close_failure_keeps_the_record() {
+    let mut f = Fake::new("q-close-fail");
+    let panel = seed(&f, 1, Some("pq"));
+    f.doc = Some(doc_with(vec![panel_block("pq", "questions", &panel, T)]));
+    f.close.insert("pq".to_owned(), app_error("boom"));
+    let (code, out) = run_q(&f, QuestionsAction::Close, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert_eq!(read(&f.files().panes)["questions"], "pq");
+}
+
+#[test]
+fn questions_close_without_the_doc_guards_the_record_id() {
+    // doc を読めないと控えの ID を閉じる。控えの ID が端末のペインなら閉じない
+    let mut f = Fake::new("q-close-unknown");
+    seed(&f, 1, Some(TP));
+    f.doc = None;
+    let (code, out) = run_q(&f, QuestionsAction::Close, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(f.closed().is_empty());
+    assert!(
+        out.contains("herdr-app ls に出る (端末のペイン)。閉じない"),
+        "{out}"
+    );
+}
+
+#[test]
+fn questions_dry_run_writes_and_splits_nothing() {
+    let mut f = Fake::new("q-dry");
+    let panel = seed(&f, 1, None);
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    let before = std::fs::read_to_string(&f.files().panes).unwrap();
+    let (code, out) = run_q(&f, QuestionsAction::Open, true);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(f.did("pane.split").is_empty());
+    assert!(out.contains("(--dry-run) 開くなら:"), "{out}");
+    assert_eq!(std::fs::read_to_string(&f.files().panes).unwrap(), before);
 }
