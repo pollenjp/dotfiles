@@ -155,6 +155,38 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
     winget_app!("voicemeeter", "windowsVoicemeeter", "Voicemeeter Banana", "VB-Audio.Voicemeeter.Banana", uac: true, reboot: true),
+    // Rufus (USB にイメージを書く道具)。manifest は InstallerType が portable の exe で Scope を書かないので、このユーザーに入り (UAC は出ない。
+    // 昇格した PowerShell の winget 1.30 以降は断る)、Commands の rufus を WinGet\Links に置いて PATH で引ける。1Password CLI と同じく -Command rufus を
+    // 渡し、PATH で rufus が引ければ winget 以外で置いたものも入っているとみる。UAC の確認は Rufus を起こすたびに出る (Rufus が管理者を求める)
+    EnsureSpec {
+        id: "rufus",
+        order: 97,
+        title: "Rufus を入っていなければ入れる (winget の Rufus.Rufus。版は固定しない)",
+        gate: Gate::Tool("windowsRufus"),
+        script: WINGET_APP,
+        params: &[
+            ("Id", "Rufus.Rufus"),
+            ("Name", "Rufus"),
+            ("Command", "rufus"),
+        ],
+        host_params: None,
+        command: "Install-WingetApp -Id Rufus.Rufus -Command rufus",
+        sync_notice: "",
+        header: "Rufus (winget の Rufus.Rufus",
+        check_secs: 120,
+        apply_secs: 600,
+        uac: false,
+        reboot: false,
+        ok_text: "Windows の Rufus は入っています (版は winget upgrade で上げる)。",
+        install_notice: "Windows に Rufus (winget の Rufus.Rufus) が入っていないので、そのときの最新版を入れます",
+        drift: "揃っていない",
+        done: &[
+            "Windows に Rufus を入れました (版は winget upgrade で上げる)。新しく開いた端末で rufus を打つと起きる (winget が PATH に足す。起こすたびに UAC の確認が出る)",
+        ],
+        fix: &[
+            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id Rufus.Rufus -Command rufus を打つか、dotfiles apply --steps rufus を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
+        ],
+    },
     // Node.js (LTS)。Antigravity (agy) の /browser が npx 経由で Chrome DevTools MCP を起動するのに要る (windowsAgy の runnerRequires)。
     // machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で npx が引ければ、winget 以外で入れたものも入っているとみる
     EnsureSpec {
@@ -796,7 +828,7 @@ mod tests {
     //! - 引数は名前と一重引用符で囲んだ値 (' を重ねる) で、-Check にも揃える流れにも同じものを渡す。ホストの値から作る引数も渡す
     //! - 表: id が重ならない・ps1 が repo にある・winget のアプリは Install-WingetApp.ps1 に -Id と -Name を渡し、道具の switch が
     //!   groups.json にある・見出しと締めの行は ps1 の字の形 (「<名前> (winget の <ID>」「→ Install-WingetApp -Id <ID> で入れる」)
-    //! - 1Password CLI は onePassword で on/off し、-Command op を渡す
+    //! - 1Password CLI は onePassword で on/off し、-Command op を渡す。Rufus は windowsRufus で on/off し、-Command rufus を渡す (portable で UAC は出ない)
     //! - 段の印: 新しい PC の流れの ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行・手順の fix・再起動の行・manual_command は、頭に段の印を付ける
 
     use super::*;
@@ -1328,6 +1360,21 @@ mod tests {
             calls[0]
         );
         let (_, _, calls) = run(
+            "rufus",
+            &sys(
+                (0, vec![header_line(spec("rufus")), "入っている".into()]),
+                (0, vec![]),
+            ),
+            Mode::Check,
+        );
+        assert!(
+            calls[0].contains(
+                "Install-WingetApp.ps1' -Id 'Rufus.Rufus' -Name 'Rufus' -Command 'rufus' -Check;"
+            ),
+            "{}",
+            calls[0]
+        );
+        let (_, _, calls) = run(
             "nodejs",
             &sys(
                 (0, vec![header_line(spec("nodejs")), "入っている".into()]),
@@ -1369,7 +1416,7 @@ mod tests {
         assert!(text.contains("\"Install-WingetApp -Id $PackageId\""));
         assert!(text.contains("\" -Command $CommandName\""));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 10);
+        assert_eq!(apps.len(), 11);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1399,6 +1446,10 @@ mod tests {
         assert_eq!(spec("nodejs").gate, Gate::Tool("windowsNodejs"));
         assert!(spec("nodejs").uac);
         assert!(!spec("nodejs").reboot);
+        // Rufus は portable (このユーザーに入る) なので UAC の確認は入れるときに出ない
+        assert_eq!(spec("rufus").gate, Gate::Tool("windowsRufus"));
+        assert!(!spec("rufus").uac);
+        assert!(!spec("rufus").reboot);
         // winget のアプリでない手順は、ps1 が見出しと「→ <command> で入れる」(か「で揃える」) の字を持つ
         for s in SPECS.iter().filter(|s| s.script != WINGET_APP) {
             let text = std::fs::read_to_string(repo.join(s.script)).unwrap();

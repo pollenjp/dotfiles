@@ -85,6 +85,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Slack | `windowsSlack` | off | on |  |
 | Windows の ScreenToGif | `windowsScreenToGif` | off | on |  |
 | Windows の Voicemeeter Banana | `windowsVoicemeeter` | off | on |  |
+| Windows の Rufus | `windowsRufus` | off | on |  |
 | Windows の Node.js (LTS) | `windowsNodejs` | off | on |  |
 | Windows の電源とスクリーンセーバー (ホストの値の [power]) | `windowsPower` | off | on |  |
 | Windows の日本語の入力方式を Google 日本語入力だけにする | `windowsGoogleImeOnly` | off | on |  |
