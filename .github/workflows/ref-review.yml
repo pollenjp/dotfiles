@@ -1,0 +1,44 @@
+name: ref-review
+
+# 参照元と結合の review の skill (.claude/skills/pjp-dotfiles-ref-review) の印 (<name>.LINT.IfChange・<name>.LINT.ThenChange) を
+# 確かめる (AGENTS.md の「コメント」「review」)。
+#
+# - いつも: 印の書き方 (塊の名前・閉じ方・相手の塊があるか・相手が指し返すか)
+# - PR: それに加えて、base との分かれ目から HEAD までに、印の塊の中を変えたのに ThenChange の相手の塊を変えていないもの。片方だけで
+#   よいわけがあれば、commit の message の行の頭に NO_IFTTT=<わけ> を書く (分かれ目を引くので履歴を全部取る)
+# - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。python3 (ubuntu の image にあるもの) と git だけで動く
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ifchange:
+    name: 印の書き方と、片方だけの変更
+    runs-on: ubuntu-latest
+    # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # ${{ … }} は run: に直に埋めず env: で渡す。push の run では BASE_SHA が空になり、書き方の検査だけを流す
+      - name: check_ifchange.py
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "${BASE_SHA}" ]; then
+            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base "${BASE_SHA}"
+          else
+            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py
+          fi

@@ -1,0 +1,16 @@
+{
+  "pjp-dotfiles-ref-review": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=../.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py; [ -f \"$f\" ] || { echo '{\"decision\":\"allow\"}'; exit 0; }; python3 \"$f\" hook --agent agy || echo '{\"decision\":\"allow\"}'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

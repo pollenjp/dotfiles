@@ -5963,6 +5963,10 @@ git が追う `Cargo.lock` の既知の脆弱性は、別の workflow `.github/w
 `nix/flake.lock` を変える PR と main への push、毎朝 6:17 (JST) の定期実行で確かめる (`check-cargo-lock-vulns.sh`。
 [前述](#cargolock-の既知の脆弱性-osv-scanner))。
 
+文字で結ばれた所に付けた印 (`<name>.LINT.IfChange`・`<name>.LINT.ThenChange`) は、別の workflow `.github/workflows/ref-review.yml` が、
+すべての PR と main への push で確かめる (repo の skill `pjp-dotfiles-ref-review` の `check_ifchange.py`。印の書き方と、PR で片方の塊
+だけを変えていないか。決まりは repo の root の `AGENTS.md` の「コメント」「review」)。
+
 ## 検証
 
 ```sh
