@@ -607,7 +607,7 @@ mod tests {
         let so = v["skillOverrides"]
             .as_object()
             .expect("skillOverrides がある");
-        // hc の pack の入口 (pjp-pack-hc) とハブの panel の skill (pjp-hc-hub-panel) も、T3 では panel を使わないので pjp-hc-hub と同じく off
+        // hc の pack の入口 (pjp-pack-hc) とハブの panel の skill (pjp-hc-hub-panel・pjp-hc-hub-panel-qa) も、T3 では panel を使わないので pjp-hc-hub と同じく off
         // (claude-skills に無いうちに key があっても、Claude Code は settings を読み、無い skill の key は使わない)
         for off in [
             "herdr-app",
@@ -615,6 +615,7 @@ mod tests {
             "pjp-hc-child",
             "pjp-pack-hc",
             "pjp-hc-hub-panel",
+            "pjp-hc-hub-panel-qa",
         ] {
             assert_eq!(so.get(off).and_then(|x| x.as_str()), Some("off"), "{off}");
         }

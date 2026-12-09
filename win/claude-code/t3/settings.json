@@ -3,6 +3,7 @@
     "herdr-app": "off",
     "pjp-hc-hub": "off",
     "pjp-hc-hub-panel": "off",
+    "pjp-hc-hub-panel-qa": "off",
     "pjp-pack-hc": "off",
     "pjp-hc-child": "off",
     "pjp-t3-hub": "on"

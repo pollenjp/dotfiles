@@ -347,6 +347,7 @@ let
       pjp-hc-child = hubAndChild;
       pjp-hc-hub = hubAndChild;
       pjp-hc-hub-panel = hubAndChild;
+      pjp-hc-hub-panel-qa = hubAndChild;
       pjp-pack-hc = hubAndChild;
     };
 
