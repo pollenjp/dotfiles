@@ -10,7 +10,7 @@ ADR 124 (`docs/adr/124_*`) と spec (`docs/superpowers/specs/2026-11-28-hub-tool
 | `crates/pjp-hc-child` | `pjp-child`・`pjp-mark`・`pjp-pack` | `pjp child …` (子を立てる・読む・送る・片付ける)・`pjp mark …` (space の名前と印)・`pjp pack …` (pack の JSON) |
 | `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・時刻・private な足し分があるか) |
 
-使い方は skill (`nix/files/claude/skills/pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`) と、各道具の `--help`。
+使い方は skill (`nix/files/claude/skills/pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa`) と、各道具の `--help`。
 
 ## どこから来たか
 

@@ -1,6 +1,6 @@
 ---
 name: pjp-pack-hc
-description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すときに、最初に読む
+description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すとき、本筋の横からの問いに panel の Q&A だけで答えるときに、最初に読む
 metadata:
   pjp-targets: claude
 ---
@@ -16,6 +16,7 @@ metadata:
 | すること | 呼ぶ skill |
 | --- | --- |
 | ハブの panel を開く・開き直して今の状況を書く (開き忘れたとき) | `pjp-hc-hub-panel` (ユーザーが `/pjp-hc-hub-panel` と打つ) |
+| 本筋の横からの問いに、本筋を崩さず panel の Q&A だけで答える | `pjp-hc-hub-panel-qa` (ユーザーが `/pjp-hc-hub-panel-qa <問い>` と打つ) |
 
 ## pjp-hc-hub-panel
 
@@ -25,3 +26,12 @@ metadata:
   panel が無ければ開き、あれば今の状況に書き直させる (手順は写さない)
 - 呼び方: Skill tool で `pjp-hc-hub-panel` を名前で呼ぶ。ユーザーは `/pjp-hc-hub-panel`
 - 置き場所: dotfiles (`nix/files/claude/skills/pjp-hc-hub-panel`)
+
+## pjp-hc-hub-panel-qa
+
+- いつ: herdr-app のハブの会話で、ユーザーが本筋 (子を回す・方針の問いの答えを待つ・作業の途中) の横から問い、`/pjp-hc-hub-panel-qa <問い>`
+  (問いを付けない `/pjp-hc-hub-panel-qa` も) と打ったとき
+- 中身: 答えは `pjp-hc-hub` の `references/panel.md` の「Q&A」のとおり Q&A にだけ書き (書き方は写さない)、前の項目への追いの問いは同じ項目に
+  書き足す。子・repo・ほかの節・問いのペイン・チケットの待ちは触らず、答えを待つ印 (`❓`) は元の要旨で付け直し、元の作業に戻る
+- 呼び方: Skill tool で `pjp-hc-hub-panel-qa` を名前で呼ぶ。ユーザーは `/pjp-hc-hub-panel-qa <問い>`
+- 置き場所: dotfiles (`nix/files/claude/skills/pjp-hc-hub-panel-qa`)

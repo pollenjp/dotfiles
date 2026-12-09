@@ -1241,7 +1241,7 @@ T3 Code (desktop app) の Claude の会話も、herdr-app のハブと同じ `~/
 
 | ファイル | 渡す引数 | 効き方 |
 | --- | --- | --- |
-| `settings.json` | `--settings` | T3 が読み、T3 自身の設定の下に重ねて渡す。flag settings なので user の `settings.json` より強く、`skillOverrides` は skill ごとに勝つ。herdr-app と hc のハブ・子の skill (`herdr-app`・`pjp-hc-hub`・`pjp-hc-hub-panel`・`pjp-pack-hc`・`pjp-hc-child`。T3 では hc のハブの panel を使わないので、hc の pack の入口 `pjp-pack-hc` も) を off、`pjp-t3-hub` (ほかの会話では `claude-skill-overrides` がいつも off にする) を on にする。`hc` は残す |
+| `settings.json` | `--settings` | T3 が読み、T3 自身の設定の下に重ねて渡す。flag settings なので user の `settings.json` より強く、`skillOverrides` は skill ごとに勝つ。herdr-app と hc のハブ・子の skill (`herdr-app`・`pjp-hc-hub`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa`・`pjp-pack-hc`・`pjp-hc-child`。T3 では hc のハブの panel を使わないので、hc の pack の入口 `pjp-pack-hc` も) を off、`pjp-t3-hub` (ほかの会話では `claude-skill-overrides` がいつも off にする) を on にする。`hc` は残す |
 | `CLAUDE.t3.md` | `--append-system-prompt-file` | T3 の指示の後ろ (system prompt の末尾) に足す。`~/.claude/CLAUDE.md` は置き換えず、そのまま読まれる |
 
 Launch arguments の文 (T3 の `%USERPROFILE%\.t3\userdata\settings.json` の `providerInstances.claudeAgent.config.launchArgs` に入る):
