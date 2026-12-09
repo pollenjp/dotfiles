@@ -22,6 +22,15 @@
 #
 # skill の名前は plugin の名前つき (superpowers:<名前>) だけを見る。Skill の入力には名前つきで入る。
 #
+# ## Antigravity (agy) と Codex CLI
+#
+# agy (nix/files/agy/hooks/agy-nudge-adapter.sh) と Codex (nix/files/codex/hooks/codex-nudge-adapter.sh) でも、アダプタが入力を直して
+# この script を流す。どちらにも Skill tool は無く、skill の SKILL.md をファイルとして読む。アダプタは「そのエージェントの skill の置き場
+# (~/.gemini/config/skills・~/.codex/skills) の <名前>/SKILL.md を読んだ」を tool_name Skill・tool_input.skill <名前> に直して渡し、
+# 環境変数 PJP_HOOK_AGENT (agy・codex) を付ける。dotfiles は superpowers の skill を、plugin の名前空間なしにその置き場へ配る
+# (nix/pkgs/superpowers) ので、PJP_HOOK_AGENT があるときは「:」の無い名前を superpowers:<名前> と読む。文の正本の場所も、そのエージェントの
+# 共通の指示 (~/.gemini/AGENTS.md・~/.codex/AGENTS.md。同じ節が入っている) にする。
+#
 # ## 黙る場面
 #
 #   - 上の 4 つ以外の skill・Skill 以外の tool
@@ -57,22 +66,37 @@ field() {
 [[ $(jq -r '.tool_response.success | tostring' <<<"${input}" 2>/dev/null) != false ]] || exit 0
 
 skill=$(field '.tool_input.skill')
+# 文に書く正本の場所 (~ は文の字のまま。展開しない)
+# shellcheck disable=SC2088
+case ${PJP_HOOK_AGENT:-claude} in
+  agy)
+    instructions='~/.gemini/AGENTS.md'
+    [[ ${skill} == *:* ]] || skill="superpowers:${skill}"
+    ;;
+  codex)
+    instructions='~/.codex/AGENTS.md'
+    [[ ${skill} == *:* ]] || skill="superpowers:${skill}"
+    ;;
+  *)
+    instructions='~/.claude/CLAUDE.md'
+    ;;
+esac
 section='方針を承認したら PR まで走り切る'
 phrase='「承認したら PR まで確認を挟まずに進める」'
 follow='ユーザーがこの会話で別の進め方を言っていれば、そちらに従う。'
 
 case ${skill} in
   superpowers:brainstorming)
-    msg="[走り切り] ${skill} を読んだ。このユーザーは方針の承認 1 回のあと PR まで走り切る (~/.claude/CLAUDE.md「${section}」)。方針の承認は spec を書く前に 1 回聞き、${phrase}と、その先の段階 (spec → 実装計画 → 実装 → PR など) とともに書き添える。承認のあとは spec の承認を待たずに writing-plans へ進み、builder check の問いは自分で決めて spec に「こちらの判断」として残す。${follow}"
+    msg="[走り切り] ${skill} を読んだ。このユーザーは方針の承認 1 回のあと PR まで走り切る (${instructions}「${section}」)。方針の承認は spec を書く前に 1 回聞き、${phrase}と、その先の段階 (spec → 実装計画 → 実装 → PR など) とともに書き添える。承認のあとは spec の承認を待たずに writing-plans へ進み、builder check の問いは自分で決めて spec に「こちらの判断」として残す。${follow}"
     ;;
   superpowers:writing-plans)
-    msg="[走り切り] ${skill} を読んだ。この会話で${phrase}と書き添えた方針の承認を得ていれば、実装計画を書いたあと、計画のレビューも実行方式 (Subagent-driven / Native) の選択も聞かず、推奨の方式を理由 1 文とともに告げてそのまま実行に入る。まだ得ていなければ、計画と推奨の方式を見せるときに 1 回だけ、同じく書き添えて承認を聞く (~/.claude/CLAUDE.md「${section}」)。${follow}"
+    msg="[走り切り] ${skill} を読んだ。この会話で${phrase}と書き添えた方針の承認を得ていれば、実装計画を書いたあと、計画のレビューも実行方式 (Subagent-driven / Native) の選択も聞かず、推奨の方式を理由 1 文とともに告げてそのまま実行に入る。まだ得ていなければ、計画と推奨の方式を見せるときに 1 回だけ、同じく書き添えて承認を聞く (${instructions}「${section}」)。${follow}"
     ;;
   superpowers:using-git-worktrees)
-    msg="[走り切り] ${skill} を読んだ。worktree を作るかは聞かない。worktree の外なら、その場で既定の branch から feature branch を切って進める (main では作業しない。~/.claude/CLAUDE.md「${section}」)。${follow}"
+    msg="[走り切り] ${skill} を読んだ。worktree を作るかは聞かない。worktree の外なら、その場で既定の branch から feature branch を切って進める (main では作業しない。${instructions}「${section}」)。${follow}"
     ;;
   superpowers:finishing-a-development-branch)
-    msg="[走り切り] ${skill} を読んだ。この会話で${phrase}と書き添えた方針の承認を得ていれば、merge / PR / そのまま の 3 択を聞かず、テストが通っていれば push して PR を作る (merge はしない)。push の前に、PR に載る commit が今回の作業だけかを git log で確かめ、他の commit が混ざっていれば止まって聞く。自分で決めたこと (builder check の判断・ruling) は PR を返すときに並べる。まだ承認を得ていなければ、3 択の代わりに PR を出してよいかを 1 回だけ聞く (~/.claude/CLAUDE.md「${section}」)。${follow}"
+    msg="[走り切り] ${skill} を読んだ。この会話で${phrase}と書き添えた方針の承認を得ていれば、merge / PR / そのまま の 3 択を聞かず、テストが通っていれば push して PR を作る (merge はしない)。push の前に、PR に載る commit が今回の作業だけかを git log で確かめ、他の commit が混ざっていれば止まって聞く。自分で決めたこと (builder check の判断・ruling) は PR を返すときに並べる。まだ承認を得ていなければ、3 択の代わりに PR を出してよいかを 1 回だけ聞く (${instructions}「${section}」)。${follow}"
     ;;
   *)
     exit 0

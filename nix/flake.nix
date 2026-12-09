@@ -810,6 +810,9 @@
           # ntn (pkgs/ntn) の package そのもの。build の installCheck が `ntn --version` を版と照らす。配布物は system
           # ごとに違うので、macOS (aarch64-darwin) でも build する (全 system)
           ntn-test = pkgs.callPackage ./pkgs/ntn { };
+          # superpowers の skill (pkgs/superpowers) の package そのもの。build の中で、zip の comment の commit と skill の名前を
+          # release.json と照らす (agy・Codex に張るもの)。全 system
+          superpowers-skills-test = pkgs.callPackage ./pkgs/superpowers { };
           claude-env-state = import ./tests/claude-env.nix {
             inherit
               lib

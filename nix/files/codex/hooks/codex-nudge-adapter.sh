@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Codex CLI の PreToolUse・PostToolUse から、Claude Code 用の念押しの hook (nudge。pr-assignee-nudge.sh・video-offer-nudge.sh・
-# lang-nudge.sh) を使い回すアダプタ。
+# lang-nudge.sh・run-through-nudge.sh) を使い回すアダプタ。
 #
 # 使い方:
 #   codex-nudge-adapter.sh <nudge スクリプトのパス>
@@ -16,6 +16,12 @@
 #   Bash・shell・exec_command・shell_command   Bash。tool_input.command (配列なら空白でつなぐ) か cmd を command へ、tool_response
 #                                              (文字列ならそのまま、object なら stdout・stderr・output・aggregated_output・
 #                                              formatted_output の文字列をつなぐ) を tool_response.stdout へ
+#                                              PostToolUse では、コマンドの中の「<Codex の skill の置き場>/skills/<名前>/SKILL.md」
+#                                              (置き場は ~/.codex・$CODEX_HOME・${CODEX_HOME} の字か、${CODEX_HOME:-~/.codex} を展開したパス) ごとに
+#                                              Skill (tool_input.skill は <名前>。tool_response.exit_code が 0 でない数なら success を false) も足す。
+#                                              Codex には Skill tool が無く、暗黙に選んだ skill は一覧のパスの SKILL.md をシェルで開いて読む。
+#                                              superpowers の skill かどうかは run-through-nudge.sh が決める (PJP_HOOK_AGENT=codex で、素の
+#                                              名前を superpowers:<名前> と読む)。$<名前> で人が呼んだ skill は本文が直に入り、場面にならない
 #   apply_patch・Write・Edit                   PostToolUse だけ。tool_input.command の patch の「*** Add File: <パス>」ごとに Write
 #                                              (tool_response.type は create。相対パスは cwd から) にして nudge を流し、出た文をつなぐ
 #   ほか                                       nudge を流さない
@@ -36,7 +42,8 @@ nudge=${1:-}
 command -v jq &>/dev/null || exit 0
 
 # Claude Code の形の入力を 1 行に 1 つ (apply_patch で複数のファイルを作れば複数)
-claude_inputs=$(jq -c '
+codex_home=${CODEX_HOME:-${HOME}/.codex}
+claude_inputs=$(jq -c --arg home "${codex_home%/}" '
   def resolve_path($p; $cwd):
     if ($p | type) != "string" or $p == "" then ""
     elif ($p | startswith("/")) then $p
@@ -55,6 +62,12 @@ claude_inputs=$(jq -c '
       [$r.stdout, $r.stderr, $r.output, $r.aggregated_output, $r.formatted_output] | map(strings) | join("\n")
     else ""
     end;
+  # コマンドの中で読む Codex の skill の SKILL.md の <名前> (重なりは 1 つ)
+  def skill_reads($cmd):
+    [$cmd | match("[/\\\\]skills[/\\\\](?<n>[A-Za-z0-9._-]+)[/\\\\]SKILL\\.md"; "g")
+     | . as $m | ($cmd[0:$m.offset]) as $before
+     | select(($before | test("(\\.codex|CODEX_HOME\\}?)$")) or ($home != "" and ($before | endswith($home))))
+     | $m.captures[0].string] | unique;
   if (type != "object") then empty
   else
     (.cwd // "") as $cwd
@@ -64,8 +77,14 @@ claude_inputs=$(jq -c '
     | {hook_event_name: $ev, cwd: $cwd, session_id: ((.session_id // "") | strings)} as $base
     | if ($ev != "PreToolUse" and $ev != "PostToolUse") or ($ti | type) != "object" then empty
       elif ($name == "Bash" or $name == "shell" or $name == "exec_command" or $name == "shell_command") then
-        $base + {tool_name: "Bash", tool_input: {command: norm_cmd($ti)}}
-        + (if $ev == "PostToolUse" then {tool_response: {stdout: norm_resp(.tool_response)}} else {} end)
+        norm_cmd($ti) as $cmd
+        | ($base + {tool_name: "Bash", tool_input: {command: $cmd}}
+           + (if $ev == "PostToolUse" then {tool_response: {stdout: norm_resp(.tool_response)}} else {} end)),
+          (if $ev == "PostToolUse" then
+             (.tool_response | if type == "object" and (.exit_code | type) == "number" then .exit_code == 0 else true end) as $ok
+             | skill_reads($cmd)[]
+             | $base + {tool_name: "Skill", tool_input: {skill: .}, tool_response: {success: $ok}}
+           else empty end)
       elif $ev == "PostToolUse" and ($name == "apply_patch" or $name == "Write" or $name == "Edit") then
         (($ti.command // $ti.input // $ti.patch // "") | strings) as $patch
         | $patch | split("\n")[] | capture("^\\*\\*\\* Add File: (?<p>.+?)\\s*$")? | .p

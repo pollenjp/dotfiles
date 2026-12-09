@@ -23,7 +23,9 @@
 # Claude Code の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を、codex-nudge-adapter.sh を挟んで
 # Claude Code と同じ event に置く: PostToolUse に pr-assignee (matcher はシェル) と video-offer (シェルと apply_patch)、PreToolUse に
 # lang (シェル)。Codex は PreToolUse・PostToolUse の additionalContext を文脈に足すので、Claude Code と同じ時に届く。
-# run-through-nudge.sh は置かない (superpowers の skill がまだ Codex に配られていない)。
+# run-through-nudge.sh (superpowers の skill を読んだ直後) は PostToolUse のシェルに置く。Codex に Skill tool は無く、skill は一覧のパスの
+# SKILL.md をシェルで開いて読むので、アダプタがコマンドの中の ~/.codex/skills/<名前>/SKILL.md を Skill に直す (superpowers の skill は
+# home-manager が nix/pkgs/superpowers から張る)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook codex。0.10.0 から)
 #
@@ -54,6 +56,7 @@ nudges=(
   pr-assignee-nudge.sh
   video-offer-nudge.sh
   lang-nudge.sh
+  run-through-nudge.sh
 )
 
 if ! command -v jq &>/dev/null; then
@@ -121,6 +124,7 @@ cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
 cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh")
 cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
 cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
+cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
 
 managed_entries=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
@@ -173,6 +177,7 @@ managed_entries=$(jq -n \
 managed_post_entries=$(jq -n \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
+  --arg cmd_run_through "${cmd_run_through}" \
   '[
     {
       "matcher": "Bash|shell|exec_command|shell_command",
@@ -181,6 +186,10 @@ managed_post_entries=$(jq -n \
     {
       "matcher": "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit",
       "hooks": [{"type": "command", "command": $cmd_video_offer}]
+    },
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_run_through}]
     }
   ]')
 

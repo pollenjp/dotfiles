@@ -9,13 +9,15 @@
 #
 #   - PostToolUse の run_command が Bash (command・result → tool_response.stdout・error・session_id) に直って nudge に渡る
 #   - write_to_file は Overwrite・Append が無く error が空のときだけ Write (type create)。ほかのツールは nudge を流さない
+#   - read_file・view_file が ~/.gemini/config/skills/<名前>/SKILL.md を頭から (StartLine が無いか 1) 読めば Skill (tool_input.skill は
+#     <名前>、success は error が空か)。置き場の外・途中から読んだときは流さない
 #   - rootConversationId が conversationId と違えば agent_id が付く (subagent の中)
 #   - --event PreToolUse で hook_event_name が PreToolUse になる (lang-nudge.sh)
 #   - nudge には CLAUDE_CONFIG_DIR=~/.gemini/config と PJP_HOOK_AGENT=agy が渡る
 #   - PostToolUse の stdout はいつも {} で、文は <artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl に足す
 #   - --inject は控えを injectSteps の systemMessage にして消し (同じ文は 1 回)、2 回目と控えの無いときは {}
 #   - artifactDirectoryPath が無い・相対パス・不正 JSON・nudge が落ちたときも {} で exit 0
-#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh と結合し、agy の入力から念押しが届く
+#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh・run-through-nudge.sh と結合し、agy の入力から念押しが届く
 
 set -u -o pipefail
 
@@ -135,10 +137,36 @@ fi
 rm -f "${work}/captured.json"
 agy_input view_file '{"AbsolutePath":"/a"}' | bash "${adapter}" "${fake}" >/dev/null
 if [[ ! -e "${work}/captured.json" ]]; then
-  ok "対象外のツールは nudge を流さない"
+  ok "対象外のツール (skill の置き場の外を読む view_file) は nudge を流さない"
 else
   ng "対象外のツール" "$(cat "${work}/captured.json")"
 fi
+
+# 4b. skill の SKILL.md を読む read_file・view_file → Skill
+skill_md="${HOME}/.gemini/config/skills/brainstorming/SKILL.md"
+rm -f "${work}/captured.json"
+agy_input read_file "$(jq -cn --arg p "${skill_md}" '{Path: $p, StartLine: 1, EndLine: 100}')" | bash "${adapter}" "${fake}" >/dev/null
+want='{"cwd":"/repo","hook_event_name":"PostToolUse","session_id":"conv-1","tool_input":{"skill":"brainstorming"},"tool_name":"Skill","tool_response":{"success":true}}'
+got=$(jq -cS . "${work}/captured.json" 2>/dev/null)
+rm -f "${work}/captured.json"
+agy_input view_file "$(jq -cn --arg p "${skill_md}" '{AbsolutePath: $p}')" '{"error":"no such file"}' | bash "${adapter}" "${fake}" >/dev/null
+got2=$(jq -c '[.tool_input.skill, .tool_response.success]' "${work}/captured.json" 2>/dev/null)
+if [[ ${got} == "${want}" && ${got2} == '["brainstorming",false]' ]]; then
+  ok "skill の置き場の <名前>/SKILL.md を読む read_file・view_file を Skill に直す (error があれば success false)"
+else
+  ng "SKILL.md の read_file" "got=${got} got2=${got2}"
+fi
+for args in "$(jq -cn --arg p "${skill_md}" '{Path: $p, StartLine: 101, EndLine: 200}')" \
+  '{"Path":"/repo/.agents/skills/brainstorming/SKILL.md"}' \
+  "$(jq -cn --arg p "${HOME}/.gemini/config/skills/brainstorming/references/x.md" '{Path: $p}')"; do
+  rm -f "${work}/captured.json"
+  agy_input read_file "${args}" | bash "${adapter}" "${fake}" >/dev/null
+  if [[ ! -e "${work}/captured.json" ]]; then
+    ok "read_file ${args:0:60}… は流さない"
+  else
+    ng "read_file ${args}" "$(cat "${work}/captured.json")"
+  fi
+done
 
 # 5. --event PreToolUse
 agy_input run_command '{"CommandLine":"cargo new x"}' | bash "${adapter}" "${fake}" --event PreToolUse >/dev/null
@@ -208,6 +236,24 @@ if [[ ${text} == *"[assignee]"*"https://github.com/o/r/pull/7"* && ${text} == *"
   ok "本物の pr-assignee-nudge.sh・lang-nudge.sh の念押しが、Claude Code 固有の言い方なしで次の PreInvocation に届く"
 else
   ng "本物の nudge との結合" "${text}"
+fi
+
+# 9. 本物の run-through-nudge.sh と結合
+rm -f "${pending}"
+agy_input read_file "$(jq -cn --arg p "${HOME}/.gemini/config/skills/writing-plans/SKILL.md" '{Path: $p}')" \
+  | bash "${adapter}" "${claude_hooks}/run-through-nudge.sh" >/dev/null
+text=$(bash "${adapter}" --inject <<<"${inject_input}" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+if [[ ${text} == "[走り切り] superpowers:writing-plans を読んだ。"*"(~/.gemini/AGENTS.md「方針を承認したら PR まで走り切る」)"* ]]; then
+  ok "本物の run-through-nudge.sh の念押しが、superpowers の skill を読んだ次の PreInvocation に ~/.gemini/AGENTS.md を指して届く"
+else
+  ng "run-through-nudge.sh との結合" "${text}"
+fi
+agy_input read_file "$(jq -cn --arg p "${HOME}/.gemini/config/skills/writing-plans/SKILL.md" '{Path: $p}')" '{"rootConversationId":"conv-0"}' \
+  | bash "${adapter}" "${claude_hooks}/run-through-nudge.sh" >/dev/null
+if [[ ! -e ${pending} ]]; then
+  ok "subagent の中 (rootConversationId が違う) では run-through-nudge.sh は黙る"
+else
+  ng "subagent の中の run-through" "$(cat "${pending}")"
 fi
 
 echo "pass=${pass} fail=${fail}"

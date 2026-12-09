@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Antigravity (agy) で、Claude Code 用の念押しの hook (nudge。pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を
-# 使い回すアダプタ。
+# Antigravity (agy) で、Claude Code 用の念押しの hook (nudge。pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・
+# run-through-nudge.sh) を使い回すアダプタ。
 #
 # 使い方:
 #   agy-nudge-adapter.sh <nudge スクリプトのパス> [--event PreToolUse]   (PostToolUse に登録する)
@@ -30,6 +30,11 @@
 #   run_command     Bash。args.CommandLine を tool_input.command、result (agy が渡す道具の出力の文) を tool_response.stdout、error を error へ
 #   write_to_file   Write。Overwrite も Append も true でなく error が空なら、新しく作ったとみて tool_response.type を create にする
 #                   (agy の write_to_file は、Overwrite が無ければ既にあるファイルに書けず error になる)
+#   read_file       Skill。args.Path (view_file は AbsolutePath も見る) が ~/.gemini/config/skills/<名前>/SKILL.md で、頭から読んだとき
+#   view_file       (StartLine が無いか 1 以下) だけ、tool_input.skill を <名前>、tool_response.success を「error が空」にする。
+#                   agy には Skill tool が無く、skill を使うときは SKILL.md をこの道具で読む (agy 1.5.27 で確かめた。symlink の skill も
+#                   置き場のパスのまま来る)。superpowers の skill かどうかは run-through-nudge.sh が決める (PJP_HOOK_AGENT=agy で、素の
+#                   名前を superpowers:<名前> と読む)。/<名前> で人が呼んだ skill は本文が直に入り、道具の呼び出しが無いので場面にならない
 #   ほか            nudge を流さない
 #
 # session_id には conversationId を渡す (video-offer-nudge.sh の「このセッションでは作らない」の印)。rootConversationId が
@@ -87,7 +92,7 @@ fi
 [[ -n ${nudge} && -f ${nudge} ]] || empty_and_exit
 [[ -n ${artifact_dir} ]] || empty_and_exit
 
-claude_input=$(jq -c --arg ev "${event}" '
+claude_input=$(jq -c --arg ev "${event}" --arg skills "${HOME}/.gemini/config/skills/" '
   def resolve_path($p; $cwd):
     if ($p | type) != "string" or $p == "" then ""
     elif ($p | startswith("/")) then $p
@@ -113,6 +118,13 @@ claude_input=$(jq -c --arg ev "${event}" '
           {tool_name: "Write",
            tool_input: {file_path: resolve_path(($args.TargetFile // ""); $cwd)},
            tool_response: {type: "create"}}
+        elif ($name == "read_file" or $name == "view_file")
+          and (((($args.StartLine // 1) | tonumber?) // 1) <= 1) then
+          ([($args.Path // $args.AbsolutePath // "") | strings | select(startswith($skills)) | ltrimstr($skills)
+            | capture("^(?<n>[A-Za-z0-9._-]+)/SKILL\\.md$")? | .n][0]) as $skill
+          | if $skill == null then {tool_name: ""}
+            else {tool_name: "Skill", tool_input: {skill: $skill}, tool_response: {success: ($err == "")}}
+            end
         else {tool_name: ""}
         end)
     | select(.tool_name != "")

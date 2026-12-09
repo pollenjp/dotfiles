@@ -8,7 +8,7 @@
 # ## 確かめること
 #
 #   - ~/.codex/hooks/ に adapter と 6 guard と念押しの hook が揃っているとき ~/.codex/hooks.json の PreToolUse へ 6 guard と
-#     lang-nudge の 7 件、PostToolUse へ pr-assignee-nudge・video-offer-nudge の 2 件を登録する (run-through は置かない)
+#     lang-nudge の 7 件、PostToolUse へ pr-assignee-nudge・video-offer-nudge・run-through-nudge の 3 件を登録する
 #   - 前に登録した念押し (codex-nudge-adapter.sh で始まるもの) は PreToolUse・PostToolUse のどちらでも差し替え、ユーザーの
 #     PostToolUse は残す
 #   - ユーザー定義の PreToolUse エントリや他イベントを壊さずに dotfiles 分だけを差し替える
@@ -48,7 +48,7 @@ setup_hooks() {
   local h=$1 f
   mkdir -p "${h}/.codex/hooks"
   for f in codex-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh \
-    codex-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh; do
+    codex-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh; do
     printf '#!%s\nexit 0\n' "${BASH}" >"${h}/.codex/hooks/${f}"
     chmod +x "${h}/.codex/hooks/${f}"
   done
@@ -68,14 +68,14 @@ fi
 hd="${h1}/.codex/hooks"
 want_post=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" '[
   {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/pr-assignee-nudge.sh")}]},
-  {matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]}
+  {matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]},
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/run-through-nudge.sh")}]}
 ]')
 want_lang=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" \
   '{matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh")}]}')
 if [[ $(jq -c '.hooks.PostToolUse' "${h1}/.codex/hooks.json") == "${want_post}" ]] \
-  && [[ $(jq -c '.hooks.PreToolUse[-1]' "${h1}/.codex/hooks.json") == "${want_lang}" ]] \
-  && ! grep -q run-through "${h1}/.codex/hooks.json"; then
-  ok "念押しを PostToolUse (pr-assignee・video-offer) と PreToolUse (lang) にアダプタ経由で置き、run-through は置かない"
+  && [[ $(jq -c '.hooks.PreToolUse[-1]' "${h1}/.codex/hooks.json") == "${want_lang}" ]]; then
+  ok "念押しを PostToolUse (pr-assignee・video-offer・run-through) と PreToolUse (lang) にアダプタ経由で置く"
 else
   ng "念押しの登録" "$(jq -c '.hooks' "${h1}/.codex/hooks.json")"
 fi
@@ -114,7 +114,7 @@ if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 8 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-custom-hook" ]] \
   && [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-stop-hook" ]] \
-  && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","pr-assignee-nudge.sh","video-offer-nudge.sh"]' ]] \
+  && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","pr-assignee-nudge.sh","video-offer-nudge.sh","run-through-nudge.sh"]' ]] \
   && ! grep -qF 'obsolete.sh' "${h2}/.codex/hooks.json" && ! grep -qF 'obsolete-nudge.sh' "${h2}/.codex/hooks.json"; then
   ok "ユーザー定義・他イベントを保持し、古い管理エントリを掃除して退避ファイルを作る"
 else
