@@ -1,4 +1,4 @@
-# ブラウザ操作 (Claude in Chrome・Antigravity の /browser)
+# ブラウザ操作 (Claude in Chrome・Antigravity の pjp-chrome-browser / /browser)
 
 ハブや子からブラウザを操作するときのエージェントごとの使い分けと、ブラウザ側の安全規約 (`references/delegate.md` のうち、
 `claude` の子に Claude in Chrome を使わせるときに変わる所と、エージェント共通の決まり)。
@@ -8,10 +8,10 @@
 | エージェント (`--cli`) | ブラウザ操作の仕方 | 補足 |
 | --- | --- | --- |
 | `claude` | `pjp child new --on wsl … --chrome` で WSL の子を立て、Chrome 拡張経由 (Claude in Chrome) で Windows の Chrome へ接続する | `--chrome` は `claude` 専用で `agy`・`codex` では設定エラー。子の `claude` は既定 `--no-chrome` |
-| `agy` | 親のハブ (ローカルの `agy`) 自身が、ユーザー起動の `/browser` (`browser` subagent / Chrome DevTools MCP) で同じマシン上の Chrome (v144 以上) を操作する | リモート SSH 先の `agy` からは手元のローカル Chrome に接続できないため、**子を立てない**。`/browser` はユーザー専用のスラッシュコマンドでエージェントからは直接起動できないので、実行可能な `/browser <URL・操作内容・止まる条件>` の文面をユーザーに提示する。前提: ローカル Chrome v144+ 起動・`chrome://inspect/#remote-debugging` で「Allow remote debugging for this browser instance」を ON・同じマシンの `PATH` に `npx`・初回接続時に Chrome のダイアログで 60 秒以内に「Allow」 |
+| `agy` | Windows (`windowsAgy = true`) では親のハブ (ローカルの `agy`) 自身が、カスタム subagent `pjp-chrome-browser` (`chrome-devtools-mcp --autoConnect`) で自然文の依頼から同じマシン上の Chrome (v144 以上) を操作する。組み込み `/browser` は明示起動や MP4 録画したいときの手段として併用する | リモート SSH 先の `agy` からは手元のローカル Chrome に接続できないため、**子を立てない**。Windows の `agy` では `pjp-chrome-browser` が `Available subagents` に載るので、自然文の依頼に対して親エージェントから自動で `invoke_subagent` できる。Linux や `pjp-chrome-browser` 未配置環境、または MP4 録画等で組み込み `/browser` を使いたいときは、`/browser` がユーザー専用のスラッシュコマンドでエージェントから直接起動できないため、実行可能な `/browser <URL・操作内容・止まる条件>` の文面をユーザーに提示する。前提はどちらも同じ: ローカル Chrome v144+ 起動・`chrome://inspect/#remote-debugging` で「Allow remote debugging for this browser instance」を ON・同じマシンの `PATH` に `npx`・初回接続時に Chrome のダイアログで 60 秒以内に「Allow」 |
 | `codex` | 組み込みのブラウザ操作なし | 必要なら `--cli claude --on wsl … --chrome` で Claude の子を立てるか、URL と手順を案内してユーザー手動で進める |
 
-- 以下の安全規約はエージェントを問わず共通 (Claude in Chrome の子でも、`agy` ハブの `/browser` でも守る):
+- 以下の安全規約はエージェントを問わず共通 (Claude in Chrome の子でも、`agy` ハブの `pjp-chrome-browser` / `/browser` でも守る):
   - **ログインの受け渡し:** パスワード・暗証番号・OTP・2 段階認証・CAPTCHA は入力も推測もせず、ログイン画面で止まってユーザーに任せる
   - **書き換えは 2 段に分ける / 発行ボタンは押さない:** 書き換え前にユーザー確認を挟み、token・API キー発行画面では発行ボタンを押さずに止まる
   - **画面に秘密が写る / 発行後はタブを読まない:** 伏せ字を表示にせず、秘密の値を報告やページに書かない。ユーザーが token を発行した後のタブは、スクショ・スナップショット・DOM やテキストの取得を一切行わず閉じる (詳細は `pjp-secrets`)
