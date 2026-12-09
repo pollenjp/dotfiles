@@ -1,0 +1,228 @@
+//! `pjp hub panel open` の結合のテスト。本物の pjp-hub を、`pjp hub init` で作ったハブの worktree で打つ。hc・herdr-app・pwsh は
+//! 打たれた引数を控えて決めた答えを返す shell script にする (手元の hc の session と herdr-app の窓に触らない)。shell script を
+//! 道具として起こすので Unix だけ (中身の振る舞いは src/panel.rs の単体のテストが Windows でも見る)。
+
+#![cfg(unix)]
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use common::{Sandbox, stderr, stdout};
+
+const HC: &str = r#"#!/bin/sh
+printf '%s\n' "hc $*" >> "$PANEL_LOG"
+case "$1" in
+  get) printf '%s\n' '{"address":"t9","labels":{"pjp.role":"hub"}}' ;;
+  label) printf '%s\n' '{}' ;;
+  connect)
+    while read -r _line; do :; done
+    printf '%s\n' '{"id":1,"jsonrpc":"2.0","result":{"version":2,"value":{"spaces":[{"id":"sp1","name":"","tabs":[{"id":"tb1","name":"","root":{"type":"row","id":"tb1","children":[{"type":"block","id":"pterm","content":{"terminal":"t9"}}]}}]}]}}}' ;;
+  *) echo "unknown: $*" >&2; exit 1 ;;
+esac
+"#;
+
+const HERDR_APP: &str = r#"#!/bin/sh
+printf '%s\n' "herdr-app $*" >> "$PANEL_LOG"
+case "$1" in
+  ls) printf '%s\n' '{"spaces":[{"id":"sp1","name":"ABC-1 試し","tabs":[{"id":"tb1","terminals":[{"terminal":"t9","pane":"pterm"}]}]}],"recent":[]}' ;;
+  status) printf '%s\n' '{"space":"sp1","tab":"tb1","focused_pane":"pterm","errors":[]}' ;;
+  do)
+    case "$2" in
+      pane.split) printf '%s\n' '{"pane":"pnew"}' ;;
+      *) printf '%s\n' '{"ok":true}' ;;
+    esac ;;
+  *) echo "unknown: $*" >&2; exit 2 ;;
+esac
+"#;
+
+const PWSH: &str = "#!/bin/sh\nprintf '%s\\n' 'PowerShell 7.5.2'\n";
+
+/// 道具の bin (偽の hc・herdr-app・pwsh と、本物の git への symlink)。
+fn bin(sb: &Sandbox) -> PathBuf {
+    let dir = sb.root.join("bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, body) in [("hc", HC), ("herdr-app", HERDR_APP), ("pwsh", PWSH)] {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let git = pjp_core::process::find_in_path("git").expect("git が PATH に無い");
+    let link = dir.join("git");
+    if !link.exists() {
+        std::os::unix::fs::symlink(git, link).unwrap();
+    }
+    dir
+}
+
+/// mod のある herdr-app の home。
+fn app_home(sb: &Sandbox) -> PathBuf {
+    let home = sb.root.join("herdr-app");
+    let main = pjp_core::herdr::panel_mod_main(&home);
+    std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+    std::fs::write(
+        &main,
+        "// 木 (type: \"work\")\nimport { View } from \"gpui-kit\";\n",
+    )
+    .unwrap();
+    home
+}
+
+/// pjp hub init で作ったハブの worktree。
+fn hub_worktree(sb: &Sandbox) -> (PathBuf, PathBuf) {
+    let hub = sb.home.join("h");
+    let out = sb.hub(&["init"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let wt = sb
+        .home
+        .join(".herdr")
+        .join("worktrees")
+        .join("h")
+        .join("abc-1");
+    sb.git(
+        &hub,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "abc-1",
+            &wt.to_string_lossy(),
+        ],
+    );
+    (hub, wt)
+}
+
+fn panel(sb: &Sandbox, cwd: &Path, args: &[&str]) -> Output {
+    let mut c: Command = sb.hub(&["panel"]);
+    c.args(args)
+        .current_dir(cwd)
+        .env("PATH", bin(sb))
+        .env("HC_TERMINAL_ID", "t9")
+        .env("HERDR_APP_HOME", app_home(sb))
+        .env("PANEL_LOG", sb.root.join("calls.log"));
+    c.output().unwrap()
+}
+
+fn calls(sb: &Sandbox) -> Vec<String> {
+    std::fs::read_to_string(sb.root.join("calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn opens_the_summary_in_a_hub_worktree() {
+    let sb = Sandbox::new("panel-open");
+    let (_, wt) = hub_worktree(&sb);
+    let scratch = sb.root.join("scratch");
+    let out = panel(
+        &sb,
+        &wt,
+        &["open", "--scratchpad", &scratch.to_string_lossy()],
+    );
+    let o = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{o}{}", stderr(&out));
+    assert!(
+        o.contains("panel のまとめを開いた: ペイン pnew (端末のペイン pterm の左)"),
+        "{o}"
+    );
+
+    let panel_json = scratch.join("hub-panel").join("panel.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&panel_json).unwrap()).unwrap();
+    assert_eq!(v["title"], "ABC-1 試し");
+    assert_eq!(v["sections"][0]["type"], "work");
+    let panes: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(scratch.join("hub-panel-panes.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(panes["summary"], "pnew");
+    assert_eq!(panes["terminalPane"], "pterm");
+
+    let c = calls(&sb);
+    let file = panel_json.to_string_lossy();
+    assert!(
+        c.iter().any(|l| l.starts_with("herdr-app do pane.split {")
+            && l.contains("\"mod\":\"pjp-hub-panel\"")
+            && l.contains("\"role\":\"summary\"")),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&r#"herdr-app do pane.swap {"pane":"pnew","target":"pterm"}"#.to_owned()),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&format!("hc label t9 pjp.panel={file} --json")),
+        "{c:?}"
+    );
+
+    // 偽の doc はまとめのペインを持たない (閉じた後と同じ)。控えがあるので、herdr-app の書き遅れを待って doc を 1 回
+    // 読み直してから開き直す
+    let before = calls(&sb).len();
+    let out = panel(
+        &sb,
+        &wt,
+        &["open", "--scratchpad", &scratch.to_string_lossy()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let again = calls(&sb)[before..].to_vec();
+    assert_eq!(
+        again.iter().filter(|l| l.starts_with("hc connect")).count(),
+        2,
+        "控えがあれば doc を 1 回読み直す: {again:?}"
+    );
+}
+
+#[test]
+fn scratchpad_inside_the_hub_is_refused() {
+    let sb = Sandbox::new("panel-in-hub");
+    let (_, wt) = hub_worktree(&sb);
+    let out = panel(
+        &sb,
+        &wt,
+        &["open", "--scratchpad", &wt.join("tmp").to_string_lossy()],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
+    assert!(stderr(&out).contains("がハブ ("), "{}", stderr(&out));
+    assert!(
+        calls(&sb).iter().all(|l| !l.starts_with("herdr-app do")),
+        "{:?}",
+        calls(&sb)
+    );
+    assert!(!wt.join("tmp").exists());
+
+    let out = panel(&sb, &wt, &["open", "--scratchpad", "relative"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("--scratchpad は絶対パスで渡す"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn outside_a_hub_the_panel_is_not_used() {
+    let sb = Sandbox::new("panel-outside");
+    let plain = sb.root.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = panel(
+        &sb,
+        &plain,
+        &["open", "--scratchpad", &sb.root.join("s").to_string_lossy()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("panel は使わない: ハブの外"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(
+        calls(&sb).iter().all(|l| !l.starts_with("herdr-app")),
+        "{:?}",
+        calls(&sb)
+    );
+}

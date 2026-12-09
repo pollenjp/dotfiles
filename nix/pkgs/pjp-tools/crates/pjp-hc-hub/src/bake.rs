@@ -86,12 +86,9 @@ pub struct Options {
 }
 
 /// herdr-app の home: `HERDR_APP_HOME` → `<XDG_CONFIG_HOME>/herdr-app` → `~/.config/herdr-app` (`references/panel.md` の
-/// 「置き場所」の 1 行と同じ順)。
+/// 「置き場所」の 1 行と同じ順。[`pjp_core::herdr::app_home`])。
 pub fn herdr_app_home() -> Result<PathBuf> {
-    if let Some(v) = std::env::var_os("HERDR_APP_HOME").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(v));
-    }
-    Ok(pjp_core::paths::xdg_config_home()?.join("herdr-app"))
+    pjp_core::herdr::app_home()
 }
 
 /// 焼いた結果。

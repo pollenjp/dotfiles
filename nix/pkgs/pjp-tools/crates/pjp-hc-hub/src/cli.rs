@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use pjp_core::exit;
 
 use crate::guard::{self, Decision};
-use crate::{bake, hello, init};
+use crate::{bake, hello, init, panel};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub) の道具
@@ -21,6 +21,14 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub) の道具
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
                                        図のパス (TKT-n/mini-x.svg) を渡すと、焼かずに写す
+  pjp hub panel open --scratchpad DIR [--dry-run]
+                                       panel (herdr-app の mod pjp-hub-panel) のまとめのペインを開く: DIR (この会話の
+                                       scratchpad の絶対パス) の hub-panel/panel.json に初めの中身を書き (無いときだけ)、
+                                       この端末のペインを割って左に開き、控え (DIR/hub-panel-panes.json) と label pjp.panel
+                                       を書く。もう開いていれば開かない (欠けた控えと label だけを埋める)
+  pjp hub panel refocus --scratchpad DIR [--minutes N]
+                                       ユーザーがこの会話の tab に来るまで待ち (既定 60 分)、キーボードが panel のペインに
+                                       あれば端末のペインへ戻す (見ていない tab で開いたときに、裏で流す)
 
 hello は、T3 Code の会話 (env に HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある) では、この端末の代わりに T3 のスレッド・
 T3 のリンク (子のスレッドを立てる先。T3CODE_CLI_PATH の t3 environment list)・T3 の設定 (~/.claude/t3/ のファイルと
@@ -35,6 +43,12 @@ pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、lab
 書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に戻す。DIR は scratchpad の、
 panel.json のフォルダと HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
 読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵も。直す)、note: の行は知らせ。
+
+panel open は、panel を使えるハブ (hc の端末の中・ハブの中・herdr-app の home に mod pjp-hub-panel の main.js・PATH に herdr-app と
+pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <わけ>」と出して何もしない (終了コード 0。T3 Code の会話・mod の無い
+ハブ・pwsh 5.1 しか無いハブ)。開いているかは hc の doc herdr-app (herdr-app がこのマシンの tab のペインを書く) の、この端末へ
+向いたまとめで見る。別の panel.json で開いていれば開かずに終了コード 1 (開き直す手は skill の references/panel.md)。開けなかった・
+控えか label を書けなかったら終了コード 1、引数の誤りは 2。--dry-run は読むだけで、書かず・割らずに、することを出す。
 ";
 
 /// `pjp hub <args>…` を打ち、終了コードを返す。
@@ -55,6 +69,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Some("guard") => guard_command(&rest),
         Some("hello") => hello_command(&rest),
         Some("bake") => bake_command(&rest),
+        Some("panel") => panel_command(&rest),
         _ => usage_error(
             "pjp hub",
             &format!("知らない command: {}", sub.to_string_lossy()),
@@ -210,6 +225,98 @@ fn bake_command(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// `panel open` / `panel refocus` の引数。None は --help を出したとき。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PanelArgs {
+    Open(panel::OpenOptions),
+    Refocus(panel::RefocusOptions),
+}
+
+/// `panel …` の引数を読む。
+fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err("panel の後に open か refocus を渡す".to_owned());
+    };
+    let open = match sub.to_str() {
+        Some("open") => true,
+        Some("refocus") => false,
+        Some("-h" | "--help") => return Ok(None),
+        _ => {
+            return Err(format!(
+                "知らない panel の command: {} (open・refocus)",
+                sub.to_string_lossy()
+            ));
+        }
+    };
+    let mut scratchpad: Option<OsString> = None;
+    let mut dry_run = false;
+    let mut minutes: u64 = 60;
+    let mut i = 0;
+    while i < rest.len() {
+        let a = &rest[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(OsString::from(v)))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        let mut value = || -> Result<OsString, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            rest.get(i)
+                .cloned()
+                .ok_or_else(|| format!("{flag} に値を渡す"))
+        };
+        match flag.as_str() {
+            "--scratchpad" => scratchpad = Some(value()?),
+            "--minutes" if !open => {
+                let v = value()?;
+                minutes = v
+                    .to_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|m| (1..=600).contains(m))
+                    .ok_or_else(|| {
+                        format!("--minutes は 1 から 600 の整数: {}", v.to_string_lossy())
+                    })?;
+            }
+            "--dry-run" if open && inline.is_none() => dry_run = true,
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    let scratchpad = scratchpad
+        .filter(|s| !s.is_empty())
+        .ok_or("--scratchpad にこの会話の scratchpad の絶対パスを渡す")?;
+    Ok(Some(if open {
+        PanelArgs::Open(panel::OpenOptions {
+            scratchpad: scratchpad.into(),
+            dry_run,
+        })
+    } else {
+        PanelArgs::Refocus(panel::RefocusOptions {
+            scratchpad: scratchpad.into(),
+            minutes,
+        })
+    }))
+}
+
+fn panel_command(args: &[OsString]) -> ExitCode {
+    match parse_panel(args) {
+        Ok(Some(PanelArgs::Open(opts))) => ExitCode::from(panel::run_open(&opts)),
+        Ok(Some(PanelArgs::Refocus(opts))) => ExitCode::from(panel::run_refocus(&opts)),
+        Ok(None) => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => usage_error("pjp hub panel", &message),
+    }
+}
+
 fn hello_command(args: &[OsString]) -> ExitCode {
     match args.first().and_then(|a| a.to_str()) {
         None => ExitCode::from(hello::run()),
@@ -261,6 +368,56 @@ mod tests {
             &["x"],
         ] {
             assert!(parse_init(&argv(bad), false).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_panel_args() {
+        assert_eq!(
+            parse_panel(&argv(&["open", "--scratchpad", "/tmp/s"])).unwrap(),
+            Some(PanelArgs::Open(panel::OpenOptions {
+                scratchpad: "/tmp/s".into(),
+                dry_run: false,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&["open", "--dry-run", "--scratchpad=/tmp/s"])).unwrap(),
+            Some(PanelArgs::Open(panel::OpenOptions {
+                scratchpad: "/tmp/s".into(),
+                dry_run: true,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&["refocus", "--scratchpad", "/tmp/s"])).unwrap(),
+            Some(PanelArgs::Refocus(panel::RefocusOptions {
+                scratchpad: "/tmp/s".into(),
+                minutes: 60,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&["refocus", "--minutes=5", "--scratchpad", "/tmp/s"])).unwrap(),
+            Some(PanelArgs::Refocus(panel::RefocusOptions {
+                scratchpad: "/tmp/s".into(),
+                minutes: 5,
+            }))
+        );
+        assert_eq!(parse_panel(&argv(&["--help"])).unwrap(), None);
+        assert_eq!(parse_panel(&argv(&["open", "-h"])).unwrap(), None);
+        for bad in [
+            &[][..],
+            &["close"],
+            &["open"],
+            &["open", "--scratchpad"],
+            &["open", "--scratchpad", ""],
+            &["open", "--scratchpad=", "--dry-run"],
+            &["open", "--scratchpad", "/s", "--minutes", "5"],
+            &["open", "--scratchpad", "/s", "--dry-run=yes"],
+            &["refocus", "--scratchpad", "/s", "--dry-run"],
+            &["refocus", "--scratchpad", "/s", "--minutes", "0"],
+            &["refocus", "--scratchpad", "/s", "--minutes", "x"],
+            &["open", "--scratchpad", "/s", "extra"],
+        ] {
+            assert!(parse_panel(&argv(bad)).is_err(), "{bad:?}");
         }
     }
 

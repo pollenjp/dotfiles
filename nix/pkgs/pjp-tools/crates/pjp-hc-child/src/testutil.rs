@@ -320,6 +320,11 @@ impl Runner for Fake {
         self.extras
     }
 
+    /// 砂場の中の herdr-app の home (テストが mod を置いたときだけ、panel を使えるハブになる)。
+    fn herdr_app_home(&self) -> Option<PathBuf> {
+        Some(self.dir.path().join("herdr-app"))
+    }
+
     fn windows(&self) -> bool {
         self.windows
     }

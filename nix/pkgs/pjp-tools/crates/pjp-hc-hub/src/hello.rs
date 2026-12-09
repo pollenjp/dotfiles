@@ -8,6 +8,8 @@
 //! この形) では:
 //!
 //! - この端末: hc の端末か・OSC 7501 で状態を報告しているか (spec §13 の #1) と、付いている label (`pjp.*`)
+//! - panel: mod `pjp-hub-panel` のあるハブ ([`pjp_core::herdr::panel_blocker`]) で、まとめを開いているか (label `pjp.panel`)。
+//!   開いていなければ、開くコマンド (`pjp hub panel open`) を出す
 //! - 見回り役: `pjp-hubd` (label `pjp.role=hubd`) が動いているか。private な足し分 (claude-skills の `pjp-skills`。
 //!   [`pjp_core::extras`]) があるときだけ見る。見回り役を立てるのは足し分の側 (公開の道具は立てない)
 //! - hc の machine: 子を立てるマシンにつながるか。手元の WSL の machine (`--via` のコマンドが wsl.exe。名前は見ない) には印を
@@ -146,6 +148,10 @@ pub trait Runner {
     fn windows(&self) -> bool;
     /// private な足し分 (claude-skills の `pjp-skills`) があるか。あれば見回り役を見て、足し分の案内も出す。
     fn extras(&self) -> bool;
+    /// herdr-app の home ([`pjp_core::herdr::app_home`]。panel の mod があるかを見る)。偽の Runner は決めた場所を返す。
+    fn herdr_app_home(&self) -> Option<PathBuf> {
+        pjp_core::herdr::app_home().ok()
+    }
 }
 
 /// 本物の Runner。
@@ -371,7 +377,7 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
     lines
 }
 
-/// hc の行: この端末・label・見回り役 (足し分があるときだけ)・hc の machine。
+/// hc の行: この端末・label・panel・見回り役 (足し分があるときだけ)・hc の machine。
 pub fn hc_lines(r: &dyn Runner, hub: Option<&Hub>) -> Vec<Line> {
     let Some(hc) = r.which("hc") else {
         return vec![Line::new(
@@ -380,7 +386,8 @@ pub fn hc_lines(r: &dyn Runner, hub: Option<&Hub>) -> Vec<Line> {
             "PATH にありません (dotfiles が入れる)。この端末・見回り役・hc の machine は見ない",
         )];
     };
-    let mut lines = terminal_lines(r, &hc);
+    let (mut lines, term) = terminal_lines(r, &hc);
+    lines.push(panel_line(r, hub, term.as_ref()));
     if r.extras() {
         lines.push(hubd_line(r, &hc, hub));
     }
@@ -417,19 +424,22 @@ fn hc_json(r: &dyn Runner, hc: &Path, args: &[&str]) -> std::result::Result<Valu
     serde_json::from_str(&out.stdout).map_err(|_| format!("{shown} の出力を JSON として読めません"))
 }
 
-/// この端末 (OSC 7501 の報告) と label。
-fn terminal_lines(r: &dyn Runner, hc: &Path) -> Vec<Line> {
+/// この端末 (OSC 7501 の報告) と label。読めた端末 (`hc get` の答え) も返す (panel の行が label を見る)。
+fn terminal_lines(r: &dyn Runner, hc: &Path) -> (Vec<Line>, Option<Value>) {
     const LABEL: &str = "この端末";
     let Some(term) = r.env("HC_TERMINAL_ID") else {
-        return vec![Line::new(
-            Mark::Ng,
-            LABEL,
-            "hc の端末の外 (HC_TERMINAL_ID が無い)。ハブの会話は herdr-app の端末で立てる",
-        )];
+        return (
+            vec![Line::new(
+                Mark::Ng,
+                LABEL,
+                "hc の端末の外 (HC_TERMINAL_ID が無い)。ハブの会話は herdr-app の端末で立てる",
+            )],
+            None,
+        );
     };
     let v = match hc_json(r, hc, &["get", term.as_str(), "--json"]) {
         Ok(v) => v,
-        Err(e) => return vec![Line::new(Mark::Warn, LABEL, e)],
+        Err(e) => return (vec![Line::new(Mark::Warn, LABEL, e)], None),
     };
     let state = if v["reported"].as_bool() == Some(true) {
         Line::new(
@@ -471,7 +481,54 @@ fn terminal_lines(r: &dyn Runner, hc: &Path) -> Vec<Line> {
     } else {
         Line::new(Mark::Ok, "label", labels.join("・"))
     };
-    vec![state, label]
+    (vec![state, label], Some(v))
+}
+
+/// panel (herdr-app の mod pjp-hub-panel) のまとめを開いているか。mod のあるハブで開いていなければ、開くコマンドを出す
+/// (`pjp hub panel open`。会話は出たコマンドで開く。ユーザーに直してもらうものではないので NG にしない)。見るのは label
+/// `pjp.panel` (まとめを開いたときに付く) だけ (ペインが生きているかは `pjp hub panel open` が hc の doc で確かめる)。
+fn panel_line(r: &dyn Runner, hub: Option<&Hub>, term: Option<&Value>) -> Line {
+    const LABEL: &str = "panel";
+    match hub {
+        None => return Line::new(Mark::Skip, LABEL, "ハブの外なので見ない"),
+        Some(h) if !h.hc => return Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない"),
+        Some(_) => {}
+    }
+    let home = r.herdr_app_home();
+    if let Some(why) =
+        pjp_core::herdr::panel_blocker(home.as_deref(), &|name| r.which(name).is_some())
+    {
+        return Line::new(
+            Mark::Skip,
+            LABEL,
+            format!("使わない ({why})。返答の文だけで進める"),
+        );
+    }
+    let Some(term) = term else {
+        return Line::new(Mark::Skip, LABEL, "この端末を読めないので見ない");
+    };
+    match term["labels"]["pjp.panel"].as_str().map(str::trim) {
+        Some(path) if !path.is_empty() && Path::new(path).is_file() => Line::new(
+            Mark::Ok,
+            LABEL,
+            format!("まとめを開いている (panel.json {path})"),
+        ),
+        Some(path) if !path.is_empty() => Line::new(
+            Mark::Warn,
+            LABEL,
+            format!(
+                "label pjp.panel の panel.json ({path}) が無い。開き直す (pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」)"
+            ),
+        ),
+        _ => Line::new(
+            Mark::Warn,
+            LABEL,
+            format!(
+                "まとめを開いていない。返答の前に開く: {}",
+                pjp_core::herdr::OPEN_COMMAND
+            ),
+        ),
+    }
 }
 
 /// `hc ls --json` の答えのうち、このマシンで動いている端末の address。hc ls はつながっている別のマシンの端末
@@ -1055,6 +1112,10 @@ mod tests {
         seen: RefCell<Vec<String>>,
         /// 打った program (打った順)。
         programs: RefCell<Vec<String>>,
+        /// hc のほかに PATH にある道具 (herdr-app・pwsh)。
+        tools: Vec<&'static str>,
+        /// herdr-app の home (既定は分からない)。
+        app_home: Option<PathBuf>,
     }
 
     fn ok(stdout: &str) -> Output {
@@ -1088,7 +1149,7 @@ mod tests {
 
     impl Runner for Fake {
         fn which(&self, name: &str) -> Option<PathBuf> {
-            (name == "hc" && self.hc).then(|| PathBuf::from("hc"))
+            ((name == "hc" && self.hc) || self.tools.contains(&name)).then(|| PathBuf::from(name))
         }
 
         fn run(&self, cmd: &Cmd) -> Result<Output> {
@@ -1119,6 +1180,10 @@ mod tests {
 
         fn extras(&self) -> bool {
             self.extras
+        }
+
+        fn herdr_app_home(&self) -> Option<PathBuf> {
+            self.app_home.clone()
         }
     }
 
@@ -1187,6 +1252,120 @@ mod tests {
         assert!(hubd.detail.contains("t5"), "{hubd}");
         assert!(!f.ran("run "), "動いているのに立てた");
         assert_eq!(by_label(&lines, "hc の machine wsl1").mark, Mark::Ok);
+    }
+
+    /// mod pjp-hub-panel のある herdr-app の home を一時ディレクトリに作る (Drop で消す)。
+    struct AppHome(PathBuf);
+
+    impl AppHome {
+        fn new(name: &str, with_mod: bool) -> AppHome {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "pjp-hc-hub-hello-{}-{}-{name}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            if with_mod {
+                let main = pjp_core::herdr::panel_mod_main(&dir);
+                std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+                std::fs::write(&main, "// pjp-hub-panel\n").unwrap();
+            } else {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            AppHome(dir)
+        }
+    }
+
+    impl Drop for AppHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// panel を使えるハブ (mod・herdr-app・pwsh がある) の、この端末 (label を `labels` にしたもの)。
+    fn panel_hub(home: &AppHome, labels: &str) -> Fake {
+        Fake {
+            hc: true,
+            env: HashMap::from([("HC_TERMINAL_ID".to_owned(), "t9".to_owned())]),
+            tools: vec!["herdr-app", "pwsh"],
+            app_home: Some(home.0.clone()),
+            ..Fake::default()
+        }
+        .with(
+            "get t9",
+            ok(&format!(
+                r#"{{"reported":true,"status":{{"app":"claude-code","state":"working"}},"labels":{labels}}}"#
+            )),
+        )
+        .with("machine ls", ok(r#"{"machines":[]}"#))
+    }
+
+    #[test]
+    fn panel_not_open_shows_the_open_command() {
+        let home = AppHome::new("panel-not-open", true);
+        let lines = hc_lines(&panel_hub(&home, r#"{"pjp.role":"hub"}"#), Some(&hub(true)));
+        let panel = by_label(&lines, "panel");
+        assert_eq!(panel.mark, Mark::Warn, "{panel}");
+        assert_eq!(
+            panel.detail,
+            format!(
+                "まとめを開いていない。返答の前に開く: {}",
+                pjp_core::herdr::OPEN_COMMAND
+            )
+        );
+        // NG にはしない (会話が出たコマンドで開く)
+        assert!(lines.iter().all(|l| l.mark != Mark::Ng), "{lines:?}");
+    }
+
+    #[test]
+    fn panel_open_is_ok_and_a_missing_file_is_flagged() {
+        let home = AppHome::new("panel-open", true);
+        let file = home.0.join("panel.json");
+        std::fs::write(&file, "{}").unwrap();
+        let labels = json_labels(&file);
+        let lines = hc_lines(&panel_hub(&home, &labels), Some(&hub(true)));
+        let panel = by_label(&lines, "panel");
+        assert_eq!(panel.mark, Mark::Ok, "{panel}");
+        assert!(panel.detail.contains("まとめを開いている"), "{panel}");
+
+        std::fs::remove_file(&file).unwrap();
+        let lines = hc_lines(&panel_hub(&home, &labels), Some(&hub(true)));
+        let panel = by_label(&lines, "panel");
+        assert_eq!(panel.mark, Mark::Warn, "{panel}");
+        assert!(panel.detail.contains("が無い。開き直す"), "{panel}");
+    }
+
+    /// label pjp.panel に `file` を付けた label の JSON。
+    fn json_labels(file: &Path) -> String {
+        serde_json::json!({"pjp.role": "hub", "pjp.panel": file.to_string_lossy()}).to_string()
+    }
+
+    #[test]
+    fn panel_is_skipped_where_it_is_not_used() {
+        // mod の無いハブ (Linux のハブなど)
+        let bare = AppHome::new("panel-no-mod", false);
+        let lines = hc_lines(&panel_hub(&bare, "{}"), Some(&hub(true)));
+        let panel = by_label(&lines, "panel");
+        assert_eq!(panel.mark, Mark::Skip, "{panel}");
+        assert!(
+            panel.detail.contains("mod pjp-hub-panel の無いハブ"),
+            "{panel}"
+        );
+        // pwsh (PowerShell 7) が無い
+        let home = AppHome::new("panel-no-pwsh", true);
+        let f = Fake {
+            tools: vec!["herdr-app"],
+            ..panel_hub(&home, "{}")
+        };
+        let panel = by_label(&hc_lines(&f, Some(&hub(true))), "panel").clone();
+        assert_eq!(panel.mark, Mark::Skip, "{panel}");
+        assert!(panel.detail.contains("pwsh"), "{panel}");
+        // ハブの外・旧 herdr のハブ
+        let lines = hc_lines(&panel_hub(&home, "{}"), None);
+        assert_eq!(by_label(&lines, "panel").mark, Mark::Skip);
+        let lines = hc_lines(&panel_hub(&home, "{}"), Some(&hub(false)));
+        assert!(by_label(&lines, "panel").detail.contains("旧 herdr"));
     }
 
     #[test]
