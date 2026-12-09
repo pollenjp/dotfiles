@@ -321,7 +321,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // discord。dotfiles-private の docs/superpowers/specs/2026-12-09-win-discord-settings-design.md)
         Box::new(discord_settings::DiscordSettings),
         // Orca の匿名の使用状況データの送信を切るユーザー環境変数 (Windows にしか無い手順。Orca を入れるのは ps1 の手順 orca。dotfiles-private の
-        // docs/adr/153_win_orca_winget_*)
+        // docs/adr/154_win_orca_telemetry_env_*)
         Box::new(orca_settings::OrcaSettings),
     ];
     for spec in tool_skill::SPECS {

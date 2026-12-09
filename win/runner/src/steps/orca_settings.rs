@@ -1,5 +1,6 @@
 //! orca-settings (order 98): Windows の Orca (道具の switch `windowsOrca`) の、匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数
 //! `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を合わせる。Windows にしか無い手順で、Orca を入れるのは手順 orca (order 97。`Install-Orca.ps1`)。
+//! 決めたことは dotfiles-private の docs/adr/154_win_orca_telemetry_env_*。
 //!
 //! Orca の Settings →「プライバシーとテレメトリ」→「匿名の使用状況データを共有する」の値は Orca の SQLite
 //! (`%APPDATA%\orca\profiles\local-default\profile-state.db` の `telemetry.optedIn`) にあり、ファイルで書く形ではない。Orca (1.4.286 の main の

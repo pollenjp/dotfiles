@@ -5944,7 +5944,8 @@ Orca の Settings →「プライバシーとテレメトリ」→「匿名の�
 (`%APPDATA%\orca\profiles\local-default\profile-state.db` の `telemetry.optedIn`) にあり、ファイルで書く形ではない。Orca は、環境変数
 `ORCA_TELEMETRY_DISABLED` か `DO_NOT_TRACK` の値が (前後の空白を除き小文字にして) `1` か `true` なら、画面の値より先に送信を止める
 (Orca 1.4.286 の main の `chat-ui-launch-tip-cohort-*.js` で確かめた。`1`・`true` 以外の値は警告して無いものとみなす)。runner の手順
-`orca-settings` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、この 2 つをユーザー環境変数に置く。
+`orca-settings` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、この 2 つをユーザー環境変数に置く
+(dotfiles-private の ADR 154 (`docs/adr/154_win_orca_telemetry_env_*`))。
 
 | ユーザー環境変数 | 値 | 備考 |
 | --- | --- | --- |
