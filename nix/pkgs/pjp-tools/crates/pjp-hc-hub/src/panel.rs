@@ -18,6 +18,17 @@
 //! 5. 控え (panes.json) を書き、この端末に label `pjp.panel` (panel.json の絶対パス。hook が木の漏れを比べ、panel を開いた会話と
 //!    見分ける先) を付ける
 //!
+//! questions は問いのペイン (role questions) を doc から引き、控えの `questions` を doc に合わせる (`--open` は無ければ開き、
+//! `--close` は閉じる)。問いのペインはハブのほか、mod のまとめのペインの「開く」のボタンからも開く (mod の `main.js` の頭のコメントの
+//! 「問いを開くボタン」) ので、控えだけを当てにしない。doc を読めないときだけ控えを当てにする:
+//!
+//! - 引くのは、mod pjp-hub-panel のペインのうち、props の terminal がこの端末で role が questions のもの。props の file がこの
+//!   panel.json のものを「今の問いのペイン」、ほかの file のものを「古い問いのペイン」(開き直す前の置き場所のもの) とする
+//! - `--open`: panel.json の questions が空なら開かない。今の問いのペインがあれば開かない (控えだけ合わせる)。無ければ端末の
+//!   ペインを right に割って role questions で開き (入れ替えない。[まとめ | 端末 | 問い])、キーボードの先は open と同じ決まりで戻す
+//! - `--close`: 今のと古い問いのペインを全部閉じる (端末のペイン・role の違うペインは閉じない)。もう無いペイン (`no pane`) は閉じた
+//!   ものとみる。どれも閉じられたら控えの `questions` を null にする
+//!
 //! ユーザーが見ていない tab で割ると、割った tab の中のキーボードは panel へ移り、戻ったときに panel にある (2026-11-18)。open は
 //! その行を出し、会話は refocus を裏で流す: ユーザーがその tab に来たら、キーボードが panel のペイン (控えの summary・questions)
 //! にあれば端末のペインへ戻して終わる。
@@ -86,6 +97,26 @@ pub struct OpenOptions {
     /// 会話の scratchpad (絶対パス)。
     pub scratchpad: PathBuf,
     /// 読むだけで、書かず・割らずに、することを出す。
+    pub dry_run: bool,
+}
+
+/// `pjp hub panel questions` ですること。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionsAction {
+    /// 引いて出し、控えを合わせるだけ。
+    Show,
+    /// 無ければ開く。
+    Open,
+    /// 閉じる。
+    Close,
+}
+
+/// `pjp hub panel questions` の引数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionsOptions {
+    pub scratchpad: PathBuf,
+    pub action: QuestionsAction,
+    /// 読むだけで、書かず・割らず・閉じずに、することを出す。
     pub dry_run: bool,
 }
 
@@ -249,6 +280,34 @@ pub fn run_open(opts: &OpenOptions) -> u8 {
         open(&r, &ctx, &Files::at(&scratchpad), opts.dry_run, &mut out)
     })();
     exit::report("pjp hub panel open", result, &mut std::io::stderr())
+}
+
+/// `pjp hub panel questions` を打つ。終了コード。
+pub fn run_questions(opts: &QuestionsOptions) -> u8 {
+    let r = hello::SystemRunner;
+    let result = (|| {
+        let git = Git::find();
+        let cwd = r.cwd()?;
+        let (_, hub) = hello::hub_lines(git.as_ref(), &cwd, &Form::Hc);
+        let mut out = std::io::stdout();
+        let ctx = match prepare(&r, hub.as_ref()) {
+            Prep::Skip(why) => {
+                let _ = writeln!(out, "panel は使わない: {why}。返答の文だけで進める");
+                return Ok(exit::OK);
+            }
+            Prep::Ready(ctx) => ctx,
+        };
+        let scratchpad = check_scratchpad(git.as_ref(), &opts.scratchpad)?;
+        questions(
+            &r,
+            &ctx,
+            &Files::at(&scratchpad),
+            opts.action,
+            opts.dry_run,
+            &mut out,
+        )
+    })();
+    exit::report("pjp hub panel questions", result, &mut std::io::stderr())
 }
 
 /// `pjp hub panel refocus` を打つ。終了コード。
@@ -1027,6 +1086,369 @@ fn focus_back(r: &dyn Runner, ctx: &Ctx, place: &Place, prev: &str, out: &mut dy
             );
         }
     }
+}
+
+// ---- questions -------------------------------------------------------------------------------------------------------
+
+/// 控えの `questions` を書き換える (ほかの欄は残す。`file`・`terminal`・`terminalPane` は今のものにする。`summary` が無ければ null)。
+fn set_record_questions(
+    files: &Files,
+    terminal: &str,
+    terminal_pane: &str,
+    questions: Option<&str>,
+) -> Result<()> {
+    let mut rec = read_json(&files.panes)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    rec.insert("file".to_owned(), json!(files.panel_str()));
+    rec.insert("terminal".to_owned(), json!(terminal));
+    rec.insert("terminalPane".to_owned(), json!(terminal_pane));
+    rec.entry("summary".to_owned()).or_insert(Value::Null);
+    rec.insert(
+        "questions".to_owned(),
+        questions.map_or(Value::Null, |q| json!(q)),
+    );
+    write_json(&files.panes, &Value::Object(rec))
+}
+
+/// panel.json の問いの件数 (無い・読めない・questions が配列でなければ 0)。
+fn question_count(files: &Files) -> usize {
+    read_json(&files.panel)
+        .and_then(|v| v["questions"].as_array().map(Vec::len))
+        .unwrap_or(0)
+}
+
+/// doc で見た、この端末の問いのペイン。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum QuestionsSeen {
+    /// doc を読めた。今の (この panel.json の) 問いのペインと、古い (ほかの panel.json の) 問いのペイン。まとめがあるか。
+    Known {
+        current: Vec<String>,
+        old: Vec<String>,
+        summary: bool,
+    },
+    /// 確かめられない (わけ)。
+    Unknown(String),
+}
+
+fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -> QuestionsSeen {
+    let view = match hc_doc(r) {
+        Ok(doc) => read_doc(&doc, terminal, &place.pane),
+        Err(e) => return QuestionsSeen::Unknown(e),
+    };
+    if !view.has_terminal {
+        return QuestionsSeen::Unknown(format!(
+            "hc の doc herdr-app に、この端末のペイン ({}) が無い",
+            place.pane
+        ));
+    }
+    let panel = files.panel_str();
+    let (mut current, mut old) = (Vec::new(), Vec::new());
+    for p in view.panes.iter().filter(|p| p.role == "questions") {
+        if same_file(&p.file, &panel) {
+            current.push(p.id.clone());
+        } else {
+            old.push(p.id.clone());
+        }
+    }
+    let summary = view
+        .panes
+        .iter()
+        .any(|p| p.role == "summary" && same_file(&p.file, &panel));
+    QuestionsSeen::Known {
+        current,
+        old,
+        summary,
+    }
+}
+
+/// 問いのペインを引いて控えを合わせ、`action` で開く・閉じる。
+pub fn questions(
+    r: &dyn Runner,
+    ctx: &Ctx,
+    files: &Files,
+    action: QuestionsAction,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    let ls = app(r, &["ls"]).map_err(Error::failure)?;
+    let place = locate(&ls, &ctx.terminal).ok_or_else(|| {
+        Error::failure(format!(
+            "herdr-app ls にこの端末 ({}) が無い。herdr-app の窓に出ている端末の会話でだけ使える",
+            ctx.terminal
+        ))
+    })?;
+    let record = read_json(&files.panes);
+    let record_q = record.as_ref().and_then(|v| str_of(&v["questions"]));
+    let record_summary = record.as_ref().and_then(|v| str_of(&v["summary"]));
+    let dry = if dry_run { "(--dry-run) " } else { "" };
+
+    let mut seen = see_questions(r, &ctx.terminal, &place, files);
+    if let (QuestionsSeen::Known { current, .. }, Some(_)) = (&seen, &record_q)
+        && current.is_empty()
+    {
+        // 控えにはあるのに doc に無い: 開いたばかりで herdr-app が doc を書き遅れているかもしれないので、少し待って読み直す
+        r.sleep(DOC_LAG);
+        seen = see_questions(r, &ctx.terminal, &place, files);
+    }
+
+    // 控えを doc に合わせる (doc を読めたときだけ)
+    let sync = |want: Option<&str>, out: &mut dyn Write| -> u8 {
+        if record_q.as_deref() == want && record.is_some() {
+            return exit::OK;
+        }
+        let shown = want.unwrap_or("null");
+        if dry_run {
+            let _ = writeln!(out, "  {dry}控えの questions を {shown} にする");
+            return exit::OK;
+        }
+        match set_record_questions(files, &ctx.terminal, &place.pane, want) {
+            Ok(()) => {
+                let _ = writeln!(
+                    out,
+                    "  控えの questions を {shown} にした (前は {})",
+                    record_q.as_deref().unwrap_or("null")
+                );
+                exit::OK
+            }
+            Err(e) => {
+                let _ = writeln!(out, "!!  控えを書けない: {e}");
+                exit::FAILURE
+            }
+        }
+    };
+
+    match action {
+        QuestionsAction::Show => match &seen {
+            QuestionsSeen::Known { current, old, .. } => {
+                if current.is_empty() {
+                    let _ = writeln!(out, "問いのペイン: なし");
+                } else {
+                    let _ = writeln!(out, "問いのペイン: {}", current.join(", "));
+                }
+                if current.len() > 1 {
+                    let _ = writeln!(
+                        out,
+                        "!!  この panel.json の問いのペインが {} 個ある。--close で閉じてから --open で開き直す",
+                        current.len()
+                    );
+                }
+                if !old.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "note: 古い panel.json の問いのペインがある ({})。--close で閉じる",
+                        old.join(", ")
+                    );
+                }
+                Ok(sync(current.first().map(String::as_str), out))
+            }
+            QuestionsSeen::Unknown(why) => {
+                let _ = writeln!(
+                    out,
+                    "問いのペインを doc で確かめられない ({why})。控えの questions: {}",
+                    record_q.as_deref().unwrap_or("null")
+                );
+                Ok(exit::OK)
+            }
+        },
+        QuestionsAction::Open => {
+            let n = question_count(files);
+            if n == 0 {
+                let _ = writeln!(
+                    out,
+                    "!!  panel.json ({}) の questions が空 (か読めない)。問いのペインは開かない。先に問いを書く",
+                    files.panel.display()
+                );
+                return Ok(exit::FAILURE);
+            }
+            match &seen {
+                QuestionsSeen::Known {
+                    current, summary, ..
+                } => {
+                    if let Some(id) = current.first() {
+                        let _ = writeln!(out, "{dry}問いのペインはもう開いている ({id})。開かない");
+                        return Ok(sync(Some(id), out));
+                    }
+                    if !summary {
+                        let _ = writeln!(
+                            out,
+                            "note: この panel.json のまとめのペインが無い (先に pjp hub panel open で開くと [まとめ | 端末 | 問い] になる)"
+                        );
+                    }
+                }
+                QuestionsSeen::Unknown(why) => {
+                    if let Some(q) = &record_q {
+                        let _ = writeln!(
+                            out,
+                            "{dry}問いのペインを開いた控え ({q}) がある。生きているかは確かめられない ({why}) ので、開かない"
+                        );
+                        return Ok(exit::OK);
+                    }
+                    let _ = writeln!(
+                        out,
+                        "note: 問いのペインがあるかを doc で確かめられない ({why})。控えにも無いので開く"
+                    );
+                }
+            }
+            open_questions(r, ctx, files, &place, dry_run, out)
+        }
+        QuestionsAction::Close => {
+            let targets: Vec<String> = match &seen {
+                QuestionsSeen::Known { current, old, .. } => {
+                    current.iter().chain(old.iter()).cloned().collect()
+                }
+                QuestionsSeen::Unknown(why) => {
+                    let _ = writeln!(
+                        out,
+                        "note: 問いのペインを doc で確かめられない ({why})。控えの questions を閉じる"
+                    );
+                    record_q.iter().cloned().collect()
+                }
+            };
+            if targets.is_empty() {
+                let _ = writeln!(out, "{dry}閉じる問いのペインは無い");
+                return Ok(if matches!(seen, QuestionsSeen::Known { .. }) {
+                    sync(None, out)
+                } else {
+                    exit::OK
+                });
+            }
+            let terminal_panes = ls_panes(&ls);
+            let mut code = exit::OK;
+            for id in &targets {
+                if record_summary.as_deref() == Some(id.as_str()) {
+                    let _ = writeln!(out, "!!  {id} は控えの summary (今のまとめ)。閉じない");
+                    code = exit::FAILURE;
+                    continue;
+                }
+                if terminal_panes.iter().any(|p| p == id) {
+                    let _ = writeln!(
+                        out,
+                        "!!  {id} は herdr-app ls に出る (端末のペイン)。閉じない"
+                    );
+                    code = exit::FAILURE;
+                    continue;
+                }
+                if dry_run {
+                    let _ = writeln!(out, "{dry}問いのペイン {id} を閉じる");
+                    continue;
+                }
+                // `--pane <ID>` の形で打つ (references/panel.md の「panel のペインを閉じる」。この形で効いたことを確かめてある)
+                match app(r, &["do", "pane.close", "--pane", id]) {
+                    Ok(_) => {
+                        let _ = writeln!(out, "問いのペイン {id} を閉じた");
+                    }
+                    Err(e) if e.contains("no pane") => {
+                        let _ = writeln!(out, "問いのペイン {id} はもう無い");
+                    }
+                    Err(e) => {
+                        let _ = writeln!(out, "!!  問いのペイン {id} を閉じられない ({e})");
+                        code = exit::FAILURE;
+                    }
+                }
+            }
+            if code == exit::OK {
+                code = sync(None, out);
+            } else {
+                let _ = writeln!(out, "  閉じられないペインがあるので、控えは書き換えない");
+            }
+            Ok(code)
+        }
+    }
+}
+
+/// `herdr-app ls` に出るペイン (端末のペイン。panel などの mod のペインは出ない)。
+fn ls_panes(ls: &Value) -> Vec<String> {
+    let mut v = Vec::new();
+    for space in ls["spaces"].as_array().into_iter().flatten() {
+        for tab in space["tabs"].as_array().into_iter().flatten() {
+            for t in tab["terminals"].as_array().into_iter().flatten() {
+                if let Some(p) = str_of(&t["pane"]) {
+                    v.push(p);
+                }
+            }
+        }
+    }
+    v
+}
+
+/// 端末のペインを割って問いのペインを開き (入れ替えない)、控えの `questions` に書く。
+fn open_questions(
+    r: &dyn Runner,
+    ctx: &Ctx,
+    files: &Files,
+    place: &Place,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    let panel = files.panel_str();
+    let props = json!({"file": panel, "terminal": ctx.terminal, "role": "questions"});
+    let split = json!({"direction": "right", "pane": place.pane, "mod": PANEL_MOD, "props": props});
+    if dry_run {
+        let _ = writeln!(out, "(--dry-run) 開くなら:");
+        let _ = writeln!(out, "  herdr-app do pane.split {split}");
+        let _ = writeln!(
+            out,
+            "  控え {} の questions に新しいペインを書く",
+            files.panes.display()
+        );
+        return Ok(exit::OK);
+    }
+    let before = screen(r);
+    let new = app_do(r, "pane.split", &split).and_then(|v| {
+        str_of(&v["pane"])
+            .ok_or_else(|| format!("herdr-app do pane.split の答えに pane が無い: {v}"))
+    });
+    let new = match new {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "!!  問いのペインを開けない ({e})。控えは書き換えない。返答の文の問いで進める"
+            );
+            return Ok(exit::FAILURE);
+        }
+    };
+    let after = screen(r);
+    let mut code = exit::OK;
+    match (&before, &after) {
+        (Ok(b), Ok(a)) => {
+            if let Some(prev) = b.focused.as_deref()
+                && prev != new
+                && a.focused.as_deref() == Some(new.as_str())
+                && a.space == b.space
+                && a.tab == b.tab
+            {
+                focus_back(r, ctx, place, prev, out);
+            }
+        }
+        _ => {
+            let _ = writeln!(
+                out,
+                "!!  herdr-app status が読めない (キーボードの先を確かめられない)"
+            );
+        }
+    }
+    if let Err(e) = set_record_questions(files, &ctx.terminal, &place.pane, Some(&new)) {
+        let _ = writeln!(out, "!!  控えを書けない: {e}");
+        code = exit::FAILURE;
+    }
+    let _ = writeln!(
+        out,
+        "問いのペインを開いた: ペイン {new} (端末のペイン {} の右)",
+        place.pane
+    );
+    if let Ok(b) = &before
+        && !place.shown_by(b)
+    {
+        let _ = writeln!(
+            out,
+            "見ていない tab で割った ({new})。ユーザーが来たとき、キーボードは panel のペインに残る。裏で流す (run_in_background): \
+             pjp hub panel refocus --scratchpad '{}'",
+            files.scratchpad.display()
+        );
+    }
+    Ok(code)
 }
 
 // ---- refocus ---------------------------------------------------------------------------------------------------------
