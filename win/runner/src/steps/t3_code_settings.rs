@@ -4,9 +4,8 @@
 //!
 //! ## 環境変数
 //!
-//! `[Environment]::GetEnvironmentVariable(…, 'User')` で読み、違えば `SetEnvironmentVariable(…, 'User')` で書く (動いているプログラムに
-//! 環境変数が変わったことを知らせる)。PowerShell で触る (runner は OS の API を外のコマンドで呼ぶ)。名前と値は env で渡し、script は ASCII
-//! だけにする (`user_path` と同じ)。動いている T3 Code には効かないので、書いたら開き直すよう出す。
+//! `[Environment]::GetEnvironmentVariable(…, 'User')` で読み、違えば (別の値でも) `SetEnvironmentVariable(…, 'User')` で書く (`user_env`。
+//! 手順 orca-settings と共有)。動いている T3 Code には効かないので、書いたら開き直すよう出す。
 //!
 //! ## settings.json
 //!
@@ -31,14 +30,13 @@
 //! claude-t3 のログイン (`%USERPROFILE%\.claude-t3\.credentials.json`) が無ければ、手でログインする案内を添える (中身は読まない)。
 
 use super::claude_t3;
+use super::user_env::{UserEnv, env_row};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
-use crate::process::{CommandSpec, Sys};
 use crate::report::Kind;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// settings.json に合わせる値 (Linux の home/modules/t3-code.nix も読む 1 か所)。exe に埋めず、動くときに clone から読む (Release の exe の
 /// key を win/runner の tree だけで決めるため。dotfiles-private の docs/adr/117_win_runner_exe_release_*)
@@ -59,12 +57,6 @@ pub const TELEMETRY_VALUE: &str = "false";
 
 /// 書く前の settings.json を写す数
 const BACKUPS: usize = 10;
-
-/// ユーザー環境変数 `DOTFILES_ENV_NAME` を読み、無ければ `none`、あれば `value=<値>` の 1 行を出す。誤りなら 1 で終わる
-const READ_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; try { $v = [Environment]::GetEnvironmentVariable([string]$env:DOTFILES_ENV_NAME, 'User'); if ($null -eq $v) { Write-Output 'none' } else { Write-Output ('value=' + $v) } } catch { Write-Output ('error: ' + $_.Exception.Message); exit 1 }";
-
-/// ユーザー環境変数 `DOTFILES_ENV_NAME` を `DOTFILES_ENV_VALUE` にする (動いているプログラムに知らせる)。誤りなら 1 で終わる
-const WRITE_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; try { [Environment]::SetEnvironmentVariable([string]$env:DOTFILES_ENV_NAME, [string]$env:DOTFILES_ENV_VALUE, 'User'); exit 0 } catch { Write-Output ('error: ' + $_.Exception.Message); exit 1 }";
 
 pub struct T3CodeSettings;
 
@@ -92,128 +84,17 @@ impl Step for T3CodeSettings {
                 ctx.roots.user_profile.join(".claude-t3").display()
             ));
         }
-        vec![telemetry_row(ctx, mode), settings]
+        vec![env_row(ctx, mode, &TELEMETRY).outcome, settings]
     }
 }
 
-fn powershell(shell: &Path, script: &str) -> CommandSpec {
-    CommandSpec::new(shell)
-        .arg("-NoProfile")
-        .arg("-NonInteractive")
-        .arg("-ExecutionPolicy")
-        .arg("Bypass")
-        .arg("-Command")
-        .arg(script)
-        .timeout(Duration::from_secs(60))
-}
-
-/// ユーザー環境変数を読む (無ければ None)。
-pub fn read_user_env(sys: &dyn Sys, shell: &Path, name: &str) -> Result<Option<String>, String> {
-    let r = sys.run(
-        &powershell(shell, READ_SCRIPT).env("DOTFILES_ENV_NAME", name),
-        &mut |_| {},
-    );
-    if r.code() != Some(0) {
-        return Err(format!(
-            "ユーザー環境変数 {name} を読めない ({:?}): {}",
-            r.exit,
-            r.output.join(" / ")
-        ));
-    }
-    if r.output.iter().any(|l| l == "none") {
-        return Ok(None);
-    }
-    r.output
-        .iter()
-        .find_map(|l| l.strip_prefix("value=").map(|v| Some(v.to_string())))
-        .ok_or_else(|| {
-            format!(
-                "ユーザー環境変数 {name} を読めない (none か value= の行が無い): {}",
-                r.output.join(" / ")
-            )
-        })
-}
-
-/// ユーザー環境変数を書く。
-pub fn write_user_env(sys: &dyn Sys, shell: &Path, name: &str, value: &str) -> Result<(), String> {
-    let spec = powershell(shell, WRITE_SCRIPT)
-        .env("DOTFILES_ENV_NAME", name)
-        .env("DOTFILES_ENV_VALUE", value);
-    let r = sys.run(&spec, &mut |_| {});
-    if r.code() == Some(0) {
-        Ok(())
-    } else {
-        Err(format!(
-            "ユーザー環境変数 {name} を書けない ({:?}): {}",
-            r.exit,
-            r.output.join(" / ")
-        ))
-    }
-}
-
-fn telemetry_row(ctx: &mut Ctx, mode: Mode) -> Outcome {
-    let want = format!("{TELEMETRY_VAR}={TELEMETRY_VALUE}");
-    let Some(shell) = super::ps1::find_powershell(ctx) else {
-        return Outcome::new(
-            Kind::Failed,
-            format!(
-                "PowerShell が見つからない (pwsh・powershell) ので、ユーザー環境変数 {TELEMETRY_VAR} を確かめられない"
-            ),
-        );
-    };
-    let cur = match read_user_env(ctx.sys, &shell, TELEMETRY_VAR) {
-        Ok(v) => v,
-        Err(e) => return Outcome::new(Kind::Failed, e),
-    };
-    if cur.as_deref() == Some(TELEMETRY_VALUE) {
-        ctx.say(format!("登録済みです: ユーザー環境変数 {want}"));
-        return Outcome::new(
-            Kind::Ok,
-            format!("ユーザー環境変数 {want} (T3 Code のテレメトリを切る) は登録済み"),
-        );
-    }
-    let shown = match &cur {
-        Some(v) => format!("今は {v}"),
-        None => "無い".to_string(),
-    };
-    let kind = if cur.is_some() {
-        Kind::Fix
-    } else {
-        Kind::Missing
-    };
-    match mode {
-        Mode::Check => {
-            ctx.say(format!(
-                "ユーザー環境変数 {want} を書く (apply で。{shown})"
-            ));
-            Outcome::new(
-                kind,
-                format!(
-                    "ユーザー環境変数 {TELEMETRY_VAR} が {TELEMETRY_VALUE} でない ({shown}) → apply で書く"
-                ),
-            )
-        }
-        Mode::DryRun { .. } => {
-            ctx.say(format!(
-                "[dry-run] ユーザー環境変数 {want} を書く ({shown})"
-            ));
-            Outcome::new(kind, format!("[dry-run] ユーザー環境変数 {want} を書く"))
-        }
-        Mode::Apply { .. } => {
-            match write_user_env(ctx.sys, &shell, TELEMETRY_VAR, TELEMETRY_VALUE) {
-                Ok(()) => {
-                    ctx.say(format!("登録しました: ユーザー環境変数 {want}"));
-                    ctx.say("動いている T3 Code には効かない。T3 Code を開き直す (タスクトレイからも終える)");
-                    Outcome::new(
-                        Kind::Ok,
-                        format!("ユーザー環境変数 {want} を書いた (T3 Code を開き直すと効く)"),
-                    )
-                }
-                Err(e) => Outcome::new(Kind::Failed, e),
-            }
-        }
-    }
-}
+/// テレメトリを切るユーザー環境変数
+const TELEMETRY: UserEnv = UserEnv {
+    name: TELEMETRY_VAR,
+    value: TELEMETRY_VALUE,
+    purpose: "T3 Code のテレメトリを切る",
+    app: "T3 Code",
+};
 
 /// settings.json の置き場
 pub fn settings_path(ctx: &Ctx) -> PathBuf {
