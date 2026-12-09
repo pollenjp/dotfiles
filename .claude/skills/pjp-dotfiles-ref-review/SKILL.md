@@ -44,7 +44,7 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
      code intelligence の plugin の findReferences・incomingCalls)。Nix・PowerShell・shell・JS・Python は、この repo に LSP の
      用意が無いので rg で引き、7. の test で確かめる。LSP を引けない agent は、Rust も rg で引き、その workspace の
      `cargo clippy --locked --all-targets` で消した名前・変えた引数の build の誤りを拾う
-   - 文字で結ばれた所は、名前でなく書き出す文字で引く (AGENTS.md の「どこを探すか」の探し方)
+   - 文字で結ばれた所は、名前でなく書き出す文字で引く (AGENTS.md の「どこを探すか」の探す字)
 4. **同じ diff で直したかを見る。** 参照元ごとに「直した / 直さなくてよい (わけ) / 直していない」を付ける。直していないものは
    「直すべき所」に入れる
 5. **参照元を並べたコメントが増えていないかを見る。** `+` 行で、呼ぶ側を並べたコメント (「〜から呼ばれる」「used by」
@@ -57,7 +57,7 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    `.claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py` の `NAME` (空なら、この skill の名前)。文の中では
    `<name>` の置き字のまま書く
 7. **機械で確かめる。** 印の検査はいつも流し、ほかは触った所の分を流す (どれも CI と同じもの。重いものは CI に任せてよいが、
-   落ちたら直す)
+   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)
 
    ```sh
    # いつも: 印の書き方と、片方だけの変更 (CI の ref-review)
