@@ -7,12 +7,12 @@
     }
   },
   "core": {
-    "version": "0.1.22",
+    "version": "0.1.23",
     "generation": 1,
     "sha256": {
-      "linux-aarch64": "98757985245d45f8d73dd85e68b139b7f167c28488bb89edd9834c3f5a5cf4cf",
-      "linux-x86_64": "3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df",
-      "windows-x86_64": "37cae9d6c522e205efcdb55a42d354285f41b8cbb4c6e60fb505b73b151966c9"
+      "linux-aarch64": "7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d",
+      "linux-x86_64": "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d",
+      "windows-x86_64": "453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723"
     }
   }
 }
