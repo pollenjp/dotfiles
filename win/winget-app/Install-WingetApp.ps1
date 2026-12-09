@@ -5,7 +5,7 @@ winget のアプリ (版を固定しないもの) が入っていなければ入
 .DESCRIPTION
 dotfiles の win/winget-app/Install-WingetApp.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
 PowerShell では dotfiles.ps1 の Install-WingetApp から呼ぶ (win/README.md の「winget のアプリ」)。runner の手順 (everything・7zip・
-notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・nodejs・op-cli) は、アプリごとに -Id・-Name (と -Command) を渡して呼ぶ。
+notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・nodejs・op-cli) は、アプリごとに -Id・-Name (と -Command・-Shortcut) を渡して呼ぶ。
 
 版は固定しない。どのアプリも自分で上がる (アプリの自動更新) か、winget upgrade で上げるので、winget pin も足さない。
 
@@ -16,6 +16,15 @@ notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・
 
 winget list が答えられない (winget が無い・ほかの終了コード) うえ、コマンドでも見つからなければ、入っているか分からないので入れにいかない
 (終了コード 2)。
+
+-Shortcut を渡したときは、このユーザーのスタートメニュー (%APPDATA%\Microsoft\Windows\Start Menu\Programs\<Shortcut>.lnk) にショートカットも
+置く (winget の portable は exe を置いて PATH に足すだけで、スタートメニューのショートカットを作らない。スタートメニューの検索は PATH を見ない)。
+ショートカットが無い・指す先が今の exe と違う (winget upgrade で置き場所が変わったなど) ときは、入っていても終了コード 1 で
+「→ <手で打つ形> で揃える」を出し、付けずに打てば作り直す (runner は引数なしで流す)。指す先は、winget の置き場所
+(%LOCALAPPDATA%\Microsoft\WinGet\Packages\<Id>_<source>\ の下の <Command>.exe) の exe そのもの。置き場所の名前に版は入らないので
+winget upgrade でも変わらない。WinGet\Links の別名は指さない (開発者モードでない Windows では winget が symlink を作れず、Links は空のまま
+置き場所を PATH に足す)。置き場所に無ければ、PATH (このプロセスの PATH と、ユーザー・PC 全体の PATH) で引いた <Command>.exe を、symlink なら
+その先へたどって指す。アイコンは exe のもの (IconLocation に exe を書く)。このユーザーのフォルダーに置くので、UAC は出ない。
 
 入れるのは winget install --id <Id> --exact --source winget。版・scope・インストーラーの種類は名指ししない (winget が選ぶ)。--silent を
 付けないので、machine スコープのインストーラーは UAC の確認と進み具合の小さな窓を出す (per-machine の MSI は、管理者でない PowerShell
@@ -32,8 +41,13 @@ winget のパッケージの ID (voidtools.Everything など)。
 .PARAMETER Command
 PATH で引くコマンドの名前 (op など)。引ければ、winget の一覧に無くても入っているとみる。
 
+.PARAMETER Shortcut
+このユーザーのスタートメニューに置くショートカットの名前 (Rufus なら Rufus.lnk)。-Command も渡す (exe の名前を <Command>.exe とみる)。
+portable の GUI アプリ向け (インストーラーで入るアプリは、インストーラーがショートカットを作る)。
+
 .PARAMETER Check
-入っているかを出すだけで、何も変えない。入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2。
+入っているかを出すだけで、何も変えない。入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2。-Shortcut を渡したときは、入っているが
+ショートカットが無い・指す先が違えば 1 (付けずに打てば作る)。
 
 .PARAMETER IfMissing
 入っていなければ入れる。入っていれば -Check と同じ (runner の手順が使う)。
@@ -44,6 +58,7 @@ param(
     [string]$Id = '',
     [string]$Name = '',
     [string]$Command = '',
+    [string]$Shortcut = '',
     [switch]$Check,
     [switch]$IfMissing
 )
@@ -75,21 +90,96 @@ function ConvertFrom-WingetListExitCode {
     'Unknown'
 }
 
+# 2 つのパスが同じか (Windows のパスは大文字小文字を見分けない。末尾の \ は落とす)
+function Test-WingetAppSamePath {
+    param([string]$Left, [string]$Right)
+    if (-not $Left -or -not $Right) { return $false }
+    [string]::Equals($Left.TrimEnd('\', '/'), $Right.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# スタートメニューのショートカットの状態。Ok (今の exe を指す)・Missing (無い)・Stale (指す先が今の exe と違う)・NoExe (exe が見つからない。作れない)
+function Get-WingetAppShortcutStatus {
+    param([string]$ExePath, [bool]$LinkExists, [string]$LinkTarget)
+    if (-not $ExePath) { return 'NoExe' }
+    if (-not $LinkExists) { return 'Missing' }
+    if (Test-WingetAppSamePath -Left $LinkTarget -Right $ExePath) { return 'Ok' }
+    'Stale'
+}
+
+# winget が portable を置く場所の根 (このユーザーの分と PC 全体の分)。この下の <Id>_<source> に入る
+function Get-WingetAppPackageRoots {
+    param([string]$LocalAppData, [string]$ProgramFiles)
+    $roots = @()
+    if ($LocalAppData) { $roots += (Join-Path (Join-Path (Join-Path $LocalAppData 'Microsoft') 'WinGet') 'Packages') }
+    if ($ProgramFiles) { $roots += (Join-Path (Join-Path $ProgramFiles 'WinGet') 'Packages') }
+    $roots
+}
+
+# ショートカットが指す exe を探す。先に winget の置き場所 (<根>\<Id>_* の下の <Command>.exe。浅いものから)、無ければ PATH の
+# ディレクトリの <Command>.exe (symlink ならその先)。見つからなければ $null
+function Find-WingetAppExe {
+    param([string]$PackageId, [string]$CommandName, [string[]]$PackageRoots, [string[]]$PathDirs)
+    $exeName = "$CommandName.exe"
+    foreach ($root in @($PackageRoots)) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $dirs = @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name.StartsWith("$($PackageId)_", [System.StringComparison]::OrdinalIgnoreCase) } |
+                Sort-Object Name)
+        foreach ($dir in $dirs) {
+            $found = @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                    Where-Object { [string]::Equals($_.Name, $exeName, [System.StringComparison]::OrdinalIgnoreCase) } |
+                    Sort-Object @{ Expression = { ($_.FullName -split '[\\/]').Count } }, FullName)
+            if ($found.Count -gt 0) { return $found[0].FullName }
+        }
+    }
+    foreach ($dir in @($PathDirs)) {
+        if (-not $dir) { continue }
+        $candidate = Join-Path $dir $exeName
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        $item = Get-Item -LiteralPath $candidate -Force
+        if ($item.LinkType -eq 'SymbolicLink' -and @($item.Target).Count -gt 0) {
+            $target = "$(@($item.Target)[0])"
+            if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $dir $target }
+            if (Test-Path -LiteralPath $target -PathType Leaf) { return (Get-Item -LiteralPath $target -Force).FullName }
+            continue
+        }
+        return $item.FullName
+    }
+    $null
+}
+
 # 終了コード。winget の一覧にあるか PATH でコマンドが引ければ 0、どちらでも見つからず winget が答えなかったら 2 (確かめられない)、
-# 入っていなければ 3
+# 入っていなければ 3。入っていても、-Shortcut を渡してショートカットが今の exe を指していなければ 1 (揃える。exe が見つからなければ ※ の手順)
 function Get-WingetAppExitCode {
     param($State)
-    if ($State.Listed -eq 'Installed' -or $State.CommandPath) { return 0 }
+    if ($State.Listed -eq 'Installed' -or $State.CommandPath) {
+        if ($State.Shortcut -and $State.Shortcut.Status -ne 'Ok') { return 1 }
+        return 0
+    }
     if ($State.Listed -eq 'Missing') { return 3 }
     2
 }
 
-# 手で打つ形 (Install-WingetApp -Id <ID> [-Command <コマンド>])。締めの行と打ち直し方に出す
+# 手で打つ形 (Install-WingetApp -Id <ID> [-Command <コマンド>] [-Shortcut <名前>])。締めの行と打ち直し方に出す
 function Format-WingetAppCommand {
-    param([string]$PackageId, [string]$CommandName)
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '')
     $text = "Install-WingetApp -Id $PackageId"
     if ($CommandName) { $text += " -Command $CommandName" }
+    if ($ShortcutName) { $text += " -Shortcut $ShortcutName" }
     $text
+}
+
+# ショートカットの締めの行 (終了コード 1 のとき)。作れるなら「→ <手で打つ形> で揃える」、exe が見つからなければ「→ ※ の手順で直す」と ※ の行
+function Format-WingetAppShortcutClosing {
+    param($Shortcut, [string]$DisplayName, [string]$Self, [string]$PackageId, [string]$CommandName)
+    switch ($Shortcut.Status) {
+        'Missing' { @("⚠️ $DisplayName のスタートメニューのショートカットが無い → $Self で揃える ⚠️") }
+        'Stale' { @("⚠️ $DisplayName のスタートメニューのショートカットの指す先が今の exe と違う → $Self で揃える ⚠️") }
+        default {
+            @("⚠️ $DisplayName の $CommandName.exe が見つからず、スタートメニューのショートカットを作れない → ※ の手順で直す ⚠️",
+                "※ [段 1: コマンド] winget list --id $PackageId --exact で入っているかを見る。winget の置き場所 (%LOCALAPPDATA%\Microsoft\WinGet\Packages\$($PackageId)_*) に $CommandName.exe が無ければ、winget uninstall --id $PackageId --exact で外してから dotfiles apply を流し直す")
+        }
+    }
 }
 
 # 状態の表の行 (Text と、直すことがあるかの Warn)。入っていない・確かめられないときは ⚠ を付ける
@@ -107,7 +197,23 @@ function Format-WingetAppState {
         $where = if ($State.CommandPath) { $State.CommandPath } else { '引けない' }
         [pscustomobject]@{ Text = "  PATH の $CommandName : $where"; Warn = $false }
     }
-    if ($code -eq 3) {
+    $sc = $State.Shortcut
+    if ($sc) {
+        $target = if (-not $sc.Exists) { '無い' } elseif ($sc.Target) { $sc.Target } else { '(読めない)' }
+        $exe = if ($sc.Exe) { $sc.Exe } else { '見つからない' }
+        [pscustomobject]@{ Text = "  スタートメニュー : $($sc.Path)"; Warn = $false }
+        [pscustomobject]@{ Text = "    指す先       : $target"; Warn = $false }
+        [pscustomobject]@{ Text = "    今の exe     : $exe"; Warn = $false }
+    }
+    if ($code -eq 1) {
+        [pscustomobject]@{ Text = '  入っている     : はい (版はアプリか winget upgrade で上げる)'; Warn = $false }
+        $why = switch ($sc.Status) {
+            'Missing' { '無い → 作る (このユーザーのフォルダー。UAC は出ない)' }
+            'Stale' { '指す先が今の exe と違う → 作り直す' }
+            default { 'exe が見つからないので作れない' }
+        }
+        [pscustomobject]@{ Text = "⚠ ショートカット : $why"; Warn = $true }
+    } elseif ($code -eq 3) {
         [pscustomobject]@{ Text = '⚠ 入っている     : いいえ → winget で入れる (machine スコープのものは UAC の確認が出る)'; Warn = $true }
     } elseif ($code -eq 2) {
         [pscustomobject]@{ Text = '⚠ 入っている     : 確かめられない (winget が答えない。入れにいかない)'; Warn = $true }
@@ -150,9 +256,63 @@ function Invoke-Winget {
     [pscustomobject]@{ ExitCode = $code; Lines = @($lines) }
 }
 
+# このユーザーのスタートメニューのプログラムのフォルダー (%APPDATA%\Microsoft\Windows\Start Menu\Programs)
+function Get-WingetAppProgramsDir {
+    [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+}
+
+# PATH のディレクトリ。このプロセスの PATH に、ユーザーと PC 全体の PATH (レジストリの今の値) を足す (このプロセスより後に winget が足したものも引く)
+function Get-WingetAppPathDirs {
+    $all = @($env:PATH)
+    foreach ($scope in @('User', 'Machine')) {
+        try { $all += [Environment]::GetEnvironmentVariable('PATH', $scope) } catch { }
+    }
+    @($all | Where-Object { $_ } | ForEach-Object { $_ -split ';' } | Where-Object { $_ } |
+            ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Select-Object -Unique)
+}
+
+# ショートカット (.lnk) の指す先を読む。読めなければ $null
+function Get-WingetAppShortcutTarget {
+    param([string]$LinkPath)
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $shell.CreateShortcut($LinkPath).TargetPath
+    } catch {
+        $null
+    }
+}
+
+# ショートカットを書く (あれば書き直す)。指す先・作業フォルダー・アイコンは exe
+function Set-WingetAppShortcut {
+    param([string]$LinkPath, [string]$ExePath, [string]$Description)
+    $dir = Split-Path -Parent $LinkPath
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($LinkPath)
+    $link.TargetPath = $ExePath
+    $link.WorkingDirectory = Split-Path -Parent $ExePath
+    $link.IconLocation = "$ExePath,0"
+    $link.Description = $Description
+    $link.Save()
+}
+
+# ショートカットの状態を読む (何も変えない)
+function Get-WingetAppShortcutState {
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName)
+    $linkPath = Join-Path (Get-WingetAppProgramsDir) "$ShortcutName.lnk"
+    $roots = Get-WingetAppPackageRoots -LocalAppData $env:LOCALAPPDATA -ProgramFiles $env:ProgramFiles
+    $exe = Find-WingetAppExe -PackageId $PackageId -CommandName $CommandName -PackageRoots $roots -PathDirs (Get-WingetAppPathDirs)
+    $exists = Test-Path -LiteralPath $linkPath -PathType Leaf
+    $target = if ($exists) { Get-WingetAppShortcutTarget -LinkPath $linkPath } else { $null }
+    [pscustomobject]@{
+        Path = $linkPath; Exists = $exists; Target = $target; Exe = $exe
+        Status = (Get-WingetAppShortcutStatus -ExePath $exe -LinkExists $exists -LinkTarget $target)
+    }
+}
+
 # 今の状態を読む (何も変えない)。winget が無ければ winget の一覧は確かめられない扱い
 function Get-WingetAppState {
-    param([string]$PackageId, [string]$CommandName)
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '')
     $listed = 'Unknown'
     $listError = 'winget が見つからない'
     if (Get-Command winget -ErrorAction SilentlyContinue) {
@@ -165,7 +325,9 @@ function Get-WingetAppState {
         $found = Get-Command $CommandName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($found) { $commandPath = $found.Source }
     }
-    [pscustomobject]@{ Listed = $listed; ListError = $listError; CommandPath = $commandPath }
+    $shortcut = $null
+    if ($ShortcutName) { $shortcut = Get-WingetAppShortcutState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName }
+    [pscustomobject]@{ Listed = $listed; ListError = $listError; CommandPath = $commandPath; Shortcut = $shortcut }
 }
 
 # 状態の表を出す。直すことがある行 (⚠) は黄色にする
@@ -176,17 +338,42 @@ function Write-WingetAppState {
     }
 }
 
+# ショートカットを今の exe に向けて書き、読み直して確かめる。揃えば 0、揃わなければ 1
+function Repair-WingetAppShortcut {
+    param($State, [string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName, [string]$Self)
+    $sc = $State.Shortcut
+    Write-Host "スタートメニューに $($sc.Path) を書く (指す先: $($sc.Exe))"
+    try {
+        Set-WingetAppShortcut -LinkPath $sc.Path -ExePath $sc.Exe -Description $DisplayName
+    } catch {
+        Write-Host "ショートカットを書けなかった: $($_.Exception.Message)"
+    }
+    Write-Host ''
+    $again = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
+    Write-WingetAppState -State $again -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
+    if ((Get-WingetAppExitCode -State $again) -eq 0) {
+        Write-Host 'ショートカットを作った (スタートメニューで名前を検索すると出る)'
+        return 0
+    }
+    Write-Host "ショートカットを作れなかった。上の行を見て、$Self を打ち直す (dotfiles apply でも、もう一度作りにいく)"
+    return 1
+}
+
 function Invoke-InstallWingetApp {
-    param([string]$PackageId, [string]$DisplayName, [string]$CommandName, [switch]$Check)
+    param([string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName = '', [switch]$Check)
     if (-not $PackageId) {
         Write-Host '-Id に winget のパッケージの ID を渡す (例: Install-WingetApp -Id voidtools.Everything -Check)'
         return 2
     }
+    if ($ShortcutName -and -not $CommandName) {
+        Write-Host '-Shortcut には -Command も渡す (exe の名前を <Command>.exe とみる。例: Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus)'
+        return 2
+    }
     if (-not $DisplayName) { $DisplayName = $PackageId }
-    # 締めの行と打ち直し方に出す、手で打つ形 (runner は「→ <この形> で入れる」を読む)
-    $self = Format-WingetAppCommand -PackageId $PackageId -CommandName $CommandName
+    # 締めの行と打ち直し方に出す、手で打つ形 (runner は「→ <この形> で入れる」「→ <この形> で揃える」を読む)
+    $self = Format-WingetAppCommand -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
 
-    $state = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName
+    $state = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
     Write-WingetAppState -State $state -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
     $code = Get-WingetAppExitCode -State $state
 
@@ -200,6 +387,16 @@ function Invoke-InstallWingetApp {
         Write-Host "⚠️ $DisplayName が入っているか確かめられない → ※ の手順で直す ⚠️" -ForegroundColor Yellow
         Write-Host "※ winget が無ければ Microsoft Store の「アプリ インストーラー」を入れる。あれば winget list --id $PackageId --exact を打って、答えを確かめる"
         return 2
+    }
+    # 入っているが、スタートメニューのショートカットが無い・指す先が違う。-Check と exe が見つからないときは締めの行だけ、ほかは書き直す
+    if ($code -eq 1) {
+        if ($Check -or $state.Shortcut.Status -eq 'NoExe') {
+            $closing = @(Format-WingetAppShortcutClosing -Shortcut $state.Shortcut -DisplayName $DisplayName -Self $self -PackageId $PackageId -CommandName $CommandName)
+            Write-Host $closing[0] -ForegroundColor Yellow
+            $closing | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
+            return 1
+        }
+        return (Repair-WingetAppShortcut -State $state -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self)
     }
     if ($Check) {
         Write-Host "⚠️ $DisplayName が入っていない → $self で入れる ⚠️" -ForegroundColor Yellow
@@ -217,11 +414,24 @@ function Invoke-InstallWingetApp {
 
     # 入ったかを読み直して確かめる
     Write-Host ''
-    $after = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName
+    $after = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
     Write-WingetAppState -State $after -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
-    if ((Get-WingetAppExitCode -State $after) -eq 0) {
+    $afterCode = Get-WingetAppExitCode -State $after
+    if ($afterCode -eq 0) {
         Write-Host '入った'
         return 0
+    }
+    # 入ったが、ショートカットがまだ無い (-Shortcut を渡したとき)
+    if ($afterCode -eq 1) {
+        if ($after.Shortcut.Status -eq 'NoExe') {
+            $closing = @(Format-WingetAppShortcutClosing -Shortcut $after.Shortcut -DisplayName $DisplayName -Self $self -PackageId $PackageId -CommandName $CommandName)
+            Write-Host $closing[0] -ForegroundColor Yellow
+            $closing | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
+            return 1
+        }
+        $fixed = Repair-WingetAppShortcut -State $after -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self
+        if ($fixed -eq 0) { Write-Host '入った' }
+        return $fixed
     }
     Write-Host "入らなかった。UAC の確認で「はい」を押したか・ネットワークを確かめて、$self を打ち直す (dotfiles apply でも、もう一度入れにいく)"
     return 1
@@ -235,7 +445,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     try {
-        exit (Invoke-InstallWingetApp -PackageId $Id -DisplayName $Name -CommandName $Command -Check:$Check)
+        exit (Invoke-InstallWingetApp -PackageId $Id -DisplayName $Name -CommandName $Command -ShortcutName $Shortcut -Check:$Check)
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

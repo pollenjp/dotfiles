@@ -420,6 +420,7 @@ mod tests {
                 (97, "ntn"),
                 (97, "obs-studio"),
                 (97, "op-cli"),
+                (97, "orca"),
                 (97, "pin-updates"),
                 (97, "rufus"),
                 (97, "screentogif"),

@@ -76,6 +76,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の type-clipboard | `windowsTypeClipboard` | off | on |  |
 | Windows の cc-pages (exe とログオンの task の serve) | `windowsCcPages` | off | on |  |
 | Windows の Thorium Reader | `windowsThorium` | off | on |  |
+| Windows の Orca | `windowsOrca` | off | on |  |
 | Windows の Google Chrome | `windowsChrome` | off | on |  |
 | Windows の 1Password (デスクトップアプリ) | `windowsOnePassword` | off | on |  |
 | Windows の Everything | `windowsEverything` | off | on |  |

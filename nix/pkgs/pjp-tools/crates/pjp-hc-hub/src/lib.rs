@@ -10,6 +10,7 @@
 //! - `pjp hub bake`: panel に載せた図 (panel.json の image の節) の marks を SVG の中の CSS の動きに焼き込んだ写しを作る
 //!   (会話のチケットにも図を上げるため。`references/panel.md` の「チケットにも上げる」)
 //! - `pjp hub panel open`・`refocus`: panel のまとめのペインを 1 手で開く (初めの panel.json・端末を割って左へ・控え・label)。
+//! - `pjp hub panel questions`: 問いのペインを hc の doc から引いて控えを合わせ、`--open` で開き・`--close` で閉じる。
 //!   見ていない tab で開いたときは、ユーザーが来たときにキーボードを端末へ戻す (`references/panel.md` の「開く」)
 
 pub mod bake;
