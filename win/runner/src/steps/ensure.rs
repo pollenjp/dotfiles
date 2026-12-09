@@ -157,7 +157,9 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("voicemeeter", "windowsVoicemeeter", "Voicemeeter Banana", "VB-Audio.Voicemeeter.Banana", uac: true, reboot: true),
     // Rufus (USB にイメージを書く道具)。manifest は InstallerType が portable の exe で Scope を書かないので、このユーザーに入り (UAC は出ない。
     // 昇格した PowerShell の winget 1.30 以降は断る)、Commands の rufus を WinGet\Links に置いて PATH で引ける。1Password CLI と同じく -Command rufus を
-    // 渡し、PATH で rufus が引ければ winget 以外で置いたものも入っているとみる。UAC の確認は Rufus を起こすたびに出る (Rufus が管理者を求める)
+    // 渡し、PATH で rufus が引ければ winget 以外で置いたものも入っているとみる。UAC の確認は Rufus を起こすたびに出る (Rufus が管理者を求める)。
+    // winget の portable はスタートメニューのショートカットを作らないので、-Shortcut Rufus でこのユーザーのスタートメニューに Rufus.lnk を置く
+    // (WinGet\Packages の rufus.exe を指す。無い・指す先が違えば -Check が 1 と「→ <command> で揃える」を出し、apply が引数なしで流して作り直す)
     EnsureSpec {
         id: "rufus",
         order: 97,
@@ -168,10 +170,11 @@ pub const SPECS: &[EnsureSpec] = &[
             ("Id", "Rufus.Rufus"),
             ("Name", "Rufus"),
             ("Command", "rufus"),
+            ("Shortcut", "Rufus"),
         ],
         host_params: None,
-        command: "Install-WingetApp -Id Rufus.Rufus -Command rufus",
-        sync_notice: "",
+        command: "Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus",
+        sync_notice: "Windows の Rufus のスタートメニューのショートカット (このユーザーの Start Menu\\Programs\\Rufus.lnk) が無いか、指す先が今の rufus.exe と違うので、作り直します",
         header: "Rufus (winget の Rufus.Rufus",
         check_secs: 120,
         apply_secs: 600,
@@ -179,12 +182,12 @@ pub const SPECS: &[EnsureSpec] = &[
         reboot: false,
         ok_text: "Windows の Rufus は入っています (版は winget upgrade で上げる)。",
         install_notice: "Windows に Rufus (winget の Rufus.Rufus) が入っていないので、そのときの最新版を入れます",
-        drift: "揃っていない",
+        drift: "スタートメニューのショートカットが無いか、指す先が違う",
         done: &[
-            "Windows に Rufus を入れました (版は winget upgrade で上げる)。新しく開いた端末で rufus を打つと起きる (winget が PATH に足す。起こすたびに UAC の確認が出る)",
+            "Windows の Rufus とスタートメニューのショートカット (Rufus) を揃えました (版は winget upgrade で上げる)。スタートメニューで「Rufus」を検索すると出る。新しく開いた端末では rufus を打っても起きる (winget が PATH に足す)。どちらも起こすたびに UAC の確認が出る",
         ],
         fix: &[
-            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id Rufus.Rufus -Command rufus を打つか、dotfiles apply --steps rufus を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
+            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus を打つか、dotfiles apply --steps rufus を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
     // Node.js (LTS)。Antigravity (agy) の /browser が npx 経由で Chrome DevTools MCP を起動するのに要る (windowsAgy の runnerRequires)。
@@ -828,7 +831,8 @@ mod tests {
     //! - 引数は名前と一重引用符で囲んだ値 (' を重ねる) で、-Check にも揃える流れにも同じものを渡す。ホストの値から作る引数も渡す
     //! - 表: id が重ならない・ps1 が repo にある・winget のアプリは Install-WingetApp.ps1 に -Id と -Name を渡し、道具の switch が
     //!   groups.json にある・見出しと締めの行は ps1 の字の形 (「<名前> (winget の <ID>」「→ Install-WingetApp -Id <ID> で入れる」)
-    //! - 1Password CLI は onePassword で on/off し、-Command op を渡す。Rufus は windowsRufus で on/off し、-Command rufus を渡す (portable で UAC は出ない)
+    //! - 1Password CLI は onePassword で on/off し、-Command op を渡す。Rufus は windowsRufus で on/off し、-Command rufus と -Shortcut Rufus を渡す
+    //!   (portable で UAC は出ない)。ショートカットが無い・指す先が違う (1 と「→ <command> で揃える」) なら、apply が引数なしで流して作り直す
     //! - 段の印: 新しい PC の流れの ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行・手順の fix・再起動の行・manual_command は、頭に段の印を付ける
 
     use super::*;
@@ -1369,7 +1373,7 @@ mod tests {
         );
         assert!(
             calls[0].contains(
-                "Install-WingetApp.ps1' -Id 'Rufus.Rufus' -Name 'Rufus' -Command 'rufus' -Check;"
+                "Install-WingetApp.ps1' -Id 'Rufus.Rufus' -Name 'Rufus' -Command 'rufus' -Shortcut 'Rufus' -Check;"
             ),
             "{}",
             calls[0]
@@ -1389,6 +1393,68 @@ mod tests {
             "{}",
             calls[0]
         );
+    }
+
+    /// rufus: 入っていてスタートメニューのショートカットが無い (1 と「→ <command> で揃える」) なら、check は揃える行を出し、apply は引数なし
+    /// (-Shortcut は渡す) で流して作り直す。portable なので UAC は知らせない
+    #[test]
+    fn rufus_missing_shortcut_is_synced_without_arguments() {
+        let s = spec("rufus");
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠ ショートカット : 無い → 作る (このユーザーのフォルダー。UAC は出ない)".to_string(),
+                "⚠️ Rufus のスタートメニューのショートカットが無い → Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus で揃える ⚠️".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("rufus", &sys(drift.clone(), (0, vec![])), Mode::Check);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Fix,
+                "スタートメニューのショートカットが無いか、指す先が違う → apply で揃える (Install-WingetApp.ps1)"
+            )]
+        );
+        assert_eq!(ends(&calls), vec!["-Check"]);
+
+        let (o, out, calls) = run(
+            "rufus",
+            &sys(
+                drift,
+                (
+                    0,
+                    vec!["ショートカットを作った (スタートメニューで名前を検索すると出る)".into()],
+                ),
+            ),
+            APPLY,
+        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(
+            calls[1].contains("-Command 'rufus' -Shortcut 'Rufus';"),
+            "{}",
+            calls[1]
+        );
+        assert!(out.contains(s.sync_notice), "{out}");
+        assert!(!out.contains("UAC の確認が出ることがあります"), "{out}");
+        for l in s.done {
+            assert!(out.contains(l), "{out}");
+        }
+
+        // exe が見つからない (1 と「→ ※ の手順で直す」) なら揃えずに知らせる
+        let manual = (
+            1,
+            vec![
+                header_line(s),
+                "⚠️ Rufus の rufus.exe が見つからず、スタートメニューのショートカットを作れない → ※ の手順で直す ⚠️".to_string(),
+                "※ [段 1: コマンド] winget list --id Rufus.Rufus --exact で入っているかを見る".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("rufus", &sys(manual, (0, vec![])), APPLY);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Manual);
+        assert_eq!(ends(&calls), vec!["-Check"]);
     }
 
     /// 表: id が重ならない・ps1 が repo にある・winget のアプリの形・道具の switch が groups.json にある・見出しと締めの行が ps1 の字の形
@@ -1415,6 +1481,8 @@ mod tests {
         assert!(text.contains("→ $self で入れる"));
         assert!(text.contains("\"Install-WingetApp -Id $PackageId\""));
         assert!(text.contains("\" -Command $CommandName\""));
+        assert!(text.contains("\" -Shortcut $ShortcutName\""));
+        assert!(text.contains("→ $Self で揃える"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
         assert_eq!(apps.len(), 11);
         for s in apps {
@@ -1427,15 +1495,22 @@ mod tests {
             };
             let (package, name) = (get("Id"), get("Name"));
             assert_eq!(s.header, format!("{name} (winget の {package}"), "{}", s.id);
-            let command = s
-                .params
-                .iter()
-                .find(|(n, _)| *n == "Command")
-                .map(|(_, c)| format!(" -Command {c}"))
-                .unwrap_or_default();
+            let opt = |k: &str| {
+                s.params
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, c)| format!(" -{k} {c}"))
+                    .unwrap_or_default()
+            };
+            let (command, shortcut) = (opt("Command"), opt("Shortcut"));
+            // -Shortcut は -Command と組で渡す (exe の名前を <Command>.exe とみる)。揃える流れがあるので、揃える前の行も要る
+            if !shortcut.is_empty() {
+                assert!(!command.is_empty(), "{}", s.id);
+                assert!(!s.sync_notice.is_empty(), "{}", s.id);
+            }
             assert_eq!(
                 s.command,
-                format!("Install-WingetApp -Id {package}{command}"),
+                format!("Install-WingetApp -Id {package}{command}{shortcut}"),
                 "{}",
                 s.id
             );

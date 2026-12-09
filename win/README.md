@@ -74,7 +74,7 @@ PowerShell の `Install-*`。
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
-| `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`screentogif`・`voicemeeter`・`rufus`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
+| `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。`-Shortcut` を渡せば、このユーザーのスタートメニューにショートカットも置く (portable の GUI アプリ向け)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`screentogif`・`voicemeeter`・`rufus`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
 | `agy/Install-Agy.ps1` | `%USERPROFILE%\.config\powershell\Install-Agy.ps1` | Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` で、固定した版で入れる (入っていないときだけ。入れた後は agy の自己更新に任せ、固定版より新しい版が入っていれば下げずに揃っている扱い)。PowerShell の `Install-Agy` から呼ぶ。入れるのは runner の `agy` で、ホストの値の `[tools] windowsAgy = true` (minimum では既定で false) のマシンだけ ([後述](#antigravity-agy)) |
@@ -918,7 +918,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
 | 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
-| 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus`: Rufus が入っていなければ入れる (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
+| 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
 | 97 | `starship` | `Install-Starship.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の starship が入っていれば入れずに、外し方を知らせる。[starship](#starship)) | いつも | 有る |
@@ -2508,7 +2508,7 @@ Windows の `op.exe` を起こすので)。
 | `slack` | Slack | `SlackTechnologies.Slack` | `windowsSlack` | user スコープ (UAC は出ない) |
 | `screentogif` | ScreenToGif | `NickeManarin.ScreenToGif` | `windowsScreenToGif` | winget が選ぶ (machine スコープの MSI なら UAC の確認が出る。MSIX なら出ない) |
 | `voicemeeter` | Voicemeeter Banana (仮想の音声のミキサー) | `VB-Audio.Voicemeeter.Banana` | `windowsVoicemeeter` | machine スコープ (UAC の確認が出る)。使えるのは再起動の後 |
-| `rufus` | Rufus (USB にイメージを書く) | `Rufus.Rufus` | `windowsRufus` | exe の portable (このユーザーに入る。UAC は出ない)。PATH の `rufus` も見る (`-Command rufus`) |
+| `rufus` | Rufus (USB にイメージを書く) | `Rufus.Rufus` | `windowsRufus` | exe の portable (このユーザーに入る。UAC は出ない)。PATH の `rufus` も見る (`-Command rufus`)。スタートメニューのショートカットも置く (`-Shortcut Rufus`) |
 | `nodejs` | Node.js (LTS) | `OpenJS.NodeJS.LTS` | `windowsNodejs` | machine スコープ (UAC の確認が出る)。PATH の `npx` も見る (`-Command npx`) |
 | `op-cli` | 1Password CLI (`op`) | `AgileBits.1Password.CLI` | `onePassword` | zip の portable (このユーザーに入る。UAC は出ない) |
 
@@ -2528,8 +2528,20 @@ Windows の `op.exe` を起こすので)。
   ([昇格した PowerShell では入れない](#昇格した-powershell-では入れない)) ので、普通の PowerShell で流す。1Password のアプリと連携させるのは手作業
   (1Password の「設定」→「開発者」の「1Password CLI と連携」を on にする)
 - Rufus は exe の portable (manifest の `InstallerType` が `portable` で `Scope` を書かない) で、1Password CLI と同じくこのユーザーに入り、`rufus` は新しく開いた端末から
-  引ける (`WinGet\Links`)。昇格した PowerShell では入れないので、普通の PowerShell で流す。入れるときに UAC は出ないが、Rufus は起こすたびに管理者を求めるので、
-  そのたびに UAC の確認が出る
+  引ける (`WinGet\Links` の symlink か、置き場所を足したユーザーの PATH)。昇格した PowerShell では入れないので、普通の PowerShell で流す。入れるときに UAC は出ないが、
+  Rufus は起こすたびに管理者を求めるので、そのたびに UAC の確認が出る。スタートメニューの検索に出すため、`-Shortcut Rufus` でショートカットも置く (次の項)
+- winget の portable は exe を置いて PATH に足す (か `WinGet\Links` に symlink を作る) だけで、スタートメニューのショートカット (.lnk) を作らない。スタートメニューの
+  検索は PATH を見ないので、そのままでは名前で引けない。`-Shortcut <名前>` (`-Command` と組で渡す) を渡したアプリは、このユーザーのスタートメニュー
+  (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\<名前>.lnk`) にショートカットも置く。今は Rufus だけが渡す (portable の GUI アプリを足すときに渡す)
+  - 指す先は winget の置き場所の exe そのもの (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\<ID>_<source>\` の下の `<コマンド>.exe`。浅いものから探す)。置き場所の
+    名前に版は入らず、`winget upgrade` でも同じ置き場所に入る (変わっても、下の `-Check` が指す先の違いを見て書き直す)。`WinGet\Links` の別名は指さない: 開発者モードでない Windows では
+    winget が symlink を作れず、`Links` は空のまま置き場所をユーザーの PATH に足す (確かめた PC もこの形だった)。置き場所に無ければ、PATH (このプロセスの PATH と、
+    ユーザー・PC 全体の PATH の今の値) で引いた `<コマンド>.exe` を指す (symlink ならその先)
+  - 作業フォルダーは exe のフォルダー、アイコンは exe のもの (`IconLocation` に exe を書く)。このユーザーのフォルダーに置くので、UAC は出ない
+  - 入っているかに加えて、ショートカットが無い・指す先が今の exe と違う (置き場所が変わった・手で別の所へ向けた) ときも `-Check` が終了コード 1 と
+    「→ `Install-WingetApp -Id <ID> -Command <コマンド> -Shortcut <名前>` で揃える」を出し、runner の apply が引数なしで流して書き直す (入っているアプリにも
+    `dotfiles apply --steps rufus` でショートカットだけ足せる)。exe が見つからなければ書かずに ※ の手順を出す
+  - アプリを外しても (`winget uninstall`)、ショートカットは消さない (指す先の無いショートカットが残るので、手で消す)
 - サインイン (Notion・Discord・Slack) と、アプリの中の設定は手でする。Discord の「起動時に自動で開く」と「システムトレイに最小化」だけは、
   手順 `discord-settings` が off にする ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ))
 - 入れるのは Windows の runner。ホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` で、アプリごとに
@@ -2547,8 +2559,10 @@ Windows の `op.exe` を起こすので)。
 | `Install-WingetApp -Id voidtools.Everything -Check` (PowerShell) | 入っているかを出すだけ (入っていれば終了コード 0、入っていなければ 3、確かめられなければ 2) |
 | `Install-WingetApp -Id voidtools.Everything` (PowerShell) | 入っていなければ入れる (`-IfMissing` を付けても同じ) |
 | `Install-WingetApp -Id AgileBits.1Password.CLI -Command op -Check` (PowerShell) | 1Password CLI を、PATH の `op` も見て確かめる |
+| `Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus` (PowerShell) | Rufus が入っていなければ入れ、スタートメニューのショートカットが無い・指す先が違えば作り直す |
 
-- `Install-WingetApp.ps1` は副作用の無い関数 (winget の引数・`winget list` の終了コードの読み方・終了コード・状態の表・手で打つ形) と流れを
+- `Install-WingetApp.ps1` は副作用の無い関数 (winget の引数・`winget list` の終了コードの読み方・終了コード・状態の表・手で打つ形・ショートカットの状態と
+  締めの行・exe の探し方 (一時ディレクトリに置き場所と PATH を作る)) と流れを
   `Install-WingetApp.Tests.ps1` で確かめる:
 
   ```sh
@@ -2556,7 +2570,9 @@ Windows の `op.exe` を起こすので)。
   ```
 
 - runner の `runner/src/steps/ensure.rs` は、終了コードと、状態の表の見出し (`<名前> (winget の <ID>`) で分かれ、締めの行の手で打つ形
-  (`Install-WingetApp -Id <ID>`・`-Command` を渡すときは ` -Command <コマンド>`) を直し方に出す。変えるときは向こうも直す (試験が ps1 の字と突き合わせる)
+  (`Install-WingetApp -Id <ID>`・`-Command` を渡すときは ` -Command <コマンド>`・`-Shortcut` を渡すときは ` -Shortcut <名前>`) を直し方に出す。ショートカットを
+  揃える締めの行 (「→ <手で打つ形> で揃える」) なら引数なしで流す。変えるときは向こうも直す (試験が ps1 の字と突き合わせる)。ショートカットを COM
+  (`WScript.Shell`) で読み書きするところは、Windows で `-Check` と本番を打って確かめる
 
 ### Discord の自動起動とトレイ
 
@@ -2593,7 +2609,9 @@ switch も同じ `windowsDiscord`) が、どちらも off にする。置き場�
 
 1. `runner/src/steps/ensure.rs` の `SPECS` に `winget_app!` の行を足す (手順の名前・道具の switch・名前・winget の ID・UAC の確認が出るか・入れた後に
    再起動が要るか)。winget の manifest (`microsoft/winget-pkgs` の `manifests/<頭の字>/<発行元>/<名前>/<版>/<ID>.installer.yaml`) の `Scope` と
-   `InstallerType` で、UAC の確認が出るかを決める
+   `InstallerType` で、UAC の確認が出るかを決める。portable の GUI アプリ (スタートメニューに出したいもの) は、`winget_app!` でなく Rufus の行の形で書き、
+   `params` に `("Command", "<exe の名前>")` と `("Shortcut", "<名前>")` を足して `command` にも ` -Command … -Shortcut …` を添え、`sync_notice` を書く
+   (ショートカットを揃える流れで出す)
 2. `nix/lib/groups.nix` の `runnerOnlyTools` (`winTool` の行)・`shorts`・`runnerTools` に足す。
    dotfiles の root で `nix eval --raw ./nix#lib.windowsGroupsJson > win/runner/groups.json` と `nix eval --raw ./nix#lib.groupsDoc > nix/groups.md` で出し直す
 3. 道具の数を数える試験 (`nix/tests/groups.nix` の runnerTools の数・`nix/tests/host-summary.nix` の「入る道具」の分母・runner の `host.rs` の
