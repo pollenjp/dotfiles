@@ -467,6 +467,7 @@ const BIG_FAIL = "図を大きく見られない"; // 小窓を開けなかっ�
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // 図の幅・高さ。数でない・0 以下は既定 (520×300)
 const sizeOr = (v, d) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
+// dotfiles-ref.LINT.IfChange(marks-period)
 // 図の marks の数の欄 (speed・period)。数か数の字 (pjp hub bake と同じく、数の字も数とみる) で、有限で 0 より大きければその数、ほか
 // (無い・数でない・有限でない・0 以下) は既定 d
 const positiveOr = (v, d) => {
@@ -477,6 +478,8 @@ const positiveOr = (v, d) => {
 // panel の描き直し全体が落ちるので、positiveOr で読み、100〜86400000 に収める (頭のコメントの「marks の period」)
 const PERIOD = { min: 100, max: 86400000 };
 const periodOr = (v, d) => clamp(positiveOr(v, d), PERIOD.min, PERIOD.max);
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-period)
+// dotfiles-ref.LINT.IfChange(marks-color)
 // herdr-app の bg・border_color・text_color が受ける色 (#rgb・#rrggbb・#rrggbbaa)。#rgba は #rrggbbaa に広げ、ほかの形 (桁の違う #… など。
 // herdr-app は投げる) は null
 const hexColor = (s) => {
@@ -484,6 +487,7 @@ const hexColor = (s) => {
   const m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s);
   return m ? `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}${m[4]}${m[4]}` : null;
 };
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-color)
 // アプリの zoom (settings.json の zoom)。読めない・数でない・0 以下は 1。on_size_change の大きさは zoom を掛けた後の logical px で、
 // w()・h() に渡す px は zoom を掛ける前の px (描くと zoom 倍になる) なので、大きさを zoom で割ってから図の倍率を決める
 const appZoom = () => {

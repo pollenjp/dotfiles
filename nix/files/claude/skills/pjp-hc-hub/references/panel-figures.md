@@ -319,6 +319,7 @@ $on = { param($l, $px, $py)   # 点 (px, py) が線 l の上 (0.5 px まで) に
   $t = (($px - $ax) * $dx + ($py - $ay) * $dy) / $dd
   ($t -ge -0.001) -and ($t -le 1.001) -and ([math]::Abs($dx * ($py - $ay) - $dy * ($px - $ax)) / [math]::Sqrt($dd) -le 0.5) }
 foreach ($m in $sec.marks) {
+  # dotfiles-ref.LINT.IfChange(marks-period)
   if (($m.kind -in @('pulse', 'dot')) -and ($null -ne $m.period)) {   # period はミリ秒で 100〜86400000 (「動きの置き方」)
     $p = $m.period -as [double]
     if ($null -eq $p -or $p -lt 100 -or $p -gt 86400000) { "ずれ  $($m.kind) の period $($m.period): ミリ秒で 100〜86400000 にする (秒で書いていないか)" }
@@ -327,8 +328,11 @@ foreach ($m in $sec.marks) {
     $s = $m.speed -as [double]
     if ($null -eq $s -or $s -le 0) { "ずれ  flow の speed $($m.speed): 0 より大きい px/s にする (手本は 32)" }
   }
+  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period)
+  # dotfiles-ref.LINT.IfChange(marks-color)
   if (($null -ne $m.color) -and (($m.color -isnot [string]) -or ($m.color -match '^#' -and $m.color -notmatch '^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'))) {
     "ずれ  $($m.kind) の color $($m.color): #rrggbb で書く" }
+  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color)
   if ($m.kind -eq 'pulse') {
     $hit = @($rects | Where-Object { [double]$_.x -eq $m.x -and [double]$_.y -eq $m.y -and [double]$_.width -eq $m.w -and [double]$_.height -eq $m.h })
     $r = if ($null -ne $m.radius) { [double]$m.radius } else { 8 }   # mod は radius が無ければ 8

@@ -47,10 +47,6 @@ pub const GROUP_ID: &str = "pjp-marks";
 const DOT_RADIUS: f64 = 4.0;
 /// flow の切り抜きを、線と直角の向きに広げる幅 (mod の `pad` = 点の半径 + 1)。
 const CLIP_PAD: f64 = 5.0;
-/// pulse・dot の period の下限と上限 (ms。上限は 24 時間)。herdr-app の `loop()` はこの外の period で投げ、panel の描き直し全体が落ちる
-/// ので、mod の `mark()` は period をこの中に収める (mod の `main.js` の頭のコメントの「marks の period」)。
-const MIN_PERIOD: f64 = 100.0;
-const MAX_PERIOD: f64 = 86_400_000.0;
 /// mod の ring.svg の、点を並べた円の半径と点の数。
 const RING_RADIUS: f64 = 292.0;
 const RING_DOTS: f64 = 45.0;
@@ -845,6 +841,7 @@ fn coords<const N: usize>(
     Ok(out)
 }
 
+// dotfiles-ref.LINT.IfChange(marks-period)
 fn number(v: Option<&Value>) -> Option<f64> {
     let n = match v? {
         Value::Number(n) => n.as_f64()?,
@@ -871,6 +868,11 @@ fn positive(o: &Map<String, Value>, key: &str, default: f64, notes: &mut Vec<Str
     }
 }
 
+/// pulse・dot の period の下限と上限 (ms。上限は 24 時間)。herdr-app の `loop()` はこの外の period で投げ、panel の描き直し全体が落ちる
+/// ので、mod の `mark()` は period をこの中に収める (mod の `main.js` の頭のコメントの「marks の period」)。
+const MIN_PERIOD: f64 = 100.0;
+const MAX_PERIOD: f64 = 86_400_000.0;
+
 /// pulse・dot の period (1 往復のミリ秒)。0 より大きい数でなければ既定 ([`positive`])。[`MIN_PERIOD`]〜[`MAX_PERIOD`] の外なら、mod の
 /// `mark()` と同じく近い端にして注意を足す (秒のつもりで書いた `1.6` などに気づくため)。
 fn loop_period(o: &Map<String, Value>, default: f64, notes: &mut Vec<String>) -> f64 {
@@ -895,6 +897,7 @@ fn loop_period(o: &Map<String, Value>, default: f64, notes: &mut Vec<String>) ->
     }
     period
 }
+// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-period)
 
 fn non_negative(o: &Map<String, Value>, key: &str, default: f64, notes: &mut Vec<String>) -> f64 {
     match o.get(key) {
@@ -922,12 +925,14 @@ fn color_of(o: &Map<String, Value>, default: &str, notes: &mut Vec<String>) -> S
     if s.is_empty() {
         return default.to_owned();
     }
+    // dotfiles-ref.LINT.IfChange(marks-color)
     if let Some(hex) = s.strip_prefix('#')
         && matches!(hex.len(), 3 | 4 | 6 | 8)
         && hex.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return s.to_owned();
     }
+    // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-color)
     if let Some((_, c)) = THEME.iter().find(|(name, _)| *name == s) {
         notes.push(format!(
             "color {s:?} は theme の名前なので {c} で焼いた (marks の color は #rrggbb で書く)"
