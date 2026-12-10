@@ -754,7 +754,8 @@ function Install-Sshd { & "$HOME\.config\powershell\Install-Sshd.ps1" @args }
 
 # winget のアプリ (版を固定しないもの) が入っていなければ入れる。中身は同じ場所へ配る Install-WingetApp.ps1 (win/README.md の
 # 「winget のアプリ」)。-Id に winget の ID を渡す (Install-WingetApp -Id voidtools.Everything -Check)。-Check なら確かめるだけ。machine
-# スコープのインストーラーは、入れるときに Windows に UAC の確認が出る。
+# スコープのインストーラーは、入れるときに Windows に UAC の確認が出る。winget の source に無いアプリは -Source msstore も渡す
+# (Microsoft Store の source。LINE なら Install-WingetApp -Id XPFCC4CD725961 -Source msstore -Check)。
 function Install-WingetApp { & "$HOME\.config\powershell\Install-WingetApp.ps1" @args }
 
 # MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ) が入っていなければ、このユーザーに入れる。中身は同じ場所へ配る

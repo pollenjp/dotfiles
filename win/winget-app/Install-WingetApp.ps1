@@ -5,13 +5,21 @@ winget のアプリ (版を固定しないもの) が入っていなければ入
 .DESCRIPTION
 dotfiles の win/winget-app/Install-WingetApp.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
 PowerShell では dotfiles.ps1 の Install-WingetApp から呼ぶ (win/README.md の「winget のアプリ」)。runner の手順 (everything・7zip・
-notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・nodejs・op-cli) は、アプリごとに -Id・-Name (と -Command・-Shortcut) を渡して呼ぶ。
+notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・line・nodejs・op-cli) は、アプリごとに -Id・-Name (と -Source・-Command・
+-Shortcut) を渡して呼ぶ。
 
 版は固定しない。どのアプリも自分で上がる (アプリの自動更新) か、winget upgrade で上げるので、winget pin も足さない。
 
+見る source は -Source (既定は winget。winget-pkgs の source)。winget の source に無く、Microsoft Store の source にだけあるアプリ (LINE の
+XPFCC4CD725961) は -Source msstore を渡す。msstore の source は、使う前に source の同意 (Terms of Transaction。この PC の地域の 2 文字を Store に
+送る) を、入れる前にパッケージの同意 (Microsoft Store のライセンス条項とアプリの使用許諾) を求めるので、list には --accept-source-agreements を、
+install には --accept-package-agreements も渡して同意する (winget の source にも同じ引数を渡す)。msstore の source が使えない PC (winget source list に
+無い・組織の方針で止めている) では winget list が答えないので、確かめられない扱い (終了コード 2) になり、入れにいかない。
+
 入っているかは 2 つで見て、どちらかで見つかれば何もしない (winget 以外で入れたものも数える):
 
-  - winget list --id <Id> --exact --source winget が見つける (winget が「アプリと機能」の一覧・MSIX を manifest と突き合わせる)
+  - winget list --id <Id> --exact --source <Source> が見つける (winget が「アプリと機能」の一覧・MSIX を manifest と突き合わせる。winget が
+    入れたものは、入れたときの記録でも突き合わせる)
   - -Command を渡したときは、そのコマンドが PATH で引ける (1Password CLI の op など。手で置いたものも数える)
 
 winget list が答えられない (winget が無い・ほかの終了コード) うえ、コマンドでも見つからなければ、入っているか分からないので入れにいかない
@@ -26,7 +34,7 @@ winget upgrade でも変わらない。WinGet\Links の別名は指さない (�
 置き場所を PATH に足す)。置き場所に無ければ、PATH (このプロセスの PATH と、ユーザー・PC 全体の PATH) で引いた <Command>.exe を、symlink なら
 その先へたどって指す。アイコンは exe のもの (IconLocation に exe を書く)。このユーザーのフォルダーに置くので、UAC は出ない。
 
-入れるのは winget install --id <Id> --exact --source winget。版・scope・インストーラーの種類は名指ししない (winget が選ぶ)。--silent を
+入れるのは winget install --id <Id> --exact --source <Source>。版・scope・インストーラーの種類は名指ししない (winget が選ぶ)。--silent を
 付けないので、machine スコープのインストーラーは UAC の確認と進み具合の小さな窓を出す (per-machine の MSI は、管理者でない PowerShell
 から quiet で流すと UAC が出ずに落ちる。Install-Tailscale.ps1 と同じ)。user スコープのインストーラー・portable・MSIX は UAC を出さない。
 
@@ -37,6 +45,10 @@ winget のパッケージの ID (voidtools.Everything など)。
 
 .PARAMETER Name
 状態の表と締めの行に出す名前。省くと Id。
+
+.PARAMETER Source
+winget の source。winget (既定) か msstore (Microsoft Store。LINE の XPFCC4CD725961 など、winget の source に無いアプリ)。ほかの名前は
+受けない (終了コード 2)。既定でないときは、状態の表に source の行を足し、手で打つ形にも -Source を添える。
 
 .PARAMETER Command
 PATH で引くコマンドの名前 (op など)。引ければ、winget の一覧に無くても入っているとみる。
@@ -57,6 +69,7 @@ portable の GUI アプリ向け (インストーラーで入るアプリは、�
 param(
     [string]$Id = '',
     [string]$Name = '',
+    [string]$Source = 'winget',
     [string]$Command = '',
     [string]$Shortcut = '',
     [switch]$Check,
@@ -67,17 +80,25 @@ param(
 # 副作用の無い関数 (Install-WingetApp.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 入っているかを見る winget の引数。source を winget に絞る (msstore の source の同意と取得を挟まない)
+# 受ける source の名前 (winget と msstore だけ)
+function Test-WingetAppSourceName {
+    param([string]$SourceName)
+    $SourceName -in @('winget', 'msstore')
+}
+
+# 入っているかを見る winget の引数。source を 1 つに絞る (既定の winget なら、msstore の source の同意と取得を挟まない)。msstore の source の
+# 同意 (Terms of Transaction) は --accept-source-agreements で済ませる
 function Get-WingetAppListArguments {
-    param([string]$PackageId)
-    @('list', '--id', $PackageId, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    param([string]$PackageId, [string]$SourceName = 'winget')
+    @('list', '--id', $PackageId, '--exact', '--source', $SourceName, '--accept-source-agreements', '--disable-interactivity')
 }
 
 # 入れる winget の引数。版・scope・インストーラーの種類は名指ししない (そのときの最新を、winget が選ぶ形で入れる)。--silent は付けない
-# (machine スコープのインストーラーに UAC を出させるため。上の説明)
+# (machine スコープのインストーラーに UAC を出させるため。上の説明)。パッケージの同意 (msstore なら Microsoft Store のライセンス条項と
+# アプリの使用許諾) は --accept-package-agreements で済ませる
 function Get-WingetAppInstallArguments {
-    param([string]$PackageId)
-    @('install', '--id', $PackageId, '--exact', '--source', 'winget',
+    param([string]$PackageId, [string]$SourceName = 'winget')
+    @('install', '--id', $PackageId, '--exact', '--source', $SourceName,
         '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity')
 }
 
@@ -160,13 +181,25 @@ function Get-WingetAppExitCode {
     2
 }
 
-# 手で打つ形 (Install-WingetApp -Id <ID> [-Command <コマンド>] [-Shortcut <名前>])。締めの行と打ち直し方に出す
+# 手で打つ形 (Install-WingetApp -Id <ID> [-Source <source>] [-Command <コマンド>] [-Shortcut <名前>])。締めの行と打ち直し方に出す。
+# -Source は既定 (winget) でないときだけ添える
 function Format-WingetAppCommand {
-    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '')
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '', [string]$SourceName = 'winget')
     $text = "Install-WingetApp -Id $PackageId"
+    if ($SourceName -and $SourceName -ne 'winget') { $text += " -Source $SourceName" }
     if ($CommandName) { $text += " -Command $CommandName" }
     if ($ShortcutName) { $text += " -Shortcut $ShortcutName" }
     $text
+}
+
+# 確かめられない (終了コード 2) ときの ※ の行。その source を名指しした winget list を打つ形を出す。msstore は、source が使えない PC のことも添える
+function Format-WingetAppUnverifiedNote {
+    param([string]$PackageId, [string]$SourceName = 'winget')
+    $note = "※ winget が無ければ Microsoft Store の「アプリ インストーラー」を入れる。あれば winget list --id $PackageId --exact --source $SourceName を打って、答えを確かめる"
+    if ($SourceName -eq 'msstore') {
+        $note += ' (msstore の source が winget source list に無い・組織の方針で Microsoft Store の source を止めている PC では入れられない。そのホストではホストの値の [tools] でこのアプリの switch を off にする)'
+    }
+    $note
 }
 
 # ショートカットの締めの行 (終了コード 1 のとき)。作れるなら「→ <手で打つ形> で揃える」、exe が見つからなければ「→ ※ の手順で直す」と ※ の行
@@ -182,10 +215,15 @@ function Format-WingetAppShortcutClosing {
     }
 }
 
-# 状態の表の行 (Text と、直すことがあるかの Warn)。入っていない・確かめられないときは ⚠ を付ける
+# 状態の表の行 (Text と、直すことがあるかの Warn)。入っていない・確かめられないときは ⚠ を付ける。既定 (winget) でない source は、見出しの
+# 次に source の行を足す (見出しの字は変えない。runner が見出しとして探す)
 function Format-WingetAppState {
-    param($State, [string]$DisplayName, [string]$PackageId, [string]$CommandName)
+    param($State, [string]$DisplayName, [string]$PackageId, [string]$CommandName, [string]$SourceName = 'winget')
     [pscustomobject]@{ Text = "$DisplayName (winget の $PackageId。版は固定しない)"; Warn = $false }
+    if ($SourceName -and $SourceName -ne 'winget') {
+        $label = if ($SourceName -eq 'msstore') { 'msstore (Microsoft Store)' } else { $SourceName }
+        [pscustomobject]@{ Text = "  source         : $label"; Warn = $false }
+    }
     $listed = switch ($State.Listed) {
         'Installed' { 'ある' }
         'Missing' { '無い' }
@@ -312,11 +350,11 @@ function Get-WingetAppShortcutState {
 
 # 今の状態を読む (何も変えない)。winget が無ければ winget の一覧は確かめられない扱い
 function Get-WingetAppState {
-    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '')
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '', [string]$SourceName = 'winget')
     $listed = 'Unknown'
     $listError = 'winget が見つからない'
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        $result = Invoke-Winget -Arguments @(Get-WingetAppListArguments -PackageId $PackageId)
+        $result = Invoke-Winget -Arguments @(Get-WingetAppListArguments -PackageId $PackageId -SourceName $SourceName)
         $listed = ConvertFrom-WingetListExitCode -ExitCode $result.ExitCode
         $listError = 'winget list の終了コード 0x{0:X8}' -f $result.ExitCode
     }
@@ -332,15 +370,15 @@ function Get-WingetAppState {
 
 # 状態の表を出す。直すことがある行 (⚠) は黄色にする
 function Write-WingetAppState {
-    param($State, [string]$DisplayName, [string]$PackageId, [string]$CommandName)
-    foreach ($row in (Format-WingetAppState -State $State -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName)) {
+    param($State, [string]$DisplayName, [string]$PackageId, [string]$CommandName, [string]$SourceName = 'winget')
+    foreach ($row in (Format-WingetAppState -State $State -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName -SourceName $SourceName)) {
         if ($row.Warn) { Write-Host $row.Text -ForegroundColor Yellow } else { Write-Host $row.Text }
     }
 }
 
 # ショートカットを今の exe に向けて書き、読み直して確かめる。揃えば 0、揃わなければ 1
 function Repair-WingetAppShortcut {
-    param($State, [string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName, [string]$Self)
+    param($State, [string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName, [string]$Self, [string]$SourceName = 'winget')
     $sc = $State.Shortcut
     Write-Host "スタートメニューに $($sc.Path) を書く (指す先: $($sc.Exe))"
     try {
@@ -349,8 +387,8 @@ function Repair-WingetAppShortcut {
         Write-Host "ショートカットを書けなかった: $($_.Exception.Message)"
     }
     Write-Host ''
-    $again = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
-    Write-WingetAppState -State $again -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
+    $again = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName -SourceName $SourceName
+    Write-WingetAppState -State $again -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName -SourceName $SourceName
     if ((Get-WingetAppExitCode -State $again) -eq 0) {
         Write-Host 'ショートカットを作った (スタートメニューで名前を検索すると出る)'
         return 0
@@ -360,21 +398,28 @@ function Repair-WingetAppShortcut {
 }
 
 function Invoke-InstallWingetApp {
-    param([string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName = '', [switch]$Check)
+    param([string]$PackageId, [string]$DisplayName, [string]$CommandName, [string]$ShortcutName = '', [string]$SourceName = 'winget', [switch]$Check)
     if (-not $PackageId) {
         Write-Host '-Id に winget のパッケージの ID を渡す (例: Install-WingetApp -Id voidtools.Everything -Check)'
         return 2
     }
+    if (-not $SourceName) { $SourceName = 'winget' }
+    if (-not (Test-WingetAppSourceName -SourceName $SourceName)) {
+        Write-Host "-Source には winget か msstore を渡す (省くと winget。例: Install-WingetApp -Id XPFCC4CD725961 -Source msstore -Check)。渡されたのは $SourceName"
+        return 2
+    }
+    # 大文字小文字は見ない (-in と同じ)。手で打つ形と winget の引数は小文字にそろえる
+    $SourceName = $SourceName.ToLowerInvariant()
     if ($ShortcutName -and -not $CommandName) {
         Write-Host '-Shortcut には -Command も渡す (exe の名前を <Command>.exe とみる。例: Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus)'
         return 2
     }
     if (-not $DisplayName) { $DisplayName = $PackageId }
     # 締めの行と打ち直し方に出す、手で打つ形 (runner は「→ <この形> で入れる」「→ <この形> で揃える」を読む)
-    $self = Format-WingetAppCommand -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
+    $self = Format-WingetAppCommand -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName -SourceName $SourceName
 
-    $state = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
-    Write-WingetAppState -State $state -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
+    $state = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName -SourceName $SourceName
+    Write-WingetAppState -State $state -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName -SourceName $SourceName
     $code = Get-WingetAppExitCode -State $state
 
     # 入っていれば何もしない (-Check でも、付けなくても)。-Check は入っていなくても何も変えない
@@ -385,7 +430,7 @@ function Invoke-InstallWingetApp {
     # 確かめられなければ、入れにいかない (入っているのに、もう 1 つ入れるのを避ける)
     if ($code -eq 2) {
         Write-Host "⚠️ $DisplayName が入っているか確かめられない → ※ の手順で直す ⚠️" -ForegroundColor Yellow
-        Write-Host "※ winget が無ければ Microsoft Store の「アプリ インストーラー」を入れる。あれば winget list --id $PackageId --exact を打って、答えを確かめる"
+        Write-Host (Format-WingetAppUnverifiedNote -PackageId $PackageId -SourceName $SourceName)
         return 2
     }
     # 入っているが、スタートメニューのショートカットが無い・指す先が違う。-Check と exe が見つからないときは締めの行だけ、ほかは書き直す
@@ -396,14 +441,14 @@ function Invoke-InstallWingetApp {
             $closing | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
             return 1
         }
-        return (Repair-WingetAppShortcut -State $state -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self)
+        return (Repair-WingetAppShortcut -State $state -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self -SourceName $SourceName)
     }
     if ($Check) {
         Write-Host "⚠️ $DisplayName が入っていない → $self で入れる ⚠️" -ForegroundColor Yellow
         return $code
     }
 
-    $arguments = @(Get-WingetAppInstallArguments -PackageId $PackageId)
+    $arguments = @(Get-WingetAppInstallArguments -PackageId $PackageId -SourceName $SourceName)
     Write-Host 'machine スコープのインストーラーなら、Windows のデスクトップに UAC の確認が出る。「はい」を押す'
     Write-Host "winget $($arguments -join ' ')"
     $result = Invoke-Winget -Arguments $arguments
@@ -414,8 +459,8 @@ function Invoke-InstallWingetApp {
 
     # 入ったかを読み直して確かめる
     Write-Host ''
-    $after = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName
-    Write-WingetAppState -State $after -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName
+    $after = Get-WingetAppState -PackageId $PackageId -CommandName $CommandName -ShortcutName $ShortcutName -SourceName $SourceName
+    Write-WingetAppState -State $after -DisplayName $DisplayName -PackageId $PackageId -CommandName $CommandName -SourceName $SourceName
     $afterCode = Get-WingetAppExitCode -State $after
     if ($afterCode -eq 0) {
         Write-Host '入った'
@@ -429,7 +474,7 @@ function Invoke-InstallWingetApp {
             $closing | Select-Object -Skip 1 | ForEach-Object { Write-Host $_ }
             return 1
         }
-        $fixed = Repair-WingetAppShortcut -State $after -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self
+        $fixed = Repair-WingetAppShortcut -State $after -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Self $self -SourceName $SourceName
         if ($fixed -eq 0) { Write-Host '入った' }
         return $fixed
     }
@@ -445,7 +490,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     try {
-        exit (Invoke-InstallWingetApp -PackageId $Id -DisplayName $Name -CommandName $Command -ShortcutName $Shortcut -Check:$Check)
+        exit (Invoke-InstallWingetApp -PackageId $Id -DisplayName $Name -CommandName $Command -ShortcutName $Shortcut -SourceName $Source -Check:$Check)
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

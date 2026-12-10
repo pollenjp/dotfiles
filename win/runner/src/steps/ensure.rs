@@ -88,23 +88,25 @@ pub struct EnsureSpec {
 }
 
 /// winget のアプリの 1 行 (`Install-WingetApp.ps1` に -Id・-Name を渡す)。`$id` は手順の名前、`$gate` は道具の switch、`$name` は表に出す名前、
-/// `$package` は winget の ID。UAC の確認が出るか (machine スコープのインストーラー) と、入れた後に再起動が要るかを添える
+/// `$package` は winget の ID。UAC の確認が出るか (machine スコープのインストーラー) と、入れた後に再起動が要るかを添える。winget の source
+/// (winget-pkgs) に無いアプリは `source: "msstore"` を足し、ps1 に -Source を渡す (省けば ps1 の既定の winget。手で打つ形にも -Source を添えない)
 macro_rules! winget_app {
-    ($id:literal, $gate:literal, $name:literal, $package:literal, uac: $uac:literal, reboot: $reboot:literal) => {
+    ($id:literal, $gate:literal, $name:literal, $package:literal, $(source: $source:literal,)? uac: $uac:literal, reboot: $reboot:literal) => {
         EnsureSpec {
             id: $id,
             order: 97,
             title: concat!(
                 $name,
                 " を入っていなければ入れる (winget の ",
+                $($source, " の ",)?
                 $package,
                 "。版は固定しない)"
             ),
             gate: Gate::Tool($gate),
             script: WINGET_APP,
-            params: &[("Id", $package), ("Name", $name)],
+            params: &[("Id", $package), ("Name", $name) $(, ("Source", $source))?],
             host_params: None,
-            command: concat!("Install-WingetApp -Id ", $package),
+            command: concat!("Install-WingetApp -Id ", $package $(, " -Source ", $source)?),
             sync_notice: "",
             header: concat!($name, " (winget の ", $package),
             check_secs: 120,
@@ -121,6 +123,7 @@ macro_rules! winget_app {
                 "Windows に ",
                 $name,
                 " (winget の ",
+                $($source, " の ",)?
                 $package,
                 ") が入っていないので、そのときの最新版を入れます"
             ),
@@ -133,6 +136,7 @@ macro_rules! winget_app {
             fix: &[concat!(
                 "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id ",
                 $package,
+                $(" -Source ", $source,)?
                 " を打つか、dotfiles apply --steps ",
                 $id,
                 " を流し直す"
@@ -144,7 +148,7 @@ macro_rules! winget_app {
 /// 手順の表。並びは order と名前の順に関係しない (`steps::all` が並べる)。
 pub const SPECS: &[EnsureSpec] = &[
     // winget のアプリ (道具の switch はアプリごと。all で on、minimum では off。版は固定しない)。machine スコープのインストーラー (wix・
-    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack) は出ない
+    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・LINE) は出ない
     winget_app!("everything", "windowsEverything", "Everything", "voidtools.Everything", uac: true, reboot: false),
     winget_app!("7zip", "windowsSevenZip", "7-Zip", "7zip.7zip", uac: true, reboot: false),
     winget_app!("notion-app", "windowsNotionApp", "Notion", "Notion.Notion", uac: false, reboot: false),
@@ -190,6 +194,11 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus を打つか、dotfiles apply --steps rufus を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
+    // LINE は winget の source (winget-pkgs) に無く、Microsoft Store の source (msstore) にだけある (XPFCC4CD725961)。ps1 に -Source msstore を
+    // 渡し、list と install の --source にする (msstore の source の同意とパッケージの同意も、ps1 がいつも渡す引数で済ませる)。インストーラーは exe で、
+    // x64 は requestedExecutionLevel が asInvoker の NSIS、x86 は manifest の Scope が user なので、このユーザーに入る (UAC は出ない)。入れた後は
+    // LINE が自分で上がる
+    winget_app!("line", "windowsLine", "LINE", "XPFCC4CD725961", source: "msstore", uac: false, reboot: false),
     // Node.js (LTS)。Antigravity (agy) の /browser が npx 経由で Chrome DevTools MCP を起動するのに要る (windowsAgy の runnerRequires)。
     // machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で npx が引ければ、winget 以外で入れたものも入っているとみる
     EnsureSpec {
@@ -833,6 +842,8 @@ mod tests {
     //!   groups.json にある・見出しと締めの行は ps1 の字の形 (「<名前> (winget の <ID>」「→ Install-WingetApp -Id <ID> で入れる」)
     //! - 1Password CLI は onePassword で on/off し、-Command op を渡す。Rufus は windowsRufus で on/off し、-Command rufus と -Shortcut Rufus を渡す
     //!   (portable で UAC は出ない)。ショートカットが無い・指す先が違う (1 と「→ <command> で揃える」) なら、apply が引数なしで流して作り直す
+    //! - LINE は windowsLine で on/off し、-Source msstore を -Check にも入れる流れにも渡す (Microsoft Store の source。このユーザーに入り UAC は
+    //!   出ない)。題・入れる前の行・直し方は msstore の source と -Source を添えた手で打つ形を出す。source の欄の無いアプリは -Source を渡さない
     //! - 段の印: 新しい PC の流れの ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行・手順の fix・再起動の行・manual_command は、頭に段の印を付ける
 
     use super::*;
@@ -1393,6 +1404,67 @@ mod tests {
             "{}",
             calls[0]
         );
+        // msstore の source のアプリ (LINE) は -Source 'msstore' を、-Check にも入れる流れ (-IfMissing) にも渡す
+        let line = spec("line");
+        let (_, _, calls) = run(
+            "line",
+            &sys((3, vec![header_line(line)]), (0, vec!["入った".into()])),
+            APPLY,
+        );
+        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
+        assert!(
+            calls[0].contains(
+                "Install-WingetApp.ps1' -Id 'XPFCC4CD725961' -Name 'LINE' -Source 'msstore' -Check;"
+            ),
+            "{}",
+            calls[0]
+        );
+        assert!(
+            calls[1].contains(
+                "Install-WingetApp.ps1' -Id 'XPFCC4CD725961' -Name 'LINE' -Source 'msstore' -IfMissing;"
+            ),
+            "{}",
+            calls[1]
+        );
+    }
+
+    /// line: 入っていなければ msstore の source から入れる。このユーザーに入るので UAC は知らせず、入れられなければ -Source を添えた手で打つ形を出す
+    #[test]
+    fn line_installs_from_msstore_without_uac() {
+        let s = spec("line");
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "  source         : msstore (Microsoft Store)".to_string(),
+                "⚠️ LINE が入っていない → Install-WingetApp -Id XPFCC4CD725961 -Source msstore で入れる ⚠️".to_string(),
+            ],
+        );
+        let (o, _, _) = run("line", &sys(missing.clone(), (0, vec![])), Mode::Check);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Missing,
+                "入っていない → apply で入れる (Install-WingetApp.ps1 -IfMissing)"
+            )]
+        );
+        let (o, out, _) = run(
+            "line",
+            &sys(missing.clone(), (0, vec!["入った".into()])),
+            APPLY,
+        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
+        assert!(out.contains("Windows に LINE (winget の msstore の XPFCC4CD725961) が入っていないので、そのときの最新版を入れます (Install-WingetApp.ps1 -IfMissing。1200 秒まで待ちます)。"), "{out}");
+        assert!(!out.contains("UAC"), "{out}");
+        let (o, _, _) = run("line", &sys(missing, (1, vec![])), APPLY);
+        assert_eq!(o[0].kind, Kind::Failed);
+        assert_eq!(
+            o[0].notes,
+            vec![
+                "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id XPFCC4CD725961 -Source msstore を打つか、dotfiles apply --steps line を流し直す"
+                    .to_string()
+            ]
+        );
     }
 
     /// rufus: 入っていてスタートメニューのショートカットが無い (1 と「→ <command> で揃える」) なら、check は揃える行を出し、apply は引数なし
@@ -1482,9 +1554,12 @@ mod tests {
         assert!(text.contains("\"Install-WingetApp -Id $PackageId\""));
         assert!(text.contains("\" -Command $CommandName\""));
         assert!(text.contains("\" -Shortcut $ShortcutName\""));
+        assert!(text.contains("\" -Source $SourceName\""));
         assert!(text.contains("→ $Self で揃える"));
+        // ps1 が受ける source (既定の winget と msstore)
+        assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 11);
+        assert_eq!(apps.len(), 12);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1502,15 +1577,37 @@ mod tests {
                     .map(|(_, c)| format!(" -{k} {c}"))
                     .unwrap_or_default()
             };
-            let (command, shortcut) = (opt("Command"), opt("Shortcut"));
+            let (source, command, shortcut) = (opt("Source"), opt("Command"), opt("Shortcut"));
             // -Shortcut は -Command と組で渡す (exe の名前を <Command>.exe とみる)。揃える流れがあるので、揃える前の行も要る
             if !shortcut.is_empty() {
                 assert!(!command.is_empty(), "{}", s.id);
                 assert!(!s.sync_notice.is_empty(), "{}", s.id);
             }
+            // -Source は既定 (winget) でないときだけ渡す (ps1 の手で打つ形も、既定のときは -Source を添えない)
+            assert!(
+                source.is_empty() || source == " -Source msstore",
+                "{}: {source}",
+                s.id
+            );
             assert_eq!(
                 s.command,
-                format!("Install-WingetApp -Id {package}{command}{shortcut}"),
+                format!("Install-WingetApp -Id {package}{source}{command}{shortcut}"),
+                "{}",
+                s.id
+            );
+            // 手順の題・入れる前の行・直し方は、どの source かと手で打つ形を出す
+            if !source.is_empty() {
+                assert!(s.title.contains("winget の msstore の "), "{}", s.id);
+                assert!(
+                    s.install_notice.contains("winget の msstore の "),
+                    "{}",
+                    s.id
+                );
+            }
+            assert!(
+                s.fix
+                    .iter()
+                    .any(|f| f.contains(&format!("{} を打つ", s.command))),
                 "{}",
                 s.id
             );
@@ -1525,6 +1622,31 @@ mod tests {
         assert_eq!(spec("rufus").gate, Gate::Tool("windowsRufus"));
         assert!(!spec("rufus").uac);
         assert!(!spec("rufus").reboot);
+        // LINE は winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる。インストーラーは asInvoker の
+        // NSIS (x64) と Scope が user の exe (x86) で、このユーザーに入る (UAC は出ない)
+        let line = spec("line");
+        assert_eq!(line.gate, Gate::Tool("windowsLine"));
+        assert_eq!(
+            line.params,
+            &[
+                ("Id", "XPFCC4CD725961"),
+                ("Name", "LINE"),
+                ("Source", "msstore")
+            ]
+        );
+        assert_eq!(
+            line.command,
+            "Install-WingetApp -Id XPFCC4CD725961 -Source msstore"
+        );
+        assert_eq!(line.header, "LINE (winget の XPFCC4CD725961");
+        assert!(!line.uac);
+        assert!(!line.reboot);
+        // source の欄の無い winget のアプリは -Source を渡さない (ps1 の既定の winget)
+        assert!(
+            spec("slack").params.iter().all(|(k, _)| *k != "Source"),
+            "{:?}",
+            spec("slack").params
+        );
         // winget のアプリでない手順は、ps1 が見出しと「→ <command> で入れる」(か「で揃える」) の字を持つ
         for s in SPECS.iter().filter(|s| s.script != WINGET_APP) {
             let text = std::fs::read_to_string(repo.join(s.script)).unwrap();
