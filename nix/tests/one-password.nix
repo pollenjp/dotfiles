@@ -17,6 +17,9 @@
 #   - 作り物の 4 通り (非 WSL・1Password 無し / 非 WSL・有り / WSL・無し / WSL・有り) で、onePassword.enable は有りの 2 つ
 #     だけ true。WSL で 1Password を使わないなら、署名の設定もラッパーも書き出さない (公開の登録簿には型と sandbox しか
 #     無いので、実機の組み合わせは作り物で見る。ADR 027)
+#   - ~/.local/state/dotfiles/one-password.json (home/modules/agents.nix) は onePassword.enable の値の {"enable":<bool>} と改行で、
+#     false のホストにも、エージェントを入れないホスト (claude・agy・codex・privateSkills が off) にも置く (無いファイルは true と
+#     同じに扱われるので、false のホストに無いと緩まない)
 {
   lib,
   pkgs,
@@ -69,6 +72,14 @@ let
       }).home.username;
 
   enabled = cfg: cfg.dotfiles.onePassword.enable;
+  state = cfg: cfg.home.file.".local/state/dotfiles/one-password.json".text;
+  # グループを選ばない作り物は minimum なので、エージェント (claude・agy・codex・privateSkills) が off
+  noAgent =
+    cfg:
+    let
+      d = cfg.dotfiles;
+    in
+    !(d.claude.enable || d.agy.enable || d.codex.enable || d.privateSkills.enable);
 
   cases = [
     {
@@ -128,6 +139,18 @@ let
     {
       name = "WSL で 1Password を使わないなら、署名の設定もラッパーも書き出さない";
       ok = hasNoSigning wslNone && !(wslNone.home.file ? ".local/bin/ssh");
+    }
+    {
+      name = "one-password.json は onePassword.enable の値で、改行で終わる (false のホストにも置く)";
+      ok =
+        state none == "{\"enable\":false}\n"
+        && state wslNone == "{\"enable\":false}\n"
+        && state native == "{\"enable\":true}\n"
+        && state wsl == "{\"enable\":true}\n";
+    }
+    {
+      name = "エージェントを入れないホストにも one-password.json を置く";
+      ok = noAgent native && state native == "{\"enable\":true}\n";
     }
   ];
 
