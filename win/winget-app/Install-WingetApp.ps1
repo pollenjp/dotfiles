@@ -4,9 +4,8 @@ winget のアプリ (版を固定しないもの) が入っていなければ入
 
 .DESCRIPTION
 dotfiles の win/winget-app/Install-WingetApp.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
-PowerShell では dotfiles.ps1 の Install-WingetApp から呼ぶ (win/README.md の「winget のアプリ」)。runner の手順 (everything・7zip・
-notion-app・discord・obs-studio・slack・screentogif・voicemeeter・rufus・line・nodejs・op-cli) は、アプリごとに -Id・-Name (と -Source・-Command・
--Shortcut) を渡して呼ぶ。
+PowerShell では dotfiles.ps1 の Install-WingetApp から呼ぶ (win/README.md の「winget のアプリ」)。runner はアプリごとに -Id・-Name
+(と -Source・-Command・-Shortcut) を渡して呼ぶ。
 
 版は固定しない。どのアプリも自分で上がる (アプリの自動更新) か、winget upgrade で上げるので、winget pin も足さない。
 
