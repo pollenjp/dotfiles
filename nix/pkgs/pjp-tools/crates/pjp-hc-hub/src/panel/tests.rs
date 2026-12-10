@@ -632,7 +632,6 @@ fn hc_and_herdr_app_start_in_home() {
     let (code, out) = run_open(&f, false);
     assert_eq!(code, exit::OK, "{out}");
     let home = pjp_core::paths::home_dir().ok().filter(|h| h.is_dir());
-    assert!(home.is_some(), "テストのホームがディレクトリでない");
     let cwds = f.cwds.borrow();
     let clients: Vec<_> = cwds
         .iter()

@@ -1611,7 +1611,6 @@ mod tests {
         let _ = hc_lines(&f, Some(&hub(true)));
         let _ = core_lines(&f, None, Path::new(WIN_HOME));
         let home = paths::home_dir().ok().filter(|h| h.is_dir());
-        assert!(home.is_some(), "テストのホームがディレクトリでない");
         let cwds = f.cwds.borrow();
         assert!(cwds.len() >= 4, "{cwds:?}");
         assert!(

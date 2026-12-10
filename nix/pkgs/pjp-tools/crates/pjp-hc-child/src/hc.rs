@@ -248,7 +248,7 @@ impl ExecOut {
     }
 }
 
-/// base64 を読む (pjp-core の [`pjp_core::text::base64_decode`]。pjp-hc-hub の hello も同じものを使う)。
+/// base64 を読む ([`pjp_core::text::base64_decode`] をこの crate の名前でも出す)。
 pub use pjp_core::text::base64_decode;
 
 /// 文の最初の空でない行。
@@ -1022,7 +1022,6 @@ mod tests {
         app.run("space.close", &json!({"id": "sp1"})).unwrap();
         let _ = app.space_focus();
         let home = pjp_core::paths::home_dir().ok().filter(|h| h.is_dir());
-        assert!(home.is_some(), "テストのホームがディレクトリでない");
         let cwds = fake.cwds();
         assert_eq!(cwds.len(), 5, "{:?}", fake.lines());
         assert!(

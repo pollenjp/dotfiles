@@ -628,7 +628,7 @@ async function probeBgState(configDirs, pids, win, on) {
 
 // Windows でフォルダを消せなかったときに、自ユーザーのプロセスの CWD を調べて worktree 配下を握るプロセスを返す ({ name, pid, cwd, cmd, chain })。
 // chain は親から順に 6 代まで ({ name, pid, cmd })。親の起きた時刻が子より後なら、死んだ親の PID を使い回した別のプロセスなので、そこで止める。
-// cmd (コマンドライン) は herdr-core・hc のものだけ読む (coreFamily が serve・hold を見分ける)。失敗しても空配列を返す
+// cmd (コマンドライン) は herdr-core・hc のものだけ読む (core の一族を見分けるのに要るのは、その役 (serve・hold・connect) だけ)。失敗しても空配列を返す
 export async function findWinCwdHolders(top, on) {
   if (!isWin(top)) return [];
   try {
@@ -1113,7 +1113,7 @@ async function sweepOne(e) {
   return d.result;
 }
 
-// 控えた空のフォルダを見て、消せるものを消す (小窓を開くたびに裏で流す)。返すのは { removed, kept, dropped } (控えの並び)。消したら知らせる
+// 控えた空のフォルダを見て、消せるものを消す (控えごとの扱いは sweepOne)。返すのは { removed, kept, dropped } (控えの並び)。消したら知らせる
 export async function sweepLeftovers() {
   const out = { removed: [], kept: [], dropped: [] };
   const path = leftoversPath();

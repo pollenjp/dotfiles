@@ -23,8 +23,13 @@ use crate::{Result, paths};
 /// (hc は自分の今のフォルダを既定の cwd として送る。相対の `--cwd` もそこから解く)。呼ぶ側は、フォルダに頼るなら絶対パスの
 /// `--cwd` (か `git -C <絶対パス>` のような絶対パス) を渡す。
 pub fn command(program: impl AsRef<OsStr>) -> Cmd {
+    command_in(program, paths::home_dir().ok().as_deref())
+}
+
+/// [`command`] の今のフォルダを `home` にする形 (`home` がディレクトリでなければ付けない)。
+pub fn command_in(program: impl AsRef<OsStr>, home: Option<&Path>) -> Cmd {
     let cmd = Cmd::new(program);
-    match paths::home_dir().ok().filter(|h| h.is_dir()) {
+    match home.filter(|h| h.is_dir()) {
         Some(home) => cmd.cwd(home),
         None => cmd,
     }
@@ -120,15 +125,22 @@ mod tests {
         );
     }
 
-    /// hc・herdr-app の CLI はホームを今のフォルダにして起こす (自動で起きる core に、道具の今のフォルダを受け継がせない)
+    /// hc・herdr-app の CLI はホームを今のフォルダにして起こす (自動で起きる core に、道具の今のフォルダを受け継がせない)。
+    /// ホームがディレクトリでなければ (Nix の build の砂場の /homeless-shelter など) 付けない
     #[test]
     fn command_starts_in_home() {
-        let c = command("hc");
+        let dir = TempDir::new("herdr-command");
+        let c = command_in("hc", Some(dir.path()));
         assert_eq!(c.program(), "hc");
+        assert_eq!(c.get_cwd(), Some(dir.path()));
+        assert_eq!(
+            command_in("herdr-app", Some(&dir.path().join("missing"))).get_cwd(),
+            None
+        );
+        assert_eq!(command_in("hc", None).get_cwd(), None);
+        // 本物のホームで (テストを流す所のホームがディレクトリなら、それを付ける)
         let home = paths::home_dir().ok().filter(|h| h.is_dir());
-        assert!(home.is_some(), "テストのホームがディレクトリでない");
-        assert_eq!(c.get_cwd(), home.as_deref());
-        assert_eq!(command("herdr-app").get_cwd(), home.as_deref());
+        assert_eq!(command("hc").get_cwd(), home.as_deref());
     }
 
     #[test]
