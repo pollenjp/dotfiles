@@ -125,8 +125,16 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
 
 - 全行トグル (`work` の `ticket`・`pr`・`item` すべてで `steps`・`children`・`note` を持つ行、`flow` の `steps` を持つ行、`tickets`・`prs` の `note` を持つ行をトグル可能にし、済んだ行を既定で 1 行に小さく畳む) は、頭のコメントに `steps・children・note のどれかを持つ行` の字がある mod から (次の 1 行の `全行トグル: True`)。False の間は `work` の `steps` か `children` を持つ `ticket` 行だけがトグル対象で、`item`・`pr`・`note` のみ行や `flow`・`tickets`・`prs` の行にはトグルが出ない (ハブの書き方は変わらない)
 
+- marks の period の読み方 (pulse・dot の period を 100〜86400000 ms に収め、数でない・0 以下なら既定にする。flow の speed・color・label の
+  text も herdr-app が投げない値にする。`main.js` の頭のコメントの「marks の period」) は、それを足した後の mod から。頭のコメントに
+  `// marks の period:` の字が無ければ (次の 1 行の `marks の period: False`)、古い mod で、次のどれかの mark が 1 つでもあると、panel 全体を
+  描き直せなくなる (「This view could not be re-rendered」と出て、前に描けた版のまま): 100 ms より短い・24 時間より長い・数でない period
+  (秒のつもりの `1.6` など)・0・数でない・とても遅い flow の speed・字でないか `#` の後が 3・6・8 桁の 16 進でない color (`#e5c07`・`#rgba`
+  など)・オブジェクトの label の text・null の mark・配列でない marks・字でない src の image の節。書き方は変わらない (period はいつもミリ秒で
+  書く。`panel-figures.md` の「動きの置き方」)。False の間に描き直せなくなったら、その mark を直して書き直す
+
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
@@ -670,8 +678,8 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
       "marks": [
         { "kind": "flow", "x1": 128, "y1": 152, "x2": 170, "y2": 152, "speed": 32, "color": "#61afef" },
         { "kind": "flow", "x1": 290, "y1": 152, "x2": 332, "y2": 152, "speed": 32, "color": "#61afef" },
-        { "kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "color": "#e5c07b" },
-        { "kind": "pulse", "x": 330, "y": 14, "w": 124, "h": 70, "radius": 8, "color": "#e5c07b" }
+        { "kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "period": 1600, "color": "#e5c07b" },
+        { "kind": "pulse", "x": 330, "y": 14, "w": 124, "h": 70, "radius": 8, "period": 1600, "color": "#e5c07b" }
       ]
     }
   ]
@@ -1305,7 +1313,7 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 - panel.json の width・height は表に出る大きさで、SVG の viewBox の幅・高さと同じにする。SVG の根の width・height はその 4 倍にする
   (`panel-figures.md` の「細かさ」。herdr-app は SVG を根の大きさの 2 倍で 1 回だけ絵にするので、根が小さいと大きく出たときにじむ)。marks の
   座標は表に出る大きさの px で書く
-- 動きは SVG の中でなく marks で重ねる (`panel-figures.md` の「動きの置き方」)
+- 動きは SVG の中でなく marks で重ねる。pulse・dot の period はミリ秒で書く (秒で書かない。`panel-figures.md` の「動きの置き方」)
 - panel の image は静止画として描かれ、SVG の中の JS も SMIL も CSS の動きも動かない。場面を順に流す説明・押して案を見比べるものは
   panel に出さず、scratchpad に 1 ファイルの HTML で作り (SKILL.md の 6. の表)、panel の「いま」にその場所を書く (Dev Tracker を使う
   ホストで会話のチケットに埋め込む手は、足し分の skill `pjp-hc-hub-private` (skill の一覧にあれば) の手)
@@ -1314,7 +1322,7 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
   時点の字。動きを減らす設定では止まる)。ミニ絵の図のパス (`<会話の名前>/mini-<名前>.svg`) を渡すと、焼かずに写す。図は herdr-app の
   home の図のフォルダから読み、panel の図は書き換えない。写しの根の width・height は、表に出る大きさ (節の width・height・ミニ絵の 200×80)
   に戻して書く (panel の図は 4 倍。`panel-figures.md` の「細かさ」)。`--out` が panel.json のフォルダか herdr-app の home の中なら、何も書かずに
-  終了コード 2。`!!` の行 (焼けない mark・theme の名前で書いた色・節と SVG の縦横の比の違い・粗い図 (根が「細かさ」の倍率より小さい)・
+  終了コード 2。`!!` の行 (焼けない mark・theme の名前で書いた色・100 ms より短いか 24 時間より長い period・節と SVG の縦横の比の違い・粗い図 (根が「細かさ」の倍率より小さい)・
   表に出る図で 10 px より小さい字・箱か字の行の多すぎるミニ絵) は panel の図のずれと読みにくさの合図なので、panel.json か SVG を直す
   (`note:` の行は知らせだけ。`pjp hub --help`)。写しは panel に載せない (panel は SVG の中の動きを描かず、marks と二重になる)
 - font-family は名前を引用符で囲む。囲まないと、日本語を混ぜた行が別の字体に落ち、`~` と `\` が化ける (囲んでも Yu Gothic UI は
