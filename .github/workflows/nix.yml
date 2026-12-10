@@ -269,6 +269,24 @@ jobs:
             exit 1
           fi
 
+      # git が追う rust-toolchain.toml (Rust の workspace ごとに 1 つ) の channel が、どれも同じか。Windows の rustup と CI は、どの
+      # workspace も同じ toolchain で作るので、上げるときは全部を同じ PR で上げる。workspace の中に印 (<name>.LINT.IfChange) を書くと、
+      # Release の key (workspace の git の tree の hash) が変わって exe を作り直させるので、ここで外から比べる。channel の行が無い
+      # ファイルも落とす。bash だけで動くので devShell は要らない
+      - name: rust-toolchain.toml の channel がそろっているか
+        run: |
+          mapfile -t files < <(git ls-files -- '*rust-toolchain.toml')
+          rows=""
+          for f in "${files[@]}"; do
+            rows+="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "${f}")"$'\t'"${f}"$'\n'
+          done
+          printf '%s' "${rows}"
+          kinds=$(cut -f1 <<<"${rows%$'\n'}" | sort -u)
+          if ((${#files[@]} < 2)) || [[ -z ${kinds} || ${kinds} == *$'\n'* ]] || grep -q $'^\t' <<<"${rows}"; then
+            echo "::error::rust-toolchain.toml の channel がそろっていない (Rust の workspace の toolchain は、全部を同じ PR で上げる)"
+            exit 1
+          fi
+
       # VERSION (リポジトリ直下) と nix/lib/version.nix (path:./nix#lib.version) の完全一致・SemVer 形式・
       # CHANGELOG.md の該当版節・.github/release-artifacts.json の整合を常時検証する。
       - name: VERSION / nix/lib/version.nix / CHANGELOG.md 整合

@@ -7,7 +7,8 @@
 #
 # ## 確かめること
 #
-#   - 新規作成で dotfiles-* の 6 つの guard が ~/.gemini/config/hooks.json に登録される
+#   - 新規作成で dotfiles-* の 6 つの guard と念押しの hook (PostToolUse の 3 つと PreInvocation の --inject) が
+#     ~/.gemini/config/hooks.json に登録される。lang-nudge は PostToolUse に --event PreToolUse 付きで置き、run-through は read_file・view_file の PostToolUse に置く
 #   - 2 回目の実行は冪等で書き換えず、バックアップも増えない
 #   - 既存の他キー (ユーザー定義 hook) と順序を維持し、古い dotfiles-* キーを掃除し、変更時に退避ファイルを作る
 #   - hooks.json が JSON として壊れているときは上書きせず非 0 で終了する
@@ -44,7 +45,8 @@ ng() {
 setup_home() {
   local h=$1 f
   mkdir -p "${h}/.gemini/antigravity-cli/hooks"
-  for f in agy-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh; do
+  for f in agy-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh \
+    agy-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh; do
     printf '#!%s\nexit 0\n' "${BASH}" >"${h}/.gemini/antigravity-cli/hooks/${f}"
     chmod +x "${h}/.gemini/antigravity-cli/hooks/${f}"
   done
@@ -58,11 +60,25 @@ rc=$?
 hooks1="${h1}/.gemini/config/hooks.json"
 keys=$(jq -r 'keys_unsorted | join(",")' "${hooks1}")
 if [[ ${rc} == 0 ]] \
-  && [[ ${keys} == "dotfiles-docs-guard,dotfiles-xref-guard,dotfiles-gist-guard,dotfiles-install-iac-guard,dotfiles-nix-managed-guard,dotfiles-op-reason-guard" ]] \
+  && [[ ${keys} == "dotfiles-docs-guard,dotfiles-xref-guard,dotfiles-gist-guard,dotfiles-install-iac-guard,dotfiles-nix-managed-guard,dotfiles-op-reason-guard,dotfiles-pr-assignee-nudge,dotfiles-video-offer-nudge,dotfiles-lang-nudge,dotfiles-run-through-nudge,dotfiles-nudge-inject" ]] \
   && [[ $(jq -r '.["dotfiles-docs-guard"].PreToolUse[0].hooks[0].type' "${hooks1}") == command ]]; then
-  ok "新規作成で 6 つの dotfiles-* フックが登録される"
+  ok "新規作成で 6 つの guard と 4 つの念押しの dotfiles-* フックが登録される"
 else
   ng "新規作成" "rc=${rc} keys=${keys}"
+fi
+hd="${h1}/.gemini/antigravity-cli/hooks"
+want_nudge=$(jq -cn --arg a "${hd}/agy-nudge-adapter.sh" --arg d "${hd}" '{
+  "dotfiles-pr-assignee-nudge": {PostToolUse: [{matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/pr-assignee-nudge.sh")}]}]},
+  "dotfiles-video-offer-nudge": {PostToolUse: [{matcher: "run_command|write_to_file", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]}]},
+  "dotfiles-lang-nudge": {PostToolUse: [{matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh --event PreToolUse")}]}]},
+  "dotfiles-run-through-nudge": {PostToolUse: [{matcher: "read_file|view_file", hooks: [{type: "command", command: ($a + " " + $d + "/run-through-nudge.sh")}]}]},
+  "dotfiles-nudge-inject": {PreInvocation: [{type: "command", command: ($a + " --inject")}]}
+}')
+got_nudge=$(jq -c '{"dotfiles-pr-assignee-nudge", "dotfiles-video-offer-nudge", "dotfiles-lang-nudge", "dotfiles-run-through-nudge", "dotfiles-nudge-inject"}' "${hooks1}")
+if [[ ${got_nudge} == "${want_nudge}" ]]; then
+  ok "念押しは PostToolUse にアダプタ経由で置き (lang は --event PreToolUse・run-through は read_file・view_file)、PreInvocation に --inject を置く"
+else
+  ng "念押しの登録" "got=${got_nudge}"
 fi
 
 HOME="${h1}" bash "${script}" >/dev/null
@@ -145,7 +161,7 @@ hooks5="${h5}/.gemini/config/hooks.json"
 want=$(jq -cn --arg c "${op} --hook agy" '{PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 10}]}]}')
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-op-reason"]' "${hooks5}") == "${want}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks5}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks5}") == 8 ]]; then
+  && [[ $(jq 'keys | length' "${hooks5}") == 13 ]]; then
   ok "hook.enable が true なら、dotfiles-op-reason に run_command の <hook.command> --hook agy (timeout 10) を置き、ユーザーのキーを残す"
 else
   ng "op-reason の hook を置く" "rc=${rc} $(cat "${hooks5}")"
@@ -159,7 +175,7 @@ else
 fi
 op_state "${h5}" false ""
 HOME="${h5}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 7 ]]; then
+if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 12 ]]; then
   ok "hook.enable が false になれば dotfiles-op-reason を外す"
 else
   ng "op-reason の hook を外す" "$(cat "${hooks5}")"

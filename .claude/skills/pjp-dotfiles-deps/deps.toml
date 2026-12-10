@@ -14,7 +14,9 @@ flake_lock_age = ["nix/scripts/flake-lock-age.sh"]
 #   win/op-reason/ と同じ PR で上げる (nix/README.md の「op-reason の新しい版を出したとき」)。印 # release-source: も置かない
 # - nix/pkgs/t3-code/: T3 Code の CLI。Windows の win/t3-code/Install-T3Code.ps1 と同じ版にし、同じ PR で手で上げる (新しい版の知らせには
 #   まだ載せていない。nix/README.md の「T3 Code の版を上げる」)。印 # release-source: も置かない
-skip = ["nix/pkgs/upstream/", "nix/pkgs/herdr-core/", "nix/pkgs/op-reason/", "nix/pkgs/t3-code/"]
+# - nix/pkgs/superpowers/: agy・Codex に配る superpowers の skill。版は release.json (Windows の runner も読む) に固定し、Claude Code の
+#   plugin の版と揃えて手で上げる (nix/README.md の「superpowers を agy・Codex に配る」)。印 # release-source: も置かない
+skip = ["nix/pkgs/upstream/", "nix/pkgs/herdr-core/", "nix/pkgs/op-reason/", "nix/pkgs/t3-code/", "nix/pkgs/superpowers/"]
 
 # release-age.nix の fromUpstream の消し時を見る (dotfiles だけの仕組み。nix/README.md の「猶予の日数と例外」)
 [upstream_cleanup]
@@ -41,6 +43,11 @@ when = ["nix/pkgs/ntn/"]
 name = "herdr-core"
 run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.herdr-core-test"]
 when = ["nix/pkgs/herdr-core/"]
+
+[[checks]]
+name = "superpowers"
+run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.superpowers-skills-test"]
+when = ["nix/pkgs/superpowers/"]
 
 # win/ の ps1 のテスト。CI の lint と同じく、flake が固定している nixpkgs の pwsh で流す (Windows には触らない)。
 # 上げた名前のテストだけが流れるよう、名前ごとに分ける

@@ -798,7 +798,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca` の行は off。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-settings` の行は off。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -890,6 +890,8 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `agy-agent-skills` | public な agent-skills の clone の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開する (無効 skill は `agy-skills` と同じく除く)。dotfiles・agent-skills-private と同じ名前の skill と mod を兼ねる skill は配らず ⚠ で知らせる。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` に書く ([後述](#公開の-skill-置き場-agent-skills)) | `windowsAgy` | 有る |
 | 51 | `claude-agent-skills` | 同じく `%USERPROFILE%\.claude\skills\` へ (claude 向け)。`claude-files`・`claude-skills` (50) の後なので、dotfiles か private から agent-skills へ移った skill は、同じ apply で入れ替わる ([後述](#公開の-skill-置き場-agent-skills)) | `windowsClaudeCode` | 有る |
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
+| 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
+| 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
 | 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
@@ -941,6 +943,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
+| 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -980,7 +983,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
    記録が版つき・入れ子 (`{"version":1,"files":{…}}`) なら `record::FileRecords`。置き先の中身と記録で書く・衝突を決めるコピー (files・ssh-config・
    port-forward の形) は `steps/deploy.rs` の判定 (`judge`。退避・消すことと `--force` の案内も) を使う。JSON を
    書くときは `runner/src/jv.rs` (数の字を保ち、jq と同じく比べて同じ形で書く) を使い、1 回ぶんの退避は `fsutil::backup_run_dir`
-   (`<UTC の時刻>-<pid>` のディレクトリ) を使う
+   (`<UTC の時刻>-<pid>` のディレクトリ) を使う。ユーザー環境変数を確かめて書くなら `steps/user_env.rs` の `env_row` を使う
 2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)
 3. 偽の `Sys` (`testutil::FakeSys`) で分かれ道を試す (偽のコマンドの stderr の行は `testutil::stderr_line` で印を付ける。`stdout_only` の写しに入らず、
    流す口には届く本物の口と同じになる)
@@ -1193,6 +1196,22 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
 - dotfiles の `claude-files`・`agy-files`・`codex-files` と private の `*-skills` (order 50) の後に流れるので、それらから agent-skills へ移った skill は
   同じ apply で入れ替わる (前のコピーを片付けた後に置く)。`local-env` (50) より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の apply から
 
+### superpowers の skill (agy・Codex)
+
+superpowers (`obra/superpowers`) の skill を、Antigravity (agy) と Codex CLI の skill の置き場に配る (Linux の側と考え方は
+[`nix/README.md`「superpowers を agy・Codex に配る」](../nix/README.md#superpowers-を-agycodex-に配る))。Claude Code には配らない (公式の plugin で入れる)。
+念押しの run-through ([Claude Code の設定](#claude-code-の設定) の念押しの表) の場面は、これで agy・Codex にできる。
+
+- 配るのは runner の手順 `agy-superpowers`・`codex-superpowers` (order 52。道具 `windowsAgy`・`windowsCodex` で on)。版・tag の zip の SHA-256・配る skill の
+  名前は dotfiles の clone の `nix/pkgs/superpowers/release.json` (Linux と同じ 1 か所)
+- 写しの置き場 `%LOCALAPPDATA%\dotfiles\superpowers\<版>-<SHA-256 の頭 12 字>\` に、配る skill が揃い印 (`verified`) があれば使う。無ければ apply が zip
+  (`https://github.com/obra/superpowers/archive/refs/tags/v<版>.zip`) を落とし、SHA-256 を照らし、解いて `skills/` の下の名前を照らしてから置き、ほかの版の
+  写しを消す (zip の comment の commit は Linux の Nix の build が照らす)。check と dry-run は落とさず、写しが無ければ「apply で落とす」と知らせる
+- 写しの skill の dir の全部のファイル (`scripts\` なども) を、中身を変えずに `%USERPROFILE%\.gemini\config\skills\<名前>\`・`%USERPROFILE%\.codex\skills\<名前>\`
+  へ記録つきで写す (記録 `%LOCALAPPDATA%\dotfiles\state\<手順の id>.deployed.json`)。版を上げて消えた skill・ファイルは片付け、記録の無い違う中身のファイルは
+  衝突として触らない (`--force` で上書き)。無効 skill (`claude-code/skip-skills.txt` など) は配らない
+- 落とせない・SHA-256 や skill の名前が合わないときは ⚠ (前に配ったものはそのまま)。版を上げるのは Linux と同じ手順 (`nix/README.md` の同じ節)
+
 ### Claude Code の設定
 
 Windows の Claude Code (herdr-app のハブ) に、WSL の Claude Code と同じ決まり (dotfiles の `nix/files/claude/` の `CLAUDE.md`・skill と、settings.json の
@@ -1240,6 +1259,18 @@ Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は
 | `statusline-command.sh` | Rust に写して入れる | 毎回の表示に要る。cc-pages の 📄top は cc-pages が PATH にあるときだけ (手順 `cc-pages` が `%LOCALAPPDATA%\dotfiles\bin` に置く。[cc-pages](#cc-pages))。port は口の引数 `--cc-pages-port` (Linux は home-manager が script に焼き込む) |
 | `xref-guard.sh`・`gist-guard.sh`・`install-iac-guard.sh` | Rust に写して入れる (`runner/src/hooks/guard/`。awk の lexer は `lex.rs` に 1 つ) | Windows の会話で public な repo へ push・PR を出す、gist に上げる、system へ install するときも止める。bash の版の試験 (`nix/tests/<名前>.test.sh`) をそのまま Rust の口にも流す。Windows だけの足し: `pwsh -Command`・`cmd /c` の中も読む。`wsl` の後ろの git push は押す commit を Windows から読めないので、押す先が private と分からなければ止める。install-iac-guard は winget・scoop・choco の install と PowerShell の module の install も止め、IaC の guard を外す口は無い (いつも止める) |
 | `video-offer-nudge.sh`・`lang-nudge.sh` | まだ (後の PR) | Windows のハブは spec・ADR・PR・project を自分では作らない (Linux の子が作る)。解説動画は CLAUDE.md の節が聞かせる |
+
+Windows の Antigravity (agy)・Codex CLI にも、上で Rust に写した念押しの hook (nudge) のうち、そのエージェントに場面のあるものを、同じ Rust の判定に
+エージェントごとの入出力の形を直す口 (`runner/src/hooks/agy.rs`・`codex.rs`) を挟んで入れる (判定は二重に持たない。Linux の agy・Codex の
+アダプタと同じ考え。Linux の CI が同じ入力で突き合わせる):
+
+| 念押し | agy (`agy-hooks`) | Codex (`codex-hooks`) |
+| --- | --- | --- |
+| pr-assignee | 入れる。PostToolUse (`run_command`) の `agy-hook pr-assignee-nudge` が文を会話ごとの控え (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に書き、PreInvocation の `agy-hook nudge-inject` が次のモデルの呼び出しの前に `injectSteps` の `systemMessage` で差し込む (agy の PostToolUse には文脈に文を差し込む口が無い) | 入れる。PostToolUse (シェルの matcher) の `codex-hook pr-assignee-nudge` が `additionalContext` を返す |
+| run-through | 入れる。PostToolUse (`read_file|view_file`) の `agy-hook run-through-nudge` が、`%USERPROFILE%\.gemini\config\skills\<名前>\SKILL.md` を頭から読んだものを Skill に直して文を控えに書き、`nudge-inject` が差し込む (agy に Skill tool は無い。superpowers の skill は手順 `agy-superpowers` が配る) | 入れる。PostToolUse (シェルの matcher) の `codex-hook run-through-nudge` が、コマンドの中の `<Codex の置き場>\skills\<名前>\SKILL.md` ごとに Skill を作って文を返す (superpowers の skill は手順 `codex-superpowers` が配る) |
+| video-offer・lang | 入れない (Windows の Claude Code にもまだ写していない。上の表) | 入れない (同じ) |
+
+skill の有る無しは、そのエージェントの skill の置き場 (`%USERPROFILE%\.gemini\config\skills`・`%CODEX_HOME%` か `%USERPROFILE%\.codex` の `skills`) で見る。
 | `nix-managed-guard.sh` | 入れない | `/nix/store` が無い。runner が置くのはコピー (変えると次の apply が衝突で知らせる) と clone への junction で、直し方は `CLAUDE.md` の冒頭に書いた |
 | `op-reason-guard.sh` | 入れない | WSL の op の包み (op-reason) を守るもの。Windows の op は op.exe そのもの |
 | `footer-links-archive.sh` | 入れない | footer から溢れたリンクを cc-pages の会話のトップページへ残す Stop の hook。Windows にも cc-pages を入れる手順 (`cc-pages`) ができたが、hook (本体は node の script) を Windows に写すかは別に決める |
@@ -5777,12 +5808,13 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   どちらも minimum では既定で off なので、minimum のホストは 3 つとも書く。どちらかが off なら、runner は自動で on にせず、ホストの値を読むときに
   止まる (`dotfiles check`・`dotfiles apply`・`dotfiles list` とも、手順を流す前に終了コード 2)。要る道具ごとに 1 行出る:
   `[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する)。[tools] に windowsChrome = true を書くか、その道具を false にしてください (…)`
-- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 9 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
+- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 10 個の手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
   - `agy-browser` (50): `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` を読み、JSON の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply いずれも同じ判定)。無効・未設定・ファイル不在・読込失敗のときは ⚠ と `[段 3: 人]` の ※ で、**Google Chrome で `chrome://inspect/#remote-debugging` にアクセスし、リモートデバッグを ON にする** 手順を案内する (`Local State` が無いときは Chrome を一度起動してからアクセスする)
   - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
   - `agy-skills` (50、`windowsAgy` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除。clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `agy-agent-skills` (51、`windowsAgy`): public な agent-skills の `skills/` を `agy` 向けに `~/.gemini/config/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
-  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
+  - `agy-superpowers` (52、`windowsAgy`): superpowers の skill を `~/.gemini/config/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
+  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー (guard 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と念押しの 3 件 (`dotfiles-pr-assignee-nudge`・`dotfiles-run-through-nudge` の PostToolUse・`dotfiles-nudge-inject` の PreInvocation。[Claude Code の設定](#claude-code-の設定) の念押しの表)) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
   - `agy-keybindings` (50): `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
@@ -5928,7 +5960,8 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
   知らせ、押すと上げる)。そのため、入っている版の方が固定した版より新しいのがふつうで、runner はそれを揃っている扱いにして下げない
   (dotfiles-private の ADR 153 (`docs/adr/153_win_orca_winget_*`))
 - dotfiles の版の猶予 (公開から 7 日) に合わせるため、入れたら Orca の Settings → Updates の「Update delay」を `7 days` にする (手作業。
-  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない
+  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない (テレメトリはユーザー環境変数で切る。
+  [後述](#orca-のテレメトリ))
 
 ### Orca を入れる
 
@@ -5937,6 +5970,33 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 | `dotfiles apply --steps orca` | 入っていなければ固定した版を入れ (per-user。UAC は出ない)、`winget pin` を足す。入っていれば上げない (古ければ知らせる) |
 | `Install-Orca -Check` (PowerShell) | 固定した版との差を出すだけ |
 | `Install-Orca` (PowerShell) | 固定した版に揃える (上げるときは Orca を閉じてから。pin も足す) |
+
+### Orca のテレメトリ
+
+Orca の Settings →「プライバシーとテレメトリ」→「匿名の使用状況データを共有する」の値は、Orca の SQLite
+(`%APPDATA%\orca\profiles\local-default\profile-state.db` の `telemetry.optedIn`) にあり、ファイルで書く形ではない。Orca は、環境変数
+`ORCA_TELEMETRY_DISABLED` か `DO_NOT_TRACK` の値が (前後の空白を除き小文字にして) `1` か `true` なら、画面の値より先に送信を止める
+(Orca 1.4.286 の main の `chat-ui-launch-tip-cohort-*.js` で確かめた。`1`・`true` 以外の値は警告して無いものとみなす)。runner の手順
+`orca-settings` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、この 2 つをユーザー環境変数に置く
+(dotfiles-private の ADR 154 (`docs/adr/154_win_orca_telemetry_env_*`))。
+
+| ユーザー環境変数 | 値 | 備考 |
+| --- | --- | --- |
+| `ORCA_TELEMETRY_DISABLED` | `1` | Orca だけが読む |
+| `DO_NOT_TRACK` | `1` | Orca のほかの道具も読む汎用の変数。このユーザーで動く、この変数を読むほかの道具 (CLI など) の送信も止まりうる |
+
+- 読み書きと、別の値が入っているときの扱いは `t3-code-settings` の `T3CODE_TELEMETRY_ENABLED` と同じ (runner の `steps/user_env.rs`)。
+  `[Environment]::GetEnvironmentVariable(…, 'User')` で読み、`1` でなければ (`true` でも、Orca が認めない値でも) `1` で上書きする
+- ユーザー環境変数は、書いた後に起こしたプロセスから見える。動いている Orca には効かないので、書いたら Orca を終えて (× で閉じてもタスクトレイに
+  残るので、タスクトレイのアイコンからも終える) 起こし直す (apply の行の ※ が知らせる)
+- 手元の診断ファイルを止める `ORCA_DIAGNOSTICS_DISABLED` は触らない
+- やめるときは、ホストの値で `windowsOrca` を off にしても変数は残る (runner は消さない)。消すなら PowerShell で
+  `[Environment]::SetEnvironmentVariable('ORCA_TELEMETRY_DISABLED', $null, 'User')` (`DO_NOT_TRACK` も同じ)
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-settings` | 2 つの変数の今の値を出す。何も書かない |
+| `dotfiles apply --steps orca-settings` | `1` でない変数を `1` にする (書いたら Orca を起こし直す) |
 
 ### Orca の新しい版が出たとき
 
@@ -6170,12 +6230,13 @@ Windows の版とは揃えない)。
   windowsCodex = true
   ```
 
-- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 7 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
+- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 8 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
   - `codex-files` (50): `AGENTS.md` (`win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `codex` 展開 + `devTracker` 節、32,768 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.codex/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`hooks\dotfiles-codex.exe`・`%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` とユーザー PATH 追加
   - `codex-skills` (50、`windowsCodex` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開し、clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
+  - `codex-superpowers` (52、`windowsCodex`): superpowers の skill を `~/.codex/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)
-  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を部分管理 (他設定を保持、変更時のみバックアップ)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
+  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら

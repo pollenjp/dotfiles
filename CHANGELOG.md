@@ -6,11 +6,24 @@
 - **MINOR** (`x.Y.0`): 後方互換性を保った新機能・新しい道具やエージェント・新しい設定キー・配布バイナリの追加
 - **PATCH** (`x.y.Z`): バグ修正・ドキュメント更新・CI 改善・依存パッケージ更新
 
+版を切る時機と手順:
+
+- 利用者の手元で反映 (Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`) が要る変更 (新機能・修正) が main に入ったら、`## Unreleased` に溜めずに、その日のうちか作業の区切りで版を切ります。反映の要らない変更 (文書・CI など) は、次の版まで `## Unreleased` に溜めてかまいません。
+- 版上げの PR は `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` だけを変えます (`## Unreleased` を `## <版> — <YYYY-MM-DD>` へ上げ、頭に空の `## Unreleased` を残す)。merge の後に、merge の commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作ります。
+
 ## Unreleased
 
 - **固定した `herdr-core` を 0.1.22 から 0.1.23 に上げ、0.1.23 の暗黙の起動でも gitViaGh の組が hc の子に届くようにしました。** 0.1.23 は、止まった core を暗黙に起こすとき (`hc ls`・`hc run`・`herdr-core connect` など) に呼んだ process の env を捨てて login の環境だけで立つので、包み (`nix/pkgs/herdr-core`) が足していた `GIT_CONFIG_*` (GitHub を gh の資格情報で通す組) が落ちます。gitViaGh のホストでは `~/.profile` と config.fish の login の初期化に、hc が login の環境を取り込むとき (`HC_LOGIN_CAPTURE` がある) だけ同じ組を足す行を置き、package の検査が本物の binary にその名前があるかを確かめます。`herdr-app` は 0.1.18 のままです。
 
+## 1.2.0 — 2026-12-10
+
+- **Antigravity (agy) と Codex CLI にも superpowers の skill を配り、念押しの run-through (superpowers の skill を読んだ直後に「PR まで走り切る」を差し込む) を足しました。** superpowers (`obra/superpowers`) の版・tag の zip の SHA-256・配る skill を `nix/pkgs/superpowers/release.json` に固定し (今は v7.0.2。Claude Code の公式の plugin と同じ commit)、Linux では home-manager が `~/.gemini/config/skills`・`~/.codex/skills` に張り、Windows では runner の新しい手順 `agy-superpowers`・`codex-superpowers` (order 52) が zip を落として SHA-256 と skill の名前を照らしてから写します。skill の本文は書き換えません (upstream の skill は道具に中立で、`using-superpowers` の `references/antigravity-tools.md`・`codex-tools.md` が読み替えの表です)。Claude Code は今までどおり plugin で入れます。agy・Codex には Skill tool が無く skill の `SKILL.md` をファイルとして読むので、念押しのアダプタが「skill の置き場の `<名前>/SKILL.md` を読んだ」(agy は `read_file`・`view_file`、Codex はシェルのコマンド) を Skill に直し、`run-through-nudge.sh` (Windows は Rust の版) が `PJP_HOOK_AGENT` のときに素の名前を `superpowers:<名前>` と読んで、文の正本の場所をそのエージェントの `AGENTS.md` にします。人が `/<名前>` (agy)・`$<名前>` (Codex) で呼んだ skill は本文が直に入って道具の呼び出しが無いので、知らせません。反映は、Linux で `~/dotfiles/setup --update` (home-manager が skill と hook を置き、`bootstrap-agy-hooks.sh`・`bootstrap-codex-hooks.sh` が登録します)、Windows で `dotfiles --self-update apply` (手順 `agy-superpowers`・`codex-superpowers`・`agy-hooks`・`codex-hooks`) です。Codex は足した hook を `/hooks` で信頼すると動きます (`nix/README.md` の「superpowers を agy・Codex に配る」・`win/README.md` の「superpowers の skill (agy・Codex)」)。
+
+- **Windows の runner に、Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数を置く手順 `orca-settings` を足しました。** Orca の「匿名の使用状況データを共有する」の値は Orca の SQLite にあってファイルで書けないため、Orca が画面の値より先に見る環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を、このユーザーの環境変数に置きます。`DO_NOT_TRACK` はほかの道具も読む汎用の変数なので、それを読むほかの道具の送信も止まりえます。道具の switch は Orca を入れる手順 `orca` と同じ `windowsOrca` (all で on・minimum では off) で、`orca` (order 97) の後 (order 98) に流れます。読み書きと、別の値が入っているときに上書きする扱いは `t3-code-settings` の `T3CODE_TELEMETRY_ENABLED` と同じで、runner の共通の `steps/user_env.rs` に移しました。動いている Orca には効かないので、書いたら Orca を終えて (タスクトレイからも) 起こし直してください (apply の行の ※ も知らせます)。反映は Windows で `dotfiles --self-update apply` です (`win/README.md` の「Orca のテレメトリ」・dotfiles-private の `docs/adr/154_win_orca_telemetry_env_*`)。
+
 - **Windows に配る Orca の keybindings.json から worktree の移動の割り当てを外し、Orca の既定の `Ctrl+Shift+↑↓` に戻しました。** `win/orca/keybindings.json` は worktree の移動 (`worktree.navigateUp`・`worktree.navigateDown`) を `Mod+Alt+ArrowUp`・`Mod+Alt+ArrowDown` (Windows では `Ctrl+Alt+↑↓`) にしていましたが、Windows の Orca 1.4.286 ではそのキーで worktree が移りませんでした (Windows は Ctrl+Alt を AltGr として読み、Orca の renderer は AltGr の付いた keydown を捨てるため、と見ています)。2 行を消し、Orca の既定 (`Mod+Shift+ArrowUp`・`Mod+Shift+ArrowDown`) に戻しました。tab の移動 (`Ctrl+↑↓`) と `Ctrl+W` を端末へ渡す割り当ては変わりません。反映は Windows で `dotfiles --self-update apply` です (手順 `files` が `%USERPROFILE%\.orca\keybindings.json` を配り直します。`win/README.md` の「Orca の keybindings.json」)。
+
+- **Antigravity (agy) と Codex CLI にも、Claude Code の念押しの hook (nudge) を入れました。** 判定は今の hook (Linux は `nix/files/claude/hooks/` の bash の版、Windows は runner の Rust の版) をそのまま使い、エージェントごとの入出力の形を直すアダプタを挟みます。Linux では agy・Codex とも、pr-assignee (assignee なしで PR を作った)・video-offer (PR を作った・設計を書き出した)・lang (作り始め・依存を足すコマンド) の 3 つを、Windows では Windows の Claude Code と同じく pr-assignee を入れます。Codex は PreToolUse・PostToolUse の `additionalContext` で文脈に文を足せるので、Claude Code と同じ event に置きます (`nix/files/codex/hooks/codex-nudge-adapter.sh`・Windows は `codex-hook pr-assignee-nudge`。video-offer は `apply_patch` の `*** Add File:` を「新しく作った」と読みます)。agy の PostToolUse には文脈に文を差し込む口が無い (出力は道具の結果を差し替える `overwriteResult` だけ) ので、道具の結果は書き換えず、PostToolUse では念押しの文を会話ごとの控え (`<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl`) に書くだけにし、PreInvocation (次にモデルを呼ぶ前) で控えを取り出して消し、同じ文を 1 回にまとめて `injectSteps` の `systemMessage` で差し込みます (`nix/files/agy/hooks/agy-nudge-adapter.sh`・Windows は `agy-hook pr-assignee-nudge` と `agy-hook nudge-inject`)。agy の PreToolUse にも差し込む口が無いので、agy の lang はコマンドを打った後の知らせになります。skill の有る無しはそのエージェントの skill の置き場で見て、lang の文の Claude Code 固有の言い方 (`Skill tool`・`CLAUDE.md`・`.claude/rules`) は、アダプタが渡す `PJP_HOOK_AGENT` で外します。run-through (superpowers の skill を読んだ直後) は、superpowers がまだ agy・Codex に配られていないので入れていません (後の PR で配る予定)。反映は、Linux で `~/dotfiles/setup --update` (home-manager が hook を置き、`bootstrap-agy-hooks.sh`・`bootstrap-codex-hooks.sh` が登録します)、Windows で `dotfiles --self-update apply` (手順 `agy-hooks`・`codex-hooks`) です。Codex は足した hook を `/hooks` で信頼すると動きます (`nix/README.md` の「Antigravity (`agy`) の設定と導入」「Codex CLI の設定と導入」・`win/README.md` の「Claude Code の設定」の念押しの表)。
 
 - **Windows の runner に、cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる手順 `cc-pages` を足しました。** 道具の switch は `windowsCcPages` で、Linux の `dotfiles.ccPages.enable` と同じく all で on、minimum では off です。`win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、`cc-pages.exe --version` が固定した版を名乗るのを確かめてから `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足します。常駐はタスク スケジューラの task (今のユーザーのログオンと 1 分ごと。`cc-pages-serve-<SID>`) で、`conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめます (exe・config.toml・task を替えたら serve を止めて起こし直します)。待ち受けの port はホストの値の `[ccPages] port` (Linux の `dotfiles.ccPages.port`。書かなければ 7777) で、書いたホストだけ `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書きます。同じ port を status line の 📄top (statusLine の command の `--cc-pages-port`) と footer の cc-page の規則にも入れます (`windowsCcPages` によりません)。固定した版は cc-pages の v0.1.1 (amd64・arm64) です。反映は Windows で `dotfiles --self-update apply` です (`win/README.md` の「cc-pages」)。
 
@@ -47,6 +60,31 @@
 - **WSL の setup が repo 直下の `win/` を Windows へ配る仕組み (`dotfiles.wsl.windowsFiles`) をやめ、関わるものを外しました。** Windows の受け持ちは Windows の runner (`win/runner/`。`dotfiles apply`) だけになりました。外したのは module `nix/home/modules/windows-files.nix` (`~/.local/state/dotfiles/windows-files.json`・`windows-sshd.json` と、WSL の PATH の `pjp-google-ime`)・`nix/lib/windows-files.nix`・setup の手順 `nix/scripts/bootstrap-windows-*.sh` (18 本) とその試験・CI の `bootstrap-windows-*.sh --check` の手順・runner の試験のうち WSL の script と突き合わせていたもの・ローカル flake の雛形 (tmp の例と `--initial` の塊) の `windowsFiles` の行です。Windows の道具の switch (`windowsClaudeCode`・`windowsHerdr` など 30 個) は Nix の option から、表 `nix/lib/groups.nix` の Windows の runner だけが読む道具へ移しました (runner の `[tools]` の名前と、`win/runner/groups.json` の既定は変わりません。`nix/groups.md` に「Windows の runner だけが読む道具」の表を足しました)。`dotfiles.wsl.windowsFiles` (下のどの名前も) は書いても評価を止めず、何もせずに「はやめました」と警告します (ホストのファイルから行を消してください)。`dotfiles.wsl.windowsUserName` は 1Password の op-ssh-sign のパスに使うので残ります。op-reason の SSH の中継 (`dotfiles.opReason.sshRelay.enable`) の既定は、`windowsFiles.enable` の条件を外し、all の WSL + 1Password のホストで on になります。依存の更新の skill が読む Windows の固定した版の口は `nix/scripts/windows-pin-updates.sh` (`--candidates`・`--list --json`。setup の手順ではなくなりました) に移しました。runner の受け持ち (`[runner] enable`) は下の項で外しました。ローカル flake の雛形を変えたので、雛形の版の印が変わり、`setup --update` が移す道具 (`local-flake-migrate.sh`) を知らせます。
 
 - **Windows の道具の switch `windowsChrome` (Google Chrome を入っていなければ入れる手順 `chrome`) を設定グループ minimum から外し、既定を all だけ on にしました。** Chrome は winget の `Google.Chrome` (machine スコープの MSI) で入れるので入れるときに UAC の確認が出て、UAC の確認を通せない PC (会社の PC など) では入れられないためです。minimum のホストで Chrome を入れるなら、ホストの値 (dotfiles-private の `win/hosts/*.toml` か手元の `host.toml`) の `[tools]` に `windowsChrome = true` を書いてください (Nix の `dotfiles.wsl.windowsFiles.chrome.enable` の既定も all だけ on)。**minimum で `windowsAgy = true` にしているホストは、`windowsNodejs = true` に加えて `windowsChrome = true` も書く必要があります。** 書かないと、runner は `windowsChrome` を自動で on にせず、ホストの値を読むときに「`[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (…)`」と出して止まります (`dotfiles check`・`dotfiles apply` とも終了コード 2)。入っている Chrome は消しません (runner が見なくなるだけ)。雛形 `win/templates/host.minimum.toml`・`win/README.md` の「ホストの値」「Antigravity (agy)」「Google Chrome」・`nix/groups.md` を新しい既定に合わせました。
+
+- **ハブの panel の Q&A に、本筋を崩さずに答える skill `pjp-hc-hub-panel-qa` を足しました。** ハブの会話で、ユーザーが本筋の横から問うたときに `/pjp-hc-hub-panel-qa <問い>` で呼び、答えを panel (herdr-app の mod `pjp-hub-panel`) の Q&A の節にだけ書きます (子を立てない・repo を直さない・チケットの待ちを変えない)。前の項目への追いの問いは、新しい項目にせず同じ項目に書き足します。配るのは `pjp-hc-hub` と同じホスト (Linux は `herdrCore`・Windows は `herdrHub`) です。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
+
+- **細かな不具合を直しました。** setup の手順 `bootstrap-agent-skills` の script が実行の mode を持たず、`~/dotfiles/setup --self-update --update` で「実行できません」と落ちていたのを直し、`nix/scripts/` の `*.sh` の mode を CI で確かめるようにしました。go が mise の shim のマシンで、手順 `bootstrap-cc-pages` のビルドが cc-pages の clone の `mise.toml` を trust していないと落ちていたのを、そのビルドの間だけ trust して直しました。子に Claude in Chrome を使わせる手順 (`pjp-hc-child` の `references/chrome.md`) に、金融系のサイトは最後にログアウトを押して確かめてからタブを閉じる決まりを足しました。
+
+### 移行手順 (Migration)
+
+ホストの値を書き換えずに済むホストでは、いつもの更新だけで揃います。
+
+1. **更新の実行**:
+   - Linux・WSL・macOS (bash):
+     ```sh
+     ~/dotfiles/setup --self-update --update
+     ```
+   - Windows (PowerShell): **v1.1.0 以前から使っている PC は、初めの 1 回を `dotfiles --self-update` (apply を付けない) にしてから** `dotfiles --self-update apply` を打ちます。開いている `dotfiles` 関数が呼ぶ self-update の script は pull する前の古いもので agent-skills を知らないので、初めから `dotfiles --self-update apply` を打つと、その apply では agent-skills へ移した公開の skill 8 個が片付けられたまま置かれません (もう一度 `dotfiles --self-update apply` を打てば揃います)。
+     ```powershell
+     dotfiles --self-update
+     dotfiles --self-update apply
+     ```
+2. **ホストの値の見直し** (当たるホストだけ):
+   - Windows の設定グループ minimum で `windowsAgy = true` にしているホストは、`[tools]` に `windowsChrome = true` も書きます (`windowsNodejs = true` と同じく)。書かないと `dotfiles check`・`dotfiles apply` が「`[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です`」と出して終了コード 2 で止まります。
+   - Windows のホストの値に `[runner] enable` が残っていれば、行を消します (`[runner] min_version` は残せます)。残っていても止まらず、check と apply が「やめた設定」と警告します。
+   - Nix のホスト (`nix/hosts/*.nix`・ローカル flake) に `dotfiles.wsl.windowsFiles` の行が残っていれば消します。残っていても評価は止まらず、「はやめました」と警告します。
+3. **Codex CLI の hook の信頼**: Codex CLI を使うマシンでは、足した念押しの hook を Codex の `/hooks` で信頼すると動きます。
+4. **要らなくなったものの片付け** (任意): agent-skills の Claude Code の plugin `pjp` は、dotfiles のマシンでは入れません (同じ skill が 2 つ並びます)。claude.ai/code に作った cloud の環境が要らなければ、claude.ai/code の環境の設定で消します。
 
 ## 1.1.0 — 2026-12-08
 

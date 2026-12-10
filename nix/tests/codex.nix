@@ -16,6 +16,7 @@
 #       disabledSkills は pjp-t3-hub のみになる
 #     - 公開 skill (pjp-secrets) は SKILL.md 実体配置され、hc が入り privateSkills が off なら土台 skill (pjp-hc-hub) も
 #       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
+#     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.codex/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
 #     - herdrCore.enable に応じて ~/.codex/skills/hc が張られる (旧 herdr の skill ~/.codex/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)
 #     - claude・agy・codex の 3 つを同時に有効にしても claude-iac-guard.json 等が衝突せず評価できる
@@ -102,6 +103,12 @@ let
     ".codex/hooks/install-iac-guard.sh"
     ".codex/hooks/nix-managed-guard.sh"
     ".codex/hooks/op-reason-guard.sh"
+    # 念押しの hook (nudge) とアダプタ
+    ".codex/hooks/codex-nudge-adapter.sh"
+    ".codex/hooks/pr-assignee-nudge.sh"
+    ".codex/hooks/video-offer-nudge.sh"
+    ".codex/hooks/lang-nudge.sh"
+    ".codex/hooks/run-through-nudge.sh"
   ];
 
   cases = [
@@ -166,6 +173,21 @@ let
         && !(hasFile codexOnly ".codex/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/README.md");
+    }
+    {
+      name = "superpowers の skill (release.json の skills) が ~/.codex/skills/<名前> に pkgs/superpowers の skills/<名前> として張られる";
+      ok =
+        let
+          pin = lib.importJSON ../pkgs/superpowers/release.json;
+        in
+        builtins.all (
+          n:
+          hasFile codexOnly ".codex/skills/${n}"
+          && lib.hasSuffix "-superpowers-skills-${pin.version}/skills/${n}" (
+            toString (files codexOnly).".codex/skills/${n}".source
+          )
+        ) pin.skills
+        && builtins.elem "brainstorming" pin.skills;
     }
     {
       name = "herdrCore.enable に応じて hc の skill が張られ、旧 herdr の skill はどの組でも張らない";

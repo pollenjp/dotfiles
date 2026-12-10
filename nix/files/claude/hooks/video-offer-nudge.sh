@@ -41,6 +41,9 @@
 #
 # scripts/bootstrap-claude-hook.sh が settings.json の hooks.PostToolUse に 2 件足す
 # (matcher Bash + if "Bash(gh pr create *)" と、matcher Write)。
+#
+# Codex CLI (nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが
+# 入力の形を直してこの script を流す (CLAUDE_CONFIG_DIR をそのエージェントの skill の置き場の親にする)。
 
 set -u -o pipefail
 

@@ -103,6 +103,37 @@ pub fn answer(event: &str, fields: &[(&str, &str)]) -> String {
     format!("{}\n", Value::Object(top))
 }
 
+/// skill の名前に使える字か (agy・Codex のアダプタの bash の版の `[A-Za-z0-9._-]`)
+pub fn is_skill_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+}
+
+/// `path` が skill の置き場 `dir` の `<名前>/SKILL.md` なら <名前> (agy のアダプタの bash の版の `startswith($skills) | ltrimstr($skills) |
+/// capture("^(?<n>[A-Za-z0-9._-]+)/SKILL\\.md$")`)。区切りは `/` も `\` も受け、Windows では大文字小文字を区別しない。
+pub fn skill_md_name_under(path: &str, dir: &std::path::Path) -> Option<String> {
+    let norm = |s: &str| {
+        let s = s.replace('\\', "/");
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
+    let base = format!("{}/", norm(&dir.to_string_lossy()).trim_end_matches('/'));
+    let p = path.replace('\\', "/");
+    if !norm(&p).starts_with(&base) {
+        return None;
+    }
+    let rest = &p[base.len()..];
+    let (name, file) = rest.split_once('/')?;
+    let file_ok = if cfg!(windows) {
+        file.eq_ignore_ascii_case("SKILL.md")
+    } else {
+        file == "SKILL.md"
+    };
+    (file_ok && !name.is_empty() && name.chars().all(is_skill_name_char)).then(|| name.to_string())
+}
+
 /// POSIX の `[[:space:]]` (grep の文字の類)。
 pub fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
@@ -174,6 +205,42 @@ pub(crate) mod parity {
         }
         if let Some(d) = cwd {
             c.current_dir(d);
+        }
+        let mut child = c.spawn().expect("bash を起こせない");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} が 0 で終わらない",
+            script.display()
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// bash の script に引数 `args` を付け、stdin に `input` を渡して流し、stdout を返す (`run_bash` の引数つき。cwd は替えない)。
+    pub fn run_bash_args(
+        script: &Path,
+        args: &[&str],
+        input: &str,
+        envs: &[(&str, Option<&str>)],
+    ) -> String {
+        let mut c = Command::new("bash");
+        c.arg(script)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (k, v) in envs {
+            match v {
+                Some(v) => c.env(k, v),
+                None => c.env_remove(k),
+            };
         }
         let mut child = c.spawn().expect("bash を起こせない");
         child

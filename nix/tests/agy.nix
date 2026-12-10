@@ -16,6 +16,7 @@
 #       disabledSkills は pjp-t3-hub のみになる
 #     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-secrets) は張られる。hc が入り
 #       privateSkills が off なら、土台 skill (pjp-hc-hub) も @SKILL_DIR@ を展開して張られる (Linux だけ)
+#     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.gemini/config/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
 #     - herdrCore.enable に応じて ~/.gemini/config/skills/hc が張られる (旧 herdr の skill ~/.gemini/config/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を ~/.gemini/config/skills/ に張らず agy-base-skills.tsv に書く
 {
@@ -97,6 +98,12 @@ let
     ".gemini/antigravity-cli/hooks/install-iac-guard.sh"
     ".gemini/antigravity-cli/hooks/nix-managed-guard.sh"
     ".gemini/antigravity-cli/hooks/op-reason-guard.sh"
+    # 念押しの hook (nudge) とアダプタ
+    ".gemini/antigravity-cli/hooks/agy-nudge-adapter.sh"
+    ".gemini/antigravity-cli/hooks/pr-assignee-nudge.sh"
+    ".gemini/antigravity-cli/hooks/video-offer-nudge.sh"
+    ".gemini/antigravity-cli/hooks/lang-nudge.sh"
+    ".gemini/antigravity-cli/hooks/run-through-nudge.sh"
   ];
 
   cases = [
@@ -165,6 +172,21 @@ let
           || !(lib.hasInfix "@SKILL_DIR@" (files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".text)
         )
         && !(lib.hasInfix "<!-- @agent:" (agentsText agyOnly));
+    }
+    {
+      name = "superpowers の skill (release.json の skills) が ~/.gemini/config/skills/<名前> に pkgs/superpowers の skills/<名前> として張られる";
+      ok =
+        let
+          pin = lib.importJSON ../pkgs/superpowers/release.json;
+        in
+        builtins.all (
+          n:
+          hasFile agyOnly ".gemini/config/skills/${n}"
+          && lib.hasSuffix "-superpowers-skills-${pin.version}/skills/${n}" (
+            toString (files agyOnly).".gemini/config/skills/${n}".source
+          )
+        ) pin.skills
+        && builtins.elem "brainstorming" pin.skills;
     }
     {
       name = "herdrCore.enable に応じて hc の skill が張られ、旧 herdr の skill はどの組でも張らない";

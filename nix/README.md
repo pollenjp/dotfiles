@@ -3528,6 +3528,7 @@ user の `settings.json`（`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の
 ユーザーが「このセッションでは聞かない」（作り始める側では「このセッションでは作らない」）を選ぶと、skill が `${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id>`
 を置き、そのセッションでは会話の圧縮の後も黙る。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PostToolUse` に 2 件（`Bash` + `if: "Bash(gh pr create *)"`・`Write`）足す。
+[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（各節の念押しの表）。
 
 #### 方針を承認したら PR まで走り切らせるフック
 
@@ -3549,6 +3550,10 @@ writing-plans と finishing を条件つきにしているのは、計画だけ�
 （`tool_response.success` が `false`）・壊れた入力では黙る。skill の名前は hook の `if` ではなく
 script の中で見る（`"if": "Skill(…)"` は Claude Code 2.1.299 で発火しなかった）。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PostToolUse` に 1 件（`Skill`）足す。
+[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（superpowers の skill は
+[superpowers を agy・Codex に配る](#superpowers-を-agycodex-に配る) で配る）。どちらにも Skill tool は無く、skill の `SKILL.md` をファイルとして読むので、
+アダプタが「そのエージェントの skill の置き場の `<名前>/SKILL.md` を読んだ」を Skill `<名前>` に直して渡し、script は `PJP_HOOK_AGENT`（`agy`・`codex`）の
+ときに「:」の無い名前を `superpowers:<名前>` と読み、文の正本の場所をそのエージェントの共通の指示（`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md`。同じ節が入っている）にする。
 
 #### 1Password の SSH 承認を知らせるフック
 
@@ -3701,6 +3706,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
   する（skill が呼べなくなり、hook も黙る。dotfiles はこの key を書かない）
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PostToolUse`・`PostToolUseFailure` に 1 件ずつ（`Bash` +
   `if: "Bash(gh pr create *)"`）足す。`gh pr create` の後ろにつないだコマンドが落ちると、Bash は PostToolUseFailure にだけ来る
+- [Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（各節の念押しの表）
 
 #### op.exe の直打ちを止め、承認の拒否のあとは問いを出させるフック
 
@@ -3804,6 +3810,8 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
   読み落とす。32 KB を超える入力は読まない（作り始め・依存を足すコマンドは短く、jq の正規表現が長いコマンドで遅くなるため）
 - PreToolUse の `additionalContext` は tool の結果と一緒に Claude に届くので、PostToolUse と同じ時に読まれ、コマンドの成否によらない
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- [Codex CLI](#codex-cli-の設定と導入) には PreToolUse に、[Antigravity](#antigravity-agy-の設定と導入) には PostToolUse に置く（agy の PreToolUse には文脈に文を差し込む口が無いので、
+  agy ではコマンドを打った後の知らせになる）。どちらも文から Claude Code 固有の言い方（`Skill tool`・`CLAUDE.md`・`.claude/rules`）を外す
 
 #### footer から溢れるリンクを cc-pages の会話のトップページに残すフック
 
@@ -5473,12 +5481,26 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
-  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill
-  - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・statusLine スクリプト
+  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
+  - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・念押しのアダプタ (`agy-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
-  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー 6 件のみ部分管理（他キーと順序を維持、変更時のみ退避）
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー（guard 6 件と念押し 5 件）のみ部分管理（他キーと順序を維持、変更時のみ退避）
+- 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)）の判定をそのまま使い、`agy-nudge-adapter.sh` が入力の形を直して流す（判定は二重に持たない）。
+  agy の PostToolUse には、Claude Code の `additionalContext` に当たる、文脈に文を差し込む口が無い（出力は道具の結果を差し替える `overwriteResult` だけ）。
+  そこで道具の結果は書き換えず、2 段で渡す:
+  1. PostToolUse: アダプタが念押しの文を会話ごとの控え（`<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl`）に 1 行足す
+  2. PreInvocation（キー `dotfiles-nudge-inject`。`agy-nudge-adapter.sh --inject`）: 次にモデルを呼ぶ前に控えを取り出して消し、同じ文を 1 回にまとめて `injectSteps` の `systemMessage` で差し込む
+
+  | 念押し | agy での置き方 | 差がある所 |
+  | --- | --- | --- |
+  | pr-assignee（assignee なしで PR を作った） | PostToolUse（`run_command`） | なし |
+  | video-offer（PR を作った・設計を書き出した） | PostToolUse（`run_command`・`write_to_file`） | `write_to_file` は `Overwrite`・`Append` の無い書き込みを「新しく作った」と読む |
+  | lang（作り始め・依存を足すコマンド） | PostToolUse（`run_command`。`--event PreToolUse`） | agy の PreToolUse にも差し込む口が無いので、**コマンドを打った後**の知らせになる |
+  | run-through（superpowers の skill を読んだ直後） | PostToolUse（`read_file`・`view_file`。キー `dotfiles-run-through-nudge`） | agy に Skill tool は無く、skill の `SKILL.md` を `read_file`（agy 1.5.27 で確かめた）か `view_file` で読む。アダプタは `~/.gemini/config/skills/<名前>/SKILL.md` を頭から（`StartLine` が無いか 1 以下）読んだものを Skill に直す。人が `/<名前>` で呼んだ skill は本文が直に入り道具の呼び出しが無いので、知らせない（Claude Code で人が `/superpowers:…` と打ったときと同じ） |
+
+  skill の有る無しは `~/.gemini/config/skills` で見る（skill が無いマシンでは黙る）。文の中の Claude Code 固有の言い方（`Skill tool` など）は、アダプタが渡す `PJP_HOOK_AGENT=agy` で外す
   - `bootstrap-agy-keybindings.sh` (order 50): `~/.gemini/antigravity-cli/keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみ部分管理（他キーと順序を維持、変更時のみ退避）
   - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
 
@@ -5487,13 +5509,44 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言的な設定一式は `home/modules/codex.nix` が `~/.codex/` に配置する（`dotfiles.codex.enable = true`、`dotfiles.claude.enable = false` のホストでも単独で動く）。
 
 - `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
-- `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill
-- `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト
+- `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
+- `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト、念押しのアダプタ (`codex-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）
-  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse` の `dotfiles-*` コマンド登録のみを部分管理（他設定を保持、変更時のみ退避）
+  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録（`codex-pretool-adapter.sh`・`codex-nudge-adapter.sh` で始まるもの）のみを部分管理（他設定を保持、変更時のみ退避）
+- 念押しの hook（nudge）は、Claude Code の念押しの判定をそのまま使い、`codex-nudge-adapter.sh` がツール名・引数・出力の形を直して流す。
+  Codex の PreToolUse・PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、Claude Code と同じ event・同じ時に届く:
+
+  | 念押し | Codex での置き方 |
+  | --- | --- |
+  | pr-assignee | PostToolUse（シェル: `Bash`・`shell`・`exec_command`・`shell_command`） |
+  | video-offer | PostToolUse（シェルと `apply_patch`。patch の `*** Add File:` を「新しく作った」と読む） |
+  | lang | PreToolUse（シェル） |
+  | run-through | PostToolUse（シェル）。Codex に Skill tool は無く、暗黙に選んだ skill は一覧のパスの `SKILL.md` をシェルで開いて読むので、アダプタはコマンドの中の `<置き場>/skills/<名前>/SKILL.md`（置き場は `~/.codex`・`$CODEX_HOME`・`${CODEX_HOME}` の字か、展開した `${CODEX_HOME:-~/.codex}`）ごとに Skill を作る（`exit_code` が 0 でなければ読めなかったとみる）。人が `$<名前>` で呼んだ skill は本文が直に入り、知らせない |
+
+  skill の有る無しは `${CODEX_HOME:-~/.codex}/skills` で見る。足した hook と中身を変えた hook は、Codex の `/hooks` で信頼すると動く
+
+### superpowers を agy・Codex に配る
+
+Claude Code の superpowers は公式の plugin（[2.1 Claude Code の公式プラグイン](#21-claude-code-の公式プラグイン-手順-41)）で入れる。Antigravity（`agy`）と
+Codex CLI には、superpowers（`obra/superpowers`）の skill を、ほかの skill と同じくそのエージェントの skill の置き場
+（`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/`）に配る（[念押しの run-through](#方針を承認したら-pr-まで走り切らせるフック) の場面も、これで agy・Codex にできる）。
+
+- 版・tag の zip（`https://github.com/obra/superpowers/archive/refs/tags/v<版>.zip`）の SHA-256・配る skill の名前は `nix/pkgs/superpowers/release.json`（Linux と Windows で 1 か所）
+- Linux: `nix/pkgs/superpowers` が zip を落とし、zip の comment の commit（`rev`）と `skills/` の下の名前を `release.json` と照らしてから、skill の dir をそのまま `$out/skills/` に写す。`home/modules/agy.nix`・`codex.nix` がそれを skill の置き場に張る（無効 skill に挙げたものは除く）。`~/dotfiles/setup --update`（home-manager switch）で効く
+- Windows: runner の手順 `agy-superpowers`・`codex-superpowers`（[`win/README.md`](../win/README.md#superpowers-の-skill-agycodex)）
+- skill の本文は書き換えない。upstream の skill は道具に中立に書かれ、`using-superpowers` の `references/antigravity-tools.md`・`codex-tools.md` が読み替えの表（subagent・todo の道具）
+- plugin の名前空間は無いので、skill の名前は素の `brainstorming` などになる（skill の中の `superpowers:<名前>` の書き方は、その skill を指す）
+- upstream は agy 向けに `agy plugin install https://github.com/obra/superpowers`、Codex CLI 向けに公式の plugin の marketplace（`/plugins`）も用意しているが、
+  版を固定できない（Codex は対話の画面でしか入れられない）ので使わない。どちらかで入れると同じ skill が 2 つ並ぶ
+
+版を上げる（手で。依存の更新の拡張 `pjp-dotfiles-deps` は `skip` にして、build の確かめだけ流す）:
+
+1. 公開から 7 日（`nix/release-age.nix` の `minimumReleaseAgeDays`）たった release を選ぶ（`gh api repos/obra/superpowers/releases`）。Claude Code の plugin の版（`claude plugin list`）と揃える
+2. zip を落として SHA-256 を計り、`release.json` の `version`・`published`・`rev`（release の tag の commit）・`sha256` を書き換える
+3. `nix build ./nix#checks.x86_64-linux.superpowers-skills-test` を流す。skill が増えた・減ったら、build が名前の違いを出すので `skills` を直す
 
 ### python3 と uv
 
@@ -5948,7 +6001,7 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 | `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
 | `check` | flake check (aarch64-darwin) | macos-latest | push / PR | aarch64-darwin のビルド |
 | `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
-| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
+| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → git が追う `rust-toolchain.toml` の `channel` がどれも同じか → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
 | `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
 
@@ -5969,6 +6022,10 @@ workflow `.github/workflows/winget-versions.yml` が週 1 回と PR で確かめ
 git が追う `Cargo.lock` の既知の脆弱性は、別の workflow `.github/workflows/cargo-lock-vulns.yml` が、`Cargo.lock`・`Cargo.toml`・受け入れ・
 `nix/flake.lock` を変える PR と main への push、毎朝 6:17 (JST) の定期実行で確かめる (`check-cargo-lock-vulns.sh`。
 [前述](#cargolock-の既知の脆弱性-osv-scanner))。
+
+文字で結ばれた所に付けた印 (`<name>.LINT.IfChange`・`<name>.LINT.ThenChange`) は、別の workflow `.github/workflows/ref-review.yml` が、
+すべての PR と main への push で確かめる (repo の skill `pjp-dotfiles-ref-review` の `check_ifchange.py`。印の書き方と、PR で片方の塊
+だけを変えていないか。決まりは repo の root の `AGENTS.md` の「コメント」「review」)。
 
 ## 検証
 

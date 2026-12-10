@@ -1147,7 +1147,9 @@ brief_call() {
 # hc_child_mark <hc get の JSON>: hc の指揮役の子なら 0。親の端末がある (parent が空でない。hc run で立てた端末) か、label
 # pjp.role が child (claude-skills の pjp child new が付ける。spec §7.5) のどちらか
 hc_child_mark() {
+  # dotfiles-ref.LINT.IfChange(hc-child-mark)
   jq -e '((.parent // "") != "") or ((.labels["pjp.role"] // "") == "child")' <<<"$1" &>/dev/null
+  # dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/op-reason-guard.sh:hc-child-mark)
 }
 
 # where_desc: 「どこから」(hc の端末の address と名前・subagent。どちらも無ければ「hc の外の会話」) を where に入れ、hc の
@@ -1375,11 +1377,13 @@ after() {
     ctx+="subagent の中なので、ユーザーには聞かない。ここまでの結果と、失敗したこと (何を: ${head} の接続先や署名する対象。"
     ctx+="どこから: ${where}。${conn}) を報告に書いて作業を終える。問いは呼び出した会話が出す。"
   else
+    # dotfiles-ref.LINT.IfChange(hc-child-rule)
     if ((hc_child)); then
       rule='この端末は hc の指揮役の子 (hc の親の端末がいるか、label pjp.role=child がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
     else
       rule='hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
     fi
+    # dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/op-reason-guard.sh:hc-child-rule)
     ctx+="1. 何を (${head} の接続先や署名する対象) と、どこから (${where}) を書く。${conn}。"$'\n'
     ctx+="2. 選択肢の問いを出す: ① ${first} (推奨) ② この手順を飛ばして進める ③ ここで止める。① が選ばれたら、同じコマンドを 1 回だけ打ち直す。"$'\n'
     ctx+=${rule}

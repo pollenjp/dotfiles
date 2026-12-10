@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Antigravity (agy) の guard フックと op-reason の SSH の理由の hook を ~/.gemini/config/hooks.json の dotfiles-* キーへ登録する。
+# Antigravity (agy) の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook を ~/.gemini/config/hooks.json の
+# dotfiles-* キーへ登録する。
 #
 # tool: agy (dotfiles.agy.enable)
 #
@@ -11,12 +12,23 @@
 # ## なぜ部分管理するか
 #
 # ~/.gemini/config/hooks.json にはユーザー自身や拡張機能が追加した hook も置かれる。
-# dotfiles が管理する 6 つの guard は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて
+# dotfiles が管理する 6 つの guard と念押しの hook は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて
 # 部分管理し、それ以外のキーと順序を一切変えない。以前 dotfiles が作った dotfiles-* キーで
 # 現在の定義から外れたものは掃除する。
 #
 # 変更があるときだけ既存の hooks.json を hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから
 # 原子的に書き換える。JSON が壊れているときは上書きせずエラー終了する。
+#
+# ## 念押しの hook (nudge)
+#
+# Claude Code の PostToolUse・PreToolUse の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を、
+# agy-nudge-adapter.sh を挟んで PostToolUse に置く (キー dotfiles-pr-assignee-nudge・dotfiles-video-offer-nudge・dotfiles-lang-nudge)。
+# agy の PostToolUse には文脈に文を差し込む口が無いので、アダプタは文を会話ごとの控えに書くだけにし、キー dotfiles-nudge-inject の
+# PreInvocation (agy-nudge-adapter.sh --inject) が次のモデルの呼び出しの前に injectSteps の systemMessage で差し込む。
+# lang-nudge.sh は Claude Code では PreToolUse だが、agy の PreToolUse にも差し込む口が無いので PostToolUse に置き (--event PreToolUse)、
+# コマンドを打った後の知らせになる。run-through-nudge.sh (superpowers の skill を読んだ直後) は、agy に Skill tool が無いので、
+# skill の SKILL.md を読む read_file・view_file に置く (キー dotfiles-run-through-nudge。アダプタが ~/.gemini/config/skills/<名前>/SKILL.md を
+# 読んだものを Skill に直す。superpowers の skill は home-manager が nix/pkgs/superpowers から張る)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook agy。0.10.0 から)
 #
@@ -33,6 +45,7 @@ set -eu -o pipefail
 hooks_json="${HOME}/.gemini/config/hooks.json"
 hooks_dir="${HOME}/.gemini/antigravity-cli/hooks"
 adapter="${hooks_dir}/agy-pretool-adapter.sh"
+nudge_adapter="${hooks_dir}/agy-nudge-adapter.sh"
 
 guards=(
   docs-guard.sh
@@ -43,12 +56,19 @@ guards=(
   op-reason-guard.sh
 )
 
+nudges=(
+  pr-assignee-nudge.sh
+  video-offer-nudge.sh
+  lang-nudge.sh
+  run-through-nudge.sh
+)
+
 if ! command -v jq &>/dev/null; then
   echo "jq が見つかりません。先に home-manager switch を実行してください。" >&2
   exit 1
 fi
 
-for f in "${adapter}" "${guards[@]/#/${hooks_dir}/}"; do
+for f in "${adapter}" "${nudge_adapter}" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
   if [[ ! -x ${f} ]]; then
     echo "フックが配置されていません: ${f}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -89,6 +109,11 @@ cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
 cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
 cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
 cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
+cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
+cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
+cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh" --event PreToolUse)
+cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
+cmd_inject=$(shell_cmd "${nudge_adapter}" --inject)
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない
 op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
@@ -113,6 +138,11 @@ managed_json=$(jq -n \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
+  --arg cmd_pr_assignee "${cmd_pr_assignee}" \
+  --arg cmd_video_offer "${cmd_video_offer}" \
+  --arg cmd_lang "${cmd_lang}" \
+  --arg cmd_run_through "${cmd_run_through}" \
+  --arg cmd_inject "${cmd_inject}" \
   '{
     "dotfiles-docs-guard": {
       "PreToolUse": [
@@ -160,6 +190,43 @@ managed_json=$(jq -n \
           "matcher": "run_command",
           "hooks": [{"type": "command", "command": $cmd_op}]
         }
+      ]
+    },
+    "dotfiles-pr-assignee-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_pr_assignee}]
+        }
+      ]
+    },
+    "dotfiles-video-offer-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "run_command|write_to_file",
+          "hooks": [{"type": "command", "command": $cmd_video_offer}]
+        }
+      ]
+    },
+    "dotfiles-lang-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_lang}]
+        }
+      ]
+    },
+    "dotfiles-run-through-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "read_file|view_file",
+          "hooks": [{"type": "command", "command": $cmd_run_through}]
+        }
+      ]
+    },
+    "dotfiles-nudge-inject": {
+      "PreInvocation": [
+        {"type": "command", "command": $cmd_inject}
       ]
     }
   }

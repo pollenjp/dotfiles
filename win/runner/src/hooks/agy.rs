@@ -4,11 +4,22 @@
 //! PreToolUse JSON を Claude Code 形式 (snake_case) へ変換して既存の Rust guard (`crate::hooks::run`) へ渡し、
 //! `permissionDecision == "deny"` のときだけ `{"decision":"deny","reason":"..."}\n` を返す。
 //! それ以外 (許可・沈黙・対象外ツール・不正 JSON・未知の guard 名) は常に `{"decision":"allow"}\n` を返す。
+//!
+//! 念押しの hook (nudge。`agy-hook pr-assignee-nudge` を PostToolUse、`agy-hook nudge-inject` を PreInvocation に登録する) は、Linux の
+//! `nix/files/agy/hooks/agy-nudge-adapter.sh` に当たる。agy の PostToolUse には文脈に文を差し込む口が無い (出力は overwriteResult だけ) ので、
+//! PostToolUse では入力を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、出た文を会話ごとの控え
+//! (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に 1 行足すだけにする (stdout は `{}`)。PreInvocation (モデルを呼ぶ直前。
+//! 道具の結果を返したあとにも毎回走る) が控えを取り出して消し、同じ文を 1 回にまとめて injectSteps の systemMessage で差し込む
+//! (控えが無ければ `{}`)。控えの形・取り出し方は bash の版と同じ。
+//!
+//! run-through-nudge (`agy-hook run-through-nudge` を PostToolUse の read_file・view_file に登録する) は、agy に Skill tool が無いので、
+//! `~/.gemini/config/skills/<名前>/SKILL.md` を頭から読んだ read_file・view_file を Skill (`tool_input.skill` は <名前>) に直して流す
+//! (`crate::hooks::run_through_nudge::run_for` に `agy` を渡し、素の名前を superpowers:<名前> と読ませる)。bash の版と同じ。
 
 use crate::hooks::{self, field};
 use crate::process::Sys;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Windows の Antigravity に登録する guard 名 (4 件)
 pub const NAMES: [&str; 4] = [
@@ -18,11 +29,32 @@ pub const NAMES: [&str; 4] = [
     "xref-guard",
 ];
 
+/// Windows の Antigravity の PostToolUse に登録する念押しの hook の名前 (Windows の Claude Code に写したもののうち、agy に場面のあるもの。
+/// run-through-nudge は、runner の手順 agy-superpowers が配る superpowers の skill を読んだとき)
+pub const NUDGES: [&str; 2] = ["pr-assignee-nudge", "run-through-nudge"];
+
+/// PreInvocation に登録する、控えを差し込む口の名前
+pub const INJECT: &str = "nudge-inject";
+
 /// allow の JSON 1 行
 pub const ALLOW_JSON: &str = "{\"decision\":\"allow\"}\n";
 
-/// Antigravity の PreToolUse フックを実行し、stdout へ出す JSON 1 行 (改行付き) を返す。
+/// PostToolUse・PreInvocation で何もしないときの JSON 1 行
+pub const EMPTY_JSON: &str = "{}\n";
+
+/// 念押しの控えのファイルの名前 (`<artifactDirectoryPath>\scratch\` の下。Linux の agy-nudge-adapter.sh と同じ)
+pub const PENDING_NAME: &str = "dotfiles-nudge.jsonl";
+
+/// Antigravity の hook を実行し、stdout へ出す JSON 1 行 (改行付き) を返す。guard の名前は PreToolUse、念押しの名前は PostToolUse、
+/// `nudge-inject` は PreInvocation の口。
 pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> String {
+    if name == INJECT {
+        return inject(raw);
+    }
+    if NUDGES.contains(&name) {
+        nudge(name, raw, sys);
+        return EMPTY_JSON.to_string();
+    }
     if !NAMES.contains(&name) {
         return ALLOW_JSON.to_string();
     }
@@ -46,6 +78,162 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> String {
         return format!("{}\n", json!({ "decision": "deny", "reason": reason }));
     }
     ALLOW_JSON.to_string()
+}
+
+/// 入力の artifactDirectoryPath (agy が会話ごとに作る dir)。絶対パスの dir でなければ None
+fn artifact_dir(input: &Value) -> Option<PathBuf> {
+    let dir = PathBuf::from(field(input, &["artifactDirectoryPath"]));
+    (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
+/// PostToolUse: nudge を流し、出た文を控えに足す (失敗はどれも黙って捨てる)。
+fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
+    let Ok(input) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    let Some(dir) = artifact_dir(&input) else {
+        return;
+    };
+    let Some(home) = hooks::home(sys) else {
+        return;
+    };
+    let config = home.join(".gemini").join("config");
+    let Some(claude_input) = to_claude_post_input(&input, "PostToolUse", &config.join("skills"))
+    else {
+        return;
+    };
+    let answer = match name {
+        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config),
+        "run-through-nudge" => hooks::run_through_nudge::run_for(&claude_input, Some("agy")),
+        _ => None,
+    };
+    let Some(answer) = answer else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(answer.trim()) else {
+        return;
+    };
+    let message = field(&parsed, &["hookSpecificOutput", "additionalContext"]);
+    if message.is_empty() {
+        return;
+    }
+    let scratch = dir.join("scratch");
+    if std::fs::create_dir_all(&scratch).is_err() {
+        return;
+    }
+    let line = json!({
+        "nudge": name,
+        "toolCallId": field(&input, &["toolCall", "id"]),
+        "message": message,
+    });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(scratch.join(PENDING_NAME))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// PreInvocation: 控えがあれば取り出して消し、injectSteps の systemMessage にした JSON 1 行を返す (同じ文は 1 回)。無ければ `{}`。
+fn inject(raw: &str) -> String {
+    let Ok(input) = serde_json::from_str::<Value>(raw) else {
+        return EMPTY_JSON.to_string();
+    };
+    let Some(dir) = artifact_dir(&input) else {
+        return EMPTY_JSON.to_string();
+    };
+    let pending = dir.join("scratch").join(PENDING_NAME);
+    if !pending.is_file() {
+        return EMPTY_JSON.to_string();
+    }
+    // 名前を替えてから読む (読んでいる間に足された行は次の控えに入り、次の呼び出しで届く)
+    let taking = dir
+        .join("scratch")
+        .join(format!("{PENDING_NAME}.taking.{}", std::process::id()));
+    if std::fs::rename(&pending, &taking).is_err() {
+        return EMPTY_JSON.to_string();
+    }
+    let text = std::fs::read_to_string(&taking).unwrap_or_default();
+    let _ = std::fs::remove_file(&taking);
+    let mut messages: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(Value::String(m)) = v.get("message")
+            && !m.is_empty()
+            && !messages.contains(m)
+        {
+            messages.push(m.clone());
+        }
+    }
+    if messages.is_empty() {
+        return EMPTY_JSON.to_string();
+    }
+    format!(
+        "{}\n",
+        json!({ "injectSteps": [{ "systemMessage": { "systemMessage": messages.join("\n") } }] })
+    )
+}
+
+/// Antigravity の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ変換する (Linux の agy-nudge-adapter.sh と同じ)。
+/// run_command と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む read_file・view_file だけ
+/// (Windows に写した念押しは pr-assignee-nudge と run-through-nudge)。run_command は `result` (agy が渡す道具の出力の文) を
+/// `tool_response.stdout`、`error` を `error` へ。read_file・view_file は Skill (`tool_input.skill` は <名前>、`tool_response.success` は
+/// error が空か)。session_id に conversationId、subagent の中 (rootConversationId が違う) なら agent_id も渡す。
+pub fn to_claude_post_input(input: &Value, event: &str, skills: &Path) -> Option<Value> {
+    let tc = input.get("toolCall")?.as_object()?;
+    let name = tc.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
+    let conv = field(input, &["conversationId"]);
+    let root = field(input, &["rootConversationId"]);
+    let err = field(input, &["error"]);
+    let mut v = json!({
+        "hook_event_name": event,
+        "cwd": field(input, &["cwd"]),
+        "session_id": conv,
+    });
+    match name {
+        "run_command" => {
+            v["tool_name"] = json!("Bash");
+            v["tool_input"] = json!({ "command": field(&args, &["CommandLine"]) });
+            v["tool_response"] =
+                json!({ "stdout": input.get("result").and_then(Value::as_str).unwrap_or("") });
+            if !err.is_empty() {
+                v["error"] = Value::String(err);
+            }
+        }
+        "read_file" | "view_file" if reads_from_top(&args) => {
+            let path = ["Path", "AbsolutePath"]
+                .iter()
+                .find_map(|k| {
+                    args.get(*k)
+                        .filter(|p| !matches!(p, Value::Null | Value::Bool(false)))
+                })?
+                .as_str()?;
+            let skill = hooks::skill_md_name_under(path, skills)?;
+            v["tool_name"] = json!("Skill");
+            v["tool_input"] = json!({ "skill": skill });
+            v["tool_response"] = json!({ "success": err.is_empty() });
+        }
+        _ => return None,
+    }
+    if !root.is_empty() && !conv.is_empty() && root != conv {
+        v["agent_id"] = Value::String(conv);
+    }
+    Some(v)
+}
+
+/// read_file・view_file を頭から読んだか (`StartLine` が無いか 1 以下。bash の `(($args.StartLine // 1) | tonumber?) // 1) <= 1`)
+fn reads_from_top(args: &Value) -> bool {
+    let start = match args.get("StartLine") {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(1.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(1.0),
+        _ => 1.0,
+    };
+    start <= 1.0
 }
 
 /// パス文字列が絶対パスか (Unix の `/` 始まり・Windows のドライブレターや UNC `\\` 始まり)。
@@ -163,9 +351,426 @@ mod tests {
     //! - MCP の gist ツール名 (mcp_github_create_gist 等) が mcp__ に正規化されて gist-guard で deny になる
     //! - 対象外ツール・壊れた JSON・未知の guard 名は {"decision":"allow"} を返す
     //! - Linux の agy-pretool-adapter.sh + gist-guard.sh と同じ判定を返す (DOTFILES_WIN_BASH_PARITY=1)
+    //! - 念押し: PostToolUse の run_command を Bash (result → tool_response.stdout・error・session_id・subagent の agent_id) に直し、
+    //!   pr-assignee-nudge の文を `<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl` に足して `{}` を返す。skill は
+    //!   `~/.gemini/config/skills` で見る。nudge-inject は控えを injectSteps の systemMessage にして消し (同じ文は 1 回)、2 回目は `{}`
+    //! - 念押し: artifactDirectoryPath が無い・相対・壊れた JSON・対象外のツールでは `{}` で、控えを書かない
+    //! - 念押し: Linux の agy-nudge-adapter.sh + pr-assignee-nudge.sh と同じ文が差し込まれる (DOTFILES_WIN_BASH_PARITY=1)
+    //! - run-through-nudge: `~/.gemini/config/skills/<名前>/SKILL.md` を頭から (StartLine が無いか 1 以下) 読む read_file・view_file
+    //!   (Path・AbsolutePath) を Skill (success は error が空か) に直し、superpowers の 4 つの skill なら `~/.gemini/AGENTS.md` を指す文を控えに
+    //!   足す。置き場の外・途中から読む・subagent の中では足さない。Linux の agy-nudge-adapter.sh + run-through-nudge.sh と同じ文が差し込まれる
+    //!   (DOTFILES_WIN_BASH_PARITY=1)
 
     use super::*;
-    use crate::testutil::FakeSys;
+    use crate::testutil::{FakeSys, TempDir};
+    use std::path::Path;
+
+    fn home_env() -> &'static str {
+        if cfg!(windows) { "USERPROFILE" } else { "HOME" }
+    }
+
+    /// home に agy の pjp-gh-pr-create skill を置いた TempDir と、会話の dir
+    fn nudge_home() -> (TempDir, PathBuf) {
+        let t = TempDir::new("agy-nudge");
+        t.write(
+            "home/.gemini/config/skills/pjp-gh-pr-create/SKILL.md",
+            "x\n",
+        );
+        let brain = t.path().join("brain").join("conv-1");
+        std::fs::create_dir_all(&brain).unwrap();
+        (t, brain)
+    }
+
+    fn post_input(brain: &Path, command: &str, result: &str) -> String {
+        json!({
+            "hookEventName": "PostToolUse",
+            "conversationId": "conv-1",
+            "rootConversationId": "conv-1",
+            "artifactDirectoryPath": brain.to_string_lossy(),
+            "cwd": "C:\\repo",
+            "toolCall": { "id": "call_1", "name": "run_command", "args": { "CommandLine": command } },
+            "result": result,
+            "error": ""
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn converts_post_tool_use_run_command() {
+        let v = to_claude_post_input(
+            &json!({
+                "conversationId": "child", "rootConversationId": "root", "cwd": "/w",
+                "toolCall": { "name": "run_command", "args": { "CommandLine": "gh pr create" } },
+                "result": "out\n", "error": "exit status 1"
+            }),
+            "PostToolUse",
+            Path::new("/h/.gemini/config/skills"),
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "hook_event_name": "PostToolUse", "cwd": "/w", "session_id": "child", "agent_id": "child",
+                "tool_name": "Bash", "tool_input": { "command": "gh pr create" },
+                "tool_response": { "stdout": "out\n" }, "error": "exit status 1"
+            })
+        );
+        assert!(
+            to_claude_post_input(
+                &json!({ "toolCall": { "name": "write_to_file", "args": { "TargetFile": "a" } } }),
+                "PostToolUse",
+                Path::new("/h/.gemini/config/skills")
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn nudge_records_then_inject_delivers_once() {
+        let (t, brain) = nudge_home();
+        let sys = FakeSys::new(|_| unreachable!())
+            .with_env(home_env(), &t.path().join("home").to_string_lossy());
+        let out = run(
+            "pr-assignee-nudge",
+            &post_input(
+                &brain,
+                "gh pr create -t x -b y",
+                "Command exited with code 0.\n\nhttps://github.com/o/r/pull/7\n",
+            ),
+            &sys,
+        );
+        assert_eq!(out, EMPTY_JSON);
+        // 同じ文がもう 1 行あっても 1 回だけ差し込む
+        let _ = run(
+            "pr-assignee-nudge",
+            &post_input(
+                &brain,
+                "gh pr create -t x -b y",
+                "https://github.com/o/r/pull/7\n",
+            ),
+            &sys,
+        );
+        let pending = brain.join("scratch").join(PENDING_NAME);
+        assert_eq!(
+            std::fs::read_to_string(&pending).unwrap().lines().count(),
+            2
+        );
+
+        let inject_input = json!({ "hookEventName": "PreInvocation", "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+        let out = run(INJECT, &inject_input, &sys);
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.starts_with("[assignee]") && text.contains("https://github.com/o/r/pull/7"),
+            "{text}"
+        );
+        assert!(!text.contains('\n'), "同じ文は 1 回: {text}");
+        assert_eq!(v.as_object().unwrap().len(), 1);
+        assert!(!pending.exists());
+        assert_eq!(run(INJECT, &inject_input, &sys), EMPTY_JSON);
+        let left: Vec<_> = std::fs::read_dir(brain.join("scratch")).unwrap().collect();
+        assert!(left.is_empty(), "取り出しの一時ファイルを残さない");
+    }
+
+    #[test]
+    fn nudge_is_quiet_on_bad_input() {
+        let (t, brain) = nudge_home();
+        let sys = FakeSys::new(|_| unreachable!())
+            .with_env(home_env(), &t.path().join("home").to_string_lossy());
+        let pending = brain.join("scratch").join(PENDING_NAME);
+        for input in [
+            "not json".to_string(),
+            r#"{"artifactDirectoryPath":"rel\\dir","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr create"}},"result":"https://github.com/o/r/pull/1"}"#.to_string(),
+            json!({ "artifactDirectoryPath": brain.to_string_lossy(), "toolCall": { "name": "view_file", "args": {} } }).to_string(),
+            post_input(&brain, "gh pr create -a @me", "https://github.com/o/r/pull/1\n"),
+        ] {
+            assert_eq!(run("pr-assignee-nudge", &input, &sys), EMPTY_JSON, "{input}");
+            assert!(!pending.exists(), "{input}");
+        }
+        assert_eq!(run(INJECT, "not json", &sys), EMPTY_JSON);
+        assert_eq!(
+            run(
+                INJECT,
+                r#"{"artifactDirectoryPath":"/nonexistent/x"}"#,
+                &sys
+            ),
+            EMPTY_JSON
+        );
+        // skill が無ければ黙る
+        let bare = TempDir::new("agy-nudge-bare");
+        let sys =
+            FakeSys::new(|_| unreachable!()).with_env(home_env(), &bare.path().to_string_lossy());
+        let _ = run(
+            "pr-assignee-nudge",
+            &post_input(&brain, "gh pr create", "https://github.com/o/r/pull/1\n"),
+            &sys,
+        );
+        assert!(!pending.exists());
+    }
+
+    /// Linux の agy-nudge-adapter.sh + pr-assignee-nudge.sh と同じ文が差し込まれる
+    fn read_input(brain: &Path, tool: &str, args: Value, extra: Value) -> String {
+        let mut v = json!({
+            "hookEventName": "PostToolUse",
+            "conversationId": "conv-1",
+            "rootConversationId": "conv-1",
+            "artifactDirectoryPath": brain.to_string_lossy(),
+            "cwd": "/repo",
+            "toolCall": { "id": "call_2", "name": tool, "args": args },
+            "result": "Showing lines 1-10",
+            "error": ""
+        });
+        if let (Value::Object(m), Value::Object(e)) = (&mut v, extra) {
+            m.extend(e);
+        }
+        v.to_string()
+    }
+
+    #[test]
+    fn converts_skill_md_reads() {
+        let skills = Path::new("/h/.gemini/config/skills");
+        let conv = |tool: &str, args: Value, extra: Value| {
+            let mut v = json!({ "conversationId": "c", "rootConversationId": "c", "cwd": "/w", "error": "",
+                "toolCall": { "name": tool, "args": args } });
+            if let (Value::Object(m), Value::Object(e)) = (&mut v, extra) {
+                m.extend(e);
+            }
+            to_claude_post_input(&v, "PostToolUse", skills)
+        };
+        assert_eq!(
+            conv(
+                "read_file",
+                json!({ "Path": "/h/.gemini/config/skills/brainstorming/SKILL.md", "StartLine": 1, "EndLine": 100 }),
+                json!({})
+            ),
+            Some(json!({
+                "hook_event_name": "PostToolUse", "cwd": "/w", "session_id": "c",
+                "tool_name": "Skill", "tool_input": { "skill": "brainstorming" }, "tool_response": { "success": true }
+            }))
+        );
+        let v = conv(
+            "view_file",
+            json!({ "AbsolutePath": "/h/.gemini/config/skills/writing-plans/SKILL.md" }),
+            json!({ "error": "no such file" }),
+        )
+        .unwrap();
+        assert_eq!(v["tool_response"]["success"], false);
+        for args in [
+            json!({ "Path": "/h/.gemini/config/skills/brainstorming/SKILL.md", "StartLine": 101 }),
+            json!({ "Path": "/h/.gemini/config/skills/brainstorming/references/x.md" }),
+            json!({ "Path": "/repo/.agents/skills/brainstorming/SKILL.md" }),
+            json!({ "Path": 3 }),
+        ] {
+            assert!(
+                conv("read_file", args.clone(), json!({})).is_none(),
+                "{args}"
+            );
+        }
+        if cfg!(windows) {
+            let v = to_claude_post_input(
+                &json!({ "toolCall": { "name": "read_file", "args": { "Path": r"c:\users\a\.gemini\config\skills\brainstorming\SKILL.md" } } }),
+                "PostToolUse",
+                Path::new(r"C:\Users\a\.gemini\config\skills"),
+            )
+            .unwrap();
+            assert_eq!(v["tool_input"]["skill"], "brainstorming");
+        }
+    }
+
+    #[test]
+    fn run_through_records_skill_md_reads() {
+        let (t, brain) = nudge_home();
+        let home = t.path().join("home");
+        let sys = FakeSys::new(|_| unreachable!()).with_env(home_env(), &home.to_string_lossy());
+        let skills = home.join(".gemini").join("config").join("skills");
+        let md = |n: &str| {
+            skills
+                .join(n)
+                .join("SKILL.md")
+                .to_string_lossy()
+                .into_owned()
+        };
+        let pending = brain.join("scratch").join(PENDING_NAME);
+        // subagent の中・4 つ以外の skill では足さない
+        for input in [
+            read_input(
+                &brain,
+                "read_file",
+                json!({ "Path": md("brainstorming") }),
+                json!({ "rootConversationId": "conv-0" }),
+            ),
+            read_input(
+                &brain,
+                "read_file",
+                json!({ "Path": md("test-driven-development") }),
+                json!({}),
+            ),
+        ] {
+            assert_eq!(run("run-through-nudge", &input, &sys), EMPTY_JSON);
+            assert!(!pending.exists(), "{input}");
+        }
+        let out = run(
+            "run-through-nudge",
+            &read_input(
+                &brain,
+                "read_file",
+                json!({ "Path": md("brainstorming"), "StartLine": 1 }),
+                json!({}),
+            ),
+            &sys,
+        );
+        assert_eq!(out, EMPTY_JSON);
+        let inject_input = json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+        let v: Value = serde_json::from_str(run(INJECT, &inject_input, &sys).trim()).unwrap();
+        let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.starts_with("[走り切り] superpowers:brainstorming を読んだ。"),
+            "{text}"
+        );
+        assert!(text.contains("(~/.gemini/AGENTS.md「"), "{text}");
+    }
+
+    #[test]
+    fn run_through_parity_with_linux_adapter() {
+        if !hooks::parity::available() {
+            return;
+        }
+        let adapter = hooks::parity::repo_file("nix/files/agy/hooks/agy-nudge-adapter.sh");
+        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/run-through-nudge.sh");
+        let nudge_arg = nudge_sh.to_string_lossy().into_owned();
+        let cases: [(&str, &str, Value, Value); 6] = [
+            (
+                "read_file",
+                "brainstorming",
+                json!({ "StartLine": 1, "EndLine": 100 }),
+                json!({}),
+            ),
+            ("view_file", "writing-plans", json!({}), json!({})),
+            (
+                "read_file",
+                "using-git-worktrees",
+                json!({ "StartLine": "1" }),
+                json!({}),
+            ),
+            (
+                "read_file",
+                "finishing-a-development-branch",
+                json!({}),
+                json!({ "error": "denied" }),
+            ),
+            (
+                "read_file",
+                "brainstorming",
+                json!({ "StartLine": 40 }),
+                json!({}),
+            ),
+            ("read_file", "systematic-debugging", json!({}), json!({})),
+        ];
+        for (tool, skill, more, extra) in cases {
+            let input_for = |home: &Path, brain: &Path| {
+                let path = home
+                    .join(".gemini/config/skills")
+                    .join(skill)
+                    .join("SKILL.md")
+                    .to_string_lossy()
+                    .into_owned();
+                let key = if tool == "view_file" {
+                    "AbsolutePath"
+                } else {
+                    "Path"
+                };
+                let mut args = json!({ key: path });
+                if let (Value::Object(m), Value::Object(e)) = (&mut args, more.clone()) {
+                    m.extend(e);
+                }
+                read_input(brain, tool, args, extra.clone())
+            };
+            let (t, brain) = nudge_home();
+            let home = t.path().join("home");
+            let home_s = home.to_string_lossy().into_owned();
+            let envs = [("HOME", Some(home_s.as_str()))];
+            let out = hooks::parity::run_bash_args(
+                &adapter,
+                &[&nudge_arg],
+                &input_for(&home, &brain),
+                &envs,
+            );
+            assert_eq!(out.trim(), "{}");
+            let inject_input =
+                json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+            let linux = hooks::parity::run_bash_args(&adapter, &["--inject"], &inject_input, &envs);
+            let (t2, brain2) = nudge_home();
+            let home2 = t2.path().join("home");
+            let sys =
+                FakeSys::new(|_| unreachable!()).with_env(home_env(), &home2.to_string_lossy());
+            assert_eq!(
+                run("run-through-nudge", &input_for(&home2, &brain2), &sys),
+                EMPTY_JSON
+            );
+            let inject_input2 =
+                json!({ "artifactDirectoryPath": brain2.to_string_lossy() }).to_string();
+            let ours = run(INJECT, &inject_input2, &sys);
+            assert_eq!(
+                hooks::parity::parsed(&ours),
+                hooks::parity::parsed(&linux),
+                "{tool} {skill} {more} {extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn nudge_parity_with_linux_adapter() {
+        if !hooks::parity::available() {
+            return;
+        }
+        let adapter = hooks::parity::repo_file("nix/files/agy/hooks/agy-nudge-adapter.sh");
+        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/pr-assignee-nudge.sh");
+        let nudge_arg = nudge_sh.to_string_lossy().into_owned();
+        for (cmd, result) in [
+            ("gh pr create -t x -b y", "https://github.com/o/r/pull/3\n"),
+            (
+                "gh pr create -t x -a @me",
+                "https://github.com/o/r/pull/3\n",
+            ),
+            (
+                "gh pr create -t x",
+                "https://github.com/o/r/pull/3\npull request update failed\n",
+            ),
+            ("git status", "On branch main\n"),
+        ] {
+            let input_for = |brain: &Path| post_input(brain, cmd, result);
+            // Linux の版
+            let (t, brain) = nudge_home();
+            let home = t.path().join("home").to_string_lossy().into_owned();
+            let envs = [("HOME", Some(home.as_str()))];
+            let out =
+                hooks::parity::run_bash_args(&adapter, &[&nudge_arg], &input_for(&brain), &envs);
+            assert_eq!(out.trim(), "{}");
+            let inject_input =
+                json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+            let linux = hooks::parity::run_bash_args(&adapter, &["--inject"], &inject_input, &envs);
+            // Rust の版 (別の会話の dir で)
+            let (t2, brain2) = nudge_home();
+            let sys = FakeSys::new(|_| unreachable!())
+                .with_env(home_env(), &t2.path().join("home").to_string_lossy());
+            assert_eq!(
+                run("pr-assignee-nudge", &input_for(&brain2), &sys),
+                EMPTY_JSON
+            );
+            let inject_input2 =
+                json!({ "artifactDirectoryPath": brain2.to_string_lossy() }).to_string();
+            let ours = run(INJECT, &inject_input2, &sys);
+            assert_eq!(
+                hooks::parity::parsed(&ours),
+                hooks::parity::parsed(&linux),
+                "{cmd}"
+            );
+        }
+    }
 
     #[test]
     fn converts_file_and_command_tools() {

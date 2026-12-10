@@ -599,7 +599,9 @@ child_mark() {
   [[ -n ${HC_TERMINAL_ID:-} ]] || return 1
   command -v hc &>/dev/null || return 1
   got=$(timeout 2 hc get "${HC_TERMINAL_ID}" --json </dev/null 2>/dev/null) || return 1
+  # dotfiles-ref.LINT.IfChange(hc-child-mark)
   jq -e '((.parent // "") != "") or ((.labels["pjp.role"] // "") == "child")' <<<"${got}" &>/dev/null || return 1
+  # dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/ssh-agent-notice.sh:hc-child-mark)
   return 0
 }
 
@@ -707,11 +709,13 @@ after() {
     ctx+="subagent の中なので、ユーザーには聞かない。ここまでの結果と、${desc}こと (何を: ${command}。なぜ: ${reason}。"
     ctx+="どこから: ${where}) を報告に書いて作業を終える。問いは呼び出した会話が出す。"
   else
+    # dotfiles-ref.LINT.IfChange(hc-child-rule)
     if child_mark; then
       rule='この端末は hc の指揮役の子 (hc の親の端末がいるか、label pjp.role=child がある) なので、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。'
     else
       rule='hc の指揮役から依頼を受けて動いている子は、AskUserQuestion を使わず、問いと選択肢を書いてターンを終える (指揮役がユーザーに聞く)。それ以外は AskUserQuestion で聞く。'
     fi
+    # dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/ssh-agent-notice.sh:hc-child-rule)
     ctx+="1. 何を (${command}) と、なぜ (理由「${reason}」) と、どこから (${where}) を書く。"$'\n'
     ctx+="2. 選択肢の問いを出す: ① ${first} (推奨) ② この手順を飛ばして進める ③ ここで止める。① が選ばれたら、同じ op を 1 回だけ打ち直す。"$'\n'
     ctx+=${rule}

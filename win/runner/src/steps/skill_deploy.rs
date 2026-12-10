@@ -10,6 +10,8 @@
 //! - 移行時の安全な置き換え: 以前張っていた自管理 junction / symlink があれば、**リンク先の実体ディレクトリの中身を
 //!   絶対に消さずリンク自体だけを `remove_link` で外して**実体ディレクトリへ置き換える
 //! - 管理記録 (`Linker::records`) に無い未管理ファイルや、外部を指すリンクには一切触らない
+//! - そのまま写す形 ([`sync_skills_verbatim`]。superpowers のように dotfiles の外の skill を配る手順が使う): `metadata.pjp-targets` を見ず、
+//!   skill の dir の全部のファイルを中身を変えずに実体ファイルとして書く (junction は張らない)。移行・記録・掃除は上と同じ
 
 use super::Mode;
 use super::linker::Linker;
@@ -20,6 +22,13 @@ use crate::link::{is_link, link_target, remove_link, same_path};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// 配り方: 対象エージェント向けに展開するか、中身を変えずに写すか
+#[derive(Clone, Copy)]
+enum Style {
+    Render(Agent),
+    Verbatim,
+}
+
 /// `src_root/skills/*` を対象エージェント `agent` 向けに展開して `dest_skills` へ配置し、不要な管理対象を掃除する。
 pub fn sync_skills(
     ctx: &mut Ctx,
@@ -28,6 +37,16 @@ pub fn sync_skills(
     src_root: &Path,
     dest_skills: &Path,
 ) {
+    sync_with(ctx, w, Style::Render(agent), src_root, dest_skills);
+}
+
+/// `src_root/skills/*` (SKILL.md のある dir) の全部のファイルを、中身を変えずに `dest_skills` へ写し、不要な管理対象を掃除する
+/// (dotfiles の外の skill。`metadata.pjp-targets` は見ない)。
+pub fn sync_skills_verbatim(ctx: &mut Ctx, w: &mut Linker, src_root: &Path, dest_skills: &Path) {
+    sync_with(ctx, w, Style::Verbatim, src_root, dest_skills);
+}
+
+fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_skills: &Path) {
     if is_link(dest_skills) {
         w.skip(
             ctx,
@@ -74,19 +93,21 @@ pub fn sync_skills(
                     continue;
                 }
             };
-            let supports = match agent_render::skill_supports_target(&skill_md_raw, agent) {
-                Ok(b) => b,
-                Err(e) => {
-                    w.fail(ctx, format!("{label}/SKILL.md: {e}"));
+            if let Style::Render(agent) = style {
+                let supports = match agent_render::skill_supports_target(&skill_md_raw, agent) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        w.fail(ctx, format!("{label}/SKILL.md: {e}"));
+                        continue;
+                    }
+                };
+                if !supports {
                     continue;
                 }
-            };
-            if !supports {
-                continue;
             }
 
             let dest_dir = dest_skills.join(&name);
-            let is_claude_plugin = agent == Agent::Claude
+            let is_claude_plugin = matches!(style, Style::Render(Agent::Claude))
                 && skill_src
                     .join(".claude-plugin")
                     .join("plugin.json")
@@ -150,6 +171,37 @@ pub fn sync_skills(
                 w.skip(ctx, format!("{label} (ファイルが既にある)"));
                 continue;
             }
+
+            let Style::Render(agent) = style else {
+                // そのまま写す: skill の dir の全部のファイル
+                let mut files = Vec::new();
+                if let Err(e) = collect_files(&skill_src, &skill_src, &mut files) {
+                    w.fail(ctx, format!("{label} が読めない ({e})"));
+                    continue;
+                }
+                let mut planned: Vec<(PathBuf, Vec<u8>, String)> = Vec::new();
+                let mut failed = false;
+                for rel in files {
+                    let file_label =
+                        format!("{label}/{}", rel.to_string_lossy().replace('\\', "/"));
+                    match std::fs::read(skill_src.join(&rel)) {
+                        Ok(bytes) => planned.push((dest_dir.join(&rel), bytes, file_label)),
+                        Err(e) => {
+                            w.fail(ctx, format!("{file_label} が読めない ({e})"));
+                            failed = true;
+                            break;
+                        }
+                    }
+                }
+                if failed {
+                    continue;
+                }
+                for (dest_file, bytes, file_label) in planned {
+                    w.copy_bytes(ctx, &bytes, &dest_file, &file_label);
+                    kept_files.insert(dest_file);
+                }
+                continue;
+            };
 
             // レンダリングと配置対象の収集
             let skill_dir = agent_render::skill_dir_str(&skill_src);

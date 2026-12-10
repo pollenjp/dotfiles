@@ -49,6 +49,7 @@ pub mod notion_tokens;
 pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
+pub mod orca_settings;
 pub mod pending;
 pub mod pin_updates;
 pub mod pjp;
@@ -65,9 +66,11 @@ pub mod ssh_known_hosts;
 pub mod sshd_allow;
 pub mod sshd_keys;
 pub mod starship_init;
+pub mod superpowers_skills;
 pub mod t3_code_settings;
 pub mod terminal;
 pub mod tool_skill;
+pub mod user_env;
 pub mod user_path;
 
 use crate::agent_render::Agent;
@@ -245,6 +248,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(agent_skills::AgentSkills(Agent::Claude)),
         Box::new(agent_skills::AgentSkills(Agent::Agy)),
         Box::new(agent_skills::AgentSkills(Agent::Codex)),
+        // superpowers の skill を agy・Codex へ配る (Windows にしか無い手順。Linux は home-manager の nix/pkgs/superpowers)
+        Box::new(superpowers_skills::SuperpowersSkills(Agent::Agy)),
+        Box::new(superpowers_skills::SuperpowersSkills(Agent::Codex)),
         // ハブと子の道具 (nix/pkgs/pjp-tools) の exe を、key ごとの Release から落として dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/124_*)。手順 pjp・hc-hub より先
         Box::new(pjp_tools::PjpTools),
@@ -318,6 +324,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする (Windows にしか無い手順。Discord を入れるのは ensure の手順
         // discord。dotfiles-private の docs/superpowers/specs/2026-12-09-win-discord-settings-design.md)
         Box::new(discord_settings::DiscordSettings),
+        // Orca の匿名の使用状況データの送信を切るユーザー環境変数 (Windows にしか無い手順。Orca を入れるのは ps1 の手順 orca。dotfiles-private の
+        // docs/adr/154_win_orca_telemetry_env_*)
+        Box::new(orca_settings::OrcaSettings),
     ];
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
@@ -385,6 +394,8 @@ mod tests {
                 (51, "agy-agent-skills"),
                 (51, "claude-agent-skills"),
                 (51, "codex-agent-skills"),
+                (52, "agy-superpowers"),
+                (52, "codex-superpowers"),
                 (54, "pjp-tools"),
                 (55, "notion-tokens"),
                 (55, "pjp"),
@@ -440,6 +451,7 @@ mod tests {
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
+                (98, "orca-settings"),
                 (98, "t3-code-settings"),
                 (99, "agent-selector"),
                 (99, "cc-pages"),

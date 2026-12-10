@@ -43,12 +43,14 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
   dotfiles-win claude-statusline [--cc-pages-port <port>] Claude Code の status line (同じ口。📄top の cc-pages の port は既定 7777。
                                                           ホストの値の [ccPages] port を書いたホストだけ claude-statusline が足す)
-  dotfiles-win agy-hook <名前>                            Antigravity (agy) の PreToolUse hook (stdin の camelCase JSON を読む。
+  dotfiles-win agy-hook <名前>                            Antigravity (agy) の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse、
+                                                          nudge-inject は PreInvocation。stdin の camelCase JSON を読む。
                                                           agy-files が写した %USERPROFILE%\\.gemini\\config\\hooks\\dotfiles-agy.exe を hooks.json が呼ぶ口)
   dotfiles-win agy-statusline [--cc-pages-port <port>]    Antigravity (agy) の status line (同じ口。port は claude-statusline と同じ)
   agy-git.exe [引数…]                                     この exe の写し (agy-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して agy.exe を起こす
-  dotfiles-win codex-hook <名前>                          Codex CLI の PreToolUse hook (stdin の JSON を読む。codex-files が写した
+  dotfiles-win codex-hook <名前>                          Codex CLI の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse。
+                                                          stdin の JSON を読む。codex-files が写した
                                                           %USERPROFILE%\\.codex\\hooks\\dotfiles-codex.exe を hooks.json が呼ぶ口)
   codex-git.exe [引数…]                                   この exe の写し (codex-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して codex.exe を起こす

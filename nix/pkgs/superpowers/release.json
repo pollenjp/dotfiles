@@ -1,0 +1,24 @@
+{
+  "comment": "dotfiles が Antigravity (agy) と Codex CLI に配る superpowers (obra/superpowers) の skill の固定した版。配布物は GitHub の tag の zip (https://github.com/obra/superpowers/archive/refs/tags/v<version>.zip) で、sha256 はその zip の値、rev は zip の comment に入る commit。skills は配る skill の名前 (zip の superpowers-<version>/skills/ の下の dir と同じでなければ、Nix の build と Windows の runner が止まる)。読むのは nix/pkgs/superpowers (Linux の home-manager)・win/runner の手順 agy-superpowers・codex-superpowers (Windows)。上げ方は nix/README.md の「superpowers を agy・Codex に配る」",
+  "version": "7.0.2",
+  "published": "2026-11-03T22:17:54Z",
+  "rev": "22f0b463e7a5e579904dd6211a520321035526f7",
+  "sha256": "545c2ed04b1d690c17dc9cec6c87dfb409f885c9e809f29b85fe886449ad1ff0",
+  "skills": [
+    "brainstorming",
+    "diagnosing-superpowers",
+    "dispatching-parallel-agents",
+    "executing-plans",
+    "finishing-a-development-branch",
+    "receiving-code-review",
+    "requesting-code-review",
+    "subagent-driven-development",
+    "systematic-debugging",
+    "test-driven-development",
+    "using-git-worktrees",
+    "using-superpowers",
+    "verification-before-completion",
+    "writing-plans",
+    "writing-skills"
+  ]
+}

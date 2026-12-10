@@ -1,6 +1,12 @@
 //! agy-hooks (order 50): Windows の Antigravity (`agy`) の `%USERPROFILE%\.gemini\config\hooks.json` に、
-//! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の 4 つの guard を `dotfiles-*` トップレベルキーで部分管理する。
-//! Linux の `nix/scripts/bootstrap-agy-hooks.sh` に当たる。
+//! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の 4 つの guard と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
+//! 部分管理する。Linux の `nix/scripts/bootstrap-agy-hooks.sh` に当たる。
+//!
+//! 念押しは Windows の Claude Code に写したもののうち agy に場面のある pr-assignee-nudge と run-through-nudge: キー `dotfiles-pr-assignee-nudge` の
+//! PostToolUse (matcher `run_command`) に `agy-hook pr-assignee-nudge`、キー `dotfiles-run-through-nudge` の PostToolUse (matcher
+//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む) に `agy-hook run-through-nudge` (どちらも文を会話ごとの
+//! 控えに書く) を、キー `dotfiles-nudge-inject` の PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で
+//! 差し込む) を置く (agy の PostToolUse には文脈に文を差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
 //!
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
@@ -43,6 +49,23 @@ pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
         "install-iac-guard",
     ),
 ];
+
+/// 念押しの hook: `(トップレベルキー, PostToolUse の matcher, hook 名)`
+pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
+    (
+        "dotfiles-pr-assignee-nudge",
+        "run_command",
+        "pr-assignee-nudge",
+    ),
+    (
+        "dotfiles-run-through-nudge",
+        "read_file|view_file",
+        "run-through-nudge",
+    ),
+];
+
+/// 念押しの控えを差し込む PreInvocation の hook のキー
+pub const INJECT_KEY: &str = "dotfiles-nudge-inject";
 
 /// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-op-reason-guard・dotfiles-xref-guard より前に流れる)
 pub const OP_REASON_KEY: &str = "dotfiles-op-reason";
@@ -99,7 +122,8 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
-/// `dotfiles-*` 以外のキーと順序を保持し、4 件の `dotfiles-*` エントリ (と、`op` があれば op-reason の hook) を反映した JSON を返す。
+/// `dotfiles-*` 以外のキーと順序を保持し、4 件の guard と念押しの `dotfiles-*` エントリ (と、`op` があれば op-reason の hook) を反映した
+/// JSON を返す。
 /// `op` は置く op-reason の hook の op-reason.exe (引用符なしで書けるパス。None なら置かない)
 pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OValue, String> {
     let OValue::Object(entries) = before else {
@@ -126,6 +150,42 @@ pub fn with_hooks(before: &OValue, exe: &Path, op: Option<&Path>) -> Result<OVal
         let body = OValue::Object(vec![("PreToolUse".to_string(), OValue::Array(vec![group]))]);
         out.push(((*key).to_string(), body));
     }
+    for (key, matcher, nudge) in NUDGE_REGISTRATIONS {
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(hook_command(exe, nudge)?),
+            ),
+        ]);
+        let group = OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String((*matcher).to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]);
+        let body = OValue::Object(vec![(
+            "PostToolUse".to_string(),
+            OValue::Array(vec![group]),
+        )]);
+        out.push(((*key).to_string(), body));
+    }
+    // PreInvocation は matcher の組を持たない (handler を直に並べる)
+    let inject = OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        (
+            "command".to_string(),
+            OValue::String(hook_command(exe, crate::hooks::agy::INJECT)?),
+        ),
+    ]);
+    out.push((
+        INJECT_KEY.to_string(),
+        OValue::Object(vec![(
+            "PreInvocation".to_string(),
+            OValue::Array(vec![inject]),
+        )]),
+    ));
     if let Some(op_exe) = op {
         let hook = OValue::Object(vec![
             ("type".to_string(), OValue::String("command".to_string())),
@@ -158,7 +218,7 @@ impl Step for AgyHooks {
         StepInfo {
             id: "agy-hooks",
             order: 50,
-            title: "Antigravity (agy) の ~/.gemini/config/hooks.json の dotfiles-* キーへ 4 件の guard を登録する",
+            title: "Antigravity (agy) の ~/.gemini/config/hooks.json の dotfiles-* キーへ 4 件の guard と念押しの hook を登録する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
         }
@@ -237,7 +297,10 @@ impl Step for AgyHooks {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            let count = REGISTRATIONS.len() + usize::from(resolved_op.is_some());
+                            let count = REGISTRATIONS.len()
+                                + NUDGE_REGISTRATIONS.len()
+                                + 1
+                                + usize::from(resolved_op.is_some());
                             ctx.say(format!(
                                 "登録しました: {shown} の dotfiles-* フック ({count} 件)"
                             ));
@@ -269,6 +332,9 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 新規作成で 4 件の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
+    //! - 念押し: dotfiles-pr-assignee-nudge の PostToolUse (matcher run_command) に `agy-hook pr-assignee-nudge`、dotfiles-nudge-inject の
+    //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。dotfiles-run-through-nudge の PostToolUse (matcher read_file|view_file) に
+    //!   `agy-hook run-through-nudge` を置く
     //! - ユーザー定義キーと順序を維持し、古い dotfiles-* キーや旧引用符付き形式を差し替え、変更時にバックアップを作成する
     //! - 空白入りホームでは 8.3 短縮パスを使い、8.3 取得不可時は hooks\dotfiles-agy.exe 相対パスへフォールバックする
     //! - 壊れた JSON は上書きせず Failed になる
@@ -311,6 +377,23 @@ mod tests {
         );
         assert!(!cmd.contains('"'));
         assert_eq!(with_hooks(&after, exe, None).unwrap().to_value(), v);
+
+        // 念押しの hook
+        assert_eq!(
+            v["dotfiles-pr-assignee-nudge"],
+            serde_json::json!({"PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
+                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook pr-assignee-nudge"}]}]})
+        );
+        assert_eq!(
+            v["dotfiles-nudge-inject"],
+            serde_json::json!({"PreInvocation": [{"type": "command",
+                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook nudge-inject"}]})
+        );
+        assert_eq!(
+            v["dotfiles-run-through-nudge"],
+            serde_json::json!({"PostToolUse": [{"matcher": "read_file|view_file", "hooks": [{"type": "command",
+                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook run-through-nudge"}]}]})
+        );
 
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
         assert!(

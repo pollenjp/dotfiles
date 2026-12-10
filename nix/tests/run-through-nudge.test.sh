@@ -15,6 +15,8 @@
 #   - tool_response に success が無い入力でも知らせる
 #   - それ以外 (他の skill・plugin の名前が無い / 違う同名の skill・Skill 以外の tool) では黙る
 #   - subagent の中・読み込みに失敗した skill・壊れた入力・空の入力・jq が無いときも黙り、いつも exit 0
+#   - PJP_HOOK_AGENT (agy・codex) のときは、「:」の無い名前を superpowers:<名前> と読み、文の正本の場所をそのエージェントの
+#     AGENTS.md にする (ほかの部分は同じ文)。plugin の名前が違う skill・4 つ以外の skill では黙る
 
 set -u -o pipefail
 
@@ -165,6 +167,43 @@ if silent; then
 else
   ng "jq が無いときは黙って exit 0" "$(detail)"
 fi
+
+# 14. PJP_HOOK_AGENT (agy・codex): 素の名前を superpowers:<名前> と読み、正本の場所をそのエージェントの AGENTS.md にする
+run_agent() {
+  printf '%s' "$2" | PJP_HOOK_AGENT=$1 bash "${script}" >"${work}/out" 2>"${work}/err"
+  echo $? >"${work}/rc"
+}
+for agent in agy codex; do
+  # shellcheck disable=SC2088 # 文の字の ~ (展開しない)
+  case ${agent} in
+    agy) where='~/.gemini/AGENTS.md' ;;
+    codex) where='~/.codex/AGENTS.md' ;;
+  esac
+  want=${want_brainstorming//'~/.claude/CLAUDE.md'/${where}}
+  run_agent "${agent}" "$(skill_input brainstorming)"
+  if nudged_with "${want}"; then
+    ok "${agent}: 素の brainstorming を superpowers:brainstorming と読み、${where} を指す"
+  else
+    ng "${agent}: 素の brainstorming を superpowers:brainstorming と読み、${where} を指す" "$(detail)"
+  fi
+  want=${want_finishing//'~/.claude/CLAUDE.md'/${where}}
+  run_agent "${agent}" "$(skill_input superpowers:finishing-a-development-branch)"
+  if nudged_with "${want}"; then
+    ok "${agent}: 名前つきの superpowers:finishing-a-development-branch も知らせる"
+  else
+    ng "${agent}: 名前つきの superpowers:finishing-a-development-branch も知らせる" "$(detail)"
+  fi
+  run_agent "${agent}" "$(skill_input other:writing-plans)"
+  s1=$(silent && echo yes)
+  run_agent "${agent}" "$(skill_input test-driven-development)"
+  s2=$(silent && echo yes)
+  run_agent "${agent}" "$(skill_input writing-plans | jq -c '. + {agent_id: "c-2"}')"
+  if [[ ${s1} == yes && ${s2} == yes ]] && silent; then
+    ok "${agent}: plugin の名前が違う skill・4 つ以外の skill・subagent の中では黙る"
+  else
+    ng "${agent}: plugin の名前が違う skill・4 つ以外の skill・subagent の中では黙る" "s1=${s1} s2=${s2} $(detail)"
+  fi
+done
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]
