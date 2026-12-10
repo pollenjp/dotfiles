@@ -890,6 +890,8 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `agy-agent-skills` | public な agent-skills の clone の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開する (無効 skill は `agy-skills` と同じく除く)。dotfiles・agent-skills-private と同じ名前の skill と mod を兼ねる skill は配らず ⚠ で知らせる。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` に書く ([後述](#公開の-skill-置き場-agent-skills)) | `windowsAgy` | 有る |
 | 51 | `claude-agent-skills` | 同じく `%USERPROFILE%\.claude\skills\` へ (claude 向け)。`claude-files`・`claude-skills` (50) の後なので、dotfiles か private から agent-skills へ移った skill は、同じ apply で入れ替わる ([後述](#公開の-skill-置き場-agent-skills)) | `windowsClaudeCode` | 有る |
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
+| 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
+| 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
 | 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
@@ -1194,6 +1196,22 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
 - dotfiles の `claude-files`・`agy-files`・`codex-files` と private の `*-skills` (order 50) の後に流れるので、それらから agent-skills へ移った skill は
   同じ apply で入れ替わる (前のコピーを片付けた後に置く)。`local-env` (50) より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の apply から
 
+### superpowers の skill (agy・Codex)
+
+superpowers (`obra/superpowers`) の skill を、Antigravity (agy) と Codex CLI の skill の置き場に配る (Linux の側と考え方は
+[`nix/README.md`「superpowers を agy・Codex に配る」](../nix/README.md#superpowers-を-agycodex-に配る))。Claude Code には配らない (公式の plugin で入れる)。
+念押しの run-through ([Claude Code の設定](#claude-code-の設定) の念押しの表) の場面は、これで agy・Codex にできる。
+
+- 配るのは runner の手順 `agy-superpowers`・`codex-superpowers` (order 52。道具 `windowsAgy`・`windowsCodex` で on)。版・tag の zip の SHA-256・配る skill の
+  名前は dotfiles の clone の `nix/pkgs/superpowers/release.json` (Linux と同じ 1 か所)
+- 写しの置き場 `%LOCALAPPDATA%\dotfiles\superpowers\<版>-<SHA-256 の頭 12 字>\` に、配る skill が揃い印 (`verified`) があれば使う。無ければ apply が zip
+  (`https://github.com/obra/superpowers/archive/refs/tags/v<版>.zip`) を落とし、SHA-256 を照らし、解いて `skills/` の下の名前を照らしてから置き、ほかの版の
+  写しを消す (zip の comment の commit は Linux の Nix の build が照らす)。check と dry-run は落とさず、写しが無ければ「apply で落とす」と知らせる
+- 写しの skill の dir の全部のファイル (`scripts\` なども) を、中身を変えずに `%USERPROFILE%\.gemini\config\skills\<名前>\`・`%USERPROFILE%\.codex\skills\<名前>\`
+  へ記録つきで写す (記録 `%LOCALAPPDATA%\dotfiles\state\<手順の id>.deployed.json`)。版を上げて消えた skill・ファイルは片付け、記録の無い違う中身のファイルは
+  衝突として触らない (`--force` で上書き)。無効 skill (`claude-code/skip-skills.txt` など) は配らない
+- 落とせない・SHA-256 や skill の名前が合わないときは ⚠ (前に配ったものはそのまま)。版を上げるのは Linux と同じ手順 (`nix/README.md` の同じ節)
+
 ### Claude Code の設定
 
 Windows の Claude Code (herdr-app のハブ) に、WSL の Claude Code と同じ決まり (dotfiles の `nix/files/claude/` の `CLAUDE.md`・skill と、settings.json の
@@ -1249,7 +1267,7 @@ Windows の Antigravity (agy)・Codex CLI にも、上で Rust に写した念�
 | 念押し | agy (`agy-hooks`) | Codex (`codex-hooks`) |
 | --- | --- | --- |
 | pr-assignee | 入れる。PostToolUse (`run_command`) の `agy-hook pr-assignee-nudge` が文を会話ごとの控え (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に書き、PreInvocation の `agy-hook nudge-inject` が次のモデルの呼び出しの前に `injectSteps` の `systemMessage` で差し込む (agy の PostToolUse には文脈に文を差し込む口が無い) | 入れる。PostToolUse (シェルの matcher) の `codex-hook pr-assignee-nudge` が `additionalContext` を返す |
-| run-through | 入れない (superpowers の skill がまだ agy に配られていない。後の PR で配る予定) | 入れない (同じ) |
+| run-through | 入れる。PostToolUse (`read_file|view_file`) の `agy-hook run-through-nudge` が、`%USERPROFILE%\.gemini\config\skills\<名前>\SKILL.md` を頭から読んだものを Skill に直して文を控えに書き、`nudge-inject` が差し込む (agy に Skill tool は無い。superpowers の skill は手順 `agy-superpowers` が配る) | 入れる。PostToolUse (シェルの matcher) の `codex-hook run-through-nudge` が、コマンドの中の `<Codex の置き場>\skills\<名前>\SKILL.md` ごとに Skill を作って文を返す (superpowers の skill は手順 `codex-superpowers` が配る) |
 | video-offer・lang | 入れない (Windows の Claude Code にもまだ写していない。上の表) | 入れない (同じ) |
 
 skill の有る無しは、そのエージェントの skill の置き場 (`%USERPROFILE%\.gemini\config\skills`・`%CODEX_HOME%` か `%USERPROFILE%\.codex` の `skills`) で見る。
@@ -5788,12 +5806,13 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   どちらも minimum では既定で off なので、minimum のホストは 3 つとも書く。どちらかが off なら、runner は自動で on にせず、ホストの値を読むときに
   止まる (`dotfiles check`・`dotfiles apply`・`dotfiles list` とも、手順を流す前に終了コード 2)。要る道具ごとに 1 行出る:
   `[tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する)。[tools] に windowsChrome = true を書くか、その道具を false にしてください (…)`
-- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 9 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
+- 設定一式 (`%USERPROFILE%\.gemini\` と `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe`) と `/browser` の前提確認は runner の 10 個の手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く:
   - `agy-browser` (50): `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` を読み、JSON の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply いずれも同じ判定)。無効・未設定・ファイル不在・読込失敗のときは ⚠ と `[段 3: 人]` の ※ で、**Google Chrome で `chrome://inspect/#remote-debugging` にアクセスし、リモートデバッグを ON にする** 手順を案内する (`Local State` が無いときは Chrome を一度起動してからアクセスする)
   - `agy-files` (50): `AGENTS.md` (`win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `agy` 展開 + `devTracker` 節、24,000 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.gemini/config/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`config\hooks\dotfiles-agy.exe`・`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加
   - `agy-skills` (50、`windowsAgy` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除。clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `agy-agent-skills` (51、`windowsAgy`): public な agent-skills の `skills/` を `agy` 向けに `~/.gemini/config/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
-  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー (guard 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と念押しの 2 件 (`dotfiles-pr-assignee-nudge` の PostToolUse・`dotfiles-nudge-inject` の PreInvocation。[Claude Code の設定](#claude-code-の設定) の念押しの表)) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
+  - `agy-superpowers` (52、`windowsAgy`): superpowers の skill を `~/.gemini/config/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
+  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー (guard 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と念押しの 3 件 (`dotfiles-pr-assignee-nudge`・`dotfiles-run-through-nudge` の PostToolUse・`dotfiles-nudge-inject` の PreInvocation。[Claude Code の設定](#claude-code-の設定) の念押しの表)) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パスへフォールバック)
   - `agy-keybindings` (50): `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
@@ -6209,12 +6228,13 @@ Windows の版とは揃えない)。
   windowsCodex = true
   ```
 
-- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 7 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
+- ログイン (codex を起こして手でする) は dotfiles では扱わない。設定一式 (`%USERPROFILE%\.codex\` と `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe`) は runner の 8 つの手順が管理し、`windowsClaudeCode = false` のホストでも単独で動く (dotfiles-private の ADR 129):
   - `codex-files` (50): `AGENTS.md` (`win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` の `codex` 展開 + `devTracker` 節、32,768 bytes 上限検査)・公開 skill の実体ビルド展開 (`~/.codex/skills/`、`win/claude-code/skip-skills.txt`・`metadata.pjp-targets`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・`hooks\dotfiles-codex.exe`・`%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` とユーザー PATH 追加
   - `codex-skills` (50、`windowsCodex` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開し、clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
+  - `codex-superpowers` (52、`windowsCodex`): superpowers の skill を `~/.codex/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)
-  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 1 件 (`pr-assignee-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
+  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら

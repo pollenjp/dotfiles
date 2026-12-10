@@ -13,7 +13,9 @@
 #   - nudge の additionalContext を、入力の event 名の hookSpecificOutput で返す。nudge が黙れば何も出さない
 #   - nudge には CLAUDE_CONFIG_DIR=${CODEX_HOME:-~/.codex} と PJP_HOOK_AGENT=codex が渡る
 #   - 対象外のツール・不正 JSON・nudge の失敗では何も出さずに exit 0
-#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh と結合し、Codex の入力から念押しが返る
+#   - PostToolUse のシェルのコマンドが Codex の skill の置き場の <名前>/SKILL.md を読めば、名前ごとに Skill (success は exit_code が 0 か)
+#     も流す (~/.codex・$CODEX_HOME・展開した CODEX_HOME の字。ほかの置き場・PreToolUse では流さない)
+#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh と結合し、Codex の入力から念押しが返る
 
 set -u -o pipefail
 
@@ -172,6 +174,57 @@ if [[ ${msg} == "[言語の skill] Rust の作業は、\`pjp-rust\` skill を読
   ok "本物の lang-nudge.sh が PreToolUse で、Claude Code 固有の言い方なしの念押しを返す"
 else
   ng "lang-nudge.sh との結合" "${out}"
+fi
+
+# 7. SKILL.md を読むコマンド → Skill も流す
+# shellcheck disable=SC2016 # Codex のコマンドの字 ($CODEX_HOME は展開しない)
+cmd='sed -n 1,200p ~/.codex/skills/writing-plans/SKILL.md && cat "$CODEX_HOME/skills/brainstorming/SKILL.md" ~/.codex/skills/brainstorming/SKILL.md; cat /repo/.agents/skills/other/SKILL.md'
+in=$(jq -cn --arg c "${cmd}" '{hook_event_name: "PostToolUse", session_id: "s", cwd: "/repo", tool_name: "exec_command", tool_input: {cmd: $c}, tool_response: {exit_code: 0, stdout: "x"}}')
+run "${fake}" "${in}" >/dev/null
+got=$(jq -c 'select(.tool_name == "Skill") | [.tool_input.skill, .tool_response.success]' "${work}/captured.jsonl" 2>/dev/null | paste -sd' ')
+bashes=$(jq -c 'select(.tool_name == "Bash")' "${work}/captured.jsonl" 2>/dev/null | wc -l)
+if [[ ${got} == '["brainstorming",true] ["writing-plans",true]' && ${bashes} == 1 ]]; then
+  ok "\~/.codex・\$CODEX_HOME の skill の SKILL.md を読むコマンドで、名前ごとに 1 つ Skill を流す (ほかの置き場は流さない)"
+else
+  ng "SKILL.md を読むコマンドの Skill" "got=${got} bashes=${bashes} captured=$(cat "${work}/captured.jsonl" 2>/dev/null)"
+fi
+in=$(jq -cn '{hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: "cat ~/.codex/skills/brainstorming/SKILL.md"}, tool_response: {exit_code: 1, stderr: "No such file"}}')
+run "${fake}" "${in}" >/dev/null
+got=$(jq -c 'select(.tool_name == "Skill") | .tool_response.success' "${work}/captured.jsonl" 2>/dev/null)
+in=$(jq -cn '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: "cat ~/.codex/skills/brainstorming/SKILL.md"}}')
+run "${fake}" "${in}" >/dev/null
+pre=$(jq -c 'select(.tool_name == "Skill")' "${work}/captured.jsonl" 2>/dev/null)
+if [[ ${got} == false && -z ${pre} ]]; then
+  ok "exit_code が 0 でなければ success false、PreToolUse では Skill を流さない"
+else
+  ng "失敗と PreToolUse の Skill" "got=${got} pre=${pre}"
+fi
+custom="${work}/codex-home"
+in=$(jq -cn --arg c "cat ${custom}/skills/using-git-worktrees/SKILL.md" '{hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: $c}, tool_response: "x"}')
+rm -f "${work}/captured.jsonl"
+CODEX_HOME=${custom} bash "${adapter}" "${fake}" <<<"${in}" >/dev/null
+got=$(jq -r 'select(.tool_name == "Skill") | .tool_input.skill' "${work}/captured.jsonl" 2>/dev/null)
+if [[ ${got} == using-git-worktrees ]]; then
+  ok "CODEX_HOME を展開したパスの SKILL.md も拾う"
+else
+  ng "展開した CODEX_HOME" "got=${got}"
+fi
+
+# 8. 本物の run-through-nudge.sh と結合
+in=$(jq -cn --arg c "sed -n '1,250p' ${HOME}/.codex/skills/brainstorming/SKILL.md" '{hook_event_name: "PostToolUse", session_id: "s", tool_name: "Bash", tool_input: {command: $c}, tool_response: "---\nname: brainstorming\n"}')
+out=$(bash "${adapter}" "${claude_hooks}/run-through-nudge.sh" <<<"${in}")
+msg=$(jq -r '.hookSpecificOutput.additionalContext' <<<"${out}")
+if [[ $(jq -r '.hookSpecificOutput.hookEventName' <<<"${out}") == PostToolUse &&
+${msg} == "[走り切り] superpowers:brainstorming を読んだ。"*"(~/.codex/AGENTS.md「方針を承認したら PR まで走り切る」)"* ]]; then
+  ok "本物の run-through-nudge.sh が superpowers の skill の SKILL.md を読んだ後に、~/.codex/AGENTS.md を指す念押しを返す"
+else
+  ng "run-through-nudge.sh との結合" "${out}"
+fi
+out=$(bash "${adapter}" "${claude_hooks}/run-through-nudge.sh" <<<'{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"cat ~/.codex/skills/test-driven-development/SKILL.md"},"tool_response":"x"}')
+if [[ -z ${out} ]]; then
+  ok "run-through-nudge.sh は 4 つ以外の skill では黙る"
+else
+  ng "4 つ以外の skill" "${out}"
 fi
 
 echo "pass=${pass} fail=${fail}"

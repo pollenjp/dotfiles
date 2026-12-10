@@ -26,7 +26,9 @@
 # agy の PostToolUse には文脈に文を差し込む口が無いので、アダプタは文を会話ごとの控えに書くだけにし、キー dotfiles-nudge-inject の
 # PreInvocation (agy-nudge-adapter.sh --inject) が次のモデルの呼び出しの前に injectSteps の systemMessage で差し込む。
 # lang-nudge.sh は Claude Code では PreToolUse だが、agy の PreToolUse にも差し込む口が無いので PostToolUse に置き (--event PreToolUse)、
-# コマンドを打った後の知らせになる。run-through-nudge.sh は置かない (superpowers の skill がまだ agy に配られていない)。
+# コマンドを打った後の知らせになる。run-through-nudge.sh (superpowers の skill を読んだ直後) は、agy に Skill tool が無いので、
+# skill の SKILL.md を読む read_file・view_file に置く (キー dotfiles-run-through-nudge。アダプタが ~/.gemini/config/skills/<名前>/SKILL.md を
+# 読んだものを Skill に直す。superpowers の skill は home-manager が nix/pkgs/superpowers から張る)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook agy。0.10.0 から)
 #
@@ -58,6 +60,7 @@ nudges=(
   pr-assignee-nudge.sh
   video-offer-nudge.sh
   lang-nudge.sh
+  run-through-nudge.sh
 )
 
 if ! command -v jq &>/dev/null; then
@@ -109,6 +112,7 @@ cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
 cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
 cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
 cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh" --event PreToolUse)
+cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
 cmd_inject=$(shell_cmd "${nudge_adapter}" --inject)
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない
@@ -137,6 +141,7 @@ managed_json=$(jq -n \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_lang "${cmd_lang}" \
+  --arg cmd_run_through "${cmd_run_through}" \
   --arg cmd_inject "${cmd_inject}" \
   '{
     "dotfiles-docs-guard": {
@@ -208,6 +213,14 @@ managed_json=$(jq -n \
         {
           "matcher": "run_command",
           "hooks": [{"type": "command", "command": $cmd_lang}]
+        }
+      ]
+    },
+    "dotfiles-run-through-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "read_file|view_file",
+          "hooks": [{"type": "command", "command": $cmd_run_through}]
         }
       ]
     },
