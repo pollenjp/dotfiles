@@ -91,6 +91,11 @@ API キー・パスワード・token の値は、会話に貼らせない・フ�
 値が要る program を起こす・`.env` や認証の設定を書く・1Password に項目を作る (種類によらず・一時的でもメモに説明と権限 (その値で何ができるか) を書く)・
 値を貼られた・平文を見つけたときは `pjp-secrets` skill を読む。
 
+1Password を使わないホスト (控え `~/.local/state/dotfiles/one-password.json` の `enable` が `false`。dotfiles がホストの設定から書く) では、
+「ファイルに平文で書かない」だけを努力義務にする (平文を避ける手が無いときだけ、値はユーザーが自分の端末で書き、権限 600・git に載らない
+ファイルに置き、置き場所をチケットに残す)。控えが無い・読めないホストは必須のまま。会話に貼らせない・端末に出さないは、どのホストでも必須。
+commit・チケット・ログ・crontab の行・unit の `Environment=` には、どのホストでも書かない。
+
 例外: Claude Code の token のファイル (`~/.config/claude-accounts/<名前>.env` の `CLAUDE_CODE_OAUTH_TOKEN`) は、ユーザーの決定
 (2026-11-19) でローカルに値を置く。値はユーザーが `claude-account set-token <名前>` (宣言に 1Password の参照があれば `pjp token-push` で
 まとめて) で入れ、エージェントは読まない・書かない・出さない (`pjp token-push` は `--dry-run` だけ。有る無しと権限は

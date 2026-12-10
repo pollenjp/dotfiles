@@ -33,6 +33,9 @@
 //!   history に入れてから打つ function (fish は history append、bash は改行の無い行を history -s、PowerShell は CR の無い行を
 //!   PSReadLine の AddToHistory)。振る舞いは nix/tests/agent-selector-history.test.sh と dotfiles.Tests.ps1 が見る
 //!
+//! - one-password.json の中身 (ホストの値の [tools] onePassword。steps::one_password::json) が、同じ値の Linux の home/modules/agents.nix が
+//!   書くもの (lib.mkHome の onePassword.enable で組んだ作り物のホスト) と同じバイト列 (on・off・グループ all の既定)
+//!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
 mod common;
@@ -892,4 +895,66 @@ only codex
         .map(|a| a.as_str().to_string())
         .collect();
     assert_eq!(rust_targets, linux_targets);
+}
+
+/// one-password.json の中身が、同じ値の Linux の agents.nix が書くものと同じバイト列 (on・off・グループ all の既定。グループを選ばないと
+/// どちらも minimum の既定で off)
+#[test]
+fn one_password_json_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    // (Nix の mkHome の引数, ホストの値)
+    let cases = [
+        ("{ }", ""),
+        (
+            "{ onePassword.enable = true; }",
+            "[tools]\nonePassword = true\n",
+        ),
+        (
+            "{ onePassword.enable = false; }",
+            "[tools]\nonePassword = false\n",
+        ),
+        ("{ group = \"all\"; }", "group = \"all\"\n"),
+    ];
+    let mut nix_list = String::from("[ ");
+    for (args, _) in &cases {
+        nix_list.push_str(&format!("(stateOf {args}) "));
+    }
+    nix_list.push(']');
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; \
+         stateOf = args: (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.home.file.\".local/state/dotfiles/one-password.json\".text; \
+         in {nix_list}"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let linux: Vec<String> =
+        serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない");
+    let ours: Vec<String> = cases
+        .iter()
+        .map(|(_, toml_text)| {
+            dotfiles_win::steps::one_password::json(
+                &parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(ours, linux);
+    // on と off の両方がある (どちらかに寄った比べ方になっていない)
+    assert!(linux.iter().any(|t| t.contains("true")) && linux.iter().any(|t| t.contains("false")));
 }
