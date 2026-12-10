@@ -2658,7 +2658,8 @@ switch も同じ `windowsDiscord`) が、どちらも off にする。置き場�
 LINE のデスクトップ版は winget の source (winget-pkgs) に無く、Microsoft Store の source (`msstore`) にだけある (ID は `XPFCC4CD725961`。Store の
 名前は「LINE Desktop」、公開元は「LINE (LY Corporation)」)。手順 `line` (道具の switch は `windowsLine`。all で on、minimum では off) は
 `Install-WingetApp.ps1` に `-Source msstore` を渡し、`winget list` と `winget install` の `--source` を `msstore` にする。Store の manifest は
-`https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPFCC4CD725961?Market=JP` で読める (表は 2026-12-10 に読んだ形):
+`https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPFCC4CD725961?Market=JP` で読める (表は 2026-12-10 に読んだ形。決めたことは
+dotfiles-private の ADR 155 (`docs/adr/155_win_line_msstore_*`)):
 
 | すること | 中身 |
 | --- | --- |
