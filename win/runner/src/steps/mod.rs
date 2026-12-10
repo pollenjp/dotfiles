@@ -46,6 +46,7 @@ pub mod linker;
 pub mod local_env;
 pub mod notion;
 pub mod notion_tokens;
+pub mod one_password;
 pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
@@ -242,6 +243,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(notion::Notion),
+        // このホストで 1Password を使うか ([tools] onePassword) を one-password.json に書く (Linux の home/modules/agents.nix を写したもの)
+        Box::new(one_password::OnePassword),
         Box::new(claude_skills::ClaudeSkills),
         // 公開の agent-skills の clone の skill を 3 エージェントへ配る (Windows にしか無い手順。Linux は setup の bootstrap-agent-skills.sh。
         // dotfiles-private の docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md)
@@ -391,6 +394,7 @@ mod tests {
                 (50, "git-config"),
                 (50, "local-env"),
                 (50, "notion"),
+                (50, "one-password"),
                 (51, "agy-agent-skills"),
                 (51, "claude-agent-skills"),
                 (51, "codex-agent-skills"),

@@ -15,6 +15,8 @@
 
 ## 1.3.0 — 2026-12-10
 
+- **1Password を使わないホストでは、skill `pjp-secrets` の「値をファイルに平文で書かない」を努力義務にしました。** ホストの設定 (Linux・WSL・macOS は `dotfiles.onePassword.enable`、Windows はホストの値の `[tools] onePassword`) を、dotfiles が `~/.local/state/dotfiles/one-password.json` (Windows は `%USERPROFILE%` からの同じ相対パス) に `{"enable":<bool>}` で書きます (Linux は home-manager が全ホストに、Windows は runner の新しい手順 `one-password` (order 50・いつも) が)。skill はこれを読み、`false` のホストでは、平文を避ける手 (op・CI のシークレット・ユーザーの端末での `read -s`・道具のログイン) が無いときだけ、値をユーザーが自分の端末で書き、権限 600 (Windows は本人だけが読める ACL)・git に載らない・置き場所をチケットに残す、という条件で local のファイルに置くことを許します。控えが無い・読めないホストは今までどおり必須です。会話に貼らせない・端末に出さないはどのホストでも必須で、commit・チケット・cc-page・ログ・crontab の行・unit の `Environment=` にはどのホストでも書きません。共通の指示 (`nix/files/agents/INSTRUCTIONS.md` の「シークレット」) も同じ方針にしました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です (skill `pjp-secrets` の「1Password の無いホスト」)。
+
 - **Codex CLI の composer の Enter を「すぐ送る」(submit) に戻しました。** 1.1.0 で入れた部分管理は `[tui.keymap.composer]` を `queue = "enter"`・`submit = "ctrl-enter"` にしていましたが、hc send (herdr の space 間のやり取り・`pjp child send`・`pjp child report`・panel の送信) は文を貼り付けて Enter で送るので、作業中の Codex には列に積まれるだけでターンが終わるまで届きませんでした (Windows の herdr-app の上の `codex.exe` には Ctrl+Enter も届きません)。管理する値を `queue = "tab"` (Codex の既定の queue のキー)・`submit = ["enter", "ctrl-enter"]` にし、前の値の `config.toml` もこの 2 キーだけ書き換えます (他のキーとコメントは残します)。agy の `prompt.submit_alternate` は変えていません。反映は、Linux で `~/dotfiles/setup --update` (`bootstrap-codex-config.sh`)、Windows で `dotfiles --self-update apply` (手順 `codex-config`) です。動いている Codex には効かないので、起こし直してください。
 
 - **ハブの panel (herdr-app の mod `pjp-hub-panel`) が、図の marks の `period` を秒のつもりで書いた値 (`1.6` など) で、panel 全体を描き直せなくなっていたのを直しました。** herdr-app の `loop()` (点滅する枠 pulse・行き来する点 dot) と `spin()` (流れる点 flow の輪) は、数でない・有限でない・100 ms より短い・24 時間 (86400000 ms) より長い period で投げ、描き直し全体が「This view could not be re-rendered」で止まって前に描けた版のままになります。mod の `mark()` は pulse・dot の period を 100〜86400000 に収め (`1.6` は 100 ms の速い点滅になります)、無い・数でない・0 以下なら既定 (pulse 1600・dot 2200) にします。flow の speed も、0・負・数でなければ既定の 40 px/s にし、輪が 1 回りする ms を同じ範囲に収めます。同じく herdr-app が投げる、`#` の後が 3・6・8 桁の 16 進でない color (打ち間違えた `#e5c07` など) は既定の色にし (`#rgba` は `#rrggbbaa` に広げます)、オブジェクトの label の text は空の字にし、オブジェクトでない mark・配列でない marks・字でない src でも投げないようにしました。`pjp hub bake` も period を同じ範囲に収めて焼き、`!!` の行で知らせます。skill `pjp-hc-hub` の `references/panel-figures.md` の「動きの置き方」に period の単位 (ミリ秒)・既定・範囲を書き、「確かめる」の script が period・speed・color の形も見るようにし、雛形 `assets/panel/sections.json` と `references/panel.md` の例の pulse に `"period": 1600` を書き、`panel.md` の古い mod の見分けの 1 行に `marks の period` を足しました。mod の試験 `win/herdr-app/pjp-hub-panel.test.mjs` に、herdr-app と同じく投げる偽の `loop()`・`spin()`・`child()` で marks の読み方を確かめる試験を足しました。反映は Windows で `dotfiles --self-update apply` (mod は手順 `herdr-app-mods`、`pjp hub bake` は手順 `pjp-tools`、skill は skill の手順が置き直します)、Linux で `~/dotfiles/setup --update` です (`main.js` の頭のコメントの「marks の period」)。
@@ -34,7 +36,7 @@
      ```sh
      ~/dotfiles/setup --self-update --update
      ```
-   - Windows (PowerShell): herdr-core の固定した版 (0.1.23)・ハブの panel の mod `pjp-hub-panel`・pjp-tools・Codex CLI の設定を入れ直します。
+   - Windows (PowerShell): herdr-core の固定した版 (0.1.23)・ハブの panel の mod `pjp-hub-panel`・pjp-tools・Codex CLI の設定・skill `pjp-secrets` を入れ直します。
      ```powershell
      dotfiles --self-update apply
      ```

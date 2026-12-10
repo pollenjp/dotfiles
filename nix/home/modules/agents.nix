@@ -4,6 +4,7 @@
 # `claude.enable || agy.enable || codex.enable || privateSkills.enable` のホストへ中立名で書き出す:
 #
 #   - ~/.local/state/dotfiles/git-via-gh.json       (常に書き出す。setup.sh と fetch 系 abbr/alias が読む)
+#   - ~/.local/state/dotfiles/one-password.json     (常に書き出す。dotfiles.onePassword.enable)
 #   - ~/.local/state/dotfiles/notion.json           (dotfiles.notion.{profile,routes,override})
 #   - ~/.local/state/dotfiles/notion-tokens.json    (dotfiles.notion.tokens)
 #   - ~/.local/state/dotfiles/heavy-jobs.json       (dotfiles.agents.heavyJobs.limitPercent)
@@ -31,6 +32,15 @@ lib.mkMerge [
   {
     home.file.".local/state/dotfiles/git-via-gh.json".text =
       builtins.toJSON { enable = cfg.agents.gitViaGh.enable; } + "\n";
+  }
+
+  # このホストで 1Password を使うか (onePassword.enable)。false は「シークレットの値をファイルに平文で書かない」決まりを努力義務に
+  # 緩めてよいホストの印で、無い・読めないファイルは true と同じに扱われる。そのため false のホストにも、dotfiles でエージェントを
+  # 入れないホスト (手で入れた claude が動く SSH 先など) にも置く (anyAgent の条件の外)。形は {"enable":<bool>} と改行だけで、
+  # Windows の runner の手順 one-password と同じバイト列 (win/runner/tests/claude_parity.rs で突き合わせる)。
+  {
+    home.file.".local/state/dotfiles/one-password.json".text =
+      builtins.toJSON { enable = cfg.onePassword.enable; } + "\n";
   }
 
   (lib.mkIf anyAgent {
