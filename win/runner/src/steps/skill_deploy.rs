@@ -203,16 +203,21 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 continue;
             };
 
-            // レンダリングと配置対象の収集
+            // レンダリングと配置対象の収集 (`@host` はこのホストの [tools] の値で出し分ける)
             let skill_dir = agent_render::skill_dir_str(&skill_src);
-            let rendered_skill_md =
-                match agent_render::render_markdown(&skill_md_raw, agent, Some(&skill_dir)) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        w.fail(ctx, format!("{label}/SKILL.md の展開に失敗 ({e})"));
-                        continue;
-                    }
-                };
+            let host = agent_render::Host::of(&ctx.host);
+            let rendered_skill_md = match agent_render::render_markdown(
+                &skill_md_raw,
+                agent,
+                Some(&skill_dir),
+                Some(host),
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    w.fail(ctx, format!("{label}/SKILL.md の展開に失敗 ({e})"));
+                    continue;
+                }
+            };
 
             let mut planned: Vec<(PathBuf, Vec<u8>, String)> = Vec::new();
             planned.push((
@@ -257,7 +262,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
                     {
                         match std::fs::read_to_string(&src_file).and_then(|raw| {
-                            agent_render::render_markdown(&raw, agent, Some(&skill_dir))
+                            agent_render::render_markdown(&raw, agent, Some(&skill_dir), Some(host))
                                 .map_err(std::io::Error::other)
                         }) {
                             Ok(text) => planned.push((dest_file, text.into_bytes(), file_label)),

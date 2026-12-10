@@ -22,6 +22,8 @@ name: win-runner
 # git.nix と direnv.nix が作る home-manager の programs.git と突き合わせる)・c の中身 (nix/home/modules/fish.nix・bash.nix。herdr-app の
 # prefix の mod が Claude Code を起こす argv と突き合わせる)・Google 日本語入力の pjp-google-ime (nix/pkgs/pjp-google-ime/ の .proto の写しと
 # Python の版。Linux の CI で repo の flake から nix で作って突き合わせる。nixpkgs の protobuf の版で振る舞いが変わりうるので nix/flake.lock も)・
+# skill と共通指示の @host を決めるホストの値 (nix/home/options.nix の dotfiles.onePassword.enable と、グループの既定の nix/lib/groups.nix。
+# Linux の CI で runner の Host::of と突き合わせる)・
 # 固定した版より新しい版の知らせの口
 # (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh。pin-updates を Linux の CI で突き合わせ、本物の releases.json・見送りの一覧でも流す)・
 # agent-selector の crate (nix/pkgs/agent-selector。runner の手順 agent-selector が Windows で作る。Windows の既定のアカウントと使えない名前を
@@ -48,6 +50,8 @@ on:
       - "nix/pkgs/herdr-core/claude-skill-head.md"
       - "nix/scripts/agent-render.sh"
       - "nix/lib/agent-render.nix"
+      - "nix/home/options.nix"
+      - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
       - "nix/files/agy/**"
@@ -85,6 +89,8 @@ on:
       - "nix/pkgs/herdr-core/claude-skill-head.md"
       - "nix/scripts/agent-render.sh"
       - "nix/lib/agent-render.nix"
+      - "nix/home/options.nix"
+      - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
       - "nix/files/agy/**"

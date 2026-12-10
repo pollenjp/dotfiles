@@ -17,9 +17,8 @@
 #   - 作り物の 4 通り (非 WSL・1Password 無し / 非 WSL・有り / WSL・無し / WSL・有り) で、onePassword.enable は有りの 2 つ
 #     だけ true。WSL で 1Password を使わないなら、署名の設定もラッパーも書き出さない (公開の登録簿には型と sandbox しか
 #     無いので、実機の組み合わせは作り物で見る。ADR 027)
-#   - ~/.local/state/dotfiles/one-password.json (home/modules/agents.nix) は onePassword.enable の値の {"enable":<bool>} と改行で、
-#     false のホストにも、エージェントを入れないホスト (claude・agy・codex・privateSkills が off) にも置く (無いファイルは true と
-#     同じに扱われるので、false のホストに無いと緩まない)
+#   - skill と共通指示の <!-- @host: onePassword --> (lib/agent-render.nix) が onePassword.enable で出し分けられる: 有りのホストの
+#     CLAUDE.md と skill pjp-secrets は 1Password の文 (緩める話は無い)、無しのホストは努力義務の短い文 (op の手順は無い)
 {
   lib,
   pkgs,
@@ -72,14 +71,15 @@ let
       }).home.username;
 
   enabled = cfg: cfg.dotfiles.onePassword.enable;
-  state = cfg: cfg.home.file.".local/state/dotfiles/one-password.json".text;
-  # グループを選ばない作り物は minimum なので、エージェント (claude・agy・codex・privateSkills) が off
-  noAgent =
-    cfg:
-    let
-      d = cfg.dotfiles;
-    in
-    !(d.claude.enable || d.agy.enable || d.codex.enable || d.privateSkills.enable);
+
+  # Claude Code を入れたホストの 1Password 有り・無し (<!-- @host: onePassword --> の出し分け)
+  claudeOn = configWith {
+    claude.enable = true;
+    onePassword.enable = true;
+  };
+  claudeOff = configWith { claude.enable = true; };
+  claudeMd = cfg: cfg.home.file.".claude/CLAUDE.md".text;
+  secretsSkill = cfg: cfg.home.file.".claude/skills/pjp-secrets/SKILL.md".text;
 
   cases = [
     {
@@ -141,16 +141,21 @@ let
       ok = hasNoSigning wslNone && !(wslNone.home.file ? ".local/bin/ssh");
     }
     {
-      name = "one-password.json は onePassword.enable の値で、改行で終わる (false のホストにも置く)";
+      name = "1Password 有りのホストの CLAUDE.md と pjp-secrets は 1Password の文で、緩める話は無い";
       ok =
-        state none == "{\"enable\":false}\n"
-        && state wslNone == "{\"enable\":false}\n"
-        && state native == "{\"enable\":true}\n"
-        && state wsl == "{\"enable\":true}\n";
+        lib.hasInfix "値は 1Password に置き" (claudeMd claudeOn)
+        && !(lib.hasInfix "努力義務" (claudeMd claudeOn))
+        && lib.hasInfix "pjp-op-env" (secretsSkill claudeOn)
+        && !(lib.hasInfix "努力義務" (secretsSkill claudeOn));
     }
     {
-      name = "エージェントを入れないホストにも one-password.json を置く";
-      ok = noAgent native && state native == "{\"enable\":true}\n";
+      name = "1Password 無しのホストの CLAUDE.md と pjp-secrets は努力義務の文で、op の手順は無い";
+      ok =
+        lib.hasInfix "努力義務" (claudeMd claudeOff)
+        && !(lib.hasInfix "op://" (claudeMd claudeOff))
+        && lib.hasInfix "努力義務" (secretsSkill claudeOff)
+        && !(lib.hasInfix "pjp-op-env" (secretsSkill claudeOff))
+        && !(lib.hasInfix "@host" (secretsSkill claudeOff));
     }
   ];
 

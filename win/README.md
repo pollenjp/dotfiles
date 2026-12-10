@@ -774,8 +774,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `privateSkills` (`agent-skills-private` の clone を Windows のエージェントで使うか) を書くと、手順 `local-env`・`pjp-tools`・`pjp` が on になり、各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) との組み合わせで `claude-skills`・`agy-skills`・`codex-skills` が on になる。public な agent-skills の skill を配る `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills` は `privateSkills` によらず、各エージェントの道具だけで on になる ([後述](#公開の-skill-置き場-agent-skills))
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
-- `onePassword` の値は、手順 `one-password` が `%USERPROFILE%\.local\state\dotfiles\one-password.json` にも書く (off でも `{"enable":false}`)。skill `pjp-secrets` が読み、
-  off のホストでは「値をファイルに平文で書かない」を努力義務にする
+- `onePassword` の値で、skill と CLAUDE.md・AGENTS.md の条件ブロック `<!-- @host: onePassword -->` を出し分ける。off のホストには、skill
+  `pjp-secrets` と共通指示の「シークレット」を、「値をファイルに平文で書かない」を努力義務にした短い文で配る
 - `opReasonSshRelay` (op-reason の SSH の中継) を使うホストは、`[tools]` に `opReasonSshRelay = true` を
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
@@ -889,7 +889,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 50 | `git-config` | git の設定 (`%USERPROFILE%\.config\git\config`・`ignore`) を、WSL の home-manager と同じ `nix/home/modules/git.toml` から置く (署名と delta は除く。Windows だけ `core.sshCommand` に Windows の OpenSSH の `ssh.exe` を足す。apply では `openssh` (96) の後に、その `ssh.exe` が変わっていればもう一度流す。[後述](#git-の設定)) | いつも (名前とメールは `gitIdentity`) | 有る |
 | 50 | `local-env` | マシンローカルの環境変数のファイル `%USERPROFILE%\.config\pjp\env` を、無ければ作り、頭の「dotfiles が書く欄」を、つないだ skill の `pjp-env.txt` から書き直す (Linux の `bootstrap-local-env` と同じ印と書き直し方。欄の外の行と値には触れない。dotfiles の節は入れない。[後述](#マシンローカルの環境変数-configpjpenv)) | `privateSkills` | 有る |
 | 50 | `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `%USERPROFILE%\.local\state\dotfiles\notion.json` を書き、残存する旧 `claude-notion.json` を削除する | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
-| 50 | `one-password` | このホストで 1Password を使うか (ホストの値の `[tools] onePassword`) を `%USERPROFILE%\.local\state\dotfiles\one-password.json` に `{"enable":<bool>}` で書く (Linux の home-manager と同じ中身。off でも書く。check と dry-run は書かない。読むのは skill `pjp-secrets` で、`false` のホストでは「値をファイルに平文で書かない」を努力義務にする。無い・読めないときは必須として扱う) | いつも | 有る |
+| 50 | `one-password` | 廃止した控え `%USERPROFILE%\.local\state\dotfiles\one-password.json` (前の版のこの手順が書いた) が残っていれば、apply で消す (check と dry-run は消さない)。1Password の有無は、skill と CLAUDE.md・AGENTS.md を配る手順が `[tools] onePassword` で出し分ける | いつも | 有る |
 | 51 | `agy-agent-skills` | public な agent-skills の clone の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開する (無効 skill は `agy-skills` と同じく除く)。dotfiles・agent-skills-private と同じ名前の skill と mod を兼ねる skill は配らず ⚠ で知らせる。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-dir` に書く ([後述](#公開の-skill-置き場-agent-skills)) | `windowsAgy` | 有る |
 | 51 | `claude-agent-skills` | 同じく `%USERPROFILE%\.claude\skills\` へ (claude 向け)。`claude-files`・`claude-skills` (50) の後なので、dotfiles か private から agent-skills へ移った skill は、同じ apply で入れ替わる ([後述](#公開の-skill-置き場-agent-skills)) | `windowsClaudeCode` | 有る |
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |

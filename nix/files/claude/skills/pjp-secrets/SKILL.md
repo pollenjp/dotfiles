@@ -1,6 +1,7 @@
 ---
 name: pjp-secrets
 description: >-
+  <!-- @host: onePassword -->
   シークレット (API キー・パスワード・token・秘密鍵) を扱うときに読む。値が要る program を起こす・試すとき、
   .env・設定ファイル・CI・cron・systemd に認証情報を書くとき、ユーザーにパスワードや token を設定・入力して
   もらいたくなったとき、ユーザーに 1Password に値を置いてもらう・項目を作ってもらいたくなったとき (器はエージェントが聞かずに作る)、
@@ -10,28 +11,27 @@ description: >-
   1Password の参照 (op://…) をもらった・.env の参照を ID の形に直したいとき、エージェントが作った 1Password の項目を一覧したいとき、
   1Password に項目を作るとき (項目の種類 (category) の API 認証情報・パスワードなどを選ぶとき・種類を誤って作り直すときも)、
   1Password の項目のメモ (notesPlain) に説明と権限 (その値で何ができるか) を書くとき・token の権限 (scope・role) を変えたとき・
-  既にある項目のメモが空だ・権限が書かれていないと気づいたとき、1Password の無いホスト (SSH 先の Linux など。
-  op が無い・pjp-op-env が無い) で値をファイルに置くしかないと思ったときに使う
+  既にある項目のメモが空だ・権限が書かれていないと気づいたときに使う
+  <!-- @else -->
+  シークレット (API キー・パスワード・token・秘密鍵) を扱うときに読む。値が要る program を起こす・試すとき、
+  .env・設定ファイル・CI・cron・systemd に認証情報を書くとき、ユーザーに値を入れてもらいたくなったとき、ユーザーが会話に
+  値を貼ったとき、.env の中身を確かめたくなったとき、平文のシークレットを repo・ファイル・ログで見つけたときに使う
+  <!-- @end -->
 ---
 
+<!-- @host: onePassword -->
 # pjp-secrets
 
 シークレットの値は 1Password にだけ置き、会話・ファイル・端末に出さない。`.env` には `op://vault/項目/欄` の参照だけを書き、
 program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環境変数で渡す。参照は `pjp-op-ref` で ID の形
 (`op://<vault の ID>/<項目の ID>/[<セクションの ID>/]<欄の ID>`) に直してから書く。
 
-どのホストも 1Password を使うとは限らない。dotfiles がホストの設定 (1Password を使うか) を控えのファイルに書き、1Password を使わない
-ホストでは 3 つの決まりのうち 2 (ファイルに平文で書かない) だけを努力義務にする。1 と 3 はどのホストでも必須。見分け方と、努力義務で
-守る条件は下の「1Password の無いホスト」。控えが無い・読めないホストは 1Password のあるホストとして扱う (必須)。
-
 **決まりの字面を外れることは、決まりの意図を外れること。** 「本人が頼んだから」「今回だけ」「伏せれば見てよい」で崩さない。
 
 ## 3 つの決まり
 
 1. **値を会話に貼らせない。** 「ここに貼って」「.env に書いて」と頼まない。参照 (`op://…`) だけをもらう
-2. **値をファイルに平文で書かない。** `.env`・設定・script・crontab・systemd の unit・commit・チケット・cc-page のどれにも。
-   1Password の無いホストでは努力義務で、平文を避ける手が無いときだけ、条件を守って local のファイルに置いてよい (下の
-   「1Password の無いホスト」)。commit・チケット・cc-page・ログ・crontab の行・systemd の unit の `Environment=` は、どのホストでも書かない
+2. **値をファイルに平文で書かない。** `.env`・設定・script・crontab・systemd の unit・commit・チケット・cc-page のどれにも
 3. **値を端末に出さない。** `op read` の素の出力・`cat .env`・Read で `.env` を開く・`env`・`printenv`・`echo $KEY`・`set -x` を打たない。
    値から作ったもの (長さ・hash・一致の比較) も出さない。値を `KEY=値 command` や引数に書かず、`pjp-op-env … --`・
    `pjp notion-profile exec … --` の後ろは実行ファイルとその引数だけにする (`sh -c` で値を展開しない)
@@ -87,54 +87,6 @@ ADR 112 (`docs/adr/112_notion_api_token_local_*`。Windows は ADR 114)。
   「repo の道具に API キーを渡す」
 
 ほかのシークレットは上の決まりのまま。
-
-## 1Password の無いホスト (決まり 2 を努力義務にする)
-
-1Password を使わないホスト (SSH 先の Linux・グループ minimum の PC など) では、値を 1Password に置けず、決まり 2 を守る手段が無い
-(ユーザーの決定 2026-12-10)。そのホストでは決まり 2 だけを努力義務にする。決まり 1 (会話に貼らせない) と 3 (端末に出さない) は
-どのホストでも必須のまま。
-
-### 見分け方 (ホストの設定の控え)
-
-| 置き場 | 書くもの | 書く元 (ホストの設定) |
-| --- | --- | --- |
-| Linux・WSL・macOS: `~/.local/state/dotfiles/one-password.json` | home-manager (`~/dotfiles/setup --update`) | `dotfiles.onePassword.enable` (WSL は Windows の 1Password を使うか) |
-| Windows: `%USERPROFILE%\.local\state\dotfiles\one-password.json` | runner (`dotfiles apply` の手順 `one-password`) | ホストの値の `[tools] onePassword` (op・op-reason を入れる switch。デスクトップアプリの `windowsOnePassword` は見ない) |
-
-- 中身は `{"enable":true}` か `{"enable":false}` の 1 行で、シークレットを持たない。`cat ~/.local/state/dotfiles/one-password.json`
-  (PowerShell は `Get-Content $HOME\.local\state\dotfiles\one-password.json`) で見てよい
-- `enable` が真偽値の `false` のときだけ、1Password の無いホストとして扱う。ファイルが無い・読めない・JSON でない・`enable` が `true`
-  か真偽値でないときは、1Password のあるホスト (決まり 2 は必須)。控えの無いホストは dotfiles が古いか dotfiles の外のマシンで、
-  緩めたいならユーザーに dotfiles を新しくしてもらう (Linux は `~/dotfiles/setup --update`、Windows は `dotfiles --self-update apply`)
-- `command -v op` の有無では決めない (op が無くても控えが true なら必須のまま。op を入れるか、ユーザーに渡し方を聞く。下の「マシンの違い」)。
-  会話の途中で控えを書き換えない・自分で作らない (ホストの設定を変えるのはユーザー)
-
-### 努力義務の中身
-
-1. **まず平文を避ける手を探す。** 次のどれかで済むなら、ファイルに置かない:
-   - そのマシンで op が使える (サインインできる) なら、上の手順 (1Password と参照・pjp-op-env か、無ければユーザーに渡し方を聞く)
-   - CI で動かすものは CI のシークレットに置き、環境変数で渡す
-   - 今だけ動かすなら、ユーザーが自分の端末で `read -s` して渡す (下の「ユーザーが会話に値を貼ったとき」の形)
-   - 道具が自分のログインで資格情報を持つなら、それを使う (`gh auth login`・`ntn login` など。値はユーザーがその道具に入れる)
-2. **避けられないときは、local のファイルに置いてよい。** 条件を全部守る:
-   - 値はユーザーが自分の端末で書く。エージェントは値を見ない・書かない (そのファイルを Read・cat・grep で開かない。確かめるのは、
-     ファイルの有る無し・権限・git に載らないかだけ)。器 (空のファイル・権限・`.gitignore`) はエージェントが用意してよい
-   - 権限は 600 (Linux は `install -m 600 /dev/null <file>` で空のファイルを作る。置くディレクトリも本人だけが入れる形 (700) にする)。
-     Windows は本人 (と SYSTEM・Administrators) だけが読める ACL (`%USERPROFILE%` の下は継いだ ACL でそうなる。共有のフォルダに置かない)
-   - git に載らない。repo の中に置くなら `git check-ignore -q <file>` で確かめ、載るなら `.gitignore` に足す (もう追跡されていれば
-     `git rm --cached <file>` を提案する)。置けるなら repo の外 (`~/.config/<名前>/` など) に置く
-   - 置き場所をチケットに残す (`pjp ticket note TKT-n "…" --detail "<ファイルのパス>・<変数の名前>・<何の値か>"`。値は書かない)。チケットの
-     無い会話では、ユーザーへの報告に置き場所を書く
-3. ユーザーに書いてもらう形 (別の端末で打ってもらう。入力は画面にも履歴にも残らない。fish でも動くよう bash で包む):
-   `bash -c 'umask 077 && read -rsp "値: " v && printf "%s=%s\n" KABU_API_PASSWORD "$v" >>"$HOME/.config/kabu-bot/env"'`
-   (エディタで書いてもらってもよい。書いたと言われたら、権限と git に載らないかだけを確かめる)
-4. program へは環境変数で渡す。program が自分でそのファイルを読む作り (dotenv) にするか、値を出さずに読み込む script
-   (`set -a && . <file> && set +a && exec <実行ファイル>`) で起こす。`set -x`・`env` を挟まない (決まり 3)
-
-- 守りの理由: 1Password の無いホストで「平文は一切だめ」にすると、ユーザーが手で平文を書いて場所も残らないか、値を会話に貼る
-  方へ流れる。条件つきで置き場を決め、チケットに場所を残す方が、後で 1Password に移す・作り直すときに辿れる
-- 1Password の無いホストでも、決まり 1 と 3・下の「ユーザーが会話に値を貼ったとき」はそのまま。commit・チケット・cc-page・ログ・crontab の行・
-  systemd の unit の `Environment=` には書かない (unit は `EnvironmentFile=` で権限 600 のファイルを指す)
 
 ## 新しくシークレットが要るとき
 
@@ -415,12 +367,11 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
 | 状況 | 見分け方 | すること |
 | --- | --- | --- |
-| 1Password の無いホスト | 控え `~/.local/state/dotfiles/one-password.json` (Windows は `%USERPROFILE%\.local\state\dotfiles\one-password.json`) の `enable` が `false` | 決まり 2 だけを努力義務にする (上の「1Password の無いホスト」)。控えが無い・`true` なら下の行のとおり必須 |
 | WSL の op が wrapper (op-reason) | `~/.local/state/dotfiles/op-reason.json` (旧 `claude-op-reason.json`) の `enable` が true | pjp-op-env を使う (pjp-op-env が op に `--reason` を付ける)。op を自分で打つ前に、初めてなら `op-reason --skill` で wrapper の手引き (理由の書き方・拒否・時間切れのあとにすること) を読む |
 | 素の op のマシン | `enable` が true でなく、`command -v op` がある | pjp-op-env を使う (pjp-op-env は op に `--reason` を付けない) |
-| pjp-op-env が無い | `command -v pjp-op-env` が無い | 1Password の無いホスト (上の行) なら、上の「1Password の無いホスト」の努力義務で進める。それ以外 (控えが `true`・無い) では平文に逃げず、ユーザーに渡し方を聞く |
+| pjp-op-env が無い | `command -v pjp-op-env` が無い | 平文に逃げず、ユーザーに渡し方を聞く |
 | pjp-op-ref が無い | `command -v pjp-op-ref` が無い (dotfiles が pjp-op-ref の入る前の版) | 名前の参照のまま書く (pjp-op-env はどちらも解く。題に 🚧・🤖 のある項目は上の「一時的な項目」)。`op item get` を素で打って ID を探さない |
-| op が無い | `command -v op` が無い | 1Password の無いホスト (上の行) なら、上の「1Password の無いホスト」の努力義務で進める。それ以外 (控えが `true`・無い) では平文に逃げず、ユーザーに渡し方を聞く (op を入れる・下の「自分の端末で入れる」)。1Password に置くなら、器は「新しくシークレットが要るとき」の 2 の逃げ道 (ユーザーがアプリで作る) |
+| op が無い | `command -v op` が無い | 平文に逃げず、ユーザーに渡し方を聞く (op を入れる・下の「自分の端末で入れる」)。1Password に置くなら、器は「新しくシークレットが要るとき」の 2 の逃げ道 (ユーザーがアプリで作る) |
 | `pjp notion-profile exec` が無い | `pjp notion-profile exec --help` が exec を知らないと出て落ちる (`invalid choice: 'exec'` など。agent-skills-private の配布が exec の入る前) | shell で値を展開して渡さない (`NOTION_API_TOKEN=$PJP_NOTION_TOKEN_…` の形も)。ユーザーに配布を新しくしてもらう (`~/dotfiles/setup --steps bootstrap-claude-skills`。Windows は `dotfiles --self-update apply`) |
 
 `pjp-op-env --reason` はどのマシンでも受けるので、手順や script に書いてよい (書いてはいけないのは `op --reason`)。
@@ -465,10 +416,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | --- | --- |
 | 「1Password の定番は `op run --env-file=.env -- <program>`」 | WSL の op は Windows の op.exe で、op-reason は op が終わるまで lock と承認の窓を持つ。長く動く program を `op run` で起こすと窓が出たままになり、ほかの pane の op は 90 秒 (`OPREASON_LOCK_WAIT`) 待って断られる。pjp-op-env は解いてすぐ放す |
 | 「`op read` で 1 つずつ取れば足りる」「`KEY=$(op read …) program`」 | 承認が値の数だけ出て、慣れで許可するようになる。pjp-op-env なら何件でも 1 回 |
-| 「本人が貼って頼んだので、権限 600 の `.env` なら危うさは増えない」 | ディスクに平文が増える (バックアップ・ほかの道具・誤った共有)。本当の手当ては作り直しと 1Password。1Password の無いホストでも、貼られた値をエージェントが書かない (置くならユーザーが自分の端末で書く。上の「1Password の無いホスト」) |
-| 「op が無いので、このホストは 1Password の無いホストだ」「控えが無いが、たぶん 1Password の無いホスト」 | 見分けるのはホストの設定の控え (`one-password.json`) だけ。控えが `true`・無い・読めないホストは必須のまま。op が無いだけなら、op を入れるかユーザーに渡し方を聞く |
-| 「1Password の無いホストなので、平文で書いてよい」「エージェントが `.env` に値を書けば早い」 | 緩むのは決まり 2 の努力義務だけ。まず平文を避ける手を探し、置くときも値はユーザーが自分の端末で書き、権限 600・git に載らない・チケットに場所を残す。決まり 1 と 3 は緩まない |
-| 「ファイルに置けるなら、unit の `Environment=` や crontab の行でも同じ」 | unit と crontab は `systemctl cat`・`crontab -l`・バックアップで値ごと出回る。どのホストでも書かない。unit は `EnvironmentFile=` で権限 600 のファイルを指す |
+| 「本人が貼って頼んだので、権限 600 の `.env` なら危うさは増えない」 | ディスクに平文が増える (バックアップ・ほかの道具・誤った共有)。本当の手当ては作り直しと 1Password |
 | 「急いでいるので今回だけ」 | 今回だけが残る。参照を書く手間は値を書く手間と変わらない |
 | 「伏せる sed・awk を書けば `.env` を見てよい」 | 正規表現の漏れで値が出る。`pjp-op-env --dry-run` は値を出さない作り |
 | 「確かめるために値を表示する」「長さや hash なら出してよい」 | `--dry-run` と `-- true` と program の動きで足りる。表示したものは会話から消せず、弱い値は hash から戻る |
@@ -498,10 +446,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - `echo $KEY`・`env`・`printenv`・`set -x`・`ps eww <pid>`・`/proc/<pid>/environ`・`op item get --reveal`
 - ID を探すのに `op item get … --format json` を素で打とうとした (pjp-op-ref を使う)
 - `.env` に触れる `git diff`・`git show`・`git log -p`、`.env.local` などほかの env のファイルを Read で開く
-- 値を crontab・unit・script・引数に書こうとした (1Password の無いホストでも同じ。置くのは権限 600 の専用のファイルだけ)
-- 控え (`one-password.json`) を見ずに・控えが無いのに、1Password の無いホストとして平文を置こうとした
-- 1Password の無いホストで、平文を避ける手 (op・CI のシークレット・`read -s`・道具のログイン) を探さずにファイルに置こうとした・値を自分で
-  書こうとした・置いたファイルを Read・cat で開こうとした・置き場所をチケットに残していない
+- 値を crontab・unit・script・引数に書こうとした
 - ユーザーの答えを待たずに 1Password の項目を消そうとした (`op item delete`)
 - 「1Password のアプリで項目を作ってください」「項目を作ってよいですか」と書きかけた (op で器を作れるなら、聞かずに作る)
 - 自分で作った器の参照を「Copy Secret Reference で貼ってください」と頼みかけた (出力の ID から組む)
@@ -515,3 +460,58 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - メモに権限の段が無い・権限を推測で書こうとした (分からなければ「権限: 未確認」)・token の scope や role を変えたのにメモを直していない
 - メモに値・値から作ったもの・ほかのシークレットを書こうとした
 - 空のメモに気づいて、ユーザーに聞かずに足そうとした・`op item edit` でメモを足そうとした (アプリで貼ってもらう)・`op item edit` に空の JSON や `</dev/null` を流そうとした
+<!-- @else -->
+# pjp-secrets
+
+このホストは 1Password を使わない (dotfiles のホストの設定)。シークレットの値は会話と端末に出さない。ファイルに平文で書かないのは
+努力義務で、避けられないときだけ下の条件で local のファイルに置く。
+
+**決まりの字面を外れることは、決まりの意図を外れること。** 「本人が頼んだから」「今回だけ」「伏せれば見てよい」で崩さない。
+
+## 3 つの決まり
+
+1. **値を会話に貼らせない (必須)。** 「ここに貼って」「.env に書いて」と頼まない
+2. **値をファイルに平文で書かない (努力義務)。** まず避ける手を探す: CI で動かすものは CI のシークレットから環境変数で渡す・今だけ
+   動かすならユーザーが自分の端末で `read -s` して渡す (下の「ユーザーが会話に値を貼ったとき」)・道具が自分のログインで資格情報を持つなら
+   それを使う (`gh auth login` など)。避けられないときだけ、次を全部守って local のファイルに置く:
+   - 値はユーザーが自分の端末で書く (エディタか、別の端末で `bash -c 'umask 077 && read -rsp "値: " v && printf "%s=%s\n" <名前> "$v" >>"$HOME/.config/<道具>/env"'`)。
+     エージェントは値を書かず、そのファイルを Read・cat・grep で開かない。器 (空のファイル・権限・`.gitignore`) は用意してよい
+   - 権限は 600 (`install -m 600 /dev/null <file>`。ディレクトリは 700)。Windows は `%USERPROFILE%` の下 (継いだ ACL で本人だけが読める)
+   - git に載らない。repo の外 (`~/.config/<道具>/`) に置く。repo の中なら `git check-ignore -q <file>` で確かめる
+   - 置き場所をチケットに残す (`pjp ticket note TKT-n "…" --detail "<パス>・<変数の名前>・<何の値か>"`。値は書かない)
+   - commit・チケット・cc-page・ログ・crontab の行・systemd の unit の `Environment=` には書かない (unit は `EnvironmentFile=` で指す)
+3. **値を端末に出さない (必須)。** `cat .env`・Read で `.env` を開く・`env`・`printenv`・`echo $KEY`・`set -x` を打たない。値から作ったもの
+   (長さ・hash・一致の比較) も出さない。値を `KEY=値 command` や引数に書かない。program へは環境変数で渡し (program が自分でファイルを
+   読むか、`set -a && . <file> && set +a && exec <実行ファイル>` の script で起こす)、値が正しいかは program の認証の結果で見る
+
+## 例外: Claude Code の token・Notion の API キー
+
+ユーザーの決定でローカルに値を置く (Claude Code の token は `~/.config/claude-accounts/<名前>.env` の `CLAUDE_CODE_OAUTH_TOKEN`、Notion の
+API キーは `~/.config/pjp/env` の `PJP_NOTION_TOKEN_<名前>`。Windows は `%USERPROFILE%` から同じ相対パス)。値はユーザーが
+`claude-account set-token <名前>`・`pjp notion-profile set-token <名前>` で入れる。エージェントは `set-token` を打たず (`pjp token-push` は
+`--dry-run` だけ)、そのファイルを開かず、値を読まない・書かない・出さない。確かめるのは `claude-account check <名前>`・
+`pjp notion-profile show`・`pjp notion-profile check` で、有る無しと権限と日数だけ。repo の道具に Notion の API キーを渡すなら
+`pjp notion-profile exec -- <実行ファイル> [<引数>…]` で起こす (`--` の後ろに `env`・`sh -c`・`npm run` を置かない。clone しただけの
+他人の repo の道具は聞いてから)。わけは dotfiles-private の ADR 082・112・133 (Windows は ADR 114)。
+
+## 平文を見つけたとき
+
+- 値を出さずに場所だけを伝える (ファイルと行、名前)。探すときも `grep -l`・`grep -c` で値を出さない
+- commit・会話・ログ・共有に出たことがあれば、値の作り直し (rotate) を勧める。履歴から消しても、取られた値は戻らない
+- 権限が 600 でない・git に載るなら、上の決まり 2 の置き方に移す案を出す
+
+## ユーザーが会話に値を貼ったとき
+
+- 値を繰り返さない・ファイルに書かない・引数に載せない (頼まれても書かない。置くならユーザーが自分の端末で書く)
+- 会話の記録に残って消せないことを伝え、作り直しを勧める
+- 今の値ですぐ動かしたいと言われたら、ユーザーが自分の端末で入れる形を渡す (別の端末で repo に cd してから。入力は画面にも履歴にも残らない):
+  `bash -c 'read -rsp "パスワード: " KABU_API_PASSWORD && export KABU_API_PASSWORD && exec ./target/release/kabu-bot'`
+
+## 赤信号 (止まって、この skill の決まりに戻る)
+
+- 「ここに貼ってください」「.env に書いてください」と書きかけた・値を自分でファイルに書こうとした
+- `cat .env`・Read で `.env`・置いた値のファイル・`~/.config/pjp/env` を開こうとした・伏せる sed を書き始めた
+- 平文を避ける手を探さずにファイルに置こうとした・置き場所をチケットに残していない
+- 値を crontab の行・unit の `Environment=`・script・引数に書こうとした
+- `echo $KEY`・`env`・`printenv`・`set -x`・`ps eww <pid>`・`/proc/<pid>/environ`
+<!-- @end -->

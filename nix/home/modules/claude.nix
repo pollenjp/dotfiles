@@ -156,6 +156,10 @@ let
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
   agentRender = import ../../lib/agent-render.nix { inherit lib; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  renderHost = {
+    onePassword = config.dotfiles.onePassword.enable;
+  };
   cfg = config.dotfiles.claude;
 
   # ハブと子の土台の skill (lib/groups.nix の skills の表にある skill。dotfiles-private の ADR 124)。表の道具 (Linux は herdrCore) が
@@ -355,6 +359,7 @@ lib.mkMerge [
       # 無い skill を探しに行ったり、skillOverrides を外そうとしたりするため。
       {
         ".claude/CLAUDE.md".text = agentRender.composeInstructions {
+          host = renderHost;
           target = "claude";
           headFile = agentsRoot + "/head/linux-claude.md";
           commonFile = agentsRoot + "/INSTRUCTIONS.md";
@@ -588,6 +593,7 @@ lib.mkMerge [
       })
 
       (agentRender.buildPublicSkills {
+        host = renderHost;
         target = "claude";
         destPrefix = ".claude/skills";
         inherit skillsDir;
@@ -599,6 +605,7 @@ lib.mkMerge [
       # ハブと子の土台の skill (上の gatedSkills・claudeBaseSkills)。agent-skills-private を使わないホストは、ここで配置する
       (lib.mkIf (!config.dotfiles.privateSkills.enable) (
         agentRender.buildPublicSkills {
+          host = renderHost;
           target = "claude";
           destPrefix = ".claude/skills";
           inherit skillsDir;

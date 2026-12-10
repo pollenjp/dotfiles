@@ -4,7 +4,7 @@
 //!
 //! - `skills/`: `.claude-plugin/plugin.json` を持つ skill のみ Claude Code plugin のため junction、
 //!   それ以外は `SKILL.md`・`references/**`・`pjp-env.txt` を実体ファイルとして展開 (`@SKILL_DIR@`・条件ブロック展開)
-//! - `rules/`: `agent_render::render_markdown(..., Agent::Claude, None)` で展開してコピー
+//! - `rules/`: `agent_render::render_markdown` で Claude 向け・このホストの値 (`@host`) で展開してコピー
 //! - clone の場所の控えは `.local/state/dotfiles/agent-skills-private-dir` のみへ書き、旧控えファイルが残っていれば削除する
 
 use super::linker::{Linker, Source};
@@ -181,7 +181,12 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
                     continue;
                 }
             };
-            let rendered = match agent_render::render_markdown(&raw, Agent::Claude, None) {
+            let rendered = match agent_render::render_markdown(
+                &raw,
+                Agent::Claude,
+                None,
+                Some(agent_render::Host::of(&ctx.host)),
+            ) {
                 Ok(s) => s,
                 Err(e) => {
                     w.fail(ctx, format!("{label} の展開に失敗 ({e})"));

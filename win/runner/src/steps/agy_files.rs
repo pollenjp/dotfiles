@@ -280,7 +280,11 @@ impl Step for AgyFiles {
         };
         let mut w = Linker::new(src, gemini_config.clone(), mode, records);
         plan_base_skills(ctx, &mut w, &root, &gemini_config);
-        match agents_md(ctx.repo.as_path(), ctx.host.tool("devTracker")) {
+        match agents_md(
+            ctx.repo.as_path(),
+            ctx.host.tool("devTracker"),
+            agent_render::Host::of(&ctx.host),
+        ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &gemini.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
         }
@@ -358,7 +362,11 @@ pub(crate) fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, dest_base
 }
 
 /// Windows の `~/.gemini/AGENTS.md` の中身を組み立てる。改行は LF に揃え、24,000 bytes 上限を検査する。
-pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
+pub fn agents_md(
+    repo: &Path,
+    dev_tracker: bool,
+    host: agent_render::Host,
+) -> Result<Vec<u8>, String> {
     let read = |rel: &str| -> Result<String, String> {
         let p = join_segments(repo, rel);
         std::fs::read_to_string(&p)
@@ -372,7 +380,7 @@ pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
     } else {
         None
     };
-    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Agy)?;
+    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Agy, host)?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(
@@ -540,12 +548,16 @@ mod tests {
     #[test]
     fn composes_agents_md_and_enforces_limit() {
         let e = Env::new();
-        let with_dt = String::from_utf8(agents_md(&e.repo(), true).unwrap()).unwrap();
+        let with_dt =
+            String::from_utf8(agents_md(&e.repo(), true, agent_render::Host::default()).unwrap())
+                .unwrap();
         assert_eq!(
             with_dt,
             "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n\n## タスク管理\n\nチケット\n"
         );
-        let without_dt = String::from_utf8(agents_md(&e.repo(), false).unwrap()).unwrap();
+        let without_dt =
+            String::from_utf8(agents_md(&e.repo(), false, agent_render::Host::default()).unwrap())
+                .unwrap();
         assert_eq!(
             without_dt,
             "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n"
@@ -553,14 +565,18 @@ mod tests {
 
         let huge = format!("## 共通\n\n{}\n", "a".repeat(25_000));
         e.t.write("g/dotfiles/nix/files/agents/INSTRUCTIONS.md", &huge);
-        assert!(agents_md(&e.repo(), false).unwrap_err().contains("24000"));
+        assert!(
+            agents_md(&e.repo(), false, agent_render::Host::default())
+                .unwrap_err()
+                .contains("24000")
+        );
     }
 
     #[test]
     fn real_repo_agents_md_is_under_limit() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let without = agents_md(&repo, false).unwrap();
-        let with = agents_md(&repo, true).unwrap();
+        let without = agents_md(&repo, false, agent_render::Host::default()).unwrap();
+        let with = agents_md(&repo, true, agent_render::Host::default()).unwrap();
         assert!(without.len() <= MAX_AGENTS_BYTES);
         assert!(with.len() <= MAX_AGENTS_BYTES);
         assert!(!without.starts_with(b"---"));

@@ -448,7 +448,7 @@ check_skill_targets() {
   fi
 }
 
-# $1: ファイル。条件ブロック (<!-- @agent: ... --> 等) の構文を agent-render.sh check で確かめる。問題が無ければ 0
+# $1: ファイル。条件ブロック (<!-- @agent: ... -->・<!-- @host: ... --> 等) の構文を agent-render.sh check で確かめる。問題が無ければ 0
 check_directives() {
   local file=$1 err_out
   if ! err_out=$(bash "${agent_render}" check "${file}" 2>&1 >/dev/null); then
@@ -458,23 +458,26 @@ check_directives() {
   return 0
 }
 
-# $1: SKILL.md、$2: skill 名。3 agent のうち対象のすべてに展開したあと frontmatter が有効か確かめる
+# $1: SKILL.md、$2: skill 名。3 agent のうち対象のすべてに、1Password のあるホスト・無いホストの両方で展開したあと
+# frontmatter が有効か確かめる (<!-- @host: … --> で description を出し分けられる)
 check_rendered_skill() {
-  local file=$1 skill_name=$2 targets_str ag rendered orig_fm rend_fm
+  local file=$1 skill_name=$2 targets_str ag h rendered orig_fm rend_fm
   local target_arr=()
   targets_str=$(bash "${agent_render}" targets "${file}" 2>/dev/null) || return 0
   read -r -a target_arr <<<"${targets_str}"
   orig_fm=$(frontmatter "${file}" 2>/dev/null || true)
   for ag in "${target_arr[@]}"; do
-    rendered="${render_tmp}/${skill_name}.${ag}.SKILL.md"
-    if ! bash "${agent_render}" render --agent "${ag}" --skill-dir "/skill/${skill_name}" "${file}" >"${rendered}" 2>/dev/null; then
-      problems+=("$(label_of "${file}"): ${ag} 向けの展開に失敗しました")
-      continue
-    fi
-    rend_fm=$(frontmatter "${rendered}" 2>/dev/null || true)
-    if [[ ${rend_fm} != "${orig_fm}" ]]; then
-      check_md "${rendered}" "${skill_name}" "ディレクトリ名" "" "$(label_of "${file}") [${ag}]"
-    fi
+    for h in onePassword ''; do
+      rendered="${render_tmp}/${skill_name}.${ag}.${h:-none}.SKILL.md"
+      if ! bash "${agent_render}" render --agent "${ag}" --skill-dir "/skill/${skill_name}" --host "${h}" "${file}" >"${rendered}" 2>/dev/null; then
+        problems+=("$(label_of "${file}"): ${ag} 向け (host: ${h:-なし}) の展開に失敗しました")
+        continue
+      fi
+      rend_fm=$(frontmatter "${rendered}" 2>/dev/null || true)
+      if [[ ${rend_fm} != "${orig_fm}" ]]; then
+        check_md "${rendered}" "${skill_name}" "ディレクトリ名" "" "$(label_of "${file}") [${ag}, host: ${h:-なし}]"
+      fi
+    done
   done
 }
 

@@ -95,7 +95,11 @@ impl Step for CodexFiles {
         };
         let mut w = Linker::new(src, codex.clone(), mode, records);
         plan_base_skills(ctx, &mut w, &root, &codex);
-        match agents_md(ctx.repo.as_path(), ctx.host.tool("devTracker")) {
+        match agents_md(
+            ctx.repo.as_path(),
+            ctx.host.tool("devTracker"),
+            agent_render::Host::of(&ctx.host),
+        ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &codex.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
         }
@@ -127,7 +131,11 @@ impl Step for CodexFiles {
 }
 
 /// Windows の `~/.codex/AGENTS.md` の中身を組み立てる。改行は LF に揃え、32,768 bytes 上限を検査する。
-pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
+pub fn agents_md(
+    repo: &Path,
+    dev_tracker: bool,
+    host: agent_render::Host,
+) -> Result<Vec<u8>, String> {
     let read = |rel: &str| -> Result<String, String> {
         let p = join_segments(repo, rel);
         std::fs::read_to_string(&p)
@@ -141,7 +149,8 @@ pub fn agents_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
     } else {
         None
     };
-    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Codex)?;
+    let out =
+        agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Codex, host)?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(
@@ -171,8 +180,8 @@ mod tests {
     #[test]
     fn real_repo_codex_agents_md_is_under_limit() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let without = agents_md(&repo, false).unwrap();
-        let with = agents_md(&repo, true).unwrap();
+        let without = agents_md(&repo, false, agent_render::Host::default()).unwrap();
+        let with = agents_md(&repo, true, agent_render::Host::default()).unwrap();
         assert!(without.len() <= MAX_AGENTS_BYTES);
         assert!(with.len() <= MAX_AGENTS_BYTES);
         assert!(!without.starts_with(b"---"));
@@ -266,9 +275,13 @@ mod tests {
         let huge = format!("## 共通\n\n{}\n", "a".repeat(33_000));
         t.write("g/dotfiles/nix/files/agents/INSTRUCTIONS.md", &huge);
         assert!(
-            agents_md(&t.path().join("g/dotfiles"), false)
-                .unwrap_err()
-                .contains("32768")
+            agents_md(
+                &t.path().join("g/dotfiles"),
+                false,
+                agent_render::Host::default()
+            )
+            .unwrap_err()
+            .contains("32768")
         );
     }
 }
