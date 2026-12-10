@@ -58,8 +58,8 @@
       "marks": [
         { "kind": "flow", "x1": 128, "y1": 152, "x2": 170, "y2": 152, "speed": 32, "color": "#61afef" },
         { "kind": "flow", "x1": 290, "y1": 152, "x2": 332, "y2": 152, "speed": 32, "color": "#61afef" },
-        { "kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "color": "#e5c07b" },
-        { "kind": "pulse", "x": 330, "y": 14, "w": 124, "h": 70, "radius": 8, "color": "#e5c07b" }
+        { "kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "period": 1600, "color": "#e5c07b" },
+        { "kind": "pulse", "x": 330, "y": 14, "w": 124, "h": 70, "radius": 8, "period": 1600, "color": "#e5c07b" }
       ]
     },
     {
@@ -73,7 +73,7 @@
       "marks": [
         { "kind": "flow", "x1": 113, "y1": 64, "x2": 113, "y2": 104, "speed": 32, "color": "#61afef" },
         { "kind": "flow", "x1": 113, "y1": 156, "x2": 113, "y2": 196, "speed": 32, "color": "#61afef" },
-        { "kind": "pulse", "x": 8, "y": 196, "w": 210, "h": 52, "radius": 8, "color": "#e5c07b" }
+        { "kind": "pulse", "x": 8, "y": 196, "w": 210, "h": 52, "radius": 8, "period": 1600, "color": "#e5c07b" }
       ]
     },
     {
