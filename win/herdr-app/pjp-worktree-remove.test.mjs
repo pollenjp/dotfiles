@@ -1208,6 +1208,8 @@ test("parseLeftovers: 読めない中身・path の無い控えは捨てる", ()
   assert.deepEqual(mod.parseLeftovers(JSON.stringify({ leftovers: "x" })), []);
   const got = mod.parseLeftovers(JSON.stringify({ leftovers: [{ path: "" }, { main: "C:/h" }, leftover("C:/a"), 3] }));
   assert.deepEqual(got.map((e) => e.path), ["C:/a"]);
+  // 人が Windows PowerShell 5.1 の Set-Content -Encoding UTF8 で書いた BOM 付きの控えも読む
+  assert.deepEqual(mod.parseLeftovers(`\ufeff${JSON.stringify({ leftovers: [leftover("C:/b")] })}`).map((e) => e.path), ["C:/b"]);
 });
 
 test("sweepLeftovers: 控えのフォルダが空で登録も無く消せれば消し、使用中なら残し、登録・リンク・中身があれば消さずに控えから外す", async () => {

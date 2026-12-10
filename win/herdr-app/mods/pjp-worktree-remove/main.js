@@ -1045,9 +1045,10 @@ export function leftoversPath() {
   return typeof base === "string" && base ? `${base.replace(/[\\/]+$/, "")}/${LEFTOVERS_FILE}` : null;
 }
 
-// 控えのファイルの中身を読む。読めない中身・path の無い控えは捨てる
+// 控えのファイルの中身を読む。読めない中身・path の無い控えは捨てる。頭の BOM は外す (人が Windows PowerShell 5.1 の Set-Content -Encoding UTF8 で
+// 書くと付く)
 export function parseLeftovers(text) {
-  const v = typeof text === "string" ? json(text) : null;
+  const v = typeof text === "string" ? json(text.replace(/^\uFEFF/, "")) : null;
   const list = Array.isArray(v?.leftovers) ? v.leftovers : [];
   const str = (x) => (typeof x === "string" && x ? x : null);
   return list
