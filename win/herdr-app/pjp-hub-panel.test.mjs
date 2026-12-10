@@ -1,11 +1,13 @@
 // pjp-hub-panel (herdr-app の mod。隣の mods/pjp-hub-panel/) の「問いを開くボタン」(main.js の頭のコメントの「問いを開くボタン」) の
-// 決まりと、押したときに打つ command を、herdr-app の外 (node) で確かめる。
+// 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」) を、
+// herdr-app の外 (node) で確かめる。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js をそのまま読む。押したときの動き (openQuestions・openBar) は、pjp-spaces.test.mjs と
-// 同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した main.mjs を読んで確かめる。偽の要素は
-// 呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの先は herdr-app で確かめる。
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
+// main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
+// 先・点滅や動く点の見え方は herdr-app で確かめる。
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +15,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const modDir = join(here, "mods", "pjp-hub-panel");
@@ -86,7 +89,32 @@ test("shouldRefocus: 割った後にキーボードが新しいペインへ動�
 
 // ---- main.js (偽の herdr で) ----------------------------------------------------------------------------------------
 
+// 偽の要素は、herdr-app の要素の検めのうち mod の図が当たりうるものを、herdr-app と同じく投げる (herdr-app の
+// crates/herdr-shell/src/engine/quickjs/mod.rs の PRELUDE の loop・spin・finiteDuration・childId): loop()・spin() は period が数でない・有限でない・
+// 100 ms より短い・86400000 ms より長いと、child()・children() は要素・字・数・真偽でないと投げる。投げると、herdr-app では panel の描き直し全体が落ちる
 const FAKE_UI = `
+const duration = (value, name) => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new TypeError(name + " must be a finite non-negative number");
+  if (value > 86400000) throw new RangeError(name + " must not exceed 86400000 milliseconds");
+  return value;
+};
+const isChild = (c) => c?.__node !== undefined || ["string", "number", "boolean"].includes(typeof c);
+const checks = {
+  loop(property, policy) {
+    const p = policy ?? {};
+    if (typeof p.from !== "number" || typeof p.to !== "number") throw new TypeError("loop(property, policy) needs numbers for from and to");
+    if (duration(p.period ?? 1000, "loop period") < 100) throw new RangeError("loop period must be at least 100 milliseconds");
+  },
+  spin(ms) {
+    if (duration(ms ?? 1000, "spin period") < 100) throw new RangeError("spin period must be at least 100 milliseconds");
+  },
+  child(c) {
+    if (!isChild(c)) throw new TypeError("child(value) expects an element, a string, or an entity from cx.new(Class, props)");
+  },
+  children(list) {
+    for (const c of list) checks.child(c);
+  },
+};
 export function el(kind, arg) {
   const node = { kind, arg, calls: [], kids: [] };
   const proxy = new Proxy(node, {
@@ -94,6 +122,7 @@ export function el(kind, arg) {
       if (prop === "__node") return target;
       if (typeof prop === "symbol" || prop === "then") return undefined;
       return (...args) => {
+        if (Object.hasOwn(checks, prop)) checks[prop](...args);
         target.calls.push([prop, ...args]);
         if (prop === "when") return args[0] ? args[1](proxy) : proxy;
         if (prop === "child") target.kids.push(args[0]);
@@ -275,4 +304,149 @@ test("openBar: ハブの端末のペインが無ければ、わけだけを薄�
   const texts = JSON.stringify(v.openBar(c).__node, (_k, val) => (val && val.__node ? val.__node : val));
   assert.match(texts, /開けない: ハブの端末 t1 のペインが見つからない/);
   assert.doesNotMatch(texts, /hp-open-questions/);
+});
+
+// ---- 図の marks (main.js の mark()・figure()。頭のコメントの「marks の period」) ------------------------------------------
+// herdr-app の loop()・spin() は、100 ms より短い・数でない・有限でない period で投げ、panel の描き直し全体が落ちる (「This view could not
+// be re-rendered」と出て、前に描けた版のまま)。mark() が渡す period を、偽の要素の loop・spin の呼び出しから拾って見る。
+
+// paint が読む欄だけの色
+const MARK_C = { accent: "#61afef", fg: "#d7dae0", t: {} };
+
+// 要素の木から、herdr-app に渡す動きを拾う: loop は [動かす性質, policy の period]、spin は ["spin", ms]
+function motions(el) {
+  const out = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    for (const [name, ...args] of node.calls) {
+      if (name === "loop") out.push([args[0], args[1]?.period]);
+      else if (name === "spin") out.push(["spin", args[0]]);
+    }
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return out;
+}
+
+const pulseMark = (period) => ({ kind: "pulse", x: 10, y: 10, w: 50, h: 30, period, color: "#e5c07b" });
+// 横に行き来する点 (loop は left だけ)
+const dotMark = (period) => ({ kind: "dot", x1: 10, y1: 80, x2: 60, y2: 80, period });
+const flowMark = (speed) => ({ kind: "flow", x1: 128, y1: 152, x2: 170, y2: 152, speed, color: "#61afef" });
+// 倍率 1 で描いた mark の動き
+const motionOf = (m) => motions(panel({}).mark(m, "x-0", 1, MARK_C));
+
+test("mark: pulse・dot の period は 1 往復の ms のまま loop に渡し、無ければ既定 (pulse 1600・dot 2200)", () => {
+  assert.deepEqual(motionOf(pulseMark(800)), [["opacity", 800]]);
+  assert.deepEqual(motionOf(pulseMark(undefined)), [["opacity", 1600]]);
+  assert.deepEqual(motionOf(dotMark(1200)), [["left", 1200]]);
+  assert.deepEqual(motionOf({ kind: "dot", x1: 10, y1: 10, x2: 60, y2: 50 }), [
+    ["left", 2200],
+    ["top", 2200],
+  ]);
+});
+
+test("mark: pulse・dot の period が 100 ms より短い (秒のつもりの 1.6 など) と、loop に 100 を渡す", () => {
+  assert.deepEqual(motionOf(pulseMark(1.6)), [["opacity", 100]]);
+  assert.deepEqual(motionOf(pulseMark(99)), [["opacity", 100]]);
+  assert.deepEqual(motionOf(pulseMark(100)), [["opacity", 100]]);
+  assert.deepEqual(motionOf(dotMark(50)), [["left", 100]]);
+});
+
+test("mark: pulse・dot の period が数でない・有限でない・0 以下なら既定にする", () => {
+  for (const bad of [null, "abc", "", "  ", NaN, Infinity, -Infinity, 0, -5, true, {}, []]) {
+    assert.deepEqual(motionOf(pulseMark(bad)), [["opacity", 1600]], `pulse の period ${inspect(bad)}`);
+    assert.deepEqual(motionOf(dotMark(bad)), [["left", 2200]], `dot の period ${inspect(bad)}`);
+  }
+});
+
+test("mark: period と speed の数の字は数として読む (pjp hub bake と同じ)", () => {
+  assert.deepEqual(motionOf(pulseMark("800")), [["opacity", 800]]);
+  assert.deepEqual(motionOf(dotMark(" 1.6 ")), [["left", 100]]);
+  assert.deepEqual(motionOf(flowMark("32")), [["spin", 57334]]);
+});
+
+test("mark: flow は輪が 1 回りする ms を spin に渡す (speed は px/s で既定 40。速すぎれば下限の 100)", () => {
+  // 倍率 1 の輪の点の通り道は半径 292。1 回りは 2π·292 px なので、40 px/s で 45867 ms、32 px/s で 57334 ms
+  assert.deepEqual(motionOf(flowMark(undefined)), [["spin", 45867]]);
+  assert.deepEqual(motionOf(flowMark(32)), [["spin", 57334]]);
+  assert.deepEqual(motionOf(flowMark(1e9)), [["spin", 100]]);
+});
+
+test("mark: flow の speed が 0・負・数でない・有限でないと、既定の 40 px/s で回す", () => {
+  for (const bad of [0, -40, "abc", NaN, Infinity, null, true]) {
+    assert.deepEqual(motionOf(flowMark(bad)), [["spin", 45867]], `flow の speed ${inspect(bad)}`);
+  }
+  // 遅すぎて 1 回りの ms が有限でなくなる speed も、既定の速さで回す
+  assert.deepEqual(motionOf(flowMark(Number.MIN_VALUE)), [["spin", 45867]]);
+});
+
+test("figure: オブジェクトでない mark・字でない色・配列でない marks で投げず、ほかの mark を描く", () => {
+  const v = panel({});
+  const figureOf = (marks) => v.figure({ src: "T/x.svg", marks }, "x", 460, 300, 1, MARK_C).__node;
+  const drawn = figureOf([null, 3, "pulse", { kind: "pulse", x: 1, y: 1, w: 20, h: 20, color: 5 }, dotMark(800)]);
+  // 子の頭は図の絵 (image)。その後ろが描いた mark
+  const ids = drawn.kids.slice(1).map((k) => k.__node.calls.find(([name]) => name === "id")?.[1]);
+  assert.deepEqual(ids, ["hp-mk-x-3", "hp-mk-x-4"]);
+  // 字でない色は既定の色 (accent) で描く
+  assert.deepEqual(
+    drawn.kids[1].__node.calls.find(([name]) => name === "border_color"),
+    ["border_color", "#61afef"],
+  );
+  for (const bad of [{ kind: "pulse" }, "pulse", 3]) {
+    assert.equal(figureOf(bad).kids.length, 1, `marks ${inspect(bad)}`);
+  }
+  // 字でない src でも投げない (図は出ない)
+  for (const src of [5, true, {}, ["x.svg"], null]) {
+    assert.doesNotThrow(() => v.figure({ src, marks: [dotMark(800)] }, "x", 460, 300, 1, MARK_C), `src ${inspect(src)}`);
+  }
+});
+
+test("mark: period が 86400000 ms (24 時間) より長いと 86400000 にする (遅すぎる flow の輪も)", () => {
+  assert.deepEqual(motionOf(pulseMark(1e9)), [["opacity", 86400000]]);
+  assert.deepEqual(motionOf(pulseMark(86400000)), [["opacity", 86400000]]);
+  assert.deepEqual(motionOf(dotMark(86400001)), [["left", 86400000]]);
+  // 0.01 px/s の輪は、1 回り (2π·292 px) に約 51 時間かかる
+  assert.deepEqual(motionOf(flowMark(0.01)), [["spin", 86400000]]);
+});
+
+test("mark: どの倍率でも、どんな period・speed でも、herdr-app の loop・spin が投げない", () => {
+  const values = [undefined, null, true, false, "", " ", "abc", "1e3", " 1.6 ", "1600", [], {}, NaN, Infinity, -Infinity, -0, 0, -5];
+  values.push(1e-320, Number.MIN_VALUE, 0.01, 1.6, 99.9999, 100, 1600, 86400000, 86400001, 1e15, Number.MAX_VALUE);
+  for (const k of [0.1, 0.6, 1, 2, 4]) {
+    for (const v of values) {
+      const marks = [pulseMark(v), dotMark(v), flowMark(v), { kind: "dot", x1: 10, y1: 10, x2: 60, y2: 50, period: v }];
+      for (const m of marks) {
+        assert.doesNotThrow(() => panel({}).mark(m, "x-0", k, MARK_C), `${m.kind} の period・speed ${inspect(v)}・倍率 ${k}`);
+      }
+    }
+  }
+});
+
+test("paint: herdr-app が受ける色の形 (#rgb・#rrggbb・#rrggbbaa) だけを渡し、#rgba は広げ、ほかは既定の色にする", () => {
+  // herdr-app の bg・border_color・text_color は、ほかの形の色 (#rgba・桁の違う #…) で投げる
+  const v = panel({});
+  const paint = (name) => v.paint(MARK_C, name, "#000000");
+  assert.equal(paint("#e5c07b"), "#e5c07b");
+  assert.equal(paint("#E5C07B80"), "#E5C07B80");
+  assert.equal(paint("#abc"), "#abc");
+  assert.equal(paint("#abcd"), "#aabbccdd");
+  for (const bad of ["#e5c07", "#12345", "#", "#zzzzzz", "#e5c07b8", 5, null, true]) {
+    assert.equal(paint(bad), "#000000", `色 ${inspect(bad)}`);
+  }
+  assert.equal(paint("accent"), "#61afef");
+  assert.equal(paint("nope"), "#000000");
+  // theme の名前で引いて色の字にならないもの (theme そのもの・Object の名前) も既定の色
+  for (const name of ["t", "constructor", "toString", "__proto__"]) assert.equal(paint(name), "#000000", `名前 ${name}`);
+  // mark の枠の色も、打ち間違えた色なら既定の色 (accent) で描く
+  const border = panel({}).mark({ ...pulseMark(800), color: "#e5c07" }, "x-0", 1, MARK_C).__node.calls.find(([name]) => name === "border_color");
+  assert.deepEqual(border, ["border_color", "#61afef"]);
+});
+
+test("mark: label の text は字・数・真偽を字にし、ほか (オブジェクトなど) は空の字にする", () => {
+  const textOf = (text) => panel({}).mark({ kind: "label", x: 1, y: 1, text }, "x-0", 1, MARK_C).__node.calls.find(([name]) => name === "child")[1];
+  assert.equal(textOf("3 件"), "3 件");
+  assert.equal(textOf(3), "3");
+  assert.equal(textOf(true), "true");
+  for (const bad of [undefined, null, {}, ["3 件"]]) assert.equal(textOf(bad), "", `text ${inspect(bad)}`);
 });
