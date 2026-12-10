@@ -13,9 +13,30 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-10
+
 - **Linux・WSL・macOS の `~/dotfiles/setup --self-update` が、本体に続けて skill などの clone (dotfiles-private・agent-skills-private (旧 claude-skills)・agent-skills) も取る・進めるようにしました。** Windows の `dotfiles --self-update` と揃えます。dotfiles-private と agent-skills-private は clone があるときだけ fetch して fast-forward し (gitViaGh のマシンは gh の資格情報で先に試します。無ければこのホストでは使わないとして何もしません)、公開の agent-skills は無ければ資格情報なしの HTTPS で clone します。privateSkills が off のホストは agent-skills-private を、claude・agy・codex がどれも off のホストは agent-skills を見ません。取り方は配る手順の取得の部分そのもので、`bootstrap-agent-skills.sh`・`bootstrap-claude-skills.sh` に足した `--fetch-only` (取る・進めるだけで配らない) と、`bootstrap-dotfiles-private.sh` を呼びます。未 commit の変更・upstream 無し・fast-forward できない clone は触らずに警告し、オフラインでも止めず、警告は最後のまとめに `[clone の更新]` で載ります。本体を更新できたときは exec し直した新しい `setup.sh` が流すので、この版より前の本体からでも 1 回目の `--self-update` から効きます。配るのは今までどおり `--update` で、clone だけ進めると配った `SKILL.md` は古いまま `scripts/`・`assets/` は進めた clone を指すため、配る手順を流さない実行では残りの手作業で `--update` を知らせます。ふだんは `~/dotfiles/setup --self-update --update` で両方を流してください (`nix/README.md` の「clone も進める」)。
 
 - **固定した `herdr-core` を 0.1.22 から 0.1.23 に上げ、0.1.23 の暗黙の起動でも gitViaGh の組が hc の子に届くようにしました。** 0.1.23 は、止まった core を暗黙に起こすとき (`hc ls`・`hc run`・`herdr-core connect` など) に呼んだ process の env を捨てて login の環境だけで立つので、包み (`nix/pkgs/herdr-core`) が足していた `GIT_CONFIG_*` (GitHub を gh の資格情報で通す組) が落ちます。gitViaGh のホストでは `~/.profile` と config.fish の login の初期化に、hc が login の環境を取り込むとき (`HC_LOGIN_CAPTURE` がある) だけ同じ組を足す行を置き、package の検査が本物の binary にその名前があるかを確かめます。`herdr-app` は 0.1.18 のままです。
+
+- **この repo で PR を出す前に、diff で変えた名前の参照元 (呼ぶ側) と文字で結ばれた所 (言語をまたぐ label・雛形と配った写し・README と skill に同じことを書いた所・版の固定) を置き去りにしていないかを確かめる仕組みを入れました。** repo の skill `.claude/skills/pjp-dotfiles-ref-review` が rg と LSP で洗って同じ diff で直したかを確かめ、確かめ終えた HEAD に印を付けます。印の無い HEAD で `gh pr create`・`gh pr new`・`gh pr ready` を打つと止める hook を、Claude Code (`.claude/settings.json`)・Antigravity (`.agents/hooks.json`)・Codex CLI (`.codex/hooks.json`) の repo の設定に登録しました (確かめの要らない PR はコマンドの頭に `REF_REVIEW_SKIP='<わけ>'`)。文字で結ばれた所に付けた印 (`<name>.LINT.IfChange`・`<name>.LINT.ThenChange`) は新しい workflow `.github/workflows/ref-review.yml` が書き方と片方だけの変更を確かめ、`nix.yml` の lint は 4 つの `rust-toolchain.toml` の `channel` が同じかを比べます。T3 Code と ghq の版の写しも Windows の試験で突き合わせます。`AGENTS.md` に「変える前に参照元を洗う」「コメント」「review」の段を足しました。この repo で作業するときだけ効くもので、各 PC での反映は要りません。
+
+### 移行手順 (Migration)
+
+ホストの値を書き換えずに済みます。いつもの更新だけで揃います。
+
+1. **更新の実行**:
+   - Linux・WSL・macOS (bash): 本体を更新すると exec し直した新しい `setup.sh` が clone を進めるので、v1.2.0 以前の本体からでも 1 回目から skill などの clone (dotfiles-private・agent-skills-private・agent-skills) も進みます。配り直しも要るので `--update` を付けて流します。
+     ```sh
+     ~/dotfiles/setup --self-update --update
+     ```
+   - Windows (PowerShell): herdr-core の固定した版 (0.1.23) を入れ直します。
+     ```powershell
+     dotfiles --self-update apply
+     ```
+2. **hc の core の立て直し** (gitViaGh のホストで hc を使うマシンだけ): 立っている core は前の版と前の env のままなので、更新の後に login の環境で立て直します。立っている端末 (会話) は残り、新しい版と env は次に立てる端末から効きます。手順は `nix/README.md` の「hc の core の env と hc の子の PATH」です。
+   - SSH 先の Linux: herdr-app の外の素の SSH のログインで `hc server restart --fresh`
+   - WSL: Windows の PowerShell から `wsl.exe -d <ディストリビューション> --cd '~' -e bash -lc 'hc server restart --fresh'`
 
 ## 1.2.0 — 2026-12-10
 
