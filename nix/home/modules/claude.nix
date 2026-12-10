@@ -68,7 +68,7 @@
 #   settings.json  : Claude Code が書き換える (権限の「常に許可」など)。
 #                    store 管理にすると書けなくなる。ここにしか書けないもの
 #                    (フック / statusLine の登録、git の設定・Bash tool の shell・plugin を
-#                    https で取る印を渡す env、skill を隠す skillOverrides、footer のリンクの
+#                    https で取る印・feedback の送信を止める印を渡す env、skill を隠す skillOverrides、footer のリンクの
 #                    footerLinksRegexes、モデルごとの値の modelSettings)
 #                    は scripts/bootstrap-claude-*.sh がマシンごとに注入する。
 #                    skillOverrides・env・footerLinksRegexes・modelSettings は望む値を
@@ -380,7 +380,8 @@ lib.mkMerge [
       }
 
       # Claude のセッションに渡す env (settings.json の env)。git の設定 (GIT_CONFIG_*) と、
-      # Bash tool の shell (CLAUDE_CODE_SHELL) と、plugin を https で取る印 (CLAUDE_CODE_PLUGIN_PREFER_HTTPS)。
+      # Bash tool の shell (CLAUDE_CODE_SHELL) と、plugin を https で取る印 (CLAUDE_CODE_PLUGIN_PREFER_HTTPS) と、
+      # Claude の会話からの feedback の送信を止める印 (CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND。どのホストでも)。
       {
         ".local/state/dotfiles/claude-env.json".text =
           builtins.toJSON {
@@ -389,9 +390,16 @@ lib.mkMerge [
             managedVars = [
               "CLAUDE_CODE_SHELL"
               "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
+              "CLAUDE_CODE_SEND_FEEDBACK"
+              "DISABLE_FEEDBACK_COMMAND"
             ];
             vars = {
               CLAUDE_CODE_SHELL = claudeShell;
+              # Claude が下書きする feedback (SendFeedback) を止める。DISABLE_FEEDBACK_COMMAND だけでも止まるが、
+              # /feedback を手で使いたくなって DISABLE_FEEDBACK_COMMAND を外しても、下書きは止めたままにする
+              CLAUDE_CODE_SEND_FEEDBACK = "0";
+              # /feedback と、同じ口で送る /bug・/share、Claude が下書きする feedback を止める
+              DISABLE_FEEDBACK_COMMAND = "1";
             }
             // lib.optionalAttrs config.dotfiles.agents.gitViaGh.enable {
               CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1";

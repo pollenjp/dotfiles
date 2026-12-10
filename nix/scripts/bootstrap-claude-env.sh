@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Claude Code のセッションにだけ渡す env (git の設定と、Bash tool の shell と、plugin を https で取る印) を
-# ~/.claude/settings.json へ登録する。冪等。`setup.sh --update` でも毎回走る。
+# Claude Code のセッションにだけ渡す env (git の設定と、Bash tool の shell と、plugin を https で取る印と、
+# feedback の送信を止める印) を ~/.claude/settings.json へ登録する。冪等。`setup.sh --update` でも毎回走る。
 #
 # tool: claude (dotfiles.claude.enable)
 #
@@ -30,6 +30,10 @@
 #    値は home-manager の profile の bash (nix/home/modules/claude.nix の claudeShell)。
 #    settings.json の env は claude・claude-<名前>・hc run のどれで起動しても
 #    読まれ、起動した shell によらない (fish で export する案はそこが弱い)。
+# 4. Claude の会話から feedback を送らせない (CLAUDE_CODE_SEND_FEEDBACK=0・DISABLE_FEEDBACK_COMMAND=1。いつも)。
+#    Claude Code の公式の env で、Claude が下書きする feedback (SendFeedback) と、/feedback (同じ口の /bug・/share も)
+#    を止める。feedback は会話の transcript も付けて Anthropic へ送りうる。shell の env でなく settings.json の env に
+#    置くのは 3. と同じわけ (GUI から起こす Claude にも届き、起動の仕方によらない)。
 #
 # ## なぜ env なのか
 #
@@ -276,6 +280,12 @@ fi
 if [[ -n $(jq -r '.vars.CLAUDE_CODE_PLUGIN_PREFER_HTTPS // empty' "${generated}") ]]; then
   echo "              plugin の marketplace と plugin を https で取る env (CLAUDE_CODE_PLUGIN_PREFER_HTTPS)"
 fi
+# vars にある名前だけを、この並びで出す (それを置く前の世代の生成ファイルには無い)
+feedback=$(jq -r '(.vars // {}) as $v
+  | ["CLAUDE_CODE_SEND_FEEDBACK", "DISABLE_FEEDBACK_COMMAND"] | map(select(. as $k | $v | has($k))) | join("・")' "${generated}")
+if [[ -n ${feedback} ]]; then
+  echo "              Claude の会話からの feedback の送信を止める env (${feedback})"
+fi
 echo
 echo "--- ${settings} の env ---"
 jq '.env' "${settings}"
@@ -286,6 +296,10 @@ echo "git の設定は実行中のセッションにも入る。入らなけれ�
 if [[ -n ${shell} ]]; then
   echo "確認:  Claude に echo \"\$BASH_VERSION\" を実行させる (bash なら版が出る。zsh なら空)"
   echo "Bash tool の shell は起動時に決まる。実行中のセッションは Claude Code を起動し直してから確かめる。"
+fi
+if [[ -n ${feedback} ]]; then
+  echo "確認:  Claude に env | grep FEEDBACK を実行させる (CLAUDE_CODE_SEND_FEEDBACK=0 と DISABLE_FEEDBACK_COMMAND=1)"
+  echo "feedback の口が止まるのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある)。"
 fi
 echo
 echo '注意: "Require signed commits" が有効な repo では、Claude の commit は push で弾かれます。'

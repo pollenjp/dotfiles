@@ -1,10 +1,11 @@
 //! claude-env (order 50): Windows の Claude Code の `~/.claude/settings.json` の `env` に、Claude のセッションの git だけを commit・tag の
-//! 署名なし・GitHub は gh の資格情報 (HTTPS) で通す設定 (`GIT_CONFIG_*`) と、plugin を HTTPS で取る印を足す。Linux の
-//! `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase と lib/git-via-gh.nix) と同じ書き方:
+//! 署名なし・GitHub は gh の資格情報 (HTTPS) で通す設定 (`GIT_CONFIG_*`) と、plugin を HTTPS で取る印と、Claude の会話からの feedback の
+//! 送信を止める印を足す。Linux の `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase・lib/git-via-gh.nix と
+//! claude-env.json の vars) と同じ書き方:
 //!
 //! - 既にある `GIT_CONFIG_*` の組のうち、この手順が持つキーの組は外し、ほかの組は順を保って残し、その後ろにこの手順の組を足して 0 から番号を
 //!   振り直す (番号に穴があると git はその手前までしか読まない)
-//! - この手順が持つ名前 (`CLAUDE_CODE_PLUGIN_PREFER_HTTPS`・`GCM_INTERACTIVE`) は外してから足す
+//! - この手順が持つ名前 (`VARS`) は外してから足す
 //! - settings.json のほかのキーと順は残す (順を保つ JSON の型 `ojson`)。キーの順を見ずに同じなら書かない。書く前に前の中身を
 //!   `%LOCALAPPDATA%\dotfiles\state\claude-settings\backup\` に写す (いちばん古いものと、新しい方から 10 回分。settings.json を書く手順のあいだで
 //!   共有する `claude_settings`)
@@ -36,10 +37,18 @@ pub const GIT_CONFIG: &[(&str, &str)] = &[
     ),
 ];
 
-/// env に足す名前と値 (この手順が持つ名前)。CLAUDE_CODE_PLUGIN_PREFER_HTTPS は Linux と同じ (plugin の取得の前の ssh -T を飛ばす)。
-/// GCM_INTERACTIVE は Windows だけ (Git Credential Manager に窓を出させない)
+/// env に足す名前と値 (この手順が持つ名前。並びもこのまま)。GCM_INTERACTIVE のほかは、Linux の claude-env.json の vars と同じ値 (Linux の
+/// CI が tests/claude_parity.rs で突き合わせる。Linux だけの CLAUDE_CODE_SHELL は Windows に無い):
+///
+/// - CLAUDE_CODE_PLUGIN_PREFER_HTTPS: plugin の取得の前の ssh -T を飛ばし、https で取る
+/// - CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND: Claude の会話からの feedback の送信 (Claude が下書きする feedback と、
+///   /feedback・/bug・/share) を止める。DISABLE_FEEDBACK_COMMAND だけでも下書きは止まるが、/feedback を戻すためにそれを外しても下書きは
+///   止めたままにする
+/// - GCM_INTERACTIVE: Windows だけ (Git Credential Manager に窓を出させない)
 pub const VARS: &[(&str, &str)] = &[
     ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
+    ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
+    ("DISABLE_FEEDBACK_COMMAND", "1"),
     ("GCM_INTERACTIVE", "never"),
 ];
 
@@ -50,7 +59,7 @@ impl Step for ClaudeEnv {
         StepInfo {
             id: "claude-env",
             order: 50,
-            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定を足す",
+            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印を足す",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
         }
@@ -96,12 +105,15 @@ impl Step for ClaudeEnv {
                 ctx.say(format!("env に足す (apply で): {shown}"));
                 Outcome::new(
                     kind,
-                    "settings.json の env に git の設定が無い・違う → apply で足す",
+                    "settings.json の env に git の設定か feedback を止める印が無い・違う → apply で足す",
                 )
             }
             Mode::DryRun { .. } => {
                 ctx.say(format!("[dry-run] env に足す: {shown}"));
-                Outcome::new(kind, "[dry-run] settings.json の env に git の設定を足す")
+                Outcome::new(
+                    kind,
+                    "[dry-run] settings.json の env に git の設定と feedback を止める印を足す",
+                )
             }
             Mode::Apply { .. } => {
                 if exists && let Err(e) = backup(ctx, &path) {
@@ -112,9 +124,13 @@ impl Step for ClaudeEnv {
                 }
                 match fsutil::write_atomic(&path, after.to_pretty().as_bytes()) {
                     Ok(()) => {
-                        ctx.say(format!("登録しました: {shown} の env (commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通す)"));
+                        ctx.say(format!("登録しました: {shown} の env (commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通し、Claude の会話からの feedback の送信を止める)"));
                         ctx.say("git の設定は実行中の Claude Code の会話にも入る。入らなければ Claude Code を起動し直す");
-                        Outcome::new(Kind::Ok, "settings.json の env に git の設定を足した")
+                        ctx.say("feedback の口が止まるのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある)");
+                        Outcome::new(
+                            Kind::Ok,
+                            "settings.json の env に git の設定と feedback を止める印を足した",
+                        )
                     }
                     Err(e) => failed(format!("{shown} を書けない ({e})"), Vec::new()),
                 }
@@ -274,9 +290,9 @@ fn notes(ctx: &mut Ctx) -> Vec<String> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 2 つの名前が入り、2 回目は揃っている
-    //! - ほかのキーと順・ユーザーの env の名前は残り、関係の無い GIT_CONFIG の組は前に残って番号が振り直され、この手順のキーの古い組は外れる。
-    //!   書く前の中身を控えに写す
+    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 4 つの名前が入り、2 回目は揃っている
+    //! - ほかのキーと順・ユーザーの env の名前は残り、関係の無い GIT_CONFIG の組は前に残って番号が振り直され、この手順のキーの古い組と
+    //!   この手順の名前の古い値 (手で入れた CLAUDE_CODE_SEND_FEEDBACK=1 など) は外れる。書く前の中身を控えに写す
     //! - 壊れた JSON・object でない env・数でない GIT_CONFIG_COUNT は failed (書かない)
     //! - gh が無い・ログインしていない、git の設定ファイルにほかの credential helper があるときは ※ で知らせる (env は書く)
     //! - 組の値は Linux の nix/lib/git-via-gh.nix と同じ (Linux の CI で nix-instantiate と突き合わせる)
@@ -373,7 +389,7 @@ mod tests {
             .collect()
     }
 
-    const OURS: [(&str, &str); 13] = [
+    const OURS: [(&str, &str); 15] = [
         ("GIT_CONFIG_COUNT", "5"),
         ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
         ("GIT_CONFIG_VALUE_0", "false"),
@@ -386,6 +402,8 @@ mod tests {
         ("GIT_CONFIG_KEY_4", "credential.https://github.com.helper"),
         ("GIT_CONFIG_VALUE_4", "!gh auth git-credential"),
         ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
+        ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
+        ("DISABLE_FEEDBACK_COMMAND", "1"),
         ("GCM_INTERACTIVE", "never"),
     ];
 
@@ -411,7 +429,7 @@ mod tests {
         let e = Env::new();
         e.t.write(
             "home/.claude/settings.json",
-            "{\n  \"skipDangerousModePermissionPrompt\": true,\n  \"env\": {\n    \"FOO\": \"1\",\n    \"GIT_CONFIG_COUNT\": \"2\",\n    \"GIT_CONFIG_KEY_0\": \"core.autocrlf\",\n    \"GIT_CONFIG_VALUE_0\": \"false\",\n    \"GIT_CONFIG_KEY_1\": \"commit.gpgsign\",\n    \"GIT_CONFIG_VALUE_1\": \"true\",\n    \"GCM_INTERACTIVE\": \"auto\"\n  },\n  \"theme\": \"dark\"\n}\n",
+            "{\n  \"skipDangerousModePermissionPrompt\": true,\n  \"env\": {\n    \"FOO\": \"1\",\n    \"CLAUDE_CODE_SEND_FEEDBACK\": \"1\",\n    \"GIT_CONFIG_COUNT\": \"2\",\n    \"GIT_CONFIG_KEY_0\": \"core.autocrlf\",\n    \"GIT_CONFIG_VALUE_0\": \"false\",\n    \"GIT_CONFIG_KEY_1\": \"commit.gpgsign\",\n    \"GIT_CONFIG_VALUE_1\": \"true\",\n    \"GCM_INTERACTIVE\": \"auto\"\n  },\n  \"theme\": \"dark\"\n}\n",
         );
         let o = e.run(Mode::Check);
         assert_eq!(o.kind, Kind::Fix, "{o:?}");
@@ -434,6 +452,8 @@ mod tests {
         }
         want.extend(pairs(&[
             ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
+            ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
+            ("DISABLE_FEEDBACK_COMMAND", "1"),
             ("GCM_INTERACTIVE", "never"),
         ]));
         assert_eq!(env_of(&e.settings()), want);
