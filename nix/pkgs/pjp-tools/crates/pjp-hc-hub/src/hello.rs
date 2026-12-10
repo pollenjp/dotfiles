@@ -14,6 +14,8 @@
 //!   [`pjp_core::extras`]) があるときだけ見る。見回り役を立てるのは足し分の側 (公開の道具は立てない)
 //! - hc の machine: 子を立てるマシンにつながるか。手元の WSL の machine (`--via` のコマンドが wsl.exe。名前は見ない) には印を
 //!   添え、Windows のハブに WSL の machine が無ければ足し方を出す
+//! - hc の core: Windows のハブだけ。core (`herdr-core serve`) の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/`
+//!   の下か、git の linked worktree) なら !! ([`core_lines`])
 //!
 //! T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある) では:
 //!
@@ -39,8 +41,8 @@ use std::time::{Duration, SystemTime};
 
 use pjp_core::process::{Cmd, Output};
 use pjp_core::time::{self, Timestamp};
-use pjp_core::{Result, paths};
-use serde_json::Value;
+use pjp_core::{Result, herdr, paths};
+use serde_json::{Value, json};
 
 use crate::git::Git;
 use crate::init::{self, ROW_KEY, SKILL, SKILL_KEY};
@@ -204,7 +206,11 @@ pub fn run() -> u8 {
         lines.extend(template_lines(git, hub));
     }
     match &form {
-        Form::Hc => lines.extend(hc_lines(&SystemRunner, hub.as_ref())),
+        Form::Hc => {
+            lines.extend(hc_lines(&SystemRunner, hub.as_ref()));
+            let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
+            lines.extend(core_lines(&SystemRunner, git.as_ref(), &home));
+        }
         Form::T3 { thread } => {
             let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
             // リンクの期限と比べる今 (env PJP_NOW があればその時刻。試験用)
@@ -395,8 +401,9 @@ pub fn hc_lines(r: &dyn Runner, hub: Option<&Hub>) -> Vec<Line> {
     lines
 }
 
+/// hc を打つ Cmd (ホームを今のフォルダにして起こす。[`pjp_core::herdr::command`])。
 fn hc_cmd(hc: &Path, args: &[&str]) -> Cmd {
-    Cmd::new(hc).args(args).timeout(HC_TIMEOUT)
+    herdr::command(hc).args(args).timeout(HC_TIMEOUT)
 }
 
 fn first_line(s: &str) -> &str {
@@ -679,6 +686,166 @@ fn machine_line(label: &str, m: &Value) -> Line {
         ));
     }
     line
+}
+
+/// core の今のフォルダの行の名前。
+const CORE_LABEL: &str = "hc の core";
+/// core の今のフォルダを出させるコマンド (`cmd /u` は内部コマンドの出力を UTF-16LE で書く。日本語のユーザー名でも化けない)。
+const CORE_CWD_ARGV: [&str; 5] = ["cmd.exe", "/d", "/u", "/c", "cd"];
+/// core の今のフォルダがここの下なら worktree の中とみる (ホームからの相対。herdr-app と T3 Code が worktree を切る所)。
+const WORKTREE_ROOTS: [&str; 2] = [".herdr/worktrees", ".t3/worktrees"];
+/// core の一族がフォルダを握るわけと手を書いた所 (行に添える)。
+const CORE_CWD_README: &str = "win/README.md の「hc の core の今のフォルダ」";
+
+/// hc の core (`herdr-core serve`) の今のフォルダの行 (Windows のハブだけ。ほかのマシン・hc が無いときは何も出さない。hc が無いことは
+/// hc の行が NG で出す)。`home` は worktree の置き場 ([`WORKTREE_ROOTS`]) を引く所、`git` は linked worktree かを見るのに使う。
+///
+/// core は自動で起きるとき、起こした hc の今のフォルダを受け継ぐ (upstream の herdr-core の Windows の `spawn_detached` は
+/// `CreateProcessW` に `lpCurrentDirectory` を渡さない。`hc update` も、打った hc が新しい core を起こす)。core と、core が起こす hold・
+/// machine のつなぎがそのフォルダを握るので、そこが worktree なら worktree を消しても空のフォルダが残る。今のフォルダは、`hc connect` で
+/// cwd を渡さずに API の `machine.exec` を頼んで読む (machine.exec は cwd を省くと core の今のフォルダで動く。PEB を読む FFI を足さない)。
+/// hold の今のフォルダは見えないので、行の文で hold が残ることを添える。
+pub fn core_lines(r: &dyn Runner, git: Option<&Git>, home: &Path) -> Vec<Line> {
+    if !r.windows() {
+        return Vec::new();
+    }
+    let Some(hc) = r.which("hc") else {
+        return Vec::new();
+    };
+    let cwd = match core_cwd(r, &hc) {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            return vec![Line::new(
+                Mark::Warn,
+                CORE_LABEL,
+                format!("今のフォルダを読めません: {e}"),
+            )];
+        }
+    };
+    let windows = r.windows();
+    let shown = short(Path::new(&cwd));
+    let under_roots = WORKTREE_ROOTS.iter().any(|rel| {
+        let root = rel.split('/').fold(home.to_path_buf(), |p, c| p.join(c));
+        within(&cwd, &root.to_string_lossy(), windows)
+    });
+    let why = if under_roots {
+        Some("worktree の置き場の下")
+    } else if git.is_some_and(|g| linked_worktree(g, Path::new(&cwd))) {
+        Some("git の linked worktree")
+    } else {
+        None
+    };
+    let line = match why {
+        None => Line::new(
+            Mark::Ok,
+            CORE_LABEL,
+            format!("今のフォルダは {shown} (worktree の外)"),
+        ),
+        Some(why) => Line::new(
+            Mark::Warn,
+            CORE_LABEL,
+            format!(
+                "今のフォルダが worktree の中 ({shown}。{why})。core を自動で起こした hc か、herdr-core の update (dotfiles apply の手順 herdr-app) を\
+                 そこで打ったため。core と、core が起こした hold・machine のつなぎがこのフォルダを握るので、この worktree を消すと空のフォルダが残る \
+                 (小窓 pjp-worktree-remove が控え、握り手がいなくなった後に消す)。hc server restart では core とつなぎは移るが hold が残るので、\
+                 フォルダは消えない ({CORE_CWD_README})"
+            ),
+        ),
+    };
+    vec![line]
+}
+
+/// `hc connect` で cwd を渡さずに machine.exec ([`CORE_CWD_ARGV`]) を頼み、core の今のフォルダを読む。読めなければ見せる 1 行。
+fn core_cwd(r: &dyn Runner, hc: &Path) -> std::result::Result<String, String> {
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "machine.exec",
+        "params": {"argv": CORE_CWD_ARGV, "timeout": 10},
+    });
+    let cmd = herdr::command(hc)
+        .arg("connect")
+        .stdin_bytes(format!("{request}\n"))
+        .timeout(HC_TIMEOUT);
+    let out = r
+        .run(&cmd)
+        .map_err(|e| format!("hc connect を打てません: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "hc connect が {} 秒で返りません",
+            HC_TIMEOUT.as_secs()
+        ));
+    }
+    if !out.success() {
+        return Err(format!(
+            "hc connect が落ちました: {}",
+            first_line(&out.stderr)
+        ));
+    }
+    let reply = out
+        .stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .find(|v| v["id"] == json!(1))
+        .ok_or("hc connect (machine.exec) の返りを読めません")?;
+    if let Some(e) = reply.get("error") {
+        return Err(format!(
+            "machine.exec が断った: {}",
+            e["message"].as_str().unwrap_or("?")
+        ));
+    }
+    let result = &reply["result"];
+    let text = |k: &str| {
+        pjp_core::text::base64_decode(result[k].as_str().unwrap_or_default())
+            .map(|b| decode_cmd_output(&b))
+            .unwrap_or_default()
+    };
+    if result["timed_out"].as_bool() == Some(true) || result["code"].as_i64() != Some(0) {
+        let why = first_line(&text("stderr")).to_owned();
+        return Err(format!(
+            "{} が落ちました (終了コード {}){}",
+            CORE_CWD_ARGV.join(" "),
+            result["code"]
+                .as_i64()
+                .map_or("?".to_owned(), |c| c.to_string()),
+            if why.is_empty() {
+                String::new()
+            } else {
+                format!(": {why}")
+            }
+        ));
+    }
+    let cwd = first_line(&text("stdout")).to_owned();
+    if cwd.is_empty() {
+        return Err(format!("{} が何も書かない", CORE_CWD_ARGV.join(" ")));
+    }
+    Ok(cwd)
+}
+
+/// `cmd /u` の出力を読む: UTF-16LE (ASCII の字の 2 バイト目が 0) なら UTF-16LE、ほかは UTF-8 として読む (壊れたバイトは置き換える)。
+fn decode_cmd_output(bytes: &[u8]) -> String {
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    if !pairs.is_empty() && rest.is_empty() && pairs[0][1] == 0 {
+        let units: Vec<u16> = pairs.iter().map(|&c| u16::from_le_bytes(c)).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// `path` が `dir` か、その下か (`/` と `\`、`windows` なら大文字小文字を見ない)。
+fn within(path: &str, dir: &str, windows: bool) -> bool {
+    let p = paths::normalize_for_compare(path, windows);
+    let d = paths::normalize_for_compare(dir, windows);
+    !d.is_empty() && (p == d || p.starts_with(&format!("{}/", d.trim_end_matches('/'))))
+}
+
+/// `dir` が git の linked worktree の中か (git-dir と共通の git-dir が違う)。git の外・読めなければ false。
+fn linked_worktree(git: &Git, dir: &Path) -> bool {
+    match (git.git_dir(dir), git.common_dir(dir)) {
+        (Some(g), Some(c)) => !paths::same_path_here(&g, &c),
+        _ => false,
+    }
 }
 
 /// hc machine ls の 1 台が手元の WSL か: `--via` の machine で、そのコマンドの最初の語 (引用符で囲んでいれば囲みの中) のパスの
@@ -1112,6 +1279,10 @@ mod tests {
         seen: RefCell<Vec<String>>,
         /// 打った program (打った順)。
         programs: RefCell<Vec<String>>,
+        /// 打ったコマンドの今のフォルダ (打った順。None は道具の今のフォルダを受け継ぐ)。
+        cwds: RefCell<Vec<Option<PathBuf>>>,
+        /// stdin に流した中身 (stdin を渡したコマンドだけ。打った順)。
+        inputs: RefCell<Vec<String>>,
         /// hc のほかに PATH にある道具 (herdr-app・pwsh)。
         tools: Vec<&'static str>,
         /// herdr-app の home (既定は分からない)。
@@ -1163,6 +1334,14 @@ mod tests {
             self.programs
                 .borrow_mut()
                 .push(cmd.program().to_string_lossy().into_owned());
+            self.cwds
+                .borrow_mut()
+                .push(cmd.get_cwd().map(Path::to_path_buf));
+            if let Some(input) = cmd.get_stdin() {
+                self.inputs
+                    .borrow_mut()
+                    .push(String::from_utf8_lossy(input).into_owned());
+            }
             Ok(self
                 .answers
                 .iter()
@@ -1221,6 +1400,223 @@ mod tests {
             .iter()
             .find(|l| l.label == label)
             .unwrap_or_else(|| panic!("{label} が無い: {lines:?}"))
+    }
+
+    /// base64 (標準の字と = の埋め。試験の答えを作るだけ)。
+    fn b64(bytes: &[u8]) -> String {
+        const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+            for i in 0..4 {
+                out.push(if i <= chunk.len() {
+                    char::from(ABC[((n >> (18 - 6 * i)) & 63) as usize])
+                } else {
+                    '='
+                });
+            }
+        }
+        out
+    }
+
+    /// `hc connect` に頼んだ machine.exec の返り。stdout は `cmd /u` の出力 (UTF-16LE) を base64 にしたもの
+    fn exec_reply(stdout: &[u8], code: i32) -> Output {
+        ok(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"stdout": b64(stdout), "stderr": b64(b"access denied\r\n"), "code": code, "timed_out": false}
+        })
+        .to_string())
+    }
+
+    /// core の今のフォルダが `path` だと答える (`cmd /d /u /c cd` の出力)
+    fn core_cwd(path: &str) -> Output {
+        let utf16: Vec<u8> = format!("{path}\r\n")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        exec_reply(&utf16, 0)
+    }
+
+    fn windows_hub() -> Fake {
+        Fake {
+            windows: true,
+            ..in_terminal()
+        }
+    }
+
+    const WIN_HOME: &str = r"C:\Users\u";
+
+    #[test]
+    fn core_line_is_only_for_windows_hubs() {
+        let f = in_terminal().with("connect", core_cwd("/home/u/.herdr/worktrees/h/x"));
+        assert!(core_lines(&f, None, Path::new("/home/u")).is_empty());
+        assert!(!f.ran("connect"), "Linux のハブでは core に聞かない");
+        // hc が無ければ (hc の行が NG を出す) 何も出さない
+        let f = Fake {
+            hc: false,
+            ..windows_hub()
+        };
+        assert!(core_lines(&f, None, Path::new(WIN_HOME)).is_empty());
+    }
+
+    #[test]
+    fn core_in_a_worktree_is_a_warning_with_the_way_out() {
+        for cwd in [
+            r"C:\Users\u\.herdr\worktrees\h\hc-deep-cedar-2abc",
+            r"c:\users\U\.T3\worktrees\dotfiles\x\sub",
+        ] {
+            let f = windows_hub().with("connect", core_cwd(cwd));
+            let lines = core_lines(&f, None, Path::new(WIN_HOME));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            let line = &lines[0];
+            assert_eq!(line.label, "hc の core");
+            assert_eq!(line.mark, Mark::Warn, "{line}");
+            for want in [
+                cwd,
+                "worktree の中",
+                "hold",
+                "空のフォルダが残る",
+                "pjp-worktree-remove",
+                "hc server restart",
+                "win/README.md の「hc の core の今のフォルダ」",
+            ] {
+                assert!(line.detail.contains(want), "{want}\n{line}");
+            }
+        }
+    }
+
+    /// core に頼むのは cwd を渡さない machine.exec (API の machine.exec は cwd を省くと core の今のフォルダで動く)
+    #[test]
+    fn core_cwd_is_asked_without_a_cwd() {
+        let f = windows_hub().with("connect", core_cwd(WIN_HOME));
+        let _ = core_lines(&f, None, Path::new(WIN_HOME));
+        let inputs = f.inputs.borrow();
+        assert_eq!(inputs.len(), 1, "{inputs:?}");
+        let v: Value = serde_json::from_str(inputs[0].trim()).unwrap();
+        assert_eq!(v["method"], "machine.exec");
+        assert_eq!(
+            v["params"]["argv"],
+            serde_json::json!(["cmd.exe", "/d", "/u", "/c", "cd"])
+        );
+        assert!(v["params"].get("cwd").is_none(), "{v}");
+        assert!(v["params"].get("on").is_none(), "{v}");
+    }
+
+    #[test]
+    fn core_outside_worktrees_is_ok() {
+        for cwd in [
+            WIN_HOME,
+            r"C:\Users\u\h",
+            r"C:\Users\u\.herdr\worktrees-old\x",
+            r"C:\Users\u\.herdr",
+        ] {
+            let f = windows_hub().with("connect", core_cwd(cwd));
+            let lines = core_lines(&f, None, Path::new(WIN_HOME));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert_eq!(lines[0].mark, Mark::Ok, "{}", lines[0]);
+            assert!(lines[0].detail.contains("worktree の外"), "{}", lines[0]);
+        }
+        // cmd が /u を効かせずに UTF-8 で書いても読む
+        let f = windows_hub().with("connect", exec_reply(b"C:\\Users\\u\r\n", 0));
+        assert_eq!(core_lines(&f, None, Path::new(WIN_HOME))[0].mark, Mark::Ok);
+    }
+
+    #[test]
+    fn core_cwd_failures_are_warnings() {
+        let cases = [
+            failed("hc: the core is not running"),
+            ok(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"refused"}}"#),
+            exec_reply(b"", 1),
+            ok("not json"),
+        ];
+        for out in cases {
+            let f = windows_hub().with("connect", out);
+            let lines = core_lines(&f, None, Path::new(WIN_HOME));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert_eq!(lines[0].mark, Mark::Warn, "{}", lines[0]);
+            assert!(
+                lines[0].detail.contains("今のフォルダを読めません"),
+                "{}",
+                lines[0]
+            );
+        }
+    }
+
+    /// worktree の置き場の外でも、git の linked worktree なら知らせる (本物の git で作った worktree で見る)
+    #[test]
+    fn core_in_a_linked_worktree_is_a_warning() {
+        let Some(git) = Git::find() else {
+            panic!("git が PATH に無い");
+        };
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let n = RUNS.fetch_add(1, Ordering::SeqCst);
+        let base =
+            std::env::temp_dir().join(format!("pjp-hc-hub-core-wt-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let repo = base.join("repo");
+        let wt = base.join("wt");
+        let run = |dir: &Path, args: &[&str]| {
+            let out = git.output(dir, args).unwrap();
+            assert!(out.success(), "git {args:?}: {}", out.stderr);
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q"]);
+        run(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        run(
+            &repo,
+            &["worktree", "add", "-q", "--detach", &wt.to_string_lossy()],
+        );
+        let wt_text = wt.to_string_lossy().into_owned();
+        let f = windows_hub().with("connect", core_cwd(&wt_text));
+        let lines = core_lines(&f, Some(&git), Path::new(WIN_HOME));
+        assert_eq!(lines[0].mark, Mark::Warn, "{}", lines[0]);
+        assert!(lines[0].detail.contains("linked worktree"), "{}", lines[0]);
+        // main の checkout は worktree でない
+        let f = windows_hub().with("connect", core_cwd(&repo.to_string_lossy()));
+        assert_eq!(
+            core_lines(&f, Some(&git), Path::new(WIN_HOME))[0].mark,
+            Mark::Ok
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// hc は、どの行もホームを今のフォルダにして打つ (自動で起きる core に、ハブの worktree を受け継がせない)
+    #[test]
+    fn hc_commands_start_in_home() {
+        let f = Fake {
+            windows: true,
+            extras: true,
+            ..base()
+        }
+        .with("ls ", ok(r#"{"terminals":[]}"#))
+        .with("connect", core_cwd(WIN_HOME));
+        let _ = hc_lines(&f, Some(&hub(true)));
+        let _ = core_lines(&f, None, Path::new(WIN_HOME));
+        let home = paths::home_dir().ok().filter(|h| h.is_dir());
+        let cwds = f.cwds.borrow();
+        assert!(cwds.len() >= 4, "{cwds:?}");
+        assert!(
+            cwds.iter().all(|c| c.as_deref() == home.as_deref()),
+            "{cwds:?}"
+        );
     }
 
     #[test]

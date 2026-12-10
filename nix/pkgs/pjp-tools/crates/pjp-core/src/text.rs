@@ -63,6 +63,35 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+/// base64 (RFC 4648 の標準の字。`=` の埋めは有っても無くてもよい) を読む。読めなければ None。hc の ExecResult の stdout・stderr
+/// (`hc exec --json` と API の `machine.exec` の返り。hc 0.1.21 の schema: "What it wrote, base64") を読むのに使う。
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some(u32::from(c - b'A')),
+            b'a'..=b'z' => Some(u32::from(c - b'a') + 26),
+            b'0'..=b'9' => Some(u32::from(c - b'0') + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let body = text.trim_end_matches('=').as_bytes();
+    if text.len() - body.len() > 2 || body.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    for chunk in body.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= value(c)? << (18 - 6 * i);
+        }
+        let bytes = n.to_be_bytes();
+        out.extend_from_slice(&bytes[1..chunk.len()]);
+    }
+    Some(out)
+}
+
 /// JSON の文 (serde_json の `to_string` の出力など) の ASCII でない文字を、4 桁の `\u` (BMP の外はサロゲートの組) に逃がす。
 /// JSON の文字列の外に ASCII でない文字は出ないので、全体を逃がしても同じ値の JSON になる。Claude Code の hook の stdout に使う
 /// (shell や code page が間に入っても化けない)。
@@ -95,6 +124,21 @@ mod tests {
             "{\"a\":\"\\u30cf\\ud83d\\uddd1 b\"}"
         );
         assert_eq!(json_ascii("{\"a\":[1,\"x\"]}"), "{\"a\":[1,\"x\"]}");
+    }
+
+    #[test]
+    fn base64_decode_reads_the_standard_alphabet() {
+        assert_eq!(
+            base64_decode("aG9tZT0vdG1wL2NsYXVkZS0xMDAwL3cyMmhjL2hvbWUKc2Vjb25kCg==").unwrap(),
+            b"home=/tmp/claude-1000/w22hc/home\nsecond\n"
+        );
+        // 埋めの = は有っても無くてもよい
+        assert_eq!(base64_decode("QzpcVXNlcnM=").unwrap(), b"C:\\Users");
+        assert_eq!(base64_decode("QzpcVXNlcnM").unwrap(), b"C:\\Users");
+        assert_eq!(base64_decode("").unwrap(), b"");
+        assert_eq!(base64_decode("a"), None);
+        assert_eq!(base64_decode("ab$d"), None);
+        assert_eq!(base64_decode("a==="), None);
     }
 
     #[test]

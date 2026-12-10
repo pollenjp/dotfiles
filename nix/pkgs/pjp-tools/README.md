@@ -8,7 +8,7 @@ ADR 124 (`docs/adr/124_*`) と spec (`docs/superpowers/specs/2026-11-28-hub-tool
 | `crates/pjp` | `pjp` | 入口。`pjp hub|child|mark|pack …` は同じディレクトリの `pjp-<道具>` を起こし、ほかの `pjp …` は private な claude-skills の shim (`pjp-skills`) へそのまま渡す |
 | `crates/pjp-hc-hub` | `pjp-hub` | `pjp hub init|check|guard|hello|bake|panel` (ハブを作る・守る・会話の始めに点検する・panel の図を焼く・panel のまとめを開く) |
 | `crates/pjp-hc-child` | `pjp-child`・`pjp-mark`・`pjp-pack` | `pjp child …` (子を立てる・読む・送る・片付ける)・`pjp mark …` (space の名前と印)・`pjp pack …` (pack の JSON) |
-| `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・時刻・private な足し分があるか) |
+| `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・hc と herdr-app の起こし方・時刻・private な足し分があるか) |
 
 使い方は skill (`nix/files/claude/skills/pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa`) と、各道具の `--help`。
 
@@ -39,6 +39,10 @@ nix develop ../..#pjp-tools --command cargo fmt --all
 ```
 
 - 試験は CI でも流れる: Linux と macOS は nix の checks (`pjp-tools-test`・`pjp-tools-lint`)、Windows は `.github/workflows/pjp-tools.yml`
+- hc と herdr-app の CLI は `pjp_core::herdr::command` で起こす (`Cmd::new("hc")` を直に書かない)。ホームを今のフォルダにして起こし、hc が自動で起こす
+  core に、道具の今のフォルダ (ハブや子の worktree) を受け継がせない (受け継ぐと Windows ではその worktree を消せなくなる。win/README.md の
+  「hc の core の今のフォルダ」)。フォルダに頼る hc は、絶対パスの `--cwd` か `--on` を付ける (hc は `--on` も `--cwd` も無い `hc run`・`hc exec`・
+  `hc file` に、自分の今のフォルダを既定の cwd として送る)
 - 依存を足す・上げるときは、公開から 7 日以上たった版にする (`Cargo.toml` の冒頭)
 - 個人の値 (ユーザー名・ホスト名・機器名・tailnet の IP・公開鍵・メール) と、Dev Tracker のチケットの ID・URL を書かない (公開の repo)。
   試験の値は作った名前 (`host-a`・`wsl1`・`user`・`ABC-1` など) にする
