@@ -20,9 +20,12 @@
 //! - pulse: x,y,w,h の矩形の内側の 2 px の枠 (角の丸みは radius。既定 8)。opacity が 0.15 と 1 の間を period ms (既定 1600)
 //!   で 1 往復する
 //! - dot: x1,y1 と x2,y2 を行き来する点 (直径 size。既定 9)。period ms (既定 2200) で 1 往復する
+//! - pulse・dot の period は、mod と同じく 100 ms より短ければ 100、86400000 ms (24 時間) より長ければ 86400000 にし、`!!` の行で知らせる
+//!   (herdr-app の `loop()` はこの外の period で投げ、panel の描き直し全体が落ちる。秒のつもりで書いた `1.6` に気づくため)
 //! - label: x,y を字の左上にした字 (size は既定 12 で、9 より小さくしない)。焼いた時点の字を SVG の text にする (動かない)
 //!
-//! mod の `loop` (pulse・dot) の period が 1 往復か片道かは mod の文書に無いので、1 往復とみた。動きを減らす設定
+//! mod の `loop` (pulse・dot) の period は 1 往復 (herdr-app の `gpui-kit.d.ts` の `LoopPolicy` の period: Milliseconds for there and
+//! back)。動きを減らす設定
 //! (`prefers-reduced-motion: reduce`) では動きを止め、点と枠を素の位置 (flow は線のまん中に点が 1 つ来る並び・pulse は濃い
 //! 枠・dot は x1,y1) に出す。動きを描かない道具 (resvg など) も素の位置を描く。SMIL でなく CSS で焼くのは、pjp-diagram-motion の README の動く SVG (`references/readme-svg.md`) と同じわけ
 //! (動きを減らす設定で止められる・時刻を止めてコマを撮れる)。Notion に上げた写しが img で動くことは、Chrome で確かめた。
@@ -736,7 +739,7 @@ fn mark(i: usize, m: &Value, parts: &mut Parts) -> std::result::Result<Marked, S
                 ));
             }
             let radius = non_negative(o, "radius", 8.0, &mut warns);
-            let period = positive(o, "period", 1600.0, &mut warns);
+            let period = loop_period(o, 1600.0, &mut warns);
             let color = color_of(o, "#61afef", &mut warns);
             parts.style.push(format!(
                 "@keyframes {class} {{ 0%, 100% {{ opacity: 0.15 }} 50% {{ opacity: 1 }} }}"
@@ -759,7 +762,7 @@ fn mark(i: usize, m: &Value, parts: &mut Parts) -> std::result::Result<Marked, S
         "dot" => {
             let [x1, y1, x2, y2] = coords(o, ["x1", "y1", "x2", "y2"])?;
             let size = positive(o, "size", 9.0, &mut warns);
-            let period = positive(o, "period", 2200.0, &mut warns);
+            let period = loop_period(o, 2200.0, &mut warns);
             let color = color_of(o, "#61afef", &mut warns);
             let (dx, dy) = (x2 - x1, y2 - y1);
             if dx != 0.0 || dy != 0.0 {
@@ -838,6 +841,7 @@ fn coords<const N: usize>(
     Ok(out)
 }
 
+// dotfiles-ref.LINT.IfChange(marks-period)
 fn number(v: Option<&Value>) -> Option<f64> {
     let n = match v? {
         Value::Number(n) => n.as_f64()?,
@@ -863,6 +867,37 @@ fn positive(o: &Map<String, Value>, key: &str, default: f64, notes: &mut Vec<Str
         },
     }
 }
+
+/// pulse・dot の period の下限と上限 (ms。上限は 24 時間)。herdr-app の `loop()` はこの外の period で投げ、panel の描き直し全体が落ちる
+/// ので、mod の `mark()` は period をこの中に収める (mod の `main.js` の頭のコメントの「marks の period」)。
+const MIN_PERIOD: f64 = 100.0;
+const MAX_PERIOD: f64 = 86_400_000.0;
+
+/// pulse・dot の period (1 往復のミリ秒)。0 より大きい数でなければ既定 ([`positive`])。[`MIN_PERIOD`]〜[`MAX_PERIOD`] の外なら、mod の
+/// `mark()` と同じく近い端にして注意を足す (秒のつもりで書いた `1.6` などに気づくため)。
+fn loop_period(o: &Map<String, Value>, default: f64, notes: &mut Vec<String>) -> f64 {
+    let period = positive(o, "period", default, notes);
+    if period < MIN_PERIOD {
+        notes.push(format!(
+            "period {} は {} より短いので {} にした (period はミリ秒。秒で書いていないか)",
+            num(period),
+            num(MIN_PERIOD),
+            num(MIN_PERIOD)
+        ));
+        return MIN_PERIOD;
+    }
+    if period > MAX_PERIOD {
+        notes.push(format!(
+            "period {} は {} より長いので {} にした (period はミリ秒で、24 時間まで)",
+            num(period),
+            num(MAX_PERIOD),
+            num(MAX_PERIOD)
+        ));
+        return MAX_PERIOD;
+    }
+    period
+}
+// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-period)
 
 fn non_negative(o: &Map<String, Value>, key: &str, default: f64, notes: &mut Vec<String>) -> f64 {
     match o.get(key) {
@@ -890,12 +925,14 @@ fn color_of(o: &Map<String, Value>, default: &str, notes: &mut Vec<String>) -> S
     if s.is_empty() {
         return default.to_owned();
     }
+    // dotfiles-ref.LINT.IfChange(marks-color)
     if let Some(hex) = s.strip_prefix('#')
         && matches!(hex.len(), 3 | 4 | 6 | 8)
         && hex.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return s.to_owned();
     }
+    // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-color)
     if let Some((_, c)) = THEME.iter().find(|(name, _)| *name == s) {
         notes.push(format!(
             "color {s:?} は theme の名前なので {c} で焼いた (marks の color は #rrggbb で書く)"
@@ -1486,6 +1523,76 @@ mod tests {
                 "marks[2]: label の字は焼いた時点の \"1 行目\\n2 行目\" (panel で替えても、上げた写しは替わらない)".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn periods_shorter_than_the_loop_floor_become_100_ms_and_are_reported() {
+        // herdr-app の loop() は 100 ms より短い period で投げ、panel の描き直し全体が落ちる。mod の mark() はそれを 100 にするので、
+        // 写しも 100 にし、秒のつもりで書いた period (1.6) を !! の行で知らせる
+        let baked = bake(
+            &svg460x300(),
+            &section(json!([
+                { "kind": "pulse", "x": 10, "y": 10, "w": 50, "h": 30, "period": 1.6 },
+                { "kind": "dot", "x1": 10, "y1": 80, "x2": 60, "y2": 80, "period": "50" },
+                { "kind": "pulse", "x": 10, "y": 40, "w": 50, "h": 30, "period": 100 }
+            ])),
+        )
+        .unwrap();
+        let s = &baked.svg;
+        assert!(
+            s.contains(".pjp-mk-0 { animation: pjp-mk-0 0.1s ease-in-out infinite }"),
+            "{s}"
+        );
+        assert!(
+            s.contains(".pjp-mk-1 { animation: pjp-mk-1 0.1s linear infinite }"),
+            "{s}"
+        );
+        assert!(
+            s.contains(".pjp-mk-2 { animation: pjp-mk-2 0.1s ease-in-out infinite }"),
+            "{s}"
+        );
+        let w = baked.warnings.join("\n");
+        assert!(
+            w.contains("marks[0] (pulse): period 1.6 は 100 より短いので 100 にした"),
+            "{w}"
+        );
+        assert!(
+            w.contains("marks[1] (dot): period 50 は 100 より短いので 100 にした"),
+            "{w}"
+        );
+        // ちょうど 100 は下限の中なので知らせない
+        assert!(!w.contains("marks[2]"), "{w}");
+    }
+
+    #[test]
+    fn periods_longer_than_a_day_become_86400000_ms_and_are_reported() {
+        // herdr-app の loop() は 86400000 ms (24 時間) より長い period でも投げる。mod の mark() はそれを 86400000 にするので、写しも合わせる
+        let baked = bake(
+            &svg460x300(),
+            &section(json!([
+                { "kind": "pulse", "x": 10, "y": 10, "w": 50, "h": 30, "period": 1e9 },
+                { "kind": "dot", "x1": 10, "y1": 80, "x2": 60, "y2": 80, "period": 86_400_000 }
+            ])),
+        )
+        .unwrap();
+        let s = &baked.svg;
+        assert!(
+            s.contains(".pjp-mk-0 { animation: pjp-mk-0 86400s ease-in-out infinite }"),
+            "{s}"
+        );
+        assert!(
+            s.contains(".pjp-mk-1 { animation: pjp-mk-1 86400s linear infinite }"),
+            "{s}"
+        );
+        let w = baked.warnings.join("\n");
+        assert!(
+            w.contains(
+                "marks[0] (pulse): period 1000000000 は 86400000 より長いので 86400000 にした"
+            ),
+            "{w}"
+        );
+        // ちょうど 86400000 は上限の中なので知らせない
+        assert!(!w.contains("marks[1]"), "{w}");
     }
 
     #[test]

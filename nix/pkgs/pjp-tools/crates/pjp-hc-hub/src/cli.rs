@@ -46,7 +46,8 @@ bake は節の src の図を HOME (既定は HERDR_APP_HOME → XDG_CONFIG_HOME/
 pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、図と同じ名前で DIR に書く (panel の図は
 書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に戻す。DIR は scratchpad の、
 panel.json のフォルダと HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
-読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵も。直す)、note: の行は知らせ。
+読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・100 ms より短いか 24 時間より長い period
+(秒で書いた 1.6 など。mod と同じく 100・86400000 で焼く) も。直す)、note: の行は知らせ。
 
 panel open は、panel を使えるハブ (hc の端末の中・ハブの中・herdr-app の home に mod pjp-hub-panel の main.js・PATH に herdr-app と
 pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <わけ>」と出して何もしない (終了コード 0。T3 Code の会話・mod の無い

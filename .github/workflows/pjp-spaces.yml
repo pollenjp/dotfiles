@@ -6,7 +6,8 @@ name: pjp-spaces
 # (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。worktree 削除の mod pjp-worktree-remove の
 # PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内も確かめる
 # (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
-# 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command も確かめる (win/herdr-app/pjp-hub-panel.test.mjs)。
+# 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字) も
+# 確かめる (win/herdr-app/pjp-hub-panel.test.mjs)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
