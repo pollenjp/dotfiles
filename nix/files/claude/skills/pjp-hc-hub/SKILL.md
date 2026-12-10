@@ -101,6 +101,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   状態を報告しているか・hc の machine (子を立てるマシン) につながるかを 1 行ずつ出す (手元の WSL の machine には「手元の WSL」と
   添え、Windows のハブに WSL の machine が無ければ「hc の machine (WSL)」の !! で足し方を出す。7. の「子を立てるマシンを足す」)。
   private な足し分 (`pjp-skills`) のあるホストでは、見回り役 (`pjp-hubd`) が動いているかの行も出る (公開の道具は見回り役を立てない)。
+  Windows のハブでは「hc の core」の行も出る (core の今のフォルダが worktree の中なら !!。core がそのフォルダを握り、その worktree を消すと
+  空のフォルダが残る。直すことは無く、小窓 `pjp-worktree-remove` が控えて後で消す。わけは dotfiles の `win/README.md` の「hc の core の今のフォルダ」)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の
   machine が無いなど) だけ伝える。「この端末」の代わりに「T3 のスレッド」の行が出たら T3 Code の会話なので、`pjp-t3-hub` に移る
 - **panel を使えるハブでは、最初の返答の前に panel のまとめを開く** (ユーザーの確認 2026-12-09: 集約会話で動いていると分かったら、

@@ -1,6 +1,6 @@
 // pjp-worktree-remove (herdr-app の mod。隣の mods/pjp-worktree-remove/) の PowerShell UTF-8 化・
-// Claude Code 裏セッション (bg worker) の検出と claude stop 停止・最終削除失敗時の CWD 保持プロセス案内を、
-// herdr-app の外 (node) で確かめる。
+// Claude Code 裏セッション (bg worker) の検出と claude stop 停止・削除失敗時の CWD 保持プロセス案内・
+// hc の core の一族が握る空のフォルダの警告と控え・控えのフォルダの片付けを、herdr-app の外 (node) で確かめる。
 //
 //   node --test win/herdr-app/pjp-worktree-remove.test.mjs
 //
@@ -9,8 +9,8 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -62,6 +62,18 @@ export const hc = async (args) => {
 export const home = () => S().home ?? "C:/Users/polle";
 export const checking = () => Boolean(S().checking);
 export const nextCommand = () => new Promise(() => {});
+export const appHome = () => S().appHome ?? "C:/Users/polle/.config/herdr-app";
+export const readTextFile = async (path) => {
+  S().reads.push(path);
+  return Object.prototype.hasOwnProperty.call(S().files, path) ? S().files[path] : null;
+};
+// expected が今の中身と違えば断る (本物の writeTextFile と同じく、読んでから書くまでにほかの写しが書いたら書かない)
+export const writeTextFile = async (path, text, expected) => {
+  S().writes.push({ path, text, expected });
+  const cur = Object.prototype.hasOwnProperty.call(S().files, path) ? S().files[path] : null;
+  if (cur !== expected) throw new Error("the file changed since it was read");
+  S().files[path] = text;
+};
 `;
 
 const NODE = Symbol.for("pjp-worktree-remove.fake-node");
@@ -177,6 +189,9 @@ function resetState(overrides = {}) {
     notified: [],
     execCalls: [],
     hcCalls: [],
+    files: {},
+    reads: [],
+    writes: [],
     onExec: async () => ({ code: 0, stdout: "", stderr: "" }),
     onHc: async () => ({ code: 0, stdout: JSON.stringify({ state: "finished" }), stderr: "" }),
     ...overrides,
@@ -763,7 +778,7 @@ test("E2E (Windows): 開いた後に bg worker が増えたら recheck でもう
   }
 });
 
-test("E2E (Windows): cleanup の最終失敗時だけ CWD 保持プロセスを調べてエラー文に添える", async () => {
+test("E2E (Windows): cleanup の握り手が core の一族でなければ、初めの失敗で調べた後も待ってやり直し、最後の失敗で握り手を添える", async () => {
   const top = "C:/Users/polle/.herdr/worktrees/h/hc-fail";
   const main = "C:/Users/polle/h";
   const handleGit = gitExecHandler(top, main, { removeFails: true, registeredAfterFail: false });
@@ -811,8 +826,9 @@ test("E2E (Windows): cleanup の最終失敗時だけ CWD 保持プロセスを�
     await waitFor(() => view.job?.done === true);
 
     assert.equal(view.job.ok, false);
+    assert.notEqual(view.job.warned, true, "core の一族でなければ警告にしない");
     assert.equal(rmdirAttempts, 4, "4 回試す");
-    assert.deepEqual(cwdCheckAtAttempt, [4], "最終試行 (4 回目) の後だけ 1 回呼ぶ");
+    assert.deepEqual(cwdCheckAtAttempt, [1, 4], "初めの失敗 (1 回目) と最終試行 (4 回目) の後に呼ぶ");
     assert.ok(view.job.message.includes("別のプロセスで使用されているため"), view.job.message);
     assert.ok(view.job.message.includes("フォルダを使用中のプロセス: claude (38364)・conhost (41712)"), view.job.message);
     assert.ok(!view.job.message.includes("other (11111)"), "関係ないフォルダのプロセスは含めない");
@@ -822,7 +838,7 @@ test("E2E (Windows): cleanup の最終失敗時だけ CWD 保持プロセスを�
   }
 });
 
-test("E2E (Windows): CWD 保持プロセス調査が失敗しても元のエラー文を壊さず、リトライ成功時は呼ばない", async () => {
+test("E2E (Windows): CWD 保持プロセス調査が失敗しても元のエラー文を壊さず、リトライで消せれば初めの失敗の 1 回しか調べない", async () => {
   // 1) CWD 調査が失敗しても元のエラー文を保つ
   const top1 = "C:/Users/polle/.herdr/worktrees/h/hc-cwderr";
   const main = "C:/Users/polle/h";
@@ -857,7 +873,7 @@ test("E2E (Windows): CWD 保持プロセス調査が失敗しても元のエラ�
     cx1.cleanup();
   }
 
-  // 2) リトライ 2 回目で成功すれば CWD 調査は 0 回
+  // 2) リトライ 2 回目で成功すれば、CWD 調査は初めの失敗の後の 1 回だけ (core の一族がいなければ待ってやり直す)
   const top2 = "C:/Users/polle/.herdr/worktrees/h/hc-retryok";
   const handleGit2 = gitExecHandler(top2, main, { removeFails: true, registeredAfterFail: false });
   let attempts = 0;
@@ -888,7 +904,7 @@ test("E2E (Windows): CWD 保持プロセス調査が失敗しても元のエラ�
     await waitFor(() => v2.job?.done === true);
     assert.equal(v2.job.ok, true);
     assert.equal(attempts, 2);
-    assert.ok(!s2.execCalls.some((c) => c.args.join(" ").includes("PjpWinCwd")));
+    assert.equal(s2.execCalls.filter((c) => c.args.join(" ").includes("PjpWinCwd")).length, 1);
   } finally {
     cx2.cleanup();
   }
@@ -1012,4 +1028,324 @@ test("E2E (セキュリティ): 不正な bg セッション ID は claude stop 
   } finally {
     cx.cleanup();
   }
+});
+
+// ---- hc の core の一族が握る空のフォルダ ----
+
+// 2026-12-10 の Windows の見本: core (herdr-core serve) がフォルダを今のフォルダにして起き、core が起こした hold と machine のつなぎが受け継いだ
+const SERVE = { name: "herdr-core", pid: 43324, cmd: '"C:\\Users\\polle\\AppData\\Local\\Programs\\herdr-core\\herdr-core.exe" serve' };
+const HOLD = { name: "herdr-core", pid: 57824, cmd: "herdr-core.exe hold --socket \\\\.\\pipe\\herdr-core-polle-default.holder.ce284dff.sock" };
+const INCIDENT_TOP = "C:/Users/polle/.herdr/worktrees/h/hc-deep-cedar-2abc";
+const incidentHolders = (top) => {
+  const cwd = top.replace(/\//g, "\\");
+  return [
+    { name: "wsl", pid: 15928, cwd, cmd: null, chain: [SERVE] },
+    { name: "ssh", pid: 40748, cwd, cmd: null, chain: [SERVE] },
+    { ...SERVE, cwd, chain: [] },
+    { name: "ssh", pid: 47404, cwd, cmd: null, chain: [SERVE] },
+    { name: "wsl", pid: 52484, cwd, cmd: null, chain: [SERVE] },
+    { name: "wslhost", pid: 57172, cwd, cmd: null, chain: [{ name: "wsl", pid: 15928, cmd: null }, SERVE] },
+    { ...HOLD, cwd, chain: [SERVE] },
+  ];
+};
+
+test("coreRole: herdr-core・hc のコマンドラインの、exe の次の語 (serve・hold・connect)", () => {
+  assert.equal(mod.coreRole(SERVE.cmd), "serve");
+  assert.equal(mod.coreRole(HOLD.cmd), "hold");
+  assert.equal(mod.coreRole("C:\\x\\hc.exe connect"), "connect");
+  assert.equal(mod.coreRole("hc.exe   wait t3 --json"), "wait");
+  assert.equal(mod.coreRole(""), null);
+  assert.equal(mod.coreRole(null), null);
+  assert.equal(mod.coreRole('"C:\\unterminated\\herdr-core.exe serve'), null, "閉じない引用符は読まない");
+  assert.equal(mod.coreRole("herdr-core.exe --session x serve"), null, "option が先なら役を決めない");
+  assert.equal(mod.coreRole("herdr-core.exe"), null);
+});
+
+test("coreFamily: herdr-core (serve・hold・connect) と、親をたどって最初の herdr-core が serve のものだけを一族とみる", () => {
+  for (const h of incidentHolders(INCIDENT_TOP)) assert.equal(mod.coreFamily(h), true, `${h.name} (${h.pid})`);
+  // hold の子 (端末の program・その console) は一族でない (端末を止めれば消える)
+  assert.equal(mod.coreFamily({ name: "pwsh", pid: 1, chain: [HOLD, SERVE] }), false);
+  assert.equal(mod.coreFamily({ name: "OpenConsole", pid: 2, chain: [HOLD, SERVE] }), false);
+  assert.equal(mod.coreFamily({ name: "claude", pid: 3, chain: [{ name: "pwsh", pid: 1 }, HOLD, SERVE] }), false);
+  // hc.exe で起こした core とその hold も一族 (Windows の core は起こした exe の名前で動く)
+  assert.equal(mod.coreFamily({ name: "hc", pid: 5, cmd: "hc.exe serve", chain: [] }), true);
+  assert.equal(mod.coreFamily({ name: "ssh", pid: 6, chain: [{ name: "hc", pid: 5, cmd: "hc.exe serve" }] }), true);
+  // 端末の中で打った hc (クライアント) は一族でない
+  assert.equal(mod.coreFamily({ name: "hc", pid: 7, cmd: "hc.exe wait t3", chain: [{ name: "pwsh", pid: 1 }, HOLD] }), false);
+  // 名前が herdr-core なら、コマンドラインを読めなくても一族
+  assert.equal(mod.coreFamily({ name: "herdr-core", pid: 8, cmd: null, chain: [] }), true);
+  // 親の herdr-core の役が分からなければ一族とみない (今までどおり待ってやり直す)
+  assert.equal(mod.coreFamily({ name: "ssh", pid: 9, chain: [{ name: "herdr-core", pid: 10, cmd: null }] }), false);
+  assert.equal(mod.coreFamily({ name: "explorer", pid: 11 }), false);
+});
+
+test("E2E (Windows): 残ったフォルダを hc の core の一族が握るなら、初めの失敗で打ち切って「空のフォルダが残った」の警告にし、控える", async () => {
+  const top = INCIDENT_TOP;
+  const main = "C:/Users/polle/h";
+  const handleGit = gitExecHandler(top, main, { removeFails: true, registeredAfterFail: false });
+  let rmdirAttempts = 0;
+  let probes = 0;
+  const s = resetState({
+    props: { space: "sp-core", overlay: "ov-core" },
+    spaces: [{ id: "sp-core", name: "hc/deep-cedar-2abc", machine: null, folder: top, tabs: [{ id: "tab1", index: 1, name: "1", named: false }] }],
+    panes: [{ id: "p1", tab: "tab1", terminal: "t1", cwd: top, program: { name: "pwsh" }, title: "pwsh", status: null }],
+    terminals: [{ address: "t1", state: "live", cwd: top, program: { name: "pwsh" }, labels: { "herdr.space": "sp-core" } }],
+    onExec: async (cmd, args) => {
+      const g = handleGit(cmd, args);
+      if (g) return g;
+      const ps = args.at(-1);
+      if (ps.includes("Get-ChildItem") && ps.includes("roster.json")) return { code: 0, stdout: "[]", stderr: "" };
+      if (ps.includes("[System.IO.Directory]::Delete")) {
+        rmdirAttempts++;
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `Exception calling "Delete" with "1" argument(s): "The process cannot access the file 'C:\\Users\\polle\\.herdr\\worktrees\\h\\hc-deep-cedar-2abc' because it is being used by another process."`,
+        };
+      }
+      if (ps.includes("PjpWinCwd")) {
+        probes++;
+        assert.ok(ps.includes("[PjpWinCwd]::Parent("), "親をたどる");
+        assert.ok(ps.includes("[PjpWinCwd]::Cmd("), "herdr-core のコマンドラインを読む");
+        return { code: 0, stdout: JSON.stringify(incidentHolders(top)), stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  const cx = makeCx();
+  const view = new mod.default();
+  try {
+    view.init({}, cx);
+    await waitFor(() => view.info !== undefined);
+    view.go(cx);
+    await waitFor(() => view.job?.done === true);
+
+    assert.equal(rmdirAttempts, 1, "待ってのやり直しをしない (core は待っても止まらない)");
+    assert.equal(probes, 1);
+    assert.equal(view.job.ok, false);
+    assert.equal(view.job.warned, true);
+    const msg = view.job.message;
+    for (const want of ["~/.herdr/worktrees/h/hc-deep-cedar-2abc", "空のフォルダが残った", "害は無い", "hc の core", "herdr-core (43324)", "wslhost (57172)", "控えた", "win/README.md"]) {
+      assert.ok(msg.includes(want), `${want}: ${msg}`);
+    }
+    const n = s.notified.at(-1);
+    assert.equal(n.level, "warning");
+    assert.ok(n.title.includes("空のフォルダが残った"), n.title);
+
+    const file = mod.leftoversPath();
+    assert.equal(file, "C:/Users/polle/.config/herdr-app/pjp-worktree-remove.leftovers.json");
+    const saved = JSON.parse(s.files[file]);
+    assert.equal(saved.leftovers.length, 1);
+    assert.deepEqual(
+      { path: saved.leftovers[0].path, main: saved.leftovers[0].main, machine: saved.leftovers[0].machine },
+      { path: top, main, machine: null },
+    );
+    assert.ok(!Number.isNaN(Date.parse(saved.leftovers[0].at)));
+
+    const texts = collectTexts(view.render(cx));
+    assert.ok(texts.includes("!"), `警告の印: ${texts.join(" | ")}`);
+    assert.ok(!texts.includes("✗"), `失敗の印は出さない: ${texts.join(" | ")}`);
+    assert.ok(texts.some((t) => t.includes("やり直す")));
+  } finally {
+    cx.cleanup();
+  }
+});
+
+test("E2E (Windows): 一族のほかに使っているプロセスがあれば、それも添える (閉じれば後で消せる)", async () => {
+  const top = "C:/Users/polle/.herdr/worktrees/h/hc-mixed";
+  const main = "C:/Users/polle/h";
+  const handleGit = gitExecHandler(top, main, { removeFails: true, registeredAfterFail: false });
+  resetState({
+    props: { space: "sp-mx", overlay: "ov-mx" },
+    spaces: [{ id: "sp-mx", name: "hc/mixed", machine: null, folder: top, tabs: [{ id: "tab1", index: 1, name: "1", named: false }] }],
+    panes: [{ id: "p1", tab: "tab1", terminal: "t1", cwd: top, program: { name: "pwsh" }, title: "pwsh", status: null }],
+    terminals: [{ address: "t1", state: "live", cwd: top, program: { name: "pwsh" }, labels: { "herdr.space": "sp-mx" } }],
+    onExec: async (cmd, args) => {
+      const g = handleGit(cmd, args);
+      if (g) return g;
+      const ps = args.at(-1);
+      if (ps.includes("Get-ChildItem") && ps.includes("roster.json")) return { code: 0, stdout: "[]", stderr: "" };
+      if (ps.includes("[System.IO.Directory]::Delete")) return { code: 1, stdout: "", stderr: "busy" };
+      if (ps.includes("PjpWinCwd")) {
+        const cwd = top.replace(/\//g, "\\");
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            { ...SERVE, cwd, chain: [] },
+            { name: "notepad", pid: 777, cwd, cmd: null, chain: [{ name: "explorer", pid: 5, cmd: null }] },
+          ]),
+          stderr: "",
+        };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const cx = makeCx();
+  const view = new mod.default();
+  try {
+    view.init({}, cx);
+    await waitFor(() => view.info !== undefined);
+    view.go(cx);
+    await waitFor(() => view.job?.done === true);
+    assert.equal(view.job.warned, true);
+    assert.ok(view.job.message.includes("herdr-core (43324)"), view.job.message);
+    assert.ok(view.job.message.includes("notepad (777)"), view.job.message);
+  } finally {
+    cx.cleanup();
+  }
+});
+
+// ---- 控えた空のフォルダの片付け ----
+
+function leftover(path, extra = {}) {
+  return { path, main: "C:/Users/polle/h", machine: null, at: "2026-12-10T08:30:00.000Z", ...extra };
+}
+
+test("parseLeftovers: 読めない中身・path の無い控えは捨てる", () => {
+  assert.deepEqual(mod.parseLeftovers(null), []);
+  assert.deepEqual(mod.parseLeftovers("not json"), []);
+  assert.deepEqual(mod.parseLeftovers(JSON.stringify({ leftovers: "x" })), []);
+  const got = mod.parseLeftovers(JSON.stringify({ leftovers: [{ path: "" }, { main: "C:/h" }, leftover("C:/a"), 3] }));
+  assert.deepEqual(got.map((e) => e.path), ["C:/a"]);
+  // 人が Windows PowerShell 5.1 の Set-Content -Encoding UTF8 で書いた BOM 付きの控えも読む
+  assert.deepEqual(mod.parseLeftovers(`\ufeff${JSON.stringify({ leftovers: [leftover("C:/b")] })}`).map((e) => e.path), ["C:/b"]);
+});
+
+test("sweepLeftovers: 控えのフォルダが空で登録も無く消せれば消し、使用中なら残し、登録・リンク・中身があれば消さずに控えから外す", async () => {
+  const base = "C:/Users/polle/.herdr/worktrees/h";
+  const file = mod.leftoversPath();
+  const s = resetState({
+    files: {
+      [file]: JSON.stringify({
+        leftovers: [
+          leftover(`${base}/hc-free`),
+          leftover(`${base}/hc-held`),
+          leftover(`${base}/hc-again`),
+          leftover(`${base}/hc-link`),
+          leftover(`${base}/hc-full`),
+          leftover(`${base}/hc-gone`),
+        ],
+      }),
+    },
+    onExec: async (cmd, args, opts) => {
+      if (cmd === "git" && args[0] === "worktree" && args[1] === "list") {
+        assert.equal(opts.cwd, "C:/Users/polle/h");
+        return { code: 0, stdout: `worktree C:/Users/polle/h\nHEAD 1\nbranch refs/heads/main\n\nworktree ${base}/hc-again\nHEAD 2\nbranch refs/heads/hc/again\n`, stderr: "" };
+      }
+      const ps = args.at(-1) ?? "";
+      if (cmd === "powershell.exe" && ps.includes("[System.IO.Directory]::Delete")) {
+        const p = decodePsStrExpr(ps, "p");
+        const out = { "hc-free": "removed", "hc-link": "link", "hc-full": "notempty", "hc-gone": "gone" }[p.split("/").pop()];
+        if (out) return { code: 0, stdout: `${out}\n`, stderr: "" };
+        return { code: 1, stdout: "", stderr: "being used by another process" };
+      }
+      throw new Error(`unexpected exec: ${cmd} ${args.join(" ")}`);
+    },
+  });
+
+  const r = await mod.sweepLeftovers();
+  assert.deepEqual(r.removed.map((e) => e.path.split("/").pop()), ["hc-free"]);
+  assert.deepEqual(r.kept.map((e) => e.path.split("/").pop()), ["hc-held"]);
+  assert.deepEqual(r.dropped.map((e) => e.path.split("/").pop()).sort(), ["hc-again", "hc-full", "hc-gone", "hc-link"]);
+  // 登録に残っているフォルダには、消すコマンドを打たない
+  const tried = s.execCalls
+    .filter((c) => c.cmd === "powershell.exe")
+    .map((c) => decodePsStrExpr(c.args.at(-1), "p").split("/").pop());
+  assert.ok(!tried.includes("hc-again"), tried.join(","));
+  // 控えには使用中のものだけが残る
+  assert.deepEqual(JSON.parse(s.files[file]).leftovers.map((e) => e.path.split("/").pop()), ["hc-held"]);
+  const n = s.notified.at(-1);
+  assert.equal(n.level, "success");
+  assert.ok(n.body.includes("~/.herdr/worktrees/h/hc-free"), n.body);
+});
+
+test("sweepLeftovers: 控えが無い・空なら何も打たず、書きもしない", async () => {
+  const s = resetState({ onExec: async () => assert.fail("打たない") });
+  assert.deepEqual(await mod.sweepLeftovers(), { removed: [], kept: [], dropped: [] });
+  assert.equal(s.writes.length, 0);
+  assert.equal(s.notified.length, 0);
+});
+
+test("sweepLeftovers: machine の控えは、その machine で (exec の on) 確かめて消す", async () => {
+  const file = mod.leftoversPath();
+  const path = "/home/pollenjp/.herdr/worktrees/dotfiles/wt-x";
+  const s = resetState({
+    files: { [file]: JSON.stringify({ leftovers: [leftover(path, { machine: "pjp-lynx", main: "/home/pollenjp/ghq/github.com/pollenjp/dotfiles" })] }) },
+    onExec: async (cmd, args, opts) => {
+      assert.equal(opts.on, "pjp-lynx");
+      if (cmd === "git") return { code: 0, stdout: "worktree /home/pollenjp/ghq/github.com/pollenjp/dotfiles\nHEAD 1\nbranch refs/heads/main\n", stderr: "" };
+      if (cmd === "sh" && args[1].includes("rmdir")) {
+        assert.equal(args.at(-1), path);
+        return { code: 0, stdout: "removed\n", stderr: "" };
+      }
+      throw new Error(`unexpected exec: ${cmd} ${args.join(" ")}`);
+    },
+  });
+  const r = await mod.sweepLeftovers();
+  assert.deepEqual(r.removed.map((e) => e.path), [path]);
+  assert.deepEqual(JSON.parse(s.files[file]).leftovers, []);
+});
+
+test("E2E: 小窓を開くと、控えた空のフォルダを裏で片付ける", async () => {
+  const file = mod.leftoversPath();
+  const s = resetState({
+    files: { [file]: JSON.stringify({ leftovers: [leftover("C:/Users/polle/.herdr/worktrees/h/hc-old")] }) },
+    onExec: async (cmd, args) => {
+      if (cmd === "git") return { code: 0, stdout: "worktree C:/Users/polle/h\nHEAD 1\nbranch refs/heads/main\n", stderr: "" };
+      const ps = args.at(-1) ?? "";
+      if (cmd === "powershell.exe" && ps.includes("[System.IO.Directory]::Delete")) {
+        return { code: 0, stdout: "removed\n", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const cx = makeCx();
+  const view = new mod.default();
+  try {
+    view.init({}, cx);
+    await waitFor(() => s.notified.some((n) => n.level === "success" && n.body.includes("hc-old")));
+    await waitFor(() => JSON.parse(s.files[file]).leftovers.length === 0);
+  } finally {
+    cx.cleanup();
+  }
+});
+
+test("removeDir (Linux): 本物の sh で、空のフォルダだけを下から消し、ファイルのあるフォルダとリンクには触らない", async () => {
+  const base = mkdtempSync(join(tmpdir(), "pjp-wt-rmdir-"));
+  try {
+    mkdirSync(join(base, "empty", "a", "b"), { recursive: true });
+    mkdirSync(join(base, "full", "a"), { recursive: true });
+    writeFileSync(join(base, "full", "a", "f.txt"), "x");
+    mkdirSync(join(base, "target"));
+    symlinkSync(join(base, "target"), join(base, "link"));
+    resetState({
+      onExec: async (cmd, args) => {
+        assert.equal(cmd, "sh");
+        const r = spawnSync("sh", args, { encoding: "utf8" });
+        return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+      },
+    });
+    assert.equal((await mod.removeDir(join(base, "empty"), "pjp-lynx")).result, "removed");
+    assert.equal(existsSync(join(base, "empty")), false);
+    assert.equal((await mod.removeDir(join(base, "full"), "pjp-lynx")).result, "notempty");
+    assert.equal(existsSync(join(base, "full", "a", "f.txt")), true);
+    assert.equal((await mod.removeDir(join(base, "link"), "pjp-lynx")).result, "link");
+    assert.equal(existsSync(join(base, "link")), true);
+    assert.equal(existsSync(join(base, "target")), true);
+    assert.equal((await mod.removeDir(join(base, "none"), "pjp-lynx")).result, "gone");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("removeDir (Windows): フォルダそのものがリンク (junction・symlink) なら消さずに link を返す形の PowerShell を打つ", async () => {
+  const s = resetState({ onExec: async () => ({ code: 0, stdout: "link\n", stderr: "" }) });
+  const d = await mod.removeDir("C:/Users/polle/.herdr/worktrees/h/hc-j", null);
+  assert.equal(d.result, "link");
+  const ps = s.execCalls.at(-1).args.at(-1);
+  const linkCheck = ps.indexOf("'link'");
+  assert.ok(linkCheck > 0, ps);
+  assert.ok(linkCheck < ps.indexOf("[System.IO.Directory]::Delete"), "消す前に確かめる");
+  assert.ok(ps.includes("ReparsePoint"));
 });

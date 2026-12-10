@@ -2072,11 +2072,16 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
      60 秒で止まらなければ、space と worktree に触らずに止まり、残った端末・裏セッションを出す (小窓で Enter を押すとやり直す)
   2. space を閉じる (`space.close`)。`git worktree remove` は、同梱の Remove と同じく未 commit の変更か submodule があるときだけ `--force`
      (小窓が警告を出す)。git の登録が残ったまま落ちる間は、間を置いてやり直す。git が登録を消してフォルダだけが残ったら、中身が空のフォルダだけを
-     消す (ファイル・symlink・junction が残っていれば消さずに知らせる)。Windows の `powershell.exe` は先頭で BOM 無し UTF-8 (`[Console]::OutputEncoding` と
-     `$OutputEncoding`) に揃えて文字化けを防ぎ、最終試行でも消せないときだけ自ユーザーのプロセスの CWD を調べて worktree 配下を握る `プロセス名 (PID)` をエラー文に
-     添える。`git worktree prune` は打たない (repo の全部の worktree に効くため)
+     消す (ファイル・symlink・junction が残っている・フォルダそのものがリンクなら、消さずに知らせる)。Windows の `powershell.exe` は先頭で BOM 無し UTF-8
+     (`[Console]::OutputEncoding` と `$OutputEncoding`) に揃えて文字化けを防ぐ。Windows で消せなければ、初めの失敗と最後の試行の後に自ユーザーのプロセスの
+     CWD (と親の PID、herdr-core・hc のコマンドライン) を調べ、worktree 配下を握るプロセスを見る。hc の core の一族 (herdr-core の serve・hold・connect と、
+     core が起こした machine のつなぎ `wsl`・`wslhost`・`ssh`) が握っていれば、待っても止まらないので、やり直さずに打ち切る ([hc の core の今のフォルダ](#hc-の-core-の今のフォルダ))。
+     このときは ✗ でなく「空のフォルダが残った」の警告 (! の行と通知) にし、わけと握っているプロセスを出して、フォルダを herdr-app の home の
+     `pjp-worktree-remove.leftovers.json` に控える。控えたフォルダは、次に小窓を開いたときに裏で見て、控えの repo の worktree の登録に無く、リンクでなく、
+     中身が空なら消す (消せなければ控えたまま。登録に戻った・中身やリンクができたものは触らずに控えから外す)。一族でないプロセスだけなら最後まで待ち、
+     その `プロセス名 (PID)` をエラー文に添える。`git worktree prune` は打たない (repo の全部の worktree に効くため)
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
-     WSL・SSH の先の machine の space でも同じに動く (git・`claude`・フォルダ削除はその machine で打つ。経緯は dotfiles-private の ADR 100・102・103・149)
+     WSL・SSH の先の machine の space でも同じに動く (git・`claude`・フォルダ削除はその machine で打つ。経緯は dotfiles-private の ADR 100・102・103・149・156)
 - `Shift+G` で起動するのは、`c` (`agent-selector claude`) で打ってすぐ Enter したときと同じ引数の claude
   (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。effort と model を明示し、Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
   argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
@@ -3458,7 +3463,7 @@ core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の s
 | app | `%LOCALAPPDATA%\Programs\herdr-app` (`herdr-app.exe`・`herdr-app.svg`・`LICENSE`・`THIRD-PARTY-NOTICES`)。固定した版を公式の版つき URL (`releases.herdr.dev/app/<版>/herdr-app-windows-x86_64.tar.gz`) から落とし、dotfiles の sha256 と exe の署名を確かめて `System32\tar.exe` で展開する |
 | スタートメニュー | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Herdr.lnk` (`herdr-app.exe` を指し、作業ディレクトリは `%USERPROFILE%`) |
 | ユーザーの PATH | app と core の置き場所を末尾に足す (`HKCU\Environment` の生の値に足す。値の型と、ほかの行の `%VAR%` の書き方はそのまま) |
-| core | `%LOCALAPPDATA%\Programs\herdr-core` (`herdr-core.exe`・`conpty\`・`THIRD-PARTY-NOTICES\`。`hc` が無ければ `hc.exe` を hard link で作る)。公式の置き場所にも PATH にも `herdr-core.exe` が無ければ固定した版を入れ、固定より古ければ公式と同じく `herdr-core.exe update --from` で差し替える (terminal は動いたまま) |
+| core | `%LOCALAPPDATA%\Programs\herdr-core` (`herdr-core.exe`・`conpty\`・`THIRD-PARTY-NOTICES\`。`hc` が無ければ `hc.exe` を hard link で作る)。公式の置き場所にも PATH にも `herdr-core.exe` が無ければ固定した版を入れ、固定より古ければ公式と同じく `herdr-core.exe update --from` で差し替える (terminal は動いたまま。update は `%USERPROFILE%` で打つ。update が起こす新しい core は打ったフォルダを受け継ぐので、`dotfiles apply` を会話の worktree で打っても core をそこに置かない。[後述](#hc-の-core-の今のフォルダ)) |
 | フィード | `%LOCALAPPDATA%\dotfiles\herdr-releases` (`app\latest.json`・`core\latest.json`・`core\<版>\manifest.json`)。固定した版だけを載せる ([後述](#更新の取得元をフィードに替える)) |
 | 環境変数 | ユーザーの環境変数 `HERDR_RELEASES_URL` = フィードを指す `file:///…` の URL |
 
@@ -3530,6 +3535,39 @@ herdr-app の machine (SSH でつなぐ先) は、その machine の herdr-core 
 - dotfiles が入れたホストへは `hc machine update` (と herdr-app の machine の更新) を打たない。Linux では `~/.local/bin/herdr-core` を落とした binary に
   置き換え (次の switch が、同じ版でもリンクに戻す)、Windows では固定した版より新しい版を入れうる。版は下の手順で、Windows と Linux を同じ PR で上げる
 - Linux の store の core は、`hc update` が「nix のもの」として断る (`update it in your Nix configuration`)
+
+### hc の core の今のフォルダ
+
+hc の core (`herdr-core serve`) は、起こしたプロセスの今のフォルダを今のフォルダにして動き続ける。そこが worktree だと、Windows ではその worktree を消せず、
+空のフォルダが残る (Windows はプロセスの今のフォルダを消させない)。upstream の herdr-core (0.1.23) の source で確かめた振る舞い:
+
+- 起こし方: core が止まっているときに hc を打つと (`hc connect`・`hc get` など、core につなぐコマンドの多く)、その hc が core を起こし、core はその hc の
+  今のフォルダを受け継ぐ (Windows の `spawn_detached` は `CreateProcessW` に `lpCurrentDirectory` を渡さない。Linux の systemd の起こし方も今のフォルダを
+  渡す。Linux で `terminal.run` の既定の cwd が core を起こした所になる upstream の issue 470 も同じ根)。`hc update`・`herdr-core.exe update --from` も、
+  古い core に `server.restart` を頼んだ後、打った hc が新しい core を起こす。Windows の core は起こした exe の名前で動く (`hc` が起こせば `hc serve`、
+  `herdr-core.exe update` が起こせば `herdr-core serve`)
+- 受け継ぐもの: core が起こす hold (`herdr-core hold`。端末の program を持つ) と machine のつなぎ (`wsl.exe`・`wslhost.exe`・`ssh.exe` の `herdr-core connect`)
+  も、core の今のフォルダを受け継ぐ。小窓 `pjp-worktree-remove` は、これらが握る空のフォルダを「空のフォルダが残った」の警告にして控え、次に小窓を
+  開いたときに消す ([herdr-app のキー](#herdr-app-のキー)の `d` の 2.)
+- 起こし直しても消えない: `hc server restart` は、打った hc が古い core の終わりを待ってから新しい core を起こすので、新しい core はその hc の今のフォルダに
+  なる (`%USERPROFILE%` の端末で打てば `%USERPROFILE%`)。古い core の machine のつなぎは古い core と一緒に終わり、新しい core が起こし直す。ただし
+  hold は起こし直しても端末を持ったまま残り、同じ版の hold は新しい core でも新しい端末を受け続け (`hc server status --json` の `holders` の `current`)、
+  端末が 0 でも core がいる間は終わらない。hold が終わるのは、新しい版の core に代わって新しい端末を受けなくなり (`hc update` の後) 持っている端末が
+  全部終わったとき・`hc server stop`・サインアウトや再起動のとき。なので hold が握るフォルダは restart では消えない。フォルダは空で害は無いので、
+  小窓の控えに任せる (`hc server stop` は全部の端末を終えるので、空のフォルダのためには打たない)。なお、restart の新しい core は先に起こした者のフォルダに
+  なる: restart を打った hc より先にほかの hc (herdr-app のつなぎ・hook の `pjp` など) が core につなげばそのフォルダ、3 秒 (hold の
+  `HC_HOLDER_GRACE_MS`) たっても core が戻らなければ hold が起こす (そのときは hold の今のフォルダ = 古い core のフォルダ)
+- 防ぐ手 (dotfiles がしていること):
+  - pjp の道具 (`pjp child`・`pjp mark`・`pjp hub`) は、hc と herdr-app の CLI をいつもホームで起こす (`nix/pkgs/pjp-tools/crates/pjp-core/src/herdr.rs` の
+    `command`)。Claude Code の hook の `pjp mark hook` がハブの worktree で core を起こしても、core はホームに居つく。道具は、フォルダに頼る所で絶対パスの
+    `--cwd` (か `git -C <絶対パス>`) を渡す (hc は `--on` も `--cwd` も無い `hc run`・`hc exec`・`hc file` に、自分の今のフォルダを既定の cwd として送る)
+  - `Install-HerdrApp.ps1` は `herdr-core.exe update --from` を `%USERPROFILE%` で打つ (`dotfiles apply` を会話の worktree で打っても、update が起こす
+    core をそこに置かない)
+  - `pjp hub hello` (Windows のハブ) は、core の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/` の下か、git の linked worktree)
+    なら「hc の core」の行に !! を出す。今のフォルダは、`hc connect` で cwd を渡さずに API の `machine.exec` (`cmd.exe /d /u /c cd`) を頼んで読む
+    (`machine.exec` は cwd を省くと core の今のフォルダで動く)。hold の今のフォルダは見えない
+- 防げないもの: 会話 (Claude Code) が Bash で直に打つ `hc` と、人が端末で打つ `hc` は、その今のフォルダで core を起こす。core が止まっている間
+  (起こし直し・更新の最中) に worktree で打つと、そこに居つく。気づいたら (hello の !!・小窓の警告)、上の「起こし直しても消えない」のとおり控えに任せる
 
 ### 固定した版を上げる
 

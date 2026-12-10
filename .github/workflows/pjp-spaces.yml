@@ -4,8 +4,8 @@ name: pjp-spaces
 # 計算と描き方を、herdr-app の外 (node) で確かめる (win/herdr-app/pjp-spaces.test.mjs。dotfiles-private の docs/adr/124_*)。印の計算
 # (marks.js) を分け合う会話の木の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令も確かめる
 # (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。worktree 削除の mod pjp-worktree-remove の
-# PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内も確かめる
-# (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
+# PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内と、hc の core の一族が握る空のフォルダの警告・控え・片付けも確かめる
+# (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*・156_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
 # 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字) も
 # 確かめる (win/herdr-app/pjp-hub-panel.test.mjs)。
 #

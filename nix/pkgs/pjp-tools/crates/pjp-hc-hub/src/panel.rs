@@ -342,7 +342,7 @@ fn first_line(s: &str) -> &str {
 fn hc_json(r: &dyn Runner, args: &[&str]) -> std::result::Result<Value, String> {
     let shown = format!("hc {}", args.first().copied().unwrap_or_default());
     let out = r
-        .run(&Cmd::new("hc").args(args).timeout(WAIT))
+        .run(&herdr::command("hc").args(args).timeout(WAIT))
         .map_err(|e| format!("{shown} を打てません: {e}"))?;
     if out.timed_out {
         return Err(format!("{shown} が {} 秒で返りません", WAIT.as_secs()));
@@ -357,7 +357,7 @@ fn hc_json(r: &dyn Runner, args: &[&str]) -> std::result::Result<Value, String> 
 fn hc_doc(r: &dyn Runner) -> std::result::Result<Value, String> {
     let request =
         json!({"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": {"name": "herdr-app"}});
-    let cmd = Cmd::new("hc")
+    let cmd = herdr::command("hc")
         .arg("connect")
         .stdin_bytes(format!("{request}\n"))
         .timeout(WAIT);
@@ -396,7 +396,7 @@ fn hc_doc(r: &dyn Runner) -> std::result::Result<Value, String> {
 fn app(r: &dyn Runner, args: &[&str]) -> std::result::Result<Value, String> {
     let shown = format!("herdr-app {}", args[..args.len().min(2)].join(" "));
     let out = r
-        .run(&Cmd::new("herdr-app").args(args).timeout(WAIT))
+        .run(&herdr::command("herdr-app").args(args).timeout(WAIT))
         .map_err(|e| format!("{shown} を打てません: {e}"))?;
     let v: Value = serde_json::from_str(out.stdout.trim()).unwrap_or(Value::Null);
     if let Some(e) = v.get("error") {

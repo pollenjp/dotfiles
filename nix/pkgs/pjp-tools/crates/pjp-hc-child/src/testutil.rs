@@ -127,6 +127,8 @@ pub struct Fake {
     calls: RefCell<Vec<Vec<String>>>,
     /// 打たれたコマンドごとの時間切れ (`calls` と同じ順)。
     timeouts: RefCell<Vec<Option<Duration>>>,
+    /// 打たれたコマンドごとの今のフォルダ (`calls` と同じ順。None は道具の今のフォルダを受け継ぐ)。
+    cwds: RefCell<Vec<Option<PathBuf>>>,
     missing: HashSet<String>,
     env: HashMap<String, String>,
     cwd: PathBuf,
@@ -154,6 +156,7 @@ impl Fake {
             respond: Box::new(respond),
             calls: RefCell::default(),
             timeouts: RefCell::default(),
+            cwds: RefCell::default(),
             missing: HashSet::new(),
             env: HashMap::new(),
             cwd: dir.path().join("cwd"),
@@ -231,6 +234,11 @@ impl Fake {
         self.timeouts.borrow().clone()
     }
 
+    /// 打たれたコマンドごとの今のフォルダ (None は道具の今のフォルダを受け継ぐ)。
+    pub fn cwds(&self) -> Vec<Option<PathBuf>> {
+        self.cwds.borrow().clone()
+    }
+
     pub fn calls(&self) -> Vec<Vec<String>> {
         self.calls.borrow().clone()
     }
@@ -263,6 +271,9 @@ impl Runner for Fake {
         }
         self.calls.borrow_mut().push(argv.clone());
         self.timeouts.borrow_mut().push(cmd.get_timeout());
+        self.cwds
+            .borrow_mut()
+            .push(cmd.get_cwd().map(Path::to_path_buf));
         if self.missing.contains(&program) {
             return Err(Error::config(format!(
                 "{program} が見つかりません (PATH を確かめてください)"
