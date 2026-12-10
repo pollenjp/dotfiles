@@ -1,4 +1,5 @@
-//! herdr-app (画面の app。今は Windows のハブだけ) の home と、ハブの panel (herdr-app の mod `pjp-hub-panel`) を使えるか。
+//! herdr-app (画面の app。今は Windows のハブだけ) の home と、ハブの panel (herdr-app の mod `pjp-hub-panel`) を使えるか。hc
+//! (herdr-core の CLI) と herdr-app の CLI の起こし方 ([`command`])。
 //!
 //! ハブの道具 (`pjp hub hello` の panel の行・`pjp hub panel open`) と、子の道具の hook (`pjp mark hook prompt|stop` が panel を
 //! 開いていない会話に開かせる) が、同じ決まりで見る (pjp-hc-hub の `references/panel.md` の「いつ使うか」)。
@@ -6,7 +7,28 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::process::Cmd;
 use crate::{Result, paths};
+
+/// hc (herdr-core の CLI) と herdr-app の CLI を起こす Cmd。今のフォルダはホーム (`HOME`・`USERPROFILE` がディレクトリのとき。
+/// 無ければ道具の今のフォルダを受け継ぐ)。
+///
+/// hc は core が止まっていると core を自動で起こし (`hc connect` も)、core は起こした hc の今のフォルダを受け継ぐ (upstream の
+/// herdr-core の Windows の `spawn_detached` は `CreateProcessW` に `lpCurrentDirectory` を渡さない。Linux の systemd の起こし方も
+/// 今のフォルダを渡す)。core と、core が起こす hold・machine のつなぎはそのフォルダを握り続けるので、Windows ではそのフォルダ
+/// (ハブや子の worktree) を消せなくなり、hold は core を起こし直しても残る。herdr-app の CLI も、app が動いていなければ app を
+/// 起こしうる (app はつなぐときに core を起こす)。道具の今のフォルダを渡さないため、hc と herdr-app はいつもここで起こす。
+///
+/// 今のフォルダが変わると、`hc run`・`hc exec`・`hc file` は `--on` も `--cwd` も無いとき、その端末・コマンドをホームで起こす
+/// (hc は自分の今のフォルダを既定の cwd として送る。相対の `--cwd` もそこから解く)。呼ぶ側は、フォルダに頼るなら絶対パスの
+/// `--cwd` (か `git -C <絶対パス>` のような絶対パス) を渡す。
+pub fn command(program: impl AsRef<OsStr>) -> Cmd {
+    let cmd = Cmd::new(program);
+    match paths::home_dir().ok().filter(|h| h.is_dir()) {
+        Some(home) => cmd.cwd(home),
+        None => cmd,
+    }
+}
 
 /// ハブの panel の mod の名前 (herdr-app の home の `mods/<名前>/`)。
 pub const PANEL_MOD: &str = "pjp-hub-panel";
@@ -96,6 +118,17 @@ mod tests {
             app_home_from(None, None, home),
             home.join(".config").join("herdr-app")
         );
+    }
+
+    /// hc・herdr-app の CLI はホームを今のフォルダにして起こす (自動で起きる core に、道具の今のフォルダを受け継がせない)
+    #[test]
+    fn command_starts_in_home() {
+        let c = command("hc");
+        assert_eq!(c.program(), "hc");
+        let home = paths::home_dir().ok().filter(|h| h.is_dir());
+        assert!(home.is_some(), "テストのホームがディレクトリでない");
+        assert_eq!(c.get_cwd(), home.as_deref());
+        assert_eq!(command("herdr-app").get_cwd(), home.as_deref());
     }
 
     #[test]

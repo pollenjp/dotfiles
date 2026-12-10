@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use pjp_core::herdr;
 use pjp_core::process::{Cmd, Output};
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
@@ -247,33 +248,8 @@ impl ExecOut {
     }
 }
 
-/// base64 (RFC 4648 の標準の字。`=` の埋めは有っても無くてもよい) を読む。読めなければ None。
-pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let value = |c: u8| -> Option<u32> {
-        match c {
-            b'A'..=b'Z' => Some(u32::from(c - b'A')),
-            b'a'..=b'z' => Some(u32::from(c - b'a') + 26),
-            b'0'..=b'9' => Some(u32::from(c - b'0') + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let body = text.trim_end_matches('=').as_bytes();
-    if text.len() - body.len() > 2 || body.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(body.len() * 3 / 4);
-    for chunk in body.chunks(4) {
-        let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= value(c)? << (18 - 6 * i);
-        }
-        let bytes = n.to_be_bytes();
-        out.extend_from_slice(&bytes[1..chunk.len()]);
-    }
-    Some(out)
-}
+/// base64 を読む (pjp-core の [`pjp_core::text::base64_decode`]。pjp-hc-hub の hello も同じものを使う)。
+pub use pjp_core::text::base64_decode;
 
 /// 文の最初の空でない行。
 pub fn first_line(text: &str) -> &str {
@@ -311,8 +287,10 @@ impl<'a> Hc<'a> {
         }
     }
 
+    /// hc を打つ (ホームを今のフォルダにして起こす。[`pjp_core::herdr::command`])。
     fn call(&self, args: &[String], timeout: Duration) -> Result<Output> {
-        self.r.run(&Cmd::new("hc").args(args).timeout(timeout))
+        self.r
+            .run(&herdr::command("hc").args(args).timeout(timeout))
     }
 
     /// hc を打ち、成功なら stdout を JSON で読む。hc が断った・落ちたら内側の Err。
@@ -491,7 +469,7 @@ impl<'a> Hc<'a> {
     pub fn api(&self, method: &str, params: &Value) -> Result<std::result::Result<Value, HcFail>> {
         const ID: u64 = 1;
         let request = json!({"jsonrpc": "2.0", "id": ID, "method": method, "params": params});
-        let cmd = Cmd::new("hc")
+        let cmd = herdr::command("hc")
             .arg("connect")
             .stdin_bytes(format!("{request}\n"))
             .timeout(self.timeout);
@@ -589,7 +567,7 @@ impl<'a> HerdrApp<'a> {
 
     /// `herdr-app do <command> <JSON>`。返りの JSON を受ける。herdr-app が `{"error": …}` を返した・落ちたら失敗。
     pub fn run(&self, command: &str, args: &Value) -> Result<Value> {
-        let cmd = Cmd::new("herdr-app")
+        let cmd = herdr::command("herdr-app")
             .args(["do", command, &args.to_string()])
             .timeout(APP_TIMEOUT);
         let out = self.r.run(&cmd)?;
@@ -615,7 +593,9 @@ impl<'a> HerdrApp<'a> {
     /// 要素が `{name, args: [{name, required}], about}` の JSON の配列) を 1 回読む。落ちた・読めないときは
     /// [`SpaceFocus::Unknown`] (渡さない側に倒す。知らない引数を渡すと space.new が落ちる)。
     pub fn space_focus(&self) -> SpaceFocus {
-        let cmd = Cmd::new("herdr-app").arg("commands").timeout(APP_TIMEOUT);
+        let cmd = herdr::command("herdr-app")
+            .arg("commands")
+            .timeout(APP_TIMEOUT);
         let out = match self.r.run(&cmd) {
             Ok(out) => out,
             Err(e) => return SpaceFocus::Unknown(e.message().to_owned()),
@@ -1016,6 +996,39 @@ mod tests {
         let fake = Fake::new(|_| ok(r#"{"id":1,"jsonrpc":"2.0","result":{"value":{}}}"#));
         let e = Hc::new(&fake).doc_get("herdr-app", None).unwrap_err();
         assert!(e.message().contains("doc.get"), "{}", e.message());
+    }
+
+    /// hc と herdr-app の CLI は、どの呼び口もホームを今のフォルダにして起こす (自動で起きる core に、道具の今のフォルダ (ハブや
+    /// 子の worktree) を受け継がせない。pjp_core::herdr::command)
+    #[test]
+    fn hc_and_herdr_app_start_in_home() {
+        let fake = Fake::new(|argv| match argv.get(1).map(String::as_str) {
+            Some("connect") => {
+                ok(r#"{"jsonrpc":"2.0","id":1,"result":{"value":null,"version":0}}"#)
+            }
+            Some("commands") => ok("[]"),
+            Some("do") => ok(r#"{"space":"sp1"}"#),
+            Some("exec") => crate::testutil::exec_ok(""),
+            _ => ok(r#"{"state":"live"}"#),
+        });
+        let hc = Hc::new(&fake);
+        hc.get("t1").unwrap();
+        hc.exec(None, None, 10, &["git", "-C", "/abs", "status"])
+            .unwrap();
+        hc.api("doc.get", &json!({"name": "herdr-app"}))
+            .unwrap()
+            .unwrap();
+        let app = HerdrApp::new(&fake);
+        app.run("space.close", &json!({"id": "sp1"})).unwrap();
+        let _ = app.space_focus();
+        let home = pjp_core::paths::home_dir().ok().filter(|h| h.is_dir());
+        assert!(home.is_some(), "テストのホームがディレクトリでない");
+        let cwds = fake.cwds();
+        assert_eq!(cwds.len(), 5, "{:?}", fake.lines());
+        assert!(
+            cwds.iter().all(|c| c.as_deref() == home.as_deref()),
+            "{cwds:?}"
+        );
     }
 
     #[test]

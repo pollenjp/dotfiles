@@ -91,6 +91,8 @@ struct Fake {
     clock: Cell<i64>,
     slept: RefCell<Vec<Duration>>,
     calls: RefCell<Vec<Vec<String>>>,
+    /// 打ったコマンドの program と今のフォルダ (打った順。None は道具の今のフォルダを受け継ぐ)。
+    cwds: RefCell<Vec<(String, Option<PathBuf>)>>,
 }
 
 impl Fake {
@@ -132,6 +134,7 @@ impl Fake {
             clock: Cell::new(0),
             slept: RefCell::new(Vec::new()),
             calls: RefCell::new(Vec::new()),
+            cwds: RefCell::new(Vec::new()),
             tmp,
         }
     }
@@ -287,6 +290,9 @@ impl hello::Runner for Fake {
             argv.push(String::from_utf8_lossy(input).into_owned());
         }
         self.calls.borrow_mut().push(argv.clone());
+        self.cwds
+            .borrow_mut()
+            .push((argv[0].clone(), cmd.get_cwd().map(Path::to_path_buf)));
         Ok(self.respond(&argv))
     }
 
@@ -616,6 +622,29 @@ fn already_open_with_the_same_file_fills_only_the_gaps() {
             .iter()
             .all(|l| !l.starts_with("hc label") && !l.contains("pane.")),
         "{again:?}"
+    );
+}
+
+/// hc と herdr-app は、どの手もホームを今のフォルダにして打つ (自動で起きる core に、ハブの worktree を受け継がせない)
+#[test]
+fn hc_and_herdr_app_start_in_home() {
+    let f = Fake::new("home-cwd");
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    let home = pjp_core::paths::home_dir().ok().filter(|h| h.is_dir());
+    assert!(home.is_some(), "テストのホームがディレクトリでない");
+    let cwds = f.cwds.borrow();
+    let clients: Vec<_> = cwds
+        .iter()
+        .filter(|(program, _)| program == "hc" || program == "herdr-app")
+        .collect();
+    assert!(
+        clients.iter().any(|(p, _)| p == "hc") && clients.iter().any(|(p, _)| p == "herdr-app"),
+        "{cwds:?}"
+    );
+    assert!(
+        clients.iter().all(|(_, c)| c.as_deref() == home.as_deref()),
+        "{cwds:?}"
     );
 }
 
