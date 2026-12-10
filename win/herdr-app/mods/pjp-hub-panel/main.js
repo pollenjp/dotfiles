@@ -362,10 +362,10 @@
 //       { type: "tickets", id, title, rows: [{ id, title, url, status, note }] },   (チケットの一覧。上の「チケットと PR の一覧」)
 //       { type: "prs", id, title, rows: [{ id, title, url, state, ci, note }] },    (PR の一覧)
 //       { type: "image", id, title, src (下の「図の置き場所」の下のパス。例 "TKT-n/x.svg"), width, height, caption,
-//         marks: [{ kind: "flow", x1, y1, x2, y2, speed, color }      (x1,y1 から x2,y2 へ一方向に流れる点。speed は px/s)
-//                 | { kind: "pulse", x, y, w, h, radius, period, color } (点滅する枠)
-//                 | { kind: "dot", x1, y1, x2, y2, period, size, color }  (行って戻る点)
-//                 | { kind: "label", x, y, text, size, color }] } ] }
+//         marks: [{ kind: "flow", x1, y1, x2, y2, speed, color }      (x1,y1 から x2,y2 へ一方向に流れる点。speed は px/s で、既定 40)
+//                 | { kind: "pulse", x, y, w, h, radius, period, color } (点滅する枠。period は 1 往復のミリ秒で、既定 1600)
+//                 | { kind: "dot", x1, y1, x2, y2, period, size, color }  (行って戻る点。period は 1 往復のミリ秒で、既定 2200)
+//                 | { kind: "label", x, y, text, size, color }] } ] }   (period と speed の読み方は下の「marks の period」)
 //   collapsed と done は、どの type の節にも書ける。collapsed が真なら初めに畳み、done が true なら済んだ節 (小さく出して初めに畳む)。
 //   どちらも、初めの開け閉めの決まりは上の「済んだもの」の「節の初めの開け閉め」、その後の開け閉めは上の「開け閉めの覚え」。
 //   marks の座標は画像の px (width・height と同じ空間) で、図と同じ倍率で置く。color は "#rrggbb" か
@@ -376,6 +376,24 @@
 //   同じ名前で書き換えた図は描き直らない (herdr-app がパスで覚えている)。図を変えるときは名前を変える (例 x-2.svg)。
 //   SVG の font-family は名前を引用符で囲む ('Yu Gothic UI', 'Meiryo UI', Meiryo, sans-serif)。囲まないと日本語を
 //   混ぜた行が BIZ UDGothic などに落ち、~ が ‾ に、\ が ¥ に化ける。色は暗い theme 向きに描く (SVG は theme に従わない)。
+//
+// marks の period: pulse・dot の period は 1 往復のミリ秒 (秒で書かない。1.6 は 1.6 ms)。herdr-app の loop() (pulse・dot) と spin() (flow の
+//   輪) は、数でない・有限でない・100 ms より短い・86400000 ms (24 時間) より長い period で投げ、panel の描き直し全体が落ちる (「This view could
+//   not be re-rendered; showing the last version that worked」と出て、前に描けた版のまま。2026-12-10 に pulse の period 1.6 で起きた)。
+//   bg・border_color・text_color も #rgb・#rrggbb・#rrggbbaa でない色で、child() も要素・字・数・真偽でない値で投げる。1 つの mark の誤りで
+//   panel を描けなくしないよう、mark() は次のように読む:
+//   - period: 数か数の字で 0 より大きければ 100〜86400000 に収める (1.6 は 100 ms の速い点滅になる。秒とみて 1000 倍にはしない)。無い・
+//     数でない・有限でない・0 以下なら既定 (pulse 1600・dot 2200)
+//   - flow の speed (px/s): 無い・数でない・有限でない・0 以下なら既定の 40。輪が 1 回りする ms を 100〜86400000 に収める
+//   - color: 字でない色・# の後が 3・6・8 桁の 16 進でない色 (打ち間違えた #e5c07 など)・theme の名前で引いて色の字にならない名前は既定の色。
+//     #rgba は #rrggbbaa に広げる
+//   - label の text: 字・数・真偽は字にし、ほか (オブジェクトなど) は空の字
+//   - オブジェクトでない mark・配列でない marks は描かない
+//   - 字でない src は空の字 (図は出ない)
+//   座標と大きさの数でない値は直さない (herdr-app は長さの NaN では投げず、mark がずれて出るだけ)。period の読み方 (既定・数の字・
+//   100〜86400000) と speed の読み方 (既定・数の字) は pjp hub bake (dotfiles の nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs) と同じ
+//   (輪の ms を収めるのは mod だけ。bake の flow は CSS の動きで、投げない)。bake は、100・86400000 にした period と、数でない・0 以下の
+//   period・speed を既定にしたことを !! の行で知らせる (panel は知らせずに描く)。
 //
 // 答えの送り方: 問いの答えは問いの順に 1 つ 1 行にし、改行 (LF) でつないで 1 つの文にする。panel の答えの欄 (上の帯のすぐ下) にも、答えを
 // 1 行ずつ出す。
@@ -449,6 +467,23 @@ const BIG_FAIL = "図を大きく見られない"; // 小窓を開けなかっ�
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // 図の幅・高さ。数でない・0 以下は既定 (520×300)
 const sizeOr = (v, d) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
+// 図の marks の数の欄 (speed・period)。数か数の字 (pjp hub bake と同じく、数の字も数とみる) で、有限で 0 より大きければその数、ほか
+// (無い・数でない・有限でない・0 以下) は既定 d
+const positiveOr = (v, d) => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : d;
+};
+// herdr-app の loop()・spin() に渡す period (ms)。どちらも数でない・有限でない・100 ms より短い・86400000 ms (24 時間) より長い period で投げ、
+// panel の描き直し全体が落ちるので、positiveOr で読み、100〜86400000 に収める (頭のコメントの「marks の period」)
+const PERIOD = { min: 100, max: 86400000 };
+const periodOr = (v, d) => clamp(positiveOr(v, d), PERIOD.min, PERIOD.max);
+// herdr-app の bg・border_color・text_color が受ける色 (#rgb・#rrggbb・#rrggbbaa)。#rgba は #rrggbbaa に広げ、ほかの形 (桁の違う #… など。
+// herdr-app は投げる) は null
+const hexColor = (s) => {
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return s;
+  const m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s);
+  return m ? `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}${m[4]}${m[4]}` : null;
+};
 // アプリの zoom (settings.json の zoom)。読めない・数でない・0 以下は 1。on_size_change の大きさは zoom を掛けた後の logical px で、
 // w()・h() に渡す px は zoom を掛ける前の px (描くと zoom 倍になる) なので、大きさを zoom で割ってから図の倍率を決める
 const appZoom = () => {
@@ -1708,9 +1743,11 @@ export default class HubPanel extends View {
   }
 
   paint(c, name, fallback) {
-    if (!name) return fallback;
-    if (name.startsWith("#")) return name;
-    return c[name] ?? c.t[name] ?? fallback;
+    if (typeof name !== "string" || !name) return fallback; // 字でない色 (marks の color に書いた数など) は既定の色
+    if (name.startsWith("#")) return hexColor(name) ?? fallback; // 打ち間違えた #… (#e5c07 など) は herdr-app が投げるので既定の色
+    // theme の名前で引いた色。色の字にならないもの (theme そのものの t・Object の名前の constructor など) も herdr-app が投げるので既定の色
+    const v = c[name] ?? c.t[name];
+    return typeof v === "string" ? (hexColor(v) ?? fallback) : fallback;
   }
 
   // ---- 質問 ----
@@ -3468,8 +3505,9 @@ export default class HubPanel extends View {
   // 図 (絵と、その上に重ねる marks) を k 倍で描く。panel のペインと大きく見る小窓で同じものを使う。decorate は、子を足す前の箱に
   // id やクリックを付ける関数。縮めない (flex_none。小窓の図の欄で縦に縮められると、marks が絵からずれる)
   figure(s, id, W, H, k, c, decorate = (el) => el) {
-    const src = this.imagePath(s.src ?? "");
-    const marks = (s.marks ?? []).map((m, mi) => this.mark(m, `${id}-${mi}`, k, c)).filter(Boolean);
+    const src = this.imagePath(typeof s.src === "string" ? s.src : ""); // 字でない src は空の字 (図は出ない。imagePath で投げない)
+    // 配列でない marks は描かない (pjp hub bake も焼かない)
+    const marks = (Array.isArray(s.marks) ? s.marks : []).map((m, mi) => this.mark(m, `${id}-${mi}`, k, c)).filter(Boolean);
     return decorate(div())
       .relative()
       .flex_none()
@@ -3605,7 +3643,10 @@ export default class HubPanel extends View {
       );
   }
 
+  // 図に重ねる mark 1 つ。1 つの mark の誤りで panel 全体を描けなくしない: オブジェクトでない mark は描かず (null)、period・speed・color・
+  // label の text は herdr-app が投げない値にして渡す (頭のコメントの「marks の period」)
   mark(m, key, k, c) {
+    if (m === null || typeof m !== "object") return null;
     const color = this.paint(c, m.color, c.accent);
     if (m.kind === "flow") {
       // 一方向に流れる点。loop は行って戻るので向きを出せない。点を並べた輪 (ring.svg) を spin で回し、矢印の外接矩形で
@@ -3626,7 +3667,9 @@ export default class HubPanel extends View {
       const padY = pad * Math.abs(ux);
       const left = Math.min(x1, x2) - padX;
       const top = Math.min(y1, y2) - padY;
-      const period = Math.max(100, Math.round(((2 * Math.PI * R0) / (m.speed ?? 40)) * 1000));
+      // 輪が 1 回りする ms。speed (px/s) は無い・数でない・0 以下なら 40。とても遅い speed で有限でなくなったら、既定の速さの ms
+      const turn = (speed) => ((2 * Math.PI * R0) / speed) * 1000;
+      const period = Math.round(periodOr(turn(positiveOr(m.speed, 40)), turn(40)));
       return div()
         .id(`hp-mk-${key}`)
         .absolute()
@@ -3648,7 +3691,7 @@ export default class HubPanel extends View {
         .rounded((m.radius ?? 8) * k)
         .border_2()
         .border_color(color)
-        .loop("opacity", { from: 0.15, to: 1, period: m.period ?? 1600 });
+        .loop("opacity", { from: 0.15, to: 1, period: periodOr(m.period, 1600) });
     }
     if (m.kind === "dot") {
       const size = (m.size ?? 9) * Math.max(k, 0.6);
@@ -3662,19 +3705,21 @@ export default class HubPanel extends View {
         .h(size)
         .rounded(size)
         .bg(color);
-      const period = m.period ?? 2200;
+      const period = periodOr(m.period, 2200);
       if (m.x1 !== m.x2) el = el.loop("left", { from: m.x1 * k - half, to: m.x2 * k - half, period, easing: "linear" });
       if (m.y1 !== m.y2) el = el.loop("top", { from: m.y1 * k - half, to: m.y2 * k - half, period, easing: "linear" });
       return el;
     }
     if (m.kind === "label") {
+      // 字・数・真偽は字にする。ほか (オブジェクトなど) は herdr-app の child() が投げるので空の字 (pjp hub bake は焼かない)
+      const text = ["string", "number", "boolean"].includes(typeof m.text) ? String(m.text) : "";
       return div()
         .absolute()
         .left(m.x * k)
         .top(m.y * k)
         .text_size(Math.max(9, (m.size ?? 12) * k))
         .text_color(this.paint(c, m.color, c.fg))
-        .child(m.text ?? "");
+        .child(text);
     }
     return null;
   }
