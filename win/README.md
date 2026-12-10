@@ -2658,23 +2658,25 @@ switch も同じ `windowsDiscord`) が、どちらも off にする。置き場�
 LINE のデスクトップ版は winget の source (winget-pkgs) に無く、Microsoft Store の source (`msstore`) にだけある (ID は `XPFCC4CD725961`。Store の
 名前は「LINE Desktop」、公開元は「LINE (LY Corporation)」)。手順 `line` (道具の switch は `windowsLine`。all で on、minimum では off) は
 `Install-WingetApp.ps1` に `-Source msstore` を渡し、`winget list` と `winget install` の `--source` を `msstore` にする。Store の manifest は
-`https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPFCC4CD725961?Market=JP` で読める (表は 2026-12-10 に読んだ形。決めたことは
-dotfiles-private の ADR 155 (`docs/adr/155_win_line_msstore_*`)):
+`https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPFCC4CD725961?Market=JP` で読める (表は 2026-12-10 に読んだ形と、同じ日に
+Windows 11 (winget v1.30.320) で入れて確かめたこと。決めたことは dotfiles-private の ADR 155 (`docs/adr/155_win_line_msstore_*`)):
 
 | すること | 中身 |
 | --- | --- |
 | 同意 | msstore の source は、使う前に source の同意 (Terms of Transaction。この PC の地域の 2 文字を Store に送る) を、入れる前にパッケージの同意 (Microsoft Store のライセンス条項と LINE の利用規約) を求める。`Install-WingetApp.ps1` はどの source でも `winget list` に `--accept-source-agreements` を、`winget install` に `--accept-source-agreements` と `--accept-package-agreements` を渡すので、runner が流すとどちらにも同意して入れる (同意を聞く窓は出ない) |
-| インストーラー | exe が 2 組ある。x64 は Microsoft の CDN に写した物 (`requestedExecutionLevel` が `asInvoker` の NSIS。manifest に `Scope` が無い)、x86 は LINE の CDN の `LineInst.exe` (manifest の `Scope` は `user`)。x64 の PC では winget が x64 の物を選ぶ。どちらもこのユーザーに入り、UAC の確認は出ない |
-| 入れ方 | winget は manifest の Silent の switch (`/M`) を渡す (`SilentWithProgress` の switch が無いので、`--silent` を付けなくても同じ) |
+| インストーラー | exe が 2 組ある。x64 は Microsoft の CDN に写した物 (`requestedExecutionLevel` が `asInvoker` の NSIS。manifest に `Scope` が無い)、x86 は LINE の CDN の `LineInst.exe` (manifest の `Scope` は `user`)。x64 の PC では winget が x64 の物を選ぶ。どちらもこのユーザーに入り、UAC の確認は出ない (x64 の物で確かめた) |
+| 入れ方 | winget は manifest の Silent の switch (`/M`) を渡す (`SilentWithProgress` の switch が無いので、`--silent` を付けなくても同じ)。入れ終えても LINE は起動しない |
+| 入る場所 | `%LOCALAPPDATA%\LINE` (`bin\<版>\`・`bin\LineLauncher.exe`・`bin\LineUnInst.exe`・`Data`)。「アプリと機能」の行は `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LINE` (表示名 LINE・発行元 LY Corporation。`InstallLocation` は空) で、HKLM には無い |
 | 上げ方 | LINE が自分で上がる (インストーラーに `LineUpdater.exe` がある)。Microsoft Store は exe のアプリを上げない。dotfiles も上げない (版は固定しない) |
-| 入っているか | `winget list --id XPFCC4CD725961 --exact --source msstore`。winget が入れた LINE は、入れたときに winget が ARP (アプリと機能) の差分と manifest の `AppsAndFeaturesEntries` (ProductCode `line`・名前 LINE・発行元 LY Corporation) で突き合わせて残す記録で見つかる |
+| 版 | `winget show --id XPFCC4CD725961 --source msstore` の版 (Store の manifest の `PackageVersion`。2026-12-10 は 8.7.0.3303) は、入る LINE の版 (インストーラーの exe の版で、「アプリと機能」の `DisplayVersion` も同じ。2026-12-10 は 26.3.0.3916) と別の数。手順 `line` は版を見ないので、ずれても動きは変わらない |
+| 入っているか | `winget list --id XPFCC4CD725961 --exact --source msstore`。winget が入れた LINE は、入れたときに winget が ARP (アプリと機能) の差分と manifest の `AppsAndFeaturesEntries` (ProductCode `line`・名前 LINE・発行元 LY Corporation) で突き合わせて残す記録で見つかる (入れた後の `Install-WingetApp -Id XPFCC4CD725961 -Source msstore -Check` が 0 になるのを確かめた) |
 
 - winget 以外で入れた LINE (LINE の web から落としたインストーラー・Store のアプリから入れたもの) は、`winget list --source msstore` で見つからないことがある
-  (Store の source の検索の答えに ProductCode が無く、`winget list` が「アプリと機能」の行と結べない見込み)。そのときは手順 `line` が「入っていない」とみて、
+  (Store の source の検索の答えに ProductCode が無く、`winget list` が「アプリと機能」の行と結べない見込み。確かめていない)。そのときは手順 `line` が「入っていない」とみて、
   1 度だけ msstore から入れ直す (入れ直しで動いている LINE が閉じることがある)。入れ直した後は、winget の記録で見つかる
 - msstore の source が使えない PC (`winget source list` に `msstore` が無い・組織の方針で Microsoft Store の source を止めている) では、`winget list` が答えないので
   確かめられない扱い (終了コード 2) になり、入れにいかない (runner の行は「確かめられなかった」)。その PC はホストの値の `[tools]` に `windowsLine = false` を書く
-- サインインと、LINE の中の設定は手でする
+- サインインと、LINE の中の設定は手でする (入れた後に LINE は起動しないので、自分で開いてからサインインする)
 
 ### winget のアプリを足す
 
