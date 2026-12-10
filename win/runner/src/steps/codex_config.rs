@@ -3,9 +3,8 @@
 //! `submit = ["enter", "ctrl-enter"]`) を部分管理する。
 //! Linux の `nix/scripts/bootstrap-codex-config.sh` に当たる。
 //!
-//! composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send (herdr の space 間のやり取り・
-//! pjp child send・report・panel の送信) は文を貼り付けて Enter で送るため、Enter を queue にすると、
-//! 作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。Windows の codex.exe
+//! composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
+//! Enter を queue にすると、作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。Windows の codex.exe
 //! には herdr-app の上で Ctrl+Enter が ConPTY で届かないので、送るキーは Enter が要る。queue は Codex の
 //! 既定の Tab に戻し、Ctrl+Enter も submit に残す (Linux と同じ値)。値の配列は Codex の keymap の
 //! 「別のキーの並び」で、0.170.0 が受ける。前の値 (`queue = "enter"` / `submit = "ctrl-enter"`) の

@@ -16,9 +16,8 @@
 # `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`,
 # `submit = ["enter", "ctrl-enter"]`) だけとし、既存のキー・テーブル・コメントは一切変えない。
 #
-# composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send (herdr の space 間のやり取り・
-# pjp child send・report・panel の送信) は文を貼り付けて Enter で送るため、Enter を queue にすると、
-# 作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。queue は Codex の
+# composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
+# Enter を queue にすると、作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。queue は Codex の
 # 既定の Tab に戻し、Ctrl+Enter も submit に残す (Ctrl+Enter が届かない端末 (Windows の ConPTY) でも
 # Enter で送れる)。値の配列は Codex の keymap の「別のキーの並び」で、0.170.0 が受ける。
 # 前の値 (queue = "enter" / submit = "ctrl-enter") の config.toml も、この 2 キーだけ書き換えて直す。
