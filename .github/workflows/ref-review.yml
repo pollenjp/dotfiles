@@ -4,8 +4,11 @@ name: ref-review
 # 確かめる (AGENTS.md の「コメント」「review」)。
 #
 # - いつも: 印の書き方 (塊の名前・閉じ方・相手の塊があるか・相手が指し返すか)
-# - PR: それに加えて、base との分かれ目から HEAD までに、印の塊の中を変えたのに ThenChange の相手の塊を変えていないもの。片方だけで
-#   よいわけがあれば、commit の message の行の頭に NO_IFTTT=<わけ> を書く (分かれ目を引くので履歴を全部取る)
+# - PR: それに加えて、base の branch (origin/<base の branch>) との分かれ目から HEAD までに、印の塊の中を変えたのに ThenChange の相手の
+#   塊を変えていないもの。片方だけでよいわけがあれば、commit の message の行の頭に NO_IFTTT=<わけ> を書く (分かれ目を引くので履歴を
+#   全部取る。fetch-depth: 0 の checkout は origin/<branch> も作る)
+# - 起点を github.event.pull_request.base.sha にしない。base.sha は PR を開いたときのまま残り、PR に main を取り込んだ後などに、base に
+#   後から入った変更 (NO_IFTTT= の commit も) を PR の変更として数え、検査ごと飛んだり片方だけの変更を通したりする
 # - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。python3 (ubuntu の image にあるもの) と git だけで動く
 on:
   push:
@@ -32,13 +35,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # ${{ … }} は run: に直に埋めず env: で渡す。push の run では BASE_SHA が空になり、書き方の検査だけを流す
+      # ${{ … }} は run: に直に埋めず env: で渡す。push・手動の run では BASE が空になり、書き方の検査だけを流す。PR で起点を引けなければ
+      # (checkout が origin/<branch> を作らなかったなど)、黙って書き方だけにせず落とす
       - name: check_ifchange.py
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: |
-          if [ -n "${BASE_SHA}" ]; then
-            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base "${BASE_SHA}"
+          if [ -n "${BASE}" ]; then
+            if ! git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
+              echo "::error::PR の起点 ${BASE} が引けない (checkout の fetch-depth: 0 で origin/<base の branch> を取る)"
+              exit 1
+            fi
+            echo "起点: ${BASE} ($(git rev-parse --short "${BASE}"))"
+            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base "${BASE}"
           else
             python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py
           fi
