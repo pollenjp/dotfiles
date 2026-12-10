@@ -429,6 +429,7 @@ mod tests {
                 (97, "fzf"),
                 (97, "ghq"),
                 (97, "herdr-app"),
+                (97, "line"),
                 (97, "nerd-font"),
                 (97, "nodejs"),
                 (97, "notion-app"),
