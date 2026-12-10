@@ -160,6 +160,7 @@ let
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
     windowsRufus = "Win の Rufus";
+    windowsLine = "Win の LINE";
     windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
@@ -205,6 +206,7 @@ let
     "windowsScreenToGif"
     "windowsVoicemeeter"
     "windowsRufus"
+    "windowsLine"
     "windowsNodejs"
     "windowsPower"
     "windowsGoogleImeOnly"
@@ -282,6 +284,8 @@ let
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
     # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)
     (winTool "windowsRufus" "Windows の Rufus" { })
+    # LINE のデスクトップ版。winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる (このユーザーに入り、UAC は出ない)
+    (winTool "windowsLine" "Windows の LINE" { })
     (winTool "windowsNodejs" "Windows の Node.js (LTS)" {
       requiredBy.windowsAgy = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
     })

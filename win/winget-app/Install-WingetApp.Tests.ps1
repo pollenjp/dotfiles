@@ -45,6 +45,15 @@ Test-Case '--silent・--version・--scope・--installer-type は付けない' 'F
     ($a -contains '--silent') -or ($a -contains '--version') -or ($a -contains '--scope') -or ($a -contains '--installer-type')
 }
 
+# -Source: winget の source に無いアプリ (LINE は Microsoft Store の source の XPFCC4CD725961) は msstore の source を見て、そこから入れる
+$StoreId = 'XPFCC4CD725961'
+Test-Case '-Source winget は既定と同じ引数' "list --id $Id --exact --source winget --accept-source-agreements --disable-interactivity" { (Get-WingetAppListArguments -PackageId $Id -SourceName 'winget') -join ' ' }
+Test-Case '入っているかを見る引数 (msstore の source。source の同意も渡す)' "list --id $StoreId --exact --source msstore --accept-source-agreements --disable-interactivity" { (Get-WingetAppListArguments -PackageId $StoreId -SourceName 'msstore') -join ' ' }
+Test-Case '入れる引数 (msstore の source。source とパッケージの同意を渡す)' "install --id $StoreId --exact --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity" { (Get-WingetAppInstallArguments -PackageId $StoreId -SourceName 'msstore') -join ' ' }
+Test-Case 'source は winget と msstore だけを受ける (空も受けない。入口が winget に読み替える)' 'True True False False' {
+    "$(Test-WingetAppSourceName -SourceName 'winget') $(Test-WingetAppSourceName -SourceName 'msstore') $(Test-WingetAppSourceName -SourceName 'foo') $(Test-WingetAppSourceName -SourceName '')"
+}
+
 # ConvertFrom-WingetListExitCode: winget list の終了コード
 Test-Case '0 は入っている' 'Installed' { ConvertFrom-WingetListExitCode -ExitCode 0 }
 Test-Case '0x8A150014 は入っていない' 'Missing' { ConvertFrom-WingetListExitCode -ExitCode ([int]0x8A150014) }
@@ -75,6 +84,9 @@ $unknownOnPath = New-State -Listed 'Unknown' -CommandPath 'C:\tools\op.exe'
 Test-Case '手で打つ形は ID だけ' "Install-WingetApp -Id $Id" { Format-WingetAppCommand -PackageId $Id -CommandName '' }
 Test-Case 'コマンドを渡せば -Command も添える' 'Install-WingetApp -Id AgileBits.1Password.CLI -Command op' { Format-WingetAppCommand -PackageId 'AgileBits.1Password.CLI' -CommandName 'op' }
 Test-Case 'ショートカットを渡せば -Shortcut も添える' 'Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus' { Format-WingetAppCommand -PackageId 'Rufus.Rufus' -CommandName 'rufus' -ShortcutName 'Rufus' }
+Test-Case 'msstore の source なら -Source も添える' "Install-WingetApp -Id $StoreId -Source msstore" { Format-WingetAppCommand -PackageId $StoreId -SourceName 'msstore' -CommandName '' }
+Test-Case '既定の winget の source は添えない' "Install-WingetApp -Id $Id" { Format-WingetAppCommand -PackageId $Id -SourceName 'winget' -CommandName '' }
+Test-Case '-Source は -Id の直後 (-Command・-Shortcut より前)' 'Install-WingetApp -Id X.Y -Source msstore -Command x -Shortcut X' { Format-WingetAppCommand -PackageId 'X.Y' -SourceName 'msstore' -CommandName 'x' -ShortcutName 'X' }
 
 # Test-WingetAppSamePath: 大文字小文字と末尾の \ を見分けない。空は同じとみない
 Test-Case '同じパス (大文字小文字は見ない)' 'True' { Test-WingetAppSamePath -Left 'C:\Apps\Rufus.EXE' -Right 'c:\apps\rufus.exe' }
@@ -165,6 +177,25 @@ Test-Case 'ショートカットが無ければ、入っている行の後ろに
 }
 Test-Case '指す先が違えば作り直すと出す' '⚠ ショートカット : 指す先が今の exe と違う → 作り直す' { (Get-Rows $scStale -CommandName 'rufus')[7].Text }
 Test-Case 'exe が見つからなければ作れないと出す' '⚠ ショートカット : exe が見つからないので作れない' { (Get-Rows $scNoExe -CommandName 'rufus')[7].Text }
+function Get-StoreRows { param($State) @(Format-WingetAppState -State $State -DisplayName 'LINE' -PackageId $StoreId -CommandName '' -SourceName 'msstore') }
+Test-Case 'msstore の source でも見出しの字は同じ (runner が見出しとして探す字)' "LINE (winget の $StoreId。版は固定しない)" { (Get-StoreRows $missing)[0].Text }
+Test-Case 'msstore の source なら、見出しの次に source の行を足す' '  source         : msstore (Microsoft Store)' { (Get-StoreRows $missing)[1].Text }
+Test-Case 'msstore の source の行の後ろは、winget の一覧の行と入っているかの行' '4 1 True' {
+    $r = Get-StoreRows $missing
+    "$($r.Count) $(@($r | Where-Object { $_.Warn }).Count) $($r[2].Text -eq '  winget の一覧   : 無い')"
+}
+Test-Case '既定の winget の source では source の行を出さない' '0' { @(Get-Rows $installed | Where-Object { $_.Text -like '*source*' }).Count }
+
+# Format-WingetAppUnverifiedNote: 確かめられないときの ※ の行 (その source を名指しした winget list を出す)
+Test-Case '確かめられないときの ※ の行は、その source の winget list を打つ形を出す' 'True True' {
+    $n = Format-WingetAppUnverifiedNote -PackageId $Id -SourceName 'winget'
+    "$($n.StartsWith('※ ')) $($n.Contains("winget list --id $Id --exact --source winget を打って"))"
+}
+Test-Case 'msstore の source なら、source が使えない PC のことも添える' 'True True' {
+    $n = Format-WingetAppUnverifiedNote -PackageId $StoreId -SourceName 'msstore'
+    "$($n.Contains("winget list --id $StoreId --exact --source msstore を打って")) $($n.Contains('winget source list'))"
+}
+Test-Case '既定の winget の source では source の話を添えない' 'False' { (Format-WingetAppUnverifiedNote -PackageId $Id -SourceName 'winget').Contains('winget source list') }
 
 # Format-WingetAppShortcutClosing: 締めの行 (runner は「→ <手で打つ形> で揃える」を読む。exe が無ければ「→ ※ の手順で直す」と ※ の行)
 $rufusSelf = 'Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus'
@@ -203,6 +234,25 @@ Test-Case '入口: -Id が無ければ終了コード 2 で、渡し方を出す
     $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Install-WingetApp.ps1') -Check 2>&1 | ForEach-Object { "$_" })
     "$LASTEXITCODE $(($out -join "`n") -like '*-Id に winget のパッケージの ID を渡す*')"
 }
+Test-Case '入口: -Source に知らない名前を渡せば終了コード 2 で、渡し方を出す (winget を打たない)' '2 True False' {
+    $pwsh = (Get-Process -Id $PID).Path
+    $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Install-WingetApp.ps1') -Id $StoreId -Source 'store' -Check 2>&1 | ForEach-Object { "$_" })
+    $text = $out -join "`n"
+    "$LASTEXITCODE $($text -like '*-Source には winget か msstore を渡す*') $($text -like '*winget の一覧*')"
+}
+Test-Case '入口: -Source msstore も、winget が無ければ終了コード 2 で入れにいかない' '2 True False' {
+    $pwsh = (Get-Process -Id $PID).Path
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = ''
+        $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Install-WingetApp.ps1') -Id $StoreId -Name 'LINE' -Source 'msstore' -IfMissing 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+    } finally {
+        $env:PATH = $savedPath
+    }
+    $text = $out -join "`n"
+    "$code $($text -like '*source         : msstore*') $($text -like '*winget install*')"
+}
 
 # ---------------------------------------------------------------------------
 # Invoke-InstallWingetApp の流れ。winget に触る関数を偽物に差し替えて、打つ winget と、
@@ -215,7 +265,12 @@ function Invoke-Winget {
     $script:LastArgs = $Arguments -join ' '
     [pscustomobject]@{ ExitCode = $script:WingetCode; Lines = @() }
 }
-function Get-WingetAppState { param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '') $script:Asked.Add("$PackageId|$CommandName"); $script:States.Dequeue() }
+function Get-WingetAppState {
+    param([string]$PackageId, [string]$CommandName, [string]$ShortcutName = '', [string]$SourceName = 'winget')
+    $script:Asked.Add("$PackageId|$CommandName")
+    $script:AskedSources.Add($SourceName)
+    $script:States.Dequeue()
+}
 function Set-WingetAppShortcut {
     param([string]$LinkPath, [string]$ExePath, [string]$Description)
     $script:Calls.Add('shortcut')
@@ -225,13 +280,14 @@ function Set-WingetAppShortcut {
 # 1 回ぶんの流れを走らせ、打った winget・画面の行・終了コードを返す。
 # $States は Get-WingetAppState が返す順 (入れる前と、入れた後に読み直したもの)
 function Invoke-Flow {
-    param([object[]]$States, [switch]$Check, [int]$WingetCode = 0, [string]$CommandName = '', [string]$ShortcutName = '', [string]$DisplayName = 'Everything', [string]$PackageId = $Id)
+    param([object[]]$States, [switch]$Check, [int]$WingetCode = 0, [string]$CommandName = '', [string]$ShortcutName = '', [string]$DisplayName = 'Everything', [string]$PackageId = $Id, [string]$SourceName = 'winget')
     $script:Calls = [System.Collections.Generic.List[string]]::new()
     $script:Asked = [System.Collections.Generic.List[string]]::new()
+    $script:AskedSources = [System.Collections.Generic.List[string]]::new()
     $script:States = [System.Collections.Generic.Queue[object]]::new()
     foreach ($s in $States) { $script:States.Enqueue($s) }
     $script:WingetCode = $WingetCode
-    $out = @(Invoke-InstallWingetApp -PackageId $PackageId -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Check:$Check 6>&1)
+    $out = @(Invoke-InstallWingetApp -PackageId $PackageId -SourceName $SourceName -DisplayName $DisplayName -CommandName $CommandName -ShortcutName $ShortcutName -Check:$Check 6>&1)
     [pscustomobject]@{
         Calls = ($script:Calls -join ' ')
         Text  = (@($out | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
@@ -291,6 +347,37 @@ Test-Case '締め: 確かめられなければ「→ ※ の手順で直す」�
     $r = Invoke-Flow -States @($unknown) -Check
     $lines = @($r.Text -split "`n")
     "$(@($lines | Where-Object { $_.Contains('→ ※ の手順で直す') }).Count -eq 1) $($lines[-1].StartsWith('※ '))"
+}
+
+# msstore の source のアプリ (LINE)。読むときも入れるときも、渡した source を使う
+function Invoke-StoreFlow { param([object[]]$States, [switch]$Check, [int]$WingetCode = 0) Invoke-Flow -States $States -Check:$Check -WingetCode $WingetCode -DisplayName 'LINE' -PackageId $StoreId -SourceName 'msstore' }
+Test-Case 'msstore: 入っていなければ msstore の source から入れて 0' "0 [install] install --id $StoreId --exact --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity" {
+    $script:LastArgs = $null
+    $r = Invoke-StoreFlow -States @($missing, $installed)
+    "$($r.Code) [$($r.Calls)] $script:LastArgs"
+}
+Test-Case 'msstore: 読むときも source を渡す (入れる前と後の 2 回)' 'msstore msstore' { $null = Invoke-StoreFlow -States @($missing, $installed); $script:AskedSources -join ' ' }
+Test-Case 'msstore: 入っていれば何も打たずに 0' '0 []' { $r = Invoke-StoreFlow -States @($installed); "$($r.Code) [$($r.Calls)]" }
+Test-Case 'msstore: -Check で入っていなければ 3 で、-Source も添えた形で入れると出す' '3 True' {
+    $r = Invoke-StoreFlow -States @($missing) -Check
+    "$($r.Code) $((Get-LastLine $r.Text).Contains("→ Install-WingetApp -Id $StoreId -Source msstore で入れる"))"
+}
+Test-Case 'msstore: 入らなければ 1 で、-Source も添えた打ち直し方を出す' '1 True' {
+    $r = Invoke-StoreFlow -States @($missing, $missing) -WingetCode 1
+    "$($r.Code) $($r.Text -like "*Install-WingetApp -Id $StoreId -Source msstore を打ち直す*")"
+}
+Test-Case 'msstore: 確かめられなければ 2 で、※ の行に msstore の winget list を出す' '2 True' {
+    $r = Invoke-StoreFlow -States @($unknown) -Check
+    "$($r.Code) $((Get-LastLine $r.Text).Contains("winget list --id $StoreId --exact --source msstore"))"
+}
+Test-Case '入口: -Source を空で渡せば winget の source として読む' '0 winget' { $r = Invoke-Flow -States @($installed) -SourceName ''; "$($r.Code) $($script:AskedSources -join ' ')" }
+Test-Case '入口: -Source の大文字小文字は見ず、小文字にして使う (手で打つ形も)' 'msstore True' {
+    $r = Invoke-Flow -States @($missing) -Check -SourceName 'MSStore' -PackageId $StoreId -DisplayName 'LINE'
+    "$($script:AskedSources -join ' ') $((Get-LastLine $r.Text).Contains("→ Install-WingetApp -Id $StoreId -Source msstore で入れる"))"
+}
+Test-Case '入口: 知らない source は読まずに 2 で、渡し方を出す' '2 [] 0 True' {
+    $r = Invoke-Flow -States @($installed) -SourceName 'store'
+    "$($r.Code) [$($r.Calls)] $($script:AskedSources.Count) $($r.Text -like '*-Source には winget か msstore を渡す*')"
 }
 
 if ($script:Failures -gt 0) {

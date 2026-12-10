@@ -188,7 +188,7 @@ hint = "PowerShell で Install-Orca -Check を打つと、固定した版との�
 [[files]]
 src = "winget-app/Install-WingetApp.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-WingetApp.ps1"
-hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと、そのアプリが入っているかが分かる (runner の dotfiles apply が入れるのは、ホストの値の [tools] でアプリごとの switch (windowsEverything など。既定はグループで決まり、all で on) が on のマシンだけで、入っていないときだけ入れる。版は固定しない: アプリが自分で上げるか winget upgrade で上げる。machine スコープのものは UAC の確認が出る)"
+hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと、そのアプリが入っているかが分かる (winget の source に無いアプリは -Source msstore も渡す。LINE なら Install-WingetApp -Id XPFCC4CD725961 -Source msstore -Check。runner の dotfiles apply が入れるのは、ホストの値の [tools] でアプリごとの switch (windowsEverything など。既定はグループで決まり、all で on) が on のマシンだけで、入っていないときだけ入れる。版は固定しない: アプリが自分で上げるか winget upgrade で上げる。machine スコープのものは UAC の確認が出る)"
 
 [[files]]
 src = "nerd-font/Install-NerdFont.ps1"
