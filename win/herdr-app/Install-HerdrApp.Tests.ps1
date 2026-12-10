@@ -415,6 +415,37 @@ Test-Case '書き直すと、固定に無いファイルと空になったディ
 Test-Case '書き直したフィードは固定どおり' '' { Get-HerdrAppFeedDiff -FeedDir $feedTmp -Pins $Pins -Releases $R }
 Remove-Item -LiteralPath $feedTmp -Recurse -Force
 
+# herdr-core.exe update --from はホームで打つ。update は server.restart の後、打った herdr-core.exe が新しい core を起こし、core はその今のフォルダを
+# 受け継ぐ (runner の今のフォルダ (会話の worktree など) で打つと、core と core が起こす hold・machine のつなぎがそのフォルダを握る)。PowerShell は
+# 外のコマンドを今の場所 (Push-Location) で起こす
+Test-Case 'update を打つ所は USERPROFILE、無ければ HOME' @($PSScriptRoot, $HOME) {
+    $saved = $env:USERPROFILE
+    try {
+        $env:USERPROFILE = $PSScriptRoot
+        $a = Get-HerdrCoreUpdateDir
+        $env:USERPROFILE = $null
+        $b = Get-HerdrCoreUpdateDir
+        @($a, $b)
+    } finally {
+        $env:USERPROFILE = $saved
+    }
+}
+Test-Case 'herdr-core.exe update --from はホームで打ち、終われば元の場所に戻る' @($true, 'update --from C:\x\new\herdr-core.exe', $true, 0) {
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        function Invoke-HerdrAppNative {
+            param([string]$FilePath, [string[]]$Arguments)
+            $script:CoreUpdateAt = (Get-Location).Path
+            $script:CoreUpdateArgs = $Arguments -join ' '
+            [pscustomobject]@{ ExitCode = 0; Lines = @() }
+        }
+        $r = Invoke-HerdrCoreUpdate -Exe 'C:\x\herdr-core.exe' -From 'C:\x\new\herdr-core.exe'
+        @(($script:CoreUpdateAt -eq (Get-HerdrCoreUpdateDir)), $script:CoreUpdateArgs, ((Get-Location).Path -eq $PSScriptRoot), $r.ExitCode)
+    } finally {
+        Pop-Location
+    }
+}
+
 # 本体の入口: Linux の pwsh には $env:LOCALAPPDATA が無く、本体の最初で例外になる。
 # それでも終了コード 2 で止まり、成功 (0) に見せない
 $pwsh = (Get-Process -Id $PID).Path

@@ -637,6 +637,30 @@ function Invoke-HerdrAppNative {
     [pscustomobject]@{ ExitCode = $LASTEXITCODE; Lines = $lines }
 }
 
+# herdr-core.exe update --from を打つ所: USERPROFILE、無ければ HOME (ディレクトリのときだけ。どちらも無ければ $null で、今の場所のまま打つ)
+function Get-HerdrCoreUpdateDir {
+    foreach ($dir in @($env:USERPROFILE, $HOME)) {
+        if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) { return $dir }
+    }
+    $null
+}
+
+# herdr-core.exe update --from <新しい exe> をホームで打つ (Invoke-HerdrAppNative の結果を返し、終われば元の場所に戻る)。update は server.restart の後、
+# 打った herdr-core.exe が新しい core を起こし、core はその今のフォルダを受け継ぐ (upstream の Windows の spawn_detached は CreateProcessW に
+# lpCurrentDirectory を渡さない)。PowerShell は外のコマンドを今の場所で起こすので、runner の今のフォルダ (dotfiles apply を打った会話の worktree
+# など) のまま打つと、core と core が起こす hold・machine のつなぎがそのフォルダを握り、worktree を消しても空のフォルダが残る
+# (win/README.md の「hc の core の今のフォルダ」)
+function Invoke-HerdrCoreUpdate {
+    param([string]$Exe, [string]$From)
+    $dir = Get-HerdrCoreUpdateDir
+    if ($dir) { Push-Location -LiteralPath $dir }
+    try {
+        Invoke-HerdrAppNative -FilePath $Exe -Arguments @('update', '--from', $From)
+    } finally {
+        if ($dir) { Pop-Location }
+    }
+}
+
 # <exe> --version を打って版を読む。窓を開く版の app にあたっても止まらないよう打ち切る。読めなければ $null
 function Get-HerdrAppExeVersion {
     param([string]$Exe, [string]$Name, [int]$TimeoutMs = 10000)
@@ -1037,7 +1061,7 @@ function Install-HerdrCorePackage {
             Write-Host "署名の合わない herdr-core の置き場所 $CoreDir を消した"
         }
         if (Test-Path -LiteralPath $exe -PathType Leaf) {
-            $update = Invoke-HerdrAppNative -FilePath $exe -Arguments @('update', '--from', $new)
+            $update = Invoke-HerdrCoreUpdate -Exe $exe -From $new
             if ($update.ExitCode -ne 0) { throw "herdr-core.exe update --from が失敗した (終了コード $($update.ExitCode)) $($update.Lines -join ' ')" }
             Write-Host "herdr-core を $($Pins.CoreVersion) に差し替えた (terminal は動いたまま。署名と sha256 を確かめた)"
         } else {
