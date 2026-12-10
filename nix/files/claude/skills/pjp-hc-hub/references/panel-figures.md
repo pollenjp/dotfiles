@@ -106,6 +106,8 @@ markdown の節の箇条書きは、太字の見出しの項目を親にし、�
 
 - 箱の 3 行目 (今の状態) は、字の色だけで状態を見せてよい: 気をつける `#e5c07b`・済んだ `#98c379`・止まった `#e06c75`
 - marks の color は、重ねる SVG の線・枠と同じ `#rrggbb` で書く。theme の名前 (`accent` など) は theme で色が変わるが、SVG の色は変わらない
+- `#` の後の桁を打ち間違えた色 (`#e5c07` など。herdr-app が受けるのは `#rgb`・`#rrggbb`・`#rrggbbaa`) は、mod が既定の色で描き、`pjp hub bake` が
+  `!!` で知らせる。前の mod では panel 全体を描き直せなくなる
 
 ## 動きの置き方 (marks)
 
@@ -118,12 +120,19 @@ pulse、行き来 = dot。比べる図のように、流れもユーザーがす
     斜めでは線から大きく外れる。40 px より短いと、点が 1 つも見えない間ができる
   - 長い通り道は、線は 1 本のまま、flow を 40〜60 px ずつに割って端をつないで並べる (204 px の線なら 51 px の flow を 4 本。
     panel で、点が欠けずに 1 本の流れに見えると確かめた 2026-11-18)。斜めの通り道は、横と縦の線に分けて描く
-  - speed は 32 (手本)。点の間は約 41 px で、40〜60 px の線には 1〜2 個が見える
+  - speed は px/s で、32 (手本。書かなければ 40)。点の間は約 41 px で、40〜60 px の線には 1〜2 個が見える
   - color は通り道の色 (主役へ向かう道は `#61afef`、くぐる道は `#d19a66`)
 - **pulse** (点滅する枠): ユーザーがする所の箱の rect と同じ x・y・w・h・radius (rx)。color は箱の枠の色
   - 1 枚に 2 つまで。済んだら外す (図は替えなくてよい)。主役や推す案には付けない (点滅は「あなたの番」の印)
   - 付けるのは今の番の手順の図だけ。次の手順の図の黄の箱は点滅させず、番が来たら marks に足す
-- **dot** (行って戻る点): 行き来 (問い合わせと返事・見回り・つながっているか) を見せるとき。向きのある流れは flow
+  - period (1 往復の長さ) は雛形の 1600 のまま (書かなくても 1600)。替えるならミリ秒で書く (下の「period はミリ秒」)
+- **dot** (行って戻る点): 行き来 (問い合わせと返事・見回り・つながっているか) を見せるとき。向きのある流れは flow。period は 1 往復の
+  ミリ秒 (書かなければ 2200)
+- **period はミリ秒** (pulse・dot の 1 往復の長さ。既定は pulse 1600・dot 2200)。秒で書かない: CSS の animation の `1.6s` のつもりで
+  `"period": 1.6` と書くと 1.6 ms になる。herdr-app は 100 ms より短い・24 時間 (86400000 ms) より長い period で投げるので、mod は period を
+  100〜86400000 に収めて (1.6 は速く点滅する) 描き、`pjp hub bake` も同じく収めて `!!` の行で知らせる。数でない・0 以下の period と、数でない・
+  0 以下の flow の speed は既定に戻る (`main.js` の頭のコメントの「marks の period」)。前の mod は、100〜86400000 の外の period・数でない period
+  でも panel 全体を描き直せなくなる (`panel.md` の「当てる順と、古い mod のとき」)
 - **label** (字): SVG を描き直さずに替えたい字 (件数・時刻・「済んだ」)。label は背景の無い字を重ねるだけで、下の SVG の字を
   隠せない。替える字は SVG に描かずに空けておき、初めから label で置く (SVG に描いた字を替えるなら、名前を替えて描き直す)。
   x,y は字の左上 (SVG の text の y は字の下の線)。9 px より小さくならない。`pjp hub bake` の写しには焼いた時点の字が入り、
@@ -281,11 +290,11 @@ Test-Path '<png の絶対パス>'   # True なら絵ができた
 ## 確かめる
 
 1. XML と JSON として読めるか (`panel.md` の「書き方」「図」の 1 行ずつ)
-2. marks が図の箱と線に合っているか (次の script。`ずれ` の行を、出たわけのとおりに直す)
+2. marks が図の箱と線に合っているか、period・speed・color の形 (次の script。`ずれ` の行を、出たわけのとおりに直す)
 3. shot で見る (`panel.md` の「見た目を確かめる」)。2 枚で点が線に沿って動くか、点滅の枠が箱に重なるか、字が箱からはみ出さないか
-4. `pjp hub bake` で写しを作るときの `!!` の行 (焼けない mark・theme の名前の色・節と SVG の縦横の比の違い・粗い図 (根が「細かさ」の
-   倍率より小さい)・表に出る図で 10 px より小さい字・箱か字の行の多すぎるミニ絵) も、panel の図のずれと読みにくさの合図。panel.json か
-   SVG を直す (`note:` の行は知らせだけ)
+4. `pjp hub bake` で写しを作るときの `!!` の行 (焼けない mark・theme の名前の色・100 ms より短いか 24 時間より長い period・節と SVG の縦横の比の違い・
+   粗い図 (根が「細かさ」の倍率より小さい)・表に出る図で 10 px より小さい字・箱か字の行の多すぎるミニ絵) も、panel の図のずれと読みにくさの
+   合図。panel.json か SVG を直す (`note:` の行は知らせだけ)
 
 ```powershell
 # 埋めるもの: <SVG の絶対パス>・<panel.json の絶対パス>・<節の id>
@@ -310,6 +319,20 @@ $on = { param($l, $px, $py)   # 点 (px, py) が線 l の上 (0.5 px まで) に
   $t = (($px - $ax) * $dx + ($py - $ay) * $dy) / $dd
   ($t -ge -0.001) -and ($t -le 1.001) -and ([math]::Abs($dx * ($py - $ay) - $dy * ($px - $ax)) / [math]::Sqrt($dd) -le 0.5) }
 foreach ($m in $sec.marks) {
+  # dotfiles-ref.LINT.IfChange(marks-period)
+  if (($m.kind -in @('pulse', 'dot')) -and ($null -ne $m.period)) {   # period はミリ秒で 100〜86400000 (「動きの置き方」)
+    $p = $m.period -as [double]
+    if ($null -eq $p -or $p -lt 100 -or $p -gt 86400000) { "ずれ  $($m.kind) の period $($m.period): ミリ秒で 100〜86400000 にする (秒で書いていないか)" }
+  }
+  if (($m.kind -eq 'flow') -and ($null -ne $m.speed)) {   # speed は 0 より大きい px/s
+    $s = $m.speed -as [double]
+    if ($null -eq $s -or $s -le 0) { "ずれ  flow の speed $($m.speed): 0 より大きい px/s にする (手本は 32)" }
+  }
+  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period)
+  # dotfiles-ref.LINT.IfChange(marks-color)
+  if (($null -ne $m.color) -and (($m.color -isnot [string]) -or ($m.color -match '^#' -and $m.color -notmatch '^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'))) {
+    "ずれ  $($m.kind) の color $($m.color): #rrggbb で書く" }
+  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color)
   if ($m.kind -eq 'pulse') {
     $hit = @($rects | Where-Object { [double]$_.x -eq $m.x -and [double]$_.y -eq $m.y -and [double]$_.width -eq $m.w -and [double]$_.height -eq $m.h })
     $r = if ($null -ne $m.radius) { [double]$m.radius } else { 8 }   # mod は radius が無ければ 8
@@ -342,6 +365,8 @@ foreach ($m in $sec.marks) {
 | ミニ絵に箱と字の行を詰め、字を 10 px より小さくする (表の上でも小窓でも読めない) | 箱 3 つ・字の行 6 行・字 10 px 以上に収める。収まらなければ image の節の図にする |
 | 長い線・斜めの線に flow を 1 本 (点が中ほどにしか出ない・線から外れる) | 40〜60 px に割って並べる。斜めは横と縦に分ける |
 | pulse を主役・推す案・大事な箱に付ける | pulse はユーザーがする所だけ |
+| marks の period を秒で書く (`"period": 1.6`。CSS の `1.6s` のつもり) | ミリ秒で書く (`1600`)。100 より短い period は、mod が 100 にして速く点滅させ、`pjp hub bake` が `!!` で知らせる (前の mod では panel 全体を描き直せなくなる) |
+| marks の color の `#` の後の桁を打ち間違える (`#e5c07`) | `#rrggbb` の 6 桁で書く。mod は既定の色で描き、`pjp hub bake` が `!!` で知らせる (前の mod では panel 全体を描き直せなくなる) |
 | 箱を動かして marks を直し忘れる | 確かめの script で `ずれ` を見る |
 | 同じ名前の SVG を書き換える (描き直らない) | 名前を替える (`x.svg` → `x-2.svg`) |
 | 写して打つコマンドを SVG に書く (選べず写せない) | markdown の節の code の span に書く |
