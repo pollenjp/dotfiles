@@ -33,11 +33,19 @@
 //   3. worktree を消す  git worktree remove (--force は同梱の mod と同じく、未 commit の変更か submodule があるときだけ)。git の登録が残ったまま落ちる
 //           うちは、REMOVE_WAITS の間を置いてやり直す (git の文は locale で訳されるので、やり直しても変わらないと分かる英語の文のときだけ止める)
 //   4. 残ったフォルダを消す  git は消せなくても登録を消すので、フォルダだけが残ったら、中身が空のフォルダだけを消す (空のサブフォルダは下から消す)。
-//           ファイルか symlink・junction が残っていれば消さずに知らせる。消せないうちは RMDIR_WAITS の間を置いてやり直す。Windows の powershell.exe は
-//           先頭で BOM 無し UTF-8 ([Console]::OutputEncoding と $OutputEncoding) に揃え、最後の試行でも失敗したときだけ自ユーザーのプロセスの CWD を調べて
-//           worktree 配下を握るプロセス名 (PID) をエラー文に添える。git worktree prune は打たない
+//           ファイルか symlink・junction が残っている・フォルダそのものがリンクなら消さずに知らせる。消せないうちは RMDIR_WAITS の間を置いてやり直す。
+//           Windows の powershell.exe は先頭で BOM 無し UTF-8 ([Console]::OutputEncoding と $OutputEncoding) に揃える。Windows では初めの失敗と最後の
+//           試行の後に、自ユーザーのプロセスの CWD を調べて worktree 配下を握るプロセスを見る (親の PID と、herdr-core・hc のコマンドラインも読む)。
+//           hc の core の一族 (coreFamily: herdr-core の serve・hold・connect と、core が起こした machine のつなぎ) が握っていれば、待っても
+//           止まらない (core は自動で起きるとき起こした hc の今のフォルダを受け継ぎ、hold は core を起こし直しても残る。win/README.md の
+//           「hc の core の今のフォルダ」) ので、やり直さずに打ち切り、✗ でなく「空のフォルダが残った」の警告にして、フォルダを控える
+//           (LEFTOVERS_FILE)。ほかのプロセスだけなら最後まで待ち、名前 (PID) をエラー文に添える。git worktree prune は打たない
 //           (登録はもう消えている。prune は repo の全部の worktree に効き、外付けの drive などで見えない別の worktree の登録まで消す)
 //   済んだ・止まったは notify で出す。branch は消さない (同梱の Remove と同じ)
+//
+// 控えた空のフォルダ: 小窓を開くたびに裏で見て (sweepLeftovers)、控えの repo の worktree の登録に無く、フォルダそのものがリンクでなく、中身が
+// 空のフォルダだけなら消して控えから外す。消せない (まだ握られている・machine に届かない) ものは控えたまま。登録に戻った・リンクや中身が
+// できたものは、触らずに控えから外す (もう小窓が残したフォルダでない)。空なら .git も無く、どの repo の worktree としても使えない
 //
 // 小窓は window (kind: "window") で開く。仕事 (hc・exec・sleep) はこの小窓の copy の task で流れ、copy を閉じると owner: null の task も一緒に
 // 打ち切られる (gpui-kit の scheduler は task を copy の寿命 (application generation) に結び、閉じると全部を止める)。dialog は Esc を herdr-app が
@@ -51,11 +59,30 @@
 // 住所で止める。
 //
 // 配る: dotfiles の runner の herdr-app-mods。win/README.md の「herdr-app のキー」。経緯は dotfiles-private の ADR 100
-// (docs/adr/100_win_herdr_app_prefix_worktree_remove_*)・ADR 149 (PowerShell UTF-8・Claude Code 裏セッション停止・CWD 保持プロセス案内)。
+// (docs/adr/100_win_herdr_app_prefix_worktree_remove_*)・ADR 149 (PowerShell UTF-8・Claude Code 裏セッション停止・CWD 保持プロセス案内)・
+// ADR 156 (hc の core の一族が握る空のフォルダの警告と控え)。
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, notify, theme, spaces, panes, terminals, focused, exec, hc, home, checking, nextCommand } from "herdr";
+import {
+  run,
+  props,
+  closeOverlay,
+  notify,
+  theme,
+  spaces,
+  panes,
+  terminals,
+  focused,
+  exec,
+  hc,
+  home,
+  appHome,
+  readTextFile,
+  writeTextFile,
+  checking,
+  nextCommand,
+} from "herdr";
 
 // 端末が終わるのを待つ上限 (hc kill を打ってから)。hc kill は hangup から始めて段を上げる (hc 0.1.21 の Linux の試しでは、hangup も TERM も無視する
 // program も約 1 秒で SIGKILL まで上げて終わらせ、kill は終わるまで返らなかった)。Claude Code の後始末と machine の遅れのぶんを見込む
@@ -79,19 +106,29 @@ const SAFE_BG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // Claude Code の裏セッション・CWD 調査の 1 回の exec の時間切れ
 const BG_EXEC_LIMIT_MS = 15_000;
 const CWD_HOLDERS_LIMIT_MS = 10_000;
+// 控えた空のフォルダの置き場 (herdr-app の home の直下。mod のフォルダに書くと herdr-app が mod を読み直し、流れている仕事が消える)と、控えの数の上限
+// (古いものから捨てる)。形は { "leftovers": [{ "path", "main" (git の登録を確かめる repo), "machine" (null はこのマシン), "at" }] }
+export const LEFTOVERS_FILE = "pjp-worktree-remove.leftovers.json";
+const LEFTOVERS_MAX = 50;
+// 控えたフォルダの登録を確かめる git の時間切れ
+const LEFTOVER_GIT_LIMIT_MS = 30_000;
+// core の一族がフォルダを握るわけと手を書いた所 (文に出す)
+const README_CWD = "win/README.md の「hc の core の今のフォルダ」";
 // Windows PowerShell 5.1 (powershell.exe) は GUI アプリからコンソール無しで起動すると [Console]::OutputEncoding が CP932 に、
 // $OutputEncoding が ASCII になり、herdr-app の exec() (UTF-8) で読むと日本語エラーや JSON が文字化けする。先頭で BOM 無し UTF-8 に揃える
 export const PS_UTF8 = "$utf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::OutputEncoding = $utf8 } catch {}; $OutputEncoding = $utf8";
 // 任意の文字列を PowerShell の code point の並びで組み立てる式 (引用符・$・改行・非 ASCII の影響を受けない)
 export const psStr = (s) => `-join (@(${Array.from(String(s)).map((c) => c.codePointAt(0)).join(",")}) | ForEach-Object { [char]::ConvertFromUtf32($_) })`;
-// Windows で自ユーザーのプロセスの CWD を PEB から読む C# 5 定義 (PowerShell 5.1 の Add-Type は C# 5 まで)。
-// 最終削除失敗時のみ呼ぶ。64-bit / WOW64 (32-bit) 両対応、管理者権限不要。単引用符を含めない
+// Windows で自ユーザーのプロセスの CWD・コマンドライン・親の PID を PEB と PROCESS_BASIC_INFORMATION から読む C# 5 定義 (PowerShell 5.1 の Add-Type は
+// C# 5 まで)。フォルダを消せなかったときだけ呼ぶ。Get は CWD (RTL_USER_PROCESS_PARAMETERS の CurrentDirectory.DosPath: 64 bit は +0x38、WOW64 の 32 bit
+// は +0x24)、Cmd はコマンドライン (CommandLine: +0x70・+0x40)、Parent は InheritedFromUniqueProcessId (読めなければ -1)。64-bit / WOW64 (32-bit)
+// 両対応、管理者権限不要。1 行につないで単引用符の中に入れるので、単引用符と // のコメントを含めない
 const WIN_CWD_CS = [
   "using System;",
   "using System.Runtime.InteropServices;",
   "using System.Text;",
   "public static class PjpWinCwd {",
-  "  [StructLayout(LayoutKind.Sequential)] private struct PBI { public IntPtr R1, Peb, R2, R3, Pid, R4; }",
+  "  [StructLayout(LayoutKind.Sequential)] private struct PBI { public IntPtr R1, Peb, R2, R3, Pid, Inherited; }",
   '  [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);',
   '  [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, int size, out IntPtr read);',
   '  [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr h);',
@@ -102,7 +139,20 @@ const WIN_CWD_CS = [
   "    IntPtr r;",
   "    return ReadProcessMemory(h, new IntPtr(addr), buf, buf.Length, out r) && r.ToInt64() == buf.Length;",
   "  }",
-  "  public static string Get(int pid) {",
+  "  public static string Get(int pid) { return Str(pid, 0x38, 0x24); }",
+  "  public static string Cmd(int pid) { return Str(pid, 0x70, 0x40); }",
+  "  public static int Parent(int pid) {",
+  "    IntPtr h = OpenProcess(0x1000u, false, pid);",
+  "    if (h == IntPtr.Zero) return -1;",
+  "    try {",
+  "      int ret;",
+  "      PBI pbi = new PBI();",
+  "      if (NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(typeof(PBI)), out ret) != 0) return -1;",
+  "      long p = pbi.Inherited.ToInt64();",
+  "      return p > 0 && p <= int.MaxValue ? (int)p : -1;",
+  "    } finally { CloseHandle(h); }",
+  "  }",
+  "  private static string Str(int pid, int off64, int off32) {",
   "    if (IntPtr.Size != 8) return null;",
   "    IntPtr h = OpenProcess(0x1010u, false, pid);",
   "    if (h == IntPtr.Zero) return null;",
@@ -114,7 +164,7 @@ const WIN_CWD_CS = [
   "        if (!Read(h, peb32.ToInt64() + 0x10, b4)) return null;",
   "        long pp = (long)BitConverter.ToUInt32(b4, 0);",
   "        byte[] u = new byte[8];",
-  "        if (!Read(h, pp + 0x24, u)) return null;",
+  "        if (!Read(h, pp + off32, u)) return null;",
   "        int len = BitConverter.ToUInt16(u, 0);",
   "        long buf = (long)BitConverter.ToUInt32(u, 4);",
   "        if (len <= 0 || len > 65534 || (len & 1) != 0 || buf == 0) return null;",
@@ -128,7 +178,7 @@ const WIN_CWD_CS = [
   "      if (!Read(h, pbi.Peb.ToInt64() + 0x20, b8)) return null;",
   "      long pp64 = BitConverter.ToInt64(b8, 0);",
   "      byte[] u64 = new byte[16];",
-  "      if (!Read(h, pp64 + 0x38, u64)) return null;",
+  "      if (!Read(h, pp64 + off64, u64)) return null;",
   "      int len64 = BitConverter.ToUInt16(u64, 0);",
   "      long buf64 = BitConverter.ToInt64(u64, 8);",
   "      if (len64 <= 0 || len64 > 65534 || (len64 & 1) != 0 || buf64 == 0) return null;",
@@ -576,7 +626,9 @@ async function probeBgState(configDirs, pids, win, on) {
   }
 }
 
-// Windows で最終削除に失敗したときだけ、自ユーザーのプロセスの CWD を調べて worktree 配下を握るプロセスを返す。失敗しても空配列を返す
+// Windows でフォルダを消せなかったときに、自ユーザーのプロセスの CWD を調べて worktree 配下を握るプロセスを返す ({ name, pid, cwd, cmd, chain })。
+// chain は親から順に 6 代まで ({ name, pid, cmd })。親の起きた時刻が子より後なら、死んだ親の PID を使い回した別のプロセスなので、そこで止める。
+// cmd (コマンドライン) は herdr-core・hc のものだけ読む (coreFamily が serve・hold を見分ける)。失敗しても空配列を返す
 export async function findWinCwdHolders(top, on) {
   if (!isWin(top)) return [];
   try {
@@ -584,24 +636,68 @@ export async function findWinCwdHolders(top, on) {
       PS_UTF8,
       `$t = (${psStr(pathKey(top))})`,
       `if (-not ('PjpWinCwd' -as [type])) { Add-Type -TypeDefinition '${WIN_CWD_CS}' -ErrorAction Stop }`,
+      "$all = [System.Diagnostics.Process]::GetProcesses()",
+      "$meta = @{}",
+      "foreach ($p in $all) { $st = $null; try { $st = $p.StartTime.ToUniversalTime().Ticks } catch {}; $meta[$p.Id] = @{ name = $p.ProcessName; start = $st } }",
       "$res = @()",
-      "foreach ($p in [System.Diagnostics.Process]::GetProcesses()) { try { if ($p.Id -eq $PID) { continue }; $c = [PjpWinCwd]::Get($p.Id); if (-not $c) { continue }; $n = ($c -replace '^\\\\\\\\\\?\\\\', '').Replace('\\', '/').TrimEnd('/').ToLowerInvariant(); if ($n -eq $t -or ($t -notmatch '^[a-z]:$' -and $n.StartsWith($t + '/'))) { $res += [pscustomobject]@{ name = $p.ProcessName; pid = $p.Id; cwd = $c } } } catch {} finally { $p.Dispose() } }",
-      "ConvertTo-Json -InputObject @($res) -Compress -Depth 3",
+      "foreach ($p in $all) { try { if ($p.Id -eq $PID) { continue }; $c = [PjpWinCwd]::Get($p.Id); if (-not $c) { continue }; $n = ($c -replace '^\\\\\\\\\\?\\\\', '').Replace('\\', '/').TrimEnd('/').ToLowerInvariant(); if ($n -eq $t -or ($t -notmatch '^[a-z]:$' -and $n.StartsWith($t + '/'))) { $chain = @(); $cur = $p.Id; for ($i = 0; $i -lt 6; $i++) { $pp = [PjpWinCwd]::Parent($cur); if ($pp -le 0 -or $pp -eq $cur -or -not $meta.ContainsKey($pp)) { break }; $cs = $meta[$cur].start; $ps0 = $meta[$pp].start; if ($cs -ne $null -and $ps0 -ne $null -and $ps0 -gt $cs) { break }; $pc = $null; if ($meta[$pp].name -match '^(herdr-core|hc)$') { $pc = [PjpWinCwd]::Cmd($pp) }; $chain += [pscustomobject]@{ name = $meta[$pp].name; pid = $pp; cmd = $pc }; $cur = $pp }; $own = $null; if ($p.ProcessName -match '^(herdr-core|hc)$') { $own = [PjpWinCwd]::Cmd($p.Id) }; $res += [pscustomobject]@{ name = $p.ProcessName; pid = $p.Id; cwd = $c; cmd = $own; chain = @($chain) } } } catch {} finally { $p.Dispose() } }",
+      "ConvertTo-Json -InputObject @($res) -Compress -Depth 5",
     ].join("; ");
     const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { on, timeout: CWD_HOLDERS_LIMIT_MS });
     if (r.code !== 0) return [];
     const parsed = json((r.stdout ?? "").trim());
     const arr = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    const text = (v) => (typeof v === "string" && v ? v : null);
+    const chainOf = (c) =>
+      (Array.isArray(c) ? c : c ? [c] : [])
+        .filter((a) => a && typeof a.name === "string" && Number.isInteger(a.pid) && a.pid > 0)
+        .map((a) => ({ name: a.name, pid: a.pid, cmd: text(a.cmd) }));
     const byPid = new Map();
     for (const h of arr) {
       if (!h || typeof h.name !== "string" || !Number.isInteger(h.pid) || h.pid <= 0) continue;
       if (h.cwd && !inside(h.cwd, top)) continue;
-      if (!byPid.has(h.pid)) byPid.set(h.pid, { name: h.name, pid: h.pid, cwd: h.cwd ?? "" });
+      if (!byPid.has(h.pid)) byPid.set(h.pid, { name: h.name, pid: h.pid, cwd: h.cwd ?? "", cmd: text(h.cmd), chain: chainOf(h.chain) });
     }
     return [...byPid.values()].sort((a, b) => a.pid - b.pid);
   } catch {
     return [];
   }
+}
+
+// herdr-core・hc のコマンドラインの、exe の次の語 (serve・hold・connect など。小文字)。空・引用符が閉じない・option が先なら null
+export function coreRole(cmd) {
+  const s = String(cmd ?? "").trim();
+  if (!s) return null;
+  let rest;
+  if (s.startsWith('"')) {
+    const end = s.indexOf('"', 1);
+    if (end < 0) return null;
+    rest = s.slice(end + 1);
+  } else {
+    const gap = s.search(/\s/);
+    if (gap < 0) return null;
+    rest = s.slice(gap);
+  }
+  const word = rest.trim().split(/\s+/)[0] ?? "";
+  return /^[a-z][a-z-]*$/i.test(word) ? word.toLowerCase() : null;
+}
+
+const CORE_NAME = /^(herdr-core|hc)$/i;
+const CORE_ROLES = new Set(["serve", "hold", "connect"]);
+
+// hc の core の一族か (待っても止まらないもの): 名前が herdr-core のプロセス (serve・hold・connect。コマンドラインを読めなくても)・名前が hc で役が
+// serve・hold・connect のもの (Windows の core は起こした exe の名前で動く)・親をたどって最初に当たる herdr-core・hc が serve のもの (core が起こした
+// machine のつなぎ: wsl・wslhost・ssh)。最初に当たるのが hold なら端末の program とその console で、端末を止めれば消えるので数えない。役が
+// 読めない親も数えない (今までどおり待ってやり直す)
+export function coreFamily(h) {
+  const name = String(h?.name ?? "");
+  if (/^herdr-core$/i.test(name)) return true;
+  if (/^hc$/i.test(name) && CORE_ROLES.has(coreRole(h.cmd))) return true;
+  for (const a of Array.isArray(h?.chain) ? h.chain : []) {
+    if (!CORE_NAME.test(String(a?.name ?? ""))) continue;
+    return coreRole(a.cmd) === "serve";
+  }
+  return false;
 }
 
 export function fmtHolders(holders) {
@@ -851,42 +947,61 @@ async function removeWorktree(job, cx) {
   }
 }
 
-// フォルダを消す。消すのは中身が空のフォルダだけ (空のサブフォルダは下から消す)。ファイルか symlink・junction (reparse point) が 1 つでもあれば
-// 消さない (リンクの先に触らない。Windows PowerShell 5.1 の -Recurse は junction の先へも入るが、リンク自身が先に出るのでそこで止まる)。返すのは
-// { result: "gone" (もう無い) | "removed" | "notempty" | "error", err }。Windows のパスは PowerShell (先頭で UTF-8 出力にし、パスは code point の並びで
-// 渡して引用の外に置く)、ほかは sh で、そのパスの machine で打つ
+// フォルダを消す。消すのは中身が空のフォルダだけ (空のサブフォルダは下から消す)。フォルダそのものがリンク (symlink・junction) なら link、ファイルか
+// symlink・junction (reparse point) が 1 つでもあれば notempty で、どちらも消さない (リンクの先に触らない。Windows PowerShell 5.1 の -Recurse は
+// junction の先へも入るが、リンク自身が先に出るのでそこで止まる)。パスにファイルがあるときも notempty。返すのは
+// { result: "gone" (もう無い) | "removed" | "notempty" | "link" | "error", err }。Windows のパスは PowerShell (先頭で UTF-8 出力にし、パスは code point の
+// 並びで渡して引用の外に置く。属性はリンクをたどらない GetAttributes で読む)、ほかは sh で、そのパスの machine で打つ
 export async function removeDir(path, on) {
   let r;
   if (isWin(path)) {
     const ps = [
       PS_UTF8,
       `$p = ${psStr(norm(path))}`,
-      "if (-not (Test-Path -LiteralPath $p)) { 'gone'; exit 0 }",
+      "$a = $null; try { $a = [System.IO.File]::GetAttributes($p) } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { 'gone'; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
+      "if ($a -band [System.IO.FileAttributes]::ReparsePoint) { 'link'; exit 0 }",
+      "if (-not ($a -band [System.IO.FileAttributes]::Directory)) { 'notempty'; exit 0 }",
       "if (Get-ChildItem -LiteralPath $p -Recurse -Force -ErrorAction Stop | Where-Object { -not $_.PSIsContainer -or ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } | Select-Object -First 1) { 'notempty'; exit 0 }",
       "try { Get-ChildItem -LiteralPath $p -Recurse -Force -Directory -ErrorAction Stop | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object { [System.IO.Directory]::Delete($_.FullName) }; [System.IO.Directory]::Delete($p); 'removed' } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
     ].join("; ");
     r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { on, timeout: 30_000 });
   } else {
     const sh = [
+      'if [ -L "$1" ]; then echo link; exit 0; fi',
       'if [ ! -e "$1" ]; then echo gone; exit 0; fi',
+      'if [ ! -d "$1" ]; then echo notempty; exit 0; fi',
       'if [ -n "$(find "$1" ! -type d 2>/dev/null | head -n 1)" ]; then echo notempty; exit 0; fi',
       'find "$1" -depth -type d -exec rmdir -- {} + && echo removed',
     ].join("\n");
     r = await exec("sh", ["-c", sh, "sh", path], { on, timeout: 30_000 });
   }
   const last = (r.stdout ?? "").trim().split(/\r?\n/).pop();
-  return { result: ["gone", "removed", "notempty"].includes(last) ? last : "error", err: lines(r.stderr || r.stdout) };
+  return { result: ["gone", "removed", "notempty", "link"].includes(last) ? last : "error", err: lines(r.stderr || r.stdout) };
 }
 
+// 握り手を、hc の core の一族 (待っても止まらない) とほかに分ける
+function splitHolders(holders) {
+  const family = holders.filter((h) => coreFamily(h));
+  const others = holders.filter((h) => !coreFamily(h));
+  return { family, others };
+}
+
+// エラー文に添える握り手 (Windows だけ)。core の一族は、待っても止まらないことと、わけと手の書いてある所も添える
 async function holderSuffix(top, on) {
   if (!isWin(top)) return "";
-  const holders = await findWinCwdHolders(top, on);
-  return holders.length ? ` (フォルダを使用中のプロセス: ${fmtHolders(holders)})` : "";
+  const { family, others } = splitHolders(await findWinCwdHolders(top, on));
+  const parts = [];
+  if (family.length) parts.push(`hc の core の一族がこのフォルダを今のフォルダにしている: ${fmtHolders(family)}。待っても止まらない。${README_CWD}`);
+  if (others.length) parts.push(`${family.length ? "ほかに" : ""}フォルダを使用中のプロセス: ${fmtHolders(others)}`);
+  return parts.length ? ` (${parts.join("。")})` : "";
 }
 
-// 4. git の登録が消えて残ったフォルダを片付ける (中身が空のフォルダだけを消す)。Windows で最終試行も失敗したときだけ CWD 保持プロセスを添える
+// 4. git の登録が消えて残ったフォルダを片付ける (中身が空のフォルダだけを消す)。Windows では初めの失敗と最後の試行の後に握り手を調べ、hc の core の
+// 一族が握っていれば、やり直さずに { warn: true, family, others } を返す (空のフォルダが残ったの警告にして控える)。ほかのプロセスだけなら最後まで
+// 待ち、最後の失敗の文に添える
 async function cleanup(job, cx) {
   const { info, on } = job;
+  const win = isWin(info.top);
   for (let n = 0; ; n++) {
     job.attempt = n + 1;
     let d;
@@ -896,27 +1011,166 @@ async function cleanup(job, cx) {
       d = { result: "error", err: errText(e) };
     }
     if (d.result === "gone" || d.result === "removed") return { ok: true };
-    if (d.result === "notempty") {
+    if (d.result === "notempty" || d.result === "link") {
       const suffix = await holderSuffix(info.top, on);
-      return { ok: false, err: `git の登録は消えたが、フォルダにファイルかリンクが残った。使っているプログラムを閉じてから手で消す${suffix}` };
+      const what =
+        d.result === "link"
+          ? "フォルダがリンク (symlink・junction) になっている。リンクの先には触っていない。確かめてから手で消す"
+          : "フォルダにファイルかリンクが残った。使っているプログラムを閉じてから手で消す";
+      return { ok: false, err: `git の登録は消えたが、${what}${suffix}` };
     }
-    if (n >= RMDIR_WAITS.length) {
-      const suffix = await holderSuffix(info.top, on);
-      return { ok: false, err: `git の登録は消えたが、残ったフォルダを消せない: ${d.err || "わけが出ていない"}${suffix}` };
+    const last = n >= RMDIR_WAITS.length;
+    const failed = `git の登録は消えたが、残ったフォルダを消せない: ${d.err || "わけが出ていない"}`;
+    if (win && (n === 0 || last)) {
+      const { family, others } = splitHolders(await findWinCwdHolders(info.top, on));
+      if (family.length) return { ok: false, warn: true, family, others, err: d.err };
+      if (last) return { ok: false, err: `${failed}${others.length ? ` (フォルダを使用中のプロセス: ${fmtHolders(others)})` : ""}` };
+    } else if (last) {
+      return { ok: false, err: failed };
     }
     await cx.sleep(RMDIR_WAITS[n]);
   }
 }
 
-function finish(job, ok, message) {
+// ---- 控えた空のフォルダ ----
+
+// 控えのファイルのパス。herdr-app の home が分からなければ null
+export function leftoversPath() {
+  let base;
+  try {
+    base = appHome();
+  } catch {
+    return null;
+  }
+  return typeof base === "string" && base ? `${base.replace(/[\\/]+$/, "")}/${LEFTOVERS_FILE}` : null;
+}
+
+// 控えのファイルの中身を読む。読めない中身・path の無い控えは捨てる
+export function parseLeftovers(text) {
+  const v = typeof text === "string" ? json(text) : null;
+  const list = Array.isArray(v?.leftovers) ? v.leftovers : [];
+  const str = (x) => (typeof x === "string" && x ? x : null);
+  return list
+    .filter((e) => e && typeof e === "object" && str(e.path))
+    .map((e) => ({ path: e.path, main: str(e.main), machine: str(e.machine), at: str(e.at) ?? "" }));
+}
+
+const leftoverKey = (e) => `${e.machine ?? ""}\u0000${pathKey(e.path)}`;
+
+// 控えを読み、op (今の控え → 新しい控え。変えないなら null) で書き換える。読んでから書くまでにほかの写しが書いていたら (writeTextFile の expected が
+// 合わずに断られたら) 読み直してやり直す。書けなければ投げる
+async function editLeftovers(op) {
+  const path = leftoversPath();
+  if (!path) throw new Error("herdr-app の home が分からない");
+  let err = null;
+  for (let i = 0; i < 4; i++) {
+    const text = await readTextFile(path);
+    const cur = parseLeftovers(text);
+    const next = op(cur);
+    if (next == null) return cur;
+    try {
+      await writeTextFile(path, `${JSON.stringify({ leftovers: next }, null, 2)}\n`, text ?? null);
+      return next;
+    } catch (e) {
+      err = e;
+    }
+  }
+  throw err ?? new Error("控えを書けない");
+}
+
+// 空のフォルダを控える。控えたら true、書けなければわけの文
+async function recordLeftover(info, on) {
+  const entry = { path: info.top, main: info.main ?? null, machine: on ?? null, at: new Date().toISOString() };
+  try {
+    await editLeftovers((list) => [...list.filter((e) => leftoverKey(e) !== leftoverKey(entry)), entry].slice(-LEFTOVERS_MAX));
+    return true;
+  } catch (e) {
+    return errText(e);
+  }
+}
+
+// 控え 1 つを見る: "removed" (消した) | "keep" (消せない。控えたまま) | "registered" (repo の worktree の登録に戻った) | "gone" | "notempty" | "link"
+// (どれも触らずに控えから外す)。登録は控えの repo で確かめ、git が答えなければ確かめずに進む (空なら .git も無く、worktree としては使えない)
+async function sweepOne(e) {
+  const on = e.machine ?? null;
+  if (e.main) {
+    let r = null;
+    try {
+      r = await git(e.main, ["worktree", "list", "--porcelain"], on, LEFTOVER_GIT_LIMIT_MS);
+    } catch {
+      r = null;
+    }
+    if (r?.ok && parseWorktrees(r.out).some((w) => pathKey(w.path) === pathKey(e.path))) return "registered";
+  }
+  let d;
+  try {
+    d = await removeDir(e.path, on);
+  } catch (err) {
+    d = { result: "error", err: errText(err) };
+  }
+  if (d.result === "error") return "keep";
+  return d.result;
+}
+
+// 控えた空のフォルダを見て、消せるものを消す (小窓を開くたびに裏で流す)。返すのは { removed, kept, dropped } (控えの並び)。消したら知らせる
+export async function sweepLeftovers() {
+  const out = { removed: [], kept: [], dropped: [] };
+  const path = leftoversPath();
+  if (!path) return out;
+  let list;
+  try {
+    list = parseLeftovers(await readTextFile(path));
+  } catch {
+    return out;
+  }
+  const verdict = new Map();
+  for (const e of list) {
+    const v = await sweepOne(e);
+    verdict.set(leftoverKey(e), v);
+    (v === "removed" ? out.removed : v === "keep" ? out.kept : out.dropped).push(e);
+  }
+  if (out.removed.length || out.dropped.length) {
+    try {
+      // 見ている間に足された控え (verdict に無いもの) は残す
+      await editLeftovers((cur) => {
+        const next = cur.filter((e) => [undefined, "keep"].includes(verdict.get(leftoverKey(e))));
+        return next.length === cur.length ? null : next;
+      });
+    } catch {}
+  }
+  if (out.removed.length) {
+    const h = norm(home());
+    try {
+      notify({
+        title: "前に残った空のフォルダを消した",
+        body: out.removed.map((e) => (e.machine ? `${e.machine}:${e.path}` : tilde(e.path, h))).join("・"),
+        level: "success",
+      });
+    } catch {}
+  }
+  return out;
+}
+
+// core の一族が握る空のフォルダが残ったときの文 (小窓に出す)
+function leftoverMessage(at, r, recorded) {
+  const others = r.others.length ? `。ほかに ${fmtHolders(r.others)} も使っている (閉じれば、次に小窓を開いたときに消せる)` : "";
+  const after =
+    recorded === true ? "控えたので、握り手がいなくなった後にこの小窓を開くと消す" : `控えを書けなかった (${recorded})。空のフォルダは手で消す`;
+  return `${at} は空のフォルダが残った (git の登録・space・端末は片付いた。中身は無く、害は無い)。hc の core (herdr-core) がこのフォルダを今のフォルダにして起きていて、core の一族 (${fmtHolders(r.family)}) が握っているので、待っても消せない${others}。${after}。core を起こし直しても、そのとき動いている hold は残る (わけと手は ${README_CWD})`;
+}
+
+// 仕事を終える。warn ({ body }) なら ✗ の失敗でなく警告 (空のフォルダが残った) にし、小窓は閉じずに文を出す
+function finish(job, ok, message, warn = null) {
   if (job.done) return;
   job.done = true;
   job.ok = ok;
+  job.warned = Boolean(warn);
   job.message = message;
   if (ok) job.phase = "done";
   if (JOBS.get(job.key) === job) JOBS.delete(job.key);
   try {
-    notify({ title: ok ? "worktree を消した" : "worktree を消せなかった", body: message, level: ok ? "success" : "error" });
+    if (warn) notify({ title: "worktree を消した (空のフォルダが残った)", body: warn.body, level: "warning" });
+    else notify({ title: ok ? "worktree を消した" : "worktree を消せなかった", body: message, level: ok ? "success" : "error" });
   } catch {}
 }
 
@@ -952,6 +1206,11 @@ async function work(job, cx) {
       if (suffix) r = { ...r, err: `${r.err}${suffix}` };
     }
     const at = tilde(job.info.top, job.info.home);
+    if (!r.ok && r.warn) {
+      job.leftover = await recordLeftover(job.info, job.on);
+      const body = `${at} に空のフォルダが残った (hc の core が握っている。${job.leftover === true ? "控えたので、後でこの小窓を開くと消す" : "控えを書けなかったので手で消す"})`;
+      return finish(job, false, leftoverMessage(at, r, job.leftover), { body });
+    }
     if (!r.ok) return finish(job, false, `${at} を消せない: ${r.err}`);
     finish(job, true, `${at} を消した${job.info.branch ? ` (branch ${job.info.branch} は残した)` : ""}`);
   } catch (e) {
@@ -1018,6 +1277,14 @@ export default class WorktreeRemove extends View {
       }
     });
     if (this.job) this.tick(cx);
+    // 前に残した空のフォルダを裏で片付ける (頭のコメントの「控えた空のフォルダ」。小窓の仕事とは別に流し、閉じれば打ち切られる。次に開けば続きから)
+    if (!checking()) {
+      cx.spawn(async () => {
+        try {
+          await sweepLeftovers();
+        } catch {}
+      });
+    }
     if (!this.snap || this.job || checking()) return;
     cx.spawn(async (cx) => {
       try {
@@ -1283,7 +1550,8 @@ export default class WorktreeRemove extends View {
       const at = PHASES.indexOf(j.phase);
       const k = PHASES.indexOf(key);
       const warned = key === "close" && j.closed && j.closed !== "closed" && j.closed !== "gone";
-      const state = j.ok || k < at ? (warned ? "warned" : "done") : k === at ? (j.done ? "failed" : "now") : "todo";
+      // 警告で終えた仕事 (空のフォルダが残った) は、止まった行も ✗ でなく ! にする
+      const state = j.ok || k < at ? (warned ? "warned" : "done") : k === at ? (j.done ? (j.warned ? "warned" : "failed") : "now") : "todo";
       const icon =
         state === "done"
           ? div().w(12).flex_none().text_color(ink(t.done, t.accent)).child("✓")
@@ -1314,7 +1582,9 @@ export default class WorktreeRemove extends View {
         ["stop", stopLabel],
         ["close", `${PHASE_NAMES.close}${closed}`],
         ["remove", `${PHASE_NAMES.remove}${again("remove")}`],
-        ...(j.cleanup ? [["cleanup", `git の登録が消えて${PHASE_NAMES.cleanup}${again("cleanup")}`]] : []),
+        ...(j.cleanup
+          ? [["cleanup", `git の登録が消えて${PHASE_NAMES.cleanup}${again("cleanup")}${j.warned ? (j.leftover === true ? " (空のフォルダを控えた)" : " (空のフォルダが残った)") : ""}`]]
+          : []),
       ];
     };
 
@@ -1423,7 +1693,7 @@ export default class WorktreeRemove extends View {
       .when(Boolean(block), (el) => el.child(div().text_color(ink(t.blocked)).child(block)))
       .child(body)
       .children(warns.map((w) => div().text_size(12).text_color(ink(t.blocked)).child(w)))
-      .when(Boolean(j?.done && !j.ok), (el) => el.child(div().text_color(ink(t.blocked)).child(j.message)))
+      .when(Boolean(j?.done && !j.ok), (el) => el.child(div().text_color(j.warned ? ink(t.working, t.accent) : ink(t.blocked)).child(j.message)))
       .when(Boolean(this.notice), (el) => el.child(div().text_color(ink(t.working, t.accent)).child(this.notice)))
       .child(footer());
   }
