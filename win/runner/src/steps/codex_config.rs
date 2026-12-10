@@ -1,7 +1,14 @@
 //! codex-config (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\config.toml` に
-//! `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "enter"` /
-//! `submit = "ctrl-enter"`) を部分管理する。
+//! `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"` /
+//! `submit = ["enter", "ctrl-enter"]`) を部分管理する。
 //! Linux の `nix/scripts/bootstrap-codex-config.sh` に当たる。
+//!
+//! composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
+//! Enter を queue にすると、作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。Windows の codex.exe
+//! には herdr-app の上で Ctrl+Enter が ConPTY で届かないので、送るキーは Enter が要る。queue は Codex の
+//! 既定の Tab に戻し、Ctrl+Enter も submit に残す (Linux と同じ値)。値の配列は Codex の keymap の
+//! 「別のキーの並び」で、0.170.0 が受ける。前の値 (`queue = "enter"` / `submit = "ctrl-enter"`) の
+//! config.toml も、この 2 キーだけ書き換えて直す。
 //!
 //! 既存の他キー・テーブル・コメントを保持し、変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\codex-config\backup\`
 //! へ退避してから原子的に書き換える。TOML として壊れているときは上書きせず Failed を返す。
@@ -15,7 +22,10 @@ use std::path::PathBuf;
 const BACKUPS: usize = 10;
 const WANT_FALLBACK_LINE: &str = r#"project_doc_fallback_filenames = ["CLAUDE.md"]"#;
 const WANT_COMPOSER_HEADER: &str = "[tui.keymap.composer]";
-const WANT_COMPOSER_ITEMS: [(&str, &str); 2] = [("queue", "enter"), ("submit", "ctrl-enter")];
+/// キーごとの値。1 つなら TOML の文字列、2 つ以上なら文字列の配列 (別のキーの並び) で書き、読むときも同じ形だけを
+/// 期待値とみなす。
+const WANT_COMPOSER_ITEMS: [(&str, &[&str]); 2] =
+    [("queue", &["tab"]), ("submit", &["enter", "ctrl-enter"])];
 
 pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("config.toml")
@@ -162,13 +172,35 @@ fn get_composer_table(parsed: &toml::Value) -> Option<&toml::Table> {
         .and_then(toml::Value::as_table)
 }
 
+/// `want` が 1 つなら文字列、2 つ以上なら同じ並びの文字列の配列のときだけ true。
+fn composer_value_matches(value: Option<&toml::Value>, want: &[&str]) -> bool {
+    match (value, want) {
+        (Some(toml::Value::String(s)), [one]) => s == one,
+        (Some(toml::Value::Array(arr)), _) if want.len() >= 2 => {
+            arr.len() == want.len() && arr.iter().zip(want).all(|(v, w)| v.as_str() == Some(*w))
+        }
+        _ => false,
+    }
+}
+
+/// `want` を TOML の値の字にする (`"tab"`・`["enter", "ctrl-enter"]`)。値は引用符や `\` を含まない ASCII。
+fn composer_value_literal(want: &[&str]) -> String {
+    match want {
+        [one] => format!("\"{one}\""),
+        _ => {
+            let items: Vec<String> = want.iter().map(|w| format!("\"{w}\"")).collect();
+            format!("[{}]", items.join(", "))
+        }
+    }
+}
+
 fn is_composer_ok(parsed: &toml::Value) -> bool {
     let Some(composer) = get_composer_table(parsed) else {
         return false;
     };
     WANT_COMPOSER_ITEMS
         .iter()
-        .all(|(k, v)| composer.get(*k).and_then(toml::Value::as_str) == Some(*v))
+        .all(|(k, v)| composer_value_matches(composer.get(*k), v))
 }
 
 fn matches_key_assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -237,7 +269,7 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
     let Some(raw) = raw else {
         let mut body = format!("{WANT_FALLBACK_LINE}\n\n{WANT_COMPOSER_HEADER}\n");
         for (k, v) in WANT_COMPOSER_ITEMS {
-            body.push_str(&format!("{k} = \"{v}\"\n"));
+            body.push_str(&format!("{k} = {}\n", composer_value_literal(v)));
         }
         return Ok(Some(body));
     };
@@ -317,14 +349,10 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
                 .unwrap_or(lines.len());
 
             for (k, v) in WANT_COMPOSER_ITEMS {
-                if composer_tbl
-                    .and_then(|t| t.get(k))
-                    .and_then(toml::Value::as_str)
-                    == Some(v)
-                {
+                if composer_value_matches(composer_tbl.and_then(|t| t.get(k)), v) {
                     continue;
                 }
-                let want_kv_line = format!("{k} = \"{v}\"{newline}");
+                let want_kv_line = format!("{k} = {}{newline}", composer_value_literal(v));
                 if let Some((k_start, k_end)) = find_key_range(&lines, sec_start + 1, sec_end, k) {
                     let removed = k_end - k_start;
                     lines.splice(k_start..k_end, std::iter::once(want_kv_line));
@@ -358,7 +386,7 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
             }
             lines.push(format!("{WANT_COMPOSER_HEADER}{newline}"));
             for (k, v) in WANT_COMPOSER_ITEMS {
-                lines.push(format!("{k} = \"{v}\"{newline}"));
+                lines.push(format!("{k} = {}{newline}", composer_value_literal(v)));
             }
         }
     }
@@ -477,7 +505,8 @@ impl Step for CodexConfig {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で project_doc_fallback_filenames と [tui.keymap.composer] (queue/submit) が書かれ、2 回目は冪等 (バックアップ無し)
+    //! - 新規作成で project_doc_fallback_filenames と [tui.keymap.composer] (queue = "tab" / submit = ["enter", "ctrl-enter"]) が書かれ、2 回目は冪等 (バックアップ無し)
+    //! - 前の値 (queue = "enter" / submit = "ctrl-enter") を他キーとコメントを保持して新しい値へ書き換える
     //! - 既存のコメント/他キー/他テーブル・複数行配列・既存の [tui.keymap.composer] 内他キーとコメント・既存 [tui]/[tui.keymap.editor] を保持して更新する
     //! - CRLF 改行を保持する
     //! - 壊れた TOML やインラインテーブル等で別値定義済みの tui.keymap.composer は上書きせず Failed になる
@@ -487,6 +516,13 @@ mod tests {
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir};
     use std::path::Path;
+
+    fn want_submit() -> toml::Value {
+        toml::Value::Array(vec![
+            toml::Value::String("enter".to_string()),
+            toml::Value::String("ctrl-enter".to_string()),
+        ])
+    }
 
     #[test]
     fn merges_and_preserves_comments_and_tables() {
@@ -503,12 +539,9 @@ mod tests {
         );
         assert_eq!(
             parsed["tui"]["keymap"]["composer"]["queue"].as_str(),
-            Some("enter")
+            Some("tab")
         );
-        assert_eq!(
-            parsed["tui"]["keymap"]["composer"]["submit"].as_str(),
-            Some("ctrl-enter")
-        );
+        assert_eq!(parsed["tui"]["keymap"]["composer"]["submit"], want_submit());
         assert!(merge_config_toml(Some(&updated)).unwrap().is_none());
 
         let multiline = "project_doc_fallback_filenames = [\n  \"OLD.md\",\n]\nmodel = \"o3\"\n";
@@ -521,12 +554,9 @@ mod tests {
         );
         assert_eq!(
             parsed["tui"]["keymap"]["composer"]["queue"].as_str(),
-            Some("enter")
+            Some("tab")
         );
-        assert_eq!(
-            parsed["tui"]["keymap"]["composer"]["submit"].as_str(),
-            Some("ctrl-enter")
-        );
+        assert_eq!(parsed["tui"]["keymap"]["composer"]["submit"], want_submit());
 
         assert!(merge_config_toml(Some("model = [\n")).is_err());
     }
@@ -534,7 +564,7 @@ mod tests {
     #[test]
     fn updates_existing_composer_section_and_handles_edge_cases() {
         // 既存 [tui.keymap.composer] の他キー・コメント保持 + queue 更新 + submit 追加
-        let existing_composer = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n\n[tui.keymap.composer] # comment\n# 保持されるコメント\nother_action = \"ctrl-x\"\nqueue = \"tab\"\n\n[mcp_servers.demo]\ncommand = \"demo\"\n";
+        let existing_composer = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n\n[tui.keymap.composer] # comment\n# 保持されるコメント\nother_action = \"ctrl-x\"\nqueue = \"ctrl-q\"\n\n[mcp_servers.demo]\ncommand = \"demo\"\n";
         let updated = merge_config_toml(Some(existing_composer)).unwrap().unwrap();
         assert!(updated.contains("# 保持されるコメント"));
         assert!(updated.contains("other_action = \"ctrl-x\""));
@@ -545,12 +575,9 @@ mod tests {
         );
         assert_eq!(
             parsed["tui"]["keymap"]["composer"]["queue"].as_str(),
-            Some("enter")
+            Some("tab")
         );
-        assert_eq!(
-            parsed["tui"]["keymap"]["composer"]["submit"].as_str(),
-            Some("ctrl-enter")
-        );
+        assert_eq!(parsed["tui"]["keymap"]["composer"]["submit"], want_submit());
         assert_eq!(
             parsed["mcp_servers"]["demo"]["command"].as_str(),
             Some("demo")
@@ -560,11 +587,9 @@ mod tests {
         // 既存 [tui] と [tui.keymap.editor] と共存 + CRLF 保持
         let with_tui = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\r\n\r\n[tui]\r\nnotifications = true\r\n\r\n[tui.keymap.editor]\r\ninsert_newline = \"ctrl-j\"\r\n";
         let updated_tui = merge_config_toml(Some(with_tui)).unwrap().unwrap();
-        assert!(
-            updated_tui.contains(
-                "[tui.keymap.composer]\r\nqueue = \"enter\"\r\nsubmit = \"ctrl-enter\"\r\n"
-            )
-        );
+        assert!(updated_tui.contains(
+            "[tui.keymap.composer]\r\nqueue = \"tab\"\r\nsubmit = [\"enter\", \"ctrl-enter\"]\r\n"
+        ));
         let parsed_tui: toml::Value = toml::from_str(&updated_tui).unwrap();
         assert_eq!(parsed_tui["tui"]["notifications"].as_bool(), Some(true));
         assert_eq!(
@@ -572,16 +597,34 @@ mod tests {
             Some("ctrl-j")
         );
         assert_eq!(
-            parsed_tui["tui"]["keymap"]["composer"]["submit"].as_str(),
-            Some("ctrl-enter")
+            parsed_tui["tui"]["keymap"]["composer"]["submit"],
+            want_submit()
         );
 
         // インラインテーブルで期待値どおりなら冪等 (None)、別値なら Err
-        let inline_ok = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n[tui.keymap]\ncomposer = { queue = \"enter\", submit = \"ctrl-enter\" }\n";
+        let inline_ok = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n[tui.keymap]\ncomposer = { queue = \"tab\", submit = [\"enter\", \"ctrl-enter\"] }\n";
         assert!(merge_config_toml(Some(inline_ok)).unwrap().is_none());
 
-        let inline_conflict = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n[tui.keymap]\ncomposer = { queue = \"tab\", submit = \"enter\" }\n";
+        let inline_conflict = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n[tui.keymap]\ncomposer = { queue = \"enter\", submit = \"ctrl-enter\" }\n";
         assert!(merge_config_toml(Some(inline_conflict)).is_err());
+    }
+
+    #[test]
+    fn rewrites_previous_enter_queue_values() {
+        // 前の dotfiles が書いた値 (Enter で積み、Ctrl+Enter で送る) を新しい値へ書き換え、他キーとコメントを残す
+        let previous = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\nmodel = \"gpt-5\"\n\n[tui.keymap.composer]\n# 前の値\nqueue = \"enter\"\nsubmit = \"ctrl-enter\"\n\n[mcp_servers.demo]\ncommand = \"demo\"\n";
+        let updated = merge_config_toml(Some(previous)).unwrap().unwrap();
+        assert_eq!(
+            updated,
+            "project_doc_fallback_filenames = [\"CLAUDE.md\"]\nmodel = \"gpt-5\"\n\n[tui.keymap.composer]\n# 前の値\nqueue = \"tab\"\nsubmit = [\"enter\", \"ctrl-enter\"]\n\n[mcp_servers.demo]\ncommand = \"demo\"\n"
+        );
+        assert!(merge_config_toml(Some(&updated)).unwrap().is_none());
+
+        // submit が文字列の "enter" だけ (配列でない) なら、期待値と違うとみなして配列に書き換える
+        let only_enter = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n\n[tui.keymap.composer]\nqueue = \"tab\"\nsubmit = \"enter\"\n";
+        let updated = merge_config_toml(Some(only_enter)).unwrap().unwrap();
+        let parsed: toml::Value = toml::from_str(&updated).unwrap();
+        assert_eq!(parsed["tui"]["keymap"]["composer"]["submit"], want_submit());
     }
 
     #[test]
