@@ -29,6 +29,10 @@
 #   足す (pkgs/herdr-core/default.nix の「GitHub を gh の資格情報 (HTTPS) で通す組」)。hc exec・hc run の子は Claude の会話の env でなく
 #   core の env で起きるので、ハブが hc exec で打つ素の git fetch が SSH (1Password の確認の窓) に出ていた。効くのは core が次に立った時から
 #   (nix/README.md の「hc の core の env と hc の子の PATH」)
+#   - hc 0.1.23 から、暗黙に起きる core (hc ls・hc run・herdr-core connect など) は呼んだ process の env を捨てて login の環境を
+#     取り込むので、包みの組が届かない。gitViaGh.enable なら、~/.profile (bash・sh の login) と config.fish の login の初期化に、hc の
+#     取り込みの shell (HC_LOGIN_CAPTURE がある) のときだけ同じ組を足す行を置く (pkgs/herdr-core/default.nix の「hc が login の環境を
+#     取り込むときの組」)。ほかの login のシェル・cron・ほかの道具の git には足さない
 {
   config,
   lib,
@@ -42,6 +46,8 @@ let
     gitConfig = lib.optionals config.dotfiles.agents.gitViaGh.enable (import ../../lib/git-via-gh.nix);
   };
   bin = "${herdrCore}/bin/herdr-core";
+  # hc が login の環境を取り込むときに組を出す script (gitViaGh.enable のときだけ package にある)
+  loginGitConfig = "${herdrCore}/libexec/herdr-core/login-git-config";
 in
 {
   config = lib.mkIf cfg.enable {
@@ -53,6 +59,18 @@ in
     ];
 
     home.packages = [ herdrCore ];
+
+    # hc の login の取り込みのときだけ gitViaGh の組を足す (冒頭のコメント)。HC_LOGIN_CAPTURE は hc が取り込みの shell にだけ渡す
+    programs.bash.profileExtra = lib.mkIf config.dotfiles.agents.gitViaGh.enable ''
+      if [ -n "''${HC_LOGIN_CAPTURE-}" ]; then
+        eval "$(${loginGitConfig} sh)"
+      fi
+    '';
+    programs.fish.loginShellInit = lib.mkIf config.dotfiles.agents.gitViaGh.enable ''
+      if set -q HC_LOGIN_CAPTURE
+          ${loginGitConfig} fish | source
+      end
+    '';
 
     home.file.".local/bin/herdr-core" = {
       source = bin;
