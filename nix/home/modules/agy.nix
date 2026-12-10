@@ -39,6 +39,10 @@ let
   agentsRoot = ../../files/agents;
   agyRoot = ../../files/agy;
   agentRender = import ../../lib/agent-render.nix { inherit lib; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  renderHost = {
+    onePassword = config.dotfiles.onePassword.enable;
+  };
 
   groups = import ../../lib/groups.nix;
   gatedSkills = builtins.attrNames groups.skills;
@@ -52,6 +56,7 @@ let
   ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
 
   agentsMd = agentRender.composeInstructions {
+    host = renderHost;
     target = "agy";
     headFile = agentsRoot + "/head/linux-agy.md";
     commonFile = agentsRoot + "/INSTRUCTIONS.md";
@@ -76,6 +81,7 @@ let
     ) (builtins.readDir skillsDir)
   );
   publicSkillEntries = agentRender.buildPublicSkills {
+    host = renderHost;
     target = "agy";
     destPrefix = ".gemini/config/skills";
     inherit skillsDir;
@@ -215,6 +221,7 @@ lib.mkIf cfg.enable {
     # bootstrap-agy-skills.sh に任せる
     (lib.mkIf (!config.dotfiles.privateSkills.enable) (
       agentRender.buildPublicSkills {
+        host = renderHost;
         target = "agy";
         destPrefix = ".gemini/config/skills";
         inherit skillsDir;

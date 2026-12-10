@@ -243,7 +243,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(notion::Notion),
-        // このホストで 1Password を使うか ([tools] onePassword) を one-password.json に書く (Linux の home/modules/agents.nix を写したもの)
+        // 廃止した控え one-password.json が残っていれば消す (1Password の有無は agent_render の @host で出し分ける)
         Box::new(one_password::OnePassword),
         Box::new(claude_skills::ClaudeSkills),
         // 公開の agent-skills の clone の skill を 3 エージェントへ配る (Windows にしか無い手順。Linux は setup の bootstrap-agent-skills.sh。

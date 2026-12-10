@@ -40,6 +40,10 @@ let
   agentsRoot = ../../files/agents;
   codexRoot = ../../files/codex;
   agentRender = import ../../lib/agent-render.nix { inherit lib; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  renderHost = {
+    onePassword = config.dotfiles.onePassword.enable;
+  };
 
   groups = import ../../lib/groups.nix;
   gatedSkills = builtins.attrNames groups.skills;
@@ -53,6 +57,7 @@ let
   ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
 
   agentsMd = agentRender.composeInstructions {
+    host = renderHost;
     target = "codex";
     headFile = agentsRoot + "/head/linux-codex.md";
     commonFile = agentsRoot + "/INSTRUCTIONS.md";
@@ -71,6 +76,7 @@ let
     ) (builtins.readDir skillsDir)
   );
   publicSkillEntries = agentRender.buildPublicSkills {
+    host = renderHost;
     target = "codex";
     destPrefix = ".codex/skills";
     inherit skillsDir;
@@ -204,6 +210,7 @@ lib.mkIf cfg.enable {
     # ハブと子の土台の skill (groups.skills)。privateSkills が on のときは TSV に書き出して bootstrap-codex-skills.sh に任せる
     (lib.mkIf (!config.dotfiles.privateSkills.enable) (
       agentRender.buildPublicSkills {
+        host = renderHost;
         target = "codex";
         destPrefix = ".codex/skills";
         inherit skillsDir;

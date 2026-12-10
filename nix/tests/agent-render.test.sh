@@ -14,6 +14,9 @@
 #   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) が正しく判定される
 #   - build-skill が SKILL.md・references/**・pjp-env.txt だけを実体出力し、scripts/ や assets/ をコピーしない
 #   - render-rule が claude では条件ブロック展開のみ、agy では条件ブロック展開後に Antigravity frontmatter 変換を行う
+#   - @host: が --host の値 (onePassword か '') で出し分けられ (frontmatter の description の中・! の否定・build-skill・render-rule も)、
+#     --host が無い・未知の条件・@host の構文の誤り・入れ子で落ちる。check が on と off の両方で確かめる
+#   - host-features が group.json の tools.onePassword から --host の字を出す (無い・読めないときは onePassword)
 
 set -u -o pipefail
 
@@ -109,12 +112,20 @@ err_cases=(
   $'<!-- @agent: claude -->\na\n<!-- @else -->\nb\n<!-- @elif-agent: agy -->\nc\n<!-- @end -->'
   $'<!-- @agent: claude -->\na\n<!-- @else -->\nb\n<!-- @else -->\nc\n<!-- @end -->'
   $'<!-- @agent: claude -->\nunclosed'
+  $'<!-- @host: foo -->\nx\n<!-- @end -->'
+  $'<!-- @host: -->\nx\n<!-- @end -->'
+  $'<!-- @host: onePassword onePassword -->\nx\n<!-- @end -->'
+  $'<!-- @host onePassword -->\nx\n<!-- @end -->'
+  $'<!-- @host: onePassword -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->'
+  $'<!-- @host: onePassword -->\n<!-- @agent: claude -->\nx\n<!-- @end -->\n<!-- @end -->'
+  $'<!-- @agent: claude -->\n<!-- @host: onePassword -->\nx\n<!-- @end -->\n<!-- @end -->'
+  $'<!-- @host: !onePassword -->\nunclosed'
 )
 i=0
 for body in "${err_cases[@]}"; do
   i=$((i + 1))
   printf '%s\n' "${body}" >"${work}/err_${i}.md"
-  if bash "${script}" render --agent claude "${work}/err_${i}.md" >/dev/null 2>&1; then
+  if bash "${script}" render --agent claude --host onePassword "${work}/err_${i}.md" >/dev/null 2>&1; then
     ng "構文エラー case ${i} が通ってしまった" "${body}"
   else
     ok "構文エラー case ${i} を拒否"
@@ -201,6 +212,72 @@ if [[ ${rule_agy} == *"trigger: glob"* && ${rule_agy} == *'globs: "**/*.rs"'* &&
 else
   ng "render-rule agy の結果が不正" "${rule_agy}"
 fi
+
+# 6. @host: (ホストの値で出し分ける)
+cat <<'EOF' >"${work}/host.md"
+---
+name: pjp-h
+description: >-
+  <!-- @host: onePassword -->
+  1Password で
+  <!-- @else -->
+  1Password なしで
+  <!-- @end -->
+---
+
+<!-- @host: onePassword -->
+on の本文
+<!-- @else -->
+off の本文
+<!-- @end -->
+
+<!-- @host: !onePassword -->
+off だけ
+<!-- @end -->
+EOF
+assert_eq "@host: on" "$(bash "${script}" render --agent claude --host onePassword "${work}/host.md")" $'---\nname: pjp-h\ndescription: >-\n  1Password で\n---\n\non の本文'
+assert_eq "@host: off (--host '')" "$(bash "${script}" render --agent codex --host '' "${work}/host.md")" $'---\nname: pjp-h\ndescription: >-\n  1Password なしで\n---\n\noff の本文\n\noff だけ'
+assert_eq "@host: , とタブで区切っても 1 つ" "$(printf '<!-- @host:\t!onePassword, -->\nx\n<!-- @end -->\n' | bash "${script}" render --agent agy --host ',' -)" "x"
+if bash "${script}" render --agent claude "${work}/host.md" >/dev/null 2>&1; then
+  ng "--host なしの @host が通ってしまった"
+else
+  ok "--host なしの @host を拒否"
+fi
+if bash "${script}" render --agent claude --host nope "${work}/host.md" >/dev/null 2>&1; then
+  ng "--host の未知の条件が通ってしまった"
+else
+  ok "--host の未知の条件を拒否"
+fi
+if bash "${script}" check "${work}/host.md" 2>/dev/null; then
+  ok "check が @host のある文書を通す"
+else
+  ng "check が @host のある文書を落とした"
+fi
+printf '<!-- @host: onePassword -->\nx\n<!-- @elif-agent: agy -->\ny\n<!-- @end -->\n' >"${work}/host_bad.md"
+if bash "${script}" check "${work}/host_bad.md" >/dev/null 2>&1; then
+  ng "check が @host の中の @elif-agent を通してしまった"
+else
+  ok "check が @host の中の @elif-agent を落とす"
+fi
+mkdir -p "${work}/src/pjp-h/references"
+cp "${work}/host.md" "${work}/src/pjp-h/SKILL.md"
+printf '<!-- @host: !onePassword -->\nref off\n<!-- @end -->\nref\n' >"${work}/src/pjp-h/references/r.md"
+bash "${script}" build-skill --agent claude --src "${work}/src/pjp-h" --dest "${work}/out/pjp-h" --host ''
+assert_eq "build-skill --host '' の references" "$(cat "${work}/out/pjp-h/references/r.md")" $'ref off\nref'
+if bash "${script}" build-skill --agent claude --src "${work}/src/pjp-h" --dest "${work}/out/pjp-h2" >/dev/null 2>&1; then
+  ng "build-skill が --host なしの @host を通してしまった"
+else
+  ok "build-skill が --host なしの @host で落ちる"
+fi
+printf -- '---\ndescription: r\n---\n<!-- @host: onePassword -->\nop\n<!-- @end -->\nbody\n' >"${work}/host_rule.md"
+assert_eq "render-rule --host onePassword" "$(bash "${script}" render-rule --agent claude --host onePassword "${work}/host_rule.md")" $'---\ndescription: r\n---\nop\nbody'
+
+# 7. host-features
+printf '{"group":"minimum","tools":{"claude":true,"onePassword":false},"version":2}\n' >"${work}/group_off.json"
+printf '{"group":"all","tools":{"claude":true,"onePassword":true},"version":2}\n' >"${work}/group_on.json"
+assert_eq "host-features off" "$(bash "${script}" host-features "${work}/group_off.json")" ""
+assert_eq "host-features on" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword"
+assert_eq "host-features 無いファイルは on" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
 
 echo
 echo "結果: ${pass} 件成功 / ${fail} 件失敗"

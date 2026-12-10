@@ -327,7 +327,12 @@ fn sync_rules(
         let stem = name.strip_suffix(".md").unwrap_or(&name);
         let label = format!("rules/{name}");
         match std::fs::read_to_string(&src) {
-            Ok(raw) => match agent_render::render_markdown(&raw, Agent::Agy, None) {
+            Ok(raw) => match agent_render::render_markdown(
+                &raw,
+                Agent::Agy,
+                None,
+                Some(agent_render::Host::of(&ctx.host)),
+            ) {
                 Ok(rendered) if rendered.is_empty() => {}
                 Ok(rendered) => {
                     let converted = convert_rule_to_agy(&rendered, stem);

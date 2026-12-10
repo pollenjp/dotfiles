@@ -469,8 +469,8 @@ deploy_one() {
     run mkdir -p "${dest_dir}"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent %s --src %s --dest %s\n' "${agent_render}" "${agent}" "${src}" "${dest}"
-  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}"; then
+    printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}"
+  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}"; then
     warn "${agent}: skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
     skipped=$((skipped + 1))
     return 0
@@ -605,6 +605,9 @@ fi
 if [[ ${fetch_only} == 0 ]]; then
   [[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
 fi
+
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools.onePassword。agent-render.sh host-features)
+render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 echo "==> クローン (${dir})"
 if ! command -v git &>/dev/null; then

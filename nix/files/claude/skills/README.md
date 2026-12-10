@@ -84,6 +84,11 @@ description: >-
    `SKILL.md` と `references/**/*.md` では、fenced code block（```` ``` ```` / `~~~`）の外側に
    `<!-- @agent: claude -->` / `<!-- @elif-agent: agy codex -->` / `<!-- @else -->` / `<!-- @end -->`
    を書いてエージェント別の文面を出し分けられる。fenced code block 内はリテラルとして素通しされる。
+   ホストの値で出し分けるときは `<!-- @host: onePassword -->` / `<!-- @host: !onePassword -->` で始め、`<!-- @else -->` /
+   `<!-- @end -->` で閉じる（条件は 1 つ。今は 1Password を使うか (Linux は `dotfiles.onePassword.enable`、Windows はホストの値の
+   `[tools] onePassword`) だけ）。`@host` のブロックに `@elif-agent` は書けず、`@agent` と `@host` は入れ子にできない（並べて書く）。
+   frontmatter の `description:` の折り返しの中にも、字下げして書ける（行の頭の空白は読み飛ばす）。共通指示
+   （`nix/files/agents/INSTRUCTIONS.md`）にも書ける。どの host にも要らない語で、片方の文を膨らませない。
 3. **正本ディレクトリ参照 (`@SKILL_DIR@`)**:
    `SKILL.md` と `references/**/*.md` 内の `@SKILL_DIR@`（fenced code block 内も含む）は、
    正本ディレクトリの絶対パス（`/` 区切り・末尾 `/` なし）へ展開される。`~/.claude/skills/<名前>` を直書きしない。

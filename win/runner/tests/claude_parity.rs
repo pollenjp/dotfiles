@@ -33,8 +33,9 @@
 //!   history に入れてから打つ function (fish は history append、bash は改行の無い行を history -s、PowerShell は CR の無い行を
 //!   PSReadLine の AddToHistory)。振る舞いは nix/tests/agent-selector-history.test.sh と dotfiles.Tests.ps1 が見る
 //!
-//! - one-password.json の中身 (ホストの値の [tools] onePassword。steps::one_password::json) が、同じ値の Linux の home/modules/agents.nix が
-//!   書くもの (lib.mkHome の onePassword.enable で組んだ作り物のホスト) と同じバイト列 (on・off・グループ all の既定)
+//! - agent_render (`@agent`・`@host` の条件ブロック) が、同じ文書・同じホストの値の Linux の nix/lib/agent-render.nix と同じバイト列。
+//!   `@host` を決めるホストの値 (agent_render::Host::of。ホストの値の [tools] onePassword) が、同じ値の Linux の dotfiles.onePassword.enable
+//!   (lib.mkHome で組んだ作り物のホスト) と同じ (on・off・グループ all の既定)
 //!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
@@ -863,20 +864,55 @@ ref: @SKILL_DIR@/a
 <!-- @agent: codex -->
 only codex
 <!-- @end -->
+
+<!-- @host: onePassword -->
+1Password あり
+<!-- @else -->
+1Password なし
+<!-- @end -->
+
+<!-- @host: !onePassword -->
+なしだけ
+<!-- @end -->
 ";
 
+    use dotfiles_win::agent_render::Host;
     let mut nix_list = String::from("[ ");
     let mut ours = Vec::new();
     for agent in dotfiles_win::agent_render::Agent::ALL {
-        ours.push(
-            dotfiles_win::agent_render::render_markdown(sample, agent, Some("/opt/skills/pjp-x/"))
+        for one_password in [true, false] {
+            ours.push(
+                dotfiles_win::agent_render::render_markdown(
+                    sample,
+                    agent,
+                    Some("/opt/skills/pjp-x/"),
+                    Some(Host { one_password }),
+                )
                 .unwrap(),
+            );
+            nix_list.push_str(&format!(
+                "(ar.renderMarkdown {{ target = {}; text = {}; skillDir = {}; host = {{ onePassword = {one_password}; }}; }}) ",
+                nix_str(agent.as_str()),
+                nix_str(sample),
+                nix_str("/opt/skills/pjp-x/")
+            ));
+        }
+    }
+    // composeInstructions も同じ (共通指示の @host)
+    for one_password in [true, false] {
+        ours.push(
+            dotfiles_win::agent_render::compose_instructions(
+                "# head\n",
+                sample,
+                None,
+                dotfiles_win::agent_render::Agent::Claude,
+                Host { one_password },
+            )
+            .unwrap(),
         );
         nix_list.push_str(&format!(
-            "(ar.renderMarkdown {{ target = {}; text = {}; skillDir = {}; }}) ",
-            nix_str(agent.as_str()),
-            nix_str(sample),
-            nix_str("/opt/skills/pjp-x/")
+            "(ar.composeInstructions {{ target = \"claude\"; headFile = builtins.toFile \"head.md\" \"# head\\n\"; commonFile = builtins.toFile \"common.md\" {}; host = {{ onePassword = {one_password}; }}; }}) ",
+            nix_str(sample)
         ));
     }
     nix_list.push(']');
@@ -897,10 +933,10 @@ only codex
     assert_eq!(rust_targets, linux_targets);
 }
 
-/// one-password.json の中身が、同じ値の Linux の agents.nix が書くものと同じバイト列 (on・off・グループ all の既定。グループを選ばないと
-/// どちらも minimum の既定で off)
+/// `@host` を決めるホストの値 (agent_render::Host::of) が、同じ値の Linux の dotfiles.onePassword.enable と同じ (on・off・グループ all の既定。
+/// グループを選ばないと、どちらも minimum の既定で off)
 #[test]
-fn one_password_json_matches_nix() {
+fn render_host_matches_nix() {
     if !nix_available() {
         return;
     }
@@ -926,12 +962,12 @@ fn one_password_json_matches_nix() {
     ];
     let mut nix_list = String::from("[ ");
     for (args, _) in &cases {
-        nix_list.push_str(&format!("(stateOf {args}) "));
+        nix_list.push_str(&format!("(enableOf {args}) "));
     }
     nix_list.push(']');
     let full = format!(
         "let flake = builtins.getFlake \"path:{dir}\"; \
-         stateOf = args: (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.home.file.\".local/state/dotfiles/one-password.json\".text; \
+         enableOf = args: (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.dotfiles.onePassword.enable; \
          in {nix_list}"
     );
     let out = Command::new("nix")
@@ -944,17 +980,18 @@ fn one_password_json_matches_nix() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let linux: Vec<String> =
+    let linux: Vec<bool> =
         serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない");
-    let ours: Vec<String> = cases
+    let ours: Vec<bool> = cases
         .iter()
         .map(|(_, toml_text)| {
-            dotfiles_win::steps::one_password::json(
+            dotfiles_win::agent_render::Host::of(
                 &parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap(),
             )
+            .one_password
         })
         .collect();
     assert_eq!(ours, linux);
     // on と off の両方がある (どちらかに寄った比べ方になっていない)
-    assert!(linux.iter().any(|t| t.contains("true")) && linux.iter().any(|t| t.contains("false")));
+    assert!(linux.contains(&true) && linux.contains(&false));
 }

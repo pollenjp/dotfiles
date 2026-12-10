@@ -108,6 +108,28 @@ let
     else
       tokens;
 
+  # @host: に書ける条件の名前。名前を足すときは 3 つの実装 (sh・Nix・Rust) に同じく足す (parity の試験が展開を突き合わせる)
+  hostFeatures = [ "onePassword" ];
+
+  # @host: の条件 (onePassword・!onePassword) を 1 つだけ読む
+  parseHostCond =
+    raw: lineNo:
+    let
+      replaced = builtins.replaceStrings [ "," "\t" ] [ " " " " ] raw;
+      tokens = builtins.filter (t: t != "") (lib.splitString " " replaced);
+      tok = builtins.head tokens;
+      negate = lib.hasPrefix "!" tok;
+      name = if negate then lib.removePrefix "!" tok else tok;
+    in
+    if tokens == [ ] then
+      throw "agent-render.nix: ${toString lineNo} 行目: ホストの条件が指定されていません"
+    else if builtins.length tokens > 1 then
+      throw "agent-render.nix: ${toString lineNo} 行目: ホストの条件は 1 つだけ書けます"
+    else if !(builtins.elem name hostFeatures) then
+      throw "agent-render.nix: ${toString lineNo} 行目: 未知のホストの条件 '${name}' (onePassword のみ指定できます)"
+    else
+      { inherit name negate; };
+
   hasBoundary = s: s == "" || lib.hasPrefix " " s || lib.hasPrefix "\t" s || lib.hasPrefix ":" s;
 
   parseDirective =
@@ -129,6 +151,8 @@ let
           kind = "elif";
           list = parseAgentList (lib.removePrefix "@elif-agent:" inner) lineNo;
         }
+      else if lib.hasPrefix "@host:" inner then
+        { kind = "host"; } // parseHostCond (lib.removePrefix "@host:" inner) lineNo
       else if inner == "@else" then
         { kind = "else"; }
       else if inner == "@end" then
@@ -136,6 +160,7 @@ let
       else if
         (lib.hasPrefix "@agent" inner && hasBoundary (lib.removePrefix "@agent" inner))
         || (lib.hasPrefix "@elif-agent" inner && hasBoundary (lib.removePrefix "@elif-agent" inner))
+        || (lib.hasPrefix "@host" inner && hasBoundary (lib.removePrefix "@host" inner))
         || (lib.hasPrefix "@else" inner && hasBoundary (lib.removePrefix "@else" inner))
         || (lib.hasPrefix "@end" inner && hasBoundary (lib.removePrefix "@end" inner))
       then
@@ -156,12 +181,15 @@ let
     else
       lib.splitString "\n" (if lib.hasSuffix "\n" lf then lib.removeSuffix "\n" lf else lf);
 
-  # 薄い条件ブロックと @SKILL_DIR@ を展開して対象エージェント向け Markdown を返す
+  # 薄い条件ブロックと @SKILL_DIR@ を展開して対象エージェント向け Markdown を返す。
+  # host はホストの値 ({ onePassword = <bool>; }) で、<!-- @host: … --> を出し分ける。null のときに @host があれば throw
+  # (ホストの値を知らない呼び手が黙ってどちらかに倒さない)
   renderMarkdown =
     {
       target,
       text,
       skillDir ? null,
+      host ? null,
     }:
     assert lib.assertMsg (builtins.elem target validAgents) "agent-render.nix: 未知の target: ${target}";
     let
@@ -214,6 +242,26 @@ let
                 // {
                   inherit lineNo;
                   block = {
+                    isHost = false;
+                    matched = hit;
+                    active = hit;
+                    seenElse = false;
+                  };
+                }
+            else if dir.kind == "host" then
+              if acc.block != null then
+                throw "agent-render.nix: ${toString lineNo} 行目: @host ブロックはネストできません"
+              else if host == null then
+                throw "agent-render.nix: ${toString lineNo} 行目: @host ブロックを展開するホストの値が渡されていません (host)"
+              else
+                let
+                  hit = (host.${dir.name} or false) != dir.negate;
+                in
+                acc
+                // {
+                  inherit lineNo;
+                  block = {
+                    isHost = true;
                     matched = hit;
                     active = hit;
                     seenElse = false;
@@ -222,6 +270,8 @@ let
             else if dir.kind == "elif" then
               if acc.block == null then
                 throw "agent-render.nix: ${toString lineNo} 行目: 対応する @agent が無い @elif-agent です"
+              else if acc.block.isHost then
+                throw "agent-render.nix: ${toString lineNo} 行目: @host ブロックに @elif-agent は書けません"
               else if acc.block.seenElse then
                 throw "agent-render.nix: ${toString lineNo} 行目: @else の後に @elif-agent は書けません"
               else if acc.block.matched then
@@ -246,14 +296,14 @@ let
                 }
             else if dir.kind == "else" then
               if acc.block == null then
-                throw "agent-render.nix: ${toString lineNo} 行目: 対応する @agent が無い @else です"
+                throw "agent-render.nix: ${toString lineNo} 行目: 対応する @agent・@host が無い @else です"
               else if acc.block.seenElse then
                 throw "agent-render.nix: ${toString lineNo} 行目: @else が重複しています"
               else
                 acc
                 // {
                   inherit lineNo;
-                  block = {
+                  block = acc.block // {
                     matched = true;
                     active = !acc.block.matched;
                     seenElse = true;
@@ -261,7 +311,7 @@ let
                 }
             else if dir.kind == "end" then
               if acc.block == null then
-                throw "agent-render.nix: ${toString lineNo} 行目: 対応する @agent が無い @end です"
+                throw "agent-render.nix: ${toString lineNo} 行目: 対応する @agent・@host が無い @end です"
               else
                 acc
                 // {
@@ -280,7 +330,9 @@ let
 
       replaced =
         if final.block != null then
-          throw "agent-render.nix: EOF: @agent ブロックが @end で閉じられていません"
+          throw "agent-render.nix: EOF: ${
+            if final.block.isHost then "@host" else "@agent"
+          } ブロックが @end で閉じられていません"
         else if normSd == null then
           final.out
         else
@@ -449,6 +501,7 @@ let
       destPrefix,
       name,
       srcDir,
+      host ? null,
     }:
     let
       skillMdPath = srcDir + "/SKILL.md";
@@ -466,7 +519,7 @@ let
       let
         baseFiles = {
           "${destPrefix}/${name}/SKILL.md".text = renderMarkdown {
-            inherit target skillDir;
+            inherit target skillDir host;
             text = skillMdRaw;
           };
         };
@@ -486,7 +539,7 @@ let
                   if lib.hasSuffix ".md" rel then
                     {
                       text = renderMarkdown {
-                        inherit target skillDir;
+                        inherit target skillDir host;
                         text = builtins.readFile f;
                       };
                     }
@@ -509,12 +562,18 @@ let
       destPrefix,
       skillsDir,
       names,
+      host ? null,
     }:
     lib.foldl' (
       acc: name:
       acc
       // buildSkillHomeFiles {
-        inherit target destPrefix name;
+        inherit
+          target
+          destPrefix
+          name
+          host
+          ;
         srcDir = skillsDir + "/${name}";
       }
     ) { } names;
@@ -526,6 +585,7 @@ let
       headFile,
       commonFile,
       devTrackerFile ? null,
+      host,
     }:
     let
       head = builtins.readFile headFile;
@@ -537,13 +597,14 @@ let
         + lib.optionalString (devTrackerFile != null) ("\n" + builtins.readFile devTrackerFile);
     in
     renderMarkdown {
-      inherit target;
+      inherit target host;
       text = combined;
     };
 in
 {
   inherit
     validAgents
+    hostFeatures
     normalizeSkillDir
     renderMarkdown
     skillTargets

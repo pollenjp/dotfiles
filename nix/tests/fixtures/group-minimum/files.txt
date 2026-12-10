@@ -52,7 +52,6 @@
 .local/state/dotfiles/git-via-gh.json
 .local/state/dotfiles/group.json
 .local/state/dotfiles/mise-release-age.json
-.local/state/dotfiles/one-password.json
 .local/state/dotfiles/op-reason.json
 .manpath
 .profile

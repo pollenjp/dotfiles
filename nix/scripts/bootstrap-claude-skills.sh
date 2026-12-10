@@ -563,9 +563,9 @@ deploy_skill_one() {
     run mkdir -p "${claude_dir}/skills"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent claude --src %s --dest %s\n' "${agent_render}" "${src}" "${dest}"
+    printf '+ bash %s build-skill --agent claude --src %s --dest %s --host %q\n' "${agent_render}" "${src}" "${dest}" "${render_host}"
   else
-    if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}"; then
+    if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}" --host "${render_host}"; then
       warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
       skipped=$((skipped + 1))
       return 0
@@ -671,7 +671,7 @@ sync_private_rules() {
       dest="${dest_dir}/${name}"
 
       tmp=$(mktemp "${TMPDIR:-/tmp}/claude-rule.XXXXXX")
-      if ! bash "${agent_render}" render-rule --agent claude --stem "${stem}" "${src}" >"${tmp}"; then
+      if ! bash "${agent_render}" render-rule --agent claude --stem "${stem}" --host "${render_host}" "${src}" >"${tmp}"; then
         warn "rules/${name}: 展開に失敗しました (${src})。飛ばします。"
         rm -f "${tmp}"
         skipped=$((skipped + 1))
@@ -929,6 +929,9 @@ fi
 if [[ ${claude_enabled} == 1 && ! -f ${agent_render} ]]; then
   die "agent-render.sh が見つかりません: ${agent_render}"
 fi
+
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools.onePassword。agent-render.sh host-features)
+render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 write_clone_state() {
   local old
