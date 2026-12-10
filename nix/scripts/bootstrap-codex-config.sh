@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"] と
-# [tui.keymap.composer] の queue = "enter" / submit = "ctrl-enter" を部分管理する。
+# [tui.keymap.composer] の queue = "tab" / submit = ["enter", "ctrl-enter"] を部分管理する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -13,9 +13,15 @@
 #
 # ~/.codex/config.toml にはモデル選択・プロファイル・承認ポリシー・MCP サーバーなどユーザー自身や
 # Codex CLI が書き換える設定が入る。dotfiles が管理するのは repo 直下の CLAUDE.md を拾うための
-# `project_doc_fallback_filenames = ["CLAUDE.md"]` と、処理中の即時送信を Claude Code / agy と
-# Ctrl+Enter へ揃える `[tui.keymap.composer]` (`queue = "enter"`, `submit = "ctrl-enter"`) だけとし、
-# 既存のキー・テーブル・コメントは一切変えない。
+# `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`,
+# `submit = ["enter", "ctrl-enter"]`) だけとし、既存のキー・テーブル・コメントは一切変えない。
+#
+# composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send (herdr の space 間のやり取り・
+# pjp child send・report・panel の送信) は文を貼り付けて Enter で送るため、Enter を queue にすると、
+# 作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。queue は Codex の
+# 既定の Tab に戻し、Ctrl+Enter も submit に残す (Ctrl+Enter が届かない端末 (Windows の ConPTY) でも
+# Enter で送れる)。値の配列は Codex の keymap の「別のキーの並び」で、0.170.0 が受ける。
+# 前の値 (queue = "enter" / submit = "ctrl-enter") の config.toml も、この 2 キーだけ書き換えて直す。
 # 変更があるときだけ config.toml.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # TOML として壊れているときは上書きせずエラー終了する。
 
@@ -40,6 +46,7 @@ trap 'rm -f "${tmp}"' EXIT
 
 rc=0
 python3 - "${config_toml}" "${tmp}" <<'PY' || rc=$?
+import json
 import os
 import re
 import sys
@@ -50,10 +57,16 @@ dst_path = sys.argv[2]
 WANT_FALLBACK = ["CLAUDE.md"]
 WANT_FALLBACK_LINE = 'project_doc_fallback_filenames = ["CLAUDE.md"]'
 WANT_COMPOSER_HEADER = "[tui.keymap.composer]"
+# 値は文字列 (キー 1 つ) か文字列のリスト (別のキーの並び)。toml_value() で TOML の値の字に直す。
 WANT_COMPOSER_ITEMS = [
-    ("queue", "enter"),
-    ("submit", "ctrl-enter"),
+    ("queue", "tab"),
+    ("submit", ["enter", "ctrl-enter"]),
 ]
+
+
+def toml_value(v) -> str:
+    # 値は ASCII の文字列か、その並び。JSON の文字列と配列の字は、そのまま TOML の基本文字列と配列になる。
+    return json.dumps(v, ensure_ascii=True)
 
 
 def strip_toml_comment(line: str) -> str:
@@ -210,7 +223,7 @@ if not os.path.exists(src_path):
         + "\n\n"
         + WANT_COMPOSER_HEADER
         + "\n"
-        + "".join(f'{k} = "{v}"\n' for k, v in WANT_COMPOSER_ITEMS)
+        + "".join(f"{k} = {toml_value(v)}\n" for k, v in WANT_COMPOSER_ITEMS)
     )
     with open(dst_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
@@ -289,7 +302,7 @@ if not composer_ok:
         for k, v in WANT_COMPOSER_ITEMS:
             if isinstance(composer, dict) and composer.get(k) == v:
                 continue
-            want_kv_line = f'{k} = "{v}"{newline}'
+            want_kv_line = f"{k} = {toml_value(v)}{newline}"
             found = find_key_range(lines, sec_start + 1, sec_end, k)
             if found is not None:
                 k_start, k_end = found
@@ -316,7 +329,7 @@ if not composer_ok:
             lines.append(newline)
         lines.append(WANT_COMPOSER_HEADER + newline)
         for k, v in WANT_COMPOSER_ITEMS:
-            lines.append(f'{k} = "{v}"{newline}')
+            lines.append(f"{k} = {toml_value(v)}{newline}")
 
 new_raw = "".join(lines)
 try:
