@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **Linux・WSL・macOS の `~/dotfiles/setup --self-update` が、本体に続けて skill などの clone (dotfiles-private・agent-skills-private (旧 claude-skills)・agent-skills) も取る・進めるようにしました。** Windows の `dotfiles --self-update` と揃えます。dotfiles-private と agent-skills-private は clone があるときだけ fetch して fast-forward し (gitViaGh のマシンは gh の資格情報で先に試します。無ければこのホストでは使わないとして何もしません)、公開の agent-skills は無ければ資格情報なしの HTTPS で clone します。privateSkills が off のホストは agent-skills-private を、claude・agy・codex がどれも off のホストは agent-skills を見ません。取り方は配る手順の取得の部分そのもので、`bootstrap-agent-skills.sh`・`bootstrap-claude-skills.sh` に足した `--fetch-only` (取る・進めるだけで配らない) と、`bootstrap-dotfiles-private.sh` を呼びます。未 commit の変更・upstream 無し・fast-forward できない clone は触らずに警告し、オフラインでも止めず、警告は最後のまとめに `[clone の更新]` で載ります。本体を更新できたときは exec し直した新しい `setup.sh` が流すので、この版より前の本体からでも 1 回目の `--self-update` から効きます。配るのは今までどおり `--update` で、clone だけ進めると配った `SKILL.md` は古いまま `scripts/`・`assets/` は進めた clone を指すため、配る手順を流さない実行では残りの手作業で `--update` を知らせます。ふだんは `~/dotfiles/setup --self-update --update` で両方を流してください (`nix/README.md` の「clone も進める」)。
+
 - **固定した `herdr-core` を 0.1.22 から 0.1.23 に上げ、0.1.23 の暗黙の起動でも gitViaGh の組が hc の子に届くようにしました。** 0.1.23 は、止まった core を暗黙に起こすとき (`hc ls`・`hc run`・`herdr-core connect` など) に呼んだ process の env を捨てて login の環境だけで立つので、包み (`nix/pkgs/herdr-core`) が足していた `GIT_CONFIG_*` (GitHub を gh の資格情報で通す組) が落ちます。gitViaGh のホストでは `~/.profile` と config.fish の login の初期化に、hc が login の環境を取り込むとき (`HC_LOGIN_CAPTURE` がある) だけ同じ組を足す行を置き、package の検査が本物の binary にその名前があるかを確かめます。`herdr-app` は 0.1.18 のままです。
 
 ## 1.2.0 — 2026-12-10

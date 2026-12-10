@@ -18,6 +18,10 @@
 #   3. 以前張った自管理 symlink があればリンク自体だけを安全に外して実体出力へ置き換え、消えた管理対象を掃除する
 #   4. 公開の土台の skill (claude-base-skills.tsv) のうち、private 側に同じ名前が無いものを claude 向けに実体出力する
 #
+# --fetch-only は、clone があるときだけ取得して fast-forward し、配らずに終わる (clone は作らない。控えも書かない)。clone の無い
+# ホストは private な skill を使わないホストとして何もしない。setup.sh の --self-update が、本体に続けて clone を進めるのに使う
+# (nix/README.md「本体を最新にする」)。配るのは今までどおり、この手順を --fetch-only なしで流したとき (setup の --update)。
+#
 # 冪等。macOS の /bin/bash (3.2) でも動くように書く (連想配列・mapfile・名前参照・大文字小文字変換を使わない)。
 
 set -eu -o pipefail
@@ -54,6 +58,7 @@ dir_arg=""
 do_pull=1
 dry_run=0
 status_only=0
+fetch_only=0
 
 unreachable=0
 stale=0
@@ -65,6 +70,7 @@ private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude
 使い方:
   bootstrap-claude-skills.sh              取得 (or 更新) して配置を同期する
   bootstrap-claude-skills.sh --no-pull    pull せず、配置だけ同期する
+  bootstrap-claude-skills.sh --fetch-only clone があれば取得して fast-forward するだけで、配らない (clone は作らない)
   bootstrap-claude-skills.sh --status     いま配置されているものを表示する
   bootstrap-claude-skills.sh --dir <path> クローン先を指定する
   bootstrap-claude-skills.sh --dry-run    実行せず、走るコマンドを表示するだけ
@@ -90,10 +96,12 @@ note() {
 
 # 手順を止めない警告を出す。引数は 1 つが 1 行で、2 つ目からは字下げした続きの行になる。
 # setup.sh から走るときは、最後の「警告のまとめ」にも同じ行を残す (summary_warn)。
+warn_count=0
 warn() {
   local IFS=$'\n' nl=$'\n' text
   text="$*"
   printf '!! %s\n' "${text//${nl}/${nl}   }" >&2
+  warn_count=$((${warn_count:-0} + 1))
   summary_warn "$@"
 }
 
@@ -174,6 +182,7 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --no-pull) do_pull=0 ;;
     --status) status_only=1 ;;
+    --fetch-only) fetch_only=1 ;;
     --dry-run) dry_run=1 ;;
     --dir)
       shift
@@ -189,6 +198,10 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+if [[ ${fetch_only} == 1 && (${do_pull} == 0 || ${status_only} == 1) ]]; then
+  die "--fetch-only は --no-pull・--status と一緒に使えません"
+fi
 
 have_git=1
 command -v git &>/dev/null || have_git=0
@@ -881,6 +894,25 @@ show_status() {
 
 if [[ ${status_only} == 1 ]]; then
   show_status
+  exit 0
+fi
+
+# --fetch-only: clone があれば取得して fast-forward するだけで終わる (clone は作らない。取れない理由は ensure_clone が警告する)
+if [[ ${fetch_only} == 1 ]]; then
+  echo "==> クローン (${dir})"
+  if [[ ! -e ${dir} ]]; then
+    note "clone が無いので何もしません (このホストでは private な skill を使わない。使うなら --fetch-only なしで流すと clone する)。"
+    exit 0
+  fi
+  if [[ ${have_git} == 0 ]]; then
+    warn "git が見つかりません。取得を飛ばします。" \
+      "先に home-manager switch を実行してください。"
+    exit 0
+  fi
+  ensure_clone
+  if [[ ${dry_run} == 0 && ${warn_count} == 0 ]]; then
+    note "clone を最新にしました (配るのは --fetch-only なしで流したとき。setup では --update の手順 bootstrap-claude-skills)。"
+  fi
   exit 0
 fi
 

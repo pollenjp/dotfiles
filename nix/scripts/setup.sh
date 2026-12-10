@@ -142,7 +142,7 @@ README.md 「適用 > 新規マシンの手順」を対話的に実行する。
   setup.sh --update        「既存マシン更新」をそのまま実行 (switch + 冪等な手順)
   setup.sh --steps a,b,c   指定した手順だけ実行 (id は --list で確認)
   setup.sh --list          手順の一覧を出す
-  setup.sh --self-update   本体を git で最新にしてから続ける (下記)
+  setup.sh --self-update   本体と skill などの clone を git で最新にしてから続ける (下記)
   setup.sh --flake-update  「flake.lock を更新」を手順に足す (下記)
   setup.sh --host <名前>   対象ホスト (既定は下の順で決める。決まらなければ止まる)
   setup.sh --which-host    対象ホストと決め方 (タブ区切り) を出して終わる
@@ -189,6 +189,14 @@ dotfiles-private (private な repo) の取得:
   dotfiles.claude.gitViaGh.enable のマシンでは、origin が GitHub の ssh の URL なら
   fetch を gh の資格情報 (git gh) で先に試し、だめなら ssh で取り直す
   (bootstrap の clone / 取得も同じ。https の origin は今までどおり git で取る)。
+
+  本体に続けて (更新できたら新しい setup.sh で)、次の clone も同じ扱いで取る・進める
+  (配る手順の取得の部分を呼ぶ。警告は [clone の更新] でまとめに載る):
+    dotfiles-private                clone があるときだけ fetch -> fast-forward
+    agent-skills-private (旧 claude-skills)
+                                    clone があるときだけ (privateSkills が off なら見ない)
+    agent-skills                    無ければ HTTPS で clone (claude・agy・codex がどれも off なら見ない)
+  skill を配り直すのは --update (手順 bootstrap-agent-skills・bootstrap-claude-skills)。
 
 依存の更新 (nixpkgs / home-manager):
   setup.sh --flake-update --update   flake.lock を更新してから switch
@@ -1180,6 +1188,67 @@ self_update_and_reexec() {
   exec "$0" ${rebuild_args[@]+"${rebuild_args[@]}"}
 }
 
+# --self-update で、本体に続けて skill などの clone を取る・進める (Windows の dotfiles --self-update と揃える)。
+#
+# 本体を更新して exec し直した新しい setup.sh (DOTFILES_SETUP_SELF_UPDATED=1) か、更新しなかった (既に最新・未 commit の
+# 変更など) ときはそのままの setup.sh が流す。古い setup.sh から exec された新しい setup.sh も流すので、この処理を足す前の
+# 本体からでも 1 回目の --self-update から効く。取る・進めるのは、配る手順が取るのと同じ clone で、取り方も同じ
+# (各 bootstrap の取得の部分をそのまま呼ぶ):
+#
+#   dotfiles-private      clone があるときだけ bootstrap-dotfiles-private.sh (無ければ何もしない。--update の手順
+#                         bootstrap-dotfiles-private が clone する)。gitViaGh のマシンでは gh の資格情報で先に試す
+#   agent-skills-private  clone があるときだけ bootstrap-claude-skills.sh --fetch-only (旧 claude-skills も。無ければ
+#   (claude-skills)       private な skill を使わないホストとして何もしない)。privateSkills が off のホストでは見ない
+#   agent-skills          bootstrap-agent-skills.sh --fetch-only (public なので、無ければ資格情報なしの HTTPS で clone する)。
+#                         claude・agy・codex がどれも off のホストでは見ない
+#
+# どれも、未 commit の変更・detached・upstream 無し・fast-forward できない clone は触らずに警告し、取れなくても
+# (オフライン) 止めない (本体の pull_repo と同じ扱い)。警告は [clone の更新] でまとめに載る。配るのは今までどおり
+# --update の bootstrap-* (SKILL.md は写しで、scripts/・assets/ は clone を指すので、配り直すまでは古い SKILL.md と
+# 新しい script が組になる)。そのため、この実行で配る手順を流さないときは、残りの手作業で --update を知らせる
+# (post_notes)。--dry-run では、流すコマンドを出すだけ。1 回の実行で 1 度だけ流す (メニューの u を押し直しても)。
+clones_updated=0
+self_update_clones() {
+  if [[ ${clones_updated} == 1 ]]; then
+    return 0
+  fi
+  clones_updated=1
+  printf '\n%s==> clone を更新 (dotfiles-private・agent-skills-private・agent-skills)%s\n' "${c_bold}" "${c_reset}"
+  warn_context self-update-clones
+  if [[ -z ${private_clone} || ! -d ${private_clone}/.git ]]; then
+    note "dotfiles-private: clone が無い (${private_clone:-場所を決められない}) ので取らない。"
+  else
+    self_update_clone_script dotfiles-private bootstrap-dotfiles-private.sh
+  fi
+  if tool_off privateSkills; then
+    note "agent-skills-private: このホストでは off (privateSkills) なので取らない。"
+  else
+    self_update_clone_script agent-skills-private bootstrap-claude-skills.sh --fetch-only
+  fi
+  if tool_off claude && tool_off agy && tool_off codex; then
+    note "agent-skills: このホストでは claude・agy・codex がどれも off なので取らない。"
+  else
+    self_update_clone_script agent-skills bootstrap-agent-skills.sh --fetch-only
+  fi
+  warn_context ""
+  note "skill を配り直すのは --update (手順 bootstrap-agent-skills・bootstrap-claude-skills)。"
+}
+
+# self_update_clones の 1 つ。$1: 見出しの名前、$2: script、残り: script の引数。script が無い (古い checkout から写したなど) なら
+# 飛ばす。script は取れなくても 0 で終わる作りだが、落ちても止めずに警告する
+self_update_clone_script() {
+  local label=$1 path="${script_dir}/$2"
+  shift 2
+  if [[ ! -f ${path} ]]; then
+    note "${label}: ${path} が無いので取らない。"
+    return 0
+  fi
+  printf '%s-- %s%s\n' "${c_dim}" "${label}" "${c_reset}"
+  if ! run "${BASH}" "${path}" "$@"; then
+    warn "${label} の clone の更新が失敗しました (続けます): ${path} $*"
+  fi
+}
+
 ##########
 # TUI    #
 ##########
@@ -1364,6 +1433,8 @@ menu_main() {
         # 手順の選択を持っている menu_steps では受けない (exec で消えるため)。
         tui_end
         if ! self_update_and_reexec; then
+          # 本体を更新しなかったときも、clone は取る・進める (更新できたら exec した先が取る)
+          self_update_clones
           # 更新しなかった理由 (dirty など) は代替スクリーンへ戻ると流れてしまう。
           # 読ませてから戻る。
           printf '\n%s何かキーを押すと戻ります。%s\n' "${c_dim}" "${c_reset}"
@@ -2451,6 +2522,12 @@ post_notes() {
   if ! is_selected chsh; then
     note '手順 7: ログインシェルを変えるなら --steps chsh (sudo が要る)。'
   fi
+  # --self-update で clone を進めたが、この実行では配っていない (self_update_clones)。配った写しの SKILL.md は古いまま、
+  # scripts/・assets/ は clone を指すので、配り直すまで組がずれる
+  if [[ ${clones_updated} == 1 ]] && ! is_selected bootstrap-agent-skills && ! is_selected bootstrap-claude-skills; then
+    note 'skill の clone を進めた (--self-update) が、この実行では配っていない。配り直す: ~/dotfiles/setup --update'
+    note '        (配った SKILL.md は古いまま、scripts/・assets/ は進めた clone を指す)'
+  fi
   # 手順を選んでいても、sudo がパスワードを訊けずに飛ばしていればずれが残っている
   drift=$(system_unit_drift "${wsl_mtu_guard_unit}" '上限の値か見張りが変わった' '見張り' || true)
   if [[ -n ${drift} ]]; then
@@ -2819,7 +2896,7 @@ execute() {
 
   printf '\n%s==> 結果%s\n' "${c_bold}" "${c_reset}"
   # まとめに載せるのは本体の更新と対象ホストの選び方と、✔ で終わった手順の分 (「警告のまとめ」の節)
-  summary=("本体の更新" self-update "対象ホスト" host)
+  summary=("本体の更新" self-update "clone の更新" self-update-clones "対象ホスト" host)
   for ((n = 0; n < total; n++)); do
     i=${idxs[n]}
     case ${states[n]} in
@@ -2955,6 +3032,13 @@ fi
 
 # この PC を dotfiles-private に登録したときの名前と、clone の場所 (ホストの判定より前に)
 private_init
+
+# --self-update: 本体に続けて skill などの clone を取る・進める (self_update_clones)。本体を更新して exec し直した先
+# (DOTFILES_SETUP_SELF_UPDATED=1。--self-update は渡らない) と、更新しなかったときのこの実行が流す。ホストの判定より前に
+# 置くのは、取ってきた dotfiles-private の登録で判定させるため
+if [[ ${self_update} == 1 || ${self_updated} == 1 ]]; then
+  self_update_clones
+fi
 
 if [[ -z ${host} && -n ${DOTFILES_HOST:-} ]]; then
   host=${DOTFILES_HOST}
