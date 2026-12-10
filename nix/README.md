@@ -152,8 +152,9 @@ root で single-user install する場合は `/etc/nix/nix.conf` に `build-user
 | 何が古くなるか | 何をする | 誰が |
 | --- | --- | --- |
 | 本体の checkout（`setup.sh` と各モジュール） | `git pull` | `~/dotfiles/setup --self-update`（[後述](#本体を最新にする---self-update)） |
+| skill などの clone（dotfiles-private・agent-skills-private・agent-skills） | `git fetch` と fast-forward（agent-skills は無ければ clone） | `~/dotfiles/setup --self-update` が本体に続けて（[後述](#clone-も進める)）。配る手順の `--update` も取る |
 | `nix/flake.lock`（nixpkgs / home-manager のバージョン） | `flake-lock-age.sh update` | `~/dotfiles/setup --flake-update`（[後述](#依存-flakelock-の更新)）か手で実行 |
-| 公開の skill 置き場 agent-skills の clone | `git fetch` と fast-forward | `~/dotfiles/setup --update` の手順 `bootstrap-agent-skills`（[後述](#公開の-skill-置き場-agent-skills)） |
+| 公開の skill 置き場 agent-skills の配った写し | clone から配り直す | `~/dotfiles/setup --update` の手順 `bootstrap-agent-skills`（[後述](#公開の-skill-置き場-agent-skills)） |
 | `~/dotfiles/flake.lock` | `nix flake update` | `setup.sh` が `switch` の前に張り直す（[後述](#ローカル-flake-の-lock-も張り直す)。本体を編集しただけでも要る） |
 
 **`~/dotfiles/setup` は本体の `setup.sh` への symlink なので、それ自体が古くなることはない。**
@@ -203,8 +204,29 @@ https で clone した本体は、今までどおり `git` で取る。
 `git pull` は未 commit の変更があると止まるので、**両方やるなら pull が先**
 （`--self-update` は手順の実行より前に走るため、`--self-update --flake-update` の順序は勝手に合う）。
 
-Windows の clone（dotfiles・dotfiles-private・claude-skills）は、PowerShell の `dotfiles --self-update` が同じ扱いで進める
-（[`win/README.md`「clone を進める」](../win/README.md#clone-を進める-dotfiles---self-update)）。
+#### clone も進める
+
+`--self-update` は本体に続けて、skill などの clone も同じ扱いで取る・進める（Windows の `dotfiles --self-update` と揃える）。
+本体を更新できたときは `exec` した先の新しい `setup.sh` が流すので、この処理より前の本体からでも、1 回目の `--self-update` から効く。
+取り方は配る手順の取得の部分そのもの（各 bootstrap を `--fetch-only` などで呼ぶ）で、`--update` の手順が後でもう一度取っても、
+進めたあとなので何も変わらない。
+
+| clone | 無いとき | あるとき | 見ないホスト |
+| --- | --- | --- | --- |
+| dotfiles-private | 何もしない（`--update` の `bootstrap-dotfiles-private` が clone する） | `bootstrap-dotfiles-private.sh` で fetch して fast-forward（gitViaGh のマシンは gh の資格情報で先に試す） | — |
+| agent-skills-private（旧 claude-skills） | 何もしない（private な skill を使わないホスト） | `bootstrap-claude-skills.sh --fetch-only` で fetch して fast-forward（同上） | `privateSkills` が off |
+| agent-skills | `bootstrap-agent-skills.sh --fetch-only` が資格情報なしの HTTPS で clone する | 同じく HTTPS で fetch して fast-forward | `claude`・`agy`・`codex` がどれも off |
+
+- 未 commit の変更・upstream 無し（detached も）・fast-forward できない clone は触らずに警告し、取れなくても（オフライン）止めない。
+  警告は最後のまとめに `[clone の更新]` で載る（`[本体の更新]` とは別）。`--dry-run` では流すコマンドを出すだけ
+- **配るのは今までどおり `--update`**（手順 `bootstrap-agent-skills`・`bootstrap-claude-skills` など）。配った `SKILL.md` は写しで、
+  `scripts/`・`assets/` は clone を指す（`@SKILL_DIR@`）ので、clone だけ進めると、配り直すまでは古い `SKILL.md` と新しい script が組になる。
+  そのため、配る手順を流さない実行（`--self-update` だけ・`--steps switch` など）では、残りの手作業で `--update` を知らせる。
+  ふだんは `--self-update --update` で両方を 1 回に流す
+- 配る手順だけを、取得なしで流し直すなら `--no-pull` を付けて script を直に呼ぶ（`./nix/scripts/bootstrap-agent-skills.sh --no-pull`）
+
+Windows の clone（dotfiles・dotfiles-private・agent-skills-private（無ければ claude-skills）・agent-skills）は、PowerShell の `dotfiles --self-update`
+が同じ扱いで進める（[`win/README.md`「clone を進める」](../win/README.md#clone-を進める-dotfiles---self-update)）。
 
 ### 依存 (flake.lock) の更新
 
@@ -4981,6 +5003,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 ```sh
 ./nix/scripts/bootstrap-agent-skills.sh            # 取得 / 更新して配る
 ./nix/scripts/bootstrap-agent-skills.sh --status   # いま何を配ったか
+./nix/scripts/bootstrap-agent-skills.sh --fetch-only  # clone (無ければ) か fetch と fast-forward だけ (配らない。setup の --self-update が使う)
 ~/dotfiles/setup --steps bootstrap-agent-skills    # 入口 (symlink) から呼ぶ場合
 ```
 
@@ -4990,6 +5013,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | 配る先 | `claude.enable` なら `~/.claude/skills/<名前>/`、`agy.enable` なら `~/.gemini/config/skills/<名前>/`、`codex.enable` なら `~/.codex/skills/<名前>/`（`privateSkills.enable` によらない。off のエージェントの置き場所には触らない）。実体で書くのは `SKILL.md`・`references/**`・`pjp-env.txt` で、`scripts/`・`assets/` は clone を指す。agy と codex は無効 skill（`agy-skills.json`・`codex-skills.json` の `disabledSkills`）を除く |
 | 片付け | 配った名前を `~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json` に控え、clone から消えた・配らなくなったものだけを消す（手で置いた skill・Nix 管理のものには触らない） |
 | 配らないもの | dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/`（`privateSkills.enable` のマシン）に同じ名前があるもの（agent-skills の方が譲り、setup が `!!` で知らせる。どちらかから消す）・`.claude-plugin/plugin.json` を持つもの・置き先に、控えに無い中身のあるディレクトリや別の symlink・Nix 管理のものがあるもの（空のディレクトリは使う） |
+| clone を進める時機 | `--update` のこの手順と、`--self-update`（本体に続けて `--fetch-only` で取る。[clone も進める](#clone-も進める)）。`--self-update` だけでは配らないので、配った写しは次の `--update` で揃う |
 | 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る（未追跡のファイルは数えない。origin が ssh の URL の clone も HTTPS に読み替えて取る）。clone が無い・clone に `skills/` が無い（agent-skills の main がまだ skill を持たない）なら何も配らず、前に配ったものも消さない（exit 0） |
 
 - Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`（clone は bootstrap が作り、`dotfiles --self-update` が

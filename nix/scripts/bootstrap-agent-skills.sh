@@ -38,6 +38,10 @@
 # clone が無い・clone に skills/ が無い (agent-skills の main がまだ skill を持たない) ときは配置もせず、前に出したものも消さない。
 # 手元の clone の origin が ssh の URL でも、取得は HTTPS に読み替える (public なので資格情報は要らない。ssh の鍵の承認を出さない)。
 #
+# --fetch-only は上の 1. (clone か、fetch と fast-forward) だけをして終わる (控えも書かず、配らない)。setup.sh の --self-update が、
+# 本体に続けて clone を取る・進めるのに使う (nix/README.md「本体を最新にする」)。配るのは今までどおり、この手順を --fetch-only なしで
+# 流したとき (setup の --update)。jq は配るときにだけ要るので、--fetch-only は jq の無いマシン (Nix を入れる前) でも動く。
+#
 # 冪等。macOS の /bin/bash (3.2) でも動くように書く (連想配列・mapfile・名前参照・大文字小文字変換を使わない)。
 # Windows では runner の手順 claude-agent-skills・agy-agent-skills・codex-agent-skills (win/runner/src/steps/agent_skills.rs) が配る。
 # 設計は dotfiles-private の docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md の 2.5。
@@ -72,6 +76,7 @@ dir_arg=""
 do_pull=1
 dry_run=0
 status_only=0
+fetch_only=0
 
 unreachable=0
 stale=0
@@ -84,6 +89,7 @@ usage() {
 使い方:
   bootstrap-agent-skills.sh              取得 (or 更新) して配置を同期する
   bootstrap-agent-skills.sh --no-pull    pull せず、配置だけ同期する
+  bootstrap-agent-skills.sh --fetch-only clone (無ければ) か fetch と fast-forward だけをして、配らない
   bootstrap-agent-skills.sh --status     いま配置されているものを表示する
   bootstrap-agent-skills.sh --dir <path> クローン先を指定する
   bootstrap-agent-skills.sh --dry-run    実行せず、走るコマンドを表示するだけ
@@ -144,6 +150,7 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --no-pull) do_pull=0 ;;
     --status) status_only=1 ;;
+    --fetch-only) fetch_only=1 ;;
     --dry-run) dry_run=1 ;;
     --dir)
       shift
@@ -160,7 +167,13 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-command -v jq &>/dev/null || die "jq が見つかりません。先に home-manager switch を実行してください。"
+if [[ ${fetch_only} == 1 && (${do_pull} == 0 || ${status_only} == 1) ]]; then
+  die "--fetch-only は --no-pull・--status と一緒に使えません"
+fi
+# jq は配るときにだけ要る (--fetch-only は Nix を入れる前の setup --self-update からも流れる)
+if [[ ${fetch_only} == 0 ]]; then
+  command -v jq &>/dev/null || die "jq が見つかりません。先に home-manager switch を実行してください。"
+fi
 
 ##########
 # 場所   #
@@ -589,7 +602,9 @@ if [[ ${status_only} == 1 ]]; then
   exit 0
 fi
 
-[[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
+if [[ ${fetch_only} == 0 ]]; then
+  [[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
+fi
 
 echo "==> クローン (${dir})"
 if ! command -v git &>/dev/null; then
@@ -601,6 +616,14 @@ if ! command -v git &>/dev/null; then
   fi
 else
   ensure_clone
+fi
+
+# --fetch-only: 取る・進めるだけで終わる。取れなかった・進められなかった理由は ensure_clone が警告している
+if [[ ${fetch_only} == 1 ]]; then
+  if [[ ${dry_run} == 0 && ${unreachable} == 0 && ${stale} == 0 ]]; then
+    note "clone を最新にしました (配るのは --fetch-only なしで流したとき。setup では --update の手順 bootstrap-agent-skills)。"
+  fi
+  exit 0
 fi
 
 if [[ ${unreachable} == 0 && ! -d ${dir} && ${dry_run} == 1 ]]; then

@@ -19,6 +19,8 @@
 #   - 公開の土台の skill (claude-base-skills.tsv): clone に同名があればそちらを実体展開 (旧土台 symlink も安全に置換)、
 #     無ければ土台を実体展開。表から外れた管理対象は掃除し、未管理の実体・別 symlink は保護して警告する
 #   - clone を取れないときは、clone へのリンクを土台へ張り替えない
+#   - --fetch-only (setup の --self-update が使う) は、clone があれば取得して fast-forward するだけで、配らず控えも書かない。
+#     clone が無ければ clone せずに 0 で終わる (private な skill を使わないホスト)。未 commit の変更があれば進めずに知らせる
 #   - macOS の /bin/bash (3.2) でも動く書き方 (連想配列・mapfile・名前参照・大文字小文字変換を使わない)
 
 set -u -o pipefail
@@ -351,6 +353,41 @@ if [[ $(rc "${h}") == 0 && $(readlink "${h}/.claude/skills/pjp-child") == "${wor
   ok "clone を取れないときは、clone へのリンクを土台へ張り替えない"
 else
   ng "clone 不可時のリンク保護" "$(detail "${h}")"
+fi
+
+# 9. --fetch-only: clone があれば取得して進めるだけ。無ければ clone しない
+fclone="${work}/fetch-only-clone"
+git clone --quiet "${bare}" "${fclone}"
+remote_skill f
+h="${work}/t9"
+run "${h}" --fetch-only --dir "${fclone}"
+if [[ $(rc "${h}") == 0 && $(head_of "${fclone}") == $(head_of "${bare}") ]] \
+  && [[ ! -e ${h}/.claude && ! -e ${h}/.local/state/dotfiles/agent-skills-private-dir ]] \
+  && grep -qF 'clone を最新にしました' "${h}/out" && ! grep -qF '!!' "${h}/err"; then
+  ok "--fetch-only は clone を取得して fast-forward するだけで、配らず控えも書かない"
+else
+  ng "--fetch-only (fast-forward)" "$(detail "${h}")"
+fi
+h="${work}/t9b"
+run "${h}" --fetch-only --dir "${work}/無い-clone"
+if [[ $(rc "${h}") == 0 && ! -e ${work}/無い-clone && ! -e ${h}/.claude ]] \
+  && grep -qF 'clone が無いので何もしません' "${h}/out" && ! grep -qF '!!' "${h}/err"; then
+  ok "--fetch-only は clone が無ければ clone せずに 0 で終わる"
+else
+  ng "--fetch-only (clone が無い)" "$(detail "${h}")"
+fi
+printf 'edited\n' >>"${fclone}/skills/a/SKILL.md"
+before=$(head_of "${fclone}")
+remote_skill g
+h="${work}/t9c"
+DOTFILES_SETUP_WARNINGS="${work}/t9c-warnings" run "${h}" --fetch-only --dir "${fclone}"
+if [[ $(rc "${h}") == 0 && $(head_of "${fclone}") == "${before}" ]] \
+  && grep -qF '未コミットの変更があるので pull を飛ばします' "${h}/err" \
+  && grep -qF '未コミットの変更があるので pull を飛ばします' "${work}/t9c-warnings" \
+  && ! grep -qF 'clone を最新にしました' "${h}/out"; then
+  ok "--fetch-only は未 commit の変更があれば進めずに知らせ、setup のまとめにも残す"
+else
+  ng "--fetch-only (未 commit の変更)" "$(detail "${h}")"
 fi
 
 # 8. macOS の /bin/bash (3.2) 互換チェック

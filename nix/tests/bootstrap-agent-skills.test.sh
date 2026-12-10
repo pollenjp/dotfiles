@@ -23,6 +23,9 @@
 #     取得を飛ばして知らせ、手元の clone のまま出す
 #   - --dry-run は clone も配置も記録もせず、走るコマンドを見せるだけ (取得は HTTPS に読み替えて打つ)。--status は配ったものを出す
 #   - --dir に相対パスを渡しても、控え (agent-skills-dir) には実体の絶対パスを書く
+#   - --fetch-only (setup の --self-update が使う) は、clone が無ければ clone し、あれば fetch して fast-forward するだけで、配らず控えも
+#     書かない。jq の無い PATH でも動く。未 commit の変更があれば進めずに知らせ (setup のまとめにも)、--dry-run なら clone しない。
+#     --no-pull・--status とは組めない
 #   - macOS の /bin/bash (3.2) でも動く書き方 (連想配列・mapfile・名前参照・大文字小文字変換を使わない)
 
 set -u -o pipefail
@@ -138,7 +141,7 @@ setup_home() {
 run() {
   local h=$1
   shift
-  env HOME="${h}" PATH="${fakebin}:${PATH}" AGENT_RENDER_SH="${agent_render}" DOTFILES_SKILLS_DIR="${dot_skills}" \
+  env HOME="${h}" PATH="${RUN_PATH:-${fakebin}:${PATH}}" AGENT_RENDER_SH="${agent_render}" DOTFILES_SKILLS_DIR="${dot_skills}" \
     AGENT_SKILLS_URL="${AGENT_SKILLS_URL_TEST:-${bare}}" NIX_STORE_DIR="${work}/store" \
     DOTFILES_SETUP_WARNINGS="${h}/warnings" \
     "${BASH}" "${script}" "$@" >"${h}/out" 2>"${h}/err"
@@ -343,6 +346,63 @@ if [[ $(rc "${h}") == 0 && $(cat "${h}/.local/state/dotfiles/agent-skills-dir") 
   ok "--dir の相対パスは、控えに実体の絶対パスで書く"
 else
   ng "--dir の相対パス" "$(detail "${h}") state=$(cat "${h}/.local/state/dotfiles/agent-skills-dir" 2>&1)"
+fi
+
+# 9. --fetch-only: clone か fetch と fast-forward だけで、配らず控えも書かない。jq の無い PATH でも動く
+nojq="${work}/nojq-bin"
+mkdir -p "${nojq}"
+ln -s "${fakebin}/ghq" "${nojq}/ghq"
+for cmd in git dirname basename mkdir ls cat head; do
+  ln -s "$(command -v "${cmd}")" "${nojq}/${cmd}"
+done
+h="${work}/t9"
+setup_home "${h}"
+fclone="${h}/ghq-root/github.com/pollenjp/agent-skills"
+RUN_PATH="${nojq}" run "${h}" --fetch-only
+if [[ $(rc "${h}") == 0 && -d ${fclone}/.git && -f ${fclone}/skills/pjp-alpha/SKILL.md ]] \
+  && [[ ! -e ${h}/.claude && ! -e ${h}/.gemini && ! -e ${h}/.codex ]] \
+  && [[ ! -e ${h}/.local/state/dotfiles/agent-skills-dir ]] \
+  && grep -qF 'clone を最新にしました' "${h}/out" && ! grep -qF '!!' "${h}/err"; then
+  ok "--fetch-only は clone が無ければ clone するだけで、配らず控えも書かない (jq が無くても動く)"
+else
+  ng "--fetch-only (clone)" "$(detail "${h}")"
+fi
+skill pjp-epsilon
+push fourth
+RUN_PATH="${nojq}" run "${h}" --fetch-only
+if [[ $(rc "${h}") == 0 && -f ${fclone}/skills/pjp-epsilon/SKILL.md && ! -e ${h}/.claude ]] \
+  && [[ $(git -C "${fclone}" rev-parse HEAD) == $(git -C "${bare}" rev-parse main) ]]; then
+  ok "--fetch-only は clone があれば fetch して fast-forward するだけで、配らない"
+else
+  ng "--fetch-only (fast-forward)" "$(detail "${h}")"
+fi
+printf 'edited\n' >>"${fclone}/skills/pjp-alpha/SKILL.md"
+before=$(git -C "${fclone}" rev-parse HEAD)
+skill pjp-zeta
+push fifth
+RUN_PATH="${nojq}" run "${h}" --fetch-only
+if [[ $(rc "${h}") == 0 && $(git -C "${fclone}" rev-parse HEAD) == "${before}" ]] \
+  && grep -qF '未コミットの変更があるので pull を飛ばします' "${h}/err" \
+  && grep -qF '未コミットの変更があるので pull を飛ばします' "${h}/warnings" \
+  && ! grep -qF 'clone を最新にしました' "${h}/out"; then
+  ok "--fetch-only は未 commit の変更があれば進めずに知らせ、setup のまとめにも残す"
+else
+  ng "--fetch-only (未 commit の変更)" "$(detail "${h}")"
+fi
+h="${work}/t9b"
+setup_home "${h}"
+RUN_PATH="${nojq}" run "${h}" --fetch-only --dry-run
+if [[ $(rc "${h}") == 0 ]] && grep -qF "+ git clone ${bare} ${h}/ghq-root/github.com/pollenjp/agent-skills" "${h}/out" \
+  && [[ ! -e ${h}/ghq-root ]] && ! grep -qF 'clone を最新にしました' "${h}/out"; then
+  ok "--fetch-only --dry-run は clone せず、走るコマンドを見せるだけ"
+else
+  ng "--fetch-only --dry-run" "$(detail "${h}")"
+fi
+run "${h}" --fetch-only --no-pull
+if [[ $(rc "${h}") == 1 ]] && grep -qF -- '--fetch-only は --no-pull・--status と一緒に使えません' "${h}/err"; then
+  ok "--fetch-only は --no-pull と組めない"
+else
+  ng "--fetch-only --no-pull" "$(detail "${h}")"
 fi
 
 # 8. macOS の /bin/bash (3.2) 互換チェック

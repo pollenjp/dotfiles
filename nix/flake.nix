@@ -386,6 +386,7 @@
               }).config.home.file.".claude/statusline-command.sh".text
           );
           setup-post-notes-test = scriptTest "setup-post-notes" ./scripts;
+          setup-self-update-clones-test = scriptTest "setup-self-update-clones" ./scripts;
           verify-test = scriptTest "verify" ./scripts/verify.sh;
           # flake.lock・flake.nix・設定 (release-age.nix) を本物の nix eval で読むので、nix を足して流す
           # (store は使わない。テストの nix の包みが --store dummy:// を付ける)。新しく作った lock を git の追跡に
