@@ -1,0 +1,53 @@
+name: ref-review
+
+# 参照元と結合の review の skill (.claude/skills/pjp-dotfiles-ref-review) の印 (<name>.LINT.IfChange・<name>.LINT.ThenChange) を
+# 確かめる (AGENTS.md の「コメント」「review」)。
+#
+# - いつも: 印の書き方 (塊の名前・閉じ方・相手の塊があるか・相手が指し返すか)
+# - PR: それに加えて、base の branch (origin/<base の branch>) との分かれ目から HEAD までに、印の塊の中を変えたのに ThenChange の相手の
+#   塊を変えていないもの。片方だけでよいわけがあれば、commit の message の行の頭に NO_IFTTT=<わけ> を書く (分かれ目を引くので履歴を
+#   全部取る。fetch-depth: 0 の checkout は origin/<branch> も作る)
+# - 起点を github.event.pull_request.base.sha にしない。base.sha は PR を開いたときのまま残り、PR に main を取り込んだ後などに、base に
+#   後から入った変更 (NO_IFTTT= の commit も) を PR の変更として数え、検査ごと飛んだり片方だけの変更を通したりする
+# - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。python3 (ubuntu の image にあるもの) と git だけで動く
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ifchange:
+    name: 印の書き方と、片方だけの変更
+    runs-on: ubuntu-latest
+    # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # ${{ … }} は run: に直に埋めず env: で渡す。push・手動の run では BASE が空になり、書き方の検査だけを流す。PR で起点を引けなければ
+      # (checkout が origin/<branch> を作らなかったなど)、黙って書き方だけにせず落とす
+      - name: check_ifchange.py
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          if [ -n "${BASE}" ]; then
+            if ! git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
+              echo "::error::PR の起点 ${BASE} が引けない (checkout の fetch-depth: 0 で origin/<base の branch> を取る)"
+              exit 1
+            fi
+            echo "起点: ${BASE} ($(git rev-parse --short "${BASE}"))"
+            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base "${BASE}"
+          else
+            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py
+          fi

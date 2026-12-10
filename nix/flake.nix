@@ -736,7 +736,8 @@
           # pane の印・RUSTUP_TOOLCHAIN) を外して、ほかの env (hc が読む HERDR_RELEASES_URL も) を残すことを確かめる。配布物は Linux だけ
           herdr-core-test = pkgs.callPackage ./pkgs/herdr-core { };
           # gitViaGh.enable のホストの包み (lib/git-via-gh.nix の組を core の env に足す)。installCheck が、組の無い env には 0 から足し、
-          # 前からある GIT_CONFIG_* の後ろへ連番で足し、同じ組は重ねないことを確かめる
+          # 前からある GIT_CONFIG_* の後ろへ連番で足し、同じ組は重ねないことを確かめる。hc が login の環境を取り込むときの名前
+          # HC_LOGIN_CAPTURE が本物の binary にあるかと、その取り込みで組を出す login-git-config の sh・fish の形も見る
           herdr-core-git-via-gh-test = pkgs.callPackage ./pkgs/herdr-core {
             gitConfig = import ./lib/git-via-gh.nix;
           };

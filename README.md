@@ -8,7 +8,7 @@ Nix home-manager で配置する。リポジトリ本体は `~/ghq/github.com/po
 | --- | --- |
 | [`nix/`](./nix/README.md) | home-manager の flake と `setup.sh`。対象は Linux / macOS / WSL |
 | [`win/`](./win/README.md) | Windows 側のアプリの設定（Orca など）。WSL の `~/dotfiles/setup --update` が `/mnt/c` へコピーして配る。新しい Windows で最初に流す bootstrap（[`win/bootstrap/Install-Bootstrap.ps1`](./win/README.md#bootstrap-新しい-windows-で最初に流す)。WSL は要らない。既定の形は gh にログインせず public な dotfiles だけで動き、`-Gh` で gh の導入とログインを足し、`-Private` で pollenjp の private な repo も使う）と、Windows の側で確かめて揃える Rust の runner（[`win/runner/`](./win/README.md#runner-windows-の側で確かめて揃える)。PowerShell の `dotfiles check`・`dotfiles apply`）もここ |
-| [`CLAUDE.md`](./CLAUDE.md) | この repo で作業する Claude Code への決まり（設計の文書の置き場・PR と commit に書くもの） |
+| [`CLAUDE.md`](./CLAUDE.md) | この repo で作業する agent（Claude Code・Antigravity・Codex CLI）への決まり。本文は [`AGENTS.md`](./AGENTS.md)（`CLAUDE.md` はそれを読み込む 1 行）。PR を出す前に流す review の skill は `.claude/skills/pjp-dotfiles-ref-review/` |
 
 決めたことと、その理由の記録（ADR）と設計の文書（spec・実装計画）は、この repo（public）には置かず、private な
 [pollenjp/dotfiles-private](https://github.com/pollenjp/dotfiles-private) の `docs/` に置く（[`CLAUDE.md`](./CLAUDE.md)）。

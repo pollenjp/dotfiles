@@ -47,6 +47,15 @@ $show = @(
     '0.1.9'
 )
 
+# 固定した版: Linux の T3 Code (repo の nix/pkgs/t3-code/default.nix の version) と同じ版にそろえる (-Version の説明)
+Test-Case '-Version の既定値は、Linux の nix/pkgs/t3-code/default.nix の version と同じ' 'True' {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Install-T3Code.ps1'), [ref]$null, [ref]$null)
+    $default = ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
+    $nix = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../nix/pkgs/t3-code/default.nix'))
+    $m = [regex]::Match($nix, '(?m)^\s*version = "([^"]+)";')
+    $m.Success -and ($m.Groups[1].Value -ceq $default)
+}
+
 # ConvertTo-T3CodeVersion
 Test-Case 'X.Y.Z の形を読む' $V { ConvertTo-T3CodeVersion -Text $V }
 Test-Case '前後の空白を落とす' $V { ConvertTo-T3CodeVersion -Text "  $V `r" }

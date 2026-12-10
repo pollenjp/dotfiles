@@ -18,6 +18,9 @@
 #     sha256 で落とす
 #   - dotfiles.agents.gitViaGh.enable (既定 true) なら、package の包みに lib/git-via-gh.nix の組を渡す (core の env に足す)。false なら
 #     渡さない (包みは組を足さない)。組を足す包みの振る舞いは checks の herdr-core-git-via-gh-test (build の installCheck)
+#   - gitViaGh.enable なら、~/.profile (programs.bash.profileExtra) と config.fish の login の初期化 (programs.fish.loginShellInit) に、
+#     HC_LOGIN_CAPTURE (hc が login の環境を取り込む shell) のときだけ package の login-git-config を読む行がある。false なら無い。
+#     ビルド時 (Linux だけ) に、その足し分を bash と fish で読み、HC_LOGIN_CAPTURE のあるときだけ組が env に入ることを見る
 #   - enable = false なら、package もリンクも置かない
 #   - macOS では all でも既定で入らない (環境の条件)。enable = true にすると assertion で評価が止まる (公式の Linux 版しか入れない)。module の
 #     assertion は Linux でだけ通り、message は Linux のホストだけと言う
@@ -147,6 +150,20 @@ let
           p.gitConfig == [ ] && !(lib.hasInfix "GIT_CONFIG" p.installPhase);
       }
       {
+        name = "gitViaGh.enable (既定) なら、~/.profile と config.fish の login の初期化に、HC_LOGIN_CAPTURE のときだけ login-git-config を読む行がある";
+        ok =
+          lib.hasInfix "HC_LOGIN_CAPTURE" byDefault.programs.bash.profileExtra
+          && lib.hasInfix "/libexec/herdr-core/login-git-config sh" byDefault.programs.bash.profileExtra
+          && lib.hasInfix "set -q HC_LOGIN_CAPTURE" byDefault.programs.fish.loginShellInit
+          && lib.hasInfix "/libexec/herdr-core/login-git-config fish" byDefault.programs.fish.loginShellInit;
+      }
+      {
+        name = "gitViaGh.enable = false なら、login の初期化に組を足す行を置かない";
+        ok =
+          !(lib.hasInfix "HC_LOGIN_CAPTURE" noGitViaGh.programs.bash.profileExtra)
+          && !(lib.hasInfix "HC_LOGIN_CAPTURE" noGitViaGh.programs.fish.loginShellInit);
+      }
+      {
         name = "enable = false なら、package もリンクも、消す activation も置かない";
         ok =
           herdrCores disabled == [ ]
@@ -176,7 +193,38 @@ let
 in
 assert lib.assertMsg (failed == [ ])
   "herdr-core-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
-pkgs.runCommand "herdr-core-state" { } ''
-  echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
-  touch $out
-''
+pkgs.runCommand "herdr-core-state" { } (
+  ''
+    echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  ''
+  # 既定の設定の ~/.profile の足し分を bash で、config.fish の login の初期化の足し分を fish で読み、HC_LOGIN_CAPTURE のあるときだけ
+  # gitViaGh の組が env に入ることを見る (login-git-config の振る舞いそのものは checks の herdr-core-git-via-gh-test)
+  + lib.optionalString isLinux ''
+    printf '%s' ${lib.escapeShellArg byDefault.programs.bash.profileExtra} >profile-extra.sh
+    printf '%s' ${lib.escapeShellArg byDefault.programs.fish.loginShellInit} >login-init.fish
+    seen() {
+      local shell=$1
+      shift
+      case $shell in
+        bash) env -i PATH="$PATH" "$@" ${lib.getExe pkgs.bash} --noprofile --norc -c '. ./profile-extra.sh; printf "%s" "''${GIT_CONFIG_COUNT-none}"' ;;
+        fish) env -i PATH="$PATH" HOME="$TMPDIR" "$@" ${lib.getExe pkgs.fish} --no-config -c 'source ./login-init.fish; set -q GIT_CONFIG_COUNT; and printf "%s" $GIT_CONFIG_COUNT; or printf none' ;;
+      esac
+    }
+    for shell in bash fish; do
+      got=$(seen "$shell" HC_LOGIN_CAPTURE=/x/herdr-core)
+      if [[ $got != ${toString (builtins.length (import ../lib/git-via-gh.nix))} ]]; then
+        echo "herdr-core-state: $shell の login の初期化が、HC_LOGIN_CAPTURE のあるときに組を足さない (GIT_CONFIG_COUNT=$got)" >&2
+        exit 1
+      fi
+      got=$(seen "$shell")
+      if [[ $got != none ]]; then
+        echo "herdr-core-state: $shell の login の初期化が、HC_LOGIN_CAPTURE の無いときにも組を足した (GIT_CONFIG_COUNT=$got)" >&2
+        exit 1
+      fi
+      echo "ok   $shell の login の初期化は、HC_LOGIN_CAPTURE のあるときだけ gitViaGh の組を足す"
+    done
+  ''
+  + ''
+    touch $out
+  ''
+)

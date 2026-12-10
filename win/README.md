@@ -3410,7 +3410,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる)) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
-固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.18・core 0.1.22) の 1 か所で決める。app の版と windows-x86_64 の sha256、
+固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.18・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
 core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持ち、Windows へは manifest が `herdr-releases.json` として
 `Install-HerdrApp.ps1` の隣に配る。Linux のホストの herdr-core (home-manager) も同じ版で入る ([後述](#server-側の-herdr-core-hc))。公開から 7 日たった
 版を、PR で上げる。
@@ -3529,8 +3529,10 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    generation) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
-   `nix build ./nix#checks.x86_64-linux.herdr-core-test` (Linux の build と `hc --version`) を流して PR を出す (CI の `version` の job が、書いた版の
-   成果物と manifest が合うかを target ごとに確かめる)
+   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test` (Linux の build と `hc --version`。
+   gitViaGh の包みのほうは、hc が login の環境を取り込むときの名前 `HC_LOGIN_CAPTURE` が本物の binary にあるかも見る。
+   [`nix/README.md`「hc の core の env と hc の子の PATH」](../nix/README.md#hc-の-core-の-env-と-hc-の子の-path)) を流して PR を出す (CI の `version` の
+   job が、書いた版の成果物と manifest が合うかを target ごとに確かめる)
 5. merge したら、Windows で `dotfiles --self-update apply` を流す。フィードが新しい版に書き換わり、`-IfMissing` が app と core を上げる (署名と
    sha256 を確かめてから。動いている app は置き場所の rename で入れ替わり、再起動で新しい版になる)。開いている app も、1 時間以内にフィードの版へ
    上がる。Linux のホストでは、`~/dotfiles/setup --self-update --update` (home-manager の switch) が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。

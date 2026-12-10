@@ -5872,9 +5872,11 @@ Windows は `win/herdr-app/Install-HerdrApp.ps1` が入れる ([`win/README.md`]
 
 ### hc の core の env と hc の子の PATH
 
-hc の core は、立てた hc の process の env を写して動き (Linux では systemd の user の transient unit `hc-serve-*`・`hc-hold-*`)、hc の子
-(端末と `hc exec` のコマンド) をその env で起こす。SSH で立った Linux の core は、アカウントの shell の非対話の login 環境を 1 回読んで使う
-(`hc --skill` の「Status, recovery, and cleanup」)。`--via` の machine は、`--via` のコマンドが login のシェルなら同じになる (Windows の hc が
+hc の core は、立ったときの env で動き (Linux では systemd の user の transient unit `hc-serve-*`・`hc-hold-*`)、hc の子
+(端末と `hc exec` のコマンド) をその env で起こす。hc 0.1.23 から、止まった core を暗黙に起こすとき (`hc ls`・`hc run`・`herdr-core connect`
+など) は、呼んだ process の env を捨て、HOME・SHELL・`HC_SESSION` などの決まった名前だけを種に、アカウントの shell の非対話の login 環境を
+読んで使う。明示の起動 (`hc server start`・`hc server restart --fresh`) は、打ったシェルの env を写す (0.1.22 までは、どの起動も呼んだ
+process の env を写し、SSH で立った Linux の core だけが login 環境を 1 回読んでいた。`hc --skill` の「Status, recovery, and cleanup」)。`--via` の machine は、`--via` のコマンドが login のシェルなら同じになる (Windows の hc が
 `wsl.exe -d example-wsl --cd ~ -e bash -lc` でつなぐ example-wsl の形)。hc の手引きの例の `--via 'wsl.exe -d <distro> -e sh -c'` で足した machine は login の
 環境を読まないので、`bash -lc` で足し直す。
 
@@ -5897,9 +5899,14 @@ hc の core は、立てた hc の process の env を写して動き (Linux で
   gh の credential helper) を `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` で core の env に足す (`pkgs/herdr-core/default.nix` の「GitHub を
   gh の資格情報 (HTTPS) で通す組」)。Claude の会話の env (settings.json) の組は `hc exec`・`hc run` の子に付かないので、ハブが
   `hc exec --on <machine>` で打つ素の `git fetch` が、remote が `git@github.com:` のままの repo で SSH に出て 1Password の確認の窓を出していた
-  - 入口の包みで足すので、SSH 先の core (`herdr-core connect`) にも手元の WSL の core (`wsl.exe … bash -lc`) にも、対話のシェルの最初の hc
-    から立った core にも入る。login の環境の全体 (hm-session-vars) には書かない (core の外の login のシェル・cron・ほかの道具の git は
-    今までどおり)
+  - 入口の包みで足すので、明示の起動の core と、0.1.22 までの core (SSH 先の `herdr-core connect`・手元の WSL の `wsl.exe … bash -lc`・
+    対話のシェルの最初の hc から立ったもの) に入る。login の環境の全体 (hm-session-vars) には書かない (core の外の login のシェル・cron・
+    ほかの道具の git は今までどおり)
+  - 0.1.23 からの暗黙の起動は、包みの足した env を種に入れないので、包みだけでは組が落ちる。`home/modules/herdr-core.nix` が、~/.profile
+    (bash・sh の login) と config.fish の login の初期化に、hc の取り込みの shell (`HC_LOGIN_CAPTURE` がある) のときだけ package の
+    `libexec/herdr-core/login-git-config` で同じ組を足す行を置く (`pkgs/herdr-core/default.nix` の「hc が login の環境を取り込むときの組」)。
+    ほかの login のシェルには足さない。`HC_LOGIN_CAPTURE` は hc の内部の名前なので、checks の `herdr-core-git-via-gh-test` が本物の
+    binary にその名前があるかを見る (版を上げる PR の CI で落ちる。落ちたら hc の取り込みの形を読み直し、足し方を合わせる)
   - core が立てる端末 (herdr-app でユーザーが開く shell・子の Claude) にも引き継がれる。ユーザーが herdr-app の端末で打つ素の
     `git push` も gh の HTTPS で GitHub へ出る (GitHub 以外の remote と ssh のホスト別名は今までどおり ssh)。署名の設定は入れないので、
     commit の署名は変わらない
@@ -6018,7 +6025,7 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 | `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
 | `check` | flake check (aarch64-darwin) | macos-latest | push / PR | aarch64-darwin のビルド |
 | `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
-| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
+| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → git が追う `rust-toolchain.toml` の `channel` がどれも同じか → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
 | `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
 
@@ -6039,6 +6046,10 @@ workflow `.github/workflows/winget-versions.yml` が週 1 回と PR で確かめ
 git が追う `Cargo.lock` の既知の脆弱性は、別の workflow `.github/workflows/cargo-lock-vulns.yml` が、`Cargo.lock`・`Cargo.toml`・受け入れ・
 `nix/flake.lock` を変える PR と main への push、毎朝 6:17 (JST) の定期実行で確かめる (`check-cargo-lock-vulns.sh`。
 [前述](#cargolock-の既知の脆弱性-osv-scanner))。
+
+文字で結ばれた所に付けた印 (`<name>.LINT.IfChange`・`<name>.LINT.ThenChange`) は、別の workflow `.github/workflows/ref-review.yml` が、
+すべての PR と main への push で確かめる (repo の skill `pjp-dotfiles-ref-review` の `check_ifchange.py`。印の書き方と、PR で片方の塊
+だけを変えていないか。決まりは repo の root の `AGENTS.md` の「コメント」「review」)。
 
 ## 検証
 

@@ -9,6 +9,7 @@
 #
 #   - 表: パッケージ ID は x-motemen.ghq (版の知らせが読む $packageId の行)、ghq.exe は ghq_windows_amd64 の下 (無ければ置き場所の下を探す。
 #     arm64 の ghq_windows_arm64 も)。MSI は見ない
+#   - CI (.github/workflows/win-runner.yml) が pjp-ghq-pull のテストのために落とす ghq の zip の版が、-Version の既定値と同じ
 #   - ghq.exe --version の出力 (ghq version <版> (rev:…)) から版を拾い、winget show --versions の版の行だけを新しい順に拾う
 #   - install には --installer-type portable を付け、change は uninstall → install。取得だけを確かめる winget download も portable を名指しする
 #   - PATH で引かれる ghq (winget の置き場所の ghq_windows_amd64・WinGet\Links なら winget のもの。go install のもの・置き場所の直下は other)
@@ -83,6 +84,14 @@ Test-Case 'パッケージ ID は $packageId の行 (版の知らせが読む)' 
 Test-Case '名前・関数・PATH で引く名前・README の節' 'ghq|Install-Ghq|ghq|ghq・fzf' { "$($T.Name)|$($T.Command)|$($T.CommandName)|$($T.Readme)" }
 Test-Case 'ghq.exe は ghq_windows_amd64 の下。無ければ置き場所の下を探す' 'ghq_windows_amd64\ghq.exe True ghq.exe' { "$($T.ExePath) $($T.ExeSearch) $($T.ExeName)" }
 Test-Case 'MSI は見ない・portable を名指しする' 'True portable' { "$($null -eq $T.Msi) $($T.InstallerType)" }
+# CI の .github/workflows/win-runner.yml は、pjp-ghq-pull のテストのために ghq の公式の zip を版と sha256 で固定して落とす。版は -Version の既定値と同じ
+Test-Case '.github/workflows/win-runner.yml が落とす ghq の zip は、-Version の既定値の版 (上げたら zip の sha256 も直す)' 'True' {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Install-Ghq.ps1'), [ref]$null, [ref]$null)
+    $default = ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
+    $yml = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../.github/workflows/win-runner.yml'))
+    $m = [regex]::Matches($yml, 'x-motemen/ghq/releases/download/v([0-9][0-9.]*)/ghq_windows_amd64\.zip')
+    ($m.Count -eq 1) -and ($m[0].Groups[1].Value -ceq $default)
+}
 
 # ghq.exe --version の出力から版を拾う
 function Get-Version { param([string[]]$Lines) Get-PortableVersionFromOutput -Lines $Lines -Pattern $T.VersionPattern }
