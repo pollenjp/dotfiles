@@ -6082,7 +6082,7 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
 
 - 作るのは runner の手順 `orca-hub` (order 98)。`hc-hub` と同じく、手順 `pjp-tools` が置いた公開の `pjp-hub.exe` で
   `check --dir %USERPROFILE%\o --flavor orca` を見て、差があれば `init --dir %USERPROFILE%\o --flavor orca` を打つ。雛形は
-  `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md と hook。hook は guard だけ)、`git config pjp.hub.skill` は `pjp-orca-hub`
+  `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore。hook は guard だけ)、`git config pjp.hub.skill` は `pjp-orca-hub`
 - on になるのは `windowsOrca` と `herdrHub` の両方が on のホスト (`pjp-orca-hub` は土台の skill `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
   `herdrHub` のホストにだけ置く。skill `pjp-orca-hub` を置くのも同じ 2 つが on のホスト)
 - **Orca への登録は人がする** (一度だけ): Orca の画面の Add Project で `%USERPROFILE%\o` を開く (Orca の端末なら

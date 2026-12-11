@@ -67,6 +67,11 @@ impl T {
         self.git(d, &["config", "--local", "--get", key])
     }
 
+    /// HEAD の commit の message の 1 行目。
+    fn subject(&self, d: &Path) -> String {
+        self.git(d, &["log", "-1", "--format=%s"])
+    }
+
     fn row_name(&self, d: &Path) -> String {
         self.config(d, "pjp.devtracker.repo")
     }
@@ -111,6 +116,16 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// init の commit の message (HEAD の 1 行目 `subject`) が `want` で、出力の「commit した:」の行もその字で終わる。
+fn assert_committed_as(out: &str, subject: &str, want: &str) {
+    assert_eq!(subject, want);
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("commit した: ") && l.ends_with(want)),
+        "{out}"
+    );
+}
+
 // ---- 作る
 
 #[test]
@@ -131,6 +146,12 @@ fn makes_a_hub_from_nothing() {
     assert!(
         o.contains("git config pjp.hub.skill = pjp-hc-hub を付けた"),
         "{o}"
+    );
+    // commit の message は作り済みの ~/h の commit と同じ字 (hc の字は変えない)
+    assert_committed_as(
+        &o,
+        &t.subject(&t.hub),
+        "pjp-hc-hub の pjp hub init でハブの決まりのファイルを書く",
     );
     // 作り済みの worktree は直さない、と添える
     assert!(o.lines().last().unwrap().contains("worktree"), "{o}");
@@ -660,6 +681,12 @@ fn orca_flavor_makes_home_o_with_its_templates() {
         "{}",
         stdout(&out)
     );
+    // commit の message の頭は Orca のハブの skill
+    assert_committed_as(
+        &stdout(&out),
+        &t.subject(&o),
+        "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
+    );
     assert!(!t.hub.exists(), "~/h は作らない");
     // Orca のハブの hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
     let v = settings_of(&o);
@@ -685,9 +712,14 @@ fn orca_flavor_with_a_dir_writes_that_dir() {
     // 雛形を試す一時ディレクトリ (pjp hub init --flavor orca --dir <一時ディレクトリ>)。行の名前はそのディレクトリの字
     let t = T::new("orca-dir");
     let d = t.sb.root.join("try-o");
-    t.made(&["--flavor", "orca", "--dir", &s(&d)]);
+    let out = t.made(&["--flavor", "orca", "--dir", &s(&d)]);
     assert_eq!(t.row_name(&d), s(&d));
     assert_eq!(t.config(&d, "pjp.hub.skill"), "pjp-orca-hub");
+    assert_committed_as(
+        &stdout(&out),
+        &t.subject(&d),
+        "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
+    );
     let agents = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
     if cfg!(windows) {
         assert!(agents.contains(&format!("`{}`", s(&d))), "{agents}");

@@ -94,7 +94,7 @@ pjp hub init --flavor orca                           ~/o を作る・雛形と�
 pjp hub init --flavor orca --dir '<一時ディレクトリ>'    雛形を試す
 ```
 
-- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md と hook)。CLAUDE.md・.gitignore は `~/h` と同じ。
+- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore)。CLAUDE.md は `~/h` と同じ。
   hook は guard だけ (答え待ちの印の hook は無い)。private な足し分の雛形の重ね (skillOverrides) は `~/h` と同じく重ねる
 - `pjp.hub.skill` が `pjp-hc-hub` の `~/h` には `--flavor orca` を、`pjp-orca-hub` の `~/o` には `--flavor` なし (hc) を打っても、
   何も書かずに止まる (ほかの種類のハブ。正しい `--flavor` を添える)

@@ -153,6 +153,22 @@ fn in_an_old_herdr_hub() {
         "{old}"
     );
     assert!(line(&o, "--  雛形:").contains("旧 herdr"), "{o}");
+
+    // Orca の会話では、移す先は Orca のハブ (init に --flavor orca を渡したときの案内と同じ)
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&hub)
+        .env("PATH", path_with_git_only(&sb))
+        .env("ORCA_WORKTREE_ID", "r1::w");
+    let in_orca = stdout(&c.output().unwrap());
+    let old = line(&in_orca, "!!  ハブ:");
+    assert!(
+        old.contains(&format!(
+            "Orca のハブにするなら git -C {root} config pjp.hub.skill pjp-orca-hub を付けて pjp hub init --flavor orca --dir {root} を打つ"
+        )),
+        "{in_orca}"
+    );
+    // (一時ディレクトリの名前に pjp-hc-hub が入るので、skill の値の形で見る)
+    assert!(!old.contains("pjp.hub.skill pjp-hc-hub"), "{in_orca}");
 }
 
 #[test]

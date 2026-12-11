@@ -11,6 +11,6 @@
 - ハブの中にも repo の中にも、ファイルを作らない。作業用のファイルは scratchpad に置く (ファイル書き込み道具は hook の
   `pjp hub guard` が止める。PowerShell や Bash で書いても同じ決まり)
 
-このファイルは `pjp-hc-hub` の `pjp hub init --flavor orca` が書いた (dotfiles の Windows の runner の手順 orca-hub が打つ)。直すときは
+このファイルは `pjp-orca-hub` の `pjp hub init --flavor orca` が書いた (dotfiles の Windows の runner の手順 orca-hub が打つ)。直すときは
 dotfiles の雛形 (`nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/AGENTS.md`) を直す。merge の後に dotfiles の runner が
 `pjp hub init --flavor orca` を打ち直すと、ここに写る。

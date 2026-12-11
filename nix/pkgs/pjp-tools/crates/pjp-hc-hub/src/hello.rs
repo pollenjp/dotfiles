@@ -354,13 +354,19 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
     let r = short(&root);
     let line = match (flavor, skill.as_deref()) {
         (None, None) => {
-            // 旧 herdr のハブは pjp hub init も書き換えずに止まる (init.rs)。移すなら設定を付けてから、main の checkout で打つ
-            let hc = Flavor::Hc.skill();
+            // 旧 herdr のハブは pjp hub init も書き換えずに止まる (init.rs)。移すなら設定を付けてから、main の checkout で打つ。
+            // 移す先は会話の形のハブの種類 (Orca の会話なら Orca のハブ。init の --flavor の案内と同じ)
+            let to = form.flavor();
+            let (name, flag) = match to {
+                Flavor::Hc => ("hc 版のハブ", String::new()),
+                Flavor::Orca => ("Orca のハブ", format!(" --flavor {}", to.name())),
+            };
+            let skill = to.skill();
             Line::new(
                 Mark::Warn,
                 LABEL,
                 format!(
-                    "{r} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)。旧 herdr はやめた。hc 版のハブにするなら git -C {r} config {SKILL_KEY} {hc} を付けて pjp hub init --dir {r} を打つ"
+                    "{r} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)。旧 herdr はやめた。{name}にするなら git -C {r} config {SKILL_KEY} {skill} を付けて pjp hub init{flag} --dir {r} を打つ"
                 ),
             )
         }

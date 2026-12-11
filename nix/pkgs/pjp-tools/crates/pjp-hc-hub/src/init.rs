@@ -17,8 +17,8 @@
 //! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`・`~/o`。別の値が付いていれば変えない。ハブの
 //!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill <種類の skill>`
 //!    (`pjp-hc-hub`・`pjp-orca-hub`)
-//! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する。外に出さない repo なので署名せず、
-//!    全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
+//! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する (message の頭は種類の skill)。外に出さない repo
+//!    なので署名せず、全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
 //!
 //! `--check` (`pjp hub check`) は何も書かずに差を出し、差があれば終了コード 1。
 
@@ -36,7 +36,6 @@ use crate::templates::{self, Context, Template};
 pub const ROW_KEY: &str = "pjp.devtracker.repo";
 /// どの skill のハブかを持つ設定 (値は [`Flavor::skill`])。
 pub const SKILL_KEY: &str = "pjp.hub.skill";
-const COMMIT_MESSAGE: &str = "pjp-hc-hub の pjp hub init でハブの決まりのファイルを書く";
 /// git の名前とメールが決まらないマシンで、commit に使う名前とメール (ハブは外に出さない repo)。
 const FALLBACK_NAME: &str = "pjp hub init";
 const FALLBACK_EMAIL: &str = "pjp-hub@localhost";
@@ -467,8 +466,9 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
     match staged.code {
         Some(0) if !staged.timed_out => println!("commit するものは無い"),
         Some(1) if !staged.timed_out => {
-            // パスを渡して 3 つだけを commit する (ほかに stage されたものは入れない)。署名と同じく、全体の hook
+            // パスを渡して雛形のファイルだけを commit する (ほかに stage されたものは入れない)。署名と同じく、全体の hook
             // (core.hooksPath の pre-commit など) でも止めない (外に出さない repo に、雛形だけを commit する)
+            let message = commit_message(s.flavor);
             let mut commit: Vec<&str> = LF_INDEX.to_vec();
             commit.extend(["-c", "commit.gpgsign=false"]);
             let fallback = !has_identity(git, hub);
@@ -477,7 +477,7 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
             if fallback {
                 commit.extend(["-c", name.as_str(), "-c", email.as_str()]);
             }
-            commit.extend(["commit", "-q", "--no-verify", "-m", COMMIT_MESSAGE, "--"]);
+            commit.extend(["commit", "-q", "--no-verify", "-m", message.as_str(), "--"]);
             commit.extend(&rels);
             run_git(git, hub, &commit)?;
             let head = git
@@ -505,6 +505,15 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
         println!("{}: 差は無い", hub.display());
     }
     Ok(0)
+}
+
+/// 種類 `flavor` のハブに雛形を commit するときの message (頭は種類の skill)。hc の字は前の版から変えない (作り済みの `~/h` の
+/// commit の字と揃える)。
+fn commit_message(flavor: Flavor) -> String {
+    format!(
+        "{} の pjp hub init でハブの決まりのファイルを書く",
+        flavor.skill()
+    )
 }
 
 /// git の名前とメールが決まるか (決まらないと commit が落ちる)。
