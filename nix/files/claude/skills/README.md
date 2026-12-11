@@ -88,7 +88,7 @@ description: >-
    `<!-- @end -->` で閉じる（条件は 1 つ。今は 1Password を使うか (Linux は `dotfiles.onePassword.enable`、Windows はホストの値の
    `[tools] onePassword`) だけ）。`@host` のブロックに `@elif-agent` は書けず、`@agent` と `@host` は入れ子にできない（並べて書く）。
    frontmatter の `description:` の折り返しの中にも、字下げして書ける（行の頭の空白は読み飛ばす）。共通指示
-   （`nix/files/agents/INSTRUCTIONS.md`）にも書ける。どの host にも要らない語で、片方の文を膨らませない。
+   （`nix/files/agents/INSTRUCTIONS.md`）にも書ける。使いどころは下の「host で要る文だけを配る」。
 3. **正本ディレクトリ参照 (`@SKILL_DIR@`)**:
    `SKILL.md` と `references/**/*.md` 内の `@SKILL_DIR@`（fenced code block 内も含む）は、
    正本ディレクトリの絶対パス（`/` 区切り・末尾 `/` なし）へ展開される。`~/.claude/skills/<名前>` を直書きしない。
@@ -98,6 +98,27 @@ description: >-
    `@SKILL_DIR@/scripts/x.sh` と書く。`nix/scripts/check-skill-dir-refs.sh` が CI の `lint` ジョブで見つけて落とす。
    見ないのは skill の直下のファイル（`flake.nix`・`package.json` など。repo で直す手順の中で書くことが多い）で、
    配り先で開く・写すときは同じく `@SKILL_DIR@/flake.nix` と書く。
+
+### host で要る文だけを配る
+
+skill と共通指示は、その host で要る文だけを配る。host の状態（道具の switch）で要らない手順・例外・説明は、実行時に控えを
+読ませて分岐させず、`@host` の条件ブロックで render の時に落とす。両方の host の文を 1 つにまとめて「〜の host では…」と
+書き足すと、どの host でも文が膨らむ（`pjp-secrets` は 1Password の無い host の分を足して 455 行が 517 行になり、出し分けて
+455 行と 61 行になった）。
+
+- 片方の host の文は、その host の読み手にだけ向けて書く（もう片方の host の話や見分け方を書かない）
+- 出し分けたら、どの host の文も前より長くなっていないかを、配る形で比べる（`--host` は on なら `onePassword`、off なら `''`）
+
+  ```sh
+  f=nix/files/claude/skills/<名前>/SKILL.md; r='bash nix/scripts/agent-render.sh render --agent claude'
+  git show origin/main:"$f" | $r --host onePassword - | wc -lc               # 前
+  for h in onePassword ''; do $r --host "$h" "$f" | wc -lc; done             # on・off
+  ```
+
+- 条件の名前を足すとき（今は `onePassword` だけ）: render の 3 実装（`agent-render.sh` の `normalize_host` と awk の `parse_host`・
+  `agent-render.nix` の `hostFeatures`・`agent_render.rs` の `Host`）、値を渡す所（`claude.nix`・`agy.nix`・`codex.nix` の `renderHost`、
+  `agent-render.sh host-features` が読む `group.json` の `tools`、runner の `Host::of`）、on・off を回して展開する所（`agent-render.sh check`・
+  `check-claude-frontmatter.sh`）を直し、試験（`agent_render.rs`・`nix/tests/agent-render.test.sh`・`claude_parity.rs`）を広げる
 
 追加したら（frontmatter を直したときも）、frontmatter と条件ブロック・`@SKILL_DIR@` の参照を確かめてから適用する。
 
