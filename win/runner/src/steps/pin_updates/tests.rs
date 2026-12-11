@@ -8,7 +8,8 @@
 //!   (終了コードに数えない)。GitHub は GraphQL の 1 回の問い合わせで読み、herdr-app と herdr-core の出た日は HEAD の Last-Modified
 //! - 出た日: winget-pkgs に載った日 (7 日前の commit の木にあるか)・GitHub の release (openssh は asset の MSI、git は v<X.Y.Z>.windows.<N>、
 //!   claude-code・gh は v<X.Y.Z>。draft・出た時刻の無い release は数えず、同じ鍵は早く出た方)・herdr の Last-Modified。境目はちょうど 7 日
-//! - 7 日たっていない版だけ・出た日の分からない版だけ (合う release が無い) なら知らせない。新しい版が無い・見送った版だけでも「無い」の 1 行で ✔
+//! - 7 日たっていない版だけ・出た日の分からない版だけ (合う release が無い) なら知らせない。新しい版が無い・見送った版だけでも「無い」の 1 行で ✔。
+//!   パッケージのディレクトリごと 7 日以内に載った (7 日前の木に無い。本物の API と同じく null と NOT_FOUND の誤りで答える) ときも ✔
 //! - herdr-app に 7 日たった見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版か
 //!   7 日たっていない版だけ・windowsHerdr が false なら添えない
 //! - 名前の on/off: windowsNtn・windowsClaudeCode・windowsHerdr (herdr-app・herdr-core)・windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy (既定は off) と、bootstrap の 4 つと
@@ -16,7 +17,8 @@
 //!   いつも on の Windows にしか無い手順で、bootstrap の clone の runner が流す)。問い合わせには on の名前だけが入る
 //! - 確かめられない名前はわけを添えて 1 行出して failed (ほかの名前の知らせる版は知らせる。わけは最初の名前のもの): 問い合わせの全体の失敗
 //!   (gh の stderr・JSON でない応答・上限を過ぎた。全部の名前)・別名だけの失敗 (その名前だけ。出た日の一覧の失敗は、見送っていない新しい版が
-//!   あるときだけ)・パッケージが無い・版のディレクトリが無い (pwsh の Preview だけも)・ps1 と見送りの一覧の誤り (問い合わせに入れない)
+//!   あるときだけ。NOT_FOUND のほかの誤りの付いた null も)・パッケージが無い (今の木の NOT_FOUND)・版のディレクトリが無い (pwsh の Preview だけも)・
+//!   ps1 と見送りの一覧の誤り (問い合わせに入れない)
 //! - winget-pkgs の版: 固定した版より新しい版を sort -V の古い順に、見送った版は理由つきで (知らせない)。版の形でないディレクトリ・ファイル・pwsh の
 //!   Preview は数えない。固定した版の形 (tailscale は X.Y.Z だけ)。見送りの一覧の BOM・CRLF・注釈・同じ版は初めの行
 //! - herdr-app・herdr-core: tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。見送った版は HEAD を
@@ -32,6 +34,8 @@
 //! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json と runner を、同じ作り物の winget-pkgs・release・tag・
 //!   成果物 (WSL には REST の答えに、runner には GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
 //!   たったか (WSL の age が 7 以上か) が同じ。確かめられなかったときは stderr の行 (repo のファイルの誤り) か、出た日の失敗が同じ
+//! - 同じ作り物で流した依存の更新の skill の口 (windows-pin-updates.sh --candidates --json --grace 7) の猶予 7 日の上げ先が、runner の知らせる版の
+//!   いちばん新しいものと同じ (確かめられない名前は、どちらも確かめられない)
 //! - 比べ方が sort -V と同じ
 
 use super::github::{self, Reply};
@@ -390,15 +394,20 @@ struct Net {
 }
 
 impl Net {
-    /// GraphQL の問い合わせに答える (本物と同じく、落ちた別名を null にして errors に足し、errors があれば終了コード 1 と stderr の 1 行)
+    /// GraphQL の問い合わせに答える (本物と同じく、落ちた別名を null にして errors に足し、errors があれば終了コード 1 と stderr の 1 行。
+    /// 木に無いパスの `file(path:)` と、無い repo は `type: NOT_FOUND`。`broken` の別名は type の無い誤り)
     fn graphql(&self, q: &str) -> Answer {
         if let Some(a) = &self.graphql {
             return a.clone();
         }
         let mut data = serde_json::Map::new();
         let mut errors: Vec<Value> = Vec::new();
-        let mut fail = |path: Vec<&str>, msg: &str| {
-            errors.push(json!({"type": "NOT_FOUND", "path": path, "message": msg}));
+        let mut fail = |path: Vec<&str>, kind: Option<&str>, msg: &str| {
+            let mut e = json!({"path": path, "message": msg});
+            if let Some(k) = kind {
+                e["type"] = json!(k);
+            }
+            errors.push(e);
         };
         if q.contains(WINGET_REPO) {
             let until = between(q, "history(until: \"", "\"")
@@ -420,16 +429,24 @@ impl Net {
                         .collect::<Vec<_>>()}}),
                     _ => Value::Null,
                 };
-                let (map, mut path) = if old {
+                let (map, mut epath) = if old {
                     (&mut node, vec!["winget", "object", "history", "nodes", "0"])
                 } else {
                     (&mut commit, vec!["winget", "object"])
                 };
+                epath.push(alias);
                 if let Some(msg) = self.broken.get(alias) {
                     map.insert(alias.to_string(), Value::Null);
-                    path.push(alias);
-                    fail(path, msg);
+                    fail(epath, None, msg);
                 } else {
+                    if value.is_null() {
+                        // 本物の API は、木に無いパスに NOT_FOUND の誤りを付ける
+                        fail(
+                            epath,
+                            Some("NOT_FOUND"),
+                            &format!("Could not resolve file for path '{path}'."),
+                        );
+                    }
                     map.insert(alias.to_string(), value);
                 }
             }
@@ -439,7 +456,7 @@ impl Net {
             match self.broken.get("winget") {
                 Some(msg) => {
                     data.insert("winget".into(), Value::Null);
-                    fail(vec!["winget"], msg);
+                    fail(vec!["winget"], None, msg);
                 }
                 None => {
                     data.insert("winget".into(), json!({"object": commit}));
@@ -450,18 +467,23 @@ impl Net {
             if alias == "winget" {
                 continue;
             }
-            let missing = format!("Could not resolve to a Repository with the name '{repo}'.");
-            let msg = self.broken.get(alias).cloned().or_else(|| {
-                let known = if alias.starts_with("r_") {
-                    self.releases.contains_key(&repo)
-                } else {
-                    self.tags.contains_key(&repo)
-                };
-                (!known).then(|| missing.clone())
-            });
-            if let Some(msg) = msg {
+            let known = if alias.starts_with("r_") {
+                self.releases.contains_key(&repo)
+            } else {
+                self.tags.contains_key(&repo)
+            };
+            if let Some(msg) = self.broken.get(alias) {
                 data.insert(alias.into(), Value::Null);
-                fail(vec![alias], &msg);
+                fail(vec![alias], None, msg);
+                continue;
+            }
+            if !known {
+                data.insert(alias.into(), Value::Null);
+                fail(
+                    vec![alias],
+                    Some("NOT_FOUND"),
+                    &format!("Could not resolve to a Repository with the name '{repo}'."),
+                );
                 continue;
             }
             let v = if alias.starts_with("r_") {
@@ -1028,6 +1050,15 @@ fn young_versions_are_not_notified() {
             .title
             .contains(&format!("出てから {GRACE_DAYS} 日以上たった"))
     );
+
+    // パッケージのディレクトリごと 7 日以内に載った (7 日前の木にディレクトリが無い。本物の API は null と NOT_FOUND の誤りを返す) なら、
+    // 確かめられないのでなく、どの版も 7 日たっていない
+    let mut w = World::new();
+    w.set_entries("ntn", vec![dir_ago("0.23.28", 3), dir_ago("0.23.29", 1)]);
+    let r = w.run(CHECK);
+    assert_eq!(r.outcomes.len(), 1, "{:?}", r.out);
+    assert_eq!(r.outcomes[0].kind, Kind::Ok);
+    assert_eq!(ages(&w.found("ntn")), vec![("0.23.29", Age::Young)]);
 
     // 境目: 7 日と 1 分前は知らせ、7 日の 1 分後 (6 日と 23 時間 59 分前) は知らせない (境目の時刻を渡して決める)
     let mut w = World::new();
@@ -2200,9 +2231,11 @@ fn graphql_query_and_reply() {
             "winget": {"object": {
                 "w_ntn": {"object": {"entries": [{"name": "0.23.29", "type": "tree"}, {"name": "x.yaml", "type": "blob"}]}},
                 "w_gone": null,
+                "w_missing": null,
+                "w_mixed": null,
                 "w_bad": null,
                 "w_file": {"object": {}},
-                "history": {"nodes": [{"o_ntn": {"object": {"entries": [{"name": "0.23.28", "type": "tree"}]}}, "o_new": null}]}
+                "history": {"nodes": [{"o_ntn": {"object": {"entries": [{"name": "0.23.28", "type": "tree"}]}}, "o_new": null, "o_missing": null, "o_bad": null}]}
             }},
             "r_gh": {"releases": {"nodes": [{"tagName": "v2.104.0", "publishedAt": "2026-12-01T00:00:00Z", "isDraft": false,
                 "releaseAssets": {"nodes": [{"name": "a.msi"}]}}]}},
@@ -2211,7 +2244,12 @@ fn graphql_query_and_reply() {
             "t_herdr_core": {"refs": {"pageInfo": {"hasNextPage": true, "endCursor": null}, "nodes": []}}
         },
         "errors": [
+            {"type": "NOT_FOUND", "path": ["winget", "object", "w_missing"], "message": "Could not resolve file for path 'm'."},
+            {"type": "NOT_FOUND", "path": ["winget", "object", "w_mixed"], "message": "Could not resolve file for path 'x'."},
+            {"type": "SERVICE_UNAVAILABLE", "path": ["winget", "object", "w_mixed"], "message": "w_mixed の誤り"},
             {"path": ["winget", "object", "w_bad"], "message": "w_bad の誤り"},
+            {"type": "NOT_FOUND", "path": ["winget", "object", "history", "nodes", 0, "o_missing"], "message": "Could not resolve file for path 'm'."},
+            {"path": ["winget", "object", "history", "nodes", 0, "o_bad"], "message": "o_bad の誤り"},
             {"path": ["r_bad"], "message": "r_bad の誤り"}
         ]
     })
@@ -2222,6 +2260,12 @@ fn graphql_query_and_reply() {
         Some(vec!["0.23.29".to_string()])
     );
     assert_eq!(reply.winget_now("gone", "d").unwrap(), None);
+    // 木に無いパス (本物の API は NOT_FOUND の誤りを付ける) は、ディレクトリが無い。NOT_FOUND のほかの誤りもあれば読めない
+    assert_eq!(reply.winget_now("missing", "d").unwrap(), None);
+    assert_eq!(
+        reason_of(&reply.winget_now("mixed", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d を読めませんでした (gh api graphql): / Could not resolve file for path 'x'."
+    );
     assert_eq!(reply.winget_now("file", "d").unwrap(), Some(Vec::new()));
     assert_eq!(
         reason_of(&reply.winget_now("bad", "d").unwrap_err()),
@@ -2237,6 +2281,11 @@ fn graphql_query_and_reply() {
         ["0.23.28".to_string()].into_iter().collect()
     );
     assert!(reply.winget_old("new", "d").unwrap().is_empty());
+    assert!(reply.winget_old("missing", "d").unwrap().is_empty());
+    assert_eq!(
+        reason_of(&reply.winget_old("bad", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d (猶予の境目の commit) を読めませんでした (gh api graphql): / o_bad の誤り"
+    );
     assert_eq!(
         reply.releases("gh", "cli/cli").unwrap(),
         vec![github::Release {
@@ -2260,6 +2309,23 @@ fn graphql_query_and_reply() {
     assert!(
         reason_of(&reply.tags("herdr-core", "herdrdev/herdr-core").unwrap_err())
             .ends_with("続きがあるのに endCursor が無い")
+    );
+    // history が読めなければ、history の誤りだけをわけにする (ほかの名前の NOT_FOUND を混ぜない)
+    let hist = Reply::parse(
+        &json!({
+            "data": {"winget": {"object": {"w_x": null, "history": null}}},
+            "errors": [
+                {"type": "NOT_FOUND", "path": ["winget", "object", "w_x"], "message": "Could not resolve file for path 'x'."},
+                {"path": ["winget", "object", "history"], "message": "history の誤り"}
+            ]
+        })
+        .to_string(),
+        &[],
+        false,
+    );
+    assert_eq!(
+        reason_of(&hist.winget_old("ntn", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d (猶予の境目の commit) を読めませんでした (gh api graphql): / history の誤り"
     );
     // 7 日前より前の commit が無ければ、どの版も 7 日たっていない
     let none = Reply::parse(
@@ -2704,6 +2770,15 @@ exit "${rc}"
             .collect()
     }
 
+    /// runner が知らせる版 (見送っていない、猶予がたった版) のいちばん新しいもの
+    fn ripe_last(f: &Found) -> Option<String> {
+        f.newer
+            .iter()
+            .filter(|n| n.skipped.is_none() && n.age == Age::Ripe)
+            .map(|n| n.version.clone())
+            .next_back()
+    }
+
     /// WSL と runner を同じ作り物の GitHub (`Net`。WSL には REST の答えに、runner には GraphQL の答えに直す) と同じ repo のファイルで流す組
     struct Pw {
         _t: TempDir,
@@ -2718,7 +2793,7 @@ exit "${rc}"
     }
 
     impl Pw {
-        /// 作り物の repo に 2 つの script を写す
+        /// 作り物の repo に 3 つの script を写す
         fn new() -> Option<Pw> {
             if !bash::available() {
                 return None;
@@ -2751,7 +2826,11 @@ exit "${rc}"
             write_repo(&repo);
             let scripts = repo.join("nix").join("scripts");
             std::fs::create_dir_all(&scripts).unwrap();
-            for s in ["check-winget-version.sh", "check-herdr-app-version.sh"] {
+            for s in [
+                "check-winget-version.sh",
+                "check-herdr-app-version.sh",
+                "windows-pin-updates.sh",
+            ] {
                 std::fs::copy(
                     bash::repo_file(&format!("nix/scripts/{s}")),
                     scripts.join(s),
@@ -2897,8 +2976,18 @@ exit "${rc}"
             }
         }
 
-        /// WSL の check の口を流す (終了コードと、stdout の行と stderr の行)
+        /// WSL の check の口を流す (終了コードと、stdout の行と stderr の行。打った gh と curl は wsl.log に足す)
         fn wsl(&self, script: &str, args: &[&str]) -> (i32, Vec<String>, Vec<String>) {
+            self.wsl_logged(script, args, "wsl")
+        }
+
+        /// WSL の script を流す (打った gh と curl は `<log>.log` に足す)
+        fn wsl_logged(
+            &self,
+            script: &str,
+            args: &[&str],
+            log: &str,
+        ) -> (i32, Vec<String>, Vec<String>) {
             let path = format!("{}:{}", self.fake_bin.display(), self.sys_bin.display());
             let o = Command::new(self.sys_bin.join("bash"))
                 .arg(self.repo.join("nix/scripts").join(script))
@@ -2907,7 +2996,7 @@ exit "${rc}"
                 .env("HOME", &self.wsl_home)
                 .env("PATH", path)
                 .env("FAKE_DIR", self.fx())
-                .env("FAKE_LOG", self.root.join("wsl.log"))
+                .env("FAKE_LOG", self.root.join(format!("{log}.log")))
                 .env("FAKE_OLD", http_date_of(ago(30)))
                 .env("TMPDIR", self.root.join("tmp"))
                 .env("LC_ALL", "C.UTF-8")
@@ -2925,6 +3014,24 @@ exit "${rc}"
                 lines(&o.stdout),
                 lines(&o.stderr),
             )
+        }
+
+        /// 依存の更新の skill の口 (`windows-pin-updates.sh --candidates --json --grace 7 <名前>…`) の、名前ごとの (猶予 7 日の上げ先、
+        /// error が有るか)
+        fn candidates(&self, names: &[&str]) -> Vec<(Value, bool)> {
+            let mut args = vec!["--candidates", "--json", "--grace", "7"];
+            args.extend_from_slice(names);
+            // 打った curl を、check の口の突き合わせ (wsl.log) に混ぜない
+            let (rc, stdout, stderr) =
+                self.wsl_logged("windows-pin-updates.sh", &args, "candidates");
+            assert!(rc == 0 || rc == 2, "{rc}: {stderr:?}");
+            let v: Value = serde_json::from_str(&stdout.join("\n")).unwrap();
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| (i["targets"]["7"].clone(), !i["error"].is_null()))
+                .collect()
         }
 
         /// runner の `check_all` を、`net` の GraphQL の答えと偽の curl で流す (境目は今から 7 日前)
@@ -2967,6 +3074,7 @@ exit "${rc}"
             self.serve(net);
             let (rc, stdout, stderr) =
                 self.wsl("check-winget-version.sh", &["--json", "--dates", name]);
+            let (target, error) = self.candidates(&[name]).remove(0);
             match self.runner(net, &[name]).remove(0) {
                 Ok(f) => {
                     assert_eq!(rc, 0, "{name}: {stderr:?}");
@@ -2975,10 +3083,14 @@ exit "${rc}"
                     assert_eq!(v["pinned"], json!(f.pinned), "{name}");
                     assert_eq!(v["datesProblem"], Value::Null, "{name}");
                     assert_eq!(wsl_newer(&v), runner_newer(&f), "{name}");
+                    // 依存の更新の skill の猶予 7 日の上げ先は、runner が知らせる版のいちばん新しいもの
+                    assert!(!error, "{name}");
+                    assert_eq!(target, json!(ripe_last(&f)), "{name}");
                 }
                 Err(trouble) => {
                     assert_eq!(rc, 2, "{name}: {stdout:?}");
                     assert_eq!(stderr, trouble, "{name}");
+                    assert!(error, "{name}");
                 }
             }
         }
@@ -2989,6 +3101,19 @@ exit "${rc}"
             self.reset_logs();
             let (rc, stdout, stderr) = self.wsl("check-herdr-app-version.sh", &["--json"]);
             let found = self.runner(net, &["herdr-app", "herdr-core"]);
+            for ((target, error), f) in self
+                .candidates(&["herdr-app", "herdr-core"])
+                .iter()
+                .zip(&found)
+            {
+                match f {
+                    Ok(f) => {
+                        assert!(!error);
+                        assert_eq!(*target, json!(ripe_last(f)));
+                    }
+                    Err(_) => assert!(*error),
+                }
+            }
             if let Err(trouble) = &found[0]
                 && found[1].as_ref().err() == Some(trouble)
                 && rc == 2

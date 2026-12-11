@@ -1036,7 +1036,8 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   .proto の写しと突き合わせるので、.proto を写し直したら表も直す。`pin-updates` (`src/steps/pin_updates/`) は、`check-winget-version.sh --json --dates <名前>`・
   `check-herdr-app-version.sh --json` と runner を、同じ作り物の GitHub (bash の版には REST の答え、runner には GraphQL の答えに直して渡す)・同じ偽の `curl`・
   同じ作り物の repo のファイルで流し、新しい版と見送り・出てから 7 日たったか・確かめられなかったときの stderr の行 (repo のファイルの誤り) か出た日の
-  失敗が同じかを突き合わせる (本物の ps1・見送りの一覧・`releases.json` は runner だけの試験で読む)。版の並べ方は `sort -V` と、HTTP の日時は `date -d` と
+  失敗が同じかを突き合わせる。同じ作り物で流した `windows-pin-updates.sh --candidates --json --grace 7` の猶予 7 日の上げ先が、runner の知らせる版の
+  いちばん新しいものと同じかも見る (本物の ps1・見送りの一覧・`releases.json` は runner だけの試験で読む)。版の並べ方は `sort -V` と、HTTP の日時は `date -d` と
   比べる。名前ごとの題・ps1・param・変数・版の形・出た日の取り方は、bash の版が流れない Windows の CI でも `check-winget-version.sh` の字と比べる。`op-reason` (ps1 の手順の型の `src/steps/ps1.rs`) は、
   PATH に `pwsh` があれば、本物の `Install-OpReason.ps1` の `-Check` (置き場所を一時ディレクトリに向ける) で流す (`src/steps/op_reason_ps1.rs`)。`local-env`
   (`src/steps/local_env.rs`) は、`nix/scripts/bootstrap-local-env.sh` を同じ skill の断片と同じ env のファイルから流し、何をしたか・欄の外のバイト・
@@ -2823,7 +2824,8 @@ Windows に固定した版で入れているものに新しい版が出て、出
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
   JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す
-- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たらまた知らせる)
+- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
+  また知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
 - 週 1 回の CI (`winget-versions`・`herdr-app-installers`) は今までどおり、猶予 (30 日・7 日) がたつと落ちて知らせる
@@ -2850,8 +2852,9 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
   winget-pkgs に載った日で数える名前は、7 日前の winget-pkgs の master の commit の木に版のディレクトリがあれば、載ってから 7 日以上たったとみる。
   GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件。Claude Code は 100 件) から版に合う release の出た日を引く
 - herdr-app・herdr-core の版ごとの Windows の成果物があるかと出た日 (Last-Modified) は、curl (PATH で最初に見つかるもの。ふつうは System32 の
-  `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で見る (runner に HTTP の crate を足さない)。HEAD が落ちた・200 で
-  ない・Last-Modified が無いときは、出た日を確かめられないので ⚠
+  `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で見る (runner に HTTP の crate を足さない)。(redirect の先の) 最後の
+  応答が 404 の版は、Windows の成果物が無い版として数えない。ほかの状態・つながらない・Last-Modified が無いか読めない・curl が無いときは、出た日を
+  確かめられないので ⚠
 - 7 日は runner の定数 (`src/steps/pin_updates/mod.rs` の `GRACE_DAYS`。見出しと「無い」の行の字も同じ日数にする。試験が比べる)。決めたわけは
   [ADR 157](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/157_win_pin_updates_grace_20261211T161900JST/README.md)
 - 締めの表の行: 見送っていない新しい版のうち、出てから 7 日以上たった版があれば `·` (知らせるだけで、終了コードに数えない。上げるのは repo の PR

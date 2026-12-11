@@ -4,6 +4,9 @@
 //! - 名前ごとに別名 (今の版は `w_<名前>`・境目の版は `o_<名前>`・release は `r_<名前>`・tag は `t_<名前>`。名前の `-` は `_`) を付けて並べる。
 //!   gh は、一部の別名が落ちると終了コード 1 で、stdout に落ちた別名を null にした data と、path の頭が別名の errors を出す。落ちた別名の
 //!   名前だけを確かめられないとし、ほかの名前は読む。data の無い応答 (問い合わせの誤り・HTTP の失敗・待つ上限) は、全部の名前を確かめられない
+//! - 木に無いパスの `file(path:)` も、null と、その別名の path の `type: NOT_FOUND` の errors になる (gh は終了コード 1)。winget-pkgs の
+//!   ディレクトリの別名は、NOT_FOUND だけなら「ディレクトリが無い」と読む (今の木ならパッケージが無い、境目の木なら載ってから猶予の日数が
+//!   たっていない)。ほかの type の errors は確かめられない
 //! - 1 回にまとめるのは、gh を起こすたびに Windows で 2.5〜5 秒かかるため (名前ごとに REST を打つ前の形は、Windows の PC で 37 秒)。木の中の
 //!   パスを読む `file(path:)` は軽く、17 の名前の今と境目を足し、release と tag も入れて、応答は 1 回 3 秒ほど (2026-12-11 に Linux から測った)。
 //!   版ごとに `history(path:, until:)` を打つ形は 1 本 1 秒ほどかかり、24 本まとめると 502 になったので採らない (dotfiles-private の
@@ -172,8 +175,8 @@ pub fn query(ask: &Ask, until: &str) -> String {
 pub struct Reply {
     data: Option<Value>,
     whole: Option<Trouble>,
-    /// errors の (path、文)
-    errors: Vec<(Vec<String>, String)>,
+    /// errors の (path、type、文)
+    errors: Vec<(Vec<String>, Option<String>, String)>,
     /// gh の stderr (落ちた別名に合う errors が無いときのわけ)
     stderr: Vec<String>,
 }
@@ -199,7 +202,7 @@ impl Reply {
     /// stdout (応答の本文) と stderr から読む。`ok` は gh の終了コードが 0 か
     pub fn parse(body: &str, stderr: &[String], ok: bool) -> Reply {
         let v: Option<Value> = serde_json::from_str(body).ok();
-        let errors: Vec<(Vec<String>, String)> = v
+        let errors: Vec<(Vec<String>, Option<String>, String)> = v
             .as_ref()
             .and_then(|v| v.get("errors"))
             .and_then(Value::as_array)
@@ -218,12 +221,13 @@ impl Reply {
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let kind = e.get("type").and_then(Value::as_str).map(str::to_string);
                         let message = e
                             .get("message")
                             .and_then(Value::as_str)
                             .unwrap_or("(文の無い誤り)")
                             .to_string();
-                        (path, message)
+                        (path, kind, message)
                     })
                     .collect()
             })
@@ -244,7 +248,7 @@ impl Reply {
         let whole = if !stderr.is_empty() {
             cannot_check(READ_FAILED, &[&stderr.join("\n")])
         } else if !errors.is_empty() {
-            let msgs: Vec<&str> = errors.iter().map(|(_, m)| m.as_str()).collect();
+            let msgs: Vec<&str> = errors.iter().map(|(_, _, m)| m.as_str()).collect();
             cannot_check(READ_FAILED, &[&msgs.join("\n")])
         } else if ok {
             // WSL の口と同じく、応答の頭の 300 バイトを添える
@@ -273,11 +277,22 @@ impl Reply {
         Some(v)
     }
 
-    /// path が `prefix` で始まる errors があるか
-    fn has_error(&self, prefix: &[&str]) -> bool {
+    /// path が `prefix` で始まる errors (type と文)
+    fn errors_under(&self, prefix: &[&str]) -> Vec<(Option<&str>, &str)> {
         self.errors
             .iter()
-            .any(|(p, _)| p.len() >= prefix.len() && p.iter().zip(prefix).all(|(a, b)| a == b))
+            .filter(|(p, _, _)| {
+                p.len() >= prefix.len() && p.iter().zip(prefix).all(|(a, b)| a == b)
+            })
+            .map(|(_, k, m)| (k.as_deref(), m.as_str()))
+            .collect()
+    }
+
+    /// null の木の項目 (`path`) を「ディレクトリが無い」と読めるか: その下に errors が無いか、どれも NOT_FOUND
+    fn absent(&self, path: &[&str]) -> bool {
+        self.errors_under(path)
+            .iter()
+            .all(|(k, _)| *k == Some("NOT_FOUND"))
     }
 
     /// 読めなかったわけ (`what` は読もうとしたもの)。data が無ければそのわけ。あれば、path が `prefix` (別名) で始まる errors の文、
@@ -287,10 +302,9 @@ impl Reply {
             return w.clone();
         }
         let msgs: Vec<&str> = self
-            .errors
-            .iter()
-            .filter(|(p, _)| p.len() >= prefix.len() && p.iter().zip(prefix).all(|(a, b)| a == b))
-            .map(|(_, m)| m.as_str())
+            .errors_under(prefix)
+            .into_iter()
+            .map(|(_, m)| m)
             .collect();
         let why = if !msgs.is_empty() {
             msgs.join("\n")
@@ -334,12 +348,10 @@ impl Reply {
         let Some(commit) = self.at(&["winget", "object"]).filter(|v| v.is_object()) else {
             return Err(self.trouble(&what, &["winget"]));
         };
+        let path = ["winget", "object", &a];
         match commit.get(&a) {
-            None => Err(self.trouble(&what, &["winget", "object", &a])),
-            Some(Value::Null) if self.has_error(&["winget", "object", &a]) => {
-                Err(self.trouble(&what, &["winget", "object", &a]))
-            }
-            Some(Value::Null) => Ok(None),
+            Some(Value::Null) if self.absent(&path) => Ok(None),
+            Some(Value::Null) | None => Err(self.trouble(&what, &path)),
             Some(entry) => Ok(Some(Reply::tree_names(entry))),
         }
     }
@@ -353,16 +365,21 @@ impl Reply {
             .at(&["winget", "object", "history", "nodes"])
             .and_then(Value::as_array)
         else {
-            return Err(self.trouble(&what, &["winget"]));
+            // commit ごと読めなければその errors、history だけなら history の errors (ほかの名前の NOT_FOUND を混ぜない)
+            let prefix: &[&str] = if self.at(&["winget", "object"]).is_some_and(Value::is_object) {
+                &["winget", "object", "history"]
+            } else {
+                &["winget"]
+            };
+            return Err(self.trouble(&what, prefix));
         };
         let Some(node) = nodes.first() else {
             return Ok(BTreeSet::new());
         };
         let path = ["winget", "object", "history", "nodes", "0", &a];
         match node.get(&a) {
-            None => Err(self.trouble(&what, &path)),
-            Some(Value::Null) if self.has_error(&path) => Err(self.trouble(&what, &path)),
-            Some(Value::Null) => Ok(BTreeSet::new()),
+            Some(Value::Null) if self.absent(&path) => Ok(BTreeSet::new()),
+            Some(Value::Null) | None => Err(self.trouble(&what, &path)),
             Some(entry) => Ok(Reply::tree_names(entry).into_iter().collect()),
         }
     }
@@ -457,7 +474,7 @@ pub fn fetch(ctx: &Ctx, gh: &Path, query: &str, deadline: Instant) -> Reply {
             .timeout(limit),
     );
     match &r.exit {
-        Exit::TimedOut => Reply::failed(timed_out(&[])),
+        Exit::TimedOut => Reply::failed(timed_out(&r.err)),
         Exit::SpawnFailed(e) => Reply::failed(cannot_check(
             READ_FAILED,
             &[&format!("gh を起こせなかった: {e}")],
