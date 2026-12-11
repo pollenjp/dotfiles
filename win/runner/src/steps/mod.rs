@@ -50,6 +50,7 @@ pub mod one_password;
 pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
+pub mod orca_hub;
 pub mod orca_settings;
 pub mod pending;
 pub mod pin_updates;
@@ -330,6 +331,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca の匿名の使用状況データの送信を切るユーザー環境変数 (Windows にしか無い手順。Orca を入れるのは ps1 の手順 orca。dotfiles-private の
         // docs/adr/154_win_orca_telemetry_env_*)
         Box::new(orca_settings::OrcaSettings),
+        // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作る (Windows にしか無い手順。dotfiles-private の
+        // docs/superpowers/specs/2026-12-11-orca-hub-design.md)
+        Box::new(orca_hub::OrcaHub),
     ];
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
@@ -456,6 +460,7 @@ mod tests {
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
+                (98, "orca-hub"),
                 (98, "orca-settings"),
                 (98, "t3-code-settings"),
                 (99, "agent-selector"),

@@ -18,6 +18,9 @@
 //!   無い雛形で書き直し、skillOverrides が消えて commit される。check・dry-run も同じ行)。claudePrivateSkills が off のホストは、重ねが無いのが
 //!   正しいので見ない
 //!
+//! 決め方の本体 ([`run_hub`]) は、ハブの場所と `pjp-hub.exe` に渡す `--flavor` ([`HubSpec`]) を引数に取る (ほかの種類のハブも同じ
+//! 決め方で作る)。
+//!
 //! dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*・docs/adr/124_*。
 
 use super::claude_accounts::BIN_DIR_REL;
@@ -41,14 +44,34 @@ const NO_OVERLAY: &str = "agent-skills-private (旧 claude-skills) が足し分 
 
 pub struct HcHub;
 
+/// ハブを作る手順の値 (手順ごとに違う所)。
+pub(super) struct HubSpec {
+    /// ハブの場所 (`%USERPROFILE%` の下の名前)
+    pub dir_name: &'static str,
+    /// `pjp-hub.exe` に渡すハブの種類 (`--flavor`)。None は既定の hc で、`--dir` も渡さない (`pjp-hub.exe init` の既定の場所)
+    pub flavor: Option<&'static str>,
+    /// 行の文で呼ぶハブの名前
+    pub label: &'static str,
+    /// ハブが無いとき (check・dry-run) と、作ったとき (apply) に添える ※ の行 (作った後に人がすること。引数はハブの場所)
+    pub created_note: Option<fn(&Path) -> String>,
+}
+
+/// herdr-app と hc のハブ `%USERPROFILE%\h` (`pjp-hub.exe init` の既定。引数を渡さない)
+const HC: HubSpec = HubSpec {
+    dir_name: "h",
+    flavor: None,
+    label: "ハブ",
+    created_note: None,
+};
+
 /// 打つ道具 (手順 pjp-tools が置く `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe`)。
 fn hub_exe(ctx: &Ctx) -> PathBuf {
     join_segments(&ctx.roots.local_app_data, BIN_DIR_REL).join(exe_name("pjp-hub"))
 }
 
-/// ハブ (`pjp-hub.exe init` の既定の `%USERPROFILE%\h`)。
-fn hub_dir(ctx: &Ctx) -> PathBuf {
-    ctx.roots.user_profile.join("h")
+/// ハブ (`%USERPROFILE%` の下の `spec.dir_name`)。
+fn hub_dir(ctx: &Ctx, spec: &HubSpec) -> PathBuf {
+    ctx.roots.user_profile.join(spec.dir_name)
 }
 
 /// settings.json の中身 `text` に、空でない skillOverrides (object) があるか。JSON として読めなければ無いとみる (Claude Code も読めないので、
@@ -67,7 +90,7 @@ fn has_skill_overrides(text: &str) -> bool {
 /// privateSkills のホストで雛形の重ねのファイルが無いのに、作り済みのハブの `.claude\settings.json` に skillOverrides があるとき、init を
 /// 打たない行 (init すると重ねの無い雛形で settings.json を書き直し、skillOverrides が消えて commit される)。ほかは None (privateSkills が
 /// off のホストは、重ねが無いのが正しい)
-fn overrides_at_risk(ctx: &Ctx) -> Option<Outcome> {
+fn overrides_at_risk(ctx: &Ctx, spec: &HubSpec) -> Option<Outcome> {
     if !ctx.host.tool("privateSkills") {
         return None;
     }
@@ -75,7 +98,7 @@ fn overrides_at_risk(ctx: &Ctx) -> Option<Outcome> {
     if overlay.exists() {
         return None;
     }
-    let settings = hub_dir(ctx).join(".claude").join("settings.json");
+    let settings = hub_dir(ctx, spec).join(".claude").join("settings.json");
     let text = std::fs::read_to_string(&settings).ok()?;
     has_skill_overrides(&text).then(|| {
         Outcome::new(Kind::Manual, NO_OVERLAY)
@@ -101,13 +124,45 @@ enum State {
     Stops(Vec<String>),
     /// 確かめられなかった。わけと添える行
     Failed(String, Vec<String>),
+    /// `pjp-hub.exe` が `--flavor` を知らない前の版 (手順 pjp-tools が新しい版を置くまで、ほかの種類のハブを見られない)。添える行
+    Outdated(Vec<String>),
 }
 
-/// `pjp-hub.exe <sub>` を打つコマンド (claude-skills の clone を指す PJP_SKILLS_DIR は渡さない)
-fn pjp_hub(exe: &Path, sub: &str) -> CommandSpec {
-    CommandSpec::new(exe)
+/// 前の版の `pjp-hub.exe` が `--flavor` を断る文 (pjp-hc-hub の cli.rs の「知らない引数」)
+const UNKNOWN_FLAVOR: &str = "知らない引数: --flavor";
+
+/// `pjp-hub.exe <sub>` に続けて渡す引数 (既定の hc は無し。ほかの種類は `--dir <ハブ> --flavor <種類>`)
+fn hub_args(ctx: &Ctx, spec: &HubSpec) -> Vec<String> {
+    match spec.flavor {
+        None => Vec::new(),
+        Some(flavor) => vec![
+            "--dir".to_string(),
+            hub_dir(ctx, spec).to_string_lossy().into_owned(),
+            "--flavor".to_string(),
+            flavor.to_string(),
+        ],
+    }
+}
+
+/// `pjp-hub.exe <sub> <args>` を打つコマンド (claude-skills の clone を指す PJP_SKILLS_DIR は渡さない)
+fn pjp_hub(exe: &Path, sub: &str, args: &[String]) -> CommandSpec {
+    let mut c = CommandSpec::new(exe)
         .arg(sub)
-        .timeout(Duration::from_secs(HUB_SECS))
+        .timeout(Duration::from_secs(HUB_SECS));
+    for a in args {
+        c = c.arg(a);
+    }
+    c
+}
+
+/// 打つコマンドを出す行の字 (`+ <exe> <sub> <args>`)
+fn shown(exe: &Path, sub: &str, args: &[String]) -> String {
+    let mut line = format!("+ {} {sub}", exe.display());
+    for a in args {
+        line.push(' ');
+        line.push_str(a);
+    }
+    line
 }
 
 /// pjp-hc-hub の道具自身が出した行か (`pjp hub check: …`・`pjp hub init: …`)
@@ -161,6 +216,9 @@ fn classify(exit: &Exit, lines: &[String]) -> State {
         ),
         Exit::Code(1) if diffs.iter().any(|d| hub_absent(d)) => State::Missing,
         Exit::Code(1) => State::Differs,
+        Exit::Code(2) if lines.iter().any(|l| l.contains(UNKNOWN_FLAVOR)) => {
+            State::Outdated(reason(lines))
+        }
         Exit::Code(2) => State::Failed(
             "pjp-hub.exe check が動けない (設定の誤り。雛形の重ねのファイルが壊れている・git が無いなど。※ の文を直す)".to_string(),
             reason(lines),
@@ -203,105 +261,138 @@ impl Step for HcHub {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        let exe = hub_exe(ctx);
-        // 重ねの無い claude-skills のまま init すると、ハブの skillOverrides が消える。pjp-hub.exe を打たず、check・dry-run・apply とも同じ行
-        if let Some(o) = overrides_at_risk(ctx) {
-            ctx.say(format!("!! {NO_OVERLAY}"));
-            let o = if exe.is_file() {
-                o
-            } else {
-                o.note(format!(
-                    "pjp-hub.exe が無い ({}。手順 pjp-tools が置く: dotfiles apply --steps pjp-tools)",
+        run_hub(ctx, mode, &HC)
+    }
+}
+
+/// `spec` のハブを `pjp-hub.exe check` で見て、差があれば apply で `pjp-hub.exe init` を打つ (このファイルの頭の決め方)。
+pub(super) fn run_hub(ctx: &mut Ctx, mode: Mode, spec: &HubSpec) -> Vec<Outcome> {
+    let exe = hub_exe(ctx);
+    let dir = hub_dir(ctx, spec);
+    let args = hub_args(ctx, spec);
+    let label = spec.label;
+    // 重ねの無い claude-skills のまま init すると、ハブの skillOverrides が消える。pjp-hub.exe を打たず、check・dry-run・apply とも同じ行
+    if let Some(o) = overrides_at_risk(ctx, spec) {
+        ctx.say(format!("!! {NO_OVERLAY}"));
+        let o = if exe.is_file() {
+            o
+        } else {
+            o.note(format!(
+                "pjp-hub.exe が無い ({}。手順 pjp-tools が置く: dotfiles apply --steps pjp-tools)",
+                exe.display()
+            ))
+        };
+        return vec![o];
+    }
+    if !exe.is_file() {
+        return vec![match mode {
+            Mode::Apply { .. } => Outcome::new(
+                Kind::Failed,
+                format!(
+                    "pjp-hub.exe が無い ({}) → 手順 pjp-tools が置いていない (dotfiles apply --steps pjp-tools)。上の pjp-tools の行を見る",
                     exe.display()
-                ))
-            };
-            return vec![o];
+                ),
+            ),
+            Mode::Check => Outcome::new(
+                Kind::Missing,
+                format!(
+                    "pjp-hub.exe が無いので確かめられない ({}。手順 pjp-tools が置く) → apply で pjp-tools が置いた後に pjp-hub.exe init を流す",
+                    exe.display()
+                ),
+            ),
+            Mode::DryRun { .. } => {
+                // 同じ apply の pjp-tools の手順 (order 54) が pjp-hub.exe を置いてから、この手順が流れる
+                ctx.say("[dry-run] (pjp-tools の手順が pjp-hub.exe を置いた後に) pjp-hub.exe check で差を見て、差があれば pjp-hub.exe init を流す");
+                Outcome::new(
+                    Kind::Missing,
+                    "[dry-run] pjp-hub.exe が無い → 手順 pjp-tools が置いた後に pjp-hub.exe check で差を見て、差があれば pjp-hub.exe init を流す",
+                )
+            }
+        }];
+    }
+    let how = match spec.flavor {
+        None => "pjp-hub.exe init の既定".to_string(),
+        Some(flavor) => format!("pjp-hub.exe init --flavor {flavor}"),
+    };
+    ctx.say(format!("{label}: {} ({how})", dir.display()));
+    ctx.say(shown(&exe, "check", &args));
+    let r = run_streaming(ctx, &pjp_hub(&exe, "check", &args));
+    let (kind, text) = match classify(&r.exit, &r.output) {
+        State::Same => return vec![Outcome::new(Kind::Ok, format!("{label}は雛形どおり"))],
+        State::Failed(why, notes) => {
+            return vec![with_notes(Outcome::new(Kind::Failed, why), notes)];
         }
-        if !exe.is_file() {
-            return vec![match mode {
+        State::Stops(notes) => {
+            return vec![with_notes(
+                Outcome::new(
+                    Kind::Manual,
+                    "pjp hub init は止まる (※ のわけを直す。runner は init を打たない)",
+                ),
+                notes,
+            )];
+        }
+        State::Outdated(notes) => {
+            // apply では手順 pjp-tools (54) が新しい版を置いてから流れるので、ここに来たら pjp-tools が置き直せていない
+            let o = match mode {
                 Mode::Apply { .. } => Outcome::new(
                     Kind::Failed,
-                    format!(
-                        "pjp-hub.exe が無い ({}) → 手順 pjp-tools が置いていない (dotfiles apply --steps pjp-tools)。上の pjp-tools の行を見る",
-                        exe.display()
-                    ),
+                    "pjp-hub.exe が前の版 (--flavor を知らない) → 手順 pjp-tools が置き直していない。上の pjp-tools の行を見る",
                 ),
-                Mode::Check => Outcome::new(
-                    Kind::Missing,
-                    format!(
-                        "pjp-hub.exe が無いので確かめられない ({}。手順 pjp-tools が置く) → apply で pjp-tools が置いた後に pjp-hub.exe init を流す",
-                        exe.display()
-                    ),
+                Mode::Check | Mode::DryRun { .. } => Outcome::new(
+                    Kind::Fix,
+                    "pjp-hub.exe が前の版 (--flavor を知らない) → apply で手順 pjp-tools が置き直した後に流れる",
                 ),
-                Mode::DryRun { .. } => {
-                    // 同じ apply の pjp-tools の手順 (order 54) が pjp-hub.exe を置いてから、この手順が流れる
-                    ctx.say("[dry-run] (pjp-tools の手順が pjp-hub.exe を置いた後に) pjp-hub.exe check で差を見て、差があれば pjp-hub.exe init を流す");
-                    Outcome::new(
-                        Kind::Missing,
-                        "[dry-run] pjp-hub.exe が無い → 手順 pjp-tools が置いた後に pjp-hub.exe check で差を見て、差があれば pjp-hub.exe init を流す",
-                    )
-                }
-            }];
+            };
+            return vec![with_notes(o, notes)];
         }
-        ctx.say(format!(
-            "ハブ: {} (pjp-hub.exe init の既定)",
-            hub_dir(ctx).display()
-        ));
-        ctx.say(format!("+ {} check", exe.display()));
-        let r = run_streaming(ctx, &pjp_hub(&exe, "check"));
-        let (kind, text) = match classify(&r.exit, &r.output) {
-            State::Same => return vec![Outcome::new(Kind::Ok, "ハブは雛形どおり")],
-            State::Failed(why, notes) => {
-                return vec![with_notes(Outcome::new(Kind::Failed, why), notes)];
-            }
-            State::Stops(notes) => {
-                return vec![with_notes(
-                    Outcome::new(
-                        Kind::Manual,
-                        "pjp hub init は止まる (※ のわけを直す。runner は init を打たない)",
-                    ),
-                    notes,
-                )];
-            }
-            State::Missing => (Kind::Missing, "ハブが無い"),
-            State::Differs => (Kind::Fix, "ハブに雛形との差がある"),
-        };
-        match mode {
-            Mode::Check => vec![Outcome::new(
+        State::Missing => (Kind::Missing, format!("{label}が無い")),
+        State::Differs => (Kind::Fix, format!("{label}に雛形との差がある")),
+    };
+    // ハブを作ったら (作る前の check・dry-run でも) 添える ※ の行
+    let created = match (kind, spec.created_note) {
+        (Kind::Missing, Some(note)) => Some(note(&dir)),
+        _ => None,
+    };
+    let with_created = |o: Outcome| match &created {
+        Some(n) => o.note(n.clone()),
+        None => o,
+    };
+    match mode {
+        Mode::Check => vec![with_created(Outcome::new(
+            kind,
+            format!("{text} → apply で pjp-hub.exe init"),
+        ))],
+        Mode::DryRun { .. } => {
+            ctx.say("[dry-run] pjp-hub.exe init を流す");
+            vec![with_created(Outcome::new(
                 kind,
-                format!("{text} → apply で pjp-hub.exe init"),
-            )],
-            Mode::DryRun { .. } => {
-                ctx.say("[dry-run] pjp-hub.exe init を流す");
-                vec![Outcome::new(
-                    kind,
-                    format!("[dry-run] {text} → pjp-hub.exe init"),
-                )]
-            }
-            Mode::Apply { .. } => {
-                ctx.say(format!("+ {} init", exe.display()));
-                let r = run_streaming(ctx, &pjp_hub(&exe, "init"));
-                vec![match r.exit {
-                    Exit::Code(0) => {
-                        Outcome::new(Kind::Ok, format!("{text}ので pjp-hub.exe init で揃えた"))
-                    }
-                    Exit::Code(1) => Outcome::new(
-                        Kind::Manual,
-                        "pjp-hub.exe init が止まった・落ちた (上の出力のわけを直す。止まる場所なら何も書いていない。commit で落ちたなら書いた後)",
-                    ),
-                    Exit::Code(2) => with_notes(
-                        Outcome::new(
-                            Kind::Failed,
-                            "pjp-hub.exe init が動けない (設定の誤り。雛形の重ねのファイルが壊れている・git が無いなど。※ の文を直す)",
-                        ),
-                        reason(&r.output),
-                    ),
-                    other => Outcome::new(
+                format!("[dry-run] {text} → pjp-hub.exe init"),
+            ))]
+        }
+        Mode::Apply { .. } => {
+            ctx.say(shown(&exe, "init", &args));
+            let r = run_streaming(ctx, &pjp_hub(&exe, "init", &args));
+            vec![match r.exit {
+                Exit::Code(0) => with_created(Outcome::new(
+                    Kind::Ok,
+                    format!("{text}ので pjp-hub.exe init で揃えた"),
+                )),
+                Exit::Code(1) => Outcome::new(
+                    Kind::Manual,
+                    "pjp-hub.exe init が止まった・落ちた (上の出力のわけを直す。止まる場所なら何も書いていない。commit で落ちたなら書いた後)",
+                ),
+                Exit::Code(2) => with_notes(
+                    Outcome::new(
                         Kind::Failed,
-                        format!("pjp-hub.exe init が落ちた ({other:?}。上の出力)"),
+                        "pjp-hub.exe init が動けない (設定の誤り。雛形の重ねのファイルが壊れている・git が無いなど。※ の文を直す)",
                     ),
-                }]
-            }
+                    reason(&r.output),
+                ),
+                other => Outcome::new(
+                    Kind::Failed,
+                    format!("pjp-hub.exe init が落ちた ({other:?}。上の出力)"),
+                ),
+            }]
         }
     }
 }
