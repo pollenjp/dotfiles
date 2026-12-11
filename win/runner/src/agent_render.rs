@@ -8,6 +8,9 @@
 //!   - `<!-- @elif-agent: <list> -->`
 //!   - `<!-- @else -->`
 //!   - `<!-- @end -->`
+//!   - `<!-- @host: <条件> -->` (ホストの値で出し分ける。条件は `onePassword` か `!onePassword` の 1 つ。`@else`・`@end` は
+//!     `@agent` と同じで、`@elif-agent` は書けない。`@agent` と `@host` は互いにネストできない。ホストの値 (`Host`) を渡さずに
+//!     `@host` があればエラー)
 //! - プレースホルダ: `@SKILL_DIR@` (fenced code block 内も含めて `/` 区切り・末尾 `/` なしの絶対パスへ置換)
 //! - 正規化: CRLF → LF、先頭・末尾の空行除去、2 行以上連続する空行を 1 行 (`\n\n`) へ圧縮、非空なら末尾 `\n` 1 つ
 
@@ -47,6 +50,31 @@ impl Agent {
 impl fmt::Display for Agent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// `<!-- @host: … -->` を決めるホストの値。Linux は `dotfiles.onePassword.enable`、Windows はホストの値の `[tools] onePassword`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Host {
+    pub one_password: bool,
+}
+
+impl Host {
+    /// `@host:` に書ける条件の名前。名前を足すときは 3 つの実装 (sh・Nix・Rust) に同じく足す (parity の試験が展開を突き合わせる)
+    pub const FEATURES: [&'static str; 1] = ["onePassword"];
+
+    /// ホストの値から作る (`[tools] onePassword`)
+    pub fn of(values: &crate::host::HostValues) -> Self {
+        Host {
+            one_password: values.tool("onePassword"),
+        }
+    }
+
+    fn has(self, name: &str) -> bool {
+        match name {
+            "onePassword" => self.one_password,
+            _ => false,
+        }
     }
 }
 
@@ -113,8 +141,32 @@ fn fence_close(line: &str, fence_char: char, fence_len: usize) -> bool {
 enum Directive {
     Agent(Vec<Agent>),
     ElifAgent(Vec<Agent>),
+    Host { name: String, negate: bool },
     Else,
     End,
+}
+
+/// `@host:` の条件 (`onePassword`・`!onePassword`) を読む。1 つだけで、名前は `Host::FEATURES` のどれか
+fn parse_host_cond(raw: &str, line_no: usize) -> Result<(String, bool), String> {
+    let toks: Vec<&str> = raw
+        .split([',', ' ', '\t'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    let tok = match toks.as_slice() {
+        [] => return Err(format!("{line_no} 行目: ホストの条件が指定されていません")),
+        [t] => *t,
+        _ => return Err(format!("{line_no} 行目: ホストの条件は 1 つだけ書けます")),
+    };
+    let (negate, name) = match tok.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, tok),
+    };
+    if !Host::FEATURES.contains(&name) {
+        return Err(format!(
+            "{line_no} 行目: 未知のホストの条件 '{name}' (onePassword のみ指定できます)"
+        ));
+    }
+    Ok((name.to_string(), negate))
 }
 
 fn parse_agent_list(raw: &str, line_no: usize) -> Result<Vec<Agent>, String> {
@@ -159,13 +211,17 @@ fn parse_directive(line: &str, line_no: usize) -> Result<Option<Directive>, Stri
         let list = parse_agent_list(rest, line_no)?;
         return Ok(Some(Directive::ElifAgent(list)));
     }
+    if let Some(rest) = inner.strip_prefix("@host:") {
+        let (name, negate) = parse_host_cond(rest, line_no)?;
+        return Ok(Some(Directive::Host { name, negate }));
+    }
     if inner == "@else" {
         return Ok(Some(Directive::Else));
     }
     if inner == "@end" {
         return Ok(Some(Directive::End));
     }
-    for kw in ["@agent", "@elif-agent", "@else", "@end"] {
+    for kw in ["@agent", "@elif-agent", "@host", "@else", "@end"] {
         if let Some(rest) = inner.strip_prefix(kw)
             && is_directive_boundary(rest)
         {
@@ -179,16 +235,20 @@ fn parse_directive(line: &str, line_no: usize) -> Result<Option<Directive>, Stri
 
 #[derive(Clone, Copy)]
 struct BlockState {
+    /// `@host` のブロックか (`@agent` なら false)
+    host: bool,
     matched: bool,
     active: bool,
     seen_else: bool,
 }
 
 /// 薄い条件ブロックと `@SKILL_DIR@` を展開して対象エージェント向け Markdown を返す。
+/// `host` が None のときに `@host` のブロックがあればエラー (ホストの値を知らない呼び手が黙ってどちらかに倒さない)。
 pub fn render_markdown(
     input: &str,
     target: Agent,
     skill_dir: Option<&str>,
+    host: Option<Host>,
 ) -> Result<String, String> {
     let normalized = input.replace("\r\n", "\n");
     let skill_dir_norm = skill_dir.map(normalize_skill_dir);
@@ -225,6 +285,24 @@ pub fn render_markdown(
                     }
                     let hit = list.contains(&target);
                     block = Some(BlockState {
+                        host: false,
+                        matched: hit,
+                        active: hit,
+                        seen_else: false,
+                    });
+                }
+                Directive::Host { name, negate } => {
+                    if block.is_some() {
+                        return Err(format!("{line_no} 行目: @host ブロックはネストできません"));
+                    }
+                    let Some(h) = host else {
+                        return Err(format!(
+                            "{line_no} 行目: @host ブロックを展開するホストの値が渡されていません"
+                        ));
+                    };
+                    let hit = h.has(&name) != negate;
+                    block = Some(BlockState {
+                        host: true,
                         matched: hit,
                         active: hit,
                         seen_else: false,
@@ -236,6 +314,11 @@ pub fn render_markdown(
                             "{line_no} 行目: 対応する @agent が無い @elif-agent です"
                         ));
                     };
+                    if st.host {
+                        return Err(format!(
+                            "{line_no} 行目: @host ブロックに @elif-agent は書けません"
+                        ));
+                    }
                     if st.seen_else {
                         return Err(format!(
                             "{line_no} 行目: @else の後に @elif-agent は書けません"
@@ -251,7 +334,9 @@ pub fn render_markdown(
                 }
                 Directive::Else => {
                     let Some(st) = block.as_mut() else {
-                        return Err(format!("{line_no} 行目: 対応する @agent が無い @else です"));
+                        return Err(format!(
+                            "{line_no} 行目: 対応する @agent・@host が無い @else です"
+                        ));
                     };
                     if st.seen_else {
                         return Err(format!("{line_no} 行目: @else が重複しています"));
@@ -262,7 +347,9 @@ pub fn render_markdown(
                 }
                 Directive::End => {
                     if block.is_none() {
-                        return Err(format!("{line_no} 行目: 対応する @agent が無い @end です"));
+                        return Err(format!(
+                            "{line_no} 行目: 対応する @agent・@host が無い @end です"
+                        ));
                     }
                     block = None;
                 }
@@ -275,8 +362,9 @@ pub fn render_markdown(
         }
     }
 
-    if block.is_some() {
-        return Err("EOF: @agent ブロックが @end で閉じられていません".to_string());
+    if let Some(st) = block {
+        let kind = if st.host { "@host" } else { "@agent" };
+        return Err(format!("EOF: {kind} ブロックが @end で閉じられていません"));
     }
 
     if let Some(ref sd) = skill_dir_norm {
@@ -412,12 +500,13 @@ pub fn skill_supports_target(skill_md: &str, target: Agent) -> Result<bool, Stri
 }
 
 /// 共通指示コア (`nix/files/agents/INSTRUCTIONS.md` + 任意で `INSTRUCTIONS.dev-tracker.md`) を
-/// `head` (OS・エージェント別の冒頭) と結合し、`target` 向けに条件ブロック展開する。
+/// `head` (OS・エージェント別の冒頭) と結合し、`target` と `host` 向けに条件ブロック展開する。
 pub fn compose_instructions(
     head: &str,
     common: &str,
     dev_tracker: Option<&str>,
     target: Agent,
+    host: Host,
 ) -> Result<String, String> {
     let mut combined = head.replace("\r\n", "\n");
     if !combined.ends_with('\n') {
@@ -432,7 +521,7 @@ pub fn compose_instructions(
         combined.push('\n');
         combined.push_str(&dt.replace("\r\n", "\n"));
     }
-    render_markdown(&combined, target, None)
+    render_markdown(&combined, target, None, Some(host))
 }
 
 #[cfg(test)]
@@ -443,6 +532,8 @@ mod tests {
     //! - fenced code block (```` ``` ```` と `~~~`) の内側のディレクティブ文字列はリテラルとして素通しされる
     //! - `@SKILL_DIR@` が fenced code block 内も含めて `/` 区切り・末尾 `/` なしへ置換される
     //! - 未知エージェント名・ネスト・対応しない `@elif-agent`/`@else`/`@end`・`@else` 後の分岐・EOF 閉じ忘れがすべてエラーになる
+    //! - `@host:` が on・off のホストで出し分けられ (frontmatter の description の中も、`!` の否定も)、未知・空・2 つの条件・
+    //!   `@host` の中の `@elif-agent`・`@agent` との入れ子がエラーになる。ホストの値を渡さずに `@host` があればエラー
     //! - `metadata.pjp-targets` の省略・単一・複数・エラー (空・未知・重複) が正しく判定される
     //! - Linux の `nix/scripts/agent-render.sh` と全フィクスチャでバイト単位完全一致する (`DOTFILES_WIN_BASH_PARITY=1`)
 
@@ -487,7 +578,13 @@ Codex だけ
 
     #[test]
     fn renders_for_all_three_agents() {
-        let c = render_markdown(SAMPLE_DOC, Agent::Claude, Some(r"C:\repo\skills\pjp-x\")).unwrap();
+        let c = render_markdown(
+            SAMPLE_DOC,
+            Agent::Claude,
+            Some(r"C:\repo\skills\pjp-x\"),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             c,
             "\
@@ -514,7 +611,8 @@ Claude 固有の説明
 "
         );
 
-        let a = render_markdown(SAMPLE_DOC, Agent::Agy, Some("/nix/store/abc-pjp-x/")).unwrap();
+        let a =
+            render_markdown(SAMPLE_DOC, Agent::Agy, Some("/nix/store/abc-pjp-x/"), None).unwrap();
         assert_eq!(
             a,
             "\
@@ -539,7 +637,8 @@ agy と codex 共通の説明
 "
         );
 
-        let x = render_markdown(SAMPLE_DOC, Agent::Codex, Some("/home/u/skills/pjp-x")).unwrap();
+        let x =
+            render_markdown(SAMPLE_DOC, Agent::Codex, Some("/home/u/skills/pjp-x"), None).unwrap();
         assert_eq!(
             x,
             "\
@@ -582,13 +681,132 @@ Codex だけ
             "<!-- @agent claude -->\nx\n<!-- @end -->\n",
             "<!-- @else extra -->\n",
             "<!-- @end extra -->\n",
+            "<!-- @host: foo -->\nx\n<!-- @end -->\n",
+            "<!-- @host: -->\nx\n<!-- @end -->\n",
+            "<!-- @host: ! -->\nx\n<!-- @end -->\n",
+            "<!-- @host: onePassword onePassword -->\nx\n<!-- @end -->\n",
+            "<!-- @host onePassword -->\nx\n<!-- @end -->\n",
+            "<!-- @host: onePassword -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->\n",
+            "<!-- @host: onePassword -->\n<!-- @agent: claude -->\nx\n<!-- @end -->\n<!-- @end -->\n",
+            "<!-- @agent: claude -->\n<!-- @host: onePassword -->\nx\n<!-- @end -->\n<!-- @end -->\n",
+            "<!-- @host: onePassword -->\na\n<!-- @else -->\nb\n<!-- @else -->\nc\n<!-- @end -->\n",
+            "<!-- @host: !onePassword -->\nunclosed\n",
         ];
         for src in bad {
             assert!(
-                render_markdown(src, Agent::Claude, None).is_err(),
+                render_markdown(src, Agent::Claude, None, Some(Host::default())).is_err(),
                 "エラーになるべき: {src:?}"
             );
         }
+    }
+
+    const HOST_DOC: &str = "\
+---
+name: pjp-x
+description: >-
+  <!-- @host: onePassword -->
+  1Password で
+  <!-- @else -->
+  1Password なしで
+  <!-- @end -->
+---
+
+<!-- @host: onePassword -->
+on の本文
+<!-- @else -->
+off の本文
+<!-- @end -->
+
+<!-- @agent: claude -->
+claude だけ
+<!-- @end -->
+
+<!-- @host: !onePassword -->
+off だけ
+<!-- @end -->
+
+```md
+<!-- @host: unknown -->
+fence の中は素通し
+```
+";
+
+    #[test]
+    fn renders_host_blocks() {
+        let on = Host { one_password: true };
+        let off = Host {
+            one_password: false,
+        };
+        assert_eq!(
+            render_markdown(HOST_DOC, Agent::Claude, None, Some(on)).unwrap(),
+            "\
+---
+name: pjp-x
+description: >-
+  1Password で
+---
+
+on の本文
+
+claude だけ
+
+```md
+<!-- @host: unknown -->
+fence の中は素通し
+```
+"
+        );
+        assert_eq!(
+            render_markdown(HOST_DOC, Agent::Agy, None, Some(off)).unwrap(),
+            "\
+---
+name: pjp-x
+description: >-
+  1Password なしで
+---
+
+off の本文
+
+off だけ
+
+```md
+<!-- @host: unknown -->
+fence の中は素通し
+```
+"
+        );
+        // ホストの値を渡さなければ、@host のある文書はエラー。@host の無い文書は今までどおり
+        let err = render_markdown(HOST_DOC, Agent::Claude, None, None).unwrap_err();
+        assert!(err.contains("ホストの値"), "{err}");
+        assert!(render_markdown(SAMPLE_DOC, Agent::Claude, None, None).is_ok());
+        // ,・タブで区切ってもよい (1 つだけ)
+        assert_eq!(
+            render_markdown(
+                "<!-- @host:\t!onePassword, -->\nx\n<!-- @end -->\n",
+                Agent::Codex,
+                None,
+                Some(off)
+            )
+            .unwrap(),
+            "x\n"
+        );
+    }
+
+    #[test]
+    fn composes_instructions_for_host() {
+        let common = "<!-- @host: onePassword -->\nA\n<!-- @else -->\nB\n<!-- @end -->\n";
+        let on = compose_instructions(
+            "# h\n",
+            common,
+            None,
+            Agent::Claude,
+            Host { one_password: true },
+        )
+        .unwrap();
+        let off =
+            compose_instructions("# h\n", common, None, Agent::Claude, Host::default()).unwrap();
+        assert_eq!(on, "# h\n\nA\n");
+        assert_eq!(off, "# h\n\nB\n");
     }
 
     #[test]
@@ -645,28 +863,51 @@ Codex だけ
         let script = crate::hooks::parity::repo_file("nix/scripts/agent-render.sh");
         let t = crate::testutil::TempDir::new("agent-render-parity");
 
-        let ok_cases: &[(&str, Option<&str>)] = &[
-            (SAMPLE_DOC, Some("/opt/skills/pjp-x/")),
-            ("plain text\r\n\r\n\r\nline 2\r\n", None),
-            ("<!-- normal comment -->\nhello\n", None),
+        // (文書, @SKILL_DIR@, ホストの値。None は --host を渡さない)
+        let ok_cases: &[(&str, Option<&str>, Option<Host>)] = &[
+            (SAMPLE_DOC, Some("/opt/skills/pjp-x/"), None),
+            ("plain text\r\n\r\n\r\nline 2\r\n", None, None),
+            (
+                "<!-- normal comment -->\nhello\n",
+                None,
+                Some(Host { one_password: true }),
+            ),
             (
                 "<!-- @agent: claude -->\nonly claude\n<!-- @end -->\n",
+                None,
                 None,
             ),
             (
                 "<!-- @agent: claude agy -->\nA\n<!-- @elif-agent: codex -->\nB\n<!-- @else -->\nC\n<!-- @end -->\n",
                 None,
+                Some(Host::default()),
             ),
             (
                 "<!-- @agent: agy -->\n```sh\n<!-- @end -->\necho @SKILL_DIR@\n```\n<!-- @end -->\nkept\n",
                 Some("/a/b"),
+                None,
+            ),
+            (HOST_DOC, Some("/a/b"), Some(Host { one_password: true })),
+            (
+                HOST_DOC,
+                None,
+                Some(Host {
+                    one_password: false,
+                }),
+            ),
+            (
+                "<!-- @host:\t!onePassword, -->\nx\n<!-- @else -->\ny\n<!-- @end -->\n",
+                None,
+                Some(Host {
+                    one_password: false,
+                }),
             ),
         ];
 
-        for (i, (doc, skill_dir)) in ok_cases.iter().enumerate() {
+        for (i, (doc, skill_dir, host)) in ok_cases.iter().enumerate() {
             let f = t.write(&format!("ok_{i}.md"), doc);
             for agent in Agent::ALL {
-                let want = render_markdown(doc, agent, *skill_dir).unwrap();
+                let want = render_markdown(doc, agent, *skill_dir, *host).unwrap();
                 let mut cmd = std::process::Command::new("bash");
                 cmd.arg(&script)
                     .arg("render")
@@ -674,6 +915,10 @@ Codex だけ
                     .arg(agent.as_str());
                 if let Some(sd) = skill_dir {
                     cmd.arg("--skill-dir").arg(sd);
+                }
+                if let Some(h) = host {
+                    cmd.arg("--host")
+                        .arg(if h.one_password { "onePassword" } else { "" });
                 }
                 cmd.arg(&f);
                 let out = cmd.output().unwrap();
@@ -697,20 +942,41 @@ Codex だけ
             "<!-- @end -->\n",
             "<!-- @agent: claude -->\na\n<!-- @else -->\nb\n<!-- @elif-agent: agy -->\nc\n<!-- @end -->\n",
             "<!-- @agent: claude -->\nunclosed\n",
+            "<!-- @host: foo -->\nx\n<!-- @end -->\n",
+            "<!-- @host: onePassword onePassword -->\nx\n<!-- @end -->\n",
+            "<!-- @host: onePassword -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->\n",
+            "<!-- @host: onePassword -->\n<!-- @agent: claude -->\n<!-- @end -->\n<!-- @end -->\n",
+            "<!-- @agent: claude -->\n<!-- @host: onePassword -->\n<!-- @end -->\n<!-- @end -->\n",
+            "<!-- @host: !onePassword -->\nunclosed\n",
         ];
         for (i, doc) in err_cases.iter().enumerate() {
             let f = t.write(&format!("err_{i}.md"), doc);
-            assert!(render_markdown(doc, Agent::Claude, None).is_err());
+            assert!(render_markdown(doc, Agent::Claude, None, Some(Host::default())).is_err());
             let out = std::process::Command::new("bash")
                 .arg(&script)
                 .arg("render")
                 .arg("--agent")
                 .arg("claude")
+                .arg("--host")
+                .arg("")
                 .arg(&f)
                 .output()
                 .unwrap();
             assert!(!out.status.success(), "err case {i} should fail");
         }
+
+        // ホストの値を渡さずに @host があれば、どちらも落ちる
+        let f = t.write("no_host.md", HOST_DOC);
+        assert!(render_markdown(HOST_DOC, Agent::Claude, None, None).is_err());
+        let out = std::process::Command::new("bash")
+            .arg(&script)
+            .arg("render")
+            .arg("--agent")
+            .arg("claude")
+            .arg(&f)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "--host なしの @host は落ちる");
 
         let target_cases = [
             (

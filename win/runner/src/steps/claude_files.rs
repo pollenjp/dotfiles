@@ -86,7 +86,11 @@ impl Step for ClaudeFiles {
         };
         let mut w = Linker::new(src, claude.clone(), mode, records);
         plan_base_skills(ctx, &mut w, &root, &claude);
-        match claude_md(ctx.repo.as_path(), ctx.host.tool("devTracker")) {
+        match claude_md(
+            ctx.repo.as_path(),
+            ctx.host.tool("devTracker"),
+            agent_render::Host::of(&ctx.host),
+        ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &claude.join("CLAUDE.md"), "CLAUDE.md"),
             Err(why) => w.fail(ctx, why),
         }
@@ -107,7 +111,11 @@ fn names(text: &str) -> Vec<String> {
 }
 
 /// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する。
-pub fn claude_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
+pub fn claude_md(
+    repo: &Path,
+    dev_tracker: bool,
+    host: agent_render::Host,
+) -> Result<Vec<u8>, String> {
     let read = |rel: &str| -> Result<String, String> {
         let p = crate::context::join_segments(repo, rel);
         std::fs::read_to_string(&p)
@@ -121,7 +129,8 @@ pub fn claude_md(repo: &Path, dev_tracker: bool) -> Result<Vec<u8>, String> {
     } else {
         None
     };
-    let out = agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Claude)?;
+    let out =
+        agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Claude, host)?;
     Ok(out.into_bytes())
 }
 
@@ -404,26 +413,32 @@ mod tests {
     #[test]
     fn composes_claude_md() {
         let e = Env::new();
-        let md = String::from_utf8(claude_md(&e.repo(), true).unwrap()).unwrap();
+        let md =
+            String::from_utf8(claude_md(&e.repo(), true, agent_render::Host::default()).unwrap())
+                .unwrap();
         assert_eq!(
             md,
             "# 指示\n\nWindows の冒頭\n\n## 言語\n\n日本語\n\n## タスク管理\n\nチケット\n"
         );
-        let md = String::from_utf8(claude_md(&e.repo(), false).unwrap()).unwrap();
+        let md =
+            String::from_utf8(claude_md(&e.repo(), false, agent_render::Host::default()).unwrap())
+                .unwrap();
         assert_eq!(md, "# 指示\n\nWindows の冒頭\n\n## 言語\n\n日本語\n");
         // CRLF の clone でも同じ
         e.t.write(
             "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
             "## 言語\r\n\r\n日本語\r\n",
         );
-        let crlf = String::from_utf8(claude_md(&e.repo(), false).unwrap()).unwrap();
+        let crlf =
+            String::from_utf8(claude_md(&e.repo(), false, agent_render::Host::default()).unwrap())
+                .unwrap();
         assert_eq!(crlf, md);
         // 閉じ忘れディレクティブはエラー
         e.t.write(
             "g/dotfiles/nix/files/agents/INSTRUCTIONS.md",
             "<!-- @agent: claude -->\n日本語\n",
         );
-        assert!(claude_md(&e.repo(), false).is_err());
+        assert!(claude_md(&e.repo(), false, agent_render::Host::default()).is_err());
     }
 
     #[test]
@@ -848,8 +863,16 @@ mod tests {
     #[test]
     fn real_repo_composes() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let md = String::from_utf8(claude_md(&repo, true).unwrap()).unwrap();
+        let md = String::from_utf8(claude_md(&repo, true, agent_render::Host::default()).unwrap())
+            .unwrap();
         assert!(md.starts_with("# ユーザーレベルの指示\n"), "{md}");
+        // シークレットの節は [tools] onePassword で出し分ける (有りは 1Password の文、無しは努力義務の文)
+        let on = String::from_utf8(
+            claude_md(&repo, true, agent_render::Host { one_password: true }).unwrap(),
+        )
+        .unwrap();
+        assert!(on.contains("値は 1Password に置き") && !on.contains("努力義務"));
+        assert!(md.contains("努力義務") && !md.contains("op://"));
         assert!(
             !md.contains("home-manager switch"),
             "Linux の冒頭を差し替える"

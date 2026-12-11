@@ -4,11 +4,18 @@
 # 3 エージェント (claude / agy / codex) 向けの薄い条件ブロックレンダラと skill ビルド補助。
 #
 # 使い方:
-#   agent-render.sh render --agent <claude|agy|codex> [--skill-dir <path>] <file|->
+#   agent-render.sh render --agent <claude|agy|codex> [--skill-dir <path>] [--host <条件>] <file|->
 #   agent-render.sh targets <SKILL.md>
 #   agent-render.sh check <file> [<file>...]
-#   agent-render.sh render-rule --agent <claude|agy> --stem <stem> <file>
-#   agent-render.sh build-skill --agent <claude|agy|codex> --src <dir> --dest <dir> [--skill-dir <path>]
+#   agent-render.sh render-rule --agent <claude|agy> --stem <stem> [--host <条件>] <file>
+#   agent-render.sh build-skill --agent <claude|agy|codex> --src <dir> --dest <dir> [--skill-dir <path>] [--host <条件>]
+#   agent-render.sh host-features [<group.json>]
+#
+# --host は、このホストで on の条件の名前を空白か , で並べたもの (今は onePassword だけ。全部 off なら空の字 '')。
+# <!-- @host: onePassword --> / <!-- @host: !onePassword --> のブロックをこれで出し分ける。--host を渡さずに @host があれば落ちる
+# (ホストの値を知らない呼び手が黙ってどちらかに倒さない)。check は on と off の両方で展開して確かめる。
+# host-features は、home-manager が書く ~/.local/state/dotfiles/group.json の tools.onePassword から --host に渡す字を出す
+# (読めない・無いときは onePassword。厳しい側の文を出す)。
 #
 # Windows の win/runner/src/agent_render.rs・Nix の nix/lib/agent-render.nix と完全に同じ契約・バイト列を出す。
 # macOS の /bin/bash (3.2) と BSD awk / GNU awk の両方で動くよう、gawk 拡張・連想配列・mapfile は使わない。
@@ -20,11 +27,14 @@ usage() {
 3 エージェント (claude / agy / codex) 向けの条件ブロックレンダラ。
 
 使い方:
-  agent-render.sh render --agent <claude|agy|codex> [--skill-dir <path>] <file|->
+  agent-render.sh render --agent <claude|agy|codex> [--skill-dir <path>] [--host <条件>] <file|->
   agent-render.sh targets <SKILL.md>
   agent-render.sh check <file> [<file>...]
-  agent-render.sh render-rule --agent <claude|agy> --stem <stem> <file>
-  agent-render.sh build-skill --agent <claude|agy|codex> --src <dir> --dest <dir> [--skill-dir <path>]
+  agent-render.sh render-rule --agent <claude|agy> --stem <stem> [--host <条件>] <file>
+  agent-render.sh build-skill --agent <claude|agy|codex> --src <dir> --dest <dir> [--skill-dir <path>] [--host <条件>]
+  agent-render.sh host-features [<group.json>]
+
+  --host: このホストで on の条件 (onePassword) を空白か , で並べる。全部 off なら ''。省くと @host のブロックで落ちる
 EOS
 }
 
@@ -38,6 +48,30 @@ validate_agent() {
     claude | agy | codex) return 0 ;;
     *) die "未知のエージェント名です: $1 (claude / agy / codex)" ;;
   esac
+}
+
+# --host の値を確かめ、空白 1 つで区切った並びにして返す (未知の条件なら落ちる)
+normalize_host() {
+  local raw=$1 tok out="" toks=()
+  read -r -a toks <<<"${raw//,/ }"
+  for tok in ${toks[@]+"${toks[@]}"}; do
+    case ${tok} in
+      onePassword) ;;
+      *) die "--host に未知の条件があります: ${tok} (onePassword)" ;;
+    esac
+    out="${out:+${out} }${tok}"
+  done
+  printf '%s' "${out}"
+}
+
+host_features() {
+  local file=${1:-${HOME}/.local/state/dotfiles/group.json} json=""
+  # group.json は Nix の builtins.toJSON が書く 1 行 (空白なし)。読めない・tools.onePassword が無いときは厳しい側 (on)
+  if json=$(cat -- "${file}" 2>/dev/null) && [[ ${json} == *'"onePassword":false'* ]]; then
+    printf '\n'
+  else
+    printf 'onePassword\n'
+  fi
 }
 
 normalize_skill_dir() {
@@ -55,7 +89,8 @@ normalize_skill_dir() {
 }
 
 render_file() {
-  local agent=$1 skill_dir=$2 input=$3 norm_sd=""
+  # $4: --host の値 (normalize_host 済み)。$5: --host を渡されたら 1
+  local agent=$1 skill_dir=$2 input=$3 host=${4:-} host_given=${5:-0} norm_sd=""
   validate_agent "${agent}"
   if [[ -n ${skill_dir} ]]; then
     norm_sd=$(normalize_skill_dir "${skill_dir}")
@@ -136,6 +171,39 @@ function parse_list(raw, lno,    n, i, tok, hit, count) {
   return hit
 }
 
+function parse_host(raw, lno,    n, i, cnt, tok) {
+  gsub(/,/, " ", raw)
+  n = split(raw, hparts, /[ \t]+/)
+  cnt = 0
+  for (i = 1; i <= n; i++) {
+    if (hparts[i] == "") continue
+    cnt++
+    tok = hparts[i]
+  }
+  if (cnt == 0) {
+    printf "ERROR: %d 行目: ホストの条件が指定されていません\n", lno > "/dev/stderr"
+    err = 1
+    return -1
+  }
+  if (cnt > 1) {
+    printf "ERROR: %d 行目: ホストの条件は 1 つだけ書けます\n", lno > "/dev/stderr"
+    err = 1
+    return -1
+  }
+  host_neg = 0
+  host_name = tok
+  if (substr(tok, 1, 1) == "!") {
+    host_neg = 1
+    host_name = substr(tok, 2)
+  }
+  if (host_name != "onePassword") {
+    printf "ERROR: %d 行目: 未知のホストの条件 \x27%s\x27 (onePassword のみ指定できます)\n", lno, host_name > "/dev/stderr"
+    err = 1
+    return -1
+  }
+  return 1
+}
+
 function has_boundary(s,    c) {
   if (s == "") return 1
   c = substr(s, 1, 1)
@@ -147,6 +215,7 @@ BEGIN {
   fence_ch = ""
   fence_len = 0
   in_block = 0
+  block_host = 0
   matched = 0
   active = 1
   seen_else = 0
@@ -194,6 +263,7 @@ BEGIN {
       hit = parse_list(substr(inner, 8), NR)
       if (hit < 0) exit 1
       in_block = 1
+      block_host = 0
       seen_else = 0
       matched = hit
       active = hit
@@ -201,6 +271,11 @@ BEGIN {
     } else if (substr(inner, 1, 12) == "@elif-agent:") {
       if (!in_block) {
         printf "ERROR: %d 行目: 対応する @agent が無い @elif-agent です\n", NR > "/dev/stderr"
+        err = 1
+        exit 1
+      }
+      if (block_host) {
+        printf "ERROR: %d 行目: @host ブロックに @elif-agent は書けません\n", NR > "/dev/stderr"
         err = 1
         exit 1
       }
@@ -218,9 +293,29 @@ BEGIN {
         active = hit
       }
       next
+    } else if (substr(inner, 1, 6) == "@host:") {
+      if (parse_host(substr(inner, 7), NR) < 0) exit 1
+      if (in_block) {
+        printf "ERROR: %d 行目: @host ブロックはネストできません\n", NR > "/dev/stderr"
+        err = 1
+        exit 1
+      }
+      if (host_given != 1) {
+        printf "ERROR: %d 行目: @host ブロックを展開するホストの値が渡されていません (--host)\n", NR > "/dev/stderr"
+        err = 1
+        exit 1
+      }
+      hit = (index(" " host " ", " " host_name " ") > 0) ? 1 : 0
+      if (host_neg) hit = 1 - hit
+      in_block = 1
+      block_host = 1
+      seen_else = 0
+      matched = hit
+      active = hit
+      next
     } else if (inner == "@else") {
       if (!in_block) {
-        printf "ERROR: %d 行目: 対応する @agent が無い @else です\n", NR > "/dev/stderr"
+        printf "ERROR: %d 行目: 対応する @agent・@host が無い @else です\n", NR > "/dev/stderr"
         err = 1
         exit 1
       }
@@ -235,11 +330,12 @@ BEGIN {
       next
     } else if (inner == "@end") {
       if (!in_block) {
-        printf "ERROR: %d 行目: 対応する @agent が無い @end です\n", NR > "/dev/stderr"
+        printf "ERROR: %d 行目: 対応する @agent・@host が無い @end です\n", NR > "/dev/stderr"
         err = 1
         exit 1
       }
       in_block = 0
+      block_host = 0
       seen_else = 0
       matched = 0
       active = 1
@@ -247,6 +343,7 @@ BEGIN {
     } else if ( \
       (substr(inner, 1, 6) == "@agent" && has_boundary(substr(inner, 7))) || \
       (substr(inner, 1, 11) == "@elif-agent" && has_boundary(substr(inner, 12))) || \
+      (substr(inner, 1, 5) == "@host" && has_boundary(substr(inner, 6))) || \
       (substr(inner, 1, 5) == "@else" && has_boundary(substr(inner, 6))) || \
       (substr(inner, 1, 4) == "@end" && has_boundary(substr(inner, 5))) \
     ) {
@@ -265,7 +362,7 @@ BEGIN {
 END {
   if (err) exit 1
   if (in_block) {
-    printf "ERROR: EOF: @agent ブロックが @end で閉じられていません\n" > "/dev/stderr"
+    printf "ERROR: EOF: %s ブロックが @end で閉じられていません\n", (block_host ? "@host" : "@agent") > "/dev/stderr"
     exit 1
   }
   if (skill_dir != "") {
@@ -300,10 +397,10 @@ END {
 }
 '
   if [[ ${input} == "-" ]]; then
-    awk -v target="${agent}" -v skill_dir="${norm_sd}" "${awk_prog}"
+    awk -v target="${agent}" -v skill_dir="${norm_sd}" -v host="${host}" -v host_given="${host_given}" "${awk_prog}"
   else
     [[ -f ${input} ]] || die "ファイルが見つかりません: ${input}"
-    awk -v target="${agent}" -v skill_dir="${norm_sd}" "${awk_prog}" "${input}"
+    awk -v target="${agent}" -v skill_dir="${norm_sd}" -v host="${host}" -v host_given="${host_given}" "${awk_prog}" "${input}"
   fi
 }
 
@@ -530,7 +627,7 @@ convert_rule_to_agy() {
 }
 
 build_skill() {
-  local agent=$1 src=$2 dest=$3 skill_dir=$4
+  local agent=$1 src=$2 dest=$3 skill_dir=$4 host=${5:-} host_given=${6:-0}
   validate_agent "${agent}"
   [[ -d ${src} ]] || die "skill ディレクトリが見つかりません: ${src}"
   [[ -f ${src}/SKILL.md ]] || die "SKILL.md が見つかりません: ${src}/SKILL.md"
@@ -538,7 +635,7 @@ build_skill() {
     skill_dir=$(cd -- "${src}" && pwd -P)
   fi
   mkdir -p "${dest}"
-  render_file "${agent}" "${skill_dir}" "${src}/SKILL.md" >"${dest}/SKILL.md"
+  render_file "${agent}" "${skill_dir}" "${src}/SKILL.md" "${host}" "${host_given}" >"${dest}/SKILL.md"
   if [[ -f ${src}/pjp-env.txt ]]; then
     cp -f "${src}/pjp-env.txt" "${dest}/pjp-env.txt"
   fi
@@ -550,7 +647,7 @@ build_skill() {
       parent=$(dirname -- "${dest}/${rel}")
       mkdir -p "${parent}"
       if [[ ${rel} == *.md ]]; then
-        render_file "${agent}" "${skill_dir}" "${f}" >"${dest}/${rel}"
+        render_file "${agent}" "${skill_dir}" "${f}" "${host}" "${host_given}" >"${dest}/${rel}"
       else
         cp -f "${f}" "${dest}/${rel}"
       fi
@@ -570,12 +667,20 @@ case ${cmd} in
     agent=""
     skill_dir=""
     input=""
+    host=""
+    host_given=0
     while [[ $# -gt 0 ]]; do
       case $1 in
         --agent)
           shift
           [[ $# -gt 0 ]] || die "--agent に値を渡してください"
           agent=$1
+          ;;
+        --host)
+          shift
+          [[ $# -gt 0 ]] || die "--host に値を渡してください (全部 off なら '')"
+          host=$(normalize_host "$1")
+          host_given=1
           ;;
         --skill-dir)
           shift
@@ -602,7 +707,7 @@ case ${cmd} in
     done
     [[ -n ${agent} ]] || die "--agent を指定してください"
     [[ -n ${input} ]] || die "入力ファイルを指定してください"
-    render_file "${agent}" "${skill_dir}" "${input}"
+    render_file "${agent}" "${skill_dir}" "${input}" "${host}" "${host_given}"
     ;;
 
   targets)
@@ -615,26 +720,41 @@ case ${cmd} in
     rc=0
     for f in "$@"; do
       for a in claude agy codex; do
-        if ! render_file "${a}" "/dummy" "${f}" >/dev/null; then
-          printf '  (ファイル: %s, target: %s)\n' "${f}" "${a}" >&2
-          rc=1
-          break
-        fi
+        for h in onePassword ''; do
+          if ! render_file "${a}" "/dummy" "${f}" "${h}" 1 >/dev/null; then
+            printf '  (ファイル: %s, target: %s, host: %s)\n' "${f}" "${a}" "${h:-なし}" >&2
+            rc=1
+            break 2
+          fi
+        done
       done
     done
     exit "${rc}"
+    ;;
+
+  host-features)
+    [[ $# -le 1 ]] || die "host-features は group.json のパスを 1 つまで受けます"
+    host_features "${1:-}"
     ;;
 
   render-rule)
     agent=""
     stem=""
     input=""
+    host=""
+    host_given=0
     while [[ $# -gt 0 ]]; do
       case $1 in
         --agent)
           shift
           [[ $# -gt 0 ]] || die "--agent に値を渡してください"
           agent=$1
+          ;;
+        --host)
+          shift
+          [[ $# -gt 0 ]] || die "--host に値を渡してください (全部 off なら '')"
+          host=$(normalize_host "$1")
+          host_given=1
           ;;
         --stem)
           shift
@@ -651,14 +771,14 @@ case ${cmd} in
     [[ -n ${input} ]] || die "入力ファイルを指定してください"
     case ${agent} in
       claude)
-        render_file claude "" "${input}"
+        render_file claude "" "${input}" "${host}" "${host_given}"
         ;;
       agy)
         command -v jq &>/dev/null || die "agy 向け rule 変換には jq が必要です"
         [[ -n ${stem} ]] || stem=$(basename -- "${input}" .md)
         tmp_rule=$(mktemp "${TMPDIR:-/tmp}/agent-rule.XXXXXX")
         trap 'rm -f "${tmp_rule}"' EXIT
-        render_file agy "" "${input}" >"${tmp_rule}"
+        render_file agy "" "${input}" "${host}" "${host_given}" >"${tmp_rule}"
         convert_rule_to_agy "${tmp_rule}" "${stem}"
         ;;
       *)
@@ -672,8 +792,16 @@ case ${cmd} in
     src=""
     dest=""
     skill_dir=""
+    host=""
+    host_given=0
     while [[ $# -gt 0 ]]; do
       case $1 in
+        --host)
+          shift
+          [[ $# -gt 0 ]] || die "--host に値を渡してください (全部 off なら '')"
+          host=$(normalize_host "$1")
+          host_given=1
+          ;;
         --agent)
           shift
           [[ $# -gt 0 ]] || die "--agent に値を渡してください"
@@ -701,7 +829,7 @@ case ${cmd} in
       shift
     done
     [[ -n ${agent} && -n ${src} && -n ${dest} ]] || die "build-skill には --agent・--src・--dest が必要です"
-    build_skill "${agent}" "${src}" "${dest}" "${skill_dir}"
+    build_skill "${agent}" "${src}" "${dest}" "${skill_dir}" "${host}" "${host_given}"
     ;;
 
   *)

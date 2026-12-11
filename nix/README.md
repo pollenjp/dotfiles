@@ -1883,7 +1883,6 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `op`・`op-reason`・`op-reason-log` (PATH) | `nix/pkgs/op-reason/` (WSL + 1Password のマシンだけ。自作の OSS の op-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/op-reason.nix` が包む。[後述](#wsl-の-op-を理由つきで呼ぶ-1password-cli)) |
 | `~/.config/fish/completions/op.fish`・`op-reason.fish` | `nix/pkgs/op-reason/` (上の `op` があるマシンだけ。op-reason が出した、op を呼ばない補完。同上) |
 | `~/.local/state/dotfiles/op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。hook・`pjp-op-env`・`pjp-op-ref` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
-| `~/.local/state/dotfiles/one-password.json` | `nix/home/modules/agents.nix` (生成。全ホスト。`dotfiles.onePassword.enable` の値の `{"enable":<bool>}`。skill `pjp-secrets` が読み、`false` のマシンでは「値をファイルに平文で書かない」を努力義務にする。無い・読めないときは必須として扱う。Windows は runner の手順 `one-password` が同じ中身を書く) |
 | `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json` (上の `op` があるマシンだけ。op-reason の SSH の理由の hook の設定。[後述](#ssh-の呼び出しに理由を付けるフック)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
@@ -2834,8 +2833,9 @@ mode `batch` は省ける欄で、前の版の Windows の部品は欄を読み�
 環境変数に入れて program を起こす `pjp-op-env`（`nix/pkgs/pjp-op-env/`）を置く（[設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-10-secrets-op-env-design.md)）。
 名前の参照を ID の参照に直す `pjp-op-ref`（`nix/pkgs/pjp-op-ref/`。[後述](#参照を-id-の形に直す-pjp-op-ref)）も並べて置く。
 値は 1Password にだけ置き、`.env` には参照だけを書く。Claude にこの扱いを決めるのは skill `pjp-secrets` と、ユーザーの CLAUDE.md の
-「シークレット」の節（値を会話に貼らせない・ファイルに平文で書かない・値を表示するコマンドを打たない）。1Password を使わないマシンでは、
-「ファイルに平文で書かない」だけを努力義務にする（skill は `~/.local/state/dotfiles/one-password.json` で見分ける）。
+「シークレット」の節（値を会話に貼らせない・ファイルに平文で書かない・値を表示するコマンドを打たない）。1Password を使わないマシン
+（`dotfiles.onePassword.enable` が false）には、どちらも「ファイルに平文で書かない」を努力義務にした短い文を配る（条件ブロック
+`<!-- @host: onePassword -->`。`nix/files/claude/skills/README.md` の「3 エージェント向けの条件分岐と対象指定」）。
 
 ```sh
 pjp-op-env --reason "<なぜ値を読むか>" -- <program> [<引数>…]                    # 今の dir の .env を読む
