@@ -1,22 +1,24 @@
 //! `pjp hub init` と `pjp hub check` (spec §7.3。旧 herdr のハブを作っていた `hub-init.sh` を写したもの)。
 //!
-//! DIR (既定は `~/h`。Windows は `%USERPROFILE%\h`) を、herdr-app と hc の集約ハブにする。打ち直してよい (雛形との差だけを直す)。
+//! DIR を、`--flavor` (既定は hc。[`Flavor`]) の種類の集約ハブにする: hc は herdr-app と hc のハブ (DIR の既定は `~/h`。Windows は
+//! `%USERPROFILE%\h`)、orca は Orca のハブ (DIR の既定は `~/o`)。打ち直してよい (雛形との差だけを直す)。
 //!
 //! 1. 止まる (何も書かずに理由を出して終了コード 1):
 //!    - DIR が別の repo の中 (DIR が無ければ、最も近い既存の祖先で見る)・git のディレクトリの中
 //!    - DIR が remote を持つ repo (ハブではなく本物の repo)・ハブの linked worktree
-//!    - DIR がほかの skill のハブ (`git config pjp.hub.skill` が pjp-hc-hub でない。旧 herdr の `hub-init.sh` が作ったハブには、
-//!      この設定が無い。hc 版に移すと決めたら、この設定を付けて打ち直す)
+//!    - DIR がほかの skill のハブ (`git config pjp.hub.skill` が種類の skill でない。ほかの種類のハブなら、その `--flavor` を添える。
+//!      旧 herdr の `hub-init.sh` が作ったハブには、この設定が無い。hc 版に移すと決めたら、この設定を付けて打ち直す)
 //!    - DIR がまだハブでなく (`git config pjp.devtracker.repo` が無い)、雛形の外のものか、雛形と中身の違う同じ名前の
 //!      ファイルがある (並べて出す。黙って上書きしない)
 //! 2. DIR が無ければ作り、git repo でなければ `git init -b main`
-//! 3. 雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `AGENTS.md`・`CLAUDE.md`・`.claude/settings.json` (hook の
+//! 3. 種類の雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `AGENTS.md`・`CLAUDE.md`・`.claude/settings.json` (hook の
 //!    `pjp hub guard` を PreToolUse に登録する。private な足し分の雛形の重ねがあれば skillOverrides も。[`crate::templates`])・
 //!    `.agents/hooks.json` (Antigravity 用の hook)・`.codex/hooks.json` (Codex CLI 用の hook)・`.gitignore`。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
-//! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`。別の値が付いていれば変えない。ハブの
-//!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill pjp-hc-hub`
-//! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する。外に出さない repo なので署名せず、
-//!    全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
+//! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`・`~/o`。別の値が付いていれば変えない。ハブの
+//!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill <種類の skill>`
+//!    (`pjp-hc-hub`・`pjp-orca-hub`)
+//! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する (message の頭は種類の skill)。外に出さない repo
+//!    なので署名せず、全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
 //!
 //! `--check` (`pjp hub check`) は何も書かずに差を出し、差があれば終了コード 1。
 
@@ -25,17 +27,15 @@ use std::path::{Path, PathBuf};
 
 use pjp_core::{Error, Result, paths};
 
+use crate::flavor::Flavor;
 use crate::git::Git;
 use crate::pathx;
 use crate::templates::{self, Context, Template};
 
 /// ハブの印で、Repositories の行の名前を持つ設定 (private な足し分の Dev Tracker が読む)。
 pub const ROW_KEY: &str = "pjp.devtracker.repo";
-/// どの skill のハブかを持つ設定。
+/// どの skill のハブかを持つ設定 (値は [`Flavor::skill`])。
 pub const SKILL_KEY: &str = "pjp.hub.skill";
-/// この道具が作るハブの skill。
-pub const SKILL: &str = "pjp-hc-hub";
-const COMMIT_MESSAGE: &str = "pjp-hc-hub の pjp hub init でハブの決まりのファイルを書く";
 /// git の名前とメールが決まらないマシンで、commit に使う名前とメール (ハブは外に出さない repo)。
 const FALLBACK_NAME: &str = "pjp hub init";
 const FALLBACK_EMAIL: &str = "pjp-hub@localhost";
@@ -43,8 +43,10 @@ const FALLBACK_EMAIL: &str = "pjp-hub@localhost";
 /// `pjp hub init` の引数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
-    /// ハブにするディレクトリ (無ければ `~/h`)。
+    /// ハブにするディレクトリ (無ければ種類の既定。`~/h`・`~/o`)。
     pub dir: Option<OsString>,
+    /// ハブの種類 (`--flavor`。既定は hc)。
+    pub flavor: Flavor,
     /// 書かずに差を出す。
     pub check: bool,
 }
@@ -52,6 +54,8 @@ pub struct Options {
 /// 書く前に見たハブの様子。
 #[derive(Debug)]
 struct Survey {
+    /// 作る・見るハブの種類。
+    flavor: Flavor,
     hub: PathBuf,
     /// このマシンの値で描いた雛形。
     files: Vec<Template>,
@@ -66,19 +70,24 @@ struct Survey {
 }
 
 impl Survey {
-    /// ほかの skill のハブなら、そのわけ。
+    /// ほかの skill のハブなら、そのわけ (ほかの種類のハブなら、その `--flavor` を添える)。
     fn foreign_hub(&self) -> Option<String> {
         self.current.as_ref()?;
         match self.skill.as_deref() {
-            Some(SKILL) => None,
+            Some(s) if s == self.flavor.skill() => None,
             None => Some(format!(
                 "{} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)",
                 self.hub.display()
             )),
-            Some(other) => Some(format!(
-                "{} は {other} のハブ (git config {SKILL_KEY} = {other})",
-                self.hub.display()
-            )),
+            Some(other) => {
+                let hint = Flavor::from_skill(other)
+                    .map(|f| format!("。{}なら --flavor {} を付けて打つ", f.label(), f.name()))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{} は {other} のハブ (git config {SKILL_KEY} = {other}{hint})",
+                    self.hub.display()
+                ))
+            }
         }
     }
 }
@@ -90,7 +99,7 @@ pub fn run(opts: &Options) -> Result<u8> {
     let cwd = std::env::current_dir().map_err(|e| Error::io("今のディレクトリを読めません", &e))?;
     let given = match &opts.dir {
         Some(d) => paths::expand_tilde_here(d, &home),
-        None => home.join("h"),
+        None => home.join(opts.flavor.dir_name()),
     };
     let hub = pathx::absolute_lexical(&given, &cwd);
     let row = paths::contract_home(
@@ -98,12 +107,14 @@ pub fn run(opts: &Options) -> Result<u8> {
         &home.to_string_lossy(),
         cfg!(windows),
     );
-    let files = templates::files(&Context::at_with_env(
+    let files = templates::files(&Context::for_hub(
+        opts.flavor,
+        &hub,
         &home,
         cfg!(windows),
         std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
     )?);
-    let survey = survey(&git, hub, row, files)?;
+    let survey = survey(&git, opts.flavor, hub, row, files)?;
     if opts.check {
         let diffs = diffs(&git, &survey);
         if diffs.is_empty() {
@@ -118,14 +129,20 @@ pub fn run(opts: &Options) -> Result<u8> {
     write(&git, &survey)
 }
 
-/// ハブ `hub` の雛形 `files` との差 (`pjp hub check` の「差:」の行の中身)。止まる場所 (別の repo の中など) なら Err。
-pub fn check_hub(git: &Git, hub: &Path, home: &Path, files: Vec<Template>) -> Result<Vec<String>> {
+/// 種類 `flavor` のハブ `hub` の雛形 `files` との差 (`pjp hub check` の「差:」の行の中身)。止まる場所 (別の repo の中など) なら Err。
+pub fn check_hub(
+    git: &Git,
+    hub: &Path,
+    home: &Path,
+    flavor: Flavor,
+    files: Vec<Template>,
+) -> Result<Vec<String>> {
     let row = paths::contract_home(
         &hub.to_string_lossy(),
         &home.to_string_lossy(),
         cfg!(windows),
     );
-    let survey = survey(git, hub.to_path_buf(), row, files)?;
+    let survey = survey(git, flavor, hub.to_path_buf(), row, files)?;
     Ok(diffs(git, &survey))
 }
 
@@ -134,7 +151,13 @@ fn fail(message: String) -> Error {
 }
 
 /// 止まる場所なら Err。止まらなければ、書く前の様子。
-fn survey(git: &Git, hub: PathBuf, row: String, files: Vec<Template>) -> Result<Survey> {
+fn survey(
+    git: &Git,
+    flavor: Flavor,
+    hub: PathBuf,
+    row: String,
+    files: Vec<Template>,
+) -> Result<Survey> {
     if hub.exists() && !hub.is_dir() {
         return Err(fail(format!("{} はディレクトリでない", hub.display())));
     }
@@ -210,6 +233,7 @@ fn survey(git: &Git, hub: PathBuf, row: String, files: Vec<Template>) -> Result<
     }
 
     Ok(Survey {
+        flavor,
         hub,
         files,
         row,
@@ -358,16 +382,21 @@ fn committed(git: &Git, hub: &Path, t: &Template) -> bool {
 fn write(git: &Git, s: &Survey) -> Result<u8> {
     if let Some(why) = s.foreign_hub() {
         // 旧 herdr のハブを hc 版に移すときの手。黙って書き換えず、移すと決めたら明示の設定を付けて打ち直してもらう
+        let skill = s.flavor.skill();
         let hint = if s.skill.is_none() {
+            let to = match s.flavor {
+                Flavor::Hc => "hc 版のハブ",
+                Flavor::Orca => "Orca のハブ",
+            };
             format!(
-                "。旧 herdr はやめた。hc 版のハブにするなら git -C {} config {SKILL_KEY} {SKILL} を付けて打ち直す",
+                "。旧 herdr はやめた。{to}にするなら git -C {} config {SKILL_KEY} {skill} を付けて打ち直す",
                 s.hub.display()
             )
         } else {
             String::new()
         };
         return Err(fail(format!(
-            "{why}。pjp hub init は {SKILL} の雛形を書くので、何も書かずに止まる{hint}"
+            "{why}。pjp hub init は {skill} の雛形を書くので、何も書かずに止まる{hint}"
         )));
     }
     if !s.not_yet.is_empty() {
@@ -415,8 +444,9 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
         Some(cur) => println!("git config {ROW_KEY} = {cur} (そのまま)"),
     }
     if s.skill.is_none() {
-        run_git(git, hub, &["config", "--local", SKILL_KEY, SKILL])?;
-        println!("git config {SKILL_KEY} = {SKILL} を付けた");
+        let skill = s.flavor.skill();
+        run_git(git, hub, &["config", "--local", SKILL_KEY, skill])?;
+        println!("git config {SKILL_KEY} = {skill} を付けた");
         changed = true;
     }
 
@@ -436,8 +466,9 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
     match staged.code {
         Some(0) if !staged.timed_out => println!("commit するものは無い"),
         Some(1) if !staged.timed_out => {
-            // パスを渡して 3 つだけを commit する (ほかに stage されたものは入れない)。署名と同じく、全体の hook
+            // パスを渡して雛形のファイルだけを commit する (ほかに stage されたものは入れない)。署名と同じく、全体の hook
             // (core.hooksPath の pre-commit など) でも止めない (外に出さない repo に、雛形だけを commit する)
+            let message = commit_message(s.flavor);
             let mut commit: Vec<&str> = LF_INDEX.to_vec();
             commit.extend(["-c", "commit.gpgsign=false"]);
             let fallback = !has_identity(git, hub);
@@ -446,7 +477,7 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
             if fallback {
                 commit.extend(["-c", name.as_str(), "-c", email.as_str()]);
             }
-            commit.extend(["commit", "-q", "--no-verify", "-m", COMMIT_MESSAGE, "--"]);
+            commit.extend(["commit", "-q", "--no-verify", "-m", message.as_str(), "--"]);
             commit.extend(&rels);
             run_git(git, hub, &commit)?;
             let head = git
@@ -476,6 +507,15 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
     Ok(0)
 }
 
+/// 種類 `flavor` のハブに雛形を commit するときの message (頭は種類の skill)。hc の字は前の版から変えない (作り済みの `~/h` の
+/// commit の字と揃える)。
+fn commit_message(flavor: Flavor) -> String {
+    format!(
+        "{} の pjp hub init でハブの決まりのファイルを書く",
+        flavor.skill()
+    )
+}
+
 /// git の名前とメールが決まるか (決まらないと commit が落ちる)。
 fn has_identity(git: &Git, hub: &Path) -> bool {
     ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]
@@ -502,7 +542,12 @@ mod tests {
     use super::*;
 
     fn survey_with(current: Option<&str>, skill: Option<&str>) -> Survey {
+        survey_of(Flavor::Hc, current, skill)
+    }
+
+    fn survey_of(flavor: Flavor, current: Option<&str>, skill: Option<&str>) -> Survey {
         Survey {
+            flavor,
             hub: PathBuf::from("hub"),
             files: Vec::new(),
             row: "~/h".to_owned(),
@@ -516,33 +561,64 @@ mod tests {
     #[test]
     fn foreign_hub_is_only_for_hubs_of_another_skill() {
         assert_eq!(survey_with(None, None).foreign_hub(), None);
-        assert_eq!(survey_with(Some("~/h"), Some(SKILL)).foreign_hub(), None);
+        assert_eq!(
+            survey_with(Some("~/h"), Some("pjp-hc-hub")).foreign_hub(),
+            None
+        );
         let herdr = survey_with(Some("~/h"), None).foreign_hub().unwrap();
         assert!(herdr.contains("旧 herdr のハブ"), "{herdr}");
         let other = survey_with(Some("~/h"), Some("pjp-x-hub"))
             .foreign_hub()
             .unwrap();
         assert!(other.contains("pjp-x-hub"), "{other}");
+        assert!(!other.contains("--flavor"), "{other}");
+    }
+
+    /// Orca のハブは pjp-orca-hub のハブだけを受け、ほかの種類のハブなら、その --flavor を添えて止まる (逆も)
+    #[test]
+    fn foreign_hub_names_the_flavor_of_the_other_kind() {
+        assert_eq!(
+            survey_of(Flavor::Orca, Some("~/o"), Some("pjp-orca-hub")).foreign_hub(),
+            None
+        );
+        let hc = survey_of(Flavor::Orca, Some("~/h"), Some("pjp-hc-hub"))
+            .foreign_hub()
+            .unwrap();
+        assert!(
+            hc.contains("pjp-hc-hub のハブ") && hc.contains("--flavor hc"),
+            "{hc}"
+        );
+        let orca = survey_with(Some("~/o"), Some("pjp-orca-hub"))
+            .foreign_hub()
+            .unwrap();
+        assert!(
+            orca.contains("pjp-orca-hub のハブ") && orca.contains("Orca のハブなら --flavor orca"),
+            "{orca}"
+        );
     }
 
     #[test]
     fn template_rels_are_the_six_files() {
-        let ctx = Context {
-            windows_hub: String::new(),
-            overlay: None,
-        };
-        let files = templates::files(&ctx);
-        let rels: Vec<&str> = files.iter().map(|t| t.rel).collect();
-        assert_eq!(
-            rels,
-            [
-                "AGENTS.md",
-                "CLAUDE.md",
-                ".claude/settings.json",
-                ".agents/hooks.json",
-                ".codex/hooks.json",
-                ".gitignore",
-            ]
-        );
+        for flavor in Flavor::ALL {
+            let ctx = Context {
+                flavor,
+                windows_hub: String::new(),
+                overlay: None,
+            };
+            let files = templates::files(&ctx);
+            let rels: Vec<&str> = files.iter().map(|t| t.rel).collect();
+            assert_eq!(
+                rels,
+                [
+                    "AGENTS.md",
+                    "CLAUDE.md",
+                    ".claude/settings.json",
+                    ".agents/hooks.json",
+                    ".codex/hooks.json",
+                    ".gitignore",
+                ],
+                "{flavor:?}"
+            );
+        }
     }
 }

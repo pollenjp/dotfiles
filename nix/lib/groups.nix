@@ -354,6 +354,9 @@ let
   #
   # ハブと子の土台の skill (と、その hc の pack の入口 pjp-pack-hc) は、Windows では集約ハブ (herdrHub。herdr-app のハブ) のホスト、
   # Linux では hc が入るホスト (herdrCore。子が動く所と Linux のハブ) に出す
+  #
+  # Orca のハブの skill (pjp-orca-hub) は土台の pjp-hc-hub を読み替えて使うので、Windows では Orca (windowsOrca) と pjp-hc-hub の
+  # 両方が要る。Linux には Orca の道具の switch が無いので、土台と同じ herdrCore
   skills =
     let
       hubAndChild = {
@@ -366,6 +369,13 @@ let
       pjp-hc-hub = hubAndChild;
       pjp-hc-hub-panel = hubAndChild;
       pjp-hc-hub-panel-qa = hubAndChild;
+      pjp-orca-hub = {
+        windows = [
+          "windowsOrca"
+          "herdrHub"
+        ];
+        linux = [ "herdrCore" ];
+      };
       pjp-pack-hc = hubAndChild;
     };
 

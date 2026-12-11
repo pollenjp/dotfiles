@@ -48,6 +48,7 @@ use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result, exit, paths};
 use serde_json::{Map, Value, json};
 
+use crate::flavor::Flavor;
 use crate::git::Git;
 use crate::hello::Runner as _;
 use crate::hello::{self, Form, Hub};
@@ -174,17 +175,27 @@ pub enum Prep {
 /// panel を使えるハブか (hc の端末・ハブ・mod・herdr-app・pwsh 7.3 以降)。
 pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
     let Some(terminal) = r.env("HC_TERMINAL_ID") else {
-        let why = if r.env("T3CODE_THREAD_ID").is_some() {
+        let why = if r.env("ORCA_WORKTREE_ID").is_some() {
+            "Orca の会話 (pjp-orca-hub。panel は herdr-app の会話だけで使う)"
+        } else if r.env("T3CODE_THREAD_ID").is_some() {
             "T3 Code の会話 (pjp-t3-hub。panel は herdr-app の会話だけで使う)"
         } else {
             "hc の端末の外 (HC_TERMINAL_ID が無い)"
         };
         return Prep::Skip(why.to_owned());
     };
-    match hub {
-        None => return Prep::Skip("ハブの外 (panel はハブの会話だけで使う)".to_owned()),
-        Some(h) if !h.hc => return Prep::Skip("旧 herdr のハブ".to_owned()),
-        Some(_) => {}
+    let Some(h) = hub else {
+        return Prep::Skip("ハブの外 (panel はハブの会話だけで使う)".to_owned());
+    };
+    match h.flavor() {
+        Some(Flavor::Hc) => {}
+        Some(Flavor::Orca) => {
+            return Prep::Skip(
+                "Orca のハブ (pjp-orca-hub。panel は herdr-app と hc のハブの会話だけで使う)"
+                    .to_owned(),
+            );
+        }
+        None => return Prep::Skip("旧 herdr のハブ".to_owned()),
     }
     let home = r.herdr_app_home();
     if let Some(why) = herdr::panel_blocker(home.as_deref(), &|name| r.which(name).is_some()) {

@@ -35,8 +35,8 @@
 #   - herdrHub の runner の側の依存は Linux の既定を変えない: all の Linux のホストで herdr.hub.enable は on、minimum では off (Nix の
 #     requires は持たない)
 #   - groups.json の skills は、ハブと子の土台の skill 4 つ (pjp-hc-child・pjp-hc-hub・pjp-hc-hub-panel・pjp-hc-hub-panel-qa) と hc の pack の入口 (pjp-pack-hc)
-#     が Windows は herdrHub、Linux は herdrCore。表の windows の key は runnerTools に、linux の key は表 (tools) にある。linuxSkillOn は herdrCore の値に従い、表に無い
-#     skill はいつも true
+#     が Windows は herdrHub、Linux は herdrCore。Orca のハブの skill (pjp-orca-hub) は Windows は windowsOrca と herdrHub、Linux は herdrCore。
+#     表の windows の key は runnerTools に、linux の key は表 (tools) にある。linuxSkillOn は herdrCore の値に従い、表に無い skill はいつも true
 {
   lib,
   pkgs,
@@ -427,7 +427,7 @@ let
         }).dotfiles.herdr.hub.enable;
     }
     {
-      name = "groups.json の skills は土台の skill 3 つと hc の pack の入口が Windows は herdrHub・Linux は herdrCore で、key は表にあり、linuxSkillOn は herdrCore に従う";
+      name = "groups.json の skills は土台の skill 3 つと hc の pack の入口が Windows は herdrHub・Linux は herdrCore、Orca のハブの skill が Windows は windowsOrca と herdrHub・Linux は herdrCore で、key は表にあり、linuxSkillOn は herdrCore に従う";
       ok =
         let
           hubAndChild = {
@@ -445,6 +445,13 @@ let
           pjp-hc-hub = hubAndChild;
           pjp-hc-hub-panel = hubAndChild;
           pjp-hc-hub-panel-qa = hubAndChild;
+          pjp-orca-hub = {
+            linux = [ "herdrCore" ];
+            windows = [
+              "windowsOrca"
+              "herdrHub"
+            ];
+          };
           pjp-pack-hc = hubAndChild;
         }
         && builtins.all (s: builtins.all (k: builtins.elem k groups.runnerTools) s.windows) (

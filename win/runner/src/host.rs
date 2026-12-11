@@ -2400,6 +2400,19 @@ mod tests {
         }
         assert!(minimum.skill_on("pjp-secrets"));
         assert!(host("group = \"all\"\n").unwrap().skill_on("pjp-hc-hub"));
+        // Orca のハブの skill: ハブだけ・Orca だけのホストには出さず、両方のホストと all に出す
+        assert!(!hub.skill_on("pjp-orca-hub"));
+        assert!(
+            !host("[tools]\nwindowsOrca = true\n")
+                .unwrap()
+                .skill_on("pjp-orca-hub")
+        );
+        assert!(
+            host("[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nwindowsOrca = true\n")
+                .unwrap()
+                .skill_on("pjp-orca-hub")
+        );
+        assert!(host("group = \"all\"\n").unwrap().skill_on("pjp-orca-hub"));
     }
 
     /// skill の依存の表の skill の名前と、このホストで off の要る道具 (claude-files が表の skill を張り分けるときに読む)
@@ -2413,10 +2426,16 @@ mod tests {
                 "pjp-hc-hub",
                 "pjp-hc-hub-panel",
                 "pjp-hc-hub-panel-qa",
+                "pjp-orca-hub",
                 "pjp-pack-hc"
             ]
         );
         assert_eq!(minimum.skill_off_tools("pjp-hc-hub"), vec!["herdrHub"]);
+        // Orca のハブの skill は土台の pjp-hc-hub を読み替えて使うので、Orca とハブの両方が要る
+        assert_eq!(
+            minimum.skill_off_tools("pjp-orca-hub"),
+            vec!["windowsOrca", "herdrHub"]
+        );
         assert!(
             minimum.skill_off_tools("pjp-secrets").is_empty(),
             "表に無い"

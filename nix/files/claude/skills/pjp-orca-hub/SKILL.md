@@ -1,0 +1,108 @@
+---
+name: pjp-orca-hub
+description: >-
+  `ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い会話 (Orca の端末の中) で、Orca のハブ (`~/o`。Windows は
+  `%USERPROFILE%\o`) かその Orca の worktree (`~/orca/workspaces/o/…`) にいるときに、会話の最初に読む (ハブの AGENTS.md が
+  そう指示する)。`pjp hub hello` の Orca の行 (Orca の worktree・Orca・Orca の repo の登録) が NG や !! を出したとき、Orca の
+  ハブから repo を変える子を Orca の子 worktree で立てる・見る・問いに答える・片付けるとき、子の報告 (Orca の mail) が届いたとき、
+  Write / Edit が hook (`pjp hub guard`) に「… はハブ (pjp-orca-hub) の中」「… は repo (…) の中」で止められたとき、Orca のハブを
+  作る・直す (`pjp hub init --flavor orca`) ときも読む。herdr-app と hc の中の会話 (`HC_TERMINAL_ID` がある) は pjp-hc-hub、
+  T3 Code の会話は pjp-t3-hub を使う。
+---
+
+# 集約ハブ (Orca) で会話する
+
+Orca (git の worktree ごとに agent の端末を並べる desktop app) の会話の集約ハブは `~/o` (Windows は `%USERPROFILE%\o`)。herdr-app と
+hc のハブ `~/h` とは別のハブで、Dev Tracker の Repositories の行も `~/o` に分ける。Orca が `~/o` を repo として登録し、会話ごとに
+`~/orca/workspaces/o/…` に worktree を切る。repo を変える子は hc ではなく Orca の子 worktree (Orca の worktree の親子) で立てる。
+
+ここには Orca の違いだけを書く。ほかは公開 dotfiles の skill `pjp-hc-hub` (と、skill の一覧にあれば足し分 `pjp-hc-hub-private`) の
+SKILL.md を、次の読み替えで読む: `~/h` → `~/o`、herdr-app の worktree (`~/.herdr/worktrees/h/…`) → Orca の worktree
+(`~/orca/workspaces/o/…`)、`pjp child new` の子 → Orca の子 worktree、「この端末」の行 → 「Orca の worktree」の行、panel → 返答の文。
+
+Orca の CLI は `orca` (Orca が端末の PATH の頭に置く)。Windows では `orca` (`orca.exe`) と打ち、`orca.cmd` は使わない (`orca.cmd` は
+`orchestration send`・`reply` を断る)。答えを読むコマンドには `--json` を付ける。ここの形は Orca v1.4.304 の CLI のソースで確かめた。
+Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestration` で読める。
+
+## 1. 会話の始め
+
+- 最初に `pjp hub hello` を打つ (AGENTS.md の入口で打っていれば打ち直さない)。Orca の形では「この端末」・label・panel・hc の
+  machine の代わりに、次の行が出る。見回り役は立てない (`--`。Orca の会話には Notion のコメントが届かないので、ユーザーには会話の
+  中で伝えてもらう)
+  - `Orca の worktree`: この会話の worktree の名前・branch・親と、この端末の handle (`この端末 term_…`。子に報告を送らせる宛先)
+  - `Orca`: Orca の runtime が動いているか (`orca status --json`)
+  - `Orca の repo の登録`: Orca のハブ `~/o` を Orca に登録しているか
+- NG はユーザーに伝える。Orca の形で NG が出るのは、git・ハブ・`orca` (PATH) が無いときだけ
+- `!!  ハブ: … は herdr-app と hc のハブ …` が出たら、Orca が `~/h` に切った worktree で会話している。ユーザーに伝え、Orca の
+  ハブ `~/o` の worktree で会話を立て直してもらう (`~/h` は herdr-app と T3 Code のハブ)
+- `Orca の repo の登録` の `!!` は行の文のとおり (6. の「Orca に登録する」)
+- チケットは pjp-hc-hub の 1. のとおり、pjp-dev-tracker の「会話が始まったら」をハブの cwd のまま行う (`new` は今の branch を
+  Branch に入れる。Repositories の行は `~/o`)
+- **チケットを決めたらすぐ、この worktree の名前を Orca の画面に出す** (`pjp mark name` の代わり。付け直す時は pjp-hc-hub の 1. の
+  space の名前と同じ)。`active` は shell の cwd を囲む Orca の worktree (Orca の画面で開いているものではない):
+
+  ```text
+  orca worktree set --worktree active --display-name 'TKT-n <short-desc>' --json
+  ```
+
+- **ユーザーに問いを出してターンを終えるときは**、Orca の画面に答え待ちを出す (`pjp mark asking` の代わり)。答えを受けたら
+  `--comment ''` で消す。チケットのあるハブでは pjp-dev-tracker の `wait` も打つ:
+
+  ```text
+  orca worktree set --worktree active --comment '答え待ち: <問いの要旨>' --json
+  ```
+
+- `pjp mark` と `pjp child` は打たない (hc の端末の label と子なので、Orca の会話では止まる)
+- panel は無い。問い・状況・比べる案・ユーザーにしてほしいことは返答の文に書く (pjp-hc-hub の panel の手と Q&A は飛ばす)。チケットに
+  残す図は `pjp ticket figure`、動く説明は `pjp ticket html`
+- 図やカバーのファイルは scratchpad に絶対パスで書く (ハブの中に書くと hook が止める)
+
+## 2.〜3. 子を立てずに済むとき・repo の中を変えるとき
+
+pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo の中を変えるなら直す repo ごとに子に任せる・方針の承認・effort・
+`bundle`)。違いは子の立て方で、立てる・見る・問いに答える・merge の後の手を頼む手順は `references/children.md` を読む。
+
+- 子は `pjp child new` では立てない (Orca の会話には `HC_TERMINAL_ID` が無いので止まる)。Orca の子 worktree で立てる
+  (`orca worktree create … --parent-worktree active --agent claude`)。子の worktree は Orca のサイドバーでこの会話の下に並ぶ
+- 子は報告と問いを Orca の mail (`orca orchestration send`) でこの端末へ送る。届くと Orca がこの会話の入力に知らせを打つので、
+  `orca orchestration check` で読み、問いには `orca orchestration reply` で答える
+- 子を立てることは、方針の承認のときに一緒に了解を取る
+
+## 4. 会話の終わり
+
+pjp-hc-hub の 4. と同じ。ただし `pjp mark` は打たない。会話の作業が済んだら、Orca の画面に済んだことを出す (子の PR が merge 待ちなら、
+子の名前・worktree・PR を返答に書いて残す):
+
+```text
+orca worktree set --worktree active --workspace-status completed --comment '' --json
+```
+
+## 5. Orca の worktree を片付ける
+
+ハブの worktree (`~/orca/workspaces/o/…`) と子の worktree は Orca が作り、Orca が持つ。会話の中からは消さない (`orca worktree rm`・
+`git worktree remove`・worktree の片付けの道具を打たない。Windows では、動いている process の cwd のディレクトリを消せない)。
+ユーザーが Orca の画面で消す (子の PR が merge され、子の「merge の後にすること」が済んでから)。
+
+## 6. ハブを作る・新しくする
+
+Windows の Orca のハブ `%USERPROFILE%\o` は、dotfiles の Windows の runner (手順 orca-hub。Orca と herdr-app のハブの両方を使う
+ホスト) が公開の `pjp hub init --flavor orca` で作る (初回も更新も)。ほかの OS は、ハブにするマシンで打つ。
+
+```text
+pjp hub check --flavor orca                          書かずに雛形との差を見る (差があれば終了コード 1)
+pjp hub init --flavor orca                           ~/o を作る・雛形との差だけを直す (打ち直してよい)
+pjp hub init --flavor orca --dir '<一時ディレクトリ>'    雛形を試す
+```
+
+- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore)。CLAUDE.md は `~/h` と同じ。
+  hook は guard だけ (答え待ちの印の hook は無い)。private な足し分の雛形の重ね (skillOverrides) は `~/h` と同じく重ねる
+- `pjp.hub.skill` が `pjp-hc-hub` の `~/h` には `--flavor orca` を、`pjp-orca-hub` の `~/o` には `--flavor` なし (hc) を打っても、
+  何も書かずに止まる (ほかの種類のハブ。正しい `--flavor` を添える)
+- **Orca に登録する** (一度だけ。ユーザーがする): Orca の画面の Add Project で `~/o` を開くか、Orca の端末で
+  `orca repo add --path '<~/o の絶対パス>' --json`。`orca repo add` は動いている Orca に頼むので、Orca が動いていないと落ちる
+  (runner は登録しない)。前に Orca に `~/h` を登録していたら、Orca の画面で外す (hide) かはユーザーが決める
+
+## 7. hook (`pjp hub guard`) に止められたら
+
+pjp-hc-hub の 8. と同じ。Orca のハブでは、止めた文が「… はハブ (pjp-orca-hub) の中」「… pjp-orca-hub の手順で、その repo の子を
+Orca の子 worktree で立てて任せる」になる。理由の文のとおり scratchpad に書くか、子に任せる。

@@ -153,6 +153,22 @@ fn in_an_old_herdr_hub() {
         "{old}"
     );
     assert!(line(&o, "--  雛形:").contains("旧 herdr"), "{o}");
+
+    // Orca の会話では、移す先は Orca のハブ (init に --flavor orca を渡したときの案内と同じ)
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&hub)
+        .env("PATH", path_with_git_only(&sb))
+        .env("ORCA_WORKTREE_ID", "r1::w");
+    let in_orca = stdout(&c.output().unwrap());
+    let old = line(&in_orca, "!!  ハブ:");
+    assert!(
+        old.contains(&format!(
+            "Orca のハブにするなら git -C {root} config pjp.hub.skill pjp-orca-hub を付けて pjp hub init --flavor orca --dir {root} を打つ"
+        )),
+        "{in_orca}"
+    );
+    // (一時ディレクトリの名前に pjp-hc-hub が入るので、skill の値の形で見る)
+    assert!(!old.contains("pjp.hub.skill pjp-hc-hub"), "{in_orca}");
 }
 
 #[test]
@@ -281,6 +297,189 @@ fn fake_t3_cli(sb: &Sandbox, json: &str) -> PathBuf {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
+}
+
+/// 偽の Orca の CLI (`orca`)。`status`・`worktree current`・`repo list` に、Orca の `--json` の包みで答える。repo list は
+/// `repo` を登録した形。Windows は .cmd (PATHEXT で `orca` と打てる)、Unix は sh。
+fn fake_orca_cli(sb: &Sandbox, repo: &Path) -> PathBuf {
+    let dir = sb.root.join("orca-bin");
+    let status = r#"{"id":"s","ok":true,"result":{"target":{"kind":"local"},"app":{"running":true,"pid":7},"runtime":{"state":"ready","reachable":true,"runtimeId":"rt","appVersion":"1.4.304"},"graph":{"state":"ready"}}}"#;
+    let current = r#"{"id":"c","ok":true,"result":{"worktree":{"id":"r1::w","displayName":"calm-lake","branch":"refs/heads/calm-lake","parentWorktreeId":null}}}"#;
+    let path = serde_json::to_string(&repo.to_string_lossy()).unwrap();
+    let list = format!(
+        r#"{{"id":"l","ok":true,"result":{{"repos":[{{"id":"r1","path":{path},"displayName":"o","connectionId":null}}]}}}}"#
+    );
+    #[cfg(windows)]
+    {
+        for json in [status, current, list.as_str()] {
+            assert!(!json.contains(['%', '^', '&', '|', '<', '>']), "{json}");
+        }
+        let p = dir.join("orca.cmd");
+        sb.write(
+            &p,
+            format!(
+                "@echo off\r\nif \"%~1\"==\"status\" echo {status}\r\nif \"%~1\"==\"worktree\" echo {current}\r\nif \"%~1\"==\"repo\" echo {list}\r\n"
+            ),
+        );
+        p
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for json in [status, current, list.as_str()] {
+            assert!(!json.contains('\''), "{json}");
+        }
+        let p = dir.join("orca");
+        sb.write(
+            &p,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  status) printf '%s\\n' '{status}' ;;\n  worktree) printf '%s\\n' '{current}' ;;\n  repo) printf '%s\\n' '{list}' ;;\n  *) exit 1 ;;\nesac\n"
+            ),
+        );
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+}
+
+/// git と、`extra` (あれば) だけが見える PATH。
+fn path_with(sb: &Sandbox, extra: Option<&Path>) -> std::ffi::OsString {
+    let mut dirs = vec![path_with_git_only(sb)];
+    dirs.extend(extra.map(Path::to_path_buf));
+    std::env::join_paths(dirs).unwrap()
+}
+
+#[test]
+fn in_orca() {
+    // Orca の端末の会話 (HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある): この端末と hc の machine の代わりに Orca の行を出す
+    let sb = Sandbox::new("hello-orca");
+    let out = sb.hub(&["init", "--flavor", "orca"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let hub = sb.home.join("o");
+    // Orca がハブに切った worktree (~/orca/workspaces/o/<名前>)
+    let wt = sb
+        .home
+        .join("orca")
+        .join("workspaces")
+        .join("o")
+        .join("calm-lake");
+    sb.git(
+        &hub,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "calm-lake",
+            &wt.to_string_lossy(),
+        ],
+    );
+    let cli = fake_orca_cli(&sb, &hub);
+    let orca_hello = |cwd: &Path, orca: bool| {
+        let mut c = sb.hub(&["hello"]);
+        c.current_dir(cwd)
+            .env("PATH", path_with(&sb, orca.then(|| cli.parent().unwrap())))
+            .env("ORCA_WORKTREE_ID", "r1::w")
+            .env("ORCA_TERMINAL_HANDLE", "term_it");
+        c.output().unwrap()
+    };
+
+    let out = orca_hello(&wt, true);
+    let o = stdout(&out);
+    let hub_line = line(&o, "ok  ハブ:");
+    assert!(hub_line.contains("branch calm-lake"), "{o}");
+    assert!(hub_line.contains("Repositories の行 ~/o"), "{o}");
+    assert!(
+        line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
+        "{o}"
+    );
+    assert_eq!(
+        line(&o, "ok  Orca の worktree:"),
+        "ok  Orca の worktree: calm-lake (branch calm-lake・親なし・この端末 term_it)"
+    );
+    assert!(line(&o, "ok  Orca:").contains("runtime ready"), "{o}");
+    assert!(
+        line(&o, "ok  Orca の repo の登録:").contains("を登録している"),
+        "{o}"
+    );
+    assert!(line(&o, "--  見回り役:").contains("Orca"), "{o}");
+    for not in ["この端末:", "hc の machine", "NG  hc", "panel"] {
+        assert!(!o.contains(not), "{not}: {o}");
+    }
+    assert_eq!(out.status.code(), Some(0), "{o}");
+    assert!(o.trim_end().ends_with("NG はありません。"), "{o}");
+
+    // orca が PATH に無ければ NG (子の worktree を立てられない)
+    let out = orca_hello(&wt, false);
+    let o = stdout(&out);
+    assert!(line(&o, "NG  orca:").contains("PATH にありません"), "{o}");
+    assert_eq!(out.status.code(), Some(1), "{o}");
+
+    // main の checkout では、Orca でこのハブの worktree を作るよう促す
+    let o = stdout(&orca_hello(&hub, true));
+    assert!(
+        line(&o, "!!  ハブ:").contains("Orca でこのハブの worktree を作って始める"),
+        "{o}"
+    );
+}
+
+#[test]
+fn hub_and_conversation_kinds_must_match() {
+    // herdr-app と hc のハブ (~/h) を Orca で開いた会話・Orca のハブ (~/o) を herdr-app で開いた会話は、正しいハブを示す
+    let sb = Sandbox::new("hello-mismatch");
+    let (_, h_wt) = hub_and_worktree(&sb);
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&h_wt)
+        .env("PATH", path_with_git_only(&sb))
+        .env("ORCA_WORKTREE_ID", "r1::w");
+    let o = stdout(&c.output().unwrap());
+    let mismatch = line(&o, "!!  ハブ:");
+    for want in [
+        "herdr-app と hc のハブ",
+        "pjp-hc-hub",
+        "Orca の会話は Orca のハブ ~/o の worktree で立てる",
+        "pjp-orca-hub",
+    ] {
+        assert!(mismatch.contains(want), "{want}: {o}");
+    }
+    // 雛形は、ハブの種類 (hc) の雛形で見る
+    assert!(
+        line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
+        "{o}"
+    );
+
+    let out = sb.hub(&["init", "--flavor", "orca"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let o_hub = sb.home.join("o");
+    let o_wt = sb.home.join(".herdr").join("worktrees").join("o").join("x");
+    sb.git(
+        &o_hub,
+        &["worktree", "add", "-q", "-b", "x", &o_wt.to_string_lossy()],
+    );
+    let o = stdout(&hello(&sb, &o_wt));
+    let mismatch = line(&o, "!!  ハブ:");
+    for want in [
+        "Orca のハブ",
+        "pjp-orca-hub",
+        "herdr-app と hc の会話は herdr-app と hc のハブ ~/h の worktree で立てる (skill pjp-hc-hub)",
+    ] {
+        assert!(mismatch.contains(want), "{want}: {o}");
+    }
+    assert!(
+        line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
+        "{o}"
+    );
+    // T3 Code の会話は ~/h を pjp-t3-hub で使う
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&o_wt)
+        .env("PATH", path_with_git_only(&sb))
+        .env("T3CODE_THREAD_ID", "th1");
+    let o = stdout(&c.output().unwrap());
+    assert!(
+        line(&o, "!!  ハブ:").contains(
+            "T3 Code の会話は herdr-app と hc のハブ ~/h の worktree で立てる (skill pjp-t3-hub)"
+        ),
+        "{o}"
+    );
 }
 
 #[test]

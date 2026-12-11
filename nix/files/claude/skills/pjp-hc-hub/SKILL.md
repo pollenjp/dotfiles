@@ -10,7 +10,8 @@ description: >-
   木の段に answer を書く・ユーザーが段を押した印 (panel.steps.json) を読む・panel を開き直す・問いのペインを開け閉めするとき、
   herdr-app の mod `pjp-spaces` (space の行の 2 行目の会話の印と、3 行目からの解説動画の行) を直す・確かめる・herdr-app を上げて
   取り込むとき、ハブの worktree を片付けるときも読む。T3 Code の中の会話 (`T3CODE_THREAD_ID` があり `HC_TERMINAL_ID` が無い) は
-  pjp-t3-hub を使う (pjp-t3-hub がこのファイルを読み替えて使わせる)。
+  pjp-t3-hub、Orca の中の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブ `~/o`) は pjp-orca-hub を使う
+  (どちらもこのファイルを読み替えて使わせる)。
 ---
 
 # 集約ハブ (herdr-app と hc) で会話する
@@ -23,7 +24,8 @@ Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持�
 している (remote は無い。push しない)。ハブの会話は、質問なら repo を読んで答え (答えは panel の Q&A に書く。下の「ユーザーの問い
 への答え」)、repo の中を変えるなら直す repo ごとに子 (`pjp child new`。親と同じ CLI が既定、`--cli claude|agy|codex` で指定可) を立てて任せる。
 T3 Code の中の会話 (同じハブ。T3 の worktree のスレッドの `~/.t3/worktrees/h/…`) は `pjp-t3-hub` の決まりで、このファイルを
-T3 の違いの分だけ読み替えて使う。旧 herdr のハブ (WSL の `~/h`。前に hub-init.sh で作ったもの) は、旧 herdr をやめたので使わない
+T3 の違いの分だけ読み替えて使う。Orca の会話は別のハブ `~/o` (Orca の worktree `~/orca/workspaces/o/…`) で、`pjp-orca-hub` の
+決まりでこのファイルを読み替えて使う。旧 herdr のハブ (WSL の `~/h`。前に hub-init.sh で作ったもの) は、旧 herdr をやめたので使わない
 (`pjp hub hello` が旧ハブと出し、hc 版のハブへの移し方を添える)。
 
 **ユーザーの指示 (2026-10-20、2026-11-08 に改めた):** ハブの中にファイルを散らかさない。コードの変更があれば必ず子を立てる。
@@ -104,7 +106,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   Windows のハブでは「hc の core」の行も出る (core の今のフォルダが worktree の中なら !!。core がそのフォルダを握り、その worktree を消すと
   空のフォルダが残る。直すことは無く、小窓 `pjp-worktree-remove` が控えて後で消す。わけは dotfiles の `win/README.md` の「hc の core の今のフォルダ」)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の
-  machine が無いなど) だけ伝える。「この端末」の代わりに「T3 のスレッド」の行が出たら T3 Code の会話なので、`pjp-t3-hub` に移る
+  machine が無いなど) だけ伝える。「この端末」の代わりに「T3 のスレッド」の行が出たら T3 Code の会話なので `pjp-t3-hub` に、
+  「Orca の worktree」の行が出たら Orca の会話なので `pjp-orca-hub` に移る
 - **panel を使えるハブでは、最初の返答の前に panel のまとめを開く** (ユーザーの確認 2026-12-09: 集約会話で動いていると分かったら、
   一発目で初めの panel を開いてよい。panel を開け閉めする依頼とみなす 2026-11-17 の決まりの続き)。短い質問だけの会話でも開く (問いへの
   答えは panel の Q&A に書く。冒頭の「ユーザーの問いへの答え」)。打つのは次の 1 手で、`<…>` はこの会話の scratchpad の絶対パスに
@@ -227,6 +230,7 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 - T3 Code の worktree (`~/.t3/worktrees/h/…`。branch は `t3/…`) は T3 が作り、T3 が持つ。git や worktree の片付けの道具
   (`git worktree remove` など) で消さず、ユーザーが T3 の画面でスレッドと一緒に消す (`pjp-t3-hub` の 5.)。T3 のハブが子のスレッドを
   立てるリンク先 (SSH 先の Linux など) の `~/.t3/worktrees/<repo>/…` も同じ
+- Orca の worktree (`~/orca/workspaces/…`) も Orca が作り、Orca が持つ。ユーザーが Orca の画面で消す (`pjp-orca-hub` の 5.)
 
 ## 6. ハブに置かないもの
 
@@ -242,6 +246,7 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 ## 7. ハブを作る・新しくする
 
 Windows のハブ `%USERPROFILE%\h` は、dotfiles の Windows の runner (手順 hc-hub) が公開の `pjp hub init` で作る (初回も更新も)。
+Orca のハブ `~/o` は同じ道具の `pjp hub init --flavor orca` で作る (`pjp-orca-hub` の 6.)。
 Linux のハブは、ハブにするマシンで `pjp hub init` を打って作る (setup は作らない)。前に旧 herdr のハブとして作った WSL の `~/h`
 (`git config pjp.hub.skill` が無い) は、`pjp hub init` が書き換えずに止まる。hc 版のハブにするなら
 `git -C ~/h config pjp.hub.skill pjp-hc-hub` を付けてから `pjp hub init --dir ~/h` を打つ (決まりのファイルを hc 版の雛形に揃える)。

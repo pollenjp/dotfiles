@@ -333,12 +333,18 @@ impl Runner for Fake {
     }
 }
 
+/// 偽のハブ (hc なら herdr-app と hc のハブ、ほかは旧 herdr のハブ)。
 fn hub(hc: bool) -> Hub {
+    hub_of(hc.then_some("pjp-hc-hub"))
+}
+
+/// `pjp.hub.skill` が `skill` の偽のハブ。
+fn hub_of(skill: Option<&str>) -> Hub {
     Hub {
         root: PathBuf::from("hub-root"),
         top: PathBuf::from("hub-root"),
         worktree: true,
-        hc,
+        skill: skill.map(str::to_owned),
     }
 }
 

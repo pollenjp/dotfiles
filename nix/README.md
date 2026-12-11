@@ -5155,10 +5155,11 @@ claude-skills の作業クローンなので **commit / push しないと他の�
 
 #### ハブと子の土台の skill（claude-skills に同じ名前がある間は譲る）
 
-ハブと子の skill（`pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa` と hc の pack の入口 `pjp-pack-hc`）は、公開できる土台を
-`nix/files/claude/skills/` に置いた（private な足し分は claude-skills の `pjp-hc-hub-private`・`pjp-hc-child-private`。dotfiles-private の
-ADR 124）。どのホストに置くかは `nix/lib/groups.nix` の `skills` の表で決まる（Linux は hc が入るホスト `dotfiles.herdrCore.enable`。
-表の道具が off のホストには置かない。Windows の runner も同じ表の Windows の並びで決める）。
+ハブと子の skill（`pjp-hc-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa` と hc の pack の入口 `pjp-pack-hc`、Orca のハブの
+`pjp-orca-hub`）は、公開できる土台を `nix/files/claude/skills/` に置いた（private な足し分は claude-skills の `pjp-hc-hub-private`・
+`pjp-hc-child-private`。dotfiles-private の ADR 124）。どのホストに置くかは `nix/lib/groups.nix` の `skills` の表で決まる（Linux は hc が入る
+ホスト `dotfiles.herdrCore.enable`。表の道具が off のホストには置かない。Windows の runner も同じ表の Windows の並びで決める。`pjp-orca-hub` は
+土台の `pjp-hc-hub` を読み替えて使うので、Windows では Orca (`windowsOrca`) と `herdrHub` の両方が要る）。
 
 claude-skills の片付けの PR までは claude-skills にも同じ名前の写しがあり、その間は claude-skills の写しを使う（dotfiles が譲る）:
 
