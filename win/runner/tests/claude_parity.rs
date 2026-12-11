@@ -5,8 +5,9 @@
 //! - claude-notion.json の中身が、Linux の claude.nix が sandbox のホスト (nix/hosts/default.nix) に書くものと同じバイト列。さらに、いろいろな値
 //!   (routes・override の入れ子・小数・真偽値・配列・profile の null) で、同じ値の Nix の `builtins.toJSON` (claude.nix の
 //!   `builtins.toJSON { inherit profile routes override; } + "\n"`) と同じバイト列
-//! - settings.json の env に足す git の組 (並びも) と、plugin を https で取る印が、Linux の claude.nix が sandbox のホストに書く claude-env.json の
-//!   gitConfig と vars と同じ
+//! - settings.json の env に足す git の組 (並びも) と名前 (plugin を https で取る印・feedback の送信を止める印) の値が、Linux の claude.nix が
+//!   sandbox のホストに書く claude-env.json の gitConfig と vars と同じ。名前は、片方だけにあるもの (Linux だけの CLAUDE_CODE_SHELL と
+//!   Windows だけの GCM_INTERACTIVE) を除いて過不足なく揃う (片方にだけ足すと落ちる)
 //! - notion-tokens.json の中身 (ホストの値の [claude.notion.tokens]) が、同じ宣言の Linux の nix/lib/notion-tokens.nix の stateText と同じバイト列
 //!   (宣言なし・item の null・セクションのある参照・空白と ASCII でない字の参照・- のある名前)。宣言を止めるか通すかが、同じ宣言の
 //!   notion-tokens.nix の assertions と同じ (名前の形・item の形・同じ変数になる 2 つの名前。kind は Nix の型 (enum) が見るので、ここでは
@@ -45,6 +46,7 @@ use common::{TempDir, which};
 use dotfiles_win::host::{Groups, claude_tokens_json, parse};
 use dotfiles_win::steps::claude_accounts::DEFAULT_ACCOUNTS;
 use dotfiles_win::steps::claude_env::{GIT_CONFIG, VARS};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -97,15 +99,21 @@ fn git_config_matches_claude_nix() {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     assert_eq!(ours, linux);
-    // plugin を https で取る印は Linux と同じ値 (CLAUDE_CODE_SHELL は Windows に無い。GCM_INTERACTIVE は Windows だけ)
-    let prefer = VARS
+    // env の名前と値は Linux の vars と同じ (sandbox のホストは gitViaGh が on なので、Linux の vars に全部の名前が入る)。CLAUDE_CODE_SHELL
+    // (Bash tool の shell) は Linux だけ、GCM_INTERACTIVE (Git Credential Manager に窓を出させない) は Windows だけ
+    let linux_vars: BTreeMap<String, String> = env["vars"]
+        .as_object()
+        .unwrap()
         .iter()
-        .find(|(k, _)| *k == "CLAUDE_CODE_PLUGIN_PREFER_HTTPS")
-        .map(|(_, v)| *v);
-    assert_eq!(
-        prefer,
-        env["vars"]["CLAUDE_CODE_PLUGIN_PREFER_HTTPS"].as_str()
-    );
+        .filter(|(k, _)| k.as_str() != "CLAUDE_CODE_SHELL")
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .collect();
+    let our_vars: BTreeMap<String, String> = VARS
+        .iter()
+        .filter(|(k, _)| *k != "GCM_INTERACTIVE")
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(our_vars, linux_vars);
 }
 
 /// notion.json の中身が、Linux の agents.nix が sandbox のホストに書くものと同じ (同じ profile のとき)

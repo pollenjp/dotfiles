@@ -12,9 +12,11 @@
 #
 #   - option の true / false どおりに env の GIT_CONFIG_* を書き直す。true → false で
 #     HTTPS の組が消え、管理しない組は順序ごと残り、再実行では変わらない
-#   - 状態ファイルの vars (Bash tool の shell の CLAUDE_CODE_SHELL と、true のときの
-#     CLAUDE_CODE_PLUGIN_PREFER_HTTPS) を env に書き、古い値は置き換える。managedVars にあって
-#     vars に無い名前は env から消す (true → false で CLAUDE_CODE_PLUGIN_PREFER_HTTPS が消える)
+#   - 状態ファイルの vars (Bash tool の shell の CLAUDE_CODE_SHELL と、feedback の送信を止める
+#     CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND と、true のときの CLAUDE_CODE_PLUGIN_PREFER_HTTPS) を
+#     env に書き、古い値は置き換える。managedVars にあって vars に無い名前は env から消す
+#     (true → false で CLAUDE_CODE_PLUGIN_PREFER_HTTPS が消える)
+#   - 登録したときの出力に、書いた vars の行 (feedback の送信を止める env など) を、vars にあるときだけ出す
 #   - vars を持たない古い状態ファイル (switch 前) では、GIT_CONFIG_* だけ書き、env の
 #     CLAUDE_CODE_SHELL には触れずに switch を促す
 #   - CLAUDE_CODE_SHELL のパスが実行できなければ警告する (書くのは止めない)
@@ -59,18 +61,21 @@ managed='["commit.gpgsign","tag.gpgsign","url.https://github.com/.insteadOf","cr
 base_pairs='[{"k":"commit.gpgsign","v":"false"},{"k":"tag.gpgsign","v":"false"}]'
 gh_pairs='[{"k":"url.https://github.com/.insteadOf","v":"git@github.com:"},{"k":"url.https://github.com/.insteadOf","v":"ssh://git@github.com/"},{"k":"credential.https://github.com.helper","v":"!gh auth git-credential"}]'
 all_pairs=$(jq -cn --argjson b "${base_pairs}" --argjson g "${gh_pairs}" '$b + $g')
-managed_vars='["CLAUDE_CODE_SHELL","CLAUDE_CODE_PLUGIN_PREFER_HTTPS"]'
-# Bash tool の shell。実行できる bash なら何でもよいので、このテストを流している bash を指す
+managed_vars='["CLAUDE_CODE_SHELL","CLAUDE_CODE_PLUGIN_PREFER_HTTPS","CLAUDE_CODE_SEND_FEEDBACK","DISABLE_FEEDBACK_COMMAND"]'
+# Bash tool の shell だけの vars (feedback の送信を止める 2 つを置く前の世代の形)。実行できる bash なら何でもよいので、
+# このテストを流している bash を指す
 shell_vars=$(jq -cn --arg s "${BASH}" '{CLAUDE_CODE_SHELL: $s}')
+# option によらない vars (feedback の送信を止める 2 つを足す)
+base_vars=$(jq -cn --argjson v "${shell_vars}" '$v + {CLAUDE_CODE_SEND_FEEDBACK: "0", DISABLE_FEEDBACK_COMMAND: "1"}')
 # true のときの vars (plugin の marketplace と plugin を https で取る印を足す)
-gh_vars=$(jq -cn --argjson v "${shell_vars}" '$v + {CLAUDE_CODE_PLUGIN_PREFER_HTTPS: "1"}')
+gh_vars=$(jq -cn --argjson v "${base_vars}" '$v + {CLAUDE_CODE_PLUGIN_PREFER_HTTPS: "1"}')
 # $1: gitConfig の組、$2: vars → 状態ファイル
 state_of() {
   jq -cn --argjson m "${managed}" --argjson p "$1" --argjson mv "${managed_vars}" --argjson v "$2" \
     '{managed: $m, gitConfig: $p, managedVars: $mv, vars: $v}'
 }
 state_true=$(state_of "${all_pairs}" "${gh_vars}")
-state_false=$(state_of "${base_pairs}" "${shell_vars}")
+state_false=$(state_of "${base_pairs}" "${base_vars}")
 # vars を持たない古い形 (CLAUDE_CODE_SHELL を足す前の世代が置いたもの)
 state_old=$(jq -cn --argjson m "${managed}" --argjson p "${all_pairs}" '{managed: $m, gitConfig: $p}')
 
@@ -444,6 +449,27 @@ if [[ $(rc "${h}") == 0 && $(jq -r '.env | has("CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
   ok "true → false で CLAUDE_CODE_PLUGIN_PREFER_HTTPS が env から消え、CLAUDE_CODE_SHELL と FOO は残る"
 else
   ng "true → false で CLAUDE_CODE_PLUGIN_PREFER_HTTPS が消える" "rc=$(rc "${h}") env=$(jq -c '.env' "${h}/.claude/settings.json") out=$(cat "${h}/out")"
+fi
+
+# 31. false でも、vars の feedback を止める 2 つ (CLAUDE_CODE_SEND_FEEDBACK=0・DISABLE_FEEDBACK_COMMAND=1) を env に書き、
+#     その env を登録したと出す。手で入れた CLAUDE_CODE_SEND_FEEDBACK=1 は 0 に置き換わる
+init=$(jq -cn --argjson e "${env_current}" '{env: ($e + {CLAUDE_CODE_SEND_FEEDBACK: "1"})}')
+h=$(new_home t31 "${init}" "${state_false}")
+run "${h}"
+if [[ $(rc "${h}") == 0 && $(env_value "${h}" CLAUDE_CODE_SEND_FEEDBACK) == 0 && $(env_value "${h}" DISABLE_FEEDBACK_COMMAND) == 1 ]] \
+  && grep -qF 'feedback の送信を止める env (CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND)' "${h}/out"; then
+  ok "false でも feedback を止める 2 つを env に書き (手で入れた 1 は 0 に置き換わる)、登録したと出す"
+else
+  ng "false でも feedback を止める 2 つを env に書く" "rc=$(rc "${h}") env=$(jq -c '.env' "${h}/.claude/settings.json") out=$(cat "${h}/out")"
+fi
+
+# 32. vars に feedback を止める 2 つが無い (それを置く前の世代の状態ファイル) なら、その env を登録したとは出さない
+h=$(new_home t32 "{\"env\":${env_current}}" "$(state_of "${base_pairs}" "${shell_vars}")")
+run "${h}"
+if [[ $(rc "${h}") == 0 ]] && ! grep -qF 'feedback の送信を止める env' "${h}/out"; then
+  ok "vars に feedback を止める 2 つが無ければ、登録したとは出さない"
+else
+  ng "vars に feedback を止める 2 つが無ければ、登録したとは出さない" "rc=$(rc "${h}") out=$(cat "${h}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

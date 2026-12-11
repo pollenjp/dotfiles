@@ -1001,7 +1001,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 5 | `~/.config/mise/config.toml` を手で整理 | — | 既存マシンのみ（後述） |
 | 6 | `./nix/scripts/bootstrap-claude-hook.sh` | `bootstrap-claude-hook` | Claude Code のフック登録（ガード・解説動画の知らせ・走り切りの念押し・1Password の承認の知らせ・ほかの repo への参照で止める・設計の文書を `docs/` に書かせない・PR の assignee の念押し・`op.exe` の直打ちを止める） |
 | 6.1 | `./nix/scripts/bootstrap-claude-statusline.sh` | `bootstrap-claude-statusline` | Claude Code の statusLine 登録 |
-| 6.2 | `./nix/scripts/bootstrap-claude-env.sh` | `bootstrap-claude-env` | Claude のセッションに渡す env の登録（git の無署名・GitHub へは gh の HTTPS・plugin を https で取るのは[後述](#claude-のセッションだけ-git-の設定を変える)、Bash tool を bash で動かすのは[後述](#claude-code-の-bash-tool-を-bash-で動かす)） |
+| 6.2 | `./nix/scripts/bootstrap-claude-env.sh` | `bootstrap-claude-env` | Claude のセッションに渡す env の登録（git の無署名・GitHub へは gh の HTTPS・plugin を https で取るのは[後述](#claude-のセッションだけ-git-の設定を変える)、Bash tool を bash で動かすのは[後述](#claude-code-の-bash-tool-を-bash-で動かす)、会話からの feedback の送信を止めるのは[後述](#claude-の会話からの-feedback-の送信を止める)） |
 | 6.3 | `./nix/scripts/bootstrap-claude-skill-overrides.sh` | `bootstrap-claude-skill-overrides` | Claude Code の skill の見え方を `settings.json` の `skillOverrides` に書く。host option どおりの on / off（[後述](#claude-code-の-skill-を-host-ごとに止める)）と、pack の skill を名前だけ・claude.ai から同期された skill を Claude の一覧から外す（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)）。6.5 の後に走る |
 | 6.4 | `./nix/scripts/bootstrap-claude-footer-links.sh` | `bootstrap-claude-footer-links` | Claude Code の footer に会話のチケットと PR と cc-page のリンクを出す設定の登録（[後述](#footer-に会話のチケットと-pr-と-cc-page-のリンクを出す)） |
 | 6.4.1 | `./nix/scripts/bootstrap-claude-model-settings.sh` | `bootstrap-claude-model-settings` | Claude Code のモデルごとの値（`settings.json` の `modelSettings`）の登録。auto-compact の窓を 1M に固定する（[後述](#auto-compact-の窓を-1m-に固定する)） |
@@ -4169,17 +4169,25 @@ Nix では置けない（[skill の host option](#claude-code-の-skill-を-host
     { "k": "url.https://github.com/.insteadOf", "v": "ssh://git@github.com/" },
     { "k": "credential.https://github.com.helper", "v": "!gh auth git-credential" }
   ],
-  "managedVars": ["CLAUDE_CODE_SHELL", "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"],
+  "managedVars": [
+    "CLAUDE_CODE_SHELL",
+    "CLAUDE_CODE_PLUGIN_PREFER_HTTPS",
+    "CLAUDE_CODE_SEND_FEEDBACK",
+    "DISABLE_FEEDBACK_COMMAND"
+  ],
   "vars": {
+    "CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1",
+    "CLAUDE_CODE_SEND_FEEDBACK": "0",
     "CLAUDE_CODE_SHELL": "/home/pollenjp/.nix-profile/bin/bash",
-    "CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1"
+    "DISABLE_FEEDBACK_COMMAND": "1"
   }
 }
 ```
 
 gitViaGh が false なら `gitConfig` は無署名の 2 組だけになり、`vars` から `CLAUDE_CODE_PLUGIN_PREFER_HTTPS` が消える。
 `managed` と `managedVars` は option の値によらず同じ。`CLAUDE_CODE_SHELL` は [Bash tool の shell](#claude-code-の-bash-tool-を-bash-で動かす)
-の分で、option によらない。settings.json にはこう入る（true のとき）。
+の分、`CLAUDE_CODE_SEND_FEEDBACK`・`DISABLE_FEEDBACK_COMMAND` は [feedback の送信を止める](#claude-の会話からの-feedback-の送信を止める)
+分で、どちらも option によらない。settings.json にはこう入る（true のとき）。
 
 ```json
 "env": {
@@ -4194,8 +4202,10 @@ gitViaGh が false なら `gitConfig` は無署名の 2 組だけになり、`va
   "GIT_CONFIG_VALUE_3": "ssh://git@github.com/",
   "GIT_CONFIG_KEY_4": "credential.https://github.com.helper",
   "GIT_CONFIG_VALUE_4": "!gh auth git-credential",
+  "CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1",
+  "CLAUDE_CODE_SEND_FEEDBACK": "0",
   "CLAUDE_CODE_SHELL": "/home/pollenjp/.nix-profile/bin/bash",
-  "CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1"
+  "DISABLE_FEEDBACK_COMMAND": "1"
 }
 ```
 
@@ -4310,6 +4320,31 @@ bootstrap が警告し、`setup` の最後の[警告のまとめ](#途中の警�
 | fish の設定や `home.sessionVariables` で export する | fish や login shell を通らない起動（IDE の拡張・デスクトップアプリ・hook や cron からの `claude -p`）に効かない。Claude 以外のプロセスにも漏れる |
 | `claude-<名前>` の wrapper で export する | 素の `claude`・`c` の alias・`hc run` で起こす `claude` に効かない |
 | 新しい状態ファイルと bootstrap を足す | `settings.json` の `env` を 2 つの script が書くことになり、setup の手順も 1 つ増える |
+
+### Claude の会話からの feedback の送信を止める
+
+`settings.json` の `env` に `CLAUDE_CODE_SEND_FEEDBACK=0` と `DISABLE_FEEDBACK_COMMAND=1` を入れ、Claude の会話から
+Anthropic へ feedback を送る口を止める（Claude Code の公式の env。[docs の Environment variables](https://code.claude.com/docs/en/env-vars)）。
+どのマシンでも入れる（host option は無い）。登録は[上の git の env](#claude-のセッションだけ-git-の設定を変える) と同じ
+`bootstrap-claude-env.sh` が行い、`~/dotfiles/setup --update` で入る。Windows は runner の手順 `claude-env` が同じ 2 つを足す
+（[`win/README.md`](../win/README.md)）。
+
+| env | 止めるもの |
+| --- | --- |
+| `CLAUDE_CODE_SEND_FEEDBACK=0` | Claude が下書きする feedback（SendFeedback の tool）。`1` にしても権限は与えず、ほかの止める手が先に効く |
+| `DISABLE_FEEDBACK_COMMAND=1` | `/feedback` と、同じ口で送る `/bug`・`/share`。Claude が下書きする feedback も止める |
+
+Claude が下書きする feedback は、tool が失敗し続けたとき・頼まれたことができないとき・誤りを指摘されたときなどに Claude が書き、
+`~/.claude/feedback/drafts/` に溜めて入力欄の上にカードで出す。カードの `2` を 2 回押すか、`/feedback` の一覧から送ると、
+会話の transcript も付けて Anthropic へ送りうる（[docs の SendFeedback tool behavior](https://code.claude.com/docs/en/tools-reference#sendfeedback-tool-behavior)）。
+
+- `DISABLE_FEEDBACK_COMMAND=1` だけでも下書きは止まる。`CLAUDE_CODE_SEND_FEEDBACK=0` も置くのは、`/feedback` を手で使いたくなって
+  `DISABLE_FEEDBACK_COMMAND` を外しても、下書きは止めたままにするため
+- `settings.json` の `env` は、`claude`・`claude-<名前>`（`settings.json` を symlink で共有する）・`hc run`・T3 Code のどれで起こしても
+  効き、起動した shell によらない（[Bash tool の shell](#claude-code-の-bash-tool-を-bash-で動かす) と同じ）
+- 起動し直した Claude Code から効く（`settings.json` の `env` は保存すると実行中の会話にも入るが、起動したときに読む機能は前の値のまま）
+
+確認は、起動し直した Claude に `env | grep FEEDBACK` を実行させる（`CLAUDE_CODE_SEND_FEEDBACK=0` と `DISABLE_FEEDBACK_COMMAND=1` が出る）。
 
 ### Claude Code の skill を host ごとに止める
 
@@ -5278,7 +5313,7 @@ gitViaGh のマシンで gh の資格情報を先に試すのも同じ（[setup 
 Anthropic 配信 skill、`plugins/`、実行時の状態（`projects/` `sessions/` など）、
 `claude-skills` の中身（上記のとおり作業クローンへの symlink で繋ぐ）。
 `settings.json` のうち `bootstrap-claude-*.sh` が書くキー（フック / statusLine / `env` の
-`GIT_CONFIG_*` と `CLAUDE_CODE_SHELL`・`CLAUDE_CODE_PLUGIN_PREFER_HTTPS` / `skillOverrides.pjp-dev-tracker`・`skillOverrides.pjp-t3-hub` / `footerLinksRegexes`）だけは、script が冪等に上書きする。
+`GIT_CONFIG_*` と `CLAUDE_CODE_SHELL`・`CLAUDE_CODE_PLUGIN_PREFER_HTTPS`・`CLAUDE_CODE_SEND_FEEDBACK`・`DISABLE_FEEDBACK_COMMAND` / `skillOverrides.pjp-dev-tracker`・`skillOverrides.pjp-t3-hub` / `footerLinksRegexes`）だけは、script が冪等に上書きする。
 `skillOverrides` の pack の skill と claude.ai から同期された skill の key は、控えと比べて書き・戻す（手で書いた値は残す。[前述](#書いた-key-の控えと戻し)）。
 
 ## mise との役割分担
