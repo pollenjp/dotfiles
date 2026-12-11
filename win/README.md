@@ -453,7 +453,7 @@ dotfiles check --steps google-ime --show-words  # Google 日本語入力の辞�
 dotfiles manifest                      # manifest.toml を検証する (--json は置き先を解いた計画)
 ```
 
-- 最後に手順ごとの表 (⚠ = 直すことがある・✔ = 揃っている・↷ = このホストでは off・· = 知らせるだけ (前提がまだ無いので流さない・固定した版より新しい版がある (`pin-updates`)・ホストの値のやめた設定)) と、種類ごとの締めの行を出す
+- 最後に手順ごとの表 (⚠ = 直すことがある・✔ = 揃っている・↷ = このホストでは off・· = 知らせるだけ (前提がまだ無いので流さない・固定した版より新しく、出てから 7 日以上たった版がある (`pin-updates`)・ホストの値のやめた設定)) と、種類ごとの締めの行を出す
 - 表の ※ の行の頭の段の印 (`[段 1: コマンド]`・`[段 2: 画面]`・`[段 3: 人]`) は、誰が直すか。段 1 はコマンドで済む (Claude Code が流してよい)、
   段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の
   管理者に聞く)。コマンドで済んでも UAC の確認が出るものは段 1 にして、字に UAC と書く (「はい」は人が押す)。行の末尾の印は、その行の ※ の
@@ -931,7 +931,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しい版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api`) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物は `curl.exe` の HEAD で見る)。新しい版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -1033,10 +1033,12 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   (jq 1.7 から数の字を保って書く。`1e2` → `1E+2`・`1.50` はそのまま) は `jv.rs` の単体の試験で比べる。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・
   取り込みが pjp-google-ime と 1 バイトも違わないかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
   repo の flake (`nix/`) から作る (`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる)。protobuf の型の表 (`pb.rs`) は `nix/pkgs/pjp-google-ime/proto/` の
-  .proto の写しと突き合わせるので、.proto を写し直したら表も直す。`pin-updates` (`src/steps/pin_updates/`) は、`check-winget-version.sh --json <名前>`・
-  `check-herdr-app-version.sh --json` を runner と同じ偽の `gh`・`curl` と同じ repo のファイルで流し、新しい版と見送り・確かめられなかったときの
-  stderr の行が同じかを突き合わせる (作り物の repo と、本物の ps1・見送りの一覧・`releases.json`)。版の並べ方は `sort -V` と比べる。名前ごとの題・ps1・
-  param・変数・版の形は、bash の版が流れない Windows の CI でも `check-winget-version.sh` の字と比べる。`op-reason` (ps1 の手順の型の `src/steps/ps1.rs`) は、
+  .proto の写しと突き合わせるので、.proto を写し直したら表も直す。`pin-updates` (`src/steps/pin_updates/`) は、`check-winget-version.sh --json --dates <名前>`・
+  `check-herdr-app-version.sh --json` と runner を、同じ作り物の GitHub (bash の版には REST の答え、runner には GraphQL の答えに直して渡す)・同じ偽の `curl`・
+  同じ作り物の repo のファイルで流し、新しい版と見送り・出てから 7 日たったか・確かめられなかったときの stderr の行 (repo のファイルの誤り) か出た日の
+  失敗が同じかを突き合わせる。同じ作り物で流した `windows-pin-updates.sh --candidates --json --grace 7` の猶予 7 日の上げ先が、runner の知らせる版の
+  いちばん新しいものと同じかも見る (本物の ps1・見送りの一覧・`releases.json` は runner だけの試験で読む)。版の並べ方は `sort -V` と、HTTP の日時は `date -d` と
+  比べる。名前ごとの題・ps1・param・変数・版の形・出た日の取り方は、bash の版が流れない Windows の CI でも `check-winget-version.sh` の字と比べる。`op-reason` (ps1 の手順の型の `src/steps/ps1.rs`) は、
   PATH に `pwsh` があれば、本物の `Install-OpReason.ps1` の `-Check` (置き場所を一時ディレクトリに向ける) で流す (`src/steps/op_reason_ps1.rs`)。`local-env`
   (`src/steps/local_env.rs`) は、`nix/scripts/bootstrap-local-env.sh` を同じ skill の断片と同じ env のファイルから流し、何をしたか・欄の外のバイト・
   skill の節・欄に入れなかった断片・移した名前・印の行番号が同じかを突き合わせる (欄の前置きと dotfiles の節は Windows のものなので比べない)。
@@ -2103,7 +2105,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   (Settings → Updates の What's new。命令は `app.whats_new`) を見る。既定のキーが増えた版は「keys.json を書き換えたなら自分で足す」として、足すキーと
   section を書いている (例: section `terminal` に `"ctrl-shift-f": "terminal.search"`)。要るものを手で足す (どの PC でも使うなら repo の
   `herdr-app/keys.json` に足す)。dotfiles が固定した版を上げる PR では、上げる版までの CHANGELOG で見て、その PR で repo に足す
-  ([固定した版を上げる](#固定した版を上げる)の 3)。runner の新しい版の知らせ (`pin-updates`) も、herdr-app に新しい版があればこの注意を添える
+  ([固定した版を上げる](#固定した版を上げる)の 3)。runner の新しい版の知らせ (`pin-updates`) も、herdr-app に知らせる版 (出てから 7 日以上たった版) があればこの注意を添える
   ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))
 - keys.json が無ければ書かない (herdr-app をまだ起こしていない新しい PC)。herdr-app は keys.json をキーの全部として読むので、dotfiles のキーだけの
   ファイルを作ると既定のキーが無くなる。herdr-app を一度起こしてから `dotfiles apply --steps herdr-app-keys`。herdr-app の逃げ道のキー
@@ -2724,7 +2726,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 ## winget の新しい版を確かめる
 
 winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
-入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出ると runner の `pin-updates` が
+入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出て 7 日たつと runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
 `winget-versions` ([`.github/workflows/winget-versions.yml`](../.github/workflows/winget-versions.yml)) が
@@ -2794,8 +2796,8 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 
 ## 固定した版より新しい版の知らせ
 
-Windows に固定した版で入れているものに新しい版が出たら、Windows の runner の手順 `pin-updates` (order 97) が、`dotfiles check`・`dotfiles apply` の
-締めの表にその旨だけを短く出す ([runner の pin-updates](#runner-の-pin-updates))。上げるかは、コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。
+Windows に固定した版で入れているものに新しい版が出て、出てから 7 日たつと、Windows の runner の手順 `pin-updates` (order 97) が、`dotfiles check`・
+`dotfiles apply` の締めの表にその旨だけを短く出す ([runner の pin-updates](#runner-の-pin-updates))。上げるかは、コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼んで決める。
 依存の更新の skill がこの repo の拡張 (`.claude/skills/pjp-dotfiles-deps/`) を読み、猶予ごと (1 日・3 日・7 日) の上げ先の候補を
 出して、上げるか (どの版か・上げないか) を聞き、選んだ版で PR を作る ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md)・[ADR 056](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/056_dep_update_repo_extension_20261115T100845JST/README.md))。
 
@@ -2805,12 +2807,15 @@ Windows に固定した版で入れているものに新しい版が出たら、
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
-- 知らせるのは、固定した版より新しく、見送っていない版。新しい版の数が 4 つ以上なら、頭と末尾と個数だけを出す
-- herdr-app に見送っていない新しい版があるときは、続きの行の末尾に keys.json の注意 (※ と →) を添える。dotfiles がキーを
+- 知らせるのは、固定した版より新しく、見送っていない版のうち、出てから 7 日以上たった版 (出た日は上の表。日数は出た時刻からの 24 時間の数で、
+  依存の更新の skill の猶予 7 日の上げ先と同じ数え方)。7 日たっていない版と、出た日の分からない版 (GitHub の release で数える名前で、合う release が
+  無い版など) は知らせない。知らせる版の数が 4 つ以上なら、頭と末尾と個数だけを出す
+- herdr-app に知らせる版 (見送っていない、出てから 7 日以上たった新しい版) があるときは、続きの行の末尾に keys.json の注意 (※ と →) を添える。dotfiles がキーを
   書き足した keys.json には、herdr-app を上げても新しい既定のキーが足されない ([herdr-app のキー](#herdr-app-のキー))。上げる作業の中で、上げる版
   までの更新ノートの既定のキーを repo の `win/herdr-app/keys.json` に足す ([固定した版を上げる](#固定した版を上げる)の 3)。herdr-core だけのとき・
-  herdr-app は見送った版だけのときは添えない
-- 猶予ごとの上げ先の候補は、Linux の repo で次で出す (手で打ってよい。gh のログインが要る):
+  herdr-app は見送った版か 7 日たっていない版だけのときは添えない
+- 猶予ごとの上げ先の候補は、Linux の repo で次で出す (手で打ってよい。gh のログインが要る)。runner が知らせるのは 7 日たった版だけだが、頼んだ
+  ときの候補は 1 日・3 日の猶予の版も出る (どれにするかは聞かれて決める):
 
   ```sh
   nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]
@@ -2819,7 +2824,8 @@ Windows に固定した版で入れているものに新しい版が出たら、
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
   JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す
-- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たらまた知らせる)
+- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
+  また知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
 - 週 1 回の CI (`winget-versions`・`herdr-app-installers`) は今までどおり、猶予 (30 日・7 日) がたつと落ちて知らせる
@@ -2829,11 +2835,11 @@ Windows に固定した版で入れているものに新しい版が出たら、
 Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は、`dotfiles check`・`dotfiles apply` が流す (`windowsGh` のホスト)。
 
 ```text
-━━ [97] pin-updates: 固定した版より新しい版が出ていないかを知らせる ━━
-!! Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
+━━ [97] pin-updates: 固定した版より新しく、出てから 7 日以上たった版が出ていないかを知らせる ━━
+!! Windows に固定した版より新しく、出てから 7 日以上たった版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
    Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 …
-  · [97] pin-updates          Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
+  · [97] pin-updates          Windows に固定した版より新しく、出てから 7 日以上たった版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める
       ※ Windows の GitHub CLI: 2.103.3 → 2.104.0・2.105.0
 ```
 
@@ -2841,11 +2847,19 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
   herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`、Antigravity (agy) は `windowsAgy`、Thorium Reader は
   `windowsThorium`、Orca は `windowsOrca`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship` が入れる ghq・fzf・starship) で決める
-- GitHub は Windows の gh (`gh api`。bootstrap が入れてログインする) で読む。herdr-app・herdr-core の版ごとの Windows の成果物があるかは、
-  curl (PATH で最初に見つかるもの。ふつうは System32 の `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で
-  見る (runner に HTTP の crate を足さない)
-- 締めの表の行: 見送っていない新しい版があれば `·` (知らせるだけで、終了コードに数えない。上げるのは repo の PR なので、`dotfiles apply` では直らない)。
-  無ければ ✔。gh が無い・ログインしていない・確かめられなかった名前があれば ⚠ (出力の `!!` の行がわけ)。何も書かず、check・dry-run・apply は同じ
+- GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
+  winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
+  winget-pkgs に載った日で数える名前は、7 日前の winget-pkgs の master の commit の木に版のディレクトリがあれば、載ってから 7 日以上たったとみる。
+  GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件。Claude Code は 100 件) から版に合う release の出た日を引く
+- herdr-app・herdr-core の版ごとの Windows の成果物があるかと出た日 (Last-Modified) は、curl (PATH で最初に見つかるもの。ふつうは System32 の
+  `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で見る (runner に HTTP の crate を足さない)。(redirect の先の) 最後の
+  応答が 404 の版は、Windows の成果物が無い版として数えない。ほかの状態・つながらない・Last-Modified が無いか読めない・curl が無いときは、出た日を
+  確かめられないので ⚠
+- 7 日は runner の定数 (`src/steps/pin_updates/mod.rs` の `GRACE_DAYS`。見出しと「無い」の行の字も同じ日数にする。試験が比べる)。決めたわけは
+  [ADR 157](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/157_win_pin_updates_grace_20261211T161900JST/README.md)
+- 締めの表の行: 見送っていない新しい版のうち、出てから 7 日以上たった版があれば `·` (知らせるだけで、終了コードに数えない。上げるのは repo の PR
+  なので、`dotfiles apply` では直らない)。無ければ (7 日たっていない版だけでも) ✔。gh が無い・ログインしていない・確かめられなかった名前があれば ⚠
+  (出力の `!!` の行がわけ)。何も書かず、check・dry-run・apply は同じ
 - 見送りの一覧の空白は、C.UTF-8 の bash の `[[:space:]]` と同じに読む (全角の空白だけの行も読み飛ばす)
 - SSH の会話 (鍵で入った会話) では、gh の資格情報 (Windows の資格情報マネージャー) を読めず、gh がログインしていないように見えるかもしれない
   (確かめていない)。そのときは ⚠ の行にその旨を添える。デスクトップの端末で流す

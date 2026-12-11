@@ -1,24 +1,31 @@
-//! pin-updates (order 97): Windows に固定した版で入れているものに、固定した版より新しい版 (見送っていないもの) が出ていないかを GitHub で
-//! 確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方を知らせる。もとは WSL の setup の手順 (今は無い) を
-//! 写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられないときの文をそろえる)。新しい版の
-//! 一覧は、WSL が呼ぶ `check-winget-version.sh --json` (`winget.rs`) と `check-herdr-app-version.sh --json` (`herdr.rs`) を、setup と同じく出た日を
-//! 引かない形で写した。移し方は dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6。
+//! pin-updates (order 97): Windows に固定した版で入れているものに、固定した版より新しく、出てから猶予の日数 (`GRACE_DAYS`。7 日) 以上たった版
+//! (見送っていないもの) が出ていないかを GitHub で確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方を知らせる。猶予の中の版と出た日の
+//! 分からない版は知らせない (依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh --candidates`) が、出た日の分からない版を選ばない
+//! のと同じ)。もとは WSL の setup の手順 (今は無い) を写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられ
+//! ないときの文をそろえる)。新しい版の一覧と出た日は、WSL の `check-winget-version.sh --json --dates` (`winget.rs`) と
+//! `check-herdr-app-version.sh --json` (`herdr.rs`) と同じ判定で、GitHub は GraphQL の 1 回の問い合わせにまとめて読む (`github.rs`)。移し方は
+//! dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6、猶予と GraphQL は docs/adr/157_win_pin_updates_grace_*。
 //!
 //! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
 //!   herdr-app・herdr-core は windowsHerdr、openssh は windowsOpenssh、tailscale は windowsTailscale、codex は windowsCodex、agy は windowsAgy)。bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) と、runner の手順 ghq・fzf・
 //!   starship が入れる ghq・fzf・starship は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
-//! - GitHub は Windows の gh で読む (`gh api`。HTTP の crate を足さない)。herdr-app・herdr-core は、版ごとの Windows の成果物が releases.herdr.dev に
-//!   あるかを HEAD で見る (無い版は数えない)。gh では読めない所なので、WSL と同じ引数の curl (PATH で最初に見つかるもの。Windows はふつう System32 の
-//!   curl.exe。Install-HerdrApp.ps1 も同じ探し方で、同じ取得元を落とす) を打つ
-//! - 待つ上限は WSL と同じく名前ごとに 60 秒 (herdr-app と herdr-core は 2 つで 1 回)。gh が無い・ログインしていない (`gh auth token` の終了コード。
-//!   token は写しに取らず、流す口は受けた行を捨てる) ときは、名前を確かめずに知らせる
-//! - 行: 見送っていない新しい版があれば · (知らせるだけ。終了コードに数えない。ps1 の手順が winget の新しい版を ✔ の行の ※ で出すのと同じく、
-//!   直すことではない)、無ければ ✔。gh が無い・ログインしていない → manual、確かめられなかった名前がある → failed (WSL はどれも警告して exit 0。
-//!   runner には setup を止めることが無いので、前の手順と同じく ⚠ の行にした)
-//! - 出力 (手順の見出しの下) は WSL の script の出力と同じ字 (`!!` の行と字下げした続き)。違うのは、gh が無いときの直し方 (WSL は home-manager
-//!   switch、runner は bootstrap)・確かめられなかったときの「setup は続けます。」を書かないこと・releases.json の誤りの文のパス (runner の clone の
-//!   Windows のパス)・runner にしか無い失敗の文 (見送りの一覧が読めない・gh や curl を起こせない・curl が無い)
+//! - 出た日 (猶予を数える起点) は名前ごとに WSL と同じ所から取る: winget-pkgs に載った日 (猶予の境目の commit の木に版のディレクトリがあるか)・
+//!   GitHub の release が出た日 (openssh・claude-code・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified
+//! - GitHub は Windows の gh で読む (`gh api graphql`。HTTP の crate を足さない)。gh を起こすたびに Windows で数秒かかるので、全部の名前を 1 回の
+//!   問い合わせにまとめる (`github.rs`)。herdr-app・herdr-core は、版ごとの Windows の成果物が releases.herdr.dev にあるかと出た日を HEAD で見る
+//!   (無い版は数えない)。gh では読めない所なので、WSL と同じ引数の curl (PATH で最初に見つかるもの。Windows はふつう System32 の curl.exe。
+//!   Install-HerdrApp.ps1 も同じ探し方で、同じ取得元を落とす) を打つ
+//! - 待つ上限は、GitHub への問い合わせが 60 秒、herdr-app と herdr-core の tag の続きと HEAD が 2 つで 60 秒 (WSL の名前ごとの `timeout 60`)。
+//!   gh が無い・ログインしていない (`gh auth token` の終了コード。token は写しに取らず、流す口は受けた行を捨てる) ときは、名前を確かめずに知らせる
+//! - 行: 見送っていない新しい版のうち、出てから猶予の日数以上たった版があれば · (知らせるだけ。終了コードに数えない。ps1 の手順が winget の
+//!   新しい版を ✔ の行の ※ で出すのと同じく、直すことではない)、無ければ ✔。gh が無い・ログインしていない → manual、確かめられなかった名前が
+//!   ある (出た日を確かめられなかった版がある名前も) → failed (WSL はどれも警告して exit 0。runner には setup を止めることが無いので、前の手順と
+//!   同じく ⚠ の行にした)
+//! - 出力 (手順の見出しの下) は WSL の script の出力と同じ形 (`!!` の行と字下げした続き)。違うのは、猶予の日数を見出しと「無い」の行に書くこと・
+//!   gh が無いときの直し方 (WSL は home-manager switch、runner は bootstrap)・確かめられなかったときの「setup は続けます。」を書かないこと・
+//!   releases.json の誤りの文のパス (runner の clone の Windows のパス)・runner にしか無い失敗の文 (見送りの一覧が読めない・GraphQL の応答・
+//!   gh や curl を起こせない・curl が無い)
 //! - 空白の読み方 (見送りの一覧の注釈と空行・ps1 の行頭と `=` の前後・わけの行頭) は、WSL の setup が流れる C.UTF-8 の bash の `[[:space:]]` と同じ
 //!   (`is_space`。全角の空白なども数える)
 //! - 依存の更新の skill が読む JSON の口 (`--list --json`・`--candidates --json`) と、人が読む `--candidates` は写さない
@@ -27,6 +34,7 @@
 //! - on/off は道具の switch `windowsGh` (gh の導入とログインを使うホスト。任意のアカウントで動く。dotfiles-private の
 //!   docs/adr/111_win_runner_without_gh_*)。gh にログインできない PC (客先の PC など) では流さない (↷)
 
+mod github;
 mod herdr;
 mod winget;
 
@@ -40,7 +48,7 @@ use crate::process::{CommandSpec, Exit};
 use crate::report::Kind;
 use std::cmp::Ordering;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// 確かめる名前 (WSL の `all_names` と同じ順)
 pub const NAMES: &[&str] = &[
@@ -65,13 +73,16 @@ pub const NAMES: &[&str] = &[
     "herdr-core",
 ];
 
-/// 名前ごとの待つ上限 (WSL の `fetch` の `timeout 60`。herdr-app と herdr-core は 2 つで 1 回)
+/// 待つ上限 (WSL の名前ごとの `timeout 60`)。GitHub への 1 回の問い合わせと、herdr-app・herdr-core の tag の続きと HEAD (2 つで 1 回) に使う
 pub const LIMIT_SECS: u64 = 60;
+/// 知らせるまでの猶予 (出てからの日数)。出てからこの日数以上たった版だけを知らせる (ユーザーの指示。依存の更新の skill の候補の猶予
+/// 1・3・7 日のうち、いちばん長いものと同じ。WSL の `check-winget-version.sh` の `age >= 猶予` と同じく、日数は出た時刻からの 24 時間の数)
+pub const GRACE_DAYS: u64 = 7;
 /// `gh auth token` を待つ上限 (WSL は上限を置かない。手元の資格情報を読むだけなので、claude-env と同じ 30 秒)
 const AUTH_SECS: u64 = 30;
 
-/// 新しい版があるときの見出し (WSL と同じ字)
-pub const HEADING: &str = "Windows に固定した版より新しい版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める";
+/// 知らせる版があるときの見出し (WSL の字に猶予の日数を足したもの。日数は `GRACE_DAYS` と同じ字。試験が比べる)
+pub const HEADING: &str = "Windows に固定した版より新しく、出てから 7 日以上たった版があります → コーディングエージェントに「dotfiles の Windows に固定した版を上げて」と頼み、上げるか (どの版か) を決める";
 /// herdr-app に見送っていない新しい版があるときに、続きの行の末尾に添える keys.json の注意 (WSL と同じ字。dotfiles-private の
 /// docs/adr/075_win_herdr_app_keys_upgrade_notice_*)
 pub const KEYS_NOTE: [&str; 2] = [
@@ -82,9 +93,8 @@ pub const KEYS_NOTE: [&str; 2] = [
 pub const NO_GH: &str = "Windows に固定した版より新しい版があるかを確かめられませんでした (gh が見つからない。gh は -Gh または -Private の bootstrap (win/bootstrap/Install-Bootstrap.ps1 -Gh) が入れる。入れた後に流し直す)。";
 /// gh がログインしていないとき (WSL と同じ字)
 pub const NOT_LOGGED_IN: &str = "Windows に固定した版より新しい版があるかを確かめられませんでした (gh にログインしていない。gh auth login の後に流し直す)。";
-/// 新しい版が無いとき (WSL と同じ字。後ろに確かめた名前と「)。」)
-pub const NONE_PREFIX: &str =
-    "Windows に固定した版より新しい版は無い (見送った版を除く。確かめたもの: ";
+/// 知らせる版が無いとき (WSL の字に猶予の日数を足したもの。後ろに確かめた名前と「)。」)
+pub const NONE_PREFIX: &str = "Windows に固定した版より新しく、出てから 7 日以上たった版は無い (見送った版・出た日の分からない版を除く。確かめたもの: ";
 /// 確かめられなかった名前があるとき (WSL と同じ字。後ろに名前とわけ。WSL の末尾の「setup は続けます。」は書かない)
 pub const FAILED_PREFIX: &str =
     "Windows に固定した版より新しい版があるかを確かめられなかったもの: ";
@@ -121,12 +131,25 @@ pub fn name_gate(name: &str) -> NameGate {
     }
 }
 
-/// 固定した版より新しい版の 1 つ (WSL の `--json` の newer の 1 つのうち、setup が使うもの)。
+/// 出てからの日数 (猶予がたったか)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Age {
+    /// 出てから猶予の日数 (`GRACE_DAYS`) 以上たった (知らせる)
+    Ripe,
+    /// 出てから猶予の日数がたっていない
+    Young,
+    /// 出た日が分からない (合う release が無い) か、引いていない (見送った版)
+    Unknown,
+}
+
+/// 固定した版より新しい版の 1 つ (WSL の `--json --dates` の newer の 1 つのうち、setup が使うもの)。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Newer {
     pub version: String,
     /// 見送った理由 (見送りの一覧にあれば)
     pub skipped: Option<String>,
+    /// 出てからの日数 (見送っていない版だけを引く)
+    pub age: Age,
 }
 
 /// 1 つの名前を確かめた結果 (WSL の `--json` の 1 行のうち、setup が使うもの)。
@@ -139,12 +162,13 @@ pub struct Found {
 }
 
 impl Found {
-    /// setup が出す 1 行 (WSL の jq の式と同じ: 見送っていない版が 3 つまでは並べ、4 つ以上は頭と末尾と個数)。無ければ None。
+    /// 知らせる 1 行 (WSL の setup の jq の式と同じ形: 見送っていない版のうち猶予がたった版が 3 つまでは並べ、4 つ以上は頭と末尾と個数)。
+    /// 無ければ None。
     pub fn line(&self) -> Option<String> {
         let n: Vec<&str> = self
             .newer
             .iter()
-            .filter(|x| x.skipped.is_none())
+            .filter(|x| x.skipped.is_none() && x.age == Age::Ripe)
             .map(|x| x.version.as_str())
             .collect();
         match n.len() {
@@ -176,7 +200,7 @@ impl Step for PinUpdates {
         StepInfo {
             id: "pin-updates",
             order: 97,
-            title: "固定した版より新しい版が出ていないかを知らせる",
+            title: "固定した版より新しく、出てから 7 日以上たった版が出ていないかを知らせる",
             // GitHub は gh (ログイン) で読む。windowsGh (gh のログインを使うホスト) が off なら流さない (ADR 111)
             gate: Gate::Tool(WINDOWS_GH),
             ported: true,
@@ -253,33 +277,12 @@ pub fn notify(ctx: &mut Ctx) -> Vec<Outcome> {
         return vec![o];
     }
     let curl = ctx.sys.which("curl");
-    let limit = Duration::from_secs(LIMIT_SECS);
-    // herdr-app と herdr-core は 1 回で読む (WSL も check-herdr-app-version.sh を 1 回だけ呼ぶ)
-    let mut herdr_both: Option<Result<(Found, Found), Trouble>> = None;
+    let cutoff = now_secs() - (GRACE_DAYS * 86_400) as i64;
+    let results = check_all(ctx, &gh, curl.as_deref(), &names, cutoff);
     let mut newer_lines = Vec::new();
     let mut failed: Vec<(&str, String)> = Vec::new();
     let mut herdr_app_newer = false;
-    let c: &Ctx = ctx;
-    for name in &names {
-        let result = match *name {
-            "herdr-app" | "herdr-core" => {
-                let both = herdr_both.get_or_insert_with(|| {
-                    herdr::check(c, &gh, curl.as_deref(), Instant::now() + limit)
-                });
-                match both {
-                    Ok((app, core)) => Ok(if *name == "herdr-app" {
-                        app.clone()
-                    } else {
-                        core.clone()
-                    }),
-                    Err(e) => Err(e.clone()),
-                }
-            }
-            other => match winget::SPECS.iter().find(|s| s.name == other) {
-                Some(spec) => winget::check(c, &gh, spec, Instant::now() + limit),
-                None => Err(vec![format!("!! 知らない名前です: {other}")]),
-            },
-        };
+    for (name, result) in &results {
         match result {
             Ok(found) => {
                 if let Some(line) = found.line() {
@@ -289,7 +292,7 @@ pub fn notify(ctx: &mut Ctx) -> Vec<Outcome> {
                     }
                 }
             }
-            Err(trouble) => failed.push((name, reason_of(&trouble))),
+            Err(trouble) => failed.push((name, reason_of(trouble))),
         }
     }
 
@@ -313,7 +316,7 @@ pub fn notify(ctx: &mut Ctx) -> Vec<Outcome> {
         outcomes.push(Outcome::new(
             Kind::Ok,
             format!(
-                "固定した版より新しい版は無い (見送った版を除く。{} 個を確かめた)",
+                "固定した版より新しく、出てから {GRACE_DAYS} 日以上たった版は無い (見送った版・出た日の分からない版を除く。{} 個を確かめた)",
                 names.len()
             ),
         ));
@@ -342,6 +345,166 @@ pub fn notify(ctx: &mut Ctx) -> Vec<Outcome> {
             .push(o.note("直したら・時間をおいて dotfiles check --steps pin-updates で確かめ直す"));
     }
     outcomes
+}
+
+/// 今の UNIX 秒
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// UNIX 秒を UTC の ISO 8601 (`2026-12-04T06:44:31Z`。GraphQL の GitTimestamp と GitHub の時刻の形) にする
+pub fn iso_utc(secs: i64) -> String {
+    let f =
+        crate::fsutil::utc_fields(SystemTime::UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64));
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        f[0], f[1], f[2], f[3], f[4], f[5]
+    )
+}
+
+/// 名前ごとに確かめる (並びは `names` と同じ)。repo のファイルを読み、読めた名前の GitHub の読み物を 1 回の問い合わせにまとめ、名前ごとに
+/// 新しい版と出てからの日数を決める。`cutoff` は猶予の境目 (UNIX 秒。これ以前に出た版は猶予がたった)。
+pub fn check_all(
+    ctx: &Ctx,
+    gh: &Path,
+    curl: Option<&Path>,
+    names: &[&'static str],
+    cutoff: i64,
+) -> Vec<(&'static str, Result<Found, Trouble>)> {
+    let limit = Duration::from_secs(LIMIT_SECS);
+    // repo のファイル (ネットワークを使わない)
+    let wingets: Vec<(&winget::WingetSpec, Result<winget::Local, Trouble>)> = names
+        .iter()
+        .filter_map(|n| winget::SPECS.iter().find(|s| s.name == *n))
+        .map(|s| (s, winget::read_local(ctx, s)))
+        .collect();
+    let herdr_local = names
+        .iter()
+        .any(|n| herdr::COMPONENTS.iter().any(|(c, _, _)| c == n))
+        .then(|| herdr::read_local(ctx));
+    // GitHub の読み物を 1 回にまとめる
+    let mut ask = github::Ask::default();
+    for (spec, local) in &wingets {
+        let Ok(local) = local else { continue };
+        ask.winget.push(github::WingetAsk {
+            name: spec.name,
+            dir: winget::manifest_dir(&local.id),
+            old: spec.dates == winget::Dates::Winget,
+        });
+        if let winget::Dates::Release { repo, first, key } = spec.dates {
+            ask.releases.push(github::ReleaseAsk {
+                name: spec.name,
+                repo,
+                first,
+                assets: key.needs_assets(),
+            });
+        }
+    }
+    if let Some(Ok(_)) = &herdr_local {
+        for (name, _, repo) in herdr::COMPONENTS {
+            ask.tags.push(github::TagAsk { name, repo });
+        }
+    }
+    let reply = if ask.is_empty() {
+        github::Reply::empty()
+    } else {
+        github::fetch(
+            ctx,
+            gh,
+            &github::query(&ask, &iso_utc(cutoff)),
+            Instant::now() + limit,
+        )
+    };
+    // herdr-app と herdr-core は、tag の続きと HEAD を 2 つで 1 つの上限の中で読む (WSL も check-herdr-app-version.sh を 1 回だけ呼ぶ)
+    let mut herdr_found: Vec<(&str, Result<Found, Trouble>)> = Vec::new();
+    if let Some(local) = &herdr_local {
+        let deadline = Instant::now() + limit;
+        for (name, kind, repo) in herdr::COMPONENTS {
+            let r = local.clone().and_then(|local| {
+                let ask = github::TagAsk { name, repo };
+                let mut page = reply.tags(name, repo)?;
+                let mut tags = std::mem::take(&mut page.names);
+                while let Some(after) = page.next.take() {
+                    page = github::more_tags(ctx, gh, &ask, &after, deadline)?;
+                    tags.append(&mut page.names);
+                }
+                herdr::component(ctx, curl, &local, (name, kind), &tags, cutoff, deadline)
+            });
+            herdr_found.push((name, r));
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            let result = if let Some((_, r)) = herdr_found.iter().find(|(n, _)| n == name) {
+                r.clone()
+            } else if let Some((spec, local)) = wingets.iter().find(|(s, _)| s.name == *name) {
+                local
+                    .clone()
+                    .and_then(|local| winget_found(spec, &local, &reply, cutoff))
+            } else {
+                Err(vec![format!("!! 知らない名前です: {name}")])
+            };
+            (*name, result)
+        })
+        .collect()
+}
+
+/// winget の 1 つの名前の新しい版と、見送っていない版の出てからの日数 (WSL の `check-winget-version.sh --json --dates`。出た日を引くのは、
+/// 見送っていない新しい版があるときだけ)
+fn winget_found(
+    spec: &winget::WingetSpec,
+    local: &winget::Local,
+    reply: &github::Reply,
+    cutoff: i64,
+) -> Result<Found, Trouble> {
+    let dir = winget::manifest_dir(&local.id);
+    let mut newer = winget::newer(spec, local, reply.winget_now(spec.name, &dir)?)?;
+    if newer.iter().any(|n| n.skipped.is_none()) {
+        let age: Box<dyn Fn(&str) -> Age> = match spec.dates {
+            winget::Dates::Winget => {
+                let old = reply.winget_old(spec.name, &dir)?;
+                Box::new(move |v| {
+                    if old.contains(v) {
+                        Age::Ripe
+                    } else {
+                        Age::Young
+                    }
+                })
+            }
+            winget::Dates::Release { repo, key, .. } => {
+                let rows = release_rows(key, &reply.releases(spec.name, repo)?);
+                Box::new(move |v| match rows.iter().find(|(k, _)| k == v) {
+                    Some((_, at)) if *at <= cutoff => Age::Ripe,
+                    Some(_) => Age::Young,
+                    None => Age::Unknown,
+                })
+            }
+        };
+        for n in newer.iter_mut().filter(|n| n.skipped.is_none()) {
+            n.age = age(&n.version);
+        }
+    }
+    Ok(winget::found(spec, local, newer))
+}
+
+/// release の一覧から、winget の版の形の鍵と出た時刻 (UNIX 秒) を、出た順 (古い順) に (WSL の date_rows: draft と出た時刻の無い release、
+/// 鍵の読めない release は除く。同じ鍵が 2 つあれば、早く出た方が先。WSL は読めない時刻があると一覧ごと読めないとするが、GitHub はいつも
+/// ISO 8601 で返すので、runner はその release だけを除く)
+pub fn release_rows(key: winget::ReleaseKey, releases: &[github::Release]) -> Vec<(String, i64)> {
+    let mut rows: Vec<(String, i64)> = releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let at = crate::token_audit::parse_iso(r.published.as_deref()?)?;
+            Some((key.key(&r.tag, &r.assets)?, at))
+        })
+        .collect();
+    rows.sort_by_key(|(_, at)| *at);
+    rows
 }
 
 /// 確かめられなかったわけを 1 行にする (WSL の `reason_of`: 行ごとに頭の `!! ` と空白を落とし、空でない最初の 2 行を「 / 」でつなぐ)。

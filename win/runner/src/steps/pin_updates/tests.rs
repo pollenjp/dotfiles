@@ -1,46 +1,76 @@
 //! ## 確かめること
 //!
-//! runner だけの試験 (偽の Sys。Windows の CI でも流れる。もとは WSL の setup の手順の試験のケースと、check-winget-version.test.sh・
-//! check-herdr-app-version.test.sh の JSON の口のうち setup が使うもの):
+//! runner だけの試験 (偽の Sys。Windows の CI でも流れる。偽の gh は GraphQL の問い合わせの別名とパスを読んで、作り物の winget-pkgs・release・
+//! tag から答える。もとは WSL の setup の手順の試験のケースと、check-winget-version.test.sh・check-herdr-app-version.test.sh の JSON の口のうち
+//! setup が使うもの):
 //! - gh が無い・ログインしていないなら、確かめられないと 1 行出して manual (名前は確かめない)。SSH の会話なら見込みを添える。token は出さない
-//! - 見送っていない新しい版があれば、頼み方の見出しと名前ごとの 1 行 (4 つ以上は頭と末尾と個数) を出し、行は · (終了コードに数えない)。出た日は引かず、
-//!   herdr-app と herdr-core は 1 回で読む
-//! - herdr-app に見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版だけ・windowsHerdr が
-//!   false なら添えない
-//! - 新しい版が無い・見送った版だけなら「無い」の 1 行で ✔
+//! - 見送っていない新しい版のうち、出てから 7 日以上たった版があれば、頼み方の見出しと名前ごとの 1 行 (4 つ以上は頭と末尾と個数) を出し、行は ·
+//!   (終了コードに数えない)。GitHub は GraphQL の 1 回の問い合わせで読み、herdr-app と herdr-core の出た日は HEAD の Last-Modified
+//! - 出た日: winget-pkgs に載った日 (7 日前の commit の木にあるか)・GitHub の release (openssh は asset の MSI、git は v<X.Y.Z>.windows.<N>、
+//!   claude-code・gh は v<X.Y.Z>。draft・出た時刻の無い release は数えず、同じ鍵は早く出た方)・herdr の Last-Modified。境目はちょうど 7 日
+//! - 7 日たっていない版だけ・出た日の分からない版だけ (合う release が無い) なら知らせない。新しい版が無い・見送った版だけでも「無い」の 1 行で ✔。
+//!   パッケージのディレクトリごと 7 日以内に載った (7 日前の木に無い。本物の API と同じく null と NOT_FOUND の誤りで答える) ときも ✔
+//! - herdr-app に 7 日たった見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版か
+//!   7 日たっていない版だけ・windowsHerdr が false なら添えない
 //! - 名前の on/off: windowsNtn・windowsClaudeCode・windowsHerdr (herdr-app・herdr-core)・windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy (既定は off) と、bootstrap の 4 つと
 //!   ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ。同じものを入れる手順と同じ switch (ghq・fzf・starship を入れる手順は
-//!   いつも on の Windows にしか無い手順で、bootstrap の clone の runner が流す)
-//! - 確かめられない名前はわけを添えて 1 行出して failed (ほかの名前の新しい版は知らせる。わけは最初の名前のもの): API の失敗 (gh の stderr)・404・一覧で
-//!   ない応答・版のディレクトリが無い (pwsh の Preview だけも)・上限を過ぎた・ps1 と見送りの一覧の誤り
+//!   いつも on の Windows にしか無い手順で、bootstrap の clone の runner が流す)。問い合わせには on の名前だけが入る
+//! - 確かめられない名前はわけを添えて 1 行出して failed (ほかの名前の知らせる版は知らせる。わけは最初の名前のもの): 問い合わせの全体の失敗
+//!   (gh の stderr・JSON でない応答・上限を過ぎた。全部の名前)・別名だけの失敗 (その名前だけ。出た日の一覧の失敗は、見送っていない新しい版が
+//!   あるときだけ。NOT_FOUND のほかの誤りの付いた null も)・パッケージが無い (今の木の NOT_FOUND)・版のディレクトリが無い (pwsh の Preview だけも)・
+//!   ps1 と見送りの一覧の誤り (問い合わせに入れない)
 //! - winget-pkgs の版: 固定した版より新しい版を sort -V の古い順に、見送った版は理由つきで (知らせない)。版の形でないディレクトリ・ファイル・pwsh の
 //!   Preview は数えない。固定した版の形 (tailscale は X.Y.Z だけ)。見送りの一覧の BOM・CRLF・注釈・同じ版は初めの行
 //! - herdr-app・herdr-core: tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。見送った版は HEAD を
-//!   打たない。curl が落ちた・無いときは数える。releases.json の誤り・見送りの一覧の誤り・tag を読めない (gh の stderr が先) は 2 つとも確かめられない
+//!   打たない。HEAD が落ちた・200 でない・Last-Modified が無いか読めない・curl が無いときは、その部品を確かめられない。tag は 100 件ずつ全部読む。
+//!   releases.json の誤り・見送りの一覧の誤りは 2 つとも確かめられない
+//! - gh の GraphQL と curl は、上限 (60 秒) の残りまでしか待たない。上限を過ぎていれば打たない
 //! - check・dry-run・apply は同じで、何も書かない
-//! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of
-//! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview・herdr-app・herdr-core の取得元と title・誤りの文の形)
+//! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of・HTTP の日時・問い合わせの文と応答の読み方
+//! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview と出た日の取り方・herdr-app・herdr-core の取得元と title・
+//!   誤りの文の形)
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
-//! - WSL の check-winget-version.sh --json <名前>・check-herdr-app-version.sh --json と runner の口を、同じ偽の gh・curl と同じ repo のファイルで流し、
-//!   新しい版 (と見送った理由) か、確かめられなかったときの stderr の行が同じ
+//! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json と runner を、同じ作り物の winget-pkgs・release・tag・
+//!   成果物 (WSL には REST の答えに、runner には GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
+//!   たったか (WSL の age が 7 以上か) が同じ。確かめられなかったときは stderr の行 (repo のファイルの誤り) か、出た日の失敗が同じ
+//! - 同じ作り物で流した依存の更新の skill の口 (windows-pin-updates.sh --candidates --json --grace 7) の猶予 7 日の上げ先が、runner の知らせる版の
+//!   いちばん新しいものと同じ (確かめられない名前は、どちらも確かめられない)
 //! - 比べ方が sort -V と同じ
 
-use super::herdr::{SHA_KEYS, artifact_url, final_status, title_of};
-use super::winget::{SPECS, id_value, manifest_dir, pinned_value};
+use super::github::{self, Reply};
+use super::herdr::{SHA_KEYS, artifact_url, final_response, http_date, title_of};
+use super::winget::{Dates, ReleaseKey, SPECS, id_value, manifest_dir, pinned_value};
 use super::*;
 use crate::host::{Groups, parse};
 use crate::manifest::Roots;
 use crate::process::RunResult;
 use crate::testutil::{FakeSys, TempDir, stderr_line};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const GH: &str = "/fake/gh";
 const CURL: &str = "/fake/curl";
-const CONTENTS: &str = "repos/microsoft/winget-pkgs/contents/";
 const CHECK: Mode = Mode::Check;
+const DAY: i64 = 86_400;
+/// 猶予 (秒)
+const GRACE: i64 = GRACE_DAYS as i64 * DAY;
+/// 問い合わせの winget-pkgs の頭
+const WINGET_REPO: &str = "winget: repository(owner: \"microsoft\", name: \"winget-pkgs\")";
+
+/// 今の UNIX 秒
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// `days` 日前の UNIX 秒
+fn ago(days: i64) -> i64 {
+    now() - days * DAY
+}
 
 /// 名前ごとの作り物の固定した版とパッケージ ID (ID は本物と同じ。manifest のディレクトリを組むため)
 fn pinned_of(name: &str) -> &'static str {
@@ -190,35 +220,38 @@ impl Answer {
             err: Vec::new(),
         }
     }
-
-    /// 本物の gh の 404 (本文を stdout、わけを stderr に)
-    fn not_found() -> Answer {
-        Answer::fail(
-            1,
-            &[r#"{"message":"Not Found","status":"404"}"#],
-            &["gh: Not Found (HTTP 404)"],
-        )
-    }
 }
 
-/// winget-pkgs の contents の答え (`file:` で始まる名前はファイル)
-fn dirs(names: &[&str]) -> Answer {
-    let items: Vec<serde_json::Value> = names
-        .iter()
-        .map(|n| match n.strip_prefix("file:") {
-            Some(f) => json!({"name": f, "path": format!("x/{f}"), "type": "file"}),
-            None => json!({"name": n, "path": format!("x/{n}"), "type": "dir"}),
-        })
-        .collect();
-    Answer::ok(&[&serde_json::Value::Array(items).to_string()])
+/// UNIX 秒を HTTP の日時 (IMF-fixdate) にする
+fn http_date_of(secs: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let f = crate::fsutil::utc_fields(
+        std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(secs as u64),
+    );
+    // 1970-01-01 は木曜
+    let wday = DAYS[((secs.div_euclid(DAY) + 3) % 7) as usize];
+    format!(
+        "{wday}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
+        f[2],
+        MONTHS[(f[1] - 1) as usize],
+        f[0],
+        f[3],
+        f[4],
+        f[5]
+    )
 }
 
-/// curl -sSIL の答え (状態の行を並べる。redirect なら 301 の後ろに最後の状態)
-fn head(codes: &[&str]) -> Answer {
+/// curl -sSIL の答え: 状態の行を並べる (redirect なら 301 の後ろに最後の状態)。200 には `published` の Last-Modified を付ける
+fn head(codes: &[&str], published: i64) -> Answer {
     let mut out = Vec::new();
     for c in codes {
         out.push(format!("HTTP/2 {c}"));
-        out.push("last-modified: Wed, 12 Nov 2026 03:04:05 GMT".to_string());
+        if *c == "200" {
+            out.push(format!("last-modified: {}", http_date_of(published)));
+        }
         out.push(String::new());
     }
     Answer {
@@ -228,19 +261,283 @@ fn head(codes: &[&str]) -> Answer {
     }
 }
 
-/// 偽の GitHub と releases.herdr.dev の答え
+/// winget-pkgs の manifest のディレクトリの中の項目 (版のディレクトリかファイル) と、載った時刻
+#[derive(Clone, Debug)]
+struct Entry {
+    name: String,
+    dir: bool,
+    added: i64,
+}
+
+/// `days` 日前に載った版のディレクトリ
+fn dir_ago(name: &str, days: i64) -> Entry {
+    Entry {
+        name: name.to_string(),
+        dir: true,
+        added: ago(days),
+    }
+}
+
+/// 30 日前に載った版のディレクトリ (`file:` で始まる名前はファイル)
+fn entries(names: &[&str]) -> Vec<Entry> {
+    names
+        .iter()
+        .map(|n| match n.strip_prefix("file:") {
+            Some(f) => Entry {
+                name: f.to_string(),
+                dir: false,
+                added: ago(30),
+            },
+            None => dir_ago(n, 30),
+        })
+        .collect()
+}
+
+/// GitHub の release
+#[derive(Clone, Debug)]
+struct Rel {
+    tag: String,
+    /// 出た時刻 (draft は無い)
+    published: Option<i64>,
+    draft: bool,
+    assets: Vec<String>,
+}
+
+/// 名前の版 `v` の release (tag と asset は名前ごとの形)
+fn rel_of(name: &str, v: &str, published: i64) -> Rel {
+    let (tag, assets) = match name {
+        "openssh" => (
+            format!("v{v}p1-Preview"),
+            vec![
+                format!("OpenSSH-ARM64-v{v}.msi"),
+                format!("OpenSSH-Win64-v{v}.msi"),
+                "OpenSSH-Win64.zip".to_string(),
+            ],
+        ),
+        "git" => {
+            let parts: Vec<&str> = v.split('.').collect();
+            let n = parts.get(3).copied().unwrap_or("1");
+            (format!("v{}.windows.{n}", parts[..3].join(".")), Vec::new())
+        }
+        _ => (format!("v{v}"), Vec::new()),
+    };
+    Rel {
+        tag,
+        published: Some(published),
+        draft: false,
+        assets,
+    }
+}
+
+/// 名前の出た日を引く GitHub の repo (release で数える名前だけ)
+fn release_repo(name: &str) -> Option<&'static str> {
+    match spec_of(name).dates {
+        Dates::Release { repo, .. } => Some(repo),
+        Dates::Winget => None,
+    }
+}
+
+/// `s` の中の `open` と `close` の間の字
+fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let i = s.find(open)? + open.len();
+    let j = s[i..].find(close)? + i;
+    Some(&s[i..j])
+}
+
+/// 問い合わせの `<別名>: file(path: "<パス>")` を並べる
+fn files_of(q: &str) -> Vec<(&str, &str)> {
+    q.match_indices(": file(path: \"")
+        .map(|(i, m)| {
+            let alias = q[..i].rsplit(' ').next().unwrap();
+            let rest = &q[i + m.len()..];
+            (alias, &rest[..rest.find('"').unwrap()])
+        })
+        .collect()
+}
+
+/// 問い合わせの `<別名>: repository(owner: "<o>", name: "<n>") …` を、別名・`o/n`・次の repository までの字で並べる
+fn repositories_of(q: &str) -> Vec<(&str, String, &str)> {
+    let starts: Vec<usize> = q
+        .match_indices(": repository(owner: \"")
+        .map(|(i, _)| i)
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| {
+            let alias = q[..i].rsplit(' ').next().unwrap();
+            let end = starts.get(k + 1).copied().unwrap_or(q.len());
+            let seg = &q[i..end];
+            let owner = between(seg, "owner: \"", "\"").unwrap();
+            let name = between(seg, "name: \"", "\"").unwrap();
+            (alias, format!("{owner}/{name}"), seg)
+        })
+        .collect()
+}
+
+/// 偽の GitHub (GraphQL) と releases.herdr.dev の答え
 #[derive(Clone, Default)]
 struct Net {
     no_login: bool,
-    /// manifest のディレクトリ → contents の答え (無ければ 404)
-    contents: BTreeMap<String, Answer>,
-    /// repo (owner/name) → tags の答え (無ければ 404)
-    tags: BTreeMap<String, Answer>,
-    /// URL → HEAD の答え (無ければ 200)
+    /// manifest のディレクトリ → 項目 (無ければディレクトリが無い)
+    winget: BTreeMap<String, Vec<Entry>>,
+    /// repo (owner/name) → release (新しく作った順。無ければ repo が無い)
+    releases: BTreeMap<String, Vec<Rel>>,
+    /// repo → tag の名前 (無ければ repo が無い)
+    tags: BTreeMap<String, Vec<String>>,
+    /// 落とす別名 (`winget` も) → errors の文 (値は null)
+    broken: BTreeMap<String, String>,
+    /// GraphQL の答えを丸ごと差し替える
+    graphql: Option<Answer>,
+    /// URL → HEAD の答え (無ければ 200 と 30 日前の Last-Modified)
     heads: BTreeMap<String, Answer>,
 }
 
 impl Net {
+    /// GraphQL の問い合わせに答える (本物と同じく、落ちた別名を null にして errors に足し、errors があれば終了コード 1 と stderr の 1 行。
+    /// 木に無いパスの `file(path:)` と、無い repo は `type: NOT_FOUND`。`broken` の別名は type の無い誤り)
+    fn graphql(&self, q: &str) -> Answer {
+        if let Some(a) = &self.graphql {
+            return a.clone();
+        }
+        let mut data = serde_json::Map::new();
+        let mut errors: Vec<Value> = Vec::new();
+        let mut fail = |path: Vec<&str>, kind: Option<&str>, msg: &str| {
+            let mut e = json!({"path": path, "message": msg});
+            if let Some(k) = kind {
+                e["type"] = json!(k);
+            }
+            errors.push(e);
+        };
+        if q.contains(WINGET_REPO) {
+            let until = between(q, "history(until: \"", "\"")
+                .map(|u| crate::token_audit::parse_iso(u).unwrap());
+            let mut commit = serde_json::Map::new();
+            let mut node = serde_json::Map::new();
+            for (alias, path) in files_of(q) {
+                let old = alias.starts_with("o_");
+                let shown: Option<Vec<&Entry>> = self.winget.get(path).map(|es| {
+                    es.iter()
+                        .filter(|e| !old || e.added <= until.unwrap())
+                        .collect()
+                });
+                let value = match shown {
+                    // git の木に空のディレクトリは無い (載る前は、ディレクトリごと無い)
+                    Some(es) if !old || !es.is_empty() => json!({"object": {"entries": es
+                        .iter()
+                        .map(|e| json!({"name": e.name, "type": if e.dir { "tree" } else { "blob" }}))
+                        .collect::<Vec<_>>()}}),
+                    _ => Value::Null,
+                };
+                let (map, mut epath) = if old {
+                    (&mut node, vec!["winget", "object", "history", "nodes", "0"])
+                } else {
+                    (&mut commit, vec!["winget", "object"])
+                };
+                epath.push(alias);
+                if let Some(msg) = self.broken.get(alias) {
+                    map.insert(alias.to_string(), Value::Null);
+                    fail(epath, None, msg);
+                } else {
+                    if value.is_null() {
+                        // 本物の API は、木に無いパスに NOT_FOUND の誤りを付ける
+                        fail(
+                            epath,
+                            Some("NOT_FOUND"),
+                            &format!("Could not resolve file for path '{path}'."),
+                        );
+                    }
+                    map.insert(alias.to_string(), value);
+                }
+            }
+            if until.is_some() {
+                commit.insert("history".into(), json!({"nodes": [node]}));
+            }
+            match self.broken.get("winget") {
+                Some(msg) => {
+                    data.insert("winget".into(), Value::Null);
+                    fail(vec!["winget"], None, msg);
+                }
+                None => {
+                    data.insert("winget".into(), json!({"object": commit}));
+                }
+            }
+        }
+        for (alias, repo, seg) in repositories_of(q) {
+            if alias == "winget" {
+                continue;
+            }
+            let known = if alias.starts_with("r_") {
+                self.releases.contains_key(&repo)
+            } else {
+                self.tags.contains_key(&repo)
+            };
+            if let Some(msg) = self.broken.get(alias) {
+                data.insert(alias.into(), Value::Null);
+                fail(vec![alias], None, msg);
+                continue;
+            }
+            if !known {
+                data.insert(alias.into(), Value::Null);
+                fail(
+                    vec![alias],
+                    Some("NOT_FOUND"),
+                    &format!("Could not resolve to a Repository with the name '{repo}'."),
+                );
+                continue;
+            }
+            let v = if alias.starts_with("r_") {
+                let first: usize = between(seg, "releases(first: ", ",")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let assets = seg.contains("releaseAssets(first: 100) { nodes { name } }");
+                let nodes: Vec<Value> = self.releases[&repo]
+                    .iter()
+                    .take(first)
+                    .map(|r| {
+                        let mut n = json!({"tagName": r.tag, "publishedAt": r.published.map(iso_utc), "isDraft": r.draft});
+                        if assets {
+                            n["releaseAssets"] = json!({"nodes": r.assets.iter().map(|a| json!({"name": a})).collect::<Vec<_>>()});
+                        }
+                        n
+                    })
+                    .collect();
+                json!({"releases": {"nodes": nodes}})
+            } else {
+                assert!(alias.starts_with("t_"), "知らない別名: {alias}");
+                assert!(
+                    seg.contains("refs(refPrefix: \"refs/tags/\", first: 100"),
+                    "{seg}"
+                );
+                let tags = &self.tags[&repo];
+                let start: usize = between(seg, "after: \"", "\"")
+                    .map(|c| c.parse().unwrap())
+                    .unwrap_or(0);
+                let end = (start + 100).min(tags.len());
+                let next = end < tags.len();
+                json!({"refs": {
+                    "pageInfo": {"hasNextPage": next, "endCursor": next.then(|| end.to_string())},
+                    "nodes": tags[start..end].iter().map(|t| json!({"name": t})).collect::<Vec<_>>()
+                }})
+            };
+            data.insert(alias.into(), v);
+        }
+        let mut body = json!({ "data": data });
+        if !errors.is_empty() {
+            body["errors"] = json!(errors);
+        }
+        Answer {
+            exit: Exit::Code(if errors.is_empty() { 0 } else { 1 }),
+            out: vec![body.to_string()],
+            err: errors
+                .first()
+                .map(|e| format!("gh: {}", e["message"].as_str().unwrap()))
+                .into_iter()
+                .collect(),
+        }
+    }
+
     fn answer(&self, c: &CommandSpec) -> Answer {
         let args = c.args_lossy();
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -252,26 +549,14 @@ impl Net {
                     Answer::ok(&["gho_fake"])
                 }
             }
-            (GH, ["api", ep]) if ep.starts_with(CONTENTS) => self
-                .contents
-                .get(&ep[CONTENTS.len()..])
-                .cloned()
-                .unwrap_or_else(Answer::not_found),
-            (GH, ["api", "--paginate", ep, "--jq", ".[].name"]) => {
-                let repo = ep
-                    .strip_prefix("repos/")
-                    .and_then(|r| r.strip_suffix("/tags?per_page=100"))
-                    .unwrap_or_else(|| panic!("知らない tags: {ep}"));
-                self.tags
-                    .get(repo)
-                    .cloned()
-                    .unwrap_or_else(Answer::not_found)
+            (GH, ["api", "graphql", "-f", q]) if q.starts_with("query=") => {
+                self.graphql(&q["query=".len()..])
             }
             (CURL, ["-sSIL", "--max-time", "60", url]) => self
                 .heads
                 .get(*url)
                 .cloned()
-                .unwrap_or_else(|| head(&["200"])),
+                .unwrap_or_else(|| head(&["200"], ago(30))),
             (p, a) => panic!("知らないコマンド: {p} {a:?}"),
         }
     }
@@ -311,8 +596,23 @@ struct Ran {
     specs: Vec<CommandSpec>,
 }
 
+impl Ran {
+    /// GraphQL の問い合わせの文 (打った順)
+    fn queries(&self) -> Vec<String> {
+        self.specs
+            .iter()
+            .filter_map(|c| {
+                let a = c.args_lossy();
+                (a.len() == 4 && a[0] == "api" && a[1] == "graphql")
+                    .then(|| a[3]["query=".len()..].to_string())
+            })
+            .collect()
+    }
+}
+
 impl World {
-    /// グループ minimum に Claude Code・herdr-app・ntn・OpenSSH を足したホスト (tailscale は off)・bootstrap の clone は無い・どの名前も固定した版が最新
+    /// グループ minimum に Claude Code・herdr-app・ntn・OpenSSH を足したホスト (tailscale は off)・bootstrap の clone は無い・どの名前も固定した版が
+    /// 最新 (30 日前に出た)
     fn new() -> World {
         let t = TempDir::new("pin-updates");
         write_repo(&t.path().join("repo"));
@@ -327,21 +627,45 @@ impl World {
             net: Net::default(),
         };
         for s in SPECS {
-            w.set_contents(s.name, dirs(&[pinned_of(s.name)]));
+            w.set_entries(s.name, entries(&[pinned_of(s.name)]));
+            if let Some(repo) = release_repo(s.name) {
+                w.net.releases.insert(
+                    repo.into(),
+                    vec![rel_of(s.name, pinned_of(s.name), ago(30))],
+                );
+            }
         }
         w.set_tags("herdr-app", &[&format!("v{}", pinned_of("herdr-app"))]);
         w.set_tags("herdr-core", &[&format!("v{}", pinned_of("herdr-core"))]);
         w
     }
 
-    fn set_contents(&mut self, name: &str, a: Answer) {
-        self.net.contents.insert(manifest_dir(id_of(name)), a);
+    /// winget-pkgs の manifest のディレクトリの中身
+    fn set_entries(&mut self, name: &str, es: Vec<Entry>) {
+        self.net.winget.insert(manifest_dir(id_of(name)), es);
+    }
+
+    /// winget-pkgs に `days` 日前に載せ、release で数える名前は同じ日に release も出す
+    fn add(&mut self, name: &str, v: &str, days: i64) {
+        self.net
+            .winget
+            .get_mut(&manifest_dir(id_of(name)))
+            .unwrap()
+            .push(dir_ago(v, days));
+        if let Some(repo) = release_repo(name) {
+            self.net
+                .releases
+                .get_mut(repo)
+                .unwrap()
+                .insert(0, rel_of(name, v, ago(days)));
+        }
     }
 
     fn set_tags(&mut self, name: &str, names: &[&str]) {
-        self.net
-            .tags
-            .insert(format!("herdrdev/{name}"), Answer::ok(names));
+        self.net.tags.insert(
+            format!("herdrdev/{name}"),
+            names.iter().map(|s| s.to_string()).collect(),
+        );
     }
 
     fn set_head(&mut self, url: String, a: Answer) {
@@ -377,7 +701,7 @@ impl World {
         .unwrap();
     }
 
-    fn run(&self, mode: Mode) -> Ran {
+    fn sys(&self) -> FakeSys {
         let mut sys = self.net.sys();
         if !self.no_gh {
             sys = sys.with_program("gh", GH);
@@ -388,6 +712,11 @@ impl World {
         for (k, v) in &self.env {
             sys = sys.with_env(k, v);
         }
+        sys
+    }
+
+    fn run(&self, mode: Mode) -> Ran {
+        let sys = self.sys();
         let (repo, roots, state_dir, host) = self.ctx_parts();
         let mut out = Vec::new();
         let outcomes = {
@@ -411,7 +740,12 @@ impl World {
             .map(|c| {
                 let p = c.program.to_string_lossy();
                 let name = if p == GH { "gh" } else { "curl" };
-                format!("{name} {}", c.args_lossy().join(" "))
+                let a = c.args_lossy();
+                if a.len() == 4 && a[1] == "graphql" {
+                    "gh api graphql".to_string()
+                } else {
+                    format!("{name} {}", a.join(" "))
+                }
             })
             .collect();
         Ran {
@@ -425,14 +759,36 @@ impl World {
             specs,
         }
     }
-}
 
-fn contents_call(name: &str) -> String {
-    format!("gh api {CONTENTS}{}", manifest_dir(id_of(name)))
-}
+    /// 名前ごとの結果 (手順を通さずに `check_all` を呼ぶ。境目は今から 7 日前)
+    fn results(&self, names: &[&'static str]) -> Vec<(&'static str, Result<Found, Trouble>)> {
+        let sys = self.sys();
+        let (repo, roots, state_dir, host) = self.ctx_parts();
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            repo,
+            roots,
+            state_dir,
+            host,
+            sys: &sys,
+            out: &mut out,
+        };
+        let curl = (!self.no_curl).then(|| Path::new(CURL));
+        check_all(&ctx, Path::new(GH), curl, names, now() - GRACE)
+    }
 
-fn tags_call(name: &str) -> String {
-    format!("gh api --paginate repos/herdrdev/{name}/tags?per_page=100 --jq .[].name")
+    /// 1 つの名前の結果 (確かめられたもの)
+    fn found(&self, name: &'static str) -> Found {
+        self.results(&[name]).remove(0).1.unwrap()
+    }
+
+    /// 1 つの名前の、確かめられなかったわけ (1 行)
+    fn reason(&self, name: &'static str) -> String {
+        match self.results(&[name]).remove(0).1 {
+            Ok(f) => panic!("{name} は確かめられた: {f:?}"),
+            Err(t) => reason_of(&t),
+        }
+    }
 }
 
 fn head_call(kind: &str, version: &str) -> String {
@@ -443,6 +799,15 @@ fn rows(outcomes: &[Outcome]) -> Vec<crate::report::Row> {
     outcomes
         .iter()
         .map(|o| crate::report::Row::new(Some(97), "pin-updates", o.kind, o.text.clone()))
+        .collect()
+}
+
+/// 見送っていない版の、版と出てからの日数
+fn ages(f: &Found) -> Vec<(&str, Age)> {
+    f.newer
+        .iter()
+        .filter(|n| n.skipped.is_none())
+        .map(|n| (n.version.as_str(), n.age))
         .collect()
 }
 
@@ -494,18 +859,25 @@ fn token_never_reaches_the_output() {
     assert_eq!(auth.timeout, Some(Duration::from_secs(30)));
 }
 
-/// gh api と curl は、名前ごとの上限 (WSL の timeout 60) の残りまでしか待たない。上限を過ぎていれば打たずに「60 秒で返らなかった」
+/// GraphQL の問い合わせと curl は、上限 (WSL の timeout 60) の残りまでしか待たない。上限を過ぎていれば打たずに「60 秒で返らなかった」
 #[test]
-fn every_call_waits_at_most_the_wsl_limit() {
+fn every_call_waits_at_most_the_limit() {
     let mut w = World::new();
     w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
     w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
     let r = w.run(CHECK);
     let limit = Duration::from_secs(LIMIT_SECS);
     assert_eq!(LIMIT_SECS, 60);
-    let net: Vec<&CommandSpec> = r.specs.iter().skip(1).collect();
-    assert_eq!(net.len(), 4 + 2 + 2, "{:?}", r.calls);
-    for c in net {
+    assert_eq!(
+        r.calls,
+        vec![
+            "gh auth token".to_string(),
+            "gh api graphql".to_string(),
+            head_call("app", "0.1.16"),
+            head_call("core", "0.1.22"),
+        ]
+    );
+    for c in r.specs.iter().skip(1) {
         let t = c
             .timeout
             .unwrap_or_else(|| panic!("待つ上限が無い: {:?}", c.args_lossy()));
@@ -528,38 +900,51 @@ fn every_call_waits_at_most_the_wsl_limit() {
         out: &mut out,
     };
     let past = std::time::Instant::now();
+    let reply = github::fetch(&ctx, Path::new(GH), "query { x }", past);
     assert_eq!(
-        winget::check(&ctx, Path::new(GH), spec_of("ntn"), past).unwrap_err(),
+        reply
+            .winget_now("ntn", "manifests/n/Notion/ntn")
+            .unwrap_err(),
         vec!["60 秒で返らなかった"]
     );
     assert_eq!(
-        herdr::check(&ctx, Path::new(GH), Some(Path::new(CURL)), past).unwrap_err(),
-        vec!["60 秒で返らなかった"]
+        herdr::head(&ctx, Some(Path::new(CURL)), "https://x/y", past),
+        herdr::Head::Unknown(vec!["60 秒で返らなかった".into()])
     );
     assert!(sys.calls.borrow().is_empty());
 }
 
-// ------------------------------------------------------------------ 新しい版
+// ------------------------------------------------------------------ 知らせる版
 
-/// 新しい版があれば名前ごとに 1 行 (4 つ以上は頭と末尾と個数)。行は · で、終了コードに数えない。出た日は引かず、herdr-app と herdr-core は 1 回で読む
+/// 見送っていない新しい版のうち、出てから 7 日以上たった版を名前ごとに 1 行 (4 つ以上は頭と末尾と個数)。行は · で、終了コードに数えない。GitHub は
+/// GraphQL の 1 回で読み、herdr-app と herdr-core の出た日は HEAD の Last-Modified
 #[test]
-fn reports_newer_versions_per_name() {
+fn reports_ripe_versions_per_name() {
     let mut w = World::new();
-    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
-    w.set_contents(
-        "claude-code",
-        dirs(&[
-            "2.1.318", "2.1.321", "2.1.322", "2.1.323", "2.1.325", "2.1.330",
-        ]),
-    );
-    w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
+    // winget-pkgs に載った日で数える
+    w.add("ntn", "0.23.29", 10);
+    w.add("ntn", "0.23.30", 2);
+    // GitHub の release で数える
+    for (v, days) in [
+        ("2.1.321", 20),
+        ("2.1.322", 15),
+        ("2.1.323", 9),
+        ("2.1.325", 8),
+        ("2.1.330", 1),
+    ] {
+        w.add("claude-code", v, days);
+    }
+    // Last-Modified で数える
+    w.set_tags("herdr-core", &["v0.1.21", "v0.1.22", "v0.1.23"]);
+    w.set_head(artifact_url("core", "0.1.22"), head(&["200"], ago(10)));
+    w.set_head(artifact_url("core", "0.1.23"), head(&["200"], ago(3)));
     let r = w.run(CHECK);
     assert_eq!(
         r.out,
         vec![
             format!("!! {HEADING}"),
             "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
-            "   Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.330 (新しい版 5 個)".to_string(),
+            "   Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)".to_string(),
             "   herdr-core: 0.1.21 → 0.1.22".to_string(),
         ]
     );
@@ -570,31 +955,61 @@ fn reports_newer_versions_per_name() {
         r.outcomes[0].notes,
         vec![
             "Windows の ntn: 0.23.28 → 0.23.29",
-            "Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.330 (新しい版 5 個)",
+            "Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)",
             "herdr-core: 0.1.21 → 0.1.22",
         ]
     );
     assert_eq!(crate::report::exit_code(&rows(&r.outcomes)), 0);
+    // GitHub は 1 回。HEAD は見送っていない新しい版ごと
     assert_eq!(
         r.calls,
         vec![
             "gh auth token".to_string(),
-            contents_call("openssh"),
-            contents_call("google-japanese-input"),
-            contents_call("ntn"),
-            contents_call("claude-code"),
-            tags_call("herdr-app"),
-            tags_call("herdr-core"),
+            "gh api graphql".to_string(),
             head_call("core", "0.1.22"),
+            head_call("core", "0.1.23"),
         ]
     );
-    // 3 つまでは並べ、4 つからは頭と末尾と個数
+    // 問い合わせ: on の winget の名前の今の版、winget-pkgs で数える名前の 7 日前の版、release で数える名前の release、herdr の tag
+    let q = &r.queries()[0];
+    assert!(!q.contains('\n'));
+    for want in [
+        "w_openssh: file(path: \"manifests/m/Microsoft/OpenSSH/Preview\")",
+        "w_google_japanese_input: file(path: \"manifests/g/Google/JapaneseIME\")",
+        "w_ntn: file(path: \"manifests/n/Notion/ntn\")",
+        "w_claude_code: file(path: \"manifests/a/Anthropic/ClaudeCode\")",
+        "o_google_japanese_input: file(path: \"manifests/g/Google/JapaneseIME\")",
+        "o_ntn: file(path: \"manifests/n/Notion/ntn\")",
+        "r_openssh: repository(owner: \"PowerShell\", name: \"Win32-OpenSSH\") { releases(first: 30,",
+        "r_claude_code: repository(owner: \"anthropics\", name: \"claude-code\") { releases(first: 100,",
+        "t_herdr_app: repository(owner: \"herdrdev\", name: \"herdr-app\")",
+        "t_herdr_core: repository(owner: \"herdrdev\", name: \"herdr-core\")",
+    ] {
+        assert!(q.contains(want), "{want}: {q}");
+    }
+    for unwanted in [
+        "o_openssh",
+        "o_claude_code",
+        "r_ntn",
+        "w_tailscale",
+        "w_git",
+    ] {
+        assert!(!q.contains(unwanted), "{unwanted}: {q}");
+    }
+    // 7 日前の境目 (UTC の ISO 8601)
+    let until =
+        crate::token_audit::parse_iso(between(q, "history(until: \"", "\"").unwrap()).unwrap();
+    assert!((until - (now() - GRACE)).abs() <= 60, "{until}");
+
+    // 3 つまでは並べ、4 つからは頭と末尾と個数 (数えるのは 7 日たった版だけ)
     let mut w = World::new();
-    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29", "0.23.30", "0.23.31"]));
-    w.set_contents(
-        "openssh",
-        dirs(&["10.1.0.0", "10.1.0.1", "10.1.0.2", "10.1.0.3", "10.1.0.4"]),
-    );
+    for v in ["0.23.29", "0.23.30", "0.23.31"] {
+        w.add("ntn", v, 9);
+    }
+    w.add("ntn", "0.23.32", 1);
+    for v in ["10.1.0.1", "10.1.0.2", "10.1.0.3", "10.1.0.4"] {
+        w.add("openssh", v, 30);
+    }
     let r = w.run(CHECK);
     assert_eq!(
         r.out[1],
@@ -606,12 +1021,194 @@ fn reports_newer_versions_per_name() {
     );
 }
 
-/// herdr-app に見送っていない新しい版があれば、続きの行の末尾 (ほかの名前の行より後ろ) に keys.json の注意を 2 行。herdr-core だけ・herdr-app は
-/// 見送った版だけ・windowsHerdr が false なら添えない
+/// 出てから 7 日たっていない版だけなら知らせず「無い」の 1 行で ✔。境目はちょうど 7 日 (WSL の日数 (24 時間の数) が 7 以上と同じ)
+#[test]
+fn young_versions_are_not_notified() {
+    let mut w = World::new();
+    w.add("ntn", "0.23.29", 2);
+    w.add("claude-code", "2.1.321", 6);
+    w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
+    w.set_head(artifact_url("app", "0.1.16"), head(&["200"], ago(1)));
+    let r = w.run(CHECK);
+    assert_eq!(
+        r.out,
+        vec![format!(
+            "{NONE_PREFIX}openssh・google-japanese-input・ntn・claude-code・herdr-app・herdr-core)。"
+        )]
+    );
+    assert_eq!(r.outcomes.len(), 1);
+    assert_eq!(r.outcomes[0].kind, Kind::Ok);
+    assert_eq!(
+        r.outcomes[0].text,
+        "固定した版より新しく、出てから 7 日以上たった版は無い (見送った版・出た日の分からない版を除く。6 個を確かめた)"
+    );
+    assert!(HEADING.contains(&format!("出てから {GRACE_DAYS} 日以上たった")));
+    assert!(NONE_PREFIX.contains(&format!("出てから {GRACE_DAYS} 日以上たった")));
+    assert!(
+        PinUpdates
+            .info()
+            .title
+            .contains(&format!("出てから {GRACE_DAYS} 日以上たった"))
+    );
+
+    // パッケージのディレクトリごと 7 日以内に載った (7 日前の木にディレクトリが無い。本物の API は null と NOT_FOUND の誤りを返す) なら、
+    // 確かめられないのでなく、どの版も 7 日たっていない
+    let mut w = World::new();
+    w.set_entries("ntn", vec![dir_ago("0.23.28", 3), dir_ago("0.23.29", 1)]);
+    let r = w.run(CHECK);
+    assert_eq!(r.outcomes.len(), 1, "{:?}", r.out);
+    assert_eq!(r.outcomes[0].kind, Kind::Ok);
+    assert_eq!(ages(&w.found("ntn")), vec![("0.23.29", Age::Young)]);
+
+    // 境目: 7 日と 1 分前は知らせ、7 日の 1 分後 (6 日と 23 時間 59 分前) は知らせない (境目の時刻を渡して決める)
+    let mut w = World::new();
+    let edge = now() - GRACE;
+    w.set_entries(
+        "ntn",
+        vec![
+            dir_ago("0.23.28", 30),
+            Entry {
+                name: "0.23.29".into(),
+                dir: true,
+                added: edge - 60,
+            },
+            Entry {
+                name: "0.23.30".into(),
+                dir: true,
+                added: edge + 60,
+            },
+        ],
+    );
+    w.net.releases.insert(
+        "anthropics/claude-code".into(),
+        vec![
+            rel_of("claude-code", "2.1.320", edge + 60),
+            rel_of("claude-code", "2.1.319", edge - 60),
+        ],
+    );
+    w.set_entries("claude-code", entries(&["2.1.318", "2.1.319", "2.1.320"]));
+    w.set_tags("herdr-app", &["v0.1.15", "v0.1.16", "v0.1.17"]);
+    w.set_head(artifact_url("app", "0.1.16"), head(&["200"], edge - 60));
+    w.set_head(artifact_url("app", "0.1.17"), head(&["200"], edge + 60));
+    let results = w.results(&["ntn", "claude-code", "herdr-app"]);
+    let want = |v1: &'static str, v2: &'static str| vec![(v1, Age::Ripe), (v2, Age::Young)];
+    assert_eq!(
+        ages(results[0].1.as_ref().unwrap()),
+        want("0.23.29", "0.23.30")
+    );
+    assert_eq!(
+        ages(results[1].1.as_ref().unwrap()),
+        want("2.1.319", "2.1.320")
+    );
+    assert_eq!(
+        ages(results[2].1.as_ref().unwrap()),
+        want("0.1.16", "0.1.17")
+    );
+}
+
+/// 出た日の分からない版 (合う release が無い。draft と出た時刻の無い release・鍵の読めない release は数えない) は知らせない。同じ鍵の release が
+/// 2 つあれば、早く出た方の日 (WSL の date_rows の並び)
+#[test]
+fn undated_versions_are_not_notified() {
+    let mut w = World::new();
+    w.bootstrapped();
+    // winget に載ったが、合う release が無い
+    w.set_entries("claude-code", entries(&["2.1.318", "2.1.319", "2.1.320"]));
+    w.net.releases.insert(
+        "anthropics/claude-code".into(),
+        vec![
+            // draft と、出た時刻の無いもの
+            Rel {
+                tag: "v2.1.320".into(),
+                published: None,
+                draft: false,
+                assets: Vec::new(),
+            },
+            Rel {
+                tag: "v2.1.319".into(),
+                published: Some(ago(30)),
+                draft: true,
+                assets: Vec::new(),
+            },
+            Rel {
+                tag: "v2.1.319-beta".into(),
+                published: Some(ago(30)),
+                draft: false,
+                assets: Vec::new(),
+            },
+            rel_of("claude-code", "2.1.318", ago(40)),
+        ],
+    );
+    // git: X.Y.Z.1 に合う tag は無い (v<X.Y.Z>.windows.1 は X.Y.Z)。rc の tag は鍵にならない
+    w.set_entries(
+        "git",
+        entries(&["2.56.0.4", "2.56.0.5", "2.56.1", "2.56.1.1"]),
+    );
+    w.net.releases.insert(
+        "git-for-windows/git".into(),
+        vec![
+            Rel {
+                tag: "v2.57.0-rc0.windows.1".into(),
+                published: Some(ago(30)),
+                draft: false,
+                assets: Vec::new(),
+            },
+            rel_of("git", "2.56.1", ago(20)),
+            rel_of("git", "2.56.0.5", ago(25)),
+        ],
+    );
+    // openssh: MSI の asset が無い release は鍵にならない。同じ版の release が 2 つなら、早い方の日
+    w.set_entries("openssh", entries(&["10.1.0.0", "10.2.0.0", "10.3.0.0"]));
+    w.net.releases.insert(
+        "PowerShell/Win32-OpenSSH".into(),
+        vec![
+            rel_of("openssh", "10.3.0.0", ago(2)),
+            Rel {
+                tag: "v10.3.0.0p0-Preview".into(),
+                published: Some(ago(9)),
+                draft: false,
+                assets: vec!["OpenSSH-Win64-v10.3.0.0.msi".into()],
+            },
+            Rel {
+                tag: "v10.2.0.0p1-Preview".into(),
+                published: Some(ago(20)),
+                draft: false,
+                assets: vec!["OpenSSH-Win64.zip".into()],
+            },
+        ],
+    );
+    let cc = w.found("claude-code");
+    assert_eq!(
+        ages(&cc),
+        vec![("2.1.319", Age::Unknown), ("2.1.320", Age::Unknown)]
+    );
+    assert_eq!(cc.line(), None);
+    let git = w.found("git");
+    assert_eq!(
+        ages(&git),
+        vec![
+            ("2.56.0.5", Age::Ripe),
+            ("2.56.1", Age::Ripe),
+            ("2.56.1.1", Age::Unknown)
+        ]
+    );
+    assert_eq!(
+        git.line().unwrap(),
+        "Windows の Git for Windows: 2.56.0.4 → 2.56.0.5・2.56.1"
+    );
+    let ssh = w.found("openssh");
+    assert_eq!(
+        ages(&ssh),
+        vec![("10.2.0.0", Age::Unknown), ("10.3.0.0", Age::Ripe)]
+    );
+}
+
+/// herdr-app に 7 日たった見送っていない新しい版があれば、続きの行の末尾 (ほかの名前の行より後ろ) に keys.json の注意を 2 行。herdr-core だけ・
+/// herdr-app は見送った版か 7 日たっていない版だけ・windowsHerdr が false なら添えない
 #[test]
 fn keys_json_note_follows_only_a_herdr_app_update() {
     let mut w = World::new();
-    w.set_contents("openssh", dirs(&["10.1.0.0", "10.2.0.0"]));
+    w.add("openssh", "10.2.0.0", 30);
     w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
     w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
     let r = w.run(CHECK);
@@ -631,26 +1228,28 @@ fn keys_json_note_follows_only_a_herdr_app_update() {
     assert!(notes[3].starts_with("herdr-app を上げるなら、新しい既定のキーも足す"));
     assert!(notes[4].starts_with("→ 上げる版までの更新ノート"));
 
-    // herdr-core だけ・herdr-app は見送った版だけ
+    // herdr-core だけ・herdr-app は見送った版と 7 日たっていない版だけ
     let mut w = World::new();
     w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
     w.write(
         herdr::SKIPPED_REL,
         "# 見送った版\napp 0.1.16 設定が読めなかった\n",
     );
-    w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
+    w.set_tags("herdr-app", &["v0.1.15", "v0.1.16", "v0.1.17"]);
+    w.set_head(artifact_url("app", "0.1.17"), head(&["200"], ago(2)));
     let r = w.run(CHECK);
     assert_eq!(r.out.last().unwrap(), "   herdr-core: 0.1.21 → 0.1.22");
     assert!(!r.out.join("\n").contains("keys.json"));
     // 見送った版は HEAD を打たない
     assert!(!r.calls.contains(&head_call("app", "0.1.16")));
+    assert!(r.calls.contains(&head_call("app", "0.1.17")));
     assert!(r.calls.contains(&head_call("core", "0.1.22")));
 
     // windowsHerdr が false なら herdr-app・herdr-core を確かめない (ntn・Claude Code は確かめる)
     let mut w = World::new();
     w.host =
         "[tools]\nwindowsHerdr = false\nwindowsClaudeCode = true\nwindowsNtn = true\nwindowsOpenssh = true\n".to_string();
-    w.set_contents("openssh", dirs(&["10.1.0.0", "10.2.0.0"]));
+    w.add("openssh", "10.2.0.0", 30);
     w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
     let r = w.run(CHECK);
     assert_eq!(
@@ -665,16 +1264,21 @@ fn keys_json_note_follows_only_a_herdr_app_update() {
         "{:?}",
         r.calls
     );
+    assert!(!r.queries()[0].contains("herdr"));
 }
 
-/// 新しい版が無い・見送った版だけなら「無い」の 1 行で ✔
+/// 新しい版が無い・見送った版だけなら「無い」の 1 行で ✔ (見送っていない新しい版が無ければ、出た日の一覧が読めなくても確かめられたとする)
 #[test]
 fn nothing_newer_is_ok() {
     let mut w = World::new();
-    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
+    w.add("ntn", "0.23.29", 10);
     w.write(
         "win/ntn/skipped-versions.txt",
         "0.23.29 試したら設定が読めなかった\n",
+    );
+    w.net.broken.insert(
+        "r_claude_code".into(),
+        "Could not resolve to a Repository with the name 'anthropics/claude-code'.".into(),
     );
     let r = w.run(CHECK);
     assert_eq!(
@@ -685,49 +1289,36 @@ fn nothing_newer_is_ok() {
     );
     assert_eq!(r.outcomes.len(), 1);
     assert_eq!(r.outcomes[0].kind, Kind::Ok);
-    assert_eq!(
-        r.outcomes[0].text,
-        "固定した版より新しい版は無い (見送った版を除く。6 個を確かめた)"
-    );
 }
 
 // ------------------------------------------------------------------ 名前の on/off
 
 /// ntn・Claude Code は windowsNtn・windowsClaudeCode が false なら確かめない。openssh・tailscale・codex・agy は windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy が true のときだけ。bootstrap の 4 つと
-/// ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ
+/// ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ。問い合わせに入るのは on の名前だけ
 #[test]
 fn names_follow_the_host_switches() {
     let checked = |w: &World| -> Vec<String> {
-        w.run(CHECK)
-            .calls
+        let r = w.run(CHECK);
+        files_of(&r.queries()[0])
             .into_iter()
-            .filter(|c| c.starts_with("gh api") && c.contains(CONTENTS))
+            .filter_map(|(a, _)| a.strip_prefix("w_").map(|n| n.replace('_', "-")))
             .collect()
     };
     let mut w = World::new();
     w.host =
         "[tools]\nwindowsNtn = false\nwindowsClaudeCode = false\nwindowsHerdr = true\nwindowsOpenssh = true\n".to_string();
-    assert_eq!(
-        checked(&w),
-        vec![
-            contents_call("openssh"),
-            contents_call("google-japanese-input"),
-        ]
-    );
+    assert_eq!(checked(&w), vec!["openssh", "google-japanese-input"]);
     w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
         checked(&w),
-        SPECS
-            .iter()
-            .map(|s| contents_call(s.name))
-            .collect::<Vec<_>>()
+        SPECS.iter().map(|s| s.name.to_string()).collect::<Vec<_>>()
     );
     // グループ minimum のまま (道具を足さない) なら、OpenSSH (Windows に初めからあるもののまま) も ntn も Claude Code も入れない
     let mut w = World::new();
     w.host = "group = \"minimum\"\n".to_string();
-    assert_eq!(checked(&w), vec![contents_call("google-japanese-input")]);
+    assert_eq!(checked(&w), vec!["google-japanese-input"]);
     assert_eq!(selected_of(&w), vec!["google-japanese-input"]);
 }
 
@@ -789,26 +1380,20 @@ fn name_switches_match_the_install_steps() {
 
 // ------------------------------------------------------------------ 確かめられない
 
-/// 確かめられない名前は、わけ (最初の名前のもの) を添えて 1 行出して failed。ほかの名前の新しい版は知らせる
+/// 確かめられない名前は、わけ (最初の名前のもの) を添えて 1 行出して failed。ほかの名前の知らせる版は知らせる。別名だけが落ちたら、その名前だけ
 #[test]
 fn unreadable_names_are_failed_with_the_first_reason() {
     let mut w = World::new();
-    w.set_contents(
-        "openssh",
-        Answer::fail(
-            1,
-            &[r#"{"message":"API rate limit exceeded"}"#],
-            &[
-                "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
-                "second line",
-            ],
-        ),
+    w.net.winget.remove(&manifest_dir(id_of("openssh")));
+    w.add("claude-code", "2.1.321", 10);
+    w.add("ntn", "0.23.29", 10);
+    w.net.broken.insert(
+        "o_ntn".into(),
+        "Something went wrong while executing your query.".into(),
     );
-    w.set_contents("ntn", Answer::ok(&["not json"]));
-    w.set_contents("claude-code", dirs(&["2.1.318", "2.1.321"]));
     let r = w.run(CHECK);
     let failed = format!(
-        "!! {FAILED_PREFIX}openssh・ntn (winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/OpenSSH/Preview): / gh: API rate limit exceeded for user ID 1. (HTTP 403))。"
+        "!! {FAILED_PREFIX}openssh・ntn (Microsoft.OpenSSH.Preview が winget-pkgs に無い (manifests/m/Microsoft/OpenSSH/Preview が無い)。新しい版を出せない)。"
     );
     assert_eq!(
         r.out,
@@ -825,78 +1410,129 @@ fn unreadable_names_are_failed_with_the_first_reason() {
         r.outcomes[1].text,
         "固定した版より新しい版があるかを確かめられなかったもの: openssh・ntn"
     );
-    assert!(r.outcomes[1].notes[1].starts_with(
-        "ntn: winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない): / not json"
-    ));
+    assert_eq!(
+        r.outcomes[1].notes[1],
+        "ntn: GitHub の winget-pkgs の manifests/n/Notion/ntn (猶予の境目の commit) を読めませんでした (gh api graphql): / Something went wrong while executing your query."
+    );
     assert_eq!(crate::report::exit_code(&rows(&r.outcomes)), 1);
 }
 
-/// わけの文 (WSL の check-winget-version.sh と同じ): 404 はパッケージが無い・版のディレクトリが無い (pwsh の Preview だけも)・上限を過ぎた・gh の stderr が
-/// 空・応答の頭の 300 バイト
+/// 問い合わせの全体が落ちたら (gh の stderr・JSON でない応答・data の無い errors・上限)、全部の名前を確かめられない (HEAD も打たない)
+#[test]
+fn whole_reply_failures_fail_every_name() {
+    let first_reason = |a: Answer| -> (Vec<String>, Vec<String>) {
+        let mut w = World::new();
+        w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
+        w.net.graphql = Some(a);
+        let r = w.run(CHECK);
+        let f = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
+        assert_eq!(r.outcomes.len(), 1, "{:?}", r.out);
+        assert_eq!(
+            f.text,
+            "固定した版より新しい版があるかを確かめられなかったもの: openssh・google-japanese-input・ntn・claude-code・herdr-app・herdr-core"
+        );
+        (f.notes.clone(), r.calls)
+    };
+    let (notes, calls) = first_reason(Answer::fail(
+        1,
+        &["<html>502 Bad Gateway</html>"],
+        &["gh: HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)"],
+    ));
+    assert_eq!(
+        notes[0],
+        "openssh: GitHub を読めませんでした (gh api graphql): / gh: HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)"
+    );
+    assert_eq!(notes[5], notes[0].replacen("openssh", "herdr-core", 1));
+    assert_eq!(calls, vec!["gh auth token", "gh api graphql"]);
+    let (notes, _) = first_reason(Answer::timed_out());
+    assert_eq!(notes[2], "ntn: 60 秒で返らなかった");
+    let (notes, _) = first_reason(Answer::ok(&["not json"]));
+    assert_eq!(
+        notes[0],
+        "openssh: GitHub の応答が読めませんでした (data が無い): / not json"
+    );
+    let (notes, _) = first_reason(Answer::fail(
+        1,
+        &[r#"{"errors":[{"path":["query"],"message":"Parse error on \"}\" (RCURLY)"}]}"#],
+        &[],
+    ));
+    assert_eq!(
+        notes[0],
+        "openssh: GitHub を読めませんでした (gh api graphql): / Parse error on \"}\" (RCURLY)"
+    );
+}
+
+/// winget のわけの文 (WSL の check-winget-version.sh と同じ): パッケージが無い・版のディレクトリが無い (pwsh の Preview だけも)。別名が落ちたら
+/// GitHub の errors の文。出た日の一覧は、見送っていない新しい版があるときだけ読む
 #[test]
 fn winget_trouble_reasons() {
-    let reason = |name: &str, a: Answer| -> String {
+    let reason = |name: &'static str, f: &dyn Fn(&mut World)| -> String {
         let mut w = World::new();
         // pwsh (Preview のディレクトリを持つ) は bootstrap の clone があるときだけ確かめる
         w.bootstrapped();
-        w.set_contents(name, a);
-        let r = w.run(CHECK);
-        let f = r
-            .outcomes
-            .iter()
-            .find(|o| o.kind == Kind::Failed)
-            .unwrap_or_else(|| panic!("{name}: {:?}", r.out));
-        f.notes[0].clone()
+        f(&mut w);
+        w.reason(name)
     };
     assert_eq!(
-        reason("claude-code", Answer::not_found()),
-        "claude-code: Anthropic.ClaudeCode が winget-pkgs に無い (manifests/a/Anthropic/ClaudeCode が無い)。新しい版を出せない"
+        reason("claude-code", &|w| {
+            w.net.winget.remove(&manifest_dir(id_of("claude-code")));
+        }),
+        "Anthropic.ClaudeCode が winget-pkgs に無い (manifests/a/Anthropic/ClaudeCode が無い)。新しい版を出せない"
     );
     assert_eq!(
-        reason("ntn", dirs(&["file:a.yaml"])),
-        "ntn: Notion.ntn が winget-pkgs に無い (manifests/n/Notion/ntn に版のディレクトリが無い)。新しい版を出せない"
+        reason("ntn", &|w| w.set_entries("ntn", entries(&["file:a.yaml"]))),
+        "Notion.ntn が winget-pkgs に無い (manifests/n/Notion/ntn に版のディレクトリが無い)。新しい版を出せない"
     );
     assert_eq!(
-        reason("pwsh", dirs(&["Preview"])),
-        "pwsh: Microsoft.PowerShell が winget-pkgs に無い (manifests/m/Microsoft/PowerShell に版のディレクトリが無い)。新しい版を出せない"
+        reason("pwsh", &|w| w.set_entries("pwsh", entries(&["Preview"]))),
+        "Microsoft.PowerShell が winget-pkgs に無い (manifests/m/Microsoft/PowerShell に版のディレクトリが無い)。新しい版を出せない"
     );
     assert_eq!(
-        reason("openssh", Answer::timed_out()),
-        "openssh: 60 秒で返らなかった"
+        reason("openssh", &|w| {
+            w.net
+                .broken
+                .insert("w_openssh".into(), "Timeout on validation of query".into());
+        }),
+        "GitHub の winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api graphql): / Timeout on validation of query"
     );
     assert_eq!(
-        reason("openssh", Answer::fail(1, &[], &[])),
-        "openssh: winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読めませんでした (gh api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/OpenSSH/Preview):"
+        reason("ghq", &|w| {
+            w.net
+                .broken
+                .insert("winget".into(), "Something went wrong".into());
+        }),
+        "GitHub の winget-pkgs の manifests/x/x-motemen/ghq を読めませんでした (gh api graphql): / Something went wrong"
     );
-    let long = format!("[{}", "x".repeat(400));
+    // 出た日の一覧 (release) が読めないのは、見送っていない新しい版があるときだけ
     assert_eq!(
-        reason("openssh", Answer::ok(&[&long])),
-        format!(
-            "openssh: winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない): / [{}",
-            "x".repeat(299)
-        )
+        reason("gh", &|w| {
+            w.add("gh", "2.104.0", 10);
+            w.net.releases.remove("cli/cli");
+        }),
+        "GitHub の cli/cli の release の一覧を読めませんでした (gh api graphql): / Could not resolve to a Repository with the name 'cli/cli'."
     );
-    // object の一覧の要素でない (jq のエラー)・一覧でない
-    assert!(reason("openssh", Answer::ok(&["[1]"])).contains("ディレクトリの一覧ではない"));
-    assert!(reason("openssh", Answer::ok(&[r#"{"a":1}"#])).contains("ディレクトリの一覧ではない"));
+    let mut w = World::new();
+    w.bootstrapped();
+    w.net.releases.remove("cli/cli");
+    assert!(w.found("gh").newer.is_empty());
 }
 
-/// ps1 と見送りの一覧の誤りは、gh を呼ばずに確かめられない (WSL と同じ文)
+/// ps1 と見送りの一覧の誤りは、問い合わせに入れずに確かめられない (WSL と同じ文)
 #[test]
 fn ps1_and_skip_list_troubles() {
-    let first_reason = |w: &World| -> (String, Vec<String>) {
+    let first_reason = |w: &World| -> (String, String) {
         let r = w.run(CHECK);
         let f = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
-        (f.notes[0].clone(), r.calls)
+        (f.notes[0].clone(), r.queries()[0].clone())
     };
     let w = World::new();
     std::fs::remove_file(w.t.path().join("repo/win/ntn/Install-Ntn.ps1")).unwrap();
-    let (why, calls) = first_reason(&w);
+    let (why, q) = first_reason(&w);
     assert_eq!(
         why,
         "ntn: Install-Ntn.ps1 が読めません: win/ntn/Install-Ntn.ps1"
     );
-    assert!(!calls.contains(&contents_call("ntn")));
+    assert!(!q.contains("w_ntn") && !q.contains("o_ntn"), "{q}");
 
     w.write("win/ntn/Install-Ntn.ps1", "$packageId = 'Notion.ntn'\n");
     assert_eq!(
@@ -936,12 +1572,15 @@ fn ps1_and_skip_list_troubles() {
         "win/claude-code/skipped-versions.txt",
         "# 注釈\n\n2.1.321\n",
     );
-    let (why, calls) = first_reason(&w);
+    let (why, q) = first_reason(&w);
     assert_eq!(
         why,
         "claude-code: 見送りの一覧の 3 行目が読めません (win/claude-code/skipped-versions.txt): 2.1.321 / 1 行に「版 理由」を空白で区切って書く。版は Windows の Claude Code の版の形 (例: 2.1.318 試したら設定が読めなかった)。"
     );
-    assert!(!calls.contains(&contents_call("claude-code")));
+    assert!(
+        !q.contains("w_claude_code") && !q.contains("r_claude_code"),
+        "{q}"
+    );
     w.write(
         "win/claude-code/skipped-versions.txt",
         "preview-1 速すぎた\n",
@@ -949,6 +1588,20 @@ fn ps1_and_skip_list_troubles() {
     assert!(first_reason(&w).0.starts_with(
         "claude-code: 見送りの一覧の 1 行目が読めません (win/claude-code/skipped-versions.txt): preview-1 速すぎた"
     ));
+    // どの名前も repo のファイルで確かめられなければ、GitHub に問い合わせない
+    let w = World::new();
+    w.write(herdr::RELEASES_REL, "not json");
+    for p in [
+        "win/openssh/Install-OpenSSH.ps1",
+        "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
+        "win/ntn/Install-Ntn.ps1",
+        "win/claude-code/Install-ClaudeCode.ps1",
+    ] {
+        std::fs::remove_file(w.t.path().join("repo").join(p)).unwrap();
+    }
+    let r = w.run(CHECK);
+    assert_eq!(r.calls, vec!["gh auth token"]);
+    assert_eq!(r.outcomes[0].kind, Kind::Failed);
 }
 
 // ------------------------------------------------------------------ winget-pkgs の版
@@ -957,9 +1610,9 @@ fn ps1_and_skip_list_troubles() {
 #[test]
 fn winget_versions_are_ordered_and_filtered() {
     let mut w = World::new();
-    w.set_contents(
+    w.set_entries(
         "claude-code",
-        dirs(&[
+        entries(&[
             "2.2.0",
             "2.1.318",
             "Preview",
@@ -970,9 +1623,23 @@ fn winget_versions_are_ordered_and_filtered() {
             "2.1.317",
         ]),
     );
-    w.set_contents(
+    w.net.releases.insert(
+        "anthropics/claude-code".into(),
+        ["2.2.0", "2.1.1000", "2.1.320", "2.1.319"]
+            .iter()
+            .map(|v| rel_of("claude-code", v, ago(20)))
+            .collect(),
+    );
+    w.set_entries(
         "openssh",
-        dirs(&["10.1.0.0", "9.8.3.0", "10.1.0.1", "10.2", "10.1.0.0.1"]),
+        entries(&["10.1.0.0", "9.8.3.0", "10.1.0.1", "10.2", "10.1.0.0.1"]),
+    );
+    w.net.releases.insert(
+        "PowerShell/Win32-OpenSSH".into(),
+        ["10.2", "10.1.0.1"]
+            .iter()
+            .map(|v| rel_of("openssh", v, ago(20)))
+            .collect(),
     );
     let r = w.run(CHECK);
     assert_eq!(r.out[1], "   Windows の OpenSSH: 10.1.0.0 → 10.1.0.1・10.2");
@@ -981,24 +1648,26 @@ fn winget_versions_are_ordered_and_filtered() {
         "   Windows の Claude Code: 2.1.318 → 2.1.319・2.1.1000・2.2.0"
     );
     // 見送りの一覧: BOM・CRLF・注釈と空行・前後の空白。同じ版は初めの行の理由
-    let w2 = World::new();
+    let mut w2 = World::new();
     w2.write(
         "win/claude-code/skipped-versions.txt",
         "\u{feff}# 見送った版\r\n\r\n  2.1.319   試したら  設定が読めなかった \r\n2.1.319 後の行\r\n",
     );
-    let mut w2 = w2;
-    w2.set_contents("claude-code", dirs(&["2.1.318", "2.1.319", "2.1.320"]));
-    let found = found_of(&w2, "claude-code");
+    w2.add("claude-code", "2.1.319", 20);
+    w2.add("claude-code", "2.1.320", 20);
+    let found = w2.found("claude-code");
     assert_eq!(
         found.newer,
         vec![
             Newer {
                 version: "2.1.319".into(),
-                skipped: Some("試したら  設定が読めなかった".into())
+                skipped: Some("試したら  設定が読めなかった".into()),
+                age: Age::Unknown,
             },
             Newer {
                 version: "2.1.320".into(),
-                skipped: None
+                skipped: None,
+                age: Age::Ripe,
             },
         ]
     );
@@ -1013,20 +1682,21 @@ fn winget_versions_are_ordered_and_filtered() {
 fn series_limits_the_candidates() {
     let mut w = World::new();
     w.bootstrapped();
-    w.set_contents(
+    w.set_entries(
         "pwsh",
-        dirs(&[
+        entries(&[
             "7.6.9.0", "7.6.10.0", "7.7.0.0", "Preview", "7.6.11.0", "7.7.1.0",
         ]),
     );
-    let found = found_of(&w, "pwsh");
+    let found = w.found("pwsh");
     assert_eq!(found.title, "Windows の PowerShell 7");
     assert_eq!(found.pinned, "7.6.10.0");
     assert_eq!(
         found.newer,
         vec![Newer {
             version: "7.6.11.0".into(),
-            skipped: None
+            skipped: None,
+            age: Age::Ripe,
         }]
     );
     assert_eq!(
@@ -1036,8 +1706,8 @@ fn series_limits_the_candidates() {
     // 7.6 の線に新しい版が無ければ、7.7 の版があっても知らせない
     let mut w = World::new();
     w.bootstrapped();
-    w.set_contents("pwsh", dirs(&["7.6.10.0", "7.7.0.0", "Preview"]));
-    assert!(found_of(&w, "pwsh").newer.is_empty());
+    w.set_entries("pwsh", entries(&["7.6.10.0", "7.7.0.0", "Preview"]));
+    assert!(w.found("pwsh").newer.is_empty());
 }
 
 /// 空白は C.UTF-8 の bash の [[:space:]] と同じに読む: 全角の空白などだけの行・その後ろの注釈は見送りの一覧で読み飛ばし、ps1 の行頭と `=` の前後も
@@ -1045,7 +1715,8 @@ fn series_limits_the_candidates() {
 #[test]
 fn unicode_spaces_follow_bash_in_c_utf8() {
     let mut w = World::new();
-    w.set_contents("claude-code", dirs(&["2.1.318", "2.1.319", "2.1.320"]));
+    w.add("claude-code", "2.1.319", 10);
+    w.add("claude-code", "2.1.320", 10);
     w.write(
         "win/claude-code/skipped-versions.txt",
         "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.1.319 試したら設定が読めなかった\n",
@@ -1059,7 +1730,7 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
         "win/ntn/Install-Ntn.ps1",
         "\u{3000}[string]$Version\u{2003}=\u{3000}'0.23.28'\n\u{1680}$packageId = 'Notion.ntn'\n",
     );
-    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
+    w.add("ntn", "0.23.29", 10);
     let r = w.run(CHECK);
     assert_eq!(
         r.out,
@@ -1087,26 +1758,9 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
     }
 }
 
-/// winget の 1 つの名前を確かめた結果 (手順を通さずに口を呼ぶ)
-fn found_of(w: &World, name: &str) -> Found {
-    let sys = w.net.sys();
-    let (repo, roots, state_dir, host) = w.ctx_parts();
-    let mut out = Vec::new();
-    let ctx = Ctx {
-        repo,
-        roots,
-        state_dir,
-        host,
-        sys: &sys,
-        out: &mut out,
-    };
-    let deadline = std::time::Instant::now() + Duration::from_secs(LIMIT_SECS);
-    winget::check(&ctx, Path::new(GH), spec_of(name), deadline).unwrap()
-}
-
 // ------------------------------------------------------------------ herdr-app・herdr-core
 
-/// tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。curl が落ちた・無いときは数える
+/// tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。出た日は最後の応答の Last-Modified
 #[test]
 fn herdr_versions_follow_tags_and_artifacts() {
     let mut w = World::new();
@@ -1124,17 +1778,10 @@ fn herdr_versions_follow_tags_and_artifacts() {
             "v0.1.21-rc1",
         ],
     );
-    w.set_head(artifact_url("app", "0.1.16"), head(&["404"]));
-    w.set_head(artifact_url("app", "0.1.17"), head(&["302", "404"]));
-    w.set_head(
-        artifact_url("app", "0.1.18"),
-        Answer::fail(
-            6,
-            &[],
-            &["curl: (6) Could not resolve host: releases.herdr.dev"],
-        ),
-    );
-    w.set_head(artifact_url("app", "0.1.20"), head(&["404", "200"]));
+    w.set_head(artifact_url("app", "0.1.16"), head(&["404"], 0));
+    w.set_head(artifact_url("app", "0.1.17"), head(&["302", "404"], 0));
+    // redirect の先が 200 なら、その Last-Modified
+    w.set_head(artifact_url("app", "0.1.20"), head(&["302", "200"], ago(8)));
     let r = w.run(CHECK);
     assert_eq!(r.out[1], "   Windows の herdr-app: 0.1.15 → 0.1.18・0.1.20");
     assert_eq!(
@@ -1150,61 +1797,41 @@ fn herdr_versions_follow_tags_and_artifacts() {
             head_call("app", "0.1.20"),
         ]
     );
-    // curl が無ければ版を入れる (404 か分からない)
+    // tag は 100 件ずつ全部読む (続きは別の問い合わせ)
     let mut w = World::new();
-    w.no_curl = true;
-    w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
-    w.set_head(artifact_url("core", "0.1.22"), head(&["404"]));
+    let many: Vec<String> = (0..250).map(|i| format!("v0.0.{i}")).collect();
+    let mut tags: Vec<&str> = many.iter().map(String::as_str).collect();
+    tags.push("v0.1.21");
+    tags.push("v0.1.22");
+    w.set_tags("herdr-core", &tags);
     let r = w.run(CHECK);
     assert_eq!(r.out[1], "   herdr-core: 0.1.21 → 0.1.22");
-    assert!(r.calls.iter().all(|c| !c.starts_with("curl")));
+    let q = r.queries();
+    assert_eq!(q.len(), 3, "{q:?}");
+    assert_eq!(
+        q[1],
+        "query { t_herdr_core: repository(owner: \"herdrdev\", name: \"herdr-core\") { refs(refPrefix: \"refs/tags/\", first: 100, after: \"100\") { pageInfo { hasNextPage endCursor } nodes { name } } } }"
+    );
+    assert!(q[2].contains("after: \"200\""));
+    assert!(r.specs[2].timeout.is_some() && r.specs[3].timeout.is_some());
 }
 
-/// releases.json・見送りの一覧の誤りと、tag を読めない (gh の stderr が先) のは、herdr-app と herdr-core の 2 つとも確かめられない
+/// releases.json・見送りの一覧の誤りは、herdr-app と herdr-core の 2 つとも確かめられない (tag を問い合わせない)。tag が読めない・出た日を確かめ
+/// られない (HEAD が落ちた・200 でない・Last-Modified が無いか読めない・curl が無い) のは、その部品だけ
 #[test]
-fn herdr_troubles_fail_both_components() {
-    let failed = |w: &World| -> (Vec<String>, String) {
+fn herdr_troubles() {
+    let failed = |w: &World| -> (Vec<String>, String, Vec<String>) {
         let r = w.run(CHECK);
         let f = r
             .outcomes
             .iter()
             .find(|o| o.kind == Kind::Failed)
             .unwrap_or_else(|| panic!("{:?}", r.out));
-        (f.notes.clone(), r.out.last().unwrap().clone())
+        (f.notes.clone(), r.out.last().unwrap().clone(), r.queries())
     };
-    let mut w = World::new();
-    w.net
-        .tags
-        .insert("herdrdev/herdr-app".into(), Answer::not_found());
-    let (notes, line) = failed(&w);
-    let why = "gh: Not Found (HTTP 404) / 確かめられなかった: GitHub の herdrdev/herdr-app の tag を読めない (gh api repos/herdrdev/herdr-app/tags)";
-    assert_eq!(notes[0], format!("herdr-app: {why}"));
-    assert_eq!(notes[1], format!("herdr-core: {why}"));
-    assert_eq!(
-        line,
-        format!("!! {FAILED_PREFIX}herdr-app・herdr-core ({why})。")
-    );
-
-    // core の tag だけ読めない: app で打った curl の stderr も、わけの頭に来る (WSL の口の stderr と同じ順)
-    let mut w = World::new();
-    w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
-    w.set_head(
-        artifact_url("app", "0.1.16"),
-        Answer::fail(28, &[], &["curl: (28) Operation timed out"]),
-    );
-    w.net.tags.insert(
-        "herdrdev/herdr-core".into(),
-        Answer::fail(1, &[], &["gh: Bad credentials (HTTP 401)"]),
-    );
-    let (notes, _) = failed(&w);
-    assert_eq!(
-        notes[0],
-        "herdr-app: curl: (28) Operation timed out / gh: Bad credentials (HTTP 401)"
-    );
-
     let w = World::new();
     w.write(herdr::RELEASES_REL, "not json");
-    let (notes, _) = failed(&w);
+    let (notes, _, q) = failed(&w);
     let path =
         w.t.path()
             .join("repo")
@@ -1212,36 +1839,97 @@ fn herdr_troubles_fail_both_components() {
             .join("pkgs")
             .join("herdr-core")
             .join("releases.json");
-    assert_eq!(
-        notes[0],
-        format!(
-            "herdr-app: releases.json が読めません (無い・JSON でない): {}",
-            path.display()
-        )
+    let why = format!(
+        "releases.json が読めません (無い・JSON でない): {}",
+        path.display()
     );
+    assert_eq!(notes[0], format!("herdr-app: {why}"));
+    assert_eq!(notes[1], format!("herdr-core: {why}"));
+    assert!(!q[0].contains("herdr"));
     let w = World::new();
     w.write(
         herdr::RELEASES_REL,
         r#"{"app":{"version":"0.1","sha256":{"windows-x86_64":"x"}},"core":{"version":"0.1.21","generation":0,"sha256":{}}}"#,
     );
-    let (notes, _) = failed(&w);
+    let (notes, _, _) = failed(&w);
     assert!(notes[0].starts_with(
         "herdr-app: releases.json から固定した版と sha256 を読めません (app.version=0.1 core.generation=0 core.sha256.linux-aarch64= app.sha256.windows-x86_64=x core.sha256.windows-x86_64= core.sha256.linux-x86_64=): "
     ), "{}", notes[0]);
     let w = World::new();
     w.write(herdr::SKIPPED_REL, "app 0.1.16\n");
-    let (notes, _) = failed(&w);
+    let (notes, _, _) = failed(&w);
     assert_eq!(
         notes[0],
         "herdr-app: 確かめられなかった: 見送りの一覧の 1 行目が読めません (nix/pkgs/herdr-core/skipped-versions.txt): app 0.1.16 / 1 行に「app か core・版・理由」を空白で区切って書く (例: app 0.1.14 試したら窓が開かなかった)。"
     );
-    // 上限を過ぎた (それまでに stderr に出た行が無ければ「60 秒で返らなかった」)
+    assert!(notes[1].starts_with("herdr-core: 確かめられなかった: 見送りの一覧の 1 行目"));
+
+    // tag が読めないのは、その部品だけ
     let mut w = World::new();
-    w.net
-        .tags
-        .insert("herdrdev/herdr-app".into(), Answer::timed_out());
-    let (notes, _) = failed(&w);
-    assert_eq!(notes[0], "herdr-app: 60 秒で返らなかった");
+    w.net.tags.remove("herdrdev/herdr-app");
+    w.set_tags("herdr-core", &["v0.1.21", "v0.1.22"]);
+    let (notes, line, _) = failed(&w);
+    let why = "GitHub の herdrdev/herdr-app の tag を読めませんでした (gh api graphql): / Could not resolve to a Repository with the name 'herdrdev/herdr-app'.";
+    assert_eq!(notes[0], format!("herdr-app: {why}"));
+    assert_eq!(line, format!("!! {FAILED_PREFIX}herdr-app ({why})。"));
+    let r = w.run(CHECK);
+    assert!(
+        r.out
+            .contains(&"   herdr-core: 0.1.21 → 0.1.22".to_string())
+    );
+
+    // 出た日を確かめられない (curl のわけを添える)。その部品の後ろの版の HEAD は打たない
+    let unknown = |a: Option<Answer>| -> (String, Vec<String>) {
+        let mut w = World::new();
+        w.set_tags("herdr-app", &["v0.1.15", "v0.1.16", "v0.1.17"]);
+        match a {
+            Some(a) => w.set_head(artifact_url("app", "0.1.16"), a),
+            None => w.no_curl = true,
+        }
+        let r = w.run(CHECK);
+        let f = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
+        (f.notes[0].clone(), r.calls)
+    };
+    let url = artifact_url("app", "0.1.16");
+    let head_of = |why: &str| {
+        format!(
+            "herdr-app: 出た日を確かめられなかった: app 0.1.16 の成果物の公開日 (HEAD の Last-Modified) を読めない: {url} / {why}"
+        )
+    };
+    let (why, calls) = unknown(Some(Answer::fail(
+        6,
+        &[],
+        &["curl: (6) Could not resolve host: releases.herdr.dev"],
+    )));
+    assert_eq!(
+        why,
+        head_of("curl: (6) Could not resolve host: releases.herdr.dev")
+    );
+    assert!(!calls.contains(&head_call("app", "0.1.17")));
+    assert_eq!(unknown(Some(head(&["500"], 0))).0, head_of("HTTP 500"));
+    assert_eq!(
+        unknown(Some(Answer::ok(&["HTTP/2 200", ""]))).0,
+        head_of("Last-Modified が無い")
+    );
+    assert_eq!(
+        unknown(Some(Answer::ok(&[
+            "HTTP/2 200",
+            "last-modified: yesterday",
+            ""
+        ])))
+        .0,
+        head_of("Last-Modified が読めない: yesterday")
+    );
+    assert_eq!(
+        unknown(Some(Answer::timed_out())).0,
+        head_of("60 秒で返らなかった")
+    );
+    assert_eq!(unknown(None).0, head_of("curl が見つからない"));
+    // curl が無くても、新しい版が無ければ確かめられる
+    let mut w = World::new();
+    w.no_curl = true;
+    let r = w.run(CHECK);
+    assert_eq!(r.outcomes[0].kind, Kind::Ok);
 }
 
 // ------------------------------------------------------------------ 流し方
@@ -1250,7 +1938,7 @@ fn herdr_troubles_fail_both_components() {
 #[test]
 fn every_mode_only_reads() {
     let mut w = World::new();
-    w.set_contents("ntn", dirs(&["0.23.28", "0.23.29"]));
+    w.add("ntn", "0.23.29", 10);
     let check = w.run(CHECK);
     for mode in [
         Mode::DryRun { force: false },
@@ -1339,13 +2027,313 @@ fn bash_like_helpers() {
         manifest_dir("Microsoft.VisualStudio.2022.BuildTools"),
         "manifests/m/Microsoft/VisualStudio/2022/BuildTools"
     );
-    assert_eq!(
-        final_status(&["HTTP/1.1 301 Moved".into(), "HTTP/2 404".into()]).as_deref(),
-        Some("404")
-    );
-    assert_eq!(final_status(&["x".into()]), None);
     assert_eq!(title_of("herdr-core"), "herdr-core");
     assert_eq!(title_of("herdr-app"), "Windows の herdr-app");
+}
+
+/// HEAD の応答の最後の状態と Last-Modified (状態の行ごとに空に戻す)・HTTP の日時・UTC の ISO 8601
+#[test]
+fn http_dates_and_iso_times() {
+    let lines = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        final_response(&lines(&[
+            "HTTP/1.1 301 Moved",
+            "Last-Modified: Wed, 12 Nov 2026 03:04:05 GMT\r",
+            "HTTP/2 404"
+        ])),
+        (Some("404".into()), None)
+    );
+    assert_eq!(
+        final_response(&lines(&[
+            "HTTP/2 302",
+            "location: x",
+            "",
+            "HTTP/2 200\r",
+            "LAST-MODIFIED:  Wed, 12 Nov 2026 03:04:05 GMT \r",
+            "x-other: 1"
+        ])),
+        (
+            Some("200".into()),
+            Some("Wed, 12 Nov 2026 03:04:05 GMT".into())
+        )
+    );
+    assert_eq!(final_response(&lines(&["x", "HTTP/x 200"])), (None, None));
+    // 2026-11-12T03:04:05Z
+    assert_eq!(
+        http_date("Thu, 12 Nov 2026 03:04:05 GMT"),
+        crate::token_audit::parse_iso("2026-11-12T03:04:05Z")
+    );
+    assert_eq!(http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+    for bad in [
+        "Thu, 12 Nov 2026 03:04:05 UTC",
+        "Thu 12 Nov 2026 03:04:05 GMT",
+        "Thu, 12 November 2026 03:04:05 GMT",
+        "Thu, 31 Feb 2026 03:04:05 GMT",
+        "Thu, 12 Nov 26 03:04:05 GMT",
+        "Thu, 12 Nov 2026 3:04:05 GMT",
+        "2026-11-12T03:04:05Z",
+        "",
+    ] {
+        assert_eq!(http_date(bad), None, "{bad}");
+    }
+    // 偽の HEAD が書く字と読む字が戻る
+    for t in [0, 1_700_000_000, now()] {
+        assert_eq!(http_date(&http_date_of(t)), Some(t), "{t}");
+    }
+    assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+    assert_eq!(
+        crate::token_audit::parse_iso(&iso_utc(1_765_432_100)),
+        Some(1_765_432_100)
+    );
+}
+
+/// release の鍵 (WSL の release_key の jq の式と同じ字): v<X.Y.Z>・v<X.Y.Z>.windows.<N>・asset の OpenSSH-Win64-v<版>.msi
+#[test]
+fn release_keys() {
+    let k = |key: ReleaseKey, tag: &str, assets: &[&str]| {
+        key.key(
+            tag,
+            &assets.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        k(ReleaseKey::VTag, "v2.1.318", &[]).as_deref(),
+        Some("2.1.318")
+    );
+    for bad in ["2.1.318", "v2.1", "v2.1.318.1", "v2.1.318-beta", "v2.1.x"] {
+        assert_eq!(k(ReleaseKey::VTag, bad, &[]), None, "{bad}");
+    }
+    assert_eq!(
+        k(ReleaseKey::GitForWindows, "v2.56.0.windows.1", &[]).as_deref(),
+        Some("2.56.0")
+    );
+    assert_eq!(
+        k(ReleaseKey::GitForWindows, "v2.56.0.windows.4", &[]).as_deref(),
+        Some("2.56.0.4")
+    );
+    for bad in [
+        "v2.57.0-rc0.windows.1",
+        "v2.56.0.windows.",
+        "v2.56.0.windows.1.windows.2",
+        "v2.56.windows.1",
+        "2.56.0.windows.1",
+    ] {
+        assert_eq!(k(ReleaseKey::GitForWindows, bad, &[]), None, "{bad}");
+    }
+    assert_eq!(
+        k(
+            ReleaseKey::OpenSshMsi,
+            "10.0.0.0p2-Preview",
+            &[
+                "OpenSSH-ARM64-v10.0.0.0.msi",
+                "OpenSSH-Win64.zip",
+                "OpenSSH-Win64-v10.0.0.0.msi",
+                "OpenSSH-Win64-v10.0.0.1.msi"
+            ]
+        )
+        .as_deref(),
+        Some("10.0.0.0")
+    );
+    assert_eq!(
+        k(ReleaseKey::OpenSshMsi, "x", &["OpenSSH-Win64-v10.msi"]),
+        None
+    );
+    assert!(ReleaseKey::OpenSshMsi.needs_assets());
+    assert!(!ReleaseKey::VTag.needs_assets());
+    // 出た順 (古い順) に並べ、draft・出た時刻の無いもの・鍵の読めないものは除く
+    let rel = |tag: &str, published: Option<&str>, draft: bool| github::Release {
+        tag: tag.into(),
+        published: published.map(str::to_string),
+        draft,
+        assets: Vec::new(),
+    };
+    assert_eq!(
+        release_rows(
+            ReleaseKey::VTag,
+            &[
+                rel("v1.0.2", Some("2026-12-02T00:00:00Z"), false),
+                rel("v1.0.1", Some("2026-12-03T00:00:00Z"), false),
+                rel("v1.0.1", Some("2026-12-01T00:00:00Z"), false),
+                rel("v1.0.3", None, false),
+                rel("v1.0.4", Some("2026-12-04T00:00:00Z"), true),
+                rel("v1.0.5-rc1", Some("2026-12-05T00:00:00Z"), false),
+                rel("v1.0.6", Some("yesterday"), false),
+            ]
+        ),
+        vec![
+            ("1.0.1".to_string(), 1_796_083_200),
+            ("1.0.2".to_string(), 1_796_169_600),
+            ("1.0.1".to_string(), 1_796_256_000),
+        ]
+    );
+}
+
+/// 問い合わせの文と応答の読み方: 1 行・別名・winget-pkgs の頭と fragment は winget の名前があるときだけ・7 日前の木は数える名前だけ・asset は
+/// openssh だけ。応答は、別名の null と errors の path でその名前だけを落とす
+#[test]
+fn graphql_query_and_reply() {
+    let ask = github::Ask {
+        winget: vec![
+            github::WingetAsk {
+                name: "vs-buildtools",
+                dir: "manifests/m/Microsoft/VisualStudio/2022/BuildTools".into(),
+                old: true,
+            },
+            github::WingetAsk {
+                name: "gh",
+                dir: "manifests/g/GitHub/cli".into(),
+                old: false,
+            },
+        ],
+        releases: vec![github::ReleaseAsk {
+            name: "gh",
+            repo: "cli/cli",
+            first: 30,
+            assets: false,
+        }],
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        github::query(&ask, "2026-12-04T06:44:31Z"),
+        "query { winget: repository(owner: \"microsoft\", name: \"winget-pkgs\") { object(expression: \"master\") { ... on Commit { w_vs_buildtools: file(path: \"manifests/m/Microsoft/VisualStudio/2022/BuildTools\") { ...dir } w_gh: file(path: \"manifests/g/GitHub/cli\") { ...dir } history(until: \"2026-12-04T06:44:31Z\", first: 1) { nodes { o_vs_buildtools: file(path: \"manifests/m/Microsoft/VisualStudio/2022/BuildTools\") { ...dir } } } } } } r_gh: repository(owner: \"cli\", name: \"cli\") { releases(first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft } } } } fragment dir on TreeEntry { object { ... on Tree { entries { name type } } } }"
+    );
+    // winget の名前が無ければ winget-pkgs の頭も fragment も無い (使わない fragment は GraphQL の誤り)
+    let tags_only = github::Ask {
+        tags: vec![github::TagAsk {
+            name: "herdr-app",
+            repo: "herdrdev/herdr-app",
+        }],
+        ..Default::default()
+    };
+    let q = github::query(&tags_only, "x");
+    assert!(
+        !q.contains("winget") && !q.contains("fragment") && !q.contains("history"),
+        "{q}"
+    );
+    // 7 日前の木を読まないなら history も無い
+    let no_old = github::Ask {
+        winget: vec![github::WingetAsk {
+            name: "gh",
+            dir: "d".into(),
+            old: false,
+        }],
+        ..Default::default()
+    };
+    assert!(!github::query(&no_old, "x").contains("history"));
+    assert_eq!(
+        github::alias('w', "google-japanese-input"),
+        "w_google_japanese_input"
+    );
+
+    // 応答: 別名ごとに読む
+    let body = json!({
+        "data": {
+            "winget": {"object": {
+                "w_ntn": {"object": {"entries": [{"name": "0.23.29", "type": "tree"}, {"name": "x.yaml", "type": "blob"}]}},
+                "w_gone": null,
+                "w_missing": null,
+                "w_mixed": null,
+                "w_bad": null,
+                "w_file": {"object": {}},
+                "history": {"nodes": [{"o_ntn": {"object": {"entries": [{"name": "0.23.28", "type": "tree"}]}}, "o_new": null, "o_missing": null, "o_bad": null}]}
+            }},
+            "r_gh": {"releases": {"nodes": [{"tagName": "v2.104.0", "publishedAt": "2026-12-01T00:00:00Z", "isDraft": false,
+                "releaseAssets": {"nodes": [{"name": "a.msi"}]}}]}},
+            "r_bad": null,
+            "t_herdr_app": {"refs": {"pageInfo": {"hasNextPage": true, "endCursor": "MTAw"}, "nodes": [{"name": "v0.1.15"}]}},
+            "t_herdr_core": {"refs": {"pageInfo": {"hasNextPage": true, "endCursor": null}, "nodes": []}}
+        },
+        "errors": [
+            {"type": "NOT_FOUND", "path": ["winget", "object", "w_missing"], "message": "Could not resolve file for path 'm'."},
+            {"type": "NOT_FOUND", "path": ["winget", "object", "w_mixed"], "message": "Could not resolve file for path 'x'."},
+            {"type": "SERVICE_UNAVAILABLE", "path": ["winget", "object", "w_mixed"], "message": "w_mixed の誤り"},
+            {"path": ["winget", "object", "w_bad"], "message": "w_bad の誤り"},
+            {"type": "NOT_FOUND", "path": ["winget", "object", "history", "nodes", 0, "o_missing"], "message": "Could not resolve file for path 'm'."},
+            {"path": ["winget", "object", "history", "nodes", 0, "o_bad"], "message": "o_bad の誤り"},
+            {"path": ["r_bad"], "message": "r_bad の誤り"}
+        ]
+    })
+    .to_string();
+    let reply = Reply::parse(&body, &["gh: w_bad の誤り".to_string()], false);
+    assert_eq!(
+        reply.winget_now("ntn", "d").unwrap(),
+        Some(vec!["0.23.29".to_string()])
+    );
+    assert_eq!(reply.winget_now("gone", "d").unwrap(), None);
+    // 木に無いパス (本物の API は NOT_FOUND の誤りを付ける) は、ディレクトリが無い。NOT_FOUND のほかの誤りもあれば読めない
+    assert_eq!(reply.winget_now("missing", "d").unwrap(), None);
+    assert_eq!(
+        reason_of(&reply.winget_now("mixed", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d を読めませんでした (gh api graphql): / Could not resolve file for path 'x'."
+    );
+    assert_eq!(reply.winget_now("file", "d").unwrap(), Some(Vec::new()));
+    assert_eq!(
+        reason_of(&reply.winget_now("bad", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d を読めませんでした (gh api graphql): / w_bad の誤り"
+    );
+    // 問い合わせていない別名は読めない (stderr をわけに)
+    assert_eq!(
+        reason_of(&reply.winget_now("other", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d を読めませんでした (gh api graphql): / gh: w_bad の誤り"
+    );
+    assert_eq!(
+        reply.winget_old("ntn", "d").unwrap(),
+        ["0.23.28".to_string()].into_iter().collect()
+    );
+    assert!(reply.winget_old("new", "d").unwrap().is_empty());
+    assert!(reply.winget_old("missing", "d").unwrap().is_empty());
+    assert_eq!(
+        reason_of(&reply.winget_old("bad", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d (猶予の境目の commit) を読めませんでした (gh api graphql): / o_bad の誤り"
+    );
+    assert_eq!(
+        reply.releases("gh", "cli/cli").unwrap(),
+        vec![github::Release {
+            tag: "v2.104.0".into(),
+            published: Some("2026-12-01T00:00:00Z".into()),
+            draft: false,
+            assets: vec!["a.msi".into()],
+        }]
+    );
+    assert_eq!(
+        reason_of(&reply.releases("bad", "o/n").unwrap_err()),
+        "GitHub の o/n の release の一覧を読めませんでした (gh api graphql): / r_bad の誤り"
+    );
+    assert_eq!(
+        reply.tags("herdr-app", "herdrdev/herdr-app").unwrap(),
+        github::Page {
+            names: vec!["v0.1.15".into()],
+            next: Some("MTAw".into()),
+        }
+    );
+    assert!(
+        reason_of(&reply.tags("herdr-core", "herdrdev/herdr-core").unwrap_err())
+            .ends_with("続きがあるのに endCursor が無い")
+    );
+    // history が読めなければ、history の誤りだけをわけにする (ほかの名前の NOT_FOUND を混ぜない)
+    let hist = Reply::parse(
+        &json!({
+            "data": {"winget": {"object": {"w_x": null, "history": null}}},
+            "errors": [
+                {"type": "NOT_FOUND", "path": ["winget", "object", "w_x"], "message": "Could not resolve file for path 'x'."},
+                {"path": ["winget", "object", "history"], "message": "history の誤り"}
+            ]
+        })
+        .to_string(),
+        &[],
+        false,
+    );
+    assert_eq!(
+        reason_of(&hist.winget_old("ntn", "d").unwrap_err()),
+        "GitHub の winget-pkgs の d (猶予の境目の commit) を読めませんでした (gh api graphql): / history の誤り"
+    );
+    // 7 日前より前の commit が無ければ、どの版も 7 日たっていない
+    let none = Reply::parse(
+        r#"{"data":{"winget":{"object":{"history":{"nodes":[]}}}}}"#,
+        &[],
+        true,
+    );
+    assert!(none.winget_old("ntn", "d").unwrap().is_empty());
 }
 
 /// run_split: 流す口に来た行から写しの行を順に除いたものが stderr
@@ -1394,7 +2382,23 @@ fn parts_of(re: &str) -> (usize, usize) {
     }
 }
 
-/// 名前ごとの題・ps1・見送りの一覧・param・変数・版の形・例・Preview は WSL の check-winget-version.sh と同じ
+/// release の鍵の jq の式を、runner の読み方にする
+fn key_of(jq: &str) -> ReleaseKey {
+    match jq {
+        r#"[.assets[]?.name | capture("^OpenSSH-Win64-v(?<v>[0-9]+(\\.[0-9]+){1,3})\\.msi$").v] | first // """# => {
+            ReleaseKey::OpenSshMsi
+        }
+        r#"(.tag_name // "" | capture("^v(?<k>[0-9]+\\.[0-9]+\\.[0-9]+)$").k) // """# => {
+            ReleaseKey::VTag
+        }
+        r#"(.tag_name // "" | capture("^v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)\\.windows\\.(?<n>[0-9]+)$") | if .n == "1" then .v else .v + "." + .n end) // """# => {
+            ReleaseKey::GitForWindows
+        }
+        other => panic!("知らない release の鍵: {other} (runner の ReleaseKey に写す)"),
+    }
+}
+
+/// 名前ごとの題・ps1・見送りの一覧・param・変数・版の形・例・Preview・出た日の取り方は WSL の check-winget-version.sh と同じ
 #[test]
 fn winget_specs_match_the_wsl_script() {
     let s = script_text("nix/scripts/check-winget-version.sh");
@@ -1474,6 +2478,19 @@ fn winget_specs_match_the_wsl_script() {
         let series =
             value(block, "series_re").map(|r| r.trim_start_matches('^').replace("\\.", "."));
         assert_eq!(series.as_deref(), spec.series, "{}", spec.name);
+        // 出た日の取り方 (github なら repo・読む件数 (既定 30)・鍵の読み方)
+        let dates = match value(block, "dates_from").as_deref() {
+            Some("winget") => Dates::Winget,
+            Some("github") => Dates::Release {
+                repo: Box::leak(value(block, "releases_repo").unwrap().into_boxed_str()),
+                first: value(block, "releases_per_page")
+                    .map(|n| n.parse().unwrap())
+                    .unwrap_or(30),
+                key: key_of(&value(block, "release_key").unwrap()),
+            },
+            other => panic!("{}: 知らない dates_from: {other:?}", spec.name),
+        };
+        assert_eq!(dates, spec.dates, "{}", spec.name);
     }
     // case の名前は SPECS と同じ並び (WSL の all_names の winget の名前)
     let names: Vec<&str> = body
@@ -1482,8 +2499,9 @@ fn winget_specs_match_the_wsl_script() {
         .filter(|n| !n.starts_with(' ') && *n != "*")
         .collect();
     assert_eq!(names, SPECS.iter().map(|s| s.name).collect::<Vec<_>>());
-    // 読み方と誤りの文の形
+    // 読み方と誤りの文の形・出た日の数え方
     for needle in [
+        r#"releases_per_page=30"#,
         r#"pinned_re="^[[:space:]]*\\[string\\][\$]${version_param}[[:space:]]*=[[:space:]]*'([^']*)'""#,
         r#"id_re="^[[:space:]]*[\$]${id_var}[[:space:]]*=[[:space:]]*'([A-Za-z0-9][A-Za-z0-9.-]*)'""#,
         r#"cannot_check "${ps1_name} が読めません: ${ps1_label}""#,
@@ -1491,23 +2509,28 @@ fn winget_specs_match_the_wsl_script() {
         r#"cannot_check "固定した版が読めません: ${ps1_label} の -${version_param} の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。""#,
         r#"cannot_check "パッケージ ID が読めません: ${ps1_label} に \$${id_var} = '<ID>' の行がありません。""#,
         r#"manifest_dir="manifests/${initial,,}/${package_id//.//}""#,
-        r#"contents_api="repos/microsoft/winget-pkgs/contents/${manifest_dir}""#,
         r#"cannot_check "見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" \"#,
         r#""1 行に「版 理由」を空白で区切って書く。版は ${title} の版の形 (例: ${version_example} 試したら設定が読めなかった)。""#,
-        r#"if ! grep -q 'HTTP 404' "${tmp}/contents.err"; then"#,
-        r#"cannot_check "winget-pkgs の ${manifest_dir} を読めませんでした (gh api ${contents_api}):" \"#,
-        r#"cannot_check "winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない):" \"#,
-        r#""$(head -c 300 "${tmp}/contents.json")""#,
         r#"gone_why="${manifest_dir} に版のディレクトリが無い""#,
         r#"cannot_check "${package_id} が winget-pkgs に無い (${gone_why})。新しい版を出せない""#,
         r#"versions=$(grep -E "${version_re}" <<<"${names}" | sort -V -r || true)"#,
         r#"versions=$(grep -E "${series_re}" <<<"${versions}" || true)"#,
+        r#"releases_api="repos/${releases_repo}/releases?per_page=${releases_per_page}""#,
+        r#"| [.[] | select((.draft | not) and .published_at != null)"#,
+        r#"| sort_by(.at)[]"#,
+        r#"commits_api="repos/microsoft/winget-pkgs/commits?path=${manifest_dir}/${v}&per_page=100""#,
+        r#"| last // empty"#,
+        r#"| (.commit.committer.date | fromdateiso8601) as $at"#,
+        r#"((now - $at) / 86400 | floor | tostring)"#,
     ] {
         assert!(
             s.contains(needle),
             "check-winget-version.sh に無い: {needle}"
         );
     }
+    // 依存の更新の skill の候補は、日数 (24 時間の数) が猶予以上の版を選ぶ (runner の境目と同じ)
+    let candidates = script_text("nix/scripts/windows-pin-updates.sh");
+    assert!(candidates.contains("select(.age != null and .age >= $g)"));
 }
 
 /// herdr-app・herdr-core の読み方と文は WSL の check-herdr-app-version.sh と同じ
@@ -1523,11 +2546,14 @@ fn herdr_texts_match_the_wsl_script() {
         r#"echo "!! releases.json から固定した版と sha256 を読めません (${bad# }): ${releases_file}" >&2"#.to_string(),
         r#"echo "!! 確かめられなかった: 見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" >&2"#.to_string(),
         r#"echo "   1 行に「app か core・版・理由」を空白で区切って書く (例: app 0.1.14 試したら窓が開かなかった)。" >&2"#.to_string(),
-        r#"gh api --paginate "repos/$1/tags?per_page=100" --jq '.[].name' </dev/null >"${tmp}/tags" || return 1"#.to_string(),
         r#"sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "${tmp}/tags" | sort -V"#.to_string(),
-        r#"echo "!! 確かめられなかった: GitHub の ${repo} の tag を読めない (gh api repos/${repo}/tags)" >&2"#.to_string(),
         r#"headers=$(curl -sSIL --max-time 60 "$1" </dev/null) || return 1"#.to_string(),
+        r#"if [[ ${line} =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]]; then"#.to_string(),
+        r#"elif [[ ${line,,} == last-modified:* ]]; then"#.to_string(),
         r#"if [[ ${status} == 404 ]]; then"#.to_string(),
+        r#"[[ ${status} == 200 && -n ${lm} ]] || return 1"#.to_string(),
+        r#"age=$(((now - t) / 86400))"#.to_string(),
+        r#"problem=${problem:-"${kind} ${v} の成果物の公開日 (HEAD の Last-Modified) を読めない: $(artifact_url "${kind}" "${v}" windows-x86_64)"}"#.to_string(),
         r#"json_component app "${app_version}" herdrdev/herdr-app herdr-app "${tmp}/app.json" || exit 2"#.to_string(),
         r#"json_component core "${core_version}" herdrdev/herdr-core herdr-core "${tmp}/core.json" || exit 2"#.to_string(),
         r#"if [[ $1 == herdr-core ]]; then"#.to_string(),
@@ -1541,6 +2567,13 @@ fn herdr_texts_match_the_wsl_script() {
     assert_eq!(
         herdr::SKIPPED_REL,
         "nix/pkgs/herdr-core/skipped-versions.txt"
+    );
+    assert_eq!(
+        herdr::COMPONENTS,
+        [
+            ("herdr-app", "app", "herdrdev/herdr-app"),
+            ("herdr-core", "core", "herdrdev/herdr-core")
+        ]
     );
     // sha256 の誤りの並びは、WSL の連想配列が持つ 4 つの鍵 (並びは bash の鍵の順)
     let mut keys: Vec<String> = SHA_KEYS.iter().map(|(k, t)| format!("{k}:{t}")).collect();
@@ -1556,36 +2589,34 @@ fn herdr_texts_match_the_wsl_script() {
     );
 }
 
-/// repo の本物の ps1・見送りの一覧・releases.json を読める (gh には新しい版を 1 つずつ答えさせる)
+/// repo の本物の ps1・見送りの一覧・releases.json を読める (GitHub には新しい版を 1 つずつ、30 日前に出たと答えさせる)
 #[test]
 fn reads_the_real_repo_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let groups = Groups::embedded().unwrap();
     let t = TempDir::new("pin-updates-real");
-    let sys = FakeSys::new(|c| {
-        let args = c.args_lossy();
-        let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let output = match a.as_slice() {
-            ["auth", "token"] => vec!["gho_fake".to_string()],
-            // pwsh は 7.6 の線の 4 つの数の版だけを読む (7.7 の版と Preview は数えない)
-            ["api", ep] if *ep == format!("{CONTENTS}manifests/m/Microsoft/PowerShell") => vec![
-                json!([{"name": "7.6.99.0", "type": "dir"}, {"name": "7.7.0.0", "type": "dir"}, {"name": "Preview", "type": "dir"}])
-                    .to_string(),
-            ],
-            ["api", ep] if ep.starts_with(CONTENTS) => vec![
-                json!([{"name": "99.0.0", "type": "dir"}, {"name": "0.0.1", "type": "dir"}])
-                    .to_string(),
-            ],
-            ["api", "--paginate", ..] => vec!["v99.0.0".to_string(), "v0.0.1".to_string()],
-            _ => head(&["200"]).out,
+    // 名前ごとに、固定した版に関わらず 99.0.0 (pwsh は 7.6.99.0) を足した作り物
+    let mut net = Net::default();
+    for s in SPECS {
+        let (new, others): (&str, &[&str]) = if s.name == "pwsh" {
+            ("7.6.99.0", &["7.7.0.0", "Preview"])
+        } else {
+            ("99.0.0", &["0.0.1"])
         };
-        RunResult {
-            exit: Exit::Code(0),
-            output,
+        let mut es = entries(others);
+        es.push(dir_ago(new, 30));
+        net.winget.insert(manifest_dir(id_of(s.name)), es);
+        if let Some(repo) = release_repo(s.name) {
+            net.releases
+                .insert(repo.into(), vec![rel_of(s.name, new, ago(30))]);
         }
-    })
-    .with_program("gh", GH)
-    .with_program("curl", CURL);
+    }
+    for (name, _, repo) in herdr::COMPONENTS {
+        let _ = name;
+        net.tags
+            .insert(repo.into(), vec!["v99.0.0".into(), "v0.0.1".into()]);
+    }
+    let sys = net.sys().with_program("gh", GH).with_program("curl", CURL);
     std::fs::create_dir_all(t.path().join("ghq/github.com/pollenjp/dotfiles/.git")).unwrap();
     let mut out = Vec::new();
     let outcomes = {
@@ -1627,12 +2658,16 @@ fn reads_the_real_repo_files() {
 mod parity {
     use super::*;
     use crate::hooks::parity as bash;
+    use crate::process::{RealSys, Sys};
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
 
-    /// 偽の gh (WSL と runner が同じものを打つ)。打たれた引数を FAKE_LOG に足し、FAKE_DIR の作り物から答える。
+    /// winget-pkgs の contents の REST の endpoint の頭
+    const CONTENTS: &str = "repos/microsoft/winget-pkgs/contents/";
+
+    /// 偽の gh (WSL が打つ)。打たれた引数を FAKE_LOG に足し、FAKE_DIR の作り物から答える。
     ///   auth token                     FAKE_DIR/nologin があればログインしていない
-    ///   api [--paginate] <ep> [--jq e] FAKE_DIR/api/<ep の / ? = & : を _ にしたもの>.{json,rc,err} (無ければ contents・tags の既定、それも無ければ 404)
+    ///   api [--paginate] <ep> [--jq e] FAKE_DIR/api/<ep の / ? = & : を _ にしたもの>.{json,rc,err} (無ければ 404)
     const FAKE_GH: &str = r#"printf 'gh %s\n' "$*" >>"${FAKE_LOG}"
 if [[ $1 == auth && $2 == token ]]; then
   if [[ -e ${FAKE_DIR}/nologin ]]; then
@@ -1657,12 +2692,6 @@ done
 key=$(printf '%s' "${ep}" | tr '/?=&:' '_____')
 f="${FAKE_DIR}/api/${key}"
 if [[ ! -e ${f}.json && ! -e ${f}.rc ]]; then
-  case ${ep} in
-    repos/microsoft/winget-pkgs/contents/*) f="${FAKE_DIR}/api/default-contents" ;;
-    repos/*/tags*) f="${FAKE_DIR}/api/default-tags" ;;
-  esac
-fi
-if [[ ! -e ${f}.json && ! -e ${f}.rc ]]; then
   printf '%s' '{"message":"Not Found","status":"404"}'
   echo 'gh: Not Found (HTTP 404)' >&2
   exit 1
@@ -1681,7 +2710,8 @@ else
 fi
 "#;
 
-    /// 偽の curl。FAKE_DIR/head/<URL の / : を _ にしたもの>.{txt,rc,err} から答える (無ければ 200)
+    /// 偽の curl (WSL と runner が同じものを打つ)。FAKE_DIR/head/<URL の / : を _ にしたもの>.{txt,rc,err} から答える (無ければ 200 と
+    /// 30 日ほど前の Last-Modified)
     const FAKE_CURL: &str = r#"printf 'curl %s\n' "$*" >>"${FAKE_LOG}"
 url=${*: -1}
 key=$(printf '%s' "${url}" | tr '/:' '__')
@@ -1692,7 +2722,7 @@ rc=0
 if [[ -e ${f}.txt ]]; then
   cat "${f}.txt"
 elif [[ ${rc} == 0 ]]; then
-  printf 'HTTP/2 200\r\nlast-modified: Wed, 12 Nov 2026 03:04:05 GMT\r\n\r\n'
+  printf 'HTTP/2 200\r\nlast-modified: %s\r\n\r\n' "${FAKE_OLD}"
 fi
 exit "${rc}"
 "#;
@@ -1703,7 +2733,53 @@ exit "${rc}"
             .collect()
     }
 
-    /// WSL と runner を同じ偽の gh・curl と同じ repo のファイルで流す組
+    /// 出てからの日数 (WSL の --json の age) の数え方 (猶予以上か)
+    fn bucket(age: &Value) -> Age {
+        match age.as_i64() {
+            None => Age::Unknown,
+            Some(n) if n >= GRACE_DAYS as i64 => Age::Ripe,
+            Some(_) => Age::Young,
+        }
+    }
+
+    /// WSL の --json の 1 行の newer を、版・見送った理由・見送っていない版の出てからの日数にする
+    fn wsl_newer(v: &Value) -> Vec<(String, Option<String>, Option<Age>)> {
+        v["newer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                let skipped = n["skipped"].as_str().map(str::to_string);
+                let age = skipped.is_none().then(|| bucket(&n["age"]));
+                (n["version"].as_str().unwrap().to_string(), skipped, age)
+            })
+            .collect()
+    }
+
+    /// runner の newer を同じ形にする
+    fn runner_newer(f: &Found) -> Vec<(String, Option<String>, Option<Age>)> {
+        f.newer
+            .iter()
+            .map(|n| {
+                (
+                    n.version.clone(),
+                    n.skipped.clone(),
+                    n.skipped.is_none().then_some(n.age),
+                )
+            })
+            .collect()
+    }
+
+    /// runner が知らせる版 (見送っていない、猶予がたった版) のいちばん新しいもの
+    fn ripe_last(f: &Found) -> Option<String> {
+        f.newer
+            .iter()
+            .filter(|n| n.skipped.is_none() && n.age == Age::Ripe)
+            .map(|n| n.version.clone())
+            .next_back()
+    }
+
+    /// WSL と runner を同じ作り物の GitHub (`Net`。WSL には REST の答えに、runner には GraphQL の答えに直す) と同じ repo のファイルで流す組
     struct Pw {
         _t: TempDir,
         root: PathBuf,
@@ -1712,13 +2788,13 @@ exit "${rc}"
         repo: PathBuf,
         /// check-*.sh を流す HOME
         wsl_home: PathBuf,
-        /// Windows のホーム (bootstrap の clone を見る所。WSL の windowsHome と runner の %USERPROFILE%)
+        /// Windows のホーム (runner の %USERPROFILE%)
         win_home: PathBuf,
     }
 
     impl Pw {
-        /// `real` なら repo は本物 (script もそこから流す)、でなければ作り物の repo に 3 つの script を写す
-        fn new(real: bool) -> Option<Pw> {
+        /// 作り物の repo に 3 つの script を写す
+        fn new() -> Option<Pw> {
             if !bash::available() {
                 return None;
             }
@@ -1746,22 +2822,21 @@ exit "${rc}"
                     .unwrap();
                 std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
-            let repo = if real {
-                std::fs::canonicalize(bash::repo_file("")).unwrap()
-            } else {
-                let repo = root.join("repo");
-                write_repo(&repo);
-                let scripts = repo.join("nix").join("scripts");
-                std::fs::create_dir_all(&scripts).unwrap();
-                for s in ["check-winget-version.sh", "check-herdr-app-version.sh"] {
-                    std::fs::copy(
-                        bash::repo_file(&format!("nix/scripts/{s}")),
-                        scripts.join(s),
-                    )
-                    .unwrap();
-                }
-                repo
-            };
+            let repo = root.join("repo");
+            write_repo(&repo);
+            let scripts = repo.join("nix").join("scripts");
+            std::fs::create_dir_all(&scripts).unwrap();
+            for s in [
+                "check-winget-version.sh",
+                "check-herdr-app-version.sh",
+                "windows-pin-updates.sh",
+            ] {
+                std::fs::copy(
+                    bash::repo_file(&format!("nix/scripts/{s}")),
+                    scripts.join(s),
+                )
+                .unwrap();
+            }
             for d in ["fx/api", "fx/head", "wsl-home", "win-home", "tmp"] {
                 std::fs::create_dir_all(root.join(d)).unwrap();
             }
@@ -1787,39 +2862,13 @@ exit "${rc}"
             std::fs::write(f, text).unwrap();
         }
 
-        /// gh api の答え (`ep` は gh に渡す endpoint。default-contents・default-tags は既定)
-        fn api(&self, ep: &str, json: &str, rc: i32, err: &str) {
+        /// gh api の答え (`ep` は gh に渡す endpoint)
+        fn api(&self, ep: &str, json: &str) {
             let base = self
                 .fx()
                 .join("api")
                 .join(key(ep, &['/', '?', '=', '&', ':']));
-            let file = |ext: &str| PathBuf::from(format!("{}.{ext}", base.display()));
-            std::fs::write(file("json"), json).unwrap();
-            if rc != 0 {
-                std::fs::write(file("rc"), rc.to_string()).unwrap();
-            }
-            if !err.is_empty() {
-                std::fs::write(file("err"), err).unwrap();
-            }
-        }
-
-        fn contents(&self, name: &str, versions: &[&str]) {
-            self.api(
-                &format!("{CONTENTS}{}", manifest_dir(id_of(name))),
-                &dirs(versions).out[0],
-                0,
-                "",
-            );
-        }
-
-        fn tags(&self, name: &str, tags: &[&str]) {
-            let json: Vec<serde_json::Value> = tags.iter().map(|t| json!({"name": t})).collect();
-            self.api(
-                &format!("repos/herdrdev/{name}/tags?per_page=100"),
-                &serde_json::Value::Array(json).to_string(),
-                0,
-                "",
-            );
+            std::fs::write(format!("{}.json", base.display()), json).unwrap();
         }
 
         /// curl の答え (`txt` は応答の頭。空なら書かない)
@@ -1837,10 +2886,30 @@ exit "${rc}"
             }
         }
 
-        fn log(&self, side: &str) -> Vec<String> {
+        /// 200 と `published` の Last-Modified の答え (`redirect` なら前に 302)
+        fn head_at(&self, url: &str, published: i64, redirect: bool) {
+            let lead = if redirect {
+                "HTTP/1.1 302 Found\r\nlocation: x\r\n\r\n"
+            } else {
+                ""
+            };
+            self.head(
+                url,
+                &format!(
+                    "{lead}HTTP/2 200\r\nlast-modified: {}\r\n\r\n",
+                    http_date_of(published)
+                ),
+                0,
+                "",
+            );
+        }
+
+        /// 打った curl (WSL の側か runner の側)
+        fn curls(&self, side: &str) -> Vec<String> {
             std::fs::read_to_string(self.root.join(format!("{side}.log")))
                 .unwrap_or_default()
                 .lines()
+                .filter(|l| l.starts_with("curl "))
                 .map(str::to_string)
                 .collect()
         }
@@ -1851,8 +2920,74 @@ exit "${rc}"
             }
         }
 
-        /// WSL の check の口を流す (終了コードと、stdout の行と stderr の行)
+        /// 作り物の GitHub を、WSL の偽の gh が読む REST の答えのファイルにする (前の答えは消す): manifest のディレクトリの一覧、版の
+        /// ディレクトリを足した commit (載った時刻)、release の一覧 (30 件と 100 件)、tag
+        fn serve(&self, net: &Net) {
+            let api = self.fx().join("api");
+            let _ = std::fs::remove_dir_all(&api);
+            std::fs::create_dir_all(&api).unwrap();
+            for (dir, es) in &net.winget {
+                let items: Vec<Value> = es
+                    .iter()
+                    .map(|e| json!({"name": e.name, "path": format!("{dir}/{}", e.name), "type": if e.dir { "dir" } else { "file" }}))
+                    .collect();
+                self.api(
+                    &format!("{CONTENTS}{dir}"),
+                    &Value::Array(items).to_string(),
+                );
+                for e in es.iter().filter(|e| e.dir) {
+                    self.api(
+                        &format!(
+                            "repos/microsoft/winget-pkgs/commits?path={dir}/{}&per_page=100",
+                            e.name
+                        ),
+                        &json!([{"commit": {"committer": {"date": iso_utc(e.added)}}}]).to_string(),
+                    );
+                }
+            }
+            for (repo, rels) in &net.releases {
+                for n in [30, 100] {
+                    let items: Vec<Value> = rels
+                        .iter()
+                        .take(n)
+                        .map(|r| {
+                            json!({
+                                "tag_name": r.tag,
+                                "published_at": r.published.map(iso_utc),
+                                "draft": r.draft,
+                                "prerelease": false,
+                                "html_url": format!("https://github.com/{repo}/releases/tag/{}", r.tag),
+                                "assets": r.assets.iter().map(|a| json!({"name": a})).collect::<Vec<_>>(),
+                            })
+                        })
+                        .collect();
+                    self.api(
+                        &format!("repos/{repo}/releases?per_page={n}"),
+                        &Value::Array(items).to_string(),
+                    );
+                }
+            }
+            for (repo, tags) in &net.tags {
+                let items: Vec<Value> = tags.iter().map(|t| json!({"name": t})).collect();
+                self.api(
+                    &format!("repos/{repo}/tags?per_page=100"),
+                    &Value::Array(items).to_string(),
+                );
+            }
+        }
+
+        /// WSL の check の口を流す (終了コードと、stdout の行と stderr の行。打った gh と curl は wsl.log に足す)
         fn wsl(&self, script: &str, args: &[&str]) -> (i32, Vec<String>, Vec<String>) {
+            self.wsl_logged(script, args, "wsl")
+        }
+
+        /// WSL の script を流す (打った gh と curl は `<log>.log` に足す)
+        fn wsl_logged(
+            &self,
+            script: &str,
+            args: &[&str],
+            log: &str,
+        ) -> (i32, Vec<String>, Vec<String>) {
             let path = format!("{}:{}", self.fake_bin.display(), self.sys_bin.display());
             let o = Command::new(self.sys_bin.join("bash"))
                 .arg(self.repo.join("nix/scripts").join(script))
@@ -1861,7 +2996,8 @@ exit "${rc}"
                 .env("HOME", &self.wsl_home)
                 .env("PATH", path)
                 .env("FAKE_DIR", self.fx())
-                .env("FAKE_LOG", self.root.join("wsl.log"))
+                .env("FAKE_LOG", self.root.join(format!("{log}.log")))
+                .env("FAKE_OLD", http_date_of(ago(30)))
                 .env("TMPDIR", self.root.join("tmp"))
                 .env("LC_ALL", "C.UTF-8")
                 .stdin(Stdio::null())
@@ -1880,11 +3016,28 @@ exit "${rc}"
             )
         }
 
-        /// runner の側の外のコマンドの口 (偽の gh・curl を本物の口で打つ)
-        fn sys(&self, gh: bool) -> ParitySys {
-            ParitySys {
-                gh: gh.then(|| self.fake_bin.join("gh")),
-                curl: self.fake_bin.join("curl"),
+        /// 依存の更新の skill の口 (`windows-pin-updates.sh --candidates --json --grace 7 <名前>…`) の、名前ごとの (猶予 7 日の上げ先、
+        /// error が有るか)
+        fn candidates(&self, names: &[&str]) -> Vec<(Value, bool)> {
+            let mut args = vec!["--candidates", "--json", "--grace", "7"];
+            args.extend_from_slice(names);
+            // 打った curl を、check の口の突き合わせ (wsl.log) に混ぜない
+            let (rc, stdout, stderr) =
+                self.wsl_logged("windows-pin-updates.sh", &args, "candidates");
+            assert!(rc == 0 || rc == 2, "{rc}: {stderr:?}");
+            let v: Value = serde_json::from_str(&stdout.join("\n")).unwrap();
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| (i["targets"]["7"].clone(), !i["error"].is_null()))
+                .collect()
+        }
+
+        /// runner の `check_all` を、`net` の GraphQL の答えと偽の curl で流す (境目は今から 7 日前)
+        fn runner(&self, net: &Net, names: &[&'static str]) -> Vec<Result<Found, Trouble>> {
+            let sys = ParitySys {
+                net: net.clone(),
                 envs: vec![
                     ("PATH".into(), self.sys_bin.display().to_string()),
                     ("FAKE_DIR".into(), self.fx().display().to_string()),
@@ -1892,156 +3045,151 @@ exit "${rc}"
                         "FAKE_LOG".into(),
                         self.root.join("rn.log").display().to_string(),
                     ),
+                    ("FAKE_OLD".into(), http_date_of(ago(30))),
                     ("LC_ALL".into(), "C.UTF-8".into()),
                 ],
-            }
-        }
-
-        fn with_ctx<T>(
-            &self,
-            host: &str,
-            gh: bool,
-            f: impl FnOnce(&mut Ctx) -> T,
-        ) -> (T, Vec<String>) {
-            let sys = self.sys(gh);
-            let groups = Groups::embedded().unwrap();
-            let mut out = Vec::new();
-            let v = {
-                let mut ctx = Ctx {
-                    repo: self.repo.clone(),
-                    roots: Roots::from_home(&self.win_home),
-                    state_dir: self.root.join("state"),
-                    host: parse(host, Path::new("h.toml"), groups).unwrap(),
-                    sys: &sys,
-                    out: &mut out,
-                };
-                f(&mut ctx)
             };
+            let mut out = Vec::new();
+            let ctx = Ctx {
+                repo: self.repo.clone(),
+                roots: Roots::from_home(&self.win_home),
+                state_dir: self.root.join("state"),
+                host: parse("", Path::new("h.toml"), Groups::embedded().unwrap()).unwrap(),
+                sys: &sys,
+                out: &mut out,
+            };
+            let r = check_all(
+                &ctx,
+                Path::new(GH),
+                Some(&self.fake_bin.join("curl")),
+                names,
+                now() - GRACE,
+            );
             assert!(!self.root.join("state").exists());
-            (
-                v,
-                String::from_utf8(out)
-                    .unwrap()
-                    .lines()
-                    .map(str::to_string)
-                    .collect(),
-            )
+            r.into_iter().map(|(_, r)| r).collect()
         }
 
-        /// winget の 1 つの名前の口を両方で流して比べる
-        fn same_winget(&self, name: &str) {
-            self.reset_logs();
-            let (rc, stdout, stderr) = self.wsl("check-winget-version.sh", &["--json", name]);
-            let (found, _) = self.with_ctx("", true, |ctx| {
-                winget::check(
-                    ctx,
-                    &self.fake_bin.join("gh"),
-                    spec_of(name),
-                    std::time::Instant::now() + Duration::from_secs(LIMIT_SECS),
-                )
-            });
-            match found {
+        /// winget の 1 つの名前を両方で流して比べる (WSL は --json --dates)
+        fn same_winget(&self, net: &Net, name: &'static str) {
+            self.serve(net);
+            let (rc, stdout, stderr) =
+                self.wsl("check-winget-version.sh", &["--json", "--dates", name]);
+            let (target, error) = self.candidates(&[name]).remove(0);
+            match self.runner(net, &[name]).remove(0) {
                 Ok(f) => {
                     assert_eq!(rc, 0, "{name}: {stderr:?}");
-                    let v: serde_json::Value = serde_json::from_str(&stdout.join("\n")).unwrap();
+                    let v: Value = serde_json::from_str(&stdout.join("\n")).unwrap();
                     assert_eq!(v["title"], json!(f.title), "{name}");
                     assert_eq!(v["pinned"], json!(f.pinned), "{name}");
-                    let newer: Vec<(String, Option<String>)> = v["newer"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|n| {
-                            (
-                                n["version"].as_str().unwrap().to_string(),
-                                n["skipped"].as_str().map(str::to_string),
-                            )
-                        })
-                        .collect();
-                    let mine: Vec<(String, Option<String>)> = f
-                        .newer
-                        .into_iter()
-                        .map(|n| (n.version, n.skipped))
-                        .collect();
-                    assert_eq!(newer, mine, "{name}");
+                    assert_eq!(v["datesProblem"], Value::Null, "{name}");
+                    assert_eq!(wsl_newer(&v), runner_newer(&f), "{name}");
+                    // 依存の更新の skill の猶予 7 日の上げ先は、runner が知らせる版のいちばん新しいもの
+                    assert!(!error, "{name}");
+                    assert_eq!(target, json!(ripe_last(&f)), "{name}");
                 }
                 Err(trouble) => {
                     assert_eq!(rc, 2, "{name}: {stdout:?}");
                     assert_eq!(stderr, trouble, "{name}");
+                    assert!(error, "{name}");
                 }
             }
-            assert_eq!(self.log("wsl"), self.log("rn"), "{name}: 打った gh");
         }
 
-        /// herdr-app・herdr-core の口を両方で流して比べる
-        fn same_herdr(&self) {
+        /// herdr-app・herdr-core を両方で流して比べる。部品の出た日を確かめられなかったら、WSL の datesProblem が runner のわけの頭
+        fn same_herdr(&self, net: &Net) {
+            self.serve(net);
             self.reset_logs();
             let (rc, stdout, stderr) = self.wsl("check-herdr-app-version.sh", &["--json"]);
-            let (found, _) = self.with_ctx("", true, |ctx| {
-                herdr::check(
-                    ctx,
-                    &self.fake_bin.join("gh"),
-                    Some(&self.fake_bin.join("curl")),
-                    std::time::Instant::now() + Duration::from_secs(LIMIT_SECS),
-                )
-            });
-            match found {
-                Ok((app, core)) => {
-                    assert_eq!(rc, 0, "{stderr:?}");
-                    assert_eq!(stdout.len(), 2, "{stdout:?}");
-                    for (line, f) in stdout.iter().zip([app, core]) {
-                        let v: serde_json::Value = serde_json::from_str(line).unwrap();
-                        assert_eq!(v["title"], json!(f.title));
-                        assert_eq!(v["pinned"], json!(f.pinned));
-                        let newer: Vec<(String, Option<String>)> = v["newer"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|n| {
-                                (
-                                    n["version"].as_str().unwrap().to_string(),
-                                    n["skipped"].as_str().map(str::to_string),
-                                )
-                            })
-                            .collect();
-                        let mine: Vec<(String, Option<String>)> = f
-                            .newer
-                            .into_iter()
-                            .map(|n| (n.version, n.skipped))
-                            .collect();
-                        assert_eq!(newer, mine);
+            let found = self.runner(net, &["herdr-app", "herdr-core"]);
+            for ((target, error), f) in self
+                .candidates(&["herdr-app", "herdr-core"])
+                .iter()
+                .zip(&found)
+            {
+                match f {
+                    Ok(f) => {
+                        assert!(!error);
+                        assert_eq!(*target, json!(ripe_last(f)));
                     }
-                }
-                Err(trouble) => {
-                    assert_eq!(rc, 2, "{stdout:?}");
-                    assert_eq!(stderr, trouble);
+                    Err(_) => assert!(*error),
                 }
             }
-            assert_eq!(self.log("wsl"), self.log("rn"), "打った gh と curl");
+            if let Err(trouble) = &found[0]
+                && found[1].as_ref().err() == Some(trouble)
+                && rc == 2
+            {
+                // releases.json と見送りの一覧の誤りは、2 つとも同じ行
+                assert_eq!(&stderr, trouble);
+                return;
+            }
+            assert_eq!(rc, 0, "{stderr:?}");
+            assert_eq!(stdout.len(), 2, "{stdout:?}");
+            let mut dated = true;
+            for (line, f) in stdout.iter().zip(&found) {
+                let v: Value = serde_json::from_str(line).unwrap();
+                match f {
+                    Ok(f) => {
+                        assert_eq!(v["title"], json!(f.title));
+                        assert_eq!(v["pinned"], json!(f.pinned));
+                        assert_eq!(v["datesProblem"], Value::Null, "{line}");
+                        assert_eq!(wsl_newer(&v), runner_newer(f), "{line}");
+                    }
+                    Err(trouble) => {
+                        dated = false;
+                        let problem = v["datesProblem"]
+                            .as_str()
+                            .unwrap_or_else(|| panic!("{line}"));
+                        assert_eq!(
+                            trouble[0],
+                            format!("!! 出た日を確かめられなかった: {problem}"),
+                            "{line}"
+                        );
+                    }
+                }
+            }
+            // 出た日を確かめられなかった部品は、runner がそこで HEAD を打つのをやめる (WSL は残りも打つ) ので、打った curl は揃ったときだけ比べる
+            if dated {
+                assert_eq!(self.curls("wsl"), self.curls("rn"), "打った curl");
+            }
         }
     }
 
-    /// runner の側の口: 偽の gh・curl を本物の口で打つ (要るコマンドだけを並べた PATH で)
+    /// runner の側の口: GraphQL は作り物の GitHub が答え、curl は偽の curl を本物の口で打つ (要るコマンドだけを並べた PATH で)
     struct ParitySys {
-        gh: Option<PathBuf>,
-        curl: PathBuf,
+        net: Net,
         envs: Vec<(String, String)>,
     }
 
-    impl crate::process::Sys for ParitySys {
+    impl Sys for ParitySys {
         fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
+            let a = spec.args_lossy();
+            if a.len() == 4 && a[0] == "api" && a[1] == "graphql" {
+                let ans = self.net.graphql(&a[3]["query=".len()..]);
+                let mut output = Vec::new();
+                for l in &ans.out {
+                    on_line(l);
+                    output.push(l.clone());
+                }
+                for e in &ans.err {
+                    on_line(e);
+                    if !spec.stdout_only {
+                        output.push(e.clone());
+                    }
+                }
+                return RunResult {
+                    exit: ans.exit,
+                    output,
+                };
+            }
             let mut s = spec.clone().env_remove("GH_TOKEN");
             for (k, v) in &self.envs {
                 s = s.env(k, v);
             }
-            crate::process::RealSys.run(&s, on_line)
+            RealSys.run(&s, on_line)
         }
 
-        fn which(&self, name: &str) -> Option<PathBuf> {
-            match name {
-                "gh" => self.gh.clone(),
-                "curl" => Some(self.curl.clone()),
-                _ => None,
-            }
+        fn which(&self, _name: &str) -> Option<PathBuf> {
+            None
         }
 
         fn env(&self, _name: &str) -> Option<String> {
@@ -2049,106 +3197,137 @@ exit "${rc}"
         }
     }
 
-    /// winget の口: 新しい版・見送り・版の並び・Preview・ファイル・404・API の失敗・一覧でない応答・ps1 と見送りの一覧の誤り
+    /// 作り物の GitHub (どの名前も固定した版だけが 30 日前に出た)
+    fn base_net() -> Net {
+        World::new().net
+    }
+
+    /// winget の口: 新しい版と出てからの日数 (winget-pkgs に載った日・release の鍵と早い方の日・合う release の無い版)・見送り・版の並び・
+    /// Preview・ファイル・パッケージやディレクトリが無い・ps1 と見送りの一覧の誤り
     #[test]
     fn winget_matches_check_winget_version() {
-        let Some(p) = Pw::new(false) else { return };
+        let Some(p) = Pw::new() else { return };
+        let mut w = World::new();
         for s in SPECS {
-            p.contents(s.name, &[pinned_of(s.name)]);
+            p.same_winget(&w.net, s.name);
         }
-        for s in SPECS {
-            p.same_winget(s.name);
-        }
-        p.contents(
-            "claude-code",
-            &[
-                "2.2.0",
-                "2.1.318",
-                "Preview",
-                "2.1.1000",
-                "2.1.319",
-                "odd",
-                "file:2.1.320",
-                "2.1.317",
-            ],
-        );
-        p.contents(
-            "openssh",
-            &[
-                "10.1.0.0",
-                "9.8.3.0",
-                "10.1.0.1",
-                "10.2",
-                "10.1.0.0.1",
-                "010.1.0.1",
-            ],
-        );
-        p.contents(
+        // winget-pkgs に載った日で数える名前
+        w.add("ntn", "0.23.29", 10);
+        w.add("ntn", "0.23.30", 2);
+        w.add("ntn", "0.23.31", 8);
+        w.add("ntn", "0.23.32", 0);
+        w.set_entries(
             "tailscale",
-            &["1.104.5", "1.104.6", "0.98.0.0", "1.104.6.1", "1.104.10"],
+            entries(&["1.104.5", "0.98.0.0", "1.104.6.1", "file:x.yaml"]),
         );
-        p.contents("git", &["2.56.0.4", "2.56.1", "2.56.0.5", "2.57.0"]);
-        p.write("win/claude-code/skipped-versions.txt", "\u{feff}# 見送った版\r\n\r\n  2.1.319   試したら  設定が読めなかった \r\n2.1.319 後の行\r\n");
-        p.write(
+        w.add("tailscale", "1.104.10", 3);
+        w.set_entries(
+            "pwsh",
+            entries(&["7.6.9.0", "7.6.10.0", "7.7.0.0", "Preview", "7.7.1.0"]),
+        );
+        w.add("pwsh", "7.6.11.0", 9);
+        w.add("pwsh", "7.6.12.0", 1);
+        // release で数える名前: GitHub だけの版・合う release の無い版・同じ鍵の 2 つの release・asset の無い release・draft
+        for (v, days) in [("2.1.321", 20), ("2.1.322", 3), ("2.1.323", 9)] {
+            w.add("claude-code", v, days);
+        }
+        w.net
+            .winget
+            .get_mut(&manifest_dir(id_of("claude-code")))
+            .unwrap()
+            .extend(entries(&[
+                "2.1.325",
+                "2.2.0",
+                "Preview",
+                "odd",
+                "file:2.1.326",
+            ]));
+        let cc = w.net.releases.get_mut("anthropics/claude-code").unwrap();
+        cc.insert(0, rel_of("claude-code", "2.1.330", ago(1)));
+        cc.insert(
+            0,
+            Rel {
+                tag: "v2.2.0".into(),
+                published: None,
+                draft: true,
+                assets: Vec::new(),
+            },
+        );
+        w.write(
+            "win/claude-code/skipped-versions.txt",
+            "\u{feff}# 見送った版\r\n\r\n  2.1.322   試したら  設定が読めなかった \r\n2.1.322 後の行\r\n",
+        );
+        w.add("git", "2.56.0.5", 10);
+        w.add("git", "2.56.1", 2);
+        w.net
+            .winget
+            .get_mut(&manifest_dir(id_of("git")))
+            .unwrap()
+            .push(dir_ago("2.56.1.1", 9));
+        w.net
+            .releases
+            .get_mut("git-for-windows/git")
+            .unwrap()
+            .insert(
+                0,
+                Rel {
+                    tag: "v2.57.0-rc0.windows.1".into(),
+                    published: Some(ago(1)),
+                    draft: false,
+                    assets: Vec::new(),
+                },
+            );
+        w.add("openssh", "10.2.0.0", 3);
+        w.add("openssh", "10.3.0.0", 20);
+        let ssh = w.net.releases.get_mut("PowerShell/Win32-OpenSSH").unwrap();
+        // 同じ MSI の版の、後に出た release (早い方の日で数える)
+        ssh.insert(0, rel_of("openssh", "10.3.0.0", ago(1)));
+        ssh.insert(
+            0,
+            Rel {
+                tag: "v10.4.0.0p1-Preview".into(),
+                published: Some(ago(15)),
+                draft: false,
+                assets: vec!["OpenSSH-Win64.zip".into()],
+            },
+        );
+        w.net
+            .winget
+            .get_mut(&manifest_dir(id_of("openssh")))
+            .unwrap()
+            .push(dir_ago("10.4.0.0", 15));
+        w.add("gh", "2.104.0", 30);
+        w.add("gh", "2.105.0", 4);
+        w.write(
             "win/bootstrap/skipped-versions/git.txt",
-            "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.56.1 速すぎた\n",
+            "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.56.0.5 速すぎた\n",
         );
         // ps1 の行頭と = の前後の Unicode の空白 (C.UTF-8 の [[:space:]])
-        p.write(
+        w.write(
             "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
             "\u{3000}[string]$Version\u{2003}=\u{3000}'3.35.6300.0'\n\u{1680}$packageId = 'Google.JapaneseIME'\n",
         );
-        p.contents("google-japanese-input", &["3.35.6300.0", "3.35.6301.0"]);
-        for n in [
-            "claude-code",
-            "openssh",
-            "tailscale",
-            "git",
-            "google-japanese-input",
+        w.add("google-japanese-input", "3.35.6301.0", 12);
+        // テストの repo は World の repo なので、Pw の repo にも写す
+        for rel in [
+            "win/claude-code/skipped-versions.txt",
+            "win/bootstrap/skipped-versions/git.txt",
+            "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
         ] {
-            p.same_winget(n);
+            p.write(
+                rel,
+                std::fs::read(w.t.path().join("repo").join(rel)).unwrap(),
+            );
         }
-        // 確かめられない: 404・版のディレクトリが無い・Preview だけ・API の失敗 (stderr が空のときも)・一覧でない応答
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("ntn"))),
-            r#"{"message":"Not Found"}"#,
-            1,
-            "gh: Not Found (HTTP 404)\n",
-        );
-        p.contents("claude-code", &["file:x.yaml"]);
-        p.contents("pwsh", &["Preview"]);
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("openssh"))),
-            r#"{"message":"API rate limit exceeded"}"#,
-            1,
-            "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n  second\n",
-        );
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("gh"))),
-            "",
-            1,
-            "",
-        );
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("rustup"))),
-            "[1, 2]",
-            0,
-            "",
-        );
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("vs-buildtools"))),
-            &format!("[{}", "y".repeat(500)),
-            0,
-            "",
-        );
-        p.api(
-            &format!("{CONTENTS}{}", manifest_dir(id_of("google-japanese-input"))),
-            "",
-            0,
-            "",
-        );
         for s in SPECS {
-            p.same_winget(s.name);
+            p.same_winget(&w.net, s.name);
+        }
+        // パッケージが無い・版のディレクトリが無い (ファイルだけ・Preview だけ)
+        w.net.winget.remove(&manifest_dir(id_of("ntn")));
+        w.set_entries("rustup", entries(&["file:x.yaml"]));
+        w.set_entries("pwsh", entries(&["Preview"]));
+        for n in ["ntn", "rustup", "pwsh"] {
+            p.same_winget(&w.net, n);
         }
         // ps1 と見送りの一覧の誤り
         p.write("win/ntn/Install-Ntn.ps1", "$packageId = 'Notion.ntn'\n");
@@ -2173,21 +3352,29 @@ exit "${rc}"
                 &[("packageId", "Tailscale.Tailscale")],
             ),
         );
-        for s in SPECS {
-            p.same_winget(s.name);
+        for n in [
+            "ntn",
+            "claude-code",
+            "codex",
+            "openssh",
+            "gh",
+            "rustup",
+            "tailscale",
+        ] {
+            p.same_winget(&w.net, n);
         }
     }
 
-    /// herdr-app・herdr-core の口: 新しい版・見送り (HEAD を打たない)・404 (redirect の先も)・curl の失敗・tag を読めない・releases.json と見送りの一覧の誤り
+    /// herdr-app・herdr-core の口: 新しい版・見送り (HEAD を打たない)・404 (redirect の先も)・Last-Modified (redirect の先も) の日数・出た日を
+    /// 確かめられない・releases.json と見送りの一覧の誤り
     #[test]
     fn herdr_matches_check_herdr_app_version() {
-        let Some(p) = Pw::new(false) else { return };
-        p.tags("herdr-app", &["v0.1.15"]);
-        p.tags("herdr-core", &["v0.1.21"]);
-        p.same_herdr();
-        p.tags(
-            "herdr-app",
-            &[
+        let Some(p) = Pw::new() else { return };
+        let mut net = base_net();
+        p.same_herdr(&net);
+        net.tags.insert(
+            "herdrdev/herdr-app".into(),
+            [
                 "v0.1.15",
                 "v0.1.9",
                 "preview-20261101-abc",
@@ -2197,9 +3384,19 @@ exit "${rc}"
                 "v0.1.20",
                 "0.1.19",
                 "v0.1.21-rc1",
-            ],
+                "v0.1.22",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         );
-        p.tags("herdr-core", &["v0.1.21", "v0.1.22", "v0.1.23"]);
+        net.tags.insert(
+            "herdrdev/herdr-core".into(),
+            ["v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
         p.head(&artifact_url("app", "0.1.16"), "HTTP/2 404\r\n\r\n", 0, "");
         p.head(
             &artifact_url("app", "0.1.17"),
@@ -2207,40 +3404,31 @@ exit "${rc}"
             0,
             "",
         );
-        p.head(
-            &artifact_url("app", "0.1.18"),
-            "",
-            6,
-            "curl: (6) Could not resolve host: releases.herdr.dev\n",
-        );
-        p.head(&artifact_url("core", "0.1.22"), "HTTP/2 500\r\n\r\n", 0, "");
+        p.head_at(&artifact_url("app", "0.1.18"), ago(2), false);
+        p.head_at(&artifact_url("app", "0.1.22"), ago(9), true);
+        p.head_at(&artifact_url("core", "0.1.22"), ago(12), false);
         p.write(
             herdr::SKIPPED_REL,
             "# 見送った版\n\u{3000}\n\u{2028}# 注釈\napp 0.1.20 窓が開かなかった\ncore 0.1.23 一つ目\ncore 0.1.23 後の理由\n",
         );
-        p.same_herdr();
-        // core の tag を読めない: app の curl の stderr と gh の stderr が先に来る
-        p.api(
-            "repos/herdrdev/herdr-core/tags?per_page=100",
-            "{}",
-            1,
-            "gh: Bad credentials (HTTP 401)\n",
+        p.same_herdr(&net);
+        // 出た日を確かめられない (5xx・つながらない・Last-Modified が無い)
+        p.head(&artifact_url("core", "0.1.24"), "HTTP/2 500\r\n\r\n", 0, "");
+        p.same_herdr(&net);
+        p.head(
+            &artifact_url("core", "0.1.24"),
+            "",
+            6,
+            "curl: (6) Could not resolve host: releases.herdr.dev\n",
         );
-        p.same_herdr();
-        p.api(
-            "repos/herdrdev/herdr-app/tags?per_page=100",
-            r#"{"message":"Not Found"}"#,
-            1,
-            "gh: Not Found (HTTP 404)\n",
-        );
-        p.same_herdr();
+        p.same_herdr(&net);
+        p.head(&artifact_url("app", "0.1.18"), "HTTP/2 200\r\n\r\n", 0, "");
+        p.same_herdr(&net);
         // releases.json と見送りの一覧の誤り
-        p.tags("herdr-app", &["v0.1.15"]);
-        p.tags("herdr-core", &["v0.1.21"]);
         p.write(herdr::SKIPPED_REL, "app 0.1.16\n");
-        p.same_herdr();
+        p.same_herdr(&net);
         p.write(herdr::SKIPPED_REL, "both 0.1.16 x\n");
-        p.same_herdr();
+        p.same_herdr(&net);
         std::fs::remove_file(p.repo.join(herdr::SKIPPED_REL)).unwrap();
         // sha256 の誤りは 1 つだけにする (2 つ以上の並びは bash の連想配列の鍵の順で、bash の版によって変わりうる。並びは単体の試験で見る)
         p.write(
@@ -2250,14 +3438,35 @@ exit "${rc}"
                             "sha256": {"linux-aarch64": "b".repeat(64), "linux-x86_64": "c".repeat(64), "windows-x86_64": "d".repeat(64)}}})
             .to_string(),
         );
-        p.same_herdr();
+        p.same_herdr(&net);
         p.write(herdr::RELEASES_REL, "[1]");
-        p.same_herdr();
+        p.same_herdr(&net);
         p.write(
             herdr::RELEASES_REL,
             releases_json("0.1.15", "0.1.21", "\"2\""),
         );
-        p.same_herdr();
+        p.same_herdr(&net);
+    }
+
+    /// HTTP の日時の読み方は、WSL の `date -d` と同じ時刻になる (偽の curl が書く Last-Modified の形)
+    #[test]
+    fn http_date_matches_date_d() {
+        if !bash::available() {
+            return;
+        }
+        for t in [0, 951_782_400, 1_794_452_645, now(), ago(7)] {
+            let s = http_date_of(t);
+            let o = Command::new("date")
+                .arg("-d")
+                .arg(&s)
+                .arg("+%s")
+                .env("LC_ALL", "C")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let want: i64 = String::from_utf8(o.stdout).unwrap().trim().parse().unwrap();
+            assert_eq!(http_date(&s), Some(want), "{s}");
+        }
     }
 
     /// is_space は、C.UTF-8 の bash の `[[:space:]]` (正規表現と glob) と同じ字を空白と読む (Unicode の空白とその近くの字で比べる)

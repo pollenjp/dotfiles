@@ -1,17 +1,14 @@
-//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy と、bootstrap の git・gh・pwsh・
-//! vs-buildtools・rustup) の、
-//! 固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` (出た日を引かない形。setup が使うもの) を写した: ps1 から固定した版と
-//! パッケージ ID を、隣の見送りの一覧から見送った版を読み、winget-pkgs の manifest のディレクトリの一覧 (`gh api repos/microsoft/winget-pkgs/contents/…`)
-//! の版のうち固定した版より新しいものを、古い順に出す。確かめられなければ、WSL の口が stderr に出す行を返す (文も同じ)。
+//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・orca と、bootstrap の
+//! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
+//! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
+//! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
+//! 確かめられなければ、WSL の口が stderr に出す行を返す (文も同じ)。
 
 use super::{
-    Found, Newer, Trouble, cannot_check, is_space, newer_than, read_fields, read_lines, remaining,
-    run_split, timed_out, version_cmp, version_form,
+    Age, Found, Newer, Trouble, cannot_check, is_space, newer_than, read_fields, read_lines,
+    version_cmp, version_form,
 };
 use crate::context::Ctx;
-use crate::process::{CommandSpec, Exit};
-use std::path::Path;
-use std::time::Instant;
 
 /// 名前ごとに違うもの (WSL の check-winget-version.sh の `case ${name}` の写し。試験が script の字と比べる)。
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +33,70 @@ pub struct WingetSpec {
     pub nested_dirs: &'static [&'static str],
     /// 候補の線 (WSL の series_re。`^7\.6\.` を `7.6.` の頭の字にしたもの)。Some なら、この字で始まる版だけを読む (線の外の版は新しい版に数えない)
     pub series: Option<&'static str>,
+    /// 出た日 (猶予を数える起点) の取り方 (WSL の dates_from)
+    pub dates: Dates,
+}
+
+/// 出た日の取り方 (WSL の check-winget-version.sh の dates_from と、その release の読み方)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dates {
+    /// winget-pkgs に載った日 (`dates_from=winget`)。猶予の境目の commit の木に版のディレクトリがあれば、載ってから猶予の日数以上
+    Winget,
+    /// GitHub の release が出た日 (`dates_from=github`)。repo (`releases_repo`)・新しく作った順に読む件数 (`releases_per_page`)・release
+    /// から winget の版の形の鍵を出す読み方 (`release_key`)
+    Release {
+        repo: &'static str,
+        first: u32,
+        key: ReleaseKey,
+    },
+}
+
+/// release から winget の版の形の鍵を出す読み方 (WSL の release_key の jq の式)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseKey {
+    /// tag が `v<X.Y.Z>` (claude-code・gh)。鍵は v の後ろ
+    VTag,
+    /// tag が `v<X.Y.Z>.windows.<N>` (git)。鍵は N が 1 なら `X.Y.Z`、ほかは `X.Y.Z.N`
+    GitForWindows,
+    /// asset の `OpenSSH-Win64-v<版>.msi` (openssh。tag の形が揃っていない)。鍵は初めに合う asset の版
+    OpenSshMsi,
+}
+
+impl ReleaseKey {
+    /// 鍵を出すのに asset の名前が要るか
+    pub fn needs_assets(self) -> bool {
+        self == ReleaseKey::OpenSshMsi
+    }
+
+    /// release の鍵 (読めなければ None。WSL は空の鍵の release を数えない)
+    pub fn key(self, tag: &str, assets: &[String]) -> Option<String> {
+        match self {
+            ReleaseKey::VTag => tag
+                .strip_prefix('v')
+                .filter(|v| version_form(v, PARTS_3))
+                .map(str::to_string),
+            ReleaseKey::GitForWindows => {
+                let (v, n) = tag.strip_prefix('v')?.split_once(".windows.")?;
+                if !version_form(v, PARTS_3)
+                    || n.is_empty()
+                    || !n.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                Some(if n == "1" {
+                    v.to_string()
+                } else {
+                    format!("{v}.{n}")
+                })
+            }
+            ReleaseKey::OpenSshMsi => assets.iter().find_map(|a| {
+                a.strip_prefix("OpenSSH-Win64-v")?
+                    .strip_suffix(".msi")
+                    .filter(|v| version_form(v, PARTS_2_TO_4))
+                    .map(str::to_string)
+            }),
+        }
+    }
 }
 
 /// 版の形 `^[0-9]+(\.[0-9]+){1,3}$`
@@ -60,6 +121,11 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "10.1.0.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Release {
+            repo: "PowerShell/Win32-OpenSSH",
+            first: 30,
+            key: ReleaseKey::OpenSshMsi,
+        },
     },
     WingetSpec {
         name: "google-japanese-input",
@@ -73,6 +139,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "3.35.6300.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "ntn",
@@ -86,6 +153,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "0.23.28",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "claude-code",
@@ -99,6 +167,12 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "2.1.318",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Release {
+            repo: "anthropics/claude-code",
+            // 1 日に 1 つほど出るので、30 件では 1 か月ほどしか遡れない (WSL の releases_per_page)
+            first: 100,
+            key: ReleaseKey::VTag,
+        },
     },
     WingetSpec {
         name: "tailscale",
@@ -112,6 +186,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.104.5",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "ghq",
@@ -125,6 +200,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.12.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "fzf",
@@ -138,6 +214,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "0.75.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "starship",
@@ -151,6 +228,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.27.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "codex",
@@ -164,6 +242,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "0.170.0",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "agy",
@@ -177,6 +256,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.5.14",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "thorium",
@@ -190,6 +270,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "3.5.1",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "orca",
@@ -203,6 +284,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.4.286",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "git",
@@ -216,6 +298,11 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "2.56.0.4",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Release {
+            repo: "git-for-windows/git",
+            first: 30,
+            key: ReleaseKey::GitForWindows,
+        },
     },
     WingetSpec {
         name: "gh",
@@ -229,6 +316,11 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "2.103.3",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Release {
+            repo: "cli/cli",
+            first: 30,
+            key: ReleaseKey::VTag,
+        },
     },
     WingetSpec {
         name: "pwsh",
@@ -244,6 +336,7 @@ pub const SPECS: &[WingetSpec] = &[
         // bootstrap が入れる 7.6 (LTS) は、管理者の PC の MSIX (Microsoft.PowerShell-LTS) も管理者でない PC の MSI も 7.7 (MSI が無く、MSIX は
         // 別の package) へ上がらないので、7.6 の線の版だけを読む
         series: Some("7.6."),
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "vs-buildtools",
@@ -257,6 +350,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "17.14.44",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
     WingetSpec {
         name: "rustup",
@@ -270,6 +364,7 @@ pub const SPECS: &[WingetSpec] = &[
         version_example: "1.29.3",
         nested_dirs: &[],
         series: None,
+        dates: Dates::Winget,
     },
 ];
 
@@ -410,85 +505,45 @@ pub fn manifest_dir(id: &str) -> String {
     format!("manifests/{initial}/{}", id.replace('.', "/"))
 }
 
-/// contents の応答から、ディレクトリの名前を jq の `-r` の出力の行で出す (WSL の
-/// `if type == "array" then .[] | select(.type == "dir") | .name else error(…) end`)。JSON の値が続けて並べば、jq と同じく順に読む。
-/// 一覧でない・読めなければ None。
-fn dir_names(body: &str) -> Option<Vec<String>> {
-    use serde_json::Value;
-    let mut out = String::new();
-    for v in serde_json::Deserializer::from_str(body).into_iter::<Value>() {
-        let Value::Array(items) = v.ok()? else {
-            return None;
-        };
-        for e in items {
-            match e {
-                Value::Object(o) => {
-                    if o.get("type") == Some(&Value::String("dir".to_string())) {
-                        match o.get("name") {
-                            Some(Value::String(s)) => out.push_str(s),
-                            Some(other) => out.push_str(&other.to_string()),
-                            None => out.push_str("null"),
-                        }
-                        out.push('\n');
-                    }
-                }
-                // null の .type は null (dir でない)。ほかの型の .type は jq のエラー
-                Value::Null => {}
-                _ => return None,
-            }
-        }
-    }
-    Some(read_lines(&out).into_iter().map(str::to_string).collect())
+/// repo のファイルから読んだもの (固定した版・パッケージ ID・見送りの一覧)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Local {
+    pub pinned: String,
+    pub id: String,
+    pub skipped: Vec<(String, String)>,
 }
 
-/// 固定した版より新しい winget の版を確かめる (WSL の `check-winget-version.sh --json <名前>`)。
-pub fn check(ctx: &Ctx, gh: &Path, spec: &WingetSpec, deadline: Instant) -> Result<Found, Trouble> {
+/// ps1 と見送りの一覧を読む (WSL と同じ順: ps1、見送りの一覧。ネットワークを使わない)
+pub fn read_local(ctx: &Ctx, spec: &WingetSpec) -> Result<Local, Trouble> {
     let (pinned, id) = read_pins(ctx, spec)?;
-    let dir = manifest_dir(&id);
-    let api = format!("repos/microsoft/winget-pkgs/contents/{dir}");
     let skipped = read_skipped(ctx, spec)?;
-    let Some(limit) = remaining(deadline) else {
-        return Err(timed_out(&[]));
-    };
-    let r = run_split(
-        ctx,
-        CommandSpec::new(gh).arg("api").arg(&api).timeout(limit),
-    );
+    Ok(Local {
+        pinned,
+        id,
+        skipped,
+    })
+}
+
+/// winget-pkgs の manifest のディレクトリの中のディレクトリの名前 (`listing`。ディレクトリが無ければ None) から、固定した版より新しい版を
+/// 古い順に出す (WSL の `check-winget-version.sh --json <名前>` の newer。見送った版も理由つきで入れる。出た日 (`age`) は呼ぶ側が入れる)。
+pub fn newer(
+    spec: &WingetSpec,
+    local: &Local,
+    listing: Option<Vec<String>>,
+) -> Result<Vec<Newer>, Trouble> {
+    let dir = manifest_dir(&local.id);
     let gone = |why: &str| {
         cannot_check(
-            &format!("{id} が winget-pkgs に無い ({why})。新しい版を出せない"),
+            &format!(
+                "{} が winget-pkgs に無い ({why})。新しい版を出せない",
+                local.id
+            ),
             &[],
         )
     };
-    match &r.exit {
-        Exit::Code(0) => {}
-        Exit::TimedOut => return Err(timed_out(&[])),
-        Exit::SpawnFailed(e) => {
-            return Err(cannot_check(
-                &format!("winget-pkgs の {dir} を読めませんでした (gh api {api}):"),
-                &[&format!("gh を起こせなかった: {e}")],
-            ));
-        }
-        _ => {
-            // 404 はパッケージごと外されたとき。ほかの失敗は確かめられない
-            if r.err.iter().any(|l| l.contains("HTTP 404")) {
-                return Err(gone(&format!("{dir} が無い")));
-            }
-            return Err(cannot_check(
-                &format!("winget-pkgs の {dir} を読めませんでした (gh api {api}):"),
-                &[&r.err.join("\n")],
-            ));
-        }
-    }
-    let body = r.out.join("\n");
-    let Some(names) = dir_names(&body) else {
-        // WSL は応答の頭の 300 バイトを添える (`head -c 300`)
-        let bytes = body.as_bytes();
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(300)]);
-        return Err(cannot_check(
-            "winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない):",
-            &[head.trim_end_matches('\n')],
-        ));
+    // ディレクトリが無いのは、パッケージごと外されたとき
+    let Some(names) = listing else {
+        return Err(gone(&format!("{dir} が無い")));
     };
     // ID の続く別のパッケージのディレクトリは、版でもこのパッケージの中身でもないので除く
     let names: Vec<String> = names
@@ -505,21 +560,27 @@ pub fn check(ctx: &Ctx, gh: &Path, spec: &WingetSpec, deadline: Instant) -> Resu
         .filter(|n| spec.series.is_none_or(|prefix| n.starts_with(prefix)))
         .collect();
     versions.sort_by(|a, b| version_cmp(a, b));
-    let newer = versions
+    Ok(versions
         .into_iter()
-        .filter(|v| !v.is_empty() && newer_than(v, &pinned))
+        .filter(|v| !v.is_empty() && newer_than(v, &local.pinned))
         .map(|v| Newer {
             version: v.clone(),
             // 見送りの一覧の初めの行 (WSL の skip_reason)
-            skipped: skipped
+            skipped: local
+                .skipped
                 .iter()
                 .find(|(s, _)| s == v)
                 .map(|(_, reason)| reason.clone()),
+            age: Age::Unknown,
         })
-        .collect();
-    Ok(Found {
+        .collect())
+}
+
+/// 固定した版より新しい版を、題と固定した版と一緒に返す (呼ぶ側が `newer` の `age` を入れてから知らせる)
+pub fn found(spec: &WingetSpec, local: &Local, newer: Vec<Newer>) -> Found {
+    Found {
         title: spec.title.to_string(),
-        pinned,
+        pinned: local.pinned.clone(),
         newer,
-    })
+    }
 }

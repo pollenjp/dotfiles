@@ -25,7 +25,8 @@ name: win-runner
 # skill と共通指示の @host を決めるホストの値 (nix/home/options.nix の dotfiles.onePassword.enable と、グループの既定の nix/lib/groups.nix。
 # Linux の CI で runner の Host::of と突き合わせる)・
 # 固定した版より新しい版の知らせの口
-# (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh。pin-updates を Linux の CI で突き合わせ、本物の releases.json・見送りの一覧でも流す)・
+# (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh。pin-updates を Linux の CI で突き合わせ、本物の releases.json・見送りの一覧でも流す。
+# 猶予の日数の数え方を、依存の更新の skill の候補を出す windows-pin-updates.sh の字と比べる)・
 # agent-selector の crate (nix/pkgs/agent-selector。runner の手順 agent-selector が Windows で作る。Windows の既定のアカウントと使えない名前を
 # 突き合わせる。crate 自身の clippy と test も Windows でここが流す。Linux は nix の checks の agent-selector-test・agent-selector-lint) を
 # 読むので、それらを変えた PR でも流す。pjp-ghq-pull の crate (nix/pkgs/pjp-ghq-pull。runner の手順 pjp-ghq-pull が Release から置く) の
@@ -65,6 +66,7 @@ on:
       - "nix/pkgs/pjp-google-ime/**"
       - "nix/scripts/check-winget-version.sh"
       - "nix/scripts/check-herdr-app-version.sh"
+      - "nix/scripts/windows-pin-updates.sh"
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
@@ -104,6 +106,7 @@ on:
       - "nix/pkgs/pjp-google-ime/**"
       - "nix/scripts/check-winget-version.sh"
       - "nix/scripts/check-herdr-app-version.sh"
+      - "nix/scripts/windows-pin-updates.sh"
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
