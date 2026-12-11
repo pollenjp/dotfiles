@@ -6,7 +6,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use common::{Sandbox, TEMPLATES, link_dir, rel_path, stderr, stdout};
+use common::{Sandbox, TEMPLATES, link_dir, rel_path, stderr, stdout, template_of};
+use pjp_hc_hub::flavor::Flavor;
 
 struct T {
     sb: Sandbox,
@@ -636,6 +637,114 @@ fn stops_on_a_file() {
     t.assert_stopped(&t.init(&[]), &["ディレクトリでない"]);
 }
 
+// ---- Orca のハブ (--flavor orca)
+
+#[test]
+fn orca_flavor_makes_home_o_with_its_templates() {
+    let t = T::new("orca-from-nothing");
+    let o = t.sb.home.join("o");
+    let out = t.made(&["--flavor", "orca"]);
+    for (rel, _) in TEMPLATES {
+        assert_eq!(
+            std::fs::read(rel_path(&o, rel)).unwrap(),
+            template_of(&t.sb.home, Flavor::Orca, rel),
+            "{rel}"
+        );
+    }
+    assert_eq!(t.row_name(&o), "~/o");
+    assert_eq!(t.config(&o, "pjp.hub.skill"), "pjp-orca-hub");
+    assert_eq!(t.commits(&o), 1);
+    assert_eq!(t.ls_files(&o), sorted_templates());
+    assert!(
+        stdout(&out).contains("git config pjp.hub.skill = pjp-orca-hub を付けた"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(!t.hub.exists(), "~/h は作らない");
+    // Orca のハブの hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    let v = settings_of(&o);
+    let hooks: Vec<&String> = v["hooks"].as_object().unwrap().keys().collect();
+    assert_eq!(hooks, ["PreToolUse"], "{v}");
+    // AGENTS.md の Windows のハブの場所は、Windows ではハブの場所、ほかの OS では印のまま
+    let agents = std::fs::read_to_string(o.join("AGENTS.md")).unwrap();
+    let want = if cfg!(windows) {
+        s(&o)
+    } else {
+        r"%USERPROFILE%\o".to_owned()
+    };
+    assert!(agents.contains(&format!("`{want}`")), "{agents}");
+    // 場所を渡して打ち直しても差は無い。check も 0
+    let again = t.made(&["--flavor=orca", "--dir", &s(&o)]);
+    assert!(stdout(&again).contains("差は無い"), "{}", stdout(&again));
+    let check = t.run(&["check", "--flavor", "orca"], None);
+    assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
+}
+
+#[test]
+fn orca_flavor_with_a_dir_writes_that_dir() {
+    // 雛形を試す一時ディレクトリ (pjp hub init --flavor orca --dir <一時ディレクトリ>)。行の名前はそのディレクトリの字
+    let t = T::new("orca-dir");
+    let d = t.sb.root.join("try-o");
+    t.made(&["--flavor", "orca", "--dir", &s(&d)]);
+    assert_eq!(t.row_name(&d), s(&d));
+    assert_eq!(t.config(&d, "pjp.hub.skill"), "pjp-orca-hub");
+    let agents = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
+    if cfg!(windows) {
+        assert!(agents.contains(&format!("`{}`", s(&d))), "{agents}");
+    }
+    assert!(!t.sb.home.join("o").exists());
+}
+
+#[test]
+fn flavors_do_not_take_over_each_others_hub() {
+    let t = T::new("orca-foreign");
+    let o = t.sb.home.join("o");
+    t.made(&[]);
+    t.made(&["--flavor", "orca"]);
+    // ~/h に --flavor orca・~/o に hc を打つと、何も書かずに止まり、正しい --flavor を添える
+    t.assert_stopped(
+        &t.init(&["--flavor", "orca", "--dir", &s(&t.hub)]),
+        &[
+            "pjp-hc-hub のハブ",
+            "--flavor hc",
+            "pjp-orca-hub の雛形を書くので",
+        ],
+    );
+    t.assert_stopped(
+        &t.init(&["--dir", &s(&o)]),
+        &["pjp-orca-hub のハブ", "Orca のハブなら --flavor orca"],
+    );
+    // check も止まると出す (dotfiles の runner が init を打たない印)
+    let out = t.run(&["check", "--dir", &s(&o)], None);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    let o_out = stdout(&out);
+    assert!(
+        o_out.contains("--flavor orca") && o_out.contains("このままでは pjp hub init は止まる"),
+        "{o_out}"
+    );
+    assert_eq!(t.commits(&t.hub), 1);
+    assert_eq!(t.commits(&o), 1);
+    assert_eq!(t.config(&t.hub, "pjp.hub.skill"), "pjp-hc-hub");
+    assert_eq!(t.config(&o, "pjp.hub.skill"), "pjp-orca-hub");
+}
+
+#[test]
+fn old_herdr_hub_hint_follows_the_flavor() {
+    let t = T::new("orca-old-herdr");
+    let o = t.sb.home.join("o");
+    t.sb.init_repo(&o, true, None);
+    t.git(&o, &["config", "pjp.devtracker.repo", "~/o"]);
+    t.assert_stopped(
+        &t.init(&["--flavor", "orca"]),
+        &[
+            "旧 herdr のハブ",
+            "Orca のハブにするなら",
+            "pjp.hub.skill pjp-orca-hub を付けて打ち直す",
+        ],
+    );
+    assert_eq!(t.commits(&o), 1);
+}
+
 // ---- 引数
 
 #[test]
@@ -644,6 +753,8 @@ fn usage() {
     for args in [
         &["init", "--bogus"][..],
         &["init", "--dir"],
+        &["init", "--flavor", "t3"],
+        &["check", "--flavor"],
         &["nope"],
         &["hello", "x"],
     ] {

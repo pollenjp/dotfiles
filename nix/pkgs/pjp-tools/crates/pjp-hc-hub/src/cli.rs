@@ -6,17 +6,22 @@ use std::process::ExitCode;
 
 use pjp_core::exit;
 
+use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
 use crate::{bake, hello, init, panel};
 
 const USAGE: &str = "\
-pjp hub — herdr-app と hc のハブ (pjp-hc-hub) の道具
+pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub) の道具
 
 使い方:
-  pjp hub init [--dir DIR] [--check]   DIR (既定は ~/h) をハブにする。打ち直すと雛形との差だけを直す
-  pjp hub check [--dir DIR]            書かずに雛形との差を出す (差があれば終了コード 1)。init --check と同じ
+  pjp hub init [--dir DIR] [--flavor hc|orca] [--check]
+                                       DIR をハブにする。打ち直すと雛形との差だけを直す。--flavor はハブの種類で、hc (既定) は
+                                       herdr-app と hc のハブ (DIR の既定は ~/h)、orca は Orca のハブ (DIR の既定は ~/o)
+  pjp hub check [--dir DIR] [--flavor hc|orca]
+                                       書かずに雛形との差を出す (差があれば終了コード 1)。init --check と同じ
   pjp hub guard                        Claude Code / Antigravity / Codex CLI の PreToolUse の hook (stdin の JSON を読む。ハブの .claude/settings.json・.agents/hooks.json・.codex/hooks.json が登録する)
-  pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。足し分があれば見回り役も)
+  pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。足し分があれば見回り役も。
+                                       Orca の会話では Orca の worktree・Orca・Orca の repo の登録)
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
@@ -36,11 +41,15 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub) の道具
 
 hello は、T3 Code の会話 (env に HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある) では、この端末の代わりに T3 のスレッド・
 T3 のリンク (子のスレッドを立てる先。T3CODE_CLI_PATH の t3 environment list)・T3 の設定 (~/.claude/t3/ のファイルと
-T3 の Launch arguments) を見る。
+T3 の Launch arguments) を見る。Orca の会話 (env に HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある。T3 Code の env より先に
+見る) では、この端末と hc の machine の代わりに Orca の worktree (orca worktree current)・Orca (orca status)・Orca の repo の
+登録 (orca repo list に Orca のハブがあるか) を見る。
 
-init は git init・決まりのファイル 6 つ (AGENTS.md・CLAUDE.md・.claude/settings.json・.agents/hooks.json・.codex/hooks.json・.gitignore)・
-git config pjp.devtracker.repo と pjp.hub.skill・署名しない commit をする。別の repo の中・remote を持つ repo・
-ハブの worktree・ほかの skill のハブ・まだハブでないのに雛形の外のものがある場所では、何も書かずに止まる (終了コード 1)。
+init は git init・決まりのファイル 6 つ (AGENTS.md・CLAUDE.md・.claude/settings.json・.agents/hooks.json・.codex/hooks.json・.gitignore。
+中身はハブの種類ごと。Orca のハブの hook は guard だけ)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
+pjp.hub.skill (pjp-hc-hub か pjp-orca-hub)・署名しない commit をする。別の repo の中・remote を持つ repo・
+ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
+場所では、何も書かずに止まる (終了コード 1)。
 
 bake は節の src の図を HOME (既定は HERDR_APP_HOME → XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の
 pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、図と同じ名前で DIR に書く (panel の図は
@@ -94,7 +103,11 @@ fn usage_error(prog: &str, message: &str) -> ExitCode {
 
 /// `init` / `check` の引数。None は --help を出したとき。
 fn parse_init(args: &[OsString], check: bool) -> Result<Option<init::Options>, String> {
-    let mut opts = init::Options { dir: None, check };
+    let mut opts = init::Options {
+        dir: None,
+        flavor: Flavor::default(),
+        check,
+    };
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -108,6 +121,15 @@ fn parse_init(args: &[OsString], check: bool) -> Result<Option<init::Options>, S
             Some(s) if s.starts_with("--dir=") => {
                 opts.dir = Some(OsString::from(&s["--dir=".len()..]));
             }
+            Some("--flavor") => {
+                let v = args.get(i + 1).and_then(|v| v.to_str()).unwrap_or("");
+                opts.flavor = flavor_of(v)?;
+                i += 2;
+                continue;
+            }
+            Some(s) if s.starts_with("--flavor=") => {
+                opts.flavor = flavor_of(&s["--flavor=".len()..])?;
+            }
             Some("--check") => opts.check = true,
             Some("-h" | "--help") => return Ok(None),
             _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
@@ -118,6 +140,17 @@ fn parse_init(args: &[OsString], check: bool) -> Result<Option<init::Options>, S
         return Err("--dir に DIR を渡す".to_owned());
     }
     Ok(Some(opts))
+}
+
+/// `--flavor` の値。
+fn flavor_of(name: &str) -> Result<Flavor, String> {
+    Flavor::from_name(name).ok_or_else(|| {
+        let names: Vec<&str> = Flavor::ALL.iter().map(|f| f.name()).collect();
+        format!(
+            "--flavor に {} のどれかを渡す (渡したのは {name:?})",
+            names.join("・")
+        )
+    })
 }
 
 fn init_command(prog: &str, args: &[OsString], check: bool) -> ExitCode {
@@ -372,26 +405,36 @@ mod tests {
 
     #[test]
     fn parse_init_args() {
+        let opts = |dir: Option<&str>, flavor: Flavor, check: bool| {
+            Some(init::Options {
+                dir: dir.map(Into::into),
+                flavor,
+                check,
+            })
+        };
         assert_eq!(
             parse_init(&argv(&[]), false).unwrap(),
-            Some(init::Options {
-                dir: None,
-                check: false
-            })
+            opts(None, Flavor::Hc, false)
         );
         assert_eq!(
             parse_init(&argv(&["--dir", "x", "--check"]), false).unwrap(),
-            Some(init::Options {
-                dir: Some("x".into()),
-                check: true
-            })
+            opts(Some("x"), Flavor::Hc, true)
         );
         assert_eq!(
             parse_init(&argv(&["--dir=~/h"]), true).unwrap(),
-            Some(init::Options {
-                dir: Some("~/h".into()),
-                check: true
-            })
+            opts(Some("~/h"), Flavor::Hc, true)
+        );
+        assert_eq!(
+            parse_init(&argv(&["--flavor", "orca"]), false).unwrap(),
+            opts(None, Flavor::Orca, false)
+        );
+        assert_eq!(
+            parse_init(&argv(&["--dir", "~/o", "--flavor=orca"]), true).unwrap(),
+            opts(Some("~/o"), Flavor::Orca, true)
+        );
+        assert_eq!(
+            parse_init(&argv(&["--flavor", "hc"]), false).unwrap(),
+            opts(None, Flavor::Hc, false)
         );
         assert_eq!(parse_init(&argv(&["-h"]), false).unwrap(), None);
         for bad in [
@@ -400,9 +443,15 @@ mod tests {
             &["--dir", ""],
             &["--bogus"],
             &["x"],
+            &["--flavor"],
+            &["--flavor", "t3"],
+            &["--flavor="],
+            &["--flavor", "Orca"],
         ] {
             assert!(parse_init(&argv(bad), false).is_err(), "{bad:?}");
         }
+        let e = parse_init(&argv(&["--flavor", "t3"]), false).unwrap_err();
+        assert!(e.contains("hc・orca") && e.contains("\"t3\""), "{e}");
     }
 
     #[test]

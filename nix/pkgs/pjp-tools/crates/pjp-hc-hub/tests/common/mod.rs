@@ -38,8 +38,9 @@ impl Sandbox {
     }
 
     /// 偽のホームと、手元の git の設定・Claude Code が env で足す設定 (GIT_CONFIG_COUNT など) に左右されない env。
-    /// 会話の形を決める env (hc の `HC_TERMINAL_ID`、T3 Code の `T3CODE_THREAD_ID`・`T3CODE_HOME`・`T3CODE_CLI_PATH`) も消す
-    /// (T3 Code や herdr-app の会話の中で cargo test を流すと漏れ、本物の T3 の CLI を打つ)。その形を見るテストは、自分で足す。
+    /// 会話の形を決める env (hc の `HC_TERMINAL_ID`、T3 Code の `T3CODE_THREAD_ID`・`T3CODE_HOME`・`T3CODE_CLI_PATH`、Orca の
+    /// `ORCA_WORKTREE_ID`・`ORCA_TERMINAL_HANDLE`) も消す (T3 Code・Orca・herdr-app の会話の中で cargo test を流すと漏れ、本物の
+    /// T3・Orca の CLI を打つ)。その形を見るテストは、自分で足す。
     pub fn apply_env(&self, c: &mut Command) {
         for k in [
             "GIT_CONFIG_PARAMETERS",
@@ -53,6 +54,8 @@ impl Sandbox {
             "T3CODE_THREAD_ID",
             "T3CODE_HOME",
             "T3CODE_CLI_PATH",
+            "ORCA_WORKTREE_ID",
+            "ORCA_TERMINAL_HANDLE",
         ] {
             c.env_remove(k);
         }
@@ -179,6 +182,21 @@ pub fn template_at(home: &Path, source: &str) -> Vec<u8> {
     pjp_hc_hub::templates::files(&ctx)
         .into_iter()
         .find(|t| t.source == source)
+        .unwrap()
+        .content()
+        .as_bytes()
+        .to_vec()
+}
+
+/// 偽のホーム `home` で描いた、種類 `flavor` の既定の場所 (`home` の下の h・o) のハブの雛形のうち、ハブの中のパス `rel` の中身
+/// (改行は LF。重ねのファイルがあれば重ねる)。
+pub fn template_of(home: &Path, flavor: pjp_hc_hub::flavor::Flavor, rel: &str) -> Vec<u8> {
+    let hub = home.join(flavor.dir_name());
+    let ctx =
+        pjp_hc_hub::templates::Context::for_hub(flavor, &hub, home, cfg!(windows), None).unwrap();
+    pjp_hc_hub::templates::files(&ctx)
+        .into_iter()
+        .find(|t| t.rel == rel)
         .unwrap()
         .content()
         .as_bytes()

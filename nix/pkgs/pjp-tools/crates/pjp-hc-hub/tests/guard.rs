@@ -289,6 +289,55 @@ fn repo_with_remote_is_denied() {
     }
 }
 
+/// Orca のハブ (pjp.hub.skill = pjp-orca-hub) では、止める理由の文が pjp-orca-hub の手順 (Orca の子 worktree) を指す。
+/// pjp child new は hc の端末の外の Orca の会話では止まるので、勧めない
+#[test]
+fn orca_hub_reasons_name_the_orca_flow() {
+    let t = T::new("orca");
+    // Orca が ~/orca/workspaces/o/<名前> に切った worktree の会話
+    let hub = t.sb.home.join("o");
+    t.sb.init_repo(&hub, true, None);
+    t.sb.git(&hub, &["config", "pjp.devtracker.repo", "~/o"]);
+    t.sb.git(&hub, &["config", "pjp.hub.skill", "pjp-orca-hub"]);
+    let wt =
+        t.sb.home
+            .join("orca")
+            .join("workspaces")
+            .join("o")
+            .join("calm-lake");
+    t.sb.git(&hub, &["worktree", "add", "-q", "-b", "calm-lake", &s(&wt)]);
+    let write = |p: &Path| {
+        let payload = t.payload("Write", "file_path", &s(p), &wt);
+        t.guard_json(&payload, Some(&wt))
+    };
+    let p = wt.join("notes.md");
+    let reason = assert_denied(
+        &write(&p),
+        &format!("{} はハブ (pjp-orca-hub) の中。", p.display()),
+    );
+    assert!(!reason.contains("(pjp-hc-hub)"), "{reason}");
+    let p = t.repo.join("README.md");
+    let reason = assert_denied(
+        &write(&p),
+        &format!("{} は repo ({}) の中。", p.display(), t.repo.display()),
+    );
+    assert!(
+        reason
+            .contains("pjp-orca-hub の手順で、その repo の子を Orca の子 worktree で立てて任せる"),
+        "{reason}"
+    );
+    assert!(!reason.contains("pjp child new"), "{reason}");
+    // herdr-app と hc のハブ (設定が無いハブも) は今までどおり
+    let reason = assert_denied(
+        &t.write_path(&t.repo.join("README.md")),
+        &format!("{} は repo (", t.repo.join("README.md").display()),
+    );
+    assert!(
+        reason.contains("pjp-hc-hub の手順で、その repo の子を pjp child new で立てて任せる"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn link_into_a_repo_is_denied() {
     // ~/.claude/skills/pjp-* のように、git の外の link (Windows は junction) の先が repo の中なら止める

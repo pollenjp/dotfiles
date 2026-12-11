@@ -14,8 +14,19 @@
 //!   [`pjp_core::extras`]) があるときだけ見る。見回り役を立てるのは足し分の側 (公開の道具は立てない)
 //! - hc の machine: 子を立てるマシンにつながるか。手元の WSL の machine (`--via` のコマンドが wsl.exe。名前は見ない) には印を
 //!   添え、Windows のハブに WSL の machine が無ければ足し方を出す
-//! - hc の core: Windows のハブだけ。core (`herdr-core serve`) の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/`
-//!   の下か、git の linked worktree) なら !! ([`core_lines`])
+//! - hc の core: Windows のハブだけ。core (`herdr-core serve`) の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/`・
+//!   `~/orca/workspaces/` の下か、git の linked worktree) なら !! ([`core_lines`])
+//!
+//! Orca の中 (`HC_TERMINAL_ID` が無く `ORCA_WORKTREE_ID` がある。T3 Code の env より先に見る) では、Orca の CLI (PATH の `orca`。
+//! Orca が端末の PATH の頭に置く) に聞いて ([`orca_lines`]):
+//!
+//! - Orca の worktree: この会話の worktree (`orca worktree current --json`) の名前・branch・親 worktree と、この端末の handle
+//!   (`ORCA_TERMINAL_HANDLE`。子に報告を送らせる宛先)
+//! - Orca: Orca の runtime が動いているか (`orca status --json`)
+//! - Orca の repo の登録: Orca のハブ (cwd がそのハブの中ならその main の checkout、ほかは `~/o`) を Orca に登録しているか
+//!   (`orca repo list --json`)
+//! - 見回り役: 立てない (Orca の会話には Notion のコメントを届けない)
+//! - hc の行 (この端末・panel・hc の machine) は出さない (Orca のハブの子は Orca の子 worktree で立てる)
 //!
 //! T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある) では:
 //!
@@ -28,6 +39,9 @@
 //! - 見回り役: 立てない (T3 のスレッドには Notion のコメントを届けない)
 //! - hc の machine: herdr-app の形と同じ (T3 のハブも、長い子の見張りと、Windows に無い `pjp ticket` の command を手元の
 //!   WSL で流すのに hc を使う)
+//!
+//! ハブの種類 (`pjp.hub.skill`。[`Flavor`]) と会話の形が合わない (herdr-app と hc のハブを Orca で開いた・Orca のハブを herdr-app で
+//! 開いた) ときは、ハブの行を !! にして、その形の会話を立てるハブを示す。
 //!
 //! 足し分の案内 (Notion のコメント・`pjp ticket`・チケットの ID の名前) は、足し分があるときだけ出す。
 //!
@@ -44,8 +58,9 @@ use pjp_core::time::{self, Timestamp};
 use pjp_core::{Result, herdr, paths};
 use serde_json::{Value, json};
 
+use crate::flavor::Flavor;
 use crate::git::Git;
-use crate::init::{self, ROW_KEY, SKILL, SKILL_KEY};
+use crate::init::{self, ROW_KEY, SKILL_KEY};
 use crate::pathx;
 use crate::templates::{self, Context};
 
@@ -76,13 +91,22 @@ const T3_FILES: [(&str, &str); 2] = [
 ];
 /// T3 の Launch arguments で、次が `--` で始まっても値に取る flag (T3 v0.1.11 の `claudeLaunchArgParseOptions.valueFlags`)。
 const LAUNCH_VALUE_FLAGS: [&str; 1] = ["append-system-prompt"];
+/// Orca の CLI に聞くのを待つ長さ (Orca の runtime が答えないと待たされる)。
+const ORCA_TIMEOUT: Duration = Duration::from_secs(15);
+/// Orca の端末の、その端末の handle の env (Orca の mail の宛先。無い端末もある)。
+const ORCA_HANDLE_ENV: &str = "ORCA_TERMINAL_HANDLE";
 
 /// 会話の形 (T3 Code の spec §4.3)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Form {
-    /// herdr-app と hc の端末の中 (`HC_TERMINAL_ID` がある)。どちらの env も無いときもこの形にし、「この端末」を NG にする。
+    /// herdr-app と hc の端末の中 (`HC_TERMINAL_ID` がある)。どの env も無いときもこの形にし、「この端末」を NG にする。
     Hc,
-    /// T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある)。
+    /// Orca の端末の中 (`HC_TERMINAL_ID` が無く `ORCA_WORKTREE_ID` がある)。
+    Orca {
+        /// その端末の workspace の id (`ORCA_WORKTREE_ID`。`<repoId>::<path>` などの形で、ここでは中を読まない)。
+        worktree: String,
+    },
+    /// T3 Code の中 (`HC_TERMINAL_ID` も `ORCA_WORKTREE_ID` も無く `T3CODE_THREAD_ID` がある)。
     T3 {
         /// スレッドの id (`T3CODE_THREAD_ID`)。
         thread: String,
@@ -90,14 +114,42 @@ pub enum Form {
 }
 
 impl Form {
-    /// env から決める。両方あれば hc の形 (hc の端末の中の会話)。
+    /// env から決める。hc の端末の env が一番先 (hc の端末の中の会話)、次が Orca、次が T3 Code。
     pub fn detect(r: &dyn Runner) -> Form {
         if r.env("HC_TERMINAL_ID").is_some() {
             return Form::Hc;
         }
+        if let Some(worktree) = r.env("ORCA_WORKTREE_ID") {
+            return Form::Orca { worktree };
+        }
         match r.env("T3CODE_THREAD_ID") {
             Some(thread) => Form::T3 { thread },
             None => Form::Hc,
+        }
+    }
+
+    /// この形の会話を受けるハブの種類 (T3 Code の会話は herdr-app と hc のハブ `~/h` を使う)。
+    pub fn flavor(&self) -> Flavor {
+        match self {
+            Form::Orca { .. } => Flavor::Orca,
+            Form::Hc | Form::T3 { .. } => Flavor::Hc,
+        }
+    }
+
+    /// 人に見せる呼び名。
+    fn label(&self) -> &'static str {
+        match self {
+            Form::Hc => "herdr-app と hc",
+            Form::Orca { .. } => "Orca",
+            Form::T3 { .. } => "T3 Code",
+        }
+    }
+
+    /// この形の会話が読むハブの skill (T3 Code の会話は、herdr-app と hc のハブを pjp-t3-hub で読み替えて使う)。
+    fn skill(&self) -> &'static str {
+        match self {
+            Form::T3 { .. } => "pjp-t3-hub",
+            other => other.flavor().skill(),
         }
     }
 }
@@ -190,8 +242,24 @@ pub struct Hub {
     pub top: PathBuf,
     /// linked worktree か (main の checkout でない)。
     pub worktree: bool,
-    /// pjp-hc-hub のハブか (`pjp.hub.skill`)。旧 herdr のハブ (hub-init.sh が作ったもの) なら false。
-    pub hc: bool,
+    /// `pjp.hub.skill` の値。旧 herdr のハブ (hub-init.sh が作ったもの) は None。
+    pub skill: Option<String>,
+}
+
+impl Hub {
+    /// ハブの種類 (旧 herdr のハブ・この道具の知らない skill のハブは None)。
+    pub fn flavor(&self) -> Option<Flavor> {
+        self.skill.as_deref().and_then(Flavor::from_skill)
+    }
+
+    /// herdr-app と hc のハブでないとき、hc の行 (panel・見回り役) を見ないわけ。
+    fn not_hc(&self) -> Option<&'static str> {
+        match self.flavor() {
+            Some(Flavor::Hc) => None,
+            Some(Flavor::Orca) => Some("Orca のハブなので見ない"),
+            None => Some("旧 herdr のハブなので見ない"),
+        }
+    }
 }
 
 /// 点検して出す。終了コード (NG があれば 1)。
@@ -210,6 +278,10 @@ pub fn run() -> u8 {
             lines.extend(hc_lines(&SystemRunner, hub.as_ref()));
             let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
             lines.extend(core_lines(&SystemRunner, git.as_ref(), &home));
+        }
+        Form::Orca { worktree } => {
+            let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
+            lines.extend(orca_lines(&SystemRunner, worktree, &home, hub.as_ref()));
         }
         Form::T3 { thread } => {
             let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
@@ -238,22 +310,24 @@ fn short(p: &Path) -> String {
     paths::contract_home_here(p)
 }
 
-/// ハブの中か。ハブなら、その様子も返す。`form` は、main の checkout で会話の worktree の作り方を言うのに使う。
+/// ハブの中か。ハブなら、その様子も返す。`form` は、会話の形に合うハブの場所 (ハブの外の文) と、main の checkout での会話の
+/// worktree の作り方を言うのに使い、ハブの種類 (`pjp.hub.skill`) が形に合わなければ !! にする。
 pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Option<Hub>) {
     const LABEL: &str = "ハブ";
     let Some(git) = git else {
         return (vec![Line::new(Mark::Ng, "git", "PATH にありません")], None);
     };
+    let want = form.flavor().tilde_dir();
     let outside = |why: String| (vec![Line::new(Mark::Ng, LABEL, why)], None);
     let Some(top) = git.toplevel(cwd) else {
         return outside(format!(
-            "ハブの外 ({} は git の work tree でない)。ハブの会話は ~/h の worktree で立てる",
+            "ハブの外 ({} は git の work tree でない)。ハブの会話は {want} の worktree で立てる",
             short(cwd)
         ));
     };
     if !git.remotes(cwd).is_empty() {
         return outside(format!(
-            "ハブの外 ({} は remote を持つ repo。ハブの会話は ~/h の worktree で立てる)",
+            "ハブの外 ({} は remote を持つ repo。ハブの会話は {want} の worktree で立てる)",
             short(&top)
         ));
     }
@@ -272,62 +346,96 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
         .as_deref()
         .and_then(Path::parent)
         .map_or_else(|| top.clone(), Path::to_path_buf);
-    let hc = git.config(cwd, SKILL_KEY).as_deref() == Some(SKILL);
+    let skill = git.config(cwd, SKILL_KEY);
+    let flavor = skill.as_deref().and_then(Flavor::from_skill);
     let branch = git
         .text(cwd, &["branch", "--show-current"])
         .filter(|b| !b.is_empty());
-    let line = if !hc {
-        // 旧 herdr のハブは pjp hub init も書き換えずに止まる (init.rs)。移すなら設定を付けてから、main の checkout で打つ
-        let r = short(&root);
-        Line::new(
+    let r = short(&root);
+    let line = match (flavor, skill.as_deref()) {
+        (None, None) => {
+            // 旧 herdr のハブは pjp hub init も書き換えずに止まる (init.rs)。移すなら設定を付けてから、main の checkout で打つ
+            let hc = Flavor::Hc.skill();
+            Line::new(
+                Mark::Warn,
+                LABEL,
+                format!(
+                    "{r} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)。旧 herdr はやめた。hc 版のハブにするなら git -C {r} config {SKILL_KEY} {hc} を付けて pjp hub init --dir {r} を打つ"
+                ),
+            )
+        }
+        (None, Some(other)) => Line::new(
             Mark::Warn,
             LABEL,
             format!(
-                "{r} は旧 herdr のハブ (hub-init.sh が作ったもの。git config {SKILL_KEY} が無い)。旧 herdr はやめた。hc 版のハブにするなら git -C {r} config {SKILL_KEY} {SKILL} を付けて pjp hub init --dir {r} を打つ"
+                "{r} は {other} のハブ (git config {SKILL_KEY} = {other})。pjp hub hello はこのハブの雛形と手順を知らない"
             ),
-        )
-    } else if worktree {
-        Line::new(
+        ),
+        (Some(f), _) if f != form.flavor() => {
+            let to = form.flavor();
+            Line::new(
+                Mark::Warn,
+                LABEL,
+                format!(
+                    "{} は {} ({r}。{}) の中。{} の会話は {} {} の worktree で立てる (skill {})",
+                    short(&top),
+                    f.label(),
+                    f.skill(),
+                    form.label(),
+                    to.label(),
+                    to.tilde_dir(),
+                    form.skill()
+                ),
+            )
+        }
+        (Some(_), _) if worktree => Line::new(
             Mark::Ok,
             LABEL,
             format!(
-                "{} (ハブ {} の worktree・branch {}・Repositories の行 {row})",
+                "{} (ハブ {r} の worktree・branch {}・Repositories の行 {row})",
                 short(&top),
-                short(&root),
                 branch.as_deref().unwrap_or("(detached)")
             ),
-        )
-    } else {
-        let start = match form {
-            Form::Hc => "会話は herdr-app の New worktree で切った worktree で始める",
-            Form::T3 { .. } => "会話は T3 Code で worktree のスレッドを作って始める",
-        };
-        Line::new(
-            Mark::Warn,
-            LABEL,
-            format!(
-                "{} (ハブの main の checkout。{start}。main の checkout ではほかの会話と重なる。足し分があれば、チケットの Branch も入らない)",
-                short(&top)
-            ),
-        )
+        ),
+        (Some(_), _) => {
+            let start = match form {
+                Form::Hc => "会話は herdr-app の New worktree で切った worktree で始める",
+                Form::Orca { .. } => "会話は Orca でこのハブの worktree を作って始める",
+                Form::T3 { .. } => "会話は T3 Code で worktree のスレッドを作って始める",
+            };
+            Line::new(
+                Mark::Warn,
+                LABEL,
+                format!(
+                    "{} (ハブの main の checkout。{start}。main の checkout ではほかの会話と重なる。足し分があれば、チケットの Branch も入らない)",
+                    short(&top)
+                ),
+            )
+        }
     };
     let hub = Hub {
         root,
         top,
         worktree,
-        hc,
+        skill,
     };
     (vec![line], Some(hub))
 }
 
-/// ハブの main の checkout とこの worktree が、今の雛形どおりか。
+/// ハブの main の checkout とこの worktree が、今の雛形 (ハブの種類のもの) どおりか。
 pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
     const LABEL: &str = "雛形";
-    if !hub.hc {
-        return vec![Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない")];
-    }
+    let Some(flavor) = hub.flavor() else {
+        let why = match &hub.skill {
+            None => "旧 herdr のハブなので見ない".to_owned(),
+            Some(other) => format!("{other} のハブなので見ない"),
+        };
+        return vec![Line::new(Mark::Skip, LABEL, why)];
+    };
     let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let files = match Context::at_with_env(
+    let files = match Context::for_hub(
+        flavor,
+        &hub.root,
         &home,
         cfg!(windows),
         std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
@@ -337,13 +445,21 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
         Err(e) => return vec![Line::new(Mark::Ng, LABEL, e.to_string())],
     };
     let mut lines = Vec::new();
-    match init::check_hub(git, &hub.root, &home, files.clone()) {
+    // 既定の種類 (hc) でなければ check・init に種類を、既定の場所でなければ場所を渡す
+    let mut flag = match flavor {
+        Flavor::Hc => String::new(),
+        other => format!(" --flavor {}", other.name()),
+    };
+    if templates::hub_text(flavor, &hub.root, &home) != home.join(flavor.dir_name()) {
+        flag.push_str(&format!(" --dir {}", short(&hub.root)));
+    }
+    match init::check_hub(git, &hub.root, &home, flavor, files.clone()) {
         Ok(d) if d.is_empty() => {}
         Ok(d) => lines.push(Line::new(
             Mark::Warn,
             LABEL,
             format!(
-                "{} に雛形との差が {} 件 (pjp hub check で見る。直すのは pjp hub init。dotfiles の Windows の runner が打つ)",
+                "{} に雛形との差が {} 件 (pjp hub check{flag} で見る。直すのは pjp hub init{flag}。dotfiles の Windows の runner が打つ)",
                 short(&hub.root),
                 d.len()
             ),
@@ -496,10 +612,11 @@ fn terminal_lines(r: &dyn Runner, hc: &Path) -> (Vec<Line>, Option<Value>) {
 /// `pjp.panel` (まとめを開いたときに付く) だけ (ペインが生きているかは `pjp hub panel open` が hc の doc で確かめる)。
 fn panel_line(r: &dyn Runner, hub: Option<&Hub>, term: Option<&Value>) -> Line {
     const LABEL: &str = "panel";
-    match hub {
-        None => return Line::new(Mark::Skip, LABEL, "ハブの外なので見ない"),
-        Some(h) if !h.hc => return Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない"),
-        Some(_) => {}
+    let Some(h) = hub else {
+        return Line::new(Mark::Skip, LABEL, "ハブの外なので見ない");
+    };
+    if let Some(why) = h.not_hc() {
+        return Line::new(Mark::Skip, LABEL, why);
     }
     let home = r.herdr_app_home();
     if let Some(why) =
@@ -572,17 +689,18 @@ fn hubd_line(r: &dyn Runner, hc: &Path, hub: Option<&Hub>) -> Line {
         }
         Ok(_) => {}
     }
-    match hub {
-        None => Line::new(Mark::Skip, LABEL, "ハブの外なので見ない"),
-        Some(h) if !h.hc => Line::new(Mark::Skip, LABEL, "旧 herdr のハブなので見ない"),
-        Some(_) => Line::new(
-            Mark::Skip,
-            LABEL,
-            format!(
-                "{HUBD_NAME} は動いていない (private な足し分が立てる。まだ無ければ、Notion のコメントはこの会話に届かない)"
-            ),
+    let why = match hub {
+        None => "ハブの外なので見ない".to_owned(),
+        Some(h) => h.not_hc().map_or_else(
+            || {
+                format!(
+                    "{HUBD_NAME} は動いていない (private な足し分が立てる。まだ無ければ、Notion のコメントはこの会話に届かない)"
+                )
+            },
+            str::to_owned,
         ),
-    }
+    };
+    Line::new(Mark::Skip, LABEL, why)
 }
 
 /// 手元の WSL を hc の machine に足すコマンド (Windows のハブで打つ。名前は自由)。pjp-hc-child の `pjp child new --on wsl` が
@@ -692,8 +810,8 @@ fn machine_line(label: &str, m: &Value) -> Line {
 const CORE_LABEL: &str = "hc の core";
 /// core の今のフォルダを出させるコマンド (`cmd /u` は内部コマンドの出力を UTF-16LE で書く。日本語のユーザー名でも化けない)。
 const CORE_CWD_ARGV: [&str; 5] = ["cmd.exe", "/d", "/u", "/c", "cd"];
-/// core の今のフォルダがここの下なら worktree の中とみる (ホームからの相対。herdr-app と T3 Code が worktree を切る所)。
-const WORKTREE_ROOTS: [&str; 2] = [".herdr/worktrees", ".t3/worktrees"];
+/// core の今のフォルダがここの下なら worktree の中とみる (ホームからの相対。herdr-app・T3 Code・Orca が worktree を切る所)。
+const WORKTREE_ROOTS: [&str; 3] = [".herdr/worktrees", ".t3/worktrees", "orca/workspaces"];
 /// core の一族がフォルダを握るわけと手を書いた所 (行に添える)。
 const CORE_CWD_README: &str = "win/README.md の「hc の core の今のフォルダ」";
 
@@ -863,6 +981,197 @@ fn is_wsl(m: &Value) -> bool {
     };
     let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
     base.eq_ignore_ascii_case("wsl.exe") || base.eq_ignore_ascii_case("wsl")
+}
+
+/// Orca の行: Orca の worktree・Orca・Orca の repo の登録・見回り役。`worktree` は env の `ORCA_WORKTREE_ID` (CLI が答えないときに
+/// 出す)、`home` は Orca のハブの既定の場所 (`~/o`) を引く所、`hub` は cwd のハブ (Orca のハブなら、その main の checkout の登録を見る)。
+/// hc の行は出さない (Orca のハブの子は Orca の子 worktree で立て、hc を使わない)。
+///
+/// Orca の CLI は PATH の `orca` (Orca が端末の PATH の頭に置く。Windows は `orca.exe`)。`--json` の答えは `{ok, result}` の
+/// 包みで、断ったときも stdout に `{ok: false, error: {code, message}}` を出して終了コード 1 になる。Orca が動いていないと
+/// `status` は `app.running: false` を答え、ほかは `runtime_unavailable` で断る。
+pub fn orca_lines(r: &dyn Runner, worktree: &str, home: &Path, hub: Option<&Hub>) -> Vec<Line> {
+    let hubd = Line::new(
+        Mark::Skip,
+        "見回り役",
+        "Orca の会話には立てない (Notion のコメントは Orca の会話に届かない。チケットに書いた指示は、ユーザーに会話の中で伝えてもらう)",
+    );
+    let Some(orca) = r.which("orca") else {
+        return vec![
+            Line::new(
+                Mark::Ng,
+                "orca",
+                format!(
+                    "PATH にありません (Orca の端末なら、Orca が PATH の頭に Orca の CLI を置く)。Orca の worktree ({worktree})・Orca・Orca の repo の登録は見ない。子の worktree を立てられない"
+                ),
+            ),
+            hubd,
+        ];
+    };
+    vec![
+        orca_worktree_line(r, &orca, worktree),
+        orca_status_line(r, &orca),
+        orca_repo_line(r, &orca, home, hub),
+        hubd,
+    ]
+}
+
+/// Orca の CLI を `args` で打ち、`--json` の答えの `result` を読む。断った・落ちたら、利用者に見せる 1 行。
+fn orca_json(r: &dyn Runner, orca: &Path, args: &[&str]) -> std::result::Result<Value, String> {
+    let shown = format!("orca {}", args.join(" "));
+    let out = r
+        .run(&Cmd::new(orca).args(args).timeout(ORCA_TIMEOUT))
+        .map_err(|e| format!("{shown} を打てません: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "{shown} が {} 秒で返りません",
+            ORCA_TIMEOUT.as_secs()
+        ));
+    }
+    match json_in(&out.stdout) {
+        Some(v) if v["ok"] == json!(true) && out.success() => Ok(v["result"].clone()),
+        Some(v) if v["ok"] == json!(false) => Err(format!(
+            "{shown} が断った ({}: {})",
+            v["error"]["code"].as_str().unwrap_or("?"),
+            first_line(v["error"]["message"].as_str().unwrap_or_default())
+        )),
+        _ if !out.success() => Err(format!("{shown} が落ちました: {}", first_line(&out.stderr))),
+        _ => Err(format!("{shown} の出力を JSON として読めません")),
+    }
+}
+
+/// Orca が登録したパス `registered` が `dir` と同じ場所か: 字で同じ (`windows` なら大文字小文字と `/`・`\` を見ない) か、どちらも
+/// symlink・junction を解いて同じ (Orca は link のままの字で登録しうる。cwd がハブの中なら `dir` は git が解いた字)。
+fn same_dir(registered: &str, dir: &Path, windows: bool) -> bool {
+    let norm = |s: &str| {
+        paths::normalize_for_compare(s, windows)
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    if norm(registered) == norm(&dir.to_string_lossy()) {
+        return true;
+    }
+    matches!(
+        (paths::real_path(Path::new(registered)), paths::real_path(dir)),
+        (Ok(a), Ok(b)) if norm(&a.to_string_lossy()) == norm(&b.to_string_lossy())
+    )
+}
+
+/// stdout の JSON (頭と末尾にほかの行があっても、最初の `{` から最後の `}` までを読む)。
+fn json_in(stdout: &str) -> Option<Value> {
+    let text = stdout.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        return Some(v);
+    }
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    serde_json::from_str(text.get(start..=end)?).ok()
+}
+
+/// この会話の worktree (`orca worktree current`) の名前・branch・親 worktree と、この端末の handle (子に報告を送らせる宛先)。
+fn orca_worktree_line(r: &dyn Runner, orca: &Path, worktree: &str) -> Line {
+    const LABEL: &str = "Orca の worktree";
+    let handle = r
+        .env(ORCA_HANDLE_ENV)
+        .map(|h| format!("この端末 {h}"))
+        .unwrap_or_else(|| {
+            format!("{ORCA_HANDLE_ENV} が無い (この端末の handle は orca terminal list で引く)")
+        });
+    let w = match orca_json(r, orca, &["worktree", "current", "--json"]) {
+        Ok(v) => v["worktree"].clone(),
+        Err(e) => return Line::new(Mark::Warn, LABEL, format!("{worktree} ({e}・{handle})")),
+    };
+    let text = |k: &str| w[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let name = text("displayName").unwrap_or("?");
+    let branch = text("branch").map_or("(detached)", |b| b.trim_start_matches("refs/heads/"));
+    let parent =
+        text("parentWorktreeId").map_or_else(|| "親なし".to_owned(), |p| format!("親 {p}"));
+    Line::new(
+        Mark::Ok,
+        LABEL,
+        format!("{name} (branch {branch}・{parent}・{handle})"),
+    )
+}
+
+/// Orca の runtime が動いているか (`orca status`。Orca が動いていなくても答える)。
+fn orca_status_line(r: &dyn Runner, orca: &Path) -> Line {
+    const LABEL: &str = "Orca";
+    let v = match orca_json(r, orca, &["status", "--json"]) {
+        Ok(v) => v,
+        Err(e) => return Line::new(Mark::Warn, LABEL, e),
+    };
+    let running = v["app"]["running"].as_bool() == Some(true);
+    let reachable = v["runtime"]["reachable"].as_bool() == Some(true);
+    let state = v["runtime"]["state"].as_str().unwrap_or("?");
+    if running && reachable && state == "ready" {
+        let version = v["runtime"]["appVersion"]
+            .as_str()
+            .map(|a| format!("・版 {a}"))
+            .unwrap_or_default();
+        Line::new(
+            Mark::Ok,
+            LABEL,
+            format!("動いている (runtime ready{version})"),
+        )
+    } else {
+        Line::new(
+            Mark::Warn,
+            LABEL,
+            format!(
+                "runtime を使えない (app.running {running}・runtime {state}・reachable {reachable})。Orca の画面を見る。子の worktree は、orca status --json が ready になってから立てる"
+            ),
+        )
+    }
+}
+
+/// Orca のハブ (cwd が Orca のハブの中ならその main の checkout、ほかは `home` の下の `o`) を Orca に登録しているか
+/// (`orca repo list` の、このマシンの repo の path)。登録するのはユーザー (Orca の画面の Add Project か `orca repo add`)。
+fn orca_repo_line(r: &dyn Runner, orca: &Path, home: &Path, hub: Option<&Hub>) -> Line {
+    const LABEL: &str = "Orca の repo の登録";
+    let dir = match hub {
+        Some(h) if h.flavor() == Some(Flavor::Orca) => h.root.clone(),
+        _ => home.join(Flavor::Orca.dir_name()),
+    };
+    let shown = short(&dir);
+    if !dir.is_dir() {
+        return Line::new(
+            Mark::Warn,
+            LABEL,
+            format!(
+                "{shown} が無い (Windows は dotfiles の runner の手順 orca-hub が作る: dotfiles apply --steps orca-hub。ほかの OS は pjp hub init --flavor orca)"
+            ),
+        );
+    }
+    let v = match orca_json(r, orca, &["repo", "list", "--json"]) {
+        Ok(v) => v,
+        Err(e) => return Line::new(Mark::Warn, LABEL, e),
+    };
+    let windows = r.windows();
+    let found = v["repos"].as_array().into_iter().flatten().find(|repo| {
+        // SSH 先の repo (connectionId がある) は別のマシンのパスなので数えない
+        repo["connectionId"].as_str().is_none_or(str::is_empty)
+            && repo["path"]
+                .as_str()
+                .is_some_and(|p| same_dir(p, &dir, windows))
+    });
+    match found {
+        Some(repo) => Line::new(
+            Mark::Ok,
+            LABEL,
+            format!(
+                "{shown} を登録している ({})",
+                repo["displayName"].as_str().unwrap_or("?")
+            ),
+        ),
+        None => Line::new(
+            Mark::Warn,
+            LABEL,
+            format!(
+                "{shown} を Orca に登録していない (Orca のハブの会話は、Orca がこの repo に切った worktree で立てる。ユーザーに、Orca の画面の Add Project で {} を開くか、Orca の端末で orca repo add --path '{}' を打ってもらう)",
+                dir.display(),
+                dir.display()
+            ),
+        ),
+    }
 }
 
 /// T3 の行: T3 のスレッド・T3 のリンク・T3 の設定 (2 行)・見回り役・hc の machine (T3 Code の spec §4.3)。`home` はホーム
@@ -1366,12 +1675,18 @@ mod tests {
         }
     }
 
+    /// 偽のハブ (hc なら herdr-app と hc のハブ、ほかは旧 herdr のハブ)。
     fn hub(hc: bool) -> Hub {
+        hub_of(hc.then_some("pjp-hc-hub"))
+    }
+
+    /// `pjp.hub.skill` が `skill` の偽のハブ。
+    fn hub_of(skill: Option<&str>) -> Hub {
         Hub {
             root: PathBuf::from("hub-root"),
             top: PathBuf::from("hub-root"),
             worktree: true,
-            hc,
+            skill: skill.map(str::to_owned),
         }
     }
 
@@ -1468,6 +1783,7 @@ mod tests {
         for cwd in [
             r"C:\Users\u\.herdr\worktrees\h\hc-deep-cedar-2abc",
             r"c:\users\U\.T3\worktrees\dotfiles\x\sub",
+            r"C:\Users\u\orca\workspaces\o\calm-lake",
         ] {
             let f = windows_hub().with("connect", core_cwd(cwd));
             let lines = core_lines(&f, None, Path::new(WIN_HOME));
@@ -2235,6 +2551,45 @@ mod tests {
         );
         assert_eq!(Form::detect(&env(&[("HC_TERMINAL_ID", "t9")])), Form::Hc);
         assert_eq!(Form::detect(&env(&[])), Form::Hc);
+        // Orca の端末 (ORCA_WORKTREE_ID) は T3 Code の env より先、hc の端末の env より後
+        let orca = Form::Orca {
+            worktree: "r1::/w".to_owned(),
+        };
+        assert_eq!(Form::detect(&env(&[("ORCA_WORKTREE_ID", "r1::/w")])), orca);
+        assert_eq!(
+            Form::detect(&env(&[
+                ("ORCA_WORKTREE_ID", "r1::/w"),
+                ("T3CODE_THREAD_ID", "th1")
+            ])),
+            orca
+        );
+        assert_eq!(
+            Form::detect(&env(&[
+                ("ORCA_WORKTREE_ID", "r1::/w"),
+                ("HC_TERMINAL_ID", "t9")
+            ])),
+            Form::Hc
+        );
+        assert_eq!(orca.flavor(), Flavor::Orca);
+        assert_eq!(Form::Hc.flavor(), Flavor::Hc);
+        assert_eq!(
+            (Form::Hc.skill(), orca.skill()),
+            ("pjp-hc-hub", "pjp-orca-hub")
+        );
+        assert_eq!(
+            Form::T3 {
+                thread: "th1".to_owned()
+            }
+            .skill(),
+            "pjp-t3-hub"
+        );
+        assert_eq!(
+            Form::T3 {
+                thread: "th1".to_owned()
+            }
+            .flavor(),
+            Flavor::Hc
+        );
     }
 
     #[test]
@@ -2608,6 +2963,344 @@ mod tests {
         let f = launch_arg_flags(r#"--settings 'C:\x\"y' --append-system-prompt-file """#);
         assert_eq!(f.get("settings"), Some(&some(r#"C:\x\"y"#)));
         assert_eq!(f.get("append-system-prompt-file"), Some(&some("")));
+    }
+
+    // ---- Orca の形 ----
+
+    /// Orca の端末の workspace の id (`<repoId>::<path>`)。
+    const ORCA_WT: &str = "repo-o::C:/Users/u/orca/workspaces/o/calm-lake";
+
+    /// Orca の CLI の `--json` の答え (ok の包み)。
+    fn orca_ok(result: Value) -> Output {
+        ok(
+            &json!({"id": "x", "ok": true, "result": result, "_meta": {"runtimeId": "rt1"}})
+                .to_string(),
+        )
+    }
+
+    /// Orca の CLI が断った答え (stdout に ok: false の包み、終了コード 1)。
+    fn orca_err(code: &str, message: &str) -> Output {
+        Output {
+            code: Some(1),
+            stdout: serde_json::to_string_pretty(
+                &json!({"id": "x", "ok": false, "error": {"code": code, "message": message}}),
+            )
+            .unwrap(),
+            stderr: String::new(),
+            timed_out: false,
+        }
+    }
+
+    /// `orca repo list` の答え (path と、SSH 先の repo なら connectionId)。
+    fn orca_repos(items: &[(&Path, Option<&str>)]) -> Output {
+        let repos: Vec<Value> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (path, conn))| {
+                json!({"id": format!("repo-{i}"), "path": path.to_string_lossy(), "displayName": format!("r{i}"),
+                       "connectionId": conn})
+            })
+            .collect();
+        orca_ok(json!({ "repos": repos }))
+    }
+
+    /// Orca の端末の会話 (HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある)。Orca は動いていて、この会話の worktree を答える。
+    fn in_orca() -> Fake {
+        Fake {
+            tools: vec!["orca"],
+            env: HashMap::from([
+                ("ORCA_WORKTREE_ID".to_owned(), ORCA_WT.to_owned()),
+                ("ORCA_TERMINAL_HANDLE".to_owned(), "term_abc".to_owned()),
+            ]),
+            ..Fake::default()
+        }
+        .with(
+            "status --json",
+            orca_ok(json!({
+                "target": {"kind": "local"},
+                "app": {"running": true, "pid": 42},
+                "runtime": {"state": "ready", "reachable": true, "runtimeId": "rt1", "appVersion": "1.4.304"},
+                "graph": {"state": "ready"}
+            })),
+        )
+        .with(
+            "worktree current --json",
+            orca_ok(json!({"worktree": {
+                "id": ORCA_WT, "displayName": "calm-lake", "branch": "refs/heads/calm-lake",
+                "parentWorktreeId": null, "childWorktreeIds": []
+            }})),
+        )
+    }
+
+    /// 偽のホームに Orca のハブ (`o`) を置き、Orca の行を出す。
+    fn orca(f: &Fake, home: &TempHome) -> Vec<Line> {
+        orca_lines(f, ORCA_WT, home.path(), None)
+    }
+
+    fn orca_home(name: &str) -> TempHome {
+        let home = TempHome::new(name);
+        std::fs::create_dir_all(home.path().join("o")).unwrap();
+        home
+    }
+
+    #[test]
+    fn orca_lines_replace_the_hc_lines() {
+        let home = orca_home("orca-ok");
+        let f = in_orca().with(
+            "repo list --json",
+            orca_repos(&[(&home.path().join("o"), None)]),
+        );
+        let lines = orca(&f, &home);
+        let order: Vec<(&str, Mark)> = lines.iter().map(|l| (l.label.as_str(), l.mark)).collect();
+        assert_eq!(
+            order,
+            [
+                ("Orca の worktree", Mark::Ok),
+                ("Orca", Mark::Ok),
+                ("Orca の repo の登録", Mark::Ok),
+                ("見回り役", Mark::Skip)
+            ],
+            "{lines:?}"
+        );
+        let wt = by_label(&lines, "Orca の worktree");
+        for want in [
+            "calm-lake",
+            "branch calm-lake",
+            "親なし",
+            "この端末 term_abc",
+        ] {
+            assert!(wt.detail.contains(want), "{want}: {wt}");
+        }
+        assert!(!wt.detail.contains("refs/heads"), "{wt}");
+        assert!(by_label(&lines, "Orca").detail.contains("1.4.304"));
+        assert!(
+            by_label(&lines, "見回り役")
+                .detail
+                .contains("Notion のコメント")
+        );
+        // hc には聞かない (Orca のハブの子は Orca で立てる)。Orca の CLI は PATH の orca
+        assert!(
+            f.programs.borrow().iter().all(|p| p == "orca"),
+            "{:?}",
+            f.programs.borrow()
+        );
+        for not in ["get ", "machine ls", "ls --json", "connect"] {
+            assert!(!f.ran(not), "{not}: {:?}", f.seen.borrow());
+        }
+        assert!(f.ran("worktree current --json"));
+    }
+
+    #[test]
+    fn without_orca_is_one_ng_line() {
+        let home = orca_home("orca-missing");
+        let f = Fake {
+            env: HashMap::from([("ORCA_WORKTREE_ID".to_owned(), ORCA_WT.to_owned())]),
+            ..Fake::default()
+        };
+        let lines = orca(&f, &home);
+        let ng = by_label(&lines, "orca");
+        assert_eq!(ng.mark, Mark::Ng, "{ng}");
+        assert!(
+            ng.detail.contains("PATH にありません") && ng.detail.contains(ORCA_WT),
+            "{ng}"
+        );
+        assert_eq!(by_label(&lines, "見回り役").mark, Mark::Skip);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(f.seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn orca_problems_are_warnings() {
+        let home = orca_home("orca-problems");
+        // Orca が動いていない (status はオフラインでも答える。ほかは runtime_unavailable で断る)
+        let f = Fake {
+            tools: vec!["orca"],
+            env: HashMap::from([("ORCA_WORKTREE_ID".to_owned(), ORCA_WT.to_owned())]),
+            ..Fake::default()
+        }
+        .with(
+            "status --json",
+            orca_ok(json!({
+                "app": {"running": false, "pid": null},
+                "runtime": {"state": "not_running", "reachable": false, "runtimeId": null},
+                "graph": {"state": "not_running"}
+            })),
+        )
+        .with(
+            "worktree current --json",
+            orca_err(
+                "runtime_unavailable",
+                "Orca isn't running right now.\nCheck 'orca status --json'",
+            ),
+        )
+        .with(
+            "repo list --json",
+            orca_err("runtime_unavailable", "Orca isn't running right now."),
+        );
+        let lines = orca(&f, &home);
+        let wt = by_label(&lines, "Orca の worktree");
+        assert_eq!(wt.mark, Mark::Warn, "{wt}");
+        for want in [
+            ORCA_WT,
+            "runtime_unavailable",
+            "Orca isn't running right now.",
+            "ORCA_TERMINAL_HANDLE が無い",
+        ] {
+            assert!(wt.detail.contains(want), "{want}: {wt}");
+        }
+        assert!(
+            !wt.detail.contains("Check 'orca status"),
+            "1 行目だけ: {wt}"
+        );
+        let status = by_label(&lines, "Orca");
+        assert_eq!(status.mark, Mark::Warn, "{status}");
+        assert!(status.detail.contains("not_running"), "{status}");
+        let repo = by_label(&lines, "Orca の repo の登録");
+        assert_eq!(repo.mark, Mark::Warn, "{repo}");
+        assert!(
+            repo.detail.contains("orca repo list --json が断った"),
+            "{repo}"
+        );
+        // 落ちた (JSON でない)・時間切れ・JSON でない ok
+        for (out, want) in [
+            (
+                failed("boom\nmore"),
+                "orca status --json が落ちました: boom",
+            ),
+            (
+                Output {
+                    timed_out: true,
+                    ..ok("")
+                },
+                "15 秒で返りません",
+            ),
+            (ok("not json"), "JSON として読めません"),
+        ] {
+            let f = Fake {
+                tools: vec!["orca"],
+                ..Fake::default()
+            }
+            .with("status --json", out);
+            let line = orca_status_line(&f, Path::new("orca"));
+            assert_eq!(line.mark, Mark::Warn, "{line}");
+            assert!(line.detail.contains(want), "{want}: {line}");
+        }
+    }
+
+    #[test]
+    fn orca_repo_line_looks_for_the_orca_hub_of_this_machine() {
+        let home = orca_home("orca-repo");
+        let o = home.path().join("o");
+        let other = home.path().join("x");
+        // 登録していない・SSH 先の同じパスだけ (別のマシン) は !!
+        for list in [
+            orca_repos(&[(&other, None)]),
+            orca_repos(&[(&o, Some("ssh-target-1"))]),
+            orca_repos(&[]),
+        ] {
+            let f = in_orca().with("repo list --json", list);
+            let line = by_label(&orca(&f, &home), "Orca の repo の登録").clone();
+            assert_eq!(line.mark, Mark::Warn, "{line}");
+            for want in [
+                "Add Project",
+                "orca repo add --path",
+                &o.display().to_string(),
+            ] {
+                assert!(line.detail.contains(want), "{want}: {line}");
+            }
+        }
+        // Windows はパスの大文字小文字と区切りを見ない
+        let upper = PathBuf::from(o.to_string_lossy().to_uppercase().replace('/', "\\"));
+        let f = Fake {
+            windows: true,
+            ..in_orca()
+        }
+        .with("repo list --json", orca_repos(&[(&upper, None)]));
+        assert_eq!(
+            by_label(&orca(&f, &home), "Orca の repo の登録").mark,
+            Mark::Ok
+        );
+        // cwd が Orca のハブの中なら、そのハブ (main の checkout) を見る
+        std::fs::create_dir_all(&other).unwrap();
+        let hub = Hub {
+            root: other.clone(),
+            top: other.clone(),
+            worktree: true,
+            skill: Some("pjp-orca-hub".to_owned()),
+        };
+        let f = in_orca().with("repo list --json", orca_repos(&[(&other, None)]));
+        let lines = orca_lines(&f, ORCA_WT, home.path(), Some(&hub));
+        assert_eq!(by_label(&lines, "Orca の repo の登録").mark, Mark::Ok);
+        // herdr-app と hc のハブの中 (Orca が ~/h を登録していた) なら、Orca のハブ ~/o を見る
+        let f = in_orca().with("repo list --json", orca_repos(&[(&other, None)]));
+        let lines = orca_lines(&f, ORCA_WT, home.path(), Some(&hub_of(Some("pjp-hc-hub"))));
+        assert_eq!(by_label(&lines, "Orca の repo の登録").mark, Mark::Warn);
+        // Orca が link のままの字で登録し、ハブの中の cwd からは git が解いた字で見る (どちらで比べても登録している)
+        #[cfg(unix)]
+        {
+            let real = home.path().join("real-o");
+            std::fs::create_dir_all(&real).unwrap();
+            let link = home.path().join("link-o");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let hub = Hub {
+                root: real.clone(),
+                top: real.clone(),
+                worktree: true,
+                skill: Some("pjp-orca-hub".to_owned()),
+            };
+            let f = in_orca().with("repo list --json", orca_repos(&[(&link, None)]));
+            let lines = orca_lines(&f, ORCA_WT, home.path(), Some(&hub));
+            assert_eq!(by_label(&lines, "Orca の repo の登録").mark, Mark::Ok);
+            assert!(same_dir(&real.to_string_lossy(), &link, false));
+        }
+        assert!(!same_dir("/no/such/a", Path::new("/no/such/b"), false));
+        // Orca のハブが無ければ、repo list を打たずに作り方を出す
+        std::fs::remove_dir_all(&o).unwrap();
+        let f = in_orca();
+        let line = by_label(&orca(&f, &home), "Orca の repo の登録").clone();
+        assert_eq!(line.mark, Mark::Warn, "{line}");
+        assert!(
+            line.detail.contains("dotfiles apply --steps orca-hub"),
+            "{line}"
+        );
+        assert!(line.detail.contains("pjp hub init --flavor orca"), "{line}");
+        assert!(!f.ran("repo list"));
+    }
+
+    #[test]
+    fn orca_json_reads_the_envelope_among_other_lines() {
+        assert_eq!(
+            json_in("note: update available\n{\"ok\": true, \"result\": {\"a\": 1}}\n"),
+            Some(json!({"ok": true, "result": {"a": 1}}))
+        );
+        assert_eq!(json_in("no json"), None);
+        let f = Fake {
+            tools: vec!["orca"],
+            ..Fake::default()
+        }
+        .with("x", orca_ok(json!({"b": 2})));
+        assert_eq!(
+            orca_json(&f, Path::new("orca"), &["x"]),
+            Ok(json!({"b": 2}))
+        );
+    }
+
+    #[test]
+    fn hub_kinds_skip_the_hc_lines() {
+        assert_eq!(hub_of(Some("pjp-hc-hub")).not_hc(), None);
+        assert_eq!(
+            hub_of(Some("pjp-orca-hub")).not_hc(),
+            Some("Orca のハブなので見ない")
+        );
+        assert_eq!(hub_of(None).not_hc(), Some("旧 herdr のハブなので見ない"));
+        assert_eq!(hub_of(Some("pjp-orca-hub")).flavor(), Some(Flavor::Orca));
+        assert_eq!(hub_of(Some("pjp-x-hub")).flavor(), None);
+        let f = in_terminal();
+        let panel = panel_line(&f, Some(&hub_of(Some("pjp-orca-hub"))), None);
+        assert_eq!(
+            (panel.mark, panel.detail.as_str()),
+            (Mark::Skip, "Orca のハブなので見ない")
+        );
     }
 
     #[test]

@@ -1,15 +1,19 @@
-//! ハブの決まりのファイルの雛形 (`assets/hub/`)。exe に埋め込み、動くときにこのマシンの値で描く ([`files`])。改行は LF に
-//! そろえて書き・比べる (Windows の git の core.autocrlf で CRLF になっても、同じ中身とみる)。
+//! ハブの決まりのファイルの雛形 (`assets/hub/`。Orca のハブ ([`Flavor::Orca`]) で替えるものは `assets/hub/orca/`)。exe に埋め込み、
+//! 動くときにハブの種類とこのマシンの値で描く ([`files`])。改行は LF にそろえて書き・比べる (Windows の git の core.autocrlf で CRLF に
+//! なっても、同じ中身とみる)。
 //!
-//! - `AGENTS.md`: 本文正本。中の `%USERPROFILE%\h` を、Windows ではそのマシンのホームの下の `h` にする (ほかの OS ではそのまま)
-//! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`)
-//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
+//! - `AGENTS.md`: 本文正本 (種類ごと)。中の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`。[`windows_mark`]) を、Windows では
+//!   ハブの場所 ([`Context::windows_hub`]) にする (ほかの OS ではそのまま)
+//! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`。種類によらない)
+//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印の 2 つ、Orca のハブは guard
+//!   だけ。答え待ちの印の `pjp mark` は hc の端末にだけ効く)。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
 //!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`、無ければ private skills クローン新旧パスの
 //!   `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
-//!   持っていれば、その `skillOverrides` を重ねる (dotfiles-private の ADR 124・128。公開の雛形に private な skill の名前を並べない)
-//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`)
-//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`)
-//! - `.gitignore`: そのまま
+//!   持っていれば、どちらの種類にもその `skillOverrides` を重ねる (dotfiles-private の ADR 124・128。公開の雛形に private な skill の
+//!   名前を並べない)
+//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard だけ)
+//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard だけ)
+//! - `.gitignore`: そのまま (種類によらない)
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -17,50 +21,111 @@ use std::path::{Path, PathBuf};
 use pjp_core::{Error, Result, extras, paths};
 use serde_json::{Map, Value};
 
+use crate::flavor::Flavor;
+
+/// 雛形の描き方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Windows のハブの場所を置き換える (`AGENTS.md`)。
+    Agents,
+    /// skillOverrides を重ねる (`settings.json`)。
+    Settings,
+    /// そのまま。
+    Plain,
+}
+
 /// 埋め込んだ雛形の 1 つ (描く前)。
 #[derive(Debug, Clone, Copy)]
 struct Raw {
     rel: &'static str,
     source: &'static str,
+    kind: Kind,
     text: &'static str,
 }
 
-/// ハブの決まりのファイル (この順に写して出す)。gitignore は assets の中に `.gitignore` の名前で置くと、git がその場で
-/// 効かせるので、別の名前で置く。
-const RAW: [Raw; 6] = [
+const CLAUDE_MD: Raw = Raw {
+    rel: "CLAUDE.md",
+    source: "CLAUDE.md",
+    kind: Kind::Plain,
+    text: include_str!("../assets/hub/CLAUDE.md"),
+};
+
+/// gitignore は assets の中に `.gitignore` の名前で置くと、git がその場で効かせるので、別の名前で置く。
+const GITIGNORE: Raw = Raw {
+    rel: ".gitignore",
+    source: "gitignore",
+    kind: Kind::Plain,
+    text: include_str!("../assets/hub/gitignore"),
+};
+
+/// herdr-app と hc のハブの決まりのファイル (この順に写して出す)。
+const HC: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
         source: "AGENTS.md",
+        kind: Kind::Agents,
         text: include_str!("../assets/hub/AGENTS.md"),
     },
-    Raw {
-        rel: "CLAUDE.md",
-        source: "CLAUDE.md",
-        text: include_str!("../assets/hub/CLAUDE.md"),
-    },
+    CLAUDE_MD,
     Raw {
         rel: ".claude/settings.json",
         source: "settings.json",
+        kind: Kind::Settings,
         text: include_str!("../assets/hub/settings.json"),
     },
     Raw {
         rel: ".agents/hooks.json",
         source: "agents-hooks.json",
+        kind: Kind::Plain,
         text: include_str!("../assets/hub/agents-hooks.json"),
     },
     Raw {
         rel: ".codex/hooks.json",
         source: "codex-hooks.json",
+        kind: Kind::Plain,
         text: include_str!("../assets/hub/codex-hooks.json"),
     },
-    Raw {
-        rel: ".gitignore",
-        source: "gitignore",
-        text: include_str!("../assets/hub/gitignore"),
-    },
+    GITIGNORE,
 ];
 
-/// AGENTS.md の中で、Windows のハブの場所に置き換える字。
+/// Orca のハブの決まりのファイル (ハブの中のパスと並びは [`HC`] と同じ。init の「雛形の外のもの」の見分けもこの 6 つで見る)。
+const ORCA: [Raw; 6] = [
+    Raw {
+        rel: "AGENTS.md",
+        source: "orca/AGENTS.md",
+        kind: Kind::Agents,
+        text: include_str!("../assets/hub/orca/AGENTS.md"),
+    },
+    CLAUDE_MD,
+    Raw {
+        rel: ".claude/settings.json",
+        source: "orca/settings.json",
+        kind: Kind::Settings,
+        text: include_str!("../assets/hub/orca/settings.json"),
+    },
+    Raw {
+        rel: ".agents/hooks.json",
+        source: "orca/agents-hooks.json",
+        kind: Kind::Plain,
+        text: include_str!("../assets/hub/orca/agents-hooks.json"),
+    },
+    Raw {
+        rel: ".codex/hooks.json",
+        source: "orca/codex-hooks.json",
+        kind: Kind::Plain,
+        text: include_str!("../assets/hub/orca/codex-hooks.json"),
+    },
+    GITIGNORE,
+];
+
+fn raws(flavor: Flavor) -> &'static [Raw; 6] {
+    match flavor {
+        Flavor::Hc => &HC,
+        Flavor::Orca => &ORCA,
+    }
+}
+
+/// herdr-app と hc のハブの AGENTS.md の中で、Windows のハブの場所に置き換える字 ([`windows_mark`] の hc の値)。
 pub const WINDOWS_HUB_MARK: &str = r"%USERPROFILE%\h";
 /// 雛形の重ねのファイル (ホームからの相対。`/` 区切り)。
 pub const OVERLAY_REL: &str = ".claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json";
@@ -69,27 +134,35 @@ const SKILL_OVERLAY_REL: &str = "assets/hub/settings.overlay.json";
 /// 重ねのファイルに書けるキー。
 const OVERLAY_KEY: &str = "skillOverrides";
 
+/// 種類 `flavor` の AGENTS.md の中で、Windows のハブの場所に置き換える字 (`%USERPROFILE%\h`・`%USERPROFILE%\o`)。
+pub fn windows_mark(flavor: Flavor) -> String {
+    format!(r"%USERPROFILE%\{}", flavor.dir_name())
+}
+
 /// 描いた雛形の 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     /// ハブの中のパス (`/` 区切り。git の pathspec にもそのまま使う)。
     pub rel: &'static str,
-    /// `assets/hub/` の中の名前。
+    /// `assets/hub/` の中の名前 (Orca のハブで替えるものは `orca/AGENTS.md` の形)。
     pub source: &'static str,
     content: String,
 }
 
-/// 雛形を描く元 (このマシンの値)。
+/// 雛形を描く元 (ハブの種類とこのマシンの値)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
-    /// AGENTS.md の `%USERPROFILE%\h` に置く字 (Windows ではホームの下の `h`、ほかの OS では `%USERPROFILE%\h` のまま)。
+    /// ハブの種類 (描く雛形の組)。
+    pub flavor: Flavor,
+    /// AGENTS.md の [`windows_mark`] に置く字 (Windows ではハブの場所、ほかの OS では印のまま)。
     pub windows_hub: String,
     /// 重ねる skillOverrides (重ねのファイルが無ければ None)。
     pub overlay: Option<Map<String, Value>>,
 }
 
 impl Context {
-    /// このマシンの値 (ホームは Unix では `HOME`、Windows では `USERPROFILE`)。重ねのファイルが壊れていれば Err (終了コード 2)。
+    /// このマシンの値で、herdr-app と hc の既定のハブ (`~/h`) を描く (ホームは Unix では `HOME`、Windows では `USERPROFILE`)。
+    /// 重ねのファイルが壊れていれば Err (終了コード 2)。
     pub fn here() -> Result<Context> {
         Context::at_with_env(
             &paths::home_dir()?,
@@ -98,17 +171,30 @@ impl Context {
         )
     }
 
-    /// ホーム `home` の値。`windows` なら AGENTS.md の Windows のハブの場所を `home` の下の `h` にする。
+    /// ホーム `home` の、herdr-app と hc の既定のハブ (`home` の下の `h`) を描く。
     pub fn at(home: &Path, windows: bool) -> Result<Context> {
         Context::at_with_env(home, windows, None)
     }
 
-    /// ホーム `home` と `PJP_SKILLS_DIR` (`skills_env`) の値から作る。
+    /// ホーム `home` と `PJP_SKILLS_DIR` (`skills_env`) の値で、herdr-app と hc の既定のハブ (`home` の下の `h`) を描く。
     pub fn at_with_env(home: &Path, windows: bool, skills_env: Option<&OsStr>) -> Result<Context> {
+        let hub = home.join(Flavor::Hc.dir_name());
+        Context::for_hub(Flavor::Hc, &hub, home, windows, skills_env)
+    }
+
+    /// 種類 `flavor` のハブ `hub` (絶対パス) を、ホーム `home` と `PJP_SKILLS_DIR` (`skills_env`) の値で描く。`windows` なら
+    /// AGENTS.md の Windows のハブの場所を `hub` の字にする (`pjp hub init --dir` に渡した場所。[`hub_text`])。
+    pub fn for_hub(
+        flavor: Flavor,
+        hub: &Path,
+        home: &Path,
+        windows: bool,
+        skills_env: Option<&OsStr>,
+    ) -> Result<Context> {
         let windows_hub = if windows {
-            home.join("h").to_string_lossy().into_owned()
+            hub_text(flavor, hub, home).to_string_lossy().into_owned()
         } else {
-            WINDOWS_HUB_MARK.to_owned()
+            windows_mark(flavor)
         };
         let overlay = match read_overlay(&overlay_path(home))? {
             Some(ov) => Some(ov),
@@ -118,9 +204,42 @@ impl Context {
             },
         };
         Ok(Context {
+            flavor,
             windows_hub,
             overlay,
         })
+    }
+}
+
+/// AGENTS.md に書くハブ `hub` の場所。種類の既定の場所 (`home` の下の `h`・`o`) と同じ場所なら、既定の字 (`home` と名前をつないだもの)、
+/// ほかは symlink・junction・短い名前 (Windows の 8.3) を解いた字 ([`canonical`])。`pjp hub init --dir` の字 (大文字小文字・区切り・
+/// link の違いがありうる) と、`pjp hub hello` が git から引く字 (解いた字) のどちらから描いても、同じ AGENTS.md になる。
+pub fn hub_text(flavor: Flavor, hub: &Path, home: &Path) -> PathBuf {
+    let default = home.join(flavor.dir_name());
+    let same = paths::same_path_here(hub, &default)
+        || matches!(
+            (paths::real_path(hub), paths::real_path(&default)),
+            (Ok(a), Ok(b)) if paths::same_path_here(&a, &b)
+        );
+    if same { default } else { canonical(hub) }
+}
+
+/// `p` の、いちばん近い既存の祖先を解いた字に、無い所の名前をつないだもの (まだ作っていないハブも、作った後に解く字と同じになる)。
+/// どの祖先も解けなければ `p` のまま。
+pub fn canonical(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = p;
+    loop {
+        if let Ok(real) = paths::real_path(cur) {
+            return rest.iter().rev().fold(real, |acc, name| acc.join(name));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+                rest.push(name.to_os_string());
+                cur = parent;
+            }
+            _ => return p.to_path_buf(),
+        }
     }
 }
 
@@ -188,15 +307,17 @@ pub fn read_overlay(path: &Path) -> Result<Option<Map<String, Value>>> {
     Ok(Some(over.clone()))
 }
 
-/// このマシンの値 `ctx` で描いたハブの決まりのファイル (この順に写して出す)。
+/// ハブの種類とこのマシンの値 `ctx` で描いたハブの決まりのファイル (この順に写して出す)。
 pub fn files(ctx: &Context) -> Vec<Template> {
-    RAW.iter()
+    let mark = windows_mark(ctx.flavor);
+    raws(ctx.flavor)
+        .iter()
         .map(|r| {
             let text = r.text.replace("\r\n", "\n");
-            let content = match r.source {
-                "AGENTS.md" => text.replace(WINDOWS_HUB_MARK, &ctx.windows_hub),
-                "settings.json" => settings(&text, ctx.overlay.as_ref()),
-                _ => text,
+            let content = match r.kind {
+                Kind::Agents => text.replace(&mark, &ctx.windows_hub),
+                Kind::Settings => settings(&text, ctx.overlay.as_ref()),
+                Kind::Plain => text,
             };
             Template {
                 rel: r.rel,
@@ -261,8 +382,10 @@ pub fn lf(bytes: &[u8]) -> Vec<u8> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 埋めた雛形は assets/hub のファイルと同じ中身で、CR を持たない
-    //! - CLAUDE.md の `%USERPROFILE%\h` は、Windows ではホームの下の h になり、ほかの OS ではそのまま
+    //! - 埋めた雛形 (両方の種類) は assets/hub のファイルと同じ中身で、CR を持たない。2 つの種類のハブの中のパスと並びは同じ
+    //! - AGENTS.md の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`) は、Windows ではハブの場所 (既定はホームの下の h・o、
+    //!   `--dir` を渡せばその場所) になり、ほかの OS ではそのまま
+    //! - Orca のハブの hook は guard だけ (答え待ちの印の hook は無い)。重ねは Orca のハブの settings.json にも同じ形で入る
     //! - settings.json: 重ねが無ければ hook だけ (skillOverrides の鍵が無い)。重ねれば skillOverrides が hook の後ろに書いた順で入り、
     //!   2 字の字下げと末尾の改行の形は雛形と同じ。重ねが無いときの雛形も、その形で書いてある
     //! - 重ねのファイルが無ければ None。JSON でない・object でない・知らないキー・skillOverrides が無い・object でない・値が文字列でない
@@ -273,14 +396,29 @@ mod tests {
     use serde_json::json;
 
     fn ctx(overlay: Option<Value>) -> Context {
+        ctx_of(Flavor::Hc, overlay)
+    }
+
+    /// 種類 `flavor` のハブを、Windows でない OS の形で描く元 (AGENTS.md の場所は印のまま)。
+    fn ctx_of(flavor: Flavor, overlay: Option<Value>) -> Context {
         Context {
-            windows_hub: WINDOWS_HUB_MARK.to_owned(),
+            flavor,
+            windows_hub: windows_mark(flavor),
             overlay: overlay.map(|v| v.as_object().unwrap().clone()),
         }
     }
 
     fn file(ctx: &Context, source: &str) -> Template {
         files(ctx).into_iter().find(|t| t.source == source).unwrap()
+    }
+
+    /// ハブの中のパス `rel` の雛形。
+    fn at(ctx: &Context, rel: &str) -> Template {
+        files(ctx).into_iter().find(|t| t.rel == rel).unwrap()
+    }
+
+    fn json(t: &Template) -> Value {
+        serde_json::from_str(t.content()).unwrap()
     }
 
     struct Dir(PathBuf);
@@ -308,8 +446,9 @@ mod tests {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join("hub");
-        for r in RAW {
-            let on_disk = std::fs::read(assets.join(r.source)).unwrap();
+        for r in HC.iter().chain(ORCA.iter()) {
+            let on_disk =
+                std::fs::read(r.source.split('/').fold(assets.clone(), |p, c| p.join(c))).unwrap();
             assert_eq!(
                 lf(&on_disk),
                 r.text.replace("\r\n", "\n").as_bytes(),
@@ -317,9 +456,13 @@ mod tests {
                 r.source
             );
         }
-        for t in files(&ctx(None)) {
-            assert!(!t.content().contains('\r'), "{}", t.source);
+        for flavor in Flavor::ALL {
+            for t in files(&ctx_of(flavor, None)) {
+                assert!(!t.content().contains('\r'), "{}", t.source);
+            }
         }
+        let rels = |raws: &[Raw]| raws.iter().map(|r| r.rel).collect::<Vec<_>>();
+        assert_eq!(rels(&HC), rels(&ORCA));
     }
 
     #[test]
@@ -344,6 +487,133 @@ mod tests {
             Context::at(&home, false).unwrap().windows_hub,
             WINDOWS_HUB_MARK
         );
+    }
+
+    /// `pjp hub init --dir` に渡した場所を、Windows では AGENTS.md に書く (前は種類も場所も見ず、いつもホームの下の h だった)
+    #[test]
+    fn agents_md_names_the_hub_given_by_dir() {
+        let home = Path::new("C:").join("Users").join("user");
+        for flavor in Flavor::ALL {
+            let mark = windows_mark(flavor);
+            let raw = at(&ctx_of(flavor, None), "AGENTS.md");
+            assert!(raw.content().contains(&format!("`{mark}`")), "{flavor:?}");
+            // 既定の場所 (ホームの下の h・o) と、ほかの場所 (解いた字で書く。この試験のマシンにある所で見る)
+            let other_dir = Dir::new(&format!("given-{}", flavor.name()));
+            for hub in [home.join(flavor.dir_name()), other_dir.0.join("try-hub")] {
+                let win = Context::for_hub(flavor, &hub, &home, true, None).unwrap();
+                let text = at(&win, "AGENTS.md");
+                let want = hub_text(flavor, &hub, &home).to_string_lossy().into_owned();
+                assert!(
+                    text.content().contains(&format!("`{want}`")),
+                    "{flavor:?}: {}",
+                    text.content()
+                );
+                assert!(!text.content().contains(&mark), "{flavor:?}");
+            }
+            let other = Context::for_hub(flavor, &home.join("x"), &home, false, None).unwrap();
+            assert_eq!(other.windows_hub, mark, "{flavor:?}");
+        }
+        assert_eq!(windows_mark(Flavor::Hc), WINDOWS_HUB_MARK);
+    }
+
+    /// 既定の場所と同じ場所 (字が同じ・symlink の先が同じ) なら既定の字、ほかは解いた字
+    #[test]
+    fn hub_text_keeps_the_default_spelling() {
+        let d = Dir::new("hub-text");
+        let home = d.0.join("home");
+        let o = home.join("o");
+        std::fs::create_dir_all(&o).unwrap();
+        assert_eq!(hub_text(Flavor::Orca, &o, &home), o);
+        let other = d.0.join("try-o");
+        assert_eq!(hub_text(Flavor::Orca, &other, &home), other);
+        // 種類の既定でない名前は、既定の場所とみない
+        assert_eq!(hub_text(Flavor::Hc, &o, &home), o);
+        #[cfg(unix)]
+        {
+            let link = d.0.join("link-o");
+            std::os::unix::fs::symlink(&o, &link).unwrap();
+            assert_eq!(hub_text(Flavor::Orca, &link, &home), o);
+            // 既定でない場所は解いた字 (まだ無い場所も、いちばん近い既存の祖先を解いてつなぐ)
+            let real = d.0.join("real");
+            std::fs::create_dir_all(&real).unwrap();
+            let via = d.0.join("via");
+            std::os::unix::fs::symlink(&real, &via).unwrap();
+            assert_eq!(hub_text(Flavor::Orca, &via, &home), real);
+            assert_eq!(
+                hub_text(Flavor::Orca, &via.join("new").join("o2"), &home),
+                real.join("new").join("o2")
+            );
+        }
+        assert_eq!(
+            canonical(Path::new("no-such-root-xyz/a")),
+            Path::new("no-such-root-xyz/a")
+        );
+    }
+
+    /// Orca のハブは AGENTS.md の入口で pjp-orca-hub を読ませ、hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    #[test]
+    fn orca_hub_has_its_entry_and_only_the_guard() {
+        let c = ctx_of(Flavor::Orca, None);
+        let agents = at(&c, "AGENTS.md");
+        for word in [
+            "pjp hub hello",
+            "pjp-orca-hub",
+            "ORCA_WORKTREE_ID",
+            "pjp hub guard",
+        ] {
+            assert!(
+                agents.content().contains(word),
+                "{word}: {}",
+                agents.content()
+            );
+        }
+        assert!(
+            !agents.content().contains("pjp child new"),
+            "{}",
+            agents.content()
+        );
+        assert_eq!(at(&c, "CLAUDE.md").content(), "@AGENTS.md\n");
+        assert_eq!(
+            at(&c, ".gitignore").content(),
+            at(&ctx(None), ".gitignore").content()
+        );
+
+        let settings = at(&c, ".claude/settings.json");
+        let v = json(&settings);
+        assert_eq!(
+            v,
+            json!({"hooks": {"PreToolUse": [{
+                "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]}})
+        );
+        let mut again = serde_json::to_string_pretty(&v).unwrap();
+        again.push('\n');
+        assert_eq!(settings.content(), again);
+
+        let agy = json(&at(&c, ".agents/hooks.json"));
+        assert_eq!(
+            agy,
+            json!({"pjp-orca-hub": {"PreToolUse": [{
+                "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]}})
+        );
+        let codex = json(&at(&c, ".codex/hooks.json"));
+        assert_eq!(
+            codex,
+            json!({"hooks": {"PreToolUse": [{
+                "matcher": ".*",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]}})
+        );
+        // 重ねは Orca のハブにも同じ形で入る
+        let over = at(
+            &ctx_of(Flavor::Orca, Some(json!({"pjp-b": "on"}))),
+            ".claude/settings.json",
+        );
+        let keys: Vec<String> = json(&over).as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["hooks", "skillOverrides"]);
     }
 
     #[test]

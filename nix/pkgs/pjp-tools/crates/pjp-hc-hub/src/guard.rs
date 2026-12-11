@@ -18,7 +18,9 @@
 //!   `.claude/settings.local.json` は通す)
 //! - repo の中: それ以外で、remote を 1 つでも持つ (ghq の checkout・`~/.claude/skills/pjp-*` の先)
 //!
-//! のどちらかなら止める。Windows の `\\wsl.localhost\<distro>\…` (と `\\wsl$\…`) は git を呼ばず (Windows の git は WSL の
+//! のどちらかなら止める。止める理由の文は、ハブの種類 (ハブの `git config pjp.hub.skill`。止めるときだけ読む) の手順で子に任せるよう
+//! 書く (herdr-app と hc のハブは `pjp child new`、Orca のハブは Orca の子 worktree)。Windows の `\\wsl.localhost\<distro>\…` (と
+//! `\\wsl$\…`) は git を呼ばず (Windows の git は WSL の
 //! repo を「持ち主が違う」で読まないことがある)、`.git` を持つ所の中なら止める (WSL の子の worktree・checkout)。remote の
 //! 無い work tree と git の外 (scratchpad・Antigravity の brain/artifact など) は通す。Windows では Git Bash の形
 //! `/c/Users/…` を `C:\Users\…` と読む。
@@ -47,7 +49,9 @@ use std::path::{Path, PathBuf};
 use pjp_core::paths;
 use serde_json::{Value, json};
 
+use crate::flavor::Flavor;
 use crate::git::Git;
+use crate::init::SKILL_KEY;
 use crate::pathx;
 
 /// Claude Code の書き込み道具。
@@ -249,48 +253,86 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
     let hub_common = hub_dir.as_deref().and_then(|d| git.common_dir(d));
 
     for input_path in input_paths {
-        let decision = check_one_path(input_path, cwd.as_deref(), hub_common.as_deref(), git, ctx);
-        if matches!(decision, Decision::Deny(_)) {
-            return (fmt, decision);
+        if let Some(block) =
+            check_one_path(input_path, cwd.as_deref(), hub_common.as_deref(), git, ctx)
+        {
+            // 止めるときだけ、ハブの種類を読む (どの手順で子に任せるかを文に書く。読めなければ herdr-app と hc のハブ)
+            let flavor = hub_dir
+                .as_deref()
+                .and_then(|d| git.config(d, SKILL_KEY))
+                .and_then(|s| Flavor::from_skill(&s))
+                .unwrap_or_default();
+            return (fmt, Decision::Deny(block.reason(flavor)));
         }
     }
     (fmt, Decision::Allow)
 }
 
-/// 1 つの書き先パスを判定する。
+/// 止める書き先。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Block {
+    /// ハブの中 (書き先)。
+    Hub(PathBuf),
+    /// remote を持つ repo の中 (書き先・repo の頭)。
+    Repo(PathBuf, PathBuf),
+    /// Windows から見た WSL の git の work tree の中 (書き先・distro・work tree の頭)。
+    Wsl(PathBuf, String, PathBuf),
+}
+
+impl Block {
+    /// 止める理由の文 (ハブの種類 `flavor` の手順で子に任せるよう書く)。
+    fn reason(&self, flavor: Flavor) -> String {
+        let skill = flavor.skill();
+        let child = match flavor {
+            Flavor::Hc => "pjp child new",
+            Flavor::Orca => "Orca の子 worktree",
+        };
+        match self {
+            Block::Hub(file) => format!(
+                "{} はハブ ({skill}) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
+                file.display()
+            ),
+            Block::Repo(file, top) => format!(
+                "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。{skill} の手順で、その repo の子を {child} で立てて任せる。Bash・PowerShell で書いても同じ決まり",
+                file.display(),
+                top.display()
+            ),
+            Block::Wsl(file, distro, top) => format!(
+                "{} は WSL ({distro}) の git の work tree ({}) の中。ハブの会話は子のマシンの repo を自分で直さない。{skill} の手順で、子を {child} で立てて任せる。Bash・PowerShell で書いても同じ決まり",
+                file.display(),
+                top.display()
+            ),
+        }
+    }
+}
+
+/// 1 つの書き先パスを判定する。止めるなら、その書き先。
 fn check_one_path(
     input_path: &str,
     cwd: Option<&Path>,
     hub_common: Option<&Path>,
     git: &Git,
     ctx: &Context,
-) -> Decision {
-    let Some(file) = absolute(input_path, cwd, ctx) else {
-        return Decision::Allow;
-    };
+) -> Option<Block> {
+    let file = absolute(input_path, cwd, ctx)?;
 
     if ctx.windows
         && let Some(distro) = wsl_distro(&file.to_string_lossy())
     {
-        return wsl_decision(&file, &distro);
+        return wsl_block(&file, &distro);
     }
 
     // 書き先がまだ無ければ、最も近い既存の祖先で見る (新しいファイル・新しいディレクトリの中も捕まえる)
-    let Some(probe) = pathx::nearest_existing(&file) else {
-        return Decision::Allow;
-    };
-    let Some(real) = pathx::resolve(&probe) else {
-        return Decision::Allow;
-    };
+    let probe = pathx::nearest_existing(&file)?;
+    let real = pathx::resolve(&probe)?;
     let dir = if real.is_dir() {
         real.clone()
     } else {
         real.parent()
             .map_or_else(|| real.clone(), Path::to_path_buf)
     };
-    let Some(target_common) = git.common_dir(&dir) else {
-        return Decision::Allow; // git の外
-    };
+    // git の外なら通す
+    let target_common = git.common_dir(&dir)?;
 
     if hub_common.is_some_and(|h| paths::same_path_here(h, &target_common)) {
         // worktree の頭の .claude/settings.local.json は通す。ハブの .gitignore が外す、Claude Code のこの場所の許可の置き場で
@@ -299,13 +341,10 @@ fn check_one_path(
             let rest = file.strip_prefix(&probe).unwrap_or(Path::new(""));
             let local = top.join(".claude").join("settings.local.json");
             if paths::same_path_here(&real.join(rest), &local) {
-                return Decision::Allow;
+                return None;
             }
         }
-        return Decision::Deny(format!(
-            "{} はハブ (pjp-hc-hub) の中。ハブにはファイルを作らない。作業用のファイル (依頼文・図の下書きなど) は scratchpad に置く。Bash・PowerShell で書いても同じ決まり",
-            file.display()
-        ));
+        return Some(Block::Hub(file));
     }
 
     if !git.remotes(&dir).is_empty() {
@@ -315,13 +354,9 @@ fn check_one_path(
                 .parent()
                 .map_or_else(|| target_common.clone(), Path::to_path_buf)
         });
-        return Decision::Deny(format!(
-            "{} は repo ({}) の中。ハブの会話は repo を自分で直さない。pjp-hc-hub の手順で、その repo の子を pjp child new で立てて任せる。Bash・PowerShell で書いても同じ決まり",
-            file.display(),
-            top.display()
-        ));
+        return Some(Block::Repo(file, top));
     }
-    Decision::Allow
+    None
 }
 
 /// 入力のパスを絶対パスにする (Windows の Git Bash の形 `/c/…` を `C:\…` に読み替え、頭の `~` を展開し、相対なら入力の
@@ -357,23 +392,14 @@ pub fn wsl_distro(path: &str) -> Option<String> {
 
 /// WSL の場所への書き込み: 書き先から上へ `.git` を持つ所を探し、あれば止める (git は呼ばない)。symlink (WSL の
 /// `~/.claude/skills/pjp-*` など) は、Windows から解ければ解いた先から探す。
-fn wsl_decision(file: &Path, distro: &str) -> Decision {
-    let Some(probe) = pathx::nearest_existing(file) else {
-        return Decision::Allow;
-    };
+fn wsl_block(file: &Path, distro: &str) -> Option<Block> {
+    let probe = pathx::nearest_existing(file)?;
     let resolved = pathx::resolve(&probe);
-    let found = resolved
+    let top = resolved
         .as_deref()
         .and_then(work_tree_by_walk)
-        .or_else(|| work_tree_by_walk(&probe));
-    match found {
-        Some(top) => Decision::Deny(format!(
-            "{} は WSL ({distro}) の git の work tree ({}) の中。ハブの会話は子のマシンの repo を自分で直さない。pjp-hc-hub の手順で、子を pjp child new で立てて任せる。Bash・PowerShell で書いても同じ決まり",
-            file.display(),
-            top.display()
-        )),
-        None => Decision::Allow,
-    }
+        .or_else(|| work_tree_by_walk(&probe))?;
+    Some(Block::Wsl(file.to_path_buf(), distro.to_owned(), top))
 }
 
 /// `start` から上へ辿り、git の work tree の頭 (`.git` を持つディレクトリ) を返す。`.git` の中なら、その `.git` の親。
