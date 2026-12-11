@@ -429,6 +429,21 @@
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
           check-skill-dir-refs-test = scriptTest "check-skill-dir-refs" ./scripts/check-skill-dir-refs.sh;
+          # skill pjp-dotfiles-apply-all の scripts/ を渡す (target.sh と detached-apply.sh)。動いている setup を ps で見て、
+          # setup を setsid で切り離すので、procps と util-linux を足して流す
+          pjp-dotfiles-apply-all-test =
+            pkgs.runCommand "pjp-dotfiles-apply-all-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.procps
+                  pkgs.util-linux
+                ];
+              }
+              ''
+                bash ${./tests/pjp-dotfiles-apply-all.test.sh} ${./files/claude/skills/pjp-dotfiles-apply-all/scripts}
+                touch $out
+              '';
           # scripts/ と、前の雛形 (ADR 026 の版) の heredoc の原文 (fixtures/local-flake-migrate) を渡す (今の雛形へ移すケース)
           local-flake-migrate-test =
             pkgs.runCommand "local-flake-migrate-test"
