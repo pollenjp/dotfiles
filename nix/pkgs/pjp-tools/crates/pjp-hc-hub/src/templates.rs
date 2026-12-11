@@ -520,28 +520,31 @@ mod tests {
     #[test]
     fn hub_text_keeps_the_default_spelling() {
         let d = Dir::new("hub-text");
+        // 一時ディレクトリを解いた字 (Windows の CI は短い名前の RUNNER~1、macOS は /var が /private/var への link)
+        let base = paths::real_path(&d.0).unwrap();
         let home = d.0.join("home");
         let o = home.join("o");
         std::fs::create_dir_all(&o).unwrap();
+        // 既定の場所は、解かずに既定の字 (ホームと名前をつないだもの) のまま
         assert_eq!(hub_text(Flavor::Orca, &o, &home), o);
+        // 既定でない場所は解いた字 (まだ無い場所も、いちばん近い既存の祖先を解いて名前をつなぐ)
         let other = d.0.join("try-o");
-        assert_eq!(hub_text(Flavor::Orca, &other, &home), other);
+        assert_eq!(hub_text(Flavor::Orca, &other, &home), base.join("try-o"));
         // 種類の既定でない名前は、既定の場所とみない
-        assert_eq!(hub_text(Flavor::Hc, &o, &home), o);
+        assert_eq!(hub_text(Flavor::Hc, &o, &home), base.join("home").join("o"));
         #[cfg(unix)]
         {
             let link = d.0.join("link-o");
             std::os::unix::fs::symlink(&o, &link).unwrap();
             assert_eq!(hub_text(Flavor::Orca, &link, &home), o);
-            // 既定でない場所は解いた字 (まだ無い場所も、いちばん近い既存の祖先を解いてつなぐ)
             let real = d.0.join("real");
             std::fs::create_dir_all(&real).unwrap();
             let via = d.0.join("via");
             std::os::unix::fs::symlink(&real, &via).unwrap();
-            assert_eq!(hub_text(Flavor::Orca, &via, &home), real);
+            assert_eq!(hub_text(Flavor::Orca, &via, &home), base.join("real"));
             assert_eq!(
                 hub_text(Flavor::Orca, &via.join("new").join("o2"), &home),
-                real.join("new").join("o2")
+                base.join("real").join("new").join("o2")
             );
         }
         assert_eq!(
