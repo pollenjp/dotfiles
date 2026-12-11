@@ -7,7 +7,7 @@
 //!   `builtins.toJSON { inherit profile routes override; } + "\n"`) と同じバイト列
 //! - settings.json の env に足す git の組 (並びも) と名前 (plugin を https で取る印・feedback の送信を止める印) の値が、Linux の claude.nix が
 //!   sandbox のホストに書く claude-env.json の gitConfig と vars と同じ。名前は、片方だけにあるもの (Linux だけの CLAUDE_CODE_SHELL と
-//!   Windows だけの GCM_INTERACTIVE) を除いて過不足なく揃う (片方にだけ足すと落ちる)
+//!   Windows だけの GCM_INTERACTIVE・CLAUDE_CODE_USE_POWERSHELL_TOOL) を除いて過不足なく揃う (片方にだけ足すと落ちる)
 //! - notion-tokens.json の中身 (ホストの値の [claude.notion.tokens]) が、同じ宣言の Linux の nix/lib/notion-tokens.nix の stateText と同じバイト列
 //!   (宣言なし・item の null・セクションのある参照・空白と ASCII でない字の参照・- のある名前)。宣言を止めるか通すかが、同じ宣言の
 //!   notion-tokens.nix の assertions と同じ (名前の形・item の形・同じ変数になる 2 つの名前。kind は Nix の型 (enum) が見るので、ここでは
@@ -100,7 +100,8 @@ fn git_config_matches_claude_nix() {
         .collect();
     assert_eq!(ours, linux);
     // env の名前と値は Linux の vars と同じ (sandbox のホストは gitViaGh が on なので、Linux の vars に全部の名前が入る)。CLAUDE_CODE_SHELL
-    // (Bash tool の shell) は Linux だけ、GCM_INTERACTIVE (Git Credential Manager に窓を出させない) は Windows だけ
+    // (Bash tool の shell) は Linux だけ、GCM_INTERACTIVE (Git Credential Manager に窓を出させない) と CLAUDE_CODE_USE_POWERSHELL_TOOL
+    // (PowerShell の tool を有効にする。Linux では opt-in で pwsh 7 が要る) は Windows だけ
     let linux_vars: BTreeMap<String, String> = env["vars"]
         .as_object()
         .unwrap()
@@ -110,7 +111,7 @@ fn git_config_matches_claude_nix() {
         .collect();
     let our_vars: BTreeMap<String, String> = VARS
         .iter()
-        .filter(|(k, _)| *k != "GCM_INTERACTIVE")
+        .filter(|(k, _)| !matches!(*k, "GCM_INTERACTIVE" | "CLAUDE_CODE_USE_POWERSHELL_TOOL"))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     assert_eq!(our_vars, linux_vars);

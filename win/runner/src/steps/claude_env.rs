@@ -1,6 +1,6 @@
 //! claude-env (order 50): Windows の Claude Code の `~/.claude/settings.json` の `env` に、Claude のセッションの git だけを commit・tag の
 //! 署名なし・GitHub は gh の資格情報 (HTTPS) で通す設定 (`GIT_CONFIG_*`) と、plugin を HTTPS で取る印と、Claude の会話からの feedback の
-//! 送信を止める印を足す。Linux の `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase・lib/git-via-gh.nix と
+//! 送信を止める印と、PowerShell の tool を有効にする印を足す。Linux の `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase・lib/git-via-gh.nix と
 //! claude-env.json の vars) と同じ書き方:
 //!
 //! - 既にある `GIT_CONFIG_*` の組のうち、この手順が持つキーの組は外し、ほかの組は順を保って残し、その後ろにこの手順の組を足して 0 から番号を
@@ -37,7 +37,7 @@ pub const GIT_CONFIG: &[(&str, &str)] = &[
     ),
 ];
 
-/// env に足す名前と値 (この手順が持つ名前。並びもこのまま)。GCM_INTERACTIVE のほかは、Linux の claude-env.json の vars と同じ値 (Linux の
+/// env に足す名前と値 (この手順が持つ名前。並びもこのまま)。GCM_INTERACTIVE・CLAUDE_CODE_USE_POWERSHELL_TOOL のほかは、Linux の claude-env.json の vars と同じ値 (Linux の
 /// CI が tests/claude_parity.rs で突き合わせる。Linux だけの CLAUDE_CODE_SHELL は Windows に無い):
 ///
 /// - CLAUDE_CODE_PLUGIN_PREFER_HTTPS: plugin の取得の前の ssh -T を飛ばし、https で取る
@@ -45,11 +45,15 @@ pub const GIT_CONFIG: &[(&str, &str)] = &[
 ///   /feedback・/bug・/share) を止める。DISABLE_FEEDBACK_COMMAND だけでも下書きは止まるが、/feedback を戻すためにそれを外しても下書きは
 ///   止めたままにする
 /// - GCM_INTERACTIVE: Windows だけ (Git Credential Manager に窓を出させない)
+/// - CLAUDE_CODE_USE_POWERSHELL_TOOL: Windows だけ。Claude Code の PowerShell の tool を明示で有効にする (Git Bash のある Windows では
+///   既定で有効のはずだが、既定に頼らない。Bash の deny の規則を足すと PowerShell の tool も既定では切れるが、=1 なら切れない)。
+///   コマンドを読む hook は Bash|PowerShell に張る (claude_hook)。Linux・macOS・WSL では opt-in (pwsh 7 が要る) で、Linux には足さない
 pub const VARS: &[(&str, &str)] = &[
     ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
     ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
     ("DISABLE_FEEDBACK_COMMAND", "1"),
     ("GCM_INTERACTIVE", "never"),
+    ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
 ];
 
 pub struct ClaudeEnv;
@@ -59,7 +63,7 @@ impl Step for ClaudeEnv {
         StepInfo {
             id: "claude-env",
             order: 50,
-            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印を足す",
+            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、PowerShell の tool を有効にする印を足す",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
         }
@@ -124,9 +128,9 @@ impl Step for ClaudeEnv {
                 }
                 match fsutil::write_atomic(&path, after.to_pretty().as_bytes()) {
                     Ok(()) => {
-                        ctx.say(format!("登録しました: {shown} の env (commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通し、Claude の会話からの feedback の送信を止める)"));
+                        ctx.say(format!("登録しました: {shown} の env (commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通し、Claude の会話からの feedback の送信を止め、PowerShell の tool を有効にする)"));
                         ctx.say("git の設定は実行中の Claude Code の会話にも入る。入らなければ Claude Code を起動し直す");
-                        ctx.say("feedback の口が止まるのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある)");
+                        ctx.say("feedback の口が止まり PowerShell の tool が出るのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある)");
                         Outcome::new(
                             Kind::Ok,
                             "settings.json の env に git の設定と feedback を止める印を足した",
@@ -290,7 +294,7 @@ fn notes(ctx: &mut Ctx) -> Vec<String> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 4 つの名前が入り、2 回目は揃っている
+    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 5 つの名前が入り、2 回目は揃っている
     //! - ほかのキーと順・ユーザーの env の名前は残り、関係の無い GIT_CONFIG の組は前に残って番号が振り直され、この手順のキーの古い組と
     //!   この手順の名前の古い値 (手で入れた CLAUDE_CODE_SEND_FEEDBACK=1 など) は外れる。書く前の中身を控えに写す
     //! - 壊れた JSON・object でない env・数でない GIT_CONFIG_COUNT は failed (書かない)
@@ -389,7 +393,7 @@ mod tests {
             .collect()
     }
 
-    const OURS: [(&str, &str); 15] = [
+    const OURS: [(&str, &str); 16] = [
         ("GIT_CONFIG_COUNT", "5"),
         ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
         ("GIT_CONFIG_VALUE_0", "false"),
@@ -405,6 +409,7 @@ mod tests {
         ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
         ("DISABLE_FEEDBACK_COMMAND", "1"),
         ("GCM_INTERACTIVE", "never"),
+        ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
     ];
 
     #[test]
@@ -429,7 +434,7 @@ mod tests {
         let e = Env::new();
         e.t.write(
             "home/.claude/settings.json",
-            "{\n  \"skipDangerousModePermissionPrompt\": true,\n  \"env\": {\n    \"FOO\": \"1\",\n    \"CLAUDE_CODE_SEND_FEEDBACK\": \"1\",\n    \"GIT_CONFIG_COUNT\": \"2\",\n    \"GIT_CONFIG_KEY_0\": \"core.autocrlf\",\n    \"GIT_CONFIG_VALUE_0\": \"false\",\n    \"GIT_CONFIG_KEY_1\": \"commit.gpgsign\",\n    \"GIT_CONFIG_VALUE_1\": \"true\",\n    \"GCM_INTERACTIVE\": \"auto\"\n  },\n  \"theme\": \"dark\"\n}\n",
+            "{\n  \"skipDangerousModePermissionPrompt\": true,\n  \"env\": {\n    \"FOO\": \"1\",\n    \"CLAUDE_CODE_SEND_FEEDBACK\": \"1\",\n    \"GIT_CONFIG_COUNT\": \"2\",\n    \"GIT_CONFIG_KEY_0\": \"core.autocrlf\",\n    \"GIT_CONFIG_VALUE_0\": \"false\",\n    \"GIT_CONFIG_KEY_1\": \"commit.gpgsign\",\n    \"GIT_CONFIG_VALUE_1\": \"true\",\n    \"GCM_INTERACTIVE\": \"auto\",\n    \"CLAUDE_CODE_USE_POWERSHELL_TOOL\": \"0\"\n  },\n  \"theme\": \"dark\"\n}\n",
         );
         let o = e.run(Mode::Check);
         assert_eq!(o.kind, Kind::Fix, "{o:?}");
@@ -455,6 +460,7 @@ mod tests {
             ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
             ("DISABLE_FEEDBACK_COMMAND", "1"),
             ("GCM_INTERACTIVE", "never"),
+            ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
         ]));
         assert_eq!(env_of(&e.settings()), want);
         let backups = e.backups();
