@@ -1,9 +1,10 @@
 ---
 name: pjp-dotfiles-apply-single
 description: >-
-  /pjp-dotfiles-apply-single で呼ばれたとき、または dotfiles の最新化 (--self-update) と適用を
-  1 台のマシン (この PC か hc でつながっているマシンの 1 つ。立てたばかりのマシンなど) にだけ流したいときに使う。
-  全マシンにまとめて流すのは pjp-dotfiles-apply-all。
+  dotfiles の最新化 (--self-update) と適用を 1 台のマシン (この PC か hc でつながっているマシンの 1 つ。
+  立てたばかりのマシンなど) にだけ流す。setup や Windows の runner を流す重い操作なので、自動起動しない。
+  `/pjp-dotfiles-apply-single` と明示的に呼ばれたときだけ読む。全マシンにまとめて流すのは pjp-dotfiles-apply-all。
+disable-model-invocation: true
 metadata:
   pjp-pack: machine
 ---
@@ -11,9 +12,10 @@ metadata:
 # pjp-dotfiles-apply-single
 
 この PC (`local`) か、`hc machine ls` のマシンのうち 1 台に、dotfiles の最新化 (`--self-update`) と適用を流し、結果を
-1 行の表で報告する。全マシンに並列で流すのは `pjp-dotfiles-apply-all`。
+1 行の表で報告する。全マシンに並列で流すのは `/pjp-dotfiles-apply-all` (これも明示呼び出し専用)。
 
-- 明示的に呼ばれたときは**事前確認なしで流す** (対象を聞くのは、引数で渡されなかったときだけ)
+- ユーザーが `/pjp-dotfiles-apply-single` と打ったときだけ動く (`disable-model-invocation: true`。Claude は自分の判断で呼べない)。
+  呼ばれたら**事前確認なしで流す** (打ったことが実行の指示。対象を聞くのは、引数で渡されなかったときだけ)
 - ハブの通常ルール (「ハブから dotfiles runner は打たない」) の例外として、この skill ではローカルの Windows runner も打ってよい
 - 1 台ぶんの手順 (OS の判定・適用のコマンド・回線が切れても続くように流して待つ・ログを拾う・状態と備考を決める) は、
   skill `pjp-dotfiles-apply-all` の `references/run-one.md` に従う。この skill には写さない (同じ手順を 2 か所に持たない)。

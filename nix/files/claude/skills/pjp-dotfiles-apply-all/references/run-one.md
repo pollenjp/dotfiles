@@ -4,7 +4,7 @@
 (マシン名・OS・状態・進めた commit・備考) を作る。pjp-dotfiles-apply-all は台ごとにこの手順を並列に回し、1 台だけに流す skill も
 この手順に従う。
 
-- 明示的に呼ばれた skill から来たときは、事前に確認せずに流す
+- skill (`/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single`。どちらもユーザーが打ったときだけ動く) から来たときは、事前に確認せずに流す
 - ハブの通常のルール (「ハブから dotfiles runner は打たない」) の例外として、ローカルの Windows の runner も打ってよい
 
 ## 1. OS を判定する
