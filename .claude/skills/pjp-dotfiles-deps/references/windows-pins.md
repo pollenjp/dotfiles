@@ -25,8 +25,9 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 - `starship` だけは、Linux の home-manager が入れる starship と同じ版を推奨にする (`nix eval --raw --inputs-from ./nix nixpkgs#starship.version`)。その版が
   猶予の上げ先に入っていなければ (winget にまだ無い・猶予の内側)、「上げない」の「今は決めない」を推奨にして、わけを説明に書く。flake.lock を上げて
   nixpkgs の starship が変わったときも、この問いで揃える
-- 「上げない」なら続けて聞く: **見送る** (見送りの一覧に足す。今出ている新しい版は、次から setup も CI も知らせない) か、
-  **今は決めない** (何もしない。次の setup でもまた出る)。見送るなら理由も聞く (一覧に書く)
+- 「上げない」なら続けて聞く: **見送る** (見送りの一覧に足す。今出ている新しい版は、次から runner も CI も知らせない) か、
+  **今は決めない** (何もしない。出てから 7 日たった版は、Windows の runner の `pin-updates` が次の check・apply でもまた知らせる)。見送るなら
+  理由も聞く (一覧に書く)
 - 話している相手がユーザーなら AskUserQuestion で聞く (1 回に 4 問・1 問に選択肢 4 つまで。溢れたら答えを受けてから続ける)。
   指揮役から動かされる子の会話では、依存の更新の skill の決まりどおり、問いと選択肢 (推奨を先頭に、理由つき) を報告に書いて止まる
 - 答えを受けたら、決まったことを短く並べて返し、「直す所」へ進む。「今は決めない」だけなら、ここで終わる
@@ -62,7 +63,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
   Windows で効くキー (macOS だけの `cmd-` のキー・Linux だけの項は除く) を同じ PR で `win/herdr-app/keys.json` の同じ section に足す。dotfiles の
   キーと同じ section の同じキーなら keys.json には足さず、その既定の値を `win/herdr-app/keys.defaults.json` に書く。細かい section (`terminal`
   など) に dotfiles のキーと同じキーが増えたとき・足さないと決めたキー・Windows で効くキーが無かったことは、PR の本文に書く (手順の細部は
-  `win/README.md` の「固定した版を上げる」の 3)。setup の新しい版の知らせ (警告のまとめ) も、herdr-app の行があれば末尾に同じ注意を添える
+  `win/README.md` の「固定した版を上げる」の 3)。runner の新しい版の知らせ (`pin-updates`) も、herdr-app の行があれば末尾に同じ注意を添える
 - 見送るなら、その名前の見送りの一覧に 1 行足す (候補の JSON の `skip_file`)。winget のものは「版 理由」、herdr-app・herdr-core は
   「app か core・版・理由」。今出ている新しい版を全部書く (1 つだけだと、残りの版でまた知らせる)
 - 同じファイルを触る open の PR (`gh pr list --state open`) があれば、重ねずにユーザーに伝える

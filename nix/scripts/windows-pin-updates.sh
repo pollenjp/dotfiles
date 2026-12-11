@@ -3,7 +3,8 @@
 #
 # Windows に固定した版で入れているものの、固定した版と、固定した版より新しい版 (猶予ごとの上げ先の候補) を出す。
 # Windows に触らず、repo の固定した版と GitHub だけを見る。setup の手順ではない (Windows に新しい版があるかの知らせは、
-# Windows の runner の手順 pin-updates が出す。win/README.md の「固定した版より新しい版の知らせ」)。
+# Windows の runner の手順 pin-updates が、出てから 7 日以上たった版だけを出す。日数の数え方は下の猶予ごとの上げ先と同じ (age が猶予以上)。
+# win/README.md の「固定した版より新しい版の知らせ」)。
 #
 # ## 何のために
 #
