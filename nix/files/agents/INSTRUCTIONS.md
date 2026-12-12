@@ -45,8 +45,8 @@ skill を読んだ直後には hook (`~/.claude/hooks/run-through-nudge.sh`) も
 public な repo (GitHub・GitLab) に一度出した語と画像は、force push しても古い commit と本文の編集の履歴から引ける。業務や private の
 語・画像を混ぜない。
 
-- 依頼文・fixture・試験の図・PR の本文と画像に、ユーザーの業務の素材 (スクショのラベル・顧客や案件や社内の名前) を書き写さない。
-  形だけ借り、語は一般的な架空の語にする
+- 依頼文・fixture・試験の図・PR の本文と画像・commit の message・branch の名前に、ユーザーの業務の素材 (スクショのラベル・
+  顧客や案件や社内の名前) を書き写さない。形だけ借り、語は一般的な架空の語にする
 - commit は手元に積み、public な repo への push は PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする
 <!-- @agent: claude -->
 - hook (`~/.claude/hooks/public-vocab-guard.sh`) は、確かめの印の無いものを public な repo へ出す push・PR などを止める。止められたら、
