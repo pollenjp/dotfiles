@@ -15,6 +15,8 @@
 
 - **skill `pjp-secrets` の、1Password の項目のメモ (`notesPlain`) の書き方を、`【…】` の節と箇条書きの形にしました。** 前は `何の値か: …`・`権限: …` のように「見出し: 長い文」を 1 行ずつ並べる形で、アプリに貼ると 1 行が長く読みにくかったため、節 (何の値か・権限・使う所・作った時・消すと・回し方・一時的な項目の用が済んだら消す) ごとに `【<節>】` の行を置き、親を体言止めの一言、子を空白 2 つで字下げした 1 文の項目にする形にしました (`pjp-docs-for-repo` の箇条書きに合わせています)。op で作るときの JSON の雛形 (API 認証情報・パスワード) の `notesPlain` も同じ形の `\n` と字下げにし、逃げ道でユーザーに渡す字面も同じ形にします。Web の画面にログインするのにも使うパスワード (機械の root で管理画面にも入るものなど) は、種類をログイン (`LOGIN`) にし、ユーザー名の欄と website (`urls`) も入れて作る雛形を足しました。website の自動入力の動作は「この正確なホストにのみ入力」にしますが、op では決められないので、作った後にユーザーにアプリで切り替えてもらいます。【権限】の節が一番大事という決まり (権限の正本・期限・分からないときの `未確認`) は残しました。前の形で書いた既にある項目のメモは書き直しません。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
+- **Windows に固定した版を上げました。** ntn を 0.23.30 から 0.23.36、Claude Code を 2.1.330 から 2.1.332、Tailscale を 1.104.7 から 1.106.4、Antigravity (agy) を 1.5.14 から 1.5.24、Orca を 1.4.286 から 1.4.288、bootstrap が入れる Git for Windows を 2.56.1 から 2.56.1.2、GitHub CLI を 2.105.0 から 2.106.1 にしました (どれも winget-pkgs か GitHub に出てから 7 日たった最新の版です)。反映は Windows で `dotfiles --self-update apply` です。ntn と Claude Code は runner が揃えます (動いていると ⚠ で止まるので、閉じてから `Install-Ntn`・`Install-ClaudeCode`)。Tailscale・agy・Orca は新しく入れるときの版で、入っている版は自分で上がります。Git for Windows と GitHub CLI は新しい Windows に bootstrap が入れる版で、入っている Windows は `win/README.md` の「版のずれを手で揃える」で手で揃えます。
+
 ## 1.4.0 — 2026-12-12
 
 - **共通の指示の節「public な repo へ出す」で、業務の素材を書き写さない所に commit の message と branch の名前を足しました。** どちらも public な repo に残るためで、子への依頼の雛形 (skill `pjp-hc-child`) の節「public な repo へ出すとき」とそろえました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
