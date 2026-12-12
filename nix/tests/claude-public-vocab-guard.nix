@@ -2,7 +2,6 @@
 #
 # 合わなければ assert で評価が止まり、外れた項目の名前が出る。評価で止まるので、
 # CI の `nix flake check --all-systems --no-build` (全 system の評価) でも落ちる。
-# flake.nix の checks (claude-public-vocab-guard-state) から呼ぶ。
 #
 # ## 確かめること
 #

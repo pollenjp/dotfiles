@@ -2,9 +2,9 @@
 name: pjp-public-vocab-check
 description: >-
   public な repo (GitHub・GitLab) へ出すもの (push する commit・PR や issue のタイトルと本文・release の notes と asset・gh api で書く値)
-  に、業務や private の語・画像が混ざっていないかを確かめるときに使う。hook public-vocab-guard が「[public-vocab-guard] … 印が無い」で
-  止め、ユーザー (か指揮役) が今回の検査をすると答えたとき、「[public-vocab-guard] … 禁止語の一覧の語が入っている」で止めたとき、
-  private な repo で作った commit を public へ写す前・merge の前に確かめるとき、public 語彙の検査・印 (check・mark) と言われたときに読む
+  に、業務や private の語・画像が混ざっていないかを確かめるときに使う。hook public-vocab-guard が検査の印の無いものを止め、ユーザー
+  (か指揮役) が今回の検査をすると答えたとき、禁止語の一覧の語が入っているとして止めたとき、private な repo で作った commit を public へ
+  写す前・merge の前に確かめるとき、public 語彙の検査・印 (check・mark) と言われたときに読む
 metadata:
   pjp-targets: claude
 ---
@@ -46,7 +46,7 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
   `- <場所> (一覧の N 行目)` の行・`1 段目: 飛ばした`) → `印 (<path>):` → 項目ごとの `済|未 commit <40 桁> <件名>`・
   `済|未 text <鍵> <名前>`・`済|未 file <鍵> <名前>`。場所と名前は `--text の N 個目` のように引数の順で書く。当たりがあれば終了
   コード 1 で、commit の件名を出さない。当たりが無ければ、`未` があっても 0
-- 印の無い commit の 40 桁を取り出す: `bash "$g" check "${args[@]}" | awk '$1 == "未" && $2 == "commit" { print $3 }'`
+- 印の無い commit の 40 桁を取り出す: `bash "$g" check "${items[@]}" "${revs[@]}" | awk '$1 == "未" && $2 == "commit" { print $3 }'`
 <!-- dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/public-vocab-guard.sh:cli-output) -->
 - `mark`: 1 段目に当たりがあれば付けない (終了コード 1)。付けたら `印を付けた: N 個 (済みのものは除く)`。印は
   `~/.local/state/pjp-public-vocab/marks` (repo の外。push されない)

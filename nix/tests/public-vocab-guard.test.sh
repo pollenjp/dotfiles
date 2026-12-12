@@ -37,8 +37,9 @@
 #     push・削除・--dry-run・--help・手元の path への push・git stash push・echo の中・github.com と GitLab でない host は、公開範囲も
 #     引かずに黙る
 #   - 1 段目の当たりは skip では通さず、allow でだけ通す。一覧が無ければ止める文で知らせる。公開範囲を引けない (gh が落ちる) と止める
-#   - 同じコマンドの前の方に、読むだけと分からないコマンド (git commit・switch・reset・merge -n・branch -f・remote set-url・build の script)
-#     があれば、push は確かめられないとして止め、skip でも通さず allow でだけ通す。git status・fetch・add の後の push は見る。押す commit が
+#   - 同じコマンドの前の方に、読むだけと分からないコマンド (git commit・switch・reset・merge -n・branch -f・branch -u・remote set-url・
+#     remote add・config の書き込み・fetch の <src>:<dst>・build の script) があれば、push は確かめられないとして止め、skip でも通さず
+#     allow でだけ通す。同じコマンドで足す remote (まだ無い名前) への push は、押す先が決まらないとして止める。手元の path への push は黙る。git status・fetch・add・config --get・remote -v・branch -d・tag <名前> の後の push は見る。押す commit が
 #     1000 個を超えると allow でだけ通す。押す先でない remote にある commit は、その remote が public (upstream) なら数えず、private なら
 #     数える。refspec の :・push.default=matching は branch を全部見る。包むコマンド (timeout・bash -c・cd・git -C・git gh・env -S・
 #     sudo VAR=値・mise exec --) の中も見る。ssh の別名 (ssh -G。gitlab を名前に含む別名も) と ssh.github.com も解く
@@ -481,6 +482,18 @@ for cmd in "git commit --amend --no-edit && git push -f" "git pull --rebase orig
 done
 expect_allow "git commit -q --allow-empty -m 'fix: x' && PJP_PUBLIC_VOCAB=allow git push" "${repo}"
 expect_allow "git add -A && git status && git push" "${repo}"
+# git config の書き込み・remote の付け足し・branch の upstream の付け替え・fetch の <src>:<dst> は、押す先や押す commit を変えうる
+for cmd in "git config --type=bool remote.origin.mirror true && git push" \
+  "git remote -v add up https://github.com/acme/open.git && git push up" "git branch -u up/main && git push" \
+  "git branch --set-upstream-to=up/main && git push" "git fetch up main:feat && git push origin feat"; do
+  expect_deny "${cmd}" "${repo}"
+done
+expect_reason "同じコマンドで足す remote へ押すと、押す先が決まらないとして止める" \
+  "git remote add pub https://github.com/acme/open.git && git push -u pub main" "${repo}" "pub (公開範囲を確かめられない" \
+  "押す先が決まっていない" "分けて打つ"
+expect_allow "git commit -q --allow-empty -m 'fix: x' && git push ../elsewhere main" "${repo}"
+expect_allow "git config --get remote.origin.url && git config get user.name && git remote -v && git remote get-url origin && git push" "${repo}"
+expect_allow "git fetch https://github.com/acme/open.git main && git fetch --all && git branch -d old && git tag v1 && git push" "${repo}"
 
 # 公開範囲
 r=$(new_repo p2 https://github.com/pollenjp/secret.git)

@@ -36,7 +36,8 @@
 # 同じコマンドの前の方に、読むだけと分かっているコマンド (下の simple の終わりの表・git status・fetch・add・push など) のほかがあれば
 # (git commit・switch・reset・merge・branch -f・remote set-url・sed -i・cp・build の script など)、後ろの push の押す commit と、gh・glab
 # の読む本文のファイルや asset は、hook が走る時点では決まっていないので確かめられないものとして止め、allow でだけ通す (skip では
-# 通さない。1 段目を流せない)。cat > f <<EOF・echo … > f・tee で書いたファイルは、書いた中身を読む。
+# 通さない。1 段目を流せない)。remote の名前 (同じコマンドで足すまだ無い名前も) への push は、github.com・GitLab の URL に解けなくても、
+# 押す先が決まらないものとして止める。cat > f <<EOF・echo … > f・tee で書いたファイルは、書いた中身を読む。
 #
 # 行き先の公開範囲: github.com (ssh.github.com も) は gh repo view で引く (10 秒で切る。控えは持たない)。GitLab (host の名前に gitlab を
 # 含む) は、資格情報を付けない curl で https://<host>/api/v4/projects/<path を URL encode> を引き、200 なら public、401・404 なら
@@ -1161,6 +1162,7 @@ job_reset() {
   job_gpath=""
   job_scheme=https
   job_name=""
+  job_why=""
   job_hint=""
   job_commits=()
   job_over=0
@@ -1294,6 +1296,11 @@ check_job() {
       vis=PUBLIC
       vis_name=${job_name}
       vis_why=""
+      ;;
+    unknown)
+      vis=""
+      vis_name=${job_name}
+      vis_why=${job_why}
       ;;
     *) return 0 ;;
   esac
@@ -1746,7 +1753,7 @@ gh_api() {
 # push_commits <dir> <押す先の remote の名前 (空なら無し)> <rev>…: 押す commit を job_commits に入れる (1000 個まで。超えたら job_over)。
 # 押す先の remote の追跡 ref から辿れる commit は数えない。ほかの remote の追跡 ref から辿れる commit は、その remote が public と
 # 分かったときだけ数えない (fork の upstream など。private な remote に先に押しただけの commit は、public には無い)。ほかの remote の
-# 公開範囲は、押す先の remote だけを外して残る commit があるときだけ引く。呼び出し元の gopts (git の前のオプション) を使う
+# 公開範囲は、押す先の remote だけを外して残る commit があるときだけ引く。gopts (git の前のオプション。dynamic scope で読む) を使う
 gopts=()
 push_commits() {
   local dir=$1 dest=$2 r u
@@ -2049,8 +2056,9 @@ git_in() {
   git -C "${dir}" "${gopts[@]}" "$@" 2>/dev/null </dev/null
 }
 
-# git_cmd <dir> <git の後ろの語>…: git push と、push より前に commit を作るもの (commit・merge・rebase・cherry-pick・revert・am・pull)
-# を見る (呼び出し元の simple の l_mode・in_text・in_known を使う)
+# git_cmd <dir> <git の後ろの語>…: git push を見る。ほかのサブコマンドは、読むだけと分かっているもの (status・log・fetch・add など。
+# remote・config・branch・tag・stash などは読むだけの形のとき) のほかを cmd_dirty にする (後ろの push と本文のファイルを確かめられない
+# ものにする)。simple の local の l_mode・in_text・in_known を dynamic scope で読む
 git_cmd() {
   local gdir=$1 sub=""
   shift
@@ -2082,27 +2090,49 @@ git_cmd() {
     sub=${a[0]-}
     a=("${a[@]:1}")
   fi
+  local x n=0 ro=0
+  # dotfiles-ref.LINT.IfChange(git-classify)
   case ${sub} in
     push) push_job "${gdir}" "${a[@]}" ;;
-    # 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルを変えない)
+    # 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルと、push の行き先の設定を変えない)
     '' | status | log | diff | show | rev-parse | ls-files | ls-remote | describe | show-ref | symbolic-ref | cat-file | rev-list | \
-      shortlog | blame | grep | reflog | merge-base | name-rev | for-each-ref | var | version | help | fetch | add | count-objects | \
+      shortlog | blame | grep | reflog | merge-base | name-rev | for-each-ref | var | version | help | add | count-objects | \
       check-ignore | check-attr | whatchanged | cherry | range-diff | verify-commit | verify-tag) ;;
-    remote) [[ ${#a[@]} == 0 || ${a[0]} == -v || ${a[0]} == --verbose || ${a[0]} == get-url || ${a[0]} == show ]] || cmd_dirty=1 ;;
+    # fetch は remote-tracking ref を進めるだけ (押す commit は減る向きにしか変わらない)。2 つ目からの語の <src>:<dst> は手元の ref を書く
+    fetch)
+      for x in "${a[@]}"; do
+        [[ ${x} != -* ]] || continue
+        n=$((n + 1))
+        ((n == 1)) || [[ ${x} != *:* ]] || cmd_dirty=1
+      done
+      ;;
+    # 一覧・URL を見るだけのもの (最初のオプションでない語が無い・get-url・show) のほかは、押す先の URL を変えうる
+    remote)
+      for x in "${a[@]}"; do
+        [[ ${x} == -* ]] || break
+      done
+      [[ ${#a[@]} == 0 || ${x} == -* || ${x} == get-url || ${x} == show ]] || cmd_dirty=1
+      ;;
+    # 読むもの (--get・--list と、get・list の形) のほかは、押す先・mirror・push.default などを書きうる
     config)
-      case ${a[0]-} in
-        --get | --get-all | --get-regexp | --list | -l | --show-origin | --show-scope | --type=* | --default) ;;
-        *) cmd_dirty=1 ;;
-      esac
+      for x in "${a[@]}"; do
+        case ${x} in
+          --get | --get-all | --get-regexp | --get-urlmatch | --get-color | --get-colorbool | --list | -l) ro=1 ;;
+        esac
+      done
+      [[ ${a[0]-} != get && ${a[0]-} != list ]] || ro=1
+      ((ro)) || cmd_dirty=1
       ;;
     branch | tag) git_ref_dirty "${sub}" "${a[@]}" ;;
     stash | worktree | notes) [[ ${a[0]-} == list || ${a[0]-} == show ]] || cmd_dirty=1 ;;
     *) cmd_dirty=1 ;;
   esac
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/hooks/guard/vocab.rs:git-classify)
 }
 
-# git_ref_dirty <branch|tag> <引数>…: branch・tag を付け替えるもの (-f・-m・-c など) と、HEAD でない所に作るもの (名前と commit の 2 つ) は
-# cmd_dirty を 1 にする (後ろの push が、hook の見た時点と違う commit を押しうる)。一覧・消す・HEAD に作るものは見るだけ
+# git_ref_dirty <branch|tag> <引数>…: branch・tag を付け替えるもの (-f・-m・-c など)・HEAD でない所に作るもの (名前と commit の 2 つ)・
+# branch の upstream を変えるもの (-u・--set-upstream-to・--unset-upstream。引数なしの push の押す先が変わる) は cmd_dirty を 1 にする
+# (後ろの push が、hook の見た時点と違う commit や行き先へ押しうる)。一覧・消す・HEAD に作るものは見るだけ
 git_ref_dirty() {
   local kind=$1 x n=0 i
   shift
@@ -2111,13 +2141,14 @@ git_ref_dirty() {
     x=${a[i]}
     case ${kind}:${x} in
       *:--) break ;;
-      *:-f | *:--force | branch:-m | branch:-M | branch:-c | branch:-C | branch:--move | branch:--copy)
+      *:-f | *:--force | branch:-m | branch:-M | branch:-c | branch:-C | branch:--move | branch:--copy | branch:-u* | \
+        branch:--set-upstream-to | branch:--set-upstream-to=* | branch:--unset-upstream)
         cmd_dirty=1
         return 0
         ;;
       tag:-l | tag:--list | tag:-d | tag:--delete | tag:-v | tag:--verify | tag:-n* | branch:-d | branch:-D | branch:--delete | \
         branch:-l | branch:--list) return 0 ;;
-      tag:-m | tag:-F | tag:-u | tag:--message | tag:--file | tag:--local-user | branch:-u | branch:--set-upstream-to) i=$((i + 1)) ;;
+      tag:-m | tag:-F | tag:-u | tag:--message | tag:--file | tag:--local-user) i=$((i + 1)) ;;
       *:-*) ;;
       *) n=$((n + 1)) ;;
     esac
@@ -2159,7 +2190,7 @@ set_dest() {
 
 # push_job <dir> <git push の後ろの語>…: 押す commit を確かめる (押す先と押す ref の決め方は xref-guard.sh の push_job と同じで、push の
 # URL が複数ならどれも見る。数え方は push_commits)。同じコマンドの前の方に変えうるコマンドがあれば、確かめられないものとして止める。
-# 呼び出し元の git_cmd の gopts を使う
+# gopts (git の前のオプション) を dynamic scope で読む
 push_job() {
   local dir=$1 x remote="" repo_opt="" all=0 mirror=0 tags=0 i k c src r cur url u d dest_remote="" computed=0 saved_over=0
   shift
@@ -2223,7 +2254,20 @@ push_job() {
     [[ -n ${host_kind} ]] || continue
     dests+=("${host_kind}"$'\037'"${host_name}"$'\037'"${url_slug}"$'\037'"${url_path}"$'\037'"${url_scheme}")
   done
-  ((${#dests[@]} > 0)) || return 0
+  if ((${#dests[@]} == 0)); then
+    # remote の名前 (まだ無いものも) へ押すとき、同じコマンドの前の方のコマンドがその remote を足す・付け替えうるなら、押す先が決まらない
+    if ((dirty)) && [[ ${remote} =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && ! -e $(abs_path "${dir}" "${remote}") ]]; then
+      job_reset
+      job_label="git push"
+      job_dir=${dir}
+      job_dest=unknown
+      job_name=${remote}
+      job_why="同じコマンドの前の方のコマンドが remote を足す・付け替えうるので、hook が走る時点では押す先が決まっていない"
+      job_blocks+=("押す commit (押す先が決まらないので確かめられない)")
+      check_job "${l_mode}"
+    fi
+    return 0
+  fi
 
   # 押す ref: refspec の左 (+・tag <名前>・glob も)。無ければ remote.<名前>.push、それも無ければ HEAD
   specs=("${pos[@]:1}")
@@ -2307,7 +2351,7 @@ push_job() {
 
 # --- 単純コマンドを見る
 
-# skip_opts <値を取るオプション (| で区切る)>: 呼び出し元の w の頭のオプションを外す (値を取るものは値も)
+# skip_opts <値を取るオプション (| で区切る)>: 配列 w (dynamic scope) の頭のオプションを外す (値を取るものは値も)
 skip_opts() {
   local takes="|$1|"
   while ((${#w[@]} > 0)); do
@@ -2336,7 +2380,7 @@ mode_of() {
 }
 
 # rescan <dir> <段> <文字列>: bash -c などに文字列で渡したものを読み直す。頭の VAR=値 (通す口・GH_REPO・GH_HOST・GITLAB_HOST) は中にも
-# 効かせる (呼び出し元の simple の l_mode・env_repo・env_host・env_glhost)
+# 効かせる (simple の local の l_mode・env_repo・env_host・env_glhost を dynamic scope で読む)
 inh_mode=""
 inh_repo=${GH_REPO:-}
 inh_host=${GH_HOST:-}
@@ -2634,10 +2678,12 @@ simple() {
         [[ ${a} != -i* && ${a} != --inplace* ]] || cmd_dirty=1
       done
       ;;
+    # dotfiles-ref.LINT.IfChange(harmless)
     true | false | : | test | '[' | ls | pwd | grep | egrep | fgrep | rg | head | tail | wc | uniq | cut | tr | jq | date | sleep | \
       basename | dirname | realpath | readlink | which | type | hash | mkdir | diff | cmp | comm | column | fold | nl | od | \
       sha256sum | shasum | md5sum | base64 | stat | file | du | df | printenv | id | whoami | hostname | uname | seq | expr | set | \
       shopt | unset | local | declare | typeset | read | wait | trap) ;;
+    # dotfiles-ref.LINT.ThenChange(win/runner/src/hooks/guard/vocab.rs:harmless)
     *) cmd_dirty=1 ;;
   esac
   ((! cmd_dirty)) || mark_dirty
@@ -2860,7 +2906,7 @@ cli_main() {
   fi
   pick_awk
   find_deny_list
-  # 出力の形 (行の頭の字と、空白で区切った欄) は skill の CLI の節の取り出し方が読む。Windows の写しは同じ試験で同じ形に守る
+  # 出力の形 (行の頭の字と、空白で区切った欄) は変えない契約 (印の組の先が、この形で取り出す)。Windows の写しも同じ試験で同じ形に守る
   # dotfiles-ref.LINT.IfChange(cli-output)
   if [[ -n ${deny_list} ]]; then
     echo "一覧: ${deny_list} (語 ${deny_count} 個)"

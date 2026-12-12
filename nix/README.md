@@ -3712,9 +3712,11 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
 | `glab mr create`（`new`）・`update`・`note`・`comment`・`merge`、`glab issue create`（`new`）・`update`・`note`・`comment` | タイトル・説明・コメント（`-m` の無い note は stdin）・merge の message・`--attach` のファイル（`glab mr create --push` は押す commit） |
 
 - 同じコマンドの前の方に、読むだけと分かっているコマンド（`git status`・`fetch`・`add`・`push`、`ls`・`grep`・`jq` など）のほかが
-  あれば（`git commit`・`switch`・`reset`・`branch -f`・`remote set-url`、`sed -i`・`cp`・build の script など）、後ろの push の押す
-  commit と、gh・glab の読む本文や asset のファイルは hook の時点では決まっていないので止め、`PJP_PUBLIC_VOCAB=allow` でだけ通す
-  （`skip` では通さない）。分けて打つよう返す。heredoc・`echo … >`・`tee` で書いた本文は、書いた中身を読む
+  あれば（`git commit`・`switch`・`reset`・`branch -f`・`branch -u`・`remote add`・`remote set-url`・`config` の書き込み・`fetch` の
+  `<src>:<dst>`、`sed -i`・`cp`・build の script など）、後ろの push の押す commit と、gh・glab の読む本文や asset のファイルは hook の
+  時点では決まっていないので止め、`PJP_PUBLIC_VOCAB=allow` でだけ通す（`skip` では通さない）。分けて打つよう返す。remote の名前（同じ
+  コマンドで足すまだ無い名前も）への push は、押す先が決まらないものとして止める。heredoc・`echo … >`・`tee` で書いた本文は、書いた
+  中身を読む
 
 - 公開範囲: github.com は `gh repo view` で引き（10 秒で切る。控えは持たない）、GitLab（host の名前に `gitlab` を含む）は資格情報を
   付けない `curl https://<host>/api/v4/projects/<path を URL encode>` で、200 なら public、401・404 なら public でない

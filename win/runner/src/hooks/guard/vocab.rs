@@ -79,7 +79,7 @@ fn mode_of(v: &str) -> Mode {
     }
 }
 
-/// simple の local (bash の版で、simple から呼ぶ関数が dynamic scope で読む変数)
+/// bash の版の simple の local (dynamic scope なので、中で動く関数からも見える変数) の写し
 #[derive(Clone, Default)]
 struct Local {
     mode: Mode,
@@ -101,6 +101,8 @@ enum Dest {
     Gitlab(String, String, String),
     /// 引かずに public (gh repo create --public・gh repo edit --visibility public)。名前
     Public(String),
+    /// 引けずに、公開範囲を確かめられないもの (同じコマンドで足す remote へ押すとき)。名前とわけ
+    Unknown(String, String),
 }
 
 /// 1 つのコマンドが出すもの (bash の job_*)
@@ -632,7 +634,8 @@ fn allow_in_text(cmd: &str, lang: Lang) -> bool {
     false
 }
 
-/// 読むだけと分かっているコマンド (bash の版の simple の終わりの表と同じ)
+/// 読むだけと分かっているコマンド。同じコマンドの前の方にあっても、後ろの push と本文のファイルを確かめられないものにしない
+// dotfiles-ref.LINT.IfChange(harmless)
 const HARMLESS: &[&str] = &[
     "true",
     "false",
@@ -694,6 +697,7 @@ const HARMLESS: &[&str] = &[
     "wait",
     "trap",
 ];
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/public-vocab-guard.sh:harmless)
 
 /// PowerShell の tool で読むだけと分かっている cmdlet と別名 (Windows だけの足し。小文字)
 const PS_HARMLESS: &[&str] = &[
@@ -1168,6 +1172,7 @@ impl<'a> Vocab<'a> {
             Dest::Github(target) => self.visibility(&job.dir, target),
             Dest::Gitlab(host, path, scheme) => self.gl_visibility(host, path, scheme),
             Dest::Public(name) => ("PUBLIC".to_string(), name.clone(), String::new()),
+            Dest::Unknown(name, why) => (String::new(), name.clone(), why.clone()),
             Dest::None => return,
         };
         if vis == "PRIVATE" || vis == "INTERNAL" {
@@ -1313,7 +1318,8 @@ impl<'a> Vocab<'a> {
         }
     }
 
-    /// GitLab の project を資格情報なしで引く。200 なら PUBLIC、401・403・404 なら PRIVATE (public でない)、ほかは空とわけ
+    /// GitLab の project を資格情報なしで引く。200 なら PUBLIC、401・404 なら PRIVATE (public でない)、403 (前に置いた CDN などが断る
+    /// ことがある) とほかは空とわけ
     fn gl_visibility(&mut self, host: &str, path: &str, scheme: &str) -> (String, String, String) {
         let key = format!("gl:{host}/{path}");
         if let Some(v) = self.vis_seen.get(&key) {
@@ -2370,36 +2376,52 @@ impl<'a> Vocab<'a> {
                 a.remove(0);
             }
         }
+        // dotfiles-ref.LINT.IfChange(git-classify)
         match sub.as_str() {
             "push" => self.push_job(&gdir, &gopts, &a, l),
-            // 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルを変えない)
+            // 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルと、push の行き先の設定を変えない)
             "" | "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "ls-remote"
             | "describe" | "show-ref" | "symbolic-ref" | "cat-file" | "rev-list" | "shortlog"
             | "blame" | "grep" | "reflog" | "merge-base" | "name-rev" | "for-each-ref" | "var"
-            | "version" | "help" | "fetch" | "add" | "count-objects" | "check-ignore"
-            | "check-attr" | "whatchanged" | "cherry" | "range-diff" | "verify-commit"
-            | "verify-tag" => {}
-            "remote" => {
-                if !(a.is_empty()
-                    || matches!(a[0].as_str(), "-v" | "--verbose" | "get-url" | "show"))
+            | "version" | "help" | "add" | "count-objects" | "check-ignore" | "check-attr"
+            | "whatchanged" | "cherry" | "range-diff" | "verify-commit" | "verify-tag" => {}
+            // fetch は remote-tracking ref を進めるだけ (押す commit は減る向きにしか変わらない)。2 つ目からの語の <src>:<dst> は
+            // 手元の ref を書く
+            "fetch" => {
+                if a.iter()
+                    .filter(|x| !x.starts_with('-'))
+                    .skip(1)
+                    .any(|x| x.contains(':'))
                 {
                     self.cmd_dirty = true;
                 }
             }
+            // 一覧・URL を見るだけのもの (最初のオプションでない語が無い・get-url・show) のほかは、押す先の URL を変えうる
+            "remote" => {
+                let first = a
+                    .iter()
+                    .find(|x| !x.starts_with('-'))
+                    .map_or("", String::as_str);
+                if !matches!(first, "" | "get-url" | "show") {
+                    self.cmd_dirty = true;
+                }
+            }
+            // 読むもの (--get・--list と、get・list の形) のほかは、押す先・mirror・push.default などを書きうる
             "config" => {
-                let first = a.first().map_or("", String::as_str);
-                if !(matches!(
-                    first,
-                    "--get"
-                        | "--get-all"
-                        | "--get-regexp"
-                        | "--list"
-                        | "-l"
-                        | "--show-origin"
-                        | "--show-scope"
-                        | "--default"
-                ) || first.starts_with("--type="))
-                {
+                let ro = a.iter().any(|x| {
+                    matches!(
+                        x.as_str(),
+                        "--get"
+                            | "--get-all"
+                            | "--get-regexp"
+                            | "--get-urlmatch"
+                            | "--get-color"
+                            | "--get-colorbool"
+                            | "--list"
+                            | "-l"
+                    )
+                }) || matches!(a.first().map(String::as_str), Some("get" | "list"));
+                if !ro {
                     self.cmd_dirty = true;
                 }
             }
@@ -2415,6 +2437,7 @@ impl<'a> Vocab<'a> {
             }
             _ => self.cmd_dirty = true,
         }
+        // dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/public-vocab-guard.sh:git-classify)
     }
 
     /// 押す commit と、同じコマンドで作る commit を確かめる (押す先と押す ref の決め方は xref-guard の push_job と同じ)
@@ -2588,6 +2611,28 @@ impl<'a> Vocab<'a> {
             }
         }
         if dests.is_empty() {
+            // remote の名前 (まだ無いものも) へ押すとき、同じコマンドの前の方のコマンドがその remote を足す・付け替えうるなら、押す先が
+            // 決まらない
+            let is_remote_name = remote
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && remote
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            if self.dirty
+                && is_remote_name
+                && !Path::new(&self.w.abs_path(dir, &remote, false)).exists()
+            {
+                let mut job = Job::new("git push", dir);
+                job.dest = Dest::Unknown(
+                    remote.clone(),
+                    "同じコマンドの前の方のコマンドが remote を足す・付け替えうるので、hook が走る時点では押す先が決まっていない".to_string(),
+                );
+                job.blocks
+                    .push("押す commit (押す先が決まらないので確かめられない)".to_string());
+                self.check_job(&job, l.mode);
+            }
             return;
         }
 
@@ -3378,8 +3423,9 @@ impl<'a> Vocab<'a> {
     }
 }
 
-/// bash の git_ref_dirty: branch・tag を付け替えるもの (-f・-m・-c など) と、HEAD でない所に作るもの (名前と commit の 2 つ) は true
-/// (後ろの push が、hook の見た時点と違う commit を押しうる)。一覧・消す・HEAD に作るものは見るだけ
+/// bash の git_ref_dirty: branch・tag を付け替えるもの (-f・-m・-c など)・HEAD でない所に作るもの (名前と commit の 2 つ)・branch の
+/// upstream を変えるもの (-u・--set-upstream-to・--unset-upstream。引数なしの push の押す先が変わる) は true (後ろの push が、hook の
+/// 見た時点と違う commit や行き先へ押しうる)。一覧・消す・HEAD に作るものは見るだけ
 fn git_ref_dirty(kind: &str, a: &[String]) -> bool {
     let mut n = 0;
     let mut i = 0;
@@ -3389,12 +3435,19 @@ fn git_ref_dirty(kind: &str, a: &[String]) -> bool {
         match x {
             "--" => break,
             "-f" | "--force" => return true,
-            "-m" | "-M" | "-c" | "-C" | "--move" | "--copy" if !tag => return true,
+            "-m" | "-M" | "-c" | "-C" | "--move" | "--copy" | "--set-upstream-to"
+            | "--unset-upstream"
+                if !tag =>
+            {
+                return true;
+            }
+            _ if !tag && (x.starts_with("-u") || x.starts_with("--set-upstream-to=")) => {
+                return true;
+            }
             "-l" | "--list" | "-d" | "--delete" | "-v" | "--verify" if tag => return false,
             _ if tag && x.starts_with("-n") => return false,
             "-d" | "-D" | "--delete" | "-l" | "--list" if !tag => return false,
             "-m" | "-F" | "-u" | "--message" | "--file" | "--local-user" if tag => i += 1,
-            "-u" | "--set-upstream-to" if !tag => i += 1,
             _ if x.starts_with('-') => {}
             _ => n += 1,
         }
