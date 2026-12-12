@@ -4,7 +4,9 @@
     "tab.previousAllTypes": "Mod+ArrowUp",
     "tab.nextAllTypes": "Mod+ArrowDown",
     "tab.close": null,
-    "terminal.closePane": null
+    "terminal.closePane": null,
+    "worktree.navigateUp": "Alt+ArrowUp",
+    "worktree.navigateDown": "Alt+ArrowDown"
   },
   "platforms": {
     "darwin": {},
