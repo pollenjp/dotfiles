@@ -1036,7 +1036,8 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   取り込みが pjp-google-ime と 1 バイトも違わないかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
   repo の flake (`nix/`) から作る (`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる)。protobuf の型の表 (`pb.rs`) は `nix/pkgs/pjp-google-ime/proto/` の
   .proto の写しと突き合わせるので、.proto を写し直したら表も直す。`pin-updates` (`src/steps/pin_updates/`) は、`check-winget-version.sh --json --dates <名前>`・
-  `check-herdr-app-version.sh --json` と runner を、同じ作り物の GitHub (bash の版には REST の答え、runner には GraphQL の答えに直して渡す)・同じ偽の `curl`・
+  `check-herdr-app-version.sh --json` と runner を、同じ作り物の GitHub (bash の版の偽の `gh` には REST の形の答えのファイルを置き、偽の `gh` が
+  bash の版の GraphQL の問い合わせに答える。runner には GraphQL の答えに直して渡す)・同じ偽の `curl`・
   同じ作り物の repo のファイルで流し、新しい版と見送り・出てから 7 日たったか・確かめられなかったときの stderr の行 (repo のファイルの誤り) か出た日の
   失敗が同じかを突き合わせる。同じ作り物で流した `windows-pin-updates.sh --candidates --json --grace 7` の猶予 7 日の上げ先が、runner の知らせる版の
   いちばん新しいものと同じかも見る (本物の ps1・見送りの一覧・`releases.json` は runner だけの試験で読む)。版の並べ方は `sort -V` と、HTTP の日時は `date -d` と
@@ -2762,12 +2763,16 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 
 - 確かめるのは `nix/scripts/check-winget-version.sh <名前>`。ps1 から固定した版とパッケージ ID (`$packageId`。bootstrap の 5 つは
   名前ごとの param (`-GitVersion` など) と ID の変数 (`$gitPackageId` など)) を読み、
-  winget-pkgs (`manifests/<頭文字>/<ID の . を / に>/<版>/`) と、出た日を引く先を GitHub API で読むので、
-  Windows は要らない。手元で打つなら gh のログインが要る:
+  winget-pkgs (`manifests/<頭文字>/<ID の . を / に>/<版>/`) と、出た日を引く先を GitHub の GraphQL API (`gh api graphql`) で読むので、
+  Windows は要らない。手元で打つなら gh のログインが要る (GraphQL は匿名では打てない。CI は `GH_TOKEN`):
 
   ```sh
   nix/scripts/check-winget-version.sh openssh   # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
   ```
+
+  問い合わせは、版の一覧 (と release で数える名前の release の一覧) の 1 回と、winget-pkgs に載った日を引く版があれば版ごとの history
+  (6 本ずつに分けて並べて打つ。90 日前より後の commit だけをたどり、それより前に足した版だけ全部をたどり直す)。どう読むかは script の頭の
+  「GitHub の問い合わせ」
 
 - 新しい版は、出てから 30 日 (猶予) は落とさずに待つ。待つ間は、実行の画面に notice (版・出た日・あと何日で
   知らせるか) が出る。summary にも ※ の行で出る
@@ -2828,7 +2833,9 @@ Windows に固定した版で入れているものに新しい版が出て、出
 
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
-  JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す
+  JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す。
+  名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`。どちらも GitHub を GraphQL で読む) を並べて起こすので、
+  全部の名前で数秒で返る (2026-12-12 に Linux で 7 秒ほど)
 - 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
   また知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
