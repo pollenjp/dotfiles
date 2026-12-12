@@ -1,6 +1,6 @@
 //! ## 確かめること
 //!
-//! - 名札: id・order 98 (Orca を入れる手順 orca (97) の後)・道具の switch windowsOrca。日数は Orca が受ける範囲 (1〜90)
+//! - 名札: id・order 98 (Orca を入れる手順 orca (97) の後)・道具の switch windowsOrca。日数は Orca が受ける範囲 (1〜90) で、題の日数の字と同じ
 //! - 揃っていれば (7) どの mode でも書かない。違う・無ければ check と dry-run は知らせるだけ (印・写し・書く本文のどれも無い)
 //! - apply: Orca が動いていなければ、Orca の印 (maintenance。この runner の pid と、読む本文が出したホスト名と token) を取ってから読み直し、
 //!   db (と -wal) を写し、書く本文に読んだ revision・hash と、値の所だけを差し替えた payload を渡し、印を手放して ok。payload のファイルは残さない
@@ -347,6 +347,12 @@ fn info_runs_after_the_orca_install_with_a_days_value_orca_accepts() {
     assert_eq!(install.gate, i.gate);
     // Orca の normalizeUpdateDelayDays は 1〜90 を受け、それより大きい値は 90 に丸める
     assert!((1..=90).contains(&DELAY_DAYS), "{DELAY_DAYS}");
+    // 題の日数の字は、版の猶予 (pin-updates の GRACE_DAYS) と同じ日数にする
+    assert!(
+        i.title.contains(&format!("({DELAY_DAYS} 日)")),
+        "{}",
+        i.title
+    );
 }
 
 #[test]
