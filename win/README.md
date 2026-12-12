@@ -950,7 +950,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
 | 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
-| 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
+| 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -6144,12 +6144,17 @@ Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/1
 手順がすること:
 
 - Orca が動いている間は書かない。動いている Orca (画面の本体と、画面なしで動く orcad) は `%APPDATA%\orca\.profile-state-access\participants` に
-  印を置くので、印の pid が生きていれば、⚠ と `[段 2: 画面]` の ※ で、Orca を終えて (× で閉じてもタスクトレイに残るので、トレイのアイコンからも
-  終える) から流し直すよう出す。ホスト名・OS の違う印・読めない印・ほかの `maintenance` の印があるときも書かない
+  印を置くので、印の pid が生きていて、そのプロセスの名前が `orca` で始まれば、⚠ と `[段 2: 画面]` の ※ で、Orca を終えて (× で閉じてもタスクトレイに
+  残るので、トレイのアイコンからも終える) から流し直すよう出す。ホスト名・OS の違う印・読めない印・ほかの `maintenance` の印があるときも書かない。
+  印の pid が Orca でないプロセスに使い回されていれば (落ちた Orca の印が残り、再起動の後に pid が重なった)、その印は数えない
+- 2 つ目の確かめとして、Orca の CLI (`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe`) の `orca status --json` も見る。Orca が動いている
+  (`app.running`・`runtime.reachable`) と答えたときと、確かめられなかったときは書かない (CLI が無ければ見ない)
 - 書くときは、Orca の CLI と同じく `.profile-state-access\maintenance` に runner の pid の印を置いてから、もう一度読み、db を写し、Orca と同じ形
   (`BEGIN IMMEDIATE` の中で revision と hash を確かめ、settings の行と revision を書く) で書き、印を消す。印を置いている間 (読み直しから書き終える
   まで。PowerShell を 2 回起こすので十数秒) に起こした Orca は、「Orca could not start」の窓 (Profile state is in use) を出して終えるので、
-  起こし直す。runner が途中で落ちて印が残っても、次に起こした Orca が、印の pid のプロセスが無いと確かめて片付ける
+  起こし直す。runner が途中で落ちて印が残ったら、次の `dotfiles apply --steps orca-update-delay` が片付ける (印に、Orca が読み飛ばすこの手順の
+  目印と runner が作られた時刻を書いておき、pid が無い・使い回されたと見分ける)。pid が無ければ、次に起こした Orca も片付ける。check と dry-run は
+  残った印を知らせるだけで消さない
 - 書く前の db (と、あれば `-wal`) を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\<UTC の時刻>-<pid>\` に写す (新しい方から 5 回分)。
   戻すときは、Orca を終えてから、写しの `profile-state.db` (`-wal` があればそれも) を profile のディレクトリへ写し戻し、profile のディレクトリの
   `profile-state.db-wal`・`profile-state.db-shm` のうち写しに無いものを消す
@@ -6165,8 +6170,8 @@ Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/1
 
 | コマンド | すること |
 | --- | --- |
-| `dotfiles check --steps orca-update-delay` | 今の値を出す (書くものがあれば、Orca が動いているか)。何も書かない |
-| `dotfiles apply --steps orca-update-delay` | Orca が閉じていれば、db を写してから 7 日にする |
+| `dotfiles check --steps orca-update-delay` | 今の値を出す (書くものがあれば、Orca が動いているか)。前に落ちた runner の印が残っていれば知らせる。何も書かない |
+| `dotfiles apply --steps orca-update-delay` | 前に落ちた runner の印があれば片付け、Orca が閉じていれば、db を写してから 7 日にする |
 
 ### Orca のハブ (~/o)
 
