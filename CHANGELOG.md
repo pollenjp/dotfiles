@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+## 1.4.0 — 2026-12-12
+
 - **共通の指示の節「public な repo へ出す」で、業務の素材を書き写さない所に commit の message と branch の名前を足しました。** どちらも public な repo に残るためで、子への依頼の雛形 (skill `pjp-hc-child`) の節「public な repo へ出すとき」とそろえました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
 - **子への依頼の雛形 (skill `pjp-hc-child` の `references/common.md`) とハブの skill `pjp-hc-hub` に、public な repo の子への決まりを足しました。** ハブは、ユーザーが貼った素材 (スクショ・業務の文書・private な repo の中身) から public な repo の子への依頼に語を書き写さず、形だけを伝えて語は一般的な語に置き換えます (原文の語を置き換えたら、そう書き添えます)。依頼には、子の repo が public なときだけ残す節「public な repo へ出すとき」を足しました。試験の fixture・見本・PR の画像と本文・commit の message・branch の名前には一般的な語だけを使い、業務から来たかもしれない語を使いたくなったら PR を出す前に止まって聞くこと、commit は手元に積んで push は PR を出すときにまとめて 1 回にし、push と gh は別々のコマンドで打つこと、hook `public-vocab-guard` に止められたら AskUserQuestion を使わずに「今回 public 語彙の検査をするか」を報告に書いて止まること (`PJP_PUBLIC_VOCAB=skip`・`allow` は、ユーザーの答えが届いたときだけ付ける) を書いています。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
@@ -36,6 +38,23 @@
 - **herdr-app の worktree を消す小窓 (`pjp-worktree-remove`) が、hc の core の握る空のフォルダで分かりにくく落ちていたのを直し、core が worktree を今のフォルダにして起きるのを防ぐ手を足しました。** hc の core (`herdr-core serve`) は起こした hc の今のフォルダを受け継ぎ (upstream の Windows の `spawn_detached` は `CreateProcessW` に今のフォルダを渡しません。`hc update`・`herdr-core.exe update --from` も、打った hc が新しい core を起こします)、core が起こす hold と machine のつなぎ (`wsl`・`wslhost`・`ssh`) もそのフォルダを握り続けるので、Windows ではその worktree を消すと空のフォルダが残り、小窓は 4 回待った後に PID を並べた ✗ で終わっていました。小窓は、フォルダを消せなかった初めの失敗で握り手を調べ (親の PID と、herdr-core・hc のコマンドラインも読みます)、hc の core の一族が握っていれば待たずに打ち切って、✗ でなく「空のフォルダが残った」の警告にしてわけを出し、フォルダを herdr-app の home の `pjp-worktree-remove.leftovers.json` に控えます。控えたフォルダは、次に小窓を開いたときに裏で見て、控えの repo の worktree の登録に無く、リンクでなく、中身が空なら消します。防ぐ手として、pjp の道具 (`pjp child`・`pjp mark`・`pjp hub`) は hc と herdr-app の CLI をいつもホームで起こし (`pjp-core` の `herdr::command`)、`Install-HerdrApp.ps1` は `herdr-core.exe update --from` を `%USERPROFILE%` で打ち、`pjp hub hello` (Windows のハブ) は core の今のフォルダが worktree の中なら「hc の core」の行に !! を出します。`hc server restart` では、そのとき動いている hold が残るので、握られたフォルダは消えません (`win/README.md` の「hc の core の今のフォルダ」・dotfiles-private の ADR 156)。反映は、Windows で `dotfiles --self-update apply` (mod は手順 `herdr-app-mods`、pjp の道具は手順 `pjp-tools`)、Linux で `~/dotfiles/setup --update` です。
 
 - **Windows の runner に、LINE のデスクトップ版を入っていなければ入れる手順 `line` を足しました。** LINE は winget の source (winget-pkgs) に無く、Microsoft Store の source (`msstore`) にだけある (`XPFCC4CD725961`) ので、`Install-WingetApp.ps1` に `-Source` (既定は `winget`。`msstore` も受けます) を足し、`winget list`・`winget install` の `--source` に渡すようにしました。msstore の source の同意 (Terms of Transaction) とパッケージの同意 (Microsoft Store のライセンス条項と LINE の利用規約) は、今までどおり渡している `--accept-source-agreements`・`--accept-package-agreements` で済ませます。runner の `winget_app!` の表には省ける `source:` の欄を足しました (ほかのアプリは今までどおり winget の source です)。道具の switch は `windowsLine` で、ほかの版を固定しない winget のアプリと同じく all で on、minimum では off です。LINE はこのユーザー (`%LOCALAPPDATA%\LINE`) に入り (UAC の確認は出ません)、入れ終えても起動しません (サインインは LINE を開いて手でします)。入れた後は LINE が自分で上がります。winget 以外で入れた LINE は `winget list --source msstore` で見つからないことがあり、そのときは 1 度だけ msstore から入れ直します。反映は Windows で `dotfiles --self-update apply` (LINE だけなら `dotfiles --self-update` の後に `dotfiles apply --steps line`) です (`win/README.md` の「LINE (Microsoft Store の source)」)。
+
+### 移行手順 (Migration)
+
+ホストの値を書き換えずに済みます。いつもの更新と、Claude Code の起こし直しで揃います。
+
+1. **更新の実行**:
+   - Linux・WSL・macOS (bash): skill・hook・共通の指示・Claude Code の `settings.json` の `env` を配り直すので、`--update` を付けて流します。
+     ```sh
+     ~/dotfiles/setup --self-update --update
+     ```
+   - Windows (PowerShell): hook・Claude Code の設定と `env`・pjp-tools・herdr-app の mod・Orca のハブ・LINE の手順を流します。
+     ```powershell
+     dotfiles --self-update apply
+     ```
+2. **Claude Code の起こし直し**: hook `public-vocab-guard` と、`settings.json` の `env` に足した値 (feedback を送る口を止める 2 つと、Windows の `CLAUDE_CODE_USE_POWERSHELL_TOOL`) は、動いている Claude Code には効かないので、更新の後に起こし直します。
+3. **禁止語の一覧を置く** (任意): hook と検査の CLI の 1 段目 (決まった語の突き合わせ) は、dotfiles-private の clone に `public-vocab/deny.txt` (1 行 1 語。空行と `#` の行は飛ばす) を置いたマシンで効きます。置かないマシンでは 1 段目を飛ばし、止めるときの文で知らせます。
+4. **Orca のハブの登録** (Orca を使う Windows のマシンだけ): 更新で `%USERPROFILE%\o` ができたら、Orca の画面の Add Project で登録します (`win/README.md` の「Orca のハブ (~/o)」)。
 
 ## 1.3.0 — 2026-12-10
 
