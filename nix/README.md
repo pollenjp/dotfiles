@@ -999,7 +999,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 4 | `./nix/scripts/bootstrap-mise.sh` | `bootstrap-mise` | mise のグローバル設定・言語ランタイム・`claude`（[後述](#claude-だけ-mise-に置いている理由)）・`cursor-agent`（`dotfiles.cursorAgent.enable` のホストだけ。[後述](#cursor-agent-も-mise-に置いている理由)）・rust（rustup。`privateSkills.enable` のホストだけ。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 4.1 | `./nix/scripts/bootstrap-claude-plugins.sh` | `bootstrap-claude-plugins` | Claude Code の公式プラグイン導入（後述） |
 | 5 | `~/.config/mise/config.toml` を手で整理 | — | 既存マシンのみ（後述） |
-| 6 | `./nix/scripts/bootstrap-claude-hook.sh` | `bootstrap-claude-hook` | Claude Code のフック登録（ガード・解説動画の知らせ・走り切りの念押し・1Password の承認の知らせ・ほかの repo への参照で止める・設計の文書を `docs/` に書かせない・PR の assignee の念押し・`op.exe` の直打ちを止める） |
+| 6 | `./nix/scripts/bootstrap-claude-hook.sh` | `bootstrap-claude-hook` | Claude Code のフック登録（ガード・解説動画の知らせ・走り切りの念押し・1Password の承認の知らせ・ほかの repo への参照で止める・public な repo へ出す前に語を確かめる・設計の文書を `docs/` に書かせない・PR の assignee の念押し・`op.exe` の直打ちを止める） |
 | 6.1 | `./nix/scripts/bootstrap-claude-statusline.sh` | `bootstrap-claude-statusline` | Claude Code の statusLine 登録 |
 | 6.2 | `./nix/scripts/bootstrap-claude-env.sh` | `bootstrap-claude-env` | Claude のセッションに渡す env の登録（git の無署名・GitHub へは gh の HTTPS・plugin を https で取るのは[後述](#claude-のセッションだけ-git-の設定を変える)、Bash tool を bash で動かすのは[後述](#claude-code-の-bash-tool-を-bash-で動かす)、会話からの feedback の送信を止めるのは[後述](#claude-の会話からの-feedback-の送信を止める)） |
 | 6.3 | `./nix/scripts/bootstrap-claude-skill-overrides.sh` | `bootstrap-claude-skill-overrides` | Claude Code の skill の見え方を `settings.json` の `skillOverrides` に書く。host option どおりの on / off（[後述](#claude-code-の-skill-を-host-ごとに止める)）と、pack の skill を名前だけ・claude.ai から同期された skill を Claude の一覧から外す（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)）。6.5 の後に走る |
@@ -3689,6 +3689,49 @@ pjp-dev-tracker の「repo に書くもの」）。判断は script がするの
   超えるコマンドは中を読まず、参照か `git … push` があれば止めて、本文をファイルにするかコマンドを分けるよう返す
 - ユーザーが手で打つ push・PR は止めない（git の pre-push hook は使わない）
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+
+#### public な repo へ出す前に業務や private の語を確かめるフック
+
+`PreToolUse` フック（`nix/files/claude/hooks/public-vocab-guard.sh`。public 語彙の関門）。Claude が public な repo へ commit・PR や
+issue の文・release・`gh api` の書き込みを出そうとしたら、打つ前に 2 段で確かめ、確かめていないものを止める（`permissionDecision`
+の deny）。public な repo に一度出した語と画像は、force push で branch から外しても、古い commit は SHA で、本文の古い版は編集の
+履歴で引けて消しきれないため（設計は dotfiles-private の `docs/superpowers/specs/2026-12-12-public-vocab-gate-design.md`）。
+
+| 段 | 何をするか | いつ | 通す口 |
+| --- | --- | --- | --- |
+| 1 段目 | private な禁止語の一覧と、文字のまま突き合わせる（AI を使わない） | 毎回 | `PJP_PUBLIC_VOCAB=allow` |
+| 2 段目 | 出すものに「確かめた」印があるかを見る。印は skill `pjp-public-vocab-check` が、subagent に差分・commit の message・画像・本文を読ませてから付ける | 印が無ければ止め、ユーザーに今回の検査をするかを聞かせる | `PJP_PUBLIC_VOCAB=skip`（1 段目は流す） |
+
+| コマンド | 出すもの |
+| --- | --- |
+| `git push`（`git -C … push`・`git gh push` も） | 押す commit（どの remote-tracking ref からも辿れないもの。数え方は[前述](#ほかの-repo-への参照で-pushpr-を止めるフック)の hook と同じ。1000 個まで）。同じコマンドで push より前に commit を作る（`git commit`・`merge`・`rebase`・`cherry-pick`・`revert`・`am`・`pull`）と、まだ無い commit は確かめられないので、分けて打つよう返す |
+| `gh pr create`・`edit`・`comment`・`review`・`merge`、`gh issue create`・`edit`・`comment` | タイトル・本文・コメント（`--body-file`・heredoc・`$(cat …)` も読む）・merge の件名と本文 |
+| `gh release create`・`edit`・`upload` | タイトル・notes・asset のファイル（と、その名前を 1 段目で） |
+| `gh api`（REST）の `POST`・`PUT`・`PATCH` で `repos/<owner>/<repo>/…` へ書くもの | `-f`・`-F` の値（`@file` はファイル）・`--input` のファイル |
+| `gh repo create --public`、`gh repo edit --visibility public`・`-d` | 説明と `--push` の commit。public にする操作は印を付けられないので、いつも聞く |
+| `glab mr create`・`update`・`note`、`glab issue create`・`update`・`note` | タイトル・説明・コメント（`glab mr create --push` は押す commit） |
+
+- 公開範囲: github.com は `gh repo view` で引き（10 秒で切る。控えは持たない）、GitLab（host の名前に `gitlab` を含む）は資格情報を
+  付けない `curl https://<host>/api/v4/projects/<path を URL encode>` で、200 なら public、401・403・404 なら public でない
+  （internal・private は名前を出さずに 404 を返す。glab は要らない）。ssh の形の URL の別名は `ssh -G` で解く。private・internal と、
+  ほかの host（CodeCommit・社内の Gitea など）は通す。public と、引けない（gh・curl が無い・未ログイン・時間切れ）ものは止める。
+  出すものの無いコマンドと、削除・`--dry-run`・手元の path への push は公開範囲も引かない
+- 禁止語の一覧: `PJP_PUBLIC_VOCAB_DENY`（ファイルのパス）→ `$DOTFILES_PRIVATE_DIR/public-vocab/deny.txt` → `$(ghq root)/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt`
+  → `~/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt` の最初にあるもの。1 行 1 語で、前後の空白と、空行・`#` の行は
+  飛ばす。語は文字のまま（ASCII の大文字小文字は区別しない。英数字で終わる語は、長い語の一部には当てない）。commit の message・
+  差分の足した行・足したファイルの名前・文を見て、当たったら場所と一覧の何行目かだけを返す（語そのものは会話に出さない）。一覧が
+  無いマシンでは 1 段目を飛ばし、止めるときの文で知らせる
+- 印: `${XDG_STATE_HOME:-~/.local/state}/pjp-public-vocab/marks`（repo の外なので push されない）。commit は SHA、文は末尾の
+  改行・空白と CRLF を除いた中身の SHA-256、ファイルはバイトのままの SHA-256 で持つ。rebase で SHA が変わった commit は確かめ直し
+  になるので、public な repo への push は、commit を積み終えて PR を出すときにまとめて 1 回にする（共通の指示の「public な repo へ
+  出す」）
+- 同じ script が skill の呼ぶ CLI も兼ねる（`bash ~/.claude/hooks/public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]…
+  [--text-file <f>]… [--file <f>]… [<rev>…]`）。hook から切り離して、private な repo で積んだ commit を public へ写す前（merge の前）
+  にも呼べる
+- 見えないもの: script の中・関数・alias に入れたコマンド、`gh api graphql` の mutation、`glab api`・`glab release`、annotated tag の
+  message、ブラウザで上げる画像。ユーザーが手で打つ push・PR は止めない
+- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。agy・Codex には登録しない
+  （2 段目が Claude の subagent に頼るため）
 
 #### 設計の文書を public な repo の docs/ に書かせないフック
 

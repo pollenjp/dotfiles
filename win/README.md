@@ -1028,8 +1028,9 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   `nix/home/modules/git.toml` を直す (git.nix に直に書いた値は Windows に届かず、この突き合わせが落ちる)
 - Rust に写した Claude Code の hook・status line (`src/hooks/`) と skillOverrides (`src/steps/claude_skill_overrides.rs`) は、Linux の CI が同じ入力で
   bash の版 (`nix/files/claude/hooks/*.sh`・`statusline-command.sh`・`nix/scripts/bootstrap-claude-skill-overrides.sh`) と突き合わせる
-  (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 3 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
-  に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
+  (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 4 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
+  に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`。public-vocab-guard は、引数のある呼び出しを検査の CLI の
+  `public-vocab <引数>` に渡す)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
   登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる。JSON の数の字の書き方
   (jq 1.7 から数の字を保って書く。`1e2` → `1E+2`・`1.50` はそのまま) は `jv.rs` の単体の試験で比べる。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・
   取り込みが pjp-google-ime と 1 バイトも違わないかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
@@ -1248,11 +1249,13 @@ dotfiles apply                                                                  
   `%LOCALAPPDATA%\dotfiles\state\claude-settings\backup\` に写す (手順をまたいで、いちばん古いもの (dotfiles の手順が初めて書く前の中身) と新しい方から 10 個)
 - 効くのは新しい Claude Code の会話から (hook・status line・skillOverrides。footer のリンクは実行中の会話にも次の turn から)。確かめるのは Claude Code の
   `/hooks`・`/skills` と、status line の表示
-- `dotfiles-claude.exe` は runner の exe の写しで、`claude-hook`・`claude-statusline` だけを受ける (ほかのコマンドは何もせずに知らせる。古い写しで runner
+- `dotfiles-claude.exe` は runner の exe の写しで、`claude-hook`・`claude-statusline` と、hook public-vocab-guard の検査の CLI `public-vocab check|mark`
+  (skill `pjp-public-vocab-check` が PowerShell の tool で呼ぶ。引数と出力は Linux の `public-vocab-guard.sh check|mark` と同じ) だけを受ける (ほかの
+  コマンドは何もせずに知らせる。古い写しで runner
   を流さない。登録の `args` が欠けて引数なしで呼ばれても tool を止めないよう、終了コードは 0)。runner を作り直したら (clone を pull したら) `dotfiles apply`
   で写し直す
 
-Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の 12 個の hook と `statusline-command.sh`)。Windows の Git Bash には jq が無く
+Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の 13 個の hook と `statusline-command.sh`)。Windows の Git Bash には jq が無く
 (Git for Windows が同梱しない)、bash の hook は黙って何もしないので、入れるものは Rust に写した (`runner/src/hooks/`。ふるまいと文は bash の版と同じで、
 Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は PowerShell の tool を主の shell にする (Bash だけの matcher の hook は走らない) ので、
 コマンドを読む hook は PowerShell の tool のコマンドも PowerShell の書き方で読む (`runner/src/hooks/guard/pslex.rs`。通す口は `$env:PJP_ALLOW_XREF='1';`
@@ -1265,6 +1268,7 @@ Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は
 | `pr-assignee-nudge.sh` | Rust に写して入れる | 小さい (コマンドの読み方の jq の式 1 つ)。Windows の会話で PR を作ったときに効く (PowerShell の tool で打った `gh pr create` にも) |
 | `statusline-command.sh` | Rust に写して入れる | 毎回の表示に要る。cc-pages の 📄top は cc-pages が PATH にあるときだけ (手順 `cc-pages` が `%LOCALAPPDATA%\dotfiles\bin` に置く。[cc-pages](#cc-pages))。port は口の引数 `--cc-pages-port` (Linux は home-manager が script に焼き込む) |
 | `xref-guard.sh`・`gist-guard.sh`・`install-iac-guard.sh` | Rust に写して入れる (`runner/src/hooks/guard/`。awk の lexer は `lex.rs` に 1 つ) | Windows の会話で public な repo へ push・PR を出す、gist に上げる、system へ install するときも止める。bash の版の試験 (`nix/tests/<名前>.test.sh`) をそのまま Rust の口にも流す。Windows だけの足し: `pwsh -Command`・`cmd /c` の中も読む。`wsl` の後ろの git push は押す commit を Windows から読めないので、押す先が private と分からなければ止める。install-iac-guard は winget・scoop・choco の install と PowerShell の module の install も止め、IaC の guard を外す口は無い (いつも止める) |
+| `public-vocab-guard.sh` | Rust に写して入れる (`runner/src/hooks/guard/vocab.rs`) | Windows の会話で public な repo へ出すとき (PowerShell の tool の `git push`・`gh pr create` なども) も、禁止語の一覧と検査の印を見て止める。検査の CLI も同じ exe に持つ (`dotfiles-claude.exe public-vocab check\|mark`)。bash の版の試験を hook と CLI の口に流す。Windows だけの足し: 通す口は PowerShell では `$env:PJP_PUBLIC_VOCAB='skip';` の形。`wsl` の後ろの git push・glab は出すものを Windows から読めないので、行き先が private と分からなければ止める。禁止語の一覧は `%USERPROFILE%\ghq\github.com\pollenjp\dotfiles-private\public-vocab\deny.txt` (`PJP_PUBLIC_VOCAB_DENY`・`DOTFILES_PRIVATE_DIR`・`ghq root` が先)、印は `%USERPROFILE%\.local\state\pjp-public-vocab\marks` |
 | `video-offer-nudge.sh`・`lang-nudge.sh` | まだ (後の PR) | Windows のハブは spec・ADR・PR・project を自分では作らない (Linux の子が作る)。解説動画は CLAUDE.md の節が聞かせる |
 
 Windows の Antigravity (agy)・Codex CLI にも、上で Rust に写した念押しの hook (nudge) のうち、そのエージェントに場面のあるものを、同じ Rust の判定に
