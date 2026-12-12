@@ -33,7 +33,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.5.14',
+    [string]$Version = '1.5.24',
     [switch]$Check,
     [switch]$IfMissing
 )
