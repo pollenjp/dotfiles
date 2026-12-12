@@ -57,9 +57,16 @@
 # 終了コード: 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった (releases.json が読めない・落とせない・
 # API の失敗)。1 と 2 が両方あれば 1。GitHub Actions の中では、落ちる理由を ::error の行にも出す。
 #
+# ## GitHub の問い合わせ (GraphQL)
+#
+# GitHub は gh api graphql で読む。tag は、herdr-app と herdr-core の 2 つの repo の最初の 100 件を 1 回の問い合わせにまとめ、100 件を
+# 超えた repo だけ続きを読む (tag_repos・fetch_tags)。片方の repo の別名だけが解けなければ (gh は終了コード 1 で、解けた分を data に、
+# path の頭が別名の errors を出す)、その部品だけを確かめられないとする。3. のソースは、知らせる版の tag v<版> のファイルを Blob の
+# 中身で読む (知らせる版のある部品だけ、1 回ずつ)。
+#
 # ## 依存
 #
-# bash・curl・gh (GitHub API。CI では GH_TOKEN)・jq・sha256sum・base64・date (GNU)・sort (-V)。GitHub の ubuntu の
+# bash・curl・gh (GitHub の GraphQL API。CI では GH_TOKEN)・jq・sha256sum・date (GNU)・sort (-V)。GitHub の ubuntu の
 # ランナーにはどれも最初から入っている。
 
 set -eu -o pipefail
@@ -300,20 +307,105 @@ published_at() {
   date -d "${lm}" +%s 2>/dev/null || return 1
 }
 
-# GitHub の repo の、版の形の tag (vX.Y.Z) の版 (v を外し、古い順)。$1: repo。--paginate で全部読む (並び順は決まっていない)
+# GitHub の GraphQL を 1 回打つ。$1: 応答の本文の書き先 (gh の stderr は $1.err、終了コードは $1.rc)、残り: gh api graphql の引数
+# (-f query=<文> と変数)。stdin は渡さない
+graphql() {
+  local out=$1 rc=0
+  shift
+  gh api graphql "$@" >"${out}" 2>"${out}.err" </dev/null || rc=$?
+  printf '%s\n' "${rc}" >"${out}.rc"
+}
+
+# 応答 $1 の、path の頭が $2 (JSON の配列) の所を読めなかったわけの 1 行目 (errors の文。無ければ gh の stderr、それも無ければ応答の頭)
+first_why() {
+  local why=''
+  why=$(jq -r --argjson p "$2" \
+    '.errors[]? | select((.path // [])[0:($p | length)] == $p) | .message // "(文の無い誤り)"' "$1" 2>/dev/null) || why=''
+  if [[ -z ${why} && -s $1.err ]]; then
+    why=$(<"$1.err")
+  fi
+  if [[ -z ${why} ]]; then
+    why=$(head -c 300 "$1")
+  fi
+  printf '%s' "${why%%$'\n'*}"
+}
+
+# tag を読む GitHub の repo (herdr-app と herdr-core)
+tag_repos=(herdrdev/herdr-app herdrdev/herdr-core)
+
+# tag_repos の tag を GraphQL で読み、repo ごとに ${tmp}/tags-<owner>_<name> へ 1 行に 1 つ書く。読めなかった repo は書かず、わけを
+# ${tmp}/tags-<owner>_<name>.why に書く。最初の 100 件は 2 つの repo を 1 回の問い合わせにまとめ、100 件を超えた repo はその repo
+# だけ続きを読む (並び順は決まっていない)。何度呼んでも 1 回だけ読む ($(…) の中から呼んでも、読んだものはファイルに残る)
+# shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
+fetch_tags() {
+  local i repo key f page after decls='' body='' refs='refs(refPrefix: "refs/tags/", first: 100'
+  local -a vars=()
+  if [[ -e ${tmp}/tags.done ]]; then
+    return 0
+  fi
+  : >"${tmp}/tags.done"
+  for i in "${!tag_repos[@]}"; do
+    decls+="${decls:+, }\$o${i}: String!, \$n${i}: String!"
+    body+=" t${i}: repository(owner: \$o${i}, name: \$n${i}) { ${refs}) { pageInfo { hasNextPage endCursor } nodes { name } } }"
+    vars+=(-f "o${i}=${tag_repos[i]%%/*}" -f "n${i}=${tag_repos[i]#*/}")
+  done
+  graphql "${tmp}/tags.json" -f "query=query(${decls}) {${body} }" "${vars[@]}"
+  for i in "${!tag_repos[@]}"; do
+    repo=${tag_repos[i]}
+    key="${tmp}/tags-${repo//\//_}"
+    f="${tmp}/tags.json"
+    page=0
+    : >"${key}"
+    while :; do
+      if ! jq -e --arg a "t${i}" '.data[$a].refs.nodes | type == "array"' "${f}" &>/dev/null; then
+        first_why "${f}" "[\"t${i}\"]" >"${key}.why"
+        rm -f "${key}"
+        break
+      fi
+      jq -r --arg a "t${i}" '.data[$a].refs.nodes[].name' "${f}" >>"${key}"
+      if ! jq -e --arg a "t${i}" '.data[$a].refs.pageInfo.hasNextPage == true' "${f}" &>/dev/null; then
+        break
+      fi
+      after=$(jq -r --arg a "t${i}" '.data[$a].refs.pageInfo.endCursor // empty' "${f}")
+      if [[ -z ${after} ]]; then
+        echo '続きがあるのに endCursor が無い' >"${key}.why"
+        rm -f "${key}"
+        break
+      fi
+      page=$((page + 1))
+      f="${tmp}/tags-${i}-${page}.json"
+      graphql "${f}" -f "o=${repo%%/*}" -f "n=${repo#*/}" -f "after=${after}" \
+        -f "query=query(\$o: String!, \$n: String!, \$after: String!) { t${i}: repository(owner: \$o, name: \$n) { ${refs}, after: \$after) { pageInfo { hasNextPage endCursor } nodes { name } } } }"
+    done
+  done
+}
+
+# GitHub の repo の、版の形の tag (vX.Y.Z) の版 (v を外し、古い順)。$1: repo (tag_repos のどれか)。読めなければ 1 を返す (わけは
+# tag_why $1)
 tag_versions() {
-  gh api --paginate "repos/$1/tags?per_page=100" --jq '.[].name' </dev/null >"${tmp}/tags" || return 1
-  sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "${tmp}/tags" | sort -V
+  local tags="${tmp}/tags-${1//\//_}"
+  fetch_tags
+  [[ -e ${tags} ]] || return 1
+  sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "${tags}" | sort -V
+}
+
+# tag_versions が tag を読めなかったわけ。$1: repo
+tag_why() {
+  cat "${tmp}/tags-${1//\//_}.why" 2>/dev/null || true
 }
 
 # その版のソースが HERDR_RELEASES_URL を読むか。$1: repo、$2: 版、$3: ファイル。読めば 0、読まなければ 1、確かめられなければ 2
+# (tag v<版> にファイルが無い・文字の無いファイル・途中で切れた中身・問い合わせの失敗)
+# shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
 reads_feed_variable() {
-  local file="${tmp}/source"
-  if ! gh api "repos/$1/contents/$3?ref=v$2" --jq .content </dev/null >"${file}.b64"; then
+  local reply="${tmp}/source.json"
+  graphql "${reply}" -f "owner=${1%%/*}" -f "name=${1#*/}" -f "expr=v$2:$3" \
+    -f 'query=query($owner: String!, $name: String!, $expr: String!) { repository(owner: $owner, name: $name) { object(expression: $expr) { ... on Blob { isTruncated text } } } }'
+  if ! jq -e '.data.repository.object | (.text | type == "string") and .isTruncated == false' "${reply}" &>/dev/null; then
     return 2
   fi
-  base64 -d <"${file}.b64" >"${file}" 2>/dev/null || return 2
-  if grep -qF '"HERDR_RELEASES_URL"' "${file}"; then
+  jq -r '.data.repository.object.text' "${reply}" >"${tmp}/source"
+  if grep -qF '"HERDR_RELEASES_URL"' "${tmp}/source"; then
     return 0
   fi
   return 1
@@ -372,7 +464,7 @@ check_one() {
   # 3. 固定した版より新しい版のうち、猶予がたったもの。公開日は Windows の成果物で見る (app も core も出す target)
   local versions v t rc age ripe='' ripe_age='' ripe_at='' waiting='' unread=0 listed_versions=()
   if ! versions=$(tag_versions "${repo}"); then
-    trouble "GitHub の ${repo} の tag を読めない (gh api repos/${repo}/tags)"
+    trouble "GitHub の ${repo} の tag を読めない (gh api graphql: $(tag_why "${repo}"))"
     return 0
   fi
   mapfile -t listed_versions <<<"${versions}"
@@ -453,7 +545,7 @@ json_component() {
   local items="${tmp}/${kind}-newer.jsonl"
   local listed_versions=()
   if ! versions=$(tag_versions "${repo}"); then
-    echo "!! 確かめられなかった: GitHub の ${repo} の tag を読めない (gh api repos/${repo}/tags)" >&2
+    echo "!! 確かめられなかった: GitHub の ${repo} の tag を読めない (gh api graphql: $(tag_why "${repo}"))" >&2
     return 1
   fi
   mapfile -t listed_versions <<<"${versions}"

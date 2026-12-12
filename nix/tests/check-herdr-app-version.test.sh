@@ -6,7 +6,7 @@
 #   bash nix/tests/check-herdr-app-version.test.sh [<script のパス>]
 #
 # flake の checks (check-herdr-app-version-test) が Nix のサンドボックスで流す。ネットワークには出ない
-# (curl は URL のホストとパスで fixture を返し、gh は repo ごとの tag とソースの fixture を返す)。
+# (curl は URL のホストとパスで fixture を返し、gh は GraphQL の問い合わせに repo ごとの tag とソースの fixture から答える)。
 # 使うのは bash・coreutils・grep・sed・jq だけ。
 #
 # ## 確かめること
@@ -21,7 +21,9 @@
 #     読むか (読まなければ上げないこと) と、固定した版からの差分の URL を出す。core の generation が固定と違えば、app と一緒に
 #     上げると出す。Windows の成果物が無い (HEAD が 404) 版は数えない。redirect の先の Last-Modified を読む
 #   - 新しい版の HEAD が 404 のほか (5xx など) か、Last-Modified が無ければ、黙って飛ばさずに exit 2
-#   - tag は gh api --paginate で全部読む
+#   - GitHub は gh api graphql で読む。tag は 2 つの repo の最初の 100 件を 1 回の問い合わせで読み、100 件を超えた repo だけ続きを
+#     読む (続きにある新しい版も数える)。片方の repo の tag だけが読めなければ (その別名だけが null と誤り)、その部品だけを
+#     確かめられない。猶予がたった版のソースは、tag v<版> のファイルを Blob の中身で読み、無ければ読むかを確かめられなかったと出す
 #   - GitHub Actions の中なら、知らせることを ::error の行にも出す
 #   - 落とせない・gh が失敗する・releases.json が無い・JSON でない・版や sha256 の形でないときは exit 2。知らせることがあれば
 #     1 を優先する
@@ -67,7 +69,7 @@ ng() {
 # 要るコマンドだけを並べた PATH (curl と gh は入れない)
 sys_bin="${work}/sys-bin"
 mkdir -p "${sys_bin}"
-for c in env grep sed cat cp mkdir mktemp rm dirname sha256sum jq base64 date sort tail head tr; do
+for c in env grep sed cat cp mkdir mktemp rm dirname sha256sum jq date sort tail head tr; do
   if ! p=$(command -v "${c}"); then
     echo "見つからない: ${c}" >&2
     exit 1
@@ -135,35 +137,84 @@ fi
 cp "${src}" "${dest}"
 EOF
   } >"${d}/bin/curl"
-  # 偽の gh。gh api [--paginate] <endpoint> --jq <式> の endpoint で、tag の一覧か、ソースの中身 (base64) を返す。
-  # FAKE_GH_FAIL があれば失敗する
+  # 偽の gh。gh api graphql の問い合わせを読み、本物と同じ形の答えを返す。問い合わせごとに、変数と別名を 1 行にして gh-calls に足す。
+  #   t<番号> (tag の一覧)   変数 o<番号>・n<番号> (続きは o・n・after) の repo の <case>/gh/<owner>/<name>/tags (1 行に 1 つ) から、
+  #                          100 件ずつ (endCursor は読んだ件数の字)。tags が無い repo と FAKE_GH_FAIL_REPO の repo は、その別名
+  #                          だけが null と誤り (gh は終了コード 1)
+  #   ソース                 変数 owner・name・expr (v<版>:<ファイル>) の <case>/gh/<owner>/<name>/src/<版>/<ファイル> を Blob の
+  #                          中身で。無ければ object が null (errors なし)
+  #   FAKE_GH_FAIL があれば、data の無い失敗 (stderr に gh: HTTP 502、終了コード 1)
   {
     printf '#!%s\n' "${BASH}"
     cat <<'EOF'
-printf '%s\n' "$*" >>"${FAKE_DIR}/gh-calls"
-[[ -z ${FAKE_GH_FAIL-} ]] || exit 1
-endpoint=''
-for a in "$@"; do
-  case ${a} in repos/*) endpoint=${a} ;; esac
+[[ $1 == api && $2 == graphql ]] || { echo "偽の gh: api graphql 以外は知らない: $*" >&2; exit 99; }
+shift 2
+query=''
+declare -A var=()
+logged=()
+while (($#)); do
+  case $1 in
+    -f | -F)
+      if [[ ${2%%=*} == query ]]; then
+        query=${2#*=}
+      else
+        var[${2%%=*}]=${2#*=}
+        logged+=("$2")
+      fi
+      shift 2
+      ;;
+    *)
+      echo "偽の gh: 知らない引数: $1" >&2
+      exit 99
+      ;;
+  esac
 done
-case ${endpoint} in
-  repos/*/tags\?*)
-    repo=${endpoint#repos/}
-    repo=${repo%/tags*}
-    cat "${FAKE_DIR}/gh/${repo}/tags"
-    ;;
-  repos/*/contents/*)
-    rest=${endpoint#repos/}
-    repo=${rest%%/contents/*}
-    path=${rest#*/contents/}
-    file=${path%%\?ref=*}
-    ref=${path#*\?ref=v}
-    src="${FAKE_DIR}/gh/${repo}/src/${ref}/${file}"
-    [[ -f ${src} ]] || exit 1
-    base64 <"${src}"
-    ;;
-  *) exit 1 ;;
-esac
+aliases=$(grep -oE '(^|[ {])t[0-9]+: repository' <<<"${query}" | grep -oE 't[0-9]+' | tr '\n' ' ')
+if [[ ${query} == *'object(expression: $expr)'* ]]; then
+  aliases+='source'
+fi
+printf 'graphql %s | %s\n' "${logged[*]}" "${aliases% }" >>"${FAKE_DIR}/gh-calls"
+if [[ -n ${FAKE_GH_FAIL-} ]]; then
+  echo 'gh: HTTP 502' >&2
+  exit 1
+fi
+data='{}'
+errors='[]'
+for a in ${aliases}; do
+  [[ ${a} == t* ]] || continue
+  i=${a#t}
+  owner=${var[o${i}]-${var[o]-}}
+  name=${var[n${i}]-${var[n]-}}
+  tags="${FAKE_DIR}/gh/${owner}/${name}/tags"
+  if [[ ! -f ${tags} || ${owner}/${name} == "${FAKE_GH_FAIL_REPO-}" ]]; then
+    data=$(jq -c --arg a "${a}" '.[$a] = null' <<<"${data}")
+    errors=$(jq -c --arg a "${a}" --arg r "${owner}/${name}" '. + [{path: [$a], type: "NOT_FOUND",
+      message: ("Could not resolve to a Repository with the name '"'"'" + $r + "'"'"'.")}]' <<<"${errors}")
+    continue
+  fi
+  start=${var[after]-0}
+  data=$(jq -c --arg a "${a}" --argjson start "${start}" --rawfile t "${tags}" '
+    ($t | split("\n") | map(select(. != ""))) as $all
+    | ($all[$start:$start + 100]) as $page
+    | (($start + ($page | length)) < ($all | length)) as $more
+    | .[$a] = {refs: {pageInfo: {hasNextPage: $more, endCursor: ($start + ($page | length) | tostring)},
+        nodes: [$page[] | {name: .}]}}' <<<"${data}")
+done
+if [[ ${aliases} == *source* ]]; then
+  src="${FAKE_DIR}/gh/${var[owner]}/${var[name]}/src/${var[expr]%%:*}/${var[expr]#*:}"
+  src=${src/\/src\/v/\/src\/}
+  if [[ -f ${src} ]]; then
+    data=$(jq -c --rawfile t "${src}" '.repository = {object: {isTruncated: false, text: $t}}' <<<"${data}")
+  else
+    data=$(jq -c '.repository = {object: null}' <<<"${data}")
+  fi
+fi
+jq -cn --argjson d "${data}" --argjson e "${errors}" '{data: $d} + (if ($e | length) > 0 then {errors: $e} else {} end)'
+if [[ ${errors} != '[]' ]]; then
+  jq -r '"gh: " + .[0].message' <<<"${errors}" >&2
+  exit 1
+fi
+exit 0
 EOF
   } >"${d}/bin/gh"
   chmod +x "${d}/bin/curl" "${d}/bin/gh"
@@ -339,8 +390,8 @@ put_source "${d}" herdrdev/herdr-app 0.1.13 src/update.rs 'fn releases() -> Stri
 run "${d}"
 if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F "app の新しい版 0.1.13 が公開から 15 日たった (公開 2026-11-04・猶予 7 日)。sha256 $(sha_of 'app 0.1.13 windows-x86_64')・core_min 0.1.11。ソース (src/update.rs) は HERDR_RELEASES_URL を読む" \
   && seen "${d}" -F '差分 (src/update.rs も読む): https://github.com/herdrdev/herdr-app/compare/v0.1.12...v0.1.13' \
-  && seen "${d}" -F '※ app の新しい版 0.1.14' && grep -q -- '--paginate repos/herdrdev/herdr-app/tags' "${d}/gh-calls"; then
-  ok "猶予がたった版があれば exit 1 で、版・sha256・core_min・ソースが変数を読むこと・差分の URL を出す (猶予の中の版は ※。tag は --paginate で読む)"
+  && seen "${d}" -F '※ app の新しい版 0.1.14' && grep -qxF 'graphql o0=herdrdev n0=herdr-app o1=herdrdev n1=herdr-core | t0 t1' "${d}/gh-calls"; then
+  ok "猶予がたった版があれば exit 1 で、版・sha256・core_min・ソースが変数を読むこと・差分の URL を出す (猶予の中の版は ※。tag は 2 つの repo を 1 回の問い合わせで読む)"
 else
   ng "猶予がたった" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
@@ -559,6 +610,50 @@ if [[ $(rc "${d}") == 2 && $(rc "${d2}") == 0 ]] && seen "${d2}" '使い方'; th
   ok "知らない引数は exit 2、-h は使い方を出して exit 0"
 else
   ng "引数" "rc=$(rc "${d}") rc2=$(rc "${d2}") $(outerr "${d2}")"
+fi
+
+# 16. tag は 2 つの repo の最初の 100 件を 1 回の問い合わせで読み、100 件を超えた repo だけ続きを読む (続きにある新しい版も数える)
+d=$(new_case c16)
+for ((i = 1; i <= 120; i++)); do
+  printf 'v0.0.%s\n' "${i}"
+done >>"${d}/gh/herdrdev/herdr-app/tags"
+printf 'v0.1.13\n' >>"${d}/gh/herdrdev/herdr-app/tags"
+put_release "${d}" app 0.1.13 "${new_date}" '"core_min": "0.1.11"'
+run "${d}" --json "${d}/releases.json"
+if [[ $(rc "${d}") == 0 ]] && jq -se '[.[0].newer[].version] == ["0.1.13"] and .[0].newer[0].age == 1 and .[0].pinnedListed == true' "${d}/out" >/dev/null \
+  && [[ $(grep -c '' "${d}/gh-calls") == 2 ]] \
+  && grep -qxF 'graphql o0=herdrdev n0=herdr-app o1=herdrdev n1=herdr-core | t0 t1' "${d}/gh-calls" \
+  && grep -qxF 'graphql o=herdrdev n=herdr-app after=100 | t0' "${d}/gh-calls"; then
+  ok "tag は 2 つの repo を 1 回で読み、100 件を超えた repo だけ続きを読む (続きにある新しい版も数える)"
+else
+  ng "tag の続き" "rc=$(rc "${d}") calls=$(cat "${d}/gh-calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 17. 片方の repo の tag だけが読めない (その別名だけが null と誤り。gh は終了コード 1): その部品だけを確かめられない。ふだんは
+#     もう片方を確かめたうえで exit 2、--json は何も出さずに exit 2
+d=$(new_case c17)
+FAKE_GH_FAIL_REPO=herdrdev/herdr-core run "${d}"
+d2=$(new_case c17b)
+FAKE_GH_FAIL_REPO=herdrdev/herdr-core run "${d2}" --json "${d2}/releases.json"
+if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F '新しい版は無い: app 0.1.12 が最新' \
+  && seen "${d}" -F "GitHub の herdrdev/herdr-core の tag を読めない (gh api graphql: Could not resolve to a Repository with the name 'herdrdev/herdr-core'.)" \
+  && ! seen "${d}" -F 'herdrdev/herdr-app の tag を読めない' \
+  && [[ $(rc "${d2}") == 2 && ! -s ${d2}/out ]] && seen "${d2}" -F 'herdrdev/herdr-core の tag を読めない'; then
+  ok "片方の repo の tag だけが読めなければ、その部品だけを確かめられない (ふだんはもう片方を確かめて exit 2、--json は exit 2)"
+else
+  ng "片方の repo の tag" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# 18. 猶予がたった版の tag にソースのファイルが無い (object が null): 読むかを確かめられなかったと出す (上げる前に確かめる)
+d=$(new_case c18)
+put_release "${d}" app 0.1.13 "${old_date}" '"core_min": "0.1.11"'
+printf 'v0.1.13\n' >>"${d}/gh/herdrdev/herdr-app/tags"
+run "${d}"
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F 'ソース (src/update.rs) が HERDR_RELEASES_URL を読むかを確かめられなかった (上げる前に確かめる)' \
+  && grep -qxF 'graphql owner=herdrdev name=herdr-app expr=v0.1.13:src/update.rs | source' "${d}/gh-calls"; then
+  ok "猶予がたった版の tag にソースのファイルが無ければ、読むかを確かめられなかったと出す"
+else
+  ng "ソースが無い" "rc=$(rc "${d}") calls=$(cat "${d}/gh-calls" 2>/dev/null) $(outerr "${d}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
