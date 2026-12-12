@@ -14,8 +14,9 @@ name: win-runner
 # 知らせと共通)・hc の skill の頭 (nix/pkgs/herdr-core/claude-skill-head.md。Linux と
 # 共有)・Claude の settings.json の env と claude-notion.json の元 (nix/home/modules/claude.nix・nix/lib/git-via-gh.nix と、突き合わせに使う
 # sandbox のホストの nix/hosts/default.nix。Linux の CI で突き合わせる)・Windows の Claude Code に配る設定の元 (nix/files/claude/ の CLAUDE.md・
-# skill・footer-links.json と、Rust に写した hook・status line の bash の版。Linux の CI で bash の版と突き合わせる。hook の登録と skillOverrides
-# は nix/scripts/bootstrap-claude-hook.sh・bootstrap-claude-skill-overrides.sh と突き合わせる)・マシンローカルの環境変数のファイルの欄
+# skill・footer-links.json と、Rust に写した hook・status line の bash の版とその試験 (nix/tests/<名前>.test.sh)。Linux の CI で bash の版と
+# 突き合わせる。hook の登録と skillOverrides は nix/scripts/bootstrap-claude-hook.sh・bootstrap-claude-skill-overrides.sh と突き合わせる)・
+# マシンローカルの環境変数のファイルの欄
 # (runner の local-env。Linux の CI で nix/scripts/bootstrap-local-env.sh と突き合わせる)・Notion の API キーの宣言と知らせ (runner の notion-tokens。
 # Linux の CI で nix/lib/notion-tokens.nix の stateText・assertions と nix/scripts/bootstrap-notion-tokens.sh と突き合わせる)・claude の token の置き場の宣言
 # (runner の claude-tokens。Linux の CI で nix/lib/claude-tokens.nix の stateText・assertions と突き合わせる)・git の設定の正本 (nix/home/modules/git.toml。Linux の CI で
@@ -55,6 +56,11 @@ on:
       - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
+      # tests/guard_suites.rs が Rust の写しに流す bash の版の試験
+      - "nix/tests/xref-guard.test.sh"
+      - "nix/tests/gist-guard.test.sh"
+      - "nix/tests/install-iac-guard.test.sh"
+      - "nix/tests/public-vocab-guard.test.sh"
       - "nix/files/agy/**"
       - "nix/files/codex/**"
       - "nix/scripts/bootstrap-claude-hook.sh"
@@ -95,6 +101,11 @@ on:
       - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
+      # tests/guard_suites.rs が Rust の写しに流す bash の版の試験
+      - "nix/tests/xref-guard.test.sh"
+      - "nix/tests/gist-guard.test.sh"
+      - "nix/tests/install-iac-guard.test.sh"
+      - "nix/tests/public-vocab-guard.test.sh"
       - "nix/files/agy/**"
       - "nix/files/codex/**"
       - "nix/scripts/bootstrap-claude-hook.sh"
