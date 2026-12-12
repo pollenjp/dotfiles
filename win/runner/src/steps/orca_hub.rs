@@ -366,20 +366,20 @@ fn wait_reachable(ctx: &mut Ctx, exe: &Path) -> Result<(), String> {
     ))
 }
 
-/// `orca status` の答えのうち、登録に要るもの。
-struct Status {
-    running: bool,
-    reachable: bool,
+/// `orca status` の答えのうち、Orca が動いているか (`app.running`)・runtime に届くか (`runtime.reachable`) と、runtime の状態。
+pub(super) struct Status {
+    pub(super) running: bool,
+    pub(super) reachable: bool,
     state: String,
 }
 
 impl Status {
-    fn describe(&self) -> String {
+    pub(super) fn describe(&self) -> String {
         format!("app.running {}・runtime {}", self.running, self.state)
     }
 }
 
-fn status(sys: &dyn Sys, exe: &Path, secs: u64) -> Result<Status, CliError> {
+pub(super) fn status(sys: &dyn Sys, exe: &Path, secs: u64) -> Result<Status, CliError> {
     let v = orca_json(sys, exe, &["status", "--json"], secs)?;
     Ok(Status {
         running: v["app"]["running"].as_bool() == Some(true),
@@ -449,9 +449,9 @@ fn forget_mark(ctx: &Ctx) {
 }
 
 /// Orca の CLI が断った・落ちたわけ (`code` は断ったときの `error.code`)。
-struct CliError {
+pub(super) struct CliError {
     code: Option<String>,
-    text: String,
+    pub(super) text: String,
 }
 
 /// 打つコマンドを出してから、`orca <args>` を打つ ([`orca_json`])。
