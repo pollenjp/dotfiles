@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/files/claude/hooks/install-iac-guard.sh が写した lexer (awk) の本文が、元の xref-guard.sh と同じかを確かめる。
+# nix/files/claude/hooks/install-iac-guard.sh と public-vocab-guard.sh が写した lexer (awk) の本文が、元の xref-guard.sh と同じかを確かめる。
 #
 #   bash nix/tests/hook-lexer-copy.test.sh [<nix/files/claude/hooks のパス>]
 #
@@ -11,8 +11,9 @@
 #
 # ## 確かめること
 #
-#   - xref-guard.sh と install-iac-guard.sh の lexer の本文 (<<'AWK' の次の行から、終わりの印 AWK の行の手前まで) が同じ
-#   - どちらの hook にも lexer の本文がある (取り出せなければ落ちる)
+#   - xref-guard.sh と、写した hook (install-iac-guard.sh・public-vocab-guard.sh) の lexer の本文 (<<'AWK' の次の行から、終わりの印
+#     AWK の行の手前まで) が同じ
+#   - どの hook にも lexer の本文がある (取り出せなければ落ちる)
 
 set -u -o pipefail
 
@@ -44,17 +45,19 @@ lexer_body() {
 echo "== hook の lexer の写し: ${hooks}"
 
 src=$(lexer_body "${hooks}/xref-guard.sh")
-copy=$(lexer_body "${hooks}/install-iac-guard.sh")
-if [[ -n ${src} && -n ${copy} ]]; then
-  ok "xref-guard.sh と install-iac-guard.sh の両方から lexer の本文を取り出せる ($(wc -l <<<"${src}") 行)"
-else
-  ng "lexer の本文を取り出せる" "xref-guard=$(wc -c <<<"${src}") bytes install-iac-guard=$(wc -c <<<"${copy}") bytes"
-fi
-if [[ -n ${src} && ${src} == "${copy}" ]]; then
-  ok "install-iac-guard.sh の lexer の本文は xref-guard.sh と同じ"
-else
-  ng "install-iac-guard.sh の lexer の本文は xref-guard.sh と同じ" "$(diff <(printf '%s\n' "${src}") <(printf '%s\n' "${copy}") | head -n 20)"
-fi
+for name in install-iac-guard public-vocab-guard; do
+  copy=$(lexer_body "${hooks}/${name}.sh")
+  if [[ -n ${src} && -n ${copy} ]]; then
+    ok "xref-guard.sh と ${name}.sh の両方から lexer の本文を取り出せる ($(wc -l <<<"${src}") 行)"
+  else
+    ng "lexer の本文を取り出せる" "xref-guard=$(wc -c <<<"${src}") bytes ${name}=$(wc -c <<<"${copy}") bytes"
+  fi
+  if [[ -n ${src} && ${src} == "${copy}" ]]; then
+    ok "${name}.sh の lexer の本文は xref-guard.sh と同じ"
+  else
+    ng "${name}.sh の lexer の本文は xref-guard.sh と同じ" "$(diff <(printf '%s\n' "${src}") <(printf '%s\n' "${copy}") | head -n 20)"
+  fi
+done
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

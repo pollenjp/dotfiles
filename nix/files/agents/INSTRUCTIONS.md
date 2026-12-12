@@ -40,6 +40,22 @@ subagent は自分への依頼に従う。
 skill を読んだ直後には hook (`~/.claude/hooks/run-through-nudge.sh`) も念を押してくる。
 <!-- @end -->
 
+## public な repo へ出す
+
+public な repo (GitHub・GitLab) に一度出した語と画像は、force push しても古い commit と本文の編集の履歴から引ける。業務や private の
+語・画像を混ぜない。
+
+- 依頼文・fixture・試験の図・PR の本文と画像に、ユーザーの業務の素材 (スクショのラベル・顧客や案件や社内の名前) を書き写さない。
+  形だけ借り、語は一般的な架空の語にする
+- commit は手元に積み、public な repo への push は PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする
+<!-- @agent: claude -->
+- hook (`~/.claude/hooks/public-vocab-guard.sh`) は、確かめの印の無いものを public な repo へ出す push・PR などを止める。止められたら、
+  返る文のとおり、今回の確かめをするかをユーザーに聞く (上の節の止まる所に当たる。確かめは時間と費用がかかる)。確かめは
+  `pjp-public-vocab-check` skill。CI に試験を任せて何度も push したい repo でも、印の無い push のたびに聞くことになる。
+  push・gh・glab は、commit を作る・branch を動かす・本文のファイルを書くコマンドと同じコマンドに並べず、分けて打つ (並べると、
+  hook の時点では中身が決まらないので止まり、確かめを飛ばす口でも通らない)
+<!-- @end -->
+
 ## 同梱 script の依存ツール
 
 skill や repo に script を足し、その script が手元に無い外部ツールを要求するとき、

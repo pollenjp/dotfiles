@@ -10,32 +10,33 @@
 #
 # ## 確かめること
 #
-#   - PreToolUse の 9 件 (ガード / Bash の ssh-agent-notice / Bash の xref-guard / Write・Edit・MultiEdit・NotebookEdit の
+#   - PreToolUse の 10 件 (ガード / Bash の ssh-agent-notice / Bash の xref-guard / Write・Edit・MultiEdit・NotebookEdit の
 #     docs-guard / Bash の op-reason-guard / Bash と mcp__.*[Gg]ist.* の gist-guard / Bash の install-iac-guard /
-#     Bash の lang-nudge)、PostToolUse の 6 件 (Bash + if / Write / Skill / Bash の ssh-agent-notice / Bash + if の
+#     Bash の lang-nudge / Bash の public-vocab-guard)、PostToolUse の 6 件 (Bash + if / Write / Skill / Bash の ssh-agent-notice / Bash + if の
 #     pr-assignee-nudge / Bash の op-reason-guard)、PostToolUseFailure の 3 件 (Bash の ssh-agent-notice / Bash + if の
 #     pr-assignee-nudge / Bash の op-reason-guard)、Stop の 1 件 (footer-links-archive。matcher を付けず、async を true に
 #     する) を登録する
 #   - 2 回目は何も変えない (setup --update のたびに流れる)
 #   - 他の道具の hook (matcher Skill のもの・Stop のものも) と settings.json の他のキーを残す
 #   - 古い形 (ガードだけ登録済み) には残りを足し、ガードは足さない
-#   - 前の形には、足りない分だけを足す (下の「新」は install-iac-guard と lang-nudge の 1 件ずつ)
-#     - 9 つ前の形 (ガードと解説動画の 2 件が登録済み): Skill の 1 件・ssh-agent-notice の 3 件・xref-guard の 1 件・
+#   - 前の形には、足りない分だけを足す (下の「新」は install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつ)
+#     - 10 つ前の形 (ガードと解説動画の 2 件が登録済み): Skill の 1 件・ssh-agent-notice の 3 件・xref-guard の 1 件・
 #       docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・新
-#     - 8 つ前の形 (ガード・解説動画の 2 件・Skill の 1 件が登録済み): ssh-agent-notice の 3 件・xref-guard の 1 件・
+#     - 9 つ前の形 (ガード・解説動画の 2 件・Skill の 1 件が登録済み): ssh-agent-notice の 3 件・xref-guard の 1 件・
 #       docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・新
-#     - 7 つ前の形 (ssh-agent-notice の 3 件まで登録済み): xref-guard の 1 件・docs-guard の 1 件・pr-assignee-nudge の
+#     - 8 つ前の形 (ssh-agent-notice の 3 件まで登録済み): xref-guard の 1 件・docs-guard の 1 件・pr-assignee-nudge の
 #       2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・新
-#     - 6 つ前の形 (xref-guard まで登録済み): docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・
+#     - 7 つ前の形 (xref-guard まで登録済み): docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・
 #       gist-guard の 2 件・Stop の 1 件・新
-#     - 5 つ前の形 (docs-guard まで登録済み): pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・
+#     - 6 つ前の形 (docs-guard まで登録済み): pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・
 #       Stop の 1 件・新
-#     - 4 つ前の形 (pr-assignee-nudge まで登録済み): op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・新
-#     - 3 つ前の形 (op-reason-guard まで登録済み): gist-guard の 2 件・Stop の 1 件・新
-#     - 2 つ前の形 (gist-guard まで登録済み): Stop の 1 件・新
-#     - 1 つ前の形 (footer-links-archive まで登録済み): 新だけ
+#     - 5 つ前の形 (pr-assignee-nudge まで登録済み): op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・新
+#     - 4 つ前の形 (op-reason-guard まで登録済み): gist-guard の 2 件・Stop の 1 件・新
+#     - 3 つ前の形 (gist-guard まで登録済み): Stop の 1 件・新
+#     - 2 つ前の形 (footer-links-archive まで登録済み): 新だけ
+#     - 1 つ前の形 (lang-nudge まで登録済み): public-vocab-guard の 1 件だけ
 #     前の形の登録は、どの形でも event ごとの先頭にそのまま残す
-#   - hook が配置されていない (1 つ前の世代で install-iac-guard.sh・lang-nudge.sh だけが無いときも)・settings.json が
+#   - hook が配置されていない (前の世代で install-iac-guard.sh・lang-nudge.sh・public-vocab-guard.sh が無いときも)・settings.json が
 #     壊れているときは止まり、ファイルを変えない
 #   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、PreToolUse の matcher Bash に
 #     exec form の {type: command, command: <hook.command>, args: [--hook, claude], timeout: 10} を 1 件足す (2 回目は無変更)。
@@ -68,12 +69,12 @@ ng() {
 }
 
 # new_home <名前> <settings.json の中身 (空なら作らない)> <置く hook>
-#   置く hook: yes = 12 とも / old = install-iac-guard.sh・lang-nudge.sh の無い 1 つ前の世代 / no = 置かない
+#   置く hook: yes = 13 とも / old = install-iac-guard.sh・lang-nudge.sh・public-vocab-guard.sh の無い前の世代 / no = 置かない
 new_home() {
   local h="${work}/$1" hooks=()
   mkdir -p "${h}/.claude/hooks"
   case $3 in
-    yes) hooks=(nix-managed-guard.sh video-offer-nudge.sh run-through-nudge.sh ssh-agent-notice.sh xref-guard.sh docs-guard.sh pr-assignee-nudge.sh op-reason-guard.sh gist-guard.sh footer-links-archive.sh install-iac-guard.sh lang-nudge.sh) ;;
+    yes) hooks=(nix-managed-guard.sh video-offer-nudge.sh run-through-nudge.sh ssh-agent-notice.sh xref-guard.sh docs-guard.sh pr-assignee-nudge.sh op-reason-guard.sh gist-guard.sh footer-links-archive.sh install-iac-guard.sh lang-nudge.sh public-vocab-guard.sh) ;;
     old) hooks=(nix-managed-guard.sh video-offer-nudge.sh run-through-nudge.sh ssh-agent-notice.sh xref-guard.sh docs-guard.sh pr-assignee-nudge.sh op-reason-guard.sh gist-guard.sh footer-links-archive.sh) ;;
   esac
   for f in "${hooks[@]}"; do
@@ -155,7 +156,7 @@ kept() {
   ' "$1" >/dev/null
 }
 
-# 1. 空の settings.json → 19 件登録 (PreToolUse の 9 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件)
+# 1. 空の settings.json → 20 件登録 (PreToolUse の 10 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件)
 h=$(new_home t1 '{}' yes)
 run "${h}"
 nudge="${h}/.claude/hooks/video-offer-nudge.sh"
@@ -175,10 +176,11 @@ if [[ $(cat "${h}/rc") == 0 ]] \
   && stop_registered "${h}/.claude/settings.json" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${h}/.claude/settings.json" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${h}/.claude/settings.json" "${h}/.claude/hooks/lang-nudge.sh" \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 19 ]]; then
-  ok "空の settings.json に、PreToolUse の 9 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件を登録する"
+  && pre_bash_registered "${h}/.claude/settings.json" "${h}/.claude/hooks/public-vocab-guard.sh" \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 20 ]]; then
+  ok "空の settings.json に、PreToolUse の 10 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件を登録する"
 else
-  ng "空の settings.json に、PreToolUse の 9 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件を登録する" "rc=$(cat "${h}/rc") $(cat "${h}/.claude/settings.json" 2>/dev/null) $(cat "${h}/err")"
+  ng "空の settings.json に、PreToolUse の 10 件・PostToolUse の 6 件・PostToolUseFailure の 3 件・Stop の 1 件を登録する" "rc=$(cat "${h}/rc") $(cat "${h}/.claude/settings.json" 2>/dev/null) $(cat "${h}/err")"
 fi
 
 # 2. 2 回目は何も変えない
@@ -214,7 +216,7 @@ jq -n --arg c "${h}/.claude/hooks/nix-managed-guard.sh" \
   >"${h}/.claude/settings.json"
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h}/.claude/settings.json") == 9 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h}/.claude/settings.json") == 10 ]] \
   && [[ $(jq '.hooks.PostToolUse | length' "${h}/.claude/settings.json") == 6 ]] \
   && [[ $(jq '.hooks.PostToolUseFailure | length' "${h}/.claude/settings.json") == 3 ]] \
   && [[ $(jq '.hooks.Stop | length' "${h}/.claude/settings.json") == 1 ]]; then
@@ -223,9 +225,9 @@ else
   ng "ガードだけ登録済みなら残りを足し、ガードは足さない" "$(cat "${h}/.claude/settings.json")"
 fi
 
-# 4b. ガードと解説動画の 2 件が登録済み (9 つ前の形) → Skill の 1 件・ssh-agent-notice の 3 件・xref-guard の 1 件・
+# 4b. ガードと解説動画の 2 件が登録済み (10 つ前の形) → Skill の 1 件・ssh-agent-notice の 3 件・xref-guard の 1 件・
 #     docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・
-#     install-iac-guard と lang-nudge の 1 件ずつだけ足す
+#     install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足す
 h=$(new_home t4b '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   '{hooks: {
@@ -238,7 +240,7 @@ jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/ho
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${s}") == 9 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${s}") == 10 ]] \
   && [[ $(jq '.hooks.PostToolUse | length' "${s}") == 6 ]] \
   && [[ $(jq '[.hooks.PostToolUse[] | select(.matcher == "Bash")] | length' "${s}") == 4 ]] \
   && [[ $(jq '[.hooks.PostToolUse[] | select(.matcher == "Write")] | length' "${s}") == 1 ]] \
@@ -252,15 +254,16 @@ if [[ $(cat "${h}/rc") == 0 ]] \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]]; then
-  ok "ガードと解説動画が登録済みなら Skill の 1 件・ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]]; then
+  ok "ガードと解説動画が登録済みなら Skill の 1 件・ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "ガードと解説動画が登録済みなら Skill の 1 件・ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "ガードと解説動画が登録済みなら Skill の 1 件・ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4c. ガード・解説動画の 2 件・Skill の 1 件が登録済み (8 つ前の形) → ssh-agent-notice の 3 件・xref-guard の 1 件・
+# 4c. ガード・解説動画の 2 件・Skill の 1 件が登録済み (9 つ前の形) → ssh-agent-notice の 3 件・xref-guard の 1 件・
 #     docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・
-#     install-iac-guard と lang-nudge の 1 件ずつだけ足す
+#     install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足す
 h=$(new_home t4c '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   --arg r "${h}/.claude/hooks/run-through-nudge.sh" \
@@ -276,7 +279,7 @@ cp "${h}/.claude/settings.json" "${work}/t4c-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && notice_registered "${s}" "${h}/.claude/hooks/ssh-agent-notice.sh" \
   && xref_registered "${s}" "${h}/.claude/hooks/xref-guard.sh" \
   && docs_registered "${s}" "${h}/.claude/hooks/docs-guard.sh" \
@@ -286,14 +289,15 @@ if [[ $(cat "${h}/rc") == 0 ]] \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4c-before.json"; then
-  ok "ガード・解説動画・Skill が登録済みなら ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "ガード・解説動画・Skill が登録済みなら ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "ガード・解説動画・Skill が登録済みなら ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "ガード・解説動画・Skill が登録済みなら ssh-agent-notice の 3 件・xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4d. ssh-agent-notice の 3 件まで登録済み (7 つ前の形) → xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・
-#     op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけ足し、
+# 4d. ssh-agent-notice の 3 件まで登録済み (8 つ前の形) → xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・
+#     op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、
 #     前の 7 件は変えない
 h=$(new_home t4d '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
@@ -315,7 +319,7 @@ cp "${h}/.claude/settings.json" "${work}/t4d-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && xref_registered "${s}" "${h}/.claude/hooks/xref-guard.sh" \
   && docs_registered "${s}" "${h}/.claude/hooks/docs-guard.sh" \
   && assignee_registered "${s}" "${h}/.claude/hooks/pr-assignee-nudge.sh" \
@@ -324,14 +328,15 @@ if [[ $(cat "${h}/rc") == 0 ]] \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4d-before.json"; then
-  ok "ssh-agent-notice まで登録済みなら xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "ssh-agent-notice まで登録済みなら xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "ssh-agent-notice まで登録済みなら xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "ssh-agent-notice まで登録済みなら xref-guard と docs-guard の 1 件ずつ・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4e. xref-guard まで登録済み (6 つ前の形) → docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・
-#     gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけ足し、前の 8 件は変えない
+# 4e. xref-guard まで登録済み (7 つ前の形) → docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・
+#     gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、前の 8 件は変えない
 h=$(new_home t4e '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   --arg r "${h}/.claude/hooks/run-through-nudge.sh" --arg a "${h}/.claude/hooks/ssh-agent-notice.sh" \
@@ -354,7 +359,7 @@ cp "${h}/.claude/settings.json" "${work}/t4e-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && docs_registered "${s}" "${h}/.claude/hooks/docs-guard.sh" \
   && assignee_registered "${s}" "${h}/.claude/hooks/pr-assignee-nudge.sh" \
   && op_registered "${s}" "${h}/.claude/hooks/op-reason-guard.sh" \
@@ -362,14 +367,15 @@ if [[ $(cat "${h}/rc") == 0 ]] \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4e-before.json"; then
-  ok "xref-guard まで登録済みなら docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "xref-guard まで登録済みなら docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "xref-guard まで登録済みなら docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "xref-guard まで登録済みなら docs-guard の 1 件・pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4f. docs-guard まで登録済み (5 つ前の形) → pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・
-#     Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけ足し、前の 9 件は変えない
+# 4f. docs-guard まで登録済み (6 つ前の形) → pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・
+#     Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、前の 9 件は変えない
 h=$(new_home t4f '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   --arg r "${h}/.claude/hooks/run-through-nudge.sh" --arg a "${h}/.claude/hooks/ssh-agent-notice.sh" \
@@ -393,21 +399,22 @@ cp "${h}/.claude/settings.json" "${work}/t4f-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && assignee_registered "${s}" "${h}/.claude/hooks/pr-assignee-nudge.sh" \
   && op_registered "${s}" "${h}/.claude/hooks/op-reason-guard.sh" \
   && gist_registered "${s}" "${h}/.claude/hooks/gist-guard.sh" \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4f-before.json"; then
-  ok "docs-guard まで登録済みなら pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "docs-guard まで登録済みなら pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "docs-guard まで登録済みなら pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "docs-guard まで登録済みなら pr-assignee-nudge の 2 件・op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4g. pr-assignee-nudge まで登録済み (4 つ前の形) → op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・
-#     install-iac-guard と lang-nudge の 1 件ずつだけ足し、前の 11 件は変えない
+# 4g. pr-assignee-nudge まで登録済み (5 つ前の形) → op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・
+#     install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、前の 11 件は変えない
 h=$(new_home t4g '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   --arg r "${h}/.claude/hooks/run-through-nudge.sh" --arg a "${h}/.claude/hooks/ssh-agent-notice.sh" \
@@ -436,20 +443,21 @@ cp "${h}/.claude/settings.json" "${work}/t4g-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && op_registered "${s}" "${h}/.claude/hooks/op-reason-guard.sh" \
   && gist_registered "${s}" "${h}/.claude/hooks/gist-guard.sh" \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4g-before.json"; then
-  ok "pr-assignee-nudge まで登録済みなら op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "pr-assignee-nudge まで登録済みなら op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "pr-assignee-nudge まで登録済みなら op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "pr-assignee-nudge まで登録済みなら op-reason-guard の 3 件・gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4h. op-reason-guard まで登録済み (3 つ前の形) → gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の
-#     1 件ずつだけ足し、前の 14 件は変えない
+# 4h. op-reason-guard まで登録済み (4 つ前の形) → gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・
+#     public-vocab-guard の 1 件ずつだけ足し、前の 14 件は変えない
 h=$(new_home t4h '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
   --arg r "${h}/.claude/hooks/run-through-nudge.sh" --arg a "${h}/.claude/hooks/ssh-agent-notice.sh" \
@@ -481,18 +489,19 @@ cp "${h}/.claude/settings.json" "${work}/t4h-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && gist_registered "${s}" "${h}/.claude/hooks/gist-guard.sh" \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4h-before.json"; then
-  ok "op-reason-guard まで登録済みなら gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "op-reason-guard まで登録済みなら gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "op-reason-guard まで登録済みなら gist-guard の 2 件・Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "op-reason-guard まで登録済みなら gist-guard の 2 件・Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4i. gist-guard まで登録済み (2 つ前の形) → Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけ足し、
+# 4i. gist-guard まで登録済み (3 つ前の形) → Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、
 #     前の 16 件は変えない
 h=$(new_home t4i '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
@@ -528,17 +537,18 @@ cp "${h}/.claude/settings.json" "${work}/t4i-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && stop_registered "${s}" "${h}/.claude/hooks/footer-links-archive.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4i-before.json"; then
-  ok "gist-guard まで登録済みなら Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "gist-guard まで登録済みなら Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "gist-guard まで登録済みなら Stop の 1 件・install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "gist-guard まで登録済みなら Stop の 1 件・install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
-# 4j. footer-links-archive まで登録済み (1 つ前の形) → install-iac-guard と lang-nudge の 1 件ずつだけ足し、前の 17 件は
+# 4j. footer-links-archive まで登録済み (2 つ前の形) → install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけ足し、前の 17 件は
 #     変えない
 h=$(new_home t4j '' yes)
 jq -n --arg g "${h}/.claude/hooks/nix-managed-guard.sh" --arg n "${h}/.claude/hooks/video-offer-nudge.sh" \
@@ -575,13 +585,32 @@ cp "${h}/.claude/settings.json" "${work}/t4j-before.json"
 run "${h}"
 s="${h}/.claude/settings.json"
 if [[ $(cat "${h}/rc") == 0 ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/install-iac-guard.sh" \
   && pre_bash_registered "${s}" "${h}/.claude/hooks/lang-nudge.sh" \
+  && pre_bash_registered "${s}" "${h}/.claude/hooks/public-vocab-guard.sh" \
   && kept "${s}" "${work}/t4j-before.json"; then
-  ok "footer-links-archive まで登録済みなら install-iac-guard と lang-nudge の 1 件ずつだけを足す"
+  ok "footer-links-archive まで登録済みなら install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す"
 else
-  ng "footer-links-archive まで登録済みなら install-iac-guard と lang-nudge の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+  ng "footer-links-archive まで登録済みなら install-iac-guard・lang-nudge・public-vocab-guard の 1 件ずつだけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
+fi
+
+# 4k. lang-nudge まで登録済み (1 つ前の形) → public-vocab-guard の 1 件だけ足し、前の 19 件は変えない
+h=$(new_home t4k '{}' yes)
+run "${h}"
+s="${h}/.claude/settings.json"
+v="${h}/.claude/hooks/public-vocab-guard.sh"
+jq --arg c "${v}" '.hooks.PreToolUse |= map(select(any(.hooks[]; .command == $c) | not))' "${s}" >"${work}/t4k-before.json"
+cp "${work}/t4k-before.json" "${s}"
+run "${h}"
+if [[ $(cat "${h}/rc") == 0 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${work}/t4k-before.json") == 19 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
+  && pre_bash_registered "${s}" "${v}" \
+  && kept "${s}" "${work}/t4k-before.json"; then
+  ok "lang-nudge まで登録済みなら public-vocab-guard の 1 件だけを足す"
+else
+  ng "lang-nudge まで登録済みなら public-vocab-guard の 1 件だけを足す" "rc=$(cat "${h}/rc") $(cat "${s}")"
 fi
 
 # 5. hook が配置されていない → 止まり、settings.json を変えない
@@ -593,14 +622,14 @@ else
   ng "hook が無ければ止まり、switch を促す" "rc=$(cat "${h}/rc") err=$(cat "${h}/err")"
 fi
 
-# 5b. install-iac-guard.sh・lang-nudge.sh が配置されていない (1 つ前の世代の switch) → 止まり、settings.json を変えない
+# 5b. install-iac-guard.sh・lang-nudge.sh・public-vocab-guard.sh が配置されていない (前の世代の switch) → 止まり、settings.json を変えない
 h=$(new_home t5b '{}' old)
 run "${h}"
 if [[ $(cat "${h}/rc") != 0 ]] && [[ $(cat "${h}/.claude/settings.json") == '{}' ]] \
   && grep -q 'install-iac-guard.sh' "${h}/err" && grep -q 'home-manager switch' "${h}/err"; then
-  ok "1 つ前の世代 (install-iac-guard.sh・lang-nudge.sh が無い) でも止まり、switch を促す"
+  ok "前の世代 (install-iac-guard.sh・lang-nudge.sh・public-vocab-guard.sh が無い) でも止まり、switch を促す"
 else
-  ng "1 つ前の世代 (install-iac-guard.sh・lang-nudge.sh が無い) でも止まり、switch を促す" "rc=$(cat "${h}/rc") err=$(cat "${h}/err")"
+  ng "前の世代 (install-iac-guard.sh・lang-nudge.sh・public-vocab-guard.sh が無い) でも止まり、switch を促す" "rc=$(cat "${h}/rc") err=$(cat "${h}/err")"
 fi
 
 # 6. settings.json が壊れている → 止まり、ファイルを変えない
@@ -634,7 +663,7 @@ run "${h}"
 s="${h}/.claude/settings.json"
 want=$(jq -cn --arg c "${op}" '[{m: "Bash", h: {type: "command", command: $c, args: ["--hook", "claude"], timeout: 10}}]')
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == "${want}" ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 21 ]]; then
   ok "hook.enable が true なら、PreToolUse の Bash に op-reason --hook claude を exec form (timeout 10) で 1 件足す"
 else
   ng "op-reason の hook を足す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") err=$(cat "${h}/err")"
@@ -662,7 +691,7 @@ fi
 op_state "${h}" false ""
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 20 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 21 ]] \
   && [[ $(jq '[.hooks.PreToolUse[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]] \
   && grep -qF '外しました' "${h}/out"; then
   ok "hook.enable が false になれば op-reason の hook を外し、空になった組を消す (ほかの登録は残る)"
@@ -670,12 +699,12 @@ else
   ng "op-reason の hook を外す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") $(jq -c '.hooks.PreToolUse' "${s}")"
 fi
 
-# op-reason.json が無いマシン (op-reason を入れないマシン) と hook.enable が false のマシンでは足さない (19 件のまま)
+# op-reason.json が無いマシン (op-reason を入れないマシン) と hook.enable が false のマシンでは足さない (20 件のまま)
 h=$(new_home t7b '{}' yes)
 op_state "${h}" false ""
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${h}/.claude/settings.json") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 19 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 20 ]]; then
   ok "hook.enable が false なら op-reason の hook を足さない"
 else
   ng "hook.enable が false" "rc=$(cat "${h}/rc") $(op_hooks "${h}/.claude/settings.json")"

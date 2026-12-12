@@ -510,8 +510,9 @@
           ssh-agent-notice-test = scriptTest "ssh-agent-notice" ./files/claude/hooks/ssh-agent-notice.sh;
           op-reason-guard-test = scriptTest "op-reason-guard" ./files/claude/hooks/op-reason-guard.sh;
           xref-guard-test = scriptTest "xref-guard" ./files/claude/hooks/xref-guard.sh;
+          public-vocab-guard-test = scriptTest "public-vocab-guard" ./files/claude/hooks/public-vocab-guard.sh;
           install-iac-guard-test = scriptTest "install-iac-guard" ./files/claude/hooks/install-iac-guard.sh;
-          # install-iac-guard.sh が xref-guard.sh から写した lexer の本文が同じか。hooks/ を丸ごと渡す
+          # install-iac-guard.sh と public-vocab-guard.sh が xref-guard.sh から写した lexer の本文が同じか。hooks/ を丸ごと渡す
           hook-lexer-copy-test = scriptTest "hook-lexer-copy" ./files/claude/hooks;
           gist-guard-test = scriptTest "gist-guard" ./files/claude/hooks/gist-guard.sh;
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
@@ -935,6 +936,14 @@
               ;
           };
           claude-xref-guard-state = import ./tests/claude-xref-guard.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          claude-public-vocab-guard-state = import ./tests/claude-public-vocab-guard.nix {
             inherit
               lib
               pkgs

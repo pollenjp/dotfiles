@@ -1,6 +1,6 @@
-//! コマンドを読む 3 つの guard (xref-guard・gist-guard・install-iac-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
+//! コマンドを読む guard (xref-guard・gist-guard・install-iac-guard・public-vocab-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
 //! (expand_home・join_dir・abs_path・remember・expand_value・read_file・remember_write・skip_opts) を写した。読み手 (単純コマンドを見る `simple`) は
-//! guard ごとに bash の版と同じ形で持つ (`xref`・`gist`・`iac`)。
+//! guard ごとに bash の版と同じ形で持つ (`xref`・`gist`・`iac`・`vocab`)。
 //!
 //! Windows だけの違い (bash の版に無いもの。Linux の試験は bash の版と同じ答えを確かめ、ここは Windows の CI と単体の試験が確かめる):
 //!
@@ -18,6 +18,7 @@ pub mod iac;
 pub mod lex;
 pub mod pslex;
 pub mod refs;
+pub mod vocab;
 pub mod xref;
 
 use crate::process::{CommandSpec, Sys};
@@ -45,7 +46,7 @@ pub fn split(lang: Lang, src: &str, net_records: bool, world: &World) -> Vec<lex
     }
 }
 
-/// guard が 1 回の実行で持つもの (bash の版の大域の変数のうち、3 つの guard に共通のもの)
+/// guard が 1 回の実行で持つもの (bash の版の大域の変数のうち、どの guard にも共通のもの)
 pub struct World<'a> {
     pub sys: &'a dyn Sys,
     /// bash の `${HOME}` (Windows は `USERPROFILE`。`/` の形)
@@ -342,7 +343,7 @@ pub fn is_name(s: &str) -> bool {
 }
 
 /// `^\$\{?NAME\}?$` の NAME
-fn var_ref(word: &str) -> Option<&str> {
+pub fn var_ref(word: &str) -> Option<&str> {
     let rest = word.strip_prefix('$')?;
     let rest = rest.strip_prefix('{').unwrap_or(rest);
     let rest = rest.strip_suffix('}').unwrap_or(rest);
