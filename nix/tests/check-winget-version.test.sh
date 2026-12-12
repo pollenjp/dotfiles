@@ -32,7 +32,7 @@
 #   Google 日本語入力 (出た日は winget-pkgs に載った日):
 #   - winget-pkgs の manifests/g/Google/JapaneseIME を見る (.validation のファイルは版として数えない)。
 #     GitHub の release は引かない
-#   - 新しい版ごとに、その版のディレクトリの commit の一覧を引き、いちばん古い commit (足した commit) の日から
+#   - 新しい版ごとに、その版のディレクトリの history (commit の一覧) を引き、いちばん古い commit (足した commit) の日から
 #     数える。30 日たったら exit 1 で manifest の URL を添える。いくつかあれば、いちばん早く載った版から数える
 #   - commit の一覧が取れない・一覧でない応答は ⚠ を出さずに exit 2、空なら出た日が分からないので待たずに exit 1
 #
@@ -81,12 +81,24 @@
 #   - --json --offline は gh が無くても動き、gh を呼ばずに固定した版とパッケージ ID だけを同じ形で出す (pinnedListed・newer は
 #     null、datesChecked は false)。ps1 が読めなければ何も出さずに exit 2。--json の無い --offline・--offline と --dates は exit 2
 #
+#   GitHub の問い合わせ (gh api graphql):
+#   - 版の一覧は winget-pkgs の master の木 (tree=master:<manifest のディレクトリ>) を読み、release で数える名前は同じ問い合わせで
+#     release の一覧 (owner・name・first) も読む。新しい版の無い名前は、問い合わせは 1 回だけ
+#   - winget-pkgs に載った日は、見送っていない版ごとの history を 6 本ずつの問い合わせに分けて (並べて) 引く。境目の commit (past) は
+#     初めの組にだけ入れ、境目より後に足した版は境目より後だけをたどり (since)、境目の木にあった版はその版だけ全部をたどり直す。境目の
+#     commit そのものは数えない (境目で消して足し直した版は、足し直した日)
+#   - 境目の木にディレクトリが無い (null と NOT_FOUND。gh は終了コード 1) ときは、どの版も境目より後に足したと読む。境目の commit か
+#     木を読めない (past の誤り・木の object の誤り・path の無い誤り) ときは、どの版も全部をたどり直す。全部をたどる組は 2 本ずつ。
+#     版の history の別名だけが落ちたら、その別名の誤りの文をわけに、その版の出た日を確かめられない (2 つ目の組・たどり直しの組も。
+#     release の別名だけが落ちたときと同じ扱い)
+#   - 今の木の null は、NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに確かめられない (exit 2)
+#
 # ## 本物の gh を見せない
 #
 # 手元では PATH に本物の gh があり、見えると本物の GitHub API を呼ぶ。要るコマンドだけを
 # symlink で並べた PATH で流す。偽の gh の shebang は
-# $BASH から作る (サンドボックスに /usr/bin/env が無い)。偽の gh が返す JSON は、本物の API の
-# 応答 (2026-10-15・16 に取ったもの) と同じ形にしてある。
+# $BASH から作る (サンドボックスに /usr/bin/env が無い)。偽の gh は、本物の REST の応答 (2026-10-15・16 に取ったもの) と
+# 同じ形で書いた作り物から、本物の GraphQL の応答 (2026-12-12 に取ったもの) と同じ形の答えを組む (下の「偽の gh」)。
 
 set -u -o pipefail
 
@@ -123,40 +135,203 @@ for c in env jq grep sed sort tr cat head tail mktemp rm dirname basename; do
   ln -s "${p}" "${sys_bin}/${c}"
 done
 
-# 偽の gh。引数を FAKE_GH_LOG に足し、叩いた API ごとに決めた応答を返す。
-#   contents (winget-pkgs のディレクトリ)        FAKE_GH_CONTENTS (stdout)・FAKE_GH_CONTENTS_ERR (stderr)・FAKE_GH_CONTENTS_RC
-#   releases (Win32-OpenSSH・claude-code・git-for-windows・cli) FAKE_GH_RELEASES・FAKE_GH_RELEASES_ERR・FAKE_GH_RELEASES_RC
-#   commits?path=… (winget-pkgs の版の履歴)      FAKE_GH_COMMITS_DIR/<版> の中身 (無ければ空の一覧)・
-#                                                FAKE_GH_COMMITS_ERR・FAKE_GH_COMMITS_RC
+# 偽の gh。gh api graphql の問い合わせを読み、REST の形で書いた作り物 (下の contents_json・releases_json・commits_json などが作る。
+# 本物の REST の応答 (2026-10-15・16 に取ったもの) と同じ形) から、本物の GraphQL の応答 (2026-12-12 に取ったもの) と同じ形の答えを
+# 組む。問い合わせごとに、変数と問い合わせた欄 (now・releases・history の past と h<番号>。since つきは h<番号>(since)) を 1 行にして
+# FAKE_GH_LOG に足す。
+#   now (winget-pkgs の今の木)      FAKE_GH_CONTENTS (contents の一覧)・FAKE_GH_CONTENTS_ERR・FAKE_GH_CONTENTS_RC。RC が 0 でなく、
+#                                   ERR に HTTP 404 があれば null (木に無いパス。errors は付けない)、ほかは data の無い失敗 (stdout は
+#                                   FAKE_GH_CONTENTS、stderr は ERR)。一覧でなければ、そのまま返す (JSON でない応答)
+#   releases (release の一覧)       FAKE_GH_RELEASES (新しい順)・FAKE_GH_RELEASES_ERR・FAKE_GH_RELEASES_RC (別名だけの失敗。releases が
+#                                   null で、errors の文が ERR)。first 件だけ返し、問い合わせに releaseAssets があれば asset の名前も
+#   history の h<番号> (版の履歴)   FAKE_GH_COMMITS_DIR/<版> (commit の一覧。新しい順。無ければ空)・FAKE_GH_COMMITS_ERR・
+#                                   FAKE_GH_COMMITS_RC (data の無い失敗)。since があれば until より前の commit を除く。一覧でなければ、
+#                                   そのまま返す。FAKE_GH_BROKEN_VERSION の版は、別名だけの失敗 (null と、文が FAKE_GH_BROKEN_MSG の誤り)
+#   history の past (境目の commit) oid は b0b0…、時刻は until。木は FAKE_GH_CONTENTS の版のディレクトリのうち、いちばん古い commit
+#                                   (境目の commit を除く) が until 以前のもの (commit の一覧の無い版も)。1 つも無ければ null と
+#                                   NOT_FOUND の誤り (本物の file(path:) と同じ)。FAKE_GH_PAST_ERR があれば past が null で、errors の
+#                                   文が FAKE_GH_PAST_ERR。FAKE_GH_PAST_DIR_ERR があれば木の object が null で、その文の誤り。commit の
+#                                   一覧の sha が b0b0… の commit は、境目の commit (時刻は until。その版のディレクトリを境目で消した
+#                                   commit) として答える
+#   どの問い合わせにも              FAKE_GH_NOW_ERR があれば now が null で、その文の誤り (type なし)。FAKE_GH_PATHLESS_ERR があれば、
+#                                   path の無い誤り (時間切れなど) を足す (gh は終了コード 1)
 fake_bin="${work}/fake-bin"
 mkdir -p "${fake_bin}"
 {
   printf '#!%s\n' "${BASH}"
   cat <<'EOF'
-printf '%s\n' "$*" >>"${FAKE_GH_LOG}"
-[[ $1 == api ]] || { echo "偽の gh: api 以外は知らない: $*" >&2; exit 99; }
-case $2 in
-  repos/microsoft/winget-pkgs/contents/*)
-    out=${FAKE_GH_CONTENTS-} err=${FAKE_GH_CONTENTS_ERR-} rc=${FAKE_GH_CONTENTS_RC:-0} ;;
-  repos/PowerShell/Win32-OpenSSH/releases* | repos/anthropics/claude-code/releases* \
-    | repos/git-for-windows/git/releases* | repos/cli/cli/releases*)
-    out=${FAKE_GH_RELEASES-} err=${FAKE_GH_RELEASES_ERR-} rc=${FAKE_GH_RELEASES_RC:-0} ;;
-  repos/microsoft/winget-pkgs/commits*)
-    p=${2#*path=}
-    p=${p%%&*}
-    out='[]'
-    if [[ -n ${FAKE_GH_COMMITS_DIR-} && -f ${FAKE_GH_COMMITS_DIR}/${p##*/} ]]; then
-      out=$(<"${FAKE_GH_COMMITS_DIR}/${p##*/}")
+[[ $1 == api && $2 == graphql ]] || { echo "偽の gh: api graphql 以外は知らない: $*" >&2; exit 99; }
+shift 2
+query=''
+declare -A var=()
+logged=()
+while (($#)); do
+  case $1 in
+    -f | -F)
+      if [[ ${2%%=*} == query ]]; then
+        query=${2#*=}
+      else
+        var[${2%%=*}]=${2#*=}
+        logged+=("$2")
+      fi
+      shift 2
+      ;;
+    *)
+      echo "偽の gh: 知らない引数: $1" >&2
+      exit 99
+      ;;
+  esac
+done
+past_oid=b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0
+asked=()
+if [[ ${query} == *'now: object(expression: $tree)'* ]]; then
+  asked+=(now)
+fi
+if [[ ${query} == *' releases: repository(owner: $owner, name: $name)'* ]]; then
+  asked+=(releases)
+fi
+if [[ ${query} == *' past: history(until: $until, first: 1)'* ]]; then
+  asked+=(past)
+fi
+hist=()
+while IFS= read -r h; do
+  [[ -n ${h} ]] || continue
+  hist+=("${h}")
+  if [[ ${h} == *since* ]]; then
+    asked+=("${h%%:*}(since)")
+  else
+    asked+=("${h%%:*}")
+  fi
+done < <(grep -oE 'h[0-9]+: history\(path: \$p[0-9]+, first: 100(, since: \$until)?\)' <<<"${query}")
+printf 'graphql %s | %s\n' "${logged[*]}" "${asked[*]}" >>"${FAKE_GH_LOG}"
+
+data='{}'
+errors='[]'
+stderr=''
+# 落ちた所を errors に足す。$1: path (JSON)、$2: 文、$3: type (省いてよい)
+fail() {
+  errors=$(jq -c --argjson p "$1" --arg m "$2" --arg t "${3-}" \
+    '. + [{path: $p, message: $m} + (if $t == "" then {} else {type: $t} end)]' <<<"${errors}")
+  stderr=${stderr:-"gh: $2"}
+}
+# 版 $1 の commit の一覧 (REST の形。無ければ空の一覧)
+commits_of() {
+  if [[ -n ${FAKE_GH_COMMITS_DIR-} && -f ${FAKE_GH_COMMITS_DIR}/$1 ]]; then
+    cat "${FAKE_GH_COMMITS_DIR}/$1"
+  else
+    echo '[]'
+  fi
+}
+
+if [[ " ${asked[*]} " == *' now '* ]]; then
+  if [[ -n ${FAKE_GH_NOW_ERR-} ]]; then
+    data=$(jq -c '.winget.now = null' <<<"${data}")
+    fail '["winget","now"]' "${FAKE_GH_NOW_ERR}"
+  elif [[ ${FAKE_GH_CONTENTS_RC:-0} != 0 && ${FAKE_GH_CONTENTS_ERR-} == *'HTTP 404'* ]]; then
+    data=$(jq -c '.winget.now = null' <<<"${data}")
+  elif [[ ${FAKE_GH_CONTENTS_RC:-0} != 0 ]]; then
+    [[ -z ${FAKE_GH_CONTENTS-} ]] || printf '%s\n' "${FAKE_GH_CONTENTS}"
+    [[ -z ${FAKE_GH_CONTENTS_ERR-} ]] || printf '%s\n' "${FAKE_GH_CONTENTS_ERR}" >&2
+    exit "${FAKE_GH_CONTENTS_RC}"
+  elif ! jq -e 'type == "array"' <<<"${FAKE_GH_CONTENTS-}" &>/dev/null; then
+    printf '%s\n' "${FAKE_GH_CONTENTS-}"
+    exit 0
+  else
+    data=$(jq -c --argjson c "${FAKE_GH_CONTENTS}" \
+      '.winget.now = {entries: [$c[] | {name, type: (if .type == "dir" then "tree" else "blob" end)}]}' <<<"${data}")
+  fi
+fi
+
+if [[ " ${asked[*]} " == *' releases '* ]]; then
+  if [[ ${FAKE_GH_RELEASES_RC:-0} != 0 ]]; then
+    data=$(jq -c '.releases = null' <<<"${data}")
+    fail '["releases"]' "${FAKE_GH_RELEASES_ERR-}"
+  elif ! jq -e 'type == "array"' <<<"${FAKE_GH_RELEASES-}" &>/dev/null; then
+    data=$(jq -c --arg r "${FAKE_GH_RELEASES-}" '.releases = {releases: {nodes: $r}}' <<<"${data}")
+  else
+    assets=false
+    if [[ ${query} == *'releaseAssets(first: 100) { nodes { name } }'* ]]; then
+      assets=true
     fi
-    err=${FAKE_GH_COMMITS_ERR-} rc=${FAKE_GH_COMMITS_RC:-0}
-    [[ ${rc} == 0 ]] || out='' ;;
-  *)
-    echo "偽の gh: 知らない API: $2" >&2
-    exit 99 ;;
-esac
-[[ -z ${out} ]] || printf '%s\n' "${out}"
-[[ -z ${err} ]] || printf '%s\n' "${err}" >&2
-exit "${rc}"
+    data=$(jq -c --argjson r "${FAKE_GH_RELEASES}" --argjson n "${var[first]}" --argjson assets "${assets}" '
+      .releases = {releases: {nodes: [$r[0:$n][]
+        | {tagName: .tag_name, publishedAt: .published_at, isDraft: .draft, isPrerelease: .prerelease, url: .html_url}
+          + (if $assets then {releaseAssets: {nodes: [.assets[]? | {name}]}} else {} end)]}}' <<<"${data}")
+  fi
+fi
+
+if ((${#hist[@]})) || [[ " ${asked[*]} " == *' past '* ]]; then
+  if [[ ${FAKE_GH_COMMITS_RC:-0} != 0 ]]; then
+    [[ -z ${FAKE_GH_COMMITS_ERR-} ]] || printf '%s\n' "${FAKE_GH_COMMITS_ERR}" >&2
+    exit "${FAKE_GH_COMMITS_RC}"
+  fi
+  object='{}'
+  if [[ " ${asked[*]} " == *' past '* ]]; then
+    if [[ -n ${FAKE_GH_PAST_ERR-} ]]; then
+      object=$(jq -c '.past = null' <<<"${object}")
+      fail '["winget","object","past"]' "${FAKE_GH_PAST_ERR}"
+    else
+      entries='[]'
+      if [[ ${FAKE_GH_CONTENTS_RC:-0} == 0 ]] && jq -e 'type == "array"' <<<"${FAKE_GH_CONTENTS-}" &>/dev/null; then
+        while IFS= read -r n; do
+          first=$(commits_of "${n}" | jq -r --arg b "${past_oid}" '
+            [if type == "array" then .[] else empty end | select(.sha != $b)] | if length > 0 then last.commit.committer.date else "" end' 2>/dev/null)
+          if [[ -z ${first} ]] \
+            || jq -en --arg a "${first}" --arg u "${var[until]}" '($a | fromdateiso8601) <= ($u | fromdateiso8601)' >/dev/null; then
+            entries=$(jq -c --arg n "${n}" '. + [{name: $n, type: "tree"}]' <<<"${entries}")
+          fi
+        done < <(jq -r '.[] | select(.type == "dir") | .name' <<<"${FAKE_GH_CONTENTS}")
+      fi
+      if [[ -n ${FAKE_GH_PAST_DIR_ERR-} ]]; then
+        object=$(jq -c --arg oid "${past_oid}" --arg u "${var[until]}" \
+          '.past = {nodes: [{oid: $oid, committedDate: $u, dir: {object: null}}]}' <<<"${object}")
+        fail '["winget","object","past","nodes",0,"dir","object"]' "${FAKE_GH_PAST_DIR_ERR}"
+      elif [[ ${entries} == '[]' ]]; then
+        object=$(jq -c --arg oid "${past_oid}" --arg u "${var[until]}" \
+          '.past = {nodes: [{oid: $oid, committedDate: $u, dir: null}]}' <<<"${object}")
+        fail '["winget","object","past","nodes",0,"dir"]' "Could not resolve file for path '${var[dir]}'." NOT_FOUND
+      else
+        object=$(jq -c --arg oid "${past_oid}" --arg u "${var[until]}" --argjson e "${entries}" \
+          '.past = {nodes: [{oid: $oid, committedDate: $u, dir: {object: {entries: $e}}}]}' <<<"${object}")
+      fi
+    fi
+  fi
+  for h in "${hist[@]}"; do
+    alias=${h%%:*}
+    path=${var[p${alias#h}]}
+    v=${path##*/}
+    since=''
+    if [[ ${h} == *since* ]]; then
+      since=${var[until]}
+    fi
+    if [[ ${v} == "${FAKE_GH_BROKEN_VERSION-}" ]]; then
+      object=$(jq -c --arg a "${alias}" '.[$a] = null' <<<"${object}")
+      fail "[\"winget\",\"object\",\"${alias}\"]" "${FAKE_GH_BROKEN_MSG-}"
+      continue
+    fi
+    c=$(commits_of "${v}")
+    if ! jq -e 'type == "array"' <<<"${c}" &>/dev/null; then
+      printf '%s\n' "${c}"
+      exit 0
+    fi
+    nodes=$(jq -c --arg b "${past_oid}" --arg u "${var[until]-}" --arg since "${since}" '
+      [.[] | {oid: .sha, committedDate: (if .sha == $b and $u != "" then $u else .commit.committer.date end)}
+        | select($since == "" or ((.committedDate | fromdateiso8601) >= ($since | fromdateiso8601)))]' <<<"${c}")
+    object=$(jq -c --arg a "${alias}" --argjson n "${nodes}" '.[$a] = {nodes: $n}' <<<"${object}")
+  done
+  data=$(jq -c --argjson o "${object}" '.winget.object = $o' <<<"${data}")
+fi
+
+if [[ -n ${FAKE_GH_PATHLESS_ERR-} ]]; then
+  errors=$(jq -c --arg m "${FAKE_GH_PATHLESS_ERR}" '. + [{message: $m}]' <<<"${errors}")
+  stderr=${stderr:-"gh: ${FAKE_GH_PATHLESS_ERR}"}
+fi
+jq -cn --argjson d "${data}" --argjson e "${errors}" '{data: $d} + (if ($e | length) > 0 then {errors: $e} else {} end)'
+if [[ ${errors} != '[]' ]]; then
+  printf '%s\n' "${stderr}" >&2
+  exit 1
+fi
+exit 0
 EOF
 } >"${fake_bin}/gh"
 chmod +x "${fake_bin}/gh"
@@ -649,7 +824,7 @@ if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F '10.0.0.0'; 
 else
   ng "最新" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
-if called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/OpenSSH/Preview'; then
+if called "${d}" -F 'tree=master:manifests/m/Microsoft/OpenSSH/Preview '; then
   ok "Microsoft.OpenSSH.Preview なら winget-pkgs の manifests/m/Microsoft/OpenSSH/Preview を読む"
 else
   ng "読む場所が違う" "calls=$(calls "${d}")"
@@ -658,7 +833,7 @@ fi
 # 2. winget-pkgs の場所は Install-OpenSSH.ps1 のパッケージ ID から組む (ID を移したら、見る場所も移る)
 d=$(new_case t2 10.0.0.0 - Microsoft.OpenSSH.Beta)
 FAKE_GH_CONTENTS="${winget_now}" FAKE_GH_RELEASES="${releases_now}" run "${d}" 0
-if called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/OpenSSH/Beta'; then
+if called "${d}" -F 'tree=master:manifests/m/Microsoft/OpenSSH/Beta '; then
   ok "winget-pkgs の場所は Install-OpenSSH.ps1 のパッケージ ID から組む"
 else
   ng "パッケージ ID から組んでいない" "calls=$(calls "${d}") $(outerr "${d}")"
@@ -1049,8 +1224,8 @@ g_tree=https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Google/J
 d=$(new_case g1 3.34.6260.0 -)
 FAKE_GH_CONTENTS="${gime_winget_now}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/g/Google/JapaneseIME' \
-  && ! called "${d}" -F 'releases' && ! called "${d}" -F 'commits'; then
+  && called "${d}" -F 'tree=master:manifests/g/Google/JapaneseIME ' \
+  && ! called "${d}" -F 'releases' && ! called "${d}" -E ' h[0-9]+'; then
   ok "Google 日本語入力: 固定した版が最新なら exit 0 (.validation は数えず、GitHub の release を引かない)"
 else
   ng "Google 日本語入力: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1062,7 +1237,7 @@ d=$(new_case g2 3.34.6260.0 -)
 put_commits "${d}" 3.35.6300.0 "${at10}"
 FAKE_GH_CONTENTS="${gime_winget_next}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" "3\\.35\\.6300\\.0.*${at10:0:10}.*あと 20 日" \
-  && called "${d}" -F 'api repos/microsoft/winget-pkgs/commits?path=manifests/g/Google/JapaneseIME/3.35.6300.0'; then
+  && called "${d}" -F 'p0=manifests/g/Google/JapaneseIME/3.35.6300.0 '; then
   ok "Google 日本語入力: 新しい版が winget に載って 10 日なら exit 0 で待つ (載った日は commit の一覧から)"
 else
   ng "Google 日本語入力: 猶予の中" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1144,7 +1319,7 @@ ntn_winget_next=$(contents_json 0.23.25 0.23.26 0.23.27 "${n_pin}" 0.23.29)
 d=$(new_case nt1 "${n_pin}" -)
 FAKE_GH_CONTENTS="${ntn_winget_now}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の ntn (winget の Notion.ntn)' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/n/Notion/ntn' && ! called "${d}" -F 'releases'; then
+  && called "${d}" -F 'tree=master:manifests/n/Notion/ntn ' && ! called "${d}" -F 'releases'; then
   ok "ntn: 固定した版が最新なら exit 0 (manifests/n/Notion/ntn を見て、GitHub の release は引かない)"
 else
   ng "ntn: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1155,7 +1330,7 @@ d=$(new_case nt2 "${n_pin}" -)
 put_commits "${d}" 0.23.29 "${at29}"
 FAKE_GH_CONTENTS="${ntn_winget_next}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" "0\\.23\\.29.*winget に載ったのは.*${at29:0:10}.*あと 1 日" \
-  && called "${d}" -F 'commits?path=manifests/n/Notion/ntn/0.23.29'; then
+  && called "${d}" -F 'p0=manifests/n/Notion/ntn/0.23.29 '; then
   ok "ntn: 新しい版が載って 29 日なら exit 0 で待ち、載った日とあと 1 日を出す"
 else
   ng "ntn: 猶予の中" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1187,7 +1362,7 @@ ts_winget_next=$(contents_json 0.98.0.0 0.99.0.0 1.0.4.0 1.104.1 1.104.2 1.104.4
 d=$(new_case ts1 "${t_pin}" -)
 FAKE_GH_CONTENTS="${ts_winget_now}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の Tailscale (winget の Tailscale.Tailscale)' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/t/Tailscale/Tailscale' && ! called "${d}" -F 'releases'; then
+  && called "${d}" -F 'tree=master:manifests/t/Tailscale/Tailscale ' && ! called "${d}" -F 'releases'; then
   ok "tailscale: 固定した版が最新なら exit 0 (manifests/t/Tailscale/Tailscale を見て、GitHub の release は引かない)"
 else
   ng "tailscale: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1198,7 +1373,7 @@ d=$(new_case ts2 "${t_pin}" -)
 put_commits "${d}" 1.104.6 "${at29}"
 FAKE_GH_CONTENTS="${ts_winget_next}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" "1\\.104\\.6.*winget に載ったのは.*${at29:0:10}.*あと 1 日" \
-  && called "${d}" -F 'commits?path=manifests/t/Tailscale/Tailscale/1.104.6'; then
+  && called "${d}" -F 'p0=manifests/t/Tailscale/Tailscale/1.104.6 '; then
   ok "tailscale: 新しい版が載って 29 日なら exit 0 で待ち、載った日とあと 1 日を出す"
 else
   ng "tailscale: 猶予の中" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1260,7 +1435,7 @@ for spec in \
   d=$(new_case "pf1-${pkg}" "${p_pin}" -)
   FAKE_GH_CONTENTS="${p_winget_now}" run "${d}" 0
   if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F "${p_title} (winget の ${p_id})" \
-    && called "${d}" -xF "api repos/microsoft/winget-pkgs/contents/manifests/${p_dir}" && ! called "${d}" -F 'releases'; then
+    && called "${d}" -F "tree=master:manifests/${p_dir} " && ! called "${d}" -F 'releases'; then
     ok "${pkg}: 固定した版が最新なら exit 0 (manifests/${p_dir} を見て、GitHub の release は引かない)"
   else
     ng "${pkg}: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1271,7 +1446,7 @@ for spec in \
   put_commits "${d}" "${p_next}" "${at29}"
   FAKE_GH_CONTENTS="${p_winget_next}" run "${d}" 0
   if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" "${p_next//./\\.}.*winget に載ったのは.*${at29:0:10}.*あと 1 日" \
-    && called "${d}" -F "commits?path=manifests/${p_dir}/${p_next}"; then
+    && called "${d}" -F "p0=manifests/${p_dir}/${p_next} "; then
     ok "${pkg}: 新しい版が載って 29 日なら exit 0 で待ち、載った日とあと 1 日を出す"
   else
     ng "${pkg}: 猶予の中" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1317,8 +1492,8 @@ c_pin_rel="v2.1.318|$(ago 40)"
 d=$(new_case cc1 "${c_pin}" -)
 FAKE_GH_CONTENTS="${cc_winget_now}" FAKE_GH_RELEASES=$(claude_releases_json "${c_pin_rel}" "v2.1.317|$(ago 41)") run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の Claude Code (winget の Anthropic.ClaudeCode)' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/a/Anthropic/ClaudeCode' \
-  && called "${d}" -xF 'api repos/anthropics/claude-code/releases?per_page=100' \
+  && called "${d}" -F 'tree=master:manifests/a/Anthropic/ClaudeCode ' \
+  && called "${d}" -F 'owner=anthropics name=claude-code first=100 ' \
   && seen_out "${d}" -E '^  GitHub の最新 : 2\.1\.318 \(v2\.1\.318、出て 40 日\)$'; then
   ok "claude-code: 固定した版が最新なら exit 0 (anthropics/claude-code の release を 100 件読み、GitHub の最新は v の付かない版で出す)"
 else
@@ -1365,8 +1540,8 @@ d=$(new_case bg1 2.56.0.4 -)
 FAKE_GH_CONTENTS="${git_winget_now}" FAKE_GH_RELEASES=$(plain_releases_json git-for-windows/git "${git_pin_rel}" "${git_rc_rel}") run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の Git for Windows (winget の Git.Git)' \
   && seen "${d}" -F 'Install-Bootstrap.ps1 の -GitVersion の既定値' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/g/Git/Git' \
-  && called "${d}" -F 'api repos/git-for-windows/git/releases?per_page=' \
+  && called "${d}" -F 'tree=master:manifests/g/Git/Git ' \
+  && called "${d}" -F 'owner=git-for-windows name=git first=' \
   && seen_out "${d}" -E '^  GitHub の最新 : 2\.56\.0\.4 \(v2\.56\.0\.windows\.4、出て 40 日\)$'; then
   ok "git: 固定した版が最新なら exit 0 (-GitVersion と \$gitPackageId を読み、tag の .windows.N を winget の版にして突き合わせる)"
 else
@@ -1401,8 +1576,8 @@ gh_pin_rel="v2.103.3|$(ago 40)"
 d=$(new_case bgh1 2.103.3 -)
 FAKE_GH_CONTENTS=$(contents_json 2.103.1 2.103.2 2.103.3) FAKE_GH_RELEASES=$(plain_releases_json cli/cli "${gh_pin_rel}") run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の GitHub CLI (winget の GitHub.cli)' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/g/GitHub/cli' \
-  && called "${d}" -F 'api repos/cli/cli/releases?per_page=' \
+  && called "${d}" -F 'tree=master:manifests/g/GitHub/cli ' \
+  && called "${d}" -F 'owner=cli name=cli first=' \
   && seen_out "${d}" -E '^  GitHub の最新 : 2\.103\.3 \(v2\.103\.3、出て 40 日\)$'; then
   ok "gh: 固定した版が最新なら exit 0 (cli/cli の release を見る)"
 else
@@ -1427,7 +1602,7 @@ put_commits "${d}" 17.14.45 "${at29}"
 FAKE_GH_CONTENTS=$(contents_json 17.14.42 17.14.43 17.14.44 17.14.45) run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の Visual Studio Build Tools 2022 (winget の Microsoft.VisualStudio.2022.BuildTools)' \
   && seen "${d}" "17\\.14\\.45.*winget に載ったのは.*${at29:0:10}.*あと 1 日" \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/VisualStudio/2022/BuildTools' \
+  && called "${d}" -F 'tree=master:manifests/m/Microsoft/VisualStudio/2022/BuildTools ' \
   && ! called "${d}" -F 'releases'; then
   ok "vs-buildtools: 新しい版が載って 29 日なら exit 0 で待つ (winget-pkgs に載った日で数え、GitHub は引かない)"
 else
@@ -1474,8 +1649,8 @@ put_commits "${d}" 7.7.0.0 "$(ago 40)"
 FAKE_GH_CONTENTS=$(contents_json 7.6.9.0 7.6.10.0 7.7.0.0 Preview) run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の PowerShell 7 (winget の Microsoft.PowerShell)' \
   && seen "${d}" -F '7.6 の線だけを読む (7.7 は別の package の MSIX)' && ! seen "${d}" -F '7.7.0.0' \
-  && called "${d}" -xF 'api repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/PowerShell' \
-  && ! called "${d}" -F 'releases' && ! called "${d}" -F 'commits'; then
+  && called "${d}" -F 'tree=master:manifests/m/Microsoft/PowerShell ' \
+  && ! called "${d}" -F 'releases' && ! called "${d}" -E ' h[0-9]+'; then
   ok "pwsh: 7.6 の線の版だけを読み、7.7 の版と Preview のディレクトリは数えない (GitHub も、7.7 の版の載った日も引かない)"
 else
   ng "pwsh: 7.6 の線" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1537,7 +1712,7 @@ if [[ $(rc "${d}") == 0 ]] && jq -e --arg day "$(ago 3)" '.datesChecked == true 
     and .newer[0].version == "0.23.29" and .newer[0].published == $day[0:10] and .newer[0].age == 3
     and .newer[0].url == "https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/Notion/ntn/0.23.29"
     and .newer[1].published == null' "${d}/out" >/dev/null \
-  && called "${d}" -F 'commits?path=manifests/n/Notion/ntn/0.23.29' && ! called "${d}" -F 'commits?path=manifests/n/Notion/ntn/0.23.30'; then
+  && called "${d}" -F 'p0=manifests/n/Notion/ntn/0.23.29 ' && ! called "${d}" -F 'manifests/n/Notion/ntn/0.23.30'; then
   ok "--json --dates: 見送っていない版だけ winget-pkgs に載った日を引き、出た日・日数・URL を入れる"
 else
   ng "--json --dates (winget)" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
@@ -1605,6 +1780,184 @@ if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/out") == 1 ]] \
   ok "--json --offline: gh が無くても固定した版と ID だけを出し、ps1 が読めなければ exit 2。--offline だけ・--dates と一緒は exit 2"
 else
   ng "--json --offline" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}")"
+fi
+
+echo "-- GitHub の問い合わせ (GraphQL)"
+pkg=ntn
+past_sha=b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0
+
+# q1. 見送っていない新しい版が 6 つを超えると、版ごとの history を 6 本ずつの問い合わせに分けて (並べて) 打つ。境目の commit (past) は
+#     初めの組にだけ入れ、境目より後に足した版は境目より後だけをたどる (since)。どの版の出た日も入る
+d=$(new_case q1 "${n_pin}" -)
+q_versions=(0.23.29 0.23.30 0.23.31 0.23.32 0.23.33 0.23.34 0.23.35 0.23.36)
+for i in "${!q_versions[@]}"; do
+  put_commits "${d}" "${q_versions[i]}" "$(ago $((i + 1)))"
+done
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]}") \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == true and ([.newer[].age] == [1, 2, 3, 4, 5, 6, 7, 8])' "${d}/out" >/dev/null \
+  && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 2 ]] \
+  && called "${d}" -F '| past h0(since) h1(since) h2(since) h3(since) h4(since) h5(since)' \
+  && called "${d}" -F '| h6(since) h7(since)'; then
+  ok "版ごとの history は 6 本ずつの問い合わせに分け、境目の commit は初めの組にだけ入れ、境目より後に足した版は境目より後だけをたどる"
+else
+  ng "history の組" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q2. 境目の木にあった版 (境目より前に足した版) は、その版だけ history を全部たどり直し、いちばん古い commit の日を取る
+d=$(new_case q2 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 120)"
+put_commits "${d}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesProblem == null and ([.newer[].age] == [120, 3])' "${d}/out" >/dev/null \
+  && called "${d}" -F '| past h0(since) h1(since)' && called "${d}" -xF 'graphql p1=manifests/n/Notion/ntn/0.23.29 | h1' \
+  && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 2 ]]; then
+  ok "境目の木にあった版は、その版だけ history を全部たどり直す"
+else
+  ng "境目より前に足した版" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q3. 境目の木に manifest のディレクトリが無い (パッケージごと境目より後に載った): 本物と同じく null と NOT_FOUND の誤りで返り、gh は
+#     終了コード 1 だが、どの版も境目より後に足したと読み、たどり直さない
+d=$(new_case q3 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 3)"
+put_commits "${d}" 0.23.30 "$(ago 2)"
+FAKE_GH_CONTENTS=$(contents_json 0.23.29 0.23.30) \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == true and .datesProblem == null and .pinnedListed == false
+    and ([.newer[].age] == [3, 2])' "${d}/out" >/dev/null \
+  && [[ $(grep -c '' "${d}/gh-calls") == 2 ]]; then
+  ok "境目の木にディレクトリが無い (null と NOT_FOUND) ときは、どの版も境目より後に足したと読み、たどり直さない"
+else
+  ng "境目の木にディレクトリが無い" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q4. 境目の commit だけが落ちた (past が null と、NOT_FOUND でない誤り): どの版も history を全部たどり直す
+d=$(new_case q4 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 4)"
+put_commits "${d}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_PAST_ERR='Something went wrong while executing your query.' \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesProblem == null and ([.newer[].age] == [4, 3])' "${d}/out" >/dev/null \
+  && called "${d}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.30 p1=manifests/n/Notion/ntn/0.23.29 | h0 h1'; then
+  ok "境目の commit が読めなければ、どの版も history を全部たどり直す"
+else
+  ng "境目の commit が読めない" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q5. since は境目の時刻を含むので、境目の commit そのもの (ここでは境目で版のディレクトリを消した commit) は数えない。境目より後に
+#     足し直した版は、足し直した commit の日 (5 日前) から数える
+d=$(new_case q5 "${n_pin}" -)
+mkdir -p "${d}/commits"
+commits_json 0.23.29 "$(ago 5)" "$(ago 200)" | jq --arg b "${past_sha}" '.[1].sha = $b' >"${d}/commits/0.23.29"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [5]' "${d}/out" >/dev/null \
+  && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 1 ]]; then
+  ok "境目の commit そのものは数えず、境目より後に足し直した版は足し直した日から数える"
+else
+  ng "境目の commit" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q6. 版の history の別名だけが落ちた (null と誤り。gh は終了コード 1): その版の出た日を確かめられない。--json は datesProblem に
+#     わけを入れて exit 0、ふだんは ⚠ を出さずに exit 2
+d=$(new_case q6 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 4)"
+put_commits "${d}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='Something went wrong while executing your query.' \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+d2=$(new_case q6b "${n_pin}" -)
+put_commits "${d2}" 0.23.29 "$(ago 4)"
+put_commits "${d2}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='Something went wrong while executing your query.' \
+  run "${d2}" 0
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == false
+    and .datesProblem == "winget-pkgs の commit の一覧が取れない (Something went wrong while executing your query.)"' "${d}/out" >/dev/null \
+  && [[ $(rc "${d2}") == 2 ]] && ! seen "${d2}" '⚠' && seen "${d2}" -F 'Something went wrong while executing your query.'; then
+  ok "版の history の別名だけが落ちたら、その版の出た日を確かめられない (--json は datesProblem、ふだんは exit 2)"
+else
+  ng "history の別名の失敗" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# q7. 新しい版の無い名前は、問い合わせは版の一覧の 1 回だけ (境目も history も引かない)
+d=$(new_case q7 "${n_pin}" -)
+FAKE_GH_CONTENTS="${ntn_winget_now}" run "${d}" 0
+if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/gh-calls") == 1 ]] && called "${d}" -F '| now'; then
+  ok "新しい版の無い名前は、問い合わせは版の一覧の 1 回だけ"
+else
+  ng "新しい版の無い名前" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q8. 境目の木を読めない (ディレクトリの項目はあるが、中の object が誤りで null): どの版も全部をたどり直す。境目より後だけを
+#     たどると、200 日前に足して 10 日前に直した版を、10 日前に載ったと読んでしまう
+timeout_msg='Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.'
+d=$(new_case q8 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 10)" "$(ago 200)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) FAKE_GH_PAST_DIR_ERR="${timeout_msg}" run "${d}" 0
+d2=$(new_case q8b "${n_pin}" -)
+put_commits "${d2}" 0.23.29 "$(ago 10)" "$(ago 200)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) FAKE_GH_PATHLESS_ERR="${timeout_msg}" run "${d2}" 0
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*0\.23\.29.*200 日たった' && called "${d}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.29 | h0' \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" '⚠.*0\.23\.29.*200 日たった' && called "${d2}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.29 | h0'; then
+  ok "境目の木を読めない (木の object の誤り・path の無い誤り) ときは、どの版も全部をたどり直す"
+else
+  ng "境目の木を読めない" "rc=$(rc "${d}")/$(rc "${d2}") calls=$(calls "${d}") / $(calls "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# q9. 今の木が null でも、NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに確かめられない (exit 2)
+d=$(new_case q9 "${n_pin}" -)
+FAKE_GH_CONTENTS="${ntn_winget_now}" FAKE_GH_NOW_ERR="${timeout_msg}" run "${d}" 0
+d2=$(new_case q9b "${n_pin}" -)
+FAKE_GH_CONTENTS="${not_found}" FAKE_GH_CONTENTS_ERR='gh: Not Found (HTTP 404)' FAKE_GH_CONTENTS_RC=1 FAKE_GH_PATHLESS_ERR="${timeout_msg}" run "${d2}" 0
+if [[ $(rc "${d}") == 2 && $(rc "${d2}") == 2 ]] && ! seen "${d}" -F 'winget-pkgs に無い' && ! seen "${d2}" -F 'winget-pkgs に無い' \
+  && seen "${d}" -F "${timeout_msg}" && seen "${d2}" -F "${timeout_msg}"; then
+  ok "今の木の null に NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに exit 2"
+else
+  ng "今の木の null と誤り" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# q10. 版の history の別名だけが落ちたときのわけは、その別名の誤りの文 (同じ応答の境目の NOT_FOUND の誤りではない)。2 つ目の組・
+#      たどり直しの組の別名が落ちても、その版の出た日を確かめられない
+d=$(new_case q10 "${n_pin}" -)
+for i in "${!q_versions[@]}"; do
+  put_commits "${d}" "${q_versions[i]}" "$(ago $((i + 1)))"
+done
+# 境目の木にディレクトリが無い (どの版も 8 日以内) ので、組の 0 番の応答に境目の NOT_FOUND の誤りが入る。0.23.35 は unskipped の 2 つ目 (h1)
+FAKE_GH_CONTENTS=$(contents_json "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.35 FAKE_GH_BROKEN_MSG='その版の history だけが落ちた' \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+d2=$(new_case q10b "${n_pin}" -)
+for i in "${!q_versions[@]}"; do
+  put_commits "${d2}" "${q_versions[i]}" "$(ago $((i + 1)))"
+done
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='2 つ目の組の版が落ちた' \
+  run_args "${d2}" 0 --json --dates ntn "${d2}/Install-Ntn.ps1" "${d2}/skipped-versions.txt"
+d3=$(new_case q10c "${n_pin}" -)
+put_commits "${d3}" 0.23.29 "$(ago 120)"
+put_commits "${d3}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_BROKEN_VERSION=0.23.29 FAKE_GH_BROKEN_MSG='たどり直しの版が落ちた' run "${d3}" 0
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == false
+    and .datesProblem == "winget-pkgs の commit の一覧が取れない (その版の history だけが落ちた)"' "${d}/out" >/dev/null \
+  && [[ $(rc "${d2}") == 0 ]] && jq -e '.datesChecked == false
+    and .datesProblem == "winget-pkgs の commit の一覧が取れない (2 つ目の組の版が落ちた)"' "${d2}/out" >/dev/null \
+  && [[ $(rc "${d3}") == 2 ]] && ! seen "${d3}" '⚠' && seen "${d3}" -F 'たどり直しの版が落ちた'; then
+  ok "版の history の別名だけが落ちたら、その別名の誤りの文をわけに、その版の出た日を確かめられない (2 つ目の組・たどり直しの組も)"
+else
+  ng "history の別名の失敗のわけ" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}")"
+fi
+
+# q11. 全部をたどり直す組は 2 本ずつ (1 本 1.3 秒ほどかかり、GitHub は 1 回の問い合わせを 10 秒で打ち切る)
+d=$(new_case q11 "${n_pin}" -)
+for i in 0 1 2 3 4; do
+  put_commits "${d}" "${q_versions[i]}" "$(ago $((100 + i)))"
+done
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]:0:5}") \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [100, 101, 102, 103, 104]' "${d}/out" >/dev/null \
+  && [[ $(grep -cE '\| h[0-9]+( h[0-9]+)?$' "${d}/gh-calls") == 3 ]]; then
+  ok "全部をたどり直す組は 2 本ずつに分ける"
+else
+  ng "たどり直しの組" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
 fi
 
 echo "-- 名前"

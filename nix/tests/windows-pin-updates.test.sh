@@ -27,6 +27,9 @@
 #     candidates を []・targets を全部 null にし、ほかの名前は出したうえで exit 2。gh が無ければ新しい版の口は呼ばない
 #   - 引数が無い・知らない名前・--candidates か --list の無い名前・読めない --grace・知らない引数・--json の無い --list・
 #     --candidates か --list の無い --json・--candidates と --list の両方は exit 2 (口は呼ばない。引数が無ければ使い方を出す)
+#   - --candidates と --candidates --json は、新しい版を引く口を名前ごとに並べて起こす (どの口も、ほかの口が起きるのを待ち合わせ
+#     られる)。同じ名前を 2 度渡しても口は 1 回で、出力は渡した名前ごとに出す。herdr-app と herdr-core の 1 つの口が何も出さずに
+#     落ちたら、どちらの名前も口の終了コードをわけにする
 #
 # ## 本物の口と gh を見せない
 #
@@ -61,7 +64,7 @@ ng() {
 # 要るコマンドだけを並べた PATH (gh は入れない)
 sys_bin="${work}/sys-bin"
 mkdir -p "${sys_bin}"
-for c in env jq grep sed cat cp head tail mktemp rm dirname timeout tr sort mkdir; do
+for c in env jq grep sed cat cp head tail mktemp rm dirname timeout tr sort mkdir sleep; do
   if ! p=$(command -v "${c}"); then
     echo "見つからない: ${c}" >&2
     exit 1
@@ -125,12 +128,35 @@ new_case() {
   done
   pin_json herdr-app "Windows の herdr-app" 0.1.0 >"${d}/json/herdr-app.json"
   pin_json herdr-core herdr-core 0.1.0 >"${d}/json/herdr-core.json"
+  # 待ち合わせ。FAKE_BARRIER があれば、新しい版を引く口 (偽の check-*.sh の --offline でない呼び出し) は <case>/started に名前 $1 を
+  # 置き、置かれた名前が FAKE_BARRIER 個になるまで 10 秒まで待つ。揃えば <case>/met に名前を足す。口が並んで起きていれば揃い、
+  # 順に起きていれば (前の口が終わるまで次が起きないので) 揃わない
+  cat >"${d}/barrier.sh" <<'EOF'
+wait_barrier() {
+  local i started
+  [[ -n ${FAKE_BARRIER-} ]] || return 0
+  mkdir -p "${FAKE_DIR}/started"
+  : >"${FAKE_DIR}/started/$1"
+  for ((i = 0; i < 200; i++)); do
+    started=("${FAKE_DIR}/started/"*)
+    if ((${#started[@]} >= FAKE_BARRIER)); then
+      echo "$1" >>"${FAKE_DIR}/met"
+      return 0
+    fi
+    sleep 0.05
+  done
+}
+EOF
   # 偽の check-winget-version.sh。引数を記録し、名前 (最後の引数) の fixture を返す。--offline なら固定した版だけの形にする
   {
     printf '#!%s\n' "${BASH}"
     cat <<'EOF'
 printf 'winget %s\n' "$*" >>"${FAKE_DIR}/calls"
 name=${*: -1}
+if [[ " $* " != *' --offline '* ]]; then
+  . "${FAKE_DIR}/barrier.sh"
+  wait_barrier "${name}"
+fi
 if [[ " $* " == *' --offline '* ]]; then
   [[ ! -f ${FAKE_DIR}/err-local/${name} ]] || cat "${FAKE_DIR}/err-local/${name}" >&2
   rc=0
@@ -154,6 +180,10 @@ EOF
     printf '#!%s\n' "${BASH}"
     cat <<'EOF'
 printf 'herdr-app %s\n' "$*" >>"${FAKE_DIR}/calls"
+if [[ " $* " != *' --offline '* ]]; then
+  . "${FAKE_DIR}/barrier.sh"
+  wait_barrier herdr-app
+fi
 if [[ " $* " == *' --offline '* ]]; then
   [[ ! -f ${FAKE_DIR}/err-local/herdr-app ]] || cat "${FAKE_DIR}/err-local/herdr-app" >&2
   rc=0
@@ -372,6 +402,43 @@ if [[ $(rc "${d}") == 2 && $(rc "${d2}") == 2 && $(rc "${d3}") == 2 ]] \
   ok "--json の無い --list・--candidates か --list の無い --json・--candidates と --list の両方は exit 2 (口は呼ばない)"
 else
   ng "JSON の口の引数の誤り" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}")"
+fi
+
+# 10. 新しい版を引く口は、名前ごとに並べて起こす (herdr-app と herdr-core は 1 つ)。17 の winget の名前と herdr の口が、どれも
+#     ほかの口が起きるのを待ち合わせられる (順に起こすと、初めの口が待ちきれずに終わる)。--candidates も --candidates --json も
+d=$(new_case t10)
+FAKE_BARRIER=18 run "${d}" 0 --candidates
+d2=$(new_case t10b)
+FAKE_BARRIER=18 run "${d2}" 0 --candidates --json
+if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/met" 2>/dev/null) == 18 ]] \
+  && [[ $(rc "${d2}") == 0 && $(grep -c '' "${d2}/met" 2>/dev/null) == 18 ]] \
+  && jq -e '[.items[].name] | length == 19' "${d2}/out" >/dev/null; then
+  ok "新しい版を引く口は、名前ごとに並べて起こす (--candidates も --candidates --json も)"
+else
+  ng "並べて起こす" "rc=$(rc "${d}")/$(rc "${d2}") met=$(cat "${d}/met" 2>/dev/null | tr '\n' ' ') / $(cat "${d2}/met" 2>/dev/null | tr '\n' ' ') $(outerr "${d}")"
+fi
+
+# 11. 同じ名前を 2 度渡しても、新しい版を引く口は 1 回 (並べて起こす口が同じファイルに書かない)。出力は渡した名前ごとに出す
+d=$(new_case t11)
+pin_json ntn 'Windows の ntn' 0.23.28 '0.23.29||2026-11-12|2' >"${d}/json/ntn.json"
+run "${d}" 0 --candidates --json ntn ntn
+if [[ $(rc "${d}") == 0 && $(grep -c -- '--dates' "${d}/calls") == 1 ]] \
+  && jq -e '[.items[].name] == ["ntn", "ntn"] and ([.items[].targets["1"]] == ["0.23.29", "0.23.29"])' "${d}/out" >/dev/null; then
+  ok "同じ名前を 2 度渡しても新しい版を引く口は 1 回で、出力は渡した名前ごとに出す"
+else
+  ng "同じ名前を 2 度" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 12. herdr-app と herdr-core の 1 つの口が何も出さずに落ちた: どちらの名前も、口の終了コードをわけにする
+d=$(new_case t12)
+echo 2 >"${d}/rc/herdr-app"
+run "${d}" 0 --candidates --json herdr-app herdr-core ntn
+if [[ $(rc "${d}") == 2 ]] && jq -e '[.items[] | {name, error}] == [{name: "herdr-app", error: "終了コード 2"},
+    {name: "herdr-core", error: "終了コード 2"}, {name: "ntn", error: null}]' "${d}/out" >/dev/null \
+  && [[ $(ncalls "${d}" herdr-app) == 2 ]]; then
+  ok "herdr-app と herdr-core の口が何も出さずに落ちたら、どちらの名前も口の終了コードをわけにする"
+else
+  ng "herdr の口が黙って落ちた" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

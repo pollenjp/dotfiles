@@ -1060,7 +1060,9 @@ pick_github_commit() {
     url="${url}&sha=${ref}"
   fi
   # 未認証は 60 req/hour。input 1 件につき 1 本しか投げないので通常は足りるが、
-  # CI では GITHUB_TOKEN があれば使う。
+  # CI では GITHUB_TOKEN があれば使う。GraphQL (history(until:)) にまとめないのは、GraphQL が
+  # 匿名で打てず、gh のログインの無い初めての setup やほかの repo からの nix run でも動かすため
+  # (打つのは input ごとに 1 本で、gh を起こさない curl なので遅くもない)。
   #
   # -L が要る。改名・移管された repo は 301 を JSON の本体付きで返し、-f は 3xx で
   # 落ちないので、追わないと「sha が無い応答」として下の空振り判定に化ける

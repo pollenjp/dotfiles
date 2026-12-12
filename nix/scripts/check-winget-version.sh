@@ -29,8 +29,8 @@
 #
 # ps1 から、-Version の既定値 (固定した版) と $packageId (winget のパッケージ ID) を読む。どちらも
 # 書くのはそこ 1 か所だけ。それを winget-pkgs (winget の索引の元) の manifests/<頭文字>/<ID の . を / に>/<版>/
-# の並びと比べる。GitHub API で読むので、Windows も winget も要らない。見送りの一覧は ps1 の隣の
-# skipped-versions.txt。
+# の並びと比べる。GitHub の GraphQL API で読むので (下の「GitHub の問い合わせ」)、Windows も winget も要らない。見送りの一覧は
+# ps1 の隣の skipped-versions.txt。
 # bootstrap の 5 つは 1 つの ps1 (win/bootstrap/Install-Bootstrap.ps1) で持つので、読む param と ID の変数の名前が名前ごとに
 # 違い (-GitVersion と $gitPackageId など。下の version_param・id_var)、見送りの一覧は win/bootstrap/skipped-versions/<名前>.txt。
 #
@@ -50,7 +50,7 @@
 # - openssh: GitHub の release が出た日。tag の形が揃っていない (v9.8.3.0p2-Preview / 10.0.0.0p2-Preview)
 #   ので、winget の版とは Win64 の MSI (OpenSSH-Win64-v<版>.msi) の名前で突き合わせる
 # - google-japanese-input: GitHub の release が無いので、その版のディレクトリを winget-pkgs に足した commit
-#   (commits?path=… のいちばん古いもの) の日。manifest の ReleaseDate は版によって無い (2026-10 の時点で
+#   (版のディレクトリの history のいちばん古い commit) の日。manifest の ReleaseDate は版によって無い (2026-10 の時点で
 #   10 個のうち 1 個)
 # - ntn: Google 日本語入力と同じく、winget-pkgs に足した commit の日 (ntn は GitHub の release を出さず、配布物は
 #   ntn.dev に置く)。winget で入れられるようになった日なので、上流の公開の日より遅いか同じ
@@ -108,7 +108,7 @@
 #    "newer": [{"version", "skipped": 理由 | null, "published": "YYYY-MM-DD" | null, "age": 日数 | null, "url": 文字列 | null}]}
 #
 # newer は固定した版より新しい winget の版を古い順に並べる (見送った版も skipped つきで入れる)。--dates が無ければ
-# 出た日を引かない (gh を打つのは winget-pkgs の一覧の 1 回だけ)。--dates なら、上の「出た日」と同じ取り方で引く
+# 出た日を引かない (gh を打つのは winget-pkgs の一覧の問い合わせの 1 回だけ)。--dates なら、上の「出た日」と同じ取り方で引く
 # (winget-pkgs に載った日を引くのは、見送っていない版だけ)。出た日の一覧が取れなければ datesProblem にわけを入れて
 # exit 0。パッケージが winget-pkgs に無い・確かめられないときは、何も出さずに exit 2。上の出力 (--json の無いとき) は変えない。
 #
@@ -126,9 +126,33 @@
 # 1 行に 1 つ、「版 理由」を空白で区切って書く。# で始まる行と空行は読まない。理由の無い行と、版が
 # その名前の版の形でない行は exit 2。固定した版以下になった行は、消してよいと出すだけで落とさない。
 #
+# ## GitHub の問い合わせ (GraphQL)
+#
+# GitHub は gh api graphql で読む (REST を版ごとに打つと、版の多い名前で 10 秒を超えた)。
+#
+# 1. winget-pkgs の manifest のディレクトリの今の木 (版の一覧)。出た日を引くとき (--json の無いときと --dates) は、release で数える
+#    名前なら同じ問い合わせに GitHub の release の一覧も入れる
+# 2. winget-pkgs に載った日で数える名前に見送っていない新しい版があれば、版ごとの history (版のディレクトリを触った commit。新しい順に
+#    100 件) を、境目 (今から history_days 日前) より後の commit だけたどって引く。同じ問い合わせで、境目の master の commit とその木の
+#    版のディレクトリも読む。境目の commit そのものは数えない (since は境目の時刻を含む)
+# 3. 境目の木にあった版 (境目より前に足した版) だけ、history を全部たどり直す。境目の木を読めなければ、どの版も全部をたどり直す
+#
+# history はサーバーで 1 本ずつ順に解かれ、たどる長さで時間が決まる (2026-12-12 に測った値で、90 日なら 1 本 0.2 秒ほど、全部なら
+# 1.3 秒ほど。GitHub は 1 回の問い合わせを 10 秒で打ち切り、24 本を 1 回にまとめると 502 になった) ので、境目より後だけをたどる組は
+# history_chunk 本ずつ、全部をたどる組は history_full_chunk 本ずつに分けて並べて打つ。新しい版の無い名前は 1. だけ。
+#
+# 一部の別名だけが解けないと、gh は終了コード 1 で、解けた分と null の別名を data に、path の頭が別名の errors を出す。errors の path で
+# どこが落ちたかを見て、そこだけを確かめられないとする (data の無い応答は全部)。木に無いパスは、object(expression:) では errors の無い
+# null、file(path:) では null と type が NOT_FOUND の誤り (どちらも「無い」と読む)。path の無い誤り (どこが落ちたか分からない) が
+# 付いていれば、null を「無い」とは読まない。
+#
+# 境目より前に一度足して消し、境目より後に足し直した版ディレクトリは、足し直した commit の日になる (全部をたどれば、初めに足した
+# commit の日)。今の木にある版の中身は足し直した日のものなので、猶予はそこから数える。決めたわけは dotfiles-private の
+# docs/adr/159_pin_scripts_graphql_*。
+#
 # ## 依存
 #
-# bash・gh (GitHub API。CI では GH_TOKEN)・jq・sort (-V)。GitHub の ubuntu のランナーには
+# bash・gh (GitHub の GraphQL API。CI では GH_TOKEN)・jq・sort (-V)。GitHub の ubuntu のランナーには
 # どれも最初から入っている。
 
 set -eu -o pipefail
@@ -136,6 +160,13 @@ set -eu -o pipefail
 # 新しい版を知らせるまでの猶予 (出てからの日数)。決めるのはここ 1 か所だけ (3 つの名前で同じ)。
 # テストは CHECK_WINGET_VERSION_GRACE_DAYS で変える (空なら既定)
 grace_days=${CHECK_WINGET_VERSION_GRACE_DAYS:-30}
+# winget-pkgs に載った日を引くとき、境目より後の commit だけをたどる日数 (上の「GitHub の問い合わせ」)。境目より前に足した版は
+# history を全部たどる (遅いが同じ日を引く)。見送っていない新しい版は、ふつうこの日数より新しい
+history_days=90
+# 版ごとの history を 1 回の問い合わせにまとめる本数 (まとめた分はサーバーで順に解かれる。分けた問い合わせは並べて打つ)。
+# 境目より後だけをたどる組と、全部をたどる組 (1 本 1.3 秒ほど。1 回の問い合わせは 10 秒で打ち切られる)
+history_chunk=6
+history_full_chunk=2
 
 script_dir=$(
   cd -- "$(dirname -- "$0")" &>/dev/null
@@ -213,6 +244,8 @@ release_key=''
 release_channel=''
 releases_repo=''
 releases_per_page=30
+# release_key が asset の名前を読む名前だけ 1 (release の一覧に asset の名前も入れる)
+release_assets=0
 nested_dirs=()
 channel_desc=''
 key_missing=''
@@ -241,6 +274,7 @@ case ${name} in
     dates_from=github
     releases_repo=PowerShell/Win32-OpenSSH
     release_key='[.assets[]?.name | capture("^OpenSSH-Win64-v(?<v>[0-9]+(\\.[0-9]+){1,3})\\.msi$").v] | first // ""'
+    release_assets=1
     # prerelease は winget に載らない
     release_channel='.prerelease | not'
     channel_desc='prerelease でない release'
@@ -594,7 +628,6 @@ fi
 # winget-pkgs の置き場所: manifests/<ID の頭文字 (小文字)>/<ID の . を / にしたもの>
 initial=${package_id:0:1}
 manifest_dir="manifests/${initial,,}/${package_id//.//}"
-contents_api="repos/microsoft/winget-pkgs/contents/${manifest_dir}"
 tree_url="https://github.com/microsoft/winget-pkgs/tree/master/${manifest_dir}"
 
 # 見送りの一覧 (無ければ空)。win/ の ps1 と同じく BOM 付き・CRLF で保存されても読む
@@ -693,6 +726,207 @@ wait_note() {
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/check-winget-version.XXXXXX")
 trap 'rm -rf "${tmp}"' EXIT
 
+# GitHub の GraphQL を 1 回打つ。$1: 応答の本文の書き先 (gh の stderr は $1.err、終了コードは $1.rc)、残り: gh api graphql の引数
+# (-f query=<文> と変数)。stdin は渡さない。裏で並べて打てるよう、gh の終了コードはファイルに置いて 0 で返る
+graphql() {
+  local out=$1 rc=0
+  shift
+  gh api graphql "$@" >"${out}" 2>"${out}.err" </dev/null || rc=$?
+  printf '%s\n' "${rc}" >"${out}.rc"
+}
+
+# 応答 $1 の errors のうち、path の頭が $2 (JSON の配列。省くと全部) のものの文を 1 行に 1 つ出す
+errors_at() {
+  jq -r --argjson p "${2:-[]}" \
+    '.errors[]? | select((.path // [])[0:($p | length)] == $p) | .message // "(文の無い誤り)"' "$1" 2>/dev/null || true
+}
+
+# 応答 $1 の、path の頭が $2 の所を読めなかったわけ (errors の文。無ければ gh の stderr、それも無ければ応答の頭)
+why_failed() {
+  local why
+  why=$(errors_at "$1" "${2:-[]}")
+  if [[ -z ${why} && -s $1.err ]]; then
+    why=$(<"$1.err")
+  fi
+  if [[ -z ${why} ]]; then
+    why=$(head -c 300 "$1")
+  fi
+  printf '%s' "${why}"
+}
+
+# why_failed の 1 行目 (1 行に収める文に添える)
+first_why() {
+  local why
+  why=$(why_failed "$@")
+  printf '%s' "${why%%$'\n'*}"
+}
+
+# 応答 $1 の、path の頭が $2 の所に NOT_FOUND (木に無いパス) のほかの誤りが無ければ 0。path の無い誤り (どこが落ちたか分からない。
+# 時間切れなど) があれば 1。$3 が 1 なら、NOT_FOUND の誤りが 1 つはあることも求める (木に無いパスに、file(path:) は NOT_FOUND の
+# 誤りを付け、object(expression:) は付けない)。null の所を「木に無い」と読めるか、読めた所がほかの誤りで欠けていないかを見る
+only_not_found() {
+  jq -e --argjson p "$2" --argjson need "${3:-0}" '
+    ([.errors[]? | (.path // []) | select(length == 0)] | length == 0)
+    and ([.errors[]? | select((.path // []) as $e | ($e | length) > 0 and $e[0:($p | length)] == $p) | .type] as $t
+      | ($t | all(. == "NOT_FOUND")) and ($need == 0 or ($t | length) > 0))' "$1" &>/dev/null
+}
+
+# 出た日を引くか (--json の無いときと --dates)。引くなら、1 回目の問い合わせに release の一覧を入れる (release で数える名前)
+need_dates=0
+if ((! json || with_dates)); then
+  need_dates=1
+fi
+
+# 1 回目の問い合わせ (上の「GitHub の問い合わせ」の 1.) を打ち、応答を $1 に書く。別名は、winget-pkgs の今の木が now、release の一覧が
+# releases。値は変数で渡す (文に埋め込まない)
+# shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
+ask_github() {
+  local decls='$tree: String!' release_fields='' assets=''
+  local -a vars=(-f "tree=master:${manifest_dir}")
+  if ((need_dates)) && [[ ${dates_from} == github ]]; then
+    decls+=', $owner: String!, $name: String!, $first: Int!'
+    if ((release_assets)); then
+      assets=' releaseAssets(first: 100) { nodes { name } }'
+    fi
+    release_fields=' releases: repository(owner: $owner, name: $name) { releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft isPrerelease url'"${assets}"' } } }'
+    vars+=(-f "owner=${releases_repo%%/*}" -f "name=${releases_repo#*/}" -F "first=${releases_per_page}")
+  fi
+  graphql "$1" \
+    -f 'query=query('"${decls}"') { winget: repository(owner: "microsoft", name: "winget-pkgs") { now: object(expression: $tree) { ... on Tree { entries { name type } } } }'"${release_fields}"' }' \
+    "${vars[@]}"
+}
+
+reply="${tmp}/ask.json"
+ask_github "${reply}"
+# data の無い応答 (HTTP の失敗・問い合わせの誤り・JSON でない) は、何も確かめられない
+if ! jq -e '.data | type == "object"' "${reply}" &>/dev/null; then
+  cannot_check "winget-pkgs の ${manifest_dir} を読めませんでした (gh api graphql):" "$(why_failed "${reply}")"
+fi
+
+# 版ごとの history の問い合わせ (上の「GitHub の問い合わせ」の 2. と 3.)。$1: 問い合わせの名前 (応答は ${tmp}/<$1>-<組の番号>.json)、
+# $2: 境目の時刻 (UTC の ISO 8601)。空でなければ、その時刻より後の commit だけをたどり、組の 0 番に境目の commit (別名 past) を入れる。
+# 残り: unskipped の添字。history_chunk 本ずつ (全部をたどるときは history_full_chunk 本ずつ) の組を裏で並べて打ち、全部を待つ。
+# 別名は h<添字>、版のディレクトリは変数 p<添字>。添字ごとの応答のファイルを history_file に書く
+history_file=()
+# shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
+ask_history() {
+  local name=$1 until=$2 i c k body decls size=${history_chunk}
+  shift 2
+  local -a ks=("$@") vars=() pids=()
+  if [[ -z ${until} ]]; then
+    size=${history_full_chunk}
+  fi
+  for ((i = 0, c = 0; i < ${#ks[@]}; i += size, c++)); do
+    body=''
+    decls=''
+    vars=()
+    if [[ -n ${until} ]]; then
+      decls='$until: GitTimestamp!'
+      vars=(-f "until=${until}")
+      if ((c == 0)); then
+        decls+=', $dir: String!'
+        vars+=(-f "dir=${manifest_dir}")
+        body=' past: history(until: $until, first: 1) { nodes { oid committedDate dir: file(path: $dir) { object { ... on Tree { entries { name type } } } } } }'
+      fi
+    fi
+    for k in "${ks[@]:i:size}"; do
+      decls+="${decls:+, }\$p${k}: String!"
+      vars+=(-f "p${k}=${manifest_dir}/${unskipped[k]}")
+      if [[ -n ${until} ]]; then
+        body+=" h${k}: history(path: \$p${k}, first: 100, since: \$until) { nodes { oid committedDate } }"
+      else
+        body+=" h${k}: history(path: \$p${k}, first: 100) { nodes { oid committedDate } }"
+      fi
+      history_file[k]="${tmp}/${name}-${c}.json"
+    done
+    graphql "${tmp}/${name}-${c}.json" \
+      -f 'query=query('"${decls}"') { winget: repository(owner: "microsoft", name: "winget-pkgs") { object(expression: "master") { ... on Commit {'"${body}"' } } } }' \
+      "${vars[@]}" &
+    pids+=("$!")
+  done
+  for c in "${pids[@]}"; do
+    wait "${c}" || true
+  done
+}
+
+# winget-pkgs に載った日 (上の「GitHub の問い合わせ」の 2. と 3.)。見送っていない新しい版 (unskipped) ごとに、版のディレクトリの history
+# (新しい順) のいちばん古い commit (その版を足した commit) の日を date_rows に足す。URL は manifest のディレクトリ。引けなければ
+# dates_ok を 0 にし、dates_problem に unskipped の順で最初の版のわけを入れる
+fetch_history() {
+  local n=${#unskipped[@]} until k v f row past past_oid='' past_names='' known=0
+  local -a all=() again=() skip_of=()
+  dates_ok=1
+  history_file=()
+  until=$(jq -rn --argjson d "${history_days}" 'now - $d * 86400 | floor | todate')
+  for ((k = 0; k < n; k++)); do
+    all+=("${k}")
+    skip_of[k]=''
+  done
+  ask_history since "${until}" "${all[@]}"
+  # 境目の commit と、その木にある版のディレクトリ (組の 0 番の past)。木にディレクトリが無い (null と NOT_FOUND) なら、どの版も境目より
+  # 後に足した。木を読めない (path の無い誤り・NOT_FOUND のほかの誤り・ディレクトリの一覧でない) なら、どの版も全部をたどり直す。
+  # 組の 0 番に応答が無ければ、下でその版を引けなかったとする (たどり直さない)
+  past="${tmp}/since-0.json"
+  if jq -e '.data | type == "object"' "${past}" &>/dev/null; then
+    past_oid=$(jq -r '.data.winget.object.past.nodes[0].oid // empty' "${past}" 2>/dev/null) || past_oid=''
+    if [[ -n ${past_oid} ]]; then
+      if jq -e '.data.winget.object.past.nodes[0].dir.object.entries | type == "array"' "${past}" &>/dev/null \
+        && only_not_found "${past}" '["winget","object","past"]'; then
+        past_names=$(jq -r '.data.winget.object.past.nodes[0].dir.object.entries[] | select(.type == "tree") | .name' "${past}")
+        known=1
+      elif jq -e '.data.winget.object.past.nodes[0].dir == null' "${past}" &>/dev/null \
+        && only_not_found "${past}" '["winget","object","past","nodes",0,"dir"]' 1; then
+        known=1
+      fi
+    fi
+    # 境目の木にあった版 (境目より前に足した版) と、境目が読めなかったときの全部の版は、全部をたどり直す。たどり直さない版は、境目の
+    # commit そのものを数えない (since は境目の時刻を含む)
+    for ((k = 0; k < n; k++)); do
+      skip_of[k]=${past_oid}
+      if ((! known)) || grep -qxF -- "${unskipped[k]}" <<<"${past_names}"; then
+        again+=("${k}")
+        skip_of[k]=''
+      fi
+    done
+    if ((${#again[@]})); then
+      ask_history all '' "${again[@]}"
+    fi
+  fi
+  for ((k = 0; k < n; k++)); do
+    v=${unskipped[k]}
+    f=${history_file[k]}
+    if ! jq -e '.data | type == "object"' "${f}" &>/dev/null; then
+      dates_ok=0
+      if [[ $(<"${f}.rc") != 0 ]]; then
+        dates_problem="winget-pkgs の commit の一覧が取れない ($(first_why "${f}"))"
+      else
+        dates_problem="winget-pkgs の commit の一覧が読めない (${manifest_dir}/${v} の history の応答が commit の一覧ではない)"
+      fi
+      break
+    fi
+    if jq -e --arg a "h${k}" '.data.winget.object[$a] == null' "${f}" &>/dev/null; then
+      dates_ok=0
+      dates_problem="winget-pkgs の commit の一覧が取れない ($(first_why "${f}" "[\"winget\",\"object\",\"h${k}\"]"))"
+      break
+    fi
+    if ! row=$(jq -r --arg a "h${k}" --arg v "${v}" --arg url "${tree_url}/${v}" --arg skip "${skip_of[k]}" '
+        .data.winget.object[$a].nodes
+        | if type == "array" then . else error("commit の一覧ではない") end
+        | [.[] | select(.oid != $skip)]
+        | last // empty
+        | (.committedDate | fromdateiso8601) as $at
+        | [ $v, ($at | tostring), .committedDate[0:10], ((now - $at) / 86400 | floor | tostring), "1", $url ]
+        | join("\u001f")' "${f}" 2>/dev/null); then
+      dates_ok=0
+      dates_problem="winget-pkgs の commit の一覧が読めない (${manifest_dir}/${v} の history の応答が commit の一覧ではない)"
+      break
+    fi
+    if [[ -n ${row} ]]; then
+      date_rows+=${row}$'\n'
+    fi
+  done
+}
+
 # 出た日を引く。date_rows は、出た日の分かる版 (release の鍵。winget の版と同じ形) を出た順 (古い順) に 1 行ずつ、
 # 鍵・出た時刻 (epoch)・出た日・出てからの日数・winget に載る側か (1 / 0)・URL。空の欄が詰まらないよう、区切りは
 # 空白でない \x1f にする。winget-pkgs に載った日を引くのは unskipped (見送っていない新しい版) だけ。
@@ -703,14 +937,18 @@ fetch_dates() {
   date_rows=""
   latest=""
   if [[ ${dates_from} == github ]]; then
-    # GitHub の releases。新しい版が出た日と release notes の URL を引くのと、winget に載るのが止まって
-    # いないかを見る。latest は、下書きを除き winget に載る側でいちばん新しく出た release の tag・鍵・
-    # 出てからの日数・URL
-    releases_api="repos/${releases_repo}/releases?per_page=${releases_per_page}"
+    # GitHub の releases (1 回目の問い合わせに入れたもの)。新しい版が出た日と release notes の URL を引くのと、winget に載るのが
+    # 止まっていないかを見る。latest は、下書きを除き winget に載る側でいちばん新しく出た release の tag・鍵・出てからの日数・URL。
+    # 名前ごとの release_key・release_channel が読めるよう、GraphQL の欄を REST の release の欄の名前 (tag_name など) に直して読む
     jq_defs="def key: ${release_key}; def channel: ${release_channel};"
-    if gh api "${releases_api}" >"${tmp}/releases.json" 2>"${tmp}/releases.err"; then
-      # latest は、winget に載る側の release が取った中に 1 つも無ければ空 (読めないのとは分けて知らせる)
-      if date_rows=$(jq -r "${jq_defs}"'
+    if jq -e '.data.releases == null' "${reply}" &>/dev/null; then
+      dates_problem="GitHub の release の一覧が取れない ($(first_why "${reply}" '["releases"]'))"
+    # latest は、winget に載る側の release が取った中に 1 つも無ければ空 (読めないのとは分けて知らせる)
+    elif jq '.data.releases.releases.nodes
+          | if type == "array" then . else error("release の一覧ではない") end
+          | map({ tag_name: .tagName, published_at: .publishedAt, draft: .isDraft, prerelease: .isPrerelease,
+                  html_url: .url, assets: [.releaseAssets.nodes[]? | {name}] })' "${reply}" >"${tmp}/releases.json" 2>/dev/null \
+      && date_rows=$(jq -r "${jq_defs}"'
           if type == "array" then . else error("release の一覧ではない") end
           | [.[] | select((.draft | not) and .published_at != null)
             | { k: (key), at: (.published_at | fromdateiso8601), day: .published_at[0:10],
@@ -720,79 +958,59 @@ fetch_dates() {
           | [ .k, (.at | tostring), .day, ((now - .at) / 86400 | floor | tostring),
               (if .ch then "1" else "0" end), .url ]
           | join("\u001f")' "${tmp}/releases.json" 2>/dev/null) \
-        && latest=$(jq -r "${jq_defs}"'
+      && latest=$(jq -r "${jq_defs}"'
           [.[] | select((.draft | not) and channel)] | max_by(.published_at) // empty
           | [ .tag_name, key, ((now - (.published_at | fromdateiso8601)) / 86400 | floor | tostring), .html_url ]
           | join("\u001f")' "${tmp}/releases.json" 2>/dev/null); then
-        dates_ok=1
-      else
-        dates_problem="GitHub の release の一覧が読めない (${releases_api} の応答が release の一覧ではない)"
-      fi
+      dates_ok=1
     else
-      dates_problem="GitHub の release の一覧が取れない ($(head -n 1 "${tmp}/releases.err"))"
+      dates_problem="GitHub の release の一覧が読めない (${releases_repo} の releases の応答が release の一覧ではない)"
     fi
   elif ((${#unskipped[@]})); then
-    # winget-pkgs に載った日。新しい版ごとに、その版のディレクトリの commit の一覧 (新しい順) を引き、
-    # いちばん古い commit (その版を足した commit) の日を取る。URL は manifest のディレクトリ
-    dates_ok=1
-    for v in "${unskipped[@]}"; do
-      commits_api="repos/microsoft/winget-pkgs/commits?path=${manifest_dir}/${v}&per_page=100"
-      if ! gh api "${commits_api}" >"${tmp}/commits.json" 2>"${tmp}/commits.err"; then
-        dates_ok=0
-        dates_problem="winget-pkgs の commit の一覧が取れない ($(head -n 1 "${tmp}/commits.err"))"
-        break
-      fi
-      if ! row=$(jq -r --arg v "${v}" --arg url "${tree_url}/${v}" '
-          if type == "array" then . else error("commit の一覧ではない") end
-          | last // empty
-          | (.commit.committer.date | fromdateiso8601) as $at
-          | [ $v, ($at | tostring), .commit.committer.date[0:10], ((now - $at) / 86400 | floor | tostring), "1", $url ]
-          | join("\u001f")' "${tmp}/commits.json" 2>/dev/null); then
-        dates_ok=0
-        dates_problem="winget-pkgs の commit の一覧が読めない (${commits_api} の応答が commit の一覧ではない)"
-        break
-      fi
-      if [[ -n ${row} ]]; then
-        date_rows+=${row}$'\n'
-      fi
-    done
+    fetch_history
   fi
 }
 
-# winget-pkgs の版の一覧。404 はパッケージごと外されたとき (知らせる)。ほかの失敗は確かめられない。
-# gone_why は、パッケージが無いと知らせるときに添える、無いと読んだわけ
+# winget-pkgs の版の一覧 (1 回目の問い合わせの now)。木に無い (errors の無い null) のは、パッケージごと外されたとき (知らせる)。
+# ほかの失敗は確かめられない。gone_why は、パッケージが無いと知らせるときに添える、無いと読んだわけ
 gone=0
 gone_why="${manifest_dir} が無い"
 versions=""
 odd=""
-if ! gh api "${contents_api}" >"${tmp}/contents.json" 2>"${tmp}/contents.err"; then
-  if ! grep -q 'HTTP 404' "${tmp}/contents.err"; then
-    cannot_check "winget-pkgs の ${manifest_dir} を読めませんでした (gh api ${contents_api}):" \
-      "$(cat "${tmp}/contents.err")"
-  fi
-  gone=1
-else
-  # ディレクトリはある (中に版のディレクトリが無ければ、パッケージが無いのと同じ)
-  gone_why="${manifest_dir} に版のディレクトリが無い"
-  if ! names=$(jq -r 'if type == "array" then .[] | select(.type == "dir") | .name else error("ディレクトリの一覧ではない") end' \
-    "${tmp}/contents.json" 2>/dev/null); then
-    cannot_check "winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない):" \
-      "$(head -c 300 "${tmp}/contents.json")"
-  fi
-  # ID の続く別のパッケージのディレクトリは、版でもこのパッケージの中身でもないので除く
-  for nested in "${nested_dirs[@]}"; do
-    names=$(grep -vxF -- "${nested}" <<<"${names}" || true)
-  done
-  if [[ -z ${names} ]]; then
+case $(jq -r '.data.winget | if . == null then "failed" elif .now == null then "absent"
+  elif (.now.entries | type) == "array" then "tree" else "other" end' "${reply}") in
+  failed)
+    cannot_check "winget-pkgs の ${manifest_dir} を読めませんでした (gh api graphql):" "$(why_failed "${reply}" '["winget"]')"
+    ;;
+  absent)
+    if ! only_not_found "${reply}" '["winget","now"]'; then
+      cannot_check "winget-pkgs の ${manifest_dir} を読めませんでした (gh api graphql):" "$(why_failed "${reply}" '["winget","now"]')"
+    fi
     gone=1
-  fi
-  versions=$(grep -E "${version_re}" <<<"${names}" | sort -V -r || true)
-  odd=$(grep -vE "${version_re}" <<<"${names}" || true)
-  # 候補の線を決めた名前は、その線の版だけを読む (線の外の版は、新しい版にも版の形の誤りにも数えない)
-  if [[ -n ${series_re} ]]; then
-    versions=$(grep -E "${series_re}" <<<"${versions}" || true)
-  fi
-fi
+    ;;
+  tree)
+    # ディレクトリはある (中に版のディレクトリが無ければ、パッケージが無いのと同じ)
+    gone_why="${manifest_dir} に版のディレクトリが無い"
+    names=$(jq -r '.data.winget.now.entries[] | select(.type == "tree") | .name' "${reply}")
+    # ID の続く別のパッケージのディレクトリは、版でもこのパッケージの中身でもないので除く
+    for nested in "${nested_dirs[@]}"; do
+      names=$(grep -vxF -- "${nested}" <<<"${names}" || true)
+    done
+    if [[ -z ${names} ]]; then
+      gone=1
+    fi
+    versions=$(grep -E "${version_re}" <<<"${names}" | sort -V -r || true)
+    odd=$(grep -vE "${version_re}" <<<"${names}" || true)
+    # 候補の線を決めた名前は、その線の版だけを読む (線の外の版は、新しい版にも版の形の誤りにも数えない)
+    if [[ -n ${series_re} ]]; then
+      versions=$(grep -E "${series_re}" <<<"${versions}" || true)
+    fi
+    ;;
+  *)
+    cannot_check "winget-pkgs の応答が読めませんでした (ディレクトリの一覧ではない):" \
+      "$(jq -r '.data.winget.now | tojson | .[0:300]' "${reply}")"
+    ;;
+esac
 
 # --json: 固定した版より新しい winget の版を JSON で出して終わる (ふだんの出力はしない)
 if ((json)); then
