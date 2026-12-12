@@ -1,6 +1,6 @@
-//! コマンドを読む 3 つの guard (xref-guard・gist-guard・install-iac-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
+//! コマンドを読む guard (xref-guard・gist-guard・install-iac-guard・public-vocab-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
 //! (expand_home・join_dir・abs_path・remember・expand_value・read_file・remember_write・skip_opts) を写した。読み手 (単純コマンドを見る `simple`) は
-//! guard ごとに bash の版と同じ形で持つ (`xref`・`gist`・`iac`)。
+//! guard ごとに bash の版と同じ形で持つ (`xref`・`gist`・`iac`・`vocab`)。
 //!
 //! Windows だけの違い (bash の版に無いもの。Linux の試験は bash の版と同じ答えを確かめ、ここは Windows の CI と単体の試験が確かめる):
 //!
@@ -18,6 +18,7 @@ pub mod iac;
 pub mod lex;
 pub mod pslex;
 pub mod refs;
+pub mod vocab;
 pub mod xref;
 
 use crate::process::{CommandSpec, Sys};

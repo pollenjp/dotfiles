@@ -1,0 +1,3361 @@
+//! public-vocab-guard (PreToolUse・matcher Bash|PowerShell) と、その検査の CLI (`public-vocab check|mark`): public な repo へ、業務や private の語・
+//! 画像が混ざっていないかを確かめていないものを出す git push・gh pr create などを、打つ前に止める。Linux の
+//! `nix/files/claude/hooks/public-vocab-guard.sh` の写しで、止めるもの・通すもの・返す文・CLI の出力は bash の版と同じ (Linux の CI が bash の版の
+//! 試験 `nix/tests/public-vocab-guard.test.sh` を、hook と CLI の両方の口に流す)。
+//!
+//! Windows だけの足し (bash の版に無い): PowerShell の tool も読む (`guard::pslex`)。通す口は PowerShell では `$env:PJP_PUBLIC_VOCAB='skip';`
+//! (返す文も PowerShell の形にする)。`wsl` の後ろの git push と glab は、出すものを Windows の hook から読めないので、行き先が private と分からな
+//! ければ止める。`pwsh -Command`・`cmd /c` の中も読む。git log に渡す commit は 200 個ずつに分ける (Windows のコマンドの行の長さの上限。bash の
+//! 版は stdin で 1 回に渡す。出力は同じ)。
+
+use super::{
+    FOREIGN, LEX_LIMIT, Lang, World, base_name, cmd_command, deny, is_name, ps_alias, ps_named,
+    ps_params, pwsh_command, skip_opts, split, wsl_command,
+};
+use crate::hooks::field;
+use crate::process::{CommandSpec, Exit, Sys};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// 押す commit を数える上限 (超えたら allow でだけ通す)
+const MAX_COMMITS: usize = 1000;
+/// 1 段目で読むファイルの頭の長さ
+const FILE_SCAN: u64 = 8 * 1024 * 1024;
+/// git log・git log --format に 1 回で渡す commit の数
+const CHUNK: usize = 200;
+
+pub fn run(raw: &str, input: &Value, sys: &dyn Sys) -> Option<String> {
+    // 安い前段: push も gh も glab も無い入力は読まない (この hook は Bash のたびに走る)
+    if !(raw.contains("push") || raw.contains("gh") || raw.contains("glab")) {
+        return None;
+    }
+    let lang = match field(input, &["tool_name"]).as_str() {
+        "Bash" => Lang::Bash,
+        "PowerShell" => Lang::PowerShell,
+        _ => return None,
+    };
+    let cmd = field(input, &["tool_input", "command"]);
+    let cwd = field(input, &["cwd"]);
+    let has = |s: &str| cmd.contains(s);
+    if !(has("push")
+        || (has("gh")
+            && (has("pr") || has("issue") || has("release") || has("api") || has("repo")))
+        || (has("glab") && (has("mr") || has("issue"))))
+    {
+        return None;
+    }
+    let mut v = Vocab::new(sys, &cwd, lang);
+    let bytes = cmd.len();
+    if bytes > LEX_LIMIT {
+        v.long_command(bytes.div_ceil(1024), &cmd);
+    } else {
+        let dir = v.w.cwd.clone();
+        v.scan_command(&dir, 0, &cmd, lang);
+    }
+    (!v.hit_sections.is_empty() || !v.block_sections.is_empty() || !v.need_sections.is_empty())
+        .then(|| deny(&v.emit()))
+}
+
+/// 通す口の値
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    None,
+    Skip,
+    Allow,
+}
+
+/// bash の mode_of: skip・allow のほかは無し
+fn mode_of(v: &str) -> Mode {
+    match v {
+        "skip" => Mode::Skip,
+        "allow" => Mode::Allow,
+        _ => Mode::None,
+    }
+}
+
+/// simple の local (bash の版で、simple から呼ぶ関数が dynamic scope で読む変数)
+#[derive(Clone, Default)]
+struct Local {
+    mode: Mode,
+    env_repo: String,
+    env_host: String,
+    env_glhost: String,
+    in_text: String,
+    in_known: bool,
+}
+
+/// 行き先
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Dest {
+    #[default]
+    None,
+    /// gh repo view で引く repo (`host/owner/repo`。空なら dir の repo)
+    Github(String),
+    /// 資格情報なしの curl で引く GitLab の project (host・path・scheme)
+    Gitlab(String, String, String),
+    /// 引かずに public (gh repo create --public・gh repo edit --visibility public)。名前
+    Public(String),
+}
+
+/// 1 つのコマンドが出すもの (bash の job_*)
+#[derive(Clone, Debug, Default)]
+struct Job {
+    label: String,
+    dir: String,
+    dest: Dest,
+    hint: String,
+    commits: Vec<String>,
+    over: bool,
+    pending: Vec<String>,
+    pending_n: usize,
+    texts: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+    names: Vec<(String, String)>,
+    special: Vec<String>,
+}
+
+impl Job {
+    fn new(label: &str, dir: &str) -> Self {
+        Job {
+            label: label.to_string(),
+            dir: dir.to_string(),
+            ..Job::default()
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.commits.is_empty()
+            && !self.over
+            && self.pending_n == 0
+            && self.texts.is_empty()
+            && self.files.is_empty()
+            && self.special.is_empty()
+    }
+}
+
+// --- 1 段目の突き合わせ (bash の matcher の awk)
+
+/// 一覧の 1 語
+struct Pattern {
+    /// ASCII を小文字にした語のバイト列
+    pat: Vec<u8>,
+    /// 一覧の行の番号
+    no: usize,
+    /// 語の頭・終わりが ASCII の英数字か _ (その外側に英数字・_ が続けば当てない)
+    left: bool,
+    right: bool,
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+}
+
+/// 一覧を読む (1 行 1 語。CR を 1 つ外し、前後の空白・タブを外し、空行と # で始まる行を飛ばす)
+fn load_patterns(path: &Path) -> Option<Vec<Pattern>> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut out = Vec::new();
+    let mut lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
+    if bytes.ends_with(b"\n") {
+        lines.pop();
+    }
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let start = line.iter().position(|&b| b != b' ' && b != b'\t');
+        let Some(start) = start else { continue };
+        let end = line.iter().rposition(|&b| b != b' ' && b != b'\t').unwrap() + 1;
+        let w = &line[start..end];
+        if w.first() == Some(&b'#') {
+            continue;
+        }
+        let pat = w.to_ascii_lowercase();
+        let left = is_word_byte(pat[0]);
+        let right = is_word_byte(pat[pat.len() - 1]);
+        out.push(Pattern {
+            pat,
+            no: i + 1,
+            left,
+            right,
+        });
+    }
+    Some(out)
+}
+
+/// s に当たる語の、一覧の行の番号 (一覧の順。語ごとに 1 つ)
+fn hits(pats: &[Pattern], s: &[u8]) -> Vec<usize> {
+    let t = s.to_ascii_lowercase();
+    let n = t.len();
+    let mut out = Vec::new();
+    for p in pats {
+        let m = p.pat.len();
+        if m == 0 || m > n {
+            continue;
+        }
+        let mut from = 0;
+        while from + m <= n {
+            let Some(i) = t[from..].windows(m).position(|w| w == p.pat.as_slice()) else {
+                break;
+            };
+            let at = from + i;
+            let before = at > 0 && is_word_byte(t[at - 1]);
+            let after = at + m < n && is_word_byte(t[at + m]);
+            if !(p.left && before) && !(p.right && after) {
+                out.push(p.no);
+                break;
+            }
+            from = at + 1;
+        }
+    }
+    out
+}
+
+/// 名前の後ろに「の」をつなぐ (ASCII の印字できる字で終わる名前は空白を挟む)
+fn sep(s: &str) -> &'static str {
+    match s.as_bytes().last() {
+        Some(b) if (0x20..=0x7e).contains(b) => " の ",
+        _ => "の ",
+    }
+}
+
+fn report(out: &mut Vec<(String, usize)>, pats: &[Pattern], where_: &str, s: &[u8]) {
+    for no in hits(pats, s) {
+        out.push((where_.to_string(), no));
+    }
+}
+
+/// 文の当たり (awk の text の形: 行に分け、1 行なら場所は名前だけ、ほかは「<名前>の N 行目」)
+fn scan_text(pats: &[Pattern], label: &str, text: &[u8]) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    if text.is_empty() {
+        return out;
+    }
+    let mut recs: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
+    if text.ends_with(b"\n") {
+        recs.pop();
+    }
+    let nr = recs.len();
+    for (j, r) in recs.iter().enumerate() {
+        let where_ = if nr == 1 {
+            label.to_string()
+        } else {
+            format!("{label}{}{} 行目", sep(label), j + 1)
+        };
+        report(&mut out, pats, &where_, r);
+    }
+    out
+}
+
+/// `a/P b/P` (同じパスの両側) の P。違えば空
+fn gitpath(s: &[u8]) -> Vec<u8> {
+    let l = s.len();
+    if l < 7 || !(l - 5).is_multiple_of(2) {
+        return Vec::new();
+    }
+    let p = (l - 5) / 2;
+    if &s[..2] != b"a/" || &s[p + 2..p + 5] != b" b/" || s[2..p + 2] != s[p + 5..] {
+        return Vec::new();
+    }
+    s[2..p + 2].to_vec()
+}
+
+/// git log の出力 (stage1_log の形) の当たり (awk の log の形)
+fn scan_log(pats: &[Pattern], lines: &[String]) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut sha = String::new();
+    let (mut inmsg, mut inhunk, mut secdone) = (false, false, false);
+    let (mut mline, mut fileno, mut nline) = (0usize, 0usize, 0usize);
+    let mut fileshow = String::new();
+    let mut dpath: Vec<u8> = Vec::new();
+    let hunk = |s: &str| -> usize {
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i + 1 < b.len() {
+            if b[i] == b'+' && b[i + 1].is_ascii_digit() {
+                let mut j = i + 1;
+                let mut n = 0usize;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    n = n.saturating_mul(10).saturating_add((b[j] - b'0') as usize);
+                    j += 1;
+                }
+                return n;
+            }
+            i += 1;
+        }
+        1
+    };
+    for line in lines {
+        let lb = line.as_bytes();
+        if lb.first() == Some(&0x1e) {
+            sha = line[1..].chars().take(7).collect();
+            inmsg = true;
+            mline = 0;
+            inhunk = false;
+            fileno = 0;
+            continue;
+        }
+        if inmsg {
+            if let Some(i) = line.find('\u{1f}') {
+                if i > 0 {
+                    mline += 1;
+                    let w = format!("commit {sha} の message の {mline} 行目");
+                    report(&mut out, pats, &w, &lb[..i]);
+                }
+                inmsg = false;
+                continue;
+            }
+            mline += 1;
+            let w = format!("commit {sha} の message の {mline} 行目");
+            report(&mut out, pats, &w, lb);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            fileno += 1;
+            inhunk = false;
+            secdone = false;
+            fileshow = format!("{fileno} 個目のファイル");
+            dpath = gitpath(rest.as_bytes());
+            continue;
+        }
+        let mut newfile = |p: &[u8], isnew: bool, out: &mut Vec<(String, usize)>| {
+            if secdone {
+                return;
+            }
+            secdone = true;
+            let h = hits(pats, p);
+            fileshow = if h.is_empty() {
+                String::from_utf8_lossy(p).into_owned()
+            } else {
+                format!("{fileno} 個目のファイル")
+            };
+            if isnew {
+                for no in h {
+                    out.push((format!("commit {sha} の {fileno} 個目のファイルの名前"), no));
+                }
+            }
+        };
+        if !inhunk {
+            if line.starts_with("new file mode ") {
+                if !dpath.is_empty() {
+                    let p = dpath.clone();
+                    newfile(&p, true, &mut out);
+                }
+            } else if let Some(p) = line.strip_prefix("rename to ") {
+                newfile(p.as_bytes(), true, &mut out);
+            } else if let Some(p) = line.strip_prefix("copy to ") {
+                newfile(p.as_bytes(), true, &mut out);
+            } else if let Some(p) = line.strip_prefix("+++ b/") {
+                newfile(p.as_bytes(), false, &mut out);
+            } else if line.starts_with("@@ ") {
+                inhunk = true;
+                nline = hunk(line);
+            }
+            continue;
+        }
+        if line.starts_with("@@ ") {
+            nline = hunk(line);
+            continue;
+        }
+        match lb.first() {
+            Some(b'+') => {
+                let w = format!("commit {sha} の {fileshow}{}{nline} 行目", sep(&fileshow));
+                report(&mut out, pats, &w, &lb[1..]);
+                nline += 1;
+            }
+            Some(b' ') | None => nline += 1,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 当たりを「- <場所> (一覧の N 行目)」の行にする (同じものは 1 つ。cap を超えたら件数だけ)
+fn hit_lines(hits: &[(String, usize)], cap: usize) -> String {
+    let mut seen = HashSet::new();
+    let mut lines = Vec::new();
+    let mut n = 0;
+    for (w, no) in hits {
+        if !seen.insert((w.clone(), *no)) {
+            continue;
+        }
+        n += 1;
+        if lines.len() < cap {
+            lines.push(format!("- {w} (一覧の {no} 行目)"));
+        }
+    }
+    if n > lines.len() {
+        lines.push(format!("- ほか {} 件", n - lines.len()));
+    }
+    lines.join("\n")
+}
+
+/// 文の印の鍵 (CRLF を LF にし、末尾の空白・タブ・CR・LF を外した文の SHA-256)
+fn text_key(t: &str) -> String {
+    let t = t.replace("\r\n", "\n");
+    let t = t.trim_end_matches([' ', '\t', '\r', '\n']);
+    hex(&Sha256::digest(t.as_bytes()))
+}
+
+/// ファイルの印の鍵 (バイトのままの SHA-256)
+fn file_key(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(hex(&Sha256::digest(&bytes)))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// RFC 3986 の unreserved のほかを %XX にする (バイトごと)
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// git の remote の URL の欄 (bash の url_parse の url_host・url_path・url_slug・url_ssh・url_scheme)
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Url {
+    host: String,
+    path: String,
+    slug: String,
+    ssh: bool,
+    scheme: String,
+}
+
+/// git の remote の URL を分ける。手元の path・file:// は None
+fn url_parse(u: &str, win: bool) -> Option<Url> {
+    if u.is_empty()
+        || u.starts_with("file://")
+        || u.starts_with('/')
+        || u.starts_with("./")
+        || u.starts_with("../")
+        || u.starts_with('~')
+    {
+        return None;
+    }
+    // Windows の手元の path (C:\…・C:/…・\\server\…) も届かない
+    if win {
+        let b = u.as_bytes();
+        if u.starts_with('\\')
+            || (b.len() >= 3
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'/' | b'\\'))
+        {
+            return None;
+        }
+    }
+    let mut ssh = false;
+    let mut scheme = "https".to_string();
+    let (host, mut rest): (String, String) = if let Some((sch, after)) = u.split_once("://") {
+        match sch {
+            "ssh" | "git+ssh" | "ssh+git" => ssh = true,
+            "http" => scheme = "http".to_string(),
+            _ => {}
+        }
+        let hostpart = after.split('/').next().unwrap_or(after);
+        let hostpart = hostpart.rsplit('@').next().unwrap_or(hostpart);
+        let host = hostpart.split(':').next().unwrap_or(hostpart).to_string();
+        let rest = after.split_once('/').map_or(after, |(_, r)| r).to_string();
+        (host, rest)
+    } else {
+        // ^([^@/:]+@)?([^/:]+):(.*)$
+        let (user_and_host, rest) = u.split_once(':')?;
+        let host = match user_and_host.split_once('@') {
+            Some((user, h)) => {
+                if user.is_empty() || user.contains('/') || h.contains(['@', '/']) {
+                    return None;
+                }
+                h
+            }
+            None => user_and_host,
+        };
+        if host.is_empty() || host.contains('/') {
+            return None;
+        }
+        ssh = true;
+        (host.to_string(), rest.to_string())
+    };
+    if let Some(r) = rest.strip_suffix('/') {
+        rest = r.to_string();
+    }
+    if let Some(r) = rest.strip_suffix(".git") {
+        rest = r.to_string();
+    }
+    if let Some(r) = rest.strip_prefix('/') {
+        rest = r.to_string();
+    }
+    let (head, name) = rest.rsplit_once('/')?;
+    let owner = head.rsplit('/').next().unwrap_or(head);
+    if owner.is_empty() || name.is_empty() {
+        return None;
+    }
+    let host = host.to_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(Url {
+        host,
+        slug: format!("{owner}/{name}"),
+        path: rest,
+        ssh,
+        scheme,
+    })
+}
+
+/// `(^|[^[:alnum:]_.-])git[[:space:]]+([^;&|\n]*[[:space:]])?push([[:space:]]|$)` (git … push を 1 行の中で探す)
+fn has_git_push(cmd: &str) -> bool {
+    super::xref::has_git_push(cmd)
+}
+
+/// `(^|[^[:alnum:]_.-])(gh[[:space:]]+(pr|issue|release|api|repo)|glab[[:space:]]+(mr|issue))([[:space:]]|$)`
+fn has_publish(cmd: &str) -> bool {
+    let c: Vec<char> = cmd.chars().collect();
+    let n = c.len();
+    let space = |x: char| matches!(x, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
+    let at = |i: usize, s: &str| -> bool {
+        let w: Vec<char> = s.chars().collect();
+        i + w.len() <= n && c[i..i + w.len()] == w[..]
+    };
+    for i in 0..n {
+        if i > 0 && (c[i - 1].is_alphanumeric() || matches!(c[i - 1], '_' | '.' | '-')) {
+            continue;
+        }
+        let (tool, subs): (&str, &[&str]) = if at(i, "glab") {
+            ("glab", &["mr", "issue"])
+        } else if at(i, "gh") {
+            ("gh", &["pr", "issue", "release", "api", "repo"])
+        } else {
+            continue;
+        };
+        let mut q = i + tool.chars().count();
+        if q >= n || !space(c[q]) {
+            continue;
+        }
+        while q < n && space(c[q]) {
+            q += 1;
+        }
+        for s in subs {
+            let e = q + s.len();
+            if at(q, s) && (e == n || space(c[e])) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 通す口 allow がコマンドの文字にあるか (bash の形の `PJP_PUBLIC_VOCAB=allow`・PowerShell の `$env:PJP_PUBLIC_VOCAB = 'allow'`)
+fn allow_in_text(cmd: &str, lang: Lang) -> bool {
+    if cmd.contains("PJP_PUBLIC_VOCAB=allow") {
+        return true;
+    }
+    if lang != Lang::PowerShell {
+        return false;
+    }
+    let name = "PJP_PUBLIC_VOCAB";
+    let mut from = 0;
+    while let Some(i) = cmd[from..].find(name) {
+        let rest = cmd[from + i + name.len()..].trim_start_matches([' ', '\t']);
+        if let Some(v) = rest.strip_prefix('=') {
+            let v = v
+                .trim_start_matches([' ', '\t'])
+                .trim_start_matches(['\'', '"']);
+            if v.starts_with("allow") {
+                return true;
+            }
+        }
+        from += i + name.len();
+    }
+    false
+}
+
+/// 印の 1 つ (`<種類> <鍵>`)
+type MarkKey = String;
+
+struct Vocab<'a> {
+    w: World<'a>,
+    lang: Lang,
+    hit_sections: Vec<String>,
+    block_sections: Vec<String>,
+    need_sections: Vec<String>,
+    fixes: Vec<String>,
+    s1_skipped: bool,
+    vis_seen: HashMap<String, (String, String, String)>,
+    pending_msgs: Vec<String>,
+    pending_n: usize,
+    amend_head: bool,
+    inh_mode: Mode,
+    inh_repo: String,
+    inh_host: String,
+    inh_glhost: String,
+    next_dir: String,
+    out_text: String,
+    out_known: bool,
+    last_out: String,
+    last_known: bool,
+    deny_looked: bool,
+    deny_list: Option<PathBuf>,
+    deny_tried: Vec<String>,
+    patterns: Vec<Pattern>,
+    marks: Option<HashSet<MarkKey>>,
+    marks_bad: bool,
+    tools: HashMap<&'static str, Option<PathBuf>>,
+}
+
+impl<'a> Vocab<'a> {
+    fn new(sys: &'a dyn Sys, cwd: &str, lang: Lang) -> Self {
+        let w = World::new(sys, cwd);
+        Vocab {
+            inh_repo: sys.env("GH_REPO").unwrap_or_default(),
+            inh_host: sys.env("GH_HOST").unwrap_or_default(),
+            inh_glhost: sys.env("GITLAB_HOST").unwrap_or_default(),
+            w,
+            lang,
+            hit_sections: Vec::new(),
+            block_sections: Vec::new(),
+            need_sections: Vec::new(),
+            fixes: Vec::new(),
+            s1_skipped: false,
+            vis_seen: HashMap::new(),
+            pending_msgs: Vec::new(),
+            pending_n: 0,
+            amend_head: false,
+            inh_mode: Mode::None,
+            next_dir: String::new(),
+            out_text: String::new(),
+            out_known: false,
+            last_out: String::new(),
+            last_known: false,
+            deny_looked: false,
+            deny_list: None,
+            deny_tried: Vec::new(),
+            patterns: Vec::new(),
+            marks: None,
+            marks_bad: false,
+            tools: HashMap::new(),
+        }
+    }
+
+    fn tool(&mut self, name: &'static str) -> Option<PathBuf> {
+        let sys = self.w.sys;
+        self.tools
+            .entry(name)
+            .or_insert_with(|| sys.which(name))
+            .clone()
+    }
+
+    fn add_fix(&mut self, f: &str) {
+        if !self.fixes.iter().any(|x| x == f) {
+            self.fixes.push(f.to_string());
+        }
+    }
+
+    fn has_fix(&self, f: &str) -> bool {
+        self.fixes.iter().any(|x| x == f)
+    }
+
+    /// 外のコマンドを流す (10 秒で切る)。(終わり方、stdout の行、全部の行)
+    fn run_tool(
+        &mut self,
+        prog: PathBuf,
+        args: &[&str],
+        dir: &str,
+    ) -> (Exit, Vec<String>, Vec<String>) {
+        let run_dir = if Path::new(dir).is_dir() {
+            dir.to_string()
+        } else {
+            self.w.cwd.clone()
+        };
+        let mut spec = CommandSpec::new(prog)
+            .current_dir(run_dir)
+            .timeout(Duration::from_secs(10))
+            .stdout_only();
+        for a in args {
+            spec = spec.arg(a);
+        }
+        let mut all: Vec<String> = Vec::new();
+        let r = self.w.sys.run(&spec, &mut |l| all.push(l.to_string()));
+        (r.exit, r.output, all)
+    }
+
+    // --- 禁止語の一覧・印
+
+    /// 一覧の置き場を決めて読む (PJP_PUBLIC_VOCAB_DENY → DOTFILES_PRIVATE_DIR → ghq root → ~/ghq)
+    fn find_deny_list(&mut self) {
+        if self.deny_looked {
+            return;
+        }
+        self.deny_looked = true;
+        let sys = self.w.sys;
+        let rel = "github.com/pollenjp/dotfiles-private/public-vocab/deny.txt";
+        let mut cands: Vec<String> = Vec::new();
+        if let Some(v) = sys.env("PJP_PUBLIC_VOCAB_DENY") {
+            if !v.is_empty() {
+                cands.push(v);
+            }
+        } else {
+            if let Some(d) = sys.env("DOTFILES_PRIVATE_DIR").filter(|d| !d.is_empty()) {
+                let d = d.strip_suffix('/').unwrap_or(&d);
+                cands.push(format!("{d}/public-vocab/deny.txt"));
+            }
+            if let Some(ghq) = self.tool("ghq") {
+                let cwd = self.w.cwd.clone();
+                let (exit, out, _) = self.run_tool(ghq, &["root"], &cwd);
+                let root = out.join("\n").trim_end_matches('\n').to_string();
+                if exit == Exit::Code(0) && !root.is_empty() {
+                    let root = root.strip_suffix('/').unwrap_or(&root);
+                    cands.push(format!("{root}/{rel}"));
+                }
+            }
+            cands.push(format!("{}/ghq/{rel}", self.w.home));
+        }
+        for c in cands {
+            if self.deny_tried.contains(&c) {
+                continue;
+            }
+            self.deny_tried.push(c.clone());
+            let p = PathBuf::from(&c);
+            if p.is_file()
+                && let Some(pats) = load_patterns(&p)
+            {
+                self.deny_list = Some(p);
+                self.patterns = pats;
+                break;
+            }
+        }
+    }
+
+    fn deny_text(&self) -> String {
+        self.deny_list
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    fn tried_text(&self) -> String {
+        if self.deny_tried.is_empty() {
+            "なし".to_string()
+        } else {
+            self.deny_tried.join("・")
+        }
+    }
+
+    fn marks_file(&self) -> PathBuf {
+        let base = self
+            .w
+            .sys
+            .env("XDG_STATE_HOME")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{}/.local/state", self.w.home));
+        PathBuf::from(format!("{base}/pjp-public-vocab/marks"))
+    }
+
+    fn load_marks(&mut self) {
+        if self.marks.is_some() {
+            return;
+        }
+        let mut set = HashSet::new();
+        let f = self.marks_file();
+        if f.exists() {
+            match std::fs::read(&f) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    for line in text.split('\n') {
+                        let mut fields = line.split(' ').filter(|s| !s.is_empty());
+                        if let (Some(k), Some(h)) = (fields.next(), fields.next()) {
+                            set.insert(format!("{k} {h}"));
+                        }
+                    }
+                }
+                Err(_) => self.marks_bad = true,
+            }
+        }
+        self.marks = Some(set);
+    }
+
+    fn marked(&mut self, key: &str) -> bool {
+        self.load_marks();
+        self.marks.as_ref().is_some_and(|m| m.contains(key))
+    }
+
+    // --- 1 段目
+
+    /// git log の出力 (commit の message・差分) の行。git が落ちたら None
+    fn log_lines(&mut self, dir: &str, shas: &[String]) -> Option<Vec<String>> {
+        let gopts = vec!["-c".to_string(), "core.quotePath=false".to_string()];
+        let mut all = Vec::new();
+        for chunk in shas.chunks(CHUNK) {
+            let mut args: Vec<&str> = vec![
+                "log",
+                "--no-walk=unsorted",
+                "-p",
+                "-M",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-relative",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--format=%x1e%H%n%B%x1f",
+            ];
+            args.extend(chunk.iter().map(String::as_str));
+            args.push("--");
+            let (ok, out) = self.w.git(dir, &gopts, &args);
+            if !ok {
+                return None;
+            }
+            if !out.is_empty() {
+                all.extend(out.split('\n').map(str::to_string));
+            }
+        }
+        Some(all)
+    }
+
+    /// job の出すものに 1 段目を流す。(当たり、流せなかったわけ)
+    fn run_stage1(&mut self, job: &Job) -> (Vec<(String, usize)>, Option<String>) {
+        let mut out = Vec::new();
+        let mut fail = None;
+        self.find_deny_list();
+        if self.deny_list.is_none() {
+            self.s1_skipped = true;
+            return (out, fail);
+        }
+        if self.patterns.is_empty() {
+            return (out, fail);
+        }
+        if !job.commits.is_empty() {
+            match self.log_lines(&job.dir, &job.commits) {
+                Some(lines) => out.extend(scan_log(&self.patterns, &lines)),
+                None => fail = Some("押す commit の差分を読めない (git log が落ちた)".to_string()),
+            }
+        }
+        for m in &job.pending {
+            out.extend(scan_text(
+                &self.patterns,
+                "これから作る commit の message",
+                m.as_bytes(),
+            ));
+        }
+        for (label, t) in job.texts.iter().chain(job.names.iter()) {
+            out.extend(scan_text(&self.patterns, label, t.as_bytes()));
+        }
+        for (label, f) in &job.files {
+            let p = Path::new(f);
+            if !p.is_file() {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(p) else {
+                continue;
+            };
+            let mut buf = Vec::new();
+            use std::io::Read;
+            if file.take(FILE_SCAN).read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            buf.retain(|&b| b != 0);
+            out.extend(scan_text(&self.patterns, label, &buf));
+        }
+        (out, fail)
+    }
+
+    /// 「<40 桁> <件名>」の組
+    fn commit_subjects(&mut self, dir: &str, shas: &[String]) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for chunk in shas.chunks(CHUNK) {
+            let mut args: Vec<&str> = vec!["log", "--no-walk=unsorted", "--format=%H %s"];
+            args.extend(chunk.iter().map(String::as_str));
+            args.push("--");
+            for line in self.w.git_lines(dir, &[], &args) {
+                if line.is_empty() {
+                    continue;
+                }
+                let (sha, subj) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                out.push((sha.to_string(), subj.to_string()));
+            }
+        }
+        out
+    }
+
+    /// 印の無い出すものを「- …」の行にする (commit は 10 個まで)
+    fn need_lines(&mut self, job: &Job) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        let todo: Vec<String> = job
+            .commits
+            .iter()
+            .filter(|s| !self.marked(&format!("commit {s}")))
+            .cloned()
+            .collect();
+        if !todo.is_empty() {
+            let shown: Vec<String> = todo.iter().take(10).cloned().collect();
+            for (sha, subj) in self.commit_subjects(&job.dir, &shown) {
+                let short: String = sha.chars().take(7).collect();
+                lines.push(format!("- commit {short}「{subj}」"));
+            }
+            if todo.len() > 10 {
+                lines.push(format!("- ほか {} 個の commit", todo.len() - 10));
+            }
+        }
+        if job.pending_n > 0 {
+            lines.push("- これから作る commit (同じコマンドで作る commit はまだ無いので、検査も印もできない。commit と push を分けて打つ)".to_string());
+            self.add_fix("pending");
+        }
+        for (label, t) in &job.texts {
+            let k = text_key(t);
+            if !self.marked(&format!("text {k}")) {
+                lines.push(format!("- {label} (印の鍵 text:{})", &k[..12]));
+                self.add_fix("text");
+            }
+        }
+        for (label, f) in &job.files {
+            let p = Path::new(f);
+            match (p.is_file(), file_key(p)) {
+                (true, Some(k)) => {
+                    if !self.marked(&format!("file {k}")) {
+                        lines.push(format!("- {label} (印の鍵 file:{})", &k[..12]));
+                    }
+                }
+                _ => lines.push(format!("- {label} (ファイルを読めない)")),
+            }
+        }
+        for s in &job.special {
+            lines.push(format!("- {s}"));
+        }
+        lines.join("\n")
+    }
+
+    /// job の出すものを、行き先が public (か公開範囲を引けない) なら 1 段目と印で確かめ、止める理由の節を足す
+    fn check_job(&mut self, job: &Job, mode: Mode) {
+        if job.is_empty() || mode == Mode::Allow {
+            return;
+        }
+        let (vis, vis_name, why) = match &job.dest {
+            Dest::Github(target) => self.visibility(&job.dir, target),
+            Dest::Gitlab(host, path, scheme) => self.gl_visibility(host, path, scheme),
+            Dest::Public(name) => ("PUBLIC".to_string(), name.clone(), String::new()),
+            Dest::None => return,
+        };
+        if vis == "PRIVATE" || vis == "INTERNAL" {
+            return;
+        }
+        let name = if !vis_name.is_empty() {
+            vis_name
+        } else if !job.hint.is_empty() {
+            job.hint.clone()
+        } else {
+            "この dir の repo".to_string()
+        };
+        let desc = if vis == "PUBLIC" {
+            "public な repo".to_string()
+        } else {
+            format!("公開範囲を確かめられない: {why}")
+        };
+        let head = format!("{} → {name} ({desc}):", job.label);
+        if job.over {
+            self.block_sections.push(format!(
+                "{head}\n- 押す commit が 1000 個を超える (1 段目も 2 段目も流しきれない)"
+            ));
+            self.add_fix("over");
+            return;
+        }
+        let (hits, fail) = self.run_stage1(job);
+        if let Some(f) = fail {
+            self.block_sections.push(format!("{head}\n- {f}"));
+            self.add_fix("s1fail");
+        }
+        if !hits.is_empty() {
+            self.hit_sections
+                .push(format!("{head}\n{}", hit_lines(&hits, 20)));
+        }
+        if mode == Mode::Skip {
+            return;
+        }
+        let need = self.need_lines(job);
+        if !need.is_empty() {
+            self.need_sections.push(format!("{head}\n{need}"));
+        }
+    }
+
+    // --- 公開範囲
+
+    /// dir の repo の remote の owner/repo
+    fn remote_slugs(&mut self, dir: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for r in self.w.git_lines(dir, &[], &["remote"]) {
+            if r.is_empty() {
+                continue;
+            }
+            let (ok, u) = self.w.git(dir, &[], &["remote", "get-url", &r]);
+            if ok && let Some(p) = url_parse(&u, self.w.win) {
+                out.push(p.slug);
+            }
+        }
+        out
+    }
+
+    fn first_slug(&mut self, dir: &str) -> String {
+        self.remote_slugs(dir)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// GitHub の公開範囲を (PUBLIC・PRIVATE・INTERNAL か空、owner/repo、引けなかったわけ) で返す。同じ repo は 1 回の実行で 1 回だけ引く
+    fn visibility(&mut self, dir: &str, target: &str) -> (String, String, String) {
+        let key = if target.is_empty() {
+            format!("dir:{dir}")
+        } else {
+            target.to_string()
+        };
+        if let Some(v) = self.vis_seen.get(&key) {
+            return v.clone();
+        }
+        let result = self.lookup_visibility(dir, target);
+        self.vis_seen.insert(key, result.clone());
+        result
+    }
+
+    fn lookup_visibility(&mut self, dir: &str, target: &str) -> (String, String, String) {
+        let Some(gh) = self.tool("gh") else {
+            return (
+                String::new(),
+                String::new(),
+                "gh が見つからない".to_string(),
+            );
+        };
+        if target.is_empty() && dir.starts_with(FOREIGN) {
+            return (
+                String::new(),
+                String::new(),
+                "WSL の中の repo は Windows の hook から確かめられない".to_string(),
+            );
+        }
+        let mut args: Vec<&str> = vec!["repo", "view"];
+        if !target.is_empty() {
+            args.push(target);
+        }
+        args.extend(["--json", "nameWithOwner,visibility"]);
+        let (exit, output, all) = self.run_tool(gh, &args, dir);
+        match exit {
+            Exit::TimedOut => (
+                String::new(),
+                String::new(),
+                "gh が 10 秒で返らなかった".to_string(),
+            ),
+            Exit::Code(0) => {
+                let v: Option<Value> = serde_json::from_str(output.join("\n").trim()).ok();
+                let vis = v
+                    .as_ref()
+                    .and_then(|v| v.get("visibility"))
+                    .and_then(Value::as_str)
+                    .map(str::to_ascii_uppercase)
+                    .unwrap_or_default();
+                let name = v
+                    .as_ref()
+                    .and_then(|v| v.get("nameWithOwner"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let why = if vis.is_empty() {
+                    "gh の出力を読めない".to_string()
+                } else {
+                    String::new()
+                };
+                (vis, name, why)
+            }
+            other => (
+                String::new(),
+                String::new(),
+                fail_why("gh", &other, &output, &all),
+            ),
+        }
+    }
+
+    /// GitLab の project を資格情報なしで引く。200 なら PUBLIC、401・403・404 なら PRIVATE (public でない)、ほかは空とわけ
+    fn gl_visibility(&mut self, host: &str, path: &str, scheme: &str) -> (String, String, String) {
+        let key = format!("gl:{host}/{path}");
+        if let Some(v) = self.vis_seen.get(&key) {
+            return v.clone();
+        }
+        let result = match self.tool("curl") {
+            None => (
+                String::new(),
+                path.to_string(),
+                "curl が見つからない".to_string(),
+            ),
+            Some(curl) => {
+                let url = format!("{scheme}://{host}/api/v4/projects/{}", urlencode(path));
+                let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+                let cwd = self.w.cwd.clone();
+                let (exit, output, all) = self.run_tool(
+                    curl,
+                    &[
+                        "-q",
+                        "-sS",
+                        "-o",
+                        null,
+                        "-w",
+                        "%{http_code}",
+                        "--max-time",
+                        "10",
+                        url.as_str(),
+                    ],
+                    &cwd,
+                );
+                let code = output.join("\n");
+                match exit {
+                    Exit::Code(0) => match code.trim() {
+                        "200" => ("PUBLIC".to_string(), path.to_string(), String::new()),
+                        "401" | "403" | "404" => {
+                            ("PRIVATE".to_string(), path.to_string(), String::new())
+                        }
+                        c => (
+                            String::new(),
+                            path.to_string(),
+                            format!("GitLab の API が HTTP {c} を返した"),
+                        ),
+                    },
+                    Exit::TimedOut => (
+                        String::new(),
+                        path.to_string(),
+                        "curl が 10 秒で返らなかった".to_string(),
+                    ),
+                    other => (
+                        String::new(),
+                        path.to_string(),
+                        fail_why("curl", &other, &output, &all),
+                    ),
+                }
+            }
+        };
+        self.vis_seen.insert(key, result.clone());
+        result
+    }
+
+    /// ssh の別名の本当の host 名 (ssh -G の hostname)。引けなければそのまま
+    fn ssh_host(&mut self, h: &str) -> String {
+        if let Some(ssh) = self.tool("ssh") {
+            let cwd = self.w.cwd.clone();
+            let (exit, output, _) = self.run_tool(ssh, &["-G", h], &cwd);
+            if exit == Exit::Code(0) {
+                for line in output {
+                    if let Some(v) = line.strip_prefix("hostname ") {
+                        return v.to_string();
+                    }
+                }
+            }
+        }
+        h.to_string()
+    }
+
+    /// 行き先の種類 (github・gitlab・空) と、別名を解いた host
+    fn classify(&mut self, host: &str, ssh: bool) -> (String, String) {
+        let mut h = host.to_lowercase();
+        if ssh && h != "github.com" && h != "ssh.github.com" && !h.contains("gitlab") {
+            h = self.ssh_host(&h).to_lowercase();
+        }
+        match h.as_str() {
+            "github.com" | "www.github.com" | "ssh.github.com" => {
+                ("github".to_string(), "github.com".to_string())
+            }
+            _ if h.contains("gitlab") => ("gitlab".to_string(), h),
+            _ => (String::new(), h),
+        }
+    }
+
+    // --- gh
+
+    /// gh の -R・GH_REPO の値から (名前の目安、公開範囲を引く repo)
+    fn gh_target(v: &str, env_host: &str) -> (String, String) {
+        let v = v.strip_suffix('/').unwrap_or(v);
+        let (host, slug) = if v.matches('/').count() >= 2 {
+            let (h, s) = v.split_once('/').unwrap();
+            (h.to_string(), s.to_string())
+        } else {
+            let h = if env_host.is_empty() {
+                "github.com"
+            } else {
+                env_host
+            };
+            (h.to_string(), v.to_string())
+        };
+        (slug.clone(), format!("{}/{slug}", host.to_lowercase()))
+    }
+
+    /// gh repo set-default が書く remote.<名前>.gh-resolved
+    fn gh_default(&mut self, dir: &str) -> Option<(String, String)> {
+        for line in self.w.git_lines(
+            dir,
+            &[],
+            &["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+        ) {
+            let line = line.trim_start();
+            let (key, val) = match line.split_once([' ', '\t']) {
+                Some((k, v)) => (k, v.trim()),
+                None => (line, ""),
+            };
+            let name = key.strip_prefix("remote.").unwrap_or(key);
+            let name = name.strip_suffix(".gh-resolved").unwrap_or(name);
+            let (ok, u) = self.w.git(dir, &[], &["remote", "get-url", name]);
+            let u = if ok { u } else { String::new() };
+            if val == "base" {
+                let Some(p) = url_parse(&u, self.w.win) else {
+                    continue;
+                };
+                return Some((p.slug.clone(), format!("{}/{}", p.host, p.slug)));
+            } else if val.contains('/') {
+                let host =
+                    url_parse(&u, self.w.win).map_or_else(|| "github.com".to_string(), |p| p.host);
+                return Some((val.to_string(), format!("{host}/{val}")));
+            }
+        }
+        None
+    }
+
+    /// gh のコマンドの行き先 (引数の URL → -R → GH_REPO → gh repo set-default → dir の repo)
+    fn gh_dest(
+        &mut self,
+        job: &mut Job,
+        dir: &str,
+        arg: Option<(String, String)>,
+        repo_flag: &str,
+        l: &Local,
+    ) {
+        job.dir = dir.to_string();
+        let (hint, target) = if let Some((host, repo)) = arg {
+            (repo.clone(), format!("{host}/{repo}"))
+        } else if !repo_flag.is_empty() {
+            Self::gh_target(repo_flag, &l.env_host)
+        } else if !l.env_repo.is_empty() {
+            Self::gh_target(&l.env_repo, &l.env_host)
+        } else if let Some(v) = self.gh_default(dir) {
+            v
+        } else {
+            (self.first_slug(dir), String::new())
+        };
+        job.hint = hint;
+        job.dest = Dest::Github(target);
+    }
+
+    /// 本文のファイル (- は stdin) を読んで足す。読めなければ、印を付けられないものとして足す
+    fn add_body(&mut self, job: &mut Job, label: &str, dir: &str, f: &str, l: &Local) {
+        if f == "-" || f == "/dev/stdin" {
+            if l.in_known {
+                job.texts.push((label.to_string(), l.in_text.clone()));
+            } else {
+                job.special.push(format!(
+                    "{label} (stdin の中身を読めないので、印を確かめられない。ファイルに書いて渡す)"
+                ));
+            }
+        } else if let Some(t) = self.w.read_file(dir, f) {
+            job.texts.push((label.to_string(), t));
+        } else {
+            job.special.push(format!(
+                "{label} (ファイル {f} を読めないので、印を確かめられない)"
+            ));
+        }
+    }
+
+    /// gh pr|issue のタイトル・本文 (読み方は xref-guard の gh_cmd と同じ)
+    fn gh_texts(&mut self, dir: &str, args: &[String], l: &Local) {
+        let kind = format!(
+            "{} {}",
+            args.first().map_or("", String::as_str),
+            args.get(1).map_or("", String::as_str)
+        );
+        let mut head_t = "タイトル";
+        let mut head_b = "本文";
+        let (vshort, vlong): (&str, &[&str]) = match kind.as_str() {
+            "pr create" => (
+                "tbFRBHalmprT",
+                &[
+                    "title",
+                    "body",
+                    "body-file",
+                    "repo",
+                    "base",
+                    "head",
+                    "assignee",
+                    "label",
+                    "milestone",
+                    "project",
+                    "reviewer",
+                    "template",
+                    "recover",
+                ],
+            ),
+            "pr edit" => (
+                "tbFRBm",
+                &[
+                    "title",
+                    "body",
+                    "body-file",
+                    "repo",
+                    "base",
+                    "milestone",
+                    "add-assignee",
+                    "remove-assignee",
+                    "add-label",
+                    "remove-label",
+                    "add-project",
+                    "remove-project",
+                    "add-reviewer",
+                    "remove-reviewer",
+                ],
+            ),
+            "pr comment" | "issue comment" => {
+                head_b = "コメント";
+                ("bFR", &["body", "body-file", "repo"])
+            }
+            "pr review" => {
+                head_b = "review の本文";
+                ("bFR", &["body", "body-file", "repo"])
+            }
+            "pr merge" => {
+                head_t = "merge の commit の件名";
+                head_b = "merge の commit の本文";
+                (
+                    "tbFRA",
+                    &[
+                        "subject",
+                        "body",
+                        "body-file",
+                        "repo",
+                        "match-head-commit",
+                        "author-email",
+                    ],
+                )
+            }
+            "issue create" => (
+                "tbFRalmpT",
+                &[
+                    "title",
+                    "body",
+                    "body-file",
+                    "repo",
+                    "assignee",
+                    "label",
+                    "milestone",
+                    "project",
+                    "template",
+                    "recover",
+                ],
+            ),
+            "issue edit" => (
+                "tbFRm",
+                &[
+                    "title",
+                    "body",
+                    "body-file",
+                    "repo",
+                    "milestone",
+                    "add-assignee",
+                    "remove-assignee",
+                    "add-label",
+                    "remove-label",
+                    "add-project",
+                    "remove-project",
+                ],
+            ),
+            _ => return,
+        };
+        let a: Vec<String> = args.iter().skip(2).cloned().collect();
+        let mut title: Option<String> = None;
+        let mut body: Option<String> = None;
+        let mut body_file: Option<String> = None;
+        let mut repo_flag = String::new();
+        let mut arg_repo: Option<(String, String)> = None;
+        let mut flag = |name: &str, v: String| match name {
+            "t" | "title" | "subject" => title = Some(v),
+            "b" | "body" => body = Some(v),
+            "F" | "body-file" => body_file = Some(v),
+            "R" | "repo" => repo_flag = v,
+            _ => {}
+        };
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            if x == "--" {
+                break;
+            } else if let Some(rest) = x.strip_prefix("--") {
+                if let Some((n, v)) = rest.split_once('=') {
+                    flag(n, v.to_string());
+                } else if vlong.contains(&rest) {
+                    flag(rest, a.get(i + 1).cloned().unwrap_or_default());
+                    i += 1;
+                }
+            } else if x.len() >= 2 && x.starts_with('-') {
+                let cs: Vec<char> = x.chars().collect();
+                for k in 1..cs.len() {
+                    let c = cs[k];
+                    if !vshort.contains(c) {
+                        continue;
+                    }
+                    let mut v: String = cs[k + 1..].iter().collect();
+                    if v.is_empty() {
+                        v = a.get(i + 1).cloned().unwrap_or_default();
+                        i += 1;
+                    }
+                    let v = v.strip_prefix('=').map(str::to_string).unwrap_or(v);
+                    flag(&c.to_string(), v);
+                    break;
+                }
+            } else if let Some(p) = pr_url(x) {
+                arg_repo = Some(p);
+            }
+            i += 1;
+        }
+        let mut job = Job::new(&format!("gh {kind}"), dir);
+        self.gh_dest(&mut job, dir, arg_repo, &repo_flag, l);
+        if let Some(t) = title {
+            job.texts
+                .push((head_t.to_string(), self.w.expand_value(dir, &t)));
+        }
+        if let Some(b) = body {
+            job.texts
+                .push((head_b.to_string(), self.w.expand_value(dir, &b)));
+        }
+        if let Some(f) = body_file {
+            self.add_body(&mut job, head_b, dir, &f, l);
+        }
+        self.check_job(&job, l.mode);
+    }
+
+    /// gh release create・edit・upload のタイトル・notes・asset
+    fn gh_release(&mut self, dir: &str, args: &[String], l: &Local) {
+        let sub = args.get(1).cloned().unwrap_or_default();
+        let vlong = [
+            "title",
+            "notes",
+            "notes-file",
+            "repo",
+            "target",
+            "discussion-category",
+            "notes-start-tag",
+            "tag",
+        ];
+        let a: Vec<String> = args.iter().skip(2).cloned().collect();
+        let (mut title, mut notes, mut nfile) = (None, None, None);
+        let mut repo_flag = String::new();
+        let mut pos: Vec<String> = Vec::new();
+        let mut set = |name: &str, v: String| match name {
+            "title" | "t" => title = Some(v),
+            "notes" | "n" => notes = Some(v),
+            "notes-file" | "F" => nfile = Some(v),
+            "repo" | "R" => repo_flag = v,
+            _ => {}
+        };
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            if x == "--" {
+                pos.extend(a[i + 1..].iter().cloned());
+                break;
+            } else if let Some(rest) = x.strip_prefix("--") {
+                if let Some((n, v)) = rest.split_once('=') {
+                    set(n, v.to_string());
+                } else if vlong.contains(&rest) {
+                    set(rest, a.get(i + 1).cloned().unwrap_or_default());
+                    i += 1;
+                }
+            } else if x.len() >= 2 && x.starts_with('-') {
+                let c = x.chars().nth(1).unwrap_or(' ');
+                if "tnFR".contains(c) {
+                    let mut v: String = x.chars().skip(2).collect();
+                    if v.is_empty() {
+                        v = a.get(i + 1).cloned().unwrap_or_default();
+                        i += 1;
+                    }
+                    let v = v.strip_prefix('=').map(str::to_string).unwrap_or(v);
+                    set(&c.to_string(), v);
+                }
+            } else {
+                pos.push(x.to_string());
+            }
+            i += 1;
+        }
+        let mut job = Job::new(&format!("gh release {sub}"), dir);
+        self.gh_dest(&mut job, dir, None, &repo_flag, l);
+        if let Some(t) = title {
+            job.texts.push((
+                "release のタイトル".to_string(),
+                self.w.expand_value(dir, &t),
+            ));
+        }
+        if let Some(n) = notes {
+            job.texts
+                .push(("notes".to_string(), self.w.expand_value(dir, &n)));
+        }
+        if let Some(f) = nfile {
+            self.add_body(&mut job, "notes", dir, &f, l);
+        }
+        if sub != "edit" {
+            for (n, x) in pos.iter().skip(1).enumerate() {
+                let n = n + 1;
+                let mut f = self.w.abs_path(dir, x, false);
+                let mut label = String::new();
+                if !Path::new(&f).exists()
+                    && let Some((p, lab)) = x.split_once('#')
+                {
+                    label = lab.to_string();
+                    f = self.w.abs_path(dir, p, false);
+                }
+                let base = f.rsplit('/').next().unwrap_or(&f).to_string();
+                job.files.push((format!("asset の {n} 個目"), f));
+                let name = if label.is_empty() {
+                    base
+                } else {
+                    format!("{base} {label}")
+                };
+                job.names.push((format!("asset の {n} 個目の名前"), name));
+            }
+        }
+        self.check_job(&job, l.mode);
+    }
+
+    /// gh api (REST) で repos/<owner>/<repo>/… へ書くもの (POST・PUT・PATCH) のフィールドと --input
+    fn gh_api(&mut self, dir: &str, args: &[String], l: &Local) {
+        let a: Vec<String> = args.iter().skip(1).cloned().collect();
+        let mut method = String::new();
+        let mut endpoint = String::new();
+        let mut host = String::new();
+        let mut input: Option<String> = None;
+        let mut fields: Vec<(bool, String)> = Vec::new();
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            match x {
+                "-X" | "--method" => {
+                    method = a.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                _ if x.starts_with("--method=") => method = x["--method=".len()..].to_string(),
+                _ if x.starts_with("-X") && x.len() > 2 => method = x[2..].to_string(),
+                "-f" | "--raw-field" | "-F" | "--field" => {
+                    fields.push((
+                        x == "-F" || x == "--field",
+                        a.get(i + 1).cloned().unwrap_or_default(),
+                    ));
+                    i += 1;
+                }
+                _ if x.starts_with("--raw-field=") => {
+                    fields.push((false, x["--raw-field=".len()..].to_string()));
+                }
+                _ if x.starts_with("--field=") => {
+                    fields.push((true, x["--field=".len()..].to_string()));
+                }
+                _ if (x.starts_with("-f") || x.starts_with("-F")) && x.len() > 2 => {
+                    fields.push((x.starts_with("-F"), x[2..].to_string()));
+                }
+                "--input" => {
+                    input = Some(a.get(i + 1).cloned().unwrap_or_default());
+                    i += 1;
+                }
+                _ if x.starts_with("--input=") => input = Some(x["--input=".len()..].to_string()),
+                "--hostname" => {
+                    host = a.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                _ if x.starts_with("--hostname=") => host = x["--hostname=".len()..].to_string(),
+                "-H" | "--header" | "-q" | "--jq" | "-t" | "--template" | "--cache" | "-p"
+                | "--preview" => i += 1,
+                _ if x.starts_with('-') => {}
+                _ => {
+                    if endpoint.is_empty() {
+                        endpoint = x.to_string();
+                    }
+                }
+            }
+            i += 1;
+        }
+        if method.is_empty() {
+            method = if !fields.is_empty() || input.is_some() {
+                "POST".to_string()
+            } else {
+                "GET".to_string()
+            };
+        }
+        let method = method.to_uppercase();
+        if !matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
+            return;
+        }
+        let ep = endpoint
+            .strip_prefix("https://api.github.com/")
+            .unwrap_or(&endpoint);
+        let ep = ep.strip_prefix("https://uploads.github.com/").unwrap_or(ep);
+        let ep = ep.strip_prefix('/').unwrap_or(ep);
+        let Some(rest) = ep.strip_prefix("repos/") else {
+            return;
+        };
+        let mut parts = rest.splitn(3, '/');
+        let owner = parts.next().unwrap_or("");
+        let repo_raw = parts.next().unwrap_or("");
+        let repo: String = repo_raw
+            .chars()
+            .take_while(|c| !matches!(c, '?' | '#'))
+            .collect();
+        if owner.is_empty() || repo.is_empty() {
+            return;
+        }
+        let mut job = Job::new("gh api", dir);
+        let pair = format!("{owner}/{repo}");
+        if pair.contains('{') || pair.contains(":owner") || pair.contains(":repo") {
+            self.gh_dest(&mut job, dir, None, "", l);
+        } else {
+            job.hint = pair.clone();
+            let h = if !host.is_empty() {
+                host
+            } else if !l.env_host.is_empty() {
+                l.env_host.clone()
+            } else {
+                "github.com".to_string()
+            };
+            job.dest = Dest::Github(format!("{}/{pair}", h.to_lowercase()));
+        }
+        for (typed, kv) in fields {
+            let (k, v) = kv.split_once('=').unwrap_or((kv.as_str(), kv.as_str()));
+            if typed && let Some(p) = v.strip_prefix('@') {
+                if p == "-" {
+                    self.add_body(&mut job, &format!("フィールド {k}"), dir, "-", l);
+                } else {
+                    let f = self.w.abs_path(dir, p, false);
+                    job.files.push((format!("フィールド {k} のファイル"), f));
+                }
+            } else {
+                let t = self.w.expand_value(dir, v);
+                job.texts.push((format!("フィールド {k}"), t));
+            }
+        }
+        if let Some(f) = input {
+            if f == "-" {
+                self.add_body(&mut job, "--input (stdin)", dir, "-", l);
+            } else {
+                let p = self.w.abs_path(dir, &f, false);
+                job.files.push(("--input のファイル".to_string(), p));
+            }
+        }
+        self.check_job(&job, l.mode);
+    }
+
+    /// dir の HEAD から辿れて、どの remote-tracking ref からも辿れない commit (1000 個まで)
+    fn commits_of(&mut self, job: &mut Job, dir: &str) {
+        job.commits.clear();
+        if dir.starts_with(FOREIGN) || !Path::new(dir).is_dir() {
+            return;
+        }
+        let max = format!("--max-count={}", MAX_COMMITS + 1);
+        job.commits = self.w.git_lines(
+            dir,
+            &[],
+            &["rev-list", &max, "HEAD", "--not", "--remotes", "--"],
+        );
+        if job.commits.len() > MAX_COMMITS {
+            job.over = true;
+            job.commits.truncate(MAX_COMMITS);
+        }
+    }
+
+    /// gh repo create --public (説明・--push の commit) と gh repo edit (--visibility public・-d)
+    fn gh_repo(&mut self, dir: &str, args: &[String], l: &Local) {
+        let sub = args.get(1).cloned().unwrap_or_default();
+        let vlong = [
+            "description",
+            "source",
+            "remote",
+            "homepage",
+            "team",
+            "template",
+            "gitignore",
+            "license",
+            "visibility",
+            "add-topic",
+            "remove-topic",
+            "default-branch",
+        ];
+        let a: Vec<String> = args.iter().skip(2).cloned().collect();
+        let (mut public, mut push) = (false, false);
+        let mut src = String::new();
+        let mut desc: Option<String> = None;
+        let mut visibility = String::new();
+        let mut pos: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            match x {
+                "--public" => public = true,
+                "--push" => push = true,
+                "-d" | "--description" => {
+                    desc = Some(a.get(i + 1).cloned().unwrap_or_default());
+                    i += 1;
+                }
+                _ if x.starts_with("--description=") => {
+                    desc = Some(x["--description=".len()..].to_string());
+                }
+                "-s" | "--source" => {
+                    src = a.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                _ if x.starts_with("--source=") => src = x["--source=".len()..].to_string(),
+                "--visibility" => {
+                    visibility = a.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                _ if x.starts_with("--visibility=") => {
+                    visibility = x["--visibility=".len()..].to_string();
+                }
+                _ if x.starts_with("--") && x.contains('=') => {}
+                _ if x.starts_with("--") => {
+                    if vlong.contains(&&x[2..]) {
+                        i += 1;
+                    }
+                }
+                "-r" | "-h" | "-t" | "-p" | "-g" | "-l" => i += 1,
+                _ if x.starts_with('-') => {}
+                _ => pos.push(x.to_string()),
+            }
+            i += 1;
+        }
+        let mut job = Job::new(&format!("gh repo {sub}"), dir);
+        if sub == "create" {
+            if !public {
+                return;
+            }
+            job.dest = Dest::Public(
+                pos.first()
+                    .cloned()
+                    .unwrap_or_else(|| "新しい repo".to_string()),
+            );
+            if let Some(d) = &desc {
+                job.texts
+                    .push(("repo の説明".to_string(), self.w.expand_value(dir, d)));
+            }
+            if push {
+                let s = if src.is_empty() { "." } else { src.as_str() };
+                job.dir = self.w.abs_path(dir, s, false);
+                let d = job.dir.clone();
+                self.commits_of(&mut job, &d);
+            }
+        } else {
+            let target = pos.first().cloned().unwrap_or_default();
+            if visibility.eq_ignore_ascii_case("public") {
+                let name = if target.is_empty() {
+                    self.first_slug(dir)
+                } else {
+                    target
+                };
+                job.dest = Dest::Public(name);
+                job.special.push("repo を public にする (今までの全部の commit・issue・PR が公開される。印を付けられないので、いつも聞く)".to_string());
+            } else {
+                self.gh_dest(&mut job, dir, None, &target, l);
+            }
+            if let Some(d) = &desc {
+                job.texts
+                    .push(("repo の説明".to_string(), self.w.expand_value(dir, d)));
+            }
+        }
+        self.check_job(&job, l.mode);
+    }
+
+    fn gh_main(&mut self, dir: &str, args: &[String], l: &Local) {
+        let a0 = args.first().map_or("", String::as_str);
+        let a1 = args.get(1).map_or("", String::as_str);
+        match (a0, a1) {
+            ("pr", "create" | "edit" | "comment" | "review" | "merge")
+            | ("issue", "create" | "edit" | "comment") => self.gh_texts(dir, args, l),
+            ("release", "create" | "edit" | "upload") => self.gh_release(dir, args, l),
+            ("repo", "create" | "edit") => self.gh_repo(dir, args, l),
+            ("api", _) => self.gh_api(dir, args, l),
+            _ => {}
+        }
+    }
+
+    // --- glab
+
+    /// GitLab の行き先 (-R の URL か path (host は GITLAB_HOST か gitlab.com)、無ければ dir の origin か、最初の GitLab の remote)。決まらなければ false
+    fn gl_dest(&mut self, job: &mut Job, dir: &str, repo_flag: &str, l: &Local) -> bool {
+        job.dir = dir.to_string();
+        if !repo_flag.is_empty() {
+            let parsed = if repo_flag.contains("://")
+                || (repo_flag.contains('@') && repo_flag.contains(':'))
+            {
+                url_parse(repo_flag, self.w.win)
+            } else {
+                None
+            };
+            let (host, path, scheme) = match parsed {
+                Some(p) => (p.host, p.path, p.scheme),
+                None => {
+                    let h = l
+                        .env_glhost
+                        .split_once("://")
+                        .map_or(l.env_glhost.as_str(), |(_, r)| r);
+                    let h = h.split('/').next().unwrap_or("");
+                    let h = if h.is_empty() { "gitlab.com" } else { h };
+                    let p = repo_flag.strip_prefix('/').unwrap_or(repo_flag);
+                    let p = p.strip_suffix('/').unwrap_or(p);
+                    (h.to_lowercase(), p.to_string(), "https".to_string())
+                }
+            };
+            job.hint = path.clone();
+            job.dest = Dest::Gitlab(host, path, scheme);
+            return true;
+        }
+        let mut remotes = vec!["origin".to_string()];
+        remotes.extend(self.w.git_lines(dir, &[], &["remote"]));
+        for r in remotes {
+            let (ok, u) = self.w.git(dir, &[], &["remote", "get-url", &r]);
+            if !ok {
+                continue;
+            }
+            let Some(p) = url_parse(&u, self.w.win) else {
+                continue;
+            };
+            let (kind, host) = self.classify(&p.host, p.ssh);
+            if kind != "gitlab" {
+                continue;
+            }
+            job.hint = p.path.clone();
+            job.dest = Dest::Gitlab(host, p.path, p.scheme);
+            return true;
+        }
+        false
+    }
+
+    /// glab mr・issue のタイトル・説明・コメントと、mr create --push の commit
+    fn glab_main(&mut self, dir: &str, args: &[String], l: &Local) {
+        let kind = format!(
+            "{} {}",
+            args.first().map_or("", String::as_str),
+            args.get(1).map_or("", String::as_str)
+        );
+        let note = match kind.as_str() {
+            "mr note" | "mr comment" | "issue note" => true,
+            "mr create" | "mr update" | "issue create" | "issue update" => false,
+            _ => return,
+        };
+        let a: Vec<String> = args.iter().skip(2).cloned().collect();
+        let (mut title, mut desc, mut msg) = (None, None, None);
+        let mut repo_flag = String::new();
+        let mut push = false;
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            let next = || a.get(i + 1).cloned().unwrap_or_default();
+            match x {
+                "-t" | "--title" => {
+                    title = Some(next());
+                    i += 1;
+                }
+                _ if x.starts_with("--title=") => title = Some(x["--title=".len()..].to_string()),
+                "-d" | "--description" => {
+                    desc = Some(next());
+                    i += 1;
+                }
+                _ if x.starts_with("--description=") => {
+                    desc = Some(x["--description=".len()..].to_string());
+                }
+                "-m" | "--message" | "--milestone" => {
+                    if note && x != "--milestone" {
+                        msg = Some(next());
+                    }
+                    i += 1;
+                }
+                _ if x.starts_with("--message=") => msg = Some(x["--message=".len()..].to_string()),
+                "-R" | "--repo" => {
+                    repo_flag = next();
+                    i += 1;
+                }
+                _ if x.starts_with("--repo=") => repo_flag = x["--repo=".len()..].to_string(),
+                "--push" => push = true,
+                "-a" | "--assignee" | "-l" | "--label" | "-u" | "--unlabel" | "--reviewer"
+                | "-s" | "--source-branch" | "-b" | "--target-branch" | "-H" | "--head"
+                | "--related-issue" | "-w" | "--weight" | "--link-type" | "--linked-mr" | "-e"
+                | "--epic" => i += 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        let mut job = Job::new(&format!("glab {kind}"), dir);
+        if !self.gl_dest(&mut job, dir, &repo_flag, l) {
+            if dir.starts_with(FOREIGN) && l.mode != Mode::Allow {
+                self.block_sections.push(format!(
+                    "glab {kind} → WSL の中の repo (公開範囲を確かめられない: WSL の中の repo は Windows の hook から確かめられない):\n- 出すものを確かめられない"
+                ));
+                self.add_fix("wsl");
+            }
+            return;
+        }
+        if let Some(t) = title {
+            job.texts
+                .push(("タイトル".to_string(), self.w.expand_value(dir, &t)));
+        }
+        if let Some(d) = desc.filter(|d| d != "-") {
+            job.texts
+                .push(("説明".to_string(), self.w.expand_value(dir, &d)));
+        }
+        if let Some(m) = msg {
+            job.texts
+                .push(("コメント".to_string(), self.w.expand_value(dir, &m)));
+        }
+        if push && kind == "mr create" {
+            self.commits_of(&mut job, dir);
+        }
+        self.check_job(&job, l.mode);
+    }
+
+    // --- git
+
+    fn git_cmd(&mut self, dir: &str, args: &[String], l: &Local) {
+        let mut gdir = dir.to_string();
+        let mut gopts: Vec<String> = Vec::new();
+        let mut a: Vec<String> = args.to_vec();
+        let mut sub = String::new();
+        while let Some(first) = a.first().cloned() {
+            match first.as_str() {
+                "-C" => {
+                    let target = a.get(1).cloned().unwrap_or_default();
+                    gdir = self.w.join_dir(&gdir, &target, true);
+                    a.drain(..2.min(a.len()));
+                }
+                "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                    gopts.push(first.clone());
+                    gopts.push(a.get(1).cloned().unwrap_or_default());
+                    a.drain(..2.min(a.len()));
+                }
+                s if [
+                    "--git-dir=",
+                    "--work-tree=",
+                    "--namespace=",
+                    "--config-env=",
+                ]
+                .iter()
+                .any(|p| s.starts_with(p)) =>
+                {
+                    gopts.push(first.clone());
+                    a.remove(0);
+                }
+                s if s.starts_with('-') => {
+                    a.remove(0);
+                }
+                _ => {
+                    sub = first;
+                    a.remove(0);
+                    break;
+                }
+            }
+        }
+        // git gh <コマンド> (GitHub へ gh の資格情報で通す dotfiles の git-gh) は、後ろの語を git の語として読む
+        if sub == "gh" {
+            sub = a.first().cloned().unwrap_or_default();
+            if !a.is_empty() {
+                a.remove(0);
+            }
+        }
+        match sub.as_str() {
+            "push" => self.push_job(&gdir, &gopts, &a, l),
+            "commit" => self.commit_msg(&gdir, &a, l),
+            "merge" | "rebase" | "cherry-pick" | "revert" | "am" | "pull"
+                if !a.iter().any(|x| {
+                    matches!(
+                        x.as_str(),
+                        "-h" | "--help" | "--abort" | "--quit" | "--dry-run" | "-n"
+                    )
+                }) =>
+            {
+                self.pending_n += 1;
+            }
+            _ => {}
+        }
+    }
+
+    /// -m・--message・-F・--file の message を控え、作る commit を数える (読み方は xref-guard の commit_msg と同じ)
+    fn commit_msg(&mut self, dir: &str, a: &[String], l: &Local) {
+        if a.iter()
+            .any(|x| matches!(x.as_str(), "-h" | "--help" | "--dry-run"))
+        {
+            return;
+        }
+        self.pending_n += 1;
+        let mut msg = String::new();
+        let mut have = false;
+        let mut amend = false;
+        let mut add_msg = |this: &mut Self, kind: char, v: &str| {
+            let text = if kind == 'm' {
+                Some(this.w.expand_value(dir, v))
+            } else if v == "-" {
+                l.in_known.then(|| l.in_text.clone())
+            } else {
+                this.w.read_file(dir, v)
+            };
+            if let Some(t) = text {
+                if !msg.is_empty() {
+                    msg.push_str("\n\n");
+                }
+                msg.push_str(&t);
+                have = true;
+            }
+        };
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            match x {
+                "--" => break,
+                "--amend" => amend = true,
+                _ if x.starts_with("--message=") => add_msg(self, 'm', &x["--message=".len()..]),
+                _ if x.starts_with("--file=") => add_msg(self, 'F', &x["--file=".len()..]),
+                "--message" | "--file" | "--reuse-message" | "--reedit-message" | "--template"
+                | "--author" | "--date" | "--fixup" | "--squash" | "--trailer" => {
+                    let v = a.get(i + 1).cloned().unwrap_or_default();
+                    if x == "--message" {
+                        add_msg(self, 'm', &v);
+                    }
+                    if x == "--file" {
+                        add_msg(self, 'F', &v);
+                    }
+                    i += 1;
+                }
+                _ if x.len() >= 2 && x.starts_with('-') && !x.starts_with("--") => {
+                    let cs: Vec<char> = x.chars().collect();
+                    for k in 1..cs.len() {
+                        let c = cs[k];
+                        if !"mFcCt".contains(c) {
+                            continue;
+                        }
+                        let mut v: String = cs[k + 1..].iter().collect();
+                        if v.is_empty() {
+                            v = a.get(i + 1).cloned().unwrap_or_default();
+                            i += 1;
+                        }
+                        if c == 'm' || c == 'F' {
+                            add_msg(self, c, &v);
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if amend {
+            self.amend_head = true;
+            if !have {
+                let (ok, m) = self.w.git(dir, &[], &["log", "-1", "--format=%B", "HEAD"]);
+                if ok {
+                    msg = m;
+                    have = true;
+                }
+            }
+        }
+        if have {
+            self.pending_msgs.push(msg);
+        }
+    }
+
+    /// 押す commit と、同じコマンドで作る commit を確かめる (押す先と押す ref の決め方は xref-guard の push_job と同じ)
+    fn push_job(&mut self, dir: &str, gopts: &[String], a: &[String], l: &Local) {
+        let mut repo_opt = String::new();
+        let (mut all, mut mirror, mut tags) = (false, false, false);
+        let mut pos: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < a.len() {
+            let x = a[i].as_str();
+            match x {
+                "--" => {
+                    pos.extend(a[i + 1..].iter().cloned());
+                    break;
+                }
+                // 削除・--dry-run は commit を送らない
+                "-h" | "--help" | "-n" | "--dry-run" | "-d" | "--delete" => return,
+                "--all" | "--branches" => all = true,
+                "--mirror" => mirror = true,
+                "--tags" => tags = true,
+                _ if x.starts_with("--repo=") => repo_opt = x["--repo=".len()..].to_string(),
+                "--repo" | "-o" | "--push-option" | "--receive-pack" | "--exec" => {
+                    if x == "--repo" {
+                        repo_opt = a.get(i + 1).cloned().unwrap_or_default();
+                    }
+                    i += 1;
+                }
+                _ if x.starts_with("--") => {}
+                _ if x.starts_with('-') => {
+                    let cs: Vec<char> = x.chars().collect();
+                    for k in 1..cs.len() {
+                        let c = cs[k];
+                        if c == 'n' || c == 'd' {
+                            return;
+                        }
+                        if c == 'o' {
+                            if k + 1 >= cs.len() {
+                                i += 1;
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => pos.push(x.to_string()),
+            }
+            i += 1;
+        }
+
+        // WSL の中の repo (Windows の hook から読めない): 押す先が private と分からなければ止める
+        if dir.starts_with(FOREIGN) {
+            if l.mode == Mode::Allow {
+                return;
+            }
+            let arg = pos.first().cloned().unwrap_or(repo_opt);
+            let parsed = url_parse(&arg, false);
+            if let Some(p) = &parsed {
+                let (kind, host) = self.classify(&p.host, p.ssh);
+                let vis = match kind.as_str() {
+                    "github" => {
+                        let cwd = self.w.cwd.clone();
+                        self.visibility(&cwd, &format!("{host}/{}", p.slug)).0
+                    }
+                    "gitlab" => self.gl_visibility(&host, &p.path, &p.scheme).0,
+                    _ => return,
+                };
+                if vis == "PRIVATE" || vis == "INTERNAL" {
+                    return;
+                }
+            }
+            let name = parsed.map_or_else(|| "WSL の中の repo".to_string(), |p| p.slug);
+            self.block_sections.push(format!(
+                "git push → {name} (公開範囲を確かめられない: WSL の中の repo は Windows の hook から確かめられない):\n- 押す commit を確かめられない"
+            ));
+            self.add_fix("wsl");
+            return;
+        }
+
+        // 押す先: 引数・--repo、無ければ branch.<今>.pushRemote → remote.pushDefault → branch.<今>.remote → origin
+        let mut remote = pos
+            .first()
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(repo_opt);
+        let (ok, cur) = self
+            .w
+            .git(dir, gopts, &["symbolic-ref", "-q", "--short", "HEAD"]);
+        let cur = if ok { cur } else { String::new() };
+        if remote.is_empty() {
+            if !cur.is_empty() {
+                remote = self
+                    .w
+                    .git(
+                        dir,
+                        gopts,
+                        &["config", "--get", &format!("branch.{cur}.pushRemote")],
+                    )
+                    .1;
+            }
+            if remote.is_empty() {
+                remote = self
+                    .w
+                    .git(dir, gopts, &["config", "--get", "remote.pushDefault"])
+                    .1;
+            }
+            if remote.is_empty() && !cur.is_empty() {
+                remote = self
+                    .w
+                    .git(
+                        dir,
+                        gopts,
+                        &["config", "--get", &format!("branch.{cur}.remote")],
+                    )
+                    .1;
+            }
+            if remote.is_empty() {
+                remote = "origin".to_string();
+            }
+        }
+        let url = if !remote.contains('/')
+            && !self
+                .w
+                .git(
+                    dir,
+                    gopts,
+                    &["config", "--get", &format!("remote.{remote}.url")],
+                )
+                .1
+                .is_empty()
+        {
+            self.w
+                .git(dir, gopts, &["remote", "get-url", "--push", &remote])
+                .1
+        } else {
+            self.w
+                .git(dir, gopts, &["ls-remote", "--get-url", &remote])
+                .1
+        };
+        // 手元の path・file:// と、github.com・GitLab でない host は見ない
+        let Some(p) = url_parse(if url.is_empty() { &remote } else { &url }, self.w.win) else {
+            return;
+        };
+        let (kind, host) = self.classify(&p.host, p.ssh);
+        if kind.is_empty() {
+            return;
+        }
+
+        // 押す ref: refspec の左 (+・tag <名前>・glob も)。無ければ remote.<名前>.push、それも無ければ HEAD
+        let mut specs: Vec<String> = pos.iter().skip(1).cloned().collect();
+        let mut revs: Vec<String> = Vec::new();
+        if mirror
+            || self
+                .w
+                .git(
+                    dir,
+                    gopts,
+                    &[
+                        "config",
+                        "--type=bool",
+                        "--get",
+                        &format!("remote.{remote}.mirror"),
+                    ],
+                )
+                .1
+                == "true"
+        {
+            revs.push("--all".to_string());
+        }
+        if all {
+            revs.push("--branches".to_string());
+        }
+        if tags {
+            revs.push("--tags".to_string());
+        }
+        if specs.is_empty() && revs.is_empty() {
+            specs = self.w.git_lines(
+                dir,
+                gopts,
+                &["config", "--get-all", &format!("remote.{remote}.push")],
+            );
+            if specs.is_empty() {
+                specs = vec!["HEAD".to_string()];
+            }
+        }
+        let mut k = 0;
+        while k < specs.len() {
+            let mut src = specs[k].strip_prefix('+').unwrap_or(&specs[k]).to_string();
+            if src == "tag" {
+                src = format!("refs/tags/{}", specs.get(k + 1).map_or("", String::as_str));
+                k += 1;
+            }
+            k += 1;
+            if src.starts_with('^') {
+                continue;
+            }
+            let src = src.split(':').next().unwrap_or("").to_string();
+            if src.is_empty() {
+                continue;
+            }
+            if src.contains('*') {
+                revs.push(format!("--glob={src}"));
+                continue;
+            }
+            let expanded = self.w.expand_value(dir, &src);
+            let (ok, r) = self.w.git(
+                dir,
+                gopts,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    &format!("{expanded}^{{commit}}"),
+                ],
+            );
+            if ok {
+                revs.push(r);
+            } else {
+                // 解けない ref (同じコマンドで作る branch・$( )・変数) は、HEAD から作るものとみなす
+                let (ok, r) = self.w.git(
+                    dir,
+                    gopts,
+                    &["rev-parse", "--verify", "-q", "HEAD^{commit}"],
+                );
+                if ok {
+                    revs.push(r);
+                }
+            }
+        }
+        // 同じコマンドの amend で書き換える HEAD は数えず、その親から辿る (新しい commit は「これから作る commit」)
+        if self.amend_head {
+            let (ok, head) = self.w.git(
+                dir,
+                gopts,
+                &["rev-parse", "--verify", "-q", "HEAD^{commit}"],
+            );
+            if ok {
+                let mut kept = Vec::new();
+                for r in revs {
+                    if r == head {
+                        kept.extend(self.w.git_lines(dir, gopts, &["rev-parse", "HEAD^@"]));
+                    } else {
+                        kept.push(r);
+                    }
+                }
+                revs = kept;
+            }
+        }
+
+        let mut job = Job::new("git push", dir);
+        if kind == "github" {
+            job.dest = Dest::Github(format!("{host}/{}", p.slug));
+            job.hint = p.slug.clone();
+        } else {
+            job.dest = Dest::Gitlab(host, p.path.clone(), p.scheme.clone());
+            job.hint = p.path.clone();
+        }
+        if !revs.is_empty() {
+            let max = format!("--max-count={}", MAX_COMMITS + 1);
+            let mut args: Vec<&str> = vec!["rev-list", &max];
+            args.extend(revs.iter().map(String::as_str));
+            args.extend(["--not", "--remotes", "--"]);
+            job.commits = self.w.git_lines(dir, gopts, &args);
+            if job.commits.len() > MAX_COMMITS {
+                job.over = true;
+                job.commits.truncate(MAX_COMMITS);
+            }
+        }
+        job.pending = self.pending_msgs.clone();
+        job.pending_n = self.pending_n;
+        self.check_job(&job, l.mode);
+    }
+
+    /// bash -c などに文字列で渡したものを読み直す。頭の VAR=値 (通す口・GH_REPO・GH_HOST・GITLAB_HOST) は中にも効かせる
+    fn rescan(&mut self, dir: &str, depth: usize, s: &str, lang: Lang, l: &Local) {
+        let saved = (
+            self.inh_mode,
+            self.inh_repo.clone(),
+            self.inh_host.clone(),
+            self.inh_glhost.clone(),
+        );
+        self.inh_mode = l.mode;
+        self.inh_repo = l.env_repo.clone();
+        self.inh_host = l.env_host.clone();
+        self.inh_glhost = l.env_glhost.clone();
+        self.scan_command(dir, depth + 1, s, lang);
+        (self.inh_mode, self.inh_repo, self.inh_host, self.inh_glhost) = saved;
+    }
+
+    /// 頭の VAR=値 のうち、この hook が読むもの。読んだら true
+    fn env_word(word: &str, l: &mut Local) -> bool {
+        if let Some(v) = word.strip_prefix("PJP_PUBLIC_VOCAB=") {
+            l.mode = mode_of(v);
+        } else if let Some(v) = word.strip_prefix("GH_REPO=") {
+            l.env_repo = v.to_string();
+        } else if let Some(v) = word.strip_prefix("GH_HOST=") {
+            l.env_host = v.to_string();
+        } else if let Some(v) = word.strip_prefix("GITLAB_HOST=") {
+            l.env_glhost = v.to_string();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// 単純コマンドを 1 つ見る。cd なら next_dir に行き先を入れ、出力 (パイプの先の stdin・> f の中身) が分かれば out_text・out_known に入れる
+    fn simple(&mut self, dir: &str, depth: usize, rec: &super::lex::Cmd) {
+        let mut dir = dir.to_string();
+        let ci = self.w.win || rec.ps;
+        let mut w: Vec<String> = rec.words.clone();
+        let mut l = Local {
+            mode: self.inh_mode,
+            env_repo: self.inh_repo.clone(),
+            env_host: self.inh_host.clone(),
+            env_glhost: self.inh_glhost.clone(),
+            ..Local::default()
+        };
+        match &rec.stdin {
+            super::lex::Stdin::Here(t) => {
+                l.in_text = t.clone();
+                l.in_known = true;
+            }
+            super::lex::Stdin::File(p) => {
+                if let Some(t) = self.w.read_file(&dir, p) {
+                    l.in_text = t;
+                    l.in_known = true;
+                }
+            }
+            super::lex::Stdin::None => {
+                if rec.pipe {
+                    l.in_text = self.last_out.clone();
+                    l.in_known = self.last_known;
+                }
+            }
+        }
+
+        // 頭の VAR=値 と予約語
+        let mut assigns: Vec<String> = Vec::new();
+        while let Some(first) = w.first().cloned() {
+            if Self::env_word(&first, &mut l)
+                || matches!(
+                    first.as_str(),
+                    "!" | "{" | "}" | "if" | "then" | "else" | "elif" | "do" | "while" | "until"
+                )
+            {
+            } else if matches!(
+                first.as_str(),
+                "for" | "case" | "select" | "function" | "fi" | "done" | "esac" | "[[" | "["
+            ) {
+                return;
+            } else if let Some((name, _)) = first.split_once('=') {
+                if !is_name(name) {
+                    break;
+                }
+                assigns.push(first.clone());
+            } else {
+                break;
+            }
+            w.remove(0);
+        }
+        if w.is_empty() {
+            // 代入だけの単純コマンドは、後ろの "$NAME" のために覚える
+            self.w.remember(&assigns);
+            return;
+        }
+
+        // 包むコマンドを外す。中に文字列で渡すものは読み直す
+        let mut guard = 0;
+        while !w.is_empty() && guard < 16 {
+            guard += 1;
+            let mut name = base_name(&w[0], ci);
+            if rec.ps {
+                name = ps_alias(&name).to_string();
+            }
+            match name.as_str() {
+                "cd" | "pushd" => {
+                    self.next_dir = if w.len() > 1 {
+                        let last = w[w.len() - 1].clone();
+                        self.w.join_dir(&dir, &last, true)
+                    } else {
+                        self.w.home.clone()
+                    };
+                    return;
+                }
+                "export" => {
+                    self.w.remember(&w[1..]);
+                    return;
+                }
+                "env" => {
+                    w.remove(0);
+                    while let Some(first) = w.first().cloned() {
+                        match first.as_str() {
+                            "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" => {
+                                w.drain(..2.min(w.len()));
+                            }
+                            _ if Self::env_word(&first, &mut l) => {
+                                w.remove(0);
+                            }
+                            _ if first.starts_with('-') || first.contains('=') => {
+                                w.remove(0);
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                "sudo" | "doas" => {
+                    w.remove(0);
+                    skip_opts(
+                        &mut w,
+                        &[
+                            "-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R",
+                        ],
+                    );
+                }
+                "exec" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &["-a"]);
+                }
+                "command" | "builtin" => {
+                    if matches!(w.get(1).map(String::as_str), Some("-v" | "-V")) {
+                        return;
+                    }
+                    w.remove(0);
+                    skip_opts(&mut w, &[]);
+                }
+                "nohup" | "setsid" | "unbuffer" | "chronic" | "time" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &[]);
+                }
+                "nice" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &["-n", "--adjustment"]);
+                }
+                "ionice" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &["-c", "-n", "--class", "--classdata"]);
+                }
+                "stdbuf" => {
+                    w.remove(0);
+                    skip_opts(
+                        &mut w,
+                        &["-i", "-o", "-e", "--input", "--output", "--error"],
+                    );
+                }
+                "timeout" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &["-s", "-k", "--signal", "--kill-after"]);
+                    if !w.is_empty() {
+                        w.remove(0);
+                    }
+                }
+                "xargs" => {
+                    w.remove(0);
+                    skip_opts(
+                        &mut w,
+                        &[
+                            "-I",
+                            "-n",
+                            "-P",
+                            "-L",
+                            "-d",
+                            "-E",
+                            "-s",
+                            "-a",
+                            "--max-args",
+                            "--max-procs",
+                            "--max-lines",
+                            "--delimiter",
+                            "--eof",
+                            "--max-chars",
+                            "--arg-file",
+                        ],
+                    );
+                }
+                "watch" => {
+                    w.remove(0);
+                    skip_opts(&mut w, &["-n", "--interval", "-q", "--equexit"]);
+                    let s = w.join(" ");
+                    self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                    return;
+                }
+                "flock" => {
+                    // -c は lock のファイルの後ろにも置ける (flock FILE -c CMD)
+                    if let Some(i) = w.iter().skip(1).position(|x| x == "-c" || x == "--command") {
+                        let s = w.get(i + 2).cloned().unwrap_or_default();
+                        self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                        return;
+                    }
+                    w.remove(0);
+                    skip_opts(&mut w, &["-w", "-E", "--timeout", "--conflict-exit-code"]);
+                    if !w.is_empty() {
+                        w.remove(0);
+                    }
+                }
+                "bash" | "sh" | "zsh" | "dash" | "ksh" | "fish" => {
+                    let mut i = 1;
+                    while i < w.len() {
+                        let x = w[i].as_str();
+                        match x {
+                            "-o" | "+o" | "-O" | "+O" => i += 1,
+                            _ if x.starts_with('-') => {
+                                if super::xref::is_c_flag(x) {
+                                    let s = w.get(i + 1).cloned().unwrap_or_default();
+                                    self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                                    return;
+                                }
+                            }
+                            _ => return,
+                        }
+                        i += 1;
+                    }
+                    // -c も script のファイルも無い shell (bash <<EOF・bash -s・cat … | bash) は stdin を読む
+                    if l.in_known {
+                        let s = l.in_text.clone();
+                        self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                    }
+                    return;
+                }
+                "eval" => {
+                    let s = w[1..].join(" ");
+                    self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                    return;
+                }
+                "su" | "runuser" | "script" => {
+                    for i in 1..w.len() {
+                        if w[i] == "-c" || w[i] == "--command" {
+                            let s = w.get(i + 1).cloned().unwrap_or_default();
+                            self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                            return;
+                        }
+                        if let Some(v) = w[i].strip_prefix("--command=") {
+                            let s = v.to_string();
+                            self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                            return;
+                        }
+                    }
+                    return;
+                }
+                "nix-shell" => {
+                    if let Some(i) = w
+                        .iter()
+                        .skip(1)
+                        .position(|x| x == "--run" || x == "--command")
+                    {
+                        let s = w.get(i + 2).cloned().unwrap_or_default();
+                        self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                        return;
+                    }
+                    break;
+                }
+                "nix" => {
+                    if matches!(w.get(1).map(String::as_str), Some("develop" | "shell"))
+                        && let Some(i) =
+                            w.iter().skip(2).position(|x| x == "-c" || x == "--command")
+                    {
+                        w.drain(..i + 3);
+                        continue;
+                    }
+                    break;
+                }
+                // Windows: PowerShell・cmd の中のコマンド、WSL の中のコマンド
+                "pwsh" | "powershell" => {
+                    if let Some(s) = pwsh_command(&w[1..]) {
+                        self.rescan(&dir, depth, &s, Lang::PowerShell, &l);
+                    }
+                    return;
+                }
+                "cmd" => {
+                    if let Some(s) = cmd_command(&w[1..]) {
+                        self.rescan(&dir, depth, &s, Lang::PowerShell, &l);
+                    }
+                    return;
+                }
+                "wsl" => {
+                    w = wsl_command(&w[1..]);
+                    dir = FOREIGN.to_string();
+                }
+                "invoke-expression" if rec.ps => {
+                    let mut rest: Vec<String> = w[1..].to_vec();
+                    if rest
+                        .first()
+                        .is_some_and(|x| "-command".starts_with(&x.to_lowercase()) && x.len() > 1)
+                    {
+                        rest.remove(0);
+                    }
+                    self.rescan(&dir, depth, &rest.join(" "), Lang::PowerShell, &l);
+                    return;
+                }
+                _ => break,
+            }
+        }
+        if w.is_empty() {
+            return;
+        }
+
+        let mut name = base_name(&w[0], ci);
+        if rec.ps {
+            name = ps_alias(&name).to_string();
+        }
+        match name.as_str() {
+            "git" => self.git_cmd(&dir, &w[1..], &l),
+            "gh" => self.gh_main(&dir, &w[1..], &l),
+            "glab" => self.glab_main(&dir, &w[1..], &l),
+            "cat" => {
+                if w.len() == 1 || w[1] == "-" {
+                    self.out_text = l.in_text.clone();
+                    self.out_known = l.in_known;
+                } else if let Some(t) = self.w.read_file(&dir, &w[1]) {
+                    self.out_text = t;
+                    self.out_known = true;
+                }
+            }
+            "echo" | "printf" => {
+                self.out_text = w[1..].join(" ");
+                self.out_known = true;
+            }
+            "tee" => {
+                self.out_text = l.in_text.clone();
+                self.out_known = l.in_known;
+                for a in &w[1..] {
+                    if !a.starts_with('-') {
+                        self.w.remember_write(&dir, a, l.in_known, &l.in_text);
+                    }
+                }
+            }
+            // PowerShell の Get-Content・Tee-Object・Set-Content (Out-File・Add-Content)
+            "get-content" => {
+                let (named, pos) = ps_params(&w[1..], super::GET_CONTENT_VALUES);
+                if let Some(p) = ps_named(&named, &["path", "literalpath"])
+                    .map(str::to_string)
+                    .or(pos.first().cloned())
+                    && let Some(t) = self.w.read_file(&dir, &p)
+                {
+                    self.out_text = t;
+                    self.out_known = true;
+                }
+            }
+            "tee-object" => {
+                self.out_text = l.in_text.clone();
+                self.out_known = l.in_known;
+                let (named, pos) = ps_params(&w[1..], super::TEE_VALUES);
+                if let Some(p) = ps_named(&named, &["filepath", "literalpath", "path"])
+                    .map(str::to_string)
+                    .or(pos.first().cloned())
+                {
+                    self.w.remember_write(&dir, &p, l.in_known, &l.in_text);
+                }
+            }
+            "set-content" | "out-file" => {
+                if let Some((p, known, v)) =
+                    super::ps_write_target(&name, &w[1..], &l.in_text, l.in_known)
+                {
+                    self.w.remember_write(&dir, &p, known, &v);
+                }
+            }
+            _ => {}
+        }
+        if !rec.outf.is_empty() {
+            let (known, text) = (self.out_known, self.out_text.clone());
+            self.w.remember_write(&dir, &rec.outf, known, &text);
+        }
+    }
+
+    /// 単純コマンドを順に見る。cd は後ろの単純コマンドの dir に効かせる
+    fn scan_command(&mut self, dir: &str, depth: usize, s: &str, lang: Lang) {
+        if depth > 3 || s.len() > LEX_LIMIT {
+            return;
+        }
+        let mut dir = dir.to_string();
+        self.last_out.clear();
+        self.last_known = false;
+        let cmds = split(lang, s, false, &self.w);
+        for rec in &cmds {
+            self.next_dir.clear();
+            self.out_text.clear();
+            self.out_known = false;
+            if !rec.words.is_empty() {
+                self.simple(&dir, depth, rec);
+            }
+            if !self.next_dir.is_empty() {
+                dir = self.next_dir.clone();
+            }
+            self.last_out = self.out_text.clone();
+            self.last_known = self.out_known;
+        }
+    }
+
+    /// 読む長さを超えたコマンドは中を読まず、git … push か gh・glab の出すコマンドの字があれば止める (dir の repo が private・internal なら通す)
+    fn long_command(&mut self, kb: usize, cmd: &str) {
+        if allow_in_text(cmd, self.lang) {
+            return;
+        }
+        if !has_git_push(cmd) && !has_publish(cmd) {
+            return;
+        }
+        let cwd = self.w.cwd.clone();
+        let (vis, vis_name, why) = self.visibility(&cwd, "");
+        if vis == "PRIVATE" || vis == "INTERNAL" {
+            return;
+        }
+        let name = if !vis_name.is_empty() {
+            vis_name
+        } else {
+            let s = self.first_slug(&cwd);
+            if s.is_empty() {
+                "この dir の repo".to_string()
+            } else {
+                s
+            }
+        };
+        let desc = if vis == "PUBLIC" {
+            "public な repo".to_string()
+        } else {
+            format!("公開範囲を確かめられない: {why}")
+        };
+        self.block_sections.push(format!(
+            "コマンドの文字 → {name} ({desc}):\n- コマンドが長すぎて ({kb} KB。中を読むのは {} KB まで) 中を読めない",
+            LEX_LIMIT / 1024
+        ));
+        self.add_fix("long");
+    }
+
+    fn emit(&self) -> String {
+        let ps = self.lang == Lang::PowerShell;
+        let (skip_env, allow_env) = if ps {
+            (
+                "$env:PJP_PUBLIC_VOCAB='skip'; (PowerShell の tool。Bash の tool なら PJP_PUBLIC_VOCAB=skip)",
+                "$env:PJP_PUBLIC_VOCAB='allow'; (PowerShell の tool。Bash の tool なら PJP_PUBLIC_VOCAB=allow)",
+            )
+        } else {
+            ("PJP_PUBLIC_VOCAB=skip", "PJP_PUBLIC_VOCAB=allow")
+        };
+        let mut msg = String::new();
+        if !self.hit_sections.is_empty() || !self.block_sections.is_empty() {
+            msg.push_str("[public-vocab-guard] ");
+            if !self.hit_sections.is_empty() {
+                msg.push_str(&format!(
+                    "public な repo へ出すものに、禁止語の一覧 ({}) の語が入っているので止めた。語はここに書かない (会話のログに残さないため)。",
+                    self.deny_text()
+                ));
+            }
+            if !self.block_sections.is_empty() {
+                msg.push_str(
+                    "public な repo へ出すものを、この hook では確かめきれないので止めた。",
+                );
+            }
+            for s in self.hit_sections.iter().chain(self.block_sections.iter()) {
+                msg.push_str("\n\n");
+                msg.push_str(s);
+            }
+            msg.push_str("\n\n直し方:");
+            if !self.hit_sections.is_empty() {
+                msg.push_str("\n- 当たった所を開き、語を一般的な語や架空の語に替える。commit なら書き直してから (直前の commit は git commit --amend、前の commit は git rebase) push し直す。タイトル・本文なら直した文で打ち直す");
+                msg.push_str("\n- 当たった語を、返答・commit・PR・チケットに書き写さない");
+            }
+            if self.has_fix("long") {
+                msg.push_str("\n- PR などの本文はファイルに書いて --body-file で渡し、push は別のコマンドで打つ (短いコマンドなら、中を読んで確かめる)");
+            }
+            if self.has_fix("over") {
+                msg.push_str("\n- 押す commit をまとめて減らすか、範囲に分けて push する (skill の CLI の check・mark は数を限らない)");
+            }
+            if self.has_fix("s1fail") {
+                msg.push_str(
+                    "\n- git log が落ちるわけ (shallow な clone・壊れた object など) を確かめる",
+                );
+            }
+            if self.has_fix("wsl") {
+                msg.push_str("\n- WSL の中の repo への push・PR は、WSL の Claude の会話 (hc の子) で打つ (WSL の hook が出すものを読んで確かめる)");
+            }
+            msg.push_str(&format!(
+                "\n- ユーザーが確かめずに出してよい (禁止語も出してよい) と明示したときだけ、コマンドの頭に {allow_env} を付けて打ち直す (自分の判断では付けない)"
+            ));
+        } else {
+            msg.push_str("[public-vocab-guard] public な repo へ、public 語彙の検査の印が無いものを出そうとしたので止めた。");
+            for s in &self.need_sections {
+                msg.push_str("\n\n");
+                msg.push_str(s);
+            }
+            msg.push_str("\n\nどうするか:");
+            msg.push_str("\n- ユーザーに (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に)、今回 public 語彙の検査をするかを聞く。検査は skill pjp-public-vocab-check の手順で、subagent が差分・commit の message・画像・本文を読むので、時間と費用がかかる");
+            msg.push_str(
+                "\n- する → skill の手順で検査し、通ったものに印を付けて、同じコマンドを打ち直す",
+            );
+            msg.push_str(&format!(
+                "\n- しない → ユーザーがしないと言ったときだけ、コマンドの頭に {skip_env} を付けて打ち直す (自分の判断では付けない。禁止語の一覧との突き合わせは skip でも流す)"
+            ));
+            if self.has_fix("pending") {
+                msg.push_str("\n- 同じコマンドで作る commit があるときは、commit と push を分けて打つ (まだ無い commit は検査も印もできない)");
+            }
+            if self.has_fix("text") {
+                msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
+            }
+            msg.push_str("\n- public な repo への push は、commit を手元に積み終えてから、PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする (印の無い push のたびに聞くことになる。CI に試験を任せて何度も push する repo でも同じ)");
+        }
+        if self.s1_skipped {
+            msg.push_str(&format!(
+                "\n\n禁止語の一覧が無いので、1 段目 (決まった語の突き合わせ) は飛ばした (探した所: {})。",
+                self.tried_text()
+            ));
+        }
+        if self.marks_bad {
+            msg.push_str(&format!(
+                "\n\n印のファイル ({}) を読めないので、印は無いものとして扱った。",
+                self.marks_file().to_string_lossy()
+            ));
+        }
+        msg
+    }
+}
+
+/// 外のコマンドが落ちたわけ (stdout でない最初の空でない行 → 終了コード)
+fn fail_why(tool: &str, exit: &Exit, output: &[String], all: &[String]) -> String {
+    let mut out_left: Vec<&String> = output.iter().collect();
+    let mut first = None;
+    for l in all {
+        if let Some(i) = out_left.iter().position(|o| *o == l) {
+            out_left.remove(i);
+            continue;
+        }
+        if !l.trim().is_empty() {
+            first = Some(l.clone());
+            break;
+        }
+    }
+    match (first, exit) {
+        (Some(f), _) => format!("{tool}: {f}"),
+        (None, Exit::Code(c)) => format!("{tool}: 終了コード {c}"),
+        (None, Exit::SpawnFailed(m)) => format!("{tool}: {m}"),
+        (None, _) => format!("{tool}: 終了コード 1"),
+    }
+}
+
+/// `^https?://([^/]+)/([^/]+)/([^/]+)/(pull|issues)/[0-9]+` の (host (小文字)、owner/repo)
+fn pr_url(x: &str) -> Option<(String, String)> {
+    let rest = x
+        .strip_prefix("https://")
+        .or_else(|| x.strip_prefix("http://"))?;
+    let parts: Vec<&str> = rest.splitn(5, '/').collect();
+    if parts.len() == 5
+        && parts[..3].iter().all(|p| !p.is_empty())
+        && matches!(parts[3], "pull" | "issues")
+        && parts[4].starts_with(|c: char| c.is_ascii_digit())
+    {
+        return Some((
+            parts[0].to_lowercase(),
+            format!("{}/{}", parts[1], parts[2]),
+        ));
+    }
+    None
+}
+
+// --- CLI (`public-vocab check|mark …`。bash の版の cli_main)
+
+const CLI_USAGE: &str = "public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]… [<rev>…]
+
+  check  禁止語の一覧の突き合わせ (1 段目) と、項目ごとの印の有無を出す。当たりがあれば終了コード 1
+  mark   当たりが無ければ、commit・文・ファイルに印 (AI の検査で確かめた印) を付ける。当たりがあれば付けずに 1
+
+  <rev>… は git rev-list に渡す (origin/main..HEAD・HEAD --not --remotes など)。何も渡さなければ HEAD --not --remotes。
+  --text-file は文 (末尾の改行は鍵に入らない)、--file はバイトのままのファイル (release の asset・gh api の --input)。
+";
+
+/// CLI を流して終了コードを返す (0: 当たりなし・印を付けた、1: 当たりあり、2: 使い方の誤り・読めない・書けない)
+pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let sub = args.first().map_or("", String::as_str);
+    match sub {
+        "check" | "mark" => {}
+        "-h" | "--help" | "help" => {
+            let _ = out.write_all(CLI_USAGE.as_bytes());
+            return 0;
+        }
+        _ => {
+            let _ = err.write_all(CLI_USAGE.as_bytes());
+            return 2;
+        }
+    }
+    let here = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut v = Vocab::new(sys, &here, Lang::Bash);
+    let here = v.w.cwd.clone();
+    let mut job = Job::new("", ".");
+    let mut dir = ".".to_string();
+    let mut revs: Vec<String> = Vec::new();
+    let mut ti = 0;
+    let mut i = 1;
+    while i < args.len() {
+        let x = args[i].as_str();
+        let val = args.get(i + 1).cloned();
+        match x {
+            "--dir" => {
+                dir = val.unwrap_or_default();
+                i += 1;
+            }
+            _ if x.starts_with("--dir=") => dir = x["--dir=".len()..].to_string(),
+            "--text" => {
+                ti += 1;
+                job.texts
+                    .push((format!("--text の {ti} 個目"), val.unwrap_or_default()));
+                i += 1;
+            }
+            "--text-file" => {
+                let f = val.unwrap_or_default();
+                let Some(t) = v.w.read_file(&here, &f) else {
+                    let _ = writeln!(err, "読めない: {f}");
+                    return 2;
+                };
+                job.texts.push((format!("ファイル {f}"), t));
+                i += 1;
+            }
+            "--file" => {
+                let f = val.unwrap_or_default();
+                let p = v.w.abs_path(&here, &f, false);
+                if !Path::new(&p).is_file() || std::fs::File::open(&p).is_err() {
+                    let _ = writeln!(err, "読めない: {f}");
+                    return 2;
+                }
+                job.files.push((format!("ファイル {f}"), p));
+                i += 1;
+            }
+            _ => revs.push(x.to_string()),
+        }
+        i += 1;
+    }
+    if revs.is_empty() && job.texts.is_empty() && job.files.is_empty() {
+        revs = vec!["HEAD".into(), "--not".into(), "--remotes".into()];
+    }
+    let gdir = v.w.abs_path(&here, &dir, false);
+    job.dir = gdir.clone();
+    if !revs.is_empty() {
+        let (ok, _) = v.w.git(&gdir, &[], &["rev-parse", "--git-dir"]);
+        if !ok {
+            let _ = writeln!(err, "git の repo ではない: {dir}");
+            return 2;
+        }
+        let mut a: Vec<&str> = vec!["rev-list"];
+        a.extend(revs.iter().map(String::as_str));
+        a.push("--");
+        let (ok, list) = v.w.git(&gdir, &[], &a);
+        if !ok {
+            let _ = writeln!(err, "git rev-list が落ちた: {}", revs.join(" "));
+            return 2;
+        }
+        if !list.is_empty() {
+            job.commits = list.split('\n').map(str::to_string).collect();
+        }
+    }
+    v.find_deny_list();
+    if v.deny_list.is_some() {
+        let _ = writeln!(out, "一覧: {} (語 {} 個)", v.deny_text(), v.patterns.len());
+    } else {
+        let _ = writeln!(out, "一覧: なし (探した所: {})", v.tried_text());
+    }
+    let (hits, fail) = v.run_stage1(&job);
+    let mut n_hit = 0;
+    if v.deny_list.is_none() {
+        let _ = writeln!(out, "1 段目: 飛ばした (一覧が無い)");
+    } else if let Some(f) = fail {
+        let _ = writeln!(out, "1 段目: 流せなかった ({f})");
+        return 2;
+    } else if !hits.is_empty() {
+        n_hit = hit_lines(&hits, usize::MAX)
+            .lines()
+            .filter(|l| l.starts_with("- "))
+            .count();
+        let _ = writeln!(out, "1 段目: 当たり {n_hit} 件");
+        let _ = writeln!(out, "{}", hit_lines(&hits, 100));
+        let _ = writeln!(out);
+    } else {
+        let _ = writeln!(out, "1 段目: 当たりなし");
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut new: Vec<String> = Vec::new();
+    if !job.commits.is_empty() {
+        for (sha, subj) in v.commit_subjects(&gdir, &job.commits.clone()) {
+            if v.marked(&format!("commit {sha}")) {
+                lines.push(format!("済 commit {sha} {subj}"));
+            } else {
+                lines.push(format!("未 commit {sha} {subj}"));
+                new.push(format!("commit {sha}"));
+            }
+        }
+    }
+    for (label, t) in &job.texts {
+        let k = text_key(t);
+        if v.marked(&format!("text {k}")) {
+            lines.push(format!("済 text {k} {label}"));
+        } else {
+            lines.push(format!("未 text {k} {label}"));
+            new.push(format!("text {k}"));
+        }
+    }
+    for (label, f) in &job.files {
+        let Some(k) = file_key(Path::new(f)) else {
+            let _ = writeln!(err, "読めない: {f}");
+            return 2;
+        };
+        if v.marked(&format!("file {k}")) {
+            lines.push(format!("済 file {k} {label}"));
+        } else {
+            lines.push(format!("未 file {k} {label}"));
+            new.push(format!("file {k}"));
+        }
+    }
+    let marks = v.marks_file();
+    let _ = writeln!(out, "印 ({}):", marks.to_string_lossy());
+    for l in &lines {
+        let _ = writeln!(out, "{l}");
+    }
+    if sub == "check" {
+        return if n_hit == 0 { 0 } else { 1 };
+    }
+    if n_hit > 0 {
+        let _ = writeln!(out, "1 段目の当たりがあるので、印を付けなかった");
+        return 1;
+    }
+    if !new.is_empty()
+        && let Err(e) = write_marks(&marks, &new)
+    {
+        let _ = writeln!(err, "印を書けない: {} ({e})", marks.to_string_lossy());
+        return 2;
+    }
+    let _ = writeln!(out, "印を付けた: {} 個 (済みのものは除く)", new.len());
+    0
+}
+
+/// 印を足す (`<種類> <鍵> <UNIX 時刻>`)。5000 行を超えたら新しい 4000 行に詰める
+fn write_marks(path: &Path, new: &[String]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        for k in new {
+            writeln!(f, "{k} {now}")?;
+        }
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > 5000 {
+        let keep = lines[lines.len() - 4000..].join("\n") + "\n";
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, keep)?;
+        std::fs::rename(&tmp, path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! ## 確かめること
+    //!
+    //! - 1 段目の突き合わせ (大文字小文字・端の判定・日本語・一覧の空行と # の行) と、git log の出力の場所の書き方 (message・足した行・
+    //!   ファイルの名前の当たりでパスを出さない・消した行を見ない)
+    //! - 文の鍵が CRLF と末尾の空白・改行によらないこと、remote の URL の読み方 (GitLab の入れ子の group・ssh の形)、URL encode
+    //! - PowerShell の tool のコマンド (通す口の $env:・here-string の本文) を bash と同じに読み、止める文の通す口は PowerShell の形。wsl の後ろの
+    //!   git push は止める
+    //! - bash の版の試験 (nix/tests/public-vocab-guard.test.sh) を hook と CLI の口に流して通る (`tests/guard_suites.rs`。bash と jq と git が
+    //!   ある Linux)
+
+    use super::*;
+    use crate::process::{RealSys, RunResult};
+    use crate::testutil::{FakeSys, TempDir};
+    use serde_json::json;
+    use std::process::Command;
+
+    fn pats(text: &str) -> Vec<Pattern> {
+        let t = TempDir::new("vocab-pats");
+        let p = t.write("deny.txt", text);
+        load_patterns(&p).unwrap()
+    }
+
+    #[test]
+    fn matches_words() {
+        let p = pats("# c\n\nzorblax\r\n架空商事\n   # x\n  Quuxcorp  \n");
+        assert_eq!(p.iter().map(|x| x.no).collect::<Vec<_>>(), vec![3, 4, 6]);
+        let h = |s: &str| hits(&p, s.as_bytes());
+        assert_eq!(h("ZORBLAX が来た"), vec![3]);
+        assert_eq!(h("see zorblax-1"), vec![3]);
+        assert!(h("zorblaxes").is_empty());
+        assert!(h("x_zorblax").is_empty());
+        assert!(h("zorblax2").is_empty());
+        assert_eq!(h("xzorblax zorblax"), vec![3]);
+        assert_eq!(h("これは架空商事の資料"), vec![4]);
+        assert_eq!(h("quuxcorp.example と zorblax"), vec![3, 6]);
+        assert!(h("Quux corp").is_empty());
+        let t = scan_text(&p, "本文", "a\n架空商事\n".as_bytes());
+        assert_eq!(t, vec![("本文の 2 行目".to_string(), 4)]);
+        let t = scan_text(&p, "--text の 1 個目", b"zorblax");
+        assert_eq!(t, vec![("--text の 1 個目".to_string(), 3)]);
+        let t = scan_text(&p, "これから作る commit の message", b"a\nzorblax");
+        assert_eq!(
+            t,
+            vec![("これから作る commit の message の 2 行目".to_string(), 3)]
+        );
+    }
+
+    #[test]
+    fn scans_git_log() {
+        let p = pats("zorblax\n");
+        let lines: Vec<String> = [
+            "\u{1e}0123456789abcdef",
+            "fix: x",
+            "",
+            "zorblax の件",
+            "\u{1f}",
+            "",
+            "diff --git a/docs/zorblax.md b/docs/zorblax.md",
+            "new file mode 100644",
+            "index 0000000..1111111",
+            "--- /dev/null",
+            "+++ b/docs/zorblax.md",
+            "@@ -0,0 +1,2 @@",
+            "+a",
+            "+zorblax",
+            "diff --git a/b.txt b/b.txt",
+            "index 1..2 100644",
+            "--- a/b.txt",
+            "+++ b/b.txt",
+            "@@ -3,2 +3,3 @@ head",
+            " ctx",
+            "-zorblax",
+            "+++ zorblax",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let got = scan_log(&p, &lines);
+        assert_eq!(
+            got,
+            vec![
+                ("commit 0123456 の message の 3 行目".to_string(), 1),
+                ("commit 0123456 の 1 個目のファイルの名前".to_string(), 1),
+                ("commit 0123456 の 1 個目のファイルの 2 行目".to_string(), 1),
+                ("commit 0123456 の b.txt の 4 行目".to_string(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn keys_and_urls() {
+        assert_eq!(
+            text_key("本文\r\n\r\n- x\r\n"),
+            text_key("本文\n\n- x  \n\n")
+        );
+        assert_ne!(text_key("a"), text_key(" a"));
+        assert_eq!(
+            text_key(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let u = url_parse("https://gitlab.com/grp/sub/proj.git", false).unwrap();
+        assert_eq!(
+            (u.host.as_str(), u.path.as_str(), u.slug.as_str(), u.ssh),
+            ("gitlab.com", "grp/sub/proj", "sub/proj", false)
+        );
+        let u = url_parse("git@gh-work:o/r.git", false).unwrap();
+        assert!(u.ssh);
+        assert_eq!(u.host, "gh-work");
+        let u = url_parse("ssh://git@ssh.github.com:443/o/r.git", false).unwrap();
+        assert_eq!(
+            (u.host.as_str(), u.slug.as_str()),
+            ("ssh.github.com", "o/r")
+        );
+        assert_eq!(url_parse("http://h/a/b", false).unwrap().scheme, "http");
+        assert_eq!(url_parse("C:\\x\\bare.git", true), None);
+        assert_eq!(urlencode("grp/sub/proj.x_y-z~"), "grp%2Fsub%2Fproj.x_y-z~");
+        assert!(has_publish("x; gh pr create -t x"));
+        assert!(has_publish("glab  mr note 1"));
+        assert!(!has_publish("ghq get x"));
+        assert!(!has_publish("gh prx"));
+        assert!(allow_in_text(
+            "$env:PJP_PUBLIC_VOCAB = 'allow'; git push",
+            Lang::PowerShell
+        ));
+        assert!(!allow_in_text(
+            "$env:PJP_PUBLIC_VOCAB = 'skip'; git push",
+            Lang::PowerShell
+        ));
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// public な repo の clone (commit は remote-tracking ref に無い 1 つ)
+    fn setup(t: &TempDir) -> PathBuf {
+        let r = t.path().join("repo");
+        std::fs::create_dir_all(&r).unwrap();
+        git(&r, &["init", "-q", "-b", "main"]);
+        git(
+            &r,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/pollenjp/dotfiles.git",
+            ],
+        );
+        git(&r, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&r, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&r, &["switch", "-q", "-c", "feat"]);
+        git(&r, &["commit", "-q", "--allow-empty", "-m", "feat: x"]);
+        r
+    }
+
+    fn sys(vis: &'static str, t: &TempDir) -> FakeSys {
+        FakeSys::new(move |spec| {
+            if spec.program.to_string_lossy().contains("fake-gh") {
+                return RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![format!(
+                        "{{\"nameWithOwner\":\"pollenjp/dotfiles\",\"visibility\":\"{vis}\"}}"
+                    )],
+                };
+            }
+            RealSys.run(spec, &mut |_| {})
+        })
+        .with_program("gh", "/fake-gh")
+        .with_program("git", "git")
+        .with_env(
+            "PJP_PUBLIC_VOCAB_DENY",
+            &t.path().join("none.txt").to_string_lossy(),
+        )
+        .with_env("XDG_STATE_HOME", &t.path().join("state").to_string_lossy())
+    }
+
+    fn input(tool: &str, cmd: &str, cwd: &Path) -> (String, Value) {
+        let v = json!({"tool_name": tool, "tool_input": {"command": cmd}, "cwd": cwd.to_string_lossy()});
+        (v.to_string(), v)
+    }
+
+    fn reason(out: Option<String>) -> Option<String> {
+        let v: Value = serde_json::from_str(out?.trim()).ok()?;
+        v["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .map(str::to_string)
+    }
+
+    #[test]
+    fn powershell_commands() {
+        let t = TempDir::new("vocab-ps");
+        let r = setup(&t);
+        let s = sys("PUBLIC", &t);
+        let deny = |cmd: &str| {
+            let (raw, v) = input("PowerShell", cmd, &r);
+            reason(run(&raw, &v, &s))
+        };
+        let why = deny("git push -u origin feat").expect("印の無い push を止める");
+        assert!(why.contains("commit "), "{why}");
+        assert!(why.contains("$env:PJP_PUBLIC_VOCAB='skip';"), "{why}");
+        assert!(deny("$env:PJP_PUBLIC_VOCAB = 'skip'; git push").is_none());
+        assert!(
+            deny("$env:PJP_PUBLIC_VOCAB = 'skip'; Remove-Item Env:PJP_PUBLIC_VOCAB; git push")
+                .is_some()
+        );
+        assert!(
+            deny("Set-Content -Path b.md -Value 'x'; gh pr create -t x --body-file b.md").is_some()
+        );
+        assert!(deny("@'\n本文\n'@ | gh pr create -t x -F -").is_some());
+        assert!(deny("pwsh -NoProfile -Command \"git push\"").is_some());
+        let why = deny("wsl -d example-wsl -- git push").expect("WSL の中の push は止める");
+        assert!(why.contains("WSL の中の repo"), "{why}");
+        assert!(why.contains("$env:PJP_PUBLIC_VOCAB='allow';"), "{why}");
+        assert!(deny("$env:PJP_PUBLIC_VOCAB='allow'; wsl git push").is_none());
+        assert!(deny("gh pr view 1").is_none());
+        // Bash の tool の文は bash の版と同じ通す口
+        let (raw, v) = input("Bash", "git push", &r);
+        let why = reason(run(&raw, &v, &s)).unwrap();
+        assert!(
+            why.contains("コマンドの頭に PJP_PUBLIC_VOCAB=skip を付けて打ち直す"),
+            "{why}"
+        );
+        // private な repo は通す
+        let p = sys("PRIVATE", &t);
+        let (raw, v) = input("PowerShell", "git push", &r);
+        assert!(run(&raw, &v, &p).is_none());
+    }
+}

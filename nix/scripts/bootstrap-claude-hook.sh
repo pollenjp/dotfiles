@@ -59,6 +59,9 @@
 #   PreToolUse          Bash                     lang-nudge.sh
 #                project を作り始めるコマンドと依存を足すコマンドで、読む skill (pack lang の pjp-<言語>・
 #                pjp-dep-release-age) を 1 文で知らせる (止めない)
+#   PreToolUse          Bash                     public-vocab-guard.sh
+#                public な repo への git push・gh pr create などの手前で、禁止語の一覧の突き合わせと AI の検査の印
+#                (skill pjp-public-vocab-check) を見て、確かめていないものを止める (public 語彙の関門)
 #   Stop         (matcher なし・async)             footer-links-archive.sh
 #                会話に出たリンク (footer のバッジと同じ規則で拾う PR・チケット・cc-page) を、cc-pages の会話の
 #                トップページに全部残す (footer は 5 個まで)。Stop は matcher を使わないので付けない。turn の終わりを
@@ -96,13 +99,14 @@ gist_guard="${hooks_dir}/gist-guard.sh"
 links_archive="${hooks_dir}/footer-links-archive.sh"
 iac_guard="${hooks_dir}/install-iac-guard.sh"
 lang_nudge="${hooks_dir}/lang-nudge.sh"
+vocab_guard="${hooks_dir}/public-vocab-guard.sh"
 
 if ! command -v jq &>/dev/null; then
   echo "jq が見つかりません。先に home-manager switch を実行してください。" >&2
   exit 1
 fi
 
-for hook in "${guard}" "${nudge}" "${run_through}" "${ssh_notice}" "${xref_guard}" "${docs_guard}" "${assignee_nudge}" "${op_guard}" "${gist_guard}" "${links_archive}" "${iac_guard}" "${lang_nudge}"; do
+for hook in "${guard}" "${nudge}" "${run_through}" "${ssh_notice}" "${xref_guard}" "${docs_guard}" "${assignee_nudge}" "${op_guard}" "${gist_guard}" "${links_archive}" "${iac_guard}" "${lang_nudge}" "${vocab_guard}"; do
   if [[ ! -x ${hook} ]]; then
     echo "フックが配置されていません: ${hook}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -167,6 +171,7 @@ register PreToolUse "mcp__.*[Gg]ist.*" "" "${gist_guard}"
 register Stop "" "" "${links_archive}" async
 register PreToolUse "Bash" "" "${iac_guard}"
 register PreToolUse "Bash" "" "${lang_nudge}"
+register PreToolUse "Bash" "" "${vocab_guard}"
 
 # sync_op_reason_hook <command (空なら外すだけ)>: op-reason の SSH の理由の hook を、PreToolUse の matcher Bash に exec form
 # ({type: command, command: <command>, args: ["--hook", "claude"], timeout: 10}) で 1 件だけ置く。前に登録した op-reason の hook

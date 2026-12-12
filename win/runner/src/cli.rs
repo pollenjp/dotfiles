@@ -41,6 +41,9 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           扱う。runner には来ない。win/README.md の「clone を進める」)
   dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
+  dotfiles-win public-vocab check|mark [<引数>…]          public な repo へ出す前の検査の CLI (hook public-vocab-guard の 1 段目と印。
+                                                          引数は Linux の public-vocab-guard.sh check|mark と同じ。skill
+                                                          pjp-public-vocab-check が dotfiles-claude.exe の口で呼ぶ)
   dotfiles-win claude-statusline [--cc-pages-port <port>] Claude Code の status line (同じ口。📄top の cc-pages の port は既定 7777。
                                                           ホストの値の [ccPages] port を書いたホストだけ claude-statusline が足す)
   dotfiles-win agy-hook <名前>                            Antigravity (agy) の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse、
@@ -361,7 +364,8 @@ pub fn main(args: Vec<String>) -> i32 {
     run(&args, &RealSys, &mut stdout.lock(), &mut stderr.lock())
 }
 
-/// Claude Code の hook と status line の口 (`claude-hook <名前>`・`claude-statusline`)。そのどちらでもなければ None (runner のコマンド)。
+/// Claude Code の hook と status line の口 (`claude-hook <名前>`・`claude-statusline`) と、hook public-vocab-guard の検査の CLI (`public-vocab`)。どれでもなければ
+/// None (runner のコマンド)。
 /// hook の口の写し (`hook_exe`) では、ほかのコマンドは何もせずに知らせるだけにする。どれも終了コードは 0 (止めるときは JSON の
 /// permissionDecision)。登録の args が欠けて写しが引数なしで呼ばれても、PreToolUse の tool を止めないように (2 は止める合図で、Git Bash の
 /// 無い Windows の shell form では 0 と 2 のほかも止めうる)。
@@ -397,6 +401,7 @@ pub fn claude_entry(
             }
             Some(0)
         }
+        Some("public-vocab") => Some(crate::hooks::guard::vocab::cli(&args[1..], sys, out, err)),
         Some("claude-statusline") => {
             let input = read_stdin();
             let port = crate::hooks::statusline::port_from_args(args);

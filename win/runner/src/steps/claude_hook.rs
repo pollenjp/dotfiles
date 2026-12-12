@@ -68,6 +68,7 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
     ("PreToolUse", "Bash|PowerShell", "", "gist-guard"),
     ("PreToolUse", "mcp__.*[Gg]ist.*", "", "gist-guard"),
     ("PreToolUse", "Bash|PowerShell", "", "install-iac-guard"),
+    ("PreToolUse", "Bash|PowerShell", "", "public-vocab-guard"),
 ];
 
 /// Linux の組の形に戻す (matcher の `Bash|PowerShell` は `Bash`。PowerShell だけの組 (if の PowerShell(…)) は None)。Linux の
@@ -472,7 +473,7 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 6);
+        assert_eq!(pre.len(), 7);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
@@ -481,6 +482,10 @@ mod tests {
             serde_json::json!(["claude-hook", "xref-guard"])
         );
         assert_eq!(pre[4]["matcher"], "mcp__.*[Gg]ist.*");
+        assert_eq!(
+            pre[6]["hooks"][0]["args"],
+            serde_json::json!(["claude-hook", "public-vocab-guard"])
+        );
         assert_eq!(pre[1]["hooks"][0]["command"], EXE);
         assert_eq!(
             pre[1]["hooks"][0]["args"],
