@@ -53,7 +53,7 @@
 # 走る)。
 #
 # 詳しくは nix/README.md「雛形が新しくなったら」と ADR 024。手順をコーディングエージェントに任せるなら
-# pjp-dotfiles-local-flake-migrate skill。
+# skill pjp-dotfiles-apply-all の references/local-flake-migrate.md (script が決めない判断と確認の取り方)。
 
 set -eu -o pipefail
 
@@ -123,6 +123,8 @@ resolve_dir() {
 
 script_dir=$(resolve_dir "$0")
 repo_dir=$(dirname "$(dirname "${script_dir}")")
+# 手順と判断の文書 (明示呼び出し専用の skill の references にあるので、案内はファイルのパスで指す)
+migrate_doc="${repo_dir}/nix/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md"
 template_rel=nix/scripts/setup-local-flake.sh
 self="${script_dir}/local-flake-migrate.sh"
 default_flake_dir=${DOTFILES_LOCAL_DIR:-${HOME}/dotfiles}
@@ -748,7 +750,7 @@ cmd_compare() {
       echo "   旧い local が合っていない、など)。"
       echo "   nix のエラー:"
       eval_error_excerpt "${work}/.eval/base.err"
-      echo "   読み解き方と比べ直し方は pjp-dotfiles-local-flake-migrate skill の「旧い flake が評価できないとき」"
+      printf '   読み解き方と比べ直し方は %s の「旧い flake が評価できないとき」\n' "${migrate_doc}"
       echo "   (旧い flake に評価が通るだけの直しを当てた基準を作り、--baseline で比べ直す)。"
     } >&2
     exit 3
@@ -831,7 +833,7 @@ cmd_compare() {
       printf '   nix のエラー (%s):\n' "${h}"
       eval_error_excerpt "${work}/.eval/base-host.err"
       [[ -z ${new_fail} ]] || printf '   移した flake で評価が落ちるホストもあります: %s\n' "${new_fail}"
-      echo "   読み解き方と比べ直し方は pjp-dotfiles-local-flake-migrate skill の「旧い flake が評価できないとき」"
+      printf '   読み解き方と比べ直し方は %s の「旧い flake が評価できないとき」\n' "${migrate_doc}"
       echo "   (旧い flake に評価が通るだけの直しを当てた基準を作り、--baseline で比べ直す)。"
     } >&2
     exit 3

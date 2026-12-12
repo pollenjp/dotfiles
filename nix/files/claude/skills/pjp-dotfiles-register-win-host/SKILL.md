@@ -8,6 +8,8 @@ description: >-
   「この PC に道具 (windowsXxx) を足して」と言われたとき、dotfiles check が「ホストの値が 2 つある」と出したときにも読む。
   Nix の要らない手順だけで書いてあり、Windows の Claude Code・agy・Codex で使える。Linux・macOS・WSL の home-manager の
   ホスト (nix/hosts/*.nix) の登録は pjp-dotfiles-register-host の側。
+metadata:
+  pjp-pack: machine
 ---
 
 # pjp-dotfiles-register-win-host

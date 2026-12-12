@@ -34,7 +34,7 @@
 #   - origin が ssh の URL でない (https など) なら、gitViaGh のマシンでも gh を通さずに今までどおり git で取り、
 #     fetch に失敗しても SSH 鍵の案内を付けない
 #   - ローカル flake の「# 雛形の版:」の印が今の雛形と違えば (local-flake-migrate.sh check が 1)、手順が通ったときは
-#     残りの手作業で「前の雛形から作られています」と移し方 (local-flake-migrate.sh prepare と skill) を知らせる。
+#     残りの手作業で「前の雛形から作られています」と移し方 (local-flake-migrate.sh prepare と手順の文書のパス) を知らせる。
 #     印が同じなら出さない。local-flake を流したときは、setup-local-flake.sh の警告がまとめに載るので出さない
 #   - switch が落ちたときは (残りの手作業は出ない)、印が今と違えば、失敗の案内のあとに、本体で option が削除・
 #     改名されると旧い local のままでは評価が止まることと移し方を stderr に出す。印が同じなら出さない
@@ -565,7 +565,7 @@ if [[ -n ${scripts} ]]; then
   run "${c}" --steps bootstrap-a
   if [[ $(rc "${c}") == 0 ]] && seen_after_post_notes "${c}" -F "flake.nix は前の雛形から作られています (雛形の版 0badf00d → $(current_id "${c}"))" \
     && seen_after_post_notes "${c}" -F "local-flake-migrate.sh prepare --flake ${c}/local" \
-    && seen_after_post_notes "${c}" -F 'pjp-dotfiles-local-flake-migrate'; then
+    && seen_after_post_notes "${c}" -F "${c}/repo/nix/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md"; then
     ok "印が前の版なら、残りの手作業で前の雛形から作られていることと移し方を知らせる"
   else
     ng "前の版の印 (残りの手作業)" "rc=$(rc "${c}") $(after_post_notes "${c}") $(cat "${c}/err")"
@@ -612,8 +612,8 @@ fi'
   at_hint=$(grep -n 'は前の雛形から作られています' "${c}/err" | head -1 | cut -d: -f1)
   if [[ $(rc "${c}") == 1 && -n ${at_fail} && -n ${at_hint} ]] && ((at_fail < at_hint)) \
     && grep -q '削除・改名' "${c}/err" && grep -qF "local-flake-migrate.sh prepare --flake ${c}/local" "${c}/err" \
-    && grep -qF "${c}/repo/nix/files/claude/skills/pjp-dotfiles-local-flake-migrate/SKILL.md" "${c}/err"; then
-    ok "switch が落ち、印が前の版なら、失敗の案内のあとに option の削除・改名と移し方 (repo の SKILL.md の場所も) を出す"
+    && grep -qF "${c}/repo/nix/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md" "${c}/err"; then
+    ok "switch が落ち、印が前の版なら、失敗の案内のあとに option の削除・改名と移し方 (repo の手順の文書の場所も) を出す"
   else
     ng "switch が落ちたとき (前の版)" "rc=$(rc "${c}") $(cat "${c}/err")"
   fi
