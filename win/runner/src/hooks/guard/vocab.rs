@@ -5,12 +5,13 @@
 //!
 //! Windows だけの足し (bash の版に無い): PowerShell の tool も読む (`guard::pslex`)。通す口は PowerShell では `$env:PJP_PUBLIC_VOCAB='skip';`
 //! (返す文も PowerShell の形にする)。`wsl` の後ろの git push と glab は、出すものを Windows の hook から読めないので、行き先が private と分からな
-//! ければ止める。`pwsh -Command`・`cmd /c` の中も読む。git log に渡す commit は 200 個ずつに分ける (Windows のコマンドの行の長さの上限。bash の
-//! 版は stdin で 1 回に渡す。出力は同じ)。
+//! ければ止める。`pwsh -Command`・`cmd /c` の中も読む。読むだけと分かっている PowerShell の cmdlet (`PS_HARMLESS`。Get-ChildItem・Select-String
+//! など) は、後ろの push と本文のファイルを確かめられないものにしない。git log に渡す commit は 200 個ずつに分ける (Windows のコマンドの行の
+//! 長さの上限。bash の版は stdin で 1 回に渡す。出力は同じ)。
 
 use super::{
     FOREIGN, LEX_LIMIT, Lang, World, base_name, cmd_command, deny, is_name, ps_alias, ps_named,
-    ps_params, pwsh_command, skip_opts, split, wsl_command,
+    ps_params, pwsh_command, skip_opts, split, var_ref, wsl_command,
 };
 use crate::hooks::field;
 use crate::process::{CommandSpec, Exit, Sys};
@@ -111,12 +112,12 @@ struct Job {
     hint: String,
     commits: Vec<String>,
     over: bool,
-    pending: Vec<String>,
-    pending_n: usize,
     texts: Vec<(String, String)>,
     files: Vec<(String, String)>,
     names: Vec<(String, String)>,
     special: Vec<String>,
+    /// 確かめられないもの (読めない・同じコマンドの前の方で変えうる)。allow でだけ通す
+    blocks: Vec<String>,
 }
 
 impl Job {
@@ -131,10 +132,10 @@ impl Job {
     fn is_empty(&self) -> bool {
         self.commits.is_empty()
             && !self.over
-            && self.pending_n == 0
             && self.texts.is_empty()
             && self.files.is_empty()
             && self.special.is_empty()
+            && self.blocks.is_empty()
     }
 }
 
@@ -157,7 +158,8 @@ fn is_word_byte(b: u8) -> bool {
 
 /// 一覧を読む (1 行 1 語。CR を 1 つ外し、前後の空白・タブを外し、空行と # で始まる行を飛ばす)
 fn load_patterns(path: &Path) -> Option<Vec<Pattern>> {
-    let bytes = std::fs::read(path).ok()?;
+    let raw = std::fs::read(path).ok()?;
+    let bytes = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
     let mut out = Vec::new();
     let mut lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
     if bytes.ends_with(b"\n") {
@@ -401,8 +403,18 @@ fn text_key(t: &str) -> String {
 
 /// ファイルの印の鍵 (バイトのままの SHA-256)
 fn file_key(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    Some(hex(&Sha256::digest(&bytes)))
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(hex(&h.finalize()))
 }
 
 fn hex(b: &[u8]) -> String {
@@ -513,42 +525,82 @@ fn url_parse(u: &str, win: bool) -> Option<Url> {
     })
 }
 
-/// `(^|[^[:alnum:]_.-])git[[:space:]]+([^;&|\n]*[[:space:]])?push([[:space:]]|$)` (git … push を 1 行の中で探す)
-fn has_git_push(cmd: &str) -> bool {
-    super::xref::has_git_push(cmd)
+/// 長いコマンドの区切り (; & | 改行) で分けた所。bash の版の tr ';&|' '\n' と同じ
+fn segments(cmd: &str) -> impl Iterator<Item = &[u8]> {
+    cmd.as_bytes()
+        .split(|b| matches!(b, b';' | b'&' | b'|' | b'\n'))
 }
 
-/// `(^|[^[:alnum:]_.-])(gh[[:space:]]+(pr|issue|release|api|repo)|glab[[:space:]]+(mr|issue))([[:space:]]|$)`
-fn has_publish(cmd: &str) -> bool {
-    let c: Vec<char> = cmd.chars().collect();
-    let n = c.len();
-    let space = |x: char| matches!(x, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
-    let at = |i: usize, s: &str| -> bool {
-        let w: Vec<char> = s.chars().collect();
-        i + w.len() <= n && c[i..i + w.len()] == w[..]
-    };
-    for i in 0..n {
-        if i > 0 && (c[i - 1].is_alphanumeric() || matches!(c[i - 1], '_' | '.' | '-')) {
-            continue;
+/// awk の [[:space:]] (LC_ALL=C)
+fn is_space_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
+}
+
+/// awk の [^[:alnum:]_.-] (LC_ALL=C) の外か (語の頭に置けない字)
+fn is_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
+}
+
+/// bash の版の long_scan の 1 つ目 `(^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?push([[:space:]]|$)` を、区切りごとに長さに比例する
+/// 時間で探す
+fn has_git_push(cmd: &str) -> bool {
+    for seg in segments(cmd) {
+        let n = seg.len();
+        // 区切りの中で一番後ろの「空白の後ろの push (後ろは空白か終わり)」
+        let mut last_push: Option<usize> = None;
+        for q in 1..n.saturating_sub(3) {
+            if &seg[q..q + 4] == b"push"
+                && is_space_byte(seg[q - 1])
+                && (q + 4 == n || is_space_byte(seg[q + 4]))
+            {
+                last_push = Some(q);
+            }
         }
-        let (tool, subs): (&str, &[&str]) = if at(i, "glab") {
-            ("glab", &["mr", "issue"])
-        } else if at(i, "gh") {
-            ("gh", &["pr", "issue", "release", "api", "repo"])
-        } else {
+        let Some(lp) = last_push else {
             continue;
         };
-        let mut q = i + tool.chars().count();
-        if q >= n || !space(c[q]) {
-            continue;
-        }
-        while q < n && space(c[q]) {
-            q += 1;
-        }
-        for s in subs {
-            let e = q + s.len();
-            if at(q, s) && (e == n || space(c[e])) {
+        for p in 0..n.saturating_sub(2) {
+            if &seg[p..p + 3] == b"git"
+                && (p == 0 || !is_name_byte(seg[p - 1]))
+                && p + 3 < n
+                && is_space_byte(seg[p + 3])
+                && lp >= p + 4
+            {
                 return true;
+            }
+        }
+    }
+    false
+}
+
+/// bash の版の long_scan の 2 つ目 `(^|[^[:alnum:]_.-])(gh[[:space:]]+(pr|issue|release|api|repo)|glab[[:space:]]+(mr|issue))([[:space:]]|$)`
+fn has_publish(cmd: &str) -> bool {
+    for seg in segments(cmd) {
+        let n = seg.len();
+        let at = |i: usize, s: &[u8]| i + s.len() <= n && &seg[i..i + s.len()] == s;
+        for i in 0..n {
+            if i > 0 && is_name_byte(seg[i - 1]) {
+                continue;
+            }
+            let (tool, subs): (&[u8], &[&[u8]]) = if at(i, b"glab") {
+                (b"glab", &[b"mr", b"issue"])
+            } else if at(i, b"gh") {
+                (b"gh", &[b"pr", b"issue", b"release", b"api", b"repo"])
+            } else {
+                continue;
+            };
+            let mut q = i + tool.len();
+            if q >= n || !is_space_byte(seg[q]) {
+                continue;
+            }
+            while q < n && is_space_byte(seg[q]) {
+                q += 1;
+            }
+            for s in subs {
+                let e = q + s.len();
+                if at(q, s) && (e == n || is_space_byte(seg[e])) {
+                    return true;
+                }
             }
         }
     }
@@ -580,6 +632,106 @@ fn allow_in_text(cmd: &str, lang: Lang) -> bool {
     false
 }
 
+/// 読むだけと分かっているコマンド (bash の版の simple の終わりの表と同じ)
+const HARMLESS: &[&str] = &[
+    "true",
+    "false",
+    ":",
+    "test",
+    "[",
+    "ls",
+    "pwd",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "head",
+    "tail",
+    "wc",
+    "uniq",
+    "cut",
+    "tr",
+    "jq",
+    "date",
+    "sleep",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "which",
+    "type",
+    "hash",
+    "mkdir",
+    "diff",
+    "cmp",
+    "comm",
+    "column",
+    "fold",
+    "nl",
+    "od",
+    "sha256sum",
+    "shasum",
+    "md5sum",
+    "base64",
+    "stat",
+    "file",
+    "du",
+    "df",
+    "printenv",
+    "id",
+    "whoami",
+    "hostname",
+    "uname",
+    "seq",
+    "expr",
+    "set",
+    "shopt",
+    "unset",
+    "local",
+    "declare",
+    "typeset",
+    "read",
+    "wait",
+    "trap",
+];
+
+/// PowerShell の tool で読むだけと分かっている cmdlet と別名 (Windows だけの足し。小文字)
+const PS_HARMLESS: &[&str] = &[
+    "write-host",
+    "test-path",
+    "get-childitem",
+    "gci",
+    "dir",
+    "select-string",
+    "sls",
+    "get-location",
+    "get-date",
+    "start-sleep",
+    "out-null",
+    "out-string",
+    "select-object",
+    "select",
+    "sort-object",
+    "measure-object",
+    "measure",
+    "convertfrom-json",
+    "convertto-json",
+    "format-list",
+    "fl",
+    "format-table",
+    "ft",
+    "where-object",
+    "where",
+    "?",
+    "get-item",
+    "gi",
+    "resolve-path",
+    "split-path",
+    "join-path",
+    "get-command",
+    "gcm",
+];
+
 /// 印の 1 つ (`<種類> <鍵>`)
 type MarkKey = String;
 
@@ -592,9 +744,12 @@ struct Vocab<'a> {
     fixes: Vec<String>,
     s1_skipped: bool,
     vis_seen: HashMap<String, (String, String, String)>,
-    pending_msgs: Vec<String>,
-    pending_n: usize,
-    amend_head: bool,
+    /// 同じコマンドの前の方で、読むだけと分からないコマンドを見た (bash の dirty)
+    dirty: bool,
+    /// 今の単純コマンドが、後ろの読むファイルと押す commit を変えうる (bash の cmd_dirty)
+    cmd_dirty: bool,
+    /// glab の行き先を決めた remote の名前 (bash の gl_remote)
+    gl_remote: String,
     inh_mode: Mode,
     inh_repo: String,
     inh_host: String,
@@ -628,9 +783,9 @@ impl<'a> Vocab<'a> {
             fixes: Vec::new(),
             s1_skipped: false,
             vis_seen: HashMap::new(),
-            pending_msgs: Vec::new(),
-            pending_n: 0,
-            amend_head: false,
+            dirty: false,
+            cmd_dirty: false,
+            gl_remote: String::new(),
             inh_mode: Mode::None,
             next_dir: String::new(),
             out_text: String::new(),
@@ -653,6 +808,87 @@ impl<'a> Vocab<'a> {
             .entry(name)
             .or_insert_with(|| sys.which(name))
             .clone()
+    }
+
+    /// bash の mark_dirty: 後ろの単純コマンドが読むファイルと押す commit を、確かめられないものにする (前に書いたファイルの控えも)
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        for v in self.w.written.values_mut() {
+            *v = None;
+        }
+    }
+
+    /// 控えの鍵 (World と同じ。Windows はファイルの名前の大文字小文字を区別しない)
+    fn wkey(&self, dir: &str, path: &str) -> String {
+        let p = self.w.abs_path(dir, path, false);
+        if self.w.win { p.to_lowercase() } else { p }
+    }
+
+    /// bash の read_file: 同じコマンドの前の方で書いたファイルは書いた中身 (分からなければ None)。前の方に変えうるコマンドがあれば、ほかの
+    /// ファイルも None
+    fn read(&self, dir: &str, path: &str) -> Option<String> {
+        if let Some(v) = self.w.written.get(&self.wkey(dir, path)) {
+            return v.clone();
+        }
+        if self.dirty {
+            return None;
+        }
+        self.w.read_file(dir, path)
+    }
+
+    /// bash の expand_value (と expanded_bad): 語の値。`$(cat <file>)` のファイルを読めなければ bad を true にする
+    fn expand(&self, dir: &str, word: &str) -> (String, bool) {
+        let mut v = word.to_string();
+        if let Some(name) = var_ref(word)
+            && let Some(val) = self.w.vars.get(name)
+        {
+            v = val.clone();
+        }
+        let mut out = String::new();
+        let mut bad = false;
+        while let Some(open) = v.find(super::lex::MARK_OPEN) {
+            let after = &v[open + 1..];
+            let Some(close_rel) = after.find(super::lex::MARK_CLOSE) else {
+                break;
+            };
+            out.push_str(&v[..open]);
+            let path = &after[..close_rel];
+            match self.read(dir, path) {
+                Some(t) => out.push_str(&t),
+                None => {
+                    out.push_str("$(cat ");
+                    out.push_str(path);
+                    out.push(')');
+                    bad = true;
+                }
+            }
+            v = after[close_rel + 1..].to_string();
+        }
+        out.push_str(&v);
+        (out, bad)
+    }
+
+    /// bash の add_value: 語の値を文として足す。中で読むファイルを読めなければ、確かめられないものとして足す
+    fn add_value(&self, job: &mut Job, label: &str, dir: &str, word: &str) {
+        let (t, bad) = self.expand(dir, word);
+        if bad {
+            job.blocks.push(format!(
+                "{label} (中で読むファイルが無いか、同じコマンドの前の方で書き換えうるので、中身を確かめられない)"
+            ));
+        } else {
+            job.texts.push((label.to_string(), t));
+        }
+    }
+
+    /// bash の add_file: ファイルを足す。同じコマンドの前の方で書く・書き換えうるファイルは、確かめられないものとして足す
+    fn add_file(&self, job: &mut Job, label: &str, path: String) {
+        if self.dirty || self.w.written.contains_key(&self.wkey("/", &path)) {
+            job.blocks.push(format!(
+                "{label} (同じコマンドの前の方で書く・書き換えうるので、中身を確かめられない)"
+            ));
+            return;
+        }
+        job.files.push((label.to_string(), path));
     }
 
     fn add_fix(&mut self, f: &str) {
@@ -840,13 +1076,6 @@ impl<'a> Vocab<'a> {
                 None => fail = Some("押す commit の差分を読めない (git log が落ちた)".to_string()),
             }
         }
-        for m in &job.pending {
-            out.extend(scan_text(
-                &self.patterns,
-                "これから作る commit の message",
-                m.as_bytes(),
-            ));
-        }
         for (label, t) in job.texts.iter().chain(job.names.iter()) {
             out.extend(scan_text(&self.patterns, label, t.as_bytes()));
         }
@@ -906,10 +1135,6 @@ impl<'a> Vocab<'a> {
                 lines.push(format!("- ほか {} 個の commit", todo.len() - 10));
             }
         }
-        if job.pending_n > 0 {
-            lines.push("- これから作る commit (同じコマンドで作る commit はまだ無いので、検査も印もできない。commit と push を分けて打つ)".to_string());
-            self.add_fix("pending");
-        }
         for (label, t) in &job.texts {
             let k = text_key(t);
             if !self.marked(&format!("text {k}")) {
@@ -966,6 +1191,13 @@ impl<'a> Vocab<'a> {
                 "{head}\n- 押す commit が 1000 個を超える (1 段目も 2 段目も流しきれない)"
             ));
             self.add_fix("over");
+            return;
+        }
+        if !job.blocks.is_empty() {
+            let lines: Vec<String> = job.blocks.iter().map(|b| format!("- {b}")).collect();
+            self.block_sections
+                .push(format!("{head}\n{}", lines.join("\n")));
+            self.add_fix("unread");
             return;
         }
         let (hits, fail) = self.run_stage1(job);
@@ -1116,9 +1348,7 @@ impl<'a> Vocab<'a> {
                 match exit {
                     Exit::Code(0) => match code.trim() {
                         "200" => ("PUBLIC".to_string(), path.to_string(), String::new()),
-                        "401" | "403" | "404" => {
-                            ("PRIVATE".to_string(), path.to_string(), String::new())
-                        }
+                        "401" | "404" => ("PRIVATE".to_string(), path.to_string(), String::new()),
                         c => (
                             String::new(),
                             path.to_string(),
@@ -1161,7 +1391,7 @@ impl<'a> Vocab<'a> {
     /// 行き先の種類 (github・gitlab・空) と、別名を解いた host
     fn classify(&mut self, host: &str, ssh: bool) -> (String, String) {
         let mut h = host.to_lowercase();
-        if ssh && h != "github.com" && h != "ssh.github.com" && !h.contains("gitlab") {
+        if ssh && h != "github.com" && h != "ssh.github.com" && h != "gitlab.com" {
             h = self.ssh_host(&h).to_lowercase();
         }
         match h.as_str() {
@@ -1247,21 +1477,21 @@ impl<'a> Vocab<'a> {
         job.dest = Dest::Github(target);
     }
 
-    /// 本文のファイル (- は stdin) を読んで足す。読めなければ、印を付けられないものとして足す
-    fn add_body(&mut self, job: &mut Job, label: &str, dir: &str, f: &str, l: &Local) {
+    /// 本文のファイル (- は stdin) を読んで足す。読めなければ、確かめられないものとして足す
+    fn add_body(&self, job: &mut Job, label: &str, dir: &str, f: &str, l: &Local) {
         if f == "-" || f == "/dev/stdin" {
             if l.in_known {
                 job.texts.push((label.to_string(), l.in_text.clone()));
             } else {
-                job.special.push(format!(
-                    "{label} (stdin の中身を読めないので、印を確かめられない。ファイルに書いて渡す)"
+                job.blocks.push(format!(
+                    "{label} (stdin の中身を読めないので、確かめられない。ファイルに書いて渡す)"
                 ));
             }
-        } else if let Some(t) = self.w.read_file(dir, f) {
+        } else if let Some(t) = self.read(dir, f) {
             job.texts.push((label.to_string(), t));
         } else {
-            job.special.push(format!(
-                "{label} (ファイル {f} を読めないので、印を確かめられない)"
+            job.blocks.push(format!(
+                "{label} (ファイルが無いか、同じコマンドの前の方で書き換えうるので、中身を確かめられない)"
             ));
         }
     }
@@ -1367,9 +1597,18 @@ impl<'a> Vocab<'a> {
                     "remove-project",
                 ],
             ),
+            "pr close" | "pr reopen" | "issue reopen" => {
+                head_b = "コメント";
+                ("cR", &["comment", "repo"])
+            }
+            "issue close" => {
+                head_b = "コメント";
+                ("crR", &["comment", "reason", "repo"])
+            }
             _ => return,
         };
         let a: Vec<String> = args.iter().skip(2).cloned().collect();
+        let mut dry = false;
         let mut title: Option<String> = None;
         let mut body: Option<String> = None;
         let mut body_file: Option<String> = None;
@@ -1377,7 +1616,7 @@ impl<'a> Vocab<'a> {
         let mut arg_repo: Option<(String, String)> = None;
         let mut flag = |name: &str, v: String| match name {
             "t" | "title" | "subject" => title = Some(v),
-            "b" | "body" => body = Some(v),
+            "b" | "body" | "c" | "comment" => body = Some(v),
             "F" | "body-file" => body_file = Some(v),
             "R" | "repo" => repo_flag = v,
             _ => {}
@@ -1387,6 +1626,8 @@ impl<'a> Vocab<'a> {
             let x = a[i].as_str();
             if x == "--" {
                 break;
+            } else if x == "--dry-run" {
+                dry = true;
             } else if let Some(rest) = x.strip_prefix("--") {
                 if let Some((n, v)) = rest.split_once('=') {
                     flag(n, v.to_string());
@@ -1415,15 +1656,17 @@ impl<'a> Vocab<'a> {
             }
             i += 1;
         }
+        // gh pr create --dry-run は PR を作らない
+        if kind == "pr create" && dry {
+            return;
+        }
         let mut job = Job::new(&format!("gh {kind}"), dir);
         self.gh_dest(&mut job, dir, arg_repo, &repo_flag, l);
         if let Some(t) = title {
-            job.texts
-                .push((head_t.to_string(), self.w.expand_value(dir, &t)));
+            self.add_value(&mut job, head_t, dir, &t);
         }
         if let Some(b) = body {
-            job.texts
-                .push((head_b.to_string(), self.w.expand_value(dir, &b)));
+            self.add_value(&mut job, head_b, dir, &b);
         }
         if let Some(f) = body_file {
             self.add_body(&mut job, head_b, dir, &f, l);
@@ -1487,14 +1730,10 @@ impl<'a> Vocab<'a> {
         let mut job = Job::new(&format!("gh release {sub}"), dir);
         self.gh_dest(&mut job, dir, None, &repo_flag, l);
         if let Some(t) = title {
-            job.texts.push((
-                "release のタイトル".to_string(),
-                self.w.expand_value(dir, &t),
-            ));
+            self.add_value(&mut job, "release のタイトル", dir, &t);
         }
         if let Some(n) = notes {
-            job.texts
-                .push(("notes".to_string(), self.w.expand_value(dir, &n)));
+            self.add_value(&mut job, "notes", dir, &n);
         }
         if let Some(f) = nfile {
             self.add_body(&mut job, "notes", dir, &f, l);
@@ -1511,7 +1750,7 @@ impl<'a> Vocab<'a> {
                     f = self.w.abs_path(dir, p, false);
                 }
                 let base = f.rsplit('/').next().unwrap_or(&f).to_string();
-                job.files.push((format!("asset の {n} 個目"), f));
+                self.add_file(&mut job, &format!("asset の {n} 個目"), f);
                 let name = if label.is_empty() {
                     base
                 } else {
@@ -1594,33 +1833,61 @@ impl<'a> Vocab<'a> {
             .unwrap_or(&endpoint);
         let ep = ep.strip_prefix("https://uploads.github.com/").unwrap_or(ep);
         let ep = ep.strip_prefix('/').unwrap_or(ep);
-        let Some(rest) = ep.strip_prefix("repos/") else {
-            return;
-        };
-        let mut parts = rest.splitn(3, '/');
-        let owner = parts.next().unwrap_or("");
-        let repo_raw = parts.next().unwrap_or("");
-        let repo: String = repo_raw
-            .chars()
-            .take_while(|c| !matches!(c, '?' | '#'))
-            .collect();
-        if owner.is_empty() || repo.is_empty() {
-            return;
+        let ep: String = ep.chars().take_while(|c| !matches!(c, '?' | '#')).collect();
+        let mut public = false;
+        let mut private = false;
+        for (_, kv) in &fields {
+            match kv.as_str() {
+                "visibility=public" | "private=false" => public = true,
+                "visibility=private" | "visibility=internal" | "private=true" => private = true,
+                _ => {}
+            }
         }
         let mut job = Job::new("gh api", dir);
-        let pair = format!("{owner}/{repo}");
-        if pair.contains('{') || pair.contains(":owner") || pair.contains(":repo") {
-            self.gh_dest(&mut job, dir, None, "", l);
-        } else {
-            job.hint = pair.clone();
-            let h = if !host.is_empty() {
-                host
-            } else if !l.env_host.is_empty() {
-                l.env_host.clone()
+        let parts: Vec<&str> = ep.split('/').collect();
+        let repo_only = parts.len() == 3 || (parts.len() == 4 && parts[3].is_empty());
+        if parts.first() == Some(&"repos")
+            && repo_only
+            && !parts[1].is_empty()
+            && !parts[2].is_empty()
+            && method != "POST"
+            && public
+        {
+            // repo の設定を書き換えて public にする
+            job.dest = Dest::Public(format!("{}/{}", parts[1], parts[2]));
+            job.special.push("repo を public にする (今までの全部の commit・issue・PR が公開される。印を付けられないので、いつも聞く)".to_string());
+        } else if ep == "user/repos"
+            || (parts.len() == 3
+                && parts[0] == "orgs"
+                && !parts[1].is_empty()
+                && parts[2] == "repos")
+        {
+            // repo を作る。private を渡さなければ public で作られる
+            if private {
+                return;
+            }
+            job.dest = Dest::Public("新しい repo".to_string());
+        } else if parts.first() == Some(&"repos")
+            && parts.len() >= 3
+            && !parts[1].is_empty()
+            && !parts[2].is_empty()
+        {
+            let pair = format!("{}/{}", parts[1], parts[2]);
+            if pair.contains('{') || pair.contains(":owner") || pair.contains(":repo") {
+                self.gh_dest(&mut job, dir, None, "", l);
             } else {
-                "github.com".to_string()
-            };
-            job.dest = Dest::Github(format!("{}/{pair}", h.to_lowercase()));
+                job.hint = pair.clone();
+                let h = if !host.is_empty() {
+                    host
+                } else if !l.env_host.is_empty() {
+                    l.env_host.clone()
+                } else {
+                    "github.com".to_string()
+                };
+                job.dest = Dest::Github(format!("{}/{pair}", h.to_lowercase()));
+            }
+        } else {
+            return;
         }
         for (typed, kv) in fields {
             let (k, v) = kv.split_once('=').unwrap_or((kv.as_str(), kv.as_str()));
@@ -1629,11 +1896,10 @@ impl<'a> Vocab<'a> {
                     self.add_body(&mut job, &format!("フィールド {k}"), dir, "-", l);
                 } else {
                     let f = self.w.abs_path(dir, p, false);
-                    job.files.push((format!("フィールド {k} のファイル"), f));
+                    self.add_file(&mut job, &format!("フィールド {k} のファイル"), f);
                 }
             } else {
-                let t = self.w.expand_value(dir, v);
-                job.texts.push((format!("フィールド {k}"), t));
+                self.add_value(&mut job, &format!("フィールド {k}"), dir, v);
             }
         }
         if let Some(f) = input {
@@ -1641,31 +1907,97 @@ impl<'a> Vocab<'a> {
                 self.add_body(&mut job, "--input (stdin)", dir, "-", l);
             } else {
                 let p = self.w.abs_path(dir, &f, false);
-                job.files.push(("--input のファイル".to_string(), p));
+                self.add_file(&mut job, "--input のファイル", p);
             }
         }
         self.check_job(&job, l.mode);
     }
 
-    /// dir の HEAD から辿れて、どの remote-tracking ref からも辿れない commit (1000 個まで)
-    fn commits_of(&mut self, job: &mut Job, dir: &str) {
-        job.commits.clear();
-        if dir.starts_with(FOREIGN) || !Path::new(dir).is_dir() {
-            return;
+    /// bash の push_commits: 押す commit (1000 個まで。超えたら over)。押す先の remote の追跡 ref から辿れる commit は数えない。ほかの remote
+    /// の追跡 ref から辿れる commit は、その remote が public と分かったときだけ数えない (private な remote に先に押しただけの commit は、
+    /// public には無い)。ほかの remote の公開範囲は、押す先の remote だけを外して残る commit があるときだけ引く
+    fn push_commits(
+        &mut self,
+        dir: &str,
+        gopts: &[String],
+        dest: &str,
+        revs: &[String],
+    ) -> (Vec<String>, bool) {
+        if revs.is_empty() {
+            return (Vec::new(), false);
+        }
+        let mut excl: Vec<String> = Vec::new();
+        if !dest.is_empty() {
+            excl.push(format!("--remotes={dest}"));
         }
         let max = format!("--max-count={}", MAX_COMMITS + 1);
-        job.commits = self.w.git_lines(
-            dir,
-            &[],
-            &["rev-list", &max, "HEAD", "--not", "--remotes", "--"],
-        );
-        if job.commits.len() > MAX_COMMITS {
-            job.over = true;
-            job.commits.truncate(MAX_COMMITS);
+        let list = |this: &mut Self, excl: &[String]| -> Vec<String> {
+            let mut args: Vec<&str> = vec!["rev-list", &max];
+            args.extend(revs.iter().map(String::as_str));
+            args.push("--not");
+            args.extend(excl.iter().map(String::as_str));
+            args.push("--");
+            this.w.git_lines(dir, gopts, &args)
+        };
+        let mut commits = list(self, &excl);
+        if commits.is_empty() {
+            return (commits, false);
         }
+        let mut more: Vec<String> = Vec::new();
+        for r in self.w.git_lines(dir, gopts, &["remote"]) {
+            if r.is_empty() || r == dest {
+                continue;
+            }
+            let pat = format!("refs/remotes/{r}/");
+            if self
+                .w
+                .git_lines(dir, gopts, &["for-each-ref", "--count=1", &pat])
+                .is_empty()
+            {
+                continue;
+            }
+            let (ok, u) = self.w.git(dir, gopts, &["remote", "get-url", &r]);
+            if !ok {
+                continue;
+            }
+            let Some(p) = url_parse(&u, self.w.win) else {
+                continue;
+            };
+            let (kind, host) = self.classify(&p.host, p.ssh);
+            let vis = match kind.as_str() {
+                "github" => self.visibility(dir, &format!("{host}/{}", p.slug)).0,
+                "gitlab" => self.gl_visibility(&host, &p.path, &p.scheme).0,
+                _ => continue,
+            };
+            if vis == "PUBLIC" {
+                more.push(format!("--remotes={r}"));
+            }
+        }
+        if !more.is_empty() {
+            excl.extend(more);
+            commits = list(self, &excl);
+        }
+        let over = commits.len() > MAX_COMMITS;
+        commits.truncate(MAX_COMMITS);
+        (commits, over)
     }
 
-    /// gh repo create --public (説明・--push の commit) と gh repo edit (--visibility public・-d)
+    /// bash の commits_of: dir の HEAD を押すときの commit。同じコマンドの前の方に変えうるコマンドがあれば、確かめられないものとして足す
+    fn commits_of(&mut self, job: &mut Job, dir: &str, dest: &str, l: &Local) {
+        job.commits.clear();
+        if dir.starts_with(FOREIGN) || !Path::new(dir).is_dir() || l.mode == Mode::Allow {
+            return;
+        }
+        if self.dirty {
+            job.blocks.push("押す commit (同じコマンドの前の方のコマンドが、押す commit や branch を変えうるので、hook が走る時点では確かめられない)".to_string());
+            return;
+        }
+        let (commits, over) = self.push_commits(dir, &[], dest, &["HEAD".to_string()]);
+        job.commits = commits;
+        job.over = over;
+    }
+
+    /// gh repo create --public (説明・--template・--push の commit) と gh repo edit (--visibility public・-d)
     fn gh_repo(&mut self, dir: &str, args: &[String], l: &Local) {
         let sub = args.get(1).cloned().unwrap_or_default();
         let vlong = [
@@ -1687,13 +2019,27 @@ impl<'a> Vocab<'a> {
         let mut src = String::new();
         let mut desc: Option<String> = None;
         let mut visibility = String::new();
+        let mut template = String::new();
         let mut pos: Vec<String> = Vec::new();
         let mut i = 0;
         while i < a.len() {
             let x = a[i].as_str();
             match x {
                 "--public" => public = true,
+                _ if x.starts_with("--public=") => {
+                    let v = &x["--public=".len()..];
+                    if v == "true" || v == "1" {
+                        public = true;
+                    }
+                }
                 "--push" => push = true,
+                "-p" | "--template" => {
+                    template = a.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                _ if x.starts_with("--template=") => {
+                    template = x["--template=".len()..].to_string()
+                }
                 "-d" | "--description" => {
                     desc = Some(a.get(i + 1).cloned().unwrap_or_default());
                     i += 1;
@@ -1719,7 +2065,7 @@ impl<'a> Vocab<'a> {
                         i += 1;
                     }
                 }
-                "-r" | "-h" | "-t" | "-p" | "-g" | "-l" => i += 1,
+                "-r" | "-h" | "-t" | "-g" | "-l" => i += 1,
                 _ if x.starts_with('-') => {}
                 _ => pos.push(x.to_string()),
             }
@@ -1736,14 +2082,16 @@ impl<'a> Vocab<'a> {
                     .unwrap_or_else(|| "新しい repo".to_string()),
             );
             if let Some(d) = &desc {
-                job.texts
-                    .push(("repo の説明".to_string(), self.w.expand_value(dir, d)));
+                self.add_value(&mut job, "repo の説明", dir, d);
+            }
+            if !template.is_empty() {
+                job.special.push("テンプレートの repo の中身が public な repo に写る (印を付けられないので、いつも聞く)".to_string());
             }
             if push {
                 let s = if src.is_empty() { "." } else { src.as_str() };
                 job.dir = self.w.abs_path(dir, s, false);
                 let d = job.dir.clone();
-                self.commits_of(&mut job, &d);
+                self.commits_of(&mut job, &d, "", l);
             }
         } else {
             let target = pos.first().cloned().unwrap_or_default();
@@ -1759,21 +2107,33 @@ impl<'a> Vocab<'a> {
                 self.gh_dest(&mut job, dir, None, &target, l);
             }
             if let Some(d) = &desc {
-                job.texts
-                    .push(("repo の説明".to_string(), self.w.expand_value(dir, d)));
+                self.add_value(&mut job, "repo の説明", dir, d);
             }
         }
         self.check_job(&job, l.mode);
     }
 
+    /// bash の gh_main: gh の出すコマンドを見る。手元のファイルや branch を書くもの (pr checkout・repo clone・download など) は cmd_dirty
     fn gh_main(&mut self, dir: &str, args: &[String], l: &Local) {
-        let a0 = args.first().map_or("", String::as_str);
-        let a1 = args.get(1).map_or("", String::as_str);
-        match (a0, a1) {
-            ("pr", "create" | "edit" | "comment" | "review" | "merge")
-            | ("issue", "create" | "edit" | "comment") => self.gh_texts(dir, args, l),
-            ("release", "create" | "edit" | "upload") => self.gh_release(dir, args, l),
-            ("repo", "create" | "edit") => self.gh_repo(dir, args, l),
+        let a0 = args.first().map_or("", String::as_str).to_string();
+        let mut a1 = args.get(1).map_or("", String::as_str).to_string();
+        if a1 == "new" {
+            a1 = "create".to_string();
+        }
+        let mut norm: Vec<String> = vec![a0.clone(), a1.clone()];
+        norm.extend(args.iter().skip(2).cloned());
+        match (a0.as_str(), a1.as_str()) {
+            ("pr", "create" | "edit" | "comment" | "review" | "merge" | "close" | "reopen")
+            | ("issue", "create" | "edit" | "comment" | "close" | "reopen") => {
+                self.gh_texts(dir, &norm, l)
+            }
+            ("release", "create" | "edit" | "upload") => self.gh_release(dir, &norm, l),
+            ("repo", "create" | "edit") => self.gh_repo(dir, &norm, l),
+            ("pr", "checkout")
+            | ("repo", "clone" | "sync")
+            | ("release", "download")
+            | ("run", "download")
+            | ("gist", "clone") => self.cmd_dirty = true,
             ("api", _) => self.gh_api(dir, args, l),
             _ => {}
         }
@@ -1784,6 +2144,7 @@ impl<'a> Vocab<'a> {
     /// GitLab の行き先 (-R の URL か path (host は GITLAB_HOST か gitlab.com)、無ければ dir の origin か、最初の GitLab の remote)。決まらなければ false
     fn gl_dest(&mut self, job: &mut Job, dir: &str, repo_flag: &str, l: &Local) -> bool {
         job.dir = dir.to_string();
+        self.gl_remote.clear();
         if !repo_flag.is_empty() {
             let parsed = if repo_flag.contains("://")
                 || (repo_flag.contains('@') && repo_flag.contains(':'))
@@ -1826,25 +2187,36 @@ impl<'a> Vocab<'a> {
             }
             job.hint = p.path.clone();
             job.dest = Dest::Gitlab(host, p.path, p.scheme);
+            self.gl_remote = r;
             return true;
         }
         false
     }
 
-    /// glab mr・issue のタイトル・説明・コメントと、mr create --push の commit
+    /// bash の glab_main: glab mr・issue のタイトル・説明・コメント・merge の message・添付と、mr create --push の commit
     fn glab_main(&mut self, dir: &str, args: &[String], l: &Local) {
-        let kind = format!(
-            "{} {}",
-            args.first().map_or("", String::as_str),
-            args.get(1).map_or("", String::as_str)
-        );
-        let note = match kind.as_str() {
-            "mr note" | "mr comment" | "issue note" => true,
-            "mr create" | "mr update" | "issue create" | "issue update" => false,
+        let a0 = args.first().map_or("", String::as_str).to_string();
+        let mut a1 = args.get(1).map_or("", String::as_str).to_string();
+        if a1 == "new" {
+            a1 = "create".to_string();
+        }
+        if a0 == "issue" && a1 == "comment" {
+            a1 = "note".to_string();
+        }
+        let kind = format!("{a0} {a1}");
+        let (note, merge) = match kind.as_str() {
+            "mr note" | "mr comment" | "issue note" => (true, false),
+            "mr merge" => (false, true),
+            "mr create" | "mr update" | "issue create" | "issue update" => (false, false),
+            "mr checkout" | "repo clone" | "release download" => {
+                self.cmd_dirty = true;
+                return;
+            }
             _ => return,
         };
         let a: Vec<String> = args.iter().skip(2).cloned().collect();
-        let (mut title, mut desc, mut msg) = (None, None, None);
+        let (mut title, mut desc, mut msg, mut sq) = (None, None, None, None);
+        let mut attach: Vec<String> = Vec::new();
         let mut repo_flag = String::new();
         let mut push = false;
         let mut i = 0;
@@ -1864,13 +2236,26 @@ impl<'a> Vocab<'a> {
                 _ if x.starts_with("--description=") => {
                     desc = Some(x["--description=".len()..].to_string());
                 }
-                "-m" | "--message" | "--milestone" => {
-                    if note && x != "--milestone" {
+                // -m は note・comment と merge のときだけ本文。ほかは milestone
+                "-m" | "--message" => {
+                    if note || merge {
                         msg = Some(next());
                     }
                     i += 1;
                 }
                 _ if x.starts_with("--message=") => msg = Some(x["--message=".len()..].to_string()),
+                "--squash-message" => {
+                    sq = Some(next());
+                    i += 1;
+                }
+                _ if x.starts_with("--squash-message=") => {
+                    sq = Some(x["--squash-message=".len()..].to_string());
+                }
+                "--attach" => {
+                    attach.push(next());
+                    i += 1;
+                }
+                _ if x.starts_with("--attach=") => attach.push(x["--attach=".len()..].to_string()),
                 "-R" | "--repo" => {
                     repo_flag = next();
                     i += 1;
@@ -1880,7 +2265,13 @@ impl<'a> Vocab<'a> {
                 "-a" | "--assignee" | "-l" | "--label" | "-u" | "--unlabel" | "--reviewer"
                 | "-s" | "--source-branch" | "-b" | "--target-branch" | "-H" | "--head"
                 | "--related-issue" | "-w" | "--weight" | "--link-type" | "--linked-mr" | "-e"
-                | "--epic" => i += 1,
+                | "--epic" | "--milestone" => i += 1,
+                // 値をつなげた短いフラグ (-tTitle・-dText・-mText)
+                _ if x.len() > 2 && x.starts_with("-t") => title = Some(x[2..].to_string()),
+                _ if x.len() > 2 && x.starts_with("-d") => desc = Some(x[2..].to_string()),
+                _ if x.len() > 2 && x.starts_with("-m") && (note || merge) => {
+                    msg = Some(x[2..].to_string())
+                }
                 _ => {}
             }
             i += 1;
@@ -1896,19 +2287,37 @@ impl<'a> Vocab<'a> {
             return;
         }
         if let Some(t) = title {
-            job.texts
-                .push(("タイトル".to_string(), self.w.expand_value(dir, &t)));
+            self.add_value(&mut job, "タイトル", dir, &t);
         }
         if let Some(d) = desc.filter(|d| d != "-") {
-            job.texts
-                .push(("説明".to_string(), self.w.expand_value(dir, &d)));
+            self.add_value(&mut job, "説明", dir, &d);
         }
-        if let Some(m) = msg {
-            job.texts
-                .push(("コメント".to_string(), self.w.expand_value(dir, &m)));
+        if merge {
+            if let Some(m) = msg {
+                self.add_value(&mut job, "merge の commit の message", dir, &m);
+            }
+            if let Some(m) = sq {
+                self.add_value(&mut job, "squash の commit の message", dir, &m);
+            }
+        } else if note {
+            if let Some(m) = msg {
+                self.add_value(&mut job, "コメント", dir, &m);
+            } else if l.in_known {
+                // -m が無ければ、glab は stdin を本文として読む
+                job.texts.push(("コメント".to_string(), l.in_text.clone()));
+            } else {
+                job.blocks.push(
+                    "コメント (-m が無く、stdin の中身を読めないので、確かめられない)".to_string(),
+                );
+            }
         }
-        if push && kind == "mr create" {
-            self.commits_of(&mut job, dir);
+        for (n, x) in attach.iter().enumerate() {
+            let p = self.w.abs_path(dir, x, false);
+            self.add_file(&mut job, &format!("添付の {} 個目", n + 1), p);
+        }
+        if push && a1 == "create" {
+            let r = self.gl_remote.clone();
+            self.commits_of(&mut job, dir, &r, l);
         }
         self.check_job(&job, l.mode);
     }
@@ -1963,101 +2372,48 @@ impl<'a> Vocab<'a> {
         }
         match sub.as_str() {
             "push" => self.push_job(&gdir, &gopts, &a, l),
-            "commit" => self.commit_msg(&gdir, &a, l),
-            "merge" | "rebase" | "cherry-pick" | "revert" | "am" | "pull"
-                if !a.iter().any(|x| {
-                    matches!(
-                        x.as_str(),
-                        "-h" | "--help" | "--abort" | "--quit" | "--dry-run" | "-n"
-                    )
-                }) =>
-            {
-                self.pending_n += 1;
-            }
-            _ => {}
-        }
-    }
-
-    /// -m・--message・-F・--file の message を控え、作る commit を数える (読み方は xref-guard の commit_msg と同じ)
-    fn commit_msg(&mut self, dir: &str, a: &[String], l: &Local) {
-        if a.iter()
-            .any(|x| matches!(x.as_str(), "-h" | "--help" | "--dry-run"))
-        {
-            return;
-        }
-        self.pending_n += 1;
-        let mut msg = String::new();
-        let mut have = false;
-        let mut amend = false;
-        let mut add_msg = |this: &mut Self, kind: char, v: &str| {
-            let text = if kind == 'm' {
-                Some(this.w.expand_value(dir, v))
-            } else if v == "-" {
-                l.in_known.then(|| l.in_text.clone())
-            } else {
-                this.w.read_file(dir, v)
-            };
-            if let Some(t) = text {
-                if !msg.is_empty() {
-                    msg.push_str("\n\n");
-                }
-                msg.push_str(&t);
-                have = true;
-            }
-        };
-        let mut i = 0;
-        while i < a.len() {
-            let x = a[i].as_str();
-            match x {
-                "--" => break,
-                "--amend" => amend = true,
-                _ if x.starts_with("--message=") => add_msg(self, 'm', &x["--message=".len()..]),
-                _ if x.starts_with("--file=") => add_msg(self, 'F', &x["--file=".len()..]),
-                "--message" | "--file" | "--reuse-message" | "--reedit-message" | "--template"
-                | "--author" | "--date" | "--fixup" | "--squash" | "--trailer" => {
-                    let v = a.get(i + 1).cloned().unwrap_or_default();
-                    if x == "--message" {
-                        add_msg(self, 'm', &v);
-                    }
-                    if x == "--file" {
-                        add_msg(self, 'F', &v);
-                    }
-                    i += 1;
-                }
-                _ if x.len() >= 2 && x.starts_with('-') && !x.starts_with("--") => {
-                    let cs: Vec<char> = x.chars().collect();
-                    for k in 1..cs.len() {
-                        let c = cs[k];
-                        if !"mFcCt".contains(c) {
-                            continue;
-                        }
-                        let mut v: String = cs[k + 1..].iter().collect();
-                        if v.is_empty() {
-                            v = a.get(i + 1).cloned().unwrap_or_default();
-                            i += 1;
-                        }
-                        if c == 'm' || c == 'F' {
-                            add_msg(self, c, &v);
-                        }
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        if amend {
-            self.amend_head = true;
-            if !have {
-                let (ok, m) = self.w.git(dir, &[], &["log", "-1", "--format=%B", "HEAD"]);
-                if ok {
-                    msg = m;
-                    have = true;
+            // 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルを変えない)
+            "" | "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "ls-remote"
+            | "describe" | "show-ref" | "symbolic-ref" | "cat-file" | "rev-list" | "shortlog"
+            | "blame" | "grep" | "reflog" | "merge-base" | "name-rev" | "for-each-ref" | "var"
+            | "version" | "help" | "fetch" | "add" | "count-objects" | "check-ignore"
+            | "check-attr" | "whatchanged" | "cherry" | "range-diff" | "verify-commit"
+            | "verify-tag" => {}
+            "remote" => {
+                if !(a.is_empty()
+                    || matches!(a[0].as_str(), "-v" | "--verbose" | "get-url" | "show"))
+                {
+                    self.cmd_dirty = true;
                 }
             }
-        }
-        if have {
-            self.pending_msgs.push(msg);
+            "config" => {
+                let first = a.first().map_or("", String::as_str);
+                if !(matches!(
+                    first,
+                    "--get"
+                        | "--get-all"
+                        | "--get-regexp"
+                        | "--list"
+                        | "-l"
+                        | "--show-origin"
+                        | "--show-scope"
+                        | "--default"
+                ) || first.starts_with("--type="))
+                {
+                    self.cmd_dirty = true;
+                }
+            }
+            "branch" | "tag" => {
+                if git_ref_dirty(&sub, &a) {
+                    self.cmd_dirty = true;
+                }
+            }
+            "stash" | "worktree" | "notes" => {
+                if !matches!(a.first().map(String::as_str), Some("list" | "show")) {
+                    self.cmd_dirty = true;
+                }
+            }
+            _ => self.cmd_dirty = true,
         }
     }
 
@@ -2136,6 +2492,11 @@ impl<'a> Vocab<'a> {
             return;
         }
 
+        // allow は両方の段を飛ばすので、何も引かない
+        if l.mode == Mode::Allow {
+            return;
+        }
+
         // 押す先: 引数・--repo、無ければ branch.<今>.pushRemote → remote.pushDefault → branch.<今>.remote → origin
         let mut remote = pos
             .first()
@@ -2177,7 +2538,8 @@ impl<'a> Vocab<'a> {
                 remote = "origin".to_string();
             }
         }
-        let url = if !remote.contains('/')
+        // 押す先の URL (push の URL が複数ならどれも) と、押す先の remote の名前
+        let (urls, dest_remote): (Vec<String>, String) = if !remote.contains('/')
             && !self
                 .w
                 .git(
@@ -2188,24 +2550,48 @@ impl<'a> Vocab<'a> {
                 .1
                 .is_empty()
         {
-            self.w
-                .git(dir, gopts, &["remote", "get-url", "--push", &remote])
-                .1
+            (
+                self.w.git_lines(
+                    dir,
+                    gopts,
+                    &["remote", "get-url", "--push", "--all", &remote],
+                ),
+                remote.clone(),
+            )
         } else {
-            self.w
+            let url = self
+                .w
                 .git(dir, gopts, &["ls-remote", "--get-url", &remote])
-                .1
+                .1;
+            let u = if url.is_empty() { remote.clone() } else { url };
+            let r = self.remote_of(dir, gopts, &u);
+            (vec![u], r)
         };
         // 手元の path・file:// と、github.com・GitLab でない host は見ない
-        let Some(p) = url_parse(if url.is_empty() { &remote } else { &url }, self.w.win) else {
-            return;
-        };
-        let (kind, host) = self.classify(&p.host, p.ssh);
-        if kind.is_empty() {
+        let mut dests: Vec<Dest> = Vec::new();
+        let mut hints: Vec<String> = Vec::new();
+        for u in &urls {
+            let Some(p) = url_parse(u, self.w.win) else {
+                continue;
+            };
+            let (kind, host) = self.classify(&p.host, p.ssh);
+            match kind.as_str() {
+                "github" => {
+                    dests.push(Dest::Github(format!("{host}/{}", p.slug)));
+                    hints.push(p.slug.clone());
+                }
+                "gitlab" => {
+                    dests.push(Dest::Gitlab(host, p.path.clone(), p.scheme.clone()));
+                    hints.push(p.path.clone());
+                }
+                _ => {}
+            }
+        }
+        if dests.is_empty() {
             return;
         }
 
-        // 押す ref: refspec の左 (+・tag <名前>・glob も)。無ければ remote.<名前>.push、それも無ければ HEAD
+        // 押す ref: refspec の左 (+・tag <名前>・glob も)。無ければ remote.<名前>.push、それも無ければ HEAD (push.default=matching なら :)
         let mut specs: Vec<String> = pos.iter().skip(1).cloned().collect();
         let mut revs: Vec<String> = Vec::new();
         if mirror
@@ -2239,7 +2625,12 @@ impl<'a> Vocab<'a> {
                 &["config", "--get-all", &format!("remote.{remote}.push")],
             );
             if specs.is_empty() {
-                specs = vec!["HEAD".to_string()];
+                let matching = self
+                    .w
+                    .git(dir, gopts, &["config", "--get", "push.default"])
+                    .1
+                    == "matching";
+                specs = vec![if matching { ":" } else { "HEAD" }.to_string()];
             }
         }
         let mut k = 0;
@@ -2250,6 +2641,11 @@ impl<'a> Vocab<'a> {
                 k += 1;
             }
             k += 1;
+            // : は同じ名前の branch を全部押す
+            if src == ":" {
+                revs.push("--branches".to_string());
+                continue;
+            }
             if src.starts_with('^') {
                 continue;
             }
@@ -2261,7 +2657,7 @@ impl<'a> Vocab<'a> {
                 revs.push(format!("--glob={src}"));
                 continue;
             }
-            let expanded = self.w.expand_value(dir, &src);
+            let (expanded, _) = self.expand(dir, &src);
             let (ok, r) = self.w.git(
                 dir,
                 gopts,
@@ -2286,48 +2682,73 @@ impl<'a> Vocab<'a> {
                 }
             }
         }
-        // 同じコマンドの amend で書き換える HEAD は数えず、その親から辿る (新しい commit は「これから作る commit」)
-        if self.amend_head {
-            let (ok, head) = self.w.git(
-                dir,
-                gopts,
-                &["rev-parse", "--verify", "-q", "HEAD^{commit}"],
-            );
-            if ok {
-                let mut kept = Vec::new();
-                for r in revs {
-                    if r == head {
-                        kept.extend(self.w.git_lines(dir, gopts, &["rev-parse", "HEAD^@"]));
-                    } else {
-                        kept.push(r);
-                    }
-                }
-                revs = kept;
-            }
-        }
 
-        let mut job = Job::new("git push", dir);
-        if kind == "github" {
-            job.dest = Dest::Github(format!("{host}/{}", p.slug));
-            job.hint = p.slug.clone();
-        } else {
-            job.dest = Dest::Gitlab(host, p.path.clone(), p.scheme.clone());
-            job.hint = p.path.clone();
+        if self.dirty {
+            for (d, h) in dests.iter().zip(hints.iter()) {
+                let mut job = Job::new("git push", dir);
+                job.dest = d.clone();
+                job.hint = h.clone();
+                job.blocks.push("押す commit (同じコマンドの前の方のコマンドが、押す commit や branch を変えうるので、hook が走る時点では確かめられない)".to_string());
+                self.check_job(&job, l.mode);
+            }
+            return;
         }
-        if !revs.is_empty() {
-            let max = format!("--max-count={}", MAX_COMMITS + 1);
-            let mut args: Vec<&str> = vec!["rev-list", &max];
-            args.extend(revs.iter().map(String::as_str));
-            args.extend(["--not", "--remotes", "--"]);
-            job.commits = self.w.git_lines(dir, gopts, &args);
-            if job.commits.len() > MAX_COMMITS {
-                job.over = true;
-                job.commits.truncate(MAX_COMMITS);
+        if revs.is_empty() {
+            return;
+        }
+        // 押すものが無ければ、公開範囲を引かない
+        let mut probe: Vec<&str> = vec!["rev-list", "--max-count=1"];
+        probe.extend(revs.iter().map(String::as_str));
+        probe.push("--not");
+        let excl = format!("--remotes={dest_remote}");
+        if !dest_remote.is_empty() {
+            probe.push(&excl);
+        }
+        probe.push("--");
+        if self.w.git_lines(dir, gopts, &probe).is_empty() {
+            return;
+        }
+        let mut computed: Option<(Vec<String>, bool)> = None;
+        for (d, h) in dests.iter().zip(hints.iter()) {
+            let vis = match d {
+                Dest::Github(target) => self.visibility(dir, target).0,
+                Dest::Gitlab(host, path, scheme) => self.gl_visibility(host, path, scheme).0,
+                _ => continue,
+            };
+            if vis == "PRIVATE" || vis == "INTERNAL" {
+                continue;
+            }
+            if computed.is_none() {
+                computed = Some(self.push_commits(dir, gopts, &dest_remote, &revs));
+            }
+            let (commits, over) = computed.clone().unwrap_or_default();
+            let mut job = Job::new("git push", dir);
+            job.dest = d.clone();
+            job.hint = h.clone();
+            job.commits = commits;
+            job.over = over;
+            self.check_job(&job, l.mode);
+        }
+    }
+
+    /// bash の remote_of: URL と同じ host と path の remote の名前 (無ければ空)
+    fn remote_of(&mut self, dir: &str, gopts: &[String], u: &str) -> String {
+        let Some(want) = url_parse(u, self.w.win) else {
+            return String::new();
+        };
+        for r in self.w.git_lines(dir, gopts, &["remote"]) {
+            let (ok, ru) = self.w.git(dir, gopts, &["remote", "get-url", &r]);
+            if !ok {
+                continue;
+            }
+            if let Some(p) = url_parse(&ru, self.w.win)
+                && p.host == want.host
+                && p.path == want.path
+            {
+                return r;
             }
         }
-        job.pending = self.pending_msgs.clone();
-        job.pending_n = self.pending_n;
-        self.check_job(&job, l.mode);
+        String::new()
     }
 
     /// bash -c などに文字列で渡したものを読み直す。頭の VAR=値 (通す口・GH_REPO・GH_HOST・GITLAB_HOST) は中にも効かせる
@@ -2380,7 +2801,7 @@ impl<'a> Vocab<'a> {
                 l.in_known = true;
             }
             super::lex::Stdin::File(p) => {
-                if let Some(t) = self.w.read_file(&dir, p) {
+                if let Some(t) = self.read(&dir, p) {
                     l.in_text = t;
                     l.in_known = true;
                 }
@@ -2449,7 +2870,30 @@ impl<'a> Vocab<'a> {
                     w.remove(0);
                     while let Some(first) = w.first().cloned() {
                         match first.as_str() {
-                            "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" => {
+                            "-S" | "--split-string" => {
+                                let s = w[1..].join(" ");
+                                self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                                return;
+                            }
+                            _ if first.starts_with("--split-string=") => {
+                                let mut s = first["--split-string=".len()..].to_string();
+                                for x in &w[1..] {
+                                    s.push(' ');
+                                    s.push_str(x);
+                                }
+                                self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                                return;
+                            }
+                            _ if first.len() > 2 && first.starts_with("-S") => {
+                                let mut s = first[2..].to_string();
+                                for x in &w[1..] {
+                                    s.push(' ');
+                                    s.push_str(x);
+                                }
+                                self.rescan(&dir, depth, &s, Lang::Bash, &l);
+                                return;
+                            }
+                            "-u" | "--unset" | "-C" | "--chdir" => {
                                 w.drain(..2.min(w.len()));
                             }
                             _ if Self::env_word(&first, &mut l) => {
@@ -2470,6 +2914,16 @@ impl<'a> Vocab<'a> {
                             "-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R",
                         ],
                     );
+                    while let Some(first) = w.first().cloned() {
+                        let Some((n, _)) = first.split_once('=') else {
+                            break;
+                        };
+                        if !is_name(n) {
+                            break;
+                        }
+                        Self::env_word(&first, &mut l);
+                        w.remove(0);
+                    }
                 }
                 "exec" => {
                     w.remove(0);
@@ -2564,7 +3018,11 @@ impl<'a> Vocab<'a> {
                                     return;
                                 }
                             }
-                            _ => return,
+                            _ => {
+                                // script のファイルの中は読めない
+                                self.mark_dirty();
+                                return;
+                            }
                         }
                         i += 1;
                     }
@@ -2593,6 +3051,7 @@ impl<'a> Vocab<'a> {
                             return;
                         }
                     }
+                    self.mark_dirty();
                     return;
                 }
                 "nix-shell" => {
@@ -2611,6 +3070,15 @@ impl<'a> Vocab<'a> {
                     if matches!(w.get(1).map(String::as_str), Some("develop" | "shell"))
                         && let Some(i) =
                             w.iter().skip(2).position(|x| x == "-c" || x == "--command")
+                    {
+                        w.drain(..i + 3);
+                        continue;
+                    }
+                    break;
+                }
+                "mise" => {
+                    if matches!(w.get(1).map(String::as_str), Some("exec" | "x"))
+                        && let Some(i) = w.iter().skip(2).position(|x| x == "--")
                     {
                         w.drain(..i + 3);
                         continue;
@@ -2656,6 +3124,8 @@ impl<'a> Vocab<'a> {
         if rec.ps {
             name = ps_alias(&name).to_string();
         }
+        // 読むだけと分かっているコマンドのほかは、後ろの単純コマンドの読むファイルと押す commit を変えうる (cmd_dirty → mark_dirty)
+        self.cmd_dirty = false;
         match name.as_str() {
             "git" => self.git_cmd(&dir, &w[1..], &l),
             "gh" => self.gh_main(&dir, &w[1..], &l),
@@ -2664,7 +3134,7 @@ impl<'a> Vocab<'a> {
                 if w.len() == 1 || w[1] == "-" {
                     self.out_text = l.in_text.clone();
                     self.out_known = l.in_known;
-                } else if let Some(t) = self.w.read_file(&dir, &w[1]) {
+                } else if let Some(t) = self.read(&dir, &w[1]) {
                     self.out_text = t;
                     self.out_known = true;
                 }
@@ -2688,7 +3158,7 @@ impl<'a> Vocab<'a> {
                 if let Some(p) = ps_named(&named, &["path", "literalpath"])
                     .map(str::to_string)
                     .or(pos.first().cloned())
-                    && let Some(t) = self.w.read_file(&dir, &p)
+                    && let Some(t) = self.read(&dir, &p)
                 {
                     self.out_text = t;
                     self.out_known = true;
@@ -2712,7 +3182,48 @@ impl<'a> Vocab<'a> {
                     self.w.remember_write(&dir, &p, known, &v);
                 }
             }
-            _ => {}
+            "sed" => {
+                if w[1..].iter().any(|a| {
+                    a.starts_with("--in-place")
+                        || (a.starts_with('-')
+                            && a[1..]
+                                .chars()
+                                .take_while(|c| c.is_ascii_alphabetic())
+                                .any(|c| c == 'i'))
+                }) {
+                    self.cmd_dirty = true;
+                }
+            }
+            "awk" | "gawk" | "mawk" => {
+                if w[1..]
+                    .iter()
+                    .any(|a| a.starts_with("-i") || a.starts_with("--include"))
+                {
+                    self.cmd_dirty = true;
+                }
+            }
+            "sort" => {
+                if w[1..]
+                    .iter()
+                    .any(|a| a.starts_with("-o") || a.starts_with("--output"))
+                {
+                    self.cmd_dirty = true;
+                }
+            }
+            "yq" => {
+                if w[1..]
+                    .iter()
+                    .any(|a| a.starts_with("-i") || a.starts_with("--inplace"))
+                {
+                    self.cmd_dirty = true;
+                }
+            }
+            _ if HARMLESS.contains(&name.as_str())
+                || (rec.ps && PS_HARMLESS.contains(&name.as_str())) => {}
+            _ => self.cmd_dirty = true,
+        }
+        if self.cmd_dirty {
+            self.mark_dirty();
         }
         if !rec.outf.is_empty() {
             let (known, text) = (self.out_known, self.out_text.clone());
@@ -2818,6 +3329,9 @@ impl<'a> Vocab<'a> {
             if self.has_fix("over") {
                 msg.push_str("\n- 押す commit をまとめて減らすか、範囲に分けて push する (skill の CLI の check・mark は数を限らない)");
             }
+            if self.has_fix("unread") {
+                msg.push_str("\n- 同じコマンドの前の方で commit を作る・branch や HEAD を動かす・ファイルを書き換えるコマンド (読むだけと分からないもの) があるときは、それを先に打ち、push・gh・glab は分けて打つ (hook が走る時点では、押す commit や本文の中身がまだ決まっていない)。本文はファイルに書いてから、別のコマンドで --body-file で渡す");
+            }
             if self.has_fix("s1fail") {
                 msg.push_str(
                     "\n- git log が落ちるわけ (shallow な clone・壊れた object など) を確かめる",
@@ -2843,9 +3357,6 @@ impl<'a> Vocab<'a> {
             msg.push_str(&format!(
                 "\n- しない → ユーザーがしないと言ったときだけ、コマンドの頭に {skip_env} を付けて打ち直す (自分の判断では付けない。禁止語の一覧との突き合わせは skip でも流す)"
             ));
-            if self.has_fix("pending") {
-                msg.push_str("\n- 同じコマンドで作る commit があるときは、commit と push を分けて打つ (まだ無い commit は検査も印もできない)");
-            }
             if self.has_fix("text") {
                 msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
             }
@@ -2865,6 +3376,31 @@ impl<'a> Vocab<'a> {
         }
         msg
     }
+}
+
+/// bash の git_ref_dirty: branch・tag を付け替えるもの (-f・-m・-c など) と、HEAD でない所に作るもの (名前と commit の 2 つ) は true
+/// (後ろの push が、hook の見た時点と違う commit を押しうる)。一覧・消す・HEAD に作るものは見るだけ
+fn git_ref_dirty(kind: &str, a: &[String]) -> bool {
+    let mut n = 0;
+    let mut i = 0;
+    while i < a.len() {
+        let x = a[i].as_str();
+        let tag = kind == "tag";
+        match x {
+            "--" => break,
+            "-f" | "--force" => return true,
+            "-m" | "-M" | "-c" | "-C" | "--move" | "--copy" if !tag => return true,
+            "-l" | "--list" | "-d" | "--delete" | "-v" | "--verify" if tag => return false,
+            _ if tag && x.starts_with("-n") => return false,
+            "-d" | "-D" | "--delete" | "-l" | "--list" if !tag => return false,
+            "-m" | "-F" | "-u" | "--message" | "--file" | "--local-user" if tag => i += 1,
+            "-u" | "--set-upstream-to" if !tag => i += 1,
+            _ if x.starts_with('-') => {}
+            _ => n += 1,
+        }
+        i += 1;
+    }
+    n >= 2
 }
 
 /// 外のコマンドが落ちたわけ (stdout でない最初の空でない行 → 終了コード)
@@ -2915,7 +3451,8 @@ const CLI_USAGE: &str = "public-vocab-guard.sh check|mark [--dir <repo>] [--text
   check  禁止語の一覧の突き合わせ (1 段目) と、項目ごとの印の有無を出す。当たりがあれば終了コード 1
   mark   当たりが無ければ、commit・文・ファイルに印 (AI の検査で確かめた印) を付ける。当たりがあれば付けずに 1
 
-  <rev>… は git rev-list に渡す (origin/main..HEAD・HEAD --not --remotes など)。何も渡さなければ HEAD --not --remotes。
+  <rev>… は git rev-list に渡す (origin/main..HEAD・--no-walk <40 桁>… など)。何も渡さなければ、今の branch の push 先の
+  remote の追跡 ref から辿れない commit (HEAD --not --remotes=<push 先>)。
   --text-file は文 (末尾の改行は鍵に入らない)、--file はバイトのままのファイル (release の asset・gh api の --input)。
 ";
 
@@ -2941,7 +3478,7 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     let mut job = Job::new("", ".");
     let mut dir = ".".to_string();
     let mut revs: Vec<String> = Vec::new();
-    let mut ti = 0;
+    let (mut ti, mut tfi, mut fi) = (0, 0, 0);
     let mut i = 1;
     while i < args.len() {
         let x = args[i].as_str();
@@ -2964,7 +3501,8 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
                     let _ = writeln!(err, "読めない: {f}");
                     return 2;
                 };
-                job.texts.push((format!("ファイル {f}"), t));
+                tfi += 1;
+                job.texts.push((format!("--text-file の {tfi} 個目"), t));
                 i += 1;
             }
             "--file" => {
@@ -2974,17 +3512,19 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
                     let _ = writeln!(err, "読めない: {f}");
                     return 2;
                 }
-                job.files.push((format!("ファイル {f}"), p));
+                fi += 1;
+                job.files.push((format!("--file の {fi} 個目"), p));
                 i += 1;
             }
             _ => revs.push(x.to_string()),
         }
         i += 1;
     }
-    if revs.is_empty() && job.texts.is_empty() && job.files.is_empty() {
-        revs = vec!["HEAD".into(), "--not".into(), "--remotes".into()];
-    }
     let gdir = v.w.abs_path(&here, &dir, false);
+    if revs.is_empty() && job.texts.is_empty() && job.files.is_empty() {
+        let r = default_remote(&mut v, &gdir);
+        revs = vec!["HEAD".into(), "--not".into(), format!("--remotes={r}")];
+    }
     job.dir = gdir.clone();
     if !revs.is_empty() {
         let (ok, _) = v.w.git(&gdir, &[], &["rev-parse", "--git-dir"]);
@@ -3024,7 +3564,6 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
             .count();
         let _ = writeln!(out, "1 段目: 当たり {n_hit} 件");
         let _ = writeln!(out, "{}", hit_lines(&hits, 100));
-        let _ = writeln!(out);
     } else {
         let _ = writeln!(out, "1 段目: 当たりなし");
     }
@@ -3032,10 +3571,16 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     let mut new: Vec<String> = Vec::new();
     if !job.commits.is_empty() {
         for (sha, subj) in v.commit_subjects(&gdir, &job.commits.clone()) {
-            if v.marked(&format!("commit {sha}")) {
-                lines.push(format!("済 commit {sha} {subj}"));
+            // 1 段目に当たったときは件名を出さない (件名に語が入っていることがある)
+            let tail = if n_hit == 0 && !subj.is_empty() {
+                format!(" {subj}")
             } else {
-                lines.push(format!("未 commit {sha} {subj}"));
+                String::new()
+            };
+            if v.marked(&format!("commit {sha}")) {
+                lines.push(format!("済 commit {sha}{tail}"));
+            } else {
+                lines.push(format!("未 commit {sha}{tail}"));
                 new.push(format!("commit {sha}"));
             }
         }
@@ -3081,6 +3626,43 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     }
     let _ = writeln!(out, "印を付けた: {} 個 (済みのものは除く)", new.len());
     0
+}
+
+/// bash の default_remote: 今の branch を引数なしで push したときの押す先の remote の名前 (branch.<今>.pushRemote → remote.pushDefault →
+/// branch.<今>.remote → origin)
+fn default_remote(v: &mut Vocab, dir: &str) -> String {
+    let (ok, cur) =
+        v.w.git(dir, &[], &["symbolic-ref", "-q", "--short", "HEAD"]);
+    let cur = if ok { cur } else { String::new() };
+    let mut r = String::new();
+    if !cur.is_empty() {
+        r =
+            v.w.git(
+                dir,
+                &[],
+                &["config", "--get", &format!("branch.{cur}.pushRemote")],
+            )
+            .1;
+    }
+    if r.is_empty() {
+        r =
+            v.w.git(dir, &[], &["config", "--get", "remote.pushDefault"])
+                .1;
+    }
+    if r.is_empty() && !cur.is_empty() {
+        r =
+            v.w.git(
+                dir,
+                &[],
+                &["config", "--get", &format!("branch.{cur}.remote")],
+            )
+            .1;
+    }
+    if r.is_empty() {
+        "origin".to_string()
+    } else {
+        r
+    }
 }
 
 /// 印を足す (`<種類> <鍵> <UNIX 時刻>`)。5000 行を超えたら新しい 4000 行に詰める
@@ -3346,6 +3928,15 @@ mod tests {
         assert!(why.contains("$env:PJP_PUBLIC_VOCAB='allow';"), "{why}");
         assert!(deny("$env:PJP_PUBLIC_VOCAB='allow'; wsl git push").is_none());
         assert!(deny("gh pr view 1").is_none());
+        // 読むだけと分からない cmdlet (Copy-Item) の後の本文のファイルは確かめられない。Get-ChildItem は読むだけ
+        let why = deny("Copy-Item a.md b.md; gh pr create -t x --body-file b.md")
+            .expect("Copy-Item の後の本文は止める");
+        assert!(why.contains("分けて打つ"), "{why}");
+        let why = deny("Get-ChildItem; git push").expect("印の無い push は止める");
+        assert!(!why.contains("同じコマンドの前の方"), "{why}");
+        let why =
+            deny("ForEach-Object { 1 }; git push").expect("ForEach-Object の後の push は止める");
+        assert!(why.contains("同じコマンドの前の方"), "{why}");
         // Bash の tool の文は bash の版と同じ通す口
         let (raw, v) = input("Bash", "git push", &r);
         let why = reason(run(&raw, &v, &s)).unwrap();

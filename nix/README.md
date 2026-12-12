@@ -3704,21 +3704,27 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
 
 | コマンド | 出すもの |
 | --- | --- |
-| `git push`（`git -C … push`・`git gh push` も） | 押す commit（どの remote-tracking ref からも辿れないもの。数え方は[前述](#ほかの-repo-への参照で-pushpr-を止めるフック)の hook と同じ。1000 個まで）。同じコマンドで push より前に commit を作る（`git commit`・`merge`・`rebase`・`cherry-pick`・`revert`・`am`・`pull`）と、まだ無い commit は確かめられないので、分けて打つよう返す |
-| `gh pr create`・`edit`・`comment`・`review`・`merge`、`gh issue create`・`edit`・`comment` | タイトル・本文・コメント（`--body-file`・heredoc・`$(cat …)` も読む）・merge の件名と本文 |
+| `git push`（`git -C … push`・`git gh push` も） | 押す commit（押す ref から辿れて、押す先の remote の追跡 ref からも、public と分かったほかの remote（fork の upstream など）の追跡 ref からも辿れないもの。押す ref の決め方は[前述](#ほかの-repo-への参照で-pushpr-を止めるフック)の hook と同じで、refspec の `:`・`push.default=matching` は branch を全部、push の URL が複数ならどれも見る。1000 個まで） |
+| `gh pr create`（`new`）・`edit`・`comment`・`review`・`merge`・`close`・`reopen`、`gh issue create`（`new`）・`edit`・`comment`・`close`・`reopen` | タイトル・本文・コメント（`--body-file`・heredoc・`$(cat …)` も読む）・merge の件名と本文 |
 | `gh release create`・`edit`・`upload` | タイトル・notes・asset のファイル（と、その名前を 1 段目で） |
-| `gh api`（REST）の `POST`・`PUT`・`PATCH` で `repos/<owner>/<repo>/…` へ書くもの | `-f`・`-F` の値（`@file` はファイル）・`--input` のファイル |
-| `gh repo create --public`、`gh repo edit --visibility public`・`-d` | 説明と `--push` の commit。public にする操作は印を付けられないので、いつも聞く |
-| `glab mr create`・`update`・`note`、`glab issue create`・`update`・`note` | タイトル・説明・コメント（`glab mr create --push` は押す commit） |
+| `gh api`（REST）の `POST`・`PUT`・`PATCH` で `repos/<owner>/<repo>/…` へ書くもの | `-f`・`-F` の値（`@file` はファイル）・`--input` のファイル。`repos/<owner>/<repo>` を `visibility=public`・`private=false` にする書き込み（いつも聞く）と、`user/repos`・`orgs/<org>/repos` に `private` を渡さずに repo を作る書き込みも |
+| `gh repo create --public`（`--public=true` も）、`gh repo edit --visibility public`・`-d` | 説明と `--push` の commit。public にする操作と `--template` は印を付けられないので、いつも聞く |
+| `glab mr create`（`new`）・`update`・`note`・`comment`・`merge`、`glab issue create`（`new`）・`update`・`note`・`comment` | タイトル・説明・コメント（`-m` の無い note は stdin）・merge の message・`--attach` のファイル（`glab mr create --push` は押す commit） |
+
+- 同じコマンドの前の方に、読むだけと分かっているコマンド（`git status`・`fetch`・`add`・`push`、`ls`・`grep`・`jq` など）のほかが
+  あれば（`git commit`・`switch`・`reset`・`branch -f`・`remote set-url`、`sed -i`・`cp`・build の script など）、後ろの push の押す
+  commit と、gh・glab の読む本文や asset のファイルは hook の時点では決まっていないので止め、`PJP_PUBLIC_VOCAB=allow` でだけ通す
+  （`skip` では通さない）。分けて打つよう返す。heredoc・`echo … >`・`tee` で書いた本文は、書いた中身を読む
 
 - 公開範囲: github.com は `gh repo view` で引き（10 秒で切る。控えは持たない）、GitLab（host の名前に `gitlab` を含む）は資格情報を
-  付けない `curl https://<host>/api/v4/projects/<path を URL encode>` で、200 なら public、401・403・404 なら public でない
-  （internal・private は名前を出さずに 404 を返す。glab は要らない）。ssh の形の URL の別名は `ssh -G` で解く。private・internal と、
+  付けない `curl https://<host>/api/v4/projects/<path を URL encode>` で、200 なら public、401・404 なら public でない
+  （internal・private は名前を出さずに 404 を返す。403 は前に置いた CDN などが断ることがあるので、引けないものとして止める。glab は
+  要らない）。ssh の形の URL の別名は `ssh -G` で解く（`github.com`・`ssh.github.com`・`gitlab.com` のほか）。private・internal と、
   ほかの host（CodeCommit・社内の Gitea など）は通す。public と、引けない（gh・curl が無い・未ログイン・時間切れ）ものは止める。
   出すものの無いコマンドと、削除・`--dry-run`・手元の path への push は公開範囲も引かない
 - 禁止語の一覧: `PJP_PUBLIC_VOCAB_DENY`（ファイルのパス）→ `$DOTFILES_PRIVATE_DIR/public-vocab/deny.txt` → `$(ghq root)/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt`
-  → `~/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt` の最初にあるもの。1 行 1 語で、前後の空白と、空行・`#` の行は
-  飛ばす。語は文字のまま（ASCII の大文字小文字は区別しない。英数字で終わる語は、長い語の一部には当てない）。commit の message・
+  → `~/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt` の最初にあるもの。1 行 1 語で、頭の BOM・前後の空白と、空行・
+  `#` の行は飛ばす。語は文字のまま（ASCII の大文字小文字は区別しない。英数字で終わる語は、長い語の一部には当てない）。commit の message・
   差分の足した行・足したファイルの名前・文を見て、当たったら場所と一覧の何行目かだけを返す（語そのものは会話に出さない）。一覧が
   無いマシンでは 1 段目を飛ばし、止めるときの文で知らせる
 - 印: `${XDG_STATE_HOME:-~/.local/state}/pjp-public-vocab/marks`（repo の外なので push されない）。commit は SHA、文は末尾の
@@ -3726,10 +3732,11 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   になるので、public な repo への push は、commit を積み終えて PR を出すときにまとめて 1 回にする（共通の指示の「public な repo へ
   出す」）
 - 同じ script が skill の呼ぶ CLI も兼ねる（`bash ~/.claude/hooks/public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]…
-  [--text-file <f>]… [--file <f>]… [<rev>…]`）。hook から切り離して、private な repo で積んだ commit を public へ写す前（merge の前）
-  にも呼べる
-- 見えないもの: script の中・関数・alias に入れたコマンド、`gh api graphql` の mutation、`glab api`・`glab release`、annotated tag の
-  message、ブラウザで上げる画像。ユーザーが手で打つ push・PR は止めない
+  [--text-file <f>]… [--file <f>]… [<rev>…]`。rev を渡さなければ、今の branch の push 先の remote の追跡 ref から辿れない commit）。
+  hook から切り離して、private な repo で積んだ commit を public へ写す前（merge の前）にも呼べる
+- 見えないもの: script の中・関数・alias に入れたコマンド（script を流すと、同じコマンドの後ろの push などは止める）、`gh api graphql`
+  の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。ユーザーが手で打つ
+  push・PR は止めない
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。agy・Codex には登録しない
   （2 段目が Claude の subagent に頼るため）
 

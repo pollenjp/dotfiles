@@ -51,7 +51,9 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 <!-- @agent: claude -->
 - hook (`~/.claude/hooks/public-vocab-guard.sh`) は、確かめの印の無いものを public な repo へ出す push・PR などを止める。止められたら、
   返る文のとおり、今回の確かめをするかをユーザーに聞く (上の節の止まる所に当たる。確かめは時間と費用がかかる)。確かめは
-  `pjp-public-vocab-check` skill。CI に試験を任せて何度も push したい repo でも、印の無い push のたびに聞くことになる
+  `pjp-public-vocab-check` skill。CI に試験を任せて何度も push したい repo でも、印の無い push のたびに聞くことになる。
+  push・gh・glab は、commit を作る・branch を動かす・本文のファイルを書くコマンドと同じコマンドに並べず、分けて打つ (並べると、
+  hook の時点では中身が決まらないので止まり、確かめを飛ばす口でも通らない)
 <!-- @end -->
 
 ## 同梱 script の依存ツール

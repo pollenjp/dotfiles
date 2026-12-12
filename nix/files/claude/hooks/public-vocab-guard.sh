@@ -16,29 +16,39 @@
 # ## 止めるもの (PreToolUse・matcher Bash)
 #
 #   git push (git -C … push・git gh push・包むコマンドの中も)
-#       押す commit (押す ref から辿れて、どの remote-tracking ref からも辿れないもの。数え方は xref-guard.sh と同じ。1000 個まで)。
-#       同じコマンドで push より前に commit を作る (git commit・merge・rebase・cherry-pick・revert・am・pull) なら、その commit は
-#       まだ無いので検査も印もできず、分けて打つよう返す。削除・--dry-run・--help・手元の path への push は見ない
-#   gh pr create・edit・comment・review・merge、gh issue create・edit・comment
-#       タイトル・本文・コメント (-t・-b・-F・--body-file・stdin。読み方は xref-guard.sh と同じ)・merge の件名と本文
+#       押す commit (押す ref から辿れるもの。押す ref の決め方は xref-guard.sh と同じで、refspec の :・push.default=matching は branch を
+#       全部、push の URL が複数ならどれも見る)。押す先の remote の追跡 ref から辿れる commit と、公開範囲が public と分かったほかの
+#       remote (fork の upstream など) の追跡 ref から辿れる commit は数えない (private な remote にあるだけの commit は数える)。
+#       1000 個まで。削除・--dry-run・--help・手元の path への push は見ない
+#   gh pr create (new)・edit・comment・review・merge・close・reopen、gh issue create (new)・edit・comment・close・reopen
+#       タイトル・本文・コメント (-t・-b・-c・-F・--body-file・stdin。読み方は xref-guard.sh と同じ)・merge の件名と本文
 #   gh release create・edit・upload: タイトル・notes・asset のファイル (#label の後ろは外す) と、その名前 (1 段目だけ)
-#   gh api (REST) の POST・PUT・PATCH で repos/<owner>/<repo>/… へ書くもの: -f・-F の値 (@file はファイル)・--input のファイル
-#   gh repo create --public: 説明と、--push なら source の dir の押す commit
+#   gh api (REST) の POST・PUT・PATCH で repos/<owner>/<repo>/… へ書くもの: -f・-F の値 (@file はファイル)・--input のファイル。
+#       repos/<owner>/<repo> を visibility=public・private=false にする書き込み (いつも聞く) と、user/repos・orgs/<org>/repos に
+#       private を渡さずに repo を作る書き込み
+#   gh repo create --public (--public=true も): 説明・--template (いつも聞く) と、--push なら source の dir の押す commit
 #   gh repo edit --visibility public (印を付けられないので、いつも聞く)・-d の説明
-#   glab mr create・update・note・comment、glab issue create・update・note: タイトル・説明・コメント (-m は note・comment のときだけ)。
+#   glab mr create (new)・update・note・comment・merge、glab issue create (new)・update・note・comment: タイトル・説明・コメント
+#       (-m は note・comment と merge のときだけ本文。-m が無い note は stdin)・merge の message・--attach のファイル。
 #       glab mr create --push は dir の押す commit
 #   読む長さ (64 KB。gawk・mawk の無いマシンでは 16 KB) を超えたコマンドで、push か gh・glab の出すコマンドの字があるもの
 #
+# 同じコマンドの前の方に、読むだけと分かっているコマンド (下の simple の終わりの表・git status・fetch・add・push など) のほかがあれば
+# (git commit・switch・reset・merge・branch -f・remote set-url・sed -i・cp・build の script など)、後ろの push の押す commit と、gh・glab
+# の読む本文のファイルや asset は、hook が走る時点では決まっていないので確かめられないものとして止め、allow でだけ通す (skip では
+# 通さない。1 段目を流せない)。cat > f <<EOF・echo … > f・tee で書いたファイルは、書いた中身を読む。
+#
 # 行き先の公開範囲: github.com (ssh.github.com も) は gh repo view で引く (10 秒で切る。控えは持たない)。GitLab (host の名前に gitlab を
-# 含む) は、資格情報を付けない curl で https://<host>/api/v4/projects/<path を URL encode> を引き、200 なら public、401・403・404 なら
-# public でない。ssh の形の URL の host は ssh -G で別名を解く。ほかの host は見ない。private・internal は通し、public と、公開範囲を
-# 引けない (gh・curl が無い・未ログイン・時間切れ) ものは止める。出すものを先に数え (手元の git だけ)、無ければ公開範囲を引かない。
+# 含む) は、資格情報を付けない curl で https://<host>/api/v4/projects/<path を URL encode> を引き、200 なら public、401・404 なら
+# public でない (403 は前に置いた CDN などが断ることがあるので、引けないものとして扱う)。ssh の形の URL の host は ssh -G で別名を解く
+# (github.com・ssh.github.com・gitlab.com のほか)。ほかの host は見ない。private・internal は通し、public と、公開範囲を引けない
+# (gh・curl が無い・未ログイン・時間切れ) ものは止める。出すものを先に数え (手元の git だけ)、無ければ公開範囲を引かない。
 #
 # ## 禁止語の一覧 (1 段目)
 #
 # PJP_PUBLIC_VOCAB_DENY (ファイルのパス。渡したら、無くてもほかを探さない) → $DOTFILES_PRIVATE_DIR/public-vocab/deny.txt →
 # $(ghq root)/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt (ghq があるとき) → ~/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt
-# の最初にあるもの。1 行 1 語 (前後の空白・タブは外す。空行と # で始まる行は飛ばす)。語は文字のまま突き合わせ、ASCII の大文字小文字は
+# の最初にあるもの。1 行 1 語 (頭の BOM・前後の空白・タブは外す。空行と # で始まる行は飛ばす)。語は文字のまま突き合わせ、ASCII の大文字小文字は
 # 区別しない。語の端が ASCII の英数字か _ なら、その外側に英数字・_ が続く所には当てない (日本語の語は文の中でも当たる)。見るのは commit
 # の message・差分の足した行・足した・名前を変えたファイルの名前・文の全部の行・ファイルの頭の 8 MB (NUL を除く)。消した行・文脈の行・
 # merge の commit の差分は見ない。ファイルの名前に当たったら、そのファイルの場所はパスでなく「N 個目のファイル」と書く。一覧が無ければ
@@ -58,15 +68,16 @@
 #
 #   public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]… [<rev>…]
 #
-# <rev>… は git rev-list に渡す (origin/main..HEAD・HEAD --not --remotes など)。何も渡さなければ HEAD --not --remotes (push で押すものと
-# 同じ)。check は使った一覧・1 段目の当たり・項目ごとの印の有無 (済・未と 40 桁の SHA か鍵) を出し、当たりがあれば終了コード 1。mark は
-# 当たりが無ければ印を付ける。使い方の誤り・読めないファイル・印を書けないときは 2。
+# <rev>… は git rev-list に渡す (origin/main..HEAD・--no-walk <40 桁>… など)。何も渡さなければ、今の branch の push 先の remote の追跡
+# ref から辿れない commit (HEAD --not --remotes=<push 先>)。check は使った一覧・1 段目の当たり・項目ごとの印の有無 (済・未と 40 桁の SHA
+# か鍵。当たりがあれば commit の件名は出さない) を出し、当たりがあれば終了コード 1。mark は当たりが無ければ印を付ける。使い方の誤り・
+# 読めないファイル・印を書けないときは 2。
 #
 # ## 通す口
 #
 # 単純コマンドの頭の PJP_PUBLIC_VOCAB=skip (2 段目を飛ばす。1 段目は流す) と PJP_PUBLIC_VOCAB=allow (両方を飛ばす)。env の引数・bash -c
 # などの中にも効く。ほかの値は通さない。どちらも、ユーザーが検査をしない・その語を出してよいと言ったときだけ使う (止めた文にも書く)。
-# 押す commit が 1000 個を超える・コマンドが長すぎて読めないときは allow でだけ通す。
+# 押す commit が 1000 個を超える・コマンドが長すぎて読めない・同じコマンドの前の方のコマンドで確かめられないときは allow でだけ通す。
 #
 # ## 読み方
 #
@@ -516,6 +527,7 @@ BEGIN {
   np = 0
   while ((getline line < listf) > 0) {
     lno++
+    if (lno == 1) sub(/^\357\273\277/, "", line)
     sub(/\r$/, "", line)
     sub(/^[ \t]+/, "", line)
     sub(/[ \t]+$/, "", line)
@@ -744,8 +756,19 @@ remember_write() {
   fi
 }
 
+# mark_dirty: 同じコマンドの前の方で、読むだけと分からないコマンド (commit・checkout・build・sed -i など) を見た。後ろの単純コマンドが
+# 読むファイルと押す commit は、hook が走る時点の中身と違いうるので、確かめられないものとして扱う (前に書いたファイルの控えも)
+dirty=0
+mark_dirty() {
+  local k
+  dirty=1
+  for k in "${!written[@]}"; do
+    written[${k}]="U"
+  done
+}
+
 # read_file <dir> <path>: ふつうのファイルなら頭の 1 MB を file_text に入れて 0 を返す (/dev/zero などで待たない)。同じコマンドの
-# 前の方で書いたファイルは、書いた中身 (分からなければ 1)
+# 前の方で書いたファイルは、書いた中身 (分からなければ 1)。前の方に変えうるコマンドがあれば、ほかのファイルも 1
 read_file() {
   local p
   p=$(abs_path "$1" "$2")
@@ -755,6 +778,7 @@ read_file() {
     file_text=${written[${p}]:1}
     return 0
   fi
+  ((! dirty)) || return 1
   [[ -f ${p} && -r ${p} ]] || return 1
   file_text=$(head -c 1048576 -- "${p}" 2>/dev/null) || return 1
 }
@@ -827,7 +851,7 @@ ssh_host() {
 # classify <host> <ssh の形か (1|0)>: 行き先の種類を host_kind (github・gitlab・空) に、別名を解いた host を host_name に入れる
 classify() {
   local h=${1,,}
-  if [[ $2 == 1 && ${h} != github.com && ${h} != ssh.github.com && ${h} != *gitlab* ]]; then
+  if [[ $2 == 1 && ${h} != github.com && ${h} != ssh.github.com && ${h} != gitlab.com ]]; then
     h=$(ssh_host "${h}")
     h=${h,,}
   fi
@@ -924,8 +948,9 @@ urlencode() {
   printf '%s' "${out}"
 }
 
-# gl_visibility <host> <project の path> <http|https>: GitLab の project を資格情報なしで引き、200 なら vis=PUBLIC、401・403・404 なら
-# PRIVATE (public でない。internal・private は名前を出さずに 404 を返す)、ほかは空と vis_why
+# gl_visibility <host> <project の path> <http|https>: GitLab の project を資格情報なしで引き、200 なら vis=PUBLIC、401・404 なら
+# PRIVATE (public でない。internal・private は名前を出さずに 404 を返す)、ほかは空と vis_why (403 は前に置いた CDN などが断ることが
+# あり、public かどうか分からない)
 gl_visibility() {
   local key="gl:$1/$2" code rc errf first
   if [[ -n ${vis_seen[${key}]+x} ]]; then
@@ -950,7 +975,7 @@ gl_visibility() {
     else
       case ${code} in
         200) vis=PUBLIC ;;
-        401 | 403 | 404) vis=PRIVATE ;;
+        401 | 404) vis=PRIVATE ;;
         *) vis_why="GitLab の API が HTTP ${code} を返した" ;;
       esac
     fi
@@ -960,10 +985,11 @@ gl_visibility() {
 }
 
 # expand_value <dir> <語>: 語の値を expanded に入れる。ちょうど $NAME・${NAME} で前に代入を見たなら、その値。$(cat <file>) の印は
-# ファイルの中身 (末尾の改行は外す。読めなければ $(cat <file>) の文字のまま)
+# ファイルの中身 (末尾の改行は外す。読めなければ $(cat <file>) の文字のままにし、expanded_bad を 1 にする)
 declare -A vars=()
 expand_value() {
   local v=$2 out="" rest path
+  expanded_bad=0
   if [[ ${v} =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$ && -n ${vars[${BASH_REMATCH[1]}]+x} ]]; then
     v=${vars[${BASH_REMATCH[1]}]}
   fi
@@ -975,6 +1001,7 @@ expand_value() {
       out+=${file_text}
     else
       out+="\$(cat ${path})"
+      expanded_bad=1
     fi
     v=${rest#*$'\003'}
   done
@@ -1000,7 +1027,7 @@ deny_tried=()
 find_deny_list() {
   ((deny_looked)) && return 0
   deny_looked=1
-  local root c line ws=$' \t' seen=$'\n'
+  local root c line ws=$' \t' seen=$'\n' first=1
   local -a cands=()
   if [[ -n ${PJP_PUBLIC_VOCAB_DENY+x} ]]; then
     [[ -z ${PJP_PUBLIC_VOCAB_DENY} ]] || cands=("${PJP_PUBLIC_VOCAB_DENY}")
@@ -1022,6 +1049,10 @@ find_deny_list() {
   done
   [[ -n ${deny_list} ]] || return 0
   while IFS= read -r line || [[ -n ${line} ]]; do
+    if ((first)); then
+      line=${line#$'\xef\xbb\xbf'}
+      first=0
+    fi
     line=${line%$'\r'}
     line=${line#"${line%%[!"${ws}"]*}"}
     line=${line%"${line##*[!"${ws}"]}"}
@@ -1133,8 +1164,6 @@ job_reset() {
   job_hint=""
   job_commits=()
   job_over=0
-  job_pending=()
-  job_pending_n=0
   job_texts=()
   job_tlabels=()
   job_files=()
@@ -1142,6 +1171,7 @@ job_reset() {
   job_names=()
   job_nlabels=()
   job_special=()
+  job_blocks=()
 }
 
 add_fix() {
@@ -1166,10 +1196,6 @@ run_stage1() {
       s1_fail="押す commit の差分を読めない (git log が落ちた)"
     fi
   fi
-  for ((i = 0; i < ${#job_pending[@]}; i++)); do
-    out=$(stage1_text "これから作る commit の message" "${job_pending[i]}")
-    s1_out+=${out:+${out}$'\n'}
-  done
   for ((i = 0; i < ${#job_texts[@]}; i++)); do
     out=$(stage1_text "${job_tlabels[i]}" "${job_texts[i]}")
     s1_out+=${out:+${out}$'\n'}
@@ -1232,10 +1258,6 @@ need_lines() {
     done < <(commit_subjects "${job_dir}" "${todo[@]:0:10}")
     ((${#todo[@]} <= 10)) || need_out+="- ほか $((${#todo[@]} - 10)) 個の commit"$'\n'
   fi
-  if ((job_pending_n > 0)); then
-    need_out+="- これから作る commit (同じコマンドで作る commit はまだ無いので、検査も印もできない。commit と push を分けて打つ)"$'\n'
-    add_fix pending
-  fi
   for ((i = 0; i < ${#job_texts[@]}; i++)); do
     if ! text_key "${job_texts[i]}" || [[ -z ${key_out} ]]; then
       need_out+="- ${job_tlabels[i]} (SHA-256 を出す道具 (sha256sum・shasum) が無く、印を確かめられない)"$'\n'
@@ -1262,8 +1284,8 @@ need_lines() {
 # check_job <通す口の値 (空・skip・allow)>: job の出すものを、行き先が public (か公開範囲を引けない) なら 1 段目と印で確かめ、止める
 # 理由の節を足す
 check_job() {
-  local mode=$1 name desc head
-  ((${#job_commits[@]} + job_over + job_pending_n + ${#job_texts[@]} + ${#job_files[@]} + ${#job_special[@]} > 0)) || return 0
+  local mode=$1 name desc head lines
+  ((${#job_commits[@]} + job_over + ${#job_texts[@]} + ${#job_files[@]} + ${#job_special[@]} + ${#job_blocks[@]} > 0)) || return 0
   [[ ${mode} != allow ]] || return 0
   case ${job_dest} in
     github) visibility "${job_dir}" "${job_target}" ;;
@@ -1288,6 +1310,12 @@ check_job() {
   if ((job_over)); then
     block_sections+=("${head}"$'\n'"- 押す commit が 1000 個を超える (1 段目も 2 段目も流しきれない)")
     add_fix over
+    return 0
+  fi
+  if ((${#job_blocks[@]} > 0)); then
+    lines=$(printf -- '- %s\n' "${job_blocks[@]}")
+    block_sections+=("${head}"$'\n'"${lines}")
+    add_fix unread
     return 0
   fi
   run_stage1
@@ -1360,34 +1388,52 @@ gh_dest() {
   fi
 }
 
-# add_text <名前> <文>・add_file <名前> <path>: job の出すものに足す
+# add_text <名前> <文>: job の出すものに文を足す
 add_text() {
   job_tlabels+=("$1")
   job_texts+=("$2")
 }
+
+# add_value <名前> <dir> <語>: 語の値 (expand_value) を文として足す。中の $(cat <file>) のファイルを読めなければ、確かめられないもの
+# (job_blocks) として足す
+add_value() {
+  expand_value "$2" "$3"
+  if ((expanded_bad)); then
+    job_blocks+=("$1 (中で読むファイルが無いか、同じコマンドの前の方で書き換えうるので、中身を確かめられない)")
+  else
+    add_text "$1" "${expanded}"
+  fi
+}
+
+# add_file <名前> <絶対パス>: job の出すものにファイルを足す。同じコマンドの前の方で書く・書き換えうるファイルは、確かめられないもの
+# として足す (hook が走る時点の中身は、出すときの中身と違いうる)
 add_file() {
+  if ((dirty)) || [[ -n ${written[$2]+x} ]]; then
+    job_blocks+=("$1 (同じコマンドの前の方で書く・書き換えうるので、中身を確かめられない)")
+    return 0
+  fi
   job_flabels+=("$1")
   job_files+=("$2")
 }
 
-# add_body <名前> <dir> <-F・--body-file の値>: 本文のファイル (- は stdin) を読んで足す。読めなければ、印を付けられないものとして足す
+# add_body <名前> <dir> <-F・--body-file の値>: 本文のファイル (- は stdin) を読んで足す。読めなければ、確かめられないものとして足す
 add_body() {
   if [[ $3 == - || $3 == /dev/stdin ]]; then
     if ((in_known)); then
       add_text "$1" "${in_text}"
     else
-      job_special+=("$1 (stdin の中身を読めないので、印を確かめられない。ファイルに書いて渡す)")
+      job_blocks+=("$1 (stdin の中身を読めないので、確かめられない。ファイルに書いて渡す)")
     fi
   elif read_file "$2" "$3"; then
     add_text "$1" "${file_text}"
   else
-    job_special+=("$1 (ファイル $3 を読めないので、印を確かめられない)")
+    job_blocks+=("$1 (ファイルが無いか、同じコマンドの前の方で書き換えうるので、中身を確かめられない)")
   fi
 }
 
 # gh_texts <dir> <gh の後ろの語>…: gh pr|issue のタイトル・本文を job に足して確かめる (読み方は xref-guard.sh の gh_cmd と同じ)
 gh_texts() {
-  local dir=$1 kind="${2-} ${3-}" vshort vlong x v c i k
+  local dir=$1 kind="${2-} ${3-}" vshort vlong x v c i k dry=0
   local title="" title_set=0 body="" body_set=0 body_file="" bf_set=0 repo_flag="" arg_repo="" arg_host=""
   local head_t="タイトル" head_b="本文"
   case ${kind} in
@@ -1423,6 +1469,16 @@ gh_texts() {
       vshort=tbFRm
       vlong='|title|body|body-file|repo|milestone|add-assignee|remove-assignee|add-label|remove-label|add-project|remove-project|'
       ;;
+    "pr close" | "pr reopen" | "issue reopen")
+      vshort=cR
+      vlong='|comment|repo|'
+      head_b="コメント"
+      ;;
+    "issue close")
+      vshort=crR
+      vlong='|comment|reason|repo|'
+      head_b="コメント"
+      ;;
     *) return 0 ;;
   esac
   shift 3
@@ -1435,7 +1491,7 @@ gh_texts() {
         title=$2
         title_set=1
         ;;
-      b | body)
+      b | body | c | comment)
         body=$2
         body_set=1
         ;;
@@ -1450,6 +1506,7 @@ gh_texts() {
     x=${a[i]}
     case ${x} in
       --) break ;;
+      --dry-run) dry=1 ;;
       --*=*)
         v=${x%%=*}
         gh_flag "${v#--}" "${x#*=}"
@@ -1482,17 +1539,13 @@ gh_texts() {
     esac
   done
 
+  # gh pr create --dry-run は PR を作らない
+  [[ ${kind} != "pr create" || ${dry} == 0 ]] || return 0
   job_reset
   job_label="gh ${kind}"
   gh_dest "${dir}" "${arg_host}" "${arg_repo}" "${repo_flag}"
-  if ((title_set)); then
-    expand_value "${dir}" "${title}"
-    add_text "${head_t}" "${expanded}"
-  fi
-  if ((body_set)); then
-    expand_value "${dir}" "${body}"
-    add_text "${head_b}" "${expanded}"
-  fi
+  ((title_set)) && add_value "${head_t}" "${dir}" "${title}"
+  ((body_set)) && add_value "${head_b}" "${dir}" "${body}"
   ((bf_set)) && add_body "${head_b}" "${dir}" "${body_file}"
   check_job "${l_mode}"
 }
@@ -1555,14 +1608,8 @@ gh_release() {
   job_reset
   job_label="gh release ${sub}"
   gh_dest "${dir}" "" "" "${repo_flag}"
-  if ((title_set)); then
-    expand_value "${dir}" "${title}"
-    add_text "release のタイトル" "${expanded}"
-  fi
-  if ((notes_set)); then
-    expand_value "${dir}" "${notes}"
-    add_text "notes" "${expanded}"
-  fi
+  ((title_set)) && add_value "release のタイトル" "${dir}" "${title}"
+  ((notes_set)) && add_value "notes" "${dir}" "${notes}"
   ((nf_set)) && add_body "notes" "${dir}" "${nfile}"
   if [[ ${sub} != edit ]]; then
     for x in "${pos[@]:1}"; do
@@ -1583,7 +1630,7 @@ gh_release() {
 
 # gh_api <dir> <gh の後ろの語>…: gh api (REST) で repos/<owner>/<repo>/… へ書くもの (POST・PUT・PATCH) のフィールドと --input
 gh_api() {
-  local dir=$1 x v i k method="" endpoint="" host="" input="" input_set=0 fields=0 owner repo
+  local dir=$1 x v i k method="" endpoint="" host="" input="" input_set=0 fields=0 owner repo public=0 private=0
   local -a kinds=() vals=()
   shift 2
   local -a a=("$@")
@@ -1637,21 +1684,41 @@ gh_api() {
   endpoint=${endpoint#https://api.github.com/}
   endpoint=${endpoint#https://uploads.github.com/}
   endpoint=${endpoint#/}
-  [[ ${endpoint} =~ ^repos/([^/]+)/([^/?#]+) ]] || return 0
-  owner=${BASH_REMATCH[1]}
-  repo=${BASH_REMATCH[2]}
+  endpoint=${endpoint%%[?#]*}
+  for ((k = 0; k < fields; k++)); do
+    case ${vals[k]} in
+      visibility=public | private=false) public=1 ;;
+      visibility=private | visibility=internal | private=true) private=1 ;;
+    esac
+  done
   job_reset
   job_label="gh api"
-  case "${owner}/${repo}" in
-    *'{'* | *':owner'* | *':repo'*) gh_dest "${dir}" "" "" "" ;;
-    *)
-      job_dest=github
-      job_dir=${dir}
-      job_hint="${owner}/${repo}"
-      host=${host:-${env_host:-github.com}}
-      job_target="${host,,}/${owner}/${repo}"
-      ;;
-  esac
+  if [[ ${endpoint} =~ ^repos/([^/]+)/([^/]+)/?$ && ${method} != POST ]] && ((public)); then
+    # repo の設定を書き換えて public にする
+    job_dest=public
+    job_name="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+    job_special+=("repo を public にする (今までの全部の commit・issue・PR が公開される。印を付けられないので、いつも聞く)")
+  elif [[ ${endpoint} == user/repos || ${endpoint} =~ ^orgs/[^/]+/repos$ ]]; then
+    # repo を作る。private を渡さなければ public で作られる
+    ((! private)) || return 0
+    job_dest=public
+    job_name="新しい repo"
+  elif [[ ${endpoint} =~ ^repos/([^/]+)/([^/]+) ]]; then
+    owner=${BASH_REMATCH[1]}
+    repo=${BASH_REMATCH[2]}
+    case "${owner}/${repo}" in
+      *'{'* | *':owner'* | *':repo'*) gh_dest "${dir}" "" "" "" ;;
+      *)
+        job_dest=github
+        job_dir=${dir}
+        job_hint="${owner}/${repo}"
+        host=${host:-${env_host:-github.com}}
+        job_target="${host,,}/${owner}/${repo}"
+        ;;
+    esac
+  else
+    return 0
+  fi
   for ((k = 0; k < fields; k++)); do
     v=${vals[k]}
     x=${v%%=*}
@@ -1663,8 +1730,7 @@ gh_api() {
         add_file "フィールド ${x} のファイル" "$(abs_path "${dir}" "${v:1}")"
       fi
     else
-      expand_value "${dir}" "${v}"
-      add_text "フィールド ${x}" "${expanded}"
+      add_value "フィールド ${x}" "${dir}" "${v}"
     fi
   done
   if ((input_set)); then
@@ -1677,20 +1743,58 @@ gh_api() {
   check_job "${l_mode}"
 }
 
-# commits_of <dir>: dir の HEAD から辿れて、どの remote-tracking ref からも辿れない commit を job_commits に入れる (1000 個まで)
-commits_of() {
+# push_commits <dir> <押す先の remote の名前 (空なら無し)> <rev>…: 押す commit を job_commits に入れる (1000 個まで。超えたら job_over)。
+# 押す先の remote の追跡 ref から辿れる commit は数えない。ほかの remote の追跡 ref から辿れる commit は、その remote が public と
+# 分かったときだけ数えない (fork の upstream など。private な remote に先に押しただけの commit は、public には無い)。ほかの remote の
+# 公開範囲は、押す先の remote だけを外して残る commit があるときだけ引く。呼び出し元の gopts (git の前のオプション) を使う
+gopts=()
+push_commits() {
+  local dir=$1 dest=$2 r u
+  shift 2
+  local -a revs=("$@") excl=() more=()
   job_commits=()
-  [[ -d $1 ]] || return 0
-  mapfile -t job_commits < <(git -C "$1" rev-list --max-count=1001 HEAD --not --remotes -- 2>/dev/null </dev/null)
+  job_over=0
+  ((${#revs[@]} > 0)) || return 0
+  [[ -z ${dest} ]] || excl+=("--remotes=${dest}")
+  mapfile -t job_commits < <(git -C "${dir}" "${gopts[@]}" rev-list --max-count=1001 "${revs[@]}" --not "${excl[@]}" -- 2>/dev/null </dev/null)
+  ((${#job_commits[@]} > 0)) || return 0
+  while IFS= read -r r; do
+    [[ -n ${r} && ${r} != "${dest}" ]] || continue
+    [[ -n $(git -C "${dir}" "${gopts[@]}" for-each-ref --count=1 "refs/remotes/${r}/" 2>/dev/null </dev/null) ]] || continue
+    u=$(git -C "${dir}" "${gopts[@]}" remote get-url "${r}" 2>/dev/null </dev/null) || continue
+    url_parse "${u}" || continue
+    classify "${url_host}" "${url_ssh}"
+    case ${host_kind} in
+      github) visibility "${dir}" "${host_name}/${url_slug}" ;;
+      gitlab) gl_visibility "${host_name}" "${url_path}" "${url_scheme}" ;;
+      *) continue ;;
+    esac
+    [[ ${vis} != PUBLIC ]] || more+=("--remotes=${r}")
+  done < <(git -C "${dir}" "${gopts[@]}" remote 2>/dev/null </dev/null)
+  if ((${#more[@]} > 0)); then
+    mapfile -t job_commits < <(git -C "${dir}" "${gopts[@]}" rev-list --max-count=1001 "${revs[@]}" --not "${excl[@]}" "${more[@]}" -- \
+      2>/dev/null </dev/null)
+  fi
   if ((${#job_commits[@]} > 1000)); then
     job_over=1
     job_commits=("${job_commits[@]:0:1000}")
   fi
 }
 
+# commits_of <dir> <押す先の remote の名前 (空なら無し)>: dir の HEAD を押すときの commit (push_commits) を job_commits に入れる。同じ
+# コマンドの前の方に変えうるコマンドがあれば、確かめられないものとして足す
+commits_of() {
+  [[ -d $1 && ${l_mode} != allow ]] || return 0
+  if ((dirty)); then
+    job_blocks+=("押す commit (同じコマンドの前の方のコマンドが、押す commit や branch を変えうるので、hook が走る時点では確かめられない)")
+    return 0
+  fi
+  push_commits "$1" "$2" HEAD
+}
+
 # gh_repo <dir> <gh の後ろの語>…: gh repo create --public (説明・--push の commit) と gh repo edit (--visibility public・-d)
 gh_repo() {
-  local dir=$1 sub=$3 x v i public=0 push=0 src="" desc="" desc_set=0 visibility="" target=""
+  local dir=$1 sub=$3 x v i public=0 push=0 src="" desc="" desc_set=0 visibility="" target="" template=""
   local vlong='|description|source|remote|homepage|team|template|gitignore|license|visibility|add-topic|remove-topic|default-branch|'
   local -a pos=()
   shift 3
@@ -1699,7 +1803,13 @@ gh_repo() {
     x=${a[i]}
     case ${x} in
       --public) public=1 ;;
+      --public=*) [[ ${x#*=} != true && ${x#*=} != 1 ]] || public=1 ;;
       --push) push=1 ;;
+      -p | --template)
+        template=${a[i + 1]-}
+        i=$((i + 1))
+        ;;
+      --template=*) template=${x#*=} ;;
       -d | --description)
         desc=${a[i + 1]-}
         desc_set=1
@@ -1721,7 +1831,7 @@ gh_repo() {
       --visibility=*) visibility=${x#*=} ;;
       --*=*) ;;
       --*) [[ ${vlong} != *"|${x#--}|"* ]] || i=$((i + 1)) ;;
-      -r | -h | -t | -p | -g | -l) i=$((i + 1)) ;;
+      -r | -h | -t | -g | -l) i=$((i + 1)) ;;
       -*) ;;
       *) pos+=("${x}") ;;
     esac
@@ -1732,13 +1842,13 @@ gh_repo() {
     ((public)) || return 0
     job_dest=public
     job_name=${pos[0]:-新しい repo}
-    if ((desc_set)); then
-      expand_value "${dir}" "${desc}"
-      add_text "repo の説明" "${expanded}"
+    ((desc_set)) && add_value "repo の説明" "${dir}" "${desc}"
+    if [[ -n ${template} ]]; then
+      job_special+=("テンプレートの repo の中身が public な repo に写る (印を付けられないので、いつも聞く)")
     fi
     if ((push)); then
       job_dir=$(abs_path "${dir}" "${src:-.}")
-      commits_of "${job_dir}"
+      commits_of "${job_dir}" ""
     fi
   else
     target=${pos[0]-}
@@ -1749,21 +1859,27 @@ gh_repo() {
     else
       gh_dest "${dir}" "" "" "${target}"
     fi
-    if ((desc_set)); then
-      expand_value "${dir}" "${desc}"
-      add_text "repo の説明" "${expanded}"
-    fi
+    ((desc_set)) && add_value "repo の説明" "${dir}" "${desc}"
   fi
   check_job "${l_mode}"
 }
 
 # gh_main <dir> <gh の後ろの語>…
+# gh_main <dir> <gh の後ろの語>…: gh の出すコマンドを見る。手元のファイルや branch を書くもの (pr checkout・repo clone・download など)
+# は cmd_dirty を 1 にする
 gh_main() {
-  case "${2-} ${3-}" in
-    "pr create" | "pr edit" | "pr comment" | "pr review" | "pr merge" | "issue create" | "issue edit" | "issue comment") gh_texts "$@" ;;
-    "release create" | "release edit" | "release upload") gh_release "$@" ;;
-    "repo create" | "repo edit") gh_repo "$@" ;;
-    *) [[ ${2-} != api ]] || gh_api "$@" ;;
+  local dir=$1 a1=${2-} a2=${3-}
+  local -a rest=("${@:4}")
+  [[ ${a2} != new ]] || a2=create
+  case "${a1} ${a2}" in
+    "pr create" | "pr edit" | "pr comment" | "pr review" | "pr merge" | "pr close" | "pr reopen" | "issue create" | "issue edit" | \
+      "issue comment" | "issue close" | "issue reopen")
+      gh_texts "${dir}" "${a1}" "${a2}" "${rest[@]}"
+      ;;
+    "release create" | "release edit" | "release upload") gh_release "${dir}" "${a1}" "${a2}" "${rest[@]}" ;;
+    "repo create" | "repo edit") gh_repo "${dir}" "${a1}" "${a2}" "${rest[@]}" ;;
+    "pr checkout" | "repo clone" | "repo sync" | "release download" | "run download" | "gist clone") cmd_dirty=1 ;;
+    *) [[ ${a1} != api ]] || gh_api "${dir}" "${a1}" "${a2}" "${rest[@]}" ;;
   esac
 }
 
@@ -1775,6 +1891,7 @@ gl_dest() {
   local dir=$1 r u host
   job_dest=gitlab
   job_dir=${dir}
+  gl_remote=""
   if [[ -n $2 ]]; then
     if [[ $2 == *://* || $2 == *@*:* ]] && url_parse "$2"; then
       job_ghost=${url_host}
@@ -1800,6 +1917,7 @@ gl_dest() {
     job_gpath=${url_path}
     job_scheme=${url_scheme}
     job_hint=${url_path}
+    gl_remote=${r}
     return 0
   done
   return 1
@@ -1807,14 +1925,21 @@ gl_dest() {
 
 # glab_main <dir> <glab の後ろの語>…: glab mr・issue のタイトル・説明・コメントと、mr create --push の commit
 glab_main() {
-  local dir=$1 kind="${2-} ${3-}" x v i title="" title_set=0 desc="" desc_set=0 msg="" msg_set=0 repo_flag="" push=0 note=0
-  case ${kind} in
+  local dir=$1 a1=${2-} a2=${3-} x i title="" title_set=0 desc="" desc_set=0 msg="" msg_set=0 sq="" sq_set=0 repo_flag="" push=0
+  local note=0 merge=0 n=0
+  local -a a=("${@:4}") attach=()
+  [[ ${a2} != new ]] || a2=create
+  [[ ${a1} != issue || ${a2} != comment ]] || a2=note
+  case "${a1} ${a2}" in
     "mr note" | "mr comment" | "issue note") note=1 ;;
+    "mr merge") merge=1 ;;
     "mr create" | "mr update" | "issue create" | "issue update") ;;
+    "mr checkout" | "repo clone" | "release download")
+      cmd_dirty=1
+      return 0
+      ;;
     *) return 0 ;;
   esac
-  shift 3
-  local -a a=("$@")
   for ((i = 0; i < ${#a[@]}; i++)); do
     x=${a[i]}
     case ${x} in
@@ -1836,8 +1961,9 @@ glab_main() {
         desc=${x#*=}
         desc_set=1
         ;;
-      -m | --message | --milestone)
-        if ((note)) && [[ ${x} != --milestone ]]; then
+      -m | --message)
+        # -m は note・comment と merge のときだけ本文。ほかは milestone
+        if ((note || merge)); then
           msg=${a[i + 1]-}
           msg_set=1
         fi
@@ -1847,6 +1973,20 @@ glab_main() {
         msg=${x#*=}
         msg_set=1
         ;;
+      --squash-message)
+        sq=${a[i + 1]-}
+        sq_set=1
+        i=$((i + 1))
+        ;;
+      --squash-message=*)
+        sq=${x#*=}
+        sq_set=1
+        ;;
+      --attach)
+        attach+=("${a[i + 1]-}")
+        i=$((i + 1))
+        ;;
+      --attach=*) attach+=("${x#*=}") ;;
       -R | --repo)
         repo_flag=${a[i + 1]-}
         i=$((i + 1))
@@ -1854,26 +1994,50 @@ glab_main() {
       --repo=*) repo_flag=${x#*=} ;;
       --push) push=1 ;;
       -a | --assignee | -l | --label | -u | --unlabel | --reviewer | -s | --source-branch | -b | --target-branch | -H | --head | \
-        --related-issue | -w | --weight | --link-type | --linked-mr | -e | --epic) i=$((i + 1)) ;;
+        --related-issue | -w | --weight | --link-type | --linked-mr | -e | --epic | --milestone) i=$((i + 1)) ;;
+      # 値をつなげた短いフラグ (-tTitle・-dText・-mText)
+      -t?*)
+        title=${x:2}
+        title_set=1
+        ;;
+      -d?*)
+        desc=${x:2}
+        desc_set=1
+        ;;
+      -m?*)
+        if ((note || merge)); then
+          msg=${x:2}
+          msg_set=1
+        fi
+        ;;
     esac
   done
   job_reset
-  job_label="glab ${kind}"
+  job_label="glab ${a1} ${a2}"
   gl_dest "${dir}" "${repo_flag}" || return 0
-  if ((title_set)); then
-    expand_value "${dir}" "${title}"
-    add_text "タイトル" "${expanded}"
-  fi
+  ((title_set)) && add_value "タイトル" "${dir}" "${title}"
   if ((desc_set)) && [[ ${desc} != - ]]; then
-    expand_value "${dir}" "${desc}"
-    add_text "説明" "${expanded}"
+    add_value "説明" "${dir}" "${desc}"
   fi
-  if ((msg_set)); then
-    expand_value "${dir}" "${msg}"
-    add_text "コメント" "${expanded}"
+  if ((merge)); then
+    ((msg_set)) && add_value "merge の commit の message" "${dir}" "${msg}"
+    ((sq_set)) && add_value "squash の commit の message" "${dir}" "${sq}"
+  elif ((note)); then
+    if ((msg_set)); then
+      add_value "コメント" "${dir}" "${msg}"
+    elif ((in_known)); then
+      # -m が無ければ、glab は stdin を本文として読む
+      add_text "コメント" "${in_text}"
+    else
+      job_blocks+=("コメント (-m が無く、stdin の中身を読めないので、確かめられない)")
+    fi
   fi
-  if ((push)) && [[ ${kind} == "mr create" ]]; then
-    commits_of "${dir}"
+  for x in "${attach[@]}"; do
+    n=$((n + 1))
+    add_file "添付の ${n} 個目" "$(abs_path "${dir}" "${x}")"
+  done
+  if ((push)) && [[ ${a2} == create ]]; then
+    commits_of "${dir}" "${gl_remote}"
   fi
   check_job "${l_mode}"
 }
@@ -1920,98 +2084,86 @@ git_cmd() {
   fi
   case ${sub} in
     push) push_job "${gdir}" "${a[@]}" ;;
-    commit) commit_msg "${gdir}" "${a[@]}" ;;
-    merge | rebase | cherry-pick | revert | am | pull) pending_op "${a[@]}" ;;
+    # 見るだけ・index だけを変えるもの (commit・branch・HEAD・作業ツリーのファイルを変えない)
+    '' | status | log | diff | show | rev-parse | ls-files | ls-remote | describe | show-ref | symbolic-ref | cat-file | rev-list | \
+      shortlog | blame | grep | reflog | merge-base | name-rev | for-each-ref | var | version | help | fetch | add | count-objects | \
+      check-ignore | check-attr | whatchanged | cherry | range-diff | verify-commit | verify-tag) ;;
+    remote) [[ ${#a[@]} == 0 || ${a[0]} == -v || ${a[0]} == --verbose || ${a[0]} == get-url || ${a[0]} == show ]] || cmd_dirty=1 ;;
+    config)
+      case ${a[0]-} in
+        --get | --get-all | --get-regexp | --list | -l | --show-origin | --show-scope | --type=* | --default) ;;
+        *) cmd_dirty=1 ;;
+      esac
+      ;;
+    branch | tag) git_ref_dirty "${sub}" "${a[@]}" ;;
+    stash | worktree | notes) [[ ${a[0]-} == list || ${a[0]-} == show ]] || cmd_dirty=1 ;;
+    *) cmd_dirty=1 ;;
   esac
 }
 
-# pending_op <git の後ろの語>…: commit を作りうる操作を数える (後ろの push の「これから作る commit」)
-pending_n=0
-pending_op() {
-  local x
-  for x in "$@"; do
-    case ${x} in
-      -h | --help | --abort | --quit | --dry-run | -n) return 0 ;;
-    esac
-  done
-  pending_n=$((pending_n + 1))
-}
-
-# commit_msg <dir> <git commit の後ろの語>…: -m・--message (重ねたものは空行でつなぐ)・-F・--file の message を pending_msgs に足し、
-# 作る commit を数える。hook が走る時点では、その commit はまだ無い (xref-guard.sh の commit_msg と同じ読み方)
-pending_msgs=()
-amend_head=0
-commit_msg() {
-  local dir=$1 x v c i k msg="" have=0 amend=0 m
+# git_ref_dirty <branch|tag> <引数>…: branch・tag を付け替えるもの (-f・-m・-c など) と、HEAD でない所に作るもの (名前と commit の 2 つ) は
+# cmd_dirty を 1 にする (後ろの push が、hook の見た時点と違う commit を押しうる)。一覧・消す・HEAD に作るものは見るだけ
+git_ref_dirty() {
+  local kind=$1 x n=0 i
   shift
   local -a a=("$@")
-  for x in "${a[@]}"; do
-    case ${x} in
-      -h | --help | --dry-run) return 0 ;;
-    esac
-  done
-  pending_n=$((pending_n + 1))
-  # add_msg <m|F> <-m の値か、-F の file (- は stdin)>
-  add_msg() {
-    if [[ $1 == m ]]; then
-      expand_value "${dir}" "$2"
-      msg+=${msg:+$'\n\n'}${expanded}
-      have=1
-    elif [[ $2 == - ]]; then
-      if ((in_known)); then
-        msg+=${msg:+$'\n\n'}${in_text}
-        have=1
-      fi
-    elif read_file "${dir}" "$2"; then
-      msg+=${msg:+$'\n\n'}${file_text}
-      have=1
-    fi
-  }
   for ((i = 0; i < ${#a[@]}; i++)); do
     x=${a[i]}
-    case ${x} in
-      --) break ;;
-      --amend) amend=1 ;;
-      --message=*) add_msg m "${x#*=}" ;;
-      --file=*) add_msg F "${x#*=}" ;;
-      --message | --file | --reuse-message | --reedit-message | --template | --author | --date | --fixup | --squash | --trailer)
-        [[ ${x} == --message ]] && add_msg m "${a[i + 1]-}"
-        [[ ${x} == --file ]] && add_msg F "${a[i + 1]-}"
-        i=$((i + 1))
+    case ${kind}:${x} in
+      *:--) break ;;
+      *:-f | *:--force | branch:-m | branch:-M | branch:-c | branch:-C | branch:--move | branch:--copy)
+        cmd_dirty=1
+        return 0
         ;;
-      -[!-]*)
-        for ((k = 1; k < ${#x}; k++)); do
-          c=${x:k:1}
-          [[ mFcCt == *"${c}"* ]] || continue
-          v=${x:k+1}
-          if [[ -z ${v} ]]; then
-            v=${a[i + 1]-}
-            i=$((i + 1))
-          fi
-          [[ ${c} == m || ${c} == F ]] && add_msg "${c}" "${v}"
-          break
-        done
-        ;;
+      tag:-l | tag:--list | tag:-d | tag:--delete | tag:-v | tag:--verify | tag:-n* | branch:-d | branch:-D | branch:--delete | \
+        branch:-l | branch:--list) return 0 ;;
+      tag:-m | tag:-F | tag:-u | tag:--message | tag:--file | tag:--local-user | branch:-u | branch:--set-upstream-to) i=$((i + 1)) ;;
+      *:-*) ;;
+      *) n=$((n + 1)) ;;
     esac
   done
-  if ((amend)); then
-    amend_head=1
-    if ((! have)) && m=$(git -C "${dir}" log -1 --format=%B HEAD 2>/dev/null </dev/null); then
-      msg=${m}
-      have=1
-    fi
-  fi
-  ((have)) && pending_msgs+=("${msg}")
-  return 0
+  ((n < 2)) || cmd_dirty=1
 }
 
-# push_job <dir> <git push の後ろの語>…: 押す commit (押す ref から辿れて、どの remote-tracking ref からも辿れないもの。新しい方から
-# 1000 個) と、同じコマンドで作る commit を確かめる (押す先と押す ref の決め方は xref-guard.sh の push_job と同じ。呼び出し元の
-# git_cmd の gopts を使う)
+# remote_of <dir> <URL>: URL と同じ host と path の remote の名前 (無ければ空)
+remote_of() {
+  local r u want
+  url_parse "$2" || return 0
+  want="${url_host}/${url_path}"
+  while IFS= read -r r; do
+    u=$(git -C "$1" "${gopts[@]}" remote get-url "${r}" 2>/dev/null </dev/null) || continue
+    url_parse "${u}" || continue
+    if [[ "${url_host}/${url_path}" == "${want}" ]]; then
+      printf '%s' "${r}"
+      return 0
+    fi
+  done < <(git -C "$1" "${gopts[@]}" remote 2>/dev/null </dev/null)
+}
+
+# set_dest <種類 US host US owner/repo US path US scheme>: job の行き先の欄を入れる
+set_dest() {
+  local kind host slug path scheme
+  IFS=$'\037' read -r kind host slug path scheme <<<"$1"
+  if [[ ${kind} == github ]]; then
+    job_dest=github
+    job_target="${host}/${slug}"
+    job_hint=${slug}
+  else
+    job_dest=gitlab
+    job_ghost=${host}
+    job_gpath=${path}
+    job_scheme=${scheme}
+    job_hint=${path}
+  fi
+}
+
+# push_job <dir> <git push の後ろの語>…: 押す commit を確かめる (押す先と押す ref の決め方は xref-guard.sh の push_job と同じで、push の
+# URL が複数ならどれも見る。数え方は push_commits)。同じコマンドの前の方に変えうるコマンドがあれば、確かめられないものとして止める。
+# 呼び出し元の git_cmd の gopts を使う
 push_job() {
-  local dir=$1 x remote="" repo_opt="" all=0 mirror=0 tags=0 i k c src r cur url head
+  local dir=$1 x remote="" repo_opt="" all=0 mirror=0 tags=0 i k c src r cur url u d dest_remote="" computed=0 saved_over=0
   shift
-  local -a a=("$@") pos=() specs=() revs=() kept=()
+  local -a a=("$@") pos=() specs=() revs=() urls=() dests=() excl=() saved=()
   for ((i = 0; i < ${#a[@]}; i++)); do
     x=${a[i]}
     case ${x} in
@@ -2044,6 +2196,9 @@ push_job() {
     esac
   done
 
+  # allow は両方の段を飛ばすので、何も引かない
+  [[ ${l_mode} != allow ]] || return 0
+
   # 押す先: 引数・--repo、無ければ branch.<今>.pushRemote → remote.pushDefault → branch.<今>.remote → origin
   remote=${pos[0]:-${repo_opt}}
   cur=$(git_in symbolic-ref -q --short HEAD) || cur=""
@@ -2054,14 +2209,21 @@ push_job() {
     [[ -n ${remote} ]] || remote=origin
   fi
   if [[ ${remote} != */* && -n $(git_in config --get "remote.${remote}.url") ]]; then
-    url=$(git_in remote get-url --push "${remote}")
+    mapfile -t urls < <(git_in remote get-url --push --all "${remote}")
+    dest_remote=${remote}
   else
     url=$(git_in ls-remote --get-url "${remote}")
+    urls=("${url:-${remote}}")
+    dest_remote=$(remote_of "${dir}" "${url:-${remote}}")
   fi
   # 手元の path・file:// と、github.com・GitLab でない host は見ない
-  url_parse "${url:-${remote}}" || return 0
-  classify "${url_host}" "${url_ssh}"
-  [[ -n ${host_kind} ]] || return 0
+  for u in "${urls[@]}"; do
+    url_parse "${u}" || continue
+    classify "${url_host}" "${url_ssh}"
+    [[ -n ${host_kind} ]] || continue
+    dests+=("${host_kind}"$'\037'"${host_name}"$'\037'"${url_slug}"$'\037'"${url_path}"$'\037'"${url_scheme}")
+  done
+  ((${#dests[@]} > 0)) || return 0
 
   # 押す ref: refspec の左 (+・tag <名前>・glob も)。無ければ remote.<名前>.push、それも無ければ HEAD
   specs=("${pos[@]:1}")
@@ -2072,13 +2234,21 @@ push_job() {
   ((tags)) && revs+=(--tags)
   if ((${#specs[@]} == 0 && ${#revs[@]} == 0)); then
     mapfile -t specs < <(git_in config --get-all "remote.${remote}.push")
-    ((${#specs[@]} > 0)) || specs=(HEAD)
+    if ((${#specs[@]} == 0)); then
+      # push.default=matching は、同じ名前の branch を全部押す
+      if [[ $(git_in config --get push.default) == matching ]]; then specs=(:); else specs=(HEAD); fi
+    fi
   fi
   for ((k = 0; k < ${#specs[@]}; k++)); do
     src=${specs[k]#+}
     if [[ ${src} == tag ]]; then
       src="refs/tags/${specs[k + 1]-}"
       k=$((k + 1))
+    fi
+    # : は同じ名前の branch を全部押す
+    if [[ ${src} == : ]]; then
+      revs+=(--branches)
+      continue
     fi
     [[ ${src} != ^* ]] || continue
     src=${src%%:*}
@@ -2095,43 +2265,44 @@ push_job() {
       revs+=("${r}")
     fi
   done
-  # 同じコマンドの amend で書き換える HEAD は数えず、その親から辿る (新しい commit は「これから作る commit」)
-  if ((amend_head)) && head=$(git_in rev-parse --verify -q 'HEAD^{commit}'); then
-    kept=()
-    for r in "${revs[@]}"; do
-      if [[ ${r} == "${head}" ]]; then
-        mapfile -t -O "${#kept[@]}" kept < <(git_in rev-parse 'HEAD^@')
-      else
-        kept+=("${r}")
-      fi
+  if ((dirty)); then
+    for d in "${dests[@]}"; do
+      job_reset
+      job_label="git push"
+      job_dir=${dir}
+      set_dest "${d}"
+      job_blocks+=("押す commit (同じコマンドの前の方のコマンドが、押す commit や branch を変えうるので、hook が走る時点では確かめられない)")
+      check_job "${l_mode}"
     done
-    revs=("${kept[@]}")
+    return 0
   fi
-
-  job_reset
-  job_label="git push"
-  job_dir=${dir}
-  if [[ ${host_kind} == github ]]; then
-    job_dest=github
-    job_target="${host_name}/${url_slug}"
-    job_hint=${url_slug}
-  else
-    job_dest=gitlab
-    job_ghost=${host_name}
-    job_gpath=${url_path}
-    job_scheme=${url_scheme}
-    job_hint=${url_path}
-  fi
-  if ((${#revs[@]} > 0)); then
-    mapfile -t job_commits < <(git_in rev-list --max-count=1001 "${revs[@]}" --not --remotes --)
-    if ((${#job_commits[@]} > 1000)); then
-      job_over=1
-      job_commits=("${job_commits[@]:0:1000}")
+  ((${#revs[@]} > 0)) || return 0
+  [[ -z ${dest_remote} ]] || excl+=("--remotes=${dest_remote}")
+  # 押すものが無ければ、公開範囲を引かない
+  [[ -n $(git_in rev-list --max-count=1 "${revs[@]}" --not "${excl[@]}" --) ]] || return 0
+  for d in "${dests[@]}"; do
+    job_reset
+    set_dest "${d}"
+    if [[ ${job_dest} == github ]]; then
+      visibility "${dir}" "${job_target}"
+    else
+      gl_visibility "${job_ghost}" "${job_gpath}" "${job_scheme}"
     fi
-  fi
-  job_pending=("${pending_msgs[@]}")
-  job_pending_n=${pending_n}
-  check_job "${l_mode}"
+    [[ ${vis} != PRIVATE && ${vis} != INTERNAL ]] || continue
+    if ((! computed)); then
+      push_commits "${dir}" "${dest_remote}" "${revs[@]}"
+      saved=("${job_commits[@]}")
+      saved_over=${job_over}
+      computed=1
+    fi
+    job_reset
+    job_label="git push"
+    job_dir=${dir}
+    set_dest "${d}"
+    job_commits=("${saved[@]}")
+    job_over=${saved_over}
+    check_job "${l_mode}"
+  done
 }
 
 # --- 単純コマンドを見る
@@ -2248,7 +2419,19 @@ simple() {
         w=("${w[@]:1}")
         while ((${#w[@]} > 0)); do
           case ${w[0]} in
-            -u | --unset | -C | --chdir | -S | --split-string) w=("${w[@]:2}") ;;
+            -S | --split-string)
+              rescan "${dir}" "${depth}" "${w[*]:1}"
+              return 0
+              ;;
+            --split-string=*)
+              rescan "${dir}" "${depth}" "${w[0]#*=} ${w[*]:1}"
+              return 0
+              ;;
+            -S?*)
+              rescan "${dir}" "${depth}" "${w[0]:2} ${w[*]:1}"
+              return 0
+              ;;
+            -u | --unset | -C | --chdir) w=("${w[@]:2}") ;;
             PJP_PUBLIC_VOCAB=* | GH_REPO=* | GH_HOST=* | GITLAB_HOST=*)
               case ${w[0]} in
                 PJP_PUBLIC_VOCAB=*) l_mode=$(mode_of "${w[0]#*=}") ;;
@@ -2266,6 +2449,15 @@ simple() {
       sudo | doas)
         w=("${w[@]:1}")
         skip_opts '-u|-g|-h|-p|-C|-D|-r|-t|-U|-T|-R'
+        while ((${#w[@]} > 0)) && [[ ${w[0]} == *=* && ${w[0]%%=*} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; do
+          case ${w[0]} in
+            PJP_PUBLIC_VOCAB=*) l_mode=$(mode_of "${w[0]#*=}") ;;
+            GH_REPO=*) env_repo=${w[0]#*=} ;;
+            GH_HOST=*) env_host=${w[0]#*=} ;;
+            GITLAB_HOST=*) env_glhost=${w[0]#*=} ;;
+          esac
+          w=("${w[@]:1}")
+        done
         ;;
       exec)
         w=("${w[@]:1}")
@@ -2329,7 +2521,11 @@ simple() {
                 return 0
               fi
               ;;
-            *) return 0 ;;
+            *)
+              # script のファイルの中は読めない
+              mark_dirty
+              return 0
+              ;;
           esac
         done
         # -c も script のファイルも無い shell (bash <<EOF・bash -s・cat … | bash) は stdin を読む
@@ -2353,6 +2549,7 @@ simple() {
               ;;
           esac
         done
+        mark_dirty
         return 0
         ;;
       nix-shell)
@@ -2375,11 +2572,24 @@ simple() {
         fi
         break
         ;;
+      mise)
+        if [[ ${w[1]-} == exec || ${w[1]-} == x ]]; then
+          for ((i = 2; i < ${#w[@]}; i++)); do
+            if [[ ${w[i]} == -- ]]; then
+              w=("${w[@]:i+1}")
+              continue 2
+            fi
+          done
+        fi
+        break
+        ;;
       *) break ;;
     esac
   done
   ((${#w[@]} > 0)) || return 0
 
+  # 読むだけと分かっているコマンドのほかは、後ろの単純コマンドの読むファイルと押す commit を変えうる (cmd_dirty → mark_dirty)
+  cmd_dirty=0
   case ${w[0]##*/} in
     git) git_cmd "${dir}" "${w[@]:1}" ;;
     gh) gh_main "${dir}" "${w[@]:1}" ;;
@@ -2404,7 +2614,33 @@ simple() {
         [[ ${a} == -* ]] || remember_write "${dir}" "${a}" "${in_known}" "${in_text}"
       done
       ;;
+    sed)
+      for a in "${w[@]:1}"; do
+        [[ ${a} != --in-place* && ! ${a} =~ ^-[A-Za-z]*i ]] || cmd_dirty=1
+      done
+      ;;
+    awk | gawk | mawk)
+      for a in "${w[@]:1}"; do
+        [[ ${a} != -i* && ${a} != --include* ]] || cmd_dirty=1
+      done
+      ;;
+    sort)
+      for a in "${w[@]:1}"; do
+        [[ ${a} != -o* && ${a} != --output* ]] || cmd_dirty=1
+      done
+      ;;
+    yq)
+      for a in "${w[@]:1}"; do
+        [[ ${a} != -i* && ${a} != --inplace* ]] || cmd_dirty=1
+      done
+      ;;
+    true | false | : | test | '[' | ls | pwd | grep | egrep | fgrep | rg | head | tail | wc | uniq | cut | tr | jq | date | sleep | \
+      basename | dirname | realpath | readlink | which | type | hash | mkdir | diff | cmp | comm | column | fold | nl | od | \
+      sha256sum | shasum | md5sum | base64 | stat | file | du | df | printenv | id | whoami | hostname | uname | seq | expr | set | \
+      shopt | unset | local | declare | typeset | read | wait | trap) ;;
+    *) cmd_dirty=1 ;;
   esac
+  ((! cmd_dirty)) || mark_dirty
   [[ -z ${outf} ]] || remember_write "${dir}" "${outf}" "${out_known}" "${out_text}"
   return 0
 }
@@ -2431,14 +2667,20 @@ scan_command() {
   done < <(split_commands "$3")
 }
 
+# 長いコマンドの中の git … push と、gh・glab の出すコマンドを探す awk。; & | を改行にしてから 1 行ずつ見る (bash の =~ で長い 1 行を
+# 見ると、git の多い行で長さの二乗の時間がかかる)。語の端は ASCII で決める (LC_ALL=C)。見つけたら終了コード 0
+read -r -d '' long_scan <<'SCAN' || true
+/(^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?push([[:space:]]|$)/ { f = 1 }
+/(^|[^[:alnum:]_.-])(gh[[:space:]]+(pr|issue|release|api|repo)|glab[[:space:]]+(mr|issue))([[:space:]]|$)/ { f = 1 }
+END { exit !f }
+SCAN
+
 # long_command <KB>: 読む長さを超えたコマンドは中を読まず、git … push か gh・glab の出すコマンドの字があれば止める (dir の repo が
 # private・internal なら通す)。allow でだけ通す
 long_command() {
-  local name desc nl=$'\n' push_re pub_re
-  push_re="(^|[^[:alnum:]_.-])git[[:space:]]+([^;&|${nl}]*[[:space:]])?push([[:space:]]|\$)"
-  pub_re="(^|[^[:alnum:]_.-])(gh[[:space:]]+(pr|issue|release|api|repo)|glab[[:space:]]+(mr|issue))([[:space:]]|\$)"
+  local name desc
   [[ ${cmd} == *PJP_PUBLIC_VOCAB=allow* ]] && return 0
-  [[ ${cmd} =~ ${push_re} || ${cmd} =~ ${pub_re} ]] || return 0
+  printf '%s' "${cmd}" | tr ';&|' '\n' | LC_ALL=C "${awk_bin}" "${long_scan}" || return 0
   visibility "${cwd}" ""
   case ${vis} in
     PRIVATE | INTERNAL) return 0 ;;
@@ -2481,6 +2723,11 @@ emit() {
     if [[ " ${fixes[*]} " == *" over "* ]]; then
       msg+=$'\n'"- 押す commit をまとめて減らすか、範囲に分けて push する (skill の CLI の check・mark は数を限らない)"
     fi
+    if [[ " ${fixes[*]} " == *" unread "* ]]; then
+      msg+=$'\n'"- 同じコマンドの前の方で commit を作る・branch や HEAD を動かす・ファイルを書き換えるコマンド (読むだけと分からないもの) が"
+      msg+="あるときは、それを先に打ち、push・gh・glab は分けて打つ (hook が走る時点では、押す commit や本文の中身がまだ決まっていない)。"
+      msg+="本文はファイルに書いてから、別のコマンドで --body-file で渡す"
+    fi
     if [[ " ${fixes[*]} " == *" s1fail "* ]]; then
       msg+=$'\n'"- git log が落ちるわけ (shallow な clone・壊れた object など) を確かめる"
     fi
@@ -2497,9 +2744,6 @@ emit() {
     msg+=$'\n'"- する → skill の手順で検査し、通ったものに印を付けて、同じコマンドを打ち直す"
     msg+=$'\n'"- しない → ユーザーがしないと言ったときだけ、コマンドの頭に ${skip_env} を付けて打ち直す (自分の判断では付けない。"
     msg+="禁止語の一覧との突き合わせは skip でも流す)"
-    if [[ " ${fixes[*]} " == *" pending "* ]]; then
-      msg+=$'\n'"- 同じコマンドで作る commit があるときは、commit と push を分けて打つ (まだ無い commit は検査も印もできない)"
-    fi
     if [[ " ${fixes[*]} " == *" text "* ]]; then
       msg+=$'\n'"- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる"
     fi
@@ -2518,6 +2762,17 @@ emit() {
 
 # --- CLI
 
+# default_remote <dir>: 今の branch を引数なしで push したときの押す先の remote の名前 (branch.<今>.pushRemote → remote.pushDefault →
+# branch.<今>.remote → origin)
+default_remote() {
+  local cur r=""
+  cur=$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null </dev/null) || cur=""
+  [[ -z ${cur} ]] || r=$(git -C "$1" config --get "branch.${cur}.pushRemote" 2>/dev/null </dev/null)
+  [[ -n ${r} ]] || r=$(git -C "$1" config --get remote.pushDefault 2>/dev/null </dev/null)
+  [[ -n ${r} || -z ${cur} ]] || r=$(git -C "$1" config --get "branch.${cur}.remote" 2>/dev/null </dev/null)
+  printf '%s' "${r:-origin}"
+}
+
 cli_usage() {
   cat <<'EOF'
 public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]… [<rev>…]
@@ -2525,13 +2780,14 @@ public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]… [--text-file <
   check  禁止語の一覧の突き合わせ (1 段目) と、項目ごとの印の有無を出す。当たりがあれば終了コード 1
   mark   当たりが無ければ、commit・文・ファイルに印 (AI の検査で確かめた印) を付ける。当たりがあれば付けずに 1
 
-  <rev>… は git rev-list に渡す (origin/main..HEAD・HEAD --not --remotes など)。何も渡さなければ HEAD --not --remotes。
+  <rev>… は git rev-list に渡す (origin/main..HEAD・--no-walk <40 桁>… など)。何も渡さなければ、今の branch の push 先の
+  remote の追跡 ref から辿れない commit (HEAD --not --remotes=<push 先>)。
   --text-file は文 (末尾の改行は鍵に入らない)、--file はバイトのままのファイル (release の asset・gh api の --input)。
 EOF
 }
 
 cli_main() {
-  local sub=${1-} dir=. ti=0 line sha subj n_hit=0 rc i f now tmp total
+  local sub=${1-} dir=. ti=0 tfi=0 fi_=0 line sha subj n_hit=0 rc i f now tmp total
   local -a revs=() new=() lines=()
   shift || true
   case ${sub} in
@@ -2567,7 +2823,8 @@ cli_main() {
           echo "読めない: ${2-}" >&2
           return 2
         fi
-        add_text "ファイル ${2}" "${file_text}"
+        tfi=$((tfi + 1))
+        add_text "--text-file の ${tfi} 個目" "${file_text}"
         shift 2
         ;;
       --file)
@@ -2576,7 +2833,8 @@ cli_main() {
           echo "読めない: ${2-}" >&2
           return 2
         fi
-        add_file "ファイル ${2}" "${f}"
+        fi_=$((fi_ + 1))
+        add_file "--file の ${fi_} 個目" "${f}"
         shift 2
         ;;
       *)
@@ -2586,7 +2844,7 @@ cli_main() {
     esac
   done
   if ((${#revs[@]} == 0 && ${#job_texts[@]} == 0 && ${#job_files[@]} == 0)); then
-    revs=(HEAD --not --remotes)
+    revs=(HEAD --not "--remotes=$(default_remote "${dir}")")
   fi
   job_dir=${dir}
   if ((${#revs[@]} > 0)); then
@@ -2630,10 +2888,12 @@ cli_main() {
       [[ -n ${line} ]] || continue
       sha=${line%% *}
       subj=${line#* }
+      # 1 段目に当たったときは件名を出さない (件名に語が入っていることがある)
+      ((n_hit == 0)) || subj=""
       if [[ -n ${marked["commit ${sha}"]+x} ]]; then
-        lines+=("済 commit ${sha} ${subj}")
+        lines+=("済 commit ${sha}${subj:+ ${subj}}")
       else
-        lines+=("未 commit ${sha} ${subj}")
+        lines+=("未 commit ${sha}${subj:+ ${subj}}")
         new+=("commit ${sha}")
       fi
     done < <(commit_subjects "${dir}" "${job_commits[@]}")

@@ -343,7 +343,7 @@ pub fn is_name(s: &str) -> bool {
 }
 
 /// `^\$\{?NAME\}?$` の NAME
-fn var_ref(word: &str) -> Option<&str> {
+pub fn var_ref(word: &str) -> Option<&str> {
     let rest = word.strip_prefix('$')?;
     let rest = rest.strip_prefix('{').unwrap_or(rest);
     let rest = rest.strip_suffix('}').unwrap_or(rest);
