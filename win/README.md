@@ -800,7 +800,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-settings`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -947,7 +947,8 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
-| 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。Orca への登録 (`orca repo add`) はしない (動いている Orca に頼むので、Orca が閉じていると落ちる)。ハブが無いとき (check・dry-run) と作ったとき (apply) に、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す ([Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
+| 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
+| 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
@@ -6076,6 +6077,27 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 | `Install-Orca -Check` (PowerShell) | 固定した版との差を出すだけ |
 | `Install-Orca` (PowerShell) | 固定した版に揃える (上げるときは Orca を閉じてから。pin も足す) |
 
+### Orca の CLI を PATH に足す
+
+Orca は CLI (`orca`) を同梱の `%LOCALAPPDATA%\Programs\orca\resources\bin` (`orca.exe` と、それを呼ぶ薄い包みの `orca.cmd`) に置くが、PATH の頭に
+足すのは Orca の中の端末だけで、installer も手順 `orca` もユーザーの PATH を触らない。runner の手順 `orca-cli-path` (order 98。Orca を入れる手順 `orca` の
+後に流れ、道具の switch も同じ `windowsOrca`) が、この置き場をユーザーの PATH (`HKCU\Environment` の `Path`) の末尾に足すので、Orca の外の端末
+(herdr-app の中の端末・PowerShell) でも `orca` と打てる (拡張子の無い `orca` は PATHEXT の順で `orca.exe` に当たる。dotfiles-private の
+`docs/superpowers/specs/2026-12-12-orca-cli-path-and-hub-register-design.md`)。
+
+- 足し方は launcher の置き場 (`%LOCALAPPDATA%\dotfiles\bin`) と同じ: 展開した絶対パスを、値の型 (REG_EXPAND_SZ など) と、ほかの要素の `%VAR%` の
+  書き方を変えずに末尾へ足し、読み直して確かめる。入っているかは `%VAR%` を展開し、大文字小文字・区切りを見ずに比べる
+  (`%LOCALAPPDATA%\Programs\orca\resources\bin` と書いた要素も入っているとみる)。Orca の画面の「CLI を入れる」も同じ置き場を同じ形で足すので、
+  どちらが先でも二重にならない
+- `orca.exe` が無い (Orca が入っていない・既定の置き場の外に入れた) ときは足さない
+- 足しても、開いている端末と、動いている herdr-app・Claude Code には効かない。新しく開いた端末から効く
+- やめるときは、ホストの値で `windowsOrca` を off にしても PATH の要素は残る (runner は消さない)。Windows の設定の「環境変数」で、ユーザーの `Path` から外す
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-cli-path` | 置き場がユーザーの PATH にあるかを出す。何も書かない |
+| `dotfiles apply --steps orca-cli-path` | 無ければ末尾に足す (新しく開く端末から効く) |
+
 ### Orca のテレメトリ
 
 Orca の Settings →「プライバシーとテレメトリ」→「匿名の使用状況データを共有する」の値は、Orca の SQLite
@@ -6115,18 +6137,26 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
   `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore。hook は guard だけ)、`git config pjp.hub.skill` は `pjp-orca-hub`
 - on になるのは `windowsOrca` と `herdrHub` の両方が on のホスト (`pjp-orca-hub` は土台の skill `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
   `herdrHub` のホストにだけ置く。skill `pjp-orca-hub` を置くのも同じ 2 つが on のホスト)
-- **Orca への登録は人がする** (一度だけ): Orca の画面の Add Project で `%USERPROFILE%\o` を開く (Orca の端末なら
-  `orca repo add --path '<%USERPROFILE%\o の絶対パス>'` でもよい)。`orca repo add` は動いている Orca の runtime に頼み、Orca が動いていないと
-  `runtime_unavailable` で落ちるので、runner は登録しない (ハブが無いときと作ったときに ※ で知らせる)。前に Orca に `~/h` を登録していたら、
-  Orca の画面で外す (hide) かを決める (`~/h` を Orca で開いた会話は、`pjp hub hello` が「Orca の会話は Orca のハブ ~/o の worktree で立てる」と !! を出す)
+- **Orca への登録** (一度だけ): 手順 `orca-hub` の 2 行目が、`orca status --json` で Orca の runtime に届けば `orca repo list --json` に `~/o` が
+  あるかを見て (大文字小文字・区切りを見ずに比べる)、無ければ `orca repo add --path <%USERPROFILE%\o の絶対パス> --json` で登録する (CLI は手順
+  `orca-cli-path` と同じ置き場の `orca.exe` を絶対パスで打つ。`orca repo add` は同じ場所の登録があれば、それを返す)。`orca repo list` は動いている
+  Orca にしか聞けないので、登録を確かめたら印 (`%LOCALAPPDATA%\dotfiles\state\orca-hub.registered.json`) を書き、Orca が止まっていても印があれば
+  起こさない (apply のたびに Orca を起こさない)
+  - 印が無く Orca が止まっていれば、apply で `orca open` で起こし (前面は取らない)、runtime に届くまで 60 秒待ってから登録する。起こした Orca は
+    開いたまま。SSH の会話 (Win32-OpenSSH はセッション 0) では起こさない (PC のデスクトップの端末で流す)
+  - 動いている Orca の一覧に無ければ、印があっても登録し直す (Orca の画面で外したなら、次の apply が登録し直す)
+  - 登録できない (起こせない・runtime に届かない・断った) ときは ⚠ にし、Orca の画面の Add Project で `%USERPROFILE%\o` を開くよう
+    `[段 2: 画面]` の ※ で出す (ハブの行はそのまま)
+  - 前に Orca に `~/h` を登録していたら、Orca の画面で外す (hide) かを決める (`~/h` を Orca で開いた会話は、`pjp hub hello` が「Orca の会話は
+    Orca のハブ ~/o の worktree で立てる」と !! を出す)
 - Orca の会話で `pjp hub hello` を打つと、「この端末」・panel・hc の machine の代わりに「Orca の worktree」・「Orca」(`orca status`)・
   「Orca の repo の登録」(`orca repo list` に `~/o` があるか) の行が出る。Orca の会話は env に `ORCA_WORKTREE_ID` があり、`HC_TERMINAL_ID` が無い
   (`HC_TERMINAL_ID` があれば hc の形、無ければ Orca、どちらも無く `T3CODE_THREAD_ID` があれば T3 Code の形)
 
 | コマンド | すること |
 | --- | --- |
-| `dotfiles check --steps orca-hub` | `~/o` と雛形の差を見る (何も書かない) |
-| `dotfiles apply --steps orca-hub` | `~/o` を作る・雛形との差だけ直す (作ったら Orca に登録する ※ を出す) |
+| `dotfiles check --steps orca-hub` | `~/o` と雛形の差と、Orca に登録しているかを見る (何も書かない。Orca を起こさない) |
+| `dotfiles apply --steps orca-hub` | `~/o` を作る・雛形との差だけ直し、Orca に登録していなければ登録する (止まっている Orca は、登録を確かめた印が無いときだけ起こす) |
 | `pjp hub check --flavor orca` (PowerShell) | 書かずに雛形との差を出す |
 | `pjp hub init --flavor orca --dir '<一時ディレクトリ>'` (PowerShell) | 雛形を試す (`~/o` には触らない) |
 

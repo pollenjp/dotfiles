@@ -50,6 +50,7 @@ pub mod one_password;
 pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
+pub mod orca_cli_path;
 pub mod orca_hub;
 pub mod orca_settings;
 pub mod pending;
@@ -331,8 +332,11 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca の匿名の使用状況データの送信を切るユーザー環境変数 (Windows にしか無い手順。Orca を入れるのは ps1 の手順 orca。dotfiles-private の
         // docs/adr/154_win_orca_telemetry_env_*)
         Box::new(orca_settings::OrcaSettings),
-        // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作る (Windows にしか無い手順。dotfiles-private の
-        // docs/superpowers/specs/2026-12-11-orca-hub-design.md)
+        // Orca の CLI の置き場をユーザーの PATH に足す (Windows にしか無い手順。dotfiles-private の
+        // docs/superpowers/specs/2026-12-12-orca-cli-path-and-hub-register-design.md)
+        Box::new(orca_cli_path::OrcaCliPath),
+        // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
+        // docs/superpowers/specs/2026-12-11-orca-hub-design.md・2026-12-12-orca-cli-path-and-hub-register-design.md)
         Box::new(orca_hub::OrcaHub),
     ];
     for spec in tool_skill::SPECS {
@@ -460,6 +464,7 @@ mod tests {
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
+                (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),
                 (98, "t3-code-settings"),
