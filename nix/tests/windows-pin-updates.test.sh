@@ -28,7 +28,8 @@
 #   - 引数が無い・知らない名前・--candidates か --list の無い名前・読めない --grace・知らない引数・--json の無い --list・
 #     --candidates か --list の無い --json・--candidates と --list の両方は exit 2 (口は呼ばない。引数が無ければ使い方を出す)
 #   - --candidates と --candidates --json は、新しい版を引く口を名前ごとに並べて起こす (どの口も、ほかの口が起きるのを待ち合わせ
-#     られる)。同じ名前を 2 度渡しても口は 1 回で、出力は渡した名前ごとに出す
+#     られる)。同じ名前を 2 度渡しても口は 1 回で、出力は渡した名前ごとに出す。herdr-app と herdr-core の 1 つの口が何も出さずに
+#     落ちたら、どちらの名前も口の終了コードをわけにする
 #
 # ## 本物の口と gh を見せない
 #
@@ -426,6 +427,18 @@ if [[ $(rc "${d}") == 0 && $(grep -c -- '--dates' "${d}/calls") == 1 ]] \
   ok "同じ名前を 2 度渡しても新しい版を引く口は 1 回で、出力は渡した名前ごとに出す"
 else
   ng "同じ名前を 2 度" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 12. herdr-app と herdr-core の 1 つの口が何も出さずに落ちた: どちらの名前も、口の終了コードをわけにする
+d=$(new_case t12)
+echo 2 >"${d}/rc/herdr-app"
+run "${d}" 0 --candidates --json herdr-app herdr-core ntn
+if [[ $(rc "${d}") == 2 ]] && jq -e '[.items[] | {name, error}] == [{name: "herdr-app", error: "終了コード 2"},
+    {name: "herdr-core", error: "終了コード 2"}, {name: "ntn", error: null}]' "${d}/out" >/dev/null \
+  && [[ $(ncalls "${d}" herdr-app) == 2 ]]; then
+  ok "herdr-app と herdr-core の口が何も出さずに落ちたら、どちらの名前も口の終了コードをわけにする"
+else
+  ng "herdr の口が黙って落ちた" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

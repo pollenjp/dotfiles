@@ -87,9 +87,11 @@
 #   - winget-pkgs に載った日は、見送っていない版ごとの history を 6 本ずつの問い合わせに分けて (並べて) 引く。境目の commit (past) は
 #     初めの組にだけ入れ、境目より後に足した版は境目より後だけをたどり (since)、境目の木にあった版はその版だけ全部をたどり直す。境目の
 #     commit そのものは数えない (境目で消して足し直した版は、足し直した日)
-#   - 境目の木にディレクトリが無い (null と NOT_FOUND。gh は終了コード 1) ときは、どの版も境目より後に足したと読む。境目の commit だけが
-#     落ちたら、どの版も全部をたどり直す。版の history の別名だけが落ちたら、その版の出た日を確かめられない (release の別名だけが
-#     落ちたときと同じ扱い)
+#   - 境目の木にディレクトリが無い (null と NOT_FOUND。gh は終了コード 1) ときは、どの版も境目より後に足したと読む。境目の commit か
+#     木を読めない (past の誤り・木の object の誤り・path の無い誤り) ときは、どの版も全部をたどり直す。全部をたどる組は 2 本ずつ。
+#     版の history の別名だけが落ちたら、その別名の誤りの文をわけに、その版の出た日を確かめられない (2 つ目の組・たどり直しの組も。
+#     release の別名だけが落ちたときと同じ扱い)
+#   - 今の木の null は、NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに確かめられない (exit 2)
 #
 # ## 本物の gh を見せない
 #
@@ -148,8 +150,11 @@ done
 #   history の past (境目の commit) oid は b0b0…、時刻は until。木は FAKE_GH_CONTENTS の版のディレクトリのうち、いちばん古い commit
 #                                   (境目の commit を除く) が until 以前のもの (commit の一覧の無い版も)。1 つも無ければ null と
 #                                   NOT_FOUND の誤り (本物の file(path:) と同じ)。FAKE_GH_PAST_ERR があれば past が null で、errors の
-#                                   文が FAKE_GH_PAST_ERR。commit の一覧の sha が b0b0… の commit は、境目の commit (時刻は until。その版の
-#                                   ディレクトリを境目で消した commit) として答える
+#                                   文が FAKE_GH_PAST_ERR。FAKE_GH_PAST_DIR_ERR があれば木の object が null で、その文の誤り。commit の
+#                                   一覧の sha が b0b0… の commit は、境目の commit (時刻は until。その版のディレクトリを境目で消した
+#                                   commit) として答える
+#   どの問い合わせにも              FAKE_GH_NOW_ERR があれば now が null で、その文の誤り (type なし)。FAKE_GH_PATHLESS_ERR があれば、
+#                                   path の無い誤り (時間切れなど) を足す (gh は終了コード 1)
 fake_bin="${work}/fake-bin"
 mkdir -p "${fake_bin}"
 {
@@ -219,7 +224,10 @@ commits_of() {
 }
 
 if [[ " ${asked[*]} " == *' now '* ]]; then
-  if [[ ${FAKE_GH_CONTENTS_RC:-0} != 0 && ${FAKE_GH_CONTENTS_ERR-} == *'HTTP 404'* ]]; then
+  if [[ -n ${FAKE_GH_NOW_ERR-} ]]; then
+    data=$(jq -c '.winget.now = null' <<<"${data}")
+    fail '["winget","now"]' "${FAKE_GH_NOW_ERR}"
+  elif [[ ${FAKE_GH_CONTENTS_RC:-0} != 0 && ${FAKE_GH_CONTENTS_ERR-} == *'HTTP 404'* ]]; then
     data=$(jq -c '.winget.now = null' <<<"${data}")
   elif [[ ${FAKE_GH_CONTENTS_RC:-0} != 0 ]]; then
     [[ -z ${FAKE_GH_CONTENTS-} ]] || printf '%s\n' "${FAKE_GH_CONTENTS}"
@@ -274,7 +282,11 @@ if ((${#hist[@]})) || [[ " ${asked[*]} " == *' past '* ]]; then
           fi
         done < <(jq -r '.[] | select(.type == "dir") | .name' <<<"${FAKE_GH_CONTENTS}")
       fi
-      if [[ ${entries} == '[]' ]]; then
+      if [[ -n ${FAKE_GH_PAST_DIR_ERR-} ]]; then
+        object=$(jq -c --arg oid "${past_oid}" --arg u "${var[until]}" \
+          '.past = {nodes: [{oid: $oid, committedDate: $u, dir: {object: null}}]}' <<<"${object}")
+        fail '["winget","object","past","nodes",0,"dir","object"]' "${FAKE_GH_PAST_DIR_ERR}"
+      elif [[ ${entries} == '[]' ]]; then
         object=$(jq -c --arg oid "${past_oid}" --arg u "${var[until]}" \
           '.past = {nodes: [{oid: $oid, committedDate: $u, dir: null}]}' <<<"${object}")
         fail '["winget","object","past","nodes",0,"dir"]' "Could not resolve file for path '${var[dir]}'." NOT_FOUND
@@ -310,6 +322,10 @@ if ((${#hist[@]})) || [[ " ${asked[*]} " == *' past '* ]]; then
   data=$(jq -c --argjson o "${object}" '.winget.object = $o' <<<"${data}")
 fi
 
+if [[ -n ${FAKE_GH_PATHLESS_ERR-} ]]; then
+  errors=$(jq -c --arg m "${FAKE_GH_PATHLESS_ERR}" '. + [{message: $m}]' <<<"${errors}")
+  stderr=${stderr:-"gh: ${FAKE_GH_PATHLESS_ERR}"}
+fi
 jq -cn --argjson d "${data}" --argjson e "${errors}" '{data: $d} + (if ($e | length) > 0 then {errors: $e} else {} end)'
 if [[ ${errors} != '[]' ]]; then
   printf '%s\n' "${stderr}" >&2
@@ -1871,6 +1887,77 @@ if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/gh-calls") == 1 ]] && called "${d}
   ok "新しい版の無い名前は、問い合わせは版の一覧の 1 回だけ"
 else
   ng "新しい版の無い名前" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# q8. 境目の木を読めない (ディレクトリの項目はあるが、中の object が誤りで null): どの版も全部をたどり直す。境目より後だけを
+#     たどると、200 日前に足して 10 日前に直した版を、10 日前に載ったと読んでしまう
+timeout_msg='Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.'
+d=$(new_case q8 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 10)" "$(ago 200)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) FAKE_GH_PAST_DIR_ERR="${timeout_msg}" run "${d}" 0
+d2=$(new_case q8b "${n_pin}" -)
+put_commits "${d2}" 0.23.29 "$(ago 10)" "$(ago 200)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) FAKE_GH_PATHLESS_ERR="${timeout_msg}" run "${d2}" 0
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠.*0\.23\.29.*200 日たった' && called "${d}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.29 | h0' \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" '⚠.*0\.23\.29.*200 日たった' && called "${d2}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.29 | h0'; then
+  ok "境目の木を読めない (木の object の誤り・path の無い誤り) ときは、どの版も全部をたどり直す"
+else
+  ng "境目の木を読めない" "rc=$(rc "${d}")/$(rc "${d2}") calls=$(calls "${d}") / $(calls "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# q9. 今の木が null でも、NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに確かめられない (exit 2)
+d=$(new_case q9 "${n_pin}" -)
+FAKE_GH_CONTENTS="${ntn_winget_now}" FAKE_GH_NOW_ERR="${timeout_msg}" run "${d}" 0
+d2=$(new_case q9b "${n_pin}" -)
+FAKE_GH_CONTENTS="${not_found}" FAKE_GH_CONTENTS_ERR='gh: Not Found (HTTP 404)' FAKE_GH_CONTENTS_RC=1 FAKE_GH_PATHLESS_ERR="${timeout_msg}" run "${d2}" 0
+if [[ $(rc "${d}") == 2 && $(rc "${d2}") == 2 ]] && ! seen "${d}" -F 'winget-pkgs に無い' && ! seen "${d2}" -F 'winget-pkgs に無い' \
+  && seen "${d}" -F "${timeout_msg}" && seen "${d2}" -F "${timeout_msg}"; then
+  ok "今の木の null に NOT_FOUND でない誤りか path の無い誤りが付いていれば、パッケージが無いとは言わずに exit 2"
+else
+  ng "今の木の null と誤り" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# q10. 版の history の別名だけが落ちたときのわけは、その別名の誤りの文 (同じ応答の境目の NOT_FOUND の誤りではない)。2 つ目の組・
+#      たどり直しの組の別名が落ちても、その版の出た日を確かめられない
+d=$(new_case q10 "${n_pin}" -)
+for i in "${!q_versions[@]}"; do
+  put_commits "${d}" "${q_versions[i]}" "$(ago $((i + 1)))"
+done
+# 境目の木にディレクトリが無い (どの版も 8 日以内) ので、組の 0 番の応答に境目の NOT_FOUND の誤りが入る。0.23.35 は unskipped の 2 つ目 (h1)
+FAKE_GH_CONTENTS=$(contents_json "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.35 FAKE_GH_BROKEN_MSG='その版の history だけが落ちた' \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+d2=$(new_case q10b "${n_pin}" -)
+for i in "${!q_versions[@]}"; do
+  put_commits "${d2}" "${q_versions[i]}" "$(ago $((i + 1)))"
+done
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='2 つ目の組の版が落ちた' \
+  run_args "${d2}" 0 --json --dates ntn "${d2}/Install-Ntn.ps1" "${d2}/skipped-versions.txt"
+d3=$(new_case q10c "${n_pin}" -)
+put_commits "${d3}" 0.23.29 "$(ago 120)"
+put_commits "${d3}" 0.23.30 "$(ago 3)"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_BROKEN_VERSION=0.23.29 FAKE_GH_BROKEN_MSG='たどり直しの版が落ちた' run "${d3}" 0
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == false
+    and .datesProblem == "winget-pkgs の commit の一覧が取れない (その版の history だけが落ちた)"' "${d}/out" >/dev/null \
+  && [[ $(rc "${d2}") == 0 ]] && jq -e '.datesChecked == false
+    and .datesProblem == "winget-pkgs の commit の一覧が取れない (2 つ目の組の版が落ちた)"' "${d2}/out" >/dev/null \
+  && [[ $(rc "${d3}") == 2 ]] && ! seen "${d3}" '⚠' && seen "${d3}" -F 'たどり直しの版が落ちた'; then
+  ok "版の history の別名だけが落ちたら、その別名の誤りの文をわけに、その版の出た日を確かめられない (2 つ目の組・たどり直しの組も)"
+else
+  ng "history の別名の失敗のわけ" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}")"
+fi
+
+# q11. 全部をたどり直す組は 2 本ずつ (1 本 1.3 秒ほどかかり、GitHub は 1 回の問い合わせを 10 秒で打ち切る)
+d=$(new_case q11 "${n_pin}" -)
+for i in 0 1 2 3 4; do
+  put_commits "${d}" "${q_versions[i]}" "$(ago $((100 + i)))"
+done
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]:0:5}") \
+  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [100, 101, 102, 103, 104]' "${d}/out" >/dev/null \
+  && [[ $(grep -cE '\| h[0-9]+( h[0-9]+)?$' "${d}/gh-calls") == 3 ]]; then
+  ok "全部をたどり直す組は 2 本ずつに分ける"
+else
+  ng "たどり直しの組" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
 fi
 
 echo "-- 名前"

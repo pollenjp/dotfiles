@@ -135,14 +135,16 @@
 # 2. winget-pkgs に載った日で数える名前に見送っていない新しい版があれば、版ごとの history (版のディレクトリを触った commit。新しい順に
 #    100 件) を、境目 (今から history_days 日前) より後の commit だけたどって引く。同じ問い合わせで、境目の master の commit とその木の
 #    版のディレクトリも読む。境目の commit そのものは数えない (since は境目の時刻を含む)
-# 3. 境目の木にあった版 (境目より前に足した版) だけ、history を全部たどり直す
+# 3. 境目の木にあった版 (境目より前に足した版) だけ、history を全部たどり直す。境目の木を読めなければ、どの版も全部をたどり直す
 #
 # history はサーバーで 1 本ずつ順に解かれ、たどる長さで時間が決まる (2026-12-12 に測った値で、90 日なら 1 本 0.2 秒ほど、全部なら
-# 1.3 秒ほど。24 本を 1 回にまとめると 502 になった) ので、history_chunk 本ずつに分けて並べて打つ。新しい版の無い名前は 1. だけ。
+# 1.3 秒ほど。GitHub は 1 回の問い合わせを 10 秒で打ち切り、24 本を 1 回にまとめると 502 になった) ので、境目より後だけをたどる組は
+# history_chunk 本ずつ、全部をたどる組は history_full_chunk 本ずつに分けて並べて打つ。新しい版の無い名前は 1. だけ。
 #
 # 一部の別名だけが解けないと、gh は終了コード 1 で、解けた分と null の別名を data に、path の頭が別名の errors を出す。errors の path で
 # どこが落ちたかを見て、そこだけを確かめられないとする (data の無い応答は全部)。木に無いパスは、object(expression:) では errors の無い
-# null、file(path:) では null と type が NOT_FOUND の誤り (どちらも「無い」と読む)。
+# null、file(path:) では null と type が NOT_FOUND の誤り (どちらも「無い」と読む)。path の無い誤り (どこが落ちたか分からない) が
+# 付いていれば、null を「無い」とは読まない。
 #
 # 境目より前に一度足して消し、境目より後に足し直した版ディレクトリは、足し直した commit の日になる (全部をたどれば、初めに足した
 # commit の日)。今の木にある版の中身は足し直した日のものなので、猶予はそこから数える。
@@ -160,8 +162,10 @@ grace_days=${CHECK_WINGET_VERSION_GRACE_DAYS:-30}
 # winget-pkgs に載った日を引くとき、境目より後の commit だけをたどる日数 (上の「GitHub の問い合わせ」)。境目より前に足した版は
 # history を全部たどる (遅いが同じ日を引く)。見送っていない新しい版は、ふつうこの日数より新しい
 history_days=90
-# 版ごとの history を 1 回の問い合わせにまとめる本数 (まとめた分はサーバーで順に解かれる。分けた問い合わせは並べて打つ)
+# 版ごとの history を 1 回の問い合わせにまとめる本数 (まとめた分はサーバーで順に解かれる。分けた問い合わせは並べて打つ)。
+# 境目より後だけをたどる組と、全部をたどる組 (1 本 1.3 秒ほど。1 回の問い合わせは 10 秒で打ち切られる)
 history_chunk=6
+history_full_chunk=2
 
 script_dir=$(
   cd -- "$(dirname -- "$0")" &>/dev/null
@@ -756,10 +760,14 @@ first_why() {
   printf '%s' "${why%%$'\n'*}"
 }
 
-# 応答 $1 の、path の頭が $2 の errors が無いか、どれも NOT_FOUND (木に無いパス) なら 0
+# 応答 $1 の、path の頭が $2 の所に NOT_FOUND (木に無いパス) のほかの誤りが無ければ 0。path の無い誤り (どこが落ちたか分からない。
+# 時間切れなど) があれば 1。$3 が 1 なら、NOT_FOUND の誤りが 1 つはあることも求める (木に無いパスに、file(path:) は NOT_FOUND の
+# 誤りを付け、object(expression:) は付けない)。null の所を「木に無い」と読めるか、読めた所がほかの誤りで欠けていないかを見る
 only_not_found() {
-  jq -e --argjson p "$2" \
-    '[.errors[]? | select((.path // [])[0:($p | length)] == $p) | .type] | all(. == "NOT_FOUND")' "$1" &>/dev/null
+  jq -e --argjson p "$2" --argjson need "${3:-0}" '
+    ([.errors[]? | (.path // []) | select(length == 0)] | length == 0)
+    and ([.errors[]? | select((.path // []) as $e | ($e | length) > 0 and $e[0:($p | length)] == $p) | .type] as $t
+      | ($t | all(. == "NOT_FOUND")) and ($need == 0 or ($t | length) > 0))' "$1" &>/dev/null
 }
 
 # 出た日を引くか (--json の無いときと --dates)。引くなら、1 回目の問い合わせに release の一覧を入れる (release で数える名前)
@@ -796,15 +804,18 @@ fi
 
 # 版ごとの history の問い合わせ (上の「GitHub の問い合わせ」の 2. と 3.)。$1: 問い合わせの名前 (応答は ${tmp}/<$1>-<組の番号>.json)、
 # $2: 境目の時刻 (UTC の ISO 8601)。空でなければ、その時刻より後の commit だけをたどり、組の 0 番に境目の commit (別名 past) を入れる。
-# 残り: unskipped の添字。history_chunk 本ずつの組を裏で並べて打ち、全部を待つ。別名は h<添字>、版のディレクトリは変数 p<添字>。
-# 添字ごとの応答のファイルを history_file に書く
+# 残り: unskipped の添字。history_chunk 本ずつ (全部をたどるときは history_full_chunk 本ずつ) の組を裏で並べて打ち、全部を待つ。
+# 別名は h<添字>、版のディレクトリは変数 p<添字>。添字ごとの応答のファイルを history_file に書く
 history_file=()
 # shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
 ask_history() {
-  local name=$1 until=$2 i c k body decls
+  local name=$1 until=$2 i c k body decls size=${history_chunk}
   shift 2
   local -a ks=("$@") vars=() pids=()
-  for ((i = 0, c = 0; i < ${#ks[@]}; i += history_chunk, c++)); do
+  if [[ -z ${until} ]]; then
+    size=${history_full_chunk}
+  fi
+  for ((i = 0, c = 0; i < ${#ks[@]}; i += size, c++)); do
     body=''
     decls=''
     vars=()
@@ -817,7 +828,7 @@ ask_history() {
         body=' past: history(until: $until, first: 1) { nodes { oid committedDate dir: file(path: $dir) { object { ... on Tree { entries { name type } } } } } }'
       fi
     fi
-    for k in "${ks[@]:i:history_chunk}"; do
+    for k in "${ks[@]:i:size}"; do
       decls+="${decls:+, }\$p${k}: String!"
       vars+=(-f "p${k}=${manifest_dir}/${unskipped[k]}")
       if [[ -n ${until} ]]; then
@@ -851,16 +862,19 @@ fetch_history() {
     skip_of[k]=''
   done
   ask_history since "${until}" "${all[@]}"
-  # 境目の commit と、その木にある版のディレクトリ (組の 0 番の past)。木にディレクトリが無い (NOT_FOUND) なら、どの版も境目より後に
-  # 足した。組の 0 番に応答が無ければ、下でその版を引けなかったとする (たどり直さない)
+  # 境目の commit と、その木にある版のディレクトリ (組の 0 番の past)。木にディレクトリが無い (null と NOT_FOUND) なら、どの版も境目より
+  # 後に足した。木を読めない (path の無い誤り・NOT_FOUND のほかの誤り・ディレクトリの一覧でない) なら、どの版も全部をたどり直す。
+  # 組の 0 番に応答が無ければ、下でその版を引けなかったとする (たどり直さない)
   past="${tmp}/since-0.json"
   if jq -e '.data | type == "object"' "${past}" &>/dev/null; then
     past_oid=$(jq -r '.data.winget.object.past.nodes[0].oid // empty' "${past}" 2>/dev/null) || past_oid=''
     if [[ -n ${past_oid} ]]; then
-      if jq -e '.data.winget.object.past.nodes[0].dir != null' "${past}" &>/dev/null; then
-        past_names=$(jq -r '.data.winget.object.past.nodes[0].dir.object.entries[]? | select(.type == "tree") | .name' "${past}")
+      if jq -e '.data.winget.object.past.nodes[0].dir.object.entries | type == "array"' "${past}" &>/dev/null \
+        && only_not_found "${past}" '["winget","object","past"]'; then
+        past_names=$(jq -r '.data.winget.object.past.nodes[0].dir.object.entries[] | select(.type == "tree") | .name' "${past}")
         known=1
-      elif only_not_found "${past}" '["winget","object","past","nodes",0,"dir"]'; then
+      elif jq -e '.data.winget.object.past.nodes[0].dir == null' "${past}" &>/dev/null \
+        && only_not_found "${past}" '["winget","object","past","nodes",0,"dir"]' 1; then
         known=1
       fi
     fi
@@ -891,7 +905,7 @@ fetch_history() {
     fi
     if jq -e --arg a "h${k}" '.data.winget.object[$a] == null' "${f}" &>/dev/null; then
       dates_ok=0
-      dates_problem="winget-pkgs の commit の一覧が取れない ($(first_why "${f}" '["winget"]'))"
+      dates_problem="winget-pkgs の commit の一覧が取れない ($(first_why "${f}" "[\"winget\",\"object\",\"h${k}\"]"))"
       break
     fi
     if ! row=$(jq -r --arg a "h${k}" --arg v "${v}" --arg url "${tree_url}/${v}" --arg skip "${skip_of[k]}" '

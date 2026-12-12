@@ -3315,6 +3315,9 @@ exit "${rc}"
         );
         w.add("pwsh", "7.6.11.0", 9);
         w.add("pwsh", "7.6.12.0", 1);
+        // WSL が境目 (90 日前) の木にあった版として全部をたどり直す版と、境目より後だけをたどる版
+        w.add("starship", "1.28.0", 120);
+        w.add("starship", "1.29.0", 3);
         // release で数える名前: GitHub だけの版・合う release の無い版・同じ鍵の 2 つの release・asset の無い release・draft
         for (v, days) in [("2.1.321", 20), ("2.1.322", 3), ("2.1.323", 9)] {
             w.add("claude-code", v, days);
