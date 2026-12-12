@@ -98,9 +98,9 @@ pjp hub init --flavor orca --dir '<一時ディレクトリ>'    雛形を試す
   hook は guard だけ (答え待ちの印の hook は無い)。private な足し分の雛形の重ね (skillOverrides) は `~/h` と同じく重ねる
 - `pjp.hub.skill` が `pjp-hc-hub` の `~/h` には `--flavor orca` を、`pjp-orca-hub` の `~/o` には `--flavor` なし (hc) を打っても、
   何も書かずに止まる (ほかの種類のハブ。正しい `--flavor` を添える)
-- **Orca に登録する** (一度だけ。ユーザーがする): Orca の画面の Add Project で `~/o` を開くか、Orca の端末で
-  `orca repo add --path '<~/o の絶対パス>' --json`。`orca repo add` は動いている Orca に頼むので、Orca が動いていないと落ちる
-  (runner は登録しない)。前に Orca に `~/h` を登録していたら、Orca の画面で外す (hide) かはユーザーが決める
+- **Orca に登録する** (一度だけ): Windows は runner (手順 orca-hub) が `orca repo add` で登録する (Orca が止まっていれば
+  `orca open` で起こす)。ほかの OS はユーザーが Orca の画面の Add Project で `~/o` を開くか、Orca の端末で
+  `orca repo add --path '<~/o の絶対パス>' --json`。前に Orca に `~/h` を登録していたら、外す (hide) かはユーザーが決める
 
 ## 7. hook (`pjp hub guard`) に止められたら
 
