@@ -119,7 +119,16 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
      メモ (`notesPlain`) に、下の「項目のメモ」の説明を書く (`password` の欄は空で渡し、`--generate-password` が埋める)。
      出力には生んだ値が入るので、捨てる (`--format json` で ID を抜かない。参照は 3 の pjp-op-ref で ID にする):
      `printf '%s' '{"title":"🤖 <名前>","category":"PASSWORD","fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"【何の値か】\n- <題の要約>\n  - <1 文>\n\n【権限】\n- <この値で入れる先 (例: DB の role)>\n  - <そこでできること 1 文。それ自体が権限を持たない値ならそう書く>\n  - <届くもの 1 文>\n- 権限の正本\n  - <1 文>\n\n【使う所】\n- <使う場面>\n  - <repo>/<ファイル> の <環境変数の名前>\n\n【作った時】\n- <YYYY-MM-DD> (<作業>)\n  - <1 文>\n\n【消すと】\n- <…>\n  - <1 文>\n\n【回し方】\n- <…>\n  - <手順 1 文>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - --generate-password=letters,digits,32 >/dev/null`
-   - ほかの種類 (下の「項目の種類の選び方」の表の 3 行目): `op item template get <種類>` で見た欄に、同じ形のメモの欄
+   - Web の画面にログインするのにも使うパスワード (機械の管理者の root で管理画面にも入るものなど): ログイン (`LOGIN`。欄は
+     `username` と `password`)。ユーザー名の欄と website (`urls`。ログインの画面の URL を、port も含めて書く) も入れて作る。
+     1Password のブラウザの拡張は、ログインの項目のユーザー名とパスワードを website に合う画面に自動で入れる。パスワードは
+     パスワードの項目と同じく `--generate-password` で生み、出力を捨てる:
+     `printf '%s' '{"title":"🤖 <名前>","category":"LOGIN","fields":[{"id":"username","type":"STRING","purpose":"USERNAME","label":"username","value":"<ユーザー名>"},{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":""},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"【何の値か】\n- <題の要約>\n  - <1 文>\n\n【権限】\n- <このユーザーで入れる先>\n  - <そこでできること 1 文>\n  - <効く範囲 1 文>\n- 漏れたときの被害\n  - <1 文>\n- 権限の正本\n  - <1 文>\n\n【使う所】\n- Web の画面へのログイン\n  - <URL> にブラウザで入る\n\n【作った時】\n- <YYYY-MM-DD> (<作業>)\n  - <1 文>\n\n【消すと】\n- <…>\n  - <1 文>\n\n【回し方】\n- <…>\n  - <手順 1 文>"}],"urls":[{"label":"website","primary":true,"href":"<URL>"}]}' | op --reason "<理由>" item create --vault "<vault>" --tags ai-agent - --generate-password=letters,digits,32 >/dev/null`
+     - website の自動入力の動作は「この正確なホストにのみ入力」(Only fill on this exact host。port も一致したときだけ入れる) にする
+       (ユーザーの決まり)。op にはこの動作を決める flag も JSON の欄も無い (公式に無く、`op item get` の `urls` にも出ない) ので、
+       作った後にユーザーにアプリで切り替えてもらう: 項目を編集し、website の欄の右の「自動入力の動作」で「この正確なホストにのみ入力」
+       を選んで保存する。値を貼ってもらう往復があればそこで一緒に頼み、無ければ作った後に頼む
+   - ほかの種類 (下の「項目の種類の選び方」の表の 4 行目): `op item template get <種類>` で見た欄に、同じ形のメモの欄
      `{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<説明>"}` を `fields` に入れて作る
      (テンプレートに `notesPlain` があれば、その `value` に書く)
 
@@ -165,10 +174,10 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
    伝え、題は 🤖 を付けずに (人が作る項目なので) そのまま写せる字面で伝える (一時的なら `🚧 <名前>`)。メモ (アプリの
    「メモ」の欄) に入れる説明も、下の「項目のメモ」の形 (【…】の節と箇条書き) で Claude が書き、そのまま写せる字面 (コードブロック) で渡す。
    作ったと言われたら、メモも入れたかを確かめる
-3. 参照を ID の形で手に入れる。最後の欄は種類で変わる (API 認証情報は `credential`、パスワードは `password`):
+3. 参照を ID の形で手に入れる。最後の欄は種類で変わる (API 認証情報は `credential`、パスワードとログインは `password`):
    - Claude が API 認証情報の器を作ったとき: 2 の雛形が出した `op://<vault の ID>/<項目の ID>/credential` をそのまま使う
      (4 の pjp-op-ref は要らない。通してもよい)
-   - Claude がパスワードの項目を作ったとき (出力を捨てたとき): vault・題・欄の名前で書いた参照 (`op://<vault>/🤖 <名前>/password`) を
+   - Claude がパスワード・ログインの項目を作ったとき (出力を捨てたとき): vault・題・欄の名前で書いた参照 (`op://<vault>/🤖 <名前>/password`) を
      4 の pjp-op-ref に通す
    - ユーザーがアプリで作ったとき (逃げ道): 参照だけをもらう。アプリの欄のメニュー「Copy Secret Reference」で取れる
      (`op://Private/kabu-station/password` のような名前の形。名前に使えない文字のある部分だけが ID になる)
@@ -336,11 +345,12 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | --- | --- | --- | --- |
 | 外のサービスが発行した API キー・token (Notion の API キー・`claude setup-token` の token・Tailscale の auth key・GitHub の PAT など) | API 認証情報 (`API_CREDENTIAL`) | `credential` | 値は空の器を Claude が聞かずに作り、ユーザーがアプリで値を貼る。メモ (`notesPlain`) に説明と**権限 (scope・効く範囲)**。出力から ID の参照を組む |
 | Claude が生んでよいパスワード (ローカルの DB のパスワードなど) | パスワード (`PASSWORD`) | `password` | `--generate-password` で 1Password の中で生む。メモ (`notesPlain`) に説明 |
-| ほか (ログイン・SSH 鍵・データベース・セキュアノートなど) | `op item template list` で名前を見て、中身に合うもの | 種類による (`op item template get <種類>` で欄を見る。テンプレートは値を持たない) | 上の 2 つに当たらなければ、作る前に種類と欄をユーザーに伝える (知らせるだけで、許可は求めない)。メモ (`notesPlain`) の欄を入れて説明 |
+| Web の画面にログインするのにも使うパスワード (機械の root で管理画面にも入るものなど) | ログイン (`LOGIN`) | `password` (ほかに `username` と website) | ユーザー名の欄と website (`urls`) を入れ、`--generate-password` で生む。website の自動入力の動作は「この正確なホストにのみ入力」にするよう、作った後にユーザーにアプリで切り替えてもらう (op では決められない)。ブラウザの拡張が website に合う画面へユーザー名とパスワードの組を自動で入れるのはログインの種類なので、パスワード (`PASSWORD`) の種類で作らない。メモ (`notesPlain`) に説明 |
+| ほか (SSH 鍵・データベース・セキュアノートなど) | `op item template list` で名前を見て、中身に合うもの | 種類による (`op item template get <種類>` で欄を見る。テンプレートは値を持たない) | 上の 3 つに当たらなければ、作る前に種類と欄をユーザーに伝える (知らせるだけで、許可は求めない)。メモ (`notesPlain`) の欄を入れて説明 |
 
 - **どの種類もメモ (`notesPlain`) に説明と権限を書く** (上の「項目のメモ」。一時的な項目も・逃げ道でユーザーが作る項目も)
 
-- 「新しくシークレットが要るとき」の 2 の雛形は 2 つある。外のサービスの token を PASSWORD の雛形で作らない (一覧とアイコンで
+- 「新しくシークレットが要るとき」の 2 の雛形は 3 つある。外のサービスの token を PASSWORD の雛形で作らない (一覧とアイコンで
   何の値か分からなくなり、欄も `password` になる)
 - 参照の最後の欄は種類で変わる。`.env` に書く参照・pjp-op-ref に渡す参照の欄を、作った種類に合わせる
 - 種類を誤ったら: 正しい種類で作り直し (値はユーザーがアプリで入れ直す)、`.env` などの参照を新しい項目の ID の参照に替える。
