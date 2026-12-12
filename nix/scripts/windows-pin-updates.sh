@@ -44,6 +44,9 @@
 # 日数以上たった、見送っていない新しい版のうち、いちばん新しいもの。出た日の分からない版は選ばない)、上げ方の README の節と
 # 見送りの一覧の場所を出す。確かめられない名前があれば、出せるものを出したうえで exit 2。
 #
+# 口は名前ごとに並べて起こし (fetch_all)、全部が返ってから名前の順に出す。どの口も GitHub を GraphQL で 1〜数回読む
+# (check-winget-version.sh・check-herdr-app-version.sh の頭の「GitHub の問い合わせ」) ので、全部の名前でも数秒で返る。
+#
 # ## JSON の口 (--list --json・--candidates --json)
 #
 # repo の拡張の設定 (.claude/skills/pjp-dotfiles-deps/deps.toml の [[pins]] の windows) が指す口。依存の更新の skill が repo の
@@ -166,36 +169,69 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/windows-pin-updates.XXXXXX")
 trap 'rm -rf "${tmp}"' EXIT
 
-# 名前 $1 の新しい版の JSON を ${tmp}/<名前>.json に、エラーの出力を ${tmp}/<名前>.err に書く。$2: 打ち切る秒数、
-# $3: 1 なら出た日も引く。確かめられなければ 1 を返す。herdr-app と herdr-core は 1 回の呼び出しで 2 つを書く
-fetch() {
-  local name=$1 limit=$2 dates=$3 rc=0 flag=()
+# 新しい版を引く口を打ち切る秒数 (名前ごと。並べて起こすので、全体でもほぼこの秒数まで)
+fetch_limit=180
+
+# 名前 $1 の新しい版を引く口を流し、出力を ${tmp}/<名前>.json に、エラーの出力を ${tmp}/<名前>.err に、終了コードを
+# ${tmp}/<名前>.rc に書く。$2: 1 なら出た日も引く。herdr-app と herdr-core は 1 回の呼び出しで 2 つを書く
+fetch_run() {
+  local name=$1 dates=$2 rc=0 flag=()
   if ((dates)); then
     flag=(--dates)
   fi
   case ${name} in
     herdr-app | herdr-core)
-      if [[ ! -e ${tmp}/herdr-app.done ]]; then
-        : >"${tmp}/herdr-app.done"
-        timeout "${limit}" "${BASH}" "${script_dir}/check-herdr-app-version.sh" --json "${flag[@]}" \
-          >"${tmp}/herdr-app.lines" 2>"${tmp}/herdr-app.err" </dev/null || rc=$?
-        if ((rc == 0)); then
-          jq -c 'select(.name == "herdr-app")' "${tmp}/herdr-app.lines" >"${tmp}/herdr-app.json" 2>/dev/null || true
-          jq -c 'select(.name == "herdr-core")' "${tmp}/herdr-app.lines" >"${tmp}/herdr-core.json" 2>/dev/null || true
-        fi
-        cp "${tmp}/herdr-app.err" "${tmp}/herdr-core.err"
+      timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-herdr-app-version.sh" --json "${flag[@]}" \
+        >"${tmp}/herdr-app.lines" 2>"${tmp}/herdr-app.err" </dev/null || rc=$?
+      if ((rc == 0)); then
+        jq -c 'select(.name == "herdr-app")' "${tmp}/herdr-app.lines" >"${tmp}/herdr-app.json" 2>/dev/null || true
+        jq -c 'select(.name == "herdr-core")' "${tmp}/herdr-app.lines" >"${tmp}/herdr-core.json" 2>/dev/null || true
       fi
+      cp "${tmp}/herdr-app.err" "${tmp}/herdr-core.err"
+      echo "${rc}" >"${tmp}/herdr-app.rc"
+      echo "${rc}" >"${tmp}/herdr-core.rc"
       ;;
     *)
-      timeout "${limit}" "${BASH}" "${script_dir}/check-winget-version.sh" --json "${flag[@]}" "${name}" \
+      timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-winget-version.sh" --json "${flag[@]}" "${name}" \
         >"${tmp}/${name}.json" 2>"${tmp}/${name}.err" </dev/null || rc=$?
+      echo "${rc}" >"${tmp}/${name}.rc"
       ;;
   esac
-  # 出力が JSON の 1 つでなければ (打ち切られた・壊れた)、確かめられなかったことにする
+}
+
+# 名前 (残りの引数) ごとの fetch_run を裏で並べて起こし、全部を待つ (GitHub の問い合わせは名前ごとに 1〜数回で、順に打つと待ちが
+# 名前の数だけ重なる)。同じ名前と、herdr-app と herdr-core は 1 つ (同じファイルに書くので)。$1: 1 なら出た日も引く
+fetch_all() {
+  local dates=$1 name key p
+  local -a pids=()
+  local -A started=()
+  shift
+  for name in "$@"; do
+    key=${name}
+    if [[ ${name} == herdr-core ]]; then
+      key=herdr-app
+    fi
+    if [[ -n ${started[${key}]-} ]]; then
+      continue
+    fi
+    started[${key}]=1
+    fetch_run "${name}" "${dates}" &
+    pids+=("$!")
+  done
+  for p in "${pids[@]}"; do
+    wait "${p}" || true
+  done
+}
+
+# fetch_all の後に、名前 $1 の出力が JSON の 1 つかを見る。でなければ (打ち切られた・壊れた)、わけが無ければ ${tmp}/<名前>.err に
+# 書いて 1 を返す
+fetched() {
+  local name=$1 rc
+  rc=$(cat "${tmp}/${name}.rc" 2>/dev/null) || rc='?'
   if [[ ! -s ${tmp}/${name}.json ]] || ! jq -e 'type == "object" and has("newer")' "${tmp}/${name}.json" &>/dev/null; then
     if [[ ! -s ${tmp}/${name}.err ]]; then
-      if ((rc == 124)); then
-        echo "${limit} 秒で返らなかった" >"${tmp}/${name}.err"
+      if [[ ${rc} == 124 ]]; then
+        echo "${fetch_limit} 秒で返らなかった" >"${tmp}/${name}.err"
       else
         echo "終了コード ${rc}" >"${tmp}/${name}.err"
       fi
@@ -268,19 +304,29 @@ if ((json)); then
   fi
   failed=0
   : >"${tmp}/items.jsonl"
+  # 名前ごとに固定した版 (ネットワークを使わない) を読み、--candidates なら、読めた名前の新しい版を引く口を並べて起こす
+  declare -A base_ok=()
+  to_fetch=()
+  for name in "${names[@]}"; do
+    base_ok[${name}]=1
+    if ! fetch_local "${name}"; then
+      base_ok[${name}]=0
+    elif ((candidates && have_gh)); then
+      to_fetch+=("${name}")
+    fi
+  done
+  if ((${#to_fetch[@]})); then
+    fetch_all 1 "${to_fetch[@]}"
+  fi
   for name in "${names[@]}"; do
     # 確かめられなかったときの項目の頭 (固定した版を読めれば、その値で埋める)
-    base_ok=1
-    if ! fetch_local "${name}"; then
-      base_ok=0
-    fi
     error=''
-    if ((! base_ok)); then
+    if [[ ${base_ok[${name}]} == 0 ]]; then
       error=$(reason_of "${name}.local")
     elif ((candidates && ! have_gh)); then
       error='gh が見つからない (新しい版と出た日は GitHub API で読む。home-manager switch の後に流し直す)'
     elif ((candidates)); then
-      if ! fetch "${name}" 180 1; then
+      if ! fetched "${name}"; then
         error=$(reason_of "${name}")
       elif problem=$(jq -er '.datesProblem // empty' "${tmp}/${name}.json"); then
         error="出た日を確かめられなかった: ${problem}"
@@ -288,7 +334,7 @@ if ((json)); then
     fi
     if [[ -n ${error} ]]; then
       failed=1
-      if ((base_ok)); then
+      if [[ ${base_ok[${name}]} == 1 ]]; then
         base="${tmp}/${name}.local.json"
       else
         base="${tmp}/${name}.none.json"
@@ -345,8 +391,9 @@ if ((candidates)); then
   fi
   failed=()
   quiet=()
+  fetch_all 1 "${names[@]}"
   for name in "${names[@]}"; do
-    if ! fetch "${name}" 180 1; then
+    if ! fetched "${name}"; then
       failed+=("${name}")
       continue
     fi
