@@ -205,7 +205,7 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 - 終わった・止まった・ユーザーに聞くことが出た・PR を出したときは、最後の発言に書いたうえで、pjp child report "子 <英字>: <要旨>" で指揮役に 1 行で知らせる (pjp が無ければ hc send "$(hc get "$HC_TERMINAL_ID" --json | jq -r .parent)" "子 <英字>: <要旨>"。pjp child report が断ったら hc send で送り直さず、断った文に従う)
 
 ## public な repo へ出すとき
-- 試験の fixture・見本・PR の画像と本文には、一般的な架空の語だけを使う。業務から来たかもしれない語 (この依頼にある固有の名前、ユーザーの素材にありそうな語) を使いたくなったら、PR を出す前に止まり、質問として書いてターンを終える
+- 試験の fixture・見本・PR の画像と本文・commit の message・branch の名前には、一般的な架空の語だけを使う。業務から来たかもしれない語 (この依頼にある固有の名前、ユーザーの素材にありそうな語) を使いたくなったら、PR を出す前に止まり、質問として書いてターンを終える
 - commit は手元に積み、push は PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする。push と gh は別々のコマンドで打ち、commit を作る・branch を動かす・本文のファイルを書くコマンドとも同じコマンドに並べない (並べると、hook が中身を確かめられずに止める)
 - hook (public-vocab-guard) に止められたら、AskUserQuestion は使わず、「今回 public 語彙の検査をするか」を質問と選択肢 (検査する (推奨。skill pjp-public-vocab-check)・今回はしない) で書いてターンを終える。コマンドの頭の PJP_PUBLIC_VOCAB=skip は「しない」と、allow は禁止語も出してよいと、指揮役からユーザーの答えが届いたときだけ付ける
 
