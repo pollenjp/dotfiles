@@ -54,7 +54,7 @@
 #
 # 出すものがどれも印にあれば通す。印は CLI の mark が付ける (1 段目に当たりがあれば付けない)。5000 行を超えたら新しい 4000 行に詰める。
 #
-# ## CLI (skill pjp-public-vocab-check が呼ぶ。hook から切り離して、merge の前などにも呼べる)
+# ## CLI (引数を渡すと hook でなく CLI になる。hook から切り離して、merge の前などにも呼べる)
 #
 #   public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]… [<rev>…]
 #
@@ -2602,6 +2602,8 @@ cli_main() {
   fi
   pick_awk
   find_deny_list
+  # 出力の形 (行の頭の字と、空白で区切った欄) は skill の CLI の節の取り出し方が読む。Windows の写しは同じ試験で同じ形に守る
+  # dotfiles-ref.LINT.IfChange(cli-output)
   if [[ -n ${deny_list} ]]; then
     echo "一覧: ${deny_list} (語 ${deny_count} 個)"
   else
@@ -2662,6 +2664,7 @@ cli_main() {
   done
   echo "印 ($(marks_file)):"
   printf '%s\n' "${lines[@]}"
+  # dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-public-vocab-check/SKILL.md:cli-output)
   if [[ ${sub} == check ]]; then
     ((n_hit == 0)) || return 1
     return 0

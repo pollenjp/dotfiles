@@ -39,8 +39,12 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
 - `<rev>…` は `git rev-list` に渡す。何も渡さなければ `HEAD --not --remotes` (push で押す commit と同じ)
 - `--text` はタイトルなどの短い文、`--text-file` は本文のファイル (末尾の改行・CRLF は鍵に入らない)、`--file` は release の asset・
   `gh api --input` のファイル (バイトのまま)
-- `check` の出力: 使った一覧 → 1 段目の当たり (`- <場所> (一覧の N 行目)`) → 項目ごとの `済|未 commit <40 桁> <件名>`・
-  `済|未 text <鍵> <名前>`・`済|未 file <鍵> <名前>`。当たりがあれば終了コード 1
+<!-- dotfiles-ref.LINT.IfChange(cli-output) -->
+- `check` の出力: 使った一覧 (`一覧: <path>` か `一覧: なし (探した所: …)`) → 1 段目 (`1 段目: 当たりなし`・`1 段目: 当たり N 件` と
+  `- <場所> (一覧の N 行目)` の行・`1 段目: 飛ばした`) → 項目ごとの `済|未 commit <40 桁> <件名>`・`済|未 text <鍵> <名前>`・
+  `済|未 file <鍵> <名前>`。当たりがあれば終了コード 1
+- 印の無い commit の 40 桁を取り出す: `bash "$g" check "${args[@]}" | awk '$1 == "未" && $2 == "commit" { print $3 }'`
+<!-- dotfiles-ref.LINT.ThenChange(nix/files/claude/hooks/public-vocab-guard.sh:cli-output) -->
 - `mark`: 1 段目に当たりがあれば付けない (終了コード 1)。印は `~/.local/state/pjp-public-vocab/marks` (repo の外。push されない)
 
 ## 手順
@@ -58,7 +62,8 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
    文や `--file` だけを渡すと、commit は見ない (rev を何も渡さないときだけ `HEAD --not --remotes` になる)。当たりがあれば、場所を開いて
    語を一般的な語・架空の語に替える (commit なら書き直す)。当たった語を、返答・commit・PR・チケットに書き写さない。直したら 1 段目から
    流し直す
-3. **2 段目の材料をそろえる。** `check` の `未` の行だけが対象 (`済` は前に確かめた)。足した・変えた画像は取り出して見せる:
+3. **2 段目の材料をそろえる。** `check` の `未` の行だけが対象 (`済` は前に確かめた。取り出し方は上の「CLI」)。足した・変えた画像は
+   取り出して見せる:
 
    ```bash
    todo=$(bash "$g" check "${args[@]}" | awk '$1 == "未" && $2 == "commit" { print $3 }')

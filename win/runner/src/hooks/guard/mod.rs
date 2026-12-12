@@ -46,7 +46,7 @@ pub fn split(lang: Lang, src: &str, net_records: bool, world: &World) -> Vec<lex
     }
 }
 
-/// guard が 1 回の実行で持つもの (bash の版の大域の変数のうち、3 つの guard に共通のもの)
+/// guard が 1 回の実行で持つもの (bash の版の大域の変数のうち、どの guard にも共通のもの)
 pub struct World<'a> {
     pub sys: &'a dyn Sys,
     /// bash の `${HOME}` (Windows は `USERPROFILE`。`/` の形)

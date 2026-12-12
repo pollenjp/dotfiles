@@ -42,8 +42,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
   dotfiles-win public-vocab check|mark [<引数>…]          public な repo へ出す前の検査の CLI (hook public-vocab-guard の 1 段目と印。
-                                                          引数は Linux の public-vocab-guard.sh check|mark と同じ。skill
-                                                          pjp-public-vocab-check が dotfiles-claude.exe の口で呼ぶ)
+                                                          引数と出力は Linux の public-vocab-guard.sh check|mark と同じ。
+                                                          dotfiles-claude.exe の写しでも受ける)
   dotfiles-win claude-statusline [--cc-pages-port <port>] Claude Code の status line (同じ口。📄top の cc-pages の port は既定 7777。
                                                           ホストの値の [ccPages] port を書いたホストだけ claude-statusline が足す)
   dotfiles-win agy-hook <名前>                            Antigravity (agy) の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse、

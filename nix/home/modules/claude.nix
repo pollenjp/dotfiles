@@ -501,7 +501,7 @@ lib.mkMerge [
       # PreToolUse フック (matcher Bash)。public な repo への git push・gh pr create・gh release・gh api の書き込み・glab mr などの手前で、
       # 禁止語の一覧 (dotfiles-private の public-vocab/deny.txt) の突き合わせと、AI の検査の印 (skill pjp-public-vocab-check。
       # ~/.local/state/pjp-public-vocab/marks) を見て、確かめていないものを止める (public 語彙の関門。消しきれない語が public に
-      # 残らないように)。同じ script が検査の CLI (check・mark) も兼ね、skill が ~/.claude/hooks/public-vocab-guard.sh を呼ぶ。option は
+      # 残らないように)。同じ script は、引数を渡すと検査の CLI (check・mark) になる。option は
       # 持たない (マシンごとに変える値は一覧の置き場だけで、hook が env と clone の場所から探す)。登録は上と同じく
       # scripts/bootstrap-claude-hook.sh。
       {
