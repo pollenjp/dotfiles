@@ -20,7 +20,7 @@ PowerShell の `Install-*`。
 | `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
-| `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` にし、`Ctrl+W` を端末へ渡す。worktree の移動は Orca の既定の `Ctrl+Shift+↑↓`。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
+| `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` にし、`Ctrl+W` を端末へ渡す。worktree の移動を `Alt+↑↓` にする。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
 | `orca/Install-Orca.ps1` | `%USERPROFILE%\.config\powershell\Install-Orca.ps1` | Orca (`stablyai/orca` の desktop app) を winget の `StablyAI.Orca` (per-user) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入れた後は Orca が自分で上げ、入っている版の方が新しくても下げない)。PowerShell の `Install-Orca` から呼ぶ。入れるのは runner の `orca` で、ホストの値の `[tools] windowsOrca = true` (minimum では既定で false、all では true) のマシンだけ ([後述](#orca)) |
 | `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
@@ -2895,10 +2895,14 @@ jq --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 
 `terminal.closePane` を外している。値の書き方は Orca の設定画面で変えたときと同じ。
 
 - `tab.previousAllTypes`・`tab.nextAllTypes` は tab の移動を `Mod+ArrowUp`・`Mod+ArrowDown` (Windows では `Ctrl+↑↓`) にする
-- worktree の移動 (`worktree.navigateUp`・`worktree.navigateDown`) は書かず、Orca の既定の `Mod+Shift+ArrowUp`・`Mod+Shift+ArrowDown`
-  (Windows では `Ctrl+Shift+↑↓`) のままにする。前は `Mod+Alt+ArrowUp`・`Mod+Alt+ArrowDown` (`Ctrl+Alt+↑↓`) にしていたが、Windows の
-  Orca 1.4.286 ではそのキーで worktree が移らなかった (Windows は Ctrl+Alt を AltGr として読み、Orca の renderer は AltGr の付いた keydown を
-  捨てるため、と見ている)。Windows の Orca では Ctrl+Alt のキーを割り当てない
+- `worktree.navigateUp`・`worktree.navigateDown` は worktree (サイドバーの workspace の行) の移動を `Alt+ArrowUp`・`Alt+ArrowDown`
+  (`Alt+↑↓`) にする (Orca の既定は `Mod+Shift+ArrowUp`・`Mod+Shift+ArrowDown`。Orca の既定のキーに `Alt+↑↓` を使うものは無い)。
+  前は `Mod+Alt+ArrowUp`・`Mod+Alt+ArrowDown` (`Ctrl+Alt+↑↓`) にしていたが、Windows の Orca 1.4.286 ではそのキーで worktree が
+  移らなかった。Orca 1.4.286 の renderer のキー処理は `e.getModifierState('AltGraph')` が true の keydown を何もせずに捨て、Windows は
+  左の Ctrl と Alt を同時に押すと AltGr を押したとみなすので、Ctrl+Alt を含むキーは Orca に届かない (2026-12-12 に Orca のコードと
+  Windows で確かめた)。Windows の Orca では Ctrl+Alt のキーを割り当てない
+
+`keybindings.json` を書き換えたら、Orca を起動し直すと効く (1.4.286 では、ファイルを書き換えただけでは効かなかった)。
 
 ## PowerShell
 
