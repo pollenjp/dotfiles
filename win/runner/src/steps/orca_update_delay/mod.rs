@@ -17,9 +17,13 @@
 //! 決め方:
 //!
 //! - Orca が動いている間は書かない。動いている Orca (画面の本体と orcad) は `%APPDATA%\orca\.profile-state-access\participants` に印を
-//!   置くので、印の pid が生きていれば動いているとみる (ホスト名・OS の違う印、読めない印、ほかの maintenance も、動いているとみる)。
-//!   apply は、Orca の CLI と同じく maintenance の印をこの runner の pid で取ってから読み直す ([`access`])。取った後は Orca が起動しない
-//!   (起動しかけた Orca は「使用中」の窓を出して終える)。check と dry-run は知らせるだけで、印も取らない
+//!   置くので、印の pid が生きていて、そのプロセスの名前が `orca` で始まれば動いているとみる (pid が Orca でないプロセスに使い回されて
+//!   いれば、その印の Orca は終わっている)。ホスト名・OS の違う印、読めない印、ほかの maintenance も、動いているとみる。2 つ目の確かめと
+//!   して Orca の CLI の `orca status --json` も見て、動いている・確かめられないなら書かない (CLI が無ければ見ない)
+//! - apply は、Orca の CLI と同じく maintenance の印をこの runner の pid で取ってから読み直す ([`access`])。取った後は Orca が起動しない
+//!   (起動しかけた Orca は「使用中」の窓を出して終える)。印には Orca が読み飛ばす目印 (この手順の名前と runner が作られた時刻) を書き、
+//!   前に落ちた runner の印 (pid が無い・使い回された・今の runner の pid) は次の apply が片付ける (pid が使い回されると、Orca は片付けずに
+//!   起動を止める)。check と dry-run は知らせるだけで、印も取らず消さない
 //! - 書く前に db (と、あれば -wal) を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\<UTC の時刻>-<pid>\` に写す (新しい方から
 //!   [`KEEP_BACKUPS`] 回分)
 //! - 値だけを差し替え (無ければ末尾に足し)、ほかのバイトは変えない ([`json`])。読み直した値が [`DELAY_DAYS`] なら書かない
@@ -341,22 +345,19 @@ struct Busy {
     detail: String,
 }
 
-/// Orca が profile を使っているわけ (無ければ空)。`mine` は、この手順が取った maintenance (あれば数えない)
-fn in_use(access_dir: &Path, read: &db::Read, parts: &[Participant], mine: bool) -> Vec<Busy> {
+/// Orca のプロセスの名前か (画面の本体と orcad は `Orca`、CLI は `orca`)。印の pid がこれでないプロセスのものなら、その印を置いた Orca は
+/// もう終わっていて、pid が使い回されている (生きているプロセスの pid は重ならない)
+fn orca_process(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|h| h.eq_ignore_ascii_case("orca"))
+}
+
+/// participants の印から、Orca が profile を使っているわけ (無ければ空)。pid の無い印と、Orca でないプロセスに使い回された印は数えない
+fn participants_busy(ctx: &mut Ctx, read: &db::Read, parts: &[Participant]) -> Vec<Busy> {
     let mut why = Vec::new();
-    let mut push = |short: String, detail: String| why.push(Busy { short, detail });
-    let maintenance = access_dir.join("maintenance");
-    if !mine && std::fs::symlink_metadata(&maintenance).is_ok() {
-        push(
-            "Orca のプロファイルの保守の印 (maintenance) がある".to_string(),
-            format!(
-                "Orca のプロファイルの保守の印 (maintenance) があります: {} (Orca の CLI が書いているか、前に落ちた印。Orca を一度起こすと、落ちた印は Orca が片付けます)",
-                maintenance.display()
-            ),
-        );
-    }
     for p in parts {
         let path = p.path.display();
+        let mut push = |short: String, detail: String| why.push(Busy { short, detail });
         match &p.owner {
             Err(e) => push(
                 "確かめられない Orca の印がある".to_string(),
@@ -371,17 +372,108 @@ fn in_use(access_dir: &Path, read: &db::Read, parts: &[Participant], mine: bool)
                 format!("ほかのホスト名 ({}) の Orca の印がある", o.host),
                 format!("ほかのホスト名 ({}) の Orca の印があります: {path}", o.host),
             ),
-            Ok(o) => {
-                if let Some((_, name)) = read.alive.iter().find(|(pid, _)| *pid == o.pid) {
-                    push(
-                        format!("PID {} {name}", o.pid),
-                        format!("Orca が動いています (PID {} {name}。印 {path})", o.pid),
-                    );
-                }
-            }
+            Ok(o) => match read.alive.iter().find(|a| a.pid == o.pid) {
+                Some(a) if orca_process(&a.name) => push(
+                    format!("PID {} {}", o.pid, a.name),
+                    format!("Orca が動いています (PID {} {}。印 {path})", o.pid, a.name),
+                ),
+                Some(a) => ctx.say(format!(
+                    "終わった Orca の印は数えません (PID {} は今 {} で、Orca でない): {path}",
+                    o.pid, a.name
+                )),
+                None => {}
+            },
         }
     }
     why
+}
+
+/// maintenance の見立て
+enum Lock {
+    /// 無い
+    Free,
+    /// 前に落ちた runner の印だけ (消してよい。空のディレクトリなら空)
+    Stale(Vec<PathBuf>),
+    /// ほかの者が持っている (わけ)
+    Held(Vec<Busy>),
+}
+
+/// maintenance の印を見立てる。この手順の目印があり、このホストの印で、pid が今の runner・無い・作られた時刻の違うプロセスに使い回された
+/// ものは、前に落ちた runner の印 (消してよい)。ほかは持っているとみる (作られた時刻を読めない生きた pid も)
+fn judge_lock(read: &db::Read, owners: Option<&[Participant]>) -> Lock {
+    let Some(owners) = owners else {
+        return Lock::Free;
+    };
+    let mut stale = Vec::new();
+    let mut held = Vec::new();
+    for p in owners {
+        let path = p.path.display();
+        match &p.owner {
+            Ok(o)
+                if o.step.as_deref() == Some(access::STEP_MARK)
+                    && o.platform == "win32"
+                    && o.host.eq_ignore_ascii_case(&read.host) =>
+            {
+                let gone = o.pid == std::process::id()
+                    || match read.alive.iter().find(|a| a.pid == o.pid) {
+                        None => true,
+                        Some(a) => matches!((o.start_ms, a.start_ms), (Some(r), Some(s)) if r != s),
+                    };
+                if gone {
+                    stale.push(p.path.clone());
+                } else {
+                    held.push(Busy {
+                        short: format!("ほかの runner (PID {}) が書いている", o.pid),
+                        detail: format!("ほかの runner (PID {}) が Orca の印を持っています: {path}", o.pid),
+                    });
+                }
+            }
+            _ => held.push(Busy {
+                short: "Orca のプロファイルの保守の印 (maintenance) がある".to_string(),
+                detail: format!(
+                    "Orca のプロファイルの保守の印 (maintenance) があります: {path} (Orca の CLI が書いているか、前に落ちた印。Orca を一度起こして終えると、Orca が片付けられる印は片付きます)"
+                ),
+            }),
+        }
+    }
+    if held.is_empty() {
+        Lock::Stale(stale)
+    } else {
+        Lock::Held(held)
+    }
+}
+
+/// Orca の CLI の `orca status --json` を待つ上限 (手順 orca-hub と同じ)
+const STATUS_SECS: u64 = 30;
+
+/// Orca の CLI の `orca status --json` が、Orca が動いているとみるか (2 つ目の確かめ。Orca が印の形を変えても、Orca の CLI は Orca と
+/// 同じ版で動いているかを答える)。CLI が無ければ見ない。確かめられなければ、動いているとみる
+fn cli_busy(ctx: &mut Ctx) -> Vec<Busy> {
+    let exe = super::orca_cli_path::cli_dir(ctx).join(super::orca_cli_path::CLI_EXE);
+    if !exe.is_file() {
+        ctx.say(format!(
+            "Orca の CLI ({}) が無いので、orca status では確かめない",
+            exe.display()
+        ));
+        return Vec::new();
+    }
+    match super::orca_hub::status(ctx.sys, &exe, STATUS_SECS) {
+        Ok(st) if st.running || st.reachable => vec![Busy {
+            short: format!("orca status: {}", st.describe()),
+            detail: format!(
+                "Orca の CLI が、Orca が動いていると答えました (orca status: {})",
+                st.describe()
+            ),
+        }],
+        Ok(_) => Vec::new(),
+        Err(e) => vec![Busy {
+            short: "orca status で確かめられない".to_string(),
+            detail: format!(
+                "Orca の CLI で、Orca が動いているかを確かめられません ({})",
+                e.text
+            ),
+        }],
+    }
 }
 
 /// 表に出す短いわけを並べ、詳しいわけを `!!` の行で出す
@@ -395,12 +487,14 @@ fn tell(ctx: &mut Ctx, busy: &[Busy]) -> String {
         .join("・")
 }
 
-/// participants の印の pid (生きているかを読む本文に見せる)
-fn pids(parts: &[Participant]) -> Vec<u32> {
+/// 生きているかを読む本文に見せる pid (participants と maintenance の印の pid と、今の runner)
+fn pids(parts: &[Participant], owners: Option<&[Participant]>) -> Vec<u32> {
     let mut v: Vec<u32> = parts
         .iter()
+        .chain(owners.into_iter().flatten())
         .filter_map(|p| p.owner.as_ref().ok().map(|o| o.pid))
         .collect();
+    v.push(std::process::id());
     v.sort_unstable();
     v.dedup();
     v
@@ -460,7 +554,11 @@ fn row(ctx: &mut Ctx, mode: Mode) -> Outcome {
         Ok(p) => p,
         Err(e) => return Outcome::new(Kind::Failed, format!("Orca の印を読めない ({e})")),
     };
-    let read = match db::read(ctx.sys, &shell, &db_path, &pids(&parts)) {
+    let owners = match access::maintenance_owners(&access_dir) {
+        Ok(o) => o,
+        Err(e) => return Outcome::new(Kind::Failed, format!("Orca の印を読めない ({e})")),
+    };
+    let read = match db::read(ctx.sys, &shell, &db_path, &pids(&parts, owners.as_deref())) {
         Ok(r) => r,
         Err(e) => {
             return Outcome::new(
@@ -472,10 +570,49 @@ fn row(ctx: &mut Ctx, mode: Mode) -> Outcome {
             );
         }
     };
+    // 前に落ちた runner の印は、apply が片付ける (pid が使い回された・ホスト名の字が違うと、Orca は片付けずに起動を止めるため)
+    let mut busy = Vec::new();
+    let mut stale_left = false;
+    let mut cleaned = false;
+    match judge_lock(&read, owners.as_deref()) {
+        Lock::Free => {}
+        Lock::Stale(files) => {
+            let maintenance = access_dir.join("maintenance");
+            if mode.writes() {
+                if let Err(e) = access::remove_stale(&access_dir, &files) {
+                    return Outcome::new(
+                        Kind::Failed,
+                        format!("前に落ちた runner の印 (maintenance) を片付けられない ({e})"),
+                    );
+                }
+                ctx.say(format!(
+                    "前に落ちた runner の印を片付けました: {}",
+                    maintenance.display()
+                ));
+                cleaned = true;
+            } else {
+                ctx.say(format!(
+                    "!! 前に落ちた runner の印 (maintenance) が残っています: {} (Orca が起動しないことがあります。apply で片付けます)",
+                    maintenance.display()
+                ));
+                stale_left = true;
+            }
+        }
+        Lock::Held(b) => busy.extend(b),
+    }
+    let tag = match mode {
+        Mode::DryRun { .. } => "[dry-run] ",
+        _ => "",
+    };
+    let stale_shown = if stale_left {
+        " (前に落ちた runner の印 (maintenance) が残っている。apply で片付ける)"
+    } else {
+        ""
+    };
     let Some(snapshot) = &read.db else {
         return manual(
             format!(
-                "Orca の profile {profile} の db がまだ無いので、Update delay を書けない → ※ の手順の後で流し直す"
+                "Orca の profile {profile} の db がまだ無いので、Update delay を書けない{stale_shown} → ※ の手順の後で流し直す"
             ),
             FIRST_RUN_NOTE.to_string(),
         );
@@ -485,17 +622,30 @@ fn row(ctx: &mut Ctx, mode: Mode) -> Outcome {
             ctx.say(format!(
                 "登録済みです: Orca の profile {profile} の settings の {KEY} は {DELAY_DAYS}"
             ));
+            if stale_left {
+                return Outcome::new(
+                    Kind::Fix,
+                    format!(
+                        "{tag}Orca の Update delay は {DELAY_DAYS} 日。前に落ちた runner の印 (maintenance) が残っている (Orca が起動しないことがある) → apply で片付ける"
+                    ),
+                );
+            }
+            let cleaned_shown = if cleaned {
+                "。前に落ちた runner の印を片付けた"
+            } else {
+                ""
+            };
             return Outcome::new(
                 Kind::Ok,
                 format!(
-                    "Orca の Update delay は {DELAY_DAYS} 日 (profile {profile} の settings の {KEY})"
+                    "Orca の Update delay は {DELAY_DAYS} 日 (profile {profile} の settings の {KEY}){cleaned_shown}"
                 ),
             );
         }
         Plan::NotYet(why) => {
             return manual(
                 format!(
-                    "Orca の profile {profile} はまだできていない ({why}) ので、Update delay を書けない → ※ の手順の後で流し直す"
+                    "Orca の profile {profile} はまだできていない ({why}) ので、Update delay を書けない{stale_shown} → ※ の手順の後で流し直す"
                 ),
                 FIRST_RUN_NOTE.to_string(),
             );
@@ -503,7 +653,7 @@ fn row(ctx: &mut Ctx, mode: Mode) -> Outcome {
         Plan::Unexpected(why) => {
             return manual(
                 format!(
-                    "Orca の profile {profile} の db が確かめた形と違う ({why})。壊さないよう書かない → ※ の手順で直す"
+                    "Orca の profile {profile} の db が確かめた形と違う ({why})。壊さないよう書かない{stale_shown} → ※ の手順で直す"
                 ),
                 hand_note(),
             );
@@ -519,26 +669,22 @@ fn row(ctx: &mut Ctx, mode: Mode) -> Outcome {
         "Orca の Update delay が{} → {DELAY_DAYS} 日にする",
         change.before_shown()
     );
-    let busy = in_use(&access_dir, &read, &parts, false);
+    busy.extend(participants_busy(ctx, &read, &parts));
+    busy.extend(cli_busy(ctx));
     let busy_shown = tell(ctx, &busy);
     match mode {
         Mode::Check | Mode::DryRun { .. } => {
-            let tag = if mode == Mode::Check {
-                ""
-            } else {
-                "[dry-run] "
-            };
             ctx.say(format!(
                 "{tag}{KEY} を {DELAY_DAYS} にする (apply で): {} の settings",
                 db_path.display()
             ));
             if busy.is_empty() {
-                Outcome::new(kind, format!("{tag}{head}"))
+                Outcome::new(kind, format!("{tag}{head}{stale_shown}"))
             } else {
                 Outcome::new(
                     kind,
                     format!(
-                        "{tag}{head} (Orca が動いているので、apply の前に終える: {busy_shown})"
+                        "{tag}{head} (Orca が動いているので、apply の前に終える: {busy_shown}){stale_shown}"
                     ),
                 )
                 .note(QUIT_NOTE)
@@ -567,13 +713,18 @@ fn apply(
     access_dir: &Path,
     first: &db::Read,
 ) -> Outcome {
-    let lock = match Maintenance::acquire(access_dir, &first.token, std::process::id(), &first.host)
-    {
+    let me = std::process::id();
+    let own_start = first
+        .alive
+        .iter()
+        .find(|a| a.pid == me)
+        .and_then(|a| a.start_ms);
+    let lock = match Maintenance::acquire(access_dir, &first.token, me, &first.host, own_start) {
         Ok(m) => m,
         Err(AcquireError::Held(p)) => {
             return manual(
                 format!(
-                    "Orca のプロファイルの保守の印 (maintenance) があるので書かない ({}) → ※ の手順で直す",
+                    "Orca のプロファイルの保守の印 (maintenance) を、ほかの者が先に取ったので書かない ({}) → ※ の手順で直す",
                     p.display()
                 ),
                 QUIT_NOTE.to_string(),
@@ -593,7 +744,7 @@ fn apply(
     let result = write_locked(ctx, shell, profile, db_path, access_dir);
     match lock.release() {
         Ok(()) => ctx.say("Orca の印を手放しました"),
-        Err(e) => ctx.say(format!("!! Orca の印を手放せませんでした ({e})。Orca は、この runner が終われば自分で片付けます")),
+        Err(e) => ctx.say(format!("!! Orca の印を手放せませんでした ({e})。次の apply が片付けます (この runner が終わっていれば、次に起こした Orca も片付けます)")),
     }
     result
 }
@@ -610,7 +761,7 @@ fn write_locked(
         Ok(p) => p,
         Err(e) => return Outcome::new(Kind::Failed, format!("Orca の印を読めない ({e})")),
     };
-    let read = match db::read(ctx.sys, shell, db_path, &pids(&parts)) {
+    let read = match db::read(ctx.sys, shell, db_path, &pids(&parts, None)) {
         Ok(r) => r,
         Err(e) => {
             return Outcome::new(
@@ -619,7 +770,8 @@ fn write_locked(
             );
         }
     };
-    let busy = in_use(access_dir, &read, &parts, true);
+    let mut busy = participants_busy(ctx, &read, &parts);
+    busy.extend(cli_busy(ctx));
     if !busy.is_empty() {
         let shown = tell(ctx, &busy);
         return manual(

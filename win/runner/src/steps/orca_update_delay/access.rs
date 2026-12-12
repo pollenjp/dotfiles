@@ -10,6 +10,8 @@
 //! - runner は、この runner の pid で maintenance を取る (書く間ずっと生きている)。runner が落ちて印が残っても、Orca は pid の
 //!   プロセスがもう無いと確かめて片付ける (host が同じ・platform が同じ・pid が無い)。生きた pid と比べる `processStartIdentity` は
 //!   書かない (Orca と同じ求め方で求められないと、生きている runner を終わったとみなされうるため)
+//! - 印には、Orca が読み飛ばす目印 (`dotfilesStep`・`dotfilesStartMs`。この手順の名前と、runner のプロセスが作られた時刻) も書く。
+//!   pid が使い回された・ホスト名の字が違う、で Orca が片付けられない古い印を、次の apply が自分の印と見分けて片付けるため
 //! - participants の印は読むだけで、消さない (終わった Orca の印を片付けるのは Orca 自身)
 
 use std::path::{Path, PathBuf};
@@ -32,15 +34,25 @@ pub struct Owner {
     pub pid: u32,
     pub host: String,
     pub platform: String,
+    /// この手順の目印 (`dotfilesStep`。Orca の印には無い)
+    pub step: Option<String>,
+    /// 印を置いた runner のプロセスが作られた時刻 (`dotfilesStartMs`。Unix の ms)
+    pub start_ms: Option<i64>,
 }
 
-/// 印の JSON (Orca の `publishAccessOwner` と同じ key の順。`pidNamespace` は Orca が必ず読むので null でも書く)
-pub fn owner_json(token: &str, pid: u32, host: &str) -> String {
+/// 印の目印に書く、この手順の名前
+pub const STEP_MARK: &str = super::ID;
+
+/// 印の JSON (Orca の `publishAccessOwner` と同じ key の順。`pidNamespace` は Orca が必ず読むので null でも書く)。後ろに、Orca が
+/// 読み飛ばす目印 (この手順の名前と、`start_ms` があれば作られた時刻) を足す
+pub fn owner_json(token: &str, pid: u32, host: &str, start_ms: Option<i64>) -> String {
     let s = |v: &str| serde_json::to_string(v).expect("str は JSON にいつも書ける");
+    let start = start_ms.map_or(String::new(), |ms| format!(r#","dotfilesStartMs":{ms}"#));
     format!(
-        r#"{{"token":{},"pid":{pid},"host":{},"platform":"win32","pidNamespace":null}}"#,
+        r#"{{"token":{},"pid":{pid},"host":{},"platform":"win32","pidNamespace":null,"dotfilesStep":{}{start}}}"#,
         s(token),
-        s(host)
+        s(host),
+        s(STEP_MARK)
     )
 }
 
@@ -71,20 +83,59 @@ pub fn participants(access: &Path) -> Result<Vec<Participant>, String> {
             });
             continue;
         }
-        let inner =
-            std::fs::read_dir(&path).map_err(|e| format!("{} を読めない ({e})", path.display()))?;
-        for file in inner {
-            let file = file.map_err(|e| format!("{} を読めない ({e})", path.display()))?;
-            let name = file.file_name().to_string_lossy().into_owned();
-            let path = file.path();
-            let owner = match name.strip_suffix(".owner") {
-                Some(token) if valid_token(token) => read_owner(&path, token),
-                _ => Err(format!("Orca の印の名前 (<token>.owner) でない: {name}")),
-            };
-            out.push(Participant { path, owner });
-        }
+        out.extend(owners_in(&path)?);
     }
     Ok(out)
+}
+
+/// `dir` の中の印 (`<token>.owner`) を全部読む
+fn owners_in(dir: &Path) -> Result<Vec<Participant>, String> {
+    let inner =
+        std::fs::read_dir(dir).map_err(|e| format!("{} を読めない ({e})", dir.display()))?;
+    let mut out = Vec::new();
+    for file in inner {
+        let file = file.map_err(|e| format!("{} を読めない ({e})", dir.display()))?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        let path = file.path();
+        let owner = match name.strip_suffix(".owner") {
+            Some(token) if valid_token(token) && file.file_type().is_ok_and(|t| t.is_file()) => {
+                read_owner(&path, token)
+            }
+            _ => Err(format!(
+                "Orca の印の名前 (<token>.owner) のファイルでない: {name}"
+            )),
+        };
+        out.push(Participant { path, owner });
+    }
+    Ok(out)
+}
+
+/// maintenance の印を全部読む。maintenance が無ければ None (空のディレクトリなら空)
+pub fn maintenance_owners(access: &Path) -> Result<Option<Vec<Participant>>, String> {
+    let dir = access.join("maintenance");
+    match std::fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} を読めない ({e})", dir.display())),
+        Ok(m) if !m.is_dir() => Err(format!("{} がディレクトリでない", dir.display())),
+        Ok(_) => owners_in(&dir).map(Some),
+    }
+}
+
+/// 前に落ちた runner の印 (`files`) を消し、空になった maintenance を消す (ほかの印が残っていれば maintenance は残す)
+pub fn remove_stale(access: &Path, files: &[PathBuf]) -> Result<(), String> {
+    for f in files {
+        match std::fs::remove_file(f) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} を消せない ({e})", f.display())),
+        }
+    }
+    let dir = access.join("maintenance");
+    let empty = std::fs::read_dir(&dir).is_ok_and(|mut rd| rd.next().is_none());
+    if empty {
+        std::fs::remove_dir(&dir).map_err(|e| format!("{} を消せない ({e})", dir.display()))?;
+    }
+    Ok(())
 }
 
 /// 印のファイルを読む (Orca の `readOwner` が要る key がそろい、token が名前と同じか)
@@ -116,6 +167,8 @@ fn read_owner(path: &Path, token: &str) -> Result<Owner, String> {
         pid,
         host: host.to_string(),
         platform: platform.to_string(),
+        step: v["dotfilesStep"].as_str().map(str::to_string),
+        start_ms: v["dotfilesStartMs"].as_i64(),
     })
 }
 
@@ -137,12 +190,13 @@ pub struct Maintenance {
 }
 
 impl Maintenance {
-    /// `token` (36 字の小文字の 16 進と `-`)・`pid`・`host` の印で maintenance を取る
+    /// `token` (36 字の小文字の 16 進と `-`)・`pid`・`host`・作られた時刻 (`start_ms`) の印で maintenance を取る
     pub fn acquire(
         access: &Path,
         token: &str,
         pid: u32,
         host: &str,
+        start_ms: Option<i64>,
     ) -> Result<Maintenance, AcquireError> {
         let io = |what: &str, p: &Path, e: std::io::Error| {
             AcquireError::Io(format!("{what} {} ({e})", p.display()))
@@ -167,7 +221,7 @@ impl Maintenance {
             .open(&file)
             .and_then(|mut f| {
                 use std::io::Write;
-                f.write_all(owner_json(token, pid, host).as_bytes())?;
+                f.write_all(owner_json(token, pid, host, start_ms).as_bytes())?;
                 f.sync_all()
             });
         if let Err(e) = written {
@@ -257,13 +311,13 @@ mod tests {
     #[test]
     fn owner_record_has_every_key_orca_reads() {
         assert_eq!(
-            owner_json(TOKEN, 4321, "pc-01"),
-            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":4321,"host":"pc-01","platform":"win32","pidNamespace":null}"#
+            owner_json(TOKEN, 4321, "pc-01", Some(1765500000123)),
+            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":4321,"host":"pc-01","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-update-delay","dotfilesStartMs":1765500000123}"#
         );
-        // host の引用符と日本語も JSON の字にする
+        // host の引用符と日本語も JSON の字にする。作られた時刻が分からなければ書かない
         assert_eq!(
-            owner_json(TOKEN, 1, r#"a"山"#),
-            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":1,"host":"a\"山","platform":"win32","pidNamespace":null}"#
+            owner_json(TOKEN, 1, r#"a"山"#, None),
+            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":1,"host":"a\"山","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-update-delay"}"#
         );
     }
 
@@ -271,14 +325,14 @@ mod tests {
     fn acquire_publishes_only_the_owner_and_release_removes_it() {
         let t = TempDir::new("orca-access-acquire");
         let a = access(&t);
-        let m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01").unwrap();
+        let m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", Some(5)).unwrap();
         assert_eq!(
             names(&a.join("maintenance")),
             vec![format!("{TOKEN}.owner")]
         );
         assert_eq!(
             std::fs::read_to_string(a.join("maintenance").join(format!("{TOKEN}.owner"))).unwrap(),
-            owner_json(TOKEN, 4321, "pc-01")
+            owner_json(TOKEN, 4321, "pc-01", Some(5))
         );
         assert_eq!(
             m.owner_path(),
@@ -291,7 +345,7 @@ mod tests {
         assert!(!a.join("maintenance").exists());
         // 手放さずに drop しても消える
         {
-            let _m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01").unwrap();
+            let _m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None).unwrap();
             assert!(a.join("maintenance").is_dir());
         }
         assert!(!a.join("maintenance").exists());
@@ -305,7 +359,7 @@ mod tests {
             &format!("orca/{ACCESS_DIR}/maintenance/{OTHER}.owner"),
             r#"{"token":"x"}"#,
         );
-        let e = Maintenance::acquire(&a, TOKEN, 4321, "pc-01").unwrap_err();
+        let e = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None).unwrap_err();
         assert_eq!(e, AcquireError::Held(a.join("maintenance")));
         assert_eq!(std::fs::read_to_string(&held).unwrap(), r#"{"token":"x"}"#);
         assert_eq!(
@@ -316,7 +370,7 @@ mod tests {
         // 空の maintenance (手放す途中で落ちた残り) も取らない
         std::fs::remove_file(&held).unwrap();
         assert!(matches!(
-            Maintenance::acquire(&a, TOKEN, 4321, "pc-01"),
+            Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None),
             Err(AcquireError::Held(_))
         ));
         // token の形が違えば取らない (Orca が読めない印を置かない)
@@ -324,7 +378,7 @@ mod tests {
         for bad in ["0123ABCD-4567-89EF-0123-456789ABCDEF", "short", "../x"] {
             assert!(
                 matches!(
-                    Maintenance::acquire(&a, bad, 4321, "pc-01"),
+                    Maintenance::acquire(&a, bad, 4321, "pc-01", None),
                     Err(AcquireError::Io(_))
                 ),
                 "{bad}"
@@ -332,6 +386,55 @@ mod tests {
         }
         assert!(!a.join("maintenance").exists());
         assert!(names(&a.join("candidates")).is_empty());
+    }
+
+    #[test]
+    fn reads_maintenance_owners_and_removes_a_stale_one() {
+        let t = TempDir::new("orca-access-maintenance");
+        let a = access(&t);
+        // maintenance が無ければ None、空なら空
+        assert_eq!(maintenance_owners(&a).unwrap(), None);
+        std::fs::create_dir_all(a.join("maintenance")).unwrap();
+        assert_eq!(maintenance_owners(&a).unwrap(), Some(Vec::new()));
+        let ours = t.write(
+            &format!("orca/{ACCESS_DIR}/maintenance/{TOKEN}.owner"),
+            &owner_json(TOKEN, 7000, "pc-01", Some(5)),
+        );
+        let got = maintenance_owners(&a).unwrap().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, ours);
+        assert_eq!(
+            got[0].owner,
+            Ok(Owner {
+                pid: 7000,
+                host: "pc-01".to_string(),
+                platform: "win32".to_string(),
+                step: Some("orca-update-delay".to_string()),
+                start_ms: Some(5),
+            })
+        );
+        // 古い印を消し、空になった maintenance も消す
+        remove_stale(&a, std::slice::from_ref(&ours)).unwrap();
+        assert!(!a.join("maintenance").exists());
+        // 空の maintenance だけでも消す
+        std::fs::create_dir_all(a.join("maintenance")).unwrap();
+        remove_stale(&a, &[]).unwrap();
+        assert!(!a.join("maintenance").exists());
+        // ほかの印が残っていれば、maintenance は消さない
+        t.write(
+            &format!("orca/{ACCESS_DIR}/maintenance/{TOKEN}.owner"),
+            "{}",
+        );
+        let other = t.write(
+            &format!("orca/{ACCESS_DIR}/maintenance/{OTHER}.owner"),
+            "{}",
+        );
+        remove_stale(&a, &[a.join("maintenance").join(format!("{TOKEN}.owner"))]).unwrap();
+        assert_eq!(
+            names(&a.join("maintenance")),
+            vec![format!("{OTHER}.owner")]
+        );
+        assert!(other.exists());
     }
 
     #[test]
@@ -377,7 +480,9 @@ mod tests {
                 &Owner {
                     pid: 5000,
                     host: "pc-01".to_string(),
-                    platform: "win32".to_string()
+                    platform: "win32".to_string(),
+                    step: None,
+                    start_ms: None,
                 }
             )]
         );

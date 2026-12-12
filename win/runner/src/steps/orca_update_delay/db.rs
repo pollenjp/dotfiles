@@ -5,7 +5,7 @@
 //! - 本文は ASCII だけで書き、パスと値は env で渡す (`DOTFILES_ORCA_*`)。payload は 16 進で受け取り、書く payload はファイルで渡す
 //!   (大きさが command line と env の上限に届きうるため)
 //! - 読む本文は db を読むだけ (`SQLITE_OPEN_READONLY`) で、ほかに、Node の `os.hostname()` と同じ字のホスト名
-//!   (`[System.Net.Dns]::GetHostName()`)・印の token (新しい GUID)・渡した pid のうち生きているものを出す
+//!   (`[System.Net.Dns]::GetHostName()`)・印の token (新しい GUID)・渡した pid のうち生きているもの (作られた時刻と名前) を出す
 //! - 書く本文は、`BEGIN IMMEDIATE` の中で quick_check・表の形の版・profile id・revision・settings の hash を確かめてから、settings の行
 //!   (payload・revision・updated_at・content_hash) と meta の revision を書き、読み直して確かめてから COMMIT する (Orca の
 //!   `writeProfileStateDomains` と同じ書き方)。確かめが合わなければ何も書かずに `conflict <わけ>` (終了コード 2)
@@ -24,10 +24,20 @@ pub struct Read {
     pub host: String,
     /// 印に使う token (新しい GUID の小文字)
     pub token: String,
-    /// 渡した pid のうち生きているもの (pid と プロセスの名前)
-    pub alive: Vec<(u32, String)>,
+    /// 渡した pid のうち生きているもの
+    pub alive: Vec<Alive>,
     /// db (無ければ None)
     pub db: Option<Db>,
+}
+
+/// 生きているプロセス 1 つ
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alive {
+    pub pid: u32,
+    /// 作られた時刻 (`Process.StartTime` の Unix の ms。読めなければ None)。同じプロセスを同じ求め方で読み直すと同じ値になる
+    pub start_ms: Option<i64>,
+    /// プロセスの名前 (`.exe` を除いたもの)
+    pub name: String,
 }
 
 /// db から読んだもの (確かめるのは手順の側)
@@ -186,7 +196,7 @@ const TAIL: &str = r#"
   exit 1
 }"#;
 
-/// 読む本文 (`DOTFILES_ORCA_DB`・`DOTFILES_ORCA_PIDS` (`,` 区切り))。出す行は `host`・`token`・`alive <pid> <名前>`・`db missing` か、
+/// 読む本文 (`DOTFILES_ORCA_DB`・`DOTFILES_ORCA_PIDS` (`,` 区切り))。出す行は `host`・`token`・`alive <pid> <作られた時刻 (ms) か -> <名前>`・`db missing` か、
 /// `user_version`・`journal_mode`・`table`・`column <表> <列> <型> <notnull> <pk>`・`meta <key> <typeof> <値>`・`domain`・
 /// `parts_settings <数>|absent`・`settings <typeof と値の 4 組> <payload の typeof>`・`payload <16 進>`
 const READ_BODY: &str = r#"Say ('host ' + [System.Net.Dns]::GetHostName())
@@ -194,7 +204,11 @@ Say ('token ' + [guid]::NewGuid().ToString())
 foreach ($p in (([string]$env:DOTFILES_ORCA_PIDS) -split ',')) {
   if (-not $p) { continue }
   $proc = Get-Process -Id ([int]$p) -ErrorAction SilentlyContinue
-  if ($proc) { Say ('alive ' + $p + ' ' + $proc.ProcessName) }
+  if ($proc) {
+    $start = '-'
+    try { $start = [string](New-Object DateTimeOffset -ArgumentList $proc.StartTime).ToUnixTimeMilliseconds() } catch { }
+    Say ('alive ' + $p + ' ' + $start + ' ' + $proc.ProcessName)
+  }
 }
 $path = [string]$env:DOTFILES_ORCA_DB
 if (-not [IO.File]::Exists($path)) { Say 'db missing'; exit 0 }
@@ -380,8 +394,18 @@ pub fn parse_read(lines: &[String]) -> Result<Read, String> {
             "host" if !rest.is_empty() => host = Some(rest.to_string()),
             "token" if super::access::valid_token(rest) => token = Some(rest.to_string()),
             "alive" => {
-                let (pid, name) = rest.split_once(' ').ok_or_else(|| bad(line))?;
-                alive.push((pid.parse().map_err(|_| bad(line))?, name.to_string()));
+                let mut f = rest.splitn(3, ' ');
+                let (Some(pid), Some(start), Some(name)) = (f.next(), f.next(), f.next()) else {
+                    return Err(bad(line));
+                };
+                alive.push(Alive {
+                    pid: pid.parse().map_err(|_| bad(line))?,
+                    start_ms: match start {
+                        "-" => None,
+                        n => Some(n.parse().map_err(|_| bad(line))?),
+                    },
+                    name: name.to_string(),
+                });
             }
             "db" if rest == "missing" => missing = true,
             "header" => {
@@ -518,8 +542,8 @@ mod tests {
         let r = parse_read(&lines(&[
             "host pc-01",
             &format!("token {TOKEN}"),
-            "alive 4321 Orca",
-            "alive 99 Some App",
+            "alive 4321 1765500000123 Orca",
+            "alive 99 - Some App",
             "header 100 2 2",
             "open immutable",
             "user_version 3",
@@ -541,7 +565,18 @@ mod tests {
         assert_eq!(r.token, TOKEN);
         assert_eq!(
             r.alive,
-            vec![(4321, "Orca".to_string()), (99, "Some App".to_string())]
+            vec![
+                Alive {
+                    pid: 4321,
+                    start_ms: Some(1765500000123),
+                    name: "Orca".to_string()
+                },
+                Alive {
+                    pid: 99,
+                    start_ms: None,
+                    name: "Some App".to_string()
+                }
+            ]
         );
         let db = r.db.unwrap();
         assert_eq!(db.user_version, 3);
@@ -617,7 +652,17 @@ mod tests {
             vec![
                 "host pc-01",
                 "token 0123abcd-4567-89ef-0123-456789abcdef",
-                "alive x Orca",
+                "alive x 1 Orca",
+            ],
+            vec![
+                "host pc-01",
+                "token 0123abcd-4567-89ef-0123-456789abcdef",
+                "alive 1 x Orca",
+            ],
+            vec![
+                "host pc-01",
+                "token 0123abcd-4567-89ef-0123-456789abcdef",
+                "alive 1 5",
             ],
             vec![
                 "host pc-01",
@@ -765,7 +810,17 @@ exit 0"#;
         let me = std::process::id();
         let r = read(&RealSys, &pwsh, &db, &[me, 2_147_483_644]).unwrap();
         assert_eq!(r.alive.len(), 1, "{:?}", r.alive);
-        assert_eq!(r.alive[0].0, me);
+        assert_eq!(r.alive[0].pid, me);
+        // 自分のプロセスの作られた時刻は読める (この試験の中で、今より前)
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let start = r.alive[0].start_ms.expect("作られた時刻");
+        assert!(start > 0 && start <= now_ms, "{start} {now_ms}");
+        // 同じプロセスを 2 回読むと、同じ時刻になる (印の時刻と比べる元)
+        let again = read(&RealSys, &pwsh, &db, &[me]).unwrap();
+        assert_eq!(again.alive[0].start_ms, Some(start));
         // -wal・-shm が無ければ immutable で開き、何も作らない
         assert!(sidecars().is_empty(), "{:?}", sidecars());
         let d = r.db.unwrap();

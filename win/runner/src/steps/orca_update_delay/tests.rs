@@ -2,10 +2,15 @@
 //!
 //! - 名札: id・order 98 (Orca を入れる手順 orca (97) の後)・道具の switch windowsOrca。日数は Orca が受ける範囲 (1〜90) で、題の日数の字と同じ
 //! - 揃っていれば (7) どの mode でも書かない。違う・無ければ check と dry-run は知らせるだけ (印・写し・書く本文のどれも無い)
-//! - apply: Orca が動いていなければ、Orca の印 (maintenance。この runner の pid と、読む本文が出したホスト名と token) を取ってから読み直し、
-//!   db (と -wal) を写し、書く本文に読んだ revision・hash と、値の所だけを差し替えた payload を渡し、印を手放して ok。payload のファイルは残さない
-//! - Orca が動いている (participants の印の pid が生きている・ホスト名や OS の違う印・読めない印・ほかの maintenance) ときは、どの mode でも
-//!   書かず、apply は manual と Orca を終える ※。印を取った後に動き始めたのを見つけたときも書かずに印を手放す。pid の無い印は数えない
+//! - apply: Orca が動いていなければ、Orca の印 (maintenance。この runner の pid・作られた時刻と、読む本文が出したホスト名と token) を取ってから
+//!   読み直し、db (と -wal) を写し、書く本文に読んだ revision・hash と、値の所だけを差し替えた payload を渡し、印を手放して ok。payload の
+//!   ファイルは残さない
+//! - Orca が動いている (participants の印の pid が生きていて名前が orca で始まる・ホスト名や OS の違う印・読めない印・ほかの maintenance・
+//!   orca status が動いていると答えた・確かめられなかった) ときは、どの mode でも書かず、apply は manual と Orca を終える ※。印を取った後に
+//!   動き始めたのを見つけたときも書かずに印を手放す。pid の無い印と、pid が Orca でないプロセスに使い回された印は数えない。Orca の CLI が
+//!   無ければ orca status は見ない
+//! - 前に落ちた runner の印 (maintenance。この手順の目印があり、pid が無い・使い回された・今の runner の pid・空のディレクトリ) は、apply が
+//!   片付けてから進め、check と dry-run は知らせるだけ (消さない)。生きている runner の印は片付けない
 //! - profile がまだできていない (一覧・db・settings・ui が無い・telemetry だけ・古い表の形) は manual と Orca を一度起こす ※。pwsh も打たない
 //!   (一覧と db が無いとき)
 //! - 形が違う (表の形の版・列・profile id・hash・key が数でない・2 つある・分割の表・authority の印が無い・一覧が読めない) は manual と、
@@ -29,6 +34,8 @@ const PROFILE: &str = "local-default";
 const HOST: &str = "pc-01";
 const TOKEN: &str = "0123abcd-4567-89ef-0123-456789abcdef";
 const OTHER_TOKEN: &str = "fedcba98-7654-3210-fedc-ba9876543210";
+/// この試験の runner (今のプロセス) が作られた時刻として、偽の読む本文が答える値
+const RUNNER_START: i64 = 1_765_500_000_500;
 
 /// Orca が書く形の settings (`JSON.stringify` の 1 行)。入れ子の同じ名前の key は触らない
 const SETTINGS_3: &str = r#"{"telemetry":{"optedIn":false},"theme":"dark","name":"一覧","updateDelayDays":3,"nested":{"updateDelayDays":1}}"#;
@@ -61,7 +68,25 @@ impl World {
             &format!("home/AppData/Roaming/orca/profiles/{PROFILE}/profile-state.db.authority"),
             "sqlite\n",
         );
+        w.t.write(
+            "home/AppData/Local/Programs/orca/resources/bin/orca.exe",
+            "",
+        );
         w
+    }
+
+    fn orca_exe(&self) -> PathBuf {
+        self.t
+            .path()
+            .join("home/AppData/Local/Programs/orca/resources/bin/orca.exe")
+    }
+
+    /// maintenance に印を置く
+    fn maintenance_owner(&self, token: &str, json: &str) -> PathBuf {
+        self.t.write(
+            &format!("home/AppData/Roaming/orca/.profile-state-access/maintenance/{token}.owner"),
+            json,
+        )
     }
 
     fn user_data(&self) -> PathBuf {
@@ -134,8 +159,8 @@ impl World {
 type Setup = Box<dyn Fn(&World)>;
 /// 偽の db を変える関数
 type Tweak = Box<dyn Fn(&mut FakeDb)>;
-/// 生きている pid・名前・何回目の読む本文から生きているか
-type Alive = (u32, &'static str, usize);
+/// 生きている pid・作られた時刻 (ms。読めなければ None)・名前・何回目の読む本文から生きているか
+type Alive = (u32, Option<i64>, &'static str, usize);
 
 /// 書く本文への答え
 #[derive(Clone, Debug)]
@@ -165,6 +190,11 @@ struct FakeDb {
     write: WriteAnswer,
     read_fails: bool,
     reads: usize,
+    /// orca status が「動いている」と答え始める回 (None なら止まっている)
+    cli_running_from: Option<usize>,
+    /// orca status が落ちる
+    cli_fails: bool,
+    cli_calls: usize,
     /// 書く本文が受けた env と、そのときの maintenance の印・payload のファイルの中身
     writes: Vec<WriteSeen>,
 }
@@ -204,6 +234,9 @@ impl FakeDb {
             write: WriteAnswer::Write,
             read_fails: false,
             reads: 0,
+            cli_running_from: None,
+            cli_fails: false,
+            cli_calls: 0,
             writes: Vec::new(),
         }
     }
@@ -218,9 +251,15 @@ impl FakeDb {
         }
         let mut out = vec![format!("host {HOST}"), format!("token {TOKEN}")];
         let pids = c.env_value("DOTFILES_ORCA_PIDS").unwrap_or_default();
-        for (pid, name, from) in &self.alive {
-            if self.reads >= *from && pids.split(',').any(|p| p == pid.to_string()) {
-                out.push(format!("alive {pid} {name}"));
+        let asked = |pid: u32| pids.split(',').any(|p| p == pid.to_string());
+        let me = std::process::id();
+        if asked(me) {
+            out.push(format!("alive {me} {RUNNER_START} dotfiles-win"));
+        }
+        for (pid, start, name, from) in &self.alive {
+            if self.reads >= *from && asked(*pid) {
+                let start = start.map_or("-".to_string(), |s| s.to_string());
+                out.push(format!("alive {pid} {start} {name}"));
             }
         }
         out.push(format!(
@@ -314,18 +353,54 @@ impl FakeDb {
     }
 }
 
+impl FakeDb {
+    /// `orca status --json` (Orca の CLI の `--json` の包み)
+    fn cli(&mut self, c: &CommandSpec) -> RunResult {
+        assert_eq!(c.args_lossy(), vec!["status", "--json"]);
+        self.cli_calls += 1;
+        if self.cli_fails {
+            return RunResult {
+                exit: Exit::Code(1),
+                output: vec![
+                    r#"{"ok":false,"error":{"code":"runtime_error","message":"boom"}}"#.into(),
+                ],
+            };
+        }
+        let running = self.cli_running_from.is_some_and(|n| self.cli_calls >= n);
+        let body = if running {
+            r#"{"ok":true,"result":{"app":{"running":true,"pid":4321},"runtime":{"state":"ready","reachable":true,"runtimeId":"r1"},"graph":{"state":"ready"}}}"#
+        } else {
+            r#"{"ok":true,"result":{"app":{"running":false,"pid":null},"runtime":{"state":"stale_bootstrap","reachable":false,"runtimeId":null},"graph":{"state":"not_running"}}}"#
+        };
+        RunResult {
+            exit: Exit::Code(0),
+            output: vec![body.into()],
+        }
+    }
+}
+
 fn sys(w: &World, db: &Rc<RefCell<FakeDb>>) -> FakeSys {
     let db = Rc::clone(db);
     let access = w.access();
+    let orca_exe = w.orca_exe();
     FakeSys::new(move |c| {
         let mut d = db.borrow_mut();
-        if c.env_value("DOTFILES_ORCA_PAYLOAD").is_some() {
+        if c.program == orca_exe {
+            d.cli(c)
+        } else if c.env_value("DOTFILES_ORCA_PAYLOAD").is_some() {
             d.write(c, &access)
         } else {
             d.read(c)
         }
     })
     .with_program("pwsh", "C:/pwsh/pwsh.exe")
+}
+
+/// この手順が置く形の maintenance の印 (目印と、作られた時刻)
+fn runner_owner(token: &str, pid: u32, start: i64) -> String {
+    format!(
+        r#"{{"token":"{token}","pid":{pid},"host":"{HOST}","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-update-delay","dotfilesStartMs":{start}}}"#
+    )
 }
 
 fn fake(settings: &str) -> Rc<RefCell<FakeDb>> {
@@ -410,7 +485,10 @@ fn apply_takes_orca_maintenance_backs_up_and_writes_only_the_value() {
         );
         // 終えた Orca が消し残した印 (pid が生きていない) は数えない。Windows のホスト名は大文字小文字を見ずに比べる
         w.participant(OTHER_TOKEN, 5000, "PC-01", "win32");
+        // pid が Orca でないプロセスに使い回された印も数えない
+        w.participant("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 6000, HOST, "win32");
         let db = fake(settings);
+        db.borrow_mut().alive = vec![(6000, Some(1), "svchost", 1)];
         let (o, out) = w.run(&sys(&w, &db), APPLY);
         assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
         assert!(o.text.contains("7 日にした"), "{}", o.text);
@@ -428,13 +506,12 @@ fn apply_takes_orca_maintenance_backs_up_and_writes_only_the_value() {
                 payload: after.into(),
                 maintenance: vec![(
                     format!("{TOKEN}.owner"),
-                    format!(
-                        r#"{{"token":"{TOKEN}","pid":{},"host":"{HOST}","platform":"win32","pidNamespace":null}}"#,
-                        std::process::id()
-                    )
+                    runner_owner(TOKEN, std::process::id(), RUNNER_START)
                 )],
             }]
         );
+        // orca status は、読む前と、印を取った後の 2 回
+        assert_eq!(d.cli_calls, 2);
         // 手放し、payload のファイルを残さない。participants の印には触らない
         assert!(!w.access().join("maintenance").exists());
         assert!(!w.payload_file().exists());
@@ -463,12 +540,18 @@ fn apply_takes_orca_maintenance_backs_up_and_writes_only_the_value() {
 
 #[test]
 fn running_orca_is_never_written() {
-    // 生きている pid の印・ホスト名の違う印・OS の違う印・読めない印
+    // 生きている pid の印 (Orca と CLI)・ホスト名の違う印・OS の違う印・読めない印・ほかの maintenance・orca status
     let cases: Vec<(&str, Setup, Vec<Alive>, &str)> = vec![
         (
             "alive",
             Box::new(|w: &World| w.participant(OTHER_TOKEN, 4321, HOST, "win32")),
-            vec![(4321, "Orca", 1)],
+            vec![(4321, Some(1), "Orca", 1)],
+            "PID 4321",
+        ),
+        (
+            "alive cli",
+            Box::new(|w: &World| w.participant(OTHER_TOKEN, 4321, HOST, "win32")),
+            vec![(4321, None, "orca", 1)],
             "PID 4321",
         ),
         (
@@ -505,6 +588,13 @@ fn running_orca_is_never_written() {
             vec![],
             "maintenance",
         ),
+        (
+            "cli running",
+            Box::new(|_: &World| {}),
+            vec![],
+            "orca status",
+        ),
+        ("cli fails", Box::new(|_: &World| {}), vec![], "orca status"),
     ];
     for (name, setup, alive, shown) in cases {
         for mode in [Mode::Check, APPLY] {
@@ -512,6 +602,8 @@ fn running_orca_is_never_written() {
             setup(&w);
             let db = fake(SETTINGS_3);
             db.borrow_mut().alive = alive.clone();
+            db.borrow_mut().cli_running_from = (name == "cli running").then_some(1);
+            db.borrow_mut().cli_fails = name == "cli fails";
             let (o, out) = w.run(&sys(&w, &db), mode);
             let want = if mode == APPLY {
                 Kind::Manual
@@ -550,7 +642,7 @@ fn orca_started_after_the_first_read_is_not_written() {
     w.participant(OTHER_TOKEN, 4321, HOST, "win32");
     let db = fake(SETTINGS_3);
     // 1 回目に読んだときは動いておらず、印を取った後に読み直すと動いている
-    db.borrow_mut().alive = vec![(4321, "Orca", 2)];
+    db.borrow_mut().alive = vec![(4321, Some(1), "Orca", 2)];
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
     assert_eq!(o.notes, vec![QUIT_NOTE.to_string()]);
@@ -558,6 +650,100 @@ fn orca_started_after_the_first_read_is_not_written() {
     assert!(db.borrow().writes.is_empty());
     assert!(!w.access().join("maintenance").exists());
     assert!(w.backups().is_empty());
+
+    // orca status が、印を取った後にだけ「動いている」と答える
+    let w = World::new("orca-delay-race-cli");
+    let db = fake(SETTINGS_3);
+    db.borrow_mut().cli_running_from = Some(2);
+    let (o, out) = w.run(&sys(&w, &db), APPLY);
+    assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
+    assert_eq!(o.notes, vec![QUIT_NOTE.to_string()]);
+    assert_eq!(db.borrow().cli_calls, 2);
+    assert!(db.borrow().writes.is_empty());
+    assert!(!w.access().join("maintenance").exists());
+    assert!(w.backups().is_empty());
+}
+
+#[test]
+fn stale_runner_lock_is_cleaned_by_apply_and_only_reported_by_check() {
+    let me = std::process::id();
+    // (場面, 印の pid, 印に書いた作られた時刻, 生きているプロセス)
+    let cases: Vec<(&str, u32, i64, Vec<Alive>)> = vec![
+        ("dead pid", 7000, 5, vec![]),
+        (
+            "reused pid",
+            7000,
+            5,
+            vec![(7000, Some(9), "dotfiles-win", 1)],
+        ),
+        ("own pid", me, RUNNER_START, vec![]),
+    ];
+    for (name, pid, start, alive) in cases {
+        for settings in [SETTINGS_7, SETTINGS_3] {
+            let w = World::new("orca-delay-stale");
+            let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, pid, start));
+            let db = fake(settings);
+            db.borrow_mut().alive = alive.clone();
+            // check は知らせるだけで消さない
+            let (o, out) = w.run(&sys(&w, &db), Mode::Check);
+            assert_eq!(o.kind, Kind::Fix, "{name}: {o:?}\n{out}");
+            assert!(
+                o.text.contains("前に落ちた runner の印"),
+                "{name}: {}",
+                o.text
+            );
+            assert!(file.exists(), "{name}");
+            // apply は片付けてから進む
+            let (o, out) = w.run(&sys(&w, &db), APPLY);
+            assert_eq!(o.kind, Kind::Ok, "{name}: {o:?}\n{out}");
+            assert!(
+                out.contains("前に落ちた runner の印を片付けました"),
+                "{name}: {out}"
+            );
+            assert!(!w.access().join("maintenance").exists(), "{name}");
+            let written = usize::from(settings == SETTINGS_3);
+            assert_eq!(db.borrow().writes.len(), written, "{name}");
+        }
+    }
+    // 空の maintenance (手放す途中で落ちた残り) も、apply が片付ける
+    let w = World::new("orca-delay-stale-empty");
+    std::fs::create_dir_all(w.access().join("maintenance")).unwrap();
+    let db = fake(SETTINGS_3);
+    let (o, out) = w.run(&sys(&w, &db), APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
+    assert_eq!(db.borrow().writes.len(), 1);
+    assert!(!w.access().join("maintenance").exists());
+
+    // 生きている runner の印 (pid も作られた時刻も同じ) は片付けず、書かない
+    let w = World::new("orca-delay-live-runner");
+    let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, 7000, 5));
+    let db = fake(SETTINGS_3);
+    db.borrow_mut().alive = vec![(7000, Some(5), "dotfiles-win", 1)];
+    let (o, out) = w.run(&sys(&w, &db), APPLY);
+    assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
+    assert!(o.text.contains("runner"), "{}", o.text);
+    assert!(file.exists());
+    assert!(db.borrow().writes.is_empty());
+    // 作られた時刻を読めない生きた pid も、片付けない
+    let w = World::new("orca-delay-unknown-runner");
+    let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, 7000, 5));
+    let db = fake(SETTINGS_3);
+    db.borrow_mut().alive = vec![(7000, None, "dotfiles-win", 1)];
+    let (o, _) = w.run(&sys(&w, &db), APPLY);
+    assert_eq!(o.kind, Kind::Manual, "{o:?}");
+    assert!(file.exists());
+}
+
+#[test]
+fn missing_orca_cli_is_not_asked() {
+    let w = World::new("orca-delay-no-cli");
+    std::fs::remove_file(w.orca_exe()).unwrap();
+    let db = fake(SETTINGS_3);
+    let (o, out) = w.run(&sys(&w, &db), APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
+    assert!(out.contains("orca status では確かめない"), "{out}");
+    assert_eq!(db.borrow().cli_calls, 0);
+    assert_eq!(db.borrow().writes.len(), 1);
 }
 
 #[test]
