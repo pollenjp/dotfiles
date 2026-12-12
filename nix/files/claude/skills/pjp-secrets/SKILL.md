@@ -123,8 +123,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
      `{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"<説明>"}` を `fields` に入れて作る
      (テンプレートに `notesPlain` があれば、その `value` に書く)
 
-   (op は stdin が端末でないとそこから項目のテンプレートを読むので、Claude の Bash では最小の JSON を流して `-` を付ける。
-   `</dev/null` だと「invalid JSON in piped input」で、承認の後に落ちる。op が wrapper の op-reason でない
+   (op の `item create`・`item edit` は stdin が pipe・file・socket だとそこから項目のテンプレートを読むので、テンプレートは最小の
+   JSON を流して `-` を付ける。テンプレートを流さない呼び出しは `</dev/null` を付ける (下の「既にある項目の欄を書き換える」)。op が wrapper の op-reason でない
    マシン (素の op) では `--reason` を外す。jq が無ければ API 認証情報の器も出力を捨て、参照は 3 の pjp-op-ref で ID にする)
 
    作ったら、ユーザーには「1Password のアプリで vault `<vault>` の項目 `🤖 <名前>` を開き、欄 `credential` に値を貼って保存して
@@ -284,10 +284,35 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 ときなど)、足すかをユーザーに聞く (足す説明の字面も見せる。権限が分からなければ「権限: 未確認」とし、確かめるかも聞く)。よいと言われたら、**説明をそのまま写せるコードブロックで渡し、ユーザーに 1Password のアプリで
 その項目の「メモ」の欄に貼って保存してもらう** (これが既定)。項目は vault と題で伝える。Claude は今のメモを読まない。
 
-**罠: `op item edit` でメモを足さない。** stdin が端末でないと (Claude の Bash・hc exec など)、`op item edit` は stdin を項目の
-テンプレートの JSON として読もうとして `invalid JSON provided` で落ちる (`op item create` と同じ罠。WSL の op-reason のマシンでは
-承認の窓が通った後に落ちた)。疑似端末 (`script -qec "…" /dev/null`) を付けても直らなかった。stdin に空の JSON (`{}`) や
-`</dev/null` を流して逃げない (テンプレートとして読まれ、項目の中身を置き換える恐れがある)
+## 既にある項目の欄を書き換える (`op item edit`)
+
+既にある項目の秘密でない欄 (ユーザー名・website など) は、Claude が op の欄の代入で書き換えてよい (ユーザーに頼まれたとき・
+自分で作った項目に欄を足すとき)。stdin は必ず `</dev/null` にし、出力は捨てる:
+
+```sh
+op --reason "<何のために何を書き換えるか>" item edit <項目の ID> --vault <vault> 'username=<ユーザー名>' --url '<URL>' </dev/null >/dev/null
+```
+
+- 項目は ID と `--vault` で指す (題は同じものが 2 つあると別の項目に当たる)。ID は pjp-op-ref が出す参照の 2 つ目の部分
+- **`</dev/null` を必ず付ける。** `op item edit` (`op item create` も) は、stdin が pipe・file・socket だとそこから項目のテンプレートの
+  JSON を読む。Claude の Bash の stdin は呼び出しによって `/dev/null` のことも、終わりの来ない socket のこともある。socket のままだと、
+  WSL の op-reason は stdin を読み切ろうとして、承認の窓を出す前に止まる (Bash の時間切れまで返らない)。`</dev/null` なら op は
+  テンプレートを読まず、代入した欄だけを変える (op-reason は Windows の op.exe に `NUL` を渡す。素の op も `/dev/null` をテンプレート
+  と読まない)。hc exec (`-i` なし) の stdin は `/dev/null`、hc の端末の stdin は端末なので、どこから打っても同じ形でよい
+- `>/dev/null`: 編集の後に op は項目を丸ごと (隠す欄の値も) 出す
+- 代入は欄の値を丸ごと置き換える。足すだけのつもりの欄 (メモ) は今の中身を読まないと書けないので、メモは上の「既にある項目の
+  メモ」のとおりアプリで貼ってもらう
+- 秘密の値 (password・credential) は代入で書かない (引数はマシンのほかのプロセスから見える)。値はユーザーにアプリで入れてもらう
+- 打たない形: stdin に何かを流す (`{}`・`echo … |`・ヒアドキュメント。テンプレートとして読まれ、項目の中身がそれで置き換わる
+  恐れがある)・`--template`・`op item get --format json` の出力を直して流す (隠す欄の値が pipe やファイルを通る)・`--reveal`・
+  `--dry-run` (どちらも項目の中身を出す)
+- website の自動入力の動作 (「この正確なホストにのみ入力」など) は op で決められない (op 2.43.0 の `item edit`・`item create` に
+  flag が無く、`op item get` の `urls` の欄は `href` と `primary` だけ)。要るときは、ユーザーにアプリで項目の website の欄の
+  「自動入力の動作」を切り替えてもらう
+- 承認の後に `invalid JSON provided` で落ちたら (op-reason が 0.9.0 より前。中身は変わらない)、打ち直さず、op-reason を上げるよう
+  ユーザーに伝える (`op-reason --version`。上げ方は dotfiles の `nix/README.md` の「op-reason の新しい版を出したとき」)
+- op が無い・承認が通らない・op-reason を上げられないときは、ユーザーに 1Password のアプリで項目を開いて欄を直してもらう
+  (vault と題・欄の名前・入れる値をそのまま写せる字面で伝える)
 
 ## 項目の種類の選び方 (category)
 
@@ -432,6 +457,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 | 「何の値かと使う所を書けば、権限は書かなくてよい」「scope の名前を書けば足りる」 | 漏れたときの被害と消してよいかは、権限 (何ができるか・どこまで届くか) で決まる。名前だけでなく中身と効く範囲を書く。分からなければ推測せず「権限: 未確認」と書いて聞く |
 | 「パスワードの雛形はメモの欄が無いので、そのまま作ればよい」 | 雛形はどの種類も `notesPlain` の欄を持つ。欄の無い JSON で作らない |
 | 「参照はユーザーに Copy Secret Reference で貼ってもらう」 | 自分で作った器の参照は、作った出力の ID から組める。貼ってもらう往復は要らない (逃げ道でユーザーが作った項目だけ、参照をもらう) |
+| 「`op item edit` は stdin の罠で落ちるので、既にある項目の欄はアプリで直してもらう」 | 承認の後に落ちたのは op-reason 0.9.0 まで。今は `</dev/null` を付ければ通る (上の「既にある項目の欄を書き換える」)。アプリで頼むのは、秘密の値・メモ・自動入力の動作と、op で打てないときだけ |
+| 「`</dev/null` を流すと、空のテンプレートで項目の中身が置き換わる」 | 置き換わる恐れがあるのは JSON を流したとき。`/dev/null` は op がテンプレートと読まない (op-reason は op.exe に `NUL` を渡す)。流さないのは `{}` などの JSON と op の出力 |
 
 ## 赤信号 (止まって、この skill の手順に戻る)
 
@@ -459,7 +486,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 - `op item create` の JSON に `notesPlain` の欄が無い・説明が空・`<説明>` のまま。逃げ道でユーザーに作ってもらうのに、メモの説明を渡していない
 - メモに権限の段が無い・権限を推測で書こうとした (分からなければ「権限: 未確認」)・token の scope や role を変えたのにメモを直していない
 - メモに値・値から作ったもの・ほかのシークレットを書こうとした
-- 空のメモに気づいて、ユーザーに聞かずに足そうとした・`op item edit` でメモを足そうとした (アプリで貼ってもらう)・`op item edit` に空の JSON や `</dev/null` を流そうとした
+- 空のメモに気づいて、ユーザーに聞かずに足そうとした・`op item edit` でメモを足そうとした (アプリで貼ってもらう)
+- `op item edit` を `</dev/null` なしで打とうとした・stdin に JSON (`{}` も) や op の出力を流そうとした・秘密の値を欄の代入で書こうとした
 <!-- @else -->
 # pjp-secrets
 
