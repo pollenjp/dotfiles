@@ -3737,8 +3737,9 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   [--text-file <f>]… [--file <f>]… [<rev>…]`。rev を渡さなければ、今の branch の push 先の remote の追跡 ref から辿れない commit）。
   hook から切り離して、private な repo で積んだ commit を public へ写す前（merge の前）にも呼べる
 - 見えないもの: script の中・関数・alias に入れたコマンド（script を流すと、同じコマンドの後ろの push などは止める）、`gh api graphql`
-  の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。ユーザーが手で打つ
-  push・PR は止めない
+  の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。引数の文の中の `$( )`
+  （`cat` のほか）・値の分からない変数・`$'…'` の `\n`・`\t` のほかの escape は解けず、字のまま 1 段目にかける（`skip` のときは 1 段目
+  しか残らないので、本文はファイルにして `--body-file` で渡す）。ユーザーが手で打つ push・PR は止めない
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。agy・Codex には登録しない
   （2 段目が Claude の subagent に頼るため）
 
