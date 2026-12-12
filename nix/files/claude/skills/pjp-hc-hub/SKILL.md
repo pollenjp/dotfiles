@@ -186,6 +186,9 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   `pjp child send <英字> --file <ファイル>`)。子の claude は既定で `--no-chrome` で立ち、Claude in Chrome を使わせる作業の子だけ
   `--chrome` を付ける (ユーザーの決まり 2026-11-15)。`--chrome` は `claude` の子専用で、`agy` のハブでブラウザ操作をするときは子を立てず、
   ローカルのハブ自身がユーザー起動の `/browser` を使う (詳細は `pjp-hc-child` の `references/chrome.md`)
+- 子の repo が public なら、ユーザーが貼った素材 (スクショ・業務の文書・private な repo の中身) から、依頼文に語を書き写さない。形だけを
+  伝え、語は一般的な語に置き換えて渡す (子は依頼文の語を、そのまま fixture・見本・PR の本文に使う。書き方は `pjp-hc-child` の
+  `references/common.md` の「依頼の雛形」)
 - 子はハブと同じ Claude のアカウントで立つ (ユーザーの決まり 2026-11-19)。`~/.claude` が既定で、ほかのアカウントのハブは、
   herdr-app で worktree を切った後に、その端末で `claude-work` などを手で打って起こす (herdr-app の新規の menu は素の claude の
   まま。複数のアカウントを同時に使うため)。`pjp child new` はハブの `CLAUDE_CONFIG_DIR` から子のマシンの `claude-<名前>` を

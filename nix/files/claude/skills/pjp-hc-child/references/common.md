@@ -164,6 +164,13 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
   直す中身と PR までを言っていれば、それを承認として「方針はユーザーが指示済み」の行を残す。言っていなければその行を消す
   (子は案を書いて止まるので、指揮役がユーザーに聞いて答えを送る)
 - 同じ repo で並行に動いている PR・worktree があれば、触るファイルと一緒に「背景」に書く (ぶつかりそうな所を子が避けられる)
+- 子の repo が public なら (`gh repo view <owner/repo> --json visibility` が `PUBLIC`)、ユーザーが貼った素材 (スクショ・業務の文書・
+  private な repo の中身) から、依頼文 (原文・背景・やること) に語を書き写さない。形 (画面の並び・表の列・処理の流れ) だけを伝え、語
+  (顧客・案件・社内の名前、画面のラベル、ファイルやパスの名前) は一般的な語に置き換える。子は依頼文の語を、そのまま fixture・見本・
+  PR の本文に使う。原文の語を置き換えたら、原文の節の頭に「業務の語を一般的な語に置き換えた」と書く。置き換えると作業にならないなら、
+  子を立てる前にユーザーに聞く
+- 「public な repo へ出すとき」の節は、子の repo が public なら残し、private・internal なら消す。子の CLI が claude でない
+  (`--cli agy`・`codex`) なら、その節の hook の行を消す (hook は Claude Code にだけ入る)
 - 「この子は effort … で立てた」の行は、起動の `--effort` に渡した値と、それを選んだ理由で埋める (`high` なら理由は「既定」。
   上の「effort を選ぶ」)。進め方の「依頼に無い設計や調べもの…」の行は、`high`・`medium` で立てた子には残し (指揮役が effort を上げる)、
   `max` で立てた子では消す (上げる先が無い)
@@ -196,6 +203,11 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 - 依頼に無い設計や調べものが要ると分かったら、そこで止まり、そう書いてターンを終える。指揮役が effort を上げる
 - 裏の subagent や CI を待つためにターンを終えるときは、最初の行に「作業中」と書く
 - 終わった・止まった・ユーザーに聞くことが出た・PR を出したときは、最後の発言に書いたうえで、pjp child report "子 <英字>: <要旨>" で指揮役に 1 行で知らせる (pjp が無ければ hc send "$(hc get "$HC_TERMINAL_ID" --json | jq -r .parent)" "子 <英字>: <要旨>"。pjp child report が断ったら hc send で送り直さず、断った文に従う)
+
+## public な repo へ出すとき
+- 試験の fixture・見本・PR の画像と本文には、一般的な架空の語だけを使う。業務から来たかもしれない語 (この依頼にある固有の名前、ユーザーの素材にありそうな語) を使いたくなったら、PR を出す前に止まり、質問として書いてターンを終える
+- commit は手元に積み、push は PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする。push と gh は別々のコマンドで打ち、commit を作る・branch を動かす・本文のファイルを書くコマンドとも同じコマンドに並べない (並べると、hook が中身を確かめられずに止める)
+- hook (public-vocab-guard) に止められたら、AskUserQuestion は使わず、「今回 public 語彙の検査をするか」を質問と選択肢 (検査する (推奨。skill pjp-public-vocab-check)・今回はしない) で書いてターンを終える。コマンドの頭の PJP_PUBLIC_VOCAB=skip は「しない」と、allow は禁止語も出してよいと、指揮役からユーザーの答えが届いたときだけ付ける
 
 ## しないこと
 - merge (ユーザーの CLAUDE.md かこの repo の CLAUDE.md が、出したらすぐ merge すると決めた PR は除く。その決まりどおり merge し、報告の PR の行に merge したと書く)・main への push・この worktree の外 (main の checkout・ほかの worktree) を触る・新しい worktree を作る・git stash (この repo の CLAUDE.md が決めた文書の置き場の repo (dotfiles の dotfiles-private) に文書を書くための worktree は除く)
