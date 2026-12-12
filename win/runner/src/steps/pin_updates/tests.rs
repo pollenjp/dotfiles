@@ -32,7 +32,8 @@
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
 //! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json と runner を、同じ作り物の winget-pkgs・release・tag・
-//!   成果物 (WSL には REST の答えに、runner には GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
+//!   成果物 (WSL の偽の gh には REST の形の答えのファイルに置いて、偽の gh が check-*.sh の GraphQL の問い合わせに答え、runner には
+//!   GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
 //!   たったか (WSL の age が 7 以上か) が同じ。確かめられなかったときは stderr の行 (repo のファイルの誤り) か、出た日の失敗が同じ
 //! - 同じ作り物で流した依存の更新の skill の口 (windows-pin-updates.sh --candidates --json --grace 7) の猶予 7 日の上げ先が、runner の知らせる版の
 //!   いちばん新しいものと同じ (確かめられない名前は、どちらも確かめられない)
@@ -2515,12 +2516,16 @@ fn winget_specs_match_the_wsl_script() {
         r#"cannot_check "${package_id} が winget-pkgs に無い (${gone_why})。新しい版を出せない""#,
         r#"versions=$(grep -E "${version_re}" <<<"${names}" | sort -V -r || true)"#,
         r#"versions=$(grep -E "${series_re}" <<<"${versions}" || true)"#,
-        r#"releases_api="repos/${releases_repo}/releases?per_page=${releases_per_page}""#,
+        // release の一覧は runner と同じく、新しく作った順に releases_per_page 件
+        r#"releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC})"#,
+        r#"-F "first=${releases_per_page}""#,
         r#"| [.[] | select((.draft | not) and .published_at != null)"#,
         r#"| sort_by(.at)[]"#,
-        r#"commits_api="repos/microsoft/winget-pkgs/commits?path=${manifest_dir}/${v}&per_page=100""#,
+        // winget-pkgs に載った日は、版のディレクトリの history のいちばん古い commit の日
+        r#"vars+=(-f "p${k}=${manifest_dir}/${unskipped[k]}")"#,
+        r#"h${k}: history(path: \$p${k}, first: 100"#,
         r#"| last // empty"#,
-        r#"| (.commit.committer.date | fromdateiso8601) as $at"#,
+        r#"| (.committedDate | fromdateiso8601) as $at"#,
         r#"((now - $at) / 86400 | floor | tostring)"#,
     ] {
         assert!(
@@ -2546,7 +2551,8 @@ fn herdr_texts_match_the_wsl_script() {
         r#"echo "!! releases.json から固定した版と sha256 を読めません (${bad# }): ${releases_file}" >&2"#.to_string(),
         r#"echo "!! 確かめられなかった: 見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" >&2"#.to_string(),
         r#"echo "   1 行に「app か core・版・理由」を空白で区切って書く (例: app 0.1.14 試したら窓が開かなかった)。" >&2"#.to_string(),
-        r#"sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "${tmp}/tags" | sort -V"#.to_string(),
+        r#"refs='refs(refPrefix: "refs/tags/", first: 100'"#.to_string(),
+        r#"sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "${tags}" | sort -V"#.to_string(),
         r#"headers=$(curl -sSIL --max-time 60 "$1" </dev/null) || return 1"#.to_string(),
         r#"if [[ ${line} =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]]; then"#.to_string(),
         r#"elif [[ ${line,,} == last-modified:* ]]; then"#.to_string(),
@@ -2666,9 +2672,13 @@ mod parity {
     const CONTENTS: &str = "repos/microsoft/winget-pkgs/contents/";
 
     /// 偽の gh (WSL が打つ)。打たれた引数を FAKE_LOG に足し、FAKE_DIR の作り物から答える。
-    ///   auth token                     FAKE_DIR/nologin があればログインしていない
-    ///   api [--paginate] <ep> [--jq e] FAKE_DIR/api/<ep の / ? = & : を _ にしたもの>.{json,rc,err} (無ければ 404)
-    const FAKE_GH: &str = r#"printf 'gh %s\n' "$*" >>"${FAKE_LOG}"
+    ///   auth token   FAKE_DIR/nologin があればログインしていない
+    ///   api graphql  check-*.sh の問い合わせの欄 (winget-pkgs の今の木 now・release の一覧 releases・境目の commit past・版の history
+    ///                h<番号>・herdr の tag t<番号>・ソース) ごとに、`serve` が置いた REST の形の答え (FAKE_DIR/api/<endpoint の
+    ///                / ? = & : を _ にしたもの>.json) から本物と同じ形の答えを組む。答えの無い木は null (errors なし)、答えの無い
+    ///                repo は null と NOT_FOUND の誤り (gh は終了コード 1)。境目の木は、版のディレクトリのうち載った時刻が until
+    ///                以前のもの。1 つも無ければ null と NOT_FOUND の誤り。history は since があれば until より前の commit を除く
+    const FAKE_GH: &str = r##"printf 'gh %s\n' "$*" >>"${FAKE_LOG}"
 if [[ $1 == auth && $2 == token ]]; then
   if [[ -e ${FAKE_DIR}/nologin ]]; then
     echo 'no oauth token found for github.com' >&2
@@ -2677,38 +2687,115 @@ if [[ $1 == auth && $2 == token ]]; then
   echo gho_fake
   exit 0
 fi
-[[ $1 == api ]] || { echo "偽の gh: 知らない: $*" >&2; exit 99; }
-shift
-jqexpr=''
-ep=''
+[[ $1 == api && $2 == graphql ]] || { echo "偽の gh: 知らない: $*" >&2; exit 99; }
+shift 2
+query=''
+declare -A var=()
 while (($#)); do
   case $1 in
-    --paginate) ;;
-    --jq) jqexpr=$2; shift ;;
-    *) ep=$1 ;;
+    -f | -F)
+      if [[ ${2%%=*} == query ]]; then
+        query=${2#*=}
+      else
+        var[${2%%=*}]=${2#*=}
+      fi
+      shift 2
+      ;;
+    *)
+      echo "偽の gh: 知らない引数: $1" >&2
+      exit 99
+      ;;
   esac
-  shift
 done
-key=$(printf '%s' "${ep}" | tr '/?=&:' '_____')
-f="${FAKE_DIR}/api/${key}"
-if [[ ! -e ${f}.json && ! -e ${f}.rc ]]; then
-  printf '%s' '{"message":"Not Found","status":"404"}'
-  echo 'gh: Not Found (HTTP 404)' >&2
+# REST の endpoint の答えのファイルを出す (無ければ 1)
+api() {
+  local f
+  f="${FAKE_DIR}/api/$(printf '%s' "$1" | tr '/?=&:' '_____').json"
+  [[ -e ${f} ]] || return 1
+  cat "${f}"
+}
+data='{}'
+errors='[]'
+fail() {
+  errors=$(jq -c --argjson p "$1" --arg m "$2" '. + [{path: $p, message: $m, type: "NOT_FOUND"}]' <<<"${errors}")
+}
+if [[ ${query} == *'now: object(expression: $tree)'* ]]; then
+  if c=$(api "repos/microsoft/winget-pkgs/contents/${var[tree]#master:}"); then
+    data=$(jq -c --argjson c "${c}" \
+      '.winget.now = {entries: [$c[] | {name, type: (if .type == "dir" then "tree" else "blob" end)}]}' <<<"${data}")
+  else
+    data=$(jq -c '.winget.now = null' <<<"${data}")
+  fi
+fi
+if [[ ${query} == *' releases: repository(owner: $owner, name: $name)'* ]]; then
+  if r=$(api "repos/${var[owner]}/${var[name]}/releases?per_page=${var[first]}"); then
+    assets=false
+    [[ ${query} != *releaseAssets* ]] || assets=true
+    data=$(jq -c --argjson r "${r}" --argjson assets "${assets}" '.releases = {releases: {nodes: [$r[]
+      | {tagName: .tag_name, publishedAt: .published_at, isDraft: .draft, isPrerelease: .prerelease, url: .html_url}
+        + (if $assets then {releaseAssets: {nodes: [.assets[] | {name}]}} else {} end)]}}' <<<"${data}")
+  else
+    data=$(jq -c '.releases = null' <<<"${data}")
+    fail '["releases"]' "Could not resolve to a Repository with the name '${var[owner]}/${var[name]}'."
+  fi
+fi
+hist=$(grep -oE 'h[0-9]+: history\(path: \$p[0-9]+, first: 100(, since: \$until)?\)' <<<"${query}" || true)
+if [[ -n ${hist} || ${query} == *' past: history(until: $until, first: 1)'* ]]; then
+  object='{}'
+  if [[ ${query} == *' past: history(until: $until, first: 1)'* ]]; then
+    entries='[]'
+    if c=$(api "repos/microsoft/winget-pkgs/contents/${var[dir]}"); then
+      while IFS= read -r n; do
+        at=$(api "repos/microsoft/winget-pkgs/commits?path=${var[dir]}/${n}&per_page=100" | jq -r '[.[].commit.committer.date] | min // empty')
+        if [[ -z ${at} ]] || jq -en --arg a "${at}" --arg u "${var[until]}" '($a | fromdateiso8601) <= ($u | fromdateiso8601)' >/dev/null; then
+          entries=$(jq -c --arg n "${n}" '. + [{name: $n, type: "tree"}]' <<<"${entries}")
+        fi
+      done < <(jq -r '.[] | select(.type == "dir") | .name' <<<"${c}")
+    fi
+    dir=null
+    if [[ ${entries} != '[]' ]]; then
+      dir=$(jq -c '{object: {entries: .}}' <<<"${entries}")
+    else
+      fail '["winget","object","past","nodes",0,"dir"]' "Could not resolve file for path '${var[dir]}'."
+    fi
+    object=$(jq -c --arg u "${var[until]}" --argjson d "${dir}" \
+      '.past = {nodes: [{oid: "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0", committedDate: $u, dir: $d}]}' <<<"${object}")
+  fi
+  while IFS= read -r h; do
+    [[ -n ${h} ]] || continue
+    a=${h%%:*}
+    since=''
+    [[ ${h} != *since* ]] || since=${var[until]}
+    c=$(api "repos/microsoft/winget-pkgs/commits?path=${var[p${a#h}]}&per_page=100") || c='[]'
+    object=$(jq -c --arg a "${a}" --argjson c "${c}" --arg since "${since}" '.[$a] = {nodes: [$c[]
+      | {oid: "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", committedDate: .commit.committer.date}
+      | select($since == "" or ((.committedDate | fromdateiso8601) >= ($since | fromdateiso8601)))]}' <<<"${object}")
+  done <<<"${hist}"
+  data=$(jq -c --argjson o "${object}" '.winget.object = $o' <<<"${data}")
+fi
+for a in $(grep -oE '(^|[ {])t[0-9]+: repository' <<<"${query}" | grep -oE 't[0-9]+'); do
+  i=${a#t}
+  repo="${var[o${i}]-${var[o]-}}/${var[n${i}]-${var[n]-}}"
+  if t=$(api "repos/${repo}/tags?per_page=100"); then
+    data=$(jq -c --arg a "${a}" --argjson t "${t}" --argjson start "${var[after]-0}" '
+      ([$t[].name][$start:$start + 100]) as $page
+      | (($start + ($page | length)) < ($t | length)) as $more
+      | .[$a] = {refs: {pageInfo: {hasNextPage: $more, endCursor: ($start + ($page | length) | tostring)},
+          nodes: [$page[] | {name: .}]}}' <<<"${data}")
+  else
+    data=$(jq -c --arg a "${a}" '.[$a] = null' <<<"${data}")
+    fail "[\"${a}\"]" "Could not resolve to a Repository with the name '${repo}'."
+  fi
+done
+if [[ ${query} == *'object(expression: $expr)'* ]]; then
+  data=$(jq -c '.repository = {object: null}' <<<"${data}")
+fi
+jq -cn --argjson d "${data}" --argjson e "${errors}" '{data: $d} + (if ($e | length) > 0 then {errors: $e} else {} end)'
+if [[ ${errors} != '[]' ]]; then
+  jq -r '"gh: " + .[0].message' <<<"${errors}" >&2
   exit 1
 fi
-rc=0
-[[ ! -e ${f}.rc ]] || rc=$(<"${f}.rc")
-[[ ! -e ${f}.err ]] || cat "${f}.err" >&2
-if [[ ${rc} != 0 ]]; then
-  [[ ! -e ${f}.json ]] || cat "${f}.json"
-  exit "${rc}"
-fi
-if [[ -n ${jqexpr} ]]; then
-  jq -r "${jqexpr}" "${f}.json"
-else
-  cat "${f}.json"
-fi
-"#;
+"##;
 
     /// 偽の curl (WSL と runner が同じものを打つ)。FAKE_DIR/head/<URL の / : を _ にしたもの>.{txt,rc,err} から答える (無ければ 200 と
     /// 30 日ほど前の Last-Modified)
@@ -2779,7 +2866,8 @@ exit "${rc}"
             .next_back()
     }
 
-    /// WSL と runner を同じ作り物の GitHub (`Net`。WSL には REST の答えに、runner には GraphQL の答えに直す) と同じ repo のファイルで流す組
+    /// WSL と runner を同じ作り物の GitHub (`Net`。WSL の偽の gh には REST の形の答えのファイルに置き、runner には GraphQL の答えに直す)
+    /// と同じ repo のファイルで流す組
     struct Pw {
         _t: TempDir,
         root: PathBuf,
@@ -2920,8 +3008,8 @@ exit "${rc}"
             }
         }
 
-        /// 作り物の GitHub を、WSL の偽の gh が読む REST の答えのファイルにする (前の答えは消す): manifest のディレクトリの一覧、版の
-        /// ディレクトリを足した commit (載った時刻)、release の一覧 (30 件と 100 件)、tag
+        /// 作り物の GitHub を、WSL の偽の gh が読む REST の形の答えのファイルにする (前の答えは消す。偽の gh が GraphQL の答えに組む):
+        /// manifest のディレクトリの一覧、版のディレクトリを足した commit (載った時刻)、release の一覧 (30 件と 100 件)、tag
         fn serve(&self, net: &Net) {
             let api = self.fx().join("api");
             let _ = std::fs::remove_dir_all(&api);
