@@ -42,7 +42,7 @@ mod tests;
 
 use super::ps1::find_powershell;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
-use crate::context::Ctx;
+use crate::context::{Ctx, join_segments};
 use crate::fsutil::{self, RunBackup};
 use crate::report::Kind;
 use access::{AcquireError, Maintenance, Participant};
@@ -58,9 +58,9 @@ const KEY: &str = "updateDelayDays";
 const SCHEMA_VERSION: i64 = 3;
 /// `%APPDATA%` の下の Orca の userData
 const USER_DATA: &str = "orca";
-/// 写しの置き場 (記録の置き場からの相対)
+/// 写しの置き場 (記録の置き場からの相対。`/` 区切り)
 const BACKUP_REL: &str = "orca-update-delay/backup";
-/// 書く payload を書く本文に渡すファイル (記録の置き場からの相対。書いたら消す)
+/// 書く payload を書く本文に渡すファイル (記録の置き場からの相対。`/` 区切り。書いたら消す)
 const PAYLOAD_REL: &str = "orca-update-delay/next-settings.json";
 /// 写しを残す回数
 pub const KEEP_BACKUPS: usize = 5;
@@ -805,7 +805,7 @@ fn write_locked(
         }
     };
     // 書く前の db を写す (-wal があれば一緒に。-shm は SQLite が作り直す)
-    let mut backup = RunBackup::new(ctx.state_dir.join(BACKUP_REL), KEEP_BACKUPS);
+    let mut backup = RunBackup::new(join_segments(&ctx.state_dir, BACKUP_REL), KEEP_BACKUPS);
     let wal = PathBuf::from(format!("{}-wal", db_path.display()));
     for p in [db_path, wal.as_path()] {
         if let Err(e) = backup.copy(p) {
@@ -820,7 +820,7 @@ fn write_locked(
         .map(|d| d.display().to_string())
         .unwrap_or_default();
     ctx.say(format!("書く前の db を写しました: {copied}"));
-    let payload_file = ctx.state_dir.join(PAYLOAD_REL);
+    let payload_file = join_segments(&ctx.state_dir, PAYLOAD_REL);
     if let Err(e) = fsutil::write_atomic(&payload_file, change.payload.as_bytes()) {
         return Outcome::new(
             Kind::Failed,
