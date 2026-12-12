@@ -1,0 +1,696 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# nix/files/claude/hooks/public-vocab-guard.sh (public な repo へ出す前の public 語彙の関門) の hook と CLI (check・mark) の振る舞いを、
+# 合成した hook の入力・使い捨ての git の repo・偽の gh と curl と ssh で確かめる。
+#
+#   bash nix/tests/public-vocab-guard.test.sh [<public-vocab-guard.sh のパス>]
+#
+# win-runner の CI (win/runner/tests/guard_suites.rs) は、Windows の口 (引数が無ければ dotfiles-win claude-hook public-vocab-guard、あれば
+# dotfiles-win public-vocab <引数>) を呼ぶ包みを渡し、同じ例を Rust の写しにも流す (例の正本はここ 1 つ。Windows・PowerShell の tool だけの例は
+# Rust の試験に書く)。
+#
+# flake の checks (public-vocab-guard-test) が Nix のサンドボックスで流す。使うのは bash・jq・git・coreutils と stdenv の awk だけ。gh・curl・
+# ssh・ghq は、答えを env から返して呼ばれた引数を書き留める偽物で代える (ネットワークに出ない)。repo の remote の URL は github.com などに
+# するが push はしない (hook は打つ前に止めるか通すかを決めるだけ)。remote-tracking ref は update-ref で作る。禁止語の一覧は架空の語の
+# 見本 (下の deny.txt) で、印は使い捨ての XDG_STATE_HOME に書く。手元 (Claude の会話の中) で流しても同じになるよう、始めに GIT_CONFIG_*・
+# GH_*・GITLAB_HOST・PJP_PUBLIC_VOCAB*・DOTFILES_PRIVATE_DIR を外す。
+#
+# ## 確かめること
+#
+#   CLI (check・mark):
+#   - check は使った一覧・1 段目の当たり (場所と一覧の何行目か。語そのものは出さない)・項目ごとの印の有無 (済・未と 40 桁の SHA か
+#     64 桁の鍵) を出し、当たりがあれば終了コード 1、使い方の誤りは 2。rev を渡さなければ HEAD --not --remotes、渡せば rev-list の範囲
+#   - mark は当たりがあれば印を付けずに 1 で終わり、無ければ commit・文・ファイルの印を付ける。--text-file の印は、末尾の改行と CRLF の
+#     違う同じ文 (--text "$(cat f)") にも効く
+#   - 1 段目: ASCII の大文字小文字を区別しない。英字の語は長い語の一部 (前後に英数字・_) には当てず、- や空白で区切れば当てる。日本語の語は
+#     文の中でも当てる。一覧の前後の空白・空行・# の行は飛ばす。commit の message・足した行・ファイルの名前を見て、消した行は見ない。
+#     ファイルの名前に当たったら、そのファイルの場所をパスでなく「N 個目のファイル」で書く
+#   - 一覧の置き場は PJP_PUBLIC_VOCAB_DENY → DOTFILES_PRIVATE_DIR → ghq root → ~/ghq の順。PJP_PUBLIC_VOCAB_DENY を渡したら無くてもほかを
+#     探さない。一覧が無ければ「なし」と探した所を出し、1 段目を飛ばす
+#
+#   hook (git push):
+#   - public な repo へ印の無い commit を押すと止め、行き先・commit の短い SHA と件名・聞く文 (skill の名前・通す口・自分の判断では
+#     付けない・まとめて 1 回) を返す。公開範囲は push 先を github.com を付けて 1 回だけ引く。印があれば通す
+#   - PJP_PUBLIC_VOCAB=skip (頭・env の引数) は印を問わず通し、ほかの値は通さない。private・internal は引いて黙る。押すものが無い
+#     push・削除・--dry-run・--help・手元の path への push・git stash push・echo の中・github.com と GitLab でない host は、公開範囲も
+#     引かずに黙る
+#   - 1 段目の当たりは skip では通さず、allow でだけ通す。一覧が無ければ止める文で知らせる。公開範囲を引けない (gh が落ちる) と止める
+#   - 同じコマンドで作る commit (git commit・git rebase の後の push) は止め、分けて打つよう返す。押す commit が 1000 個を超えると allow
+#     でだけ通す。包むコマンド (timeout・bash -c・cd・git -C・git gh) の中も見る。ssh の別名 (ssh -G) と ssh.github.com も github.com に解く
+#
+#   hook (gh・glab):
+#   - gh pr create・comment・review・merge と gh issue のタイトル・本文 (--body-file・$(cat …)・-F - の heredoc) は、印があれば通し、
+#     無ければ止める。タイトルも本文も無い (--fill・--approve だけ・件名の無い merge) は黙る。-R の private な repo は引いて黙る
+#   - gh release の notes と asset (#label を外したファイル)、gh api の POST・PUT の -f・--input (GET・DELETE・graphql・repos/ の外は黙る。
+#     {owner}/{repo} は dir の repo)、gh repo create --public (説明と --push の commit。--private と、出すものの無いものは黙る)、
+#     gh repo edit --visibility public (いつも聞く。skip で通す) と -d を見る
+#   - GitLab の push と glab mr・issue の文は、資格情報なしの curl (project の path を URL encode) で 200 なら止め、404 なら黙る。curl が
+#     落ちた・無いときは止める。glab の -m は note のときだけ本文で、mr create --push は押す commit を見る
+#
+#   そのほか:
+#   - 64 KB を超えるコマンドは中を読まず、push か gh・glab の出すコマンドがあれば止め、allow でだけ通す。無ければ黙る
+#   - Bash 以外・壊れた入力・空の入力は黙り、いつも exit 0。止める出力は permissionDecision が deny の 1 行の JSON だけ
+
+set -u -o pipefail
+
+here=$(
+  cd -- "$(dirname "$0")" &>/dev/null || exit
+  pwd -P
+)
+script=${1:-${here}/../files/claude/hooks/public-vocab-guard.sh}
+work=$(mktemp -d "${TMPDIR:-/tmp}/public-vocab-guard-test.XXXXXX")
+trap 'rm -rf "${work}"' EXIT
+
+# compgen は readline の無い bash (Nix のサンドボックスの bash) に無いので、名前の頭で引く形を使う
+for v in ${!GIT_CONFIG_@} ${!GH_@} ${!PJP_PUBLIC_VOCAB@} GITLAB_HOST DOTFILES_PRIVATE_DIR XDG_STATE_HOME; do
+  unset "${v}"
+done
+export HOME="${work}/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${work}/empty.gitconfig"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export XDG_STATE_HOME="${work}/state"
+mkdir -p "${HOME}" "${work}/bin" "${XDG_STATE_HOME}"
+: >"${GIT_CONFIG_GLOBAL}"
+marks="${XDG_STATE_HOME}/pjp-public-vocab/marks"
+
+# 禁止語の一覧の見本 (架空の語だけ)。3 行目・4 行目・6 行目が語
+deny="${work}/deny.txt"
+cat >"${deny}" <<'EOF'
+# 試験の見本 (架空の語)
+
+zorblax
+架空商事
+   # 字下げした # の行も飛ばす
+  Quuxcorp
+EOF
+export PJP_PUBLIC_VOCAB_DENY="${deny}"
+
+# 偽の gh: gh repo view [<[host/]owner/repo>] --json … だけに答える。公開範囲は FAKE_GH_VIS (owner/repo=VIS を空白で区切る。名前は
+# 小文字)。repo を渡さないときは cwd の origin の owner/repo。FAKE_GH_MODE=fail は未ログインの形で落ちる
+cat >"${work}/bin/gh" <<EOF
+#!${BASH}
+printf '%s\n' "\$*" >>"${work}/gh.log"
+[[ \$1 == repo && \$2 == view ]] || { echo "fake gh: \$*" >&2; exit 2; }
+if [[ \${FAKE_GH_MODE:-} == fail ]]; then
+  echo 'To get started with GitHub CLI, please run:  gh auth login' >&2
+  exit 4
+fi
+shift 2
+target=""
+[[ \${1-} == --json ]] || target=\$1
+if [[ -z \${target} ]]; then
+  u=\$(git remote get-url origin 2>/dev/null) || u=""
+  u=\${u%.git}
+  target=\${u#*github.com[:/]}
+fi
+case \${target} in
+  github.com/*) target=\${target#github.com/} ;;
+  */*/*) echo "none of the git remotes configured for this repository point to a known GitHub host" >&2; exit 1 ;;
+esac
+want=\${target,,}
+for kv in \${FAKE_GH_VIS:-}; do
+  if [[ \${kv%%=*} == "\${want}" ]]; then
+    printf '{"nameWithOwner":"%s","visibility":"%s"}\n' "\${target}" "\${kv#*=}"
+    exit 0
+  fi
+done
+echo "GraphQL: Could not resolve to a Repository with the name '\${target}'. (repository)" >&2
+exit 1
+EOF
+# 偽の curl: 最後の引数の URL の https:// の後ろを FAKE_CURL (<host/path>=<HTTP の状態> を空白で区切る) で引き、-w の %{http_code} の
+# 形で状態を出す。無ければ 404。FAKE_CURL_MODE=fail は名前を引けない形 (終了コード 6) で落ちる
+cat >"${work}/bin/curl" <<EOF
+#!${BASH}
+printf '%s\n' "\$*" >>"${work}/curl.log"
+if [[ \${FAKE_CURL_MODE:-} == fail ]]; then
+  echo "curl: (6) Could not resolve host" >&2
+  exit 6
+fi
+url=\${*: -1}
+key=\${url#http*://}
+for kv in \${FAKE_CURL:-}; do
+  if [[ \${kv%=*} == "\${key}" ]]; then
+    printf '%s' "\${kv##*=}"
+    exit 0
+  fi
+done
+printf '404'
+EOF
+# 偽の ssh: ssh -G <host> だけに答える。FAKE_SSH_HOSTS (<別名>=<host> を空白で区切る) にあればその host、無ければ別名のまま
+cat >"${work}/bin/ssh" <<EOF
+#!${BASH}
+printf '%s\n' "\$*" >>"${work}/ssh.log"
+[[ \$1 == -G ]] || exit 255
+h=\$2
+for kv in \${FAKE_SSH_HOSTS:-}; do
+  [[ \${kv%%=*} == "\${h}" ]] && h=\${kv#*=}
+done
+printf 'user git\nhostname %s\nport 22\n' "\${h}"
+EOF
+chmod +x "${work}/bin/gh" "${work}/bin/curl" "${work}/bin/ssh"
+export PATH="${work}/bin:${PATH}"
+export FAKE_GH_VIS="pollenjp/dotfiles=PUBLIC pollenjp/secret=PRIVATE acme/inner=INTERNAL acme/open=PUBLIC"
+export FAKE_CURL="gitlab.com/api/v4/projects/grp%2Fsub%2Fproj=200 gitlab.example.com/api/v4/projects/team%2Fopen=200"
+
+pass=0
+fail=0
+ok() {
+  pass=$((pass + 1))
+  echo "  ok   $1"
+}
+ng() {
+  fail=$((fail + 1))
+  echo "  FAIL $1"
+  if [[ -n ${2:-} ]]; then
+    echo "       ${2//$'\n'/$'\n'       }"
+  fi
+}
+show() {
+  local s=${1//$'\n'/⏎}
+  printf '%s' "${s:0:100}"
+}
+
+# new_repo <名前> [<origin の URL>]: init の commit を origin/main に置き、branch feat に移った repo を作る
+new_repo() {
+  local r="${work}/$1"
+  git init -q -b main "${r}"
+  git -C "${r}" remote add origin "${2:-https://github.com/pollenjp/dotfiles.git}"
+  git -C "${r}" commit -q --allow-empty -m "init"
+  git -C "${r}" update-ref refs/remotes/origin/main HEAD
+  git -C "${r}" switch -q -c feat
+  printf '%s' "${r}"
+}
+# commit_file <repo> <path> <中身> <message>: ファイルを書いて commit する
+commit_file() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '%s' "$3" >"$1/$2"
+  git -C "$1" add -- "$2"
+  git -C "$1" commit -q -m "$4"
+}
+commit_in() {
+  git -C "$1" commit -q --allow-empty -m "$2"
+}
+sha_of() {
+  git -C "$1" rev-parse "${2:-HEAD}"
+}
+
+# --- CLI
+
+# cli <dir> <引数>…: dir で CLI を流し、出力を ${work}/out、終了コードを ${work}/rc に置く
+cli() {
+  local d=$1
+  shift
+  (cd -- "${d}" && bash "${script}" "$@") >"${work}/out" 2>"${work}/err"
+  echo $? >"${work}/rc"
+}
+out_has() {
+  local s=$1
+  [[ $(cat "${work}/out") == *"${s}"* ]]
+}
+cli_detail() {
+  echo "rc=$(cat "${work}/rc") out=$(cat "${work}/out") err=$(cat "${work}/err")"
+}
+# expect_cli <説明> <終了コード> <出力に含む文>… [-- <出力に含まない文>…]
+expect_cli() {
+  local what=$1 want=$2 s missing="" extra="" neg=0
+  shift 2
+  for s in "$@"; do
+    if [[ ${s} == -- ]]; then
+      neg=1
+      continue
+    fi
+    if ((neg)); then
+      out_has "${s}" && extra+="「${s}」"
+    else
+      out_has "${s}" || missing+="「${s}」"
+    fi
+  done
+  if [[ $(cat "${work}/rc") == "${want}" && -z ${missing} && -z ${extra} ]]; then
+    ok "${what}"
+  else
+    ng "${what}" "無い: ${missing} / 有ってはならない: ${extra} / $(cli_detail)"
+  fi
+}
+
+echo "== public-vocab-guard.sh: CLI の 1 段目と印"
+
+r=$(new_repo c1)
+commit_in "${r}" "feat: ok"
+commit_file "${r}" "notes.md" $'一行目\nここは架空商事の話\n' "docs: notes"
+bad=$(sha_of "${r}")
+cli "${r}" check
+expect_cli "check: 足した行の当たりを、場所と一覧の行で出し、語を出さない" 1 \
+  "一覧: ${deny}" "commit ${bad:0:7} の notes.md の 2 行目 (一覧の 4 行目)" -- "架空商事"
+cli "${r}" mark
+expect_cli "mark: 当たりがあれば印を付けない" 1 "印を付けなかった"
+if [[ ! -s ${marks} ]]; then ok "mark: 当たりのときは印のファイルに書かない"; else ng "mark: 当たりのときは印のファイルに書かない" "$(cat "${marks}")"; fi
+
+git -C "${r}" reset -q --hard HEAD~1
+commit_file "${r}" "notes.md" $'一行目\nふつうの話\n' "docs: notes"
+good=$(sha_of "${r}")
+ok1=$(sha_of "${r}" HEAD~1)
+cli "${r}" check
+expect_cli "check: 当たりが無ければ 0 で、印の無い commit を 40 桁で並べる" 0 \
+  "1 段目: 当たりなし" "未 commit ${good} docs: notes" "未 commit ${ok1} feat: ok"
+cli "${r}" mark
+expect_cli "mark: 当たりが無ければ印を付ける" 0 "印を付けた"
+cli "${r}" check
+expect_cli "check: 付けた印を済と出す" 0 "済 commit ${good} docs: notes" "済 commit ${ok1} feat: ok"
+if [[ $(grep -c '^commit ' "${marks}") == 2 ]]; then ok "印のファイルに commit の行が 2 つ"; else ng "印のファイルに commit の行が 2 つ" "$(cat "${marks}")"; fi
+cli "${r}" check origin/main..HEAD~1
+expect_cli "check: rev の範囲を渡せば、その範囲だけを見る" 0 "済 commit ${ok1}" -- "${good}"
+
+printf '本文の一行目\n\n- 項目\n\n\n' >"${r}/body.md"
+printf '本文の一行目\r\n\r\n- 項目\r\n' >"${r}/crlf.md"
+cli "${r}" mark --text-file body.md --text 'feat: タイトル'
+expect_cli "mark: --text-file と --text の文に印を付ける" 0 "印を付けた"
+cli "${r}" check --text "$(cat "${r}/body.md")" --text 'feat: タイトル  '
+expect_cli "check: 末尾の改行・空白の違う同じ文にも印が効く" 0 "済 text" -- "未 text"
+cli "${r}" check --text-file crlf.md
+expect_cli "check: CRLF の同じ文にも印が効く" 0 "済 text" -- "未 text"
+cli "${r}" check --text 'feat: 別のタイトル'
+expect_cli "check: 違う文は未" 0 "未 text"
+printf '\x89PNG\r\n\x1a\n\0zz' >"${r}/shot.png"
+cli "${r}" mark --file shot.png
+expect_cli "mark: --file のファイルに印を付ける" 0 "印を付けた"
+cli "${r}" check --file shot.png
+expect_cli "check: ファイルの印を済と出す" 0 "済 file"
+
+for t in 'ZORBLAX が来た' 'see zorblax-1' 'x zorblax' 'これは架空商事の資料' 'quuxcorp.example'; do
+  cli "${r}" check --text "${t}"
+  expect_cli "1 段目: 当てる: ${t}" 1 "--text の 1 個目 (一覧の"
+done
+for t in 'zorblaxes' 'xzorblax' 'x_zorblax' 'zorblax2' '架空' 'Quux corp' '# 字下げした # の行も飛ばす'; do
+  cli "${r}" check --text "${t}"
+  expect_cli "1 段目: 当てない: ${t}" 0 "1 段目: 当たりなし"
+done
+cli "${r}" check --text $'一行目\n二行目の zorblax'
+expect_cli "1 段目: 複数行の文は行の番号を書く" 1 "--text の 1 個目の 2 行目 (一覧の 3 行目)"
+
+r=$(new_repo c2)
+commit_file "${r}" "docs/zorblax-notes.md" $'a\nzorblax\n' "docs: x"
+s=$(sha_of "${r}")
+commit_in "${r}" $'fix: y\n\nquuxcorp の件'
+s2=$(sha_of "${r}")
+git -C "${r}" rm -q docs/zorblax-notes.md
+git -C "${r}" commit -q -m "chore: 消す"
+cli "${r}" check
+expect_cli "1 段目: ファイルの名前の当たりはパスを出さず、そのファイルの場所も N 個目で書く" 1 \
+  "commit ${s:0:7} の 1 個目のファイルの名前 (一覧の 3 行目)" "commit ${s:0:7} の 1 個目のファイルの 2 行目 (一覧の 3 行目)" \
+  "commit ${s2:0:7} の message の 3 行目 (一覧の 6 行目)" -- "docs/zorblax" "chore: 消す の"
+
+cli "${r}" check --text x
+expect_cli "使った一覧を出す" 0 "一覧: ${deny}"
+(cd "${r}" && PJP_PUBLIC_VOCAB_DENY="${work}/none.txt" bash "${script}" check --text zorblax) >"${work}/out" 2>"${work}/err"
+echo $? >"${work}/rc"
+expect_cli "PJP_PUBLIC_VOCAB_DENY の先が無ければ、ほかを探さず一覧なし" 0 "一覧: なし (探した所: ${work}/none.txt)" "1 段目: 飛ばした"
+
+# 一覧の置き場の順: DOTFILES_PRIVATE_DIR → ghq root → ~/ghq
+mkdir -p "${work}/dp/public-vocab" "${work}/ghqroot/github.com/pollenjp/dotfiles-private/public-vocab" \
+  "${HOME}/ghq/github.com/pollenjp/dotfiles-private/public-vocab"
+cp "${deny}" "${work}/dp/public-vocab/deny.txt"
+cp "${deny}" "${work}/ghqroot/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt"
+cp "${deny}" "${HOME}/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt"
+printf '#!%s\nprintf "%%s\\n" "%s"\n' "${BASH}" "${work}/ghqroot" >"${work}/bin/ghq"
+chmod +x "${work}/bin/ghq"
+(cd "${r}" && env -u PJP_PUBLIC_VOCAB_DENY DOTFILES_PRIVATE_DIR="${work}/dp" bash "${script}" check --text x) >"${work}/out" 2>"${work}/err"
+echo $? >"${work}/rc"
+expect_cli "DOTFILES_PRIVATE_DIR の一覧を先に使う" 0 "一覧: ${work}/dp/public-vocab/deny.txt"
+(cd "${r}" && env -u PJP_PUBLIC_VOCAB_DENY bash "${script}" check --text x) >"${work}/out" 2>"${work}/err"
+echo $? >"${work}/rc"
+expect_cli "次に ghq root の一覧を使う" 0 "一覧: ${work}/ghqroot/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt"
+rm -f "${work}/bin/ghq"
+(cd "${r}" && env -u PJP_PUBLIC_VOCAB_DENY bash "${script}" check --text x) >"${work}/out" 2>"${work}/err"
+echo $? >"${work}/rc"
+expect_cli "ghq が無ければ ~/ghq の一覧を使う" 0 "一覧: ${HOME}/ghq/github.com/pollenjp/dotfiles-private/public-vocab/deny.txt"
+rm -rf "${HOME}/ghq"
+
+cli "${r}" bogus
+expect_cli "知らないサブコマンドは終了コード 2" 2
+cli "${r}" check --text-file "${work}/no-such-file"
+expect_cli "読めない --text-file は終了コード 2" 2
+
+# --- hook
+
+# pre <コマンド> [<cwd>] [NAME=VALUE…]: PreToolUse の入力で流す (NAME=VALUE は hook の env に足す)。偽物の記録は空にする
+pre() {
+  local cmd=$1 cwd=${2:-${repo}}
+  shift
+  (($# > 0)) && shift
+  jq -cn --arg c "${cmd}" --arg d "${cwd}" \
+    '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c, description: "d"}, cwd: $d}' \
+    >"${work}/in"
+  : >"${work}/gh.log"
+  : >"${work}/curl.log"
+  env "$@" bash "${script}" <"${work}/in" >"${work}/stdout" 2>"${work}/stderr"
+  echo $? >"${work}/rc"
+}
+silent() {
+  [[ ! -s ${work}/stdout && $(cat "${work}/rc") == 0 ]]
+}
+denied_shape='[["hookSpecificOutput"],["hookEventName","permissionDecision","permissionDecisionReason"],"PreToolUse","deny"]'
+denied() {
+  local got
+  got=$(jq -c '[keys, (.hookSpecificOutput | keys), .hookSpecificOutput.hookEventName, .hookSpecificOutput.permissionDecision]' \
+    "${work}/stdout" 2>/dev/null)
+  [[ $(cat "${work}/rc") == 0 && $(wc -l <"${work}/stdout") == 1 && ${got} == "${denied_shape}" ]]
+}
+reason() {
+  jq -r '.hookSpecificOutput.permissionDecisionReason // empty' "${work}/stdout" 2>/dev/null
+}
+calls() {
+  wc -l <"${work}/$1.log"
+}
+detail() {
+  echo "rc=$(cat "${work}/rc") stdout=$(cat "${work}/stdout") stderr=$(cat "${work}/stderr") gh=$(tr '\n' ';' <"${work}/gh.log") curl=$(tr '\n' ';' <"${work}/curl.log")"
+}
+expect_deny() {
+  pre "$@"
+  if denied; then
+    ok "止める: $(show "$1")"
+  else
+    ng "止める: $(show "$1")" "$(detail)"
+  fi
+}
+# expect_allow: 黙って通し、gh も curl も呼ばない
+expect_allow() {
+  pre "$@"
+  if silent && [[ $(calls gh) == 0 && $(calls curl) == 0 ]]; then
+    ok "通す: $(show "$1")"
+  else
+    ng "通す: $(show "$1")" "$(detail)"
+  fi
+}
+# expect_allow_after_gh: 公開範囲を引いてから黙って通す
+expect_allow_after_gh() {
+  pre "$@"
+  if silent && [[ $(calls gh) -ge 1 || $(calls curl) -ge 1 ]]; then
+    ok "公開範囲を引いて通す: $(show "$1")"
+  else
+    ng "公開範囲を引いて通す: $(show "$1")" "$(detail)"
+  fi
+}
+# expect_reason <説明> <コマンド> <cwd> <理由に含む文>… [-- <理由に含まない文>…]
+expect_reason() {
+  local what=$1 cmd=$2 cwd=$3 r s missing="" extra="" neg=0
+  shift 3
+  pre "${cmd}" "${cwd}"
+  r=$(reason)
+  for s in "$@"; do
+    if [[ ${s} == -- ]]; then
+      neg=1
+      continue
+    fi
+    if ((neg)); then
+      [[ ${r} == *"${s}"* ]] && extra+="「${s}」"
+    else
+      [[ ${r} == *"${s}"* ]] || missing+="「${s}」"
+    fi
+  done
+  if denied && [[ -z ${missing} && -z ${extra} ]]; then
+    ok "${what}"
+  else
+    ng "${what}" "無い: ${missing} / 有ってはならない: ${extra} / $(detail)"
+  fi
+}
+
+echo "== public-vocab-guard.sh: hook の git push"
+
+repo=$(new_repo p1)
+commit_in "${repo}" "feat: a"
+commit_in "${repo}" "feat: b"
+b=$(sha_of "${repo}")
+expect_reason "印の無い commit の push: 行き先・commit・聞く文・通す口・決まりを返す" "git push -u origin feat" "${repo}" \
+  "[public-vocab-guard]" "git push → pollenjp/dotfiles (public な repo):" "commit ${b:0:7}「feat: b」" \
+  "pjp-public-vocab-check" "PJP_PUBLIC_VOCAB=skip" "自分の判断では付けない" "まとめて 1 回" "指揮役"
+if [[ $(cat "${work}/gh.log") == "repo view github.com/pollenjp/dotfiles --json nameWithOwner,visibility" ]]; then
+  ok "push 先の repo を github.com を付けて 1 回だけ引く"
+else
+  ng "push 先の repo を github.com を付けて 1 回だけ引く" "$(detail)"
+fi
+cli "${repo}" mark
+expect_allow_after_gh "git push -u origin feat"
+commit_in "${repo}" "feat: c"
+c=$(sha_of "${repo}")
+expect_reason "印の無い commit だけを並べる" "git push" "${repo}" "commit ${c:0:7}「feat: c」" -- "feat: b"
+expect_allow_after_gh "PJP_PUBLIC_VOCAB=skip git push"
+expect_allow_after_gh "env PJP_PUBLIC_VOCAB=skip git push origin feat"
+expect_deny "PJP_PUBLIC_VOCAB=1 git push"
+expect_deny "PJP_PUBLIC_VOCAB=skip true && git push"
+for cmd in "git push origin feat" "git push origin HEAD:refs/heads/x" "git push --force-with-lease origin feat" \
+  "git -C ${repo} push" "cd ${repo} && git push" "timeout 60 git push" "bash -c 'git push origin feat'" "git gh push" \
+  "git push https://github.com/pollenjp/dotfiles.git feat" "git push --all origin"; do
+  expect_deny "${cmd}" "${repo}"
+done
+pre "git -C ${repo} push" "${work}"
+if denied; then ok "git -C の先の repo を見る (cwd は repo の外)"; else ng "git -C の先の repo を見る (cwd は repo の外)" "$(detail)"; fi
+for cmd in "git push origin main" "git push origin :feat" "git push --delete origin feat" "git push -d origin feat" \
+  "git push --dry-run" "git push -n origin feat" "git push --help" "git push ../bare.git feat" "git push /tmp/bare.git feat" \
+  "git stash push -m x" "git log --grep push" "echo git push" "git status"; do
+  expect_allow "${cmd}" "${repo}"
+done
+git -C "${repo}" update-ref refs/remotes/origin/feat HEAD
+expect_allow "git push" "${repo}"
+
+# 同じコマンドで作る commit・書き換える commit
+expect_reason "同じコマンドの git commit は止め、分けて打つよう返す" "git commit -q --allow-empty -m 'fix: x' && git push" "${repo}" \
+  "これから作る commit" "分けて打つ"
+expect_deny "git commit --amend --no-edit && git push -f" "${repo}"
+expect_deny "git pull --rebase origin main && git push" "${repo}"
+expect_allow_after_gh "git commit -q --allow-empty -m 'fix: x' && PJP_PUBLIC_VOCAB=skip git push" "${repo}"
+expect_reason "skip でも、これから作る commit の message の 1 段目は流す" \
+  "git commit -q --allow-empty -m 'fix: zorblax' && PJP_PUBLIC_VOCAB=skip git push" "${repo}" \
+  "これから作る commit の message (一覧の 3 行目)" -- "fix: zorblax"
+
+# 公開範囲
+r=$(new_repo p2 https://github.com/pollenjp/secret.git)
+commit_in "${r}" "feat: x"
+expect_allow_after_gh "git push" "${r}"
+git -C "${r}" remote set-url origin git@github.com:acme/inner.git
+expect_allow_after_gh "git push" "${r}"
+git -C "${r}" remote set-url origin https://github.com/acme/open.git
+expect_deny "git push" "${r}"
+pre "git push" "${r}" FAKE_GH_MODE=fail
+if denied && [[ $(reason) == *"公開範囲を確かめられない"* && $(reason) == *"gh auth login"* ]]; then
+  ok "gh が落ちたら止め、確かめられないわけを書く"
+else
+  ng "gh が落ちたら止め、確かめられないわけを書く" "$(detail)"
+fi
+git -C "${r}" remote set-url origin https://bitbucket.org/acme/open.git
+expect_allow "git push" "${r}"
+git -C "${r}" remote set-url origin git@gh-work:pollenjp/dotfiles.git
+pre "git push" "${r}" FAKE_SSH_HOSTS=gh-work=github.com
+if denied && [[ $(cat "${work}/gh.log") == "repo view github.com/pollenjp/dotfiles --json nameWithOwner,visibility" ]]; then
+  ok "ssh の別名を ssh -G で github.com に解いて引く"
+else
+  ng "ssh の別名を ssh -G で github.com に解いて引く" "$(detail)"
+fi
+git -C "${r}" remote set-url origin ssh://git@ssh.github.com:443/pollenjp/dotfiles.git
+expect_deny "git push" "${r}"
+
+# 1 段目
+r=$(new_repo p3)
+commit_file "${r}" "a.txt" $'ok\nquuxcorp\n' "feat: a"
+s=$(sha_of "${r}")
+expect_reason "1 段目の当たりは場所だけを書き、語を書かない" "git push" "${r}" \
+  "禁止語の一覧 (${deny})" "commit ${s:0:7} の a.txt の 2 行目 (一覧の 6 行目)" "PJP_PUBLIC_VOCAB=allow" "自分の判断では付けない" \
+  -- "quuxcorp" "Quuxcorp"
+expect_deny "PJP_PUBLIC_VOCAB=skip git push" "${r}"
+expect_allow "PJP_PUBLIC_VOCAB=allow git push" "${r}"
+cli "${r}" mark
+expect_deny "git push" "${r}"
+r=$(new_repo p4)
+commit_in "${r}" "feat: x"
+pre "git push" "${r}" PJP_PUBLIC_VOCAB_DENY="${work}/none.txt"
+if denied && [[ $(reason) == *"禁止語の一覧が無い"* && $(reason) == *"${work}/none.txt"* ]]; then
+  ok "一覧が無ければ止める文で知らせる (探した所も)"
+else
+  ng "一覧が無ければ止める文で知らせる (探した所も)" "$(detail)"
+fi
+
+# 1000 個を超える commit (fast-import で作る)
+r=$(new_repo p5)
+{
+  for i in $(seq 1 1001); do
+    printf 'commit refs/heads/feat\ncommitter t <t@example.com> %d +0000\ndata <<END\nc%d\nEND\n' "$((1700000000 + i))" "${i}"
+    ((i == 1)) && printf 'from refs/heads/feat^0\n'
+  done
+} | git -C "${r}" fast-import --quiet
+expect_reason "押す commit が 1000 個を超えると止める" "git push" "${r}" "1000 個を超える"
+expect_deny "PJP_PUBLIC_VOCAB=skip git push" "${r}"
+expect_allow "PJP_PUBLIC_VOCAB=allow git push" "${r}"
+
+echo "== public-vocab-guard.sh: hook の gh"
+
+repo=$(new_repo q1)
+commit_in "${repo}" "feat: x"
+git -C "${repo}" update-ref refs/remotes/origin/feat HEAD
+printf '## 概要\n\n- 直した\n' >"${repo}/body.md"
+expect_reason "gh pr create のタイトルと本文の印が無ければ止める" "gh pr create --title 'feat: x' --body-file body.md" "${repo}" \
+  "gh pr create → pollenjp/dotfiles (public な repo):" "- タイトル" "- 本文"
+if [[ $(cat "${work}/gh.log") == "repo view --json nameWithOwner,visibility" ]]; then
+  ok "repo を渡していない gh は、dir で gh repo view を 1 回だけ引く"
+else
+  ng "repo を渡していない gh は、dir で gh repo view を 1 回だけ引く" "$(detail)"
+fi
+cli "${repo}" mark --text 'feat: x' --text-file body.md
+expect_allow_after_gh "gh pr create --title 'feat: x' --body-file body.md"
+# shellcheck disable=SC2016 # Bash に打たせるコマンドの文字そのもの
+expect_allow_after_gh 'gh pr create --title "feat: x" --body "$(cat body.md)"'
+expect_allow_after_gh "gh pr create -t 'feat: x' -F - <<'EOF'
+## 概要
+
+- 直した
+EOF"
+expect_deny "gh pr create --title 'feat: y' --body-file body.md"
+expect_allow "gh pr create --fill"
+expect_allow "gh pr create --web"
+expect_allow_after_gh "gh pr create -R pollenjp/secret --title x --body y"
+expect_reason "gh pr comment の本文" "gh pr comment 1 --body 'ありがとう'" "${repo}" "- コメント"
+expect_allow "gh pr review 1 --approve"
+expect_deny "gh pr review 1 --comment -b 'x'"
+expect_allow "gh pr merge 1 --squash"
+expect_reason "gh pr merge の件名と本文" "gh pr merge 1 --squash --subject s --body b" "${repo}" "merge の commit の件名" "merge の commit の本文"
+expect_deny "gh issue create -t x -b y"
+expect_deny "gh issue comment 1 -b y"
+expect_deny "gh issue edit 1 --title x"
+expect_reason "本文の 1 段目の当たり" "gh pr create -t x --body \$'a\\n架空商事'" "${repo}" "本文の 2 行目 (一覧の 4 行目)" -- "架空商事"
+expect_allow "PJP_PUBLIC_VOCAB=allow gh pr create -t x --body zorblax"
+for cmd in "gh pr view 1" "gh pr list --search zorblax" "gh issue view 3 --comments" "echo gh pr create -t x" \
+  "grep 'gh pr create' notes.md"; do
+  expect_allow "${cmd}"
+done
+
+# release
+printf 'tgz' >"${repo}/a.tgz"
+printf 'png' >"${repo}/b.png"
+expect_reason "gh release create の notes と asset" "gh release create v1 a.tgz -n 'リリース'" "${repo}" "- notes" "- asset の 1 個目"
+cli "${repo}" mark --text 'リリース' --file a.tgz
+expect_allow_after_gh "gh release create v1 a.tgz -n 'リリース'"
+expect_deny "gh release upload v1 b.png"
+expect_deny "gh release upload v1 'b.png#スクショ'"
+cli "${repo}" mark --file b.png
+expect_allow_after_gh "gh release upload v1 'b.png#スクショ'"
+printf 'zorblax' >"${repo}/zorblax.png"
+expect_reason "asset の名前も 1 段目で見る (名前を書かない)" "gh release upload v1 zorblax.png" "${repo}" "asset の 1 個目の名前 (一覧の 3 行目)" -- "zorblax.png"
+
+# api
+expect_reason "gh api の POST のフィールド" "gh api repos/pollenjp/dotfiles/issues/1/comments -f body=hello" "${repo}" \
+  "gh api → pollenjp/dotfiles (public な repo):" "- フィールド body"
+cli "${repo}" mark --text hello
+expect_allow_after_gh "gh api repos/pollenjp/dotfiles/issues/1/comments -f body=hello"
+expect_deny "gh api --method PATCH repos/pollenjp/dotfiles/issues/1 -F title=new"
+expect_deny "gh api repos/{owner}/{repo}/issues -f title=new"
+printf '{"message":"m","content":"eA=="}' >"${repo}/payload.json"
+expect_reason "gh api の --input のファイル" "gh api -X PUT repos/pollenjp/dotfiles/contents/x.txt --input payload.json" "${repo}" "- --input のファイル"
+cli "${repo}" mark --file payload.json
+expect_allow_after_gh "gh api -X PUT repos/pollenjp/dotfiles/contents/x.txt --input payload.json"
+printf 'field' >"${repo}/field.txt"
+expect_deny "gh api repos/pollenjp/dotfiles/issues -F body=@field.txt"
+for cmd in "gh api repos/pollenjp/dotfiles/issues" "gh api -X DELETE repos/pollenjp/dotfiles/issues/1/labels/x" \
+  "gh api graphql -f query='mutation{x}'" "gh api user" "gh api -X PATCH user -f bio=x"; do
+  expect_allow "${cmd}"
+done
+expect_allow_after_gh "gh api repos/pollenjp/secret/issues -f title=x"
+
+# repo create・edit
+expect_reason "gh repo create --public の説明" "gh repo create pollenjp/newrepo --public -d '説明の文'" "${repo}" "- repo の説明"
+expect_allow "gh repo create pollenjp/newrepo --private -d '説明の文'"
+expect_allow "gh repo create pollenjp/newrepo --public"
+r=$(new_repo q2)
+commit_in "${r}" "feat: first"
+f=$(sha_of "${r}")
+expect_reason "gh repo create --public --push は source の押す commit を見る" "gh repo create pollenjp/newrepo --public --source . --push" "${r}" \
+  "commit ${f:0:7}「feat: first」"
+expect_reason "gh repo edit --visibility public はいつも聞く" "gh repo edit --visibility public --accept-visibility-change-consequences" "${repo}" \
+  "public にする"
+expect_allow "PJP_PUBLIC_VOCAB=skip gh repo edit --visibility public --accept-visibility-change-consequences"
+expect_allow "gh repo edit --visibility private --accept-visibility-change-consequences"
+expect_reason "gh repo edit -d の説明" "gh repo edit -d '新しい説明'" "${repo}" "- repo の説明"
+
+echo "== public-vocab-guard.sh: hook の GitLab"
+
+r=$(new_repo g1 https://gitlab.com/grp/sub/proj.git)
+commit_in "${r}" "feat: x"
+expect_reason "GitLab の public な project への push" "git push" "${r}" "git push → grp/sub/proj (public な repo):"
+if [[ $(cat "${work}/curl.log") == *"https://gitlab.com/api/v4/projects/grp%2Fsub%2Fproj" && $(calls gh) == 0 ]]; then
+  ok "GitLab は project の path を URL encode して、資格情報なしの curl で引く"
+else
+  ng "GitLab は project の path を URL encode して、資格情報なしの curl で引く" "$(detail)"
+fi
+expect_reason "glab mr create のタイトルと説明" "glab mr create -t x -d y" "${r}" "glab mr create → grp/sub/proj (public な repo):" "- タイトル" "- 説明"
+expect_reason "glab mr note の -m は本文" "glab mr note 1 -m 'コメントの文'" "${r}" "- コメント"
+pre "glab issue create -t x -m v1.0" "${r}"
+if denied && [[ $(reason) == *"- タイトル"* && $(reason) != *"コメント"* ]]; then
+  ok "glab issue create の -m は milestone (本文にしない)"
+else
+  ng "glab issue create の -m は milestone (本文にしない)" "$(detail)"
+fi
+expect_allow "glab mr create --fill" "${r}"
+expect_reason "glab mr create --push は押す commit を見る" "glab mr create --fill --push" "${r}" "commit $(sha_of "${r}" | cut -c1-7)「feat: x」"
+expect_allow_after_gh "glab mr create -R grp/priv -t x" "${r}"
+pre "glab mr create -R team/open -t x" "${r}" GITLAB_HOST=gitlab.example.com
+if denied && [[ $(cat "${work}/curl.log") == *"https://gitlab.example.com/api/v4/projects/team%2Fopen" ]]; then
+  ok "glab の -R は GITLAB_HOST の host で引く"
+else
+  ng "glab の -R は GITLAB_HOST の host で引く" "$(detail)"
+fi
+git -C "${r}" remote set-url origin git@gitlab.com:grp/priv.git
+expect_allow_after_gh "git push" "${r}"
+git -C "${r}" remote set-url origin https://gitlab.com/grp/sub/proj.git
+pre "git push" "${r}" FAKE_CURL_MODE=fail
+if denied && [[ $(reason) == *"公開範囲を確かめられない"* ]]; then
+  ok "curl が落ちたら止める"
+else
+  ng "curl が落ちたら止める" "$(detail)"
+fi
+# curl だけが無い PATH (今の PATH の dir の中身を、curl を除いて 1 つの dir に張る)
+mkdir -p "${work}/nocurl"
+IFS=: read -r -a path_dirs <<<"${PATH}"
+for d in "${path_dirs[@]}"; do
+  for f in "${d}"/*; do
+    [[ -x ${f} && ${f##*/} != curl && ! -e ${work}/nocurl/${f##*/} ]] && ln -s "${f}" "${work}/nocurl/${f##*/}"
+  done
+done
+pre "git push" "${r}" PATH="${work}/nocurl"
+if denied && [[ $(reason) == *"curl が見つからない"* ]]; then
+  ok "curl が無ければ止め、見つからないと書く"
+else
+  ng "curl が無ければ止め、見つからないと書く" "$(detail)"
+fi
+
+echo "== public-vocab-guard.sh: 長いコマンドと黙るとき"
+
+repo=$(new_repo l1)
+commit_in "${repo}" "feat: x"
+long=$(printf 'あいうえおかきくけこ%.0s' $(seq 1 2500))
+expect_reason "長いコマンドに git push があれば止める" "cat >/dev/null <<'EOF'
+${long}
+EOF
+git push" "${repo}" "長すぎて" "PJP_PUBLIC_VOCAB=allow"
+expect_allow "PJP_PUBLIC_VOCAB=allow true; cat >/dev/null <<'EOF'
+${long}
+EOF
+git push" "${repo}"
+expect_allow "cat >/dev/null <<'EOF'
+${long}
+EOF
+git status" "${repo}"
+r=$(new_repo l2 https://github.com/pollenjp/secret.git)
+expect_allow_after_gh "cat >/dev/null <<'EOF'
+${long}
+EOF
+gh pr create -t x -b y" "${r}"
+
+for in in '' 'not json' '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":"git push"}}'; do
+  printf '%s' "${in}" | bash "${script}" >"${work}/stdout" 2>"${work}/stderr"
+  echo $? >"${work}/rc"
+  if silent; then
+    ok "黙る: $(show "${in:-(空)}")"
+  else
+    ng "黙る: $(show "${in:-(空)}")" "$(detail)"
+  fi
+done
+
+echo "== ${pass} passed, ${fail} failed"
+[[ ${fail} == 0 ]]
