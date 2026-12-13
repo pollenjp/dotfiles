@@ -83,7 +83,9 @@ orca worktree create --name <短い名前> --project <project> --host <host> --p
   子にする (Orca のサイドバーで親の下に並ぶ)
 - pair したサーバーの子の親は、`--parent-environment local` と、この会話の worktree の identity (`orca worktree current --json` の
   `result.worktree.identity.key`。`wt2:local:<instanceId>` の形) で指す。`worktree:<repoId>::<path>` の形は `LINEAGE_PARENT_NOT_FOUND`
-  で断られる。答えに `crossStoreLineage` (親はこの会話の worktree) が付けば、親子が付いた
+  で断られる。答えに `crossStoreLineage` (親はこの会話の worktree) が付けば、親子が付いた。サイドバーでは、この会話の worktree の
+  カードの子の折りたたみの下に入れ子で並び、子の行にそのサーバーの名前のバッジと branch が出る (CLI の `worktree ps` は 4. のとおり
+  `--environment` が要る)
 - `--prompt` が子の最初の発言になる。このマシンの子には、依頼文のファイルを読ませる 1 行 (`'<依頼文の絶対パス> を読んで、その
   とおりに進める'`) を渡す。pair したサーバーと SSH 先の子は、そのファイルを読めないので依頼文の中身を渡す (PowerShell 7.3 以降では
   `--prompt (Get-Content -Raw -LiteralPath '<依頼文>')`)
@@ -129,5 +131,6 @@ orca worktree create --name <短い名前> --project <project> --host <host> --p
 - 子の worktree は消さない (SKILL.md の 5.)。済んだら、Orca の画面でユーザーが消す
 
 pair したサーバーの形 (1.〜4.) は、2026-12-13 に Windows の Orca (1.4.288) のハブから pair した Linux の Orca (1.4.286) に子を 1 つ立てて
-確かめた (`repo add --environment`・`worktree create` の親子・dispatch と reply・子からの send が届かないこと・`--environment` で見る手)。
+確かめた (`repo add --environment`・`worktree create` の親子とサイドバーの入れ子・dispatch と reply・子からの send が届かないこと・
+`--environment` で見る手)。
 このマシンの子と SSH 先の子の形は、Orca v1.4.304 の CLI のソースから決めたまま。通して確かめたら、ずれをここに書き足す。
