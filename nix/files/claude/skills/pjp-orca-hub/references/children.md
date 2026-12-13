@@ -6,23 +6,68 @@ Orca のハブの会話 (pjp-orca-hub) が、repo を変える作業を Orca の
 
 ## 1. 立てる先を決める
 
-- `orca repo list --json` で、直す repo が Orca に登録されているかと、どのマシンのものかを見る (`result.repos[]` の `id`・`path`・
-  `displayName`。SSH 先の repo は `connectionId` がある)
-- このマシンの repo: `--repo id:<repoId>` で立てる
-- SSH 先 (Linux など) の repo: `orca host list --json` で SSH の target の名前を見て、`--project <projectId か名前> --host <host>` で立てる
-  (`--repo` と `--host` は組めない。CLI が断る)。`--host` は `local`・`ssh:<target-id>`・`orca host list` に出る名前
-- 登録の無い repo・SSH 先にまだ無い repo は、ユーザーに Orca の画面で用意してもらう (SSH 先は、そのマシンで clone してから、その
-  フォルダを Orca の画面で project にする。CLI の `orca project setup-clone`・`setup-existing-folder` は SSH 先を断る)。ハブからは足さない
 - どのマシンに立てるかは、herdr-app のハブと同じく、作業の向き (WSL でしか動かない・Linux の道具が要る) とユーザーの指定で決める
+- このマシンの repo: `orca repo list --json` (`result.repos[]` の `id`・`path`・`displayName`) で登録を見て、`--repo id:<repoId>` で
+  立てる。登録の無い repo は、ユーザーに Orca の画面の Add Project で足してもらう
+- 別のマシン (Linux など) には、pair したサーバー (Orca の environment) に立てる (下の「pair したサーバー」)。SSH 先のまま立てる道は
+  控え (下の「控え: SSH 先」)
+
+### pair したサーバー
+
+1. `orca host list --json` の kind `environment` の行から、立てるマシンの environment の名前を選ぶ (以下の `<environment>`。
+   `--environment <名前>` で指す)。行が無ければ下の「マシンを pair する」
+2. `orca repo list --environment <environment> --json` で、そのサーバーの Orca に直す repo があるかを見る。あれば `id` を控え、
+   「3. 立てる」の 2 行目で立てる
+3. 無ければ、そのマシンに clone して Orca に登録してよいかを、ユーザーに 1 回聞く。pair したサーバーでは登録から子の起動まで人の手を
+   通らないので、SSH 先で画面から登録する手が兼ねていた確認の代わりにする。方針の承認と一緒に聞いてよい (答え待ちの印は SKILL.md の 1.)
+4. 良いと言われたら、そのマシンに clone する (`ghq get` は clone があれば何もしない)。`<machine>` は environment と同じマシンの
+   hc の machine (`hc machine ls`。無ければ clone をユーザーに頼む):
+
+   ```text
+   hc exec --on <machine> --timeout 300 --env <gh の資格情報の組>… -- ghq get <owner>/<repo>
+   hc exec --on <machine> -- ghq list -p -e <owner>/<repo>           clone の絶対パスを出す
+   ```
+
+   - gh の資格情報の組 (`GIT_CONFIG_*` の env。1 つずつ `--env` で渡す) は、pjp-hc-hub の 2. の「`hc exec`・`hc run --on` で打つ git」
+     のとおり。`hc exec` の既定の時間切れは 60 秒なので、clone には `--timeout` を延ばす
+   <!-- @host: onePassword -->
+   - SSH の中継を使うハブ (op-reason の SSH の理由の hook がある) では、hook が ssh の見える git (`git clone`・`git fetch` など。
+     相手が HTTPS でも、`hc exec` に包んでも) を、理由 (`OPREASON_SSH_REASON`) を付けるまで止める。`ghq get` は hook の見る
+     コマンドに無いので止まらない。止められたら、何のために・どこへを 1 文の理由にして頭に付けて打ち直す (付け方は `op-reason --skill`)
+   <!-- @end -->
+5. 登録して、答えの repo の `id` を控える (2. の一覧でも引ける):
+
+   ```text
+   orca repo add --environment <environment> --path <4. の絶対パス> --json
+   ```
+
+#### マシンを pair する
+
+- pair したサーバーの無いマシンは、ユーザーに Orca の画面で、そのマシンの SSH 先を Orca のサーバー (managed Orca server) にして
+  もらう。手元の Orca が SSH でそのマシンの `~/.orca-remote/` に Orca のサーバー (orcad) を置いて pair し、environment ができる
+  (dotfiles でそのマシンに Orca を入れる要は無い)
+- pairing code (`orca environment add --pairing-code`) でも pair できるが、code は資格情報 (持つ人は、そのサーバーの Orca を手元から
+  操れる)。会話に貼らせず、コマンドラインにも書かない。pair した後は、保存した environment の名前で指す
+
+### 控え: SSH 先
+
+pair したサーバーを使えない・ユーザーが SSH 先を選んだときの道。
+
+- `orca host list --json` の kind `ssh` の行 (SSH の target) の名前か `ssh:<target-id>` を `--host` に渡し、`--project <projectId か
+  名前>` と組んで立てる (`--repo` と `--host` は組めない。CLI が断る)
+- SSH 先に無い repo は、「pair したサーバー」の 4. と同じく clone してから、ユーザーに Orca の画面でそのフォルダを project にして
+  もらう (画面の手が確認を兼ねるので、その 3. の問いは要らない)。CLI の `orca project setup-clone`・`setup-existing-folder` は SSH 先を断る (SSH の接続は desktop の画面が
+  持つ)。ハブからは登録しない
 
 ## 2. 依頼文を書く
 
 依頼文は scratchpad に書く (pjp-hc-child の依頼文と同じ中身: 背景・やること・進め方・しないこと・終わったら)。Orca の子への足し分:
 
-- 報告の宛先: このハブの端末の handle (`pjp hub hello` の「Orca の worktree」の行の `この端末 term_…`。env の `ORCA_TERMINAL_HANDLE`)
-- 報告の仕方: 「終わった・止まった・PR を出したら、報告を scratchpad のファイルに書き、
-  `orca orchestration send --to <handle> --type status --subject '<ID>: <要旨>' --body-file <ファイル> --json` で送る。ユーザーに
-  決めてもらうことが出たら `--type question` で送ってターンを終え、届いた答え (Orca がこの端末に知らせを打つ) に従う」
+- 報告の仕方: 「立てた直後に、ハブがこの端末へ dispatch の mail (件名 `<英字>: 報告の宛先`) を送る。Orca が知らせを打つので
+  `orca orchestration check --json` で読み、その message の id に `orca orchestration reply --id <id> --body-file <ファイル> --json` で
+  返す (ファイルは scratchpad に書く)。終わった・止まった・PR を出したときも同じ id に reply する。ユーザーに決めてもらうことが
+  出たら、質問と選択肢を reply で送ってターンを終え、届いた答え (Orca がこの端末に知らせを打つ) に従う」。子からハブの handle への
+  `orca orchestration send` は、pair したサーバーの子からは届かない (4.)
 - 子も自分の worktree の名前と状態を Orca の画面に出す (`orca worktree set --worktree active --display-name …`・`--comment …`)
 - 子に `pjp child`・`pjp mark` を打たせない (子の端末にも `HC_TERMINAL_ID` が無い)
 
@@ -30,29 +75,49 @@ Orca のハブの会話 (pjp-orca-hub) が、repo を変える作業を Orca の
 
 ```text
 orca worktree create --name <短い名前> --repo id:<repoId> --parent-worktree active --agent claude --prompt '<依頼文>' --json
+orca worktree create --environment <environment> --name <短い名前> --repo id:<repoId> --parent-environment local --parent-worktree identity:<この会話の identity> --agent claude --prompt '<依頼文>' --json
 orca worktree create --name <短い名前> --project <project> --host <host> --parent-worktree active --agent claude --prompt '<依頼文>' --json
 ```
 
-- `--parent-worktree active` で、子の worktree をこの会話の worktree の子にする (Orca のサイドバーで親の下に並ぶ)
+- 1 行目はこのマシン、2 行目は pair したサーバー、3 行目は SSH 先 (控え)。`--parent-worktree` で、子の worktree をこの会話の worktree の
+  子にする (Orca のサイドバーで親の下に並ぶ)
+- pair したサーバーの子の親は、`--parent-environment local` と、この会話の worktree の identity (`orca worktree current --json` の
+  `result.worktree.identity.key`。`wt2:local:<instanceId>` の形) で指す。`worktree:<repoId>::<path>` の形は `LINEAGE_PARENT_NOT_FOUND`
+  で断られる。答えに `crossStoreLineage` (親はこの会話の worktree) が付けば、親子が付いた
 - `--prompt` が子の最初の発言になる。このマシンの子には、依頼文のファイルを読ませる 1 行 (`'<依頼文の絶対パス> を読んで、その
-  とおりに進める'`) を渡す。SSH 先の子は、そのファイルを読めないので依頼文の中身を渡す (PowerShell 7.3 以降では
+  とおりに進める'`) を渡す。pair したサーバーと SSH 先の子は、そのファイルを読めないので依頼文の中身を渡す (PowerShell 7.3 以降では
   `--prompt (Get-Content -Raw -LiteralPath '<依頼文>')`)
 - effort は `--model <model の id> --effort <low|medium|high|xhigh|max>` で渡す (`--effort` は `--model` と組む。決め方は
   pjp-hc-hub の 3.)
 - 答えの `result.worktree.id` (子の worktree) と、`result.launch.outcome.handle` (子の agent の handle。古い Orca は
-  `result.agentTerminalHandle`) を控える。`result.launch.prompt.outcome` が `journaled` か `handed-to-terminal` なら依頼文が届いた
+  `result.agentTerminalHandle`) を控える。`result.launch.prompt.outcome` が `journaled` か `handed-to-terminal` なら依頼文が届いた。
+  pair したサーバーの子の handle は、そのサーバーの Orca のもの (4. の `--environment`)
+- pair したサーバーの Orca は、子の worktree を作る前に、その clone で origin の base の branch を fetch する (子は origin の最新に
+  載る。clone の checkout は古いまま)
 - 落ちたら打ち直さない (二重に立つ)。答えの文 (`--retry-launch`・`--retry-request` の案内) のとおりにする
+- 立てたらすぐ、報告の宛先の dispatch を送る。本文には、報告・問い・PR を出した知らせをこの mail の id に reply で返すよう書く。
+  pair したサーバーの子には `--on <environment>` を足す:
+
+  ```text
+  orca orchestration send --to <子の handle> --type dispatch --subject '<英字>: 報告の宛先' --body-file <ファイル> --json
+  ```
 
 ## 4. 見る・問いに答える
 
-- 子の報告と問いは Orca の mail で届く。Orca がこの会話の入力に知らせ (`orca orchestration check …` を打つよう書いた文) を打つので、
-  そのコマンドで読む。読んだ mail は既読になり、次の check には出ない
-- 問い (`--type question`) には、答えを scratchpad のファイルに書いて `orca orchestration reply --id <message_id> --body-file <ファイル> --json`
-  で返す。ユーザーに聞くことなら、ユーザーに聞いてから返す
+- 子の報告と問いは、dispatch の id への reply として届く (同じ id に何度 reply しても届く)。Orca がこの会話の入力に知らせ
+  (`orca orchestration check …` を打つよう書いた文) を打つので、`orca orchestration check --json` で読む。読んだ mail は既読になり、
+  次の check には出ない。pair したサーバーの子の mail の `from` は `<子の handle> on <マシン>`
+- pair したサーバーの子がハブの handle へ `orca orchestration send` を打つと、`terminal_not_found` で届かない (向こうの Orca はハブの
+  handle を知らない)。reply は、flag なしで送り元のサーバーへ戻る
+- 問いには、答えを scratchpad のファイルに書いて `orca orchestration reply --id <message_id> --body-file <ファイル> --json` で返す
+  (pair したサーバーの子にも flag なしで届く)。ユーザーに聞くことなら、ユーザーに聞いてから返す
 - 子に頼み足す・merge の後の手を頼むときは `orca orchestration send --to <子の handle> --type dispatch --subject '<要旨>' --body-file <ファイル> --json`
+  (pair したサーバーの子には `--on <environment>` を足す)
 - 進み具合は `orca worktree ps --json` (worktree ごとの agent の、最後に頼まれたことと最後に言ったこと) で見る。画面を見るなら
   `orca terminal read --terminal <子の handle> --screen --json`。子が止まるまで待つなら
   `orca terminal wait --terminal <子の handle> --for tui-idle --timeout-ms <ミリ秒> --json` (いつも `--timeout-ms` を付ける)
+- pair したサーバーの子は、どれにも `--environment <environment>` を付ける。付けないと `worktree ps` には出ず (答えの
+  `hostScope.omittedHostSelectors` にそのサーバーが出る)、`terminal` は `terminal_handle_stale` で断られる
 - 子の画面に文を打って (`orca terminal send`) 指示しない。指示と答えは mail で送る
 - SSH 先の子は、Orca の SSH のつなぎ方によっては mail を読めない (Orca の古い SSH relay は、Task を受けた端末だけが check できる)。
   そのときは、子の問いにユーザーが子の画面で答える
@@ -63,5 +128,6 @@ orca worktree create --name <短い名前> --project <project> --host <host> --p
   ユーザーが手元でするものはユーザーに伝える
 - 子の worktree は消さない (SKILL.md の 5.)。済んだら、Orca の画面でユーザーが消す
 
-ここの子の立て方 (`worktree create` の子に報告を mail で送らせる形) は、Orca v1.4.304 の CLI のソースから決めた。Windows の Orca と
-SSH 先で 1 度ずつ通して確かめたら、ずれをここに書き足す。
+pair したサーバーの形 (1.〜4.) は、2026-12-13 に Windows の Orca (1.4.288) のハブから pair した Linux の Orca (1.4.286) に子を 1 つ立てて
+確かめた (`repo add --environment`・`worktree create` の親子・dispatch と reply・子からの send が届かないこと・`--environment` で見る手)。
+このマシンの子と SSH 先の子の形は、Orca v1.4.304 の CLI のソースから決めたまま。通して確かめたら、ずれをここに書き足す。

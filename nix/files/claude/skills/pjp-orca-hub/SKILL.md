@@ -21,7 +21,8 @@ SKILL.md を、次の読み替えで読む: `~/h` → `~/o`、herdr-app の work
 (`~/orca/workspaces/o/…`)、`pjp child new` の子 → Orca の子 worktree、「この端末」の行 → 「Orca の worktree」の行、panel → 返答の文。
 
 Orca の CLI は `orca` (Orca が端末の PATH の頭に置く)。Windows では `orca` (`orca.exe`) と打ち、`orca.cmd` は使わない (`orca.cmd` は
-`orchestration send`・`reply` を断る)。答えを読むコマンドには `--json` を付ける。ここの形は Orca v1.4.304 の CLI のソースで確かめた。
+`orchestration send`・`reply` を断る)。答えを読むコマンドには `--json` を付ける。ここの形は Orca v1.4.304 の CLI のソースで確かめた
+(pair したサーバーの子の手は、打って確かめた。`references/children.md` の末尾)。
 Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestration` で読める。
 
 ## 1. 会話の始め
@@ -63,9 +64,12 @@ pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo �
 `bundle`)。違いは子の立て方で、立てる・見る・問いに答える・merge の後の手を頼む手順は `references/children.md` を読む。
 
 - 子は `pjp child new` では立てない (Orca の会話には `HC_TERMINAL_ID` が無いので止まる)。Orca の子 worktree で立てる
-  (`orca worktree create … --parent-worktree active --agent claude`)。子の worktree は Orca のサイドバーでこの会話の下に並ぶ
-- 子は報告と問いを Orca の mail (`orca orchestration send`) でこの端末へ送る。届くと Orca がこの会話の入力に知らせを打つので、
-  `orca orchestration check` で読み、問いには `orca orchestration reply` で答える
+  (`orca worktree create … --agent claude`)。別のマシンの子は pair したサーバー (Orca の environment) に立てる (SSH 先は控え)。
+  子の worktree は Orca のサイドバーでこの会話の下に並ぶ
+- pair したサーバーに無い repo は、ユーザーに 1 回聞いてから clone して Orca に登録する (登録から子の起動まで人の手を通らないため)
+- 立てたらすぐ子へ dispatch の mail を送り、子は報告と問いをその id への reply (`orca orchestration reply`) で返す (pair した
+  サーバーの子からの `orca orchestration send` は届かない)。届くと Orca がこの会話の入力に知らせを打つので、`orca orchestration check`
+  で読み、問いには reply で答える
 - 子を立てることは、方針の承認のときに一緒に了解を取る
 
 ## 4. 会話の終わり
