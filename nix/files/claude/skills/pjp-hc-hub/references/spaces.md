@@ -334,7 +334,8 @@ tr -d '\r' <"$new/mod.json" >win/herdr-app/upstream/spaces/mod.json
   pjp-spaces の `mod.json` (title だけ違う) にも写す
 - 元は同梱の `mods/spaces` (0.1.19 からの main が Spaces を描く `sheet-side` の `spaces.js` ではない)。0.1.19 からの main はこの元を使わないが、
   元は自分の layout から使える mod として同梱に残る (0.1.20 の同梱の `AGENTS.md`)。同梱から元が外れたら、元と差し替え方を決め直す。同梱の main の
-  spaces を指す block の形が変わったら (`sheet-side` の部分の名前など)、runner の手順 `herdr-app-pjp-spaces` の差し替え (`point_spaces`) も直す
+  spaces を指す block の形が変わると、runner の手順 `herdr-app-pjp-spaces` は pjp-main を前のままにして ⚠ で知らせる (dotfiles の `win/README.md`
+  の「herdr-app の印 (pjp-spaces)」)。そのときも差し替え方を決め直す
 - 元のソースは公開の `herdrdev/herdr-app` の tag `v<版>` の `defaults/mods/spaces/` にもある (LF。Windows の home の写しは CRLF)。上の手順の
   Windows の写しの代わりに、tag の中身を元にしてよい
 - 元の一覧の `on_size_change` (表示中の space を見せ直す) は、pjp-spaces では mod の root に移してある (「行の形」)。元のその辺りが
