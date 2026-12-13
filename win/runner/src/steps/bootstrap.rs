@@ -833,6 +833,26 @@ mod tests {
         );
     }
 
+    /// runner が `-Upgrade` を待つ長さは、ps1 の UAC の確認の期限 (`$script:UpgradeUacSeconds`) に、期限の間際に押した installer を落として
+    /// 入れる間 (10 分) を足した長さより短くない (短いと、待つのをやめた後に installer が裏で走り、後の手順の git と重なりうる)
+    #[test]
+    fn upgrade_wait_outlasts_the_uac_deadline() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = ps1_code(&std::fs::read_to_string(repo.join(SCRIPT)).unwrap());
+        let deadline: u64 = text
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("$script:UpgradeUacSeconds = ")
+                    .and_then(|v| v.trim().parse().ok())
+            })
+            .expect("Install-Bootstrap.ps1 に $script:UpgradeUacSeconds = <秒> の行が無い");
+        assert!(
+            UPGRADE_SECS >= deadline + 600,
+            "UPGRADE_SECS ({UPGRADE_SECS}) < 期限 ({deadline}) + 600"
+        );
+    }
+
     /// runner が読む字は、Install-Bootstrap.ps1 のコメントでない行にある (字を変えたら両方を直す)。見出し (「<題> : 」) と古い clone の印
     /// (「(<文>)」) は ps1 が組むので、組む元の字を見る
     #[test]

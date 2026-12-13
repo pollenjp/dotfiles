@@ -568,8 +568,8 @@ function Get-WingetPinAddArguments {
 $script:UpgradeToolNames = @('git', 'gh')
 
 # -Upgrade の UAC の確認の期限 (秒。-Upgrade を始めてから)。過ぎたら次の道具では聞かず、昇格した側も期限を過ぎてから押されたら winget を打たない
-# (Get-ElevatedWingetScript の -NotAfter)。Windows の runner が -Upgrade を待つ長さ (1800 秒) から、installer を落として入れる間を引いても
-# 収まる長さにする。延ばすときは runner の待つ長さも延ばす (期限の内に押した installer を、runner が待つのをやめた後に走らせないため)
+# (Get-ElevatedWingetScript の -NotAfter)。Windows の runner が -Upgrade を待つ長さは、これに installer を落として入れる間を足した長さより短く
+# できない (期限の内に押した installer を、runner が待つのをやめた後に走らせないため。runner の試験がこの行を読んで確かめる)
 $script:UpgradeUacSeconds = 900
 
 # 入っている版と固定した版を [version] で比べる (older = 入っている版が古い・same・newer・unknown = どちらかが読めない)。Git の .windows.1 は
