@@ -17,7 +17,7 @@ PowerShell の `Install-*`。
 
 | ファイル | 置き先 (Windows) | 中身 |
 | --- | --- | --- |
-| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
+| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する。`-Upgrade` は、入っている Git for Windows (と `-Gh`・`-Private` では GitHub CLI) が固定した版より古ければ上げる (runner の手順 `bootstrap` が流す) ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` にし、`Ctrl+W` を端末へ渡す。worktree の移動を `Alt+↑↓` にする。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
@@ -174,7 +174,7 @@ dotfiles apply
 | --- | --- |
 | 0 | 直すことが無い (古い clone の ⚠ は知らせるだけで、0 のまま) |
 | 3 | 入っていない・無いものだけ (引数なしで流せば揃う。締めの行は「入っていない・無いものがある → 引数なしで流すと揃える」) |
-| 1 | ほかに直すことがある (表の ⚠ の行を見る)。足りない・ずれているもの (pin・Build Tools の部品・rustup の設定と既定の host・gh のログイン) は引数なしで流せば直り (締めの行は「足りないもの・ずれているものがある → 引数なしで流すと直す」)、bootstrap では直らない差は ※ の手順で直す。Ctrl+C で止めた・揃えきれなかったときも |
+| 1 | ほかに直すことがある (表の ⚠ の行を見る)。足りない・ずれているもの (pin・Build Tools の部品・rustup の設定と既定の host・gh のログイン) は引数なしで流せば直り (締めの行は「足りないもの・ずれているものがある → 引数なしで流すと直す」)、固定した版より古い Git for Windows・GitHub CLI は `-Upgrade` で上がり (締めの行は「固定した版より古いものがある → -Upgrade で上げる」。`dotfiles apply` が流す)、bootstrap では直らない差は ※ の手順で直す。Ctrl+C で止めた・揃えきれなかったときも |
 | 2 | winget が無い (Microsoft Store の「アプリ インストーラー」を入れる)・思わぬ例外 |
 
 - 道具を入れるときの UAC で「はい」を押さない・installer の窓を閉じると、その道具は入らず「インストーラーが取り消された」と出て、
@@ -273,7 +273,10 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
 6. 揃え終えたら (終了コード 0。初めから揃っていたときも)、次に打つコマンドを出す ([bootstrap の後に打つ](#bootstrap-の後に打つ))。`-Check` では
    出さない (runner の手順 bootstrap が毎回 `-Check` を流すので)
 
-- 入っている道具の版が固定した版と違っても揃えない (⚠ と、手で揃える手順の ※ を出す。下の「版のずれを手で揃える」)
+- 引数なし (と `-Gh`・`-Rust`・`-Private`) では、入っている道具の版が固定した版と違っても揃えない。Git for Windows と GitHub CLI が固定した版より
+  古ければ、`-Upgrade` で上げるものとして ⚠ と ※ を出す (runner の `dotfiles apply` の手順 `bootstrap` が `-Upgrade` を流す。下の
+  「古い Git と gh を上げる (-Upgrade)」)。新しい版 (下げない) と、Build Tools・rustup の版のずれは、⚠ と手で揃える手順の ※ を出す (下の
+  「版のずれを手で揃える」)
 - 見るのは固定した版の置き場所だけ。別の形で入っているもの (user の scope の Git・zip の gh・Visual Studio の Community や 2026) があっても、
   固定した版を並べて入れる。どちらが使われるかは PATH の順や rustc の探し方で決まるので、気になれば別の形のものを外す。PowerShell 7 だけは
   入れ方を問わず認め、版も比べない (下の「PowerShell 7 (入れ方を問わず認める)」)
@@ -366,12 +369,55 @@ MSIX は使う人ごとに登録され、実体は `C:\Program Files\WindowsApps
   Windows PowerShell (5.1) で打つ
 - `$PSHOME` (WindowsApps の下) には書けない。dotfiles が使う `$PROFILE` (CurrentUserCurrentHost) はドキュメントの下なので影響しない
 
+### 古い Git と gh を上げる (-Upgrade)
+
+入っている Git for Windows (と `-Gh`・`-Private` で入れた GitHub CLI) が固定した版より古いときは、runner の `dotfiles apply` の手順 `bootstrap` が
+`Install-Bootstrap.ps1 -Upgrade` (ホストの形に合わせて `-Gh`・`-Private` も付ける) を流して上げる。固定した版を上げた PR が merge された後は、
+Windows で `dotfiles --self-update apply` を流し、UAC の確認で「はい」を押すと揃う (経緯は dotfiles-private の ADR 161
+(`docs/adr/161_win_runner_git_gh_upgrade_*`))。
+
+- `-Check` は、古い Git・gh の行を ⚠ で「→ 上げる (-Upgrade。…)」と出し、締めの行に「→ -Upgrade で上げる」を足す (終了コードは 1)。`dotfiles check`・
+  `dotfiles apply --dry-run` は apply で上げると出すだけで、上げない。ほかの差もあれば、今までどおり引数なしで bootstrap を流す行も出す
+- 上げるのは、入っている版が固定した版より古いときだけ。新しい版は下げない (`-Check` は ⚠ と、下げる手の ※ を出す)。入っていないものは入れない
+  (入れるのは引数なしの bootstrap)。PowerShell 7・Build Tools・rustup は上げない (下の「版のずれを手で揃える」)
+- 上げる前に、道具の入れ先 (`C:\Program Files\Git`・`C:\Program Files\GitHub CLI`) の下の exe から動いているプロセス (Git Bash・`git`・`gh`・
+  `ssh-agent` など) を探し、あればその道具は上げずに、PID・名前・パスを並べる。runner を Git Bash の中から流したときは、その bash にも印を付け、
+  PowerShell の窓で流し直すよう ※ で出す。閉じてから `dotfiles apply --steps bootstrap` を流し直す
+- 道具ごとに、System32 の Windows PowerShell を UAC で昇格させて `winget upgrade --id <ID> --exact --version <版> --include-pinned` を打つ
+  (UAC の確認は道具ごとに 1 回。runner は先に、UAC の確認が出ると出す)。Git には `--custom /SKIPIFINUSE=1` を足す: Git の installer は、入れ先の
+  ファイルを使うプロセスがあれば、何も変えずに終わる (昇格した側から見るので、runner から見えない別のユーザーや昇格したプロセスも見る)。gh は
+  MSI (`--installer-type wix`) を名指しする。昇格した側の窓は隠すので、winget の出力は終わってからまとめて出す
+- UAC の確認で「はい」を押さなかった・出せなかった (SSH の会話など)・昇格した側のアカウントに winget が無いときは、残りの道具では試さずに ⚠ で
+  止まり、ほかの手順は続ける。SSH の会話の中 (`SSH_CONNECTION`・`SSH_CLIENT` がある) の runner は、`-Upgrade` を流さずに知らせる
+- UAC の確認には期限がある: `-Upgrade` を始めてから 15 分を過ぎたら、次の道具では UAC の確認を出さない。昇格した側も、期限を過ぎてから「はい」を
+  押されたら winget を打たずに終わる (待つのをやめた後に押されて、installer が裏で走り、後の手順や別の道具の git と重ならないように)。そのときは
+  ⚠ (UAC の確認を待ちきれなかった) を出す。流し直して、出たらすぐ「はい」を押す
+- pin は外さない (`--include-pinned` で越える。[winget の pin](#winget-の-pin))。上げた後に読み直し、上げる前にあった pin が無くなっていれば
+  足し直す (前から無かった pin は足さない。足すのは引数なしの bootstrap)
+- 上げた後に版を読み直し、固定した版になっていなければ ⚠ を出す (winget が 0 で終わっても版が変わらないのは、Git の installer が使われている
+  ファイルを見て止めたとき)。使われていて入れ替えられなかったファイルが再起動を待っていれば (winget の `0x8A150109`・入れ先の下の
+  `PendingFileRenameOperations`。版を読み直す前の exe が入れ替えを待っていて、版が古いままのときも)、Windows を再起動するよう ⚠ で出す
+- runner は `-Upgrade` を 1800 秒まで待つ (UAC の確認の期限 15 分に、期限の間際に押した installer を落として入れる間を足した長さ)。時間切れで
+  止めるのは runner の起こした PowerShell だけで、期限の内に「はい」を押した winget は裏で続く。デスクトップに UAC の確認が残っていれば、閉じてから
+  流し直す (期限を過ぎていれば、押しても何もしない)
+- 引数なしの bootstrap で、残ったのが古い Git・gh だけのときは、終了コードは 1 のまま、次に打つコマンド (`dotfiles apply` の起こし方) も出す
+  (手順 `bootstrap` が上げる)
+- 手で流すときは、普通の (管理者でない) PowerShell で (`-Private` はそのホストの形に合わせる。既定の形は付けない):
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\ghq\github.com\pollenjp\dotfiles\win\bootstrap\Install-Bootstrap.ps1 -Upgrade -Private
+  ```
+
+  終了コードは 0 = どれも上げた・上げるものが無い、1 = 上げられなかった・再起動を待つものがある、2 = winget が無い・思わぬ例外。管理者の
+  PowerShell と x64 でない CPU では何も変えない (bootstrap と同じ)。`-Check` と一緒に渡すと `-Check` になる (何も変えない)
+
 ### 版のずれを手で揃える
 
 固定した版を上げた PR が merge された後、入っている Windows では `-Check` が版のずれを ⚠ で出す (runner の `dotfiles check` も、bootstrap の
-手順の行で同じずれを出す)。揃えるのは Rust の runner だが、今の runner は見せるだけで揃える手順はまだ無いので、それまでは手で
-揃える。bootstrap が足した pin があるので、版を名指しした upgrade には `--include-pinned` を付ける (付けないと pin に止められ、終了コード
-`0x8A150068` で落ちる。[winget の pin](#winget-の-pin)):
+手順の行で同じずれを出す)。古い Git for Windows と GitHub CLI は runner が上げる ([古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))。
+runner が上げられないとき (使っているプロセスを閉じられない・UAC の確認を通せない PC) と、Build Tools・rustup は手で揃える。bootstrap が足した
+pin があるので、版を名指しした upgrade には `--include-pinned` を付ける (付けないと pin に止められ、終了コード `0x8A150068` で落ちる。
+[winget の pin](#winget-の-pin)):
 
 ```powershell
 winget upgrade --id Git.Git --exact --version <版> --include-pinned
@@ -404,7 +450,8 @@ winget upgrade --id Rustlang.Rustup --exact --version <版> --include-pinned --c
   「PowerShell 7 の MSIX の限り」の MSI のコマンドの版も) を新しい版にし、
   `Install-Bootstrap.Tests.ps1` を流して PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)。Build Tools はワークロードと
   部品の ID (`Workload.VCTools`・`VC.Tools.x86.x64`・`Windows11SDK.26100`) が残っているか、rustup は `--default-host`・
-  `--default-toolchain none` と自己更新の止めが効くかも見る
+  `--default-toolchain none` と自己更新の止めが効くかも見る。merge の後、入っている Windows の Git・gh は、`dotfiles --self-update apply` で
+  runner が上げる ([古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))
 - 見送るとき: `bootstrap/skipped-versions/<名前>.txt` に「版 理由」を 1 行足して commit する
 
 ### Install-Bootstrap.ps1 を書くときの注意
@@ -800,7 +847,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -870,7 +917,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 
 | order | id | すること | on/off | runner |
 | --- | --- | --- | --- | --- |
-| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る |
+| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。ただし、固定した版より古い Git for Windows・GitHub CLI は、apply で `-Upgrade` を流して上げる (道具ごとに UAC の確認が出る。使っているプロセスがあれば上げない。SSH の会話では上げない。[古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
@@ -950,6 +997,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
 | 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
+| 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -2133,7 +2181,8 @@ spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.
 herdr-app の home に置き、同梱の layout `main` を写した自分の layout `pjp-main` の sidebar の spaces を pjp-spaces に替える。Windows にしか無い手順で、
 `dotfiles apply` が流す (on/off はハブの手順 `hc-hub` と同じ `herdrHub`。`windowsHerdr` だけのホストには置かない。
 `herdr-app-mods` はこの mod を配らない)。経緯は dotfiles-private の ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)。claude-skills から dotfiles に
-移した経緯は ADR 124 (`docs/adr/124_*`)。
+移した経緯は ADR 124 (`docs/adr/124_*`)。herdr-app 0.1.19 からの同梱の main (sidebar を mod `sheet-side` が描く) に合わせた差し替えは ADR 162
+(`docs/adr/162_win_herdr_app_sheet_side_spaces_*`)。
 
 ```powershell
 dotfiles check --steps herdr-app-pjp-spaces             # 差を見る (何も書かない)
@@ -2144,7 +2193,7 @@ dotfiles apply --steps herdr-app-pjp-spaces             # 置く。初めて置�
 | 置くもの | 置き先 (herdr-app の home の下) | 置き方 |
 | --- | --- | --- |
 | dotfiles の `herdr-app/mods/pjp-spaces/` (`main.js`・`marks.js`・`mod.json`) | `mods\pjp-spaces\` | `herdr-app-mods` と同じ記録つきのコピー (記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json`。前の runner が claude-skills の clone から置いたものも、同じ記録で引き継ぐ) |
-| 同梱の `layouts\main.json` の、spaces を指す block (`content.mod` が `spaces`) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの (`pjp-convo-tree` も置けていれば、一番左に会話の木のタブを足して既定で開く。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
+| 同梱の `layouts\main.json` の、spaces を指す block (herdr-app 0.1.18 までは `content.mod` が `spaces`、0.1.19 からは `content.mod` が `sheet-side` で `props.part` が `spaces`。後者は `props.part` を外す) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの (`pjp-convo-tree` も置けていれば、一番左に会話の木のタブを足して既定で開く。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
 
 - **初めて置く apply は、表示する layout を main から pjp-main に替える** (`layout.clone` は写した layout へ表示を替える)。sidebar の幅などの clicks
   (`layouts\.state\`) は herdr-app が clone で写すので、main で広げた幅のまま。表示を替えるのはこの 1 回だけ。表示が main でない (ほかの layout を
@@ -2154,17 +2203,29 @@ dotfiles apply --steps herdr-app-pjp-spaces             # 置く。初めて置�
 - herdr-app を上げて main が変わったら、`dotfiles check` が pjp-main の行に変わった node を出す (⚠。例「同梱の main から作り直す。変わった node:
   sidebar・status」)。`dotfiles apply` が今の main に同じ差し替えをした形へ書き直す (clone し直さない。`cloned_from` と clicks は残る)。main が変えた
   欄は、herdr-app の決まり (ファイルを直した欄はファイルが clicks に勝つ) で新しい値になる
+- herdr-app を上げる apply (手順 `herdr-app`) の中では、動いている app は前の版のままで、`layouts\main.json` も前の版の同梱のまま (herdr-app は
+  起動のたびに同梱の main を書き戻す)。新しい版は app を開き直したときに main を書くので、pjp-main が新しい main に合うのは、開き直した後の
+  `dotfiles apply` (`--steps herdr-app-pjp-spaces` で絞れる) から。それまでは前の形の pjp-main のまま動く (前の形が指す同梱の mod `workspace-chrome`・
+  `agents`・`tabs`・`pane`・`workspace-status` は、0.1.19 からも自分の layout から使える mod として同梱に残る。0.1.20 の同梱の `AGENTS.md`)
+- runner が替えるのは spaces の block と `sidebar-lists` (タブ) だけで、pjp-main のほかの所は main のまま。0.1.19 からの main では、sidebar の上の行
+  (`sidebar-top`。検索と sidebar のボタン)・下の行 (`sidebar-footer`。machine と Settings)・Agents のタブ (`sheet-side` の agents の部分)・タブの帯
+  (`sheet-tabs`)・ペインの見出し (`sheet-pane`) が新しい見た目になり、status の行は無くなる。Settings › Look の選択 (Pane gaps・Sidebar button・
+  Space marks・Helpers。main の `options`) も pjp-main に写り、選んだ値は `settings.json` の `layouts.pjp-main` に残る。Space marks を読むのは
+  `sheet-side` の Spaces だけなので、pjp-spaces の行は前と同じ avatar (色の四角に頭の字か絵文字) のまま
 - pjp-main.json を手で直すと、次の apply は書き直さずに ⚠ で知らせる。残すなら別の名前の layout に写して使い
   (`herdr-app do layout.clone --name pjp-main --as <名前> | Out-String`)、main から作り直すなら `dotfiles apply --steps herdr-app-pjp-spaces --force`。spaces を
   pjp-spaces に替えると今の形になるもの (人が `layout.clone` で main を写し直した・中身は同じで保存し直した) は、⚠ にせずに引き取って書き直す
 - 書かなかった実行で、herdr-app が layout を読めなかった理由のファイル (`layouts\pjp-main.error`、pjp-main を表示しているときは home の `layout.error`)
   があれば、pjp-main の行に ※ でその 1 行目を添える。`herdr-app status | Out-String` でも見られる
-- 同梱の main に spaces を指す block が無くなったら (herdr-app の形が変わった)、pjp-main は前のままにして ⚠ で知らせる。pjp-spaces と合わせて
-  差し替え方を決め直す
+- 同梱の main に spaces を指す block (上の表の 2 つの形のどちらか) が無くなったら (herdr-app の形が変わった)、pjp-main は前のままにして ⚠ で
+  知らせる。pjp-spaces と合わせて差し替え方を決め直す
 - 同梱の mod `spaces` が変わったとき (herdr-app を上げた) は、dotfiles の pjp-spaces へ差を取り込む。写した元の同梱の spaces は
   `herdr-app/upstream/spaces/` に元のまま置いてあり (pjp-spaces の頭に写した元の herdr-app の版がある)、新しい同梱の spaces との 3-way で取り込む
   (手順は skill `pjp-hc-hub` の `references/spaces.md`)。印の計算と描き方の試験は `herdr-app/pjp-spaces.test.mjs` (`node --test`。CI の workflow
   `pjp-spaces` が流す)。取り込んだ版は、clone を進めて `dotfiles apply` で届く
+- 0.1.19 から、同梱の main は Spaces を `sheet-side` (`props.part` が `spaces`) で描き、同梱の `spaces` を使わない。`spaces` は自分の layout から
+  使える mod として同梱に残っているので、pjp-spaces は今までどおり同梱の `spaces` を元にする (`sheet-side` の Spaces の描き方は取り込まない。前と同じ
+  見た目で出すため)。同梱から `spaces` が外れたら、元を決め直す
 - 前の runner (claude-skills の clone から置いていた) が置いたものは、記録 (置き先のパスと sha256) ごと引き継ぐ: 置き先の中身が今の元と同じなら記録
   だけ、記録どおりの前の写しは上書きし、手で直したものは衝突で ⚠ (`--force` で上書き)。claude-skills の片付けの PR まで claude-skills にも写しが
   あるが、置くのはこの手順だけ (claude-skills の写しは置かない)
@@ -2212,21 +2273,25 @@ dotfiles apply --steps herdr-app-mods,herdr-app-pjp-spaces   # mod を置き、p
 
 pjp-main の `sidebar-lists` (同梱の main では spaces と agents を縦に並べる column) を、herdr-app の layout の `stack` (子を 1 つだけ出し、上端に
 header の mod を置く) にする。子 (spaces・agents の block) はそのままで、`pjp-convo-tree` が置けていれば、頭に会話の木の block (id は `convo`。
-大きさなどの欄は spaces の block を写す) を足して `active` にする:
+大きさなどの欄は spaces の block を写す) を足して `active` にする。main の `sidebar-lists` のほかの欄 (0.1.19 からの `divider` など) は残す (stack は
+子の間の線を描かない):
 
 ```json
 { "id": "sidebar-lists", "type": "stack", "active": "convo",
   "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
   "children": [ { "id": "convo", "…": "…", "content": { "mod": "pjp-convo-tree" } },
-                { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } }, { "id": "agents", "…": "…", "content": { "mod": "agents" } } ] }
+                { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } },
+                { "id": "agents", "…": "…", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] }
 ```
+
+(Agents の子は main のまま。0.1.18 までの main では `{ "mod": "agents" }`。)
 
 - タブを押すと `layout.select {stack: "sidebar-lists", child}` で出す子を替える。選んだ子は herdr-app が clicks (`layouts\.state\pjp-main.json`) に
   残し、herdr-app を上げ直しても残る。runner はファイルの `active` をいつも同じ値 (会話の木があれば `convo`、無ければ `spaces`) にし (main の子の
   並びが替わっても)、clicks に触らない。herdr-app はファイルの `active` が前と同じなら clicks の選んだ子を残すので、main が変わって pjp-main を
   書き直しても、選んだタブはそのまま
 - 会話の木を足す apply (と外す apply) ではファイルの `active` が替わるので、herdr-app は clicks の選んだ子を捨て、前に Spaces・Agents を選んでいた
-  人も会話の木から始まる (herdr-app 0.1.16 の `src/layout_sync.rs` の `forget_edited`)。その後に選んだタブは残る
+  人も会話の木から始まる (herdr-app の `src/layout_sync.rs` の `forget_edited`。0.1.16 で確かめ、0.1.20 でも同じ)。その後に選んだタブは残る
 - 会話の木を足すのは、タブにするときで、herdr-app の home に `mods\pjp-convo-tree\` が置けている (`main.js` があり、`mod.json` の `place` が
   `none`) ときだけ。置けていなければ Spaces と Agents の 2 つのまま、pjp-main の行に ※ でわけを添える。前に作った pjp-main (2 つのタブ) も、記録
   どおりなら次の apply で足す (`増えた node: convo`)。pjp-main を手で直していて書き直せないときに mod が無くなると、子は無い mod を指したままに
@@ -2242,7 +2307,7 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   まま ⚠ で知らせる。タブにする所を決め直す
 - 今どちらが出ているかは layout から読むので、ほかの手 (コマンドの `layout.select`・clicks の復元) で替わっても描き直しで追いつく。blocked の
   数も agent の状態が変わるたびに描き直る (timer は回さない)。sidebar を 160px 未満 (rail) に細めると、タブは小さなアイコンだけになり、数の印は
-  点になる (数は hover で出る。rail から広げるのは brand の行の sidebar のボタン)。タブが 3 つのときは、折りたたんだ sidebar (44px) に収まるよう、
+  点になる (数は hover で出る。rail から広げるのは sidebar の上の行 (0.1.19 からは `sheet-side` の top、0.1.18 までは brand) の sidebar のボタン)。タブが 3 つのときは、折りたたんだ sidebar (44px) に収まるよう、
   rail のタブを一辺 13px (アイコン 10px) にする
 - キーでも切り替えられる: `Ctrl+Alt+←` で 1 つ左、`Ctrl+Alt+→` で 1 つ右のタブ (端で回らない)。keys.json の section `layout:pjp-main` が
   `pjp-sidebar-tabs.prev`・`.next` を mod に渡し、mod がタブを押したときと同じ `layout.select {stack: "sidebar-lists", child}` を打つ (runner の
@@ -2251,8 +2316,9 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   stack 不在時) は既存の `space.prev` / `space.next`・`agent.prev` / `agent.next` を実行する。pjp-main を出している間、これらのキーは端末のプログラムに
   届かない。`Ctrl+Shift+B` でサイドバー自体を完全に非表示にしている間は、この mod も非表示になるため上下移動の 4 キーは発火しない (rail 最小化時は動く)
 - Agents のタブを出していない間は、`pjp-sidebar-tabs` が agents の一覧の順 (`agent.next`・`agent.prev` が辿る順。prefix の小窓の `Shift+O`) を
-  代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の agents は描くときにだけ順を渡すため。並べ方は同梱の agents の既定 (ピン留め →
-  blocked → done → working → idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
+  代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の Agents の一覧 (0.1.19 からは `sheet-side` の agents の部分、0.1.18 までは
+  mod `agents`。どちらも同じ並べ方) は描くときにだけ順を渡すため。並べ方は同梱の Agents の一覧の既定 (ピン留め → blocked → done → working →
+  idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
 - 置いた後は `herdr-app status | Out-String` で errors が無いか、mod は `herdr-app check <mod のフォルダ>` ([herdr-app の mod](#herdr-app-の-mod)
   の見方) で確かめ、`herdr-app shot <png> | Out-Null` で見た目を見る
 - やめるときは、dotfiles の `herdr-app/mods/pjp-sidebar-tabs/` を外す PR を出す (merge の後の apply で、`herdr-app-mods` が置き先のファイルを消し、
@@ -2722,7 +2788,8 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 | 入っているものへの `winget install --version <版>` | 止められる (upgrade の道に移る。install は `--include-pinned` を受け付けない) |
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
-- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
+- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale と、bootstrap の `-Upgrade` の Git for Windows・GitHub CLI。
+  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
@@ -3483,7 +3550,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる)) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
-固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.18・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
+固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.20・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
 core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持ち、Windows へは manifest が `herdr-releases.json` として
 `Install-HerdrApp.ps1` の隣に配る。Linux のホストの herdr-core (home-manager) も同じ版で入る ([後述](#server-側の-herdr-core-hc))。公開から 7 日たった
 版を、PR で上げる。
@@ -3631,11 +3698,12 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
      そのキーを衝突として ⚠ で残す。細かい section (`terminal` など) に dotfiles のキーと同じキーが増えたときは、端末に focus がある間は
      dotfiles のキーが効かなくなるので、PR の本文に書いて扱いを決める
    - 足さないと決めたキーと、Windows で効くキーが無かったことは、PR の本文に書く
-4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app は windows-x86_64、core は linux-aarch64・linux-x86_64・windows-x86_64 の 3 つと
-   generation) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
+4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
+   generation も。app の Linux の 2 つは Linux の herdr-app (`nix/pkgs/herdr-app`) が読む) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
-   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test` (Linux の build と `hc --version`。
+   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test ./nix#checks.x86_64-linux.herdr-app-test`
+   (Linux の build と `hc --version`・`herdr-app --version`。
    gitViaGh の包みのほうは、hc が login の環境を取り込むときの名前 `HC_LOGIN_CAPTURE` が本物の binary にあるかも見る。
    [`nix/README.md`「hc の core の env と hc の子の PATH」](../nix/README.md#hc-の-core-の-env-と-hc-の子の-path)) を流して PR を出す (CI の `version` の
    job が、書いた版の成果物と manifest が合うかを target ごとに確かめる)
@@ -3644,7 +3712,9 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    上がる。Linux のホストでは、`~/dotfiles/setup --self-update --update` (home-manager の switch) が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。
    machine としてつなぐホストは続けて上げる (版が混ざると、つなぐときに写し直しを聞かれる)。3 で keys.json に足したキーは、
    同じ `dotfiles apply` の手順 `herdr-app-keys` が書き足す ([herdr-app のキー](#herdr-app-のキー))
-6. `-Check` が「揃っている」になり、app が起動することを確かめる
+6. `-Check` が「揃っている」になり、app が起動することを確かめる。ハブのホスト (`herdrHub`) では、app を開き直した後にもう一度 `dotfiles apply`
+   (`--steps herdr-app-pjp-spaces` で絞れる) を流す。新しい版が開くときに書き戻す同梱の main に合わせて、pjp-main を作り直す
+   ([herdr-app の印 (pjp-spaces)](#herdr-app-の印-pjp-spaces))
 
 見送るとき (1・2 で上げないと決めたとき): `nix/pkgs/herdr-core/skipped-versions.txt` に「app か core・版・理由」を 1 行足して commit する
 (`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版では `version` の job も runner の知らせも黙り、もっと新しい版が
@@ -6065,9 +6135,9 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 - 固定した版は新しく入れるときの版。入れた後は Orca が自分で上げる (Orca の Settings の Updates。既定の「Check」は裏で新しい版を確かめて
   知らせ、押すと上げる)。そのため、入っている版の方が固定した版より新しいのがふつうで、runner はそれを揃っている扱いにして下げない
   (dotfiles-private の ADR 153 (`docs/adr/153_win_orca_winget_*`))
-- dotfiles の版の猶予 (公開から 7 日) に合わせるため、入れたら Orca の Settings → Updates の「Update delay」を `7 days` にする (手作業。
-  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない (テレメトリはユーザー環境変数で切る。
-  [後述](#orca-のテレメトリ))
+- dotfiles の版の猶予 (公開から 7 日) に合わせるため、Orca の Settings → Updates の「Update delay」を `7 days` にする (Orca は公開から指定の
+  日数がたつまで新しい版を出さない)。runner の手順 `orca-update-delay` が、Orca が閉じているときに Orca の profile の SQLite に書く
+  ([後述](#orca-の-update-delay))。テレメトリはユーザー環境変数で切る ([後述](#orca-のテレメトリ))
 
 ### Orca を入れる
 
@@ -6124,6 +6194,53 @@ Orca の Settings →「プライバシーとテレメトリ」→「匿名の�
 | --- | --- |
 | `dotfiles check --steps orca-settings` | 2 つの変数の今の値を出す。何も書かない |
 | `dotfiles apply --steps orca-settings` | `1` でない変数を `1` にする (書いたら Orca を起こし直す) |
+
+### Orca の Update delay
+
+Orca の Settings → Updates の「Update delay」(公開からこの日数がたつまで、Orca が新しい版を出さない) を、dotfiles の版の猶予と同じ 7 日にする。
+runner の手順 `orca-update-delay` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、Orca が閉じているときに
+Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/160_win_orca_update_delay_*`))。日数は runner の定数
+(`src/steps/pin_updates/mod.rs` の `GRACE_DAYS`。[固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)の猶予) から引く。
+
+値の置き場所は Orca 1.4.286〜1.4.307 のソース (`stablyai/orca`) で確かめた:
+
+- `%APPDATA%\orca\orca-profile-index.json` の `activeProfileId` の profile の `%APPDATA%\orca\profiles\<profile>\profile-state.db` (SQLite。WAL) の、
+  表 `profile_state_documents` の `domain = 'settings'` の行の `payload` (settings 全体の JSON の 1 行) の、最上位の key `updateDelayDays` (数)。
+  無ければ 0 (遅らせない)。Orca は行を `content_hash` (payload の sha256) で確かめ、書くたびに行と `profile_state_meta` の `revision` を 1 つ進める
+- 外から設定する公式の口は無い (動いている Orca の RPC `settings.update` は `updateDelayDays` を受けず、CLI にも設定のコマンドが無い)。
+  手順は、Orca の CLI が Orca の止まっているときに settings を書く `orca agent hooks on|off` と同じ手順で書く
+
+手順がすること:
+
+- Orca が動いている間は書かない。動いている Orca (画面の本体と、画面なしで動く orcad) は `%APPDATA%\orca\.profile-state-access\participants` に
+  印を置くので、印の pid が生きていて、そのプロセスの名前が `orca` で始まれば、⚠ と `[段 2: 画面]` の ※ で、Orca を終えて (× で閉じてもタスクトレイに
+  残るので、トレイのアイコンからも終える) から流し直すよう出す。ホスト名・OS の違う印・読めない印・ほかの `maintenance` の印があるときも書かない。
+  印の pid が Orca でないプロセスに使い回されていれば (落ちた Orca の印が残り、再起動の後に pid が重なった)、その印は数えない
+- 2 つ目の確かめとして、Orca の CLI (`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe`) の `orca status --json` も見る。Orca が動いている
+  (`app.running`・`runtime.reachable`) と答えたときと、確かめられなかったときは書かない (CLI が無ければ見ない)
+- 書くときは、Orca の CLI と同じく `.profile-state-access\maintenance` に runner の pid の印を置いてから、もう一度読み、db を写し、Orca と同じ形
+  (`BEGIN IMMEDIATE` の中で revision と hash を確かめ、settings の行と revision を書く) で書き、印を消す。印を置いている間 (読み直しから書き終える
+  まで。PowerShell を 2 回起こすので十数秒) に起こした Orca は、「Orca could not start」の窓 (Profile state is in use) を出して終えるので、
+  起こし直す。runner が途中で落ちて印が残ったら、次の `dotfiles apply --steps orca-update-delay` が片付ける (印に、Orca が読み飛ばすこの手順の
+  目印と runner が作られた時刻を書いておき、pid が無い・使い回されたと見分ける)。pid が無ければ、次に起こした Orca も片付ける。check と dry-run は
+  残った印を知らせるだけで消さない
+- 書く前の db (と、あれば `-wal`) を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\<UTC の時刻>-<pid>\` に写す (新しい方から 5 回分)。
+  戻すときは、Orca を終えてから、写しの `profile-state.db` (`-wal` があればそれも) を profile のディレクトリへ写し戻し、profile のディレクトリの
+  `profile-state.db-wal`・`profile-state.db-shm` のうち写しに無いものを消す
+- 書き換えるのは `updateDelayDays` の値の字だけで、ほかのバイトは変えない (無ければ末尾に足す。Orca の画面で選んだときと同じ)。値が既に 7 なら書かない
+- 確かめた形と違う (表の形の版が 3 でない・列が違う・profile id が違う・hash が合わない・key が数でない・`profile-state.db.authority` が無い など)
+  ときは書かず、⚠ と、Orca の画面で `7 days` を選ぶ ※ を出す。Orca がまだ profile を作っていない (一度も起こしていない・settings がテレメトリの
+  値だけ) ときも書かず、Orca を一度起こして終えてから流し直すよう ※ で出す
+- SQLite は Windows に入っている `winsqlite3.dll` を PowerShell から呼ぶ (crate を足さない)。check と dry-run は読むだけで、Orca が閉じている
+  ときは `immutable` で開いて、profile のディレクトリにファイルを作らない
+- 新しく入れた PC では、手順 `orca-hub` が登録のために Orca を起こすので、その apply ではこの手順が ⚠ になる。Orca を終えてから
+  `dotfiles apply --steps orca-update-delay` を流し直す
+- やめるときは、ホストの値で `windowsOrca` を off にしても値は残る (runner は戻さない)。on のまま画面で選び直しても、次の apply で 7 日に戻す
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-update-delay` | 今の値を出す (書くものがあれば、Orca が動いているか)。前に落ちた runner の印が残っていれば知らせる。何も書かない |
+| `dotfiles apply --steps orca-update-delay` | 前に落ちた runner の印があれば片付け、Orca が閉じていれば、db を写してから 7 日にする |
 
 ### Orca のハブ (~/o)
 

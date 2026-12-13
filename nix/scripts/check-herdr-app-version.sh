@@ -7,18 +7,18 @@
 #   check-herdr-app-version.sh --json [--dates] [<releases.json> [<skipped-versions.txt>]]
 #   check-herdr-app-version.sh --json --offline [<releases.json> [<skipped-versions.txt>]]
 #
-# 固定した版と sha256 は nix/pkgs/herdr-core/releases.json (書くのはそこ 1 か所だけ)。app の版と windows-x86_64 の sha256、
-# core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持つ。Windows の
+# 固定した版と sha256 は nix/pkgs/herdr-core/releases.json (書くのはそこ 1 か所だけ)。app の版と、core の版・generation と、どちらも
+# linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持つ。Windows の
 # win/herdr-app/Install-HerdrApp.ps1 は、その版を入れ、app と core の自己更新の取得元 (HERDR_RELEASES_URL) を、その版だけを
-# 載せた手元のフィードに向ける (win/README.md の「herdr-app」)。Linux の home-manager は、同じ版の core を入れる
-# (nix/pkgs/herdr-core。nix/README.md の「herdr-core (hc) を Nix で入れる」)。
+# 載せた手元のフィードに向ける (win/README.md の「herdr-app」)。Linux の home-manager は、同じ版の core と app を入れる
+# (nix/pkgs/herdr-core・nix/pkgs/herdr-app。nix/README.md の「herdr-core (hc) を Nix で入れる」「herdr-app (Linux) を Nix で入れる」)。
 #
 # GitHub Actions の herdr-app-installers (.github/workflows/herdr-app-installers.yml) が週 1 回と PR で流し、落ちることで
 # 知らせる。手元でも打てる (gh のログインが要る)。
 #
 # ## 確かめること
 #
-# 1. 固定した版の成果物 (releases.herdr.dev の app/<版>/herdr-app-windows-x86_64.tar.gz と、core/<版>/ の
+# 1. 固定した版の成果物 (releases.herdr.dev の app/<版>/herdr-app-<target>.tar.gz (3 つ) と、core/<版>/ の
 #    herdr-core-windows-x86_64.zip・herdr-core-linux-x86_64.tar.gz・herdr-core-linux-aarch64.tar.gz) を落とし直し、sha256 が
 #    固定した値と同じか。公開の後で取得元の成果物が差し替えられると、ここで気づく (exit 1)
 # 2. 固定した版の manifest (app/<版>/manifest.json・core/<版>/manifest.json) の target ごとの sha256 が固定した値と同じか、
@@ -77,7 +77,7 @@ grace_days=${CHECK_HERDR_APP_GRACE_DAYS:-7}
 now=${CHECK_HERDR_APP_NOW:-$(date +%s)}
 releases='https://releases.herdr.dev'
 # 部品ごとの target (releases.json の sha256 の名前。公式の manifest の targets の名前と同じ)
-app_targets=(windows-x86_64)
+app_targets=(linux-aarch64 linux-x86_64 windows-x86_64)
 core_targets=(linux-aarch64 linux-x86_64 windows-x86_64)
 
 script_dir=$(
@@ -259,21 +259,25 @@ if ((offline)); then
   exit 0
 fi
 
+app_pins=''
+for target in "${app_targets[@]}"; do
+  app_pins+="${app_pins:+・}${target} ${pinned_sha["app:${target}"]:0:12}…"
+done
 core_pins=''
 for target in "${core_targets[@]}"; do
   core_pins+="${core_pins:+・}${target} ${pinned_sha["core:${target}"]:0:12}…"
 done
 if ((! json)); then
-  echo "固定した版: app ${app_version} (sha256 ${pinned_sha["app:windows-x86_64"]:0:12}…)・core ${core_version} (generation ${core_generation}。sha256 ${core_pins})"
+  echo "固定した版: app ${app_version} (sha256 ${app_pins})・core ${core_version} (generation ${core_generation}。sha256 ${core_pins})"
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/check-herdr-app-version.XXXXXX")
 trap 'rm -rf "${tmp}"' EXIT
 
-# 版つきの成果物の URL。$1: app か core、$2: 版、$3: target (core の Windows は zip、Linux は tar.gz)
+# 版つきの成果物の URL。$1: app か core、$2: 版、$3: target (app はどれも tar.gz、core の Windows は zip、Linux は tar.gz)
 artifact_url() {
   case $1:$3 in
-    app:*) echo "${releases}/app/$2/herdr-app-windows-x86_64.tar.gz" ;;
+    app:*) echo "${releases}/app/$2/herdr-app-$3.tar.gz" ;;
     core:windows-x86_64) echo "${releases}/core/$2/herdr-core-windows-x86_64.zip" ;;
     *) echo "${releases}/core/$2/herdr-core-$3.tar.gz" ;;
   esac

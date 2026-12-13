@@ -43,6 +43,7 @@
 #   dotfiles.herdr.enable                        やめた (旧 herdr の TUI。書いても何もせず、消すよう警告する)
 #   dotfiles.herdr.hub.enable                    集約ハブ (Windows の herdr-app のハブ。表の herdrHub) を使うか。Linux では何もしない (既定は all だけ on)
 #   dotfiles.herdrCore.enable                    herdr-core (hc) を入れるか (既定は all だけ on。Linux。herdr-app が SSH でつなぐ machine の側に要る)
+#   dotfiles.herdrApp.enable                     herdr-app (desktop app) の Linux 版を入れるか (既定は all だけ on。Linux で herdrCore.enable も true のとき)
 #   dotfiles.linger.enable                       systemd の linger を setup が有効にするか (既定は herdrCore.enable と同じ。ログアウトしても user の service を止めない)
 #   dotfiles.osCaBundle.enable                   自前の証明書の束を持つツールを、環境変数で OS の信頼ストアに寄せるか (Linux。minimum の道具。既定 true)
 #   dotfiles.osCaBundle.requestsCaBundle.enable  そのうち REQUESTS_CA_BUNDLE も入れるか
@@ -964,6 +965,28 @@ in
 
       minimum のホストで入れるなら、そのホストの modules (dotfiles-private に登録したファイルか、ローカル flake の tmp) で true にする
       (all のホストで外すなら false)。
+    '';
+  };
+
+  options.dotfiles.herdrApp.enable = lib.mkOption {
+    type = lib.types.bool;
+    default =
+      config.dotfiles.group == "all"
+      && pkgs.stdenv.hostPlatform.isLinux
+      && config.dotfiles.herdrCore.enable;
+    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.herdrCore.enable'';
+    example = true;
+    description = ''
+      herdr-app (herdr の desktop app) の Linux 版を入れるか (home/modules/herdr-app.nix・pkgs/herdr-app)。Linux のホストだけで、
+      既定はグループで決まる (all なら Linux で `herdrCore.enable` も true のとき on、minimum なら off)。効くのは `herdrCore.enable` も
+      true のマシンだけ (app の terminal は手元の herdr-core が持つ)。
+
+      公式の Linux 版を、Windows の herdr-app と同じ版で入れる (版と sha256 は nix/pkgs/herdr-core/releases.json の app)。
+      `herdr-app` を home.packages に入れ、アプリの一覧 (`Herdr`) とアイコンも置く。app の自己更新の取得元 (`HERDR_RELEASES_URL`) は、
+      包みが固定した版だけを載せたフィードにする (固定した版より先へ上がらない)。GPU の driver は NixOS の /run/opengl-driver から読むので、
+      NixOS の desktop のホストで使う (nix/README.md の「herdr-app (Linux) を Nix で入れる」)。
+
+      minimum のホストで入れるなら、そのホストの modules (dotfiles-private に登録したファイルか、ローカル flake の tmp) で true にする。
     '';
   };
 

@@ -10,8 +10,8 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 19 |
-| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 19 / 19 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 20 |
+| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 20 / 20 |
 
 `minimum` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -43,6 +43,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Claude Code 一式 | `claude.enable` | off | on |  |
 | herdr-core (hc) | `herdrCore.enable` | off | on | Linux (macOS でない) |
 | systemd の linger (ログアウトしても user の service を止めない) | `linger.enable` | off | on | 既定は `herdrCore.enable` に従う・Linux (macOS でない) |
+| herdr-app (desktop app) | `herdrApp.enable` | off | on | Linux (macOS でない)・`herdrCore.enable` |
 | cursor-agent | `cursorAgent.enable` | off | on |  |
 | T3 Code (t3 と t3code.service) | `t3Code.enable` | off | on | Linux (macOS でない)・`claude.enable` |
 | private な skill (agent-skills-private の clone) | `privateSkills.enable` | off | on |  |
@@ -119,6 +120,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Claude Code 一式 | off | **on** | on | on |
 | herdr-core (hc) | off | off | on | on |
 | systemd の linger (ログアウトしても user の service を止めない) | off | off | on | on |
+| herdr-app (desktop app) | off | off | on | on |
 | cursor-agent | off | off | on | on |
 | T3 Code (t3 と t3code.service) | off | off | on | on |
 | private な skill (agent-skills-private の clone) | off | off | on | on |

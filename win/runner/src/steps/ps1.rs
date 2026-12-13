@@ -2029,7 +2029,7 @@ mod tests {
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::process::RunResult;
-    use crate::testutil::{FakeSys, TempDir};
+    use crate::testutil::{FakeSys, TempDir, ps1_code};
     use std::path::Path;
 
     fn spec(id: &str) -> &'static Ps1Spec {
@@ -2692,38 +2692,6 @@ mod tests {
                 o[0].notes
             );
         }
-    }
-
-    /// ps1 の字からコメント (`<# … #>` の塊と、`#` で始まる行) を除く。突き合わせを、コメントに写した文言で通さないため
-    fn ps1_code(text: &str) -> String {
-        let mut out = String::new();
-        let mut in_block = false;
-        for line in text.lines() {
-            let t = line.trim_start_matches('\u{feff}').trim_start();
-            if in_block {
-                in_block = !t.contains("#>");
-                continue;
-            }
-            if t.starts_with("<#") {
-                in_block = !t.contains("#>");
-                continue;
-            }
-            if t.starts_with('#') {
-                continue;
-            }
-            out.push_str(line);
-            out.push('\n');
-        }
-        out
-    }
-
-    #[test]
-    fn ps1_code_drops_comments() {
-        let text = "\u{feff}<#\n.SYNOPSIS\n→ Install-X で揃える\n#>\nparam()\n  # → Install-X で入れる\n'⚠️ → Install-X で揃える ⚠️'\n<# 1 行 #>\nx # 行末\n";
-        assert_eq!(
-            ps1_code(text),
-            "param()\n'⚠️ → Install-X で揃える ⚠️'\nx # 行末\n"
-        );
     }
 
     /// 入口の ps1 の表の `<key> = '<値>'` の値 (winget の portable の道具の表の Name・Command)。無ければ止める

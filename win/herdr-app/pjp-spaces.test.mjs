@@ -998,3 +998,24 @@ test("同梱の spaces と同じ名前で glyph・tone を出す", () => {
   assert.equal(mod.glyph("working"), "·");
   assert.equal(mod.tone({ unknown: "#u" }, "idle"), "#u");
 });
+
+test("名前が絵文字で始まる space は avatar にその絵文字を丸ごと出し (2 行の行の 1 行目も)、絵文字を除いた名前と同じ branch・repo は git に出さない (元 0.1.18 の spaceAvatar・gitTail)", () => {
+  const w = {
+    spaces: [{ ...space("spe", "👍🏽 spike"), folder: "/e" }, { ...space("spf", "🇯🇵 api"), folder: "/f" }, { ...space("spg", "plain"), folder: "/g" }],
+    terminals: [term("t1m", { space: "spe", role: "hub" })],
+    panes: [],
+  };
+  const root = draw(w, {
+    prepare: (view) => {
+      view.git[JSON.stringify([null, "/e"])] = { name: "h", branch: "spike", ahead: 0, behind: 0, repo: JSON.stringify([null, "/h/.git"]), linked: false };
+      view.git[JSON.stringify([null, "/f"])] = { name: "api", branch: "main", ahead: 0, behind: 0, repo: JSON.stringify([null, "/api/.git"]), linked: false };
+      view.git[JSON.stringify([null, "/g"])] = { name: "g", branch: "x", ahead: 0, behind: 0, repo: JSON.stringify([null, "/g/.git"]), linked: false };
+    },
+  });
+  // 2 行の行 (会話の端末がいる): 1 行目の avatar も肌の色まで含めた絵文字。branch spike は絵文字を除いた名前と同じなので出さず、repo h だけ
+  assert.deepEqual(texts(findId(root, "space-spe")), ["👍🏽", "👍🏽 spike", "t1m", "h"]);
+  // 1 行の行: avatar に旗 (2 字で 1 つの絵文字) を丸ごと。repo api は絵文字を除いた名前と同じ、branch main は出さない
+  assert.deepEqual(texts(findId(root, "space-spf")), ["🇯🇵", "🇯🇵 api"]);
+  // 絵文字で始まらない名前は、今までどおり頭の字の大文字
+  assert.deepEqual(texts(findId(root, "space-spg")), ["P", "plain", "g · x"]);
+});

@@ -53,6 +53,7 @@ mod op_reason_ps1;
 pub mod orca_cli_path;
 pub mod orca_hub;
 pub mod orca_settings;
+pub mod orca_update_delay;
 pub mod pending;
 pub mod pin_updates;
 pub mod pjp;
@@ -338,6 +339,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-11-orca-hub-design.md・2026-12-12-orca-cli-path-and-hub-register-design.md)
         Box::new(orca_hub::OrcaHub),
+        // Orca の Update delay を dotfiles の版の猶予にする (Orca が閉じているときだけ Orca の profile の SQLite を書く。Windows にしか無い
+        // 手順。dotfiles-private の docs/adr/160_win_orca_update_delay_*)
+        Box::new(orca_update_delay::OrcaUpdateDelay),
     ];
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
@@ -467,6 +471,7 @@ mod tests {
                 (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),
+                (98, "orca-update-delay"),
                 (98, "t3-code-settings"),
                 (99, "agent-selector"),
                 (99, "cc-pages"),

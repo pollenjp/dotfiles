@@ -11,7 +11,8 @@ winget の StablyAI.Orca は nullsoft (NSIS) の installer (electron-builder の
 --scope は付けずに --silent で流す。管理者の権限は要らず、UAC の確認は出ない。
 
 固定した版は、新しく入れるときの版。入れた後は Orca が自分で上げる (Settings の Updates。既定の「Check」は新しい版を知らせ、押すと上げる)。
-dotfiles の 7 日の猶予に合わせるため、Orca の Settings の「Update delay」を 7 days にする (win/README.md の「Orca」。dotfiles-private の ADR 153)。
+dotfiles の 7 日の猶予に合わせる Orca の Settings の「Update delay」(7 days) は、runner の手順 orca-update-delay が Orca の閉じているときに書く
+(win/README.md の「Orca の Update delay」。dotfiles-private の ADR 160)。
 
 runner (手順 orca。ホストの値の [tools] windowsOrca = true のマシンだけ) は入っていないときだけ -IfMissing で入れ、上げはしない。
 入っている版の方が固定した版より新しくても下げず、揃っている扱いにする (固定した版は、新しく入れるときの版)。

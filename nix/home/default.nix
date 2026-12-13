@@ -34,6 +34,7 @@
     ./modules/cursor-agent.nix
     ./modules/ntn.nix
     ./modules/herdr-core.nix
+    ./modules/herdr-app.nix
     ./modules/t3-code.nix
   ];
 
