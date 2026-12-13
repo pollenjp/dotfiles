@@ -1,0 +1,70 @@
+{
+  "about": "Claude Code の launcher が、起こす前に .claude.json へ初めての画面を済ませた印 (hasCompletedOnboarding) を入れるときの、入力と結果の見本。Linux (bash) と Windows (Rust) の実装は、どちらもこの見本どおりに振る舞う (同じ結果・同じバイト列)。before は起こす前の .claude.json の中身 (null は無い)。result は created (印だけの JSON を作る)・updated (印を true にし、ほかのキーと順を残す)・done (印が true なので書かない)・skipped (触らずに知らせる) のどれか。after は created・updated の後の中身 (2 字下げと末尾の改行)。done と skipped は before のまま。note は skipped の知らせに入る字。",
+  "cases": [
+    {
+      "name": "ファイルが無い",
+      "before": null,
+      "result": "created",
+      "after": "{\n  \"hasCompletedOnboarding\": true\n}\n"
+    },
+    {
+      "name": "印が無い",
+      "before": "{\"userID\":\"u1\",\"projects\":{\"/w\":{\"allowedTools\":[],\"hasTrustDialogAccepted\":false}},\"numStartups\":3}",
+      "result": "updated",
+      "after": "{\n  \"userID\": \"u1\",\n  \"projects\": {\n    \"/w\": {\n      \"allowedTools\": [],\n      \"hasTrustDialogAccepted\": false\n    }\n  },\n  \"numStartups\": 3,\n  \"hasCompletedOnboarding\": true\n}\n"
+    },
+    {
+      "name": "印が false",
+      "before": "{\"a\":1,\"hasCompletedOnboarding\":false,\"b\":{}}",
+      "result": "updated",
+      "after": "{\n  \"a\": 1,\n  \"hasCompletedOnboarding\": true,\n  \"b\": {}\n}\n"
+    },
+    {
+      "name": "印が文字列の true",
+      "before": "{\"hasCompletedOnboarding\":\"true\"}",
+      "result": "updated",
+      "after": "{\n  \"hasCompletedOnboarding\": true\n}\n"
+    },
+    {
+      "name": "頭に BOM",
+      "before": "\ufeff{\"a\":\"日本語\"}",
+      "result": "updated",
+      "after": "{\n  \"a\": \"日本語\",\n  \"hasCompletedOnboarding\": true\n}\n"
+    },
+    {
+      "name": "印が true",
+      "before": "{\"hasCompletedOnboarding\":true,\"x\":{\"y\":1}}",
+      "result": "done"
+    },
+    {
+      "name": "壊れた JSON",
+      "before": "{\"a\":",
+      "result": "skipped",
+      "note": "JSON の object として読めない"
+    },
+    {
+      "name": "object でない",
+      "before": "[1]",
+      "result": "skipped",
+      "note": "JSON の object として読めない"
+    },
+    {
+      "name": "空のファイル",
+      "before": "",
+      "result": "skipped",
+      "note": "JSON の object として読めない"
+    },
+    {
+      "name": "値が 2 つ",
+      "before": "{}{}",
+      "result": "skipped",
+      "note": "JSON の object として読めない"
+    },
+    {
+      "name": "対の無いサロゲート",
+      "before": "{\"a\":\"\\ud800\"}",
+      "result": "skipped",
+      "note": "JSON の object として読めない"
+    }
+  ]
+}
