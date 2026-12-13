@@ -4752,6 +4752,31 @@ Windows の Claude Code (herdr-app のハブなど) では、Windows の runner 
 bash / fish のどちらからも、シェルを通さない起動元（hc exec など）からも呼べる（`claude` が PATH に無ければ
 `mise which claude` で探す）。既定の personal・work はどのマシンにもある（package の中の link。ホストの宣言で token のアカウントにできる）。
 
+#### 初めての画面を省く (hasCompletedOnboarding)
+
+launcher（`claude-<名前>`）と素の claude の wrapper は、claude を起こす前に、そのアカウントの `.claude.json` に初めての画面
+（色の選択・注意書き）を済ませた印 `hasCompletedOnboarding` を入れる。`.claude.json` はアカウント × マシンごとの実体で、印が無いと、
+そのアカウントをそのマシンで初めて起こしたときに、共有の `settings.json` に `theme` があっても色の選択から聞かれて止まる
+（hc の子を新しいマシンで立てたときなど）。
+
+| 起こし方 | 印を入れるか | `.claude.json` の場所 |
+| --- | --- | --- |
+| token のアカウントの `claude-<名前>` | 入れる | `~/.claude-<名前>/.claude.json` |
+| subscription の `claude-<名前>` | `/login` の資格情報（`.credentials.json`）があるときだけ | 同じ |
+| 素の claude の wrapper（宣言 `dotfiles.claude.tokens.default` のあるホスト）で token で起こす | 入れる | `~/.claude.json`（`~/.claude/` の中ではない） |
+| `CLAUDE_CONFIG_DIR` を付けた素の claude（T3 Code・bootstrap など）・wrapper の無いホストの素の claude | 入れない（launcher を通らない） | ― |
+
+- 印が `true` なら何も書かない（起こすたびに読むだけ）。無ければ印だけの JSON を作り、あれば印を `true` にしてほかのキーと順を残す。
+  `lastOnboardingVersion` は入れない（印だけで色の選択と注意書きは出ない。Claude Code 2.1.346 で確かめた）
+- ログインしていない subscription のアカウントには入れない。印はオンボーディングのログインの段も飛ばし、案内のログインが出ずに
+  「Not logged in · run /login」の入力欄に落ちるため（今までどおり、色の選択とログインを案内させる）。macOS のログインは Keychain にあって
+  見えないので、macOS の subscription のアカウントにも入れない
+- 動いている会話も `.claude.json` を書き直すので、同じ dir の一時ファイルに書いてから入れ替える。入れ替える直前に元が変わっていれば
+  入れ替えずに読み直す。JSON の object として読めない・リンク・ファイルでない・書けないときは触らず、1 行知らせて起こす（起動は止めない）
+- フォルダの信頼の確認（`Accessing workspace` の画面）は印と別で、フォルダごと・アカウントごとに出る（この印では省かない）
+- Windows の launcher（`claude-<名前>.exe`）も同じ振る舞い（`win/README.md` の「[claude-personal・claude-work](../win/README.md#claude-personalclaude-work)」）。
+  Linux と Windows の実装は、同じ見本 `nix/tests/fixtures/claude-onboarding/cases.json` どおりに振る舞う（どちらの試験もこの見本で確かめる）
+
 #### アカウントを足す (claude-account)
 
 既定の personal・work のほかのアカウント（別のアカウント・臨時の token のアカウント）は、`claude-account` で足す・消す。
@@ -4827,7 +4852,7 @@ claude-account help token [token1]             # token をこのマシンとほ�
 | `skills/` | 実体の dir。`~/.claude/skills/` の中の **symlink と、実体でも `pjp-*` のもの**を同名のリンクで写す |
 | `agents/`・`commands/`・`rules/` | 実体の dir。`~/.claude/<種類>/` の中身を同名のリンクで写す（`synced` を除く。`rules/` の rule はリンクのリンクになるが、2 段の symlink の rule も `paths` 付きで読まれる） |
 | `plugins/` | 実体。`settings.json` の `enabledPlugins` のうち未導入のものを入れる（版は上げない） |
-| `.credentials.json`・`.claude.json` など | 実体。`/login` と起動のときに Claude Code が作る |
+| `.credentials.json`・`.claude.json` など | 実体。`/login` と起動のときに Claude Code が作る（`.claude.json` には、launcher が起こす前に初めての画面を済ませた印を入れることがある。[前述](#初めての画面を省く-hascompletedonboarding)） |
 
 - `hooks/` と `statusline-command.sh` は置かない。`settings.json` が `~/.claude/…` の
   絶対パスで登録しているので、それだけで効く
@@ -4887,7 +4912,7 @@ cp -Rpn ~/.claude-work/projects/. ~/.claude/projects/ && rm -rf ~/.claude-work/p
 - **bootstrap より先に起動しない。** コマンドは `settings.json` がリンクになっていなければ
   止まって手順を案内する。Claude Code に空の dir を作らせないため
 - アカウントごとに分かれるもの: `.claude.json`（リポジトリごとの「信頼する」の確認・
-  MCP サーバーの設定）、↑ キーの入力履歴（`history.jsonl`）、巻き戻し（`file-history/`）、
+  MCP サーバーの設定・初めての画面を済ませた印）、↑ キーの入力履歴（`history.jsonl`）、巻き戻し（`file-history/`）、
   `plugins/`（容量は dir の数だけ要る）、`skills/synced/`
 - 薄い dir の中で作ったもの（`/agents` で作った agent、`~/.claude-<名前>/skills/` に置いた
   試作）はその dir にしか無い。どれでも使いたいものは `~/.claude` 側に置く（skill は `pjp-*`）
