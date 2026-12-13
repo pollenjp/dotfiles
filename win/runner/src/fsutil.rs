@@ -24,6 +24,18 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 /// `path` に書く。置き先と同じディレクトリの一時ファイル (`<名前>.dotfiles-tmp.<pid>.<n>`) に書いてから rename する (途中で落ちても
 /// 壊れたファイルを残さない)。親のディレクトリが無ければ作る。
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = write_temp_beside(path, bytes)?;
+    let result = std::fs::rename(&tmp, path);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// `path` と同じディレクトリの一時ファイル (`<名前>.dotfiles-tmp.<pid>.<n>`) に `bytes` を書いて閉じ (sync してから)、そのパスを返す。
+/// 置き先へ入れ替える (rename・hard link) のと、使わなかった一時ファイルを消すのは呼ぶ側。書けなければ一時ファイルを消して誤りを返す。
+/// 親のディレクトリが無ければ作る。
+pub fn write_temp_beside(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let dir = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "親のディレクトリが無い")
     })?;
@@ -40,14 +52,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
+        f.sync_all()
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    match result {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
     }
-    result
 }
 
 /// UTC の年・月・日・時・分・秒 (1970-01-01 からの日数を暦の年月日にする。Howard Hinnant の civil_from_days)。

@@ -15,6 +15,9 @@
 //! - (Unix) 宣言 (claude-tokens.json) のある既定のアカウント claude-personal は、token のファイルが無ければ 1 と宣言の忠告、あれば claude に
 //!   CLAUDE_CODE_OAUTH_TOKEN が届く。宣言の無い claude-work には token のファイルがあっても届かない。claude-account list も personal を token、
 //!   work を subscription と出す
+//! - (Unix) 起こす前に、初めての画面を済ませた印 (hasCompletedOnboarding) を `.claude.json` に入れる (claude が起きたときには入っている)。
+//!   token のアカウントは入れ、/login の資格情報 (.credentials.json) の無い subscription のアカウントには入れない。資格情報があれば、ほかのキーを
+//!   残して入れる。JSON として読めなければ触らずに 1 行知らせて起こす。token が無くて起こさないときは書かない
 
 mod common;
 
@@ -318,4 +321,68 @@ fn token_account_passes_the_token() {
     std::fs::write(&op, "#!/bin/sh\nexit 75\n").unwrap();
     let (code, out, err) = w.run_as("token1", &[]);
     assert_eq!((code, out.as_str()), (75, ""), "{err}");
+}
+
+/// 起こす前に、初めての画面を済ませた印 (hasCompletedOnboarding) を `.claude.json` に入れる (偽の claude は起きたときの中身を出す)。
+/// token のアカウントは入れ、/login の資格情報の無い subscription のアカウントには入れない (オンボーディングのログインの段を飛ばさない)。
+/// 資格情報があれば入れる。JSON として読めなければ触らずに知らせ、そのまま起こす。token が無くて起こさないときは書かない
+#[cfg(unix)]
+#[test]
+fn seeds_the_onboarding_flag_before_claude() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    prepare_account(&w, "token1");
+    prepare_account(&w, "work");
+    // PATH は fakebin だけなので、shell の組み込みだけで中身を 1 行ずつ出す
+    let claude = w.t.write(
+        "fakebin/claude",
+        "#!/bin/sh\nf=\"$CLAUDE_CONFIG_DIR/.claude.json\"\nif [ -e \"$f\" ]; then\n  while IFS= read -r l || [ -n \"$l\" ]; do printf 'seed:%s\\n' \"$l\"; done <\"$f\"\nelse\n  echo 'seed: none'\nfi\nexit 5\n",
+    );
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let seeded = |name: &str| {
+        w.home()
+            .join(format!(".claude-{name}"))
+            .join(".claude.json")
+    };
+    // token が無ければ起こさず、印も書かない
+    let (code, _, err) = w.run_as("token1", &[]);
+    assert_eq!(code, 1, "{err}");
+    assert!(!seeded("token1").exists());
+    w.t.write(
+        "home/.config/claude-accounts/token1.env",
+        "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-13\n",
+    );
+    let (code, out, err) = w.run_as("token1", &["-p", "hi"]);
+    assert_eq!(code, 5, "{out}\n{err}");
+    assert_eq!(
+        out, "seed:{\nseed:  \"hasCompletedOnboarding\": true\nseed:}\n",
+        "{err}"
+    );
+    assert!(!err.contains("初めての画面"), "{err}");
+    // subscription で /login の資格情報が無ければ入れない
+    let (code, out, err) = w.run_as("work", &[]);
+    assert_eq!((code, out.as_str()), (5, "seed: none\n"), "{err}");
+    assert!(!seeded("work").exists());
+    w.t.write("home/.claude-work/.credentials.json", "{}\n");
+    w.t.write("home/.claude-work/.claude.json", "{\"userID\":\"u1\"}");
+    let (code, out, err) = w.run_as("work", &[]);
+    assert_eq!(code, 5, "{out}\n{err}");
+    assert_eq!(
+        out,
+        "seed:{\nseed:  \"userID\": \"u1\",\nseed:  \"hasCompletedOnboarding\": true\nseed:}\n",
+        "{err}"
+    );
+    // JSON として読めなければ触らずに知らせ、そのまま起こす
+    w.t.write("home/.claude-token1/.claude.json", "{\"a\":");
+    let (code, out, err) = w.run_as("token1", &[]);
+    assert_eq!((code, out.as_str()), (5, "seed:{\"a\":\n"), "{err}");
+    assert!(err.starts_with("claude-token1: "), "{err}");
+    assert!(
+        err.contains("が JSON の object として読めないので、初めての画面を済ませた印 (hasCompletedOnboarding) を入れずに起こします"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(seeded("token1")).unwrap(),
+        "{\"a\":"
+    );
 }

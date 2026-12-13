@@ -6,7 +6,8 @@
 #
 #   bash nix/tests/claude-account.test.sh <claude-account の package> <package に埋めた profileBin> <bootstrap-claude-accounts.sh> \
 #     [<既定に t3 を足した package>] [<素の claude を token で起こす package (bareToken)>] \
-#     [<既定の personal を token のアカウントにする package (tokenDefaults = personal)>]
+#     [<既定の personal を token のアカウントにする package (tokenDefaults = personal)>] \
+#     [<初めての画面を済ませた印の見本 (nix/tests/fixtures/claude-onboarding/cases.json)>]
 #
 # flake の checks (claude-account-test) が Nix のサンドボックスで流す。本物の claude・op・1Password は使わない。token の値はどれも
 # ダミー (dummy- で始まる) で、launcher と管理のコマンドの stdout・stderr に出ないことを見る (値を受けた偽の claude だけが控えに書く)。
@@ -38,6 +39,13 @@
 #     - token が無い・行が無い・値が空なら 1 で忠告 (claude setup-token・claude-account set-token・op://)
 #     - 止まる行: ほかの名前の行 (行の番号と名前)・2 つ目の行・KEY=値 でない行・空白のある値。どれも値を出さない
 #     - op: op:// の参照 (権限は見ない) なら偽の op が 1 回呼ばれ、claude に値が届く。op が 5 で終われば 5 で、claude は起きない
+#   初めての画面を済ませた印 (hasCompletedOnboarding。7 つ目の引数の見本は、Windows の launcher の実装と共有する仕様)
+#     - 見本のどの場合も、token のアカウント claude-token1 の .claude.json が見本どおりのバイト列になり (done・skipped は元のまま)、
+#       claude は起きる。skipped だけ 1 行知らせる。作ったファイルは 600。一時ファイルを残さない
+#     - token が無くて起こさないときは書かない。印が true なら書き直さない (inode が変わらない)。リンク (先も)・dir には触らずに知らせる
+#     - subscription の claude-personal は /login の資格情報 (.credentials.json) が無ければ入れず、あれば入れる
+#     - 素の claude の wrapper は token で起こすとき ~/.claude.json に入れ、CLAUDE_CONFIG_DIR を付けて起こされたときは入れない
+#     - 宣言で token にした既定のアカウント claude-personal は資格情報が無くても入れ、宣言の無い claude-work には入れない
 #   直し (レビュー・子 B)
 #     - check の 2 は add の手を出す。名前に token を渡しても (規則に合わない名前は) 文に出さない (add・set-token・check・remove)
 #     - op の参照の check の 1 行は「起動のときに承認が要る」。1Password から読んだ値が空・空白入りなら claude を起こさず 70
@@ -91,6 +99,7 @@ bootstrap=${3:?bootstrap-claude-accounts.sh を渡す}
 pkg_t3=${4:-}
 pkg_bare=${5:-}
 pkg_tokdef=${6:-}
+onboarding_cases=${7:-}
 work=$(mktemp -d "${TMPDIR:-/tmp}/claude-account-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
 
@@ -629,6 +638,128 @@ else
 fi
 rm -f "${token_file}"
 
+# --- launcher: 初めての画面を済ませた印 (hasCompletedOnboarding)
+seed_file="${home}/.claude-token1/.claude.json"
+seed_note='ので、初めての画面を済ませた印 (hasCompletedOnboarding) を入れずに起こします。'
+# $1 の dir に一時ファイル (.claude.json.XXXXXX) が残っていない
+no_seed_tmp() {
+  local f
+  for f in "$1"/.claude.json.*; do
+    if [[ -e ${f} || -L ${f} ]]; then
+      return 1
+    fi
+  done
+  return 0
+}
+rm -f "${seed_file}"
+run claude-token1
+if [[ $(rc) == 1 && ! -e ${seed_file} && ! -L ${seed_file} ]]; then
+  ok "印: token が無くて claude を起こさないときは .claude.json を書かない"
+else
+  ng "印 (token なし)" "$(detail)"
+fi
+put_token 'CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-4
+' 600
+if [[ -n ${onboarding_cases} ]]; then
+  bad=0
+  count=$(jq '.cases | length' "${onboarding_cases}")
+  for ((i = 0; i < count; i++)); do
+    c_name=$(jq -r --argjson i "${i}" '.cases[$i].name' "${onboarding_cases}")
+    c_result=$(jq -r --argjson i "${i}" '.cases[$i].result' "${onboarding_cases}")
+    c_note=$(jq -r --argjson i "${i}" '.cases[$i].note // ""' "${onboarding_cases}")
+    rm -f "${seed_file}" "${work}/want"
+    if [[ $(jq --argjson i "${i}" '.cases[$i].before != null' "${onboarding_cases}") == true ]]; then
+      jq -j --argjson i "${i}" '.cases[$i].before' "${onboarding_cases}" >"${seed_file}"
+    fi
+    case ${c_result} in
+      created | updated) jq -j --argjson i "${i}" '.cases[$i].after' "${onboarding_cases}" >"${work}/want" ;;
+      *) cp "${seed_file}" "${work}/want" ;;
+    esac
+    run claude-token1
+    noted=0
+    if grep -Fq "${seed_note}" "${work}/err"; then
+      noted=1
+    fi
+    if [[ $(rc) != 0 || ! -e ${home}/claude.log ]] || ! cmp -s "${seed_file}" "${work}/want" || ! no_seed_tmp "${seed_file%/*}"; then
+      bad=1
+      ng "印の見本「${c_name}」(${c_result})" "$(detail)
+--- .claude.json
+$(cat "${seed_file}" 2>&1)
+--- 見本
+$(cat "${work}/want")"
+    elif [[ ${c_result} == skipped ]] && ! grep -Fxq "claude-token1: ~/.claude-token1/.claude.json が ${c_note}${seed_note}" "${work}/err"; then
+      bad=1
+      ng "印の見本「${c_name}」の知らせ" "$(detail)"
+    elif [[ ${c_result} != skipped && ${noted} == 1 ]]; then
+      bad=1
+      ng "印の見本「${c_name}」は知らせない" "$(detail)"
+    elif [[ ${c_result} == created && $(stat -c %a "${seed_file}") != 600 ]]; then
+      bad=1
+      ng "印の見本「${c_name}」の権限 ($(stat -c %a "${seed_file}"))" "$(detail)"
+    fi
+  done
+  if ((bad == 0 && count >= 10)); then
+    ok "印: 見本の ${count} 件どおり (作る・印を true にしてほかのキーと順を残す・true は書かない・読めない JSON は触らずに知らせる。どれも claude は起きる)"
+  elif ((count < 10)); then
+    ng "印の見本が読めていない (${count} 件)"
+  fi
+else
+  ng "印の見本 (7 つ目の引数) が渡されていない"
+fi
+printf '{"hasCompletedOnboarding":true}' >"${seed_file}"
+ino=$(stat -c %i "${seed_file}")
+run claude-token1
+if [[ $(rc) == 0 && $(stat -c %i "${seed_file}") == "${ino}" && $(cat "${seed_file}") == '{"hasCompletedOnboarding":true}' ]] \
+  && ! grep -Fq "${seed_note}" "${work}/err"; then
+  ok "印: true なら書き直さない (inode が変わらない)"
+else
+  ng "印 (true)" "$(detail)"
+fi
+rm -f "${seed_file}"
+printf '{"a":1}' >"${work}/seed-target.json"
+ln -s "${work}/seed-target.json" "${seed_file}"
+run claude-token1
+r1=$(rc)
+cp "${work}/err" "${work}/err1"
+printf '{"hasCompletedOnboarding":true}' >"${work}/seed-target.json"
+run claude-token1
+if [[ ${r1} == 0 && $(rc) == 0 && -L ${seed_file} ]] \
+  && grep -Fxq "claude-token1: ~/.claude-token1/.claude.json がリンクになっている${seed_note}" "${work}/err1" \
+  && ! grep -Fq "${seed_note}" "${work}/err" && [[ $(cat "${work}/seed-target.json") == '{"hasCompletedOnboarding":true}' ]]; then
+  ok "印: リンクには触らずに知らせる (先の印が true なら知らせない)"
+else
+  ng "印 (リンク ${r1})" "$(detail)
+--- 1 回目の err
+$(cat "${work}/err1")"
+fi
+rm -f "${seed_file}"
+mkdir "${seed_file}"
+run claude-token1
+if [[ $(rc) == 0 && -d ${seed_file} ]] \
+  && grep -Fxq "claude-token1: ~/.claude-token1/.claude.json がファイルでない${seed_note}" "${work}/err"; then
+  ok "印: .claude.json が dir なら触らずに知らせ、claude は起きる"
+else
+  ng "印 (dir)" "$(detail)"
+fi
+rmdir "${seed_file}"
+rm -f "${token_file}"
+rm -f "${home}/.claude-personal/.claude.json" "${home}/.claude-personal/.credentials.json"
+run claude-personal
+r1=$(rc)
+e1=absent
+if [[ -e ${home}/.claude-personal/.claude.json ]]; then
+  e1=present
+fi
+printf '{}\n' >"${home}/.claude-personal/.credentials.json"
+run claude-personal
+if [[ ${r1} == 0 && ${e1} == absent && $(rc) == 0 ]] \
+  && [[ $(jq -c . "${home}/.claude-personal/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]]; then
+  ok "印: subscription は /login の資格情報が無ければ入れず (オンボーディングのログインを飛ばさない)、あれば入れる"
+else
+  ng "印 (subscription ${r1}/${e1})" "$(detail)"
+fi
+rm -f "${home}/.claude-personal/.claude.json" "${home}/.claude-personal/.credentials.json"
+
 # --- 登録の一覧が壊れている
 cp "${home}/.config/claude-accounts/accounts.json" "${work}/accounts.bak"
 printf '{"version":1,"accounts":[' >"${home}/.config/claude-accounts/accounts.json"
@@ -1026,10 +1157,18 @@ if [[ -n ${pkg_bare} ]]; then
   else
     ng "wrapper (token)" "$(detail)"
   fi
+  if [[ $(jq -c . "${home}/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]]; then
+    ok "wrapper: token で起こすときは ~/.claude.json に初めての画面を済ませた印を入れる"
+  else
+    ng "wrapper (印)" "$(detail)
+--- ~/.claude.json
+$(cat "${home}/.claude.json" 2>&1)"
+  fi
+  rm -f "${home}/.claude.json"
   run claude -p hi
   if [[ $(rc) == 0 ]] && grep -Fxq 'dir=/somewhere/else' "${home}/claude.log" && grep -Fxq 'oauth=dummy-inherited-oauth' "${home}/claude.log" \
-    && grep -Fxq 'key=dummy-inherited-key' "${home}/claude.log"; then
-    ok "wrapper: CLAUDE_CONFIG_DIR を付けて起こすと、env に手を出さずに本物の claude を起こす"
+    && grep -Fxq 'key=dummy-inherited-key' "${home}/claude.log" && [[ ! -e ${home}/.claude.json ]]; then
+    ok "wrapper: CLAUDE_CONFIG_DIR を付けて起こすと、env に手を出さずに本物の claude を起こす (印も入れない)"
   else
     ng "wrapper (CLAUDE_CONFIG_DIR あり)" "$(detail)"
   fi
@@ -1207,6 +1346,12 @@ arg=a b"
   else
     ng "claude-personal (token)" "$(detail)"
   fi
+  if [[ $(jq -c . "${home}/.claude-personal/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]] \
+    && [[ ! -e ${home}/.claude-personal/.credentials.json ]]; then
+    ok "claude-personal (宣言で token): /login の資格情報が無くても初めての画面を済ませた印を入れる"
+  else
+    ng "claude-personal (印)" "$(detail)"
+  fi
   put_pe 'CLAUDE_CODE_OAUTH_TOKEN=op://vault/item/field
 ' 644
   run claude-personal -p hi
@@ -1217,8 +1362,9 @@ arg=a b"
     ng "claude-personal (op)" "$(detail)"
   fi
   run claude-work -p hi
-  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-work" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log"; then
-    ok "claude-work (宣言の無い既定のアカウント) は token を渡さない"
+  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-work" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log" \
+    && [[ ! -e ${home}/.claude-work/.claude.json ]]; then
+    ok "claude-work (宣言の無い既定のアカウント) は token を渡さない (ログインしていないので印も入れない)"
   else
     ng "claude-work (subscription)" "$(detail)"
   fi

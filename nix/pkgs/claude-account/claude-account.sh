@@ -29,6 +29,12 @@
 # 渡して本物の claude を起こし (CLAUDE_CONFIG_DIR は付けない)、CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・
 # bootstrap) 何もせずに本物の claude を起こす。本物の claude は、PATH の claude のうちこの script でない最初のもの (無ければ mise which)。
 #
+# ## 初めての画面を済ませた印 (.claude.json の hasCompletedOnboarding)
+#
+# launcher と wrapper は、claude を起こす前に、起こすアカウントの .claude.json に初めての画面 (色の選択・注意書き) を済ませた印を入れる
+# (seed_onboarding)。token で起こすときと、/login の資格情報 (.credentials.json) があるときだけ。印が無いと、そのアカウントをそのマシンで
+# 初めて起こしたときに色の選択から聞かれて止まる。CLAUDE_CONFIG_DIR を付けて起こされた wrapper は入れない (何もしない)。
+#
 # ## token のファイル
 #
 #   # で始まる行と空行のほかは、CLAUDE_CODE_OAUTH_TOKEN=<値> の 1 行だけ (頭の export・値の '…'・"…"・頭の BOM・行末の \r は読む)
@@ -1500,6 +1506,94 @@ start_with_token() {
   exit 1
 }
 
+# Claude Code の初めての画面 (色の選択・注意書き) を済ませた印 hasCompletedOnboarding を、起こす前に .claude.json ($2) へ入れる ($1 は
+# 知らせの頭に付ける、起こすコマンドの名前)。印は CLAUDE_CONFIG_DIR (付けなければ家) の .claude.json (アカウント × マシンごとの実体。
+# Claude Code が書く) にあり、無いとそのアカウントをそのマシンで初めて起こしたとき、共有の settings.json に theme があっても色の選択から
+# 聞かれる。印だけを入れれば色の選択と注意書きは出ない (lastOnboardingVersion は要らない。Claude Code 2.1.346 で、一時の
+# CLAUDE_CONFIG_DIR で確かめた)。
+#   - 印が true (真偽値) なら何も書かない (起こすたびに jq で 1 回読むだけ)
+#   - 無ければ印だけの JSON を作り、あれば印を true にしてほかのキーと順を残す (jq。2 字下げと末尾の改行)
+#   - 同じ dir の一時ファイル (mktemp なので 600) に書いてから入れ替える (動いている会話も .claude.json を書き直すので、途中の形を
+#     読ませない)。入れ替える直前に元を読み直し (cksum)、変わっていれば (ほかの会話が書いた) 入れ替えずに初めから読み直す (3 回まで)。
+#     無いファイルは hard link (ln) で作る (先に誰かが作っていれば上書きしない)
+#   - JSON の object 1 つとして読めない・リンク・ファイルでない・書けないなら触らず、1 行知らせて戻る (起動は止めない)
+# 入力と結果は見本 nix/tests/fixtures/claude-onboarding/cases.json のとおり (見本は Windows の launcher の実装と共有する。振る舞いを変える
+# なら、見本と両方の実装を一緒に変える)。印はオンボーディングのログインの段も飛ばす (ログインしていないと、案内のログインが出ずに
+# Not logged in の入力欄に落ちる) ので、印を入れてよいアカウントかは呼ぶ側が決める。
+seed_onboarding() {
+  local cmd=$1 file=$2 dir why="" state tmp before
+  dir=${file%/*}
+  for _ in 1 2 3; do
+    if [[ -L ${file} ]]; then
+      # リンクの先は入れ替えない (先を書き換えるか、リンクを実体に替えるかを決められない)。先の印が true なら知らせることも無い
+      state=$("${jq}" -s -r 'if length == 1 and (.[0] | type) == "object" and .[0].hasCompletedOnboarding == true then "done" else "" end' -- "${file}" 2>/dev/null)
+      [[ ${state} == "done" ]] && return 0
+      why="がリンクになっている"
+      break
+    fi
+    if [[ ! -e ${file} ]]; then
+      if ! tmp=$("${cu}/mktemp" -- "${dir}/.claude.json.XXXXXX"); then
+        why="に書けない"
+        break
+      fi
+      if printf '{\n  "hasCompletedOnboarding": true\n}\n' >"${tmp}" && "${cu}/ln" -T -- "${tmp}" "${file}" 2>/dev/null; then
+        "${cu}/rm" -f -- "${tmp}"
+        return 0
+      fi
+      "${cu}/rm" -f -- "${tmp}"
+      # 作る直前にほかの会話が作った: 上書きせずに読み直す
+      [[ -e ${file} || -L ${file} ]] && continue
+      why="に書けない"
+      break
+    fi
+    if [[ ! -f ${file} ]]; then
+      why="がファイルでない"
+      break
+    fi
+    # 読む前と入れ替える前の cksum を比べ、その間にほかの会話が書き換えていないかを見る (書き換えていれば初めから)
+    if ! before=$("${cu}/cksum" 2>/dev/null <"${file}"); then
+      # 見てから読むまでに消えた: 初めから
+      [[ -e ${file} || -L ${file} ]] || continue
+      why="を読めない"
+      break
+    fi
+    state=$("${jq}" -s -r 'if length == 1 and (.[0] | type) == "object" then (if .[0].hasCompletedOnboarding == true then "done" else "todo" end) else "" end' -- "${file}" 2>/dev/null)
+    case ${state} in
+      "done") return 0 ;;
+      "todo") ;;
+      *)
+        [[ $("${cu}/cksum" 2>/dev/null <"${file}") == "${before}" ]] || continue
+        why="が JSON の object として読めない"
+        break
+        ;;
+    esac
+    if ! tmp=$("${cu}/mktemp" -- "${dir}/.claude.json.XXXXXX"); then
+      why="に書けない"
+      break
+    fi
+    if ! "${jq}" -s '.[0] | .hasCompletedOnboarding = true' -- "${file}" >"${tmp}" 2>/dev/null; then
+      "${cu}/rm" -f -- "${tmp}"
+      [[ $("${cu}/cksum" 2>/dev/null <"${file}") == "${before}" ]] || continue
+      why="に書けない"
+      break
+    fi
+    # 入れ替える直前に元を読み直す。変わっていれば (ほかの会話が書いた) その中身を消さないよう、入れ替えずに初めから
+    if [[ $("${cu}/cksum" 2>/dev/null <"${file}") != "${before}" ]]; then
+      "${cu}/rm" -f -- "${tmp}"
+      continue
+    fi
+    if "${cu}/mv" -fT -- "${tmp}" "${file}"; then
+      return 0
+    fi
+    "${cu}/rm" -f -- "${tmp}"
+    why="に書けない"
+    break
+  done
+  # break で抜けたなら why が入っている。3 回とも読み直しになった (書き換わり続けている) なら空
+  err "${cmd}: $(shown "${file}") ${why:-が書き換わり続けている}ので、初めての画面を済ませた印 (hasCompletedOnboarding) を入れずに起こします。"
+  return 0
+}
+
 # token のファイル $3 を読み、起こせないなら忠告を出して 1 で終わる ($1 起こすコマンド・$2 名前)。起こせるなら tok_state・tok_value が入る
 load_token_or_exit() {
   local cmd=$1 name=$2 file=$3
@@ -1570,6 +1664,13 @@ launcher() {
     load_token_or_exit "${cmd}" "${name}" "${file}"
   fi
 
+  # 初めての画面を済ませた印を入れる。token のアカウントと、/login の資格情報 (.credentials.json) があるときだけ (印はオンボーディングの
+  # ログインの段も飛ばすので、ログインしていない subscription のアカウントは今までどおり色の選択とログインを案内させる。macOS の
+  # ログインは Keychain にあって見えないので、subscription には入れない)
+  if [[ ${mode} == token || -e ${dir}/.credentials.json ]]; then
+    seed_onboarding "${cmd}" "${dir}/.claude.json"
+  fi
+
   # このアカウントで動かす。/login の資格情報より優先される env (API キー・OAuth トークン) は外す
   unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN
   export CLAUDE_CONFIG_DIR="${dir}"
@@ -1590,6 +1691,8 @@ bare_launcher() {
   fi
   file="${conf_dir}/${bare_name}.env"
   load_token_or_exit claude "${bare_name}" "${file}"
+  # token で起こすので、初めての画面を済ませた印を入れる (CLAUDE_CONFIG_DIR を付けないので家の .claude.json。~/.claude の中ではない)
+  seed_onboarding claude "${HOME}/.claude.json"
   unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN CLAUDE_CONFIG_DIR
   start_with_token claude "${file}" "$@"
 }
