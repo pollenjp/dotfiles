@@ -67,9 +67,11 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
     上げずに並べる (この script を起こした側 (runner を流す shell が Git Bash など) には印を付ける)。Git の installer にも /SKIPIFINUSE=1 を渡し、
     昇格した側から見て入れ先のファイルが使われていれば、何も変えずに終わらせる
   - 道具ごとに、System32 の Windows PowerShell を UAC で昇格させて winget upgrade --include-pinned を打つ (UAC の確認は道具ごとに 1 回。pin は外さない)。
-    断った・出せなかった (SSH の会話など)・昇格した側に winget が無ければ、残りの道具では試さない
-  - 上げた後に版・pin・再起動を待つ入れ替え (winget の 0x8A150109・入れ先の下の PendingFileRenameOperations) を読み直し、pin が無ければ足し直す。
-    終了コードは 0 = どれも上げた・上げるものが無い、1 = 上げられなかった・再起動を待つものがある、2 = winget が無い・思わぬ例外
+    断った・出せなかった (SSH の会話など)・昇格した側に winget が無ければ、残りの道具では試さない。UAC の確認は、-Upgrade を始めてから 15 分を
+    期限にし、過ぎたら次の道具では聞かない。昇格した側も、期限を過ぎてから押されたら winget を打たない (待つのをやめた後に installer を裏で走らせない)
+  - 上げた後に版・pin・再起動を待つ入れ替え (winget の 0x8A150109・入れ先の下の PendingFileRenameOperations) を読み直し、上げる前にあった pin が
+    無くなっていれば足し直す。終了コードは 0 = どれも上げた・上げるものが無い、1 = 上げられなかった・再起動を待つものがある、2 = winget が無い・
+    思わぬ例外
 
 何も変えずに止めるとき: 管理者の PowerShell (clone と rustup が管理者の持ち物になり、普通の権限の git が dubious ownership で止まる)・
 x64 でない CPU。SAC がオフでないときは止めず、最初の警告と表の ⚠ の行で知らせる (終了コードは 1)。
@@ -490,15 +492,30 @@ function ConvertTo-EncodedCommand {
 # 引数を渡して打ち、出力 (stderr も) を UTF-8 で読んで $LogPath に UTF-8 で書き、winget の終了コードで終わる (Start-Process -Verb RunAs は
 # 昇格した process の出力を受け取れない)。winget が無ければ、そのアカウントを $LogPath に書いて 2 で終わる (UAC で別の管理者のアカウントに
 # 昇格すると、そのアカウントに winget が登録されていないことがある)。起こせなければ、わけを書いて 2 で終わる ($LASTEXITCODE を先に 2 に
-# しておく。起こせないまま exit $LASTEXITCODE に届くと 0 で終わり、入ったように見える)
+# しておく。起こせないまま exit $LASTEXITCODE に届くと 0 で終わり、入ったように見える)。
+# $NotAfter (UTC の往復の形の字。ToString('o')) を渡すと、昇格した側は始めに今の時刻と比べ、過ぎていれば winget を打たずに、わけを $LogPath に
+# 書いて 124 で終わる (GNU の timeout と同じ時間切れの数。Windows の 1460 (ERROR_TIMEOUT) は、Linux で流す試験では 8 bit に切れる)。UAC の確認は
+# 押されるまで残るので、呼んだ側 (runner など) が待つのをやめた後に押されても、installer を裏で走らせないため
 function Get-ElevatedWingetScript {
-    param([string[]]$Arguments, [string]$LogPath)
+    param([string[]]$Arguments, [string]$LogPath, [string]$NotAfter)
     $quotedArgs = @($Arguments | ForEach-Object { ConvertTo-PsLiteral -Text $_ }) -join ' '
     $log = ConvertTo-PsLiteral -Text $LogPath
+    $deadline = @()
+    if ($NotAfter) {
+        $limit = ConvertTo-PsLiteral -Text $NotAfter
+        $deadline = @(
+            "`$notAfter = [DateTime]::Parse($limit, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)"
+            'if ([DateTime]::UtcNow -gt $notAfter.ToUniversalTime()) {'
+            "    ('UAC の確認を待ちきれなかった (' + $limit + ' までに「はい」が押されなかった) ので winget を打たない') | Out-File -LiteralPath $log -Encoding utf8"
+            '    exit 124'
+            '}'
+        )
+    }
     @(
         "`$ErrorActionPreference = 'Continue'"
         '$global:LASTEXITCODE = 2'
         'try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }'
+    ) + $deadline + @(
         '$w = $null'
         'if ($env:LOCALAPPDATA) {'
         "    `$alias = Join-Path `$env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'"
@@ -549,6 +566,11 @@ function Get-WingetPinAddArguments {
 
 # -Upgrade が上げる道具 (Get-BootstrapPackages の Name)。ほかの道具 (PowerShell 7・Build Tools・rustup) の版のずれは、⚠ と ※ で知らせるだけ
 $script:UpgradeToolNames = @('git', 'gh')
+
+# -Upgrade の UAC の確認の期限 (秒。-Upgrade を始めてから)。過ぎたら次の道具では聞かず、昇格した側も期限を過ぎてから押されたら winget を打たない
+# (Get-ElevatedWingetScript の -NotAfter)。Windows の runner が -Upgrade を待つ長さ (1800 秒) から、installer を落として入れる間を引いても
+# 収まる長さにする。延ばすときは runner の待つ長さも延ばす (期限の内に押した installer を、runner が待つのをやめた後に走らせないため)
+$script:UpgradeUacSeconds = 900
 
 # 入っている版と固定した版を [version] で比べる (older = 入っている版が古い・same・newer・unknown = どちらかが読めない)。Git の .windows.1 は
 # 3 つの数 (2.56.1)、ほかは 4 つ目に足した版 (2.56.1.2。Get-GitVersionFromOutput) で、[version] は欠けた 4 つ目を -1 と読むので、2.56.1 は 2.56.1.2 より古い
@@ -650,20 +672,21 @@ function Test-PendingRenameUnder {
     $false
 }
 
-# 昇格した winget の結果と、上げた後に読み直した版から、道具ごとの結果を決める。upgraded (上げた)・reboot (上げたが再起動を待つ入れ替えがある。
-# winget の 0x8A150109 か、入れ先の下の PendingFileRenameOperations)・declined (UAC の確認・installer を取り消した。Test-WingetCancelled)・no-uac (UAC の
-# 確認を出せなかった。Invoke-ElevatedWinget が「UAC: …」の行と -1 を返す)・no-winget (昇格した側のアカウントに winget が無い)・unchanged (winget は
-# 0 で終わったが版が変わらない。Git の installer は /SKIPIFINUSE=1 で、使われているファイルがあれば何も変えずに 0 で終わる)・failed (ほか)
+# 昇格した winget の結果と、上げた後に読み直した版から、道具ごとの結果を決める。late (UAC の確認が期限を過ぎてから押され、昇格した側が winget を
+# 打たずに 124 で終わった)・no-uac (UAC の確認を出せなかった。Invoke-ElevatedWinget が「UAC: …」の行と -1 を返す)・declined (UAC の確認・installer
+# を取り消した。Test-WingetCancelled)・no-winget (昇格した側のアカウントに winget が無い)・reboot (再起動を待つ入れ替えがある。winget の 0x8A150109
+# か、入れ先の下の PendingFileRenameOperations。exe そのものの入れ替えが待っていると読み直した版は古いままなので、版によらずこれにする)・
+# upgraded (上げた)・unchanged (winget は 0 で終わったが版が変わらない。Git の installer は /SKIPIFINUSE=1 で、使われているファイルがあれば
+# 何も変えずに 0 で終わる)・failed (ほか)
 function Get-UpgradeOutcome {
     param([int]$ExitCode, [string[]]$Lines, [string]$Installed, [string]$Target, [bool]$Reboot)
     $lines = @($Lines | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
+    if (($ExitCode -eq 124) -and (@($lines | Where-Object { $_ -like 'UAC の確認を待ちきれなかった*' }).Count -gt 0)) { return 'late' }
     if (($ExitCode -eq -1) -and (@($lines | Where-Object { $_ -like 'UAC: *' }).Count -gt 0)) { return 'no-uac' }
     if (Test-WingetCancelled -ExitCode $ExitCode -Lines $lines) { return 'declined' }
     if (@($lines | Where-Object { $_ -like 'winget が見つからない (昇格した側のアカウント: *' }).Count -gt 0) { return 'no-winget' }
-    if ((Compare-BootstrapVersion -Installed $Installed -Target $Target) -eq 'same') {
-        if ($Reboot -or ($ExitCode -eq -1978334967)) { return 'reboot' }
-        return 'upgraded'
-    }
+    if ($Reboot -or ($ExitCode -eq -1978334967)) { return 'reboot' }
+    if ((Compare-BootstrapVersion -Installed $Installed -Target $Target) -eq 'same') { return 'upgraded' }
     if ($ExitCode -eq 0) { return 'unchanged' }
     'failed'
 }
@@ -676,10 +699,16 @@ function Format-UpgradeResultLine {
     if (-not $after) { $after = '版が読めない' }
     switch ($r.Outcome) {
         'upgraded' { return "  $($r.Title) : $($r.Before) → $($r.After) (上げた)" }
-        'reboot' { return "⚠ $($r.Title) : $($r.Before) → $($r.After) (上げたが、Windows を再起動するまで一部のファイルが古いまま)" }
+        'reboot' {
+            if ((Compare-BootstrapVersion -Installed $r.After -Target $r.Target) -eq 'same') {
+                return "⚠ $($r.Title) : $($r.Before) → $($r.After) (上げたが、Windows を再起動するまで一部のファイルが古いまま)"
+            }
+            return "⚠ $($r.Title) : $after のまま (入れ替えが Windows の再起動を待っている)"
+        }
         'busy' { return "⚠ $($r.Title) : $($r.Before) のまま (使っているプロセスがあるので上げない)" }
         'declined' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認で「はい」を押さなかった)" }
         'skipped' { return "⚠ $($r.Title) : $($r.Before) のまま (前の道具の UAC の確認を断ったので、聞かない)" }
+        'late' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認を待ちきれなかった)" }
         'no-uac' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認を出せなかった)" }
         'no-winget' { return "⚠ $($r.Title) : $($r.Before) のまま (昇格した側のアカウントに winget が無い)" }
         'unchanged' { return "⚠ $($r.Title) : $after のまま (winget は終わったが、版が変わらない)" }
@@ -700,12 +729,14 @@ function Format-UpgradeVerdict {
     if ($t) { "⚠️ $t を使っているプロセスがあるので上げなかった → ※ の手順で閉じてから流し直す ⚠️" }
     $t = & $titles @('declined', 'skipped')
     if ($t) { "⚠️ UAC の確認で「はい」を押さなかったので $t を上げなかった → 流し直して「はい」を押す ⚠️" }
+    $t = & $titles @('late')
+    if ($t) { "⚠️ UAC の確認を待ちきれなかったので $t を上げなかった ($([int]($script:UpgradeUacSeconds / 60)) 分のうちに「はい」が押されなかった) → 流し直して、出たらすぐ「はい」を押す ⚠️" }
     $t = & $titles @('no-uac')
     if ($t) { "⚠️ UAC の確認を出せなかった (SSH の会話など) ので $t を上げなかった → デスクトップの PowerShell で流し直す ⚠️" }
     $t = & $titles @('no-winget')
     if ($t) { "⚠️ 昇格した側のアカウントに winget が無いので $t を上げなかった → ※ の手順で登録してから流し直す ⚠️" }
     $t = & $titles @('unchanged')
-    if ($t) { "⚠️ $t が上がっていない (winget は終わったが版が変わらない。Git の installer は、使われているファイルがあると何も変えずに終わる) → 使っているものを閉じてから流し直す ⚠️" }
+    if ($t) { "⚠️ $t が上がっていない (winget は終わったが版が変わらない。installer は、使われているファイルがあると何も変えずに終わることがある (Git の /SKIPIFINUSE=1)) → 使っているものを閉じてから流し直す ⚠️" }
     $t = & $titles @('failed')
     if ($t) { "⚠️ $t を上げられなかった → 上の winget の出力を見て直してから流し直す ⚠️" }
     $t = & $titles @('reboot')
@@ -1074,6 +1105,14 @@ function Format-SacWarning {
     }
 }
 
+# 残った直すことが、-Upgrade で上げる古い Git・gh (upgrade) だけか (知らせるだけの notice は数えない)。そのとき引数なしの bootstrap は、終了コードは
+# 1 のまま、次に打つコマンド (dotfiles apply。手順 bootstrap が上げる) も出す
+function Test-BootstrapOnlyUpgradeLeft {
+    param([object[]]$Rows)
+    $kinds = @($Rows | Where-Object { $_.Kind -and ($_.Kind -ne 'notice') } | ForEach-Object { $_.Kind })
+    ($kinds.Count -gt 0) -and (@($kinds | Where-Object { $_ -ne 'upgrade' }).Count -eq 0)
+}
+
 # 終了コード。直すことが無ければ 0、入っていない・無いものだけなら 3 (流せば揃う)、ほかは 1
 function Get-BootstrapExitCode {
     param([object[]]$Rows)
@@ -1177,12 +1216,13 @@ function Invoke-Winget {
 # 出力を一時ファイルに書き、winget の終了コードで終わる。こちらはその終了コードと、ファイルの行 (進み具合の表示は除く) を返す。UAC を断った・
 # 起こせなかったときは、UAC で断ったなら終了コードを 1223 (ERROR_CANCELLED。取り消し)、ほか (UAC を出せない SSH の会話など) なら -1 にする
 # (Get-ElevationFailureCode。Install-ClaudeDesktop.ps1 の Invoke-ElevatedWinget と同じ形で、取り消しと言うのは断ったときだけにした)。
-# 待つのは昇格した PowerShell だけ (-Wait は付けず、handle を掴んで WaitForExit。5.1 の -Wait は子孫のプロセスまで待つ。Invoke-VsModify と同じ)
+# 待つのは昇格した PowerShell だけ (-Wait は付けず、handle を掴んで WaitForExit。5.1 の -Wait は子孫のプロセスまで待つ。Invoke-VsModify と同じ)。
+# $NotAfter は昇格した側の期限 (Get-ElevatedWingetScript)
 function Invoke-ElevatedWinget {
-    param([string[]]$Arguments)
+    param([string[]]$Arguments, [string]$NotAfter)
     $log = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-bootstrap-winget-{0}.log' -f [guid]::NewGuid().ToString('N'))
     $shell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $encoded = ConvertTo-EncodedCommand -Script (Get-ElevatedWingetScript -Arguments $Arguments -LogPath $log)
+    $encoded = ConvertTo-EncodedCommand -Script (Get-ElevatedWingetScript -Arguments $Arguments -LogPath $log -NotAfter $NotAfter)
     try {
         $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded) -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
         $null = $p.Handle
@@ -1281,6 +1321,9 @@ function Get-RunningProcesses {
 
 # この PowerShell のプロセスの PID (試験は差し替える)
 function Get-CurrentProcessId { $PID }
+
+# 今の時刻 (UTC。試験は差し替える)
+function Get-UtcNow { [DateTime]::UtcNow }
 
 # Windows の再起動を待つファイルの入れ替え (HKLM の Session Manager の PendingFileRenameOperations。管理者でなくても読める)。無い・読めなければ空
 function Get-PendingRenameEntries {
@@ -1929,14 +1972,16 @@ function Invoke-InstallBootstrap {
         return 0
     }
     Write-BootstrapVerdict -Rows $rows
+    # 残ったのが古い Git・gh だけなら、dotfiles apply (手順 bootstrap) が上げるので、その起こし方も出す
+    if (Test-BootstrapOnlyUpgradeLeft -Rows $rows) { Write-BootstrapNextSteps -State $after }
     return 1
 }
 
 # -Upgrade: 入っている Git for Windows (と -Gh・-Private では GitHub CLI) が固定した版より古ければ、固定した版に上げる (頭の「-Upgrade」)。
 # 道具ごとに: 状態を読み、古くなければ行を出して次へ。入れ先の下の exe から動いているプロセスがあれば上げずに並べ、前の道具で UAC を断った・
-# 出せなかった・昇格した側に winget が無かったなら試さない。ほかは昇格した winget で upgrade を打ち (UAC の確認が 1 回出る)、読み直して結果を決め、
-# pin が無ければ足し直す。終わりに道具ごとの結果の行と締めの行を出す。終了コードは 0 = どれも上げた・上げるものが無い、1 = ほかに直すことがある、
-# 2 = winget が無い
+# 待ちきれなかった・出せなかった・昇格した側に winget が無かったなら試さない。UAC の確認の期限 ($script:UpgradeUacSeconds) を過ぎていれば聞かない。
+# ほかは昇格した winget で upgrade を打ち (UAC の確認が 1 回出る)、読み直して結果を決め、上げる前にあった pin が無くなっていれば足し直す。終わりに
+# 道具ごとの結果の行と締めの行を出す。終了コードは 0 = どれも上げた・上げるものが無い、1 = ほかに直すことがある、2 = winget が無い
 function Invoke-UpgradeBootstrap {
     param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Gh, [switch]$Private)
     Write-Host 'Git for Windows・GitHub CLI を固定した版に上げる (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Upgrade。入っている版が古いときだけ上げ、下げない・入れない)'
@@ -1960,7 +2005,10 @@ function Invoke-UpgradeBootstrap {
     $packages = @(Get-BootstrapPackages -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$withGh -AccountAdmin $true |
             Where-Object { $script:UpgradeToolNames -contains $_.Name })
     $results = @()
-    # 前の道具で UAC の確認を断った・出せなかった・昇格した側に winget が無かったら、残りの道具では試さない (同じことが起き、UAC の確認を重ねて出す)
+    # UAC の確認の期限 (この後の昇格した側にも渡す)
+    $notAfter = (Get-UtcNow).AddSeconds($script:UpgradeUacSeconds)
+    # 前の道具で UAC の確認を断った・待ちきれなかった・出せなかった・昇格した側に winget が無かったら、残りの道具では試さない (同じことが起き、
+    # UAC の確認を重ねて出す)
     $stop = ''
     foreach ($p in $packages) {
         $before = Get-PackageState -Package $p -Paths $paths
@@ -1992,8 +2040,10 @@ function Invoke-UpgradeBootstrap {
             $results += $result
             continue
         }
+        # 期限を過ぎていれば、もう UAC の確認を出さない (待ちきれなかった)
+        if ((-not $stop) -and ((Get-UtcNow) -gt $notAfter)) { $stop = 'late' }
         if ($stop) {
-            # 断った後の道具は「聞かない」、出せなかった・winget が無かった後の道具は同じわけにする
+            # 断った後の道具は「聞かない」、待ちきれなかった・出せなかった・winget が無かった後の道具は同じわけにする
             $result.Outcome = $stop
             if ($stop -eq 'declined') { $result.Outcome = 'skipped' }
             $results += $result
@@ -2002,7 +2052,7 @@ function Invoke-UpgradeBootstrap {
         $arguments = @(Get-WingetUpgradeArguments -PackageId $p.PackageId -Version $p.Version -Extra @($p.UpgradeArgs))
         Write-Host 'Windows のデスクトップに UAC の確認が出る (System32 の Windows PowerShell が、winget で管理者の権限で上げる)。出たら「はい」を押す'
         Write-Host "winget $($arguments -join ' ') (管理者の権限で。winget の出力は、終わってからまとめて出す。数分かかることがある)"
-        $r = Invoke-ElevatedWinget -Arguments $arguments
+        $r = Invoke-ElevatedWinget -Arguments $arguments -NotAfter $notAfter.ToString('o')
         # 昇格した側のアカウントに winget が無かった: そのアカウントと登録の手を出す (bootstrap の Git の入れ方と同じ)
         $missing = @($r.Lines | Where-Object { "$_" -match '^winget が見つからない \(昇格した側のアカウント: (.*)\)$' })
         if ($missing.Count -gt 0) {
@@ -2016,9 +2066,10 @@ function Invoke-UpgradeBootstrap {
         $result.Outcome = Get-UpgradeOutcome -ExitCode $r.ExitCode -Lines $r.Lines -Installed $after.Installed -Target $p.Version -Reboot $reboot
         $result.After = $after.Installed
         $result.ExitCode = $r.ExitCode
-        if (@('declined', 'no-uac', 'no-winget') -contains $result.Outcome) { $stop = $result.Outcome }
-        # pin は付いたまま残す (--include-pinned で越え、外さない)。上げた後に無ければ足し直す (pin は管理者の権限が要らない)
-        if ($after.Exists -and (-not $after.Pinned)) {
+        if (@('declined', 'late', 'no-uac', 'no-winget') -contains $result.Outcome) { $stop = $result.Outcome }
+        # pin は付いたまま残す (--include-pinned で越え、外さない)。上げる前にあった pin が無くなっていれば足し直す (pin は管理者の権限が要らない)。
+        # 前から無かった pin は足さない (足すのは引数なしの bootstrap)
+        if ($before.Pinned -and $after.Exists -and (-not $after.Pinned)) {
             $pin = Invoke-Winget -Arguments (Get-WingetPinAddArguments -PackageId $p.PackageId)
             if ($pin.ExitCode -eq 0) { Write-Host "$($p.Title): winget pin を足し直した (winget upgrade --all から外れる)" }
             else { Write-Host ('{0}: winget pin add が失敗した (終了コード 0x{1:X8})' -f $p.Title, $pin.ExitCode) }

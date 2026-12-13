@@ -34,9 +34,11 @@ const BEHIND_MARK: &str = "(origin の既定の branch より古い clone)";
 /// そのときの行 (· 知らせるだけ。終了コードに数えない)
 const BEHIND_TEXT: &str = "dotfiles の clone が origin の既定の branch より古い → dotfiles --self-update で進める (runner は clone を進めない)";
 const CHECK_SECS: u64 = 120;
-/// `-Upgrade` を待つ長さ。道具ごとの UAC の確認を押すまでと、Git (約 70 MB) と gh の installer を落として入れる間。時間切れで止めるのは直の子の
-/// PowerShell だけで、昇格した winget は止まらずに続く (`process` の時間切れは孫を止めない)
-const UPGRADE_SECS: u64 = 1200;
+/// `-Upgrade` を待つ長さ。ps1 の UAC の確認の期限 (`$script:UpgradeUacSeconds`。-Upgrade を始めてから 900 秒。過ぎたら聞かず、昇格した側も
+/// winget を打たない) に、期限の間際に押した installer (Git は約 70 MB) を落として入れる間を足した長さ。時間切れで止めるのは直の子の
+/// PowerShell だけで、昇格した winget は止まらずに続く (`process` の時間切れは孫を止めない)。期限より短くすると、待つのをやめた後に押された
+/// installer が、後の手順の git と重なって走りうる
+const UPGRADE_SECS: u64 = 1800;
 /// `-Check` の締めの行のうち、固定した版より古い Git・gh を `-Upgrade` で上げる行の印 (Install-Bootstrap.ps1 の Format-BootstrapVerdict)
 const UPGRADE_MARK: &str = "→ -Upgrade で上げる";
 /// `-Check` の状態の表の、`-Upgrade` で上げる道具の行の印 (Get-BootstrapRows。行の頭「⚠ <題> : 」から上げる道具の題を拾う)
@@ -51,6 +53,8 @@ const OTHER_MARKS: [&str; 4] = [
 ];
 /// `-Upgrade` の、上げるものが無かった行 (`-Check` の後に、ほかで上がった)
 const NOTHING_MARK: &str = "上げるものは無い";
+/// `-Upgrade` の道具ごとの結果の行のうち、上げた行の終わり (行の頭「  <題> : 」から上げた道具の題を拾う。Format-UpgradeResultLine)
+const UPGRADED_MARK: &str = "(上げた)";
 /// `-Upgrade` の締めの行の印と、当たったときの締めの表の行 (Install-Bootstrap.ps1 の Format-UpgradeVerdict。当たったものを上から全部出す)
 const UPGRADE_FIXES: &[(&str, Kind, &str, &str)] = &[
     (
@@ -64,6 +68,12 @@ const UPGRADE_FIXES: &[(&str, Kind, &str, &str)] = &[
         Kind::Manual,
         "UAC の確認で「はい」を押さなかったので上げなかった",
         "[段 1: コマンド] dotfiles apply --steps bootstrap を流し直し、Windows のデスクトップの UAC の確認で「はい」を押す",
+    ),
+    (
+        "UAC の確認を待ちきれなかったので",
+        Kind::Manual,
+        "UAC の確認を待ちきれなかったので上げなかった (-Upgrade を始めてから 15 分のうちに「はい」が押されなかった)",
+        "[段 1: コマンド] dotfiles apply --steps bootstrap を流し直し、Windows のデスクトップに UAC の確認が出たらすぐ「はい」を押す",
     ),
     (
         "UAC の確認を出せなかった",
@@ -80,8 +90,8 @@ const UPGRADE_FIXES: &[(&str, Kind, &str, &str)] = &[
     (
         "が上がっていない",
         Kind::Manual,
-        "winget は終わったが版が変わらない (使われているファイルがあると、Git の installer は何も変えずに終わる)",
-        "[段 3: 人] Git を使っているもの (Git Bash・エディタ・git の画面・裏で git を打つ道具) を閉じてから dotfiles apply --steps bootstrap を流し直す",
+        "winget は終わったが版が変わらない (使われているファイルがあると、installer は何も変えずに終わることがある)",
+        "[段 3: 人] Git・gh を使っているもの (Git Bash・エディタ・git の画面・裏で git や gh を打つ道具) を閉じてから dotfiles apply --steps bootstrap を流し直す",
     ),
     (
         "を上げられなかった",
@@ -92,14 +102,14 @@ const UPGRADE_FIXES: &[(&str, Kind, &str, &str)] = &[
     (
         "は Windows を再起動すると揃う",
         Kind::Manual,
-        "上げたが、Windows を再起動するまで一部のファイルが古いまま",
+        "入れ替えが Windows の再起動を待っている (再起動するまで、一部のファイルが古いまま)",
         "[段 3: 人] Windows を再起動する (使われていたファイルの入れ替えが再起動を待っている)",
     ),
 ];
 /// SSH の会話の中 (`Ctx::in_ssh`) で、上げないときの ※ (Win32-OpenSSH の会話はセッション 0 で、UAC の確認を出せない)
 const SSH_FIX: &str = "[段 1: コマンド] デスクトップの PowerShell で dotfiles apply --steps bootstrap を流す (道具ごとに UAC の確認が出る)";
-/// 時間切れのときの ※ (昇格した winget は止まらずに続く)
-const UPGRADE_TIMEOUT_NOTE: &str = "時間切れで止めたのは runner の起こした PowerShell だけで、UAC で「はい」を押した後の winget は裏で続いていることがある。少し待ってから dotfiles check --steps bootstrap で確かめる";
+/// 時間切れのときの ※ (期限の内に押した昇格した winget は止まらずに続く)
+const UPGRADE_TIMEOUT_NOTE: &str = "時間切れで止めたのは runner の起こした PowerShell だけで、UAC の確認を -Upgrade を始めてから 15 分のうちに押していれば、winget が裏で続いていることがある (15 分を過ぎてから押しても winget は打たない)。少し待ってから dotfiles check --steps bootstrap で確かめる";
 
 pub struct Bootstrap;
 
@@ -197,9 +207,19 @@ impl Step for Bootstrap {
 
 /// `-Check` の状態の表のうち、`-Upgrade` で上げる行 (`UPGRADE_ROW_MARK`) の道具の題 (行の頭「⚠ <題> : 」の題)。並びは表の順
 fn upgrade_tools(lines: &[String]) -> Vec<String> {
+    titles(lines, |l| l.contains(UPGRADE_ROW_MARK))
+}
+
+/// `-Upgrade` の道具ごとの結果の行のうち、上げた行 (`UPGRADED_MARK` で終わる) の道具の題。並びは出力の順
+fn upgraded_tools(lines: &[String]) -> Vec<String> {
+    titles(lines, |l| l.trim_end().ends_with(UPGRADED_MARK))
+}
+
+/// `keep` に当たる行の、頭の「⚠ <題> : 」か「  <題> : 」の題
+fn titles(lines: &[String], keep: impl Fn(&str) -> bool) -> Vec<String> {
     lines
         .iter()
-        .filter(|l| l.contains(UPGRADE_ROW_MARK))
+        .filter(|l| keep(l))
         .filter_map(|l| {
             let t = l.trim_start();
             let t = t.strip_prefix("⚠ ").unwrap_or(t);
@@ -276,8 +296,15 @@ fn upgraded(ctx: &mut Ctx, r: &RunResult, tools: &str) -> Vec<Outcome> {
             vec![Outcome::new(Kind::Ok, "揃っている (上げるものは無かった)")]
         }
         Exit::Code(0) => {
-            ctx.say(format!("Windows の {tools} を固定した版に上げました。"));
-            vec![Outcome::new(Kind::Ok, format!("上げた ({tools})"))]
+            // 上げた道具は -Upgrade の結果の行から拾う (-Check の後に、ほかで上がったものを数えない)。拾えなければ -Check の題
+            let done = upgraded_tools(&r.output);
+            let done = if done.is_empty() {
+                tools.to_string()
+            } else {
+                done.join("・")
+            };
+            ctx.say(format!("Windows の {done} を固定した版に上げました。"));
+            vec![Outcome::new(Kind::Ok, format!("上げた ({done})"))]
         }
         Exit::Code(1) => {
             let found: Vec<Outcome> = UPGRADE_FIXES
@@ -545,7 +572,10 @@ mod tests {
     fn old_git_and_gh_are_upgraded_on_apply() {
         let ok = (
             Exit::Code(0),
-            vec!["  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)".to_string()],
+            vec![
+                "  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)".to_string(),
+                "  GitHub CLI : 2.105.0 → 2.106.1 (上げた)".to_string(),
+            ],
         );
         let pending = "固定した版より古い Git for Windows・GitHub CLI → apply で上げる (Install-Bootstrap.ps1 -Upgrade -Private。道具ごとに UAC の確認が出る)";
         let (o, calls, _) = run_upgrade(PRIVATE, false, (1, lines(&[])), ok.clone(), Mode::Check);
@@ -761,7 +791,7 @@ mod tests {
         );
     }
 
-    /// 上げる道具の題は、上げる行の頭「⚠ <題> : 」から表の順に拾う
+    /// 上げる道具の題は、上げる行の頭「⚠ <題> : 」から表の順に拾う。上げた道具の題は、-Upgrade の結果の行のうち「(上げた)」で終わる行から拾う
     #[test]
     fn upgrade_tools_reads_titles() {
         assert_eq!(
@@ -769,6 +799,38 @@ mod tests {
             vec!["Git for Windows".to_string(), "GitHub CLI".to_string()]
         );
         assert!(upgrade_tools(&["  Git for Windows : 2.56.1.2".to_string()]).is_empty());
+        let out: Vec<String> = [
+            "Git for Windows : 2.56.1 → 2.56.1.2 に上げる",
+            "  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)",
+            "⚠ GitHub CLI : 2.105.0 のまま (使っているプロセスがあるので上げない)",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(upgraded_tools(&out), vec!["Git for Windows".to_string()]);
+    }
+
+    /// 上げたと言うのは -Upgrade の結果の行で上げた道具だけ (-Check の後に、ほかで上がった道具は数えない)。結果の行が無ければ -Check の題
+    #[test]
+    fn ok_names_only_what_was_upgraded() {
+        let (o, _, said) = run_upgrade(
+            PRIVATE,
+            false,
+            (1, lines(&[])),
+            (
+                Exit::Code(0),
+                vec![
+                    "  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)".to_string(),
+                    "  GitHub CLI : 2.106.1 (固定した版と同じ)".to_string(),
+                ],
+            ),
+            Mode::Apply { force: false },
+        );
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "上げた (Git for Windows)")]);
+        assert!(
+            said.contains("Windows の Git for Windows を固定した版に上げました。"),
+            "{said}"
+        );
     }
 
     /// runner が読む字は、Install-Bootstrap.ps1 のコメントでない行にある (字を変えたら両方を直す)。見出し (「<題> : 」) と古い clone の印
@@ -791,6 +853,7 @@ mod tests {
             UPGRADE_MARK,
             UPGRADE_ROW_MARK,
             NOTHING_MARK,
+            UPGRADED_MARK,
         ];
         phrases.extend(OTHER_MARKS);
         phrases.extend(UPGRADE_FIXES.iter().map(|(mark, ..)| *mark));

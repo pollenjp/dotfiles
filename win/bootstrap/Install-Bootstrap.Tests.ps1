@@ -327,7 +327,7 @@ Test-Case '昇格した側で winget が見つからなければ、そのアカ�
 # Get-ElevatedWingetScript: 昇格した Windows PowerShell に渡す本文。昇格した側の winget (実行エイリアス → PATH の .exe) を引いて打ち、出力を
 # UTF-8 でログに書き、winget の終了コードで終わる。Linux の pwsh で本文をそのまま流して確かめる (偽の winget.exe を実行エイリアスの置き場に置く)
 function Invoke-ElevatedScriptHere {
-    param([bool]$HaveWinget)
+    param([bool]$HaveWinget, [string]$NotAfter = '')
     $root = Join-Path ([IO.Path]::GetTempPath()) ('install-bootstrap-elevated-' + [guid]::NewGuid())
     $alias = Join-Path $root 'Microsoft/WindowsApps'
     New-Item -ItemType Directory -Force -Path $alias | Out-Null
@@ -337,7 +337,7 @@ function Invoke-ElevatedScriptHere {
         & chmod +x (Join-Path $alias 'winget.exe')
     }
     $log = Join-Path $root "b'x.log"
-    $script = Get-ElevatedWingetScript -Arguments @('install', '--id', 'Git.Git', '--scope', 'machine', "it's") -LogPath $log
+    $script = Get-ElevatedWingetScript -Arguments @('install', '--id', 'Git.Git', '--scope', 'machine', "it's") -LogPath $log -NotAfter $NotAfter
     $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; USERNAME = $env:USERNAME; PATH = $env:PATH }
     $env:LOCALAPPDATA = $root
     $env:USERNAME = 'it-admin'
@@ -360,10 +360,18 @@ Test-Case '昇格した側の本文は、実行エイリアスの winget を引�
 Test-Case '昇格した側に winget が無ければ、そのアカウントをログに書いて 2 で終わる (winget を打たない)' '2|winget が見つからない (昇格した側のアカウント: it-admin)' {
     Invoke-ElevatedScriptHere -HaveWinget $false
 }
+# 期限 (-NotAfter。UTC の往復の形の字) を過ぎてから UAC の確認が押されたら、winget を打たずに 124 で終わる。期限の前なら打つ
+Test-Case '昇格した側の本文は、期限を過ぎていれば winget を打たずに 124 で終わり、そのわけをログに書く' '124|UAC の確認を待ちきれなかった (2000-01-01T00:00:00.0000000Z までに「はい」が押されなかった) ので winget を打たない' {
+    Invoke-ElevatedScriptHere -HaveWinget $true -NotAfter '2000-01-01T00:00:00.0000000Z'
+}
+Test-Case '期限の前なら、昇格した側の本文は winget を打つ' "7|args: install --id Git.Git --scope machine it's" {
+    $r = Invoke-ElevatedScriptHere -HaveWinget $true -NotAfter ([DateTime]::UtcNow.AddHours(1).ToString('o'))
+    ($r -split '\|')[0] + '|' + (($r -split '\|') | Where-Object { $_ -like 'args:*' })
+}
 Test-Case '昇格した側の本文は Windows PowerShell 5.1 の書き方だけ (7 にしか無い書き方を使わない・構文の誤りが無い)' '0|' {
     $tokens = $null
     $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseInput((Get-ElevatedWingetScript -Arguments @('install') -LogPath 'C:\t.log'), [ref]$tokens, [ref]$errors)
+    [void][System.Management.Automation.Language.Parser]::ParseInput((Get-ElevatedWingetScript -Arguments @('install') -LogPath 'C:\t.log' -NotAfter '2026-12-13T05:10:00.0000000Z'), [ref]$tokens, [ref]$errors)
     $bad = @('QuestionQuestion', 'QuestionQuestionEquals', 'QuestionDot', 'QuestionLBracket', 'AndAnd', 'OrOr', 'QuestionMark')
     "$(@($errors).Count)|$(@($tokens | Where-Object { "$($_.Kind)" -in $bad } | ForEach-Object { $_.Text }) -join ' ')"
 }
@@ -535,10 +543,18 @@ Test-Case '上げた後の結果: 上げた・再起動待ち (winget の 0x8A15
         (Get-UpgradeOutcome -ExitCode 0 -Lines @() -Installed '2.56.1.2' -Target '2.56.1.2' -Reboot $true)
     ) -join ' '
 }
-Test-Case '上げられなかった結果: UAC を断った・出せなかった・昇格した側に winget が無い・版が変わらない・winget が落ちた' 'declined declined no-uac no-winget unchanged failed failed' {
+# exe そのものの入れ替えが再起動を待っていると、読み直した版は古いまま。そのときも、上げられなかった・上がっていないでなく再起動待ちにする
+Test-Case '再起動待ちは、読み直した版が古いままでも再起動待ち (winget の 0x8A150109・入れ先の下の入れ替えの再起動待ち)' 'reboot reboot' {
+    @(
+        (Get-UpgradeOutcome -ExitCode $rebootRequired -Lines @('Restart your PC to finish installation.') -Installed '2.105.0' -Target '2.106.1' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode 0 -Lines @() -Installed '2.56.1' -Target '2.56.1.2' -Reboot $true)
+    ) -join ' '
+}
+Test-Case '上げられなかった結果: UAC を断った・待ちきれなかった・出せなかった・昇格した側に winget が無い・版が変わらない・winget が落ちた' 'declined declined late no-uac no-winget unchanged failed failed' {
     @(
         (Get-UpgradeOutcome -ExitCode 1223 -Lines @('UAC: The operation was canceled by the user.') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
         (Get-UpgradeOutcome -ExitCode -1978334964 -Lines @() -Installed '2.105.0' -Target '2.106.1' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode 124 -Lines @('UAC の確認を待ちきれなかった (2026-12-13T05:10:00.0000000Z までに「はい」が押されなかった) ので winget を打たない') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
         (Get-UpgradeOutcome -ExitCode -1 -Lines @('UAC: This command cannot be run in a non-interactive session.') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
         (Get-UpgradeOutcome -ExitCode 2 -Lines @('winget が見つからない (昇格した側のアカウント: it-admin)') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
         (Get-UpgradeOutcome -ExitCode 0 -Lines @('Successfully installed') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
@@ -555,9 +571,11 @@ function New-UpgradeResult {
 Test-Case '道具ごとの結果の行' (@(
         '  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)'
         '⚠ Git for Windows : 2.56.1 → 2.56.1.2 (上げたが、Windows を再起動するまで一部のファイルが古いまま)'
+        '⚠ GitHub CLI : 2.105.0 のまま (入れ替えが Windows の再起動を待っている)'
         '⚠ Git for Windows : 2.56.1 のまま (使っているプロセスがあるので上げない)'
         '⚠ Git for Windows : 2.56.1 のまま (UAC の確認で「はい」を押さなかった)'
         '⚠ GitHub CLI : 2.105.0 のまま (前の道具の UAC の確認を断ったので、聞かない)'
+        '⚠ Git for Windows : 2.56.1 のまま (UAC の確認を待ちきれなかった)'
         '⚠ Git for Windows : 2.56.1 のまま (UAC の確認を出せなかった)'
         '⚠ Git for Windows : 2.56.1 のまま (昇格した側のアカウントに winget が無い)'
         '⚠ Git for Windows : 2.56.1 のまま (winget は終わったが、版が変わらない)'
@@ -567,9 +585,11 @@ Test-Case '道具ごとの結果の行' (@(
     @(
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'upgraded' '2.56.1' '2.56.1.2'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'reboot' '2.56.1' '2.56.1.2'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'GitHub CLI' 'reboot' '2.105.0' '2.105.0' '2.106.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'busy' '2.56.1' '2.56.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'declined' '2.56.1' '2.56.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'GitHub CLI' 'skipped' '2.105.0' '2.105.0' '2.106.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'late' '2.56.1' '2.56.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'no-uac' '2.56.1' '2.56.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'no-winget' '2.56.1' '2.56.1'))
         (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'unchanged' '2.56.1' '2.56.1'))
@@ -587,9 +607,10 @@ Test-Case 'どれも上げたら締めの行は出さず、終了コードは 0'
 Test-Case '上げられなかった種類ごとに締めの行を出し、終了コードは 1' (@(
         '⚠️ Git for Windows を使っているプロセスがあるので上げなかった → ※ の手順で閉じてから流し直す ⚠️'
         '⚠️ UAC の確認で「はい」を押さなかったので GitHub CLI・rustup を上げなかった → 流し直して「はい」を押す ⚠️'
+        '⚠️ UAC の確認を待ちきれなかったので U を上げなかった (15 分のうちに「はい」が押されなかった) → 流し直して、出たらすぐ「はい」を押す ⚠️'
         '⚠️ UAC の確認を出せなかった (SSH の会話など) ので X を上げなかった → デスクトップの PowerShell で流し直す ⚠️'
         '⚠️ 昇格した側のアカウントに winget が無いので Y を上げなかった → ※ の手順で登録してから流し直す ⚠️'
-        '⚠️ Z が上がっていない (winget は終わったが版が変わらない。Git の installer は、使われているファイルがあると何も変えずに終わる) → 使っているものを閉じてから流し直す ⚠️'
+        '⚠️ Z が上がっていない (winget は終わったが版が変わらない。installer は、使われているファイルがあると何も変えずに終わることがある (Git の /SKIPIFINUSE=1)) → 使っているものを閉じてから流し直す ⚠️'
         '⚠️ W を上げられなかった → 上の winget の出力を見て直してから流し直す ⚠️'
         '⚠️ V は Windows を再起動すると揃う (使われていたファイルの入れ替えが再起動を待っている) ⚠️'
         '1'
@@ -598,6 +619,7 @@ Test-Case '上げられなかった種類ごとに締めの行を出し、終了
         (New-UpgradeResult 'Git for Windows' 'busy' '2.56.1' '2.56.1')
         (New-UpgradeResult 'GitHub CLI' 'declined' '2.105.0' '2.105.0')
         (New-UpgradeResult 'rustup' 'skipped' '1.28.2' '1.28.2')
+        (New-UpgradeResult 'U' 'late' '1' '1')
         (New-UpgradeResult 'X' 'no-uac' '1' '1')
         (New-UpgradeResult 'Y' 'no-winget' '1' '1')
         (New-UpgradeResult 'Z' 'unchanged' '1' '1')
@@ -1593,6 +1615,18 @@ Test-Case '-Check と、揃いきらずに 1 で終えたときは、次に打�
     $failed = Invoke-Flow -States @($s, $s) -Fail @{ 'install Git.Git' = 1 }
     "$($check.Text -like '*次に打つ*') $($failed.Text -like '*次に打つ*')"
 }
+# 残ったのが -Upgrade で上げる古い Git・gh だけなら、dotfiles apply (手順 bootstrap) が上げるので、終了コードは 1 のまま、次に打つコマンドも出す
+# (前から古い Git の入っている PC でも、dotfiles apply の起こし方が分かるように)
+Test-Case '残ったのが古い Git・gh だけなら、1 で終えても次に打つコマンドを出す (-Check では出さない)' '1|True True|False' {
+    $old = New-PublicState -Git @{ Installed = '2.55.0.5' }
+    $r = Invoke-Flow -Public $true -States @($old)
+    $check = Invoke-Flow -Public $true -States @($old) -Check
+    "$($r.Code)|$($r.Text -like '*→ -Upgrade で上げる*') $($r.Text -like '*次に打つ (PowerShell 7 の新しい窓で。この窓は PATH が古い):*')|$($check.Text -like '*次に打つ*')"
+}
+Test-Case '古い Git・gh のほかの差も残ったら、次に打つコマンドを出さない' 'False' {
+    $s = New-PublicState -Git @{ Installed = '2.55.0.5' } -Pwsh @{ Installed = '7.4.13'; Kind = 'msi'; Path = $msiPwsh }
+    (Invoke-Flow -Public $true -States @($s)).Text -like '*次に打つ*'
+}
 
 # ---------------------------------------------------------------------------
 # 流れ (-Upgrade。固定した版より古い Git・gh を、昇格した winget で上げる)
@@ -1611,12 +1645,18 @@ function Get-PendingRenameEntries { $script:Renames }
 function Get-CurrentProcessId { $script:CurrentId }
 function Test-Elevated { $script:IsElevated }
 function Get-OsArchitecture { $script:Arch }
-# 昇格した winget は「elevated <verb> <Id>」。結果は ElevatedResults の Id ごとの Code と Lines (無ければ 0 で入った)
+# 時計は渡した順に返し、最後の 1 つは何度でも返す (-Upgrade の始め・道具ごとの昇格の前に読む)
+function Get-UtcNow {
+    if ($script:Clock.Count -gt 1) { return $script:Clock.Dequeue() }
+    $script:Clock.Peek()
+}
+# 昇格した winget は「elevated <verb> <Id>」。結果は ElevatedResults の Id ごとの Code と Lines (無ければ 0 で入った)。期限 (-NotAfter) も控える
 function Invoke-ElevatedWinget {
-    param([string[]]$Arguments)
+    param([string[]]$Arguments, [string]$NotAfter)
     $id = $Arguments[[array]::IndexOf($Arguments, '--id') + 1]
     $script:Calls.Add("elevated $($Arguments[0]) $id")
     $script:UpgradeArgs[$id] = $Arguments -join ' '
+    $script:NotAfters[$id] = $NotAfter
     if (-not $script:ElevatedResults.ContainsKey($id)) { return [pscustomobject]@{ ExitCode = 0; Lines = @('Successfully installed') } }
     $r = $script:ElevatedResults[$id]
     [pscustomobject]@{ ExitCode = $r.Code; Lines = @($r.Lines) }
@@ -1625,7 +1665,8 @@ function Invoke-ElevatedWinget {
 # -Upgrade の流れを流す。States は道具の名前ごとの状態の並び (上げる前・上げた後)。-Private が既定 (gh も上げる形)
 function Invoke-UpgradeFlow {
     param([hashtable]$States, [hashtable]$Elevated = @{}, [object[]]$Processes = @(), [string[]]$Renames = @(), [int]$CurrentId = 15,
-        [bool]$Gh = $false, [bool]$Public = $false, [bool]$Winget = $true, [bool]$IsElevated = $false, [string]$Arch = 'AMD64')
+        [bool]$Gh = $false, [bool]$Public = $false, [bool]$Winget = $true, [bool]$IsElevated = $false, [string]$Arch = 'AMD64',
+        [object[]]$Clock = @($upgradeStart))
     $script:Calls = [System.Collections.Generic.List[string]]::new()
     $script:PackageStates = @{}
     foreach ($k in $States.Keys) {
@@ -1643,6 +1684,9 @@ function Invoke-UpgradeFlow {
     $script:Fail = @{}
     $script:FailLines = @{}
     $script:UpgradeArgs = @{}
+    $script:NotAfters = @{}
+    $script:Clock = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($c in $Clock) { $script:Clock.Enqueue($c) }
     $out = @(Invoke-UpgradeBootstrap -GitVersion '2.56.1.2' -GhVersion '2.106.1' -PwshVersion '7.6.10.0' -VsBuildToolsVersion '17.14.44' -RustupVersion '1.29.3' -Gh:$Gh -Private:(-not $Public) 6>&1)
     [pscustomobject]@{
         Calls = ($script:Calls -join ' | ')
@@ -1651,8 +1695,11 @@ function Invoke-UpgradeFlow {
         Text  = (@($out | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
         Code  = @($out | Where-Object { $_ -is [int] })[-1]
         Args  = $script:UpgradeArgs
+        NotAfter = $script:NotAfters
     }
 }
+# -Upgrade を始めた時刻 (UTC)。UAC の確認の期限は、ここから $script:UpgradeUacSeconds (900 秒) 後
+$upgradeStart = [DateTime]::new(2026, 12, 13, 4, 0, 0, [DateTimeKind]::Utc)
 function New-GitPackage { param([hashtable]$Change = @{}) New-Package 'git' 'Git for Windows' 'Git.Git' '2.56.1.2' $Change }
 function New-GhPackage { param([hashtable]$Change = @{}) New-Package 'gh' 'GitHub CLI' 'GitHub.cli' '2.106.1' $Change }
 $oldGit = New-GitPackage @{ Installed = '2.56.1' }
@@ -1702,7 +1749,7 @@ Test-Case '昇格した側のアカウントに winget が無ければ、登録�
 }
 Test-Case 'winget が 0 で終わっても版が変わらなければ (installer が使われているファイルを見て止めた)、上がっていないと出して 1' '1|True' {
     $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @((New-GhPackage)) }
-    "$($r.Code)|$($r.Text.Contains('⚠️ Git for Windows が上がっていない (winget は終わったが版が変わらない。Git の installer は、使われているファイルがあると何も変えずに終わる) → 使っているものを閉じてから流し直す ⚠️'))"
+    "$($r.Code)|$($r.Text.Contains('⚠️ Git for Windows が上がっていない (winget は終わったが版が変わらない。installer は、使われているファイルがあると何も変えずに終わることがある (Git の /SKIPIFINUSE=1)) → 使っているものを閉じてから流し直す ⚠️'))"
 }
 Test-Case 'winget が落ちたら、上げられなかったと出して 1 (ほかの道具は続ける)' '1|elevated upgrade Git.Git | elevated upgrade GitHub.cli|True True' {
     $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh, (New-GhPackage)) } -Elevated @{ 'Git.Git' = @{ Code = -1978335226; Lines = @('Installer failed with exit code: 2') } }
@@ -1715,6 +1762,23 @@ Test-Case '入れ替えが再起動を待っていれば (入れ先の下の Pen
 }
 Test-Case '上げた後に pin が無ければ足し直す (pin は付いたまま残す)' 'elevated upgrade Git.Git | pin-add Git.Git' {
     (Invoke-UpgradeFlow -States @{ git = @($oldGit, (New-GitPackage @{ Pinned = $false })); gh = @((New-GhPackage)) }).Acts
+}
+# 上げる前から pin が無ければ、-Upgrade は足さない (pin を足すのは引数なしの bootstrap。-Check が「pin 無し → 足す」で出す)
+Test-Case '上げる前から pin が無かった道具には、pin を足さない' 'elevated upgrade Git.Git' {
+    (Invoke-UpgradeFlow -States @{ git = @((New-GitPackage @{ Installed = '2.56.1'; Pinned = $false }), (New-GitPackage @{ Pinned = $false })); gh = @((New-GhPackage)) }).Acts
+}
+# UAC の確認の期限: -Upgrade を始めてから 900 秒。昇格した本文に期限を渡し (押すのが遅れたら、昇格した側は winget を打たない)、期限を過ぎたら次の道具では聞かない
+Test-Case '昇格した本文に、始めてから 900 秒後の期限 (UTC の往復の形) を渡す' '2026-12-13T04:15:00.0000000Z|2026-12-13T04:15:00.0000000Z' {
+    $r = Invoke-UpgradeFlow -States $bothOld
+    "$($r.NotAfter['Git.Git'])|$($r.NotAfter['GitHub.cli'])"
+}
+Test-Case '期限を過ぎたら、次の道具では UAC の確認を出さずに 1 (待ちきれなかった)' '1|elevated upgrade Git.Git|True True' {
+    $r = Invoke-UpgradeFlow -States $bothOld -Clock @($upgradeStart, $upgradeStart, $upgradeStart.AddSeconds(901))
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠ GitHub CLI : 2.105.0 のまま (UAC の確認を待ちきれなかった)')) $($r.Text.Contains('⚠️ UAC の確認を待ちきれなかったので GitHub CLI を上げなかった (15 分のうちに「はい」が押されなかった) → 流し直して、出たらすぐ「はい」を押す ⚠️'))"
+}
+Test-Case '期限を過ぎてから押された (昇格した側が 124 で終わった) ら、残りの道具では聞かずに 1' '1|elevated upgrade Git.Git|True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh) } -Elevated @{ 'Git.Git' = @{ Code = 124; Lines = @('UAC の確認を待ちきれなかった (2026-12-13T04:15:00.0000000Z までに「はい」が押されなかった) ので winget を打たない') } }
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠️ UAC の確認を待ちきれなかったので Git for Windows・GitHub CLI を上げなかった'))"
 }
 Test-Case '管理者の PowerShell・x64 でない CPU では何も変えずに 1、winget が無ければ 2' '1||1||2|' {
     $elevated = Invoke-UpgradeFlow -States $bothOld -IsElevated $true

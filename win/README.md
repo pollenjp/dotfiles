@@ -389,12 +389,19 @@ Windows で `dotfiles --self-update apply` を流し、UAC の確認で「はい
   MSI (`--installer-type wix`) を名指しする。昇格した側の窓は隠すので、winget の出力は終わってからまとめて出す
 - UAC の確認で「はい」を押さなかった・出せなかった (SSH の会話など)・昇格した側のアカウントに winget が無いときは、残りの道具では試さずに ⚠ で
   止まり、ほかの手順は続ける。SSH の会話の中 (`SSH_CONNECTION`・`SSH_CLIENT` がある) の runner は、`-Upgrade` を流さずに知らせる
-- pin は外さない (`--include-pinned` で越える。[winget の pin](#winget-の-pin))。上げた後に読み直し、pin が無ければ足し直す
+- UAC の確認には期限がある: `-Upgrade` を始めてから 15 分を過ぎたら、次の道具では UAC の確認を出さない。昇格した側も、期限を過ぎてから「はい」を
+  押されたら winget を打たずに終わる (待つのをやめた後に押されて、installer が裏で走り、後の手順や別の道具の git と重ならないように)。そのときは
+  ⚠ (UAC の確認を待ちきれなかった) を出す。流し直して、出たらすぐ「はい」を押す
+- pin は外さない (`--include-pinned` で越える。[winget の pin](#winget-の-pin))。上げた後に読み直し、上げる前にあった pin が無くなっていれば
+  足し直す (前から無かった pin は足さない。足すのは引数なしの bootstrap)
 - 上げた後に版を読み直し、固定した版になっていなければ ⚠ を出す (winget が 0 で終わっても版が変わらないのは、Git の installer が使われている
   ファイルを見て止めたとき)。使われていて入れ替えられなかったファイルが再起動を待っていれば (winget の `0x8A150109`・入れ先の下の
-  `PendingFileRenameOperations`)、Windows を再起動するよう ⚠ で出す
-- runner は `-Upgrade` を 1200 秒まで待つ。時間切れで止めるのは runner の起こした PowerShell だけで、UAC で「はい」を押した後の winget は裏で
-  続く。デスクトップに UAC の確認が残っていれば、押すか閉じてから流し直す
+  `PendingFileRenameOperations`。版を読み直す前の exe が入れ替えを待っていて、版が古いままのときも)、Windows を再起動するよう ⚠ で出す
+- runner は `-Upgrade` を 1800 秒まで待つ (UAC の確認の期限 15 分に、期限の間際に押した installer を落として入れる間を足した長さ)。時間切れで
+  止めるのは runner の起こした PowerShell だけで、期限の内に「はい」を押した winget は裏で続く。デスクトップに UAC の確認が残っていれば、閉じてから
+  流し直す (期限を過ぎていれば、押しても何もしない)
+- 引数なしの bootstrap で、残ったのが古い Git・gh だけのときは、終了コードは 1 のまま、次に打つコマンド (`dotfiles apply` の起こし方) も出す
+  (手順 `bootstrap` が上げる)
 - 手で流すときは、普通の (管理者でない) PowerShell で (`-Private` はそのホストの形に合わせる。既定の形は付けない):
 
   ```powershell
