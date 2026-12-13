@@ -876,12 +876,12 @@ const REMOVED_GROUPS: [&str; 3] = ["personal", "company", "client"];
 
 /// 道具の switch `pjpPrivateRepos` (pollenjp の private な repo (dotfiles-private・agent-skills-private) を使うホストか)。Nix の option を
 /// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら ssh-config・port-forward と google-ime の辞書は流さず、
-/// 手順 bootstrap は `-Private` を付けずに確かめる (ADR 111)。on にするには `windowsGh` も要る
+/// 手順 bootstrap は `-Private` を付けずに確かめる・古い Git と gh を上げる (ADR 111)。on にするには `windowsGh` も要る
 pub const PJP_PRIVATE_REPOS: &str = "pjpPrivateRepos";
 
 /// 道具の switch `windowsGh` (Windows で GitHub CLI (gh) の導入とログインを使うホストか。社用アカウントだけの PC を含む)。Nix の option を
 /// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら pin-updates は流さず、手順 bootstrap は `-Gh` を付けずに
-/// 確かめる (`pjpPrivateRepos` が on なら `windowsGh` が必須で、bootstrap は `-Private` で確かめる)
+/// 確かめる (gh を確かめも上げもしない。`pjpPrivateRepos` が on なら `windowsGh` が必須で、bootstrap は `-Private` で確かめる)
 pub const WINDOWS_GH: &str = "windowsGh";
 
 /// on の道具の要る道具 (`groups.json` の requires・requiresAny) が off なら、その誤りの文 (要る道具ごとに 1 つ。無ければ空)。
