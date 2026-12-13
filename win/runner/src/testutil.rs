@@ -250,7 +250,7 @@ impl Drop for TempDir {
 }
 
 /// ps1 の字からコメント (`<# … #>` の塊と、`#` で始まる行) を除く。runner が読む字が ps1 にあるかの突き合わせを、コメントに写した文言で
-/// 通さないため (ps1 の手順・bootstrap の試験が使う)
+/// 通さないため
 pub fn ps1_code(text: &str) -> String {
     let mut out = String::new();
     let mut in_block = false;
