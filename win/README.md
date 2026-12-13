@@ -2192,7 +2192,7 @@ dotfiles apply --steps herdr-app-pjp-spaces             # 置く。初めて置�
 | 置くもの | 置き先 (herdr-app の home の下) | 置き方 |
 | --- | --- | --- |
 | dotfiles の `herdr-app/mods/pjp-spaces/` (`main.js`・`marks.js`・`mod.json`) | `mods\pjp-spaces\` | `herdr-app-mods` と同じ記録つきのコピー (記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json`。前の runner が claude-skills の clone から置いたものも、同じ記録で引き継ぐ) |
-| 同梱の `layouts\main.json` の、spaces を指す block (`content.mod` が `spaces`) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの (`pjp-convo-tree` も置けていれば、一番左に会話の木のタブを足して既定で開く。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
+| 同梱の `layouts\main.json` の、spaces を指す block (herdr-app 0.1.18 までは `content.mod` が `spaces`、0.1.19 からは `content.mod` が `sheet-side` で `props.part` が `spaces`。後者は `props.part` を外す) を `pjp-spaces` に替え、`pjp-sidebar-tabs` が置けていれば `sidebar-lists` をタブの stack にしたもの (`pjp-convo-tree` も置けていれば、一番左に会話の木のタブを足して既定で開く。[サイドパネルのタブ](#サイドパネルのタブ-pjp-sidebar-tabs)) | `layouts\pjp-main.json` | 初めては `herdr-app do layout.clone '{"name":"main","as":"pjp-main"}'` で写してから替える。その後は runner が今の main から作り直す (同じ記録) |
 
 - **初めて置く apply は、表示する layout を main から pjp-main に替える** (`layout.clone` は写した layout へ表示を替える)。sidebar の幅などの clicks
   (`layouts\.state\`) は herdr-app が clone で写すので、main で広げた幅のまま。表示を替えるのはこの 1 回だけ。表示が main でない (ほかの layout を
@@ -2202,17 +2202,29 @@ dotfiles apply --steps herdr-app-pjp-spaces             # 置く。初めて置�
 - herdr-app を上げて main が変わったら、`dotfiles check` が pjp-main の行に変わった node を出す (⚠。例「同梱の main から作り直す。変わった node:
   sidebar・status」)。`dotfiles apply` が今の main に同じ差し替えをした形へ書き直す (clone し直さない。`cloned_from` と clicks は残る)。main が変えた
   欄は、herdr-app の決まり (ファイルを直した欄はファイルが clicks に勝つ) で新しい値になる
+- herdr-app を上げる apply (手順 `herdr-app`) の中では、動いている app は前の版のままで、`layouts\main.json` も前の版の同梱のまま (herdr-app は
+  起動のたびに同梱の main を書き戻す)。新しい版は app を開き直したときに main を書くので、pjp-main が新しい main に合うのは、開き直した後の
+  `dotfiles apply` (`--steps herdr-app-pjp-spaces` で絞れる) から。それまでは前の形の pjp-main のまま動く (前の形が指す同梱の mod `workspace-chrome`・
+  `agents`・`tabs`・`pane`・`workspace-status` は、0.1.19 からも自分の layout から使える mod として同梱に残る。0.1.20 の同梱の `AGENTS.md`)
+- runner が替えるのは spaces の block と `sidebar-lists` (タブ) だけで、pjp-main のほかの所は main のまま。0.1.19 からの main では、sidebar の上の行
+  (`sidebar-top`。検索と sidebar のボタン)・下の行 (`sidebar-footer`。machine と Settings)・Agents のタブ (`sheet-side` の agents の部分)・タブの帯
+  (`sheet-tabs`)・ペインの見出し (`sheet-pane`) が新しい見た目になり、status の行は無くなる。Settings › Look の選択 (Pane gaps・Sidebar button・
+  Space marks・Helpers。main の `options`) も pjp-main に写り、選んだ値は `settings.json` の `layouts.pjp-main` に残る。Space marks を読むのは
+  `sheet-side` の Spaces だけなので、pjp-spaces の行は前と同じ avatar (色の四角に頭の字か絵文字) のまま
 - pjp-main.json を手で直すと、次の apply は書き直さずに ⚠ で知らせる。残すなら別の名前の layout に写して使い
   (`herdr-app do layout.clone --name pjp-main --as <名前> | Out-String`)、main から作り直すなら `dotfiles apply --steps herdr-app-pjp-spaces --force`。spaces を
   pjp-spaces に替えると今の形になるもの (人が `layout.clone` で main を写し直した・中身は同じで保存し直した) は、⚠ にせずに引き取って書き直す
 - 書かなかった実行で、herdr-app が layout を読めなかった理由のファイル (`layouts\pjp-main.error`、pjp-main を表示しているときは home の `layout.error`)
   があれば、pjp-main の行に ※ でその 1 行目を添える。`herdr-app status | Out-String` でも見られる
-- 同梱の main に spaces を指す block が無くなったら (herdr-app の形が変わった)、pjp-main は前のままにして ⚠ で知らせる。pjp-spaces と合わせて
-  差し替え方を決め直す
+- 同梱の main に spaces を指す block (上の表の 2 つの形のどちらか) が無くなったら (herdr-app の形が変わった)、pjp-main は前のままにして ⚠ で
+  知らせる。pjp-spaces と合わせて差し替え方を決め直す
 - 同梱の mod `spaces` が変わったとき (herdr-app を上げた) は、dotfiles の pjp-spaces へ差を取り込む。写した元の同梱の spaces は
   `herdr-app/upstream/spaces/` に元のまま置いてあり (pjp-spaces の頭に写した元の herdr-app の版がある)、新しい同梱の spaces との 3-way で取り込む
   (手順は skill `pjp-hc-hub` の `references/spaces.md`)。印の計算と描き方の試験は `herdr-app/pjp-spaces.test.mjs` (`node --test`。CI の workflow
   `pjp-spaces` が流す)。取り込んだ版は、clone を進めて `dotfiles apply` で届く
+- 0.1.19 から、同梱の main は Spaces を `sheet-side` (`props.part` が `spaces`) で描き、同梱の `spaces` を使わない。`spaces` は自分の layout から
+  使える mod として同梱に残っているので、pjp-spaces は今までどおり同梱の `spaces` を元にする (`sheet-side` の Spaces の描き方は取り込まない。前と同じ
+  見た目で出すため)。同梱から `spaces` が外れたら、元を決め直す
 - 前の runner (claude-skills の clone から置いていた) が置いたものは、記録 (置き先のパスと sha256) ごと引き継ぐ: 置き先の中身が今の元と同じなら記録
   だけ、記録どおりの前の写しは上書きし、手で直したものは衝突で ⚠ (`--force` で上書き)。claude-skills の片付けの PR まで claude-skills にも写しが
   あるが、置くのはこの手順だけ (claude-skills の写しは置かない)
@@ -2260,21 +2272,25 @@ dotfiles apply --steps herdr-app-mods,herdr-app-pjp-spaces   # mod を置き、p
 
 pjp-main の `sidebar-lists` (同梱の main では spaces と agents を縦に並べる column) を、herdr-app の layout の `stack` (子を 1 つだけ出し、上端に
 header の mod を置く) にする。子 (spaces・agents の block) はそのままで、`pjp-convo-tree` が置けていれば、頭に会話の木の block (id は `convo`。
-大きさなどの欄は spaces の block を写す) を足して `active` にする:
+大きさなどの欄は spaces の block を写す) を足して `active` にする。main の `sidebar-lists` のほかの欄 (0.1.19 からの `divider` など) は残す (stack は
+子の間の線を描かない):
 
 ```json
 { "id": "sidebar-lists", "type": "stack", "active": "convo",
   "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
   "children": [ { "id": "convo", "…": "…", "content": { "mod": "pjp-convo-tree" } },
-                { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } }, { "id": "agents", "…": "…", "content": { "mod": "agents" } } ] }
+                { "id": "spaces", "…": "…", "content": { "mod": "pjp-spaces" } },
+                { "id": "agents", "…": "…", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] }
 ```
+
+(Agents の子は main のまま。0.1.18 までの main では `{ "mod": "agents" }`。)
 
 - タブを押すと `layout.select {stack: "sidebar-lists", child}` で出す子を替える。選んだ子は herdr-app が clicks (`layouts\.state\pjp-main.json`) に
   残し、herdr-app を上げ直しても残る。runner はファイルの `active` をいつも同じ値 (会話の木があれば `convo`、無ければ `spaces`) にし (main の子の
   並びが替わっても)、clicks に触らない。herdr-app はファイルの `active` が前と同じなら clicks の選んだ子を残すので、main が変わって pjp-main を
   書き直しても、選んだタブはそのまま
 - 会話の木を足す apply (と外す apply) ではファイルの `active` が替わるので、herdr-app は clicks の選んだ子を捨て、前に Spaces・Agents を選んでいた
-  人も会話の木から始まる (herdr-app 0.1.16 の `src/layout_sync.rs` の `forget_edited`)。その後に選んだタブは残る
+  人も会話の木から始まる (herdr-app の `src/layout_sync.rs` の `forget_edited`。0.1.16 で確かめ、0.1.20 でも同じ)。その後に選んだタブは残る
 - 会話の木を足すのは、タブにするときで、herdr-app の home に `mods\pjp-convo-tree\` が置けている (`main.js` があり、`mod.json` の `place` が
   `none`) ときだけ。置けていなければ Spaces と Agents の 2 つのまま、pjp-main の行に ※ でわけを添える。前に作った pjp-main (2 つのタブ) も、記録
   どおりなら次の apply で足す (`増えた node: convo`)。pjp-main を手で直していて書き直せないときに mod が無くなると、子は無い mod を指したままに
@@ -2290,7 +2306,7 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   まま ⚠ で知らせる。タブにする所を決め直す
 - 今どちらが出ているかは layout から読むので、ほかの手 (コマンドの `layout.select`・clicks の復元) で替わっても描き直しで追いつく。blocked の
   数も agent の状態が変わるたびに描き直る (timer は回さない)。sidebar を 160px 未満 (rail) に細めると、タブは小さなアイコンだけになり、数の印は
-  点になる (数は hover で出る。rail から広げるのは brand の行の sidebar のボタン)。タブが 3 つのときは、折りたたんだ sidebar (44px) に収まるよう、
+  点になる (数は hover で出る。rail から広げるのは sidebar の上の行 (0.1.19 からは `sheet-side` の top、0.1.18 までは brand) の sidebar のボタン)。タブが 3 つのときは、折りたたんだ sidebar (44px) に収まるよう、
   rail のタブを一辺 13px (アイコン 10px) にする
 - キーでも切り替えられる: `Ctrl+Alt+←` で 1 つ左、`Ctrl+Alt+→` で 1 つ右のタブ (端で回らない)。keys.json の section `layout:pjp-main` が
   `pjp-sidebar-tabs.prev`・`.next` を mod に渡し、mod がタブを押したときと同じ `layout.select {stack: "sidebar-lists", child}` を打つ (runner の
@@ -2299,8 +2315,9 @@ header の mod を置く) にする。子 (spaces・agents の block) はその�
   stack 不在時) は既存の `space.prev` / `space.next`・`agent.prev` / `agent.next` を実行する。pjp-main を出している間、これらのキーは端末のプログラムに
   届かない。`Ctrl+Shift+B` でサイドバー自体を完全に非表示にしている間は、この mod も非表示になるため上下移動の 4 キーは発火しない (rail 最小化時は動く)
 - Agents のタブを出していない間は、`pjp-sidebar-tabs` が agents の一覧の順 (`agent.next`・`agent.prev` が辿る順。prefix の小窓の `Shift+O`) を
-  代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の agents は描くときにだけ順を渡すため。並べ方は同梱の agents の既定 (ピン留め →
-  blocked → done → working → idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
+  代わりに渡す。herdr-app は出ていない slot の mod を描かず、同梱の Agents の一覧 (0.1.19 からは `sheet-side` の agents の部分、0.1.18 までは
+  mod `agents`。どちらも同じ並べ方) は描くときにだけ順を渡すため。並べ方は同梱の Agents の一覧の既定 (ピン留め → blocked → done → working →
+  idle、同じなら新しく変わった順。並べ方を grouped にしていれば一覧の順) に寄せた (sub-agent の急ぎは親に寄せない)
 - 置いた後は `herdr-app status | Out-String` で errors が無いか、mod は `herdr-app check <mod のフォルダ>` ([herdr-app の mod](#herdr-app-の-mod)
   の見方) で確かめ、`herdr-app shot <png> | Out-Null` で見た目を見る
 - やめるときは、dotfiles の `herdr-app/mods/pjp-sidebar-tabs/` を外す PR を出す (merge の後の apply で、`herdr-app-mods` が置き先のファイルを消し、
@@ -3532,7 +3549,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる)) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
-固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.18・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
+固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.20・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
 core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持ち、Windows へは manifest が `herdr-releases.json` として
 `Install-HerdrApp.ps1` の隣に配る。Linux のホストの herdr-core (home-manager) も同じ版で入る ([後述](#server-側の-herdr-core-hc))。公開から 7 日たった
 版を、PR で上げる。
@@ -3694,7 +3711,9 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    上がる。Linux のホストでは、`~/dotfiles/setup --self-update --update` (home-manager の switch) が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。
    machine としてつなぐホストは続けて上げる (版が混ざると、つなぐときに写し直しを聞かれる)。3 で keys.json に足したキーは、
    同じ `dotfiles apply` の手順 `herdr-app-keys` が書き足す ([herdr-app のキー](#herdr-app-のキー))
-6. `-Check` が「揃っている」になり、app が起動することを確かめる
+6. `-Check` が「揃っている」になり、app が起動することを確かめる。ハブのホスト (`herdrHub`) では、app を開き直した後にもう一度 `dotfiles apply`
+   (`--steps herdr-app-pjp-spaces` で絞れる) を流す。新しい版が開くときに書き戻す同梱の main に合わせて、pjp-main を作り直す
+   ([herdr-app の印 (pjp-spaces)](#herdr-app-の印-pjp-spaces))
 
 見送るとき (1・2 で上げないと決めたとき): `nix/pkgs/herdr-core/skipped-versions.txt` に「app か core・版・理由」を 1 行足して commit する
 (`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版では `version` の job も runner の知らせも黙り、もっと新しい版が

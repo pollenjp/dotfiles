@@ -1,6 +1,7 @@
 # pjp-spaces (space の行の 2 行目に会話の端末の address と印、3 行目から解説動画を出す herdr-app の mod)
 
-herdr-app 0.1.16 の同梱の spaces mod (sidebar の Spaces の一覧) を写し、会話の端末がいる space の行を 2 行にして、2 行目の頭に
+herdr-app の同梱の spaces mod (sidebar の Spaces の一覧。0.1.19 からの同梱の layout main は Spaces を mod `sheet-side` で描くが、spaces mod は
+同梱に残る) を写し、会話の端末がいる space の行を 2 行にして、2 行目の頭に
 会話の端末の hc の address、その後ろに会話の印 (❓・🌱・🌳[N]・🔄・👀・🗑️・↑ TKT-n) を、3 行目から解説動画を 1 本 1 行
 (`🎬⏳:<名前>`・`🎬✅:<名前>`) で出す mod。旧 herdr の sidebar の 2 行目 (`ws-mark.sh` の token の stat・parent) の
 hc 版 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.5)。印は label と hc の親子から、描くたびに
@@ -12,14 +13,15 @@ hc 版 (claude-skills の spec `docs/superpowers/specs/2026-11-15-windows-herdr-
 | --- | --- |
 | mod (herdr-app が読むファイルだけ: `main.js`・`marks.js`・`mod.json`) | dotfiles の `win/herdr-app/mods/pjp-spaces/` |
 | 印の計算 (`marks.js`) の写し | dotfiles の `win/herdr-app/mods/pjp-convo-tree/marks.js` (会話の木のタブの mod。herdr-app は mod のフォルダの外を import させないので、同じ中身を置く) |
-| 写した元 (herdr-app 0.1.16 の同梱の spaces。元のまま、改行は LF) | dotfiles の `win/herdr-app/upstream/spaces/` |
+| 写した元 (herdr-app 0.1.18 の同梱の spaces。0.1.20 も同じ中身。元のまま、改行は LF) | dotfiles の `win/herdr-app/upstream/spaces/` |
 | test | dotfiles の `win/herdr-app/pjp-spaces.test.mjs` (dotfiles の root で `node --test win/herdr-app/pjp-spaces.test.mjs`。CI の workflow pjp-spaces も流す) |
 
 - Windows へは dotfiles の Windows の runner (手順 `herdr-app-pjp-spaces`。on/off はホストの値の `herdrHub`) が、dotfiles の clone の
   mod のフォルダを `%USERPROFILE%\.config\herdr-app\mods\pjp-spaces\` へ記録つきで写す。junction にしない (herdr-app が mod の
   フォルダに `gpui-kit.d.ts`・`jsconfig.json` を書き足す)。使う layout の sidebar の block `spaces` の `content.mod` を `"spaces"` から
   `"pjp-spaces"` に替えるのも同じ手順 (dotfiles の `win/README.md` の「herdr-app の印 (pjp-spaces)」)。props も印のほかの振る舞いも
-  同梱の spaces と同じなので、それだけで差し替わる
+  同梱の spaces と同じなので、それだけで差し替わる。0.1.19 からの main では、その block の `content` が `{"mod": "sheet-side", "props": {"part": "spaces"}}`
+  なので、同じ手順が mod を `"pjp-spaces"` に替えて `part` を外す (Agents・sidebar の上と下は `sheet-side` のまま)
 - mod を直したら、dotfiles の PR を merge → Windows で clone を進めて runner を流す (`dotfiles --self-update apply`) の順で配る。
   手で写さない (runner の記録とずれる)
 - mod のフォルダには herdr-app が読むファイルだけを置く (説明はこのファイル)。`mod.json` の title は `Spaces (pjp)`
@@ -328,8 +330,13 @@ tr -d '\r' <"$new/main.js" >win/herdr-app/upstream/spaces/main.js
 tr -d '\r' <"$new/mod.json" >win/herdr-app/upstream/spaces/mod.json
 ```
 
-- `main.js` の頭の注とこのファイルの「写した元の版」(今は herdr-app 0.1.16) を新しい版に替える。元の `mod.json` が変わっていたら、
+- `main.js` の頭の注とこのファイルの「写した元の版」(今は herdr-app 0.1.18) を新しい版に替える。元の `mod.json` が変わっていたら、
   pjp-spaces の `mod.json` (title だけ違う) にも写す
+- 元は同梱の `mods/spaces` (0.1.19 からの main が Spaces を描く `sheet-side` の `spaces.js` ではない)。0.1.19 からの main はこの元を使わないが、
+  元は自分の layout から使える mod として同梱に残る (0.1.20 の同梱の `AGENTS.md`)。同梱から元が外れたら、元と差し替え方を決め直す。同梱の main の
+  spaces を指す block の形が変わったら (`sheet-side` の部分の名前など)、runner の手順 `herdr-app-pjp-spaces` の差し替え (`point_spaces`) も直す
+- 元のソースは公開の `herdrdev/herdr-app` の tag `v<版>` の `defaults/mods/spaces/` にもある (LF。Windows の home の写しは CRLF)。上の手順の
+  Windows の写しの代わりに、tag の中身を元にしてよい
 - 元の一覧の `on_size_change` (表示中の space を見せ直す) は、pjp-spaces では mod の root に移してある (「行の形」)。元のその辺りが
   変わったら、root に付けたままになるように取り込む (一覧の要素に戻すと、行の高さが替わるたびにスクロールが戻る)
 - dotfiles の root で `node --test win/herdr-app/pjp-spaces.test.mjs` と下の型の確かめを流し、Windows で「確かめ方」を流してから PR にする
