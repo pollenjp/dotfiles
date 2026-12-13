@@ -86,6 +86,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Discord | `windowsDiscord` | off | on |  |
 | Windows の OBS Studio | `windowsObsStudio` | off | on |  |
 | Windows の Slack | `windowsSlack` | off | on |  |
+| Windows の Firefox | `windowsFirefox` | off | on |  |
 | Windows の ScreenToGif | `windowsScreenToGif` | off | on |  |
 | Windows の Voicemeeter Banana | `windowsVoicemeeter` | off | on |  |
 | Windows の Rufus | `windowsRufus` | off | on |  |

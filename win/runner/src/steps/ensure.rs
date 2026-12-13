@@ -155,6 +155,8 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("discord", "windowsDiscord", "Discord", "Discord.Discord", uac: false, reboot: false),
     winget_app!("obs-studio", "windowsObsStudio", "OBS Studio", "OBSProject.OBSStudio", uac: true, reboot: false),
     winget_app!("slack", "windowsSlack", "Slack", "SlackTechnologies.Slack", uac: false, reboot: false),
+    // Firefox (日本語版)。manifest は InstallerType が nullsoft で Scope が machine だけなので、入れるときに UAC の確認が出る。入れた後は Firefox が自分で上がる
+    winget_app!("firefox", "windowsFirefox", "Firefox", "Mozilla.Firefox.ja", uac: true, reboot: false),
     // wix (machine スコープ) と MSIX があり、winget がどちらを選ぶかで UAC の確認が出るかが変わる (出ることがある、と知らせる)
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
@@ -1559,7 +1561,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 12);
+        assert_eq!(apps.len(), 13);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1641,6 +1643,17 @@ mod tests {
         assert_eq!(line.header, "LINE (winget の XPFCC4CD725961");
         assert!(!line.uac);
         assert!(!line.reboot);
+        // Firefox (日本語版) は machine スコープの nullsoft だけなので、入れるときに UAC の確認が出る
+        let firefox = spec("firefox");
+        assert_eq!(firefox.gate, Gate::Tool("windowsFirefox"));
+        assert_eq!(
+            firefox.params,
+            &[("Id", "Mozilla.Firefox.ja"), ("Name", "Firefox")]
+        );
+        assert_eq!(firefox.command, "Install-WingetApp -Id Mozilla.Firefox.ja");
+        assert_eq!(firefox.header, "Firefox (winget の Mozilla.Firefox.ja");
+        assert!(firefox.uac);
+        assert!(!firefox.reboot);
         // source の欄の無い winget のアプリは -Source を渡さない (ps1 の既定の winget)
         assert!(
             spec("slack").params.iter().all(|(k, _)| *k != "Source"),
