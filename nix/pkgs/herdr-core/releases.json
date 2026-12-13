@@ -1,8 +1,10 @@
 {
-  "comment": "dotfiles が固定した herdr-app と herdr-core の版と、公式の版つきの成果物の sha256。読むのは nix/pkgs/herdr-core (Linux の home-manager)・win/herdr-app/Install-HerdrApp.ps1 (Windows。win/manifest.toml が herdr-releases.json として配る)・nix/scripts/check-herdr-app-version.sh (CI)。上げ方は win/README.md の「固定した版を上げる」",
+  "comment": "dotfiles が固定した herdr-app と herdr-core の版と、公式の版つきの成果物の sha256。読むのは nix/pkgs/herdr-core と nix/pkgs/herdr-app (Linux の home-manager)・win/herdr-app/Install-HerdrApp.ps1 (Windows。win/manifest.toml が herdr-releases.json として配る)・nix/scripts/check-herdr-app-version.sh (CI)。上げ方は win/README.md の「固定した版を上げる」",
   "app": {
     "version": "0.1.18",
     "sha256": {
+      "linux-aarch64": "3bf51505cb1e7d61e63ccdc2655e8819f4b452babead9922fe4bb6fe69e91350",
+      "linux-x86_64": "8a11edd79dd40b349f7286cf51910b62e21136daf8f03005a9fd2c4dc5830f83",
       "windows-x86_64": "e6e78e1bec1f47bd0d94dbc872a5670f4ac9c8f6740210b62365ab8b28f897c1"
     }
   },

@@ -143,7 +143,9 @@ fn ps1_text(params: &[(&str, &str)], ids: &[(&str, &str)]) -> String {
 fn releases_json(app: &str, core: &str, generation: &str) -> String {
     let sha = |c: char| c.to_string().repeat(64);
     format!(
-        "{{\n  \"comment\": \"作り物\",\n  \"app\": {{\"version\": \"{app}\", \"sha256\": {{\"windows-x86_64\": \"{}\"}}}},\n  \"core\": {{\"version\": \"{core}\", \"generation\": {generation}, \"sha256\": {{\"linux-aarch64\": \"{}\", \"linux-x86_64\": \"{}\", \"windows-x86_64\": \"{}\"}}}}\n}}\n",
+        "{{\n  \"comment\": \"作り物\",\n  \"app\": {{\"version\": \"{app}\", \"sha256\": {{\"linux-aarch64\": \"{}\", \"linux-x86_64\": \"{}\", \"windows-x86_64\": \"{}\"}}}},\n  \"core\": {{\"version\": \"{core}\", \"generation\": {generation}, \"sha256\": {{\"linux-aarch64\": \"{}\", \"linux-x86_64\": \"{}\", \"windows-x86_64\": \"{}\"}}}}\n}}\n",
+        sha('e'),
+        sha('f'),
         sha('a'),
         sha('b'),
         sha('c'),
@@ -1854,7 +1856,7 @@ fn herdr_troubles() {
     );
     let (notes, _, _) = failed(&w);
     assert!(notes[0].starts_with(
-        "herdr-app: releases.json から固定した版と sha256 を読めません (app.version=0.1 core.generation=0 core.sha256.linux-aarch64= app.sha256.windows-x86_64=x core.sha256.windows-x86_64= core.sha256.linux-x86_64=): "
+        "herdr-app: releases.json から固定した版と sha256 を読めません (app.version=0.1 core.generation=0 app.sha256.linux-x86_64= app.sha256.linux-aarch64= core.sha256.linux-aarch64= app.sha256.windows-x86_64=x core.sha256.windows-x86_64= core.sha256.linux-x86_64=): "
     ), "{}", notes[0]);
     let w = World::new();
     w.write(herdr::SKIPPED_REL, "app 0.1.16\n");
@@ -2544,7 +2546,7 @@ fn herdr_texts_match_the_wsl_script() {
     let s = script_text("nix/scripts/check-herdr-app-version.sh");
     for needle in [
         format!("releases='{}'", herdr::RELEASES_URL),
-        r#"app:*) echo "${releases}/app/$2/herdr-app-windows-x86_64.tar.gz" ;;"#.to_string(),
+        r#"app:*) echo "${releases}/app/$2/herdr-app-$3.tar.gz" ;;"#.to_string(),
         r#"core:windows-x86_64) echo "${releases}/core/$2/herdr-core-windows-x86_64.zip" ;;"#.to_string(),
         r#"releases_file=${args[0]:-${repo_dir}/nix/pkgs/herdr-core/releases.json}"#.to_string(),
         r#"echo "!! releases.json が読めません (無い・JSON でない): ${releases_file}" >&2"#.to_string(),
@@ -2564,7 +2566,7 @@ fn herdr_texts_match_the_wsl_script() {
         r#"json_component core "${core_version}" herdrdev/herdr-core herdr-core "${tmp}/core.json" || exit 2"#.to_string(),
         r#"if [[ $1 == herdr-core ]]; then"#.to_string(),
         r#"echo "Windows の $1""#.to_string(),
-        "app_targets=(windows-x86_64)".to_string(),
+        "app_targets=(linux-aarch64 linux-x86_64 windows-x86_64)".to_string(),
         "core_targets=(linux-aarch64 linux-x86_64 windows-x86_64)".to_string(),
     ] {
         assert!(s.contains(&needle), "check-herdr-app-version.sh に無い: {needle}");
@@ -2581,12 +2583,14 @@ fn herdr_texts_match_the_wsl_script() {
             ("herdr-core", "core", "herdrdev/herdr-core")
         ]
     );
-    // sha256 の誤りの並びは、WSL の連想配列が持つ 4 つの鍵 (並びは bash の鍵の順)
+    // sha256 の誤りの並びは、WSL の連想配列が持つ 6 つの鍵 (並びは bash の鍵の順)
     let mut keys: Vec<String> = SHA_KEYS.iter().map(|(k, t)| format!("{k}:{t}")).collect();
     keys.sort();
     assert_eq!(
         keys,
         vec![
+            "app:linux-aarch64",
+            "app:linux-x86_64",
             "app:windows-x86_64",
             "core:linux-aarch64",
             "core:linux-x86_64",

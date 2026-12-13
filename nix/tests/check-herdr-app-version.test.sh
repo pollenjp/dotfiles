@@ -224,19 +224,18 @@ EOF
 # 版つきの成果物の名前。$1: app か core、$2: target
 artifact_name() {
   case $1:$2 in
-    app:*) echo herdr-app-windows-x86_64.tar.gz ;;
+    app:*) echo "herdr-app-$2.tar.gz" ;;
     core:windows-x86_64) echo herdr-core-windows-x86_64.zip ;;
     *) echo "herdr-core-$2.tar.gz" ;;
   esac
 }
 
 # 版つきの成果物と manifest と、Last-Modified の headers を置く。$1: case、$2: app か core、$3: 版、$4: 公開日、$5: manifest の
-# 追加の項目。target は app が windows-x86_64、core が linux-aarch64・linux-x86_64・windows-x86_64。成果物の中身は
+# 追加の項目。target は app も core も linux-aarch64・linux-x86_64・windows-x86_64。成果物の中身は
 # "<部品> <版> <target>" (sha256 は同じ文字から sha_of で作る)
 put_release() {
   local d=$1 kind=$2 v=$3 date=$4 extra=$5 target name entries=''
-  local -a targets=(windows-x86_64)
-  if [[ ${kind} == core ]]; then targets=(linux-aarch64 linux-x86_64 windows-x86_64); fi
+  local -a targets=(linux-aarch64 linux-x86_64 windows-x86_64)
   mkdir -p "${d}/web/${rel}/${kind}/${v}"
   for target in "${targets[@]}"; do
     name=$(artifact_name "${kind}" "${target}")
@@ -260,10 +259,12 @@ put_source() {
 }
 
 # 固定した版を書いた releases.json (app 0.1.12・core 0.1.17。sha256 は put_release の成果物と同じ)。$1: case。残りは上書き
-# (app=<sha>・linux-aarch64=<sha>・linux-x86_64=<sha>・windows-x86_64=<sha>・generation=<値>)
+# (app=<app の windows-x86_64 の sha>・linux-aarch64=<sha>・linux-x86_64=<sha>・windows-x86_64=<sha> (この 3 つは core)・generation=<値>)
 write_releases() {
-  local d=$1 kv app la lx win gen=1
+  local d=$1 kv app app_la app_lx la lx win gen=1
   app=$(sha_of 'app 0.1.12 windows-x86_64')
+  app_la=$(sha_of 'app 0.1.12 linux-aarch64')
+  app_lx=$(sha_of 'app 0.1.12 linux-x86_64')
   la=$(sha_of 'core 0.1.17 linux-aarch64')
   lx=$(sha_of 'core 0.1.17 linux-x86_64')
   win=$(sha_of 'core 0.1.17 windows-x86_64')
@@ -279,7 +280,7 @@ write_releases() {
   done
   cat >"${d}/releases.json" <<EOF
 {
-  "app": {"version": "0.1.12", "sha256": {"windows-x86_64": "${app}"}},
+  "app": {"version": "0.1.12", "sha256": {"linux-aarch64": "${app_la}", "linux-x86_64": "${app_lx}", "windows-x86_64": "${app}"}},
   "core": {"version": "0.1.17", "generation": ${gen}, "sha256": {"linux-aarch64": "${la}", "linux-x86_64": "${lx}", "windows-x86_64": "${win}"}}
 }
 EOF
@@ -312,10 +313,11 @@ echo "== check-herdr-app-version.sh: ${script}"
 d=$(new_case c1)
 run "${d}"
 if [[ $(rc "${d}") == 0 ]] && seen "${d}" -F '同じ: app 0.1.12 の成果物 (windows-x86_64) の sha256' \
+  && seen "${d}" -F '同じ: app 0.1.12 の成果物 (linux-aarch64) の sha256' && seen "${d}" -F '同じ: app 0.1.12 の成果物 (linux-x86_64) の sha256' \
   && seen "${d}" -F '同じ: core 0.1.17 の成果物 (linux-aarch64) の sha256' && seen "${d}" -F '同じ: core 0.1.17 の成果物 (linux-x86_64) の sha256' \
   && seen "${d}" -F '同じ: core 0.1.17 の成果物 (windows-x86_64) の sha256' \
   && seen "${d}" -F '新しい版は無い: app 0.1.12 が最新' && ! seen "${d}" '^::'; then
-  ok "固定した版 (core は 3 つの target) が揃っていて新しい版も無ければ exit 0 (Actions の外では ::error を出さない)"
+  ok "固定した版 (app と core のそれぞれ 3 つの target) が揃っていて新しい版も無ければ exit 0 (Actions の外では ::error を出さない)"
 else
   ng "揃っている" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
@@ -388,7 +390,7 @@ put_release "${d}" app 0.1.14 "${new_date}" '"core_min": "0.1.11"'
 printf 'v0.1.13\nv0.1.14\n' >>"${d}/gh/herdrdev/herdr-app/tags"
 put_source "${d}" herdrdev/herdr-app 0.1.13 src/update.rs 'fn releases() -> String { std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into()) }'
 run "${d}"
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F "app の新しい版 0.1.13 が公開から 15 日たった (公開 2026-11-04・猶予 7 日)。sha256 $(sha_of 'app 0.1.13 windows-x86_64')・core_min 0.1.11。ソース (src/update.rs) は HERDR_RELEASES_URL を読む" \
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F "app の新しい版 0.1.13 が公開から 15 日たった (公開 2026-11-04・猶予 7 日)。sha256 linux-aarch64 $(sha_of 'app 0.1.13 linux-aarch64')・linux-x86_64 $(sha_of 'app 0.1.13 linux-x86_64')・windows-x86_64 $(sha_of 'app 0.1.13 windows-x86_64')・core_min 0.1.11。ソース (src/update.rs) は HERDR_RELEASES_URL を読む" \
   && seen "${d}" -F '差分 (src/update.rs も読む): https://github.com/herdrdev/herdr-app/compare/v0.1.12...v0.1.13' \
   && seen "${d}" -F '※ app の新しい版 0.1.14' && grep -qxF 'graphql o0=herdrdev n0=herdr-app o1=herdrdev n1=herdr-core | t0 t1' "${d}/gh-calls"; then
   ok "猶予がたった版があれば exit 1 で、版・sha256・core_min・ソースが変数を読むこと・差分の URL を出す (猶予の中の版は ※。tag は 2 つの repo を 1 回の問い合わせで読む)"

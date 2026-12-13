@@ -3632,11 +3632,12 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
      そのキーを衝突として ⚠ で残す。細かい section (`terminal` など) に dotfiles のキーと同じキーが増えたときは、端末に focus がある間は
      dotfiles のキーが効かなくなるので、PR の本文に書いて扱いを決める
    - 足さないと決めたキーと、Windows で効くキーが無かったことは、PR の本文に書く
-4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app は windows-x86_64、core は linux-aarch64・linux-x86_64・windows-x86_64 の 3 つと
-   generation) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
+4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
+   generation も。app の Linux の 2 つは Linux の herdr-app (`nix/pkgs/herdr-app`) が読む) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
-   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test` (Linux の build と `hc --version`。
+   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test ./nix#checks.x86_64-linux.herdr-app-test`
+   (Linux の build と `hc --version`・`herdr-app --version`。
    gitViaGh の包みのほうは、hc が login の環境を取り込むときの名前 `HC_LOGIN_CAPTURE` が本物の binary にあるかも見る。
    [`nix/README.md`「hc の core の env と hc の子の PATH」](../nix/README.md#hc-の-core-の-env-と-hc-の子の-path)) を流して PR を出す (CI の `version` の
    job が、書いた版の成果物と manifest が合うかを target ごとに確かめる)

@@ -9,8 +9,8 @@
 #
 # ## 確かめること
 #
-#   - releases.json の形: app と core の版は X.Y.Z、generation は 1 以上の整数、sha256 は app の windows-x86_64 と、core の
-#     linux-aarch64・linux-x86_64・windows-x86_64 の 4 つで、どれも 64 桁の小文字の hex (Install-HerdrApp.ps1 と CI も読む)
+#   - releases.json の形: app と core の版は X.Y.Z、generation は 1 以上の整数、sha256 は app と core のそれぞれ
+#     linux-aarch64・linux-x86_64・windows-x86_64 の 6 つで、どれも 64 桁の小文字の hex (pkgs/herdr-app・Install-HerdrApp.ps1 と CI も読む)
 #   - グループ all の Linux では既定で入る: home.packages に releases.json の core の版の herdr-core があり、~/.local/bin/herdr-core と hc が
 #     その bin/herdr-core へのリンクで、前からあるファイルを置き換える (force)。リンクを張る前 (writeBoundary の後・linkGeneration
 #     の前) に、前に写したふつうのファイルを消す activation がある (中身が同じだと home-manager は置き換えないため)
@@ -77,9 +77,13 @@ let
       ) moduleAssertions;
     }
     {
-      name = "releases.json の sha256 は app の windows-x86_64 と core の 3 つの target で、どれも 64 桁の小文字の hex";
+      name = "releases.json の sha256 は app と core の 3 つの target (linux-aarch64・linux-x86_64・windows-x86_64) で、どれも 64 桁の小文字の hex";
       ok =
-        builtins.attrNames releases.app.sha256 == [ "windows-x86_64" ]
+        builtins.attrNames releases.app.sha256 == [
+          "linux-aarch64"
+          "linux-x86_64"
+          "windows-x86_64"
+        ]
         &&
           builtins.attrNames releases.core.sha256 == [
             "linux-aarch64"

@@ -125,6 +125,7 @@ let
     cleanup = "store・mise の掃除";
     claude = "Claude Code";
     herdrCore = "herdr-core (hc)";
+    herdrApp = "herdr-app";
     linger = "systemd の linger";
     windowsClaudeCode = "Win の Claude Code";
     windowsHerdr = "Win の herdr-app";
@@ -451,6 +452,16 @@ let
     (tool "linger" "systemd の linger (ログアウトしても user の service を止めない)" [ "linger" "enable" ] {
       env = [ "linux" ];
       follows = "herdrCore";
+    })
+    # herdr-app (desktop app) の Linux 版。窓の terminal は手元の herdr-core が持つので、herdrCore が off なら効かない
+    (tool "herdrApp" "herdr-app (desktop app)" [ "herdrApp" "enable" ] {
+      env = [ "linux" ];
+      requires = [
+        [
+          "herdrCore"
+          "enable"
+        ]
+      ];
     })
     (tool "cursorAgent" "cursor-agent" [ "cursorAgent" "enable" ] { })
     # T3 Code (CLI と常駐の service・設定)。公式の配布物は Linux 版だけ。claude のアカウント t3 と Claude の設定を前提にするので、
