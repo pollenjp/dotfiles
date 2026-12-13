@@ -1341,6 +1341,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | --- | --- |
 | `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
+| `dotfiles.herdrApp.enable` | herdr-app（desktop app。Linux で `herdrCore.enable` も on のときだけ。[後述](#herdr-app-linux-を-nix-で入れる)） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
 | `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
@@ -1557,6 +1558,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
 | `dotfiles.herdrCore.enable`（`modules`） | グループ all の Linux なら `true`（minimum では `false`） | herdr-core (hc) を入れる Linux のマシンは `true`（all で入れないなら `false`。releases.herdr.dev から落とせないときに switch を止めないためにも使える。[herdr-core (hc) を Nix で入れる](#herdr-core-hc-を-nix-で入れる)） |
+| `dotfiles.herdrApp.enable`（`modules`） | グループ all の Linux で `herdrCore.enable` も `true` なら `true`（minimum では `false`） | herdr-app の窓を開く Linux の desktop のマシンは `true`（`herdrCore.enable` も `true` にする。[herdr-app (Linux) を Nix で入れる](#herdr-app-linux-を-nix-で入れる)） |
 | `dotfiles.cursorAgent.enable`（`modules`） | `false`（minimum では入れない） | Cursor の CLI（`cursor-agent`）を使うマシンだけ `true`（[`cursor-agent` も mise に置いている理由](#cursor-agent-も-mise-に置いている理由)） |
 | `dotfiles.agy.enable`（`modules`） | `false`（minimum では入れない） | Google の Antigravity CLI（`agy`）と `~/.gemini/` のグローバル設定・`agy-git`・略語 `a` を使うマシンだけ `true`（[Antigravity (`agy`) の設定と導入](#antigravity-agy-の設定と導入)） |
 
@@ -1889,6 +1891,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `agent-selector` (PATH) | `nix/pkgs/agent-selector/` (`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のマシン。Rust。略語は `c`・`cs`・`a`・`x` と `*-selector`。[後述](#コマンドと-option-を矢印キーで選んで起こす-agent-selector)) |
 | `ntn` (PATH) | `nix/pkgs/ntn/` (全ホスト。Notion の CLI の公式の配布物を版と sha256 で固定したもの。[後述](#ntn-notion-cli-を-nix-で入れる)) |
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
+| `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
@@ -6105,6 +6108,29 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 `dotfiles.herdrCore.enable = false` にする (表は[前述](#足したホストに書く値)。差し替えの扱いは
 [`win/README.md`「固定した版の成果物が変わったとき」](../win/README.md#固定した版の成果物が変わったとき))。
 
+## herdr-app (Linux) を Nix で入れる
+
+herdr-app (herdr の desktop app) の公式の Linux 版を、Windows の herdr-app と同じ版で入れる (`dotfiles.herdrApp.enable`。既定は all の Linux で
+`herdrCore.enable` も on のとき。minimum のホストは、そのホストの modules で `true` にする)。窓の terminal は手元の herdr-core が持つので、
+`herdrCore.enable` の無いホストでは効かない (core が無いと app は公式の install.sh で `~/.local/bin` に入れようとする)。Windows は
+`win/herdr-app/Install-HerdrApp.ps1` が入れる ([`win/README.md`](../win/README.md#herdr-app))。
+
+- 公式の Linux 版 (`https://releases.herdr.dev/app/<版>/herdr-app-linux-<arch>.tar.gz`) を、`pkgs/herdr-core/releases.json` の app の版と
+  sha256 で落とす (`pkgs/herdr-app/`)。版は Windows の app と同じで、上げ方も同じ PR ([`win/README.md`「固定した版を上げる」](../win/README.md#固定した版を上げる))
+- 配布物は動的リンクの単体の binary (interpreter は `/lib64/ld-linux-x86-64.so.2`)。`autoPatchelfHook` で interpreter と NEEDED (libxcb・
+  libxkbcommon・libgcc_s) を store のものにし、窓を描くときに dlopen で読む libvulkan・libEGL・libwayland・libxkbcommon-x11 は RUNPATH に足す。
+  `LD_LIBRARY_PATH` にしないのは、app が立てる core と、その terminal の子にまで写るため
+- GPU の driver (Vulkan の ICD・EGL の vendor) は、nixpkgs の vulkan-loader と libglvnd が NixOS の `/run/opengl-driver` から読む
+  (`hardware.graphics.enable` の NixOS の desktop)。NixOS でない Linux では driver を読めないので、nixGL などで包む (dotfiles では扱っていない)
+- `bin/herdr-app` は、環境変数 `HERDR_RELEASES_URL` を package の中のフィード (`share/herdr-app/releases`。`app/latest.json`・`core/latest.json`・
+  `core/<版>/manifest.json`) の `file://` にして本物 (`libexec/herdr-app/herdr-app`) を起こす包み。フィードには固定した版だけを載せる
+  (Windows のフィードと同じ形。app は Linux の 2 つの target、core は 3 つの target)。app は今の版にしか上がらず、Settings の Updates は
+  「Up to date」になる。store の binary は書き換えられないので、版は releases.json を上げて switch で上げる
+- アプリの一覧には `Herdr` (`herdr-app.desktop`) とアイコン (`hicolor/scalable/apps/herdr-app.svg`) が出る (home.packages の profile の `share`)
+- app の設定は `~/.config/herdr-app` (app が作る既定のまま)。Windows に配っている mod (pjp-spaces など) と `keys.json` は、Linux には配らない
+- switch せずに試すなら `nix run ./nix#herdr-app` (NixOS の desktop で窓が開く)。build の試験 (`nix build ./nix#checks.x86_64-linux.herdr-app-test`)
+  は `herdr-app --version`・RUNPATH・フィード・包みを見る (窓は開かない)。home の評価は `checks.<system>.herdr-app-state`
+
 ## CI
 
 `.github/workflows/nix.yml` が、main への push と PR で走る（`nix/**`・`win/**`・workflow 自身が変わったときだけ）。
@@ -6129,10 +6155,11 @@ Linux の switch は、herdr-core の成果物を releases.herdr.dev から落�
 Windows の winget で固定した版 (OpenSSH・Google 日本語入力など) が winget の最新に追いついているかは、別の
 workflow `.github/workflows/winget-versions.yml` が週 1 回と PR で確かめる (`check-winget-version.sh`。
 [`win/README.md`](../win/README.md#winget-の新しい版を確かめる))。winget に無い herdr-app を入れる `Install-HerdrApp.ps1` が写した
-公式の install.ps1 が変わっていないかと、固定した版の成果物 (app の Windows、core の Windows と Linux の 2 つ) が変わっていないか・7 日たった
+公式の install.ps1 が変わっていないかと、固定した版の成果物 (app と core の、どちらも Windows と Linux の 2 つ) が変わっていないか・7 日たった
 新しい版があるかは、別の workflow `.github/workflows/herdr-app-installers.yml` が週 1 回と PR で確かめる (`check-herdr-app-installers.sh`・
 `check-herdr-app-version.sh`。[`win/README.md`](../win/README.md#固定した版を上げる))。Linux の herdr-core の package の build
-(固定した sha256 で落とし、`hc --version` を版と照らす) は、`check` の `herdr-core-test` が見る ([前述](#herdr-core-hc-を-nix-で入れる))。
+(固定した sha256 で落とし、`hc --version` を版と照らす) は、`check` の `herdr-core-test` が見る ([前述](#herdr-core-hc-を-nix-で入れる))。Linux の herdr-app の
+package の build (autoPatchelfHook の後に `herdr-app --version`・RUNPATH・フィードを見る) は `herdr-app-test` ([前述](#herdr-app-linux-を-nix-で入れる))。
 
 git が追う `Cargo.lock` の既知の脆弱性は、別の workflow `.github/workflows/cargo-lock-vulns.yml` が、`Cargo.lock`・`Cargo.toml`・受け入れ・
 `nix/flake.lock` を変える PR と main への push、毎朝 6:17 (JST) の定期実行で確かめる (`check-cargo-lock-vulns.sh`。

@@ -800,7 +800,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-settings`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -947,8 +947,10 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
-| 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。Orca への登録 (`orca repo add`) はしない (動いている Orca に頼むので、Orca が閉じていると落ちる)。ハブが無いとき (check・dry-run) と作ったとき (apply) に、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す ([Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
+| 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
+| 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
+| 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -3630,11 +3632,12 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
      そのキーを衝突として ⚠ で残す。細かい section (`terminal` など) に dotfiles のキーと同じキーが増えたときは、端末に focus がある間は
      dotfiles のキーが効かなくなるので、PR の本文に書いて扱いを決める
    - 足さないと決めたキーと、Windows で効くキーが無かったことは、PR の本文に書く
-4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app は windows-x86_64、core は linux-aarch64・linux-x86_64・windows-x86_64 の 3 つと
-   generation) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
+4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
+   generation も。app の Linux の 2 つは Linux の herdr-app (`nix/pkgs/herdr-app`) が読む) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
-   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test` (Linux の build と `hc --version`。
+   `nix build ./nix#checks.x86_64-linux.herdr-core-test ./nix#checks.x86_64-linux.herdr-core-git-via-gh-test ./nix#checks.x86_64-linux.herdr-app-test`
+   (Linux の build と `hc --version`・`herdr-app --version`。
    gitViaGh の包みのほうは、hc が login の環境を取り込むときの名前 `HC_LOGIN_CAPTURE` が本物の binary にあるかも見る。
    [`nix/README.md`「hc の core の env と hc の子の PATH」](../nix/README.md#hc-の-core-の-env-と-hc-の子の-path)) を流して PR を出す (CI の `version` の
    job が、書いた版の成果物と manifest が合うかを target ごとに確かめる)
@@ -6064,9 +6067,9 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 - 固定した版は新しく入れるときの版。入れた後は Orca が自分で上げる (Orca の Settings の Updates。既定の「Check」は裏で新しい版を確かめて
   知らせ、押すと上げる)。そのため、入っている版の方が固定した版より新しいのがふつうで、runner はそれを揃っている扱いにして下げない
   (dotfiles-private の ADR 153 (`docs/adr/153_win_orca_winget_*`))
-- dotfiles の版の猶予 (公開から 7 日) に合わせるため、入れたら Orca の Settings → Updates の「Update delay」を `7 days` にする (手作業。
-  Orca は公開から指定の日数がたつまで新しい版を出さない)。dotfiles は Orca の設定のファイルを書かない (テレメトリはユーザー環境変数で切る。
-  [後述](#orca-のテレメトリ))
+- dotfiles の版の猶予 (公開から 7 日) に合わせるため、Orca の Settings → Updates の「Update delay」を `7 days` にする (Orca は公開から指定の
+  日数がたつまで新しい版を出さない)。runner の手順 `orca-update-delay` が、Orca が閉じているときに Orca の profile の SQLite に書く
+  ([後述](#orca-の-update-delay))。テレメトリはユーザー環境変数で切る ([後述](#orca-のテレメトリ))
 
 ### Orca を入れる
 
@@ -6075,6 +6078,27 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
 | `dotfiles apply --steps orca` | 入っていなければ固定した版を入れ (per-user。UAC は出ない)、`winget pin` を足す。入っていれば上げない (古ければ知らせる) |
 | `Install-Orca -Check` (PowerShell) | 固定した版との差を出すだけ |
 | `Install-Orca` (PowerShell) | 固定した版に揃える (上げるときは Orca を閉じてから。pin も足す) |
+
+### Orca の CLI を PATH に足す
+
+Orca は CLI (`orca`) を同梱の `%LOCALAPPDATA%\Programs\orca\resources\bin` (`orca.exe` と、それを呼ぶ薄い包みの `orca.cmd`) に置くが、PATH の頭に
+足すのは Orca の中の端末だけで、installer も手順 `orca` もユーザーの PATH を触らない。runner の手順 `orca-cli-path` (order 98。Orca を入れる手順 `orca` の
+後に流れ、道具の switch も同じ `windowsOrca`) が、この置き場をユーザーの PATH (`HKCU\Environment` の `Path`) の末尾に足すので、Orca の外の端末
+(herdr-app の中の端末・PowerShell) でも `orca` と打てる (拡張子の無い `orca` は PATHEXT の順で `orca.exe` に当たる。dotfiles-private の
+`docs/superpowers/specs/2026-12-12-orca-cli-path-and-hub-register-design.md`)。
+
+- 足し方は launcher の置き場 (`%LOCALAPPDATA%\dotfiles\bin`) と同じ: 展開した絶対パスを、値の型 (REG_EXPAND_SZ など) と、ほかの要素の `%VAR%` の
+  書き方を変えずに末尾へ足し、読み直して確かめる。入っているかは `%VAR%` を展開し、大文字小文字・区切りを見ずに比べる
+  (`%LOCALAPPDATA%\Programs\orca\resources\bin` と書いた要素も入っているとみる)。Orca の画面の「CLI を入れる」も同じ置き場を同じ形で足すので、
+  どちらが先でも二重にならない
+- `orca.exe` が無い (Orca が入っていない・既定の置き場の外に入れた) ときは足さない
+- 足しても、開いている端末と、動いている herdr-app・Claude Code には効かない。新しく開いた端末から効く
+- やめるときは、ホストの値で `windowsOrca` を off にしても PATH の要素は残る (runner は消さない)。Windows の設定の「環境変数」で、ユーザーの `Path` から外す
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-cli-path` | 置き場がユーザーの PATH にあるかを出す。何も書かない |
+| `dotfiles apply --steps orca-cli-path` | 無ければ末尾に足す (新しく開く端末から効く) |
 
 ### Orca のテレメトリ
 
@@ -6103,6 +6127,53 @@ Orca の Settings →「プライバシーとテレメトリ」→「匿名の�
 | `dotfiles check --steps orca-settings` | 2 つの変数の今の値を出す。何も書かない |
 | `dotfiles apply --steps orca-settings` | `1` でない変数を `1` にする (書いたら Orca を起こし直す) |
 
+### Orca の Update delay
+
+Orca の Settings → Updates の「Update delay」(公開からこの日数がたつまで、Orca が新しい版を出さない) を、dotfiles の版の猶予と同じ 7 日にする。
+runner の手順 `orca-update-delay` (order 98。Orca を入れる手順 `orca` の後に流れ、道具の switch も同じ `windowsOrca`) が、Orca が閉じているときに
+Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/160_win_orca_update_delay_*`))。日数は runner の定数
+(`src/steps/pin_updates/mod.rs` の `GRACE_DAYS`。[固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)の猶予) から引く。
+
+値の置き場所は Orca 1.4.286〜1.4.307 のソース (`stablyai/orca`) で確かめた:
+
+- `%APPDATA%\orca\orca-profile-index.json` の `activeProfileId` の profile の `%APPDATA%\orca\profiles\<profile>\profile-state.db` (SQLite。WAL) の、
+  表 `profile_state_documents` の `domain = 'settings'` の行の `payload` (settings 全体の JSON の 1 行) の、最上位の key `updateDelayDays` (数)。
+  無ければ 0 (遅らせない)。Orca は行を `content_hash` (payload の sha256) で確かめ、書くたびに行と `profile_state_meta` の `revision` を 1 つ進める
+- 外から設定する公式の口は無い (動いている Orca の RPC `settings.update` は `updateDelayDays` を受けず、CLI にも設定のコマンドが無い)。
+  手順は、Orca の CLI が Orca の止まっているときに settings を書く `orca agent hooks on|off` と同じ手順で書く
+
+手順がすること:
+
+- Orca が動いている間は書かない。動いている Orca (画面の本体と、画面なしで動く orcad) は `%APPDATA%\orca\.profile-state-access\participants` に
+  印を置くので、印の pid が生きていて、そのプロセスの名前が `orca` で始まれば、⚠ と `[段 2: 画面]` の ※ で、Orca を終えて (× で閉じてもタスクトレイに
+  残るので、トレイのアイコンからも終える) から流し直すよう出す。ホスト名・OS の違う印・読めない印・ほかの `maintenance` の印があるときも書かない。
+  印の pid が Orca でないプロセスに使い回されていれば (落ちた Orca の印が残り、再起動の後に pid が重なった)、その印は数えない
+- 2 つ目の確かめとして、Orca の CLI (`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe`) の `orca status --json` も見る。Orca が動いている
+  (`app.running`・`runtime.reachable`) と答えたときと、確かめられなかったときは書かない (CLI が無ければ見ない)
+- 書くときは、Orca の CLI と同じく `.profile-state-access\maintenance` に runner の pid の印を置いてから、もう一度読み、db を写し、Orca と同じ形
+  (`BEGIN IMMEDIATE` の中で revision と hash を確かめ、settings の行と revision を書く) で書き、印を消す。印を置いている間 (読み直しから書き終える
+  まで。PowerShell を 2 回起こすので十数秒) に起こした Orca は、「Orca could not start」の窓 (Profile state is in use) を出して終えるので、
+  起こし直す。runner が途中で落ちて印が残ったら、次の `dotfiles apply --steps orca-update-delay` が片付ける (印に、Orca が読み飛ばすこの手順の
+  目印と runner が作られた時刻を書いておき、pid が無い・使い回されたと見分ける)。pid が無ければ、次に起こした Orca も片付ける。check と dry-run は
+  残った印を知らせるだけで消さない
+- 書く前の db (と、あれば `-wal`) を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\<UTC の時刻>-<pid>\` に写す (新しい方から 5 回分)。
+  戻すときは、Orca を終えてから、写しの `profile-state.db` (`-wal` があればそれも) を profile のディレクトリへ写し戻し、profile のディレクトリの
+  `profile-state.db-wal`・`profile-state.db-shm` のうち写しに無いものを消す
+- 書き換えるのは `updateDelayDays` の値の字だけで、ほかのバイトは変えない (無ければ末尾に足す。Orca の画面で選んだときと同じ)。値が既に 7 なら書かない
+- 確かめた形と違う (表の形の版が 3 でない・列が違う・profile id が違う・hash が合わない・key が数でない・`profile-state.db.authority` が無い など)
+  ときは書かず、⚠ と、Orca の画面で `7 days` を選ぶ ※ を出す。Orca がまだ profile を作っていない (一度も起こしていない・settings がテレメトリの
+  値だけ) ときも書かず、Orca を一度起こして終えてから流し直すよう ※ で出す
+- SQLite は Windows に入っている `winsqlite3.dll` を PowerShell から呼ぶ (crate を足さない)。check と dry-run は読むだけで、Orca が閉じている
+  ときは `immutable` で開いて、profile のディレクトリにファイルを作らない
+- 新しく入れた PC では、手順 `orca-hub` が登録のために Orca を起こすので、その apply ではこの手順が ⚠ になる。Orca を終えてから
+  `dotfiles apply --steps orca-update-delay` を流し直す
+- やめるときは、ホストの値で `windowsOrca` を off にしても値は残る (runner は戻さない)。on のまま画面で選び直しても、次の apply で 7 日に戻す
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-update-delay` | 今の値を出す (書くものがあれば、Orca が動いているか)。前に落ちた runner の印が残っていれば知らせる。何も書かない |
+| `dotfiles apply --steps orca-update-delay` | 前に落ちた runner の印があれば片付け、Orca が閉じていれば、db を写してから 7 日にする |
+
 ### Orca のハブ (~/o)
 
 Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc のハブ `~/h` と同じ役割を Orca で持つハブで、`~/h` とは別に作る
@@ -6115,18 +6186,26 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
   `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore。hook は guard だけ)、`git config pjp.hub.skill` は `pjp-orca-hub`
 - on になるのは `windowsOrca` と `herdrHub` の両方が on のホスト (`pjp-orca-hub` は土台の skill `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
   `herdrHub` のホストにだけ置く。skill `pjp-orca-hub` を置くのも同じ 2 つが on のホスト)
-- **Orca への登録は人がする** (一度だけ): Orca の画面の Add Project で `%USERPROFILE%\o` を開く (Orca の端末なら
-  `orca repo add --path '<%USERPROFILE%\o の絶対パス>'` でもよい)。`orca repo add` は動いている Orca の runtime に頼み、Orca が動いていないと
-  `runtime_unavailable` で落ちるので、runner は登録しない (ハブが無いときと作ったときに ※ で知らせる)。前に Orca に `~/h` を登録していたら、
-  Orca の画面で外す (hide) かを決める (`~/h` を Orca で開いた会話は、`pjp hub hello` が「Orca の会話は Orca のハブ ~/o の worktree で立てる」と !! を出す)
+- **Orca への登録** (一度だけ): 手順 `orca-hub` の 2 行目が、`orca status --json` で Orca の runtime に届けば `orca repo list --json` に `~/o` が
+  あるかを見て (大文字小文字・区切りを見ずに比べる)、無ければ `orca repo add --path <%USERPROFILE%\o の絶対パス> --json` で登録する (CLI は手順
+  `orca-cli-path` と同じ置き場の `orca.exe` を絶対パスで打つ。`orca repo add` は同じ場所の登録があれば、それを返す)。`orca repo list` は動いている
+  Orca にしか聞けないので、登録を確かめたら印 (`%LOCALAPPDATA%\dotfiles\state\orca-hub.registered.json`) を書き、Orca が止まっていても印があれば
+  起こさない (apply のたびに Orca を起こさない)
+  - 印が無く Orca が止まっていれば、apply で `orca open` で起こし (前面は取らない)、runtime に届くまで 60 秒待ってから登録する。起こした Orca は
+    開いたまま。SSH の会話 (Win32-OpenSSH はセッション 0) では起こさない (PC のデスクトップの端末で流す)
+  - 動いている Orca の一覧に無ければ、印があっても登録し直す (Orca の画面で外したなら、次の apply が登録し直す)
+  - 登録できない (起こせない・runtime に届かない・断った) ときは ⚠ にし、Orca の画面の Add Project で `%USERPROFILE%\o` を開くよう
+    `[段 2: 画面]` の ※ で出す (ハブの行はそのまま)
+  - 前に Orca に `~/h` を登録していたら、Orca の画面で外す (hide) かを決める (`~/h` を Orca で開いた会話は、`pjp hub hello` が「Orca の会話は
+    Orca のハブ ~/o の worktree で立てる」と !! を出す)
 - Orca の会話で `pjp hub hello` を打つと、「この端末」・panel・hc の machine の代わりに「Orca の worktree」・「Orca」(`orca status`)・
   「Orca の repo の登録」(`orca repo list` に `~/o` があるか) の行が出る。Orca の会話は env に `ORCA_WORKTREE_ID` があり、`HC_TERMINAL_ID` が無い
   (`HC_TERMINAL_ID` があれば hc の形、無ければ Orca、どちらも無く `T3CODE_THREAD_ID` があれば T3 Code の形)
 
 | コマンド | すること |
 | --- | --- |
-| `dotfiles check --steps orca-hub` | `~/o` と雛形の差を見る (何も書かない) |
-| `dotfiles apply --steps orca-hub` | `~/o` を作る・雛形との差だけ直す (作ったら Orca に登録する ※ を出す) |
+| `dotfiles check --steps orca-hub` | `~/o` と雛形の差と、Orca に登録しているかを見る (何も書かない。Orca を起こさない) |
+| `dotfiles apply --steps orca-hub` | `~/o` を作る・雛形との差だけ直し、Orca に登録していなければ登録する (止まっている Orca は、登録を確かめた印が無いときだけ起こす) |
 | `pjp hub check --flavor orca` (PowerShell) | 書かずに雛形との差を出す |
 | `pjp hub init --flavor orca --dir '<一時ディレクトリ>'` (PowerShell) | 雛形を試す (`~/o` には触らない) |
 

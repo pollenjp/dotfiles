@@ -27,6 +27,8 @@ pub const COMPONENTS: [(&str, &str, &str); 2] = [
 ];
 /// sha256 の形を確かめる部品と target。並びは WSL が誤りの文に並べる順 (bash の連想配列の鍵の並び)
 pub const SHA_KEYS: &[(&str, &str)] = &[
+    ("app", "linux-x86_64"),
+    ("app", "linux-aarch64"),
     ("core", "linux-aarch64"),
     ("app", "windows-x86_64"),
     ("core", "windows-x86_64"),

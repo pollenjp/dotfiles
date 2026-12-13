@@ -52,8 +52,6 @@ pub(super) struct HubSpec {
     pub flavor: Option<&'static str>,
     /// 行の文で呼ぶハブの名前
     pub label: &'static str,
-    /// ハブが無いとき (check・dry-run) と、作ったとき (apply) に添える ※ の行 (作った後に人がすること。引数はハブの場所)
-    pub created_note: Option<fn(&Path) -> String>,
 }
 
 /// herdr-app と hc のハブ `%USERPROFILE%\h` (`pjp-hub.exe init` の既定。引数を渡さない)
@@ -61,7 +59,6 @@ const HC: HubSpec = HubSpec {
     dir_name: "h",
     flavor: None,
     label: "ハブ",
-    created_note: None,
 };
 
 /// 打つ道具 (手順 pjp-tools が置く `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe`)。
@@ -348,35 +345,25 @@ pub(super) fn run_hub(ctx: &mut Ctx, mode: Mode, spec: &HubSpec) -> Vec<Outcome>
         State::Missing => (Kind::Missing, format!("{label}が無い")),
         State::Differs => (Kind::Fix, format!("{label}に雛形との差がある")),
     };
-    // ハブを作ったら (作る前の check・dry-run でも) 添える ※ の行
-    let created = match (kind, spec.created_note) {
-        (Kind::Missing, Some(note)) => Some(note(&dir)),
-        _ => None,
-    };
-    let with_created = |o: Outcome| match &created {
-        Some(n) => o.note(n.clone()),
-        None => o,
-    };
     match mode {
-        Mode::Check => vec![with_created(Outcome::new(
+        Mode::Check => vec![Outcome::new(
             kind,
             format!("{text} → apply で pjp-hub.exe init"),
-        ))],
+        )],
         Mode::DryRun { .. } => {
             ctx.say("[dry-run] pjp-hub.exe init を流す");
-            vec![with_created(Outcome::new(
+            vec![Outcome::new(
                 kind,
                 format!("[dry-run] {text} → pjp-hub.exe init"),
-            ))]
+            )]
         }
         Mode::Apply { .. } => {
             ctx.say(shown(&exe, "init", &args));
             let r = run_streaming(ctx, &pjp_hub(&exe, "init", &args));
             vec![match r.exit {
-                Exit::Code(0) => with_created(Outcome::new(
-                    Kind::Ok,
-                    format!("{text}ので pjp-hub.exe init で揃えた"),
-                )),
+                Exit::Code(0) => {
+                    Outcome::new(Kind::Ok, format!("{text}ので pjp-hub.exe init で揃えた"))
+                }
                 Exit::Code(1) => Outcome::new(
                     Kind::Manual,
                     "pjp-hub.exe init が止まった・落ちた (上の出力のわけを直す。止まる場所なら何も書いていない。commit で落ちたなら書いた後)",

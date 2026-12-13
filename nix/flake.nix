@@ -757,6 +757,10 @@
           herdr-core-git-via-gh-test = pkgs.callPackage ./pkgs/herdr-core {
             gitConfig = import ./lib/git-via-gh.nix;
           };
+          # herdr-app (pkgs/herdr-app) の package そのもの。公式の Linux 版を releases.json の sha256 で落とし、autoPatchelfHook の後に
+          # installCheck が `herdr-app --version` を版と照らし、RUNPATH に dlopen で読むライブラリがあり、包みが HERDR_RELEASES_URL を
+          # 固定した版だけのフィードにすることを確かめる (窓は開かない)。配布物は Linux だけ
+          herdr-app-test = pkgs.callPackage ./pkgs/herdr-app { };
           # T3 Code の配布物を落とし、runtime の形を見る (起こすのは build の sandbox では無理。nix/pkgs/t3-code の冒頭)
           t3-code-test = pkgs.callPackage ./pkgs/t3-code { };
           # pjp-ghq-pull の cargo fmt --check と cargo clippy --all-targets -- -D warnings。package と同じ vendor した
@@ -1024,6 +1028,14 @@
               ;
           };
           herdr-core-state = import ./tests/herdr-core.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          herdr-app-state = import ./tests/herdr-app.nix {
             inherit
               lib
               pkgs
@@ -1302,8 +1314,14 @@
         # home には home/modules/herdr-core.nix が入れる。switch せずに試すなら:
         #
         #   nix run ./nix#herdr-core -- --version
+        #
+        # herdr-app (desktop app) も公式の Linux 版を入れる (pkgs/herdr-app。版と sha256 は同じ releases.json の app)。home には
+        # home/modules/herdr-app.nix が入れる。switch せずに窓を開くなら (NixOS):
+        #
+        #   nix run ./nix#herdr-app
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           herdr-core = pkgs.callPackage ./pkgs/herdr-core { };
+          herdr-app = pkgs.callPackage ./pkgs/herdr-app { };
           pjp-exe-exec-trace = pkgs.callPackage ./pkgs/pjp-exe-exec-trace { };
           pjp-who-is-asking = pkgs.callPackage ./pkgs/pjp-who-is-asking { };
           pjp-google-ime = pkgs.callPackage ./pkgs/pjp-google-ime { };

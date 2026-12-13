@@ -1130,7 +1130,8 @@ fn orca_status_line(r: &dyn Runner, orca: &Path) -> Line {
 }
 
 /// Orca のハブ (cwd が Orca のハブの中ならその main の checkout、ほかは `home` の下の `o`) を Orca に登録しているか
-/// (`orca repo list` の、このマシンの repo の path)。登録するのはユーザー (Orca の画面の Add Project か `orca repo add`)。
+/// (`orca repo list` の、このマシンの repo の path)。登録するのは、Windows は dotfiles の runner の手順 orca-hub (`orca repo add`)、
+/// ほかの OS はユーザー (Orca の画面の Add Project か `orca repo add`)。
 fn orca_repo_line(r: &dyn Runner, orca: &Path, home: &Path, hub: Option<&Hub>) -> Line {
     const LABEL: &str = "Orca の repo の登録";
     let dir = match hub {
@@ -1143,7 +1144,7 @@ fn orca_repo_line(r: &dyn Runner, orca: &Path, home: &Path, hub: Option<&Hub>) -
             Mark::Warn,
             LABEL,
             format!(
-                "{shown} が無い (Windows は dotfiles の runner の手順 orca-hub が作る: dotfiles apply --steps orca-hub。ほかの OS は pjp hub init --flavor orca)"
+                "{shown} が無い (Windows は dotfiles の runner の手順 orca-hub が作って Orca に登録する: dotfiles apply --steps orca-hub。ほかの OS は pjp hub init --flavor orca)"
             ),
         );
     }
@@ -1172,7 +1173,7 @@ fn orca_repo_line(r: &dyn Runner, orca: &Path, home: &Path, hub: Option<&Hub>) -
             Mark::Warn,
             LABEL,
             format!(
-                "{shown} を Orca に登録していない (Orca のハブの会話は、Orca がこの repo に切った worktree で立てる。ユーザーに、Orca の画面の Add Project で {} を開くか、Orca の端末で orca repo add --path '{}' を打ってもらう)",
+                "{shown} を Orca に登録していない (Orca のハブの会話は、Orca がこの repo に切った worktree で立てる。Windows は dotfiles apply --steps orca-hub が登録する。ほかの OS は、ユーザーに Orca の画面の Add Project で {} を開くか、Orca の端末で orca repo add --path '{}' --json を打ってもらう)",
                 dir.display(),
                 dir.display()
             ),
@@ -3208,6 +3209,7 @@ mod tests {
             let line = by_label(&orca(&f, &home), "Orca の repo の登録").clone();
             assert_eq!(line.mark, Mark::Warn, "{line}");
             for want in [
+                "dotfiles apply --steps orca-hub",
                 "Add Project",
                 "orca repo add --path",
                 &o.display().to_string(),
@@ -3269,6 +3271,7 @@ mod tests {
             line.detail.contains("dotfiles apply --steps orca-hub"),
             "{line}"
         );
+        assert!(line.detail.contains("Orca に登録する"), "{line}");
         assert!(line.detail.contains("pjp hub init --flavor orca"), "{line}");
         assert!(!f.ran("repo list"));
     }

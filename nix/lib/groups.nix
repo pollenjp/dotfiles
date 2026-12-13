@@ -125,6 +125,7 @@ let
     cleanup = "store・mise の掃除";
     claude = "Claude Code";
     herdrCore = "herdr-core (hc)";
+    herdrApp = "herdr-app";
     linger = "systemd の linger";
     windowsClaudeCode = "Win の Claude Code";
     windowsHerdr = "Win の herdr-app";
@@ -260,7 +261,8 @@ let
     (winTool "windowsCcPages" "Windows の cc-pages (exe とログオンの task の serve)" { })
     # Windows の Thorium Reader (winget の EDRLab.Thorium。user スコープ)。Windows の runner の手順 thorium だけが読む switch
     (winTool "windowsThorium" "Windows の Thorium Reader" { })
-    # Windows の Orca (stablyai/orca の desktop app。winget の StablyAI.Orca。user スコープの nullsoft)。Windows の runner の手順 orca だけが読む switch
+    # Windows の Orca (stablyai/orca の desktop app。winget の StablyAI.Orca。user スコープの nullsoft)。Windows にだけ効く switch で、on の
+    # ホストに Orca を入れ、Orca のユーザーの設定 (テレメトリを切る環境変数・CLI の置き場の PATH) を揃える (Orca のハブ ~/o は herdrHub も要る)
     (winTool "windowsOrca" "Windows の Orca" { })
     # Windows の Google Chrome (winget の Google.Chrome。machine スコープの MSI で、入れるときだけ UAC の確認が出る)。入っていなければ入れるだけで、
     # 版は固定しない (Chrome が自分で上げる)。UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない (使うホストが書く。
@@ -450,6 +452,16 @@ let
     (tool "linger" "systemd の linger (ログアウトしても user の service を止めない)" [ "linger" "enable" ] {
       env = [ "linux" ];
       follows = "herdrCore";
+    })
+    # herdr-app (desktop app) の Linux 版。窓の terminal は手元の herdr-core が持つので、herdrCore が off なら効かない
+    (tool "herdrApp" "herdr-app (desktop app)" [ "herdrApp" "enable" ] {
+      env = [ "linux" ];
+      requires = [
+        [
+          "herdrCore"
+          "enable"
+        ]
+      ];
     })
     (tool "cursorAgent" "cursor-agent" [ "cursorAgent" "enable" ] { })
     # T3 Code (CLI と常駐の service・設定)。公式の配布物は Linux 版だけ。claude のアカウント t3 と Claude の設定を前提にするので、
