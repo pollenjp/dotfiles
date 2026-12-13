@@ -3,6 +3,8 @@
 新しい Windows で最初に流す setup。Rust の runner を動かせるところまで (Git for Windows・PowerShell 7 と、dotfiles と公開の skill 置き場
 agent-skills の clone。runner の exe は dotfiles 関数が GitHub の Release から落とす) を揃える。-Gh では GitHub CLI とそのログインを、-Rust では runner を手元で build する Visual Studio
 Build Tools と rustup を足す。-Private では GitHub CLI とそのログイン・dotfiles-private・agent-skills-private の clone と、Build Tools・rustup を揃える。
+-Upgrade は、入っている Git for Windows (と -Gh・-Private では GitHub CLI) が固定した版より古ければ、固定した版に上げる (Windows の runner の
+dotfiles apply の手順 bootstrap が流す)。
 
 .DESCRIPTION
 dotfiles の win/bootstrap/Install-Bootstrap.ps1。新しい Windows では GitHub の raw の URL からファイルに落として流し、clone した後は
@@ -52,10 +54,24 @@ docs/adr/058_win_runner_bootstrap_*・docs/adr/111_win_runner_without_gh_*・doc
      dotfiles apply が runner の exe を GitHub の Release から落とすことも添える。-Check では出さない (runner の手順 bootstrap が毎回 -Check を
      流すので)
 
-入っている道具の版が固定した版と違っても揃えない (⚠ と ※ の手順を出すだけ。揃えるのは Rust の runner。PowerShell 7 は版を
-固定した版と比べず、7.6.0 より古いときだけ ⚠ を出す。管理者でない PC で MSIX の pwsh しか無いときは、入っていないものとして MSI を足す)。※ の上げ方の
-winget upgrade には --include-pinned を付ける (付けないと、bootstrap が足した pin に止められる)。あるディレクトリと clone には触らない
-(確かめるだけ。取得もしない)。
+引数なし (と -Gh・-Rust・-Private) では、入っている道具の版が固定した版と違っても揃えない。Git for Windows と GitHub CLI が固定した版より古ければ、
+-Upgrade で上げるもの (Windows の runner の dotfiles apply の手順 bootstrap が流す) として ⚠ と ※ を出す。新しい版 (下げない) と、Build Tools・rustup の
+版のずれは、⚠ と ※ の手順を出すだけ。PowerShell 7 は版を固定した版と比べず、7.6.0 より古いときだけ ⚠ を出す (管理者でない PC で MSIX の pwsh しか
+無いときは、入っていないものとして MSI を足す)。※ の上げ方の winget upgrade には --include-pinned を付ける (付けないと、bootstrap が足した pin に
+止められる)。あるディレクトリと clone には触らない (確かめるだけ。取得もしない)。
+
+-Upgrade (古い Git・gh を上げる。win/README.md の「古い Git と gh を上げる (-Upgrade)」。経緯は dotfiles-private の docs/adr/161_win_runner_git_gh_upgrade_*):
+  - 上げるのは、入っている Git for Windows と、-Gh・-Private では GitHub CLI のうち、入っている版が固定した版より古いものだけ。新しい版は下げず、
+    入っていないものは入れない (入れるのは引数なしの bootstrap)。ほかのもの (pin・clone・gh のログイン・ホストの値・ほかの道具) には触らない
+  - 道具の入れ先 (C:\Program Files\Git・C:\Program Files\GitHub CLI) の下の exe から動いているプロセス (Git Bash・git・gh など) があれば、その道具は
+    上げずに並べる (この script を起こした側 (runner を流す shell が Git Bash など) には印を付ける)。Git の installer にも /SKIPIFINUSE=1 を渡し、
+    昇格した側から見て入れ先のファイルが使われていれば、何も変えずに終わらせる
+  - 道具ごとに、System32 の Windows PowerShell を UAC で昇格させて winget upgrade --include-pinned を打つ (UAC の確認は道具ごとに 1 回。pin は外さない)。
+    断った・出せなかった (SSH の会話など)・昇格した側に winget が無ければ、残りの道具では試さない。UAC の確認は、-Upgrade を始めてから 15 分を
+    期限にし、過ぎたら次の道具では聞かない。昇格した側も、期限を過ぎてから押されたら winget を打たない (待つのをやめた後に installer を裏で走らせない)
+  - 上げた後に版・pin・再起動を待つ入れ替え (winget の 0x8A150109・入れ先の下の PendingFileRenameOperations) を読み直し、上げる前にあった pin が
+    無くなっていれば足し直す。終了コードは 0 = どれも上げた・上げるものが無い、1 = 上げられなかった・再起動を待つものがある、2 = winget が無い・
+    思わぬ例外
 
 何も変えずに止めるとき: 管理者の PowerShell (clone と rustup が管理者の持ち物になり、普通の権限の git が dubious ownership で止まる)・
 x64 でない CPU。SAC がオフでないときは止めず、最初の警告と表の ⚠ の行で知らせる (終了コードは 1)。
@@ -106,8 +122,12 @@ rustup も入れる (-Gh と -Rust を含む。agent-skills-private の道具を
 
 .PARAMETER Check
 今の状態を出すだけで、何も変えない (SAC の警告は同じく最初に出す)。表に出すのは、その形で入れるものだけ (既定の形の表に gh・Build Tools・
-rustup の行は出ない)。終了コードは 0 = 直すことが無い・3 = 入っていない・無いものだけ (流せば揃う)・1 = ほかに直すことがある・
-2 = winget が無い・思わぬ例外。
+rustup の行は出ない)。終了コードは 0 = 直すことが無い・3 = 入っていない・無いものだけ (流せば揃う)・1 = ほかに直すことがある (-Upgrade で上げる
+古い Git・gh も)・2 = winget が無い・思わぬ例外。-Upgrade と一緒に渡すと -Check (何も変えない)。
+
+.PARAMETER Upgrade
+入っている Git for Windows と、-Gh・-Private では GitHub CLI が固定した版より古ければ、固定した版に上げる (上の「-Upgrade」)。ほかは何も変えない。
+Windows の runner の手順 bootstrap が、-Check で古いものを見つけたときに dotfiles apply で流す (-Gh・-Private は -Check と同じものを付ける)。
 #>
 [CmdletBinding()]
 param(
@@ -119,7 +139,8 @@ param(
     [switch]$Gh,
     [switch]$Rust,
     [switch]$Private,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Upgrade
 )
 
 # ---------------------------------------------------------------------------
@@ -471,15 +492,30 @@ function ConvertTo-EncodedCommand {
 # 引数を渡して打ち、出力 (stderr も) を UTF-8 で読んで $LogPath に UTF-8 で書き、winget の終了コードで終わる (Start-Process -Verb RunAs は
 # 昇格した process の出力を受け取れない)。winget が無ければ、そのアカウントを $LogPath に書いて 2 で終わる (UAC で別の管理者のアカウントに
 # 昇格すると、そのアカウントに winget が登録されていないことがある)。起こせなければ、わけを書いて 2 で終わる ($LASTEXITCODE を先に 2 に
-# しておく。起こせないまま exit $LASTEXITCODE に届くと 0 で終わり、入ったように見える)
+# しておく。起こせないまま exit $LASTEXITCODE に届くと 0 で終わり、入ったように見える)。
+# $NotAfter (UTC の往復の形の字。ToString('o')) を渡すと、昇格した側は始めに今の時刻と比べ、過ぎていれば winget を打たずに、わけを $LogPath に
+# 書いて 124 で終わる (GNU の timeout と同じ時間切れの数。Windows の 1460 (ERROR_TIMEOUT) は、Linux で流す試験では 8 bit に切れる)。UAC の確認は
+# 押されるまで残るので、呼んだ側 (runner など) が待つのをやめた後に押されても、installer を裏で走らせないため
 function Get-ElevatedWingetScript {
-    param([string[]]$Arguments, [string]$LogPath)
+    param([string[]]$Arguments, [string]$LogPath, [string]$NotAfter)
     $quotedArgs = @($Arguments | ForEach-Object { ConvertTo-PsLiteral -Text $_ }) -join ' '
     $log = ConvertTo-PsLiteral -Text $LogPath
+    $deadline = @()
+    if ($NotAfter) {
+        $limit = ConvertTo-PsLiteral -Text $NotAfter
+        $deadline = @(
+            "`$notAfter = [DateTime]::Parse($limit, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)"
+            'if ([DateTime]::UtcNow -gt $notAfter.ToUniversalTime()) {'
+            "    ('UAC の確認を待ちきれなかった (' + $limit + ' までに「はい」が押されなかった) ので winget を打たない') | Out-File -LiteralPath $log -Encoding utf8"
+            '    exit 124'
+            '}'
+        )
+    }
     @(
         "`$ErrorActionPreference = 'Continue'"
         '$global:LASTEXITCODE = 2'
         'try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }'
+    ) + $deadline + @(
         '$w = $null'
         'if ($env:LOCALAPPDATA) {'
         "    `$alias = Join-Path `$env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'"
@@ -528,6 +564,200 @@ function Get-WingetPinAddArguments {
     @('pin', 'add', '--id', $PackageId, '--exact') + $versionArgs + @('--accept-source-agreements', '--disable-interactivity')
 }
 
+# -Upgrade が上げる道具 (Get-BootstrapPackages の Name)。ほかの道具 (PowerShell 7・Build Tools・rustup) の版のずれは、⚠ と ※ で知らせるだけ
+$script:UpgradeToolNames = @('git', 'gh')
+
+# -Upgrade の UAC の確認の期限 (秒。-Upgrade を始めてから)。過ぎたら次の道具では聞かず、昇格した側も期限を過ぎてから押されたら winget を打たない
+# (Get-ElevatedWingetScript の -NotAfter)。Windows の runner が -Upgrade を待つ長さは、これに installer を落として入れる間を足した長さより短く
+# できない (期限の内に押した installer を、runner が待つのをやめた後に走らせないため。runner の試験がこの行を読んで確かめる)
+$script:UpgradeUacSeconds = 900
+
+# 入っている版と固定した版を [version] で比べる (older = 入っている版が古い・same・newer・unknown = どちらかが読めない)。Git の .windows.1 は
+# 3 つの数 (2.56.1)、ほかは 4 つ目に足した版 (2.56.1.2。Get-GitVersionFromOutput) で、[version] は欠けた 4 つ目を -1 と読むので、2.56.1 は 2.56.1.2 より古い
+function Compare-BootstrapVersion {
+    param([string]$Installed, [string]$Target)
+    $i = $null
+    $t = $null
+    if (-not [version]::TryParse("$Installed", [ref]$i)) { return 'unknown' }
+    if (-not [version]::TryParse("$Target", [ref]$t)) { return 'unknown' }
+    if ($i -lt $t) { return 'older' }
+    if ($i -gt $t) { return 'newer' }
+    'same'
+}
+
+# -Upgrade が上げるか: 上げる道具 ($script:UpgradeToolNames) で、入っていて、入っている版が固定した版より古い (下げない・入れない)
+function Test-BootstrapUpgradable {
+    param($Package)
+    ($script:UpgradeToolNames -contains $Package.Name) -and [bool]$Package.Exists -and
+    ((Compare-BootstrapVersion -Installed $Package.Installed -Target $Package.Target) -eq 'older')
+}
+
+# 固定した版へ上げる winget upgrade の引数。bootstrap が足した pin (Pinning) は外さず、--include-pinned で越える (付けないと 0x8A150068 で
+# 止められる。dotfiles-private の ADR 063)。昇格した側で打つので --silent でよい (gh の per-machine の MSI も)。道具ごとの引数を後ろに足す
+function Get-WingetUpgradeArguments {
+    param([string]$PackageId, [string]$Version, [string[]]$Extra)
+    @('upgrade', '--id', $PackageId, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity',
+        '--version', $Version, '--accept-package-agreements', '--include-pinned') + @($Extra | Where-Object { $_ })
+}
+
+# $Path が $Root の下か (大文字小文字を区別しない。Windows のパスと同じ。Root と名前の前の方が同じだけの隣のディレクトリは下でない)
+function Test-PathUnder {
+    param([string]$Path, [string]$Root)
+    $r = "$Root".TrimEnd('\')
+    if ((-not $Path) -or (-not $r)) { return $false }
+    "$Path".StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+# 道具の入れ先 ($Root) の下の exe から動いているプロセス (Get-RunningProcesses の形: Id・ParentId・Name・Path)。パスの読めないもの (別のユーザー・
+# 昇格したプロセス) は数えない (Git の installer が /SKIPIFINUSE=1 で、昇格した側から入れ先のファイルを見る)
+function Select-BusyProcesses {
+    param([object[]]$Processes, [string]$Root)
+    foreach ($p in @($Processes | Where-Object { $null -ne $_ })) {
+        if (Test-PathUnder -Path $p.Path -Root $Root) { $p }
+    }
+}
+
+# このプロセス ($Id) から親を辿った PID の並び (このプロセスは含まない)。表に無い PID・親の分からないところ・輪 (親の PID の使い回し) で止まる。
+# runner の中なら、runner と、runner を起こした shell (Git Bash なら Git の入れ先の bash.exe) とその親が並ぶ
+function Get-ProcessAncestorIds {
+    param([object[]]$Processes, [int]$Id)
+    $parents = @{}
+    foreach ($p in @($Processes | Where-Object { $null -ne $_ })) {
+        if ($null -ne $p.ParentId) { $parents[[int]$p.Id] = [int]$p.ParentId }
+    }
+    $seen = @{}
+    $seen[$Id] = $true
+    $current = $Id
+    while ($parents.ContainsKey($current)) {
+        $next = $parents[$current]
+        if ($seen.ContainsKey($next)) { break }
+        $seen[$next] = $true
+        $next
+        $current = $next
+    }
+}
+
+# 道具を使っているプロセスの行 (上げないわけ)。PID・exe の名前・パスを並べ、この script を起こした側 ($AncestorIds) に印を付ける。閉じてから流し直す
+# ※ と、起こした側が当たっていれば、PowerShell の窓で流し直す ※ を足す (Git Bash の中から流すと、その bash.exe が Git の入れ先のファイルを使う)
+function Format-BusyProcessLines {
+    param([string]$Title, [object[]]$Processes, [int[]]$AncestorIds)
+    $list = @($Processes | Where-Object { $null -ne $_ })
+    "⚠ $Title : $($list.Count) 個のプロセスが使っている → 上げない"
+    $ancestor = $false
+    foreach ($p in $list) {
+        $leaf = @("$($p.Path)" -split '\\')[-1]
+        $mark = ''
+        if (@($AncestorIds) -contains [int]$p.Id) {
+            $mark = ' ← この dotfiles を起こした側'
+            $ancestor = $true
+        }
+        "    $($p.Id) $leaf ($($p.Path))$mark"
+    }
+    "※ $Title のファイルを使っているプロセス (Git Bash・Windows の Claude Code の会話が打つ git・エディタの git など) は入れ替えられない。閉じてから dotfiles apply --steps bootstrap を流し直す"
+    if ($ancestor) {
+        "※ この dotfiles は $Title のプロセス (Git Bash など) の中から流している。PowerShell の窓 (Windows Terminal の PowerShell・herdr-app の端末など) で流し直す"
+    }
+}
+
+# Windows の再起動を待つファイルの入れ替え (レジストリの PendingFileRenameOperations。元と先の組で、先の頭の ! は上書き。パスの頭は \??\) に、
+# 入れ先 ($Root) の下のものがあるか。installer は使われていて入れ替えられなかったファイルを、再起動の時に入れ替える (Git の installer は
+# restartreplace、MSI は Windows Installer が)。あれば、再起動するまで古いファイルと新しいファイルが混ざる
+function Test-PendingRenameUnder {
+    param([string[]]$Entries, [string]$Root)
+    foreach ($e in @($Entries | Where-Object { $_ })) {
+        $path = "$e".TrimStart('!')
+        if ($path.StartsWith('\??\')) { $path = $path.Substring(4) }
+        if (Test-PathUnder -Path $path -Root $Root) { return $true }
+    }
+    $false
+}
+
+# 昇格した winget の結果と、上げた後に読み直した版から、道具ごとの結果を決める。late (UAC の確認が期限を過ぎてから押され、昇格した側が winget を
+# 打たずに 124 で終わった)・no-uac (UAC の確認を出せなかった。Invoke-ElevatedWinget が「UAC: …」の行と -1 を返す)・declined (UAC の確認・installer
+# を取り消した。Test-WingetCancelled)・no-winget (昇格した側のアカウントに winget が無い)・reboot (再起動を待つ入れ替えがある。winget の 0x8A150109
+# か、入れ先の下の PendingFileRenameOperations。exe そのものの入れ替えが待っていると読み直した版は古いままなので、版によらずこれにする)・
+# upgraded (上げた)・unchanged (winget は 0 で終わったが版が変わらない。Git の installer は /SKIPIFINUSE=1 で、使われているファイルがあれば
+# 何も変えずに 0 で終わる)・failed (ほか)
+function Get-UpgradeOutcome {
+    param([int]$ExitCode, [string[]]$Lines, [string]$Installed, [string]$Target, [bool]$Reboot)
+    $lines = @($Lines | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
+    if (($ExitCode -eq 124) -and (@($lines | Where-Object { $_ -like 'UAC の確認を待ちきれなかった*' }).Count -gt 0)) { return 'late' }
+    if (($ExitCode -eq -1) -and (@($lines | Where-Object { $_ -like 'UAC: *' }).Count -gt 0)) { return 'no-uac' }
+    if (Test-WingetCancelled -ExitCode $ExitCode -Lines $lines) { return 'declined' }
+    if (@($lines | Where-Object { $_ -like 'winget が見つからない (昇格した側のアカウント: *' }).Count -gt 0) { return 'no-winget' }
+    if ($Reboot -or ($ExitCode -eq -1978334967)) { return 'reboot' }
+    if ((Compare-BootstrapVersion -Installed $Installed -Target $Target) -eq 'same') { return 'upgraded' }
+    if ($ExitCode -eq 0) { return 'unchanged' }
+    'failed'
+}
+
+# 道具ごとの結果の行 (Result は Title・Outcome・Before (上げる前の版)・After (読み直した版)・Target・ExitCode)。上げたものは 2 字下げ、ほかは ⚠
+function Format-UpgradeResultLine {
+    param($Result)
+    $r = $Result
+    $after = "$($r.After)"
+    if (-not $after) { $after = '版が読めない' }
+    switch ($r.Outcome) {
+        'upgraded' { return "  $($r.Title) : $($r.Before) → $($r.After) (上げた)" }
+        'reboot' {
+            if ((Compare-BootstrapVersion -Installed $r.After -Target $r.Target) -eq 'same') {
+                return "⚠ $($r.Title) : $($r.Before) → $($r.After) (上げたが、Windows を再起動するまで一部のファイルが古いまま)"
+            }
+            return "⚠ $($r.Title) : $after のまま (入れ替えが Windows の再起動を待っている)"
+        }
+        'busy' { return "⚠ $($r.Title) : $($r.Before) のまま (使っているプロセスがあるので上げない)" }
+        'declined' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認で「はい」を押さなかった)" }
+        'skipped' { return "⚠ $($r.Title) : $($r.Before) のまま (前の道具の UAC の確認を断ったので、聞かない)" }
+        'late' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認を待ちきれなかった)" }
+        'no-uac' { return "⚠ $($r.Title) : $($r.Before) のまま (UAC の確認を出せなかった)" }
+        'no-winget' { return "⚠ $($r.Title) : $($r.Before) のまま (昇格した側のアカウントに winget が無い)" }
+        'unchanged' { return "⚠ $($r.Title) : $after のまま (winget は終わったが、版が変わらない)" }
+    }
+    "⚠ $($r.Title) : $(if ($r.After) { "$($r.After) のまま" } else { $after }) (winget が失敗した。終了コード $('0x{0:X8}' -f $r.ExitCode))"
+}
+
+# -Upgrade の締めの行 (⚠️ で始めて ⚠️ で終える)。結果の種類ごとに 1 行で、同じ種類の道具は ・ でつなぐ (断った後に聞かなかった道具は、断った行に
+# 入れる)。どれも上げたら何も返さない。行の字は、ほかの program が直し方を選ぶ印でもある (変えると、この ps1 の字を読んで確かめる runner の試験が落ちる)
+function Format-UpgradeVerdict {
+    param([object[]]$Results)
+    $results = @($Results | Where-Object { $null -ne $_ })
+    $titles = {
+        param([string[]]$Outcomes)
+        (@($results | Where-Object { $Outcomes -contains $_.Outcome } | ForEach-Object { $_.Title })) -join '・'
+    }
+    $t = & $titles @('busy')
+    if ($t) { "⚠️ $t を使っているプロセスがあるので上げなかった → ※ の手順で閉じてから流し直す ⚠️" }
+    $t = & $titles @('declined', 'skipped')
+    if ($t) { "⚠️ UAC の確認で「はい」を押さなかったので $t を上げなかった → 流し直して「はい」を押す ⚠️" }
+    $t = & $titles @('late')
+    if ($t) { "⚠️ UAC の確認を待ちきれなかったので $t を上げなかった ($([int]($script:UpgradeUacSeconds / 60)) 分のうちに「はい」が押されなかった) → 流し直して、出たらすぐ「はい」を押す ⚠️" }
+    $t = & $titles @('no-uac')
+    if ($t) { "⚠️ UAC の確認を出せなかった (SSH の会話など) ので $t を上げなかった → デスクトップの PowerShell で流し直す ⚠️" }
+    $t = & $titles @('no-winget')
+    if ($t) { "⚠️ 昇格した側のアカウントに winget が無いので $t を上げなかった → ※ の手順で登録してから流し直す ⚠️" }
+    $t = & $titles @('unchanged')
+    if ($t) { "⚠️ $t が上がっていない (winget は終わったが版が変わらない。installer は、使われているファイルがあると何も変えずに終わることがある (Git の /SKIPIFINUSE=1)) → 使っているものを閉じてから流し直す ⚠️" }
+    $t = & $titles @('failed')
+    if ($t) { "⚠️ $t を上げられなかった → 上の winget の出力を見て直してから流し直す ⚠️" }
+    $t = & $titles @('reboot')
+    if ($t) { "⚠️ $t は Windows を再起動すると揃う (使われていたファイルの入れ替えが再起動を待っている) ⚠️" }
+}
+
+# -Upgrade の終了コード。どれも上げた (上げるものが無いときも) なら 0、ほかは 1
+function Get-UpgradeExitCode {
+    param([object[]]$Results)
+    if (@($Results | Where-Object { ($null -ne $_) -and ($_.Outcome -ne 'upgraded') }).Count -gt 0) { return 1 }
+    0
+}
+
+# 流れを選ぶ。-Check は何も変えない (-Upgrade と一緒でも)。-Upgrade だけなら古い Git・gh を上げる流れ、どちらも無ければ揃える流れ
+function Get-BootstrapMode {
+    param([bool]$Upgrade, [bool]$Check)
+    if ($Check) { return 'check' }
+    if ($Upgrade) { return 'upgrade' }
+    'install'
+}
+
 # rustup-init に渡す引数 (winget の --custom。rustup-init の -y -q の後ろに足される)。MSVC の host にし、toolchain は入れない
 function Get-RustupInitArgument {
     "--default-host $script:RustHost --default-toolchain none"
@@ -561,12 +791,15 @@ function Get-BootstrapPackages {
     }
     # RetryElevated: 昇格していない winget が machine の scope の source を開けずに落ちたら (Test-WingetAccessDenied。入れたての Windows 11 の
     # winget v1.11.510)、同じ引数を昇格した winget で打ち直す。--scope machine で入れる Git だけ (ほかは scope を名指ししない)
+    # UpgradeArgs: -Upgrade の winget upgrade に足す引数 (上げるのは $script:UpgradeToolNames だけ)。Git の installer は /SKIPIFINUSE=1 で、入れ先のファイルを
+    # 使うプロセスがあれば何も変えずに終わる (無いと、silent では Restart Manager の見るもの (msys-2.0.dll・zlib1.dll など) しか見ず、ほかの使われている
+    # ファイルは再起動の時に入れ替える。git-for-windows/build-extra の installer/install.iss)。gh は MSI を名指しする (manifest には zip の portable もある)
     $all = @(
-        [pscustomobject]@{ Name = 'git'; Title = 'Git for Windows'; PackageId = $gitPackageId; Version = $GitVersion; Silent = $true; Args = @('--scope', 'machine'); RetryElevated = $true }
-        [pscustomobject]@{ Name = 'gh'; Title = 'GitHub CLI'; PackageId = $ghPackageId; Version = $GhVersion; Silent = $false; Args = @('--installer-type', 'wix'); RetryElevated = $false }
-        [pscustomobject]@{ Name = 'pwsh'; Title = 'PowerShell 7'; PackageId = $pwshPackageId; Version = $PwshVersion; Silent = $pwshSilent; Args = $pwshArgs; RetryElevated = $false }
-        [pscustomobject]@{ Name = 'vs-buildtools'; Title = 'Visual Studio Build Tools 2022'; PackageId = $vsBuildToolsPackageId; Version = $VsBuildToolsVersion; Silent = $false; Args = @('--custom', $vsCustom); RetryElevated = $false }
-        [pscustomobject]@{ Name = 'rustup'; Title = 'rustup'; PackageId = $rustupPackageId; Version = $RustupVersion; Silent = $true; Args = @('--custom', (Get-RustupInitArgument)); RetryElevated = $false }
+        [pscustomobject]@{ Name = 'git'; Title = 'Git for Windows'; PackageId = $gitPackageId; Version = $GitVersion; Silent = $true; Args = @('--scope', 'machine'); RetryElevated = $true; UpgradeArgs = @('--custom', '/SKIPIFINUSE=1') }
+        [pscustomobject]@{ Name = 'gh'; Title = 'GitHub CLI'; PackageId = $ghPackageId; Version = $GhVersion; Silent = $false; Args = @('--installer-type', 'wix'); RetryElevated = $false; UpgradeArgs = @('--installer-type', 'wix') }
+        [pscustomobject]@{ Name = 'pwsh'; Title = 'PowerShell 7'; PackageId = $pwshPackageId; Version = $PwshVersion; Silent = $pwshSilent; Args = $pwshArgs; RetryElevated = $false; UpgradeArgs = @() }
+        [pscustomobject]@{ Name = 'vs-buildtools'; Title = 'Visual Studio Build Tools 2022'; PackageId = $vsBuildToolsPackageId; Version = $VsBuildToolsVersion; Silent = $false; Args = @('--custom', $vsCustom); RetryElevated = $false; UpgradeArgs = @() }
+        [pscustomobject]@{ Name = 'rustup'; Title = 'rustup'; PackageId = $rustupPackageId; Version = $RustupVersion; Silent = $true; Args = @('--custom', (Get-RustupInitArgument)); RetryElevated = $false; UpgradeArgs = @() }
     )
     $withGh = [bool]($Private -or $Gh)
     $withRust = [bool]($Private -or $Rust)
@@ -705,8 +938,8 @@ function Get-GhLoginArguments {
 }
 
 # 状態の表の 1 行。Kind は直すことの種類 ('' = 直すことが無い、missing = 入っていない・無い (流せば入れる・作る)、fix = 足りない
-# (流せば足す)、manual = bootstrap では直らない、blocker = 止める理由、notice = 知らせるだけ (⚠ を付けるが、終了コードと締めの行に数えない。
-# 古い clone))。Note は表の後ろに出す ※ の行
+# (流せば足す)、upgrade = 固定した版より古い Git・gh (-Upgrade で上げる。runner の dotfiles apply の手順 bootstrap が流す)、manual = bootstrap では
+# 直らない、blocker = 止める理由、notice = 知らせるだけ (⚠ を付けるが、終了コードと締めの行に数えない。古い clone))。Note は表の後ろに出す ※ の行
 function New-BootstrapRow {
     param([string]$Label, [string]$Text, [string]$Kind, [string]$Note)
     [pscustomobject]@{ Label = $Label; Text = $Text; Kind = $Kind; Note = $Note }
@@ -792,7 +1025,15 @@ function Get-BootstrapRows {
             # rustup は winget upgrade でも rustup-init が走るので、MSVC の host と toolchain を入れない引数をもう一度渡す
             $extra = ''
             if ($p.Name -eq 'rustup') { $extra = " --custom `"$(Get-RustupInitArgument)`"" }
-            New-BootstrapRow $p.Title "$($p.Installed) (固定した版は $($p.Target))" 'manual' "※ $($p.Title) を固定した版に揃えるのは bootstrap ではしない。上げるなら winget upgrade --id $($p.PackageId) --exact --version $($p.Target) --include-pinned$extra、下げるなら winget uninstall --id $($p.PackageId) の後に流し直す"
+            $upgradeCommand = "winget upgrade --id $($p.PackageId) --exact --version $($p.Target) --include-pinned$extra"
+            if (Test-BootstrapUpgradable -Package $p) {
+                # 古い Git・gh は -Upgrade で上げる (runner の dotfiles apply の手順 bootstrap が流す)
+                New-BootstrapRow $p.Title "$($p.Installed) (固定した版は $($p.Target)) → 上げる (-Upgrade。dotfiles apply の手順 bootstrap が流す)" 'upgrade' "※ $($p.Title) を固定した版に上げるのは -Upgrade (dotfiles apply の手順 bootstrap が流す。UAC の確認が出る。$($p.Title) を使っているプロセスがあれば上げない)。手で上げるなら $upgradeCommand"
+            } elseif ((Compare-BootstrapVersion -Installed $p.Installed -Target $p.Target) -eq 'newer') {
+                New-BootstrapRow $p.Title "$($p.Installed) (固定した版は $($p.Target))" 'manual' "※ $($p.Title) は固定した版より新しい。bootstrap も runner も下げない。下げるなら winget uninstall --id $($p.PackageId) の後に流し直す (固定した版で入れ直す)"
+            } else {
+                New-BootstrapRow $p.Title "$($p.Installed) (固定した版は $($p.Target))" 'manual' "※ $($p.Title) を固定した版に揃えるのは bootstrap ではしない。上げるなら $upgradeCommand、下げるなら winget uninstall --id $($p.PackageId) の後に流し直す"
+            }
         } else {
             New-BootstrapRow $p.Title "$($p.Installed)$hostText" '' ''
         }
@@ -864,6 +1105,14 @@ function Format-SacWarning {
     }
 }
 
+# 残った直すことが、-Upgrade で上げる古い Git・gh (upgrade) だけか (知らせるだけの notice は数えない)。そのとき引数なしの bootstrap は、終了コードは
+# 1 のまま、次に打つコマンド (dotfiles apply。手順 bootstrap が上げる) も出す
+function Test-BootstrapOnlyUpgradeLeft {
+    param([object[]]$Rows)
+    $kinds = @($Rows | Where-Object { $_.Kind -and ($_.Kind -ne 'notice') } | ForEach-Object { $_.Kind })
+    ($kinds.Count -gt 0) -and (@($kinds | Where-Object { $_ -ne 'upgrade' }).Count -eq 0)
+}
+
 # 終了コード。直すことが無ければ 0、入っていない・無いものだけなら 3 (流せば揃う)、ほかは 1
 function Get-BootstrapExitCode {
     param([object[]]$Rows)
@@ -889,7 +1138,9 @@ function Format-BootstrapRows {
 
 # 締めの行 (⚠️ で始めて ⚠️ で終える)。直すことが無ければ何も返さない。止める理由があれば、それだけを返す。
 # 行は種類ごとに分ける (今の Install-*.ps1 の「入っていない → 入れる」と「揃っていない → 揃える」と同じ)。入っていない・無い (missing)
-# だけなら終了コード 3、足りない・ずれている (fix。流せば直る) や bootstrap では直らない差 (manual) があれば 1 なので、その行も並べる
+# だけなら終了コード 3、足りない・ずれている (fix。流せば直る)・-Upgrade で上げる古い Git・gh (upgrade)・bootstrap では直らない差 (manual) が
+# あれば 1 なので、その行も並べる。「→」の後ろの字は、ほかの program が -Upgrade を流すか・人の直す差が残るかを決める印でもある (変えると、この
+# ps1 の字を読んで確かめる runner の試験が落ちる)
 function Format-BootstrapVerdict {
     param([object[]]$Rows)
     $kinds = @($Rows | Where-Object { $_.Kind } | ForEach-Object { $_.Kind })
@@ -899,6 +1150,7 @@ function Format-BootstrapVerdict {
     }
     if ($kinds -contains 'missing') { '⚠️ 入っていない・無いものがある → 引数なしで流すと揃える ⚠️' }
     if ($kinds -contains 'fix') { '⚠️ 足りないもの・ずれているものがある → 引数なしで流すと直す ⚠️' }
+    if ($kinds -contains 'upgrade') { '⚠️ 固定した版より古いものがある → -Upgrade で上げる (dotfiles apply の手順 bootstrap が流す。UAC の確認が出る) ⚠️' }
     if ($kinds -contains 'manual') { '⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️' }
 }
 
@@ -917,7 +1169,8 @@ function Get-OsArchitecture {
     "$a".ToUpperInvariant()
 }
 
-# 道具の置き場所。Git・gh は machine の scope の既定の置き場所、PowerShell 7 は MSI の既定の置き場所と MSIX の実行エイリアス (どちらも
+# 道具の置き場所。Git・gh は machine の scope の既定の置き場所 (GitRoot・GhRoot はその入れ先のディレクトリ。installer はこの下のファイルを入れ替える)、
+# PowerShell 7 は MSI の既定の置き場所と MSIX の実行エイリアス (どちらも
 # PATH の pwsh の後ろに見る。Get-PwshCandidates)、rustup は CARGO_HOME (無ければ %USERPROFILE%\.cargo) の下、vswhere と Visual Studio
 # Installer は Program Files (x86) の下。手元のホストの値は %USERPROFILE%\.config\dotfiles\host.toml。
 # 32 ビットの PowerShell では ProgramFiles が (x86) を指すので、64 ビットの方 (ProgramW6432) を先に見る
@@ -936,6 +1189,8 @@ function Get-BootstrapPaths {
     [pscustomobject]@{
         Git            = Join-Path $programFiles 'Git\cmd\git.exe'
         Gh             = Join-Path $programFiles 'GitHub CLI\gh.exe'
+        GitRoot        = Join-Path $programFiles 'Git'
+        GhRoot         = Join-Path $programFiles 'GitHub CLI'
         Pwsh           = Join-Path $programFiles 'PowerShell\7\pwsh.exe'
         PwshAlias      = Join-Path $localAppData 'Microsoft\WindowsApps\pwsh.exe'
         Rustup         = Join-Path $cargoHome 'bin\rustup.exe'
@@ -961,12 +1216,13 @@ function Invoke-Winget {
 # 出力を一時ファイルに書き、winget の終了コードで終わる。こちらはその終了コードと、ファイルの行 (進み具合の表示は除く) を返す。UAC を断った・
 # 起こせなかったときは、UAC で断ったなら終了コードを 1223 (ERROR_CANCELLED。取り消し)、ほか (UAC を出せない SSH の会話など) なら -1 にする
 # (Get-ElevationFailureCode。Install-ClaudeDesktop.ps1 の Invoke-ElevatedWinget と同じ形で、取り消しと言うのは断ったときだけにした)。
-# 待つのは昇格した PowerShell だけ (-Wait は付けず、handle を掴んで WaitForExit。5.1 の -Wait は子孫のプロセスまで待つ。Invoke-VsModify と同じ)
+# 待つのは昇格した PowerShell だけ (-Wait は付けず、handle を掴んで WaitForExit。5.1 の -Wait は子孫のプロセスまで待つ。Invoke-VsModify と同じ)。
+# $NotAfter は昇格した側の期限 (Get-ElevatedWingetScript)
 function Invoke-ElevatedWinget {
-    param([string[]]$Arguments)
+    param([string[]]$Arguments, [string]$NotAfter)
     $log = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-bootstrap-winget-{0}.log' -f [guid]::NewGuid().ToString('N'))
     $shell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $encoded = ConvertTo-EncodedCommand -Script (Get-ElevatedWingetScript -Arguments $Arguments -LogPath $log)
+    $encoded = ConvertTo-EncodedCommand -Script (Get-ElevatedWingetScript -Arguments $Arguments -LogPath $log -NotAfter $NotAfter)
     try {
         $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded) -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
         $null = $p.Handle
@@ -1040,6 +1296,42 @@ function Invoke-GitClone {
     } finally {
         $env:GIT_TERMINAL_PROMPT = $savedPrompt
         $env:GCM_INTERACTIVE = $savedGcm
+    }
+}
+
+# 動いているプロセスの表 (Id・ParentId・Name・Path)。パスは Get-Process の Path (読めないプロセスは $null。別のユーザー・昇格したプロセスなど)、
+# 親は Win32_Process の ParentProcessId (読めなければ $null。親を辿れないだけで、使っているかは見られる)
+function Get-RunningProcesses {
+    $parents = @{}
+    try {
+        foreach ($c in @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId -ErrorAction Stop)) {
+            $parents[[int]$c.ProcessId] = [int]$c.ParentProcessId
+        }
+    } catch {
+        $parents = @{}
+    }
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        $path = $null
+        try { $path = $p.Path } catch { $path = $null }
+        $parent = $null
+        if ($parents.ContainsKey([int]$p.Id)) { $parent = $parents[[int]$p.Id] }
+        [pscustomobject]@{ Id = [int]$p.Id; ParentId = $parent; Name = $p.ProcessName; Path = $path }
+    }
+}
+
+# この PowerShell のプロセスの PID (試験は差し替える)
+function Get-CurrentProcessId { $PID }
+
+# 今の時刻 (UTC。試験は差し替える)
+function Get-UtcNow { [DateTime]::UtcNow }
+
+# Windows の再起動を待つファイルの入れ替え (HKLM の Session Manager の PendingFileRenameOperations。管理者でなくても読める)。無い・読めなければ空
+function Get-PendingRenameEntries {
+    try {
+        $item = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations' -ErrorAction Stop
+        return @($item.PendingFileRenameOperations | Where-Object { $_ })
+    } catch {
+        return @()
     }
 }
 
@@ -1294,83 +1586,89 @@ function Get-RepoState {
     [pscustomobject]@{ Name = $Target.Name; Url = $Target.Url; Directory = $dir; State = $state; Origin = $origin; AutoCrlf = $crlf; Stale = $stale; SelfUpdate = $selfUpdate }
 }
 
+# 道具 1 つの状態を読む (何も変えない。管理者は要らない)。入っているか・入っている版・pin (PowerShell 7 は見ない) と、道具ごとのもの (PowerShell 7 の
+# 見つかった所と入れ方、Build Tools の置き場所と足りないもの、rustup の自己更新と既定の host)
+function Get-PackageState {
+    param($Package, $Paths)
+    $p = $Package
+    $exists = $false
+    $installed = $null
+    $installPath = $null
+    $lacking = @()
+    $selfUpdateDisabled = $true
+    $defaultHost = $null
+    $foundPath = $null
+    $onPath = $false
+    $kind = $null
+    $nonMsix = $false
+    switch ($p.Name) {
+        'git' {
+            $exists = Test-Path -LiteralPath $Paths.Git -PathType Leaf
+            if ($exists) { $installed = Get-GitVersionFromOutput -Lines (Invoke-Native -FilePath $Paths.Git -Arguments @('--version')).Lines }
+        }
+        'gh' {
+            $exists = Test-Path -LiteralPath $Paths.Gh -PathType Leaf
+            if ($exists) { $installed = Get-GhVersionFromOutput -Lines (Invoke-Native -FilePath $Paths.Gh -Arguments @('--version')).Lines }
+        }
+        'pwsh' {
+            # 入れ方を問わず、新しい窓の PATH で先に当たる pwsh を読む (PATH に無ければ、MSI の置き場所・MSIX の実行エイリアス)。
+            # 後ろの候補も見て、MSIX でない pwsh (PATH のほかの形・MSI) があるかを控える (管理者でない PC は、無ければ MSI を足す)
+            foreach ($c in @(Get-PwshCandidates -PathValue (Get-RegistryPathValue) -MsiPath $Paths.Pwsh -AliasPath $Paths.PwshAlias)) {
+                if (-not (Test-Path -LiteralPath $c.Path -PathType Leaf)) { continue }
+                $candidateKind = Get-PwshInstallKind -Path $c.Path -MsiPath $Paths.Pwsh
+                if (-not $exists) {
+                    $exists = $true
+                    $foundPath = $c.Path
+                    $onPath = $c.OnPath
+                    $kind = $candidateKind
+                    $installed = Get-PwshVersionFromOutput -Lines (Invoke-Native -FilePath $c.Path -Arguments @('--version')).Lines
+                }
+                if ($candidateKind -ne 'msix') {
+                    $nonMsix = $true
+                    break
+                }
+            }
+        }
+        'vs-buildtools' {
+            $instance = Get-VsBuildToolsInstance -Json (Read-VsWhere -VsWhere $Paths.VsWhere) -Major 17
+            if ($instance) {
+                $exists = $true
+                $installed = $instance.Version
+                $installPath = $instance.Path
+                $lacking = @(Get-VsMissingComponents -Installed $instance.Packages)
+            }
+        }
+        'rustup' {
+            $exists = Test-Path -LiteralPath $Paths.Rustup -PathType Leaf
+            if ($exists) {
+                $installed = Get-RustupVersionFromOutput -Lines (Invoke-Rustup -RustupPath $Paths.Rustup -Arguments @('--version')).Lines
+                $settings = $null
+                if (Test-Path -LiteralPath $Paths.RustupSettings -PathType Leaf) { $settings = Get-Content -LiteralPath $Paths.RustupSettings -Raw }
+                $selfUpdateDisabled = Test-RustupSelfUpdateDisabled -SettingsText $settings
+                # 既定の host は、rustup が今使う値 (rustup show の Default host) を読む
+                $defaultHost = Get-RustupDefaultHost -Lines (Invoke-Rustup -RustupPath $Paths.Rustup -Arguments @('show')).Lines
+            }
+        }
+    }
+    # PowerShell 7 の pin は見ない (入れ方を問わず認める。bootstrap が入れたときだけ、入れた直後に足す)
+    $pinned = $false
+    if ($exists -and ($p.Name -ne 'pwsh')) {
+        $pins = Invoke-Winget -Arguments @('pin', 'list', '--id', $p.PackageId, '--exact', '--accept-source-agreements', '--disable-interactivity')
+        $pinned = Test-WingetPinned -Lines $pins.Lines -PackageId $p.PackageId
+    }
+    [pscustomobject]@{
+        Name = $p.Name; Title = $p.Title; PackageId = $p.PackageId; Target = $p.Version; Exists = [bool]$exists; Installed = $installed
+        Pinned = $pinned; InstallPath = $installPath; MissingComponents = $lacking; SelfUpdateDisabled = [bool]$selfUpdateDisabled
+        DefaultHost = $defaultHost; Path = $foundPath; OnPath = [bool]$onPath; Kind = $kind; NonMsix = [bool]$nonMsix
+    }
+}
+
 # 今の状態を読む (何も変えない。管理者は要らない)。-Gh・-Private なら gh のログインを、-Private 以外は手元のホストの値を読む。読む道具は Packages の
 # ものだけ (既定の形は gh・Build Tools・rustup を読まない)。状態の Gh は gh を入れる形か (-Gh か -Private)、Rust は Rust の道具を入れる形か (-Rust か -Private)。
 # AccountAdmin は普段のアカウントが管理者か (Test-AccountAdmin で 1 回読んだもの。状態に持たせ、PowerShell 7 の行を決める)
 function Get-BootstrapState {
     param([object[]]$Packages, $Paths, [string]$Arch, [switch]$Private, [switch]$Gh, [switch]$Rust, [bool]$AccountAdmin)
-    $states = foreach ($p in $Packages) {
-        $exists = $false
-        $installed = $null
-        $installPath = $null
-        $lacking = @()
-        $selfUpdateDisabled = $true
-        $defaultHost = $null
-        $foundPath = $null
-        $onPath = $false
-        $kind = $null
-        $nonMsix = $false
-        switch ($p.Name) {
-            'git' {
-                $exists = Test-Path -LiteralPath $Paths.Git -PathType Leaf
-                if ($exists) { $installed = Get-GitVersionFromOutput -Lines (Invoke-Native -FilePath $Paths.Git -Arguments @('--version')).Lines }
-            }
-            'gh' {
-                $exists = Test-Path -LiteralPath $Paths.Gh -PathType Leaf
-                if ($exists) { $installed = Get-GhVersionFromOutput -Lines (Invoke-Native -FilePath $Paths.Gh -Arguments @('--version')).Lines }
-            }
-            'pwsh' {
-                # 入れ方を問わず、新しい窓の PATH で先に当たる pwsh を読む (PATH に無ければ、MSI の置き場所・MSIX の実行エイリアス)。
-                # 後ろの候補も見て、MSIX でない pwsh (PATH のほかの形・MSI) があるかを控える (管理者でない PC は、無ければ MSI を足す)
-                foreach ($c in @(Get-PwshCandidates -PathValue (Get-RegistryPathValue) -MsiPath $Paths.Pwsh -AliasPath $Paths.PwshAlias)) {
-                    if (-not (Test-Path -LiteralPath $c.Path -PathType Leaf)) { continue }
-                    $candidateKind = Get-PwshInstallKind -Path $c.Path -MsiPath $Paths.Pwsh
-                    if (-not $exists) {
-                        $exists = $true
-                        $foundPath = $c.Path
-                        $onPath = $c.OnPath
-                        $kind = $candidateKind
-                        $installed = Get-PwshVersionFromOutput -Lines (Invoke-Native -FilePath $c.Path -Arguments @('--version')).Lines
-                    }
-                    if ($candidateKind -ne 'msix') {
-                        $nonMsix = $true
-                        break
-                    }
-                }
-            }
-            'vs-buildtools' {
-                $instance = Get-VsBuildToolsInstance -Json (Read-VsWhere -VsWhere $Paths.VsWhere) -Major 17
-                if ($instance) {
-                    $exists = $true
-                    $installed = $instance.Version
-                    $installPath = $instance.Path
-                    $lacking = @(Get-VsMissingComponents -Installed $instance.Packages)
-                }
-            }
-            'rustup' {
-                $exists = Test-Path -LiteralPath $Paths.Rustup -PathType Leaf
-                if ($exists) {
-                    $installed = Get-RustupVersionFromOutput -Lines (Invoke-Rustup -RustupPath $Paths.Rustup -Arguments @('--version')).Lines
-                    $settings = $null
-                    if (Test-Path -LiteralPath $Paths.RustupSettings -PathType Leaf) { $settings = Get-Content -LiteralPath $Paths.RustupSettings -Raw }
-                    $selfUpdateDisabled = Test-RustupSelfUpdateDisabled -SettingsText $settings
-                    # 既定の host は、rustup が今使う値 (rustup show の Default host) を読む
-                    $defaultHost = Get-RustupDefaultHost -Lines (Invoke-Rustup -RustupPath $Paths.Rustup -Arguments @('show')).Lines
-                }
-            }
-        }
-        # PowerShell 7 の pin は見ない (入れ方を問わず認める。bootstrap が入れたときだけ、入れた直後に足す)
-        $pinned = $false
-        if ($exists -and ($p.Name -ne 'pwsh')) {
-            $pins = Invoke-Winget -Arguments @('pin', 'list', '--id', $p.PackageId, '--exact', '--accept-source-agreements', '--disable-interactivity')
-            $pinned = Test-WingetPinned -Lines $pins.Lines -PackageId $p.PackageId
-        }
-        [pscustomobject]@{
-            Name = $p.Name; Title = $p.Title; PackageId = $p.PackageId; Target = $p.Version; Exists = [bool]$exists; Installed = $installed
-            Pinned = $pinned; InstallPath = $installPath; MissingComponents = $lacking; SelfUpdateDisabled = [bool]$selfUpdateDisabled
-            DefaultHost = $defaultHost; Path = $foundPath; OnPath = [bool]$onPath; Kind = $kind; NonMsix = [bool]$nonMsix
-        }
-    }
+    $states = foreach ($p in $Packages) { Get-PackageState -Package $p -Paths $Paths }
     $states = @($states)
     $git = @($states | Where-Object { $_.Name -eq 'git' })[0]
     # gh のログインは -Gh・-Private の形だけ読む。gh が無ければ $null (入れた後にログインする)。gh auth status は token を GitHub に確かめる
@@ -1674,7 +1972,121 @@ function Invoke-InstallBootstrap {
         return 0
     }
     Write-BootstrapVerdict -Rows $rows
+    # 残ったのが古い Git・gh だけなら、dotfiles apply (手順 bootstrap) が上げるので、その起こし方も出す
+    if (Test-BootstrapOnlyUpgradeLeft -Rows $rows) { Write-BootstrapNextSteps -State $after }
     return 1
+}
+
+# -Upgrade: 入っている Git for Windows (と -Gh・-Private では GitHub CLI) が固定した版より古ければ、固定した版に上げる (頭の「-Upgrade」)。
+# 道具ごとに: 状態を読み、古くなければ行を出して次へ。入れ先の下の exe から動いているプロセスがあれば上げずに並べ、前の道具で UAC を断った・
+# 待ちきれなかった・出せなかった・昇格した側に winget が無かったなら試さない。UAC の確認の期限 ($script:UpgradeUacSeconds) を過ぎていれば聞かない。
+# ほかは昇格した winget で upgrade を打ち (UAC の確認が 1 回出る)、読み直して結果を決め、上げる前にあった pin が無くなっていれば足し直す。終わりに
+# 道具ごとの結果の行と締めの行を出す。終了コードは 0 = どれも上げた・上げるものが無い、1 = ほかに直すことがある、2 = winget が無い
+function Invoke-UpgradeBootstrap {
+    param([string]$GitVersion, [string]$GhVersion, [string]$PwshVersion, [string]$VsBuildToolsVersion, [string]$RustupVersion, [switch]$Gh, [switch]$Private)
+    Write-Host 'Git for Windows・GitHub CLI を固定した版に上げる (dotfiles の win/bootstrap/Install-Bootstrap.ps1 -Upgrade。入っている版が古いときだけ上げ、下げない・入れない)'
+    if (-not (Test-WingetAvailable)) {
+        Write-Host 'winget が見つからない。Microsoft Store の「アプリ インストーラー」を入れる (更新する) と使えるようになる'
+        return 2
+    }
+    # 止める理由 (bootstrap の表と同じ。管理者の PowerShell・x64 でない CPU) があれば、何も変えない
+    if (Test-Elevated) {
+        Write-Host '⚠️ 管理者の PowerShell なので何も変えていない → 普通の (管理者でない) PowerShell で流し直す (上げるときは、道具ごとに UAC の確認が出る) ⚠️' -ForegroundColor Yellow
+        return 1
+    }
+    $arch = Get-OsArchitecture
+    if ($arch -ne 'AMD64') {
+        Write-Host "⚠️ CPU が $arch なので何も変えていない (x64 だけ) ⚠️" -ForegroundColor Yellow
+        return 1
+    }
+    $paths = Get-BootstrapPaths
+    $withGh = [bool]($Private -or $Gh)
+    # 上げる道具だけ (gh は -Gh・-Private のときだけ。Get-BootstrapPackages が決める)
+    $packages = @(Get-BootstrapPackages -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$withGh -AccountAdmin $true |
+            Where-Object { $script:UpgradeToolNames -contains $_.Name })
+    $results = @()
+    # UAC の確認の期限 (この後の昇格した側にも渡す)
+    $notAfter = (Get-UtcNow).AddSeconds($script:UpgradeUacSeconds)
+    # 前の道具で UAC の確認を断った・待ちきれなかった・出せなかった・昇格した側に winget が無かったら、残りの道具では試さない (同じことが起き、
+    # UAC の確認を重ねて出す)
+    $stop = ''
+    foreach ($p in $packages) {
+        $before = Get-PackageState -Package $p -Paths $paths
+        if (-not (Test-BootstrapUpgradable -Package $before)) {
+            if (-not $before.Exists) {
+                Write-Host "  $($p.Title) : 入っていない (-Upgrade は入れない。入れるのは引数なしの bootstrap)"
+            } else {
+                switch (Compare-BootstrapVersion -Installed $before.Installed -Target $p.Version) {
+                    'same' { Write-Host "  $($p.Title) : $($before.Installed) (固定した版と同じ)" }
+                    'newer' { Write-Host "  $($p.Title) : $($before.Installed) (固定した版 $($p.Version) より新しい。下げない)" }
+                    default { Write-Host "  $($p.Title) : 版が読めない (比べられないので上げない)" }
+                }
+            }
+            continue
+        }
+        Write-Host ''
+        Write-Host "$($p.Title) : $($before.Installed) → $($p.Version) に上げる"
+        $root = $paths.GitRoot
+        if ($p.Name -eq 'gh') { $root = $paths.GhRoot }
+        $result = [pscustomobject]@{ Title = $p.Title; Outcome = ''; Before = $before.Installed; After = $before.Installed; Target = $p.Version; ExitCode = 0 }
+        $processes = @(Get-RunningProcesses)
+        $busy = @(Select-BusyProcesses -Processes $processes -Root $root)
+        if ($busy.Count -gt 0) {
+            $ancestors = @(Get-ProcessAncestorIds -Processes $processes -Id (Get-CurrentProcessId))
+            foreach ($line in @(Format-BusyProcessLines -Title $p.Title -Processes $busy -AncestorIds $ancestors)) {
+                if ($line.StartsWith('⚠')) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
+            }
+            $result.Outcome = 'busy'
+            $results += $result
+            continue
+        }
+        # 期限を過ぎていれば、もう UAC の確認を出さない (待ちきれなかった)
+        if ((-not $stop) -and ((Get-UtcNow) -gt $notAfter)) { $stop = 'late' }
+        if ($stop) {
+            # 断った後の道具は「聞かない」、待ちきれなかった・出せなかった・winget が無かった後の道具は同じわけにする
+            $result.Outcome = $stop
+            if ($stop -eq 'declined') { $result.Outcome = 'skipped' }
+            $results += $result
+            continue
+        }
+        $arguments = @(Get-WingetUpgradeArguments -PackageId $p.PackageId -Version $p.Version -Extra @($p.UpgradeArgs))
+        Write-Host 'Windows のデスクトップに UAC の確認が出る (System32 の Windows PowerShell が、winget で管理者の権限で上げる)。出たら「はい」を押す'
+        Write-Host "winget $($arguments -join ' ') (管理者の権限で。winget の出力は、終わってからまとめて出す。数分かかることがある)"
+        $r = Invoke-ElevatedWinget -Arguments $arguments -NotAfter $notAfter.ToString('o')
+        # 昇格した側のアカウントに winget が無かった: そのアカウントと登録の手を出す (bootstrap の Git の入れ方と同じ)
+        $missing = @($r.Lines | Where-Object { "$_" -match '^winget が見つからない \(昇格した側のアカウント: (.*)\)$' })
+        if ($missing.Count -gt 0) {
+            $account = $missing[0] -replace '^winget が見つからない \(昇格した側のアカウント: (.*)\)$', '$1'
+            foreach ($line in @(Format-WingetMissingNote -Account $account)) { Write-Host "  $line" -ForegroundColor Yellow }
+        } else {
+            Write-Tail -Lines $r.Lines
+        }
+        $after = Get-PackageState -Package $p -Paths $paths
+        $reboot = Test-PendingRenameUnder -Entries @(Get-PendingRenameEntries) -Root $root
+        $result.Outcome = Get-UpgradeOutcome -ExitCode $r.ExitCode -Lines $r.Lines -Installed $after.Installed -Target $p.Version -Reboot $reboot
+        $result.After = $after.Installed
+        $result.ExitCode = $r.ExitCode
+        if (@('declined', 'late', 'no-uac', 'no-winget') -contains $result.Outcome) { $stop = $result.Outcome }
+        # pin は付いたまま残す (--include-pinned で越え、外さない)。上げる前にあった pin が無くなっていれば足し直す (pin は管理者の権限が要らない)。
+        # 前から無かった pin は足さない (足すのは引数なしの bootstrap)
+        if ($before.Pinned -and $after.Exists -and (-not $after.Pinned)) {
+            $pin = Invoke-Winget -Arguments (Get-WingetPinAddArguments -PackageId $p.PackageId)
+            if ($pin.ExitCode -eq 0) { Write-Host "$($p.Title): winget pin を足し直した (winget upgrade --all から外れる)" }
+            else { Write-Host ('{0}: winget pin add が失敗した (終了コード 0x{1:X8})' -f $p.Title, $pin.ExitCode) }
+        }
+        $results += $result
+    }
+    Write-Host ''
+    if ($results.Count -eq 0) {
+        Write-Host '上げるものは無い (固定した版より古い Git for Windows・GitHub CLI は無い)'
+        return 0
+    }
+    foreach ($r in $results) {
+        $line = Format-UpgradeResultLine -Result $r
+        if ($line.StartsWith('⚠')) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
+    }
+    foreach ($line in @(Format-UpgradeVerdict -Results $results)) { Write-Host $line -ForegroundColor Yellow }
+    Get-UpgradeExitCode -Results $results
 }
 
 # dot-source されたとき (テスト) は関数だけを読み、本体は走らせない。
@@ -1687,7 +2099,11 @@ if ($MyInvocation.InvocationName -ne '.') {
     Set-StrictMode -Version Latest
     $exitCode = $null
     try {
-        $exitCode = Invoke-InstallBootstrap -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$Gh -Rust:$Rust -Private:$Private -Check:$Check
+        if ((Get-BootstrapMode -Upgrade $Upgrade -Check $Check) -eq 'upgrade') {
+            $exitCode = Invoke-UpgradeBootstrap -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$Gh -Private:$Private
+        } else {
+            $exitCode = Invoke-InstallBootstrap -GitVersion $GitVersion -GhVersion $GhVersion -PwshVersion $PwshVersion -VsBuildToolsVersion $VsBuildToolsVersion -RustupVersion $RustupVersion -Gh:$Gh -Rust:$Rust -Private:$Private -Check:$Check
+        }
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

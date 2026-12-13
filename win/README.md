@@ -17,7 +17,7 @@ PowerShell の `Install-*`。
 
 | ファイル | 置き先 (Windows) | 中身 |
 | --- | --- | --- |
-| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する ([後述](#bootstrap-新しい-windows-で最初に流す)) |
+| `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する。`-Upgrade` は、入っている Git for Windows (と `-Gh`・`-Private` では GitHub CLI) が固定した版より古ければ上げる (runner の手順 `bootstrap` が流す) ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
 | `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` にし、`Ctrl+W` を端末へ渡す。worktree の移動を `Alt+↑↓` にする。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
@@ -174,7 +174,7 @@ dotfiles apply
 | --- | --- |
 | 0 | 直すことが無い (古い clone の ⚠ は知らせるだけで、0 のまま) |
 | 3 | 入っていない・無いものだけ (引数なしで流せば揃う。締めの行は「入っていない・無いものがある → 引数なしで流すと揃える」) |
-| 1 | ほかに直すことがある (表の ⚠ の行を見る)。足りない・ずれているもの (pin・Build Tools の部品・rustup の設定と既定の host・gh のログイン) は引数なしで流せば直り (締めの行は「足りないもの・ずれているものがある → 引数なしで流すと直す」)、bootstrap では直らない差は ※ の手順で直す。Ctrl+C で止めた・揃えきれなかったときも |
+| 1 | ほかに直すことがある (表の ⚠ の行を見る)。足りない・ずれているもの (pin・Build Tools の部品・rustup の設定と既定の host・gh のログイン) は引数なしで流せば直り (締めの行は「足りないもの・ずれているものがある → 引数なしで流すと直す」)、固定した版より古い Git for Windows・GitHub CLI は `-Upgrade` で上がり (締めの行は「固定した版より古いものがある → -Upgrade で上げる」。`dotfiles apply` が流す)、bootstrap では直らない差は ※ の手順で直す。Ctrl+C で止めた・揃えきれなかったときも |
 | 2 | winget が無い (Microsoft Store の「アプリ インストーラー」を入れる)・思わぬ例外 |
 
 - 道具を入れるときの UAC で「はい」を押さない・installer の窓を閉じると、その道具は入らず「インストーラーが取り消された」と出て、
@@ -273,7 +273,10 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
 6. 揃え終えたら (終了コード 0。初めから揃っていたときも)、次に打つコマンドを出す ([bootstrap の後に打つ](#bootstrap-の後に打つ))。`-Check` では
    出さない (runner の手順 bootstrap が毎回 `-Check` を流すので)
 
-- 入っている道具の版が固定した版と違っても揃えない (⚠ と、手で揃える手順の ※ を出す。下の「版のずれを手で揃える」)
+- 引数なし (と `-Gh`・`-Rust`・`-Private`) では、入っている道具の版が固定した版と違っても揃えない。Git for Windows と GitHub CLI が固定した版より
+  古ければ、`-Upgrade` で上げるものとして ⚠ と ※ を出す (runner の `dotfiles apply` の手順 `bootstrap` が `-Upgrade` を流す。下の
+  「古い Git と gh を上げる (-Upgrade)」)。新しい版 (下げない) と、Build Tools・rustup の版のずれは、⚠ と手で揃える手順の ※ を出す (下の
+  「版のずれを手で揃える」)
 - 見るのは固定した版の置き場所だけ。別の形で入っているもの (user の scope の Git・zip の gh・Visual Studio の Community や 2026) があっても、
   固定した版を並べて入れる。どちらが使われるかは PATH の順や rustc の探し方で決まるので、気になれば別の形のものを外す。PowerShell 7 だけは
   入れ方を問わず認め、版も比べない (下の「PowerShell 7 (入れ方を問わず認める)」)
@@ -366,12 +369,55 @@ MSIX は使う人ごとに登録され、実体は `C:\Program Files\WindowsApps
   Windows PowerShell (5.1) で打つ
 - `$PSHOME` (WindowsApps の下) には書けない。dotfiles が使う `$PROFILE` (CurrentUserCurrentHost) はドキュメントの下なので影響しない
 
+### 古い Git と gh を上げる (-Upgrade)
+
+入っている Git for Windows (と `-Gh`・`-Private` で入れた GitHub CLI) が固定した版より古いときは、runner の `dotfiles apply` の手順 `bootstrap` が
+`Install-Bootstrap.ps1 -Upgrade` (ホストの形に合わせて `-Gh`・`-Private` も付ける) を流して上げる。固定した版を上げた PR が merge された後は、
+Windows で `dotfiles --self-update apply` を流し、UAC の確認で「はい」を押すと揃う (経緯は dotfiles-private の ADR 161
+(`docs/adr/161_win_runner_git_gh_upgrade_*`))。
+
+- `-Check` は、古い Git・gh の行を ⚠ で「→ 上げる (-Upgrade。…)」と出し、締めの行に「→ -Upgrade で上げる」を足す (終了コードは 1)。`dotfiles check`・
+  `dotfiles apply --dry-run` は apply で上げると出すだけで、上げない。ほかの差もあれば、今までどおり引数なしで bootstrap を流す行も出す
+- 上げるのは、入っている版が固定した版より古いときだけ。新しい版は下げない (`-Check` は ⚠ と、下げる手の ※ を出す)。入っていないものは入れない
+  (入れるのは引数なしの bootstrap)。PowerShell 7・Build Tools・rustup は上げない (下の「版のずれを手で揃える」)
+- 上げる前に、道具の入れ先 (`C:\Program Files\Git`・`C:\Program Files\GitHub CLI`) の下の exe から動いているプロセス (Git Bash・`git`・`gh`・
+  `ssh-agent` など) を探し、あればその道具は上げずに、PID・名前・パスを並べる。runner を Git Bash の中から流したときは、その bash にも印を付け、
+  PowerShell の窓で流し直すよう ※ で出す。閉じてから `dotfiles apply --steps bootstrap` を流し直す
+- 道具ごとに、System32 の Windows PowerShell を UAC で昇格させて `winget upgrade --id <ID> --exact --version <版> --include-pinned` を打つ
+  (UAC の確認は道具ごとに 1 回。runner は先に、UAC の確認が出ると出す)。Git には `--custom /SKIPIFINUSE=1` を足す: Git の installer は、入れ先の
+  ファイルを使うプロセスがあれば、何も変えずに終わる (昇格した側から見るので、runner から見えない別のユーザーや昇格したプロセスも見る)。gh は
+  MSI (`--installer-type wix`) を名指しする。昇格した側の窓は隠すので、winget の出力は終わってからまとめて出す
+- UAC の確認で「はい」を押さなかった・出せなかった (SSH の会話など)・昇格した側のアカウントに winget が無いときは、残りの道具では試さずに ⚠ で
+  止まり、ほかの手順は続ける。SSH の会話の中 (`SSH_CONNECTION`・`SSH_CLIENT` がある) の runner は、`-Upgrade` を流さずに知らせる
+- UAC の確認には期限がある: `-Upgrade` を始めてから 15 分を過ぎたら、次の道具では UAC の確認を出さない。昇格した側も、期限を過ぎてから「はい」を
+  押されたら winget を打たずに終わる (待つのをやめた後に押されて、installer が裏で走り、後の手順や別の道具の git と重ならないように)。そのときは
+  ⚠ (UAC の確認を待ちきれなかった) を出す。流し直して、出たらすぐ「はい」を押す
+- pin は外さない (`--include-pinned` で越える。[winget の pin](#winget-の-pin))。上げた後に読み直し、上げる前にあった pin が無くなっていれば
+  足し直す (前から無かった pin は足さない。足すのは引数なしの bootstrap)
+- 上げた後に版を読み直し、固定した版になっていなければ ⚠ を出す (winget が 0 で終わっても版が変わらないのは、Git の installer が使われている
+  ファイルを見て止めたとき)。使われていて入れ替えられなかったファイルが再起動を待っていれば (winget の `0x8A150109`・入れ先の下の
+  `PendingFileRenameOperations`。版を読み直す前の exe が入れ替えを待っていて、版が古いままのときも)、Windows を再起動するよう ⚠ で出す
+- runner は `-Upgrade` を 1800 秒まで待つ (UAC の確認の期限 15 分に、期限の間際に押した installer を落として入れる間を足した長さ)。時間切れで
+  止めるのは runner の起こした PowerShell だけで、期限の内に「はい」を押した winget は裏で続く。デスクトップに UAC の確認が残っていれば、閉じてから
+  流し直す (期限を過ぎていれば、押しても何もしない)
+- 引数なしの bootstrap で、残ったのが古い Git・gh だけのときは、終了コードは 1 のまま、次に打つコマンド (`dotfiles apply` の起こし方) も出す
+  (手順 `bootstrap` が上げる)
+- 手で流すときは、普通の (管理者でない) PowerShell で (`-Private` はそのホストの形に合わせる。既定の形は付けない):
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\ghq\github.com\pollenjp\dotfiles\win\bootstrap\Install-Bootstrap.ps1 -Upgrade -Private
+  ```
+
+  終了コードは 0 = どれも上げた・上げるものが無い、1 = 上げられなかった・再起動を待つものがある、2 = winget が無い・思わぬ例外。管理者の
+  PowerShell と x64 でない CPU では何も変えない (bootstrap と同じ)。`-Check` と一緒に渡すと `-Check` になる (何も変えない)
+
 ### 版のずれを手で揃える
 
 固定した版を上げた PR が merge された後、入っている Windows では `-Check` が版のずれを ⚠ で出す (runner の `dotfiles check` も、bootstrap の
-手順の行で同じずれを出す)。揃えるのは Rust の runner だが、今の runner は見せるだけで揃える手順はまだ無いので、それまでは手で
-揃える。bootstrap が足した pin があるので、版を名指しした upgrade には `--include-pinned` を付ける (付けないと pin に止められ、終了コード
-`0x8A150068` で落ちる。[winget の pin](#winget-の-pin)):
+手順の行で同じずれを出す)。古い Git for Windows と GitHub CLI は runner が上げる ([古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))。
+runner が上げられないとき (使っているプロセスを閉じられない・UAC の確認を通せない PC) と、Build Tools・rustup は手で揃える。bootstrap が足した
+pin があるので、版を名指しした upgrade には `--include-pinned` を付ける (付けないと pin に止められ、終了コード `0x8A150068` で落ちる。
+[winget の pin](#winget-の-pin)):
 
 ```powershell
 winget upgrade --id Git.Git --exact --version <版> --include-pinned
@@ -404,7 +450,8 @@ winget upgrade --id Rustlang.Rustup --exact --version <版> --include-pinned --c
   「PowerShell 7 の MSIX の限り」の MSI のコマンドの版も) を新しい版にし、
   `Install-Bootstrap.Tests.ps1` を流して PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)。Build Tools はワークロードと
   部品の ID (`Workload.VCTools`・`VC.Tools.x86.x64`・`Windows11SDK.26100`) が残っているか、rustup は `--default-host`・
-  `--default-toolchain none` と自己更新の止めが効くかも見る
+  `--default-toolchain none` と自己更新の止めが効くかも見る。merge の後、入っている Windows の Git・gh は、`dotfiles --self-update apply` で
+  runner が上げる ([古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))
 - 見送るとき: `bootstrap/skipped-versions/<名前>.txt` に「版 理由」を 1 行足して commit する
 
 ### Install-Bootstrap.ps1 を書くときの注意
@@ -870,7 +917,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 
 | order | id | すること | on/off | runner |
 | --- | --- | --- | --- | --- |
-| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る |
+| 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。ただし、固定した版より古い Git for Windows・GitHub CLI は、apply で `-Upgrade` を流して上げる (道具ごとに UAC の確認が出る。使っているプロセスがあれば上げない。SSH の会話では上げない。[古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
@@ -2723,7 +2770,8 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 | 入っているものへの `winget install --version <版>` | 止められる (upgrade の道に移る。install は `--include-pinned` を受け付けない) |
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
-- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
+- 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale と、bootstrap の `-Upgrade` の Git for Windows・GitHub CLI。
+  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
