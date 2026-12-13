@@ -158,6 +158,7 @@ let
     windowsDiscord = "Win の Discord";
     windowsObsStudio = "Win の OBS Studio";
     windowsSlack = "Win の Slack";
+    windowsFirefox = "Win の Firefox";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
     windowsRufus = "Win の Rufus";
@@ -204,6 +205,7 @@ let
     "windowsDiscord"
     "windowsObsStudio"
     "windowsSlack"
+    "windowsFirefox"
     "windowsScreenToGif"
     "windowsVoicemeeter"
     "windowsRufus"
@@ -282,6 +284,8 @@ let
     (winTool "windowsDiscord" "Windows の Discord" { })
     (winTool "windowsObsStudio" "Windows の OBS Studio" { })
     (winTool "windowsSlack" "Windows の Slack" { })
+    # Firefox の日本語版 (winget の Mozilla.Firefox.ja)。machine スコープの nullsoft なので、入れるときに UAC の確認が出る
+    (winTool "windowsFirefox" "Windows の Firefox" { })
     (winTool "windowsScreenToGif" "Windows の ScreenToGif" { })
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
     # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)
