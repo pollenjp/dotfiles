@@ -418,6 +418,210 @@ Test-Case 'pin add は版を渡さなければ pinning、渡せば gating (そ�
 }
 
 # ---------------------------------------------------------------------------
+# 固定した版より古い Git・gh を上げる (-Upgrade)
+# ---------------------------------------------------------------------------
+
+# Compare-BootstrapVersion: 入っている版と固定した版を [version] で比べる。Git の .windows.1 は 3 つの数 (2.56.1)、ほかは 4 つ目に足した
+# 版 (2.56.1.2) なので、2.56.1 は 2.56.1.2 より古い
+Test-Case '版を比べる: 古い・同じ・新しい (Git の .windows.1 の 3 つの数は、同じ線の .windows.2 より古い)' 'older older same newer older newer' {
+    @(
+        (Compare-BootstrapVersion -Installed '2.56.1' -Target '2.56.1.2')
+        (Compare-BootstrapVersion -Installed '2.105.0' -Target '2.106.1')
+        (Compare-BootstrapVersion -Installed '2.56.1.2' -Target '2.56.1.2')
+        (Compare-BootstrapVersion -Installed '2.57.0' -Target '2.56.1.2')
+        (Compare-BootstrapVersion -Installed '2.56.1.2' -Target '2.57.0')
+        (Compare-BootstrapVersion -Installed '2.56.1.2' -Target '2.56.1')
+    ) -join ' '
+}
+Test-Case '版が読めなければ比べない (unknown)' 'unknown unknown unknown' {
+    "$(Compare-BootstrapVersion -Installed $null -Target '2.56.1.2') $(Compare-BootstrapVersion -Installed '2.56.1-rc1' -Target '2.56.1.2') $(Compare-BootstrapVersion -Installed '2.56.1' -Target '')"
+}
+
+# Test-BootstrapUpgradable: -Upgrade が上げるか。Git と gh だけで、入っていて、入っている版が固定した版より古いときだけ (下げない・入れない)
+Test-Case '上げるのは、入っている Git・gh が固定した版より古いときだけ' 'True True False False False False False' {
+    $p = { param([string]$Name, [string]$Target, [bool]$Exists, [string]$Installed) [pscustomobject]@{ Name = $Name; Target = $Target; Exists = $Exists; Installed = $Installed } }
+    @(
+        (Test-BootstrapUpgradable -Package (& $p 'git' '2.56.0.4' $true '2.55.0.5'))
+        (Test-BootstrapUpgradable -Package (& $p 'gh' '2.103.3' $true '2.100.0'))
+        (Test-BootstrapUpgradable -Package (& $p 'git' '2.56.0.4' $true '2.57.0'))
+        (Test-BootstrapUpgradable -Package (& $p 'git' '2.56.0.4' $true '2.56.0.4'))
+        (Test-BootstrapUpgradable -Package (& $p 'git' '2.56.0.4' $false ''))
+        (Test-BootstrapUpgradable -Package (& $p 'gh' '2.103.3' $true ''))
+        (Test-BootstrapUpgradable -Package (& $p 'rustup' '1.29.3' $true '1.28.2'))
+    ) -join ' '
+}
+
+# Get-WingetUpgradeArguments: 固定した版へ上げる winget の引数。bootstrap が足した pin (Pinning) を越える --include-pinned を付け (pin は外さない)、
+# 道具ごとの引数 (Get-BootstrapPackages の UpgradeArgs) を後ろに足す
+Test-Case 'upgrade は版を名指しし、--silent と --include-pinned を付け、道具ごとの引数を後ろに足す' 'upgrade --id Git.Git --exact --source winget --silent --accept-source-agreements --disable-interactivity --version 2.56.1.2 --accept-package-agreements --include-pinned --custom /SKIPIFINUSE=1' {
+    (Get-WingetUpgradeArguments -PackageId 'Git.Git' -Version '2.56.1.2' -Extra @('--custom', '/SKIPIFINUSE=1')) -join ' '
+}
+# Git の installer は /SKIPIFINUSE=1 で、入れ先のファイルを使うプロセスがあれば何も変えずに終わる (昇格した側からも見る)。gh は MSI を名指しする
+# (manifest には zip の portable もある)
+Test-Case '上げるときの引数: Git は /SKIPIFINUSE=1、gh は MSI (wix)。ほかの道具は上げない (空)' 'git=--custom /SKIPIFINUSE=1 gh=--installer-type wix pwsh= vs-buildtools= rustup=' {
+    ($packages | ForEach-Object { "$($_.Name)=$(@($_.UpgradeArgs) -join ' ')" }) -join ' '
+}
+
+# Select-BusyProcesses: 入れ先 (Root) の下の exe から動いているプロセス。パスの読めないプロセスは数えない。大文字小文字は問わず、Root と
+# 名前の前の方が同じだけのディレクトリ (Git の隣の GitHub CLI など) は数えない
+$procs = @(
+    [pscustomobject]@{ Id = 10; ParentId = 1; Name = 'WindowsTerminal'; Path = 'C:\Program Files\WindowsApps\Terminal\WindowsTerminal.exe' }
+    [pscustomobject]@{ Id = 11; ParentId = 10; Name = 'bash'; Path = 'C:\Program Files\Git\bin\bash.exe' }
+    [pscustomobject]@{ Id = 12; ParentId = 11; Name = 'bash'; Path = 'C:\Program Files\Git\usr\bin\bash.exe' }
+    [pscustomobject]@{ Id = 13; ParentId = 12; Name = 'pwsh'; Path = 'C:\Program Files\PowerShell\7\pwsh.exe' }
+    [pscustomobject]@{ Id = 14; ParentId = 13; Name = 'dotfiles-win'; Path = 'C:\Users\u\AppData\Local\dotfiles\runner\dotfiles-win.exe' }
+    [pscustomobject]@{ Id = 15; ParentId = 14; Name = 'pwsh'; Path = 'C:\Program Files\PowerShell\7\pwsh.exe' }
+    [pscustomobject]@{ Id = 20; ParentId = 1; Name = 'git'; Path = 'c:\program files\git\mingw64\bin\git.exe' }
+    [pscustomobject]@{ Id = 21; ParentId = 1; Name = 'gh'; Path = 'C:\Program Files\GitHub CLI\gh.exe' }
+    [pscustomobject]@{ Id = 22; ParentId = 1; Name = 'ssh-agent'; Path = $null }
+    [pscustomobject]@{ Id = 23; ParentId = 1; Name = 'tool'; Path = 'C:\Program Files\Git2\tool.exe' }
+)
+Test-Case '入れ先の下の exe から動いているプロセスを選ぶ (大文字小文字を問わない。パスの読めないもの・隣のディレクトリは数えない)' '11 12 20|21' {
+    "$((@(Select-BusyProcesses -Processes $procs -Root 'C:\Program Files\Git') | ForEach-Object { $_.Id }) -join ' ')|$((@(Select-BusyProcesses -Processes $procs -Root 'C:\Program Files\GitHub CLI\') | ForEach-Object { $_.Id }) -join ' ')"
+}
+Test-Case '入れ先が空なら何も選ばない' '0' { @(Select-BusyProcesses -Processes $procs -Root '').Count }
+
+# Get-ProcessAncestorIds: このプロセスから親を辿った PID (このプロセスは含まない)。親の分からないところ・輪で止まる
+Test-Case 'このプロセスの親を順に辿る (runner・runner を起こした shell・その親)' '14 13 12 11 10 1' { (Get-ProcessAncestorIds -Processes $procs -Id 15) -join ' ' }
+Test-Case '親が輪になっていても止まる (このプロセスに戻ったら終わる)・表に無い PID は親を辿らない' '31|' {
+    $loop = @(
+        [pscustomobject]@{ Id = 30; ParentId = 31; Name = 'a'; Path = $null }
+        [pscustomobject]@{ Id = 31; ParentId = 30; Name = 'b'; Path = $null }
+    )
+    "$((Get-ProcessAncestorIds -Processes $loop -Id 30) -join ' ')|$((Get-ProcessAncestorIds -Processes $loop -Id 99) -join ' ')"
+}
+
+# Format-BusyProcessLines: 使っているプロセスの行。PID・名前・パスを並べ、この script を起こした側 (runner を流す shell が Git Bash など) に印を付け、
+# 閉じてから流し直す ※ と、起こした側が当たっていれば PowerShell の窓で流し直す ※ を足す
+Test-Case '使っているプロセスを並べ、この script を起こした側に印を付け、閉じ方の ※ を出す' (@(
+        '⚠ Git for Windows : 3 個のプロセスが使っている → 上げない'
+        '    11 bash.exe (C:\Program Files\Git\bin\bash.exe) ← この dotfiles を起こした側'
+        '    12 bash.exe (C:\Program Files\Git\usr\bin\bash.exe) ← この dotfiles を起こした側'
+        '    20 git.exe (c:\program files\git\mingw64\bin\git.exe)'
+        '※ Git for Windows のファイルを使っているプロセス (Git Bash・Windows の Claude Code の会話が打つ git・エディタの git など) は入れ替えられない。閉じてから dotfiles apply --steps bootstrap を流し直す'
+        '※ この dotfiles は Git for Windows のプロセス (Git Bash など) の中から流している。PowerShell の窓 (Windows Terminal の PowerShell・herdr-app の端末など) で流し直す'
+    ) -join '|') {
+    $busy = @(Select-BusyProcesses -Processes $procs -Root 'C:\Program Files\Git')
+    @(Format-BusyProcessLines -Title 'Git for Windows' -Processes $busy -AncestorIds @(Get-ProcessAncestorIds -Processes $procs -Id 15)) -join '|'
+}
+Test-Case '起こした側が当たっていなければ、PowerShell の窓の ※ を出さない' (@(
+        '⚠ GitHub CLI : 1 個のプロセスが使っている → 上げない'
+        '    21 gh.exe (C:\Program Files\GitHub CLI\gh.exe)'
+        '※ GitHub CLI のファイルを使っているプロセス (Git Bash・Windows の Claude Code の会話が打つ git・エディタの git など) は入れ替えられない。閉じてから dotfiles apply --steps bootstrap を流し直す'
+    ) -join '|') {
+    $busy = @(Select-BusyProcesses -Processes $procs -Root 'C:\Program Files\GitHub CLI')
+    @(Format-BusyProcessLines -Title 'GitHub CLI' -Processes $busy -AncestorIds @(Get-ProcessAncestorIds -Processes $procs -Id 15)) -join '|'
+}
+
+# Test-PendingRenameUnder: Windows の再起動を待つファイルの入れ替え (PendingFileRenameOperations。元と先の組で、先の頭の ! は上書き) に、
+# 入れ先の下のものがあるか。installer は使われていたファイルを再起動の時に入れ替える (Git は restartreplace、MSI は Restart Manager の外)
+$renames = @('\??\C:\Program Files\Git\usr\bin\msys-2.0.dll.tmp', '!\??\C:\Program Files\Git\usr\bin\msys-2.0.dll', '\??\C:\Windows\Temp\x.tmp', '')
+Test-Case '再起動を待つ入れ替えに、入れ先の下のものがあるか (大文字小文字は問わない。隣のディレクトリは数えない)' 'True True False False False' {
+    @(
+        (Test-PendingRenameUnder -Entries $renames -Root 'C:\Program Files\Git')
+        (Test-PendingRenameUnder -Entries @('!\??\c:\program files\github cli\gh.exe') -Root 'C:\Program Files\GitHub CLI\')
+        (Test-PendingRenameUnder -Entries $renames -Root 'C:\Program Files\GitHub CLI')
+        (Test-PendingRenameUnder -Entries @('\??\C:\Program Files\Git2\x.dll') -Root 'C:\Program Files\Git')
+        (Test-PendingRenameUnder -Entries @() -Root 'C:\Program Files\Git')
+    ) -join ' '
+}
+
+# Get-UpgradeOutcome: 昇格した winget の結果と、上げた後に読み直した版から、道具ごとの結果を決める
+$rebootRequired = -1978334967
+Test-Case '上げた後の結果: 上げた・再起動待ち (winget の 0x8A150109・入れ替えの再起動待ち)' 'upgraded reboot reboot' {
+    @(
+        (Get-UpgradeOutcome -ExitCode 0 -Lines @('Successfully installed') -Installed '2.56.1.2' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode $rebootRequired -Lines @('Restart your PC to finish installation.') -Installed '2.106.1' -Target '2.106.1' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode 0 -Lines @() -Installed '2.56.1.2' -Target '2.56.1.2' -Reboot $true)
+    ) -join ' '
+}
+Test-Case '上げられなかった結果: UAC を断った・出せなかった・昇格した側に winget が無い・版が変わらない・winget が落ちた' 'declined declined no-uac no-winget unchanged failed failed' {
+    @(
+        (Get-UpgradeOutcome -ExitCode 1223 -Lines @('UAC: The operation was canceled by the user.') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode -1978334964 -Lines @() -Installed '2.105.0' -Target '2.106.1' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode -1 -Lines @('UAC: This command cannot be run in a non-interactive session.') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode 2 -Lines @('winget が見つからない (昇格した側のアカウント: it-admin)') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode 0 -Lines @('Successfully installed') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode -1978335226 -Lines @('Installer failed with exit code: 2') -Installed '2.56.1' -Target '2.56.1.2' -Reboot $false)
+        (Get-UpgradeOutcome -ExitCode -1978335189 -Lines @('No applicable update found.') -Installed $null -Target '2.56.1.2' -Reboot $false)
+    ) -join ' '
+}
+
+# Format-UpgradeResultLine: 道具ごとの結果の行 (上げたものは 2 字下げ、ほかは ⚠)
+function New-UpgradeResult {
+    param([string]$Title, [string]$Outcome, [string]$Before, [string]$After, [string]$Target = '2.56.1.2', [int]$ExitCode = 0)
+    [pscustomobject]@{ Title = $Title; Outcome = $Outcome; Before = $Before; After = $After; Target = $Target; ExitCode = $ExitCode }
+}
+Test-Case '道具ごとの結果の行' (@(
+        '  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)'
+        '⚠ Git for Windows : 2.56.1 → 2.56.1.2 (上げたが、Windows を再起動するまで一部のファイルが古いまま)'
+        '⚠ Git for Windows : 2.56.1 のまま (使っているプロセスがあるので上げない)'
+        '⚠ Git for Windows : 2.56.1 のまま (UAC の確認で「はい」を押さなかった)'
+        '⚠ GitHub CLI : 2.105.0 のまま (前の道具の UAC の確認を断ったので、聞かない)'
+        '⚠ Git for Windows : 2.56.1 のまま (UAC の確認を出せなかった)'
+        '⚠ Git for Windows : 2.56.1 のまま (昇格した側のアカウントに winget が無い)'
+        '⚠ Git for Windows : 2.56.1 のまま (winget は終わったが、版が変わらない)'
+        '⚠ Git for Windows : 2.56.1 のまま (winget が失敗した。終了コード 0x8A150006)'
+        '⚠ Git for Windows : 版が読めない (winget が失敗した。終了コード 0x8A15002B)'
+    ) -join '|') {
+    @(
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'upgraded' '2.56.1' '2.56.1.2'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'reboot' '2.56.1' '2.56.1.2'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'busy' '2.56.1' '2.56.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'declined' '2.56.1' '2.56.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'GitHub CLI' 'skipped' '2.105.0' '2.105.0' '2.106.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'no-uac' '2.56.1' '2.56.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'no-winget' '2.56.1' '2.56.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'unchanged' '2.56.1' '2.56.1'))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'failed' '2.56.1' '2.56.1' -ExitCode -1978335226))
+        (Format-UpgradeResultLine -Result (New-UpgradeResult 'Git for Windows' 'failed' '2.56.1' $null -ExitCode -1978335189))
+    ) -join '|'
+}
+
+# Format-UpgradeVerdict・Get-UpgradeExitCode: 締めの行は結果の種類ごとに 1 行 (同じ種類の道具は ・ でつなぐ。断った後に聞かなかった道具は、断った行に
+# 入れる)。終了コードは、どれも上げたときだけ 0
+Test-Case 'どれも上げたら締めの行は出さず、終了コードは 0' '|0' {
+    $r = @((New-UpgradeResult 'Git for Windows' 'upgraded' '2.56.1' '2.56.1.2'), (New-UpgradeResult 'GitHub CLI' 'upgraded' '2.105.0' '2.106.1' '2.106.1'))
+    "$(@(Format-UpgradeVerdict -Results $r) -join '|')|$(Get-UpgradeExitCode -Results $r)"
+}
+Test-Case '上げられなかった種類ごとに締めの行を出し、終了コードは 1' (@(
+        '⚠️ Git for Windows を使っているプロセスがあるので上げなかった → ※ の手順で閉じてから流し直す ⚠️'
+        '⚠️ UAC の確認で「はい」を押さなかったので GitHub CLI・rustup を上げなかった → 流し直して「はい」を押す ⚠️'
+        '⚠️ UAC の確認を出せなかった (SSH の会話など) ので X を上げなかった → デスクトップの PowerShell で流し直す ⚠️'
+        '⚠️ 昇格した側のアカウントに winget が無いので Y を上げなかった → ※ の手順で登録してから流し直す ⚠️'
+        '⚠️ Z が上がっていない (winget は終わったが版が変わらない。Git の installer は、使われているファイルがあると何も変えずに終わる) → 使っているものを閉じてから流し直す ⚠️'
+        '⚠️ W を上げられなかった → 上の winget の出力を見て直してから流し直す ⚠️'
+        '⚠️ V は Windows を再起動すると揃う (使われていたファイルの入れ替えが再起動を待っている) ⚠️'
+        '1'
+    ) -join '|') {
+    $r = @(
+        (New-UpgradeResult 'Git for Windows' 'busy' '2.56.1' '2.56.1')
+        (New-UpgradeResult 'GitHub CLI' 'declined' '2.105.0' '2.105.0')
+        (New-UpgradeResult 'rustup' 'skipped' '1.28.2' '1.28.2')
+        (New-UpgradeResult 'X' 'no-uac' '1' '1')
+        (New-UpgradeResult 'Y' 'no-winget' '1' '1')
+        (New-UpgradeResult 'Z' 'unchanged' '1' '1')
+        (New-UpgradeResult 'W' 'failed' '1' '1')
+        (New-UpgradeResult 'V' 'reboot' '1' '2')
+    )
+    "$(@(Format-UpgradeVerdict -Results $r) -join '|')|$(Get-UpgradeExitCode -Results $r)"
+}
+Test-Case '上げるものが無ければ (結果が空) 締めの行は出さず、終了コードは 0' '|0' { "$(@(Format-UpgradeVerdict -Results @()) -join '|')|$(Get-UpgradeExitCode -Results @())" }
+
+# Get-RunningProcesses・Get-CurrentProcessId・Get-PendingRenameEntries (本物): 落ちずに読めること。Linux の pwsh では Win32_Process も HKLM も無いので、
+# 親は分からず ($null)、再起動を待つ入れ替えは空 (Windows では実機で -Upgrade を打って確かめる)
+Test-Case '動いているプロセスの表に、この PowerShell が Id・名前・パス付きで入る (読めない親は $null)' 'True True True' {
+    $me = @(Get-RunningProcesses | Where-Object { $_.Id -eq (Get-CurrentProcessId) })
+    "$($me.Count -eq 1) $([bool]$me[0].Path) $([bool]$me[0].Name)"
+}
+Test-Case '再起動を待つ入れ替えが読めなければ空 (落ちない)' '0' { @(Get-PendingRenameEntries).Count }
+
+# Get-BootstrapMode: -Upgrade は -Check と一緒なら -Check (何も変えない)
+Test-Case '-Upgrade だけなら上げる流れ、-Check と一緒なら確かめるだけ、どちらも無ければ揃える流れ' 'upgrade check install check' {
+    "$(Get-BootstrapMode -Upgrade $true -Check $false) $(Get-BootstrapMode -Upgrade $true -Check $true) $(Get-BootstrapMode -Upgrade $false -Check $false) $(Get-BootstrapMode -Upgrade $false -Check $true)"
+}
+
+# ---------------------------------------------------------------------------
 # clone
 # ---------------------------------------------------------------------------
 
@@ -649,7 +853,16 @@ Test-Case 'SAC の無い Windows は直すことが無い' '' { Get-Kinds (New-S
 Test-Case '管理者の PowerShell は止める理由' '管理者の権限=blocker' { Get-Kinds (New-State @{ Elevated = $true }) }
 Test-Case 'ARM64 は今は対象外 (Rust は x64 の MSVC の host だけ)' 'CPU=blocker' { Get-Kinds (New-State @{ Arch = 'ARM64' }) }
 Test-Case '知らない CPU は止める理由' 'CPU=blocker' { Get-Kinds (New-State @{ Arch = 'x86' }) }
-Test-Case '版のずれは bootstrap では直らない差' 'Git for Windows=manual' { Get-Kinds (New-State -Git @{ Installed = '2.55.0.5' }) }
+# 固定した版より古い Git・gh は -Upgrade で上げるもの (runner の dotfiles apply の手順 bootstrap が流す)。新しい版 (下げない) と、Build Tools・rustup の
+# 版のずれは bootstrap では直らない差
+Test-Case '古い Git・gh は -Upgrade で上げるもの' 'Git for Windows=upgrade GitHub CLI=upgrade|1' {
+    $s = New-State -Git @{ Installed = '2.55.0.5' } -Gh @{ Installed = '2.100.0' }
+    "$(Get-Kinds $s)|$(Get-BootstrapExitCode -Rows @(Get-BootstrapRows -State $s))"
+}
+Test-Case '新しい Git・gh (下げない) と、Build Tools・rustup の版のずれは bootstrap では直らない差' 'Git for Windows=manual GitHub CLI=manual Visual Studio Build Tools 2022=manual rustup=manual' {
+    Get-Kinds (New-State -Git @{ Installed = '2.57.0' } -Gh @{ Installed = '2.104.0' } -Vs @{ Installed = '17.14.40' } -Rustup @{ Installed = '1.28.2' })
+}
+Test-Case '既定の形 (gh を入れない形) で古い Git も -Upgrade で上げるもの' 'Git for Windows=upgrade' { Get-Kinds (New-PublicState -Git @{ Installed = '2.55.0.5' }) }
 Test-Case '版が読めなければ bootstrap では直らない差' 'GitHub CLI=manual' { Get-Kinds (New-State -Gh @{ Installed = $null }) }
 Test-Case 'pin が無ければ足りない' 'GitHub CLI の pin=fix' { Get-Kinds (New-State -Gh @{ Pinned = $false }) }
 Test-Case 'Build Tools の部品が足りなければ足りない' 'Build Tools の部品=fix' { Get-Kinds (New-State -Vs @{ MissingComponents = @('Microsoft.VisualStudio.Component.Windows11SDK.26100'); InstallPath = 'C:\BT' }) }
@@ -704,8 +917,14 @@ Test-Case '管理者でない PC で MSI が古ければ、外してから流し
 Test-Case '管理者でない PC で MSI があれば、行は版と入れ方だけ' '  PowerShell 7 : 7.6.10 (MSI)' {
     @(Get-Lines (New-State $userAdmin -Pwsh @{ Kind = 'msi'; Path = $msiPwsh; NonMsix = $true }) | Where-Object { $_ -like '*PowerShell 7 :*' })[0]
 }
-Test-Case '版のずれは ※ で上げ方と下げ方を出す' '⚠ Git for Windows : 2.55.0.5 (固定した版は 2.56.0.4)|※ Git for Windows を固定した版に揃えるのは bootstrap ではしない。上げるなら winget upgrade --id Git.Git --exact --version 2.56.0.4 --include-pinned、下げるなら winget uninstall --id Git.Git の後に流し直す' {
+Test-Case '古い Git は -Upgrade (dotfiles apply の手順 bootstrap) で上げると出し、※ で手で上げる打ち方も出す' '⚠ Git for Windows : 2.55.0.5 (固定した版は 2.56.0.4) → 上げる (-Upgrade。dotfiles apply の手順 bootstrap が流す)|※ Git for Windows を固定した版に上げるのは -Upgrade (dotfiles apply の手順 bootstrap が流す。UAC の確認が出る。Git for Windows を使っているプロセスがあれば上げない)。手で上げるなら winget upgrade --id Git.Git --exact --version 2.56.0.4 --include-pinned' {
     $l = Get-Lines (New-State -Git @{ Installed = '2.55.0.5' }); "$(@($l | Where-Object { $_ -like '*Git for Windows :*' })[0])|$(@($l | Where-Object { $_ -like '※*' })[0])"
+}
+Test-Case '新しい版は下げないと ※ で出し、下げる手を添える' '⚠ GitHub CLI : 2.104.0 (固定した版は 2.103.3)|※ GitHub CLI は固定した版より新しい。bootstrap も runner も下げない。下げるなら winget uninstall --id GitHub.cli の後に流し直す (固定した版で入れ直す)' {
+    $l = Get-Lines (New-State -Gh @{ Installed = '2.104.0' }); "$(@($l | Where-Object { $_ -like '*GitHub CLI :*' })[0])|$(@($l | Where-Object { $_ -like '※*' })[0])"
+}
+Test-Case 'Build Tools・rustup の古い版は今までどおり、bootstrap ではしないと出し、上げ方と下げ方を ※ で出す' '⚠ Visual Studio Build Tools 2022 : 17.14.40 (固定した版は 17.14.44)|※ Visual Studio Build Tools 2022 を固定した版に揃えるのは bootstrap ではしない。上げるなら winget upgrade --id Microsoft.VisualStudio.2022.BuildTools --exact --version 17.14.44 --include-pinned、下げるなら winget uninstall --id Microsoft.VisualStudio.2022.BuildTools の後に流し直す' {
+    $l = Get-Lines (New-State -Vs @{ Installed = '17.14.40' }); "$(@($l | Where-Object { $_ -like '*Build Tools 2022 :*' })[0])|$(@($l | Where-Object { $_ -like '※*' })[0])"
 }
 Test-Case 'rustup の上げ方には MSVC の host と toolchain を入れない引数を添える' '※ rustup を固定した版に揃えるのは bootstrap ではしない。上げるなら winget upgrade --id Rustlang.Rustup --exact --version 1.29.3 --include-pinned --custom "--default-host x86_64-pc-windows-msvc --default-toolchain none"、下げるなら winget uninstall --id Rustlang.Rustup の後に流し直す' {
     @(Get-Lines (New-State -Rustup @{ Installed = '1.28.2' }) | Where-Object { $_ -like '※*' })[0]
@@ -760,7 +979,12 @@ Test-Case '入っていないものと host のずれが混ざれば、2 つの�
     "$(Get-Verdict $s)|$(Get-BootstrapExitCode -Rows @(Get-BootstrapRows -State $s))"
 }
 Test-Case '止める理由があれば、何も変えていないことと、直してから流し直すことだけを出す' '⚠️ 止める理由があるので何も変えていない → ⚠ の行と ※ の手順で直してから流し直す ⚠️' { Get-Verdict (New-State @{ Elevated = $true } -Gh @{ Pinned = $false }) }
-Test-Case '版のずれだけなら、※ の手順で直すと出す' '⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️' { Get-Verdict (New-State -Git @{ Installed = '2.55.0.5' }) }
+Test-Case '古い Git・gh だけなら、-Upgrade で上げると出す' '⚠️ 固定した版より古いものがある → -Upgrade で上げる (dotfiles apply の手順 bootstrap が流す。UAC の確認が出る) ⚠️' { Get-Verdict (New-State -Git @{ Installed = '2.55.0.5' } -Gh @{ Installed = '2.100.0' }) }
+Test-Case '新しい版のずれだけなら、※ の手順で直すと出す' '⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️' { Get-Verdict (New-State -Git @{ Installed = '2.57.0' }) }
+Test-Case '古い Git とほかの差が混ざれば、種類ごとの行を並べる (上げる行は、足りないものを直す行と直らない差の行の間)' '⚠️ 足りないもの・ずれているものがある → 引数なしで流すと直す ⚠️|⚠️ 固定した版より古いものがある → -Upgrade で上げる (dotfiles apply の手順 bootstrap が流す。UAC の確認が出る) ⚠️|⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️' {
+    Get-Verdict (New-State -Git @{ Installed = '2.55.0.5' } -Gh @{ Pinned = $false } -Rustup @{ Installed = '1.28.2' })
+}
+Test-Case '止める理由があれば、古い Git があっても上げる行を出さない' '⚠️ 止める理由があるので何も変えていない → ⚠ の行と ※ の手順で直してから流し直す ⚠️' { Get-Verdict (New-State @{ Elevated = $true } -Git @{ Installed = '2.55.0.5' }) }
 
 # Format-BootstrapNextSteps: 揃え終えたときに出す、次に打つコマンド (clone の dotfiles.ps1 を読み込んで dotfiles apply) とホストの値の行。
 # 既定の形 (と -Rust) は、初めての dotfiles apply が runner の exe を GitHub の Release から落とすことも添える
@@ -998,6 +1222,7 @@ function Get-BootstrapSac { $script:Sac }
 function Get-BootstrapPaths {
     [pscustomobject]@{
         Git = 'C:\Program Files\Git\cmd\git.exe'; Gh = 'C:\Program Files\GitHub CLI\gh.exe'; Pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe'
+        GitRoot = 'C:\Program Files\Git'; GhRoot = 'C:\Program Files\GitHub CLI'
         PwshAlias = $aliasPwsh
         Rustup = 'C:\Users\u\.cargo\bin\rustup.exe'; RustupSettings = 'C:\Users\u\.rustup\settings.toml'; VsWhere = 'C:\vswhere.exe'
         VsSetup = 'C:\setup.exe'; GhqRoot = 'C:\Users\u\ghq'; HostFile = $HostFilePath
@@ -1367,6 +1592,135 @@ Test-Case '-Check と、揃いきらずに 1 で終えたときは、次に打�
     $s = New-State -Git $fresh -Dotfiles $freshRepo
     $failed = Invoke-Flow -States @($s, $s) -Fail @{ 'install Git.Git' = 1 }
     "$($check.Text -like '*次に打つ*') $($failed.Text -like '*次に打つ*')"
+}
+
+# ---------------------------------------------------------------------------
+# 流れ (-Upgrade。固定した版より古い Git・gh を、昇格した winget で上げる)
+# ---------------------------------------------------------------------------
+
+# 道具の状態は名前ごとに渡した順に返し、最後の 1 つは何度でも返す (上げる前と、上げた後に読み直したもの)
+function Get-PackageState {
+    param($Package, $Paths)
+    $script:Calls.Add("read $($Package.Name)")
+    $q = $script:PackageStates[$Package.Name]
+    if ($q.Count -gt 1) { return $q.Dequeue() }
+    $q.Peek()
+}
+function Get-RunningProcesses { $script:Processes }
+function Get-PendingRenameEntries { $script:Renames }
+function Get-CurrentProcessId { $script:CurrentId }
+function Test-Elevated { $script:IsElevated }
+function Get-OsArchitecture { $script:Arch }
+# 昇格した winget は「elevated <verb> <Id>」。結果は ElevatedResults の Id ごとの Code と Lines (無ければ 0 で入った)
+function Invoke-ElevatedWinget {
+    param([string[]]$Arguments)
+    $id = $Arguments[[array]::IndexOf($Arguments, '--id') + 1]
+    $script:Calls.Add("elevated $($Arguments[0]) $id")
+    $script:UpgradeArgs[$id] = $Arguments -join ' '
+    if (-not $script:ElevatedResults.ContainsKey($id)) { return [pscustomobject]@{ ExitCode = 0; Lines = @('Successfully installed') } }
+    $r = $script:ElevatedResults[$id]
+    [pscustomobject]@{ ExitCode = $r.Code; Lines = @($r.Lines) }
+}
+
+# -Upgrade の流れを流す。States は道具の名前ごとの状態の並び (上げる前・上げた後)。-Private が既定 (gh も上げる形)
+function Invoke-UpgradeFlow {
+    param([hashtable]$States, [hashtable]$Elevated = @{}, [object[]]$Processes = @(), [string[]]$Renames = @(), [int]$CurrentId = 15,
+        [bool]$Gh = $false, [bool]$Public = $false, [bool]$Winget = $true, [bool]$IsElevated = $false, [string]$Arch = 'AMD64')
+    $script:Calls = [System.Collections.Generic.List[string]]::new()
+    $script:PackageStates = @{}
+    foreach ($k in $States.Keys) {
+        $q = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($s in @($States[$k])) { $q.Enqueue($s) }
+        $script:PackageStates[$k] = $q
+    }
+    $script:ElevatedResults = $Elevated
+    $script:Processes = $Processes
+    $script:Renames = $Renames
+    $script:CurrentId = $CurrentId
+    $script:HaveWinget = $Winget
+    $script:IsElevated = $IsElevated
+    $script:Arch = $Arch
+    $script:Fail = @{}
+    $script:FailLines = @{}
+    $script:UpgradeArgs = @{}
+    $out = @(Invoke-UpgradeBootstrap -GitVersion '2.56.1.2' -GhVersion '2.106.1' -PwshVersion '7.6.10.0' -VsBuildToolsVersion '17.14.44' -RustupVersion '1.29.3' -Gh:$Gh -Private:(-not $Public) 6>&1)
+    [pscustomobject]@{
+        Calls = ($script:Calls -join ' | ')
+        # 昇格した winget と pin の書き込みだけ (読むものは除く)
+        Acts  = (@($script:Calls | Where-Object { ($_ -like 'elevated *') -or ($_ -like 'pin-add *') -or ($_ -like 'pin-remove *') }) -join ' | ')
+        Text  = (@($out | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
+        Code  = @($out | Where-Object { $_ -is [int] })[-1]
+        Args  = $script:UpgradeArgs
+    }
+}
+function New-GitPackage { param([hashtable]$Change = @{}) New-Package 'git' 'Git for Windows' 'Git.Git' '2.56.1.2' $Change }
+function New-GhPackage { param([hashtable]$Change = @{}) New-Package 'gh' 'GitHub CLI' 'GitHub.cli' '2.106.1' $Change }
+$oldGit = New-GitPackage @{ Installed = '2.56.1' }
+$oldGh = New-GhPackage @{ Installed = '2.105.0' }
+$bothOld = @{ git = @($oldGit, (New-GitPackage)); gh = @($oldGh, (New-GhPackage)) }
+# runner (14) を、Git Bash (11・12) の中の PowerShell (13) から流した形。Git の下の git.exe (20) も動いている。gh (21) は動いていない
+$bashProcs = @($procs | Where-Object { $_.Id -ne 21 })
+
+Test-Case '-Private で Git と gh が古ければ、道具ごとに昇格した winget で上げ、どれも上げたら 0' '0|elevated upgrade Git.Git | elevated upgrade GitHub.cli|True True False' {
+    $r = Invoke-UpgradeFlow -States $bothOld
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('  Git for Windows : 2.56.1 → 2.56.1.2 (上げた)')) $($r.Text.Contains('  GitHub CLI : 2.105.0 → 2.106.1 (上げた)')) $($r.Text.Contains('⚠️'))"
+}
+Test-Case '上げる前に、道具ごとに UAC の確認が出ることを出す' '2' {
+    $r = Invoke-UpgradeFlow -States $bothOld
+    ([regex]::Matches($r.Text, 'Windows のデスクトップに UAC の確認が出る')).Count
+}
+# pin は外さず、--include-pinned で越える。Git は /SKIPIFINUSE=1 (使われているファイルがあれば installer が何も変えずに終わる)、gh は MSI を名指しする
+Test-Case 'upgrade の引数: --include-pinned と --silent を付け、Git は /SKIPIFINUSE=1、gh は MSI。pin は外さない' 'upgrade --id Git.Git --exact --source winget --silent --accept-source-agreements --disable-interactivity --version 2.56.1.2 --accept-package-agreements --include-pinned --custom /SKIPIFINUSE=1|upgrade --id GitHub.cli --exact --source winget --silent --accept-source-agreements --disable-interactivity --version 2.106.1 --accept-package-agreements --include-pinned --installer-type wix|False' {
+    $r = Invoke-UpgradeFlow -States $bothOld
+    "$($r.Args['Git.Git'])|$($r.Args['GitHub.cli'])|$($r.Calls -like '*pin-remove*')"
+}
+Test-Case '既定の形 (gh を入れない形) は Git だけを上げ、gh は読まない' '0|elevated upgrade Git.Git|False' {
+    $r = Invoke-UpgradeFlow -Public $true -States $bothOld
+    "$($r.Code)|$($r.Acts)|$($r.Calls -like '*read gh*')"
+}
+Test-Case '-Gh は gh も上げる' 'elevated upgrade Git.Git | elevated upgrade GitHub.cli' { (Invoke-UpgradeFlow -Public $true -Gh $true -States $bothOld).Acts }
+Test-Case '古いものが無ければ何もせず 0 (揃っている・新しい (下げない)・入っていない (入れない)・版が読めない)' '0||True|True True True True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @((New-GitPackage @{ Installed = '2.57.0' })); gh = @((New-GhPackage @{ Exists = $false; Installed = $null })) }
+    $same = Invoke-UpgradeFlow -States @{ git = @((New-GitPackage)); gh = @((New-GhPackage @{ Installed = $null })) }
+    "$($r.Code)|$($r.Acts)$($same.Acts)|$($r.Text.Contains('上げるものは無い'))|$($r.Text.Contains('  Git for Windows : 2.57.0 (固定した版 2.56.1.2 より新しい。下げない)')) $($r.Text.Contains('  GitHub CLI : 入っていない (-Upgrade は入れない。入れるのは引数なしの bootstrap)')) $($same.Text.Contains('  Git for Windows : 2.56.1.2 (固定した版と同じ)')) $($same.Text.Contains('  GitHub CLI : 版が読めない (比べられないので上げない)'))"
+}
+Test-Case 'Git を使っているプロセス (この dotfiles を起こした Git Bash) があれば Git は上げず、gh は上げて 1' '1|elevated upgrade GitHub.cli|True True True True True' {
+    $r = Invoke-UpgradeFlow -States $bothOld -Processes $bashProcs -CurrentId 15
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠ Git for Windows : 3 個のプロセスが使っている → 上げない')) $($r.Text.Contains('    12 bash.exe (C:\Program Files\Git\usr\bin\bash.exe) ← この dotfiles を起こした側')) $($r.Text.Contains('※ この dotfiles は Git for Windows のプロセス (Git Bash など) の中から流している。PowerShell の窓')) $($r.Text.Contains('⚠ Git for Windows : 2.56.1 のまま (使っているプロセスがあるので上げない)')) $($r.Text.Contains('⚠️ Git for Windows を使っているプロセスがあるので上げなかった → ※ の手順で閉じてから流し直す ⚠️'))"
+}
+Test-Case 'UAC の確認を断ったら (1223)、残りの道具では聞かずに 1' '1|elevated upgrade Git.Git|True True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh) } -Elevated @{ 'Git.Git' = @{ Code = 1223; Lines = @('UAC: The operation was canceled by the user.') } }
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠ GitHub CLI : 2.105.0 のまま (前の道具の UAC の確認を断ったので、聞かない)')) $($r.Text.Contains('⚠️ UAC の確認で「はい」を押さなかったので Git for Windows・GitHub CLI を上げなかった → 流し直して「はい」を押す ⚠️'))"
+}
+Test-Case 'UAC の確認を出せなければ (SSH の会話など)、残りの道具でも試さずに 1' '1|elevated upgrade Git.Git|True True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh) } -Elevated @{ 'Git.Git' = @{ Code = -1; Lines = @('UAC: This command cannot be run in a non-interactive session.') } }
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠ GitHub CLI : 2.105.0 のまま (UAC の確認を出せなかった)')) $($r.Text.Contains('⚠️ UAC の確認を出せなかった (SSH の会話など) ので Git for Windows・GitHub CLI を上げなかった → デスクトップの PowerShell で流し直す ⚠️'))"
+}
+Test-Case '昇格した側のアカウントに winget が無ければ、登録の手を出し、残りの道具でも試さずに 1' '1|elevated upgrade Git.Git|True True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh) } -Elevated @{ 'Git.Git' = @{ Code = 2; Lines = @('winget が見つからない (昇格した側のアカウント: it-admin)') } }
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe')) $($r.Text.Contains('⚠️ 昇格した側のアカウントに winget が無いので Git for Windows・GitHub CLI を上げなかった → ※ の手順で登録してから流し直す ⚠️'))"
+}
+Test-Case 'winget が 0 で終わっても版が変わらなければ (installer が使われているファイルを見て止めた)、上がっていないと出して 1' '1|True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @((New-GhPackage)) }
+    "$($r.Code)|$($r.Text.Contains('⚠️ Git for Windows が上がっていない (winget は終わったが版が変わらない。Git の installer は、使われているファイルがあると何も変えずに終わる) → 使っているものを閉じてから流し直す ⚠️'))"
+}
+Test-Case 'winget が落ちたら、上げられなかったと出して 1 (ほかの道具は続ける)' '1|elevated upgrade Git.Git | elevated upgrade GitHub.cli|True True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit); gh = @($oldGh, (New-GhPackage)) } -Elevated @{ 'Git.Git' = @{ Code = -1978335226; Lines = @('Installer failed with exit code: 2') } }
+    "$($r.Code)|$($r.Acts)|$($r.Text.Contains('⚠ Git for Windows : 2.56.1 のまま (winget が失敗した。終了コード 0x8A150006)')) $($r.Text.Contains('⚠️ Git for Windows を上げられなかった → 上の winget の出力を見て直してから流し直す ⚠️'))"
+}
+Test-Case '入れ替えが再起動を待っていれば (入れ先の下の PendingFileRenameOperations・winget の 0x8A150109)、再起動すると揃うと出して 1' '1|1|True' {
+    $r = Invoke-UpgradeFlow -States @{ git = @($oldGit, (New-GitPackage)); gh = @((New-GhPackage)) } -Renames @('\??\C:\Program Files\Git\usr\bin\msys-2.0.dll.tmp', '!\??\C:\Program Files\Git\usr\bin\msys-2.0.dll')
+    $code = Invoke-UpgradeFlow -States @{ git = @((New-GitPackage)); gh = @($oldGh, (New-GhPackage)) } -Elevated @{ 'GitHub.cli' = @{ Code = $rebootRequired; Lines = @('Restart your PC to finish installation.') } }
+    "$($r.Code)|$($code.Code)|$($code.Text.Contains('⚠️ GitHub CLI は Windows を再起動すると揃う (使われていたファイルの入れ替えが再起動を待っている) ⚠️'))"
+}
+Test-Case '上げた後に pin が無ければ足し直す (pin は付いたまま残す)' 'elevated upgrade Git.Git | pin-add Git.Git' {
+    (Invoke-UpgradeFlow -States @{ git = @($oldGit, (New-GitPackage @{ Pinned = $false })); gh = @((New-GhPackage)) }).Acts
+}
+Test-Case '管理者の PowerShell・x64 でない CPU では何も変えずに 1、winget が無ければ 2' '1||1||2|' {
+    $elevated = Invoke-UpgradeFlow -States $bothOld -IsElevated $true
+    $arm = Invoke-UpgradeFlow -States $bothOld -Arch 'ARM64'
+    $none = Invoke-UpgradeFlow -States $bothOld -Winget $false
+    "$($elevated.Code)|$($elevated.Calls)|$($arm.Code)|$($arm.Calls)|$($none.Code)|$($none.Calls)"
 }
 
 if ($script:Failures -gt 0) {
