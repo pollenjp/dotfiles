@@ -148,8 +148,9 @@ hc exec --on <machine> -i -- bash -l -s -- log <時刻> < "@SKILL_DIR@/scripts/t
   - gh のログインが切れている (`HTTP 401`・`gh の資格情報では取れず` が出る、そのマシンで `gh auth status` が 401) なら、そのマシンで
     人が `gh auth refresh -h github.com` を打つよう案内する (hc の接続先なら `hc run --on <machine>` の端末か SSH で。ブラウザでの
     認可が要るので、エージェントは代わりに打たない)
-- `<…>/flake.nix は前の雛形から作られています` (ローカル flake が前の雛形): そのマシンで skill `pjp-dotfiles-local-flake-migrate`
-  (値を引き継いで今の雛形へ移す) を流すよう案内する
+- `<…>/flake.nix は前の雛形から作られています` (ローカル flake が前の雛形)・`ローカル flake が dotfiles-private の nix/ を読んでいません`:
+  そのマシンで `references/local-flake-migrate.md` (この skill の隣。値を引き継いで今の雛形へ移す。書き換える前に差分を見せて確認を取る)
+  の手順を流すよう案内する。適用の流れの中では移さない (確認の要る手順なので、表に載せて止める)
 - `手順 5: ~/.config/mise/config.toml の [tools] に、setup が書かない名前が残っている` と、次の行の名前: そのマシンで手で消すよう
   案内する (残っていると mise の shim が PATH の先頭に居座り、Nix 側にもある道具で Nix 側が使われない)
 - plugin:

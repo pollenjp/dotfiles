@@ -9,7 +9,7 @@ description: この PC (Linux / macOS / WSL) の home-manager のホストを、
   docs/hosts/ の md と図の HTML 版。win/hosts/ の Windows のホストの分も) を出し直すとき、登録の PR が merge されて ~/dotfiles/flake.nix を
   仕上げるとき、新しい PC を登録するときに読む。machine (PC・VM・WSL) を足す・外す・作り直すときは、ここと一緒に
   pjp-machine-add-remove (一緒に直すものの表) をなぞる。
-  ローカル flake を今の雛形へ移すだけの話は pjp-dotfiles-local-flake-migrate の側。
+  ローカル flake を今の雛形へ移すだけの話は skill pjp-dotfiles-apply-all の references/local-flake-migrate.md の側。
   Windows のホストの値 (win/hosts/*.toml) を手元の host.toml から移す・直すのは pjp-dotfiles-register-win-host の側。
 metadata:
   pjp-pack: machine
@@ -229,7 +229,7 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
 | 0 (「同じ (shared/ の値だけ違う)」) | shared/ を外すと同じ。ホストのファイルは元のホストの値を全部写せている | 次へ。元のホストが型・`tmp` なら、出力の「shared/ が足す値」は登録でこの PC に増える値なので、確認と PR の本文に書く。下書きには足さない |
 | 1 | 違う (shared/ があれば、shared/ を外しても違う) | 出力の `config.dotfiles の違い` (shared/ があれば「旧い → shared/ を外した新しい形」。shared/ の値は別に出る) を読む。下書きの誤りなら直して比べ直す。ユーザーが値を変えると決めた違い (型を元にして値を足した、など) なら、PR の本文にそう書く |
 | 2 | 使い方の誤り・登録のファイルが無い | 出力のとおり直す |
-| 3 | 旧い形が評価できない | 今の local が今の本体と合わない (option の削除など)。pjp-dotfiles-local-flake-migrate の「旧い flake が評価できないとき」。「shared/ (…) を外して評価した」と出ていれば、元の登録したホストのファイルが shared/ に頼っている (shared/ の module が宣言した option を使う、など) |
+| 3 | 旧い形が評価できない | 今の local が今の本体と合わない (option の削除など)。`pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` の「旧い flake が評価できないとき」。「shared/ (…) を外して評価した」と出ていれば、元の登録したホストのファイルが shared/ に頼っている (shared/ の module が宣言した option を使う、など) |
 | 4 | 登録したホスト (shared/ を足した形) が評価できない | ファイルの誤り (構文・option の名前)、または list でない option を shared/ とホストのファイルの両方に書いた (片方を `lib.mkDefault` にするか、ホストのファイルから外す)。直して比べ直す |
 
 「中身が同じ」は今の世代との一致では決めない (本体を進めると、skill を 1 つ足しただけでも世代が変わる)。出力の「参考: 今の世代 …」は参考。
@@ -263,16 +263,16 @@ dotfiles 本体が ADR 026 の版 (`nix/scripts/private-host.sh` と `lib.privat
      で作り直す (今の雛形で clone の `nix/` を読む。`initial` も外れる。退避は取らないので、`diff` で値が無いこと (`initial` なら、その
      塊だけが違うこと。WSL の PC で描いた雛形の tmp の例 (コメント) の `windowsUserName` の名前は値ではない) を見せて確認を取ってから。
      nixos-config の README の入れ直しの手順と同じ)。作り直したら 7 へ
-   - **値を書き足したあと** (前の雛形の `local` に値がある・`tmp` を足した): pjp-dotfiles-local-flake-migrate の手順 (prepare → 衝突 →
+   - **値を書き足したあと** (前の雛形の `local` に値がある・`tmp` を足した): `pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` の手順 (prepare → 衝突 →
      compare)。prepare が dotfiles-private の入力を足す (指し直す)。この時点の compare で、登録簿のホストが全部「同じ」で、この PC の
      ホストが「dotfiles-private のホスト (…この PC のホスト)」と出ることを見る (移すこと自体は値を落としていない。前の雛形から今の雛形へ
-     移すときに `local` の値が型のホストから外れる分は「違う」と出る。pjp-dotfiles-local-flake-migrate の「段階 3 の雛形へ移すとき」)。
+     移すときに `local` の値が型のホストから外れる分は「違う」と出る。`pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` の「段階 3 の雛形へ移すとき」)。
      prepare が「移すものはありません」と出したら (ローカル flake が既に今の雛形で clone の `nix/` を読んでいる)、`prepare --always` で
      作業場所を作る (new/flake.nix は今のファイルと同じ)。その compare では、この PC のホストは両側にあるので「同じ」と出る
 4. `<作業場所>/new/flake.nix` で、登録したファイルへ移した値をローカル flake から外す。前の雛形なら `local` を雛形の既定に戻し (例:
    `devTracker.enable = false`・`notion.profile = null`・port の行はコメントに戻す)、今の雛形なら足していた `tmp` を消す (**残すと `tmp` が
    登録したホストより先に選ばれる**)。**既定と同じ値を明示した行 (`gitViaGh.enable = true` など) も外す** (登録したファイルに残っている。
-   pjp-dotfiles-local-flake-migrate の「既定と同じ値をあえて書いた行は消さない」は、移すだけのときの決まり)。手で足したホストも module も
+   `pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` の「既定と同じ値をあえて書いた行は消さない」は、移すだけのときの決まり)。手で足したホストも module も
    無ければ、外したあとの `new/flake.nix` は `<作業場所>/template.nix` と同じになる (`diff` で確かめられる)
 5. もう一度 compare: 1 になり、違いは外した値の分 (登録簿のホスト) と、この PC のホストが足されることだけ、を確かめる。apply の前に
    `DOTFILES_LOCAL_DIR=<作業場所>/new bash <本体>/nix/scripts/setup.sh --which-host` が `<名前><TAB>private` を出すことも見る
@@ -331,7 +331,7 @@ setup の警告のまとめに「dotfiles-private のこの PC のホストの�
 
 ## 確認の形 (merge のあと)
 
-pjp-dotfiles-local-flake-migrate の「確認の形」に、次を足す。
+`pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` の「確認の形」に、次を足す。
 
 - `--host` なしで当たるホストの中身は変わらない (手順 6-2 の compare が 0)。「同じ (shared/ の値だけ違う)」だったなら、shared/ が足す値の
   分だけ変わる (その値を並べる)。apply が「値が変わるので反映は setup --update」と出すのは登録簿のホストの話で、`setup --update` は lock を
@@ -374,7 +374,7 @@ pjp-dotfiles-local-flake-migrate の「確認の形」に、次を足す。
 - dotfiles の `nix/README.md`「dotfiles-private に登録したホスト」「設定グループ」「新規マシンの手順」・`nix/groups.md`・ADR 026・ADR 027・
   ADR 030 (`nix/shared/`)・ADR 031 (登録の compare と draft の shared/ の扱い)・ADR 057 (設定グループとホストの要約)・ADR 109 (グループを道具の集合に)・
   ADR 093 (要約を `docs/hosts/` の図の HTML にする)
-- pjp-dotfiles-local-flake-migrate — 手順 6 の、ローカル flake を今の雛形へ移す側
+- `pjp-dotfiles-apply-all` の `references/local-flake-migrate.md` — 手順 6 の、ローカル flake を今の雛形へ移す側 (skill は明示呼び出し専用なので、ファイルを読む)
 - pjp-hc-child — dotfiles-private の worktree を作る・子に任せる
 - pjp-dev-tracker — PR とチケットを結ぶ
 - pjp-machine-add-remove (claude-skills) — machine を足す・外す・作り直すときに一緒に直すものの表 (この skill はその 1 行)

@@ -21,6 +21,10 @@ metadata:
 1 台ぶんの手順 (OS の判定・適用・待つ・ログを拾う・状態と備考を決める) は `references/run-one.md` にある。この skill は対象を並べ、
 台ごとにその手順を並列に回し、表にまとめる。
 
+適用の後にローカル flake (`~/dotfiles/flake.nix`) が古い雛形のままだと分かったとき (setup が「前の雛形から作られています」と出す・
+switch が「option が無い」で落ちる) に、値を引き継いで今の雛形へ移す手順と判断は `references/local-flake-migrate.md`。setup の知らせも
+このファイルのパスを指す。
+
 ## 手順
 
 ### 1. 対象を並べる

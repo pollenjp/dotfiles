@@ -24,7 +24,7 @@
 #     同じ (fixture を mkForce なしで評価できることは local-flake-tmp-state が見る)
 #   - 既にあり、印が今の雛形と同じなら「既にあります」で、雛形の版の警告は出さない (中身は変えない)
 #   - 印が前の版・印の行が無いなら、「flake.nix は前の雛形から作られています」と、移し方
-#     (local-flake-migrate.sh prepare と pjp-dotfiles-local-flake-migrate skill) と、--force で値が消えることを
+#     (local-flake-migrate.sh prepare と、skill pjp-dotfiles-apply-all の references/local-flake-migrate.md のパス) と、--force で値が消えることを
 #     警告する。ファイルは変えない。DOTFILES_SETUP_WARNINGS があれば同じ行をそこにも足す
 #   - --force で作り直すと、印が今の値になる
 #   - hostsWith・notion.profile の語が無い flake.nix (今の雛形は持たない) に、それの警告 (古い雛形のまま・
@@ -358,7 +358,7 @@ cp -p "${c}/local/flake.nix" "${c}/before.nix"
 : >"${c}/warnings"
 DOTFILES_SETUP_WARNINGS="${c}/warnings" run "${c}"
 if [[ $(rc "${c}") == 0 ]] && grep -qF "!! flake.nix は前の雛形から作られています (雛形の版 0badf00d → ${want_id})。" "${c}/err" \
-  && grep -qF "local-flake-migrate.sh prepare" "${c}/err" && grep -q 'pjp-dotfiles-local-flake-migrate' "${c}/err" \
+  && grep -qF "local-flake-migrate.sh prepare" "${c}/err" && grep -qF 'pjp-dotfiles-apply-all/references/local-flake-migrate.md' "${c}/err" \
   && grep -q -- '--force' "${c}/err" && cmp -s "${c}/before.nix" "${c}/local/flake.nix" \
   && grep -qF 'flake.nix は前の雛形から作られています' "${c}/warnings"; then
   ok "印が前の版なら、移し方と --force で値が消えることを警告し (まとめにも残す)、ファイルは変えない"

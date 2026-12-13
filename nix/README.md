@@ -985,7 +985,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | --- | --- |
 | 値を書き足していない雛形のまま（`tmp` もほかの行も足していない） | `~/ghq/github.com/pollenjp/dotfiles/nix/scripts/setup-local-flake.sh --force` で作り直す（今の雛形で、clone の `nix/` を読む。退避は取らない） |
 | 初期用のホスト `initial` だけを足した雛形（`--initial` で書いたまま） | 同じく `setup-local-flake.sh --force` で作り直す（`initial` も外れる。[下](#新しい-wsl-の-pc)） |
-| 値を書き足したあと | `local-flake-migrate.sh` で値を引き継いで移す（[後述](#雛形が新しくなったら)。Claude Code なら `pjp-dotfiles-local-flake-migrate` skill。退避を取る） |
+| 値を書き足したあと | `local-flake-migrate.sh` で値を引き継いで移す（[後述](#雛形が新しくなったら)。コーディングエージェントなら `pjp-dotfiles-apply-all` skill の [`references/local-flake-migrate.md`](./files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md) の手順。退避を取る） |
 
 | # | やること | `--steps` の id | 備考 |
 | --- | --- | --- | --- |
@@ -1599,7 +1599,7 @@ heredoc の原文（展開する前）の cksum で、雛形を直すと変わ�
 
 値（手で足したホスト・手で書いた module・前の雛形の `local` の option）を引き継いで今の雛形へ移すのは
 [`local-flake-migrate.sh`](./scripts/local-flake-migrate.sh)。コーディングエージェントに任せるなら
-`pjp-dotfiles-local-flake-migrate` skill（差分を見せて確認を取ってから書く）。
+`pjp-dotfiles-apply-all` skill の [`references/local-flake-migrate.md`](./files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md) の手順（差分を見せて確認を取ってから書く。skill は明示呼び出し専用なので、setup の知らせもこのファイルのパスを出す）。
 
 ```sh
 m=~/ghq/github.com/pollenjp/dotfiles/nix/scripts/local-flake-migrate.sh
@@ -5256,7 +5256,7 @@ option は、ホストのファイルを壊さないよう消さずに残した�
   `privateSkills.enable` が要る」の評価の止めは外した
 - 公開の登録簿（`nix/hosts/default.nix`）の型と `sandbox`、ローカル flake の雛形（`tmp` の例と `--initial` の `initial`）から
   `dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable` の行を外した。雛形の版の印が変わるので、setup が移すよう知らせる
-  （[雛形が新しくなったら](#雛形が新しくなったら)。Claude Code なら `pjp-dotfiles-local-flake-migrate` skill）。手元の `tmp`・`initial` に
+  （[雛形が新しくなったら](#雛形が新しくなったら)。コーディングエージェントなら `pjp-dotfiles-apply-all` skill の [`references/local-flake-migrate.md`](./files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md)）。手元の `tmp`・`initial` に
   この行があれば、移すときに消す。`dotfiles.herdr.hub.enable` の行を消すと、compare は `group.json` の `herdrHub` の違いを出す（Linux では
   読まないので、入るものは変わらない）
 

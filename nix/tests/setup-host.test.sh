@@ -23,7 +23,7 @@
 #     clone が無い・private-fetch も local-flake も選んでいない・clone にこの PC のファイルがあるのにローカル flake が
 #     読んでいない・preflight-unlink を流す --new-machine で、登録が取得で来うるだけ)、execute の前に 1 で止まり、手順を
 #     1 つも流さない (preflight-unlink が symlink を外してから止まらない)。読んでいないときは、移す案内
-#     (local-flake-migrate.sh prepare・pjp-dotfiles-local-flake-migrate) を出す
+#     (local-flake-migrate.sh prepare・手順の文書 pjp-dotfiles-apply-all/references/local-flake-migrate.md) を出す
 #   - --dry-run では、決め直しに頼る実行 (取得・ローカル flake の手順が流れない) は switch で ✖ にせず、決め直せないことを
 #     出して 0
 #   - switch のあと、対象ホストが dotfiles-private に登録したホストで、ローカル flake が clone の nix/ を読むなら、ホストのページ
@@ -264,7 +264,7 @@ stopped_with_paths() {
 stopped_unread() {
   local c=$1
   [[ $(rc "${c}") == 1 ]] && grep -qF '対象ホストが決まりません' "${c}/err" \
-    && grep -qF 'local-flake-migrate.sh prepare' "${c}/err" && grep -qF 'pjp-dotfiles-local-flake-migrate' "${c}/err" \
+    && grep -qF 'local-flake-migrate.sh prepare' "${c}/err" && grep -qF 'pjp-dotfiles-apply-all/references/local-flake-migrate.md' "${c}/err" \
     && grep -qF -- '--host <型> を付ける (型: alice@x86_64-linux alice@wsl' "${c}/err" \
     && ! grep -qF 'pjp-dotfiles-register-host' "${c}/err" && ! grep -qF 'tmp を足す' "${c}/err"
 }

@@ -98,7 +98,7 @@
 # 既にある flake.nix は、雛形が変わっても触らない (--force は作り直すので、手で足したホストと、前の雛形なら
 # local に書いた値が消える)。印が今の雛形と違えば (印の無い、印を入れる前の雛形も)、ここと setup.sh が知らせる。
 # 値を引き継いで今の雛形へ移すのは local-flake-migrate.sh (手順は nix/README.md「雛形が新しくなったら」。
-# Claude Code なら pjp-dotfiles-local-flake-migrate skill)。
+# コーディングエージェントなら skill pjp-dotfiles-apply-all の references/local-flake-migrate.md)。
 #
 # ## なぜ本体の git 管理下に置かないのか
 #
@@ -572,6 +572,8 @@ mkdir -p "${local_dir}"
 # 雛形の版の印を計算し、照合する道具 (この script の隣)。印は heredoc の原文から計算する
 migrate="${script_dir}/local-flake-migrate.sh"
 migrate_cmd="${migrate} prepare"
+# 移す手順と判断の文書 (明示呼び出し専用の skill の references にあるので、案内はファイルのパスで指す)
+migrate_doc="${nix_dir}/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md"
 if [[ ${local_dir} != "${HOME}/dotfiles" ]]; then
   migrate_cmd+=" --flake ${local_dir}"
 fi
@@ -615,7 +617,7 @@ elif [[ -f ${flake_file} && ${force} == 0 ]]; then
     stale=$("${BASH}" "${migrate}" check --flake "${local_dir}" 2>/dev/null) || stale_rc=$?
     if [[ ${stale_rc} == 1 ]]; then
       warn "flake.nix は前の雛形から作られています (雛形の版 ${stale})。" \
-        "値を引き継いで今の雛形へ移す: ${migrate_cmd} (Claude Code なら pjp-dotfiles-local-flake-migrate skill)" \
+        "値を引き継いで今の雛形へ移す: ${migrate_cmd} (コーディングエージェントなら ${migrate_doc} の手順)" \
         "--force は作り直すので、手で足したホスト (前の雛形なら local に書いた値も) が消えます。"
     fi
   else
@@ -633,7 +635,10 @@ if [[ ${write_flake} == 1 ]]; then
   example_user_values
   # 雛形は隣の一時ファイルに描き、initial の塊と tmp の例の Windows のユーザー名を入れてから、flake.nix へ書き写す (差し込め
   # なければ元のファイルを残す。書き写すので、既にある flake.nix の mode と symlink はそのまま)。一時ファイルは、止まったときも
-  # 終わるときに消す。開きの行 (cat >"${flake_file}" <<EOS) は local-flake-migrate.sh が原文を抜く目印なので変えない
+  # 終わるときに消す。開きの行 (cat >"${flake_file}" <<EOS) は local-flake-migrate.sh が原文を抜く目印なので変えない。
+  # 頭のコメントの「pjp-dotfiles-local-flake-migrate skill」は消した skill の名前だが、直すと雛形の版の印が変わり、全マシンの setup が
+  # 「前の雛形から作られています」と出して移し替えを求めるので、雛形をほかのわけで直すときまで残す (その名前は
+  # pjp-dotfiles-apply-all の references/local-flake-migrate.md の頭に書いてあり、名前で探せばそこに着く)
   draw_tmp="${local_dir}/.flake.nix.new-$$"
   trap 'rm -f "${draw_tmp}" "${draw_tmp}.block" "${draw_tmp}.new" "${draw_tmp}.example" "${draw_tmp}.group"' EXIT
   real_flake_file=${flake_file}

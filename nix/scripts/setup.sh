@@ -883,8 +883,8 @@ host_undecided() {
       else
         printf '   ローカル flake (%s) が dotfiles-private の nix/ を読んでいません (%s)。\n' "${flake_file}" "$(private_input_state)"
         printf '   読ませるには、値を引き継いで今の雛形へ移す: %s\n' "$(local_flake_migrate_cmd)"
-        printf '   (Claude Code なら pjp-dotfiles-local-flake-migrate skill。値を書き足していない雛形なら %s --force で作り直してもよい)\n' \
-          "${script_dir}/setup-local-flake.sh"
+        printf '   (コーディングエージェントなら %s の手順。値を書き足していない雛形なら %s --force で作り直してもよい)\n' \
+          "$(local_flake_migrate_doc)" "${script_dir}/setup-local-flake.sh"
       fi
       printf '   それまでの間に当てるなら、--host <型> を付ける (型: %s。型には WSL・1Password の署名・Dev Tracker などの PC の値が無い)\n' \
         "${types:-登録簿にありません}"
@@ -924,7 +924,7 @@ ensure_host_registered() {
     if [[ -n ${private_clone} && -f ${private_clone}/nix/hosts/${host}.nix ]] && ! local_flake_reads_private; then
       warn "  ${host} は dotfiles-private (${private_clone}/nix/hosts/${host}.nix) にありますが、ローカル flake が dotfiles-private の nix/ を読んでいません ($(private_input_state))。" \
         "読ませるには、値を引き継いで今の雛形へ移す (dotfiles-private の入力が clone の nix/ を指す): $(local_flake_migrate_cmd)" \
-        "(Claude Code なら pjp-dotfiles-register-host skill の最後の手順か、pjp-dotfiles-local-flake-migrate skill)"
+        "(Claude Code なら pjp-dotfiles-register-host skill の最後の手順か、$(local_flake_migrate_doc) の手順)"
     fi
   fi
   printf '   登録済み:\n' >&2
@@ -2564,7 +2564,7 @@ post_notes() {
   if ! is_selected local-flake && local_flake_stale; then
     note "${flake_dir}/flake.nix は前の雛形から作られています (雛形の版 ${local_flake_state})。"
     note "        値を引き継いで今の雛形へ移す: $(local_flake_migrate_cmd)"
-    note "        (Claude Code なら pjp-dotfiles-local-flake-migrate skill。世代から外れていれば ${nix_dir}/files/claude/skills/pjp-dotfiles-local-flake-migrate/SKILL.md)"
+    note "        (コーディングエージェントなら $(local_flake_migrate_doc) の手順)"
   fi
   # 初期用のホスト initial (setup-local-flake.sh --initial がローカル flake に書く) で当てている。登録までの踏み台なので、
   # 次の段を出す。clone にこの PC のファイルが来ていれば、initial を外す (ローカル flake のホストは登録したホストより先に
@@ -2735,6 +2735,13 @@ local_flake_migrate_cmd() {
     cmd+=" --flake ${flake_dir}"
   fi
   printf '%s' "${cmd}"
+}
+
+# 移す手順と判断 (書き換える前に差分を見せて確認を取る、など) を書いた文書。apply 系の skill の references にあり、Claude Code からは
+# Skill tool で呼べない (明示呼び出し専用の skill) ので、案内はファイルのパスで指す (repo のファイルなので、switch が落ちて世代から
+# 外れていても読める)
+local_flake_migrate_doc() {
+  printf '%s' "${nix_dir}/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md"
 }
 
 # 対象ホストの設定グループ (ADR 057・109) を 1 行で出す。グループを選び忘れた PC (ローカル flake の tmp など。選ばなければ
@@ -2919,12 +2926,12 @@ execute() {
     # ここで移し方を知らせる (本体で option が削除・改名されると、旧い local のままでは評価が止まる)。
     # 対象ホストが決まらずに止まったとき (host が空) は、評価までいっていないので出さない (そちらの案内が出ている)
     if [[ ${failed_id} == switch && -n ${host} ]] && local_flake_stale; then
-      # switch が落ちていると新しい skill はまだ配られていないので、repo の SKILL.md の場所も出す
+      # 手順の文書は repo のパスで出す (switch が落ちていると新しい skill はまだ配られていない)
       {
         printf '  ローカル flake (%s/flake.nix) は前の雛形から作られています (雛形の版 %s)。\n' "${flake_dir}" "${local_flake_state}"
         printf '  本体で option が削除・改名されていると、旧い local のままでは評価が止まります。\n'
         printf '  値を引き継いで今の雛形へ移す: %s\n' "$(local_flake_migrate_cmd)"
-        printf '  (Claude Code なら %s/nix/files/claude/skills/pjp-dotfiles-local-flake-migrate/SKILL.md の手順)\n' "${repo_dir}"
+        printf '  (コーディングエージェントなら %s の手順)\n' "$(local_flake_migrate_doc)"
       } >&2
     fi
     return 1

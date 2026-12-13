@@ -1,22 +1,22 @@
----
-name: pjp-dotfiles-local-flake-migrate
-description: dotfiles のローカル flake (`~/dotfiles/flake.nix`) を、本体の setup-local-flake.sh が今書く雛形の形に
-  合わせ、値 (local に書いた option・手で足したホスト・手で書いた module) は旧いファイルから引き継ぐときに使う。
-  「ローカル flake を最新の雛形に合わせて」「~/dotfiles/flake.nix が古い形のまま」と言われたとき、setup が
-  「flake.nix は前の雛形から作られています」と知らせたとき、本体を更新したら `~/dotfiles` 経由の switch が
-  「option が無い・削除された」で落ちるようになったとき、`setup-local-flake.sh --force` で作り直したくなったとき
-  (作り直すと値が消える) に読む。flake.lock を上げる話は、コーディングエージェントに「dotfiles を更新して」と頼む側 (worktree の PR で上げる)。
-metadata:
-  pjp-pack: machine
----
+# ローカル flake を今の雛形へ移す
 
-# pjp-dotfiles-local-flake-migrate
+dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-apply-all`・`pjp-dotfiles-apply-single` が流すものも) の後に、
+ローカル flake (`~/dotfiles/flake.nix`) が古い雛形のままだと分かったときの手順と判断。setup が次のどれかを出したときに読む:
+
+- 「flake.nix は前の雛形から作られています」(残りの手作業・手順 local-flake の警告・switch が落ちたときの案内)
+- 「ローカル flake が dotfiles-private の nix/ を読んでいません」
+- 本体を新しくしたら `~/dotfiles` 経由の switch が「option が無い・削除された」で落ちる
+
+ユーザーに「ローカル flake を最新の雛形に合わせて」「~/dotfiles/flake.nix が古い形のまま」と言われたとき、`setup-local-flake.sh --force` で
+作り直したくなったとき (作り直すと値が消える) も、ここに従う。前の skill `pjp-dotfiles-local-flake-migrate` (消した) の中身で、
+`~/dotfiles/flake.nix` の頭のコメント (雛形が書く) に残るその名前は、このファイルを指す。flake.lock を上げる話は、コーディングエージェントに
+「dotfiles を更新して」と頼む側 (worktree の PR で上げる)。
 
 `~/dotfiles/flake.nix` は setup-local-flake.sh が heredoc の雛形から 1 度だけ作る、**git 管理外**のファイル。
 雛形が新しくなっても古い形のまま残り、`--force` で作り直すと手で足したホスト (前の雛形なら local に書いた値も) が消える。
 
 決まった処理は本体の `nix/scripts/local-flake-migrate.sh` が持つ。元の雛形を履歴から引いて 3-way merge し、
-旧い flake と移した flake で全ホストの drvPath を比べ、退避してから書く。この skill は、手順と、script が決めない
+旧い flake と移した flake で全ホストの drvPath を比べ、退避してから書く。このファイルは、手順と、script が決めない
 判断 (残った衝突・評価の違い・確認の取り方) を教える。
 
 ## 書き換える前に、必ず差分を見せて確認を取る
@@ -27,7 +27,7 @@ metadata:
 - compare が「全ホストで同じ」でも同じ。説明 (コメント) の書き換えや例の移動は drvPath に出ない
 - 退避を取るから書いてよい、にはならない。git 管理外なので、戻せるのは退避だけで、ユーザーは何が変わったかを知らない
 
-skill を読まずに同じ移行をさせた subagent は、こう言って確認を取らずに書き換えた:
+この手順を読まずに同じ移行をさせた subagent は、こう言って確認を取らずに書き換えた:
 「ファイルが明示的に頼まれていたので、確認は挟まずにバックアップを取ってから書き換えた」。これをしない。
 
 ## 前提
@@ -127,8 +127,8 @@ dotfiles の ADR 109 で、設定グループは道具の集合 (`minimum`・`al
   書き直す
 - 前の版の `setup-local-flake.sh --initial` が書いた `initial` (グループを書いていない。登録の途中の PC) も `minimum` に縮む。initial の
   ほかに手で足した値の無い雛形なので、値を移さずに `~/dotfiles/setup-local-flake.sh --force --initial` で今の `initial` に作り直す
-- 縮んだ後は、この skill (`~/.claude/skills/`) も世代から外れていることがある。そのときは本体の
-  `nix/files/claude/skills/pjp-dotfiles-local-flake-migrate/SKILL.md` を読んで進める
+- 縮んだ後は、`~/.claude/skills/` の skill (このファイルも) が世代から外れていることがある。そのときは本体の
+  `nix/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md` を読んで進める
 
 ## 旧 herdr の行を外した版へ移すとき
 

@@ -20,6 +20,7 @@ metadata:
 - 1 台ぶんの手順 (OS の判定・適用のコマンド・回線が切れても続くように流して待つ・ログを拾う・状態と備考を決める) は、
   skill `pjp-dotfiles-apply-all` の `references/run-one.md` に従う。この skill には写さない (同じ手順を 2 か所に持たない)。
   そのファイルは、この skill の配り先の隣 (`pjp-dotfiles-apply-all` の skill のディレクトリの `references/`) にある
+- 適用の後にローカル flake が古い雛形のままだと分かったときの移し方も、同じ `references/` の `local-flake-migrate.md`
 
 ## 手順
 
