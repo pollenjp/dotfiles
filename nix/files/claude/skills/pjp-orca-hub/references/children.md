@@ -29,11 +29,11 @@ Orca のハブの会話 (pjp-orca-hub) が、repo を変える作業を Orca の
    ```
 
    - gh の資格情報の組 (`GIT_CONFIG_*` の env。1 つずつ `--env` で渡す) は、pjp-hc-hub の 2. の「`hc exec`・`hc run --on` で打つ git」
-     のとおり。`hc exec` の既定の時間切れは 60 秒なので、clone には `--timeout` を延ばす
+     のとおり。clone は時間がかかるので、`--timeout` を延ばす
    <!-- @host: onePassword -->
    - SSH の中継を使うハブ (op-reason の SSH の理由の hook がある) では、hook が ssh の見える git (`git clone`・`git fetch` など。
-     相手が HTTPS でも、`hc exec` に包んでも) を、理由 (`OPREASON_SSH_REASON`) を付けるまで止める。`ghq get` は hook の見る
-     コマンドに無いので止まらない。止められたら、何のために・どこへを 1 文の理由にして頭に付けて打ち直す (付け方は `op-reason --skill`)
+     相手が HTTPS でも、`hc exec` に包んでも) を、理由 (`OPREASON_SSH_REASON`) を付けるまで止める (`ghq get` は止めない。op-reason
+     0.11.0 の hook)。止められたら、何のために・どこへを 1 文の理由にして頭に付けて打ち直す (付け方は `op-reason --skill`)
    <!-- @end -->
 5. 登録して、答えの repo の `id` を控える (2. の一覧でも引ける):
 

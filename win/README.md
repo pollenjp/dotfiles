@@ -6246,8 +6246,9 @@ Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/1
 
 Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc のハブ `~/h` と同じ役割を Orca で持つハブで、`~/h` とは別に作る
 (Dev Tracker の Repositories の行も `~/o`)。Orca が `~/o` を repo として登録し、会話ごとに `~/orca/workspaces/o/…` に worktree を切る。
-会話は skill `pjp-orca-hub` の手順で動き、repo を変える子は hc ではなく Orca の子 worktree (`orca worktree create --parent-worktree active`)
-で立てる (dotfiles-private の `docs/superpowers/specs/2026-12-11-orca-hub-design.md`)。
+会話は skill `pjp-orca-hub` の手順で動き、repo を変える子は hc ではなく Orca の子 worktree (`orca worktree create --parent-worktree …`。
+別のマシンの子は pair したサーバー (Orca の environment) に立てる) で立てる (dotfiles-private の `docs/superpowers/specs/2026-12-11-orca-hub-design.md`・
+`2026-12-13-orca-hub-paired-server-design.md`)。
 
 - 作るのは runner の手順 `orca-hub` (order 98)。`hc-hub` と同じく、手順 `pjp-tools` が置いた公開の `pjp-hub.exe` で
   `check --dir %USERPROFILE%\o --flavor orca` を見て、差があれば `init --dir %USERPROFILE%\o --flavor orca` を打つ。雛形は
