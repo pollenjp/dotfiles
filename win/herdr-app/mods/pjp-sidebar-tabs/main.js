@@ -7,7 +7,10 @@
 //   { "id": "sidebar-lists", "type": "stack", "active": "convo",
 //     "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
 //     "children": [ { "id": "convo", …, "content": { "mod": "pjp-convo-tree" } },
-//                   { "id": "spaces", …, "content": { "mod": "pjp-spaces" } }, { "id": "agents", …, "content": { "mod": "agents" } } ] }
+//                   { "id": "spaces", …, "content": { "mod": "pjp-spaces" } },
+//                   { "id": "agents", …, "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] }
+//
+//   agents は同梱の main のまま (herdr-app 0.1.19 からは mod sheet-side の agents の部分。0.1.18 までは { "mod": "agents" })
 //
 //   convo (会話の木。mod pjp-convo-tree) は、herdr-app の home に pjp-convo-tree が置けているときだけ runner が一番左に足し、active にする
 //   (無ければ spaces と agents の 2 つで、active は spaces)
@@ -28,10 +31,11 @@
 //   出ている子が会話の木 ("convo") のときだけ pjp-convo-tree.<command> へ委譲し、ほかのタブを出している間 (または stack が無いとき) は
 //   既存の space.prev / space.next・agent.prev / agent.next を実行する。サイドバー自体を Ctrl+Shift+B で完全に隠している間は、この mod も
 //   非表示になり 4 キーは発火しない (rail 最小化時は動く)
-// - herdr-app は出ていない slot の copy を描かない (一度も出していなければ起こしもしない)。同梱の agents は描くときにだけ setAgentOrder を呼んで
-//   agent.next・agent.prev が辿る順 (一覧の順) を渡すので、agents の子を隠している間は順が届かず、space・tab の順に落ちる (prefix の小窓の
-//   Shift+O = agent.next が、確認待ちを先に辿らなくなる)。そこで stack に agents の子があって出ていない間は、この mod が同梱の agents の並べ方に
-//   寄せた順を渡す (agentOrder。Agents を出している間は同梱の agents が渡すので渡さない)
+// - herdr-app は出ていない slot の copy を描かない (一度も出していなければ起こしもしない)。同梱の Agents の一覧 (0.1.19 からは mod sheet-side の
+//   agents の部分、0.1.18 までは mod agents。どちらも同じ並べ方) は描くときにだけ setAgentOrder を呼んで agent.next・agent.prev が辿る順 (一覧の
+//   順) を渡すので、agents の子を隠している間は順が届かず、space・tab の順に落ちる (prefix の小窓の Shift+O = agent.next が、確認待ちを先に
+//   辿らなくなる)。そこで stack に agents の子があって出ていない間は、この mod が同梱の Agents の一覧の並べ方に寄せた順を渡す (agentOrder。
+//   Agents を出している間は同梱の一覧が渡すので渡さない)
 //
 // 見た目: 色は theme() の名前 (帯は chrome、選んだタブの地は selected、hover は hover、数の印の地は blocked)。数の印の数字は、blocked の地の
 // 上で theme の foreground と background のうち明るさの差 (コントラスト比) が大きい方。sidebar が 160px 未満 (rail。同梱の spaces・agents と
@@ -63,7 +67,7 @@ const MAX_COUNT = 99;
 // rail (sidebar の幅が 160px 未満) のときのタブの一辺とアイコンの大きさと間 (px)。折りたたんだ sidebar (44px) に、タブが 2 つまでなら
 // 一辺 20 (2 つと間 2)、3 つからは一辺 13 (3 つと間 1 で 41) が収まる
 const RAIL = { few: { cell: 20, icon: 14, gap: 2 }, many: { cell: 13, icon: 10, gap: 1 } };
-// 同梱の agents の急ぎ順 (大きいほど先)
+// 同梱の Agents の一覧の急ぎ順 (大きいほど先)
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // 上下移動の命令と振り分け先 (会話の木を表示中 → convo、それ以外 → fallback)
 const NAV = {
@@ -92,7 +96,7 @@ function tabsOf(node) {
   return { kids, active };
 }
 
-// agents の一覧 (同梱の mod agents) の並べ方に寄せた、agent の address の順 (agent.next・agent.prev が辿る順)。shared の agents.sort が grouped
+// 同梱の Agents の一覧 (頭のコメント) の並べ方に寄せた、agent の address の順 (agent.next・agent.prev が辿る順)。shared の agents.sort が grouped
 // なら agents() の順、ほか (同梱の既定の priority) は急ぎ順で、同じなら新しく変わった順 (seq の大きい順)。どちらもピン留めが先。同梱との違い:
 // sub-agent の急ぎを親に寄せない・変わった時刻 (同梱が自分の localStorage に持つ) の代わりに seq を使う
 function agentOrder(list, sort) {

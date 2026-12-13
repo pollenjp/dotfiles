@@ -17,8 +17,12 @@
 //!   無ければ (herdr-app をまだ起こしていない) mod も置かない
 //! - layout は `layouts\pjp-main.json`。無く、作った記録も無いときだけ、apply が `herdr-app do layout.clone {"name":"main","as":"pjp-main"}` を
 //!   打つ。clone は main と clicks (sidebar の幅など。`layouts\.state\`) を写して `cloned_from` を残し、表示を pjp-main に替える (画面が替わる)。
-//!   続けて spaces を指す block (content.mod が spaces) を pjp-spaces に替えて書く。表示が main でなければ作らない (ユーザーの選んだ layout を
-//!   替えない)
+//!   続けて spaces を指す block を pjp-spaces に替えて書く。表示が main でなければ作らない (ユーザーの選んだ layout を替えない)
+//! - spaces を指す block は、同梱の main の版で 2 つの形がある。herdr-app 0.1.18 までは content.mod が spaces で、mod の名前だけを替える
+//!   (props などはそのまま)。0.1.19 からは mod sheet-side が sidebar を props.part ごとに描き (top・spaces・agents・foot)、content.mod が
+//!   sheet-side で props.part が spaces (part が無くても sheet-side は spaces を描く) の block の mod を pjp-spaces に替え、props の part を
+//!   外す。pjp-spaces は 0.1.18 の同梱の spaces の写しで (0.1.20 の同梱の spaces も同じ中身)、元の spaces は 0.1.19 からも自分の layout から
+//!   使える mod として同梱に残る (0.1.20 の AGENTS.md)。sheet-side のほかの部分 (sidebar-top・agents・sidebar-footer) は main のまま
 //! - 作った後は、今の main に同じ差し替えをした形 (cloned_from は今のファイルのまま) を持つ。main が変わったら (herdr-app を上げた) check が
 //!   変わった node を出し、apply が書き直す。spaces を pjp-spaces に替えると今の形になるファイル (人が clone し直した・保存し直した) は、記録に
 //!   よらず引き取る。ほかの違う中身 (手で直した) は衝突で残す (`--force` で上書き)。clicks には触らない
@@ -44,7 +48,7 @@
 //!
 //! 記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json` (mod のファイルと layout の sha256)。layout の記録は home の綴りの
 //! 違い (`/` と `\`・Windows の大文字小文字) を見ずに引く。dotfiles-private の docs/adr/072_win_herdr_app_pjp_spaces_*。タブは
-//! docs/adr/106_win_herdr_app_sidebar_tabs_*。
+//! docs/adr/106_win_herdr_app_sidebar_tabs_*。0.1.19 からの main (sheet-side) の差し替えは docs/adr/162_win_herdr_app_sheet_side_spaces_*。
 
 use super::herdr_app_mods::{Keep, MODS, app_home, copy_mod, list_mod, prune};
 use super::linker::{Linker, Source};
@@ -66,8 +70,12 @@ pub const MOD: &str = "pjp-spaces";
 pub const UPSTREAM: &str = "win/herdr-app/upstream/spaces";
 /// 写す元の同梱の layout
 pub const BASE: &str = "main";
-/// 差し替える同梱の mod
+/// 差し替える同梱の mod (herdr-app 0.1.18 までの同梱の main の sidebar の Spaces)
 pub const SHIPPED: &str = "spaces";
+/// herdr-app 0.1.19 からの同梱の main の sidebar を描く mod。props.part で描く部分 (top・spaces・agents・foot) を受ける
+pub const SIDE: &str = "sheet-side";
+/// SIDE の部分のうち、pjp-spaces に替える部分 (props.part)。SIDE は part が無いときもこの部分を描く
+pub const SIDE_PART: &str = "spaces";
 /// 自分の layout の名前 (`layouts\<名前>.json`)
 pub const LAYOUT: &str = "pjp-main";
 /// 記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
@@ -314,12 +322,12 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
         }
     };
     let mut wanted = base;
-    if point_to(&mut wanted, SHIPPED, MOD) == 0 {
+    if point_spaces(&mut wanted) == 0 {
         return say_out(
             ctx,
             Kind::Manual,
             format!(
-                "同梱の layout {BASE} に {SHIPPED} を指す block (content.mod が {SHIPPED}) が無い (herdr-app の形が変わった) → {label} は前のまま。差し替える所を決め直す"
+                "同梱の layout {BASE} に {SHIPPED} を指す block (content.mod が {SHIPPED} か、{SIDE} で props.part が {SIDE_PART}) が無い (herdr-app の形が変わった) → {label} は前のまま。差し替える所を決め直す"
             ),
         );
     }
@@ -761,6 +769,82 @@ fn point_to(v: &mut OValue, from: &str, to: &str) -> usize {
     }
 }
 
+/// 同梱の main の spaces を指す block を MOD に替え、替えた数を返す: herdr-app 0.1.18 までの形 (content.mod が SHIPPED) と、0.1.19 からの形
+/// (SIDE の spaces の部分。point_side) の両方。
+fn point_spaces(v: &mut OValue) -> usize {
+    point_to(v, SHIPPED, MOD) + point_side(v)
+}
+
+/// SIDE の spaces の部分を指す `content` (side_spaces) を MOD に替え、替えた数を返す (木のどこにあっても)。mod の名前を替え、props の part を
+/// 外す (MOD は part を読まない。ほかの props は残し、props が空になる・object でないなら props ごと外す)。
+fn point_side(v: &mut OValue) -> usize {
+    match v {
+        OValue::Object(entries) => {
+            let mut n = 0;
+            for (k, child) in entries.iter_mut() {
+                if k == "content" && side_spaces(child) {
+                    child.set("mod", OValue::String(MOD.to_string()));
+                    drop_part(child);
+                    n += 1;
+                }
+                n += point_side(child);
+            }
+            n
+        }
+        OValue::Array(items) => items.iter_mut().map(point_side).sum(),
+        _ => 0,
+    }
+}
+
+/// block の `content` が SIDE の spaces の部分を指すか: mod が SIDE で、props.part が SIDE_PART か、無いか null (SIDE は
+/// `props()?.part ?? "spaces"` で部分を決める)。props.menu が真なら SIDE が overlay に開くメニューなので数えない (SIDE は
+/// `if (props()?.menu)` でメニューにする)。
+fn side_spaces(content: &OValue) -> bool {
+    if !matches!(content.get("mod"), Some(OValue::String(m)) if m == SIDE) {
+        return false;
+    }
+    let props = content.get("props");
+    if props.and_then(|p| p.get("menu")).is_some_and(truthy) {
+        return false;
+    }
+    match props.and_then(|p| p.get("part")) {
+        None | Some(OValue::Null) => true,
+        Some(OValue::String(part)) => part == SIDE_PART,
+        Some(_) => false,
+    }
+}
+
+/// JavaScript の if で真になる値か (null・false・0・空の文字列は偽)。
+fn truthy(v: &OValue) -> bool {
+    match v {
+        OValue::Null => false,
+        OValue::Bool(b) => *b,
+        OValue::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        OValue::String(s) => !s.is_empty(),
+        OValue::Array(_) | OValue::Object(_) => true,
+    }
+}
+
+/// `content` の props から part を外す。props が空になる・object でないなら props ごと外す。
+fn drop_part(content: &mut OValue) {
+    let OValue::Object(entries) = content else {
+        return;
+    };
+    let Some(at) = entries.iter().position(|(k, _)| k == "props") else {
+        return;
+    };
+    let empty = match &mut entries[at].1 {
+        OValue::Object(props) => {
+            props.retain(|(k, _)| k != "part");
+            props.is_empty()
+        }
+        _ => true,
+    };
+    if empty {
+        entries.remove(at);
+    }
+}
+
 /// `v` の sidebar-lists (spaces と agents を子に持つ column) を、タブで切り替える stack にする: type を stack に替え、その後ろに active と
 /// header (mod pjp-sidebar-tabs) を入れる。`tree` なら、子の頭に会話の木の block (id は convo、mod は pjp-convo-tree。大きさなどの欄は spaces の
 /// block を写す) を足し、active を convo にする。ほかの子とキーはそのまま。替えたら true。無い・column でない・子が揃わないなら何もせずに false。
@@ -859,11 +943,11 @@ fn find_node_mut<'a>(v: &'a mut OValue, id: &str) -> Option<&'a mut OValue> {
     None
 }
 
-/// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え、`tabs` なら sidebar-lists をタブの stack にする
-/// (`tree` なら会話の木のタブも足す)。
+/// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え (point_spaces)、`tabs` なら sidebar-lists を
+/// タブの stack にする (`tree` なら会話の木のタブも足す)。
 fn shaped(v: &OValue, tabs: bool, tree: bool) -> OValue {
     let mut p = v.clone();
-    point_to(&mut p, SHIPPED, MOD);
+    point_spaces(&mut p);
     if tabs {
         stack_lists(&mut p, tree);
     }
@@ -1062,6 +1146,10 @@ mod tests {
     //!   元から消えたファイルは記録どおりなら消す。mod.json を先に置く
     //! - layout の記録は home の綴りの違いを見ずに引く (作り直さない・外したままも保つ。記録の鍵は今の綴りに寄る)
     //! - 差し替え (point_to) と node の違い (changed_nodes)・数を値で比べる (same)
+    //! - herdr-app 0.1.19 からの main (sheet-side): spaces の部分 (props.part が spaces か無い) だけを pjp-spaces に替えて props の part を外し、
+    //!   Agents (sheet-side の agents)・sidebar の上と下・options は main のまま。メニュー (props.menu) とほかの部分は替えない。0.1.18 までの main
+    //!   から作った pjp-main は、main が sheet-side の形になると clone し直さずに作り直す (cloned_from と clicks は残す)。人が clone したものも
+    //!   引き取る。spaces の部分が無ければ ⚠ で前のまま
     //! - dotfiles の repo の pjp-spaces: 置いてよい形 (main.js と place が none の mod.json)・写した元の同梱の spaces (win/herdr-app/upstream/spaces/)
     //!   がある。herdr-app-mods は配らない (この手順だけが herdrHub のホストに置く)
     //! - gate は herdrHub (windowsHerdr だけのホストには置かない)
@@ -1211,6 +1299,82 @@ mod tests {
       "id": "main",
       "type": "block",
       "content": { "tab": "active", "pane": { "header": { "content": { "mod": "pane" } } } }
+    }
+  ]
+}
+"#;
+    /// 同梱の main (0.1.19・0.1.20) を縮めたもの: sidebar を mod sheet-side が props.part ごとに描き (top・spaces・agents・foot)、spaces と
+    /// agents を縦に並べる sidebar-lists は column のまま (divider が付く)。root に Settings › Look の options を持つ
+    const SIDE_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "options": {
+    "space_marks": { "kind": "choice", "label": "Space marks", "default": "color", "choices": [ { "value": "color", "label": "Color" }, { "value": "letter", "label": "Letter" } ] }
+  },
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "sidebar-top", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ]
+        },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 }, "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ]
+    },
+    {
+      "id": "main",
+      "type": "block",
+      "content": { "tab": "active", "pane": { "header": { "content": { "mod": "sheet-pane" } } } }
+    }
+  ]
+}
+"#;
+    /// SIDE_JSON に、この手順の差し替えをした形 (会話の木の mod も置けているとき。手で書いた期待値。cloned_from は除く): sheet-side の spaces の
+    /// 部分だけを pjp-spaces に替え (props の part を外す)、sidebar-lists をタブの stack にして一番左に会話の木。agents・top・foot は sheet-side
+    /// のまま、options も divider もそのまま
+    const SIDE_TREE_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "options": {
+    "space_marks": { "kind": "choice", "label": "Space marks", "default": "color", "choices": [ { "value": "color", "label": "Color" }, { "value": "letter", "label": "Letter" } ] }
+  },
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "sidebar-top", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        {
+          "id": "sidebar-lists",
+          "type": "stack",
+          "active": "convo",
+          "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "convo", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-convo-tree" } },
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ]
+        },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 }, "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ]
+    },
+    {
+      "id": "main",
+      "type": "block",
+      "content": { "tab": "active", "pane": { "header": { "content": { "mod": "sheet-pane" } } } }
     }
   ]
 }
@@ -1666,6 +1830,19 @@ mod tests {
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
         assert!(o[1].text.contains("spaces を指す block"), "{o:?}");
         assert!(calls.is_empty());
+        // 0.1.19 からの形 (sheet-side) でも、spaces の部分が無ければ同じ
+        e.t.write(
+            "home/.config/herdr-app/layouts/main.json",
+            &SIDE_JSON.replace("\"part\": \"spaces\"", "\"part\": \"other\""),
+        );
+        let (o, _, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert!(
+            o[1].text
+                .contains("spaces を指す block (content.mod が spaces か、sheet-side で props.part が spaces) が無い"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
         // 同梱の main が無い (herdr-app をまだ起こしていない): mod も置かない
         let e = Env::new();
         std::fs::remove_file(e.home("layouts/main.json")).unwrap();
@@ -1980,6 +2157,153 @@ mod tests {
             changed_nodes(&before, &gone),
             "変わった node: root / 消えた node: agents・brand・main・sidebar・sidebar-lists・spaces"
         );
+    }
+
+    /// spaces を指す block は、0.1.18 までの形 (content.mod が spaces。mod の名前だけを替える) と、0.1.19 からの形 (sheet-side の spaces の
+    /// 部分。mod の名前を替えて props の part を外す) の両方を替える。sheet-side のほかの部分・メニューは替えない
+    #[test]
+    fn point_spaces_takes_both_forms() {
+        let content = |v: &OValue, id: &str| node(v, id).and_then(|n| n.get("content").cloned());
+        let json = |s: &str| OValue::parse(s).unwrap();
+        // 0.1.18 までの形
+        let mut v = json(BASE_JSON);
+        assert_eq!(point_spaces(&mut v), 1);
+        assert_eq!(content(&v, "spaces"), Some(json(r#"{"mod":"pjp-spaces"}"#)));
+        // 0.1.19 からの形: spaces の部分だけ。2 度目は替えるものが無い
+        let mut v = json(SIDE_JSON);
+        let before = v.clone();
+        assert_eq!(point_spaces(&mut v), 1);
+        assert_eq!(content(&v, "spaces"), Some(json(r#"{"mod":"pjp-spaces"}"#)));
+        assert_eq!(changed_nodes(&before, &v), "変わった node: spaces");
+        assert_eq!(point_spaces(&mut v), 0);
+        // part が無い・null の sheet-side は spaces を描く。ほかの props は残し、object でない props は外す
+        for (from, to) in [
+            (r#"{"mod":"sheet-side"}"#, r#"{"mod":"pjp-spaces"}"#),
+            (
+                r#"{"mod":"sheet-side","props":{"part":null}}"#,
+                r#"{"mod":"pjp-spaces"}"#,
+            ),
+            (
+                r#"{"mod":"sheet-side","props":{"part":"spaces","x":1}}"#,
+                r#"{"mod":"pjp-spaces","props":{"x":1}}"#,
+            ),
+            (
+                r#"{"mod":"sheet-side","props":7}"#,
+                r#"{"mod":"pjp-spaces"}"#,
+            ),
+            (
+                r#"{"mod":"sheet-side","props":{"part":"spaces","menu":false}}"#,
+                r#"{"mod":"pjp-spaces","props":{"menu":false}}"#,
+            ),
+        ] {
+            let mut v = json(&format!(
+                r#"{{"id":"spaces","type":"block","content":{from}}}"#
+            ));
+            assert_eq!(point_spaces(&mut v), 1, "{from}");
+            assert_eq!(v.get("content"), Some(&json(to)), "{from}");
+        }
+        // ほかの部分・数でも文字でもない part・overlay のメニューは替えない
+        for from in [
+            r#"{"mod":"sheet-side","props":{"part":"agents"}}"#,
+            r#"{"mod":"sheet-side","props":{"part":"top"}}"#,
+            r#"{"mod":"sheet-side","props":{"part":1}}"#,
+            r#"{"mod":"sheet-side","props":{"menu":"space","space":"s1"}}"#,
+            r#"{"mod":"sheet-tabs"}"#,
+        ] {
+            let mut v = json(&format!(r#"{{"id":"x","type":"block","content":{from}}}"#));
+            let before = v.clone();
+            assert_eq!(point_spaces(&mut v), 0, "{from}");
+            assert_eq!(v, before, "{from}");
+        }
+    }
+
+    /// herdr-app 0.1.19 からの main (sheet-side) から初めて作る pjp-main (新しい PC): sheet-side の spaces の部分だけを pjp-spaces に替え、
+    /// sidebar-lists をタブの stack にして一番左に会話の木を足す。Agents (sheet-side の agents)・sidebar の上 (top) と下 (foot)・options は
+    /// main のまま。タブの mod が無ければ column のまま spaces の部分だけを替える
+    #[test]
+    fn replaces_the_sheet_side_spaces_part() {
+        let e = Env::new();
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        e.place_tree(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(calls, vec![CLONE_ARGS.to_string()]);
+        assert_eq!(e.layout(), expected(SIDE_TREE_JSON));
+        assert_eq!(mod_of(&e.layout(), "agents").as_deref(), Some(SIDE));
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty());
+        assert!(o[1].notes.is_empty(), "{o:?}");
+        let e = Env::new();
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        e.remove_tabs();
+        let (o, out, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        let layout = e.layout();
+        assert_eq!(mod_of(&layout, "spaces").as_deref(), Some("pjp-spaces"));
+        assert_eq!(mod_of(&layout, "agents").as_deref(), Some(SIDE));
+        assert_eq!(
+            node(&layout, "sidebar-lists").and_then(|n| n.get("type").cloned()),
+            Some(OValue::String("column".into()))
+        );
+    }
+
+    /// 今の PC: 0.1.18 までの main から作った pjp-main (記録どおり) は、herdr-app を上げて main が sheet-side の形になると、check が変わった
+    /// node を出し、apply が clone し直さずに新しい main から作り直す (cloned_from と clicks は残す。ファイルの active は convo のままなので、
+    /// herdr-app は選んだタブを残す)
+    #[test]
+    fn rewrites_the_layout_when_main_turns_sheet_side() {
+        let e = Env::new();
+        e.place_tree(TABS_MOD_JSON);
+        e.run(APPLY);
+        assert_eq!(e.layout(), expected(TREE_JSON));
+        let clicks = "{\"nodes\":{\"sidebar-lists\":{\"active\":\"spaces\"},\"sidebar\":{\"size\":{\"px\":406}}}}\n";
+        e.t.write(
+            "home/.config/herdr-app/layouts/.state/pjp-main.json",
+            clicks,
+        );
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text.contains(
+                "同梱の main から作り直す。変わった node: agents・main・root・sidebar-lists / 増えた node: sidebar-footer・sidebar-top / 消えた node: brand"
+            ),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty(), "clone し直さない: {calls:?}");
+        assert_eq!(e.layout(), expected(SIDE_TREE_JSON), "cloned_from は残す");
+        assert_eq!(
+            e.read("layouts/.state/pjp-main.json"),
+            clicks,
+            "clicks は herdr-app のもの"
+        );
+        let (o, _, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert!(calls.is_empty());
+    }
+
+    /// 人が 0.1.19 からの main を layout.clone した pjp-main (記録が無い。sheet-side の spaces のまま) も、main の写しとして引き取って差し替える
+    #[test]
+    fn adopts_a_clone_of_the_sheet_side_main() {
+        let e = Env::new();
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        e.place_tree(TABS_MOD_JSON);
+        fake_clone(&e.home(""), &clone_spec());
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Missing, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text.contains("main の写し (layout.clone) を引き取り"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty());
+        assert_eq!(e.layout(), expected(SIDE_TREE_JSON));
     }
 
     /// herdr-app-mods が pjp-sidebar-tabs を置くまでは column のまま ※ で知らせ、置いた後の apply で前に作った pjp-main もタブにする
