@@ -48,7 +48,7 @@
 //!
 //! 記録は `%LOCALAPPDATA%\dotfiles\state\herdr-app-pjp-spaces.deployed.json` (mod のファイルと layout の sha256)。layout の記録は home の綴りの
 //! 違い (`/` と `\`・Windows の大文字小文字) を見ずに引く。dotfiles-private の docs/adr/072_win_herdr_app_pjp_spaces_*。タブは
-//! docs/adr/106_win_herdr_app_sidebar_tabs_*。
+//! docs/adr/106_win_herdr_app_sidebar_tabs_*。0.1.19 からの main (sheet-side) の差し替えは docs/adr/162_win_herdr_app_sheet_side_spaces_*。
 
 use super::herdr_app_mods::{Keep, MODS, app_home, copy_mod, list_mod, prune};
 use super::linker::{Linker, Source};

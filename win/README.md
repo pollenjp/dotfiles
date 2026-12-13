@@ -2181,7 +2181,8 @@ spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.
 herdr-app の home に置き、同梱の layout `main` を写した自分の layout `pjp-main` の sidebar の spaces を pjp-spaces に替える。Windows にしか無い手順で、
 `dotfiles apply` が流す (on/off はハブの手順 `hc-hub` と同じ `herdrHub`。`windowsHerdr` だけのホストには置かない。
 `herdr-app-mods` はこの mod を配らない)。経緯は dotfiles-private の ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)。claude-skills から dotfiles に
-移した経緯は ADR 124 (`docs/adr/124_*`)。
+移した経緯は ADR 124 (`docs/adr/124_*`)。herdr-app 0.1.19 からの同梱の main (sidebar を mod `sheet-side` が描く) に合わせた差し替えは ADR 162
+(`docs/adr/162_win_herdr_app_sheet_side_spaces_*`)。
 
 ```powershell
 dotfiles check --steps herdr-app-pjp-spaces             # 差を見る (何も書かない)
