@@ -985,31 +985,31 @@ try {
         Pop-Location
     }
 
-    # 補完の候補。名前の順 (大文字小文字を問わない) は pjp-fox pjp-lynx PJP-Raiden web。scp が並べるファイルの補完が混ざらないよう、
+    # 補完の候補。名前の順 (大文字小文字を問わない) は pjp-fox pjp-lynx pjp-otter PJP-Raiden web。scp が並べるファイルの補完が混ざらないよう、
     # 空のディレクトリで流す
     $sshComp = New-SshHome @{
         'config'                = @('Include config.d/*.ssh_config')
-        'config.d/a.ssh_config' = @('Host web pjp-lynx', 'Host pjp-fox')
+        'config.d/a.ssh_config' = @('Host web pjp-lynx', 'Host pjp-fox', 'Host pjp-otter')
         'config.d/b.ssh_config' = @('Host PJP-Raiden')
     }
     $sshEmptyCwd = Join-Path $sshRoot 'empty-cwd'
     $null = New-Item -ItemType Directory -Force -Path $sshEmptyCwd
     Push-Location -LiteralPath $sshEmptyCwd
     try {
-        Test-Case 'ssh の補完: 宛先の空の語には、Host をみな名前の順 (大文字小文字を問わない) に出す' 'pjp-fox pjp-lynx PJP-Raiden web' { Format-SshCompletion ssh }
-        Test-Case 'ssh の補完: 打ちかけの語で、大文字小文字を問わずに前方一致で絞る' 'pjp-fox pjp-lynx PJP-Raiden | pjp-lynx' { "$(Format-SshCompletion ssh -Word 'pj') | $(Format-SshCompletion ssh -Word 'PJP-L')" }
+        Test-Case 'ssh の補完: 宛先の空の語には、Host をみな名前の順 (大文字小文字を問わない) に出す' 'pjp-fox pjp-lynx pjp-otter PJP-Raiden web' { Format-SshCompletion ssh }
+        Test-Case 'ssh の補完: 打ちかけの語で、大文字小文字を問わずに前方一致で絞る' 'pjp-fox pjp-lynx pjp-otter PJP-Raiden | pjp-lynx' { "$(Format-SshCompletion ssh -Word 'pj') | $(Format-SshCompletion ssh -Word 'PJP-L')" }
         Test-Case 'ssh の補完: 当たる Host が無ければ何も出さない (ファイルの補完に任せる)' '' { Format-SshCompletion ssh -Word 'zzz' }
-        Test-Case 'ssh の補完: user@ の後ろで絞り、user@ を残す (最後の @ で切る)' 'me@pjp-fox me@pjp-lynx me@PJP-Raiden | a@b@web' {
+        Test-Case 'ssh の補完: user@ の後ろで絞り、user@ を残す (最後の @ で切る)' 'me@pjp-fox me@pjp-lynx me@pjp-otter me@PJP-Raiden | a@b@web' {
             "$(Format-SshCompletion ssh -Word 'me@pj') | $(Format-SshCompletion ssh -Word 'a@b@w')"
         }
-        Test-Case 'ssh の補完: 値を取るオプションとその値の後の語は宛先' 'pjp-fox pjp-lynx PJP-Raiden' { Format-SshCompletion ssh -Arguments '-p', '22', '-l', 'me' -Word 'pj' }
+        Test-Case 'ssh の補完: 値を取るオプションとその値の後の語は宛先' 'pjp-fox pjp-lynx pjp-otter PJP-Raiden' { Format-SshCompletion ssh -Arguments '-p', '22', '-l', 'me' -Word 'pj' }
         Test-Case 'ssh の補完: 値を取るオプション (-p・-i・-F・-o・-l) の値には出さない' '||||' {
             @('-p', '-i', '-F', '-o', '-l' | ForEach-Object { Format-SshCompletion ssh -Arguments $_ -Word 'w' }) -join '|'
         }
         Test-Case 'ssh の補完: まとめたフラグの最後が値を取るオプション (-vp) なら、次の語はその値' '' { Format-SshCompletion ssh -Arguments '-vp' -Word 'w' }
         Test-Case 'ssh の補完: 値をくっつけたオプション (-p22・-vp22) の次の語は宛先' 'web | web' { "$(Format-SshCompletion ssh -Arguments '-p22' -Word 'w') | $(Format-SshCompletion ssh -Arguments '-vp22' -Word 'w')" }
         Test-Case 'ssh の補完: ssh の -s (サブシステム) は値を取らない' 'web' { Format-SshCompletion ssh -Arguments '-s' -Word 'w' }
-        Test-Case 'ssh の補完: -J の値 (踏み台) にも Host を出す' 'pjp-fox pjp-lynx PJP-Raiden | web' { "$(Format-SshCompletion ssh -Arguments '-J' -Word 'pj') | $(Format-SshCompletion ssh -Arguments '-vJ' -Word 'w')" }
+        Test-Case 'ssh の補完: -J の値 (踏み台) にも Host を出す' 'pjp-fox pjp-lynx pjp-otter PJP-Raiden | web' { "$(Format-SshCompletion ssh -Arguments '-J' -Word 'pj') | $(Format-SshCompletion ssh -Arguments '-vJ' -Word 'w')" }
         Test-Case 'ssh の補完: 宛先の後ろ (コマンド) には出さない' '' { Format-SshCompletion ssh -Arguments 'pjp-fox' -Word 'w' }
         Test-Case 'ssh の補完: 宛先の後ろもオプションとして読む (ssh <宛先> -J の値に出す)' 'web' { Format-SshCompletion ssh -Arguments 'pjp-fox', '-J' -Word 'w' }
         Test-Case 'ssh の補完: コマンドが始まった後の -J はコマンドの引数 (出さない)' '' { Format-SshCompletion ssh -Arguments 'pjp-fox', 'ls', '-J' -Word 'w' }
@@ -1017,7 +1017,7 @@ try {
         Test-Case 'ssh の補完: -- の後の宛先の後ろはコマンド (-J も読まない)' '' { Format-SshCompletion ssh -Arguments '--', 'pjp-fox', '-J' -Word 'w' }
         Test-Case 'ssh の補完: 打ちかけのオプション (-lme@pj) には出さない' '' { Format-SshCompletion ssh -Word '-lme@pj' }
 
-        Test-Case 'scp の補完: オペランドには host: の形で出す' 'pjp-fox: pjp-lynx: PJP-Raiden:' { Format-SshCompletion scp -Word 'pj' }
+        Test-Case 'scp の補完: オペランドには host: の形で出す' 'pjp-fox: pjp-lynx: pjp-otter: PJP-Raiden:' { Format-SshCompletion scp -Word 'pj' }
         Test-Case 'scp の補完: 2 つ目のオペランド (送り先) にも出す' 'web:' { Format-SshCompletion scp -Arguments 'local.txt' -Word 'w' }
         Test-Case 'scp の補完: user@ を残して host: の形で出す' 'me@web:' { Format-SshCompletion scp -Word 'me@w' }
         Test-Case 'scp の補完: 値を取るオプション (-P) の後のオペランドに出し、値には出さない' 'web: | ' { "$(Format-SshCompletion scp -Arguments '-P', '22' -Word 'w') | $(Format-SshCompletion scp -Arguments '-P' -Word 'w')" }
@@ -1042,7 +1042,7 @@ try {
         }
 
         # 引用符で始めた語 (PowerShell 7 は閉じる引用符まで足して渡す) は、引用符を外して絞る。候補は囲みの要るときだけ囲む
-        Test-Case 'ssh の補完: 引用符で始めた語も、引用符を外して絞る' "pjp-fox pjp-lynx PJP-Raiden | me@web: | web" {
+        Test-Case 'ssh の補完: 引用符で始めた語も、引用符を外して絞る' "pjp-fox pjp-lynx pjp-otter PJP-Raiden | me@web: | web" {
             "$(Format-SshCompletion ssh -Word "'pj'") | $(Format-SshCompletion scp -Word '"me@w') | $(Format-SshCompletion sftp -Word "'w")"
         }
 
@@ -1080,13 +1080,13 @@ Show-Tab 'sftp -P 22 w'
 Show-Tab 'ssh -i w'
 Show-Tab "ssh 'pj"
 '@)
-    Test-Case 'ssh の Tab: ssh の後に Host が出る' 'ssh pj=pjp-fox pjp-lynx PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh pj=*' } }
-    Test-Case 'ssh の Tab: ssh.exe の後にも Host が出る' 'ssh.exe pj=pjp-fox pjp-lynx PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh.exe pj=*' } }
+    Test-Case 'ssh の Tab: ssh の後に Host が出る' 'ssh pj=pjp-fox pjp-lynx pjp-otter PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh pj=*' } }
+    Test-Case 'ssh の Tab: ssh.exe の後にも Host が出る' 'ssh.exe pj=pjp-fox pjp-lynx pjp-otter PJP-Raiden' { $sshTabOut | Where-Object { $_ -like 'ssh.exe pj=*' } }
     Test-Case 'ssh の Tab: scp の後に user@host: が出る' 'scp me@w=me@web:' { $sshTabOut | Where-Object { $_ -like 'scp me@w=*' } }
     Test-Case 'ssh の Tab: scp は host: の後ろに手元のファイルを並べる' "scp w=web: .${sep}web.key" { $sshTabOut | Where-Object { $_ -like 'scp w=*' } }
     Test-Case 'ssh の Tab: sftp の値を取るオプションの後に Host が出る' 'sftp -P 22 w=web' { $sshTabOut | Where-Object { $_ -like 'sftp -P 22 w=*' } }
     Test-Case 'ssh の Tab: -i の値はファイルの補完に落ちる (Host は出ない)' "ssh -i w=.${sep}web.key" { $sshTabOut | Where-Object { $_ -like 'ssh -i w=*' } }
-    Test-Case "ssh の Tab: 引用符で始めた語 (ssh 'pj) にも Host が出る" "ssh 'pj=pjp-fox pjp-lynx PJP-Raiden" { $sshTabOut | Where-Object { $_ -like "ssh 'pj=*" } }
+    Test-Case "ssh の Tab: 引用符で始めた語 (ssh 'pj) にも Host が出る" "ssh 'pj=pjp-fox pjp-lynx pjp-otter PJP-Raiden" { $sshTabOut | Where-Object { $_ -like "ssh 'pj=*" } }
     Test-Case 'ssh の Tab: 誤りを出さない' '' { @($sshTabOut | Where-Object { $_ -notlike '*=*' }) -join ' | ' }
 
     # 読み込んだ後に足した Host も出る (読み込むときに読まず、Tab のときに読む)

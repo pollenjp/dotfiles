@@ -3110,7 +3110,7 @@ PowerShell 7 と Windows PowerShell 5.1 のどちらでも動く。
 
 | 打った行 (行末で Tab) | 候補 |
 | --- | --- |
-| `ssh pj` | `pjp-fox`・`pjp-lynx` … (打ちかけの語で前方一致。大文字小文字は問わない) |
+| `ssh pj` | `pjp-fox`・`pjp-lynx`・`pjp-otter` … (打ちかけの語で前方一致。大文字小文字は問わない) |
 | `ssh me@pj` | `me@pjp-fox` … (`user@` を残す) |
 | `ssh -p 22 pj`・`ssh -J pj` | `pjp-fox` … (値を取るオプションの後の宛先と、`-J` の踏み台) |
 | `scp ./a.txt pj` | `pjp-fox:` … (`host:` の形。後ろに手元のファイルの補完も並ぶ) |
