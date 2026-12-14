@@ -1,7 +1,7 @@
-//! ユーザーの PATH (`HKCU\Environment` の `Path`) を読み、末尾に dir を足す。herdr-app の installer (`win/herdr-app/Install-HerdrApp.ps1` の
-//! Get-HerdrAppUserPathRaw・Set-HerdrAppUserPathRaw・Get-PathValueWithEntry) と同じ形: 生の値 (`%VAR%` を展開しない) を読み、値の型
-//! (REG_EXPAND_SZ・REG_SZ。値が無ければ REG_EXPAND_SZ) とほかの要素の書き方を変えずに末尾へ足し、user 変数を書いて消して、動いている
-//! プログラムに環境変数が変わったことを知らせる (WM_SETTINGCHANGE)。registry は PowerShell で触る (runner は OS の API を外のコマンドで
+//! ユーザーの PATH (`HKCU\Environment` の `Path`) を読み、末尾に dir を足す (頭に置く形もある: [`with_entry_first`])。herdr-app の installer
+//! (`win/herdr-app/Install-HerdrApp.ps1` の Get-HerdrAppUserPathRaw・Set-HerdrAppUserPathRaw・Get-PathValueWithEntry) と同じ形: 生の値 (`%VAR%` を
+//! 展開しない) を読み、値の型 (REG_EXPAND_SZ・REG_SZ。値が無ければ REG_EXPAND_SZ) とほかの要素の書き方を変えずに足し、user 変数を書いて消して、
+//! 動いているプログラムに環境変数が変わったことを知らせる (WM_SETTINGCHANGE)。registry は PowerShell で触る (runner は OS の API を外のコマンドで
 //! 呼ぶ)。値は env で渡し、script は ASCII だけにする (引用符と文字コードに頼らない)。
 
 use crate::link::path_key;
@@ -82,10 +82,21 @@ pub fn write(sys: &dyn Sys, shell: &Path, old: &str, new: &str) -> Result<(), St
 /// 大文字小文字・`/` と `\`) で比べる (herdr-app の installer の Test-HerdrAppPathEntry と同じ)。
 pub fn listed(raw: &str, dir: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
     let want = path_key(&dir.to_string_lossy(), true);
-    raw.split(';').any(|entry| {
-        let v = expand_env_vars(entry.trim().trim_matches('"'), env);
-        !v.is_empty() && path_key(&v, true) == want
-    })
+    raw.split(';').any(|entry| points_to(entry, &want, env))
+}
+
+/// PATH の 1 つの要素が、鍵 `want` (`path_key` の Windows の形) のディレクトリを指すか ([`listed`] の比べ方)。空の要素は指さない。
+fn points_to(entry: &str, want: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let v = expand_env_vars(entry.trim().trim_matches('"'), env);
+    !v.is_empty() && path_key(&v, true) == want
+}
+
+/// PATH の生の値で、`dir` を指す最初の要素が何番目か (0 から。空の要素は数えない。比べ方は [`listed`])。無ければ None。
+pub fn position(raw: &str, dir: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<usize> {
+    let want = path_key(&dir.to_string_lossy(), true);
+    raw.split(';')
+        .filter(|entry| !entry.trim().is_empty())
+        .position(|entry| points_to(entry, &want, env))
 }
 
 /// 生の値の末尾に `dir` を足した値 (末尾の `;` を落として `;<dir>`。空なら `<dir>`)。ほかの要素はそのまま。
@@ -96,6 +107,24 @@ pub fn with_entry(raw: &str, dir: &Path) -> String {
         d.into_owned()
     } else {
         format!("{base};{d}")
+    }
+}
+
+/// 生の値から `dir` を指す要素 (比べ方は [`listed`]) を全部抜き、頭に `dir` を足した値 (`<dir>;<残り>`。残りが無ければ `<dir>`)。ほかの要素は
+/// 並びも書き方 (`%VAR%`・引用符・間の空の要素) もそのままで、末尾の `;` だけを落とす。
+pub fn with_entry_first(raw: &str, dir: &Path, env: &dyn Fn(&str) -> Option<String>) -> String {
+    let d = dir.to_string_lossy();
+    let want = path_key(&d, true);
+    let rest: Vec<&str> = raw
+        .trim_end_matches(';')
+        .split(';')
+        .filter(|entry| !points_to(entry, &want, env))
+        .collect();
+    let rest = rest.join(";");
+    if rest.is_empty() {
+        d.into_owned()
+    } else {
+        format!("{d};{rest}")
     }
 }
 
@@ -136,6 +165,7 @@ mod tests {
     //! - PATH の要素の読み方: 前後の空白と `"` を落とし、`%VAR%` を展開し、末尾の区切りと大文字小文字の違いを同じに読む (herdr-app の
     //!   installer の Test-HerdrAppPathEntry と同じ)。区切りの境で見る (`…\binx` は違う)
     //! - 末尾に足す形 (末尾の `;` を落として `;<dir>`。空なら `<dir>`)。無い変数は `%NAME%` のまま残す
+    //! - 何番目か (空の要素は数えない) と、頭に置く形 (同じものを指す要素を全部抜いて `<dir>;<残り>`。ほかの要素の並びと書き方はそのまま)
     //! - 読む: 偽の PowerShell の `kind=`・`raw=` の 2 行を読み、生の値を読む script (DoNotExpandEnvironmentNames) を打つ。落ちたら誤り
     //! - 書く: 読んだ値と書く値を env で渡し、3 は「読んだ後に変わった」
 
@@ -186,6 +216,60 @@ mod tests {
         assert_eq!(
             with_entry("%USERPROFILE%\\x;C:\\y", bin),
             format!("%USERPROFILE%\\x;C:\\y;{BIN}")
+        );
+    }
+
+    #[test]
+    fn position_counts_non_empty_entries() {
+        let bin = Path::new(BIN);
+        assert_eq!(
+            position("%LOCALAPPDATA%\\dotfiles\\bin;C:\\x", bin, &env),
+            Some(0)
+        );
+        assert_eq!(
+            position(
+                ";;\"C:\\Users\\a\\AppData\\Local\\dotfiles\\bin\\\";C:\\x",
+                bin,
+                &env
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            position("C:\\x; ;c:/users/a/appdata/local/dotfiles/BIN", bin, &env),
+            Some(1)
+        );
+        assert_eq!(position("C:\\x;C:\\y", bin, &env), None);
+        assert_eq!(position("", bin, &env), None);
+        // 2 つあれば最初のもの
+        assert_eq!(position(&format!("C:\\x;{BIN};{BIN}"), bin, &env), Some(1));
+    }
+
+    #[test]
+    fn with_entry_first_moves_every_match_to_the_head() {
+        let bin = Path::new(BIN);
+        assert_eq!(with_entry_first("a;b;", bin, &env), format!("{BIN};a;b"));
+        assert_eq!(with_entry_first("", bin, &env), BIN);
+        assert_eq!(with_entry_first(";;", bin, &env), BIN);
+        // 同じものを指す要素 (%VAR% の形・大文字小文字・末尾の区切り) は全部抜き、ほかの要素の書き方と並びは変えない
+        assert_eq!(
+            with_entry_first(
+                "%USERPROFILE%\\x;%LOCALAPPDATA%\\dotfiles\\bin;\"C:\\y\";c:\\users\\a\\appdata\\local\\dotfiles\\bin\\;C:\\z",
+                bin,
+                &env
+            ),
+            format!("{BIN};%USERPROFILE%\\x;\"C:\\y\";C:\\z")
+        );
+        // 頭にあっても、ほかの所にある同じものは抜く
+        assert_eq!(
+            with_entry_first(&format!("{BIN};a;{BIN}"), bin, &env),
+            format!("{BIN};a")
+        );
+        // 間の空の要素は残す (末尾の ; だけを落とす)
+        assert_eq!(with_entry_first("a;;b", bin, &env), format!("{BIN};a;;b"));
+        // 区切りの境で見る (…\binx は違う)
+        assert_eq!(
+            with_entry_first(&format!("{BIN}x"), bin, &env),
+            format!("{BIN};{BIN}x")
         );
     }
 

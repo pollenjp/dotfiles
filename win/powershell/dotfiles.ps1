@@ -656,6 +656,11 @@ function Install-Fzf { & "$HOME\.config\powershell\Install-Fzf.ps1" @args }
 # dotfiles apply (runner の手順 starship) でも揃える。
 function Install-Starship { & "$HOME\.config\powershell\Install-Starship.ps1" @args }
 
+# Windows の mise (winget の jdx.mise の portable) を、dotfiles で固定した版に揃える。中身は同じ場所へ配る Install-Mise.ps1 (win/README.md の
+# 「mise」)。-Check なら確かめるだけ。入れ替えが要るときは、動いている mise (mise exec や、shims から起こした python などの下で動く mise) を
+# 先に終わらせる (動いていると止まる)。dotfiles apply (runner の手順 mise) でも揃える。
+function Install-Mise { & "$HOME\.config\powershell\Install-Mise.ps1" @args }
+
 # Windows の winget (アプリ インストーラー) を、dotfiles で固定した版以上に揃える (下げない)。中身は同じ場所へ配る Install-WinGet.ps1
 # (win/README.md の「winget」)。-Check なら確かめるだけ。GitHub の microsoft/winget-cli の Release の msixbundle と依存を固定した sha256 で
 # 確かめ、Add-AppxPackage でこのユーザーに入れる (UAC を出さない。動いている winget は終わる)。dotfiles apply (runner の手順 winget) でも揃える。

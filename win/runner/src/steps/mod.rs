@@ -48,6 +48,7 @@ pub mod import_pr;
 pub mod international;
 pub mod linker;
 pub mod local_env;
+pub mod mise_shims_path;
 pub mod notion;
 pub mod notion_tokens;
 pub mod one_password;
@@ -340,6 +341,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca の CLI の置き場をユーザーの PATH に足す (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-12-orca-cli-path-and-hub-register-design.md)
         Box::new(orca_cli_path::OrcaCliPath),
+        // mise の shims の置き場をユーザーの PATH の頭に置く (Windows にしか無い手順。mise を入れるのは ps1 の手順 mise。dotfiles-private の
+        // docs/superpowers/specs/2026-12-14-win-mise-design.md)
+        Box::new(mise_shims_path::MiseShimsPath),
         // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-11-orca-hub-design.md・2026-12-12-orca-cli-path-and-hub-register-design.md)
         Box::new(orca_hub::OrcaHub),
@@ -446,8 +450,10 @@ mod tests {
                 (97, "firefox"),
                 (97, "fzf"),
                 (97, "ghq"),
+                (97, "google-drive"),
                 (97, "herdr-app"),
                 (97, "line"),
+                (97, "mise"),
                 (97, "nerd-font"),
                 (97, "nodejs"),
                 (97, "notion-app"),
@@ -474,6 +480,7 @@ mod tests {
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
+                (98, "mise-shims-path"),
                 (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),

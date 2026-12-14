@@ -96,6 +96,7 @@ pin_json() {
     ghq) id=x-motemen.ghq ;;
     fzf) id=junegunn.fzf ;;
     starship) id=Starship.Starship ;;
+    mise) id=jdx.mise ;;
     agy) id=Google.AntigravityCLI ;;
     thorium) id=EDRLab.Thorium ;;
     orca) id=StablyAI.Orca ;;
@@ -132,7 +133,7 @@ new_case() {
   local d="${work}/$1" n
   mkdir -p "${d}/home" "${d}/scripts" "${d}/bin" "${d}/json" "${d}/rc" "${d}/err" "${d}/rc-local" "${d}/err-local"
   cp "${script}" "${d}/scripts/windows-pin-updates.sh"
-  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship agy thorium orca git gh pwsh vs-buildtools rustup; do
+  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship mise agy thorium orca git gh pwsh vs-buildtools rustup; do
     pin_json "${n}" "Windows の ${n}" 1.0.0 >"${d}/json/${n}.json"
   done
   pin_json codex 'Codex CLI' 0.177.3 >"${d}/json/codex.json"
@@ -288,7 +289,7 @@ d=$(new_case t1)
 pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
   '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330|||' >"${d}/json/claude-code.json"
 run "${d}" 0 --candidates
-if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
+if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
   && ! called "${d}" -vF -- '--dates' \
   && seen "${d}" -xF '■ Windows の Claude Code (claude-code)' \
   && seen "${d}" -F '2.1.322 (見送った: 速すぎた)' && seen "${d}" -F '2.1.330 (出た日が分からない)' \
@@ -352,14 +353,14 @@ d=$(new_case t5)
 run "${d}" 1 --list --json
 d2=$(new_case t5b)
 run "${d2}" 1 --list --json ntn herdr-core
-if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "codex", "agy", "thorium", "orca", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
+if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["openssh", "google-japanese-input", "ntn", "claude-code", "tailscale", "ghq", "fzf", "starship", "mise", "codex", "agy", "thorium", "orca", "git", "gh", "pwsh", "vs-buildtools", "rustup", "herdr-app", "herdr-core"])
     and (.items[] | select(.name == "ntn") | . == {name: "ntn", title: "Windows の ntn", files: ["win/ntn/Install-X.ps1"],
       pinned: "1.0.0", winget_id: "Notion.ntn", skip_file: "win/ntn/skipped-versions.txt", error: null})
     and (.items[] | select(.name == "herdr-app") | .winget_id == null and .files == ["win/herdr-app/Install-X.ps1"] and .pinned == "0.1.0")
     and (.items[] | select(.name == "codex") | . == {name: "codex", title: "Codex CLI", files: ["nix/pkgs/codex/releases.json"],
       pinned: "0.177.3", winget_id: null, skip_file: "nix/pkgs/codex/skipped-versions.txt", error: null})
     and ([.items[] | has("candidates") or has("targets")] | any | not)' "${d}/out" >/dev/null \
-  && [[ $(ncalls "${d}" winget) == 16 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
+  && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
   && ! called "${d}" -vF -- '--offline' \
   && ! called "${d}" -F -- '--dates' && ! called "${d}" '^gh ' \
   && [[ $(rc "${d2}") == 0 ]] && jq -e '[.items[].name] == ["ntn", "herdr-core"]' "${d2}/out" >/dev/null; then
@@ -407,7 +408,7 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '
         and .targets == {"1": "2.1.325", "3": "2.1.323", "7": "2.1.321"})
     and (.items[] | select(.name == "herdr-core") | .winget_id == null and .targets == {"1": "0.1.19", "3": "0.1.19", "7": null})
     and (.items[] | select(.name == "ntn") | .candidates == [] and .targets == {"1": null, "3": null, "7": null})' "${d}/out" >/dev/null \
-  && [[ $(grep -c -- '--dates' "${d}/calls") == 18 ]]; then
+  && [[ $(grep -c -- '--dates' "${d}/calls") == 19 ]]; then
   ok "--candidates --json は candidates (age_days・url の埋め) と targets を出し、見送った版・出た日の分からない版を上げ先にしない"
 else
   ng "--candidates --json" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
@@ -450,15 +451,15 @@ else
   ng "JSON の口の引数の誤り" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}")"
 fi
 
-# 10. 新しい版を引く口は、名前ごとに並べて起こす (herdr-app と herdr-core は 1 つ)。16 の winget の名前と codex と herdr の口が、どれも
+# 10. 新しい版を引く口は、名前ごとに並べて起こす (herdr-app と herdr-core は 1 つ)。17 の winget の名前と codex と herdr の口が、どれも
 #     ほかの口が起きるのを待ち合わせられる (順に起こすと、初めの口が待ちきれずに終わる)。--candidates も --candidates --json も
 d=$(new_case t10)
-FAKE_BARRIER=18 run "${d}" 0 --candidates
+FAKE_BARRIER=19 run "${d}" 0 --candidates
 d2=$(new_case t10b)
-FAKE_BARRIER=18 run "${d2}" 0 --candidates --json
-if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/met" 2>/dev/null) == 18 ]] \
-  && [[ $(rc "${d2}") == 0 && $(grep -c '' "${d2}/met" 2>/dev/null) == 18 ]] \
-  && jq -e '[.items[].name] | length == 19' "${d2}/out" >/dev/null; then
+FAKE_BARRIER=19 run "${d2}" 0 --candidates --json
+if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/met" 2>/dev/null) == 19 ]] \
+  && [[ $(rc "${d2}") == 0 && $(grep -c '' "${d2}/met" 2>/dev/null) == 19 ]] \
+  && jq -e '[.items[].name] | length == 20' "${d2}/out" >/dev/null; then
   ok "新しい版を引く口は、名前ごとに並べて起こす (--candidates も --candidates --json も)"
 else
   ng "並べて起こす" "rc=$(rc "${d}")/$(rc "${d2}") met=$(cat "${d}/met" 2>/dev/null | tr '\n' ' ') / $(cat "${d2}/met" 2>/dev/null | tr '\n' ' ') $(outerr "${d}")"

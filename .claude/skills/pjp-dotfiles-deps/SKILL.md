@@ -5,7 +5,7 @@ description: >-
   この repo を流すときに見つけて段ごとに読む。「dotfiles を更新して」「dotfiles の依存を上げて」「dotfiles に package update して」
   「Windows に固定した版を上げて」と言われてこの skill を先に開いたら、ここから始めず、依存の更新の skill の流れで進め、その段で
   ここの節を読む。閉包スキャンが whitelist に無い findings で止めたとき、Windows に固定した版 (OpenSSH・Google 日本語入力・
-  ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・Antigravity (agy)・Thorium Reader・Orca・herdr-app・herdr-core と、bootstrap の Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・rustup) の上げ先を聞くとき、
+  ntn・Claude Code・Tailscale・ghq・fzf・starship・mise・Codex CLI・Antigravity (agy)・Thorium Reader・Orca・herdr-app・herdr-core と、bootstrap の Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・rustup) の上げ先を聞くとき、
   merge の後の反映 (setup・mise の go と node・Windows のアプリ) を案内するときに読む。
 metadata:
   pjp-extends: deps
@@ -33,7 +33,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 
 | 対象 | わけ |
 | --- | --- |
-| Windows に固定した版 (`deps.toml` の `[[pins]]` の `windows`): OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI・Antigravity (agy)・Thorium Reader・Orca・herdr-app・herdr-core と、bootstrap の git・gh・pwsh・vs-buildtools・rustup | 版を `win/<名前>/Install-*.ps1`・`win/bootstrap/Install-Bootstrap.ps1` (bootstrap の 5 つ。名前ごとの param) と `nix/pkgs/herdr-core/releases.json` に固定している。repo の口 (`nix/scripts/windows-pin-updates.sh --candidates --json`) が、猶予ごとの上げ先を出す |
+| Windows に固定した版 (`deps.toml` の `[[pins]]` の `windows`): OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise・Codex CLI・Antigravity (agy)・Thorium Reader・Orca・herdr-app・herdr-core と、bootstrap の git・gh・pwsh・vs-buildtools・rustup | 版を `win/<名前>/Install-*.ps1`・`win/bootstrap/Install-Bootstrap.ps1` (bootstrap の 5 つ。名前ごとの param) と `nix/pkgs/herdr-core/releases.json` に固定している。repo の口 (`nix/scripts/windows-pin-updates.sh --candidates --json`) が、猶予ごとの上げ先を出す |
 
 外すもの:
 
@@ -44,7 +44,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | ask-reason (`nix/pkgs/ask-reason/` と `win/ask-reason/`。`deps.toml` の `skip`) | 自作のアプリ (エージェントのコマンドの前に理由の窓を出す)。公開からの猶予を置かず、Release を出す流れで WSL と Windows を同じ PR で上げる (WSL の側が渡す依頼の形の版が変わった版どうしでは窓が出ない。`nix/README.md` の「ask-reason の新しい版を出したとき」) |
 | cc-pages (`win/cc-pages/release.json`) | 自作の OSS (Windows の runner の手順 `cc-pages` が入れる exe)。公開からの猶予を置かず、cc-pages の Release を出す流れで版と zip の SHA-256 を上げる (`win/README.md` の「cc-pages の新しい版を出したとき」) |
 | PowerToys | 版を固定しない |
-| winget のアプリ (`win/winget-app/Install-WingetApp.ps1` と runner の `steps/ensure.rs` の表。Everything・7-Zip・Notion・Discord・OBS Studio・Slack・Firefox・ScreenToGif・Voicemeeter Banana・Rufus・LINE (Microsoft Store の source)・Node.js (LTS)・1Password CLI) | 版を固定しない (入っていなければ入れるだけ。アプリが自分で上げるか winget upgrade で上げる) |
+| winget のアプリ (`win/winget-app/Install-WingetApp.ps1` と runner の `steps/ensure.rs` の表。Everything・7-Zip・Notion・Discord・OBS Studio・Slack・Firefox・Google Drive・ScreenToGif・Voicemeeter Banana・Rufus・LINE (Microsoft Store の source)・Node.js (LTS)・1Password CLI) | 版を固定しない (入っていなければ入れるだけ。アプリが自分で上げるか winget upgrade で上げる) |
 | winget 自身 (`win/winget/Install-WinGet.ps1`) | 固定した版は下限で、新しい版を追いかけない (Store が使える PC は Store が上げる)。dotfiles の道具が新しい winget の動きを前提にするとき・直したい不具合があるときだけ、その PR で上げる (`win/README.md` の「winget の固定した版を上げる」) |
 | `nix/pkgs/upstream/` (`deps.toml` の `skip`) | 期間付きの例外 (`fromUpstream`) の中身。上げずに、片付け (「上げ方」) で扱う。項目が無いあいだはディレクトリも無い (`skip` と `[upstream_cleanup]` は、次に足す例外のために残す) |
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |

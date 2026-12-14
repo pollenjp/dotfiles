@@ -13,7 +13,7 @@
 //! - herdr-app に 7 日たった見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版か
 //!   7 日たっていない版だけ・windowsHerdr が false なら添えない
 //! - 名前の on/off: windowsNtn・windowsClaudeCode・windowsHerdr (herdr-app・herdr-core)・windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy (既定は off) と、bootstrap の 4 つと
-//!   ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ。同じものを入れる手順と同じ switch (ghq・fzf・starship を入れる手順は
+//!   ghq・fzf・starship・mise は Windows の ghq に dotfiles の clone があるときだけ。同じものを入れる手順と同じ switch (ghq・fzf・starship・mise を入れる手順は
 //!   いつも on の Windows にしか無い手順で、bootstrap の clone の runner が流す)。問い合わせには on の名前だけが入る
 //! - 確かめられない名前はわけを添えて 1 行出して failed (ほかの名前の知らせる版は知らせる。わけは最初の名前のもの): 問い合わせの全体の失敗
 //!   (gh の stderr・JSON でない応答・上限を過ぎた。全部の名前)・別名だけの失敗 (その名前だけ。出た日の一覧の失敗は、見送っていない新しい版が
@@ -89,6 +89,7 @@ fn pinned_of(name: &str) -> &'static str {
         "ghq" => "1.12.0",
         "fzf" => "0.75.0",
         "starship" => "1.27.0",
+        "mise" => "2026.12.0",
         "codex" => "0.170.0",
         "agy" => "1.5.14",
         "thorium" => "3.5.1",
@@ -114,6 +115,7 @@ fn id_of(name: &str) -> &'static str {
         "ghq" => "x-motemen.ghq",
         "fzf" => "junegunn.fzf",
         "starship" => "Starship.Starship",
+        "mise" => "jdx.mise",
         "agy" => "Google.AntigravityCLI",
         "thorium" => "EDRLab.Thorium",
         "orca" => "StablyAI.Orca",
@@ -1328,7 +1330,7 @@ fn nothing_newer_is_ok() {
 // ------------------------------------------------------------------ 名前の on/off
 
 /// ntn・Claude Code は windowsNtn・windowsClaudeCode が false なら確かめない。openssh・tailscale・codex・agy は windowsOpenssh・windowsTailscale・windowsCodex・windowsAgy が true のときだけ。bootstrap の 4 つと
-/// ghq・fzf・starship は Windows の ghq に dotfiles の clone があるときだけ。問い合わせに入るのは on の名前だけ
+/// ghq・fzf・starship・mise は Windows の ghq に dotfiles の clone があるときだけ。問い合わせに入るのは on の名前だけ
 #[test]
 fn names_follow_the_host_switches() {
     let checked = |w: &World| -> Vec<String> {
@@ -1409,9 +1411,9 @@ fn name_switches_match_the_install_steps() {
     for name in ["git", "gh", "pwsh", "vs-buildtools", "rustup"] {
         assert_eq!(name_gate(name), NameGate::Bootstrapped);
     }
-    // ghq・fzf・starship を入れる手順はいつも on の手順で、bootstrap が clone した dotfiles の runner が流す。知らせるのも、bootstrap の
+    // ghq・fzf・starship・mise を入れる手順はいつも on の手順で、bootstrap が clone した dotfiles の runner が流す。知らせるのも、bootstrap の
     // 4 つと同じく clone があるときだけ
-    for name in ["ghq", "fzf", "starship"] {
+    for name in ["ghq", "fzf", "starship", "mise"] {
         let step = crate::steps::ps1::SPECS
             .iter()
             .find(|s| s.id == name)
@@ -2866,19 +2868,29 @@ fn codex_texts_match_the_wsl_script() {
     assert_eq!(codex::SKIPPED_REL, "nix/pkgs/codex/skipped-versions.txt");
 }
 
+/// `reads_the_real_repo_files` が名前ごとに足す新しい版 (どの固定した版よりも新しい版。pwsh は読む線 7.6 の中、mise は年の版)
+fn far_newer(name: &str) -> &'static str {
+    match name {
+        "pwsh" => "7.6.99.0",
+        "mise" => "2999.1.0",
+        _ => "99.0.0",
+    }
+}
+
 /// repo の本物の ps1・見送りの一覧・releases.json を読める (GitHub には新しい版を 1 つずつ、30 日前に出たと答えさせる)
 #[test]
 fn reads_the_real_repo_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let groups = Groups::embedded().unwrap();
     let t = TempDir::new("pin-updates-real");
-    // 名前ごとに、固定した版に関わらず 99.0.0 (pwsh は 7.6.99.0) を足した作り物
+    // 名前ごとに、固定した版に関わらず新しい版 (far_newer) を足した作り物
     let mut net = Net::default();
     for s in SPECS {
-        let (new, others): (&str, &[&str]) = if s.name == "pwsh" {
-            ("7.6.99.0", &["7.7.0.0", "Preview"])
+        let new = far_newer(s.name);
+        let others: &[&str] = if s.name == "pwsh" {
+            &["7.7.0.0", "Preview"]
         } else {
-            ("99.0.0", &["0.0.1"])
+            &["0.0.1"]
         };
         let mut es = entries(others);
         es.push(dir_ago(new, 30));
@@ -2923,11 +2935,7 @@ fn reads_the_real_repo_files() {
     assert_eq!(outcomes[0].kind, Kind::Info, "{out}");
     assert_eq!(outcomes[0].notes.len(), NAMES.len() + 2, "{out}");
     for spec in SPECS {
-        let want = if spec.name == "pwsh" {
-            "7.6.99.0"
-        } else {
-            "99.0.0"
-        };
+        let want = far_newer(spec.name);
         assert!(
             out.contains(&format!("   {}: ", spec.title)) && out.contains(&format!(" → {want}\n")),
             "{}: {out}",
