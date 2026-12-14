@@ -8,7 +8,7 @@
 //! | `settings.json`・`CLAUDE.md` | `~/.claude` へのファイルの symlink (管理者の権限か開発者モードが要る。足りないものを全部のアカウントのぶん集め、直に張れなければ UAC の確認 1 回でまとめて張る) |
 //! | `projects` | `~/.claude/projects` への junction (履歴と auto memory) |
 //! | `skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude/<種類>` の中身を 1 つずつ (dir は junction、ファイルは記録つきの写し。claude-skills の手順と同じ `Linker`)。skills はリンク・`pjp-*`・runner が書く実体 (hc・herdr-app) だけ、どの種類も `synced`・`manifest.json` は写さない |
-//! | `plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (触らない) |
+//! | `plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (この手順は触らない。`.claude.json` の初めての画面を済ませた印は、launcher が起こす前に入れる。`crate::onboarding`) |
 //! | `%LOCALAPPDATA%\dotfiles\bin\claude-<名前>.exe`・`claude-account.exe` | この runner の exe の写し (exe の名前で launcher・管理のコマンドとして動く。`crate::launcher`・`crate::account_cli`)。動いている exe は上書きできないので、退けてから置く |
 //!
 //! アカウントは既定 ([`DEFAULT_ACCOUNTS`]) と、`claude-account add` が書く登録 (`crate::accounts`。`%USERPROFILE%\.config\claude-accounts\accounts.json`)。

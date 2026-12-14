@@ -15,7 +15,7 @@
 //   欄の 1 行目はわけの字 | ボタンの組 (「入力欄に入れる」「送信」。右寄せで、欄の右上)、その下に答えの文。その下の一覧だけがスクロールし、
 //   答えの欄は隠れない。ペインの下端に置かないのは、herdr-app の通知 (toast) が窓の右下に出て、問いのペイン (端末の右に開く) の下端の
 //   「送信」と重なるため。
-//   わけの行: 送った・止まったわけや開かなかったリンクのわけ・写せなかった ID のわけ (status) は、問いがあれば答えの欄のわけの字に、無ければ
+//   わけの行: 送った・止まったわけや開かなかったリンクのわけ・写せなかった ID のわけ・選んだ字を写した知らせ (status) は、問いがあれば答えの欄のわけの字に、無ければ
 //   ペインの一番下の行に出す。
 //   どの role のペインも、開いたときに自分からキーボードを取らない (handle に focus するのは、pane.go で来た "focus" (nextCommand) と、
 //   ユーザーが選択肢をクリックしたときだけ。図を大きく見る小窓は別で、開いたときに focus する)。
@@ -149,6 +149,22 @@
 //     写すボタンも押せない (薄く出す)。ほかの写しのペインが送っている間に押すと、写さずに ✗ とわけを出す。写す側は印を置かない (写すのは
 //     押した中で済み、送信を待たせない)。送る途中で herdr-app がペインを閉じて印が残ると、印が切れるまで (35 秒) 写せない (送信と同じ)。
 //   - アイコンのパスは MOD から作る (MOD を書き換えた写しは、写しのフォルダの copy.svg を読む)。
+//
+// 字を選んで写す: panel の選べる字 (markdown の文 (markdown の節の text・問いの body・Q&A の答え)・大きく見る小窓の図の説明と、下の題) は、ドラッグ
+//   (ダブルクリック・トリプルクリックも) で選べ、選んで離すと、選んだ字 (TextView が前後の空白を除いたもの) をすぐ write_to_clipboard でクリップボードに
+//   入れる (herdr-app の端末の copy_on_select と同じ手触り)。入れたら、わけの行に「写した (N 字)」(N は字の数) を 1.5 秒 (PICK_NOTE_MS) 出し、出す前の
+//   わけに戻す (その間にほかのわけが出たら、それを残す)。選択が消えた (TextView が null を渡す)・空白だけを選んだときは何もしない。panel のペインが
+//   送っている間 (上の「ID を写すボタン」と同じ、送っている印のある間) は入れず、わけを出す。大きく見る小窓にはわけの行が無いので、図の説明を選んでも
+//   知らせは出ない (入れはする)。panel の図の下の説明 (caption) は押すと小窓を開くので、今までどおり選べない。
+//   - 選べる題: 問いの題 (Q1 などの札の右の字)・節の題 (Q&A の節は後ろの「(N)」も)・Q&A の項目の題 (「Q. <q>」)・木 (work) の行の題のうち url の
+//     無いもの。題の字は、ASCII の約物を全部 \ で escape して TextView.markdown に渡し (plainMd)、markdown として読ませずに字のまま出す (* _ ` [ < などが
+//     入っても崩れず、素の URL もリンクにしない。行の頭の空白は除き、改行は行を分けて出す (空の行は詰める))。字の大きさ・太さ・色・取り消し線は、
+//     包む要素から継ぐ。url のある題・ID・リンクの字は、今までどおり押すと開く字で、選べない。畳んだ済んだ木の行の 1 行の題は … で省くので、素の字
+//     (開くと選べる)。
+//   - 開け閉めとの兼ね合い: 押すと開け閉めする題の欄 (節の題の欄・Q&A の項目の頭の行) は、左で押してから押したまま 4 px (DRAG_PX) より動いて離すと、
+//     字を選んだとみて開け閉めしない (押した所と動きは欄の on_mouse_down・on_mouse_move で見る)。動かさずに離した (ただのクリック) なら、今までどおり
+//     開け閉めする。ダブルクリックで語を選んだときの開け閉めは、今までのダブルクリックと同じ (節の題の欄は 2 回とも開け閉めして元に戻り、Q&A の
+//     項目の頭の行は 1 回目だけ開け閉めする)。木の行は印 (▸・▾) を押して開け閉めするので、題は選ぶだけ。
 //
 // Q&A (type "qa"): ユーザーの問いと、ハブの答えを 1 つの項目にして、問いごとに開け閉めする (アコーディオン)。答えがほかの子の返答に
 //   紛れないように、ハブはユーザーに問われたら答えをこの節の項目に書く。節の形は { type: "qa", id, title, items: [<項目>…], collapsed }、
@@ -759,6 +775,22 @@ const COPY_MARK_MS = 1500;
 // ボタンのアイコン (この mod のフォルダの SVG。字の色で塗る)。MOD から作るので、MOD を書き換えた写しは写しのフォルダのものを読む
 const COPY_ICON = `${MOD}/copy.svg`;
 
+// ---- 字を選んで写す (頭のコメントの「字を選んで写す」) ----
+// 写したわけ「写した (N 字)」をわけの行に出しておく長さ (ms。ID を写すボタンの ✓ と同じ)
+const PICK_NOTE_MS = COPY_MARK_MS;
+// 押した所から押したまま、これより (window の logical px) 動いてから離したら、ドラッグで字を選んだとみて、題の欄の on_click で開け閉めしない
+const DRAG_PX = 4;
+// 題の字を、markdown として読ませずに字のまま TextView.markdown に渡す形: ASCII の約物を全部 \ で escape し (CommonMark は ASCII の約物なら
+// どれも \ で字にする。* _ ` [ < # | ~ & も、行の頭の 1. - > も、素の URL の autolink も効かない)、行の頭の空白を除き (4 つの空白でコードに
+// しない)、空白だけの行を除いて、残りの行を hard break (行の末の \) でつなぐ
+const plainMd = (v) =>
+  str(v)
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.trimStart().replace(/[!-/:-@[-`{-~]/g, "\\$&"))
+    .filter((l) => l !== "")
+    .join("\\\n");
+
 // ---- Q&A (頭のコメントの「Q&A」) ----
 // Q&A の節の項目。形の違う項目 (null・数など) は中身の無い項目とみる。i は items の中の位置 (id の無い項目の鍵と、初めの開け閉めに使う)
 const qaItemsOf = (s) => listOf(s?.type === "qa" ? s.items : null).map((v, i) => ({ it: objOr(v), i }));
@@ -1281,6 +1313,10 @@ export default class HubPanel extends View {
     // (わけの行に出したもの。次に写せたら消す)。closed は、herdr-app がこの写しを閉じたか (閉じた後は描き直さない)
     this.copied = null;
     this.copyMsg = null;
+    // 字を選んで写す: 写したわけ ({ msg: わけの行に出した字, prev: 出す前のわけの字 }。PICK_NOTE_MS の後に、わけの字が msg のままなら prev に
+    // 戻して null) と、押すと開け閉めする題の欄を左で押した所 ({ x, y, moved }。離した on_click で読んで null。dragWatch)
+    this.pickNote = null;
+    this.titleDown = null;
     this.closed = false;
     this.opening = false; // 問いを開くボタンで割ってから、新しいペインを確かめ終えるまで true (続けて押しても割らない)
     this.handle = cx.focus_handle();
@@ -1798,7 +1834,7 @@ export default class HubPanel extends View {
           .gap(8)
           .items_center()
           .child(this.badge(`Q${qi + 1}`, c.solid, c.solidFg))
-          .child(div().flex_1().min_w(0).text_size(this.fs(14)).font_semibold().text_color(c.fg).child(q.title ?? "")),
+          .child(div().flex_1().min_w(0).text_size(this.fs(14)).font_semibold().text_color(c.fg).child(this.plainText(`hp-tt-q-${q.id}`, q.title))),
       )
       .when(!!q.body, (el) => el.child(div().text_color(c.fg).child(this.md(`hp-qb-${q.id}`, q.body))))
       .children(opts);
@@ -1902,14 +1938,17 @@ export default class HubPanel extends View {
     const nm = closed ? this.newMark(skey, `hp-sn-${id}${sfx}`, c) : null;
     const fold = this.hasKids(skey);
     // 題の欄は、中身の幅を元の幅にして伸び (flex_auto)、開け閉めのボタンと同じ行に入らなければ 1 行を取って縮む (min_w(0) で題が折り返す)
-    const head = h_flex()
-      .id(`hp-sh-${id}${sfx}`)
+    const head = this.dragWatch(h_flex().id(`hp-sh-${id}${sfx}`))
       .flex_auto()
       .min_w(0)
       .gap(6)
       .items_center()
       .cursor_pointer()
-      .on_click((_, cx) => this.setFold([skey], closed, cx, pin))
+      .on_click((_, cx) => {
+        // ドラッグで題の字を選んだときは開け閉めしない (頭のコメントの「字を選んで写す」)
+        if (this.dragged()) return;
+        this.setFold([skey], closed, cx, pin);
+      })
       .child(div().flex_none().w(this.fs(12)).text_color(c.dim).child(closed ? "▸" : "▾"))
       .when(!!nm, (el) => el.child(nm))
       .child(
@@ -1920,7 +1959,7 @@ export default class HubPanel extends View {
           .font_semibold()
           .text_color(marked || done ? c.muted : c.fg)
           .when(marked, (el) => el.line_through())
-          .child(s.type === "qa" ? this.qaTitle(s) : (s.title ?? "")),
+          .child(this.plainText(`hp-tt-s-${id}${sfx}`, s.type === "qa" ? this.qaTitle(s) : s.title)),
       );
     // 欄は消す印のボタンの高さを最低にし、1 行に収まる間は題とボタンを消す印のボタンと上下の中ほどにそろえる (折り返して高くなれば、消す印の
     // ボタンは右上に留まる)
@@ -2287,7 +2326,78 @@ export default class HubPanel extends View {
   md(id, text) {
     return TextView.markdown(id, str(text))
       .selectable(true)
+      .on_selection_change((sel, cx) => this.pickCopy(sel, cx))
       .on_link_click((url, cx) => this.openLink(url, cx));
+  }
+
+  // ---- 字を選んで写す (頭のコメントの「字を選んで写す」) ----
+
+  // 題の字: markdown として読ませず字のまま (plainMd) の TextView で出し、選べるようにする (選んだら pickCopy で写す)。字の大きさ・太さ・色・
+  // 取り消し線は、包む要素から継ぐ。id は TextView の id (貼り付けた写しの題は -pin を付けて分ける)
+  plainText(id, text) {
+    return TextView.markdown(id, plainMd(text))
+      .selectable(true)
+      .on_selection_change((sel, cx) => this.pickCopy(sel, cx));
+  }
+
+  // 選んだ字が決まった (TextView の on_selection_change): 字 (前後の空白を除いたもの。空白だけは null で来る) を write_to_clipboard で入れ、わけの
+  // 行に「写した (N 字)」を PICK_NOTE_MS の間出す (N は字の数。サロゲートの組は 1 字)。null (選択が消えた) と空の字では何もしない。panel のペインが
+  // 送っている間は入れず、わけを出す (「入力欄に入れる」の途中にクリップボードを替えると、答えの代わりに選んだ字が入力欄に貼られる。ID を写す
+  // ボタンと同じ)。消すときは、わけの字がまだ「写した」のままなら、出す前のわけに戻す (送ったわけなどを消さない)
+  pickCopy(sel, cx) {
+    const text = typeof sel?.text === "string" ? sel.text : "";
+    if (text === "") return;
+    const until = shared(SEND_KEY);
+    let msg;
+    if (this.busy || (typeof until === "number" && until > Date.now())) {
+      msg = "選んだ字を写さなかった (panel のペインが送っている。送り終えてから選び直す)";
+    } else {
+      try {
+        cx.write_to_clipboard(text);
+        msg = `写した (${[...text].length} 字)`;
+      } catch (e) {
+        msg = `選んだ字を写せない: ${e}`;
+      }
+    }
+    // 前の「写した」がまだ出ていれば、その前のわけを戻す先にする
+    const prev = this.pickNote && this.status === this.pickNote.msg ? this.pickNote.prev : this.status;
+    const note = { msg, prev };
+    this.pickNote = note;
+    this.status = msg;
+    cx.notify();
+    // 待つのは cx.spawn の cx でする
+    cx.spawn(async (cx) => {
+      await cx.sleep(PICK_NOTE_MS);
+      if (this.closed || this.pickNote !== note) return;
+      this.pickNote = null;
+      if (this.status !== msg) return;
+      this.status = note.prev;
+      cx.notify();
+    });
+  }
+
+  // 押すと開け閉めする題の欄 (el) に付ける: 左で押した所を控え、押したまま DRAG_PX より動いたら印を付ける。欄の on_click は頭で dragged() を
+  // 引き、印があれば (ドラッグで字を選んだ) 開け閉めしない。on_mouse_move は押しているボタンを渡さない版があるので、押してからの動きだけを数える
+  // (押した後に欄の外で離して on_click が来なかった控えは、次に押したときに替わる)
+  dragWatch(el) {
+    return el
+      .on_mouse_down("left", (e) => {
+        const p = e?.position;
+        this.titleDown = { x: p?.x ?? 0, y: p?.y ?? 0, moved: false };
+      })
+      .on_mouse_move((e) => {
+        const d = this.titleDown;
+        const p = e?.position;
+        if (!d || d.moved || !p) return;
+        if (Math.hypot(p.x - d.x, p.y - d.y) > DRAG_PX) d.moved = true;
+      });
+  }
+
+  // 題の欄の on_click の頭で引く: 押してから DRAG_PX より動いたか (控えは消す)
+  dragged() {
+    const moved = this.titleDown?.moved === true;
+    this.titleDown = null;
+    return moved;
   }
 
   // url を既定のブラウザで開く。http と https (webUrl) だけで、ほかは開かずにわけの行にわけを出す。開けたら、前に出した開かなかった
@@ -2522,8 +2632,7 @@ export default class HubPanel extends View {
     const sfx = pin ? "-pin" : "";
     const at = str(it.at).trim();
     const nm = o.open ? null : this.newMark(o.key, `hp-qn-${id}-${i}${sfx}`, c);
-    const head = h_flex()
-      .id(`hp-qh-${id}-${i}${sfx}`)
+    const head = this.dragWatch(h_flex().id(`hp-qh-${id}-${i}${sfx}`))
       .flex_1()
       .min_w(0)
       .gap(o.gap)
@@ -2531,6 +2640,8 @@ export default class HubPanel extends View {
       .cursor_pointer()
       .tooltip(o.open ? "畳む" : "開く")
       .on_click((e, cx) => {
+        // ドラッグで題の字を選んだときは開け閉めしない (頭のコメントの「字を選んで写す」)
+        if (this.dragged()) return;
         // ダブルクリックの 2 回目は数えない (開いてすぐ畳まない)
         if ((e?.click_count ?? 1) > 1) return;
         this.setFold([o.key], !o.open, cx, pin);
@@ -2544,7 +2655,7 @@ export default class HubPanel extends View {
           .font_semibold()
           .text_color(o.marked ? c.muted : c.fg)
           .when(o.marked, (el) => el.line_through())
-          .child(`Q. ${o.q}`),
+          .child(this.plainText(`hp-tt-qa-${id}-${i}${sfx}`, `Q. ${o.q}`)),
       )
       .when(at !== "", (el) => el.child(div().flex_none().text_size(this.ts(10)).text_color(c.dim).child(at)));
     return h_flex()
@@ -3030,10 +3141,14 @@ export default class HubPanel extends View {
     const ink = o.faint ? c.muted : c.fg; // 題の色
     const chips = kind === "ticket" ? this.ticketChips(r, c) : kind === "pr" ? this.prChips(r, c) : [];
     // ID の無い行 (item など) は、題を太字にして行の名前にする
+    // 題: url があれば押すと開くリンク。無ければ選べる字 (頭のコメントの「字を選んで写す」)。畳んだ済んだ行 (brief) の題は … で省くので、素の字
     const t =
       title === ""
         ? null
-        : this.linkText(`hp-wtt-${id}-${path}`, title, url, ink, c, ink)
+        : (url || brief
+            ? this.linkText(`hp-wtt-${id}-${path}`, title, url, ink, c, ink)
+            : div().id(`hp-wtt-${id}-${path}`).text_color(ink).child(this.plainText(`hp-tt-w-${id}-${path}`, title))
+          )
             .min_w(0)
             .when(rid === "", (e) => e.font_semibold());
     const sum = o.summary === "" ? null : div().text_size(this.ts(11)).text_color(c.muted).child(o.summary);
@@ -3643,7 +3758,7 @@ export default class HubPanel extends View {
           .child(this.figure(s, s.id ?? "big", W, H, k, c)),
       )
       .when(!!s.caption, (el) =>
-        el.child(div().text_size(this.fs(12)).text_color(c.muted).child(TextView.markdown("hp-big-cap", s.caption).selectable(true))),
+        el.child(div().text_size(this.fs(12)).text_color(c.muted).child(TextView.markdown("hp-big-cap", s.caption).selectable(true).on_selection_change((sel, cx) => this.pickCopy(sel, cx)))),
       );
   }
 

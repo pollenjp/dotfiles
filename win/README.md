@@ -1404,7 +1404,7 @@ claude-work                                # 初回は /login で会社のアカ
 | `.claude-<名前>\settings.json`・`CLAUDE.md` | `~/.claude` へのファイルの symlink。ファイルの symlink は管理者の権限か開発者モードが要るので、足りないものを全部のアカウントのぶん集め、直に張れなければ **UAC の確認 1 回**でまとめて張る (昇格した cmd の `mklink`)。足りていれば確認は出ない |
 | `.claude-<名前>\projects` | `~/.claude\projects` への junction (履歴と auto memory。権限は要らない) |
 | `.claude-<名前>\skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude\<種類>` の中身を 1 つずつ写す (dir は junction、ファイルは記録つきのコピー。記録は `%LOCALAPPDATA%\dotfiles\state\claude-accounts.deployed.json`)。skills はリンク・`pjp-*`・runner が書く `hc`・`herdr-app` だけで、`synced`・`manifest.json` は写さない (Claude Code がアカウントごとに置く) |
-| `.claude-<名前>\plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (触らない) |
+| `.claude-<名前>\plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (この手順は触らない。`.claude.json` には、launcher が起こす前に初めての画面を済ませた印を入れることがある。下の launcher の行) |
 | `%LOCALAPPDATA%\dotfiles\bin\claude-<名前>.exe`・`claude-account.exe` | runner の exe の写し (exe の名前で launcher・管理のコマンドとして動く)。置き場をユーザーの PATH の末尾に足す (`HKCU\Environment` の生の値に足す。値の型と、ほかの要素の `%VAR%` の書き方はそのまま) |
 
 - launcher は `~/.claude-<名前>\settings.json` と `projects` が `~/.claude` の同じ名前へのリンクでなければ、Claude Code を起こさずに止まる (Claude Code は
@@ -1412,6 +1412,12 @@ claude-work                                # 初回は /login で会社のアカ
   `CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN` (`/login` の資格情報より優先される env) を外し、`CLAUDE_CONFIG_DIR` を付けて PATH の
   `claude.exe` を起こし、その終了コードで終わる。exe なので PowerShell・Git Bash・cmd からも、`hc run` のように shell を通さない起こし方からも
   同じ名前で打てる
+- launcher は起こす前に、`.claude-<名前>\.claude.json` に初めての画面 (色の選択・注意書き) を済ませた印 `hasCompletedOnboarding` を入れる
+  (token のアカウントと、`/login` の資格情報 `.credentials.json` があるアカウントだけ。印が `true` なら書かない。ほかのキーと順は残す)。
+  印が無いと、そのアカウントをその PC で初めて起こしたときに、共有の `settings.json` に `theme` があっても色の選択から聞かれるため。
+  ログインしていない subscription のアカウントには入れない (印はオンボーディングのログインの段も飛ばすので、今までどおり色の選択と
+  ログインを案内させる)。JSON として読めないなどで入れられなければ、1 行知らせて起こす。素の `claude` (`~/.claude.json`) は launcher を
+  通らないので入れない。振る舞いは Linux と同じ (`nix/README.md` の「[初めての画面を省く](../nix/README.md#初めての画面を省く-hascompletedonboarding)」)
 - Ctrl+C は Claude Code に任せる (launcher は Ctrl+C・Ctrl+Break を受け流すだけで、自分だけが落ちない)。launcher だけを外から止めると
   `claude.exe` は残る (端末を閉じれば両方終わる)
 - UAC の確認を断った・出せない (SSH の会話・非対話) ときは、symlink の行だけを ⚠ にして、ほかは用意する。次の `dotfiles apply` でまた聞く。
@@ -1421,7 +1427,7 @@ claude-work                                # 初回は /login で会社のアカ
   初めて足した後は herdr-app を上げ直すか、新しい PowerShell で打つ
 - launcher は runner の exe の写しなので、runner を作り直すと (clone を pull すると) `dotfiles check` が「書き直す」と出す。`dotfiles apply` で
   置き直す (会話の途中で動いている launcher は退けてから置き、退けたものは次に置くときに消す)
-- アカウントごとに分かれるもの (Linux と同じ): `.claude.json` (repo ごとの「信頼する」の確認・MCP サーバーの設定)・↑ キーの入力履歴・
+- アカウントごとに分かれるもの (Linux と同じ): `.claude.json` (repo ごとの「信頼する」の確認・MCP サーバーの設定・初めての画面を済ませた印)・↑ キーの入力履歴・
   巻き戻し・`plugins\`・`skills\synced\`。`claude-work` の会話の中で素の `claude` を打つと、`CLAUDE_CONFIG_DIR` が引き継がれて work で起動する
 - `~/.claude` に skill や rule を足した・消したあと、薄い dir が追従するのは次の `dotfiles apply` から (rule などのファイルはコピーなので、
   中身が変わったときも同じ)
@@ -1738,7 +1744,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 
 | mod | 置くファイル | 中身 |
 | --- | --- | --- |
-| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A の項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケットの行の ID の右のボタンで、ID だけをクリップボードへ写せる。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送る (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
+| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A の項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケットの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送る (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「会話の木」のタブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([会話の木](#会話の木-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
