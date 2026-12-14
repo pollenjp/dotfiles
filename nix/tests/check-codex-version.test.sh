@@ -281,12 +281,17 @@ EOF
 
 # $1: case、残り: script の引数 (既定は releases.json)。環境変数は呼び出し側で付ける。stdin には字を流す (script が gh と curl に
 # 渡していないかを見る)
+# 引数にファイルのパス (- で始まらないもの) が無ければ、その場の releases.json を足す (script の既定は repo の中のパスで、試験の場所
+# (nix の store の写し) には無い)
 run() {
   local d=$1
   shift
-  local args=("$@")
-  if ((${#args[@]} == 0)); then
-    args=("${d}/releases.json")
+  local args=("$@") a path=0
+  for a in "${args[@]}"; do
+    [[ ${a} == -* ]] || path=1
+  done
+  if ((! path)); then
+    args+=("${d}/releases.json")
   fi
   env PATH="${d}/bin:${sys_bin}" FAKE_DIR="${d}" CHECK_CODEX_NOW="${now}" "${BASH}" "${script}" "${args[@]}" \
     >"${d}/out" 2>"${d}/err" <<<'stdin-leak'
