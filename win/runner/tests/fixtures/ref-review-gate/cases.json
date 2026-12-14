@@ -1,7 +1,7 @@
 {
   "about": [
-    "hook ref-review-gate の見本 (tests/ref_review_gate.rs が読む)。印の無い HEAD の repo の root を cwd にして流し、止める (deny)・通す (allow) が見本どおりかを見る。",
-    "python3 があれば、同じ入力を写した元の pr_gate.py (hook --agent claude) にも流して同じ答えかを見る。見分けの突き合わせの種にもする。",
+    "hook ref-review-gate の見本: 印の無い HEAD の repo の root を cwd にして、tool (Bash・PowerShell) ごとに流したときに止める (deny)・通す (allow) コマンド。",
+    "写した元の pr_gate.py (hook --agent claude) でも同じ答えになる。",
     "例の多くは agent-skills の pjp-ref-review-builder の試験 (tests/test_pr_gate.py) の写し。元の試験に例が増えたら、ここにも足す。",
     "語は一般的な架空の語だけにする (public な repo)。"
   ],
