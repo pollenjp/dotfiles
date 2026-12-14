@@ -3044,7 +3044,7 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `claude-selector` | `agent-selector claude` (`c` と同じ) |
 | `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`) |
 | `agy-selector` | `agent-selector agy` (`a` と同じ) |
-| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
+| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
 `c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。

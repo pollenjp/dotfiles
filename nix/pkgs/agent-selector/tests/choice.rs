@@ -8,7 +8,7 @@
 //! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--effort high --model claude-opus-5-5 --dangerously-skip-permissions`)
 //! - agy の既定引数は `--model gemini-4-neon-high --dangerously-skip-permissions` (effort は既定で付けない・Remote Control は既定 off・
 //!   effort に `max` が無い・`--remote-control` に `=` を付けない)
-//! - codex の既定引数は `-c model_reasoning_effort="high" -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
+//! - codex の既定引数は `-c model_reasoning_effort="high" -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
 //!   (effort は `-c model_reasoning_effort="<値>"` の 2 引数で、`max`・`ultra` も選べる)
 //! - 既定の値 (`*_DEFAULT_*`) は選択肢の一覧にある
 //! - `parse_args` はサブコマンドとその前の option (`--emit-line <FILE>`・`-h`・`-V`) だけを解釈し、サブコマンドの後ろは `--help`・`-V`・
@@ -132,7 +132,7 @@ fn codex_defaults_and_options() {
             "-c",
             "model_reasoning_effort=\"high\"",
             "-m",
-            "gpt-6.2-astra",
+            "gpt-6.3-astra",
             "--dangerously-bypass-approvals-and-sandbox",
             "--no-daemon"
         ]

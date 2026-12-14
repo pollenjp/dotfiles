@@ -10,7 +10,7 @@
 //! - agy: 初期カーソルは effort (`↓` で即 effort、`→↓` で即モデル、`←` で `agy-git` / `agy` 切替)。
 //!   打ってすぐ Enter 1 回で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`。`agy-git` が無く `agy` があれば自動で `agy` を選ぶ
 //! - codex: 初期カーソルは effort。打ってすぐ Enter 1 回で
-//!   `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
+//!   `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
 //! - effort・model の既定が値でも、「付けない」を選ぶとコマンド行に灰色の括弧 (`[--effort]`・`[--model]` など) が戻り、起こす引数から外れる
 //! - NO_COLOR で選んでいる項目を `{ }` で囲む。狭い端末での折り返し・高さ固定・カーソル行スクロール
 //! - 選べないコマンドの飛ばしと、全コマンド不在時の拒否 (コマンド項目へ移動して知らせる)
@@ -297,7 +297,7 @@ fn codex_default_initial_cursor_and_options() {
     assert!(f.lines[0].text().starts_with("agent-selector codex"));
     assert_eq!(
         command_text(&f),
-        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]"
     );
     // 初期カーソルは effort (既定の high)
     assert_eq!(selected_text(&f), "-c 'model_reasoning_effort=\"high\"'");
@@ -313,7 +313,7 @@ fn codex_default_initial_cursor_and_options() {
             "-c",
             "model_reasoning_effort=\"high\"",
             "-m",
-            "gpt-6.2-astra",
+            "gpt-6.3-astra",
             "--dangerously-bypass-approvals-and-sandbox",
             "--no-daemon"
         ]
@@ -600,7 +600,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     let f0 = ui.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f0),
-        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 [+ args]"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 [+ args]"
     );
     assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
     typed(&mut ui, "\"fix bug\" --verbose");
@@ -608,7 +608,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     let f1 = ui.frame(COLS, ROWS);
     assert_eq!(
         command_text(&f1),
-        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 'fix bug' --verbose"
+        "codex-git -c 'model_reasoning_effort=\"high\"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] -c foo=1 'fix bug' --verbose"
     );
     let plan = launched(ui.handle(Key::Enter));
     assert_eq!(
@@ -617,7 +617,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
             "-c",
             "model_reasoning_effort=\"high\"",
             "-m",
-            "gpt-6.2-astra",
+            "gpt-6.3-astra",
             "--dangerously-bypass-approvals-and-sandbox",
             "--no-daemon",
             "-c",
