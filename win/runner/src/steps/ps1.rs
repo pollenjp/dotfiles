@@ -3929,6 +3929,25 @@ mod tests {
             "{:?}",
             o[0].notes
         );
+        // 直し方の文の --steps に並べた手順の名前は、どれも本当の手順 (手順の名前を変えたら、この文も直す)
+        let known: Vec<&str> = super::super::all().iter().map(|s| s.info().id).collect();
+        let listed: Vec<String> = o[0]
+            .notes
+            .iter()
+            .filter_map(|n| n.split("dotfiles apply --steps ").nth(1))
+            .flat_map(|rest| {
+                rest.split(' ')
+                    .next()
+                    .unwrap_or("")
+                    .split(',')
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(listed.len(), 4, "{listed:?}");
+        for id in &listed {
+            assert!(known.contains(&id.as_str()), "{id} が手順に無い");
+        }
         // switch が off のホスト (グループ minimum の既定) では流れない
         let minimum = crate::host::parse(
             "group = \"minimum\"\n",
