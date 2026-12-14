@@ -1,14 +1,16 @@
 # Orca の子 worktree を立てる・見る・問いに答える
 
 Orca のハブの会話 (pjp-orca-hub) が、repo を変える作業を Orca の子 worktree の agent に任せる手順。子は pjp-hc-hub の 3. の子と同じく、
-直す repo ごとに 1 つ立て、PR まで進めさせる (merge はハブがユーザーに聞く)。Orca の CLI の打ち方は SKILL.md の頭のとおり (`orca`・
-`--json`)。
+直す repo ごとに 1 つ立て、PR まで進めさせる (merge はハブがユーザーに聞く)。立てる・並べる・頼み足す・画面を読むは `pjp child`
+(Orca の会話では Orca の CLI を打つ) が持つ。道具に無い手 (mail を読む・返す、worktree の一覧) は `orca` を直に打つ
+(SKILL.md の頭のとおり。`--json`)。
 
 ## 1. 立てる先を決める
 
 - どのマシンに立てるかは、herdr-app のハブと同じく、作業の向き (WSL でしか動かない・Linux の道具が要る) とユーザーの指定で決める
-- このマシンの repo: `orca repo list --json` (`result.repos[]` の `id`・`path`・`displayName`) で登録を見て、`--repo id:<repoId>` で
-  立てる。登録の無い repo は、ユーザーに Orca の画面の Add Project で足してもらう
+- このマシンの repo: `orca repo list --json` (`result.repos[]` の `id`・`path`・`displayName`) で登録を見て、`pjp child new --repo
+  id:<repoId>` (`owner/repo` でも、登録の `gitRemoteIdentity` から引く) で立てる。登録の無い repo は、ユーザーに Orca の画面の
+  Add Project で足してもらう
 - 別のマシン (Linux など) には、pair したサーバー (Orca の environment) に立てる (下の「pair したサーバー」)。SSH 先のまま立てる道は
   控え (下の「控え: SSH 先」)
 
@@ -68,43 +70,59 @@ pair したサーバーを使えない・ユーザーが SSH 先を選んだと�
   返す (ファイルは scratchpad に書く)。終わった・止まった・PR を出したときも同じ id に reply する。ユーザーに決めてもらうことが
   出たら、質問と選択肢を reply で送ってターンを終え、届いた答え (Orca がこの端末に知らせを打つ) に従う」。子からハブの handle への
   `orca orchestration send` は、pair したサーバーの子からは届かない (4.)
-- 子も自分の worktree の名前と状態を Orca の画面に出す (`orca worktree set --worktree active --display-name …`・`--comment …`)
-- 子に `pjp child`・`pjp mark` を打たせない (子の端末にも `HC_TERMINAL_ID` が無い)
+- 子も自分の worktree の名前と状態を Orca の画面に出す (`pjp mark name`・`pjp mark asking`・`pjp mark answered`。Orca の
+  worktree の `--display-name`・`--comment` に効く)
+- 子に `pjp child` は打たせない (孫を立てない。子に頼み足すのはハブ)
 - 長く動かす子 (ライブデモのように、PR の後も動かし続ける子) には、worktree の名前を `常駐` を含む形
-  (`--display-name 'TKT-n 常駐 <一言>'`) にさせる。ハブはこの印のある子の worktree を閉じない (5.)
+  (`pjp mark name 'TKT-n 常駐 <一言>'`) にさせる。ハブはこの印のある子の worktree を閉じない (5.)
 
 ## 3. 立てる
 
 ```text
-orca worktree create --name <短い名前> --repo id:<repoId> --parent-worktree active --agent claude --prompt '<依頼文>' --json
-orca worktree create --environment <environment> --name <短い名前> --repo id:<repoId> --parent-environment local --parent-worktree identity:<この会話の identity> --agent claude --prompt '<依頼文>' --json
-orca worktree create --name <短い名前> --project <project> --host <host> --parent-worktree active --agent claude --prompt '<依頼文>' --json
+pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--model <model の id> --effort <level>]
+pjp child new --label … --brief … --repo id:<repoId> --environment <environment> [--model … --effort …]
+pjp child new --label … --brief … --chrome [--repo id:<repoId>]
 ```
 
-- 1 行目はこのマシン、2 行目は pair したサーバー、3 行目は SSH 先 (控え)。`--parent-worktree` で、子の worktree をこの会話の worktree の
-  子にする (Orca のサイドバーで親の下に並ぶ)
+- 1 行目はこのマシン、2 行目は pair したサーバー、3 行目は Claude in Chrome を使う子。道具が打つ Orca の CLI は次のとおり
+  (SSH 先の子 `--host`・`--project` は道具に無い。控えの手は下に残す):
+
+  ```text
+  orca worktree create --name <英字から決めた名前> --repo id:<repoId> --parent-worktree active --agent claude --prompt '<依頼>' --json
+  orca worktree create --environment <environment> --name … --repo id:<repoId> --parent-environment local --parent-worktree identity:<この会話の identity> --agent claude --prompt '<依頼>' --json
+  orca worktree create --name <短い名前> --project <project> --host <host> --parent-worktree active --agent claude --prompt '<依頼文>' --json
+  ```
+
+- `--parent-worktree` で、子の worktree をこの会話の worktree の子にする (Orca のサイドバーで親の下に並ぶ)。`--name` を省くと
+  `child-<英字>`。子の worktree の表示名は `<英字>: <label>` になる。`--base` は `--base-branch`
 - pair したサーバーの子の親は、`--parent-environment local` と、この会話の worktree の identity (`orca worktree current --json` の
-  `result.worktree.identity.key`。`wt2:local:<instanceId>` の形) で指す。`worktree:<repoId>::<path>` の形は `LINEAGE_PARENT_NOT_FOUND`
-  で断られる。答えに `crossStoreLineage` (親はこの会話の worktree) が付けば、親子が付いた。サイドバーでは、この会話の worktree の
-  カードの子の折りたたみの下に入れ子で並び、子の行にそのサーバーの名前のバッジと branch が出る (CLI の `worktree ps` は 4. のとおり
-  `--environment` が要る)
-- `--prompt` が子の最初の発言になる。このマシンの子には、依頼文のファイルを読ませる 1 行 (`'<依頼文の絶対パス> を読んで、その
-  とおりに進める'`) を渡す。pair したサーバーと SSH 先の子は、そのファイルを読めないので依頼文の中身を渡す (PowerShell 7.3 以降では
-  `--prompt (Get-Content -Raw -LiteralPath '<依頼文>')`)
-- effort は `--model <model の id> --effort <low|medium|high|xhigh|max>` で渡す (`--effort` は `--model` と組む。決め方は
-  pjp-hc-hub の 3.)
-- 答えの `result.worktree.id` (子の worktree) と、`result.launch.outcome.handle` (子の agent の handle。古い Orca は
-  `result.agentTerminalHandle`) を控える。`result.launch.prompt.outcome` が `journaled` か `handed-to-terminal` なら依頼文が届いた。
-  pair したサーバーの子の handle は、そのサーバーの Orca のもの (4. の `--environment`)
+  `result.worktree.identity.key`。`wt2:local:<instanceId>` の形。道具が読む) で指す。`worktree:<repoId>::<path>` の形は
+  `LINEAGE_PARENT_NOT_FOUND` で断られる。答えに `crossStoreLineage` (親はこの会話の worktree) が付けば、親子が付いた。サイドバーでは、
+  この会話の worktree のカードの子の折りたたみの下に入れ子で並び、子の行にそのサーバーの名前のバッジと branch が出る (CLI の
+  `worktree ps` は 4. のとおり `--environment` が要る)
+- `--brief` の依頼文が子の最初の発言になる。このマシンの子には、依頼文のファイルを読ませる 1 行 (`'<依頼文の絶対パス> を読んで、その
+  とおりに進める'`) を渡し、pair したサーバーの子は、そのファイルを読めないので依頼文の中身を渡す (道具が分ける。長すぎれば断る)
+- effort は `--model <model の id> --effort <low|medium|high|xhigh|max>` で渡す (`--effort` は `--model` と組む。道具は `--effort` だけ
+  では断る。決め方は pjp-hc-hub の 3.)
+- `--chrome`: Orca の CLI には claude に `--chrome` を渡す口が無いので、agent なしで worktree を作り (`--agent`・`--prompt` なし)、
+  `orca terminal create --command` で `claude --chrome` を起こす。起動の行に Orca が `--plugin-dir` (orca-agent-view) を足し、新しい
+  worktree の信頼の確認が出る (子の画面で答える。`pjp child read <英字>` で見る)。ブラウザだけの子 (repo を変えない) は `--repo` を
+  省き、この会話 (ハブ) の repo から切る。このマシンの子だけ (`--environment` とは組めない)
+- 道具は答えの `result.worktree.id` (子の worktree) と、`result.launch.outcome.handle` (子の agent の handle。古い Orca は
+  `result.agentTerminalHandle`。`--chrome` は `terminal create` の handle) を控え、`result.launch.prompt.outcome` (`journaled` か
+  `handed-to-terminal` なら依頼文が届いた) を出す。pair したサーバーの子の handle は、そのサーバーの Orca のもの (4. の `--environment`)
 - pair したサーバーの Orca は、子の worktree を作る前に、その clone で origin の base の branch を fetch する (子は origin の最新に
   載る。clone の checkout は古いまま)
-- 落ちたら打ち直さない (二重に立つ)。答えの文 (`--retry-launch`・`--retry-request` の案内) のとおりにする
-- 立てたらすぐ、報告の宛先の dispatch を送る。本文には、報告・問い・PR を出した知らせをこの mail の id に reply で返すよう書く。
-  pair したサーバーの子には `--on <environment>` を足す:
+- 落ちたら打ち直さない (二重に立つ。`pjp child ls` に失敗の行が残る)。答えの文 (`--retry-launch`・`--retry-request` の案内) のとおりに
+  `orca worktree create` を打ち直す
+- 立てた直後に、道具が報告の宛先の dispatch を子の handle へ送る (件名 `<英字>: 報告の宛先`。pair したサーバーの子には `--on
+  <environment>`)。本文には、報告・問い・PR を出した知らせをこの mail の id に reply で返すよう書いてある。mail の id は控えに残り、
+  `pjp child ls` に出る:
 
   ```text
   orca orchestration send --to <子の handle> --type dispatch --subject '<英字>: 報告の宛先' --body-file <ファイル> --json
   ```
+
 
 ## 4. 見る・問いに答える
 
@@ -115,10 +133,11 @@ orca worktree create --name <短い名前> --project <project> --host <host> --p
   handle を知らない)。reply は、flag なしで送り元のサーバーへ戻る
 - 問いには、答えを scratchpad のファイルに書いて `orca orchestration reply --id <message_id> --body-file <ファイル> --json` で返す
   (pair したサーバーの子にも flag なしで届く)。ユーザーに聞くことなら、ユーザーに聞いてから返す
-- 子に頼み足す・merge の後の手を頼むときは `orca orchestration send --to <子の handle> --type dispatch --subject '<要旨>' --body-file <ファイル> --json`
-  (pair したサーバーの子には `--on <environment>` を足す)
+- 子に頼み足す・merge の後の手を頼むときは `pjp child send <英字> --file <ファイル>` (文を渡してもよい)。件名 `<英字>: 頼み足し` の
+  dispatch の mail (`orca orchestration send --to <子の handle> --type dispatch …`。pair したサーバーの子には `--on <environment>`
+  が付く) になる
 - 進み具合は `orca worktree ps --json` (worktree ごとの agent の、最後に頼まれたことと最後に言ったこと) で見る。画面を見るなら
-  `orca terminal read --terminal <子の handle> --screen --json`。子が止まるまで待つなら
+  `pjp child read <英字>` (`orca terminal read --terminal <子の handle> --screen`)。子が止まるまで待つなら
   `orca terminal wait --terminal <子の handle> --for tui-idle --timeout-ms <ミリ秒> --json` (いつも `--timeout-ms` を付ける)
 - pair したサーバーの子は、どれにも `--environment <environment>` を付ける。付けないと `worktree ps` には出ず (答えの
   `hostScope.omittedHostSelectors` にそのサーバーが出る)、`terminal` は `terminal_handle_stale` で断られる

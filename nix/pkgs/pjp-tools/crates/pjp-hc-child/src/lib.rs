@@ -16,6 +16,7 @@ pub mod child;
 pub mod hc;
 pub mod ledger;
 pub mod mark;
+pub mod orca;
 pub mod pack;
 mod pyfmt;
 

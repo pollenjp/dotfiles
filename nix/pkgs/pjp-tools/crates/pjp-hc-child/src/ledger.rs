@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use pjp_core::{Error, Result};
 
 /// 控えの列 (この順で tab 区切り)。列を足すときは末尾に足す (前の控えの行は、足りない列を空で読む)。
-const COLUMNS: [&str; 20] = [
+const COLUMNS: [&str; 21] = [
     "letter",
     "state",
     "terminal",
@@ -31,6 +31,7 @@ const COLUMNS: [&str; 20] = [
     "account",
     "space_name",
     "cli",
+    "mail",
 ];
 
 /// 子の状態。
@@ -84,13 +85,15 @@ pub struct Row {
     pub space_name: String,
     /// 最後に立てたときの CLI (`claude`・`agy`・`codex`。既存の 19 列の控えは空 = `claude`。`restart` が引き継ぐ)。
     pub cli: String,
+    /// Orca の子の、報告の宛先の dispatch の mail の id (子はこの id への reply で報告する。hc の子は空)。
+    pub mail: String,
 }
 
 /// 同期された skill を pack の列に書くときの頭。
 pub const SYNCED_MARK: &str = "synced:";
 
 impl Row {
-    fn fields(&self) -> [&str; 20] {
+    fn fields(&self) -> [&str; 21] {
         [
             &self.letter,
             &self.state,
@@ -112,6 +115,7 @@ impl Row {
             &self.account,
             &self.space_name,
             &self.cli,
+            &self.mail,
         ]
     }
 
@@ -138,6 +142,7 @@ impl Row {
             account: get(17),
             space_name: get(18),
             cli: get(19),
+            mail: get(20),
         }
     }
 
@@ -540,12 +545,22 @@ mod tests {
         assert_eq!(l.find("B").unwrap().unwrap().cli, "codex");
         let text = std::fs::read_to_string(l.path()).unwrap();
         assert!(
-            text.lines().next().unwrap().ends_with("\tspace_name\tcli"),
+            text.lines()
+                .next()
+                .unwrap()
+                .ends_with("\tspace_name\tcli\tmail"),
             "{text}"
         );
         // 既存の 19 列の控えの行は、空 (= claude) で読む
         let old = Row::from_fields(&COLUMNS[..19]);
         assert_eq!(old.cli, "");
+        // mail (Orca の子の報告の宛先の mail の id) は 20 列の控えでは空
+        assert_eq!(Row::from_fields(&COLUMNS[..20]).mail, "");
+        let with_mail = Row {
+            mail: "msg_1".into(),
+            ..Row::default()
+        };
+        assert_eq!(with_mail.fields()[20], "msg_1");
     }
 
     #[test]
