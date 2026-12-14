@@ -1887,7 +1887,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.local/state/dotfiles/op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。hook・`pjp-op-env`・`pjp-op-ref` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
 | `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json` (上の `op` があるマシンだけ。op-reason の SSH の理由の hook の設定。[後述](#ssh-の呼び出しに理由を付けるフック)) |
 | `ask-reason` (PATH) | `nix/pkgs/ask-reason/` (`dotfiles.askReason.enable` のマシンだけ。既定は all の WSL。自作の OSS の ask-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/ask-reason.nix` が包む。[後述](#ask-reason)) |
-| `~/.local/state/dotfiles/ask-reason.json` | `nix/home/modules/ask-reason.nix` (生成。ask-reason の hook を登録するか。`bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh` が読む。[後述](#hook)) |
+| `~/.local/state/dotfiles/ask-reason.json` | `nix/home/modules/ask-reason.nix` (生成。ask-reason の hook を登録するかと、登録する command。setup がこれに従って hook を足す・外す。[後述](#hook)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
 | `agent-selector` (PATH) | `nix/pkgs/agent-selector/` (`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のマシン。Rust。略語は `c`・`cs`・`a`・`x` と `*-selector`。[後述](#コマンドと-option-を矢印キーで選んで起こす-agent-selector)) |

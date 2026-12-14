@@ -370,9 +370,9 @@ in
       (all なら WSL のマシンで on、minimum なら off)。
 
       true のとき: home.packages に ask-reason (`nix/pkgs/ask-reason`。Release の静的な実行ファイルを版と SHA-256 で固定したもの) を入れ、
-      `~/.local/state/dotfiles/ask-reason.json` の hook を on にする。setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・
-      `bootstrap-agy-hooks.sh` が、それを読んで hook を登録する (false に戻すと外す)。Claude Code の PreToolUse は `onFailure: "block"`
-      なので、ask-reason の無いマシンに登録すると全部の shell のコマンドが止まる。入れるのと登録するのを、この 1 つの switch で揃える。
+      `~/.local/state/dotfiles/ask-reason.json` の hook を on にして、setup が Claude Code・Codex・agy に hook を登録する (false に戻すと
+      外す)。Claude Code の PreToolUse は `onFailure: "block"` なので、ask-reason の無いマシンに登録すると全部の shell のコマンドが止まる。
+      入れるのと登録するのを、この 1 つの switch で揃える。
 
       窓は Windows の `ask-reason.exe` が出す。WSL では、包みが Windows の `ask-reason.exe` の場所 (`ASK_REASON_EXE`。Windows の runner が
       入れる既定の置き場所) を既定にする。Windows の側は、Windows の runner (`dotfiles apply`) がホストの値の `[tools] windowsAskReason = true`

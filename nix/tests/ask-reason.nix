@@ -2,8 +2,8 @@
 # hook の登録に要る値を知らせる ask-reason.json を確かめる。
 #
 # 合わなければ assert で評価が止まり、外れた項目の名前が出る。評価で止まるので、CI の `nix flake check --all-systems --no-build`
-# (全 system の評価) でも落ちる。flake.nix の checks (ask-reason-state) から呼ぶ。ビルドして確かめる項目は Linux の checks に
-# だけ置く (WSL は Linux)。ask-reason そのものの動き (規則・hook の答え・窓・記録) は ask-reason の repo のテストが確かめ、hook の
+# (全 system の評価) でも落ちる。1 本だけ流すなら `nix build ./nix#checks.x86_64-linux.ask-reason-state`。ビルドして確かめる項目は
+# Linux の checks にだけ置く (WSL は Linux)。ask-reason そのものの動き (規則・hook の答え・窓・記録) は ask-reason の repo のテストが確かめ、hook の
 # 登録は bootstrap-{claude-hook,codex-hooks,agy-hooks}.test.sh が確かめる。
 #
 # ## 確かめること

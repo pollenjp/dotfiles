@@ -1,6 +1,5 @@
-//! ask-reason の hook (`ask-reason.exe hook claude|codex|agy`) を、エージェントの hook に登録するときの決まり。登録するのは手順
-//! claude-hook (Claude Code の settings.json)・codex-hooks (Codex CLI の hooks.json)・agy-hooks (agy の hooks.json) で、ここはその 3 つが
-//! 同じに読む値だけを持つ (手順ではない)。Linux の `nix/home/modules/ask-reason.nix` (ask-reason.json の hook) と
+//! ask-reason の hook (`ask-reason.exe hook claude|codex|agy`) を、Claude Code・Codex CLI・agy の hook に登録するときの決まり (登録するか・
+//! 登録する ask-reason.exe・時間切れ) を 1 か所に持つ (手順ではない)。Linux の `nix/home/modules/ask-reason.nix` (ask-reason.json の hook) と
 //! `nix/scripts/bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh` に当たる。
 //!
 //! hook はエージェントがシェルのコマンドを打つ前と後に動く。前は規則に当たるコマンド (UAC・ブラウザのサインインなど) の前に理由の窓を

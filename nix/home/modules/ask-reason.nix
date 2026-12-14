@@ -19,11 +19,11 @@
 # WSL でない Linux には窓が無い (ask-reason は呼び出しを記録するだけで、待つ規則のコマンドは止める)。既定は off で、ホストが true を
 # 書けば入れて hook も登録する。
 #
-# hook (ask-reason hook claude|codex|agy) は、setup の bootstrap-claude-hook.sh・bootstrap-codex-hooks.sh・bootstrap-agy-hooks.sh が、
-# ask-reason.json ({"enable": <bool>, "hook": {"enable": <bool>, "command": "<profile の bin の ask-reason>" | null}}。false でも必ず書く)
-# の hook を読んで、足す・外す。command を profile の bin にするのは、世代を切り替えても変わらず、Codex が hook の中身で覚える信頼が
-# 版上げで外れないため。Claude Code の PreToolUse は onFailure: block (hook が落ちる・時間切れならコマンドを止める) なので、ask-reason の
-# 無いマシンに登録すると全部の shell のコマンドが止まる。入れるのと登録するのを、この switch 1 つで揃える。
+# ~/.local/state/dotfiles/ask-reason.json ({"enable": <bool>, "hook": {"enable": <bool>, "command": "<profile の bin の ask-reason>" | null}}) は、
+# このマシンで hook (ask-reason hook claude|codex|agy) を Claude Code・Codex・agy に登録するかと、登録する command。setup がこれに従って
+# hook を足す・外す。command を profile の bin にするのは、世代を切り替えても変わらず、Codex が hook の中身で覚える信頼が版上げで外れない
+# ため。Claude Code の PreToolUse は onFailure: block (hook が落ちる・時間切れならコマンドを止める) なので、ask-reason の無いマシンに登録すると
+# 全部の shell のコマンドが止まる。入れるのと登録するのを、この switch 1 つで揃える。
 #
 # 表示の言語 (ASK_REASON_LANG) と規則のファイル (~/.config/ask-reason/rules.json。人が書き、ask-reason は書かない) は、dotfiles では
 # 決めない (nix/README.md の「ask-reason」)。
@@ -76,7 +76,7 @@ in
 {
   home.packages = lib.optional enable wrapped;
 
-  # 入れないマシンにも書く (setup の bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh が、前に登録した hook を外すのに読む)
+  # 入れないマシンにも書く (前に登録した hook を外すには、off と分かる値が要る)
   home.file.".local/state/dotfiles/ask-reason.json".text =
     builtins.toJSON {
       inherit enable;

@@ -3,8 +3,8 @@
 Windows の ask-reason (pollenjp/ask-reason の GitHub の Release の ask-reason-windows.msi) を、決めた版に揃える。
 
 .DESCRIPTION
-dotfiles の win/ask-reason/Install-AskReason.ps1 を %USERPROFILE%\.config\powershell\ へ配り、
-PowerShell では dotfiles.ps1 の Install-AskReason から呼ぶ (win/README.md の「ask-reason」)。
+dotfiles の win/ask-reason/Install-AskReason.ps1 を %USERPROFILE%\.config\powershell\ へ配る。PowerShell では Install-AskReason
+(dotfiles.ps1 の関数) と打つ (win/README.md の「ask-reason」)。
 
 ask-reason (自作の OSS) は、AI のコーディング エージェントが人に何かを求めるコマンド (UAC・ブラウザのサインインなど) を打つ直前に、
 理由の窓を出す。Windows の ask-reason.exe は、Windows の Claude Code・Codex・agy の hook (runner の手順 claude-hook・codex-hooks・
