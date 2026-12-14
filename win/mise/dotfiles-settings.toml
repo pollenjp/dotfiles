@@ -1,0 +1,16 @@
+# Windows の mise の設定のうち、dotfiles が決める既定 (win/README.md の「mise」)。%USERPROFILE%\.config\mise\conf.d\ に置き、mise は
+# config.toml より弱い設定として読む。変えるなら mise settings set <名前> <値> で config.toml に書く (そちらが勝ち、mise settings unset で
+# ここの値に戻る)。このファイルを書き換えると、次の dotfiles apply が衝突として知らせる。
+#
+# minimum_release_age・lockfile・fetch_remote_versions_timeout は Linux の mise と同じ値にする (Linux は nix/scripts/bootstrap-mise.sh が
+# ~/.config/mise/config.toml に書く。minimum_release_age は nix/home/options.nix の dotfiles.mise.minimumReleaseAge の既定。試験が突き合わせる)。
+
+[settings]
+# 出てからこれだけたっていない版を入れない (出たばかりの版を掴まないため。mise.toml の python・uv などにも効く)
+minimum_release_age = "9d"
+# mise.toml の隣の mise.lock を読み書きする
+lockfile = true
+# 版の一覧を引く問い合わせの時間切れ
+fetch_remote_versions_timeout = "14d"
+# Windows の mise は dotfiles が winget で版を固定して揃える (mise self-update で上げない) ので、mise の新しい版の知らせを出さない
+disable_update_warning = true
