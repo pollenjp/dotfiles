@@ -18,7 +18,7 @@
 //! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・ask-reason・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
