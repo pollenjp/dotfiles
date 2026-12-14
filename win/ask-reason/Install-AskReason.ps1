@@ -724,7 +724,9 @@ function Invoke-InstallAskReason {
         Write-Host "版 $Version には MSI が無い (MSI は 0.2.0 から)。表で Msi を持つ版を渡す"
         return 2
     }
+    # dotfiles-ref.LINT.IfChange(install-dir)
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\ask-reason' }
+    # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:install-dir, nix/home/modules/ask-reason.nix:install-dir)
     # 相対パスで渡されても、今の場所 (PowerShell の location) から解いた絶対パスにする。
     # [IO.File] などの .NET はプロセスの作業ディレクトリで解くので、相対のまま渡すと別の所を見る
     $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd('\', '/')

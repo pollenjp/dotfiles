@@ -145,7 +145,9 @@ pub fn ask_reason_command(exe: &Path) -> Result<String, String> {
 }
 
 /// ask-reason の hook の組の matcher (Codex はシェルのコマンドを Bash の名で渡す。ask-reason も Bash だけを読む)
+// dotfiles-ref.LINT.IfChange(ask-reason-matcher)
 pub const ASK_REASON_MATCHER: &str = "Bash";
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-codex-hooks.sh:ask-reason-matcher)
 
 /// dotfiles の登録か。runner が書いてきた 3 つの形のどれも dotfiles の登録と認め、apply で今の形に置き換える:
 ///

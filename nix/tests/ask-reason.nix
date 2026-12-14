@@ -23,6 +23,9 @@
 #     - 包みは、ask-reason が起こすコマンド (ask-reason run -- …) に、既定の ASK_REASON_EXE を渡す。環境に ASK_REASON_EXE があれば
 #       そちらが勝つ。WSL でない Linux のマシンの包みは足さない
 #     - 包みは表示の言語を決めない (ASK_REASON_LANG を渡さない)
+#     - setup の bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh が ask-reason.json から hook の command を読む jq の式 (script の
+#       ask_hook= の行) は、この module が書いた ask-reason.json から、入るマシンでは profile の bin の ask-reason を、入らないマシンでは
+#       空を読む (書く側と読む側の欄の名前が揃っている)
 {
   lib,
   pkgs,
@@ -166,7 +169,7 @@ let
 in
 assert lib.assertMsg (failed == [ ])
   "ask-reason-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
-pkgs.runCommand "ask-reason-state" { } ''
+pkgs.runCommand "ask-reason-state" { nativeBuildInputs = [ pkgs.jq ]; } ''
   echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
   ${lib.optionalString buildChecks ''
     profile=${wslOn.home.path}
@@ -218,6 +221,23 @@ pkgs.runCommand "ask-reason-state" { } ''
       exit 1
     fi
     echo "ok   包みは表示の言語を決めない (ASK_REASON_LANG を渡さない)"
+
+    on_json=${pkgs.writeText "ask-reason-on.json" (state wslOn)}
+    off_json=${pkgs.writeText "ask-reason-off.json" (state wslMinimum)}
+    for script in ${../scripts/bootstrap-claude-hook.sh} ${../scripts/bootstrap-codex-hooks.sh} ${../scripts/bootstrap-agy-hooks.sh}; do
+      filter=$(grep -oP "^  ask_hook=.\(jq -r '\K[^']+" "$script") || filter=""
+      if [[ -z $filter ]]; then
+        echo "ask-reason-state: $script に ask-reason.json を読む ask_hook= の行 (jq -r の式) が無い" >&2
+        exit 1
+      fi
+      got_on=$(jq -r "$filter" "$on_json")
+      got_off=$(jq -r "$filter" "$off_json")
+      if [[ $got_on != ${lib.escapeShellArg "${wslOn.home.profileDirectory}/bin/ask-reason"} ]] || [[ -n $got_off ]]; then
+        echo "ask-reason-state: $script の jq の式が、ask-reason.json から hook の command を読めない (入るマシン「$got_on」・入らないマシン「$got_off」)" >&2
+        exit 1
+      fi
+    done
+    echo "ok   setup の 3 つの bootstrap が ask-reason.json を読む jq の式は、この module が書いた ask-reason.json から hook の command を読む"
   ''}
   touch $out
 ''

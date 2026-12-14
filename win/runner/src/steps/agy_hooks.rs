@@ -90,8 +90,12 @@ pub fn op_reason_command(exe: &Path) -> Result<String, String> {
     Ok(format!("{} --hook agy", exe.display()))
 }
 
+// dotfiles-ref.LINT.IfChange(ask-reason-key)
 /// ask-reason の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles の guard と dotfiles-op-reason より前に流れる)
 pub const ASK_REASON_KEY: &str = "dotfiles-ask-reason";
+/// ask-reason の hook の組の matcher (agy のシェルのコマンドの tool)
+pub const ASK_REASON_MATCHER: &str = "run_command";
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-agy-hooks.sh:ask-reason-key)
 
 /// ask-reason の hook の command (`<ask-reason.exe> hook agy`。`hook_command` と同じく引用符を付けない)。空白や cmd の特殊な字を含むパスは
 /// そのまま書けないので `Err` (呼ぶ側が `resolve_hook_exe` で短いパスにしてから渡す)
@@ -243,7 +247,7 @@ pub fn with_hooks(
             OValue::Array(vec![OValue::Object(vec![
                 (
                     "matcher".to_string(),
-                    OValue::String("run_command".to_string()),
+                    OValue::String(ASK_REASON_MATCHER.to_string()),
                 ),
                 (
                     "hooks".to_string(),

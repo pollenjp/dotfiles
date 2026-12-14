@@ -45,11 +45,13 @@ let
     else
       cfg.wsl.onePassword.windowsUserName;
   # win/ask-reason/Install-AskReason.ps1 の -InstallDir の既定 (%LOCALAPPDATA%\Programs\ask-reason) の ask-reason.exe
+  # dotfiles-ref.LINT.IfChange(install-dir)
   exePath =
     if !cfg.wsl.enable || windowsUserName == null then
       null
     else
       "/mnt/c/Users/${windowsUserName}/AppData/Local/Programs/ask-reason/ask-reason.exe";
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:install-dir, win/ask-reason/Install-AskReason.ps1:install-dir)
 
   # hook が起こす ask-reason (profile の bin。世代を切り替えても変わらない)
   hookCommand = "${config.home.profileDirectory}/bin/ask-reason";

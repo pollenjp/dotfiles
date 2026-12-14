@@ -23,19 +23,23 @@ use std::time::Duration;
 /// 置き場所の ask-reason.exe の名前 (前に登録した hook を見分けるのに使う。大文字小文字は問わない)
 pub const EXE_NAME: &str = "ask-reason.exe";
 
+// dotfiles-ref.LINT.IfChange(timeouts)
 /// コマンドの前の hook の時間切れ (秒)。窓が答えを待つ 60 秒より長くする (短いと、待っている間に hook が切られる)
 pub const PRE_TIMEOUT_SECS: u64 = 90;
 
 /// コマンドの後の hook の時間切れ (秒)。窓を閉じて記録を書くだけ
 pub const POST_TIMEOUT_SECS: u64 = 30;
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-codex-hooks.sh:ask-reason-timeouts, nix/scripts/bootstrap-agy-hooks.sh:ask-reason-timeouts)
 
 /// `--version` を待つ上限。答えなければ起きないとみなす
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Install-AskReason.ps1 の既定の置き場所 (`%LOCALAPPDATA%\Programs\ask-reason`) の ask-reason.exe
+// dotfiles-ref.LINT.IfChange(install-dir)
 pub fn exe(ctx: &Ctx) -> PathBuf {
     join_segments(&ctx.roots.local_app_data, "Programs/ask-reason").join(EXE_NAME)
 }
+// dotfiles-ref.LINT.ThenChange(win/ask-reason/Install-AskReason.ps1:install-dir, nix/home/modules/ask-reason.nix:install-dir)
 
 /// このホストで ask-reason の hook をどうするか
 #[derive(Clone, Debug, PartialEq, Eq)]

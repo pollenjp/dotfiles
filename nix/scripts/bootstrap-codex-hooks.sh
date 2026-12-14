@@ -139,6 +139,15 @@ cmd_ask_hook=""
 if [[ -n ${ask_hook} ]]; then
   cmd_ask_hook=$(shell_cmd "${ask_hook}" hook codex)
 fi
+# ask-reason の hook の組の matcher (Codex はシェルのコマンドを Bash の名で渡す) と timeout (秒。前は窓が答えを待つ 60 秒より長く、
+# 後は窓を閉じるだけ)
+# dotfiles-ref.LINT.IfChange(ask-reason-matcher)
+ask_matcher=Bash
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/codex_hooks.rs:ask-reason-matcher)
+# dotfiles-ref.LINT.IfChange(ask-reason-timeouts)
+ask_pre_timeout=90
+ask_post_timeout=30
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
 cmd_docs=$(shell_cmd "${adapter}" "${hooks_dir}/docs-guard.sh")
 cmd_xref=$(shell_cmd "${adapter}" "${hooks_dir}/xref-guard.sh")
 cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
@@ -159,6 +168,8 @@ managed_entries=$(jq -n \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
+  --arg ask_matcher "${ask_matcher}" \
+  --argjson ask_timeout "${ask_pre_timeout}" \
   --arg cmd_lang "${cmd_lang}" \
   '[
     {
@@ -200,8 +211,8 @@ managed_entries=$(jq -n \
   ]
   + (if $cmd_ask_hook == "" then [] else [
     {
-      "matcher": "Bash",
-      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 90}]
+      "matcher": $ask_matcher,
+      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
     }
   ] end)')
 
@@ -210,6 +221,8 @@ managed_post_entries=$(jq -n \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_run_through "${cmd_run_through}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
+  --arg ask_matcher "${ask_matcher}" \
+  --argjson ask_timeout "${ask_post_timeout}" \
   '[
     {
       "matcher": "Bash|shell|exec_command|shell_command",
@@ -226,8 +239,8 @@ managed_post_entries=$(jq -n \
   ]
   + (if $cmd_ask_hook == "" then [] else [
     {
-      "matcher": "Bash",
-      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 30}]
+      "matcher": $ask_matcher,
+      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
     }
   ] end)')
 

@@ -156,6 +156,16 @@ cmd_ask_hook=""
 if [[ -n ${ask_hook} ]]; then
   cmd_ask_hook=$(shell_cmd "${ask_hook}" hook agy)
 fi
+# ask-reason の hook のキー (dotfiles-* の名前空間。キーの名前の順で、dotfiles の guard と dotfiles-op-reason より前に流れる)・matcher と
+# timeout (秒。前は窓が答えを待つ 60 秒より長く、後は窓を閉じるだけ)
+# dotfiles-ref.LINT.IfChange(ask-reason-key)
+ask_key=dotfiles-ask-reason
+ask_matcher=run_command
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/agy_hooks.rs:ask-reason-key)
+# dotfiles-ref.LINT.IfChange(ask-reason-timeouts)
+ask_pre_timeout=90
+ask_post_timeout=30
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
 
 managed_json=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
@@ -166,6 +176,10 @@ managed_json=$(jq -n \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
+  --arg ask_key "${ask_key}" \
+  --arg ask_matcher "${ask_matcher}" \
+  --argjson ask_pre_timeout "${ask_pre_timeout}" \
+  --argjson ask_post_timeout "${ask_post_timeout}" \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_lang "${cmd_lang}" \
@@ -269,17 +283,17 @@ managed_json=$(jq -n \
     }
   } end)
   + (if $cmd_ask_hook == "" then {} else {
-    "dotfiles-ask-reason": {
+    ($ask_key): {
       "PreToolUse": [
         {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 90}]
+          "matcher": $ask_matcher,
+          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_pre_timeout}]
         }
       ],
       "PostToolUse": [
         {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 30}]
+          "matcher": $ask_matcher,
+          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_post_timeout}]
         }
       ]
     }
