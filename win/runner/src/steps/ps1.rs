@@ -1,4 +1,4 @@
-//! `win/*/Install-*.ps1` を `-Check` してから入れる・揃える手順 (order 95〜97。winget は 6、op-reason は 90)。Windows にしか無い手順のほかは、もとは WSL の script (今は無い)
+//! `win/*/Install-*.ps1` を `-Check` してから入れる・揃える手順 (order 95〜97。winget は 6、ask-reason は 49、op-reason は 90)。Windows にしか無い手順のほかは、もとは WSL の script (今は無い)
 //! を写したもの。
 //!
 //! clone の中の ps1 を、PATH の pwsh (無ければ Windows PowerShell) の `-Command` で呼ぶ。出力は UTF-8 にしてから流し (捕まえると
@@ -9,9 +9,9 @@
 //!
 //! - 0: 揃っている
 //! - 3 (入っていない): `-IfMissing` で入れる (google-ime-install・tailscale は、固定した版が winget に無ければ打たずに知らせる。sshd は
-//!   入れられないとき (OpenSSH が無いなど) は ps1 が 1 を返す。op-reason は ps1 が `-IfMissing` を持たないので引数なし)
-//! - 1 (揃っていない): 手順の `Policy` で、揃える (引数なし・`-IfMissing`)・知らせるだけ (※ の手順)。op-reason は締めの行を見ずに引数なしで
-//!   入れ替える (動いている op-reason.exe があれば、ps1 が何も変えずに止まる)。claude-desktop は Policy より先に、ps1 も runner も直さない
+//!   入れられないとき (OpenSSH が無いなど) は ps1 が 1 を返す。op-reason・ask-reason は ps1 が `-IfMissing` を持たないので引数なし)
+//! - 1 (揃っていない): 手順の `Policy` で、揃える (引数なし・`-IfMissing`)・知らせるだけ (※ の手順)。op-reason・ask-reason は締めの行を見ずに
+//!   引数なしで入れ替える (動いている op-reason.exe・ask-reason.exe があれば、ps1 が何も変えずに止まる)。claude-desktop は Policy より先に、ps1 も runner も直さない
 //!   もの (`leftover`) の印を見て、締めの行が人の切り替える設定 (`alerts`) だけなら揃っている扱いにする (設定の行は後ろに足す)
 //! - 出力に状態の表の見出しが無い・ほかの終了コード: ps1 が動いていない (確かめられなかった)
 //!
@@ -605,6 +605,53 @@ pub const SPECS: &[Ps1Spec] = &[
         ),
         sync_notice: Some(
             "Windows の op-reason が dotfiles で固定した版と揃っていないので、入れ替えます (Install-OpReason.ps1)。",
+        ),
+        check_hang: Some("-Check はネットワークを使わないので、pwsh が止まっているかもしれない"),
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す自作の OSS)。Windows にしか無い手順で、Linux・WSL の側は
+    // home/modules/ask-reason.nix。per-user の MSI なので UAC は出ない
+    Ps1Spec {
+        id: "ask-reason",
+        // hook の手順 (claude-hook・codex-hooks・agy-hooks。order 50) より先。hook の手順は ask-reason.exe が起きるときだけ登録するので、
+        // 初めての apply でも、ここで入れた ask-reason.exe を見て登録まで進む
+        order: 49,
+        title: "Windows の ask-reason (per-user の MSI) を固定した版に揃える",
+        gate: Gate::Tool("windowsAskReason"),
+        script: "win/ask-reason/Install-AskReason.ps1",
+        command: "Install-AskReason",
+        subject: "Windows の ask-reason",
+        package: "ask-reason (GitHub の Release)",
+        header: Header::Contains("ask-reason (GitHub の Release"),
+        // -Check はネットワークを使わない。落とすのは 1 MB に満たない MSI 1 つ (中の Invoke-WebRequest は 120 秒で切る)
+        check_secs: 60,
+        install_secs: 300,
+        // WSL の ask-reason は switch で上がり、窓は Windows の ask-reason.exe が出すので、WSL と同じ版に揃える (版のずれも入れ替える。
+        // op-reason と同じ)。動いている ask-reason.exe (開いている窓・hook の途中) があれば、ps1 が何も変えずに止まる
+        policy: Policy::Replace,
+        uac: false,
+        ok_text: "Windows の ask-reason は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に ask-reason を入れました (%LOCALAPPDATA%\\Programs\\ask-reason。新しい端末から ask-reason を呼べ、WSL の ask-reason は ASK_REASON_EXE で使う)。",
+        ],
+        synced: &["Windows の ask-reason を、dotfiles で固定した版に揃えました。"],
+        manual_fix: &[],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-AskReason を打つか、dotfiles apply --steps ask-reason を流し直す (ask-reason.exe が動いているときは、窓を閉じるか、そのコマンドが終わってから)",
+        ],
+        releases_file: false,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: None,
+        output_fixes: &[],
+        install_notice: Some(
+            "Windows に ask-reason が入っていないので、GitHub の Release から固定した版を入れます (Install-AskReason.ps1)。",
+        ),
+        sync_notice: Some(
+            "Windows の ask-reason が dotfiles で固定した版と揃っていないので、入れ替えます (Install-AskReason.ps1)。",
         ),
         check_hang: Some("-Check はネットワークを使わないので、pwsh が止まっているかもしれない"),
         leftover: None,
@@ -3776,6 +3823,139 @@ mod tests {
         );
         assert!(!o[0].text.contains("winget"), "{}", o[0].text);
         assert_eq!(ends(&calls), vec![OFF_CHECK]);
+    }
+
+    /// ask-reason: 道具の switch (windowsAskReason) で on/off し、hook の手順 (order 50) より先に流す。Install-AskReason.ps1 は -IfMissing を
+    /// 持たないので、3 (入っていない) も 1 (揃っていない。締めの行を見ない) も引数なしで流す。動いている ask-reason.exe で止まったら failed で、
+    /// 直し方は PowerShell と apply
+    #[test]
+    fn ask_reason_installs_and_replaces_without_arguments() {
+        let s = spec("ask-reason");
+        assert_eq!(s.gate, Gate::Tool("windowsAskReason"));
+        assert_eq!(s.order, 49);
+        assert_eq!(s.policy, Policy::Replace);
+        assert!(!s.uac);
+        for hook_step in ["claude-hook", "codex-hooks", "agy-hooks"] {
+            let order = super::super::all()
+                .iter()
+                .find(|st| st.info().id == hook_step)
+                .unwrap()
+                .info()
+                .order;
+            assert!(s.order < order, "{hook_step} より先に流す");
+        }
+        let install_notice = s.install_notice.unwrap();
+        let sync_notice = s.sync_notice.unwrap();
+        let on = Some(super::super::ask_reason_hook::test_support::HOST);
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ ask-reason が入っていない → Install-AskReason で入れる ⚠️".into(),
+            ],
+        );
+        // 3: check は -Check だけで missing、dry-run は打つはずのものを出す
+        let sys1 = sys(missing.clone(), (9, vec![]));
+        let (o, _, calls) = run_host("ask-reason", &sys1, Mode::Check, on);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Missing,
+                "入っていない → apply で入れる (Install-AskReason.ps1)"
+            )]
+        );
+        assert_eq!(ends(&calls), vec!["-Check"]);
+        let sys2 = sys(missing.clone(), (9, vec![]));
+        let (o, out, _) = run_host("ask-reason", &sys2, Mode::DryRun { force: false }, on);
+        assert_eq!(o[0].kind, Kind::Missing);
+        assert!(
+            out.contains("[dry-run] Install-AskReason.ps1 を流す (入れる)\n"),
+            "{out}"
+        );
+        // 3 → apply は引数なしで入れ、手順の字の前置きと入れた後の行を出す
+        let sys3 = sys(missing.clone(), (0, vec!["揃った".into()]));
+        let (o, out, calls) = run_host("ask-reason", &sys3, APPLY, on);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(
+            calls[1].ends_with("Install-AskReason.ps1'; exit $LASTEXITCODE"),
+            "{}",
+            calls[1]
+        );
+        assert!(out.contains(&format!("{install_notice}\n")), "{out}");
+        for l in s.installed {
+            assert!(out.contains(&format!("{l}\n")), "{out}");
+        }
+        // 1: 締めの行を見ずに引数なしで入れ替える。check は fix
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠ 固定した版       : 0.2.0 → 入れ替える (上げる)".into(),
+            ],
+        );
+        let sys4 = sys(drift.clone(), (9, vec![]));
+        let (o, _, _) = run_host("ask-reason", &sys4, Mode::Check, on);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Fix,
+                "固定した版と揃っていない → apply で揃える (Install-AskReason.ps1)"
+            )]
+        );
+        let sys5 = sys(drift.clone(), (0, vec!["揃った".into()]));
+        let (o, out, calls) = run_host("ask-reason", &sys5, APPLY, on);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(out.contains(&format!("{sync_notice}\n")), "{out}");
+        // 揃えられない (動いている ask-reason.exe で止まった・落とせない): failed。直し方は PowerShell と apply で、窓を閉じてから
+        let sys6 = sys(
+            drift,
+            (
+                1,
+                vec!["ask-reason.exe が動いていて置き場所を入れ替えられない。".into()],
+            ),
+        );
+        let (o, _, _) = run_host("ask-reason", &sys6, APPLY, on);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Failed);
+        assert!(
+            o[0].notes
+                .iter()
+                .any(|n| n.contains("PowerShell で Install-AskReason を打つ")
+                    && n.contains("dotfiles apply --steps ask-reason")),
+            "{:?}",
+            o[0].notes
+        );
+        // switch が off のホスト (グループ minimum の既定) では流れない
+        let minimum = crate::host::parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        assert!(s.gate.off_reason(&minimum).is_some());
+    }
+
+    /// 本物の Install-AskReason.ps1 の字: 状態の表の見出しと締めの行 (runner は見出しと終了コードで分け、締めの行の印は見ない)
+    #[test]
+    fn ask_reason_ps1_prints_the_header_and_verdicts() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(spec("ask-reason").script),
+        )
+        .unwrap();
+        for want in [
+            "ask-reason (GitHub の Release、$InstallDir)",
+            "⚠️ ask-reason が入っていない → Install-AskReason で入れる ⚠️",
+            "⚠️ 固定した版と揃っていない → Install-AskReason で揃える ⚠️",
+        ] {
+            assert!(
+                text.contains(want),
+                "Install-AskReason.ps1 に「{want}」が無い"
+            );
+        }
     }
 
     /// 中継の switch が off のホスト (ファイルが無いときも) の op-reason の引数
