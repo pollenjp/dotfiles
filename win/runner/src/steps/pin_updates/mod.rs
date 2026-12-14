@@ -9,7 +9,7 @@
 //!
 //! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
 //!   herdr-app・herdr-core は windowsHerdr、openssh は windowsOpenssh、tailscale は windowsTailscale、codex は windowsCodex、agy は windowsAgy)。bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) と、runner の手順 ghq・fzf・
-//!   starship が入れる ghq・fzf・starship は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
+//!   starship・mise が入れる ghq・fzf・starship・mise は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
 //! - 出た日 (猶予を数える起点) は名前ごとに WSL と同じ所から取る: winget-pkgs に載った日 (猶予の境目の commit の木に版のディレクトリがあるか)・
 //!   GitHub の release が出た日 (openssh・claude-code・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified。
@@ -63,6 +63,7 @@ pub const NAMES: &[&str] = &[
     "ghq",
     "fzf",
     "starship",
+    "mise",
     "codex",
     "agy",
     "thorium",
@@ -114,7 +115,7 @@ pub enum NameGate {
     Always,
     /// 道具の switch が true なら (同じものを入れる手順と同じ switch)
     Tool(&'static str),
-    /// Windows の ghq に dotfiles の clone がある (bootstrap を流した) なら (bootstrap の 5 つと、bootstrap の clone の runner が入れる ghq・fzf・starship)
+    /// Windows の ghq に dotfiles の clone がある (bootstrap を流した) なら (bootstrap の 5 つと、bootstrap の clone の runner が入れる ghq・fzf・starship・mise)
     Bootstrapped,
 }
 
@@ -130,9 +131,8 @@ pub fn name_gate(name: &str) -> NameGate {
         "agy" => NameGate::Tool("windowsAgy"),
         "thorium" => NameGate::Tool("windowsThorium"),
         "orca" => NameGate::Tool("windowsOrca"),
-        "git" | "gh" | "pwsh" | "vs-buildtools" | "rustup" | "ghq" | "fzf" | "starship" => {
-            NameGate::Bootstrapped
-        }
+        "git" | "gh" | "pwsh" | "vs-buildtools" | "rustup" | "ghq" | "fzf" | "starship"
+        | "mise" => NameGate::Bootstrapped,
         _ => NameGate::Always,
     }
 }

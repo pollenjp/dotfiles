@@ -17,7 +17,8 @@ name: win-runner
 # skill・footer-links.json と、Rust に写した hook・status line の bash の版とその試験 (nix/tests/<名前>.test.sh)。Linux の CI で bash の版と
 # 突き合わせる。hook の登録と skillOverrides は nix/scripts/bootstrap-claude-hook.sh・bootstrap-claude-skill-overrides.sh と突き合わせる)・
 # マシンローカルの環境変数のファイルの欄
-# (runner の local-env。Linux の CI で nix/scripts/bootstrap-local-env.sh と突き合わせる)・Notion の API キーの宣言と知らせ (runner の notion-tokens。
+# (runner の local-env。Linux の CI で nix/scripts/bootstrap-local-env.sh と突き合わせる)・Windows の mise の設定の Linux の値 (manifest の
+# win/mise/dotfiles-settings.toml を nix/scripts/bootstrap-mise.sh と nix/home/options.nix と突き合わせる)・Notion の API キーの宣言と知らせ (runner の notion-tokens。
 # Linux の CI で nix/lib/notion-tokens.nix の stateText・assertions と nix/scripts/bootstrap-notion-tokens.sh と突き合わせる)・claude の token の置き場の宣言
 # (runner の claude-tokens。Linux の CI で nix/lib/claude-tokens.nix の stateText・assertions と突き合わせる)・git の設定の正本 (nix/home/modules/git.toml。Linux の CI で
 # git.nix と direnv.nix が作る home-manager の programs.git と突き合わせる)・c の中身 (nix/home/modules/fish.nix・bash.nix。herdr-app の
@@ -68,6 +69,7 @@ on:
       - "nix/scripts/bootstrap-claude-hook.sh"
       - "nix/scripts/bootstrap-claude-skill-overrides.sh"
       - "nix/scripts/bootstrap-local-env.sh"
+      - "nix/scripts/bootstrap-mise.sh"
       - "nix/lib/notion-tokens.nix"
       - "nix/lib/claude-tokens.nix"
       - "nix/scripts/bootstrap-notion-tokens.sh"
@@ -118,6 +120,7 @@ on:
       - "nix/scripts/bootstrap-claude-hook.sh"
       - "nix/scripts/bootstrap-claude-skill-overrides.sh"
       - "nix/scripts/bootstrap-local-env.sh"
+      - "nix/scripts/bootstrap-mise.sh"
       - "nix/lib/notion-tokens.nix"
       - "nix/lib/claude-tokens.nix"
       - "nix/scripts/bootstrap-notion-tokens.sh"

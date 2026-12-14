@@ -16,9 +16,8 @@ src = "powershell/dotfiles.ps1"
 dst = "%USERPROFILE%/.config/powershell/dotfiles.ps1"
 hint = "開いている PowerShell は . $PROFILE で読み直す ($PROFILE への読み込みの 1 行は、同じ dotfiles apply の手順 powershell-profile が足す)"
 
-# winget の portable の道具 (下の Install-Ntn.ps1・Install-ClaudeCode.ps1・Install-Ghq.ps1・Install-Fzf.ps1・Install-Starship.ps1) の
-# 共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。README.md の「winget の portable の道具」)。入口と
-# 同じ所へ配る
+# winget の portable の道具の入口 (Install-*.ps1) の共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。
+# README.md の「winget の portable の道具」)。入口と同じ所へ配る
 [[files]]
 src = "winget/WingetPortable.ps1"
 dst = "%USERPROFILE%/.config/powershell/WingetPortable.ps1"
@@ -164,6 +163,18 @@ hint = "PowerShell で Install-Fzf -Check を打つと、固定した版との�
 src = "starship/Install-Starship.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Starship.ps1"
 hint = "PowerShell で Install-Starship -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が winget の portable を入れて揃える。MSI の starship が入っていれば何も入れずに外し方を出す)"
+
+[[files]]
+src = "mise/Install-Mise.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Mise.ps1"
+hint = "PowerShell で Install-Mise -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が winget の portable を入れて揃え、mise の shims の置き場をユーザーの PATH の頭に置く。mise.exe が動いていれば揃えずに知らせる)"
+
+# mise の設定のうち dotfiles が決める既定 (minimum_release_age など)。mise は config.toml より弱い設定として conf.d の *.toml を読む
+# (README.md の「mise」)
+[[files]]
+src = "mise/dotfiles-settings.toml"
+dst = "%USERPROFILE%/.config/mise/conf.d/dotfiles-settings.toml"
+hint = "mise はコマンドのたびに読むので、読み直しは要らない。値を変えるなら mise settings set <名前> <値> で config.toml に書く (そちらが勝つ。このファイルを書き換えると dotfiles apply が衝突として知らせる)"
 
 [[files]]
 src = "winget/Install-WinGet.ps1"

@@ -1942,7 +1942,7 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 Windows に固定した版を確かめる script は WSL・Linux の側に残る（Windows には触らない。CI も流す）。
 
 ```sh
-./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
+./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
 ./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（CI の herdr-app-installers が週 1 回流す。gh のログインが要る）
 ./nix/scripts/check-herdr-app-installers.sh         # herdr-app の公式の install.ps1 が、写したときから変わっていないか（CI の herdr-app-installers が週 1 回流す）
 ./nix/scripts/windows-pin-updates.sh --candidates   # Windows に固定した版より新しい版と、猶予ごとの上げ先の候補（--json・--list --json は依存の更新の skill が読む口。gh のログインが要る）
@@ -5605,6 +5605,9 @@ mise 自身のコマンドで行う（config.toml は mise のスキーマであ
 言語ランタイム（`go` / `node`）・mise の補完に要る `usage`（`aqua:jdx/usage`）・`claude`（[前述](#claude-だけ-mise-に置いている理由)）を
 入れる。`mise settings set` は該当キーだけを触るので冪等で、既存の `[tools]` も壊さない。`minimum_release_age` は
 option の値（既定の 9d か、期間付きの上書きの上限。[後述](#遅延-minimum_release_age-を期間付きで緩める)）を書く。
+Windows の mise は、同じ 3 つの値（`minimum_release_age` は option の既定）を `win/mise/dotfiles-settings.toml` で持つ
+（Windows の runner の試験が、ここの `mise settings set` の行と option の既定に突き合わせる。[`win/README.md`「mise の設定」](../win/README.md#mise-の設定)）。
+ここの値を変えたら、そのファイルも同じ PR で変える。
 
 > ネットワークアクセスとインストールを伴うため `home.activation` には入れていない。
 > `home-manager switch` は hermetic に保つ方針。

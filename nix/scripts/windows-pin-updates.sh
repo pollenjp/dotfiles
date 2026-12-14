@@ -24,6 +24,7 @@
 #   ghq・fzf                win/ghq/Install-Ghq.ps1・win/fzf/Install-Fzf.ps1
 #                                                                        check-winget-version.sh --json
 #   starship                win/starship/Install-Starship.ps1            check-winget-version.sh --json
+#   mise                    win/mise/Install-Mise.ps1                    check-winget-version.sh --json
 #   codex                   nix/pkgs/codex/releases.json                 check-codex-version.sh --json
 #   agy                     win/agy/Install-Agy.ps1                      check-winget-version.sh --json
 #   thorium                 win/thorium/Install-Thorium.ps1              check-winget-version.sh --json
@@ -81,7 +82,7 @@ script_dir=$(
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null || exit
   pwd -P
 )
-all_names=(openssh google-japanese-input ntn claude-code tailscale ghq fzf starship codex agy thorium orca git gh pwsh vs-buildtools rustup herdr-app herdr-core)
+all_names=(openssh google-japanese-input ntn claude-code tailscale ghq fzf starship mise codex agy thorium orca git gh pwsh vs-buildtools rustup herdr-app herdr-core)
 
 usage() {
   cat <<'EOS'
@@ -92,7 +93,7 @@ Windows に固定した版で入れているものの、固定した版と、猶
   windows-pin-updates.sh --candidates --json [--grace 1,3,7] [<名前>…]  同じものを JSON で出す
   windows-pin-updates.sh --list --json [<名前>…]                        固定した版を JSON で出す (ネットワークを使わない)
 
-  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
+  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・codex・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
 EOS
 }
 
