@@ -94,7 +94,7 @@ fn output_text(input: &Value) -> Option<String> {
 }
 
 /// 出力の中の PR の URL (grep -oE 'https://[^[:space:]/]+/[^[:space:]/]+/[^[:space:]/]+/pull/[0-9]+' の当たりを順に)。
-fn pr_urls(text: &str) -> Vec<String> {
+pub(super) fn pr_urls(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(i) = text[from..].find("https://") {
@@ -238,7 +238,7 @@ fn heredoc_start(line: &str) -> Option<(String, bool)> {
 }
 
 /// '…'・"…" を中身ごと 1 語 (Q) にする。左から先に始まる方を取るので、"it's" の ' では切れない。閉じの無い引用符は字のまま。
-fn strip_quotes(text: &str) -> String {
+pub(super) fn strip_quotes(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;

@@ -45,6 +45,10 @@
 # Codex CLI (PreToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
 # nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき環境変数 PJP_HOOK_AGENT
 # (codex・agy) が付き、文から Claude Code 固有の言い方 (Skill tool・CLAUDE.md・.claude/rules) を外す。
+#
+# Windows の Claude Code では、同じふるまい (と文) を Rust に写した win/runner/src/hooks/lang_nudge.rs が動く (Git Bash に jq が無いため)。
+# ここ (コマンドの読み方の jq の式も) を直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせ、この script の
+# 試験 nix/tests/lang-nudge.test.sh を Rust の口にも流す)。
 
 set -u -o pipefail
 
