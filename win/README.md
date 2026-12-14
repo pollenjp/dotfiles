@@ -62,6 +62,7 @@ PowerShell の `Install-*`。
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
+| `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` にも足す。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
@@ -793,7 +794,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -827,6 +828,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
   `IdentityAgent` のファイルを置かない (前に置いたものは消す。[後述](#ssh-の中継))
+- `windowsAskReason` (ask-reason。WSL の `dotfiles.askReason.enable` に当たる) は、all で on、minimum では off。on のホストでだけ、手順
+  `ask-reason` が ask-reason を入れ、hook の手順 (`claude-hook`・`codex-hooks`・`agy-hooks`) が ask-reason の hook を登録する (置き場所の
+  `ask-reason.exe` が起きるときだけ)。off にすると dotfiles が置いた hook を外す (ask-reason は消さない)。WSL で使うなら、WSL の Nix の値の `dotfiles.askReason.enable`
+  も on にする ([後述](#ask-reason))
 - `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
   `[tools]` に `windowsCcPages = true` を書く (書かなければ `cc-pages` の行は off)。待ち受けの port は `[ccPages] port` (Linux の
   `dotfiles.ccPages.port`。1〜65535 の整数。書かなければ null で cc-pages の既定の 7777。0 と範囲の外・数でない値・知らないキーは runner が止める)。
@@ -919,16 +924,17 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | --- | --- | --- | --- | --- |
 | 5 | `bootstrap` | `bootstrap/Install-Bootstrap.ps1 -Check` (確かめるだけ。揃えるのは人が bootstrap を流す。ただし、固定した版より古い Git for Windows・GitHub CLI は、apply で `-Upgrade` を流して上げる (道具ごとに UAC の確認が出る。使っているプロセスがあれば上げない。SSH の会話では上げない。[古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))。`pjpPrivateRepos` が on のホストは `-Check -Private` で gh とそのログイン・4 つの clone・Build Tools・rustup を確かめ、`pjpPrivateRepos` が off で `windowsGh` のみ on のホストは `-Check -Gh` で gh とそのログイン・public な dotfiles の clone と手元のホストの値を確かめる。両方 off なら gh を使わない既定の形を確かめる。dotfiles の clone が origin の既定の branch より古ければ、終了コード 0 でも `dotfiles --self-update` で進めるよう · で知らせる。[bootstrap](#bootstrap-新しい-windows-で最初に流す)) | いつも | 有る |
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る |
+| 49 | `ask-reason` | `Install-AskReason.ps1`: Windows の ask-reason (per-user の MSI。UAC は出ない) を、入っていなければ入れ、版・PATH の Feature のずれや MSI の登録の無い中身も揃える (ps1 は `-IfMissing` を持たない)。同じ版で揃っていれば何も打たない。動いている `ask-reason.exe` (開いている窓・hook の途中) があれば、ps1 が何も変えずに止まる。hook の手順 (50) より先に流す ([ask-reason](#ask-reason)) | `windowsAskReason` | 有る |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ junction。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
-| 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を `dotfiles-agy.exe agy-hook` で部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
+| 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) を `dotfiles-agy.exe agy-hook` で部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy))。`windowsAskReason` のホストでは、キー `dotfiles-ask-reason` に ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsAgy` | 有る |
 | 50 | `agy-keybindings` | `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate` を `["ctrl+enter", "alt+m"]` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-skills` | agent-skills-private (旧 claude-skills) の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する ([後述](#antigravity-agy)) | `windowsAgy` と `privateSkills` | 有る |
 | 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、PowerShell の tool を有効にする印を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置く)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る |
-| 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する | `windowsClaudeCode` | 有る |
+| 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する。`windowsAskReason` のホストでは ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-model-settings` | `settings.json` の `modelSettings` に `nix/files/claude/model-settings.json` の値 (auto-compact の窓を 1M に固定する `autoCompactWindow`) を書く ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-skills` | agent-skills-private (旧 claude-skills) の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を `%USERPROFILE%\.claude\` へ (ディレクトリは実体ビルド展開または junction、ファイルはコピー)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | `windowsClaudeCode` と `privateSkills` | 有る |
 | 50 | `claude-statusline` | `settings.json` の `statusLine` を hook の口の status line へ向ける | `windowsClaudeCode` | 有る |
@@ -5656,6 +5662,153 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   では、実機で `Install-OpReason -Check -SshRelay per-call` が 0 を返すことで見る ([SSH の中継](#ssh-の中継)。手順は dotfiles-private の ADR 098 の §7)
 - 一時の置き場所 (`-InstallDir`) では `-SshRelay` は効かない (task と中継に触らない)
 
+## ask-reason
+
+`ask-reason/Install-AskReason.ps1` は、Windows の ask-reason (自作の OSS ([pollenjp/ask-reason](https://github.com/pollenjp/ask-reason))。AI のコーディング
+エージェントが人に何かを求めるコマンド (UAC・ブラウザのサインインなど) を打つ直前に、理由・求められるもの・呼び手・場所・コマンドの窓を出す) を、
+GitHub の Release から固定した版の per-user の MSI (`ask-reason-windows.msi`。管理者の権限・UAC は要らない) で入れる。runner は、入れたホストの
+Windows の Claude Code・Codex・agy に hook (`ask-reason.exe hook claude|codex|agy`) も登録する ([ask-reason の hook](#ask-reason-の-hook))。WSL の
+ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も、窓はこの `ask-reason.exe` に出させる。守る決まりは 1 つで、
+**ask-reason の窓の無い確認の画面 (UAC・ブラウザのサインイン) は断る**。
+
+- 入れて揃えるのは runner の手順 `ask-reason` (order 49。hook の手順 (50) より先。[runner の手順](#runner-の手順))。on/off はホストの値の
+  `[tools] windowsAskReason` (all で on、minimum では off)。WSL で使うなら、同じ PC の WSL の Nix の値の `dotfiles.askReason.enable` も on にする
+  (all の WSL では既定で on)。runner を使わない Windows では、ask-reason の README の「On Windows」の手順で手で入れる (置き場所を下の既定にすれば、
+  WSL の既定の `ASK_REASON_EXE` のまま使える)
+- 置き場所は `%LOCALAPPDATA%\Programs\ask-reason`。MSI は `ADDLOCAL=Core,PathExe` で入れ、このフォルダーをユーザーの `PATH` の末尾に足す (新しく
+  開く端末から `ask-reason log`・`ask-reason rules` を打てる。WSL は `wsl --shutdown` の後に `PATH` でも見つける。WSL の ask-reason は既定で
+  `ASK_REASON_EXE` でこの場所を指すので、`PATH` を待たない)。「インストールされているアプリ」にも出る
+- 版は `Install-AskReason.ps1` の `-Version` の既定値 (今は `0.2.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中身の値
+  (`Tree`) を同じファイルの表 (`Get-AskReasonReleases`) で固定する。`Msi` と `Zip` は Release に置いた `.sha256` の中身と同じ。WSL の実行ファイルの版
+  (`nix/pkgs/ask-reason/default.nix` の `version`) と同じにする (試験が突き合わせる。WSL の側が渡す依頼の形の版が変わった版どうしでは窓が出ない)
+- 自作のアプリの Release なので、type-clipboard・op-reason と同じく公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
+- `ask-reason.exe` と MSI には署名が無い。Smart App Control (SAC) がオンで止められる PC では使えない (zip で置いても同じ exe が止められるので、
+  op-reason の `-Method zip` のような逃げ道は持たない)。MSI が止められると `Install-AskReason` はそのわけとログの場所を出し、何も変えずに止まる。
+  そのときはホストの値の `windowsAskReason` を外す (hook の手順は、起きない exe を登録しない。[ask-reason の hook](#ask-reason-の-hook))
+- 表示の言語 (`ASK_REASON_LANG`) は dotfiles では決めない (既定は英語。日本語にするならユーザーの環境変数に `ASK_REASON_LANG=ja`)。規則
+  (`%LOCALAPPDATA%\ask-reason\rules.json`) は人が書き、dotfiles も ask-reason も書かない。記録 (`%LOCALAPPDATA%\ask-reason\log.jsonl`) にも触らない
+
+| 打つもの | すること |
+| --- | --- |
+| `Install-AskReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版のずれ・PATH の Feature のずれ・MSI の登録の無い中身があれば 1、入っていなければ 3 |
+| `Install-AskReason` (PowerShell) | 入れる・揃える。入っている版と登録の版が固定した版で、PATH の Feature も付いていれば何もしない |
+| `dotfiles check --steps ask-reason` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す |
+| `dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks` (PowerShell。runner) | 入れる・揃え、hook を登録してよいかも確かめ直す (`dotfiles apply` でも毎回流れる。`--steps ask-reason` だけだと hook の手順は流れない) |
+
+揃えるときにすること:
+
+1. 置き場所の中身の値 (`Tree`) と、MSI の登録を読み、入っている版を決める (`ask-reason.exe --version` は聞かない)。登録は Windows Installer の API
+   (COM の `WindowsInstaller.Installer` の `RelatedProducts`) で、ask-reason の MSI の UpgradeCode (`{83F3A81F-A213-4ECF-8F08-717DC1EF2128}`) から
+   ProductCode と版を引く (COM を使えないときだけ、HKCU・HKLM の `Uninstall` と今のユーザーの `Installer\UserData\<SID>\Products\*\InstallProperties`
+   を探す)。置き場所と PathExe の印は MSI が書く `HKCU\Software\pollenjp\ask-reason` から読む
+2. 入っている版も登録の版も固定した版で、PathExe も付いていれば、何も打たない (同じ版の MSI を `/i` で打たない。入れ直し (再構成) になり、
+   入れたときの MSI が無いと 1603 で落ちうるため)
+3. 入れる・入れ替えるなら、Release (`https://github.com/pollenjp/ask-reason/releases/download/v<版>/ask-reason-windows.msi`) から置き場所の隣
+   (`ask-reason.download-<PID>.msi`) に落とし、SHA-256 が表の `Msi` と合うときだけ次へ進む (合わなければ落とした物を消して何も変えずに止まる)
+4. 置き場所に中身があれば (MSI の登録の無い中身 (zip を手で置いたものなど) も、前の版の MSI の中身も)、隣 (`ask-reason.old-<PID>`) へよける。
+   登録の版が固定した版と同じ・新しい・読めない、または別の置き場所の登録なら、先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す
+   (新しい版の登録は、MSI の MajorUpgrade が下げるのを 1603 で断る。外すのは Windows Installer の手元の控えで済み、入れたときの MSI は要らない。
+   登録がもう無い 1605 は外せたとみなす)。古い版の登録は外さず、MajorUpgrade に上げさせる
+5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe /l*v <ログ>` で入れ、入った中身が表の `Tree` と合うかを
+   確かめる。`/x`・`/i` が落ちたり中身が合わなかったりしたら、入れかけた MSI の登録 (前からあって外していない登録と違うもの) を `/x` で外し、
+   よけた中身を元に戻して、ログの場所を出して止まる (入れかけた登録を外せなければ、登録が残ったことと外すコマンドを出す)
+6. 通ったら、よけた中身・落とした MSI・ログを消し、状態を読み直して確かめる
+
+- 入れ替えが要るときに置き場所の `ask-reason.exe` が動いている (開いている窓・答えを待っている hook・`ask-reason run` の途中) と、何も変えずに
+  止まって PID を出す (管理者として動いていてパスが読めないものも数える)。窓を閉じるか、そのコマンドが終わってから打ち直す
+- 入れ替えの間 (数秒) は置き場所に `ask-reason.exe` が無いので、その間に Claude Code が打つ shell のコマンドは、hook が起きずに止まる
+  (`onFailure: "block"`。打ち直せば通る)
+- 止められた実行 (runner の時間切れなど) が隣に残した途中の物 (`ask-reason.download-*`・`ask-reason.old-*`・`ask-reason.msi-*`) は、次に入れる
+  ときに 10 分より古ければ消す
+- PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 は .NET で出す (PowerShell 7 から起こした 5.1 は PSModulePath を継ぎ、
+  `Get-FileHash` が見つからないことがある)
+- やめるときは、ホストの値の `windowsAskReason` を外して `dotfiles apply` を流す (hook を外す。runner は ask-reason を消さない)。消すなら、hook を
+  外した後に **設定 → アプリ → インストールされているアプリ → ask-reason → アンインストール** で、ファイルと `PATH` をまとめて外す。順を逆にすると、
+  Claude Code の PreToolUse は `onFailure: "block"` なので、全部の shell のコマンドが止まる (ask-reason の README の「On Windows」)
+
+### ask-reason の hook
+
+ask-reason の hook を、ask-reason を入れたホスト (ホストの値の `[tools] windowsAskReason`) の Windows の Claude Code・Codex・agy に登録する。
+コマンドを打つ前は、規則に当たるコマンド (既定では `gsudo`・Windows の `sudo`・`runas`・`Start-Process -Verb RunAs` と、`gh auth login`・
+`az login`・`gcloud auth login`・`aws sso login` など) の前に窓を出し (UAC の規則は「続ける」を待つ。答えが無いか「やめる」ならコマンドを断る)、
+理由が無ければ理由の付け方を添えて断る。打った後は窓を閉じ、記録に終わりを書く。規則に当たらないコマンドには何もしない。hook は承認しない・
+コマンドを書き換えない。Linux の側 ([`nix/README.md`「ask-reason」の「hook」](../nix/README.md#hook)) と同じ決まり。
+
+| 手順 | 置くもの |
+| --- | --- |
+| `claude-hook` | `%USERPROFILE%\.claude\settings.json` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` の matcher `Bash\|PowerShell` に、exec form で 1 件ずつ: `{"type": "command", "command": "<%LOCALAPPDATA%\Programs\ask-reason\ask-reason.exe>", "args": ["hook", "claude"], "timeout": 90, "onFailure": "block"}` (`PreToolUse`) と、`timeout` 30 で `onFailure` を書かないもの (後の 2 つ。0 以外で終わったコマンドの後は `PostToolUseFailure` にだけ来る) |
+| `codex-hooks` | `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` (timeout 90) と `PostToolUse` (timeout 30) の matcher `Bash` の末尾に、`& '<ask-reason.exe>' 'hook' 'codex'` (guard と同じく winquote で組み、終了コードを返す行を足す)。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す (締めの行が知らせる)。Codex は落ちた hook のコマンドを止めない |
+| `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` のキー `dotfiles-ask-reason` に、matcher `run_command` の `<ask-reason.exe> hook agy` (`PreToolUse` は timeout 90、`PostToolUse` は 30)。agy は `cmd /c` で流し二重引用符を含められないので (guard と同じ)、引用符を付けずに書く。パスに空白などがあれば 8.3 の短いパスにし、それも取れなければ置かずに締めの行に知らせる |
+
+- 登録するのは、置き場所の `ask-reason.exe` が `--version` に「ask-reason <版>」と答えるときだけ。答えなければ (まだ入っていない・Smart App
+  Control に止められた) 登録せず、前に登録したものも外して、締めの行に知らせる。Claude Code の `PreToolUse` は `onFailure: "block"` (hook が
+  落ちる・時間切れのときもコマンドを止める。窓が答えを待つ間に hook が切られてもコマンドを通さないため) なので、起きない exe を登録すると、全部の
+  shell のコマンドが止まる。手順 `ask-reason` (49) が先に入れるので、初めての `dotfiles apply` でも登録まで進む
+- timeout は、窓が答えを待つ 60 秒より長くする (ask-reason の README の「Hooks」)。hook の command は既定の置き場所の `ask-reason.exe` (版を
+  上げても変わらないので、登録は書き換わらず Codex の信頼も外れない)
+- [op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook) と並べて置く。Claude Code と Codex では、どちらも event の末尾の組 (Claude Code は
+  合う hook を並べて流すので、並びは効かない)。agy は hook をキーの名前の順に流すので、`dotfiles-ask-reason` は guard と `dotfiles-op-reason`
+  より前に流れ、op-reason の hook が頭に理由を足す前のコマンドを見る (ask-reason は、「続ける」の後に `OPREASON_` の変数だけを頭に足して打ち直された
+  同じコマンドに、前の窓を引き継がせる。その照合は、書き換える前のコマンドを先に見た前提で組まれている)
+- 前に登録したもの (Claude Code は command の名前が `ask-reason.exe` で args が `hook claude` の組、Codex は `ask-reason.exe` の名前の直後に引数の
+  `'hook' 'codex'` の並び、agy はキー `dotfiles-ask-reason`) は、今の形でなければ置き直す。手で ask-reason の README の形で登録していたら、Claude Code の
+  分は置き直すが、Codex と agy の README の形 (`ask-reason hook codex` だけの command・キー `ask-reason`) には触らないので、二重に動かないよう手で外す
+- `windowsAskReason` が off のホストでは、dotfiles が置いたものだけを外す (Claude Code は command が既定の置き場所の `ask-reason.exe` のもの)。手で
+  登録した ask-reason の hook (別の場所の exe・`PATH` の `ask-reason.exe`) は残す
+- ask-reason を外すときは、先にホストの値の `windowsAskReason` を外して `dotfiles apply` を流し (hook が外れる)、それから「インストールされている
+  アプリ」でアンインストールする。先にアンインストールすると、次の `dotfiles apply` で hook が外れるまで、Claude Code の Bash と PowerShell の
+  コマンドが止まる (`onFailure: "block"`。ウイルス対策が exe を隔離したときも同じ)。止まったら、自分の PowerShell で
+  `dotfiles apply --steps claude-hook` を流して外し、Claude Code を起こし直す (Claude Code は起こしたときの hook で動く)
+- 確かめる: `dotfiles check --steps ask-reason,claude-hook,codex-hooks,agy-hooks` が揃っていると出る。Claude Code の `/hooks` に ask-reason の行がある。
+  Claude Code に「理由を付けずに `gh auth login --help` を打って」と頼むと、hook が理由の付け方を添えて断る。`$env:ASK_REASON = '…'; ` を頭に付けて
+  打ち直すと右上に窓が出て (`--help` なのでサインインには進まない)、コマンドが終わると閉じる。`ask-reason log` にその 2 つが残る
+
+### ask-reason の新しい版を出したとき
+
+dotfiles が入れる版は自動では上がらない (依存の更新も見ない)。ask-reason の repo で新しい版の Release を出したら、WSL の実行ファイルと
+同じ PR で上げる:
+
+1. Release の `ask-reason-windows.msi` と `ask-reason-windows.zip` を落とし、それぞれの SHA-256 を自分でも出して `.sha256` と同じかを確かめる
+   (`sha256sum -c ask-reason-windows.msi.sha256 ask-reason-windows.zip.sha256`)
+2. zip を展開し、`ask-reason-windows` の中身の値を出す (`Get-AskReasonTreeHash` と同じ値):
+
+   ```sh
+   cd ask-reason-windows && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do sha256sum -- "$f"; done | sha256sum
+   ```
+
+3. `ask-reason/Install-AskReason.ps1` の表 (`Get-AskReasonReleases`) に「版 = Msi・Zip・Tree」の行を足し (古い版の行は、入っている版を名前で出す
+   ために残す)、`-Version` の既定値と、上の「今は」を新しい版にする。`Install-AskReason.Tests.ps1` にも新しい版の値の行を足す。MSI の UpgradeCode
+   (ask-reason の `installer/windows/ask-reason.wxs`) が変わっていないことも見る (`Get-AskReasonUpgradeCode`)
+4. WSL の実行ファイル (`nix/pkgs/ask-reason/default.nix` の `version` と 2 つの SHA-256) も同じ版にする
+   ([`nix/README.md`「ask-reason の新しい版を出したとき」](../nix/README.md#ask-reason-の新しい版を出したとき))
+5. `Install-AskReason.Tests.ps1` を流して PR を出す
+6. merge したら、Windows の `dotfiles --self-update apply` (手順 `ask-reason`) と WSL の `~/dotfiles/setup --self-update --update` を流す (Windows が先)。
+   `ask-reason.exe` が動いていて入れ替えられなかったら、窓を閉じるか、そのコマンドが終わってから `Install-AskReason` で揃える
+
+### Install-AskReason.ps1 を書くときの注意
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
+- 副作用の無い関数 (表・中身の値の作り方・版の決め方・plan・状態の表) と、落とす・msiexec・MSI の登録・動いているプロセスを偽物に差し替えた流れ
+  (SHA-256 が合わないと入れない・動いていると止まる・落ちたら戻す・同じ版や新しい版の登録は外してから入れる・途中の物を残さない) は、
+  `ask-reason/Install-AskReason.Tests.ps1` で確かめる。置き場所の入れ替えは、一時ディレクトリの本物のファイルで流す。Linux の pwsh で流すので Windows
+  には触らない (このファイルは manifest に無いので配られない):
+
+  ```sh
+  nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/ask-reason/Install-AskReason.Tests.ps1
+  ```
+
+- 落とす・msiexec・登録を読む本物の部分は、実機で置き場所を一時ディレクトリに向けて確かめる。`-Check` は何も変えない。`-Check` を付けずに
+  流すと、登録は同じ UpgradeCode のものを読むので、既定の置き場所に入っている PC では、その登録を「別の置き場所の MSI」として外してから入れる。
+  入れて試すのは、ask-reason の入っていない PC でする:
+
+  ```powershell
+  $t = Join-Path $env:TEMP 'ask-reason-try'
+  & "$HOME\.config\powershell\Install-AskReason.ps1" -InstallDir "$t\Programs\ask-reason" -Check
+  ```
+
+- runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3) と、状態の表の見出し (`ask-reason (GitHub の Release`) で分かれる (締めの行は見ない)。
+  変えるときは向こうも直す (runner の試験が本物の ps1 の `-Check` を流し、見出しと締めの行の字も見る)
+
 ## ntn
 
 `ntn/Install-Ntn.ps1` は、Notion の CLI の ntn を winget の `Notion.ntn` (zip の中の portable。管理者は要らない。x64 だけ) で入れ、
@@ -6524,7 +6677,7 @@ Windows の版とは揃えない)。
   - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `codex-superpowers` (52、`windowsCodex`): superpowers の skill を `~/.codex/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = ["enter", "ctrl-enter"]`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送り、herdr-app の上の `codex.exe` には Ctrl+Enter が届かないので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`) は apply で書き換わる
-  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
+  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら
