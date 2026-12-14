@@ -20,6 +20,7 @@ use crate::jv::{self, Jv};
 use crate::report::Kind;
 use crate::steps::Mode;
 use crate::steps::Outcome;
+use crate::steps::import_pr;
 use std::path::Path;
 
 /// uuid の形 (PowerToys の書く形: 大文字の {…})
@@ -480,11 +481,11 @@ fn report_kept(ctx: &mut Ctx, fz: &mut Fz, entries: &[Entry]) {
         let mut steps = vec![
             "PC の中身を repo へ取り込むなら、worktree を切って --into で取り込み、PR にします (runner の clone に書くと commit していない変更が残り、self-update の pull などの邪魔になります):".to_string(),
         ];
-        steps.extend(super::pr_steps(ctx, &pc_names));
+        steps.extend(import_pr::steps(ctx, &super::PR, &pc_names));
         out.push(steps.join("\n"));
         notes.push(format!(
             "PC の中身を repo へ取り込むなら、worktree を切って {} で取り込み、PR にする (手順は上の !! の行)",
-            super::import_command(&pc_names, Some(Path::new("<worktree>")))
+            import_pr::import_command(&super::PR, &pc_names, Some(Path::new("<worktree>")))
         ));
     }
     warn(ctx, &out);
@@ -1311,32 +1312,14 @@ pub(super) fn import_layouts(
     for l in &log {
         ctx.say(l);
     }
-    let note = if into {
-        ctx.say("違いを見て commit し、push して PR にしてください:");
-        for l in super::pr_after_import(ctx, repo) {
-            ctx.say(l);
-        }
-        format!(
-            "git -C {} diff -- {LAYOUTS_REL} で見て commit・push し、PR にする",
-            repo.display()
-        )
-    } else {
-        ctx.say(
-            "runner の clone に書きました。commit していない変更を clone に残すと、self-update の pull などの邪魔になります。",
-        );
-        ctx.say(
-            "PR にするなら、clone の変更を戻し、worktree を切って --into で取り込み直してください:",
-        );
-        ctx.say(format!(
-            "  git -C {} restore -- {LAYOUTS_REL}",
-            super::ps_lit(&repo.display().to_string())
-        ));
-        for l in super::pr_steps(ctx, names) {
-            ctx.say(l);
-        }
-        "runner の clone に書いた。PR にするなら clone の変更を戻し、worktree を切って --into で取り込み直す (手順は上の出力)"
-            .to_string()
-    };
+    let note = import_pr::closing(
+        ctx,
+        &super::PR,
+        repo,
+        into,
+        names,
+        &import_pr::Written::one(LAYOUTS_REL),
+    );
     ctx.say("merge すると、ほかの PC には次の apply で足されます (その PC で直していたものは、書き換えずに知らせます)。");
     row(
         Kind::Ok,

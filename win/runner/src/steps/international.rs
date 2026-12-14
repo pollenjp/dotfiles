@@ -33,9 +33,10 @@
 //!   アプリに届かない。powertoys と同じ形)。dry-run は、SSH の
 //!   会話の中なら本番の apply が書かないことを予告する
 
+use super::import_pr::{self, PrPlan};
 use super::ps1;
 use super::{Gate, Mode, Outcome, Step, StepInfo};
-use crate::context::Ctx;
+use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::{self, Jv};
 use crate::process::{Exit, strip_ansi};
@@ -527,9 +528,10 @@ fn plan(managed: &Jv, win: &Windows, record: &Record) -> Vec<Entry> {
         .collect()
 }
 
-/// 手順の前半 (managed.json → 記録 → pwsh。WSL と同じ順に確かめる)。止まるときは締めの行を返す。持つ値が無ければ pwsh は呼ばない (None)。
-fn prepare(ctx: &mut Ctx) -> Result<(Jv, Record, Option<PathBuf>), Outcome> {
-    let managed = match load_managed(&ctx.repo_path(MANAGED_REL)) {
+/// 手順の前半 (managed.json → 記録 → pwsh。WSL と同じ順に確かめる)。managed.json は checkout `repo` から読む。止まるときは締めの行を返す。持つ値が
+/// 無ければ pwsh は呼ばない (None)。
+fn prepare(ctx: &mut Ctx, repo: &Path) -> Result<(Jv, Record, Option<PathBuf>), Outcome> {
+    let managed = match load_managed(&join_segments(repo, MANAGED_REL)) {
         Ok(m) => m,
         Err(lines) => {
             for l in &lines {
@@ -566,10 +568,16 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, Record, Option<PathBuf>), Outcome> {
     Ok((managed, record, Some(shell)))
 }
 
-/// 取り込みのコマンド
-fn import_command() -> String {
-    "dotfiles import international".to_string()
-}
+/// 取り込みを PR にするときの値 (worktree の置き場・branch・commit の message は win/README.md の「日付と時刻の形式が衝突したら」の手順にも書く。
+/// 試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)
+pub const PR: PrPlan = PrPlan {
+    id: "international",
+    worktree_rel: ".herdr/worktrees/dotfiles/international-format",
+    branch: "chore/international-format",
+    commit_message: "chore: Windows の日付と時刻の形式を取り込む",
+    paths: &[MANAGED_REL],
+    marker: MANAGED_REL,
+};
 
 /// --force のコマンド
 fn force_command() -> String {
@@ -767,7 +775,8 @@ impl Tally {
 
 /// 手順の中身。WSL の script と同じ順に確かめる (managed.json → 記録 → pwsh で読む → 値ごとの判定 → 書く → 記録)。
 fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
-    let (managed, mut record, shell) = match prepare(ctx) {
+    let repo = ctx.repo.clone();
+    let (managed, mut record, shell) = match prepare(ctx, &repo) {
         Ok(p) => p,
         Err(o) => return o,
     };
@@ -909,10 +918,9 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             "!! Windows 側で変わっていた (か、書く前から手で設定してあった) ので、次の値には触っていません (値は上): {}",
             conflicts.join("、")
         ));
-        ctx.say(format!(
-            "   Windows 側の値を残すなら (managed.json へ取り込み、commit して push する): {}",
-            import_command()
-        ));
+        for l in import_pr::steps_lines(ctx, &PR, &[], "   ") {
+            ctx.say(l);
+        }
         ctx.say(format!(
             "   managed.json の値で書くなら: {}",
             force_command()
@@ -959,7 +967,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     if !conflicts.is_empty() {
         outcome = outcome.note(format!(
             "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
-            import_command(),
+            import_pr::steps_note(&PR, &[]),
             force_command()
         ));
     }
@@ -991,13 +999,30 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     outcome
 }
 
-/// 取り込み (`dotfiles import international`。WSL の `--import`): 衝突した値を Windows から managed.json へ写す。Windows には書かない。
-pub fn import(ctx: &mut Ctx) -> Outcome {
-    let (mut managed, mut record, shell) = match prepare(ctx) {
+/// 取り込み (`dotfiles import international [--into <dir>]`。WSL の `--import`): 衝突した値を Windows から managed.json へ写す。Windows には書かない。
+///
+/// 書き先は `into` (dotfiles の checkout か worktree) の managed.json。無ければ runner の clone (`ctx.repo`)。`into` が dotfiles の checkout でない
+/// (managed.json が無い・git の checkout でない) ときは何も書かずに止まる。
+pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
+    let repo = match import_pr::resolve(ctx, &PR, into) {
+        Ok(r) => r,
+        Err(lines) => {
+            ctx.say(format!("!! {}", lines[0]));
+            for l in &lines[1..] {
+                ctx.say(format!("   {l}"));
+            }
+            return Outcome::new(
+                Kind::Failed,
+                format!("--into の先に {MANAGED_REL} が無いので取り込まない"),
+            )
+            .note(lines[0].clone());
+        }
+    };
+    let (mut managed, mut record, shell) = match prepare(ctx, &repo) {
         Ok(p) => p,
         Err(o) => return o,
     };
-    if let Err(lines) = super::terminal::uncommitted(ctx, MANAGED_REL) {
+    if let Err(lines) = super::terminal::uncommitted_in(ctx, &repo, MANAGED_REL) {
         for l in &lines {
             ctx.say(l);
         }
@@ -1030,7 +1055,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
             Action::Conflict => imports.push(e),
         }
     }
-    let managed_path = ctx.repo_path(MANAGED_REL);
+    let managed_path = join_segments(&repo, MANAGED_REL);
     if !imports.is_empty() {
         for e in &imports {
             managed.set(e.name, Jv::String(e.cur.clone()));
@@ -1061,22 +1086,26 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
         ctx.say("取り込むものはありません (衝突している値がありません)。");
         Outcome::new(Kind::Ok, "取り込むものは無い (衝突している値が無い)")
     } else {
-        ctx.say(format!("==> Windows の値を {MANAGED_REL} へ取り込みました"));
+        ctx.say(format!(
+            "==> Windows の値を {MANAGED_REL} へ取り込みました ({})",
+            repo.display()
+        ));
         for e in &imports {
             ctx.say(format!("  {}", e.name));
         }
-        ctx.say(format!(
-            "git -C {} diff -- {MANAGED_REL} で見て commit してください。",
-            ctx.repo.display()
-        ));
+        let note = import_pr::closing(
+            ctx,
+            &PR,
+            &repo,
+            into.is_some(),
+            &[],
+            &import_pr::Written::one(MANAGED_REL),
+        );
         Outcome::new(
             Kind::Ok,
             format!("{} 件を {MANAGED_REL} へ取り込んだ", imports.len()),
         )
-        .note(format!(
-            "git -C {} diff -- {MANAGED_REL} で見て commit して push する",
-            ctx.repo.display()
-        ))
+        .note(note)
     };
     if !pending.is_empty() {
         ctx.say(format!(
@@ -1110,6 +1139,8 @@ mod tests {
     //! - check と dry-run は読むだけで、Windows も記録も変えない
     //! - 取り込みは衝突した値を managed.json へ写し (jq --indent 4 の形)、Windows には書かない。managed.json に commit していない変更があると
     //!   き・git の checkout でないときは止まる
+    //! - 取り込みの --into: その checkout にだけ書き、commit していない変更もそこで確かめ、PR にする手順を出す。dotfiles の checkout でなければ
+    //!   pwsh にも聞かずに止まる。--into なしは runner の clone に書き、戻して worktree へ取り込み直す手順を出す。衝突の案内も worktree と PR の手順
     //! - 書けない値・読み戻すと違う値・書く途中の pwsh の失敗は failed (記録は書けた値だけ)。グループポリシーで止められた値は manual。
     //!   WM_SETTINGCHANGE を送れないときは ※ で知らせる
     //! - 日本語や ' を含む形式も、そのまま届いて読み戻せる
@@ -1418,7 +1449,7 @@ mod tests {
         }
 
         fn import(&self, host: &str) -> (Outcome, String) {
-            self.with_ctx(host, import)
+            self.with_ctx(host, |ctx| import(ctx, None))
         }
     }
 
@@ -1597,8 +1628,8 @@ mod tests {
         assert!(out.contains("!! Windows 側で変わっていた (か、書く前から手で設定してあった) ので、次の値には触っていません (値は上): sShortDate\n"), "{out}");
         assert!(
             out.contains(
-                "(managed.json へ取り込み、commit して push する): dotfiles import international\n"
-            ),
+                "   Windows 側の値を repo へ取り込むなら、worktree を切って --into で取り込み、PR にします"
+            ) && out.contains("     dotfiles import international --into '"),
             "{out}"
         );
         assert!(
@@ -1734,7 +1765,7 @@ mod tests {
         assert!(!out.contains("受け持ち"), "{out}");
         assert!(
             o.notes.iter().any(|n| n.contains(
-                "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (dotfiles import international) か、dotfiles apply --steps international --force)"
+                "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (worktree を切って dotfiles import international --into '<worktree>' で取り込み、PR にする (手順は上の出力)) か、dotfiles apply --steps international --force)"
             )),
             "{o:?}"
         );
@@ -1760,9 +1791,8 @@ mod tests {
         assert_eq!(e.modes(), vec!["read"]);
         assert_eq!(e.win("sShortTime"), "h:mm tt");
         assert!(
-            out.contains(
-                "==> Windows の値を win/international/managed.json へ取り込みました\n  sShortDate\n"
-            ),
+            out.contains("==> Windows の値を win/international/managed.json へ取り込みました (")
+                && out.contains(")\n  sShortDate\n"),
             "{out}"
         );
         assert!(out.contains("managed.json の値で Windows へ書く値が 2 件あります (取り込みでは書きません):\n  sTimeFormat\n  sShortTime\n"), "{out}");
@@ -1816,6 +1846,76 @@ mod tests {
             "{out}"
         );
         assert_eq!(e.read_managed(), MANAGED3);
+    }
+
+    /// --into: その checkout の managed.json にだけ書き、commit していない変更もそこで確かめ、案内はその checkout での commit・push・PR。
+    /// dotfiles の checkout でない (managed.json が無い) ときは pwsh にも git にも聞かずに止まる
+    #[test]
+    fn import_into_writes_only_the_given_checkout() {
+        let e = Env::new();
+        e.set_win("sShortDate", "yyyy/MM/dd");
+        let wt = e.t.path().join("wt");
+        let wt_managed = join_segments(&wt, MANAGED_REL);
+        std::fs::create_dir_all(wt_managed.parent().unwrap()).unwrap();
+        std::fs::write(&wt_managed, MANAGED3).unwrap();
+        let (o, out) = e.with_ctx(RUNNER_HOST, |ctx| import(ctx, Some(&wt)));
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert!(
+            std::fs::read_to_string(&wt_managed)
+                .unwrap()
+                .contains("\"sShortDate\": \"yyyy/MM/dd\""),
+            "{out}"
+        );
+        assert_eq!(e.read_managed(), MANAGED3);
+        let w = wt.display().to_string();
+        assert!(
+            e.git_calls.borrow().iter().any(|a| a.contains(&w)
+                && a.contains(&format!(
+                    "status --porcelain --untracked-files=normal -- {MANAGED_REL}"
+                ))),
+            "{:?}",
+            e.git_calls.borrow()
+        );
+        for want in [
+            format!("git -C '{w}' add -A -- {MANAGED_REL}"),
+            format!("git -C '{w}' commit -m '{}'", PR.commit_message),
+            format!("Push-Location '{w}'; gh pr create --fill"),
+            format!("git -C '{}' worktree remove '{w}'", e.repo().display()),
+        ] {
+            assert!(out.contains(&want), "{want}\n{out}");
+        }
+        assert!(!out.contains("runner の clone に書きました"), "{out}");
+
+        // --into なしは runner の clone に書き、clone の変更を戻して worktree へ取り込み直す手順を出す
+        let e = Env::new();
+        e.set_win("sShortDate", "yyyy/MM/dd");
+        let (o, out) = e.import(RUNNER_HOST);
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert!(out.contains("runner の clone に書きました"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "git -C '{}' restore -- {MANAGED_REL}",
+                e.repo().display()
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains("dotfiles import international --into '"),
+            "{out}"
+        );
+
+        // dotfiles の checkout でない: 何も書かず、pwsh にも git にも聞かない
+        let e = Env::new();
+        e.set_win("sShortDate", "yyyy/MM/dd");
+        let empty = e.t.path().join("not-a-checkout");
+        std::fs::create_dir_all(&empty).unwrap();
+        let (o, out) = e.with_ctx(RUNNER_HOST, |ctx| import(ctx, Some(&empty)));
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
+        assert!(e.modes().is_empty());
+        assert!(e.git_calls.borrow().is_empty());
+        assert!(e.read_record().is_none());
+        assert!(!join_segments(&empty, MANAGED_REL).exists());
     }
 
     #[test]

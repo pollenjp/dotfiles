@@ -496,10 +496,10 @@ dotfiles check --steps files,ntn       # 手順を id で絞る (PowerShell が�
 dotfiles apply --dry-run               # apply がすることを出す (何も書かない)
 dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1)
 dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わっていた) も上書きする
-dotfiles import terminal               # Windows Terminal の衝突したキーの値を managed.json へ取り込む
+dotfiles import terminal --into $wt    # Windows Terminal の衝突したキーの値を、worktree $wt の managed.json へ取り込む (PR の手順は「Windows Terminal の設定が衝突したら」)
 dotfiles import fancyzones 'wide-3col' --into $wt  # PC の FancyZones のレイアウトを名前で選び、worktree $wt へ写す (名前は繰り返せる。PR の手順は「FancyZones」)
-dotfiles import international          # 日付と時刻の形式の衝突した値を managed.json へ取り込む
-dotfiles import google-ime             # Google 日本語入力の設定と辞書をテキストへ取り込む
+dotfiles import international --into $wt  # 日付と時刻の形式の衝突した値を、worktree $wt の managed.json へ取り込む (PR の手順は「日付と時刻の形式が衝突したら」)
+dotfiles import google-ime --into $wt  # Google 日本語入力の設定を worktree $wt の、辞書を dotfiles-private のテキストへ取り込む (PR の手順は「Google 日本語入力」)
 dotfiles check --steps google-ime --show-words  # Google 日本語入力の辞書の衝突で語の diff も出す (自分の端末で打つ)
 dotfiles manifest                      # manifest.toml を検証する (--json は置き先を解いた計画)
 ```
@@ -523,9 +523,13 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 - `dotfiles import <id>` (`terminal`・`fancyzones`・`international`・`google-ime`) は、Windows 側の値を repo のファイルへ写し、PC の設定の
   ファイル (settings.json など) やレジストリには書かない (terminal・international・google-ime は runner の記録を取り込んだ値にする)。repo のファイルに commit して
   いない変更があると止まる。`-` で始まるレイアウトの名前は `--` の後ろに書く
-- `fancyzones` だけは `--into <dir>` で書き先の dotfiles の checkout か worktree を選べる (既定は runner の clone)。runner の clone (main の checkout) に
+- `--into <dir>` で書き先の dotfiles の checkout か worktree を選ぶ (4 つとも。既定は runner の clone)。runner の clone (main の checkout) に
   書くと、commit していない変更が残って `dotfiles --self-update` の pull などの邪魔になるので、worktree を切って取り込み、PR にする
-  ([カスタムレイアウト](#カスタムレイアウト)の手順)。`--into` の先に `win/powertoys/fancyzones/custom-layouts.json` が無い・git の checkout でないときは、何も書かずに止まる
+  (手順は各節: [カスタムレイアウト](#カスタムレイアウト)・[Windows Terminal の設定が衝突したら](#windows-terminal-の設定が衝突したら)・
+  [日付と時刻の形式が衝突したら](#日付と時刻の形式が衝突したら)・[Google 日本語入力](#google-日本語入力))。`--into` の先に手順の書くファイル
+  (`custom-layouts.json`・`managed.json`・`config.txtpb`) が無い・git の checkout でないときは、何も書かずに止まる。commit していない変更も `--into` の先で
+  確かめる。`--into` を省いて runner の clone に書いたときは、clone の変更を戻す行と worktree へ取り込み直す手順を出す。google-ime の辞書は、`--into` によらず
+  dotfiles-private の clone に書く
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
 
@@ -1005,7 +1009,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る |
 | 98 | `discord-settings` | Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする。自動起動は `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` と `…\Explorer\StartupApproved\Run` の値 `Discord` を消し (あるものだけ。PowerShell の本文で。Discord が動いていても消す)、トレイは `%APPDATA%\discord\settings.json` の `MINIMIZE_TO_TRAY` を `false` にする (ほかのキーと順は残し、Discord と同じ 2 字下げの形で書く。無ければそのキーだけで作る。前の中身は `%LOCALAPPDATA%\dotfiles\state\discord-settings\backup\` へ)。Discord が動いていれば settings.json は書かずに知らせる (Discord を終えてから流し直す)。check と dry-run は読むだけ ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ)) | `windowsDiscord` | 有る |
-| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは `dotfiles import google-ime`。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `pjpPrivateRepos`) | 有る |
+| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは worktree を切って `dotfiles import google-ime --into <worktree>` で写し、PR にする (辞書は dotfiles-private の clone へ)。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `pjpPrivateRepos`) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
@@ -1021,14 +1025,14 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit` と、既定のアカウントを token にするかを決める launcher・`claude-account`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
 | 99 | `google-ime-only` | `Set-GoogleImeOnly.ps1`: 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。`Set-WinUserLanguageList` を Windows PowerShell で)。Google 日本語入力が入っていなければ外さずに知らせ、日本語が一覧に無ければ何もしない ([Microsoft IME を外す](#microsoft-ime-を外す)) | `windowsGoogleImeOnly` | 有る |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る |
-| 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは `dotfiles import international`。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
+| 99 | `international` | `international/managed.json` の値だけを、日付と時刻の形式 (`HKCU\Control Panel\International`) へ書く ([日付と時刻の形式](#日付と時刻の形式) と同じ判定。PowerShell の本文を `pwsh` (PowerShell 7) に `-EncodedCommand` で渡し、SetLocaleInfoW で書いて WM_SETTINGCHANGE を送り、読み戻す。衝突は触らない。`--force` は衝突も書く。取り込みは worktree を切って `dotfiles import international --into <worktree>` で写し、PR にする。check と dry-run は読むだけ。SSH の会話の apply は書く値があれば書かずに ⚠)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json` | いつも | 有る |
 | 99 | `onedrive-removal` | `Remove-OneDrive.ps1`: このユーザーに OneDrive が入っていれば外す (`winget uninstall --id Microsoft.OneDrive`。管理者の権限は要らない)。アカウントをリンクしている・フォルダーをバックアップしている・リンクを読めない・PC 全体に入っている (外すとほかのユーザーにも効く) ときは外さずに知らせる ([OneDrive を外す](#onedrive-を外す)) | `windowsOneDriveRemoval` | 有る |
 | 99 | `pjp-ghq-pull` | pjp-ghq-pull (ghq の repo を選び、既定 branch を fetch と fast-forward で最新にする TUI) の exe を、clone の `nix/pkgs/pjp-ghq-pull` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\pjp-ghq-pull.exe` に置き、ユーザーの PATH に足す (check と dry-run は落とさず・cargo を打たない。[後述](#pjp-ghq-pull-ghq-の-repo-をまとめて最新にする)) | いつも | 有る |
 | 99 | `port-forward` | dotfiles-private の `ssh/port-forward.toml` を確かめて JSON にし、`%USERPROFILE%\.config\port-forward\hosts.json` に置く ([port forwarding (pf)](#port-forwarding-pf) と同じ確かめ・中身・判定。`--force` は元を `hosts.json.dotfiles-bak-<日時>` に退避して上書き)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-port-forward.deployed.json` | `pjpPrivateRepos` | 有る |
 | 99 | `power` | `Set-Power.ps1`: 電源 (今の電源プランの、電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、ホストの値の `[power]` に揃える (`powercfg /change` と HKCU。管理者の権限は要らない。グループ ポリシーで決まったスクリーンセーバーは書かずに知らせる。[電源とスクリーンセーバー](#電源とスクリーンセーバー)) | `windowsPower` | 有る |
 | 99 | `privacy-machine` | `Set-Privacy.ps1 -Scope Machine`: PC 全体のプライバシーの設定 (位置情報サービス・デバイスの検索・診断データを必須だけに。HKLM) を共有しない側に揃える (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)。組織の管理 (グループ ポリシー・MDM) が共有する側に決めた値は書かずに知らせる。書く前の値を残す ([プライバシーの設定](#プライバシーの設定)) | `windowsPrivacy` | 有る |
 | 99 | `privacy-user` | `Set-Privacy.ps1 -Scope User`: このユーザーのプライバシーの設定 (手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識。HKCU) を共有しない側に揃える (管理者の権限は要らない。[プライバシーの設定](#プライバシーの設定)) | `windowsPrivacy` | 有る |
-| 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは `dotfiles import terminal`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
+| 99 | `terminal` | `windows-terminal/managed.json` のキーだけを Windows Terminal の `settings.json` へ書き足す (Windows Terminal の初期値 (`windows-terminal/initial.json`) は衝突にせず書き換える。[Windows Terminal](#windows-terminal) と同じ判定・`jq --indent 4` と同じバイト列。衝突は触らない。`--force` は退避して書く。取り込みは worktree を切って `dotfiles import terminal --into <worktree>` で写し、PR にする)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-terminal.applied.json`、退避は `…\state\windows-terminal\backup\` (10 回分) | いつも | 有る |
 | 99 | `utf8-locale` | `Set-Utf8Locale.ps1`: 既定の文字コード (HKLM の ACP・OEMCP・MACCP) を UTF-8 (65001) にする (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る)。効くのは再起動の後で、「再起動で効く」の ⚠ を出す (runner は再起動しない)。書く前の値を残す ([UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)) | `windowsUtf8Locale` | 有る |
 | 99 | `wsl` | `Install-Wsl.ps1`: WSL が入っていなければ、System32 の `wsl.exe` を UAC で昇格させて `wsl --install --no-distribution` を流す (確認が 1 回出る。効くのは再起動の後で、「再起動で効く」の ⚠ を出す。runner は再起動しない)。その名前の distro (ホストの値の `[wsl]`) が無ければ、昇格せずに `wsl --install --distribution <distro> --name <名前> --no-launch` で入れ、初めてのユーザーを作る手を出す ([WSL](#wsl)) | `windowsWsl` | 有る |
 
@@ -4307,7 +4311,8 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
   git -C $clone worktree add $wt -b chore/fancyzones-layouts origin/main
   dotfiles import fancyzones 'wide-3col' --into $wt
   git -C $wt diff -- win/powertoys/fancyzones/custom-layouts.json
-  git -C $wt commit -m 'chore: FancyZones のカスタムレイアウトを取り込む' -- win/powertoys/fancyzones/custom-layouts.json
+  git -C $wt add -A -- win/powertoys/fancyzones/custom-layouts.json
+  git -C $wt commit -m 'chore: FancyZones のカスタムレイアウトを取り込む'
   git -C $wt push -u origin HEAD
   Push-Location $wt; gh pr create --fill; Pop-Location
   git -C $clone worktree remove $wt   # merge の後に片付ける (branch も消すなら git -C $clone branch -d chore/fancyzones-layouts)
@@ -4519,7 +4524,7 @@ dotfiles-private の clone (`-Private` の bootstrap が clone し、`dotfiles -
 | `dotfiles apply --steps google-ime` | 組み立てて配る (`dotfiles apply` でも毎回流れる) |
 | `dotfiles check --steps google-ime` | 判定だけ見る (`apply --dry-run` も同じ) |
 | `dotfiles check --steps google-ime --show-words` | 辞書の衝突でも語の diff を出す。自分の端末で打つ (Claude などのログに残る場所では流さない) |
-| `dotfiles import google-ime` | 画面で変えた分を、テキストへ取り込む |
+| `dotfiles import google-ime --into <worktree>` | 画面で変えた分を、worktree の設定のテキストと dotfiles-private の辞書へ取り込む (`--into` を省くと runner の clone に書く)。worktree を切って取り込み、PR にする (下の手順) |
 | `dotfiles apply --steps google-ime --force` | 衝突でも repo の中身で置き直す |
 
 runner に `--check` は無い。runner の check と apply は、置き先がある (Google 日本語入力を使っている) PC ではテキストを組み立ててから
@@ -4562,7 +4567,29 @@ runner に `--check` は無い。runner の check と apply は、置き先が�
 - 画面で変えたら、次の `dotfiles apply` がこの手順 (order 98) で衝突にし、⚠ の行を出してほかの手順を流し続ける。衝突で
   出すのは、設定は diff、辞書は辞書ごとの行の数 (「Windows 側にだけある行 N・repo 側にだけある行 M」
   など) だけで、辞書の語は出力に出さない。語の diff は、自分の端末で `dotfiles check --steps google-ime --show-words`
-- `dotfiles import google-ime` で取り込み、最後の行に出た repo (テキストが変わった側。dotfiles・dotfiles-private・両方) で `git diff` を見て commit する (dotfiles-private の diff には辞書の語が出るので、自分の端末で見る)。どちらも変わらなければ「取り込みの分で commit するものはありません」と出る
+- 取り込むときは、worktree を切って `--into` で取り込み、PR にする (runner の clone (main の checkout) に書くと、commit していない変更が残って
+  `dotfiles --self-update` の pull などの邪魔になる)。設定のテキストが変わったら、runner がこの手順をそのまま打てる形で出す。辞書は `--into` によらず
+  dotfiles-private の clone に書くので、変わったら dotfiles-private で `git diff` を見て commit して push する (diff には辞書の語が出るので、自分の端末で見る)。
+  どちらも変わらなければ「取り込みの分で commit するものはありません」と出る
+
+  ```powershell
+  $clone = "$HOME\ghq\github.com\pollenjp\dotfiles"
+  $wt = "$HOME\.herdr\worktrees\dotfiles\google-ime-settings"
+  git -C $clone fetch origin
+  git -C $clone worktree add $wt -b chore/google-ime-settings origin/main
+  dotfiles import google-ime --into $wt
+  git -C $wt diff -- win/google-japanese-input
+  git -C $wt add -A -- win/google-japanese-input
+  git -C $wt commit -m 'chore: Google 日本語入力の設定を取り込む'
+  git -C $wt push -u origin HEAD
+  Push-Location $wt; gh pr create --fill; Pop-Location
+  git -C $clone worktree remove $wt   # merge の後に片付ける (branch も消すなら git -C $clone branch -d chore/google-ime-settings)
+  ```
+
+  - `--into` を省くと runner の clone に書き、clone の変更を戻す行 (`git -C $clone restore -- …`。取り込みで新しくできたファイルは
+    `git -C $clone clean -f -- …`) と上の手順を出す
+  - `chore/google-ime-settings` の branch か worktree が前の取り込みで残っていると `worktree add` が止まる。merge 済みなら上の片付けの行で消し、
+    まだなら別の名前で切る
   - 取り込みは repo のテキストを Windows 側の中身で置き換える (diff の + の行は消える)。両方を
     残すなら、テキストを手で直してから `--force`
   - repo 側 (`win/google-japanese-input/` の `config.txtpb`・`keymap.tsv`・`romaji.tsv` と dotfiles-private の辞書) に
@@ -4756,7 +4783,7 @@ fragment の profile へ移る。書いた後に設定画面で Windows PowerShe
 | --- | --- |
 | `dotfiles apply --steps terminal` | 書き足す (`dotfiles apply` でも毎回流れる) |
 | `dotfiles apply --steps terminal --dry-run` | 判定だけ見る |
-| `dotfiles import terminal` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#windows-terminal-の設定が衝突したら)) |
+| `dotfiles import terminal --into <worktree>` | 設定画面で変えた値を、worktree の `managed.json` へ取り込む (`--into` を省くと runner の clone に書く)。worktree を切って取り込み、PR にする ([衝突したら](#windows-terminal-の設定が衝突したら)) |
 | `dotfiles apply --steps terminal --force` | 衝突でも `managed.json` の値で書く |
 
 - 書くのは `managed.json` に書いたキーだけで、ほかのキーには触らない。`profiles.defaults` に書けば全 profile に効く
@@ -4819,8 +4846,26 @@ commit しない。この repo は public で、Windows に付いてくる音は
 書いた記録が無いのに違う値が先にある (初めて書くマシンで、手で設定してあった) ときも同じで、「書いた記録が無く」と
 出る。その手順の行は ⚠ になり、ほかの手順は流れる。衝突しないキーは書いてある。どちらかで解く。
 
-1. Windows 側の値を残す: `dotfiles import terminal` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
+1. Windows 側の値を残す: worktree を切って `dotfiles import terminal --into $wt` で `managed.json` へ取り込み、PR にする (runner の clone (main の
+   checkout) に書くと、commit していない変更が残って `dotfiles --self-update` の pull などの邪魔になる。⚠ の文に、この手順がそのまま打てる形で出る)。
    `managed.json` に commit していない変更があると、取り込みは何も書かずに止まる
+
+   ```powershell
+   $clone = "$HOME\ghq\github.com\pollenjp\dotfiles"
+   $wt = "$HOME\.herdr\worktrees\dotfiles\windows-terminal-settings"
+   git -C $clone fetch origin
+   git -C $clone worktree add $wt -b chore/windows-terminal-settings origin/main
+   dotfiles import terminal --into $wt
+   git -C $wt diff -- win/windows-terminal/managed.json
+   git -C $wt add -A -- win/windows-terminal/managed.json
+   git -C $wt commit -m 'chore: Windows Terminal の設定を取り込む'
+   git -C $wt push -u origin HEAD
+   Push-Location $wt; gh pr create --fill; Pop-Location
+   git -C $clone worktree remove $wt   # merge の後に片付ける (branch も消すなら git -C $clone branch -d chore/windows-terminal-settings)
+   ```
+
+   `--into` を省くと runner の clone に書き、clone の変更を戻す行 (`git -C $clone restore -- …`) と上の手順を出す。`chore/windows-terminal-settings` の
+   branch か worktree が前の取り込みで残っていると `worktree add` が止まる (merge 済みなら上の片付けの行で消し、まだなら別の名前で切る)
 2. `managed.json` の値で書く: `dotfiles apply --steps terminal --force`。元の `settings.json` は退避される
 
 中身が同じで形だけが違う (`"…"` と `["…"]` など) ときは、Windows Terminal が保存するときの形の方を残す。Windows 側が
@@ -4869,7 +4914,7 @@ dotfiles が持つ値だけを書いたもの。キーはユーザーごとの�
 | --- | --- |
 | `dotfiles apply --steps international` | 書く (`dotfiles apply` でも毎回流れる) |
 | `dotfiles apply --steps international --dry-run` | 判定だけ見る (Windows の値は読む。書かず、WM_SETTINGCHANGE も送らない。`dotfiles check` も同じ) |
-| `dotfiles import international` | 設定画面で変えた値を `managed.json` へ取り込む ([衝突したら](#日付と時刻の形式が衝突したら)) |
+| `dotfiles import international --into <worktree>` | 設定画面で変えた値を、worktree の `managed.json` へ取り込む (`--into` を省くと runner の clone に書く)。worktree を切って取り込み、PR にする ([衝突したら](#日付と時刻の形式が衝突したら)) |
 | `dotfiles apply --steps international --force` | 衝突でも `managed.json` の値で書く |
 
 値ごとに、Windows の今の値を `managed.json`・前回書いた値 (`%LOCALAPPDATA%\dotfiles\state\windows-international.applied.json`)・
@@ -4899,8 +4944,26 @@ dotfiles が持つ値だけを書いたもの。キーはユーザーごとの�
 マシンで、手で設定してあった) ときも同じで、「書いた記録が無く」と出る。その手順の行は ⚠ になり、ほかの手順は流れる。
 衝突しない値は書いてある。どちらかで解く。
 
-1. Windows 側の値を残す: `dotfiles import international` で `managed.json` へ取り込み、`git diff` を見て commit して push する。
+1. Windows 側の値を残す: worktree を切って `dotfiles import international --into $wt` で `managed.json` へ取り込み、PR にする (runner の clone (main の
+   checkout) に書くと、commit していない変更が残って `dotfiles --self-update` の pull などの邪魔になる。⚠ の文に、この手順がそのまま打てる形で出る)。
    `managed.json` に commit していない変更があると、取り込みは何も書かずに止まる
+
+   ```powershell
+   $clone = "$HOME\ghq\github.com\pollenjp\dotfiles"
+   $wt = "$HOME\.herdr\worktrees\dotfiles\international-format"
+   git -C $clone fetch origin
+   git -C $clone worktree add $wt -b chore/international-format origin/main
+   dotfiles import international --into $wt
+   git -C $wt diff -- win/international/managed.json
+   git -C $wt add -A -- win/international/managed.json
+   git -C $wt commit -m 'chore: Windows の日付と時刻の形式を取り込む'
+   git -C $wt push -u origin HEAD
+   Push-Location $wt; gh pr create --fill; Pop-Location
+   git -C $clone worktree remove $wt   # merge の後に片付ける (branch も消すなら git -C $clone branch -d chore/international-format)
+   ```
+
+   `--into` を省くと runner の clone に書き、clone の変更を戻す行 (`git -C $clone restore -- …`) と上の手順を出す。`chore/international-format` の
+   branch か worktree が前の取り込みで残っていると `worktree add` が止まる (merge 済みなら上の片付けの行で消し、まだなら別の名前で切る)
 2. `managed.json` の値で書く: `dotfiles apply --steps international --force`
 
 ### 形式の値を足す

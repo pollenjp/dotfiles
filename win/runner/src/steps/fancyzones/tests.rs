@@ -13,7 +13,6 @@
 //! - 書いた後に更新時刻を進める (touch)
 //! - repo の managed.json・custom-layouts.json・layout-rules.json が runner の検証を通る
 //! - 本物の Windows PowerShell がディスプレイを聞く本文を流し、決めた形の JSON を返す (Windows の CI)
-//! - win/README.md の取り込みの PR の手順が、runner の出す手順と同じ置き場・branch・commit の message を書く
 
 use super::*;
 use crate::hooks::parity;
@@ -378,13 +377,14 @@ fn layouts_kept_force_and_import() {
     assert!(out.contains("1080p: PC のエディターで直されています (前に足した中身と違う) (PC での名前は「1080p-mine」)"), "{out}");
     // 取り込みの案内は、worktree を切って --into で取り込み、PR にする手順
     let clone = e.root().join("repo");
-    let wt = join_segments(&e.root().join("win"), PR_WORKTREE_REL);
+    let wt = join_segments(&e.root().join("win"), PR.worktree_rel);
     for want in [
         format!("git -C '{}' fetch origin", clone.display()),
         format!(
-            "git -C '{}' worktree add '{}' -b {PR_BRANCH} origin/main",
+            "git -C '{}' worktree add '{}' -b {} origin/main",
             clone.display(),
-            wt.display()
+            wt.display(),
+            PR.branch
         ),
         format!(
             "dotfiles import fancyzones '1080p-mine' --into '{}'",
@@ -559,23 +559,6 @@ fn import_into_writes_only_the_given_checkout() {
     };
     assert_eq!(o.kind, Kind::Failed);
     assert_eq!(e.read(&wt_file), before_wt);
-}
-
-/// win/README.md の「カスタムレイアウト」の PR の手順は、runner が ⚠ に出す手順と同じ worktree の置き場・branch・commit の message を書く
-#[test]
-fn readme_pr_steps_match_the_runner() {
-    let readme = std::fs::read_to_string(parity::repo_file("win/README.md")).unwrap();
-    let wt = format!("$HOME\\{}", PR_WORKTREE_REL.replace('/', "\\"));
-    for want in [
-        format!("$wt = \"{wt}\""),
-        format!("git -C $clone worktree add $wt -b {PR_BRANCH} origin/main"),
-        format!("git -C $wt commit -m '{PR_COMMIT_MESSAGE}' -- {LAYOUTS_REL}"),
-        "git -C $wt push -u origin HEAD".to_string(),
-        "Push-Location $wt; gh pr create --fill; Pop-Location".to_string(),
-        "git -C $clone worktree remove $wt".to_string(),
-    ] {
-        assert!(readme.contains(&want), "win/README.md に無い: {want}");
-    }
 }
 
 #[test]

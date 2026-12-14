@@ -24,6 +24,7 @@ mod layouts;
 #[cfg(test)]
 mod tests;
 
+use super::import_pr::{self, PrPlan};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
@@ -220,61 +221,16 @@ fn dry_force_command() -> String {
     "dotfiles apply --dry-run --steps fancyzones --force".to_string()
 }
 
-/// 取り込みを PR にするときに切る worktree (`%USERPROFILE%` からの相対。herdr-app と hc の worktree と同じ置き場)。この置き場・branch・
-/// commit の message は win/README.md の「カスタムレイアウト」の手順にも書く (試験 `readme_pr_steps_match_the_runner` が突き合わせる)
-const PR_WORKTREE_REL: &str = ".herdr/worktrees/dotfiles/fancyzones-layouts";
-/// その worktree の branch
-const PR_BRANCH: &str = "chore/fancyzones-layouts";
-/// 取り込んだ commit の message
-const PR_COMMIT_MESSAGE: &str = "chore: FancyZones のカスタムレイアウトを取り込む";
-
-/// PowerShell の一重引用符で囲んだ字
-fn ps_lit(s: &str) -> String {
-    format!("'{}'", super::ps1::ps_quote(s))
-}
-
-/// 取り込みのコマンド (名前と書き先は PowerShell の一重引用符で囲む)。`into` は `--into` の書き先
-fn import_command(names: &[String], into: Option<&Path>) -> String {
-    let quoted: Vec<String> = names.iter().map(|n| ps_lit(n)).collect();
-    let mut c = format!("dotfiles import fancyzones {}", quoted.join(" "));
-    if let Some(dir) = into {
-        c.push_str(&format!(" --into {}", ps_lit(&dir.display().to_string())));
-    }
-    c
-}
-
-/// 取り込みを PR にする手順のうち、worktree `wt` へ取り込んだ後 (commit・push・PR、merge の後に worktree を片付ける)。各行は 2 字下げのコマンド。
-/// `wt` が runner の clone そのもの (`ctx.repo`) なら、片付ける行は出さない
-fn pr_after_import(ctx: &Ctx, wt: &Path) -> Vec<String> {
-    let w = ps_lit(&wt.display().to_string());
-    let mut v = vec![
-        format!("  git -C {w} diff -- {LAYOUTS_REL}"),
-        format!("  git -C {w} commit -m '{PR_COMMIT_MESSAGE}' -- {LAYOUTS_REL}"),
-        format!("  git -C {w} push -u origin HEAD"),
-        format!("  Push-Location {w}; gh pr create --fill; Pop-Location"),
-    ];
-    if wt != ctx.repo {
-        v.push(format!(
-            "  git -C {} worktree remove {w}   # merge の後に片付ける",
-            ps_lit(&ctx.repo.display().to_string())
-        ));
-    }
-    v
-}
-
-/// 取り込みを PR にする手順の全部 (runner の clone から worktree を切り、`--into` で取り込み、commit・push・PR)。各行は 2 字下げのコマンド
-fn pr_steps(ctx: &Ctx, names: &[String]) -> Vec<String> {
-    let clone = ps_lit(&ctx.repo.display().to_string());
-    let wt = join_segments(&ctx.roots.user_profile, PR_WORKTREE_REL);
-    let w = ps_lit(&wt.display().to_string());
-    let mut v = vec![
-        format!("  git -C {clone} fetch origin"),
-        format!("  git -C {clone} worktree add {w} -b {PR_BRANCH} origin/main"),
-        format!("  {}", import_command(names, Some(&wt))),
-    ];
-    v.extend(pr_after_import(ctx, &wt));
-    v
-}
+/// 取り込みを PR にするときの値 (worktree の置き場・branch・commit の message は win/README.md の「カスタムレイアウト」の手順にも書く。
+/// 試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)
+pub const PR: PrPlan = PrPlan {
+    id: "fancyzones",
+    worktree_rel: ".herdr/worktrees/dotfiles/fancyzones-layouts",
+    branch: "chore/fancyzones-layouts",
+    commit_message: "chore: FancyZones のカスタムレイアウトを取り込む",
+    paths: &[LAYOUTS_REL],
+    marker: LAYOUTS_REL,
+};
 
 /// jq の `apply($m)`: `$m` の持つキーだけを書き込む (途中が object でも null でもなければ書けない)
 fn apply_managed(doc: &mut Jv, managed: &Jv) -> Result<(), String> {
@@ -569,29 +525,17 @@ fn enabled_stage(ctx: &mut Ctx, fz: &mut Fz) {
 /// ない (custom-layouts.json が無い・git の checkout でない) ときは何も書かずに止まる。
 pub fn import(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> Outcome {
     let mut fz = Fz::new(ctx, Mode::Apply { force: false });
-    let repo = match into {
-        None => ctx.repo.clone(),
-        Some(dir) => {
-            let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-            let layouts = join_segments(&dir, LAYOUTS_REL);
-            if !layouts.is_file() {
-                let lines = vec![
-                    format!(
-                        "--into の {} は dotfiles の checkout ではないか、{LAYOUTS_REL} がありません。何も書いていません。",
-                        dir.display()
-                    ),
-                    "--into には dotfiles の checkout か worktree の一番上のフォルダを渡してください。".to_string(),
-                ];
-                warn(ctx, &lines);
-                return row(
-                    Kind::Failed,
-                    format!("--into の先に {LAYOUTS_REL} が無いので取り込まない"),
-                    &lines[..1],
-                );
-            }
-            fz.layouts = layouts;
-            dir
+    let repo = match import_pr::resolve(ctx, &PR, into) {
+        Ok(r) => r,
+        Err(lines) => {
+            warn(ctx, &lines);
+            return row(
+                Kind::Failed,
+                format!("--into の先に {LAYOUTS_REL} が無いので取り込まない"),
+                &lines[..1],
+            );
         }
     };
+    fz.layouts = join_segments(&repo, LAYOUTS_REL);
     layouts::import_layouts(ctx, &mut fz, names, &repo, into.is_some())
 }

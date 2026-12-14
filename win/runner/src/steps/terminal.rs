@@ -34,6 +34,7 @@
 //! - 取り込み (`dotfiles import terminal`。WSL の `--import`): 衝突したキーの値を settings.json から managed.json へ取り込む (settings.json には
 //!   書かない。値が無ければ managed.json からキーを消し、空になった object も消す)。managed.json に commit していない変更があると止まる
 
+use super::import_pr::{self, PrPlan};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
@@ -356,10 +357,16 @@ fn plan(managed: &Jv, settings: &Jv, record: &Record, initial: &[Jv]) -> Vec<Ent
         .collect()
 }
 
-/// 取り込みのコマンド
-fn import_command() -> String {
-    "dotfiles import terminal".to_string()
-}
+/// 取り込みを PR にするときの値 (worktree の置き場・branch・commit の message は win/README.md の「Windows Terminal の設定が衝突したら」の手順にも
+/// 書く。試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)
+pub const PR: PrPlan = PrPlan {
+    id: "terminal",
+    worktree_rel: ".herdr/worktrees/dotfiles/windows-terminal-settings",
+    branch: "chore/windows-terminal-settings",
+    commit_message: "chore: Windows Terminal の設定を取り込む",
+    paths: &[MANAGED_REL],
+    marker: MANAGED_REL,
+};
 
 /// --force のコマンド
 fn force_command() -> String {
@@ -433,9 +440,9 @@ impl Tally {
     }
 }
 
-/// 手順の前半 (managed.json → 初期値 → settings.json → 記録)。止まるときは締めの行を返す。
-fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record, Vec<Jv>), Outcome> {
-    let managed_path = ctx.repo_path(MANAGED_REL);
+/// 手順の前半 (managed.json → 初期値 → settings.json → 記録)。managed.json と初期値は checkout `repo` から読む。止まるときは締めの行を返す。
+fn prepare(ctx: &mut Ctx, repo: &Path) -> Result<(Jv, PathBuf, Jv, Record, Vec<Jv>), Outcome> {
+    let managed_path = join_segments(repo, MANAGED_REL);
     let managed = match load_managed(&managed_path) {
         Ok(m) => m,
         Err(lines) => {
@@ -447,7 +454,7 @@ fn prepare(ctx: &mut Ctx) -> Result<(Jv, PathBuf, Jv, Record, Vec<Jv>), Outcome>
             return Err(o);
         }
     };
-    let initial = match load_initial(&ctx.repo_path(INITIAL_REL), &managed) {
+    let initial = match load_initial(&join_segments(repo, INITIAL_REL), &managed) {
         Ok(i) => i,
         Err(lines) => {
             for l in &lines {
@@ -526,7 +533,8 @@ fn save_record(ctx: &mut Ctx, record: &mut Record, managed: &Jv) -> Result<(), O
 
 /// 手順の中身。WSL の script と同じ順に確かめる (managed.json → settings.json → 記録 → キーごとの判定 → 書く → 記録)。
 fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
-    let (managed, settings_path, settings, mut record, initial) = match prepare(ctx) {
+    let repo = ctx.repo.clone();
+    let (managed, settings_path, settings, mut record, initial) = match prepare(ctx, &repo) {
         Ok(p) => p,
         Err(o) => return o,
     };
@@ -648,10 +656,9 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             "!! Windows 側で変わっていた (か、書く前からあった) ので、次のキーには触っていません (値は上): {}",
             conflicts.join("、")
         ));
-        ctx.say(format!(
-            "   Windows 側の値を残すなら (managed.json へ取り込み、commit して push する): {}",
-            import_command()
-        ));
+        for l in import_pr::steps_lines(ctx, &PR, &[], "   ") {
+            ctx.say(l);
+        }
         ctx.say(format!(
             "   managed.json の値で書くなら (元の settings.json は {} に退避する): {}",
             backup_root.display(),
@@ -673,7 +680,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     if !conflicts.is_empty() {
         outcome = outcome.note(format!(
             "衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む ({}) か、{})",
-            import_command(),
+            import_pr::steps_note(&PR, &[]),
             force_command()
         ));
     }
@@ -728,13 +735,8 @@ fn write_settings(
     Ok(dir)
 }
 
-/// managed.json に commit していない変更 (未追跡も) が無いかを確かめる (取り込みは managed.json を書き換えるので、痕跡なく消さないよう止まる)。
-/// git が無い・checkout の外で確かめられないときも止まる側に倒す。止まるときは出す行を返す。見るのは runner の clone (`ctx.repo`)。
-pub fn uncommitted(ctx: &Ctx, rel: &str) -> Result<(), Vec<String>> {
-    uncommitted_in(ctx, &ctx.repo, rel)
-}
-
-/// `uncommitted` を、checkout `repo` (runner の clone でなくてもよい。worktree など) の `rel` で確かめる。
+/// checkout `repo` (runner の clone でも worktree でもよい) の `rel` に commit していない変更 (未追跡も) が無いかを確かめる (取り込みは `rel` を
+/// 書き換えるので、痕跡なく消さないよう止まる)。git が無い・checkout の外で確かめられないときも止まる側に倒す。止まるときは出す行を返す。
 pub fn uncommitted_in(ctx: &Ctx, repo: &Path, rel: &str) -> Result<(), Vec<String>> {
     let Some(git) = ctx.sys.which("git") else {
         return Err(vec![
@@ -777,13 +779,31 @@ pub fn uncommitted_in(ctx: &Ctx, repo: &Path, rel: &str) -> Result<(), Vec<Strin
     Ok(())
 }
 
-/// 取り込み (`dotfiles import terminal`。WSL の `--import`): 衝突したキーの値を settings.json から managed.json へ写す。settings.json には書かない。
-pub fn import(ctx: &mut Ctx) -> Outcome {
-    let (mut managed, _settings_path, settings, mut record, initial) = match prepare(ctx) {
+/// 取り込み (`dotfiles import terminal [--into <dir>]`。WSL の `--import`): 衝突したキーの値を settings.json から managed.json へ写す。settings.json
+/// には書かない。
+///
+/// 書き先は `into` (dotfiles の checkout か worktree) の managed.json。無ければ runner の clone (`ctx.repo`)。`into` が dotfiles の checkout でない
+/// (managed.json が無い・git の checkout でない) ときは何も書かずに止まる。
+pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
+    let repo = match import_pr::resolve(ctx, &PR, into) {
+        Ok(r) => r,
+        Err(lines) => {
+            ctx.say(format!("!! {}", lines[0]));
+            for l in &lines[1..] {
+                ctx.say(format!("   {l}"));
+            }
+            return Outcome::new(
+                Kind::Failed,
+                format!("--into の先に {MANAGED_REL} が無いので取り込まない"),
+            )
+            .note(lines[0].clone());
+        }
+    };
+    let (mut managed, _settings_path, settings, mut record, initial) = match prepare(ctx, &repo) {
         Ok(p) => p,
         Err(o) => return o,
     };
-    if let Err(lines) = uncommitted(ctx, MANAGED_REL) {
+    if let Err(lines) = uncommitted_in(ctx, &repo, MANAGED_REL) {
         for l in &lines {
             ctx.say(l);
         }
@@ -816,7 +836,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
             )),
         }
     }
-    let managed_path = ctx.repo_path(MANAGED_REL);
+    let managed_path = join_segments(&repo, MANAGED_REL);
     if !imports.is_empty() {
         for e in &imports {
             match &e.cur {
@@ -853,23 +873,25 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
         Outcome::new(Kind::Ok, "取り込むものは無い (衝突しているキーが無い)")
     } else {
         ctx.say(format!(
-            "==> settings.json の値を {MANAGED_REL} へ取り込みました"
+            "==> settings.json の値を {MANAGED_REL} へ取り込みました ({})",
+            repo.display()
         ));
         for e in &imports {
             ctx.say(format!("  {}", e.name));
         }
-        ctx.say(format!(
-            "git -C {} diff -- {MANAGED_REL} で見て commit してください。",
-            ctx.repo.display()
-        ));
+        let note = import_pr::closing(
+            ctx,
+            &PR,
+            &repo,
+            into.is_some(),
+            &[],
+            &import_pr::Written::one(MANAGED_REL),
+        );
         Outcome::new(
             Kind::Ok,
             format!("{} 件を {MANAGED_REL} へ取り込んだ", imports.len()),
         )
-        .note(format!(
-            "git -C {} diff -- {MANAGED_REL} で見て commit して push する",
-            ctx.repo.display()
-        ))
+        .note(note)
     };
     if !pending.is_empty() {
         ctx.say(format!(
@@ -908,6 +930,8 @@ mod tests {
     //!   退避してから書く
     //! - 取り込みは、衝突したキーの値を managed.json へ写し (値が無ければキーと空になった object を消す)、settings.json は変えない。managed.json に
     //!   commit していない変更があるとき・git の checkout でないときは止まる
+    //! - 取り込みの --into: その checkout にだけ書き、commit していない変更もそこで確かめ、PR にする手順を出す。dotfiles の checkout でなければ
+    //!   何も書かない。--into なしは runner の clone に書き、戻して worktree へ取り込み直す手順を出す。衝突の案内も worktree と PR の手順
     //! - check と dry-run は何も書かない (settings.json・記録・退避)
     //! - 名前に . を含むキー・配列・null を、それぞれ 1 つの値として扱う。数は十進の値で比べる (1 と 1.0 は同じ)
     //! - managed.json から消したキーは、settings.json からは消さず、記録からだけ消す
@@ -1120,7 +1144,7 @@ mod tests {
                 output: lines.clone(),
             })
             .with_program("git", "/fake/git");
-            self.ctx_run(&sys, RUNNER_HOST, import)
+            self.ctx_run(&sys, RUNNER_HOST, |ctx| import(ctx, None))
         }
     }
 
@@ -1311,12 +1335,13 @@ mod tests {
         assert!(!out.contains("受け持ち"), "{out}");
         assert!(
             out.contains(
-                "(managed.json へ取り込み、commit して push する): dotfiles import terminal"
-            ),
+                "   Windows 側の値を repo へ取り込むなら、worktree を切って --into で取り込み、PR にします"
+            ) && out.contains("windows-terminal-settings' -b chore/windows-terminal-settings origin/main")
+                && out.contains("     dotfiles import terminal --into '"),
             "{out}"
         );
         assert!(
-            o.notes[0].contains("衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (dotfiles import terminal) か、dotfiles apply --steps terminal --force)"),
+            o.notes[0].contains("衝突は上の出力の解き方で直す (Windows 側の値を managed.json へ取り込む (worktree を切って dotfiles import terminal --into '<worktree>' で取り込み、PR にする (手順は上の出力)) か、dotfiles apply --steps terminal --force)"),
             "{:?}",
             o.notes
         );
@@ -1370,7 +1395,7 @@ mod tests {
         assert_eq!(o.kind, Kind::Ok, "{out}");
         assert!(
             out.contains(
-                "==> settings.json の値を win/windows-terminal/managed.json へ取り込みました"
+                "==> settings.json の値を win/windows-terminal/managed.json へ取り込みました ("
             ),
             "{out}"
         );
@@ -1449,9 +1474,112 @@ mod tests {
         assert_eq!(std::fs::read_to_string(e.managed()).unwrap(), managed);
         // git が無い
         let sys = FakeSys::new(|_| unreachable!());
-        let (o, out) = e.ctx_run(&sys, RUNNER_HOST, import);
+        let (o, out) = e.ctx_run(&sys, RUNNER_HOST, |ctx| import(ctx, None));
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(out.contains("(git が無い)"), "{out}");
+    }
+
+    /// --into: その checkout の managed.json にだけ書き、commit していない変更もそこで確かめ、案内はその checkout での commit・push・PR。
+    /// dotfiles の checkout でない (managed.json が無い) ときは git も打たずに止まる
+    #[test]
+    fn import_into_writes_only_the_given_checkout() {
+        let e = Env::new();
+        e.apply();
+        e.set_settings(
+            &e.read_settings()
+                .replace(&jv::jq_string(SOUND), &jv::jq_string(OTHER)),
+        );
+        let clone_before = std::fs::read_to_string(e.managed()).unwrap();
+        let wt = e.t.path().join("wt");
+        for rel in [MANAGED_REL, INITIAL_REL] {
+            let src = join_segments(&e.repo(), rel);
+            if src.is_file() {
+                let dst = join_segments(&wt, rel);
+                std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+                std::fs::copy(src, dst).unwrap();
+            }
+        }
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(0),
+            output: vec![],
+        })
+        .with_program("git", "/fake/git");
+        let (o, out) = e.ctx_run(&sys, RUNNER_HOST, |ctx| import(ctx, Some(&wt)));
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert_eq!(
+            std::fs::read_to_string(join_segments(&wt, MANAGED_REL)).unwrap(),
+            bell(Jv::from(OTHER))
+        );
+        // runner の clone は書かない
+        assert_eq!(std::fs::read_to_string(e.managed()).unwrap(), clone_before);
+        let w = wt.display().to_string();
+        assert!(
+            sys.call_args().iter().any(|a| a.contains(&w)
+                && a.contains(&format!(
+                    "status --porcelain --untracked-files=normal -- {MANAGED_REL}"
+                ))),
+            "{:?}",
+            sys.call_args()
+        );
+        for want in [
+            format!("git -C '{w}' diff -- {MANAGED_REL}"),
+            format!("git -C '{w}' add -A -- {MANAGED_REL}"),
+            format!("git -C '{w}' commit -m '{}'", PR.commit_message),
+            format!("git -C '{w}' push -u origin HEAD"),
+            format!("Push-Location '{w}'; gh pr create --fill"),
+            format!("git -C '{}' worktree remove '{w}'", e.repo().display()),
+        ] {
+            assert!(out.contains(&want), "{want}\n{out}");
+        }
+        assert!(!out.contains("runner の clone に書きました"), "{out}");
+
+        // --into なしは runner の clone に書き、clone の変更を戻して worktree へ取り込み直す手順を出す
+        let e = Env::new();
+        e.apply();
+        e.set_settings(
+            &e.read_settings()
+                .replace(&jv::jq_string(SOUND), &jv::jq_string(OTHER)),
+        );
+        let (o, out) = e.import((0, vec![]));
+        assert_eq!(o.kind, Kind::Ok, "{out}");
+        assert!(out.contains("runner の clone に書きました"), "{out}");
+        let clone = e.repo().display().to_string();
+        let wt_default = join_segments(&e.home(), PR.worktree_rel);
+        for want in [
+            format!("git -C '{clone}' restore -- {MANAGED_REL}"),
+            format!("git -C '{clone}' fetch origin"),
+            format!(
+                "git -C '{clone}' worktree add '{}' -b {} origin/main",
+                wt_default.display(),
+                PR.branch
+            ),
+            format!("dotfiles import terminal --into '{}'", wt_default.display()),
+        ] {
+            assert!(out.contains(&want), "{want}\n{out}");
+        }
+
+        // dotfiles の checkout でない: 何も書かず、git も打たない
+        let empty = e.t.path().join("not-a-checkout");
+        std::fs::create_dir_all(&empty).unwrap();
+        let sys = FakeSys::new(|_| unreachable!("git を打たない"));
+        let (o, out) = e.ctx_run(&sys, RUNNER_HOST, |ctx| import(ctx, Some(&empty)));
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
+        assert!(!join_segments(&empty, MANAGED_REL).exists());
+
+        // git の checkout でない (git status が落ちる): 何も書かずに止まる
+        let before = std::fs::read_to_string(join_segments(&wt, MANAGED_REL)).unwrap();
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(128),
+            output: vec!["fatal: not a git repository".to_string()],
+        })
+        .with_program("git", "/fake/git");
+        let (o, out) = e.ctx_run(&sys, RUNNER_HOST, |ctx| import(ctx, Some(&wt)));
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert_eq!(
+            std::fs::read_to_string(join_segments(&wt, MANAGED_REL)).unwrap(),
+            before
+        );
     }
 
     #[test]
