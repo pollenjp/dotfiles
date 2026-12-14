@@ -9,8 +9,7 @@ dotfiles の win/codex/Install-Codex.ps1 を %USERPROFILE%\.config\powershell\ �
 だけ。既定はグループで決まり、all で on)。
 
 版は dotfiles が決める。版と target ごとの sha256 は隣の codex-releases.json (repo の nix/pkgs/codex/releases.json を win/manifest.toml が
-配る。Linux と macOS の home-manager が入れる codex (nix/pkgs/codex) と、CI の check-codex-version.sh も同じファイルを読む)。上げ方は
-win/README.md の「Codex CLI の新しい版が出たとき」。
+配る。Linux と macOS の codex と同じ版にするための 1 か所)。上げ方は win/README.md の「Codex CLI の新しい版が出たとき」。
 
 入れ方:
 - 固定した版の release (tag rust-v<版>) の codex-package-<target>.tar.gz (x64 は x86_64-pc-windows-msvc、arm64 は aarch64-pc-windows-msvc) を
@@ -1026,12 +1025,15 @@ function Invoke-InstallCodex {
     1
 }
 
+# 配った写しの名前 (win/manifest.toml が repo の nix/pkgs/codex/releases.json をこの名前で、この ps1 の隣へ配る。試験が manifest と比べる)
+$CodexReleasesFileName = 'codex-releases.json'
+
 # 固定した版のファイル。-ReleasesFile が無ければ、隣の codex-releases.json (配った写し)、無ければ clone の nix\pkgs\codex\releases.json
 # (clone の win\codex\ から打ったとき)
 function Resolve-CodexReleasesFile {
     param([string]$ReleasesFile, [string]$ScriptRoot)
     if ($ReleasesFile) { return $ReleasesFile }
-    $sibling = Join-Path $ScriptRoot 'codex-releases.json'
+    $sibling = Join-Path $ScriptRoot $CodexReleasesFileName
     if (Test-Path -LiteralPath $sibling -PathType Leaf) { return $sibling }
     $repo = Split-Path -Parent (Split-Path -Parent $ScriptRoot)
     $clone = Join-Path (Join-Path (Join-Path (Join-Path $repo 'nix') 'pkgs') 'codex') 'releases.json'

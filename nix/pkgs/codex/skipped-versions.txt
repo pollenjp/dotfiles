@@ -1,8 +1,7 @@
 # Codex CLI (固定した版は隣の releases.json。Windows と Linux・macOS で同じ版) で、上げずに見送った版。
 #
-# nix/scripts/check-codex-version.sh (GitHub Actions の codex-version が週 1 回流す)・nix/scripts/windows-pin-updates.sh・Windows の
-# runner の手順 pin-updates が読み、ここに書いた版は、固定した版より新しくても知らせない。手順は win/README.md の
-# 「Codex CLI の新しい版が出たとき」。
+# ここに書いた版は、固定した版より新しくても、新しい版の知らせ (CI・Windows の runner・依存の更新の上げ先の候補) に出さない。手順は
+# win/README.md の「Codex CLI の新しい版が出たとき」。
 #
 # 1 行に 1 つ、「版 理由」を空白で区切って書く。版は GitHub の tag rust-v<版> の rust-v の後ろ (X.Y.Z) の形で書く。
 # # で始まる行と空行は読まない。理由の無い行と、版の形でない行は読めずに落ちる (確かめられない)。

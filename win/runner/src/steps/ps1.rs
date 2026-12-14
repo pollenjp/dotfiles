@@ -98,8 +98,8 @@ pub struct Ps1Spec {
     pub manual_fix: &'static [&'static str],
     /// 揃えられなかったときの直し方 (Sync・IfMissing)
     pub sync_fix: &'static [&'static str],
-    /// `-ReleasesFile` に渡す、固定した版と sha256 のファイル (repo からのパス。`/` 区切り)。clone のものを渡す (herdr-app は
-    /// nix/pkgs/herdr-core/releases.json、codex は nix/pkgs/codex/releases.json。配った写しは隣の herdr-releases.json・codex-releases.json を読む)
+    /// `-ReleasesFile` に渡す、固定した版と sha256 のファイル (repo からのパス。`/` 区切り)。runner は clone のものを渡す (人が打つ ps1 は、
+    /// manifest が隣に配った写しを読む)。None なら渡さない
     pub releases_file: Option<&'static str>,
     /// `-SshRelay` に、ホストの値の SSH の中継 (道具の switch opReasonSshRelay と `[opReason] sshRelayMode`) のモードを渡す。off なら
     /// `off` (残った task を止めて消す)。-Check にも揃える流れにも渡す (op-reason。WSL の script は渡さない)

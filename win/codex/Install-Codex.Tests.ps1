@@ -9,7 +9,7 @@
 #
 #   - arch (32 bit の PowerShell では PROCESSOR_ARCHITEW6432) から target を決める (x64 と arm64 だけ)
 #   - 固定した版のファイル (codex-releases.json) の版と target の sha256 を読み、書き方の誤りを見る。repo の nix/pkgs/codex/releases.json が
-#     Windows の 2 つの target で読める
+#     Windows の 2 つの target で読める。win/manifest.toml は、その写しを配った ps1 の隣へ、ps1 が読む名前で配る
 #   - package の URL・codex-package.json (layoutVersion・entrypoint・target・版)・無ければならないファイル (exec server は execServer のときだけ)
 #   - 署名: Valid で、発行先が OpenAI OpCo, LLC の全体、発行元が Microsoft ID Verified CS の CA のときだけ通す。読めないだけなら入れ直さない
 #   - codex --version の出力から版を拾う。することを決める (install・repair・change・none) と入れ替えの向き
@@ -104,6 +104,18 @@ Test-Case 'repo の nix/pkgs/codex/releases.json は、Windows の 2 つの targ
 }
 Test-Case 'package の URL は release の codex-package-<target>.tar.gz' "https://github.com/openai/codex/releases/download/rust-v$V/codex-package-$X64.tar.gz" { Get-CodexPackageUrl -Version $V -Target $X64 }
 Test-Case '固定した版のファイルは -ReleasesFile が先' 'C:\x\r.json' { Resolve-CodexReleasesFile -ReleasesFile 'C:\x\r.json' -ScriptRoot $PSScriptRoot }
+Test-Case 'win/manifest.toml は repo の releases.json を、配った Install-Codex.ps1 の隣へ、ps1 が読む名前で配る' 'True True' {
+    $manifest = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'manifest.toml'))
+    $dstOf = {
+        param([string]$Src)
+        $m = [regex]::Match($manifest, '(?m)^src = "' + [regex]::Escape($Src) + '"\r?\ndst = "(?<dst>[^"]+)"')
+        if ($m.Success) { $m.Groups['dst'].Value } else { '' }
+    }
+    $releases = & $dstOf 'pkgs/codex/releases.json'
+    $ps1 = & $dstOf 'codex/Install-Codex.ps1'
+    $cut = { param([string]$Path) $i = $Path.LastIndexOf('/'); if ($i -ge 0) { $Path.Substring(0, $i) } else { '' } }
+    "$($releases.EndsWith("/$CodexReleasesFileName")) $(($releases -ne '') -and ((& $cut $releases) -eq (& $cut $ps1)))"
+}
 Test-Case 'clone の win\codex\ から打てば、隣に無いので clone の nix/pkgs/codex/releases.json を読む' 'True' { (Resolve-CodexReleasesFile -ReleasesFile '' -ScriptRoot $PSScriptRoot) -eq (Join-Path (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'nix') 'pkgs') 'codex') 'releases.json') }
 
 # ---------------------------------------------------------------------------

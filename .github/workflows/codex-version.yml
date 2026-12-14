@@ -1,7 +1,7 @@
 name: codex-version
 
-# Codex CLI の固定した版 (nix/pkgs/codex/releases.json。Windows の win/codex/Install-Codex.ps1 と、Linux・macOS の home-manager が入れる
-# nix/pkgs/codex が読む) を、週 1 回ここで確かめる (nix/scripts/check-codex-version.sh の先頭):
+# Codex CLI の固定した版 (nix/pkgs/codex/releases.json。Windows と Linux・macOS で同じ版を入れるための 1 か所) を、週 1 回ここで
+# 確かめる (nix/scripts/check-codex-version.sh の先頭):
 #
 # - 固定した版の GitHub の release (openai/codex の rust-v<版>) の codex-package-<target>.tar.gz の digest と codex-package_SHA256SUMS が、
 #   固定した sha256 と同じか (公開の後で差し替えられていないか)
@@ -50,6 +50,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # git の資格情報は要らない (GitHub は gh が GH_TOKEN で読む)
+          persist-credentials: false
 
       # shell: bash を書くと pipefail が付く。既定の bash -e のままだと tee の 0 が残り、落ちない
       - name: 比べる

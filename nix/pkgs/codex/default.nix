@@ -1,10 +1,9 @@
-# Codex CLI (OpenAI のコーディング エージェントの CLI)。home には home/modules/packages.nix が dotfiles.codex.enable のホストに入れ、
-# Windows へは win/codex/Install-Codex.ps1 が入れる。
+# Codex CLI (OpenAI のコーディング エージェントの CLI) の、Linux と macOS の package。
 #
 # nixpkgs の codex は使わない (dotfiles の nixpkgs の固定の版が遅れ、新しいモデルを使える版まで上げられない)。公式の GitHub の release
 # (openai/codex の tag rust-v<版>) の codex-package-<target>.tar.gz を、Windows と同じ版で入れる。版と sha256 は隣の releases.json
-# (Windows の Install-Codex.ps1 と CI の check-codex-version.sh も読む 1 か所)。sha256 は release の codex-package_SHA256SUMS と、
-# GitHub が asset に付ける digest と同じ値。上げ方は win/README.md の「Codex CLI の新しい版が出たとき」。
+# (Windows と同じ版にするための 1 か所)。sha256 は release の codex-package_SHA256SUMS と、GitHub が asset に付ける digest と同じ値。
+# 上げ方は win/README.md の「Codex CLI の新しい版が出たとき」。
 #
 # ## package の形のまま置く
 #
