@@ -157,6 +157,10 @@ pub const SPECS: &[EnsureSpec] = &[
     winget_app!("slack", "windowsSlack", "Slack", "SlackTechnologies.Slack", uac: false, reboot: false),
     // Firefox (日本語版)。manifest は InstallerType が nullsoft で Scope が machine だけなので、入れるときに UAC の確認が出る。入れた後は Firefox が自分で上がる
     winget_app!("firefox", "windowsFirefox", "Firefox", "Mozilla.Firefox.ja", uac: true, reboot: false),
+    // Google Drive for desktop。manifest は InstallerType が exe で Scope が machine だけ (user スコープのインストーラーは無い) なので、入れるときに
+    // UAC の確認が出る。manifest の SilentWithProgress の switch (--silent --skip_launch_new --gsuite_shortcuts=false) を winget が渡すので、
+    // 入れ終えても Drive は起動せず、Google ドキュメント・スプレッドシート・スライドのショートカットも置かない。入れた後は Drive が自分で上がる
+    winget_app!("google-drive", "windowsGoogleDrive", "Google Drive", "Google.GoogleDrive", uac: true, reboot: false),
     // wix (machine スコープ) と MSIX があり、winget がどちらを選ぶかで UAC の確認が出るかが変わる (出ることがある、と知らせる)
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
@@ -1561,7 +1565,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 13);
+        assert_eq!(apps.len(), 14);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1620,6 +1624,10 @@ mod tests {
         assert_eq!(spec("nodejs").gate, Gate::Tool("windowsNodejs"));
         assert!(spec("nodejs").uac);
         assert!(!spec("nodejs").reboot);
+        // Google Drive は machine スコープの exe だけなので、入れるときに UAC の確認が出る (再起動は要らない)
+        assert_eq!(spec("google-drive").gate, Gate::Tool("windowsGoogleDrive"));
+        assert!(spec("google-drive").uac);
+        assert!(!spec("google-drive").reboot);
         // Rufus は portable (このユーザーに入る) なので UAC の確認は入れるときに出ない
         assert_eq!(spec("rufus").gate, Gate::Tool("windowsRufus"));
         assert!(!spec("rufus").uac);

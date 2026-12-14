@@ -445,6 +445,7 @@ mod tests {
                 (97, "firefox"),
                 (97, "fzf"),
                 (97, "ghq"),
+                (97, "google-drive"),
                 (97, "herdr-app"),
                 (97, "line"),
                 (97, "nerd-font"),
