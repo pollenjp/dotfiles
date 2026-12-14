@@ -260,9 +260,9 @@ dirty でも switch には新しい lock が入る（`path:` はディレクト�
 > error: unexpected fragment 'pollenjp@x86_64-linux' in flake reference '~/dotfiles#pollenjp@x86_64-linux'
 > ```
 
-nixpkgs を上げると、Linux の Codex CLI（`dotfiles.codex.enable` のホストに入る nixpkgs の `codex`）の版も替わる
-（repo の root で `nix eval --raw --inputs-from ./nix nixpkgs#codex.version`）。替わったら、新しい版で使えるモデルを確かめ、
-agent-selector の選択肢と既定を直すかを決める（「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」）。
+Linux の Codex CLI（`dotfiles.codex.enable` のホストに入る `nix/pkgs/codex`）は nixpkgs の `codex` でないので、nixpkgs を上げても版は
+替わらない（版は `nix/pkgs/codex/releases.json` で、Windows と一緒に上げる。上げたら、新しい版で使えるモデルを確かめ、
+agent-selector の選択肢と既定を直すかを決める（「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」））。
 
 #### 新しすぎる revision を pin しない (minimumReleaseAge 相当)
 
@@ -5245,7 +5245,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | いつ | 確かめる CLI |
 | --- | --- |
 | Windows に固定した版を上げたとき（`win/README.md` の「[Claude Code の新しい版が出たとき](../win/README.md#claude-code-の新しい版が出たとき)」「[Antigravity (agy) の新しい版が出たとき](../win/README.md#antigravity-agy-の新しい版が出たとき)」「[Codex CLI の新しい版が出たとき](../win/README.md#codex-cli-の新しい版が出たとき)」の最後の段） | 上げた CLI |
-| `nix/flake.lock` の nixpkgs を上げて、Linux の codex（nixpkgs の `codex`）の版が替わったとき（「[依存 (flake.lock) の更新](#依存-flakelock-の更新)」） | codex |
+| `nix/pkgs/codex/releases.json` の版を上げて、Linux・macOS の codex も Windows と同じ版に替わったとき（上の「Codex CLI の新しい版が出たとき」の最後の段） | codex |
 | 月 1 回の点検（定期に回す一覧から repo skill を流す） | 3 つとも。Linux の claude・agy は `setup --update` のたびに mise が latest（猶予 1 日）を入れ、agy は自分でも上がるので、上げる手順が無い。ここで拾う |
 
 確かめ方（codex と agy は、その CLI が入っているマシンで打つ）:

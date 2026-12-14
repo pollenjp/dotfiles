@@ -99,8 +99,8 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
 | `nix/pkgs/ntn` (印のある fetchurl) | 依存の更新の skill の apply が版と hash を書く。残った古い版 (コメントなど) は、その skill が出す「手で直す」の行に従う |
 | Windows に固定した版 | 決まった版を、名前ごとの直す所に書く。上げる前に release notes を読み、見送るなら見送りの一覧に足す。herdr-app は、増えた既定のキーも同じ PR で `win/herdr-app/keys.json` に足す (`references/windows-pins.md` の「直す所」) |
 
-- AI coding agent の版が替わる PR (Windows に固定した `claude-code`・`codex`・`agy` と、flake.lock を上げて nixpkgs の `codex` の
-  版が替わるとき。nixpkgs の codex は `nix eval --raw --inputs-from ./nix nixpkgs#codex.version` を上げる前と後で比べる) では、
+- AI coding agent の版が替わる PR (Windows に固定した `claude-code`・`agy` と、`nix/pkgs/codex/releases.json` の `codex`。codex は Windows と
+  Linux・macOS で同じ版が替わる) では、
   新しい版で使えるモデルも見る。release notes に新しいモデル・既定のモデルの替わりがあれば PR の本文に書き、agent-selector の
   選択肢と既定を直すかは repo skill `pjp-agent-models-check` の流れで決める (定期実行では聞かず、PR の本文に書くだけにする。
   いつ・どう確かめるかは `nix/README.md` の「モデルの選択肢と既定を直す」)
