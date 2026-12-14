@@ -168,6 +168,6 @@ pair したサーバーの形 (1.〜4.) は、2026-12-13 に Windows の Orca (1
 「子の worktree を閉じる」は、2026-12-15 に Windows の Orca (1.4.288) のハブから確かめた。pair したサーバーの子 2 つ (merge 済み・
 チケットが Done・clean) を `orca worktree rm --environment <environment> --worktree id:<repoId>::<path> --delete-branch --json` で閉じ、
 答えは `result.removed: true` だけだったが、そのサーバーの `git branch --list` で branch も消え、フォルダも消えた。このマシン (Windows) の
-子も同じ手で閉じられ、claude の端末が残っていた worktree も、Orca が端末を止めてフォルダまで消した (動いている process の cwd を消せない、
-は Orca 経由の rm では当たらなかった)。
+ハブの worktree も同じ手で閉じられ、claude の端末が残っていた worktree も、Orca が端末を止めてフォルダまで消した (動いている process の
+cwd を消せない、は Orca 経由の rm では当たらなかった)。このマシンの子を閉じる形は、まだ通して確かめていない。
 このマシンの子と SSH 先の子の立て方は、Orca v1.4.304 の CLI のソースから決めたまま。通して確かめたら、ずれをここに書き足す。
