@@ -425,6 +425,7 @@
           check-winget-version-test = scriptTest "check-winget-version" ./scripts/check-winget-version.sh;
           check-herdr-app-installers-test = scriptTest "check-herdr-app-installers" ./scripts/check-herdr-app-installers.sh;
           check-herdr-app-version-test = scriptTest "check-herdr-app-version" ./scripts/check-herdr-app-version.sh;
+          check-codex-version-test = scriptTest "check-codex-version" ./scripts/check-codex-version.sh;
           # osv-scanner は偽物 (ネットワークに出ない)。git の repo を作って git ls-files を本物の git で流す
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
@@ -833,6 +834,10 @@
           # ntn (pkgs/ntn) の package そのもの。build の installCheck が `ntn --version` を版と照らす。配布物は system
           # ごとに違うので、macOS (aarch64-darwin) でも build する (全 system)
           ntn-test = pkgs.callPackage ./pkgs/ntn { };
+          # Codex CLI (pkgs/codex) の package そのもの。GitHub の release の codex-package を releases.json の sha256 で落とし、build の
+          # installCheck が `codex --version` と package の形 (codex-package.json の版と target・同梱の rg) を照らす。配布物は system
+          # ごとに違うので、macOS (aarch64-darwin) でも build する (全 system)
+          codex-test = pkgs.callPackage ./pkgs/codex { };
           # superpowers の skill (pkgs/superpowers) の package そのもの。build の中で、zip の comment の commit と skill の名前を
           # release.json と照らす (agy・Codex に張るもの)。全 system
           superpowers-skills-test = pkgs.callPackage ./pkgs/superpowers { };
@@ -1292,6 +1297,12 @@
           #
           #   nix run ./nix#ntn -- --version
           ntn = pkgs.callPackage ./pkgs/ntn { };
+
+          # Codex CLI。nixpkgs の codex は使わず、公式の GitHub の release の codex-package を、Windows と同じ版と sha256 で固定する
+          # (pkgs/codex。版と sha256 は Windows と共通の releases.json)。home には modules/packages.nix が入れる。switch せずに試すなら:
+          #
+          #   nix run ./nix#codex -- --version
+          codex = pkgs.callPackage ./pkgs/codex { };
         }
         # WSL の .exe の起動を記録する道具 (ADR 012)。bcc も WSL も Linux にしか無い。
         # home には home/modules/exe-exec-trace.nix が入れる。単体で試すなら:

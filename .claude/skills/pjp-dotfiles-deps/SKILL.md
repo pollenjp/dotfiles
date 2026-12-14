@@ -48,6 +48,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | winget 自身 (`win/winget/Install-WinGet.ps1`) | 固定した版は下限で、新しい版を追いかけない (Store が使える PC は Store が上げる)。dotfiles の道具が新しい winget の動きを前提にするとき・直したい不具合があるときだけ、その PR で上げる (`win/README.md` の「winget の固定した版を上げる」) |
 | `nix/pkgs/upstream/` (`deps.toml` の `skip`) | 期間付きの例外 (`fromUpstream`) の中身。上げずに、片付け (「上げ方」) で扱う。項目が無いあいだはディレクトリも無い (`skip` と `[upstream_cleanup]` は、次に足す例外のために残す) |
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |
+| `nix/pkgs/codex/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の codex) で見る (Windows の `Install-Codex.ps1` と同じファイル)。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `codex` のまま流れる) |
 | `nix/pkgs/superpowers/` (`deps.toml` の `skip`) | agy・Codex に配る superpowers の skill。版・zip の SHA-256・配る skill を `release.json` に固定し (Windows の runner の手順 `agy-superpowers`・`codex-superpowers` も読む)、Claude Code の plugin の版と揃えて手で上げる (`nix/README.md` の「superpowers を agy・Codex に配る」。build の確かめは `[[checks]]` の `superpowers`) |
 | mise のグローバルの道具 (go・node・usage・claude) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」) |
 
@@ -110,7 +111,8 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
   上げた PR の本文に書いて人に任せる
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲート。別には流さない (落ちたら「人が決めること」)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、`win/` を触った PR なら `winget-versions`・`herdr-app-installers`
-  (書いた版が winget にあるか・成果物の sha256)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
+  (書いた版が winget にあるか・成果物の sha256)、`nix/pkgs/codex/releases.json` を触った PR なら `codex-version` (書いた版の asset の
+  digest と `codex-package_SHA256SUMS`)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
   (Cargo.lock の既知の脆弱性) が走る。落ちたら直すか、直せなければ PR の本文に書く
 
 ## 反映

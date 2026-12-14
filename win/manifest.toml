@@ -16,9 +16,9 @@ src = "powershell/dotfiles.ps1"
 dst = "%USERPROFILE%/.config/powershell/dotfiles.ps1"
 hint = "開いている PowerShell は . $PROFILE で読み直す ($PROFILE への読み込みの 1 行は、同じ dotfiles apply の手順 powershell-profile が足す)"
 
-# winget の portable の道具 (下の Install-Ntn.ps1・Install-ClaudeCode.ps1・Install-Ghq.ps1・Install-Fzf.ps1・Install-Starship.ps1・
-# Install-Codex.ps1) の共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。README.md の「winget の portable の
-# 道具」)。入口と同じ所へ配る
+# winget の portable の道具 (下の Install-Ntn.ps1・Install-ClaudeCode.ps1・Install-Ghq.ps1・Install-Fzf.ps1・Install-Starship.ps1) の
+# 共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。README.md の「winget の portable の道具」)。入口と
+# 同じ所へ配る
 [[files]]
 src = "winget/WingetPortable.ps1"
 dst = "%USERPROFILE%/.config/powershell/WingetPortable.ps1"
@@ -173,7 +173,15 @@ hint = "PowerShell で Install-WinGet -Check を打つと、winget が固定し�
 [[files]]
 src = "codex/Install-Codex.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-Codex.ps1"
-hint = "PowerShell で Install-Codex -Check を打つと、固定した版との差と、codex と打てるか (WinGet\\Links の symlink か、置き場所の codex.exe の hardlink) が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsCodex が on のマシンだけ。UAC は出さない。昇格していない PowerShell で打つ)"
+hint = "PowerShell で Install-Codex -Check を打つと、固定した版との差と、ユーザーの PATH の bin・前に winget で入れた Codex CLI の有る無しが分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsCodex が on のマシンだけ。UAC は出さない。前の winget のものを外すので、昇格していない PowerShell で打つ)"
+
+# Codex CLI の固定した版と target ごとの sha256。Install-Codex.ps1 が隣のこのファイルを読む。Linux と macOS の home-manager (nix/pkgs/codex) も
+# 同じファイルを読むので、nix/ に置いて base = "nix" で配る
+[[files]]
+base = "nix"
+src = "pkgs/codex/releases.json"
+dst = "%USERPROFILE%/.config/powershell/codex-releases.json"
+hint = "手で打つ Install-Codex が読む固定した版 (ホストの値の [tools] windowsCodex が on なら、dotfiles apply の手順 codex が clone の nix/pkgs/codex/releases.json を渡して、その版に揃える)"
 
 [[files]]
 src = "agy/Install-Agy.ps1"

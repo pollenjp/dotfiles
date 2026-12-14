@@ -180,7 +180,7 @@ Test-Case 'change は 2 本 (外してから入れる)' "uninstall $common|insta
 Test-Case 'relink も 2 本 (同じ版を外してから入れる)' "uninstall $common|install $common --version $V --installer-type portable --accept-package-agreements" { @(Get-WingetCommands -Tool $T -Plan relink -Version $V | ForEach-Object { $_ -join ' ' }) -join '|' }
 Test-Case 'none なら打たない' 0 { @(Get-WingetCommands -Tool $T -Plan none -Version $V).Count }
 Test-Case 'InstallerType が無ければ名指ししない' "install $common --version $V --accept-package-agreements" { @(Get-WingetCommands -Tool (New-Tool @{ InstallerType = $null }) -Plan install -Version $V)[0] -join ' ' }
-Test-Case 'install に足す引数は --installer-type の後 (codex の --scope user --skip-dependencies)' "install $common --version $V --installer-type portable --scope user --skip-dependencies --accept-package-agreements" { @(Get-WingetCommands -Tool (New-Tool @{ InstallArguments = @('--scope', 'user', '--skip-dependencies') }) -Plan install -Version $V)[0] -join ' ' }
+Test-Case 'install に足す引数は --installer-type の後 (--scope user --skip-dependencies など)' "install $common --version $V --installer-type portable --scope user --skip-dependencies --accept-package-agreements" { @(Get-WingetCommands -Tool (New-Tool @{ InstallArguments = @('--scope', 'user', '--skip-dependencies') }) -Plan install -Version $V)[0] -join ' ' }
 Test-Case 'どの plan も upgrade を打たず、--include-pinned も付けない' '' {
     @('install', 'change', 'relink', 'none') | ForEach-Object { @(Get-WingetCommands -Tool $T -Plan $_ -Version $V) } |
         Where-Object { ($_[0] -eq 'upgrade') -or (@($_) -contains '--include-pinned') } | ForEach-Object { $_ -join ' ' }

@@ -38,7 +38,7 @@ pub const SHA_KEYS: &[(&str, &str)] = &[
 const PARTS_3: (usize, usize) = (3, 3);
 
 /// releases.json の値 (WSL の `jq -r "<式> // \"\" | tostring"`。無い・null・false・途中が object でないなら空)
-fn pin(doc: &Jv, path: &[&str]) -> String {
+pub(super) fn pin(doc: &Jv, path: &[&str]) -> String {
     let mut v = doc;
     for k in path {
         v = match v {
@@ -59,7 +59,7 @@ fn generation_form(s: &str) -> bool {
 }
 
 /// `^[0-9a-f]{64}$`
-fn sha_form(s: &str) -> bool {
+pub(super) fn sha_form(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

@@ -10,6 +10,8 @@
 #       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
 #       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 6 本}・
 #       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・agent-selector・略語/alias x・codex-selector が入る
+#     - codex の package は 1 つだけで、pkgs/codex (公式の release の build 済みの binary。版は pkgs/codex/releases.json) の
+#       ものになり (nixpkgs の codex ではない)、minimum には入らない
 #     - 略語/alias x と codex-selector は "agent-selector codex" になる
 #     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず codex-skills.json の disabledSkills に
 #       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
@@ -91,6 +93,14 @@ let
   files = cfg: cfg.home.file;
   hasFile = cfg: path: (files cfg) ? ${path};
   hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
+  # home.packages の codex。pkgs/codex は公式の build 済みの binary (sourceProvenance が binaryNativeCode) で、nixpkgs の codex は
+  # ソースから作る
+  codexPkgs = cfg: builtins.filter (p: lib.getName p == "codex") cfg.home.packages;
+  codexReleases = lib.importJSON ../pkgs/codex/releases.json;
+  isReleaseCodex =
+    p:
+    lib.getVersion p == codexReleases.version
+    && builtins.elem lib.sourceTypes.binaryNativeCode (p.meta.sourceProvenance or [ ]);
   agentsText = cfg: (files cfg).".codex/AGENTS.md".text;
   skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/codex-skills.json".text;
   wantX = "agent-selector codex";
@@ -138,6 +148,13 @@ let
         && hasFile codexOnly ".local/state/dotfiles/heavy-jobs.json"
         && hasPkg codexOnly "codex-git"
         && hasPkg codexOnly "agent-selector";
+    }
+    {
+      name = "codex の package は pkgs/codex (公式の release の build 済みの binary。版は releases.json) の 1 つだけで、minimum には入らない";
+      ok =
+        codexPkgs minimum == [ ]
+        && builtins.length (codexPkgs codexOnly) == 1
+        && builtins.all isReleaseCodex (codexPkgs codexOnly);
     }
     {
       name = "fish の abbr と bash の alias の x・codex-selector は agent-selector codex になる";

@@ -209,7 +209,7 @@ function Get-WingetRoute {
 }
 
 # 入っているか・入っている版・固定した版から、することを決める。exe があるのに版が読めないときも入れ替える (外してから入れ直せば直る)。
-# 版が揃っていても、道具が入れ直すと決めた (Hooks.Reinstall。codex の codex と打てる形が無いなど) なら relink (同じ版を入れ直す)
+# 版が揃っていても、道具が入れ直すと決めた (Hooks.Reinstall) なら relink (同じ版を入れ直す)
 function Get-PortablePlan {
     param([bool]$Exists, [string]$Installed, [string]$Target, [bool]$Reinstall = $false)
     if (-not $Exists) { return 'install' }
@@ -372,7 +372,7 @@ function New-PortableElevatedHold {
 # 見張り。揃える前に winget を打たずに止めることのうち、最初に当たった 1 つ ($null は無い)。当たれば終了コードは入っていなくても 1、締めの行は
 # その 1 行だけ。順に:
 #   msi:      MSI の道具が入っている (表の Msi)。入れるかによらず当たる
-#   (custom): 道具の見張り (Hooks.Holds。codex の、開発者モードが off で 1.29 以前の winget など)
+#   (custom): 道具の見張り (Hooks.Holds)
 #   elevated: 入れる・入れ替える・入れ直すのに、昇格した会話で winget が 1.30 以降。pin を足す・外すだけなら止めない
 function Get-PortableHold {
     param($Tool, $State)

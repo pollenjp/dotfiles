@@ -1347,7 +1347,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
 | `dotfiles.herdr.hub.enable` | Linux では何も止めない（読むのは Windows の runner だけ。ホストの値の `[tools] herdrHub` で、herdr-app のハブ `%USERPROFILE%\h`。[`win/README.md`](../win/README.md#claude-skills-と-windows-のハブ-w0-2)・[旧 herdr をやめた](#旧-herdr-をやめた)） |
 | `dotfiles.ntn.enable` | ntn の package と `ntn.json`・setup の bootstrap-ntn・bootstrap-path-shadow |
-| `dotfiles.codex.enable` | Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の `codex`) の package |
+| `dotfiles.codex.enable` | Codex CLI (OpenAI のコーディング エージェントの CLI。GitHub の release の package を Windows と同じ版で入れる `nix/pkgs/codex`) の package |
 | `dotfiles.git.identity.enable` | git の名前とメール（`user.name`・`user.email`・pollenjp-sub の includes） |
 
 ほかの道具（`onePassword.enable`・`devTracker.enable`・`cursorAgent.enable`・`t3Code.enable` など）も同じく、`all` なら既定で on、
@@ -5775,8 +5775,16 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 
 ### Codex CLI の設定と導入
 
-OpenAI の Codex CLI（`codex`）は `bootstrap-mise.sh` が導入し、宣言的な設定一式は `home/modules/codex.nix` が `~/.codex/` に配置する（`dotfiles.codex.enable = true`、`dotfiles.claude.enable = false` のホストでも単独で動く）。
+OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/codex` を入れ、宣言的な設定一式は `home/modules/codex.nix` が `~/.codex/` に配置する（`dotfiles.codex.enable = true`、`dotfiles.claude.enable = false` のホストでも単独で動く）。
 
+- `codex` の package: nixpkgs の `codex` は使わず、公式の GitHub の release（`openai/codex` の tag `rust-v<版>`）の
+  `codex-package-<target>.tar.gz` を、Windows（`win/codex/Install-Codex.ps1`）と同じ版で入れる。版と target ごとの sha256 は
+  `nix/pkgs/codex/releases.json` の 1 か所（Windows と CI の `nix/scripts/check-codex-version.sh` も読む）。package の形
+  （`bin/`・同梱の rg の `codex-path/`・`codex-resources/`・`codex-package.json`）のまま `libexec/codex/` に置き、`bin/codex` はその
+  `bin/codex` への symlink。codex は実体の隣の `codex-package.json` を読んで同梱の rg と helper を使う。store の中なので codex の自己更新は
+  出ず、版は releases.json を上げる PR で上げる（上げ方と sigstore での確かめ方は `win/README.md` の
+  [Codex CLI の新しい版が出たとき](../win/README.md#codex-cli-の新しい版が出たとき)）。switch せずに試すなら `nix run ./nix#codex -- --version`。
+  Linux の声の入力の host（`codex-resources/voice/`）は公式の glibc の動的な build のままなので、NixOS では動かない
 - `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
 - `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
 - `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト、念押しのアダプタ (`codex-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)

@@ -7,7 +7,7 @@ dotfiles の win/winget/Install-WinGet.ps1 を %USERPROFILE%\.config\powershell\
 PowerShell では dotfiles.ps1 の Install-WinGet から呼ぶ (win/README.md の「winget」)。
 入れて揃えるのは Windows の runner の手順 winget (どのホストでも。order 6 で、winget を使うほかの手順より先に流す)。
 
-dotfiles の Windows の道具 (Install-Codex など) は winget 1.30 以降を前提にする (1.30 で portable の入れ方が変わった。win/README.md の「winget」)。
+dotfiles の Windows の道具 (winget の portable の道具の Install-Ntn・Install-Fzf など) は winget 1.30 以降を前提にする (1.30 で portable の入れ方が変わった。win/README.md の「winget」)。
 新しく入れた Windows の winget は古いことがあり、Microsoft Store が使えない・止められた PC (会社の PC など) では Store の自動の更新でも上がらない。
 そこで、GitHub の microsoft/winget-cli の Release から、固定した版の msixbundle と依存の zip (DesktopAppInstaller_Dependencies.zip) を落とし、
 固定した sha256 と比べてから、Add-AppxPackage でこのユーザーに入れる。
@@ -68,7 +68,7 @@ function Get-WinGetRelease {
 }
 
 # winget --version の出力 ("v1.30.310" など。preview は "v1.31.10-preview") から winget の版を拾う。読めなければ $null
-# (Install-Codex.ps1 の Get-WingetClientVersion と同じ)
+# (win/winget/WingetPortable.ps1 の Get-WingetClientVersion と同じ)
 function Get-WinGetClientVersion {
     param([string[]]$Lines)
     foreach ($line in $Lines) {
