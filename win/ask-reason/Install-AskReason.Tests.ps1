@@ -425,12 +425,17 @@ function Invoke-Flow {
         [switch]$MsiBadTree,
         [int]$MsiUninstallFailCode = 0,
         [string]$DownloadError = '',
-        [string]$InstallDir = $FlowInstallDir
+        [string]$InstallDir = $FlowInstallDir,
+        # 入っている中身 (-Have) の時刻を何分前にするか (0 なら写した時刻のまま)
+        [int]$HaveAgeMinutes = 0
     )
     Remove-Item -LiteralPath $FlowParent -Recurse -Force -ErrorAction SilentlyContinue
     if ($Have) {
         New-Item -ItemType Directory -Force -Path $FlowParent | Out-Null
         Copy-Item -LiteralPath $Fix[$Have].Content -Destination $FlowInstallDir -Recurse
+        if ($HaveAgeMinutes) {
+            (Get-Item -LiteralPath $FlowInstallDir).LastWriteTime = (Get-Date).AddMinutes(-$HaveAgeMinutes)
+        }
     }
     $script:MsiReg = $MsiReg
     $script:Busy = @(for ($i = 0; $i -lt $Busy; $i++) { [pscustomobject]@{ Id = 1000 + $i; Path = $FlowExe } })
@@ -637,6 +642,20 @@ Test-Case '前の中身に戻すのも落ちたら、よけた物を消さずに
     }
     ($r.Code -eq 1) -and ($r.Exe -eq 'none') -and ($r.Leftover -like "*ask-reason.old-$PID*") -and
     ($r.Text -like '*前の中身を戻せなかった*') -and ($r.Text -like "*ask-reason.old-$PID*")
+}
+Test-Case 'よけた前の中身の時刻は今にする (名前を変えても時刻は残るので、並んで流れたほかの実行が 10 分の決まりで消さない)' $true {
+    function Move-AskReasonDirectory {
+        param([string]$Source, [string]$Destination)
+        if ($Destination -eq $FlowInstallDir) { throw 'Access denied on restore' }
+        [IO.Directory]::Move($Source, $Destination)
+    }
+    try {
+        $r = Invoke-Flow -Have Old -MsiFailCode 1625 -HaveAgeMinutes 30
+    } finally {
+        function Move-AskReasonDirectory { param([string]$Source, [string]$Destination) [IO.Directory]::Move($Source, $Destination) }
+    }
+    $kept = Join-Path $FlowParent "ask-reason.old-$PID"
+    ($r.Code -eq 1) -and (Test-Path -LiteralPath $kept) -and ((Get-Item -LiteralPath $kept).LastWriteTime -gt (Get-Date).AddMinutes(-5))
 }
 Test-Case '前の中身をよけられない (ファイルを開いている): /x も /i も打たずに 1' $true {
     function Move-AskReasonDirectory { param([string]$Source, [string]$Destination) throw 'The process cannot access the file' }

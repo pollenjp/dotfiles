@@ -639,7 +639,7 @@ pub const SPECS: &[Ps1Spec] = &[
         synced: &["Windows の ask-reason を、dotfiles で固定した版に揃えました。"],
         manual_fix: &[],
         sync_fix: &[
-            "揃えるには PowerShell で Install-AskReason を打つか、dotfiles apply --steps ask-reason を流し直す (ask-reason.exe が動いているときは、窓を閉じるか、そのコマンドが終わってから)",
+            "揃えるには dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks を流し直す (入れ替えた後に、hook を登録してよいかも確かめ直す。PowerShell で Install-AskReason を打ったときも、続けて hook の手順を流す。ask-reason.exe が動いているときは、窓を閉じるか、そのコマンドが終わってから)",
         ],
         releases_file: false,
         ssh_relay: false,
@@ -3922,8 +3922,10 @@ mod tests {
         assert!(
             o[0].notes
                 .iter()
-                .any(|n| n.contains("PowerShell で Install-AskReason を打つ")
-                    && n.contains("dotfiles apply --steps ask-reason")),
+                .any(|n| n.contains("PowerShell で Install-AskReason を打った")
+                    && n.contains(
+                        "dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks"
+                    )),
             "{:?}",
             o[0].notes
         );

@@ -42,7 +42,9 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 
 .PARAMETER InstallDir
 入れるディレクトリ。既定は %LOCALAPPDATA%\Programs\ask-reason (runner が hook に登録する ask-reason.exe と、WSL の ASK_REASON_EXE の
-既定が指す場所)。試すときだけ一時ディレクトリへ向ける。落としたファイルと途中の物は、その隣 (同じ親ディレクトリ) に置く。
+既定が指す場所)。落としたファイルと途中の物は、その隣 (同じ親ディレクトリ) に置く。既定の置き場所に入っている PC で、ほかの場所へ向けて
+-Check を付けずに流すと、登録は同じ UpgradeCode のものを読むので、既定の置き場所の MSI を「別の置き場所の MSI」として外してから入れる
+(hook が登録した ask-reason.exe が消え、Claude Code のコマンドが止まる)。ほかの場所へ向けて入れて試すのは、ask-reason の入っていない PC でする。
 #>
 [CmdletBinding()]
 param(
@@ -320,8 +322,8 @@ function Format-AskReasonState {
 }
 
 # ---------------------------------------------------------------------------
-# ファイル・ネットワーク・Windows に触る関数 (テストでは偽物に差し替えるか、一時ディレクトリで確かめる。
-# 実機では置き場所を一時ディレクトリに向けて -Check と本番を打って確かめる)
+# ファイル・ネットワーク・Windows に触る関数 (テストでは偽物に差し替えるか、一時ディレクトリで確かめる。実機で入れて試すのは、
+# ask-reason の入っていない PC で。上の -InstallDir の説明のとおり、入っている PC でほかの場所へ向けると既定の置き場所の MSI を外す)
 # ---------------------------------------------------------------------------
 
 # ファイルの SHA-256 (小文字の 16 進)。読めなければ $null。
@@ -636,11 +638,13 @@ function Save-AskReasonMsi {
             Write-Host 'Release の MSI が差し替えられたか、表の値の書き誤り。どちらかを確かめるまで入れない'
             return $false
         }
-        # 今の中身 (zip で置いた中身も MSI の中身も) をよける。/x と /i が置き場所を消しても、落ちたら戻せるように
+        # 今の中身 (zip で置いた中身も MSI の中身も) をよける。/x と /i が置き場所を消しても、落ちたら戻せるように。よけた物の時刻は今に
+        # する (名前を変えても時刻は前のままなので、並んで流れたほかの実行が「10 分より古い途中の物」と見て消さないように)
         if ($State.Exists) {
             try {
                 Move-AskReasonDirectory -Source $InstallDir -Destination $old
                 $tx.BackedUp = $true
+                try { (Get-Item -LiteralPath $old -Force).LastWriteTime = Get-Date } catch { }
                 Write-Host "前の中身をよけた: $old"
             } catch {
                 Write-Host "前の中身をよけられなかった: $($_.Exception.Message)"
