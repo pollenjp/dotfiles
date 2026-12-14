@@ -5787,6 +5787,8 @@ pin を足し、読み直す。昇格した PowerShell では入れない)。違
 3. merge したら、各マシンで `dotfiles --self-update apply` を流す (runner が揃える)。Windows の Claude Code が動いていて止まったら、会話を閉じてから
    `Install-ClaudeCode`
 4. `-Check` が「揃っている」になり、`claude --version` が新しい版を出すことを確かめる
+5. 新しい版で選べるモデル (会話の `/model`) と `--effort` の値 (`claude --help`) を確かめ、agent-selector の選択肢・既定と違えば直す
+   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい)
 
 見送るとき: `claude-code/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、
 runner が下げる。
@@ -6012,6 +6014,9 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
 ```sh
 nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/agy/Install-Agy.Tests.ps1
 ```
+
+上げたら、`agy models` で使えるモデルを確かめ、agent-selector の選択肢・既定と違えば直す (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」)。
+入っている agy は自動更新で先に上がり、`agy models` は一覧をサーバから引くので、上げる前から増えていることもある。
 
 ## T3 Code
 
@@ -6526,7 +6531,7 @@ Windows の版とは揃えない)。
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = ["enter", "ctrl-enter"]`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送り、herdr-app の上の `codex.exe` には Ctrl+Enter が届かないので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`) は apply で書き換わる
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
-- 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `codex-git --dangerously-bypass-approvals-and-sandbox` を呼ぶ (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
+- 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら
   herdr-app を上げ直してから)
 - 消すなら PowerShell で、先にユーザーの環境変数 `Path` から `...\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-path` の行
@@ -6603,6 +6608,9 @@ winget-pkgs に載った日 (GitHub の release には winget に載らない版
 3. merge したら、Windows で `dotfiles --self-update apply --steps codex` (clone を進めてから流す) を流す。外してから入れ直す (UAC の確認は出ない。
    昇格していない PowerShell で流す)。codex が動いていて止まったら、終わらせてから `Install-Codex`
 4. `-Check` が「揃っている」になり、新しい PowerShell で `codex --version` が新しい版を出し、`codex doctor` の search provider が bundled のままかを確かめる
+5. 新しい版の `codex debug models` で使えるモデル (visibility が `list` のもの) と effort の値を確かめ、agent-selector の選択肢・既定と違えば直す
+   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい。
+   Linux の codex は nixpkgs の版のままなので、既定にするモデルは両方の版の一覧にあるかを見る)
 
 見送るとき: `codex/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、runner が下げる。
 
