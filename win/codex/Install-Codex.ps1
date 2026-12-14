@@ -16,7 +16,8 @@ dotfiles の win/codex/Install-Codex.ps1 を %USERPROFILE%\.config\powershell\ �
   curl.exe で落とし、dotfiles の sha256 と照らしてから System32\tar.exe で展開し、package の形 (codex-package.json の layoutVersion・版・
   target・entrypoint と、公式の install.ps1 が見るファイル)・bin と codex-resources の exe の Authenticode (Valid で、発行先が OpenAI OpCo, LLC
   の全体、発行元が Microsoft ID Verified CS の CA)・codex --version を確かめる。合えば package の形のまま %LOCALAPPDATA%\Programs\codex に
-  置き (隣の codex.new に展開し、前の版は codex.old に退けて入れ替える)、その bin をユーザーの PATH の末尾に足す
+  置き (隣の codex.new に展開し、前の版は codex.old に退けて入れ替える。名前を変える・消すのが一時的に断られたら 30 秒まで打ち直す)、その bin を
+  ユーザーの PATH の末尾に足す
 - codex は自分の exe の親 (bin) の隣の codex-package.json を読んで package の形と分かると、同梱の rg (codex-path\rg.exe)・helper
   (bin\codex-code-mode-host.exe など)・resources (sandbox の codex-resources\codex-command-runner.exe など) を使う (codex-rs の
   install-context)。名前を替えた写しや .cmd の shim は作らない
@@ -741,14 +742,109 @@ function Remove-CodexTree {
     $Item.Delete()
 }
 
-# ファイルかディレクトリを消す (リンクの先はたどらない)。消せなければ理由を出して $false
+# 名前を変える・消すのが、一時的に使われていて断られたときに打ち直す間隔と上限 (ミリ秒)。展開した codex.exe に --version を打った直後は、
+# その exe を Windows (Defender などのウイルス対策と見られる) が調べている間、exe のあるフォルダの名前を変えられない (アクセス拒否)。別の
+# Windows の PC では、--version の直後から約 2〜2.4 秒で通った。上限はその 10 倍より長く取る。長くするほど、本当に使われ続けているとき
+# (動いている codex・置き場所を開いたエクスプローラーなど) に止まるまで長く待つ
+function Get-CodexIoRetryPolicy { [pscustomobject]@{ IntervalMs = 250; LimitMs = 30000 } }
+
+# 打ち直す前に待つ (試験は差し替える)
+function Wait-CodexIoRetry {
+    param([int]$Milliseconds)
+    Start-Sleep -Milliseconds $Milliseconds
+}
+
+# 例外か、その内側の例外が、一時的に使われていて断られた IO の失敗か: UnauthorizedAccessException か、Win32 のエラー番号が 5
+# (ERROR_ACCESS_DENIED)・32 (ERROR_SHARING_VIOLATION)・33 (ERROR_LOCK_VIOLATION) の IOException。.NET の Directory.Move は、フォルダの
+# アクセス拒否を IOException (HResult 0x80070005) で投げる。PowerShell は .NET のメソッドの例外を MethodInvocationException で包むので、
+# 内側までたどる。置き先がある (183)・見つからない (2・3) などは打ち直しても変わらないので $false
+function Test-CodexTransientIoError {
+    param([Exception]$Exception)
+    for ($e = $Exception; $null -ne $e; $e = $e.InnerException) {
+        if ($e -is [UnauthorizedAccessException]) { return $true }
+        if ($e -is [IO.IOException]) {
+            $hr = $e.HResult
+            return ((($hr -shr 16) -band 0x1FFF) -eq 7) -and (($hr -band 0xFFFF) -in @(5, 32, 33))
+        }
+    }
+    $false
+}
+
+# 例外の一番内側の文 (MethodInvocationException の「"Move" を "2" 個の引数で呼び出し中に…」の包みを落とす)
+function Get-CodexInnerMessage {
+    param([Exception]$Exception)
+    $e = $Exception
+    while ($null -ne $e.InnerException) { $e = $e.InnerException }
+    $e.Message
+}
+
+# 置き場所のファイルが使われていて、名前を変えられない・消せないときの例外。本体はこの印を見て、ネットワークではなく、待つ・閉じる
+# 直し方を出す
+function New-CodexLockedError {
+    param([string]$Message)
+    $e = New-Object System.Exception $Message
+    $e.Data['CodexLocked'] = $true
+    $e
+}
+
+# 例外か、その内側の例外に、New-CodexLockedError の印があるか
+function Test-CodexLockedError {
+    param([Exception]$Exception)
+    for ($e = $Exception; $null -ne $e; $e = $e.InnerException) {
+        if ($e.Data.Contains('CodexLocked')) { return $true }
+    }
+    $false
+}
+
+# $Action を打ち、一時的に使われていて断られたら (Test-CodexTransientIoError)、間隔を置いて打ち直す。ほかの失敗はそのまま投げる。待った
+# 時間の和か経った時間が上限を越えたら、New-CodexLockedError を投げる。$What は何をするか (「<パス> の名前を codex に変える」の形。知らせる
+# 文に使う)。$Action は呼ぶ側の変数を読む (GetNewClosure にすると、試験が差し替えた関数を引けない)。$Action の中ではこの関数の変数も
+# 見えて、変数の名前は大文字小文字を区別しないので、この関数の変数は頭に ioRetry を付け、呼ぶ側の変数 ($Path など) とかち合わないようにする
+function Invoke-CodexIoRetry {
+    param([scriptblock]$Action, [string]$What)
+    $ioRetryPolicy = Get-CodexIoRetryPolicy
+    $ioRetryLimitSec = [int]($ioRetryPolicy.LimitMs / 1000)
+    $ioRetryWatch = [Diagnostics.Stopwatch]::StartNew()
+    $ioRetryWaited = 0
+    $ioRetryDenied = 0
+    while ($true) {
+        try {
+            & $Action
+            return
+        } catch {
+            $ioRetryError = $_
+            if (-not (Test-CodexTransientIoError -Exception $ioRetryError.Exception)) { throw }
+            $ioRetryDenied++
+            if (($ioRetryWaited -ge $ioRetryPolicy.LimitMs) -or ($ioRetryWatch.ElapsedMilliseconds -ge $ioRetryPolicy.LimitMs)) {
+                throw (New-CodexLockedError -Message "$($What)ことが $ioRetryLimitSec 秒のあいだ $ioRetryDenied 回断られた: $(Get-CodexInnerMessage -Exception $ioRetryError.Exception)")
+            }
+            if ($ioRetryDenied -eq 1) { Write-Host "    $($What)ことが断られた (ファイルがまだ使われている。走らせたばかりの exe はウイルス対策が調べていることがある)。$ioRetryLimitSec 秒まで打ち直す" }
+            Wait-CodexIoRetry -Milliseconds $ioRetryPolicy.IntervalMs
+            $ioRetryWaited += $ioRetryPolicy.IntervalMs
+        }
+    }
+}
+
+# フォルダの名前を変える 1 回 (同じ親の下で。試験は差し替える)
+function Move-CodexDirectoryOnce {
+    param([string]$Path, [string]$Destination)
+    [IO.Directory]::Move($Path, $Destination)
+}
+
+# フォルダの名前を変える。一時的に断られたら打ち直す (Invoke-CodexIoRetry)
+function Move-CodexDirectory {
+    param([string]$Path, [string]$Destination)
+    Invoke-CodexIoRetry -What "$Path の名前を $(Split-Path -Leaf $Destination) に変える" -Action { Move-CodexDirectoryOnce -Path $Path -Destination $Destination }
+}
+
+# ファイルかディレクトリを消す (リンクの先はたどらない。一時的に断られたら打ち直す)。消せなければ理由を出して $false
 function Remove-CodexItem {
     param([string]$Path)
     try {
-        Remove-CodexTree -Item (Get-Item -LiteralPath $Path -Force -ErrorAction Stop)
+        Invoke-CodexIoRetry -What "$Path を消す" -Action { Remove-CodexTree -Item (Get-Item -LiteralPath $Path -Force -ErrorAction Stop) }
         $true
     } catch {
-        Write-Host "  $($_.Exception.Message)"
+        Write-Host "  $(Get-CodexInnerMessage -Exception $_.Exception)"
         $false
     }
 }
@@ -910,22 +1006,34 @@ function Install-CodexPackage {
         Save-CodexDownload -Url $url -OutFile $archive
         Assert-CodexSha256 -Path $archive -Expected $Pins.Sha256[$Target]
         New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
-        if ((Test-Path -LiteralPath $staging) -and -not (Remove-CodexItem -Path $staging)) { throw "前の展開の残り $staging を消せない" }
+        if ((Test-Path -LiteralPath $staging) -and -not (Remove-CodexItem -Path $staging)) { throw (New-CodexLockedError -Message "前の展開の残り $staging を消せない") }
         New-Item -ItemType Directory -Force $staging | Out-Null
         $untar = Invoke-CodexNative -FilePath $Tar -Arguments @('-xzf', $archive, '-C', $staging)
         if ($untar.ExitCode -ne 0) { throw "落とした tar.gz を展開できない (tar.exe の終了コード $($untar.ExitCode)) $($untar.Lines -join ' ')" }
         Assert-CodexPackage -Dir $staging -Version $Pins.Version -Target $Target
-        if ((Test-Path -LiteralPath $old) -and -not (Remove-CodexItem -Path $old)) { throw "前の入れ替えの残り $old を消せない (動いている codex があれば終わらせる)" }
+        if ((Test-Path -LiteralPath $old) -and -not (Remove-CodexItem -Path $old)) { throw (New-CodexLockedError -Message "前の入れ替えの残り $old を消せない (動いている codex があれば終わらせる)") }
+        # 名前を変える 2 か所は、一時的に断られたら打ち直す (展開した codex.exe と、入っている codex.exe は、どちらも --version を打った直後)
+        $hadDir = Test-Path -LiteralPath $dir
         $moved = $false
         try {
-            if (Test-Path -LiteralPath $dir) {
-                Rename-Item -LiteralPath $dir -NewName (Split-Path $old -Leaf)
+            if ($hadDir) {
+                Move-CodexDirectory -Path $dir -Destination $old
                 $moved = $true
             }
-            Rename-Item -LiteralPath $staging -NewName (Split-Path $dir -Leaf)
+            Move-CodexDirectory -Path $staging -Destination $dir
         } catch {
-            if ($moved -and -not (Test-Path -LiteralPath $dir)) { Rename-Item -LiteralPath $old -NewName (Split-Path $dir -Leaf) -ErrorAction SilentlyContinue }
-            throw "置き場所 $dir を入れ替えられない ($($_.Exception.Message))。前の版のまま"
+            $err = $_
+            $now = if ($hadDir) { '前の版のまま' } else { '入れていない' }
+            if ($moved -and -not (Test-Path -LiteralPath $dir)) {
+                try {
+                    Move-CodexDirectory -Path $old -Destination $dir
+                } catch {
+                    $now = "前の版を $old から戻せなかった (Install-Codex を打ち直すと入れ直す)"
+                }
+            }
+            $message = "置き場所 $dir を入れ替えられない ($(Get-CodexInnerMessage -Exception $err.Exception))。$now"
+            if (Test-CodexLockedError -Exception $err.Exception) { throw (New-CodexLockedError -Message $message) }
+            throw $message
         }
         if (Test-Path -LiteralPath $old) { $null = Remove-CodexItem -Path $old }
         Write-Host "Codex CLI $($Pins.Version) を $dir に置いた (sha256・package の形・署名・版を確かめた)"
@@ -1003,7 +1111,11 @@ function Invoke-InstallCodex {
             Install-CodexPackage -Pins $Pins -Target $target -Locations $Locations -Tar $tar
         } catch {
             Write-Host "Codex CLI を入れられなかった: $($_.Exception.Message)" -ForegroundColor Yellow
-            Write-Host 'ネットワークを確かめて Install-Codex を打ち直す (dotfiles apply でも、もう一度入れにいく)'
+            if (Test-CodexLockedError -Exception $_.Exception) {
+                Write-Host '置き場所のファイルが使われていて、名前を変えられない・消せない (ウイルス対策が入れたばかりの exe を調べている・codex が動いている・エクスプローラーなどが置き場所を開いている)。しばらく待って Install-Codex を打ち直す。続くなら、codex と置き場所を開いているものを閉じてから打ち直す (dotfiles apply でも、もう一度入れにいく)'
+            } else {
+                Write-Host 'ネットワークを確かめて Install-Codex を打ち直す (dotfiles apply でも、もう一度入れにいく)'
+            }
             return 1
         }
     }

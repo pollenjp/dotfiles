@@ -6717,6 +6717,11 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
   止まる。同梱の rg (`codex-path\rg.exe`) は ripgrep の build で署名が無い (sha256 で確かめる)
 - 前の版は `codex.old` に退けて入れ替え、終わったら消す (入れ替えに失敗したら前の版を戻す)。入れ替えるときに置き場所の exe が動いている (別の端末の
   会話など) と、置き換えられないので何も変えずに止まり、PID とパスを出す。終わらせてから打ち直す
+- `codex.exe --version` を打った直後は、Windows (Defender などのウイルス対策と見られる) がその exe を調べている間、exe のあるフォルダの名前を
+  変えられない (アクセス拒否。別の Windows の PC で、2〜2.4 秒ほど続いた)。そのため、名前を変える (`codex.new` → 置き場所・置き場所 → `codex.old`・
+  戻すとき) と、`codex.new`・`codex.old` を消すのが、アクセス拒否・共有違反で断られたときだけ、250 ms おきに 30 秒まで打ち直す。30 秒を越えたら、
+  ファイルが使われているかもしれないと出して止まる (前の版のまま)。しばらく待って打ち直し、続くなら codex と置き場所を開いているもの (エクスプローラー
+  など) を閉じてから打ち直す
 - 入っているものは、`-Check` のたびに `bin\codex.exe` の署名・`codex --version`・`codex-package.json` とファイルを見る。署名が合わなければ版を読まずに
   入れ直す (合わない exe は動かさない)
 - PATH で別の codex (npm の `@openai/codex` の `codex.cmd`・公式の install.ps1 の `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` など) が先に

@@ -19,8 +19,11 @@
 #   - 直すこと (Install-Codex で直るものと ※ の手順のもの)・終了コード・状態の表の行・締めの行 (Windows の runner が読む字)。置き場所が既定で
 #     なければ PATH と前の winget のものを見ない
 #   - 流れ: -Check と -IfMissing (入っているとき) は何も変えない。入れる・入れ替えるときは package を置き、PATH を足し、前の winget のものを
-#     外すか古い PATH の行を抜く。動いている codex・落とせない・直せるものが無いときは止まる
+#     外すか古い PATH の行を抜く。動いている codex・落とせない・直せるものが無いときは止まる。置き場所のファイルが使われていて入れ替えられ
+#     なければ、ネットワークでなく、待つ・閉じる直し方を出す
 #   - 展開した package の確かめ (codex-package.json・ファイル・署名・版。版が読めなければ待つ時間を延ばして読み直す)
+#   - 名前を変える・消すのが一時的に断られたとき (アクセス拒否・共有違反) だけ、上限まで打ち直す。置き場所の入れ替えは、一時ディレクトリの
+#     本物のフォルダで流す (何度か拒否されてから通る・上限まで拒否されて前の版を戻す・前の版も戻せない)
 #   - script は UAC で昇格しない (RunAs を使わない) し、遠くの script を流さない (irm・iex を使わない)
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
@@ -280,20 +283,27 @@ Test-Case '締めの行: package の無い CPU なら ※ だけ' '⚠️ この
 # ---------------------------------------------------------------------------
 # 流れ (Invoke-InstallCodex)。状態を読む・入れる・PATH・前の winget のものを外す口を偽物にして、呼んだものと終了コードを見る
 # ---------------------------------------------------------------------------
+# 本物の Install-CodexPackage は、下の「置き場所の入れ替え」で戻して使う
+$RealInstallCodexPackage = ${function:Install-CodexPackage}
 function Get-CodexState { $script:Calls.Add('state'); $script:States.Dequeue() }
 function Write-CodexState { }
 function Get-CodexDownloadBlocker { $script:Blocker }
-function Install-CodexPackage { $script:Calls.Add('install'); if ($script:InstallFails) { throw 'curl.exe の終了コード 6' } }
+function Install-CodexPackage {
+    $script:Calls.Add('install')
+    if ($script:InstallLocked) { throw (New-CodexLockedError -Message '置き場所 D:\t\codex を入れ替えられない (D:\t\codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access denied)。前の版のまま') }
+    if ($script:InstallFails) { throw 'curl.exe の終了コード 6' }
+}
 function Add-CodexUserPath { $script:Calls.Add('path') }
 function Remove-CodexLegacyWinget { $script:Calls.Add('legacy'); $true }
 function Remove-CodexUserPathEntries { $script:Calls.Add('old-path'); 0 }
 
 function Invoke-Flow {
-    param([object[]]$States, [switch]$Check, [switch]$IfMissing, [switch]$InstallFails, [string]$Blocker, $Locations = $L)
+    param([object[]]$States, [switch]$Check, [switch]$IfMissing, [switch]$InstallFails, [switch]$InstallLocked, [string]$Blocker, $Locations = $L)
     $script:Calls = [System.Collections.Generic.List[string]]::new()
     $script:States = [System.Collections.Generic.Queue[object]]::new()
     foreach ($s in $States) { $script:States.Enqueue($s) }
     $script:InstallFails = [bool]$InstallFails
+    $script:InstallLocked = [bool]$InstallLocked
     $script:Blocker = if ($Blocker) { $Blocker } else { $null }
     $savedArch = $env:PROCESSOR_ARCHITECTURE
     $savedArch6432 = $env:PROCESSOR_ARCHITEW6432
@@ -325,7 +335,11 @@ Test-Case '揃える: 古い PATH の行だけなら抜く' '0 state path old-pa
 Test-Case '揃える: 昇格した会話では前の winget のものに触らず、直せるものが無いと出す' '1 state True' { $r = Invoke-Flow -States @((New-State @{ Legacy = 'winget'; Elevated = $true })); "$($r.Code) $($r.Calls) $($r.Text -like '*Install-Codex で直せるものは無い*')" }
 Test-Case '揃える: 入れ替えるのに動いていれば、何も変えずに止める' '1 state True' { $r = Invoke-Flow -States @((New-State @{ Installed = $Older; Plan = 'change'; Busy = @([pscustomobject]@{ Id = 7; Path = "$Bin\codex.exe" }) })); "$($r.Code) $($r.Calls) $($r.Text -like '*7  C:\Users\u\AppData\Local\Programs\codex\bin\codex.exe*')" }
 Test-Case '揃える: curl.exe か tar.exe が無ければ入れない' '1 state True' { $r = Invoke-Flow -States @($installState) -Blocker 'curl.exe と System32\tar.exe が要る'; "$($r.Code) $($r.Calls) $($r.Text -like '*入れられない: curl.exe*')" }
-Test-Case '揃える: 落とせなければ止め、打ち直し方を出す (PATH にも触らない)' '1 state install True' { $r = Invoke-Flow -States @($installState) -InstallFails; "$($r.Code) $($r.Calls) $($r.Text -like '*Install-Codex を打ち直す*')" }
+Test-Case '揃える: 落とせなければ止め、打ち直し方を出す (PATH にも触らない)' '1 state install True' { $r = Invoke-Flow -States @($installState) -InstallFails; "$($r.Code) $($r.Calls) $($r.Text -like '*ネットワークを確かめて Install-Codex を打ち直す*')" }
+Test-Case '揃える: 置き場所のファイルが使われていて入れ替えられなければ、ネットワークでなく、待つ・閉じる直し方を出す' '1 state install True False' {
+    $r = Invoke-Flow -States @($changeState) -InstallLocked
+    "$($r.Code) $($r.Calls) $($r.Text -like '*しばらく待って Install-Codex を打ち直す。続くなら、codex と置き場所を開いているものを閉じてから打ち直す*') $($r.Text -like '*ネットワーク*')"
+}
 Test-Case '揃える: 読み直してまだ揃っていなければ 1' '1 state install path state' { $r = Invoke-Flow -States @($installState, (New-State @{ PathKind = 'other'; PathResolved = "$Npm\codex.cmd" })); "$($r.Code) $($r.Calls)" }
 Test-Case '揃える: 置き場所が既定でなければ PATH と前の winget のものに触らない' '0 state install state' {
     $t = Get-CodexLocations -InstallDir 'D:\t\codex' -LocalAppData $Local
@@ -372,6 +386,105 @@ Test-Case '展開した package: 無ければならないファイルが無け�
 Test-Case '展開した package: codex-resources の exe の署名が合わなければ入れない' '落とした codex-command-runner.exe の 署名が Valid でない (NotSigned)。入れない |  | 0' { Invoke-Assert -Reads @($V) -BadSig 'codex-command-runner.exe' }
 Remove-Item -LiteralPath $Pkg -Recurse -Force -ErrorAction SilentlyContinue
 Test-Case '\ で区切った相対パスを、その OS の区切りでつなぐ' 'True' { (Join-CodexPath -Root 'r' -Relative 'bin\codex.exe') -eq (Join-Path (Join-Path 'r' 'bin') 'codex.exe') }
+
+# ---------------------------------------------------------------------------
+# 名前を変える・消すのが一時的に断られたときの打ち直し (Invoke-CodexIoRetry)。待つ口を偽物にして、打った回数と待った回数を見る
+# ---------------------------------------------------------------------------
+function Wait-CodexIoRetry { param([int]$Milliseconds) $script:IoWaits++ }
+$Denied = [IO.IOException]::new('Access to the path is denied.', -2147024891)        # 0x80070005 (ERROR_ACCESS_DENIED。Directory.Move がフォルダで投げる形)
+$Sharing = [IO.IOException]::new('The process cannot access the file.', -2147024864)  # 0x80070020 (ERROR_SHARING_VIOLATION)
+$AlreadyExists = [IO.IOException]::new('Cannot create a file when that file already exists.', -2147024713)  # 0x800700B7
+
+function Invoke-Retry {
+    param([int]$Fail, $Exception = $Denied)
+    $script:IoWaits = 0
+    $script:Tries = 0
+    $script:FailTimes = $Fail
+    $script:FailWith = $Exception
+    $result = try {
+        Invoke-CodexIoRetry -What 'x の名前を y に変える' -Action { $script:Tries++; if ($script:Tries -le $script:FailTimes) { throw $script:FailWith } } 6>&1 | Out-Null
+        'ok'
+    } catch {
+        "$(Test-CodexLockedError -Exception $_.Exception) $($_.Exception.Message)"
+    }
+    "$result | $($script:Tries) | $($script:IoWaits)"
+}
+Test-Case '打ち直し: 断られるのは、アクセス拒否・共有違反・UnauthorizedAccess (.NET のメソッドの包みの内側も)' 'True True True True' {
+    "$(Test-CodexTransientIoError -Exception $Denied) $(Test-CodexTransientIoError -Exception $Sharing) $(Test-CodexTransientIoError -Exception ([UnauthorizedAccessException]::new('x'))) $(Test-CodexTransientIoError -Exception ([Management.Automation.MethodInvocationException]::new('Exception calling "Move"', $Denied)))"
+}
+Test-Case '打ち直し: 置き先がある・見つからない・IO でない失敗は打ち直さない' 'False False False' {
+    "$(Test-CodexTransientIoError -Exception $AlreadyExists) $(Test-CodexTransientIoError -Exception ([IO.DirectoryNotFoundException]::new('x'))) $(Test-CodexTransientIoError -Exception ([Management.Automation.RuntimeException]::new('x')))"
+}
+Test-Case '打ち直し: 1 回で通れば待たない' 'ok | 1 | 0' { Invoke-Retry -Fail 0 }
+Test-Case '打ち直し: 何度か断られてから通れば、断られた回数だけ待って通る' 'ok | 4 | 3' { Invoke-Retry -Fail 3 }
+Test-Case '打ち直し: 共有違反も打ち直す' 'ok | 3 | 2' { Invoke-Retry -Fail 2 -Exception $Sharing }
+Test-Case '打ち直し: 上限 (250 ms ずつ 30 秒) まで断られれば、ロックの印を付けて止める' 'True x の名前を y に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied. | 121 | 120' { Invoke-Retry -Fail 1000 }
+Test-Case '打ち直し: 一時的でない失敗は打ち直さず、ロックの印も付けない' 'False Cannot create a file when that file already exists. | 1 | 0' { Invoke-Retry -Fail 1000 -Exception $AlreadyExists }
+
+# ---------------------------------------------------------------------------
+# 置き場所の入れ替え (Install-CodexPackage)。一時ディレクトリの本物のフォルダで流し、落とす・照らす・展開する・確かめる口と、名前を変える 1 回
+# (Move-CodexDirectoryOnce) を偽物にする。名前を変える 1 回は、元のフォルダの名前ごとに決めた回数だけアクセス拒否で断る
+# ---------------------------------------------------------------------------
+${function:Install-CodexPackage} = $RealInstallCodexPackage
+function Save-CodexDownload { param([string]$Url, [string]$OutFile) [IO.File]::WriteAllText($OutFile, 'tgz') }
+function Assert-CodexSha256 { }
+function Assert-CodexPackage { }
+function Invoke-CodexNative {
+    param([string]$FilePath, [string[]]$Arguments)
+    [IO.File]::WriteAllText((Join-Path $Arguments[3] 'marker'), 'new')
+    [pscustomobject]@{ ExitCode = 0; Lines = @() }
+}
+function Move-CodexDirectoryOnce {
+    param([string]$Path, [string]$Destination)
+    $leaf = Split-Path -Leaf $Path
+    $script:MoveCalls.Add($leaf)
+    if ($script:DenyMoves.ContainsKey($leaf) -and ($script:DenyMoves[$leaf] -gt 0)) {
+        $script:DenyMoves[$leaf]--
+        # $script: で読む (素の名前は、呼ぶ側の関数の同じ名前の変数を先に引く。変数の名前は大文字小文字を区別しない)
+        throw $script:Denied
+    }
+    [IO.Directory]::Move($Path, $Destination)
+}
+
+$SwapRoot = Join-Path ([IO.Path]::GetTempPath()) "install-codex-swap-test-$PID"
+function Invoke-Swap {
+    param([hashtable]$Deny = @{}, [switch]$NoPrevious)
+    if (Test-Path -LiteralPath $SwapRoot) { Remove-Item -LiteralPath $SwapRoot -Recurse -Force }
+    $dir = Join-Path $SwapRoot 'codex'
+    if (-not $NoPrevious) {
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'marker'), 'old')
+    }
+    $script:DenyMoves = @{} + $Deny
+    $script:MoveCalls = [System.Collections.Generic.List[string]]::new()
+    $script:IoWaits = 0
+    $locations = Get-CodexLocations -InstallDir $dir -LocalAppData $Local
+    $result = try {
+        Install-CodexPackage -Pins $P -Target $X64 -Locations $locations -Tar 'tar.exe' 6>&1 | Out-Null
+        'ok'
+    } catch {
+        "$(Test-CodexLockedError -Exception $_.Exception) $($_.Exception.Message.Replace($SwapRoot, '<root>'))"
+    }
+    $marker = Join-Path $dir 'marker'
+    $now = if (Test-Path -LiteralPath $marker) { [IO.File]::ReadAllText($marker) } else { '-' }
+    $oldMarker = Join-Path "$dir.old" 'marker'
+    $oldNow = if (Test-Path -LiteralPath $oldMarker) { [IO.File]::ReadAllText($oldMarker) } else { '-' }
+    "$result | codex=$now codex.old=$oldNow codex.new=$(Test-Path -LiteralPath "$dir.new") | waits=$($script:IoWaits)"
+}
+Test-Case '入れ替え: 断られなければ、前の版を退けて入れ、退けたものを消す' 'ok | codex=new codex.old=- codex.new=False | waits=0' { Invoke-Swap }
+Test-Case '入れ替え: codex.new の名前を変えるのが何度か拒否されてから通れば、入れる (--version の直後の走査)' 'ok | codex=new codex.old=- codex.new=False | waits=3' { Invoke-Swap -Deny @{ 'codex.new' = 3 } }
+Test-Case '入れ替え: 前の版を退けるのが何度か拒否されてから通れば、入れる' 'ok | codex=new codex.old=- codex.new=False | waits=2' { Invoke-Swap -Deny @{ 'codex' = 2 } }
+Test-Case '入れ替え: codex.new が上限まで拒否されれば、前の版を戻し、ロックの印を付けて止める' 'True 置き場所 <root>/codex を入れ替えられない (<root>/codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied.)。前の版のまま | codex=old codex.old=- codex.new=False | waits=120' {
+    (Invoke-Swap -Deny @{ 'codex.new' = 1000 }).Replace('\', '/')
+}
+Test-Case '入れ替え: 入っていなくて codex.new が上限まで拒否されれば、入れていないと出す' 'True 置き場所 <root>/codex を入れ替えられない (<root>/codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied.)。入れていない | codex=- codex.old=- codex.new=False | waits=120' {
+    (Invoke-Swap -Deny @{ 'codex.new' = 1000 } -NoPrevious).Replace('\', '/')
+}
+Test-Case '入れ替え: 前の版も戻せなければ、そう出す (codex.old に残る)' 'True …。前の版を <root>/codex.old から戻せなかった (Install-Codex を打ち直すと入れ直す) | codex=- codex.old=old codex.new=False | waits=240' {
+    $r = (Invoke-Swap -Deny @{ 'codex.new' = 1000; 'codex.old' = 1000 }).Replace('\', '/')
+    $r -replace '^True 置き場所 .*?\)。', 'True …。'
+}
+Remove-Item -LiteralPath $SwapRoot -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------------------
 # script の字
