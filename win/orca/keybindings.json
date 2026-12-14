@@ -1,8 +1,9 @@
 {
   "version": 1,
   "keybindings": {
-    "tab.previousAllTypes": "Mod+ArrowUp",
-    "tab.nextAllTypes": "Mod+ArrowDown",
+    "tab.previousAllTypes": "Mod+ArrowUp, Ctrl+Shift+Tab",
+    "tab.nextAllTypes": "Mod+ArrowDown, Ctrl+Tab",
+    "tab.previousRecent": null,
     "tab.close": null,
     "terminal.closePane": null,
     "worktree.navigateUp": "Alt+ArrowUp",
