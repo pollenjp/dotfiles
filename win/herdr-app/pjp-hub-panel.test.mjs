@@ -1,5 +1,6 @@
 // pjp-hub-panel (herdr-app の mod。隣の mods/pjp-hub-panel/) の「問いを開くボタン」(main.js の頭のコメントの「問いを開くボタン」) の
-// 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」) を、
+// 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」)、
+// 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない。頭のコメントの「字を選んで写す」) を、
 // herdr-app の外 (node) で確かめる。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
@@ -168,7 +169,7 @@ before(async () => {
   };
   pkg("fake-ui", FAKE_UI);
   pkg("gpui-kit", `import { el } from "fake-ui"; export class View {} export const div = () => el("div"); export const svg = (p) => el("svg", p); export const image = (p) => el("image", p);`);
-  pkg("gpui-base", `import { el } from "fake-ui"; export const v_flex = () => el("v_flex"); export const h_flex = () => el("h_flex"); export const TextView = { markdown: () => el("text") };`);
+  pkg("gpui-base", `import { el } from "fake-ui"; export const v_flex = () => el("v_flex"); export const h_flex = () => el("h_flex"); export const TextView = { markdown: (id, text) => el("text", { id, text }) };`);
   pkg("herdr", FAKE_HERDR);
   copyFileSync(join(modDir, "main.js"), join(work, "main.mjs"));
   copyFileSync(join(modDir, "questions-pane.js"), join(work, "questions-pane.js"));
@@ -449,4 +450,169 @@ test("mark: label の text は字・数・真偽を字にし、ほか (オブジ
   assert.equal(textOf(3), "3");
   assert.equal(textOf(true), "true");
   for (const bad of [undefined, null, {}, ["3 件"]]) assert.equal(textOf(bad), "", `text ${inspect(bad)}`);
+});
+
+// ---- 字を選んで写す (main.js の plainText・pickCopy・dragWatch。頭のコメントの「字を選んで写す」) ----------------------------------------
+// 選べるか・選んだ字が TextView から来るか・題の上のクリックが欄の on_click に届くかは herdr-app で確かめる。ここでは、TextView に渡す字と、
+// 選んだ字が来たときにクリップボードへ入れる字・わけの行・ドラッグの見分けを見る。
+
+// 偽の要素の calls から、名前の呼び出しの引数を拾う
+const callOf = (el, name) => el.__node.calls.find(([n]) => n === name)?.slice(1);
+
+// pickCopy に渡す cx: 入れた字を控え、spawn の仕事は done() で流す (sleep はすぐ返す)
+function clipCx() {
+  const cx = fakeCx();
+  cx.clip = [];
+  cx.write_to_clipboard = (t) => cx.clip.push(t);
+  return cx;
+}
+
+test("plainText: 題の字を markdown として読ませず、ASCII の約物を全部 \\ で escape して選べる TextView に渡す", () => {
+  const v = panel({});
+  const tv = v.plainText("hp-tt-x", "Q. a*b_c `x` [l](u) <b> #1 a|b ~s~ &amp; https://example.com");
+  assert.deepEqual(tv.__node.arg, {
+    id: "hp-tt-x",
+    text: "Q\\. a\\*b\\_c \\`x\\` \\[l\\]\\(u\\) \\<b\\> \\#1 a\\|b \\~s\\~ \\&amp\\; https\\:\\/\\/example\\.com",
+  });
+  assert.deepEqual(callOf(tv, "selectable"), [true]);
+  assert.equal(typeof callOf(tv, "on_selection_change")?.[0], "function");
+  // 行の頭の空白は除き (箇条書き・コードにしない)、空白だけの行を詰めて、hard break でつなぐ。字でない値は字にする
+  assert.equal(v.plainText("a", "  - item\r\n\r\n    code").__node.arg.text, "\\- item\\\ncode");
+  assert.equal(v.plainText("a", "1. 日本語の題 (3)").__node.arg.text, "1\\. 日本語の題 \\(3\\)");
+  assert.equal(v.plainText("a", null).__node.arg.text, "");
+  assert.equal(v.plainText("a", 3).__node.arg.text, "3");
+});
+
+test("md: markdown の文も、選んだら写す", () => {
+  const tv = panel({}).md("hp-x", "**a**");
+  assert.deepEqual(tv.__node.arg, { id: "hp-x", text: "**a**" });
+  assert.equal(typeof callOf(tv, "on_selection_change")?.[0], "function");
+});
+
+test("pickCopy: 選んだ字を入れ、わけの行に「写した (N 字)」を出して、時間が過ぎたら前のわけに戻す", async () => {
+  const v = panel({});
+  v.status = "t1 に送った";
+  const cx = clipCx();
+  v.pickCopy({ text: "日本語 🎉" }, cx);
+  assert.deepEqual(cx.clip, ["日本語 🎉"]);
+  assert.equal(v.status, "写した (5 字)");
+  await cx.done();
+  assert.equal(v.status, "t1 に送った");
+});
+
+test("pickCopy: 続けて写すと、最後の知らせを出し、時間が過ぎたら最初の前のわけに戻す", async () => {
+  const v = panel({});
+  v.status = "前のわけ";
+  const cx = clipCx();
+  v.pickCopy({ text: "ab" }, cx);
+  v.pickCopy({ text: "abc" }, cx);
+  assert.equal(v.status, "写した (3 字)");
+  await cx.done();
+  assert.equal(v.status, "前のわけ");
+});
+
+test("pickCopy: 知らせの間にほかのわけが出たら、それを残す", async () => {
+  const v = panel({});
+  const cx = clipCx();
+  v.pickCopy({ text: "ab" }, cx);
+  v.status = "止まった: x";
+  await cx.done();
+  assert.equal(v.status, "止まった: x");
+});
+
+test("pickCopy: 選択が消えた (null)・空の字では何もしない", async () => {
+  const v = panel({});
+  v.status = "前のわけ";
+  const cx = clipCx();
+  for (const sel of [null, undefined, {}, { text: "" }, { text: 3 }]) v.pickCopy(sel, cx);
+  await cx.done();
+  assert.deepEqual(cx.clip, []);
+  assert.equal(v.status, "前のわけ");
+  assert.equal(cx.notified, 0);
+});
+
+test("pickCopy: panel のペインが送っている間は入れず、わけを出す", async () => {
+  const v = panel({});
+  v.busy = true;
+  const cx = clipCx();
+  v.pickCopy({ text: "ab" }, cx);
+  assert.deepEqual(cx.clip, []);
+  assert.match(v.status, /写さなかった/);
+  await cx.done();
+  assert.equal(v.status, "");
+});
+
+test("pickCopy: write_to_clipboard が投げたら、わけを出す", () => {
+  const v = panel({});
+  const cx = clipCx();
+  cx.write_to_clipboard = () => {
+    throw new Error("boom");
+  };
+  v.pickCopy({ text: "ab" }, cx);
+  assert.equal(v.status, "選んだ字を写せない: Error: boom");
+});
+
+test("dragWatch: 押してから DRAG_PX (4 px) より動いて離したときだけ dragged が真 (控えは引くと消える)", () => {
+  const v = panel({});
+  const el = v.dragWatch(el0());
+  const [btn, down] = callOf(el, "on_mouse_down");
+  const [move] = callOf(el, "on_mouse_move");
+  assert.equal(btn, "left");
+  // 動かさずに離した (ただのクリック)
+  down({ position: { x: 10, y: 10 } });
+  move({ position: { x: 12, y: 12 } });
+  assert.equal(v.dragged(), false);
+  // ドラッグで選んだ
+  down({ position: { x: 10, y: 10 } });
+  move({ position: { x: 30, y: 10 } });
+  move({ position: { x: 11, y: 10 } }); // 戻ってきても、動いた印は残す
+  assert.equal(v.dragged(), true);
+  assert.equal(v.dragged(), false);
+  // 押していないときの動き (欄の外で離した後など) は数えない
+  move({ position: { x: 99, y: 99 } });
+  assert.equal(v.dragged(), false);
+});
+
+// 偽の要素を 1 つ作る (dragWatch に渡す欄)
+function el0() {
+  return panel({}).plainText("hp-el0", "");
+}
+
+// 要素の木から、TextView (偽の要素の kind "text") の id と字を拾う
+function texts(el) {
+  const out = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    if (node.kind === "text") out.push(node.arg);
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return out;
+}
+
+const C = { accent: "#61afef", fg: "#d7dae0", muted: "#888888", dim: "#666666", border: "#333333", solid: "#111111", solidFg: "#eeeeee", raised: "#222222", surface: "#1a1a1a", warn: "#e5c07b", ok: "#98c379", blocked: "#e06c75", working: "#61afef", t: {} };
+
+test("題: 問いの題・節の題・Q&A の項目の題を、字のまま選べる TextView で出す", () => {
+  const v = panel({ sections: [] });
+  Object.assign(v, { picked: {}, view: { toggles: new Map() }, tiny: false, marked: new Map() });
+  assert.deepEqual(texts(v.questionCard({ id: "q1", title: "a*b", options: [] }, 0, C)), [{ id: "hp-tt-q-q1", text: "a\\*b" }]);
+  const o = { open: false, key: "k", mkey: null, marked: false, q: "x_y", S: 12, gap: 6 };
+  v.newMark = () => null;
+  assert.deepEqual(texts(v.qaHeadRow({}, {}, 0, "s1", C, o, null)), [{ id: "hp-tt-qa-s1-0", text: "Q\\. x\\_y" }]);
+  v.hasKids = () => false;
+  assert.deepEqual(texts(v.sectionHeadRow({ title: "[t]" }, "s1", false, C, false, false, null, "k", { y: 0, at: 0 })), [
+    { id: "hp-tt-s-s1-pin", text: "\\[t\\]" },
+  ]);
+});
+
+test("題: 木の行の題は url が無いときだけ選べる TextView で出す (url のある題と、畳んだ済んだ行の 1 行の題は今までの字)", () => {
+  const v = panel({ sections: [] });
+  Object.assign(v, { tiny: false, newMark: () => null, hasKids: () => false });
+  const g = { S: 12, gap: 6, x0: 6, I: 18 };
+  const o = { foldable: false, open: true, key: "k", tick: null, tail: false, summary: "", faint: false, small: false };
+  assert.deepEqual(texts(v.workTop({ title: "a <b>" }, "item", "0", "w", g, C, o)), [{ id: "hp-tt-w-w-0", text: "a \\<b\\>" }]);
+  assert.deepEqual(texts(v.workTop({ title: "a", url: "https://example.com/x" }, "item", "0", "w", g, C, o)), []);
+  const brief = { ...o, foldable: true, open: false, faint: true };
+  assert.deepEqual(texts(v.workTop({ title: "a", steps: [{ state: "done" }] }, "item", "0", "w", g, C, brief)), []);
 });
