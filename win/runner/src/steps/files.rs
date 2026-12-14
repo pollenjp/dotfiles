@@ -214,6 +214,8 @@ mod tests {
     //!
     //! - starship.toml (Linux の home-manager と同じ `nix/files/starship.toml`) を、starship が読む `%USERPROFILE%\.config\starship.toml` に
     //!   置く。Unix の shell で判定・出力する custom module は `os` で Windows では出さない
+    //! - mise の設定 (`win/mise/dotfiles-settings.toml`) を、mise が読む `%USERPROFILE%\.config\mise\conf.d\` に置く。Linux の mise と同じ値
+    //!   (`nix/scripts/bootstrap-mise.sh` が字で書く `mise settings set` と、`dotfiles.mise.minimumReleaseAge` の既定) を持つ
 
     use super::*;
     use crate::host::Groups;
@@ -659,5 +661,85 @@ mod tests {
             unix_only.is_empty(),
             "Unix の shell で判定する custom module: {unix_only:?}"
         );
+    }
+
+    /// 本物の manifest の mise の設定: `win/mise/dotfiles-settings.toml` を、mise が config.toml より弱い設定として読む
+    /// `<home>\.config\mise\conf.d\` (mise の設定の置き場は Windows でも `XDG_CONFIG_HOME` の既定の `~/.config`) に置き、`[settings]` に
+    /// Linux の mise と同じ値を持つ。Linux は `nix/scripts/bootstrap-mise.sh` が `mise settings set <名前> <値>` で config.toml に書き
+    /// (値が字のもの)、`minimum_release_age` は `dotfiles.mise.minimumReleaseAge` (nix/home/options.nix) の既定 (期間を区切った上書きは
+    /// Linux だけ)。Windows にだけある設定は足してよい
+    #[test]
+    fn real_repo_mise_settings_match_linux() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let home = Path::new("/mnt/c/Users/u");
+        let plan = manifest::load(&repo, &Roots::from_home(home)).unwrap();
+        let f = plan
+            .files
+            .iter()
+            .find(|f| f.repo_path == "win/mise/dotfiles-settings.toml")
+            .expect("manifest に win/mise/dotfiles-settings.toml がある");
+        assert_eq!(
+            f.dst,
+            home.join(".config")
+                .join("mise")
+                .join("conf.d")
+                .join("dotfiles-settings.toml")
+        );
+        let config: toml::Table = std::fs::read_to_string(&f.src)
+            .unwrap()
+            .parse()
+            .expect("dotfiles-settings.toml が TOML として読める");
+        let settings = config
+            .get("settings")
+            .and_then(toml::Value::as_table)
+            .expect("[settings] がある");
+        // TOML の値を、mise settings set に渡す字の形にする (文字列は中身、真偽と整数は字)
+        let windows = |key: &str| -> String {
+            match settings.get(key) {
+                Some(toml::Value::String(s)) => s.clone(),
+                Some(toml::Value::Boolean(b)) => b.to_string(),
+                Some(toml::Value::Integer(i)) => i.to_string(),
+                Some(other) => panic!("[settings] の {key} の形を読めない: {other:?}"),
+                None => panic!("[settings] に {key} が無い"),
+            }
+        };
+
+        // Linux の bootstrap-mise.sh の `mise settings set <名前> <値>` のうち、値が字のもの (変数を渡す行は下で見る)
+        let script = std::fs::read_to_string(repo.join("nix/scripts/bootstrap-mise.sh")).unwrap();
+        let mut literal = Vec::new();
+        for line in script.lines() {
+            let Some(rest) = line.trim().strip_prefix("mise settings set ") else {
+                continue;
+            };
+            let mut words = rest.split_whitespace();
+            let (Some(key), Some(value), None) = (words.next(), words.next(), words.next()) else {
+                panic!("bootstrap-mise.sh の読めない行: {line}");
+            };
+            if value.contains('$') {
+                continue;
+            }
+            literal.push((key.to_string(), value.trim_matches('"').to_string()));
+        }
+        let keys: Vec<&str> = literal.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, vec!["lockfile", "fetch_remote_versions_timeout"]);
+        for (key, value) in &literal {
+            assert_eq!(windows(key), *value, "{key} が Linux と違う");
+        }
+
+        // minimum_release_age は、Linux の option の既定 (上書きの無いときに bootstrap-mise.sh が書く値)
+        let options = std::fs::read_to_string(repo.join("nix/home/options.nix")).unwrap();
+        let after = options
+            .split_once("minimumReleaseAge = lib.mkOption {")
+            .expect("options.nix に dotfiles.mise.minimumReleaseAge がある")
+            .1;
+        let linux_default = after
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("default = \"")
+                    .and_then(|v| v.strip_suffix("\";"))
+            })
+            .expect("minimumReleaseAge の default");
+        assert_eq!(windows("minimum_release_age"), linux_default);
     }
 }

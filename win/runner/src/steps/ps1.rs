@@ -18,8 +18,8 @@
 //! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・ask-reason・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
-//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship) の ps1 は、
+//! Windows にしか無い手順 (winget・ask-reason・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
 //! winget を打たずに止まり、入っていなくても 1 を返す (締めの行は「→ ※ の手順で直す」だけ)。その印 ([`elevated_fix!`]) で直し方を出す
@@ -979,6 +979,47 @@ pub const SPECS: &[Ps1Spec] = &[
             ),
             elevated_fix!("starship", "starship"),
         ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // mise (言語のランタイムと道具の版を mise.toml で決めて入れる CLI。Windows にしか無い手順。WSL の setup には無い)。Linux はどのグループでも
+    // home-manager が入れる基本の道具なので、いつも on。ghq と同じく常駐も UAC も無いので、版のずれも揃える (Policy::Sync)。winget の manifest の
+    // 依存 (VCRedist) は ps1 が入れない (--skip-dependencies)。shims の置き場をユーザーの PATH の頭に置くのは別の手順 (mise-shims-path)
+    Ps1Spec {
+        id: "mise",
+        order: 97,
+        title: "mise (言語のランタイムを mise.toml で入れる) を固定した版 (portable) に揃える",
+        gate: Gate::Always,
+        script: "win/mise/Install-Mise.ps1",
+        command: "Install-Mise",
+        subject: "Windows の mise",
+        package: "mise (winget の jdx.mise)",
+        header: Header::Contains("mise (winget の jdx.mise"),
+        check_secs: 120,
+        install_secs: 600,
+        policy: Policy::Sync,
+        uac: false,
+        ok_text: "Windows の mise は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows の mise を入れました (固定した版と pin が揃っています)。新しい PowerShell から mise と打てます (herdr-app の中の端末なら herdr-app を上げ直してから)。",
+        ],
+        synced: &["Windows の mise を揃えました (固定した版と pin が揃っています)。"],
+        manual_fix: &[
+            "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「mise」)",
+        ],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-Mise を打つか、dotfiles apply --steps mise を流し直す (入れ替えるときは、動いている mise を先に終わらせる。shims から起こした python などの下でも動いている)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        missing_blocked: None,
+        output_fixes: &[elevated_fix!("mise", "mise")],
         install_notice: None,
         sync_notice: None,
         check_hang: None,
@@ -2050,7 +2091,7 @@ mod tests {
     //! - openssh は道具の switch (windowsOpenssh) で on/off する (minimum では off。Windows に初めからある OpenSSH のまま)
     //! - openssh は、1Password を使わないホスト (道具の switch onePassword が off) では -Check にも入れる流れにも -NoOnePassword を渡し、入れた後の
     //!   1Password の行を出さず、手で打つ直し方のコマンドにも -NoOnePassword を添える。on のホストは渡さず、入れた後に 1Password の行を出す
-    //! - ghq・fzf・starship は Windows にしか無い手順で、いつも on。ntn と同じく 3 は -IfMissing で入れ、「→ … で揃える」なら引数なしで揃え、
+    //! - ghq・fzf・starship・mise は Windows にしか無い手順で、いつも on。ntn と同じく 3 は -IfMissing で入れ、「→ … で揃える」なら引数なしで揃え、
     //!   PATH のずれだけなら知らせる。fzf・starship は MSI の締めの行 (「→ ※ の手順で直す」だけ) なら打たずに知らせ、MSI の外し方を出す
     //! - codex は Windows にしか無い手順で、道具の switch (windowsCodex) で on/off。-Check にも入れる・揃える流れにも clone の
     //!   nix/pkgs/codex/releases.json を -ReleasesFile で渡す。fzf と同じく 3 は -IfMissing で入れ、「→ Install-Codex で揃える」(版のずれ・
@@ -2301,9 +2342,9 @@ mod tests {
         assert!(o[0].notes[0].contains("Install-Ntn"));
     }
 
-    /// ghq・fzf・starship: Windows にしか無い手順で、いつも on。ntn と同じく入れる・揃える・PATH のずれは知らせる
+    /// ghq・fzf・starship・mise: Windows にしか無い手順で、いつも on。ntn と同じく入れる・揃える・PATH のずれは知らせる
     #[test]
-    fn ghq_fzf_and_starship_sync_like_ntn() {
+    fn ghq_fzf_starship_and_mise_sync_like_ntn() {
         for (id, command, name, path_owner, section) in [
             ("ghq", "Install-Ghq", "ghq", "winget のもの", "ghq・fzf"),
             (
@@ -2319,6 +2360,13 @@ mod tests {
                 "starship",
                 "winget の portable のもの",
                 "starship",
+            ),
+            (
+                "mise",
+                "Install-Mise",
+                "mise",
+                "winget の portable のもの",
+                "mise",
             ),
         ] {
             let s = spec(id);
@@ -2479,6 +2527,7 @@ mod tests {
             ("ghq", "ghq", "Install-Ghq"),
             ("fzf", "fzf", "Install-Fzf"),
             ("starship", "starship", "Install-Starship"),
+            ("mise", "mise", "Install-Mise"),
         ] {
             let s = spec(id);
             let elevated = (
@@ -2795,7 +2844,10 @@ mod tests {
             .filter(|s| script_text(&repo, s.script).1)
             .map(|s| s.id)
             .collect();
-        assert_eq!(framed, vec!["claude-code", "ntn", "ghq", "fzf", "starship"]);
+        assert_eq!(
+            framed,
+            vec!["claude-code", "ntn", "ghq", "fzf", "starship", "mise"]
+        );
         for s in SPECS {
             let (text, framed) = script_text(&repo, s.script);
             if framed {
