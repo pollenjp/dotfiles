@@ -1,11 +1,11 @@
 ---
 name: pjp-hc-child
 description: >-
-  hc の端末の中の会話 (HC_TERMINAL_ID がある。Windows の herdr-app のハブと、その子の Linux の会話) で、今の会話の
+  hc の端末の中の会話 (HC_TERMINAL_ID がある。Windows の herdr-app のハブと、その子の会話) で、今の会話の
   repo (cwd の repo) とは別の repo に手を入れる (ファイルを直す・branch を切る・commit する・PR を出す) ときに、
   その repo を触る前に読む。子を立てる側 (親の会話) が読む skill で、子の会話は別の repo に手を入れたくなったときだけ
   読む。別の repo や同じ repo の作業を子の Claude Code に任せる・並行に回すとき (pjp child new で
-  子のマシンに worktree と herdr-app の space を作って立てる。子のマシン (SSH 先か WSL か)・effort・アカウント (claude-work など)・
+  子のマシンに worktree と herdr-app の space を作って立てる。子のマシン (SSH 先・WSL・このマシン)・effort・アカウント (claude-work など)・
   渡す pack・Claude in Chrome を使わせるかを選ぶときも)、子の報告 (<hc from=…> の文) が届いた・子が質問や確認の画面で止まったとき、子の effort を上げる・
   立て直すとき (pjp child restart)、前の作業の子に次を頼むとき (立て直すか compact するか)、子を片付けるとき
   (pjp child cleanup)、この会話の space の名前を付ける・済んだ印や答えを待つ印を付け外しする・確かめるとき (pjp mark)、
@@ -47,9 +47,9 @@ exe を置く)。`pjp ticket` などの private な道具は、private な claud
 
 ## 任せるか、自分でやるか
 
-- ハブ (Windows) の会話は、いつも任せる。子の repo は子のマシン (Linux) にあり、ハブの会話はそのファイルを直さない
-  (`\\wsl.localhost\…` 越しの書き込みは、ハブの hook が止める。claude-skills の spec §7.3)
-- Linux の会話が、明示的に頼まれて別の repo を直す: 今の会話で決めたことを写すだけ (数行の設定・説明の直し、参照先の
+- ハブの会話は、いつも任せる。子の repo は子のマシン (SSH 先・WSL・このマシン) の worktree にあり、ハブの会話はそのファイルを直さない
+  (remote を持つ repo の中と `\\wsl.localhost\…` 越しの書き込みは、ハブの hook が止める。claude-skills の spec §7.3)
+- ハブでない会話 (子など) が、明示的に頼まれて別の repo を直す: 今の会話で決めたことを写すだけ (数行の設定・説明の直し、参照先の
   追従) なら自分でやってよい。`git -C <別の repo の checkout> fetch origin` の後に
   `git -C <checkout> worktree add -b <prefix>/<名前> ~/.herdr/worktrees/<repo>/<名前> origin/<既定の branch>` で切り、
   `git -C <worktree> branch --unset-upstream` で追跡先を外す。worktree のファイルを絶対パスで直して PR にする。迷ったら任せる。
@@ -107,6 +107,9 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
   `wsl` は `local`・`auto` と同じ語で、`hc machine ls` の手元の WSL の machine (`--via` のコマンドが wsl.exe のもの) を名前によらず
   選ぶ (名前は PC ごとに違う。無い・1 つに決まらないときの止まり方と、WSL の machine の足し方は `references/delegate.md` の
   「起動する」の 1.)。順番・外す machine・後回しにする machine・下限は hub.toml の `[auto]` で変えられる (同じ 1.)
+- **Windows にある中身・Windows 向けのファイルの作業は、Windows のハブが `--on local` を付ける (ユーザーの決まり 2026-12-14):**
+  この PC で直したアプリの設定を取り込む PR・dotfiles の `win/`・PowerShell の直しなど。nix や bash の試験が要る作業は Linux に立て
+  (`--on` を省く)、Windows で流せない確かめは CI に任せて PR の本文に書かせる
 - 子のマシンで checkout を探し (無ければ `ghq get`)、`git fetch` して既定の branch から `worktree/<名前>` を切り、
   `~/.herdr/worktrees/<repo>/<名前>` に worktree を作る。herdr-app の space `<英字> <repo>: <一言>` を作り、
   `hc run --outlive-parent` で claude を立てる (この会話の子になり、この会話を閉じても止まらない)。依頼は起動の引数で渡す

@@ -23,7 +23,8 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
 
 1. 子のマシンを決める: `--on <machine>` (`hc machine ls` の名前。`local` はこのマシン、`wsl` は手元の WSL、`auto` は自動)、無ければ
    `~/.config/pjp/hub.toml` の `default_machine` (同じ値)、それも無ければ自動で選ぶ。WSL でしか動かない作業 (Claude in
-   Chrome を使う子・WSL の中を直す作業・Windows の WSL に依る作業) は `--on wsl` を付ける
+   Chrome を使う子・WSL の中を直す作業・Windows の WSL に依る作業) は `--on wsl`、Windows のハブで Windows にある中身・Windows 向けの
+   ファイルの作業は `--on local` を付ける (SKILL.md の「2. 子を立てる」)
    - `--on wsl` (`default_machine = "wsl"` も) は、`hc machine ls` の手元の WSL の machine (`--via` のコマンドが wsl.exe のもの) を
      名前によらず選ぶ (WSL の machine の名前は PC ごとに違う。一時の machine (temporary) は選ばない)。1 つならそれ、2 つ
      以上なら名前が `wsl` のものを選び、無ければ候補を並べて止まる。選んだ machine が connected でなければ止まる。自動と違って
