@@ -68,6 +68,8 @@ PowerShell の `Install-*`。
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
 | `fzf/Install-Fzf.ps1` | `%USERPROFILE%\.config\powershell\Install-Fzf.ps1` | fzf を winget の `junegunn.fzf` の portable で固定した版に揃える (MSI の fzf が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Fzf` から呼ぶ。入れて揃えるのは runner の `fzf` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
 | `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
+| `mise/Install-Mise.ps1` | `%USERPROFILE%\.config\powershell\Install-Mise.ps1` | mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI) を winget の `jdx.mise` の portable で固定した版に揃える (manifest の依存の VCRedist は入れない)。PowerShell の `Install-Mise` から呼ぶ。入れて揃えるのは runner の `mise` (いつも)。shims の置き場をユーザーの PATH の頭に置くのは runner の `mise-shims-path` ([後述](#mise)) |
+| `mise/dotfiles-settings.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` | mise の設定のうち dotfiles が決める既定 (`minimum_release_age` などは Linux の mise と同じ値。mise は `config.toml` より弱い設定として読む) ([後述](#mise-の設定)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
@@ -984,13 +986,14 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `google-drive` | `Install-WingetApp.ps1 -Id Google.GoogleDrive`: Google Drive (パソコン版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない (Drive が自分で上がる。[winget のアプリ](#winget-のアプリ)) | `windowsGoogleDrive` | 有る |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
 | 97 | `line` | `Install-WingetApp.ps1 -Id XPFCC4CD725961 -Source msstore`: LINE のデスクトップ版が入っていなければ、Microsoft Store の source (msstore) から入れる (winget の source には無い。このユーザーに入り、UAC は出ない)。版は固定しない (LINE が自分で上がる。[LINE (Microsoft Store の source)](#line-microsoft-store-の-source)) | `windowsLine` | 有る |
+| 97 | `mise` | `Install-Mise.ps1`: 入れる・揃える (winget の portable。manifest の依存の VCRedist は入れない。PATH のずれは知らせるだけ。[mise](#mise)) | いつも | 有る |
 | 97 | `nerd-font` | `Install-NerdFont.ps1`: MesloLGM Nerd Font が入っていなければ、固定した版の Nerd Fonts の `Meslo.zip` を落とし、zip と中の 4 つの SHA-256 を確かめてから、このユーザーの字体として入れる (`%LOCALAPPDATA%\Microsoft\Windows\Fonts` と HKCU の登録。UAC は出ない)。すべてのユーザーに入っていれば何もしない ([Nerd Font](#nerd-font)) | いつも | 有る |
 | 97 | `nodejs` | `Install-WingetApp.ps1 -Id OpenJS.NodeJS.LTS -Command npx`: Node.js (LTS) が入っていなければ入れる (machine スコープ。UAC の確認が出る。PATH で `npx` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsNodejs` | 有る |
 | 97 | `notion-app` | `Install-WingetApp.ps1 -Id Notion.Notion`: Notion のデスクトップ版が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsNotionApp` | 有る |
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -1006,6 +1009,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
+| 98 | `mise-shims-path` | mise の shims の置き場 (`%LOCALAPPDATA%\mise\shims`。環境変数 `MISE_DATA_DIR`・`XDG_DATA_HOME` があれば mise と同じくその下) を、ユーザーの PATH の頭 (最初の要素) に置く (無ければ頭に足し、ほかの所にあれば同じものを指す要素を全部抜いて頭へ移す。展開した絶対パスで、値の型と、ほかの要素の並びと `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べる)。置き場がまだ無くても足す (mise が初めて道具を入れたときに作る)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([shims の置き場](#shims-の置き場)) | いつも | 有る |
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
 | 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
@@ -2548,6 +2552,7 @@ winget の portable (zip の中の portable か、portable の exe。管理者�
 | fzf | `fzf/Install-Fzf.ps1` | MSI の fzf を見る (表の `Msi`) |
 | ghq | `ghq/Install-Ghq.ps1` | (なし) |
 | starship | `starship/Install-Starship.ps1` | MSI の starship を見る (表の `Msi`) |
+| mise | `mise/Install-Mise.ps1` | manifest の依存 (VCRedist) を入れない (表の `InstallArguments` に `--skip-dependencies`) |
 | ntn | `ntn/Install-Ntn.ps1` | (なし) |
 | Claude Code | `claude-code/Install-ClaudeCode.ps1` | 自動更新の変数 (`CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`) を見て ※ で知らせる (`ReadState`・`Notes`) |
 
@@ -2795,7 +2800,7 @@ Windows 11 (winget v1.30.320) で入れて確かめたこと。決めたこと�
 
 ## winget の pin
 
-winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる 4 つ) は、入れた後に `winget pin add --id <ID> --exact` で pin (種類は Pinning) を足し、`winget upgrade --all` から外す。版を変えるときに
 自分の pin に止められない打ち方は、winget の作り (`microsoft/winget-cli` の `WorkflowBase.cpp`・`PinningData.cpp`) に合わせて決めてある
 ([ADR 063](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/063_win_winget_pin_include_pinned_20261116T132001JST/README.md)):
@@ -2808,7 +2813,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
 - 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale と、bootstrap の `-Upgrade` の Git for Windows・GitHub CLI。
-  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship。
+  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・mise。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
@@ -2818,7 +2823,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 
 ## winget の新しい版を確かめる
 
-winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出て 7 日たつと runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
@@ -2839,6 +2844,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 | `ghq` | `ghq/Install-Ghq.ps1`・`ghq/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release の多くが winget に載らないので比べない) | [ghq・fzf の新しい版が出たとき](#ghqfzf-の新しい版が出たとき) |
 | `fzf` | `fzf/Install-Fzf.ps1`・`fzf/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | 同じ |
 | `starship` | `starship/Install-Starship.ps1`・`starship/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [starship の新しい版が出たとき](#starship-の新しい版が出たとき) |
+| `mise` | `mise/Install-Mise.ps1`・`mise/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版と、数日遅れて載る版があるので比べない) | [mise の新しい版が出たとき](#mise-の新しい版が出たとき) |
 | `agy` | `agy/Install-Agy.ps1`・`agy/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Antigravity (agy) の新しい版が出たとき](#antigravity-agy-の新しい版が出たとき) |
 | `thorium` | `thorium/Install-Thorium.ps1`・`thorium/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Thorium Reader の新しい版が出たとき](#thorium-reader-の新しい版が出たとき) |
 | `orca` | `orca/Install-Orca.ps1`・`orca/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release はほぼ毎日出て、winget に載らない版・遅れて載る版があるので比べない) | [Orca の新しい版が出たとき](#orca-の新しい版が出たとき) |
@@ -2879,7 +2885,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`AntigravityCLI`・`Thorium`・`Orca`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -2901,7 +2907,7 @@ Windows に固定した版で入れているものに新しい版が出て、出
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `codex` | `nix/pkgs/codex/releases.json` (Linux と macOS の `nix/pkgs/codex` も読む) | `nix/scripts/check-codex-version.sh --json` (GitHub の release (`openai/codex`) の tag `rust-v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/codex/skipped-versions.txt` (「版 理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
@@ -2947,7 +2953,7 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 - 名前の on/off は、Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
   herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`、Antigravity (agy) は `windowsAgy`、Thorium Reader は
   `windowsThorium`、Orca は `windowsOrca`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
-  (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship` が入れる ghq・fzf・starship) で決める
+  (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship`・`mise` が入れる ghq・fzf・starship・mise) で決める
 - GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
   winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
   winget-pkgs に載った日で数える名前は、7 日前の winget-pkgs の master の commit の木に版のディレクトリがあれば、載ってから 7 日以上たったとみる。
@@ -5857,7 +5863,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 | `dotfiles apply` (runner の手順 `ntn`。order 97) | 入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で知らせる (runner は止めない) |
 | `nix/scripts/check-winget-version.sh ntn` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#ntn-の新しい版が出たとき)) |
 
-揃えるときにすること ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。ghq・fzf・starship も同じ):
+揃えるときにすること ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。ghq・fzf・starship・mise も同じ):
 
 1. 入っている版 (`ntn.exe --version`) と固定した版を比べる。違えば、先に `winget download` で固定した版の取得とハッシュを確かめ
    (落ちたら何も変えずに止まる)、pin を外し、`winget uninstall` してから `winget install --version` で入れる
@@ -6061,6 +6067,132 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
   締めの行の文言 (`→ Install-Ghq で入れる`・`→ Install-Ghq で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が ghq を入れない`。fzf は
   `MSI の fzf (machine スコープ) が入っている` も) で分かれる。字は共通の枠が組む。変えるときは向こうも直す (runner の試験が
   入口と枠の字を突き合わせる)
+- winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
+
+## mise
+
+`mise/Install-Mise.ps1` は、mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI。`jdx/mise`) を、winget の `jdx.mise` の
+portable で固定した版に揃える。Linux では mise は基本の道具 (home-manager が入れる) で、言語のランタイムは mise で入れる (dotfiles-private の
+ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に閉じた依存 (python と uv など) は mise で用意する (設計は dotfiles-private の
+`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。
+
+| 道具 | winget の ID | 固定した版 | 置き場所 |
+| --- | --- | --- | --- |
+| mise | `jdx.mise` (zip の中の portable。`mise\bin\mise.exe` と、shims の型の `mise-shim.exe`) | `2026.12.0` | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe\mise\bin` (winget がユーザーの PATH に足すか、`WinGet\Links` に symlink を置く。[PATH の形](#path-の形)) |
+
+- winget の manifest は依存に VCRedist (`Microsoft.VCRedist.2015+.x64`。machine スコープで、入っていなければ UAC の確認が出る) を書くが、
+  `mise.exe`・`mise-shim.exe` は VC++ のランタイム (`vcruntime140.dll`) を読まない (Windows に入っている UCRT だけを読む) ので、
+  `--skip-dependencies` で入れない。UAC は出ない (昇格した PowerShell では winget が入れないので、普通の PowerShell で流す。
+  [昇格した PowerShell では入れない](#昇格した-powershell-では入れない))
+- 版は dotfiles が固定し、新しい版は runner の `pin-updates` が知らせる。`mise self-update` は使わない (上げても、次の `dotfiles apply` が固定した版に
+  戻す)。mise 自身の新しい版の知らせ (`mise --version`・`mise doctor` の update の行) は、mise の設定で出さない ([mise の設定](#mise-の設定))
+
+| 打つもの | すること |
+| --- | --- |
+| `Install-Mise -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
+| `Install-Mise` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
+| `dotfiles apply --steps mise,mise-shims-path` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置く。PATH の mise のずれは知らせるだけ) |
+| `nix/scripts/check-winget-version.sh mise` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#mise-の新しい版が出たとき)) |
+
+揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。入れ替えるときに置き場所の `mise.exe` が動いている
+(`mise install`・`mise exec` と、shims から起こした python などの下で動く `mise x`) と、置き換えられないので何も変えずに止まり、PID とコマンドラインを
+出す。終わらせてから打ち直す。
+
+### shims の置き場
+
+mise は道具を入れると、shims の置き場 (`%LOCALAPPDATA%\mise\shims`) に `<道具>.exe` (`mise-shim.exe` の写し。mise の `windows_shim_mode` の
+既定の `exe`) を作る。shim は PATH の `mise` に `mise x -- <道具>` を打たせ、今のディレクトリの `mise.toml` が決めた版の道具を起こす。runner の手順
+`mise-shims-path` が、この置き場をユーザーの PATH の頭 (最初の要素) に置く。
+
+- `mise activate` は PowerShell の `$PROFILE` に足さない。activate の hook は対話のシェルの prompt で動くので、Claude Code の Bash tool
+  (Git Bash) のような対話でないシェルには効かない。PATH の shims なら、PowerShell・Git Bash・cmd・ほかのプログラムのどれからでも同じに引け、
+  prompt のたびに `mise hook-env` を起こさずに済む。`mise.toml` の `[env]` は、shims と `mise exec` から起こした道具に効く。対話の PowerShell の
+  端末そのものに入れたいときは、その端末で `mise activate pwsh | Out-String | Invoke-Expression` を打つ
+- 頭に置くのは、ユーザーの PATH にある WindowsApps (`%LOCALAPPDATA%\Microsoft\WindowsApps`) の `python.exe`・`python3.exe` (Microsoft Store の
+  入口。Python が入っていないと Store を開くか「Python was not found」を出す) より前でないと、mise の python が引けないため (末尾に置くと、
+  `mise.toml` のあるディレクトリでも Store の入口が引かれる)
+- `mise.toml` に版の無いディレクトリでは、shim は PATH の後ろの同じ名前のコマンドを起こす (後ろにも無ければ `No version is set for shim` で
+  止まる)。頭に置いても、mise で入れていないほかの道具は隠さない。PC 全体の PATH (`C:\Program Files\nodejs` など) はユーザーの PATH より前に
+  引かれるので、そこにある同じ名前のコマンドは shims より先に引かれる (そのときは `mise exec -- <道具>` で打つ)
+- 置き場は mise と同じ決め方: 環境変数 `MISE_DATA_DIR`、無ければ `XDG_DATA_HOME` の下の `mise`、無ければ `%LOCALAPPDATA%\mise` の下の `shims`
+- PATH は新しく開く端末から効く。開いている端末と、動いている herdr-app・Claude Code には効かないので、足した後は開き直す (herdr-app の中の
+  端末なら herdr-app を上げ直してから)
+
+### mise の設定
+
+`mise/dotfiles-settings.toml` を `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` に配る (manifest。手順 `files`)。mise は
+`%USERPROFILE%\.config\mise\` (Windows でも `XDG_CONFIG_HOME` の既定の `~/.config`) の `config.toml` と `conf.d\*.toml` を読み、`conf.d` は
+`config.toml` より弱い。
+
+| 設定 | 値 | わけ |
+| --- | --- | --- |
+| `minimum_release_age` | `9d` | 出てから 9 日たっていない版を入れない (`mise.toml` の `python = "3.12"` や `uv = "latest"` の解決にも効く)。Linux の既定 (`dotfiles.mise.minimumReleaseAge`) と同じ |
+| `lockfile` | `true` | `mise.toml` の隣の `mise.lock` を読み書きする (`mise install` が書く。ほかの OS の成果物も落として checksum を確かめる)。Linux と同じ |
+| `fetch_remote_versions_timeout` | `14d` | 版の一覧を引く問い合わせの時間切れ。Linux と同じ |
+| `disable_update_warning` | `true` | Windows の mise は dotfiles が版を固定して揃えるので、mise 自身の新しい版の知らせを出さない (Windows だけ) |
+
+- Linux と同じ 3 つの値は、runner の試験 (`real_repo_mise_settings_match_linux`) が `nix/scripts/bootstrap-mise.sh` と `nix/home/options.nix` と
+  突き合わせる。Linux の値を変えたら、このファイルも同じ PR で変える
+- このマシンだけ値を変えるなら `mise settings set <名前> <値>` で `config.toml` に書く (そちらが勝ち、`mise settings unset <名前>` でこのファイルの
+  値に戻る)。このファイルを書き換えると、次の `dotfiles apply` が衝突として知らせる
+- Linux の期間を区切った猶予の上書き (`dotfiles.mise.releaseAgeOverrides`) は、Windows には無い
+
+### mise.toml で Python の道具を動かす
+
+repo やディレクトリに `mise.toml` を置き、版を決める:
+
+```toml
+[tools]
+python = "3.12"
+uv = "latest"
+```
+
+```powershell
+mise install         # mise.toml の版を入れる (shims もここで作り、mise.lock を書く)
+mise exec -- python -V   # mise.toml の版で打つ (shims を通さない)
+python -V            # shims (ユーザーの PATH の頭) から同じ版が引ける。Git Bash からも同じ
+uv venv              # uv も mise.toml の版。uv は mise の python を見つけて .venv を作る
+```
+
+- `"latest"` や `"3.12"` は、`minimum_release_age` を過ぎた版の中の最新になる
+- 道具の置き場は `%LOCALAPPDATA%\mise\installs\<道具>\<版>` (python は python-build-standalone の build)
+- 全体で使う道具 (`mise use -g`) は dotfiles では決めない (Linux の setup が mise で入れる go・node・claude などは、Windows では入れないか、
+  winget・bootstrap が入れる)
+
+### mise の新しい版が出たとき
+
+固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の mise` の job が落ちて知らせる。出た日は
+winget-pkgs に載った日 (GitHub (`jdx/mise`) の release には winget に載らない版 (2026.11.16 など) と、数日遅れて載る版があるので、GitHub とは
+比べない)。固定した版より新しい版の知らせ (runner の `pin-updates`) にも出る。猶予・落ちる場合・見送りの一覧は
+[winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+
+上げるとき:
+
+1. release notes で、Windows の shims (`mise-shim.exe`・`windows_shim_mode`)・`mise.lock` の形・[mise の設定](#mise-の設定)の名前に触る変更が
+   無いかを見る。winget の manifest の zip の中の形 (`mise\bin\mise.exe`・`mise-shim.exe`) と依存も見る (`winget show --id jdx.mise --version <版>`)。
+   依存に VCRedist のほかのものが足されたら、入れずに済むかを確かめる
+2. `mise/Install-Mise.ps1` の `-Version` の既定値と、上の道具の表の版を新しい版にし、`Install-Mise.Tests.ps1` を流して PR を出す
+   (`winget-versions` が、書いた版が winget にあるかを確かめる)
+3. merge したら、Windows で `dotfiles --self-update apply` (clone を進めてから流す。`--steps mise` で絞れる) を流す (runner が揃える)。mise が
+   動いていて止まったら、終わらせてから `Install-Mise`
+4. `Install-Mise -Check` が「揃っている」になり、`mise --version` が新しい版を出すことを確かめる。shims は、次の `mise install`・`mise reshim` で
+   新しい版の `mise-shim.exe` から作り直される (前の shims もそのまま動く)
+
+見送るとき: `mise/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、runner が下げる。
+
+### Install-Mise.ps1 を書くときの注意
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
+- 入口は道具の表 (`Get-MiseTool`) だけを持ち、流れは共通の枠 ([WingetPortable.ps1 を書くときの注意](#wingetportableps1-を書くときの注意))
+- 表の値 (版の拾い方・exe の置き場所・依存を入れない引数) と、表を渡した流れは `mise/Install-Mise.Tests.ps1` で確かめる (Linux の pwsh):
+
+  ```sh
+  nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/mise/Install-Mise.Tests.ps1
+  ```
+
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`mise (winget の jdx.mise`) と、締めの行の文言 (`→ Install-Mise で入れる`・
+  `→ Install-Mise で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が mise を入れない`) で分かれる。字は共通の枠が組む。変えるときは
+  向こうも直す (runner の試験が入口と枠の字を突き合わせる)
 - winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
 ## Tailscale
