@@ -26,6 +26,7 @@
 
 use super::claude_files::replace_file;
 use super::linker::{Linker, Source, Tally};
+use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{find_powershell, run_streaming};
 use super::{Gate, Mode, Outcome, Step, StepInfo, tool_skill, user_path};
 use crate::accounts::{self, Registry};
@@ -55,6 +56,8 @@ pub const RECORD_FILE: &str = "claude-accounts.deployed.json";
 pub const BIN_DIR_REL: &str = "dotfiles/bin";
 /// PATH に足したときに添える文
 const NEW_TERMINAL: &str = "PATH は新しい端末から効く。herdr-app とその中の端末・動いている Claude Code には効かないので、herdr-app を上げ直すか、新しい PowerShell で claude-<名前>・claude-account を打つ";
+/// 手順の名前
+const STEP_ID: &str = "claude-accounts";
 /// 昇格を断られた・出せなかったときの終了コード (ERROR_CANCELLED)
 pub const ELEVATE_DECLINED: i32 = 1223;
 /// 昇格した cmd で mklink を打つ PowerShell (cmd の引数は env で渡す。cmd は System32 のもの: 同じユーザーが差し替えられる %ComSpec% を、
@@ -176,7 +179,7 @@ pub struct ClaudeAccounts;
 impl Step for ClaudeAccounts {
     fn info(&self) -> StepInfo {
         StepInfo {
-            id: "claude-accounts",
+            id: STEP_ID,
             // ~/.claude の側を作る手順 (claude-files・claude-skills (50) と hc-skill・herdr-app-skill (98)) の後。初回の apply で全部写せるように
             order: 99,
             title: "claude-<名前> (既定の personal・work と claude-account add で足したもの) の ~/.claude-<名前> を用意し、claude-<名前>.exe と claude-account.exe を置いてユーザーの PATH に足す (settings.json と CLAUDE.md の symlink は、足りないときだけ UAC の確認が 1 回出る)",
@@ -364,7 +367,7 @@ fn account(
         select: Some(mirrorable),
         origin: "~/.claude",
         absorb: "~/.claude",
-        step: "claude-accounts",
+        step: STEP_ID,
     };
     let mut w = Linker::new(src, dir, mode, records);
     w.run(ctx);
@@ -537,41 +540,78 @@ fn link_files(ctx: &mut Ctx, todo: &[&LinkJob], notes: &mut Vec<String>) -> &'st
         }
         Err(direct) => {
             ctx.say(format!("直には張れない: {direct}"));
-            if let Err(e) = elevate(ctx, todo) {
-                ctx.say(format!("!! {e}"));
-                notes.push(e);
+            match elevate(ctx, todo) {
+                Ok(()) => {}
+                Err(Elevate::Failed(e)) => {
+                    ctx.say(format!("!! {e}"));
+                    notes.push(e);
+                }
+                Err(Elevate::Refused(why)) => {
+                    let e =
+                        format!("張らなかった ({why}。打たなかったので UAC の確認も出していない)");
+                    ctx.say(format!("!! {e}"));
+                    notes.push(e);
+                    notes.push(prompt_notice::retry_note(STEP_ID, "張れ"));
+                }
             }
             "UAC で"
         }
     }
 }
 
-/// 張るものを全部、1 回の昇格 (UAC の確認) で張る。
-fn elevate(ctx: &mut Ctx, jobs: &[&LinkJob]) -> Result<(), String> {
+/// 昇格で張れなかったわけ
+enum Elevate {
+    /// 打った・打てなかった
+    Failed(String),
+    /// 人の操作の前の知らせ (ask-reason の窓) で打たなかった。わけ
+    Refused(String),
+}
+
+/// 張るものを全部、1 回の昇格 (UAC の確認) で張る。打つ前に理由の窓を出し、「続ける」を待つ (prompt_notice)。
+fn elevate(ctx: &mut Ctx, jobs: &[&LinkJob]) -> Result<(), Elevate> {
     let Some(shell) = find_powershell(ctx) else {
-        return Err("PowerShell が見つからない (pwsh・powershell) ので昇格できない".to_string());
+        return Err(Elevate::Failed(
+            "PowerShell が見つからない (pwsh・powershell) ので昇格できない".to_string(),
+        ));
     };
     let pairs: Vec<(PathBuf, PathBuf)> = jobs
         .iter()
         .map(|j| (j.link.clone(), j.target.clone()))
         .collect();
-    let spec = elevation_command(&shell, &pairs)?;
+    let spec = elevation_command(&shell, &pairs).map_err(Elevate::Failed)?;
     ctx.say(format!(
         "UAC の確認を 1 回出す (settings.json と CLAUDE.md の symlink を {} 個張る)。Windows のデスクトップに確認が出たら「はい」を押す",
         pairs.len()
     ));
+    let ask = Ask {
+        step: STEP_ID,
+        what: format!(
+            "Claude Code のアカウントの settings.json と CLAUDE.md の symlink を {} 個、管理者の権限の mklink で張る",
+            pairs.len()
+        ),
+        command: format!(
+            "cmd.exe {}",
+            spec.env_value("DOTFILES_ELEVATE_ARGS").unwrap_or_default()
+        ),
+        prompt: Prompt::Uac,
+    };
+    let shown = match prompt_notice::before(ctx, &ask) {
+        Decision::Go(shown) => shown,
+        Decision::Stop(why) => return Err(Elevate::Refused(why)),
+    };
     let r = run_streaming(ctx, &spec);
+    shown.close(ctx);
     match r.code() {
         Some(0) => Ok(()),
-        Some(ELEVATE_DECLINED) => Err(format!(
+        Some(ELEVATE_DECLINED) => Err(Elevate::Failed(format!(
             "UAC の確認を断った・出せなかった (SSH の会話など): {}",
             r.output.join(" / ")
-        )),
-        _ => Err(format!(
+        ))),
+        _ => Err(Elevate::Failed(format!(
             "昇格した mklink が落ちた ({:?}): {}",
             r.exit,
             r.output.join(" / ")
-        )),
+        ))),
     }
 }
 
@@ -1186,6 +1226,96 @@ mod tests {
         let (o, _) = e.run(Mode::Apply { force: false }, &sys);
         assert_eq!(row(&o, LINKS).kind, Kind::Ok);
         assert_eq!((elevated(&sys), mklinks(&sys)), (0, 0));
+    }
+
+    /// 昇格の前に ask-reason の窓を出す (prompt_notice)。「続ける」なら昇格して窓を閉じ、「やめる」・答えが無いなら昇格せずに symlink の行を ⚠
+    /// にして打ち直し方を添える。窓を開けない・ask-reason.exe が無いなら今までどおり昇格する
+    #[test]
+    fn asks_through_ask_reason_before_elevating() {
+        use super::super::prompt_notice::test_support::{
+            CASES, HOST, answer, calls, is_ask_reason, put_exe, refused_why,
+        };
+        use crate::process::Sys;
+        for &(fake, runs) in CASES {
+            let e = Env::new();
+            // 張る権限の無い環境でも、昇格を打ったか・窓を出したかは確かめる (張れたかは、張れる環境でだけ見る)
+            let symlinks = file_symlinks_work(&e.t);
+            if fake.is_some() {
+                put_exe(&e.home());
+            }
+            let inner = e.fake(Uac::Accept);
+            let sys = FakeSys::new(move |c| {
+                if is_ask_reason(c) {
+                    answer(c, fake.unwrap())
+                } else {
+                    inner.run(c, &mut |_| {})
+                }
+            })
+            .with_program("pwsh", "pwsh")
+            .with_env("ComSpec", "C:\\Windows\\system32\\cmd.exe")
+            .with_env("LOCALAPPDATA", &e.local().to_string_lossy())
+            .with_exe(&e.exe());
+            let mut out = Vec::new();
+            let o = {
+                let mut ctx = Ctx {
+                    repo: e.t.path().join("g").join("dotfiles"),
+                    roots: Roots::from_home(&e.home()),
+                    state_dir: e.t.path().join("state"),
+                    host: crate::host::parse(
+                        HOST,
+                        Path::new("h.toml"),
+                        Groups::embedded().unwrap(),
+                    )
+                    .unwrap(),
+                    sys: &sys,
+                    out: &mut out,
+                };
+                ClaudeAccounts.run(&mut ctx, Mode::Apply { force: false })
+            };
+            let out = String::from_utf8(out).unwrap();
+            let links = row(&o, LINKS);
+            let asked = calls(&sys.calls.borrow());
+            let shows = if fake.is_some() { vec!["show"] } else { vec![] };
+            if runs {
+                if symlinks {
+                    assert_eq!(links.kind, Kind::Ok, "{fake:?} {o:?}\n{out}");
+                }
+                assert_eq!(elevated(&sys), 1, "{fake:?}");
+                let mut want = shows.clone();
+                if fake == Some(super::super::prompt_notice::test_support::Fake::Continue) {
+                    want.push("close");
+                }
+                assert_eq!(asked, want, "{fake:?}");
+            } else {
+                assert_eq!(links.kind, Kind::Missing, "{fake:?} {o:?}\n{out}");
+                assert_eq!(elevated(&sys), 0, "{fake:?}");
+                assert_eq!(asked, shows, "{fake:?}");
+                let why = refused_why(fake.unwrap());
+                assert!(
+                    links.notes.iter().any(|n| n.contains(why)),
+                    "{fake:?} {links:?}"
+                );
+                assert!(
+                    links
+                        .notes
+                        .contains(&prompt_notice::retry_note(STEP_ID, "張れ")),
+                    "{fake:?} {links:?}"
+                );
+            }
+            // 窓の理由とコマンド (昇格する cmd の mklink)
+            if let Some(show) = sys.calls.borrow().iter().find(|c| is_ask_reason(c)) {
+                let a = show.args_lossy();
+                let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+                assert!(
+                    at("--reason").starts_with("dotfiles apply の手順 claude-accounts: "),
+                    "{a:?}"
+                );
+                assert!(
+                    at("--command").starts_with("cmd.exe /d /c mklink \""),
+                    "{a:?}"
+                );
+            }
+        }
     }
 
     #[test]

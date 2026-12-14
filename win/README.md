@@ -1435,6 +1435,8 @@ claude-work                                # 初回は /login で会社のアカ
   通らないので入れない。振る舞いは Linux と同じ (`nix/README.md` の「[初めての画面を省く](../nix/README.md#初めての画面を省く-hascompletedonboarding)」)
 - Ctrl+C は Claude Code に任せる (launcher は Ctrl+C・Ctrl+Break を受け流すだけで、自分だけが落ちない)。launcher だけを外から止めると
   `claude.exe` は残る (端末を閉じれば両方終わる)
+- 昇格する前に、`windowsAskReason` のホストでは ask-reason の窓を出して「続ける」を待つ (「やめる」・答えが無ければ昇格しない。
+  [UAC の前の窓 (runner)](#uac-の前の窓-runner))
 - UAC の確認を断った・出せない (SSH の会話・非対話) ときは、symlink の行だけを ⚠ にして、ほかは用意する。次の `dotfiles apply` でまた聞く。
   `check` と `apply --dry-run` は昇格しない。別の先を指す symlink は、昇格する前に外してから張り直す (断ると無いままになり、次の apply でまた聞く。
   外せなければ張らずに ⚠)
@@ -5711,7 +5713,8 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 - `ask-reason.exe` と MSI には署名が無い。Smart App Control (SAC) がオンで止められる PC では使えない (zip で置いても同じ exe が止められるので、
   op-reason の `-Method zip` のような逃げ道は持たない)。MSI が止められると `Install-AskReason` はそのわけとログの場所を出し、何も変えずに止まる。
   そのときはホストの値の `windowsAskReason` を外す (hook の手順は、起きない exe を登録しない。[ask-reason の hook](#ask-reason-の-hook))
-- 表示の言語 (`ASK_REASON_LANG`) は dotfiles では決めない (既定は英語。日本語にするならユーザーの環境変数に `ASK_REASON_LANG=ja`)。規則
+- 表示の言語 (`ASK_REASON_LANG`) は dotfiles では決めない (既定は英語。日本語にするならユーザーの環境変数に `ASK_REASON_LANG=ja`。runner が UAC の前に
+  出す窓だけは、決めていなければ日本語にする。[UAC の前の窓 (runner)](#uac-の前の窓-runner))。規則
   (`%LOCALAPPDATA%\ask-reason\rules.json`) は人が書き、dotfiles も ask-reason も書かない。記録 (`%LOCALAPPDATA%\ask-reason\log.jsonl`) にも触らない
 
 | 打つもの | すること |
@@ -5788,6 +5791,29 @@ ask-reason の hook を、ask-reason を入れたホスト (ホストの値の `
 - 確かめる: `dotfiles check --steps ask-reason,claude-hook,codex-hooks,agy-hooks` が揃っていると出る。Claude Code の `/hooks` に ask-reason の行がある。
   Claude Code に「理由を付けずに `gh auth login --help` を打って」と頼むと、hook が理由の付け方を添えて断る。`$env:ASK_REASON = '…'; ` を頭に付けて
   打ち直すと右上に窓が出て (`--help` なのでサインインには進まない)、コマンドが終わると閉じる。`ask-reason log` にその 2 つが残る
+
+### UAC の前の窓 (runner)
+
+`dotfiles apply` が UAC の確認の出る手順を打つ直前に、runner は ask-reason の窓を出して「続ける」を待つ。UAC の確認は画面を暗くしてほかの窓を
+隠すので、どの手順の何のための確認かを、UAC より前に読んで決められるようにする。hook と違い、エージェントでなく runner が出す窓で、人が自分で
+`dotfiles apply` を打ったときも出る。
+
+- 出すのは apply で実際に打つときだけ (`-Check` で入れる・揃えると決まった後)。check・`--dry-run` では出さない。出す所は 3 つ:
+  - UAC の出る ps1 の手順 ([runner の手順](#runner-の手順) の表で「UAC の確認が出る」と書いた手順。machine スコープの winget のアプリ・`chrome`・
+    `claude-desktop`・`openssh`・`sshd`・`tailscale`・`google-ime-install`・`privacy-machine` など) が ps1 を打つ前
+  - `claude-accounts` が、settings.json・CLAUDE.md の symlink を昇格した cmd の `mklink` で張る前 (直に張れたときは昇格しないので出さない。
+    `claude-account add` はホストの値を読まないので出さない)
+- 窓の中身: 理由は「dotfiles apply の手順 <id>: <手順の題> (入れる|揃える)」(`claude-accounts` は張る symlink の数)、求めるものは UAC
+  (`--kind uac`)、コマンドは打つ ps1 と引数 (`claude-accounts` は `cmd.exe /d /c mklink …`)、場所は dotfiles の clone。呼び手 (person か、Claude
+  Code などのエージェント) は ask-reason が親のプロセスから決める。言語は、`ASK_REASON_LANG` を決めていなければ日本語 (`ja`) にする
+- 「続ける」なら打ち、打ち終えたら窓を閉じる (`ask-reason close`)。端末の「UAC の確認が出ます」の行もこれまでどおり出す
+- 「やめる」か、120 秒答えが無ければ、その手順は打たない (UAC も出ない)。締めの表にその手順の ⚠ の行 (入れる手順は「入れていない」、揃える
+  手順は「揃えていない」。`claude-accounts` は symlink の行) と、打ち直し方 (`dotfiles apply --steps <id>`) を出し、次の手順へ進む
+- 次のときは窓を出さずに、今までどおり端末の行だけで打つ: ホストの値の `windowsAskReason` が off・置き場所に `ask-reason.exe` が無い・窓を開け
+  ない (`no-window`。SSH の会話など)・`ask-reason.exe` を起こせない (Smart App Control に止められたなど。`!!` の行で知らせる)
+- 出さない所: `Install-*.ps1` を PowerShell で手で打ったとき・bootstrap (ask-reason を入れる前に動く)・runner の手順 `bootstrap` の `-Upgrade`
+  ([古い Git と gh を上げる (-Upgrade)](#古い-git-と-gh-を上げる--upgrade))
+- 口は runner の `win/runner/src/steps/prompt_notice.rs` (人の操作の前の知らせ。今の実装は ask-reason の窓だけ)
 
 ### ask-reason の新しい版を出したとき
 

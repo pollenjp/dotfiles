@@ -20,6 +20,7 @@
 //! - ps1 の締めの行の文言 (「→ <command> で入れる」「→ <command> で揃える」「→ ※ の手順で直す」) と見出しを変えるときは、ここも直す
 //!   (試験が ps1 の字と突き合わせる)
 
+use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, ps_quote, run_streaming};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
@@ -767,19 +768,34 @@ impl EnsureStep {
         } else {
             ctx.say(format!("{} ({wait})。", s.sync_notice));
         }
-        if s.uac {
+        let full_args = self.args(&ctx.host, args);
+        let did = if installing { "入れ" } else { "揃え" };
+        let shown = if s.uac {
             ctx.say(
                 "Windows のデスクトップに UAC の確認が出ることがあります。出たら「はい」を押してください。",
             );
-        }
-        let spec = powershell_command(
-            shell,
-            script,
-            &self.args(&ctx.host, args),
-            Duration::from_secs(s.apply_secs),
-        );
+            // UAC の前に理由の窓を出し、「続ける」を待つ (prompt_notice)
+            let ask = Ask {
+                step: s.id,
+                what: format!("{} ({}る)", s.title, did),
+                command: format!("& '{script}'{full_args}"),
+                prompt: Prompt::Uac,
+            };
+            match prompt_notice::before(ctx, &ask) {
+                Decision::Go(shown) => Some(shown),
+                Decision::Stop(why) => {
+                    let kind = if installing { Kind::Missing } else { Kind::Fix };
+                    return vec![prompt_notice::refused(kind, s.id, did, &why)];
+                }
+            }
+        } else {
+            None
+        };
+        let spec = powershell_command(shell, script, &full_args, Duration::from_secs(s.apply_secs));
         let r = run_streaming(ctx, &spec);
-        let did = if installing { "入れ" } else { "揃え" };
+        if let Some(shown) = shown {
+            shown.close(ctx);
+        }
         if r.exit == Exit::TimedOut {
             let mut o = Outcome::new(
                 Kind::Failed,
@@ -961,6 +977,194 @@ mod tests {
         done: &["作り物の設定を揃えました。"],
         fix: &["Set-Fake を打つ"],
     };
+
+    /// UAC の手順は、apply で打つ直前に ask-reason の窓を出す (prompt_notice)。「続ける」なら打って窓を閉じ、「やめる」・答えが無いなら打たずに
+    /// 打ち直し方を添えた行 (入れる手順は Missing、揃える手順は Fix)。ask-reason.exe が無い・窓を開けない・起こせないなら今までどおり打つ。
+    /// UAC の出ない手順・check・dry-run は窓を出さない
+    #[test]
+    fn uac_steps_ask_through_ask_reason_before_running() {
+        use super::super::prompt_notice::test_support::{
+            CASES, Fake, HOST, answer, calls, is_ask_reason, put_exe, refused_why,
+        };
+        let s = spec("everything");
+        assert!(s.uac);
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ Everything が入っていない → Install-WingetApp -Id voidtools.Everything で入れる ⚠️"
+                    .to_string(),
+            ],
+        );
+        let fixable = (
+            1,
+            vec![
+                "作り物の設定 (PC 全体)".to_string(),
+                "⚠️ 違う → Set-Fake で揃える ⚠️".to_string(),
+            ],
+        );
+        // (手順, -Check の答え, 打つ引数, 打たないときの行の種類と「<did>」)
+        type Flow = (
+            &'static EnsureSpec,
+            (i32, Vec<String>),
+            &'static str,
+            Kind,
+            &'static str,
+        );
+        let flows: [Flow; 2] = [
+            (s, missing, "-IfMissing", Kind::Missing, "入れ"),
+            (&SETTING, fixable, "", Kind::Fix, "揃え"),
+        ];
+        for (s, check, act_end, kind, did) in flows {
+            for &(fake, runs) in CASES {
+                for mode in [Mode::Check, DRY, APPLY] {
+                    let t = TempDir::new("ensure-ask");
+                    t.write(s.script, "# ps1\n");
+                    let home = t.path().join("home");
+                    if fake.is_some() {
+                        put_exe(&home);
+                    }
+                    let check = check.clone();
+                    let sys = FakeSys::new(move |c| {
+                        if is_ask_reason(c) {
+                            return answer(c, fake.unwrap());
+                        }
+                        let cmd = c.args_lossy().last().cloned().unwrap_or_default();
+                        let (code, output) = if cmd.contains(" -Check;") {
+                            check.clone()
+                        } else {
+                            (0, vec![])
+                        };
+                        RunResult {
+                            exit: Exit::Code(code),
+                            output,
+                        }
+                    })
+                    .with_program("pwsh", "C:/pwsh/pwsh.exe");
+                    let mut out = Vec::new();
+                    let o = {
+                        let mut ctx = Ctx {
+                            repo: t.path().to_path_buf(),
+                            roots: Roots::from_home(&home),
+                            state_dir: t.path().join("state"),
+                            host: crate::host::parse(
+                                HOST,
+                                Path::new("h.toml"),
+                                Groups::embedded().unwrap(),
+                            )
+                            .unwrap(),
+                            sys: &sys,
+                            out: &mut out,
+                        };
+                        EnsureStep(s).run(&mut ctx, mode)
+                    };
+                    let out = String::from_utf8(out).unwrap();
+                    let specs = sys.calls.borrow();
+                    let asked = calls(&specs);
+                    let ps1: Vec<String> = specs
+                        .iter()
+                        .filter(|c| !is_ask_reason(c))
+                        .map(|c| c.args_lossy().last().cloned().unwrap_or_default())
+                        .collect();
+                    let case = format!("{} {fake:?} {mode:?}", s.id);
+                    if mode != APPLY {
+                        assert!(asked.is_empty(), "{case}");
+                        assert_eq!(ends(&ps1), vec!["-Check"], "{case}");
+                        continue;
+                    }
+                    // 端末の 1 行はいつも出す
+                    assert!(
+                        out.contains("UAC の確認が出ることがあります"),
+                        "{case}: {out}"
+                    );
+                    let shows = if fake.is_some() { vec!["show"] } else { vec![] };
+                    if runs {
+                        assert_eq!(ends(&ps1), vec!["-Check", act_end], "{case}");
+                        let did_line = if kind == Kind::Missing {
+                            "入れた"
+                        } else {
+                            "揃えた"
+                        };
+                        assert_eq!(o[0], Outcome::new(Kind::Ok, did_line), "{case}");
+                        let mut want = shows.clone();
+                        if fake == Some(Fake::Continue) {
+                            want.push("close");
+                        }
+                        assert_eq!(asked, want, "{case}");
+                    } else {
+                        let fake = fake.unwrap();
+                        assert_eq!(ends(&ps1), vec!["-Check"], "{case}");
+                        assert_eq!(
+                            o,
+                            vec![super::super::prompt_notice::refused(
+                                kind,
+                                s.id,
+                                did,
+                                refused_why(fake)
+                            )],
+                            "{case}"
+                        );
+                        assert!(
+                            o[0].notes[0].contains(&format!("dotfiles apply --steps {}", s.id)),
+                            "{case}"
+                        );
+                        assert_eq!(asked, shows, "{case}");
+                    }
+                    // 窓の理由は手順の名前と題
+                    if let Some(show) = specs.iter().find(|c| is_ask_reason(c)) {
+                        let a = show.args_lossy();
+                        let reason = &a[a.iter().position(|x| x == "--reason").unwrap() + 1];
+                        assert_eq!(
+                            reason,
+                            &format!("dotfiles apply の手順 {}: {} ({did}る)", s.id, s.title),
+                            "{case}"
+                        );
+                    }
+                }
+            }
+        }
+        // UAC の出ない手順は窓を出さない
+        let t = TempDir::new("ensure-ask");
+        let s = spec("notion-app");
+        assert!(!s.uac);
+        t.write(s.script, "# ps1\n");
+        let home = t.path().join("home");
+        put_exe(&home);
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ Notion が入っていない → Install-WingetApp -Id Notion.Notion で入れる ⚠️"
+                    .to_string(),
+            ],
+        );
+        let sys = FakeSys::new(move |c| {
+            assert!(!is_ask_reason(c), "窓を出した");
+            let cmd = c.args_lossy().last().cloned().unwrap_or_default();
+            let (code, output) = if cmd.contains(" -Check;") {
+                missing.clone()
+            } else {
+                (0, vec![])
+            };
+            RunResult {
+                exit: Exit::Code(code),
+                output,
+            }
+        })
+        .with_program("pwsh", "C:/pwsh/pwsh.exe");
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().to_path_buf(),
+            roots: Roots::from_home(&home),
+            state_dir: t.path().join("state"),
+            host: crate::host::parse(HOST, Path::new("h.toml"), Groups::embedded().unwrap())
+                .unwrap(),
+            sys: &sys,
+            out: &mut out,
+        };
+        let o = EnsureStep(s).run(&mut ctx, APPLY);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
+    }
 
     #[test]
     fn ok_runs_only_check() {
