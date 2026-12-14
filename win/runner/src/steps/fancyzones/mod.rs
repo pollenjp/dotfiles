@@ -16,7 +16,8 @@
 //! - ディスプレイと仮想デスクトップは、WSL と同じ PowerShell の本文を Windows PowerShell の `-EncodedCommand` で流して聞く (check と dry-run でも
 //!   聞く。読むだけ)
 //! - check と dry-run は何も書かない (設定・レイアウト・記録・退避)
-//! - 取り込み (`dotfiles import fancyzones <名前>…`。WSL の `--import`): PC のレイアウトを名前で選び、repo の custom-layouts.json へ写す
+//! - 取り込み (`dotfiles import fancyzones <名前>… [--into <dir>]`。WSL の `--import`): PC のレイアウトを名前で選び、repo の custom-layouts.json へ写す。
+//!   書き先は `--into` の checkout (worktree)。無ければ runner の clone。案内は worktree を切って `--into` で取り込み、PR にする手順を出す
 
 mod assign;
 mod layouts;
@@ -219,13 +220,60 @@ fn dry_force_command() -> String {
     "dotfiles apply --dry-run --steps fancyzones --force".to_string()
 }
 
-/// 取り込みのコマンド (名前は PowerShell の一重引用符で囲む)
-fn import_command(names: &[String]) -> String {
-    let quoted: Vec<String> = names
-        .iter()
-        .map(|n| format!("'{}'", super::ps1::ps_quote(n)))
-        .collect();
-    format!("dotfiles import fancyzones {}", quoted.join(" "))
+/// 取り込みを PR にするときに切る worktree (`%USERPROFILE%` からの相対。herdr-app と hc の worktree と同じ置き場)。この置き場・branch・
+/// commit の message は win/README.md の「カスタムレイアウト」の手順にも書く (試験 `readme_pr_steps_match_the_runner` が突き合わせる)
+const PR_WORKTREE_REL: &str = ".herdr/worktrees/dotfiles/fancyzones-layouts";
+/// その worktree の branch
+const PR_BRANCH: &str = "chore/fancyzones-layouts";
+/// 取り込んだ commit の message
+const PR_COMMIT_MESSAGE: &str = "chore: FancyZones のカスタムレイアウトを取り込む";
+
+/// PowerShell の一重引用符で囲んだ字
+fn ps_lit(s: &str) -> String {
+    format!("'{}'", super::ps1::ps_quote(s))
+}
+
+/// 取り込みのコマンド (名前と書き先は PowerShell の一重引用符で囲む)。`into` は `--into` の書き先
+fn import_command(names: &[String], into: Option<&Path>) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| ps_lit(n)).collect();
+    let mut c = format!("dotfiles import fancyzones {}", quoted.join(" "));
+    if let Some(dir) = into {
+        c.push_str(&format!(" --into {}", ps_lit(&dir.display().to_string())));
+    }
+    c
+}
+
+/// 取り込みを PR にする手順のうち、worktree `wt` へ取り込んだ後 (commit・push・PR、merge の後に worktree を片付ける)。各行は 2 字下げのコマンド。
+/// `wt` が runner の clone そのもの (`ctx.repo`) なら、片付ける行は出さない
+fn pr_after_import(ctx: &Ctx, wt: &Path) -> Vec<String> {
+    let w = ps_lit(&wt.display().to_string());
+    let mut v = vec![
+        format!("  git -C {w} diff -- {LAYOUTS_REL}"),
+        format!("  git -C {w} commit -m '{PR_COMMIT_MESSAGE}' -- {LAYOUTS_REL}"),
+        format!("  git -C {w} push -u origin HEAD"),
+        format!("  Push-Location {w}; gh pr create --fill; Pop-Location"),
+    ];
+    if wt != ctx.repo {
+        v.push(format!(
+            "  git -C {} worktree remove {w}   # merge の後に片付ける",
+            ps_lit(&ctx.repo.display().to_string())
+        ));
+    }
+    v
+}
+
+/// 取り込みを PR にする手順の全部 (runner の clone から worktree を切り、`--into` で取り込み、commit・push・PR)。各行は 2 字下げのコマンド
+fn pr_steps(ctx: &Ctx, names: &[String]) -> Vec<String> {
+    let clone = ps_lit(&ctx.repo.display().to_string());
+    let wt = join_segments(&ctx.roots.user_profile, PR_WORKTREE_REL);
+    let w = ps_lit(&wt.display().to_string());
+    let mut v = vec![
+        format!("  git -C {clone} fetch origin"),
+        format!("  git -C {clone} worktree add {w} -b {PR_BRANCH} origin/main"),
+        format!("  {}", import_command(names, Some(&wt))),
+    ];
+    v.extend(pr_after_import(ctx, &wt));
+    v
 }
 
 /// jq の `apply($m)`: `$m` の持つキーだけを書き込む (途中が object でも null でもなければ書けない)
@@ -514,9 +562,36 @@ fn enabled_stage(ctx: &mut Ctx, fz: &mut Fz) {
     ));
 }
 
-/// 取り込み (`dotfiles import fancyzones <名前>…`。WSL の `--import`): PC のレイアウトを名前で選び、repo の custom-layouts.json へ写す。PC のファイル・
-/// settings.json・記録には書かない (次の apply が、PC と repo が同じと見て記録する)。
-pub fn import(ctx: &mut Ctx, names: &[String]) -> Outcome {
+/// 取り込み (`dotfiles import fancyzones <名前>… [--into <dir>]`。WSL の `--import`): PC のレイアウトを名前で選び、repo の custom-layouts.json へ写す。
+/// PC のファイル・settings.json・記録には書かない (次の apply が、PC と repo が同じと見て記録する)。
+///
+/// 書き先は `into` (dotfiles の checkout か worktree) の custom-layouts.json。無ければ runner の clone (`ctx.repo`)。`into` が dotfiles の checkout で
+/// ない (custom-layouts.json が無い・git の checkout でない) ときは何も書かずに止まる。
+pub fn import(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> Outcome {
     let mut fz = Fz::new(ctx, Mode::Apply { force: false });
-    layouts::import_layouts(ctx, &mut fz, names)
+    let repo = match into {
+        None => ctx.repo.clone(),
+        Some(dir) => {
+            let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let layouts = join_segments(&dir, LAYOUTS_REL);
+            if !layouts.is_file() {
+                let lines = vec![
+                    format!(
+                        "--into の {} は dotfiles の checkout ではないか、{LAYOUTS_REL} がありません。何も書いていません。",
+                        dir.display()
+                    ),
+                    "--into には dotfiles の checkout か worktree の一番上のフォルダを渡してください。".to_string(),
+                ];
+                warn(ctx, &lines);
+                return row(
+                    Kind::Failed,
+                    format!("--into の先に {LAYOUTS_REL} が無いので取り込まない"),
+                    &lines[..1],
+                );
+            }
+            fz.layouts = layouts;
+            dir
+        }
+    };
+    layouts::import_layouts(ctx, &mut fz, names, &repo, into.is_some())
 }

@@ -28,9 +28,11 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles import international [--host-file <path>]      Windows の日付と時刻の形式の、衝突した値を
                                                           win/international/managed.json へ取り込む (Windows には書かない。commit は
                                                           自分で)
-  dotfiles import fancyzones <名前>… [--host-file <path>] PC の FancyZones のカスタムレイアウトを名前で選び、
-                                                          win/powertoys/fancyzones/custom-layouts.json へ写す (同上。- で始まる
-                                                          名前は -- の後ろに書く)
+  dotfiles import fancyzones <名前>… [--into <dir>] [--host-file <path>]
+                                                          PC の FancyZones のカスタムレイアウトを名前で選び、--into の checkout の
+                                                          win/powertoys/fancyzones/custom-layouts.json へ写す (FancyZones のファイル
+                                                          には書かない。worktree を切って取り込み、PR にする。- で始まる名前は
+                                                          -- の後ろに書く)
   dotfiles import google-ime [--host-file <path>]         Google 日本語入力の設定と辞書を、win/google-japanese-input/ と
                                                           dotfiles-private の google-japanese-input/dictionaries/ のテキストへ
                                                           取り込む (Google 日本語入力のファイルには書かない。commit は自分で。
@@ -81,6 +83,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
+  --into <dir>      import fancyzones の書き先の dotfiles の checkout か worktree (既定は runner の clone (--repo)。runner の clone (main の
+                    checkout) に書くと commit していない変更が残るので、worktree を切って渡す。win/README.md の「カスタムレイアウト」)
   --repo <path>     dotfiles の clone (既定は、Release の exe なら %USERPROFILE%\\ghq\\github.com\\pollenjp\\dotfiles、手元の build なら
                     build した clone。PowerShell の dotfiles 関数はいつも渡す)
 
@@ -122,6 +126,8 @@ pub struct Args {
     pub target: Option<String>,
     /// import の手順に渡す名前 (fancyzones のレイアウトの名前)
     pub names: Vec<String>,
+    /// import fancyzones の書き先 (dotfiles の checkout か worktree。無ければ runner の clone)
+    pub into: Option<PathBuf>,
 }
 
 impl Args {
@@ -138,6 +144,7 @@ impl Args {
             repo: None,
             target: None,
             names: Vec::new(),
+            into: None,
         }
     }
 }
@@ -258,6 +265,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 a.windows_home = Some(PathBuf::from(value(name)?));
             }
             "--repo" => a.repo = Some(PathBuf::from(value(name)?)),
+            // --repo (runner が読む clone。PowerShell の dotfiles 関数がいつも差し込む) とは別の、取り込みの書き先
+            "--into" => {
+                allowed(&[Command::Import])?;
+                a.into = Some(PathBuf::from(value(name)?));
+            }
             // import の手順の id と、その後ろの名前 (- で始まらない引数)
             other if command == Command::Import && !other.starts_with('-') => {
                 if a.target.is_none() {
@@ -290,6 +302,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 return Err(format!(
                     "import {t} は名前を取りません: {}",
                     a.names.join(" ")
+                ));
+            }
+            Some(t @ ("terminal" | "international" | "google-ime")) if a.into.is_some() => {
+                return Err(format!(
+                    "--into は import fancyzones にだけ付けられます (import {t} は runner の clone に書く)"
                 ));
             }
             Some("fancyzones") if a.names.is_empty() => {
@@ -769,7 +786,7 @@ fn steps_command(
                 "==> dotfiles import {target} (Windows 側の値を repo のファイルへ取り込む。PC の設定のファイルには書かない)"
             ));
             runner::describe_host(&mut ctx);
-            let rows = runner::import(&mut ctx, target, &a.names);
+            let rows = runner::import(&mut ctx, target, &a.names, a.into.as_deref());
             Ok(runner::finish(&mut ctx, "import", &rows))
         }
         Command::Check => {
@@ -850,6 +867,24 @@ mod tests {
         let d = p(&["import", "--", "fancyzones", "-x"]).unwrap();
         assert_eq!(d.target.as_deref(), Some("fancyzones"));
         assert_eq!(d.names, vec!["-x".to_string()]);
+        // --into は書き先 (runner の clone の --repo とは別。launcher が差し込む --repo と並べても混ざらない)
+        let t = p(&[
+            "import",
+            "--repo",
+            "C:/clone",
+            "fancyzones",
+            "wide",
+            "--into",
+            "C:/wt",
+        ])
+        .unwrap();
+        assert_eq!(t.names, vec!["wide".to_string()]);
+        assert_eq!(t.into, Some(PathBuf::from("C:/wt")));
+        assert_eq!(t.repo, Some(PathBuf::from("C:/clone")));
+        let t = p(&["import", "fancyzones", "--into=C:/wt", "wide"]).unwrap();
+        assert_eq!(t.into, Some(PathBuf::from("C:/wt")));
+        assert_eq!(t.names, vec!["wide".to_string()]);
+        assert_eq!(p(&["import", "fancyzones", "wide"]).unwrap().into, None);
         assert_eq!(p(&["--help"]).unwrap().command, Command::Help);
         assert_eq!(p(&["check", "-h"]).unwrap().command, Command::Help);
     }
@@ -906,6 +941,11 @@ mod tests {
             &["list", "--show-words"][..],
             &["check", "--show-words=yes"][..],
             &["import", "fancyzones"][..],
+            &["import", "fancyzones", "--into"][..],
+            &["import", "fancyzones", "--into", "C:/wt"][..],
+            &["import", "terminal", "--into", "C:/wt"][..],
+            &["check", "--into", "C:/wt"][..],
+            &["apply", "--into", "C:/wt"][..],
             &["import", "terminal", "--force"][..],
             &["import", "terminal", "--steps", "terminal"][..],
             &["check", "terminal"][..],

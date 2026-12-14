@@ -495,7 +495,7 @@ dotfiles apply --dry-run               # apply がすることを出す (何も�
 dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1)
 dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わっていた) も上書きする
 dotfiles import terminal               # Windows Terminal の衝突したキーの値を managed.json へ取り込む
-dotfiles import fancyzones '4k-43inch' # PC の FancyZones のレイアウトを名前で選び、repo へ写す (名前は繰り返せる)
+dotfiles import fancyzones 'wide-3col' --into $wt  # PC の FancyZones のレイアウトを名前で選び、worktree $wt へ写す (名前は繰り返せる。PR の手順は「FancyZones」)
 dotfiles import international          # 日付と時刻の形式の衝突した値を managed.json へ取り込む
 dotfiles import google-ime             # Google 日本語入力の設定と辞書をテキストへ取り込む
 dotfiles check --steps google-ime --show-words  # Google 日本語入力の辞書の衝突で語の diff も出す (自分の端末で打つ)
@@ -521,6 +521,9 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 - `dotfiles import <id>` (`terminal`・`fancyzones`・`international`・`google-ime`) は、Windows 側の値を repo のファイルへ写し、PC の設定の
   ファイル (settings.json など) やレジストリには書かない (terminal・international・google-ime は runner の記録を取り込んだ値にする)。repo のファイルに commit して
   いない変更があると止まる。`-` で始まるレイアウトの名前は `--` の後ろに書く
+- `fancyzones` だけは `--into <dir>` で書き先の dotfiles の checkout か worktree を選べる (既定は runner の clone)。runner の clone (main の checkout) に
+  書くと、commit していない変更が残って `dotfiles --self-update` の pull などの邪魔になるので、worktree を切って取り込み、PR にする
+  ([カスタムレイアウト](#カスタムレイアウト)の手順)。`--into` の先に `win/powertoys/fancyzones/custom-layouts.json` が無い・git の checkout でないときは、何も書かずに止まる
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
 
@@ -959,7 +962,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
 | 91 | `ssh-config` | dotfiles-private の `ssh/*.ssh_config` を `%USERPROFILE%\.ssh\config.d\` へ写し、`config` (Include の 1 行) を置く ([ssh の設定](#ssh-の設定)と同じ判定。正本から消えたファイルは消す。`--force` は元を `<名前>.dotfiles-bak-<日時>` に退避して上書き・削除)。apply は書いた後に `ssh -v -G` で読むファイルも確かめる (check は、apply で書く・消すものが無いときだけ)。dotfiles-private の clone の `core.autocrlf` が true なら ⚠ (files と同じ)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-ssh-config.deployed.json`。SSH の中継の switch (`opReasonSshRelay`) が on なら、中継が答えるのを見てから `config.d\00-op-reason-ssh-relay.ssh_config` (中継を指す `IdentityAgent`) も置く ([SSH の中継](#ssh-の中継)) | `pjpPrivateRepos` | 有る |
 | 91 | `ssh-known-hosts` | clone の `openssh/github-known-hosts` (GitHub が公開しているホスト鍵。`github.com` と、443 番でつなぐときの `[ssh.github.com]:443` など) のうち、`%USERPROFILE%\.ssh\known_hosts` の同じ鍵の行が受け持っていないホストの行だけを末尾に足す (ほかの行は変えない)。GitHub が 2023 年に替えた前の RSA の鍵が残っていれば ⚠ で `ssh-keygen -R github.com` を案内する ([github.com の known_hosts](#githubcom-の-known_hosts)) | `pjpPrivateRepos` (`ssh-config` と同じ) | 有る |
-| 92 | `fancyzones` | FancyZones の持つキー・カスタムレイアウト (uuid ごとに足す)・横向きの既定・ディスプレイへのあて方 (解像度の決まり・組の無い仮想デスクトップに組を作る) を書く ([FancyZones](#fancyzones) と同じ判定・PowerToys の形のバイト列。`--force` は直した・消したレイアウトと手であてた組も上書き。取り込みは `dotfiles import fancyzones <名前>…`)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は `…\state\windows-fancyzones\backup\` (10 回分) | いつも | 有る |
+| 92 | `fancyzones` | FancyZones の持つキー・カスタムレイアウト (uuid ごとに足す)・横向きの既定・ディスプレイへのあて方 (解像度の決まり・組の無い仮想デスクトップに組を作る) を書く ([FancyZones](#fancyzones) と同じ判定・PowerToys の形のバイト列。`--force` は直した・消したレイアウトと手であてた組も上書き。取り込みは worktree を切って `dotfiles import fancyzones <名前>… --into <worktree>` で写し、PR にする)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-fancyzones.{applied,assigned}.json`、退避は `…\state\windows-fancyzones\backup\` (10 回分) | いつも | 有る |
 | 94 | `starship-init` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に、starship を起こす 1 行 (`Get-Command starship` で囲む) を、`dotfiles.ps1` を読む行より前に足す (無ければ末尾に。新しい PC では、続く `powershell-profile` がその後ろに足す)。starship の init の行 (手で書いた行も) があれば何もせず、`dotfiles.ps1` を読む行より後ろにあれば前へ移すよう知らせる。足した後で消した 1 行は足し直さない (`--force` で足す)。差し込むときは前の中身を `%LOCALAPPDATA%\dotfiles\state\starship-init\backup\` へ写す。記録は `%LOCALAPPDATA%\dotfiles\state\starship-init.added.json` ([starship](#starship)) | いつも | 有る |
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
 | 95 | `powershell-profile` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に `dotfiles.ps1` を読む 1 行を足す。読む行があれば何もせず、足した後で消した 1 行は足し直さない (`--force` で足す)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-powershell-profile.json` ([PowerShell](#powershell)) | いつも | 有る |
@@ -4252,7 +4255,7 @@ runner の手順 `powertoys` (order 91。`dotfiles apply --steps powertoys`。`-
 | `dotfiles apply --steps fancyzones` | 持つキーの値が違えば書き、PC に無いレイアウトを足し、横向きの既定をそろえ、埋める組にレイアウトをあて、組の無い仮想デスクトップに組を作る (`dotfiles apply` でも毎回流れる) |
 | `dotfiles apply --steps fancyzones --dry-run` | 判定だけ見る |
 | `dotfiles apply --steps fancyzones --force` | PC のエディターで直した・消したレイアウトも repo の中身にし、手であてたカスタムレイアウト・blank の組も決まりのレイアウトにする (書き換える前のファイルは退避する。先に `--dry-run --force` で見られる) |
-| `dotfiles import fancyzones <名前>…` | PC のレイアウトを名前で選び、repo の `custom-layouts.json` へ写す (繰り返せる。commit は自分で) |
+| `dotfiles import fancyzones <名前>… --into <worktree>` | PC のレイアウトを名前で選び、worktree の `custom-layouts.json` へ写す (繰り返せる。`--into` を省くと runner の clone に書く)。worktree を切って取り込み、PR にする ([カスタムレイアウト](#カスタムレイアウト)) |
 
 `managed.json`・`custom-layouts.json`・`layout-rules.json` の誤りは、runner が書く前に止めて ⚠ で知らせる (CI では `win-runner` の試験が repo の
 ファイルを確かめる)。ディスプレイと
@@ -4288,9 +4291,17 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
 - 知らせたものは ⚠ の行にする。手順は止めない。違い (diff) は、その場の出力にだけ出す。解き方:
 
   ```powershell
-  # PC の中身を残す: repo へ取り込んで commit する (名前は PC のエディターに出る名前。⚠ の文にそのまま打てる形で出る)
-  dotfiles import fancyzones '4k-43inch'
-  git -C $HOME\ghq\github.com\pollenjp\dotfiles add win/powertoys/fancyzones/custom-layouts.json   # commit して PR に
+  # PC の中身を残す: worktree を切って取り込み、PR にする (名前は PC のエディターに出る名前。⚠ の文に、この手順がそのまま打てる形で出る)
+  $clone = "$HOME\ghq\github.com\pollenjp\dotfiles"
+  $wt = "$HOME\.herdr\worktrees\dotfiles\fancyzones-layouts"
+  git -C $clone fetch origin
+  git -C $clone worktree add $wt -b chore/fancyzones-layouts origin/main
+  dotfiles import fancyzones 'wide-3col' --into $wt
+  git -C $wt diff -- win/powertoys/fancyzones/custom-layouts.json
+  git -C $wt commit -m 'chore: FancyZones のカスタムレイアウトを取り込む' -- win/powertoys/fancyzones/custom-layouts.json
+  git -C $wt push -u origin HEAD
+  Push-Location $wt; gh pr create --fill; Pop-Location
+  git -C $clone worktree remove $wt   # merge の後に片付ける (branch も消すなら git -C $clone branch -d chore/fancyzones-layouts)
 
   # repo の中身にする (直したものは戻し、消したものは足し直す。書き換える前のファイルは退避する)。
   # --force は、手でディスプレイにあてたカスタムレイアウト・blank の組も決まりのレイアウトで上書きするので、先に --dry-run --force で見る
@@ -4298,9 +4309,14 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
   dotfiles apply --steps fancyzones --force
   ```
 
-- PC で作ったレイアウトをほかの PC にも配るときも、`dotfiles import fancyzones` で取り込んで commit する。repo の同じ uuid は同じ位置で置き換え、無ければ
+- PC で作ったレイアウトをほかの PC にも配るときも、上の手順で worktree に取り込んで PR にする。repo の同じ uuid は同じ位置で置き換え、無ければ
   末尾に足す。PC に同じ名前が 2 つあるとき・repo に同じ名前の別のレイアウトがあるときは、エディターで名前を変えてから取り込む。
   `custom-layouts.json` に commit していない変更があると、何も書かずに止まる。PC のファイルと記録には書かない (次の apply が、同じ中身と見て記録する)
+- **runner の clone (main の checkout) には取り込まない。** `--into` を省くと runner の clone に書き、commit していない変更が clone に残って、
+  `dotfiles --self-update` の pull などの邪魔になる。省いて書いたときは、runner が clone の変更を戻す行 (`git -C $clone restore -- …`) と上の手順を出す
+- 取り込んだ PR には、ほかの PC の反映 (`dotfiles --self-update apply`) が要るので、`CHANGELOG.md` の `## Unreleased` にも 1 項足す
+- `chore/fancyzones-layouts` の branch か worktree が前の取り込みで残っていると `worktree add` が止まる。merge 済みなら上の片付けの行で消し、
+  まだなら別の名前で切る
 - 中身は JSON として読んだ値で比べる (キーの順・字下げ・改行・エスケープの違いは同じとみなす)。エディターは閉じるたびに 5 つのファイルを
   書き直すが、中身が同じなら、開いて閉じただけでは知らせない
 - **エディターを開いたまま流さない。** エディターは閉じるときに、開いたときの中身で書き直すので、足したレイアウトが消える (次の回に
