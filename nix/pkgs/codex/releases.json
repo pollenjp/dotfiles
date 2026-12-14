@@ -1,0 +1,11 @@
+{
+  "comment": "dotfiles が固定した Codex CLI (openai/codex) の版と、その GitHub の release (tag rust-v<版>) の codex-package-<target>.tar.gz の sha256 (release の codex-package_SHA256SUMS と、GitHub が asset に付ける digest と同じ値)。Windows と Linux・macOS で同じ版を入れるための 1 か所 (Windows へは win/manifest.toml が codex-releases.json として配る)。上げ方は win/README.md の「Codex CLI の新しい版が出たとき」",
+  "version": "0.177.3",
+  "sha256": {
+    "aarch64-apple-darwin": "5cd7fc4752b7f9043fcbbf006ebe3bc733c7171ee5cdbf116fd43df1949b9736",
+    "aarch64-pc-windows-msvc": "1c18df80213e31280a230e0e99025e48bc4036d7c26d1a25043cb8626855ba9c",
+    "aarch64-unknown-linux-musl": "a2cc80cb84f729216d0c52304acb358cde6f0899b15306bbc81e995ecee55002",
+    "x86_64-pc-windows-msvc": "e3998128143b607e284d83064d700ed927c6993615d0124207054b93928a64db",
+    "x86_64-unknown-linux-musl": "385ad23ba6e5c83fecd3dba8e01f03b1aa3f86d183e0828a0e7af8699f0db850"
+  }
+}

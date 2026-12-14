@@ -548,8 +548,8 @@ let
       env = [ "wsl" ];
     })
     (tool "ntn" "ntn (Notion の CLI)" [ "ntn" "enable" ] { })
-    # OpenAI のコーディング エージェントの CLI。Linux は nixpkgs の codex、Windows は winget の OpenAI.Codex (Windows の runner の手順 codex
-    # が読む)
+    # OpenAI のコーディング エージェントの CLI。Linux・macOS は nix/pkgs/codex、Windows は Windows の runner の手順 codex
+    # (win/codex/Install-Codex.ps1) が、同じ GitHub の release の package を同じ版 (nix/pkgs/codex/releases.json) で入れる
     (tool "codex" "Codex CLI (OpenAI)" [ "codex" "enable" ] { })
     # Google の Antigravity (agy) CLI と ~/.gemini/ の設定一式。Linux は mise (aqua:google-antigravity/antigravity-cli) と
     # home/modules/agy.nix + bootstrap-agy-*、Windows は winget (Google.AntigravityCLI) と Windows の runner の手順 agy* だけが読む switch

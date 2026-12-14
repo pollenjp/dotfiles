@@ -1,34 +1,36 @@
-﻿# win/codex/Install-Codex.ps1 (Codex CLI の表と、codex と打てる形・同梱の rg・化けた codex-path の行・古い winget を見る custom の関数) のテスト。
-# Pester は使わない。流れ・見張り・終了コードの決まりは共通の枠の試験 (win/winget/WingetPortable.Tests.ps1) が確かめ、ここは Codex CLI の表の値と
-# custom の関数がそこへ正しく渡るかを確かめる。winget やプロセスに触る本物の部分は、実機で -Check と本番を打って確かめる (win/README.md の「Codex CLI」)。
+﻿# win/codex/Install-Codex.ps1 (Codex CLI を GitHub の release の package から固定した版で入れる・揃える) のテスト。
+# Pester は使わない。落とす・展開する・署名を読む・PATH とプロセスとレジストリを読む本物の部分は、実機で -Check と、置き場所を一時ディレクトリに
+# 向けた本番 (-InstallDir) を打って確かめる (win/README.md の「Codex CLI」)。ここは副作用の無い関数と、流れ (偽物に差し替えて) を確かめる。
 #
 # WSL から流す (Linux の pwsh で動かすので、Windows 側には触らない):
 #   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/codex/Install-Codex.Tests.ps1
 #
 # ## 確かめること
 #
-#   - codex --version の出力 (codex-cli <版>) から版を拾い、winget show --versions の版の行だけを新しい順に拾い、winget --version から winget の版を拾う
-#   - codex と打てる形: WinGet\Links\codex.exe が置き場所の exe への symlink か (symlink の形)、置き場所の codex.exe が置き場所の exe の hardlink か
-#     (hardlink の形。winget 1.30 から)。どちらでもよく、Links の codex.exe がほかを指せば wrong
-#   - 入っていなければ install、版が違う・読めなければ change、版が同じで codex と打てる形が無い・違えば relink、揃っていれば none
-#   - winget を打てるか: 昇格した会話で winget が 1.30 以降なら止める (共通の枠の見張り)、昇格していない会話で開発者モードが off で winget が
-#     1.29 以前なら止める (この表の見張り old-winget)。ほかは打つ (UAC で昇格して打つ道は無い)
-#   - install は portable・user スコープ・依存なし (--skip-dependencies) で入れ、change と relink は uninstall → install (どれも upgrade を
-#     打たず、--include-pinned も付けない)。取得だけを確かめる winget download も portable を名指しする
-#   - PATH で引かれる codex (WinGet\Links\codex.exe は links、置き場所の codex.exe は package。npm の codex.cmd などは other)
-#   - 同梱の rg: PATH の codex が置き場所の codex.exe (hardlink の形) なら、置き場所の codex-path が PATH にあるか
-#   - 化けた codex-path の行 (winget uninstall が置き場所の部分だけを抜いた \codex-path) を見つけ、外す・入れ直す前に自分の codex-path の行と
-#     一緒に PATH から外す
-#   - 終了コード (揃っていれば 0・差があれば 1・入っていなければ 3。昇格・old-winget で入れる・入れ直すなら 1)・状態の表の行・締めの行 (runner が読む字)
-#   - 流れ: -Check と -IfMissing は入れ替えない。揃える流れは取得を確かめてから外して入れ、pin を足し、hardlink の形なら codex-path を PATH に
-#     足す。動いている codex があれば・取得が落ちたら・固定した版が winget に無ければ・昇格・old-winget なら、何も変えずに止まる。PATH のずれ
-#     だけなら winget を打たない
+#   - arch (32 bit の PowerShell では PROCESSOR_ARCHITEW6432) から target を決める (x64 と arm64 だけ)
+#   - 固定した版のファイル (codex-releases.json) の版と target の sha256 を読み、書き方の誤りを見る。repo の nix/pkgs/codex/releases.json が
+#     Windows の 2 つの target で読める。win/manifest.toml は、その写しを配った ps1 の隣へ、ps1 が読む名前で配る
+#   - package の URL・codex-package.json (layoutVersion・entrypoint・target・版)・無ければならないファイル (exec server は execServer のときだけ)
+#   - 署名: Valid で、発行先が OpenAI OpCo, LLC の全体、発行元が Microsoft ID Verified CS の CA のときだけ通す。読めないだけなら入れ直さない
+#   - codex --version の出力から版を拾う。することを決める (install・repair・change・none) と入れ替えの向き
+#   - PATH: 要素の比べ方 (%VAR%・"・末尾の \)・末尾に足す・dotfiles の行と前の Install-Codex の codex-path の行と化けた行 (\codex-path) を抜く
+#     (ほかの要素は書き方ごと残す)・PATH で引かれる codex の種類 (ours・winget・other・none)
+#   - 前に winget で入れたもの (記録があれば winget、無ければ leftover)・動いているプロセスの見分け
+#   - 直すこと (Install-Codex で直るものと ※ の手順のもの)・終了コード・状態の表の行・締めの行 (Windows の runner が読む字)。置き場所が既定で
+#     なければ PATH と前の winget のものを見ない
+#   - 流れ: -Check と -IfMissing (入っているとき) は何も変えない。入れる・入れ替えるときは package を置き、PATH を足し、前の winget のものを
+#     外すか古い PATH の行を抜く。動いている codex・落とせない・直せるものが無いときは止まる。置き場所のファイルが使われていて入れ替えられ
+#     なければ、ネットワークでなく、待つ・閉じる直し方を出す
+#   - 展開した package の確かめ (codex-package.json・ファイル・署名・版。版が読めなければ待つ時間を延ばして読み直す)
+#   - 名前を変える・消すのが一時的に断られたとき (アクセス拒否・共有違反) だけ、上限まで打ち直す。置き場所の入れ替えは、一時ディレクトリの
+#     本物のフォルダで流す (何度か拒否されてから通る・上限まで拒否されて前の版を戻す・前の版も戻せない)
+#   - script は UAC で昇格しない (RunAs を使わない) し、遠くの script を流さない (irm・iex を使わない)
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# dot-source すると関数だけを読み、本体は走らない (Install-Codex.ps1 の末尾)。共通の枠も clone の win\winget\ から読む
+# dot-source すると関数だけを読み、本体は走らない (Install-Codex.ps1 の末尾)
 . (Join-Path $PSScriptRoot 'Install-Codex.ps1')
 
 $script:Failures = 0
@@ -54,370 +56,441 @@ function Test-Case {
     }
 }
 
-$Id = 'OpenAI.Codex'
-$V = '0.170.0'
-$Older = '0.169.1'
-$Newer = '0.172.0'
-$Pkg = 'C:\Users\u\AppData\Local\Microsoft\WinGet\Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe'
-$ExeName = 'codex-x86_64-pc-windows-msvc.exe'
-$Exe = "$Pkg\$ExeName"
-$Hard = "$Pkg\codex.exe"
-$RgDir = "$Pkg\codex-path"
-$Links = 'C:\Users\u\AppData\Local\Microsoft\WinGet\Links'
-$Link = "$Links\codex.exe"
-$Npm = 'C:\Users\u\AppData\Roaming\npm\codex.cmd'
-$w130 = [version]'1.30.310'
-$w129 = [version]'1.29.380'
+$V = '0.177.3'
+$Older = '0.170.0'
+$Newer = '0.178.0'
+$X64 = 'x86_64-pc-windows-msvc'
+$Arm = 'aarch64-pc-windows-msvc'
+$Sha = 'ab' * 32
+$Local = 'C:\Users\u\AppData\Local'
+$L = Get-CodexLocations -InstallDir '' -LocalAppData $Local
+$Dir = "$Local\Programs\codex"
+$Bin = "$Dir\bin"
+$Legacy = "$Local\Microsoft\WinGet\Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe"
+$Links = "$Local\Microsoft\WinGet\Links"
+$Npm = 'C:\Users\u\AppData\Roaming\npm'
+$Publisher = 'CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC", L=San Francisco, S=California, C=US'
+$Issuer = 'CN=Microsoft ID Verified CS AOC CA 04, O=Microsoft Corporation, C=US'
 
-# この試験は x64 の PC として流す (Get-CodexTool が CPU の名前で exe を並べる)
-$savedArch = $env:PROCESSOR_ARCHITECTURE
-$savedWow = $env:PROCESSOR_ARCHITEW6432
-$env:PROCESSOR_ARCHITEW6432 = $null
-$env:PROCESSOR_ARCHITECTURE = 'AMD64'
-
-# Codex CLI の表に、試験の置き場所を足して埋めたもの
-function New-Tool {
-    param([hashtable]$Change = @{})
-    $t = Get-CodexTool
-    $t.PackageDir = $Pkg
-    $t.LinksDir = $Links
-    foreach ($k in $Change.Keys) { $t[$k] = $Change[$k] }
-    Complete-PortableTool -Tool $t
-}
-$T = New-Tool
-
-# 2026-11-27 に winget-pkgs にあった OpenAI.Codex の版の新しい方 (winget show --versions の並び)
-$show = @(
-    'Found Codex [OpenAI.Codex]'
-    'Version'
-    '-------'
-    $Newer
-    '0.171.0'
-    $V
-    $Older
-    '0.169.0'
-)
-$versions = @($V, $Older)
-
-# 表
-Test-Case 'パッケージ ID は $packageId の行 (版の知らせが読む)' $Id { $T.PackageId }
-Test-Case '名前・関数・PATH で引く名前・README の節' 'Codex CLI|Install-Codex|codex|Codex CLI' { "$($T.Name)|$($T.Command)|$($T.CommandName)|$($T.Readme)" }
-Test-Case '版が読めないときの字は codex --version・MSI は見ない・置き場所の下を探さない' 'codex --version True False' { "$($T.VersionLabel) $($null -eq $T.Msi) $($T.ExeSearch)" }
-
-# codex --version の出力から版を拾う
-function Get-Version { param([string[]]$Lines) Get-PortableVersionFromOutput -Lines $Lines -Pattern $T.VersionPattern }
-Test-Case '"codex-cli <版>" から版を拾う' $V { Get-Version @("codex-cli $V") }
-Test-Case '"codex <版>" からも拾う' $Older { Get-Version @("codex $Older") }
-Test-Case '版だけの出力からも拾う' $Newer { Get-Version @($Newer) }
-Test-Case '行末の CR と前後の空白を落とす' $V { Get-Version @("  codex-cli $V`r") }
-Test-Case 'ほかの行が先にあっても拾う' $V { Get-Version @('WARNING: proceeding, even though we could not create PATH aliases', "codex-cli $V") }
-Test-Case '版の行が無ければ空' '' { Get-Version @('error: something went wrong') }
-
-Test-Case '版の行だけを拾う (見出し・区切りは拾わない)' "$Newer 0.171.0 $V $Older 0.169.0" { Get-WingetVersionList -Lines $show }
-Test-Case 'winget --version の v1.29.380 (行末の CR) を拾う' '1.29.380' { "$(Get-WingetClientVersion -Lines @("v1.29.380`r"))" }
-Test-Case '1.30 以降なら True・1.29 以前なら False・1.31 も True・読めなければ空' 'True False True ' {
-    "$(Test-WingetModernPortable -WingetVersion ([version]'1.30.310')) $(Test-WingetModernPortable -WingetVersion ([version]'1.29.380')) $(Test-WingetModernPortable -WingetVersion ([version]'1.31.0')) $(Test-WingetModernPortable -WingetVersion $null)"
+function New-Sig {
+    param([string]$Status = 'Valid', [string]$Subject = $Publisher, [string]$IssuerText = $Issuer)
+    [pscustomobject]@{ Status = $Status; Subject = $Subject; Issuer = $IssuerText }
 }
 
-# Get-CodexLinkState: WinGet\Links の codex.exe が置き場所の exe への symlink か
-Test-Case '置き場所の exe を指す symlink なら ok' 'ok' { Get-CodexLinkState -Exists $true -LinkType 'SymbolicLink' -Target $Exe -ExePath $Exe }
-Test-Case '大文字小文字が違っても ok' 'ok' { Get-CodexLinkState -Exists $true -LinkType 'SymbolicLink' -Target $Exe.ToUpper() -ExePath $Exe }
-Test-Case '無ければ missing' 'missing' { Get-CodexLinkState -Exists $false -LinkType '' -Target '' -ExePath $Exe }
-Test-Case 'ほかを指す symlink なら wrong' 'wrong' { Get-CodexLinkState -Exists $true -LinkType 'SymbolicLink' -Target 'C:\other\codex.exe' -ExePath $Exe }
-Test-Case 'symlink でないファイル (写し・hardlink) なら wrong' 'wrong' { Get-CodexLinkState -Exists $true -LinkType 'HardLink' -Target '' -ExePath $Exe }
-Test-Case '置き場所の exe が無いのに symlink があれば wrong' 'wrong' { Get-CodexLinkState -Exists $true -LinkType 'SymbolicLink' -Target $Exe -ExePath $null }
+# ---------------------------------------------------------------------------
+# arch と target
+# ---------------------------------------------------------------------------
+Test-Case '32 bit の PowerShell からは PROCESSOR_ARCHITEW6432 を見る' 'ARM64 AMD64' { "$(Get-CodexArchitecture -Architecture 'x86' -Architecture6432 'ARM64') $(Get-CodexArchitecture -Architecture 'AMD64' -Architecture6432 '')" }
+Test-Case 'target は x64 と arm64 だけ (ほかは $null)' "$X64|$Arm|" { "$(Get-CodexTarget -Architecture 'AMD64')|$(Get-CodexTarget -Architecture 'ARM64')|$(Get-CodexTarget -Architecture 'x86')" }
+Test-Case 'Locations: 既定は %LOCALAPPDATA%\Programs\codex で、bin を PATH に足す' "$Dir|$Bin|$Bin\codex.exe|True|$Legacy|$Links|$Links\codex.exe" { "$($L.InstallDir)|$($L.BinDir)|$($L.Exe)|$($L.Default)|$($L.LegacyDir)|$($L.LinksDir)|$($L.LegacyLink)" }
+Test-Case 'Locations: 置き場所を名指しすれば既定でない (末尾の \ は落とす。既定と大文字小文字だけ違えば既定)' 'D:\t\codex|False|True' { "$((Get-CodexLocations -InstallDir 'D:\t\codex\' -LocalAppData $Local).InstallDir)|$((Get-CodexLocations -InstallDir 'D:\t\codex' -LocalAppData $Local).Default)|$((Get-CodexLocations -InstallDir "$Local\PROGRAMS\Codex" -LocalAppData $Local).Default)" }
 
-# Get-CodexHardlinkState: 置き場所の codex.exe が置き場所の exe の hardlink か
-Test-Case '置き場所の exe と同じ大きさのファイルなら ok' 'ok' { Get-CodexHardlinkState -Exists $true -LinkType '' -Length 100 -ExeLength 100 }
-Test-Case '無ければ missing' 'missing' { Get-CodexHardlinkState -Exists $false -LinkType '' -Length 0 -ExeLength 100 }
-Test-Case '大きさが違えば wrong (前の版の写しなど)' 'wrong' { Get-CodexHardlinkState -Exists $true -LinkType '' -Length 99 -ExeLength 100 }
-Test-Case 'reparse point (symlink など) なら wrong' 'wrong' { Get-CodexHardlinkState -Exists $true -LinkType 'ReparsePoint' -Length 100 -ExeLength 100 }
-Test-Case '置き場所の exe が無ければ wrong' 'wrong' { Get-CodexHardlinkState -Exists $true -LinkType '' -Length 100 -ExeLength -1 }
+# ---------------------------------------------------------------------------
+# 固定した版のファイル
+# ---------------------------------------------------------------------------
+$goodJson = "{`"comment`": `"c`", `"version`": `"$V`", `"sha256`": {`"$X64`": `"$Sha`", `"$Arm`": `"$('cd' * 32)`"}}"
+$P = ConvertFrom-CodexReleases -Text $goodJson
+Test-Case '版と target ごとの sha256 を読む' "$V|$Sha|$('cd' * 32)|$X64,$Arm" { "$($P.Version)|$($P.Sha256[$X64])|$($P.Sha256[$Arm])|$(@($P.Sha256.Keys) -join ',')" }
+Test-Case '正しい書き方なら誤りは無い' '' { "$(Test-CodexPins -Pins $P -Target $X64)" }
+Test-Case '版の形でなければ誤り' 'version が版の形 (例 0.177.3) でない: 0.177' { Test-CodexPins -Pins (ConvertFrom-CodexReleases -Text "{`"version`": `"0.177`", `"sha256`": {`"$X64`": `"$Sha`"}}") -Target $X64 }
+Test-Case '版の後ろに改行や続きがあれば誤り' 'version が版の形 (例 0.177.3) でない: 0.177.3-alpha.1' { Test-CodexPins -Pins (ConvertFrom-CodexReleases -Text "{`"version`": `"0.177.3-alpha.1`", `"sha256`": {`"$X64`": `"$Sha`"}}") -Target $X64 }
+Test-Case 'この PC の target の sha256 が無ければ誤り' "sha256 の $Arm が 64 桁の小文字の hex でない: " { Test-CodexPins -Pins (ConvertFrom-CodexReleases -Text "{`"version`": `"$V`", `"sha256`": {`"$X64`": `"$Sha`"}}") -Target $Arm }
+Test-Case '大文字の hex は誤り' "sha256 の $X64 が 64 桁の小文字の hex でない: $($Sha.ToUpper())" { Test-CodexPins -Pins (ConvertFrom-CodexReleases -Text "{`"version`": `"$V`", `"sha256`": {`"$X64`": `"$($Sha.ToUpper())`"}}") -Target $X64 }
+Test-Case 'sha256 が表でなければ、どの target も無い' "sha256 の $X64 が 64 桁の小文字の hex でない: " { Test-CodexPins -Pins (ConvertFrom-CodexReleases -Text "{`"version`": `"$V`", `"sha256`": `"$Sha`"}") -Target $X64 }
+Test-Case 'target が無ければ (package の無い arch) 版だけを見る' 'True' { $pins = ConvertFrom-CodexReleases -Text ('{"version": "' + $V + '"}'); $null -eq (Test-CodexPins -Pins $pins -Target '') }
+Test-Case 'JSON でなければ例外 (本体は確かめられないとして 2 で終える)' 'throw' { try { $null = ConvertFrom-CodexReleases -Text 'not json'; 'no' } catch { 'throw' } }
+Test-Case 'repo の nix/pkgs/codex/releases.json は、Windows の 2 つの target で読める' 'ok' {
+    $file = Join-Path (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'nix') 'pkgs') 'codex') 'releases.json'
+    $pins = ConvertFrom-CodexReleases -Text ([IO.File]::ReadAllText($file))
+    $bad = "$(Test-CodexPins -Pins $pins -Target $X64)$(Test-CodexPins -Pins $pins -Target $Arm)"
+    if ($bad) { $bad } else { 'ok' }
+}
+Test-Case 'package の URL は release の codex-package-<target>.tar.gz' "https://github.com/openai/codex/releases/download/rust-v$V/codex-package-$X64.tar.gz" { Get-CodexPackageUrl -Version $V -Target $X64 }
+Test-Case '固定した版のファイルは -ReleasesFile が先' 'C:\x\r.json' { Resolve-CodexReleasesFile -ReleasesFile 'C:\x\r.json' -ScriptRoot $PSScriptRoot }
+Test-Case 'win/manifest.toml は repo の releases.json を、配った Install-Codex.ps1 の隣へ、ps1 が読む名前で配る' 'True True' {
+    $manifest = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'manifest.toml'))
+    $dstOf = {
+        param([string]$Src)
+        $m = [regex]::Match($manifest, '(?m)^src = "' + [regex]::Escape($Src) + '"\r?\ndst = "(?<dst>[^"]+)"')
+        if ($m.Success) { $m.Groups['dst'].Value } else { '' }
+    }
+    $releases = & $dstOf 'pkgs/codex/releases.json'
+    $ps1 = & $dstOf 'codex/Install-Codex.ps1'
+    $cut = { param([string]$Path) $i = $Path.LastIndexOf('/'); if ($i -ge 0) { $Path.Substring(0, $i) } else { '' } }
+    "$($releases.EndsWith("/$CodexReleasesFileName")) $(($releases -ne '') -and ((& $cut $releases) -eq (& $cut $ps1)))"
+}
+Test-Case 'clone の win\codex\ から打てば、隣に無いので clone の nix/pkgs/codex/releases.json を読む' 'True' { (Resolve-CodexReleasesFile -ReleasesFile '' -ScriptRoot $PSScriptRoot) -eq (Join-Path (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'nix') 'pkgs') 'codex') 'releases.json') }
 
-# Get-CodexAliasState: codex と打てる形
-Test-Case 'Links の symlink があれば symlink (hardlink もあっても)' 'symlink symlink' { "$(Get-CodexAliasState -LinkState ok -HardlinkState missing) $(Get-CodexAliasState -LinkState ok -HardlinkState ok)" }
-Test-Case 'Links が無く置き場所の hardlink があれば hardlink' 'hardlink' { Get-CodexAliasState -LinkState missing -HardlinkState ok }
-Test-Case 'Links がほかを指せば、hardlink があっても wrong' 'wrong' { Get-CodexAliasState -LinkState wrong -HardlinkState ok }
-Test-Case 'Links が無く置き場所の codex.exe が違えば wrong' 'wrong' { Get-CodexAliasState -LinkState missing -HardlinkState wrong }
-Test-Case 'どちらも無ければ missing (winget 1.29 以前が symlink を作れなかった形)' 'missing' { Get-CodexAliasState -LinkState missing -HardlinkState missing }
+# ---------------------------------------------------------------------------
+# package の形
+# ---------------------------------------------------------------------------
+$manifestText = "{`"layoutVersion`": 1, `"version`": `"$V`", `"target`": `"$X64`", `"variant`": `"codex`", `"entrypoint`": `"bin/codex.exe`", `"execServer`": `"bin/codex-exec-server.exe`", `"resourcesDir`": `"codex-resources`", `"pathDir`": `"codex-path`"}"
+$M = ConvertFrom-CodexPackageManifest -Text $manifestText
+Test-Case 'codex-package.json を読む' "1|$V|$X64|bin/codex.exe|bin/codex-exec-server.exe" { "$($M.LayoutVersion)|$($M.Version)|$($M.Target)|$($M.Entrypoint)|$($M.ExecServer)" }
+Test-Case 'codex-package.json が無い・JSON でない・表でなければ $null' 'True True True' { "$($null -eq (ConvertFrom-CodexPackageManifest -Text '')) $($null -eq (ConvertFrom-CodexPackageManifest -Text '{x')) $($null -eq (ConvertFrom-CodexPackageManifest -Text '[1]'))" }
+Test-Case 'この PC の target の固定した版の package なら誤りは無い' '' { "$(Test-CodexPackageManifest -Manifest $M -Version $V -Target $X64)" }
+Test-Case '版を渡さなければ版は比べない' '' { "$(Test-CodexPackageManifest -Manifest $M -Version '' -Target $X64)" }
+Test-Case 'codex-package.json が無ければ誤り' 'codex-package.json が無いか読めない' { Test-CodexPackageManifest -Manifest $null -Version $V -Target $X64 }
+Test-Case 'layoutVersion が 1 でなければ誤り' 'codex-package.json の layoutVersion が 1 でない (2)' { Test-CodexPackageManifest -Manifest (ConvertFrom-CodexPackageManifest -Text $manifestText.Replace('"layoutVersion": 1', '"layoutVersion": 2')) -Version $V -Target $X64 }
+Test-Case 'entrypoint が bin/codex.exe でなければ誤り (winget の zip の形など)' 'codex-package.json の entrypoint が bin/codex.exe でない (codex-x86_64-pc-windows-msvc.exe)' { Test-CodexPackageManifest -Manifest (ConvertFrom-CodexPackageManifest -Text $manifestText.Replace('bin/codex.exe', 'codex-x86_64-pc-windows-msvc.exe')) -Version $V -Target $X64 }
+Test-Case 'target が違えば誤り' "codex-package.json の target が $Arm でない ($X64)" { Test-CodexPackageManifest -Manifest $M -Version $V -Target $Arm }
+Test-Case '版が違えば誤り' "codex-package.json の版が $Newer でない ($V)" { Test-CodexPackageManifest -Manifest $M -Version $Newer -Target $X64 }
+Test-Case '無ければならないファイル (公式の install.ps1 と同じ。exec server は execServer のときだけ)' 'codex-package.json bin\codex.exe bin\codex-code-mode-host.exe codex-path\rg.exe codex-resources\codex-command-runner.exe codex-resources\codex-windows-sandbox-setup.exe bin\codex-exec-server.exe | 6 6' { "$(Get-CodexPackageFiles -Manifest $M) | $(@(Get-CodexPackageFiles -Manifest (ConvertFrom-CodexPackageManifest -Text $manifestText.Replace('"execServer": "bin/codex-exec-server.exe", ', ''))).Count) $(@(Get-CodexPackageFiles -Manifest $null).Count)" }
+Test-Case '入っている package の誤り: 無いファイルを並べる' 'package に codex-path\rg.exe・bin\codex-exec-server.exe が無い' { Get-CodexPackageProblem -Manifest $M -Installed $V -Target $X64 -Missing @('codex-path\rg.exe', 'bin\codex-exec-server.exe') }
+Test-Case '入っている package の誤り: codex-package.json の版が codex --version と違う' "codex-package.json の版が $Newer でない ($V)" { Get-CodexPackageProblem -Manifest $M -Installed $Newer -Target $X64 -Missing @() }
+Test-Case '入っている package の誤り: 合えば $null' 'True' { $null -eq (Get-CodexPackageProblem -Manifest $M -Installed $V -Target $X64 -Missing @()) }
 
-# することを決める (codex と打てる形が無い・違えば relink)
-function Get-Plan { param([bool]$Exists, $Installed, $AliasState) Get-PortablePlan -Exists $Exists -Installed $Installed -Target $V -Reinstall (Test-CodexReinstall -Tool $T -State ([pscustomobject]@{ AliasState = $AliasState })) }
-Test-Case '入っていなければ install' 'install' { Get-Plan $false $null 'missing' }
-Test-Case 'symlink の形で揃っていれば none' 'none' { Get-Plan $true $V 'symlink' }
-Test-Case 'hardlink の形で揃っていれば none' 'none' { Get-Plan $true $V 'hardlink' }
-Test-Case '違う版なら change (codex と打てても)' 'change' { Get-Plan $true $Newer 'hardlink' }
-Test-Case 'exe があるのに版が読めなければ change' 'change' { Get-Plan $true $null 'symlink' }
-Test-Case '版が同じで codex と打てる形が無ければ relink' 'relink' { Get-Plan $true $V 'missing' }
-Test-Case '版が同じで codex と打てる形が違えば relink' 'relink' { Get-Plan $true $V 'wrong' }
+# ---------------------------------------------------------------------------
+# 署名
+# ---------------------------------------------------------------------------
+Test-Case '署名: OpenAI の Valid な署名なら通す (CA の番号は問わない)' 'True True' { "$($null -eq (Test-CodexSignature -Signature (New-Sig))) $($null -eq (Test-CodexSignature -Signature (New-Sig -IssuerText 'CN=Microsoft ID Verified CS EOC CA 01, O=Microsoft Corporation, C=US')))" }
+Test-Case '署名: 読めなければ確かめられない (入れ直さない)' '署名を確かめられない (Get-AuthenticodeSignature が使えない) False' { "$(Test-CodexSignature -Signature $null) $(Test-CodexSignatureRejected -Signature $null)" }
+Test-Case '署名: Valid でなければ通さない (入れ直す)' '署名が Valid でない (NotSigned) True' { "$(Test-CodexSignature -Signature (New-Sig -Status 'NotSigned')) $(Test-CodexSignatureRejected -Signature (New-Sig -Status 'NotSigned'))" }
+Test-Case '署名: 発行先の一部だけが合っても通さない (CN の重なり)' "発行先が OpenAI ($Publisher) でない (CN=`"OpenAI OpCo, LLC`", CN=evil)" { Test-CodexSignature -Signature (New-Sig -Subject 'CN="OpenAI OpCo, LLC", CN=evil') }
+Test-Case '署名: 発行元が Microsoft ID Verified CS の CA でなければ通さない' '発行元が Microsoft ID Verified CS の CA でない (CN=Evil CA, O=Microsoft Corporation, C=US)' { Test-CodexSignature -Signature (New-Sig -IssuerText 'CN=Evil CA, O=Microsoft Corporation, C=US') }
 
-# winget の引数
-$common = "--id $Id --exact --source winget --silent --accept-source-agreements --disable-interactivity"
-$put = "$common --version $V --installer-type portable --scope user --skip-dependencies --accept-package-agreements"
-Test-Case 'install は版・portable・user スコープを名指しし、依存 (ripgrep・VCRedist) は入れない' "install $put" { @(Get-WingetCommands -Tool $T -Plan install -Version $V)[0] -join ' ' }
-Test-Case 'change は 2 本 (外してから入れる)' "2 uninstall $common|install $put" { $c = @(Get-WingetCommands -Tool $T -Plan change -Version $V); "$($c.Count) $($c[0] -join ' ')|$($c[1] -join ' ')" }
-Test-Case 'relink も 2 本 (同じ版を外してから入れ、winget に codex と打てる形を作らせる)' "2 uninstall $common|install $put" { $c = @(Get-WingetCommands -Tool $T -Plan relink -Version $V); "$($c.Count) $($c[0] -join ' ')|$($c[1] -join ' ')" }
-Test-Case '取得だけを確かめる winget download の引数 (portable を名指しする)' "download --id $Id --exact --source winget --version $V --installer-type portable --download-directory C:\tmp\dl --skip-dependencies --accept-package-agreements --accept-source-agreements --disable-interactivity" { (Get-WingetDownloadArguments -Tool $T -Version $V -Directory 'C:\tmp\dl') -join ' ' }
-Test-Case '0x8A15007D には、昇格していない PowerShell で Install-Codex を打ち直すと添える' $true { (Get-WingetFailureHint -Tool $T -ExitCode -1978335107) -like '*昇格していない PowerShell で Install-Codex を打ち直す*' }
+# ---------------------------------------------------------------------------
+# 版と、することを決める
+# ---------------------------------------------------------------------------
+Test-Case 'codex --version の出力から版を拾う' "$V $V $V" { "$(Get-CodexVersionFromOutput -Lines @('', "codex-cli $V")) $(Get-CodexVersionFromOutput -Lines @("codex v$V (abc)")) $(Get-CodexVersionFromOutput -Lines @("codex-cli $V-alpha.2"))" }
+Test-Case '版の行が無ければ $null' 'True' { $null -eq (Get-CodexVersionFromOutput -Lines @('error: x', 'codex-cli')) }
+Test-Case '入れ替えの向き' 'up down  ' { "$(Get-CodexDirection -Installed $Older -Version $V) $(Get-CodexDirection -Installed $Newer -Version $V) $(Get-CodexDirection -Installed $V -Version $V) $(Get-CodexDirection -Installed 'x' -Version $V)" }
 
-# PATH で引かれる codex
-$exists = { param($p) $p -in @($Link, $Npm, $Hard) }
-Test-Case 'Links が先なら Links の codex.exe' $Link { Resolve-PortableOnPath -PathValue "$Links;C:\Users\u\AppData\Roaming\npm" -Names @('codex.exe', 'codex.cmd') -Exists $exists }
-Test-Case 'npm の codex.cmd が先ならそれ' $Npm { Resolve-PortableOnPath -PathValue "C:\Users\u\AppData\Roaming\npm;$Links" -Names @('codex.exe', 'codex.cmd') -Exists $exists }
-Test-Case '置き場所だけが PATH にある hardlink の形では、置き場所の codex.exe' $Hard { Resolve-PortableOnPath -PathValue $Pkg -Names @('codex.exe', 'codex.cmd', 'codex.bat', 'codex.ps1') -Exists $exists }
-Test-Case '置き場所だけが PATH にあり hardlink が無い形 (winget 1.29 以前) では、codex は見つからない' '' { Resolve-PortableOnPath -PathValue $Pkg -Names @('codex.exe', 'codex.cmd', 'codex.bat', 'codex.ps1') -Exists { param($p) $p -eq $Exe } }
-Test-Case 'WinGet\Links\codex.exe なら links' 'links' { Get-PortablePathKind -Resolved $Link -ExeDir $Pkg -LinksDir $Links }
-Test-Case '大文字小文字が違っても links' 'links' { Get-PortablePathKind -Resolved $Link.ToUpper() -ExeDir $Pkg -LinksDir $Links }
-Test-Case '置き場所の codex.exe なら package' 'package' { Get-PortablePathKind -Resolved $Hard -ExeDir $Pkg -LinksDir $Links }
-Test-Case 'npm の codex.cmd は other' 'other' { Get-PortablePathKind -Resolved $Npm -ExeDir $Pkg -LinksDir $Links }
-Test-Case '公式の install.ps1 の codex.exe は other' 'other' { Get-PortablePathKind -Resolved 'C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe' -ExeDir $Pkg -LinksDir $Links }
-
-# Test-CodexPathListed / Get-CodexPathValueWithEntry: PATH に置き場所の codex-path があるか・足した値
-Test-Case '末尾の \・引用符・大文字小文字の違いを寄せて見つける' 'True' { Test-CodexPathListed -Raw "C:\x;`"$($RgDir.ToUpper())\`"" -Dir $RgDir }
-Test-Case '無ければ False' 'False' { Test-CodexPathListed -Raw "C:\x;$Pkg" -Dir $RgDir }
-Test-Case '末尾の ; を落として足す' "C:\x;$Pkg;$RgDir" { Get-CodexPathValueWithEntry -Raw "C:\x;$Pkg;" -Dir $RgDir }
-Test-Case 'あれば変えない (%VAR% の書き方も残す)' "C:\x;$RgDir;%USERPROFILE%\bin" { Get-CodexPathValueWithEntry -Raw "C:\x;$RgDir;%USERPROFILE%\bin" -Dir $RgDir }
-Test-Case '空なら足すものだけ' $RgDir { Get-CodexPathValueWithEntry -Raw '' -Dir $RgDir }
-
-# Test-CodexMangledPathEntry / Get-CodexMangledPathCount / Get-CodexPathValueWithoutEntries: 化けた codex-path の行と、外した PATH の値
-Test-Case '\codex-path は化けた行 (末尾の \・引用符・大文字小文字も)' 'True True True' { "$(Test-CodexMangledPathEntry -Entry '\codex-path') $(Test-CodexMangledPathEntry -Entry ' "\Codex-Path\" ') $(Test-CodexMangledPathEntry -Entry '\CODEX-PATH')" }
-Test-Case '置き場所の codex-path・ほかの codex-path は化けた行ではない' 'False False False' { "$(Test-CodexMangledPathEntry -Entry $RgDir) $(Test-CodexMangledPathEntry -Entry 'C:\tools\codex-path') $(Test-CodexMangledPathEntry -Entry 'codex-path')" }
-Test-Case '化けた行を数える' 2 { Get-CodexMangledPathCount -Raw "C:\x;\codex-path;$Pkg;\codex-path\" }
-Test-Case '化けた行が無ければ 0' 0 { Get-CodexMangledPathCount -Raw "C:\x;$RgDir" }
-Test-Case '自分の codex-path の行と化けた行を外し、ほかの行 (%VAR%・空の要素・末尾の ;) は残す' "C:\x;;%USERPROFILE%\bin;$Pkg;" { Get-CodexPathValueWithoutEntries -Raw "C:\x;\codex-path;;%USERPROFILE%\bin;$Pkg;$RgDir;" -Dirs @($RgDir) }
-Test-Case '外す行を渡さなければ、化けた行だけを外す' "C:\x;$RgDir" { Get-CodexPathValueWithoutEntries -Raw "C:\x;\codex-path;$RgDir" -Dirs @() }
-Test-Case '外すものが無ければ変えない' "C:\x;$Pkg" { Get-CodexPathValueWithoutEntries -Raw "C:\x;$Pkg" -Dirs @($RgDir) }
-
-# Get-CodexRgState: 同梱の rg を codex が引けるか (hardlink の形のときだけ見る)
-Test-Case 'symlink の形 (PATH の codex が Links) なら na' 'na' { Get-CodexRgState -PathKind links -BundledRg $true -PathValue $Links -RgDir $RgDir }
-Test-Case 'hardlink の形で codex-path が PATH に無ければ missing' 'missing' { Get-CodexRgState -PathKind package -BundledRg $true -PathValue "C:\x;$Pkg" -RgDir $RgDir }
-Test-Case 'hardlink の形で codex-path が PATH にあれば ok' 'ok' { Get-CodexRgState -PathKind package -BundledRg $true -PathValue "$Pkg;$RgDir" -RgDir $RgDir }
-Test-Case '置き場所に codex-path\rg.exe が無ければ absent (足さない)' 'absent' { Get-CodexRgState -PathKind package -BundledRg $false -PathValue $Pkg -RgDir $RgDir }
-
-# 状態の既定 (symlink の形で揃っている)。テストごとに一部を差し替える
 function New-State {
     param([hashtable]$Change = @{})
     $s = [ordered]@{
-        Exists = $true; Installed = $V; Exe = $Exe; Plan = 'none'; Direction = 'same'; Pinned = $true
-        Versions = $versions; Latest = $versions[0]; PathResolved = $Link; PathLinkTarget = $null; PathKind = 'links'; BusyCount = 0
-        MsiExe = $null; WingetVersion = $w130; Elevated = $false; Route = 'direct'
-        ExeName = $ExeName; LinkState = 'ok'; LinkTarget = $Exe; HardlinkState = 'ok'; AliasState = 'symlink'; RgState = 'na'; MangledPath = 0
-        DeveloperMode = $false
+        Architecture    = 'AMD64'
+        Target          = $X64
+        Default         = $true
+        ExeExists       = $true
+        Signature       = (New-Sig)
+        Rejected        = $false
+        Installed       = $V
+        PackageProblem  = $null
+        Plan            = 'none'
+        Direction       = $null
+        Busy            = @()
+        PathListed      = $true
+        PathResolved    = "$Bin\codex.exe"
+        PathKind        = 'ours'
+        Legacy          = $null
+        LegacyLeftovers = @()
+        LegacyBusy      = @()
+        LegacyPath      = 0
+        MangledPath     = 0
+        Elevated        = $false
+        Winget          = $true
     }
     foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] }
     [pscustomobject]$s
 }
-# 状態の差し替えを重ねる (後ろが勝つ。hashtable の + は同じ key で止まる)
-function Join-Change {
-    $h = @{}
-    foreach ($part in $args) { foreach ($k in $part.Keys) { $h[$k] = $part[$k] } }
-    $h
-}
-$missing = @{ Exists = $false; Installed = $null; Exe = $null; ExeName = $null; Plan = 'install'; Direction = 'unknown'; Pinned = $false; LinkState = 'missing'; LinkTarget = ''; HardlinkState = 'missing'; AliasState = 'missing'; PathKind = 'none'; PathResolved = $null }
-# 開発者モードが off の PC で、昇格していない winget 1.30 が入れた形 (Links に symlink が無く、置き場所の codex.exe と、置き場所の PATH の行)
-$hardlinkForm = @{ LinkState = 'missing'; LinkTarget = ''; AliasState = 'hardlink'; PathKind = 'package'; PathResolved = $Hard; RgState = 'ok' }
-$hardRgMissing = Join-Change $hardlinkForm @{ RgState = 'missing' }
-$hardRgAbsent = Join-Change $hardlinkForm @{ RgState = 'absent' }
-# winget 1.29 以前が symlink を作れずに入れた形 (codex と打てる形が無く、置き場所が PATH にある。pin も無い)
-$fallback = @{ Plan = 'relink'; LinkState = 'missing'; LinkTarget = ''; HardlinkState = 'missing'; AliasState = 'missing'; PathKind = 'none'; PathResolved = $null; Pinned = $false }
-# 手で入れた新しい版 (pin も無い)
-$handNewer = @{ Installed = $Newer; Plan = 'change'; Direction = 'down'; Pinned = $false; Versions = @($Newer, $V, $Older); Latest = $Newer }
-# 昇格した会話 (winget 1.30 以降) と、昇格していない会話で開発者モードが off の 1.29 以前の winget
-$elevated = @{ Elevated = $true; Route = 'elevated' }
-$oldWinget = @{ Elevated = $false; DeveloperMode = $false; WingetVersion = $w129 }
+$missing = @{ ExeExists = $false; Signature = $null; Installed = $null; Plan = 'install'; PathListed = $false; PathResolved = $null; PathKind = 'none' }
 
-# 見張り: 昇格は共通の枠、古い winget (old-winget) はこの表 (Get-CodexHold)
-function Get-HoldName { param($State) $h = Get-PortableHold -Tool $T -State $State; if ($h) { $h.Name } else { 'none' } }
-Test-Case '昇格していない会話で 1.30 なら、開発者モードが off でも止めない (hardlink の形になる)' 'none' { Get-HoldName (New-State $missing) }
-Test-Case '開発者モードなら 1.29 でも止めない (symlink を作れる)' 'none' { Get-HoldName (New-State (Join-Change $missing $oldWinget @{ DeveloperMode = $true })) }
-Test-Case '昇格していない会話で開発者モードが off で 1.29 なら old-winget' 'old-winget' { Get-HoldName (New-State (Join-Change $missing $oldWinget)) }
-Test-Case '昇格した会話で 1.30 なら elevated (開発者モードでも)' 'elevated elevated' { "$(Get-HoldName (New-State ($missing + $elevated))) $(Get-HoldName (New-State (Join-Change $missing $elevated @{ DeveloperMode = $true })))" }
-Test-Case '昇格した会話で 1.29 なら止めない (symlink を作れる)' 'none' { Get-HoldName (New-State (Join-Change $missing $oldWinget @{ Elevated = $true; Route = 'direct' })) }
-Test-Case 'winget の版が読めなければ止めない (打ってみる)' 'none none' { "$(Get-HoldName (New-State (Join-Change $missing @{ WingetVersion = $null }))) $(Get-HoldName (New-State (Join-Change $missing @{ WingetVersion = $null; Elevated = $true; Route = 'direct' })))" }
-Test-Case '入れる・入れ直す・入れ替えるときに当たる' 'elevated old-winget old-winget elevated' { "$(Get-HoldName (New-State ($missing + $elevated))) $(Get-HoldName (New-State (Join-Change $missing $oldWinget))) $(Get-HoldName (New-State (Join-Change $fallback $oldWinget))) $(Get-HoldName (New-State ($handNewer + $elevated)))" }
-Test-Case '版と codex と打てる形が揃っていれば (winget を打たないので) 当たらない' 'none none' { "$(Get-HoldName (New-State ($elevated + @{ Pinned = $false }))) $(Get-HoldName (New-State $oldWinget))" }
-
-# 揃える手順で直る差と、人が直す差
-Test-Case '揃っていれば差は無い' 'False False' { $s = New-State; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'hardlink の形で揃っていても差は無い' 'False False' { $s = New-State $hardlinkForm; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'pin が無ければ揃える手順で直る差' 'True False' { $s = New-State @{ Pinned = $false }; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'hardlink の形で codex-path が PATH に無ければ揃える手順で直る差' 'True False' { $s = New-State $hardRgMissing; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'ユーザーの PATH に化けた codex-path の行があれば揃える手順で直る差 (終了コード 1)' 'True False 1' { $s = New-State @{ MangledPath = 1 }; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s) $(Get-PortableExitCode -Tool $T -State $s)" }
-Test-Case 'codex と打てる形が無いのは揃える手順で直る差 (PATH で見つからないのは、ずれに数えない)' 'True False' { $s = New-State $fallback; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'PATH でほかの codex が先なら PATH のずれ (揃える手順では直らない)' 'False True' { $s = New-State @{ PathKind = 'other'; PathResolved = $Npm }; "$(Test-PortableDrift -Tool $T -State $s) $(Test-PortableManual -Tool $T -State $s)" }
-Test-Case 'codex と打てる形はあるのに PATH で見つからなければ PATH のずれ' 'True' { Test-PortablePathDrift -State (New-State @{ PathKind = 'none'; PathResolved = $null }) }
-Test-Case '入っていないときに PATH に無いのは、ずれに数えない' 'False' { Test-PortablePathDrift -State (New-State $missing) }
-
-# 終了コード
-Test-Case '揃っていれば 0 (symlink の形も hardlink の形も)' '0 0' { "$(Get-PortableExitCode -Tool $T -State (New-State)) $(Get-PortableExitCode -Tool $T -State (New-State $hardlinkForm))" }
-Test-Case 'pin が無い・版が違う・codex と打てる形が無い・codex-path が PATH に無い・PATH でほかが先なら 1' '1 1 1 1 1' { @((New-State @{ Pinned = $false }), (New-State $handNewer), (New-State $fallback), (New-State $hardRgMissing), (New-State @{ PathKind = 'other'; PathResolved = $Npm })) | ForEach-Object { Get-PortableExitCode -Tool $T -State $_ } }
-Test-Case '入っていなければ 3' 3 { Get-PortableExitCode -Tool $T -State (New-State $missing) }
-Test-Case '昇格・old-winget なら、入っていなくても 1 (runner に入れにいかせない)' '1 1' { "$(Get-PortableExitCode -Tool $T -State (New-State ($missing + $elevated))) $(Get-PortableExitCode -Tool $T -State (New-State (Join-Change $missing $oldWinget)))" }
-
-# 見張りを通った後に止める理由
-function Get-Blocker { param($State, $Target = $V) Get-PortableApplyBlocker -Tool $T -State $State -Target $Target }
-Test-Case '固定した版が winget に無ければ not-listed' 'not-listed' { Get-Blocker (New-State $missing) '0.1.0' }
-Test-Case '入れ替えるのに codex が動いていれば busy' 'busy' { Get-Blocker (New-State ($handNewer + @{ BusyCount = 1 })) }
-Test-Case '入れ直すのに codex が動いていれば busy' 'busy' { Get-Blocker (New-State ($fallback + @{ BusyCount = 2 })) }
-Test-Case '入れるだけなら動いている数は見ない' '' { Get-Blocker (New-State ($missing + @{ BusyCount = 2 })) }
-
-# 状態の表の行
-function Get-Rows { param($State) @(Format-PortableState -Tool $T -State $State -Target $V) }
-Test-Case '揃っていれば ⚠ の行は無く、表の 8 行だけ (同梱の rg の行も)' '0 8' { $r = Get-Rows (New-State); "$(@($r | Where-Object { $_.Warn }).Count) $($r.Count)" }
-Test-Case '見出しはパッケージ名と置き場所 (runner の ps1.rs がこの頭で見分ける)' "Codex CLI (winget の $Id、$Pkg)" { (Get-Rows (New-State))[0].Text }
-Test-Case '揃っているときの版の行' "  固定した版      : $V → そのまま" { (Get-Rows (New-State))[2].Text }
-Test-Case 'symlink の形の別名・PATH・同梱の rg の行' "  codex の別名    : WinGet\Links\codex.exe (置き場所の $ExeName への symlink)|  PATH の codex   : winget の symlink (WinGet\Links\codex.exe)|  同梱の rg       : codex が置き場所の codex-path\rg.exe を自分で使う (symlink の形)" { $r = Get-Rows (New-State); "$($r[5].Text)|$($r[6].Text)|$($r[7].Text)" }
-Test-Case 'hardlink の形の別名・PATH・同梱の rg の行 (⚠ にしない)' "  codex の別名    : 置き場所の codex.exe ($ExeName の hardlink。winget が symlink を作れずに、置き場所を PATH に足した形)|  PATH の codex   : winget の hardlink (置き場所の codex.exe)|  同梱の rg       : 置き場所の codex-path が PATH にある (hardlink の形の codex は同梱の rg を自分では見つけないので、PATH で引かせる)|0" { $r = Get-Rows (New-State $hardlinkForm); "$($r[5].Text)|$($r[6].Text)|$($r[7].Text)|$(@($r | Where-Object { $_.Warn }).Count)" }
-Test-Case 'hardlink の形で codex-path が PATH に無ければ、同梱の rg の行を ⚠ にする' '⚠ 同梱の rg       : 置き場所の codex-path が PATH に無い → ユーザーの PATH に足す (hardlink の形の codex は同梱の rg を自分では見つけない)' { (Get-Rows (New-State $hardRgMissing))[7].Text }
-Test-Case '化けた codex-path の行があれば、⚠ の行で知らせる' '⚠ 化けた PATH の行: \codex-path が 2 行 → 取り除く (winget uninstall が codex-path の行から置き場所の部分だけを抜いた残り。ドライブの直下を指す)' { (Get-Rows (New-State @{ MangledPath = 2 }))[8].Text }
-Test-Case '置き場所に codex-path\rg.exe が無ければ、⚠ にせずそう出す' '  同梱の rg       : 置き場所に codex-path\rg.exe が無い (codex は PATH の rg を使う)' { (Get-Rows (New-State $hardRgAbsent))[7].Text }
-Test-Case '手で入れた新しい版から下げるとき' "⚠ 固定した版      : $V → 入れ替える (下げる)" { (Get-Rows (New-State $handNewer))[2].Text }
-Test-Case 'pin が無ければ ⚠' '⚠ winget pin      : 無し → 足す' { (Get-Rows (New-State @{ Pinned = $false }))[4].Text }
-Test-Case 'codex と打てる形が無ければ、版は ⚠ にせず、別名の行を ⚠ にする' "  固定した版      : $V → そのまま ⚠ codex の別名    : 無い → 入れ直す (winget 1.29 以前が symlink を作れずに、置き場所を PATH に足しただけの形。codex と打っても見つからない)" { $r = Get-Rows (New-State $fallback); "$($r[2].Text) $($r[5].Text)" }
-Test-Case 'codex と打てる形が無ければ、PATH で見つからないのを ⚠ にせず、同梱の rg の行も出さない' '  PATH の codex   : 見つからない 7' { $r = Get-Rows (New-State $fallback); "$($r[6].Text) $($r.Count)" }
-Test-Case 'Links の codex.exe がほかを指せば、指す先を出す' '⚠ codex の別名    : WinGet\Links\codex.exe が置き場所の exe を指していない (C:\other\codex.exe) → 入れ直す' { (Get-Rows (New-State @{ Plan = 'relink'; LinkState = 'wrong'; AliasState = 'wrong'; LinkTarget = 'C:\other\codex.exe' }))[5].Text }
-Test-Case '置き場所の codex.exe が違えば、そう出す' "⚠ codex の別名    : 置き場所の codex.exe が $ExeName の hardlink ではない → 入れ直す" { (Get-Rows (New-State @{ Plan = 'relink'; LinkState = 'missing'; HardlinkState = 'wrong'; AliasState = 'wrong' }))[5].Text }
-Test-Case '入っていなければ「入っていない」と「入れる」、別名は入れるときに作ると出す (⚠ にしない)' "  入っている版    : 入っていない ⚠ 固定した版      : $V → 入れる   codex の別名    : 入れるときに winget が作る (WinGet\Links\codex.exe の symlink か、置き場所の codex.exe の hardlink)" { $r = Get-Rows (New-State $missing); "$($r[1].Text) $($r[2].Text) $($r[5].Text)" }
-Test-Case 'codex と打てる形はあるのに PATH で見つからなければ ⚠ と、PATH への足し方 (置き場所を入れて)' "⚠ PATH の codex   : 見つからない|※ PATH で codex が見つからない。symlink の形なら %LOCALAPPDATA%\Microsoft\WinGet\Links を、hardlink の形なら置き場所 ($Pkg) をユーザーの PATH に足し、新しい PowerShell を開く" { $r = Get-Rows (New-State @{ PathKind = 'none'; PathResolved = $null }); "$($r[6].Text)|$($r[-1].Text)" }
-Test-Case '版が読めないとき' '  入っている版    : 不明 (codex --version が読めない)' { (Get-Rows (New-State @{ Installed = $null; Plan = 'change'; Direction = 'unknown' }))[1].Text }
-Test-Case 'PATH でほかの codex が先なら、その場所を ⚠ で出し、外し方を ※ で添える' "⚠ PATH の codex   : $Npm (winget の portable のものではない)|※ PATH のずれは Install-Codex では直らない。C:\Users\u\AppData\Roaming\npm の codex を外す (npm の @openai/codex なら npm uninstall -g @openai/codex) か、C:\Users\u\AppData\Roaming\npm をユーザーの PATH から外す (win/README.md の「Codex CLI」)" { $r = Get-Rows (New-State @{ PathKind = 'other'; PathResolved = $Npm }); "$($r[6].Text)|$($r[-1].Text)" }
-Test-Case 'winget show が失敗したら最新版は不明で、一覧についての ※/⚠ は出さない' '  winget の最新版 : 不明 (winget show が失敗) 8' { $r = Get-Rows (New-State @{ Versions = @(); Latest = $null }); "$($r[3].Text) $($r.Count)" }
-Test-Case '新しい版があれば ※ で知らせる (⚠ にしない)' "※ winget に固定した版より新しい $Newer がある。上げるなら Install-Codex.ps1 の -Version の既定値を変える 0" { $r = Get-Rows (New-State @{ Versions = @($Newer) + $versions; Latest = $Newer }); "$($r[8].Text) $(@($r | Where-Object { $_.Warn }).Count)" }
-Test-Case '固定した版が winget から消えても、入っていれば ※ (入れ直すときも)' '※ 固定した版が winget から消えている。新しいマシンには入れられないので、-Version を winget にある版へ変える' { (Get-Rows (New-State @{ Versions = @($Newer, $Older); Latest = $Newer }))[8].Text }
-Test-Case '固定した版が winget に無くて入れられないなら ⚠' '⚠ 固定した版が winget show --versions に無い (書き間違いか、winget から消えた) ので入れられない' { (Get-Rows (New-State ($missing + @{ Versions = @($Newer, $Older); Latest = $Newer })))[7].Text }
-Test-Case 'そのまま打てる会話で入れ直すときは、見張りの行を出さない' 7 { (Get-Rows (New-State $fallback)).Count }
-Test-Case '昇格した会話で入れるなら、⚠ と、昇格していない PowerShell で打ち直す ※ を添える' "⚠ 昇格した PowerShell では winget が Codex CLI を入れない (winget 1.30.310 は、昇格した会話から user スコープの portable を入れる・外すのを断る)。Install-Codex は winget を打たない|※ 昇格していない PowerShell (デスクトップの普通の端末) で Install-Codex を打ち直す (win/README.md の「winget の portable の道具」)" { $r = Get-Rows (New-State ($missing + $elevated)); "$($r[-2].Text)|$($r[-1].Text)" }
-Test-Case 'old-winget で入れるなら、⚠ と、winget の更新か開発者モードの ※ を添える' "⚠ winget が古く、codex と打てる形を作れない (winget 1.29.380 は symlink を作れないときに codex.exe の hardlink を作らず、開発者モードも off)。入れても codex と打てないので、Install-Codex は入れない|※ Install-WinGet で winget を固定した版 (1.30 以降) に上げるか、開発者モードを on にして (設定 > システム > 開発者向け。管理者が要る)、Install-Codex を打ち直す (win/README.md の「winget」「Codex CLI」)" { $r = Get-Rows (New-State (Join-Change $fallback $oldWinget)); "$($r[-2].Text)|$($r[-1].Text)" }
-Test-Case '入れ替えが要るのに codex が動いていれば ※ で添える' '※ codex が 1 個動いている。入れ替えるには、動いている codex (ほかの端末の会話など) を終わらせる' { (Get-Rows (New-State ($handNewer + @{ BusyCount = 1 })))[-1].Text }
-Test-Case '入れ替えが要らなければ動いている数は出さない' 8 { (Get-Rows (New-State @{ BusyCount = 2 })).Count }
-
-# 締めの行。Windows の runner (win/runner/src/steps/ps1.rs) がこの字で、入れるか・揃えるか・知らせるだけかを決め、見張りの行で直し方を選ぶ
-function Get-Verdict { param($State) (@(Format-PortableVerdict -Tool $T -State $State) | ForEach-Object { "$_" }) -join "`n" }
-Test-Case '揃っていれば締めの行は出さない (symlink の形も hardlink の形も)' '|' { "$(Get-Verdict (New-State))|$(Get-Verdict (New-State $hardlinkForm))" }
-Test-Case '入っていなければ、Install-Codex で入れると出す' '⚠️ Codex CLI が入っていない → Install-Codex で入れる ⚠️' { Get-Verdict (New-State $missing) }
-Test-Case '版か pin の差があれば、Install-Codex で揃えると出す' '⚠️ 固定した版と揃っていない → Install-Codex で揃える ⚠️' { Get-Verdict (New-State $handNewer) }
-Test-Case 'codex と打てる形が無ければ、codex と打てないと出し、Install-Codex で揃える' "⚠️ 固定した版と揃っていない → Install-Codex で揃える ⚠️`n⚠️ codex と打てない (WinGet\Links の symlink も、置き場所の codex.exe の hardlink も無い・違う) → Install-Codex で揃える ⚠️" { Get-Verdict (New-State $fallback) }
-Test-Case 'codex と打てる形だけが無ければ、その 1 行だけ' '⚠️ codex と打てない (WinGet\Links の symlink も、置き場所の codex.exe の hardlink も無い・違う) → Install-Codex で揃える ⚠️' { Get-Verdict (New-State (Join-Change $fallback @{ Pinned = $true })) }
-Test-Case 'hardlink の形で codex-path が PATH に無ければ、Install-Codex で揃えると出す' '⚠️ codex が同梱の rg を引けない (置き場所の codex-path が PATH に無い) → Install-Codex で揃える ⚠️' { Get-Verdict (New-State $hardRgMissing) }
-Test-Case '化けた codex-path の行があれば、Install-Codex で揃えると出す' '⚠️ ユーザーの PATH に化けた codex-path の行 (\codex-path) が残っている → Install-Codex で揃える ⚠️' { Get-Verdict (New-State @{ MangledPath = 1 }) }
-Test-Case 'PATH のずれだけなら、※ の手順で直すと出す (揃えるとは言わない)' '⚠️ PATH の codex が winget の portable のものではない → ※ の手順で直す ⚠️' { Get-Verdict (New-State @{ PathKind = 'other'; PathResolved = $Npm }) }
-Test-Case '昇格した会話なら、その 1 行だけ (入れる・揃えるとは言わない)' '⚠️ 昇格した PowerShell では winget が Codex CLI を入れない (winget 1.30 から) → ※ の手順で直す ⚠️' { Get-Verdict (New-State ($missing + $elevated)) }
-Test-Case 'old-winget なら、その 1 行だけ' '⚠️ winget が古く、codex と打てる形を作れない (winget 1.29 以前で、開発者モードも off) → ※ の手順で直す ⚠️' { Get-Verdict (New-State (Join-Change $fallback $oldWinget)) }
-Test-Case '昇格した会話でも揃っていれば締めの行は出さない' '' { Get-Verdict (New-State $elevated) }
-
-# 昇格して winget を打つ道は無い (UAC を出さない)
-Test-Case 'Install-Codex.ps1 と共通の枠は Start-Process -Verb RunAs を使わない' 'False False' { "$((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-Codex.ps1') -Raw) -match 'RunAs') $((Get-Content -LiteralPath (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'winget') 'WingetPortable.ps1') -Raw) -match 'RunAs')" }
-
-# Find-PortableExe: この PC の CPU の名前を先に見て、無ければもう一方。hardlink の codex.exe は置き場所の exe としては拾わない
-$findRoot = Join-Path ([IO.Path]::GetTempPath()) "install-codex-tests-find-$PID"
-$x64 = Join-Path $findRoot 'codex-x86_64-pc-windows-msvc.exe'
-$arm = Join-Path $findRoot 'codex-aarch64-pc-windows-msvc.exe'
-New-Item -ItemType Directory -Force -Path $findRoot | Out-Null
-function Find-Exe { $t = Get-CodexTool; $t.PackageDir = $findRoot; $t.LinksDir = $Links; Find-PortableExe -Tool (Complete-PortableTool -Tool $t) }
-Test-Case '置き場所に無ければ空' '' { Find-Exe }
-New-Item -ItemType File -Force -Path (Join-Path $findRoot 'codex.exe') | Out-Null
-Test-Case 'codex.exe (hardlink) だけなら空' '' { Find-Exe }
-New-Item -ItemType File -Force -Path $arm | Out-Null
-Test-Case 'x64 の PC でも、arm64 の exe しか無ければそれ' $arm { Find-Exe }
-New-Item -ItemType File -Force -Path $x64 | Out-Null
-Test-Case 'x64 の PC では x86_64 の exe を先に見る' $x64 { Find-Exe }
-$env:PROCESSOR_ARCHITECTURE = 'ARM64'
-Test-Case 'arm64 の PC では aarch64 の exe を先に見る' $arm { Find-Exe }
-$env:PROCESSOR_ARCHITEW6432 = 'ARM64'
-$env:PROCESSOR_ARCHITECTURE = 'x86'
-Test-Case '32 bit の PowerShell でも、PROCESSOR_ARCHITEW6432 の CPU の名前で見る' $arm { Find-Exe }
-$env:PROCESSOR_ARCHITEW6432 = $null
-$env:PROCESSOR_ARCHITECTURE = 'AMD64'
-Remove-Item -LiteralPath $findRoot -Recurse -Force
+Test-Case 'plan: 入っていなければ install' 'install' { Get-CodexPlan -State (New-State $missing) -Version $V }
+Test-Case 'plan: 揃っていれば none' 'none' { Get-CodexPlan -State (New-State) -Version $V }
+Test-Case 'plan: 版が違えば change (上げも下げも)' 'change change' { "$(Get-CodexPlan -State (New-State @{ Installed = $Older }) -Version $V) $(Get-CodexPlan -State (New-State @{ Installed = $Newer }) -Version $V)" }
+Test-Case 'plan: 署名が合わない・版が読めない・package の形が違えば repair' 'repair repair repair' { "$(Get-CodexPlan -State (New-State @{ Rejected = $true; Installed = $null }) -Version $V) $(Get-CodexPlan -State (New-State @{ Installed = $null }) -Version $V) $(Get-CodexPlan -State (New-State @{ PackageProblem = 'x' }) -Version $V)" }
 
 # ---------------------------------------------------------------------------
-# 入口から流れまで (Start-WingetPortable に Codex CLI の表を渡す)。Windows に触る関数を偽物に差し替えて、打つ winget の順と、custom の口で
-# codex-path の行を外す・足す段と、途中で失敗したときの扱いを確かめる。ここより後ろでは本物の関数は使えない
+# PATH
 # ---------------------------------------------------------------------------
-$env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) "install-codex-tests-$PID"
-$FakeExe = Join-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe') 'codex-x86_64-pc-windows-msvc.exe'
-
-# Get-Command winget を通すためだけの関数 (呼ばれるのは下の Invoke-Winget)
-function winget { }
-# 打った winget を記録する (pin は 'pin add' のように 2 語)。install は exe を置き、uninstall は消す
-function Invoke-Winget {
-    param([string[]]$Arguments)
-    $verb = if ($Arguments[0] -eq 'pin') { "pin $($Arguments[1])" } else { $Arguments[0] }
-    $script:Calls.Add($verb)
-    $code = 0
-    if ($script:Fail.ContainsKey($verb)) { $code = $script:Fail[$verb] }
-    if (($code -eq 0) -and ($verb -eq 'install')) { New-Item -ItemType File -Force -Path $FakeExe | Out-Null }
-    if (($code -eq 0) -and ($verb -eq 'uninstall')) { Remove-Item -LiteralPath $FakeExe -Force -ErrorAction SilentlyContinue }
-    $lines = @()
-    if (($verb -eq 'pin list') -and $script:PinListed) { $lines = @("Codex $Id $V winget Pinning") }
-    [pscustomobject]@{ ExitCode = $code; Lines = $lines }
+Test-Case 'PATH の要素: " と前後の空白と末尾の \ を落とし、大文字小文字を区別せずに比べる' 'True True False False' {
+    $quoted = ' "' + $Bin.ToUpper() + '\" '
+    @(
+        (Test-CodexPathEntry -Entry $quoted -Dir $Bin)
+        (Test-CodexPathEntry -Entry ($Bin + '\') -Dir ($Bin + '\'))
+        (Test-CodexPathEntry -Entry ($Bin + '\x') -Dir $Bin)
+        (Test-CodexPathEntry -Entry '' -Dir $Bin)
+    )
 }
-function Get-PortableState { param($Tool, $Target) $script:States.Dequeue() }
-function Get-PortableBusyProcess { param($Tool) @($script:Busy) }
-function Get-CimInstance { [pscustomobject]@{ CommandLine = 'codex.exe exec hello' } }
-# 入れた後の PATH の codex と同梱の rg (揃える流れが codex-path を足すかを決める)。足したら 'path add' を記録する
-function Get-CodexPathState { param($Tool) [pscustomobject]@{ Resolved = $null; Kind = 'package'; RgDir = (Join-Path $Tool.PackageDir 'codex-path'); RgState = $script:RgAfter; MangledPath = 0 } }
-function Add-CodexUserPath { param($Dir) $script:Calls.Add("path add $(Split-Path -Leaf $Dir)") }
-# 外す行 (自分の codex-path) を記録する。化けた行は渡さなくても外す
-function Remove-CodexUserPath { param([string[]]$Dirs) $script:Calls.Add("path remove [$(@($Dirs | Where-Object { $_ } | ForEach-Object { Split-Path -Leaf $_ }) -join ' ')]"); 0 }
+Test-Case 'PATH の要素: %VAR% を展開して比べる' 'True' {
+    $saved = [Environment]::GetEnvironmentVariable('CODEX_TEST_LOCAL')
+    [Environment]::SetEnvironmentVariable('CODEX_TEST_LOCAL', $Local)
+    try { Test-CodexPathEntry -Entry '%CODEX_TEST_LOCAL%\Programs\codex\bin' -Dir $Bin } finally { [Environment]::SetEnvironmentVariable('CODEX_TEST_LOCAL', $saved) }
+}
+Test-Case 'PATH に足す: 末尾の ; を落として末尾に足す。既にあれば変えない。空なら置くだけ' "C:\a;$Bin|C:\a;$Bin|$Bin" { "$(Get-CodexPathValueWithEntry -Raw 'C:\a;' -Dir $Bin)|$(Get-CodexPathValueWithEntry -Raw "C:\a;$Bin" -Dir $Bin)|$(Get-CodexPathValueWithEntry -Raw '' -Dir $Bin)" }
+Test-Case '化けた codex-path の行 (\codex-path) を数える (前後の空白・"・末尾の \ も)' '2' { Get-CodexMangledPathCount -Raw "C:\a;\codex-path; `"\codex-path\`";D:\codex-path" }
+Test-Case '前の Install-Codex の codex-path の行と化けた行を抜き、ほかは書き方ごと残す' "%USERPROFILE%\bin;;C:\a;D:\codex-path;" { Get-CodexPathValueWithoutEntries -Raw "%USERPROFILE%\bin;$Legacy\codex-path;;C:\a;\codex-path;D:\codex-path;" -Dirs @("$Legacy\codex-path") }
+Test-Case '抜く行を渡さなければ化けた行だけを抜く' 'C:\a' { Get-CodexPathValueWithoutEntries -Raw 'C:\a;\codex-path' -Dirs @() }
+Test-Case 'PATH の要素の数を数える' '2 0' { "$(Get-CodexPathEntryCount -Raw "$Legacy\codex-path;C:\a;$Legacy\codex-path\" -Dir "$Legacy\codex-path") $(Get-CodexPathEntryCount -Raw 'C:\a' -Dir $Bin)" }
 
-# 1 回ぶんの流れを走らせ、打った winget・画面の行・終了コードを返す。
-# $States は Get-PortableState が返す順 (揃える前と、揃えた後に読み直したもの)
+$files = @("$Npm\codex.cmd", "$Bin\codex.exe", "$Links\codex.exe")
+$exists = { param($p) $files -contains $p }
+Test-Case 'PATH の前から codex を引く (.exe・.cmd・.bat・.ps1。" と末尾の \ を落とす)' "$Npm\codex.cmd|$Bin\codex.exe|" {
+    $first = Resolve-CodexOnPath -PathValue ('C:\a;' + $Npm + ';' + $Bin) -Exists $exists
+    $quoted = Resolve-CodexOnPath -PathValue ('"' + $Bin + '\";' + $Npm) -Exists $exists
+    $none = Resolve-CodexOnPath -PathValue 'C:\a;;' -Exists $exists
+    "$first|$quoted|$none"
+}
+Test-Case 'PATH の codex の種類: ours・winget (Links と置き場所の下)・other・none' 'ours winget winget other none' {
+    @("$Bin\codex.exe", "$Links\codex.exe", "$Legacy\codex.exe", "$Npm\codex.cmd", $null) | ForEach-Object { Get-CodexPathKind -Resolved $_ -BinDir $Bin -LegacyDir $Legacy -LinksDir $Links }
+}
+Test-Case '前に winget で入れたもの: 記録があれば winget、記録が無くて残っていれば leftover、無ければ $null' 'winget winget leftover leftover True' { "$(Get-CodexLegacyKind -Arp $true -PackageDir $false -Link $false) $(Get-CodexLegacyKind -Arp $true -PackageDir $true -Link $true) $(Get-CodexLegacyKind -Arp $false -PackageDir $true -Link $false) $(Get-CodexLegacyKind -Arp $false -PackageDir $false -Link $true) $($null -eq (Get-CodexLegacyKind -Arp $false -PackageDir $false -Link $false))" }
+Test-Case '動いているプロセス: 置き場所の下と名指しのファイル (大文字小文字を区別しない)。隣の名前は当てない' 'True True False False' { "$(Test-CodexBusyEntry -Path "$($Dir.ToUpper())\codex-path\rg.exe" -Dirs @($Dir)) $(Test-CodexBusyEntry -Path "$Links\codex.exe" -Dirs @($Legacy) -Files @("$Links\codex.exe")) $(Test-CodexBusyEntry -Path "$Dir.old\bin\codex.exe" -Dirs @($Dir)) $(Test-CodexBusyEntry -Path '' -Dirs @($Dir))" }
+
+# ---------------------------------------------------------------------------
+# 直すこと・終了コード・表・締めの行
+# ---------------------------------------------------------------------------
+function Get-Summary {
+    param($State)
+    $p = Get-CodexProblems -State $State
+    "$(Get-CodexExitCode -State $State -Problems $p) sync=$(@($p.Sync) -join ',') manual=$(@($p.Manual) -join ',')"
+}
+Test-Case '揃っていれば 0' '0 sync= manual=' { Get-Summary (New-State) }
+Test-Case '入っていなければ 3 (PATH の行は数えない)' '3 sync= manual=' { Get-Summary (New-State $missing) }
+Test-Case '版が違えば 1 (揃える)' '1 sync=version manual=' { Get-Summary (New-State @{ Installed = $Older; Plan = 'change'; Direction = 'up' }) }
+Test-Case 'ユーザーの PATH に bin が無ければ 1 (揃える)' '1 sync=path manual=' { Get-Summary (New-State @{ PathListed = $false; PathKind = 'none'; PathResolved = $null }) }
+Test-Case '前に winget で入れたものがあれば、外す (揃える)' '1 sync=legacy manual=' { Get-Summary (New-State @{ Legacy = 'winget'; LegacyPath = 1; MangledPath = 1 }) }
+Test-Case '昇格した会話では、前の winget のものを外せない (※)' '1 sync= manual=elevated' { Get-Summary (New-State @{ Legacy = 'winget'; Elevated = $true; LegacyPath = 1 }) }
+Test-Case 'winget が無ければ、前の winget のものを外せない (※)' '1 sync= manual=no-winget' { Get-Summary (New-State @{ Legacy = 'winget'; Winget = $false }) }
+Test-Case 'winget の記録の無い残りは消さない (※)。古い PATH の行は抜く' '1 sync=old-path manual=leftover' { Get-Summary (New-State @{ Legacy = 'leftover'; LegacyLeftovers = @($Legacy); MangledPath = 1 }) }
+Test-Case '古い PATH の行だけが残っていれば抜く (揃える)' '1 sync=old-path manual=' { Get-Summary (New-State @{ LegacyPath = 2 }) }
+Test-Case 'PATH でほかの codex が先なら ※ (入っていなければ 3 のまま)' '1 sync= manual=other / 3 sync= manual=other' { "$(Get-Summary (New-State @{ PathKind = 'other'; PathResolved = "$Npm\codex.cmd" })) / $(Get-Summary (New-State ($missing + @{}) | ForEach-Object { $_.PathKind = 'other'; $_.PathResolved = "$Npm\codex.cmd"; $_ }))" }
+Test-Case 'package の無い CPU なら、入っていなくても 1 (※)' '1 sync= manual=arch' { Get-Summary (New-State ($missing + @{}) | ForEach-Object { $_.Target = $null; $_.Architecture = 'x86'; $_ }) }
+Test-Case '置き場所が既定でなければ、PATH・前の winget のもの・ほかの codex を見ない' '0 sync= manual=' { Get-Summary (New-State @{ Default = $false; PathListed = $false; Legacy = 'winget'; LegacyPath = 1; PathKind = 'other'; PathResolved = "$Npm\codex.cmd" }) }
+Test-Case '入れ替えるのに置き場所の exe が動いていれば止める (入れるとき・揃っているときは止めない)' 'busy  ' {
+    $busy = @([pscustomobject]@{ Id = 1; Name = 'codex.exe'; Path = "$Bin\codex.exe" })
+    "$(Get-CodexApplyBlocker -State (New-State @{ Plan = 'change'; Busy = $busy })) $(Get-CodexApplyBlocker -State (New-State @{ Plan = 'none'; Busy = $busy })) $(Get-CodexApplyBlocker -State (New-State @{ Plan = 'change' }))"
+}
+
+function Get-Rows { param($State) @(Format-CodexState -State $State -Pins $P -Locations $L | ForEach-Object { $_.Text }) }
+function Get-Verdict { param($State) @(Format-CodexVerdict -State $State -Problems (Get-CodexProblems -State $State)) -join "`n" }
+
+Test-Case '表: 見出し (runner が読む) と、揃っているときの行' "Codex CLI (GitHub の release の package、$Dir)|  入っている版     : $V (codex --version)|  固定した版       : $V ($X64) → そのまま|  署名             : OpenAI OpCo, LLC (Valid。発行元は Microsoft ID Verified CS の CA)|  package の形     : codex-package.json と同梱の rg・helper がある|  ユーザーの PATH  : $Bin あり|  PATH の codex    : $Bin\codex.exe|  winget の codex  : 無い" { (Get-Rows (New-State)) -join '|' }
+Test-Case '表: 入っていなければ、署名と package の行は出さない' "  入っている版     : 入っていない|⚠ 固定した版       : $V ($X64) → 入れる|  ユーザーの PATH  : $Bin 無し → 足す|  PATH の codex    : 見つからない" { (Get-Rows (New-State $missing))[1..4] -join '|' }
+Test-Case '表: 上げる・下げる' "⚠ 固定した版       : $V ($X64) → 入れ替える (上げる)|⚠ 固定した版       : $V ($X64) → 入れ替える (下げる)" { "$((Get-Rows (New-State @{ Installed = $Older; Plan = 'change'; Direction = 'up' }))[2])|$((Get-Rows (New-State @{ Installed = $Newer; Plan = 'change'; Direction = 'down' }))[2])" }
+Test-Case '表: 署名が合わなければ、版を読まずに入れ直す' "  入っている版     : 不明 (署名が合わないので codex --version を打たない)|⚠ 固定した版       : $V ($X64) → 入れ直す|⚠ 署名             : 署名が Valid でない (HashMismatch) → 入れ直す (動かさない)" {
+    $s = New-State @{ Signature = (New-Sig -Status 'HashMismatch'); Rejected = $true; Installed = $null; Plan = 'repair' }
+    (Get-Rows $s)[1..3] -join '|'
+}
+Test-Case '表: package の形が違えば入れ直す' '⚠ package の形     : package に codex-path\rg.exe が無い → 入れ直す' { (Get-Rows (New-State @{ PackageProblem = 'package に codex-path\rg.exe が無い'; Plan = 'repair' }))[4] }
+Test-Case '表: 前の winget のものと古い PATH の行' "⚠ winget の codex  : 入っている (OpenAI.Codex の portable) → pin を外して winget uninstall で外す|⚠ 古い PATH の行   : $Legacy\codex-path が 1 行・\codex-path (化けた行) が 2 行 → 取り除く (前の Install-Codex が足したもの)" { (Get-Rows (New-State @{ Legacy = 'winget'; LegacyPath = 1; MangledPath = 2; PathKind = 'winget'; PathResolved = "$Links\codex.exe" }))[-2..-1] -join '|' }
+Test-Case '表: 昇格した会話では外さないと出し、※ で打ち直し方を添える' '⚠ winget の codex  : 入っている (OpenAI.Codex の portable) → 外す (昇格した会話では winget が外さない)|※ 昇格していない PowerShell (デスクトップの普通の端末) で Install-Codex を打ち直す (winget 1.30 は、昇格した会話から user スコープの portable を外すのを断る。win/README.md の「Codex CLI」)' { (Get-Rows (New-State @{ Legacy = 'winget'; Elevated = $true }))[-2..-1] -join '|' }
+Test-Case '表: PATH でほかの codex が先なら ⚠ と、外し方の ※' "⚠ PATH の codex    : $Npm\codex.cmd (dotfiles のものではない)|※ PATH のずれは Install-Codex では直らない。$Npm の codex を外す (npm の @openai/codex なら npm uninstall -g @openai/codex) か、$Npm をユーザーの PATH から外す (win/README.md の「Codex CLI」)" {
+    $r = Get-Rows (New-State @{ PathKind = 'other'; PathResolved = "$Npm\codex.cmd" })
+    "$($r[6])|$($r[-1])"
+}
+Test-Case '表: 入れ替えるのに動いていれば ※ で知らせる' '※ codex.exe など置き場所の exe が 1 個動いている。入れ替えるには、動いている codex (ほかの端末の会話など) を終わらせてから Install-Codex を打ち直す (このスクリプトは止めない)' { (Get-Rows (New-State @{ Installed = $Older; Plan = 'change'; Busy = @([pscustomobject]@{ Id = 1 }) }))[-1] }
+Test-Case '表: 置き場所が既定でなければ、PATH に触らないと出し、前の winget のものの行は出さない' "  ユーザーの PATH  : 触らない (置き場所が既定でない)|  PATH の codex    : 見つからない" { (Get-Rows (New-State @{ Default = $false; PathKind = 'none'; PathResolved = $null; Legacy = 'winget' }))[-2..-1] -join '|' }
+
+Test-Case '締めの行: 揃っていれば何も出さない' '' { Get-Verdict (New-State) }
+Test-Case '締めの行: 入っていなければ Install-Codex で入れる' '⚠️ Codex CLI が入っていない → Install-Codex で入れる ⚠️' { Get-Verdict (New-State $missing) }
+Test-Case '締めの行: Install-Codex で直るものがあれば Install-Codex で揃える' '⚠️ Codex CLI が固定した版・置き場所と揃っていない → Install-Codex で揃える ⚠️' { Get-Verdict (New-State @{ Legacy = 'winget' }) }
+Test-Case '締めの行: 人が直すものは ※ の手順で直す (揃える行と並べる)' "⚠️ Codex CLI が固定した版・置き場所と揃っていない → Install-Codex で揃える ⚠️`n⚠️ PATH で dotfiles の codex より先に別の codex が引かれる → ※ の手順で直す ⚠️" { Get-Verdict (New-State @{ Installed = $Older; Plan = 'change'; PathKind = 'other'; PathResolved = "$Npm\codex.cmd" }) }
+Test-Case '締めの行: 昇格・winget が無い・記録の無い残り' "⚠️ 昇格した PowerShell では winget が前の Codex CLI (OpenAI.Codex) を外せない → ※ の手順で直す ⚠️|⚠️ winget が見つからず、前に winget で入れた Codex CLI (OpenAI.Codex) を外せない → ※ の手順で直す ⚠️|⚠️ 前に winget で入れた Codex CLI の残りがある → ※ の手順で直す ⚠️" { "$(Get-Verdict (New-State @{ Legacy = 'winget'; Elevated = $true }))|$(Get-Verdict (New-State @{ Legacy = 'winget'; Winget = $false }))|$(Get-Verdict (New-State @{ Legacy = 'leftover'; LegacyLeftovers = @($Legacy) }))" }
+Test-Case '締めの行: package の無い CPU なら ※ だけ' '⚠️ この PC の CPU (x86) に合う Codex CLI の package が無い → ※ の手順で直す ⚠️' { Get-Verdict (New-State ($missing + @{}) | ForEach-Object { $_.Target = $null; $_.Architecture = 'x86'; $_ }) }
+
+# ---------------------------------------------------------------------------
+# 流れ (Invoke-InstallCodex)。状態を読む・入れる・PATH・前の winget のものを外す口を偽物にして、呼んだものと終了コードを見る
+# ---------------------------------------------------------------------------
+# 本物の Install-CodexPackage は、下の「置き場所の入れ替え」で戻して使う
+$RealInstallCodexPackage = ${function:Install-CodexPackage}
+function Get-CodexState { $script:Calls.Add('state'); $script:States.Dequeue() }
+function Write-CodexState { }
+function Get-CodexDownloadBlocker { $script:Blocker }
+function Install-CodexPackage {
+    $script:Calls.Add('install')
+    if ($script:InstallLocked) { throw (New-CodexLockedError -Message '置き場所 D:\t\codex を入れ替えられない (D:\t\codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access denied)。前の版のまま') }
+    if ($script:InstallFails) { throw 'curl.exe の終了コード 6' }
+}
+function Add-CodexUserPath { $script:Calls.Add('path') }
+function Remove-CodexLegacyWinget { $script:Calls.Add('legacy'); $true }
+function Remove-CodexUserPathEntries { $script:Calls.Add('old-path'); 0 }
+
 function Invoke-Flow {
-    param([object[]]$States, [switch]$Check, [switch]$IfMissing, [hashtable]$Fail = @{}, [int]$Busy = 0, [switch]$ExeExists, [switch]$PinListed, [string]$RgAfter = 'na')
+    param([object[]]$States, [switch]$Check, [switch]$IfMissing, [switch]$InstallFails, [switch]$InstallLocked, [string]$Blocker, $Locations = $L)
     $script:Calls = [System.Collections.Generic.List[string]]::new()
     $script:States = [System.Collections.Generic.Queue[object]]::new()
     foreach ($s in $States) { $script:States.Enqueue($s) }
-    $script:Fail = $Fail
-    $script:Busy = @()
-    if ($Busy -gt 0) { $script:Busy = @(1..$Busy | ForEach-Object { [pscustomobject]@{ Id = 1000 + $_ } }) }
-    $script:PinListed = [bool]$PinListed
-    $script:RgAfter = $RgAfter
-    Remove-Item -LiteralPath $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue
-    if ($ExeExists) { New-Item -ItemType File -Force -Path $FakeExe | Out-Null }
-    $out = @(Start-WingetPortable -Tool (Get-CodexTool) -Version $V -Check:$Check -IfMissing:$IfMissing 6>&1)
-    [pscustomobject]@{
-        Calls = ($script:Calls -join ' ')
-        Text  = (@($out | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
-        Code  = @($out | Where-Object { $_ -is [int] })[-1]
+    $script:InstallFails = [bool]$InstallFails
+    $script:InstallLocked = [bool]$InstallLocked
+    $script:Blocker = if ($Blocker) { $Blocker } else { $null }
+    $savedArch = $env:PROCESSOR_ARCHITECTURE
+    $savedArch6432 = $env:PROCESSOR_ARCHITEW6432
+    $env:PROCESSOR_ARCHITECTURE = 'AMD64'
+    $env:PROCESSOR_ARCHITEW6432 = $null
+    try {
+        $text = @(Invoke-InstallCodex -Check:$Check -IfMissing:$IfMissing -Pins $P -Locations $Locations 6>&1 | ForEach-Object { "$_" })
+    } finally {
+        $env:PROCESSOR_ARCHITECTURE = $savedArch
+        $env:PROCESSOR_ARCHITEW6432 = $savedArch6432
     }
+    # 終了コードは出力の最後の値 (Write-Host の行は情報の流れから混ざる)
+    [pscustomobject]@{ Code = $text[-1]; Calls = ($script:Calls -join ' '); Text = ($text -join "`n") }
+}
+$okState = New-State
+$installState = New-State $missing
+$changeState = New-State @{ Installed = $Older; Plan = 'change'; Direction = 'up' }
+
+Test-Case '-Check は何も変えずに終了コードを返す' '3 state' { $r = Invoke-Flow -States @($installState) -Check; "$($r.Code) $($r.Calls)" }
+Test-Case '-Check は揃っていれば 0 と「揃っている」' '0 state True' { $r = Invoke-Flow -States @($okState) -Check; "$($r.Code) $($r.Calls) $($r.Text -like '*揃っている (固定した版・ユーザーの PATH)*')" }
+Test-Case '-IfMissing は入っていれば入れ替えない (-Check と同じ)' '1 state' { $r = Invoke-Flow -States @($changeState) -IfMissing; "$($r.Code) $($r.Calls)" }
+Test-Case '-IfMissing は入っていなければ入れ、PATH を足して、読み直す' '0 state install path state' { $r = Invoke-Flow -States @($installState, $okState) -IfMissing; "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 版が違えば入れ替えて PATH を確かめる' '0 state install path state' { $r = Invoke-Flow -States @($changeState, $okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 揃っていれば何もしない' '0 state' { $r = Invoke-Flow -States @($okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: PATH だけなら入れずに足す' '0 state path state' { $r = Invoke-Flow -States @((New-State @{ PathListed = $false }), $okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 前の winget のものがあれば、入れた後に外す' '0 state path legacy state' { $r = Invoke-Flow -States @((New-State @{ Legacy = 'winget'; LegacyPath = 1 }), $okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 入っていなくて前の winget のものがあれば、入れてから外す' '0 state install path legacy state' { $r = Invoke-Flow -States @((New-State ($missing + @{ Legacy = 'winget' })), $okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 古い PATH の行だけなら抜く' '0 state path old-path state' { $r = Invoke-Flow -States @((New-State @{ MangledPath = 1 }), $okState); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 昇格した会話では前の winget のものに触らず、直せるものが無いと出す' '1 state True' { $r = Invoke-Flow -States @((New-State @{ Legacy = 'winget'; Elevated = $true })); "$($r.Code) $($r.Calls) $($r.Text -like '*Install-Codex で直せるものは無い*')" }
+Test-Case '揃える: 入れ替えるのに動いていれば、何も変えずに止める' '1 state True' { $r = Invoke-Flow -States @((New-State @{ Installed = $Older; Plan = 'change'; Busy = @([pscustomobject]@{ Id = 7; Path = "$Bin\codex.exe" }) })); "$($r.Code) $($r.Calls) $($r.Text -like '*7  C:\Users\u\AppData\Local\Programs\codex\bin\codex.exe*')" }
+Test-Case '揃える: curl.exe か tar.exe が無ければ入れない' '1 state True' { $r = Invoke-Flow -States @($installState) -Blocker 'curl.exe と System32\tar.exe が要る'; "$($r.Code) $($r.Calls) $($r.Text -like '*入れられない: curl.exe*')" }
+Test-Case '揃える: 落とせなければ止め、打ち直し方を出す (PATH にも触らない)' '1 state install True' { $r = Invoke-Flow -States @($installState) -InstallFails; "$($r.Code) $($r.Calls) $($r.Text -like '*ネットワークを確かめて Install-Codex を打ち直す*')" }
+Test-Case '揃える: 置き場所のファイルが使われていて入れ替えられなければ、ネットワークでなく、待つ・閉じる直し方を出す' '1 state install True False' {
+    $r = Invoke-Flow -States @($changeState) -InstallLocked
+    "$($r.Code) $($r.Calls) $($r.Text -like '*しばらく待って Install-Codex を打ち直す。続くなら、codex と置き場所を開いているものを閉じてから打ち直す*') $($r.Text -like '*ネットワーク*')"
+}
+Test-Case '揃える: 読み直してまだ揃っていなければ 1' '1 state install path state' { $r = Invoke-Flow -States @($installState, (New-State @{ PathKind = 'other'; PathResolved = "$Npm\codex.cmd" })); "$($r.Code) $($r.Calls)" }
+Test-Case '揃える: 置き場所が既定でなければ PATH と前の winget のものに触らない' '0 state install state' {
+    $t = Get-CodexLocations -InstallDir 'D:\t\codex' -LocalAppData $Local
+    $r = Invoke-Flow -States @((New-State ($missing + @{ Default = $false; Legacy = 'winget' })), (New-State @{ Default = $false })) -Locations $t
+    "$($r.Code) $($r.Calls)"
 }
 
-$changeState = New-State $handNewer
-$synced = New-State
-$syncedHard = New-State $hardlinkForm
-$fallbackState = New-State $fallback
-Test-Case '-Check は winget を打たない' '1 []' { $r = Invoke-Flow -States @($changeState) -Check -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case '-IfMissing は入っていれば何も打たない (版がずれていても入れ替えない)' '1 []' { $r = Invoke-Flow -States @($changeState) -IfMissing -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case '-IfMissing は入っていなければ、昇格せずに install して pin を足す' '0 [install pin list pin add]' { $r = Invoke-Flow -States @((New-State $missing), $synced) -IfMissing; "$($r.Code) [$($r.Calls)]" }
-Test-Case '入れた後が hardlink の形で codex-path が PATH に無ければ、ユーザーの PATH に足す' '0 [install pin list pin add path add codex-path]' { $r = Invoke-Flow -States @((New-State $missing), $syncedHard) -IfMissing -RgAfter missing; "$($r.Code) [$($r.Calls)]" }
-Test-Case '揃っていれば何も打たない' '0 []' { $r = Invoke-Flow -States @($synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case 'pin だけ無ければ pin を足すだけ' '0 [pin list pin add]' { $r = Invoke-Flow -States @((New-State @{ Pinned = $false }), $synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case 'hardlink の形で codex-path だけが PATH に無ければ、winget を打たずに PATH に足す' '0 [pin list path add codex-path]' { $r = Invoke-Flow -States @((New-State $hardRgMissing), $syncedHard) -ExeExists -PinListed -RgAfter missing; "$($r.Code) [$($r.Calls)]" }
-Test-Case '下げる入れ替えは、取得を確かめてから、自分の codex-path の行を外して uninstall → install して pin を足す' '0 [download path remove [codex-path] uninstall install pin list pin add]' { $r = Invoke-Flow -States @($changeState, $synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case 'codex と打てる形が無い形は、取得を確かめてから入れ直す' '0 [download path remove [codex-path] uninstall install pin list pin add]' { $r = Invoke-Flow -States @($fallbackState, $syncedHard) -ExeExists; "$($r.Code) [$($r.Calls)]" }
-$pinnedNewer = Join-Change $handNewer @{ Pinned = $true }
-Test-Case 'pin があれば、入れ替えの前に外す (codex-path の行は pin の後・winget の前に外す)' '0 [download pin remove path remove [codex-path] uninstall install pin list pin add]' { $r = Invoke-Flow -States @((New-State $pinnedNewer), $synced) -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case '動いている codex があれば、winget を 1 つも打たずに止まり、PID とコマンドラインを出す' '1 [] True' { $r = Invoke-Flow -States @((New-State ($handNewer + @{ BusyCount = 1 }))) -Busy 1 -ExeExists; "$($r.Code) [$($r.Calls)] $($r.Text -like '*1001*codex.exe exec hello*')" }
-Test-Case '取得が落ちたら、何も変えずに止まる' '1 [download] True' { $r = Invoke-Flow -States @($changeState) -Fail @{ download = 1 } -ExeExists; "$($r.Code) [$($r.Calls)] $($r.Text -like '*何も変えていない*')" }
-Test-Case 'uninstall が落ちたら install せず、pin を足す (入っている版は残る)' '1 [download path remove [codex-path] uninstall pin list pin add]' { $r = Invoke-Flow -States @($changeState, $changeState) -Fail @{ uninstall = 1 } -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case 'uninstall の後に install が落ちたら、入れ直し方を出す' $true { $r = Invoke-Flow -States @($changeState, (New-State $missing)) -Fail @{ install = 1 } -ExeExists; ($r.Code -eq 1) -and ($r.Calls -eq 'download path remove [codex-path] uninstall install pin list') -and ($r.Text -like '*Install-Codex を打ち直す*') }
-Test-Case 'winget が 0x8A15007D で断ったら、昇格していない PowerShell で打ち直すと出す' $true { $r = Invoke-Flow -States @((New-State $missing), (New-State $missing)) -Fail @{ install = -1978335107 } -IfMissing; ($r.Code -eq 1) -and ($r.Text -like '*0x8A15007D*昇格していない PowerShell で Install-Codex を打ち直す*') }
-Test-Case 'hardlink の形で入れ替えたら、外した codex-path の行を入れた後に足し直す' '0 [download path remove [codex-path] uninstall install pin list pin add path add codex-path]' { $r = Invoke-Flow -States @((New-State ($handNewer + $hardlinkForm)), $syncedHard) -ExeExists -RgAfter missing; "$($r.Code) [$($r.Calls)]" }
-Test-Case '化けた codex-path の行だけが残っていれば、winget を打たずに化けた行だけを外す' '0 [path remove [] pin list]' { $r = Invoke-Flow -States @((New-State @{ MangledPath = 1 }), $synced) -ExeExists -PinListed; "$($r.Code) [$($r.Calls)]" }
-Test-Case '入っていないときに化けた行があれば、入れる前に外す' '0 [path remove [] install pin list pin add]' { $r = Invoke-Flow -States @((New-State ($missing + @{ MangledPath = 1 })), $synced) -IfMissing; "$($r.Code) [$($r.Calls)]" }
-Test-Case '-Check は化けた行があっても PATH を変えない' '1 []' { $r = Invoke-Flow -States @((New-State @{ MangledPath = 1 })) -Check -ExeExists; "$($r.Code) [$($r.Calls)]" }
-Test-Case '固定した版が winget に無ければ、winget を打たずに止まる' '1 []' { $r = Invoke-Flow -States @((New-State ($missing + @{ Versions = @($Newer); Latest = $Newer }))); "$($r.Code) [$($r.Calls)]" }
-Test-Case '昇格した会話なら、引数なしでも winget を打たずに 1 で止まり、昇格していない PowerShell で打ち直すと出す' '1 [] True' { $r = Invoke-Flow -States @((New-State ($missing + $elevated))); "$($r.Code) [$($r.Calls)] $($r.Text -like '*昇格していない PowerShell で Install-Codex を打ち直す*')" }
-Test-Case 'old-winget なら、引数なしでも winget を打たずに 1 で止まり、winget の更新の手を出す' '1 [] True' { $r = Invoke-Flow -States @((New-State (Join-Change $fallback $oldWinget))) -ExeExists; "$($r.Code) [$($r.Calls)] $($r.Text -like '*winget を更新するか開発者モードを on にしてから打ち直す*')" }
-Test-Case '昇格・old-winget なら、-IfMissing でも入れずに 1 (codex-path も触らない)' '1 [] 1 []' { $a = Invoke-Flow -States @((New-State (Join-Change $missing $elevated @{ MangledPath = 1 }))) -IfMissing; $b = Invoke-Flow -States @((New-State (Join-Change $missing $oldWinget))) -IfMissing; "$($a.Code) [$($a.Calls)] $($b.Code) [$($b.Calls)]" }
-$pathOnly = New-State @{ PathKind = 'other'; PathResolved = $Npm }
-Test-Case 'PATH のずれだけなら winget を打たずに 1 で止まり、※ の手順で直すと出す' '1 [] True' { $r = Invoke-Flow -States @($pathOnly) -ExeExists -PinListed; "$($r.Code) [$($r.Calls)] $($r.Text -like '*※ の手順で直す*')" }
-Test-Case '揃えた後も PATH のずれが残れば、版と pin と codex と打てる形は揃ったと出して 1' '1 True' { $r = Invoke-Flow -States @((New-State ($handNewer + @{ PathKind = 'other'; PathResolved = $Npm })), $pathOnly) -ExeExists; "$($r.Code) $($r.Text -like '*版と pin と codex と打てる形 は揃った*')" }
-Test-Case '揃えたら、揃ったと出す' $true { $r = Invoke-Flow -States @($fallbackState, $syncedHard) -ExeExists; ($r.Code -eq 0) -and ($r.Text -like '*揃った*') }
-Remove-Item -LiteralPath $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue
-$env:PROCESSOR_ARCHITECTURE = $savedArch
-$env:PROCESSOR_ARCHITEW6432 = $savedWow
+# ---------------------------------------------------------------------------
+# 展開した package の確かめ (Assert-CodexPackage)。一時ディレクトリに package の形を作り、署名と版の口を偽物にする
+# ---------------------------------------------------------------------------
+function Get-CodexSignature { param([string]$Path) if ($script:BadSig -and $Path.EndsWith($script:BadSig)) { New-Sig -Status 'NotSigned' } else { New-Sig } }
+function Get-CodexExeVersion { param([string]$Exe, [int]$TimeoutMs) $script:Timeouts.Add("$TimeoutMs"); if ($script:Reads.Count -gt 0) { $script:Reads.Dequeue() } else { $null } }
+function Wait-CodexRetry { $script:Waits++ }
+
+$Pkg = Join-Path ([IO.Path]::GetTempPath()) "install-codex-test-$PID"
+function New-Package {
+    param([string]$Manifest = $manifestText, [string[]]$Skip = @())
+    if (Test-Path -LiteralPath $Pkg) { Remove-Item -LiteralPath $Pkg -Recurse -Force }
+    foreach ($rel in @('bin\codex.exe', 'bin\codex-code-mode-host.exe', 'bin\codex-exec-server.exe', 'codex-path\rg.exe', 'codex-resources\codex-command-runner.exe', 'codex-resources\codex-windows-sandbox-setup.exe')) {
+        if ($Skip -contains $rel) { continue }
+        $path = Join-CodexPath -Root $Pkg -Relative $rel
+        New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
+        [IO.File]::WriteAllText($path, 'x')
+    }
+    [IO.File]::WriteAllText((Join-Path $Pkg 'codex-package.json'), $Manifest)
+}
+function Invoke-Assert {
+    param([object[]]$Reads, [string]$Manifest = $manifestText, [string[]]$Skip = @(), [string]$BadSig = '')
+    New-Package -Manifest $Manifest -Skip $Skip
+    $script:Timeouts = [System.Collections.Generic.List[string]]::new()
+    $script:Waits = 0
+    $script:BadSig = $BadSig
+    $script:Reads = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($r in $Reads) { $script:Reads.Enqueue($r) }
+    $result = try { $null = Assert-CodexPackage -Dir $Pkg -Version $V -Target $X64 6>&1; 'ok' } catch { $_.Exception.Message }
+    "$result | $($script:Timeouts -join ',') | $($script:Waits)"
+}
+Test-Case '展開した package: 形と署名と版が合えば通す (版を 1 回で読めれば読み直さない)' 'ok | 10000 | 0' { Invoke-Assert -Reads @($V) }
+Test-Case '展開した package: 版を初めは読めず、読み直して読めれば通す (待つ時間を延ばす)' 'ok | 10000,30000 | 1' { Invoke-Assert -Reads @($null, $V) }
+Test-Case '展開した package: 3 回とも版を読めなければ入れない' '落とした codex.exe の版を読めない (codex.exe --version が 60 秒までに答えない・起こせない)。入れない | 10000,30000,60000 | 2' { Invoke-Assert -Reads @($null, $null, $null) }
+Test-Case '展開した package: 違う版は読み直さずに入れない' "落とした codex.exe の版が $Newer で、固定した版 $V と違う。入れない | 10000 | 0" { Invoke-Assert -Reads @($Newer) }
+Test-Case '展開した package: codex-package.json の target が違えば、署名も版も見ずに入れない' "落とした package の codex-package.json の target が $X64 でない ($Arm)。入れない |  | 0" { Invoke-Assert -Reads @($V) -Manifest $manifestText.Replace($X64, $Arm) }
+Test-Case '展開した package: 無ければならないファイルが無ければ入れない' '落とした package に codex-path\rg.exe が無い。入れない |  | 0' { Invoke-Assert -Reads @($V) -Skip @('codex-path\rg.exe') }
+Test-Case '展開した package: codex-resources の exe の署名が合わなければ入れない' '落とした codex-command-runner.exe の 署名が Valid でない (NotSigned)。入れない |  | 0' { Invoke-Assert -Reads @($V) -BadSig 'codex-command-runner.exe' }
+Remove-Item -LiteralPath $Pkg -Recurse -Force -ErrorAction SilentlyContinue
+Test-Case '\ で区切った相対パスを、その OS の区切りでつなぐ' 'True' { (Join-CodexPath -Root 'r' -Relative 'bin\codex.exe') -eq (Join-Path (Join-Path 'r' 'bin') 'codex.exe') }
+
+# ---------------------------------------------------------------------------
+# 名前を変える・消すのが一時的に断られたときの打ち直し (Invoke-CodexIoRetry)。待つ口を偽物にして、打った回数と待った回数を見る
+# ---------------------------------------------------------------------------
+function Wait-CodexIoRetry { param([int]$Milliseconds) $script:IoWaits++ }
+$Denied = [IO.IOException]::new('Access to the path is denied.', -2147024891)        # 0x80070005 (ERROR_ACCESS_DENIED。Directory.Move がフォルダで投げる形)
+$Sharing = [IO.IOException]::new('The process cannot access the file.', -2147024864)  # 0x80070020 (ERROR_SHARING_VIOLATION)
+$AlreadyExists = [IO.IOException]::new('Cannot create a file when that file already exists.', -2147024713)  # 0x800700B7
+
+function Invoke-Retry {
+    param([int]$Fail, $Exception = $Denied)
+    $script:IoWaits = 0
+    $script:Tries = 0
+    $script:FailTimes = $Fail
+    $script:FailWith = $Exception
+    $result = try {
+        Invoke-CodexIoRetry -What 'x の名前を y に変える' -Action { $script:Tries++; if ($script:Tries -le $script:FailTimes) { throw $script:FailWith } } 6>&1 | Out-Null
+        'ok'
+    } catch {
+        "$(Test-CodexLockedError -Exception $_.Exception) $($_.Exception.Message)"
+    }
+    "$result | $($script:Tries) | $($script:IoWaits)"
+}
+Test-Case '打ち直し: 断られるのは、アクセス拒否・共有違反・UnauthorizedAccess (.NET のメソッドの包みの内側も)' 'True True True True' {
+    "$(Test-CodexTransientIoError -Exception $Denied) $(Test-CodexTransientIoError -Exception $Sharing) $(Test-CodexTransientIoError -Exception ([UnauthorizedAccessException]::new('x'))) $(Test-CodexTransientIoError -Exception ([Management.Automation.MethodInvocationException]::new('Exception calling "Move"', $Denied)))"
+}
+Test-Case '打ち直し: 置き先がある・見つからない・IO でない失敗は打ち直さない' 'False False False' {
+    "$(Test-CodexTransientIoError -Exception $AlreadyExists) $(Test-CodexTransientIoError -Exception ([IO.DirectoryNotFoundException]::new('x'))) $(Test-CodexTransientIoError -Exception ([Management.Automation.RuntimeException]::new('x')))"
+}
+Test-Case '打ち直し: 1 回で通れば待たない' 'ok | 1 | 0' { Invoke-Retry -Fail 0 }
+Test-Case '打ち直し: 何度か断られてから通れば、断られた回数だけ待って通る' 'ok | 4 | 3' { Invoke-Retry -Fail 3 }
+Test-Case '打ち直し: 共有違反も打ち直す' 'ok | 3 | 2' { Invoke-Retry -Fail 2 -Exception $Sharing }
+Test-Case '打ち直し: 上限 (250 ms ずつ 30 秒) まで断られれば、ロックの印を付けて止める' 'True x の名前を y に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied. | 121 | 120' { Invoke-Retry -Fail 1000 }
+Test-Case '打ち直し: 一時的でない失敗は打ち直さず、ロックの印も付けない' 'False Cannot create a file when that file already exists. | 1 | 0' { Invoke-Retry -Fail 1000 -Exception $AlreadyExists }
+
+# ---------------------------------------------------------------------------
+# 置き場所の入れ替え (Install-CodexPackage)。一時ディレクトリの本物のフォルダで流し、落とす・照らす・展開する・確かめる口と、名前を変える 1 回
+# (Move-CodexDirectoryOnce) を偽物にする。名前を変える 1 回は、元のフォルダの名前ごとに決めた回数だけアクセス拒否で断る
+# ---------------------------------------------------------------------------
+${function:Install-CodexPackage} = $RealInstallCodexPackage
+function Save-CodexDownload { param([string]$Url, [string]$OutFile) [IO.File]::WriteAllText($OutFile, 'tgz') }
+function Assert-CodexSha256 { }
+function Assert-CodexPackage { }
+function Invoke-CodexNative {
+    param([string]$FilePath, [string[]]$Arguments)
+    [IO.File]::WriteAllText((Join-Path $Arguments[3] 'marker'), 'new')
+    [pscustomobject]@{ ExitCode = 0; Lines = @() }
+}
+function Move-CodexDirectoryOnce {
+    param([string]$Path, [string]$Destination)
+    $leaf = Split-Path -Leaf $Path
+    $script:MoveCalls.Add($leaf)
+    if ($script:DenyMoves.ContainsKey($leaf) -and ($script:DenyMoves[$leaf] -gt 0)) {
+        $script:DenyMoves[$leaf]--
+        # $script: で読む (素の名前は、呼ぶ側の関数の同じ名前の変数を先に引く。変数の名前は大文字小文字を区別しない)
+        throw $script:Denied
+    }
+    [IO.Directory]::Move($Path, $Destination)
+}
+
+$SwapRoot = Join-Path ([IO.Path]::GetTempPath()) "install-codex-swap-test-$PID"
+function Invoke-Swap {
+    param([hashtable]$Deny = @{}, [switch]$NoPrevious)
+    if (Test-Path -LiteralPath $SwapRoot) { Remove-Item -LiteralPath $SwapRoot -Recurse -Force }
+    $dir = Join-Path $SwapRoot 'codex'
+    if (-not $NoPrevious) {
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'marker'), 'old')
+    }
+    $script:DenyMoves = @{} + $Deny
+    $script:MoveCalls = [System.Collections.Generic.List[string]]::new()
+    $script:IoWaits = 0
+    $locations = Get-CodexLocations -InstallDir $dir -LocalAppData $Local
+    $result = try {
+        Install-CodexPackage -Pins $P -Target $X64 -Locations $locations -Tar 'tar.exe' 6>&1 | Out-Null
+        'ok'
+    } catch {
+        "$(Test-CodexLockedError -Exception $_.Exception) $($_.Exception.Message.Replace($SwapRoot, '<root>'))"
+    }
+    $marker = Join-Path $dir 'marker'
+    $now = if (Test-Path -LiteralPath $marker) { [IO.File]::ReadAllText($marker) } else { '-' }
+    $oldMarker = Join-Path "$dir.old" 'marker'
+    $oldNow = if (Test-Path -LiteralPath $oldMarker) { [IO.File]::ReadAllText($oldMarker) } else { '-' }
+    "$result | codex=$now codex.old=$oldNow codex.new=$(Test-Path -LiteralPath "$dir.new") | waits=$($script:IoWaits)"
+}
+Test-Case '入れ替え: 断られなければ、前の版を退けて入れ、退けたものを消す' 'ok | codex=new codex.old=- codex.new=False | waits=0' { Invoke-Swap }
+Test-Case '入れ替え: codex.new の名前を変えるのが何度か拒否されてから通れば、入れる (--version の直後の走査)' 'ok | codex=new codex.old=- codex.new=False | waits=3' { Invoke-Swap -Deny @{ 'codex.new' = 3 } }
+Test-Case '入れ替え: 前の版を退けるのが何度か拒否されてから通れば、入れる' 'ok | codex=new codex.old=- codex.new=False | waits=2' { Invoke-Swap -Deny @{ 'codex' = 2 } }
+Test-Case '入れ替え: codex.new が上限まで拒否されれば、前の版を戻し、ロックの印を付けて止める' 'True 置き場所 <root>/codex を入れ替えられない (<root>/codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied.)。前の版のまま | codex=old codex.old=- codex.new=False | waits=120' {
+    (Invoke-Swap -Deny @{ 'codex.new' = 1000 }).Replace('\', '/')
+}
+Test-Case '入れ替え: 入っていなくて codex.new が上限まで拒否されれば、入れていないと出す' 'True 置き場所 <root>/codex を入れ替えられない (<root>/codex.new の名前を codex に変えることが 30 秒のあいだ 121 回断られた: Access to the path is denied.)。入れていない | codex=- codex.old=- codex.new=False | waits=120' {
+    (Invoke-Swap -Deny @{ 'codex.new' = 1000 } -NoPrevious).Replace('\', '/')
+}
+Test-Case '入れ替え: 前の版も戻せなければ、そう出す (codex.old に残る)' 'True …。前の版を <root>/codex.old から戻せなかった (Install-Codex を打ち直すと入れ直す) | codex=- codex.old=old codex.new=False | waits=240' {
+    $r = (Invoke-Swap -Deny @{ 'codex.new' = 1000; 'codex.old' = 1000 }).Replace('\', '/')
+    $r -replace '^True 置き場所 .*?\)。', 'True …。'
+}
+Remove-Item -LiteralPath $SwapRoot -Recurse -Force -ErrorAction SilentlyContinue
+
+# ---------------------------------------------------------------------------
+# script の字
+# ---------------------------------------------------------------------------
+$scriptText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-Codex.ps1') -Raw
+Test-Case 'UAC で昇格しない (RunAs を使わない) し、遠くの script を流さない (irm・iex・Invoke-Expression を使わない)' 'False False False' { "$($scriptText -match 'RunAs') $($scriptText -match '\b(irm|iex)\b') $($scriptText -match 'Invoke-Expression')" }
 
 if ($script:Failures -gt 0) {
     Write-Host "$($script:Failures) 件失敗"

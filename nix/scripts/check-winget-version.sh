@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、bootstrap が
+# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship と、bootstrap が
 # 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる。
 #
 #   check-winget-version.sh <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
@@ -17,7 +17,6 @@
 #   ghq                     ghq/Install-Ghq.ps1                                      winget-pkgs に載った日
 #   fzf                     fzf/Install-Fzf.ps1                                      winget-pkgs に載った日
 #   starship                starship/Install-Starship.ps1                            winget-pkgs に載った日
-#   codex                   codex/Install-Codex.ps1                                  winget-pkgs に載った日
 #   agy                     agy/Install-Agy.ps1                                      winget-pkgs に載った日
 #   thorium                 thorium/Install-Thorium.ps1                              winget-pkgs に載った日
 #   orca                    orca/Install-Orca.ps1                                    winget-pkgs に載った日
@@ -62,8 +61,6 @@
 #   ある (ghq は 1.9.x・1.10.0・1.11.x、fzf は 0.65.2・0.66.1) ので、tailscale と同じく GitHub とは比べない
 # - starship: winget-pkgs に足した commit の日。GitHub (starship/starship) にも release を出すが、winget に載らない版 (1.10.0・1.20.0 など) が
 #   あるので、ghq・fzf と同じく GitHub とは比べない
-# - codex: winget-pkgs に足した commit の日。GitHub (openai/codex) にも release を出すが、winget に載らない版 (0.35.0・0.43.0 など) が
-#   あるので、ghq・fzf と同じく GitHub とは比べない
 # - git: GitHub (git-for-windows/git) の release (prerelease でないもの) が出た日。tag は v<X.Y.Z>.windows.<N> で、winget の
 #   Git.Git の版は N が 1 なら X.Y.Z、ほかは X.Y.Z.N (v2.56.0.windows.4 → 2.56.0.4)。rc は prerelease で出る
 # - gh: GitHub (cli/cli) の release (tag が v<X.Y.Z> で、prerelease でないもの) が出た日。tag の v の後ろで突き合わせる
@@ -86,7 +83,7 @@
 #   openssh・claude-code・git・gh だけ)。パッケージ ID が移ると、古い ID には新しい版が来ないまま残る (2024-10 に
 #   Microsoft.OpenSSH.Preview ができてから、Beta には 9.5.0.0 より新しい版が来なかった)。比べるのは winget に
 #   載る側の release だけ (どれも prerelease を除く)。新しいかは版で比べる。google-japanese-input と ntn は比べる
-#   相手が無く、ID が移っても気付けない (vs-buildtools・rustup・tailscale・ghq・fzf・starship・codex・pwsh も同じ)
+#   相手が無く、ID が移っても気付けない (vs-buildtools・rustup・tailscale・ghq・fzf・starship・pwsh も同じ)
 #
 # 次は新しい版の知らせではなく、壊れていることの知らせなので、猶予を置かない。
 #
@@ -183,7 +180,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
 
-  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup
+  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup
   ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
   win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
@@ -377,18 +374,6 @@ case ${name} in
     # GitHub (starship/starship) の release にも winget に載らない版 (1.10.0・1.20.0 など) があるので比べず、winget-pkgs に載った日から数える
     dates_from=winget
     ;;
-  codex)
-    title='Windows の Codex CLI'
-    ps1_name=Install-Codex.ps1
-    version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
-    version_example=0.170.0
-    readme_section='Codex CLI の新しい版が出たとき'
-    search_word=codex
-    upgrade_before='変更点を読み、'
-    upgrade_after=''
-    # GitHub (openai/codex) の release にも winget に載らない版 (0.35.0・0.43.0 など) があるので比べず、winget-pkgs に載った日から数える
-    dates_from=winget
-    ;;
   agy)
     title='Windows の Antigravity (agy)'
     ps1_name=Install-Agy.ps1
@@ -526,7 +511,7 @@ case ${name} in
     dates_from=winget
     ;;
   *)
-    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
+    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・agy・thorium・orca・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
     usage >&2
     exit 2
     ;;

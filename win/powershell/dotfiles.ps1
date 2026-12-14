@@ -71,7 +71,7 @@ function e { exit }
 # Claude Code・Antigravity (agy)・Codex CLI。単一バイナリ agent-selector.exe (runner の手順 agent-selector が
 # nix/pkgs/agent-selector から作って %LOCALAPPDATA%\dotfiles\bin に置く) を、短縮形・別名から呼び分ける。
 # 組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで起こす。
-# effort と model の既定は値を明示する (claude は high と claude-opus-5-5、codex は high と gpt-6.2-astra、agy は gemini-4-neon-high
+# effort と model の既定は値を明示する (claude は high と claude-opus-5-5、codex は high と gpt-6.3-astra、agy は gemini-4-neon-high
 # だけ。nix/pkgs/agent-selector/src/choice.rs)。後ろの引数はそのまま透過する。
 # WSL の fish の abbr (nix/home/modules/fish.nix)・bash の alias (nix/home/modules/bash.nix)・下の略語の表 ($DotfilesAbbr) と
 # 名前・中身をそろえる (`as` は /usr/bin/as と衝突するため作らない)。herdr-app の prefix の mod
@@ -661,10 +661,10 @@ function Install-Starship { & "$HOME\.config\powershell\Install-Starship.ps1" @a
 # 確かめ、Add-AppxPackage でこのユーザーに入れる (UAC を出さない。動いている winget は終わる)。dotfiles apply (runner の手順 winget) でも揃える。
 function Install-WinGet { & "$HOME\.config\powershell\Install-WinGet.ps1" @args }
 
-# Windows の Codex CLI (winget の OpenAI.Codex の portable) を、dotfiles で固定した版に揃える。中身は同じ場所へ配る Install-Codex.ps1
-# (win/README.md の「Codex CLI」)。-Check なら確かめるだけ。winget は昇格せずに打つ (UAC を出さない)。codex と打てる形は、winget が
-# WinGet\Links に置く symlink か、開発者モードが off のときに winget 1.30 が置き場所に置く codex.exe の hardlink のどちらでもよく、どちらも
-# 無い形で入っていれば入れ直す。入れ替えが要るときは、動いている codex を先に終わらせる (動いていると止まる)。dotfiles apply (runner の手順 codex。ホストの値の [tools] windowsCodex が on のマシンだけ) でも揃える。
+# Windows の Codex CLI (GitHub の release の package) を、dotfiles で固定した版 (隣の codex-releases.json) に揃える。中身は同じ場所へ配る
+# Install-Codex.ps1 (win/README.md の「Codex CLI」)。-Check なら確かめるだけ。%LOCALAPPDATA%\Programs\codex に置き、その bin をユーザーの PATH に
+# 足し、前に winget で入れた Codex CLI があれば外す (UAC を出さない。昇格していない PowerShell で打つ)。入れ替えが要るときは、動いている codex を
+# 先に終わらせる (動いていると止まる)。dotfiles apply (runner の手順 codex。ホストの値の [tools] windowsCodex が on のマシンだけ) でも揃える。
 function Install-Codex { & "$HOME\.config\powershell\Install-Codex.ps1" @args }
 
 # Windows の Antigravity (agy。winget の Google.AntigravityCLI の portable) を、dotfiles で固定した版で入れる。中身は同じ場所へ配る

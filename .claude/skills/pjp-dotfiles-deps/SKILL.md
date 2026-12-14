@@ -48,6 +48,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | winget 自身 (`win/winget/Install-WinGet.ps1`) | 固定した版は下限で、新しい版を追いかけない (Store が使える PC は Store が上げる)。dotfiles の道具が新しい winget の動きを前提にするとき・直したい不具合があるときだけ、その PR で上げる (`win/README.md` の「winget の固定した版を上げる」) |
 | `nix/pkgs/upstream/` (`deps.toml` の `skip`) | 期間付きの例外 (`fromUpstream`) の中身。上げずに、片付け (「上げ方」) で扱う。項目が無いあいだはディレクトリも無い (`skip` と `[upstream_cleanup]` は、次に足す例外のために残す) |
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |
+| `nix/pkgs/codex/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の codex) で見る (Windows の `Install-Codex.ps1` と同じファイル)。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `codex` のまま流れる) |
 | `nix/pkgs/superpowers/` (`deps.toml` の `skip`) | agy・Codex に配る superpowers の skill。版・zip の SHA-256・配る skill を `release.json` に固定し (Windows の runner の手順 `agy-superpowers`・`codex-superpowers` も読む)、Claude Code の plugin の版と揃えて手で上げる (`nix/README.md` の「superpowers を agy・Codex に配る」。build の確かめは `[[checks]]` の `superpowers`) |
 | mise のグローバルの道具 (go・node・usage・claude) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」) |
 
@@ -98,6 +99,12 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
 | `nix/pkgs/ntn` (印のある fetchurl) | 依存の更新の skill の apply が版と hash を書く。残った古い版 (コメントなど) は、その skill が出す「手で直す」の行に従う |
 | Windows に固定した版 | 決まった版を、名前ごとの直す所に書く。上げる前に release notes を読み、見送るなら見送りの一覧に足す。herdr-app は、増えた既定のキーも同じ PR で `win/herdr-app/keys.json` に足す (`references/windows-pins.md` の「直す所」) |
 
+- AI coding agent の版が替わる PR (Windows に固定した `claude-code`・`agy` と、`nix/pkgs/codex/releases.json` の `codex`。codex は Windows と
+  Linux・macOS で同じ版が替わる) では、
+  新しい版で使えるモデルも見る。release notes に新しいモデル・既定のモデルの替わりがあれば PR の本文に書き、agent-selector の
+  選択肢と既定を直すかは repo skill `pjp-agent-models-check` の流れで決める (定期実行では聞かず、PR の本文に書くだけにする。
+  いつ・どう確かめるかは `nix/README.md` の「モデルの選択肢と既定を直す」)
+
 ## 確かめ方
 
 `deps.toml` の `[[checks]]` (ntn と herdr-core の build・Windows の ps1 のテスト・frontmatter) は、依存の更新の skill が PR の前に
@@ -110,7 +117,8 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
   上げた PR の本文に書いて人に任せる
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲート。別には流さない (落ちたら「人が決めること」)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、`win/` を触った PR なら `winget-versions`・`herdr-app-installers`
-  (書いた版が winget にあるか・成果物の sha256)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
+  (書いた版が winget にあるか・成果物の sha256)、`nix/pkgs/codex/releases.json` を触った PR なら `codex-version` (書いた版の asset の
+  digest と `codex-package_SHA256SUMS`)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
   (Cargo.lock の既知の脆弱性) が走る。落ちたら直すか、直せなければ PR の本文に書く
 
 ## 反映

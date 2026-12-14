@@ -24,7 +24,7 @@
 #   ghq・fzf                win/ghq/Install-Ghq.ps1・win/fzf/Install-Fzf.ps1
 #                                                                        check-winget-version.sh --json
 #   starship                win/starship/Install-Starship.ps1            check-winget-version.sh --json
-#   codex                   win/codex/Install-Codex.ps1                  check-winget-version.sh --json
+#   codex                   nix/pkgs/codex/releases.json                 check-codex-version.sh --json
 #   agy                     win/agy/Install-Agy.ps1                      check-winget-version.sh --json
 #   thorium                 win/thorium/Install-Thorium.ps1              check-winget-version.sh --json
 #   orca                    win/orca/Install-Orca.ps1                    check-winget-version.sh --json
@@ -45,7 +45,8 @@
 # 見送りの一覧の場所を出す。確かめられない名前があれば、出せるものを出したうえで exit 2。
 #
 # 口は名前ごとに並べて起こし (fetch_all)、全部が返ってから名前の順に出す。どの口も GitHub を GraphQL で 1〜数回読む
-# (check-winget-version.sh・check-herdr-app-version.sh の頭の「GitHub の問い合わせ」) ので、全部の名前でも数秒で返る。
+# (check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh の頭の「GitHub の問い合わせ」) ので、全部の名前でも
+# 数秒で返る。
 #
 # ## JSON の口 (--list --json・--candidates --json)
 #
@@ -65,7 +66,7 @@
 #   つきで入れる)。published・age_days は、出た日の分からない版 (見送った版の多く・release と突き合わせられない版) で null。
 #   url はいつも文字列 (release notes などが無い版は winget-pkgs の manifest のディレクトリ)。targets は --candidates の上げ先と
 #   同じ選び方で、日数ごとに版か null
-# - winget_id は winget で入れないもの (herdr-app・herdr-core) で null。files は版を書くファイル (ps1 か releases.json)
+# - winget_id は winget で入れないもの (codex・herdr-app・herdr-core) で null。files は版を書くファイル (ps1 か releases.json)
 # - 確かめられなかった名前は error にわけを書き、ほかの名前は出したうえで exit 2 (stdout の JSON は読める)。ps1 が読めない
 #   名前は title が名前・files が []・pinned が ""・winget_id と skip_file が null。出た日を確かめられなかった名前・gh が
 #   無いときは candidates が []・targets が全部 null
@@ -191,6 +192,11 @@ fetch_run() {
       echo "${rc}" >"${tmp}/herdr-app.rc"
       echo "${rc}" >"${tmp}/herdr-core.rc"
       ;;
+    codex)
+      timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-codex-version.sh" --json "${flag[@]}" \
+        >"${tmp}/codex.json" 2>"${tmp}/codex.err" </dev/null || rc=$?
+      echo "${rc}" >"${tmp}/codex.rc"
+      ;;
     *)
       timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-winget-version.sh" --json "${flag[@]}" "${name}" \
         >"${tmp}/${name}.json" 2>"${tmp}/${name}.err" </dev/null || rc=$?
@@ -259,6 +265,10 @@ fetch_local() {
         fi
         cp "${tmp}/herdr-app.local.err" "${tmp}/herdr-core.local.err"
       fi
+      ;;
+    codex)
+      "${BASH}" "${script_dir}/check-codex-version.sh" --json --offline \
+        >"${tmp}/codex.local.json" 2>"${tmp}/codex.local.err" </dev/null || rc=$?
       ;;
     *)
       "${BASH}" "${script_dir}/check-winget-version.sh" --json --offline "${name}" \

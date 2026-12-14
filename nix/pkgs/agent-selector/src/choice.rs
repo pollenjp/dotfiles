@@ -7,7 +7,7 @@
 //!
 //! - `claude`: 既定 `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
 //! - `agy`:    既定 `$ agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: effort)
-//! - `codex`:  既定 `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
+//! - `codex`:  既定 `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
 
 use crate::accounts::{self, Defaults, Found, Mode};
 use std::ffi::{OsStr, OsString};
@@ -93,10 +93,12 @@ pub const AGY_MODELS: [&str; 6] = [
 /// agy の既定のモデル (`AGY_MODELS` の値。名前が effort を含むので `--effort` は付けない)
 pub const AGY_DEFAULT_MODEL: &str = "gemini-4-neon-high";
 
-/// codex の effort 選択肢 (`codex debug models` の多くのモデルが持つ値。luna は `ultra`、gpt-5.5 は `max` 以上を持たない)
+/// codex の effort 選択肢 (`codex debug models` の多くのモデルが持つ値。luna は `ultra`、gpt-5.5 は `max` 以上を持たない。gpt-6.3-astra だけが
+/// 持つ `persistent` は入れない)
 pub const CODEX_EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 /// codex のモデル選択肢 (`codex debug models` で visibility が list のものから)
-pub const CODEX_MODELS: [&str; 5] = [
+pub const CODEX_MODELS: [&str; 6] = [
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6.1-terra",
@@ -106,7 +108,7 @@ pub const CODEX_MODELS: [&str; 5] = [
 /// codex の既定の effort (`CODEX_EFFORTS` の値)
 pub const CODEX_DEFAULT_EFFORT: &str = "high";
 /// codex の既定のモデル (`CODEX_MODELS` の値)
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-astra";
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.3-astra";
 
 /// 「付けない」を先頭 (index 0) に置いた選択肢の一覧で、`values` の `value` を選ぶ index
 fn index_after_absent(values: &[&str], value: &str) -> usize {
@@ -573,7 +575,7 @@ pub fn codex_spec(
         "名前を入れる (codex debug models で一覧)",
         InputSpec {
             prompt: "  モデルの名前: ",
-            hint: "  codex -m に渡す名前 (gpt-6.2-astra など)",
+            hint: "  codex -m に渡す名前 (gpt-6.3-astra など)",
             what: "モデルの名前",
             placeholder: "<モデル名>",
             format: InputFormat::ModelFlag("-m"),

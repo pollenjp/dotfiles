@@ -8,8 +8,9 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 
 - 人が読んで確かめるなら、同じ候補を文で出せる: `nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]`
   (gh のログインが要る。見送った版の理由・上げ方の README の節・見送りの一覧の場所も出る)
-- 出た日は、OpenSSH・Claude Code・git・gh が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・codex・agy・thorium・orca・pwsh・vs-buildtools・rustup が winget-pkgs に
-  載った日、herdr-app・herdr-core が成果物の Last-Modified。winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)
+- 出た日は、OpenSSH・Claude Code・git・gh・codex が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・agy・thorium・orca・pwsh・vs-buildtools・rustup が winget-pkgs に
+  載った日、herdr-app・herdr-core が成果物の Last-Modified。winget で入れるものは winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)。
+  codex は GitHub の release の tag `rust-v<X.Y.Z>` (alpha などの後ろの付かない形) の版を数える
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
 
 ## 問い
@@ -43,7 +44,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | `tailscale` | `win/tailscale/Install-Tailscale.ps1` の同じ所 | 「Tailscale」の「今は」 | 「Tailscale の新しい版が出たとき」(固定した版は新しく入れるときの版。入っている Tailscale は自動更新で上がるので、上げ遅れても困るのは新しいマシンだけ) |
 | `ghq`・`fzf` | `win/ghq/Install-Ghq.ps1`・`win/fzf/Install-Fzf.ps1` の同じ所 | 「ghq・fzf」の道具の表の版。ghq は `.github/workflows/win-runner.yml` が落とす公式の zip の版と sha256 も | 「ghq・fzf の新しい版が出たとき」(cdrepo が使う `ghq list`・`ghq root` の出力と、`fzf -1 +m` の振る舞いが変わっていないか。fzf は winget の manifest に portable の zip が残っているか (`--installer-type portable`)) |
 | `starship` | `win/starship/Install-Starship.ps1` の同じ所 | 「starship」の今の版 | 「starship の新しい版が出たとき」(上げる版は Linux の home-manager が入れる starship (`nix/flake.lock` の nixpkgs。`nix eval --raw --inputs-from ./nix nixpkgs#starship.version`) と揃える方向で選び、違う版を選ぶならわけを PR の本文に書く。PowerShell の init (`src/init/starship.ps1`) が ViModeChangeHandler を包む形が変わっていないか (`dotfiles.ps1` の Vi モードが前提にする)・`nix/files/starship.toml` が警告なしで読めるか・winget の manifest に portable の zip が残っているか) |
-| `codex` | `win/codex/Install-Codex.ps1` の同じ所 | 「Codex CLI」の道具の表の版 | 「Codex CLI の新しい版が出たとき」(winget の manifest が x64 の `NestedInstallerFiles` に `PortableCommandAlias: codex` と helper の exe (`codex-command-runner.exe`・`codex-windows-sandbox-setup.exe`) を持ち続けているか・exe が VC++ のランタイムを使わないままか (依存を入れないので)・zip の `codex-package.json` の `entrypoint` が置き場所の exe の名前のままか。Linux の nixpkgs の codex とは揃えなくてよい) |
+| `codex` | `nix/pkgs/codex/releases.json` の版と 5 つの target の sha256 (release の `codex-package_SHA256SUMS` の値。Linux と macOS の `nix/pkgs/codex` も同じファイルを読むので、Windows と一緒に上がる) | 「Codex CLI」の道具の表の版 | 「Codex CLI の新しい版が出たとき」(release notes で package の形 (`codex-package.json`・`bin`・`codex-path`・`codex-resources`)・sandbox・helper に触る変更が無いかを見る。Linux の package は cosign の署名でも確かめられる) |
 | `agy` | `win/agy/Install-Agy.ps1` の同じ所 | 「Antigravity (agy)」の道具の表の版 | 「Antigravity (agy) の新しい版が出たとき」(固定した版は新しく入れるときの版。入っている agy は自動更新で上がる。winget の manifest が `InstallerType: portable`・`Commands: [agy]`・`cli_windows_x64.exe` / `cli_windows_arm64.exe` のままかを見る) |
 | `thorium` | `win/thorium/Install-Thorium.ps1` の同じ所 | 「Thorium Reader」の「今は」 | 「Thorium Reader の新しい版が出たとき」(固定した版は新しく入れるときの版。user スコープの nullsoft installer で UAC は出ない。winget の manifest の `ProductCode` と `Scope: user` (`/currentuser`) が変わっていないかを見る) |
 | `orca` | `win/orca/Install-Orca.ps1` の同じ所 | 「Orca」の「今は」 | 「Orca の新しい版が出たとき」(winget-pkgs に載って 7 日以上たった最新の版を選ぶ。ほぼ毎日版が出る。固定した版は新しく入れるときの版で、入れた後は Orca が自分で上げる。per-user の nullsoft installer で UAC は出ない。winget の manifest の `ProductCode` が変わっていないか、`Scope` が書かれていないかを見る) |
@@ -85,14 +86,14 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
 | `tailscale` | 入っている版の方が新しければ揃っている扱い (※ だけ)。古ければ差が ⚠ で出るので、Tailscale の自動更新を待つか `Install-Tailscale` (UAC の確認が出て、上げる間 Tailscale の接続が少しの間切れる)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `ghq`・`fzf` | Windows の runner の手順 `ghq`・`fzf` が入れる。Windows で `dotfiles --self-update apply` (clone を進めてから流す。`--steps ghq,fzf` で絞れる) を流すと揃える。exe が動いていると (別の端末の cdrepo の選ぶ画面など) ⚠ で止まるので、閉じてから `Install-Ghq`・`Install-Fzf` |
 | `starship` | ghq・fzf と同じ (Windows の runner の手順 `starship` が入れる。`--steps starship` で絞れる)。starship.exe はプロンプトを描く間だけ動くので、ふつうは止まらない。止まったら描き終わらないプロンプトを閉じてから `Install-Starship` |
-| `codex` | Windows の runner の手順 `codex` が入れる (ホストの値の `[tools] windowsCodex` が on のマシンだけ)。Windows で `dotfiles --self-update apply` (`--steps codex` で絞れる) を流すと、外してから入れ直す (UAC の確認は出ない。昇格していない PowerShell で流す。winget 1.30 は昇格した会話からの user スコープの portable を断る)。codex が動いていると ⚠ で止まるので、会話を終えてから `Install-Codex` |
+| `codex` | Windows の runner の手順 `codex` が入れる (ホストの値の `[tools] windowsCodex` が on のマシンだけ)。Windows で `dotfiles --self-update apply` (`--steps codex` で絞れる) を流すと、新しい版の package を落として入れ替える (UAC の確認は出ない。前に winget で入れたものが残っていれば外すので、昇格していない PowerShell で流す)。codex が動いていると ⚠ で止まるので、会話を終えてから `Install-Codex`。Linux と macOS のホストは `~/dotfiles/setup --update` (switch) で同じ版が入る |
 | `agy` | Windows の runner の手順 `agy` が入れる (ホストの値の `[tools] windowsAgy` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、自動更新を待つか、動いている agy を終えてから昇格していない PowerShell で `Install-Agy` を打つ。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `thorium` | Windows の runner の手順 `thorium` が入れる (ホストの値の `[tools] windowsThorium` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、Thorium Reader を閉じてから PowerShell で `Install-Thorium` を打つ (user スコープで UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `orca` | Windows の runner の手順 `orca` が入れる (ホストの値の `[tools] windowsOrca` が on のマシンだけ)。入れた後は Orca が自分で上げるので、入っている版の方が新しいのがふつう (揃っている扱いで下げない)。古ければ差が ⚠ で出るので、Orca を閉じてから PowerShell で `Install-Orca` を打つ (UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | 新しい Windows は、bootstrap が新しい版で入れる。入っている Windows の `git`・`gh` は、Windows で `dotfiles --self-update apply` を流すと、runner の手順 `bootstrap` が上げる (`Install-Bootstrap.ps1 -Upgrade`。入っている版が古いときだけで、下げない。道具ごとに UAC の確認が出るので「はい」を押す。Git Bash・Windows の Claude Code の会話の git など、使っているプロセスがあれば上げずに ⚠ で並べるので、閉じてから `dotfiles apply --steps bootstrap`。SSH の会話では上げない。`win/README.md` の「古い Git と gh を上げる (-Upgrade)」)。`vs-buildtools`・`rustup` は `dotfiles apply` が揃えない: bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 
-- winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`codex`。共通の枠 `win/winget/WingetPortable.ps1`) は、
+- winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`。共通の枠 `win/winget/WingetPortable.ps1`) は、
   昇格していない端末 (デスクトップの普通の PowerShell か、そこから開いた WSL) で流す。winget 1.30 は昇格した会話からの user スコープの portable を
   `0x8A15007D` で断り、枠の道具は winget を打たずに「昇格した PowerShell では winget が <道具> を入れない」と ⚠ で止まる (`win/README.md` の
   「winget の portable の道具」)。版は今までどおり各 `Install-*.ps1` の `-Version` の既定値に書く (`$packageId` の行も残す)
@@ -112,5 +113,5 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
   流れで上げる。`nix/README.md` の「ask-reason の新しい版を出したとき」)
 - winget 自身 (`win/winget/Install-WinGet.ps1`。固定した版は下限で、新しい版を追いかけない。上げるのは道具が新しい winget を前提に
   するとき・直したい不具合があるときだけ。`win/README.md` の「winget の固定した版を上げる」)
-- 週 1 回の CI (`winget-versions` の猶予 30 日・`herdr-app-installers` の猶予 7 日) は、これと別に今までどおり知らせる。見送りの
-  一覧はどちらにも効く
+- 週 1 回の CI (`winget-versions` の猶予 30 日・`herdr-app-installers` の猶予 7 日・`codex-version` の猶予 7 日) は、これと別に今までどおり
+  知らせる。見送りの一覧はどれにも効く

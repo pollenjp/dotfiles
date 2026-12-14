@@ -39,7 +39,7 @@
 #   dotfiles.ccPages.port                        cc-pages のビューアが待ち受ける port (null なら cc-pages の既定の 7777)
 #   dotfiles.ntn.enable                          ntn (Notion CLI) を入れるか (既定は all だけ on)
 #   dotfiles.ntn.keyring                         ntn (Notion CLI) の config.json の keyring (null なら触らない。false で token を auth.json に置く)
-#   dotfiles.codex.enable                        Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の codex) を入れるか (既定は all だけ on)
+#   dotfiles.codex.enable                        Codex CLI (OpenAI のコーディング エージェントの CLI。GitHub の release の package) を入れるか (既定は all だけ on)
 #   dotfiles.agy.enable                          Antigravity (agy) 一式 (設定・skill・rule・hook・status line・mise の agy・agy-git・abbr/alias a) を入れるか (既定は all だけ on)
 #   dotfiles.herdr.enable                        やめた (旧 herdr の TUI。書いても何もせず、消すよう警告する)
 #   dotfiles.herdr.hub.enable                    集約ハブ (Windows の herdr-app のハブ。表の herdrHub) を使うか。Linux では何もしない (既定は all だけ on)
@@ -919,10 +919,11 @@ in
     defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
     example = true;
     description = ''
-      Codex CLI (OpenAI のコーディング エージェントの CLI。nixpkgs の `codex`) を入れるか。既定はグループで決まる (all なら on、minimum なら
-      off)。minimum のホストで入れるなら true を書く。
+      Codex CLI (OpenAI のコーディング エージェントの CLI。公式の GitHub の release の package) を入れるか。既定はグループで決まる (all なら
+      on、minimum なら off)。minimum のホストで入れるなら true を書く。
 
-      true のとき home.packages に nixpkgs の codex を入れる (版は nixpkgs の pin に従う。`codex` の自己更新では上がらない)。設定とログイン
+      true のとき home.packages に `nix/pkgs/codex` を入れる (版と sha256 は Windows と共通の `nix/pkgs/codex/releases.json`。`codex` の
+      自己更新では上がらない)。設定とログイン
       (`~/.codex`) は dotfiles では扱わない (codex を起こして手でログインする)。Windows の Codex CLI は Windows の runner の
       ホストの値の `[tools] windowsCodex`。
     '';

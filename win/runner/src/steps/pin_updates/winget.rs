@@ -1,11 +1,11 @@
-//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・codex・agy・thorium・orca と、bootstrap の
+//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・agy・thorium・orca と、bootstrap の
 //! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
 //! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
 //! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
 //! 確かめられなければ、WSL の口が stderr に出す行を返す (文も同じ)。
 
 use super::{
-    Age, Found, Newer, Trouble, cannot_check, is_space, newer_than, read_fields, read_lines,
+    Age, Found, Newer, Trouble, cannot_check, is_space, newer_than, read_lines, read_version_skips,
     version_cmp, version_form,
 };
 use crate::context::Ctx;
@@ -231,20 +231,6 @@ pub const SPECS: &[WingetSpec] = &[
         dates: Dates::Winget,
     },
     WingetSpec {
-        name: "codex",
-        title: "Windows の Codex CLI",
-        ps1: "win/codex/Install-Codex.ps1",
-        skipped: "win/codex/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
-        version_parts: PARTS_3,
-        pinned_parts: None,
-        version_example: "0.170.0",
-        nested_dirs: &[],
-        series: None,
-        dates: Dates::Winget,
-    },
-    WingetSpec {
         name: "agy",
         title: "Windows の Antigravity (agy)",
         ps1: "win/agy/Install-Agy.ps1",
@@ -396,52 +382,15 @@ pub fn id_value(line: &str, var: &str) -> Option<String> {
     .then(|| id.to_string())
 }
 
-/// 見送りの一覧 (「版 理由」。WSL と同じく BOM 付き・CRLF でも読み、`#` で始まる行と空行は読まない)。無ければ空。書き損じの行は WSL と同じ文を返す。
+/// 見送りの一覧 (「版 理由」。`read_version_skips` に名前の見送りの一覧・題・版の例・版の形を渡す)。
 pub fn read_skipped(ctx: &Ctx, spec: &WingetSpec) -> Result<Vec<(String, String)>, Trouble> {
-    let path = ctx.repo_path(spec.skipped);
-    if !path.is_file() {
-        return Ok(Vec::new());
-    }
-    let text = match std::fs::read(&path) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-        // ファイルはあるが読めない (WSL は bash のリダイレクトの誤りで口が落ちる。文は bash のものなので、runner の文にする)
-        Err(e) => {
-            return Err(cannot_check(
-                &format!("見送りの一覧が読めません ({}): {e}", spec.skipped),
-                &[],
-            ));
-        }
-    };
-    let mut out = Vec::new();
-    for (i, raw) in read_lines(&text).into_iter().enumerate() {
-        let n = i + 1;
-        let line = if n == 1 {
-            raw.strip_prefix('\u{feff}').unwrap_or(raw)
-        } else {
-            raw
-        };
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let t = line.trim_start_matches(is_space);
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        let f = read_fields(line, 2);
-        let (v, reason) = (f[0], f[1]);
-        if !version_form(v, spec.version_parts) || reason.is_empty() {
-            return Err(cannot_check(
-                &format!(
-                    "見送りの一覧の {n} 行目が読めません ({}): {line}",
-                    spec.skipped
-                ),
-                &[&format!(
-                    "1 行に「版 理由」を空白で区切って書く。版は {} の版の形 (例: {} 試したら設定が読めなかった)。",
-                    spec.title, spec.version_example
-                )],
-            ));
-        }
-        out.push((v.to_string(), reason.to_string()));
-    }
-    Ok(out)
+    read_version_skips(
+        ctx,
+        spec.skipped,
+        spec.title,
+        spec.version_example,
+        spec.version_parts,
+    )
 }
 
 /// ps1 から固定した版とパッケージ ID を読む (WSL と同じ順に確かめ、同じ文を返す)。
