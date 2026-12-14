@@ -78,11 +78,13 @@ PR のタイトル・本文と commit の message は public に残る。
 
 - PR を出す前 (`gh pr create`・`gh pr ready` の前) に、repo の skill `pjp-dotfiles-ref-review` の手順
   (`.claude/skills/pjp-dotfiles-ref-review/SKILL.md`) を流す。skill を読み込めない agent も、そのファイルを読んで同じ手順を流す
-- 手順の最後に、確かめた HEAD に印を付ける (`python3 .claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py mark`)。印の無い
-  HEAD で `gh pr create`・`gh pr ready` を打つと、hook (Claude Code・Antigravity・Codex CLI) が止める
+- 手順の最後に、確かめた HEAD に印を付ける (`python3 .claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py mark`。python3 の
+  無い Windows では、skill の 9. の `dotfiles-claude.exe ref-review mark`)。印の無い HEAD で `gh pr create`・`gh pr ready` を打つと、
+  hook (Claude Code・Antigravity・Codex CLI。Windows の Claude Code は `dotfiles-claude.exe`) が止める
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
-  `REF_REVIEW_SKIP='<わけ>'` を付けて打ち、わけを PR の本文に書く。版を上げるだけの PR は、版を写した所があるので流す
+  `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文に書く。版を上げる
+  だけの PR は、版を写した所があるので流す
 <!-- dotfiles-ref.LINT.ThenChange(.claude/skills/pjp-dotfiles-ref-review/SKILL.md:skip) -->
 - 印の塊の片方だけを変えた PR は、CI の `ref-review` が止める。片方だけでよいわけがあれば、commit の message の行の頭に
   `NO_IFTTT=<わけ>` を書く

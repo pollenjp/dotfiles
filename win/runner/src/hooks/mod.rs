@@ -15,6 +15,7 @@ pub mod docs_guard;
 pub mod guard;
 pub mod lang_nudge;
 pub mod pr_assignee_nudge;
+pub mod ref_review;
 pub mod run_through_nudge;
 pub mod statusline;
 pub mod video_offer_nudge;
@@ -23,18 +24,23 @@ use crate::process::Sys;
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// Windows に写した hook の名前 (`claude-hook <名前>`)。Linux の `nix/files/claude/hooks/<名前>.sh` と同じ名前
-pub const NAMES: [&str; 9] = [
+/// Windows に写した hook の名前 (`claude-hook <名前>`)。Linux の `nix/files/claude/hooks/<名前>.sh` と同じ名前 (`WINDOWS_ONLY` のものを除く)
+pub const NAMES: [&str; 10] = [
     "docs-guard",
     "gist-guard",
     "install-iac-guard",
     "lang-nudge",
     "pr-assignee-nudge",
     "public-vocab-guard",
+    "ref-review-gate",
     "run-through-nudge",
     "video-offer-nudge",
     "xref-guard",
 ];
+
+/// `NAMES` のうち、Linux の `nix/files/claude/hooks/` に bash の版が無いもの。ref-review-gate は repo の skill の `pr_gate.py` の写しで、
+/// Linux では repo の `.claude/settings.json` が python3 で同じものを起こす (Windows には本物の python3 が無い)
+pub const WINDOWS_ONLY: [&str; 1] = [ref_review::NAME];
 
 /// hook を流す。stdout に出す文 (JSON の 1 行と改行) を返す。黙るときは None。知らない名前も黙る (登録の誤りで tool を止めない)。
 pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
@@ -46,6 +52,8 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
         "lang-nudge" => quiet(|| lang_nudge::run(raw, &input, sys)),
         "pr-assignee-nudge" => pr_assignee_nudge::run(&input, sys),
         "public-vocab-guard" => quiet(|| guard::vocab::run(raw, &input, sys)),
+        // 落ちたら止めずに知らせる (panic も中で受ける)
+        "ref-review-gate" => ref_review::run(&input, sys),
         "run-through-nudge" => run_through_nudge::run(&input),
         "video-offer-nudge" => video_offer_nudge::run(&input, sys),
         "xref-guard" => quiet(|| guard::xref::run(raw, &input, sys)),

@@ -94,10 +94,12 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
         "video-offer-nudge",
     ),
     ("PreToolUse", "Bash|PowerShell", "", "lang-nudge"),
+    // repo の ref-review の skill の pr_gate.py の写し (Linux は repo の .claude/settings.json が python3 で起こす。hooks::WINDOWS_ONLY)
+    ("PreToolUse", "Bash|PowerShell", "", "ref-review-gate"),
 ];
 
 /// Linux の組の形に戻す (matcher の `Bash|PowerShell` は `Bash`。PowerShell だけの組 (if の PowerShell(…)) は None)。Linux の
-/// bootstrap-claude-hook.sh と突き合わせるため
+/// bootstrap-claude-hook.sh と突き合わせるため (Linux に bash の版の無い hook (`hooks::WINDOWS_ONLY`) は突き合わせない)
 pub fn linux_form(matcher: &str, cond: &str) -> Option<(String, String)> {
     if matcher == "PowerShell" {
         return None;
@@ -511,6 +513,7 @@ mod tests {
     //! - hooks が object でない・event が配列でない settings.json は failed (書かない)
     //! - 登録する組 (event・matcher・if) は Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ (matcher の Bash|PowerShell は Bash と読み、
     //!   PowerShell だけの組は除く)。コマンドを読む hook は PowerShell の tool でも走る
+    //! - Linux に bash の版の無い hook (ref-review-gate) は、PreToolUse の Bash|PowerShell に 1 件だけ置き、Linux の登録には無い
     //! - op-reason の SSH の理由の hook: 中継を使うホストでは PreToolUse の Bash|PowerShell に exec form で 1 件置き (op-reason.exe のフルパス・
     //!   args の --hook claude・timeout 10・onFailure continue)、2 回目は同じ。前に置いたもの (別の場所の exe・別の timeout) は今の形の
     //!   1 件に差し替え、同じ組のほかの hook は残す。中継を使わないホストでは外し、外して空になった組は消す。Linux の
@@ -659,7 +662,7 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 8);
+        assert_eq!(pre.len(), 9);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
@@ -671,6 +674,11 @@ mod tests {
         assert_eq!(
             pre[6]["hooks"][0]["args"],
             serde_json::json!(["claude-hook", "public-vocab-guard"])
+        );
+        assert_eq!(pre[8]["matcher"], "Bash|PowerShell");
+        assert_eq!(
+            pre[8]["hooks"][0]["args"],
+            serde_json::json!(["claude-hook", "ref-review-gate"])
         );
         assert_eq!(pre[1]["hooks"][0]["command"], EXE);
         assert_eq!(
@@ -829,6 +837,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name}.sh の変数が無い"))
         };
         for name in hooks::NAMES {
+            if hooks::WINDOWS_ONLY.contains(&name) {
+                continue; // Linux に bash の版が無い (windows_only_hooks_are_registered_once)
+            }
             let var = var_of(name);
             let linux: Vec<(String, String, String)> = text
                 .lines()
@@ -846,6 +857,29 @@ mod tests {
                 .collect();
             assert!(!ours.is_empty(), "{name} を登録していない");
             assert_eq!(ours, linux, "{name}");
+        }
+    }
+
+    /// Linux に bash の版の無い hook は、PreToolUse の Bash|PowerShell に if なしで 1 件だけ置き、Linux の bootstrap-claude-hook.sh には名前が無い
+    #[test]
+    fn windows_only_hooks_are_registered_once() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../nix/scripts/bootstrap-claude-hook.sh"),
+        )
+        .unwrap();
+        for name in hooks::WINDOWS_ONLY {
+            assert!(hooks::NAMES.contains(&name), "{name} が NAMES に無い");
+            let ours: Vec<_> = REGISTRATIONS.iter().filter(|r| r.3 == name).collect();
+            assert_eq!(
+                ours,
+                vec![&("PreToolUse", "Bash|PowerShell", "", name)],
+                "{name}"
+            );
+            assert!(
+                !text.contains(name),
+                "{name} は Linux にもある (WINDOWS_ONLY から外す)"
+            );
         }
     }
 

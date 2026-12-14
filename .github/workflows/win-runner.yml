@@ -32,7 +32,9 @@ name: win-runner
 # agent-selector の crate (nix/pkgs/agent-selector。runner の手順 agent-selector が Windows で作る。Windows の既定のアカウントと使えない名前を
 # 突き合わせる。crate 自身の clippy と test も Windows でここが流す。Linux は nix の checks の agent-selector-test・agent-selector-lint) を
 # 読むので、それらを変えた PR でも流す。pjp-ghq-pull の crate (nix/pkgs/pjp-ghq-pull。runner の手順 pjp-ghq-pull が Release から置く) の
-# clippy と test も Windows でここが流す (Linux は nix の checks の pjp-ghq-pull-test・pjp-ghq-pull-lint)。
+# clippy と test も Windows でここが流す (Linux は nix の checks の pjp-ghq-pull-test・pjp-ghq-pull-lint)。hook ref-review-gate の写した元
+# (.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py。試験が sha256・定数の表を比べ、Linux の CI は python3 で同じ入力を流して突き合わせる)
+# と、その skill の SKILL.md (Windows の印の付け方) も読む。
 on:
   push:
     branches: [main]
@@ -88,6 +90,8 @@ on:
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
+      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/pr_gate.py) と、Windows の印の付け方を書いた SKILL.md
+      - ".claude/skills/pjp-dotfiles-ref-review/**"
       - ".github/workflows/win-runner.yml"
   pull_request:
     paths:
@@ -142,6 +146,8 @@ on:
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
+      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/pr_gate.py) と、Windows の印の付け方を書いた SKILL.md
+      - ".claude/skills/pjp-dotfiles-ref-review/**"
       - ".github/workflows/win-runner.yml"
   workflow_dispatch:
 
@@ -191,12 +197,13 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
 
       # 1 つの test の束が落ちても、残りの束も流す (Windows の落ち方は手元で流せないので、1 回の run で全部を見る)。Linux では、Rust に写した
-      # Claude Code の hook・status line・skillOverrides などを bash の版 (bash と jq。ubuntu の image に入っている) と突き合わせる
-      # (飛ばさずに落ちる)
+      # Claude Code の hook・status line・skillOverrides などを bash の版 (bash と jq。ubuntu の image に入っている) と突き合わせ、hook
+      # ref-review-gate を写した元の pr_gate.py (python3。ubuntu の image に入っている) と突き合わせる (どちらも飛ばさずに落ちる)
       - name: test
         env:
           DOTFILES_WIN_NIX_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
           DOTFILES_WIN_BASH_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
+          DOTFILES_WIN_PY_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: cargo test --locked --no-fail-fast
 
       # agent-selector (nix/pkgs/agent-selector) を、runner の手順 agent-selector が作るのと同じ toolchain (この dir の rust-toolchain.toml)

@@ -380,8 +380,8 @@ pub fn main(args: Vec<String>) -> i32 {
     run(&args, &RealSys, &mut stdout.lock(), &mut stderr.lock())
 }
 
-/// Claude Code の hook と status line の口 (`claude-hook <名前>`・`claude-statusline`) と、hook public-vocab-guard の検査の CLI (`public-vocab`)。どれでもなければ
-/// None (runner のコマンド)。
+/// Claude Code の hook と status line の口 (`claude-hook <名前>`・`claude-statusline`) と、hook public-vocab-guard の検査の CLI (`public-vocab`)・
+/// hook ref-review-gate の印の CLI (`ref-review`)。どれでもなければ None (runner のコマンド)。
 /// hook の口の写し (`hook_exe`) では、ほかのコマンドは何もせずに知らせるだけにする。どれも終了コードは 0 (止めるときは JSON の
 /// permissionDecision)。登録の args が欠けて写しが引数なしで呼ばれても、PreToolUse の tool を止めないように (2 は止める合図で、Git Bash の
 /// 無い Windows の shell form では 0 と 2 のほかも止めうる)。
@@ -418,6 +418,7 @@ pub fn claude_entry(
             Some(0)
         }
         Some("public-vocab") => Some(crate::hooks::guard::vocab::cli(&args[1..], sys, out, err)),
+        Some("ref-review") => Some(crate::hooks::ref_review::cli(&args[1..], sys, out, err)),
         Some("claude-statusline") => {
             let input = read_stdin();
             let port = crate::hooks::statusline::port_from_args(args);
