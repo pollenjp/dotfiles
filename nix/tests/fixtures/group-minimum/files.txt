@@ -48,6 +48,7 @@
 .config/zellij/config.kdl
 .local/share/fish/home-manager/generated_completions
 .local/state/.keep
+.local/state/dotfiles/ask-reason.json
 .local/state/dotfiles/cursor-agent.json
 .local/state/dotfiles/git-via-gh.json
 .local/state/dotfiles/group.json

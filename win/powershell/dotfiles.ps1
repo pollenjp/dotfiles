@@ -623,6 +623,12 @@ function Install-TypeClipboard { & "$HOME\.config\powershell\Install-TypeClipboa
 # 止めて入れ替えて起こし直す。win/README.md の「SSH の中継」)。
 function Install-OpReason { & "$HOME\.config\powershell\Install-OpReason.ps1" @args }
 
+# Windows の ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す自作の OSS) を、dotfiles で固定した版に揃える。
+# 中身は同じ場所へ配る Install-AskReason.ps1 (win/README.md の「ask-reason」)。-Check なら確かめるだけ。
+# GitHub の Release の per-user の MSI を、SHA-256 が合うときだけ %LOCALAPPDATA%\Programs\ask-reason に入れる (UAC は出ない)。窓が
+# 開いている・hook の途中 (ask-reason.exe が動いている) なら止まるので、終わってから打ち直す。dotfiles apply でも揃える (hook の登録も)。
+function Install-AskReason { & "$HOME\.config\powershell\Install-AskReason.ps1" @args }
+
 # Windows の ntn (Notion の CLI。winget の Notion.ntn) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-Ntn.ps1 (win/README.md の「ntn」)。-Check なら確かめるだけ。
 # 入れ替えが要るときは、動いている ntn を先に終わらせる (動いていると止まる)。dotfiles apply でも揃える。

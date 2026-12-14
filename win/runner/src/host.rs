@@ -1820,7 +1820,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 43] = [
+    const RUNNER_TOOLS: [&str; 44] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -1838,6 +1838,7 @@ mod tests {
         "windowsTailscale",
         "windowsSshd",
         "windowsTypeClipboard",
+        "windowsAskReason",
         "windowsCcPages",
         "windowsThorium",
         "windowsOrca",
