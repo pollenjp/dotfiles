@@ -13,7 +13,8 @@
 //! - check と dry-run は何も書かず、tasklist も taskkill も打たない。check の行の種類 (置く → missing・上書き → fix・衝突 → manual)
 //! - 辞書の衝突は語を出さず辞書ごとの行の数だけ (--show-words なら diff)。TSV に出ない項目だけの違いはそう出す
 //! - 取り込み: Windows 側をテキストへ写して記録し、次は同じ。commit していない変更があれば何も書かずに止まる。テキストが変わった repo でだけ commit を
-//!   促す。単語登録の形 (コメントの無い語) の辞書も取り込める
+//!   促す (dotfiles は worktree と PR の手順、dotfiles-private は clone で commit)。単語登録の形 (コメントの無い語) の辞書も取り込める
+//! - 取り込みの --into: 設定のテキストはその checkout にだけ書き、commit していない変更もそこで確かめる。dotfiles の checkout でなければ何も書かない
 //! - 記録が無い check は、apply で記録だけ作ると出し、衝突の解き方 (dotfiles import google-ime・--force) を添える
 //! - 記録と印と退避の名前・待つ秒数・置き先・config.txtpb の頭 (google_ime.py と同じ字)
 //!
@@ -65,6 +66,8 @@ struct Fake {
     dirty_from: usize,
     /// git が stderr に出す warning の行 (stdout だけを読むなら、写しに入らない)
     git_warnings: Vec<String>,
+    /// git を打った -C のディレクトリ
+    git_dirs: Vec<PathBuf>,
     /// taskkill が出す行
     taskkill_out: Vec<String>,
     env: Vec<(String, String)>,
@@ -101,6 +104,7 @@ impl Sys for TestSys {
                         .position(|a| a == "-C")
                         .map(|i| PathBuf::from(&args[i + 1]))
                         .unwrap_or_default();
+                    f.git_dirs.push(dir.clone());
                     let short = args.iter().any(|a| a == "--short");
                     if args.iter().any(|a| a == "--porcelain") {
                         f.status_calls += 1;
@@ -297,7 +301,7 @@ impl Pc {
     }
 
     fn import(&self) -> (Outcome, String) {
-        self.ctx_run(import)
+        self.ctx_run(|ctx| import(ctx, None))
     }
 }
 
@@ -754,23 +758,7 @@ fn import_writes_texts_and_records_and_prompts_only_for_changed_repos() {
     assert_eq!(out.matches("同じです: ").count(), 2);
 
     // テキストが変わった repo でだけ commit を促す (取り込みの前の確かめ (2 回) は変更なし、取り込みの後に変更があると git が返す)
-    for (want, conf, dict) in [
-        (
-            "取り込みました。git diff を見て、dotfiles で commit してください。",
-            true,
-            false,
-        ),
-        (
-            "取り込みました。git diff を見て、dotfiles-private で commit してください (diff には辞書の語が出るので、自分の端末で見てください)。",
-            false,
-            true,
-        ),
-        (
-            "取り込みました。git diff を見て、dotfiles と dotfiles-private の両方で commit してください (dotfiles-private の diff には辞書の語が出るので、自分の端末で見てください)。",
-            true,
-            true,
-        ),
-    ] {
+    for (conf, dict) in [(true, false), (false, true), (true, true)] {
         let pc = Pc::new(true);
         pc.run(APPLY);
         let mut dirty = Vec::new();
@@ -791,8 +779,37 @@ fn import_writes_texts_and_records_and_prompts_only_for_changed_repos() {
         }
         let (o, out) = pc.import();
         assert_eq!(o.kind, Kind::Ok, "{out}");
-        assert_eq!(out.lines().last(), Some(want), "{out}");
-        assert!(o.notes.iter().any(|n| n.contains("commit して push する")));
+        // dotfiles のテキストは PR の手順 (--into なしは runner の clone に書いたので、戻して worktree へ取り込み直す)
+        assert_eq!(
+            out.contains("==> 設定を win/google-japanese-input へ取り込みました ("),
+            conf,
+            "{out}"
+        );
+        assert_eq!(out.contains("runner の clone に書きました"), conf, "{out}");
+        assert_eq!(
+            out.contains("\n  dotfiles import google-ime --into '"),
+            conf,
+            "{out}"
+        );
+        assert_eq!(
+            o.notes
+                .iter()
+                .any(|n| n.contains("worktree を切って --into で取り込み直す")),
+            conf,
+            "{:?}",
+            o.notes
+        );
+        // dotfiles-private の辞書は今までどおり clone で commit する
+        assert_eq!(out.contains("==> 辞書を dotfiles-private ("), dict, "{out}");
+        assert_eq!(
+            o.notes
+                .iter()
+                .any(|n| n.contains("dotfiles-private の git diff を見て commit して push する")),
+            dict,
+            "{:?}",
+            o.notes
+        );
+        assert!(!out.contains("commit するものはありません"), "{out}");
     }
 }
 
@@ -826,6 +843,111 @@ fn garbled_taskkill_output_is_not_shown() {
     assert!(
         out.contains("UTF-8 で読めない行は出していない") && out.contains("taskkill の終了コード 1")
     );
+}
+
+/// --into: 設定のテキストはその checkout にだけ書き (辞書は runner の clone の隣の dotfiles-private)、commit していない変更もそこで確かめ、案内は
+/// その checkout での commit・push・PR。dotfiles の checkout でない (config.txtpb が無い) ときは git も打たずに止まる
+#[test]
+fn import_into_writes_config_only_into_the_given_checkout() {
+    let pc = Pc::new(true);
+    pc.run(APPLY);
+    pc.put_windows_config(KEYMAP_GUI);
+    let wt = pc.root().join("wt");
+    let wt_conf = join_segments(&wt, CONFIG_REL);
+    std::fs::create_dir_all(&wt_conf).unwrap();
+    std::fs::write(wt_conf.join("config.txtpb"), TXTPB).unwrap();
+    std::fs::write(wt_conf.join("keymap.tsv"), KEYMAP).unwrap();
+    {
+        // 取り込みの前の確かめ (2 回) は変更なし、取り込みの後に worktree のテキストが変わったと git が返す
+        let mut f = pc.fake.borrow_mut();
+        f.dirty = vec![(
+            wt_conf.clone(),
+            vec![" M keymap.tsv".to_string()],
+            Vec::new(),
+        )];
+        f.dirty_from = 3;
+    }
+    let (o, out) = pc.ctx_run(|ctx| import(ctx, Some(&wt)));
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(wt_conf.join("keymap.tsv")).unwrap(),
+        KEYMAP_GUI
+    );
+    // runner の clone のテキストは書かない
+    assert_eq!(
+        std::fs::read_to_string(pc.config_dir().join("keymap.tsv")).unwrap(),
+        KEYMAP
+    );
+    assert!(pc.fake.borrow().git_dirs.contains(&wt_conf), "{out}");
+    assert!(
+        !pc.fake.borrow().git_dirs.contains(&pc.config_dir()),
+        "{out}"
+    );
+    let w = wt.display().to_string();
+    let keymap = format!("{CONFIG_REL}/keymap.tsv");
+    for want in [
+        format!("git -C '{w}' commit -m '{}'", PR.commit_message),
+        format!("git -C '{w}' push -u origin HEAD"),
+        format!(
+            "git -C '{}' worktree remove '{w}'",
+            pc.root().join("repo").display()
+        ),
+    ] {
+        assert!(out.contains(&want), "{want}\n{out}");
+    }
+    // diff と add -A には、取り込みが書いたテキストを並べる
+    for head in [
+        format!("git -C '{w}' diff -- "),
+        format!("git -C '{w}' add -A -- "),
+    ] {
+        assert!(
+            out.lines()
+                .any(|l| l.trim_start().starts_with(&head) && l.contains(&keymap)),
+            "{head}\n{out}"
+        );
+    }
+    assert!(!out.contains("runner の clone に書きました"), "{out}");
+
+    // dotfiles の checkout でない: 何も書かず、git も打たない
+    let empty = pc.root().join("not-a-checkout");
+    std::fs::create_dir_all(&empty).unwrap();
+    pc.fake.borrow_mut().git_dirs.clear();
+    let record = std::fs::read(pc.record()).unwrap();
+    let (o, out) = pc.ctx_run(|ctx| import(ctx, Some(&empty)));
+    assert_eq!(o.kind, Kind::Failed, "{out}");
+    assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
+    assert!(pc.fake.borrow().git_dirs.is_empty(), "{out}");
+    assert!(!join_segments(&empty, CONFIG_REL).exists());
+    assert_eq!(std::fs::read(pc.record()).unwrap(), record);
+}
+
+/// 取り込みが設定のテキストに書く・消すものを、checkout からの相対で数える (無かったファイルは新しくできる側。辞書のディレクトリは数えない)
+#[test]
+fn config_written_counts_only_config_texts() {
+    let pc = Pc::new(true);
+    let conf = pc.config_dir();
+    let ops = vec![
+        ime::FileOp::Write(conf.join("keymap.tsv"), String::new()),
+        ime::FileOp::Write(conf.join("romaji.tsv"), String::new()),
+        ime::FileOp::Remove(conf.join("config.txtpb")),
+        ime::FileOp::Write(pc.dict_dir().join("x.tsv"), String::new()),
+    ];
+    let w = config_written(&conf, &ops);
+    assert_eq!(
+        w.paths,
+        vec![
+            format!("{CONFIG_REL}/keymap.tsv"),
+            format!("{CONFIG_REL}/romaji.tsv"),
+            format!("{CONFIG_REL}/config.txtpb"),
+        ]
+    );
+    assert_eq!(w.added, vec![format!("{CONFIG_REL}/romaji.tsv")]);
+}
+
+/// PR の目印は config.txtpb (CONFIG_REL と ime::TXTPB をつないだもの)
+#[test]
+fn pr_marker_is_the_config_text() {
+    assert_eq!(PR.marker, format!("{CONFIG_REL}/{}", ime::TXTPB));
 }
 
 #[test]
@@ -925,12 +1047,15 @@ fn check_without_records_explains_and_points_to_the_fixes() {
     let (o, out) = pc.run(CHECK);
     assert_eq!(o.kind, Kind::Manual, "{out}");
     assert!(
-        out.contains("   Windows 側の変更を残すなら: dotfiles import google-ime"),
+        out.contains(
+            "   Windows 側の値を repo へ取り込むなら、worktree を切って --into で取り込み、PR にします"
+        ) && out.contains("google-ime-settings' -b chore/google-ime-settings origin/main")
+            && out.contains("     dotfiles import google-ime --into '"),
         "{out}"
     );
     assert!(
         o.notes.iter().any(|n| n.contains(
-            "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む (dotfiles import google-ime) か、dotfiles apply --steps google-ime --force)"
+            "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む (worktree を切って dotfiles import google-ime --into '<worktree>' で取り込み、PR にする (手順は上の出力)) か、dotfiles apply --steps google-ime --force)"
         )),
         "{:?}",
         o.notes

@@ -39,6 +39,7 @@ mod pb;
 mod tests;
 mod textpb;
 
+use super::import_pr::{self, PrPlan};
 use super::{Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil::{self, RunBackup};
@@ -72,6 +73,18 @@ pub const TASK_SECS: u64 = 30;
 /// 取り込みが書き換える設定のテキスト (WSL の watched_of。同じディレクトリの Install-GoogleJapaneseInput.ps1 は見ない)
 const WATCHED: [&str; 3] = [ime::TXTPB, ime::KEYMAP, ime::ROMAJI];
 
+/// 取り込みを PR にするときの値 (worktree の置き場・branch・commit の message は win/README.md の「Google 日本語入力」の取り込みの手順にも書く。
+/// 試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)。書く先は dotfiles のテキストだけ (辞書は dotfiles-private の clone)
+pub const PR: PrPlan = PrPlan {
+    id: "google-ime",
+    worktree_rel: ".herdr/worktrees/dotfiles/google-ime-settings",
+    branch: "chore/google-ime-settings",
+    commit_message: "chore: Google 日本語入力の設定を取り込む",
+    paths: &[CONFIG_REL],
+    // CONFIG_REL と ime::TXTPB をつないだもの (試験 `pr_marker_is_the_config_text` が見る)
+    marker: "win/google-japanese-input/config.txtpb",
+};
+
 /// Google 日本語入力の設定と辞書を置く手順。`show_words` は辞書の衝突でも語の diff を出す (`--show-words`)。
 #[derive(Default)]
 pub struct GoogleIme {
@@ -104,10 +117,11 @@ struct Paths {
 }
 
 impl Paths {
-    fn new(ctx: &Ctx) -> Paths {
+    /// 設定のテキストは checkout `repo` (runner の clone か、取り込みの `--into` の checkout) から、辞書は runner の clone の隣の dotfiles-private から
+    fn new(ctx: &Ctx, repo: &Path) -> Paths {
         let private = ctx.sibling("dotfiles-private");
         Paths {
-            config_dir: ctx.repo_path(CONFIG_REL),
+            config_dir: join_segments(repo, CONFIG_REL),
             dict_dir: join_segments(&private, DICT_REL),
             private,
             ime_dir: join_segments(&ctx.roots.user_profile, IME_REL),
@@ -161,8 +175,8 @@ fn converter_exe(ctx: &Ctx) -> Option<PathBuf> {
     None
 }
 
-fn prepare(ctx: &mut Ctx, for_import: bool) -> Result<Prepared, Outcome> {
-    let paths = Paths::new(ctx);
+fn prepare(ctx: &mut Ctx, repo: &Path, for_import: bool) -> Result<Prepared, Outcome> {
+    let paths = Paths::new(ctx, repo);
     let txtpb = paths.config_dir.join(ime::TXTPB);
     if !txtpb.is_file() {
         ctx.say(format!(
@@ -359,11 +373,6 @@ fn kill_converter(ctx: &mut Ctx) -> Killed {
     Killed::Failed(why, readable(&r.output))
 }
 
-/// 取り込みのコマンド
-fn import_command() -> String {
-    "dotfiles import google-ime".to_string()
-}
-
 /// 辞書の語の diff を出すコマンド
 const SHOW_WORDS_COMMAND: &str = "dotfiles check --steps google-ime --show-words";
 
@@ -470,13 +479,14 @@ fn save_records(records: &Records, path: &Path) -> std::io::Result<()> {
 /// 手順の中身。WSL の script と同じ順に確かめる (config.txtpb → 置き先 → 辞書のテキスト → 記録 → tasklist (apply) → 組み立て → ファイルごとの
 /// 判定 → 置く → 記録 → 変換サーバー)。
 fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
+    let repo = ctx.repo.clone();
     let Prepared {
         paths,
         dict,
         dict_unused,
         mut records,
         notes,
-    } = match prepare(ctx, false) {
+    } = match prepare(ctx, &repo, false) {
         Ok(p) => p,
         Err(o) => return o,
     };
@@ -704,7 +714,7 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
     if tally.conflicts > 0 {
         outcome = outcome.note(format!(
             "衝突は上の出力の解き方で直す (Windows 側の中身をテキストへ取り込む ({}) か、{})",
-            import_command(),
+            import_pr::steps_note(&PR, &[]),
             super::deploy::force_command("google-ime")
         ));
         if tally.dictionary_conflict && !show_words {
@@ -793,10 +803,9 @@ fn report_conflict(
         }
         _ => ctx.say("   (Windows 側のファイルを読めないので diff は出せません)"),
     }
-    ctx.say(format!(
-        "   Windows 側の変更を残すなら: {}",
-        import_command()
-    ));
+    for l in import_pr::steps_lines(ctx, &PR, &[], "   ") {
+        ctx.say(l);
+    }
     ctx.say(format!(
         "   repo 側で上書きするなら:   {}",
         super::deploy::force_command("google-ime")
@@ -1026,16 +1035,34 @@ fn import_changed(ctx: &Ctx, dir: &Path, paths: &[&str]) -> bool {
     r.code() != Some(0) || r.output.iter().any(|l| !l.is_empty())
 }
 
-/// 取り込み (`dotfiles import google-ime`。WSL の `--import`): Windows 側の設定と辞書をテキストに戻して repo と dotfiles-private へ書き、記録を
-/// 合わせる。Google 日本語入力のファイルには書かない (変換サーバーも落とさない)。
-pub fn import(ctx: &mut Ctx) -> Outcome {
+/// 取り込み (`dotfiles import google-ime [--into <dir>]`。WSL の `--import`): Windows 側の設定と辞書をテキストに戻して repo と dotfiles-private へ書き、
+/// 記録を合わせる。Google 日本語入力のファイルには書かない (変換サーバーも落とさない)。
+///
+/// 設定のテキストの書き先は `into` (dotfiles の checkout か worktree) の `win/google-japanese-input/`。無ければ runner の clone (`ctx.repo`)。`into` が
+/// dotfiles の checkout でない (config.txtpb が無い・git の checkout でない) ときは何も書かずに止まる。辞書は `into` によらず、runner の clone の隣の
+/// dotfiles-private に書く。
+pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
+    let repo = match import_pr::resolve(ctx, &PR, into) {
+        Ok(r) => r,
+        Err(lines) => {
+            ctx.say(format!("!! {}", lines[0]));
+            for l in &lines[1..] {
+                ctx.say(format!("   {l}"));
+            }
+            return Outcome::new(
+                Kind::Failed,
+                format!("--into の先に {} が無いので取り込まない", PR.marker),
+            )
+            .note(lines[0].clone());
+        }
+    };
     let Prepared {
         paths,
         dict,
         mut records,
         notes,
         ..
-    } = match prepare(ctx, true) {
+    } = match prepare(ctx, &repo, true) {
         Ok(p) => p,
         Err(o) => return o,
     };
@@ -1072,6 +1099,7 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
     if let Some(n) = &plan.notice {
         ctx.say(n);
     }
+    let written = config_written(&paths.config_dir, &plan.ops);
     match ime::apply_ops(&plan.ops) {
         Ok(lines) if lines.is_empty() => ctx.say("テキストは今のままで同じです。"),
         Ok(lines) => {
@@ -1112,43 +1140,87 @@ pub fn import(ctx: &mut Ctx) -> Outcome {
     let private_changed = dict
         .as_deref()
         .is_some_and(|d| import_changed(ctx, d, &["."]));
-    let (line, note) = match (dotfiles_changed, private_changed) {
-        (true, true) => (
-            "取り込みました。git diff を見て、dotfiles と dotfiles-private の両方で commit してください (dotfiles-private の diff には辞書の語が出るので、自分の端末で見てください)。",
-            Some(
-                "dotfiles と dotfiles-private の git diff を見て commit して push する (dotfiles-private の diff は辞書の語が出るので自分の端末で見る)",
-            ),
-        ),
-        (true, false) => (
-            "取り込みました。git diff を見て、dotfiles で commit してください。",
-            Some("dotfiles の git diff を見て commit して push する"),
-        ),
-        (false, true) => (
-            "取り込みました。git diff を見て、dotfiles-private で commit してください (diff には辞書の語が出るので、自分の端末で見てください)。",
-            Some(
-                "dotfiles-private の git diff を見て commit して push する (diff は辞書の語が出るので自分の端末で見る)",
-            ),
-        ),
-        (false, false) => (
-            "取り込んでもテキストは変わらなかったので、取り込みの分で commit するものはありません。",
-            None,
-        ),
-    };
-    ctx.say(line);
     let mut o = Outcome::new(
         if notes.is_empty() {
             Kind::Ok
         } else {
             Kind::Manual
         },
-        if note.is_some() {
+        if dotfiles_changed || private_changed {
             "Windows 側の設定と辞書をテキストへ取り込んだ"
         } else {
             "取り込んでもテキストは変わらなかった"
         },
     );
-    if let Some(n) = note {
-        o = o.note(n);
+    if dotfiles_changed {
+        ctx.say(format!(
+            "==> 設定を {CONFIG_REL} へ取り込みました ({})",
+            repo.display()
+        ));
+        let written = if written.paths.is_empty() {
+            // git は変わったと言うが、書いたものを数えられなかった (起きない見込み)。ディレクトリごとにする
+            import_pr::Written {
+                paths: vec![CONFIG_REL.to_string()],
+                added: Vec::new(),
+            }
+        } else {
+            written
+        };
+        o = o.note(import_pr::closing(
+            ctx,
+            &PR,
+            &repo,
+            into.is_some(),
+            &[],
+            &written,
+        ));
+    }
+    if private_changed {
+        ctx.say(format!(
+            "==> 辞書を dotfiles-private ({}) へ取り込みました。git diff を見て、dotfiles-private で commit して push してください (diff には辞書の語が出るので、自分の端末で見てください)。",
+            paths.private.display()
+        ));
+        o = o.note(
+            "dotfiles-private の git diff を見て commit して push する (diff は辞書の語が出るので自分の端末で見る)",
+        );
+    }
+    if !dotfiles_changed && !private_changed {
+        ctx.say("取り込んでもテキストは変わらなかったので、取り込みの分で commit するものはありません。");
     }
     finish(o)
+}
+
+/// 取り込みが設定のテキストに書く・消すもの (`config_dir` の中だけ。checkout からの相対)。書く前に無かったファイルは `added` にも入れる (取り込む前に
+/// commit していない変更が無いことを確かめてあるので、前からあるものは commit 済み、無いものは新しくできる)
+fn config_written(config_dir: &Path, ops: &[ime::FileOp]) -> import_pr::Written {
+    let mut w = import_pr::Written {
+        paths: Vec::new(),
+        added: Vec::new(),
+    };
+    let mut push = |p: &Path, new: bool| {
+        if p.parent() != Some(config_dir) {
+            return;
+        }
+        let Some(name) = p.file_name() else {
+            return;
+        };
+        let rel = format!("{CONFIG_REL}/{}", name.to_string_lossy());
+        if !w.paths.contains(&rel) {
+            w.paths.push(rel.clone());
+        }
+        if new && !w.added.contains(&rel) {
+            w.added.push(rel);
+        }
+    };
+    for op in ops {
+        match op {
+            ime::FileOp::Write(p, _) => push(p, !p.exists()),
+            ime::FileOp::Remove(p) => push(p, false),
+            ime::FileOp::Rename(a, b) => {
+                push(a, false);
+                push(b, !b.exists());
+            }
+        }
+    }
+    w
 }
