@@ -260,6 +260,10 @@ dirty でも switch には新しい lock が入る（`path:` はディレクト�
 > error: unexpected fragment 'pollenjp@x86_64-linux' in flake reference '~/dotfiles#pollenjp@x86_64-linux'
 > ```
 
+nixpkgs を上げると、Linux の Codex CLI（`dotfiles.codex.enable` のホストに入る nixpkgs の `codex`）の版も替わる
+（repo の root で `nix eval --raw --inputs-from ./nix nixpkgs#codex.version`）。替わったら、新しい版で使えるモデルを確かめ、
+agent-selector の選択肢と既定を直すかを決める（「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」）。
+
 #### 新しすぎる revision を pin しない (minimumReleaseAge 相当)
 
 上げ先は追跡先の**先端ではなく、公開から猶予の日数 (既定 7 日) 以上経った revision**。
@@ -5212,7 +5216,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
   claude-work              ~/.claude-work
 ```
 
-`effort` と `model` の既定は値を明示して渡す（CLI 側の設定に任せない。dotfiles-private の ADR 143 が ADR 132 の「付けない」を改めた）。claude は `--effort high --model claude-opus-5-5`、codex は `-c model_reasoning_effort="high" -m gpt-6.3-astra`、agy は `--model gemini-4-neon-high` だけ（agy のモデル名が effort を含むので、effort の既定は「付けない」のまま）。「付けない」は各項目の先頭に残り、選ぶと灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）でコマンド行に出る。選択肢のモデルの一覧は、repo skill `pjp-agent-models-check`（`.claude/skills/`）で月 1 回、各 CLI の一覧と突き合わせる。
+`effort` と `model` の既定は値を明示して渡す（CLI 側の設定に任せない。dotfiles-private の ADR 143 が ADR 132 の「付けない」を改めた）。claude は `--effort high --model claude-opus-5-5`、codex は `-c model_reasoning_effort="high" -m gpt-6.3-astra`、agy は `--model gemini-4-neon-high` だけ（agy のモデル名が effort を含むので、effort の既定は「付けない」のまま）。「付けない」は各項目の先頭に残り、選ぶと灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）でコマンド行に出る。選択肢のモデルの一覧は、CLI の版を上げたときと、月 1 回の repo skill `pjp-agent-models-check`（`.claude/skills/`）で、各 CLI の一覧と突き合わせる（下の「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」）。
 
 | エージェント | 既定コマンド行 (初期カーソル) | 項目と主な選択肢 (太字が既定) |
 | --- | --- | --- |
@@ -5233,6 +5237,28 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
   - 非対話の shell（script・`bash -c`・`fish -c`）と fish 4.0 より前（`history append` が無い）では function は selector を直に呼び、今どおり selector が起こす。1 行に書き表せない引数（UTF-8 でない字）があるときも、selector が history に入れずに起こす
   - 設計は dotfiles-private の ADR 137（`docs/adr/137_agent_selector_shell_history_*`。ADR 132 の後続）
 - 選択肢と既定を変えるときは `nix/pkgs/agent-selector/src/choice.rs`。試験は `nix/pkgs/agent-selector/tests/`（flake の checks の `agent-selector-test`・`agent-selector-lint`。1 行を本物の bash・fish に読ませる `tests/shell_line.rs` もこの中）と、shell の function の `nix/tests/agent-selector-history.test.sh`（`agent-selector-history-test`）。switch せずに端末で試すなら `nix run ./nix#agent-selector -- claude -c`
+
+#### モデルの選択肢と既定を直す
+
+選択肢のモデル・effort と既定（`nix/pkgs/agent-selector/src/choice.rs` の `*_MODELS`・`*_EFFORTS`・`*_DEFAULT_*`）は手で書いた一覧で、CLI に新しいモデルが出ても、CLI の既定のモデルが替わっても、自動では追わない。次のときに、その CLI で今使えるモデルを確かめ、増えた・替わった・消えたら直す。確かめてから直す PR を出すまでの流れは、repo skill `pjp-agent-models-check`（`.claude/skills/`。Claude Code で `/pjp-agent-models-check`）が持つ（各 CLI の一覧と突き合わせた表を出し、直すかを聞いてから直す）。
+
+| いつ | 確かめる CLI |
+| --- | --- |
+| Windows に固定した版を上げたとき（`win/README.md` の「[Claude Code の新しい版が出たとき](../win/README.md#claude-code-の新しい版が出たとき)」「[Antigravity (agy) の新しい版が出たとき](../win/README.md#antigravity-agy-の新しい版が出たとき)」「[Codex CLI の新しい版が出たとき](../win/README.md#codex-cli-の新しい版が出たとき)」の最後の段） | 上げた CLI |
+| `nix/flake.lock` の nixpkgs を上げて、Linux の codex（nixpkgs の `codex`）の版が替わったとき（「[依存 (flake.lock) の更新](#依存-flakelock-の更新)」） | codex |
+| 月 1 回の点検（定期に回す一覧から repo skill を流す） | 3 つとも。Linux の claude・agy は `setup --update` のたびに mise が latest（猶予 1 日）を入れ、agy は自分でも上がるので、上げる手順が無い。ここで拾う |
+
+確かめ方（codex と agy は、その CLI が入っているマシンで打つ）:
+
+| CLI | モデル | effort |
+| --- | --- | --- |
+| codex | `codex debug models` の、visibility が `list` のもの（説明の「go-to」「most capable」などの語も見る） | 同じ出力の、モデルごとの reasoning effort の値 |
+| agy | `agy models`（一覧はサーバから引くので、版を上げなくても増減する） | `agy --help` の `--effort` の値と、`agy models` の名前の末尾（`-high` など） |
+| claude | CLI に一覧を出すコマンドは無い。会話で `/model` を打つと、その版が選ばせるモデルが出る。ID は Anthropic の models の docs（`https://platform.claude.com/docs/en/models/overview`）の「Latest models」の Claude API ID（退役は「All models」の印） | `claude --help` の `--effort` の値 |
+
+- 直す所: `choice.rs` の定数を直し、前の値で repo を引いて、値を写した試験・文書・コメントを洗う（`rg -n --hidden -g '!.git' -F '<前の値>' .`）。直す所の一覧と確かめのコマンドは、repo skill の「5. 直す (PR)」
+- 前の値で引くと、agent-selector の外で同じモデルを使う所（Claude Code の「[auto-compact の窓を 1M に固定する](#auto-compact-の窓を-1m-に固定する)」の `nix/files/claude/model-settings.json`・T3 Code の既定のモデルの `nix/files/t3-code/managed-settings.json`）も出る。claude のモデルを足す・既定を替えるときは、そこも揃えるかを決める
+- 既定を替えるかはユーザーが決める（替える先は選択肢の一覧にある値）。agent-selector は Windows と Linux で同じ既定を使うので、既定にするモデルが、Windows の固定した版と Linux の版（`--version` で見る）の両方の一覧にあるかを見る。片方に無ければ、その版を上げてから既定にするか、今は選択肢に足すだけにする
 
 ### 公開の skill 置き場 (agent-skills)
 
@@ -5788,7 +5814,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
 - `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
 - `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト、念押しのアダプタ (`codex-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)
-- `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git --dangerously-bypass-approvals-and-sandbox --no-daemon`）
+- `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = ["enter", "ctrl-enter"]`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`) は `--update` で書き換わる
