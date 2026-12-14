@@ -11,6 +11,9 @@ pub mod agy_hooks;
 pub mod agy_keybindings;
 pub mod agy_settings;
 pub mod agy_skills;
+pub mod ask_reason_hook;
+#[cfg(test)]
+mod ask_reason_ps1;
 pub mod bootstrap;
 pub mod cc_pages;
 pub mod claude_accounts;
@@ -385,6 +388,7 @@ mod tests {
             vec![
                 (5, "bootstrap"),
                 (6, "winget"),
+                (49, "ask-reason"),
                 (50, "agy-browser"),
                 (50, "agy-files"),
                 (50, "agy-hooks"),

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook を ~/.codex/hooks.json の hooks.PreToolUse・
-# hooks.PostToolUse へ部分管理で登録する。
+# Codex CLI の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook・ask-reason の hook を ~/.codex/hooks.json の
+# hooks.PreToolUse・hooks.PostToolUse へ部分管理で登録する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -35,6 +35,17 @@
 # <op-reason> は op-reason.json の hook.command (profile の bin の op-reason。版を上げても変わらない)。コマンドが
 # `…/op-reason --hook codex` のエントリも dotfiles の管理として差し替え・掃除し、ほかのマシンでは外す。
 # Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の /hooks で信頼し直す。
+#
+# ## ask-reason の hook (ask-reason hook codex)
+#
+# ask-reason を入れるマシン (home-manager が ~/.local/state/dotfiles/ask-reason.json の hook.enable に書く) だけ、matcher Bash の
+# `<ask-reason> hook codex` を PreToolUse (timeout 90) と PostToolUse (timeout 30) に 1 件ずつ足す。Pre は規則に当たるコマンドの前に
+# 理由の窓を出し (待つ規則なら「続ける」を待つ。理由が無ければ断る。Codex の呼び出しには説明の欄が無いので、理由はコマンドの
+# ASK_REASON だけ)、Post は窓を閉じる。timeout は答えを待つ 60 秒より長くする (ask-reason の README の「Hooks」。Codex は落ちた hook の
+# コマンドを止めない)。どちらも managed の末尾 (guard・op-reason の hook・念押しの後ろ) に置く。<ask-reason> は ask-reason.json の
+# hook.command (世代に属さない hook の入口。ask-reason が無ければ何も答えずに 0 で終わる)。コマンドがちょうど `<入口> hook codex` の
+# エントリを dotfiles の管理として差し替え・掃除し、入口が無いマシン・off のマシンでは外す (on/off によらず、手で登録した
+# `ask-reason hook codex` などには触らない)。足したときは、op-reason の hook と同じく Codex の /hooks で信頼し直す。
 
 set -eu -o pipefail
 
@@ -115,6 +126,41 @@ cmd_op_hook=""
 if [[ -n ${op_hook} ]]; then
   cmd_op_hook=$(shell_cmd "${op_hook}" --hook codex)
 fi
+# ask-reason の hook (ask-reason を入れるマシンだけ。ask-reason.json の hook)。enable は on か、command は dotfiles が置く hook の入口
+# (on/off によらない)。登録しないときは足さない (前に足したもの (コマンドが <入口> hook codex) は掃除で外れる)
+ask_reason_state="${HOME}/.local/state/dotfiles/ask-reason.json"
+ask_on=false
+ask_mine=""
+if [[ -f ${ask_reason_state} ]]; then
+  ask_on=$(jq -r '(.hook | type) == "object" and .hook.enable == true' "${ask_reason_state}" 2>/dev/null) || ask_on=false
+  ask_mine=$(jq -r 'if (.hook | type) == "object" then (.hook.command // "") else "" end' "${ask_reason_state}" 2>/dev/null) || ask_mine=""
+fi
+ask_hook=""
+if [[ ${ask_on} == true ]]; then
+  if [[ -n ${ask_mine} && -x ${ask_mine} ]]; then
+    ask_hook=${ask_mine}
+  else
+    echo "ask-reason の hook を登録しません (前に登録したものは外します): hook の入口 ${ask_mine:-(ask-reason.json に無い)} がありません (先に home-manager switch を実行してください)" >&2
+  fi
+fi
+cmd_ask_hook=""
+if [[ -n ${ask_hook} ]]; then
+  cmd_ask_hook=$(shell_cmd "${ask_hook}" hook codex)
+fi
+# 前に足した ask-reason の hook のコマンド (`<入口> hook codex`。パスに空白などがあれば '<入口>' hook codex)。空なら何にも当てない
+cmd_ask_mine=""
+if [[ -n ${ask_mine} ]]; then
+  cmd_ask_mine=$(shell_cmd "${ask_mine}" hook codex)
+fi
+# ask-reason の hook の組の matcher (Codex はシェルのコマンドを Bash の名で渡す) と timeout (秒。前は窓が答えを待つ 60 秒より長く、
+# 後は窓を閉じるだけ)
+# dotfiles-ref.LINT.IfChange(ask-reason-matcher)
+ask_matcher=Bash
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/codex_hooks.rs:ask-reason-matcher)
+# dotfiles-ref.LINT.IfChange(ask-reason-timeouts)
+ask_pre_timeout=90
+ask_post_timeout=30
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
 cmd_docs=$(shell_cmd "${adapter}" "${hooks_dir}/docs-guard.sh")
 cmd_xref=$(shell_cmd "${adapter}" "${hooks_dir}/xref-guard.sh")
 cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
@@ -134,6 +180,9 @@ managed_entries=$(jq -n \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
+  --arg cmd_ask_hook "${cmd_ask_hook}" \
+  --arg ask_matcher "${ask_matcher}" \
+  --argjson ask_timeout "${ask_pre_timeout}" \
   --arg cmd_lang "${cmd_lang}" \
   '[
     {
@@ -172,12 +221,21 @@ managed_entries=$(jq -n \
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_lang}]
     }
-  ]')
+  ]
+  + (if $cmd_ask_hook == "" then [] else [
+    {
+      "matcher": $ask_matcher,
+      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
+    }
+  ] end)')
 
 managed_post_entries=$(jq -n \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_run_through "${cmd_run_through}" \
+  --arg cmd_ask_hook "${cmd_ask_hook}" \
+  --arg ask_matcher "${ask_matcher}" \
+  --argjson ask_timeout "${ask_post_timeout}" \
   '[
     {
       "matcher": "Bash|shell|exec_command|shell_command",
@@ -191,7 +249,13 @@ managed_post_entries=$(jq -n \
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_run_through}]
     }
-  ]')
+  ]
+  + (if $cmd_ask_hook == "" then [] else [
+    {
+      "matcher": $ask_matcher,
+      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
+    }
+  ] end)')
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
@@ -202,7 +266,8 @@ op_hook_re="(^|/)op-reason'? --hook codex\$"
 # shellcheck disable=SC2016 # jq の式の $ は jq の変数
 merge_filter='
   def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ")
-    or . == $nudge_prefix or startswith($nudge_prefix + " ") or test($op_hook_re)));
+    or . == $nudge_prefix or startswith($nudge_prefix + " ") or test($op_hook_re)
+    or ($cmd_ask_mine != "" and . == $cmd_ask_mine)));
   def kept($groups): [
     ($groups // [])[]
     | .hooks = [(.hooks // [])[] | select(is_mine | not)]
@@ -215,6 +280,7 @@ merge_filter='
 
 if [[ ${had_file} == 1 ]]; then
   if ! jq --arg prefix "${adapter_prefix}" --arg nudge_prefix "${nudge_prefix}" --arg op_hook_re "${op_hook_re}" \
+    --arg cmd_ask_mine "${cmd_ask_mine}" \
     --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
     "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
     echo "${hooks_json} の hooks.PreToolUse・hooks.PostToolUse の形が不正です。手で直してください。" >&2
