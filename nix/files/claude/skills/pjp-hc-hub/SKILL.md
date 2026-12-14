@@ -179,13 +179,15 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   子の repo に commit させる (子の repo の CLAUDE.md が置き場を別の repo に決めていれば、そちら)
 - 子の effort は既定の high。深い思考が要る・ミスが致命的な作業は max をそこそこの頻度で選び、直す中身を依頼文で言い切れる作業は
   medium に落とす (迷ったら、深さで迷うなら high・致命的かもと迷うなら max。目安と、承認を取る文への書き方は `pjp-hc-child`)
-- 直す repo ごとに `pjp-hc-child` の手順で子を立てる (`pjp child new --repo <owner/repo> …`)。`--on` を省くと、SSH 先の Linux を
-  空きの多い順に自動で選び、使える所が無ければ手元の WSL に立てる。WSL でしか動かない作業 (Claude in Chrome を使う子・WSL の中を
-  直す作業・Windows の WSL に依る作業) だけ `--on wsl` を付ける (`wsl` は、`hc machine ls` の手元の WSL の machine を名前によらず選ぶ
-  語)。1 行の変更でも自分では直さない。依頼文・子への答えは scratchpad のファイルに書いて渡す (`--brief <ファイル>`・
-  `pjp child send <英字> --file <ファイル>`)。子の claude は既定で `--no-chrome` で立ち、Claude in Chrome を使わせる作業の子だけ
-  `--chrome` を付ける (ユーザーの決まり 2026-11-15)。`--chrome` は `claude` の子専用で、`agy` のハブでブラウザ操作をするときは子を立てず、
-  ローカルのハブ自身がユーザー起動の `/browser` を使う (詳細は `pjp-hc-child` の `references/chrome.md`)
+- 直す repo ごとに `pjp-hc-child` の手順で子を立てる (`pjp child new --repo <owner/repo> …`)。子のマシンは作業で選ぶ。`--on` を
+  省くと、SSH 先の Linux を空きの多い順に自動で選び、使える所が無ければ手元の WSL に立てる (nix や bash の試験が要る作業はこれ)。
+  Windows のハブでは、Windows にある中身・Windows 向けのファイル (`win/`・PowerShell など) の作業に `--on local` (この PC) を、WSL で
+  しか動かない作業 (Claude in Chrome を使う子・WSL の中を直す作業・Windows の WSL に依る作業) に `--on wsl` を付ける (`wsl` は、
+  `hc machine ls` の手元の WSL の machine を名前によらず選ぶ語)。1 行の変更でも自分では直さない。依頼文・子への答えは scratchpad の
+  ファイルに書いて渡す (`--brief <ファイル>`・`pjp child send <英字> --file <ファイル>`)。子の claude は既定で `--no-chrome` で立ち、
+  Claude in Chrome を使わせる作業の子だけ `--chrome` を付ける (ユーザーの決まり 2026-11-15)。`--chrome` は `claude` の子専用で、`agy` の
+  ハブでブラウザ操作をするときは子を立てず、ローカルのハブ自身がユーザー起動の `/browser` を使う (詳細は `pjp-hc-child` の
+  `references/chrome.md`)
 - 子の repo が public なら、ユーザーが貼った素材 (スクショ・業務の文書・private な repo の中身) から、依頼文に語を書き写さない。形だけを
   伝え、語は一般的な語に置き換えて渡す (子は依頼文の語を、そのまま fixture・見本・PR の本文に使う。書き方は `pjp-hc-child` の
   `references/common.md` の「依頼の雛形」)
