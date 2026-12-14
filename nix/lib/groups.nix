@@ -161,6 +161,7 @@ let
     windowsObsStudio = "Win の OBS Studio";
     windowsSlack = "Win の Slack";
     windowsFirefox = "Win の Firefox";
+    windowsGoogleDrive = "Win の Google Drive";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
     windowsRufus = "Win の Rufus";
@@ -209,6 +210,7 @@ let
     "windowsObsStudio"
     "windowsSlack"
     "windowsFirefox"
+    "windowsGoogleDrive"
     "windowsScreenToGif"
     "windowsVoicemeeter"
     "windowsRufus"
@@ -293,6 +295,8 @@ let
     (winTool "windowsSlack" "Windows の Slack" { })
     # Firefox の日本語版 (winget の Mozilla.Firefox.ja)。machine スコープの nullsoft なので、入れるときに UAC の確認が出る
     (winTool "windowsFirefox" "Windows の Firefox" { })
+    # Google Drive for desktop (winget の Google.GoogleDrive)。manifest は exe で Scope が machine だけなので、入れるときに UAC の確認が出る
+    (winTool "windowsGoogleDrive" "Windows の Google Drive" { })
     (winTool "windowsScreenToGif" "Windows の ScreenToGif" { })
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
     # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)

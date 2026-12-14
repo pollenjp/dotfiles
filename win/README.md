@@ -75,7 +75,7 @@ PowerShell の `Install-*`。
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
-| `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。winget の source に無いアプリは `-Source msstore` で Microsoft Store の source を見る (LINE)。`-Shortcut` を渡せば、このユーザーのスタートメニューにショートカットも置く (portable の GUI アプリ向け)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`firefox`・`screentogif`・`voicemeeter`・`rufus`・`line`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
+| `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。winget の source に無いアプリは `-Source msstore` で Microsoft Store の source を見る (LINE)。`-Shortcut` を渡せば、このユーザーのスタートメニューにショートカットも置く (portable の GUI アプリ向け)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`firefox`・`google-drive`・`screentogif`・`voicemeeter`・`rufus`・`line`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を GitHub の release の package から固定した版 (隣の `codex-releases.json`) で `%LOCALAPPDATA%\Programs\codex` に入れて揃え、その `bin` をユーザーの PATH に足す (前に winget で入れたものがあれば外す。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
 | (`nix/pkgs/codex/releases.json`) | `%USERPROFILE%\.config\powershell\codex-releases.json` | Codex CLI の固定した版と target ごとの sha256。`Install-Codex.ps1` が読む。Linux と macOS の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#codex-cli-の新しい版が出たとき)) |
@@ -798,7 +798,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -862,7 +862,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   [後述](#google-chrome))
 - `windowsOnePassword` は、1Password のデスクトップアプリを入れるホストが `[tools]` に `windowsOnePassword = true` を書く (all では on。書かなければ `1password` の行は off。MSIX はこのユーザーに入り、UAC の確認は出ない。
   1Password を使う設定の `onePassword` (op-reason・git の署名) とは別の switch で、アプリを入れるだけ。[後述](#1password))
-- winget のアプリの switch (`windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・
+- winget のアプリの switch (`windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・
   `windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`) は all で on、minimum では off。minimum のホストで入れるアプリは `[tools]` に `true` で、all のホストで入れたくない
   アプリは `false` で書く。1Password CLI (`op`) は、別の switch を持たず `onePassword`
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))。`windowsDiscord` は、Discord の
@@ -981,6 +981,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `firefox` | `Install-WingetApp.ps1 -Id Mozilla.Firefox.ja`: Firefox (日本語版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsFirefox` | 有る |
 | 97 | `fzf` | `Install-Fzf.ps1`: 入れる・揃える (winget の portable。PATH のずれは知らせるだけ。MSI の fzf が入っていれば入れずに、外し方を知らせる。[ghq・fzf](#ghqfzf)) | いつも | 有る |
 | 97 | `ghq` | `Install-Ghq.ps1`: 入れる・揃える (PATH のずれは知らせるだけ。[ghq・fzf](#ghqfzf)) | いつも | 有る |
+| 97 | `google-drive` | `Install-WingetApp.ps1 -Id Google.GoogleDrive`: Google Drive (パソコン版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない (Drive が自分で上がる。[winget のアプリ](#winget-のアプリ)) | `windowsGoogleDrive` | 有る |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
 | 97 | `line` | `Install-WingetApp.ps1 -Id XPFCC4CD725961 -Source msstore`: LINE のデスクトップ版が入っていなければ、Microsoft Store の source (msstore) から入れる (winget の source には無い。このユーザーに入り、UAC は出ない)。版は固定しない (LINE が自分で上がる。[LINE (Microsoft Store の source)](#line-microsoft-store-の-source)) | `windowsLine` | 有る |
 | 97 | `nerd-font` | `Install-NerdFont.ps1`: MesloLGM Nerd Font が入っていなければ、固定した版の Nerd Fonts の `Meslo.zip` を落とし、zip と中の 4 つの SHA-256 を確かめてから、このユーザーの字体として入れる (`%LOCALAPPDATA%\Microsoft\Windows\Fonts` と HKCU の登録。UAC は出ない)。すべてのユーザーに入っていれば何もしない ([Nerd Font](#nerd-font)) | いつも | 有る |
@@ -1030,7 +1031,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 - ps1 は clone の中のものを、PATH の `pwsh` (無ければ Windows PowerShell) で `-Check` してから、`-IfMissing` か
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す
-- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`firefox`・`line`・`nodejs`・`notion-app`・`obs-studio`・`op-cli`・`rufus`・`screentogif`・`slack`・`voicemeeter`)・字体
+- 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`firefox`・`google-drive`・`line`・`nodejs`・`notion-app`・`obs-studio`・`op-cli`・`rufus`・`screentogif`・`slack`・`voicemeeter`)・字体
   (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Source`・`-Command`・`-Shortcut`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
@@ -2647,6 +2648,7 @@ Windows の `op.exe` を起こすので)。
 | `obs-studio` | OBS Studio | `OBSProject.OBSStudio` | `windowsObsStudio` | machine スコープ (UAC の確認が出る) |
 | `slack` | Slack | `SlackTechnologies.Slack` | `windowsSlack` | user スコープ (UAC は出ない) |
 | `firefox` | Firefox (日本語版) | `Mozilla.Firefox.ja` | `windowsFirefox` | nullsoft の machine スコープ (UAC の確認が出る)。入れた後は Firefox が自分で上がる |
+| `google-drive` | Google Drive (パソコン版。Google Drive for desktop) | `Google.GoogleDrive` | `windowsGoogleDrive` | exe の machine スコープ (UAC の確認が出る。user スコープのインストーラーは無い)。入れ終えても起動しない。入れた後は Drive が自分で上がる |
 | `screentogif` | ScreenToGif | `NickeManarin.ScreenToGif` | `windowsScreenToGif` | winget が選ぶ (machine スコープの MSI なら UAC の確認が出る。MSIX なら出ない) |
 | `voicemeeter` | Voicemeeter Banana (仮想の音声のミキサー) | `VB-Audio.Voicemeeter.Banana` | `windowsVoicemeeter` | machine スコープ (UAC の確認が出る)。使えるのは再起動の後 |
 | `rufus` | Rufus (USB にイメージを書く) | `Rufus.Rufus` | `windowsRufus` | exe の portable (このユーザーに入る。UAC は出ない)。PATH の `rufus` も見る (`-Command rufus`)。スタートメニューのショートカットも置く (`-Shortcut Rufus`) |
@@ -2684,7 +2686,8 @@ Windows の `op.exe` を起こすので)。
     「→ `Install-WingetApp -Id <ID> -Command <コマンド> -Shortcut <名前>` で揃える」を出し、runner の apply が引数なしで流して書き直す (入っているアプリにも
     `dotfiles apply --steps rufus` でショートカットだけ足せる)。exe が見つからなければ書かずに ※ の手順を出す
   - アプリを外しても (`winget uninstall`)、ショートカットは消さない (指す先の無いショートカットが残るので、手で消す)
-- サインイン (Notion・Discord・Slack・LINE) と、アプリの中の設定は手でする。Discord の「起動時に自動で開く」と「システムトレイに最小化」だけは、
+- サインイン (Notion・Discord・Slack・LINE・Google Drive) と、アプリの中の設定は手でする。Google Drive のアカウントと同期するフォルダー (ストリーミング・ミラーや、
+  パソコンのフォルダーのバックアップ) も dotfiles では持たず、入れた後に Drive を開いて手で決める。Discord の「起動時に自動で開く」と「システムトレイに最小化」だけは、
   手順 `discord-settings` が off にする ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ))
 - 入れるのは Windows の runner。ホストの値 (dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` で、アプリごとに
   on/off を書く:
