@@ -74,7 +74,8 @@ pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo �
 
 ## 4. 会話の終わり
 
-pjp-hc-hub の 4. と同じ。ただし `pjp mark` は打たない。会話の作業が済んだら、Orca の画面に済んだことを出す (子の PR が merge 待ちなら、
+pjp-hc-hub の 4. と同じ。ただし `pjp mark` は打たない。子を立てたなら、merge と merge の後の手が済んだ子の worktree を先に閉じる
+(5.)。会話の作業が済んだら、Orca の画面に済んだことを出す (子の PR が merge 待ち・閉じずにユーザーに聞いた子が残るなら、
 子の名前・worktree・PR を返答に書いて残す):
 
 ```text
@@ -83,9 +84,13 @@ orca worktree set --worktree active --workspace-status completed --comment '' --
 
 ## 5. Orca の worktree を片付ける
 
-ハブの worktree (`~/orca/workspaces/o/…`) と子の worktree は Orca が作り、Orca が持つ。会話の中からは消さない (`orca worktree rm`・
-`git worktree remove`・worktree の片付けの道具を打たない。Windows では、動いている process の cwd のディレクトリを消せない)。
-ユーザーが Orca の画面で消す (子の PR が merge され、子の「merge の後にすること」が済んでから)。
+ハブの worktree (`~/orca/workspaces/o/…`) と子の worktree は Orca が作り、Orca が持つ。消すのは Orca を通してだけ
+(`git worktree remove`・worktree の片付けの道具を打たない)。
+
+- **子の worktree はハブが閉じる。** 子の PR が merge され、merge の後の手 (子の「merge の後にすること」・子のチケットの sync・
+  rollup) が済んだら、未 commit・未 push が無い・子のチケットが Done・長く動かす子でない・子の agent が動いていない、を確かめて
+  `orca worktree rm … --delete-branch` で閉じる。どれか外れたら閉じずにユーザーに聞く。手順は `references/children.md` の 5.
+- **ハブ自身の worktree は会話の中から消さない。** ユーザーが Orca の画面で消す (`orca worktree rm` は `active`・`current` を断る)
 
 ## 6. ハブを作る・新しくする
 
