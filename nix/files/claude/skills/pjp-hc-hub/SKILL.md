@@ -235,7 +235,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 - T3 Code の worktree (`~/.t3/worktrees/h/…`。branch は `t3/…`) は T3 が作り、T3 が持つ。git や worktree の片付けの道具
   (`git worktree remove` など) で消さず、ユーザーが T3 の画面でスレッドと一緒に消す (`pjp-t3-hub` の 5.)。T3 のハブが子のスレッドを
   立てるリンク先 (SSH 先の Linux など) の `~/.t3/worktrees/<repo>/…` も同じ
-- Orca の worktree (`~/orca/workspaces/…`) も Orca が作り、Orca が持つ。ユーザーが Orca の画面で消す (`pjp-orca-hub` の 5.)
+- Orca の worktree (`~/orca/workspaces/…`) も Orca が作り、Orca が持つ。ハブの worktree はユーザーが Orca の画面で消し、役目を終えた
+  子の worktree はハブが確かめて `orca worktree rm` で閉じる (`pjp-orca-hub` の 5.)
 
 ## 6. ハブに置かないもの
 

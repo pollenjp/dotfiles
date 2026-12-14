@@ -70,6 +70,8 @@ pair したサーバーを使えない・ユーザーが SSH 先を選んだと�
   `orca orchestration send` は、pair したサーバーの子からは届かない (4.)
 - 子も自分の worktree の名前と状態を Orca の画面に出す (`orca worktree set --worktree active --display-name …`・`--comment …`)
 - 子に `pjp child`・`pjp mark` を打たせない (子の端末にも `HC_TERMINAL_ID` が無い)
+- 長く動かす子 (ライブデモのように、PR の後も動かし続ける子) には、worktree の名前を `常駐` を含む形
+  (`--display-name 'TKT-n 常駐 <一言>'`) にさせる。ハブはこの印のある子の worktree を閉じない (5.)
 
 ## 3. 立てる
 
@@ -128,9 +130,44 @@ orca worktree create --name <短い名前> --project <project> --host <host> --p
 
 - 子の PR を merge してよいかはユーザーに聞く。merge されたら、子の報告の「merge の後にすること」のうち子がするものを 4. の send で頼み、
   ユーザーが手元でするものはユーザーに伝える
-- 子の worktree は消さない (SKILL.md の 5.)。済んだら、Orca の画面でユーザーが消す
+- Dev Tracker のあるハブでは、子のチケットを `sync` で閉じ、ハブのチケットに `rollup` する (pjp-hc-hub の足し分のとおり)
+- 子の「merge の後にすること」(子がするもの) の報告が届き、sync と rollup も済んだら、ハブが子の worktree を閉じる (下の
+  「子の worktree を閉じる」)。役目を終えた子の worktree を残さない
+
+### 子の worktree を閉じる
+
+閉じる前に、子ごとに次を全部確かめる。1 つでも外れたら閉じず、外れたものと子の worktree をユーザーに見せて聞く。
+
+| 確かめること | 見る手 | 通る形 |
+| --- | --- | --- |
+| 未 commit・未 push が無い | このマシンの子: `git -C <子の worktree> status --short --branch`。pair したサーバーの子: `hc exec --on <machine> -- git -C <子の worktree> status --short --branch` | 1 行目 (`## …`) だけで、`[ahead N]` が無い。`[gone]` (merge の後に remote の branch が消えた) と、`## HEAD (no branch)` (merge の後の手で `origin/main` に detach した) は通る。upstream の無い branch (`## <branch>` だけ) は外れ |
+| 子のチケットが Done (Dev Tracker のあるハブ) | `pjp ticket show TKT-m` | Status が Done |
+| 長く動かす子でない | `orca worktree list [--environment <environment>] --json` の、その worktree の `displayName` と、依頼文 | 名前に `常駐` が無く (2.)、依頼文にも動かし続けるとしていない |
+| 子の agent が動いていない | `orca worktree ps [--environment <environment>] --json` の、その worktree の `agents[].state` | どれも `working` でない (agent が無い・落ちたのも通る) |
+
+全部通ったら閉じる。pair したサーバーの子は `--environment <environment>` を付ける:
+
+```text
+orca worktree list [--environment <environment>] --json
+orca worktree rm --worktree id:<repoId>::<path> [--environment <environment>] --delete-branch --json
+```
+
+- `--worktree` には `orca worktree list` の `worktrees[].id` (`<repoId>::<path>`) を `id:` を付けて渡す。`active`・`current` は CLI が
+  断る (この会話の worktree を指すので、もともと使わない)
+- 答えが `result.removed: true` なら閉じた。Orca が子の端末 (agent) を止め、フォルダも消す。`--delete-branch` で branch も消すが、
+  GitHub で merge を証明できない branch (レビュー用の branch など) は残り、答えの `preservedBranch` に出る。残った branch は返答に
+  書き、力ずくで消さない (`git branch -D` を打たない)。答えに branch の証拠が無くても、消えていることがある
+  (`git branch --list <branch>` で見る)
+- pair したサーバーが再起動すると、子の agent は落ちて worktree だけが残る。agent の落ちた子も、ほかの確かめが通れば同じ手で閉じる
+- 長く動かす子は、ユーザーが止めると言うまで閉じない。止めると言われたら、ほかの確かめを通して閉じる
+- ハブ自身の worktree は閉じない (SKILL.md の 5.)
 
 pair したサーバーの形 (1.〜4.) は、2026-12-13 に Windows の Orca (1.4.288) のハブから pair した Linux の Orca (1.4.286) に子を 1 つ立てて
 確かめた (`repo add --environment`・`worktree create` の親子とサイドバーの入れ子・dispatch と reply・子からの send が届かないこと・
 `--environment` で見る手)。
-このマシンの子と SSH 先の子の形は、Orca v1.4.304 の CLI のソースから決めたまま。通して確かめたら、ずれをここに書き足す。
+「子の worktree を閉じる」は、2026-12-15 に Windows の Orca (1.4.288) のハブから確かめた。pair したサーバーの子 2 つ (merge 済み・
+チケットが Done・clean) を `orca worktree rm --environment <environment> --worktree id:<repoId>::<path> --delete-branch --json` で閉じ、
+答えは `result.removed: true` だけだったが、そのサーバーの `git branch --list` で branch も消え、フォルダも消えた。このマシン (Windows) の
+子も同じ手で閉じられ、claude の端末が残っていた worktree も、Orca が端末を止めてフォルダまで消した (動いている process の cwd を消せない、
+は Orca 経由の rm では当たらなかった)。
+このマシンの子と SSH 先の子の立て方は、Orca v1.4.304 の CLI のソースから決めたまま。通して確かめたら、ずれをここに書き足す。
