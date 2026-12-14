@@ -4,7 +4,8 @@
 `skills/`・`agents/`・`commands/`・`rules/`・`hooks/` と `settings.json` の一部 (hook・status line・skill の見え方・env) は、dotfiles の
 Windows の runner (`win/runner/`。PowerShell の `dotfiles apply`) が配ったもの。Nix (home-manager) と `~/dotfiles/setup` は無い。
 
-- 直接編集せず、repo の側を直して PR にする (repo の作業は Linux の子に任せる)。merge の後、Windows の clone
+- 直接編集せず、repo の側を直して PR にする (ハブは repo を直さず子に任せる。子のマシンは作業で選び、Windows にある中身・Windows 向けの
+  ファイル (`win/`・PowerShell など) はこの PC (`--on local`)、nix や bash の試験が要る作業は Linux)。merge の後、Windows の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\<repo>`) を pull して `dotfiles apply` で配り直す
 - この `CLAUDE.md` は組み立てた写し。直すのは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か `win/claude-code/CLAUDE.windows.md`
   (この冒頭)。`skills/` と `rules/` は dotfiles と `agent-skills-private` (旧 `claude-skills`)・`agent-skills` の clone から Claude 向けにビルド出力した実体ファイル
@@ -13,3 +14,7 @@ Windows の runner (`win/runner/`。PowerShell の `dotfiles apply`) が配っ�
   `~/.claude/hooks/*.sh` は Linux の形。どれを入れたかは dotfiles の `win/README.md` の「Claude Code の設定」)
 - Claude の会話の git は、settings.json の env で commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通す (1Password の SSH の
   鍵を使わない)。GitHub の操作は gh で打つ
+<!-- @host: onePassword -->
+- SSH の中継を使うホストの op-reason の hook は、ssh の見える git (`git fetch`・`git push` など) を相手が HTTPS でも理由が無ければ止める。
+  止められたら、何のために・どこへを 1 文の理由にして `OPREASON_SSH_REASON` に付けて打ち直す (GitHub は HTTPS で通るので、窓は出ない)
+<!-- @end -->
