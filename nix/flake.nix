@@ -677,7 +677,8 @@
               '';
           # アカウントを足す管理のコマンド claude-account と launcher claude-<名前> (pkgs/claude-account) を、一時の HOME・偽の
           # claude・偽の op で流す。profileBin は試験のための値 (add が張る link の先として見るだけで、そこに実物は無い)。add と
-          # setup の両方が流す bootstrap-claude-accounts.sh も渡す
+          # setup の両方が流す bootstrap-claude-accounts.sh と、launcher が .claude.json に初めての画面を済ませた印を入れるときの
+          # 見本 (Linux と Windows の launcher で共有する仕様) も渡す
           claude-account-test =
             let
               profileBin = "/claude-account-test/profile/bin";
@@ -726,7 +727,7 @@
                     inherit profileBin;
                     tokenDefaults = [ "personal" ];
                   }
-                }
+                } ${./tests/fixtures/claude-onboarding/cases.json}
                 touch $out
               '';
           # 1Password の名前の参照を ID の参照に直す pjp-op-ref (pkgs/pjp-op-ref) を、偽の op と偽の項目 (op item get --format json

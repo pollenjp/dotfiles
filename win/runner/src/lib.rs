@@ -18,6 +18,7 @@ pub mod launcher;
 pub mod link;
 pub mod manifest;
 pub mod ojson;
+pub mod onboarding;
 pub mod process;
 pub mod record;
 pub mod report;

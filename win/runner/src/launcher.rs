@@ -4,7 +4,9 @@
 //! (`claude-<名前>`) からアカウントを決め、`%USERPROFILE%\.claude-<名前>\settings.json` と `projects` が `~/.claude` の同じ名前へのリンクに
 //! なっている (claude-accounts の手順が用意した) ことを確かめてから、`/login` の資格情報より優先される env を外し、`CLAUDE_CONFIG_DIR` を付けて
 //! PATH の `claude.exe` を子 process で起こし、その終了コードで終わる (Windows に exec は無い)。用意を確かめるのは、Claude Code が空の
-//! `CLAUDE_CONFIG_DIR` に起動しただけで `projects/` などを実体で作り、runner がリンクを張れなくなるため。
+//! `CLAUDE_CONFIG_DIR` に起動しただけで `projects/` などを実体で作り、runner がリンクを張れなくなるため。起こす前に、token のアカウントと
+//! `/login` の資格情報 (`.credentials.json`) があるアカウントでは、`.claude.json` に初めての画面を済ませた印を入れる (`crate::onboarding`。
+//! 入れられなくても 1 行知らせて起こす)。
 //!
 //! `.cmd`・`.ps1` にしないのは、Git Bash と `hc run` (shell を通さない) が拡張子の無い名前で `.cmd` を探さず、`.cmd` は Ctrl+C で
 //! 「バッチ ジョブを終了しますか」を出すため。
@@ -18,6 +20,7 @@
 
 use crate::accounts::{self, Mode, Registry};
 use crate::link::{link_target, same_path};
+use crate::onboarding;
 use crate::steps::claude_accounts::DEFAULT_ACCOUNTS;
 use crate::token;
 use std::ffi::{OsStr, OsString};
@@ -151,6 +154,10 @@ pub struct Launch {
     pub config_dir: PathBuf,
     /// token のアカウントなら token の読み方 (起こす直前に `token::read` で読む)
     pub token: Option<token::Plan>,
+    /// 起こす直前に、初めての画面を済ませた印を `config_dir` の `.claude.json` へ入れるか (`crate::onboarding`)。token のアカウントか、`/login`
+    /// の資格情報 (`.credentials.json`) があるときだけ true (印はオンボーディングのログインの段も飛ばすので、ログインしていない
+    /// subscription のアカウントは今までどおり色の選択とログインを案内させる)
+    pub onboarding: bool,
 }
 
 /// 起こしてよいかを確かめ、起こすものを返す。断るときは (終了コード, stderr に出す文)。`env` は環境変数、`path` は PATH の値。
@@ -250,10 +257,12 @@ pub fn prepare(
             Some(token::plan(&cmd, name, stored, env, path)?)
         }
     };
+    let onboarding = token.is_some() || dir.join(".credentials.json").exists();
     Ok(Launch {
         program,
         config_dir: dir,
         token,
+        onboarding,
     })
 }
 
@@ -302,6 +311,16 @@ pub fn run(name: &str, launch: &Launch, args: &[OsString]) -> i32 {
             }
         },
     };
+    // 初めての画面 (色の選択・注意書き) を済ませた印を入れる。入れられなくても起動は止めない (画面が出るだけ)
+    if launch.onboarding
+        && let onboarding::Seed::Skipped(why) =
+            onboarding::seed(&launch.config_dir.join(onboarding::FILE))
+    {
+        eprintln!(
+            "claude-{name}: {why}ので、初めての画面を済ませた印 ({}) を入れずに起こします。",
+            onboarding::KEY
+        );
+    }
     let mut cmd = std::process::Command::new(&launch.program);
     cmd.args(args);
     for key in REMOVED_ENV {
@@ -407,6 +426,8 @@ mod tests {
     //! - token のアカウント: token のファイルが無ければ 1 と忠告 (set-token)。平文なら Plan::Plain を返す (読むのは run)
     //! - 宣言 (claude-tokens.json) のある既定のアカウントは token のアカウント (忠告は宣言とブラウザのある端末の setup-token)。宣言の無い既定は
     //!   subscription (token のファイルを読まない)。既定は登録を読まない。宣言が読めない形なら、既定は 1 (直し方つき)
+    //! - 初めての画面を済ませた印を入れるか (`Launch::onboarding`): token のアカウントは入れる。subscription は /login の資格情報
+    //!   (.credentials.json) があるときだけ
 
     use super::*;
     use crate::testutil::{FakeSys, TempDir, fake_file_symlink, fake_mklink};
@@ -544,8 +565,12 @@ mod tests {
                 program: h.t.path().join("bin").join(CLAUDE_EXE),
                 config_dir: h.home().join(".claude-work"),
                 token: None,
+                onboarding: false,
             }
         );
+        // /login の資格情報があれば、初めての画面を済ませた印を入れる (無ければ、オンボーディングのログインの段を飛ばさない)
+        h.t.write("home/.claude-work/.credentials.json", "{}\n");
+        assert!(prepare("work", &h.env(), Some(&path)).unwrap().onboarding);
         let empty = std::env::join_paths([h.t.path().join("empty")]).unwrap();
         let (code, msg) = prepare("work", &h.env(), Some(&empty)).unwrap_err();
         assert_eq!(code, 127, "{msg}");
@@ -619,6 +644,8 @@ mod tests {
         let l = prepare("token1", &h.env(), Some(&path)).unwrap();
         assert_eq!(l.token, Some(token::Plan::Plain("dummy-plain-9".into())));
         assert_eq!(l.config_dir, h.home().join(".claude-token1"));
+        // token のアカウントは、/login の資格情報が無くても印を入れる
+        assert!(l.onboarding);
     }
 
     /// 宣言 (claude-tokens.json) のある既定のアカウントは token のアカウント: token のファイルが無ければ 1 と宣言の忠告、平文なら Plan::Plain。
@@ -655,11 +682,14 @@ mod tests {
         let l = prepare("personal", &h.env(), Some(&path)).unwrap();
         assert_eq!(l.token, Some(token::Plan::Plain("dummy-plain-8".into())));
         assert_eq!(l.config_dir, h.home().join(".claude-personal"));
+        assert!(l.onboarding);
         h.t.write(
             "home/.config/claude-accounts/work.env",
             "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-9\n",
         );
-        assert_eq!(prepare("work", &h.env(), Some(&path)).unwrap().token, None);
+        let l = prepare("work", &h.env(), Some(&path)).unwrap();
+        assert_eq!(l.token, None);
+        assert!(!l.onboarding);
         h.t.write(
             "home/.local/state/dotfiles/claude-tokens.json",
             "{\"accounts\":[",

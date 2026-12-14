@@ -1404,7 +1404,7 @@ claude-work                                # 初回は /login で会社のアカ
 | `.claude-<名前>\settings.json`・`CLAUDE.md` | `~/.claude` へのファイルの symlink。ファイルの symlink は管理者の権限か開発者モードが要るので、足りないものを全部のアカウントのぶん集め、直に張れなければ **UAC の確認 1 回**でまとめて張る (昇格した cmd の `mklink`)。足りていれば確認は出ない |
 | `.claude-<名前>\projects` | `~/.claude\projects` への junction (履歴と auto memory。権限は要らない) |
 | `.claude-<名前>\skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude\<種類>` の中身を 1 つずつ写す (dir は junction、ファイルは記録つきのコピー。記録は `%LOCALAPPDATA%\dotfiles\state\claude-accounts.deployed.json`)。skills はリンク・`pjp-*`・runner が書く `hc`・`herdr-app` だけで、`synced`・`manifest.json` は写さない (Claude Code がアカウントごとに置く) |
-| `.claude-<名前>\plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (触らない) |
+| `.claude-<名前>\plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (この手順は触らない。`.claude.json` には、launcher が起こす前に初めての画面を済ませた印を入れることがある。下の launcher の行) |
 | `%LOCALAPPDATA%\dotfiles\bin\claude-<名前>.exe`・`claude-account.exe` | runner の exe の写し (exe の名前で launcher・管理のコマンドとして動く)。置き場をユーザーの PATH の末尾に足す (`HKCU\Environment` の生の値に足す。値の型と、ほかの要素の `%VAR%` の書き方はそのまま) |
 
 - launcher は `~/.claude-<名前>\settings.json` と `projects` が `~/.claude` の同じ名前へのリンクでなければ、Claude Code を起こさずに止まる (Claude Code は
@@ -1412,6 +1412,12 @@ claude-work                                # 初回は /login で会社のアカ
   `CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN` (`/login` の資格情報より優先される env) を外し、`CLAUDE_CONFIG_DIR` を付けて PATH の
   `claude.exe` を起こし、その終了コードで終わる。exe なので PowerShell・Git Bash・cmd からも、`hc run` のように shell を通さない起こし方からも
   同じ名前で打てる
+- launcher は起こす前に、`.claude-<名前>\.claude.json` に初めての画面 (色の選択・注意書き) を済ませた印 `hasCompletedOnboarding` を入れる
+  (token のアカウントと、`/login` の資格情報 `.credentials.json` があるアカウントだけ。印が `true` なら書かない。ほかのキーと順は残す)。
+  印が無いと、そのアカウントをその PC で初めて起こしたときに、共有の `settings.json` に `theme` があっても色の選択から聞かれるため。
+  ログインしていない subscription のアカウントには入れない (印はオンボーディングのログインの段も飛ばすので、今までどおり色の選択と
+  ログインを案内させる)。JSON として読めないなどで入れられなければ、1 行知らせて起こす。素の `claude` (`~/.claude.json`) は launcher を
+  通らないので入れない。振る舞いは Linux と同じ (`nix/README.md` の「[初めての画面を省く](../nix/README.md#初めての画面を省く-hascompletedonboarding)」)
 - Ctrl+C は Claude Code に任せる (launcher は Ctrl+C・Ctrl+Break を受け流すだけで、自分だけが落ちない)。launcher だけを外から止めると
   `claude.exe` は残る (端末を閉じれば両方終わる)
 - UAC の確認を断った・出せない (SSH の会話・非対話) ときは、symlink の行だけを ⚠ にして、ほかは用意する。次の `dotfiles apply` でまた聞く。
@@ -1421,7 +1427,7 @@ claude-work                                # 初回は /login で会社のアカ
   初めて足した後は herdr-app を上げ直すか、新しい PowerShell で打つ
 - launcher は runner の exe の写しなので、runner を作り直すと (clone を pull すると) `dotfiles check` が「書き直す」と出す。`dotfiles apply` で
   置き直す (会話の途中で動いている launcher は退けてから置き、退けたものは次に置くときに消す)
-- アカウントごとに分かれるもの (Linux と同じ): `.claude.json` (repo ごとの「信頼する」の確認・MCP サーバーの設定)・↑ キーの入力履歴・
+- アカウントごとに分かれるもの (Linux と同じ): `.claude.json` (repo ごとの「信頼する」の確認・MCP サーバーの設定・初めての画面を済ませた印)・↑ キーの入力履歴・
   巻き戻し・`plugins\`・`skills\synced\`。`claude-work` の会話の中で素の `claude` を打つと、`CLAUDE_CONFIG_DIR` が引き継がれて work で起動する
 - `~/.claude` に skill や rule を足した・消したあと、薄い dir が追従するのは次の `dotfiles apply` から (rule などのファイルはコピーなので、
   中身が変わったときも同じ)

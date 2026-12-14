@@ -59,7 +59,8 @@
 #   ├── rules/         同上 (bootstrap-claude-skills.sh が ~/.claude/rules へ張った claude-skills の rule。リンクのリンクに
 #   │                  なるが、2 段の symlink の rule も paths 付きで読まれる。Claude Code 2.1.322 で確認)
 #   ├── plugins/       実体。settings.json の enabledPlugins のうち未導入のものを入れる
-#   └── .credentials.json, .claude.json, …   実体。/login と起動のときに Claude Code が作る
+#   └── .credentials.json, .claude.json, …   実体。/login と起動のときに Claude Code が作る (ここは触らない。.claude.json の
+#                                             初めての画面を済ませた印は、launcher claude-<名前> が起こす前に入れる)
 #
 # リンクを張る場所の状態ごとの扱い:
 #
