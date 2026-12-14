@@ -19,7 +19,8 @@
 #   - ask-reason の hook: ~/.local/state/dotfiles/ask-reason.json の hook.enable が true なら、キー dotfiles-ask-reason に matcher
 #     run_command の `<hook.command> hook agy` を PreToolUse (timeout 90) と PostToolUse (timeout 30) で置く (2 回目は無変更。ユーザーの
 #     キーは残す)。キーの名前の順で dotfiles の hook の最初 (op-reason の hook より前)。dotfiles-op-reason と並べて置ける。
-#     hook.enable が false になれば外す。hook.command が無ければ置かずに知らせる (exit 0)
+#     hook.enable が false になれば外す。手で登録した ask-reason の hook (README のキー ask-reason) には触らない。hook.command が
+#     無ければ置かずに知らせる (exit 0)
 
 set -u -o pipefail
 
@@ -200,18 +201,19 @@ fi
 ask_state() {
   mkdir -p "$1/.local/state/dotfiles"
   jq -cn --argjson e "$2" --arg c "$3" \
-    '{enable: $e, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    '{enable: $e, hook: {enable: $e, command: $c}}' \
     >"$1/.local/state/dotfiles/ask-reason.json"
 }
 h7="${work}/h7"
 setup_home "${h7}"
-ask="${h7}/profile/bin/ask-reason"
+ask="${h7}/.local/share/dotfiles/hooks/ask-reason"
 mkdir -p "${ask%/*}"
 printf '#!%s\nexit 0\n' "${BASH}" >"${ask}"
 chmod +x "${ask}"
 ask_state "${h7}" true "${ask}"
 mkdir -p "${h7}/.gemini/config"
-jq -n '{"z-user-hook": {PreToolUse: []}}' >"${h7}/.gemini/config/hooks.json"
+jq -n '{"z-user-hook": {PreToolUse: []}, "ask-reason": {PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: "ask-reason hook agy", timeout: 90}]}]}}' \
+  >"${h7}/.gemini/config/hooks.json"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
 rc=$?
 hooks7="${h7}/.gemini/config/hooks.json"
@@ -223,9 +225,10 @@ want_ask=$(jq -cn --arg c "${ask} hook agy" '{
 first_dotfiles=$(jq -r '[keys[] | select(startswith("dotfiles-"))][0]' "${hooks7}")
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks7}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks7}") == 13 ]] \
+  && [[ $(jq 'keys | length' "${hooks7}") == 14 ]] \
+  && [[ $(jq -c '.["ask-reason"].PreToolUse[0].hooks[0].command' "${hooks7}") == '"ask-reason hook agy"' ]] \
   && [[ ${first_dotfiles} == dotfiles-ask-reason ]]; then
-  ok "hook.enable が true なら、dotfiles-ask-reason に run_command の <hook.command> hook agy を PreToolUse (timeout 90)・PostToolUse (timeout 30) で置き、ユーザーのキーを残す (名前の順で dotfiles の hook の最初)"
+  ok "hook.enable が true なら、dotfiles-ask-reason に run_command の <hook.command> hook agy を PreToolUse (timeout 90)・PostToolUse (timeout 30) で置き、ユーザーのキー (手で登録した ask-reason も) を残す (名前の順で dotfiles の hook の最初)"
 else
   ng "ask-reason の hook を置く" "rc=${rc} first=${first_dotfiles} $(cat "${hooks7}")"
 fi
@@ -238,27 +241,29 @@ else
 fi
 # op-reason の hook と並べて置ける
 op="${h7}/profile/bin/op-reason"
+mkdir -p "${op%/*}"
 printf '#!%s\nexit 0\n' "${BASH}" >"${op}"
 chmod +x "${op}"
 op_state "${h7}" true "${op}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
 if [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] && [[ $(jq 'has("dotfiles-op-reason")' "${hooks7}") == true ]] \
-  && [[ $(jq 'keys | length' "${hooks7}") == 14 ]]; then
+  && [[ $(jq 'keys | length' "${hooks7}") == 15 ]]; then
   ok "dotfiles-ask-reason と dotfiles-op-reason は並べて置ける"
 else
   ng "ask-reason と op-reason を並べる" "$(cat "${hooks7}")"
 fi
 op_state "${h7}" false ""
-ask_state "${h7}" false ""
+ask_state "${h7}" false "${ask}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 12 ]]; then
-  ok "hook.enable が false になれば dotfiles-ask-reason を外す"
+if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 13 ]] \
+  && [[ $(jq 'has("ask-reason")' "${hooks7}") == true ]]; then
+  ok "hook.enable が false になれば dotfiles-ask-reason を外す (手で登録した ask-reason のキーは残す)"
 else
   ng "ask-reason の hook を外す" "$(cat "${hooks7}")"
 fi
 h8="${work}/h8"
 setup_home "${h8}"
-ask_state "${h8}" true "${h8}/profile/bin/ask-reason"
+ask_state "${h8}" true "${h8}/.local/share/dotfiles/hooks/ask-reason"
 HOME="${h8}" bash "${script}" >"${h8}/out" 2>&1
 rc=$?
 if [[ ${rc} == 0 ]] && [[ $(jq 'has("dotfiles-ask-reason")' "${h8}/.gemini/config/hooks.json") == false ]] \

@@ -262,7 +262,7 @@ let
     (winTool "windowsTypeClipboard" "Windows の type-clipboard" { })
     # 自作の OSS ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す。個人の GitHub の repo の Release の per-user の
     # MSI で、UAC は出ない) と、Windows の Claude Code・Codex・agy への hook の登録。on のホストで、runner が入れて hook を登録し、off なら
-    # hook を外す。WSL の側 (askReason) と同じ PC で両方を on にする (WSL の窓も Windows の ask-reason.exe が出す)
+    # dotfiles が置いた hook を外す。WSL の側 (askReason) と同じ PC で両方を on にする (WSL の窓も Windows の ask-reason.exe が出す)
     (winTool "windowsAskReason" "Windows の ask-reason (理由の窓) と、Windows のエージェントへの hook" { })
     # 自作の OSS cc-pages (cc-page のページを見せるローカルの web ビューア。個人の GitHub の repo の Release の zip)。exe を置き、ログオンの
     # task で cc-pages serve を常駐させる。既定は Linux の ccPages (dotfiles.ccPages.enable) と同じく all だけ on。Windows の runner の手順
@@ -542,8 +542,8 @@ let
       ];
     })
     # ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す自作の OSS) と、Claude Code・Codex・agy への hook の
-    # 登録 (home/modules/ask-reason.nix)。窓は Windows の ask-reason.exe が出すので、既定は WSL だけ (WSL でない Linux では記録だけになり、
-    # 待つ規則のコマンドは止まる。ホストが true を書けば入る)。Windows の側は runner の windowsAskReason
+    # 登録 (home/modules/ask-reason.nix)。窓は Windows の ask-reason.exe が出すので、WSL だけで効く (WSL でない Linux では記録だけになり、
+    # 待つ規則のコマンドは止まるので、true を書いても入れない)。Windows の側は runner の windowsAskReason
     (tool "askReason" "ask-reason (理由の窓) と、エージェントへの hook" [ "askReason" "enable" ] {
       env = [ "wsl" ];
     })

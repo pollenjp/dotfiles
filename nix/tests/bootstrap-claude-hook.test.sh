@@ -46,9 +46,11 @@
 #   - ask-reason の hook: ~/.local/state/dotfiles/ask-reason.json の hook.enable が true なら、exec form の {type: command,
 #     command: <hook.command>, args: [hook, claude]} を、PreToolUse (timeout 90・onFailure block)・PostToolUse・PostToolUseFailure
 #     (timeout 30) の matcher Bash に 1 件ずつ、event の末尾の組として足す (2 回目は無変更)。op-reason の hook と並べて置ける。
-#     ask-reason.json が無い・hook.enable が false なら足さない。前に足した ask-reason の hook (別のパス・別の timeout・onFailure の
-#     無いものも) は今の形に差し替え、hook.enable が false になれば 3 件とも外す (同じ組のほかの hook は残し、外して空になった組は
-#     消す)。hook.command が無ければ足さずに知らせ、前に足したものは外す (exit 0。onFailure block の hook を残すと全部の Bash が止まる)
+#     ask-reason.json が無い・hook.enable が false なら足さない。on のときは ask-reason の hook (別のパス・別の timeout・onFailure の
+#     無いもの・手で登録した command が ask-reason だけのものも) を今の形に差し替える。hook.enable が false になれば、command が
+#     hook.command のもの (dotfiles が置いた 3 件) だけを外し、手で登録した ask-reason の hook は残す (同じ組のほかの hook は残し、
+#     外して空になった組は消す)。on で hook.command が無ければ足さずに知らせ、ask-reason の hook を外す (exit 0。onFailure block の
+#     hook を残すと全部の Bash が止まる)
 
 set -u -o pipefail
 
@@ -728,11 +730,11 @@ else
 fi
 
 # 8. ask-reason の hook (ask-reason.json の hook.enable)
-# ask_state <HOME> <hook.enable> <hook.command>: ask-reason.json を置く
+# ask_state <HOME> <hook.enable> <hook.command>: ask-reason.json を置く (command は on/off によらず書く。module と同じ)
 ask_state() {
   mkdir -p "$1/.local/state/dotfiles"
   jq -cn --argjson e "$2" --arg c "$3" \
-    '{enable: $e, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    '{enable: $e, hook: {enable: $e, command: $c}}' \
     >"$1/.local/state/dotfiles/ask-reason.json"
 }
 # ask_hooks <settings.json>: ask-reason の hook (command の名前が ask-reason、args が hook claude) を、event と組の matcher と一緒に並べる
@@ -741,7 +743,7 @@ ask_hooks() {
     | select(((.command // "") | split("/") | last) == "ask-reason" and .args == ["hook", "claude"]) | {ev: $ev, m: $m, h: .}]' "$1"
 }
 h=$(new_home t8 '{}' yes)
-ask="${h}/profile/bin/ask-reason"
+ask="${h}/.local/share/dotfiles/hooks/ask-reason"
 mkdir -p "${ask%/*}"
 printf '#!/bin/sh\n' >"${ask}"
 chmod +x "${ask}"
@@ -768,23 +770,25 @@ else
   ng "ask-reason の hook の冪等" "$(diff "${work}/t8-first.json" "${s}")"
 fi
 
-# 前に足した ask-reason の hook (別のパス・onFailure の無いもの・別の timeout) と同じ組のほかの hook: ask-reason の分は今の形に差し替わり、
-# ほかの hook は残る
+# 前に足した ask-reason の hook (別のパス・onFailure の無いもの・別の timeout) と、手で登録した ask-reason の README の形 (command が
+# ask-reason だけ)、同じ組のほかの hook: on なら ask-reason の分は今の形 1 つに差し替わり、ほかの hook は残る
 jq --arg c "/old/bin/ask-reason" '
   .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "mine.sh"}, {type: "command", command: $c, args: ["hook", "claude"], timeout: 90}]}]
+  | .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "ask-reason", args: ["hook", "claude"], timeout: 90, onFailure: "block"}]}]
   | .hooks.PostToolUse += [{matcher: "Bash", hooks: [{type: "command", command: $c, args: ["hook", "claude"], timeout: 5}]}]
 ' "${work}/t8-first.json" >"${s}"
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == "${ask_want}" ]] \
   && [[ $(jq '[.hooks.PreToolUse[] | .hooks[] | select(.command == "mine.sh")] | length' "${s}") == 1 ]] \
   && [[ $(jq '[.hooks[] | .[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]]; then
-  ok "前に足した ask-reason の hook (別のパス・別の timeout・onFailure の無いもの) は今の形に差し替わり、同じ組のほかの hook は残り、空になった組は消える"
+  ok "on なら前に足した ask-reason の hook (別のパス・別の timeout・onFailure の無いもの) と手で登録した README の形は今の形に差し替わり、同じ組のほかの hook は残り、空になった組は消える"
 else
   ng "ask-reason の hook の差し替え" "$(ask_hooks "${s}")"
 fi
 
 # op-reason の hook と並べて置ける (どちらも足し、互いに外さない)
 op="${h}/profile/bin/op-reason"
+mkdir -p "${op%/*}"
 printf '#!/bin/sh\n' >"${op}"
 chmod +x "${op}"
 op_state "${h}" true "${op}"
@@ -798,14 +802,20 @@ else
 fi
 op_state "${h}" false ""
 
-# hook.enable が false になれば 3 件とも外す (外して空になった組は消す。ほかの登録は残る)
-ask_state "${h}" false ""
+# hook.enable が false になれば dotfiles が置いた 3 件 (command が hook.command) を外す (外して空になった組は消す。ほかの登録は残る)。
+# 手で登録した ask-reason の hook (README の形・別のパス) には触らない
+jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "ask-reason", args: ["hook", "claude"], timeout: 90, onFailure: "block"}]}]
+  | .hooks.PostToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "/usr/local/bin/ask-reason", args: ["hook", "claude"], timeout: 30}]}]' \
+  "${s}" >"${work}/t8-manual.json"
+cp "${work}/t8-manual.json" "${s}"
+ask_state "${h}" false "${ask}"
 run "${h}"
-if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 21 ]] \
+manual_want='[{"ev":"PreToolUse","m":"Bash","h":{"type":"command","command":"ask-reason","args":["hook","claude"],"timeout":90,"onFailure":"block"}},{"ev":"PostToolUse","m":"Bash","h":{"type":"command","command":"/usr/local/bin/ask-reason","args":["hook","claude"],"timeout":30}}]'
+if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == "${manual_want}" ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 23 ]] \
   && [[ $(jq '[.hooks[] | .[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]] \
   && grep -qF '外しました: ask-reason の hook' "${h}/out"; then
-  ok "hook.enable が false になれば ask-reason の hook を 3 件とも外し、空になった組を消す (ほかの登録は残る)"
+  ok "hook.enable が false になれば dotfiles が置いた ask-reason の hook (command が hook.command) を 3 件とも外し、空になった組を消す (手で登録した ask-reason の hook とほかの登録は残る)"
 else
   ng "ask-reason の hook を外す" "rc=$(cat "${h}/rc") $(ask_hooks "${s}") $(jq -c '.hooks.PostToolUse' "${s}")"
 fi
@@ -815,7 +825,7 @@ h=$(new_home t8b '{}' yes)
 run "${h}"
 nofile=$(ask_hooks "${h}/.claude/settings.json")
 h2=$(new_home t8c '{}' yes)
-ask_state "${h2}" false ""
+ask_state "${h2}" false "${h2}/.local/share/dotfiles/hooks/ask-reason"
 run "${h2}"
 if [[ $(cat "${h}/rc") == 0 && ${nofile} == '[]' && $(cat "${h2}/rc") == 0 && $(ask_hooks "${h2}/.claude/settings.json") == '[]' ]] \
   && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h2}/.claude/settings.json") == 20 ]]; then
@@ -824,21 +834,24 @@ else
   ng "ask-reason を入れないマシン" "rc=$(cat "${h}/rc") ${nofile} $(ask_hooks "${h2}/.claude/settings.json")"
 fi
 
-# hook.command が無い (switch の前・ask-reason を消した後): 足さずに知らせ、前に足したものは外して exit 0 (onFailure block の hook を、起きない
-# command で残すと全部の Bash が止まる)
+# on で hook.command (入口) が無い (switch の前・入口を手で消した後): 足さずに知らせ、ask-reason の hook (手で登録した形も) を外して exit 0
+# (onFailure block の hook を、起きない command で残すと全部の Bash が止まる)
 h=$(new_home t8d '{}' yes)
-ask="${h}/profile/bin/ask-reason"
+ask="${h}/.local/share/dotfiles/hooks/ask-reason"
 mkdir -p "${ask%/*}"
 printf '#!/bin/sh\n' >"${ask}"
 chmod +x "${ask}"
 ask_state "${h}" true "${ask}"
 run "${h}"
 first=$(ask_hooks "${h}/.claude/settings.json")
+jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "ask-reason", args: ["hook", "claude"], timeout: 90, onFailure: "block"}]}]' \
+  "${h}/.claude/settings.json" >"${work}/t8d.json"
+cp "${work}/t8d.json" "${h}/.claude/settings.json"
 rm -f "${ask}"
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && ${first} != '[]' && $(ask_hooks "${h}/.claude/settings.json") == '[]' ]] \
   && grep -qF 'ask-reason の hook を登録しません' "${h}/err"; then
-  ok "hook.command が無ければ ask-reason の hook を足さずに知らせ、前に足したものは外して exit 0"
+  ok "on で hook.command が無ければ ask-reason の hook を足さずに知らせ、前に足したものと手で登録したものを外して exit 0"
 else
   ng "hook.command が無い (ask-reason)" "rc=$(cat "${h}/rc") first=${first} err=$(cat "${h}/err")"
 fi

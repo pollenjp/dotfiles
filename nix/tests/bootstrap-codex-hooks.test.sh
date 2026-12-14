@@ -20,9 +20,10 @@
 #     hook.command が無ければ足さずに知らせる (exit 0)
 #   - ask-reason の hook: ~/.local/state/dotfiles/ask-reason.json の hook.enable が true なら、`<hook.command> hook codex` を
 #     PreToolUse (timeout 90) と PostToolUse (timeout 30) の matcher Bash に 1 件ずつ、それぞれの末尾に足す (2 回目は無変更)。
-#     op-reason の hook と並べて置ける。パスに空白があれば一重引用符で囲む。前に足した ask-reason の hook (別のパスも) は今の形に
-#     差し替え、hook.enable が false になれば 2 件とも外す (ユーザーの hook・guard・念押しは残す)。hook.command が無ければ足さずに
-#     知らせる (exit 0)
+#     op-reason の hook と並べて置ける。パスに空白があれば一重引用符で囲む。手で登録した ask-reason の hook (README の
+#     `ask-reason hook codex`・別のパス) には on/off によらず触らない。hook.enable が false になれば dotfiles が足した 2 件 (コマンドが
+#     ちょうど `<hook.command> hook codex`) を外す (ユーザーの hook・guard・念押しは残す)。hook.command が無ければ足さずに知らせ、
+#     前に足したものは外す (exit 0)
 
 set -u -o pipefail
 
@@ -230,17 +231,17 @@ fi
 ask_state() {
   mkdir -p "$1/.local/state/dotfiles"
   jq -cn --argjson e "$2" --arg c "$3" \
-    '{enable: $e, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    '{enable: $e, hook: {enable: $e, command: $c}}' \
     >"$1/.local/state/dotfiles/ask-reason.json"
 }
-# ask_entries <hooks.json>: ask-reason の hook (コマンドが …ask-reason hook codex) を、event と組の matcher と一緒に並べる
+# ask_entries <hooks.json>: ask-reason の hook (コマンドが …ask-reason hook codex。手で登録したものも) を、event と組の matcher と一緒に並べる
 ask_entries() {
   jq -c '[.hooks | to_entries[] | .key as $ev | .value[] | .matcher as $m | .hooks[]
     | select((.command // "") | test("ask-reason.? hook codex$")) | {ev: $ev, m: $m, h: .}]' "$1"
 }
 h7="${work}/h7"
 setup_hooks "${h7}"
-ask="${h7}/profile/bin/ask-reason"
+ask="${h7}/.local/share/dotfiles/hooks/ask-reason"
 fake_op "${ask}"
 ask_state "${h7}" true "${ask}"
 jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "my-custom-hook"}]}], PostToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "my-post-hook"}]}]}}' \
@@ -269,49 +270,59 @@ else
   ng "ask-reason の hook の冪等" "$(diff "${work}/h7-first.json" "${h7}/.codex/hooks.json")"
 fi
 
-# op-reason の hook と並べて置ける。別のパス (空白入りの profile) へ移ると、前の ask-reason の hook は差し替わる (パスは一重引用符で囲む)
+# op-reason の hook と並べて置ける。手で登録した ask-reason の hook (README の形・別のパス) は on でも残る (dotfiles の分だけが末尾に 1 件ずつ)
 op="${h7}/profile/bin/op-reason"
 fake_op "${op}"
 op_state "${h7}" true "${op}"
-ask2="${h7}/my profile/bin/ask-reason"
-fake_op "${ask2}"
-ask_state "${h7}" true "${ask2}"
+jq '.hooks.PreToolUse = [{matcher: "Bash", hooks: [{type: "command", command: "ask-reason hook codex", timeout: 90}]}] + .hooks.PreToolUse
+  | .hooks.PostToolUse = [{matcher: "Bash", hooks: [{type: "command", command: "/usr/local/bin/ask-reason hook codex", timeout: 30}]}] + .hooks.PostToolUse' \
+  "${work}/h7-first.json" >"${h7}/.codex/hooks.json"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
-want_ask2=$(jq -cn --arg c "'${ask2}' hook codex" '[
-  {ev: "PreToolUse", m: "Bash", h: {type: "command", command: $c, timeout: 90}},
-  {ev: "PostToolUse", m: "Bash", h: {type: "command", command: $c, timeout: 30}}
-]')
-if [[ $(ask_entries "${h7}/.codex/hooks.json") == "${want_ask2}" ]] \
-  && [[ $(jq --arg c "${op} --hook codex" '[.hooks.PreToolUse[] | .hooks[] | select(.command == $c)] | length' "${h7}/.codex/hooks.json") == 1 ]]; then
-  ok "ask-reason の hook は op-reason の hook と並べて置け、別のパスのものは今の形に差し替わる (空白のあるパスは一重引用符で囲む)"
+manual_ask='[{"ev":"PreToolUse","m":"Bash","h":{"type":"command","command":"ask-reason hook codex","timeout":90}},{"ev":"PostToolUse","m":"Bash","h":{"type":"command","command":"/usr/local/bin/ask-reason hook codex","timeout":30}}]'
+want_both=$(jq -cn --argjson manual "${manual_ask}" --argjson mine "${want_ask}" '[$manual[0], $mine[0], $manual[1], $mine[1]]')
+if [[ $(ask_entries "${h7}/.codex/hooks.json") == "${want_both}" ]] \
+  && [[ $(jq --arg c "${op} --hook codex" '[.hooks.PreToolUse[] | .hooks[] | select(.command == $c)] | length' "${h7}/.codex/hooks.json") == 1 ]] \
+  && [[ $(jq -r '.hooks.PreToolUse[-1].hooks[0].command, .hooks.PostToolUse[-1].hooks[0].command' "${h7}/.codex/hooks.json") == "${ask} hook codex"$'\n'"${ask} hook codex" ]]; then
+  ok "ask-reason の hook は op-reason の hook と並べて置け、手で登録した ask-reason の hook (README の形・別のパス) は on でも残る"
 else
-  ng "ask-reason の hook の差し替え" "$(cat "${h7}/.codex/hooks.json")"
+  ng "ask-reason の hook と手で登録したもの" "$(cat "${h7}/.codex/hooks.json")"
 fi
 op_state "${h7}" false ""
 
-# hook.enable が false になれば外す (ユーザーの hook・6 guard・念押しは残る)
-ask_state "${h7}" false ""
+# hook.enable が false になれば dotfiles が足した 2 件を外す (手で登録した ask-reason の hook・ユーザーの hook・6 guard・念押しは残る)
+ask_state "${h7}" false "${ask}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
-if [[ $(ask_entries "${h7}/.codex/hooks.json") == '[]' ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 8 ]] \
-  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 4 ]] \
-  && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h7}/.codex/hooks.json") == "my-custom-hook" ]]; then
-  ok "hook.enable が false になれば ask-reason の hook を 2 件とも外し、ユーザーの hook・guard・念押しは残す"
+if [[ $(ask_entries "${h7}/.codex/hooks.json") == "${manual_ask}" ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 9 ]] \
+  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 5 ]] \
+  && [[ $(jq -r '.hooks.PreToolUse[1].hooks[0].command' "${h7}/.codex/hooks.json") == "my-custom-hook" ]]; then
+  ok "hook.enable が false になれば dotfiles が足した ask-reason の hook を 2 件とも外し、手で登録した ask-reason の hook・ユーザーの hook・guard・念押しは残す"
 else
   ng "ask-reason の hook を外す" "$(cat "${h7}/.codex/hooks.json")"
 fi
 
-# hook.command が無い (switch の前): 足さずに知らせ、exit 0
+# hook.command (入口) のパスに空白があれば一重引用符で囲む。入口が無くなれば (switch の前・手で消した後) 足さずに知らせ、前に足したものは
+# 外して exit 0
 h8="${work}/h8"
 setup_hooks "${h8}"
-ask_state "${h8}" true "${h8}/profile/bin/ask-reason"
+ask3="${h8}/my home/.local/share/dotfiles/hooks/ask-reason"
+fake_op "${ask3}"
+ask_state "${h8}" true "${ask3}"
+HOME="${h8}" bash "${script}" >/dev/null 2>&1
+quoted=$(ask_entries "${h8}/.codex/hooks.json")
+want_quoted=$(jq -cn --arg c "'${ask3}' hook codex" '[
+  {ev: "PreToolUse", m: "Bash", h: {type: "command", command: $c, timeout: 90}},
+  {ev: "PostToolUse", m: "Bash", h: {type: "command", command: $c, timeout: 30}}
+]')
+rm -f "${ask3}"
 HOME="${h8}" bash "${script}" >"${h8}/out" 2>&1
 rc=$?
-if [[ ${rc} == 0 && $(ask_entries "${h8}/.codex/hooks.json") == '[]' ]] \
+if [[ ${quoted} == "${want_quoted}" ]] \
+  && [[ ${rc} == 0 && $(ask_entries "${h8}/.codex/hooks.json") == '[]' ]] \
   && grep -qF 'ask-reason の hook を登録しません' "${h8}/out"; then
-  ok "hook.command が無ければ ask-reason の hook を足さずに知らせ、exit 0"
+  ok "空白のある入口のパスは一重引用符で囲み、入口が無くなれば ask-reason の hook を足さずに知らせ、前に足したものを外して exit 0"
 else
-  ng "hook.command が無い (ask-reason)" "rc=${rc} out=$(cat "${h8}/out")"
+  ng "空白のある入口・入口が無い (ask-reason)" "rc=${rc} quoted=${quoted} out=$(cat "${h8}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

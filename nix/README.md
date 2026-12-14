@@ -1886,8 +1886,9 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.config/fish/completions/op.fish`・`op-reason.fish` | `nix/pkgs/op-reason/` (上の `op` があるマシンだけ。op-reason が出した、op を呼ばない補完。同上) |
 | `~/.local/state/dotfiles/op-reason.json` | `nix/home/modules/op-reason.nix` (生成。上の `op` があるマシンか。hook・`pjp-op-env`・`pjp-op-ref` が読む。[後述](#opexe-の直打ちを止め承認の拒否のあとは問いを出させるフック)) |
 | `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json` (上の `op` があるマシンだけ。op-reason の SSH の理由の hook の設定。[後述](#ssh-の呼び出しに理由を付けるフック)) |
-| `ask-reason` (PATH) | `nix/pkgs/ask-reason/` (`dotfiles.askReason.enable` のマシンだけ。既定は all の WSL。自作の OSS の ask-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/ask-reason.nix` が包む。[後述](#ask-reason)) |
-| `~/.local/state/dotfiles/ask-reason.json` | `nix/home/modules/ask-reason.nix` (生成。ask-reason の hook を登録するかと、登録する command。setup がこれに従って hook を足す・外す。[後述](#hook)) |
+| `ask-reason` (PATH) | `nix/pkgs/ask-reason/` (`dotfiles.askReason.enable` の WSL だけ。既定は all の WSL。自作の OSS の ask-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/ask-reason.nix` が包む。[後述](#ask-reason)) |
+| `~/.local/share/dotfiles/hooks/ask-reason` | `nix/home/modules/ask-reason.nix` (上の `ask-reason` があるマシンだけ。activation が置くふつうのファイルで、home-manager の世代に属さず、off にしても消さない。ask-reason の hook の入口。[後述](#hook)) |
+| `~/.local/state/dotfiles/ask-reason.json` | `nix/home/modules/ask-reason.nix` (生成。ask-reason の hook を登録するかと、dotfiles が置く hook の command。setup がこれに従って hook を足す・外す。[後述](#hook)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
 | `agent-selector` (PATH) | `nix/pkgs/agent-selector/` (`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のマシン。Rust。略語は `c`・`cs`・`a`・`x` と `*-selector`。[後述](#コマンドと-option-を矢印キーで選んで起こす-agent-selector)) |
@@ -2840,7 +2841,7 @@ AI のコーディング エージェントが人に何かを求めるコマン�
 コマンドが出る（細部は ask-reason の README。`ask-reason --skill` は AI エージェント向けの手引き）。守る決まりは 1 つで、
 **ask-reason の窓の無い確認の画面（UAC・ブラウザのサインイン）は断る。**
 
-switch は `dotfiles.askReason.enable`（設定グループ all では WSL のマシンで既定で on、minimum では off。WSL でない Linux は all でも off。
+switch は `dotfiles.askReason.enable`（設定グループ all では WSL のマシンで既定で on、minimum では off。WSL でない Linux には入れない。
 [後述](#wsl-でない-linux)）。窓は Windows の `ask-reason.exe` が出すので、WSL で使うなら同じ PC の Windows の側も入れる（Windows のホストの値の
 `[tools] windowsAskReason = true`。runner が入れて、Windows の Claude Code・Codex・agy にも hook を登録する。
 [`win/README.md`「ask-reason」](../win/README.md#ask-reason)）。
@@ -2850,7 +2851,8 @@ switch は `dotfiles.askReason.enable`（設定グループ all では WSL の�
 | もの | 中身 |
 | --- | --- |
 | `ask-reason`（PATH） | `nix/pkgs/ask-reason/`（GitHub の Release の静的な実行ファイルを版と SHA-256 で固定したもの）を `nix/home/modules/ask-reason.nix` が包んだもの。WSL で Windows のユーザー名（`wsl.windowsUserName`。無ければ `wsl.onePassword.windowsUserName`）があれば、包みは `ASK_REASON_EXE` を既定にする（`--set-default`。環境に値があればそちらが勝つ）: Windows の runner の既定の置き場所の `/mnt/c/Users/<名前>/AppData/Local/Programs/ask-reason/ask-reason.exe`。Windows の `PATH` を WSL が読み直す（`wsl --shutdown`）のを待たない。ask-reason は `ASK_REASON_EXE` の所にファイルが無いと `PATH` を探さないので、別の所に入れたら環境の `ASK_REASON_EXE` で向ける。Windows のユーザー名が無ければ足さない（Windows の `PATH` から探す） |
-| `~/.local/state/dotfiles/ask-reason.json` | hook を登録するか（`{"enable": <bool>, "hook": {"enable": <bool>, "command": "<profile の bin の ask-reason>" \| null}}`。入れないマシンにも書く）。setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が読んで、hook を足す・外す |
+| `~/.local/share/dotfiles/hooks/ask-reason` | hook の入口（hook の command）。profile の bin の `ask-reason` があればそれに替わり、無ければ hook の入力を読み捨てて何も答えずに 0 で終わる（hook が無いのと同じ）。home-manager の activation が置くふつうのファイル（世代に属さない。中身が違うときだけ、一時の名前に書いてから入れ替える）で、off にしても消さない |
+| `~/.local/state/dotfiles/ask-reason.json` | hook を登録するか（`{"enable": <bool>, "hook": {"enable": <bool>, "command": "<hook の入口>"}}`。入れないマシンにも書く。`hook.command` は on/off によらず入口）。setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が読んで、hook を足す・外す |
 | hook | [下の表](#hook) |
 
 flake の input（`pollenjp/ask-reason` の flake）にしないのは、op-reason と同じく、github の input は commit から 7 日の猶予（[新しすぎる revision を
@@ -2862,16 +2864,16 @@ pin しない](#新しすぎる-revision-を-pin-しない-minimumreleaseage-相
 
 WSL でない Linux には窓が無い（ask-reason の README の「Linux without WSL」）。hook は呼び出しを記録するだけで、待つ規則（既定では Windows の
 UAC の規則だけ）に当たるコマンドは、答える人がいないので止める。理由の無いコマンドを断るのは同じ。窓が出ないので「窓の無い確認の画面は断る」
-という決まりも使えない。そのため all でも既定で off にした（入れず、hook も登録しない）。記録のために入れるなら、そのホストの modules に
-`{ dotfiles.askReason.enable = true; }` を書く（hook も登録する）。
+という決まりも使えない。そのため dotfiles では入れない（`dotfiles.askReason.enable` を true にしても入れず、hook も登録しない。ホストの要約は
+「効かない (WSL でない)」と出す）。使うなら ask-reason の README の手順で手で入れて登録する（dotfiles は、手で登録した hook には触らない）。
 
 ### hook
 
 | エージェント | 置くもの |
 | --- | --- |
-| Claude Code | `~/.claude/settings.json` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` の matcher `Bash` に、exec form で 1 件ずつ: `{"type": "command", "command": "<profile>/bin/ask-reason", "args": ["hook", "claude"], "timeout": 90, "onFailure": "block"}`（`PreToolUse`）と、`timeout` 30 で `onFailure` を書かないもの（後の 2 つ。0 以外で終わったコマンドの後は `PostToolUseFailure` にだけ来る） |
-| Codex CLI | `~/.codex/hooks.json` の `PreToolUse`（timeout 90）と `PostToolUse`（timeout 30）の matcher `Bash` の末尾に `<profile>/bin/ask-reason hook codex`。足したとき（と中身を変えたとき）は Codex の `/hooks` で信頼し直す |
-| agy | `~/.gemini/config/hooks.json` のキー `dotfiles-ask-reason` に、matcher `run_command` の `<profile>/bin/ask-reason hook agy`（`PreToolUse` は timeout 90、`PostToolUse` は 30） |
+| Claude Code | `~/.claude/settings.json` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` の matcher `Bash` に、exec form で 1 件ずつ: `{"type": "command", "command": "<入口>", "args": ["hook", "claude"], "timeout": 90, "onFailure": "block"}`（`PreToolUse`）と、`timeout` 30 で `onFailure` を書かないもの（後の 2 つ。0 以外で終わったコマンドの後は `PostToolUseFailure` にだけ来る） |
+| Codex CLI | `~/.codex/hooks.json` の `PreToolUse`（timeout 90）と `PostToolUse`（timeout 30）の matcher `Bash` の末尾に `<入口> hook codex`。足したとき（と中身を変えたとき）は Codex の `/hooks` で信頼し直す |
+| agy | `~/.gemini/config/hooks.json` のキー `dotfiles-ask-reason` に、matcher `run_command` の `<入口> hook agy`（`PreToolUse` は timeout 90、`PostToolUse` は 30） |
 
 - 前（`PreToolUse`）は、規則に当たるコマンドの前に窓を出し（待つ規則なら「続ける」を待つ。答えが無いか「やめる」ならコマンドを断る）、
   理由が無ければ理由の付け方（`ASK_REASON='…' <コマンド>`）を添えて断る。理由はコマンドの `ASK_REASON`、無ければ Claude Code の tool の説明・
@@ -2879,18 +2881,21 @@ UAC の規則だけ）に当たるコマンドは、答える人がいないの�
   コマンドには何もしない。hook は承認しない・コマンドを書き換えない
 - timeout は、窓が答えを待つ 60 秒より長くする（短いと、待っている間に hook が切られる）。Claude Code の `PreToolUse` は `onFailure: "block"` で、
   hook が落ちる・時間切れのときもコマンドを止める（ask-reason の README の「Hooks」）。そのため ask-reason の無いマシンに登録すると、全部の
-  Bash が止まる。dotfiles は入れるのと登録するのを同じ switch で揃え、`ask-reason.json` の `hook.command` が実行できなければ登録せず、前に
+  Bash が止まる。dotfiles は入れるのと登録するのを同じ switch で揃え、`ask-reason.json` の `hook.command`（入口）が実行できなければ登録せず、前に
   登録したものも外す（setup はそう 1 行出す）
-- `<profile>/bin/ask-reason` は `ask-reason.json` の `hook.command`（home-manager の profile の bin）。世代を切り替えても変わらないので、版を
-  上げても登録は書き換わらない（Codex の信頼も外れない）
+- `<入口>` は `ask-reason.json` の `hook.command`（`~/.local/share/dotfiles/hooks/ask-reason`）。profile の bin の `ask-reason` を直に登録しないのは、
+  switch で外す・前の世代に戻す・setup が hook を外す手順の前で落ちる、のどれでも `ask-reason` が消えて hook が残り、全部の Bash が止まるため。
+  入口は `ask-reason` が無ければ何も答えずに 0 で終わる（窓が出ないだけで、コマンドは止まらない）。入口のパスと中身は世代や版で変わらないので、
+  版を上げても登録は書き換わらない（Codex の信頼も外れない）
 - [SSH の呼び出しに理由を付けるフック](#ssh-の呼び出しに理由を付けるフック)（op-reason）と並べて置く。Claude Code は合う hook を並べて流すので、
   並びは効かない（どちらも event の末尾の組）。agy は hook をキーの名前の順に流すので、`dotfiles-ask-reason` は guard と `dotfiles-op-reason`
   より前に流れ、op-reason の hook が頭に理由の `export` を足す前のコマンドを見る（ask-reason は、「続ける」の後に `OPREASON_` の変数だけを頭に
   足して打ち直された同じコマンドに前の窓を引き継がせる。Claude Code の auto のモードは hook が書き換えた呼び出しを動かさず、エージェントが
   打ち直すため。その照合は、書き換える前のコマンドを先に見た前提で組まれている）。agy で後ろの guard が止めたコマンドにも窓は出る
   （後の hook が来ないので、窓はエージェントが終わるか 10 分で閉じる）
-- 手で ask-reason の README の形で登録していたら、Claude Code の分（command の名前が `ask-reason`・args が `hook claude`）は dotfiles の形に
-  置き直す。Codex と agy の README の形（キー `ask-reason`・`ask-reason hook codex` だけの command）には触らないので、二重に動かないよう手で外す
+- 手で ask-reason の README の形で登録していたら、on のマシンでは、Claude Code の分（command の名前が `ask-reason`・args が `hook claude`）は
+  dotfiles の形に置き直す。Codex と agy の README の形（キー `ask-reason`・`ask-reason hook codex` だけの command）には触らないので、二重に動かない
+  よう手で外す。off のマシンでは、dotfiles が置いたもの（command が `<入口>` のもの・キー `dotfiles-ask-reason`）だけを外し、手で登録したものは残す
 
 ### 表示の言語と規則
 
@@ -2911,6 +2916,7 @@ Claude Code・agy は起こし直すと効く。Codex は `/hooks` で信頼す�
 
 ```sh
 command -v ask-reason                                   # ~/.nix-profile/bin/ask-reason
+~/.local/share/dotfiles/hooks/ask-reason --version     # ask-reason 0.2.0 (hook の入口が ask-reason に替わる)
 ask-reason --version                                    # ask-reason 0.2.0 (Windows を起こさない)
 ask-reason rules                                        # 今効いている規則 (gsudo・windows-sudo・gh-auth-login など)
 jq '.hooks.PreToolUse[] | select(.hooks[].args? == ["hook", "claude"])' ~/.claude/settings.json
@@ -2923,9 +2929,9 @@ Claude Code に「理由を付けずに `gh auth login --help` を打って」�
 
 ### 気を付けること
 
-- switch を外すときは、setup の switch で `ask-reason` が PATH から消えてから hook の登録（`bootstrap-claude-hook.sh`）が外すまでの間、Claude Code の
-  Bash は hook が起きずに止まる（`onFailure: "block"`）。setup が最後まで通れば外れる。途中で落ちたら、`~/.claude/settings.json` から
-  `ask-reason` の hook を手で外すか、`~/dotfiles/setup --update` を打ち直す
+- hook の入口（`~/.local/share/dotfiles/hooks/ask-reason`）は消さない。switch を外しても入口は残り、hook が外れるまでの間（setup が hook を外す
+  手順の前で落ちた・`home-manager switch` だけを打った・前の世代に戻した）も、入口が何も答えずに 0 で終わるので Bash は止まらない。入口を消すと、
+  hook が残っている間は全部の Bash が止まる（そのときは `~/dotfiles/setup --update` を打ち直すと、on なら入口を置き直し、off なら hook を外す）
 - 窓の無い確認の画面は断る（ask-reason の README の「What it does not stop」）。script の中で動くものや、走っている会話に人が打ったものは
   hook に見えない
 - 窓は WSL の ask-reason が `ask-reason.exe` を起こして出す。Windows の `ask-reason.exe` の版は、WSL の実行ファイルと同じにする（依頼の形の版が
@@ -3780,8 +3786,9 @@ Windows の側は runner が同じ決まりで登録する（[`win/README.md`「
 
 ask-reason の hook `ask-reason hook claude|codex|agy`。エージェントが人に何かを求めるコマンド（UAC・ブラウザのサインインなど。ask-reason の
 規則に当たるもの）を打つ前に理由の窓を出し、理由が無ければ止める。打った後に窓を閉じる。登録するのは ask-reason を入れるマシン
-（`dotfiles.askReason.enable`。`~/.local/state/dotfiles/ask-reason.json` の `hook`）だけで、ほかでは外す。Claude Code の `PreToolUse` は
-`onFailure: "block"` なので、ask-reason の無いマシンに登録すると全部の Bash が止まる。置くものと決まりは [ask-reason の「hook」](#hook)。
+（`dotfiles.askReason.enable`。`~/.local/state/dotfiles/ask-reason.json` の `hook`）だけで、ほかでは dotfiles が置いたものを外す。Claude Code の
+`PreToolUse` は `onFailure: "block"` なので、起きない command を登録すると全部の Bash が止まる。command は世代に属さない入口で、ask-reason が
+無ければ何も答えずに 0 で終わる。置くものと決まりは [ask-reason の「hook」](#hook)。
 
 #### ほかの repo への参照で push・PR を止めるフック
 

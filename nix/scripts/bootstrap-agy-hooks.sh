@@ -42,11 +42,11 @@
 #
 # ## ask-reason の hook (ask-reason hook agy)
 #
-# ask-reason を入れるマシン (home-manager が ~/.local/state/dotfiles/ask-reason.json の hook に書く) だけ、キー dotfiles-ask-reason に
+# ask-reason を入れるマシン (home-manager が ~/.local/state/dotfiles/ask-reason.json の hook.enable に書く) だけ、キー dotfiles-ask-reason に
 # matcher run_command の `<ask-reason> hook agy` を PreToolUse (timeout 90) と PostToolUse (timeout 30) に置く。Pre は規則に当たる
 # コマンドの前に理由の窓を出し (待つ規則なら「続ける」を待つ。理由が無ければ断る。agy のコマンドの要約 (toolSummary) を理由にできる)、
 # Post は窓を閉じる。timeout は答えを待つ 60 秒より長くする (ask-reason の README の「Hooks」)。<ask-reason> は ask-reason.json の
-# hook.command (profile の bin の ask-reason)。ほかのマシンでは置かない (上の掃除で外れる)。キーの名前の順で、dotfiles の guard と
+# hook.command (世代に属さない hook の入口。ask-reason が無ければ何も答えずに 0 で終わる)。ほかのマシンでは置かない (上の掃除で外れる)。キーの名前の順で、dotfiles の guard と
 # dotfiles-op-reason より前に流れる: ask-reason は、op-reason の hook が頭に理由の export を足す前のコマンドを見る (ask-reason は、
 # 「続ける」の後に同じコマンドが OPREASON_ の変数だけを頭に足して打ち直されたら、前の窓を引き継ぐ。その照合は書き換える前の
 # コマンドを先に見た前提で組まれている。ask-reason の README の「Hooks」)。後ろの guard が止めたコマンドにも窓は出る (Post が来ないので、
@@ -142,15 +142,22 @@ if [[ -n ${op_hook} ]]; then
   cmd_op_hook=$(shell_cmd "${op_hook}" --hook agy)
 fi
 
-# ask-reason の hook (ask-reason を入れるマシンだけ。ask-reason.json の hook)。空なら置かない (前に置いたものは掃除で外れる)
+# ask-reason の hook (ask-reason を入れるマシンだけ。ask-reason.json の hook)。enable は on か、command は dotfiles が置く hook の入口
+# (on/off によらない)。登録しないときは置かない (前に置いたものは掃除で外れる)
 ask_reason_state="${HOME}/.local/state/dotfiles/ask-reason.json"
-ask_hook=""
+ask_on=false
+ask_mine=""
 if [[ -f ${ask_reason_state} ]]; then
-  ask_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${ask_reason_state}" 2>/dev/null) || ask_hook=""
+  ask_on=$(jq -r '(.hook | type) == "object" and .hook.enable == true' "${ask_reason_state}" 2>/dev/null) || ask_on=false
+  ask_mine=$(jq -r 'if (.hook | type) == "object" then (.hook.command // "") else "" end' "${ask_reason_state}" 2>/dev/null) || ask_mine=""
 fi
-if [[ -n ${ask_hook} && ! -x ${ask_hook} ]]; then
-  echo "ask-reason の hook を登録しません (前に登録したものは外します): ${ask_hook} がありません (先に home-manager switch を実行してください)" >&2
-  ask_hook=""
+ask_hook=""
+if [[ ${ask_on} == true ]]; then
+  if [[ -n ${ask_mine} && -x ${ask_mine} ]]; then
+    ask_hook=${ask_mine}
+  else
+    echo "ask-reason の hook を登録しません (前に登録したものは外します): hook の入口 ${ask_mine:-(ask-reason.json に無い)} がありません (先に home-manager switch を実行してください)" >&2
+  fi
 fi
 cmd_ask_hook=""
 if [[ -n ${ask_hook} ]]; then
