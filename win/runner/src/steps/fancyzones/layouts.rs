@@ -475,10 +475,16 @@ fn report_kept(ctx: &mut Ctx, fz: &mut Fz, entries: &[Entry]) {
             super::dry_force_command()
         ),
     ];
+    let mut notes = out[2..].to_vec();
     if !pc_names.is_empty() {
-        out.push(format!(
-            "PC の中身を repo へ取り込むなら (commit は自分で): {}",
-            super::import_command(&pc_names)
+        let mut steps = vec![
+            "PC の中身を repo へ取り込むなら、worktree を切って --into で取り込み、PR にします (runner の clone に書くと commit していない変更が残り、self-update の pull などの邪魔になります):".to_string(),
+        ];
+        steps.extend(super::pr_steps(ctx, &pc_names));
+        out.push(steps.join("\n"));
+        notes.push(format!(
+            "PC の中身を repo へ取り込むなら、worktree を切って {} で取り込み、PR にする (手順は上の !! の行)",
+            super::import_command(&pc_names, Some(Path::new("<worktree>")))
         ));
     }
     warn(ctx, &out);
@@ -488,7 +494,7 @@ fn report_kept(ctx: &mut Ctx, fz: &mut Fz, entries: &[Entry]) {
             "PC で直した・足す前からあった・消えたカスタムレイアウト {} 件は、PC の中身を残した",
             kept.len()
         ),
-        &out[2..],
+        &notes,
     ));
     // 直されたものの違い (PC → repo。キーの順に並べた 2 字下げ)
     for e in in_pc {
@@ -1102,9 +1108,15 @@ pub(super) fn sync_default_layout(ctx: &mut Ctx, fz: &mut Fz) {
     ));
 }
 
-/// 取り込み (WSL の `import_layouts`): PC のレイアウトを名前で選び、repo の custom-layouts.json へ写す。同じ uuid は同じ位置で置き換え、無ければ
-/// 末尾に足す。PC のファイル・settings.json・記録には書かない。
-pub(super) fn import_layouts(ctx: &mut Ctx, fz: &mut Fz, names: &[String]) -> Outcome {
+/// 取り込み (WSL の `import_layouts`): PC のレイアウトを名前で選び、checkout `repo` の custom-layouts.json (`fz.layouts`) へ写す。同じ uuid は同じ
+/// 位置で置き換え、無ければ末尾に足す。PC のファイル・settings.json・記録には書かない。`into` は `--into` で書き先を選んだか (締めの案内が変わる)。
+pub(super) fn import_layouts(
+    ctx: &mut Ctx,
+    fz: &mut Fz,
+    names: &[String],
+    repo: &Path,
+    into: bool,
+) -> Outcome {
     let fail = |ctx: &mut Ctx, lines: Vec<String>, text: String| -> Outcome {
         warn(ctx, &lines);
         row(Kind::Failed, text, &lines[1..])
@@ -1120,7 +1132,7 @@ pub(super) fn import_layouts(ctx: &mut Ctx, fz: &mut Fz, names: &[String]) -> Ou
             format!("{LAYOUTS_REL} に誤りがあるので取り込まない"),
         );
     }
-    if let Err(lines) = crate::steps::terminal::uncommitted(ctx, LAYOUTS_REL) {
+    if let Err(lines) = crate::steps::terminal::uncommitted_in(ctx, repo, LAYOUTS_REL) {
         for l in &lines {
             ctx.say(l);
         }
@@ -1293,22 +1305,42 @@ pub(super) fn import_layouts(ctx: &mut Ctx, fz: &mut Fz, names: &[String]) -> Ou
         );
     }
     ctx.say(format!(
-        "==> PC のレイアウトを {LAYOUTS_REL} へ取り込みました"
+        "==> PC のレイアウトを {LAYOUTS_REL} へ取り込みました ({})",
+        repo.display()
     ));
     for l in &log {
         ctx.say(l);
     }
-    ctx.say(format!(
-        "git -C {} diff -- {LAYOUTS_REL} で見て commit してください。",
-        ctx.repo.display()
-    ));
-    ctx.say("push すると、ほかの PC には次の apply で足されます (その PC で直していたものは、書き換えずに知らせます)。");
+    let note = if into {
+        ctx.say("違いを見て commit し、push して PR にしてください:");
+        for l in super::pr_after_import(ctx, repo) {
+            ctx.say(l);
+        }
+        format!(
+            "git -C {} diff -- {LAYOUTS_REL} で見て commit・push し、PR にする",
+            repo.display()
+        )
+    } else {
+        ctx.say(
+            "runner の clone に書きました。commit していない変更を clone に残すと、self-update の pull などの邪魔になります。",
+        );
+        ctx.say(
+            "PR にするなら、clone の変更を戻し、worktree を切って --into で取り込み直してください:",
+        );
+        ctx.say(format!(
+            "  git -C {} restore -- {LAYOUTS_REL}",
+            super::ps_lit(&repo.display().to_string())
+        ));
+        for l in super::pr_steps(ctx, names) {
+            ctx.say(l);
+        }
+        "runner の clone に書いた。PR にするなら clone の変更を戻し、worktree を切って --into で取り込み直す (手順は上の出力)"
+            .to_string()
+    };
+    ctx.say("merge すると、ほかの PC には次の apply で足されます (その PC で直していたものは、書き換えずに知らせます)。");
     row(
         Kind::Ok,
         format!("PC のレイアウトを {LAYOUTS_REL} へ取り込んだ"),
-        &[format!(
-            "git -C {} diff -- {LAYOUTS_REL} で見て commit して push する",
-            ctx.repo.display()
-        )],
+        &[note],
     )
 }

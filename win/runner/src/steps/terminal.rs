@@ -729,8 +729,13 @@ fn write_settings(
 }
 
 /// managed.json に commit していない変更 (未追跡も) が無いかを確かめる (取り込みは managed.json を書き換えるので、痕跡なく消さないよう止まる)。
-/// git が無い・checkout の外で確かめられないときも止まる側に倒す。止まるときは出す行を返す。
+/// git が無い・checkout の外で確かめられないときも止まる側に倒す。止まるときは出す行を返す。見るのは runner の clone (`ctx.repo`)。
 pub fn uncommitted(ctx: &Ctx, rel: &str) -> Result<(), Vec<String>> {
+    uncommitted_in(ctx, &ctx.repo, rel)
+}
+
+/// `uncommitted` を、checkout `repo` (runner の clone でなくてもよい。worktree など) の `rel` で確かめる。
+pub fn uncommitted_in(ctx: &Ctx, repo: &Path, rel: &str) -> Result<(), Vec<String>> {
     let Some(git) = ctx.sys.which("git") else {
         return Err(vec![
             format!("!! {rel} に commit していない変更が無いかを確かめられません (git が無い)。"),
@@ -743,7 +748,7 @@ pub fn uncommitted(ctx: &Ctx, rel: &str) -> Result<(), Vec<String>> {
     let spec = CommandSpec::new(git)
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(ctx.repo.as_os_str())
+        .arg(repo.as_os_str())
         .arg("status")
         .arg("--porcelain")
         .arg("--untracked-files=normal")

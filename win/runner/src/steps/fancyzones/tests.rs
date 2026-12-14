@@ -4,13 +4,16 @@
 //! - 何も無い PC で設定・カスタムレイアウト・横向きの既定を作り、次の回は揃っている (書かない)
 //! - 設定: 値が違えば持つキーだけを書き (ほかのキーの値・順・1 行で末尾に改行なしの形は変えない)、読めなければ 5 回読んでから知らせる
 //! - カスタムレイアウト: PC で直した・消したものは残して知らせ、--force で書き換える・足し直す (退避する)。取り込みは PC の名前で選んで repo へ写す
-//!   (誤りがあれば何も書かない。PC のファイルは変えない)
+//!   (誤りがあれば何も書かない。PC のファイルは変えない)。案内は worktree を切って --into で取り込み、PR にする手順
+//! - 取り込みの --into: その checkout にだけ書き、commit していない変更もそこで確かめる。dotfiles の checkout でない・git の checkout でなければ
+//!   何も書かない
 //! - あて方: 解像度の決まりで埋め・組を作り・記録する。解像度が変われば前にあてた組を移す。手であてた組は残し、--force で上書きする。縦向きの
 //!   組には触らない。ディスプレイは -EncodedCommand で聞く。PowerShell が無い・返りが決めた形でなければ書かない
 //! - check と dry-run は何も書かず、カスタムレイアウトの段が足すものを PC にあるものとして見る。FancyZones がオフなら知らせる
 //! - 書いた後に更新時刻を進める (touch)
 //! - repo の managed.json・custom-layouts.json・layout-rules.json が runner の検証を通る
 //! - 本物の Windows PowerShell がディスプレイを聞く本文を流し、決めた形の JSON を返す (Windows の CI)
+//! - win/README.md の取り込みの PR の手順が、runner の出す手順と同じ置き場・branch・commit の message を書く
 
 use super::*;
 use crate::hooks::parity;
@@ -226,6 +229,34 @@ impl Env {
     fn kinds(rows: &[Outcome]) -> Vec<Kind> {
         rows.iter().map(|r| r.kind).collect()
     }
+
+    /// 取り込みを流す (git はいつも 0 で何も出さない = commit していない変更が無い)。`into` は `--into` の書き先
+    fn import(&self, names: &[&str], into: Option<&Path>) -> (Outcome, String, FakeSys) {
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(0),
+            output: vec![],
+        })
+        .with_program("git", "/fake/git");
+        let mut out = Vec::new();
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let o = {
+            let mut ctx = Ctx {
+                repo: self.root().join("repo"),
+                roots: Roots::from_home(&self.root().join("win")),
+                state_dir: self.state(),
+                host: parse(
+                    RUNNER_HOST,
+                    Path::new("h.toml"),
+                    Groups::embedded().unwrap(),
+                )
+                .unwrap(),
+                sys: &sys,
+                out: &mut out,
+            };
+            import(&mut ctx, &names, into)
+        };
+        (o, String::from_utf8(out).unwrap(), sys)
+    }
 }
 
 fn two_displays() -> String {
@@ -345,9 +376,39 @@ fn layouts_kept_force_and_import() {
     let (rows, out, _) = e.run(APPLY, None);
     assert!(Env::kinds(&rows).contains(&Kind::Manual), "{rows:?}\n{out}");
     assert!(out.contains("1080p: PC のエディターで直されています (前に足した中身と違う) (PC での名前は「1080p-mine」)"), "{out}");
+    // 取り込みの案内は、worktree を切って --into で取り込み、PR にする手順
+    let clone = e.root().join("repo");
+    let wt = join_segments(&e.root().join("win"), PR_WORKTREE_REL);
+    for want in [
+        format!("git -C '{}' fetch origin", clone.display()),
+        format!(
+            "git -C '{}' worktree add '{}' -b {PR_BRANCH} origin/main",
+            clone.display(),
+            wt.display()
+        ),
+        format!(
+            "dotfiles import fancyzones '1080p-mine' --into '{}'",
+            wt.display()
+        ),
+        format!("git -C '{}' push -u origin HEAD", wt.display()),
+        "gh pr create --fill".to_string(),
+        format!(
+            "git -C '{}' worktree remove '{}'",
+            clone.display(),
+            wt.display()
+        ),
+    ] {
+        assert!(out.contains(&want), "{want}\n{out}");
+    }
+    assert!(!out.contains("commit は自分で"), "{out}");
+    let manual = rows.iter().find(|r| r.kind == Kind::Manual).unwrap();
     assert!(
-        out.contains("dotfiles import fancyzones '1080p-mine'"),
-        "{out}"
+        manual
+            .notes
+            .iter()
+            .any(|n| n.contains("dotfiles import fancyzones '1080p-mine' --into '<worktree>'")),
+        "{:?}",
+        manual.notes
     );
     assert_eq!(e.read(&e.fz("custom-layouts.json")).unwrap(), edited);
     // --force: repo の中身にする (PC にだけあるものは残す)・退避する
@@ -367,55 +428,26 @@ fn layouts_kept_force_and_import() {
 
     // 取り込み: PC のレイアウトを名前で選んで repo へ写す (PC のファイルは変えない)
     let before_pc = e.read(&e.fz("custom-layouts.json"));
-    let sys = FakeSys::new(|_| RunResult {
-        exit: Exit::Code(0),
-        output: vec![],
-    })
-    .with_program("git", "/fake/git");
-    let mut out = Vec::new();
-    let o = {
-        let mut ctx = Ctx {
-            repo: e.root().join("repo"),
-            roots: Roots::from_home(&e.root().join("win")),
-            state_dir: e.state(),
-            host: parse(
-                RUNNER_HOST,
-                Path::new("h.toml"),
-                Groups::embedded().unwrap(),
-            )
-            .unwrap(),
-            sys: &sys,
-            out: &mut out,
-        };
-        import(&mut ctx, &["mine".to_string(), "nothing".to_string()])
-    };
-    let out = String::from_utf8(out).unwrap();
+    let (o, out, _) = e.import(&["mine", "nothing"], None);
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("PC に「nothing」というカスタムレイアウトがありません (PC にあるもの: 4k-43inch、1080p、mine)。"), "{out}");
     assert_eq!(
         e.read(&e.repo_file(LAYOUTS_REL)),
         std::fs::read_to_string(parity::repo_file(LAYOUTS_REL)).ok()
     );
-    let mut out = Vec::new();
-    let o = {
-        let mut ctx = Ctx {
-            repo: e.root().join("repo"),
-            roots: Roots::from_home(&e.root().join("win")),
-            state_dir: e.state(),
-            host: parse(
-                RUNNER_HOST,
-                Path::new("h.toml"),
-                Groups::embedded().unwrap(),
-            )
-            .unwrap(),
-            sys: &sys,
-            out: &mut out,
-        };
-        import(&mut ctx, &["mine".to_string()])
-    };
-    let out = String::from_utf8(out).unwrap();
+    let (o, out, _) = e.import(&["mine"], None);
     assert_eq!(o.kind, Kind::Ok, "{out}");
     assert!(out.contains("  mine: 足した"), "{out}");
+    // --into なしは runner の clone に書き、clone の変更を戻して worktree へ取り込み直す手順を出す
+    assert!(out.contains("runner の clone に書きました"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "git -C '{}' restore -- {LAYOUTS_REL}",
+            e.root().join("repo").display()
+        )),
+        "{out}"
+    );
+    assert!(out.contains("worktree add"), "{out}");
     let repo = e.read(&e.repo_file(LAYOUTS_REL)).unwrap();
     assert!(repo.contains(UUID_MINE) && repo.contains("\r\n") && !repo.ends_with('\n'));
     assert_eq!(e.read(&e.fz("custom-layouts.json")), before_pc);
@@ -440,6 +472,110 @@ fn layouts_kept_force_and_import() {
         out.contains("4k-43inch: 足し直す (--force。PC に無かった)"),
         "{out}"
     );
+}
+
+#[test]
+fn import_into_writes_only_the_given_checkout() {
+    let e = Env::new();
+    e.run(APPLY, None);
+    let mut pc = e.doc(&e.fz("custom-layouts.json"));
+    let mut list = pc
+        .get("custom-layouts")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    list.push(my_layout());
+    pc.set("custom-layouts", Jv::Array(list));
+    e.put(&e.fz("custom-layouts.json"), &pt_form(&pc));
+    let clone_before = e.read(&e.repo_file(LAYOUTS_REL));
+    // worktree (runner の clone とは別の checkout)
+    let wt = e.root().join("wt");
+    let wt_file = join_segments(&wt, LAYOUTS_REL);
+    e.put(&wt_file, &e.read(&e.repo_file(LAYOUTS_REL)).unwrap());
+    let (o, out, sys) = e.import(&["mine"], Some(&wt));
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert!(out.contains("  mine: 足した"), "{out}");
+    assert!(e.read(&wt_file).unwrap().contains(UUID_MINE));
+    // runner の clone は書かない
+    assert_eq!(e.read(&e.repo_file(LAYOUTS_REL)), clone_before);
+    // commit していない変更は worktree で確かめる
+    let w = wt.display().to_string();
+    assert!(
+        sys.call_args().iter().any(|a| a.contains(&w)
+            && a.contains(&format!(
+                "status --porcelain --untracked-files=normal -- {LAYOUTS_REL}"
+            ))),
+        "{:?}",
+        sys.call_args()
+    );
+    // 案内は worktree での commit・push・PR と、merge の後の片付け
+    for want in [
+        format!("git -C '{w}' diff -- {LAYOUTS_REL}"),
+        format!("git -C '{w}' push -u origin HEAD"),
+        format!("Push-Location '{w}'; gh pr create --fill"),
+        format!(
+            "git -C '{}' worktree remove '{w}'",
+            e.root().join("repo").display()
+        ),
+    ] {
+        assert!(out.contains(&want), "{want}\n{out}");
+    }
+    assert!(!out.contains("runner の clone に書きました"), "{out}");
+
+    // dotfiles の checkout でない (custom-layouts.json が無い): 何も書かずに止まる
+    let empty = e.root().join("not-a-checkout");
+    std::fs::create_dir_all(&empty).unwrap();
+    let (o, out, sys) = e.import(&["mine"], Some(&empty));
+    assert_eq!(o.kind, Kind::Failed, "{out}");
+    assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
+    assert!(!join_segments(&empty, LAYOUTS_REL).exists());
+    assert!(sys.call_args().is_empty(), "{:?}", sys.call_args());
+    assert_eq!(e.read(&e.repo_file(LAYOUTS_REL)), clone_before);
+
+    // git の checkout でない (git status が落ちる): 何も書かずに止まる
+    let before_wt = e.read(&wt_file);
+    let sys = FakeSys::new(|_| RunResult {
+        exit: Exit::Code(128),
+        output: vec!["fatal: not a git repository".to_string()],
+    })
+    .with_program("git", "/fake/git");
+    let mut buf = Vec::new();
+    let o = {
+        let mut ctx = Ctx {
+            repo: e.root().join("repo"),
+            roots: Roots::from_home(&e.root().join("win")),
+            state_dir: e.state(),
+            host: parse(
+                RUNNER_HOST,
+                Path::new("h.toml"),
+                Groups::embedded().unwrap(),
+            )
+            .unwrap(),
+            sys: &sys,
+            out: &mut buf,
+        };
+        import(&mut ctx, &["mine".to_string()], Some(&wt))
+    };
+    assert_eq!(o.kind, Kind::Failed);
+    assert_eq!(e.read(&wt_file), before_wt);
+}
+
+/// win/README.md の「カスタムレイアウト」の PR の手順は、runner が ⚠ に出す手順と同じ worktree の置き場・branch・commit の message を書く
+#[test]
+fn readme_pr_steps_match_the_runner() {
+    let readme = std::fs::read_to_string(parity::repo_file("win/README.md")).unwrap();
+    let wt = format!("$HOME\\{}", PR_WORKTREE_REL.replace('/', "\\"));
+    for want in [
+        format!("$wt = \"{wt}\""),
+        format!("git -C $clone worktree add $wt -b {PR_BRANCH} origin/main"),
+        format!("git -C $wt commit -m '{PR_COMMIT_MESSAGE}' -- {LAYOUTS_REL}"),
+        "git -C $wt push -u origin HEAD".to_string(),
+        "Push-Location $wt; gh pr create --fill; Pop-Location".to_string(),
+        "git -C $clone worktree remove $wt".to_string(),
+    ] {
+        assert!(readme.contains(&want), "win/README.md に無い: {want}");
+    }
 }
 
 #[test]

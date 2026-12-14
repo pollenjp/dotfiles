@@ -4,6 +4,7 @@ use crate::context::Ctx;
 use crate::host::{HostValues, Source};
 use crate::report::{self, Kind, Row};
 use crate::steps::{Mode, Outcome, Step};
+use std::path::Path;
 
 /// 見た場所を「・」でつなぐ (ホストの値が無いときの文)
 fn joined(paths: &[std::path::PathBuf]) -> String {
@@ -185,8 +186,8 @@ pub fn apply_blocker(host: &HostValues) -> Option<Row> {
     }
 }
 
-/// 取り込み (`dotfiles import <id> [<名前>…]`): Windows 側の値を repo のファイルへ写す。
-pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
+/// 取り込み (`dotfiles import <id> [<名前>…] [--into <dir>]`): Windows 側の値を repo のファイルへ写す。`into` は書き先の checkout (fancyzones だけが受ける)。
+pub fn import(ctx: &mut Ctx, id: &str, names: &[String], into: Option<&Path>) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
     let order = crate::steps::all()
         .iter()
@@ -196,7 +197,7 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String]) -> Vec<Row> {
     ctx.say("");
     let o = match id {
         "terminal" => crate::steps::terminal::import(ctx),
-        "fancyzones" => crate::steps::fancyzones::import(ctx, names),
+        "fancyzones" => crate::steps::fancyzones::import(ctx, names, into),
         "international" => crate::steps::international::import(ctx),
         "google-ime" => crate::steps::google_ime::import(ctx),
         other => Outcome::new(Kind::Failed, format!("{other} は取り込めない")),
