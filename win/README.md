@@ -1109,7 +1109,10 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 4 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
   に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`。public-vocab-guard は、引数のある呼び出しを検査の CLI の
   `public-vocab <引数>` に渡す)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
-  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる。JSON の数の字の書き方
+  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる (Linux に bash の版の無い
+  ref-review-gate を除く)。ref-review-gate (`src/hooks/ref_review/`) は、写した元の repo の skill の `pr_gate.py` の sha256 と定数の表をどの OS でも
+  比べ、Linux の CI が同じ入力 (見本と、組み合わせて作ったコマンド) を元の python3 にも流して突き合わせる (`tests/ref_review_gate.rs`。
+  `DOTFILES_WIN_PY_PARITY=1`。手元の Windows では `DOTFILES_WIN_PYTHON` に WSL の python3 を起こすコマンドを書けば、見分けの突き合わせが流れる)。JSON の数の字の書き方
   (jq 1.7 から数の字を保って書く。`1e2` → `1E+2`・`1.50` はそのまま) は `jv.rs` の単体の試験で比べる。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・
   取り込みが pjp-google-ime と 1 バイトも違わないかを突き合わせる。pjp-google-ime は、`PJP_GOOGLE_IME` (exe のパス) が無ければ nix で
   repo の flake (`nix/`) から作る (`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる)。protobuf の型の表 (`pb.rs`) は `nix/pkgs/pjp-google-ime/proto/` の
