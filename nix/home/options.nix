@@ -6,6 +6,7 @@
 #   dotfiles.onePassword.enable                  1Password を使うか (WSL ならホスト側 Windows の、それ以外はこのマシンの。既定は all だけ on)
 #   dotfiles.opReason.sshRelay.enable            op-reason の SSH の中継を WSL の側で使うか (WSL の ssh を op-reason-ssh に向ける。Windows の側は runner のホストの値。既定は all だけ on)
 #   dotfiles.opReason.sshRelay.mode              その中継のモード (per-call・show-only。既定 per-call)
+#   dotfiles.askReason.enable                    ask-reason (エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を入れ、Claude Code・Codex・agy に hook を登録するか (既定は all の WSL だけ on)
 #   dotfiles.git.identity.enable                 git の名前とメールを個人のアカウント (pollenjp・pollenjp-sub) にするか (既定は all だけ on)
 #   dotfiles.wsl.enable                          WSL か
 #   dotfiles.wsl.windowsUserName                 ホスト側 Windows のユーザー名 (1Password の op-ssh-sign のパスに使う)
@@ -356,6 +357,28 @@ in
         起こし直す)。
       '';
     };
+  };
+
+  options.dotfiles.askReason.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = config.dotfiles.group == "all" && config.dotfiles.wsl.enable;
+    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.enable'';
+    example = true;
+    description = ''
+      ask-reason (自作の OSS。AI のコーディング エージェントが人に何かを求めるコマンド (UAC・ブラウザのサインインなど) を打つ直前に、
+      理由の窓を出す) を入れ、Claude Code・Codex・agy に hook (`ask-reason hook claude|codex|agy`) を登録するか。既定はグループで決まる
+      (all なら WSL のマシンで on、minimum なら off)。
+
+      true のとき: home.packages に ask-reason (`nix/pkgs/ask-reason`。Release の静的な実行ファイルを版と SHA-256 で固定したもの) を入れ、
+      `~/.local/state/dotfiles/ask-reason.json` の hook を on にする。setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・
+      `bootstrap-agy-hooks.sh` が、それを読んで hook を登録する (false に戻すと外す)。Claude Code の PreToolUse は `onFailure: "block"`
+      なので、ask-reason の無いマシンに登録すると全部の shell のコマンドが止まる。入れるのと登録するのを、この 1 つの switch で揃える。
+
+      窓は Windows の `ask-reason.exe` が出す。WSL では、包みが Windows の `ask-reason.exe` の場所 (`ASK_REASON_EXE`。Windows の runner が
+      入れる既定の置き場所) を既定にする。Windows の側は、Windows の runner (`dotfiles apply`) がホストの値の `[tools] windowsAskReason = true`
+      で入れる (同じ PC で両方を on にする。nix/README.md の「ask-reason」)。WSL でない Linux には窓が無い (ask-reason は呼び出しを記録する
+      だけで、待つ規則のコマンドは止める) ので、all でも既定は off。記録のために入れるなら、そのホストで true を書く。
+    '';
   };
 
   options.dotfiles.claude = {

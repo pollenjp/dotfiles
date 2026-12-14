@@ -10,8 +10,8 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 20 |
-| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 20 / 20 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 21 |
+| `all` | 道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 21 / 21 |
 
 `minimum` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -52,6 +52,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | Notion Dev Tracker | `devTracker.enable` | off | on |  |
 | 1Password | `onePassword.enable` | off | on | WSL なら `wsl.onePassword.windowsUserName` (既定は `wsl.windowsUserName`) が null でない (WSL でなければいつも) |
 | op-reason の SSH の中継 | `opReason.sshRelay.enable` | off | on | `wsl.enable`・`onePassword.enable` |
+| ask-reason (理由の窓) と、エージェントへの hook | `askReason.enable` | off | on | `wsl.enable` |
 | ntn (Notion の CLI) | `ntn.enable` | off | on |  |
 | Codex CLI (OpenAI) | `codex.enable` | off | on |  |
 | Antigravity (agy) 一式 | `agy.enable` | off | on |  |
@@ -75,6 +76,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Tailscale | `windowsTailscale` | off | on |  |
 | Windows の sshd (Tailscale から鍵で入る) | `windowsSshd` | off | on |  |
 | Windows の type-clipboard | `windowsTypeClipboard` | off | on |  |
+| Windows の ask-reason (理由の窓) と、Windows のエージェントへの hook | `windowsAskReason` | off | on |  |
 | Windows の cc-pages (exe とログオンの task の serve) | `windowsCcPages` | off | on |  |
 | Windows の Thorium Reader | `windowsThorium` | off | on |  |
 | Windows の Orca | `windowsOrca` | off | on |  |
@@ -130,6 +132,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Notion Dev Tracker | off | off | on | on |
 | 1Password | off | off | on | on |
 | op-reason の SSH の中継 | off | off | on | – |
+| ask-reason (理由の窓) と、エージェントへの hook | off | off | on | – |
 | ntn (Notion の CLI) | off | off | on | on |
 | Codex CLI (OpenAI) | off | off | on | on |
 | Antigravity (agy) 一式 | off | off | on | on |

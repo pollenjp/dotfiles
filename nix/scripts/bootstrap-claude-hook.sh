@@ -74,6 +74,17 @@
 #                --hook claude。ほかの hook と違い ~/.claude/hooks/ の script ではないので、下の register でなく
 #                sync_op_reason_hook が受け持つ (前に登録した op-reason の hook (command の名前が op-reason、args が --hook claude)
 #                は、今の形でなければ外す)
+#   PreToolUse          Bash                     ask-reason hook claude (exec form・timeout 90・onFailure block)
+#   PostToolUse         Bash                     ask-reason hook claude (exec form・timeout 30)
+#   PostToolUseFailure  Bash                     ask-reason hook claude (exec form・timeout 30)
+#                ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す) の hook。Pre は規則に当たるコマンドの前に
+#                窓を出し (待つ規則なら「続ける」を待つ。理由が無ければ断る)、Post は窓を閉じて記録に終わりを書く。0 以外で終わった
+#                Bash は PostToolUseFailure にだけ来るので、Post は 2 つとも登録する。timeout を答えを待つ 60 秒より長くし、onFailure
+#                block で、hook が落ちる・時間切れのときもコマンドを止める (ask-reason の README の「Hooks」)。そのため ask-reason の
+#                無いマシンに登録すると全部の Bash が止まる: ask-reason を入れるマシン (home-manager が ~/.local/state/dotfiles/
+#                ask-reason.json の hook に書く) だけ登録し、ほかでは外す。command は ask-reason.json の hook.command (profile の bin の
+#                ask-reason) で、実行できなければ登録しない (前のものも外す)。下の sync_ask_reason_hook が受け持つ (前に登録した
+#                ask-reason の hook (command の名前が ask-reason、args が hook claude) は、今の形でなければ外す)
 #
 # 既存の設定は保持する。同じ event・matcher・if・command の組が既にあれば足さない (matcher の無い組は
 # matcher が空と見る)。
@@ -235,6 +246,83 @@ if [[ -n ${op_hook} && ! -x ${op_hook} ]]; then
   op_hook=""
 fi
 sync_op_reason_hook "${op_hook}"
+
+# sync_ask_reason_hook <command (空なら外すだけ)>: ask-reason の hook を、PreToolUse・PostToolUse・PostToolUseFailure の matcher Bash に
+# exec form で 1 件ずつ置く (PreToolUse は {type: command, command: <command>, args: ["hook", "claude"], timeout: 90, onFailure: "block"}、
+# Post の 2 つは timeout 30 で onFailure を書かない)。前に登録した ask-reason の hook (command の名前が ask-reason で args が hook claude の組。
+# 別のパス・別の timeout のものも) は、今の形でなければ外し、外して空になった組は消す。ほかの hook と組は残す。外すだけのときは、無い
+# event を作らない
+sync_ask_reason_hook() {
+  local want=$1 tmp
+  # shellcheck disable=SC2016 # jq の式の $ は jq の変数
+  local filter='
+    def is_ask_hook: ((.command // "") | type) == "string"
+      and ((.command // "") | split("/") | last) == "ask-reason"
+      and .args == ["hook", "claude"];
+    def wanted($ev): if $ev == "PreToolUse"
+      then {type: "command", command: $cmd, args: ["hook", "claude"], timeout: 90, onFailure: "block"}
+      else {type: "command", command: $cmd, args: ["hook", "claude"], timeout: 30}
+      end;
+    def is_wanted($ev; $m): $cmd != "" and $m == "Bash" and . == wanted($ev);
+    def sync($ev):
+      if $cmd == "" and (.hooks[$ev] == null) then
+        .
+      else
+        .hooks[$ev] //= []
+        | .hooks[$ev] |= [
+            .[]
+            | (.matcher // "") as $m
+            | if (.hooks | type) == "array" and any(.hooks[]; is_ask_hook and (is_wanted($ev; $m) | not)) then
+                .hooks |= map(select((is_ask_hook | not) or is_wanted($ev; $m)))
+                | select((.hooks | length) > 0)
+              else
+                .
+              end
+          ]
+        | if $cmd == "" or any(.hooks[$ev][]; (.matcher // "") as $m | (.hooks // []) | any(.[]; is_wanted($ev; $m))) then
+            .
+          else
+            .hooks[$ev] += [{matcher: "Bash", hooks: [wanted($ev)]}]
+          end
+      end;
+    .hooks //= {}
+    | sync("PreToolUse")
+    | sync("PostToolUse")
+    | sync("PostToolUseFailure")
+  '
+  tmp=$(mktemp "${settings}.XXXXXX")
+  if ! jq --arg cmd "${want}" "${filter}" "${settings}" >"${tmp}"; then
+    rm -f "${tmp}"
+    echo "${settings} の hooks の形が不正で、ask-reason の hook を登録できません。手で直してください。" >&2
+    exit 1
+  fi
+  if [[ $(jq -S . "${settings}") == "$(jq -S . "${tmp}")" ]]; then
+    rm -f "${tmp}"
+    if [[ -n ${want} ]]; then
+      echo "登録済みです: PreToolUse・PostToolUse・PostToolUseFailure Bash -> ${want} hook claude"
+    fi
+    return 0
+  fi
+  mv "${tmp}" "${settings}"
+  if [[ -n ${want} ]]; then
+    echo "登録しました: PreToolUse・PostToolUse・PostToolUseFailure Bash -> ${want} hook claude (exec form。PreToolUse は timeout 90・onFailure block)"
+  else
+    echo "外しました: ask-reason の hook (ask-reason hook claude。ask-reason を入れないマシン)"
+  fi
+  changed=1
+}
+
+ask_reason_state="${HOME}/.local/state/dotfiles/ask-reason.json"
+ask_hook=""
+if [[ -f ${ask_reason_state} ]]; then
+  ask_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${ask_reason_state}" 2>/dev/null) || ask_hook=""
+fi
+if [[ -n ${ask_hook} && ! -x ${ask_hook} ]]; then
+  # onFailure block の hook を、起きない command で残すと全部の Bash が止まるので、前に登録したものも外す
+  echo "ask-reason の hook を登録しません (前に登録したものは外します): ${ask_hook} がありません (先に home-manager switch を実行してください)" >&2
+  ask_hook=""
+fi
+sync_ask_reason_hook "${ask_hook}"
 
 if [[ ${changed} == 1 ]]; then
   echo

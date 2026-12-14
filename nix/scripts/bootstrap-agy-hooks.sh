@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Antigravity (agy) の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook を ~/.gemini/config/hooks.json の
-# dotfiles-* キーへ登録する。
+# Antigravity (agy) の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook・ask-reason の hook を
+# ~/.gemini/config/hooks.json の dotfiles-* キーへ登録する。
 #
 # tool: agy (dotfiles.agy.enable)
 #
@@ -39,6 +39,18 @@
 # agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない。dotfiles-op-reason は dotfiles-op-reason-guard と
 # dotfiles-xref-guard より前に流れる (agy が書き換えたコマンドを後ろの hook に渡すなら、それらが読む。頭に足すのは export の 1 文だけで、
 # 引用符の中の要約は guard が読まないので、判定は変わらない)。
+#
+# ## ask-reason の hook (ask-reason hook agy)
+#
+# ask-reason を入れるマシン (home-manager が ~/.local/state/dotfiles/ask-reason.json の hook に書く) だけ、キー dotfiles-ask-reason に
+# matcher run_command の `<ask-reason> hook agy` を PreToolUse (timeout 90) と PostToolUse (timeout 30) に置く。Pre は規則に当たる
+# コマンドの前に理由の窓を出し (待つ規則なら「続ける」を待つ。理由が無ければ断る。agy のコマンドの要約 (toolSummary) を理由にできる)、
+# Post は窓を閉じる。timeout は答えを待つ 60 秒より長くする (ask-reason の README の「Hooks」)。<ask-reason> は ask-reason.json の
+# hook.command (profile の bin の ask-reason)。ほかのマシンでは置かない (上の掃除で外れる)。キーの名前の順で、dotfiles の guard と
+# dotfiles-op-reason より前に流れる: ask-reason は、op-reason の hook が頭に理由の export を足す前のコマンドを見る (ask-reason は、
+# 「続ける」の後に同じコマンドが OPREASON_ の変数だけを頭に足して打ち直されたら、前の窓を引き継ぐ。その照合は書き換える前の
+# コマンドを先に見た前提で組まれている。ask-reason の README の「Hooks」)。後ろの guard が止めたコマンドにも窓は出る (Post が来ないので、
+# 窓はエージェントが終わるか 10 分で閉じる)。
 
 set -eu -o pipefail
 
@@ -130,6 +142,21 @@ if [[ -n ${op_hook} ]]; then
   cmd_op_hook=$(shell_cmd "${op_hook}" --hook agy)
 fi
 
+# ask-reason の hook (ask-reason を入れるマシンだけ。ask-reason.json の hook)。空なら置かない (前に置いたものは掃除で外れる)
+ask_reason_state="${HOME}/.local/state/dotfiles/ask-reason.json"
+ask_hook=""
+if [[ -f ${ask_reason_state} ]]; then
+  ask_hook=$(jq -r 'if (.hook | type) == "object" and .hook.enable == true then (.hook.command // "") else "" end' "${ask_reason_state}" 2>/dev/null) || ask_hook=""
+fi
+if [[ -n ${ask_hook} && ! -x ${ask_hook} ]]; then
+  echo "ask-reason の hook を登録しません (前に登録したものは外します): ${ask_hook} がありません (先に home-manager switch を実行してください)" >&2
+  ask_hook=""
+fi
+cmd_ask_hook=""
+if [[ -n ${ask_hook} ]]; then
+  cmd_ask_hook=$(shell_cmd "${ask_hook}" hook agy)
+fi
+
 managed_json=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
   --arg cmd_xref "${cmd_xref}" \
@@ -138,6 +165,7 @@ managed_json=$(jq -n \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
+  --arg cmd_ask_hook "${cmd_ask_hook}" \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_lang "${cmd_lang}" \
@@ -236,6 +264,22 @@ managed_json=$(jq -n \
         {
           "matcher": "run_command",
           "hooks": [{"type": "command", "command": $cmd_op_hook, "timeout": 10}]
+        }
+      ]
+    }
+  } end)
+  + (if $cmd_ask_hook == "" then {} else {
+    "dotfiles-ask-reason": {
+      "PreToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 90}]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": 30}]
         }
       ]
     }

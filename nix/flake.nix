@@ -1092,6 +1092,14 @@
               system
               ;
           };
+          ask-reason-state = import ./tests/ask-reason.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           op-env-state = import ./tests/op-env.nix {
             inherit
               lib
@@ -1311,6 +1319,13 @@
         #   nix run ./nix#op-reason -- --version
         #   nix run ./nix#op-reason -- --skill
         #
+        # ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドを打つ直前に理由の窓を出す。Release を版と SHA-256 で固定した
+        # もの) も Linux の配布物だけ。home には home/modules/ask-reason.nix が、Windows の ask-reason.exe の場所の既定を足して包んで入れる。
+        # 単体で試すなら (窓は出ない):
+        #
+        #   nix run ./nix#ask-reason -- --version
+        #   nix run ./nix#ask-reason -- rules
+        #
         # herdr-core (hc) は公式の Linux 版だけを入れる (pkgs/herdr-core。版と sha256 は Windows と共通の releases.json)。
         # home には home/modules/herdr-core.nix が入れる。switch せずに試すなら:
         #
@@ -1329,6 +1344,7 @@
           pjp-wsl-mtu-guard = pkgs.callPackage ./pkgs/pjp-wsl-mtu-guard { };
           pjp-wsl-xdg-open = pkgs.callPackage ./pkgs/pjp-wsl-xdg-open { };
           op-reason = pkgs.callPackage ./pkgs/op-reason { };
+          ask-reason = pkgs.callPackage ./pkgs/ask-reason { };
         }
       );
 

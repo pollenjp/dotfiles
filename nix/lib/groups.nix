@@ -138,6 +138,8 @@ let
     devTracker = "Dev Tracker";
     onePassword = "1Password";
     opReasonSshRelay = "SSH の中継";
+    askReason = "ask-reason";
+    windowsAskReason = "Win の ask-reason";
     ntn = "ntn";
     windowsNtn = "Win の ntn";
     codex = "Codex CLI";
@@ -193,6 +195,7 @@ let
     "windowsTailscale"
     "windowsSshd"
     "windowsTypeClipboard"
+    "windowsAskReason"
     "windowsCcPages"
     "windowsThorium"
     "windowsOrca"
@@ -257,6 +260,11 @@ let
     (winTool "windowsSshd" "Windows の sshd (Tailscale から鍵で入る)" { })
     # 自作のアプリ type-clipboard (個人の GitHub の repo の Release の exe)
     (winTool "windowsTypeClipboard" "Windows の type-clipboard" { })
+    # 自作の OSS ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す。個人の GitHub の repo の Release の per-user の
+    # MSI で、UAC は出ない) と、Windows の Claude Code・Codex・agy への hook の登録。Windows の runner の手順 ask-reason (入れる) と
+    # claude-hook・codex-hooks・agy-hooks (登録する) が読む。WSL の側 (askReason) と同じ PC で両方を on にする (WSL の窓も Windows の
+    # ask-reason.exe が出す)
+    (winTool "windowsAskReason" "Windows の ask-reason (理由の窓) と、Windows のエージェントへの hook" { })
     # 自作の OSS cc-pages (cc-page のページを見せるローカルの web ビューア。個人の GitHub の repo の Release の zip)。exe を置き、ログオンの
     # task で cc-pages serve を常駐させる。既定は Linux の ccPages (dotfiles.ccPages.enable) と同じく all だけ on。Windows の runner の手順
     # cc-pages だけが読む switch (待ち受けの port はホストの値の [ccPages] port で、status line と footer の規則はこの switch によらず読む)
@@ -533,6 +541,12 @@ let
           "enable"
         ]
       ];
+    })
+    # ask-reason (エージェントが人に何かを求めるコマンドを打つ直前に、理由の窓を出す自作の OSS) と、Claude Code・Codex・agy への hook の
+    # 登録 (home/modules/ask-reason.nix)。窓は Windows の ask-reason.exe が出すので、既定は WSL だけ (WSL でない Linux では記録だけになり、
+    # 待つ規則のコマンドは止まる。ホストが true を書けば入る)。Windows の側は runner の windowsAskReason
+    (tool "askReason" "ask-reason (理由の窓) と、エージェントへの hook" [ "askReason" "enable" ] {
+      env = [ "wsl" ];
     })
     (tool "ntn" "ntn (Notion の CLI)" [ "ntn" "enable" ] { })
     # OpenAI のコーディング エージェントの CLI。Linux は nixpkgs の codex、Windows は winget の OpenAI.Codex (Windows の runner の手順 codex

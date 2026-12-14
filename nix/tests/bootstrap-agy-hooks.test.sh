@@ -16,6 +16,10 @@
 #   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、キー dotfiles-op-reason に
 #     matcher run_command の `<hook.command> --hook agy` (timeout 10) を置く (2 回目は無変更。ユーザーのキーは残す)。hook.enable が
 #     false になれば外す。hook.command が無ければ置かずに知らせる (exit 0)
+#   - ask-reason の hook: ~/.local/state/dotfiles/ask-reason.json の hook.enable が true なら、キー dotfiles-ask-reason に matcher
+#     run_command の `<hook.command> hook agy` を PreToolUse (timeout 90) と PostToolUse (timeout 30) で置く (2 回目は無変更。ユーザーの
+#     キーは残す)。キーの名前の順で dotfiles の hook の最初 (op-reason の hook より前)。dotfiles-op-reason と並べて置ける。
+#     hook.enable が false になれば外す。hook.command が無ければ置かずに知らせる (exit 0)
 
 set -u -o pipefail
 
@@ -190,6 +194,78 @@ if [[ ${rc} == 0 ]] && [[ $(jq 'has("dotfiles-op-reason")' "${h6}/.gemini/config
   ok "hook.command が無ければ dotfiles-op-reason を置かずに知らせ、exit 0"
 else
   ng "hook.command が無い" "rc=${rc} out=$(cat "${h6}/out")"
+fi
+
+# 6. ask-reason の hook (ask-reason.json の hook.enable)
+ask_state() {
+  mkdir -p "$1/.local/state/dotfiles"
+  jq -cn --argjson e "$2" --arg c "$3" \
+    '{enable: $e, hook: {enable: $e, command: (if $e then $c else null end)}}' \
+    >"$1/.local/state/dotfiles/ask-reason.json"
+}
+h7="${work}/h7"
+setup_home "${h7}"
+ask="${h7}/profile/bin/ask-reason"
+mkdir -p "${ask%/*}"
+printf '#!%s\nexit 0\n' "${BASH}" >"${ask}"
+chmod +x "${ask}"
+ask_state "${h7}" true "${ask}"
+mkdir -p "${h7}/.gemini/config"
+jq -n '{"z-user-hook": {PreToolUse: []}}' >"${h7}/.gemini/config/hooks.json"
+HOME="${h7}" bash "${script}" >/dev/null 2>&1
+rc=$?
+hooks7="${h7}/.gemini/config/hooks.json"
+want_ask=$(jq -cn --arg c "${ask} hook agy" '{
+  PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 90}]}],
+  PostToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 30}]}]
+}')
+# agy はキーの名前の順に流す: dotfiles-ask-reason は dotfiles の guard と dotfiles-op-reason より前
+first_dotfiles=$(jq -r '[keys[] | select(startswith("dotfiles-"))][0]' "${hooks7}")
+if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] \
+  && [[ $(jq -r 'keys_unsorted[0]' "${hooks7}") == z-user-hook ]] \
+  && [[ $(jq 'keys | length' "${hooks7}") == 13 ]] \
+  && [[ ${first_dotfiles} == dotfiles-ask-reason ]]; then
+  ok "hook.enable が true なら、dotfiles-ask-reason に run_command の <hook.command> hook agy を PreToolUse (timeout 90)・PostToolUse (timeout 30) で置き、ユーザーのキーを残す (名前の順で dotfiles の hook の最初)"
+else
+  ng "ask-reason の hook を置く" "rc=${rc} first=${first_dotfiles} $(cat "${hooks7}")"
+fi
+cp "${hooks7}" "${work}/h7-first.json"
+HOME="${h7}" bash "${script}" >/dev/null 2>&1
+if cmp -s "${hooks7}" "${work}/h7-first.json"; then
+  ok "ask-reason の hook を置いた後の 2 回目は無変更"
+else
+  ng "ask-reason の hook の冪等" "$(diff "${work}/h7-first.json" "${hooks7}")"
+fi
+# op-reason の hook と並べて置ける
+op="${h7}/profile/bin/op-reason"
+printf '#!%s\nexit 0\n' "${BASH}" >"${op}"
+chmod +x "${op}"
+op_state "${h7}" true "${op}"
+HOME="${h7}" bash "${script}" >/dev/null 2>&1
+if [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] && [[ $(jq 'has("dotfiles-op-reason")' "${hooks7}") == true ]] \
+  && [[ $(jq 'keys | length' "${hooks7}") == 14 ]]; then
+  ok "dotfiles-ask-reason と dotfiles-op-reason は並べて置ける"
+else
+  ng "ask-reason と op-reason を並べる" "$(cat "${hooks7}")"
+fi
+op_state "${h7}" false ""
+ask_state "${h7}" false ""
+HOME="${h7}" bash "${script}" >/dev/null 2>&1
+if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 12 ]]; then
+  ok "hook.enable が false になれば dotfiles-ask-reason を外す"
+else
+  ng "ask-reason の hook を外す" "$(cat "${hooks7}")"
+fi
+h8="${work}/h8"
+setup_home "${h8}"
+ask_state "${h8}" true "${h8}/profile/bin/ask-reason"
+HOME="${h8}" bash "${script}" >"${h8}/out" 2>&1
+rc=$?
+if [[ ${rc} == 0 ]] && [[ $(jq 'has("dotfiles-ask-reason")' "${h8}/.gemini/config/hooks.json") == false ]] \
+  && grep -qF 'ask-reason の hook を登録しません' "${h8}/out"; then
+  ok "hook.command が無ければ dotfiles-ask-reason を置かずに知らせ、exit 0"
+else
+  ng "hook.command が無い (ask-reason)" "rc=${rc} out=$(cat "${h8}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
