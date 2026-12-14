@@ -122,11 +122,18 @@ impl Step for ClaudeHook {
         let op_cmd = op_exe.as_ref().map(|p| p.to_string_lossy().into_owned());
         let ask = ask_reason_hook::wanted(ctx);
         let ask_cmd = ask.exe().map(|p| p.to_string_lossy().into_owned());
+        let ask_mine = ask_reason_hook::exe(ctx).to_string_lossy().into_owned();
+        let ask_hooks = match ask {
+            ask_reason_hook::Wanted::Off => AskHooks::Off { mine: &ask_mine },
+            _ => AskHooks::On {
+                want: ask_cmd.as_deref(),
+            },
+        };
         let after = match with_hooks(
             &before,
             &exe.to_string_lossy(),
             op_cmd.as_deref(),
-            ask_cmd.as_deref(),
+            ask_hooks,
         ) {
             Ok(v) => v,
             Err(why) => {
@@ -255,6 +262,40 @@ fn is_wanted_ask_reason(event: &str, matcher: &str, h: &OValue, ask: Option<&str
     })
 }
 
+/// ask-reason の hook の揃え方 (`with_hooks` の引数)
+#[derive(Clone, Copy, Debug)]
+enum AskHooks<'a> {
+    /// switch が off: dotfiles が置いた hook (command が既定の置き場所の exe `mine`) だけを外す。手で登録したもの (別の場所の exe・PATH の
+    /// ask-reason) は残す
+    Off { mine: &'a str },
+    /// switch が on: ask-reason の hook (手で登録した形も) を、`want` があればその 1 つに置き直し、無ければ (exe が答えない) 外す
+    On { want: Option<&'a str> },
+}
+
+impl<'a> AskHooks<'a> {
+    /// 置く ask-reason.exe (on で exe が答えるときだけ)
+    fn want(self) -> Option<&'a str> {
+        match self {
+            AskHooks::Off { .. } => None,
+            AskHooks::On { want } => want,
+        }
+    }
+
+    /// ask-reason の hook `h` を揃える相手にするか (off なら command が既定の置き場所の exe のものだけ)
+    fn manages(self, h: &OValue) -> bool {
+        match self {
+            AskHooks::Off { mine } => same_path(str_of(h, "command"), mine),
+            AskHooks::On { .. } => true,
+        }
+    }
+}
+
+/// Windows のパスとして同じか (大文字と小文字、区切りの `/` と `\` を区別しない)
+fn same_path(a: &str, b: &str) -> bool {
+    a.replace('/', "\\")
+        .eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
 /// command の名前が hook の口か (この手順の登録か。別の場所の口も)。
 fn is_ours(command: &str) -> bool {
     let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
@@ -310,13 +351,13 @@ fn registered(
     })
 }
 
-/// settings.json に、この手順の登録を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe、`ask` は置く
-/// ask-reason の hook の ask-reason.exe (どちらも None なら前に置いたものを外すだけ)
+/// settings.json に、この手順の登録を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe (None なら
+/// 前に置いたものを外すだけ)、`ask` は ask-reason の hook の揃え方
 fn with_hooks(
     settings: &OValue,
     exe: &str,
     op: Option<&str>,
-    ask: Option<&str>,
+    ask: AskHooks,
 ) -> Result<OValue, String> {
     let mut hooks = match settings.get("hooks") {
         None | Some(OValue::Null) => OValue::Object(Vec::new()),
@@ -329,8 +370,8 @@ fn with_hooks(
         if is_op_reason(h) {
             return is_wanted_op_reason(event, matcher, h, op);
         }
-        if is_ask_reason(h) {
-            return is_wanted_ask_reason(event, matcher, h, ask);
+        if is_ask_reason(h) && ask.manages(h) {
+            return is_wanted_ask_reason(event, matcher, h, ask.want());
         }
         !is_ours(str_of(h, "command"))
             || REGISTRATIONS.iter().any(|(ev, m, cond, name)| {
@@ -413,7 +454,7 @@ fn with_hooks(
         }
     }
     // 4. ask-reason の hook が無ければ足す (event ごとに、末尾に 1 件だけの組として)
-    if let Some(ask_exe) = ask {
+    if let Some(ask_exe) = ask.want() {
         for event in ASK_REASON_EVENTS {
             let mut list = match hooks.get(event) {
                 Some(OValue::Array(a)) => a.clone(),
@@ -424,7 +465,7 @@ fn with_hooks(
                 let matcher = str_of(g, "matcher");
                 matches!(g.get("hooks"), Some(OValue::Array(hs)) if hs
                     .iter()
-                    .any(|h| is_wanted_ask_reason(event, matcher, h, ask)))
+                    .any(|h| is_wanted_ask_reason(event, matcher, h, Some(ask_exe))))
             });
             if !present {
                 list.push(OValue::Object(vec![
@@ -462,9 +503,10 @@ mod tests {
     //! - 中継を使うホストで op-reason.exe が無ければ、登録して締めの行に知らせる
     //! - ask-reason の hook: 置くと PreToolUse (timeout 90・onFailure block)・PostToolUse・PostToolUseFailure (timeout 30) の Bash|PowerShell に
     //!   exec form で 1 件ずつ、event の末尾の組として置き (op-reason の hook と並ぶ)、2 回目は同じ。前に置いたもの (別の場所の exe・onFailure の
-    //!   無いもの・別の timeout) は今の形に差し替え、同じ組のほかの hook は残す。置かないときは外し、外して空になった組は消す。args の違う
-    //!   ask-reason.exe の登録には触らない。Linux の bootstrap-claude-hook.sh の登録と、event・args・timeout・onFailure が同じ (matcher は Bash を
-    //!   Bash|PowerShell と読む)
+    //!   無いもの・別の timeout・手で登録したもの) は今の形に差し替え、同じ組のほかの hook は残す。exe が答えないときは (手で登録したものも)
+    //!   外し、外して空になった組は消す。switch が off なら、既定の置き場所の exe (大文字と小文字・区切りの違いは同じと見る) の hook だけを
+    //!   外し、手で登録したもの (別の場所の exe・PATH の ask-reason.exe) は残す。args の違う ask-reason.exe の登録には触らない。Linux の
+    //!   bootstrap-claude-hook.sh の登録と、event・args・timeout・onFailure が同じ (matcher は Bash を Bash|PowerShell と読む)
     //! - ask-reason を入れたホスト (windowsAskReason) でも、ask-reason.exe が無い・--version に答えないなら置かずに知らせ (onFailure block の
     //!   わけも)、答えれば置き、また答えなくなれば外す
 
@@ -513,14 +555,16 @@ mod tests {
     fn places_and_removes_the_op_reason_hook() {
         // 中継を使うホスト: 1 件置き、2 回目は同じ
         let before = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"pjp hub guard\"}]}]}}").unwrap();
-        let after = with_hooks(&before, EXE, Some(OP), None).unwrap();
+        let after = with_hooks(&before, EXE, Some(OP), ASK_OFF).unwrap();
         let v = after.to_value();
         assert_eq!(op_hooks(&v), vec![op_wanted()], "{v}");
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.last().unwrap()["matcher"], "Bash|PowerShell");
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(
-            with_hooks(&after, EXE, Some(OP), None).unwrap().to_value(),
+            with_hooks(&after, EXE, Some(OP), ASK_OFF)
+                .unwrap()
+                .to_value(),
             v
         );
 
@@ -537,7 +581,7 @@ mod tests {
             &OValue::parse(&stale.to_string()).unwrap(),
             EXE,
             Some(OP),
-            None,
+            ASK_OFF,
         )
         .unwrap()
         .to_value();
@@ -546,7 +590,7 @@ mod tests {
         assert!(!after2.to_string().contains("D:/old"), "{after2}");
 
         // 中継を使わないホスト: 外し、外して空になった組は消す (ほかの登録は残る)
-        let removed = with_hooks(&after, EXE, None, None).unwrap().to_value();
+        let removed = with_hooks(&after, EXE, None, ASK_OFF).unwrap().to_value();
         assert!(op_hooks(&removed).is_empty(), "{removed}");
         assert_eq!(
             removed["hooks"]["PreToolUse"]
@@ -560,12 +604,12 @@ mod tests {
         );
         assert_eq!(
             removed,
-            with_hooks(&before, EXE, None, None).unwrap().to_value()
+            with_hooks(&before, EXE, None, ASK_OFF).unwrap().to_value()
         );
 
         // args の違う op-reason.exe の登録 (ほかの道具が置いたもの) には触らない
         let other = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"C:\\\\x\\\\op-reason.exe\", \"args\": [\"--hook\", \"codex\"]}]}]}}").unwrap();
-        let kept = with_hooks(&other, EXE, None, None).unwrap().to_value();
+        let kept = with_hooks(&other, EXE, None, ASK_OFF).unwrap().to_value();
         assert!(kept.to_string().contains("\"codex\""), "{kept}");
     }
 
@@ -594,7 +638,7 @@ mod tests {
             "{\"theme\": \"dark\", \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"pjp hub guard\"}]}]}, \"env\": {}}",
         )
         .unwrap();
-        let after = with_hooks(&before, EXE, None, None).unwrap();
+        let after = with_hooks(&before, EXE, None, ASK_OFF).unwrap();
         let text = after.to_pretty();
         assert!(text.find("\"theme\"").unwrap() < text.find("\"hooks\"").unwrap());
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
@@ -626,7 +670,10 @@ mod tests {
             "pr-assignee-nudge"
         );
         // 2 回目は同じ
-        assert_eq!(with_hooks(&after, EXE, None, None).unwrap().to_value(), v);
+        assert_eq!(
+            with_hooks(&after, EXE, None, ASK_OFF).unwrap().to_value(),
+            v
+        );
     }
 
     #[test]
@@ -636,7 +683,7 @@ mod tests {
             old = "D:/old/dotfiles-claude.exe"
         ))
         .unwrap();
-        let after = with_hooks(&before, EXE, None, None).unwrap().to_value();
+        let after = with_hooks(&before, EXE, None, ASK_OFF).unwrap().to_value();
         let pre = after["hooks"]["PreToolUse"].as_array().unwrap();
         // 前の口だけの組は消え、ほかの hook がある組は残る
         assert_eq!(
@@ -654,13 +701,21 @@ mod tests {
 
     #[test]
     fn rejects_odd_shapes() {
-        assert!(with_hooks(&OValue::parse("{\"hooks\": []}").unwrap(), EXE, None, None).is_err());
+        assert!(
+            with_hooks(
+                &OValue::parse("{\"hooks\": []}").unwrap(),
+                EXE,
+                None,
+                ASK_OFF
+            )
+            .is_err()
+        );
         assert!(
             with_hooks(
                 &OValue::parse("{\"hooks\": {\"PostToolUse\": {}}}").unwrap(),
                 EXE,
                 None,
-                None
+                ASK_OFF
             )
             .is_err()
         );
@@ -669,7 +724,7 @@ mod tests {
                 &OValue::parse("{\"hooks\": {\"PreToolUse\": {}}}").unwrap(),
                 EXE,
                 Some(OP),
-                None
+                ASK_OFF
             )
             .is_err()
         );
@@ -801,6 +856,10 @@ mod tests {
         }
     }
     const ASK: &str = "C:\\Users\\u\\AppData\\Local\\Programs\\ask-reason\\ask-reason.exe";
+    /// switch が off のホスト (既定の置き場所は ASK)
+    const ASK_OFF: AskHooks<'static> = AskHooks::Off { mine: ASK };
+    /// switch が on で、ASK が答えるホスト
+    const ASK_ON: AskHooks<'static> = AskHooks::On { want: Some(ASK) };
 
     /// ask-reason の hook (command の名前が ask-reason.exe で args が hook claude) を、event と組の matcher と一緒に並べる (event の名前の順)
     fn ask_hooks(v: &serde_json::Value) -> Vec<(String, String, serde_json::Value)> {
@@ -846,7 +905,7 @@ mod tests {
     #[test]
     fn places_replaces_and_removes_the_ask_reason_hook() {
         let before = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"pjp hub guard\"}]}]}}").unwrap();
-        let after = with_hooks(&before, EXE, Some(OP), Some(ASK)).unwrap();
+        let after = with_hooks(&before, EXE, Some(OP), ASK_ON).unwrap();
         let v = after.to_value();
         assert_eq!(ask_hooks(&v), ask_wanted(ASK), "{v}");
         // event の末尾の 1 件だけの組 (op-reason の hook の後ろ)。op-reason の hook はそのまま
@@ -857,7 +916,7 @@ mod tests {
         }
         assert_eq!(op_hooks(&v), vec![op_wanted()], "{v}");
         assert_eq!(
-            with_hooks(&after, EXE, Some(OP), Some(ASK))
+            with_hooks(&after, EXE, Some(OP), ASK_ON)
                 .unwrap()
                 .to_value(),
             v
@@ -882,7 +941,7 @@ mod tests {
             &OValue::parse(&stale.to_string()).unwrap(),
             EXE,
             Some(OP),
-            Some(ASK),
+            ASK_ON,
         )
         .unwrap()
         .to_value();
@@ -899,17 +958,65 @@ mod tests {
         );
 
         // 置かないホスト (switch が off・ask-reason.exe が起きない): 外し、外して空になった組は消す (op-reason とほかの登録は残る)
-        let removed = with_hooks(&after, EXE, Some(OP), None).unwrap().to_value();
+        let removed = with_hooks(&after, EXE, Some(OP), ASK_OFF)
+            .unwrap()
+            .to_value();
         assert!(ask_hooks(&removed).is_empty(), "{removed}");
         assert_eq!(op_hooks(&removed), vec![op_wanted()], "{removed}");
         assert_eq!(
             removed,
-            with_hooks(&before, EXE, Some(OP), None).unwrap().to_value()
+            with_hooks(&before, EXE, Some(OP), ASK_OFF)
+                .unwrap()
+                .to_value()
         );
+        let not_ready = AskHooks::On { want: None };
+        assert_eq!(
+            with_hooks(&after, EXE, Some(OP), not_ready)
+                .unwrap()
+                .to_value(),
+            removed
+        );
+
+        // 手で登録したもの (別の場所の exe・PATH の ask-reason.exe) は、off なら残し、既定の置き場所の exe (大文字と小文字・区切りの違う書き方も)
+        // だけを外す。on で exe が答えないなら手で登録したものも外し、答えるなら今の形 1 つに置き直す
+        let manual = serde_json::json!({"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "ask-reason.exe", "args": ["hook", "claude"], "timeout": 90, "onFailure": "block"},
+            {"type": "command", "command": "D:/tools/ask-reason.exe", "args": ["hook", "claude"], "timeout": 90}
+        ]});
+        let mut with_manual = v.clone();
+        with_manual["hooks"]["PreToolUse"]
+            .as_array_mut()
+            .unwrap()
+            .push(manual.clone());
+        with_manual["hooks"]["PostToolUse"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"matcher": "Bash", "hooks": [
+                {"type": "command", "command": "c:/users/u/appdata/local/programs/ask-reason/ASK-REASON.EXE", "args": ["hook", "claude"], "timeout": 30}
+            ]}));
+        let with_manual = OValue::parse(&with_manual.to_string()).unwrap();
+        let off = with_hooks(&with_manual, EXE, Some(OP), ASK_OFF)
+            .unwrap()
+            .to_value();
+        let manual_left: Vec<_> = ask_hooks(&off).into_iter().map(|(_, _, h)| h).collect();
+        assert_eq!(
+            manual_left,
+            manual["hooks"].as_array().unwrap().clone(),
+            "{off}"
+        );
+        assert_eq!(op_hooks(&off), vec![op_wanted()], "{off}");
+        let gone = with_hooks(&with_manual, EXE, Some(OP), not_ready)
+            .unwrap()
+            .to_value();
+        assert!(ask_hooks(&gone).is_empty(), "{gone}");
+        let on = with_hooks(&with_manual, EXE, Some(OP), ASK_ON)
+            .unwrap()
+            .to_value();
+        assert_eq!(ask_hooks(&on), ask_wanted(ASK), "{on}");
 
         // args の違う ask-reason.exe の登録 (ほかの道具が置いたもの) には触らない
         let other = OValue::parse("{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"C:\\\\x\\\\ask-reason.exe\", \"args\": [\"hook\", \"codex\"]}]}]}}").unwrap();
-        let kept = with_hooks(&other, EXE, None, None).unwrap().to_value();
+        let kept = with_hooks(&other, EXE, None, ASK_OFF).unwrap().to_value();
         assert!(kept.to_string().contains("\"codex\""), "{kept}");
     }
 

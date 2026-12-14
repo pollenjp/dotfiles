@@ -4,7 +4,8 @@
 //!
 //! hook はエージェントがシェルのコマンドを打つ前と後に動く。前は規則に当たるコマンド (UAC・ブラウザのサインインなど) の前に理由の窓を
 //! 出し (待つ規則なら「続ける」を待つ。理由が無ければ断る)、後は窓を閉じる。コマンドは書き換えない。登録するのは ask-reason を入れる
-//! ホスト (ホストの値の `[tools] windowsAskReason`。手順 ask-reason が入れる) だけで、ほかのホストでは前に登録したものを外す。
+//! ホスト (ホストの値の `[tools] windowsAskReason`。手順 ask-reason が入れる) だけで、ほかのホストでは dotfiles が置いたもの (既定の置き場所の
+//! ask-reason.exe を指すもの) を外し、手で登録したものは残す。
 //!
 //! Claude Code の PreToolUse は `onFailure: "block"` (hook が落ちる・時間切れならコマンドを止める) なので、ask-reason.exe が起きない
 //! (まだ入っていない・Smart App Control に止められた) のに登録すると、全部の shell のコマンドが止まる。そのため switch が on でも、
@@ -12,7 +13,9 @@
 //! 外して) 締めの行に知らせる。手順 ask-reason (order 49) が hook の手順 (order 50) より先に入れるので、初めての apply でも登録まで進む。
 //!
 //! hook の command は Install-AskReason.ps1 の既定の置き場所の ask-reason.exe (版を上げても変わらないので、登録は書き換わらず Codex の
-//! 信頼も外れない)。timeout は ask-reason の README の「Hooks」の形: 前は答えを待つ 60 秒より長い 90 秒、後は 30 秒。
+//! 信頼も外れない)。Linux のように世代に属さない入口を挟まないのは、exe を消すのが人のアンインストール (と、入れ替えの数秒) だけで、
+//! home-manager の世代の切り替えのように hook の手順と離れて消えることが無いため (アンインストールの順は win/README.md の「ask-reason の
+//! hook」)。timeout は ask-reason の README の「Hooks」の形: 前は答えを待つ 60 秒より長い 90 秒、後は 30 秒。
 
 use crate::context::{Ctx, join_segments};
 use crate::process::{CommandSpec, Exit};

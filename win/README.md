@@ -828,9 +828,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
   `IdentityAgent` のファイルを置かない (前に置いたものは消す。[後述](#ssh-の中継))
-- `windowsAskReason` (ask-reason。Linux・WSL の `dotfiles.askReason.enable` に当たる) は、all で on、minimum では off。on のホストでだけ、手順
+- `windowsAskReason` (ask-reason。WSL の `dotfiles.askReason.enable` に当たる) は、all で on、minimum では off。on のホストでだけ、手順
   `ask-reason` が ask-reason を入れ、hook の手順 (`claude-hook`・`codex-hooks`・`agy-hooks`) が ask-reason の hook を登録する (置き場所の
-  `ask-reason.exe` が起きるときだけ)。off にすると hook を外す (ask-reason は消さない)。WSL で使うなら、WSL の Nix の値の `dotfiles.askReason.enable`
+  `ask-reason.exe` が起きるときだけ)。off にすると dotfiles が置いた hook を外す (ask-reason は消さない)。WSL で使うなら、WSL の Nix の値の `dotfiles.askReason.enable`
   も on にする ([後述](#ask-reason))
 - `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
   `[tools]` に `windowsCcPages = true` を書く (書かなければ `cc-pages` の行は off)。待ち受けの port は `[ccPages] port` (Linux の
@@ -5693,7 +5693,7 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 | `Install-AskReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版のずれ・PATH の Feature のずれ・MSI の登録の無い中身があれば 1、入っていなければ 3 |
 | `Install-AskReason` (PowerShell) | 入れる・揃える。入っている版と登録の版が固定した版で、PATH の Feature も付いていれば何もしない |
 | `dotfiles check --steps ask-reason` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す |
-| `dotfiles apply --steps ask-reason` (PowerShell。runner) | 入れる・揃える (`dotfiles apply` でも毎回流れる) |
+| `dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks` (PowerShell。runner) | 入れる・揃え、hook を登録してよいかも確かめ直す (`dotfiles apply` でも毎回流れる。`--steps ask-reason` だけだと hook の手順は流れない) |
 
 揃えるときにすること:
 
@@ -5753,6 +5753,12 @@ ask-reason の hook を、ask-reason を入れたホスト (ホストの値の `
 - 前に登録したもの (Claude Code は command の名前が `ask-reason.exe` で args が `hook claude` の組、Codex は `ask-reason.exe` の名前の直後に引数の
   `'hook' 'codex'` の並び、agy はキー `dotfiles-ask-reason`) は、今の形でなければ置き直す。手で ask-reason の README の形で登録していたら、Claude Code の
   分は置き直すが、Codex と agy の README の形 (`ask-reason hook codex` だけの command・キー `ask-reason`) には触らないので、二重に動かないよう手で外す
+- `windowsAskReason` が off のホストでは、dotfiles が置いたものだけを外す (Claude Code は command が既定の置き場所の `ask-reason.exe` のもの)。手で
+  登録した ask-reason の hook (別の場所の exe・`PATH` の `ask-reason.exe`) は残す
+- ask-reason を外すときは、先にホストの値の `windowsAskReason` を外して `dotfiles apply` を流し (hook が外れる)、それから「インストールされている
+  アプリ」でアンインストールする。先にアンインストールすると、次の `dotfiles apply` で hook が外れるまで、Claude Code の Bash と PowerShell の
+  コマンドが止まる (`onFailure: "block"`。ウイルス対策が exe を隔離したときも同じ)。止まったら、自分の PowerShell で
+  `dotfiles apply --steps claude-hook` を流して外し、Claude Code を起こし直す (Claude Code は起こしたときの hook で動く)
 - 確かめる: `dotfiles check --steps ask-reason,claude-hook,codex-hooks,agy-hooks` が揃っていると出る。Claude Code の `/hooks` に ask-reason の行がある。
   Claude Code に「理由を付けずに `gh auth login --help` を打って」と頼むと、hook が理由の付け方を添えて断る。`$env:ASK_REASON = '…'; ` を頭に付けて
   打ち直すと右上に窓が出て (`--help` なのでサインインには進まない)、コマンドが終わると閉じる。`ask-reason log` にその 2 つが残る
