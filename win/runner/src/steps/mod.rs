@@ -44,6 +44,7 @@ pub mod hc_hub;
 pub mod herdr_app_keys;
 pub mod herdr_app_mods;
 pub mod herdr_app_pjp_spaces;
+pub mod import_pr;
 pub mod international;
 pub mod linker;
 pub mod local_env;

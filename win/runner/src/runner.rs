@@ -186,7 +186,7 @@ pub fn apply_blocker(host: &HostValues) -> Option<Row> {
     }
 }
 
-/// 取り込み (`dotfiles import <id> [<名前>…] [--into <dir>]`): Windows 側の値を repo のファイルへ写す。`into` は書き先の checkout (fancyzones だけが受ける)。
+/// 取り込み (`dotfiles import <id> [<名前>…] [--into <dir>]`): Windows 側の値を repo のファイルへ写す。`into` は書き先の checkout (`--into`。無ければ runner の clone)。
 pub fn import(ctx: &mut Ctx, id: &str, names: &[String], into: Option<&Path>) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
     let order = crate::steps::all()
@@ -196,10 +196,10 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String], into: Option<&Path>) ->
         .map(|i| i.order);
     ctx.say("");
     let o = match id {
-        "terminal" => crate::steps::terminal::import(ctx),
+        "terminal" => crate::steps::terminal::import(ctx, into),
         "fancyzones" => crate::steps::fancyzones::import(ctx, names, into),
-        "international" => crate::steps::international::import(ctx),
-        "google-ime" => crate::steps::google_ime::import(ctx),
+        "international" => crate::steps::international::import(ctx, into),
+        "google-ime" => crate::steps::google_ime::import(ctx, into),
         other => Outcome::new(Kind::Failed, format!("{other} は取り込めない")),
     };
     rows.push(Row::new(order, id, o.kind, o.text).with_notes(o.notes));
