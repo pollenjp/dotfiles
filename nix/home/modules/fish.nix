@@ -236,7 +236,7 @@ in
       # Codex CLI
       #########################
       # x・codex-selector は agent-selector codex (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
-      # 既定は `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` (--search は付けない)。
+      # 既定は `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` (--search は付けない)。
       # 直すときは bash.nix の alias と win/powershell/dotfiles.ps1 の function・略語の表とそろえる。
       x = "agent-selector codex";
       codex-selector = "agent-selector codex";

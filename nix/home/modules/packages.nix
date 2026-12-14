@@ -91,7 +91,8 @@
       neovim
     ]
     # Codex CLI (OpenAI のコーディング エージェントの CLI) は dotfiles.codex.enable のホストに入れる (既定はグループ all だけ on)。nixpkgs の
-    # codex をそのまま使う (版は nixpkgs の pin に従う)。末尾に足すのは、入れないホストの home.packages の並び (home-path の derivation) を
-    # 変えないため。Windows の Codex CLI は Windows の runner の手順 codex (win/codex/Install-Codex.ps1)
-    ++ lib.optional config.dotfiles.codex.enable codex;
+    # codex ではなく、公式の GitHub の release の package を Windows と同じ版で入れる (実体は nix/pkgs/codex/。版と sha256 は Windows と
+    # 共通の releases.json)。末尾に足すのは、入れないホストの home.packages の並び (home-path の derivation) を変えないため。Windows の
+    # Codex CLI は Windows の runner の手順 codex (win/codex/Install-Codex.ps1)
+    ++ lib.optional config.dotfiles.codex.enable (callPackage ../../pkgs/codex { });
 }

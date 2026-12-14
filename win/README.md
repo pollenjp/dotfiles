@@ -77,7 +77,8 @@ PowerShell の `Install-*`。
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
 | `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。winget の source に無いアプリは `-Source msstore` で Microsoft Store の source を見る (LINE)。`-Shortcut` を渡せば、このユーザーのスタートメニューにショートカットも置く (portable の GUI アプリ向け)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`firefox`・`screentogif`・`voicemeeter`・`rufus`・`line`・`nodejs`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
-| `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を winget の `OpenAI.Codex` の portable で固定した版に揃え、`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) を winget に作らせる (winget は昇格せずに打つ。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
+| `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を GitHub の release の package から固定した版 (隣の `codex-releases.json`) で `%LOCALAPPDATA%\Programs\codex` に入れて揃え、その `bin` をユーザーの PATH に足す (前に winget で入れたものがあれば外す。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
+| (`nix/pkgs/codex/releases.json`) | `%USERPROFILE%\.config\powershell\codex-releases.json` | Codex CLI の固定した版と target ごとの sha256。`Install-Codex.ps1` が読む。Linux と macOS の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#codex-cli-の新しい版が出たとき)) |
 | `agy/Install-Agy.ps1` | `%USERPROFILE%\.config\powershell\Install-Agy.ps1` | Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` で、固定した版で入れる (入っていないときだけ。入れた後は agy の自己更新に任せ、固定版より新しい版が入っていれば下げずに揃っている扱い)。PowerShell の `Install-Agy` から呼ぶ。入れるのは runner の `agy` で、ホストの値の `[tools] windowsAgy = true` (minimum では既定で false) のマシンだけ ([後述](#antigravity-agy)) |
 | `agy/AGENTS.windows.md` | (配らない。runner の `agy-files` の手順が、`nix/files/agents/INSTRUCTIONS.md` と合わせて `%USERPROFILE%\.gemini\AGENTS.md` を作る) | Windows の Antigravity (`agy`) の `AGENTS.md` の冒頭 ([後述](#antigravity-agy)) |
 | `codex/AGENTS.windows.md` | (配らない。runner の `codex-files` の手順が、`nix/files/agents/INSTRUCTIONS.md` と合わせて `%USERPROFILE%\.codex\AGENTS.md` を作る) | Windows の Codex CLI の `AGENTS.md` の冒頭 ([後述](#codex-cli)) |
@@ -848,7 +849,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `%LOCALAPPDATA%\dotfiles\sshd\allow.json` に写しを置き、`Install-Sshd` がそれを読む。書かなければ null で既定 (`Install-Sshd` を流したユーザー・
   tailnet と localhost)、`[]` は誰も・どこからも入れない。どちらも書かなければ写しを置かない (前の写しは消す)。`allowUsers` は英小文字・数字・`. _ -` の
   名前、`allowFrom` は IPv4・IPv6 のアドレスか CIDR (範囲の頭のアドレスで書く) だけで、ほかは runner が止める。実機のユーザー名と端末の IP は dotfiles-private にだけ書く
-- `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (書かなければ `codex` の行は off。UAC の確認は出ない。[後述](#codex-cli))
+- `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (書かなければ `codex` の行は off。UAC の確認は出ない。GitHub の release の package を入れる。[後述](#codex-cli))
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
@@ -971,7 +972,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `chrome` | `Install-Chrome.ps1`: 入っていなければ入れる (machine スコープの MSI。UAC の確認が 1 回出る)。`chrome.exe` が Program Files か `%LOCALAPPDATA%` にあれば (winget 以外で入れたものも) 何もしない。版は固定しない (Chrome が自分で上げる。[Google Chrome](#google-chrome)) | `windowsChrome` | 有る |
 | 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る |
-| 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (winget の portable を昇格せずに入れる。`codex` と打てる形 (`WinGet\Links` の symlink か、置き場所の `codex.exe` の hardlink) が無い形は入れ直し、hardlink の形では同梱の rg の置き場所をユーザーの PATH に足す。昇格した会話で winget が 1.30 以降か、開発者モードが off で winget が 1.29 以前なら入れずに知らせる。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る |
+| 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (clone の `nix/pkgs/codex/releases.json` を渡し、GitHub の release の package を sha256・署名・package の形・版で確かめて `%LOCALAPPDATA%\Programs\codex` に入れ、その `bin` をユーザーの PATH に足す。前に winget で入れた Codex CLI があれば外す (昇格した会話では外さずに知らせる)。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る |
 | 97 | `discord` | `Install-WingetApp.ps1 -Id Discord.Discord`: Discord が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsDiscord` | 有る |
 | 97 | `everything` | `Install-WingetApp.ps1 -Id voidtools.Everything`: Everything が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsEverything` | 有る |
 | 97 | `firefox` | `Install-WingetApp.ps1 -Id Mozilla.Firefox.ja`: Firefox (日本語版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsFirefox` | 有る |
@@ -985,7 +986,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship)) | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -2482,8 +2483,7 @@ dotfiles apply --steps files --force
 
 dotfiles の Windows の道具は **winget 1.30 以降**を前提にする。1.30 で portable の入れ方が変わり (昇格した会話からの user スコープの portable を
 `0x8A15007D` で断る・symlink を作れないときは置き場所に別名の hardlink を作って PATH に足す)、winget の portable の道具は昇格した会話では入れずに止まる
-([winget の portable の道具](#winget-の-portable-の道具))。`Install-Codex` は hardlink の形にも合わせてある ([Codex CLI](#codex-cli)。1.29 以前で開発者モードが
-off なら入れずに止まる)。新しく入れた Windows の winget は古いことがあり (入れたての Windows 11 で
+([winget の portable の道具](#winget-の-portable-の道具))。新しく入れた Windows の winget は古いことがあり (入れたての Windows 11 で
 v1.11.510 を見た)、Microsoft Store が使えない・止められた PC (会社の PC など) では Store の自動の更新でも上がらない。そこで runner の手順 `winget`
 (order 6。bootstrap の次で、winget を使うほかの手順より先) が、winget 自身を固定した版以上に揃える
 (dotfiles-private の ADR 121 (`docs/adr/121_win_winget_pin_*`))。
@@ -2530,7 +2530,7 @@ Install-WinGet -Force   # 固定した版と同じでも落として入れ直す
 3. 依存の zip の中の形 (`<arch>/<Name>_<Version>_<arch>.appx`) と依存の名前が変わっていないかを、Release の `DesktopAppInstaller_Dependencies.json` で見る
    (変わっていれば `Get-WinGetDependencyEntries` を直す)
 4. 試験 (`Install-WinGet.Tests.ps1`) を流し、Windows で `Install-WinGet -Check` と `Install-WinGet` (古い PC で) を打って確かめる
-5. 前提にする版を上げたなら、この節の頭と、前提を見ている道具 (`Install-Codex` の 1.30 の見分け) も合わせる
+5. 前提にする版を上げたなら、この節の頭と、前提を見ている道具 (winget の portable の道具の共通の枠の 1.30 の見分け) も合わせる
 
 ## winget の portable の道具
 
@@ -2546,7 +2546,6 @@ winget の portable (zip の中の portable か、portable の exe。管理者�
 | starship | `starship/Install-Starship.ps1` | MSI の starship を見る (表の `Msi`) |
 | ntn | `ntn/Install-Ntn.ps1` | (なし) |
 | Claude Code | `claude-code/Install-ClaudeCode.ps1` | 自動更新の変数 (`CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`) を見て ※ で知らせる (`ReadState`・`Notes`) |
-| Codex CLI | `codex/Install-Codex.ps1` | `codex` と打てる形 (symlink・hardlink)・同梱の rg の PATH・化けた `codex-path` の行・1.29 以前の winget (`ReadState`・`Reinstall`・`Holds`・`Drift`・`BeforeWinget`・`AfterWinget`・`RowsBeforePath`・`RowsAfterPath`・`Verdict`) |
 
 winget 自身 (`winget/Install-WinGet.ps1`) は msixbundle で、枠に入れない。
 
@@ -2790,7 +2789,7 @@ Windows 11 (winget v1.30.320) で入れて確かめたこと。決めたこと�
 
 ## winget の pin
 
-winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる 4 つ) は、入れた後に `winget pin add --id <ID> --exact` で pin (種類は Pinning) を足し、`winget upgrade --all` から外す。版を変えるときに
 自分の pin に止められない打ち方は、winget の作り (`microsoft/winget-cli` の `WorkflowBase.cpp`・`PinningData.cpp`) に合わせて決めてある
 ([ADR 063](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/063_win_winget_pin_include_pinned_20261116T132001JST/README.md)):
@@ -2803,7 +2802,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
 - 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale と、bootstrap の `-Upgrade` の Git for Windows・GitHub CLI。
-  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・Codex CLI。
+  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
@@ -2813,7 +2812,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 
 ## winget の新しい版を確かめる
 
-winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・Codex CLI と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出て 7 日たつと runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
@@ -2821,7 +2820,8 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 週 1 回 (月曜の朝) と、固定した版や見送りの一覧を変える PR で確かめ、新しい版が出て 30 日たつと落ちて知らせる
 ([TKT-110](https://app.notion.com/p/Windows-OpenSSH-Win32-OpenSSH-3f179149a66f81eaa691e12ef3e0b86c)、
 [TKT-156](https://app.notion.com/p/herdr-Google-windows-openssh-1-3fa79149a66f81ee8d2bd07a0769cab0))。
-名前ごとに別の job で、落ちた定期実行の通知は `nix.yml` の closure-scan と同じく GitHub から届く。
+名前ごとに別の job で、落ちた定期実行の通知は `nix.yml` の closure-scan と同じく GitHub から届く。Codex CLI は winget でなく GitHub の release から
+入れるので、ここでなく `codex-version` が確かめる ([Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき))。
 
 | 名前 | 固定した版 (`-Version` の既定値) と見送りの一覧 | 出た日 (猶予を数える起点) | 手順 |
 | --- | --- | --- | --- |
@@ -2833,7 +2833,6 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 | `ghq` | `ghq/Install-Ghq.ps1`・`ghq/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release の多くが winget に載らないので比べない) | [ghq・fzf の新しい版が出たとき](#ghqfzf-の新しい版が出たとき) |
 | `fzf` | `fzf/Install-Fzf.ps1`・`fzf/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | 同じ |
 | `starship` | `starship/Install-Starship.ps1`・`starship/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [starship の新しい版が出たとき](#starship-の新しい版が出たとき) |
-| `codex` | `codex/Install-Codex.ps1`・`codex/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき) |
 | `agy` | `agy/Install-Agy.ps1`・`agy/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Antigravity (agy) の新しい版が出たとき](#antigravity-agy-の新しい版が出たとき) |
 | `thorium` | `thorium/Install-Thorium.ps1`・`thorium/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Thorium Reader の新しい版が出たとき](#thorium-reader-の新しい版が出たとき) |
 | `orca` | `orca/Install-Orca.ps1`・`orca/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release はほぼ毎日出て、winget に載らない版・遅れて載る版があるので比べない) | [Orca の新しい版が出たとき](#orca-の新しい版が出たとき) |
@@ -2874,7 +2873,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`codex`・`AntigravityCLI`・`Thorium`・`Orca`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`AntigravityCLI`・`Thorium`・`Orca`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -2896,8 +2895,9 @@ Windows に固定した版で入れているものに新しい版が出て、出
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`codex`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
+| `codex` | `nix/pkgs/codex/releases.json` (Linux と macOS の `nix/pkgs/codex` も読む) | `nix/scripts/check-codex-version.sh --json` (GitHub の release (`openai/codex`) の tag `rust-v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/codex/skipped-versions.txt` (「版 理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
 - 知らせるのは、固定した版より新しく、見送っていない版のうち、出てから 7 日以上たった版 (出た日は上の表。日数は出た時刻からの 24 時間の数で、
@@ -2917,13 +2917,13 @@ Windows に固定した版で入れているものに新しい版が出て、出
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
   JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す。
-  名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`。どちらも GitHub を GraphQL で読む) を並べて起こすので、
+  名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`・`check-codex-version.sh --json`。どれも GitHub を GraphQL で読む) を並べて起こすので、
   全部の名前で数秒で返る (2026-12-12 に Linux で 7 秒ほど)
 - 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
   また知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
-- 週 1 回の CI (`winget-versions`・`herdr-app-installers`) は今までどおり、猶予 (30 日・7 日) がたつと落ちて知らせる
+- 週 1 回の CI (`winget-versions`・`herdr-app-installers`・`codex-version`) は今までどおり、猶予 (30 日・7 日・7 日) がたつと落ちて知らせる
 
 ### runner の pin-updates
 
@@ -2945,7 +2945,8 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 - GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
   winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
   winget-pkgs に載った日で数える名前は、7 日前の winget-pkgs の master の commit の木に版のディレクトリがあれば、載ってから 7 日以上たったとみる。
-  GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件。Claude Code は 100 件) から版に合う release の出た日を引く
+  GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件。Claude Code は 100 件) から版に合う release の出た日を引く。Codex CLI は
+  winget でなく、release の一覧 (新しく作った順に 100 件) の tag `rust-v<X.Y.Z>` を版の一覧にし、`nix/pkgs/codex/releases.json` の固定した版と比べる
 - herdr-app・herdr-core の版ごとの Windows の成果物があるかと出た日 (Last-Modified) は、curl (PATH で最初に見つかるもの。ふつうは System32 の
   `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で見る (runner に HTTP の crate を足さない)。(redirect の先の) 最後の
   応答が 404 の版は、Windows の成果物が無い版として数えない。ほかの状態・つながらない・Last-Modified が無いか読めない・curl が無いときは、出た日を
@@ -3043,7 +3044,7 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `claude-selector` | `agent-selector claude` (`c` と同じ) |
 | `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`) |
 | `agy-selector` | `agent-selector agy` (`a` と同じ) |
-| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
+| `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
 `c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
@@ -6659,17 +6660,18 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/claude-desktop/Install
 
 ## Codex CLI
 
-`codex/Install-Codex.ps1` は、OpenAI の Codex CLI (コーディング エージェントの CLI) を winget の `OpenAI.Codex` (zip の中の portable。管理者無しで
-`%LOCALAPPDATA%\Microsoft\WinGet\Packages` の下に入る) で入れ、版を `-Version` の既定値の 1 か所で固定する (dotfiles-private の ADR 118
-(`docs/adr/118_codex_cli_*`))。Linux の Codex CLI は home-manager が nixpkgs の `codex` を入れる (`dotfiles.codex.enable`。版は nixpkgs の pin に従い、
-Windows の版とは揃えない)。
+`codex/Install-Codex.ps1` は、OpenAI の Codex CLI (コーディング エージェントの CLI) を、GitHub の release (`openai/codex` の tag `rust-v<版>`) の
+package (`codex-package-<target>.tar.gz`) から入れる。版と target ごとの sha256 は `nix/pkgs/codex/releases.json` の 1 か所で固定し、Linux と macOS の
+home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と同じ版にする ([`nix/README.md`「Codex CLI の設定と導入」](../nix/README.md#codex-cli-の設定と導入)。
+設計は dotfiles-private の `docs/superpowers/specs/2026-12-14-codex-github-release-design.md`)。前は winget の `OpenAI.Codex` の portable で入れていた
+(dotfiles-private の ADR 118 (`docs/adr/118_codex_cli_*`))。前の形で入っていれば、`Install-Codex` が外す ([後述](#前に-winget-で入れた-codex-cli))。
 
-| 道具 | winget の ID | 固定した版 (`-Version` の既定値) | 置き場所 (`%LOCALAPPDATA%\Microsoft\WinGet\` の下) |
+| 道具 | 取得元 | 固定した版 (`nix/pkgs/codex/releases.json`) | 置き場所 |
 | --- | --- | --- | --- |
-| Codex CLI | `OpenAI.Codex` | `0.170.0` | 本体は `Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-x86_64-pc-windows-msvc.exe` (arm64 は `codex-aarch64-pc-windows-msvc.exe`。同じ所に helper の `codex-command-runner.exe`・`codex-windows-sandbox-setup.exe` と `codex-resources\`・`codex-path\rg.exe`)。`codex` の名前は `Links\codex.exe` (本体への symlink) か、置き場所の `codex.exe` (本体の hardlink。winget 1.30 から)。どちらも winget が置く ([次の節](#codex-と打てる形-winget-の-symlink-か-hardlink)) |
+| Codex CLI | GitHub の release の `codex-package-x86_64-pc-windows-msvc.tar.gz` (arm64 は `codex-package-aarch64-pc-windows-msvc.tar.gz`) | `0.177.3` | `%LOCALAPPDATA%\Programs\codex` に package の形のまま (`bin\codex.exe` と helper の `codex-code-mode-host.exe`・`codex-exec-server.exe`、同梱の rg の `codex-path\rg.exe`、sandbox の helper などの `codex-resources\`、`codex-package.json`)。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\codex\bin` |
 
-- 入れて揃えるのは Windows の runner の手順 `codex` (order 97)。minimum では既定で入れず、入れるホストは
-  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
+- 入れて揃えるのは Windows の runner の手順 `codex` (order 97。clone の `nix/pkgs/codex/releases.json` を `-ReleasesFile` で渡す)。minimum では既定で
+  入れず、入れるホストは dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
 
   ```toml
   [tools]
@@ -6684,107 +6686,113 @@ Windows の版とは揃えない)。
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = ["enter", "ctrl-enter"]`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送り、herdr-app の上の `codex.exe` には Ctrl+Enter が届かないので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`) は apply で書き換わる
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
-- 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
-- 入れた後は、新しい PowerShell を開くと `codex` と打てる (winget がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の中の端末なら
-  herdr-app を上げ直してから)
-- 消すなら PowerShell で、先にユーザーの環境変数 `Path` から `...\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-path` の行
-  (hardlink の形で `Install-Codex` が足したもの。[次の節](#codex-と打てる形-winget-の-symlink-か-hardlink)) を外し、`winget pin remove --id OpenAI.Codex --exact` の後に
-  `winget uninstall --id OpenAI.Codex --exact` を打つ (昇格は要らない)。`codex-path` の行を残したまま uninstall すると、winget が置き場所の部分だけを
-  抜いて `\codex-path` の行が残る (ドライブの直下を指すので、それも外す)。switch を off にしても runner は消さない
+- 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
+- 入れた後は、新しい PowerShell を開くと `codex` と打てる (`Install-Codex` がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の
+  中の端末なら herdr-app を上げ直してから)
+- 消すなら、codex を終わらせてから `%LOCALAPPDATA%\Programs\codex` を消し、ユーザーの環境変数 `Path` から `%LOCALAPPDATA%\Programs\codex\bin` の行を
+  外す (昇格は要らない)。switch を off にしても runner は消さない
 
 | 打つもの | すること |
 | --- | --- |
-| `Install-Codex -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (winget を打てない会話・入れても `codex` と打てない PC では、入っていなくても 1) |
-| `Install-Codex` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・`codex` と打てる形の無い形を入れ直す・pin を足す・hardlink の形なら同梱の rg の置き場所を PATH に足す) |
-| `dotfiles apply --steps codex` (PowerShell) | runner の手順で揃える (`windowsCodex` が on のホストだけ。入っていなければ入れ、版か pin か `codex` と打てる形か同梱の rg の PATH がずれていれば揃える。PATH のずれは知らせるだけ) |
-| `nix/scripts/check-winget-version.sh codex` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#codex-cli-の新しい版が出たとき)) |
+| `Install-Codex -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (この PC の CPU に合う package が無ければ、入っていなくても 1) |
+| `Install-Codex` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・署名や package の形の合わないものを入れ直す・ユーザーの PATH に `bin` を足す・前に winget で入れたものを外す・前の `Install-Codex` が足した `codex-path` の行を抜く) |
+| `Install-Codex -InstallDir <一時ディレクトリ>` (PowerShell) | 置き場所だけを替えて本番と同じく入れる (試すとき。ユーザーの PATH と前の winget のものには触らない) |
+| `dotfiles apply --steps codex` (PowerShell) | runner の手順で揃える (`windowsCodex` が on のホストだけ。入っていなければ入れ、版・ユーザーの PATH・前の winget のものがずれていれば揃える。PATH で別の codex が先に引かれる・昇格した会話で前の winget のものを外せない・winget の記録の無い残りは知らせるだけ) |
+| `nix/scripts/check-codex-version.sh` (WSL・CI) | 固定した版の release の asset の digest と `codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる。GitHub Actions の `codex-version` が週 1 回流す ([後述](#codex-cli-の新しい版が出たとき)) |
 
-揃えるときにすることは [ghq・fzf](#ghqfzf) と同じ ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。取得を確かめてから外して入れ、
-pin を足し、読み直す。昇格した PowerShell では入れない)。違うのは、`codex` と打てる形と同梱の rg を見ること (次の節)。
+### package の形と置き場所
 
-### codex と打てる形 (winget の symlink か hardlink)
-
-winget の portable は、`codex` という名前 (manifest の `PortableCommandAlias`) を次のどちらかの形で付ける (winget の `PortableFlow.cpp`・
-`PortableInstaller.cpp`)。`Install-Codex` はどちらでも揃ったとみなす (dotfiles-private の ADR 120 (`docs/adr/120_codex_cli_without_uac_*`))。
-
-| 形 | いつ | `codex` と打つと引かれるもの |
-| --- | --- | --- |
-| symlink | winget が symlink を作れるとき (開発者モードが on か、昇格した winget) | `WinGet\Links\codex.exe` (置き場所の本体への symlink) |
-| hardlink | winget 1.30 から、symlink を作れないとき (昇格していない winget で、開発者モードが off)。winget は `Links` の代わりに置き場所をユーザーの PATH に足す | 置き場所の `codex.exe` (本体の hardlink。winget 1.30 は symlink を作れるときも置く) |
-
-- winget は昇格せずに打つ (UAC の確認は出ない)。会社の PC (管理者のアカウント・開発者モードが off) では hardlink の形で入る。新しい PowerShell の
-  `Get-Command codex` の Source は `%LOCALAPPDATA%\Microsoft\WinGet\Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex.exe` になる
-- winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者として実行した端末) から user スコープの portable を入れる・外すのを
-  `0x8A15007D` (「ユーザー スコープ内にインストールされたパッケージの管理者コンテキストからは許可されていません」) で断る。`Install-Codex` は
-  昇格した会話で winget が 1.30 以降なら winget を打たずに止まり、昇格していない PowerShell で打ち直す手を出す (runner は知らせるだけ)
-- winget 1.29 以前は hardlink を作らず、symlink を作れないと置き場所を PATH に足すだけにする (それでも「Command line alias added: codex」と出す)。
-  置き場所の exe の名前は `codex-x86_64-pc-windows-msvc.exe` なので、その形では `codex` と打っても見つからない。昇格していない会話で開発者モードが
-  off で winget が 1.29 以前なら、`Install-Codex` は入れずに止まり、`Install-WinGet` で winget を固定した版 (1.30 以降。[winget](#winget)) に上げるか
-  開発者モードを on にする手を出す (runner は知らせるだけ。runner の `winget` は `codex` より先に流れるので、apply では先に上がる)。winget の版は `winget --version` で見る
-- `codex` と打てる形の無い形で入っていれば (winget 1.29 以前で入れたなど)、`-Check` が「codex と打てない」と出し、`Install-Codex` が同じ版を外してから
-  入れ直す。`WinGet\Links\codex.exe` がほかを指していても入れ直す (winget が消してから作り直す)
-- 同梱の rg: codex は自分の置き場所の判定 (同梱の `codex-path\rg.exe` と `codex-resources` を使うか) を、実体の exe の名前が置き場所の
-  `codex-package.json` の `entrypoint` と同じかで行う (codex の `codex-rs/install-context`)。symlink は実体へたどるので当たるが、hardlink の `codex.exe` は
-  名前が違うので外れ、codex は rg を PATH から探す (`codex doctor` の search provider が bundled でなく system になる)。そこで PATH の `codex` が
-  置き場所の `codex.exe` なら、`Install-Codex` が置き場所の `codex-path` をユーザーの PATH の末尾に足す (`-Check` の「同梱の rg」の行)。codex が
-  子のシェルに渡す PATH にも入るので、codex の中の `rg` もそれを引く。`codex-resources` の中の voice は hardlink の形では使えない見込み
-- `winget uninstall` は置き場所を PATH の文字列から部分一致で抜くので、`codex-path` の行を残したまま外すと、置き場所の部分だけが抜けて
-  `\codex-path` (ドライブの直下。普通のユーザーもフォルダを作れるので、別のユーザーが置いた exe を引きうる) に化けて残る (テスト用の VM で見た)。
-  `Install-Codex` は外す・入れ直す (入れ替え・relink) 前に自分の `codex-path` の行を外し、入れた後に足し直す。化けた行が残っていれば、`-Check` の
-  「化けた PATH の行」が ⚠ になり、`Install-Codex` (runner の手順 `codex`) が取り除く
-- sandbox の helper (`codex-command-runner.exe`・`codex-windows-sandbox-setup.exe`) と `codex-code-mode-host.exe` は、codex が exe の隣で探す。
-  置き場所の直下にあるので、どちらの形でも見つかる
-- 名前を替えた写しや `.cmd` の shim は自分では作らない (`.cmd` の shim は Ctrl+C で「バッチ ジョブを終了しますか」が出て、引数の引用符も崩れる)
-- winget の manifest の依存 (`BurntSushi.ripgrep.MSVC`・`Microsoft.VCRedist.2015+.x64`) は入れない (`--skip-dependencies`)。codex の exe は VC++ の
-  ランタイムを使わず (CRT を静的に持つ)、rg は同梱のもの (`codex-path\rg.exe`) を使う。VCRedist は machine に入るので、入れると開発者モードの PC でも
-  UAC の確認が出る
+- codex は、自分の exe (symlink をたどった先) の親の `bin` の隣に `codex-package.json` があれば package の形と読み、同梱の rg (`codex-path\rg.exe`)・
+  helper (`bin\codex-code-mode-host.exe` など)・resources (sandbox の `codex-resources\codex-command-runner.exe`・`codex-windows-sandbox-setup.exe` など)
+  を使う (codex の `codex-rs/install-context`)。`codex doctor` では、install method が `other (package <置き場所>, …)`、search provider が `bundled`、
+  update action が `manual or unknown` になる。名前を替えた写しや `.cmd` の shim は作らない (`.cmd` の shim は Ctrl+C で「バッチ ジョブを終了しますか」が
+  出て、引数の引用符も崩れる)
+- 置き場所を公式の install.ps1 の形 (`%USERPROFILE%\.codex\packages\standalone\releases\…`) にしないのは、そこに置くと codex が公式の install.ps1 で
+  入れたものと読み、最新の版へ上げる手 (公式の install.ps1 を流し直す) を出すため。`%LOCALAPPDATA%\Programs\codex` の codex は自分では上がらず、版は
+  `releases.json` を上げる PR で上げる
+- 入れるときは、落とした tar.gz の sha256 を `releases.json` の値と照らし (公式の `codex-package_SHA256SUMS` と GitHub の asset の digest と同じ値)、
+  `System32\tar.exe` で隣の `codex.new` に展開してから、`codex-package.json` (layoutVersion 1・版・target・entrypoint が `bin/codex.exe`)・公式の
+  install.ps1 が見るファイル・`bin` と `codex-resources` の exe の Authenticode (Valid で、発行先が `CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC",
+  L=San Francisco, S=California, C=US`、発行元が Microsoft ID Verified CS の CA)・`codex.exe --version` を確かめる。どれかが合わなければ何も変えずに
+  止まる。同梱の rg (`codex-path\rg.exe`) は ripgrep の build で署名が無い (sha256 で確かめる)
+- 前の版は `codex.old` に退けて入れ替え、終わったら消す (入れ替えに失敗したら前の版を戻す)。入れ替えるときに置き場所の exe が動いている (別の端末の
+  会話など) と、置き換えられないので何も変えずに止まり、PID とパスを出す。終わらせてから打ち直す
+- 入っているものは、`-Check` のたびに `bin\codex.exe` の署名・`codex --version`・`codex-package.json` とファイルを見る。署名が合わなければ版を読まずに
+  入れ直す (合わない exe は動かさない)
 - PATH で別の codex (npm の `@openai/codex` の `codex.cmd`・公式の install.ps1 の `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` など) が先に
   引かれると、`-Check` の「PATH の codex」が ⚠ になる。揃える手順では直らないので、※ の行の手順でその置き場所を外す
-- 入れ替えるときに codex が動いている (別の端末の会話など) と、置き換えられないので何も変えずに止まり、PID とコマンドラインを出す。終わらせてから
-  打ち直す
-- fzf の 0.75.0 の release notes によると、`WinGet\Links` の symlink は管理者の SSH の会話からは辿れない (Codex CLI では確かめていない)
+
+### 前に winget で入れた Codex CLI
+
+前の `Install-Codex` が winget で入れた `OpenAI.Codex` の portable (winget の記録 (アプリと機能の行) と
+`%LOCALAPPDATA%\Microsoft\WinGet\Packages\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe`・`WinGet\Links\codex.exe`) があれば、`Install-Codex` は
+新しい置き場所に入れた後に外す (`-Check` の「winget の codex」の行)。
+
+1. 前の `Install-Codex` がユーザーの PATH に足した `…\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\codex-path` の行を抜く (`winget uninstall` は
+   置き場所を PATH の文字列から部分一致で抜くので、残したまま外すと `\codex-path` (ドライブの直下。普通のユーザーもフォルダを作れる) に化けて残る)
+2. `winget pin remove --id OpenAI.Codex --exact` で pin を外し、`winget uninstall --id OpenAI.Codex --exact --source winget --silent` で外す
+3. 化けた `\codex-path` の行が残っていれば抜く
+
+- winget は昇格せずに打つ (UAC の確認は出ない)。winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者として実行した端末) から user
+  スコープの portable を外すのを `0x8A15007D` で断るので、昇格した会話では外さずに ※ で知らせる (昇格していない PowerShell で打ち直す)
+- 前の codex が動いていると外せないので、終わらせてから打ち直す。winget が無ければ外せないと知らせる
+- winget の記録が無いのに置き場所か `WinGet\Links\codex.exe` が残っていれば (手で消しかけたなど)、`Install-Codex` は消さずに ※ で知らせる。中身を
+  見て、要らなければ消す
 
 ### Codex CLI の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の Codex CLI` の job が落ちて知らせる。出た日は
-winget-pkgs に載った日 (GitHub の release には winget に載らない版 (0.35.0・0.43.0 など) があるので、GitHub とは比べない)。固定した版より新しい版の
-知らせ (runner の `pin-updates`) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
-猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が出て 7 日たつと、GitHub Actions の `codex-version` が落ちて知らせる (`nix/scripts/check-codex-version.sh`。出た日は GitHub の
+release が出た日で、tag が `rust-v<X.Y.Z>` (alpha などの後ろの付かない形) の release だけを数える)。固定した版より新しい版の知らせ (runner の
+`pin-updates`) と、依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh`) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
+同じ job は、固定した版の release の asset の digest と `codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかも毎回確かめる (公開の後で
+asset が差し替えられると落ちる)。
 
 上げるとき:
 
-1. release notes で、Windows に触る変更 (sandbox・helper・置き場所の形) が無いかを見る。winget-pkgs の manifest
-   (`manifests/o/OpenAI/Codex/<版>/OpenAI.Codex.installer.yaml`) の x64 の `NestedInstallerFiles` に、`codex-x86_64-pc-windows-msvc.exe` の
-   `PortableCommandAlias: codex` と helper の 2 つが残っているかも見る
-2. `codex/Install-Codex.ps1` の `-Version` の既定値と、上の道具の表の版を新しい版 (公開から 7 日たったもの) にし、`Install-Codex.Tests.ps1` を流して PR を
-   出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
-3. merge したら、Windows で `dotfiles --self-update apply --steps codex` (clone を進めてから流す) を流す。外してから入れ直す (UAC の確認は出ない。
-   昇格していない PowerShell で流す)。codex が動いていて止まったら、終わらせてから `Install-Codex`
-4. `-Check` が「揃っている」になり、新しい PowerShell で `codex --version` が新しい版を出し、`codex doctor` の search provider が bundled のままかを確かめる
-5. 新しい版の `codex debug models` で使えるモデル (visibility が `list` のもの) と effort の値を確かめ、agent-selector の選択肢・既定と違えば直す
-   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい。
-   Linux の codex は nixpkgs の版のままなので、既定にするモデルは両方の版の一覧にあるかを見る)
+1. release notes で、package の形 (`codex-package.json`・`bin`・`codex-path`・`codex-resources`)・sandbox・helper に触る変更が無いかを見る
+2. `nix/pkgs/codex/releases.json` の `version` と 5 つの target の `sha256` を新しい版 (公開から 7 日たったもの) にする。sha256 は、その release の
+   `codex-package_SHA256SUMS` の `codex-package-<target>.tar.gz` の行の値 (`codex-version` の job も、知らせる版の値を出す)。Linux の package は
+   cosign の署名 (`.sigstore`) でも確かめられる:
 
-見送るとき: `codex/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、runner が下げる。
+   ```sh
+   cosign verify-blob \
+     --bundle codex-package-x86_64-unknown-linux-musl.tar.gz.sigstore \
+     --certificate-identity 'https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v<版>' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     codex-package-x86_64-unknown-linux-musl.tar.gz
+   ```
+
+   Windows の package の exe の署名 (Authenticode) は `Install-Codex` が入れる前に確かめる (試すなら `Install-Codex -InstallDir <一時ディレクトリ>`)
+3. 上の道具の表の版を直し、`codex/Install-Codex.Tests.ps1` を流して PR を出す (`codex-version` が書いた sha256 を確かめ、nix の CI が Linux と macOS の
+   package を作って `codex --version` と package の形を照らす)
+4. merge したら、Windows で `dotfiles --self-update apply --steps codex` (clone を進めてから流す) を流す (UAC の確認は出ない。昇格していない PowerShell
+   で流す)。codex が動いていて止まったら、終わらせてから `Install-Codex`。Linux と macOS は `~/dotfiles/setup --update`
+5. `Install-Codex -Check` が「揃っている」になり、新しい PowerShell で `codex --version` が新しい版を出し、`codex doctor` の install method が
+   `other (package …)`・search provider が `bundled` のままかを確かめる
+6. 新しい版の `codex debug models` で使えるモデル (visibility が `list` のもの) と effort の値を確かめ、agent-selector の選択肢・既定と違えば直す
+   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい。
+   Windows と Linux・macOS の codex は同じ版 (`nix/pkgs/codex/releases.json`) なので、一覧はその版の 1 つで見る)
+
+見送るとき: `nix/pkgs/codex/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `releases.json` を前の版と sha256 にすれば、
+runner が下げる (Linux も次の switch で戻る)。
 
 ### Install-Codex.ps1 を書くときの注意
 
-- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
-- 入口は道具の表 (`Get-CodexTool`。置き場所の exe は CPU の名前で並べる) と、custom の関数 (`codex` と打てる形・同梱の rg・化けた `codex-path` の行・
-  1.29 以前の winget の見張り・winget の前後で `codex-path` の行を外す・足す) を持ち、流れは共通の枠
-  ([WingetPortable.ps1 を書くときの注意](#wingetportableps1-を書くときの注意))
-- 表の値・custom の関数 (symlink と hardlink の見分け・入れ直すかの決め方・古い winget の見張り・同梱の rg の PATH・化けた行・表と締めの行に足す行) と、
-  winget・PATH・プロセスを偽物に差し替えた流れは `codex/Install-Codex.Tests.ps1` で確かめる。昇格して winget を打つ道を足さない (試験が `RunAs` の
-  無いことを確かめる)。Linux の pwsh で流す:
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する。Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする
+- 副作用の無い関数 (固定した版のファイル・package の形・署名・することの決め方・PATH の比べ方と足し方と抜き方・PATH で引かれる codex の種類・前の
+  winget のものの見分け・直すことと終了コード・状態の表と締めの行) と、落とす・入れる・PATH・前の winget のものを外す口を偽物に差し替えた流れと、
+  展開した package の確かめは `codex/Install-Codex.Tests.ps1` で確かめる。昇格する道と遠くの script を流す道を足さない (試験が `RunAs`・`irm`・`iex`
+  の無いことを確かめる)。Linux の pwsh で流す:
 
   ```sh
   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/codex/Install-Codex.Tests.ps1
   ```
 
-- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Codex CLI (winget の OpenAI.Codex`) と、締めの行の文言
-  (`→ Install-Codex で入れる`・`→ Install-Codex で揃える`・`→ ※ の手順で直す`) と印 (`昇格した PowerShell では winget が Codex CLI を入れない`・`winget が古く、codex と打てる形を作れない`) で分かれる。変えるときは
-  向こうも直す (runner の試験が、入口と共通の枠の字を突き合わせる)
-- winget・token (昇格の見分け)・PATH・プロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Codex CLI (GitHub の release の package、`) と、締めの行の文言
+  (`→ Install-Codex で入れる`・`→ Install-Codex で揃える`・`→ ※ の手順で直す`) と印 (`昇格した PowerShell では winget が前の Codex CLI (OpenAI.Codex) を外せない`・
+  `前に winget で入れた Codex CLI の残りがある`) で分かれる。変えるときは向こうも直す (runner の試験が ps1 の字を突き合わせる)
+- 落とす・展開する・署名・PATH・レジストリ・プロセス・winget に触る本物の部分は、実機で `-Check` と、置き場所を一時ディレクトリに向けた本番
+  (`-InstallDir`) を打って確かめる
 
 ## sshd
 

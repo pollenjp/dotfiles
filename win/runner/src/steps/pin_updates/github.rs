@@ -1,5 +1,6 @@
 //! GitHub の GraphQL (`gh api graphql`) で、pin-updates が読むものを 1 回の問い合わせにまとめて引く: winget-pkgs の manifest のディレクトリの
-//! 今の版の一覧と、猶予の境目 (今から `GRACE_DAYS` 日前) の commit の版の一覧・GitHub の release の一覧 (出た日)・herdr-app と herdr-core の tag。
+//! 今の版の一覧と、猶予の境目 (今から `GRACE_DAYS` 日前) の commit の版の一覧・GitHub の release の一覧 (winget の名前の出た日と、codex の版と
+//! 出た日)・herdr-app と herdr-core の tag。
 //!
 //! - 名前ごとに別名 (今の版は `w_<名前>`・境目の版は `o_<名前>`・release は `r_<名前>`・tag は `t_<名前>`。名前の `-` は `_`) を付けて並べる。
 //!   gh は、一部の別名が落ちると終了コード 1 で、stdout に落ちた別名を null にした data と、path の頭が別名の errors を出す。落ちた別名の

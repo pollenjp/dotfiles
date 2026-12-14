@@ -19,7 +19,7 @@
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
 //! Windows にしか無い手順 (winget・ask-reason・t3-code・claude-desktop・ghq・fzf・starship・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
-//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・codex) の ps1 は、
+//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
 //! winget を打たずに止まり、入っていなくても 1 を返す (締めの行は「→ ※ の手順で直す」だけ)。その印 ([`elevated_fix!`]) で直し方を出す
@@ -98,8 +98,9 @@ pub struct Ps1Spec {
     pub manual_fix: &'static [&'static str],
     /// 揃えられなかったときの直し方 (Sync・IfMissing)
     pub sync_fix: &'static [&'static str],
-    /// `-ReleasesFile` に clone の nix/pkgs/herdr-core/releases.json を渡す (herdr-app。配った写しは隣の herdr-releases.json を読む)
-    pub releases_file: bool,
+    /// `-ReleasesFile` に渡す、固定した版と sha256 のファイル (repo からのパス。`/` 区切り)。runner は clone のものを渡す (人が打つ ps1 は、
+    /// manifest が隣に配った写しを読む)。None なら渡さない
+    pub releases_file: Option<&'static str>,
     /// `-SshRelay` に、ホストの値の SSH の中継 (道具の switch opReasonSshRelay と `[opReason] sshRelayMode`) のモードを渡す。off なら
     /// `off` (残った task を止めて消す)。-Check にも揃える流れにも渡す (op-reason。WSL の script は渡さない)
     pub ssh_relay: bool,
@@ -228,7 +229,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-WinGet を打つか、dotfiles apply --steps winget を流し直す (github.com に出られるかを確かめる。動いている winget は終わる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -269,7 +270,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-GoogleJapaneseInput を打つか、dotfiles apply --steps google-ime-install を流し直す (Windows に UAC の確認が出る)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -322,7 +323,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "[段 1: コマンド] 入れ直すには PowerShell で Install-OpenSSH -IfMissing を打つ (Windows に UAC が 1 回出る)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: true,
@@ -364,7 +365,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-Sshd を打つ (Windows に UAC の確認が 1 回出る。入れかけで止まったときも、これで続きを揃える)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: true,
         one_password: false,
@@ -431,7 +432,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-Tailscale を打つか、dotfiles apply --steps tailscale を流し直す (Windows に UAC の確認が出る)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -477,7 +478,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-ClaudeCode を打つか、dotfiles apply --steps claude-code を流し直す (入れ替えるときは、Windows で開いている Claude Code の会話を先に閉じる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -513,7 +514,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-HerdrApp を打つか、dotfiles apply --steps herdr-app を流し直す (固定より新しい版が入っているときは下げない。上の出力を見る)",
         ],
-        releases_file: true,
+        releases_file: Some("nix/pkgs/herdr-core/releases.json"),
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -549,7 +550,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-Ntn を打つか、dotfiles apply --steps ntn を流し直す (入れ替えるときは、動いている ntn を先に終わらせる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -594,7 +595,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-OpReason を打つか、dotfiles apply --steps op-reason を流し直す (op-reason.exe が動いているときは、op の呼び出しが終わってから)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: true,
         sshd_keys: false,
         one_password: false,
@@ -641,7 +642,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks を流し直す (入れ替えた後に、hook を登録してよいかも確かめ直す。PowerShell で Install-AskReason を打ったときも、続けて hook の手順を流す。ask-reason.exe が動いているときは、窓を閉じるか、そのコマンドが終わってから)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -681,7 +682,7 @@ pub const SPECS: &[Ps1Spec] = &[
             "揃えるには PowerShell で Install-TypeClipboard を打つ (入れ替えるときは、先に type-clipboard の窓を閉じる。動いていると止まる)",
         ],
         sync_fix: &["入れ直すには PowerShell で Install-TypeClipboard -IfMissing を打つ"],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -722,7 +723,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-T3Code を打つか、dotfiles apply --steps t3-code を流し直す",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -776,7 +777,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "[段 1: コマンド] 入れるには PowerShell で Install-ClaudeDesktop を打つか、dotfiles apply --steps claude-desktop を流し直す (Windows のデスクトップに UAC の確認が出る。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -880,7 +881,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-Ghq を打つか、dotfiles apply --steps ghq を流し直す (入れ替えるときは、動いている ghq を先に終わらせる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -918,7 +919,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-Fzf を打つか、dotfiles apply --steps fzf を流し直す (入れ替えるときは、動いている fzf を先に終わらせる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -966,7 +967,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "揃えるには PowerShell で Install-Starship を打つか、dotfiles apply --steps starship を流し直す (入れ替えるときは、動いている starship を先に終わらせる)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -986,51 +987,52 @@ pub const SPECS: &[Ps1Spec] = &[
         alerts: &[],
     },
     // Codex CLI (OpenAI のコーディング エージェントの CLI。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsCodex で on/off
-    // (minimum では off)。winget の portable を固定した版で入れ、版のずれも揃える (Policy::Sync)。ps1 は winget を昇格せずに打つ (UAC を出さない)。
-    // codex と打てる形は、winget が WinGet\Links に置く symlink か、開発者モードが off のときに winget 1.30 が置き場所に置く codex.exe の hardlink の
-    // どちらでもよく、どちらも無い形は入れ直す。hardlink の形では、同梱の rg の置き場所 (codex-path) をユーザーの PATH に足す。昇格した会話で
-    // winget が 1.30 以降 (user スコープの portable を断る) か、開発者モードが off で winget が 1.29 以前 (codex と打てる形を作れない) なら、ps1 は
-    // 入れずに 1 を返し、締めの行は「→ ※ の手順で直す」だけになる。その行の印で直し方を出す (dotfiles-private の docs/adr/118_codex_cli_*・
-    // 120_codex_cli_without_uac_*)
+    // (minimum では off)。GitHub の release (openai/codex) の package を、Linux と共通の固定した版 (clone の nix/pkgs/codex/releases.json を
+    // -ReleasesFile で渡す) で %LOCALAPPDATA%\Programs\codex に入れ、版のずれも揃える (Policy::Sync)。ps1 はユーザーの PATH に bin を足し、前に
+    // winget で入れた Codex CLI (OpenAI.Codex の portable) があれば外す。UAC は出さない。昇格した会話では winget が前の Codex CLI を外さないので、
+    // ps1 は外さずに 1 を返し、締めの行は「→ ※ の手順で直す」になる (winget の記録の無い残りも)。その行の印で直し方を出す
     Ps1Spec {
         id: "codex",
         order: 97,
-        title: "Codex CLI を固定した版 (portable) に揃え、codex と打てる形 (winget の symlink か hardlink) を置く",
+        title: "Codex CLI を固定した版 (GitHub の release の package) に揃え、ユーザーの PATH に置く",
         gate: Gate::Tool("windowsCodex"),
         script: "win/codex/Install-Codex.ps1",
         command: "Install-Codex",
         subject: "Windows の Codex CLI",
-        package: "Codex CLI (winget の OpenAI.Codex)",
-        header: Header::Contains("Codex CLI (winget の OpenAI.Codex"),
+        package: "Codex CLI (GitHub の release の package)",
+        header: Header::Contains("Codex CLI (GitHub の release の package、"),
         check_secs: 120,
-        // zip は約 200 MB (展開して約 600 MB)
+        // package は約 200 MB (展開して約 600 MB)。前に winget で入れたものを外すときは winget も打つ
         install_secs: 1800,
         policy: Policy::Sync,
-        // winget は昇格せずに打つ (winget 1.30 は、昇格した会話からの user スコープの portable を断る)
+        // 置き場所は %LOCALAPPDATA% の下で、前の winget のもの (user スコープの portable) は昇格せずに外す
         uac: false,
         ok_text: "Windows の Codex CLI は、dotfiles で固定した版に揃っています。",
         installed: &[
-            "Windows に Codex CLI を入れました (固定した版と pin と、codex と打てる形 (WinGet\\Links の symlink か、置き場所の codex.exe の hardlink) が揃っています)。新しい PowerShell から codex と打てます (herdr-app の中の端末なら herdr-app を上げ直してから)。ログインは codex を起こして手でする。",
+            "Windows に Codex CLI を入れました (固定した版を %LOCALAPPDATA%\\Programs\\codex に置き、その bin をユーザーの PATH に足しました)。新しい PowerShell から codex と打てます (herdr-app の中の端末なら herdr-app を上げ直してから)。ログインは codex を起こして手でする。",
         ],
         synced: &[
-            "Windows の Codex CLI を揃えました (固定した版と pin と、codex と打てる形 (WinGet\\Links の symlink か、置き場所の codex.exe の hardlink) が揃っています)。",
+            "Windows の Codex CLI を揃えました (固定した版と、ユーザーの PATH の bin が揃っています。前に winget で入れた Codex CLI があれば外しました)。",
         ],
         manual_fix: &[
-            "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Codex CLI」)",
+            "PATH のずれと、前に winget で入れたものの残りは、揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Codex CLI」)",
         ],
         sync_fix: &[
             "揃えるには、昇格していない PowerShell で Install-Codex を打つか、dotfiles apply --steps codex を流し直す (入れ替えるときは、動いている codex を先に終わらせる)",
         ],
-        releases_file: false,
+        releases_file: Some("nix/pkgs/codex/releases.json"),
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
         missing_blocked: None,
         output_fixes: &[
-            elevated_fix!("Codex CLI", "codex"),
             (
-                "winget が古く、codex と打てる形を作れない",
-                "winget が 1.29 以前で開発者モードも off なので、入れても codex と打てない (winget は symlink を作れず、1.30 からの codex.exe の hardlink も作らない)。dotfiles apply --steps winget,codex を流して winget を固定した版 (1.30 以降) に上げるか、開発者モードを on にして (設定 > システム > 開発者向け。管理者が要る)、dotfiles apply --steps codex を流し直す (win/README.md の「winget」「Codex CLI」)",
+                "昇格した PowerShell では winget が前の Codex CLI (OpenAI.Codex) を外せない",
+                "winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者として実行した端末) から user スコープの portable を外すのを断る。昇格していない PowerShell (デスクトップの普通の端末) で dotfiles apply --steps codex を流し直す (win/README.md の「Codex CLI」)",
+            ),
+            (
+                "前に winget で入れた Codex CLI の残りがある",
+                "winget の記録の無い残り (WinGet\\Packages の OpenAI.Codex の置き場所か WinGet\\Links\\codex.exe) なので、Install-Codex は消さない。中身を見て、要らなければ消す (win/README.md の「Codex CLI」)",
             ),
         ],
         install_notice: None,
@@ -1067,7 +1069,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには、昇格していない PowerShell で Install-Agy を打つか、dotfiles apply --steps agy を流し直す",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -1116,7 +1118,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-Thorium を打つか、dotfiles apply --steps thorium を流し直す",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -1164,7 +1166,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-Orca を打つか、dotfiles apply --steps orca を流し直す",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -1213,7 +1215,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-Chrome を打つか、dotfiles apply --steps chrome を流し直す (Windows のデスクトップに UAC の確認が出る。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -1257,7 +1259,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sync_fix: &[
             "入れるには PowerShell で Install-1Password を打つか、dotfiles apply --steps 1password を流し直す",
         ],
-        releases_file: false,
+        releases_file: None,
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
@@ -1547,8 +1549,8 @@ impl Ps1Step {
 
     fn args(&self, ctx: &Ctx, base: &str) -> String {
         let mut a = base.to_string();
-        if self.0.releases_file {
-            let rel = ctx.repo_path("nix/pkgs/herdr-core/releases.json");
+        if let Some(file) = self.0.releases_file {
+            let rel = ctx.repo_path(file);
             a.push_str(&format!(
                 " -ReleasesFile '{}'",
                 ps_quote(&rel.to_string_lossy())
@@ -2050,9 +2052,10 @@ mod tests {
     //!   1Password の行を出さず、手で打つ直し方のコマンドにも -NoOnePassword を添える。on のホストは渡さず、入れた後に 1Password の行を出す
     //! - ghq・fzf・starship は Windows にしか無い手順で、いつも on。ntn と同じく 3 は -IfMissing で入れ、「→ … で揃える」なら引数なしで揃え、
     //!   PATH のずれだけなら知らせる。fzf・starship は MSI の締めの行 (「→ ※ の手順で直す」だけ) なら打たずに知らせ、MSI の外し方を出す
-    //! - codex は Windows にしか無い手順で、道具の switch (windowsCodex) で on/off。fzf と同じく入れる・揃える (codex と打てる形が無い形・
-    //!   同梱の rg の置き場所が PATH に無い形も「→ Install-Codex で揃える」で揃える)。UAC は出さない。winget を打てない締めの行 (昇格した会話・
-    //!   古い winget。「→ ※ の手順で直す」だけ) なら打たずに知らせ、その印ごとの直し方を出す
+    //! - codex は Windows にしか無い手順で、道具の switch (windowsCodex) で on/off。-Check にも入れる・揃える流れにも clone の
+    //!   nix/pkgs/codex/releases.json を -ReleasesFile で渡す。fzf と同じく 3 は -IfMissing で入れ、「→ Install-Codex で揃える」(版のずれ・
+    //!   ユーザーの PATH・前に winget で入れたもの) なら引数なしで揃える。UAC は出さない。「→ ※ の手順で直す」だけ (PATH のずれ・昇格した会話で
+    //!   前の winget のものを外せない・winget の記録の無い残り) なら打たずに知らせ、その印ごとの直し方を出す
     //! - chrome・1password は Windows にしか無い手順で、道具の switch (windowsChrome・windowsOnePassword) で on/off。版は固定しない。0 は
     //!   -Check だけ、3 は -IfMissing で入れ (chrome は UAC を先に知らせる)、入れる前の行は「そのときの最新版を入れます」。2 は確かめられなかった
     //! - claude-desktop は Windows にしか無い手順で、道具の switch (windowsClaudeDesktop) で on/off。3 は UAC を先に知らせて -IfMissing で
@@ -2066,7 +2069,7 @@ mod tests {
     //!   出力の印 (output_fixes・missing_blocked・leftover・notices・alerts) を持つ (WSL の wrapper との突き合わせの代わり)
     //! - 入れた後が 1 でも、ntn は PATH のずれだけなら知らせる
     //! - 見出しが無い・時間切れ・PowerShell が無い・ps1 が無いのは確かめられなかった
-    //! - PowerShell のコマンドの組み立て (UTF-8・$LASTEXITCODE = 2・' の重ね・herdr-app の -ReleasesFile・pwsh が無ければ powershell)
+    //! - PowerShell のコマンドの組み立て (UTF-8・$LASTEXITCODE = 2・' の重ね・herdr-app と codex の -ReleasesFile・pwsh が無ければ powershell)
     //! - -EncodedCommand の本文 (UTF-16LE の base64。PowerShell の [Convert]::ToBase64String と同じ字。本物の PowerShell が " と改行を含む本文を
     //!   そのまま流す (Windows))
     //! - 段の印: openssh・claude-desktop の ※ の行 (manual_fix・sync_fix・出力の印ごとの直し方・旧来の exe・知らせるだけの行・人が切り替える
@@ -2476,7 +2479,6 @@ mod tests {
             ("ghq", "ghq", "Install-Ghq"),
             ("fzf", "fzf", "Install-Fzf"),
             ("starship", "starship", "Install-Starship"),
-            ("codex", "Codex CLI", "Install-Codex"),
         ] {
             let s = spec(id);
             let elevated = (
@@ -2519,17 +2521,18 @@ mod tests {
         }
     }
 
-    /// codex: 道具の switch (windowsCodex) で on/off の Windows にしか無い手順。fzf と同じく 3 は -IfMissing で入れ、「→ Install-Codex で揃える」
-    /// (版・pin のずれと、codex と打てる形が無い形・同梱の rg の置き場所が PATH に無い形) なら引数なしで揃え、PATH のずれだけなら知らせる。
-    /// ps1 は winget を昇格せずに打つので、UAC は知らせない。winget を打てない (昇格した会話で winget が 1.30 以降・開発者モードが off で winget が
-    /// 1.29 以前) なら、ps1 は入れずに 1 を返し、締めの行は「→ ※ の手順で直す」だけになる。runner は打たずに知らせ、印ごとの直し方を出す
+    /// codex: 道具の switch (windowsCodex) で on/off の Windows にしか無い手順。-Check にも入れる・揃える流れにも clone の
+    /// nix/pkgs/codex/releases.json を -ReleasesFile で渡す。fzf と同じく 3 は -IfMissing で入れ、「→ Install-Codex で揃える」(版のずれ・ユーザーの
+    /// PATH・前に winget で入れたもの) なら引数なしで揃える。UAC は知らせない。「→ ※ の手順で直す」だけ (PATH のずれ・昇格した会話で前の winget
+    /// のものを外せない・winget の記録の無い残り) なら打たずに知らせ、印ごとの直し方を出す
     #[test]
-    fn codex_syncs_without_uac_and_reports_when_winget_cannot_make_the_alias() {
+    fn codex_installs_the_release_package_and_reports_what_it_cannot_fix() {
         let s = spec("codex");
         assert_eq!(s.gate, Gate::Tool("windowsCodex"));
         assert_eq!(s.order, 97);
         assert_eq!(s.policy, Policy::Sync);
         assert!(!s.uac);
+        assert_eq!(s.releases_file, Some("nix/pkgs/codex/releases.json"));
         // minimum のホストでは off (使うホストが [tools] windowsCodex = true を書く)
         let minimum = crate::host::parse(
             "group = \"minimum\"\n",
@@ -2541,6 +2544,12 @@ mod tests {
             s.gate.off_reason(&minimum).unwrap(),
             "このホストでは off (windowsCodex = false。グループ minimum の既定)"
         );
+        // -ReleasesFile に clone の nix/pkgs/codex/releases.json を渡す
+        let releases_of = |c: &str| {
+            c.split_once(" -ReleasesFile '")
+                .map(|(_, rest)| rest.split('\'').next().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
         // 3: -IfMissing で入れ (UAC は知らせない)、新しい PowerShell から codex と打てると添える
         let sys1 = sys(
             (
@@ -2554,9 +2563,21 @@ mod tests {
         );
         let (o, out, calls) = run("codex", &sys1, APPLY);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
-        assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].contains("' -Check -ReleasesFile '"), "{calls:?}");
         assert!(
-            out.contains("Windows に Codex CLI (winget の OpenAI.Codex) が入っていないので、固定した版を入れます (Install-Codex.ps1 -IfMissing。1800 秒まで待ちます)。"),
+            calls[1].contains("' -IfMissing -ReleasesFile '"),
+            "{calls:?}"
+        );
+        for c in &calls {
+            let file = releases_of(c);
+            assert!(
+                file.ends_with("releases.json") && file.contains("codex") && file.contains("pkgs"),
+                "{c}"
+            );
+        }
+        assert!(
+            out.contains("Windows に Codex CLI (GitHub の release の package) が入っていないので、固定した版を入れます (Install-Codex.ps1 -IfMissing。1800 秒まで待ちます)。"),
             "{out}"
         );
         assert!(!out.contains("UAC"), "{out}");
@@ -2564,30 +2585,29 @@ mod tests {
             out.contains("新しい PowerShell から codex と打てます"),
             "{out}"
         );
-        // 1 (codex と打てる形が無い形・同梱の rg の置き場所が PATH に無い形): 引数なしで揃える (ps1 が入れ直す・PATH に足す)
-        for line in [
-            "⚠️ codex と打てない (WinGet\\Links の symlink も、置き場所の codex.exe の hardlink も無い・違う) → Install-Codex で揃える ⚠️",
-            "⚠️ codex が同梱の rg を引けない (置き場所の codex-path が PATH に無い) → Install-Codex で揃える ⚠️",
-        ] {
-            let sys2 = sys((1, vec![header_line(s), line.into()]), (0, vec![]));
-            let (o, out, calls) = run("codex", &sys2, APPLY);
-            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
-            assert_eq!(ends(&calls), vec!["-Check", ""]);
-            assert!(out.contains("Windows の Codex CLI を揃えました"), "{out}");
-            assert!(!out.contains("UAC"), "{out}");
-            // check と dry-run は -Check だけを打つ
-            let sys2_check = sys((1, vec![header_line(s), line.into()]), (0, vec![]));
-            let (o, _, calls) = run("codex", &sys2_check, Mode::Check);
-            assert_eq!(o[0].kind, Kind::Fix);
-            assert_eq!(ends(&calls), vec!["-Check"]);
-        }
+        // 1 (版のずれ・ユーザーの PATH・前に winget で入れたもの): 引数なしで揃える (ps1 が入れ替える・PATH に足す・前のものを外す)
+        let sync_line =
+            "⚠️ Codex CLI が固定した版・置き場所と揃っていない → Install-Codex で揃える ⚠️";
+        let sys2 = sys((1, vec![header_line(s), sync_line.into()]), (0, vec![]));
+        let (o, out, calls) = run("codex", &sys2, APPLY);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains(".ps1' -ReleasesFile '"), "{calls:?}");
+        assert!(out.contains("Windows の Codex CLI を揃えました"), "{out}");
+        assert!(!out.contains("UAC"), "{out}");
+        // check と dry-run は -Check だけを打つ
+        let sys2_check = sys((1, vec![header_line(s), sync_line.into()]), (0, vec![]));
+        let (o, _, calls) = run("codex", &sys2_check, Mode::Check);
+        assert_eq!(o[0].kind, Kind::Fix);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("' -Check -ReleasesFile '"), "{calls:?}");
         // 1 (PATH のずれだけ): 知らせるだけ
         let sys3 = sys(
             (
                 1,
                 vec![
                     header_line(s),
-                    "⚠️ PATH の codex が winget のものではない → ※ の手順で直す ⚠️".into(),
+                    "⚠️ PATH で dotfiles の codex より先に別の codex が引かれる → ※ の手順で直す ⚠️".into(),
                 ],
             ),
             (0, vec![]),
@@ -2595,50 +2615,37 @@ mod tests {
         let (o, _, calls) = run("codex", &sys3, APPLY);
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].kind, Kind::Manual);
-        assert_eq!(ends(&calls), vec!["-Check"]);
+        assert_eq!(calls.len(), 1);
         assert_eq!(
             o[0].notes,
-            vec![
-                "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Codex CLI」)"
-                    .to_string()
-            ]
+            s.manual_fix
+                .iter()
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
         );
-        // winget を打てない (昇格した会話・古い winget): 打たずに知らせ、印ごとの直し方を出す (check も apply も)
+        // 前に winget で入れたものを外せない (昇格した会話・winget の記録の無い残り): 打たずに知らせ、印ごとの直し方を出す (check も apply も)
         let cases = [
             (
-                vec![
-                    header_line(s),
-                    "⚠ 昇格した PowerShell では winget が Codex CLI を入れない (winget 1.30.310 は、昇格した会話から user スコープの portable を入れる・外すのを断る)。Install-Codex は winget を打たない".into(),
-                    "⚠️ 昇格した PowerShell では winget が Codex CLI を入れない (winget 1.30 から) → ※ の手順で直す ⚠️".into(),
-                ],
-                "昇格した PowerShell では winget が Codex CLI を入れない (Install-Codex -Check の ※ の行。runner は直さない)",
-                "昇格していない PowerShell",
+                "⚠️ 昇格した PowerShell では winget が前の Codex CLI (OpenAI.Codex) を外せない → ※ の手順で直す ⚠️",
+                "昇格した PowerShell では winget が前の Codex CLI (OpenAI.Codex) を外せない (Install-Codex -Check の ※ の行。runner は直さない)",
+                "昇格していない PowerShell (デスクトップの普通の端末) で dotfiles apply --steps codex を流し直す",
             ),
             (
-                vec![
-                    header_line(s),
-                    "⚠ winget が古く、codex と打てる形を作れない (winget 1.29.380 は symlink を作れないときに codex.exe の hardlink を作らず、開発者モードも off)。入れても codex と打てないので、Install-Codex は入れない".into(),
-                    "⚠️ winget が古く、codex と打てる形を作れない (winget 1.29 以前で、開発者モードも off) → ※ の手順で直す ⚠️".into(),
-                ],
-                "winget が古く、codex と打てる形を作れない (Install-Codex -Check の ※ の行。runner は直さない)",
-                "dotfiles apply --steps winget,codex",
+                "⚠️ 前に winget で入れた Codex CLI の残りがある → ※ の手順で直す ⚠️",
+                "前に winget で入れた Codex CLI の残りがある (Install-Codex -Check の ※ の行。runner は直さない)",
+                "Install-Codex は消さない",
             ),
         ];
-        for (lines, text, fix) in cases {
+        for (line, text, fix) in cases {
             for mode in [Mode::Check, APPLY] {
-                let sys4 = sys((1, lines.clone()), (0, vec![]));
+                let sys4 = sys((1, vec![header_line(s), line.into()]), (0, vec![]));
                 let (o, _, calls) = run("codex", &sys4, mode);
                 assert_eq!(o.len(), 1);
                 assert_eq!(o[0].kind, Kind::Manual);
                 assert_eq!(o[0].text, text);
-                assert_eq!(ends(&calls), vec!["-Check"]);
+                assert_eq!(calls.len(), 1);
                 assert_eq!(o[0].notes.len(), 1);
                 assert!(o[0].notes[0].contains(fix), "{:?}", o[0].notes);
-                assert!(
-                    o[0].notes[0].contains("dotfiles apply --steps codex"),
-                    "{:?}",
-                    o[0].notes
-                );
             }
         }
     }
@@ -2788,10 +2795,7 @@ mod tests {
             .filter(|s| script_text(&repo, s.script).1)
             .map(|s| s.id)
             .collect();
-        assert_eq!(
-            framed,
-            vec!["claude-code", "ntn", "ghq", "fzf", "starship", "codex"]
-        );
+        assert_eq!(framed, vec!["claude-code", "ntn", "ghq", "fzf", "starship"]);
         for s in SPECS {
             let (text, framed) = script_text(&repo, s.script);
             if framed {

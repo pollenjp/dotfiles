@@ -2,8 +2,9 @@
 //! (見送っていないもの) が出ていないかを GitHub で確かめ、あれば名前ごとに 1 行と、上げるかを決める頼み方を知らせる。猶予の中の版と出た日の
 //! 分からない版は知らせない (依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh --candidates`) が、出た日の分からない版を選ばない
 //! のと同じ)。もとは WSL の setup の手順 (今は無い) を写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられ
-//! ないときの文をそろえる)。新しい版の一覧と出た日は、WSL の `check-winget-version.sh --json --dates` (`winget.rs`) と
-//! `check-herdr-app-version.sh --json` (`herdr.rs`) と同じ判定で、GitHub は GraphQL の 1 回の問い合わせにまとめて読む (`github.rs`)。移し方は
+//! ないときの文をそろえる)。新しい版の一覧と出た日は、WSL の `check-winget-version.sh --json --dates` (`winget.rs`)・
+//! `check-herdr-app-version.sh --json` (`herdr.rs`)・`check-codex-version.sh --json` (`codex.rs`) と同じ判定で、GitHub は GraphQL の 1 回の
+//! 問い合わせにまとめて読む (`github.rs`)。移し方は
 //! dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6、猶予と GraphQL は docs/adr/157_win_pin_updates_grace_*。
 //!
 //! - 確かめる名前は WSL と同じ順 (`NAMES`)。on/off は、同じものを入れる手順と同じ道具の switch (ntn は windowsNtn、claude-code は windowsClaudeCode、
@@ -11,7 +12,8 @@
 //!   starship が入れる ghq・fzf・starship は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
 //! - 出た日 (猶予を数える起点) は名前ごとに WSL と同じ所から取る: winget-pkgs に載った日 (猶予の境目の commit の木に版のディレクトリがあるか)・
-//!   GitHub の release が出た日 (openssh・claude-code・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified
+//!   GitHub の release が出た日 (openssh・claude-code・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified。
+//!   codex は版の一覧も出た日も GitHub の release (openai/codex の tag `rust-v<X.Y.Z>`。新しく作った順の 100 件) から取る
 //! - GitHub は Windows の gh で読む (`gh api graphql`。HTTP の crate を足さない)。gh を起こすたびに Windows で数秒かかるので、全部の名前を 1 回の
 //!   問い合わせにまとめる (`github.rs`)。herdr-app・herdr-core は、版ごとの Windows の成果物が releases.herdr.dev にあるかと出た日を HEAD で見る
 //!   (無い版は数えない)。gh では読めない所なので、WSL と同じ引数の curl (PATH で最初に見つかるもの。Windows はふつう System32 の curl.exe。
@@ -34,6 +36,7 @@
 //! - on/off は道具の switch `windowsGh` (gh の導入とログインを使うホスト。任意のアカウントで動く。dotfiles-private の
 //!   docs/adr/111_win_runner_without_gh_*)。gh にログインできない PC (客先の PC など) では流さない (↷)
 
+mod codex;
 mod github;
 mod herdr;
 mod winget;
@@ -72,6 +75,9 @@ pub const NAMES: &[&str] = &[
     "herdr-app",
     "herdr-core",
 ];
+
+/// Codex CLI の名前 (`NAMES` の 1 つ。版は winget でなく、GitHub の release と nix/pkgs/codex/releases.json から読む)
+const CODEX: &str = "codex";
 
 /// 待つ上限 (WSL の名前ごとの `timeout 60`)。GitHub への 1 回の問い合わせと、herdr-app・herdr-core の tag の続きと HEAD (2 つで 1 回) に使う
 pub const LIMIT_SECS: u64 = 60;
@@ -385,6 +391,7 @@ pub fn check_all(
         .iter()
         .any(|n| herdr::COMPONENTS.iter().any(|(c, _, _)| c == n))
         .then(|| herdr::read_local(ctx));
+    let codex_local = names.contains(&CODEX).then(|| codex::read_local(ctx));
     // GitHub の読み物を 1 回にまとめる
     let mut ask = github::Ask::default();
     for (spec, local) in &wingets {
@@ -407,6 +414,14 @@ pub fn check_all(
         for (name, _, repo) in herdr::COMPONENTS {
             ask.tags.push(github::TagAsk { name, repo });
         }
+    }
+    if let Some(Ok(_)) = &codex_local {
+        ask.releases.push(github::ReleaseAsk {
+            name: CODEX,
+            repo: codex::REPO,
+            first: codex::FIRST,
+            assets: false,
+        });
     }
     let reply = if ask.is_empty() {
         github::Reply::empty()
@@ -441,6 +456,14 @@ pub fn check_all(
         .map(|name| {
             let result = if let Some((_, r)) = herdr_found.iter().find(|(n, _)| n == name) {
                 r.clone()
+            } else if let (true, Some(local)) = (*name == CODEX, &codex_local) {
+                local.clone().and_then(|local| {
+                    Ok(codex::found(
+                        &local,
+                        &reply.releases(CODEX, codex::REPO)?,
+                        cutoff,
+                    ))
+                })
             } else if let Some((spec, local)) = wingets.iter().find(|(s, _)| s.name == *name) {
                 local
                     .clone()
@@ -624,6 +647,58 @@ pub fn read_fields(line: &str, n: usize) -> Vec<&str> {
     }
     fields.push(rest);
     fields
+}
+
+/// 見送りの一覧 (「版 理由」。WSL の check-winget-version.sh・check-codex-version.sh と同じく BOM 付き・CRLF でも読み、`#` で始まる行と空行は
+/// 読まない)。`rel` は repo からの相対、`title` と `example` は書き損じの文に出す題と版の例、`parts` は版の形。無ければ空。並びはファイルの行の
+/// 順 (同じ版の行が 2 つあれば、呼ぶ側は初めの行の理由を使う)。書き損じの行は WSL と同じ文を返す。
+pub fn read_version_skips(
+    ctx: &Ctx,
+    rel: &str,
+    title: &str,
+    example: &str,
+    parts: (usize, usize),
+) -> Result<Vec<(String, String)>, Trouble> {
+    let path = ctx.repo_path(rel);
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = match std::fs::read(&path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        // ファイルはあるが読めない (WSL は bash のリダイレクトの誤りで口が落ちる。文は bash のものなので、runner の文にする)
+        Err(e) => {
+            return Err(cannot_check(
+                &format!("見送りの一覧が読めません ({rel}): {e}"),
+                &[],
+            ));
+        }
+    };
+    let mut out = Vec::new();
+    for (i, raw) in read_lines(&text).into_iter().enumerate() {
+        let n = i + 1;
+        let line = if n == 1 {
+            raw.strip_prefix('\u{feff}').unwrap_or(raw)
+        } else {
+            raw
+        };
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let t = line.trim_start_matches(is_space);
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let f = read_fields(line, 2);
+        let (v, reason) = (f[0], f[1]);
+        if !version_form(v, parts) || reason.is_empty() {
+            return Err(cannot_check(
+                &format!("見送りの一覧の {n} 行目が読めません ({rel}): {line}"),
+                &[&format!(
+                    "1 行に「版 理由」を空白で区切って書く。版は {title} の版の形 (例: {example} 試したら設定が読めなかった)。"
+                )],
+            ));
+        }
+        out.push((v.to_string(), reason.to_string()));
+    }
+    Ok(out)
 }
 
 /// 版の形 (`.` で区切った数の欄が `min` 個から `max` 個。WSL の `^[0-9]+(\.[0-9]+){1,3}$` は 2〜4、`^[0-9]+\.[0-9]+\.[0-9]+$` は 3)

@@ -24,14 +24,19 @@
 //! - herdr-app・herdr-core: tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。見送った版は HEAD を
 //!   打たない。HEAD が落ちた・200 でない・Last-Modified が無いか読めない・curl が無いときは、その部品を確かめられない。tag は 100 件ずつ全部読む。
 //!   releases.json の誤り・見送りの一覧の誤りは 2 つとも確かめられない
+//! - codex: nix/pkgs/codex/releases.json の版より新しい、openai/codex の release (新しく作った順に 100 件) の tag rust-v<X.Y.Z> を sort -V の古い順に
+//!   (alpha などの後ろの付いた tag・頭の違う tag・draft・出た時刻の無い release は数えず、同じ版は早く出た方の日)。見送った版は理由つきで (知らせない)。
+//!   releases.json の誤り (版の形・target の sha256 の形・足りない target と余分な target)・見送りの一覧の誤り・release の一覧の別名の失敗は
+//!   確かめられない
 //! - gh の GraphQL と curl は、上限 (60 秒) の残りまでしか待たない。上限を過ぎていれば打たない
 //! - check・dry-run・apply は同じで、何も書かない
 //! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of・HTTP の日時・問い合わせの文と応答の読み方
 //! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview と出た日の取り方・herdr-app・herdr-core の取得元と title・
-//!   誤りの文の形)
+//!   codex の releases.json と見送りの一覧の場所・repo・tag の形・target・件数・誤りの文の形)
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
-//! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json と runner を、同じ作り物の winget-pkgs・release・tag・
+//! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json・check-codex-version.sh --json と runner を、同じ
+//!   作り物の winget-pkgs・release・tag・
 //!   成果物 (WSL の偽の gh には REST の形の答えのファイルに置いて、偽の gh が check-*.sh の GraphQL の問い合わせに答え、runner には
 //!   GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
 //!   たったか (WSL の age が 7 以上か) が同じ。確かめられなかったときは stderr の行 (repo のファイルの誤り) か、出た日の失敗が同じ
@@ -109,7 +114,6 @@ fn id_of(name: &str) -> &'static str {
         "ghq" => "x-motemen.ghq",
         "fzf" => "junegunn.fzf",
         "starship" => "Starship.Starship",
-        "codex" => "OpenAI.Codex",
         "agy" => "Google.AntigravityCLI",
         "thorium" => "EDRLab.Thorium",
         "orca" => "StablyAI.Orca",
@@ -138,6 +142,19 @@ fn ps1_text(params: &[(&str, &str)], ids: &[(&str, &str)]) -> String {
     }
     s.push_str("}\n");
     s
+}
+
+/// codex の releases.json の作り物 (版と、5 つの target の sha256)
+fn codex_releases_json(version: &str) -> String {
+    let sha: Vec<String> = codex::TARGETS
+        .iter()
+        .zip(['a', 'b', 'c', 'd', 'e'])
+        .map(|(t, c)| format!("\"{t}\": \"{}\"", c.to_string().repeat(64)))
+        .collect();
+    format!(
+        "{{\n  \"comment\": \"作り物\",\n  \"version\": \"{version}\",\n  \"sha256\": {{{}}}\n}}\n",
+        sha.join(", ")
+    )
 }
 
 fn releases_json(app: &str, core: &str, generation: &str) -> String {
@@ -188,6 +205,10 @@ fn write_repo(base: &Path) {
     write(
         "nix/pkgs/herdr-core/releases.json",
         &releases_json(pinned_of("herdr-app"), pinned_of("herdr-core"), "1"),
+    );
+    write(
+        codex::RELEASES_REL,
+        &codex_releases_json(pinned_of("codex")),
     );
 }
 
@@ -322,6 +343,7 @@ fn rel_of(name: &str, v: &str, published: i64) -> Rel {
             let n = parts.get(3).copied().unwrap_or("1");
             (format!("v{}.windows.{n}", parts[..3].join(".")), Vec::new())
         }
+        "codex" => (format!("{}{v}", codex::TAG_PREFIX), Vec::new()),
         _ => (format!("v{v}"), Vec::new()),
     };
     Rel {
@@ -332,8 +354,11 @@ fn rel_of(name: &str, v: &str, published: i64) -> Rel {
     }
 }
 
-/// 名前の出た日を引く GitHub の repo (release で数える名前だけ)
+/// 名前の出た日を引く GitHub の repo (release で数える名前だけ。codex は版の一覧も release から読む)
 fn release_repo(name: &str) -> Option<&'static str> {
+    if name == CODEX {
+        return Some(codex::REPO);
+    }
     match spec_of(name).dates {
         Dates::Release { repo, .. } => Some(repo),
         Dates::Winget => None,
@@ -640,6 +665,10 @@ impl World {
         }
         w.set_tags("herdr-app", &[&format!("v{}", pinned_of("herdr-app"))]);
         w.set_tags("herdr-core", &[&format!("v{}", pinned_of("herdr-core"))]);
+        w.net.releases.insert(
+            codex::REPO.into(),
+            vec![rel_of(CODEX, pinned_of(CODEX), ago(30))],
+        );
         w
     }
 
@@ -648,13 +677,15 @@ impl World {
         self.net.winget.insert(manifest_dir(id_of(name)), es);
     }
 
-    /// winget-pkgs に `days` 日前に載せ、release で数える名前は同じ日に release も出す
+    /// winget-pkgs に `days` 日前に載せ、release で数える名前は同じ日に release も出す (codex は release だけ)
     fn add(&mut self, name: &str, v: &str, days: i64) {
-        self.net
-            .winget
-            .get_mut(&manifest_dir(id_of(name)))
-            .unwrap()
-            .push(dir_ago(v, days));
+        if name != CODEX {
+            self.net
+                .winget
+                .get_mut(&manifest_dir(id_of(name)))
+                .unwrap()
+                .push(dir_ago(v, days));
+        }
         if let Some(repo) = release_repo(name) {
             self.net
                 .releases
@@ -1307,10 +1338,17 @@ fn names_follow_the_host_switches() {
             .filter_map(|(a, _)| a.strip_prefix("w_").map(|n| n.replace('_', "-")))
             .collect()
     };
+    // codex は winget でなく、openai/codex の release の一覧 (r_codex) を問い合わせる
+    let codex_asked = |w: &World| -> bool {
+        w.run(CHECK).queries()[0].contains(
+            "r_codex: repository(owner: \"openai\", name: \"codex\") { releases(first: 100,",
+        )
+    };
     let mut w = World::new();
     w.host =
         "[tools]\nwindowsNtn = false\nwindowsClaudeCode = false\nwindowsHerdr = true\nwindowsOpenssh = true\n".to_string();
     assert_eq!(checked(&w), vec!["openssh", "google-japanese-input"]);
+    assert!(!codex_asked(&w));
     w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
@@ -1318,6 +1356,8 @@ fn names_follow_the_host_switches() {
         checked(&w),
         SPECS.iter().map(|s| s.name.to_string()).collect::<Vec<_>>()
     );
+    assert!(codex_asked(&w));
+    assert!(selected_of(&w).contains(&CODEX));
     // グループ minimum のまま (道具を足さない) なら、OpenSSH (Windows に初めからあるもののまま) も ntn も Claude Code も入れない
     let mut w = World::new();
     w.host = "group = \"minimum\"\n".to_string();
@@ -1933,6 +1973,193 @@ fn herdr_troubles() {
     w.no_curl = true;
     let r = w.run(CHECK);
     assert_eq!(r.outcomes[0].kind, Kind::Ok);
+}
+
+// ------------------------------------------------------------------ codex
+
+/// codex だけを on にしたホスト (グループ minimum。google-japanese-input はいつも確かめるが、新しい版は無い)
+fn codex_world() -> World {
+    let mut w = World::new();
+    w.host = "group = \"minimum\"\n[tools]\nwindowsCodex = true\n".to_string();
+    w
+}
+
+/// codex: openai/codex の release の tag rust-v<X.Y.Z> のうち固定した版より新しい版を sort -V の古い順に。alpha などの後ろの付いた tag・頭の違う
+/// tag・draft・出た時刻の無い release は数えず、同じ版は早く出た方の日。見送った版は理由つきで知らせない (同じ版の行は初めの行)。境目はちょうど
+/// 7 日。問い合わせは release の一覧 (r_codex) を新しく作った順に 100 件で、curl は打たない
+#[test]
+fn codex_versions_follow_releases() {
+    let rel = |tag: &str, days: Option<i64>, draft: bool| github::Release {
+        tag: tag.to_string(),
+        published: days.map(|d| iso_utc(ago(d))),
+        draft,
+        assets: Vec::new(),
+    };
+    let releases = vec![
+        rel("rust-v0.172.0", Some(3), false),
+        rel("rust-v0.170.5", Some(2), false),
+        rel("rust-v0.173.0-alpha.1", Some(20), false),
+        rel("v0.174.0", Some(20), false),
+        rel("codex-v0.174.1", Some(20), false),
+        rel("rust-v0.175.0", None, true),
+        rel("rust-v0.176.0", None, false),
+        rel("rust-v0.177.0", Some(20), true),
+        rel("rust-v0.171.0", Some(9), false),
+        rel("rust-v0.170.10", Some(12), false),
+        rel("rust-v0.170.5", Some(20), false),
+        rel("rust-v0.170.0", Some(30), false),
+        rel("rust-v0.169.0", Some(40), false),
+    ];
+    let local = codex::Local {
+        pinned: "0.170.0".to_string(),
+        skipped: vec![
+            ("0.171.0".to_string(), "速すぎた".to_string()),
+            ("0.171.0".to_string(), "二つ目".to_string()),
+        ],
+    };
+    let f = codex::found(&local, &releases, now() - GRACE);
+    assert_eq!(f.title, "Codex CLI");
+    assert_eq!(f.pinned, "0.170.0");
+    let newer = |v: &str, skipped: Option<&str>, age: Age| Newer {
+        version: v.to_string(),
+        skipped: skipped.map(str::to_string),
+        age,
+    };
+    assert_eq!(
+        f.newer,
+        vec![
+            newer("0.170.5", None, Age::Ripe),
+            newer("0.170.10", None, Age::Ripe),
+            newer("0.171.0", Some("速すぎた"), Age::Unknown),
+            newer("0.172.0", None, Age::Young),
+        ]
+    );
+    assert_eq!(
+        f.line().as_deref(),
+        Some("Codex CLI: 0.170.0 → 0.170.5・0.170.10")
+    );
+    // 境目はちょうど 7 日 (WSL の日数 (24 時間の数) が 7 以上と同じ)
+    let f = codex::found(
+        &local,
+        &[
+            rel("rust-v0.170.1", Some(7), false),
+            rel("rust-v0.170.2", Some(6), false),
+        ],
+        now() - GRACE,
+    );
+    assert_eq!(
+        f.newer,
+        vec![
+            newer("0.170.1", None, Age::Ripe),
+            newer("0.170.2", None, Age::Young)
+        ]
+    );
+    for (tag, want) in [
+        ("rust-v0.177.3", Some("0.177.3")),
+        ("rust-v0.177.3-alpha.1", None),
+        ("rust-v0.177", None),
+        ("v0.177.3", None),
+        ("rust-v0.177.3.1", None),
+    ] {
+        assert_eq!(codex::tag_version(tag), want, "{tag}");
+    }
+
+    // 手順として流す: 知らせる行と、問い合わせ (release の一覧の 100 件だけ。curl は打たない)
+    let mut w = codex_world();
+    w.add(CODEX, "0.171.0", 9);
+    w.add(CODEX, "0.172.0", 3);
+    let r = w.run(CHECK);
+    assert_eq!(
+        r.out,
+        vec![
+            format!("!! {HEADING}"),
+            "   Codex CLI: 0.170.0 → 0.171.0".to_string()
+        ]
+    );
+    assert_eq!(
+        r.calls,
+        vec!["gh auth token".to_string(), "gh api graphql".to_string()]
+    );
+    let q = &r.queries()[0];
+    assert!(
+        q.contains("r_codex: repository(owner: \"openai\", name: \"codex\") { releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft } } }"),
+        "{q}"
+    );
+    // 見送りの一覧 (BOM・CRLF・注釈) の版は知らせない
+    w.write(
+        codex::SKIPPED_REL,
+        "\u{feff}# 注釈\r\n\r\n0.171.0 試したら sandbox が動かなかった\r\n",
+    );
+    let r = w.run(CHECK);
+    assert_eq!(r.outcomes[0].kind, Kind::Ok, "{:?}", r.out);
+}
+
+/// codex: releases.json の誤り (無い・JSON でない・版の形・target の sha256 の形・足りない target・余分な target)・見送りの一覧の誤りは、
+/// release を問い合わせずに確かめられない。release の一覧の別名が落ちたら codex だけを確かめられない
+#[test]
+fn codex_troubles() {
+    let failed = |w: &World| -> (Vec<String>, Vec<String>) {
+        let r = w.run(CHECK);
+        let f = r
+            .outcomes
+            .iter()
+            .find(|o| o.kind == Kind::Failed)
+            .unwrap_or_else(|| panic!("{:?}", r.out));
+        (f.notes.clone(), r.queries())
+    };
+    let path_of = |w: &World| {
+        crate::context::join_segments(&w.t.path().join("repo"), codex::RELEASES_REL)
+            .display()
+            .to_string()
+    };
+    let w = codex_world();
+    w.write(codex::RELEASES_REL, "not json");
+    let (notes, q) = failed(&w);
+    assert_eq!(
+        notes[0],
+        format!(
+            "codex: releases.json が読めません (無い・JSON でない): {}",
+            path_of(&w)
+        )
+    );
+    assert!(!q[0].contains("r_codex"));
+    let w = codex_world();
+    w.write(
+        codex::RELEASES_REL,
+        r#"{"version":"0.177","sha256":{"aarch64-pc-windows-msvc":"bbbb","zz-new":"x","riscv64-linux":"y","aarch64-unknown-linux-musl":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","x86_64-pc-windows-msvc":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD","x86_64-unknown-linux-musl":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}"#,
+    );
+    let (notes, q) = failed(&w);
+    assert_eq!(
+        notes[0],
+        format!(
+            "codex: releases.json から固定した版と sha256 を読めません (version=0.177 sha256.aarch64-apple-darwin= sha256.aarch64-pc-windows-msvc=bbbb sha256.x86_64-pc-windows-msvc=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD sha256.riscv64-linux=(知らない target) sha256.zz-new=(知らない target)): {}",
+            path_of(&w)
+        )
+    );
+    assert!(!q[0].contains("r_codex"));
+    let w = codex_world();
+    w.write(codex::SKIPPED_REL, "0.171 速すぎた\n");
+    let (notes, _) = failed(&w);
+    assert_eq!(
+        notes[0],
+        "codex: 見送りの一覧の 1 行目が読めません (nix/pkgs/codex/skipped-versions.txt): 0.171 速すぎた / 1 行に「版 理由」を空白で区切って書く。版は Codex CLI の版の形 (例: 0.171.0 試したら設定が読めなかった)。"
+    );
+
+    // release の一覧が読めないのは codex だけ (ほかの名前は知らせる)
+    let mut w = codex_world();
+    w.host = "group = \"minimum\"\n[tools]\nwindowsCodex = true\nwindowsNtn = true\n".to_string();
+    w.net.releases.remove(codex::REPO);
+    w.add("ntn", "0.23.29", 10);
+    let r = w.run(CHECK);
+    let f = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
+    assert_eq!(
+        f.notes[0],
+        "codex: GitHub の openai/codex の release の一覧を読めませんでした (gh api graphql): / Could not resolve to a Repository with the name 'openai/codex'."
+    );
+    assert!(
+        r.out
+            .contains(&"   Windows の ntn: 0.23.28 → 0.23.29".to_string())
+    );
 }
 
 // ------------------------------------------------------------------ 流し方
@@ -2599,6 +2826,46 @@ fn herdr_texts_match_the_wsl_script() {
     );
 }
 
+/// codex の読み方と文は WSL の check-codex-version.sh と同じ (場所・repo・tag の形・target・件数・題・誤りの文・release の数え方)
+#[test]
+fn codex_texts_match_the_wsl_script() {
+    let s = script_text("nix/scripts/check-codex-version.sh");
+    let (owner, name) = codex::REPO.split_once('/').unwrap();
+    for needle in [
+        format!(
+            "releases_file=${{args[0]:-${{repo_dir}}/{}}}",
+            codex::RELEASES_REL
+        ),
+        format!("repo_owner={owner}"),
+        format!("repo_name={name}"),
+        format!("tag_prefix={}", codex::TAG_PREFIX),
+        format!("releases_first={}", codex::FIRST),
+        format!("targets=({})", codex::TARGETS.join(" ")),
+        format!("title='{}'", codex::TITLE),
+        format!("version_example={}", codex::VERSION_EXAMPLE),
+        r#"echo "!! releases.json が読めません (無い・JSON でない): ${releases_file}" >&2"#.to_string(),
+        r#"echo "!! releases.json から固定した版と sha256 を読めません (${bad# }): ${releases_file}" >&2"#.to_string(),
+        r#"[[ ${version} =~ ${version_re} ]] || bad+=" version=${version}""#.to_string(),
+        r#"[[ ${pinned_sha[${target}]} =~ ^[0-9a-f]{64}$ ]] || bad+=" sha256.${target}=${pinned_sha[${target}]}""#.to_string(),
+        r#"[[ -z ${target} ]] || bad+=" sha256.${target}=(知らない target)""#.to_string(),
+        r#"cannot_check "見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" \"#.to_string(),
+        r#""1 行に「版 理由」を空白で区切って書く。版は ${title} の版の形 (例: ${version_example} 試したら設定が読めなかった)。""#.to_string(),
+        r#"cannot_check "GitHub の ${repo_owner}/${repo_name} の release の一覧を読めませんでした (gh api graphql):" "${list_why}""#.to_string(),
+        // release の一覧は runner と同じく、新しく作った順に releases_first 件
+        r#"releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft isPrerelease url } }"#.to_string(),
+        r#"-F "first=${releases_first}""#.to_string(),
+        r#"| [ .[] | select((.isDraft | not) and .publishedAt != null)"#.to_string(),
+        r#"capture("^" + $prefix + "(?<v>[0-9]+[.][0-9]+[.][0-9]+)$")"#.to_string(),
+        "| sort_by(.at)".to_string(),
+        r#"| reduce .[] as $r ([]; if any(.[]; .v == $r.v) then . else . + [$r] end)"#.to_string(),
+        r#"--argjson age "$(((now - ${at[${v}]}) / 86400))""#.to_string(),
+    ] {
+        assert!(s.contains(&needle), "check-codex-version.sh に無い: {needle}");
+    }
+    assert_eq!(codex::RELEASES_REL, "nix/pkgs/codex/releases.json");
+    assert_eq!(codex::SKIPPED_REL, "nix/pkgs/codex/skipped-versions.txt");
+}
+
 /// repo の本物の ps1・見送りの一覧・releases.json を読める (GitHub には新しい版を 1 つずつ、30 日前に出たと答えさせる)
 #[test]
 fn reads_the_real_repo_files() {
@@ -2626,6 +2893,13 @@ fn reads_the_real_repo_files() {
         net.tags
             .insert(repo.into(), vec!["v99.0.0".into(), "v0.0.1".into()]);
     }
+    net.releases.insert(
+        codex::REPO.into(),
+        vec![
+            rel_of(CODEX, "99.0.0", ago(30)),
+            rel_of(CODEX, "0.0.1", ago(400)),
+        ],
+    );
     let sys = net.sys().with_program("gh", GH).with_program("curl", CURL);
     std::fs::create_dir_all(t.path().join("ghq/github.com/pollenjp/dotfiles/.git")).unwrap();
     let mut out = Vec::new();
@@ -2660,6 +2934,12 @@ fn reads_the_real_repo_files() {
             spec.name
         );
     }
+    // codex は nix/pkgs/codex/releases.json の版と、隣の見送りの一覧
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("   Codex CLI: ") && l.ends_with(" → 99.0.0")),
+        "{out}"
+    );
 }
 
 // ------------------------------------------------------------------ check-*.sh との突き合わせ
@@ -2921,6 +3201,7 @@ exit "${rc}"
             for s in [
                 "check-winget-version.sh",
                 "check-herdr-app-version.sh",
+                "check-codex-version.sh",
                 "windows-pin-updates.sh",
             ] {
                 std::fs::copy(
@@ -3187,6 +3468,33 @@ exit "${rc}"
             }
         }
 
+        /// codex を両方で流して比べる (WSL は check-codex-version.sh --json)。確かめられなかったときは stderr の行が runner のわけと同じ
+        fn same_codex(&self, net: &Net) {
+            self.serve(net);
+            let (rc, stdout, stderr) = self.wsl("check-codex-version.sh", &["--json"]);
+            let (target, error) = self.candidates(&[CODEX]).remove(0);
+            match self.runner(net, &[CODEX]).remove(0) {
+                Ok(f) => {
+                    assert_eq!(rc, 0, "{stderr:?}");
+                    assert_eq!(stdout.len(), 1, "{stdout:?}");
+                    let v: Value = serde_json::from_str(&stdout[0]).unwrap();
+                    assert_eq!(v["title"], json!(f.title));
+                    assert_eq!(v["pinned"], json!(f.pinned));
+                    assert_eq!(v["datesProblem"], Value::Null);
+                    assert_eq!(wsl_newer(&v), runner_newer(&f));
+                    // 依存の更新の skill の猶予 7 日の上げ先は、runner が知らせる版のいちばん新しいもの
+                    assert!(!error);
+                    assert_eq!(target, json!(ripe_last(&f)));
+                }
+                Err(trouble) => {
+                    assert_eq!(rc, 2, "{stdout:?}");
+                    assert!(stdout.is_empty(), "{stdout:?}");
+                    assert_eq!(stderr, trouble);
+                    assert!(error);
+                }
+            }
+        }
+
         /// herdr-app・herdr-core を両方で流して比べる。部品の出た日を確かめられなかったら、WSL の datesProblem が runner のわけの頭
         fn same_herdr(&self, net: &Net) {
             self.serve(net);
@@ -3430,10 +3738,7 @@ exit "${rc}"
             "win/claude-code/Install-ClaudeCode.ps1",
             "[string]$Version = '2.1'\n$packageId = 'Anthropic.ClaudeCode'\n",
         );
-        p.write(
-            "win/codex/Install-Codex.ps1",
-            "[string]$Version = '0.170.0'\n",
-        );
+        p.write("win/ghq/Install-Ghq.ps1", "[string]$Version = '1.12.0'\n");
         std::fs::remove_file(p.repo.join("win/openssh/Install-OpenSSH.ps1")).unwrap();
         p.write("win/bootstrap/skipped-versions/gh.txt", "# x\n2.104.0\n");
         p.write(
@@ -3450,7 +3755,7 @@ exit "${rc}"
         for n in [
             "ntn",
             "claude-code",
-            "codex",
+            "ghq",
             "openssh",
             "gh",
             "rustup",
@@ -3458,6 +3763,58 @@ exit "${rc}"
         ] {
             p.same_winget(&w.net, n);
         }
+    }
+
+    /// codex の口: 新しい版 (sort -V の並び)・alpha などの後ろの付いた tag・頭の違う tag・draft・出た時刻の無い release・同じ版の早い方の日・
+    /// 猶予の境目・見送り (BOM・CRLF・注釈・同じ版は初めの行)・releases.json と見送りの一覧の誤り・release の一覧の別名の失敗
+    #[test]
+    fn codex_matches_check_codex_version() {
+        let Some(p) = Pw::new() else { return };
+        let mut net = base_net();
+        p.same_codex(&net);
+        let rel = |tag: &str, days: Option<i64>, draft: bool| Rel {
+            tag: tag.to_string(),
+            published: days.map(ago),
+            draft,
+            assets: Vec::new(),
+        };
+        let rels = net.releases.get_mut(codex::REPO).unwrap();
+        for r in [
+            rel("rust-v0.170.5", Some(20), false),
+            rel("rust-v0.170.10", Some(12), false),
+            rel("rust-v0.171.0", Some(9), false),
+            rel("rust-v0.172.0-alpha.1", Some(8), false),
+            rel("v0.173.0", Some(8), false),
+            rel("rust-v0.174.0", None, true),
+            rel("rust-v0.175.0", None, false),
+            rel("rust-v0.170.20", Some(7), false),
+            rel("rust-v0.171.1", Some(6), false),
+            rel("rust-v0.170.5", Some(2), false),
+            rel("rust-v0.172.0", Some(1), false),
+        ] {
+            rels.insert(0, r);
+        }
+        p.same_codex(&net);
+        p.write(
+            codex::SKIPPED_REL,
+            "\u{feff}# 注釈\r\n\r\n0.171.0 試したら sandbox が動かなかった\r\n0.171.0 二つ目\r\n0.169.0 前に見送った\r\n",
+        );
+        p.same_codex(&net);
+        // release の一覧が読めない
+        let mut gone = net.clone();
+        gone.releases.remove(codex::REPO);
+        p.same_codex(&gone);
+        // 見送りの一覧と releases.json の誤り
+        p.write(codex::SKIPPED_REL, "0.171 速すぎた\n");
+        p.same_codex(&net);
+        p.write(codex::SKIPPED_REL, "");
+        p.write(
+            codex::RELEASES_REL,
+            r#"{"version":"0.170","sha256":{"x86_64-pc-windows-msvc":"ABC","zz-new":"x"}}"#,
+        );
+        p.same_codex(&net);
+        p.write(codex::RELEASES_REL, "not json");
+        p.same_codex(&net);
     }
 
     /// herdr-app・herdr-core の口: 新しい版・見送り (HEAD を打たない)・404 (redirect の先も)・Last-Modified (redirect の先も) の日数・出た日を
