@@ -20,7 +20,10 @@ hc のハブ `~/h` とは別のハブで、Dev Tracker の Repositories の行�
 SKILL.md を、次の読み替えで読む: `~/h` → `~/o`、herdr-app の worktree (`~/.herdr/worktrees/h/…`) → Orca の worktree
 (`~/orca/workspaces/o/…`)、`pjp child new` の子 → Orca の子 worktree、「この端末」の行 → 「Orca の worktree」の行、panel → 返答の文。
 
-Orca の CLI は `orca` (Orca が端末の PATH の頭に置く)。Windows では `orca` (`orca.exe`) と打ち、`orca.cmd` は使わない (`orca.cmd` は
+Orca の会話では、`pjp mark`・`pjp child` が hc の label・端末の代わりに Orca の CLI を打つ (`ORCA_WORKTREE_ID` があり
+`HC_TERMINAL_ID` が無い会話で自動で切り替わる。`pjp child new --help` が Orca の形の説明を出す。`pjp mark --help`・
+`pjp child --help` は herdr-app の形の説明)。道具に無い手 (mail を読む・返す、worktree の一覧) は `orca` を直に打つ。
+`orca` は Orca が端末の PATH の頭に置く。Windows では `orca` (`orca.exe`) と打ち、`orca.cmd` は使わない (`orca.cmd` は
 `orchestration send`・`reply` を断る)。答えを読むコマンドには `--json` を付ける。ここの形は Orca v1.4.304 の CLI のソースで確かめた
 (pair したサーバーの子の手は、打って確かめた。`references/children.md` の末尾)。
 Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestration` で読める。
@@ -39,21 +42,24 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
 - `Orca の repo の登録` の `!!` は行の文のとおり (6. の「Orca に登録する」)
 - チケットは pjp-hc-hub の 1. のとおり、pjp-dev-tracker の「会話が始まったら」をハブの cwd のまま行う (`new` は今の branch を
   Branch に入れる。Repositories の行は `~/o`)
-- **チケットを決めたらすぐ、この worktree の名前を Orca の画面に出す** (`pjp mark name` の代わり。付け直す時は pjp-hc-hub の 1. の
-  space の名前と同じ)。`active` は shell の cwd を囲む Orca の worktree (Orca の画面で開いているものではない):
+- **チケットを決めたらすぐ、この worktree の名前を Orca の画面に出す** (付け直す時は pjp-hc-hub の 1. の space の名前と同じ)。
+  Orca の `orca worktree set --display-name` を `pjp mark` が打つ。対象は shell の cwd を囲む Orca の worktree (Orca の画面で
+  開いているものではない):
 
   ```text
-  orca worktree set --worktree active --display-name 'TKT-n <short-desc>' --json
+  pjp mark name 'TKT-n <短い説明>'
   ```
 
-- **ユーザーに問いを出してターンを終えるときは**、Orca の画面に答え待ちを出す (`pjp mark asking` の代わり)。答えを受けたら
-  `--comment ''` で消す。チケットのあるハブでは pjp-dev-tracker の `wait` も打つ:
+- **ユーザーに問いを出してターンを終えるときは**、Orca の画面に答え待ちを出す (`--comment '答え待ち: <要旨>'`)。答えを受けたら
+  消す。チケットのあるハブでは pjp-dev-tracker の `wait` も打つ:
 
   ```text
-  orca worktree set --worktree active --comment '答え待ち: <問いの要旨>' --json
+  pjp mark asking '<問いの要旨>'
+  pjp mark answered
   ```
 
-- `pjp mark` と `pjp child` は打たない (hc の端末の label と子なので、Orca の会話では止まる)
+- `pjp mark show` は Orca の worktree の名前・状態・コメントを出す。`pjp mark panel` は何もしない (Orca の会話には panel が無い)。
+  `pjp mark finished|unfinished` は 4. と pjp ticket が打つ (`--checkout <worktree の top>` でその path の Orca の worktree に効く)
 - panel は無い。問い・状況・比べる案・ユーザーにしてほしいことは返答の文に書く (pjp-hc-hub の panel の手と Q&A は飛ばす)。チケットに
   残す図は `pjp ticket figure`、動く説明は `pjp ticket html`
 - 図やカバーのファイルは scratchpad に絶対パスで書く (ハブの中に書くと hook が止める)
@@ -63,23 +69,25 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
 pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo の中を変えるなら直す repo ごとに子に任せる・方針の承認・effort・
 `bundle`)。違いは子の立て方で、立てる・見る・問いに答える・merge の後の手を頼む手順は `references/children.md` を読む。
 
-- 子は `pjp child new` では立てない (Orca の会話には `HC_TERMINAL_ID` が無いので止まる)。Orca の子 worktree で立てる
-  (`orca worktree create … --agent claude`)。別のマシンの子は pair したサーバー (Orca の environment) に立てる (SSH 先は控え)。
-  子の worktree は Orca のサイドバーでこの会話の下に並ぶ
+- 子は `pjp child new` で立てる (Orca の会話では、Orca の子 worktree と agent を `orca worktree create … --agent claude` で立てる。
+  hc の子ではない)。別のマシンの子は pair したサーバー (Orca の environment。`--environment <名前>`) に立てる (SSH 先は控え)。
+  子の worktree は Orca のサイドバーでこの会話の下に並ぶ。`pjp child ls`・`send`・`read` で見る・頼み足す・画面を読む。
+  `restart`・`cleanup`・`report` は Orca の会話では使えない
 - pair したサーバーに無い repo は、ユーザーに 1 回聞いてから clone して Orca に登録する (登録から子の起動まで人の手を通らないため)
-- 立てたらすぐ子へ dispatch の mail を送り、子は報告と問いをその id への reply (`orca orchestration reply`) で返す (pair した
-  サーバーの子からの `orca orchestration send` は届かない)。届くと Orca がこの会話の入力に知らせを打つので、`orca orchestration check`
+- `pjp child new` は立てた直後に子へ dispatch の mail (件名 `<英字>: 報告の宛先`) を送り、子の handle・worktree id・mail の id を
+  控える (`pjp child ls`)。子は報告と問いをその id への reply (`orca orchestration reply`) で返す (pair したサーバーの子からの
+  `orca orchestration send` は届かない)。届くと Orca がこの会話の入力に知らせを打つので、`orca orchestration check`
   で読み、問いには reply で答える
 - 子を立てることは、方針の承認のときに一緒に了解を取る
 
 ## 4. 会話の終わり
 
-pjp-hc-hub の 4. と同じ。ただし `pjp mark` は打たない。子を立てたなら、merge と merge の後の手が済んだ子の worktree を先に閉じる
+pjp-hc-hub の 4. と同じ (`pjp mark` が Orca の画面に出す)。子を立てたなら、merge と merge の後の手が済んだ子の worktree を先に閉じる
 (5.)。会話の作業が済んだら、Orca の画面に済んだことを出す (子の PR が merge 待ち・閉じずにユーザーに聞いた子が残るなら、
 子の名前・worktree・PR を返答に書いて残す):
 
 ```text
-orca worktree set --worktree active --workspace-status completed --comment '' --json
+pjp mark finished
 ```
 
 ## 5. Orca の worktree を片付ける

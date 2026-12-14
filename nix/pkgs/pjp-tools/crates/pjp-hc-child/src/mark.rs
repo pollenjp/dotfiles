@@ -89,6 +89,11 @@ answered、まだ答えを待つ問いを出してターンを終えるなら as
 pjp-spaces が status から出すので打たない。
 hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で終える (失敗は stderr。ハブの .claude/settings.json が
 'pjp mark hook prompt; exit 0' の形で登録する)。子の報告 (<hc from=…>)・裏の作業の知らせ (<task-notification>) では外さない。
+
+Orca の会話 (ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い) では、hc の label の代わりに orca worktree set を打つ: name → --display-name、
+asking → --comment '答え待ち: <要旨>'、answered → --comment ''、finished → --workspace-status completed --comment ''、
+unfinished → --workspace-status in-progress、show は Orca の worktree の名前・状態・コメント。--checkout <パス> は、orca worktree list の
+path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・panel・video は使わない (panel・video は何もしない)。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。
@@ -135,6 +140,10 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     if sub == "video" {
         // 解説動画の印。hc の端末の外では何もせず 0 で終える (動画の skill の手順を落とさない)
         return video::run(r, rest, out, err);
+    }
+    if crate::orca::active(r) {
+        // Orca の会話 (HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある): hc の label の代わりに orca worktree set を打つ
+        return crate::orca::mark::run(r, sub, rest, USAGE, out, err);
     }
     let spec = match sub.as_str() {
         "name" | "show" => Spec::default(),
@@ -265,7 +274,7 @@ pub fn ticket_of(name: &str) -> Option<&str> {
 }
 
 /// 名前を確かめる (空・制御文字・印で始まる名前を断る)。
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.trim().is_empty() {
         return Err(Error::config("名前が空です"));
     }
@@ -516,7 +525,7 @@ fn unset_finished(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<()> 
 
 /// 問いの要旨を確かめる (空・空白だけ・改行やタブなどの制御文字を断る)。前後の空白を除いて返す。
 /// hc の label は改行も空白だけの値もそのまま持つが、pjp-spaces のホバーの説明は 1 会話 1 行にする。
-fn check_summary(summary: &str) -> Result<&str> {
+pub(crate) fn check_summary(summary: &str) -> Result<&str> {
     let s = summary.trim();
     if s.is_empty() {
         return Err(Error::config("問いの要旨が空です"));

@@ -21,6 +21,7 @@ use crate::hc::{Hc, Runner, label_of};
 use crate::ledger::{Ledger, Row};
 
 pub use machine::WSL_ADD;
+pub(crate) use new::claude_config_args;
 
 const USAGE: &str = "\
 pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy・Codex CLI codex) を立てる・読む・送る・片付ける (ハブの会話から打つ)
@@ -125,6 +126,15 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         let _ = write!(err, "{USAGE}");
         return Ok(CONFIG);
     };
+    if crate::orca::active(r)
+        && matches!(
+            sub.as_str(),
+            "new" | "restart" | "ls" | "send" | "read" | "report" | "cleanup"
+        )
+    {
+        // Orca の会話 (HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある): 子は Orca の worktree と mail で扱う
+        return crate::orca::child::run(r, sub, rest, out, err);
+    }
     match sub.as_str() {
         "-h" | "--help" => {
             let _ = write!(out, "{USAGE}");
@@ -346,7 +356,7 @@ fn find_child(ledger: &Ledger, letter: &str) -> Result<Row> {
 }
 
 /// 文のファイルを読む (UTF-8。BOM・UTF-16 の BOM も受ける。PowerShell 5 の Out-File は UTF-16)。
-fn read_text_file(path: &str) -> Result<String> {
+pub(crate) fn read_text_file(path: &str) -> Result<String> {
     let bytes = std::fs::read(path).map_err(|e| Error::io(format!("{path} を読めません"), &e))?;
     let utf16 = |be: bool, rest: &[u8]| -> String {
         let units: Vec<u16> = rest
