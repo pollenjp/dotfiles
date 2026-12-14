@@ -67,6 +67,7 @@ pub mod pjp_tools;
 pub mod port_forward;
 pub mod powershell_profile;
 pub mod powertoys;
+pub mod prompt_notice;
 pub mod ps1;
 pub mod release_bin;
 pub mod skill_deploy;
