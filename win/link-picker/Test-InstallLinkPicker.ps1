@@ -10,7 +10,7 @@
 #   6. 新しい版 (ProductVersion を上げた MSI) から下げる (/x してから /i)
 #   7. 開いている link-picker の窓 (設定の窓) があれば、入れ替えずに止まる
 #   8. zip (link-picker.exe install) に切り替える (MSI を外してから install)・もう一度流しても何もしない・MSI に戻す (よけてから入れる)
-#   9. 入れ方の流れでは、設定と控え (%APPDATA%\link-picker) は変わらない
+#   9. 入れ方の流れでは、設定と控え (%APPDATA%\link-picker) と、http・https の既定 (UserChoice) は変わらない
 #
 # Install-LinkPicker.ps1 は、runner と同じ形 (-Command で、出力を UTF-8 にし、$LASTEXITCODE を返す) で、-Shell の PowerShell (pwsh か、
 # pwsh の無い PC で runner が使う Windows PowerShell 5.1) で流す。この script は PowerShell 7 で流す。本物のユーザーの登録・スタートメニュー・
@@ -79,6 +79,10 @@ public static class LinkPickerRunnerTest {
   [DllImport("msi.dll")]
   static extern uint MsiViewExecute(IntPtr view, IntPtr record);
   [DllImport("msi.dll")]
+  static extern uint MsiViewFetch(IntPtr view, out IntPtr record);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+  static extern uint MsiRecordGetStringW(IntPtr record, uint field, StringBuilder value, ref uint length);
+  [DllImport("msi.dll")]
   static extern IntPtr MsiCreateRecord(uint count);
   [DllImport("msi.dll", CharSet = CharSet.Unicode)]
   static extern uint MsiRecordSetStringW(IntPtr record, uint field, string value);
@@ -121,14 +125,38 @@ public static class LinkPickerRunnerTest {
 
   static void Check(uint r, string what) { if (r != 0) throw new InvalidOperationException(what + ": " + r); }
 
+  // MSI の file の Property の表の値 (無ければ null)
+  public static string GetProperty(string msiPath, string property) {
+    IntPtr db = IntPtr.Zero, view = IntPtr.Zero, record = IntPtr.Zero;
+    try {
+      Check(MsiOpenDatabaseW(msiPath, IntPtr.Zero, out db), "MsiOpenDatabaseW"); // MSIDBOPEN_READONLY
+      Check(MsiDatabaseOpenViewW(db, "SELECT `Value` FROM `Property` WHERE `Property` = '" + property.Replace("'", "''") + "'", out view), "MsiDatabaseOpenViewW");
+      Check(MsiViewExecute(view, IntPtr.Zero), "MsiViewExecute");
+      uint r = MsiViewFetch(view, out record);
+      if (r == 259) return null; // ERROR_NO_MORE_ITEMS
+      Check(r, "MsiViewFetch");
+      uint length = 0;
+      r = MsiRecordGetStringW(record, 1, new StringBuilder(1), ref length);
+      if (r != 0 && r != 234) Check(r, "MsiRecordGetStringW"); // 234: ERROR_MORE_DATA
+      var value = new StringBuilder((int)length + 1);
+      length = (uint)value.Capacity;
+      Check(MsiRecordGetStringW(record, 1, value, ref length), "MsiRecordGetStringW");
+      return value.ToString();
+    } finally {
+      if (record != IntPtr.Zero) MsiCloseHandle(record);
+      if (view != IntPtr.Zero) MsiCloseHandle(view);
+      if (db != IntPtr.Zero) MsiCloseHandle(db);
+    }
+  }
+
   // MSI の file の Property の表の値を替え、PackageCode (summary の PID_REVNUMBER) も替える (同じ PackageCode の別の中身を Windows Installer が
-  // 同じ package と取り違えないように)
+  // 同じ package と取り違えないように)。productVersion が空なら版は替えない (PowerShell は .NET の string の引数に $null を "" で渡す)
   public static void Rewrite(string msiPath, string productCode, string productVersion, string packageCode) {
     IntPtr db = IntPtr.Zero;
     Check(MsiOpenDatabaseW(msiPath, new IntPtr(1), out db), "MsiOpenDatabaseW"); // MSIDBOPEN_TRANSACT
     try {
       SetProperty(db, "ProductCode", productCode);
-      if (productVersion != null) SetProperty(db, "ProductVersion", productVersion);
+      if (!string.IsNullOrEmpty(productVersion)) SetProperty(db, "ProductVersion", productVersion);
       IntPtr summary = IntPtr.Zero;
       Check(MsiGetSummaryInformationW(db, null, 1, out summary), "MsiGetSummaryInformationW");
       try {
@@ -172,12 +200,25 @@ function Get-PathCount([string]$Folder) {
     $want = $Folder.Trim().TrimEnd('\').ToLowerInvariant()
     @("$(Get-UserPathRaw)" -split ';' | Where-Object { $_.Trim().TrimEnd('\').ToLowerInvariant() -eq $want }).Count
 }
+# http・https の既定の選択 (UserChoice と、新しい Windows の UserChoiceLatest) の値の写し。入れ方の流れは、これを書かない (既定のブラウザを替えない)
+function Get-UserChoice {
+    $parts = foreach ($proto in 'http', 'https') {
+        foreach ($name in 'UserChoice', 'UserChoiceLatest') {
+            $key = Get-Item -LiteralPath "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$proto\$name" -ErrorAction SilentlyContinue
+            $values = if ($key) { (@($key.GetValueNames() | Sort-Object | ForEach-Object { "$($_)=$($key.GetValue($_))" })) -join ';' } else { '(none)' }
+            "$proto/$name[$values]"
+        }
+    }
+    $parts -join ' '
+}
 function Test-Registered {
     (Test-Path -LiteralPath $ClientKey) -and (Test-Path -LiteralPath $ClassKey) -and
     ($null -ne (Get-Item -LiteralPath $AppsKey -ErrorAction SilentlyContinue).GetValue('LinkPicker', $null))
 }
 
-# Install-LinkPicker.ps1 を runner と同じ形で流す (-Command。出力を UTF-8 にし、$LASTEXITCODE を 2 にしておいて、ps1 の終了コードを返す)
+# dotfiles-ref.LINT.IfChange(runner-command)
+# Install-LinkPicker.ps1 を runner の手順と同じ形で流す (-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command。出力を UTF-8 にし、
+# $LASTEXITCODE を 2 にしておいて、ps1 の終了コードを返す)
 function Invoke-Target {
     param([string[]]$Arguments = @())
     $shellExe = if ($Shell -eq 'pwsh') { (Get-Command pwsh).Source } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
@@ -194,9 +235,17 @@ function Invoke-Target {
     foreach ($l in $lines) { Write-Host "    | $l" }
     [pscustomobject]@{ Code = $code; Text = ($lines -join "`n") }
 }
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ps1.rs:runner-command)
 
-function Invoke-MsiExec([string]$Arguments) {
-    (Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /norestart" -Wait -PassThru -NoNewWindow).ExitCode
+# 試験が自分で打つ msiexec (作った MSI を入れる)。/l*v のログを取り、0 でも 3010 でもなければ末尾を出す
+function Invoke-MsiExec([string]$Arguments, [string]$Name) {
+    $log = Join-Path $LogDir "$Name.log"
+    $code = (Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /norestart /l*v `"$log`"" -Wait -PassThru -NoNewWindow).ExitCode
+    if (($code -ne 0) -and ($code -ne 3010) -and (Test-Path -LiteralPath $log)) {
+        Write-Host "  msiexec $Arguments が $code で終わった。$log の末尾:"
+        Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Write-Host "    $_" }
+    }
+    $code
 }
 
 # 始める前に: link-picker の跡が無いこと (この試験は、それを入れて外す)
@@ -206,8 +255,11 @@ if ($traces.Count) { throw "link-picker の跡があるので始めない: $($tr
 
 # %TEMP% は runner で 8.3 の短い名前なので、長い名前の %LOCALAPPDATA%\Temp の下に作る
 $work = Join-Path $env:LOCALAPPDATA ('Temp\lp-runner-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Force -Path $work | Out-Null
+$LogDir = Join-Path $work 'logs'
+New-Item -ItemType Directory -Force -Path $work, $LogDir | Out-Null
 $origUserPath = Get-UserPathRaw
+$choiceBefore = Get-UserChoice
+Write-Host "http・https の既定 (始め): $choiceBefore"
 $picker = $null
 try {
     # 設定と控え (どの流れでも変わらないか)
@@ -220,7 +272,8 @@ try {
     # 同じ版の別の build (ProductCode と PackageCode を替えた MSI) と、次の版 (ProductVersion も上げた MSI) を、固定した MSI から作る
     $msi = Join-Path $work 'link-picker-windows-x64.msi'
     Invoke-WebRequest -Uri (Get-LinkPickerDownloadUrl -Version $Version -Method 'msi') -OutFile $msi -UseBasicParsing
-    Check 'Release の MSI は表の SHA-256' ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Rel.Msi)
+    $msiHash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($msiHash -ne $Rel.Msi) { throw "Release の MSI が表の SHA-256 と違う: $msiHash" }
     $rebuild = Join-Path $work 'rebuild.msi'
     $next = Join-Path $work 'next.msi'
     Copy-Item -LiteralPath $msi -Destination $rebuild
@@ -229,6 +282,11 @@ try {
     $nextCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
     [LinkPickerRunnerTest]::Rewrite($rebuild, $rebuildCode, $null, '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')
     [LinkPickerRunnerTest]::Rewrite($next, $nextCode, '0.1.1', '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')
+    # 作った MSI の値を読み直す (書き換えが崩れていれば、ここで止める)
+    foreach ($made in @(@($rebuild, $rebuildCode, $Version), @($next, $nextCode, '0.1.1'))) {
+        $got = @('ProductCode', 'ProductVersion', 'UpgradeCode' | ForEach-Object { [LinkPickerRunnerTest]::GetProperty($made[0], $_) }) -join ' '
+        if ($got -ne "$($made[1]) $($made[2]) $UpgradeCode") { throw "作った MSI の値が違う ($($made[0])): $got" }
+    }
 
     Write-Host "## 1. 入っていなければ -Check は 3。入れると固定した build が揃い、既定のブラウザでないので 1 ($Shell)"
     $r = Invoke-Target @('-Check')
@@ -251,7 +309,7 @@ try {
     Check 'product はそのまま' ((Get-Products) -join ',' -eq $Rel.ProductCode)
 
     Write-Host '## 3. 同じ版で中身の同じ別の build は入れ直さない'
-    $rc = Invoke-MsiExec "/i `"$rebuild`" /qn"
+    $rc = Invoke-MsiExec "/i `"$rebuild`" /qn" 'rebuild'
     Check '別の build の MSI は同じ版を上げる (0)' ($rc -eq 0) "exit=$rc"
     Check 'product は別の build' ((Get-Products) -join ',' -eq $rebuildCode) "products=$((Get-Products) -join ', ')"
     $r = Invoke-Target
@@ -279,7 +337,7 @@ try {
     Check '部品の印・デスクトップ・PATH が戻った' ((Get-MarkerNames) -eq 'InstallDir,Registration,StartMenuShortcut' -and -not (Test-Path -LiteralPath $DesktopLnk) -and (Get-PathCount $Dir) -eq 0) "markers=$(Get-MarkerNames) PATH=$(Get-UserPathRaw)"
 
     Write-Host '## 6. 新しい版から下げる (/x してから /i)'
-    $rc = Invoke-MsiExec "/i `"$next`" /qn"
+    $rc = Invoke-MsiExec "/i `"$next`" /qn" 'next'
     Check '次の版の MSI は上げる (0)' ($rc -eq 0) "exit=$rc"
     Check 'product は次の版' ((Get-Products) -join ',' -eq $nextCode -and (Get-ProductVersion $nextCode) -eq '0.1.1')
     $r = Invoke-Target
@@ -287,6 +345,7 @@ try {
     Check 'product は固定した build' ((Get-Products) -join ',' -eq $Rel.ProductCode) "products=$((Get-Products) -join ', ')"
 
     Check 'MSI の流れで、設定と控え (%APPDATA%\link-picker) は変わらない' ((& $stateHash) -eq $stateBefore) (& $stateHash)
+    Check 'MSI の流れで、http・https の既定 (UserChoice) は変わらない' ((Get-UserChoice) -eq $choiceBefore) (Get-UserChoice)
 
     Write-Host '## 7. 開いている link-picker の窓 (設定の窓) があれば、入れ替えずに止まる'
     $picker = Start-Process -FilePath $Exe -ArgumentList '--settings' -PassThru
@@ -321,7 +380,19 @@ try {
     Check '-Check は 1 (既定のブラウザでないだけ)' ($r.Code -eq 1 -and $r.Text.Contains($NotDefault) -and -not $r.Text.Contains('揃っていない')) "code=$($r.Code)"
 
     Check 'zip の流れで、設定と控え (%APPDATA%\link-picker) は変わらない' ((& $stateHash) -eq $stateBefore) (& $stateHash)
+    Check 'zip の流れで、http・https の既定 (UserChoice) は変わらない' ((Get-UserChoice) -eq $choiceBefore) (Get-UserChoice)
+} catch {
+    $script:Fail++
+    Write-Host "  FAIL 例外で止まった: $($_.Exception.Message)"
+    Write-Host $_.ScriptStackTrace
 } finally {
+    # 落ちたら、Install-LinkPicker.ps1 が落ちたときに残したログ (置き場所の隣の link-picker.msi-*.log) の末尾を出す
+    if ($script:Fail -gt 0) {
+        foreach ($l in @(Get-ChildItem -LiteralPath (Split-Path -Parent $Dir) -Filter 'link-picker.msi-*.log' -ErrorAction SilentlyContinue)) {
+            Write-Host "## $($l.FullName) の末尾"
+            Get-Content -LiteralPath $l.FullName -Tail 40 | ForEach-Object { Write-Host "    $_" }
+        }
+    }
     # 途中で落ちても、入れたものを外し、PATH と置いたものを戻す
     if ($picker) { Stop-Process -Id $picker.Id -Force -ErrorAction SilentlyContinue }
     Get-Process -Name 'link-picker', 'SystemSettings' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
