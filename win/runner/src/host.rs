@@ -12,7 +12,8 @@
 //! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
 //! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・
-//! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
+//! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Tailscale の無人運転のポリシーを書くか (`[tailscale] unattended`。Nix には
+//! 無い)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
 //! `dotfiles.ccPages.port` と同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
 //! claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。Nix の `dotfiles.claude.tokens` と同じ名前と形。ただし素の claude の `default` は書けない) だけ。書いていない道具の既定は、Nix が表 (`nix/lib/groups.nix`) から書き出した `groups.json`
 //! (`nix eval --raw ./nix#lib.windowsGroupsJson`) から引く (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H・
@@ -40,6 +41,9 @@
 //!
 //! [t3Code]
 //! clearClaudeEntrypoint = true  # T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT="" を渡す (書かなければ false)。効くのは [tools] windowsT3Code = true のとき
+//!
+//! [tailscale]
+//! unattended = true             # Tailscale の無人運転のポリシー (HKLM の UnattendedMode) を always にする (書かなければ false で、dotfiles が書いた値を外す)。効くのは [tools] windowsTailscale = true のとき
 //!
 //! [ccPages]
 //! port = 7778                   # cc-pages の待ち受けの port (1〜65535。書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
@@ -763,6 +767,10 @@ pub struct HostValues {
     /// T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code] clearClaudeEntrypoint`。書かなければ false)。クレジットを使う間
     /// だけの手当て (dotfiles-private の docs/adr/091_t3_code_opt_in_*)。Linux の `dotfiles.t3Code.clearClaudeEntrypoint` と同じ
     pub t3_clear_claude_entrypoint: bool,
+    /// Tailscale の無人運転 (Run unattended) のポリシーを always にするか (`[tailscale] unattended`。書かなければ false)。道具の switch でなく
+    /// 値にするのは、グループ all でも既定を off にするため (all は道具の switch を全部 on にする)。使うのは道具の switch `windowsTailscale` の手順
+    /// tailscale-unattended だけ (true なら HKLM のポリシー UnattendedMode を always にし、false なら dotfiles が書いた always だけを外す)
+    pub tailscale_unattended: bool,
     /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ `PowerValues::default` の値)。使うのは道具の switch `windowsPower` の手順 power だけ
     pub power: PowerValues,
     /// WSL に入れる distro と名前 (`[wsl]`。書かなければ Ubuntu-24.04 を u24 で)。使うのは道具の switch `windowsWsl` の手順 wsl だけ
@@ -797,6 +805,7 @@ impl HostValues {
             sshd_allow_users: None,
             sshd_allow_from: None,
             t3_clear_claude_entrypoint: false,
+            tailscale_unattended: false,
             power: PowerValues::default(),
             wsl: WslValues::default(),
             cc_pages_port: None,
@@ -1282,6 +1291,30 @@ fn parse_t3_code(v: &toml::Value) -> Result<bool, String> {
     }
 }
 
+/// `[tailscale]` を読む (Tailscale の無人運転のポリシーを always にするか)。書けるのは unattended だけ
+fn parse_tailscale(v: &toml::Value) -> Result<bool, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("tailscale は [tailscale] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "unattended")
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[tailscale] に知らないキーがあります: {} (書けるのは unattended だけ)",
+            unknown.join(", ")
+        ));
+    }
+    match t.get("unattended") {
+        None => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| {
+            "[tailscale] の unattended は true か false で書いてください".to_string()
+        }),
+    }
+}
+
 /// 電源とスクリーンセーバーの値 (`[power]`)。どれも電源につないだとき (AC) の値で、分 (0 は「しない」)。バッテリーのときの値には触らない
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PowerValues {
@@ -1609,15 +1642,25 @@ pub fn parse_with_version(
         .map(String::as_str)
         .filter(|k| {
             ![
-                "group", "tools", "runner", "opReason", "sshd", "t3Code", "power", "wsl",
-                "ccPages", "notion", "claude",
+                "group",
+                "tools",
+                "runner",
+                "opReason",
+                "sshd",
+                "t3Code",
+                "tailscale",
+                "power",
+                "wsl",
+                "ccPages",
+                "notion",
+                "claude",
             ]
             .contains(k)
         })
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1726,6 +1769,10 @@ pub fn parse_with_version(
         None => false,
         Some(v) => parse_t3_code(v).map_err(fail)?,
     };
+    let tailscale_unattended = match t.get("tailscale") {
+        None => false,
+        Some(v) => parse_tailscale(v).map_err(fail)?,
+    };
     let power = match t.get("power") {
         None => PowerValues::default(),
         Some(v) => parse_power(v).map_err(fail)?,
@@ -1763,6 +1810,7 @@ pub fn parse_with_version(
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
         t3_clear_claude_entrypoint,
+        tailscale_unattended,
         power,
         wsl,
         cc_pages_port,
@@ -1921,6 +1969,39 @@ mod tests {
         );
         let e = host("t3Code = true\n").unwrap_err();
         assert!(e.contains("[t3Code] の表"), "{e}");
+    }
+
+    /// [tailscale] unattended は道具の switch でなく値: 書かなければ false で、グループ all でも false (道具の switch は all で全部 on になる)
+    #[test]
+    fn tailscale_unattended_defaults_to_false_even_in_all() {
+        let h = host("[tools]\nwindowsTailscale = true\n[tailscale]\nunattended = true\n").unwrap();
+        assert!(h.tool("windowsTailscale"));
+        assert!(h.tailscale_unattended);
+        assert!(!host("").unwrap().tailscale_unattended);
+        assert!(!host("[tailscale]\n").unwrap().tailscale_unattended);
+        assert!(
+            !host("[tailscale]\nunattended = false\n")
+                .unwrap()
+                .tailscale_unattended
+        );
+        let all = host("group = \"all\"\n").unwrap();
+        assert!(all.tool("windowsTailscale"));
+        assert!(!all.tailscale_unattended);
+        assert!(!HostValues::missing(Path::new("h.toml"), groups()).tailscale_unattended);
+        let e = host("[tailscale]\nunattended = \"always\"\n").unwrap_err();
+        assert!(
+            e.contains("[tailscale] の unattended は true か false"),
+            "{e}"
+        );
+        let e = host("[tailscale]\nunattendedMode = true\n").unwrap_err();
+        assert!(
+            e.contains(
+                "[tailscale] に知らないキーがあります: unattendedMode (書けるのは unattended だけ)"
+            ),
+            "{e}"
+        );
+        let e = host("tailscale = true\n").unwrap_err();
+        assert!(e.contains("[tailscale] の表"), "{e}");
     }
 
     #[test]
@@ -2905,7 +2986,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",

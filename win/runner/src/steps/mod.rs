@@ -487,6 +487,7 @@ mod tests {
                 (98, "orca-settings"),
                 (98, "orca-update-delay"),
                 (98, "t3-code-settings"),
+                (98, "tailscale-unattended"),
                 (99, "agent-selector"),
                 (99, "cc-pages"),
                 (99, "claude-accounts"),

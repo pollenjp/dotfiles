@@ -1,5 +1,6 @@
-//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97・99)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI)・
-//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
+//! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97・98・99)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI)・
+//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー・Tailscale の
+//! 無人運転のポリシー) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
 //! 写さず、1 つの約束で ps1 を流す:
 //!
 //! | `-Check` の終了コード | 意味 | apply がすること |
@@ -497,7 +498,49 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには dotfiles apply --steps wsl を流し直す (PowerShell の Install-Wsl には、ホストの値と同じ -Distribution・-Name を渡す。WSL の機能は UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
     },
+    // Tailscale の無人運転 (Run unattended) のシステムポリシー。ホストの値の [tailscale] unattended が true なら HKLM\SOFTWARE\Policies\Tailscale の
+    // UnattendedMode を always にし (値が無いときだけ書く。ps1 が System32 の Windows PowerShell を UAC で昇格させる)、書かなければ・false なら
+    // dotfiles が書いた always だけを外す (書いた記録は ps1 が %LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json に置く)。書いた・
+    // 外した後は ps1 が tailscale syspolicy reload で Tailscale に読み直させる (サービスは再起動しないので、Tailscale 越しの接続は切れない)。
+    // Tailscale を入れる手順 tailscale (96) の後に流す
+    EnsureSpec {
+        id: "tailscale-unattended",
+        order: 98,
+        title: "Tailscale の無人運転 (Run unattended) のポリシーを、ホストの値の [tailscale] unattended に揃える (HKLM に書くので UAC の確認が出る)",
+        gate: Gate::Tool("windowsTailscale"),
+        script: "win/tailscale/Set-TailscaleUnattended.ps1",
+        params: &[],
+        host_params: Some(tailscale_unattended_params),
+        command: "Set-TailscaleUnattended",
+        sync_notice: "Tailscale の無人運転のポリシーがホストの値の [tailscale] unattended と違うので、揃えます",
+        header: "Tailscale の無人運転のポリシー (HKLM",
+        check_secs: 60,
+        // UAC の確認を押すまでの間と、書いた後に Tailscale が無人運転に切り替わるのを ps1 が待つ間 (10 秒まで)
+        apply_secs: 600,
+        uac: true,
+        reboot: false,
+        ok_text: "Tailscale の無人運転のポリシーは、ホストの値の [tailscale] unattended と揃っています。",
+        install_notice: "",
+        drift: "ホストの値の [tailscale] unattended と違う",
+        done: &[
+            "Tailscale の無人運転のポリシーを、ホストの値の [tailscale] unattended に揃えました (Tailscale のサービスは再起動していない。今の無人運転は上の表の「今の無人運転」)。",
+        ],
+        fix: &[
+            "[段 1: コマンド] 揃えるには dotfiles apply --steps tailscale-unattended を流し直す (UAC の確認で「はい」を押す。管理者でない SSH の会話では出せないので、デスクトップの端末で流す。PowerShell の Set-TailscaleUnattended には、ホストの値と同じ -Unattended always か unset を渡す)",
+        ],
+    },
 ];
+
+/// 手順 tailscale-unattended に渡す、ホストの値の [tailscale] unattended (true なら always、書かなければ・false なら unset。unset は dotfiles が
+/// 書いた always だけを外す)
+fn tailscale_unattended_params(h: &HostValues) -> Vec<(&'static str, String)> {
+    let value = if h.tailscale_unattended {
+        "always"
+    } else {
+        "unset"
+    };
+    vec![("Unattended", value.to_string())]
+}
 
 /// 手順 wsl に渡す、ホストの値の [wsl] の値 (どちらも英数字と . _ - だけ。host.rs が確かめる)
 fn wsl_params(h: &HostValues) -> Vec<(&'static str, String)> {
@@ -1351,12 +1394,18 @@ mod tests {
         assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 
-    /// 段の印: 新しい PC の流れで出る ps1 (OneDrive・プライバシー・電源・WSL) の ※ の行と、手順の fix・再起動の行・manual_command は、
-    /// どれも頭に段の印 (report::TIERS) を付ける。印は ps1 の「※ 」のすぐ後ろで、runner は「※ 」を落として表に写す
+    /// 段の印: 新しい PC の流れで出る ps1 (OneDrive・プライバシー・電源・WSL・Tailscale の無人運転) の ※ の行と、手順の fix・再起動の行・
+    /// manual_command は、どれも頭に段の印 (report::TIERS) を付ける。印は ps1 の「※ 」のすぐ後ろで、runner は「※ 」を落として表に写す
     #[test]
     fn new_pc_notes_carry_a_tier() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        for id in ["onedrive-removal", "privacy-user", "power", "wsl"] {
+        for id in [
+            "onedrive-removal",
+            "privacy-user",
+            "power",
+            "wsl",
+            "tailscale-unattended",
+        ] {
             let text = std::fs::read_to_string(repo.join(spec(id).script)).unwrap();
             let mut seen = 0;
             for (i, line) in text.lines().enumerate() {
@@ -2000,6 +2049,128 @@ mod tests {
             );
         }
         assert_eq!(ends(&calls), vec!["-Check", ""]);
+    }
+
+    /// tailscale-unattended: ホストの値の [tailscale] unattended (書かなければ false) を -Unattended always・unset にして、-Check にも揃える流れにも
+    /// 渡す。道具の switch は windowsTailscale (Tailscale を入れる手順 tailscale と同じ) で、order は入れる手順 (96) の後の 98。書く・外す締めの行は
+    /// どちらも「→ Set-TailscaleUnattended で揃える」を含むので、apply は ps1 を流し直す (UAC を先に知らせる)。dotfiles が書いていない値は揃えずに知らせる
+    #[test]
+    fn tailscale_unattended_passes_the_host_value_and_follows_the_closing_lines() {
+        let groups = Groups::embedded().unwrap();
+        let default = HostValues::missing(Path::new("h.toml"), groups.clone());
+        assert_eq!(
+            tailscale_unattended_params(&default),
+            vec![("Unattended", "unset".to_string())]
+        );
+        let on = crate::host::parse(
+            "[tools]\nwindowsTailscale = true\n[tailscale]\nunattended = true\n",
+            Path::new("h.toml"),
+            groups.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            tailscale_unattended_params(&on),
+            vec![("Unattended", "always".to_string())]
+        );
+        // グループ all でも、書かなければ unset (道具の switch と違い、all で on にならない)
+        let all = crate::host::parse("group = \"all\"\n", Path::new("h.toml"), groups).unwrap();
+        assert_eq!(
+            tailscale_unattended_params(&all),
+            vec![("Unattended", "unset".to_string())]
+        );
+
+        let s = spec("tailscale-unattended");
+        assert_eq!(s.gate, Gate::Tool("windowsTailscale"));
+        assert!(s.uac);
+        assert!(!s.reboot);
+        assert_eq!(s.order, 98);
+        assert_eq!(s.script, "win/tailscale/Set-TailscaleUnattended.ps1");
+        assert!(!s.sync_notice.is_empty());
+
+        // 締めの行は ps1 の字 (書く・外す・dotfiles が書いていない値)
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = std::fs::read_to_string(repo.join(s.script)).unwrap();
+        let write = "⚠️ Tailscale の無人運転のポリシーが無い → Set-TailscaleUnattended で揃える (UAC の確認が出る) ⚠️";
+        let remove = "⚠️ dotfiles が書いた Tailscale の無人運転のポリシーが残っている (ホストの値は書かない) → Set-TailscaleUnattended で揃える (-Unattended unset で外す。UAC の確認が出る) ⚠️";
+        assert!(text.contains(write));
+        assert!(text.contains(remove));
+        assert!(text.contains(
+            "\"⚠️ Tailscale の無人運転のポリシーに、dotfiles が書いていない値 ($(Format-TailscaleUnattendedValue -Value $Value -Kind $Kind)) がある → ※ の手順で直す ⚠️\""
+        ));
+        let header = "Tailscale の無人運転のポリシー (HKLM\\SOFTWARE\\Policies\\Tailscale の UnattendedMode。書く・外すときは UAC の確認が出る)";
+        assert!(text.contains(header));
+
+        for line in [write, remove] {
+            let drift = (1, vec![header.to_string(), line.to_string()]);
+            let (o, _, calls) = run(
+                "tailscale-unattended",
+                &sys(drift.clone(), (0, vec![])),
+                Mode::Check,
+            );
+            assert_eq!(
+                o,
+                vec![Outcome::new(
+                    Kind::Fix,
+                    "ホストの値の [tailscale] unattended と違う → apply で揃える (Set-TailscaleUnattended.ps1)"
+                )],
+                "{line}"
+            );
+            assert_eq!(ends(&calls), vec!["-Check"]);
+
+            let (o, out, calls) = run("tailscale-unattended", &sys(drift, (0, vec![])), APPLY);
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{line}");
+            assert_eq!(ends(&calls), vec!["-Check", ""]);
+            // 書かないホスト (既定) の値を、-Check にも揃える流れにも渡す
+            for c in &calls {
+                assert!(
+                    c.contains("Set-TailscaleUnattended.ps1' -Unattended 'unset'"),
+                    "{c}"
+                );
+            }
+            assert!(out.contains("UAC の確認が出ることがあります"), "{out}");
+            assert!(out.contains(s.sync_notice), "{out}");
+        }
+
+        // dotfiles が書いていない値: 揃えずに、ps1 の締めの行のわけと ※ の行を出す (apply も -Check だけ)
+        let held = (
+            1,
+            vec![
+                header.to_string(),
+                "⚠️ Tailscale の無人運転のポリシーに、dotfiles が書いていない値 (never) がある → ※ の手順で直す ⚠️".to_string(),
+                "※ [段 3: 人] 組織の管理なら管理者に聞く".to_string(),
+            ],
+        );
+        let (o, _, calls) = run("tailscale-unattended", &sys(held, (0, vec![])), APPLY);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Manual);
+        assert_eq!(
+            o[0].text,
+            "Tailscale の無人運転のポリシーに、dotfiles が書いていない値 (never) がある → ※ の手順で直す (runner は揃えない)"
+        );
+        assert_eq!(o[0].notes, vec!["[段 3: 人] 組織の管理なら管理者に聞く"]);
+        assert_eq!(ends(&calls), vec!["-Check"]);
+
+        // 揃えた後に ※ (Tailscale がまだ無人運転になっていない) が残れば、それを添えた ⚠ の行を足す
+        let after = (
+            0,
+            vec![
+                "※ [段 3: 人] ポリシーは書いたが、Tailscale はまだ無人運転になっていない"
+                    .to_string(),
+            ],
+        );
+        let (o, _, _) = run(
+            "tailscale-unattended",
+            &sys((1, vec![header.to_string(), write.to_string()]), after),
+            APPLY,
+        );
+        assert_eq!(
+            o,
+            vec![
+                Outcome::new(Kind::Ok, "揃えた"),
+                Outcome::new(Kind::Manual, "揃えたが、※ の手順ですることが残っている")
+                    .note("[段 3: 人] ポリシーは書いたが、Tailscale はまだ無人運転になっていない"),
+            ]
+        );
     }
 
     /// privacy-user・privacy-machine: 1 つの ps1 に -Scope User・-Scope Machine を渡す 2 つの手順 (同じ switch)。UAC を先に知らせるのは PC 全体の
