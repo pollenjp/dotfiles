@@ -2099,6 +2099,8 @@ mod tests {
         ));
         let header = "Tailscale の無人運転のポリシー (HKLM\\SOFTWARE\\Policies\\Tailscale の UnattendedMode。書く・外すときは UAC の確認が出る)";
         assert!(text.contains(header));
+        // 渡す値 (always・unset) は、ps1 の -Unattended が受ける値
+        assert!(text.contains("[ValidateSet('always', 'unset')][string]$Unattended"));
 
         for line in [write, remove] {
             let drift = (1, vec![header.to_string(), line.to_string()]);
