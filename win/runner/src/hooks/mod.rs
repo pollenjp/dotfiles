@@ -13,22 +13,26 @@ pub mod agy;
 pub mod codex;
 pub mod docs_guard;
 pub mod guard;
+pub mod lang_nudge;
 pub mod pr_assignee_nudge;
 pub mod run_through_nudge;
 pub mod statusline;
+pub mod video_offer_nudge;
 
 use crate::process::Sys;
 use serde_json::Value;
 use std::path::PathBuf;
 
 /// Windows に写した hook の名前 (`claude-hook <名前>`)。Linux の `nix/files/claude/hooks/<名前>.sh` と同じ名前
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 9] = [
     "docs-guard",
     "gist-guard",
     "install-iac-guard",
+    "lang-nudge",
     "pr-assignee-nudge",
     "public-vocab-guard",
     "run-through-nudge",
+    "video-offer-nudge",
     "xref-guard",
 ];
 
@@ -39,9 +43,11 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
         "docs-guard" => docs_guard::run(&input, sys),
         "gist-guard" => quiet(|| guard::gist::run(raw, &input, sys)),
         "install-iac-guard" => quiet(|| guard::iac::run(raw, &input, sys)),
+        "lang-nudge" => quiet(|| lang_nudge::run(raw, &input, sys)),
         "pr-assignee-nudge" => pr_assignee_nudge::run(&input, sys),
         "public-vocab-guard" => quiet(|| guard::vocab::run(raw, &input, sys)),
         "run-through-nudge" => run_through_nudge::run(&input),
+        "video-offer-nudge" => video_offer_nudge::run(&input, sys),
         "xref-guard" => quiet(|| guard::xref::run(raw, &input, sys)),
         _ => None,
     }

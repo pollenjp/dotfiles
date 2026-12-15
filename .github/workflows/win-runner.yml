@@ -62,6 +62,9 @@ on:
       - "nix/tests/gist-guard.test.sh"
       - "nix/tests/install-iac-guard.test.sh"
       - "nix/tests/public-vocab-guard.test.sh"
+      # tests/nudge_suites.rs が Rust の写しに流す bash の版の試験
+      - "nix/tests/video-offer-nudge.test.sh"
+      - "nix/tests/lang-nudge.test.sh"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"
@@ -113,6 +116,9 @@ on:
       - "nix/tests/gist-guard.test.sh"
       - "nix/tests/install-iac-guard.test.sh"
       - "nix/tests/public-vocab-guard.test.sh"
+      # tests/nudge_suites.rs が Rust の写しに流す bash の版の試験
+      - "nix/tests/video-offer-nudge.test.sh"
+      - "nix/tests/lang-nudge.test.sh"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"

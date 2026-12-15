@@ -14,6 +14,8 @@ Windows の runner (`win/runner/`。PowerShell の `dotfiles apply`) が配っ�
   `~/.claude/hooks/*.sh` は Linux の形。どれを入れたかは dotfiles の `win/README.md` の「Claude Code の設定」)
 - Claude の会話の git は、settings.json の env で commit・tag を無署名にし、GitHub へは gh の資格情報 (HTTPS) で通す (1Password の SSH の
   鍵を使わない)。GitHub の操作は gh で打つ
+- Git Bash には時刻帯のデータ (zoneinfo) が無く、`TZ=Asia/Tokyo date` は誤りを出さずに UTC (GMT) を返す。Git Bash で日本時間を出すときは
+  POSIX の形の `TZ=JST-9` を付けるか (`TZ=JST-9 date +%Y%m%d%H%M`)、PowerShell の `Get-Date` を使う
 <!-- @host: onePassword -->
 - SSH の中継を使うホストの op-reason の hook は、ssh の見える git (`git fetch`・`git push` など) を相手が HTTPS でも理由が無ければ止める。
   止められたら、何のために・どこへを 1 文の理由にして `OPREASON_SSH_REASON` に付けて打ち直す (GitHub は HTTPS で通るので、窓は出ない)

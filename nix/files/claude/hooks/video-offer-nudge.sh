@@ -44,6 +44,10 @@
 #
 # Codex CLI (nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが
 # 入力の形を直してこの script を流す (CLAUDE_CONFIG_DIR をそのエージェントの skill の置き場の親にする)。
+#
+# Windows の Claude Code では、同じふるまい (と文) を Rust に写した win/runner/src/hooks/video_offer_nudge.rs が動く (Git Bash に jq が
+# 無いため)。ここを直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせ、この script の試験
+# nix/tests/video-offer-nudge.test.sh を Rust の口にも流す)。
 
 set -u -o pipefail
 
