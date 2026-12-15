@@ -1,0 +1,45 @@
+name: link-picker-msi
+
+# win/link-picker/Install-LinkPicker.ps1 を、GitHub の Windows の runner で本当に流す (win/link-picker/Test-InstallLinkPicker.ps1)。固定した版の
+# link-picker の MSI と zip を Release から落とし、runner のユーザーに入れる・揃える・同じ版の別の build から上げる・部品を変える・下げる・
+# 開いている窓で止まる・zip に切り替える・MSI に戻すを流してから外す。Linux の pwsh の試験 (Install-LinkPicker.Tests.ps1。nix の workflow の
+# lint) は偽物の msiexec と link-picker.exe で流れを見るので、本物の Windows Installer と link-picker.exe はここで見る。Windows の runner が
+# ps1 を流す 2 つの PowerShell (pwsh と、pwsh の無い PC の Windows PowerShell 5.1) で流す。試験が読むのは win/link-picker/ の 2 つの ps1 だけ
+on:
+  push:
+    branches: [main]
+    paths:
+      - "win/link-picker/**"
+      - ".github/workflows/link-picker-msi.yml"
+  pull_request:
+    paths:
+      - "win/link-picker/**"
+      - ".github/workflows/link-picker-msi.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install-LinkPicker.ps1 (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Install-LinkPicker.ps1 を流す PowerShell (runner は pwsh、無ければ Windows PowerShell 5.1)。試験の本体は pwsh で流す
+        shell: [pwsh, powershell]
+    runs-on: windows-latest
+    # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 入れる・揃える・外す
+        shell: pwsh
+        run: ./win/link-picker/Test-InstallLinkPicker.ps1 -Shell ${{ matrix.shell }}
