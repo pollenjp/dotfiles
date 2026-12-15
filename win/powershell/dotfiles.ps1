@@ -629,6 +629,13 @@ function Install-OpReason { & "$HOME\.config\powershell\Install-OpReason.ps1" @a
 # 開いている・hook の途中 (ask-reason.exe が動いている) なら止まるので、終わってから打ち直す。dotfiles apply でも揃える (hook の登録も)。
 function Install-AskReason { & "$HOME\.config\powershell\Install-AskReason.ps1" @args }
 
+# Windows の link-picker (リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す自作の OSS) を、dotfiles で固定した版に揃える。
+# 中身は同じ場所へ配る Install-LinkPicker.ps1 (win/README.md の「link-picker」)。-Check なら確かめるだけ (登録と既定のブラウザも見る)。
+# GitHub の Release の per-user の MSI を、SHA-256 が合うときだけ %LOCALAPPDATA%\Programs\link-picker に入れる (UAC は出ない。Windows Installer を
+# 使えない PC は -Method zip)。link-picker の窓 (選ぶ窓・設定の窓) が開いていれば止まるので、閉じてから打ち直す。dotfiles apply でも揃える。
+# 既定のブラウザは替えない (設定 → アプリ → 既定のアプリ で人が選ぶ)。
+function Install-LinkPicker { & "$HOME\.config\powershell\Install-LinkPicker.ps1" @args }
+
 # Windows の ntn (Notion の CLI。winget の Notion.ntn) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-Ntn.ps1 (win/README.md の「ntn」)。-Check なら確かめるだけ。
 # 入れ替えが要るときは、動いている ntn を先に終わらせる (動いていると止まる)。dotfiles apply でも揃える。
