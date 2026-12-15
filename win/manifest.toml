@@ -130,6 +130,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-Tailscale.ps1"
 hint = "PowerShell で Install-Tailscale -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 tailscale が入れるのは、ホストの値の [tools] windowsTailscale が on のホストだけで、入っていないときだけ入れる (UAC の確認が出る)。入っていれば上げない。ログインは手でする)"
 
 [[files]]
+src = "tailscale/Set-TailscaleUnattended.ps1"
+dst = "%USERPROFILE%/.config/powershell/Set-TailscaleUnattended.ps1"
+hint = "PowerShell で Set-TailscaleUnattended -Check を打つと、Tailscale の無人運転のポリシー (HKLM の UnattendedMode) が always かが分かる (runner の dotfiles apply が always にするのは、ホストの値の [tailscale] unattended = true のマシンだけ (効くのは [tools] windowsTailscale が on のとき)。書く・外すときは UAC の確認が 1 回出る。false に戻すと dotfiles が書いた値だけを外す)"
+
+[[files]]
 src = "t3-code/Install-T3Code.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-T3Code.ps1"
 hint = "PowerShell で Install-T3Code -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsT3Code = true のマシンだけで、入っていないときだけ入れる。入っていれば上げない。サインインとログインは手でする)"

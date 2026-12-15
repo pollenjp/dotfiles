@@ -72,6 +72,7 @@ PowerShell の `Install-*`。
 | `mise/dotfiles-settings.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` | mise の設定のうち dotfiles が決める既定 (`minimum_release_age` などは Linux の mise と同じ値。mise は `config.toml` より弱い設定として読む) ([後述](#mise-の設定)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
+| `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、ホストの値の `[tailscale] unattended = true` のマシンだけ (既定は false で、グループ all でも書かない。[後述](#tailscale-の無人運転)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
@@ -509,10 +510,10 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の
   管理者に聞く)。コマンドで済んでも UAC の確認が出るものは段 1 にして、字に UAC と書く (「はい」は人が押す)。行の末尾の印は、その行の ※ の
   うちいちばん人の手が要る段。新しい PC の手順書 (dotfiles-private の `docs/runbooks/new-pc-windows.md`) の段の表と同じ分け方
-  - 印を付けているのは、新しい PC の流れで出る ※: `onedrive-removal`・`privacy-user`・`privacy-machine`・`power`・`wsl` の ps1 の ※ の行と、
+  - 印を付けているのは、新しい PC の流れで出る ※: `onedrive-removal`・`privacy-user`・`privacy-machine`・`power`・`wsl`・`tailscale-unattended` の ps1 の ※ の行と、
     `openssh`・`claude-desktop` の ※ (runner の表の字)、Windows にしか無い設定の手順 (ensure の型) の直し方と再起動の行、`-Check` の打ち方の行、
     UAC の確認が残ったときの行。ほかの手順の ※ には、まだ付けていない (印が無ければ、手順書の段の表に照らして読む)
-  - ps1 に ※ の行を足すときは「※ [段 N: …] …」と書く (runner の試験 `new_pc_notes_carry_a_tier` が、上の 4 つの ps1 (`privacy-user` と `privacy-machine` は同じ ps1) の ※ の行に印があるかを見る)
+  - ps1 に ※ の行を足すときは「※ [段 N: …] …」と書く (runner の試験 `new_pc_notes_carry_a_tier` が、上の 5 つの ps1 (`privacy-user` と `privacy-machine` は同じ ps1) の ※ の行に印があるかを見る)
 - 出す先が端末なら色を付ける (nix の setup.sh と同じ割り当て: ⚠ の行と ⚠️ の締めの行は太い黄 (落ちた・止めたものは赤)・runner が動けないときと
   `dotfiles manifest` の誤りの stderr の `!!` の行は赤・✔ は緑・↷ と · は薄く・見出しは太字・手順の途中の `!!` の行は黄。※ の行と pwsh の手順の出力には
   付けない)。パイプやファイルに流すときと、環境変数 `NO_COLOR` が空でないときは付けない (色の字が `←[1;33m` のように化ける端末では `$env:NO_COLOR = '1'`)
@@ -774,6 +775,9 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 [t3Code]                      # T3 Code の Claude の手当て (効くのは [tools] windowsT3Code = true のとき)
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
+[tailscale]                   # Tailscale の無人運転 (効くのは [tools] windowsTailscale = true のとき)
+unattended = true             # 無人運転のポリシー (HKLM の UnattendedMode) を always にする (既定 false。グループ all でも false。false は dotfiles が書いた値を外す)
+
 [power]                       # 電源とスクリーンセーバー (効くのは [tools] windowsPower = true のとき。電源につないだときの値で、分。0 はしない)
 monitorOffMinutes = 120       # 画面を消すまで (書かなければ 120)
 sleepMinutes = 300            # スリープするまで (書かなければ 300)
@@ -803,7 +807,7 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
@@ -850,6 +854,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
+- `[tailscale] unattended` は、Tailscale を無人運転 (Run unattended) にするホストが `true` で書く (書かなければ false。道具の switch でなく値なので、
+  グループ all でも false)。効くのは `windowsTailscale` が on のときで、手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale` の
+  `UnattendedMode` を `always` にする (UAC の確認が出る)。false に戻すと、dotfiles が書いた値だけを外す。`true`・`false` でない値と知らないキーは
+  runner が止める ([Tailscale の無人運転](#tailscale-の無人運転))
 - `[sshd] authorizedKeys` は sshd に入れる公開鍵 ([鍵の置き方](#鍵の置き方))。runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しを置く。書かなければ null で、写しを
   置かない (前の写しは消す)。`[]` は鍵 0 本 (誰も入れない)。1 つの文字列が authorized_keys の 1 行 (前に `from="…"` を付けてよい) で、改行を含む値・
   authorized_keys の行として読めない値 (鍵の種類と base64 が無い・`#` で始まる) は runner が止める。実機の鍵と `from=` の IP は dotfiles-private にだけ書く
@@ -1019,6 +1027,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
 | 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
+| 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、書かない・false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
@@ -1040,9 +1049,9 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す
 - 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`firefox`・`google-drive`・`line`・`nodejs`・`notion-app`・`obs-studio`・`op-cli`・`rufus`・`screentogif`・`slack`・`voicemeeter`)・字体
-  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`)・Tailscale の無人運転のポリシー (`tailscale-unattended`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
-  ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Source`・`-Command`・`-Shortcut`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
+  ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Source`・`-Command`・`-Shortcut`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を、`Set-TailscaleUnattended.ps1` にはホストの値の `[tailscale] unattended` から `-Unattended always`・`unset` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
   入れた・揃えた後にも ※ の行が残れば (揃えられないものが残った・サインインし直すなど)、その行を添えた ⚠ の行を足す
 - 待つ上限は手順ごとに決める (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
   無い Claude Desktop も 1800 秒 (約 300 MB の MSIX と、UAC の確認を押すまでの間))。
@@ -6302,8 +6311,9 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 
 - false に戻しても runner は消さない (見なくなるだけ)。消すなら PowerShell で `winget pin remove --id Tailscale.Tailscale --exact` の後に
   `winget uninstall --id Tailscale.Tailscale --exact` を打つ (UAC の確認が出る)
-- tailnet へのログイン (タスクトレイの Tailscale のアイコンからの Log in・`tailscale up`・auth key) と Tailscale の設定は dotfiles では扱わない。
-  入れた後に、ユーザーが手でログインする
+- tailnet へのログイン (タスクトレイの Tailscale のアイコンからの Log in・`tailscale up`・auth key) は dotfiles では扱わない。入れた後に、
+  ユーザーが手でログインする。Tailscale の設定も、無人運転のポリシー (ホストの値で選んだマシンだけ。[Tailscale の無人運転](#tailscale-の無人運転))
+  のほかは扱わない
 - 置き場所は `C:\Program Files\Tailscale\` (`tailscale.exe`・`tailscaled.exe`・`tailscale-ipn.exe`)。版は `tailscale.exe version` の 1 行目で読む
   (別の置き場所に入れていても、PATH で引ければ読む)
 
@@ -6334,6 +6344,79 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
   repo の版 (`-Version` の既定値) の直し方を出す。入っている版が読めないときは、確かめ方 (`winget list --id Tailscale.Tailscale`) を出す
 - runner が待つ上限は、`-Check` が 120 秒、入れる `-IfMissing` が 600 秒。時間切れになったらそう出して先へ進む (runner は止めない)。
   入れるときに UAC の確認を押さないまま 600 秒たった場合は、⚠ で囲んで、手で打つコマンドも出す
+
+### Tailscale の無人運転
+
+無人運転 (Run unattended) が off の Windows では、Tailscale は、ログオンしたユーザーのタスクトレイの Tailscale がつなぐまで tailnet につながらない。
+Windows を再起動するとログオンするまで tailnet から届かず、tailnet と localhost だけで受ける [sshd](#sshd) にも hc にも入れない。
+`tailscale/Set-TailscaleUnattended.ps1` は、Tailscale のシステムポリシー `HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` (文字列) を
+`always` にして、無人運転に決める (dotfiles-private の ADR 166 (`docs/adr/166_win_tailscale_unattended_*`))。`tailscale up --unattended` は、
+ほかの flag も全部打ち直すことになるので使わない。
+
+- 書くのは runner の手順 `tailscale-unattended` (order 98。手順 `tailscale` で入れた後) で、ホストの値の `[tailscale] unattended = true` のマシンだけ。
+  道具の switch でなく値なので、書かなければ false (グループ all でも false)。効くのは `[tools] windowsTailscale` が on のとき:
+
+  ```toml
+  [tools]
+  windowsTailscale = true
+
+  [tailscale]
+  unattended = true
+  ```
+
+- 無人運転 (tailscaled の prefs の `ForceDaemon`) が on なら:
+  - Windows を起こすとログオンの前につながり、ログオフした後もつながったまま。tailnet の上では、無人運転が on になったときに Tailscale を使って
+    いたユーザーの端末のまま (そのユーザーの tailnet のアカウントでつなぐ)
+  - ポリシーで `always` にすると、タスクトレイの Tailscale のメニューから「Run unattended」が消え、トレイの設定からは切り替えられない。切るときは
+    ホストの値を false に戻す (下の「外す」)
+  - 同じ PC のほかの Windows のユーザーは、その間 Tailscale を使えない (Tailscale が「running in server mode」で断る)
+- tailscaled 自身がポリシーを `ForceDaemon` に当て、`ForceDaemon` が on になると、そのときのプロファイルを覚えて、次に Windows を起こしたときから
+  ログオンの前につなぐ。Windows の Tailscale は、手で書いたレジストリの値をグループ ポリシーの更新を知らされるまで読まないので、書いた・外した後に
+  ps1 が `tailscale syspolicy reload` で読み直させる (Tailscale 1.106 以降は、reload が tailscaled にも届く)。**Tailscale のサービスは再起動しない
+  ので、Tailscale 越しの接続 (sshd・hc) は切れない**
+- 書くのは値が無いときだけ。ほかの値 (`never`・`user-decides` など。組織の管理 (グループ ポリシー・MDM) か手で書いたもの) があれば、書き換えずに
+  ⚠ と ※ で知らせる
+- 書いたら、書いた記録 (`%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。書く前の値で、いつも null) を残す。外すのは、ホストの値を
+  false に戻した (か書かない) ときで、記録があって値が `always` のままのときだけ (記録も消す)。dotfiles が書いていない値 (記録の無い値。同じ PC の
+  ほかのユーザーが書いた値も) は外さない
+- ポリシーを外しても、無人運転そのもの (`ForceDaemon`) は on のまま残る (値が無いときは、Tailscale は今の値を変えない)。切るなら、外した後に
+  タスクトレイの Tailscale のメニューで「Run unattended」を外す (ps1 が ※ で知らせる)
+- 書く・外すときは UAC の確認が 1 回出る (HKLM なので、System32 の Windows PowerShell を昇格させて書く)。管理者の権限で動いていれば (昇格した端末・
+  管理者の SSH の会話) 直に書き、管理者でない SSH の会話では UAC を出せないので、揃えずに ※ で知らせる (デスクトップの端末で流す)
+- 表には今の無人運転 (`tailscale debug prefs` の `ForceDaemon`) も出すが、終了コードには数えない (tailnet にログインしていない・Tailscale が
+  動いていないと、ポリシーがあっても on にならない)。書いた後に 10 秒待っても on にならなければ、※ で知らせる
+- `windowsTailscale` を false にすると手順ごと off になり、runner はポリシーを外さない (Tailscale を消さないのと同じ)。外すなら、先に
+  `[tailscale] unattended = false` で `dotfiles apply` を流してから `windowsTailscale` を外すか、管理者の PowerShell で
+  `Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Tailscale' -Name UnattendedMode` を打つ
+
+| 打つもの | すること |
+| --- | --- |
+| `Set-TailscaleUnattended -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1 (dotfiles が書いていない値があって書き換えないときも 1)、レジストリを読めなければ 2 |
+| `Set-TailscaleUnattended` (PowerShell) | `always` を書く (値が無いときだけ。UAC の確認が出る)。書いた後に `tailscale syspolicy reload` |
+| `Set-TailscaleUnattended -Unattended unset` (PowerShell) | dotfiles が書いた `always` を外す (UAC の確認が出る) |
+| `dotfiles apply` (runner の手順 `tailscale-unattended`。order 98。`windowsTailscale` のマシンだけ) | ホストの値の `[tailscale] unattended` (true は `-Unattended always`、書かない・false は `-Unattended unset`) に揃える |
+
+確かめ方 (`dotfiles apply` で書いた後):
+
+1. `Set-TailscaleUnattended -Check` が「ポリシー : always」「dotfiles の記録 : あり」「今の無人運転 : on」を出す (`dotfiles check` の
+   `tailscale-unattended` の行は ✔)
+2. `tailscale syspolicy list` の `UnattendedMode` が `always`、`tailscale debug prefs` に `"ForceDaemon": true` がある (off のときは出ない)
+3. Windows を再起動し、ログオンする前に、tailnet のほかの端末から `tailscale ping <この PC>` や ssh が届く
+
+ps1 を書くときの注意:
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
+- 副作用の無い関数 (状態・表・締めの行・昇格した側の本文・`tailscale debug prefs` の読み方) と、レジストリ・昇格・`tailscale.exe` を偽物に差し替えた
+  流れは `tailscale/Set-TailscaleUnattended.Tests.ps1` で確かめる。Linux の pwsh で流すので Windows には触らない (このファイルは manifest に無いので
+  配られない):
+
+  ```sh
+  nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/tailscale/Set-TailscaleUnattended.Tests.ps1
+  ```
+
+- runner の `runner/src/steps/ensure.rs` は、終了コードと、状態の表の見出し (`Tailscale の無人運転のポリシー (HKLM`) と、締めの行の
+  「→ Set-TailscaleUnattended で揃える」「→ ※ の手順で直す」で分かれる。変えるときは向こうも直す
+- レジストリ・UAC・`tailscale.exe` に触る本物の部分は、実機で `-Check` と本番を打って確かめる
 
 ### Tailscale の新しい版が出たとき
 

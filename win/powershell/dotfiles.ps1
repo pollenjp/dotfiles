@@ -732,6 +732,11 @@ function cdrepo {
 # (Tailscale が自分で上がる)。tailnet へのログインは、入れた後にタスクトレイの Tailscale のアイコンから手でする。
 function Install-Tailscale { & "$HOME\.config\powershell\Install-Tailscale.ps1" @args }
 
+# Windows の Tailscale を無人運転 (Run unattended) にするシステムポリシー (HKLM\SOFTWARE\Policies\Tailscale の UnattendedMode = always) を書く。
+# 中身は同じ場所へ配る Set-TailscaleUnattended.ps1 (win/README.md の「Tailscale の無人運転」)。-Check なら確かめるだけ。-Unattended unset なら
+# dotfiles が書いた always だけを外す。書く・外すときは UAC の確認が 1 回出る (Tailscale のサービスは再起動しないので、接続は切れない)。
+function Set-TailscaleUnattended { & "$HOME\.config\powershell\Set-TailscaleUnattended.ps1" @args }
+
 # Windows の T3 Code (winget の T3Tools.T3Code) を固定した版で入れる。中身は同じ場所へ配る Install-T3Code.ps1 (win/README.md の
 # 「T3 Code」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。上げるときは T3 Code を閉じてから打つ。
 function Install-T3Code { & "$HOME\.config\powershell\Install-T3Code.ps1" @args }

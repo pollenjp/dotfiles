@@ -1023,6 +1023,14 @@ let
             v = if (toml.t3Code or { }).clearClaudeEntrypoint or false then "渡す" else "渡さない";
           }
           {
+            k = "Tailscale の無人運転のポリシーを書くか ([tailscale] unattended)";
+            v =
+              if (toml.tailscale or { }).unattended or false then
+                "書く (always。効くのは windowsTailscale が効くとき)"
+              else
+                "書かない (dotfiles が書いた値は外す)";
+          }
+          {
             k = "Notion へ書く skill の宛先 ([notion])";
             v =
               "profile: ${notion.profile or "書いていない"}"
