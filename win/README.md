@@ -6089,8 +6089,8 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 3. MSI の ProductCode と UpgradeCode を読む (`nix shell nixpkgs#msitools -c msiinfo export link-picker-windows-x64.msi Property`)。UpgradeCode が
    `Get-LinkPickerUpgradeCode` と同じかを見る (link-picker の `installer/windows/link-picker.wxs`)
 4. `link-picker/Install-LinkPicker.ps1` の表 (`Get-LinkPickerReleases`) に「版 = Msi・Zip・Exe・ProductCode」の行を足し (古い版の行は、入っている版を
-   名前で出すために残す)、`-Version` の既定値と、上の「今は」を新しい版にする。`Install-LinkPicker.Tests.ps1` の表の値の行と既定値の行、
-   `Test-InstallLinkPicker.ps1` の `$Version` も新しい版にする
+   名前で出すために残す)、`-Version` の既定値と、上の「今は」を新しい版にする。`Install-LinkPicker.Tests.ps1` の表の値の行と既定値の行も
+   新しい版にする (`Test-InstallLinkPicker.ps1` は `-Version` の既定値を読む)
 5. `Install-LinkPicker.Tests.ps1` を流して PR を出す (CI の `link-picker-msi` が、Windows の runner で新しい版を本当に入れて試す)
 6. merge したら、Windows で `dotfiles --self-update apply` (手順 `link-picker`) を流す。`link-picker.exe` が動いていて入れ替えられなかったら、窓を
    閉じてから `Install-LinkPicker` で揃える

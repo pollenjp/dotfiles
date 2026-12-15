@@ -28,9 +28,10 @@ if (-not $env:CI) {
 }
 
 $Script = Join-Path $PSScriptRoot 'Install-LinkPicker.ps1'
-# 表と URL は Install-LinkPicker.ps1 から読む (dot-source すると関数だけを読み、本体は走らない)
+# 表と URL は Install-LinkPicker.ps1 から読む (dot-source すると関数だけを読み、本体は走らない)。固定した版は -Version の既定値 (param の AST)
 . $Script
-$Version = '0.1.0'
+$Version = ([Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null).ParamBlock.Parameters |
+        Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
 $Rel = (Get-LinkPickerReleases)[$Version]
 $UpgradeCode = Get-LinkPickerUpgradeCode
 
