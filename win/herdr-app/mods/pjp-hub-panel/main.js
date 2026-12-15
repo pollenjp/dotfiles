@@ -111,7 +111,8 @@
 //   - 上の段に、開け閉めの印の欄 (▸・▾)・ID (ticket の行は、その右に ID を写すボタン。下の「ID を写すボタン」)・状態の札・題・who の札
 //     (誰が・どこで。例 "子 C · example-wsl/t6v"。ハブの行は "ハブ") を並べ、
 //     入らなければ札や題が次の段へ回る (長い ID・題・who は縮んで折り返す)。その下に steps の段 (flow の段と同じ札と ›。active は点滅。
-//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」)、その下に note (一言。小さく。空白だけを除く)、その下に
+//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」。answer の無い active の merge の段は、mod が下の open の
+//     PR から answer を作る。下の「merge の段」)、その下に note (一言。小さく。空白だけを除く)、その下に
 //     children を 1 段下げて出す。ID と題は url を開く (一覧の行と同じく http と https だけ。
 //     ダブルクリックの 2 回目は数えない)。ID の無い行 (item など) は題を太字にする。
 //   - 札: ticket は status (色は tickets の行と同じ)、pr は state と ci (prs の行と同じ)。item には状態の札を出さない。who は枠だけの muted
@@ -238,6 +239,16 @@
 //   印だけ (row は見なくてよい。無い印は、もう扱って answer を外した段のもので、まとめのペインが閉じている間は mod が外せずに残る)。扱ったら、
 //   その段の answer を外し、state を done にして書く (mod がその印を外す)。印のファイルは書き換えない。この「段の answer:」の字の無い mod は
 //   answer を読まず、段を押せないだけ (answer を書いても害は無い)。
+// merge の段: 木の行の段のうち、label が merge (前後の空白を除き、大文字小文字を問わない) で state が "active" (字のまま比べる) の段に、
+//   押せる answer が無ければ (無い・空・改行を含むなど、上の「段の answer」で押せない値)、mod が answer を作って押せる札にする (ユーザーが
+//   panel から子の PR の merge を頼めるように。ハブは merge の段に answer を書かなくてよい)。作る answer は「<PR の id>・<PR の id> -> merge して」で、
+//   PR の id は、その行そのものと下 (深さを問わない children) の、kind が pr で state が open (前後の空白を除き、大文字小文字を問わない。draft は
+//   数えない) の行の id (前後の空白を除く。木の順で、同じ id は 1 つ)。id が無い・空白だけ・改行や制御文字・引用符・` ・$ を含む PR の行は数えず、
+//   数える PR が 1 本も無ければ answer を作らず、段は押せないまま。ハブが押せる answer を書いた段は、書いた answer をそのまま使う。計算は隣の
+//   merge-step.js。作った answer は panel.json に無いだけで、上の「段の answer」の段と同じに扱う (札・確かめ・送り方・押した印の answer に
+//   作った字を書く・印を外すときも作った字で比べる)。PR が増えた・merge した・draft に戻したなどで作る字が替わると、押した印は外れる。
+//   ハブが押した印を拾うときは、answer の無い merge の段にも同じ決まりで answer を作って比べる (pjp-hc-hub の references/panel.md の
+//   「段を押した印 (panel.steps.json)」)。
 //
 // 済んだもの: ハブが panel.json に残す済んだもの (work・flow・tickets・prs の済んだ行と done の段・ハブが done を書いた節) は、消さずに、字を
 //   小さく・色を薄く・間を詰めて出し、畳める行と節は初めから畳む。出す・出さないは変えず、見た目だけを変える。
@@ -450,6 +461,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { writeTextFile } from "herdr"; // 節を消す印・段の押した印のファイル (panel.json の隣) を書く
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, shouldRefocus } from "./questions-pane.js"; // 問いを開くボタン
+import { mergeAnswer } from "./merge-step.js"; // merge の段
 import { hc, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -608,6 +620,13 @@ const stepOf = (v) => {
   const o = objOr(v);
   return { label: o.label == null ? "" : str(o.label), state: o.state, answer: answerOf(o.answer) };
 };
+// 木の行 (r) の段を、段の札に渡す形 (stepOf) に。押せる answer の無い active の merge の段は、mod が作った answer を入れる (頭のコメントの
+// 「merge の段」。作れなければ null のまま)。木を描くときと、押した印を外すかを決めるとき (liveSteps) で同じものを使う
+const rowSteps = (r) =>
+  listOf(r.steps).map((v) => {
+    const s = stepOf(v);
+    return s.answer != null ? s : { ...s, answer: answerOf(mergeAnswer(r, v)) };
+  });
 // 木の行の名前 (開け閉めを覚える鍵と、押した印の row)。行の id (数なら字にしたもの)。id の無い・空の行は木の中の位置 (path。rows の何番目から
 // children の何番目へ、0 から数えて . でつないだ字) の頭に "@" を付けたもの
 const rowName = (r, path) => {
@@ -701,10 +720,7 @@ const liveSteps = (secs) => {
       const r = objOr(v);
       const p = path === "" ? String(i) : `${path}.${i}`;
       const row = rowName(r, p);
-      for (const st of listOf(r.steps)) {
-        const { label, answer } = stepOf(st);
-        if (answer != null) keys.add(pressKey(sec, row, label, answer));
-      }
+      for (const { label, answer } of rowSteps(r)) if (answer != null) keys.add(pressKey(sec, row, label, answer));
       walk(sec, r.children, p);
     });
   for (const s of secs) if (s?.type === "work") walk(markKey(s) ?? "", s.rows, "");
@@ -3072,7 +3088,7 @@ export default class HubPanel extends View {
     };
     if (open && steps.length > 0) {
       const at = { section: sec, row: rowName(r, path) }; // 押した印の section と row (頭のコメントの「段の answer」)
-      piece(this.treePiece(g, lined, small ? 2 : 4, this.workSteps(steps.map(stepOf), `w-${id}-${path}`, at, c), c), `hp-wsp-${id}-${path}`);
+      piece(this.treePiece(g, lined, small ? 2 : 4, this.workSteps(rowSteps(r), `w-${id}-${path}`, at, c), c), `hp-wsp-${id}-${path}`);
     }
     if (open && hasNote)
       piece(this.treePiece(g, lined, small ? 1 : 2, div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(note), c), `hp-wnp-${id}-${path}`);
