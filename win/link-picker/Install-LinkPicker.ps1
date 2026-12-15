@@ -820,7 +820,8 @@ function Close-LinkPickerWorkArea {
 }
 
 # 固定した版の MSI を落として確かめ、置き場所に入れる。入れられたら $true。
-# 入れられないときは、わけを出して $false を返し、置き場所を前の中身に戻す (落とした物は消す。入れかけた MSI の登録は外す)
+# 入れられないときは、わけを出して $false を返し、置き場所を前の中身に戻す (落とした物は消す。入れかけた MSI の登録は外す)。先に /x で外した
+# 登録は戻せない (入れたときの MSI が無い) ので、戻した後もブラウザとして登録されていない形になることと、打ち直すコマンド (FixCommand) を出す
 function Save-LinkPickerMsi {
     param(
         [string]$Url,
@@ -831,7 +832,8 @@ function Save-LinkPickerMsi {
         $State,
         [string]$Target,
         [bool]$DesktopShortcut = $false,
-        [bool]$UserPath = $false
+        [bool]$UserPath = $false,
+        [string]$FixCommand = 'Install-LinkPicker'
     )
     $area = Initialize-LinkPickerWorkArea -InstallDir $InstallDir
     $parent = $area.Parent
@@ -844,7 +846,8 @@ function Save-LinkPickerMsi {
     # KeptCode: 前からあって外していない登録 (MajorUpgrade で上げる前の登録。/i が落ちれば Windows Installer が戻す)。
     # 落ちたときに外すのは、それと違う登録 (この実行が入れかけたもの) だけ
     $before = if ($State.MsiReg) { $State.MsiReg } else { $State.OtherMsiReg }
-    $tx = @{ KeepOld = $false; KeepLogs = @(); BackedUp = $false; KeptCode = $(if ($before) { "$($before.ProductCode)" } else { '' }) }
+    # Removed: この実行が先に /x で外した登録の ProductCode (落ちても戻せない)
+    $tx = @{ KeepOld = $false; KeepLogs = @(); BackedUp = $false; KeptCode = $(if ($before) { "$($before.ProductCode)" } else { '' }); Removed = '' }
     $undo = {
         $now = Get-LinkPickerMsiRegistration
         if ($now -and ("$($now.ProductCode)" -ne $tx.KeptCode)) {
@@ -854,18 +857,23 @@ function Save-LinkPickerMsi {
                 Write-Host "  外すには: msiexec /x $($now.ProductCode) /qn /norestart (外した後に Install-LinkPicker を打ち直す)"
             }
         }
-        if (-not $tx.BackedUp) { return }
-        if (Test-Path -LiteralPath $InstallDir) {
-            Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($tx.BackedUp) {
+            if (Test-Path -LiteralPath $InstallDir) {
+                Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            try {
+                Move-LinkPickerDirectory -Source $old -Destination $InstallDir
+                $tx.BackedUp = $false
+                Write-Host '前の中身に戻した'
+            } catch {
+                $tx.KeepOld = $true
+                Write-Host "前の中身を戻せなかった: $($_.Exception.Message)"
+                Write-Host "前の中身は $old に残してある (中の link-picker.exe を、手で $InstallDir へ戻せる)"
+            }
         }
-        try {
-            Move-LinkPickerDirectory -Source $old -Destination $InstallDir
-            $tx.BackedUp = $false
-            Write-Host '前の中身に戻した'
-        } catch {
-            $tx.KeepOld = $true
-            Write-Host "前の中身を戻せなかった: $($_.Exception.Message)"
-            Write-Host "前の中身は $old に残してある (中の link-picker.exe を、手で $InstallDir へ戻せる)"
+        if ($tx.Removed) {
+            Write-Host "⚠️ 先に外した MSI ($($tx.Removed)) は戻せない。今は MSI の登録もブラウザとしての登録も無いので、既定のブラウザにしていればリンクが開かない ⚠️" -ForegroundColor Yellow
+            Write-Host "  わけを直して $FixCommand を打ち直す (dotfiles apply --steps link-picker でもよい)。急ぐなら、置き場所の link-picker.exe の設定の窓 ($InstallDir\link-picker.exe --settings) で「登録し直す」を押す"
         }
     }
     try {
@@ -920,6 +928,7 @@ function Save-LinkPickerMsi {
                 return $false
             }
             $tx.KeptCode = ''
+            $tx.Removed = "$($before.ProductCode)"
         }
         $msiArgs = Get-LinkPickerMsiArguments -MsiPath $download -InstallDir $InstallDir -DesktopShortcut $DesktopShortcut -UserPath $UserPath -LogPath $log
         Write-Host "MSI を入れる: msiexec $($msiArgs -join ' ')"
@@ -1153,7 +1162,7 @@ function Invoke-InstallLinkPicker {
         }
     }
     if ($Method -eq 'msi') {
-        $saved = Save-LinkPickerMsi -Url (Get-LinkPickerDownloadUrl -Version $Version -Method 'msi') -ExpectedMsi $rel['Msi'] -ExpectedExe $rel['Exe'] -TargetCode $rel['ProductCode'] -InstallDir $InstallDir -State $state -Target $Version -DesktopShortcut ([bool]$DesktopShortcut) -UserPath ([bool]$UserPath)
+        $saved = Save-LinkPickerMsi -Url (Get-LinkPickerDownloadUrl -Version $Version -Method 'msi') -ExpectedMsi $rel['Msi'] -ExpectedExe $rel['Exe'] -TargetCode $rel['ProductCode'] -InstallDir $InstallDir -State $state -Target $Version -DesktopShortcut ([bool]$DesktopShortcut) -UserPath ([bool]$UserPath) -FixCommand $fixCommand
     } else {
         $saved = Save-LinkPickerZip -Url (Get-LinkPickerDownloadUrl -Version $Version -Method 'zip') -ExpectedZip $rel['Zip'] -ExpectedExe $rel['Exe'] -InstallDir $InstallDir -State $state
     }

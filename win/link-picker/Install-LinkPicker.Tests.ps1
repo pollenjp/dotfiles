@@ -766,6 +766,16 @@ Test-Case '入れた exe が固定した値と合わない: 入れかけた MSI 
     ($r.Code -eq 1) -and ($r.Exe -eq $exeOld) -and ($null -eq $r.MsiRegAfter) -and
     ($r.Calls -eq "Download MsiInstall MsiUninstall $($Fix.V.Code)") -and ($r.Text -like '*MSI で入れた link-picker.exe が固定した値と合わない*')
 }
+Test-Case '/x の後に /i が落ちた: 前の中身に戻し、先に外した MSI は戻せないこと (ブラウザの登録が無い形) と打ち直し方を出す' $true {
+    $r = Invoke-Flow -Have V -MsiReg $regV -DesktopShortcut -MsiFailCode 1618
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($regV.ProductCode) MsiInstall") -and ($r.Exe -eq $exeV) -and
+    ($null -eq $r.MsiRegAfter) -and ($r.Text -like '*前の中身に戻した*') -and
+    ($r.Text -like "*⚠️ 先に外した MSI ($($regV.ProductCode)) は戻せない*") -and ($r.Text -like '*Install-LinkPicker -DesktopShortcut を打ち直す*')
+}
+Test-Case 'MajorUpgrade の /i が落ちた (/x していない): 先に外した MSI の知らせは出さない (Windows Installer が前の登録に戻す)' $true {
+    $r = Invoke-Flow -Have Ci -MsiReg $regCi -MsiFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.MsiRegAfter.ProductCode -eq $Fix.Ci.Code) -and -not ($r.Text -like '*先に外した MSI*')
+}
 Test-Case '/x で外せない: /i を打たずに前の中身に戻して 1 (登録はそのまま)' $true {
     $r = Invoke-Flow -Have V -MsiReg $regV -DesktopShortcut -MsiUninstallFailCode 1603
     ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($regV.ProductCode)") -and ($r.Exe -eq $exeV) -and
