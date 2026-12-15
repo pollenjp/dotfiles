@@ -35,7 +35,7 @@
 //!   書かない。値が無ければ managed.json からキーを消し、空になった object も消す)。managed.json に commit していない変更があると止まる
 
 use super::import_pr::{self, PrPlan};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::{self, Jv};
@@ -73,6 +73,10 @@ impl Step for Terminal {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![sync(ctx, mode)]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 

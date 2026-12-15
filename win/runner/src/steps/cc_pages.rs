@@ -39,7 +39,7 @@ use super::claude_files::replace_file;
 use super::deploy::{self, Action, Gone, Problem};
 use super::ps1::{encoded_command, find_powershell};
 use super::release_bin::{Fetch, LAUNCH_HINT, classify};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::hooks::statusline::CC_PAGES_PORT;
@@ -790,6 +790,10 @@ impl Step for CcPages {
             ));
         }
         vec![summary(mode, ex.version.as_deref(), parts)]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD))
     }
 }
 

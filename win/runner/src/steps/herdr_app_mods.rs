@@ -18,7 +18,7 @@
 
 use super::herdr_app_pjp_spaces::MOD as HUB_MOD;
 use super::linker::{Linker, Source};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::is_link;
@@ -100,6 +100,14 @@ impl Step for HerdrAppMods {
         }
         prune(ctx, &mut w, &mods_dir, &keep, &[HUB_MOD]);
         w.finish(ctx, &record_path, None)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app"]
     }
 }
 

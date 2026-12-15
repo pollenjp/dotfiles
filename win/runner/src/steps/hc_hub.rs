@@ -26,7 +26,7 @@
 use super::claude_accounts::BIN_DIR_REL;
 use super::pjp_tools::exe_name;
 use super::ps1::run_streaming;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::process::{CommandSpec, Exit};
 use crate::report::Kind;
@@ -259,6 +259,19 @@ impl Step for HcHub {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         run_hub(ctx, mode, &HC)
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-skills", "pjp-tools"]
     }
 }
 

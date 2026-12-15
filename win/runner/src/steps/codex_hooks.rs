@@ -24,7 +24,7 @@
 use super::ask_reason_hook;
 use super::codex_files::hook_exe;
 use super::op_reason_hook;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -506,6 +506,19 @@ impl Step for CodexHooks {
             );
         }
         vec![o]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["ask-reason", "codex-files"]
     }
 }
 

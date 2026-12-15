@@ -10,7 +10,7 @@
 //! 値 (token) は持たない。token のファイル (`%USERPROFILE%\.config\claude-accounts\<名前>.env`) と入れた時刻の控えは見ない (見るのは
 //! `claude-account audit`)。`claude-account add` が流すのは手順 claude-accounts の本体だけなので、空の宣言で上書きしない。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo, generated};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, generated, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::host::claude_tokens_json;
 
@@ -43,6 +43,15 @@ impl Step for ClaudeTokens {
             desired.as_bytes(),
             "claude-tokens.json",
         )]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

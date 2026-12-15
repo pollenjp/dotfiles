@@ -20,7 +20,7 @@
 //! (dotfiles-private の docs/adr/090_win_claude_t3_launch_args_*)。
 
 use super::linker::{Linker, Source};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::{is_link, same_path};
@@ -112,6 +112,10 @@ impl Step for ClaudeT3 {
             ctx.say(*line);
         }
         w.finish(ctx, &record_path, None)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 

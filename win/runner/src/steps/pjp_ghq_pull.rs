@@ -11,7 +11,7 @@
 //! いつも on なので揃える。
 
 use super::release_bin::{self, ReleaseBinSpec, exe_name as bin_exe_name};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use std::path::{Path, PathBuf};
 
@@ -112,6 +112,14 @@ impl Step for PjpGhqPull {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![release_bin::sync(ctx, mode, &SPEC)]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        release_bin::apply_decision(ctx, &SPEC, check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 

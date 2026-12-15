@@ -23,7 +23,7 @@
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, ps_quote, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -736,6 +736,26 @@ impl Step for EnsureStep {
                 list_winget: true,
                 ..WingetNeeds::default()
             }
+        }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        if self.0.script == WINGET_APP {
+            return &["winget"];
+        }
+        match self.0.id {
+            "google-ime-only" => &["google-ime-install"],
+            "tailscale-unattended" => &["tailscale"],
+            _ => &[],
         }
     }
 }

@@ -23,7 +23,7 @@
 //! docs/adr/070_win_herdr_app_keys_*。
 
 use super::herdr_app_mods::app_home;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -177,6 +177,18 @@ impl Step for HerdrAppKeys {
             notes.push(n);
         }
         tally.finish(ctx, mode, notes)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if check_outcomes.iter().all(|o| o.notes.is_empty()) {
+            skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app", "herdr-app-mods"]
     }
 }
 

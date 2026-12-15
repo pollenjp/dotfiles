@@ -496,7 +496,8 @@ dotfiles check                         # 手順を確かめる (何も書かな�
 dotfiles check --jobs 1                # 従来の直列実行 (共有キャッシュなし) で確かめる
 dotfiles check --steps files,ntn       # 手順を id で絞る (PowerShell が配列にした files,ntn は dotfiles 関数が , でつなぎ直す)
 dotfiles apply --dry-run               # apply がすることを出す (何も書かない。既定は並列)
-dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1)
+dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1。既定は 2 フェーズ、--jobs 1 で従来の直列)
+dotfiles apply --jobs 1                # 従来の 1 フェーズ直列実行 (共有キャッシュなし) で揃える
 dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わっていた) も上書きする
 dotfiles import terminal --into $wt    # Windows Terminal の衝突したキーの値を、worktree $wt の managed.json へ取り込む (PR の手順は「Windows Terminal の設定が衝突したら」)
 dotfiles import fancyzones 'wide-3col' --into $wt  # PC の FancyZones のレイアウトを名前で選び、worktree $wt へ写す (名前は繰り返せる。PR の手順は「FancyZones」)
@@ -534,7 +535,9 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   dotfiles-private の clone に書く
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
-- `--jobs <N>` (check と apply) は、`check`・`apply --dry-run` の並列実行数 (1 以上の整数。既定は CPU 論理コア数に応じた 4〜6)。並列実行では手順ごとに一時バッファへ書いてから規定順 (`order`・`<id>.sh` 順) で出すので、出力・締めの表・終了コードは直列実行と同じになる。`--jobs 1` で共有キャッシュを使わない従来の直列実行に戻せる (`0` や整数以外は終了コード 2)。`check`・`apply --dry-run` の並列実行では、重複する環境確認 (ユーザーの PATH・ユーザー環境変数・`$PROFILE`・`ask-reason`・`hc`/`herdr-app` の skill・`gh auth token`・`git status`) と `winget` の一括取得 (`winget --version`・`winget list`・`winget pin list`) を 1 回の実行中で共有し、`pin-updates` を先行投入する (`apply` 本番は直列のまま、共有キャッシュは使わない)
+- `--jobs <N>` (check と apply) は、並列実行数 (1 以上の整数。既定は CPU 論理コア数に応じた 4〜6。`0` や整数以外は終了コード 2)。`--jobs 1` で共有キャッシュを使わない従来の 1 フェーズ直列実行に戻せる
+  - `check`・`apply --dry-run` は選択された全手順を並列実行し、手順ごとに一時バッファへ書いてから規定順 (`order`・`<id>.sh` 順) で出すため、出力・締めの表・終了コードは直列実行と同じになる。重複する環境確認 (ユーザーの PATH・ユーザー環境変数・`$PROFILE`・`ask-reason`・`hc`/`herdr-app` の skill・`gh auth token`・`git status`) と `winget` の一括取得 (`winget --version`・`winget list`・`winget pin list`) を 1 回の実行中で共有し、`pin-updates` を先行投入する
+  - `apply` 本番 (`jobs > 1`) は **2 フェーズ方式** で動く: Phase 1 で全手順を並列 `check` (共有キャッシュ付き) し、Phase 1 の終了時点で共有キャッシュと `winget` 一時 JSON を破棄してから、Phase 2 で差分あり・常時実行が必要 (`pjp` の `pjp-skills --build` など)・`--force` 対象・先行 Apply の下流依存手順だけを従来の規定順・直列・リアルタイム出力 (`rerun_after` 維持) で `apply` する。UAC・winget・MSI・レジストリ PATH・`settings.json` 等の書き込みは Phase 2 の直列実行に閉じて競合を防ぐ
 
 ### clone を進める (`dotfiles --self-update`)
 

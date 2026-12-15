@@ -16,7 +16,7 @@
 //! 経緯は dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*。
 
 use super::claude_settings::backup;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -141,6 +141,19 @@ impl Step for ClaudeEnv {
             }
         };
         vec![with_notes(o, notes)]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 

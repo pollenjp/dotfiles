@@ -28,7 +28,7 @@
 //! ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは、ここも直す (WSL の wrapper と同じ約束)。
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
-use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -1792,6 +1792,25 @@ impl Step for Ps1Step {
                 ..WingetNeeds::default()
             },
             _ => WingetNeeds::default(),
+        }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        match self.0.id {
+            "sshd" => &["openssh"],
+            "google-ime-install" | "openssh" | "tailscale" | "claude-code" | "ntn" | "t3-code"
+            | "claude-desktop" | "ghq" | "fzf" | "starship" | "mise" | "agy" | "thorium"
+            | "orca" | "codex" => &["winget"],
+            _ => &[],
         }
     }
 }

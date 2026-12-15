@@ -15,7 +15,7 @@
 //! check と dry-run は読むだけ。
 
 use super::user_env::{UserEnv, env_row};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 
 /// 手順の名前
@@ -64,6 +64,19 @@ impl Step for OrcaSettings {
                 }
             })
             .collect()
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["orca"]
     }
 }
 

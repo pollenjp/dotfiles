@@ -5,8 +5,8 @@ use crate::context::Ctx;
 use crate::host::{HostValues, Source};
 use crate::process::Sys;
 use crate::report::{self, Kind, Row};
-use crate::steps::{Mode, Outcome, Step, WingetNeeds};
-use std::collections::VecDeque;
+use crate::steps::{ApplyDecision, Mode, Outcome, Step, WingetNeeds};
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -133,40 +133,53 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
     rows
 }
 
-/// 手順を流す (`jobs > 1` かつ書き込みのない `Check`/`DryRun` かつ `Sys: Sync` のとき並列 + 共有キャッシュ、それ以外は従来の直列実行)。
+/// 手順を流す:
+/// - `jobs <= 1` または `ctx.sys.as_sync().is_none()` のときは従来の 1 フェーズ直列実行 (`execute`)
+/// - `jobs > 1` かつ `Mode::Check`・`Mode::DryRun`: 並列実行 + 共有キャッシュ (`execute_parallel`)
+/// - `jobs > 1` かつ `Mode::Apply { force }`: 2 フェーズ実行 (`execute_two_phase_apply`:
+///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可・下流依存のみ従来の直列 `Mode::Apply { force }`)
 pub fn execute_with_jobs(
     ctx: &mut Ctx,
     mode: Mode,
     steps: &[Box<dyn Step>],
     jobs: usize,
 ) -> Vec<Row> {
-    if jobs <= 1 || mode.writes() {
+    if jobs <= 1 {
         return execute(ctx, mode, steps);
     }
     let Some(sync_sys) = ctx.sys.as_sync() else {
         return execute(ctx, mode, steps);
     };
-    execute_parallel(ctx, sync_sys, mode, steps, jobs)
+    match mode {
+        Mode::Check | Mode::DryRun { .. } => execute_parallel(ctx, sync_sys, mode, steps, jobs),
+        Mode::Apply { force } => execute_two_phase_apply(ctx, sync_sys, force, steps, jobs),
+    }
 }
 
 struct SlotResult {
+    off_row: Option<Row>,
     buf: Vec<u8>,
-    rows: Vec<Row>,
+    outcomes: Vec<Outcome>,
 }
 
-/// `check`・`apply --dry-run` を `std::thread::scope` で並列実行する。
+/// 選択された `on` の全手順を `std::thread::scope` + 共有キャッシュ (`RunCache` / `SyncCachedSys`) で並列実行し、手順ごとの結果を返す。
 ///
-/// - 出力は手順ごとの一時 `Vec<u8>` バッファへ書き、全完了後に `steps` 順 (`order` + `<id>.sh` 順) で `ctx.out` へフラッシュする
+/// - 出力は手順ごとの一時 `Vec<u8>` バッファへ書く
 /// - `pin-updates` は独立のネットワーク待ちのためキュー最優先で投入する
 /// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
 /// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
-fn execute_parallel(
-    ctx: &mut Ctx,
+/// - この関数が return した時点で `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべて確実に Drop (削除) される
+fn run_parallel_slots(
+    ctx: &Ctx,
     sync_sys: &(dyn Sys + Sync),
     mode: Mode,
     steps: &[Box<dyn Step>],
     jobs: usize,
-) -> Vec<Row> {
+) -> Vec<SlotResult> {
+    debug_assert!(
+        !mode.writes(),
+        "共有キャッシュ付きの並列実行は非書き込みモード専用"
+    );
     let results: Vec<Mutex<Option<SlotResult>>> =
         (0..steps.len()).map(|_| Mutex::new(None)).collect();
     let mut total_winget_needs = WingetNeeds::default();
@@ -178,8 +191,9 @@ fn execute_parallel(
         let info = step.info();
         if let Some(reason) = info.gate.off_reason(&ctx.host) {
             *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
+                off_row: Some(Row::new(Some(info.order), info.id, Kind::Off, reason)),
                 buf: Vec::new(),
-                rows: vec![Row::new(Some(info.order), info.id, Kind::Off, reason)],
+                outcomes: Vec::new(),
             });
             continue;
         }
@@ -250,27 +264,126 @@ fn execute_parallel(
                             }
                             step.run(&mut worker_ctx, mode)
                         };
-                        let rows = outcomes
-                            .into_iter()
-                            .map(|o| {
-                                Row::new(Some(info.order), info.id, o.kind, o.text)
-                                    .with_notes(o.notes)
-                            })
-                            .collect();
                         *results[idx].lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(SlotResult { buf, rows });
+                            Some(SlotResult {
+                                off_row: None,
+                                buf,
+                                outcomes,
+                            });
                     }
                 });
             }
         });
     }
 
+    results
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .expect("全スロットが Phase 1 で埋まる")
+        })
+        .collect()
+}
+
+/// `check`・`apply --dry-run` を `std::thread::scope` で並列実行し、完了後に `steps` 順 (`order` + `<id>.sh` 順) でフラッシュする。
+fn execute_parallel(
+    ctx: &mut Ctx,
+    sync_sys: &(dyn Sys + Sync),
+    mode: Mode,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+) -> Vec<Row> {
+    let slots = run_parallel_slots(ctx, sync_sys, mode, steps, jobs);
     let mut rows = host_rows(&ctx.host);
-    for slot in results {
-        if let Some(res) = slot.into_inner().unwrap_or_else(|e| e.into_inner()) {
-            let _ = ctx.out.write_all(&res.buf);
-            rows.extend(res.rows);
+    for (step, slot) in steps.iter().zip(slots) {
+        if let Some(off_row) = slot.off_row {
+            rows.push(off_row);
+            continue;
         }
+        let info = step.info();
+        let _ = ctx.out.write_all(&slot.buf);
+        for o in slot.outcomes {
+            rows.push(Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes));
+        }
+    }
+    rows
+}
+
+/// 定常 `dotfiles apply` の 2 フェーズ実行:
+///
+/// 1. **Phase 1 (並列 Check)**: 選択された `on` の全手順を共有キャッシュ付き並列 `Mode::Check` で実行する。
+///    `run_parallel_slots` の return と同時に `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュがすべて Drop される。
+/// 2. **Phase 2 (直列 Apply)**: `order` + `<id>.sh` 順で、
+///    - スキップ確定手順 (`ApplyDecision::Skip` かつ先行 Apply に下流依存しない) は Phase 1 の出力・結果行をそのまま出す
+///    - 要 Apply・スキップ不可・`--force` 対象・先行 Apply の下流依存手順は、素の `ctx` (キャッシュなし・リアルタイム出力) で直列 `Mode::Apply { force }` 実行し、
+///      Phase 1 の出力・結果行に置き換える (二重計上しない)
+///    - Phase 2 で実行した手順の直後には、Phase 2 でスキップされた先行手順も含む全先行 `on` 手順へ `Step::rerun_after` を評価して流し直す
+fn execute_two_phase_apply(
+    ctx: &mut Ctx,
+    sync_sys: &(dyn Sys + Sync),
+    force: bool,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+) -> Vec<Row> {
+    let slots = run_parallel_slots(ctx, sync_sys, Mode::Check, steps, jobs);
+    debug_assert!(
+        ctx.sys.cache().is_none(),
+        "Phase 2 の Apply へ Phase 1 の共有キャッシュを持ち越さない"
+    );
+
+    let mode = Mode::Apply { force };
+    let mut rows = host_rows(&ctx.host);
+    let mut active_earlier: Vec<&dyn Step> = Vec::new();
+    let mut applied_ids: HashSet<&'static str> = HashSet::new();
+
+    for (step, slot) in steps.iter().zip(slots) {
+        let info = step.info();
+        if let Some(off_row) = slot.off_row {
+            rows.push(off_row);
+            continue;
+        }
+        let invalidated_by_upstream = step
+            .apply_after_steps()
+            .iter()
+            .any(|dep| applied_ids.contains(dep));
+        let decision = if invalidated_by_upstream {
+            ApplyDecision::Run
+        } else {
+            step.apply_decision(ctx, force, &slot.outcomes)
+        };
+        match decision {
+            ApplyDecision::Skip => {
+                let _ = ctx.out.write_all(&slot.buf);
+                for o in slot.outcomes {
+                    rows.push(
+                        Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes),
+                    );
+                }
+            }
+            ApplyDecision::Run => {
+                if info.ported {
+                    ctx.say("");
+                    ctx.heading(format!(
+                        "━━ [{}] {}: {} ━━",
+                        info.order, info.id, info.title
+                    ));
+                }
+                for o in step.run(ctx, mode) {
+                    rows.push(
+                        Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes),
+                    );
+                }
+                applied_ids.insert(info.id);
+                for earlier in &active_earlier {
+                    if earlier.rerun_after(ctx, info.id) {
+                        rerun(ctx, mode, *earlier, info.id, &mut rows);
+                        applied_ids.insert(earlier.info().id);
+                    }
+                }
+            }
+        }
+        active_earlier.push(step.as_ref());
     }
     rows
 }
@@ -1076,5 +1189,539 @@ mod tests {
         assert_eq!(texts, vec!["C:\\bin|1", "C:\\bin|2", "C:\\bin|1"]);
         // user_path 1 回 + user_env 全件一括 1 回 = 計 2 回 (キャッシュなしなら 6 回)
         assert_eq!(sys.calls.lock().unwrap().len(), 2);
+    }
+
+    type SeenModes = std::sync::Arc<Mutex<Vec<(&'static str, Mode, bool)>>>;
+
+    /// 2 フェーズ `apply` の契約テスト用モック手順
+    struct TwoPhaseStep {
+        info: StepInfo,
+        check_kind: Kind,
+        apply_kind: Kind,
+        skip_on_ok: bool,
+        run_on_force: bool,
+        deps: &'static [&'static str],
+        winget: WingetNeeds,
+        seen_modes: SeenModes,
+        captured_cache_path: std::sync::Arc<Mutex<Option<std::path::PathBuf>>>,
+        assert_cache_gone_on_apply: bool,
+    }
+
+    impl TwoPhaseStep {
+        fn new(
+            id: &'static str,
+            order: u16,
+            check_kind: Kind,
+            apply_kind: Kind,
+            seen_modes: SeenModes,
+        ) -> Self {
+            TwoPhaseStep {
+                info: StepInfo {
+                    order,
+                    ..info(id, Gate::Always, true)
+                },
+                check_kind,
+                apply_kind,
+                skip_on_ok: true,
+                run_on_force: false,
+                deps: &[],
+                winget: WingetNeeds::default(),
+                seen_modes,
+                captured_cache_path: std::sync::Arc::new(Mutex::new(None)),
+                assert_cache_gone_on_apply: false,
+            }
+        }
+    }
+
+    impl Step for TwoPhaseStep {
+        fn info(&self) -> StepInfo {
+            self.info
+        }
+
+        fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+            let has_cache = ctx.sys.cache().is_some();
+            self.seen_modes
+                .lock()
+                .unwrap()
+                .push((self.info.id, mode, has_cache));
+            if let Some(cache) = ctx.sys.cache()
+                && self.winget.any_cache()
+                && let Some(p) = cache.winget_cache_path(ctx.sys)
+            {
+                *self.captured_cache_path.lock().unwrap() = Some(p.to_path_buf());
+            }
+            if mode.writes() && self.assert_cache_gone_on_apply {
+                assert!(
+                    !has_cache,
+                    "Phase 2 の Apply ({}) に共有キャッシュが持ち越されている",
+                    self.info.id
+                );
+                if let Some(p) = self.captured_cache_path.lock().unwrap().as_ref() {
+                    assert!(
+                        !p.exists(),
+                        "Phase 2 の Apply 開始前に winget 一時 JSON キャッシュが削除されていない: {}",
+                        p.display()
+                    );
+                }
+            }
+            match mode {
+                Mode::Check => {
+                    ctx.say(format!("check:{}", self.info.id));
+                    vec![Outcome::new(
+                        self.check_kind,
+                        format!("checked-{}", self.info.id),
+                    )]
+                }
+                Mode::DryRun { .. } => {
+                    ctx.say(format!("dry:{}", self.info.id));
+                    vec![Outcome::new(
+                        self.check_kind,
+                        format!("dry-{}", self.info.id),
+                    )]
+                }
+                Mode::Apply { force } => {
+                    ctx.say(format!("apply:{}:force={force}", self.info.id));
+                    vec![Outcome::new(
+                        self.apply_kind,
+                        format!("applied-{}:force={force}", self.info.id),
+                    )]
+                }
+            }
+        }
+
+        fn winget_needs(&self) -> WingetNeeds {
+            self.winget
+        }
+
+        fn apply_decision(
+            &self,
+            _ctx: &Ctx,
+            force: bool,
+            check_outcomes: &[Outcome],
+        ) -> ApplyDecision {
+            if !self.skip_on_ok || (self.run_on_force && force) {
+                return ApplyDecision::Run;
+            }
+            crate::steps::skip_if_no_action(check_outcomes)
+        }
+
+        fn apply_after_steps(&self) -> &'static [&'static str] {
+            self.deps
+        }
+    }
+
+    /// 2 フェーズ `apply` でスキップ手順・要 Apply 手順・常時 Apply 手順 (`pjp` 型) が `order` 順に出力され、
+    /// 二重計上なし・色付けと終了コードが整合し、Phase 2 開始前に共有キャッシュと一時 JSON が破棄される
+    #[test]
+    fn two_phase_apply_skips_clean_runs_dirty_and_drops_cache_before_phase2() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let cache_path = std::sync::Arc::new(Mutex::new(None));
+
+        let mut clean_winget = TwoPhaseStep::new(
+            "clean",
+            10,
+            Kind::Ok,
+            Kind::Ok,
+            std::sync::Arc::clone(&seen),
+        );
+        clean_winget.winget = WingetNeeds {
+            version: true,
+            ..WingetNeeds::default()
+        };
+        clean_winget.captured_cache_path = std::sync::Arc::clone(&cache_path);
+
+        let mut dirty = TwoPhaseStep::new(
+            "dirty",
+            20,
+            Kind::Missing,
+            Kind::Ok,
+            std::sync::Arc::clone(&seen),
+        );
+        dirty.captured_cache_path = std::sync::Arc::clone(&cache_path);
+        dirty.assert_cache_gone_on_apply = true;
+
+        let mut always = TwoPhaseStep::new(
+            "always-run",
+            30,
+            Kind::Ok,
+            Kind::Ok,
+            std::sync::Arc::clone(&seen),
+        );
+        always.skip_on_ok = false;
+        always.captured_cache_path = std::sync::Arc::clone(&cache_path);
+        always.assert_cache_gone_on_apply = true;
+
+        let manual = TwoPhaseStep::new(
+            "manual-only",
+            40,
+            Kind::Manual,
+            Kind::Manual,
+            std::sync::Arc::clone(&seen),
+        );
+
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(clean_winget),
+            Box::new(dirty),
+            Box::new(always),
+            Box::new(manual),
+        ];
+
+        let sys = SyncFakeSys::new(|spec| match spec.args_lossy().as_slice() {
+            [a] if a == "--version" => crate::process::RunResult {
+                exit: crate::process::Exit::Code(0),
+                output: vec!["v1.30.320".into()],
+            },
+            other => panic!("unexpected command: {other:?}"),
+        })
+        .with_program("winget", "winget.exe")
+        .with_terminal_stdout();
+
+        let mut out = Vec::new();
+        let (rows, code) = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            let rows = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4);
+            let code = finish(&mut ctx, "apply", &rows);
+            (rows, code)
+        };
+        let out = String::from_utf8(out).unwrap();
+        let plain = crate::process::strip_ansi(&out);
+
+        // Phase 1 で winget 一時 JSON キャッシュが作られ、終了後 (かつ Phase 2 開始前) に削除された
+        let p = cache_path.lock().unwrap().clone().expect("cache created");
+        assert!(
+            !p.exists(),
+            "一時キャッシュファイルが残っている: {}",
+            p.display()
+        );
+
+        // 実行されたモード: clean・manual-only は Check のみ、dirty・always-run は Check + Apply
+        let recorded = seen.lock().unwrap().clone();
+        assert!(recorded.contains(&("clean", Mode::Check, true)));
+        assert!(
+            !recorded
+                .iter()
+                .any(|(id, m, _)| *id == "clean" && m.writes())
+        );
+        assert!(recorded.contains(&("manual-only", Mode::Check, true)));
+        assert!(
+            !recorded
+                .iter()
+                .any(|(id, m, _)| *id == "manual-only" && m.writes())
+        );
+        assert!(recorded.contains(&("dirty", Mode::Check, true)));
+        assert!(recorded.contains(&("dirty", Mode::Apply { force: false }, false)));
+        assert!(recorded.contains(&("always-run", Mode::Check, true)));
+        assert!(recorded.contains(&("always-run", Mode::Apply { force: false }, false)));
+
+        // 行は order 順で二重計上なし
+        let summary: Vec<(&str, Kind, &str)> = rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.kind, r.text.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("clean", Kind::Ok, "checked-clean"),
+                ("dirty", Kind::Ok, "applied-dirty:force=false"),
+                ("always-run", Kind::Ok, "applied-always-run:force=false"),
+                ("manual-only", Kind::Manual, "checked-manual-only"),
+            ]
+        );
+        assert_eq!(code, 1, "manual-only があるため終了コード 1");
+
+        // 出力も order 順で、Phase 2 手順には Check の出力が混ざらない
+        assert!(plain.contains("check:clean"));
+        assert!(!plain.contains("check:dirty"));
+        assert!(plain.contains("apply:dirty:force=false"));
+        assert!(!plain.contains("check:always-run"));
+        assert!(plain.contains("apply:always-run:force=false"));
+        assert!(plain.contains("check:manual-only"));
+        let p1 = plain.find("━━ [10] clean: x ━━").unwrap();
+        let p2 = plain.find("━━ [20] dirty: x ━━").unwrap();
+        let p3 = plain.find("━━ [30] always-run: x ━━").unwrap();
+        let p4 = plain.find("━━ [40] manual-only: x ━━").unwrap();
+        assert!(p1 < p2 && p2 < p3 && p3 < p4, "{plain}");
+        // 端末出力に ANSI 色が付いている
+        assert!(out.contains('\u{1b}'));
+    }
+
+    /// 先行手順が Phase 2 で実行されたとき、下流依存 (`apply_after_steps`) 手順が推移的に Phase 2 で実行され、
+    /// 無関係な手順はスキップされる
+    #[test]
+    fn two_phase_apply_propagates_upstream_dependencies_transitively() {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let a = TwoPhaseStep::new("a", 10, Kind::Fix, Kind::Ok, std::sync::Arc::clone(&seen));
+        let mut b = TwoPhaseStep::new("b", 20, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
+        b.deps = &["a"];
+        let mut c = TwoPhaseStep::new("c", 30, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
+        c.deps = &["b"];
+        let d = TwoPhaseStep::new("d", 40, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
+
+        let steps: Vec<Box<dyn Step>> = vec![Box::new(a), Box::new(b), Box::new(c), Box::new(d)];
+        let sys = SyncFakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
+        };
+        let applied: Vec<&str> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, m, _)| m.writes())
+            .map(|(id, _, _)| *id)
+            .collect();
+        assert_eq!(applied, vec!["a", "b", "c"]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "applied-a:force=false",
+                "applied-b:force=false",
+                "applied-c:force=false",
+                "checked-d",
+            ]
+        );
+    }
+
+    /// `--force` は Phase 2 の `apply_decision` と `Mode::Apply { force: true }` に渡され、
+    /// `--jobs 1` では 2 フェーズに入らず従来の 1 フェーズ直列 `Apply` だけを流す
+    #[test]
+    fn two_phase_apply_respects_force_and_jobs_1_stays_single_phase() {
+        let make = |seen: &SeenModes| {
+            let mut s = TwoPhaseStep::new("f", 50, Kind::Ok, Kind::Ok, std::sync::Arc::clone(seen));
+            s.run_on_force = true;
+            vec![Box::new(s) as Box<dyn Step>]
+        };
+        let sys = SyncFakeSys::new(|_| unreachable!());
+
+        // jobs=4, force=false → Phase 1 Check のみ (Apply はスキップ)
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let mut out = Vec::new();
+        {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &make(&seen), 4);
+        }
+        assert_eq!(seen.lock().unwrap().as_slice(), &[("f", Mode::Check, true)]);
+
+        // jobs=4, force=true → Phase 1 Check + Phase 2 Apply { force: true }
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let mut out = Vec::new();
+        {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: true }, &make(&seen), 4);
+        }
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            &[
+                ("f", Mode::Check, true),
+                ("f", Mode::Apply { force: true }, false),
+            ]
+        );
+
+        // jobs=1 → 従来の 1 フェーズ直列 Apply のみ (Phase 1 Check を走らせない)
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let mut out = Vec::new();
+        {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &make(&seen), 1);
+        }
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            &[("f", Mode::Apply { force: false }, false)]
+        );
+    }
+
+    /// Phase 2 でスキップされた先行手順 (`git-config` 相当) でも、後続手順 (`openssh` 相当) の Phase 2 実行直後に
+    /// `rerun_after` が発火して流し直され、前の行が置き換わる
+    #[test]
+    fn two_phase_apply_reruns_skipped_earlier_step_after_phase2_step() {
+        struct SkippableRerun {
+            info: StepInfo,
+            after: &'static str,
+            runs: std::sync::atomic::AtomicU32,
+        }
+        impl Step for SkippableRerun {
+            fn info(&self) -> StepInfo {
+                self.info
+            }
+            fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                let n = self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                ctx.say(format!("early-{n}-{mode:?}"));
+                vec![Outcome::new(Kind::Ok, format!("{n} 回目 ({mode:?})"))]
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                crate::steps::skip_if_no_action(check_outcomes)
+            }
+            fn rerun_after(&self, _ctx: &Ctx, after: &str) -> bool {
+                after == self.after && self.runs.load(std::sync::atomic::Ordering::SeqCst) == 1
+            }
+        }
+
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let late = TwoPhaseStep::new(
+            "openssh",
+            96,
+            Kind::Missing,
+            Kind::Ok,
+            std::sync::Arc::clone(&seen),
+        );
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(SkippableRerun {
+                info: StepInfo {
+                    order: 50,
+                    ..info("git-config", Gate::Always, true)
+                },
+                after: "openssh",
+                runs: std::sync::atomic::AtomicU32::new(0),
+            }),
+            Box::new(late),
+        ];
+
+        let sys = SyncFakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
+        };
+        let out = String::from_utf8(out).unwrap();
+        let ids: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.text.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (
+                    "git-config",
+                    "openssh の後に流し直した: 2 回目 (Apply { force: false })"
+                ),
+                ("openssh", "applied-openssh:force=false"),
+            ],
+            "{out}"
+        );
+        let openssh_pos = out.find("━━ [96] openssh: x ━━").unwrap();
+        let rerun_pos = out
+            .find("━━ [50] git-config: x (openssh の後に流し直す) ━━")
+            .unwrap();
+        assert!(openssh_pos < rerun_pos, "{out}");
+    }
+
+    /// Phase 2 の出力はバッファされず、手順の実行中にリアルタイムで `ctx.out` へ書かれる
+    #[test]
+    fn two_phase_apply_streams_phase2_output_live() {
+        struct SharedBuf(std::sync::Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        struct LiveCheckStep(std::sync::Arc<Mutex<Vec<u8>>>);
+        impl Step for LiveCheckStep {
+            fn info(&self) -> StepInfo {
+                info("live", 90, true)
+            }
+            fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                match mode {
+                    Mode::Check => vec![Outcome::new(Kind::Fix, "needs apply")],
+                    Mode::Apply { .. } => {
+                        ctx.say("LIVE_LINE_NOW");
+                        let written = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+                        assert!(
+                            written.contains("LIVE_LINE_NOW"),
+                            "Phase 2 実行中に ctx.out へ即座に書かれるべき: {written:?}"
+                        );
+                        vec![Outcome::new(Kind::Ok, "done")]
+                    }
+                    Mode::DryRun { .. } => vec![Outcome::new(Kind::Fix, "dry")],
+                }
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                crate::steps::skip_if_no_action(check_outcomes)
+            }
+        }
+
+        fn info(id: &'static str, order: u16, ported: bool) -> StepInfo {
+            StepInfo {
+                id,
+                order,
+                title: "x",
+                gate: Gate::Always,
+                ported,
+            }
+        }
+
+        let buf = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let steps: Vec<Box<dyn Step>> = vec![Box::new(LiveCheckStep(std::sync::Arc::clone(&buf)))];
+        let sys = SyncFakeSys::new(|_| unreachable!());
+        let mut writer = SharedBuf(std::sync::Arc::clone(&buf));
+        let mut ctx = Ctx {
+            repo: "/r".into(),
+            roots: Roots::from_home(Path::new("/h")),
+            state_dir: "/s".into(),
+            host: host_of(Some("")),
+            sys: &sys,
+            out: &mut writer,
+        };
+        let rows = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, Kind::Ok);
     }
 }

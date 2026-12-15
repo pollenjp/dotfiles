@@ -32,7 +32,7 @@
 
 use super::hc_hub::{HubSpec, run_hub};
 use super::orca_cli_path::{CLI_EXE, cli_dir};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::{path_key, same_path};
@@ -100,6 +100,19 @@ impl Step for OrcaHub {
         let hub_kind = rows.first().map_or(Kind::Failed, |o| o.kind);
         rows.push(register_row(ctx, mode, hub_kind));
         rows
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        let hub = ctx.roots.user_profile.join(DIR_NAME);
+        if marked(ctx, &hub) {
+            skip_if_all_ok(check_outcomes)
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-skills", "pjp-tools", "orca"]
     }
 }
 

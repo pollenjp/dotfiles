@@ -40,7 +40,7 @@ mod tests;
 mod textpb;
 
 use super::import_pr::{self, PrPlan};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil::{self, RunBackup};
 use crate::host::PJP_PRIVATE_REPOS;
@@ -104,6 +104,20 @@ impl Step for GoogleIme {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![sync(ctx, mode, self.show_words)]
+    }
+
+    /// `apply` は差分の有無に関わらず先頭で `tool_open()` (`GoogleIMEJaTool.exe` 起動確認) を行うため常に Phase 2 へ回す。
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        _check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        ApplyDecision::Run
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap", "google-ime-install"]
     }
 }
 

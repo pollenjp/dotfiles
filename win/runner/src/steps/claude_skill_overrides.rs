@@ -13,7 +13,7 @@
 //! claude-skills が skill をつないだ後)。Windows には claude-<名前> のアカウントの dir が無いので、同期された skill は `~/.claude` の分だけを読む。
 
 use super::claude_settings;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -119,6 +119,21 @@ impl Step for ClaudeSkillOverrides {
             o = o.note(w);
         }
         vec![o]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if skip_if_all_ok(check_outcomes) == ApplyDecision::Skip
+            && check_outcomes.iter().all(|o| o.notes.is_empty())
+            && ctx.state_dir.join(RECORD_FILE).is_file()
+        {
+            ApplyDecision::Skip
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-files", "claude-skills", "claude-agent-skills"]
     }
 }
 

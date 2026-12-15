@@ -18,7 +18,7 @@
 
 use super::deploy::{self, Action, Problem, Tally};
 use super::ps1::ps_quote;
-use super::{Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::manifest;
@@ -195,6 +195,14 @@ impl Step for Files {
             ));
         }
         crlf.into_iter().chain(std::iter::once(outcome)).collect()
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 

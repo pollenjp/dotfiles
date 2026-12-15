@@ -6,7 +6,7 @@
 //! `ojson` で保持する。変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\agy-keybindings\backup\` へ退避してから
 //! 原子的に書き換える。JSON オブジェクトとして壊れているときは上書きせず Failed を返す。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -128,6 +128,15 @@ impl Step for AgyKeybindings {
             }
         };
         vec![o]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

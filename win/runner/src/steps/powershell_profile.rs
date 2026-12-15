@@ -22,7 +22,7 @@
 //!   Restricted で、足しても読まれない。実行ポリシーはセキュリティの設定なので変えない。WSL と同じ)
 //! - 自動で足せないとき (pwsh が無い・聞けない・UTF-16) は、同じ 1 行を手で足す `Add-Content` を添える
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::process::{CommandSpec, Exit};
 use crate::record::Records;
@@ -66,6 +66,14 @@ impl Step for PowershellProfile {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![sync(ctx, mode)]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap", "files", "starship-init"]
     }
 }
 
