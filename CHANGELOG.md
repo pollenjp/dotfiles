@@ -13,7 +13,27 @@
 
 ## Unreleased
 
+## 1.6.0 — 2026-12-15
+
 - **Windows の runner に、Tailscale を無人運転 (Run unattended) にするシステムポリシーを、ホストの値で選んだマシンだけ書く手順 `tailscale-unattended` を足しました。** 無人運転が off の Windows では、Tailscale はログオンしたユーザーのタスクトレイの Tailscale がつなぐまで tailnet につながらず、再起動の後にログオンするまで、tailnet と localhost だけで受ける sshd にも hc にも届きませんでした。ホストの値の新しい `[tailscale] unattended = true` (道具の switch でなく値なので、書かなければ false で、グループ all でも false。効くのは `[tools] windowsTailscale` が on のとき) のマシンだけ、新しい手順 `tailscale-unattended` (order 98。`win/tailscale/Set-TailscaleUnattended.ps1`) が `HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` を `always` にし (値が無いときだけ書く。UAC の確認が 1 回出る)、`tailscale syspolicy reload` で Tailscale に読み直させます (Tailscale のサービスは再起動しないので、Tailscale 越しの接続は切れません)。tailscaled がポリシーを prefs の `ForceDaemon` に当て、次に Windows を起こしたときからログオンの前につなぎます。`always` の間は、タスクトレイの Tailscale のメニューから「Run unattended」が消えます。false に戻すと、dotfiles が書いた値だけを外します (書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。外しても無人運転そのものは on のまま残るので、切るならタスクトレイで外します)。組織の管理 (グループ ポリシー・MDM) や手で書いた値は、書き換えも外しもせずに知らせます。PowerShell の `Set-TailscaleUnattended [-Unattended always|unset] [-Check]` でも流せます (`win/README.md` の「Tailscale の無人運転」。dotfiles-private の `docs/adr/166_win_tailscale_unattended_*`)。`[tailscale]` を書いたホストの値は、この版より前の runner では知らないキーとして止まるので、`[runner] min_version` をこの版にします。反映は、Windows で `dotfiles --self-update apply` を流します。
+
+### 移行手順 (Migration)
+
+ホストの値を書き換えるのは、Tailscale を無人運転にする Windows のマシンだけです。ほかのマシンは書き換えずに済み、いつもの更新だけで揃います (Linux・WSL・macOS は、この版で変わるものがありません)。
+
+1. **ホストの値に足す** (Tailscale を無人運転にする Windows のマシンだけ): dotfiles-private の `win/hosts/<ユーザー>@<PC>.toml` (か手元の `host.toml`) に次を書きます。効くのは `[tools] windowsTailscale` が on のときです。`[tailscale]` は、この版より前の runner では知らないキーとして止まるので、`[runner] min_version` もこの版にします。
+   ```toml
+   [tailscale]
+   unattended = true
+
+   [runner]
+   min_version = "1.6.0"
+   ```
+2. **更新の実行** (Windows (PowerShell)): `[tailscale] unattended = true` のマシンは、デスクトップの端末で流します。手順 `tailscale-unattended` が UAC の確認を 1 回出します (UAC の前に ask-reason の窓が出たら「続ける」を押してから、UAC の確認で「はい」を押します)。管理者でない SSH の会話では UAC を出せないので、ポリシーを書かずに ※ で知らせます。書かないマシンでは、この手順は何も変えません。
+   ```powershell
+   dotfiles --self-update apply
+   ```
+3. **確かめ** (無人運転にしたマシン): `dotfiles check --steps tailscale-unattended` が ✔ になり、`tailscale debug prefs` に `"ForceDaemon": true` が出ます。次に Windows を起こしたときから、ログオンの前に tailnet につながります (確かめ方は `win/README.md` の「Tailscale の無人運転」)。PowerShell の関数 `Set-TailscaleUnattended` は、開き直した端末から使えます。
 
 ## 1.5.0 — 2026-12-15
 
