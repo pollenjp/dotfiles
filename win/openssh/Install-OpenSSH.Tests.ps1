@@ -489,6 +489,39 @@ Test-Case 'Invoke-Winget を持つ ps1 は 16 本 (bootstrap と、同じ本文�
     @($winScripts | Where-Object { $null -ne (Get-FunctionBody -Path $_.FullName -Name 'Invoke-Winget') }).Count
 }
 
+# DOTFILES_WINGET_CACHE_FILE: runner の -Check が渡した一括キャッシュ JSON から --version / pin list / list を返す。
+# 壊れた JSON・キー不在・切り詰め時のミス・キャッシュ対象外コマンドは直接 winget へフォールバックする
+function Invoke-WingetCacheScenario {
+    param([string]$Json, [string[]]$Arguments)
+    $cacheFile = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-winget-cache-test-' + [guid]::NewGuid() + '.json')
+    [IO.File]::WriteAllText($cacheFile, $Json, (New-Object System.Text.UTF8Encoding $false))
+    $savedCache = $env:DOTFILES_WINGET_CACHE_FILE
+    $env:DOTFILES_WINGET_CACHE_FILE = $cacheFile
+    try {
+        $r = Invoke-Winget -Arguments $Arguments
+        "$($r.ExitCode)|$($r.Lines -join ',')"
+    } finally {
+        $env:DOTFILES_WINGET_CACHE_FILE = $savedCache
+        Remove-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue
+    }
+}
+$sampleWingetCache = '{"version":1,"clientVersion":{"exitCode":0,"lines":["v1.30.320"]},"pins":{"exitCode":0,"lines":["ntn Notion.ntn 0.23.36"]},"list":{"winget":{"tokens":["7zip.7zip","Discord.Discord"],"truncated":false},"msstore":{"tokens":["XPFCC4CD725961"],"truncated":true}}}'
+Test-Case 'winget キャッシュ: --version をキャッシュから返す' '0|v1.30.320' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('--version')
+}
+Test-Case 'winget キャッシュ: pin list をキャッシュから返す' '0|ntn Notion.ntn 0.23.36' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('pin', 'list', '--id', 'Notion.ntn', '--exact', '--accept-source-agreements', '--disable-interactivity')
+}
+Test-Case 'winget キャッシュ: list ヒットは 0 を返す' '0|' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', '7zip.7zip', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+}
+Test-Case 'winget キャッシュ: list ミス (truncated=false) は -1978335212 を返す' '-1978335212|' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', 'NoSuch.App', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+}
+Test-Case 'winget キャッシュ: msstore ヒットは truncated=true でも 0 を返す' '0|' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', 'XPFCC4CD725961', '--exact', '--source', 'msstore', '--accept-source-agreements', '--disable-interactivity')
+}
+
 # Format-WingetMissingNote (昇格した側で winget が見つからないときの行) は、bootstrap・Install-OpenSSH・Install-Sshd で同じ本文
 Test-Case 'Format-WingetMissingNote は bootstrap・Install-OpenSSH・Install-Sshd にあり、同じ本文' 'bootstrap/Install-Bootstrap.ps1 openssh/Install-OpenSSH.ps1 openssh/Install-Sshd.ps1|' {
     $want = Get-FunctionBody -Path (Join-Path $PSScriptRoot 'Install-OpenSSH.ps1') -Name 'Format-WingetMissingNote'

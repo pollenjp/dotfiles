@@ -174,12 +174,23 @@ impl Step for ToolSkill {
                 )];
             }
         };
-        let r = ctx.sys.run(
-            &CommandSpec::new(&exe)
-                .arg("--version")
-                .timeout(Duration::from_secs(30)),
-            &mut |_| {},
-        );
+        let r = if let Some(cache) = ctx.sys.cache() {
+            cache.tool_version(&exe, || {
+                ctx.sys.run(
+                    &CommandSpec::new(&exe)
+                        .arg("--version")
+                        .timeout(Duration::from_secs(30)),
+                    &mut |_| {},
+                )
+            })
+        } else {
+            ctx.sys.run(
+                &CommandSpec::new(&exe)
+                    .arg("--version")
+                    .timeout(Duration::from_secs(30)),
+                &mut |_| {},
+            )
+        };
         let version = if r.code() == Some(0) {
             version_from_output(&r.output, s.program)
         } else {
@@ -197,14 +208,29 @@ impl Step for ToolSkill {
             )];
         };
         ctx.say(format!("{} {version} ({})", s.program, exe.display()));
-        let mut seen = Vec::new();
-        let r = ctx.sys.run(
-            &CommandSpec::new(&exe)
-                .arg("--skill")
-                .stdout_only()
-                .timeout(Duration::from_secs(60)),
-            &mut |l| seen.push(l.to_string()),
-        );
+        let (r, seen) = if let Some(cache) = ctx.sys.cache() {
+            cache.tool_skill(&exe, || {
+                let mut seen = Vec::new();
+                let r = ctx.sys.run(
+                    &CommandSpec::new(&exe)
+                        .arg("--skill")
+                        .stdout_only()
+                        .timeout(Duration::from_secs(60)),
+                    &mut |l| seen.push(l.to_string()),
+                );
+                (r, seen)
+            })
+        } else {
+            let mut seen = Vec::new();
+            let r = ctx.sys.run(
+                &CommandSpec::new(&exe)
+                    .arg("--skill")
+                    .stdout_only()
+                    .timeout(Duration::from_secs(60)),
+                &mut |l| seen.push(l.to_string()),
+            );
+            (r, seen)
+        };
         if r.code() != Some(0) || r.output.iter().all(|l| l.trim().is_empty()) {
             let mut o = Outcome::new(
                 Kind::Failed,

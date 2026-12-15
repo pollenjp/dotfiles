@@ -31,6 +31,9 @@ fn powershell(shell: &Path, script: &str) -> CommandSpec {
 
 /// ユーザー環境変数を読む (無ければ None)。
 pub fn read_user_env(sys: &dyn Sys, shell: &Path, name: &str) -> Result<Option<String>, String> {
+    if let Some(cache) = sys.cache() {
+        return cache.user_env(sys, shell, name);
+    }
     let r = sys.run(
         &powershell(shell, READ_SCRIPT).env("DOTFILES_ENV_NAME", name),
         &mut |_| {},

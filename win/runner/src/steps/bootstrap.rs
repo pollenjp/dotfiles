@@ -17,7 +17,8 @@
 //! SAC は bootstrap の行で見せ、runner で重ねて読まない (オンなら runner の exe はそもそも動かない)。
 
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::{PJP_PRIVATE_REPOS, WINDOWS_GH};
 use crate::process::{Exit, RunResult};
@@ -152,12 +153,17 @@ impl Step for Bootstrap {
                 "PowerShell が見つからない (pwsh・powershell)",
             )];
         };
-        let spec = powershell_command(
+        let mut spec = powershell_command(
             shell.clone(),
             &script,
             &format!(" -Check{flag}"),
             Duration::from_secs(CHECK_SECS),
         );
+        if !mode.writes()
+            && let Some(path) = ctx.sys.cache().and_then(|c| c.winget_cache_path(ctx.sys))
+        {
+            spec = spec.env(WINGET_CACHE_ENV, path.as_os_str());
+        }
         let r = run_streaming(ctx, &spec);
         let header = r.output.iter().any(|l| l.contains(HEADER));
         let has = |m: &str| r.output.iter().any(|l| l.contains(m));
@@ -201,6 +207,13 @@ impl Step for Bootstrap {
                 Kind::Failed,
                 format!("Install-Bootstrap.ps1 -Check で確かめられなかった ({exit:?})"),
             )],
+        }
+    }
+
+    fn winget_needs(&self) -> WingetNeeds {
+        WingetNeeds {
+            pins: true,
+            ..WingetNeeds::default()
         }
     }
 }

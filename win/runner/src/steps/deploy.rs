@@ -174,23 +174,31 @@ pub fn force_command(id: &str) -> String {
 /// clone は false)。git が無い・clone が git の作業ツリーでない (試すときの一時ディレクトリ)・読めないときは何もしない。
 pub fn autocrlf_outcome(ctx: &mut Ctx, clone: &Path, name: &str) -> Option<Outcome> {
     let git = ctx.sys.which("git")?;
-    let git_in_repo = |args: &[&str]| {
-        let mut spec = CommandSpec::new(&git)
-            .arg("-C")
-            .arg(clone.as_os_str())
-            .timeout(Duration::from_secs(10));
-        for a in args {
-            spec = spec.arg(*a);
+    let probe = || {
+        let git_in_repo = |args: &[&str]| {
+            let mut spec = CommandSpec::new(&git)
+                .arg("-C")
+                .arg(clone.as_os_str())
+                .timeout(Duration::from_secs(10));
+            for a in args {
+                spec = spec.arg(*a);
+            }
+            ctx.sys.run(&spec, &mut |_| {})
+        };
+        // 作業ツリーの外では、system・global の値を読んでしまう (Git for Windows の system は true)
+        if git_in_repo(&["rev-parse", "--is-inside-work-tree"]).code() != Some(0) {
+            return false;
         }
-        ctx.sys.run(&spec, &mut |_| {})
+        let r = git_in_repo(&["config", "--get", "core.autocrlf"]);
+        let value = r.output.first().map(|l| l.trim().to_ascii_lowercase());
+        r.code() == Some(0) && value.as_deref() == Some("true")
     };
-    // 作業ツリーの外では、system・global の値を読んでしまう (Git for Windows の system は true)
-    if git_in_repo(&["rev-parse", "--is-inside-work-tree"]).code() != Some(0) {
-        return None;
-    }
-    let r = git_in_repo(&["config", "--get", "core.autocrlf"]);
-    let value = r.output.first().map(|l| l.trim().to_ascii_lowercase());
-    if r.code() != Some(0) || value.as_deref() != Some("true") {
+    let is_true = if let Some(cache) = ctx.sys.cache() {
+        cache.git_autocrlf(clone, probe)
+    } else {
+        probe()
+    };
+    if !is_true {
         return None;
     }
     let quoted = ps_quote(&clone.to_string_lossy());

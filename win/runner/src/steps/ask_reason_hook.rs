@@ -89,6 +89,13 @@ pub fn wanted(ctx: &Ctx) -> Wanted {
 
 /// ask-reason.exe が起きて `--version` に「ask-reason <版>」と答えるか。答えなければ、わけ
 fn probe(ctx: &Ctx, exe: &Path) -> Result<(), String> {
+    if let Some(cache) = ctx.sys.cache() {
+        return cache.ask_reason_probe(exe, || probe_uncached(ctx, exe));
+    }
+    probe_uncached(ctx, exe)
+}
+
+fn probe_uncached(ctx: &Ctx, exe: &Path) -> Result<(), String> {
     if !exe.is_file() {
         return Err(format!("{} が無い", exe.display()));
     }

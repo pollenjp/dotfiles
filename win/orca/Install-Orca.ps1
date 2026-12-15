@@ -188,6 +188,42 @@ function Invoke-Winget {
     param([string[]]$Arguments)
     # 5.1 では Stop のままだと、外部コマンドの stderr の 1 行目で止まる
     $ErrorActionPreference = 'Continue'
+    if ($env:DOTFILES_WINGET_CACHE_FILE -and (Test-Path -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -PathType Leaf)) {
+        try {
+            $cache = Get-Content -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (($Arguments.Count -eq 1) -and ($Arguments[0] -ceq '--version') -and ($null -ne $cache.PSObject.Properties['clientVersion']) -and ($null -ne $cache.clientVersion)) {
+                $cv = $cache.clientVersion
+                return [pscustomobject]@{ ExitCode = [int]$cv.exitCode; Lines = @($cv.lines | ForEach-Object { "$_" }) }
+            }
+            if (($Arguments.Count -ge 2) -and ($Arguments[0] -ceq 'pin') -and ($Arguments[1] -ceq 'list') -and ($null -ne $cache.PSObject.Properties['pins']) -and ($null -ne $cache.pins)) {
+                $pins = $cache.pins
+                return [pscustomobject]@{ ExitCode = [int]$pins.exitCode; Lines = @($pins.lines | ForEach-Object { "$_" }) }
+            }
+            if (($Arguments.Count -ge 4) -and ($Arguments[0] -ceq 'list') -and ($null -ne $cache.PSObject.Properties['list']) -and ($null -ne $cache.list)) {
+                $pkgId = $null
+                $srcName = 'winget'
+                $exact = $false
+                for ($i = 1; $i -lt $Arguments.Count; $i++) {
+                    if (($Arguments[$i] -ceq '--id') -and (($i + 1) -lt $Arguments.Count)) { $pkgId = $Arguments[$i + 1]; $i++ }
+                    elseif (($Arguments[$i] -ceq '--source') -and (($i + 1) -lt $Arguments.Count)) { $srcName = $Arguments[$i + 1]; $i++ }
+                    elseif ($Arguments[$i] -ceq '--exact') { $exact = $true }
+                }
+                if ($pkgId -and $exact -and ($null -ne $cache.list.PSObject.Properties[$srcName]) -and ($null -ne $cache.list.$srcName)) {
+                    $entry = $cache.list.$srcName
+                    $tokens = @($entry.tokens | ForEach-Object { "$_" })
+                    if ($tokens -contains $pkgId) {
+                        return [pscustomobject]@{ ExitCode = 0; Lines = @() }
+                    }
+                    $truncated = ($null -ne $entry.PSObject.Properties['truncated']) -and [bool]$entry.truncated
+                    if (-not $truncated) {
+                        return [pscustomobject]@{ ExitCode = -1978335212; Lines = @() }
+                    }
+                }
+            }
+        } catch {
+            # キャッシュが読めない・壊れているときは直接 winget を呼ぶ
+        }
+    }
     $saved = $null
     try {
         if ([Console]::OutputEncoding.CodePage -ne 65001) {

@@ -218,6 +218,19 @@ Test-Case '-Check は Linux でも例外にならず、入っていない (3) �
     $LASTEXITCODE -in @(1, 3)
 }
 
+Test-Case 'winget キャッシュ: DOTFILES_WINGET_CACHE_FILE から clientVersion を読む' '1.30.320' {
+    $cacheFile = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-winget-ver-test-' + [guid]::NewGuid() + '.json')
+    [IO.File]::WriteAllText($cacheFile, '{"version":1,"clientVersion":{"exitCode":0,"lines":["v1.30.320"]}}', (New-Object System.Text.UTF8Encoding $false))
+    $saved = $env:DOTFILES_WINGET_CACHE_FILE
+    $env:DOTFILES_WINGET_CACHE_FILE = $cacheFile
+    try {
+        (Get-WinGetInstalledVersion -Exe 'no-such-winget-exe').ToString()
+    } finally {
+        $env:DOTFILES_WINGET_CACHE_FILE = $saved
+        Remove-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Invoke-InstallWinGet の流れ。Windows に触る関数を偽物に差し替えて、落とす・確かめる・入れる順と、
 # 途中で失敗したときの扱いを確かめる。ここより後ろでは本物の関数は使えない

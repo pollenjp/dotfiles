@@ -492,9 +492,10 @@ dotfiles-private の ADR 060 (`docs/adr/060_win_runner_core_*`)。
 ```powershell
 dotfiles --self-update apply           # clone を進めてから揃える (後ろの引数は runner に渡す。下の「clone を進める」)
 dotfiles list                          # 手順と、このホストでの on/off・runner に移したか
-dotfiles check                         # 手順を順に確かめる (何も書かない)
+dotfiles check                         # 手順を確かめる (何も書かない。既定は並列、--jobs 1 で直列)
+dotfiles check --jobs 1                # 従来の直列実行 (共有キャッシュなし) で確かめる
 dotfiles check --steps files,ntn       # 手順を id で絞る (PowerShell が配列にした files,ntn は dotfiles 関数が , でつなぎ直す)
-dotfiles apply --dry-run               # apply がすることを出す (何も書かない)
+dotfiles apply --dry-run               # apply がすることを出す (何も書かない。既定は並列)
 dotfiles apply                         # 揃える (ホストの値が無い・2 つあれば止まって 1)
 dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わっていた) も上書きする
 dotfiles import terminal --into $wt    # Windows Terminal の衝突したキーの値を、worktree $wt の managed.json へ取り込む (PR の手順は「Windows Terminal の設定が衝突したら」)
@@ -533,6 +534,7 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   dotfiles-private の clone に書く
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
+- `--jobs <N>` (check と apply) は、`check`・`apply --dry-run` の並列実行数 (1 以上の整数。既定は CPU 論理コア数に応じた 4〜6)。並列実行では手順ごとに一時バッファへ書いてから規定順 (`order`・`<id>.sh` 順) で出すので、出力・締めの表・終了コードは直列実行と同じになる。`--jobs 1` で共有キャッシュを使わない従来の直列実行に戻せる (`0` や整数以外は終了コード 2)。`check`・`apply --dry-run` の並列実行では、重複する環境確認 (ユーザーの PATH・ユーザー環境変数・`$PROFILE`・`ask-reason`・`hc`/`herdr-app` の skill・`gh auth token`・`git status`) と `winget` の一括取得 (`winget --version`・`winget list`・`winget pin list`) を 1 回の実行中で共有し、`pin-updates` を先行投入する (`apply` 本番は直列のまま、共有キャッシュは使わない)
 
 ### clone を進める (`dotfiles --self-update`)
 
@@ -548,8 +550,7 @@ dotfiles --self-update --dry-run                # fetch して、進める commi
 dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply --dry-run (後ろの --dry-run は runner のもの)
 ```
 
-- 進めるのは `%USERPROFILE%\ghq\github.com\pollenjp\` の 4 つの clone (bootstrap が clone する所)。今の branch を upstream から fetch して fast-forward し、
-  clone ごとに進めた commit を出す (新しい順に 15 まで)。GitHub の remote は gh の資格情報 (HTTPS) で通し (bootstrap の clone と同じ組。SSH の鍵は使わず、
+- 進めるのは `%USERPROFILE%\ghq\github.com\pollenjp\` の 4 つの clone (bootstrap が clone する所)。ローカルの事前確認のあと、fetch できる clone の `git fetch` を並列で流してから、clone ごとに規定順で fast-forward して進めた commit を出す (新しい順に 15 まで)。GitHub の remote は gh の資格情報 (HTTPS) で通し (bootstrap の clone と同じ組。SSH の鍵は使わず、
   origin の URL も git の設定も書き換えない)、git にも Git Credential Manager にも対話のプロンプトを出させない (資格情報が無ければ、待たずに ⚠ になる)
 - gh が無い PC (既定の形の bootstrap で揃えた PC) は、GitHub の remote を資格情報なしの HTTPS で取る (見出しにそう出る)。public な dotfiles は取れる。
   gh があってログインしていなくても、public な repo は資格情報を求められないので匿名で取れる

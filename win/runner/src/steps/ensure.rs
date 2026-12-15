@@ -23,7 +23,8 @@
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, ps_quote, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
 use crate::process::Exit;
@@ -609,12 +610,18 @@ impl Step for EnsureStep {
             ];
         };
         let script_str = script.to_string_lossy().into_owned();
-        let check = powershell_command(
+        let mut check = powershell_command(
             shell.clone(),
             &script_str,
             &self.args(&ctx.host, " -Check"),
             Duration::from_secs(s.check_secs),
         );
+        if !mode.writes()
+            && self.winget_needs().any_cache()
+            && let Some(path) = ctx.sys.cache().and_then(|c| c.winget_cache_path(ctx.sys))
+        {
+            check = check.env(WINGET_CACHE_ENV, path.as_os_str());
+        }
         let r = run_streaming(ctx, &check);
         if r.exit == Exit::TimedOut {
             return vec![
@@ -708,6 +715,28 @@ impl Step for EnsureStep {
             out.push(reboot_outcome());
         }
         out
+    }
+
+    fn winget_needs(&self) -> WingetNeeds {
+        if self.0.script != WINGET_APP {
+            return WingetNeeds::default();
+        }
+        let msstore = self
+            .0
+            .params
+            .iter()
+            .any(|(k, v)| *k == "Source" && *v == "msstore");
+        if msstore {
+            WingetNeeds {
+                list_msstore: true,
+                ..WingetNeeds::default()
+            }
+        } else {
+            WingetNeeds {
+                list_winget: true,
+                ..WingetNeeds::default()
+            }
+        }
     }
 }
 

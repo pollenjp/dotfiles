@@ -167,6 +167,14 @@ pub trait Sys {
     fn is_terminal(&self, _stream: Stream) -> bool {
         false
     }
+    /// スレッド間で共有できる `Sys + Sync` としての参照 (`RealSys` と並列試験用の偽物だけ `Some`。`FakeSys` は `None`)
+    fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
+        None
+    }
+    /// `check`・`apply --dry-run` の 1 回の実行中で共有する読み取りキャッシュ (`Mode::Apply` や単体試験では `None`)
+    fn cache(&self) -> Option<&crate::cache::RunCache> {
+        None
+    }
 }
 
 /// 本物の口。
@@ -299,6 +307,10 @@ impl Sys for RealSys {
             Stream::Stdout => std::io::stdout().is_terminal(),
             Stream::Stderr => std::io::stderr().is_terminal(),
         }
+    }
+
+    fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
+        Some(self)
     }
 }
 

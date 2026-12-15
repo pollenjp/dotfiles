@@ -210,6 +210,123 @@ function Invoke-DotfilesGit {
     [pscustomobject]@{ ExitCode = $code; Lines = $lines }
 }
 
+# Windows PowerShell 5.1 (.NET Framework) 向けに引数配列を CommandLineToArgvW 準拠の 1 本のコマンドライン文字列へ組む
+function ConvertTo-DotfilesCommandLine {
+    param([string[]]$Arguments)
+    $quoted = foreach ($arg in @($Arguments)) {
+        $s = if ($null -eq $arg) { '' } else { "$arg" }
+        if (($s.Length -gt 0) -and ($s -notmatch '[\s"]')) {
+            $s
+        } else {
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.Append('"')
+            $backslashes = 0
+            for ($i = 0; $i -lt $s.Length; $i++) {
+                $ch = $s[$i]
+                if ($ch -eq '\') {
+                    $backslashes++
+                } elseif ($ch -eq '"') {
+                    [void]$sb.Append('\', ($backslashes * 2 + 1))
+                    [void]$sb.Append('"')
+                    $backslashes = 0
+                } else {
+                    if ($backslashes -gt 0) {
+                        [void]$sb.Append('\', $backslashes)
+                        $backslashes = 0
+                    }
+                    [void]$sb.Append($ch)
+                }
+            }
+            if ($backslashes -gt 0) {
+                [void]$sb.Append('\', ($backslashes * 2))
+            }
+            [void]$sb.Append('"')
+            $sb.ToString()
+        }
+    }
+    @($quoted) -join ' '
+}
+
+# git を非同期で起動する (4 repo の fetch を Windows PowerShell 5.1 互換のまま並列化するため)。
+# PS 7 (.NET Core) は ArgumentList を、Windows PowerShell 5.1 (.NET Framework) は ConvertTo-DotfilesCommandLine の Arguments を使う。
+# 対話抑止の環境変数 (GIT_TERMINAL_PROMPT=0・GCM_INTERACTIVE=never) と UTF-8 出力は子プロセスの ProcessStartInfo に直接渡す
+function Start-DotfilesGitAsync {
+    param([string]$Git, [string]$Directory, [string[]]$Arguments, [string[]]$ConfigArguments)
+    $all = @()
+    if ($ConfigArguments) { $all += $ConfigArguments }
+    $all += @('-C', $Directory)
+    $all += $Arguments
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Git
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $psi.StandardOutputEncoding = $utf8
+        $psi.StandardErrorEncoding = $utf8
+        $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+        $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+        if ($null -ne $psi.PSObject.Properties['ArgumentList']) {
+            foreach ($a in $all) { [void]$psi.ArgumentList.Add("$a") }
+        } else {
+            $psi.Arguments = ConvertTo-DotfilesCommandLine -Arguments $all
+        }
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) {
+            return [pscustomobject]@{ Process = $null; OutTask = $null; ErrTask = $null; StartError = 'プロセスを起こせなかった' }
+        }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        [pscustomobject]@{ Process = $proc; OutTask = $outTask; ErrTask = $errTask; StartError = '' }
+    } catch {
+        [pscustomobject]@{ Process = $null; OutTask = $null; ErrTask = $null; StartError = "$($_.Exception.Message)" }
+    }
+}
+
+# Start-DotfilesGitAsync で起こした git の終了を待ち、終了コードと stdout/stderr の行を返す
+function Wait-DotfilesGitAsync {
+    param($Handle)
+    if ($null -eq $Handle.Process) {
+        return [pscustomobject]@{ ExitCode = -1; Lines = @($Handle.StartError) }
+    }
+    try {
+        $Handle.Process.WaitForExit()
+        $stdout = $Handle.OutTask.GetAwaiter().GetResult()
+        $stderr = $Handle.ErrTask.GetAwaiter().GetResult()
+        $code = $Handle.Process.ExitCode
+        $lines = @()
+        foreach ($text in @($stdout, $stderr)) {
+            if ($text) {
+                $split = @($text -split "`r?`n")
+                if (($split.Count -gt 0) -and ($split[$split.Count - 1] -eq '')) {
+                    $split = if ($split.Count -eq 1) { @() } else { @($split[0..($split.Count - 2)]) }
+                }
+                $lines += $split
+            }
+        }
+        [pscustomobject]@{ ExitCode = $code; Lines = @($lines) }
+    } catch {
+        [pscustomobject]@{ ExitCode = -1; Lines = @("$($_.Exception.Message)") }
+    } finally {
+        try { $Handle.Process.Dispose() } catch { }
+    }
+}
+
+# 途中で止まったときに、残っている非同期 git プロセスを終了して破棄する
+function Stop-DotfilesGitHandles {
+    param([object[]]$Handles)
+    foreach ($h in @($Handles)) {
+        if (($null -ne $h) -and ($null -ne $h.Process)) {
+            try {
+                if (-not $h.Process.HasExited) { $h.Process.Kill() }
+            } catch { }
+            try { $h.Process.Dispose() } catch { }
+        }
+    }
+}
+
 # 行の並びの 1 行目 (前後の空白を除く。無ければ空)
 function Get-DotfilesFirstLine {
     param([string[]]$Lines)
@@ -258,44 +375,45 @@ function Set-DotfilesCloneFailure {
     $Result
 }
 
-# clone を 1 つ進める (-DryRun なら fetch して、進める commit を数えるだけ)。結果の State は updated (進めた)・current (最新)・would-update
-# (--dry-run で、進められる)・cloned / would-clone (agent-skills の clone が無く、clone した / --dry-run で clone する)・unused (private な repo の clone が無い。
-# このホストでは使わない · で、終了コードに数えない)・skipped (⚠。Message に、
-# わけと直し方)。-WatchPath のファイルが進める commit で変わるなら WatchChanged
-# (dotfiles の clone の win/powershell/dotfiles.ps1)。順と飛ばす条件は Linux の setup.sh の pull_repo と同じ
-function Update-DotfilesClone {
-    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun, [string]$WatchPath = '')
+# clone の fetch 前のローカル確認 (存在・.git・branch・未 commit の変更・detached・upstream・remote URL)。
+# fetch できる状態なら Ready = $true と fetch に使う値 (Remote・Merge・Config・At) を返す。進められない・unused・cloned なら Ready = $false
+function Test-DotfilesCloneReady {
+    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun)
     $r = [pscustomobject]@{
         Name = $Name; Directory = $Directory; State = 'skipped'; Branch = ''; Before = ''; After = ''; Count = 0; Ahead = 0
         Log = @(); Message = ''; Detail = @(); WatchChanged = $false
     }
+    $done = {
+        param($Res)
+        [pscustomobject]@{ Result = $Res; Ready = $false; At = ''; Remote = ''; Merge = ''; Config = @() }
+    }
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
         if ($Name -ceq 'agent-skills') {
-            return (Add-DotfilesAgentSkillsClone -Result $r -Directory $Directory -Git $Git -DryRun:$DryRun)
+            return (& $done (Add-DotfilesAgentSkillsClone -Result $r -Directory $Directory -Git $Git -DryRun:$DryRun))
         }
         $unused = Get-DotfilesUnusedCloneMessage -Name $Name
         if ($unused) {
             $r.State = 'unused'
             $r.Message = $unused
-            return $r
+            return (& $done $r)
         }
         $r.Message = "clone が無い ($Directory) → win\bootstrap\Install-Bootstrap.ps1 で clone する"
-        return $r
+        return (& $done $r)
     }
     if (-not (Test-Path -LiteralPath (Join-Path $Directory '.git'))) {
         $r.Message = "git の repo でない ($Directory) → 退けてから win\bootstrap\Install-Bootstrap.ps1 で clone し直す"
-        return $r
+        return (& $done $r)
     }
     if (-not $Git) {
         $r.Message = 'git が見つからない → win\bootstrap\Install-Bootstrap.ps1 で Git for Windows を入れる'
-        return $r
+        return (& $done $r)
     }
     # 直し方の行に出す git -C '<clone>' (PowerShell にそのまま打てる形)
     $at = "git -C '$($Directory -replace "'", "''")'"
 
     # 今の branch (行の頭に出す。detached HEAD なら空。detached の ⚠ は、未 commit の変更を見た後に出す: setup.sh と同じ順)
     $b = Invoke-DotfilesGit -Git $Git -Directory $Directory -Arguments @('symbolic-ref', '--short', '-q', 'HEAD')
-    if (($b.ExitCode -ne 0) -and ($b.ExitCode -ne 1)) { return (Set-DotfilesCloneFailure -Result $r -What 'symbolic-ref' -Run $b) }
+    if (($b.ExitCode -ne 0) -and ($b.ExitCode -ne 1)) { return (& $done (Set-DotfilesCloneFailure -Result $r -What 'symbolic-ref' -Run $b)) }
     $branch = ''
     if ($b.ExitCode -eq 0) { $branch = Get-DotfilesFirstLine -Lines $b.Lines }
     $r.Branch = $branch
@@ -307,28 +425,40 @@ function Update-DotfilesClone {
         $d = Invoke-DotfilesGit -Git $Git -Directory $Directory -Arguments $diffArgs
         if ($d.ExitCode -eq 1) {
             $r.Message = "未 commit の変更があるので進めない → $at status で見て、commit するか退けてから打ち直す"
-            return $r
+            return (& $done $r)
         }
-        if ($d.ExitCode -ne 0) { return (Set-DotfilesCloneFailure -Result $r -What ($diffArgs -join ' ') -Run $d) }
+        if ($d.ExitCode -ne 0) { return (& $done (Set-DotfilesCloneFailure -Result $r -What ($diffArgs -join ' ') -Run $d)) }
     }
 
     # branch と upstream
     if (-not $branch) {
         $r.Message = "detached HEAD なので進めない → branch に switch してから打ち直す ($at switch main など)"
-        return $r
+        return (& $done $r)
     }
     $remote = Get-DotfilesGitConfigValue -Git $Git -Directory $Directory -Key "branch.$branch.remote"
     $merge = Get-DotfilesGitConfigValue -Git $Git -Directory $Directory -Key "branch.$branch.merge"
     if ((-not $remote) -or (-not $merge)) {
         $r.Message = "upstream が無いので進めない → $at branch --set-upstream-to=origin/$branch で付けるか、upstream のある branch に switch する"
-        return $r
+        return (& $done $r)
     }
 
     # fetch (upstream の branch だけ。remote-tracking の ref が進む)。GitHub なら gh の資格情報で通す
     $url = Get-DotfilesGitConfigValue -Git $Git -Directory $Directory -Key "remote.$remote.url"
     $config = @()
     if (Test-DotfilesGitHubUrl -Url $url) { $config = @(Get-DotfilesGitHubConfigArguments -GhPath $GhPath) }
-    $f = Invoke-DotfilesGit -Git $Git -Directory $Directory -ConfigArguments $config -Arguments @('fetch', '--quiet', $remote, $merge)
+    [pscustomobject]@{ Result = $r; Ready = $true; At = $at; Remote = $remote; Merge = $merge; Config = $config }
+}
+
+# fetch 後の処理 (upstream の差分確認・ログ取得・fast-forward)。
+function Complete-DotfilesClone {
+    param($Prep, $FetchRun, [string]$Git, [string]$GhPath, [switch]$DryRun, [string]$WatchPath = '')
+    $r = $Prep.Result
+    $Directory = $r.Directory
+    $at = $Prep.At
+    $remote = $Prep.Remote
+    $merge = $Prep.Merge
+    $config = @($Prep.Config)
+    $f = $FetchRun
     if ($f.ExitCode -ne 0) {
         $hint = 'オフラインなら、つながってから打ち直す'
         if ($config.Count -gt 0) {
@@ -399,6 +529,19 @@ function Update-DotfilesClone {
     $r.State = 'updated'
     $r.After = $target
     $r
+}
+
+# clone を 1 つ進める (-DryRun なら fetch して、進める commit を数えるだけ)。結果の State は updated (進めた)・current (最新)・would-update
+# (--dry-run で、進められる)・cloned / would-clone (agent-skills の clone が無く、clone した / --dry-run で clone する)・unused (private な repo の clone が無い。
+# このホストでは使わない · で、終了コードに数えない)・skipped (⚠。Message に、
+# わけと直し方)。-WatchPath のファイルが進める commit で変わるなら WatchChanged
+# (dotfiles の clone の win/powershell/dotfiles.ps1)。順と飛ばす条件は Linux の setup.sh の pull_repo と同じ
+function Update-DotfilesClone {
+    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun, [string]$WatchPath = '')
+    $prep = Test-DotfilesCloneReady -Name $Name -Directory $Directory -Git $Git -GhPath $GhPath -DryRun:$DryRun
+    if (-not $prep.Ready) { return $prep.Result }
+    $f = Invoke-DotfilesGit -Git $Git -Directory $Directory -ConfigArguments $prep.Config -Arguments @('fetch', '--quiet', $prep.Remote, $prep.Merge)
+    Complete-DotfilesClone -Prep $prep -FetchRun $f -Git $Git -GhPath $GhPath -DryRun:$DryRun -WatchPath $WatchPath
 }
 
 # SHA の頭 7 字
@@ -518,11 +661,42 @@ function Invoke-DotfilesSelfUpdate {
     } else {
         Write-DotfilesLine (Get-DotfilesSelfUpdateHeading -HaveGh ([bool]$gh))
     }
-    $results = @()
+    # 1. ローカル事前確認 (存在・dirty・detached・upstream) を 4 repo 分実施
+    $entries = @()
     foreach ($name in @(Resolve-DotfilesCloneNames -Root $root)) {
         $watch = ''
         if ($name -ceq 'dotfiles') { $watch = 'win/powershell/dotfiles.ps1' }
-        $r = Update-DotfilesClone -Name $name -Directory ([IO.Path]::Combine($root, $name)) -Git $git -GhPath $gh -DryRun:$state.DryRun -WatchPath $watch
+        $dir = [IO.Path]::Combine($root, $name)
+        $prep = Test-DotfilesCloneReady -Name $name -Directory $dir -Git $git -GhPath $gh -DryRun:$state.DryRun
+        $entries += [pscustomobject]@{ Name = $name; Watch = $watch; Prep = $prep; Handle = $null; FetchRun = $null }
+    }
+    # 2. fetch 可能な clone の git fetch をすべて非同期で並列起動し、完了を待つ
+    $handles = @()
+    try {
+        foreach ($entry in $entries) {
+            if ($entry.Prep.Ready) {
+                $h = Start-DotfilesGitAsync -Git $git -Directory $entry.Prep.Result.Directory -ConfigArguments $entry.Prep.Config -Arguments @('fetch', '--quiet', $entry.Prep.Remote, $entry.Prep.Merge)
+                $entry.Handle = $h
+                $handles += $h
+            }
+        }
+        foreach ($entry in $entries) {
+            if ($entry.Prep.Ready) {
+                $entry.FetchRun = Wait-DotfilesGitAsync -Handle $entry.Handle
+                $entry.Handle = $null
+            }
+        }
+    } finally {
+        Stop-DotfilesGitHandles -Handles $handles
+    }
+    # 3. 規定の repo 順で fast-forward と結果出力を行う
+    $results = @()
+    foreach ($entry in $entries) {
+        if ($entry.Prep.Ready) {
+            $r = Complete-DotfilesClone -Prep $entry.Prep -FetchRun $entry.FetchRun -Git $git -GhPath $gh -DryRun:$state.DryRun -WatchPath $entry.Watch
+        } else {
+            $r = $entry.Prep.Result
+        }
         foreach ($line in @(Format-DotfilesCloneResult -Result $r)) { Write-DotfilesLine $line.Text $line.Color }
         $results += $r
     }
