@@ -1,6 +1,6 @@
 ---
 name: pjp-pack-hc
-description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すとき、本筋の横からの問いに panel の Q&A だけで答えるとき、子の PR・MR の merge を頼まれたときに、最初に読む
+description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すとき、本筋の横からの問いに panel の Q&A だけで答えるとき、子の PR・MR の merge を頼まれたとき、merge の後に release まで行うときに、最初に読む
 metadata:
   pjp-targets: claude
 ---
@@ -18,6 +18,7 @@ metadata:
 | ハブの panel を開く・開き直して今の状況を書く (開き忘れたとき) | `pjp-hc-hub-panel` (ユーザーが `/pjp-hc-hub-panel` と打つ) |
 | 本筋の横からの問いに、本筋を崩さず panel の Q&A だけで答える | `pjp-hc-hub-panel-qa` (ユーザーが `/pjp-hc-hub-panel-qa <問い>` と打つ) |
 | 子の PR・MR を merge する (主の入口は repo の pack) | `pjp-merge-pr` (ユーザーが `/pjp-merge-pr [PR・MR の URL か番号]` と打つ) |
+| merge の後に release まで行う (主の入口は repo の pack) | `pjp-release` (呼び方は pjp-release の SKILL.md の frontmatter に従う) |
 
 ## pjp-hc-hub-panel
 
@@ -43,3 +44,13 @@ metadata:
 - 中身・使い分け: 主の入口 `pjp-pack-repo` (repo の手入れの pack) の `pjp-merge-pr` の節を読む。merge の後は `pjp-hc-hub` の「3. repo の中を変えるとき (集約)」(子の「merge の後にすること」と片付け) へ戻る
 - 呼び方: Claude からは呼べない (`disable-model-invocation`)。ユーザーが `/pjp-merge-pr` と打つ
 - 置き場所: agent-skills (`skills/pjp-merge-pr`)
+
+## pjp-release
+
+- いつ: herdr-app のハブの会話で、release の要る repo の子の PR を merge した後に、ユーザーが「merge の後に release まで行うか」の問いに
+  する、と答えたとき (問いの出し方は `pjp-hc-hub` の `references/panel.md` の「merge の後の release の問い」)
+- 中身・使い分け: 主の入口 `pjp-pack-repo` (repo の手入れの pack) の `pjp-release` の節を読む。release の要る repo かの見分けと進め方
+  (版・CHANGELOG・tag・Release・token と供給網の確かめ) は `pjp-release` が決め、repo ごとの手順は repo の文書。release は repo を変えるので、
+  ハブは自分でせず子に頼む (`pjp-hc-hub` の「3. repo の中を変えるとき (集約)」)
+- 呼び方: pjp-release の SKILL.md の frontmatter に従う
+- 置き場所: agent-skills (`skills/pjp-release`)

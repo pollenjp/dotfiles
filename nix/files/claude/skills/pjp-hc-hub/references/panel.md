@@ -201,7 +201,7 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
   (`pjp hub panel open` と `pjp hub hello` の panel の行が、同じ決まりで「使わない」と出す)
 - 使えるハブでは、会話の一発目 (最初の返答の前) にまとめを開く (下の「開く」。ユーザーの確認 2026-12-09。SKILL.md の「1. 会話の始め」)
 - 使う場面:
-  - ユーザーに問いを出す (子の PR を merge してよいか・選択肢から選んでもらう)
+  - ユーザーに問いを出す (子の PR を merge してよいか・merge の後に release まで行うか・選択肢から選んでもらう)
   - ユーザーの問い (知りたいこと・確かめたいこと) に答える: まとめの一番上の Q&A の節に項目を足して書き、端末には
     「panel の Q&A に答えた: <問いの要旨>」の 1 行だけを返す (下の「Q&A (ユーザーの問いへの答え)」)
   - この会話・子の進み具合・PR を、進み具合の木で見せる (panel を初めて書くときから一番上 (Q&A の節があればその下) に置き、子を立てた・子の報告で
@@ -519,6 +519,8 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
   まとめのペインを開いてから 2. をする
 - 控えに `terminalPane` が無い (この並びより前の手順で開いた panel。まとめが端末の右にある) ときは、先に「開き直す・置き場所を移す」で
   今の並びに開き直してから 2. をする。前の並びのまま端末を割ると、[端末 | 問い | まとめ] の並びになる
+- release の要る repo の PR の merge を問いのペインで聞くときは、merge の問いの次に 2 つ目の問い「merge の後に release まで行うか」を
+  並べる (「チケット・進み具合・PR」の「merge の後の release の問い」)
 
 ## 答えが届いたら
 
@@ -635,6 +637,16 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
         { "label": "merge する", "recommended": true, "answer": "#12 -> merge する" },
         { "label": "まだしない", "desc": "差分を見てから決める", "answer": "#12 -> まだ merge しない" }
       ]
+    },
+    {
+      "id": "release-12",
+      "short": "#12 release",
+      "title": "dotfiles #12 の merge の後に release まで行うか",
+      "body": "release の要る repo。**merge の承認とは別に聞く**",
+      "options": [
+        { "label": "release する", "answer": "dotfiles#12 release -> する" },
+        { "label": "しない", "desc": "次の版に溜める", "answer": "dotfiles#12 release -> しない" }
+      ]
     }
   ],
   "sections": [
@@ -692,7 +704,8 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
 }
 ```
 
-- この例はチケットの無いハブの形 (図の `src` の `t-t53` は `<会話の名前>`)。チケットのあるハブの行の形は、下の「チケット・進み具合・PR」の
+- この例はチケットの無いハブの形 (図の `src` の `t-t53` は `<会話の名前>`)。2 つ目の問い `release-12` は、release の要る repo の PR の
+  merge を聞くときだけ並べる (「チケット・進み具合・PR」の「merge の後の release の問い」)。チケットのあるハブの行の形は、下の「チケット・進み具合・PR」の
   「行の種類」
 - 節の `collapsed` と `done` は閉じる向きにだけ効く。新しい mod (「当てる順と、古い mod のとき」の 1 行が `済んだもの: True`) は、
   version を替えなくても panel.json に書いた時点で効く (もう出ている節にも効く。ユーザーが手で開けた節は開いたまま)。ハブが
@@ -1206,10 +1219,13 @@ answer の決まり:
 - ハブが answer を書いた merge の段は、その answer のまま押せる (mod は作らない)。PR ごとに分けて頼ませたいときなどに書く
 - 返答の文にも、段を押して頼めることを短く書く (例「merge してよければ panel の段「merge」を押して送ってください (端末で「merge して」と
   言ってもよい)」)。ターンを終える前に `pjp mark asking '<PR の id> の merge'` を打つ (SKILL.md の 1.)
+- 段の札が送るのは merge だけ。release の要る repo の PR でも、札の answer に release を混ぜない (merge の承認と release の承認を分ける)。
+  release を聞くのは、下の「merge の後の release の問い」
 
 問いのペインで聞くのと段の札の使い分け:
 
 - 段の札 (既定): merge してよいかを聞くだけのとき。段 `merge` を `active` にし、PR の行 (`state` が `open`・`ci`) を書けば、問いを出さない
+  (release の要る repo の PR は、merge の後に release の問いだけを出す。下の「merge の後の release の問い」)
 - 問いのペイン: 段の札では答えられないことを聞くとき。merge するかのほかに選ぶもの (順番・どの PR だけ・差分を見てから) がある・CI が落ちた
   まま merge するかを聞く・PR が draft・merge する PR が木に無い (子のものでない PR)・mod が古い (`merge の段: False`)。問いの body に PR を
   リンクで書く (上の「チケット・進み具合・PR」)。問いを出している間も段は押せるので、同じ PR の merge を両方から受けてよい
@@ -1222,7 +1238,33 @@ answer の決まり:
 - merge する前に PR の state と CI を引き直す (上の「行を足す・状態を進める」の PR の行の手)。merge できない (CI が落ちた・conflict・draft に
   戻った・もう閉じた) なら merge せず、わけを返答に書き、段を `blocked` にする (answer が無くなり、押した印も外れる)。直ったら `active` に戻す
 - merge したら、PR の行の `state` を `merged` にし、段 `merge` を `done` にして次の段を `active` にする (「済にする」手には入れない)。
-  merge の後は SKILL.md の「3. repo の中を変えるとき (集約)」(子の「merge の後にすること」と片付け)
+  merge の後は SKILL.md の「3. repo の中を変えるとき (集約)」(子の「merge の後にすること」と片付け)。release の要る repo の PR なら、
+  下の「merge の後の release の問い」も
+
+#### merge の後の release の問い
+
+release の要る repo の PR は、merge するかと別に、merge の後に release まで行うかを毎回聞く (ユーザーの指示 2026-12-16: PR を merge する
+問いと、merge の後に release まで行うかの問いを分ける。release は供給網と token にかかわるので、承認を混ぜない)。release の要る repo かの
+見分けと release の進め方 (版を決める・CHANGELOG・tag・Release・token と供給網の確かめ) は skill `pjp-release` (agent-skills) に任せ、ここには
+写さない (repo ごとの手順は、`pjp-release` が指す repo の文書)。
+
+- 聞く時:
+  - merge を問いのペインで聞くとき: merge の問いの次に、2 つ目の問い「merge の後に release まで行うか」を並べる (「書き方」の例の `release-12`)
+  - merge を段の札で頼まれたとき (問いを出していない): merge した後に、release の問いを問いのペインに出す (段の札は merge だけを送る)
+  - 端末で直に「merge して」と言われたときも、段の札と同じに merge の後に聞く。「release まで」と言われていれば、それを release の答えとして
+    受け、問いを出さない
+- 問いの形: `id` は `release-<番号>`、title は `<repo> #<番号> の merge の後に release まで行うか`、body に PR のリンク (`[dotfiles#12](<PR の URL>)`)。
+  answer は `<PR の id> release -> する` と `<PR の id> release -> しない` (例 `dotfiles#12 release -> する`)。推すか (`recommended`) は
+  `pjp-release` の見分け (repo の版を切る時機の決まり) で決め、決まらなければ付けない。ターンを終える前に `pjp mark asking` の要旨に release も入れる
+- 同じ repo の PR を続けて merge するときは、PR ごとでなく repo ごとに 1 つ聞いてよい (answer は `<repo> release -> する`。最後の merge の後に聞く)
+- 答えが届いたら (「答えが届いたら」の 1.〜5. を当てる):
+  - `… release -> する`: merge が済んでいれば、`pjp-release` の手で release を進める。repo の中を変える (版上げの PR・tag の push) ので、ハブは
+    自分でせず子に頼む (merge した PR の子に「merge の後にすること」と一緒に頼むか、子を立てる。SKILL.md の「3. repo の中を変えるとき (集約)」)。
+    merge がまだ (`まだ merge しない` と並んで届いた・merge できなかった) なら、merge が済むまで持ち越し、merge の後に進める
+  - `… release -> しない`: release せずに進める (次の版に溜める)
+  - merge の承認だけが届き、release の答えが無いときは、release しない (merge の承認を release の承認として受けない)
+- 進み具合の木には、release の要る repo の子に段 `release` (`merge` の後) を置いてよい。answer は書かない (問いのペインで聞く)。聞いている間は
+  `active`、release したら `done`、しないと決まったら外す
 
 ### 行を足す・状態を進める
 
@@ -1233,6 +1275,7 @@ answer の決まり:
 | 子が PR を出した | 子の行の `children` に PR の行を足す (出した直後は、ふつう `state` が `open` か `draft`、`ci` が `pending`)。段を進める |
 | CI の結果が分かった (子の報告・merge を聞く前) | PR の行の `ci` を `pass` か `fail` にする |
 | 子の PR の merge を待つ (merge してよいかをユーザーに委ねる) | 段 `merge` を `active` にする (answer は書かない。「段の answer (押して送る)」の「merge の段」) |
+| release の要る repo の PR の merge を聞く・merge した | release の問いを並べる・出す (「merge の後の release の問い」)。段 `release` があれば `active` |
 | merge した・merge せずに閉じた | PR の行の `state` を `merged` か `closed` にし、段を進める |
 | 子の報告で段が進んだ・子が止まった | 段の `state` を進める (止まったら `blocked`。answer のある段なら answer も外す) |
 | 子が済んだ (PR が merge され、merge の後にすることも済んで片付けた・PR を出さずにやめた) | チケットの無い子の行の `status` を `Done` (やめたなら `Canceled`) にする。mod が済んだ行として小さく畳む |
