@@ -1,7 +1,8 @@
 //! `pjp hub init` と `pjp hub check` (spec §7.3。旧 herdr のハブを作っていた `hub-init.sh` を写したもの)。
 //!
 //! DIR を、`--flavor` (既定は hc。[`Flavor`]) の種類の集約ハブにする: hc は herdr-app と hc のハブ (DIR の既定は `~/h`。Windows は
-//! `%USERPROFILE%\h`)、orca は Orca のハブ (DIR の既定は `~/o`)。打ち直してよい (雛形との差だけを直す)。
+//! `%USERPROFILE%\h`)、orca は Orca のハブ (DIR の既定は `~/o`)、t3 は T3 Code のハブ (DIR の既定は `~/t3-hub`)。打ち直してよい
+//! (雛形との差だけを直す)。
 //!
 //! 1. 止まる (何も書かずに理由を出して終了コード 1):
 //!    - DIR が別の repo の中 (DIR が無ければ、最も近い既存の祖先で見る)・git のディレクトリの中
@@ -14,9 +15,9 @@
 //! 3. 種類の雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `AGENTS.md`・`CLAUDE.md`・`.claude/settings.json` (hook の
 //!    `pjp hub guard` を PreToolUse に登録する。private な足し分の雛形の重ねがあれば skillOverrides も。[`crate::templates`])・
 //!    `.agents/hooks.json` (Antigravity 用の hook)・`.codex/hooks.json` (Codex CLI 用の hook)・`.gitignore`。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
-//! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`・`~/o`。別の値が付いていれば変えない。ハブの
+//! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`・`~/o`・`~/t3-hub`。別の値が付いていれば変えない。ハブの
 //!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill <種類の skill>`
-//!    (`pjp-hc-hub`・`pjp-orca-hub`)
+//!    (`pjp-hc-hub`・`pjp-orca-hub`・`pjp-t3-hub`)
 //! 5. 6 つのファイルに commit されていない差があれば、その 6 つだけを commit する (message の頭は種類の skill)。外に出さない repo
 //!    なので署名せず、全体の hook でも止めない。git の名前とメールが決まらないマシンでは、pjp hub init の名前で commit する
 //!
@@ -43,7 +44,7 @@ const FALLBACK_EMAIL: &str = "pjp-hub@localhost";
 /// `pjp hub init` の引数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
-    /// ハブにするディレクトリ (無ければ種類の既定。`~/h`・`~/o`)。
+    /// ハブにするディレクトリ (無ければ種類の既定。`~/h`・`~/o`・`~/t3-hub`)。
     pub dir: Option<OsString>,
     /// ハブの種類 (`--flavor`。既定は hc)。
     pub flavor: Flavor,
@@ -386,7 +387,7 @@ fn write(git: &Git, s: &Survey) -> Result<u8> {
         let hint = if s.skill.is_none() {
             let to = match s.flavor {
                 Flavor::Hc => "hc 版のハブ",
-                Flavor::Orca => "Orca のハブ",
+                other => other.label(),
             };
             format!(
                 "。旧 herdr はやめた。{to}にするなら git -C {} config {SKILL_KEY} {skill} を付けて打ち直す",

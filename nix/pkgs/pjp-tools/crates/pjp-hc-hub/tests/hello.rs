@@ -169,6 +169,20 @@ fn in_an_old_herdr_hub() {
     );
     // (一時ディレクトリの名前に pjp-hc-hub が入るので、skill の値の形で見る)
     assert!(!old.contains("pjp.hub.skill pjp-hc-hub"), "{in_orca}");
+
+    // T3 Code の会話では、移す先は T3 Code のハブ
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&hub)
+        .env("PATH", path_with_git_only(&sb))
+        .env("T3CODE_THREAD_ID", "th1");
+    let in_t3 = stdout(&c.output().unwrap());
+    let old = line(&in_t3, "!!  ハブ:");
+    assert!(
+        old.contains(&format!(
+            "T3 Code のハブにするなら git -C {root} config pjp.hub.skill pjp-t3-hub を付けて pjp hub init --flavor t3 --dir {root} を打つ"
+        )),
+        "{in_t3}"
+    );
 }
 
 #[test]
@@ -187,13 +201,15 @@ fn old_worktree_files_are_flagged() {
 fn in_t3_code() {
     // T3 Code の会話 (HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある): この端末の代わりに T3 の行を出し、見回り役は立てない
     let sb = Sandbox::new("hello-t3");
-    let (hub, _) = hub_and_worktree(&sb);
-    // T3 Code の worktree のスレッドの worktree (~/.t3/worktrees/h/…。branch は t3/…)
+    let out = sb.hub(&["init", "--flavor", "t3"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let hub = sb.home.join("t3-hub");
+    // T3 Code の worktree のスレッドの worktree (~/.t3/worktrees/t3-hub/…。branch は t3/…)
     let wt = sb
         .home
         .join(".t3")
         .join("worktrees")
-        .join("h")
+        .join("t3-hub")
         .join("t3-hello");
     sb.git(
         &hub,
@@ -228,7 +244,11 @@ fn in_t3_code() {
 
     let out = t3_hello(&wt, None);
     let o = stdout(&out);
-    assert!(line(&o, "ok  ハブ:").contains("branch t3/hello"), "{o}");
+    let hub_line = line(&o, "ok  ハブ:");
+    assert!(
+        hub_line.contains("branch t3/hello") && hub_line.contains("Repositories の行 ~/t3-hub"),
+        "{o}"
+    );
     assert!(
         line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
         "{o}"
@@ -275,6 +295,38 @@ fn in_t3_code() {
         line(&o, "!!  ハブ:").contains("T3 Code で worktree のスレッド"),
         "{o}"
     );
+
+    // herdr-app と hc のハブ (~/h) の worktree で開いた T3 Code の会話は、T3 Code のハブ (~/t3-hub) へ移る手を出す。雛形は ~/h の雛形で見る
+    let (_, h_wt) = hub_and_worktree(&sb);
+    let o = stdout(&t3_hello(&h_wt, None));
+    let mismatch = line(&o, "!!  ハブ:");
+    for want in [
+        "herdr-app と hc のハブ",
+        "T3 Code の会話は T3 Code のハブ ~/t3-hub の worktree で立てる (skill pjp-t3-hub)",
+        "T3 Code の画面で ~/t3-hub をプロジェクトに足し",
+        "dotfiles apply --steps t3-hub",
+        "pjp hub init --flavor t3",
+    ] {
+        assert!(mismatch.contains(want), "{want}: {o}");
+    }
+    assert!(
+        line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
+        "{o}"
+    );
+
+    // T3 Code のハブの worktree で開いた herdr-app と hc の会話は、~/h を示す (T3 Code のハブへ移る手は添えない)
+    let mut c = sb.hub(&["hello"]);
+    c.current_dir(&wt).env("PATH", path_with_git_only(&sb));
+    let o = stdout(&c.output().unwrap());
+    let mismatch = line(&o, "!!  ハブ:");
+    for want in [
+        "T3 Code のハブ (",
+        "pjp-t3-hub",
+        "herdr-app と hc の会話は herdr-app と hc のハブ ~/h の worktree で立てる (skill pjp-hc-hub)",
+    ] {
+        assert!(mismatch.contains(want), "{want}: {o}");
+    }
+    assert!(!mismatch.contains("プロジェクトに足し"), "{o}");
 }
 
 /// 偽の T3 の CLI。どの引数でも `json` を 1 行出す。Windows は本物 (`~/.t3/bin/t3.cmd`) と同じく .cmd、Unix は sh。
@@ -468,7 +520,7 @@ fn hub_and_conversation_kinds_must_match() {
         line(&o, "ok  雛形:").contains("この worktree も雛形どおり"),
         "{o}"
     );
-    // T3 Code の会話は ~/h を pjp-t3-hub で使う
+    // T3 Code の会話は T3 Code のハブ ~/t3-hub を pjp-t3-hub で使う
     let mut c = sb.hub(&["hello"]);
     c.current_dir(&o_wt)
         .env("PATH", path_with_git_only(&sb))
@@ -476,7 +528,7 @@ fn hub_and_conversation_kinds_must_match() {
     let o = stdout(&c.output().unwrap());
     assert!(
         line(&o, "!!  ハブ:").contains(
-            "T3 Code の会話は herdr-app と hc のハブ ~/h の worktree で立てる (skill pjp-t3-hub)"
+            "T3 Code の会話は T3 Code のハブ ~/t3-hub の worktree で立てる (skill pjp-t3-hub)"
         ),
         "{o}"
     );

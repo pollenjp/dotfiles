@@ -11,17 +11,19 @@ use crate::guard::{self, Decision};
 use crate::{bake, hello, init, panel};
 
 const USAGE: &str = "\
-pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub) の道具
+pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
 
 使い方:
-  pjp hub init [--dir DIR] [--flavor hc|orca] [--check]
+  pjp hub init [--dir DIR] [--flavor hc|orca|t3] [--check]
                                        DIR をハブにする。打ち直すと雛形との差だけを直す。--flavor はハブの種類で、hc (既定) は
-                                       herdr-app と hc のハブ (DIR の既定は ~/h)、orca は Orca のハブ (DIR の既定は ~/o)
-  pjp hub check [--dir DIR] [--flavor hc|orca]
+                                       herdr-app と hc のハブ (DIR の既定は ~/h)、orca は Orca のハブ (DIR の既定は ~/o)、t3 は
+                                       T3 Code のハブ (DIR の既定は ~/t3-hub)
+  pjp hub check [--dir DIR] [--flavor hc|orca|t3]
                                        書かずに雛形との差を出す (差があれば終了コード 1)。init --check と同じ
   pjp hub guard                        Claude Code / Antigravity / Codex CLI の PreToolUse の hook (stdin の JSON を読む。ハブの .claude/settings.json・.agents/hooks.json・.codex/hooks.json が登録する)
   pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。足し分があれば見回り役も。
-                                       Orca の会話では Orca の worktree・Orca・Orca の repo の登録)
+                                       Orca の会話では Orca の worktree・Orca・Orca の repo の登録。T3 Code の会話では T3 のスレッド・
+                                       T3 のリンク・T3 の設定)
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
@@ -46,8 +48,8 @@ T3 の Launch arguments) を見る。Orca の会話 (env に HC_TERMINAL_ID が�
 登録 (orca repo list に Orca のハブがあるか) を見る。
 
 init は git init・決まりのファイル 6 つ (AGENTS.md・CLAUDE.md・.claude/settings.json・.agents/hooks.json・.codex/hooks.json・.gitignore。
-中身はハブの種類ごと。Orca のハブの hook は guard だけ)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
-pjp.hub.skill (pjp-hc-hub か pjp-orca-hub)・署名しない commit をする。別の repo の中・remote を持つ repo・
+中身はハブの種類ごと。Orca と T3 Code のハブの hook は guard だけ)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
+pjp.hub.skill (pjp-hc-hub・pjp-orca-hub・pjp-t3-hub)・署名しない commit をする。別の repo の中・remote を持つ repo・
 ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
 場所では、何も書かずに止まる (終了コード 1)。
 
@@ -142,14 +144,16 @@ fn parse_init(args: &[OsString], check: bool) -> Result<Option<init::Options>, S
     Ok(Some(opts))
 }
 
-/// `--flavor` の値。
+/// `--flavor` の値。知らない値を断る文は、Windows の runner が前の版の道具 (新しい種類を知らない) の印として読む。
 fn flavor_of(name: &str) -> Result<Flavor, String> {
     Flavor::from_name(name).ok_or_else(|| {
         let names: Vec<&str> = Flavor::ALL.iter().map(|f| f.name()).collect();
+        // dotfiles-ref.LINT.IfChange(flavor-refusal)
         format!(
             "--flavor に {} のどれかを渡す (渡したのは {name:?})",
             names.join("・")
         )
+        // dotfiles-ref.LINT.ThenChange(win/runner/src/steps/hc_hub.rs:flavor-refusal)
     })
 }
 
@@ -436,6 +440,10 @@ mod tests {
             parse_init(&argv(&["--flavor", "hc"]), false).unwrap(),
             opts(None, Flavor::Hc, false)
         );
+        assert_eq!(
+            parse_init(&argv(&["--flavor=t3", "--dir", "~/t3-hub"]), true).unwrap(),
+            opts(Some("~/t3-hub"), Flavor::T3, true)
+        );
         assert_eq!(parse_init(&argv(&["-h"]), false).unwrap(), None);
         for bad in [
             &["--dir"][..],
@@ -444,14 +452,14 @@ mod tests {
             &["--bogus"],
             &["x"],
             &["--flavor"],
-            &["--flavor", "t3"],
+            &["--flavor", "x3"],
             &["--flavor="],
             &["--flavor", "Orca"],
         ] {
             assert!(parse_init(&argv(bad), false).is_err(), "{bad:?}");
         }
-        let e = parse_init(&argv(&["--flavor", "t3"]), false).unwrap_err();
-        assert!(e.contains("hc・orca") && e.contains("\"t3\""), "{e}");
+        let e = parse_init(&argv(&["--flavor", "x3"]), false).unwrap_err();
+        assert!(e.contains("hc・orca・t3") && e.contains("\"x3\""), "{e}");
     }
 
     #[test]

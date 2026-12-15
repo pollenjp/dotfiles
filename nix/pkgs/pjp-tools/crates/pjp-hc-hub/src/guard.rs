@@ -19,9 +19,9 @@
 //! - repo の中: それ以外で、remote を 1 つでも持つ (ghq の checkout・`~/.claude/skills/pjp-*` の先)
 //!
 //! のどちらかなら止める。止める理由の文は、ハブの種類 (ハブの `git config pjp.hub.skill`。止めるときだけ読む) の手順で子に任せるよう
-//! 書く (herdr-app と hc のハブは `pjp child new`、Orca のハブは Orca の子 worktree)。Windows の `\\wsl.localhost\<distro>\…` (と
-//! `\\wsl$\…`) は git を呼ばず (Windows の git は WSL の
-//! repo を「持ち主が違う」で読まないことがある)、`.git` を持つ所の中なら止める (WSL の子の worktree・checkout)。remote の
+//! 書く (herdr-app と hc のハブは `pjp child new`、Orca のハブは Orca の子 worktree、T3 Code のハブは T3 につないだマシンに
+//! `t3_thread_launch` で立てる子のスレッド)。Windows の `\\wsl.localhost\<distro>\…` (と `\\wsl$\…`) は git を呼ばず (Windows の
+//! git は WSL の repo を「持ち主が違う」で読まないことがある)、`.git` を持つ所の中なら止める (WSL の子の worktree・checkout)。remote の
 //! 無い work tree と git の外 (scratchpad・Antigravity の brain/artifact など) は通す。Windows では Git Bash の形
 //! `/c/Users/…` を `C:\Users\…` と読む。
 //!
@@ -286,6 +286,7 @@ impl Block {
         let child = match flavor {
             Flavor::Hc => "pjp child new",
             Flavor::Orca => "Orca の子 worktree",
+            Flavor::T3 => "T3 の t3_thread_launch",
         };
         match self {
             Block::Hub(file) => format!(
