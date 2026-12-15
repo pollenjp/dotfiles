@@ -205,7 +205,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   「答えてよい範囲」)
 - 子の報告は `<hc from="<machine>/t13">…</hc>` の形でこの会話の入力に届く。質問・報告・確認の画面・片付けは `pjp-hc-child` の
   とおり。子の PR が merge されたら、片付けの前に、子の報告の「merge の後にすること」のうち子がするものを子に頼んで済ませ、ユーザーが
-  手元でするもの (pull・dotfiles の runner など) はユーザーに伝える
+  手元でするもの (pull・dotfiles の runner など) はユーザーに伝える。release の要る repo の PR は、merge するかと別に「merge の後に release
+  まで行うか」も毎回聞き、する答えが届いたら子に skill `pjp-release` の手で頼む (`references/panel.md` の「merge の後の release の問い」)
 - 子を立てたとき・子の報告で進み具合が変わったとき・子の PR を merge してよいかをユーザーに聞くときは、panel にも出す (冒頭の
   「panel」。進み具合の木の行と段も進め、ユーザーの番になった段 (手で確かめる段など) には answer も書く。merge してよいかは、ふつうは段
   `merge` を `active` にして段の札で聞く (answer は mod が作る)。足す行と進める欄は
