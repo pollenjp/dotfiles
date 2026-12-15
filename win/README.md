@@ -868,7 +868,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   tailnet と localhost)、`[]` は誰も・どこからも入れない。どちらも書かなければ写しを置かない (前の写しは消す)。`allowUsers` は英小文字・数字・`. _ -` の
   名前、`allowFrom` は IPv4・IPv6 のアドレスか CIDR (範囲の頭のアドレスで書く) だけで、ほかは runner が止める。実機のユーザー名と端末の IP は dotfiles-private にだけ書く
 - `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (書かなければ `codex` の行は off。UAC の確認は出ない。GitHub の release の package を入れる。[後述](#codex-cli))
-- `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings` の行は off。[後述](#t3-code))。Claude に
+- `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings`・`t3-hub` の行は off。`t3-hub` は `herdrHub` も要る。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
 - `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
@@ -1028,6 +1028,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
 | 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
+| 98 | `t3-hub` | T3 Code のハブ `%USERPROFILE%\t3-hub` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\t3-hub --flavor t3` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。ハブが無かったときは、T3 Code の画面でハブをプロジェクトとして足すよう `[段 2: 画面]` の ※ で出す (runner は足さない。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) | `windowsT3Code`・`herdrHub` | 有る |
 | 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、書かない・false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
@@ -1407,7 +1408,7 @@ Launch arguments の文 (T3 の `%USERPROFILE%\.t3\userdata\settings.json` の `
     新しい会話から効く。今ある会話には、開き直しても次の compaction の後まで入らない
 - 直すのは dotfiles の `win/claude-code/t3/` (置き先の写しを変えると、次の `dotfiles apply` が衝突として知らせる)
 - 確かめるのは T3 の会話の skill の一覧 (herdr と hc のハブ・子の skill が無く、`pjp-t3-hub` がある)。herdr-app の会話の一覧には `pjp-t3-hub` が出ない
-- T3 のハブの子は、つないだ Linux の環境に T3 のスレッドとして立てる (`pjp child new` は使わない。手順は claude-skills の `pjp-t3-hub`)。`CLAUDE.t3.md` もその向きで書く
+- T3 のハブ (`~/t3-hub`。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) の子は、つないだ Linux の環境に T3 のスレッドとして立てる (`pjp child new` は使わない。手順は claude-skills の `pjp-t3-hub`)。`CLAUDE.t3.md` もその向きで書く
 
 ### claude-personal・claude-work
 
@@ -6532,7 +6533,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/agy/Install-Agy.Tests.
 Linux の `nix/pkgs/t3-code` の `version` の 2 か所で、同じ版にする。固定した版は新しく入れるときの版で、入れた後の更新は T3 Code の自動更新に任せる
 (dotfiles-private の ADR 091 (`docs/adr/091_t3_code_opt_in_*`))。
 
-- 入れるのは Windows の runner (手順 `t3-code` と `t3-code-settings`)。minimum では既定で入れず、入れるホストは
+- 入れるのは Windows の runner (手順 `t3-code` と `t3-code-settings`。T3 Code の会話のハブ `~/t3-hub` は手順 `t3-hub`。[T3 Code のハブ](#t3-code-のハブ-t3-hub))。minimum では既定で入れず、入れるホストは
   dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
 
   ```toml
@@ -6581,6 +6582,32 @@ Linux の `nix/pkgs/t3-code` の `version` の 2 か所で、同じ版にする�
 T3 は Claude に `CLAUDE_CODE_ENTRYPOINT=t3-code` を渡す。claude-t3 のアカウントでクレジットを使う間は、これだと `Credit balance is too low` で止まる
 (ターミナルの `claude-t3` は動く)。空にすると Claude からは `sdk-cli` に見えて通るので、`[t3Code] clearClaudeEntrypoint = true` で空の値を渡す。
 クレジットの期限 (2026-11-25) の後は、ホストの値から外す (次の `dotfiles apply` が settings.json から要素を外す)。
+
+### T3 Code のハブ (~/t3-hub)
+
+T3 Code の会話の集約ハブ `%USERPROFILE%\t3-hub` (`~/t3-hub`) は、herdr-app と hc のハブ `~/h` と同じ役割を T3 Code で持つハブで、`~/h` とは別に作る
+(Dev Tracker の Repositories の行も `~/t3-hub`)。前は T3 Code の会話も `~/h` を使っていた。T3 Code の worktree のスレッドは `~/.t3/worktrees/t3-hub/…` に
+worktree を切る。会話は skill `pjp-t3-hub` の手順で動き、repo を変える子は hc ではなく、T3 につないだマシンに T3 のスレッド (`t3_thread_launch`) で
+立てる (dotfiles-private の `docs/superpowers/specs/2026-12-16-t3-hub-split-design.md`)。
+
+- 作るのは runner の手順 `t3-hub` (order 98)。`hc-hub` と同じく、手順 `pjp-tools` が置いた公開の `pjp-hub.exe` で
+  `check --dir %USERPROFILE%\t3-hub --flavor t3` を見て、差があれば `init --dir %USERPROFILE%\t3-hub --flavor t3` を打つ。雛形は
+  `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/t3/` (AGENTS.md・hook・.gitignore。hook は guard だけ)、`git config pjp.hub.skill` は `pjp-t3-hub`
+- on になるのは `windowsT3Code` と `herdrHub` の両方が on のホスト (`pjp-t3-hub` は土台の skill `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
+  `herdrHub` のホストにだけ置く)
+- **T3 Code に足す** (一度だけ、手で): T3 Code の画面で `%USERPROFILE%\t3-hub` をプロジェクトとして足し、T3 Code の会話はそこで worktree のスレッドを作って
+  始める。runner は足さない (手順 `t3-hub` がハブを作ったとき・check と dry-run でハブが無いときに、`[段 2: 画面]` の ※ で出す)
+  - 前に T3 Code に `~/h` をプロジェクトとして足していたら、T3 Code の画面で外すかを決める (`~/h` の worktree で開いた T3 Code の会話は、`pjp hub hello`
+    が「T3 Code の会話は T3 Code のハブ ~/t3-hub の worktree で立てる」と !! を出し、足し方を添える)
+- T3 Code の会話で `pjp hub hello` を打つと、「この端末」・panel の代わりに「T3 のスレッド」・「T3 のリンク」・「T3 の設定」の行が出る。T3 Code の会話は
+  env に `T3CODE_THREAD_ID` があり、`HC_TERMINAL_ID` が無い
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps t3-hub` | `~/t3-hub` と雛形の差を見る (何も書かない) |
+| `dotfiles apply --steps t3-hub` | `~/t3-hub` を作る・雛形との差だけ直す |
+| `pjp hub check --flavor t3` (PowerShell) | 書かずに雛形との差を出す |
+| `pjp hub init --flavor t3 --dir '<一時ディレクトリ>'` (PowerShell) | 雛形を試す (`~/t3-hub` には触らない) |
 
 ### T3 Code の新しい版が出たとき
 
@@ -6789,7 +6816,7 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
     Orca のハブ ~/o の worktree で立てる」と !! を出す)
 - Orca の会話で `pjp hub hello` を打つと、「この端末」・panel・hc の machine の代わりに「Orca の worktree」・「Orca」(`orca status`)・
   「Orca の repo の登録」(`orca repo list` に `~/o` があるか) の行が出る。Orca の会話は env に `ORCA_WORKTREE_ID` があり、`HC_TERMINAL_ID` が無い
-  (`HC_TERMINAL_ID` があれば hc の形、無ければ Orca、どちらも無く `T3CODE_THREAD_ID` があれば T3 Code の形)
+  (`HC_TERMINAL_ID` があれば hc の形、無ければ Orca、どちらも無く `T3CODE_THREAD_ID` があれば T3 Code の形 (T3 Code のハブ `~/t3-hub`))
 
 | コマンド | すること |
 | --- | --- |
