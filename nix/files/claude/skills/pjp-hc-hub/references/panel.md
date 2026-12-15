@@ -1216,7 +1216,8 @@ answer の決まり:
 
 届いたら (段から届いた `… -> merge して`・拾った押した印・端末で直に「merge して」と言われたこと、どれも同じ):
 
-- ユーザーの merge の承認として受け、answer に並ぶ PR (どれも今 open の PR) を merge する。同じ PR の merge の問いを出していれば、その問いに
+- ユーザーの merge の承認として受け、answer に並ぶ PR (どれも今 open の PR) を merge する (子の PR の merge を頼まれたときと同じ手。入口は
+  pack `pjp-pack-hc`)。同じ PR の merge の問いを出していれば、その問いに
   答えたものとして「答えが届いたら」の 1.〜4. も当てる。答えを待つ印は「答えが届いたら」の 5. と同じに外す
 - merge する前に PR の state と CI を引き直す (上の「行を足す・状態を進める」の PR の行の手)。merge できない (CI が落ちた・conflict・draft に
   戻った・もう閉じた) なら merge せず、わけを返答に書き、段を `blocked` にする (answer が無くなり、押した印も外れる)。直ったら `active` に戻す

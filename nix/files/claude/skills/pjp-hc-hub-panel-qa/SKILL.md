@@ -86,7 +86,8 @@ $qa.items = @($it) + @($qa.items | Where-Object { $_.id -cne $it.id })
   かかるなら、同じ節のとおり「調べている」の項目を先に置き、端末に「panel の Q&A で調べている: <問いの要旨>」を返す
 - panel.json を書くときの印の処理 (段を押した印 `panel.steps.json` を拾う・消す印 × で節と項目を外す) は panel.md の決まりどおりに
   する。拾った段の answer は panel.md どおり段を done にして answer を外すが、その answer が求める作業 (子に送る・チケットを動かす
-  など) は、この答えを書き終えて本筋に戻ってから、本筋の一部として進める
+  など) は、この答えを書き終えて本筋に戻ってから、本筋の一部として進める。merge の段から拾った `… -> merge して` は段を done にせず
+  (panel.md の「merge の段」)、本筋に戻って merge するときに進める
 - 調べるのは読むだけ: repo・チケット・子の画面 (`hc read`)・`pjp child ls`・PR (`gh pr view`) を読んでよい
 
 ### 本筋を崩さない
