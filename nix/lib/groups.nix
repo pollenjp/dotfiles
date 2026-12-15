@@ -269,8 +269,8 @@ let
     # dotfiles が置いた hook を外す。WSL の側 (askReason) と同じ PC で両方を on にする (WSL の窓も Windows の ask-reason.exe が出す)
     (winTool "windowsAskReason" "Windows の ask-reason (理由の窓) と、Windows のエージェントへの hook" { })
     # 自作の OSS link-picker (リンクを開くたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す。既定のブラウザにして使う。個人の
-    # GitHub の repo の Release の per-user の MSI で、UAC は出ない)。on のホストで、runner の手順 link-picker が入れて揃える。既定のブラウザに
-    # するのは人 (Windows はアプリに既定を替えさせない)。導入方式と MSI の任意の部品は、ホストの値の [linkPicker] で選ぶ
+    # GitHub の repo の Release の per-user の MSI で、UAC は出ない)。on のホストに入れて揃える。既定のブラウザにするのは人 (Windows は
+    # アプリに既定を替えさせない)。導入方式と MSI の任意の部品は、ホストの値の [linkPicker] で選ぶ
     (winTool "windowsLinkPicker" "Windows の link-picker (リンクを開くブラウザと profile を選ぶ窓)" { })
     # 自作の OSS cc-pages (cc-page のページを見せるローカルの web ビューア。個人の GitHub の repo の Release の zip)。exe を置き、ログオンの
     # task で cc-pages serve を常駐させる。既定は Linux の ccPages (dotfiles.ccPages.enable) と同じく all だけ on。Windows の runner の手順

@@ -114,7 +114,7 @@ pub struct Ps1Spec {
     /// 添える 1Password の行 ([`ONE_PASSWORD_INSTALLED`]) は、on のホストでだけ出す
     pub one_password: bool,
     /// ホストの値の `[linkPicker]` (導入方式と MSI の任意の部品) を、`-Method 'zip'`・`-DesktopShortcut`・`-UserPath` で渡す (既定の msi と、
-    /// 足さない部品は渡さない)。-Check にも揃える流れにも、手で打つ -Check の案内にも渡す (link-picker)
+    /// 足さない部品は渡さない)。-Check にも揃える流れにも、手で打つ -Check の案内と直し方のコマンドにも渡す
     pub link_picker: bool,
     /// 3 でも、出力にこれがあれば入れられないので打たない (google-ime-install の「固定した版が winget に無い」)
     pub missing_blocked: Option<&'static str>,
@@ -1475,6 +1475,7 @@ pub fn ps_quote(s: &str) -> String {
     out
 }
 
+// dotfiles-ref.LINT.IfChange(runner-command)
 /// pwsh (無ければ Windows PowerShell) で ps1 を流すコマンド。`script_args` は ps1 に渡す引数 (`" -Check"` など。空なら揃える)。
 pub fn powershell_command(
     shell: PathBuf,
@@ -1495,6 +1496,7 @@ pub fn powershell_command(
         .arg(command)
         .timeout(timeout)
 }
+// dotfiles-ref.LINT.ThenChange(win/link-picker/Test-InstallLinkPicker.ps1:runner-command)
 
 /// PowerShell の本文を `-EncodedCommand` に渡す形 (UTF-16LE の base64) にする。複数行で `"` を含む本文 (C# の `DllImport("user32.dll")` など) を、
 /// コマンドラインの引用符の扱いに左右されずに渡すため (WSL の fancyzones・international も `-EncodedCommand`)。
@@ -1748,17 +1750,31 @@ impl Ps1Step {
     }
 
     /// 直し方: 出力の印 (`output_fixes`) に当たればそれ、無ければ `default`。1Password を使わないホストの openssh は、手で打つコマンド (`<command> を打つ`・
-    /// `<command> -IfMissing を打つ`) に -NoOnePassword を添える
+    /// `<command> -IfMissing を打つ`) に -NoOnePassword を添える。`link_picker` の手順は、手で打つコマンド (`<command> を打つ`) に、ホストの値の
+    /// `[linkPicker]` の引数を添える (zip のホストに MSI の入れ方を案内しない)
     fn fixes(&self, host: &HostValues, lines: &[String], default: &[&'static str]) -> Vec<String> {
         let found = self
             .0
             .output_fixes
             .iter()
             .find(|(marker, _)| lines.iter().any(|l| l.contains(marker)));
-        let picked: Vec<String> = match found {
+        let mut picked: Vec<String> = match found {
             Some((_, fix)) => vec![fix.to_string()],
             None => default.iter().map(|n| n.to_string()).collect(),
         };
+        if self.0.link_picker {
+            let command = self.0.command;
+            let args = link_picker_args(host, false);
+            picked = picked
+                .into_iter()
+                .map(|n| {
+                    n.replace(
+                        &format!("{command} を打つ"),
+                        &format!("{command}{args} を打つ"),
+                    )
+                })
+                .collect();
+        }
         if !self.without_one_password(host) {
             return picked;
         }
@@ -4578,6 +4594,22 @@ mod tests {
                 "{host}: {:?}",
                 o[0].notes
             );
+            // 揃えられなかったときの直し方のコマンドにも、同じ引数を添える (zip のホストに MSI の入れ方を案内しない)
+            let sys3 = sys(drift.clone(), (1, vec!["MSI を入れられなかった".into()]));
+            let (o, _, _) = run_host("link-picker", &sys3, APPLY, Some(host));
+            assert_eq!(o[0].kind, Kind::Failed, "{host}");
+            let fix = format!(
+                "PowerShell で Install-LinkPicker{} を打つか",
+                apply_end
+                    .replace('\'', "")
+                    .split_whitespace()
+                    .fold(String::new(), |a, w| a + " " + w)
+            );
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(&fix)),
+                "{host}: {fix}: {:?}",
+                o[0].notes
+            );
         }
         let ask = "[tools]\nwindowsLinkPicker = true\nwindowsAskReason = true\n[linkPicker]\ninstallMethod = \"zip\"\n";
         let sys3 = sys((0, vec![header_line(spec("ask-reason"))]), (9, vec![]));
@@ -4591,7 +4623,8 @@ mod tests {
         assert_eq!(with, vec!["link-picker"]);
     }
 
-    /// 本物の Install-LinkPicker.ps1 は、runner が読む状態の表の見出しと、runner が渡す引数 (-Method msi|zip・-DesktopShortcut・-UserPath) を持つ
+    /// 本物の Install-LinkPicker.ps1 は、runner が読む状態の表の見出しと、runner が渡す引数 (-Method msi|zip・-DesktopShortcut・-UserPath) を持つ。
+    /// 改行はそろえてから比べる (Windows の checkout は CRLF)
     #[test]
     fn link_picker_ps1_takes_the_arguments_the_runner_passes() {
         let text = std::fs::read_to_string(
@@ -4599,7 +4632,8 @@ mod tests {
                 .join("../..")
                 .join(spec("link-picker").script),
         )
-        .unwrap();
+        .unwrap()
+        .replace("\r\n", "\n");
         for want in [
             "link-picker (GitHub の Release、$InstallDir)",
             "[ValidateSet('msi', 'zip')]\n    [string]$Method = 'msi',",

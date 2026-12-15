@@ -761,8 +761,8 @@ pub struct HostValues {
     pub retired: Vec<String>,
     /// op-reason の設定 (`[opReason]`。`sshRelayMode`・`installMethod`・`powershellEntry`)。
     op_reason: OpReasonValues,
-    /// link-picker の設定 (`[linkPicker]`。`installMethod`・`desktopShortcut`・`userPath`)。使うのは道具の switch `windowsLinkPicker` の
-    /// 手順 link-picker だけ
+    /// link-picker の入れ方と MSI の任意の部品 (`[linkPicker]`。`installMethod`・`desktopShortcut`・`userPath`)。効くのは道具の switch
+    /// `windowsLinkPicker` が on のとき
     link_picker: LinkPickerValues,
     /// sshd に入れる公開鍵 (`[sshd] authorizedKeys`。1 つが authorized_keys の 1 行)。None は書いていない (dotfiles は鍵を置かない。Nix の
     /// null と同じ)、空の Vec は鍵 0 本。使うのは手順 sshd だけ (`steps::sshd_keys`)
