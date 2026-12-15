@@ -173,6 +173,7 @@ before(async () => {
   pkg("herdr", FAKE_HERDR);
   copyFileSync(join(modDir, "main.js"), join(work, "main.mjs"));
   copyFileSync(join(modDir, "questions-pane.js"), join(work, "questions-pane.js"));
+  copyFileSync(join(modDir, "merge-step.js"), join(work, "merge-step.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -615,4 +616,127 @@ test("題: 木の行の題は url が無いときだけ選べる TextView で出
   assert.deepEqual(texts(v.workTop({ title: "a", url: "https://example.com/x" }, "item", "0", "w", g, C, o)), []);
   const brief = { ...o, foldable: true, open: false, faint: true };
   assert.deepEqual(texts(v.workTop({ title: "a", steps: [{ state: "done" }] }, "item", "0", "w", g, C, brief)), []);
+});
+
+// ---- merge の段 (merge-step.js と、木の段の札。頭のコメントの「merge の段」) ------------------------------------------------
+
+const ms = await import(pathToFileURL(join(modDir, "merge-step.js")).href);
+const pr = (id, state = "open", extra = {}) => ({ kind: "pr", id, state, ...extra });
+const MERGE = { label: "merge", state: "active" };
+
+test("mergeAnswer: active の merge の段に、下の open の PR の id から「<id> -> merge して」を作る", () => {
+  assert.equal(ms.mergeAnswer({ id: "E", children: [pr("dotfiles#12")] }, MERGE), "dotfiles#12 -> merge して");
+});
+
+test("mergeAnswer: label は前後の空白を除き大文字小文字を問わず、state は active (字のまま) だけ", () => {
+  const row = { children: [pr("dotfiles#12")] };
+  assert.equal(ms.mergeAnswer(row, { label: " Merge ", state: "active" }), "dotfiles#12 -> merge して");
+  assert.equal(ms.mergeAnswer(row, { label: "MERGE", state: "active" }), "dotfiles#12 -> merge して");
+  assert.equal(ms.mergeAnswer(row, { label: "merge", state: "todo" }), null);
+  assert.equal(ms.mergeAnswer(row, { label: "merge", state: "done" }), null);
+  assert.equal(ms.mergeAnswer(row, { label: "merge", state: "Active" }), null);
+  assert.equal(ms.mergeAnswer(row, { label: "merge する", state: "active" }), null);
+  assert.equal(ms.mergeAnswer(row, { label: "PR", state: "active" }), null);
+  assert.equal(ms.mergeAnswer(row, null), null);
+});
+
+test("mergeAnswer: PR が 2 本以上なら木の順に・で並べ、同じ id は 1 つ。深さを問わず、行そのものの PR も数える", () => {
+  const row = {
+    kind: "pr",
+    id: "dotfiles#10",
+    state: "OPEN",
+    children: [pr(" dotfiles#12 "), { kind: "item", children: [pr("dotfiles-private#3"), pr("dotfiles#12")] }, { kind: "ticket", children: [pr("dotfiles#13", "Open")] }],
+  };
+  assert.equal(ms.mergeAnswer(row, MERGE), "dotfiles#10・dotfiles#12・dotfiles-private#3・dotfiles#13 -> merge して");
+});
+
+test("mergeAnswer: draft・merged・closed・state の無い PR と、PR でない行は数えない。数える PR が無ければ null", () => {
+  const row = { children: [pr("a#1", "draft"), pr("a#2", "merged"), pr("a#3", "closed"), { kind: "pr", id: "a#4" }, { kind: "ticket", id: "TKT-1", state: "open" }, { id: "a#5", state: "open" }] };
+  assert.equal(ms.mergeAnswer(row, MERGE), null);
+  assert.equal(ms.mergeAnswer({}, MERGE), null);
+  assert.equal(ms.mergeAnswer({ children: "x" }, MERGE), null);
+  assert.equal(ms.mergeAnswer(null, MERGE), null);
+});
+
+test("mergeAnswer: id が無い・空白だけ・answer に入れられない字 (改行・制御文字・引用符・` ・$) の PR は数えない", () => {
+  const bad = ["", "  ", "a#1\nb", "a#\u00012", "a'1", 'a"1', "a\u20191", "a`1", "a$1", "a\u20281"];
+  const row = { children: [{ kind: "pr", state: "open" }, ...bad.map((id) => pr(id)), pr("ok#7")] };
+  assert.equal(ms.mergeAnswer(row, MERGE), "ok#7 -> merge して");
+  assert.equal(ms.mergeAnswer({ children: bad.map((id) => pr(id)) }, MERGE), null);
+  // 数の id は字にする
+  assert.equal(ms.mergeAnswer({ children: [pr(12)] }, MERGE), "12 -> merge して");
+});
+
+// 要素の木から、tooltip の字を拾う
+function tooltips(el) {
+  const out = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    for (const [name, arg] of node.calls) if (name === "tooltip") out.push(arg);
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return out;
+}
+
+// 木の節を描く panel の写し (init は通さず、workTree が読む欄だけを置く)
+function treePanel(data) {
+  world({ list: [] });
+  const v = panel(data);
+  Object.assign(v, {
+    tiny: false,
+    newMark: () => null,
+    hasKids: () => false,
+    hs: {},
+    ws: {},
+    vw: { cur: new Map() },
+    sp: { cur: new Map() },
+    stepMsg: {},
+    sending: null,
+    treeCache: null,
+  });
+  return v;
+}
+
+test("木: answer の無い active の merge の段は、作った answer で押せる札になる。ハブが書いた answer はそのまま", () => {
+  const sec = {
+    type: "work",
+    id: "work",
+    rows: [
+      {
+        title: "ハブ",
+        children: [
+          { id: "E", title: "e", steps: [{ label: "PR", state: "done" }, { label: "merge", state: "active" }], children: [pr("dotfiles#12"), pr("dotfiles#13", "draft")] },
+          { id: "F", title: "f", steps: [{ label: "merge", state: "active", answer: "F の PR -> merge する" }], children: [pr("dotfiles#14")] },
+          { id: "G", title: "g", steps: [{ label: "merge", state: "active" }], children: [pr("dotfiles#15", "draft")] },
+          { id: "H", title: "h", steps: [{ label: "merge", state: "todo" }], children: [pr("dotfiles#16")] },
+        ],
+      },
+    ],
+  };
+  const v = treePanel({ sections: [sec] });
+  const tips = tooltips(v.workTree(sec, "work", C));
+  assert.deepEqual(tips.filter((t) => t.startsWith("押すと")), [
+    "押すと「dotfiles#12 -> merge して」をハブに送る (送る前に確かめる)",
+    "押すと「F の PR -> merge する」をハブに送る (送る前に確かめる)",
+  ]);
+});
+
+test("木: 作った answer で押した印があれば、段の下に確かめを出す (印の answer は作った字)", () => {
+  const sec = { type: "work", id: "work", rows: [{ id: "E", title: "e", steps: [{ label: "merge", state: "active" }], children: [pr("dotfiles#12")] }] };
+  const v = treePanel({ sections: [sec] });
+  const m = { section: "work", row: "E", label: "merge", answer: "dotfiles#12 -> merge して", at: "", sent: false };
+  v.sp.cur.set(["work", "E", "merge", m.answer].join("\u0000"), m);
+  const el = v.workTree(sec, "work", C);
+  assert.ok(tooltips(el).includes("もう一度押すと、送らずに閉じる"));
+  const found = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    for (const k of node.kids) if (typeof k === "string" && k.includes("dotfiles#12 -> merge して")) found.push(k);
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  assert.ok(found.some((s) => s.includes("を送る?")), inspect(found));
 });

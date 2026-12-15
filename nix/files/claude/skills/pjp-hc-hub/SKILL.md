@@ -96,6 +96,9 @@ panel で動くのは、1 枚の SVG に重ねる marks (流れる点・点滅�
 mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を書くたびに、その前に (消す印より先に) その印を読み、送られていない
 印を「その answer が届いた」とみなして処理する。届いた answer も拾った印も端末で直に言われたときと同じに扱い、処理したら段を done に
 して answer を外す。書き方と読む手は `references/panel.md` の「段の answer (押して送る)」と「段を押した印 (panel.steps.json)」。
+子の PR の merge を待つ段 `merge` には answer を書かず、`active` にするだけでよい (mod が下の open の PR から `<PR の id> -> merge して` を作って
+押せる札にする。ユーザーの指示 2026-12-16)。届いたら merge の承認として受ける (`references/panel.md` の「merge の段」。問いのペインで聞くのとの
+使い分けも)。
 
 ## 1. 会話の始め
 
@@ -204,7 +207,8 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
   とおり。子の PR が merge されたら、片付けの前に、子の報告の「merge の後にすること」のうち子がするものを子に頼んで済ませ、ユーザーが
   手元でするもの (pull・dotfiles の runner など) はユーザーに伝える
 - 子を立てたとき・子の報告で進み具合が変わったとき・子の PR を merge してよいかをユーザーに聞くときは、panel にも出す (冒頭の
-  「panel」。進み具合の木の行と段も進め、ユーザーの番になった段 (手で確かめる段など) には answer も書く。足す行と進める欄は
+  「panel」。進み具合の木の行と段も進め、ユーザーの番になった段 (手で確かめる段など) には answer も書く。merge してよいかは、ふつうは段
+  `merge` を `active` にして段の札で聞く (answer は mod が作る)。足す行と進める欄は
   `references/panel.md` の「チケット・進み具合・PR」)
 - checkout で動かして checkout の中を書き換える作業は、その checkout で子を立てて任せる (`pjp child new --on <machine> --dir <checkout>`。
   既にあるパスは、同じパスのほかのマシンを自動で選ばないよう `--on` で名指しする)

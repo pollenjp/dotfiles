@@ -99,6 +99,11 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
   捨てる。押せないだけで害は無く、mod を当てれば書き直さなくても押せるようになる)。False の間は、返答の文で段を押してとは頼まず、端末で
   言ってもらう。`work` と同じく panel.json を書くたびに打ち直す
 
+- merge の段 (answer の無い active の段 `merge` を、mod が下の open の PR から answer を作って押せる札にする。「段の answer (押して送る)」の
+  「merge の段」) は、それを足した後の mod から。頭のコメントに `// merge の段:` の字が無ければ (次の 1 行の `merge の段: False`)、answer の
+  無い merge の段は押せない。False の間は、merge してよいかを今までどおり問いのペインで聞き (「問いを出す」)、`段の answer` と同じく
+  panel.json を書くたびに打ち直す
+
 - 済んだものを小さく畳んで出す形 (下の「済んだものを残す (小さく畳む)」) は、それを足した後の mod から。頭のコメントに
   `// 済んだもの:` の字が無ければ (次の 1 行の `済んだもの: False`)、古い mod で、`done` の欄が効かず、済んだ行・段・節も小さくならない。
   済んだ節は `collapsed` だけで畳むので、初めて読んだときと version の替わり目にしか畳まれず、後から足した節は開いて出る。それでも
@@ -134,7 +139,7 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
   書く。`panel-figures.md` の「動きの置き方」)。False の間に描き直せなくなったら、その mark を直して書き直す
 
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
@@ -551,7 +556,8 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 進み具合の木の段から届く answer (ユーザーが段を押して「送る」を押した。`… -> 確かめた` など) も、同じ手 (`hc send`。
 クリップボードもフォーカスも使わない) で、札の無いユーザーの発言として届く (打ちかけの文があると遅れる・blocked なら断られるのも
 同じ)。問いの答えではないので上の 1.〜4. (問いのカードとペイン) は当てず、「チケット・進み具合・PR」の「段の answer (押して送る)」の
-「届いたら」のとおりにする (確かめを頼んで答えを待つ印を付けていたら、5. と同じに外す)。
+「届いたら」のとおりにする (確かめを頼んで答えを待つ印を付けていたら、5. と同じに外す)。merge の段から届く `<PR の id> -> merge して` は
+同じ所の「merge の段」の「届いたら」(merge の承認として受ける。同じ PR の merge の問いを出していれば、その問いには上の 1.〜4. も当てる)。
 
 ## 開き直す・置き場所を移す
 
@@ -860,6 +866,9 @@ foreach ($s in $panel.sections) {
 - 拾うのは、今の panel.json の、印の `section` と同じ id の work の節の木 (深さを問わず) に、label と answer の同じ段がある印だけ。
   段が無い・answer が違う印は、もう処理したか書き換えた段のもので、拾わない (panel が外す)。処理した段は answer を外して書くので、
   panel が印を外す前にもう一度読んでも、二重に拾わない
+- answer の無い merge の段 (「段の answer (押して送る)」の「merge の段」) の印の answer は、mod が作った字で、panel.json には無い。下の「拾う」手は、
+  その段にも mod と同じ決まりで answer を作って比べる (関数 `Get-StepAnswer`)。PR の行の state を書き換えた (merged にした・draft に戻した・
+  PR を足した) 後は作る字が替わり、前の印は当たらない (panel が外す)
 - 拾った段を、この往復でもう処理していれば (端末で「確かめた」と直に言われた・段から answer が届いた。② で送った直後で、panel が `sent` を
   書く前に読んだときも)、印では二度処理しない (済にする手には入れる)。panel.json はまだ書いていないので、その段の answer は残っていて、
   印が当たる
@@ -876,12 +885,30 @@ foreach ($s in $panel.sections) {
 3. 書く中身で、処理した answer の段を done にして answer を外す (下の「済にする」手。Write で書くなら、その段を done にし、answer の欄を
    書かない)。そのあと消す印を読んで節を外し (「節を消す印 (×)」)、書く
 
+<!-- dotfiles-ref.LINT.IfChange(merge-answer) -->
 ```powershell
 # 拾う。埋めるもの: <panel.json の絶対パス>。読むだけ (panel.json も印のファイルも書かない)
 $file = '<panel.json の絶対パス>'
 $stepsFile = $file -replace '\.json$', '.steps.json'
 $panel = Get-Content -Raw $file | ConvertFrom-Json
 $pressed = @(); if (Test-Path $stepsFile) { $pressed = @((Get-Content -Raw $stepsFile | ConvertFrom-Json).pressed | Where-Object { $_ -and $_.sent -ne $true }) }
+# 行 $r と、その下 (深さを問わず) の open の PR の id を、木の順に重ねずに $ids へ足す (draft は数えない。answer に入れられない字の id は数えない)
+function Add-OpenPrIds($r, $ids) {
+    if (-not $r) { return }
+    $id = "$($r.id)".Trim()
+    if ("$($r.kind)".Trim().ToLowerInvariant() -ceq 'pr' -and "$($r.state)".Trim().ToLowerInvariant() -ceq 'open' -and $id -ne '' -and
+        $id -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029''"\u2018-\u201e`$]' -and -not $ids.Contains($id)) { $ids.Add($id) }
+    foreach ($c in @($r.children)) { Add-OpenPrIds $c $ids }
+}
+# 段の answer。ハブが書いた answer が無い active の段 merge は、mod と同じく下の open の PR から作る (作れなければ $null)
+function Get-StepAnswer($r, $st) {
+    if ($st.answer -is [string] -and $st.answer.Trim() -ne '' -and $st.answer -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029]') { return $st.answer }
+    if ("$($st.label)".Trim().ToLowerInvariant() -cne 'merge' -or $st.state -cne 'active') { return $null }
+    $ids = [System.Collections.Generic.List[string]]::new()
+    Add-OpenPrIds $r $ids
+    if ($ids.Count -eq 0) { return $null }
+    return "$($ids -join '・') -> merge して"
+}
 # 送っていない印ごとに、同じ id の work の節の木 (深さを問わず) から、label と answer の同じ段を探す (row は見ない)
 $hits = @()
 foreach ($m in $pressed) {
@@ -892,7 +919,7 @@ foreach ($m in $pressed) {
     $found = $false
     while (-not $found -and $queue.Count -gt 0) {
         $r = $queue.Dequeue()
-        $found = @(@($r.steps) | Where-Object { $_ -and $_.answer -and $_.label -ceq $m.label -and $_.answer -ceq $m.answer }).Count -gt 0
+        $found = @(@($r.steps) | Where-Object { $_ -and "$($_.label)" -ceq $m.label -and (Get-StepAnswer $r $_) -ceq $m.answer }).Count -gt 0
         foreach ($c in @($r.children)) { if ($c) { $queue.Enqueue($c) } }
     }
     if ($found -and $hits -cnotcontains $m.answer) { $hits += $m.answer }
@@ -900,6 +927,7 @@ foreach ($m in $pressed) {
 "押した印 (送っていない): $($hits.Count) 件"
 $hits | ForEach-Object { "  $_" }
 ```
+<!-- dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/merge-step.js:merge-answer) -->
 
 ```powershell
 # 済にする。書く手の中で、$panel (書く中身) を読んだ後・消す印で節を外す前に置く。埋めるもの: 処理した answer (1 つずつ一重引用符で)
@@ -926,6 +954,8 @@ if ($n -ne $done.Count) { throw "済にする段が $($done.Count - $n) つ見�
 
 - 「済にする」手は、段から届いた answer・端末で直に言われたことを処理したときも同じに使う (届いた answer の字を `$done` に入れる。直に
   言われたときは、その段の answer の字)
+- answer の無い merge の段から届いた `… -> merge して` は `$done` に入れない (段に answer が無いので見つからずに止まる)。その段は、merge した
+  ときに PR の行と一緒に進める (「段の answer (押して送る)」の「merge の段」の「届いたら」)
 - 処理できなかった印 (子に頼めなかったなど) の段は済にしない (answer が残り、印も残って、次に書くときにまた拾う)。わけは返答に書く
 - 止まったら (`済にする段が … 見つからない`)、`$done` の字を panel.json の段の answer と見比べて直す (全角と半角の括弧の違いなど)。同じ
   往復でもう済にして書いた段の answer と、段がもう無い answer (前の書き込みで × の節ごと外した後など) は、`$done` に入れない
@@ -1118,6 +1148,8 @@ panel のまとめの一番上 (Q&A の節があればその下) に、進み具
   `todo` = まだ・`blocked` = 止まった (失敗した・子が問いや確認の画面で止まっている)
 - ユーザーの番の段 (ユーザーが手で確かめる段など) は、`active` にするときに `answer` も書く。ユーザーはその段を
   押して、済んだことをハブに送れる (下の「段の answer (押して送る)」)
+- 段 `merge` には answer を書かない。merge を待つ間 `active` にすれば、mod が子の行の下の open の PR から answer を作り、ユーザーが押して
+  merge を頼める (下の「merge の段」)
 - merge した子・片付けた子の段も消さずに残す (その日の流れが一目で分かる)
 
 ### 段の answer (押して送る)
@@ -1160,6 +1192,38 @@ answer の決まり:
 - その往復で、その段を done にして answer を外して書く (「段を押した印 (panel.steps.json)」の「済にする」手。書かないと、段の
   下に「送った」が出たまま残る)。問いの答えと違い、問いのペインは開け閉めしない (段はまとめのペインにある)
 
+#### merge の段
+
+子の PR の merge は、段 `merge` を押して頼める (ユーザーの指示 2026-12-16: 段に merge があるとき、ボタンを押して「merge して」を頼めるように
+する)。ハブは段 `merge` に answer を書かない。mod が answer を作る (`main.js` の頭のコメントの「merge の段」。古い mod では作らない。
+「当てる順と、古い mod のとき」の `merge の段: False`)。
+
+- mod が作るのは、label が `merge` (前後の空白を除き、大文字小文字を問わない) で state が `active` の段に、押せる answer が無いとき。answer は
+  `<PR の id> -> merge して` (例 `dotfiles#12 -> merge して`)。PR の id は、その行と下 (深さを問わない `children`) の `kind` が `pr` で `state` が
+  `open` の行の `id` で、2 本以上なら木の順に `・` で並べる (`dotfiles#12・dotfiles-private#3 -> merge して`)
+- `draft` の PR は数えない (draft のままでは merge できない。ready にしてから頼む)。`id` の無い PR の行も数えない。数える PR が無い段
+  (PR の行がまだ無い・全部 draft か merged) は押せないまま (merge を頼めるのは、木に open の PR を書いた後)
+- ハブが answer を書いた merge の段は、その answer のまま押せる (mod は作らない)。PR ごとに分けて頼ませたいときなどに書く
+- 返答の文にも、段を押して頼めることを短く書く (例「merge してよければ panel の段「merge」を押して送ってください (端末で「merge して」と
+  言ってもよい)」)。ターンを終える前に `pjp mark asking '<PR の id> の merge'` を打つ (SKILL.md の 1.)
+
+問いのペインで聞くのと段の札の使い分け:
+
+- 段の札 (既定): merge してよいかを聞くだけのとき。段 `merge` を `active` にし、PR の行 (`state` が `open`・`ci`) を書けば、問いを出さない
+- 問いのペイン: 段の札では答えられないことを聞くとき。merge するかのほかに選ぶもの (順番・どの PR だけ・差分を見てから) がある・CI が落ちた
+  まま merge するかを聞く・PR が draft・merge する PR が木に無い (子のものでない PR)・mod が古い (`merge の段: False`)。問いの body に PR を
+  リンクで書く (上の「チケット・進み具合・PR」)。問いを出している間も段は押せるので、同じ PR の merge を両方から受けてよい
+
+届いたら (段から届いた `… -> merge して`・拾った押した印・端末で直に「merge して」と言われたこと、どれも同じ):
+
+- ユーザーの merge の承認として受け、answer に並ぶ PR (どれも今 open の PR) を merge する (子の PR の merge を頼まれたときと同じ手。入口は
+  pack `pjp-pack-hc`)。同じ PR の merge の問いを出していれば、その問いに
+  答えたものとして「答えが届いたら」の 1.〜4. も当てる。答えを待つ印は「答えが届いたら」の 5. と同じに外す
+- merge する前に PR の state と CI を引き直す (上の「行を足す・状態を進める」の PR の行の手)。merge できない (CI が落ちた・conflict・draft に
+  戻った・もう閉じた) なら merge せず、わけを返答に書き、段を `blocked` にする (answer が無くなり、押した印も外れる)。直ったら `active` に戻す
+- merge したら、PR の行の `state` を `merged` にし、段 `merge` を `done` にして次の段を `active` にする (「済にする」手には入れない)。
+  merge の後は SKILL.md の「3. repo の中を変えるとき (集約)」(子の「merge の後にすること」と片付け)
+
 ### 行を足す・状態を進める
 
 | 起きたこと | 書くもの |
@@ -1168,6 +1232,7 @@ answer の決まり:
 | 子を立てた | ハブの行の `children` に、`id` (子の英字)・`title` (頼んだことの一言)・`who`・`steps` (最初の段が `active`) の行を足す |
 | 子が PR を出した | 子の行の `children` に PR の行を足す (出した直後は、ふつう `state` が `open` か `draft`、`ci` が `pending`)。段を進める |
 | CI の結果が分かった (子の報告・merge を聞く前) | PR の行の `ci` を `pass` か `fail` にする |
+| 子の PR の merge を待つ (merge してよいかをユーザーに委ねる) | 段 `merge` を `active` にする (answer は書かない。「段の answer (押して送る)」の「merge の段」) |
 | merge した・merge せずに閉じた | PR の行の `state` を `merged` か `closed` にし、段を進める |
 | 子の報告で段が進んだ・子が止まった | 段の `state` を進める (止まったら `blocked`。answer のある段なら answer も外す) |
 | 子が済んだ (PR が merge され、merge の後にすることも済んで片付けた・PR を出さずにやめた) | チケットの無い子の行の `status` を `Done` (やめたなら `Canceled`) にする。mod が済んだ行として小さく畳む |
