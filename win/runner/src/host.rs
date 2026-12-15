@@ -10,6 +10,7 @@
 //!
 //! ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。書けるのは設定グループ (`group`)・道具の switch の上書き
 //! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
+//! link-picker の導入方式と MSI の任意の部品 (`[linkPicker]`。Nix には無い)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
 //! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・
 //! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Tailscale の無人運転のポリシーを書くか (`[tailscale] unattended`。Nix には
@@ -33,6 +34,11 @@
 //! sshRelayMode = "per-call"     # SSH の中継のモード (per-call・show-only。書かなければ per-call)。効くのは [tools] opReasonSshRelay = true のとき
 //! installMethod = "msi"         # 導入方式 (msi・zip。書かなければ msi。Smart App Control で未署名 MSI が止められる環境では "zip")
 //! powershellEntry = false       # MSI 導入時に PathPowerShellEntry を足すか (true・false。書かなければ false)
+//!
+//! [linkPicker]
+//! installMethod = "msi"         # 導入方式 (msi・zip。書かなければ msi。zip は Windows Installer を使えない PC 向けの link-picker.exe install)。効くのは [tools] windowsLinkPicker = true のとき
+//! desktopShortcut = false       # MSI で DesktopShortcut を足すか (true・false。書かなければ false。true は msi のときだけ)
+//! userPath = false              # MSI で UserPath (置き場所をユーザーの PATH に足す) を足すか (true・false。書かなければ false。true は msi のときだけ)
 //!
 //! [sshd]
 //! authorizedKeys = ["from=\"100.64.0.1\" ssh-ed25519 AAAA… iphone"]   # sshd に入れる公開鍵 (1 つが authorized_keys の 1 行)。書かなければ null
@@ -755,6 +761,9 @@ pub struct HostValues {
     pub retired: Vec<String>,
     /// op-reason の設定 (`[opReason]`。`sshRelayMode`・`installMethod`・`powershellEntry`)。
     op_reason: OpReasonValues,
+    /// link-picker の設定 (`[linkPicker]`。`installMethod`・`desktopShortcut`・`userPath`)。使うのは道具の switch `windowsLinkPicker` の
+    /// 手順 link-picker だけ
+    link_picker: LinkPickerValues,
     /// sshd に入れる公開鍵 (`[sshd] authorizedKeys`。1 つが authorized_keys の 1 行)。None は書いていない (dotfiles は鍵を置かない。Nix の
     /// null と同じ)、空の Vec は鍵 0 本。使うのは手順 sshd だけ (`steps::sshd_keys`)
     pub sshd_keys: Option<Vec<String>>,
@@ -801,6 +810,7 @@ impl HostValues {
             min_version: None,
             retired: Vec::new(),
             op_reason: OpReasonValues::default(),
+            link_picker: LinkPickerValues::default(),
             sshd_keys: None,
             sshd_allow_users: None,
             sshd_allow_from: None,
@@ -843,6 +853,21 @@ impl HostValues {
     /// op-reason の MSI 導入時に `PathPowerShellEntry` を足すか (`[opReason] powershellEntry`。書かなければ `false`)
     pub fn op_reason_powershell_entry(&self) -> bool {
         self.op_reason.powershell_entry
+    }
+
+    /// link-picker の導入方式 (`[linkPicker] installMethod`。`msi`・`zip`。書かなければ `msi`)
+    pub fn link_picker_install_method(&self) -> &str {
+        self.link_picker.install_method.as_str()
+    }
+
+    /// link-picker の MSI に `DesktopShortcut` を足すか (`[linkPicker] desktopShortcut`。書かなければ `false`。`true` は msi のときだけ)
+    pub fn link_picker_desktop_shortcut(&self) -> bool {
+        self.link_picker.desktop_shortcut
+    }
+
+    /// link-picker の MSI に `UserPath` を足すか (`[linkPicker] userPath`。書かなければ `false`。`true` は msi のときだけ)
+    pub fn link_picker_user_path(&self) -> bool {
+        self.link_picker.user_path
     }
 
     /// skill name を Claude Code の一覧に出すか (`groups.json` の skills の windows の道具が全部 on。表に無い skill はいつも出す)
@@ -1029,6 +1054,92 @@ fn parse_op_reason(v: &toml::Value) -> Result<OpReasonValues, String> {
         ssh_relay_mode,
         install_method,
         powershell_entry,
+    })
+}
+
+/// link-picker の導入方式 (`Install-LinkPicker.ps1 -Method` の値。先頭が書かなかったときの既定)
+pub const LINK_PICKER_INSTALL_METHODS: [&str; 2] = ["msi", "zip"];
+
+/// `[linkPicker]` の値 (導入方式と、MSI で足す任意の部品)。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinkPickerValues {
+    install_method: String,
+    desktop_shortcut: bool,
+    user_path: bool,
+}
+
+impl Default for LinkPickerValues {
+    fn default() -> Self {
+        Self {
+            install_method: LINK_PICKER_INSTALL_METHODS[0].to_string(),
+            desktop_shortcut: false,
+            user_path: false,
+        }
+    }
+}
+
+/// `[linkPicker]` を読む (書けるのは installMethod・desktopShortcut・userPath)。zip の道 (link-picker.exe install) はデスクトップの
+/// ショートカットも PATH の項目も置かないので、zip で desktopShortcut・userPath を true にしたら止める (書いた部品が黙って入らないように)
+fn parse_link_picker(v: &toml::Value) -> Result<LinkPickerValues, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("linkPicker は [linkPicker] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !["installMethod", "desktopShortcut", "userPath"].contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[linkPicker] に知らないキーがあります: {} (書けるのは installMethod・desktopShortcut・userPath)",
+            unknown.join(", ")
+        ));
+    }
+    let install_method = match t.get("installMethod") {
+        None => LINK_PICKER_INSTALL_METHODS[0].to_string(),
+        Some(toml::Value::String(m)) if LINK_PICKER_INSTALL_METHODS.contains(&m.as_str()) => {
+            m.clone()
+        }
+        Some(other) => {
+            let shown = match other {
+                toml::Value::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            };
+            return Err(format!(
+                "[linkPicker] の installMethod は {} で書いてください: {shown}",
+                LINK_PICKER_INSTALL_METHODS.join(" か ")
+            ));
+        }
+    };
+    let flag = |key: &str| match t.get(key) {
+        None => Ok(false),
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(_) => Err(format!(
+            "[linkPicker] の {key} は true か false で書いてください"
+        )),
+    };
+    let desktop_shortcut = flag("desktopShortcut")?;
+    let user_path = flag("userPath")?;
+    if install_method == "zip" {
+        let on: Vec<&str> = [
+            ("desktopShortcut", desktop_shortcut),
+            ("userPath", user_path),
+        ]
+        .into_iter()
+        .filter(|(_, b)| *b)
+        .map(|(k, _)| k)
+        .collect();
+        if !on.is_empty() {
+            return Err(format!(
+                "[linkPicker] の desktopShortcut・userPath を true にできるのは installMethod = \"msi\" のときだけです (zip の link-picker.exe install は、デスクトップのショートカットも PATH の項目も置かない): {}",
+                on.join("・")
+            ));
+        }
+    }
+    Ok(LinkPickerValues {
+        install_method,
+        desktop_shortcut,
+        user_path,
     })
 }
 
@@ -1646,6 +1757,7 @@ pub fn parse_with_version(
                 "tools",
                 "runner",
                 "opReason",
+                "linkPicker",
                 "sshd",
                 "t3Code",
                 "tailscale",
@@ -1660,7 +1772,7 @@ pub fn parse_with_version(
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -1761,6 +1873,10 @@ pub fn parse_with_version(
         None => OpReasonValues::default(),
         Some(v) => parse_op_reason(v).map_err(fail)?,
     };
+    let link_picker = match t.get("linkPicker") {
+        None => LinkPickerValues::default(),
+        Some(v) => parse_link_picker(v).map_err(fail)?,
+    };
     let sshd = match t.get("sshd") {
         None => SshdValues::default(),
         Some(v) => parse_sshd(v).map_err(fail)?,
@@ -1806,6 +1922,7 @@ pub fn parse_with_version(
         min_version,
         retired,
         op_reason,
+        link_picker,
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
@@ -1837,6 +1954,8 @@ mod tests {
     //! - 知らないキー・グループ・道具と、bool でない値は誤り。ファイルが無いのは誤りでなく「無い」
     //! - op-reason の SSH の中継 (道具の switch opReasonSshRelay。minimum では既定で off、all では on) は、on なら [opReason] sshRelayMode のモード
     //!   (書かなければ per-call)、off か 1Password (onePassword) が off なら無し。sshRelayMode の知らない値・[opReason] の知らないキーは誤り
+    //! - link-picker の [linkPicker] は、installMethod (msi・zip。書かなければ msi) と、MSI の任意の部品 desktopShortcut・userPath (書かなければ
+    //!   false)。知らない値・キー・bool でない値と、zip で desktopShortcut・userPath を true にしたもの (zip の install はどちらも置かない) は誤り
     //! - sshd の公開鍵 ([sshd] authorizedKeys) は、書かなければ None (null)、[] は鍵 0 本、list はその行のまま。改行を含む値・
     //!   authorized_keys の行として読めない値 (鍵の種類か base64 が無い・# で始まる)・文字列でない値・[sshd] の知らないキーは誤り
     //! - sshd の AllowUsers のユーザーと入ってよい送り元 ([sshd] allowUsers・allowFrom) も、書かなければ None (null)、[] は 0、list はその値の
@@ -2207,6 +2326,37 @@ mod tests {
         let sac = host("[opReason]\ninstallMethod = \"msi\"\npowershellEntry = true\n").unwrap();
         assert_eq!(sac.op_reason_install_method(), "msi");
         assert!(sac.op_reason_powershell_entry());
+    }
+
+    /// link-picker の [linkPicker]: 書かなければ msi で、任意の部品 (デスクトップのショートカット・PATH) は足さない。zip でも false は書ける
+    /// (書かなかったときと同じ)。道具の switch windowsLinkPicker は all で on・minimum で off
+    #[test]
+    fn link_picker_install_method_and_parts() {
+        for h in [
+            host("").unwrap(),
+            host("[linkPicker]\n").unwrap(),
+            HostValues::missing(Path::new("h.toml"), groups()),
+        ] {
+            assert_eq!(h.link_picker_install_method(), "msi");
+            assert!(!h.link_picker_desktop_shortcut());
+            assert!(!h.link_picker_user_path());
+        }
+        let zip = host(
+            "[linkPicker]\ninstallMethod = \"zip\"\ndesktopShortcut = false\nuserPath = false\n",
+        )
+        .unwrap();
+        assert_eq!(zip.link_picker_install_method(), "zip");
+        assert!(!zip.link_picker_desktop_shortcut());
+        assert!(!zip.link_picker_user_path());
+        let parts = host("[linkPicker]\ndesktopShortcut = true\nuserPath = true\n").unwrap();
+        assert_eq!(parts.link_picker_install_method(), "msi");
+        assert!(parts.link_picker_desktop_shortcut());
+        assert!(parts.link_picker_user_path());
+        let path_only = host("[linkPicker]\ninstallMethod = \"msi\"\nuserPath = true\n").unwrap();
+        assert!(!path_only.link_picker_desktop_shortcut());
+        assert!(path_only.link_picker_user_path());
+        assert!(!host("").unwrap().tool("windowsLinkPicker"));
+        assert!(host("group = \"all\"").unwrap().tool("windowsLinkPicker"));
     }
 
     #[test]
@@ -2987,7 +3137,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
             ),
             (
                 "group = \"home\"",
@@ -3035,6 +3185,38 @@ mod tests {
             (
                 "opReason = \"per-call\"",
                 "opReason は [opReason] の表で書いてください",
+            ),
+            (
+                "[linkPicker]\ninstallMethod = \"winget\"",
+                "[linkPicker] の installMethod は msi か zip で書いてください: winget",
+            ),
+            (
+                "[linkPicker]\ninstallMethod = 1",
+                "[linkPicker] の installMethod は msi か zip で書いてください",
+            ),
+            (
+                "[linkPicker]\ndesktopShortcut = \"yes\"",
+                "[linkPicker] の desktopShortcut は true か false で書いてください",
+            ),
+            (
+                "[linkPicker]\nuserPath = 1",
+                "[linkPicker] の userPath は true か false で書いてください",
+            ),
+            (
+                "[linkPicker]\nmethod = \"zip\"",
+                "[linkPicker] に知らないキーがあります: method (書けるのは installMethod・desktopShortcut・userPath)",
+            ),
+            (
+                "[linkPicker]\ninstallMethod = \"zip\"\ndesktopShortcut = true",
+                "[linkPicker] の desktopShortcut・userPath を true にできるのは installMethod = \"msi\" のときだけです (zip の link-picker.exe install は、デスクトップのショートカットも PATH の項目も置かない): desktopShortcut",
+            ),
+            (
+                "[linkPicker]\ninstallMethod = \"zip\"\ndesktopShortcut = true\nuserPath = true",
+                "installMethod = \"msi\" のときだけです (zip の link-picker.exe install は、デスクトップのショートカットも PATH の項目も置かない): desktopShortcut・userPath",
+            ),
+            (
+                "linkPicker = \"zip\"",
+                "linkPicker は [linkPicker] の表で書いてください",
             ),
             ("sshd = 1", "sshd は [sshd] の表で書いてください"),
             (
