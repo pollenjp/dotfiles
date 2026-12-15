@@ -57,7 +57,8 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    `.claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py` の `NAME` (空なら、この skill の名前)。文の中では
    `<name>` の置き字のまま書く
 7. **機械で確かめる。** 印の検査はいつも流し、ほかは触った所の分を流す (どれも CI と同じもの。重いものは CI に任せてよいが、
-   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)
+   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)。python3 の無い Windows では、印の検査は CI の
+   `ref-review` に任せる
 
    ```sh
    # いつも: 印の書き方と、片方だけの変更 (CI の ref-review)
@@ -90,6 +91,10 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    python3 .claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py mark --note "<確かめた結果を 1 行>"
    ```
 
+   python3 の無い Windows では、dotfiles の runner が配る hook の exe で同じ印を付ける (Git Bash は
+   `"$USERPROFILE/.claude/hooks/dotfiles-claude.exe" ref-review mark --note "<…>"`、PowerShell は
+   `& "$env:USERPROFILE\.claude\hooks\dotfiles-claude.exe" ref-review mark --note "<…>"`。`status` で印があるかを見る)
+
 ## 出す形
 
 | 変えた名前 | 種類 | 参照元 (引き方) | 同じ diff で | メモ |
@@ -107,12 +112,13 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
   SHA ごとに書く。repo には入らない。今の HEAD に印があるかは `pr_gate.py status` で見る
 - 印の無い HEAD で `gh pr create`・`gh pr new`・`gh pr ready` を打つと、hook が止める (`--head <branch>`・`gh pr ready <branch>`
   は、その branch の commit の印を見る)。hook は Claude Code (`.claude/settings.json`)・Antigravity (`.agents/hooks.json`)・
-  Codex CLI (`.codex/hooks.json`) に登録してある。登録の command は POSIX の shell の形なので、Windows で PowerShell から流す
-  agent では効かない (落ちても止めない)
+  Codex CLI (`.codex/hooks.json`) に登録してある。登録の command は POSIX の shell で python3 を起こすので、python3 の無い
+  Windows では効かない (落ちても止めない)。Windows の Claude Code では、dotfiles の runner が配る hook の exe
+  (`dotfiles-claude.exe` の `ref-review-gate`。`~/.claude/settings.json` に登録) が、同じ見分けと同じ印で止める (agy・Codex には無い)
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
-  `REF_REVIEW_SKIP='<わけ>'` を付けて打ち、わけを PR の本文にも書く。版を上げるだけの PR は、版を写した所 (README の表・
-  workflow など) があるので流す
+  `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文にも書く。版を
+  上げるだけの PR は、版を写した所 (README の表・workflow など) があるので流す
 <!-- dotfiles-ref.LINT.ThenChange(AGENTS.md:skip) -->
 - `scripts/pr_gate.py`・`scripts/check_ifchange.py` は、公開の skill 置き場 agent-skills の `pjp-ref-review-builder` の雛形の写し。
   直すときは雛形を直して写し直す (ここだけ直すと、次に写すときに消える)

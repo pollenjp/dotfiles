@@ -11,7 +11,8 @@ skill の名前は置き場所から決まる (この script の 2 つ上のデ�
         hook の登録の JSON を出す。--write を付けると、そのファイルにまとめて書く (ほかの設定は残す。パスはそのファイルの
         置き場所から数える)
     python3 pr_gate.py check-hook --agent claude|codex|agy --settings <設定のファイル>
-        登録した command をそのまま流し、止めるべきコマンドを止め、通すべきコマンドを通すかを確かめる
+        登録の matcher がコマンドを流すツールに当たるかを見て、登録した command をそのまま流し、止めるべきコマンドを
+        止め、通すべきコマンドを通すかを確かめる
     python3 pr_gate.py mark [--note <文>]
         今の HEAD に「確かめ終えた」印を付ける。review の skill の最後に流す。commit していない変更があれば付けない
     python3 pr_gate.py status
@@ -24,11 +25,13 @@ hook の決まり:
 
 - 止めるのは、gh が pr create・pr new・pr ready として起こされるコマンド。引用符の中の字 (git commit -m 'gh pr create')・
   コメント・heredoc の本文は数えず、bash -c '…'・$(…)・`…`・展開される heredoc の中と、env・timeout・sudo・op run -- など
-  で包んだものは数える。gh pr ready --undo と、--help・--dry-run を付けたものは止めない
+  で包んだものは数える。gh pr ready --undo と、--help・-h・--dry-run を付けたものは止めない
 - 見る commit は、gh pr create --head <branch> ならその branch、gh pr ready <branch> ならその branch、ほかは HEAD。
   gh pr ready <番号か URL> は手元の commit と結べないので見ない。repo は、コマンドの中の cd・pushd の先 (サブシェルの中の
   cd は外に漏らさない) で決める
-- 確かめの要らない PR (文書だけなど) は、コマンドに REF_REVIEW_SKIP='<わけ>' (空でないわけ) を書けば通す
+- 確かめの要らない PR (文書だけなど) は、コマンドに REF_REVIEW_SKIP='<わけ>' (空でないわけ。PowerShell では
+  $env:REF_REVIEW_SKIP='<わけ>') を書けば通す
+- Claude Code は Bash と PowerShell の 2 つの tool でコマンドを流すので、両方を見る (PowerShell の文も sh の字句として読む)
 - その repo の外 (ほかの repo・git の repo の外・cd の先が読めない) で打つ gh は止めない
 - 自分が落ちても止めない。Claude Code には終了コード 1 (止めない失敗。画面に注意が出る) を返し、Codex には 0 (0 と 2 の
   ほかの扱いが文書に無いので、止めない側に倒す)、agy には allow を返す。終了コード 2 (「止める」) は、どの道でも返さない
@@ -49,6 +52,20 @@ import time
 from pathlib import Path
 
 AGENTS = ("claude", "codex", "agy")
+# agent がコマンドを流すツールの名前。hook の matcher にはこれを | でつないで並べ、hook の入力はこの名前のツールのものだけを
+# 読む (Codex の 4 つは、版によって違う名前を並べたもの)
+SHELL_TOOLS = {
+    "claude": ("Bash", "PowerShell"),
+    "codex": ("Bash", "shell", "exec_command", "shell_command"),
+    "agy": ("run_command",),
+}
+# 登録の matcher が当たらなければならない名前 (agent がコマンドのツールを matcher に当てるときの名前。Codex は shell の
+# コマンドも exec_command も Bash として当てる)。当たらないと hook が起きず、門が黙って開いたままになる
+MATCHED_TOOLS = {
+    "claude": ("Bash", "PowerShell"),
+    "codex": ("Bash",),
+    "agy": ("run_command",),
+}
 SKIP_VAR = "REF_REVIEW_SKIP"
 # check-hook が、印のある HEAD でも止める側を確かめるための印 (印を見ないだけで、通る道は増えない)
 IGNORE_MARKS_VAR = "REF_REVIEW_IGNORE_MARKS"
@@ -730,9 +747,21 @@ def _scan_gh(args: list[str], scan: Scan, cwd: str | None) -> None:
     scan.gated.append(Gated(cwd, "HEAD"))
 
 
+def _skip_reason(word: str) -> str | None:
+    """REF_REVIEW_SKIP=<わけ> (sh) か $env:REF_REVIEW_SKIP=<わけ> (PowerShell。$env: と名前の大文字小文字は問わない) の語なら
+    わけ。ほかは None"""
+    if word.startswith(SKIP_VAR + "="):
+        return word[len(SKIP_VAR) + 1 :]
+    powershell = f"$env:{SKIP_VAR}="
+    if word[: len(powershell)].lower() == powershell.lower():
+        return word[len(powershell) :]
+    return None
+
+
 def _scan_skip(words: list[str], scan: Scan) -> None:
     for word in words:
-        if word.startswith(SKIP_VAR + "=") and word[len(SKIP_VAR) + 1 :].strip():
+        reason = _skip_reason(word)
+        if reason is not None and reason.strip():
             scan.skip = True
 
 
@@ -823,7 +852,7 @@ def _commands_from_payload(payload: object, agent: str) -> tuple[list, str]:
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
     if agent == "agy":
         call = payload.get("toolCall")
-        if not isinstance(call, dict) or call.get("name") != "run_command":
+        if not isinstance(call, dict) or call.get("name") not in SHELL_TOOLS["agy"]:
             return [], cwd
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
         if isinstance(args.get("Cwd"), str) and args["Cwd"]:
@@ -834,7 +863,7 @@ def _commands_from_payload(payload: object, agent: str) -> tuple[list, str]:
         if not isinstance(tool_input, dict):
             return [], cwd
         if agent == "codex":
-            if payload.get("tool_name") not in ("Bash", "shell", "exec_command", "shell_command"):
+            if payload.get("tool_name") not in SHELL_TOOLS["codex"]:
                 return [], cwd
             workdir = tool_input.get("workdir")
             if isinstance(workdir, str) and workdir:
@@ -877,7 +906,8 @@ def decide(payload: object, agent: str) -> str | None:
         return (
             f"{skill}: {what} は、まだ review の skill {skill} で確かめていません (変えた名前の参照元と、文字で結ばれた所)。"
             f"{skill_md} の手順を流し、最後に印 (python3 {gate} mark) を付けてから打ち直してください。"
-            f"確かめの要らない PR (文書だけなど) なら、コマンドの頭に {SKIP_VAR}='<わけ>' を付けて打ってください。"
+            f"確かめの要らない PR (文書だけなど) なら、コマンドの頭に {SKIP_VAR}='<わけ>' を付けて打ってください"
+            f" (PowerShell では $env:{SKIP_VAR}='<わけ>'; を前に置く)。"
         )
     return None
 
@@ -957,21 +987,18 @@ def hook_config(agent: str, settings: Path | None = None) -> dict:
             f'f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
             ' python3 "$f" hook --agent claude || exit 1'
         )
-        matcher = "Bash"
     elif agent == "codex":
         command = (
             f'f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
             ' [ -f "$f" ] || exit 0; python3 "$f" hook --agent codex || exit 0'
         )
-        matcher = "Bash|shell|exec_command|shell_command"
     else:
         base = settings.resolve().parent if settings else _toplevel() / ".agents"
         command = (
             f"f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
             f' python3 "$f" hook --agent agy || echo {allow}'
         )
-        matcher = "run_command"
-    entry = {"matcher": matcher, "hooks": [{"type": "command", "command": command, "timeout": 30}]}
+    entry = {"matcher": "|".join(SHELL_TOOLS[agent]), "hooks": [{"type": "command", "command": command, "timeout": 30}]}
     if agent == "agy":
         return {skill: {"PreToolUse": [entry]}}
     return {"hooks": {"PreToolUse": [entry]}}
@@ -998,8 +1025,8 @@ def _load_settings(path: Path) -> dict:
     return data
 
 
-def _registered(data: dict, skill: str, agent: str) -> list[str]:
-    """設定の中の、この skill の hook の command"""
+def _registered(data: dict, skill: str, agent: str) -> list[tuple[str, str]]:
+    """設定の中の、この skill の hook の (matcher, command)。matcher を書いていなければ空 (全部のツールに当たる)"""
     if agent == "agy":
         events = data.get(skill, {})
         entries = events.get("PreToolUse", []) if isinstance(events, dict) else []
@@ -1008,9 +1035,10 @@ def _registered(data: dict, skill: str, agent: str) -> list[str]:
         entries = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else []
     found = []
     for entry in entries if isinstance(entries, list) else []:
+        matcher = entry.get("matcher") if isinstance(entry, dict) else None
         for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
             if isinstance(hook, dict) and (agent == "agy" or _is_ours(hook, skill, agent)):
-                found.append(str(hook.get("command", "")))
+                found.append(("" if matcher is None else str(matcher), str(hook.get("command", ""))))
     return found
 
 
@@ -1046,8 +1074,26 @@ def write_hook_config(agent: str, path: Path) -> None:
         raise GateError(f"{path} に書けません: {e}") from e
 
 
+def _matches(matcher: str, tool: str) -> bool:
+    """hook の matcher がツールの名前に当たるか。Claude Code の文書の決まりを写す (Codex・agy の正規表現の matcher も、
+    hook-config の出す形なら同じに当たる): * と空は全部に当たる。英数字・_・-・空白・,・| だけなら、| か , で区切った名前の
+    どれかと同じ字 (前後の空白は除く)。ほかは JavaScript の正規表現として、名前のどこかに当てる (Python にしか無い書き方
+    ((?P…・先頭の (?i) のような旗・\\A・\\Z) は、JavaScript では読めないか意味が違うので当たらないと数える)"""
+    if matcher in ("", "*"):
+        return True
+    if re.fullmatch(r"[A-Za-z0-9_ ,|-]+", matcher):
+        return tool in (part.strip() for part in re.split(r"[|,]", matcher))
+    if re.search(r"\(\?P|\(\?[aiLmsux]+\)|\\[AZ]", matcher):
+        return False
+    try:
+        return re.search(matcher, tool) is not None
+    except re.error:
+        return False
+
+
 def check_hook(agent: str, settings: Path) -> int:
-    """登録した command を流し、止めるべきものを止め、通すべきものを通すかを確かめる"""
+    """登録の matcher がコマンドを流すツールに当たるかを見て、登録した command を流し、止めるべきものを止め、通すべき
+    ものを通すかを確かめる"""
     skill = _skill_name()
     commands = _registered(_load_settings(settings), skill, agent)
     if not commands:
@@ -1057,7 +1103,16 @@ def check_hook(agent: str, settings: Path) -> int:
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), **{IGNORE_MARKS_VAR: "1"})
     cases = (("gh pr create", "deny"), (f"{SKIP_VAR}='確かめ' gh pr create", "allow"), ("ls", "allow"))
     failed = 0
-    for command in commands:
+    for matcher, command in commands:
+        missed = [tool for tool in MATCHED_TOOLS[agent] if not _matches(matcher, tool)]
+        if missed:
+            failed += 1
+            print(
+                f"NG  matcher {matcher!r} が {', '.join(missed)} に当たりません (hook が起きない。"
+                f"hook-config の出す matcher は {'|'.join(SHELL_TOOLS[agent])!r})"
+            )
+        else:
+            print(f"ok  matcher {matcher!r} が {', '.join(MATCHED_TOOLS[agent])} に当たる")
         for line, want in cases:
             if agent == "agy":
                 payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": line}}, "cwd": str(project)}
