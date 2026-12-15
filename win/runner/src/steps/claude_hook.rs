@@ -40,8 +40,9 @@ use crate::report::Kind;
 /// 登録する組 (event・matcher (空なら付けない)・if (空なら付けない)・hook の名前)。Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ形。
 ///
 /// Windows では PowerShell の tool が主の shell になり、Bash だけの matcher の hook は走らない (Claude Code の hooks の docs)。そこでコマンドを読む
-/// hook は PowerShell も読む: guard (Linux の matcher が Bash のもの) は matcher を `Bash|PowerShell` にし、if で絞る hook (pr-assignee-nudge) は
-/// 1 つの if が 1 つの tool しか名指せないので、PowerShell の組を別に足す (dotfiles-private の docs/adr/067_win_hook_guards_*)
+/// hook は PowerShell も読む: Linux の matcher が Bash だけのもの (guard・lang-nudge) は matcher を `Bash|PowerShell` にし、if で絞る hook は
+/// 1 つの if が 1 つの tool しか名指せないので、PowerShell の組を別に足す (dotfiles-private の docs/adr/067_win_hook_guards_*。試験
+/// `powershell_is_registered_with_bash` が確かめる)
 pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
     (
         "PreToolUse",
@@ -79,6 +80,20 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
     ("PreToolUse", "mcp__.*[Gg]ist.*", "", "gist-guard"),
     ("PreToolUse", "Bash|PowerShell", "", "install-iac-guard"),
     ("PreToolUse", "Bash|PowerShell", "", "public-vocab-guard"),
+    (
+        "PostToolUse",
+        "Bash",
+        "Bash(gh pr create *)",
+        "video-offer-nudge",
+    ),
+    ("PostToolUse", "Write", "", "video-offer-nudge"),
+    (
+        "PostToolUse",
+        "PowerShell",
+        "PowerShell(gh pr create *)",
+        "video-offer-nudge",
+    ),
+    ("PreToolUse", "Bash|PowerShell", "", "lang-nudge"),
 ];
 
 /// Linux の組の形に戻す (matcher の `Bash|PowerShell` は `Bash`。PowerShell だけの組 (if の PowerShell(…)) は None)。Linux の
@@ -491,7 +506,7 @@ fn with_hooks(
 mod tests {
     //! ## 確かめること
     //!
-    //! - 無ければ 10 件を exec form (command・args) で足し、2 回目は登録済み。ほかの hook・キーの順は残す
+    //! - 無ければ登録する組 (`REGISTRATIONS`) を exec form (command・args) で足し、2 回目は登録済み。ほかの hook・キーの順は残す
     //! - 前の版の口の登録 (今は入れない hook・別の場所の exe) は外し、外して空になった組・event は消す (もとから空のものは残す)
     //! - hooks が object でない・event が配列でない settings.json は failed (書かない)
     //! - 登録する組 (event・matcher・if) は Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ (matcher の Bash|PowerShell は Bash と読み、
@@ -644,7 +659,7 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 7);
+        assert_eq!(pre.len(), 8);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
