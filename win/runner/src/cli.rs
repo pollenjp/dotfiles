@@ -17,10 +17,10 @@ pub const USAGE: &str = "\
 dotfiles の Windows 側の runner (win/README.md の「runner」)。
 
 使い方:
-  dotfiles check   [--steps <id>,…] [--show-words] [--host-file <path>]
-                                                          手順を順に確かめる (何も書かない)
-  dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--show-words] [--host-file <path>]
-                                                          手順を順に揃える (ホストの値が無ければ止まる)
+  dotfiles check   [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
+                                                          手順を確かめる (何も書かない。既定は並列、--jobs 1 で直列)
+  dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
+                                                          手順を順に揃える (ホストの値が無ければ止まる。--dry-run は並列)
   dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off を出す
   dotfiles import terminal [--into <dir>] [--host-file <path>]
                                                           Windows Terminal の settings.json の、衝突したキーの値を --into の checkout の
@@ -83,6 +83,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   --show-words      google-ime の辞書の衝突で、語の diff も出す (出さなければ辞書ごとの行の数だけ)。自分の端末で打つ (Claude などの
                     ログに残る場所では流さない)
   --steps <id>,…    流す手順を id で絞る (id は dotfiles list で見る)
+  --jobs <N>        check・apply --dry-run の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6、--jobs 1 で従来の直列実行。apply も受付)
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
@@ -122,6 +123,8 @@ pub struct Args {
     /// google-ime の辞書の衝突で語の diff も出す
     pub show_words: bool,
     pub steps: Option<Vec<String>>,
+    /// 並列実行数 (`--jobs <N>`。`None` は既定の並列数、`Some(1)` は直列)
+    pub jobs: Option<usize>,
     pub host_file: Option<PathBuf>,
     pub json: bool,
     pub windows_home: Option<PathBuf>,
@@ -142,6 +145,7 @@ impl Args {
             force: false,
             show_words: false,
             steps: None,
+            jobs: None,
             host_file: None,
             json: false,
             windows_home: None,
@@ -254,6 +258,18 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     return Err("--steps に手順の id がありません".to_string());
                 }
                 a.steps = Some(ids);
+            }
+            "--jobs" => {
+                allowed(&[Command::Check, Command::Apply])?;
+                let v = value(name)?;
+                let n = v
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("--jobs は 1 以上の整数にしてください: {v}"))?;
+                if n == 0 {
+                    return Err("--jobs は 1 以上の整数にしてください: 0".to_string());
+                }
+                a.jobs = Some(n);
             }
             "--host-file" => {
                 allowed(&[
@@ -792,7 +808,8 @@ fn steps_command(
         Command::Check => {
             ctx.heading("==> dotfiles check (確かめるだけ。何も書かない)");
             runner::describe_host(&mut ctx);
-            let rows = runner::execute(&mut ctx, Mode::Check, &selected);
+            let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
+            let rows = runner::execute_with_jobs(&mut ctx, Mode::Check, &selected, jobs);
             Ok(runner::finish(&mut ctx, "check", &rows))
         }
         _ if a.dry_run => {
@@ -801,7 +818,13 @@ fn steps_command(
             if let Some(b) = runner::apply_blocker(&ctx.host) {
                 ctx.say(format!("※ 本番の apply は止まる: {}", b.text));
             }
-            let rows = runner::execute(&mut ctx, Mode::DryRun { force: a.force }, &selected);
+            let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
+            let rows = runner::execute_with_jobs(
+                &mut ctx,
+                Mode::DryRun { force: a.force },
+                &selected,
+                jobs,
+            );
             Ok(runner::finish(&mut ctx, "apply --dry-run", &rows))
         }
         _ => {
@@ -896,6 +919,30 @@ mod tests {
         }
         assert_eq!(p(&["--help"]).unwrap().command, Command::Help);
         assert_eq!(p(&["check", "-h"]).unwrap().command, Command::Help);
+    }
+
+    #[test]
+    fn parses_jobs_option() {
+        assert_eq!(p(&["check"]).unwrap().jobs, None);
+        assert_eq!(p(&["check", "--jobs", "1"]).unwrap().jobs, Some(1));
+        assert_eq!(p(&["check", "--jobs=6"]).unwrap().jobs, Some(6));
+        assert_eq!(
+            p(&["apply", "--dry-run", "--jobs", "4"]).unwrap().jobs,
+            Some(4)
+        );
+        assert_eq!(p(&["apply", "--jobs", "2"]).unwrap().jobs, Some(2));
+        for bad in [
+            &["check", "--jobs", "0"][..],
+            &["check", "--jobs=0"][..],
+            &["check", "--jobs", "-1"][..],
+            &["check", "--jobs", "abc"][..],
+            &["check", "--jobs"][..],
+            &["list", "--jobs", "4"][..],
+            &["manifest", "--jobs", "4"][..],
+            &["import", "terminal", "--jobs", "4"][..],
+        ] {
+            assert!(p(bad).is_err(), "通ってはいけない: {bad:?}");
+        }
     }
 
     #[test]

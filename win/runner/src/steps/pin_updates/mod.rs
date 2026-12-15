@@ -249,6 +249,9 @@ fn warn(ctx: &mut Ctx, lines: &[String]) {
 /// gh が github.com にログインしているか (WSL と同じく `gh auth token` の終了コードで見る。手元の資格情報を読むだけ)。token (stdout) は写しに
 /// 取らず (`stderr_only`)、流す口は受けた行を捨てる。
 fn logged_in(ctx: &Ctx, gh: &Path) -> bool {
+    if let Some(cache) = ctx.sys.cache() {
+        return cache.gh_auth_ok(ctx.sys, gh);
+    }
     let spec = CommandSpec::new(gh)
         .arg("auth")
         .arg("token")

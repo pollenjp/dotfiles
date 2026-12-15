@@ -1207,6 +1207,17 @@ function Get-BootstrapPaths {
 # 「笆遺毎」に化けて除けず、日本語のメッセージ (取り消しの「…: 1602」も) も化ける
 function Invoke-Winget {
     param([string[]]$Arguments)
+    if ($env:DOTFILES_WINGET_CACHE_FILE -and (Test-Path -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -PathType Leaf)) {
+        try {
+            $cache = Get-Content -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (($Arguments.Count -ge 2) -and ($Arguments[0] -ceq 'pin') -and ($Arguments[1] -ceq 'list') -and ($null -ne $cache.PSObject.Properties['pins']) -and ($null -ne $cache.pins)) {
+                $pins = $cache.pins
+                return [pscustomobject]@{ ExitCode = [int]$pins.exitCode; Lines = @($pins.lines | ForEach-Object { "$_" }) }
+            }
+        } catch {
+            # キャッシュが読めない・壊れているときは直接 winget を呼ぶ
+        }
+    }
     $r = Invoke-Native -FilePath 'winget' -Arguments $Arguments -Utf8
     [pscustomobject]@{ ExitCode = $r.ExitCode; Lines = @(Select-WingetOutputLines -Lines $r.Lines) }
 }

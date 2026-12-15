@@ -242,14 +242,18 @@ fn notes(ctx: &mut Ctx) -> Vec<String> {
         Some(gh) => {
             // Linux の bootstrap-claude-env.sh と同じく gh auth token で見る (手元の資格情報を読むだけで、ネットワークに頼らない)。
             // token は流す口に渡さず (stdout だけを取り、写しはすぐ捨てる)、表には出さない
-            let spec = CommandSpec::new(gh)
-                .arg("auth")
-                .arg("token")
-                .arg("--hostname")
-                .arg("github.com")
-                .stdout_only()
-                .timeout(Duration::from_secs(30));
-            let logged_in = ctx.sys.run(&spec, &mut |_| {}).code() == Some(0);
+            let logged_in = if let Some(cache) = ctx.sys.cache() {
+                cache.gh_auth_ok(ctx.sys, &gh)
+            } else {
+                let spec = CommandSpec::new(gh)
+                    .arg("auth")
+                    .arg("token")
+                    .arg("--hostname")
+                    .arg("github.com")
+                    .stdout_only()
+                    .timeout(Duration::from_secs(30));
+                ctx.sys.run(&spec, &mut |_| {}).code() == Some(0)
+            };
             if !logged_in {
                 notes.push(
                     "gh が github.com にログインしていない → gh auth login --hostname github.com --web --clipboard --git-protocol ssh --skip-ssh-key --scopes workflow (Claude の git は gh の資格情報で GitHub へ HTTPS で通す)"

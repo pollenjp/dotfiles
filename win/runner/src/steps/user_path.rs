@@ -37,6 +37,13 @@ fn powershell(shell: &Path, script: &str) -> CommandSpec {
 
 /// ユーザーの PATH の生の値と型を読む。
 pub fn read(sys: &dyn Sys, shell: &Path) -> Result<UserPath, String> {
+    if let Some(cache) = sys.cache() {
+        return cache.user_path(|| read_uncached(sys, shell));
+    }
+    read_uncached(sys, shell)
+}
+
+fn read_uncached(sys: &dyn Sys, shell: &Path) -> Result<UserPath, String> {
     let r = sys.run(&powershell(shell, READ_SCRIPT), &mut |_| {});
     if r.code() != Some(0) {
         return Err(format!(

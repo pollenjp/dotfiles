@@ -28,7 +28,8 @@
 //! ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは、ここも直す (WSL の wrapper と同じ約束)。
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
 use crate::process::{CommandSpec, Exit, RunResult, strip_ansi};
@@ -1771,6 +1772,28 @@ impl Step for Ps1Step {
         out.extend(self.run_ps1(ctx, mode));
         out
     }
+
+    fn winget_needs(&self) -> WingetNeeds {
+        match self.0.id {
+            "winget" => WingetNeeds {
+                version: true,
+                ..WingetNeeds::default()
+            },
+            "claude-code" | "ntn" | "ghq" | "fzf" | "starship" | "mise" | "agy" => WingetNeeds {
+                version: true,
+                pins: true,
+                direct_winget: true,
+                ..WingetNeeds::default()
+            },
+            "google-ime-install" | "openssh" | "tailscale" | "t3-code" | "thorium" | "orca"
+            | "claude-desktop" => WingetNeeds {
+                pins: true,
+                direct_winget: true,
+                ..WingetNeeds::default()
+            },
+            _ => WingetNeeds::default(),
+        }
+    }
 }
 
 impl Ps1Step {
@@ -1792,12 +1815,18 @@ impl Ps1Step {
             ];
         };
         let script_str = script.to_string_lossy().into_owned();
-        let check = powershell_command(
+        let mut check = powershell_command(
             shell.clone(),
             &script_str,
             &self.args(ctx, " -Check"),
             Duration::from_secs(s.check_secs),
         );
+        if !mode.writes()
+            && self.winget_needs().any_cache()
+            && let Some(path) = ctx.sys.cache().and_then(|c| c.winget_cache_path(ctx.sys))
+        {
+            check = check.env(WINGET_CACHE_ENV, path.as_os_str());
+        }
         let r = run_streaming(ctx, &check);
         let header = s.header.found(&r.output);
         let v = read_verdict(s, &r.output);

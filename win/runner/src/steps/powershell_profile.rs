@@ -206,7 +206,18 @@ impl Manual {
 /// pwsh に `$PROFILE` (CurrentUserCurrentHost) の場所を聞き、Windows のパスの字とパスを返す。pwsh が無い・聞けない・書いてはいけない場所 (読めない
 /// 文字が混じる・ディレクトリ) なら、手で足す道を添えた警告を出し、締めの行を返す。starship-init も使う。
 pub(crate) fn locate(ctx: &mut Ctx, manual: &Manual) -> Result<(String, PathBuf), Outcome> {
-    let Some(pwsh) = ctx.sys.which("pwsh") else {
+    let queried = if let Some(cache) = ctx.sys.cache() {
+        cache.pwsh_profile(|| {
+            ctx.sys
+                .which("pwsh")
+                .map(|pwsh| ctx.sys.run(&query_command(pwsh), &mut |_| {}))
+        })
+    } else {
+        ctx.sys
+            .which("pwsh")
+            .map(|pwsh| ctx.sys.run(&query_command(pwsh), &mut |_| {}))
+    };
+    let Some(r) = queried else {
         warn(
             ctx,
             &manual.after(vec![
@@ -219,7 +230,6 @@ pub(crate) fn locate(ctx: &mut Ctx, manual: &Manual) -> Result<(String, PathBuf)
         )
         .note(manual.note.clone()));
     };
-    let r = ctx.sys.run(&query_command(pwsh), &mut |_| {});
     // 警告の続きの行に並べる pwsh の出力 (空の行は出さない)
     let shown = r.output.iter().filter(|l| !l.trim().is_empty()).cloned();
     let failure = match &r.exit {

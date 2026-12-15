@@ -430,15 +430,23 @@ fn read_clone(ctx: &Ctx, spec: &ReleaseBinSpec) -> Result<(String, bool), Stop> 
             "git が見つからない (clone ({shown}) の {ws_rel} の key を読めない。git は bootstrap が入れる)"
         )));
     };
-    let r = ctx.sys.run(
-        &CommandSpec::new(&git)
-            .arg("-C")
-            .arg(ctx.repo.as_os_str())
-            .arg("rev-parse")
-            .arg(format!("HEAD:{ws_rel}"))
-            .timeout(Duration::from_secs(QUICK_SECS)),
-        &mut |_| {},
-    );
+    let rev = format!("HEAD:{ws_rel}");
+    let run_rev_parse = || {
+        ctx.sys.run(
+            &CommandSpec::new(&git)
+                .arg("-C")
+                .arg(ctx.repo.as_os_str())
+                .arg("rev-parse")
+                .arg(&rev)
+                .timeout(Duration::from_secs(QUICK_SECS)),
+            &mut |_| {},
+        )
+    };
+    let r = if let Some(cache) = ctx.sys.cache() {
+        cache.git_rev_parse(&ctx.repo, &rev, run_rev_parse)
+    } else {
+        run_rev_parse()
+    };
     let got = r
         .output
         .iter()
@@ -451,6 +459,12 @@ fn read_clone(ctx: &Ctx, spec: &ReleaseBinSpec) -> Result<(String, bool), Stop> 
             "clone ({shown}) の HEAD の {ws_rel} を読めない (git -C '{shown}' rev-parse HEAD:{ws_rel}。{:?}。{got})",
             r.exit
         )));
+    }
+    if let Some(cache) = ctx.sys.cache() {
+        let dirty = cache
+            .git_status_dirty(ctx.sys, &git, &ctx.repo, ws_rel)
+            .map_err(Stop::new)?;
+        return Ok((got, dirty));
     }
     let r = ctx.sys.run(
         &CommandSpec::new(&git)

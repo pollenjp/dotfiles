@@ -209,7 +209,39 @@ impl Outcome {
     }
 }
 
-pub trait Step {
+/// `check`・`apply --dry-run` の並列実行で共有 `winget` キャッシュに事前取得してほしい情報と、
+/// 直接 `winget` を叩くときの同時実行制御フラグ。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WingetNeeds {
+    /// `winget --version` が要る
+    pub version: bool,
+    /// `winget pin list` が要る
+    pub pins: bool,
+    /// `winget list --source winget` が要る
+    pub list_winget: bool,
+    /// `winget list --source msstore` が要る
+    pub list_msstore: bool,
+    /// キャッシュ併用時も `-Check` 中に直接 `winget` (`winget show --versions` 等) を呼ぶため、専用セマフォで並列度を制御する
+    pub direct_winget: bool,
+}
+
+impl WingetNeeds {
+    /// 共有 `winget` キャッシュに事前取得する項目が 1 つでもあるか
+    pub fn any_cache(self) -> bool {
+        self.version || self.pins || self.list_winget || self.list_msstore
+    }
+
+    /// 別の `WingetNeeds` との論理和
+    pub fn merge(&mut self, other: WingetNeeds) {
+        self.version |= other.version;
+        self.pins |= other.pins;
+        self.list_winget |= other.list_winget;
+        self.list_msstore |= other.list_msstore;
+        self.direct_winget |= other.direct_winget;
+    }
+}
+
+pub trait Step: Send + Sync {
     fn info(&self) -> StepInfo;
     /// 手順を流す。出力は `ctx.say`、結果は締めの表の行 (ふつうは 1 つ)。
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome>;
@@ -218,6 +250,10 @@ pub trait Step {
     /// 書く ssh.exe が変わったとき)。既定は流し直さない
     fn rerun_after(&self, _ctx: &Ctx, _after: &str) -> bool {
         false
+    }
+    /// `check`・`apply --dry-run` の並列実行時に、共有 `winget` キャッシュに事前取得してほしい情報と同時実行制御フラグ。既定は不要
+    fn winget_needs(&self) -> WingetNeeds {
+        WingetNeeds::default()
     }
 }
 

@@ -322,6 +322,17 @@ function Find-WinGetExe {
 function Get-WinGetInstalledVersion {
     param([string]$Exe)
     $ErrorActionPreference = 'Continue'
+    if ($env:DOTFILES_WINGET_CACHE_FILE -and (Test-Path -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -PathType Leaf)) {
+        try {
+            $cache = Get-Content -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (($null -ne $cache.PSObject.Properties['clientVersion']) -and ($null -ne $cache.clientVersion) -and ([int]$cache.clientVersion.exitCode -eq 0)) {
+                $ver = Get-WinGetClientVersion -Lines @($cache.clientVersion.lines | ForEach-Object { "$_" })
+                if ($null -ne $ver) { return $ver }
+            }
+        } catch {
+            # キャッシュが読めない・壊れているときは直接 winget を呼ぶ
+        }
+    }
     try {
         $out = @(& $Exe --version 2>&1 | ForEach-Object { "$_" })
     } catch {

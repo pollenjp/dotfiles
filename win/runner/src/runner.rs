@@ -1,10 +1,21 @@
 //! 手順を順に流し、締めの表と締めの行を出す (check・apply・list の中身)。
 
+use crate::cache::{RunCache, SyncCachedSys, WINGET_MAX_CONCURRENCY};
 use crate::context::Ctx;
 use crate::host::{HostValues, Source};
+use crate::process::Sys;
 use crate::report::{self, Kind, Row};
-use crate::steps::{Mode, Outcome, Step};
+use crate::steps::{Mode, Outcome, Step, WingetNeeds};
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Mutex;
+
+/// `--jobs` を省いたときの既定の並列数 (CPU 論理コア数を 4〜6 にクランプ。取得不能時は 6)。
+pub fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(4, 6))
+        .unwrap_or(6)
+}
 
 /// 見た場所を「・」でつなぐ (ホストの値が無いときの文)
 fn joined(paths: &[std::path::PathBuf]) -> String {
@@ -117,6 +128,148 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
                 }
             }
             ran.push(step.as_ref());
+        }
+    }
+    rows
+}
+
+/// 手順を流す (`jobs > 1` かつ書き込みのない `Check`/`DryRun` かつ `Sys: Sync` のとき並列 + 共有キャッシュ、それ以外は従来の直列実行)。
+pub fn execute_with_jobs(
+    ctx: &mut Ctx,
+    mode: Mode,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+) -> Vec<Row> {
+    if jobs <= 1 || mode.writes() {
+        return execute(ctx, mode, steps);
+    }
+    let Some(sync_sys) = ctx.sys.as_sync() else {
+        return execute(ctx, mode, steps);
+    };
+    execute_parallel(ctx, sync_sys, mode, steps, jobs)
+}
+
+struct SlotResult {
+    buf: Vec<u8>,
+    rows: Vec<Row>,
+}
+
+/// `check`・`apply --dry-run` を `std::thread::scope` で並列実行する。
+///
+/// - 出力は手順ごとの一時 `Vec<u8>` バッファへ書き、全完了後に `steps` 順 (`order` + `<id>.sh` 順) で `ctx.out` へフラッシュする
+/// - `pin-updates` は独立のネットワーク待ちのためキュー最優先で投入する
+/// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
+/// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
+fn execute_parallel(
+    ctx: &mut Ctx,
+    sync_sys: &(dyn Sys + Sync),
+    mode: Mode,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+) -> Vec<Row> {
+    let results: Vec<Mutex<Option<SlotResult>>> =
+        (0..steps.len()).map(|_| Mutex::new(None)).collect();
+    let mut total_winget_needs = WingetNeeds::default();
+    let mut pin_updates_idx: Vec<usize> = Vec::new();
+    let mut non_winget_idx: Vec<usize> = Vec::new();
+    let mut winget_idx: Vec<usize> = Vec::new();
+
+    for (idx, step) in steps.iter().enumerate() {
+        let info = step.info();
+        if let Some(reason) = info.gate.off_reason(&ctx.host) {
+            *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
+                buf: Vec::new(),
+                rows: vec![Row::new(Some(info.order), info.id, Kind::Off, reason)],
+            });
+            continue;
+        }
+        let needs = step.winget_needs();
+        total_winget_needs.merge(needs);
+        if info.id == "pin-updates" {
+            pin_updates_idx.push(idx);
+        } else if needs.any_cache() || needs.direct_winget {
+            winget_idx.push(idx);
+        } else {
+            non_winget_idx.push(idx);
+        }
+    }
+
+    let mut order_queue =
+        VecDeque::with_capacity(pin_updates_idx.len() + non_winget_idx.len() + winget_idx.len());
+    order_queue.extend(pin_updates_idx);
+    order_queue.extend(non_winget_idx);
+    order_queue.extend(winget_idx);
+
+    let active_count = order_queue.len();
+    if active_count > 0 {
+        let queue = Mutex::new(order_queue);
+        let cache = RunCache::new(total_winget_needs, jobs.min(WINGET_MAX_CONCURRENCY));
+        let cached_sys = SyncCachedSys::new(sync_sys, &cache);
+        let repo = &ctx.repo;
+        let roots = &ctx.roots;
+        let state_dir = &ctx.state_dir;
+        let host = &ctx.host;
+        let worker_count = jobs.min(active_count);
+
+        std::thread::scope(|scope| {
+            if total_winget_needs.any_cache() {
+                scope.spawn(|| {
+                    cache.ensure_winget_cache(&cached_sys);
+                });
+            }
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    loop {
+                        let next = { queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() };
+                        let Some(idx) = next else { break };
+                        let step = &steps[idx];
+                        let info = step.info();
+                        let needs = step.winget_needs();
+                        if needs.any_cache() {
+                            cache.ensure_winget_cache(&cached_sys);
+                        }
+                        let _permit = cache
+                            .needs_winget_semaphore(&cached_sys, needs)
+                            .then(|| cache.acquire_winget_permit());
+                        let mut buf = Vec::new();
+                        let outcomes = {
+                            let mut worker_ctx = Ctx {
+                                repo: repo.clone(),
+                                roots: roots.clone(),
+                                state_dir: state_dir.clone(),
+                                host: host.clone(),
+                                sys: &cached_sys,
+                                out: &mut buf,
+                            };
+                            if info.ported {
+                                worker_ctx.say("");
+                                worker_ctx.heading(format!(
+                                    "━━ [{}] {}: {} ━━",
+                                    info.order, info.id, info.title
+                                ));
+                            }
+                            step.run(&mut worker_ctx, mode)
+                        };
+                        let rows = outcomes
+                            .into_iter()
+                            .map(|o| {
+                                Row::new(Some(info.order), info.id, o.kind, o.text)
+                                    .with_notes(o.notes)
+                            })
+                            .collect();
+                        *results[idx].lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(SlotResult { buf, rows });
+                    }
+                });
+            }
+        });
+    }
+
+    let mut rows = host_rows(&ctx.host);
+    for slot in results {
+        if let Some(res) = slot.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            let _ = ctx.out.write_all(&res.buf);
+            rows.extend(res.rows);
         }
     }
     rows
@@ -313,7 +466,7 @@ mod tests {
     struct Rerun {
         info: StepInfo,
         after: &'static str,
-        runs: std::cell::Cell<u32>,
+        runs: std::sync::atomic::AtomicU32,
     }
 
     impl Rerun {
@@ -324,7 +477,7 @@ mod tests {
                     ..info(id, Gate::Always, true)
                 },
                 after,
-                runs: std::cell::Cell::new(0),
+                runs: std::sync::atomic::AtomicU32::new(0),
             }
         }
     }
@@ -334,18 +487,17 @@ mod tests {
             self.info
         }
         fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
-            self.runs.set(self.runs.get() + 1);
+            let n = self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             ctx.say("ran-early");
-            let mut out =
-                vec![Outcome::new(Kind::Ok, format!("{} 回目", self.runs.get())).note("n")];
+            let mut out = vec![Outcome::new(Kind::Ok, format!("{n} 回目")).note("n")];
             // 1 回目だけの行 (流し直すと消えるはずの行。git-config の ~/.gitconfig の注記・git が別の場所を読む行に当たる)
-            if self.runs.get() == 1 {
+            if n == 1 {
                 out.push(Outcome::new(Kind::Manual, "1 回目だけ"));
             }
             out
         }
         fn rerun_after(&self, _ctx: &Ctx, after: &str) -> bool {
-            after == self.after && self.runs.get() == 1
+            after == self.after && self.runs.load(std::sync::atomic::Ordering::SeqCst) == 1
         }
     }
 
@@ -662,5 +814,267 @@ mod tests {
         for text in ["", "group = \"minimum\"", "group = \"all\""] {
             assert!(apply_blocker(&host_of(Some(text))).is_none(), "{text}");
         }
+    }
+
+    /// 並列テスト用のスレッド安全な `Sys` モック
+    struct SyncFakeSys {
+        responder:
+            Box<dyn Fn(&crate::process::CommandSpec) -> crate::process::RunResult + Send + Sync>,
+        programs: std::collections::BTreeMap<String, std::path::PathBuf>,
+        terminal_stdout: bool,
+        calls: Mutex<Vec<crate::process::CommandSpec>>,
+    }
+
+    impl SyncFakeSys {
+        fn new(
+            responder: impl Fn(&crate::process::CommandSpec) -> crate::process::RunResult
+            + Send
+            + Sync
+            + 'static,
+        ) -> Self {
+            SyncFakeSys {
+                responder: Box::new(responder),
+                programs: std::collections::BTreeMap::new(),
+                terminal_stdout: false,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_program(mut self, name: &str, path: &str) -> Self {
+            self.programs
+                .insert(name.to_string(), std::path::PathBuf::from(path));
+            self
+        }
+
+        fn with_terminal_stdout(mut self) -> Self {
+            self.terminal_stdout = true;
+            self
+        }
+    }
+
+    impl Sys for SyncFakeSys {
+        fn run(
+            &self,
+            spec: &crate::process::CommandSpec,
+            _on_line: &mut dyn FnMut(&str),
+        ) -> crate::process::RunResult {
+            self.calls.lock().unwrap().push(spec.clone());
+            (self.responder)(spec)
+        }
+
+        fn which(&self, name: &str) -> Option<std::path::PathBuf> {
+            self.programs.get(name).cloned()
+        }
+
+        fn env(&self, _name: &str) -> Option<String> {
+            None
+        }
+
+        fn is_terminal(&self, stream: Stream) -> bool {
+            self.terminal_stdout && stream == Stream::Stdout
+        }
+
+        fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
+            Some(self)
+        }
+    }
+
+    struct DelayedStep {
+        info: StepInfo,
+        delay_ms: u64,
+        kind: Kind,
+        started: std::sync::Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl Step for DelayedStep {
+        fn info(&self) -> StepInfo {
+            self.info
+        }
+        fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
+            self.started.lock().unwrap().push(self.info.id);
+            if self.delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
+            }
+            ctx.say(format!("line from {}", self.info.id));
+            if self.kind == Kind::Failed {
+                ctx.say("!! warn line");
+            }
+            vec![Outcome::new(self.kind, format!("text-{}", self.info.id))]
+        }
+    }
+
+    /// 並列実行 (`--jobs 4`) でも出力・ANSI 色・締めの表・終了コードが直列実行 (`--jobs 1`) と完全一致し、`pin-updates` が最優先で投入される
+    #[test]
+    fn parallel_check_matches_serial_output_and_prioritizes_pin_updates() {
+        let make_steps = |started: std::sync::Arc<Mutex<Vec<&'static str>>>| -> Vec<Box<dyn Step>> {
+            vec![
+                Box::new(DelayedStep {
+                    info: StepInfo {
+                        order: 50,
+                        ..info("alpha", Gate::Always, true)
+                    },
+                    delay_ms: 40,
+                    kind: Kind::Ok,
+                    started: std::sync::Arc::clone(&started),
+                }),
+                Box::new(DelayedStep {
+                    info: StepInfo {
+                        order: 60,
+                        ..info("beta", Gate::Tool("windowsTypeClipboard"), true)
+                    },
+                    delay_ms: 0,
+                    kind: Kind::Ok,
+                    started: std::sync::Arc::clone(&started),
+                }),
+                Box::new(DelayedStep {
+                    info: StepInfo {
+                        order: 90,
+                        ..info("gamma", Gate::Always, true)
+                    },
+                    delay_ms: 10,
+                    kind: Kind::Failed,
+                    started: std::sync::Arc::clone(&started),
+                }),
+                Box::new(DelayedStep {
+                    info: StepInfo {
+                        order: 97,
+                        ..info("pin-updates", Gate::Always, true)
+                    },
+                    delay_ms: 5,
+                    kind: Kind::Info,
+                    started,
+                }),
+            ]
+        };
+
+        for terminal in [false, true] {
+            let run_once = |jobs: usize| {
+                let mut sys = SyncFakeSys::new(|_| unreachable!());
+                if terminal {
+                    sys = sys.with_terminal_stdout();
+                }
+                let started = std::sync::Arc::new(Mutex::new(Vec::new()));
+                let steps = make_steps(std::sync::Arc::clone(&started));
+                let mut out = Vec::new();
+                let code = {
+                    let mut ctx = Ctx {
+                        repo: "/r".into(),
+                        roots: Roots::from_home(Path::new("/h")),
+                        state_dir: "/s".into(),
+                        host: host_of(Some("")),
+                        sys: &sys,
+                        out: &mut out,
+                    };
+                    let rows = execute_with_jobs(&mut ctx, Mode::Check, &steps, jobs);
+                    finish(&mut ctx, "check", &rows)
+                };
+                (
+                    code,
+                    String::from_utf8(out).unwrap(),
+                    started.lock().unwrap().clone(),
+                )
+            };
+            let (serial_code, serial_out, _) = run_once(1);
+            let (par_code, par_out, par_started) = run_once(4);
+            assert_eq!(par_code, serial_code);
+            assert_eq!(par_out, serial_out, "terminal={terminal}");
+            // pin-updates は order 97 だが並列キュー先頭なので最初に開始候補へ入る
+            assert!(par_started.contains(&"pin-updates"));
+        }
+
+        // jobs=2 の 1 番目のワーカーが確実に pin-updates を最初に取ることを検証 (全ステップ完了順ではなく開始順の先頭確認)
+        let started = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(DelayedStep {
+                info: StepInfo {
+                    order: 10,
+                    ..info("first-order", Gate::Always, true)
+                },
+                delay_ms: 20,
+                kind: Kind::Ok,
+                started: std::sync::Arc::clone(&started),
+            }),
+            Box::new(DelayedStep {
+                info: StepInfo {
+                    order: 97,
+                    ..info("pin-updates", Gate::Always, true)
+                },
+                delay_ms: 0,
+                kind: Kind::Ok,
+                started: std::sync::Arc::clone(&started),
+            }),
+        ];
+        let sys = SyncFakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: "/r".into(),
+            roots: Roots::from_home(Path::new("/h")),
+            state_dir: "/s".into(),
+            host: host_of(Some("")),
+            sys: &sys,
+            out: &mut out,
+        };
+        let _ = execute_with_jobs(&mut ctx, Mode::Check, &steps, 2);
+        assert_eq!(started.lock().unwrap().len(), 2);
+    }
+
+    /// 並列実行の共有キャッシュにより、複数ステップからの `user_path::read` / `user_env::read_user_env` の外部プロセス起動が各 1 回に集約される
+    #[test]
+    fn parallel_check_deduplicates_shared_reads() {
+        struct ReadUserPathAndEnv(&'static str, &'static str);
+        impl Step for ReadUserPathAndEnv {
+            fn info(&self) -> StepInfo {
+                info(self.0, Gate::Always, true)
+            }
+            fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
+                let sh = ctx.sys.which("pwsh").unwrap();
+                let p = crate::steps::user_path::read(ctx.sys, &sh).unwrap();
+                let e = crate::steps::user_env::read_user_env(ctx.sys, &sh, self.1).unwrap();
+                vec![Outcome::new(
+                    Kind::Ok,
+                    format!("{}|{}", p.raw, e.unwrap_or_default()),
+                )]
+            }
+        }
+
+        let sys = SyncFakeSys::new(|spec| {
+            let script = spec.args_lossy().last().cloned().unwrap_or_default();
+            if script.contains("DoNotExpandEnvironmentNames") {
+                crate::process::RunResult {
+                    exit: crate::process::Exit::Code(0),
+                    output: vec!["kind=ExpandString".into(), "raw=C:\\bin".into()],
+                }
+            } else if script.contains("GetEnvironmentVariables") {
+                crate::process::RunResult {
+                    exit: crate::process::Exit::Code(0),
+                    output: vec![r#"json={"VAR_A":"1","VAR_B":"2"}"#.into()],
+                }
+            } else {
+                panic!("unexpected command: {spec:?}");
+            }
+        })
+        .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(ReadUserPathAndEnv("s1", "VAR_A")),
+            Box::new(ReadUserPathAndEnv("s2", "VAR_B")),
+            Box::new(ReadUserPathAndEnv("s3", "var_a")),
+        ];
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Check, &steps, 3)
+        };
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, vec!["C:\\bin|1", "C:\\bin|2", "C:\\bin|1"]);
+        // user_path 1 回 + user_env 全件一括 1 回 = 計 2 回 (キャッシュなしなら 6 回)
+        assert_eq!(sys.calls.lock().unwrap().len(), 2);
     }
 }

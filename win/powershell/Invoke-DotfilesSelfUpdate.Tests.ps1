@@ -151,6 +151,20 @@ Test-Case 'gh の組: nix/lib/git-via-gh.nix と同じ組 (前に足す、helper
 }
 
 # ---------------------------------------------------------------------------
+# PS 5.1 向けのコマンドライン組み立て (ConvertTo-DotfilesCommandLine)
+# ---------------------------------------------------------------------------
+
+Test-Case 'CommandLine: 空白・引用符が無い引数はそのまま並べる' '-C C:\repo fetch --quiet origin refs/heads/main' {
+    ConvertTo-DotfilesCommandLine -Arguments @('-C', 'C:\repo', 'fetch', '--quiet', 'origin', 'refs/heads/main')
+}
+Test-Case 'CommandLine: 空白を含むパスと空文字を二重引用符で囲む' '"C:\Program Files\Git" ""' {
+    ConvertTo-DotfilesCommandLine -Arguments @('C:\Program Files\Git', '')
+}
+Test-Case 'CommandLine: 末尾のバックスラッシュと内部の二重引用符を CommandLineToArgvW 規則でエスケープする' '"a \"b\" c\\" "C:\my dir\\"' {
+    ConvertTo-DotfilesCommandLine -Arguments @('a "b" c\', 'C:\my dir\')
+}
+
+# ---------------------------------------------------------------------------
 # 出す行 (Format-DotfilesCloneResult・Get-DotfilesProfileNotice)
 # ---------------------------------------------------------------------------
 
