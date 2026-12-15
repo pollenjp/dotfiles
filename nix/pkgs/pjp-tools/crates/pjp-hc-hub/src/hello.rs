@@ -435,12 +435,14 @@ fn move_hint(form: &Form) -> String {
     match form {
         Form::T3 { .. } => {
             let to = form.flavor();
+            // dotfiles-ref.LINT.IfChange(t3-step)
             format!(
                 "。T3 Code の画面で {} をプロジェクトに足し、そこで worktree のスレッドを作る。{} が無ければ、Windows は dotfiles apply --steps t3-hub、ほかの OS は pjp hub init --flavor {} で作る",
                 to.tilde_dir(),
                 to.tilde_dir(),
                 to.name()
             )
+            // dotfiles-ref.LINT.ThenChange(win/runner/src/steps/t3_hub.rs:t3-step)
         }
         Form::Hc | Form::Orca { .. } => String::new(),
     }

@@ -42,7 +42,9 @@ pub struct T3Hub;
 impl Step for T3Hub {
     fn info(&self) -> StepInfo {
         StepInfo {
+            // dotfiles-ref.LINT.IfChange(t3-step)
             id: "t3-hub",
+            // dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/hello.rs:t3-step)
             order: 98,
             title: "T3 Code のハブ ~/t3-hub を公開の pjp-hub.exe init --flavor t3 で作る (作り済みなら雛形との差だけ直す)",
             gate: Gate::AllTools(&["windowsT3Code", "herdrHub"]),
