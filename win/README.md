@@ -2027,6 +2027,10 @@ foreach ($s in $panel.sections) {
   一度段を押すと `やめる` と同じ)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
   送れたら確かめの代わりに「「<answer>」を送った」と出す (ハブの端末が確かめの画面で止まっているときは送らず、わけを出す)。`やめる` は何も送らない。
   空・改行を含む `answer` の段は押せないまま。flow の節の段の `answer` は見ない
+- merge の段: label が `merge` (前後の空白を除き、大文字小文字を問わない) で `state` が `active` の段に `answer` が無ければ、panel がその行と下
+  (深さを問わない `children`) の `kind` が `pr` で `state` が `open` (draft は数えない) の行の `id` から `answer` を作り (`dotfiles#12 -> merge して`。
+  2 本以上なら `・` で並べる)、押せる札にする。ハブは merge の段に `answer` を書かなくても、ユーザーが panel から merge を頼める。open の PR の
+  行が無ければ押せないまま。欄の意味の正本は `main.js` の頭のコメントの「merge の段」
 - 段を押すと、panel は panel.json の隣の `<名前>.steps.json` (panel.json の名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
@@ -2038,18 +2042,36 @@ foreach ($s in $panel.sections) {
   間は、panel が印を外せずに残る)。扱ったら、その段の `answer` を外し、`state` を `done` にして書く (panel が印を外す)。手順の正本は claude-skills の
   pjp-hc-hub の `references/panel.md`:
 
+<!-- dotfiles-ref.LINT.IfChange(merge-answer) -->
 ```powershell
 # panel.json を書く前に (PowerShell 7。$panel は今の panel.json を ConvertFrom-Json で読んだもの、$panelPath は panel.json の絶対パス)
 $steps = Join-Path (Split-Path $panelPath) 'panel.steps.json'
 $pressed = @()
 if (Test-Path $steps) { $pressed = @((Get-Content $steps -Raw | ConvertFrom-Json).pressed | Where-Object { $_ -and $_.sent -ne $true }) }
+# 行 $r と、その下 (深さを問わず) の open の PR の id を、木の順に重ねずに $ids へ足す (draft は数えない。answer に入れられない字の id は数えない)
+function Add-OpenPrIds($r, $ids) {
+    if (-not $r) { return }
+    $id = "$($r.id)".Trim()
+    if ("$($r.kind)".Trim().ToLowerInvariant() -ceq 'pr' -and "$($r.state)".Trim().ToLowerInvariant() -ceq 'open' -and $id -ne '' -and
+        $id -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029''"\u2018-\u201e`$]' -and -not $ids.Contains($id)) { $ids.Add($id) }
+    foreach ($c in @($r.children)) { Add-OpenPrIds $c $ids }
+}
+# 段の answer。ハブが書いた answer が無い active の段 merge は、panel と同じく下の open の PR から作る (作れなければ $null)
+function Get-StepAnswer($r, $st) {
+    if ($st.answer -is [string] -and $st.answer.Trim() -ne '' -and $st.answer -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029]') { return $st.answer }
+    if ("$($st.label)".Trim().ToLowerInvariant() -cne 'merge' -or $st.state -cne 'active') { return $null }
+    $ids = [System.Collections.Generic.List[string]]::new()
+    Add-OpenPrIds $r $ids
+    if ($ids.Count -eq 0) { return $null }
+    return "$($ids -join '・') -> merge して"
+}
 # 今の panel.json の work の節の木 (深さを問わず) にある段の「節の id・label・answer」の組。組が今の段に無い印は数えない
 $live = [System.Collections.Generic.HashSet[string]]::new()
 $walk = {
     param($sec, $rows)
     foreach ($r in @($rows)) {
         if (-not $r) { continue }
-        foreach ($st in @($r.steps)) { if ($st -and $st.answer) { [void]$live.Add("$sec`n$($st.label)`n$($st.answer)") } }
+        foreach ($st in @($r.steps)) { if ($st) { $a = Get-StepAnswer $r $st; if ($a) { [void]$live.Add("$sec`n$($st.label)`n$a") } } }
         & $walk $sec $r.children
     }
 }
@@ -2058,6 +2080,7 @@ $pressed = @($pressed | Where-Object { $live.Contains("$($_.section)`n$($_.label
 # 押したが、送ったと書かれていない answer。端末で届いた answer と同じに扱う
 $pressed | ForEach-Object { "押した: $($_.answer)" }
 ```
+<!-- dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/merge-step.js:merge-answer) -->
 
 ### herdr-app のキー
 
