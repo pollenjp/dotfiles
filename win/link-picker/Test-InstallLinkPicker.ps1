@@ -28,7 +28,9 @@ if (-not $env:CI) {
 }
 
 $Script = Join-Path $PSScriptRoot 'Install-LinkPicker.ps1'
-# 表と URL は Install-LinkPicker.ps1 から読む (dot-source すると関数だけを読み、本体は走らない)。固定した版は -Version の既定値 (param の AST)
+# 表と URL は Install-LinkPicker.ps1 から読む (dot-source すると関数だけを読み、本体は走らない)。固定した版は -Version の既定値 (param の AST)。
+# dot-source は ps1 の param もこの scope の変数にする ([switch]$Check・[ValidateSet] の $Method など。型が付くので、同じ名前 (大文字小文字は
+# 問わない) に別の値を入れると止まる)。この script では、その名前の変数を使わない
 . $Script
 $Version = ([Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null).ParamBlock.Parameters |
         Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
@@ -300,8 +302,8 @@ try {
     Check 'exe は表の Exe' ((Get-ExeHash) -eq $Rel.Exe) "exe=$(Get-ExeHash)"
     Check '部品の印は InstallDir・Registration・StartMenuShortcut' ((Get-MarkerNames) -eq 'InstallDir,Registration,StartMenuShortcut') "markers=$(Get-MarkerNames)"
     Check 'ブラウザとして登録し、スタートメニューに置き、デスクトップと PATH には置かない' ((Test-Registered) -and (Test-Path -LiteralPath $StartLnk) -and -not (Test-Path -LiteralPath $DesktopLnk) -and (Get-PathCount $Dir) -eq 0)
-    $check = Invoke-LinkPickerExe -Exe $Exe -Arguments @('--settings', 'check', 'registered=on')
-    Check '入った exe: --settings check registered=on' ($check.Code -eq 0) "code=$($check.Code) $($check.Lines -join ' ')"
+    $registered = Invoke-LinkPickerExe -Exe $Exe -Arguments @('--settings', 'check', 'registered=on')
+    Check '入った exe: --settings check registered=on' ($registered.Code -eq 0) "code=$($registered.Code) $($registered.Lines -join ' ')"
 
     Write-Host '## 2. 揃っていれば、もう一度流しても msiexec を打たない'
     $r = Invoke-Target
