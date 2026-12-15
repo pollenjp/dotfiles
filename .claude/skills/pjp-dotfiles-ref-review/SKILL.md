@@ -112,8 +112,9 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
   SHA ごとに書く。repo には入らない。今の HEAD に印があるかは `pr_gate.py status` で見る
 - 印の無い HEAD で `gh pr create`・`gh pr new`・`gh pr ready` を打つと、hook が止める (`--head <branch>`・`gh pr ready <branch>`
   は、その branch の commit の印を見る)。hook は Claude Code (`.claude/settings.json`)・Antigravity (`.agents/hooks.json`)・
-  Codex CLI (`.codex/hooks.json`) に登録してある。登録の command は POSIX の shell で python3 を起こすので、python3 の無い
-  Windows では効かない (落ちても止めない)。Windows の Claude Code では、dotfiles の runner が配る hook の exe
+  Codex CLI (`.codex/hooks.json`) に登録してある (Claude Code の matcher は `Bash|PowerShell`)。登録の command は POSIX の shell で
+  python3 を起こすので、python3 の動かない Windows (WindowsApps の stub だけ) では効かない (`python3 -c ''` が 0 で終わらなければ、
+  `pr_gate.py` を起こさずに黙って通す)。Windows の Claude Code では、dotfiles の runner が配る hook の exe
   (`dotfiles-claude.exe` の `ref-review-gate`。`~/.claude/settings.json` に登録) が、同じ見分けと同じ印で止める (agy・Codex には無い)
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
