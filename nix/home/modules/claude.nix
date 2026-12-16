@@ -3,9 +3,9 @@
 # nix/files/claude/ 配下を ~/.claude/ へ配置する。
 #
 #   files/agents/head/linux-claude.md + files/agents/INSTRUCTIONS.md -> ~/.claude/CLAUDE.md (全セッションで読まれる指示)
-#   files/agents/INSTRUCTIONS.dev-tracker.md  「タスク管理」の節。
-#                                        dotfiles.claude.devTracker.enable のマシンでだけ
-#                                        CLAUDE.md の末尾に連結する (下記)
+#   files/agents/INSTRUCTIONS.dev-tracker.md      「タスク管理」の節 (Dev Tracker 用)。
+#   files/agents/INSTRUCTIONS.cc-pages-tracker.md 「タスク管理」の節 (Dev Tracker 無効かつ ccPages 有効の簡易タスク管理用)。
+#                                                 どちらも条件に合うマシンでだけ CLAUDE.md の末尾に連結する (下記)
 #
 #   CLAUDE.md の最初の「## 」の行より前 (Nix 管理の話) は、Linux だけの冒頭。Windows の runner (claude-files) は
 #   そこを win/claude-code/CLAUDE.windows.md に差し替え、最初の「## 」から後ろを写す。Linux と Windows の両方に
@@ -177,6 +177,16 @@ let
   claudeBaseSkills = builtins.filter (
     name: agentRender.supportsTarget "claude" (builtins.readFile (skillsDir + "/${name}/SKILL.md"))
   ) baseSkills;
+
+  # Dev Tracker が off かつ cc-pages が on のホストでは、cc-pages を簡易タスク管理として使う
+  ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
+  taskTrackerFile =
+    if config.dotfiles.devTracker.enable then
+      agentsRoot + "/INSTRUCTIONS.dev-tracker.md"
+    else if ccPagesTracker then
+      agentsRoot + "/INSTRUCTIONS.cc-pages-tracker.md"
+    else
+      null;
 
   # このマシンの cc-pages の port (null なら cc-pages の既定の 7777。home/modules/cc-pages.nix は config.toml を置かない)。
   # footer の cc-page の規則 (claude-footer-links.json) と status line の 📄top (statusline-command.sh) の @ccPagesPort@ を埋める
@@ -353,18 +363,19 @@ lib.mkMerge [
       # 全セッションで読まれるユーザーレベルの指示。
       # 常時トークンを消費するので最小限に留め、詳しい手順は下のフックに持たせている。
       #
-      # 「タスク管理」の節 (pjp-dev-tracker skill を使えという指示) は
-      # INSTRUCTIONS.dev-tracker.md に分けてあり、dotfiles.devTracker.enable の
-      # マシンでだけ末尾に連結する。skill を隠したマシンに節だけが残ると、Claude が
-      # 無い skill を探しに行ったり、skillOverrides を外そうとしたりするため。
+      # 「タスク管理」の節は 3 択で末尾に連結する:
+      #   - dotfiles.devTracker.enable が true -> INSTRUCTIONS.dev-tracker.md (pjp-dev-tracker)
+      #   - devTracker が false かつ dotfiles.ccPages.enable が true -> INSTRUCTIONS.cc-pages-tracker.md (pjp-cc-pages-tracker)
+      #   - それ以外 -> 連結なし
+      # skill を隠したマシンに節だけが残ると、Claude が無い skill を探しに行ったり、
+      # skillOverrides を外そうとしたりするため。
       {
         ".claude/CLAUDE.md".text = agentRender.composeInstructions {
           host = renderHost;
           target = "claude";
           headFile = agentsRoot + "/head/linux-claude.md";
           commonFile = agentsRoot + "/INSTRUCTIONS.md";
-          devTrackerFile =
-            if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+          devTrackerFile = taskTrackerFile;
         };
       }
 
@@ -372,6 +383,7 @@ lib.mkMerge [
       {
         ".local/state/dotfiles/claude-skill-overrides.json".text =
           builtins.toJSON {
+            "pjp-cc-pages-tracker" = if ccPagesTracker then "on" else "off";
             "pjp-dev-tracker" = if config.dotfiles.devTracker.enable then "on" else "off";
             "pjp-t3-hub" = "off";
           }

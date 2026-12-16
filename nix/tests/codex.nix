@@ -13,9 +13,10 @@
 #     - codex の package は 1 つだけで、pkgs/codex (公式の release の build 済みの binary。版は pkgs/codex/releases.json) の
 #       ものになり (nixpkgs の codex ではない)、minimum には入らない
 #     - 略語/alias x と codex-selector は "agent-selector codex" になる
-#     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず codex-skills.json の disabledSkills に
-#       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
-#       disabledSkills は pjp-t3-hub のみになる
+#     - タスク管理節と disabledSkills の 3 択:
+#         - devTracker = false, ccPages = false -> タスク管理節なし、disabledSkills に pjp-t3-hub・pjp-dev-tracker・pjp-cc-pages-tracker
+#         - devTracker = false, ccPages = true -> cc-pages-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-dev-tracker
+#         - devTracker = true -> dev-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-cc-pages-tracker
 #     - 公開 skill (pjp-secrets) は SKILL.md 実体配置され、hc が入り privateSkills が off なら土台 skill (pjp-hc-hub) も
 #       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
 #     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.codex/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
@@ -74,7 +75,18 @@ let
         dotfiles.agy.enable = false;
         dotfiles.privateSkills.enable = true;
         dotfiles.devTracker.enable = true;
+        dotfiles.ccPages.enable = true;
         dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+  codexCcPagesTracker = mkCodex {
+    modules = [
+      {
+        dotfiles.codex.enable = true;
+        dotfiles.claude.enable = false;
+        dotfiles.agy.enable = false;
+        dotfiles.ccPages.enable = true;
       }
     ];
   };
@@ -165,20 +177,38 @@ let
         && codexOnly.programs.bash.shellAliases.codex-selector == wantX;
     }
     {
-      name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";
+      name = "devTracker = false かつ ccPages = false では disabledSkills に pjp-t3-hub・pjp-dev-tracker・pjp-cc-pages-tracker が入りタスク管理節は入らない";
       ok =
         (skillsJson codexOnly).disabledSkills == [
           "pjp-t3-hub"
           "pjp-dev-tracker"
+          "pjp-cc-pages-tracker"
         ]
-        && !(lib.hasInfix "pjp-dev-tracker" (agentsText codexOnly));
+        && !(lib.hasInfix "## タスク管理" (agentsText codexOnly));
     }
     {
-      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
+      name = "devTracker = false かつ ccPages = true では cc-pages-tracker 節が入り disabledSkills は pjp-t3-hub・pjp-dev-tracker になる";
+      ok =
+        builtins.stringLength (agentsText codexCcPagesTracker) <= 32768
+        &&
+          (skillsJson codexCcPagesTracker).disabledSkills == [
+            "pjp-t3-hub"
+            "pjp-dev-tracker"
+          ]
+        && lib.hasInfix "pjp-cc-pages-tracker" (agentsText codexCcPagesTracker)
+        && !(lib.hasInfix "pjp-dev-tracker" (agentsText codexCcPagesTracker));
+    }
+    {
+      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub・pjp-cc-pages-tracker になる";
       ok =
         builtins.stringLength (agentsText codexDevTracker) <= 32768
-        && (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ]
-        && lib.hasInfix "pjp-dev-tracker" (agentsText codexDevTracker);
+        &&
+          (skillsJson codexDevTracker).disabledSkills == [
+            "pjp-t3-hub"
+            "pjp-cc-pages-tracker"
+          ]
+        && lib.hasInfix "pjp-dev-tracker" (agentsText codexDevTracker)
+        && !(lib.hasInfix "pjp-cc-pages-tracker" (agentsText codexDevTracker));
     }
     {
       name = "公開 skill は実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc と pjp-t3-hub は入らない";

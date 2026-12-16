@@ -159,7 +159,8 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 - `<worktree のパス>` と `<英字>` は立てる前に決まる。`pjp child new … --dry-run` の出力 (名前が重なると `-2` が付く。
   英字は `子 A` の A) を写す
 - 雛形はチケットを持たない形。Dev Tracker のチケットのあるホストでは、足し分の skill `pjp-hc-child-private` (skill の一覧に
-  あれば) のとおり、チケットの行を足す
+  あれば) のとおり、チケットの行を足す。チケットを持たない環境で `cc-pages` が使える場合は、子の作業記録や PR の URL も
+  `pjp-cc-pages-tracker` に沿って `cc-pages` (`status` / `new` / `link`) に残せる
 - 方針の承認 (ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回) は指揮役が持つ。ユーザーの指示が
   直す中身と PR までを言っていれば、それを承認として「方針はユーザーが指示済み」の行を残す。言っていなければその行を消す
   (子は案を書いて止まるので、指揮役がユーザーに聞いて答えを送る)
@@ -198,6 +199,7 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 
 ## 進め方
 - この repo の CLAUDE.md・README の決まりに従う。merge の後にすること (docs の sync・反映の手順など) が決まっていないかも、この repo の CLAUDE.md・README・skill (.claude/skills/)・docs で確かめる。あれば報告の「merge の後にすること」に、この子が worktree でするもの (merge の後に fetch し、git switch --detach origin/main で合わせてから流す) と、ユーザーが手元の checkout でするもの (pull・setup --update など) に分けて書く。merge の後のものは、指揮役が merge を伝えて頼んでからする
+- (チケットを持たない環境で cc-pages が PATH にある場合) pjp-cc-pages-tracker に沿って、子の作業記録や PR の URL も cc-pages (status / new / link) に残す
 - 方針はユーザーが指示済みなので、承認の往復と spec を挟まずに PR まで進めてよい。細かいことは自分で決め、PR の本文に並べる (この repo の CLAUDE.md が PR の本文に書くものを決めていれば、それに従う。dotfiles なら、自分で決めたことは dotfiles-private の文書の PR の本文に並べる)
 - ユーザーに決めてもらうことが出たら、AskUserQuestion は使わず、質問と選択肢 (推奨を先頭に、理由つき) を書いてターンを終える。指揮役がユーザーに聞いて、答えをここへ送る
 - 依頼に無い設計や調べものが要ると分かったら、そこで止まり、そう書いてターンを終える。指揮役が effort を上げる

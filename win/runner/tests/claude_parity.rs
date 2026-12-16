@@ -1004,3 +1004,58 @@ fn render_host_matches_nix() {
     // on と off の両方がある (どちらかに寄った比べ方になっていない)
     assert!(linux.contains(&true) && linux.contains(&false));
 }
+
+/// `claude-skill-overrides` の host option の key と順・値が、同じ組み合わせの Linux の `claude.nix` が書く
+/// `claude-skill-overrides.json` と同じ
+#[test]
+fn skill_overrides_host_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    let cases = [(true, true), (true, false), (false, true), (false, false)];
+    let mut nix_list = String::from("[ ");
+    for (dt, cc) in cases {
+        nix_list.push_str(&format!("(overridesOf {dt} {cc}) "));
+    }
+    nix_list.push(']');
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; \
+         overridesOf = dt: cc: (flake.lib.mkHome {{ \
+           username = \"tester\"; system = builtins.currentSystem; \
+           claude.enable = true; privateSkills.enable = dt; devTracker.enable = dt; \
+           modules = [ {{ dotfiles.ccPages.enable = cc; }} ]; \
+         }}).config.home.file.\".local/state/dotfiles/claude-skill-overrides.json\".text; \
+         in {nix_list}"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let linux: Vec<String> =
+        serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない");
+    let ours: Vec<String> = cases
+        .iter()
+        .map(|&(dt, cc)| {
+            let pairs = dotfiles_win::steps::claude_skill_overrides::host_overrides(dt, cc);
+            let inner: Vec<String> = pairs
+                .into_iter()
+                .map(|(k, v)| format!("\"{k}\":\"{v}\""))
+                .collect();
+            format!("{{{}}}\n", inner.join(","))
+        })
+        .collect();
+    assert_eq!(ours, linux);
+}

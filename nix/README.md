@@ -1017,7 +1017,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
 | 6.7.1 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
-| 6.12 | `./nix/scripts/bootstrap-cc-pages.sh` | `bootstrap-cc-pages` | private な cc-pages を取得してビルドし、daemon を起こす（[後述](#長い応答を読む-web-ビューア-cc-pages)） |
+| 6.12 | `./nix/scripts/bootstrap-cc-pages.sh` | `bootstrap-cc-pages` | 公開 OSS の cc-pages を HTTPS で取得してビルドし、daemon を起こす（[後述](#長い応答を読む-web-ビューア-cc-pages)） |
 | 6.13 | `./nix/scripts/bootstrap-path-shadow.sh` | `bootstrap-path-shadow` | PATH で Nix の ntn より先に来る、Nix のものでない ntn（前に install script で入れたもの）を警告する。消さない（[後述](#前に手で入れた-ntn-と-setup-の警告)） |
 | 7 | `chsh` でログインシェルを変更 | `chsh` | 必要なら |
 | 7.5 | WSL の eth0 の MTU を上限まで下げ続ける system の unit を入れる | `wsl-mtu-guard` | `wsl.mtuGuard.enable = true` のマシンだけ入れる（ほかのマシンでは何もしない）。中で `sudo` を呼ぶ（[後述](#wsl-の-eth0-の-mtu-を上限まで下げ続ける)） |
@@ -2122,12 +2122,11 @@ ssh-agent に触れずに取れる。
 | どこ | 取るもの |
 | --- | --- |
 | `bootstrap-claude-skills.sh` | claude-skills の clone と取得 |
-| `bootstrap-cc-pages.sh` | cc-pages の clone と取得 |
 | `bootstrap-dotfiles-private.sh` | dotfiles-private の clone と取得 |
 | `setup.sh`（`--self-update`） | 本体の fetch（origin が GitHub の ssh の URL のとき。https の origin は ssh-agent に頼らないので、今までどおり `git` で取る） |
 
-4 つとも同じ関数 `git_github` を持ち（単体で配るので共通のファイルにしない。`git-github-helpers-test` が
-本文の一致と振る舞いを見る）、次の順に試す。
+3 つとも同じ関数 `git_github` を持ち（単体で配るので共通のファイルにしない。`git-github-helpers-test` が
+本文の一致と振る舞いを見る）、次の順に試す。public な `bootstrap-agent-skills.sh`・`bootstrap-cc-pages.sh` は資格情報なしの HTTPS で取るため `git_github` を使わない。
 
 1. `~/.local/state/dotfiles/git-via-gh.json`（home-manager が option の値を書く。jq を使わずに読む）の
    `enable` が `true` でなければ、今までどおり `git`（ssh）だけで取る
@@ -2139,7 +2138,7 @@ ssh-agent に触れずに取れる。
 - どちらでも取れなければ、今までどおり手元の clone のまま続ける。警告の続きの行は、試した経路に合わせて
   `ssh -T git@github.com`・`gh auth login`・`gh auth status` を案内する
 - gh が使えずに ssh へ回したことは、まとめに出さない（未ログインは `bootstrap-claude-env` が既にまとめに出す）
-- bootstrap の 3 つは、取得（`fetch`）と `merge --ff-only` を分けている。ssh で取り直すのは取得の失敗だけで、
+- bootstrap の 2 つは、取得（`fetch`）と `merge --ff-only` を分けている。ssh で取り直すのは取得の失敗だけで、
   履歴が分岐して fast-forward できないときは、その警告を 1 回だけ出す
 - 状態ファイルは switch で置かれるので、option を変えた直後の `setup --update` では switch の後の手順から効く。
   本体の更新は switch より前に走るので、前の世代の値で動く
@@ -3525,7 +3524,7 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 | 配置先 | 実体 | 単位 |
 | --- | --- | --- |
 | `~/.claude/CLAUDE.md` | `nix/files/agents/head/linux-claude.md` + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) | ファイル（生成。下の節を末尾に連結） |
-| （同上）「タスク管理」の節 | `nix/files/agents/INSTRUCTIONS.dev-tracker.md` | `dotfiles.devTracker.enable` のマシンでだけ連結（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
+| （同上）「タスク管理」の節 | `nix/files/agents/INSTRUCTIONS.dev-tracker.md` または `INSTRUCTIONS.cc-pages-tracker.md` | `devTracker.enable` が true なら前者、false かつ `ccPages.enable` が true なら後者、どちらも false なら連結なし（[後述](#claude-code-の-skill-を-host-ごとに止める)） |
 | `~/.local/state/dotfiles/notion.json` | `dotfiles.notion.{profile,routes,override}` から生成（`nix/home/modules/agents.nix`） | ファイル（Notion の宛先。3 agent・`privateSkills` 共通。[後述](#notion-の宛先を-host-ごとに選ぶ)） |
 | `~/.local/state/dotfiles/notion-tokens.json` | `dotfiles.notion.tokens` から生成（`nix/home/modules/agents.nix`・`nix/lib/notion-tokens.nix`） | ファイル（Notion の API キーを使うプロファイルと種類。値は持たない。[後述](#notion-の-api-キーの種類を宣言する)） |
 | `~/.local/state/dotfiles/video-offer.json` | `dotfiles.agents.videoOffer.autoStart.enable` から生成（`nix/home/modules/agents.nix`） | ファイル（解説動画を答えを待たずに作り始めるか。[後述](#解説動画を作る場面を知らせるフック)） |
@@ -4535,17 +4534,19 @@ Claude が下書きする feedback は、tool が失敗し続けたとき・頼�
 ### Claude Code の skill を host ごとに止める
 
 使う skill はマシンごとに違う。例えば会社のマシンでは Notion Dev Tracker の
-`pjp-dev-tracker` を発火させたくない。その宣言は host option
-**`dotfiles.devTracker.enable`**（`minimum` では既定で false で、使うマシンだけ true。`all` では既定で true。旧 `dotfiles.claude.devTracker.enable` も後方互換エイリアスあり）に置き、1 つの値から 2 つが決まる。
+`pjp-dev-tracker` を発火させず、代わりに `cc-pages` が入っていれば簡易タスク管理の
+`pjp-cc-pages-tracker` を使いたい。その宣言は host option
+**`dotfiles.devTracker.enable`**（`minimum` では既定で false で、使うマシンだけ true。`all` では既定で true。旧 `dotfiles.claude.devTracker.enable` も後方互換エイリアスあり）と **`dotfiles.ccPages.enable`** に置き、2 層を揃えて切り替える。
 
-| 層 | enable = true | enable = false | 決める場所 |
-| --- | --- | --- | --- |
-| `~/.claude/CLAUDE.md` の「タスク管理」の節 | 末尾に連結 | 無し | `home/modules/claude.nix`（`files/agents/INSTRUCTIONS.dev-tracker.md` を連結） |
-| `~/.claude/settings.json` の `skillOverrides.pjp-dev-tracker` | `"on"` | `"off"`（Claude の一覧からも `/` メニューからも消える） | `bootstrap-claude-skill-overrides.sh` |
+| 層 | `devTracker = true` | `devTracker = false` かつ `ccPages = true` | どちらも `false` | 決める場所 |
+| --- | --- | --- | --- | --- |
+| `~/.claude/CLAUDE.md` の「タスク管理」の節 | `INSTRUCTIONS.dev-tracker.md` を連結 | `INSTRUCTIONS.cc-pages-tracker.md` を連結 | 無し | `home/modules/claude.nix`（`agy.nix`・`codex.nix` も同じ 3 択） |
+| `skillOverrides.pjp-dev-tracker` | `"on"` | `"off"` | `"off"` | `bootstrap-claude-skill-overrides.sh` |
+| `skillOverrides.pjp-cc-pages-tracker` | `"off"` | `"on"` | `"off"` | `bootstrap-claude-skill-overrides.sh` |
 
 2 層とも切るのは、片方だけだと壊れ方が悪いため。節だけ残ると Claude が無い skill を
 探しに行き（off の skill を呼ぶと「override を外せ」というエラー文が返る）、skill だけ
-残ると節が無くても description で発火する。
+残ると節が無くても description で発火する。Antigravity (`agy`) と Codex CLI は `skillOverrides` を持たないため、`agy-skills.json` / `codex-skills.json` の `disabledSkills` に除外 skill を書き出し、`bootstrap-agent-skills.sh` 等で配置自体を省く。
 
 同じ生成 JSON に、option を持たない key **`pjp-t3-hub`**（claude-skills の T3 Code のハブの skill）も載せ、どのホストでも
 いつも `"off"` にする。Linux の会話と herdr-app の会話には出さず、Windows の T3 Code の会話だけが、T3 の Launch arguments の
@@ -4570,14 +4571,14 @@ Claude が下書きする feedback は、tool が失敗し続けたとき・頼�
 ```
 
 `switch` が置くのは 2 つ。連結済みの `~/.claude/CLAUDE.md` と、skillOverrides に流す値を
-書いた `~/.local/state/dotfiles/claude-skill-overrides.json`（`{"pjp-dev-tracker":"off","pjp-t3-hub":"off"}`）。
+書いた `~/.local/state/dotfiles/claude-skill-overrides.json`（`{"pjp-cc-pages-tracker":"off","pjp-dev-tracker":"off","pjp-t3-hub":"off"}`）。
 settings.json は Claude Code 自身が書き換えるので Nix では置けず（フック / statusLine /
 env と同じ事情）、この JSON を `bootstrap-claude-skill-overrides.sh` が jq で
 `.skillOverrides` へ merge する。
 
 - **`switch` だけでは settings.json に届かない。** CLAUDE.md だけ変わった状態が一時的に
   あり得る。`setup --update` なら bootstrap まで走るので揃う
-- 生成 JSON に載っている key（今は `pjp-dev-tracker` と `pjp-t3-hub`）だけ上書きし、他は残す。user の settings.json の
+- 生成 JSON に載っている key（今は `pjp-cc-pages-tracker`・`pjp-dev-tracker`・`pjp-t3-hub`）だけ上書きし、他は残す。user の settings.json の
   この key は option が正で、手で書き換えても次の update で戻る。同じ script が書くほかの key（pack の skill・
   claude.ai から同期された skill）は[次節](#skill-の一覧を枠に収める-pack-と同期された-skill)
 - `/skills` での切り替えは、その project の `.claude/settings.local.json` に保存され、user の
@@ -5463,12 +5464,12 @@ switch の後に消えるもの・手で消すもの:
 
 ### 長い応答を読む web ビューア (cc-pages)
 
-[`pollenjp/cc-pages`](https://github.com/pollenjp/cc-pages)（private）は、Claude Code の長い応答を HTML のページとして
-手元に残し、ブラウザで読むためのツール。skill の `pjp-cc-page`（claude-skills 側）が `cc-pages new` でページを書き、
-常駐する daemon（`cc-pages serve`）が `http://localhost:7777` で見せる。
+[`pollenjp/cc-pages`](https://github.com/pollenjp/cc-pages)（public OSS）は、Claude Code の長い応答を HTML のページとして
+手元に残し、ブラウザで読むためのツール。skill の `pjp-cc-page` が `cc-pages new` でページを書き、
+常駐する daemon（`cc-pages serve`）が `http://localhost:7777` で見せる。Dev Tracker が off かつ `ccPages` が on のホストでは、簡易タスク管理（`pjp-cc-pages-tracker`）としても使う。
 
-claude-skills と同じく private なので、**バイナリは Nix ではなく `bootstrap-cc-pages.sh` が置く**。
-Nix が置くのは daemon の unit だけ。
+更新のたびに dotfiles の `flake.lock` を上げる手間を省くため、**バイナリは Nix ではなく `bootstrap-cc-pages.sh` が HTTPS（資格情報なし）で取得・ビルドして置く**（既存 clone の origin が SSH でも fetch 時に HTTPS へ読み替える）。
+Nix が置くのは daemon の unit と `config.toml` だけ。
 
 | 段 | すること | 決める場所 |
 | --- | --- | --- |
@@ -5525,21 +5526,20 @@ bind 先の `127.0.0.1` は変えない（LAN には出さない）。
 
 #### 取得できないマシンでも止まらない
 
-claude-skills と同じく、**取得やビルドの失敗はエラーにせず、警告を出して exit 0 する**。
+`bootstrap-agent-skills.sh` と同じく、**取得やビルドの失敗はエラーにせず、警告を出して exit 0 する**。
 
 | 状況 | 挙動 |
 | --- | --- |
-| clone できない（鍵が無い / オフライン） | `~/bin` にも systemd にも触らず、ビューア無しで続ける |
-| clone はあるが取得できない（鍵が無い / オフライン） | 手元のクローンの内容でビルドする |
-| 取得できたが fast-forward できない（履歴の分岐） | 同じ（ssh で取り直さない） |
+| clone できない（オフライン / ネットワーク制限） | `~/bin` にも systemd にも触らず、ビューア無しで続ける |
+| clone はあるが取得できない（オフライン / ネットワーク制限） | 手元のクローンの内容でビルドする |
+| 取得できたが fast-forward できない（履歴の分岐） | 同じ |
 | `go` が無い / ビルドに失敗する | daemon は起こさない |
 | user の systemd が無い / unit がまだ無い | バイナリだけ置き、daemon は起こさない（手で動かすなら `~/bin/cc-pages serve`） |
 
 unit は `ConditionFileIsExecutable=%h/bin/cc-pages` でバイナリの有無を見る。バイナリが無いマシンでも
 `cc-pages.service` が failed で残らず、条件不成立として静かに飛ばされる。
 
-flake input にしない理由も claude-skills と同じ（[前述](#なぜ-flake-input-にしないのか)）。
-gitViaGh のマシンで gh の資格情報を先に試すのも同じ（[setup の取得も gh で先に試す](#setup-の取得も-gh-で先に試す)）。
+public OSS のため SSH 鍵も `gh` ログインも要らず、`--update` のたびに HTTPS で更新を取り込める。
 
 ### 管理しないもの
 
@@ -5547,7 +5547,7 @@ gitViaGh のマシンで gh の資格情報を先に試すのも同じ（[setup 
 Anthropic 配信 skill、`plugins/`、実行時の状態（`projects/` `sessions/` など）、
 `claude-skills` の中身（上記のとおり作業クローンへの symlink で繋ぐ）。
 `settings.json` のうち `bootstrap-claude-*.sh` が書くキー（フック / statusLine / `env` の
-`GIT_CONFIG_*` と `CLAUDE_CODE_SHELL`・`CLAUDE_CODE_PLUGIN_PREFER_HTTPS`・`CLAUDE_CODE_SEND_FEEDBACK`・`DISABLE_FEEDBACK_COMMAND` / `skillOverrides.pjp-dev-tracker`・`skillOverrides.pjp-t3-hub` / `footerLinksRegexes`）だけは、script が冪等に上書きする。
+`GIT_CONFIG_*` と `CLAUDE_CODE_SHELL`・`CLAUDE_CODE_PLUGIN_PREFER_HTTPS`・`CLAUDE_CODE_SEND_FEEDBACK`・`DISABLE_FEEDBACK_COMMAND` / `skillOverrides.pjp-cc-pages-tracker`・`skillOverrides.pjp-dev-tracker`・`skillOverrides.pjp-t3-hub` / `footerLinksRegexes`）だけは、script が冪等に上書きする。
 `skillOverrides` の pack の skill と claude.ai から同期された skill の key は、控えと比べて書き・戻す（手で書いた値は残す。[前述](#書いた-key-の控えと戻し)）。
 
 ## mise との役割分担
@@ -5778,7 +5778,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 既定（`minimum`）では入れず、ホストで `dotfiles.agy.enable = true` を指定したマシンだけに入れる。
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
-  - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
+  - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ タスク管理節: `devTracker` なら `INSTRUCTIONS.dev-tracker.md`、それ以外で `ccPages` なら `INSTRUCTIONS.cc-pages-tracker.md`)。24,000 bytes 上限を評価時に検証する
   - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・念押しのアダプタ (`agy-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
@@ -5814,7 +5814,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
   出ず、版は releases.json を上げる PR で上げる（上げ方と sigstore での確かめ方は `win/README.md` の
   [Codex CLI の新しい版が出たとき](../win/README.md#codex-cli-の新しい版が出たとき)）。switch せずに試すなら `nix run ./nix#codex -- --version`。
   Linux の声の入力の host（`codex-resources/voice/`）は公式の glibc の動的な build のままなので、NixOS では動かない
-- `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ `devTracker` 節)。32,768 bytes 上限を評価時に検証する
+- `~/.codex/AGENTS.md`: `files/agents/head/linux-codex.md` + `files/agents/INSTRUCTIONS.md` (`codex` 展開) (+ タスク管理節: `devTracker` なら `INSTRUCTIONS.dev-tracker.md`、それ以外で `ccPages` なら `INSTRUCTIONS.cc-pages-tracker.md`)。32,768 bytes 上限を評価時に検証する
 - `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
 - `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 6 つの guard スクリプト、念押しのアダプタ (`codex-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`）

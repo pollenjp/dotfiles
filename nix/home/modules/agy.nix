@@ -7,7 +7,8 @@
 # 配置するもの:
 #   - ~/.gemini/AGENTS.md
 #       files/agents/head/linux-agy.md + files/agents/INSTRUCTIONS.md (agy 向け展開)
-#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md)
+#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md、
+#          それ以外で ccPages.enable なら files/agents/INSTRUCTIONS.cc-pages-tracker.md)
 #   - ~/.gemini/config/skills/<name>
 #       files/claude/skills/* のうち無効 skill (pjp-t3-hub) と README.md を除いた公開 skill、
 #       および hc (herdrCore.enable) の skill。public な agent-skills の skill は setup の bootstrap-agent-skills.sh が配る。
@@ -49,19 +50,29 @@ let
   baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
 
   # Antigravity は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
-  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
+  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外し、
+  # pjp-cc-pages-tracker は devTracker が off かつ ccPages が on のときだけ有効にする。
+  ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
+  taskTrackerFile =
+    if config.dotfiles.devTracker.enable then
+      agentsRoot + "/INSTRUCTIONS.dev-tracker.md"
+    else if ccPagesTracker then
+      agentsRoot + "/INSTRUCTIONS.cc-pages-tracker.md"
+    else
+      null;
+
   disabledSkills = [
     "pjp-t3-hub"
   ]
-  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
+  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker"
+  ++ lib.optional (!ccPagesTracker) "pjp-cc-pages-tracker";
 
   agentsMd = agentRender.composeInstructions {
     host = renderHost;
     target = "agy";
     headFile = agentsRoot + "/head/linux-agy.md";
     commonFile = agentsRoot + "/INSTRUCTIONS.md";
-    devTrackerFile =
-      if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+    devTrackerFile = taskTrackerFile;
   };
 
   ccPagesPort = if config.dotfiles.ccPages.port == null then 7777 else config.dotfiles.ccPages.port;

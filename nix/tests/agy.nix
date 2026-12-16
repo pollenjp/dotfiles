@@ -11,9 +11,10 @@
 #       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 6 本}・
 #       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・agent-selector・略語/alias a・agy-selector が入る
 #     - 略語/alias a と agy-selector は "agent-selector agy" になり、`as` (/usr/bin/as と衝突) は作らない
-#     - devTracker.enable = false では AGENTS.md に dev-tracker 節が入らず agy-skills.json の disabledSkills に
-#       pjp-t3-hub と pjp-dev-tracker が入る。devTracker.enable = true では AGENTS.md に dev-tracker 節が入り、
-#       disabledSkills は pjp-t3-hub のみになる
+#     - タスク管理節と disabledSkills の 3 択:
+#         - devTracker = false, ccPages = false -> タスク管理節なし、disabledSkills に pjp-t3-hub・pjp-dev-tracker・pjp-cc-pages-tracker
+#         - devTracker = false, ccPages = true -> cc-pages-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-dev-tracker
+#         - devTracker = true -> dev-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-cc-pages-tracker
 #     - 無効 skill (pjp-t3-hub) は ~/.gemini/config/skills/ に張られず、公開 skill (pjp-secrets) は張られる。hc が入り
 #       privateSkills が off なら、土台 skill (pjp-hc-hub) も @SKILL_DIR@ を展開して張られる (Linux だけ)
 #     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.gemini/config/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
@@ -58,7 +59,17 @@ let
         dotfiles.claude.enable = true;
         dotfiles.privateSkills.enable = true;
         dotfiles.devTracker.enable = true;
+        dotfiles.ccPages.enable = true;
         dotfiles.herdrCore.enable = isLinux;
+      }
+    ];
+  };
+  agyCcPagesTracker = mkAgy {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.claude.enable = false;
+        dotfiles.ccPages.enable = true;
       }
     ];
   };
@@ -145,20 +156,38 @@ let
         && !(agyOnly.programs.bash.shellAliases ? "as");
     }
     {
-      name = "devTracker.enable = false では disabledSkills に pjp-t3-hub と pjp-dev-tracker が入る";
+      name = "devTracker = false かつ ccPages = false では disabledSkills に pjp-t3-hub・pjp-dev-tracker・pjp-cc-pages-tracker が入りタスク管理節は入らない";
       ok =
         (skillsJson agyOnly).disabledSkills == [
           "pjp-t3-hub"
           "pjp-dev-tracker"
+          "pjp-cc-pages-tracker"
         ]
-        && !(lib.hasInfix "pjp-dev-tracker" (agentsText agyOnly));
+        && !(lib.hasInfix "## タスク管理" (agentsText agyOnly));
     }
     {
-      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
+      name = "devTracker = false かつ ccPages = true では cc-pages-tracker 節が入り disabledSkills は pjp-t3-hub・pjp-dev-tracker になる";
+      ok =
+        builtins.stringLength (agentsText agyCcPagesTracker) <= 24000
+        &&
+          (skillsJson agyCcPagesTracker).disabledSkills == [
+            "pjp-t3-hub"
+            "pjp-dev-tracker"
+          ]
+        && lib.hasInfix "pjp-cc-pages-tracker" (agentsText agyCcPagesTracker)
+        && !(lib.hasInfix "pjp-dev-tracker" (agentsText agyCcPagesTracker));
+    }
+    {
+      name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub・pjp-cc-pages-tracker になる";
       ok =
         builtins.stringLength (agentsText agyDevTracker) <= 24000
-        && (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ]
-        && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker);
+        &&
+          (skillsJson agyDevTracker).disabledSkills == [
+            "pjp-t3-hub"
+            "pjp-cc-pages-tracker"
+          ]
+        && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker)
+        && !(lib.hasInfix "pjp-cc-pages-tracker" (agentsText agyDevTracker));
     }
     {
       name = "公開 skill (pjp-secrets) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";

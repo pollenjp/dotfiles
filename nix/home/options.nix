@@ -488,10 +488,12 @@ in
 
         1 つの値から 2 つが決まる:
 
-        - `~/.claude/CLAUDE.md`・`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md` の「タスク管理」の節 (files/agents/INSTRUCTIONS.dev-tracker.md)。
-          false なら連結しない。節だけが残るとエージェントが無い skill を探しに行くため
+        - `~/.claude/CLAUDE.md`・`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md` の「タスク管理」の節。
+          true なら `files/agents/INSTRUCTIONS.dev-tracker.md` を連結し、false かつ `ccPages.enable` が true なら
+          `files/agents/INSTRUCTIONS.cc-pages-tracker.md` を連結し、どちらも false なら連結しない
         - `~/.local/state/dotfiles/claude-skill-overrides.json` / `agy-skills.json` / `codex-skills.json` の無効 skill 制御。
-          false なら `pjp-dev-tracker` が各エージェントの一覧から消える。
+          false なら `pjp-dev-tracker` が各エージェントの一覧から消え、代わりに `ccPages.enable` が true のときだけ
+          `pjp-cc-pages-tracker` が有効になる。
 
         既定はグループで決まる (all なら on、minimum なら off)。skill (`pjp-dev-tracker`) は agent-skills-private にあるので、
         `dotfiles.privateSkills.enable` が要る (false のマシンで true にすると評価で止まる)。
@@ -832,12 +834,13 @@ in
     defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
     example = false;
     description = ''
-      cc-pages (cc-page のページを見せるローカル web ビューア。private な pollenjp/cc-pages) を入れるか。既定はグループで決まる
+      cc-pages (cc-page のページを見せるローカル web ビューア。public OSS の pollenjp/cc-pages) を入れるか。既定はグループで決まる
       (all なら on、minimum なら off)。
 
       true のとき、home/modules/cc-pages.nix が systemd の user service (cc-pages.service) と、port を選んだマシンの
-      `~/.config/cc-pages/config.toml` を置き、setup の bootstrap-cc-pages.sh が clone・build して daemon を起こす。false なら
-      どちらも置かず、setup は bootstrap-cc-pages を飛ばす (前に build した `~/bin/cc-pages` と clone は消さない)。
+      `~/.config/cc-pages/config.toml` を置き、setup の bootstrap-cc-pages.sh が clone・build して daemon を起こす。
+      また `devTracker.enable` が false のホストでは、`pjp-cc-pages-tracker` skill と共通指示の簡易タスク管理節も有効になる。
+      false ならどちらも置かず、setup は bootstrap-cc-pages を飛ばす (前に build した `~/bin/cc-pages` と clone は消さない)。
     '';
   };
 

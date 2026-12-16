@@ -3,8 +3,8 @@
 //!
 //! | 置くもの | 置き方 |
 //! | --- | --- |
-//! | `%USERPROFILE%\.codex\AGENTS.md` | `win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` (+ `devTracker` なら `INSTRUCTIONS.dev-tracker.md`) を `codex` 向けにレンダリング。32,768 bytes 上限を検査し、記録つきコピーで配置 |
-//! | `%USERPROFILE%\.codex\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`)・`pjp-targets` 対象外を除いた公開 skill を実体ファイルとして展開配置 |
+//! | `%USERPROFILE%\.codex\AGENTS.md` | `win/codex/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` (+ `devTracker` なら `INSTRUCTIONS.dev-tracker.md`、それ以外で `windowsCcPages` なら `INSTRUCTIONS.cc-pages-tracker.md`) を `codex` 向けにレンダリング。32,768 bytes 上限を検査し、記録つきコピーで配置 |
+//! | `%USERPROFILE%\.codex\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`)・(!`(!devTracker && windowsCcPages)` なら `pjp-cc-pages-tracker`)・`pjp-targets` 対象外を除いた公開 skill を実体ファイルとして展開配置 |
 //! | `%USERPROFILE%\.codex\hooks\dotfiles-codex.exe` | この runner の exe の写し (`codex-hook` の口) |
 //! | `%LOCALAPPDATA%\dotfiles\bin\codex-git.exe` | この runner の exe の写し (`GIT_CONFIG_*` と `GCM_INTERACTIVE=never` を渡して `codex.exe` を起動するラッパー)。置き場をユーザー PATH の末尾へ追加 |
 
@@ -98,6 +98,7 @@ impl Step for CodexFiles {
         match agents_md(
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
+            ctx.host.tool("windowsCcPages"),
             agent_render::Host::of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &codex.join("AGENTS.md"), "AGENTS.md"),
@@ -131,9 +132,11 @@ impl Step for CodexFiles {
 }
 
 /// Windows の `~/.codex/AGENTS.md` の中身を組み立てる。改行は LF に揃え、32,768 bytes 上限を検査する。
+/// タスク管理節は 3 択: `dev_tracker` が true なら dev-tracker、false かつ `cc_pages` が true なら cc-pages-tracker、どちらも false なら連結なし。
 pub fn agents_md(
     repo: &Path,
     dev_tracker: bool,
+    cc_pages: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
     let read = |rel: &str| -> Result<String, String> {
@@ -144,13 +147,15 @@ pub fn agents_md(
     };
     let head = read(WINDOWS_HEAD)?;
     let common = read("nix/files/agents/INSTRUCTIONS.md")?;
-    let dt = if dev_tracker {
+    let tracker = if dev_tracker {
         Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
+    } else if cc_pages {
+        Some(read("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md")?)
     } else {
         None
     };
     let out =
-        agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Codex, host)?;
+        agent_render::compose_instructions(&head, &common, tracker.as_deref(), Agent::Codex, host)?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(
@@ -165,7 +170,7 @@ pub fn agents_md(
 mod tests {
     //! ## 確かめること
     //!
-    //! - AGENTS.md は Windows 冒頭 + INSTRUCTIONS.md (+ devTracker) を codex 向けに展開し、32,768 bytes 上限を検査する
+    //! - AGENTS.md は Windows 冒頭 + INSTRUCTIONS.md (+ devTracker / windowsCcPages の 3 択タスク管理節) を codex 向けに展開し、32,768 bytes 上限を検査する
     //! - 本物の repo のファイルから 32,768 bytes 以下で組み立てられる
     //! - 公開 skill は ~/.codex/skills/ へ実体展開され、pjp-pack-hc (claude 専用)・pjp-t3-hub・skip-skills.txt は入らない
     //! - dotfiles-codex.exe と codex-git.exe が写される
@@ -180,12 +185,18 @@ mod tests {
     #[test]
     fn real_repo_codex_agents_md_is_under_limit() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let without = agents_md(&repo, false, agent_render::Host::default()).unwrap();
-        let with = agents_md(&repo, true, agent_render::Host::default()).unwrap();
+        let without = agents_md(&repo, false, false, agent_render::Host::default()).unwrap();
+        let with_dt = agents_md(&repo, true, false, agent_render::Host::default()).unwrap();
+        let with_cc = agents_md(&repo, false, true, agent_render::Host::default()).unwrap();
         assert!(without.len() <= MAX_AGENTS_BYTES);
-        assert!(with.len() <= MAX_AGENTS_BYTES);
+        assert!(with_dt.len() <= MAX_AGENTS_BYTES);
+        assert!(with_cc.len() <= MAX_AGENTS_BYTES);
         assert!(!without.starts_with(b"---"));
-        assert!(!String::from_utf8_lossy(&with).contains("<!-- @agent:"));
+        assert!(!String::from_utf8_lossy(&with_dt).contains("<!-- @agent:"));
+        assert!(String::from_utf8_lossy(&with_dt).contains("pjp-dev-tracker"));
+        assert!(String::from_utf8_lossy(&with_cc).contains("pjp-cc-pages-tracker"));
+        assert!(!String::from_utf8_lossy(&with_cc).contains("pjp-dev-tracker"));
+        assert!(!String::from_utf8_lossy(&without).contains("## タスク管理"));
     }
 
     #[test]
@@ -206,6 +217,10 @@ mod tests {
         t.write(
             "g/dotfiles/nix/files/agents/INSTRUCTIONS.dev-tracker.md",
             "## タスク管理\n\nチケット\n",
+        );
+        t.write(
+            "g/dotfiles/nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md",
+            "## タスク管理\n\ncc-pages\n",
         );
         t.write(
             "g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md",
@@ -277,6 +292,7 @@ mod tests {
         assert!(
             agents_md(
                 &t.path().join("g/dotfiles"),
+                false,
                 false,
                 agent_render::Host::default()
             )

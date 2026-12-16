@@ -1,9 +1,9 @@
 //! claude-skill-overrides (order 60): Windows の Claude Code の settings.json の `skillOverrides` (skill を一覧に説明つきで出すか・名前だけか・
 //! 出さないか) を書く。Linux の `nix/scripts/bootstrap-claude-skill-overrides.sh` の写しで、選び方・書き方・控えの扱いは同じ:
 //!
-//! - host option の skill: `pjp-dev-tracker` を、ホストの値の道具 `devTracker` (Linux の `dotfiles.claude.devTracker.enable`) で on / off にする。
+//! - host option の skill: `pjp-cc-pages-tracker` を `!devTracker && windowsCcPages` (Linux の `!devTracker.enable && ccPages.enable`) で、`pjp-dev-tracker` を `devTracker` (Linux の `dotfiles.devTracker.enable`) で on / off にする。
 //!   `pjp-t3-hub` (T3 Code の会話だけで使う skill) はいつも off (T3 の会話では、T3 の Launch arguments の `--settings` が on にする。手順
-//!   `claude-t3`)。どちらもいつも上書き
+//!   `claude-t3`)。いずれもいつも上書き
 //! - pack の skill: `~/.claude/skills/<名前>/SKILL.md` の frontmatter の `metadata.pjp-pack` に書いた pack のどれかの入口 (`pjp-pack-<pack>`) が
 //!   あれば `name-only` (一覧に名前だけ。Skill tool で名前を指せば呼べる)
 //! - claude.ai から同期された skill (`~/.claude/skills/synced/*/<名前>/`): `anthropic-skills:<名前>` を `user-invocable-only`
@@ -24,6 +24,23 @@ use std::path::Path;
 /// 控え (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "claude-skill-overrides.applied.json";
 
+/// host option の skill と値 (Linux の `claude.nix` が書く `claude-skill-overrides.json` と同じ key・順・値。Nix の attrset の toJSON は key のアルファベット順)。
+pub fn host_overrides(dev_tracker: bool, cc_pages: bool) -> Vec<(String, String)> {
+    let cc_pages_tracker = !dev_tracker && cc_pages;
+    vec![
+        (
+            "pjp-cc-pages-tracker".to_string(),
+            if cc_pages_tracker { "on" } else { "off" }.to_string(),
+        ),
+        (
+            "pjp-dev-tracker".to_string(),
+            if dev_tracker { "on" } else { "off" }.to_string(),
+        ),
+        // T3 Code の会話だけで使う skill。herdr-app と Linux の会話には出さない (T3 の会話は Launch arguments の --settings が on にする)
+        ("pjp-t3-hub".to_string(), "off".to_string()),
+    ]
+}
+
 pub struct ClaudeSkillOverrides;
 
 impl Step for ClaudeSkillOverrides {
@@ -31,7 +48,7 @@ impl Step for ClaudeSkillOverrides {
         StepInfo {
             id: "claude-skill-overrides",
             order: 60,
-            title: "Claude Code の settings.json の skillOverrides (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く",
+            title: "Claude Code の settings.json の skillOverrides (pjp-cc-pages-tracker・pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
         }
@@ -58,20 +75,7 @@ impl Step for ClaudeSkillOverrides {
                 return vec![Outcome::new(Kind::Failed, why)];
             }
         };
-        // Linux の claude.nix が書く host option のファイルと同じ key と並び (Nix の attrset の toJSON は key の順)
-        let host = vec![
-            (
-                "pjp-dev-tracker".to_string(),
-                if ctx.host.tool("devTracker") {
-                    "on"
-                } else {
-                    "off"
-                }
-                .to_string(),
-            ),
-            // T3 Code の会話だけで使う skill。herdr-app と Linux の会話には出さない (T3 の会話は Launch arguments の --settings が on にする)
-            ("pjp-t3-hub".to_string(), "off".to_string()),
-        ];
+        let host = host_overrides(ctx.host.tool("devTracker"), ctx.host.tool("windowsCcPages"));
         let record_path = ctx.state_dir.join(RECORD_FILE);
         let mut warnings = Vec::new();
         let record = load_record(&record_path, &mut warnings);
@@ -724,14 +728,24 @@ mod tests {
             Env { t }
         }
 
-        fn run(&self, mode: Mode, dev_tracker: bool) -> (Outcome, String) {
+        fn run(&self, mode: Mode, dev_tracker: bool, cc_pages: bool) -> (Outcome, String) {
             let sys = FakeSys::new(|_| unreachable!());
-            let host = if dev_tracker {
-                "[tools]\nwindowsClaudeCode = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\ndevTracker = true\n"
-                    .to_string()
+            let mut lines = vec!["[tools]".to_string()];
+            if dev_tracker {
+                lines.push("windowsClaudeCode = true".to_string());
+                lines.push("pjpPrivateRepos = true".to_string());
+                lines.push("windowsGh = true".to_string());
+                lines.push("privateSkills = true".to_string());
+                lines.push("devTracker = true".to_string());
             } else {
-                "[tools]\ndevTracker = false\n".to_string()
-            };
+                lines.push("devTracker = false".to_string());
+            }
+            if cc_pages {
+                lines.push("windowsCcPages = true".to_string());
+            } else {
+                lines.push("windowsCcPages = false".to_string());
+            }
+            let host = format!("{}\n", lines.join("\n"));
             let mut out = Vec::new();
             let o = {
                 let mut ctx = Ctx {
@@ -766,7 +780,7 @@ mod tests {
     #[test]
     fn writes_and_records() {
         let e = Env::new();
-        let (o, out) = e.run(Mode::Check, true);
+        let (o, out) = e.run(Mode::Check, true, true);
         assert_eq!(o.kind, Kind::Fix, "{o:?}");
         assert_eq!(
             e.settings(),
@@ -778,15 +792,17 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("host option の値を書く (off): pjp-t3-hub (apply で)"),
+            out.contains(
+                "host option の値を書く (off): pjp-cc-pages-tracker, pjp-t3-hub (apply で)"
+            ),
             "{out}"
         );
-        let (_, out) = e.run(Mode::DryRun { force: false }, true);
+        let (_, out) = e.run(Mode::DryRun { force: false }, true, true);
         assert!(
             out.contains("[dry-run] 戻す (name-only を消した): pjp-old"),
             "{out}"
         );
-        let (o, out) = e.run(Mode::Apply { force: false }, true);
+        let (o, out) = e.run(Mode::Apply { force: false }, true, true);
         assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
         let s = e.settings();
         let so = &s["skillOverrides"];
@@ -797,6 +813,7 @@ mod tests {
         assert_eq!(so["pjp-multi"], "name-only");
         assert_eq!(so["pjp-upd"], "name-only", "控えた値から書き換える");
         assert_eq!(so["pjp-gone-manual"], "off");
+        assert_eq!(so["pjp-cc-pages-tracker"], "off");
         assert_eq!(so["pjp-dev-tracker"], "on");
         assert_eq!(so["pjp-t3-hub"], "off", "T3 の会話だけの skill は隠す");
         assert_eq!(so["anthropic-skills:my-skill"], "user-invocable-only");
@@ -858,16 +875,28 @@ mod tests {
         assert_eq!(rec["version"], 1);
         assert!(rec["keys"].get("pjp-old").is_none() && rec["keys"].get("pjp-plantuml").is_none());
         assert!(
-            rec["keys"].get("pjp-dev-tracker").is_none() && rec["keys"].get("pjp-t3-hub").is_none(),
+            rec["keys"].get("pjp-cc-pages-tracker").is_none()
+                && rec["keys"].get("pjp-dev-tracker").is_none()
+                && rec["keys"].get("pjp-t3-hub").is_none(),
             "host option の key は控えない"
         );
         assert_eq!(rec["keys"]["pjp-upd"], "name-only");
         // 2 回目は同じ
-        let (o, _) = e.run(Mode::Check, true);
+        let (o, _) = e.run(Mode::Check, true, true);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
-        // devTracker を外すと off
-        let (o, _) = e.run(Mode::Apply { force: false }, false);
+        // devTracker を外し windowsCcPages が on なら pjp-cc-pages-tracker が on、pjp-dev-tracker が off
+        let (o, _) = e.run(Mode::Apply { force: false }, false, true);
         assert_eq!(o.kind, Kind::Ok);
+        assert_eq!(e.settings()["skillOverrides"]["pjp-cc-pages-tracker"], "on");
+        assert_eq!(e.settings()["skillOverrides"]["pjp-dev-tracker"], "off");
+        assert_eq!(e.settings()["skillOverrides"]["pjp-t3-hub"], "off");
+        // 両方 off なら全部 off
+        let (o, _) = e.run(Mode::Apply { force: false }, false, false);
+        assert_eq!(o.kind, Kind::Ok);
+        assert_eq!(
+            e.settings()["skillOverrides"]["pjp-cc-pages-tracker"],
+            "off"
+        );
         assert_eq!(e.settings()["skillOverrides"]["pjp-dev-tracker"], "off");
         assert_eq!(e.settings()["skillOverrides"]["pjp-t3-hub"], "off");
         // 手で on にしても off に戻す (T3 の会話で on にするのは T3 の Launch arguments の --settings)
@@ -877,7 +906,7 @@ mod tests {
             "home/.claude/settings.json",
             &serde_json::to_string_pretty(&s).unwrap(),
         );
-        let (o, out) = e.run(Mode::Apply { force: false }, false);
+        let (o, out) = e.run(Mode::Apply { force: false }, false, false);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         assert!(
             out.contains("host option の値を書きました (off): pjp-t3-hub"),
@@ -890,7 +919,7 @@ mod tests {
     fn rejects_non_object_overrides() {
         let e = Env::new();
         e.t.write("home/.claude/settings.json", "{\"skillOverrides\": []}");
-        let (o, _) = e.run(Mode::Apply { force: false }, true);
+        let (o, _) = e.run(Mode::Apply { force: false }, true, false);
         assert_eq!(o.kind, Kind::Failed);
         assert_eq!(
             std::fs::read_to_string(e.t.path().join("home/.claude/settings.json")).unwrap(),
@@ -902,7 +931,7 @@ mod tests {
     fn unreadable_record_is_noted() {
         let e = Env::new();
         e.t.write(&format!("state/{RECORD_FILE}"), "{\"version\": 2}");
-        let (o, _) = e.run(Mode::Check, true);
+        let (o, _) = e.run(Mode::Check, true, false);
         assert!(
             o.notes.iter().any(|n| n.contains("控えが読めない")),
             "{o:?}"
@@ -915,7 +944,8 @@ mod tests {
             return;
         }
         let script = parity::repo_file("nix/scripts/bootstrap-claude-skill-overrides.sh");
-        for dev_tracker in [true, false] {
+        for (dev_tracker, cc_pages) in [(true, true), (true, false), (false, true), (false, false)]
+        {
             let e = Env::new();
             // bash の版の HOME (同じ skill の並び・settings.json・控え・host option のファイル)
             let bash_home: PathBuf = e.t.path().join("bash-home");
@@ -924,11 +954,13 @@ mod tests {
             let state = bash_home.join(".local/state/dotfiles");
             std::fs::create_dir_all(&state).unwrap();
             std::fs::write(state.join(RECORD_FILE), RECORD).unwrap();
+            let cc_pages_tracker = !dev_tracker && cc_pages;
             // Linux の claude.nix が書く形 (key の順)
             std::fs::write(
                 state.join("claude-skill-overrides.json"),
                 format!(
-                    "{{\"pjp-dev-tracker\":\"{}\",\"pjp-t3-hub\":\"off\"}}\n",
+                    "{{\"pjp-cc-pages-tracker\":\"{}\",\"pjp-dev-tracker\":\"{}\",\"pjp-t3-hub\":\"off\"}}\n",
+                    if cc_pages_tracker { "on" } else { "off" },
                     if dev_tracker { "on" } else { "off" }
                 ),
             )
@@ -943,7 +975,7 @@ mod tests {
                     ],
                     None,
                 );
-                e.run(Mode::Apply { force: false }, dev_tracker);
+                e.run(Mode::Apply { force: false }, dev_tracker, cc_pages);
                 let bash_settings = OValue::parse(
                     &std::fs::read_to_string(bash_home.join(".claude/settings.json")).unwrap(),
                 )
@@ -952,7 +984,7 @@ mod tests {
                 assert_eq!(
                     e.settings(),
                     bash_settings,
-                    "devTracker={dev_tracker} {round} 回目"
+                    "devTracker={dev_tracker} ccPages={cc_pages} {round} 回目"
                 );
                 let bash_record: serde_json::Value = serde_json::from_str(
                     &std::fs::read_to_string(state.join(RECORD_FILE)).unwrap(),
@@ -961,7 +993,7 @@ mod tests {
                 assert_eq!(
                     e.record(),
                     bash_record,
-                    "devTracker={dev_tracker} {round} 回目"
+                    "devTracker={dev_tracker} ccPages={cc_pages} {round} 回目"
                 );
             }
         }
