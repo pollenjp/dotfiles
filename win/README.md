@@ -71,6 +71,7 @@ PowerShell の `Install-*`。
 | `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
 | `mise/Install-Mise.ps1` | `%USERPROFILE%\.config\powershell\Install-Mise.ps1` | mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI) を winget の `jdx.mise` の portable で固定した版に揃える (manifest の依存の VCRedist は入れない)。PowerShell の `Install-Mise` から呼ぶ。入れて揃えるのは runner の `mise` (いつも)。shims の置き場をユーザーの PATH の頭に置くのは runner の `mise-shims-path` ([後述](#mise)) |
 | `mise/dotfiles-settings.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` | mise の設定のうち dotfiles が決める既定 (`minimum_release_age` などは Linux の mise と同じ値。mise は `config.toml` より弱い設定として読む) ([後述](#mise-の設定)) |
+| `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (go) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具-go)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
 | `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、ホストの値の `[tailscale] unattended = true` のマシンだけ (既定は false で、グループ all でも書かない。[後述](#tailscale-の無人運転)) |
@@ -6370,7 +6371,8 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 `mise/Install-Mise.ps1` は、mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI。`jdx/mise`) を、winget の `jdx.mise` の
 portable で固定した版に揃える。Linux では mise は基本の道具 (home-manager が入れる) で、言語のランタイムは mise で入れる (dotfiles-private の
 ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に閉じた依存 (python と uv など) は mise で用意する (設計は dotfiles-private の
-`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。
+`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。go は mise のグローバルの設定で、
+固定した版で入れる ([mise で入れる道具 (go)](#mise-で入れる道具-go))。
 
 | 道具 | winget の ID | 固定した版 | 置き場所 |
 | --- | --- | --- | --- |
@@ -6387,7 +6389,7 @@ ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に�
 | --- | --- |
 | `Install-Mise -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Mise` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
-| `dotfiles apply --steps mise,mise-shims-path` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置く。PATH の mise のずれは知らせるだけ) |
+| `dotfiles apply --steps mise,mise-shims-path,mise-tools` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置き、[mise で入れる道具 (go)](#mise-で入れる道具-go) を入れる。PATH の mise のずれは知らせるだけ) |
 | `nix/scripts/check-winget-version.sh mise` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#mise-の新しい版が出たとき)) |
 
 揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。入れ替えるときに置き場所の `mise.exe` が動いている
@@ -6452,8 +6454,42 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 
 - `"latest"` や `"3.12"` は、`minimum_release_age` を過ぎた版の中の最新になる
 - 道具の置き場は `%LOCALAPPDATA%\mise\installs\<道具>\<版>` (python は python-build-standalone の build)
-- 全体で使う道具 (`mise use -g`) は dotfiles では決めない (Linux の setup が mise で入れる go・node・claude などは、Windows では入れないか、
-  winget・bootstrap が入れる)
+- 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (go) だけを入れる ([mise で入れる道具 (go)](#mise-で入れる道具-go))。
+  Linux の setup が mise で入れるほかの道具 (node・claude など) は、Windows では入れないか、winget・bootstrap が入れる
+
+### mise で入れる道具 (go)
+
+`mise/dotfiles-tools.toml` を `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` に配り (manifest。手順 `files`)、runner の手順
+`mise-tools` (order 98。いつも on) が、その `[tools]` の道具を固定した版で入れる。今は go だけ (ちょっとした script を `go run` で流す。cgo を
+使わなければ MSVC も Windows SDK も要らない)。設計は dotfiles-private の `docs/superpowers/specs/2026-12-16-win-go-mise-design.md`。
+
+| 道具 | 版を書く所 | 入る所 |
+| --- | --- | --- |
+| go | `mise/dotfiles-tools.toml` の `go` | `%LOCALAPPDATA%\mise\installs\go\<版>` (shims の `go.exe`・`gofmt.exe` から引ける) |
+
+- mise は conf.d の `[tools]` もグローバルの設定として読む (mise.toml の無いディレクトリでは、この版になる)。`mise install` は conf.d の
+  ファイルに lock (`mise.lock`) を書かない
+- 版は全部の桁まで書く (`1.27` や `latest` は mise が入れる版を決めるので、版がずれたかを確かめられない。手順は読まずに ⚠ で止まる)。Linux の
+  setup は版を書かずに `mise use -g go` で入れる (入っている版のまま。上げるのは `mise up go`) ので、版は Linux とは揃えない
+- `mise-tools` がすること: `mise where go@<版>` で入っているかを見て、無ければ apply で `mise install go@<版>` を打ち、読み直して確かめる。
+  mise は `%USERPROFILE%` で起こす (clone などの `mise.toml` を読まない)。同じ apply で手順 `mise` が mise を入れた直後で PATH に無ければ、
+  winget の置き場 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_…\mise\bin\mise.exe`) を見る
+- 知らせるだけのこと (行の ※。直すことに数えない):
+  - mise のグローバルの設定 (`mise ls --global --json`) で go の版が固定した版でない。`mise use -g go@<版>` で `config.toml` に書いた版が勝って
+    いる (このマシンだけ別の版にするなら、それでよい)・`dotfiles-tools.toml` がまだ置かれていない (手順 `files` が置く)
+  - 固定した版より新しい版がある。`mise latest go` で、mise の `minimum_release_age` (9d) を過ぎた版の中の最新と比べる (mise は go の版の
+    出た日を知っていて、猶予の中の版を隠す)。runner の `pin-updates` と `nix/scripts/windows-pin-updates.sh` (依存の更新の skill の口) には
+    入れていない
+- `go install` で入れた道具: mise は go を起こすときに `GOBIN` を `%LOCALAPPDATA%\mise\installs\go\<版>\bin` (go の版ごとの置き場) にするので、
+  そこに入る。shims は `mise reshim` で作る。go の版を上げると、入れた道具は新しい版の置き場に無いので、入れ直す
+- 前の版は、版を上げても消えずに残る。消すなら `mise prune` (どの設定からも指されていない版を消す。ほかの `mise.toml` が使う版は残る)
+
+上げるとき:
+
+1. Windows で `mise latest go` を打ち、猶予を過ぎた版の中の最新を見る (`mise ls-remote go` に版の一覧)。release notes
+   (`https://go.dev/doc/devel/release`) を見る
+2. `mise/dotfiles-tools.toml` の `go` の版を書き換えて PR を出す
+3. merge したら、Windows で `dotfiles --self-update apply` (`--steps files,mise-tools` で絞れる) を流し、`go version` が新しい版を出すことを確かめる
 
 ### mise の新しい版が出たとき
 

@@ -1,0 +1,13 @@
+# Windows の mise で、全体 (どのディレクトリでも) に入れる道具と、その固定した版 (win/README.md の「mise で入れる道具 (go)」)。
+# %USERPROFILE%\.config\mise\conf.d\ に置き、mise は config.toml より弱いグローバルの設定として読む。runner の手順 mise-tools が、ここの [tools] の
+# 版を mise install <道具>@<版> で入れ、新しい版 (minimum_release_age を過ぎたもの) が出ていれば知らせる。
+#
+# - 版は mise ls-remote <道具> に出る形で、全部の桁まで書く (1.27 のような途中までの版や latest は、mise が入れる版を決めるので、版がずれたかを
+#   確かめられない)
+# - 上げるときは版を書き換えて PR を出し、merge の後に dotfiles apply を流す (前の版は消さずに残る。消すなら mise prune)
+# - このマシンだけ別の版にするなら mise use -g <道具>@<版> で config.toml に書く (そちらが勝つ。runner は知らせるだけ)。このファイルを書き換えると、
+#   次の dotfiles apply が衝突として知らせる
+
+[tools]
+# ちょっとした script を go run で流す (cgo を使わなければ MSVC も Windows SDK も要らない)
+go = "1.27.4"

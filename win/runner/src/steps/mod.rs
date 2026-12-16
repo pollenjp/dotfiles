@@ -51,6 +51,7 @@ mod link_picker_ps1;
 pub mod linker;
 pub mod local_env;
 pub mod mise_shims_path;
+pub mod mise_tools;
 pub mod notion;
 pub mod notion_tokens;
 pub mod one_password;
@@ -384,6 +385,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // mise の shims の置き場をユーザーの PATH の頭に置く (Windows にしか無い手順。mise を入れるのは ps1 の手順 mise。dotfiles-private の
         // docs/superpowers/specs/2026-12-14-win-mise-design.md)
         Box::new(mise_shims_path::MiseShimsPath),
+        // mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の go) を固定した版で入れる (Windows にしか無い手順。dotfiles-private の
+        // docs/superpowers/specs/2026-12-16-win-go-mise-design.md)
+        Box::new(mise_tools::MiseTools),
         // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-11-orca-hub-design.md・2026-12-12-orca-cli-path-and-hub-register-design.md)
         Box::new(orca_hub::OrcaHub),
@@ -525,6 +529,7 @@ mod tests {
                 (98, "herdr-app-pjp-spaces"),
                 (98, "herdr-app-skill"),
                 (98, "mise-shims-path"),
+                (98, "mise-tools"),
                 (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),
