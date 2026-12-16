@@ -13,6 +13,7 @@
 pub mod appdoc;
 pub mod args;
 pub mod child;
+pub mod deliver;
 pub mod hc;
 pub mod ledger;
 pub mod mark;

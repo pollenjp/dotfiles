@@ -216,7 +216,8 @@
 //     押した段が 2 つあれば、段の順に 1 つずつ出す。もう一度その段を押すと「やめる」と同じ。ダブルクリックの 2 回目は数えない。
 //   - 「送る」: 問いの「送信」と同じ手 (下の「答えの送り方」。hc send で props.terminal の端末へ送る。hc が貼って Enter を 1 回押す) で answer を
 //     送る。送れたら印の sent を true にし、確かめの代わりに「「<answer>」を送った」と出して、段を押せない札に戻す
-//     (印が外れるまで。下)。送れなかったら (props.terminal が無い・端末が無い・端末が確かめの画面で止まっている・hc send が断った・hc が止まった)、
+//     (印が外れるまで。下)。送れなかったら (props.terminal が無い・端末が無い・端末が確かめの画面で止まっている・hc send が断った・hc が止まった・
+//     送った文が Enter を入れ直しても入力欄に残った)、
 //     確かめの中にわけを出し、印は sent が false のまま残す (もう一度「送る」か「やめる」)。送るのが長くかかると、確かめの中に打ちかけの文の
 //     わけと手を出す (下の「答えの送り方」)。送っている間は、同じペインのどの段の
 //     「送る」も問いの「送信」も押せず、送っている段は押しても閉じない。ほかの写しのペイン (問いのペインなど) が送っている間に押すと、送らずに
@@ -453,6 +454,14 @@
 //     閉じたときの、キーボードの戻し方は頭の props の項)。改行を含む文が Claude Code の
 //     入力欄に 1 つの入力として入るのは、hc が bracketed paste で貼ることを当てにしている (hc は、program が bracketed paste を求めていればそうする。
 //     Claude Code は求める。渡らなければ、Claude Code は 1 行目で送ってしまう)。
+//   - 送った後の確かめ: hc send が送れたら、送った文が端末の入力欄に残っていないかを確かめ、残っていれば Enter だけを入れ直す (隣の send-check.js。
+//     Windows の Codex は、貼った文に続く Enter を改行として飲み込み、文が入力欄に残ることがある。hc send の返りの started は、作業中の相手には
+//     文が残っても true になるので使わない)。1 秒待って hc get で端末を見て、無い・終わった・確かめの画面 (blocked) なら Enter を押さずに止め、
+//     hc read --lines 0 で画面だけを読み、最後のプロンプトの行 (› ❯ >) から下に送った文の末尾 (長い文は貼り付けの置き字も) があれば hc keys で
+//     Enter を押す。押すのは 2 回までで、押すたびに 1 秒待って見直す。文は送り直さない。入れ直して届いたら、送った知らせに「Enter を N 回
+//     入れ直した」を添える。2 回入れ直しても残っていれば送れなかったことにし (段の answer の印は sent が false のまま)、送り直さずに端末で
+//     Enter を押すよう、わけに出す。端末が数秒のうちに動き出さず (started が true でない)、確かめの画面で止まった・確かめられないときは、送った
+//     知らせにそのわけを添え、問いのペインも閉じずに出す (段の answer は ✓ の 1 行のまま)。
 //   - 「送信」を terminal.paste で貼ってから hc keys で Enter を押す形にしない: herdr-app の terminal.paste は端末に人が打った入力として渡り、
 //     hc keys は人の入力から 3 秒の静けさを待つので、Enter が 3 秒ほど遅れる。貼る前の pane.focus も、別の space にいるユーザーを引き戻す。
 //   - 送った文には <hc from=…> の札が付かず、ユーザーの発言と同じに届く。hc は送り手を、打った hc の環境の HC_TERMINAL_ID で見分け、送り手が
@@ -476,7 +485,8 @@
 //   - 写しのペイン (まとめと問いのペインなど) が同時に送ると、送る文が重なる。送っている間 (「送信」も「入力欄に入れる」も) は shared の
 //     "pjp-hub-panel.sendingUntil" (名前は MOD から作る) にこの時刻 (Date.now() の ms) までは送らないという値を置き、ほかの写しはその時刻まで
 //     送らずにわけを出す。送り終えたら 0 に戻す (herdr-app が送る途中で落ちても、35 秒で送れるようになる。hc() が hc を止める 30 秒より長くし、
-//     送る仕事の間に印が切れないようにする)。ID を写すボタン (上の「ID を写すボタン」) は、印のある間は写さない (写す側は印を置かない)。
+//     送る仕事の間に印が切れないようにする。送った後の確かめは hc() を何回か打つので、打つ前に印をその時から 35 秒先へ延ばす)。ID を写すボタン
+//     (上の「ID を写すボタン」) は、印のある間は写さない (写す側は印を置かない)。
 // ファイルのフォルダを見張り、書き換わったら読み直す (version が変わったら、選んだものと段の確かめのわけの字を消す。押した印は段が同じなら残す。
 // 開け閉めの覚えは残す)。
 
@@ -486,6 +496,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, shouldRefocus } from "./questions-pane.js"; // 問いを開くボタン
 import { mergeAnswer } from "./merge-step.js"; // merge の段
 import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.js"; // 段の answer と段の選択肢
+import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
 import { hc, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -807,6 +818,21 @@ const SEND_SLOW_MS = 4000;
 const draftHint = (term) =>
   `端末 ${term} に打ちかけの文があると、hc はそれが送られるか消されるまで待つ (確かめの画面にキーで答えた後などは、入力欄が空でも打ちかけとみる)。` +
   "入力欄の文を送るか消す。空なら、その端末で Enter を 1 回押す";
+// 送った後に Enter を入れ直しても、送った文が入力欄に残っているときのわけ (送り直すと、入力欄で文が二重になる)
+const stuckMsg = (term, enters) =>
+  `端末 ${term} の入力欄に送った文が残っている (Enter を ${enters} 回入れ直しても送られない)。送り直さない (入力欄で文が二重になる)。` +
+  "端末を見て、入力欄の文を Enter で送る";
+// 送った後の確かめ (send-check.js の confirmSent の返り c) を、送った知らせに添える { note, warn }。Enter を入れ直したら、そう出す。確認の画面・
+// 確かめられないことは、端末が数秒のうちに動き出さなかった (started が true でない) ときだけ出す (warn。問いのペインは閉じずにわけを出す)
+const sentNote = (term, c, started) => {
+  if (c.after === "taken" && c.enters > 0) return { note: `入力欄に送った文が残っていたので、Enter を ${c.enters} 回入れ直した (受け取られた)`, warn: false };
+  if (started === true) return { note: "", warn: false };
+  if (c.after === "blocked") {
+    return { note: `送った後に端末 ${term} が確かめの画面で止まっている (Enter は入れ直さない)。端末で答えた後、送った文が入力欄に残っていれば Enter で送る`, warn: true };
+  }
+  if (c.after === "unknown") return { note: `送った文が入力欄に残っていないか確かめられない (${c.why})。端末を見て、残っていれば Enter で送る`, warn: true };
+  return { note: "", warn: false };
+};
 // hc get --json の出力から、端末のエージェントが人を待っている (status が blocked。許可・問いの画面) かを読む。status は平らな字でも
 // { state, … } の形でも読む (pjp-spaces と同じ)。読めなければ false
 const blockedOf = (out) => {
@@ -1581,14 +1607,20 @@ export default class HubPanel extends View {
   }
 
   // 送っている印 (SEND_KEY) を置いて fn を待ち、済んだら外す (頭のコメントの「答えの送り方」)。ほかの写しのペインが送っている間は、fn を
-  // 走らせずに断る (送るのは 1 つずつ)。返すのは fn の返す { ok, term, msg }
+  // 走らせずに断る (送るのは 1 つずつ)。fn には、印をその時から SEND_LOCK_MS 先まで延ばす口 (renew) を渡す (送った後の確かめは hc() を何回か
+  // 打つので、打つ前に延ばす。ほかの写しが後から置いた印は延ばさない)。返すのは fn の返す { ok, term, msg }
   async withSendLock(fn) {
     const until = shared(SEND_KEY);
     if (typeof until === "number" && until > Date.now()) return { ok: false, msg: "ほかの panel のペインが送っている。少し待ってから送る" };
-    const lock = Date.now() + SEND_LOCK_MS;
+    let lock = Date.now() + SEND_LOCK_MS;
     setShared(SEND_KEY, lock);
+    const renew = () => {
+      if (shared(SEND_KEY) !== lock) return;
+      lock = Date.now() + SEND_LOCK_MS;
+      setShared(SEND_KEY, lock);
+    };
     try {
-      return await fn();
+      return await fn(renew);
     } finally {
       // 送っている印を戻す (ほかの写しが後から置いた印は消さない)
       if (shared(SEND_KEY) === lock) setShared(SEND_KEY, 0);
@@ -1596,11 +1628,13 @@ export default class HubPanel extends View {
   }
 
   // 「送信」と段の answer の「送る」: 字を hc send で props.terminal の端末へ送る (頭のコメントの「答えの送り方」。hc が 1 回で貼って Enter を
-  // 1 回押す。クリップボードは使わず、ペインのフォーカスも動かさない)。返すのは { ok: 送れたか, term: 端末, msg: 送れなかったわけ }。cx は
+  // 1 回押す。クリップボードは使わず、ペインのフォーカスも動かさない)。送れたら、送った文が端末の入力欄に残っていないかを確かめ、残っていれば
+  // Enter だけを入れ直す (send-check.js の confirmSent)。返すのは { ok: 送れたか, term: 端末, msg: 送れなかったわけ, note: 送った後の確かめの
+  // 1 行 (無ければ空の字), warn: note が確かめられなかったわけか }。入れ直しても入力欄に残っていれば、ok は false (送り直さない)。cx は
   // 呼ぶ側の cx.spawn の cx (await をまたぐので、呼ぶ側が cx.spawn の中で待つ)。送るのが SEND_SLOW_MS より長くかかったら、onSlow (わけの字を
   // 受ける) を 1 回呼んで描き直す (送り終えた後は呼ばない)
   async sendToTerminal(text, cx, onSlow) {
-    return this.withSendLock(async () => {
+    return this.withSendLock(async (renew) => {
       const term = props()?.terminal;
       if (!term) return { ok: false, msg: "送れない: props.terminal が無い" };
       const t0 = Date.now();
@@ -1629,11 +1663,22 @@ export default class HubPanel extends View {
       } finally {
         done = true;
       }
-      if (r.code === 0) return { ok: true, term };
-      const f = hcFailure(r);
-      // エージェントが人を待っている (blocked) と、hc send は打たずに断る (終了コード 9)
-      if (r.code === 9 || f.kind === "blocked") return { ok: false, term, msg: blockedMsg(term) };
-      return { ok: false, term, msg: `端末 ${term} に送れなかった: ${f.why}` };
+      if (r.code !== 0) {
+        const f = hcFailure(r);
+        // エージェントが人を待っている (blocked) と、hc send は打たずに断る (終了コード 9)
+        if (r.code === 9 || f.kind === "blocked") return { ok: false, term, msg: blockedMsg(term) };
+        return { ok: false, term, msg: `端末 ${term} に送れなかった: ${f.why}` };
+      }
+      // 送った文が入力欄に残っていないかを確かめ、残っていれば Enter だけを入れ直す。確かめが投げても (閉じた写しの cx・hc() の打ち切り)、
+      // 文はもう送ってあるので、送れたことにして確かめられないとだけ出す
+      let c;
+      try {
+        c = await confirmSent({ term, text, hcRun: hc, sleep: (ms) => cx.sleep(ms), renew });
+      } catch (e) {
+        c = { after: "unknown", enters: 0, why: String(e) };
+      }
+      if (c.after === "stuck") return { ok: false, term, msg: stuckMsg(term, c.enters) };
+      return { ok: true, term, ...sentNote(term, c, startedOf(r.stdout)) };
     });
   }
 
@@ -1711,12 +1756,13 @@ export default class HubPanel extends View {
           this.status = `${term} の入力欄に入れた。Enter で送る`;
           return;
         }
-        this.status = `${term} に送った:\n${text}`;
+        this.status = res.note ? `${term} に送った:\n${text}\n${res.note}` : `${term} に送った:\n${text}`;
         this.picked = {};
-        if (closing) {
+        // 送った後の確かめで気になることがあれば (res.warn)、問いのペインも閉じずにわけを出す
+        if (closing && !res.warn) {
           const pane = this.ownPane(self);
           if (!pane) {
-            this.status = `${term} に送った (閉じるのはハブ):\n${text}`;
+            this.status = `${term} に送った (閉じるのはハブ):\n${text}${res.note ? `\n${res.note}` : ""}`;
             return;
           }
           // キーボードを端末へ戻すのは、ユーザーがいまハブの端末のある tab を見ているときだけ (pane.focus は端末のある space・tab へ画面を
