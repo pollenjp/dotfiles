@@ -123,7 +123,7 @@ pub fn render_str(
         Some(b) => {
             let root = opts.include_root.unwrap_or(b);
             engine.set_root(root)?;
-            Some(canonical(b)?)
+            Some(absolute(b)?)
         }
         None => None,
     };
@@ -185,9 +185,31 @@ pub(crate) fn finish(mut lines: Vec<String>, skill_dir: Option<&str>) -> String 
     out
 }
 
-/// パスを実体のパスにする (読めなければ誤り)。
+/// パスを実体のパスにする (読めなければ誤り)。Windows では `\\?\` の付いた形になるので、比べるとき (root・循環) だけに使い、
+/// ファイルを読む・パスをつなぐのには [`absolute`] の形を使う。
 pub(crate) fn canonical(p: &Path) -> Result<PathBuf, String> {
     std::fs::canonicalize(p).map_err(|e| format!("{} を読めません ({e})", p.display()))
+}
+
+/// 絶対パスにする (symlink は解かない。Windows でも `\\?\` を付けない)。
+pub(crate) fn absolute(p: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(p).map_err(|e| format!("{} の場所が分かりません ({e})", p.display()))
+}
+
+/// `base` に `/` (か `\`) 区切りの相対パス `rel` を 1 段ずつつなぐ。`.` と空の段は飛ばし、`..` は字の上で 1 段上がる
+/// (Windows の `\\?\` の付いたパスに `/` を含む字を直につなぐと、`/` が区切りとして読まれないため)。
+pub(crate) fn join_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut p = base.to_path_buf();
+    for seg in rel.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                p.pop();
+            }
+            s => p.push(s),
+        }
+    }
+    p
 }
 
 /// ファイルを UTF-8 の字として読む。
@@ -286,10 +308,11 @@ impl Engine {
         if !path.is_file() {
             return Err(format!("ファイルが見つかりません: {}", path.display()));
         }
+        let abs = absolute(path)?;
         let canon = canonical(path)?;
         let text = read_text(path)?;
-        self.chain.push(canon.clone());
-        let res = self.render_text(&text, canon.parent(), None, 0);
+        self.chain.push(canon);
+        let res = self.render_text(&text, abs.parent(), None, 0);
         self.chain.pop();
         res
     }
@@ -492,7 +515,7 @@ impl Engine {
                 "{line_no} 行目: @include のパスは、今のファイルのディレクトリからの相対パスで書きます: {raw}"
             ));
         }
-        let target = base.join(rel);
+        let target = join_rel(base, raw);
         let canon = std::fs::canonicalize(&target)
             .map_err(|e| format!("{line_no} 行目: @include の先が見つかりません: {raw} ({e})"))?;
         if !canon.starts_with(&root) {
@@ -519,8 +542,8 @@ impl Engine {
             self.included.push(canon.clone());
         }
         let label = self.display(&canon);
-        self.chain.push(canon.clone());
-        let res = self.render_text(&text, canon.parent(), Some(&label), depth + 1);
+        self.chain.push(canon);
+        let res = self.render_text(&text, target.parent(), Some(&label), depth + 1);
         self.chain.pop();
         res
     }
@@ -567,6 +590,7 @@ mod tests {
     //!   ときだけ。`@else` の重複・対応の無い `@else`/`@end`/`@elif-agent`・EOF の閉じ忘れは誤り
     //! - `@include` は今のファイルの dir からの相対パスで読み、中にも全ディレクティブを当てる。出ない枝の `@include` は読まない
     //!   (無いファイルでも誤りにしない)。root の外 (`..`・symlink・絶対パス)・無いファイル・循環・9 段目は誤り
+    //! - 相対パスは `/`・`\\` の段ごとにつなぎ、`..` は字の上で上がる (Windows の `\\?\` の付いたパスでも)
     //! - export の部分 render は `@private` と `@host: privateSkills`・`@host: devTracker` だけを畳み (否定は残す)、`@agent` 系と
     //!   `@host: onePassword` はディレクティブのまま、入れ子の内側だけを畳む。`@SKILL_DIR@` は残す
 
@@ -927,6 +951,20 @@ C-private
                 err("via-link.md")
             );
         }
+    }
+
+    #[test]
+    fn joins_relative_paths_segment_by_segment() {
+        let base = Path::new("/a/b");
+        assert_eq!(join_rel(base, "x/y.md"), Path::new("/a/b/x/y.md"));
+        assert_eq!(join_rel(base, "./x/../y.md"), Path::new("/a/b/y.md"));
+        assert_eq!(join_rel(base, "../c\\d.md"), Path::new("/a/c/d.md"));
+        // Windows の `\\?\` の付いたパスでも、`/` で区切ってつなぐ
+        #[cfg(windows)]
+        assert_eq!(
+            join_rel(Path::new(r"\\?\C:\s"), "references/x.md"),
+            Path::new(r"\\?\C:\s\references\x.md")
+        );
     }
 
     fn export(doc: &str) -> String {

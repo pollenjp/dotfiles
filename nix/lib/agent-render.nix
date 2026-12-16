@@ -1,5 +1,5 @@
-# 3 エージェント (claude / agy / codex) 向けの skill と共通指示を、build のときに pjp-render (pkgs/pjp-tools/crates/pjp-render。Linux の
-# `pjp render` と Windows の runner も使う 1 つの実装) で render する derivation を作る。Nix の評価では render しない。
+# 3 エージェント (claude / agy / codex) 向けの skill と共通指示を、build のときに pjp-render (pkgs/pjp-tools/crates/pjp-render。render の
+# 1 つの実装) で render する derivation を作る。Nix の評価では render しない。
 #
 # - どの skill を置くか (home.file の名前) は評価で決める (lib/skill-targets.nix の supportsTarget。pjp-targets の小さな読み手)。中身は
 #   build の結果 (derivation の中のファイル) を source で張る。評価で build の結果を読まない (import from derivation にしない。

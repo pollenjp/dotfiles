@@ -28,7 +28,13 @@ impl Tmp {
             std::env::temp_dir().join(format!("pjp-render-cli-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
-        Tmp(std::fs::canonicalize(&p).unwrap())
+        // 実体のパス (macOS の /tmp は symlink)。Windows の `\\?\` は外す (`/` 区切りの相対パスをつなぐため)
+        let c = std::fs::canonicalize(&p).unwrap();
+        let s = c.to_string_lossy().into_owned();
+        Tmp(match s.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+            _ => c,
+        })
     }
 
     fn write(&self, rel: &str, text: &str) -> PathBuf {
@@ -253,7 +259,7 @@ fn builds_composes_and_exports() {
         std::fs::read_to_string(out.join("pjp-a/SKILL.md")).unwrap(),
         format!(
             "---\nname: pjp-a\ndescription: a\n---\ncodex\n{}\n",
-            a.display()
+            a.display().to_string().replace('\\', "/")
         )
     );
     assert_eq!(

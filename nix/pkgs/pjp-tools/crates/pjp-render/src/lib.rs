@@ -1,8 +1,5 @@
 //! 3 エージェント (`claude`・`agy`・`codex`) 向けの skill と共通指示の条件ブロックの render (dotfiles の render の 1 つの実装)。
-//!
-//! Linux は `pjp render …` (入口 `pjp` が隣の `pjp-render` を起こす。`nix/scripts/agent-render.sh` はそれを呼ぶ薄い口) と Nix の
-//! home-manager の build (`nix/lib/agent-render.nix` が `pjp-render` を `runCommand` で打つ)、Windows は runner (`win/runner`) が
-//! この crate を直に読む。
+//! 外の crate を使わない (std だけ)。exe は `pjp-render` (入口 `pjp` の `pjp render …`)。
 //!
 //! ## ディレクティブ (fenced code block の中は字のまま通す)
 //!

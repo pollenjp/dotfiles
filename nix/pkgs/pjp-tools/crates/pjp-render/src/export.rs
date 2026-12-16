@@ -21,7 +21,7 @@ use crate::directive::{self, Directive};
 use crate::fence;
 use crate::frontmatter;
 use crate::ignore::IgnoreList;
-use crate::render::{Engine, Mode, canonical, finish, read_text};
+use crate::render::{Engine, Mode, absolute, canonical, finish, join_rel, read_text};
 
 /// export-public が出力の頭に入れる印 (private な repo の名前は書かない)。
 pub const GENERATED_COMMENT: &str =
@@ -66,8 +66,11 @@ pub fn export_public(
     if !skill_md.is_file() {
         return Err(format!("SKILL.md が見つかりません: {}", skill_md.display()));
     }
+    // 比べるのは実体のパス、ファイルを読む・書くのは絶対パス (Windows の実体のパスは `\\?\` の形で、`/` の字をつなげない)
     let src_c = canonical(src)?;
+    let src_abs = absolute(src)?;
     let dest_c = canonical_dest(dest)?;
+    let dest_abs = absolute(dest)?;
     if dest_c == src_c || dest_c.starts_with(&src_c) || src_c.starts_with(&dest_c) {
         return Err(format!(
             "--dest ({}) は --src ({}) と重ならない場所にします",
@@ -96,7 +99,9 @@ pub fn export_public(
     };
 
     // src のファイル (symlink は src の中のファイルを指すものだけ)
-    let files = list_files(&src_c)?;
+    let files = list_files(&src_abs, &src_c)?;
+    // 相対パス → 実体のパス (@include の先と比べる)
+    let canon_of = |rel: &str| std::fs::canonicalize(join_rel(&src_abs, rel)).ok();
     let md_targets: Vec<String> = files
         .iter()
         .filter(|rel| {
@@ -114,15 +119,16 @@ pub fn export_public(
     };
     let mut partials: BTreeSet<PathBuf> = BTreeSet::new();
     for rel in &md_targets {
-        collect_includes(&src_c.join(rel), &mut partials, 0);
+        collect_includes(&join_rel(&src_abs, rel), &mut partials, 0);
     }
+    let is_partial = |rel: &str| canon_of(rel).is_some_and(|c| partials.contains(&c));
 
     let mut engine = Engine::new(Mode::Export, None);
     engine.set_root(&root)?;
     let mut outputs: Vec<(String, Content)> = Vec::new();
     for rel in &md_targets {
-        let path = src_c.join(rel);
-        if rel != "SKILL.md" && partials.contains(&path) {
+        let path = join_rel(&src_abs, rel);
+        if rel != "SKILL.md" && is_partial(rel) {
             continue;
         }
         let lines = engine
@@ -137,18 +143,18 @@ pub fn export_public(
         outputs.push((rel.clone(), Content::Text(text)));
     }
     for rel in &files {
-        if unmanaged(rel, false) || md_targets.contains(rel) || partials.contains(&src_c.join(rel))
-        {
+        if unmanaged(rel, false) || md_targets.contains(rel) || is_partial(rel) {
             continue;
         }
-        outputs.push((rel.clone(), Content::Copy(src_c.join(rel))));
+        outputs.push((rel.clone(), Content::Copy(join_rel(&src_abs, rel))));
     }
 
     let mut report = ExportReport::default();
-    std::fs::create_dir_all(dest).map_err(|e| format!("{} を作れません ({e})", dest.display()))?;
+    std::fs::create_dir_all(&dest_abs)
+        .map_err(|e| format!("{} を作れません ({e})", dest.display()))?;
     let produced: BTreeSet<String> = outputs.iter().map(|(r, _)| r.clone()).collect();
     for (rel, content) in outputs {
-        let to = dest.join(&rel);
+        let to = join_rel(&dest_abs, &rel);
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("{} を作れません ({e})", parent.display()))?;
@@ -177,15 +183,15 @@ pub fn export_public(
     }
 
     // dest の古いファイルを消す (export が扱わないものは残す)
-    for rel in list_dest(dest)? {
+    for rel in list_dest(&dest_abs)? {
         if produced.contains(&rel) || unmanaged(&rel, false) {
             continue;
         }
-        let p = dest.join(&rel);
+        let p = join_rel(&dest_abs, &rel);
         std::fs::remove_file(&p).map_err(|e| format!("{} を消せません ({e})", p.display()))?;
         report.removed.push(rel);
     }
-    remove_empty_dirs(dest, dest, &unmanaged)?;
+    remove_empty_dirs(&dest_abs, &dest_abs, &unmanaged)?;
     Ok(report)
 }
 
@@ -225,10 +231,10 @@ fn canonical_dest(dest: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-/// `src_c` (実体のパス) の下のファイルの相対パス。symlink は `src_c` の中のファイルを指すものだけを入れ、ほかは誤り。
-fn list_files(src_c: &Path) -> Result<Vec<String>, String> {
+/// `src` (絶対パス) の下のファイルの相対パス。symlink は `src_c` (`src` の実体のパス) の中のファイルを指すものだけを入れ、ほかは誤り。
+fn list_files(src: &Path, src_c: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    list_into(src_c, src_c, "", &mut out)?;
+    list_into(src_c, src, "", &mut out)?;
     out.sort();
     Ok(out)
 }
@@ -349,11 +355,13 @@ fn collect_includes(path: &Path, out: &mut BTreeSet<PathBuf>, depth: usize) {
             fence_state = Some(f);
             continue;
         }
-        if let Ok(Some(Directive::Include(raw))) = directive::parse(line, idx + 1)
-            && let Ok(target) = std::fs::canonicalize(base.join(&raw))
-            && out.insert(target.clone())
-        {
-            collect_includes(&target, out, depth + 1);
+        if let Ok(Some(Directive::Include(raw))) = directive::parse(line, idx + 1) {
+            let target = join_rel(base, &raw);
+            if let Ok(canon) = std::fs::canonicalize(&target)
+                && out.insert(canon)
+            {
+                collect_includes(&target, out, depth + 1);
+            }
         }
     }
 }

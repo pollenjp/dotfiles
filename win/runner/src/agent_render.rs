@@ -1,6 +1,6 @@
-//! skill と共通指示の条件ブロックの render。中身は pjp-render (`nix/pkgs/pjp-tools/crates/pjp-render`。Linux の `pjp render` と
-//! Nix の home-manager の build も使う 1 つの実装) で、ここは Windows のホストの値 (`HostValues`) から pjp-render の値を作る薄い口
-//! だけを持つ。書き方 (ディレクティブ) は pjp-render の crate の頭と `nix/files/claude/skills/README.md`。
+//! skill と共通指示の条件ブロックの render。中身は pjp-render の crate (`nix/pkgs/pjp-tools/crates/pjp-render`。render の 1 つの
+//! 実装) で、ここは Windows のホストの値 (`HostValues`) から pjp-render の値を作る薄い口だけを持つ。書き方 (ディレクティブ) は
+//! pjp-render の crate の頭と `nix/files/claude/skills/README.md`。
 
 pub use pjp_render::{
     Agent, Host, RenderOptions, Visibility, compose_instructions, compose_instructions_files,

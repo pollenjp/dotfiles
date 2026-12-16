@@ -16,9 +16,8 @@
 # 雛形の細かさの倍率を書いた panel-figures.md だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。試験は git を
 # 打つ (ハブを一時ディレクトリに作る)
 #
-# crate を渡すと、その crate (と、それが読む crate) だけを作り・試験する package になる (cargo の -p。exe もその crate のものだけ)。skill と
-# 共通指示の render (crate = "pjp-render"。std だけの crate) を home-manager の build で打つときに使う (lib/agent-render.nix。workspace の
-# ほかの crate の試験 (git を打つ) を待たない)
+# crate を渡すと、その crate (と、それが読む crate) だけを作り・試験する package になる (cargo の -p。exe もその crate のものだけ。workspace の
+# ほかの crate の試験 (git を打つ) を待たない)。pname と mainProgram は crate の名前になる
 {
   lib,
   rustPlatform,

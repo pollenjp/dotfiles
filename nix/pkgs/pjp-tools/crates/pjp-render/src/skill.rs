@@ -7,7 +7,7 @@ use crate::agent::Agent;
 use crate::frontmatter;
 use crate::host::{Host, Visibility};
 use crate::render::{
-    Engine, Mode, RenderOptions, canonical, finish, read_text, render_file, skill_dir_str,
+    Engine, Mode, RenderOptions, canonical, finish, join_rel, read_text, render_file, skill_dir_str,
 };
 
 /// skill を出すときの値。
@@ -67,7 +67,7 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
         include_root: Some(root),
     };
     let render = |rel: &str| -> Result<Output, String> {
-        render_file(&src.join(rel), &ropts)
+        render_file(&join_rel(src, rel), &ropts)
             .map(Output::Text)
             .map_err(|e| format!("{rel}: {e}"))
     };
@@ -87,7 +87,7 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
                 let text = render(&rel)?;
                 outputs.push((rel, text));
             } else {
-                let from = src.join(&rel);
+                let from = join_rel(src, &rel);
                 outputs.push((rel, Output::Copy(from)));
             }
         }
@@ -98,7 +98,7 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
 /// 出力を `dest` の下に書く。
 fn write_outputs(dest: &Path, outputs: Vec<(String, Output)>) -> Result<(), String> {
     for (rel, out) in outputs {
-        let to = dest.join(&rel);
+        let to = join_rel(dest, &rel);
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("{} を作れません ({e})", parent.display()))?;

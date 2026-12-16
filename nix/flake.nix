@@ -206,7 +206,7 @@
           agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
           # ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
           pjpTools = pkgs.callPackage ./pkgs/pjp-tools { };
-          # skill と共通指示の render (pjp-render だけ)。nix/scripts/agent-render.sh を呼ぶ試験が PATH で使う
+          # skill と共通指示の render (pjp-render だけ)。下の試験の PATH に置く
           pjpRender = pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; };
           # WSL の op (1Password CLI の wrapper。自作の OSS の op-reason を Release の版と SHA-256 で固定したもの)。配布物は Linux だけ
           opReason = pkgs.callPackage ./pkgs/op-reason { };
@@ -217,7 +217,7 @@
               PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
               touch $out
             '';
-          # pjp-render も PATH に置く (nix/scripts/agent-render.sh が呼ぶ。bootstrap-*-skills.sh などの試験が流す)
+          # pjp-render も PATH に置く (nix/scripts/agent-render.sh は PATH の pjp-render を起こし、サンドボックスでは nix で作れない)
           scriptTest =
             name: target:
             pkgs.runCommand "${name}-test"
@@ -1313,8 +1313,7 @@
           #   nix run ./nix#pjp-tools -- --version
           pjp-tools = pkgs.callPackage ./pkgs/pjp-tools { };
 
-          # skill と共通指示の render の pjp-render だけ (pkgs/pjp-tools の crate pjp-render。std だけで、すぐ作れる)。home-manager の build
-          # (lib/agent-render.nix) と、pjp-render が PATH に無いときの nix/scripts/agent-render.sh が使う。switch せずに試すなら:
+          # skill と共通指示の render の pjp-render だけ (pkgs/pjp-tools の crate pjp-render。std だけで、すぐ作れる)。switch せずに試すなら:
           #
           #   nix run ./nix#pjp-render -- --help
           pjp-render = pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; };

@@ -17,8 +17,10 @@ impl TempDir {
             std::env::temp_dir().join(format!("pjp-render-test-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("一時ディレクトリを作れない");
-        // symlink を含まない実体のパスにする (macOS の /tmp は /private/tmp への symlink)
-        let path = std::fs::canonicalize(&path).expect("一時ディレクトリを読めない");
+        // symlink を含まない実体のパスにする (macOS の /tmp は /private/tmp への symlink)。Windows の `\\?\` は外す (試験が
+        // `/` 区切りの相対パスをつなぐため)
+        let path =
+            strip_verbatim(std::fs::canonicalize(&path).expect("一時ディレクトリを読めない"));
         Self { path }
     }
 
@@ -33,6 +35,18 @@ impl TempDir {
         std::fs::write(&p, contents).unwrap();
         p
     }
+}
+
+/// Windows の `\\?\` (と `\\?\UNC\`) を外す。ほかの OS では何もしない。
+pub fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    p
 }
 
 impl Drop for TempDir {
