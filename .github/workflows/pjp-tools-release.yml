@@ -7,7 +7,7 @@ name: pjp-tools-release
 # docs/adr/117_win_runner_exe_release_*) と同じ。
 #
 # - key は nix/pkgs/pjp-tools の git の tree の hash (git rev-parse HEAD:nix/pkgs/pjp-tools)。Release は pjp-tools-<key の頭 12 字> (prerelease)、
-#   asset は pjp-tools-windows-x86_64.zip (5 つの exe を root に。C ランタイムを静的にリンクし、pjp.exe に key を埋める) と
+#   asset は pjp-tools-windows-x86_64.zip (6 つの exe を root に。C ランタイムを静的にリンクし、pjp.exe に key を埋める) と
 #   pjp-tools-windows-x86_64.zip.sha256
 # - build の job (書けない token) が作って確かめ (Visual C++ の runtime の DLL を読まない・zip を解いた pjp.exe の --version の key・pjp-hub.exe
 #   --help)、artifact に上げる。公開の job (書ける token) は artifact を落として Release に置き、attestation を作り、古い Release を消す
@@ -82,32 +82,32 @@ jobs:
         run: cargo build --release --locked
 
       # Visual C++ の再頒布可能パッケージの無い Windows (Build Tools を入れない minimum の PC) でも起きること
-      - name: Visual C++ の runtime の DLL を読まない (5 つの exe)
+      - name: Visual C++ の runtime の DLL を読まない (6 つの exe)
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
-          foreach ($name in @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack')) {
+          foreach ($name in @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack', 'pjp-render')) {
             $imports = & $dumpbin.FullName /nologo /dependents "nix/pkgs/pjp-tools/target/release/$name.exe"
             $imports
             if ($imports -match 'vcruntime|msvcp|api-ms-win-crt') { throw "$name.exe が Visual C++ の runtime の DLL を読む" }
           }
 
-      # zip は 5 つの exe を root に入れる (runner の手順 pjp-tools が Expand-Archive で写しの dir に解く)。.sha256 は sha256sum の形 (改行は LF。
+      # zip は 6 つの exe を root に入れる (runner の手順 pjp-tools が Expand-Archive で写しの dir に解く)。.sha256 は sha256sum の形 (改行は LF。
       # 公開の job が sha256sum --check で読む)
       - name: dist (zip と .sha256)
         shell: pwsh
         run: |
           $dist = Join-Path $PWD 'dist'
           $null = New-Item -ItemType Directory -Force -Path $dist
-          $exes = @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack' | ForEach-Object { Join-Path $PWD "nix/pkgs/pjp-tools/target/release/$_.exe" })
+          $exes = @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack', 'pjp-render' | ForEach-Object { Join-Path $PWD "nix/pkgs/pjp-tools/target/release/$_.exe" })
           $zip = Join-Path $dist 'pjp-tools-windows-x86_64.zip'
           Compress-Archive -LiteralPath $exes -DestinationPath $zip
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $dist 'pjp-tools-windows-x86_64.zip.sha256'), "$hash  pjp-tools-windows-x86_64.zip`n")
           Get-Content -LiteralPath (Join-Path $dist 'pjp-tools-windows-x86_64.zip.sha256')
 
-      # 解いた写しで確かめる (runner の手順と同じく、zip の root に 5 つの exe があり、pjp.exe が key を名乗る)
+      # 解いた写しで確かめる (runner の手順と同じく、zip の root に 6 つの exe があり、pjp.exe が key を名乗る。pjp render は隣の pjp-render.exe を起こす)
       - name: 煙試験 (zip を解き、pjp --version の key と pjp-hub --help)
         shell: pwsh
         env:
@@ -115,7 +115,7 @@ jobs:
         run: |
           $unzipped = Join-Path $env:RUNNER_TEMP 'pjp-tools-unzipped'
           Expand-Archive -LiteralPath dist/pjp-tools-windows-x86_64.zip -DestinationPath $unzipped -Force
-          foreach ($name in @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack')) {
+          foreach ($name in @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack', 'pjp-render')) {
             if (-not (Test-Path -LiteralPath (Join-Path $unzipped "$name.exe") -PathType Leaf)) { throw "zip の root に $name.exe が無い" }
           }
           $lines = @(& (Join-Path $unzipped 'pjp.exe') --version)
@@ -124,6 +124,8 @@ jobs:
           if (-not ($lines -ccontains "key=$env:KEY")) { throw "pjp --version の key が $env:KEY でない" }
           & (Join-Path $unzipped 'pjp-hub.exe') --help
           if ($LASTEXITCODE -ne 0) { throw "pjp-hub --help が終了コード $LASTEXITCODE で終わった" }
+          & (Join-Path $unzipped 'pjp.exe') render --version
+          if ($LASTEXITCODE -ne 0) { throw "pjp render --version が終了コード $LASTEXITCODE で終わった" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -156,7 +158,7 @@ jobs:
             --key "${KEY}" \
             --commit "${COMMIT}" \
             --dist dist \
-            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe・pjp-render.exe を root に入れた zip)" \
             --entry-exe "pjp.exe" \
             --readme-section "ハブと子の道具 (pjp-tools)" \
             --commit-label "ハブと子の道具の exe"
@@ -220,7 +222,7 @@ jobs:
             --key "${KEY}" \
             --commit "${COMMIT}" \
             --dist dist \
-            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+            --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe・pjp-render.exe を root に入れた zip)" \
             --entry-exe "pjp.exe" \
             --readme-section "ハブと子の道具 (pjp-tools)" \
             --commit-label "ハブと子の道具の exe"

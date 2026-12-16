@@ -6,7 +6,9 @@
 //!   Claude Code が plugin 本体ファイル群を必要とするためディレクトリごと junction で張る
 //! - 通常 skill: `<dest_skills>/<name>/` を実体ディレクトリとして作成し、レンダリング済みの `SKILL.md`・
 //!   `references/**` (`.md` はレンダリング、その他は生コピー)・`pjp-env.txt` (あればコピー) だけを実体ファイルとして書く
-//!   (`scripts/`・`assets/`・`rust/`・`tests/` 等はコピーせず `@SKILL_DIR@` で正本ディレクトリを参照させる)
+//!   (`scripts/`・`assets/`・`rust/`・`tests/` 等はコピーせず `@SKILL_DIR@` で正本ディレクトリを参照させる)。render は
+//!   pjp-render の `render_file` で、`@host` はこのホストの値、`@private` は呼ぶ手順が渡す公開範囲 (private な正本の手順は private、
+//!   dotfiles と agent-skills の手順は public)、`@include` は skill の dir の中だけを読む
 //! - 移行時の安全な置き換え: 以前張っていた自管理 junction / symlink があれば、**リンク先の実体ディレクトリの中身を
 //!   絶対に消さずリンク自体だけを `remove_link` で外して**実体ディレクトリへ置き換える
 //! - 管理記録 (`Linker::records`) に無い未管理ファイルや、外部を指すリンクには一切触らない
@@ -15,7 +17,7 @@
 
 use super::Mode;
 use super::linker::Linker;
-use crate::agent_render::{self, Agent};
+use crate::agent_render::{self, Agent, RenderOptions, Visibility};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::{is_link, link_target, remove_link, same_path};
@@ -25,19 +27,27 @@ use std::path::{Path, PathBuf};
 /// 配り方: 対象エージェント向けに展開するか、中身を変えずに写すか
 #[derive(Clone, Copy)]
 enum Style {
-    Render(Agent),
+    Render(Agent, Visibility),
     Verbatim,
 }
 
-/// `src_root/skills/*` を対象エージェント `agent` 向けに展開して `dest_skills` へ配置し、不要な管理対象を掃除する。
+/// `src_root/skills/*` を対象エージェント `agent` 向け・公開範囲 `visibility` (`@private`) で展開して `dest_skills` へ配置し、不要な
+/// 管理対象を掃除する。
 pub fn sync_skills(
     ctx: &mut Ctx,
     w: &mut Linker,
     agent: Agent,
+    visibility: Visibility,
     src_root: &Path,
     dest_skills: &Path,
 ) {
-    sync_with(ctx, w, Style::Render(agent), src_root, dest_skills);
+    sync_with(
+        ctx,
+        w,
+        Style::Render(agent, visibility),
+        src_root,
+        dest_skills,
+    );
 }
 
 /// `src_root/skills/*` (SKILL.md のある dir) の全部のファイルを、中身を変えずに `dest_skills` へ写し、不要な管理対象を掃除する
@@ -93,7 +103,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                     continue;
                 }
             };
-            if let Style::Render(agent) = style {
+            if let Style::Render(agent, _) = style {
                 let supports = match agent_render::skill_supports_target(&skill_md_raw, agent) {
                     Ok(b) => b,
                     Err(e) => {
@@ -107,7 +117,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
             }
 
             let dest_dir = dest_skills.join(&name);
-            let is_claude_plugin = matches!(style, Style::Render(Agent::Claude))
+            let is_claude_plugin = matches!(style, Style::Render(Agent::Claude, _))
                 && skill_src
                     .join(".claude-plugin")
                     .join("plugin.json")
@@ -172,7 +182,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 continue;
             }
 
-            let Style::Render(agent) = style else {
+            let Style::Render(agent, visibility) = style else {
                 // そのまま写す: skill の dir の全部のファイル
                 let mut files = Vec::new();
                 if let Err(e) = collect_files(&skill_src, &skill_src, &mut files) {
@@ -203,15 +213,17 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 continue;
             };
 
-            // レンダリングと配置対象の収集 (`@host` はこのホストの [tools] の値で出し分ける)
+            // レンダリングと配置対象の収集 (`@host` はこのホストの [tools] の値、`@private` は手順の公開範囲で出し分け、`@include` は
+            // skill の dir の中だけを読む)
             let skill_dir = agent_render::skill_dir_str(&skill_src);
-            let host = agent_render::Host::of(&ctx.host);
-            let rendered_skill_md = match agent_render::render_markdown(
-                &skill_md_raw,
+            let opts = RenderOptions {
                 agent,
-                Some(&skill_dir),
-                Some(host),
-            ) {
+                host: Some(agent_render::host_of(&ctx.host)),
+                visibility: Some(visibility),
+                skill_dir: Some(&skill_dir),
+                include_root: Some(&skill_src),
+            };
+            let rendered_skill_md = match agent_render::render_file(&skill_md_path, &opts) {
                 Ok(s) => s,
                 Err(e) => {
                     w.fail(ctx, format!("{label}/SKILL.md の展開に失敗 ({e})"));
@@ -261,10 +273,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                         .and_then(|s| s.to_str())
                         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
                     {
-                        match std::fs::read_to_string(&src_file).and_then(|raw| {
-                            agent_render::render_markdown(&raw, agent, Some(&skill_dir), Some(host))
-                                .map_err(std::io::Error::other)
-                        }) {
+                        match agent_render::render_file(&src_file, &opts) {
                             Ok(text) => planned.push((dest_file, text.into_bytes(), file_label)),
                             Err(e) => {
                                 w.fail(ctx, format!("{file_label} の展開に失敗 ({e})"));
@@ -561,7 +570,14 @@ mod tests {
                 step: "test",
             };
             let mut w = Linker::new(src, dest_root.clone(), mode, records);
-            sync_skills(&mut ctx, &mut w, agent, &src_root, &dest_skills);
+            sync_skills(
+                &mut ctx,
+                &mut w,
+                agent,
+                Visibility::Private,
+                &src_root,
+                &dest_skills,
+            );
             w.finish(&mut ctx, &rec_path, None)
         };
 

@@ -1,8 +1,8 @@
 //! runner の exe に埋めるファイルは win/runner の中だけにする (dotfiles-private の docs/adr/117_win_runner_exe_release_*)。
 //!
-//! Release の exe は、clone の HEAD の `win/runner` の git の tree の hash (key) で選ぶ (`.github/workflows/win-runner-release.yml`・
-//! `win/powershell/Invoke-DotfilesRunner.ps1`)。exe が win/runner の外のファイルを `include_str!`・`include_bytes!` で埋めると、そのファイルが
-//! 変わっても key が変わらず、古い中身の exe が選ばれる。外のファイルは、動くときに clone から読む (`steps::t3_code_settings` の
+//! Release の exe は、clone の HEAD の、`release-key-paths.txt` に並べた dir (`win/runner` と、path で読む crate) の git の tree から作る key で
+//! 選ぶ (`.github/workflows/win-runner-release.yml`・`win/powershell/Invoke-DotfilesRunner.ps1`)。exe が win/runner の外のファイルを
+//! `include_str!`・`include_bytes!` で埋めると、そのファイルが変わっても key が変わらず、古い中身の exe が選ばれる。外のファイルは、動くときに clone から読む (`steps::t3_code_settings` の
 //! managed-settings.json と同じ形)。
 //!
 //! ## 確かめること
@@ -10,7 +10,8 @@
 //! - `src` の下の `include_str!("…")`・`include_bytes!("…")`・`include!("…")`・`#[path = "…"]` の字を拾い、その .rs の場所から解いたパスが
 //!   win/runner の下にある
 //! - build script (`build.rs`) を置かない (置くなら、それが読むファイルも key に入るかを確かめ直す)
-//! - `Cargo.toml` の依存に `path =` (win/runner の外の crate を読みうる) を書かない
+//! - `Cargo.toml` の依存の `path =` は、key を作る tree (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に
+//!   入らない)
 
 use std::path::{Component, Path, PathBuf};
 
@@ -108,18 +109,52 @@ fn has_no_build_script() {
     );
 }
 
-/// 依存に path = を書かない (win/runner の外の crate の中身は key に入らない)
+/// 依存の path = は、key を作る tree (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に入らない)
 #[test]
-fn has_no_path_dependencies() {
-    let text =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    let bad: Vec<&str> = text
+fn path_dependencies_are_in_the_key() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let keys: Vec<String> = std::fs::read_to_string(root.join("release-key-paths.txt"))
+        .unwrap()
         .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter(|l| l.contains("path =") || l.contains("path="))
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
         .collect();
+    assert!(keys.iter().any(|k| k == "win/runner"), "{keys:?}");
+    let mut found = Vec::new();
+    for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        let Some(pos) = line.find("path =").or_else(|| line.find("path=")) else {
+            continue;
+        };
+        let rest = &line[pos..];
+        let value = rest
+            .split('"')
+            .nth(1)
+            .unwrap_or_else(|| panic!("path の値が読めない: {line}"));
+        // win/runner からの相対パスを、repo の root からの相対パスにする
+        let mut segs: Vec<&str> = vec!["win", "runner"];
+        for seg in value.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    segs.pop();
+                }
+                s => segs.push(s),
+            }
+        }
+        let rel = segs.join("/");
+        assert!(
+            keys.contains(&rel),
+            "Cargo.toml の path の依存 {rel} が release-key-paths.txt に無い (key に入らない): {line}"
+        );
+        found.push(rel);
+    }
+    // pjp-render (skill と共通指示の render) は path で読む
     assert!(
-        bad.is_empty(),
-        "Cargo.toml の path の依存は key に入らない: {bad:?}"
+        found
+            .iter()
+            .any(|f| f == "nix/pkgs/pjp-tools/crates/pjp-render"),
+        "{found:?}"
     );
 }

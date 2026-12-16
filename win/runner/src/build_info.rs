@@ -4,11 +4,11 @@
 //!
 //! | 環境変数 | 中身 |
 //! | --- | --- |
-//! | `DOTFILES_WIN_RUNNER_KEY` | key。作った commit の `win/runner` の git の tree の hash (`git rev-parse HEAD:win/runner`。40 字の 16 進) |
+//! | `DOTFILES_WIN_RUNNER_KEY` | key。作った commit の、`win/runner/release-key-paths.txt` に並べた dir (`win/runner` と、path で読む crate) の git の tree から作る 40 字の 16 進 ([`key_of`]) |
 //! | `DOTFILES_WIN_RUNNER_COMMIT` | 作った commit (40 字の 16 進) |
 //!
 //! 手元の `cargo run` (dotfiles 関数の cargo の道・runner を直す人) には無く、そのときは手元の build として扱う。key を埋めた exe は、
-//! 既定の clone を bootstrap が clone する所にし (`cli::default_repo`)、clone の HEAD の `win/runner` が key と違えば流さない
+//! 既定の clone を bootstrap が clone する所にし (`cli::default_repo`)、clone の HEAD の key が埋めた key と違えば流さない
 //! (`cli::check_runner_key`)。launcher (`win/powershell/Invoke-DotfilesRunner.ps1`) は `version` の行の key を読んで、落とした exe を確かめる。
 
 use std::path::Path;
@@ -95,12 +95,36 @@ pub fn is_object_name(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// key を作る git の tree の並び (`win/runner/release-key-paths.txt`。repo の root からの相対パス)。
+const KEY_PATHS: &str = include_str!("../release-key-paths.txt");
+
+/// key を作る git の tree (repo の root からの相対パス。並びのまま。`#` で始まる行と空行は読まない)
+pub fn key_paths() -> Vec<&'static str> {
+    KEY_PATHS
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+/// tree の hash から key を作る (`trees` は key_paths の並びの (パス, tree の hash))。1 つならその hash、2 つ以上なら
+/// 「<パス> <hash>」の行 (LF で終える) をつないだ字の SHA-256 の頭 40 字 (`.github/scripts/tree-key.sh` と同じ式)。
+pub fn key_of(trees: &[(&str, &str)]) -> String {
+    if let [(_, only)] = trees {
+        return (*only).to_string();
+    }
+    let material: String = trees.iter().map(|(p, t)| format!("{p} {t}\n")).collect();
+    crate::fsutil::sha256_bytes(material.as_bytes())[..40].to_string()
+}
+
 #[cfg(test)]
 mod tests {
     //! ## 確かめること
     //!
     //! - key と commit があれば `build=release`、無ければ空の値と `build=local`。1 行目は版
     //! - object の名前は 40 字の小文字の 16 進だけ
+    //! - key を作る tree は win/runner と pjp-render の crate の dir の 2 つ。key は 1 つなら tree の hash、2 つ以上なら行をつないだ字の
+    //!   SHA-256 の頭 40 字 (`.github/scripts/tree-key.sh` と同じ値。DOTFILES_WIN_BASH_PARITY=1 で突き合わせる)
 
     use super::*;
 
@@ -171,5 +195,71 @@ mod tests {
         assert_eq!(read_repo_version(dir.path()), Some("1.2.3".to_string()));
         dir.write("VERSION", "not-semver\n");
         assert_eq!(read_repo_version(dir.path()), None);
+    }
+    #[test]
+    fn key_paths_and_key_formula() {
+        assert_eq!(
+            key_paths(),
+            vec!["win/runner", "nix/pkgs/pjp-tools/crates/pjp-render"]
+        );
+        assert_eq!(key_of(&[("win/runner", K)]), K);
+        let two = key_of(&[
+            ("win/runner", K),
+            ("nix/pkgs/pjp-tools/crates/pjp-render", C),
+        ]);
+        assert!(is_object_name(&two), "{two}");
+        assert_eq!(
+            two,
+            crate::fsutil::sha256_bytes(
+                format!("win/runner {K}\nnix/pkgs/pjp-tools/crates/pjp-render {C}\n").as_bytes()
+            )[..40]
+        );
+        // 並びが変われば key も変わる
+        assert_ne!(
+            two,
+            key_of(&[
+                ("nix/pkgs/pjp-tools/crates/pjp-render", C),
+                ("win/runner", K)
+            ])
+        );
+    }
+
+    /// `.github/scripts/tree-key.sh` (CI が Release の key を作る) と同じ値になる
+    #[test]
+    fn key_matches_tree_key_sh() {
+        if !crate::hooks::parity::available() {
+            return;
+        }
+        let repo = crate::hooks::parity::repo_file("");
+        let script = crate::hooks::parity::repo_file(".github/scripts/tree-key.sh");
+        let out = std::process::Command::new("bash")
+            .arg(&script)
+            .arg("--repo")
+            .arg(&repo)
+            .arg("--paths-file")
+            .arg("win/runner/release-key-paths.txt")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let sh = String::from_utf8(out.stdout).unwrap().trim().to_string();
+        let trees: Vec<(&str, String)> = key_paths()
+            .into_iter()
+            .map(|p| {
+                let o = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .arg("rev-parse")
+                    .arg(format!("HEAD:{p}"))
+                    .output()
+                    .unwrap();
+                (p, String::from_utf8(o.stdout).unwrap().trim().to_string())
+            })
+            .collect();
+        let refs: Vec<(&str, &str)> = trees.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        assert_eq!(key_of(&refs), sh);
     }
 }

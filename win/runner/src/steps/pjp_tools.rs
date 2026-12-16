@@ -1,4 +1,4 @@
-//! pjp-tools (order 54): ハブと子の道具 (`nix/pkgs/pjp-tools` の workspace。入口 `pjp` と `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、
+//! pjp-tools (order 54): ハブと子の道具 (`nix/pkgs/pjp-tools` の workspace。入口 `pjp` と `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) の exe を、
 //! clone の HEAD の workspace に合う GitHub の Release から落として `%LOCALAPPDATA%\dotfiles\bin\` に置き、置き場をユーザーの PATH に足す
 //! (claude-selector と同じ置き場。win/README.md の「ハブと子の道具 (pjp-tools)」。dotfiles-private の docs/adr/124_*)。cargo の無い PC
 //! (Build Tools と rustup を入れない minimum の PC) でも入る。
@@ -38,13 +38,20 @@ pub const CACHE_REL: &str = "dotfiles/pjp-tools";
 pub const BASE_URL: &str = "https://github.com/pollenjp/dotfiles/releases/download";
 /// Release の tag の頭 (後ろに key の頭 12 字)
 pub const TAG_PREFIX: &str = "pjp-tools-";
-/// Release の asset (5 つの exe を root に入れた zip と、その sha256)
+/// Release の asset (6 つの exe を root に入れた zip と、その sha256)
 pub const ZIP_NAME: &str = "pjp-tools-windows-x86_64.zip";
 pub const SHA_NAME: &str = "pjp-tools-windows-x86_64.zip.sha256";
 /// 残す写しの数 (今の key を含む)
 pub const KEEP: usize = 3;
 /// 置く道具 (exe の名前は Windows なら `<名前>.exe`)
-pub const TOOLS: [&str; 5] = ["pjp", "pjp-hub", "pjp-child", "pjp-mark", "pjp-pack"];
+pub const TOOLS: [&str; 6] = [
+    "pjp",
+    "pjp-hub",
+    "pjp-child",
+    "pjp-mark",
+    "pjp-pack",
+    "pjp-render",
+];
 /// exe に key を埋める環境変数 (`pjp --version` の `key=` の行。nix/pkgs/pjp-tools/crates/pjp)
 pub const KEY_ENV: &str = "PJP_TOOLS_KEY";
 /// 落とす PowerShell に値を渡す環境変数
@@ -125,7 +132,7 @@ impl Step for PjpTools {
             id: "pjp-tools",
             // 手順 pjp (55) と hc-hub (60) より先 (どちらも pjp を打つ)
             order: 54,
-            title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
+            title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack・pjp-render) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
             gate: Gate::AnyTool(&["herdrHub", "privateSkills"]),
             ported: true,
         }
@@ -841,7 +848,14 @@ mod tests {
                 })
                 .collect()
         };
-        let all = names(&["pjp-hub", "pjp-child", "pjp-mark", "pjp-pack", "pjp"]);
+        let all = names(&[
+            "pjp-hub",
+            "pjp-child",
+            "pjp-mark",
+            "pjp-pack",
+            "pjp-render",
+            "pjp",
+        ]);
         let w = World::new();
         let sys = w.sys(Release::Good);
         let (_, out) = w.run(DRY_RUN, &sys);

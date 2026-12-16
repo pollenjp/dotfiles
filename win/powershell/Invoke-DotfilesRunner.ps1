@@ -4,13 +4,14 @@
 #
 #   Invoke-DotfilesRunner.ps1 <clone> [<runner の引数>…]
 #
-# runner の exe は CI (.github/workflows/win-runner-release.yml) が作り、public な dotfiles の GitHub の Release に置く。key は clone の HEAD の
-# win/runner の git の tree の hash (git rev-parse HEAD:win/runner) で、Release は win-runner-<key の頭 12 字>、asset は dotfiles-win.exe と
-# dotfiles-win.exe.sha256。この script は、clone に合う key の exe を %LOCALAPPDATA%\dotfiles\runner\<key>\ に置き (無ければ落として sha256 と、exe が
+# runner の exe は CI (.github/workflows/win-runner-release.yml) が作り、public な dotfiles の GitHub の Release に置く。key は clone の HEAD の、
+# win/runner/release-key-paths.txt に並べた dir (win/runner と、runner が path で読む crate) の git の tree から作る 40 字 (1 つならその tree の hash、
+# 2 つ以上なら「<パス> <tree の hash>」の行をつないだ字の SHA-256 の頭 40 字。Get-DotfilesRunnerKeyFromTrees) で、Release は
+# win-runner-<key の頭 12 字>、asset は dotfiles-win.exe と dotfiles-win.exe.sha256。この script は、clone に合う key の exe を %LOCALAPPDATA%\dotfiles\runner\<key>\ に置き (無ければ落として sha256 と、exe が
 # version で名乗る key を確かめてから)、runner の引数の 1 つ目の後ろに --repo <clone> を差し込んで起こす。
 #
 # 選び方 (環境変数 DOTFILES_RUNNER。空なら自動):
-#   - 自動: 置き場の exe を使う。無ければ落とす。win/runner に commit していない変更があれば cargo で build する (cargo が無ければ ⚠ を出して
+#   - 自動: 置き場の exe を使う。無ければ落とす。runner の dir (key を作る dir) に commit していない変更があれば cargo で build する (cargo が無ければ ⚠ を出して
 #     HEAD の exe で流す)。落とせない (Release が無い・つながらない) ときは cargo があれば build し、無ければ直し方を出して止まる
 #   - exe: cargo を使わない (落とせなければ止まる)
 #   - cargo: いつも win\runner で cargo run --quiet --release --locked -- <引数> (今までの形。--repo は渡さない: 手元の build の既定の clone は
@@ -52,6 +53,37 @@ function Get-DotfilesRunnerMode {
 function Test-DotfilesRunnerKey {
     param([string]$Key)
     [bool]("$Key" -cmatch '^[0-9a-f]{40}$')
+}
+
+# runner の Release の key を作る dir の並び (clone の win/runner/release-key-paths.txt の行。# で始まる行と空行は読まない)。読めなければ空
+function Get-DotfilesRunnerKeyPaths {
+    param([string]$Clone)
+    $file = [IO.Path]::Combine($Clone, 'win', 'runner', 'release-key-paths.txt')
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return @() }
+    try {
+        $text = [IO.File]::ReadAllText($file)
+    } catch {
+        return @()
+    }
+    @($text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+}
+
+# tree の hash から key を作る (Paths と Trees は同じ並び)。1 つならその hash、2 つ以上なら「<パス> <hash>」の行 (LF で終える) をつないだ字の
+# SHA-256 の頭 40 字 (小文字。.github/scripts/tree-key.sh と同じ式)
+function Get-DotfilesRunnerKeyFromTrees {
+    param([string[]]$Paths, [string[]]$Trees)
+    $p = @($Paths)
+    $t = @($Trees)
+    if (($p.Count -eq 0) -or ($p.Count -ne $t.Count)) { return '' }
+    if ($p.Count -eq 1) { return "$($t[0])" }
+    $material = -join (0..($p.Count - 1) | ForEach-Object { "$($p[$_]) $($t[$_])`n" })
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hex = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($material)) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $sha.Dispose()
+    }
+    $hex.Substring(0, 40)
 }
 
 # key の Release の tag
@@ -147,7 +179,7 @@ function Get-DotfilesRunnerDecision {
         return $result
     }
     if ((-not $HaveGit) -or (-not (Test-DotfilesRunnerKey -Key $Key))) {
-        $why = 'clone の HEAD の win/runner を git で読めない'
+        $why = 'clone の HEAD の runner の tree を git で読めない'
         if ($GitMessage) { $why = "$why ($GitMessage)" }
         if (-not $HaveGit) { $why = 'git が見つからない' }
         if (($Mode -eq 'auto') -and $HaveCargo) {
@@ -162,12 +194,12 @@ function Get-DotfilesRunnerDecision {
     if ($Dirty) {
         if (($Mode -eq 'auto') -and $HaveCargo) {
             $result.Action = 'cargo'
-            $result.Notes = @('· win/runner に commit していない変更があるので、手元で build する (cargo)')
+            $result.Notes = @('· runner の dir (win/runner・runner が読む crate) に commit していない変更があるので、手元で build する (cargo)')
             return $result
         }
         $why = 'cargo が無い'
         if ($Mode -eq 'exe') { $why = '$env:DOTFILES_RUNNER が exe' }
-        $result.Warn = @("⚠ win/runner に commit していない変更があるが、$why ので HEAD の runner の exe で流す (変更は効かない)")
+        $result.Warn = @("⚠ runner の dir (win/runner・runner が読む crate) に commit していない変更があるが、$why ので HEAD の runner の exe で流す (変更は効かない)")
     }
     if ($Cached) { $result.Action = 'cached' } else { $result.Action = 'download' }
     $result
@@ -193,7 +225,7 @@ function Get-DotfilesRunnerFallback {
         $hints = @("→ 手元で build するなら `$env:DOTFILES_RUNNER = 'cargo' (Build Tools と rustup が要る。Smart App Control に止められているなら、cargo の産物も止められる)")
     }
     [pscustomobject]@{
-        Action = 'error'; Notes = @(); Error = "clone の HEAD の win/runner に合う runner の exe を使えない ($Reason)"; Hints = $hints
+        Action = 'error'; Notes = @(); Error = "clone の HEAD の runner に合う exe を使えない ($Reason)"; Hints = $hints
     }
 }
 
@@ -203,7 +235,7 @@ function Get-DotfilesRunnerHints {
     @(
         '→ merge の直後なら、CI が exe を作り終えるまで数分待って打ち直す'
         '→ clone が古ければ、dotfiles --self-update で進める (古い key の Release は 30 日で消える)'
-        '→ win/runner を変えた commit が手元にあるなら、push して merge するか、win\bootstrap\Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる (cargo で build する)'
+        '→ runner の dir (win/runner・runner が読む crate) を変えた commit が手元にあるなら、push して merge するか、win\bootstrap\Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる (cargo で build する)'
         "→ github.com に届かない PC は、別の PC で落とした $($script:DotfilesRunnerExeName) と $($script:DotfilesRunnerShaName) を $CacheDir に置く (win/README.md の「runner の exe (Release)」)"
     )
 }
@@ -279,27 +311,36 @@ function Invoke-DotfilesRunnerGit {
     [pscustomobject]@{ ExitCode = $code; Lines = $lines }
 }
 
-# clone の HEAD の win/runner の tree の hash (key)。読めなければ Key は空で、Message に git の出力の 1 行目
+# clone の HEAD の key (key を作る dir の tree の hash から Get-DotfilesRunnerKeyFromTrees で作る)。読めなければ Key は空で、Message に
+# わけ (git の出力の 1 行目)
 function Read-DotfilesRunnerCloneKey {
     param([string]$Git, [string]$Clone)
-    $r = Invoke-DotfilesRunnerGit -Git $Git -Clone $Clone -Arguments @('rev-parse', 'HEAD:win/runner')
-    $first = @($r.Lines | Where-Object { "$_".Trim() } | Select-Object -First 1)
+    $paths = @(Get-DotfilesRunnerKeyPaths -Clone $Clone)
+    if ($paths.Count -eq 0) {
+        return [pscustomobject]@{ Key = ''; Message = 'win/runner/release-key-paths.txt を読めない' }
+    }
+    $r = Invoke-DotfilesRunnerGit -Git $Git -Clone $Clone -Arguments (@('rev-parse') + @($paths | ForEach-Object { "HEAD:$_" }))
+    $lines = @($r.Lines | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() })
+    $ok = ($r.ExitCode -eq 0) -and ($lines.Count -eq $paths.Count)
+    foreach ($l in $lines) { if (-not (Test-DotfilesRunnerKey -Key $l)) { $ok = $false } }
+    if ($ok) { return [pscustomobject]@{ Key = (Get-DotfilesRunnerKeyFromTrees -Paths $paths -Trees $lines); Message = '' } }
     $line = ''
-    if ($first.Count -gt 0) { $line = "$($first[0])".Trim() }
-    if (($r.ExitCode -eq 0) -and (Test-DotfilesRunnerKey -Key $line)) { return [pscustomobject]@{ Key = $line; Message = '' } }
+    if ($lines.Count -gt 0) { $line = $lines[0] }
     [pscustomobject]@{ Key = ''; Message = $line }
 }
 
-# clone の HEAD の win/runner の tree の hash (key)。読めなければ空
+# clone の HEAD の key。読めなければ空
 function Get-DotfilesRunnerCloneKey {
     param([string]$Git, [string]$Clone)
     (Read-DotfilesRunnerCloneKey -Git $Git -Clone $Clone).Key
 }
 
-# win/runner に commit していない変更 (作業ツリー・index・未追跡のファイル) があるか
+# key を作る dir (win/runner と、runner が path で読む crate) に commit していない変更 (作業ツリー・index・未追跡のファイル) があるか
 function Test-DotfilesRunnerDirty {
     param([string]$Git, [string]$Clone)
-    $r = Invoke-DotfilesRunnerGit -Git $Git -Clone $Clone -Arguments @('status', '--porcelain', '--untracked-files=all', '--', 'win/runner')
+    $paths = @(Get-DotfilesRunnerKeyPaths -Clone $Clone)
+    if ($paths.Count -eq 0) { $paths = @('win/runner') }
+    $r = Invoke-DotfilesRunnerGit -Git $Git -Clone $Clone -Arguments (@('status', '--porcelain', '--untracked-files=all', '--') + $paths)
     if ($r.ExitCode -ne 0) { return $false }
     [bool](@($r.Lines | Where-Object { "$_".Trim() }).Count -gt 0)
 }

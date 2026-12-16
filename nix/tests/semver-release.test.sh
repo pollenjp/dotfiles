@@ -14,7 +14,8 @@
 #     - CHANGELOG.md に Unreleased しかなく該当版の節が無いなら exit 1
 #     - タグ名が VERSION と不一致 (例: v9.9.9) なら exit 1
 #   - release-publish.sh:
-#     - --collect: 公開済みの key12 Pre-release はダウンロードして再利用 (need_build=false)、未公開は need_build=true
+#     - --collect: 公開済みの key12 Pre-release はダウンロードして再利用 (need_build=false)、未公開は need_build=true。runner の key は
+#       win/runner/release-key-paths.txt の dir の tree から .github/scripts/tree-key.sh で作る
 #     - --finalize --dry-run: 全アセット検証と release-manifest.json (+ .sha256) 生成を行い gh release create を呼ばない
 #     - --finalize (v1.0.0-rc.1): --prerelease を付けて gh release create を呼ぶ
 #     - --finalize (v1.0.0): --latest (非 prerelease) を付けて gh release create を呼ぶ
@@ -87,7 +88,7 @@ fi
 # 仮リポジトリ生成ヘルパ
 make_fixture_repo() {
   local dir=$1
-  mkdir -p "${dir}/.github" "${dir}/nix/lib" "${dir}/win/runner" "${dir}/nix/pkgs/pjp-tools" "${dir}/nix/pkgs/agent-selector" "${dir}/nix/pkgs/pjp-ghq-pull"
+  mkdir -p "${dir}/.github" "${dir}/nix/lib" "${dir}/win/runner" "${dir}/nix/pkgs/pjp-tools/crates/pjp-render" "${dir}/nix/pkgs/agent-selector" "${dir}/nix/pkgs/pjp-ghq-pull"
   printf '1.0.0\n' >"${dir}/VERSION"
   printf '"1.0.0"\n' >"${dir}/nix/lib/version.nix"
   cat >"${dir}/CHANGELOG.md" <<'EOF'
@@ -101,6 +102,8 @@ make_fixture_repo() {
 EOF
   cp "${repo_root}/.github/release-artifacts.json" "${dir}/.github/release-artifacts.json"
   printf 'runner\n' >"${dir}/win/runner/Cargo.toml"
+  cp "${repo_root}/win/runner/release-key-paths.txt" "${dir}/win/runner/release-key-paths.txt"
+  printf 'render\n' >"${dir}/nix/pkgs/pjp-tools/crates/pjp-render/Cargo.toml"
   printf 'tools\n' >"${dir}/nix/pkgs/pjp-tools/Cargo.toml"
   printf 'selector\n' >"${dir}/nix/pkgs/agent-selector/Cargo.toml"
   printf 'ghq-pull\n' >"${dir}/nix/pkgs/pjp-ghq-pull/Cargo.toml"
@@ -143,7 +146,13 @@ git -C "${pub_repo}" init --quiet --initial-branch=main
 git -C "${pub_repo}" -c user.name=t -c user.email=t@example.invalid add --all
 git -C "${pub_repo}" -c user.name=t -c user.email=t@example.invalid commit --quiet -m init
 head_sha=$(git -C "${pub_repo}" rev-parse HEAD)
-win_key=$(git -C "${pub_repo}" rev-parse HEAD:win/runner)
+# runner の key は win/runner/release-key-paths.txt の dir の tree から作る (win/runner の tree の hash そのものではない)
+win_key=$(bash "${repo_root}/.github/scripts/tree-key.sh" --repo "${pub_repo}" --paths-file win/runner/release-key-paths.txt)
+if [[ ${win_key} =~ ^[0-9a-f]{40}$ && ${win_key} != "$(git -C "${pub_repo}" rev-parse HEAD:win/runner)" ]]; then
+  ok "runner の key は win/runner と pjp-render の tree から作る 40 字"
+else
+  ng "runner の key" "${win_key}"
+fi
 pjp_key=$(git -C "${pub_repo}" rev-parse HEAD:nix/pkgs/pjp-tools)
 sel_key=$(git -C "${pub_repo}" rev-parse HEAD:nix/pkgs/agent-selector)
 ghq_key=$(git -C "${pub_repo}" rev-parse HEAD:nix/pkgs/pjp-ghq-pull)
@@ -154,7 +163,7 @@ ghq_tag="pjp-ghq-pull-${ghq_key:0:12}"
 
 sys_bin="${work}/sys-bin"
 mkdir -p "${sys_bin}"
-for cmd in bash env git jq awk grep sed tr cat cp mkdir mktemp rm dirname basename sha256sum; do
+for cmd in bash env git jq awk grep sed tr cat cp cut mkdir mktemp rm dirname basename sha256sum; do
   cmd_path=$(command -v "${cmd}")
   ln -s "${cmd_path}" "${sys_bin}/${cmd}"
 done

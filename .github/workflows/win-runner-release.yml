@@ -4,7 +4,8 @@ name: win-runner-release
 # dotfiles-private の docs/adr/117_win_runner_exe_release_*)。PC の PowerShell の dotfiles 関数 (win/powershell/Invoke-DotfilesRunner.ps1) が、
 # clone の HEAD の win/runner に合う key の exe を落として使うので、minimum の PC に Visual Studio Build Tools と rustup が要らない。
 #
-# - key は win/runner の git の tree の hash (git rev-parse HEAD:win/runner)。Release は win-runner-<key の頭 12 字> (prerelease)、asset は
+# - key は win/runner/release-key-paths.txt に並べた dir (win/runner と、runner が path で読む crate の nix/pkgs/pjp-tools/crates/pjp-render) の
+#   git の tree から作る 40 字 (.github/scripts/tree-key.sh)。Release は win-runner-<key の頭 12 字> (prerelease)、asset は
 #   dotfiles-win.exe (C ランタイムを静的にリンクし、key と作った commit を埋める) と dotfiles-win.exe.sha256
 # - build の job (書けない token) が作って確かめ (Visual C++ の runtime の DLL を読まない・version の key・雛形のホストの値の list・launcher の通しの
 #   試験)、artifact に上げる。公開の job (書ける token) は artifact を落として Release に置き、attestation を作り、古い Release を消す
@@ -18,6 +19,9 @@ on:
     branches: [main]
     paths:
       - "win/runner/**"
+      # runner が path で読む crate (key を作る dir。win/runner/release-key-paths.txt)
+      - "nix/pkgs/pjp-tools/crates/pjp-render/**"
+      - ".github/scripts/tree-key.sh"
       - "win/powershell/Invoke-DotfilesRunner.ps1"
       - "win/templates/host.minimum.toml"
       - ".github/workflows/win-runner-release.yml"
@@ -25,6 +29,9 @@ on:
   pull_request:
     paths:
       - "win/runner/**"
+      # runner が path で読む crate (key を作る dir。win/runner/release-key-paths.txt)
+      - "nix/pkgs/pjp-tools/crates/pjp-render/**"
+      - ".github/scripts/tree-key.sh"
       - "win/powershell/Invoke-DotfilesRunner.ps1"
       - "win/templates/host.minimum.toml"
       - ".github/workflows/win-runner-release.yml"
@@ -53,18 +60,18 @@ jobs:
     outputs:
       key: ${{ steps.key.outputs.key }}
     steps:
-      # PR は merge の結果でなく PR の head を build する (key を PR の branch の win/runner と同じにし、artifact の exe を、PR の branch を
+      # PR は merge の結果でなく PR の head を build する (key を PR の branch の key と同じにし、artifact の exe を、PR の branch を
       # checkout した PC の置き場にそのまま置いて試せるように。merge の結果の確かめは win-runner.yml)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
-      - name: key (win/runner の git の tree の hash)
+      - name: key (win/runner と、runner が読む crate の git の tree から作る)
         id: key
         shell: bash
         run: |
-          key=$(git rev-parse HEAD:win/runner)
+          key=$(bash .github/scripts/tree-key.sh --paths-file win/runner/release-key-paths.txt)
           echo "key=${key}" >>"${GITHUB_OUTPUT}"
           echo "key: ${key}"
 

@@ -24,6 +24,9 @@ sha2 = { version = "0.11.1", default-features = false }
 winquote = "0.1.1"
 # 読むだけ (win/manifest.toml・dotfiles-private の win/hosts/*.toml・nix/home/modules/git.toml)。書き出し (display) は使わない
 toml = { version = "1.2.1", default-features = false, features = ["std", "parse", "serde"] }
+# skill と共通指示の条件ブロックの render (Linux の pjp render と同じ 1 つの実装。std だけの crate)。この dir を変えると runner の Release の
+# key も変わる (key は win/runner と、この crate の dir の git の tree の hash から作る。win/README.md の「runner の exe (Release)」)
+pjp-render = { path = "../../nix/pkgs/pjp-tools/crates/pjp-render" }
 
 [lints.rust]
 # OS の API は外のコマンド (pwsh・git・cmd) で呼ぶ。unsafe を書く所を作らない

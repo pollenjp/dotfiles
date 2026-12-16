@@ -13,7 +13,8 @@
 #   - .sha256 が合わない Release からは置かずに、終了コード 2 で止まる
 #   - Release が無い (404) なら、直し方を出して終了コード 2 で止まる
 #   - 第 1 段 (win-runner-<key12>) が 404 のとき、clone の VERSION から第 2 段 (v<VERSION>) へフォールバックして成功する
-#   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD:win/runner と不一致のときは終了コード 2 で拒否し、置き場に残さない
+#   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD の key (win/runner/release-key-paths.txt の dir の tree から作る) と不一致のときは
+#     終了コード 2 で拒否し、置き場に残さない
 #
 # 判定は終了コード・置いたファイル・ASCII の字 (tag・HTTP 404・dotfiles --self-update) で見る (windows-latest のコンソールの既定の文字コードでは、
 # 子の pwsh が出す日本語が ? に化けることがある。読めるログのために、コンソールは UTF-8 にもしておく)
@@ -32,7 +33,10 @@ try {
 
 $launcher = Join-Path $Clone 'win\powershell\Invoke-DotfilesRunner.ps1'
 $hostFile = Join-Path $Clone 'win\templates\host.minimum.toml'
-$key = "$(@(& git -C $Clone rev-parse 'HEAD:win/runner')[0])".Trim()
+# key は launcher と同じ関数で作る (dot-source しても本体は走らない)
+. $launcher
+$key = Get-DotfilesRunnerCloneKey -Git 'git' -Clone $Clone
+if (-not $key) { throw "clone ($Clone) の key を作れない" }
 $tag = "win-runner-$($key.Substring(0, 12))"
 $version = ([IO.File]::ReadAllText((Join-Path $Clone 'VERSION'))).Trim()
 $versionTag = "v$version"
@@ -130,16 +134,18 @@ try {
     $placed = @('dotfiles-win.exe', 'dotfiles-win.exe.sha256', 'verified' | Where-Object { Test-Path -LiteralPath (Join-Path $cache $_) -PathType Leaf })
     Assert-That '第 2 段フォールバックでも exe・.sha256・verified を置く' ($placed.Count -eq 3) @("placed: $($placed -join ', ')")
 
-    # 第 2 段の exe の key が clone の HEAD:win/runner と異なる場合 (別コミットの古い exe) は拒否し置き場に残さない
+    # 第 2 段の exe の key が clone の HEAD の key と異なる場合 (別コミットの古い exe) は拒否し置き場に残さない
     $otherClone = Join-Path $root 'other-clone'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $otherClone 'win\runner\src')
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $otherClone 'win\runner\src'), (Join-Path $otherClone 'nix\pkgs\pjp-tools\crates\pjp-render\src')
     [IO.File]::WriteAllText((Join-Path $otherClone 'VERSION'), "$version`n")
     [IO.File]::WriteAllText((Join-Path $otherClone 'win\runner\Cargo.toml'), "[package]`nname = `"other`"`n")
     [IO.File]::WriteAllText((Join-Path $otherClone 'win\runner\src\main.rs'), "fn main() {}`n")
+    Copy-Item -LiteralPath (Join-Path $Clone 'win\runner\release-key-paths.txt') -Destination (Join-Path $otherClone 'win\runner\release-key-paths.txt')
+    [IO.File]::WriteAllText((Join-Path $otherClone 'nix\pkgs\pjp-tools\crates\pjp-render\src\lib.rs'), "`n")
     $null = & git -C $otherClone init --quiet --initial-branch=main
     $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid add --all
     $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid commit --quiet -m other
-    $otherKey = "$(@(& git -C $otherClone rev-parse 'HEAD:win/runner')[0])".Trim()
+    $otherKey = Get-DotfilesRunnerCloneKey -Git 'git' -Clone $otherClone
     $lad = Join-Path $root 'lad5'
     $r = Invoke-Launcher -LocalAppData $lad -BaseUrl "$base/fallback" -ClonePath $otherClone
     $otherExe = [IO.Path]::Combine($lad, 'dotfiles', 'runner', $otherKey, 'dotfiles-win.exe')
