@@ -8,12 +8,21 @@ use crate::json;
 use crate::render::{RenderOptions, render_file};
 
 /// rule を `opts.agent` 向けに render する。claude は render だけ、agy は render した後に [`convert_rule_to_agy`]。codex は誤り
-/// (Codex CLI は rule を読まない)。`stem` を省けばファイル名から `.md` を除いたもの。
+/// (Codex CLI は rule を読まない)。`stem` を省けばファイル名から `.md` を除いたもの。`@include` の root は `opts.include_root` か、
+/// rule のファイルの dir (rule は skill の dir の外に置くので、上の `SKILL.md` をたどらない)。
 pub fn render_rule(
     path: &Path,
     stem: Option<&str>,
     opts: &RenderOptions,
 ) -> Result<String, String> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let opts = &RenderOptions {
+        include_root: Some(opts.include_root.unwrap_or(dir)),
+        ..*opts
+    };
     match opts.agent {
         Agent::Claude => render_file(path, opts),
         Agent::Agy => {
@@ -179,6 +188,7 @@ mod tests {
     //! - paths: (列・`[…]`) が trigger: glob + 二重引用符の globs: + description: に変わり、paths: の無い rule は trigger: always_on に、
     //!   trigger: のある rule はその trigger: のままになる。description: は frontmatter・最初の見出し・stem の順
     //! - render-rule は claude では条件ブロックの展開だけ、agy では展開してから変える。codex は誤り
+    //! - render-rule の `@include` は、root を渡さなければ rule の dir の中だけを読む (上の dir の `SKILL.md` で広げない)
 
     use super::*;
     use crate::host::Host;
@@ -229,5 +239,26 @@ mod tests {
             "---\ntrigger: glob\nglobs: \"**/*.rs\"\ndescription: \"Rust\"\n---\n# Rust\n\nAGY_RULE\nOP\n"
         );
         assert!(render_rule(&f, None, &opts(Agent::Codex)).is_err());
+    }
+
+    #[test]
+    fn keeps_rule_includes_inside_the_rule_dir() {
+        let t = TempDir::new("rule-root");
+        // 上の dir の SKILL.md (repo の外の skill) と、その隣の秘密
+        t.write("SKILL.md", "unrelated\n");
+        t.write("secret.md", "secret\n");
+        t.write("clone/rules/_part.md", "PART\n");
+        let ok = t.write("clone/rules/ok.md", "<!-- @include: _part.md -->\n");
+        let up = t.write("clone/rules/up.md", "<!-- @include: ../../secret.md -->\n");
+        let opts = RenderOptions::new(Agent::Claude);
+        assert_eq!(render_rule(&ok, None, &opts).unwrap(), "PART\n");
+        let e = render_rule(&up, None, &opts).unwrap_err();
+        assert!(e.contains("include-root"), "{e}");
+        // root を渡せば、その中は読める
+        let wide = RenderOptions {
+            include_root: Some(t.path()),
+            ..opts
+        };
+        assert_eq!(render_rule(&up, None, &wide).unwrap(), "secret\n");
     }
 }

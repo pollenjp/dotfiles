@@ -184,6 +184,8 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
             let opts = RenderOptions {
                 host: Some(agent_render::host_of(&ctx.host)),
                 visibility: Some(Visibility::Private),
+                // @include は rules/ の中だけを読む (上の dir の SKILL.md で root を広げない)
+                include_root: Some(&src_dir),
                 ..RenderOptions::new(Agent::Claude)
             };
             let rendered = match agent_render::render_file(&src, &opts) {

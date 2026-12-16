@@ -4,7 +4,7 @@
 //! - ブロック (`@agent`・`@host`・`@private`) は stack で持ち、自由に入れ子にできる。`@elif-agent` は一番内側が `@agent` のときだけ、
 //!   `@else` は各ブロックに 1 回だけ。閉じていない・対応の無い `@else`・`@end` は誤り
 //! - fenced code block の中の行はディレクティブとして読まない (`@SKILL_DIR@` だけは中も置き換える)
-//! - `@include` はファイルごとに別の stack で読む (ブロックはファイルの中で閉じる)。出ない枝の `@include` は読まない
+//! - `@include` はファイルごとに別の stack で読む (ブロックも fenced code block もファイルの中で閉じる)。出ない枝の `@include` は読まない
 //! - 出力の行は、最後に頭と末尾の空行を除き、続く空行を 1 行に詰め、非空なら末尾に改行を 1 つ付ける
 
 use std::path::{Component, Path, PathBuf};
@@ -80,7 +80,8 @@ pub fn skill_dir_str(path: &Path) -> String {
     normalize_skill_dir(&path.to_string_lossy())
 }
 
-/// `@include` の既定の root: `path` の dir から上へたどって最初に `SKILL.md` のある dir (skill の dir)。無ければ `path` の dir。
+/// `@include` の既定の root: `path` の dir から上へたどって最初に `SKILL.md` のある dir (skill の dir)。git の work tree の頭 (`.git`
+/// のある dir) より上へはたどらない (repo の外の `SKILL.md` を skill の dir と取り違えて、root を広げない)。見つからなければ `path` の dir。
 pub fn default_include_root(path: &Path) -> PathBuf {
     let parent = path
         .parent()
@@ -91,6 +92,9 @@ pub fn default_include_root(path: &Path) -> PathBuf {
     while let Some(d) = dir {
         if d.join("SKILL.md").is_file() {
             return d.to_path_buf();
+        }
+        if d.join(".git").exists() {
+            break;
         }
         dir = d.parent();
     }
@@ -485,6 +489,14 @@ impl Engine {
                 top.kind.name()
             )));
         }
+        // @include で読んだファイルの fence が開いたままだと、入れた所の後ろの行が、render の読み方 (ファイルごとに fence を閉じる)
+        // と出力の Markdown (fence が続く) とでずれる (export-public の写しを render した結果も変わる)
+        if depth > 0 && fence.is_some() {
+            return Err(wrap(
+                "EOF: fenced code block が閉じられていません (@include で読むファイルは、開いた fence を閉じて終えます)"
+                    .to_string(),
+            ));
+        }
         Ok(out)
     }
 
@@ -589,7 +601,9 @@ mod tests {
     //! - `@agent`・`@host`・`@private` を自由に入れ子にでき、出ない外側の中の内側は出ない。`@elif-agent` は一番内側が `@agent` の
     //!   ときだけ。`@else` の重複・対応の無い `@else`/`@end`/`@elif-agent`・EOF の閉じ忘れは誤り
     //! - `@include` は今のファイルの dir からの相対パスで読み、中にも全ディレクティブを当てる。出ない枝の `@include` は読まない
-    //!   (無いファイルでも誤りにしない)。root の外 (`..`・symlink・絶対パス)・無いファイル・循環・9 段目は誤り
+    //!   (無いファイルでも誤りにしない)。root の外 (`..`・symlink・絶対パス)・無いファイル・循環・9 段目・fence を開いたまま終わる
+    //!   ファイルは誤り (一番上のファイルの閉じない fence は Markdown と同じく文末まで)
+    //! - 既定の root は上へたどった skill の dir で、git の work tree の頭より上の `SKILL.md` はたどらない
     //! - 相対パスは `/`・`\\` の段ごとにつなぎ、`..` は字の上で上がる (Windows の `\\?\` の付いたパスでも)
     //! - export の部分 render は `@private` と `@host: privateSkills`・`@host: devTracker` だけを畳み (否定は残す)、`@agent` 系と
     //!   `@host: onePassword` はディレクティブのまま、入れ子の内側だけを畳む。`@SKILL_DIR@` は残す
@@ -951,6 +965,43 @@ C-private
                 err("via-link.md")
             );
         }
+    }
+
+    #[test]
+    fn rejects_an_included_file_that_leaves_a_fence_open() {
+        let t = TempDir::new("include-fence");
+        t.write(
+            "s/SKILL.md",
+            "<!-- @include: part.md -->\n<!-- @agent: claude -->\nclaude\n<!-- @end -->\n",
+        );
+        t.write("s/part.md", "```sh\necho open\n");
+        let opts = RenderOptions::new(Agent::Claude);
+        let e = render_file(&t.path().join("s/SKILL.md"), &opts).unwrap_err();
+        assert!(e.contains("part.md: EOF: fenced code block"), "{e}");
+        // 一番上のファイルの閉じない fence は、Markdown と同じく文末まで code block
+        let top = t.write("s/top.md", "x\n```\n<!-- @agent: agy -->\n");
+        assert_eq!(
+            render_file(&top, &opts).unwrap(),
+            "x\n```\n<!-- @agent: agy -->\n"
+        );
+    }
+
+    #[test]
+    fn stops_the_default_root_at_the_git_work_tree() {
+        let t = TempDir::new("include-root-git");
+        // repo の外 (上) の SKILL.md と、その隣の秘密
+        t.write("SKILL.md", "unrelated\n");
+        t.write("secret.md", "secret\n");
+        t.write("repo/.git/HEAD", "ref: refs/heads/main\n");
+        let rule = t.write("repo/rules/r.md", "<!-- @include: ../../secret.md -->\n");
+        let canon = |rel: &str| std::fs::canonicalize(t.path().join(rel)).unwrap();
+        assert_eq!(default_include_root(&rule), canon("repo/rules"));
+        let e = render_file(&rule, &RenderOptions::new(Agent::Claude)).unwrap_err();
+        assert!(e.contains("include-root"), "{e}");
+        // work tree の中の skill の dir へはたどる
+        t.write("repo/skills/s/SKILL.md", "x\n");
+        let reference = t.write("repo/skills/s/references/a.md", "y\n");
+        assert_eq!(default_include_root(&reference), canon("repo/skills/s"));
     }
 
     #[test]

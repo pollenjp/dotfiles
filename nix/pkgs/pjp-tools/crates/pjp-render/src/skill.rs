@@ -147,7 +147,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// 複数の skill を `dest/<名前>/` へ出す (Nix の home-manager の build が使う)。`metadata.pjp-targets` にエージェントを含まない skill は
+/// 複数の skill を `dest/<名前>/` へ出す。`metadata.pjp-targets` にエージェントを含まない skill は
 /// 出さない。`@SKILL_DIR@` は渡した skill の dir (`/` 区切り)。出した名前を返す。
 pub fn build_public_skills(
     dest: &Path,
