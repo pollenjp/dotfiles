@@ -23,8 +23,10 @@
 #   - host-features が group.json の tools の 3 条件から --host の字を出す (無い・読めないときは onePassword だけ)
 #   - export-public が private な skill から印つきで public な写しを作る (印が無ければ落ちる)
 #   - pjp-render の探し方: PJP_RENDER を先に使い (which で出す)、起こせなければ 1。PATH にも nix にも無ければ、入れ方を出して 1
-#   - source の pjp-render を PATH の pjp-render より先に使う (偽の nix で確かめる): dotfiles の checkout では path:<nix>#pjp-render を作り、
-#     nix/pkgs/pjp-tools の tree の hash で控えて 2 回目は作らない。commit していない変更があれば、その中身ごとに作り直して控える。
+#   - source の pjp-render を PATH の pjp-render より先に使う (偽の nix で確かめる): dotfiles の checkout では、変更が無ければ HEAD の
+#     commit の tree だけを読む git+file (shallow=1) を作り、nix/pkgs/pjp-tools の tree の hash で控えて 2 回目は作らない。commit して
+#     いない変更があれば、git が追うファイルと ignore に当たらない新しいファイルだけを一時 dir に写して (gitignore した target/ は写さない)
+#     作り、その中身ごとに控えて、一時 dir を消す。
 #     nix/scripts だけの checkout では github:pollenjp/dotfiles/<commit>?dir=nix#pjp-render を作って commit で控える。nix で作れなければ
 #     PATH の exe を使わずに 1。nix が無ければ PATH の exe を使い、版が違いうると知らせる
 
@@ -424,7 +426,7 @@ dot_top=$(cd "${dot}" && pwd -P)
 dot_rev=$(git -C "${dot}" rev-parse HEAD)
 first=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
 if [[ ${first} == "${work}/store/out-1/bin/pjp-render" && $(nix_calls) == 1 ]] \
-  && grep -qxF -- "--extra-experimental-features nix-command flakes build --no-link --print-out-paths git+file://${dot_top}?dir=nix&rev=${dot_rev}#pjp-render" "${nix_log}"; then
+  && grep -qxF -- "--extra-experimental-features nix-command flakes build --no-link --print-out-paths git+file://${dot_top}?dir=nix&rev=${dot_rev}&shallow=1#pjp-render" "${nix_log}"; then
   ok "dotfiles の checkout では、PATH の pjp-render より先に、HEAD の commit の tree だけを読む git+file の pjp-render を作って使う"
 else
   ng "dotfiles の checkout の source" "which=${first} calls=$(nix_calls) log=$(cat "${nix_log}")"

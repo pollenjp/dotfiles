@@ -21,7 +21,8 @@
 #   2. この script の source の pjp-render。控え (${XDG_CACHE_HOME:-~/.cache}/dotfiles/pjp-render/<名前>。中身は exe のパス) があれば使い、
 #      無ければ nix で作って控える:
 #      - この script の隣に nix/flake.nix がある (dotfiles の checkout) なら、その flake の pjp-render。nix/pkgs/pjp-tools に commit して
-#        いない変更が無ければ、HEAD の commit の tree だけを読む git+file://<repo>?dir=nix&rev=<HEAD>#pjp-render (控えの名前は
+#        いない変更が無ければ、HEAD の commit の tree だけを読む git+file://<repo>?dir=nix&rev=<HEAD>&shallow=1#pjp-render (CI の
+#        shallow clone でも読めるように shallow=1。履歴の数は要らない。控えの名前は
 #        tree-<nix/pkgs/pjp-tools の git の tree の hash>)。あれば、nix/ の下の git が追うファイルと ignore に当たらない新しいファイルだけを
 #        一時 dir に写した path:<一時 dir>#pjp-render (控えの名前は work-<tree の hash と差分 (未追跡のファイルも) の SHA-256>)。どちらも
 #        gitignore した build の残り (nix/pkgs/pjp-tools/target/ など) を nix の store に写さない。git で読めない checkout だけは
@@ -123,12 +124,17 @@ build_checkout() {
   case ${key} in
     tree-*)
       top=$(git -C "${nix_dir}" rev-parse --show-toplevel) && rev=$(git -C "${nix_dir}" rev-parse HEAD) || return 1
-      nix_build "git+file://${top}?dir=nix&rev=${rev}#pjp-render" "${key}"
+      nix_build "git+file://${top}?dir=nix&rev=${rev}&shallow=1#pjp-render" "${key}"
       ;;
     work-*)
       tmp=$(mktemp -d "${TMPDIR:-/tmp}/pjp-render-src.XXXXXX") || return 1
+      # 止められても (Ctrl+C・TERM) 一時 dir を残さない
+      trap 'rm -rf -- "${tmp}"' EXIT
+      trap 'rm -rf -- "${tmp}"; exit 130' INT
+      trap 'rm -rf -- "${tmp}"; exit 143' TERM
       copy_tracked "${tmp}" && nix_build "path:${tmp}#pjp-render" "${key}" || rc=1
       rm -rf -- "${tmp}"
+      trap - EXIT INT TERM
       return "${rc}"
       ;;
     *)
