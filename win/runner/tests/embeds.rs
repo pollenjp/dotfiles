@@ -1,6 +1,7 @@
 //! runner の exe に埋めるファイルは win/runner の中だけにする (dotfiles-private の docs/adr/117_win_runner_exe_release_*)。
 //!
-//! Release の exe は、clone の HEAD の、`release-key-paths.txt` に並べた dir (`win/runner` と、path で読む crate) の git の tree から作る key で
+//! Release の exe は、clone の HEAD の、`release-key-paths.txt` に並べたパス (`win/runner`・path で読む crate・その crate が値を継ぐ workspace の
+//! `Cargo.toml`) の git の object から作る key で
 //! 選ぶ (`.github/workflows/win-runner-release.yml`・`win/powershell/Invoke-DotfilesRunner.ps1`)。exe が win/runner の外のファイルを
 //! `include_str!`・`include_bytes!` で埋めると、そのファイルが変わっても key が変わらず、古い中身の exe が選ばれる。外のファイルは、動くときに clone から読む (`steps::t3_code_settings` の
 //! managed-settings.json と同じ形)。
@@ -10,8 +11,9 @@
 //! - `src` の下の `include_str!("…")`・`include_bytes!("…")`・`include!("…")`・`#[path = "…"]` の字を拾い、その .rs の場所から解いたパスが
 //!   win/runner の下にある
 //! - build script (`build.rs`) を置かない (置くなら、それが読むファイルも key に入るかを確かめ直す)
-//! - `Cargo.toml` の依存の `path =` は、key を作る tree (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に
-//!   入らない)
+//! - `Cargo.toml` の依存の `path =` は、key を作るパス (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に
+//!   入らない)。その crate が `workspace = true` で値を継ぐなら、継ぐ元の workspace の `Cargo.toml` も並べてある (edition・rust-version・
+//!   lints が build を変える)
 
 use std::path::{Component, Path, PathBuf};
 
@@ -109,10 +111,12 @@ fn has_no_build_script() {
     );
 }
 
-/// 依存の path = は、key を作る tree (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に入らない)
+/// 依存の path = は、key を作るパス (`release-key-paths.txt`) に並べた dir の crate だけ (ほかの dir の crate の中身は key に入らない)。
+/// その crate が workspace = true で値を継ぐなら、継ぐ元の workspace の Cargo.toml も並べてある
 #[test]
 fn path_dependencies_are_in_the_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = root.parent().and_then(Path::parent).unwrap();
     let text = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let keys: Vec<String> = std::fs::read_to_string(root.join("release-key-paths.txt"))
         .unwrap()
@@ -157,4 +161,48 @@ fn path_dependencies_are_in_the_key() {
             .any(|f| f == "nix/pkgs/pjp-tools/crates/pjp-render"),
         "{found:?}"
     );
+    // 値を継ぐ workspace の Cargo.toml
+    let mut workspaces = Vec::new();
+    for rel in &found {
+        let manifest = std::fs::read_to_string(repo.join(rel).join("Cargo.toml")).unwrap();
+        let inherits = manifest
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .any(|l| l.contains("workspace = true"));
+        if !inherits {
+            continue;
+        }
+        let ws = workspace_manifest_of(repo, rel)
+            .unwrap_or_else(|| panic!("{rel} が値を継ぐ workspace の Cargo.toml が見つからない"));
+        assert!(
+            keys.contains(&ws),
+            "{rel} が値を継ぐ {ws} が release-key-paths.txt に無い (edition・lints を変えても key が変わらない)"
+        );
+        workspaces.push(ws);
+    }
+    assert!(
+        workspaces
+            .iter()
+            .any(|w| w == "nix/pkgs/pjp-tools/Cargo.toml"),
+        "{workspaces:?}"
+    );
+}
+
+/// `rel` (repo の root からの crate の dir) の上の dir のうち、`[workspace]` のある Cargo.toml (repo の root からの相対パス)
+fn workspace_manifest_of(repo: &Path, rel: &str) -> Option<String> {
+    let mut segs: Vec<&str> = rel.split('/').collect();
+    while segs.pop().is_some() {
+        let candidate = if segs.is_empty() {
+            "Cargo.toml".to_string()
+        } else {
+            format!("{}/Cargo.toml", segs.join("/"))
+        };
+        let Ok(text) = std::fs::read_to_string(repo.join(&candidate)) else {
+            continue;
+        };
+        if text.lines().any(|l| l.trim() == "[workspace]") {
+            return Some(candidate);
+        }
+    }
+    None
 }

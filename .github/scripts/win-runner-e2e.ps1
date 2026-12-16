@@ -13,7 +13,7 @@
 #   - .sha256 が合わない Release からは置かずに、終了コード 2 で止まる
 #   - Release が無い (404) なら、直し方を出して終了コード 2 で止まる
 #   - 第 1 段 (win-runner-<key12>) が 404 のとき、clone の VERSION から第 2 段 (v<VERSION>) へフォールバックして成功する
-#   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD の key (win/runner/release-key-paths.txt の dir の tree から作る) と不一致のときは
+#   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD の key (win/runner/release-key-paths.txt のパスの git の object から作る) と不一致のときは
 #     終了コード 2 で拒否し、置き場に残さない
 #
 # 判定は終了コード・置いたファイル・ASCII の字 (tag・HTTP 404・dotfiles --self-update) で見る (windows-latest のコンソールの既定の文字コードでは、
@@ -142,6 +142,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $otherClone 'win\runner\src\main.rs'), "fn main() {}`n")
     Copy-Item -LiteralPath (Join-Path $Clone 'win\runner\release-key-paths.txt') -Destination (Join-Path $otherClone 'win\runner\release-key-paths.txt')
     [IO.File]::WriteAllText((Join-Path $otherClone 'nix\pkgs\pjp-tools\crates\pjp-render\src\lib.rs'), "`n")
+    [IO.File]::WriteAllText((Join-Path $otherClone 'nix\pkgs\pjp-tools\Cargo.toml'), "[workspace]`n")
     $null = & git -C $otherClone init --quiet --initial-branch=main
     $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid add --all
     $null = & git -C $otherClone -c user.name=t -c user.email=t@example.invalid commit --quiet -m other

@@ -5,13 +5,14 @@
 #   Invoke-DotfilesRunner.ps1 <clone> [<runner の引数>…]
 #
 # runner の exe は CI (.github/workflows/win-runner-release.yml) が作り、public な dotfiles の GitHub の Release に置く。key は clone の HEAD の、
-# win/runner/release-key-paths.txt に並べた dir (win/runner と、runner が path で読む crate) の git の tree から作る 40 字 (1 つならその tree の hash、
-# 2 つ以上なら「<パス> <tree の hash>」の行をつないだ字の SHA-256 の頭 40 字。Get-DotfilesRunnerKeyFromTrees) で、Release は
+# win/runner/release-key-paths.txt に並べたパス (win/runner・runner が path で読む crate・その crate が値を継ぐ workspace の Cargo.toml) の git の
+# object (dir は tree・ファイルは blob) の hash から作る 40 字 (1 つならその hash、2 つ以上なら「<パス> <hash>」の行をつないだ字の SHA-256 の
+# 頭 40 字。Get-DotfilesRunnerKeyFromTrees) で、Release は
 # win-runner-<key の頭 12 字>、asset は dotfiles-win.exe と dotfiles-win.exe.sha256。この script は、clone に合う key の exe を %LOCALAPPDATA%\dotfiles\runner\<key>\ に置き (無ければ落として sha256 と、exe が
 # version で名乗る key を確かめてから)、runner の引数の 1 つ目の後ろに --repo <clone> を差し込んで起こす。
 #
 # 選び方 (環境変数 DOTFILES_RUNNER。空なら自動):
-#   - 自動: 置き場の exe を使う。無ければ落とす。runner の dir (key を作る dir) に commit していない変更があれば cargo で build する (cargo が無ければ ⚠ を出して
+#   - 自動: 置き場の exe を使う。無ければ落とす。runner を作るファイル (key を作るパス) に commit していない変更があれば cargo で build する (cargo が無ければ ⚠ を出して
 #     HEAD の exe で流す)。落とせない (Release が無い・つながらない) ときは cargo があれば build し、無ければ直し方を出して止まる
 #   - exe: cargo を使わない (落とせなければ止まる)
 #   - cargo: いつも win\runner で cargo run --quiet --release --locked -- <引数> (今までの形。--repo は渡さない: 手元の build の既定の clone は
@@ -55,7 +56,7 @@ function Test-DotfilesRunnerKey {
     [bool]("$Key" -cmatch '^[0-9a-f]{40}$')
 }
 
-# runner の Release の key を作る dir の並び (clone の win/runner/release-key-paths.txt の行。# で始まる行と空行は読まない)。読めなければ空
+# runner の Release の key を作るパスの並び (clone の win/runner/release-key-paths.txt の行。# で始まる行と空行は読まない)。読めなければ空
 function Get-DotfilesRunnerKeyPaths {
     param([string]$Clone)
     $file = [IO.Path]::Combine($Clone, 'win', 'runner', 'release-key-paths.txt')
@@ -68,7 +69,7 @@ function Get-DotfilesRunnerKeyPaths {
     @($text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
 }
 
-# tree の hash から key を作る (Paths と Trees は同じ並び)。1 つならその hash、2 つ以上なら「<パス> <hash>」の行 (LF で終える) をつないだ字の
+# git の object の hash から key を作る (Paths と Trees は同じ並び)。1 つならその hash、2 つ以上なら「<パス> <hash>」の行 (LF で終える) をつないだ字の
 # SHA-256 の頭 40 字 (小文字。.github/scripts/tree-key.sh と同じ式)
 function Get-DotfilesRunnerKeyFromTrees {
     param([string[]]$Paths, [string[]]$Trees)
@@ -194,12 +195,12 @@ function Get-DotfilesRunnerDecision {
     if ($Dirty) {
         if (($Mode -eq 'auto') -and $HaveCargo) {
             $result.Action = 'cargo'
-            $result.Notes = @('· runner の dir (win/runner・runner が読む crate) に commit していない変更があるので、手元で build する (cargo)')
+            $result.Notes = @('· runner を作るファイル (win/runner・runner が読む crate とその workspace の Cargo.toml) に commit していない変更があるので、手元で build する (cargo)')
             return $result
         }
         $why = 'cargo が無い'
         if ($Mode -eq 'exe') { $why = '$env:DOTFILES_RUNNER が exe' }
-        $result.Warn = @("⚠ runner の dir (win/runner・runner が読む crate) に commit していない変更があるが、$why ので HEAD の runner の exe で流す (変更は効かない)")
+        $result.Warn = @("⚠ runner を作るファイル (win/runner・runner が読む crate とその workspace の Cargo.toml) に commit していない変更があるが、$why ので HEAD の runner の exe で流す (変更は効かない)")
     }
     if ($Cached) { $result.Action = 'cached' } else { $result.Action = 'download' }
     $result
@@ -235,7 +236,7 @@ function Get-DotfilesRunnerHints {
     @(
         '→ merge の直後なら、CI が exe を作り終えるまで数分待って打ち直す'
         '→ clone が古ければ、dotfiles --self-update で進める (古い key の Release は 30 日で消える)'
-        '→ runner の dir (win/runner・runner が読む crate) を変えた commit が手元にあるなら、push して merge するか、win\bootstrap\Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる (cargo で build する)'
+        '→ runner を作るファイル (win/runner・runner が読む crate とその workspace の Cargo.toml) を変えた commit が手元にあるなら、push して merge するか、win\bootstrap\Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる (cargo で build する)'
         "→ github.com に届かない PC は、別の PC で落とした $($script:DotfilesRunnerExeName) と $($script:DotfilesRunnerShaName) を $CacheDir に置く (win/README.md の「runner の exe (Release)」)"
     )
 }
@@ -311,7 +312,7 @@ function Invoke-DotfilesRunnerGit {
     [pscustomobject]@{ ExitCode = $code; Lines = $lines }
 }
 
-# clone の HEAD の key (key を作る dir の tree の hash から Get-DotfilesRunnerKeyFromTrees で作る)。読めなければ Key は空で、Message に
+# clone の HEAD の key (key を作るパスの hash から Get-DotfilesRunnerKeyFromTrees で作る)。読めなければ Key は空で、Message に
 # わけ (git の出力の 1 行目)
 function Read-DotfilesRunnerCloneKey {
     param([string]$Git, [string]$Clone)
@@ -335,7 +336,8 @@ function Get-DotfilesRunnerCloneKey {
     (Read-DotfilesRunnerCloneKey -Git $Git -Clone $Clone).Key
 }
 
-# key を作る dir (win/runner と、runner が path で読む crate) に commit していない変更 (作業ツリー・index・未追跡のファイル) があるか
+# key を作るパス (win/runner・runner が path で読む crate・その workspace の Cargo.toml) に commit していない変更 (作業ツリー・index・未追跡の
+# ファイル) があるか
 function Test-DotfilesRunnerDirty {
     param([string]$Git, [string]$Clone)
     $paths = @(Get-DotfilesRunnerKeyPaths -Clone $Clone)

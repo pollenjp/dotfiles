@@ -1,7 +1,9 @@
-# runner の Release の key を作る git の tree (1 行 1 つ。repo の root からの相対パス。# で始まる行と空行は読まない)。
+# runner の Release の key を作るパス (1 行 1 つ。repo の root からの相対パス。dir でもファイルでもよい。# で始まる行と空行は読まない)。
 #
-# key は、1 つならその tree の hash (git rev-parse HEAD:<パス>)、2 つ以上なら「<パス> <tree の hash>」の行 (LF で終える) をこの並びで
-# つないだ字の SHA-256 の頭 40 字 (小文字の 16 進)。runner の exe の中身を決める dir を全部並べる (Cargo.toml の path の依存の crate も。
+# key は、1 つならその git の object (dir は tree・ファイルは blob) の hash (git rev-parse HEAD:<パス>)、2 つ以上なら「<パス> <hash>」の行
+# (LF で終える) をこの並びでつないだ字の SHA-256 の頭 40 字 (小文字の 16 進)。runner の exe の中身を決めるパスを全部並べる (Cargo.toml の
+# path の依存の crate の dir と、その crate が workspace = true で値 (edition・rust-version・lints など) を継ぐ workspace の Cargo.toml も。
 # tests/embeds.rs が確かめる)。並びや中身を変えると key が変わり、Release を作り直す
 win/runner
 nix/pkgs/pjp-tools/crates/pjp-render
+nix/pkgs/pjp-tools/Cargo.toml

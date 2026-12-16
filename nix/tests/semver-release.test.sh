@@ -15,7 +15,7 @@
 #     - タグ名が VERSION と不一致 (例: v9.9.9) なら exit 1
 #   - release-publish.sh:
 #     - --collect: 公開済みの key12 Pre-release はダウンロードして再利用 (need_build=false)、未公開は need_build=true。runner の key は
-#       win/runner/release-key-paths.txt の dir の tree から .github/scripts/tree-key.sh で作る
+#       win/runner/release-key-paths.txt のパスの git の object から .github/scripts/tree-key.sh で作る
 #     - --finalize --dry-run: 全アセット検証と release-manifest.json (+ .sha256) 生成を行い gh release create を呼ばない
 #     - --finalize (v1.0.0-rc.1): --prerelease を付けて gh release create を呼ぶ
 #     - --finalize (v1.0.0): --latest (非 prerelease) を付けて gh release create を呼ぶ
@@ -146,7 +146,7 @@ git -C "${pub_repo}" init --quiet --initial-branch=main
 git -C "${pub_repo}" -c user.name=t -c user.email=t@example.invalid add --all
 git -C "${pub_repo}" -c user.name=t -c user.email=t@example.invalid commit --quiet -m init
 head_sha=$(git -C "${pub_repo}" rev-parse HEAD)
-# runner の key は win/runner/release-key-paths.txt の dir の tree から作る (win/runner の tree の hash そのものではない)
+# runner の key は win/runner/release-key-paths.txt のパスの git の object から作る (win/runner の tree の hash そのものではない)
 win_key=$(bash "${repo_root}/.github/scripts/tree-key.sh" --repo "${pub_repo}" --paths-file win/runner/release-key-paths.txt)
 if [[ ${win_key} =~ ^[0-9a-f]{40}$ && ${win_key} != "$(git -C "${pub_repo}" rev-parse HEAD:win/runner)" ]]; then
   ok "runner の key は win/runner と pjp-render の tree から作る 40 字"

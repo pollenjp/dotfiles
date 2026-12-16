@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Windows の runner の exe を、key (win/runner/release-key-paths.txt の dir の git の tree から作る値) ごとの GitHub の Release に置く。.github/workflows/win-runner-release.yml の
+# Windows の runner の exe を、key (win/runner/release-key-paths.txt のパスの git の object から作る値) ごとの GitHub の Release に置く。.github/workflows/win-runner-release.yml の
 # 公開の job (--publish) と、PR の dry-run (--dry-run) が流す (win/README.md の「runner の exe (Release)」。dotfiles-private の
 # docs/adr/117_win_runner_exe_release_*)。
 #
@@ -126,7 +126,7 @@ stale_tags() {
 
 notes() {
   cat <<EOF
-Windows の runner (win/runner) の exe。key (win/runner/release-key-paths.txt の dir の git の tree から作る値) は ${key}、この key を初めて作った commit は ${commit}。
+Windows の runner (win/runner) の exe。key (win/runner/release-key-paths.txt のパスの git の object から作る値) は ${key}、この key を初めて作った commit は ${commit}。
 
 dotfiles の PowerShell の dotfiles 関数 (win/powershell/Invoke-DotfilesRunner.ps1) が、clone の HEAD に合う key の exe を落とし、dotfiles-win.exe.sha256 と、exe が version で名乗る key を確かめてから使う (win/README.md の「runner の exe (Release)」)。
 

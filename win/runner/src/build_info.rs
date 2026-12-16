@@ -4,7 +4,7 @@
 //!
 //! | 環境変数 | 中身 |
 //! | --- | --- |
-//! | `DOTFILES_WIN_RUNNER_KEY` | key。作った commit の、`win/runner/release-key-paths.txt` に並べた dir (`win/runner` と、path で読む crate) の git の tree から作る 40 字の 16 進 ([`key_of`]) |
+//! | `DOTFILES_WIN_RUNNER_KEY` | key。作った commit の、`win/runner/release-key-paths.txt` に並べたパス (`win/runner`・path で読む crate・その crate が値を継ぐ workspace の `Cargo.toml`) の git の object から作る 40 字の 16 進 ([`key_of`]) |
 //! | `DOTFILES_WIN_RUNNER_COMMIT` | 作った commit (40 字の 16 進) |
 //!
 //! 手元の `cargo run` (dotfiles 関数の cargo の道・runner を直す人) には無く、そのときは手元の build として扱う。key を埋めた exe は、
@@ -95,10 +95,10 @@ pub fn is_object_name(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// key を作る git の tree の並び (`win/runner/release-key-paths.txt`。repo の root からの相対パス)。
+/// key を作るパスの並び (`win/runner/release-key-paths.txt`。repo の root からの相対パス。dir もファイルもある)。
 const KEY_PATHS: &str = include_str!("../release-key-paths.txt");
 
-/// key を作る git の tree (repo の root からの相対パス。並びのまま。`#` で始まる行と空行は読まない)
+/// key を作るパス (repo の root からの相対パス。並びのまま。`#` で始まる行と空行は読まない)
 pub fn key_paths() -> Vec<&'static str> {
     KEY_PATHS
         .lines()
@@ -107,7 +107,8 @@ pub fn key_paths() -> Vec<&'static str> {
         .collect()
 }
 
-/// tree の hash から key を作る (`trees` は key_paths の並びの (パス, tree の hash))。1 つならその hash、2 つ以上なら
+/// git の object の hash から key を作る (`trees` は key_paths の並びの (パス, `git rev-parse HEAD:<パス>` の hash。dir は tree・ファイルは
+/// blob))。1 つならその hash、2 つ以上なら
 /// 「<パス> <hash>」の行 (LF で終える) をつないだ字の SHA-256 の頭 40 字 (`.github/scripts/tree-key.sh` と同じ式)。
 pub fn key_of(trees: &[(&str, &str)]) -> String {
     if let [(_, only)] = trees {
@@ -123,7 +124,8 @@ mod tests {
     //!
     //! - key と commit があれば `build=release`、無ければ空の値と `build=local`。1 行目は版
     //! - object の名前は 40 字の小文字の 16 進だけ
-    //! - key を作る tree は win/runner と pjp-render の crate の dir の 2 つ。key は 1 つなら tree の hash、2 つ以上なら行をつないだ字の
+    //! - key を作るパスは win/runner・pjp-render の crate の dir・pjp-render が値を継ぐ workspace の Cargo.toml の 3 つ。key は 1 つなら
+    //!   その hash、2 つ以上なら行をつないだ字の
     //!   SHA-256 の頭 40 字 (`.github/scripts/tree-key.sh` と同じ値。DOTFILES_WIN_BASH_PARITY=1 で突き合わせる)
 
     use super::*;
@@ -200,7 +202,11 @@ mod tests {
     fn key_paths_and_key_formula() {
         assert_eq!(
             key_paths(),
-            vec!["win/runner", "nix/pkgs/pjp-tools/crates/pjp-render"]
+            vec![
+                "win/runner",
+                "nix/pkgs/pjp-tools/crates/pjp-render",
+                "nix/pkgs/pjp-tools/Cargo.toml"
+            ]
         );
         assert_eq!(key_of(&[("win/runner", K)]), K);
         let two = key_of(&[

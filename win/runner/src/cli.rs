@@ -569,7 +569,7 @@ pub fn default_repo(release_key: Option<&str>, sys: &dyn Sys) -> Result<PathBuf,
         .to_path_buf())
 }
 
-/// Release の exe (`expected` がある) なら、clone の HEAD の key (`build_info::key_paths` の tree から `build_info::key_of` で作る) が自分を
+/// Release の exe (`expected` がある) なら、clone の HEAD の key (`build_info::key_paths` のパスの hash から `build_info::key_of` で作る) が自分を
 /// 作った key と同じかを確かめる (違う中身の runner が clone の manifest・ps1 を読まないように。直に打った・選び間違えたときの守り)。手元の
 /// build (`expected` が None) は何もしない。
 pub fn check_runner_key(expected: Option<&str>, repo: &Path, sys: &dyn Sys) -> Result<(), String> {
@@ -591,7 +591,8 @@ pub fn check_runner_key(expected: Option<&str>, repo: &Path, sys: &dyn Sys) -> R
         spec = spec.arg(r);
     }
     let r = sys.run(&spec.timeout(Duration::from_secs(30)), &mut |_| {});
-    // 出力は stdout と stderr (落ちたときに git の文 (dubious ownership など) を添える)。うまくいけば tree の hash が並びのまま 1 行ずつ
+    // 出力は stdout と stderr (落ちたときに git の文 (dubious ownership など) を添える)。うまくいけば git の object (dir は tree・ファイルは
+    // blob) の hash が並びのまま 1 行ずつ
     let got: Vec<String> = r
         .output
         .iter()
@@ -604,7 +605,7 @@ pub fn check_runner_key(expected: Option<&str>, repo: &Path, sys: &dyn Sys) -> R
         || !got.iter().all(|l| crate::build_info::is_object_name(l))
     {
         return Err(format!(
-            "clone ({shown}) の HEAD の runner の tree を読めない (git -C '{shown}' rev-parse {}。{:?}。{})。この runner の exe は、clone に合うかを確かめてから流す → PowerShell の dotfiles 関数から打つ",
+            "clone ({shown}) の HEAD の、runner の key を作るパスを読めない (git -C '{shown}' rev-parse {}。{:?}。{})。この runner の exe は、clone に合うかを確かめてから流す → PowerShell の dotfiles 関数から打つ",
             revs.join(" "),
             r.exit,
             got.first().map(String::as_str).unwrap_or_default()
@@ -1254,24 +1255,29 @@ mod tests {
 
         #[test]
         fn release_build_compares_the_clone_key() {
-            // clone の HEAD の 2 つの tree (K・OTHER) と、そこから作る key
+            // clone の HEAD の 3 つのパス (win/runner・pjp-render の dir・workspace の Cargo.toml) の hash と、そこから作る key
             let key = crate::build_info::key_of(&[
                 ("win/runner", K),
                 ("nix/pkgs/pjp-tools/crates/pjp-render", OTHER),
+                ("nix/pkgs/pjp-tools/Cargo.toml", K),
             ]);
-            let same = FakeSys::new(|_| answer(0, &[K, OTHER])).with_program("git", "/fake/git");
+            let same = FakeSys::new(|_| answer(0, &[K, OTHER, K])).with_program("git", "/fake/git");
             assert!(check_runner_key(Some(&key), Path::new("/r"), &same).is_ok());
             assert_eq!(
                 same.call_args(),
-                vec!["-C /r rev-parse HEAD:win/runner HEAD:nix/pkgs/pjp-tools/crates/pjp-render"]
+                vec![
+                    "-C /r rev-parse HEAD:win/runner HEAD:nix/pkgs/pjp-tools/crates/pjp-render HEAD:nix/pkgs/pjp-tools/Cargo.toml"
+                ]
             );
 
-            // pjp-render の tree だけが違っても、key が違う
-            let other = FakeSys::new(|_| answer(0, &[K, K])).with_program("git", "/fake/git");
+            // workspace の Cargo.toml だけが違っても、key が違う
+            let other =
+                FakeSys::new(|_| answer(0, &[K, OTHER, OTHER])).with_program("git", "/fake/git");
             let e = check_runner_key(Some(&key), Path::new("/r"), &other).unwrap_err();
             let other_key = crate::build_info::key_of(&[
                 ("win/runner", K),
-                ("nix/pkgs/pjp-tools/crates/pjp-render", K),
+                ("nix/pkgs/pjp-tools/crates/pjp-render", OTHER),
+                ("nix/pkgs/pjp-tools/Cargo.toml", OTHER),
             ]);
             assert!(
                 e.contains(&key[..12]) && e.contains(&other_key[..12]),
@@ -1286,15 +1292,15 @@ mod tests {
                 e.contains("読めない") && e.contains("fatal: not a git repository"),
                 "{e}"
             );
-            // tree が 1 つしか読めない (古い clone に pjp-render の dir が無い) のも読めない
-            let short = FakeSys::new(|_| answer(0, &[K])).with_program("git", "/fake/git");
+            // パスの一部しか読めない (古い clone に pjp-render の dir が無い) のも読めない
+            let short = FakeSys::new(|_| answer(0, &[K, OTHER])).with_program("git", "/fake/git");
             assert!(
                 check_runner_key(Some(&key), Path::new("/r"), &short)
                     .unwrap_err()
                     .contains("読めない")
             );
 
-            let no_git = FakeSys::new(|_| answer(0, &[K, OTHER]));
+            let no_git = FakeSys::new(|_| answer(0, &[K, OTHER, K]));
             assert!(
                 check_runner_key(Some(&key), Path::new("/r"), &no_git)
                     .unwrap_err()

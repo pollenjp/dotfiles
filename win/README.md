@@ -594,11 +594,13 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 (`docs/adr/117_win_runner_exe_release_*`))。ハブと子の道具 (`pjp`・`pjp-hub` など) の exe も、同じ形 (key ごとの Release・sha256 と key の確かめ・
 置き場の印) で Release に置き、runner の手順 `pjp-tools` が置く ([ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools))。
 
-- **key**: clone の HEAD の、`win/runner/release-key-paths.txt` に並べた dir (`win/runner` と、runner が path で読む crate
-  `nix/pkgs/pjp-tools/crates/pjp-render`) の git の tree から作る 40 字。dir が 1 つならその tree の hash (`git rev-parse HEAD:<dir>`)、2 つ以上なら
-  「`<dir> <tree の hash>`」の行 (LF で終える) を並びのままつないだ字の SHA-256 の頭 40 字 (小文字の 16 進)。runner の exe・launcher・CI
-  (`.github/scripts/tree-key.sh`) が同じ式で作る。exe の中身はこの dir の中身だけで決まる (runner は `win/runner` の外のファイルを exe に埋めず、
-  path で読む crate はこの一覧に並べる。外のファイルは動くときに clone から読む。`runner/tests/embeds.rs` が見る)
+- **key**: clone の HEAD の、`win/runner/release-key-paths.txt` に並べたパス (`win/runner`・runner が path で読む crate
+  `nix/pkgs/pjp-tools/crates/pjp-render`・その crate が値 (edition・rust-version・lints) を継ぐ workspace の `nix/pkgs/pjp-tools/Cargo.toml`) の
+  git の object (dir は tree・ファイルは blob) から作る 40 字。パスが 1 つならその hash (`git rev-parse HEAD:<パス>`)、2 つ以上なら
+  「`<パス> <hash>`」の行 (LF で終える) を並びのままつないだ字の SHA-256 の頭 40 字 (小文字の 16 進)。runner の exe・launcher・CI
+  (`.github/scripts/tree-key.sh`) が同じ式で作る。exe の中身はこのパスの中身だけで決まる (runner は `win/runner` の外のファイルを exe に埋めず、
+  path で読む crate と、その crate が値を継ぐ workspace の `Cargo.toml` はこの一覧に並べる。外のファイルは動くときに clone から読む。
+  `runner/tests/embeds.rs` が見る)
 - **Release**: tag `win-runner-<key の頭 12 字>` (prerelease)。asset は `dotfiles-win.exe` (C ランタイムを静的にリンク。key と作った commit を埋める) と
   `dotfiles-win.exe.sha256` (`<64 字の 16 進>  dotfiles-win.exe`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、
   launcher は REST API を呼ばない
@@ -620,13 +622,13 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 | --- | --- | --- | --- |
 | HEAD の key の exe が置き場にある | 起こす | 起こす | `win\runner` で `cargo run` |
 | 置き場に無い | 落として確かめてから起こす | 同じ | 同じ |
-| key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) に commit していない変更がある (手元で直している) | cargo があれば build する (1 行知らせる)。無ければ ⚠ を出して HEAD の exe で流す (変更は効かない) | ⚠ を出して HEAD の exe | 同じ |
+| key を作るパス (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`・`nix/pkgs/pjp-tools/Cargo.toml`) に commit していない変更がある (手元で直している) | cargo があれば build する (1 行知らせる)。無ければ ⚠ を出して HEAD の exe で流す (変更は効かない) | ⚠ を出して HEAD の exe | 同じ |
 | 落とせない (Release が無い (404)・つながらない) | cargo があれば build する (1 行知らせる)。無ければ直し方を出して止まる (終了コード 2) | 止まる | 同じ |
 | exe を起こせない・`version` が 0 でなく終わった (Smart App Control・App Control・AppLocker に止められた・DLL が無い) | cargo があれば build する (1 行知らせる。`%LOCALAPPDATA%` の exe を止める決まりでも、clone の中で作った exe は通ることがある)。無ければわけを出して止まる | 止まる | 同じ |
 | sha256・key が合わない・置き場の中身が `.sha256` と合わない | cargo があっても build に戻らずに止まる (終了コード 2。置き場を消して打ち直すと落とし直す) | 同じ | 同じ |
 
 - Release が無いのは、merge の直後で CI がまだ作り終えていない (数分待つ)・clone が古く、その key の Release が消えた (`dotfiles --self-update` で
-  進める)・key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) を変えた commit が手元にある (push して merge するか、`Install-Bootstrap.ps1 -Rust` で build できるようにする) のどれか
+  進める)・key を作るパス (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`・`nix/pkgs/pjp-tools/Cargo.toml`) を変えた commit が手元にある (push して merge するか、`Install-Bootstrap.ps1 -Rust` で build できるようにする) のどれか
 - 配った exe を使えずに cargo へ回り、cargo が終了コード 101 で終わったら (Build Tools が無く build できないなど)、上の直し方を出す。rustup だけが
   入っていて Build Tools の無い PC (前の bootstrap が Build Tools で落ちた PC) は、rustup を外すと、cargo へ回らずに直し方がすぐ出る
 - github.com に届かない PC は、別の PC で落とした 2 つのファイル (`dotfiles-win.exe` と `dotfiles-win.exe.sha256`) を、置き場の key のディレクトリに
@@ -1099,7 +1101,7 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
 
 ### runner を直すとき
 
-- Windows の clone で runner を直して試すと、launcher は key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) に commit していない変更を見て、cargo で build して流す (cargo が要る。gh の無い
+- Windows の clone で runner を直して試すと、launcher は key を作るパス (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`・`nix/pkgs/pjp-tools/Cargo.toml`) に commit していない変更を見て、cargo で build して流す (cargo が要る。gh の無い
   PC は `Install-Bootstrap.ps1 -Rust`)。commit した後・push していない間も、その key の Release が無いので cargo で build する。いつも build するなら
   `$env:DOTFILES_RUNNER = 'cargo'` ([runner の exe (Release)](#runner-の-exe-release))
 - runner の exe に `win/runner` の外のファイルを埋めない (`include_str!`・`include_bytes!`)。key は `win/runner` の tree だけで決まるので、外を埋めると、
