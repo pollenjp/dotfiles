@@ -594,8 +594,11 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 (`docs/adr/117_win_runner_exe_release_*`))。ハブと子の道具 (`pjp`・`pjp-hub` など) の exe も、同じ形 (key ごとの Release・sha256 と key の確かめ・
 置き場の印) で Release に置き、runner の手順 `pjp-tools` が置く ([ハブと子の道具 (pjp-tools)](#ハブと子の道具-pjp-tools))。
 
-- **key**: clone の HEAD の `win/runner` の git の tree の hash (`git rev-parse HEAD:win/runner`)。exe の中身は `win/runner` の中身だけで決まる
-  (runner は `win/runner` の外のファイルを exe に埋めない。外のファイルは動くときに clone から読む。`runner/tests/embeds.rs` が見る)
+- **key**: clone の HEAD の、`win/runner/release-key-paths.txt` に並べた dir (`win/runner` と、runner が path で読む crate
+  `nix/pkgs/pjp-tools/crates/pjp-render`) の git の tree から作る 40 字。dir が 1 つならその tree の hash (`git rev-parse HEAD:<dir>`)、2 つ以上なら
+  「`<dir> <tree の hash>`」の行 (LF で終える) を並びのままつないだ字の SHA-256 の頭 40 字 (小文字の 16 進)。runner の exe・launcher・CI
+  (`.github/scripts/tree-key.sh`) が同じ式で作る。exe の中身はこの dir の中身だけで決まる (runner は `win/runner` の外のファイルを exe に埋めず、
+  path で読む crate はこの一覧に並べる。外のファイルは動くときに clone から読む。`runner/tests/embeds.rs` が見る)
 - **Release**: tag `win-runner-<key の頭 12 字>` (prerelease)。asset は `dotfiles-win.exe` (C ランタイムを静的にリンク。key と作った commit を埋める) と
   `dotfiles-win.exe.sha256` (`<64 字の 16 進>  dotfiles-win.exe`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、
   launcher は REST API を呼ばない
@@ -603,7 +606,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
   `verified` (頭は確かめた exe の sha256。exe を替えたら確かめ直す) を置く。新しい方から 3 つの key のディレクトリを残し、ほかは消す。片方だけが
   残っている置き場 (exe だけを手で置いた・消しかけて止まった) は、落とした物で両方を置き換える
 - **確かめ方**: 落とした exe の sha256 を `.sha256` と比べ、合うときだけ置く。置いた後に 1 回だけ `version` を打って key を比べる (起こせなければ、
-  ここで Smart App Control などに止められたと分かる)。key を埋めた exe は、clone の HEAD の `win/runner` が自分の key と違えば流さない (終了コード 2)
+  ここで Smart App Control などに止められたと分かる)。key を埋めた exe は、clone の HEAD の key が自分の key と違えば流さない (終了コード 2)
 - **来歴**: CI は exe に build の attestation を作る。gh のある PC で `gh attestation verify dotfiles-win.exe -R pollenjp/dotfiles` を打てば、どの
   workflow がどの commit から作ったかを確かめられる (launcher は確かめない。gh か cosign が要るため)
 - launcher は runner の引数の 1 つ目 (コマンド) の直後に `--repo <clone>` を差し込む。Release の exe の既定の clone も
@@ -617,19 +620,19 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 | --- | --- | --- | --- |
 | HEAD の key の exe が置き場にある | 起こす | 起こす | `win\runner` で `cargo run` |
 | 置き場に無い | 落として確かめてから起こす | 同じ | 同じ |
-| `win/runner` に commit していない変更がある (手元で直している) | cargo があれば build する (1 行知らせる)。無ければ ⚠ を出して HEAD の exe で流す (変更は効かない) | ⚠ を出して HEAD の exe | 同じ |
+| key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) に commit していない変更がある (手元で直している) | cargo があれば build する (1 行知らせる)。無ければ ⚠ を出して HEAD の exe で流す (変更は効かない) | ⚠ を出して HEAD の exe | 同じ |
 | 落とせない (Release が無い (404)・つながらない) | cargo があれば build する (1 行知らせる)。無ければ直し方を出して止まる (終了コード 2) | 止まる | 同じ |
 | exe を起こせない・`version` が 0 でなく終わった (Smart App Control・App Control・AppLocker に止められた・DLL が無い) | cargo があれば build する (1 行知らせる。`%LOCALAPPDATA%` の exe を止める決まりでも、clone の中で作った exe は通ることがある)。無ければわけを出して止まる | 止まる | 同じ |
 | sha256・key が合わない・置き場の中身が `.sha256` と合わない | cargo があっても build に戻らずに止まる (終了コード 2。置き場を消して打ち直すと落とし直す) | 同じ | 同じ |
 
 - Release が無いのは、merge の直後で CI がまだ作り終えていない (数分待つ)・clone が古く、その key の Release が消えた (`dotfiles --self-update` で
-  進める)・`win/runner` を変えた commit が手元にある (push して merge するか、`Install-Bootstrap.ps1 -Rust` で build できるようにする) のどれか
+  進める)・key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) を変えた commit が手元にある (push して merge するか、`Install-Bootstrap.ps1 -Rust` で build できるようにする) のどれか
 - 配った exe を使えずに cargo へ回り、cargo が終了コード 101 で終わったら (Build Tools が無く build できないなど)、上の直し方を出す。rustup だけが
   入っていて Build Tools の無い PC (前の bootstrap が Build Tools で落ちた PC) は、rustup を外すと、cargo へ回らずに直し方がすぐ出る
 - github.com に届かない PC は、別の PC で落とした 2 つのファイル (`dotfiles-win.exe` と `dotfiles-win.exe.sha256`) を、置き場の key のディレクトリに
   置けば使う (sha256 と key は確かめる)。PR の exe を試すときも同じ手 (gh のある PC で PR の CI の artifact `dotfiles-win-<key>` を
   `gh run download` で落とし、試す PC の clone を PR の branch にして、artifact の名前の key のディレクトリに置く。PR の CI は PR の head を build
-  するので、artifact の key は PR の branch の `git rev-parse HEAD:win/runner` と同じ)
+  するので、artifact の key は PR の branch の key (`bash .github/scripts/tree-key.sh --paths-file win/runner/release-key-paths.txt`) と同じ)
 
 公開 (CI):
 
@@ -664,14 +667,14 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 - **key**: clone の HEAD の `nix/pkgs/pjp-tools` の git の tree の hash (`git rev-parse HEAD:nix/pkgs/pjp-tools`)。exe の中身は workspace の中身だけで
   決まる (workspace の外のファイルを exe に埋めない)
-- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (5 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
-  `pjp-mark.exe`・`pjp-pack.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
+- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (6 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
+  `pjp-mark.exe`・`pjp-pack.exe`・`pjp-render.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
   (`<64 字の 16 進>  pjp-tools-windows-x86_64.zip`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、REST API は呼ばない
 - **置き場**: 使う exe は `%LOCALAPPDATA%\dotfiles\bin\` (agent-selector・claude-<名前>・agy-git・codex-git と同じ。置き場をユーザーの PATH の末尾に足す)。key ごとの写しは
-  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、5 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・5 つの exe の sha256 の行) を置く。
+  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、6 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・6 つの exe の sha256 の行) を置く。
   印は写しの `pjp.exe --version` が `key=<key>` を名乗るのを確かめてから付け、写しの exe を替えたら効かない (落とし直す)。新しい方 (印の時刻) から、
   今の key を含めて 3 つの key の写しを残し、ほかは消す
-- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 4 つが置けてから
+- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 5 つが置けてから
   入口が現れる。隣の `pjp-<道具>.exe` が無い入口は終了コード 127 で終わり、ハブの hook の `pjp hub guard` が黙って効かなくなるため)。退けられずに書けなければ ⚠
   (pjp を使っている端末・会話を閉じてから流し直す)
 - 落とすのと解くのは PowerShell (`Invoke-WebRequest -UseBasicParsing`・`Expand-Archive`。launcher と同じ道具)
@@ -702,8 +705,8 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 公開 (CI) の決まりは runner の exe と同じ (上の「公開 (CI)」)。違うのは次だけ:
 
-- build の job は 5 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
-  `pjp-hub.exe --help` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
+- build の job は 6 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
+  `pjp-hub.exe --help` と `pjp.exe render --version` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
   `.github/scripts/bin-release-publish.sh --id pjp-tools` (agent-selector 等と共通)
 - 公開の job が動くのは、repo の変数 `PJP_TOOLS_PUBLISH` が `true` の main の push か、main での手動の実行 (Actions の画面の「Run workflow」で `publish`
   に印) のときだけ。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_TOOLS_PUBLISH --body true -R pollenjp/dotfiles`)
@@ -845,7 +848,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `devTracker` を書くと、Windows の `CLAUDE.md` に「タスク管理」の節が入り、skillOverrides の `pjp-dev-tracker` が on になる ([後述](#claude-code-の設定))
 - `onePassword` を書かなければ `op-reason` の行は off になり、runner は Windows の op-reason を確かめも入れもしない ([後述](#op-reason))
 - `onePassword` の値で、skill と CLAUDE.md・AGENTS.md の条件ブロック `<!-- @host: onePassword -->` を出し分ける。off のホストには、skill
-  `pjp-secrets` と共通指示の「シークレット」を、「値をファイルに平文で書かない」を努力義務にした短い文で配る
+  `pjp-secrets` と共通指示の「シークレット」を、「値をファイルに平文で書かない」を努力義務にした短い文で配る。`privateSkills`・`devTracker` の値も
+  同じく `<!-- @host: privateSkills -->`・`<!-- @host: devTracker -->` を出し分ける (書き方は `nix/files/claude/skills/README.md` の「3 エージェント向けの
+  条件分岐と対象指定」)
 - `opReasonSshRelay` (op-reason の SSH の中継) を使うホストは、`[tools]` に `opReasonSshRelay = true` を
   書き (1Password の `onePassword = true` も要る)、WSL の Nix の値にも `dotfiles.opReason.sshRelay.enable = true` を書く。モードは
   `[opReason] sshRelayMode` (書かなければ per-call。WSL の `dotfiles.opReason.sshRelay.mode` と同じ値にする)。書かなければ、runner は中継の task と
@@ -1094,7 +1099,7 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
 
 ### runner を直すとき
 
-- Windows の clone で runner を直して試すと、launcher は `win/runner` に commit していない変更を見て、cargo で build して流す (cargo が要る。gh の無い
+- Windows の clone で runner を直して試すと、launcher は key を作る dir (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`) に commit していない変更を見て、cargo で build して流す (cargo が要る。gh の無い
   PC は `Install-Bootstrap.ps1 -Rust`)。commit した後・push していない間も、その key の Release が無いので cargo で build する。いつも build するなら
   `$env:DOTFILES_RUNNER = 'cargo'` ([runner の exe (Release)](#runner-の-exe-release))
 - runner の exe に `win/runner` の外のファイルを埋めない (`include_str!`・`include_bytes!`)。key は `win/runner` の tree だけで決まるので、外を埋めると、
@@ -1297,7 +1302,11 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
   控えに今の場所を書く (agent-skills-private の skill もここから clone を探す)。clone が無ければ manual で `dotfiles --self-update` を勧め、clone に
   `skills/` が無ければ (agent-skills の main がまだ skill を持たない) manual で、前に配ったものを片付けない
 - dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/` (`privateSkills` のホスト) に同じ名前がある skill と、mod を兼ねる skill
-  (`.claude-plugin/plugin.json` がある) は配らず ⚠ で知らせる (agent-skills の方が譲る。どちらかから消す)
+  (`.claude-plugin/plugin.json` がある) は配らず ⚠ で知らせる (agent-skills の方が譲る。どちらかから消す)。ただし agent-skills-private の `SKILL.md` に
+  `metadata.pjp-public-export: true` があれば、agent-skills の方はその正本から `pjp render export-public` で作った写し (意図した両持ち) なので、⚠ に
+  せず「張らない」の行だけを出して private の方を配る
+- render は Linux と同じ pjp-render (`nix/pkgs/pjp-tools/crates/pjp-render`。runner が path で読む) で、公開範囲は public (`<!-- @private -->` の文は
+  出さない)。private の `*-skills` は private、dotfiles の `*-files` は public で展開する
 - dotfiles の `claude-files`・`agy-files`・`codex-files` と private の `*-skills` (order 50) の後に流れるので、それらから agent-skills へ移った skill は
   同じ apply で入れ替わる (前のコピーを片付けた後に置く)。`local-env` (50) より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の apply から
 
