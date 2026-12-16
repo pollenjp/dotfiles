@@ -52,6 +52,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | `nix/pkgs/codex/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の codex) で見る (Windows の `Install-Codex.ps1` と同じファイル)。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `codex` のまま流れる) |
 | `nix/pkgs/superpowers/` (`deps.toml` の `skip`) | agy・Codex に配る superpowers の skill。版・zip の SHA-256・配る skill を `release.json` に固定し (Windows の runner の手順 `agy-superpowers`・`codex-superpowers` も読む)、Claude Code の plugin の版と揃えて手で上げる (`nix/README.md` の「superpowers を agy・Codex に配る」。build の確かめは `[[checks]]` の `superpowers`) |
 | mise のグローバルの道具 (go・node・usage・claude) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」) |
+| Windows の mise の go (`win/mise/dotfiles-tools.toml`) | 版は repo に固定しているが、出た日を winget-pkgs や GitHub の release で数えないので、repo の口 (`windows-pin-updates.sh`) に入れていない。新しい版は Windows の runner の手順 `mise-tools` が、mise の `minimum_release_age` (9d) を過ぎた版で知らせる。上げるときは `win/README.md` の「mise で入れる道具 (go)」の「上げるとき」(Windows で `mise latest go` を見て版を書き換える) |
 
 ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions) は、
 依存の更新の skill のいつもの扱いのまま。
@@ -136,7 +137,8 @@ merge の後に、ユーザーが各マシンで打つ。Claude は打たない 
   名前ごとに揃い方が違う (`references/windows-pins.md` の「merge の後」)
 - mise のグローバルの go・node は setup が上げない (`bootstrap-mise.sh` は claude だけを猶予 1 日で上げ、go・node・usage は入っている
   版のまま)。依存の更新の skill の PC の範囲の案 (上げ先と打つコマンド) を見せ、ユーザーの了承を得てから `mise up go node` を
-  打つ (mise の猶予 `dotfiles.mise.minimumReleaseAge` が効く)。了承が無ければ打たない
+  打つ (mise の猶予 `dotfiles.mise.minimumReleaseAge` が効く)。了承が無ければ打たない。Windows の go は `mise up` で上げず、
+  `win/mise/dotfiles-tools.toml` の版を上げる PR の merge の後に `dotfiles --self-update apply` が入れる
 - 設定グループ・道具の switch で入れないホスト (グループ minimum でその道具を足していないホストなど。`nix/README.md` の「設定グループ」) では、入れていないもの (ntn・
   herdr-core・mise の claude・Windows の Claude Code と herdr-app など) を setup も switch も runner も揃えず、上げもしない。この節と
   `references/windows-pins.md` の「merge の後」は、入れているホストでのこと
