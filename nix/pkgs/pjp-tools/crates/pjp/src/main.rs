@@ -24,7 +24,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Release の exe に埋める key (workspace の git の tree の hash。CI が env で渡す。手元と Nix の build は空)。
 const KEY: Option<&str> = option_env!("PJP_TOOLS_KEY");
 /// 公開の道具 (この exe と同じディレクトリの `pjp-<道具>`)。
+// dotfiles-ref.LINT.IfChange(pjp-tools-exes)
 const PUBLIC_TOOLS: [&str; 5] = ["hub", "child", "mark", "pack", "render"];
+// dotfiles-ref.LINT.ThenChange(.github/workflows/pjp-tools-release.yml:pjp-tools-exes, .github/workflows/release.yml:pjp-tools-exes, win/runner/src/steps/pjp_tools.rs:pjp-tools-exes)
 /// 道具 (公開の `pjp-<道具>`・private な `pjp-skills`) が無い・見つからないときの終了コード (シェルの「コマンドが無い」と同じ)。
 const NO_TOOL: u8 = 127;
 

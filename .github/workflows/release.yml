@@ -195,6 +195,11 @@ jobs:
     if: needs.prepare.outputs.build_pjp_tools == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      # zip の root に入れる exe (.exe を除いた名前を空白で並べる。下の手順はここだけを読む)
+      # dotfiles-ref.LINT.IfChange(pjp-tools-exes)
+      PJP_TOOLS_EXES: pjp pjp-hub pjp-child pjp-mark pjp-pack pjp-render
+      # dotfiles-ref.LINT.ThenChange(.github/workflows/pjp-tools-release.yml:pjp-tools-exes, win/runner/src/steps/pjp_tools.rs:pjp-tools-exes, nix/pkgs/pjp-tools/crates/pjp/src/main.rs:pjp-tools-exes)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,42 +215,49 @@ jobs:
           PJP_TOOLS_KEY: ${{ needs.prepare.outputs.pjp_tools_key }}
         run: cargo build --release --locked
 
-      - name: Visual C++ の runtime の DLL を読まない (5 つの exe)
+      - name: Visual C++ の runtime の DLL を読まない (6 つの exe)
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
-          foreach ($name in @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack')) {
+          foreach ($name in @($env:PJP_TOOLS_EXES -split ' ')) {
             $imports = & $dumpbin.FullName /nologo /dependents "nix/pkgs/pjp-tools/target/release/$name.exe"
             $imports
             if ($imports -match 'vcruntime|msvcp|api-ms-win-crt') { throw "$name.exe が Visual C++ の runtime の DLL を読む" }
           }
 
+      # zip は 6 つの exe を root に入れる (pjp-tools-release.yml の build と同じ形)
       - name: dist (zip と .sha256)
         shell: pwsh
         run: |
           $dist = Join-Path $PWD 'dist'
           $null = New-Item -ItemType Directory -Force -Path $dist
-          $exes = @('pjp', 'pjp-hub', 'pjp-child', 'pjp-mark', 'pjp-pack' | ForEach-Object { Join-Path $PWD "nix/pkgs/pjp-tools/target/release/$_.exe" })
+          $exes = @($env:PJP_TOOLS_EXES -split ' ' | ForEach-Object { Join-Path $PWD "nix/pkgs/pjp-tools/target/release/$_.exe" })
           $zip = Join-Path $dist 'pjp-tools-windows-x86_64.zip'
           Compress-Archive -LiteralPath $exes -DestinationPath $zip
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $dist 'pjp-tools-windows-x86_64.zip.sha256'), "$hash  pjp-tools-windows-x86_64.zip`n")
           Get-Content -LiteralPath (Join-Path $dist 'pjp-tools-windows-x86_64.zip.sha256')
 
-      - name: 煙試験 (zip を解き、pjp --version の key と pjp-hub --help)
+      # 解いた写しで確かめる (runner の手順と同じく、zip の root に 6 つの exe があり、pjp.exe が key を名乗る。pjp render は隣の pjp-render.exe を起こす)
+      - name: 煙試験 (zip を解き、pjp --version の key と pjp-hub --help・pjp render --version)
         shell: pwsh
         env:
           KEY: ${{ needs.prepare.outputs.pjp_tools_key }}
         run: |
           $unzipped = Join-Path $env:RUNNER_TEMP 'pjp-tools-unzipped'
           Expand-Archive -LiteralPath dist/pjp-tools-windows-x86_64.zip -DestinationPath $unzipped -Force
+          foreach ($name in @($env:PJP_TOOLS_EXES -split ' ')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $unzipped "$name.exe") -PathType Leaf)) { throw "zip の root に $name.exe が無い" }
+          }
           $lines = @(& (Join-Path $unzipped 'pjp.exe') --version)
           $lines
           if ($LASTEXITCODE -ne 0) { throw "pjp --version が終了コード $LASTEXITCODE で終わった" }
           if (-not ($lines -ccontains "key=$env:KEY")) { throw "pjp --version の key が $env:KEY でない" }
           & (Join-Path $unzipped 'pjp-hub.exe') --help
           if ($LASTEXITCODE -ne 0) { throw "pjp-hub --help が終了コード $LASTEXITCODE で終わった" }
+          & (Join-Path $unzipped 'pjp.exe') render --version
+          if ($LASTEXITCODE -ne 0) { throw "pjp render --version が終了コード $LASTEXITCODE で終わった" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

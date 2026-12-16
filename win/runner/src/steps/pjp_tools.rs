@@ -44,6 +44,7 @@ pub const SHA_NAME: &str = "pjp-tools-windows-x86_64.zip.sha256";
 /// 残す写しの数 (今の key を含む)
 pub const KEEP: usize = 3;
 /// 置く道具 (exe の名前は Windows なら `<名前>.exe`)
+// dotfiles-ref.LINT.IfChange(pjp-tools-exes)
 pub const TOOLS: [&str; 6] = [
     "pjp",
     "pjp-hub",
@@ -52,6 +53,7 @@ pub const TOOLS: [&str; 6] = [
     "pjp-pack",
     "pjp-render",
 ];
+// dotfiles-ref.LINT.ThenChange(.github/workflows/pjp-tools-release.yml:pjp-tools-exes, .github/workflows/release.yml:pjp-tools-exes, nix/pkgs/pjp-tools/crates/pjp/src/main.rs:pjp-tools-exes)
 /// exe に key を埋める環境変数 (`pjp --version` の `key=` の行。nix/pkgs/pjp-tools/crates/pjp)
 pub const KEY_ENV: &str = "PJP_TOOLS_KEY";
 /// 落とす PowerShell に値を渡す環境変数
