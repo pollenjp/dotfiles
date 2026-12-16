@@ -1,0 +1,15 @@
+[package]
+name = "pjp-render"
+version = "0.1.0"
+description = "pjp render: 3 エージェント (claude・agy・codex) 向けの skill と共通指示の条件ブロックの render と、private な skill から public な写しを作る export-public"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 依存は std だけにする (外の crate を足さない)。Windows の runner (win/runner) が path でこの crate を直に読むので、ここに足した
+# crate は runner の Cargo.lock と exe にも入る。runner の Release の key は、この dir の git の tree の hash も含めて作る
+# (win/README.md の「runner の exe (Release)」)
+[dependencies]
+
+[lints]
+workspace = true

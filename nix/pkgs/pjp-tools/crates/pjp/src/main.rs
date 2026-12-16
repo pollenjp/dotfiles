@@ -1,6 +1,6 @@
 //! 入口 `pjp` (dotfiles-private の ADR 124)。bash でも PowerShell でも `pjp <道具> <引数>…` と同じ字面で打てる。
 //!
-//! - `pjp hub|child|mark|pack <引数…>`: 公開の道具。この exe と同じディレクトリの `pjp-<道具>` を起こし、引数と stdio をそのまま
+//! - `pjp hub|child|mark|pack|render <引数…>`: 公開の道具。この exe と同じディレクトリの `pjp-<道具>` を起こし、引数と stdio をそのまま
 //!   渡して、その終了コードで終わる (Unix は exec、Windows は待って終了コードを写す。待つ間の Ctrl+C は子に任せる)。無ければ、その
 //!   パスを出して終了コード 127
 //! - ほかの `pjp <引数…>` (`--build`・`--supervise` も): private な claude-skills の shim `pjp-skills` ([`pjp_core::extras::shim`]) に
@@ -24,7 +24,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Release の exe に埋める key (workspace の git の tree の hash。CI が env で渡す。手元と Nix の build は空)。
 const KEY: Option<&str> = option_env!("PJP_TOOLS_KEY");
 /// 公開の道具 (この exe と同じディレクトリの `pjp-<道具>`)。
-const PUBLIC_TOOLS: [&str; 4] = ["hub", "child", "mark", "pack"];
+const PUBLIC_TOOLS: [&str; 5] = ["hub", "child", "mark", "pack", "render"];
 /// 道具 (公開の `pjp-<道具>`・private な `pjp-skills`) が無い・見つからないときの終了コード (シェルの「コマンドが無い」と同じ)。
 const NO_TOOL: u8 = 127;
 
@@ -36,11 +36,12 @@ pjp — ハブと子の道具の入口 (dotfiles の nix/pkgs/pjp-tools)
   pjp child <引数…>    子を立てる・読む・送る・片付ける。pjp child --help
   pjp mark <引数…>     space の名前と印。pjp mark --help
   pjp pack <引数…>     pack の JSON。pjp pack --help
+  pjp render <引数…>   skill と共通指示の条件ブロックの render・public な写しを作る export-public。pjp render --help
   pjp <ほか…>          private な agent-skills-private (旧 claude-skills) の道具 (pjp ticket など)。pjp-skills にそのまま渡す
   pjp --version        版・Release の key・pjp-skills の場所
   pjp --help           この説明
 
-公開の道具 (hub・child・mark・pack) は、この exe と同じディレクトリの pjp-<道具> を起こす。ほかは agent-skills-private (旧 claude-skills) の shim
+公開の道具 (hub・child・mark・pack・render) は、この exe と同じディレクトリの pjp-<道具> を起こす。ほかは agent-skills-private (旧 claude-skills) の shim
 pjp-skills (PATH → CARGO_HOME の bin → ~/.cargo/bin の順に探す) に渡す (private な agent-skills-private を読めないホストには入らない)。
 起こす先 (pjp-<道具> か pjp-skills) が無ければ終了コード 127 で終わる。
 ";
