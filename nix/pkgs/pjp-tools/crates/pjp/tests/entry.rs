@@ -206,8 +206,8 @@ fn other_args_go_to_pjp_skills_as_they_are() {
     for (args, exit) in [
         (&["ticket", "show", "ABC-1", "--url"][..], 3),
         (&["--build"][..], 0),
-        (&["--supervise", "hubd", "--once"][..], 75),
-        (&["hubd"][..], 1),
+        (&["--supervise", "demo", "--once"][..], 75),
+        (&["demo"][..], 1),
     ] {
         let out = sb.run(args, exit, "");
         assert_eq!(
