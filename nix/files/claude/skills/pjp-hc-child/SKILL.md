@@ -159,6 +159,9 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
   端末には送らずに終了コード 1 で止まる (shell が文を 1 行ずつコマンドとして打つのを防ぐ)。出た文に従い、ふつうは `pjp child restart <英字>` で立て直してから送る。
   わざと shell に送るときだけ `--no-agent-check`。`pjp child ls` はそういう子を「Claude が動いていない (前面 bash)」と出す。
   細部は `references/delegate.md` の「依頼を送る (起動の後)」
+- `pjp child send`・`report` は送った後に画面を読み、送った文が入力欄に残っていれば Enter だけを 2 回まで入れ直す (Windows の
+  Codex は、貼った文に続く Enter を改行として飲み込むことがある)。入れ直しても残れば終了コード 1 で止まる。送り直さず (入力欄で
+  文が二重になる)、出た文に従う。細部は `references/delegate.md` の「依頼を送る (起動の後)」の「送った後の確かめ」
 - 確認の画面で止まった子は `pjp child read <英字> --lines 0` で画面を読み (`--lines` は画面の上の履歴の行数。0 は画面だけ)、
   答えてよい範囲なら `hc keys <子の端末> <キー>…`、外ならユーザーに聞く
 - `hc send` の文は `<hc from=…>` の札で包まれて届くので、`/effort`・`/exit` のような command は効かない。effort を上げる
