@@ -654,7 +654,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ### ハブと子の道具 (pjp-tools)
 
-ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) は、public な
+ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
 GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub` か `privateSkills` のホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
@@ -985,7 +985,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
 | 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
 | 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
-| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る |
+| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub` か `privateSkills` | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る |

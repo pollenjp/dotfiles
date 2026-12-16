@@ -121,7 +121,7 @@ release_state() {
   return 1
 }
 
-# エントリの key。key_paths_file (- は無し) があれば、その一覧の dir の tree から tree-key.sh で作る。無ければ tree_key
+# エントリの key。key_paths_file (- は無し) があれば、その一覧のパス (dir とファイル) の git の object から tree-key.sh で作る。無ければ tree_key
 entry_key() {
   local tree_path=$1 paths_file=$2
   if [[ ${paths_file} != - ]]; then
