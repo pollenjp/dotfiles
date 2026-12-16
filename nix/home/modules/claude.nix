@@ -555,6 +555,18 @@ lib.mkMerge [
         };
       }
 
+      # PreToolUse・PostToolUse・PostToolUseFailure フック (matcher Bash)。Notion の CLI の ntn を素で打とうとしたとき (pjp notion-profile
+      # ntn・exec で包んでいない) と、tool の出力に ntn の認証の失敗 (Failed to create keychain entry など) が出たときに、skill
+      # pjp-notion-profile の節「ntn login を頼む前に」を読むよう 1 文で Claude に知らせる。止めない。同じ会話ではそれぞれ 1 回だけ。
+      # skill が無いマシン (agent-skills-private を取れない) と、skillOverrides でその skill を止めたマシンでは黙る (option は無い)。
+      # 登録は上と同じく scripts/bootstrap-claude-hook.sh。
+      {
+        ".claude/hooks/ntn-auth-nudge.sh" = {
+          source = claudeRoot + "/hooks/ntn-auth-nudge.sh";
+          executable = true;
+        };
+      }
+
       # PreToolUse・PostToolUse・PostToolUseFailure フック (matcher Bash)。WSL の op (pkgs/op-reason。理由が必須の 1Password CLI の
       # wrapper の自作の OSS) を守る: op.exe の直打ちを止めて op --reason … に直させ、op-reason の記録にこの会話の承認の拒否・
       # 時間切れがあれば、打ち直さずに選択肢の問いを出すよう Claude に指示を足す。どのマシンにも置き、op の wrapper が無いマシン

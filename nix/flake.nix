@@ -519,6 +519,7 @@
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
+          ntn-auth-nudge-test = scriptTest "ntn-auth-nudge" ./files/claude/hooks/ntn-auth-nudge.sh;
           bootstrap-claude-hook-test = scriptTest "bootstrap-claude-hook" ./scripts/bootstrap-claude-hook.sh;
           agy-pretool-adapter-test =
             pkgs.runCommand "agy-pretool-adapter-test"
@@ -994,6 +995,14 @@
               ;
           };
           claude-lang-nudge-state = import ./tests/claude-lang-nudge.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          claude-ntn-auth-nudge-state = import ./tests/claude-ntn-auth-nudge.nix {
             inherit
               lib
               pkgs
