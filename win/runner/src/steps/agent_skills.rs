@@ -21,7 +21,7 @@ use super::agy_files::disabled_skills;
 use super::claude_skills::{clone_dir, read_state_line, sync_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::agent_render::Agent;
 use crate::context::{Ctx, join_segments};
 use crate::link::same_path;
@@ -171,6 +171,19 @@ impl Step for AgentSkills {
         w.run(ctx);
         let state = sync_state_file(ctx, &mut w, &state_path);
         w.finish(ctx, &record_path, state)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        let record_path = ctx.state_dir.join(format!("{}.deployed.json", self.id()));
+        skip_if_all_ok_with_record(force, check_outcomes, &record_path)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        match self.0 {
+            Agent::Claude => &["claude-files", "claude-skills"],
+            Agent::Agy => &["agy-files", "agy-skills"],
+            Agent::Codex => &["codex-files", "codex-skills"],
+        }
     }
 }
 

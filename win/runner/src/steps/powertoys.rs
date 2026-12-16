@@ -24,7 +24,7 @@
 //! - check と dry-run は何も書かず、PowerToys を止めない・起こさない・イベントを送らない・winget を打たない (`-Check` は読むだけ)
 
 use super::ps1;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::Jv;
@@ -129,6 +129,19 @@ impl Step for PowerToys {
             return rows;
         }
         sync(ctx, mode)
+    }
+
+    /// `--force` は記録一致でも Keyboard Manager を強制リロードし、SSH 会話内では `apply` 固有の `Manual` 警告行を足すため Phase 2 へ回す。
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if force || ctx.in_ssh() {
+            ApplyDecision::Run
+        } else {
+            skip_if_no_action(check_outcomes)
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["winget", "files"]
     }
 }
 

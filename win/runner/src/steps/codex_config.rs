@@ -13,7 +13,7 @@
 //! 既存の他キー・テーブル・コメントを保持し、変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\codex-config\backup\`
 //! へ退避してから原子的に書き換える。TOML として壊れているときは上書きせず Failed を返す。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::report::Kind;
@@ -498,6 +498,15 @@ impl Step for CodexConfig {
                 }
             }
         }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

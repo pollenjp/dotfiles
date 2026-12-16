@@ -23,7 +23,7 @@
 //! docs/adr/070_win_herdr_app_keys_*。
 
 use super::herdr_app_mods::app_home;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -151,24 +151,23 @@ impl Step for HerdrAppKeys {
         for c in &plan.changes {
             tally.count(ctx, c, mode);
         }
-        if mode.writes() {
-            if let Some(k) = recorded_as {
-                record.remove(&k);
-            }
-            if !plan.written.is_empty() {
-                record.insert(target.to_string_lossy().into_owned(), plan.written);
-            }
-            // 読めなかった記録は、書くキーが無くても直す (毎回は知らせない)
-            if record != original || unreadable.is_some() {
-                let body = serde_json::json!({ "version": 1, "files": record });
-                let text = serde_json::to_string_pretty(&body).expect("記録はいつも JSON に書ける");
-                if let Err(e) = fsutil::write_atomic(&record_path, format!("{text}\n").as_bytes()) {
-                    tally.errors += 1;
-                    ctx.say(format!(
-                        "!! 記録を書けない: {} ({e})",
-                        record_path.display()
-                    ));
-                }
+        if let Some(k) = recorded_as {
+            record.remove(&k);
+        }
+        if !plan.written.is_empty() {
+            record.insert(target.to_string_lossy().into_owned(), plan.written);
+        }
+        // 読めなかった記録は、書くキーが無くても直す (毎回は知らせない)
+        let record_needs_write = record != original || unreadable.is_some();
+        if mode.writes() && record_needs_write {
+            let body = serde_json::json!({ "version": 1, "files": record });
+            let text = serde_json::to_string_pretty(&body).expect("記録はいつも JSON に書ける");
+            if let Err(e) = fsutil::write_atomic(&record_path, format!("{text}\n").as_bytes()) {
+                tally.errors += 1;
+                ctx.say(format!(
+                    "!! 記録を書けない: {} ({e})",
+                    record_path.display()
+                ));
             }
         }
         // 今書いたときの keys.error は前の中身のもの (herdr-app はこれから読み直す) なので、知らせない (上の「書きました」で check を勧める)
@@ -176,7 +175,23 @@ impl Step for HerdrAppKeys {
             ctx.say(format!("!! {n}"));
             notes.push(n);
         }
-        tally.finish(ctx, mode, notes)
+        let mut outcomes = tally.finish(ctx, mode, notes);
+        if !mode.writes() && outcomes.iter().all(|o| o.kind == Kind::Ok) && record_needs_write {
+            outcomes.push(super::record_update_outcome());
+        }
+        outcomes
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if check_outcomes.iter().all(|o| o.notes.is_empty()) {
+            skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app", "herdr-app-mods"]
     }
 }
 
@@ -924,7 +939,7 @@ mod tests {
         let mine = r#"{"global":{"ctrl-r":{"args":{"px":240,"id":"sidebar"},"command":"layout.resize"},"ctrl-k":"mod.open:pjp-prefix"}}"#;
         e.t.write("home/.config/herdr-app/keys.json", mine);
         let (o, out) = e.run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Info], "{o:?}\n{out}");
         assert!(o[0].text.contains("同じ 2"), "{o:?}");
         let (o, _) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");

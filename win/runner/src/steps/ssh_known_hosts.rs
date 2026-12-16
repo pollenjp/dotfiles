@@ -15,7 +15,7 @@
 //!   (runner は消さない。消すと、その後の apply で今の鍵を足し直す)
 //! - check と dry-run は書かない
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::host::PJP_PRIVATE_REPOS;
@@ -43,6 +43,15 @@ impl Step for SshKnownHosts {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         sync(ctx, mode)
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

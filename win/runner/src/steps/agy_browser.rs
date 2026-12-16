@@ -4,7 +4,7 @@
 //! `Local State` は Chrome 自身が管理するファイルであり、リモートデバッグの有効化はユーザーの同意操作を伴うため、
 //! runner はファイルを一切書き換えず、`Mode::Check`・`Mode::DryRun`・`Mode::Apply` のいずれでも同じ確認と案内を返す。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::report::Kind;
 use std::path::PathBuf;
@@ -122,6 +122,15 @@ impl Step for AgyBrowser {
                 ]
             }
         }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

@@ -354,11 +354,8 @@ fn load_record(path: &Path) -> Option<Jv> {
 }
 
 /// 記録を書く (変わったときだけ。dry-run では書かない。WSL の `save_record`)。repo から消したレイアウトは記録から消し、揃っているものと、書けた
-/// ときは書いたものを、repo の中身で記録する。
+/// ときは書いたものを、repo の中身で記録する。`Check` / `DryRun` で本体は揃っているのに記録だけ更新が必要な場合は `Kind::Info` 行を添える。
 fn save_record(ctx: &mut Ctx, fz: &mut Fz, rec: &Jv, repo: &[Jv], entries: &[Entry], wrote: bool) {
-    if fz.dry() || fz.mode == Mode::Check {
-        return;
-    }
     let ids: Vec<&Jv> = repo.iter().filter_map(|l| l.get("uuid")).collect();
     let mut layouts: Vec<(String, Jv)> = rec
         .get("layouts")
@@ -396,6 +393,12 @@ fn save_record(ctx: &mut Ctx, fz: &mut Fz, rec: &Jv, repo: &[Jv], entries: &[Ent
         ))
     };
     if old_text.as_deref() == Some(new_text.as_str()) {
+        return;
+    }
+    if fz.dry() || fz.mode == Mode::Check {
+        if !entries.iter().any(Entry::write) && fz.rows.iter().all(|r| r.kind == Kind::Ok) {
+            fz.rows.push(crate::steps::record_update_outcome());
+        }
         return;
     }
     if crate::fsutil::write_atomic(&fz.record, new_text.as_bytes()).is_err() {

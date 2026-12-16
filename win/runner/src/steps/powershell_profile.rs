@@ -22,7 +22,7 @@
 //!   Restricted で、足しても読まれない。実行ポリシーはセキュリティの設定なので変えない。WSL と同じ)
 //! - 自動で足せないとき (pwsh が無い・聞けない・UTF-16) は、同じ 1 行を手で足す `Add-Content` を添える
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::process::{CommandSpec, Exit};
 use crate::record::Records;
@@ -65,42 +65,53 @@ impl Step for PowershellProfile {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        vec![sync(ctx, mode)]
+        sync(ctx, mode)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap", "files", "starship-init"]
     }
 }
 
 /// 手順の中身。WSL の script と同じ順に確かめる (dotfiles.ps1 → 記録 → pwsh → 読む行 → 足した記録 → UTF-16 → 足す)。
-fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
+fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let deployed = join_segments(&ctx.roots.user_profile, DEPLOYED);
     if !deployed.is_file() {
         ctx.say(format!(
             "dotfiles.ps1 がまだ配られていません ({})。この手順は飛ばします。",
             deployed.display()
         ));
-        return Outcome::new(
+        return vec![Outcome::new(
             Kind::Info,
             "dotfiles.ps1 がまだ無いので飛ばした (files の手順が置いてから $PROFILE に足す)",
-        );
+        )];
     }
     let record_path = ctx.state_dir.join(RECORD_FILE);
     let mut records = match Records::load_with(&record_path, BROKEN_HINT) {
         Ok(r) => r,
         Err(e) => {
             ctx.say(format!("!! {e}"));
-            return Outcome::new(Kind::Failed, "足した記録が壊れている").note(e);
+            return vec![Outcome::new(Kind::Failed, "足した記録が壊れている").note(e)];
         }
     };
     let manual = manual();
     let (win_profile, profile) = match locate(ctx, &manual) {
         Ok(found) => found,
-        Err(outcome) => return outcome,
+        Err(outcome) => return vec![outcome],
     };
     let current = match std::fs::read(&profile) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             ctx.say(format!("!! $PROFILE が読めません: {win_profile} ({e})"));
-            return Outcome::new(Kind::Failed, format!("$PROFILE が読めない ({e})"));
+            return vec![Outcome::new(
+                Kind::Failed,
+                format!("$PROFILE が読めない ({e})"),
+            )];
         }
     };
     let recorded = records.get(&win_profile) == Some(ADDED);
@@ -113,13 +124,17 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             if mode.writes() {
                 records.set(&win_profile, ADDED);
                 if let Err(e) = records.save_if_changed() {
-                    return record_failed(ctx, &record_path, e);
+                    return vec![record_failed(ctx, &record_path, e)];
                 }
             } else {
                 ctx.say("足した記録はまだありません (apply で、この行を見て記録だけ作ります)。");
             }
         }
-        return Outcome::new(Kind::Ok, "読み込み済み");
+        let mut outcomes = vec![Outcome::new(Kind::Ok, "読み込み済み")];
+        if !mode.writes() && !recorded {
+            outcomes.push(super::record_update_outcome());
+        }
+        return outcomes;
     }
 
     if recorded && !mode.force() {
@@ -133,11 +148,13 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 ),
             ],
         );
-        return Outcome::new(
-            Kind::Manual,
-            "以前 $PROFILE に足した 1 行が無い (Windows 側で外したのなら、そのままでよい)",
-        )
-        .note(format!("足し直すなら {again}"));
+        return vec![
+            Outcome::new(
+                Kind::Manual,
+                "以前 $PROFILE に足した 1 行が無い (Windows 側で外したのなら、そのままでよい)",
+            )
+            .note(format!("足し直すなら {again}")),
+        ];
     }
 
     if let Some(bytes) = &current
@@ -149,8 +166,10 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 "$PROFILE が UTF-16 なので書き足しません: {win_profile}"
             )]),
         );
-        return Outcome::new(Kind::Manual, "$PROFILE が UTF-16 なので書き足さない")
-            .note(manual.note.clone());
+        return vec![
+            Outcome::new(Kind::Manual, "$PROFILE が UTF-16 なので書き足さない")
+                .note(manual.note.clone()),
+        ];
     }
 
     let pending = || {
@@ -164,25 +183,27 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             ctx.say(format!(
                 "読み込みの 1 行がありません (apply で足す): {win_profile}"
             ));
-            pending()
+            vec![pending()]
         }
         Mode::DryRun { .. } => {
             ctx.say(format!("[dry-run] 1 行を足す: {win_profile}"));
-            pending()
+            vec![pending()]
         }
         Mode::Apply { .. } => {
             if let Err(e) = append_line(&profile, current.as_deref()) {
                 ctx.say(format!("!! $PROFILE に書けません: {win_profile} ({e})"));
-                return Outcome::new(Kind::Failed, format!("$PROFILE に書けない ({e})"))
-                    .note(manual.note.clone());
+                return vec![
+                    Outcome::new(Kind::Failed, format!("$PROFILE に書けない ({e})"))
+                        .note(manual.note.clone()),
+                ];
             }
             ctx.say(format!("足しました: {win_profile}"));
             records.set(&win_profile, ADDED);
             if let Err(e) = records.save_if_changed() {
-                return record_failed(ctx, &record_path, e);
+                return vec![record_failed(ctx, &record_path, e)];
             }
             ctx.say("開いている PowerShell では . $PROFILE で読み直してください。");
-            Outcome::new(Kind::Ok, "$PROFILE に読み込みの 1 行を足した")
+            vec![Outcome::new(Kind::Ok, "$PROFILE に読み込みの 1 行を足した")]
         }
     }
 }
@@ -484,7 +505,11 @@ mod tests {
                 PowershellProfile.run(&mut ctx, mode)
             };
             let out = String::from_utf8(out).unwrap();
-            assert_eq!(outcomes.len(), 1, "{outcomes:?}\n{out}");
+            let ok_len = outcomes.len() == 1
+                || (!mode.writes()
+                    && outcomes.len() == 2
+                    && outcomes[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{outcomes:?}\n{out}");
             (outcomes.remove(0), out)
         }
     }

@@ -4,7 +4,7 @@
 //! 文の読み方を変えていた。今は skill と共通指示を配るときに `<!-- @host: onePassword -->` で出し分ける (agent_render)。読むものが無いので、
 //! 残ったファイルは消す (Linux は home-manager が home.file から外れたファイルを消す)。中身はシークレットを持たない `{"enable":<bool>}`。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::report::Kind;
 
@@ -58,6 +58,15 @@ impl Step for OnePassword {
                 }
             },
         }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 
