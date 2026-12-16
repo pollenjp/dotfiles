@@ -30,6 +30,7 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   pjp render build-public-skills --agent <a> --dest <dir> [--host <条件>] [--visibility <v>] <名前>=<skill の dir>...
   pjp render compose-instructions --agent <a> --head <file> --common <file> [--dev-tracker <file>] [--host <条件>] [--visibility <v>] [--include-root <dir>]
   pjp render host-features [<group.json>]
+  pjp render host-features --all
   pjp render export-public --src <private な skill の dir> --dest <public な skill の dir> [--include-root <dir>] [--force]
   pjp render --version
 
@@ -41,7 +42,8 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   targets        metadata.pjp-targets の対象を空白で並べて出す (省けば claude agy codex)
   public-export  metadata.pjp-public-export を true か false で出す
   check          3 エージェント × @host の全組み合わせ × private・public で展開し、構文・出る枝の @include・frontmatter を確かめる
-  host-features  group.json (省けば ~/.local/state/dotfiles/group.json) の tools から --host に渡す字を出す (無い値は onePassword だけ on)
+  host-features  group.json (省けば ~/.local/state/dotfiles/group.json) の tools から --host に渡す字を出す (無い値は onePassword だけ on)。
+                 --all は、条件の on・off の組み合わせ全部の --host の字を 1 行ずつ出す (全部 off の空の行から)
   export-public  private な skill から public な写しを作る (@private・@host: privateSkills・devTracker を畳み、@agent・@host: onePassword・
                  @SKILL_DIR@ は残す。SKILL.md に metadata.pjp-public-export: true が要る。--force で無くても出す)
 ";
@@ -434,9 +436,22 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
             Ok(0)
         }
         "host-features" => {
-            let Some(p) = parse(rest, &[], &[])? else {
+            let Some(p) = parse(rest, &[], &["--all"])? else {
                 return help(out);
             };
+            if p.flag("--all") {
+                if !p.positional.is_empty() {
+                    return Err(Failure::Usage(
+                        "host-features --all は group.json を受けません".to_string(),
+                    ));
+                }
+                let text: String = Host::combinations()
+                    .into_iter()
+                    .map(|h| format!("{}\n", h.to_list()))
+                    .collect();
+                write_all(out, &text)?;
+                return Ok(0);
+            }
             let file = match p.positional.as_slice() {
                 [] => default_group_json(),
                 [one] => Some(PathBuf::from(one)),

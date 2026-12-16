@@ -6,7 +6,7 @@
 //!   オプション・無いファイルは `ERROR: …` を出して終了コード 1
 //! - `targets`・`public-export` が metadata の値を 1 行で出す
 //! - `check` は通れば何も出さずに 0、落ちれば落ちたファイル・target・host・visibility を出して 1 (ほかのファイルも見る)
-//! - `host-features` が group.json の 3 条件から `--host` の字を出し、無い・読めないファイルは `onePassword`
+//! - `host-features` が group.json の 3 条件から `--host` の字を出し、無い・読めないファイルは `onePassword`。`--all` は 8 通りの組み合わせ
 //! - `build-skill`・`build-public-skills`・`compose-instructions`・`render-rule` が出力を書き、`export-public` が写しを作って
 //!   したことを並べる (印が無ければ 1)
 //! - `--help` と引数なしは使い方、`--version` は版を出して 0
@@ -185,6 +185,13 @@ fn reads_metadata_and_host_features() {
     assert_eq!(
         stdout(&run(&["host-features", none.to_str().unwrap()])),
         "onePassword\n"
+    );
+    let all = stdout(&run(&["host-features", "--all"]));
+    assert_eq!(all.lines().count(), 8, "{all}");
+    assert!(all.starts_with("\nonePassword\n"), "{all}");
+    assert!(
+        all.contains("onePassword privateSkills devTracker\n"),
+        "{all}"
     );
 }
 

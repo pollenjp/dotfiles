@@ -153,8 +153,7 @@ let
     }
     {
       name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
-      ok =
-        (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ];
+      ok = (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ];
     }
     {
       name = "公開 skill (pjp-secrets) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
@@ -221,7 +220,9 @@ let
   ]
   ++ lib.optional isLinux {
     name = "土台 skill (pjp-hc-hub) の SKILL.md は @SKILL_DIR@ を展開してある";
-    script = "! grep -qF @SKILL_DIR@ ${(files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".source}";
+    script = "! grep -qF @SKILL_DIR@ ${
+      (files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".source
+    }";
   };
 
   failed = builtins.filter (c: !c.ok) cases;

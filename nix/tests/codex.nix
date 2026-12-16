@@ -172,8 +172,7 @@ let
     }
     {
       name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
-      ok =
-        (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ];
+      ok = (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ];
     }
     {
       name = "公開 skill は実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc と pjp-t3-hub は入らない";

@@ -42,7 +42,9 @@ let
   overrides = cfg: cfg.home.file.".local/state/dotfiles/claude-skill-overrides.json".text;
 
   # 見出しの行があり、その前が空行 (shell の条件。build で流す)
-  heading = h: file: "awk -v h=${lib.escapeShellArg h} 'prev == \"\" && $0 == h { f = 1 } { prev = $0 } END { exit !f }' ${file}";
+  heading =
+    h: file:
+    "awk -v h=${lib.escapeShellArg h} 'prev == \"\" && $0 == h { f = 1 } { prev = $0 } END { exit !f }' ${file}";
 
   byDefault = configWith { };
   auto = configWith { agents.videoOffer.autoStart.enable = true; };
@@ -106,14 +108,15 @@ let
   built = [
     {
       name = "どの組み合わせでも CLAUDE.md に「解説動画を作るか聞く」の節があり、作るかを聞く文を持つ";
-      script = lib.concatMapStringsSep " && " (
-        c: "${heading "## 解説動画を作るか聞く" (md c)} && grep -qF 解説動画を作るかを聞く ${md c}"
-      ) [
-        byDefault
-        auto
-        tracker
-        noTracker
-      ];
+      script =
+        lib.concatMapStringsSep " && "
+          (c: "${heading "## 解説動画を作るか聞く" (md c)} && grep -qF 解説動画を作るかを聞く ${md c}")
+          [
+            byDefault
+            auto
+            tracker
+            noTracker
+          ];
     }
     {
       name = "「タスク管理」の節は devTracker.enable = true のときだけ (既定には無い)";

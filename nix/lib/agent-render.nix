@@ -109,10 +109,7 @@ let
               rel:
               lib.nameValuePair "${destPrefix}/${name}/references/${rel}" {
                 source =
-                  if lib.hasSuffix ".md" rel then
-                    "${rendered}/${name}/references/${rel}"
-                  else
-                    refsDir + "/${rel}";
+                  if lib.hasSuffix ".md" rel then "${rendered}/${name}/references/${rel}" else refsDir + "/${rel}";
               }
             ) (walkFiles refsDir "")
           )
