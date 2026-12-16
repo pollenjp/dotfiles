@@ -92,6 +92,9 @@ Test-Case '0.10.0 の Tree は Release の zip を展開した中身の値' '5f4
 Test-Case '0.11.0 の Msi は Release の op-reason-windows.msi.sha256 と同じ値' '7b9e0476b7930c498fe44565238ff2f9f471d886ed733fbb33cc9dd769e7f510' { (Get-OpReasonReleases)['0.11.0'].Msi }
 Test-Case '0.11.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' '89d2e1c43fbaeb1f313ef1e07b7f851d5d14d3031201ac350cca78510df26a78' { (Get-OpReasonReleases)['0.11.0'].Zip }
 Test-Case '0.11.0 の Tree は Release の zip を展開した中身の値' 'b66a41c1719874abcd855ba0b9909d002306923ede4d8b123c442d3ea544c794' { (Get-OpReasonReleases)['0.11.0'].Tree }
+Test-Case '0.12.0 の Msi は Release の op-reason-windows.msi.sha256 と同じ値' '557c01ac5bb24cab6c4ee6b5ff9090360fcf3f834736374cf36744a9af08f086' { (Get-OpReasonReleases)['0.12.0'].Msi }
+Test-Case '0.12.0 の Zip は Release の op-reason-windows.zip.sha256 と同じ値' 'ea9e992b8a0eb067543540022c5bbc716d54cde2869a7ba9af892d844d148a13' { (Get-OpReasonReleases)['0.12.0'].Zip }
+Test-Case '0.12.0 の Tree は Release の zip を展開した中身の値' '647aeedee491b5ddd4471259737264ed583e0040abf651732672005bb5600521' { (Get-OpReasonReleases)['0.12.0'].Tree }
 Test-Case '表のどの版にも Zip と Tree がある' 0 { @((Get-OpReasonReleases).Values | Where-Object { -not ($_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-OpReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree; if ($_.ContainsKey('Msi')) { $_.Msi } } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-OpReasonReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
@@ -209,7 +212,10 @@ Test-Case 'Uninstall の情報: ほかの製品・MSI でない・ProductCode �
         ($null -eq (ConvertFrom-OpReasonUninstallEntry -KeyName $GuidA -Props $null))
     )
 }
-Test-Case 'Windows でなければ (Linux の pwsh) 登録は読まない ($null)' 'True True' { ($null -eq (Get-OpReasonMsiProduct)), ($null -eq (Get-OpReasonMsiRegistration)) }
+Test-Case 'Windows でなければ (Linux の pwsh) 登録は読まない ($null)' 'True True' {
+    function Test-OpReasonWindows { $false }
+    ($null -eq (Get-OpReasonMsiProduct)), ($null -eq (Get-OpReasonMsiRegistration))
+}
 Test-Case 'Windows Installer の API が UpgradeCode の製品を返せば、それを使う (レジストリは探さない)' "$GuidA 0.11.0 api" {
     function Test-OpReasonWindows { $true }
     function Get-OpReasonMsiRelatedProducts { param([string]$UpgradeCode) if ($UpgradeCode -eq (Get-OpReasonUpgradeCode)) { [pscustomobject]@{ ProductCode = $GuidA; Version = '0.11.0' } } }
@@ -629,12 +635,21 @@ Test-Case 'zip を展開すると、中の op-reason-windows/ と下のディレ
     [IO.File]::ReadAllText((Join-Path $to 'op-reason-windows/powershell-entry/op-reason.ps1'))
 }
 
-# 本体の入口: Linux の pwsh には $env:LOCALAPPDATA が無く、置き場所を決めるところで例外になる。
+# 本体の入口: $env:LOCALAPPDATA が空だと置き場所を決めるところで例外になる。
 # それでも終了コード 2 で止まり、成功 (0) に見せない
 Test-Case '思わぬ例外では終了コード 2 で止まる' '2' {
     $pwsh = (Get-Process -Id $PID).Path
-    $null = & $pwsh -NoProfile -File $ScriptPath -Check 2>&1
-    $LASTEXITCODE
+    $saved = $env:LOCALAPPDATA
+    $env:LOCALAPPDATA = ''
+    try {
+        $execArgs = @('-NoProfile')
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $execArgs += @('-ExecutionPolicy', 'Bypass') }
+        $execArgs += @('-File', $ScriptPath, '-Check')
+        $null = & $pwsh @execArgs 2>&1
+        $LASTEXITCODE
+    } finally {
+        $env:LOCALAPPDATA = $saved
+    }
 }
 
 # ---------------------------------------------------------------------------

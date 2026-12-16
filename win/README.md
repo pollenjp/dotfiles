@@ -62,7 +62,7 @@ PowerShell の `Install-*`。
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
-| `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` にも足す。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
+| `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
@@ -5496,7 +5496,7 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
 **Per-User x64 MSI インストーラー** (`op-reason-windows.msi`・管理者権限・UAC 不要) で、Smart App Control (SAC) 向けの
 `op-reason-windows.zip` フォールバック (`-Method zip`) も維持する。どちらの中身も完全 1:1 の
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.11.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.12.0 まで同じ取り決め)。
 
 - 入れて揃えるのは Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)。clone の `Install-OpReason.ps1` を呼ぶ)。on/off は
   ホストの値の `[tools] onePassword` (WSL の記録 `op-reason.json` は読まない)。runner を使わない Windows では、op-reason の README の「Windows で」の
@@ -5506,7 +5506,7 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   登録する。新しく開く Windows 端末から `op-reason` をそのまま呼べる (WSL の `PATH` にも反映する場合は `wsl --shutdown`。ただし WSL の `op` は
   `home/modules/op-reason.nix` が設定する `OPREASON_EXE` (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`) で直接見つけ、
   `launcher.ps1` はその隣から探すため、再起動前でも動作する)
-- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.11.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・
+- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.12.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・
   中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Msi` と `Zip` はそれぞれ Release に置いた `.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
@@ -5818,10 +5818,10 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
   `[tools] windowsAskReason` (all で on、minimum では off)。WSL で使うなら、同じ PC の WSL の Nix の値の `dotfiles.askReason.enable` も on にする
   (all の WSL では既定で on)。runner を使わない Windows では、ask-reason の README の「On Windows」の手順で手で入れる (置き場所を下の既定にすれば、
   WSL の既定の `ASK_REASON_EXE` のまま使える)
-- 置き場所は `%LOCALAPPDATA%\Programs\ask-reason`。MSI は `ADDLOCAL=Core,PathExe` で入れ、このフォルダーをユーザーの `PATH` の末尾に足す (新しく
+- 置き場所は `%LOCALAPPDATA%\Programs\ask-reason`。MSI は `ADDLOCAL=Core,PathExe,StartMenuShortcut` (0.2.0 以前は `Core,PathExe`) で入れ、このフォルダーをユーザーの `PATH` の末尾に足し、スタートメニューに `ask-reason` (設定の窓) のショートカットを置く (新しく
   開く端末から `ask-reason log`・`ask-reason rules` を打てる。WSL は `wsl --shutdown` の後に `PATH` でも見つける。WSL の ask-reason は既定で
   `ASK_REASON_EXE` でこの場所を指すので、`PATH` を待たない)。「インストールされているアプリ」にも出る
-- 版は `Install-AskReason.ps1` の `-Version` の既定値 (今は `0.2.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中身の値
+- 版は `Install-AskReason.ps1` の `-Version` の既定値 (今は `0.3.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中身の値
   (`Tree`) を同じファイルの表 (`Get-AskReasonReleases`) で固定する。`Msi` と `Zip` は Release に置いた `.sha256` の中身と同じ。WSL の実行ファイルの版
   (`nix/pkgs/ask-reason/default.nix` の `version`) と同じにする (試験が突き合わせる。WSL の側が渡す依頼の形の版が変わった版どうしでは窓が出ない)
 - 自作のアプリの Release なので、type-clipboard・op-reason と同じく公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
@@ -5834,8 +5834,8 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 
 | 打つもの | すること |
 | --- | --- |
-| `Install-AskReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版のずれ・PATH の Feature のずれ・MSI の登録の無い中身があれば 1、入っていなければ 3 |
-| `Install-AskReason` (PowerShell) | 入れる・揃える。入っている版と登録の版が固定した版で、PATH の Feature も付いていれば何もしない |
+| `Install-AskReason -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版のずれ・Feature (PATH・スタートメニュー) のずれ・MSI の登録の無い中身があれば 1、入っていなければ 3 |
+| `Install-AskReason` (PowerShell) | 入れる・揃える。入っている版と登録の版が固定した版で、望む Feature (PATH・スタートメニュー) も付いていれば何もしない |
 | `dotfiles check --steps ask-reason` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す |
 | `dotfiles apply --steps ask-reason,claude-hook,codex-hooks,agy-hooks` (PowerShell。runner) | 入れる・揃え、hook を登録してよいかも確かめ直す (`dotfiles apply` でも毎回流れる。`--steps ask-reason` だけだと hook の手順は流れない) |
 
@@ -5844,8 +5844,8 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 1. 置き場所の中身の値 (`Tree`) と、MSI の登録を読み、入っている版を決める (`ask-reason.exe --version` は聞かない)。登録は Windows Installer の API
    (COM の `WindowsInstaller.Installer` の `RelatedProducts`) で、ask-reason の MSI の UpgradeCode (`{83F3A81F-A213-4ECF-8F08-717DC1EF2128}`) から
    ProductCode と版を引く (COM を使えないときだけ、HKCU・HKLM の `Uninstall` と今のユーザーの `Installer\UserData\<SID>\Products\*\InstallProperties`
-   を探す)。置き場所と PathExe の印は MSI が書く `HKCU\Software\pollenjp\ask-reason` から読む
-2. 入っている版も登録の版も固定した版で、PathExe も付いていれば、何も打たない (同じ版の MSI を `/i` で打たない。入れ直し (再構成) になり、
+   を探す)。置き場所と PathExe・StartMenuShortcut の印は MSI が書く `HKCU\Software\pollenjp\ask-reason` から読む
+2. 入っている版も登録の版も固定した版で、望む Feature (`PathExe` と、0.3.0 以降は `StartMenuShortcut`) も付いていれば、何も打たない (同じ版の MSI を `/i` で打たない。入れ直し (再構成) になり、
    入れたときの MSI が無いと 1603 で落ちうるため)
 3. 入れる・入れ替えるなら、Release (`https://github.com/pollenjp/ask-reason/releases/download/v<版>/ask-reason-windows.msi`) から置き場所の隣
    (`ask-reason.download-<PID>.msi`) に落とし、SHA-256 が表の `Msi` と合うときだけ次へ進む (合わなければ落とした物を消して何も変えずに止まる)
@@ -5853,7 +5853,7 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
    登録の版が固定した版と同じ・新しい・読めない、または別の置き場所の登録なら、先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す
    (新しい版の登録は、MSI の MajorUpgrade が下げるのを 1603 で断る。外すのは Windows Installer の手元の控えで済み、入れたときの MSI は要らない。
    登録がもう無い 1605 は外せたとみなす)。古い版の登録は外さず、MajorUpgrade に上げさせる
-5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe /l*v <ログ>` で入れ、入った中身が表の `Tree` と合うかを
+5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v <ログ>` (0.2.0 以前は `Core,PathExe`) で入れ、入った中身が表の `Tree` と合うかを
    確かめる。`/x`・`/i` が落ちたり中身が合わなかったりしたら、入れかけた MSI の登録 (前からあって外していない登録と違うもの) を `/x` で外し、
    よけた中身を元に戻して、ログの場所を出して止まる (入れかけた登録を外せなければ、登録が残ったことと外すコマンドを出す)
 6. 通ったら、よけた中身・落とした MSI・ログを消し、状態を読み直して確かめる
@@ -5867,7 +5867,7 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 - PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 は .NET で出す (PowerShell 7 から起こした 5.1 は PSModulePath を継ぎ、
   `Get-FileHash` が見つからないことがある)
 - やめるときは、ホストの値の `windowsAskReason` を外して `dotfiles apply` を流す (hook を外す。runner は ask-reason を消さない)。消すなら、hook を
-  外した後に **設定 → アプリ → インストールされているアプリ → ask-reason → アンインストール** で、ファイルと `PATH` をまとめて外す。順を逆にすると、
+  外した後に **設定 → アプリ → インストールされているアプリ → ask-reason → アンインストール** で、ファイル・`PATH`・ショートカットをまとめて外す。順を逆にすると、
   Claude Code の PreToolUse は `onFailure: "block"` なので、全部の shell のコマンドが止まる (ask-reason の README の「On Windows」)
 
 ### ask-reason の hook
