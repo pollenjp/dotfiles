@@ -63,6 +63,7 @@ PowerShell の `Install-*`。
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` にも足す。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
+| `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
@@ -766,6 +767,11 @@ sshRelayMode = "per-call"     # SSH の中継のモード: per-call (既定)・s
 installMethod = "msi"         # 導入方式: msi (既定)・zip (Smart App Control で未署名 MSI が止められる環境向けのフォールバック)
 powershellEntry = false       # MSI 導入時に PathPowerShellEntry (powershell-entry を PATH 先頭) を有効にするか: false (既定)・true
 
+[linkPicker]                  # link-picker の入れ方 (効くのは [tools] windowsLinkPicker = true のとき)
+installMethod = "msi"         # 入れ方: msi (既定。per-user の MSI)・zip (Windows Installer を使えない PC 向けの link-picker.exe install)
+desktopShortcut = false       # MSI でデスクトップのショートカット (DesktopShortcut) も入れるか: false (既定)・true (msi のときだけ)
+userPath = false              # MSI で置き場所をユーザーの PATH に足す (UserPath) か: false (既定)・true (msi のときだけ)
+
 [sshd]                        # sshd の値 (使うのは [tools] windowsSshd = true のホストだけ)
 authorizedKeys = [            # 入れる公開鍵。authorized_keys の 1 行を 1 つの文字列で。書かなければ null (鍵を置かない)・[] は 0 本
   'from="100.64.0.1,fd7a:115c:a1e0::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... herdr@phone',
@@ -808,9 +814,9 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
-  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`authorizedKeys` の読めない値・
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
+  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
@@ -847,6 +853,10 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `ask-reason` が ask-reason を入れ、hook の手順 (`claude-hook`・`codex-hooks`・`agy-hooks`) が ask-reason の hook を登録する (置き場所の
   `ask-reason.exe` が起きるときだけ)。off にすると dotfiles が置いた hook を外す (ask-reason は消さない)。WSL で使うなら、WSL の Nix の値の `dotfiles.askReason.enable`
   も on にする ([後述](#ask-reason))
+- `windowsLinkPicker` (link-picker。Windows にしか無い) は、all で on、minimum では off。on のホストでだけ、手順 `link-picker` が link-picker を
+  入れて揃える (off にしても消さない)。入れ方と MSI の任意の部品は `[linkPicker]` で選ぶ: `installMethod` (`msi` (既定)・`zip`。zip は Windows Installer を
+  使えない PC 向けの `link-picker.exe install`)、`desktopShortcut`・`userPath` (どちらも既定 false。true は msi のときだけ。zip で true にすると
+  runner が止める)。既定のブラウザは runner では替えない (人が選ぶ。[後述](#link-picker))
 - `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
   `[tools]` に `windowsCcPages = true` を書く (書かなければ `cc-pages` の行は off)。待ち受けの port は `[ccPages] port` (Linux の
   `dotfiles.ccPages.port`。1〜65535 の整数。書かなければ null で cc-pages の既定の 7777。0 と範囲の外・数でない値・知らないキーは runner が止める)。
@@ -999,6 +1009,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `google-drive` | `Install-WingetApp.ps1 -Id Google.GoogleDrive`: Google Drive (パソコン版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない (Drive が自分で上がる。[winget のアプリ](#winget-のアプリ)) | `windowsGoogleDrive` | 有る |
 | 97 | `herdr-app` | `Install-HerdrApp.ps1 -IfMissing`: 入れる・揃える (下げない。`-ReleasesFile` に clone の `nix/pkgs/herdr-core/releases.json`) | `windowsHerdr` | 有る |
 | 97 | `line` | `Install-WingetApp.ps1 -Id XPFCC4CD725961 -Source msstore`: LINE のデスクトップ版が入っていなければ、Microsoft Store の source (msstore) から入れる (winget の source には無い。このユーザーに入り、UAC は出ない)。版は固定しない (LINE が自分で上がる。[LINE (Microsoft Store の source)](#line-microsoft-store-の-source)) | `windowsLine` | 有る |
+| 97 | `link-picker` | `Install-LinkPicker.ps1` (ホストの値の `[linkPicker]` が既定でなければ `-Method zip`・`-DesktopShortcut`・`-UserPath` を付ける): Windows の link-picker (per-user の MSI。UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`) を、入っていなければ入れ、版・部品のずれや MSI の登録の無い exe も揃える (ps1 は `-IfMissing` を持たない)。同じ版で exe と部品が揃っていれば何も打たない (同じ版の別の build の exe は、`/x` せずに MajorUpgrade で固定した build に上げる)。動いている `link-picker.exe` (選ぶ窓・設定の窓) があれば、ps1 が何も変えずに止まる。既定のブラウザは替えず、入っている exe の `--settings check` で登録と既定のブラウザを確かめ、違えば揃っている扱いのまま ⚠ (人が直す) で知らせる ([link-picker](#link-picker)) | `windowsLinkPicker` | 有る |
 | 97 | `mise` | `Install-Mise.ps1`: 入れる・揃える (winget の portable。manifest の依存の VCRedist は入れない。PATH のずれは知らせるだけ。[mise](#mise)) | いつも | 有る |
 | 97 | `nerd-font` | `Install-NerdFont.ps1`: MesloLGM Nerd Font が入っていなければ、固定した版の Nerd Fonts の `Meslo.zip` を落とし、zip と中の 4 つの SHA-256 を確かめてから、このユーザーの字体として入れる (`%LOCALAPPDATA%\Microsoft\Windows\Fonts` と HKCU の登録。UAC は出ない)。すべてのユーザーに入っていれば何もしない ([Nerd Font](#nerd-font)) | いつも | 有る |
 | 97 | `nodejs` | `Install-WingetApp.ps1 -Id OpenJS.NodeJS.LTS -Command npx`: Node.js (LTS) が入っていなければ入れる (machine スコープ。UAC の確認が出る。PATH で `npx` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsNodejs` | 有る |
@@ -3027,7 +3038,9 @@ flake が固定している nixpkgs の pwsh で全部を流す (`Start-PortForw
 openssh も渡す。`dotfiles.Tests.ps1` は PATH に ghq と fzf があれば cdrepo を本物でも流すので、nixpkgs の ghq と fzf も渡す。
 `Invoke-DotfilesSelfUpdate.Tests.ps1` は PATH の git で一時の repo と手元の remote を作って `dotfiles --self-update` を流す。git の設定は一時の空のファイルに
 し、git が無ければその試験を飛ばす。`Invoke-DotfilesRunner.Tests.ps1` は PATH の git で一時の repo を作って launcher を流し、python3 があれば手元の HTTP
-server から runner の exe を落とす組も流す (無ければその組を飛ばす))。手元で同じことをするには、repo の root で:
+server から runner の exe を落とす組も流す (無ければその組を飛ばす))。Windows に本当に入れる試験 (`link-picker/Test-InstallLinkPicker.ps1`) は
+`*.Tests.ps1` と名前を分け、CI の `link-picker-msi` が GitHub の Windows の runner でだけ流す ([Install-LinkPicker.ps1 を書くときの注意](#install-linkpickerps1-を書くときの注意))。
+手元で同じことをするには、repo の root で:
 
 ```sh
 nix shell --inputs-from ./nix nixpkgs#powershell nixpkgs#openssh nixpkgs#ghq nixpkgs#fzf nixpkgs#python3 --command bash -c '
@@ -5962,6 +5975,154 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 
 - runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3) と、状態の表の見出し (`ask-reason (GitHub の Release`) で分かれる (締めの行は見ない)。
   変えるときは向こうも直す (runner の試験が本物の ps1 の `-Check` を流し、見出しと締めの行の字も見る)
+
+## link-picker
+
+`link-picker/Install-LinkPicker.ps1` は、Windows の link-picker (自作の OSS ([pollenjp/link-picker](https://github.com/pollenjp/link-picker))。リンクを押す
+たびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す。Windows の既定のブラウザにして使う) を、GitHub の Release から固定した版の
+per-user の MSI (`link-picker-windows-x64.msi`。管理者の権限・UAC は要らない) で入れる。Windows Installer を使えない PC (管理の決まりで MSI を
+止めているなど) では、同じ Release の zip (`link-picker-windows-x64.zip`) の `link-picker.exe install` で入れる。既定のブラウザは替えない
+(Windows はアプリに替えさせない。人が **設定 → アプリ → 既定のアプリ** で選ぶ。[既定のブラウザ](#既定のブラウザ))。
+
+- 入れて揃えるのは runner の手順 `link-picker` (order 97。[runner の手順](#runner-の手順))。on/off はホストの値の `[tools] windowsLinkPicker`
+  (all で on、minimum では off)。入れ方と MSI の任意の部品は `[linkPicker]` ([ホストの値](#ホストの値)):
+
+  ```toml
+  [tools]
+  windowsLinkPicker = true
+
+  [linkPicker]                  # 書かなければ msi で、部品は MSI の既定と同じ (登録・スタートメニュー)
+  installMethod = "msi"         # zip は Windows Installer を使えない PC 向け (link-picker.exe install)
+  desktopShortcut = false       # true でデスクトップにも Link Picker を置く (msi のときだけ)
+  userPath = false              # true で置き場所をユーザーの PATH に足す (msi のときだけ。新しい端末から link-picker --settings を打てる)
+  ```
+
+- 置き場所は `%LOCALAPPDATA%\Programs\link-picker` (MSI と `install` の既定)。MSI は `ADDLOCAL=Core,Registration,StartMenuShortcut` (選んだら
+  `DesktopShortcut`・`UserPath` も足す) で入れ、今のユーザーのブラウザとして登録し (`HKCU` の `Software\Clients\StartMenuInternet\LinkPicker` など)、
+  スタートメニューに Link Picker (設定の窓を開く) を置く。「インストールされているアプリ」にも出る。設定と控え (`%APPDATA%\link-picker`) には触らない
+- 版は `Install-LinkPicker.ps1` の `-Version` の既定値 (今は `0.1.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中の
+  `link-picker.exe` の SHA-256 (`Exe`)・MSI の ProductCode を、同じファイルの表 (`Get-LinkPickerReleases`) で固定する。`Msi` と `Zip` は Release に
+  置いた `.sha256` の中身と同じ
+- 自作のアプリの Release なので、type-clipboard・op-reason・ask-reason と同じく公開からの猶予 (7 日) は置かず、依存の更新と `pin-updates` にも載せない
+  ([link-picker の新しい版を出したとき](#link-picker-の新しい版を出したとき))。中身は SHA-256 で固定する
+- `link-picker.exe` と MSI には署名が無い。Smart App Control (SAC) がオンで止められる PC では MSI も exe も止められるので、どちらの入れ方でも使えない。
+  そのときはホストの値の `windowsLinkPicker` を外す
+
+| 打つもの | すること |
+| --- | --- |
+| `Install-LinkPicker -Check` (PowerShell) | 差と、登録と既定のブラウザを出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、版・部品・入れ方のずれ・MSI の登録の無い exe があるか、登録か既定のブラウザが違えば 1、入っていなければ 3 |
+| `Install-LinkPicker` (PowerShell) | 入れる・揃える (`-Method zip`・`-DesktopShortcut`・`-UserPath` はホストの値に合わせて渡す)。入っている exe と登録の版が固定した版で、部品も揃っていれば何も打たない |
+| `dotfiles check --steps link-picker` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) と、登録と既定のブラウザの ⚠ を出す |
+| `dotfiles apply --steps link-picker` (PowerShell。runner) | 入れる・揃える (`dotfiles apply` でも毎回流れる) |
+
+揃えるときにすること (MSI):
+
+1. 置き場所の `link-picker.exe` の SHA-256 を表の `Exe` と突き合わせて、入っている版を決める (MSI は README とライセンスも置き、`install` は exe
+   だけを置くので、中身全体の値では比べない)。MSI の登録は Windows Installer の API (COM の `WindowsInstaller.Installer` の `RelatedProducts`) で、
+   link-picker の MSI の UpgradeCode (`{DFF64A84-6A35-4FC2-9346-A654E5EF2BAC}`) から ProductCode と版を引く (COM を使えないときだけ、HKCU・HKLM の
+   `Uninstall` と今のユーザーの `Installer\UserData\<SID>\Products\*\InstallProperties` を探す)。置き場所と部品の印は、MSI が書く
+   `HKCU\Software\pollenjp\link-picker` (`InstallDir`・`Registration`・`StartMenuShortcut`・`DesktopShortcut`・`UserPath`) から読む
+2. 入っている exe と登録の版が固定した版で、部品も揃っていれば、何も打たない (ProductCode は問わない。同じ中身の別の build は入れ直さない)。
+   そのときは入っている exe で、登録と既定のブラウザを確かめる ([既定のブラウザ](#既定のブラウザ))
+3. 入れる・入れ替えるなら、Release (`https://github.com/pollenjp/link-picker/releases/download/v<版>/link-picker-windows-x64.msi`) から置き場所の隣
+   (`link-picker.download-<PID>.msi`) に落とし、SHA-256 が表の `Msi` と合うときだけ次へ進む (合わなければ落とした物を消して何も変えずに止まる)
+4. 置き場所に中身があれば (MSI の登録の無い exe (zip の `install` で置いたもの) も、前の MSI の中身も)、隣 (`link-picker.old-<PID>`) へよける
+5. 登録の版が固定した版より古い、または同じ版で ProductCode が違う (別の build。PR の CI が作った MSI など) なら、`/x` せずに 6. の `/i` 1 回で
+   上げる (link-picker の MSI は同じ版の別の build も MajorUpgrade で上げる。前の登録とブラウザの登録を外して入れ直すのが 1 つの入れ方の中で済み、
+   落ちれば Windows Installer が前の登録に戻す。既定のブラウザの選択 (`UserChoice`) は Windows の側にあり、MSI は触らない)。登録の ProductCode が
+   固定した MSI と同じ (部品を変えるとき)・登録の版が新しい・読めないなら、先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す (同じ
+   build の `/i` は入れ直し (再構成) になり、入れたときの MSI を探して 1603 で落ちうる。新しい版は MajorUpgrade が下げるのを断る。登録がもう無い
+   1605 は外せたとみなす)。別の置き場所の登録も同じ決まりで、上がれるなら MajorUpgrade がその置き場所の中身を外す
+6. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=<部品> /l*v <ログ>` で入れ、入った `link-picker.exe` が表の `Exe` と合うかを
+   確かめる。`/x`・`/i` が落ちたり exe が合わなかったりしたら、入れかけた MSI の登録 (前からあって外していない登録と違うもの) を `/x` で外し、
+   よけた中身を元に戻して、ログの場所を出して止まる。5. で先に `/x` で外した登録は戻せない (入れたときの MSI が無い) ので、そのときは MSI の
+   登録もブラウザとしての登録も無い形で止まり、⚠️ の行でそれと打ち直し方を出す (既定のブラウザにしていれば、打ち直すまでリンクが開かない。
+   急ぐなら、置き場所の `link-picker.exe --settings` の設定の窓で **登録し直す** を押す)。MajorUpgrade の `/i` が落ちたときは、Windows Installer が
+   前の登録に戻す
+7. 通ったら、よけた中身・落とした MSI・ログを消し、状態を読み直して確かめ、入った exe で登録と既定のブラウザを確かめる
+
+zip で入れるとき (`installMethod = "zip"`):
+
+1. Release の `link-picker-windows-x64.zip` を置き場所の隣に落とし、SHA-256 が表の `Zip` と合えば隣 (`link-picker.new-<PID>`) に展開し、中の
+   `link-picker-windows-x64\link-picker.exe` が表の `Exe` と合うことを確かめる (どちらかが合わなければ、何も変えずに止まる)
+2. MSI が入っていれば、ここで `/x` で外す (MSI で入れているとき、`install` は何も変えずに断る)
+3. 展開した exe の `install` を打つ。`install` は置き場所を `LOCALAPPDATA` から決めるので、置き場所は `<フォルダー>\Programs\link-picker` の形に
+   限り、`LOCALAPPDATA` に `<フォルダー>` を渡す。`install` は自分を置き場所に写し、今のユーザーのブラウザとして HKCU に登録し、スタートメニューに
+   ショートカットを置き、既定のアプリの設定の画面を開く (入れる・上げるたびに開く。閉じてよい)。置いた exe が表の `Exe` と合うかを確かめる
+4. MSI を外した後に `install` が落ちたら、link-picker の入っていない形で止まるので、わけを直して `Install-LinkPicker -Method zip` を打ち直す
+
+- 入れ替えが要るときに置き場所の `link-picker.exe` が動いている (選ぶ窓・設定の窓が開いている) と、何も変えずに止まって PID を出す (管理者として
+  動いていてパスが読めないものも数える)。窓を閉じてから打ち直す
+- 入れ替えの間 (数秒) は、置き場所に `link-picker.exe` が無く、ブラウザの登録も外れているので、その間に押したリンクは開かないことがある (押し直す)
+- 止められた実行 (runner の時間切れなど) が隣に残した途中の物 (`link-picker.download-*`・`link-picker.new-*`・`link-picker.old-*`・`link-picker.msi-*`) は、
+  次に入れるときに 10 分より古ければ消す
+- PowerShell 7 でも Windows PowerShell 5.1 でも動く。SHA-256 は .NET で出す
+
+### 既定のブラウザ
+
+link-picker は既定のブラウザにして使うが、Windows はアプリに既定のブラウザを替えさせず、link-picker の MSI も `install` も替えない。runner も替えない。
+
+- `-Check` と、揃えた後に、入っている exe (固定した版のときだけ) の `link-picker.exe --settings check registered=on default-browser=on --json` で確かめ、
+  違えば状態の表の行 (⚠) と締めの行 (⚠️) に出して終了コード 1 にする。runner はこれを人の切り替える設定として読み、版と部品が揃っていれば入れ直さずに、
+  締めの表に ⚠ の行を足す (`dotfiles check` の終了コードにも数える):
+  - `Link Picker が既定のブラウザ (http・https) でない`: スタートメニューの Link Picker (設定の窓) の **既定のアプリの設定を開く** を押し、出た画面で
+    **HTTP** と **HTTPS** の既定を Link Picker にする (**設定 → アプリ → 既定のアプリ → Link Picker** でも同じ)
+  - `link-picker がブラウザとして登録されていない (置き場所の exe で)`: 設定の窓の **登録し直す** を押してから、上のとおり既定にする (設定の窓で
+    **登録を外す** を押した・ほかの置き場所の exe で登録した、など)
+- 確かめられない (exe が起きない・答えを読めない) ときは、知らせるだけの行 (·) にする (終了コードには数えない)。Smart App Control に止められて
+  いれば、この PC では link-picker を使えない
+- link-picker を既定のブラウザにしない PC なら、ホストの値の `windowsLinkPicker` を外す (⚠ の行が出続けるため)
+
+### link-picker をやめる
+
+- ホストの値の `windowsLinkPicker` を外す (runner は link-picker を消さない)
+- 消すなら、先に **設定 → アプリ → 既定のアプリ** でほかのブラウザを既定にしてから、MSI で入れたものは **設定 → アプリ → インストールされている
+  アプリ → Link Picker → アンインストール** で外す (ファイル・登録・ショートカット・`PATH` の項目を消し、設定と控え (`%APPDATA%\link-picker`) は残す)。
+  zip の `install` で入れたものは `& "$env:LOCALAPPDATA\Programs\link-picker\link-picker.exe" uninstall | Out-String` (設定と控えも消す)。既定の
+  ブラウザのまま外すと、リンクを押したときに Windows が開くアプリを聞き直す
+
+### link-picker の新しい版を出したとき
+
+dotfiles が入れる版は自動では上がらない (依存の更新も見ない)。link-picker の repo で新しい版の Release を出したら:
+
+1. Release の `link-picker-windows-x64.msi` と `link-picker-windows-x64.zip` を落とし、それぞれの SHA-256 を自分でも出して `.sha256` と同じかを
+   確かめる (`sha256sum -c link-picker-windows-x64.msi.sha256 link-picker-windows-x64.zip.sha256`)
+2. zip を展開し、中の `link-picker.exe` の SHA-256 を出す (`sha256sum link-picker-windows-x64/link-picker.exe`)。MSI の中の exe も同じかを見る
+   (MSI は zip から作る。`nix shell nixpkgs#msitools -c msiextract link-picker-windows-x64.msi` で出る `Programs/link-picker/link-picker.exe`)
+3. MSI の ProductCode と UpgradeCode を読む (`nix shell nixpkgs#msitools -c msiinfo export link-picker-windows-x64.msi Property`)。UpgradeCode が
+   `Get-LinkPickerUpgradeCode` と同じかを見る (link-picker の `installer/windows/link-picker.wxs`)
+4. `link-picker/Install-LinkPicker.ps1` の表 (`Get-LinkPickerReleases`) に「版 = Msi・Zip・Exe・ProductCode」の行を足し (古い版の行は、入っている版を
+   名前で出すために残す)、`-Version` の既定値と、上の「今は」を新しい版にする。`Install-LinkPicker.Tests.ps1` の表の値の行と既定値の行も
+   新しい版にする (`Test-InstallLinkPicker.ps1` は `-Version` の既定値を読む)
+5. `Install-LinkPicker.Tests.ps1` を流して PR を出す (CI の `link-picker-msi` が、Windows の runner で新しい版を本当に入れて試す)
+6. merge したら、Windows で `dotfiles --self-update apply` (手順 `link-picker`) を流す。`link-picker.exe` が動いていて入れ替えられなかったら、窓を
+   閉じてから `Install-LinkPicker` で揃える
+
+### Install-LinkPicker.ps1 を書くときの注意
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
+- 副作用の無い関数 (表・版の決め方・plan・部品・状態の表・`--settings check` の読み方) と、落とす・msiexec・MSI の登録・`link-picker.exe`・動いている
+  プロセスを偽物に差し替えた流れ (SHA-256 が合わないと入れない・動いていると止まる・落ちたら戻す・同じ版の別の build は `/x` しない・同じ build と
+  新しい版の登録は外してから入れる・zip は確かめてから MSI を外す・途中の物を残さない) は、`link-picker/Install-LinkPicker.Tests.ps1` で確かめる。
+  zip の展開と置き場所の入れ替えは、一時ディレクトリの本物のファイルで流す。Linux の pwsh で流すので Windows には触らない (このファイルは manifest に
+  無いので配られない):
+
+  ```sh
+  nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/link-picker/Install-LinkPicker.Tests.ps1
+  ```
+
+- 試験の偽物は、作り物を `$script:` で引く (PowerShell の変数は大文字小文字を問わず、ps1 の関数の中の変数が、そこから呼ばれた偽物にも見えるので、
+  同じ名前の変数が作り物を隠す)。`⚠️` で始まる行は `StartsWith('⚠️', [StringComparison]::Ordinal)` で探す (culture で比べると、ICU は異体字の
+  印 U+FE0F を無視するので、`⚠ ` の行も当たる)
+- 落とす・msiexec・`link-picker.exe` の本物の部分は、CI の `link-picker-msi` ([`.github/workflows/link-picker-msi.yml`](../.github/workflows/link-picker-msi.yml))
+  が GitHub の Windows の runner で確かめる (`link-picker/Test-InstallLinkPicker.ps1`。runner のユーザーに本当に入れ、同じ版の別の build・部品の変更・
+  下げる・開いている窓・zip への切り替えと戻しを流してから外す。ps1 は runner と同じ形 (`-Command`) で、pwsh と Windows PowerShell 5.1 の 2 つで流す)。
+  手元の PC で入れて試すなら、link-picker の入っていない PC でする (`-InstallDir` をほかの場所へ向けても、登録は同じ UpgradeCode のものを読むので、
+  入っている PC では既定の置き場所の MSI を移す)
+- runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3)・状態の表の見出し (`link-picker (GitHub の Release`)・締めの行の印 (人の切り替える
+  設定の「link-picker がこの置き場所の exe でブラウザとして登録されていない」「Link Picker が既定のブラウザでない」と、知らせの「link-picker.exe で
+  登録と既定のブラウザを確かめられない」) で分かれる。変えるときは向こうも直す (runner の試験が本物の ps1 の `-Check` を流し、見出しと印の字と
+  引数 (`-Method`・`-DesktopShortcut`・`-UserPath`) も見る)
 
 ## ntn
 

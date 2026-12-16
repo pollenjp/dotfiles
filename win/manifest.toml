@@ -105,6 +105,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-AskReason.ps1"
 hint = "PowerShell で Install-AskReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 ask-reason が入れて揃えるのは、ホストの値の [tools] windowsAskReason が on のホストだけで、そのホストでだけ手順 claude-hook・codex-hooks・agy-hooks が hook を登録する。ほかのホストでも Install-AskReason で入れられる)"
 
 [[files]]
+src = "link-picker/Install-LinkPicker.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-LinkPicker.ps1"
+hint = "PowerShell で Install-LinkPicker -Check を打つと、固定した版・入れ方・部品との差と、登録と既定のブラウザが分かる (dotfiles apply の手順 link-picker が入れて揃えるのは、ホストの値の [tools] windowsLinkPicker が on のホストだけ (既定はグループで決まり、all で on)。既定のブラウザにするのは人で、設定 → アプリ → 既定のアプリ で Link Picker を選ぶ)"
+
+[[files]]
 src = "op-reason/Install-OpReason.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-OpReason.ps1"
 hint = "PowerShell で Install-OpReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 op-reason が入れて揃えるのは、ホストの値の [tools] onePassword が on のホストだけ。ほかのホストでも Install-OpReason で入れられる)"
