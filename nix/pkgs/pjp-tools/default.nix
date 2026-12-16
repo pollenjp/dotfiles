@@ -1,4 +1,4 @@
-# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack) と入口 pjp (dotfiles-private の ADR 124)。使い方は nix/README.md・win/README.md の
+# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack)・skill と共通指示の render (pjp render) と入口 pjp (dotfiles-private の ADR 124)。使い方は nix/README.md・win/README.md の
 # 「ハブと子の道具 (pjp-tools)」と、この dir の README.md。
 #
 # Linux と Windows の両方に、この 1 つの workspace を置く: Linux はこの package (home には modules/pjp-tools.nix が、hc が入るホスト
@@ -15,14 +15,19 @@
 # src は nix/ を root にし、workspace と、pjp-hc-hub の試験が読む skill の図の雛形 (files/claude/skills/pjp-hc-hub/assets/panel) と、
 # 雛形の細かさの倍率を書いた panel-figures.md だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。試験は git を
 # 打つ (ハブを一時ディレクトリに作る)
+#
+# crate を渡すと、その crate (と、それが読む crate) だけを作り・試験する package になる (cargo の -p。exe もその crate のものだけ)。skill と
+# 共通指示の render (crate = "pjp-render"。std だけの crate) を home-manager の build で打つときに使う (lib/agent-render.nix。workspace の
+# ほかの crate の試験 (git を打つ) を待たない)
 {
   lib,
   rustPlatform,
   git,
+  crate ? null,
 }:
 
 rustPlatform.buildRustPackage {
-  pname = "pjp-tools";
+  pname = if crate == null then "pjp-tools" else crate;
   version = "0.1.0";
 
   src = lib.fileset.toSource {
@@ -40,11 +45,24 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ./Cargo.lock;
 
+  cargoBuildFlags = lib.optionals (crate != null) [
+    "-p"
+    crate
+  ];
+  cargoTestFlags = lib.optionals (crate != null) [
+    "-p"
+    crate
+  ];
+
   nativeCheckInputs = [ git ];
 
   meta = {
-    description = "ハブと子の道具 (pjp hub・child・mark・pack) と入口 pjp";
-    mainProgram = "pjp";
+    description =
+      if crate == null then
+        "ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp"
+      else
+        "pjp-tools の crate ${crate}";
+    mainProgram = if crate == null then "pjp" else crate;
     platforms = lib.platforms.unix;
   };
 }

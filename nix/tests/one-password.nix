@@ -17,8 +17,9 @@
 #   - 作り物の 4 通り (非 WSL・1Password 無し / 非 WSL・有り / WSL・無し / WSL・有り) で、onePassword.enable は有りの 2 つ
 #     だけ true。WSL で 1Password を使わないなら、署名の設定もラッパーも書き出さない (公開の登録簿には型と sandbox しか
 #     無いので、実機の組み合わせは作り物で見る。ADR 027)
-#   - skill と共通指示の <!-- @host: onePassword --> (lib/agent-render.nix) が onePassword.enable で出し分けられる: 有りのホストの
-#     CLAUDE.md と skill pjp-secrets は 1Password の文 (緩める話は無い)、無しのホストは努力義務の短い文 (op の手順は無い)
+#   - skill と共通指示の <!-- @host: onePassword --> (pjp-render。lib/agent-render.nix) が onePassword.enable で出し分けられる: 有りの
+#     ホストの CLAUDE.md と skill pjp-secrets は 1Password の文 (緩める話は無い)、無しのホストは努力義務の短い文 (op の手順は無い)。
+#     render した中身は build の結果なので、この check の build で確かめる (下の built)
 {
   lib,
   pkgs,
@@ -78,8 +79,9 @@ let
     onePassword.enable = true;
   };
   claudeOff = configWith { claude.enable = true; };
-  claudeMd = cfg: cfg.home.file.".claude/CLAUDE.md".text;
-  secretsSkill = cfg: cfg.home.file.".claude/skills/pjp-secrets/SKILL.md".text;
+  # render した CLAUDE.md と skill pjp-secrets (build の結果。中身は built で確かめる)
+  claudeMd = cfg: cfg.home.file.".claude/CLAUDE.md".source;
+  secretsSkill = cfg: cfg.home.file.".claude/skills/pjp-secrets/SKILL.md".source;
 
   cases = [
     {
@@ -140,22 +142,17 @@ let
       name = "WSL で 1Password を使わないなら、署名の設定もラッパーも書き出さない";
       ok = hasNoSigning wslNone && !(wslNone.home.file ? ".local/bin/ssh");
     }
+  ];
+
+  # render した中身 (build の結果) の確かめ。script が 0 で終われば通る
+  built = [
     {
       name = "1Password 有りのホストの CLAUDE.md と pjp-secrets は 1Password の文で、緩める話は無い";
-      ok =
-        lib.hasInfix "値は 1Password に置き" (claudeMd claudeOn)
-        && !(lib.hasInfix "努力義務" (claudeMd claudeOn))
-        && lib.hasInfix "pjp-op-env" (secretsSkill claudeOn)
-        && !(lib.hasInfix "努力義務" (secretsSkill claudeOn));
+      script = "grep -qF '値は 1Password に置き' ${claudeMd claudeOn} && ! grep -qF 努力義務 ${claudeMd claudeOn} && grep -qF pjp-op-env ${secretsSkill claudeOn} && ! grep -qF 努力義務 ${secretsSkill claudeOn}";
     }
     {
       name = "1Password 無しのホストの CLAUDE.md と pjp-secrets は努力義務の文で、op の手順は無い";
-      ok =
-        lib.hasInfix "努力義務" (claudeMd claudeOff)
-        && !(lib.hasInfix "op://" (claudeMd claudeOff))
-        && lib.hasInfix "努力義務" (secretsSkill claudeOff)
-        && !(lib.hasInfix "pjp-op-env" (secretsSkill claudeOff))
-        && !(lib.hasInfix "@host" (secretsSkill claudeOff));
+      script = "grep -qF 努力義務 ${claudeMd claudeOff} && ! grep -qF op:// ${claudeMd claudeOff} && grep -qF 努力義務 ${secretsSkill claudeOff} && ! grep -qF pjp-op-env ${secretsSkill claudeOff} && ! grep -qF @host ${secretsSkill claudeOff}";
     }
   ];
 
@@ -165,5 +162,14 @@ assert lib.assertMsg (failed == [ ])
   "one-password-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
 pkgs.runCommand "one-password-state" { } ''
   echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  ${lib.concatMapStrings (c: ''
+    if { ${c.script}
+    }; then
+      echo ${lib.escapeShellArg "ok   ${c.name}"}
+    else
+      echo ${lib.escapeShellArg "FAIL ${c.name}"} >&2
+      exit 1
+    fi
+  '') built}
   touch $out
 ''

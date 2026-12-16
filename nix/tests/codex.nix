@@ -3,7 +3,8 @@
 #
 # ## 確かめること
 #
-#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
+#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)。render した中身 (AGENTS.md・SKILL.md。pjp-render が
+#   build のときに作る) は、評価ではなくこの check の build で確かめる (下の built)
 #     - minimum グループ (既定で dotfiles.codex.enable = false) には ~/.codex/ のファイル・codex-skills.json・
 #       codex-git・agent-selector パッケージ・fish/bash の略語/alias x・codex-selector が一切入らない
 #     - dotfiles.codex.enable = true かつ claude/agy が false の単独構成で評価でき、
@@ -101,7 +102,8 @@ let
     p:
     lib.getVersion p == codexReleases.version
     && builtins.elem lib.sourceTypes.binaryNativeCode (p.meta.sourceProvenance or [ ]);
-  agentsText = cfg: (files cfg).".codex/AGENTS.md".text;
+  # render した AGENTS.md (build の結果。中身は built で確かめる)
+  agentsMd = cfg: (files cfg).".codex/AGENTS.md".source;
   skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/codex-skills.json".text;
   wantX = "agent-selector codex";
 
@@ -138,10 +140,6 @@ let
       name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・iac-guard.json・notion.json・codex-git・agent-selector が配置される";
       ok =
         hasFile codexOnly ".codex/AGENTS.md"
-        && builtins.stringLength (agentsText codexOnly) <= 32768
-        && !(lib.hasPrefix "---" (agentsText codexOnly))
-        && lib.hasInfix "## " (agentsText codexOnly)
-        && !(lib.hasInfix "<!-- @agent:" (agentsText codexOnly))
         && builtins.all (hasFile codexOnly) guardFiles
         && hasFile codexOnly ".local/state/dotfiles/iac-guard.json"
         && hasFile codexOnly ".local/state/dotfiles/notion.json"
@@ -170,23 +168,18 @@ let
         (skillsJson codexOnly).disabledSkills == [
           "pjp-t3-hub"
           "pjp-dev-tracker"
-        ]
-        && !(lib.hasInfix "pjp-dev-tracker" (agentsText codexOnly));
+        ];
     }
     {
       name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
       ok =
-        builtins.stringLength (agentsText codexDevTracker) <= 32768
-        && (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ]
-        && lib.hasInfix "pjp-dev-tracker" (agentsText codexDevTracker);
+        (skillsJson codexDevTracker).disabledSkills == [ "pjp-t3-hub" ];
     }
     {
       name = "公開 skill は実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc と pjp-t3-hub は入らない";
       ok =
         hasFile codexOnly ".codex/skills/pjp-secrets/SKILL.md"
-        && (
-          !isLinux || !(lib.hasInfix "@SKILL_DIR@" (files codexHub).".codex/skills/pjp-hc-hub/SKILL.md".text)
-        )
+        && (!isLinux || hasFile codexHub ".codex/skills/pjp-hc-hub/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile codexOnly ".codex/skills/README.md");
@@ -237,11 +230,46 @@ let
     }
   ];
 
+  # render した中身 (build の結果) の確かめ。script が 0 で終われば通る
+  built = [
+    {
+      name = "codex 単独の AGENTS.md は 32,768 bytes 以下で、YAML frontmatter が無く、共通節があり、条件ブロックを展開してある";
+      script = ''
+        f=${agentsMd codexOnly}
+        [ "$(wc -c <"$f")" -le 32768 ] && [ "$(head -c 3 "$f")" != "---" ] && grep -qF '## ' "$f" && ! grep -qF '<!-- @agent:' "$f"
+      '';
+    }
+    {
+      name = "devTracker.enable = false の AGENTS.md に dev-tracker 節が入らない";
+      script = "! grep -qF pjp-dev-tracker ${agentsMd codexOnly}";
+    }
+    {
+      name = "devTracker.enable = true の AGENTS.md は 32,768 bytes 以下で、dev-tracker 節が入る";
+      script = ''
+        f=${agentsMd codexDevTracker}
+        [ "$(wc -c <"$f")" -le 32768 ] && grep -qF pjp-dev-tracker "$f"
+      '';
+    }
+  ]
+  ++ lib.optional isLinux {
+    name = "土台 skill (pjp-hc-hub) の SKILL.md は @SKILL_DIR@ を展開してある";
+    script = "! grep -qF @SKILL_DIR@ ${(files codexHub).".codex/skills/pjp-hc-hub/SKILL.md".source}";
+  };
+
   failed = builtins.filter (c: !c.ok) cases;
 in
 assert lib.assertMsg (failed == [ ])
   "codex-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
 pkgs.runCommand "codex-state" { } ''
   echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  ${lib.concatMapStrings (c: ''
+    if { ${c.script}
+    }; then
+      echo ${lib.escapeShellArg "ok   ${c.name}"}
+    else
+      echo ${lib.escapeShellArg "FAIL ${c.name}"} >&2
+      exit 1
+    fi
+  '') built}
   touch $out
 ''

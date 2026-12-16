@@ -18,6 +18,8 @@
 #     (minimum に入れるかの決め忘れの見張り)。minimum に入れる道具なら fixture に足し、入れないなら switch で止める
 #   - minimum-claude (minimum に Claude Code だけを足したホスト) には ~/.claude/CLAUDE.md と claude-account (claude-personal) があり、
 #     cc-pages・ntn・claude-skills の手順 (group.json の claudePrivateSkills) は入らない
+#   - minimum-claude には pjp-tools (入口 pjp と pjp-render。setup の bootstrap-*-skills.sh が pjp render で skill を render する) が入る。
+#     エージェントの無い minimum には入らない (fixture の packages)
 {
   lib,
   pkgs,
@@ -169,6 +171,10 @@ let
         hasFile minimumClaude ".claude/CLAUDE.md"
         && hasPackage minimumClaude "claude-account"
         && hasPackage minimumClaude "agent-selector";
+    }
+    {
+      name = "minimum-claude には pjp-tools (pjp render) が入る";
+      ok = hasPackage minimumClaude "pjp-tools" && !(hasPackage minimum "pjp-tools");
     }
     {
       name = "minimum-claude に cc-pages・ntn・claude-skills の手順は入らない";
