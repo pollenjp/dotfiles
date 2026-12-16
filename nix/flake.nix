@@ -217,7 +217,7 @@
               PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
               touch $out
             '';
-          # pjp-render も PATH に置く (nix/scripts/agent-render.sh は PATH の pjp-render を起こし、サンドボックスでは nix で作れない)
+          # pjp-render も PATH に置く (nix/scripts/agent-render.sh は、自分の source が分からず nix も無いサンドボックスでは PATH の pjp-render を起こす)
           scriptTest =
             name: target:
             pkgs.runCommand "${name}-test"

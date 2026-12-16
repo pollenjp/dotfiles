@@ -23,6 +23,10 @@
 #   - host-features が group.json の tools の 3 条件から --host の字を出す (無い・読めないときは onePassword だけ)
 #   - export-public が private な skill から印つきで public な写しを作る (印が無ければ落ちる)
 #   - pjp-render の探し方: PJP_RENDER を先に使い (which で出す)、起こせなければ 1。PATH にも nix にも無ければ、入れ方を出して 1
+#   - source の pjp-render を PATH の pjp-render より先に使う (偽の nix で確かめる): dotfiles の checkout では path:<nix>#pjp-render を作り、
+#     nix/pkgs/pjp-tools の tree の hash で控えて 2 回目は作らない。commit していない変更があれば、その中身ごとに作り直して控える。
+#     nix/scripts だけの checkout では github:pollenjp/dotfiles/<commit>?dir=nix#pjp-render を作って commit で控える。nix で作れなければ
+#     PATH の exe を使わずに 1。nix が無ければ PATH の exe を使い、版が違いうると知らせる
 
 set -u -o pipefail
 
@@ -363,6 +367,99 @@ if ((bare_rc == 1)) && [[ ${bare_err} == *"pjp-render が見つかりません"*
   ok "pjp-render も nix も無ければ、入れ方を出して 1"
 else
   ng "pjp-render も nix も無いとき" "rc=${bare_rc} err=${bare_err}"
+fi
+
+# 11. source の pjp-render を PATH の pjp-render より先に使う (偽の nix と、偽の PATH の pjp-render)
+srcbin="${work}/src-bin"
+mkdir -p "${srcbin}"
+{
+  printf '#!%s\n' "${BASH}"
+  cat <<'EOF'
+printf '%s\n' "$*" >>"${FAKE_NIX_LOG}"
+if [[ -n ${FAKE_NIX_FAIL:-} ]]; then
+  echo "error: 偽の nix の build の誤り" >&2
+  exit 1
+fi
+n=$(wc -l <"${FAKE_NIX_LOG}")
+out="${FAKE_NIX_STORE}/out-${n//[[:space:]]/}"
+mkdir -p "${out}/bin"
+printf '#!%s\necho from-source\n' "${BASH}" >"${out}/bin/pjp-render"
+chmod +x "${out}/bin/pjp-render"
+printf '%s\n' "${out}"
+EOF
+} >"${srcbin}/nix"
+printf '#!%s\necho from-path\n' "${BASH}" >"${srcbin}/pjp-render"
+chmod +x "${srcbin}/nix" "${srcbin}/pjp-render"
+nix_log="${work}/nix.log"
+: >"${nix_log}"
+nix_calls() { wc -l <"${nix_log}" | tr -d '[:space:]'; }
+run_src() {
+  env -u PJP_RENDER PATH="${srcbin}:${PATH}" HOME="${work}" XDG_CACHE_HOME="${work}/cache" \
+    FAKE_NIX_LOG="${nix_log}" FAKE_NIX_STORE="${work}/store" "${BASH}" "$@"
+}
+gitc() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+
+# dotfiles の checkout (nix/flake.nix がある)
+dot="${work}/dot"
+mkdir -p "${dot}/nix/scripts" "${dot}/nix/pkgs/pjp-tools"
+cp "${script}" "${dot}/nix/scripts/agent-render.sh"
+printf '{ }\n' >"${dot}/nix/flake.nix"
+printf '[workspace]\n' >"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+gitc -C "${dot}" init --quiet
+gitc -C "${dot}" add -A
+gitc -C "${dot}" commit --quiet -m init
+dot_nix=$(cd "${dot}/nix" && pwd -P)
+first=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+if [[ ${first} == "${work}/store/out-1/bin/pjp-render" && $(nix_calls) == 1 ]] \
+  && grep -qF "build --no-link --print-out-paths path:${dot_nix}#pjp-render" "${nix_log}"; then
+  ok "dotfiles の checkout では、PATH の pjp-render より先に path:<nix>#pjp-render を作って使う"
+else
+  ng "dotfiles の checkout の source" "which=${first} calls=$(nix_calls) log=$(cat "${nix_log}")"
+fi
+again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+assert_eq "同じ tree なら控えを使い、作り直さない" "${again} $(nix_calls)" "${first} 1"
+assert_eq "source の pjp-render に引数を渡す" "$(run_src "${dot}/nix/scripts/agent-render.sh" --version 2>/dev/null)" "from-source"
+printf '# edited\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+dirty=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+dirty_again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+assert_eq "commit していない変更があれば、その中身で作り直して控える" "${dirty} ${dirty_again} $(nix_calls)" "${work}/store/out-2/bin/pjp-render ${work}/store/out-2/bin/pjp-render 2"
+printf '# edited again\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+fail_err=$(FAKE_NIX_FAIL=1 run_src "${dot}/nix/scripts/agent-render.sh" which 2>&1 >/dev/null) && fail_rc=0 || fail_rc=$?
+if ((fail_rc == 1)) && [[ ${fail_err} == *"nix で作れませんでした"* ]]; then
+  ok "source から作れなければ、PATH の pjp-render を使わずに 1"
+else
+  ng "source から作れないとき" "rc=${fail_rc} err=${fail_err}"
+fi
+# nix が無ければ PATH の pjp-render を使い、版が違いうると知らせる
+nonix="${work}/nonix-bin"
+mkdir -p "${nonix}"
+for c in bash dirname git sha256sum tail mkdir mv; do
+  ln -s "$(command -v "${c}")" "${nonix}/${c}"
+done
+ln -s "${srcbin}/pjp-render" "${nonix}/pjp-render"
+nonix_out=$(env -u PJP_RENDER PATH="${nonix}" HOME="${work}" XDG_CACHE_HOME="${work}/cache" "${nonix}/bash" "${dot}/nix/scripts/agent-render.sh" which 2>"${work}/nonix.err") || true
+if [[ ${nonix_out} == "${nonix}/pjp-render" ]] && grep -qF 'nix が無いので PATH の pjp-render を使う' "${work}/nonix.err"; then
+  ok "nix が無ければ PATH の pjp-render を使い、版が違いうると知らせる"
+else
+  ng "nix が無いとき" "out=${nonix_out} err=$(cat "${work}/nonix.err")"
+fi
+
+# nix/scripts だけの checkout (agent-skills の CI の sparse checkout)
+sparse="${work}/sparse"
+mkdir -p "${sparse}/nix/scripts"
+cp "${script}" "${sparse}/nix/scripts/agent-render.sh"
+gitc -C "${sparse}" init --quiet
+gitc -C "${sparse}" add -A
+gitc -C "${sparse}" commit --quiet -m init
+rev=$(git -C "${sparse}" rev-parse HEAD)
+before=$(nix_calls)
+sp1=$(run_src "${sparse}/nix/scripts/agent-render.sh" which 2>/dev/null)
+sp2=$(run_src "${sparse}/nix/scripts/agent-render.sh" which 2>/dev/null)
+if [[ ${sp1} == "${sp2}" && ${sp1} == "${work}/store/"*"/bin/pjp-render" && $(nix_calls) == $((before + 1)) ]] \
+  && grep -qF "github:pollenjp/dotfiles/${rev}?dir=nix#pjp-render" "${nix_log}"; then
+  ok "nix/scripts だけの checkout では、その commit の github の dotfiles の pjp-render を作って commit で控える"
+else
+  ng "sparse checkout の source" "1=${sp1} 2=${sp2} calls=$(nix_calls) log=$(cat "${nix_log}")"
 fi
 
 echo
