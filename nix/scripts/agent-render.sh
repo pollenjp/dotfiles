@@ -20,9 +20,12 @@
 #   1. 環境変数 PJP_RENDER (pjp-render の exe のパス)
 #   2. この script の source の pjp-render。控え (${XDG_CACHE_HOME:-~/.cache}/dotfiles/pjp-render/<名前>。中身は exe のパス) があれば使い、
 #      無ければ nix で作って控える:
-#      - この script の隣に nix/flake.nix がある (dotfiles の checkout) なら、その flake の pjp-render (path:<nix>#pjp-render)。控えの名前は
-#        nix/pkgs/pjp-tools の中身から作る (commit していない変更が無ければ tree-<git の tree の hash>、あれば work-<tree の hash と差分
-#        (未追跡のファイルも) の SHA-256>)
+#      - この script の隣に nix/flake.nix がある (dotfiles の checkout) なら、その flake の pjp-render。nix/pkgs/pjp-tools に commit して
+#        いない変更が無ければ、HEAD の commit の tree だけを読む git+file://<repo>?dir=nix&rev=<HEAD>#pjp-render (控えの名前は
+#        tree-<nix/pkgs/pjp-tools の git の tree の hash>)。あれば、nix/ の下の git が追うファイルと ignore に当たらない新しいファイルだけを
+#        一時 dir に写した path:<一時 dir>#pjp-render (控えの名前は work-<tree の hash と差分 (未追跡のファイルも) の SHA-256>)。どちらも
+#        gitignore した build の残り (nix/pkgs/pjp-tools/target/ など) を nix の store に写さない。git で読めない checkout だけは
+#        path:<nix>#pjp-render (控えない)
 #      - nix/scripts/ だけを取り出した checkout (agent-skills の CI) なら、その commit の github の dotfiles の pjp-render
 #        (github:pollenjp/dotfiles/<commit>?dir=nix#pjp-render)。控えの名前は commit-<commit>
 #      nix で作れなければ誤り (PATH の版の違う exe で黙って続けない。使うなら PJP_RENDER に渡す)
@@ -103,6 +106,37 @@ work_key() {
   printf 'work-%s\n' "${sum}"
 }
 
+# nix/ の下の、git が追うファイル (作業ツリーの中身) と ignore に当たらない新しいファイルを $1 へ写す (symlink は symlink のまま、実行の
+# 権限も保つ)。追っているが作業ツリーで消したものは写さない
+copy_tracked() {
+  local dest=$1 f
+  while IFS= read -r -d '' f; do
+    [[ -e ${nix_dir}/${f} || -L ${nix_dir}/${f} ]] || continue
+    mkdir -p "${dest}/$(dirname -- "${f}")" || return 1
+    cp -P -p "${nix_dir}/${f}" "${dest}/${f}" || return 1
+  done < <(git -C "${nix_dir}" ls-files -z -co --exclude-standard -- .)
+}
+
+# dotfiles の checkout の pjp-render を nix で作る (上の 2. の 1 つ目)。$1: 控えの名前 (空なら git で読めない checkout)
+build_checkout() {
+  local key=$1 top rev tmp rc=0
+  case ${key} in
+    tree-*)
+      top=$(git -C "${nix_dir}" rev-parse --show-toplevel) && rev=$(git -C "${nix_dir}" rev-parse HEAD) || return 1
+      nix_build "git+file://${top}?dir=nix&rev=${rev}#pjp-render" "${key}"
+      ;;
+    work-*)
+      tmp=$(mktemp -d "${TMPDIR:-/tmp}/pjp-render-src.XXXXXX") || return 1
+      copy_tracked "${tmp}" && nix_build "path:${tmp}#pjp-render" "${key}" || rc=1
+      rm -rf -- "${tmp}"
+      return "${rc}"
+      ;;
+    *)
+      nix_build "path:${nix_dir}#pjp-render" ""
+      ;;
+  esac
+}
+
 # この script の source の pjp-render (上の 2.)。0 = 出した・1 = source が分からない・3 = nix が無い・4 = nix で作れない
 from_source() {
   local key rev
@@ -112,7 +146,7 @@ from_source() {
       return 0
     fi
     command -v nix &>/dev/null || return 3
-    nix_build "path:${nix_dir}#pjp-render" "${key}" || return 4
+    build_checkout "${key}" || return 4
     return 0
   fi
   if command -v git &>/dev/null && rev=$(git -C "${script_dir}" rev-parse HEAD 2>/dev/null) && [[ ${rev} =~ ^[0-9a-f]{40}$ ]]; then

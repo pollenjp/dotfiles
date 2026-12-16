@@ -376,6 +376,14 @@ mkdir -p "${srcbin}"
   printf '#!%s\n' "${BASH}"
   cat <<'EOF'
 printf '%s\n' "$*" >>"${FAKE_NIX_LOG}"
+# path: の参照なら、渡された dir のファイルの並びと Cargo.toml の中身を控える (build の後に一時 dir が消えるため)
+ref=${!#}
+if [[ ${ref} == path:* ]]; then
+  d=${ref#path:}
+  d=${d%%#*}
+  (cd "${d}" && find . \( -type f -o -type l \) | LC_ALL=C sort) >"${FAKE_NIX_LOG}.files"
+  cat "${d}/pkgs/pjp-tools/Cargo.toml" >"${FAKE_NIX_LOG}.cargo" 2>/dev/null || true
+fi
 if [[ -n ${FAKE_NIX_FAIL:-} ]]; then
   echo "error: 偽の nix の build の誤り" >&2
   exit 1
@@ -405,14 +413,19 @@ mkdir -p "${dot}/nix/scripts" "${dot}/nix/pkgs/pjp-tools"
 cp "${script}" "${dot}/nix/scripts/agent-render.sh"
 printf '{ }\n' >"${dot}/nix/flake.nix"
 printf '[workspace]\n' >"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+# gitignore した build の残り (store に写してはいけない)
+printf 'nix/pkgs/pjp-tools/target/\n' >"${dot}/.gitignore"
+mkdir -p "${dot}/nix/pkgs/pjp-tools/target"
+printf 'build output\n' >"${dot}/nix/pkgs/pjp-tools/target/big.bin"
 gitc -C "${dot}" init --quiet
 gitc -C "${dot}" add -A
 gitc -C "${dot}" commit --quiet -m init
-dot_nix=$(cd "${dot}/nix" && pwd -P)
+dot_top=$(cd "${dot}" && pwd -P)
+dot_rev=$(git -C "${dot}" rev-parse HEAD)
 first=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
 if [[ ${first} == "${work}/store/out-1/bin/pjp-render" && $(nix_calls) == 1 ]] \
-  && grep -qF "build --no-link --print-out-paths path:${dot_nix}#pjp-render" "${nix_log}"; then
-  ok "dotfiles の checkout では、PATH の pjp-render より先に path:<nix>#pjp-render を作って使う"
+  && grep -qxF -- "--extra-experimental-features nix-command flakes build --no-link --print-out-paths git+file://${dot_top}?dir=nix&rev=${dot_rev}#pjp-render" "${nix_log}"; then
+  ok "dotfiles の checkout では、PATH の pjp-render より先に、HEAD の commit の tree だけを読む git+file の pjp-render を作って使う"
 else
   ng "dotfiles の checkout の source" "which=${first} calls=$(nix_calls) log=$(cat "${nix_log}")"
 fi
@@ -420,9 +433,22 @@ again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
 assert_eq "同じ tree なら控えを使い、作り直さない" "${again} $(nix_calls)" "${first} 1"
 assert_eq "source の pjp-render に引数を渡す" "$(run_src "${dot}/nix/scripts/agent-render.sh" --version 2>/dev/null)" "from-source"
 printf '# edited\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+printf 'fn new() {}\n' >"${dot}/nix/pkgs/pjp-tools/new.rs"
 dirty=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
 dirty_again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
 assert_eq "commit していない変更があれば、その中身で作り直して控える" "${dirty} ${dirty_again} $(nix_calls)" "${work}/store/out-2/bin/pjp-render ${work}/store/out-2/bin/pjp-render 2"
+dirty_ref=$(sed -n 2p "${nix_log}")
+dirty_dir=${dirty_ref##* path:}
+dirty_dir=${dirty_dir%%#*}
+if [[ ${dirty_ref} == *" path:"*"/pjp-render-src."*"#pjp-render" && ! -e ${dirty_dir} ]] \
+  && grep -qxF './pkgs/pjp-tools/new.rs' "${nix_log}.files" \
+  && grep -qxF './flake.nix' "${nix_log}.files" \
+  && ! grep -qF 'target' "${nix_log}.files" \
+  && grep -qxF '# edited' "${nix_log}.cargo"; then
+  ok "変更があれば、git が追うファイルと ignore に当たらない新しいファイルだけを一時 dir に写して作り (gitignore した target/ は写さない)、一時 dir を消す"
+else
+  ng "変更があるときの写し" "ref=${dirty_ref} dir=${dirty_dir}"$'\n'"files=$(cat "${nix_log}.files" 2>&1)"
+fi
 printf '# edited again\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
 fail_err=$(FAKE_NIX_FAIL=1 run_src "${dot}/nix/scripts/agent-render.sh" which 2>&1 >/dev/null) && fail_rc=0 || fail_rc=$?
 if ((fail_rc == 1)) && [[ ${fail_err} == *"nix で作れませんでした"* ]]; then
