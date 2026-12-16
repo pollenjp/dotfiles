@@ -110,14 +110,49 @@ struct LocalPackage {
     build_script: bool,
 }
 
-fn local_packages() -> Vec<LocalPackage> {
+/// この試験を作った toolchain の host の target triple (`rustc -vV` の `host:`)
+fn host_triple() -> String {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let out = std::process::Command::new(rustc)
+        .arg("-vV")
+        .output()
+        .expect("rustc -vV を起こせない");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .map(|h| h.trim().to_string())
+        .expect("rustc -vV に host: が無い")
+}
+
+/// `cargo metadata` の出力。`offline` なら手元の cache だけで読む。この platform で使う依存だけに絞る (ほかの platform だけで使う crate
+/// は cache に無いことがある。path の依存の確かめは、Linux と Windows の両方の CI で流れる)
+fn cargo_metadata(offline: bool) -> std::process::Output {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
-    let out = std::process::Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-        .arg("--manifest-path")
+    let mut cmd = std::process::Command::new(cargo);
+    cmd.args(["metadata", "--format-version", "1", "--locked"])
+        .arg("--filter-platform")
+        .arg(host_triple());
+    if offline {
+        cmd.arg("--offline");
+    }
+    cmd.arg("--manifest-path")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
         .output()
-        .expect("cargo metadata を起こせない");
+        .expect("cargo metadata を起こせない")
+}
+
+/// path で読む package (試験の間で 1 回だけ読む。cargo の cache の lock を取り合わない)
+fn local_packages() -> &'static [LocalPackage] {
+    static PACKAGES: std::sync::OnceLock<Vec<LocalPackage>> = std::sync::OnceLock::new();
+    PACKAGES.get_or_init(load_local_packages)
+}
+
+fn load_local_packages() -> Vec<LocalPackage> {
+    // build の後なら、この platform の crate は手元の cache にある。読めなければ (cache を消した後など) 落として読む
+    let mut out = cargo_metadata(true);
+    if !out.status.success() {
+        out = cargo_metadata(false);
+    }
     assert!(
         out.status.success(),
         "cargo metadata が落ちた: {}",
