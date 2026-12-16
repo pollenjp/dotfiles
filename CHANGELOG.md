@@ -13,7 +13,11 @@
 
 ## Unreleased
 
+## 1.8.0 — 2026-12-16
+
 - **`pjp child send`・`pjp child report` とハブの panel の「送信」・段の「送る」が、送った文が相手の入力欄に残っていれば Enter だけを入れ直すようにしました。** Windows の Codex は、`hc send` が貼った文に続く Enter を改行として飲み込み、文が入力欄に残ることがありました (長い文で毎回)。送った後に `hc get` で端末を見て、確認の画面 (blocked) でなければ `hc read --lines 0` で画面を読み、最後のプロンプトの行 (`›`・`❯`・`>`) から下に送った文の末尾 (長い文は `[Pasted …` の置き字も) があれば `hc keys <端末> enter` を押します。押すのは 2 回までで、押すたびに見直し、文は送り直しません。入れ直して届いたら、そう 1 行添えます。2 回押しても残れば終了コード 1 (panel は送れなかったわけ) で止まります。`hc send` の返りの `started` は、作業中の相手へ送ると文が残っても true になるので、見分けに使いません。見分けは `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs` と `win/herdr-app/mods/pjp-hub-panel/send-check.js` にあり、どちらの試験も同じ見本 (`deliver/composer.json`) を読みます (skill `pjp-hc-child` の `references/delegate.md` の「送った後の確かめ」、`pjp-hc-hub` の `references/panel.md`)。反映は、Windows で `dotfiles --self-update apply` (pjp-tools の exe と mod は手順 `pjp-tools`・`herdr-app-mods` が置き直します)、Linux で `~/dotfiles/setup --update` です。
+
+- **ask-reason を 0.3.0、op-reason を 0.12.0 に上げ、ask-reason の MSI でスタートメニューのショートカットも入れるようにしました。** Windows は `win/ask-reason/Install-AskReason.ps1` と `win/op-reason/Install-OpReason.ps1` の固定した版 (MSI・zip・中身の SHA-256) を新しい版にし、ask-reason の MSI の Feature を `Core,PathExe,StartMenuShortcut` にしました (0.2.0 以前の版を名指ししたときは `Core,PathExe` のまま)。Linux・WSL は `nix/pkgs/ask-reason`・`nix/pkgs/op-reason` の版と sha256 を同じ版にしました (`win/README.md` の「ask-reason」「op-reason」・`nix/README.md`)。反映は、Windows で `dotfiles --self-update apply`、Linux・WSL で `~/dotfiles/setup --self-update --update` です。
 
 - **Windows の runner が、go を mise のグローバルの設定で、固定した版 (1.27.4) で入れるようにしました。** `win/mise/dotfiles-tools.toml` (`[tools] go = "1.27.4"`) を `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` に配り、新しい手順 `mise-tools` (order 98。いつも on) が `mise install go@<版>` で入れます。`dotfiles check` は入っているかと固定した版が入っているかを確かめ、`mise use -g` で `config.toml` に書いた版が勝っているとき・mise の `minimum_release_age` (9d) を過ぎた新しい版があるときは ※ で知らせます。go は shims (`%LOCALAPPDATA%\mise\shims\go.exe`) から PowerShell と Git Bash で引けます (`win/README.md` の「mise で入れる道具 (go)」・dotfiles-private の `docs/superpowers/specs/2026-12-16-win-go-mise-design.md`)。反映は、Windows で `dotfiles --self-update apply` (昇格していない PowerShell で) の後、新しい端末で `go version` を打ちます。
 
