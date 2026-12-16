@@ -9,7 +9,7 @@ use super::*;
 use crate::hc::Hc;
 use crate::testutil::{Fake, fail, ok};
 
-/// 見本: 送った文と画面と、見分けの答え。panel の mod の send-check.js の試験 (win/herdr-app/pjp-hub-panel.test.mjs) も読む。
+/// 見本: 送った文と画面と、見分けの答え (このモジュールと panel の mod の send-check.js の、見分けの決まりの正)。
 const CASES: &str = include_str!("composer.json");
 
 #[test]
@@ -39,6 +39,22 @@ fn composer_matches_the_shared_cases() {
             screen.join("\n")
         );
     }
+}
+
+#[test]
+fn limits_match_the_shared_cases() {
+    // 2 つの実装が同じ値を持つ数
+    let v: Value = serde_json::from_str(CASES).unwrap();
+    let l = &v["limits"];
+    let n = |k: &str| {
+        l[k].as_u64()
+            .unwrap_or_else(|| panic!("limits に {k} が無い"))
+    };
+    assert_eq!(n("tail_chars"), TAIL_CHARS as u64);
+    assert_eq!(n("long_chars"), LONG_CHARS as u64);
+    assert_eq!(n("max_enters"), u64::from(MAX_ENTERS));
+    assert_eq!(u128::from(n("settle_ms")), SETTLE.as_millis());
+    assert_eq!(u128::from(n("after_enter_ms")), AFTER_ENTER.as_millis());
 }
 
 #[test]

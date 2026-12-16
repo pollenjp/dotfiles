@@ -464,7 +464,8 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
 | 長い依頼 | Windows のコマンドラインの上限 (約 32,767 字) を超える | 30,000 字で `pjp child new` が断る。分けて、後半を `pjp child send` で送る |
 | 子のマシンの PATH | core を素の login の env で立て直すと、mise の claude が PATH に無い | `pjp child new` は mise の置き場所も探す。それでも見つからなければ、子のマシンの素の対話シェルで `hc server restart --fresh` をユーザーに頼む |
 | HERDR_* の漏れ | 前に旧 herdr の pane から立てた core が動いていると、hc の子に旧 herdr の env が付く | `pjp child` は `env -u` で外して立てる (足し分のあるホストでは `pjp doctor` も漏れを出す)。漏れた core は素の対話シェルから立て直す |
-| 状態を報告しない相手 | `hc send` の `started` が分からない。前面のプロセスが claude なら `pjp child send` は送り、「started: 不明」と出す (前面も claude でなければ送らない) | 届いたかは `pjp child read` で画面を見る |
+| 状態を報告しない相手 | `hc send` の `started` が分からない。前面のプロセスが claude なら `pjp child send` は送り、「started: 不明」と出す (前面も claude でなければ送らない) | 届いたかは `pjp child read` で画面を見る (送った後の確かめは画面の入力欄を見るので、状態の報告が無くても残った文に Enter を入れ直す) |
+| 入力欄に残る文 | Windows の Codex で、`hc send` の Enter が改行として飲まれ、文が入力欄に残る (長い文で毎回。作業中の相手でも `started` は true になる) | `pjp child send`・`report` が送った後に入力欄を見て、Enter だけを 2 回まで入れ直す (「依頼を送る」の「送った後の確かめ」)。それでも残って止まったら、送り直さずに `pjp child read <英字> --lines 0` で見て `hc keys <子の端末> enter` |
 | 人の書きかけ | ハブの入力欄に書きかけがあると、子の報告は最後のキーから 60 秒待ってから貼られ、書きかけに混ざりうる | 子の報告は 1 行に保ち、中身は画面で読む |
 | 並行の PR の衝突 | 同じファイル (README の表・Cargo.lock など) を触る PR 同士がぶつかる。1 時間前に衝突なしと確かめても、その間に main に別の PR が入る | merge の直前に fetch し、`git merge-tree --write-tree --name-only <A> <B>` で組ごとに確かめ直す |
 | ADR の番号 | 並行の PR が同じ番号を取る | 子は ADR を書く前に指揮役に番号を聞き、指揮役が順に割り当てる。文書を別の repo に置く repo は、置き場の repo の番号 |

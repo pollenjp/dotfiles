@@ -945,6 +945,14 @@ test("composerHolds: 見本 (deliver/composer.json) のどの画面も、Rust �
   for (const c of cases) assert.equal(sk.composerHolds(c.screen.join("\n"), c.text), c.want, c.name);
 });
 
+test("send-check の数: 見本 (deliver/composer.json) の limits と同じ (Rust の deliver.rs と同じ値)", () => {
+  const { limits } = JSON.parse(readFileSync(COMPOSER, "utf8"));
+  assert.deepEqual(
+    { tail_chars: sk.TAIL_CHARS, long_chars: sk.LONG_CHARS, max_enters: sk.MAX_ENTERS, settle_ms: sk.SETTLE_MS, after_enter_ms: sk.AFTER_ENTER_MS },
+    limits,
+  );
+});
+
 test("composerHolds: CRLF の画面と空の画面", () => {
   assert.equal(sk.composerHolds("❯ 見本の文\r\n───\r\n", "見本の文"), "holds");
   assert.equal(sk.composerHolds("", "見本の文"), "missing");

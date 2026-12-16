@@ -14,8 +14,8 @@
 //! - 文は送り直さない (入力欄に二重に入る)。押すのは Enter だけで、Enter は入力欄の中身を送るだけ (空の入力欄では Codex・
 //!   Claude Code・agy のどれも何もしない)。確認の画面 (blocked) では押さない。押すのは [`MAX_ENTERS`] 回までで、押すたびに見直す
 //!
-//! 見分けの決まり ([`composer`]) は、ハブの panel の mod の send-check.js (win/herdr-app/mods/pjp-hub-panel/) にもある。どちらの
-//! 試験も、隣の見本 deliver/composer.json を読んで同じ答えになるかを見る。
+//! 見分けの決まり ([`composer`]) は、ハブの panel の mod の send-check.js (win/herdr-app/mods/pjp-hub-panel/) と同じ。決まりの正は
+//! 隣の見本 deliver/composer.json で、2 つの実装の試験がどちらもそれに合わせる。
 
 use std::time::Duration;
 

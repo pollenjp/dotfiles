@@ -6,7 +6,7 @@
 // 文が入力欄に残ることがある (長い文で毎回)。hc send の返りの started は、作業中の相手へ送ると文が残っても true になるので、見分けに使えない。
 //
 // - 見分け (composerHolds) は、pjp child send・report (dotfiles の nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs の composer) と同じ
-//   決まりで、どちらの試験も同じ見本 (同じ dir の deliver/composer.json) を読んで同じ答えになるかを見る:
+//   決まり。決まりの正は見本 (nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json) で、2 つの実装の試験がどちらもそれに合わせる:
 //   - 入力欄は、画面の最後のプロンプトの行から画面の終わりまで。プロンプトの行は、行の頭の空白と罫線を除いた頭が › (Codex)・❯ (Claude Code)・
 //     > (agy ほか) で、その後ろが空白か行の終わりの行。受け取られた文は画面の上の履歴に出て、入力欄は空になる
 //   - 残っているとみるのは、その範囲に送った文の末尾 (空白と罫線・ブロック要素を除いた最後の TAIL_CHARS 字。文の中に > で始まる引用などの
