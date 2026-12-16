@@ -5352,7 +5352,8 @@ skill を足したあとや別マシンの変更を取り込むときに何度�
 `nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、5 系統が兄弟として
 並ぶだけで衝突しない。同名のものが既にある場合は上書きせず警告して飛ばす。
 skill と rule は `pjp render`（`nix/scripts/agent-render.sh`）で展開し、公開範囲は private（`<!-- @private -->` の文も出す。
-[`files/claude/skills/README.md`](files/claude/skills/README.md) の「3 エージェント向けの条件分岐と対象指定」）。
+private 側に同じ名前の無い公開の土台の skill は public で展開する。[`files/claude/skills/README.md`](files/claude/skills/README.md) の
+「3 エージェント向けの条件分岐と対象指定」）。
 
 `rules/` は拡張子・置き場所（frontmatter の `paths`）で絞った rule で、合うファイルを Claude が読み書きしたときに読まれる
 （pack `lang` の rule は「その言語の skill を名前で呼ぶ」と言う）。`~/.claude/rules/` の中の symlink の rule も `paths` 付きで

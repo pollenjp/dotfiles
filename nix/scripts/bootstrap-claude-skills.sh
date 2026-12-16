@@ -478,7 +478,9 @@ dest_is_nix_managed() {
 
 deploy_skill_one() {
   local src=$1 name=$2 kind_tag=$3
-  local dest="${claude_dir}/skills/${name}" target targets_str
+  local dest="${claude_dir}/skills/${name}" target targets_str vis=private
+  # 公開の土台の skill は public で展開する (@private を畳む。Nix・Windows の runner が土台を配るときと同じ)
+  [[ ${kind_tag} != base ]] || vis=public
 
   if [[ ! -f ${src}/SKILL.md ]]; then
     return 0
@@ -563,9 +565,9 @@ deploy_skill_one() {
     run mkdir -p "${claude_dir}/skills"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent claude --src %s --dest %s --host %q --visibility private\n' "${agent_render}" "${src}" "${dest}" "${render_host}"
+    printf '+ bash %s build-skill --agent claude --src %s --dest %s --host %q --visibility %s\n' "${agent_render}" "${src}" "${dest}" "${render_host}" "${vis}"
   else
-    if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}" --host "${render_host}" --visibility private; then
+    if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}" --host "${render_host}" --visibility "${vis}"; then
       warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
       skipped=$((skipped + 1))
       return 0
