@@ -35,6 +35,9 @@ hook の決まり:
 - その repo の外 (ほかの repo・git の repo の外・cd の先が読めない) で打つ gh は止めない
 - 自分が落ちても止めない。Claude Code には終了コード 1 (止めない失敗。画面に注意が出る) を返し、Codex には 0 (0 と 2 の
   ほかの扱いが文書に無いので、止めない側に倒す)、agy には allow を返す。終了コード 2 (「止める」) は、どの道でも返さない
+- 登録の command は、python3 が動かないホスト (無い・Windows の WindowsApps の stub のように何もしない呼び出しが 0 で終わらない)
+  では、この script を起こさずに黙って通す (Claude Code・Codex は終了コード 0 で何も出さず、agy は allow だけを出す)。そこで
+  門を効かせるのは、ホストの側の hook の役目
 - gh api で PR を作るコマンドは見ない
 """
 
@@ -48,6 +51,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -972,8 +976,16 @@ def _hook_main(args: list[str]) -> int:
 ##############
 
 
+# 登録の command が、python3 が動くかを確かめる呼び出し。何もしない呼び出しが 0 で終わらないホスト (python3 が無い・Windows の
+# WindowsApps の stub は Microsoft Store へ誘う文を出して 0 でない値で終わる) では、script を起こさずに黙って通す。stdin は
+# hook の入力なので、確かめの呼び出しには読ませない
+PYTHON_PROBE = "python3 -c '' </dev/null >/dev/null 2>&1"
+
+
 def hook_config(agent: str, settings: Path | None = None) -> dict:
-    """agent の設定のファイルに足す hook の JSON。script が無い (古い commit に戻った)・python が落ちたときも止めない形にする。
+    """agent の設定のファイルに足す hook の JSON。script が無い (古い commit に戻った)・python3 が動かない・python が落ちたときも
+    止めない形にする。python3 が動かないときは何も出さない (agy は allow だけ)。python が落ちたときは、Claude Code には 1
+    (止めない失敗。画面に注意が出る)、Codex には 0、agy には allow を返す。
 
     パスは、Claude Code は project の root (.claude/settings.json の 2 つ上。settings が無ければ git の root)、agy は hook を
     流すディレクトリ (.agents/hooks.json の 1 つ上。settings が無ければ git の root の .agents)、Codex は git の root から数える
@@ -985,17 +997,18 @@ def hook_config(agent: str, settings: Path | None = None) -> dict:
         base = settings.resolve().parent.parent if settings else _toplevel()
         command = (
             f'f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
-            ' python3 "$f" hook --agent claude || exit 1'
+            f' {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent claude || exit 1'
         )
     elif agent == "codex":
         command = (
             f'f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
-            ' [ -f "$f" ] || exit 0; python3 "$f" hook --agent codex || exit 0'
+            f' [ -f "$f" ] || exit 0; {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent codex || exit 0'
         )
     else:
         base = settings.resolve().parent if settings else _toplevel() / ".agents"
         command = (
             f"f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
+            f" {PYTHON_PROBE} || {{ echo {allow}; exit 0; }};"
             f' python3 "$f" hook --agent agy || echo {allow}'
         )
     entry = {"matcher": "|".join(SHELL_TOOLS[agent]), "hooks": [{"type": "command", "command": command, "timeout": 30}]}
@@ -1091,9 +1104,50 @@ def _matches(matcher: str, tool: str) -> bool:
         return False
 
 
+def _payload(agent: str, line: str, project: Path) -> dict:
+    """agent が hook に渡す入力の JSON (コマンドを流すツールの呼び出し)"""
+    if agent == "agy":
+        return {"toolCall": {"name": "run_command", "args": {"CommandLine": line}}, "cwd": str(project)}
+    return {"tool_name": "Bash", "tool_input": {"command": line}, "cwd": str(project)}
+
+
+def _run_registered(command: str, project: Path, env: dict, payload: dict) -> subprocess.CompletedProcess:
+    """登録の command を、agent と同じく sh -c で、stdin に hook の入力を渡して流す"""
+    return subprocess.run(
+        ["sh", "-c", command],
+        cwd=str(project),
+        env=env,
+        input=json.dumps(payload).encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _check_without_python(agent: str, command: str, project: Path, env: dict, payload: dict) -> bool:
+    """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の
+    command が gh pr create を黙って通すか (Claude Code・Codex は終了コード 0 で何も出さない。agy は allow だけを出す)。
+    PATH の頭に、その形の python3 を置いて流す"""
+    with tempfile.TemporaryDirectory() as tmp:
+        stub = Path(tmp) / "python3"
+        stub.write_text("#!/bin/sh\necho 'python3 stub' >&2\nexit 49\n", encoding="utf-8")
+        stub.chmod(0o755)
+        path = tmp + os.pathsep + env.get("PATH", os.defpath)
+        proc = _run_registered(command, project, dict(env, PATH=path), payload)
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    err = proc.stderr.decode("utf-8", "replace").strip()
+    want = '{"decision":"allow"}' if agent == "agy" else ""
+    ok = proc.returncode == 0 and out == want and err == ""
+    got = "黙って通す" if ok else f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}"
+    print(
+        f"{'ok' if ok else 'NG'}  python3 が動かないホストで gh pr create -> {got}"
+        + ("" if ok else " (ほしいのは、python3 を起こさずに黙って通すこと)")
+    )
+    return ok
+
+
 def check_hook(agent: str, settings: Path) -> int:
     """登録の matcher がコマンドを流すツールに当たるかを見て、登録した command を流し、止めるべきものを止め、通すべき
-    ものを通すかを確かめる"""
+    ものを通すかを確かめる。python3 が動かないホストで黙って通すかも確かめる"""
     skill = _skill_name()
     commands = _registered(_load_settings(settings), skill, agent)
     if not commands:
@@ -1114,18 +1168,7 @@ def check_hook(agent: str, settings: Path) -> int:
         else:
             print(f"ok  matcher {matcher!r} が {', '.join(MATCHED_TOOLS[agent])} に当たる")
         for line, want in cases:
-            if agent == "agy":
-                payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": line}}, "cwd": str(project)}
-            else:
-                payload = {"tool_name": "Bash", "tool_input": {"command": line}, "cwd": str(project)}
-            proc = subprocess.run(
-                ["sh", "-c", command],
-                cwd=str(project),
-                env=env,
-                input=json.dumps(payload).encode(),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+            proc = _run_registered(command, project, env, _payload(agent, line, project))
             out = proc.stdout.decode("utf-8", "replace").strip()
             if '"deny"' in out:
                 got = "deny"
@@ -1136,6 +1179,7 @@ def check_hook(agent: str, settings: Path) -> int:
             ok = got == want
             failed += not ok
             print(f"{'ok' if ok else 'NG'}  {line} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
+        failed += not _check_without_python(agent, command, project, env, _payload(agent, "gh pr create", project))
     if failed:
         print(f"{skill}: hook が狙いどおりに動きません。登録のパス・python3 を確かめ、hook-config --write で書き直す")
         return 1

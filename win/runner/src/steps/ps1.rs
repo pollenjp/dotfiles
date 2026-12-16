@@ -9,16 +9,16 @@
 //!
 //! - 0: 揃っている
 //! - 3 (入っていない): `-IfMissing` で入れる (google-ime-install・tailscale は、固定した版が winget に無ければ打たずに知らせる。sshd は
-//!   入れられないとき (OpenSSH が無いなど) は ps1 が 1 を返す。op-reason・ask-reason は ps1 が `-IfMissing` を持たないので引数なし)
-//! - 1 (揃っていない): 手順の `Policy` で、揃える (引数なし・`-IfMissing`)・知らせるだけ (※ の手順)。op-reason・ask-reason は締めの行を見ずに
-//!   引数なしで入れ替える (動いている op-reason.exe・ask-reason.exe があれば、ps1 が何も変えずに止まる)。claude-desktop は Policy より先に、ps1 も runner も直さない
+//!   入れられないとき (OpenSSH が無いなど) は ps1 が 1 を返す。op-reason・ask-reason・link-picker は ps1 が `-IfMissing` を持たないので引数なし)
+//! - 1 (揃っていない): 手順の `Policy` で、揃える (引数なし・`-IfMissing`)・知らせるだけ (※ の手順)。op-reason・ask-reason・link-picker は締めの
+//!   行を見ずに引数なしで入れ替える (動いている op-reason.exe・ask-reason.exe・link-picker.exe があれば、ps1 が何も変えずに止まる)。claude-desktop は Policy より先に、ps1 も runner も直さない
 //!   もの (`leftover`) の印を見て、締めの行が人の切り替える設定 (`alerts`) だけなら揃っている扱いにする (設定の行は後ろに足す)
 //! - 出力に状態の表の見出しが無い・ほかの終了コード: ps1 が動いていない (確かめられなかった)
 //!
 //! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
 //!
-//! Windows にしか無い手順 (winget・ask-reason・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -120,6 +120,9 @@ pub struct Ps1Spec {
     /// (-Check にも入れる・揃える流れにも。ps1 は `ssh-add -l` の行と 1Password の案内を出さない)、手で打つ直し方のコマンドにも添える。入れた後に
     /// 添える 1Password の行 ([`ONE_PASSWORD_INSTALLED`]) は、on のホストでだけ出す
     pub one_password: bool,
+    /// ホストの値の `[linkPicker]` (導入方式と MSI の任意の部品) を、`-Method 'zip'`・`-DesktopShortcut`・`-UserPath` で渡す (既定の msi と、
+    /// 足さない部品は渡さない)。-Check にも揃える流れにも、手で打つ -Check の案内と直し方のコマンドにも渡す
+    pub link_picker: bool,
     /// 3 でも、出力にこれがあれば入れられないので打たない (google-ime-install の「固定した版が winget に無い」)
     pub missing_blocked: Option<&'static str>,
     /// 出力の印ごとの直し方 (上から見て最初に当たったもの)。当たれば `manual_fix`・`sync_fix` の代わりに出す (google-ime-install の
@@ -242,6 +245,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[(
             "winget を入れられない",
@@ -283,6 +287,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -336,6 +341,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: true,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -378,6 +384,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: true,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         // 揃える前に人が直すこと (Install-Sshd.ps1 の締めの行の文言)。揃えるコマンドを打っても直らない
         output_fixes: &[
@@ -445,6 +452,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -491,6 +499,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("Claude Code", "claude-code")],
         install_notice: None,
@@ -527,6 +536,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -563,6 +573,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("ntn", "ntn")],
         install_notice: None,
@@ -608,6 +619,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: true,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -655,6 +667,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -667,6 +680,82 @@ pub const SPECS: &[Ps1Spec] = &[
         leftover: None,
         notices: &[],
         alerts: &[],
+    },
+    // link-picker (リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す自作の OSS。Windows の既定のブラウザにして使う)。
+    // Windows にしか無い手順で、per-user の MSI (既定) か zip の link-picker.exe install (Windows Installer を使えない PC 向け。ホストの値の
+    // [linkPicker] installMethod) で入れる。UAC は出ない。既定のブラウザにするのは人で、runner も ps1 も替えない (ps1 が入っている exe の
+    // --settings check で確かめ、違えば人の切り替える設定の締めの行を出す)
+    Ps1Spec {
+        id: "link-picker",
+        order: 97,
+        title: "Windows の link-picker (既定 MSI・zip も) を固定した版に揃える",
+        gate: Gate::Tool("windowsLinkPicker"),
+        script: "win/link-picker/Install-LinkPicker.ps1",
+        command: "Install-LinkPicker",
+        subject: "Windows の link-picker",
+        package: "link-picker (GitHub の Release)",
+        header: Header::Contains("link-picker (GitHub の Release"),
+        // -Check はネットワークを使わない (入っている exe が固定した版なら、その exe の --settings check を打つ)。落とすのは 1 MB に満たない
+        // MSI (か zip) 1 つ (中の Invoke-WebRequest は 120 秒で切る)
+        check_secs: 60,
+        install_secs: 300,
+        // 同じ版の別の build (PR の CI の MSI など) と新しい版も、固定した build に入れ替える (op-reason・ask-reason と同じ)。動いている
+        // link-picker.exe (選ぶ窓・設定の窓) があれば、ps1 が何も変えずに止まる
+        policy: Policy::Replace,
+        uac: false,
+        ok_text: "Windows の link-picker は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に link-picker を入れました (%LOCALAPPDATA%\\Programs\\link-picker。設定の窓はスタートメニューの Link Picker から開く)。",
+        ],
+        synced: &["Windows の link-picker を、dotfiles で固定した版に揃えました。"],
+        manual_fix: &[],
+        sync_fix: &[
+            "[段 1: コマンド] 揃えるには PowerShell で Install-LinkPicker を打つか、dotfiles apply --steps link-picker を流し直す (link-picker の窓 (選ぶ窓・設定の窓) が開いているときは、閉じてから)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: true,
+        missing_blocked: None,
+        output_fixes: &[],
+        install_notice: Some(
+            "Windows に link-picker が入っていないので、GitHub の Release から固定した版を入れます (Install-LinkPicker.ps1)。",
+        ),
+        sync_notice: Some(
+            "Windows の link-picker が dotfiles で固定した版と揃っていないので、入れ替えます (Install-LinkPicker.ps1)。",
+        ),
+        check_hang: Some(
+            "-Check はネットワークを使わないので、pwsh か link-picker.exe が止まっているかもしれない",
+        ),
+        leftover: None,
+        // 入っている exe の --settings check を流せない (exe が起きない・答えを読めない)。版は揃っているので ⚠ にはしない
+        notices: &[Marked {
+            mark: "link-picker.exe で登録と既定のブラウザを確かめられない",
+            text: "link-picker の登録と既定のブラウザを確かめられない (link-picker.exe --settings check。上の出力の ※ の行)",
+            notes: &[
+                "[段 1: コマンド] PowerShell で & \"$env:LOCALAPPDATA\\Programs\\link-picker\\link-picker.exe\" --settings check registered=on default-browser=on | Out-String を打ち、わけを見る (Smart App Control に止められていれば、この PC では link-picker を使えない。win/README.md の「link-picker」)",
+            ],
+        }],
+        // 登録と既定のブラウザは人が切り替える (Windows はアプリに既定のブラウザを替えさせない)。版と部品が揃っていれば入れ直さない
+        alerts: &[
+            Marked {
+                mark: "link-picker がこの置き場所の exe でブラウザとして登録されていない",
+                text: "link-picker がブラウザとして登録されていない (置き場所の exe で) → link-picker の設定の窓の「登録し直す」を押す (runner は登録を書き換えない)",
+                notes: &[
+                    "[段 2: 画面] 設定の窓は、スタートメニューの Link Picker で開く (PowerShell なら & \"$env:LOCALAPPDATA\\Programs\\link-picker\\link-picker.exe\" --settings | Out-String)",
+                    "[段 2: 画面] 登録し直したら、既定のアプリで Link Picker を選ぶ (次の行。win/README.md の「link-picker」)",
+                ],
+            },
+            Marked {
+                mark: "Link Picker が既定のブラウザでない",
+                text: "Link Picker が既定のブラウザ (http・https) でない → 設定 → アプリ → 既定のアプリ で Link Picker を選ぶ (runner は既定のブラウザを替えない)",
+                notes: &[
+                    "[段 2: 画面] スタートメニューの Link Picker (設定の窓) の「既定のアプリの設定を開く」を押すと、その画面の Link Picker のページが開く。HTTP と HTTPS の既定を Link Picker にする",
+                    "[段 3: 人] link-picker を既定のブラウザにしない PC なら、ホストの値の [tools] windowsLinkPicker を外す (runner は link-picker を消さない。win/README.md の「link-picker」)",
+                ],
+            },
+        ],
     },
     Ps1Spec {
         id: "type-clipboard",
@@ -695,6 +784,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -736,6 +826,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -790,6 +881,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -894,6 +986,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("ghq", "ghq")],
         install_notice: None,
@@ -932,6 +1025,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -980,6 +1074,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -1027,6 +1122,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("mise", "mise")],
         install_notice: None,
@@ -1074,6 +1170,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -1123,6 +1220,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             elevated_fix!("Antigravity (agy)", "agy"),
@@ -1172,6 +1270,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -1220,6 +1319,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -1269,6 +1369,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -1313,6 +1414,7 @@ pub const SPECS: &[Ps1Spec] = &[
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
+        link_picker: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -1348,6 +1450,26 @@ fn read_verdict(spec: &Ps1Spec, lines: &[String]) -> Verdict {
 
 pub struct Ps1Step(pub &'static Ps1Spec);
 
+/// link-picker の手順 (`Ps1Spec::link_picker`) に渡す、ホストの値の `[linkPicker]` の引数。既定の msi と、足さない部品は渡さない。`quote` なら
+/// 値を一重引用符で囲む (`-Command` の本文に入れる形。手で打つ -Check の案内には囲まない形)
+fn link_picker_args(host: &HostValues, quote: bool) -> String {
+    let mut a = String::new();
+    if host.link_picker_install_method() == "zip" {
+        a.push_str(if quote {
+            " -Method 'zip'"
+        } else {
+            " -Method zip"
+        });
+    }
+    if host.link_picker_desktop_shortcut() {
+        a.push_str(" -DesktopShortcut");
+    }
+    if host.link_picker_user_path() {
+        a.push_str(" -UserPath");
+    }
+    a
+}
+
 /// PowerShell の一重引用符の中に入れる。`'` と、PowerShell が `'` と同じに読む U+2018〜U+201B (‘ ’ ‚ ‛) は、どれも重ねる。
 pub fn ps_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1360,6 +1482,7 @@ pub fn ps_quote(s: &str) -> String {
     out
 }
 
+// dotfiles-ref.LINT.IfChange(runner-command)
 /// pwsh (無ければ Windows PowerShell) で ps1 を流すコマンド。`script_args` は ps1 に渡す引数 (`" -Check"` など。空なら揃える)。
 pub fn powershell_command(
     shell: PathBuf,
@@ -1383,6 +1506,7 @@ pub fn powershell_command(
         .env_remove(WINGET_CACHE_ENV)
         .timeout(timeout)
 }
+// dotfiles-ref.LINT.ThenChange(win/link-picker/Test-InstallLinkPicker.ps1:runner-command)
 
 /// PowerShell の本文を `-EncodedCommand` に渡す形 (UTF-16LE の base64) にする。複数行で `"` を含む本文 (C# の `DllImport("user32.dll")` など) を、
 /// コマンドラインの引用符の扱いに左右されずに渡すため (WSL の fancyzones・international も `-EncodedCommand`)。
@@ -1621,6 +1745,9 @@ impl Ps1Step {
                 a.push_str(" -PowerShellEntry");
             }
         }
+        if self.0.link_picker {
+            a.push_str(&link_picker_args(&ctx.host, true));
+        }
         if self.without_one_password(&ctx.host) {
             a.push_str(NO_ONE_PASSWORD);
         }
@@ -1633,17 +1760,31 @@ impl Ps1Step {
     }
 
     /// 直し方: 出力の印 (`output_fixes`) に当たればそれ、無ければ `default`。1Password を使わないホストの openssh は、手で打つコマンド (`<command> を打つ`・
-    /// `<command> -IfMissing を打つ`) に -NoOnePassword を添える
+    /// `<command> -IfMissing を打つ`) に -NoOnePassword を添える。`link_picker` の手順は、手で打つコマンド (`<command> を打つ`) に、ホストの値の
+    /// `[linkPicker]` の引数を添える (zip のホストに MSI の入れ方を案内しない)
     fn fixes(&self, host: &HostValues, lines: &[String], default: &[&'static str]) -> Vec<String> {
         let found = self
             .0
             .output_fixes
             .iter()
             .find(|(marker, _)| lines.iter().any(|l| l.contains(marker)));
-        let picked: Vec<String> = match found {
+        let mut picked: Vec<String> = match found {
             Some((_, fix)) => vec![fix.to_string()],
             None => default.iter().map(|n| n.to_string()).collect(),
         };
+        if self.0.link_picker {
+            let command = self.0.command;
+            let args = link_picker_args(host, false);
+            picked = picked
+                .into_iter()
+                .map(|n| {
+                    n.replace(
+                        &format!("{command} を打つ"),
+                        &format!("{command}{args} を打つ"),
+                    )
+                })
+                .collect();
+        }
         if !self.without_one_password(host) {
             return picked;
         }
@@ -1693,6 +1834,9 @@ impl Ps1Step {
             if ctx.host.op_reason_powershell_entry() {
                 relay.push_str(" -PowerShellEntry");
             }
+        }
+        if self.0.link_picker {
+            relay.push_str(&link_picker_args(&ctx.host, false));
         }
         format!(
             "[段 1: コマンド] PowerShell で {} -Check{relay} を打つと、同じことを確かめられる",
@@ -2162,6 +2306,9 @@ mod tests {
     //! - sshd は、ps1 を流す前にホストの値の [sshd] allowUsers・allowFrom からユーザーと送り元の写しも置き
     //!   (apply。PowerShell が無くても。鍵の写しの後)、check は差の行を前に足す。写しの読めない値の直し方は、写しを置き直す dotfiles apply
     //!   (写しの置き方は `sshd_allow`)
+    //! - link-picker は道具の switch (windowsLinkPicker) で on/off し、3 も 1 も引数なしで流す (ホストの値の [linkPicker] の -Method zip・
+    //!   -DesktopShortcut・-UserPath だけ。-Check にも手で打つ -Check の案内にも)。締めの行が登録と既定のブラウザ (人の切り替える設定) だけなら
+    //!   揃っている扱い (入れた後も入った扱い) で ⚠ を足し、確かめられない ※ の印は · にする
     //! - op-reason は道具の switch (onePassword) で on/off し、3 も 1 (締めの行を見ない) も -SshRelay だけで流す (ps1 は -IfMissing を持たない)。
     //!   -SshRelay は、-Check にも揃える流れにも、SSH の中継の switch (opReasonSshRelay) が on ならモード (per-call・show-only)、off なら off を
     //!   渡す (check も同じ)。ほかの手順には渡さない。版は揃っていて中継だけが違えば (ps1 の「SSH の中継が
@@ -3347,8 +3494,14 @@ mod tests {
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].kind, Kind::Failed);
 
-        // ほかの手順は残りもの・知らせ・人が切り替える設定の印を持たない
+        // ほかの手順は残りもの・知らせ・人が切り替える設定の印を持たない (link-picker は登録と既定のブラウザの知らせと、人が切り替える設定を
+        // 持つ。残りものは持たない)
         for other in SPECS.iter().filter(|x| x.id != "claude-desktop") {
+            if other.id == "link-picker" {
+                assert!(other.leftover.is_none());
+                assert_eq!((other.notices.len(), other.alerts.len()), (1, 2));
+                continue;
+            }
             assert!(
                 other.leftover.is_none() && other.notices.is_empty() && other.alerts.is_empty(),
                 "{}",
@@ -4227,6 +4380,299 @@ mod tests {
             assert!(
                 text.contains(want),
                 "Install-AskReason.ps1 に「{want}」が無い"
+            );
+        }
+    }
+
+    /// link-picker を入れるホスト
+    const LINK_PICKER_ON: &str = "[tools]\nwindowsLinkPicker = true\n";
+    /// Install-LinkPicker.ps1 の、既定のブラウザでないときの締めの行
+    const LINK_PICKER_NOT_DEFAULT: &str = "⚠️ Link Picker が既定のブラウザでない → 設定 → アプリ → 既定のアプリ で Link Picker を選ぶ ⚠️";
+    /// Install-LinkPicker.ps1 の、置き場所の exe で登録されていないときの締めの行
+    const LINK_PICKER_UNREGISTERED: &str = "⚠️ link-picker がこの置き場所の exe でブラウザとして登録されていない → link-picker の設定の窓の「登録し直す」を押す ⚠️";
+
+    /// link-picker: 道具の switch (windowsLinkPicker) で on/off する Windows にしか無い手順。Install-LinkPicker.ps1 は -IfMissing を持たないので、
+    /// 3 (入っていない) も 1 (揃っていない) も引数なしで流す (Replace)。締めの行が登録と既定のブラウザ (人の切り替える設定) だけなら、版は揃っている
+    /// 扱いで入れ直さず、⚠ (Manual) の行を足す (入れた後も同じ)。確かめられない ※ の印は · の行にする。※ の行には段の印を付ける
+    #[test]
+    fn link_picker_installs_replaces_and_leaves_the_default_browser_to_the_person() {
+        let s = spec("link-picker");
+        assert_eq!(s.gate, Gate::Tool("windowsLinkPicker"));
+        assert_eq!(s.order, 97);
+        assert_eq!(s.policy, Policy::Replace);
+        assert!(!s.uac);
+        assert!(s.link_picker);
+        let on = Some(LINK_PICKER_ON);
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ link-picker が入っていない → Install-LinkPicker で入れる ⚠️".into(),
+            ],
+        );
+        // 3: check は -Check だけで missing
+        let sys1 = sys(missing.clone(), (9, vec![]));
+        let (o, _, calls) = run_host("link-picker", &sys1, Mode::Check, on);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Missing,
+                "入っていない → apply で入れる (Install-LinkPicker.ps1)"
+            )]
+        );
+        assert_eq!(ends(&calls), vec!["-Check"]);
+        // 3 → apply は引数なしで入れる。入れた後に既定のブラウザでなければ (1 で締めの行がそれだけ)、入れた扱いで ⚠ を足す
+        let sys2 = sys(
+            missing,
+            (
+                1,
+                vec![
+                    "揃った (版と部品)。登録か既定のブラウザは人が直す:".into(),
+                    LINK_PICKER_NOT_DEFAULT.into(),
+                ],
+            ),
+        );
+        let (o, out, calls) = run_host("link-picker", &sys2, APPLY, on);
+        assert_eq!(o.len(), 2, "{o:?}");
+        assert_eq!(o[0], Outcome::new(Kind::Ok, "入れた"));
+        assert_eq!(
+            (o[1].kind, o[1].text.as_str()),
+            (Kind::Manual, s.alerts[1].text)
+        );
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(
+            out.contains(&format!("{}\n", s.install_notice.unwrap())),
+            "{out}"
+        );
+        for l in s.installed {
+            assert!(out.contains(&format!("{l}\n")), "{out}");
+        }
+        // 1 で締めの行が既定のブラウザだけ: 揃っている扱いで、何も打たずに ⚠ を足す (check も apply も)
+        let only_default = (
+            1,
+            vec![
+                header_line(s),
+                "⚠ 既定のブラウザ   : Link Picker でない (http: なし・https: なし)".into(),
+                LINK_PICKER_NOT_DEFAULT.into(),
+            ],
+        );
+        for mode in [Mode::Check, APPLY] {
+            let sys3 = sys(only_default.clone(), (9, vec![]));
+            let (o, _, calls) = run_host("link-picker", &sys3, mode, on);
+            assert_eq!(o.len(), 2, "{mode:?}: {o:?}");
+            assert_eq!(o[0], Outcome::new(Kind::Ok, "揃っている"));
+            assert_eq!(
+                (o[1].kind, o[1].text.as_str()),
+                (Kind::Manual, s.alerts[1].text)
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
+        }
+        // 登録も無ければ ⚠ が 2 つ (登録・既定のブラウザの順)
+        let sys4 = sys(
+            (
+                1,
+                vec![
+                    header_line(s),
+                    LINK_PICKER_UNREGISTERED.into(),
+                    LINK_PICKER_NOT_DEFAULT.into(),
+                ],
+            ),
+            (9, vec![]),
+        );
+        let (o, _, _) = run_host("link-picker", &sys4, Mode::Check, on);
+        assert_eq!(
+            o.iter()
+                .map(|x| (x.kind, x.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Kind::Ok, "揃っている"),
+                (Kind::Manual, s.alerts[0].text),
+                (Kind::Manual, s.alerts[1].text)
+            ]
+        );
+        // 1 で版がずれていれば (締めの行が揃え方): check は fix、apply は引数なしで入れ替える
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠️ 固定した版と揃っていない → Install-LinkPicker で揃える ⚠️".into(),
+            ],
+        );
+        let sys5 = sys(drift.clone(), (9, vec![]));
+        let (o, _, _) = run_host("link-picker", &sys5, Mode::Check, on);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Fix,
+                "固定した版と揃っていない → apply で揃える (Install-LinkPicker.ps1)"
+            )]
+        );
+        let sys6 = sys(drift.clone(), (0, vec!["揃った".into()]));
+        let (o, out, calls) = run_host("link-picker", &sys6, APPLY, on);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(
+            out.contains(&format!("{}\n", s.sync_notice.unwrap())),
+            "{out}"
+        );
+        // 揃えられない (動いている link-picker.exe で止まった・落とせない): failed で、窓を閉じてからの直し方
+        let sys7 = sys(
+            drift,
+            (
+                1,
+                vec!["link-picker.exe が動いていて置き場所を入れ替えられない。".into()],
+            ),
+        );
+        let (o, _, _) = run_host("link-picker", &sys7, APPLY, on);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].kind, Kind::Failed);
+        assert!(
+            o[0].notes.iter().any(|n| n.contains("Install-LinkPicker")
+                && n.contains("dotfiles apply --steps link-picker")),
+            "{:?}",
+            o[0].notes
+        );
+        // 確かめられない (※ の印): 揃っている扱いのまま · を足す
+        let sys8 = sys(
+            (
+                0,
+                vec![
+                    header_line(s),
+                    "※ link-picker.exe で登録と既定のブラウザを確かめられない (exe が起きない・答えを読めない)".into(),
+                    "揃っている".into(),
+                ],
+            ),
+            (9, vec![]),
+        );
+        let (o, _, _) = run_host("link-picker", &sys8, Mode::Check, on);
+        assert_eq!(
+            o.iter()
+                .map(|x| (x.kind, x.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(Kind::Ok, "揃っている"), (Kind::Info, s.notices[0].text)]
+        );
+        // ※ の行には段の印を付ける
+        let mut notes: Vec<&str> = s.sync_fix.to_vec();
+        for m in s.notices.iter().chain(s.alerts) {
+            notes.extend(m.notes.iter().copied());
+        }
+        assert!(!notes.is_empty());
+        for n in notes {
+            assert!(crate::report::note_tier(n).is_some(), "{n}");
+        }
+        // switch が off のホスト (グループ minimum の既定) では流れない
+        let minimum = crate::host::parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        assert!(s.gate.off_reason(&minimum).is_some());
+    }
+
+    /// link-picker は、ホストの値の [linkPicker] を -Check にも揃える流れにも渡す (既定の msi と、足さない部品は渡さない)。手で打つ -Check の
+    /// 案内にも同じ引数を添える。[linkPicker] を渡すのは link-picker の手順だけ
+    #[test]
+    fn link_picker_passes_the_install_method_and_parts() {
+        let s = spec("link-picker");
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠️ 固定した版と揃っていない → Install-LinkPicker で揃える ⚠️".into(),
+            ],
+        );
+        let zip_host = format!("{LINK_PICKER_ON}[linkPicker]\ninstallMethod = \"zip\"\n");
+        let parts_host =
+            format!("{LINK_PICKER_ON}[linkPicker]\ndesktopShortcut = true\nuserPath = true\n");
+        let path_host = format!("{LINK_PICKER_ON}[linkPicker]\nuserPath = true\n");
+        for (host, check_end, apply_end, manual_needle) in [
+            (
+                LINK_PICKER_ON,
+                "-Check",
+                "",
+                "PowerShell で Install-LinkPicker -Check を打つ",
+            ),
+            (
+                zip_host.as_str(),
+                "-Check -Method 'zip'",
+                "-Method 'zip'",
+                "PowerShell で Install-LinkPicker -Check -Method zip を打つ",
+            ),
+            (
+                parts_host.as_str(),
+                "-Check -DesktopShortcut -UserPath",
+                "-DesktopShortcut -UserPath",
+                "PowerShell で Install-LinkPicker -Check -DesktopShortcut -UserPath を打つ",
+            ),
+            (
+                path_host.as_str(),
+                "-Check -UserPath",
+                "-UserPath",
+                "PowerShell で Install-LinkPicker -Check -UserPath を打つ",
+            ),
+        ] {
+            let sys1 = sys(drift.clone(), (0, vec!["揃った".into()]));
+            let (o, _, calls) = run_host("link-picker", &sys1, APPLY, Some(host));
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{host}");
+            assert_eq!(ends(&calls), vec![check_end, apply_end], "{host}");
+            let sys2 = sys((-1, vec![]), (9, vec![]));
+            let (o, _, _) = run_host("link-picker", &sys2, Mode::Check, Some(host));
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(manual_needle)),
+                "{host}: {:?}",
+                o[0].notes
+            );
+            // 揃えられなかったときの直し方のコマンドにも、同じ引数を添える (zip のホストに MSI の入れ方を案内しない)
+            let sys3 = sys(drift.clone(), (1, vec!["MSI を入れられなかった".into()]));
+            let (o, _, _) = run_host("link-picker", &sys3, APPLY, Some(host));
+            assert_eq!(o[0].kind, Kind::Failed, "{host}");
+            let fix = format!(
+                "PowerShell で Install-LinkPicker{} を打つか",
+                apply_end
+                    .replace('\'', "")
+                    .split_whitespace()
+                    .fold(String::new(), |a, w| a + " " + w)
+            );
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(&fix)),
+                "{host}: {fix}: {:?}",
+                o[0].notes
+            );
+        }
+        let ask = "[tools]\nwindowsLinkPicker = true\nwindowsAskReason = true\n[linkPicker]\ninstallMethod = \"zip\"\n";
+        let sys3 = sys((0, vec![header_line(spec("ask-reason"))]), (9, vec![]));
+        let (_, _, calls) = run_host("ask-reason", &sys3, Mode::Check, Some(ask));
+        assert_eq!(ends(&calls), vec!["-Check"]);
+        let with: Vec<&str> = SPECS
+            .iter()
+            .filter(|s| s.link_picker)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(with, vec!["link-picker"]);
+    }
+
+    /// 本物の Install-LinkPicker.ps1 は、runner が読む状態の表の見出しと、runner が渡す引数 (-Method msi|zip・-DesktopShortcut・-UserPath) を持つ。
+    /// 改行はそろえてから比べる (Windows の checkout は CRLF)
+    #[test]
+    fn link_picker_ps1_takes_the_arguments_the_runner_passes() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(spec("link-picker").script),
+        )
+        .unwrap()
+        .replace("\r\n", "\n");
+        for want in [
+            "link-picker (GitHub の Release、$InstallDir)",
+            "[ValidateSet('msi', 'zip')]\n    [string]$Method = 'msi',",
+            "[switch]$DesktopShortcut,",
+            "[switch]$UserPath",
+            "⚠️ link-picker が入っていない → $fixCommand で入れる ⚠️",
+        ] {
+            assert!(
+                text.contains(want),
+                "Install-LinkPicker.ps1 に「{want}」が無い"
             );
         }
     }

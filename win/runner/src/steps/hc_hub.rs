@@ -121,12 +121,25 @@ enum State {
     Stops(Vec<String>),
     /// 確かめられなかった。わけと添える行
     Failed(String, Vec<String>),
-    /// `pjp-hub.exe` が `--flavor` を知らない前の版 (手順 pjp-tools が新しい版を置くまで、ほかの種類のハブを見られない)。添える行
+    /// `pjp-hub.exe` が `--flavor` かその値 (後から足した種類) を知らない前の版 (手順 pjp-tools が新しい版を置くまで、ほかの種類の
+    /// ハブを見られない)。添える行
     Outdated(Vec<String>),
 }
 
 /// 前の版の `pjp-hub.exe` が `--flavor` を断る文 (pjp-hc-hub の cli.rs の「知らない引数」)
 const UNKNOWN_FLAVOR: &str = "知らない引数: --flavor";
+// dotfiles-ref.LINT.IfChange(flavor-refusal)
+/// 前の版の `pjp-hub.exe` が、知らない `--flavor` の値 (後から足した種類) を断る文の頭 (pjp-hc-hub の cli.rs の flavor_of)
+const UNKNOWN_FLAVOR_VALUE: &str = "--flavor に ";
+/// 同じ文の中ほど (知らない値を断る文だけに出る)
+const UNKNOWN_FLAVOR_VALUE_MID: &str = "のどれかを渡す (渡したのは ";
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/cli.rs:flavor-refusal)
+
+/// 前の版の `pjp-hub.exe` が `--flavor` かその値を断った行か
+fn refuses_flavor(line: &str) -> bool {
+    line.contains(UNKNOWN_FLAVOR)
+        || (line.contains(UNKNOWN_FLAVOR_VALUE) && line.contains(UNKNOWN_FLAVOR_VALUE_MID))
+}
 
 /// `pjp-hub.exe <sub>` に続けて渡す引数 (既定の hc は無し。ほかの種類は `--dir <ハブ> --flavor <種類>`)
 fn hub_args(ctx: &Ctx, spec: &HubSpec) -> Vec<String> {
@@ -213,7 +226,7 @@ fn classify(exit: &Exit, lines: &[String]) -> State {
         ),
         Exit::Code(1) if diffs.iter().any(|d| hub_absent(d)) => State::Missing,
         Exit::Code(1) => State::Differs,
-        Exit::Code(2) if lines.iter().any(|l| l.contains(UNKNOWN_FLAVOR)) => {
+        Exit::Code(2) if lines.iter().any(|l| refuses_flavor(l)) => {
             State::Outdated(reason(lines))
         }
         Exit::Code(2) => State::Failed(
@@ -346,11 +359,11 @@ pub(super) fn run_hub(ctx: &mut Ctx, mode: Mode, spec: &HubSpec) -> Vec<Outcome>
             let o = match mode {
                 Mode::Apply { .. } => Outcome::new(
                     Kind::Failed,
-                    "pjp-hub.exe が前の版 (--flavor を知らない) → 手順 pjp-tools が置き直していない。上の pjp-tools の行を見る",
+                    "pjp-hub.exe が前の版 (--flavor かこのハブの種類を知らない) → 手順 pjp-tools が置き直していない。上の pjp-tools の行を見る",
                 ),
                 Mode::Check | Mode::DryRun { .. } => Outcome::new(
                     Kind::Fix,
-                    "pjp-hub.exe が前の版 (--flavor を知らない) → apply で手順 pjp-tools が置き直した後に流れる",
+                    "pjp-hub.exe が前の版 (--flavor かこのハブの種類を知らない) → apply で手順 pjp-tools が置き直した後に流れる",
                 ),
             };
             return vec![with_notes(o, notes)];

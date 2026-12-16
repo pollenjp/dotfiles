@@ -46,6 +46,8 @@ pub mod herdr_app_mods;
 pub mod herdr_app_pjp_spaces;
 pub mod import_pr;
 pub mod international;
+#[cfg(test)]
+mod link_picker_ps1;
 pub mod linker;
 pub mod local_env;
 pub mod mise_shims_path;
@@ -78,6 +80,7 @@ pub mod sshd_keys;
 pub mod starship_init;
 pub mod superpowers_skills;
 pub mod t3_code_settings;
+pub mod t3_hub;
 pub mod terminal;
 pub mod tool_skill;
 pub mod user_env;
@@ -475,6 +478,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca の Update delay を dotfiles の版の猶予にする (Orca が閉じているときだけ Orca の profile の SQLite を書く。Windows にしか無い
         // 手順。dotfiles-private の docs/adr/160_win_orca_update_delay_*)
         Box::new(orca_update_delay::OrcaUpdateDelay),
+        // T3 Code のハブ ~/t3-hub を公開の pjp-hub.exe init --flavor t3 で作る (Windows にしか無い手順。dotfiles-private の
+        // docs/superpowers/specs/2026-12-16-t3-hub-split-design.md)
+        Box::new(t3_hub::T3Hub),
     ];
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
@@ -578,6 +584,7 @@ mod tests {
                 (97, "google-drive"),
                 (97, "herdr-app"),
                 (97, "line"),
+                (97, "link-picker"),
                 (97, "mise"),
                 (97, "nerd-font"),
                 (97, "nodejs"),
@@ -611,6 +618,7 @@ mod tests {
                 (98, "orca-settings"),
                 (98, "orca-update-delay"),
                 (98, "t3-code-settings"),
+                (98, "t3-hub"),
                 (98, "tailscale-unattended"),
                 (99, "agent-selector"),
                 (99, "cc-pages"),

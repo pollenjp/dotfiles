@@ -289,6 +289,47 @@ fn repo_with_remote_is_denied() {
     }
 }
 
+/// T3 Code のハブ (pjp.hub.skill = pjp-t3-hub) では、止める理由の文が pjp-t3-hub の手順 (T3 につないだマシンに t3_thread_launch で
+/// 立てる子のスレッド) を指す。pjp child new は hc の端末の外の T3 Code の会話では止まるので、勧めない
+#[test]
+fn t3_hub_reasons_name_the_t3_flow() {
+    let t = T::new("t3");
+    // T3 Code が ~/.t3/worktrees/t3-hub/<名前> に切った worktree の会話
+    let hub = t.sb.home.join("t3-hub");
+    t.sb.init_repo(&hub, true, None);
+    t.sb.git(&hub, &["config", "pjp.devtracker.repo", "~/t3-hub"]);
+    t.sb.git(&hub, &["config", "pjp.hub.skill", "pjp-t3-hub"]);
+    let wt =
+        t.sb.home
+            .join(".t3")
+            .join("worktrees")
+            .join("t3-hub")
+            .join("t3-calm");
+    t.sb.git(&hub, &["worktree", "add", "-q", "-b", "t3/calm", &s(&wt)]);
+    let write = |p: &Path| {
+        let payload = t.payload("Write", "file_path", &s(p), &wt);
+        t.guard_json(&payload, Some(&wt))
+    };
+    let p = wt.join("notes.md");
+    let reason = assert_denied(
+        &write(&p),
+        &format!("{} はハブ (pjp-t3-hub) の中。", p.display()),
+    );
+    assert!(!reason.contains("(pjp-hc-hub)"), "{reason}");
+    let p = t.repo.join("README.md");
+    let reason = assert_denied(
+        &write(&p),
+        &format!("{} は repo ({}) の中。", p.display(), t.repo.display()),
+    );
+    assert!(
+        reason.contains(
+            "pjp-t3-hub の手順で、その repo の子を T3 の t3_thread_launch で立てて任せる"
+        ),
+        "{reason}"
+    );
+    assert!(!reason.contains("pjp child new"), "{reason}");
+}
+
 /// Orca のハブ (pjp.hub.skill = pjp-orca-hub) では、止める理由の文が pjp-orca-hub の手順 (Orca の子 worktree) を指す。
 /// pjp child new は hc の端末の外の Orca の会話では止まるので、勧めない
 #[test]

@@ -105,13 +105,14 @@
 // チケット・進み具合・PR の木 (type "work"): チケットの下に、そのチケットの進み具合 (段) と PR・子のチケットを 1 段下げて並べる木。
 //   ハブはまとめのペインの一番上に置く (mod は節を並べ替えず、panel.json の順のまま出す)。行はハブが panel.json に書いたものを、そのまま
 //   出す (mod から gh や Notion を引かない)。行の形:
-//     { kind, id, title, url, status, state, ci, who, note, steps: [{ label, state, answer }], children: [<行>…], related }
+//     { kind, id, title, url, status, state, ci, who, note, steps: [{ label, state, answer, choices }], children: [<行>…], related }
 //   - kind: "ticket" | "pr" | "item"。無い・空なら "ticket"。大文字小文字を問わず、知らない値は "item" と同じに出す。id は ticket が
 //     "TKT-n"・"WRK-TKT-n"、pr が "<repo>#<番号>" で、item は無くてよい。id は開け閉めを覚える鍵にもなる。
 //   - 上の段に、開け閉めの印の欄 (▸・▾)・ID (ticket の行は、その右に ID を写すボタン。下の「ID を写すボタン」)・状態の札・題・who の札
 //     (誰が・どこで。例 "子 C · example-wsl/t6v"。ハブの行は "ハブ") を並べ、
 //     入らなければ札や題が次の段へ回る (長い ID・題・who は縮んで折り返す)。その下に steps の段 (flow の段と同じ札と ›。active は点滅。
-//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」。answer の無い active の merge の段は、mod が下の open の
+//     answer のある段は押せる札で、押すと answer をハブへ送れる。下の「段の answer」。choices のある段も押せる札で、押すと選択肢のボタンが
+//     並び、選んだ answer を送れる。下の「段の選択肢」。answer も choices も無い active の merge の段は、mod が下の open の
 //     PR から answer を作る。下の「merge の段」)、その下に note (一言。小さく。空白だけを除く)、その下に
 //     children を 1 段下げて出す。ID と題は url を開く (一覧の行と同じく http と https だけ。
 //     ダブルクリックの 2 回目は数えない)。ID の無い行 (item など) は題を太字にする。
@@ -248,7 +249,29 @@
 //   merge-step.js。作った answer は panel.json に無いだけで、上の「段の answer」の段と同じに扱う (札・確かめ・送り方・押した印の answer に
 //   作った字を書く・印を外すときも作った字で比べる)。PR が増えた・merge した・draft に戻したなどで作る字が替わると、押した印は外れる。
 //   ハブが押した印を拾うときは、answer の無い merge の段にも同じ決まりで answer を作って比べる (pjp-hc-hub の references/panel.md の
-//   「段を押した印 (panel.steps.json)」)。
+//   「段を押した印 (panel.steps.json)」)。選択肢 (下の「段の選択肢」) のある merge の段には作らない。
+// 段の選択肢: 木の行の段に choices ([{ label, answer }]) があれば、その段を押せる札にし、押すと選択肢のボタンが並び、選んだものの answer を
+//   ハブの端末へ送れる (ユーザーの番の段で、ユーザーが選ぶもののある段。例: dotfiles を当てる段の「apply-all」「apply-single」「apply済み」。
+//   どの段に何を書くかはハブの決まり)。読み方は隣の step-choices.js: label と answer がどちらも上の「段の answer」で押せる 1 行の字の要素だけを、
+//   並びのまま選択肢にする (label は前後の空白を除く。同じ answer の 2 つ目からは捨てる)。残りが無い・配列でない choices は無いものとみる。
+//   - choices が 1 つ以上ある段は answer を見ない (choices が先。ハブはどちらか一方だけを書く)。merge の段の answer も作らない。
+//   - 札: 押せる段と同じ (ポインタの形・hover・ヒント「押すと選択肢 (<label>・<label>…) を出す (選ぶとハブに送る)」)。
+//   - 押す (①): 押した印 (下) を書き、段の並びのすぐ下に、枠のついた小さな箱「<段の label>: 選んでハブに送る」と、選択肢のボタン (並びのまま。
+//     折り返す。ヒントは「「<answer>」を送る」) と「やめる」を出す。もう一度その段を押すと「やめる」と同じ。
+//   - 選択肢のボタンを押す (②): その answer を「段の answer」の「送る」と同じ手 (hc send) ですぐ送る (確かめの「送る」は挟まない。① で箱を
+//     開き、② で選ぶ 2 手で、answer の段の ①・② と同じ数)。送れたら印の answer にその answer、choice にその label を書いて sent を true にし、
+//     箱の代わりに「「<label>」を送った (<answer>)」と出す。送れなければ、箱の中にわけを出し、印は answer が空の字・sent が false のまま
+//     (もう一度選ぶか「やめる」)。送っている間・ほかの写しが送っている間の扱いは「段の answer」の「送る」と同じ。
+//   - 押した印は「段の answer」と同じファイルに、choices (選択肢の answer の並び) を足した形で書く:
+//       { "section": "…", "row": "…", "label": "<段の label>", "answer": "", "choices": ["<answer>", …], "choice": "", "at": "…", "sent": false }
+//     送ったら answer と choice (選んだ label) を埋め、sent を true にする。印を引く鍵は section・row・label と、answer の所に choices の並び
+//     (選んだ answer でない)。panel.json の段の choices の answer の並びが替わった・choices が外れた印は、「段の answer」と同じく外す。
+//   ハブがすること: 選択肢の段の印は、sent が false でも拾わない (answer が空の字。選ばずに離れた・送れなかった印は、ユーザーが何も選んで
+//   いないとみる)。届くのは端末に送れた answer だけで、届いた発言の方で扱う。扱ったら、その段の choices を外し、state を done にして書く
+//   (mod がその印を外す)。この「段の選択肢:」の字の無い mod は choices を捨てて、段を押せない (answer が無ければ)。
+//   - / で始まる answer (例 "/pjp-dotfiles-apply-all") は、下の「答えの送り方」のとおり <hc from=…> の札が付かずにユーザーの発言と同じに届くので、
+//     Claude Code はユーザーが打った slash command として流す見込み (mod は何も変えない。効くかは herdr-app の実物で確かめる。herdr-app を hc の端末の中から起こしていると札が付き、
+//     command にならない)。
 //
 // 済んだもの: ハブが panel.json に残す済んだもの (work・flow・tickets・prs の済んだ行と done の段・ハブが done を書いた節) は、消さずに、字を
 //   小さく・色を薄く・間を詰めて出し、畳める行と節は初めから畳む。出す・出さないは変えず、見た目だけを変える。
@@ -462,6 +485,7 @@ import { writeTextFile } from "herdr"; // 節を消す印・段の押した印�
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, shouldRefocus } from "./questions-pane.js"; // 問いを開くボタン
 import { mergeAnswer } from "./merge-step.js"; // merge の段
+import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.js"; // 段の answer と段の選択肢
 import { hc, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -613,20 +637,22 @@ const PIN = { list: 12, gap: 10, card: 12, sec: 6, secDone: 3, qa: 5, row: 3, ba
 // 形の違う行・段 (null・数・文字・配列) は中身の無いものとみる
 const objOr = (v) => (v !== null && typeof v === "object" && !Array.isArray(v) ? v : {});
 const listOf = (v) => (Array.isArray(v) ? v : []);
-// 段の answer (頭のコメントの「段の answer」)。空白だけでない 1 行の字 (改行・制御文字を含まない) ならその字のまま、ほかは null (押せない段)
-const answerOf = (v) => (typeof v === "string" && v.trim() !== "" && !/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(v) ? v : null);
-// 段の札 (step) に渡す形。label は字にする (形の違う段でも落ちない)。answer は押せる字か null
+// 段の札 (step) に渡す形。label は字にする (形の違う段でも落ちない)。answer は押せる字か null、choices は選択肢 ([{ label, answer }]) か null
+// (頭のコメントの「段の answer」と「段の選択肢」。読み方は step-choices.js)。選択肢のある段は answer を見ない (answer は null)
 const stepOf = (v) => {
   const o = objOr(v);
-  return { label: o.label == null ? "" : str(o.label), state: o.state, answer: answerOf(o.answer) };
+  const choices = choicesOf(o.choices);
+  return { label: o.label == null ? "" : str(o.label), state: o.state, answer: choices ? null : answerOf(o.answer), choices };
 };
-// 木の行 (r) の段を、段の札に渡す形 (stepOf) に。押せる answer の無い active の merge の段は、mod が作った answer を入れる (頭のコメントの
+// 木の行 (r) の段を、段の札に渡す形 (stepOf) に。押せる answer も選択肢も無い active の merge の段は、mod が作った answer を入れる (頭のコメントの
 // 「merge の段」。作れなければ null のまま)。木を描くときと、押した印を外すかを決めるとき (liveSteps) で同じものを使う
 const rowSteps = (r) =>
   listOf(r.steps).map((v) => {
     const s = stepOf(v);
-    return s.answer != null ? s : { ...s, answer: answerOf(mergeAnswer(r, v)) };
+    return s.answer != null || s.choices ? s : { ...s, answer: answerOf(mergeAnswer(r, v)) };
   });
+// 押せる段 (stepOf の形) の、押した印の鍵の answer の所。answer の段は answer、選択肢の段は選択肢の answer の並び (choiceSig)、押せない段は null
+const pressAnswer = (st) => (st.choices ? choiceSig(st.choices.map((x) => x.answer)) : st.answer);
 // 木の行の名前 (開け閉めを覚える鍵と、押した印の row)。行の id (数なら字にしたもの)。id の無い・空の行は木の中の位置 (path。rows の何番目から
 // children の何番目へ、0 から数えて . でつないだ字) の頭に "@" を付けたもの
 const rowName = (r, path) => {
@@ -705,7 +731,16 @@ const parsePresses = (text) => {
   for (const v of Array.isArray(o?.pressed) ? o.pressed : []) {
     const e = objOr(v);
     const { section, row, label, answer } = e;
-    if (typeof section !== "string" || typeof row !== "string" || typeof label !== "string" || answerOf(answer) == null) continue;
+    if (typeof section !== "string" || typeof row !== "string" || typeof label !== "string") continue;
+    // 選択肢の段の印 (頭のコメントの「段の選択肢」): choices は選択肢の answer の並び、answer は送った answer (選んで送る前は空の字)
+    if (e.choices !== undefined) {
+      const cm = readChoiceMark(e);
+      if (!cm) continue;
+      const k = pressKey(section, row, label, choiceSig(cm.choices));
+      if (!marks.has(k)) marks.set(k, { section, row, label, ...cm, at: str(e.at) });
+      continue;
+    }
+    if (answerOf(answer) == null) continue;
     const k = pressKey(section, row, label, answer);
     if (!marks.has(k)) marks.set(k, { section, row, label, answer, at: str(e.at), sent: e.sent === true });
   }
@@ -720,7 +755,10 @@ const liveSteps = (secs) => {
       const r = objOr(v);
       const p = path === "" ? String(i) : `${path}.${i}`;
       const row = rowName(r, p);
-      for (const { label, answer } of rowSteps(r)) if (answer != null) keys.add(pressKey(sec, row, label, answer));
+      for (const st of rowSteps(r)) {
+        const a = pressAnswer(st);
+        if (a != null) keys.add(pressKey(sec, row, st.label, a));
+      }
       walk(sec, r.children, p);
     });
   for (const s of secs) if (s?.type === "work") walk(markKey(s) ?? "", s.rows, "");
@@ -3463,8 +3501,8 @@ export default class HubPanel extends View {
       .text_size(this.ts(11, tiny))
       .gap(this.bs(4, tiny))
       .items_center();
-    // answer のある木の段は押せる札にする (頭のコメントの「段の answer」。色・印・点滅は下のまま)
-    if (at && st.answer != null && this.marksOn()) base = this.pressable(base, st, at, c);
+    // answer か選択肢のある木の段は押せる札にする (頭のコメントの「段の answer」と「段の選択肢」。色・印・点滅は下のまま)
+    if (at && pressAnswer(st) != null && this.marksOn()) base = this.pressable(base, st, at, c);
     if (state === "done") return base.border_color(c.ok).text_color(c.ok).child(`✓${tail}`);
     // いまの段: working の枠と字に、同じ色を薄く敷いて点滅させる
     if (state === "active")
@@ -3489,14 +3527,15 @@ export default class HubPanel extends View {
   workSteps(steps, key, at, c) {
     const line = this.stepRow(steps, key, c, at);
     const boxes = [];
-    const seen = new Set(); // 同じ鍵の段 (label と answer の同じ段) が 2 つあっても、確かめは 1 つ
+    const seen = new Set(); // 同じ鍵の段 (label と answer (選択肢の段は選択肢の並び) の同じ段) が 2 つあっても、確かめは 1 つ
     steps.forEach((st, si) => {
-      if (st.answer == null) return;
-      const pk = pressKey(at.section, at.row, st.label, st.answer);
+      const a = pressAnswer(st);
+      if (a == null) return;
+      const pk = pressKey(at.section, at.row, st.label, a);
       const m = this.pressOf(pk);
       if (!m || seen.has(pk)) return;
       seen.add(pk);
-      boxes.push(this.pressBox(pk, m, `${key}-${si}`, c));
+      boxes.push(st.choices ? this.choiceBox(pk, m, st, `${key}-${si}`, c) : this.pressBox(pk, m, `${key}-${si}`, c));
     });
     return boxes.length === 0 ? line : v_flex().min_w(0).gap(4).child(line).children(boxes);
   }
@@ -3504,20 +3543,67 @@ export default class HubPanel extends View {
   // 押せる段の札: ポインタの形・hover・ヒントと、押したときの振る舞い (押すと確かめを出し、もう一度押すと「やめる」と同じ)。送った段と
   // 送っている段は押せない (ヒントだけ)。el は段の札 (id を付けたもの)
   pressable(el, st, at, c) {
-    const info = { section: at.section, row: at.row, label: st.label, answer: st.answer };
-    const pk = pressKey(info.section, info.row, info.label, info.answer);
+    const choices = st.choices ? st.choices.map((x) => x.answer) : null;
+    const info = { section: at.section, row: at.row, label: st.label, answer: st.answer, choices };
+    const pk = pressKey(info.section, info.row, info.label, pressAnswer(st));
     const m = this.pressOf(pk);
     if (m?.sent) return el.tooltip("送った (ハブが段を進めるまで、下に「送った」と出す)");
     if (this.sending === pk) return el.tooltip("送っています…");
+    const tip = m
+      ? choices
+        ? "もう一度押すと、選ばずに閉じる"
+        : "もう一度押すと、送らずに閉じる"
+      : choices
+        ? `押すと選択肢 (${st.choices.map((x) => x.label).join("・")}) を出す (選ぶとハブに送る)`
+        : `押すと「${info.answer}」をハブに送る (送る前に確かめる)`;
     return el
       .cursor_pointer()
       .hover((s) => s.bg(c.raised))
-      .tooltip(m ? "もう一度押すと、送らずに閉じる" : `押すと「${info.answer}」をハブに送る (送る前に確かめる)`)
+      .tooltip(tip)
       .on_click((e, cx) => {
         // ダブルクリックの 2 回目は数えない (開いてすぐ閉じない)
         if ((e?.click_count ?? 1) > 1) return;
         this.pressStep(info, cx);
       });
+  }
+
+  // 選択肢の段を押した箱 (頭のコメントの「段の選択肢」。印の sent が false): 枠のついた小さな箱に「<段の label>: 選んでハブに送る」と、選択肢の
+  // ボタン (並びのまま。押すとその answer を送る) と「やめる」、その下に送れなかったわけ。送った (sent が true) なら「「<選んだ label>」を送った
+  // (<answer>)」の 1 行。st は段 (stepOf の形)。key は段の札の id の後ろ (箱は hp-sp-<key>、選択肢は hp-spo-<key>-<何番目>、やめるは hp-spc-<key>)
+  choiceBox(pk, m, st, key, c) {
+    if (m.sent) return div().min_w(0).text_size(this.ts(11)).text_color(c.ok).child(`✓ 「${m.choice || m.answer}」を送った (${m.answer})`);
+    const sending = this.sending === pk;
+    const msg = str(this.stepMsg[pk]);
+    const once = (fn) => (e, cx) => {
+      if ((e?.click_count ?? 1) > 1) return;
+      fn(cx);
+    };
+    const head = st.label === "" ? "選んでハブに送る" : `${st.label}: 選んでハブに送る`;
+    const opts = st.choices.map((ch, i) =>
+      this.button(`hp-spo-${key}-${i}`, ch.label, true, !this.busy, c, once((cx) => this.sendStep(pk, cx, ch)), true).tooltip(`「${ch.answer}」を送る`),
+    );
+    return v_flex()
+      .id(`hp-sp-${key}`)
+      .min_w(0)
+      .gap(this.bs(4))
+      .px(this.bs(8))
+      .py(this.bs(5))
+      .rounded(this.bs(6))
+      .border_1()
+      .border_color(c.accent)
+      .text_size(this.ts(11))
+      .child(div().min_w(0).text_color(c.fg).child(head))
+      .child(
+        // 選択肢は折り返して並べ、「やめる」は右に寄せる (ボタンは縮めない)
+        h_flex()
+          .flex_wrap()
+          .gap_x(6)
+          .gap_y(4)
+          .items_center()
+          .children(opts)
+          .child(h_flex().flex_none().ml_auto().child(this.button(`hp-spc-${key}`, "やめる", false, !sending, c, once((cx) => this.cancelStep(pk, cx)), true))),
+      )
+      .when(msg !== "", (el) => el.child(div().min_w(0).text_color(sending ? c.dim : c.warn).child(this.lines(msg))));
   }
 
   // 押した段の確かめ (印の sent が false): 枠のついた小さな箱に「「<answer>」を送る?」と「送る」「やめる」、その下に送れなかったわけ。送った
@@ -3564,7 +3650,7 @@ export default class HubPanel extends View {
 
   // 段を押した (①): 押した印を書いて確かめを出す。もう一度押すと「やめる」と同じ。送った段・送っている段は何もしない
   pressStep(info, cx) {
-    const pk = pressKey(info.section, info.row, info.label, info.answer);
+    const pk = pressKey(info.section, info.row, info.label, info.choices ? choiceSig(info.choices) : info.answer);
     if (this.sending === pk) return;
     const cur = this.sp.cur.get(pk);
     if (cur?.sent) return;
@@ -3572,7 +3658,11 @@ export default class HubPanel extends View {
       this.cancelStep(pk, cx);
       return;
     }
-    const entry = { section: info.section, row: info.row, label: info.label, answer: info.answer, at: new Date().toISOString(), sent: false };
+    const at = new Date().toISOString();
+    // 選択肢の段の印は、選んで送るまで answer が空の字 (ハブは拾わない。頭のコメントの「段の選択肢」)
+    const entry = info.choices
+      ? { section: info.section, row: info.row, label: info.label, answer: "", choices: info.choices, choice: "", at, sent: false }
+      : { section: info.section, row: info.row, label: info.label, answer: info.answer, at, sent: false };
     this.commitMarks(this.sp, (m) => (m.has(pk) ? null : new Map(m).set(pk, entry)), cx);
   }
 
@@ -3594,17 +3684,20 @@ export default class HubPanel extends View {
   }
 
   // 「送る」: 押した段の answer を、問いの「送信」と同じ手 (sendToTerminal。hc send) で送り、送れたら印の sent を true にする。送れなければ
-  // 確かめの中にわけを出し、印は sent が false のまま残す。送るのは 1 つずつ (問いの送信とも。busy)
-  sendStep(pk, cx) {
+  // 確かめの中にわけを出し、印は sent が false のまま残す。送るのは 1 つずつ (問いの送信とも。busy)。選択肢の段は、押した選択肢 (choice。
+  // { label, answer }) の answer を送り、送れたら印の answer と choice (label) も書く (送れなければ answer は空の字のまま)
+  sendStep(pk, cx, choice = null) {
     const m = this.sp.cur.get(pk);
     if (!m || m.sent || this.busy) return;
+    if (m.choices && !(choice && m.choices.includes(choice.answer))) return;
+    const text = m.choices ? choice.answer : m.answer;
     this.busy = true;
     this.sending = pk;
     this.stepMsg[pk] = "送っています…";
     // await をまたぐ仕事は cx.spawn の cx でする (クリックの cx は、await の後には使えない)
     cx.spawn(async (cx) => {
       try {
-        const res = await this.sendToTerminal(m.answer, cx, (msg) => {
+        const res = await this.sendToTerminal(text, cx, (msg) => {
           this.stepMsg[pk] = msg;
         });
         if (!res.ok) {
@@ -3614,7 +3707,8 @@ export default class HubPanel extends View {
         delete this.stepMsg[pk];
         const op = (cur) => {
           const e = cur.get(pk);
-          return !e || e.sent ? null : new Map(cur).set(pk, { ...e, sent: true });
+          if (!e || e.sent) return null;
+          return new Map(cur).set(pk, e.choices ? { ...e, answer: text, choice: choice.label, sent: true } : { ...e, sent: true });
         };
         this.stageMarks(this.sp, op);
         cx.notify();
