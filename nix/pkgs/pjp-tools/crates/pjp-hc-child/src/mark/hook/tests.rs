@@ -161,11 +161,9 @@ fn from_user_rejects_child_reports_and_task_notifications() {
 }
 
 #[test]
-fn from_user_accepts_user_text_and_notion_comments() {
+fn from_user_accepts_user_text() {
     for p in [
         "ふつうの答え",
-        "<hc from=\"t5 pjp-hubd\">[Notion のコメント] ABC-302 · 2026/10/22 14:05 · discussion=d1\nこの案で進めて\n</hc>",
-        "<hc>\n[Notion のコメント] ABC-302 · x</hc>",
         "#12 -> 案 A",
         "<bash-input>ls</bash-input>",
         "/compact",
