@@ -1,11 +1,11 @@
-//! Rust に写した念押しの hook のうち、Linux の bash の版に試験 (`nix/tests/<名前>.test.sh`) があるもの (video-offer-nudge・lang-nudge) を、その試験に
+//! Rust に写した念押しの hook のうち、Linux の bash の版に試験 (`nix/tests/<名前>.test.sh`) があるもの (video-offer-nudge・lang-nudge・ntn-auth-nudge) を、その試験に
 //! そのまま流す。試験の script は hook のパスを引数で受けるので、この crate の exe の `claude-hook <名前>` を呼ぶ包みを渡す (`guard_suites.rs` と同じ
 //! 形)。例の正本は bash の版の試験の 1 つだけで、bash の版を直したときに Rust の写しがずれると、ここが落ちる。
 //!
 //! ## 確かめること
 //!
-//! - 2 つの試験が、どれも Rust の口で全部通る (知らせる文の中身・黙るとき・skill の有る無しと skillOverrides・`PJP_HOOK_AGENT`・
-//!   「このセッションでは作らない」の印・autoStart)
+//! - 3 つの試験が、どれも Rust の口で全部通る (知らせる文の中身・黙るとき・skill の有る無しと skillOverrides・`PJP_HOOK_AGENT`・
+//!   「このセッションでは作らない」の印・autoStart・同じ会話で 1 回だけの印)
 //!
 //! bash・jq が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_BASH_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
@@ -66,4 +66,9 @@ fn video_offer_nudge_suite() {
 #[test]
 fn lang_nudge_suite() {
     suite("lang-nudge");
+}
+
+#[test]
+fn ntn_auth_nudge_suite() {
+    suite("ntn-auth-nudge");
 }

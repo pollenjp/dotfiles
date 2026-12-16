@@ -4023,6 +4023,32 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
 - [Codex CLI](#codex-cli-の設定と導入) には PreToolUse に、[Antigravity](#antigravity-agy-の設定と導入) には PostToolUse に置く（agy の PreToolUse には文脈に文を差し込む口が無いので、
   agy ではコマンドを打った後の知らせになる）。どちらも文から Claude Code 固有の言い方（`Skill tool`・`CLAUDE.md`・`.claude/rules`）を外す
 
+#### 素の ntn と ntn の認証の失敗で Notion の認証の決まりを知らせるフック
+
+`PreToolUse`・`PostToolUse`・`PostToolUseFailure` フック（`nix/files/claude/hooks/ntn-auth-nudge.sh`）。Notion の CLI の `ntn` を素で
+打とうとしたときと、tool の出力に ntn の認証の失敗が出たときに、skill `pjp-notion-profile`（private な agent-skills-private のもの）の
+節「ntn login を頼む前に」を読むよう、Claude の文脈へ 1 文で差し込む（`additionalContext`）。止めない。`pjp notion-profile ntn …`・
+`pjp notion-profile exec -- …` で包むと、このマシンに Notion の API キー（`PJP_NOTION_TOKEN_<名前>`）があれば API キー、無ければ ntn login
+で動くが、素の `ntn` は ntn login だけを見る。API キーのあるマシンで素の `ntn`（や、中で素の `ntn` を呼ぶ道具）が「ntn login していない」で
+落ち、要らない ntn login をユーザーに頼むのを防ぐ。決まりの正本は skill の側で、hook はその瞬間を知らせるだけ。
+
+| 場面 | 差し込む文の要旨 |
+| --- | --- |
+| 打つ前（`PreToolUse`）: コマンドの語として素の `ntn` がある（`ntn whoami`・版と help・引数なしの `ntn` は数えない） | 素の `ntn` を打とうとしている。skill の節を読んでから、`pjp notion-profile ntn …` か `pjp notion-profile exec -- …` で打つ |
+| 打った後（`PostToolUse`・`PostToolUseFailure`）: 出力に `Failed to create keychain entry`・`No auth token (found) for the current workspace` がある（コマンドは問わない。中で ntn を呼ぶ道具の失敗も） | ユーザーに ntn login を頼む前に、skill の節を読む |
+
+- 同じ会話では、打つ前と打った後の文をそれぞれ 1 回だけ出す（`${XDG_STATE_HOME:-~/.local/state}/pjp-ntn-auth-nudge/<pre|post>-<session_id>`
+  の印。7 日より古い印は、印を置くときに消す）
+- skill `pjp-notion-profile` が無いマシンと、user の `settings.json` の `skillOverrides` でその skill を `off`・`user-invocable-only` に
+  したマシンでは黙る
+- コマンドは lang-nudge と同じ近似で読む（heredoc の本文と引用符の中を外し、単純コマンドの頭の代入と包みを外した語の頭が `ntn` か）。
+  `pjp notion-profile ntn`・`exec` で包んだもの（頭の語が `pjp`）・`command -v ntn`・commit の message に書いただけのものでは知らせない。
+  `bash -c '…'` の中は読み落とす。32 KB を超える入力は読まない
+- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse`・`hooks.PostToolUse`・`hooks.PostToolUseFailure` に
+  1 件ずつ（`Bash`）足す（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）
+- Windows の Claude Code には、runner が Rust に写したもの（`win/runner/src/hooks/ntn_auth_nudge.rs`）を入れる（`win/README.md` の
+  「Claude Code の設定」の hook の表）。Antigravity・Codex CLI には入れていない
+
 #### footer から溢れるリンクを cc-pages の会話のトップページに残すフック
 
 `Stop` フック（`nix/files/claude/hooks/footer-links-archive.sh` と、本体の `footer-links-archive.mjs`）。会話に出たリンクを、footer の

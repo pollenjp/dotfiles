@@ -67,6 +67,7 @@ on:
       # tests/nudge_suites.rs が Rust の写しに流す bash の版の試験
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
+      - "nix/tests/ntn-auth-nudge.test.sh"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"
@@ -123,6 +124,7 @@ on:
       # tests/nudge_suites.rs が Rust の写しに流す bash の版の試験
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
+      - "nix/tests/ntn-auth-nudge.test.sh"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"

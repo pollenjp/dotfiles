@@ -40,7 +40,7 @@ use crate::report::Kind;
 /// 登録する組 (event・matcher (空なら付けない)・if (空なら付けない)・hook の名前)。Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ形。
 ///
 /// Windows では PowerShell の tool が主の shell になり、Bash だけの matcher の hook は走らない (Claude Code の hooks の docs)。そこでコマンドを読む
-/// hook は PowerShell も読む: Linux の matcher が Bash だけのもの (guard・lang-nudge) は matcher を `Bash|PowerShell` にし、if で絞る hook は
+/// hook は PowerShell も読む: Linux の matcher が Bash だけのもの (guard・lang-nudge・ntn-auth-nudge) は matcher を `Bash|PowerShell` にし、if で絞る hook は
 /// 1 つの if が 1 つの tool しか名指せないので、PowerShell の組を別に足す (dotfiles-private の docs/adr/067_win_hook_guards_*。試験
 /// `powershell_is_registered_with_bash` が確かめる)
 pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
@@ -94,6 +94,14 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
         "video-offer-nudge",
     ),
     ("PreToolUse", "Bash|PowerShell", "", "lang-nudge"),
+    ("PreToolUse", "Bash|PowerShell", "", "ntn-auth-nudge"),
+    ("PostToolUse", "Bash|PowerShell", "", "ntn-auth-nudge"),
+    (
+        "PostToolUseFailure",
+        "Bash|PowerShell",
+        "",
+        "ntn-auth-nudge",
+    ),
     // repo の ref-review の skill の pr_gate.py の写し (Linux は repo の .claude/settings.json が python3 で起こす。hooks::WINDOWS_ONLY)
     ("PreToolUse", "Bash|PowerShell", "", "ref-review-gate"),
 ];
@@ -662,7 +670,7 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 9);
+        assert_eq!(pre.len(), 10);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
@@ -675,9 +683,13 @@ mod tests {
             pre[6]["hooks"][0]["args"],
             serde_json::json!(["claude-hook", "public-vocab-guard"])
         );
-        assert_eq!(pre[8]["matcher"], "Bash|PowerShell");
         assert_eq!(
             pre[8]["hooks"][0]["args"],
+            serde_json::json!(["claude-hook", "ntn-auth-nudge"])
+        );
+        assert_eq!(pre[9]["matcher"], "Bash|PowerShell");
+        assert_eq!(
+            pre[9]["hooks"][0]["args"],
             serde_json::json!(["claude-hook", "ref-review-gate"])
         );
         assert_eq!(pre[1]["hooks"][0]["command"], EXE);
