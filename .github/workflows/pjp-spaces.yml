@@ -14,6 +14,8 @@ name: pjp-spaces
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
 # - 写した元の herdr-app の同梱の spaces (win/herdr-app/upstream/spaces/) を変えた PR でも流す (herdr-app を上げて元との差を取り込んだ後に
 #   確かめる。取り込み方は skill pjp-hc-hub の references/spaces.md)。見た目 (並び・色・幅) は herdr-app で確かめる
+# - pjp-hub-panel の送った後の確かめ (send-check.js) は、送った文が入力欄に残っているかの見分けを pjp child send・report (Rust の
+#   nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) と同じ見本 (同じ dir の deliver/composer.json) で確かめるので、その見本を変えた PR でも流す
 on:
   push:
     branches: [main]
@@ -28,6 +30,7 @@ on:
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
+      - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
       - ".github/workflows/pjp-spaces.yml"
   pull_request:
     paths:
@@ -41,6 +44,7 @@ on:
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
+      - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
       - ".github/workflows/pjp-spaces.yml"
   workflow_dispatch:
 

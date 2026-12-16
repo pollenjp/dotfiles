@@ -1,19 +1,21 @@
 // pjp-hub-panel (herdr-app の mod。隣の mods/pjp-hub-panel/) の「問いを開くボタン」(main.js の頭のコメントの「問いを開くボタン」) の
 // 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」)、
 // 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない。頭のコメントの「字を選んで写す」)、
-// 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」) を、
-// herdr-app の外 (node) で確かめる。
+// 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」)、
+// 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」) を、
+// herdr-app の外 (node) で確かめる。入力欄の見分けは、pjp child send・report (nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) の試験と
+// 同じ見本 (deliver/composer.json) を読む。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -143,7 +145,8 @@ export const panes = () => S().panes();
 export const focused = () => S().focused();
 export const run = (name, args) => { S().ran.push([name, args]); S().onRun?.(name, args); return null; };
 export const props = () => S().props;
-export const hc = async () => ({ code: 1, stdout: "", stderr: "" });
+// 試験が世界に hc を置けば、その答え (打った引数を控える)。無ければ落ちる hc
+export const hc = async (args) => (S()?.hc ? S().hc(args) : { code: 1, stdout: "", stderr: "" });
 export const theme = () => ({});
 export const readTextFile = async () => null;
 export const writeTextFile = async () => null;
@@ -176,6 +179,7 @@ before(async () => {
   copyFileSync(join(modDir, "questions-pane.js"), join(work, "questions-pane.js"));
   copyFileSync(join(modDir, "merge-step.js"), join(work, "merge-step.js"));
   copyFileSync(join(modDir, "step-choices.js"), join(work, "step-choices.js"));
+  copyFileSync(join(modDir, "send-check.js"), join(work, "send-check.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -927,4 +931,130 @@ test("木: 選択肢を送れなければ、箱にわけを出し、印は answe
   assert.equal(m.sent, false);
   assert.equal(m.answer, "");
   assert.match(v.stepMsg[pk], /blocked/);
+});
+
+// ---- 送った後の確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」) ---------------------------------
+
+const sk = await import(pathToFileURL(join(modDir, "send-check.js")).href);
+// pjp child send・report (Rust の deliver.rs) の試験と同じ見本
+const COMPOSER = join(here, "..", "..", "nix", "pkgs", "pjp-tools", "crates", "pjp-hc-child", "src", "deliver", "composer.json");
+
+test("composerHolds: 見本 (deliver/composer.json) のどの画面も、Rust の composer と同じ答え", () => {
+  const { cases } = JSON.parse(readFileSync(COMPOSER, "utf8"));
+  assert.ok(cases.length >= 10, `見本が少ない: ${cases.length}`);
+  for (const c of cases) assert.equal(sk.composerHolds(c.screen.join("\n"), c.text), c.want, c.name);
+});
+
+test("composerHolds: CRLF の画面と空の画面", () => {
+  assert.equal(sk.composerHolds("❯ 見本の文\r\n───\r\n", "見本の文"), "holds");
+  assert.equal(sk.composerHolds("", "見本の文"), "missing");
+});
+
+test("startedOf: hc send の返りの started を読み、読めなければ null", () => {
+  assert.equal(sk.startedOf('{"started":true,"status":"idle","turn":3}'), true);
+  assert.equal(sk.startedOf('{"started":false,"turn":3}'), false);
+  for (const s of ['{"started":null,"turn":0}', "", "x", "{}"]) assert.equal(sk.startedOf(s), null, s);
+});
+
+const BOX_STUCK = "› 前の文\n\n› [Pasted Content 1001 chars]\n\n  model-x default · ~\work\demo";
+const BOX_CLEAR = "› 送った文の終わり\n\n• Working (0s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  model-x default";
+const LONG = `${"見本の長い文です。".repeat(30)}送った文の終わり`;
+
+// 偽の hc: send は sendReply、get は state の端末、read は screens を Enter を押した回数で選んで返す (最後を繰り返す)。打った引数を控える
+function fakeHc({ screens, state = "idle", sendReply = '{"started":false,"status":"idle","turn":3}', getCode = 0 }) {
+  const h = { calls: [], enters: 0 };
+  h.run = async (args) => {
+    h.calls.push(args);
+    const [sub] = args;
+    if (sub === "send") return { code: 0, stdout: sendReply, stderr: "" };
+    if (sub === "get") {
+      if (getCode !== 0) return { code: getCode, stdout: "", stderr: '{"error":{"kind":"not_found","message":"no t1"}}' };
+      return { code: 0, stdout: JSON.stringify({ address: "t1", state: "live", status: { app: "codex", state } }), stderr: "" };
+    }
+    if (sub === "read") return { code: 0, stdout: JSON.stringify({ text: screens[Math.min(h.enters, screens.length - 1)], complete: true }), stderr: "" };
+    if (sub === "keys") {
+      h.enters++;
+      return { code: 0, stdout: '{"status":"idle","turn":3}', stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "知らない hc" };
+  };
+  h.subs = () => h.calls.map((a) => a[0]);
+  return h;
+}
+
+test("confirmSent: 入力欄に残っていれば Enter を 1 回押し、見直して受け取られたとみる (文は送り直さない)", async () => {
+  const h = fakeHc({ screens: [BOX_STUCK, BOX_CLEAR] });
+  const slept = [];
+  let renews = 0;
+  const c = await sk.confirmSent({ term: "t1", text: LONG, hcRun: h.run, sleep: async (ms) => slept.push(ms), renew: () => renews++ });
+  assert.deepEqual(c, { after: "taken", enters: 1, why: "" });
+  assert.deepEqual(h.subs(), ["get", "read", "keys", "get", "read"]);
+  assert.deepEqual(h.calls[2], ["keys", "--json", "t1", "enter"]);
+  assert.deepEqual(h.calls[1], ["read", "t1", "--lines", "0", "--json"]);
+  assert.deepEqual(slept, [sk.SETTLE_MS, sk.AFTER_ENTER_MS]);
+  // hc を打つ前に、送っている印を延ばす
+  assert.equal(renews, 5);
+});
+
+test("confirmSent: MAX_ENTERS 回押しても残っていれば stuck", async () => {
+  const h = fakeHc({ screens: [BOX_STUCK] });
+  const c = await sk.confirmSent({ term: "t1", text: LONG, hcRun: h.run, sleep: async () => {} });
+  assert.deepEqual(c, { after: "stuck", enters: sk.MAX_ENTERS, why: "" });
+  assert.equal(h.subs().filter((s) => s === "keys").length, 2);
+});
+
+test("confirmSent: 確かめの画面 (blocked) では画面も読まず、Enter を押さない", async () => {
+  const h = fakeHc({ screens: [BOX_STUCK], state: "blocked" });
+  const c = await sk.confirmSent({ term: "t1", text: LONG, hcRun: h.run, sleep: async () => {} });
+  assert.deepEqual(c, { after: "blocked", enters: 0, why: "" });
+  assert.deepEqual(h.subs(), ["get"]);
+});
+
+test("confirmSent: 入力欄が見つからない・端末が無くなったなら、確かめられないとだけ返す", async () => {
+  let h = fakeHc({ screens: ["PS C:\work> echo hi\nhi"] });
+  let c = await sk.confirmSent({ term: "t1", text: "echo hi", hcRun: h.run, sleep: async () => {} });
+  assert.equal(c.after, "unknown");
+  assert.match(c.why, /入力欄/);
+  h = fakeHc({ screens: [BOX_STUCK], getCode: 3 });
+  c = await sk.confirmSent({ term: "t1", text: LONG, hcRun: h.run, sleep: async () => {} });
+  assert.deepEqual(c, { after: "unknown", enters: 0, why: "端末が無くなった" });
+  assert.equal(h.subs().includes("keys"), false);
+});
+
+// sendToTerminal を、偽の hc を置いた世界で打つ
+function sendPanel(h) {
+  const w = world({ list: [] });
+  w.hc = h.run;
+  return panel({});
+}
+
+test("sendToTerminal: 送った文が入力欄に残れば Enter を入れ直し、送れたことにして、入れ直したことを添える", async () => {
+  const h = fakeHc({ screens: [BOX_STUCK, BOX_CLEAR] });
+  const v = sendPanel(h);
+  const res = await v.sendToTerminal(LONG, fakeCx(), () => {});
+  assert.equal(res.ok, true);
+  assert.equal(res.warn, false);
+  assert.match(res.note, /Enter を 1 回入れ直した/);
+  assert.deepEqual(h.calls[0], ["send", "--", "t1", LONG]);
+  assert.equal(h.subs().filter((s) => s === "send").length, 1);
+});
+
+test("sendToTerminal: 入れ直しても残れば送れなかったことにし、送り直さないよう出す", async () => {
+  const h = fakeHc({ screens: [BOX_STUCK] });
+  const v = sendPanel(h);
+  const res = await v.sendToTerminal(LONG, fakeCx(), () => {});
+  assert.equal(res.ok, false);
+  assert.match(res.msg, /入力欄に送った文が残っている \(Enter を 2 回入れ直しても送られない\)/);
+  assert.match(res.msg, /送り直さない/);
+  assert.equal(h.subs().filter((s) => s === "send").length, 1);
+});
+
+test("sendToTerminal: 入力欄が空なら何も添えない。動き出さずに確かめられなければ warn", async () => {
+  let v = sendPanel(fakeHc({ screens: [BOX_CLEAR], sendReply: '{"started":true,"status":"idle","turn":3}' }));
+  assert.deepEqual(await v.sendToTerminal("送った文の終わり", fakeCx(), () => {}), { ok: true, term: "t1", note: "", warn: false });
+  v = sendPanel(fakeHc({ screens: ["何も無い画面"] }));
+  const res = await v.sendToTerminal("続けて", fakeCx(), () => {});
+  assert.equal(res.ok, true);
+  assert.equal(res.warn, true);
+  assert.match(res.note, /確かめられない/);
 });
