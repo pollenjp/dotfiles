@@ -13,7 +13,7 @@
 #   - 複数行配列の project_doc_fallback_filenames を期待値へ更新し他キーを保持する
 #   - 既存の [tui.keymap.composer] セクションがある場合、他キーとコメントを保持しつつ queue / submit のみを追加・更新する
 #   - 既存の [tui] や [tui.keymap] がある場合でも [tui.keymap.composer] を衝突なく追記できる
-#   - 前の値 (queue = "enter" / submit = "ctrl-enter") の config.toml を、他キーとコメントを保持して新しい値へ書き換える
+#   - 前の値 (queue = "enter" / submit = "ctrl-enter"、submit = ["enter", "ctrl-enter"]) の config.toml を、他キーとコメントを保持して新しい値へ書き換える
 #   - 壊れた TOML やインラインテーブル等で定義済みの tui.keymap.composer は上書きせずエラー終了する
 
 set -u -o pipefail
@@ -47,7 +47,7 @@ mkdir -p "${h1}"
 HOME="${h1}" bash "${script}" >/dev/null 2>&1
 rc=$?
 if [[ ${rc} == 0 ]] \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d == {"project_doc_fallback_filenames": ["CLAUDE.md"], "tui": {"keymap": {"composer": {"queue": "tab", "submit": ["enter", "ctrl-enter"]}}}}' "${h1}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d == {"project_doc_fallback_filenames": ["CLAUDE.md"], "tui": {"keymap": {"composer": {"queue": "tab", "submit": "enter"}}}}' "${h1}/.codex/config.toml"; then
   ok "config.toml が無いときに新規作成する"
 else
   ng "新規作成" "rc=${rc} body=$(cat "${h1}/.codex/config.toml" 2>&1)"
@@ -80,7 +80,7 @@ if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && grep -qF '# ユーザー設定コメント' "${h2}/.codex/config.toml" \
   && grep -qF 'model = "gpt-5"' "${h2}/.codex/config.toml" \
   && grep -qF '[mcp_servers.demo]' "${h2}/.codex/config.toml" \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": ["enter", "ctrl-enter"]}' "${h2}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": "enter"}' "${h2}/.codex/config.toml"; then
   ok "既存キー・コメント・テーブルを保持して追記し退避ファイルを作る"
 else
   ng "追記と保持" "rc=${rc} bak=${bak_cnt} body=$(cat "${h2}/.codex/config.toml")"
@@ -98,7 +98,7 @@ EOF
 HOME="${h3}" bash "${script}" >/dev/null 2>&1
 rc=$?
 if [[ ${rc} == 0 ]] \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "o3" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": ["enter", "ctrl-enter"]}' "${h3}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["project_doc_fallback_filenames"] == ["CLAUDE.md"] and d["model"] == "o3" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": "enter"}' "${h3}/.codex/config.toml"; then
   ok "既存の複数行配列を期待値へ更新し他キーを保持する"
 else
   ng "複数行配列更新" "rc=${rc} body=$(cat "${h3}/.codex/config.toml")"
@@ -124,7 +124,7 @@ bak_cnt=$(find "${h5}/.codex" -name 'config.toml.bak.*' | wc -l)
 if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && grep -qF '# composer 内のコメント' "${h5}/.codex/config.toml" \
   && grep -qF 'other_action = "ctrl-x"' "${h5}/.codex/config.toml" \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"other_action": "ctrl-x", "queue": "tab", "submit": ["enter", "ctrl-enter"]} and d["mcp_servers"]["demo"]["command"] == "demo"' "${h5}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"other_action": "ctrl-x", "queue": "tab", "submit": "enter"} and d["mcp_servers"]["demo"]["command"] == "demo"' "${h5}/.codex/config.toml"; then
   ok "既存の [tui.keymap.composer] の他キーとコメントを保持して queue/submit を更新・追加する"
 else
   ng "既存 composer 更新" "rc=${rc} bak=${bak_cnt} body=$(cat "${h5}/.codex/config.toml")"
@@ -154,7 +154,7 @@ EOF
 HOME="${h6}" bash "${script}" >/dev/null 2>&1
 rc=$?
 if [[ ${rc} == 0 ]] \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["notifications"] is True and d["tui"]["keymap"]["editor"]["insert_newline"] == "ctrl-j" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": ["enter", "ctrl-enter"]}' "${h6}/.codex/config.toml"; then
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["notifications"] is True and d["tui"]["keymap"]["editor"]["insert_newline"] == "ctrl-j" and d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": "enter"}' "${h6}/.codex/config.toml"; then
   ok "既存の [tui] と [tui.keymap.editor] を保持して [tui.keymap.composer] を追記する"
 else
   ng "既存 tui 保持" "rc=${rc} body=$(cat "${h6}/.codex/config.toml")"
@@ -181,8 +181,8 @@ bak_cnt=$(find "${h8}/.codex" -name 'config.toml.bak.*' | wc -l)
 if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && grep -qF '# 前の dotfiles が書いた値' "${h8}/.codex/config.toml" \
   && grep -qxF 'queue = "tab"' "${h8}/.codex/config.toml" \
-  && grep -qxF 'submit = ["enter", "ctrl-enter"]' "${h8}/.codex/config.toml" \
-  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": ["enter", "ctrl-enter"]} and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo"' "${h8}/.codex/config.toml"; then
+  && grep -qxF 'submit = "enter"' "${h8}/.codex/config.toml" \
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": "enter"} and d["model"] == "gpt-5" and d["mcp_servers"]["demo"]["command"] == "demo"' "${h8}/.codex/config.toml"; then
   ok "前の値 (queue = enter / submit = ctrl-enter) を他キーとコメントを保持して新しい値へ書き換える"
 else
   ng "前の値からの書き換え" "rc=${rc} bak=${bak_cnt} body=$(cat "${h8}/.codex/config.toml")"
@@ -195,6 +195,31 @@ if [[ ${bak_cnt2} == 1 ]]; then
   ok "前の値からの書き換え後の 2 回目は冪等で退避が増えない"
 else
   ng "前の値からの書き換えの冪等性" "bak_cnt2=${bak_cnt2}"
+fi
+
+# 6c. 1 つ前の値 (submit = ["enter", "ctrl-enter"]) から submit = "enter" へ書き換える
+h9="${work}/h9"
+mkdir -p "${h9}/.codex"
+cat >"${h9}/.codex/config.toml" <<'EOF2'
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+[tui.keymap.composer]
+queue = "tab"
+submit = [
+  "enter",
+  "ctrl-enter",
+]
+other_action = "ctrl-x"
+EOF2
+HOME="${h9}" bash "${script}" >/dev/null 2>&1
+rc=$?
+if [[ ${rc} == 0 ]] \
+  && grep -qxF 'submit = "enter"' "${h9}/.codex/config.toml" \
+  && ! grep -qF 'ctrl-enter' "${h9}/.codex/config.toml" \
+  && python3 -c 'import tomllib, sys; d = tomllib.load(open(sys.argv[1], "rb")); assert d["tui"]["keymap"]["composer"] == {"queue": "tab", "submit": "enter", "other_action": "ctrl-x"}' "${h9}/.codex/config.toml"; then
+  ok "1 つ前の値 (submit = [enter, ctrl-enter]) を submit = enter へ書き換え、他キーを残す"
+else
+  ng "1 つ前の値からの書き換え" "rc=${rc} body=$(cat "${h9}/.codex/config.toml")"
 fi
 
 # 7. 壊れた TOML は上書きせず exit 1
