@@ -707,6 +707,11 @@ mod tests {
     //! - `parse_winget_list` は通常・0 件 (`0x8A150014`)・`…` 切り詰め・エラー終了を正しく分類する
     //! - `WingetCacheFile` は `RunCache` の Drop で確実に一時 JSON ファイルを削除する
     //! - `parse_porcelain_z` / `any_path_matches_prefix` は通常変更・リネーム・ディレクトリ境界を正しく判定する
+    //! - `git status --porcelain -z` は `.stdout_only()` を使い、UTF-8 境界外・短すぎる・空白欠落の不正エントリを `Err` で弾く
+    //! - `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット値を露出しない
+    //! - `needs_winget_semaphore` は list 切り詰め (`…`)・`pins` 取得失敗・`version` 取得失敗のフォールバック経路でもセマフォを要求する
+    //! - `ask_reason_probe` は一時失敗 (`Err`) を共有キャッシュに保持せず、成功 (`Ok(())`) のみを保持する
+    //! - `DOTFILES_WINGET_CACHE_FILE` の環境変数名と JSON 欄は PowerShell スクリプト側と一致する
 
     use super::*;
     use crate::process::Exit;
@@ -901,7 +906,7 @@ mod tests {
         assert!(!any_path_matches_prefix(&paths, "win/runner"));
     }
 
-    /// M1: `git status --porcelain -z` は `.stdout_only()` を使い、UTF-8 境界外・短すぎる・空白欠落の不正エントリは panic せず `Err` (安全側) を返す
+    /// `git status --porcelain -z` は `.stdout_only()` を使い、UTF-8 境界外・短すぎる・空白欠落の不正エントリは panic せず `Err` (安全側) を返す
     #[test]
     fn git_status_uses_stdout_only_and_rejects_malformed_utf8_boundaries() {
         // 先頭 3 バイトが UTF-8 文字境界に当たらないマルチバイト文字 (例: "あ" は 3 バイト、"aあ" は 1+3=4 バイトで 3 は境界外)
@@ -936,7 +941,7 @@ mod tests {
         assert!(*saw_stdout_only.lock().unwrap());
     }
 
-    /// M2: `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット文字列を露出しない
+    /// `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット文字列を露出しない
     #[test]
     fn user_env_errors_never_leak_raw_json_or_secret_values() {
         let secret = "TOP_SECRET_API_TOKEN_987654321";
@@ -980,7 +985,7 @@ mod tests {
         }
     }
 
-    /// M3: `winget` キャッシュが切り詰め (`…`)・`pins` 取得失敗・`version` 取得失敗になったフォールバック経路でもセマフォを取る
+    /// `winget` キャッシュが切り詰め (`…`)・`pins` 取得失敗・`version` 取得失敗になったフォールバック経路でもセマフォを取る
     #[test]
     fn needs_winget_semaphore_covers_all_fallback_paths() {
         // 1. list が … で切り詰められた経路
@@ -1088,7 +1093,7 @@ mod tests {
         ));
     }
 
-    /// M4: `ask_reason_probe` は一時失敗 (`Err`) を共有キャッシュに永続保持せず、成功 (`Ok(())`) のみを保持する
+    /// `ask_reason_probe` は一時失敗 (`Err`) を共有キャッシュに永続保持せず、成功 (`Ok(())`) のみを保持する
     #[test]
     fn ask_reason_probe_caches_only_success() {
         let cache = RunCache::new(WingetNeeds::default(), 2);

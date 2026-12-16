@@ -1744,7 +1744,7 @@ mod tests {
         assert_eq!(rows[0].kind, Kind::Ok);
     }
 
-    /// Low 8: `ps1::powershell_command` は既定で `DOTFILES_WINGET_CACHE_FILE` を `env_remove` し、
+    /// `ps1::powershell_command` は既定で `DOTFILES_WINGET_CACHE_FILE` を `env_remove` し、
     /// Phase 2 の `Apply` 子プロセスへ親環境のキャッシュパスが継承されない
     #[test]
     fn powershell_command_removes_winget_cache_env_by_default() {
@@ -1768,7 +1768,7 @@ mod tests {
         );
     }
 
-    /// Low 9: `always_runs_in_apply() == true` な手順は 2 フェーズ `apply` で Phase 1 の無駄な `Check` を呼ばず
+    /// `always_runs_in_apply() == true` な手順は 2 フェーズ `apply` で Phase 1 の無駄な `Check` を呼ばず
     /// Phase 2 の `Apply` だけを実行する (通常の `Mode::Check` では従来どおり `Check` を実行する)
     #[test]
     fn two_phase_apply_skips_phase1_for_always_run_steps() {

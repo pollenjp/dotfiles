@@ -904,7 +904,7 @@ mod tests {
             }
         }
 
-        // 3b. M4: bootstrap は Ok/Info のみ Skip (Manual は Phase 1 一時失敗の恐れがあるため Run)、
+        // 3b. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
         //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
         //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
         let bs = step_of("bootstrap");
@@ -913,7 +913,18 @@ mod tests {
             bs.apply_decision(&ctx, false, &info_out),
             ApplyDecision::Skip
         );
-        assert_eq!(bs.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+        assert_eq!(bs.apply_decision(&ctx, false, &manual), ApplyDecision::Skip);
+        let unreadable_upgrade_manual =
+            [
+                Outcome::new(Kind::Manual, "bootstrap の差がある").note(format!(
+                    "{}Git for Windows",
+                    bootstrap::UNREADABLE_UPGRADE_VERSION_NOTE
+                )),
+            ];
+        assert_eq!(
+            bs.apply_decision(&ctx, false, &unreadable_upgrade_manual),
+            ApplyDecision::Run
+        );
         assert_eq!(bs.apply_decision(&ctx, false, &fix), ApplyDecision::Run);
 
         let pwr = step_of("power");
@@ -1004,7 +1015,7 @@ mod tests {
             ApplyDecision::Run
         );
 
-        // 9. H1: 記録ファイル型全 27 手順 (24 Ok+Rec + fancyzones + claude-skill-overrides + herdr-app-keys) は、
+        // 9. 記録ファイル型全 27 手順 (24 Ok+Rec + fancyzones + claude-skill-overrides + herdr-app-keys) は、
         //    記録ファイル自体が存在しても Check が record_update_outcome() (Kind::Info) を返したら必ず Run になる
         let ok_and_rec_update = [Outcome::new(Kind::Ok, "ok"), record_update_outcome()];
         let record_steps: &[(&str, &str)] = &[
@@ -1056,7 +1067,7 @@ mod tests {
         }
     }
 
-    /// H1 E2E: 記録ファイル自体は存在するがハッシュが古い・鍵が欠けている状態で、中身は repo と一致している場合、
+    /// 記録ファイル自体は存在するがハッシュが古い・鍵が欠けている状態で、中身は repo と一致している場合、
     /// `Mode::Check` が `record_update_outcome()` を返し `apply_decision` が `Run` になり、`Mode::Apply` で記録が修復される
     #[test]
     fn stale_record_file_triggers_two_phase_apply_and_repairs_record() {
@@ -1065,7 +1076,7 @@ mod tests {
         use crate::testutil::{FakeSys, TempDir};
         use std::path::Path;
 
-        let t = TempDir::new("h1-stale-record");
+        let t = TempDir::new("stale-record");
         // files 手順: 置き先の中身は repo と同じだが、記録ファイルのハッシュが古い
         t.write("dotfiles/win/a.txt", "hello\n");
         t.write(
@@ -1118,7 +1129,7 @@ mod tests {
         assert_eq!(dec2, ApplyDecision::Skip);
     }
 
-    /// Low 7: 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら
+    /// 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら
     /// 必ず `apply_after_steps()` に `"winget"` を含むことを検証し、新手順追加時の漏れを防ぐ
     #[test]
     fn ps1_and_ensure_winget_needs_match_apply_after_steps() {
