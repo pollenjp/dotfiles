@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+## 1.9.0 — 2026-12-16
+
 - **Claude Code が素の `ntn` を打とうとしたときと、ntn の認証の失敗が出たときに、Notion の認証の決まりを読むよう知らせる hook (ntn-auth-nudge) を足しました。** `pjp notion-profile ntn …`・`pjp notion-profile exec -- …` で包むと、このマシンに Notion の API キー (`PJP_NOTION_TOKEN_<名前>`) があれば API キーで動きますが、素の `ntn` は ntn login だけを見るので、API キーのあるマシンでも「ntn login していない」で落ち、要らない ntn login をユーザーに頼むことになります。そこで、PreToolUse ではコマンドの語として素の `ntn` があるとき (包んだもの・`ntn whoami`・版と help・`command -v ntn`・commit の message に書いただけのものは数えない)、PostToolUse・PostToolUseFailure では出力に `Failed to create keychain entry`・`No auth token (found) for the current workspace` があるとき (中で ntn を呼ぶ道具の失敗も) に、skill `pjp-notion-profile` の節「ntn login を頼む前に」を読むよう 1 文で知らせます (止めません)。同じ会話ではそれぞれ 1 回だけ出し (`~/.local/state/pjp-ntn-auth-nudge/` の印)、skill の無いマシン・`skillOverrides` で止めたマシンでは黙ります。Linux は `nix/files/claude/hooks/ntn-auth-nudge.sh` を home-manager が置き、`bootstrap-claude-hook.sh` が登録します。Windows の Claude Code には Rust に写したもの (`win/runner/src/hooks/ntn_auth_nudge.rs`) を、手順 `claude-hook` が `Bash|PowerShell` に登録します (PowerShell の tool の `ntn.exe` も読みます)。bash の版の試験 (`nix/tests/ntn-auth-nudge.test.sh`) をそのまま Rust の口にも流します。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です (効くのは新しい Claude Code の会話から)。
 
 ## 1.8.0 — 2026-12-16
