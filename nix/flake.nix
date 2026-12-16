@@ -1100,6 +1100,7 @@
               system
               ;
           };
+          agent-render-host-state = import ./tests/agent-render-host.nix { inherit lib pkgs; };
           one-password-state = import ./tests/one-password.nix {
             inherit
               lib

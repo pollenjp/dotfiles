@@ -37,8 +37,8 @@ exe を置く)。`pjp ticket` などの private な道具は、private な claud
 
 - `HC_TERMINAL_ID` が無い (hc の端末の外): この手順は使えない。別の repo を直す前にユーザーに伝えて進め方を聞く
   (WSL の旧 herdr の手順 pjp-herdr-other-repo は、旧 herdr をやめたので無い)
-- `pjp` が無い: dotfiles が入れる (Linux は home-manager が、hc が入るホスト (`dotfiles.herdrCore.enable`) と claude-skills の道具を
-  使うホストに入れる。Windows は runner の手順 pjp-tools が `%LOCALAPPDATA%\dotfiles\bin\` に置く)。入っていなければ、dotfiles を
+- `pjp` が無い: dotfiles が入れる (Linux は home-manager が、hc が入るホスト (`dotfiles.herdrCore.enable`)・claude-skills の道具を
+  使うホスト・エージェントを使うホストに入れる。Windows は runner の手順 pjp-tools が `%LOCALAPPDATA%\dotfiles\bin\` に置く)。入っていなければ、dotfiles を
   新しくするようユーザーに頼む (Linux は `~/dotfiles/setup --self-update --update`、Windows は `dotfiles --self-update apply`)。それも
   無理ならユーザーに聞く
 - 今の会話が、指揮役から依頼を受けた子の会話 (`pjp mark show` の `pjp.role` が child か、親がいる): 自分の判断では子

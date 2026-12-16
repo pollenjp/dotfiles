@@ -2,7 +2,7 @@
 # 「ハブと子の道具 (pjp-tools)」と、この dir の README.md。
 #
 # Linux と Windows の両方に、この 1 つの workspace を置く: Linux はこの package (home には modules/pjp-tools.nix が、hc が入るホスト
-# (dotfiles.herdrCore.enable) と claude-skills の道具を使うホスト (dotfiles.claude.privateSkills.enable) に入れる)、Windows は CI
+# (dotfiles.herdrCore.enable)・claude-skills の道具を使うホスト (dotfiles.privateSkills.enable)・エージェントを使うホストに入れる)、Windows は CI
 # (.github/workflows/pjp-tools-release.yml) が workspace の git の tree の hash ごとの Release に置いた exe を、runner の手順 pjp-tools が
 # 確かめて %LOCALAPPDATA%\dotfiles\bin\ に置く。形は claude-selector と同じ:
 #
