@@ -1,0 +1,277 @@
+{
+  "//": "送った文 (text) が画面 (screen。hc read --lines 0 の文を行ごとに) の入力欄に残っているかの見本。want は holds (残っている)・clear (無い)・missing (入力欄が見つからない)。pjp-hc-child の deliver.rs の composer() と、ハブの panel の mod の send-check.js の composerHolds() の両方の試験が読む。画面の形は、自分専用の hc の core で立てた Codex 0.177.3・Claude Code 2.1・agy 1.5 の画面から写し、字は見本の字に替えた",
+  "cases": [
+    {
+      "name": "Codex: 長い文の Enter が改行に飲まれ、入力欄に置き字が残った (idle)",
+      "text": "これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。終わりの印 ZQX",
+      "screen": [
+        "› 前に送った短い文",
+        "",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "",
+        "",
+        "› [Pasted Content 1001 chars]",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文",
+        "                                                                     ⚠ 1 warning · f2 to view"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Codex: 作業中に送った長い文が入力欄に残った (started は true になる)",
+      "text": "作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。作業中に足す長い文です。終わり",
+      "screen": [
+        "› 見本の 1 行目",
+        "  見本の 2 行目",
+        "  見本の 3 行目",
+        "",
+        "• Reconnecting... waiting for network (8s • esc to interrupt)",
+        "  └ Connection failed: error sending request",
+        "",
+        "",
+        "› [Pasted Content 1001 chars]",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文",
+        "  tab to queue message"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Codex: 短い 3 行が入力欄に残った",
+      "text": "見本の 1 行目\n見本の 2 行目\n見本の 3 行目で終わり",
+      "screen": [
+        "› 前に送った短い文",
+        "",
+        "",
+        "› 見本の 1 行目",
+        "  見本の 2 行目",
+        "  見本の 3 行目で終わり",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Codex: 受け取られた文は履歴に出て、入力欄は空",
+      "text": "見本の 1 行目\n見本の 2 行目\n見本の 3 行目で終わり",
+      "screen": [
+        "› 見本の 1 行目",
+        "  見本の 2 行目",
+        "  見本の 3 行目で終わり",
+        "",
+        "• Working (0s • esc to interrupt)",
+        "",
+        "",
+        "› Ask Codex to do anything",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文",
+        "  ← for agents · ? for shortcuts"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Codex: 受け取られた長い文の終わりが履歴の下の方に見える",
+      "text": "これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。終わりの印 ZQX",
+      "screen": [
+        "  これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。これは見本の長い文です。",
+        "  これは見本の長い文です。これは見本の長い文です。終わりの印 ZQX",
+        "",
+        "• Reconnecting... waiting for network (2s • esc to interrupt)",
+        "  └ Connection failed: error sending request",
+        "",
+        "",
+        "› Ask Codex to do anything",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文",
+        "  ← for agents · ? for shortcuts"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Codex: 作業中に送った短い文は履歴に出る (steer)",
+      "text": "作業中に足す文です KQW",
+      "screen": [
+        "› 作業を始める文",
+        "",
+        "› 作業中に足す文です KQW",
+        "",
+        "• Working (3s • esc to interrupt)",
+        "",
+        "",
+        "› Ask Codex to do anything",
+        "",
+        "  model-x default · ~\\work\\demo · 作業を始める文",
+        "  ← for agents · ? for shortcuts"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Codex: 入力欄で折り返した 1 行の末尾",
+      "text": "長い 1 行の見本の文が折り返しをまたいで入力欄に残っているときの末尾の確かめ",
+      "screen": [
+        "› 前に送った短い文",
+        "",
+        "",
+        "› 長い 1 行の見本の文が折り返しをまたいで入力欄に残って",
+        "  いるときの末尾の確かめ",
+        "",
+        "  model-x default · ~\\work\\demo · 前に送った短い文"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Codex: hc の札で包まれた文が入力欄に残った",
+      "text": "見本の答え: 案 A で進めて",
+      "screen": [
+        "",
+        "› <hc from=\"t8 hub\">見本の答え: 案 A で進めて</hc>",
+        "",
+        "  model-x default · ~\\work\\demo"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Codex: 短い文の後に入力欄にある置き字は、送った文のものとみない",
+      "text": "続けて",
+      "screen": [
+        "› 続けて",
+        "",
+        "• Working (1s • esc to interrupt)",
+        "",
+        "",
+        "› [Pasted Content 1200 chars]",
+        "",
+        "  model-x default · ~\\work\\demo"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Claude Code: 受け取られた文は履歴に出て、入力欄 (❯) は空",
+      "text": "見本の問いです。返事は OK だけにしてください。",
+      "screen": [
+        "❯ 見本の問いです。返事は OK だけにしてください。",
+        "",
+        "● OK",
+        "",
+        "✻ Worked for 0s · done 13:39",
+        "",
+        "────────────────────────────────────────",
+        "❯\u00a0",
+        "────────────────────────────────────────",
+        "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Claude Code: 作業中に送った文は入力欄より上に Queued と出る",
+      "text": "作業中に足す文です。返事は不要です。",
+      "screen": [
+        "❯ 長い作業を頼む文",
+        "",
+        "❯ 作業中に足す文です。返事は不要です。",
+        "  ⎿  Queued · ctrl+enter to send now",
+        "",
+        "✽ Thinking… (6s · ↓ 497 tokens · thinking)",
+        "",
+        "────────────────────────────────────────",
+        "❯\u00a0Press up to edit queued messages",
+        "────────────────────────────────────────",
+        "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "Claude Code: 入力欄に貼り付けの置き字が残った (長い文)",
+      "text": "見本の 1 行目\n見本の 2 行目\n見本の 3 行目\n見本の 4 行目",
+      "screen": [
+        "● 前の返事",
+        "",
+        "────────────────────────────────────────",
+        "❯\u00a0[Pasted text #1 +3 lines]",
+        "────────────────────────────────────────",
+        "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "Claude Code: 引用の行 (> ) を含む文が入力欄に残った",
+      "text": "見本の前置き\n> 引用の行\n続きの文",
+      "screen": [
+        "● 前の返事",
+        "",
+        "────────────────────────────────────────",
+        "❯\u00a0見本の前置き",
+        "  > 引用の行",
+        "  続きの文",
+        "────────────────────────────────────────",
+        "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "agy: 受け取られた文は履歴に出て、入力欄 (>) は空",
+      "text": "見本の文の終わりです。返事は OK だけ。",
+      "screen": [
+        "  見本の文の終わりです。返事は OK だけ。",
+        "  OK",
+        "────────────────────────────────────────",
+        ">",
+        "────────────────────────────────────────",
+        "model-y (High) · demo · 92% left"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "agy: 入力欄に文が残っている",
+      "text": "見本の文 zqx",
+      "screen": [
+        "────────────────────────────────────────",
+        "> 見本の文 zqx",
+        "────────────────────────────────────────",
+        "model-y (High) · demo · 100% left"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "枠で囲んだ入力欄に文が残っている",
+      "text": "枠の中の見本の文",
+      "screen": [
+        "╭──────────────────────────────╮",
+        "│ > 枠の中の見本の文           │",
+        "╰──────────────────────────────╯",
+        "  ~/work/demo   model-z"
+      ],
+      "want": "holds"
+    },
+    {
+      "name": "確認の画面の選択肢 (> ) の後に送った文は無い",
+      "text": "案 A で進めて",
+      "screen": [
+        "Do you trust the files in this folder?",
+        "> 1. Yes, proceed",
+        "  2. No, exit"
+      ],
+      "want": "clear"
+    },
+    {
+      "name": "shell の画面には入力欄が無い",
+      "text": "echo hi",
+      "screen": [
+        "PS C:\\work\\demo> echo hi",
+        "hi",
+        "PS C:\\work\\demo> "
+      ],
+      "want": "missing"
+    },
+    {
+      "name": "全角の空白と末尾の改行は比べない",
+      "text": "全角の　空白を含む見本の文\n",
+      "screen": [
+        "────────────────────────────────────────",
+        "❯\u00a0全角の 空白を含む見本の文",
+        "────────────────────────────────────────"
+      ],
+      "want": "holds"
+    }
+  ]
+}

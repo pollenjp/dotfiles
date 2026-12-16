@@ -452,13 +452,29 @@ impl<'a> Hc<'a> {
         Ok(text)
     }
 
+    /// 見えている画面の文だけ (`hc read --lines 0`。履歴を読まず、全画面のアプリをスクロールさせない)。
+    pub fn screen(&self, addr: &str) -> Result<String> {
+        let v = self.json(&strings(&["read", addr, "--lines", "0", "--json"]))?;
+        Ok(v["text"].as_str().unwrap_or_default().to_owned())
+    }
+
     /// 文を貼って Enter を押す。相手が blocked なら hc が断る (`--force` は使わない)。
     /// 文の前に `--` を置く (`- ` で始まる Markdown の箇条書きを、hc が option と読んで断る。hc 0.1.21 で確かめた)。
+    /// 返りの `started` は「数秒のうちに working になったか」で、作業中の相手へ送ると文が入力欄に残っても true になる
+    /// (受け取られたかの確かめは [`crate::deliver::send`])。
     pub fn send(&self, addr: &str, text: &str) -> Result<std::result::Result<Value, HcFail>> {
         self.try_json(
             &strings(&["send", "--json", addr, "--", text]),
             Duration::from_secs(120),
         )
+    }
+
+    /// キーを押す (`hc keys`。`enter`・`esc`・`down` などの名前)。相手が blocked でも断らない (確認の画面に答える口) ので、押す側が
+    /// 先に状態を見る。
+    pub fn keys(&self, addr: &str, keys: &[&str]) -> Result<std::result::Result<Value, HcFail>> {
+        let mut args = strings(&["keys", "--json", addr]);
+        args.extend(keys.iter().map(|k| (*k).to_owned()));
+        self.try_json(&args, self.timeout)
     }
 
     /// hc の API (JSON-RPC 2.0) の method を 1 つ打つ。CLI に subcommand の無い method (`doc.get`・`doc.set`) のため。

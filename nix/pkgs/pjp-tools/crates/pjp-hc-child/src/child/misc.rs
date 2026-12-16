@@ -33,7 +33,8 @@ fn ours(hc: &Hc<'_>, row: &Row) -> Result<Value> {
     }
 }
 use crate::args::{self, Spec};
-use crate::hc::{Hc, Runner, label_of};
+use crate::deliver::{self, After, Sent};
+use crate::hc::{Hc, HcFail, Runner, label_of};
 
 /// 送る前の守りを外す flag (相手で Claude が動いているかを確かめずに送る)。
 const NO_AGENT_CHECK: &str = "--no-agent-check";
@@ -209,17 +210,30 @@ pub fn send(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> 
         guard_child(r, &term, &row)?;
     }
     check_cmdline(&[row.terminal.clone(), text.clone()], "送る文")?;
-    match hc.send(&row.terminal, &text)? {
-        Ok(v) => {
-            let started = v["started"].as_bool().map_or(
-                "不明 (相手が状態を報告していない)".to_owned(),
-                |b| b.to_string(),
-            );
-            let _ = writeln!(
-                out,
-                "子 {} ({}) に送った (started: {started})",
-                row.letter, row.terminal
-            );
+    // わざと shell に送るとき (--no-agent-check) は、入力欄を確かめない (shell の画面には入力欄が無い)
+    let check = !p.flag(NO_AGENT_CHECK);
+    match send_text(&hc, r, &row.terminal, &text, check)? {
+        Ok(sent) => {
+            let (l, t) = (&row.letter, &row.terminal);
+            let read = format!("pjp child read {l} --lines 0");
+            if sent.after == After::Stuck {
+                return Err(stuck(
+                    &format!("子 {l} ({t}) に"),
+                    &sent,
+                    &format!(
+                        "{read} で画面を見て、入力欄の文を送るなら hc keys {t} enter (ほかはユーザーに聞く)"
+                    ),
+                ));
+            }
+            let _ = writeln!(out, "子 {l} ({t}) に送った (started: {})", sent.started());
+            if check {
+                note_after(
+                    out,
+                    &sent,
+                    &read,
+                    &format!("hc keys {t} enter で送る (送り直さない。確認の画面には先に答える)"),
+                );
+            }
             Ok(exit::OK)
         }
         Err(f) if f.blocked() => Err(Error::failure(format!(
@@ -228,6 +242,54 @@ pub fn send(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> 
         ))),
         Err(f) => Err(f.into_error("send")),
     }
+}
+
+/// `hc send` で送る。`check` なら、送った文が入力欄に残っていないかを確かめ、残っていれば Enter を入れ直す ([`deliver::send`])。
+fn send_text(
+    hc: &Hc<'_>,
+    r: &dyn Runner,
+    addr: &str,
+    text: &str,
+    check: bool,
+) -> Result<std::result::Result<Sent, HcFail>> {
+    if check {
+        return deliver::send(hc, r, addr, text);
+    }
+    Ok(hc.send(addr, text)?.map(|reply| Sent {
+        reply,
+        enters: 0,
+        after: After::Unknown("確かめていない (--no-agent-check)".to_owned()),
+    }))
+}
+
+/// 入れ直しても入力欄に文が残っているときの失敗。`whom` は「子 A (t13) に」「親 (t8) に」、`then` はどうすればよいかの 1 行。
+/// 送り直すと入力欄で文が二重になる。
+fn stuck(whom: &str, sent: &Sent, then: &str) -> Error {
+    Error::failure(format!(
+        "{whom}送った文が入力欄に残っている (Enter を {} 回入れ直しても送られない。started: {})。送り直さない (入力欄で文が二重になる)\n  {then}",
+        sent.enters,
+        sent.started()
+    ))
+}
+
+/// 送った後の入力欄の見え方を、要るときだけ 1 行で添える。Enter を入れ直したら、そう出す。相手が数秒のうちに動き出していれば
+/// (started が true)、確認の画面・確かめられないことは書かない (送った文で動き出し、その仕事の中で止まった・画面が変わった見込み)。
+/// `read` は画面を読むコマンド、`fix` は文が入力欄に残っていたときの手。
+fn note_after(out: &mut dyn Write, sent: &Sent, read: &str, fix: &str) {
+    let line = match &sent.after {
+        After::Taken if sent.enters > 0 => format!(
+            "入力欄に送った文が残っていたので、Enter を {} 回入れ直した (受け取られた)",
+            sent.enters
+        ),
+        After::Blocked if !sent.moved() => format!(
+            "送った後に確認の画面で止まっている (Enter は入れ直さない)。{read} で読む。送った文が入力欄に残っていれば、{fix}"
+        ),
+        After::Unknown(why) if !sent.moved() => format!(
+            "送った文が入力欄に残っていないか確かめられない ({why})。{read} で見る。残っていれば、{fix}"
+        ),
+        _ => return,
+    };
+    let _ = writeln!(out, "  {line}");
 }
 
 pub fn read(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
@@ -307,13 +369,32 @@ pub fn report(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8
         guard_parent(r, &term, &parent)?;
     }
     check_cmdline(&[parent.clone(), text.clone()], "知らせる文")?;
-    match hc.send(&parent, &text)? {
-        Ok(v) => {
-            let started = v["started"].as_bool().map_or(
-                "不明 (相手が状態を報告していない)".to_owned(),
-                |b| b.to_string(),
+    let check = !p.flag(NO_AGENT_CHECK);
+    match send_text(&hc, r, &parent, &text, check)? {
+        Ok(sent) => {
+            let read = format!("hc read {parent} --lines 0");
+            if sent.after == After::Stuck {
+                return Err(stuck(
+                    &format!("親 ({parent}) に"),
+                    &sent,
+                    &format!(
+                        "知らせることは最後の発言にも書いて止まる (親の入力欄の文は、親の画面で Enter を押せば送られる。画面は {read})"
+                    ),
+                ));
+            }
+            let _ = writeln!(
+                out,
+                "親 ({parent}) に知らせた (started: {})",
+                sent.started()
             );
-            let _ = writeln!(out, "親 ({parent}) に知らせた (started: {started})");
+            if check {
+                note_after(
+                    out,
+                    &sent,
+                    &read,
+                    "知らせることは最後の発言にも書く (送り直さない)",
+                );
+            }
             Ok(exit::OK)
         }
         Err(f) => Err(f.into_error("send")),

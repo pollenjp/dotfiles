@@ -2395,6 +2395,153 @@ fn send_to_blocked_child_explains() {
     assert!(r.err.contains("確認の画面で止まっています"), "{}", r.err);
 }
 
+// ---- 送った後の確かめ: 送った文が入力欄に残っていれば Enter だけを入れ直す (crate::deliver)
+
+/// Enter が改行に飲まれて入力欄に残った Codex の画面と、受け取られた後の画面。
+const BOX_STUCK: &str = "› 前の文\n\n› 案 A で進めて\n\n  model-x default · ~/work/demo";
+const BOX_CLEAR: &str = "› 案 A で進めて\n\n• Working (0s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  model-x default";
+
+/// 送った後の入力欄を見る世界。`hc send` は started: false を返し、`hc read --lines 0` は `screens` を Enter (`hc keys … enter`) を
+/// 押した回数で選んで返す (最後を繰り返す)。ほかは [`respond`]。`me` はこの会話の端末 (HC_TERMINAL_ID)。
+fn box_world(screens: Vec<&'static str>, me: &str) -> (World, Rc<Cell<usize>>) {
+    let enters = Rc::new(Cell::new(0));
+    let e = Rc::clone(&enters);
+    let (sc, gets) = (Sc::default(), Rc::new(Cell::new(0)));
+    let fake = Fake::new(move |argv| {
+        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+        match a.as_slice() {
+            ["hc", "send", ..] => ok(r#"{"started":false,"status":"idle","turn":3}"#),
+            ["hc", "read", _, "--lines", "0", "--json"] => {
+                let i = e.get().min(screens.len() - 1);
+                ok(&json!({"text": screens[i], "complete": true}).to_string())
+            }
+            ["hc", "keys", "--json", _, "enter"] => {
+                e.set(e.get() + 1);
+                ok(r#"{"status":"idle","turn":3}"#)
+            }
+            _ => respond(&sc, &gets, argv),
+        }
+    })
+    .env("HC_TERMINAL_ID", me);
+    let t = TempDir::new("box");
+    let brief = t.write("brief.md", "依頼の本文\n");
+    (World { fake, brief, _t: t }, enters)
+}
+
+/// 打った `hc <sub>` の数。
+fn hc_count(w: &World, sub: &str) -> usize {
+    w.fake
+        .calls()
+        .iter()
+        .filter(|c| c.len() > 1 && c[0] == "hc" && c[1] == sub)
+        .count()
+}
+
+#[test]
+fn send_presses_enter_again_when_the_text_stayed_in_the_box() {
+    let (w, enters) = box_world(vec![BOX_STUCK, BOX_CLEAR], "t8");
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "案 A で進めて"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(enters.get(), 1);
+    assert!(has_call(&w, "hc keys --json wsl1/t13 enter"));
+    // 文は 1 回だけ送る
+    assert_eq!(hc_count(&w, "send"), 1);
+    assert!(
+        r.out.contains("子 A (wsl1/t13) に送った (started: false)"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out
+            .contains("入力欄に送った文が残っていたので、Enter を 1 回入れ直した (受け取られた)"),
+        "{}",
+        r.out
+    );
+}
+
+#[test]
+fn send_fails_when_the_text_stays_in_the_box() {
+    let (w, enters) = box_world(vec![BOX_STUCK], "t8");
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "案 A で進めて"]);
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    assert_eq!(enters.get(), 2);
+    assert_eq!(hc_count(&w, "send"), 1);
+    for want in [
+        "子 A (wsl1/t13) に送った文が入力欄に残っている (Enter を 2 回入れ直しても送られない。started: false)",
+        "送り直さない (入力欄で文が二重になる)",
+        "pjp child read A --lines 0 で画面を見て",
+        "hc keys wsl1/t13 enter",
+    ] {
+        assert!(r.err.contains(want), "{want}: {}", r.err);
+    }
+}
+
+#[test]
+fn send_quiet_when_the_box_is_clear() {
+    let (w, enters) = box_world(vec![BOX_CLEAR], "t8");
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "案 A で進めて"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert_eq!(enters.get(), 0);
+    assert_eq!(r.out.trim_end().lines().count(), 1, "{}", r.out);
+}
+
+#[test]
+fn send_says_when_it_cannot_find_the_box() {
+    // started が false で入力欄が見つからない: 送ったが、確かめられないと 1 行添える (Enter は押さない)
+    let (w, enters) = box_world(vec!["何も無い画面"], "t8");
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "案 A で進めて"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert_eq!(enters.get(), 0);
+    assert!(
+        r.out
+            .contains("送った文が入力欄に残っていないか確かめられない"),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("pjp child read A --lines 0"), "{}", r.out);
+}
+
+#[test]
+fn send_no_agent_check_skips_the_box_check() {
+    let (w, enters) = box_world(vec![BOX_STUCK], "t8");
+    seed_row(&w, "ABC-681", live_row());
+    let r = run(&w, &["send", "A", "--no-agent-check", "echo hi"]);
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert_eq!(enters.get(), 0);
+    assert_eq!(hc_count(&w, "read"), 0);
+    assert_eq!(r.out.trim_end().lines().count(), 1, "{}", r.out);
+}
+
+#[test]
+fn report_presses_enter_again_on_the_parent() {
+    let (w, enters) = box_world(vec![BOX_STUCK, BOX_CLEAR], "t13");
+    let r = run(&w, &["report", "案 A で進めて"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(enters.get(), 1);
+    assert!(has_call(&w, "hc keys --json t8 enter"));
+    assert!(r.out.contains("Enter を 1 回入れ直した"), "{}", r.out);
+}
+
+#[test]
+fn report_stuck_tells_to_write_the_last_message() {
+    let (w, _) = box_world(vec![BOX_STUCK], "t13");
+    let r = run(&w, &["report", "案 A で進めて"]);
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    for want in [
+        "親 (t8) に送った文が入力欄に残っている",
+        "送り直さない",
+        "知らせることは最後の発言にも書いて止まる",
+    ] {
+        assert!(r.err.contains(want), "{want}: {}", r.err);
+    }
+    // 子は親の端末のキーを押せと言われない (押すのは親の画面で)
+    assert!(!r.err.contains("hc keys"), "{}", r.err);
+}
+
 // ---- 送る前の守り: 子の端末で Claude が動いているかを hc get で確かめてから送る
 
 /// `hc send` を打ったか。
