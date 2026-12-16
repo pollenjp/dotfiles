@@ -151,6 +151,8 @@ struct Acc {
     jobs: Vec<LinkJob>,
     /// もう正しい symlink
     same_links: usize,
+    /// `Mode::Check` / `Mode::DryRun` で中身一致のまま記録だけ更新・掃除が必要なことを検知したか
+    records_dirty: bool,
 }
 
 impl Acc {
@@ -295,6 +297,11 @@ pub fn run_accounts(
             o = o.note(s.clone());
         }
         out.push(o);
+    } else if !mode.writes()
+        && out.iter().all(|o| o.kind == Kind::Ok)
+        && (acc.records_dirty || records.would_save())
+    {
+        out.push(super::record_update_outcome());
     }
     out
 }
@@ -395,6 +402,7 @@ fn account(
     };
     let mut w = Linker::new(src, dir, mode, records);
     w.run(ctx);
+    acc.records_dirty |= w.records_dirty;
     acc.absorb(name, std::mem::take(&mut w.tally));
     w.records
 }

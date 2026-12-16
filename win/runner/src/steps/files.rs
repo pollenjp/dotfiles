@@ -66,6 +66,7 @@ impl Step for Files {
         let force = mode.force();
         let mut tally = Tally::default();
         let mut hints = Vec::new();
+        let mut records_dirty = false;
 
         for f in &plan.files {
             let dst_key = f.dst.to_string_lossy().into_owned();
@@ -100,8 +101,12 @@ impl Step for Files {
                 Action::Same => {
                     tally.count(action);
                     ctx.say(format!("同じです: {dst_key}"));
-                    if recorded.as_deref() != Some(want.as_str()) && mode.writes() {
-                        records.set(&dst_key, &want);
+                    if recorded.as_deref() != Some(want.as_str()) {
+                        if mode.writes() {
+                            records.set(&dst_key, &want);
+                        } else {
+                            records_dirty = true;
+                        }
                     }
                 }
                 Action::Conflict => {
@@ -194,7 +199,14 @@ impl Step for Files {
                 "Windows 側の中身を repo へ取り込む",
             ));
         }
-        crlf.into_iter().chain(std::iter::once(outcome)).collect()
+        let mut outcomes: Vec<Outcome> = crlf.into_iter().chain(std::iter::once(outcome)).collect();
+        if !mode.writes()
+            && outcomes.iter().all(|o| o.kind == Kind::Ok)
+            && (records_dirty || records.would_save())
+        {
+            outcomes.push(super::record_update_outcome());
+        }
+        outcomes
     }
 
     fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {

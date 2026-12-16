@@ -108,8 +108,12 @@ impl Drop for WingetCacheFile {
 struct WingetCacheState {
     _file: Option<WingetCacheFile>,
     path: Option<PathBuf>,
+    has_version: bool,
+    has_pins: bool,
     has_winget_list: bool,
+    winget_list_truncated: bool,
     has_msstore_list: bool,
+    msstore_list_truncated: bool,
 }
 
 /// `check` / `apply --dry-run` 1 回分の共有キャッシュ。
@@ -121,7 +125,8 @@ pub struct RunCache {
     user_env_all: OnceLock<Result<HashMap<String, String>, String>>,
     /// `which("pwsh")` と `$PROFILE` 問い合わせの生の `RunResult`
     pwsh_profile: OnceLock<Option<RunResult>>,
-    ask_reason_probe: KeyedOnce<PathBuf, Result<(), String>>,
+    /// `ask-reason.exe --version` が正常応答した exe パス集合 (`Ok(())` のみ保持し、一時失敗は保持しない)
+    ask_reason_ok: Mutex<std::collections::HashSet<PathBuf>>,
     tool_version: KeyedOnce<PathBuf, RunResult>,
     tool_skill: KeyedOnce<PathBuf, (RunResult, Vec<String>)>,
     /// `gh auth token --hostname github.com` の成否 (`bool` のみ。token 文字列は一切保持しない)
@@ -129,7 +134,7 @@ pub struct RunCache {
     git_rev_parse: KeyedOnce<(PathBuf, String), RunResult>,
     /// `git --no-optional-locks -C <repo> status --porcelain -z --untracked-files=normal` の結果
     git_status_paths: KeyedOnce<PathBuf, Result<Vec<String>, String>>,
-    /// `deploy::autocrlf_outcome`: `(is_work_tree, autocrlf_is_true)`
+    /// `deploy::autocrlf_outcome`: `core.autocrlf == "true"` かどうか (`bool`)
     git_autocrlf: KeyedOnce<PathBuf, bool>,
     winget_cache: OnceLock<WingetCacheState>,
     winget_sem: Semaphore,
@@ -143,7 +148,7 @@ impl RunCache {
             user_path: OnceLock::new(),
             user_env_all: OnceLock::new(),
             pwsh_profile: OnceLock::new(),
-            ask_reason_probe: KeyedOnce::new(),
+            ask_reason_ok: Mutex::new(std::collections::HashSet::new()),
             tool_version: KeyedOnce::new(),
             tool_skill: KeyedOnce::new(),
             gh_auth_ok: KeyedOnce::new(),
@@ -187,12 +192,28 @@ impl RunCache {
         self.pwsh_profile.get_or_init(init).clone()
     }
 
+    /// `ask-reason.exe --version` 確認。成功 (`Ok(())`) だけを共有キャッシュに保持し、一時失敗 (`Err`) は保持しない。
     pub fn ask_reason_probe(
         &self,
         exe: &Path,
         init: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        self.ask_reason_probe.get_or_init(exe.to_path_buf(), init)
+        if self
+            .ask_reason_ok
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(exe)
+        {
+            return Ok(());
+        }
+        let res = init();
+        if res.is_ok() {
+            self.ask_reason_ok
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(exe.to_path_buf());
+        }
+        res
     }
 
     pub fn tool_version(&self, exe: &Path, init: impl FnOnce() -> RunResult) -> RunResult {
@@ -270,6 +291,9 @@ impl RunCache {
     }
 
     /// 指定の `WingetNeeds` を持つステップが `winget` 専用セマフォを取る必要があるか。
+    ///
+    /// 直接 `winget` を呼ぶステップに加え、一括キャッシュ取得が失敗・未作成・`…` 切り詰めによって
+    /// フォールバックで `winget` を直接呼び得る全経路 (`version`・`pins`・`list_winget`・`list_msstore`) でも true を返す。
     pub fn needs_winget_semaphore(&self, sys: &dyn Sys, step_needs: WingetNeeds) -> bool {
         if step_needs.direct_winget {
             return true;
@@ -280,8 +304,14 @@ impl RunCache {
         let state = self
             .winget_cache
             .get_or_init(|| build_winget_cache(sys, self.winget_needs));
-        (step_needs.list_winget && !state.has_winget_list)
-            || (step_needs.list_msstore && !state.has_msstore_list)
+        if state.path.is_none() {
+            return true;
+        }
+        (step_needs.version && !state.has_version)
+            || (step_needs.pins && !state.has_pins)
+            || (step_needs.list_winget && (!state.has_winget_list || state.winget_list_truncated))
+            || (step_needs.list_msstore
+                && (!state.has_msstore_list || state.msstore_list_truncated))
     }
 
     pub fn acquire_winget_permit(&self) -> SemaphoreGuard<'_> {
@@ -336,6 +366,9 @@ impl Sys for SyncCachedSys<'_> {
 }
 
 /// `user_env` 全件取得 (1 回の PowerShell 起動で全 User 環境変数を小文字キーのマップに読む)。
+///
+/// ユーザー環境変数にはトークン等のシークレットが含まれ得るため、失敗時のエラー文には
+/// 出力の生テキストや生 JSON を一切含めず、終了状態・行数・バイト数などのメタ情報のみを残す。
 fn read_all_user_env(sys: &dyn Sys, shell: &Path) -> Result<HashMap<String, String>, String> {
     let spec = CommandSpec::new(shell)
         .arg("-NoProfile")
@@ -347,15 +380,15 @@ fn read_all_user_env(sys: &dyn Sys, shell: &Path) -> Result<HashMap<String, Stri
         .timeout(Duration::from_secs(60));
     let r = sys.run(&spec, &mut |_| {});
     if r.code() != Some(0) {
-        return Err(format!("{:?}: {}", r.exit, r.output.join(" / ")));
+        return Err(format!("{:?} (出力 {} 行)", r.exit, r.output.len()));
     }
     let Some(json_str) = r.output.iter().find_map(|l| l.strip_prefix("json=")) else {
-        return Err(format!("json= の行が無い: {}", r.output.join(" / ")));
+        return Err(format!("json= の行が無い (出力 {} 行)", r.output.len()));
     };
-    let value: Value =
-        serde_json::from_str(json_str).map_err(|e| format!("JSON を読めない ({e}): {json_str}"))?;
+    let value: Value = serde_json::from_str(json_str)
+        .map_err(|e| format!("JSON を読めない ({e}。{} バイト)", json_str.len()))?;
     let Some(obj) = value.as_object() else {
-        return Err(format!("JSON が object でない: {json_str}"));
+        return Err(format!("JSON が object でない ({} バイト)", json_str.len()));
     };
     let mut map = HashMap::with_capacity(obj.len());
     for (k, v) in obj {
@@ -367,6 +400,9 @@ fn read_all_user_env(sys: &dyn Sys, shell: &Path) -> Result<HashMap<String, Stri
 }
 
 /// `git status --porcelain -z --untracked-files=normal` の結果から変更・未追跡パス一覧を取り出す。
+///
+/// stderr の警告行が `-z` の NUL 区切りストリームに混ざると先頭パスが壊れて dirty を見落とすため `.stdout_only()` とし、
+/// stderr に出力があった場合や `-z` 形式として解釈できない項目があった場合も安全側 (`Err`) に倒す。
 fn read_git_status_paths(sys: &dyn Sys, git: &Path, repo: &Path) -> Result<Vec<String>, String> {
     let r = sys.run(
         &CommandSpec::new(git)
@@ -377,6 +413,7 @@ fn read_git_status_paths(sys: &dyn Sys, git: &Path, repo: &Path) -> Result<Vec<S
             .arg("--porcelain")
             .arg("-z")
             .arg("--untracked-files=normal")
+            .stdout_only()
             .timeout(Duration::from_secs(30)),
         &mut |_| {},
     );
@@ -387,24 +424,33 @@ fn read_git_status_paths(sys: &dyn Sys, git: &Path, repo: &Path) -> Result<Vec<S
             r.output.join(" / ")
         ));
     }
-    Ok(parse_porcelain_z(&r.output))
+    parse_porcelain_z(&r.output)
 }
 
 /// `git status --porcelain -z` の出力行から対象パス (`/` 区切り・末尾 `/` なし) を抽出する。
-pub(crate) fn parse_porcelain_z(lines: &[String]) -> Vec<String> {
+///
+/// 非空エントリが 3 バイト未満・UTF-8 境界外・3 バイト目が空白でない等、porcelain `-z` 形式として解釈できない場合は
+/// panic せず `Err` を返して安全側 (dirty 相当) に倒す。
+pub(crate) fn parse_porcelain_z(lines: &[String]) -> Result<Vec<String>, String> {
     let joined = lines.join("\n");
     let mut paths = Vec::new();
     let mut parts = joined.split('\0').peekable();
     while let Some(entry) = parts.next() {
-        if entry.len() < 4 {
+        if entry.is_empty() {
             continue;
         }
         let bytes = entry.as_bytes();
-        let x = bytes[0];
-        let path = &entry[3..];
-        if !path.is_empty() {
-            paths.push(normalize_rel_path(path));
+        let Some(path) = entry.get(3..) else {
+            return Err("git status --porcelain -z の出力形式が不正 (先頭 3 バイトが UTF-8 境界外または短すぎる)".to_string());
+        };
+        if bytes.get(2) != Some(&b' ') || path.is_empty() {
+            return Err(
+                "git status --porcelain -z の出力形式が不正 (区切り空白またはパスが無い)"
+                    .to_string(),
+            );
         }
+        let x = bytes[0];
+        paths.push(normalize_rel_path(path));
         if matches!(x, b'R' | b'C')
             && let Some(orig) = parts.next()
             && !orig.is_empty()
@@ -412,7 +458,7 @@ pub(crate) fn parse_porcelain_z(lines: &[String]) -> Vec<String> {
             paths.push(normalize_rel_path(orig));
         }
     }
-    paths
+    Ok(paths)
 }
 
 fn normalize_rel_path(p: &str) -> String {
@@ -445,6 +491,26 @@ pub(crate) fn clean_winget_lines(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `winget list` の 1 トークンがパッケージ ID 候補として有効かを判定する。
+///
+/// 名前列の通常単語 ("7-Zip", "LINE", "Discord" 等)・純粋な数値バージョン ("26.06", "1.30.320")・
+/// ソース名 ("winget", "msstore") を除外し、`Publisher.Package` 型 (ASCII で `.` と英字を含む) または
+/// Microsoft Store ID 型 (9 文字以上の ASCII 大文字英数字) のみを抽出する。
+fn is_winget_id_token(tok: &str) -> bool {
+    if !tok.is_ascii() || tok.is_empty() {
+        return false;
+    }
+    let has_dot = tok.contains('.');
+    let has_alpha = tok.bytes().any(|b| b.is_ascii_alphabetic());
+    if has_dot && has_alpha {
+        return true;
+    }
+    tok.len() >= 9
+        && tok
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 /// `winget list --source <src>` の出力をパースし、`(tokens, truncated)` を返す。
 /// 終了コードが `0` で区切り線 (`----------` 以上) がある、または `WINGET_NO_APP_FOUND` (0 件) のときだけ `Some`。
 pub(crate) fn parse_winget_list(r: &RunResult) -> Option<(Vec<String>, bool)> {
@@ -463,7 +529,7 @@ pub(crate) fn parse_winget_list(r: &RunResult) -> Option<(Vec<String>, bool)> {
                     truncated = true;
                 }
                 for tok in line.split_whitespace() {
-                    if !tok.is_empty() {
+                    if is_winget_id_token(tok) {
                         tokens.insert(tok.to_string());
                     }
                 }
@@ -486,8 +552,12 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
     root.insert("version".to_string(), Value::from(1));
     let mut populated = false;
     let mut list_map = Map::new();
+    let mut has_version = false;
+    let mut has_pins = false;
     let mut has_winget_list = false;
+    let mut winget_list_truncated = false;
     let mut has_msstore_list = false;
+    let mut msstore_list_truncated = false;
 
     // 1. `winget list --source winget` を最初に 1 回走らせ、ローカルのソース索引更新を 1 回に集約する
     if needs.list_winget {
@@ -506,6 +576,7 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
         if let Some((tokens, truncated)) = parse_winget_list(&r) {
             list_map.insert("winget".to_string(), list_entry_json(tokens, truncated));
             has_winget_list = true;
+            winget_list_truncated = truncated;
             populated = true;
         }
     }
@@ -523,6 +594,7 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
                     Value::Array(cleaned.into_iter().map(Value::String).collect()),
                 );
                 root.insert("clientVersion".to_string(), Value::Object(cv));
+                has_version = true;
                 populated = true;
             }
         }
@@ -550,6 +622,7 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
                     Value::Array(cleaned.into_iter().map(Value::String).collect()),
                 );
                 root.insert("pins".to_string(), Value::Object(pins));
+                has_pins = true;
                 populated = true;
             }
         }
@@ -571,6 +644,7 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
         if let Some((tokens, truncated)) = parse_winget_list(&r) {
             list_map.insert("msstore".to_string(), list_entry_json(tokens, truncated));
             has_msstore_list = true;
+            msstore_list_truncated = truncated;
             populated = true;
         }
     }
@@ -597,8 +671,12 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
     WingetCacheState {
         path: Some(path.clone()),
         _file: Some(WingetCacheFile(path)),
+        has_version,
+        has_pins,
         has_winget_list,
+        winget_list_truncated,
         has_msstore_list,
+        msstore_list_truncated,
     }
 }
 
@@ -729,6 +807,12 @@ mod tests {
         assert!(!truncated);
         assert!(tokens.contains(&"7zip.7zip".to_string()));
         assert!(tokens.contains(&"XPFCC4CD725961".to_string()));
+        assert!(!tokens.contains(&"7-Zip".to_string()), "名前列は除外");
+        assert!(!tokens.contains(&"LINE".to_string()), "名前列は除外");
+        assert!(
+            !tokens.contains(&"26.06".to_string()),
+            "純粋バージョン列は除外"
+        );
 
         let empty = RunResult {
             exit: Exit::Code(WINGET_NO_APP_FOUND),
@@ -808,13 +892,232 @@ mod tests {
     #[test]
     fn porcelain_z_matches_workspace_prefix() {
         let lines = vec![" M nix/pkgs/pjp-tools/src/main.rs\0R  nix/pkgs/agent-selector/new.rs\0nix/pkgs/other/old.rs\0?? nix/pkgs/pjp-ghq-pull/extra/\0".to_string()];
-        let paths = parse_porcelain_z(&lines);
+        let paths = parse_porcelain_z(&lines).unwrap();
         assert!(any_path_matches_prefix(&paths, "nix/pkgs/pjp-tools"));
         assert!(any_path_matches_prefix(&paths, "nix/pkgs/agent-selector"));
         assert!(any_path_matches_prefix(&paths, "nix/pkgs/other"));
         assert!(any_path_matches_prefix(&paths, "nix/pkgs/pjp-ghq-pull"));
         assert!(!any_path_matches_prefix(&paths, "nix/pkgs/pjp"));
         assert!(!any_path_matches_prefix(&paths, "win/runner"));
+    }
+
+    /// M1: `git status --porcelain -z` は `.stdout_only()` を使い、UTF-8 境界外・短すぎる・空白欠落の不正エントリは panic せず `Err` (安全側) を返す
+    #[test]
+    fn git_status_uses_stdout_only_and_rejects_malformed_utf8_boundaries() {
+        // 先頭 3 バイトが UTF-8 文字境界に当たらないマルチバイト文字 (例: "あ" は 3 バイト、"aあ" は 1+3=4 バイトで 3 は境界外)
+        assert!(parse_porcelain_z(&["aあx".to_string()]).is_err());
+        assert!(parse_porcelain_z(&["ab".to_string()]).is_err());
+        assert!(parse_porcelain_z(&["warning: CRLF will be replaced".to_string()]).is_err());
+        assert!(parse_porcelain_z(&[" M ".to_string()]).is_err());
+        assert_eq!(
+            parse_porcelain_z(&["".to_string()]).unwrap(),
+            Vec::<String>::new()
+        );
+
+        let saw_stdout_only = Arc::new(Mutex::new(false));
+        let flag = Arc::clone(&saw_stdout_only);
+        let sys = DummySyncSys::new(move |spec| {
+            *flag.lock().unwrap() = spec.stdout_only;
+            RunResult {
+                exit: Exit::Code(0),
+                output: vec![" M nix/pkgs/pjp-tools/src/main.rs\0".into()],
+            }
+        });
+        let cache = RunCache::new(WingetNeeds::default(), 2);
+        let dirty = cache
+            .git_status_dirty(
+                &sys,
+                Path::new("git"),
+                Path::new("/repo"),
+                "nix/pkgs/pjp-tools",
+            )
+            .unwrap();
+        assert!(dirty);
+        assert!(*saw_stdout_only.lock().unwrap());
+    }
+
+    /// M2: `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット文字列を露出しない
+    #[test]
+    fn user_env_errors_never_leak_raw_json_or_secret_values() {
+        let secret = "TOP_SECRET_API_TOKEN_987654321";
+        let cases: &[RunResult] = &[
+            // 非 0 終了で出力にシークレットが含まれる
+            RunResult {
+                exit: Exit::Code(1),
+                output: vec![format!("json={{\"MY_KEY\":\"{secret}\"}}")],
+            },
+            // json= 行が無い出力にシークレットが含まれる
+            RunResult {
+                exit: Exit::Code(0),
+                output: vec![format!("unexpected {secret}")],
+            },
+            // 壊れた JSON にシークレットが含まれる
+            RunResult {
+                exit: Exit::Code(0),
+                output: vec![format!("json={{\"MY_KEY\":\"{secret}\"")],
+            },
+            // object でない JSON (配列) にシークレットが含まれる
+            RunResult {
+                exit: Exit::Code(0),
+                output: vec![format!("json=[\"{secret}\"]")],
+            },
+        ];
+        for r in cases {
+            let r = r.clone();
+            let sys = DummySyncSys::new(move |_| r.clone());
+            let cache = RunCache::new(WingetNeeds::default(), 2);
+            let err = cache
+                .user_env(&sys, Path::new("pwsh"), "MY_KEY")
+                .unwrap_err();
+            assert!(
+                !err.contains(secret),
+                "エラー文にシークレットが露出した: {err}"
+            );
+            assert!(
+                !err.contains("{\"MY_KEY\""),
+                "エラー文に生 JSON が露出した: {err}"
+            );
+        }
+    }
+
+    /// M3: `winget` キャッシュが切り詰め (`…`)・`pins` 取得失敗・`version` 取得失敗になったフォールバック経路でもセマフォを取る
+    #[test]
+    fn needs_winget_semaphore_covers_all_fallback_paths() {
+        // 1. list が … で切り詰められた経路
+        let sys_trunc = DummySyncSys::new(|spec| match spec.args_lossy().as_slice() {
+            [a, b, c, ..] if a == "list" && b == "--source" && c == "winget" => RunResult {
+                exit: Exit::Code(0),
+                output: vec![
+                    "--------------------".into(),
+                    "LongApp VeryLong.Id… 1.0".into(),
+                ],
+            },
+            [a, b, c, ..] if a == "list" && b == "--source" && c == "msstore" => RunResult {
+                exit: Exit::Code(0),
+                output: vec!["--------------------".into(), "StoreApp XPFCC… 1.0".into()],
+            },
+            _ => RunResult {
+                exit: Exit::Code(1),
+                output: vec![],
+            },
+        })
+        .with_program("winget", "winget.exe");
+        let cache = RunCache::new(
+            WingetNeeds {
+                version: true,
+                pins: true,
+                list_winget: true,
+                list_msstore: true,
+                direct_winget: false,
+            },
+            2,
+        );
+        // list 切り詰め (winget / msstore)、pins 失敗、version 失敗の 4 経路すべてでセマフォを取る
+        assert!(cache.needs_winget_semaphore(
+            &sys_trunc,
+            WingetNeeds {
+                list_winget: true,
+                ..WingetNeeds::default()
+            }
+        ));
+        assert!(cache.needs_winget_semaphore(
+            &sys_trunc,
+            WingetNeeds {
+                list_msstore: true,
+                ..WingetNeeds::default()
+            }
+        ));
+        assert!(cache.needs_winget_semaphore(
+            &sys_trunc,
+            WingetNeeds {
+                pins: true,
+                ..WingetNeeds::default()
+            }
+        ));
+        assert!(cache.needs_winget_semaphore(
+            &sys_trunc,
+            WingetNeeds {
+                version: true,
+                ..WingetNeeds::default()
+            }
+        ));
+
+        // 2. すべて正常取得 (非切り詰め) のときは direct_winget=false ならセマフォ不要
+        let sys_ok = DummySyncSys::new(|spec| match spec.args_lossy().as_slice() {
+            [a] if a == "--version" => RunResult {
+                exit: Exit::Code(0),
+                output: vec!["v1.30.320".into()],
+            },
+            [a, b, ..] if a == "pin" && b == "list" => RunResult {
+                exit: Exit::Code(0),
+                output: vec!["--------------------".into(), "ntn Notion.ntn 0.23".into()],
+            },
+            [a, b, c, ..]
+                if a == "list" && b == "--source" && (c == "winget" || c == "msstore") =>
+            {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![
+                        "--------------------".into(),
+                        "7-Zip 7zip.7zip 26.06".into(),
+                    ],
+                }
+            }
+            other => panic!("unexpected winget call: {other:?}"),
+        })
+        .with_program("winget", "winget.exe");
+        let cache_ok = RunCache::new(
+            WingetNeeds {
+                version: true,
+                pins: true,
+                list_winget: true,
+                list_msstore: true,
+                direct_winget: false,
+            },
+            2,
+        );
+        assert!(!cache_ok.needs_winget_semaphore(
+            &sys_ok,
+            WingetNeeds {
+                version: true,
+                pins: true,
+                list_winget: true,
+                list_msstore: true,
+                direct_winget: false,
+            }
+        ));
+    }
+
+    /// M4: `ask_reason_probe` は一時失敗 (`Err`) を共有キャッシュに永続保持せず、成功 (`Ok(())`) のみを保持する
+    #[test]
+    fn ask_reason_probe_caches_only_success() {
+        let cache = RunCache::new(WingetNeeds::default(), 2);
+        let exe = Path::new("/fake/ask-reason.exe");
+        let calls = AtomicUsize::new(0);
+
+        // 1 回目: 一時失敗 (キャッシュされない)
+        let r1 = cache.ask_reason_probe(exe, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("timeout".to_string())
+        });
+        assert!(r1.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 2 回目: 再試行して成功 (キャッシュされる)
+        let r2 = cache.ask_reason_probe(exe, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        assert!(r2.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // 3 回目: キャッシュヒットし init を呼ばない
+        let r3 = cache.ask_reason_probe(exe, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("should not be called".to_string())
+        });
+        assert!(r3.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     /// Rust (`cache.rs`) が書く `DOTFILES_WINGET_CACHE_FILE` 環境変数名と JSON 欄が、

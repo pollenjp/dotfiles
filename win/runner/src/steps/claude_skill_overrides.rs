@@ -97,28 +97,31 @@ impl Step for ClaudeSkillOverrides {
             "skillOverrides",
             "新しい Claude Code の会話から効く (実行中の会話は起動し直すか /compact)。確かめるのは /skills",
         );
-        if mode.writes() && o.kind != Kind::Failed {
-            let new_record = record_json(&m.record);
-            let wants_file = record_path.exists() || !m.record.is_empty();
-            let same = std::fs::read_to_string(&record_path)
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                == serde_json::from_str::<serde_json::Value>(&new_record).ok();
-            if wants_file
-                && !same
-                && let Err(e) =
-                    fsutil::write_atomic(&record_path, format!("{new_record}\n").as_bytes())
-            {
-                o = Outcome::new(
-                    Kind::Failed,
-                    format!("控えを書けない: {} ({e})", record_path.display()),
-                );
-            }
+        let new_record = record_json(&m.record);
+        let wants_file = record_path.exists() || !m.record.is_empty();
+        let record_same = std::fs::read_to_string(&record_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            == serde_json::from_str::<serde_json::Value>(&new_record).ok();
+        let record_needs_write = wants_file && !record_same;
+        if mode.writes()
+            && o.kind != Kind::Failed
+            && record_needs_write
+            && let Err(e) = fsutil::write_atomic(&record_path, format!("{new_record}\n").as_bytes())
+        {
+            o = Outcome::new(
+                Kind::Failed,
+                format!("控えを書けない: {} ({e})", record_path.display()),
+            );
         }
         for w in warnings {
             o = o.note(w);
         }
-        vec![o]
+        let mut outcomes = vec![o];
+        if !mode.writes() && outcomes[0].kind == Kind::Ok && record_needs_write {
+            outcomes.push(super::record_update_outcome());
+        }
+        outcomes
     }
 
     fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {

@@ -106,6 +106,12 @@ impl Step for GoogleIme {
         vec![sync(ctx, mode, self.show_words)]
     }
 
+    /// `apply` は差分の有無に関わらず先頭で `tool_open()` (`GoogleIMEJaTool.exe` 起動確認) を行うため、
+    /// Phase 1 の Check を省略して直接 Phase 2 で実行する。
+    fn always_runs_in_apply(&self) -> bool {
+        true
+    }
+
     /// `apply` は差分の有無に関わらず先頭で `tool_open()` (`GoogleIMEJaTool.exe` 起動確認) を行うため常に Phase 2 へ回す。
     fn apply_decision(
         &self,

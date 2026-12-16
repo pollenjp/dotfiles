@@ -57,7 +57,7 @@ impl Step for PortForward {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        vec![sync(ctx, mode)]
+        sync(ctx, mode)
     }
 
     fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
@@ -73,7 +73,7 @@ impl Step for PortForward {
 type Hosts = Vec<(String, Vec<String>)>;
 
 /// 手順の中身。WSL の script と同じ順に確かめる (正本 → 記録 → 正本を読んで確かめる → 判定)。
-fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
+fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let src = ctx
         .sibling("dotfiles-private")
         .join("ssh")
@@ -83,17 +83,17 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             "port forwarding の組の正本がないので、Windows へは写しません ({})。",
             src.display()
         ));
-        return Outcome::new(
+        return vec![Outcome::new(
             Kind::Info,
             "正本 (dotfiles-private の ssh/port-forward.toml) が無いので写さない (置いてある hosts.json はそのまま)",
-        );
+        )];
     }
     let record_path = ctx.state_dir.join(RECORD_FILE);
     let mut records = match FileRecords::load(&record_path, BROKEN_HINT) {
         Ok(r) => r,
         Err(e) => {
             ctx.say(format!("!! {e}"));
-            return Outcome::new(Kind::Failed, "配った記録が壊れている").note(e);
+            return vec![Outcome::new(Kind::Failed, "配った記録が壊れている").note(e)];
         }
     };
     let hosts = match read_source(&src) {
@@ -111,7 +111,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 "正本 (ssh/port-forward.toml) を TOML として読めない (何も書いていない)",
             );
             o.notes = lines;
-            return o;
+            return vec![o];
         }
         Err(SourceError::Invalid(errors)) => {
             ctx.say(format!(
@@ -129,7 +129,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 ),
             );
             o.notes = errors;
-            return o;
+            return vec![o];
         }
     };
     let bytes = render(&hosts).into_bytes();
@@ -220,14 +220,19 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
         }
     }
     // 記録は、揃っている・書いたときだけ (WSL の save_record。衝突では書かない)
-    if save && mode.writes() {
-        records.set(KEY, &want);
-        if let Err(e) = records.save_if_changed() {
-            ctx.say(format!(
-                "!! 配った記録を書けません: {} ({e})",
-                record_path.display()
-            ));
-            tally.errors += 1;
+    let mut record_dirty = false;
+    if save {
+        if mode.writes() {
+            records.set(KEY, &want);
+            if let Err(e) = records.save_if_changed() {
+                ctx.say(format!(
+                    "!! 配った記録を書けません: {} ({e})",
+                    record_path.display()
+                ));
+                tally.errors += 1;
+            }
+        } else if recorded.as_deref() != Some(want.as_str()) || records.would_save() {
+            record_dirty = true;
         }
     }
 
@@ -241,7 +246,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             "Windows 側の中身を dotfiles-private の ssh/port-forward.toml へ取り込む",
         ));
     }
-    outcome
+    let mut outcomes = vec![outcome];
+    if !mode.writes() && outcomes[0].kind == Kind::Ok && record_dirty {
+        outcomes.push(super::record_update_outcome());
+    }
+    outcomes
 }
 
 /// 正本を読めなかったわけ。
@@ -597,7 +606,11 @@ mod tests {
                 PortForward.run(&mut ctx, mode)
             };
             let out = String::from_utf8(out).unwrap();
-            assert_eq!(outcomes.len(), 1, "{outcomes:?}\n{out}");
+            let ok_len = outcomes.len() == 1
+                || (!mode.writes()
+                    && outcomes.len() == 2
+                    && outcomes[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{outcomes:?}\n{out}");
             (outcomes.remove(0), out)
         }
 

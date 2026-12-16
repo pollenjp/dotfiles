@@ -17,7 +17,7 @@
 //! SAC は bootstrap の行で見せ、runner で重ねて読まない (オンなら runner の exe はそもそも動かない)。
 
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, run_streaming};
-use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::{PJP_PRIVATE_REPOS, WINDOWS_GH};
@@ -223,7 +223,17 @@ impl Step for Bootstrap {
         _force: bool,
         check_outcomes: &[Outcome],
     ) -> ApplyDecision {
-        skip_if_no_action(check_outcomes)
+        // Phase 1 で git/gh の版読み取り等が一時失敗して -Upgrade ではなく Manual に化けた場合に誤 Skip しないよう、
+        // Ok と Info (clone が古いだけの知らせ) のみを Skip とし Manual は Phase 2 で再確認する
+        if !check_outcomes.is_empty()
+            && check_outcomes
+                .iter()
+                .all(|o| matches!(o.kind, Kind::Ok | Kind::Info))
+        {
+            ApplyDecision::Skip
+        } else {
+            ApplyDecision::Run
+        }
     }
 }
 

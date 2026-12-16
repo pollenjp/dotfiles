@@ -274,8 +274,16 @@ pub(crate) fn skip_if_all_ok(check_outcomes: &[Outcome]) -> ApplyDecision {
     }
 }
 
+/// 置き先の中身は揃っているが、記録ファイル (ハッシュ・鍵・版・余分な鍵の掃除) の更新だけが `apply` で必要なときに
+/// `Check` / `DryRun` が末尾へ添える `Kind::Info` 行 (`dotfiles check` の終了コードには数えず、2 フェーズ `apply` では `ApplyDecision::Run` へ倒す)。
+pub(crate) fn record_update_outcome() -> Outcome {
+    Outcome::new(Kind::Info, "記録の更新が必要 → apply で記録を更新する")
+}
+
 /// `force == false` かつ `check_outcomes` が空でなく全行が `Kind::Ok` かつ `record_path` が既存ファイルなら [`ApplyDecision::Skip`]。
 /// 記録ファイル (`*.deployed.json`・`*.applied.json`・`*.added.json` 等) を持ち、`--force` で衝突等を上書きする手順向け。
+/// 置き先が一致していても記録だけ古い・欠けている・余分な鍵がある場合は、手順の `Check` が [`record_update_outcome`] (`Kind::Info`) を
+/// 添えるため全行 `Kind::Ok` にならず安全に `Run` へ倒れる。
 pub(crate) fn skip_if_all_ok_with_record(
     force: bool,
     check_outcomes: &[Outcome],
@@ -296,9 +304,12 @@ pub trait Step: Send + Sync {
     fn info(&self) -> StepInfo;
     /// 手順を流す。出力は `ctx.say`、結果は締めの表の行 (ふつうは 1 つ)。
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome>;
-    /// apply で、後ろの手順 `after` (id) が流れた直後に、この手順をもう一度流すか (`runner::execute` が、apply で流した手順に聞く)。
+    /// apply で、後ろの手順 `after` (id) が流れた直後に、この手順をもう一度流すか。
+    ///
+    /// 従来の直列実行 (`runner::execute`) では apply で流した手順に聞き、2 フェーズ `apply` (`runner::execute_two_phase_apply`) では
+    /// Phase 2 で `Run` した手順 `after` の直後に、Phase 2 でスキップされた先行手順も含む全先行 `on` 手順に対して評価する。
     /// 後ろの手順が、この手順の書いた中身の前提を変えたときに true を返す (git-config は、openssh が OpenSSH を入れて core.sshCommand に
-    /// 書く ssh.exe が変わったとき)。既定は流し直さない
+    /// 書く ssh.exe が変わったとき)。既定は流し直さない。
     fn rerun_after(&self, _ctx: &Ctx, _after: &str) -> bool {
         false
     }
@@ -306,6 +317,13 @@ pub trait Step: Send + Sync {
     /// 同時実行制御フラグ。既定は不要
     fn winget_needs(&self) -> WingetNeeds {
         WingetNeeds::default()
+    }
+    /// 2 フェーズ `apply` で、`Check` 結果や `--force` に依らず Phase 2 の直列 `Apply` を必ず実行する手順か。
+    ///
+    /// `true` の手順 (`pjp`・`google-ime` 等) は 2 フェーズ `apply` の Phase 1 並列 `Check` を省き、Phase 2 で直接 `Mode::Apply` を実行する
+    /// (通常の `dotfiles check`・`apply --dry-run` では従来どおり実行される)。既定は `false`。
+    fn always_runs_in_apply(&self) -> bool {
+        false
     }
     /// 2 フェーズ `apply` で、Phase 1 (`Mode::Check`) の結果から Phase 2 (`Mode::Apply { force }`) を省略してよいかを返す。
     ///
@@ -804,8 +822,12 @@ mod tests {
             ApplyDecision::Run
         );
 
-        // 2. 常に Phase 2 必須 (pjp・google-ime)
+        // 2. 常に Phase 2 必須 (pjp・google-ime) かつ Phase 1 の無駄な Check 自体を省略する
         for id in ["pjp", "google-ime"] {
+            assert!(
+                step_of(id).always_runs_in_apply(),
+                "{id} は always_runs_in_apply() == true"
+            );
             assert_eq!(
                 step_of(id).apply_decision(&ctx, false, &ok),
                 ApplyDecision::Run,
@@ -818,9 +840,8 @@ mod tests {
             );
         }
 
-        // 3. ps1・ensure・bootstrap・pin-updates: Ok/Info/Manual は Skip、Missing/Fix/Failed は Run
+        // 3. ps1・ensure (power 除く)・pin-updates: Ok/Info/Manual は Skip、Missing/Fix/Failed は Run
         for id in [
-            "bootstrap",
             "winget",
             "sshd",
             "claude-desktop",
@@ -873,6 +894,37 @@ mod tests {
                     "{id}"
                 );
             }
+        }
+
+        // 3b. M4: bootstrap は Ok/Info のみ Skip (Manual は Phase 1 一時失敗の恐れがあるため Run)、
+        //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
+        //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
+        let bs = step_of("bootstrap");
+        assert_eq!(bs.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(
+            bs.apply_decision(&ctx, false, &info_out),
+            ApplyDecision::Skip
+        );
+        assert_eq!(bs.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+        assert_eq!(bs.apply_decision(&ctx, false, &fix), ApplyDecision::Run);
+
+        let pwr = step_of("power");
+        assert_eq!(pwr.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(pwr.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+
+        let ok_with_ask_note =
+            [Outcome::new(Kind::Ok, "ok").note("ask-reason の hook を登録しない")];
+        for id in ["claude-hook", "codex-hooks", "agy-hooks"] {
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, false, &ok),
+                ApplyDecision::Skip,
+                "{id}"
+            );
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, false, &ok_with_ask_note),
+                ApplyDecision::Run,
+                "{id} は注記ありなら Phase 2 で再確認"
+            );
         }
 
         // 4. powertoys: --force または SSH 会話内では常に Run
@@ -943,5 +995,146 @@ mod tests {
             step_of("claude-skill-overrides").apply_decision(&ctx, false, &ok_with_note),
             ApplyDecision::Run
         );
+
+        // 9. H1: 記録ファイル型全 27 手順 (24 Ok+Rec + fancyzones + claude-skill-overrides + herdr-app-keys) は、
+        //    記録ファイル自体が存在しても Check が record_update_outcome() (Kind::Info) を返したら必ず Run になる
+        let ok_and_rec_update = [Outcome::new(Kind::Ok, "ok"), record_update_outcome()];
+        let record_steps: &[(&str, &str)] = &[
+            ("files", files::RECORD_FILE),
+            ("ssh-config", ssh_config::RECORD_FILE),
+            ("port-forward", port_forward::RECORD_FILE),
+            ("terminal", terminal::RECORD_FILE),
+            ("international", international::RECORD_FILE),
+            ("starship-init", starship_init::RECORD_FILE),
+            ("powershell-profile", powershell_profile::RECORD_FILE),
+            ("cc-pages", cc_pages::RECORD),
+            ("git-config", git_config::RECORD_FILE),
+            ("herdr-app-mods", herdr_app_mods::RECORD_FILE),
+            ("herdr-app-pjp-spaces", herdr_app_pjp_spaces::RECORD_FILE),
+            ("claude-accounts", claude_accounts::RECORD_FILE),
+            ("agy-files", agy_files::RECORD_FILE),
+            ("agy-skills", agy_skills::RECORD_FILE),
+            ("claude-files", claude_files::RECORD_FILE),
+            ("claude-skills", claude_skills::RECORD_FILE),
+            ("claude-t3", claude_t3::RECORD_FILE),
+            ("codex-files", codex_files::RECORD_FILE),
+            ("codex-skills", codex_skills::RECORD_FILE),
+            ("agy-agent-skills", "agy-agent-skills.deployed.json"),
+            ("claude-agent-skills", "claude-agent-skills.deployed.json"),
+            ("codex-agent-skills", "codex-agent-skills.deployed.json"),
+            ("agy-superpowers", "agy-superpowers.deployed.json"),
+            ("codex-superpowers", "codex-superpowers.deployed.json"),
+            ("fancyzones", fancyzones::RECORD_FILE),
+            (
+                "claude-skill-overrides",
+                claude_skill_overrides::RECORD_FILE,
+            ),
+            ("herdr-app-keys", herdr_app_keys::RECORD_FILE),
+        ];
+        assert_eq!(record_steps.len(), 27);
+        for (id, rec_file) in record_steps {
+            t.write(&format!("state/{rec_file}"), "{}\n");
+            let s = step_of(id);
+            assert_eq!(
+                s.apply_decision(&ctx, false, &ok),
+                ApplyDecision::Skip,
+                "{id}: 記録ファイルあり・全行 Ok なら Skip"
+            );
+            assert_eq!(
+                s.apply_decision(&ctx, false, &ok_and_rec_update),
+                ApplyDecision::Run,
+                "{id}: 記録更新必要 (Info) があるときは必ず Run"
+            );
+        }
+    }
+
+    /// H1 E2E: 記録ファイル自体は存在するがハッシュが古い・鍵が欠けている状態で、中身は repo と一致している場合、
+    /// `Mode::Check` が `record_update_outcome()` を返し `apply_decision` が `Run` になり、`Mode::Apply` で記録が修復される
+    #[test]
+    fn stale_record_file_triggers_two_phase_apply_and_repairs_record() {
+        use crate::host::{Groups, HostValues};
+        use crate::manifest::Roots;
+        use crate::testutil::{FakeSys, TempDir};
+        use std::path::Path;
+
+        let t = TempDir::new("h1-stale-record");
+        // files 手順: 置き先の中身は repo と同じだが、記録ファイルのハッシュが古い
+        t.write("dotfiles/win/a.txt", "hello\n");
+        t.write(
+            "dotfiles/win/manifest.toml",
+            "[[files]]\nsrc = \"a.txt\"\ndst = \"%USERPROFILE%/a.txt\"\n",
+        );
+        t.write("home/a.txt", "hello\n");
+        let dst_key = t.path().join("home").join("a.txt");
+        let stale_json = serde_json::json!({
+            dst_key.to_string_lossy().into_owned(): "0000000000000000000000000000000000000000000000000000000000000000"
+        });
+        t.write(
+            &format!("state/{}", files::RECORD_FILE),
+            &format!("{}\n", serde_json::to_string_pretty(&stale_json).unwrap()),
+        );
+
+        let sys = FakeSys::new(|_| unreachable!());
+        let host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
+        let run_files = |mode: Mode| {
+            let mut out = Vec::new();
+            let mut ctx = Ctx {
+                repo: t.path().join("dotfiles"),
+                roots: Roots::from_home(&t.path().join("home")),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            let outcomes = files::Files.run(&mut ctx, mode);
+            let decision = files::Files.apply_decision(&ctx, false, &outcomes);
+            (outcomes, decision)
+        };
+
+        // 1. 記録が古い状態の Check: Ok + Info (記録の更新が必要) → ApplyDecision::Run
+        let (check1, dec1) = run_files(Mode::Check);
+        assert_eq!(check1.len(), 2, "{check1:?}");
+        assert_eq!(check1[0].kind, Kind::Ok);
+        assert_eq!(check1[1], record_update_outcome());
+        assert_eq!(dec1, ApplyDecision::Run);
+
+        // 2. Apply で記録を修復
+        let (applied, _) = run_files(Mode::Apply { force: false });
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].kind, Kind::Ok);
+
+        // 3. 修復後の Check: Ok のみ → ApplyDecision::Skip
+        let (check2, dec2) = run_files(Mode::Check);
+        assert_eq!(check2.len(), 1, "{check2:?}");
+        assert_eq!(check2[0].kind, Kind::Ok);
+        assert_eq!(dec2, ApplyDecision::Skip);
+    }
+
+    /// Low 7: 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら
+    /// 必ず `apply_after_steps()` に `"winget"` を含むことを検証し、新手順追加時の漏れを防ぐ
+    #[test]
+    fn ps1_and_ensure_winget_needs_match_apply_after_steps() {
+        for spec in ps1::SPECS {
+            let step = ps1::Ps1Step(spec);
+            let needs = step.winget_needs();
+            if spec.id != "winget" && (needs.any_cache() || needs.direct_winget) {
+                assert!(
+                    step.apply_after_steps().contains(&"winget"),
+                    "Ps1Step '{}' は winget_needs={needs:?} だが apply_after_steps に \"winget\" が無い",
+                    spec.id
+                );
+            }
+        }
+        for spec in ensure::SPECS {
+            let step = ensure::EnsureStep(spec);
+            let needs = step.winget_needs();
+            if needs.any_cache() || needs.direct_winget {
+                assert!(
+                    step.apply_after_steps().contains(&"winget"),
+                    "EnsureStep '{}' は winget_needs={needs:?} だが apply_after_steps に \"winget\" が無い",
+                    spec.id
+                );
+            }
+        }
     }
 }

@@ -612,6 +612,12 @@ impl Step for Pjp {
         }
     }
 
+    /// `check` は shim の確認のみで `pjp-skills --build` を実行しないが、`apply` は毎回 `pjp-skills --build` を実行するため、
+    /// Phase 1 の Check を省略して直接 Phase 2 で実行する。
+    fn always_runs_in_apply(&self) -> bool {
+        true
+    }
+
     /// `check` は shim の確認のみで `pjp-skills --build` を実行しないが、`apply` は毎回 `pjp-skills --build` を実行するため常に Phase 2 へ回す。
     fn apply_decision(
         &self,

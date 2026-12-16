@@ -421,7 +421,12 @@ impl Step for AgyHooks {
         _force: bool,
         check_outcomes: &[Outcome],
     ) -> ApplyDecision {
-        skip_if_no_action(check_outcomes)
+        // ask-reason / op-reason / hook の口の不備注記が Phase 1 の一時失敗に起因する可能性があるため、注記ありなら Phase 2 で再確認する
+        if check_outcomes.iter().all(|o| o.notes.is_empty()) {
+            skip_if_no_action(check_outcomes)
+        } else {
+            ApplyDecision::Run
+        }
     }
 
     fn apply_after_steps(&self) -> &'static [&'static str] {

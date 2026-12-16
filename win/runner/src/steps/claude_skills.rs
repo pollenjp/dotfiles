@@ -226,6 +226,8 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -253,6 +255,8 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{label} が読めない ({e})")),

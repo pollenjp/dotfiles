@@ -803,7 +803,7 @@ function Install-Wsl { & "$HOME\.config\powershell\Install-Wsl.ps1" @args }
 # Set-Privacy.ps1 (win/README.md の「プライバシーの設定」)。-Check なら確かめるだけ。-Scope User・Machine で片方だけ (PC 全体の値は UAC の確認が 1 回出る)。
 function Set-Privacy { & "$HOME\.config\powershell\Set-Privacy.ps1" @args }
 
-# Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を順に確かめ (何も書かない)、dotfiles apply で揃え、
+# Windows 側の runner (dotfiles の win/runner/。Rust)。dotfiles check で手順を確かめ (何も書かない。既定は並列、--jobs 1 で直列)、dotfiles apply で揃え (既定は並列 Check → 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の直列)、
 # dotfiles list で手順と on/off を見る (win/README.md の「runner」)。bootstrap が clone した dotfiles の中の launcher
 # (win\powershell\Invoke-DotfilesRunner.ps1) に clone と引数を渡し、launcher が clone の HEAD の runner に合う exe を GitHub の Release から落として
 # 起こす (合う exe が無ければ cargo で build する。win/README.md の「runner の exe (Release)」)。launcher は配った写しでなく clone のものを呼ぶ

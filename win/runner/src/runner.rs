@@ -158,23 +158,27 @@ pub fn execute_with_jobs(
 
 struct SlotResult {
     off_row: Option<Row>,
+    /// 2 フェーズ `apply` の Phase 1 で `Step::always_runs_in_apply()` のため Check 自体を省略したか
+    skipped_phase1: bool,
     buf: Vec<u8>,
     outcomes: Vec<Outcome>,
 }
 
 /// 選択された `on` の全手順を `std::thread::scope` + 共有キャッシュ (`RunCache` / `SyncCachedSys`) で並列実行し、手順ごとの結果を返す。
 ///
+/// - `skip_always_run` が true (2 フェーズ `apply` の Phase 1) のとき、`Step::always_runs_in_apply()` な手順は Phase 1 実行を省略する
 /// - 出力は手順ごとの一時 `Vec<u8>` バッファへ書く
 /// - `pin-updates` は独立のネットワーク待ちのためキュー最優先で投入する
 /// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
 /// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
-/// - この関数が return した時点で `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべて確実に Drop (削除) される
+/// - この関数が return した時点で `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべてローカルスコープの Drop で確実に破棄される
 fn run_parallel_slots(
     ctx: &Ctx,
     sync_sys: &(dyn Sys + Sync),
     mode: Mode,
     steps: &[Box<dyn Step>],
     jobs: usize,
+    skip_always_run: bool,
 ) -> Vec<SlotResult> {
     debug_assert!(
         !mode.writes(),
@@ -192,6 +196,16 @@ fn run_parallel_slots(
         if let Some(reason) = info.gate.off_reason(&ctx.host) {
             *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
                 off_row: Some(Row::new(Some(info.order), info.id, Kind::Off, reason)),
+                skipped_phase1: false,
+                buf: Vec::new(),
+                outcomes: Vec::new(),
+            });
+            continue;
+        }
+        if skip_always_run && step.always_runs_in_apply() {
+            *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
+                off_row: None,
+                skipped_phase1: true,
                 buf: Vec::new(),
                 outcomes: Vec::new(),
             });
@@ -267,6 +281,7 @@ fn run_parallel_slots(
                         *results[idx].lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(SlotResult {
                                 off_row: None,
+                                skipped_phase1: false,
                                 buf,
                                 outcomes,
                             });
@@ -294,7 +309,7 @@ fn execute_parallel(
     steps: &[Box<dyn Step>],
     jobs: usize,
 ) -> Vec<Row> {
-    let slots = run_parallel_slots(ctx, sync_sys, mode, steps, jobs);
+    let slots = run_parallel_slots(ctx, sync_sys, mode, steps, jobs, false);
     let mut rows = host_rows(&ctx.host);
     for (step, slot) in steps.iter().zip(slots) {
         if let Some(off_row) = slot.off_row {
@@ -326,11 +341,15 @@ fn execute_two_phase_apply(
     steps: &[Box<dyn Step>],
     jobs: usize,
 ) -> Vec<Row> {
-    let slots = run_parallel_slots(ctx, sync_sys, Mode::Check, steps, jobs);
+    // 入口前提: 呼び出し側の ctx に共有キャッシュが繋がっていないこと。
+    // Phase 1 用の RunCache / SyncCachedSys / winget 一時 JSON は run_parallel_slots 内のローカルスコープに閉じており、
+    // return 時点で構造的に Drop されるため Phase 2 の素の ctx には持ち越されない (子プロセスの環境変数も
+    // ps1::powershell_command の env_remove(WINGET_CACHE_ENV) で除去する)。
     debug_assert!(
         ctx.sys.cache().is_none(),
-        "Phase 2 の Apply へ Phase 1 の共有キャッシュを持ち越さない"
+        "2 フェーズ apply の呼び出し側の ctx に共有キャッシュを繋がない"
     );
+    let slots = run_parallel_slots(ctx, sync_sys, Mode::Check, steps, jobs, true);
 
     let mode = Mode::Apply { force };
     let mut rows = host_rows(&ctx.host);
@@ -347,7 +366,7 @@ fn execute_two_phase_apply(
             .apply_after_steps()
             .iter()
             .any(|dep| applied_ids.contains(dep));
-        let decision = if invalidated_by_upstream {
+        let decision = if slot.skipped_phase1 || invalidated_by_upstream {
             ApplyDecision::Run
         } else {
             step.apply_decision(ctx, force, &slot.outcomes)
@@ -1723,5 +1742,139 @@ mod tests {
         let rows = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, Kind::Ok);
+    }
+
+    /// Low 8: `ps1::powershell_command` は既定で `DOTFILES_WINGET_CACHE_FILE` を `env_remove` し、
+    /// Phase 2 の `Apply` 子プロセスへ親環境のキャッシュパスが継承されない
+    #[test]
+    fn powershell_command_removes_winget_cache_env_by_default() {
+        let spec = crate::steps::ps1::powershell_command(
+            std::path::PathBuf::from("pwsh"),
+            "C:\\repo\\win\\x.ps1",
+            "",
+            std::time::Duration::from_secs(10),
+        );
+        assert!(spec.removes_env(crate::cache::WINGET_CACHE_ENV));
+        assert_eq!(spec.env_value(crate::cache::WINGET_CACHE_ENV), None);
+
+        // Phase 1 で後から .env(...) を足したときは上書きして渡る
+        let with_cache = spec.env(crate::cache::WINGET_CACHE_ENV, "C:\\tmp\\cache.json");
+        assert!(!with_cache.removes_env(crate::cache::WINGET_CACHE_ENV));
+        assert_eq!(
+            with_cache
+                .env_value(crate::cache::WINGET_CACHE_ENV)
+                .as_deref(),
+            Some("C:\\tmp\\cache.json")
+        );
+    }
+
+    /// Low 9: `always_runs_in_apply() == true` な手順は 2 フェーズ `apply` で Phase 1 の無駄な `Check` を呼ばず
+    /// Phase 2 の `Apply` だけを実行する (通常の `Mode::Check` では従来どおり `Check` を実行する)
+    #[test]
+    fn two_phase_apply_skips_phase1_for_always_run_steps() {
+        type Seen = std::sync::Arc<Mutex<Vec<(&'static str, Mode)>>>;
+        struct AlwaysRunProbe {
+            id: &'static str,
+            order: u16,
+            always_run: bool,
+            seen: Seen,
+        }
+        impl Step for AlwaysRunProbe {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    id: self.id,
+                    order: self.order,
+                    title: "probe",
+                    gate: Gate::Always,
+                    ported: true,
+                }
+            }
+            fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                self.seen.lock().unwrap().push((self.id, mode));
+                ctx.say(format!("{}:{mode:?}", self.id));
+                vec![Outcome::new(Kind::Ok, format!("{}:{mode:?}", self.id))]
+            }
+            fn always_runs_in_apply(&self) -> bool {
+                self.always_run
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                if self.always_run {
+                    ApplyDecision::Run
+                } else {
+                    crate::steps::skip_if_no_action(check_outcomes)
+                }
+            }
+        }
+
+        let make_steps = |seen: &Seen| -> Vec<Box<dyn Step>> {
+            vec![
+                Box::new(AlwaysRunProbe {
+                    id: "normal",
+                    order: 10,
+                    always_run: false,
+                    seen: std::sync::Arc::clone(seen),
+                }),
+                Box::new(AlwaysRunProbe {
+                    id: "always-step",
+                    order: 20,
+                    always_run: true,
+                    seen: std::sync::Arc::clone(seen),
+                }),
+            ]
+        };
+
+        // 1. 2 フェーズ apply: always-step は Check を 0 回、Apply を 1 回だけ実行する
+        let seen_apply: Seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let steps = make_steps(&seen_apply);
+        let sys = SyncFakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "normal");
+        assert_eq!(rows[1].id, "always-step");
+        assert!(rows[1].text.contains("Apply"), "{rows:?}");
+        assert_eq!(
+            *seen_apply.lock().unwrap(),
+            vec![
+                ("normal", Mode::Check),
+                ("always-step", Mode::Apply { force: false }),
+            ]
+        );
+
+        // 2. 通常の check: always-step も通常どおり Mode::Check が実行される
+        let seen_check: Seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let steps = make_steps(&seen_check);
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Check, &steps, 4)
+        };
+        assert_eq!(rows.len(), 2);
+        let recorded = seen_check.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.contains(&("normal", Mode::Check)));
+        assert!(recorded.contains(&("always-step", Mode::Check)));
     }
 }
