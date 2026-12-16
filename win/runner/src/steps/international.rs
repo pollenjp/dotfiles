@@ -35,7 +35,7 @@
 
 use super::import_pr::{self, PrPlan};
 use super::ps1;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::{self, Jv};
@@ -139,7 +139,15 @@ impl Step for International {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        vec![sync(ctx, mode)]
+        sync(ctx, mode)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 
@@ -309,6 +317,27 @@ impl Record {
 
     /// `version` を 1 にして、キーの順に並べた 2 字下げの形 (WSL の `jq -S '.version = 1'`) が今のファイルと違えば書く。ファイルが無く、
     /// 値も無ければ作らない (WSL と同じ)。書いたら true。
+    fn would_save(&self, managed: &Jv) -> bool {
+        let mut copy = Record {
+            path: self.path.clone(),
+            doc: self.doc.clone(),
+        };
+        copy.retain(managed);
+        copy.doc.set("version", Jv::from(1));
+        let exists = copy.path.is_file();
+        let empty = matches!(copy.doc.get("values"), Some(Jv::Object(e)) if e.is_empty());
+        if !exists && empty {
+            return false;
+        }
+        let new = format!("{}\n", copy.doc.sorted().indent(2));
+        let old = exists
+            .then(|| std::fs::read_to_string(&copy.path).ok())
+            .flatten()
+            .and_then(|t| Jv::parse(&t).ok())
+            .map(|v| format!("{}\n", v.sorted().indent(2)));
+        old.as_deref() != Some(new.as_str())
+    }
+
     fn save_if_changed(&mut self) -> std::io::Result<bool> {
         self.doc.set("version", Jv::from(1));
         let exists = self.path.is_file();
@@ -774,18 +803,18 @@ impl Tally {
 }
 
 /// 手順の中身。WSL の script と同じ順に確かめる (managed.json → 記録 → pwsh で読む → 値ごとの判定 → 書く → 記録)。
-fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
+fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let repo = ctx.repo.clone();
     let (managed, mut record, shell) = match prepare(ctx, &repo) {
         Ok(p) => p,
-        Err(o) => return o,
+        Err(o) => return vec![o],
     };
     let n = managed.as_object().map_or(0, Vec::len);
     let (locale, entries) = match &shell {
         None => (None, Vec::new()),
         Some(shell) => match read_windows(ctx, shell, &managed) {
             Ok(w) => (Some(w.locale.clone()), plan(&managed, &w, &record)),
-            Err(o) => return o,
+            Err(o) => return vec![o],
         },
     };
     let at = locale.as_deref().unwrap_or("");
@@ -947,8 +976,10 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 "!! 書いた記録を書けません: {} ({e})",
                 record.path.display()
             ));
-            return Outcome::new(Kind::Failed, "書いた記録を書けない")
-                .note(format!("{} ({e})", record.path.display()));
+            return vec![
+                Outcome::new(Kind::Failed, "書いた記録を書けない")
+                    .note(format!("{} ({e})", record.path.display())),
+            ];
         }
     }
 
@@ -996,7 +1027,14 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     if held {
         outcome = outcome.note("SSH の会話の中なので書いていない。PC のデスクトップの PowerShell で dotfiles apply --steps international を流す (WM_SETTINGCHANGE は、SSH の会話からデスクトップの会話のアプリに届かない)");
     }
-    outcome
+    let mut outcomes = vec![outcome];
+    if !mode.writes()
+        && outcomes[0].kind == Kind::Ok
+        && (unrecorded > 0 || record.would_save(&managed))
+    {
+        outcomes.push(super::record_update_outcome());
+    }
+    outcomes
 }
 
 /// 取り込み (`dotfiles import international [--into <dir>]`。WSL の `--import`): 衝突した値を Windows から managed.json へ写す。Windows には書かない。
@@ -1441,10 +1479,14 @@ mod tests {
             (r, String::from_utf8(out).unwrap())
         }
 
-        /// 手順を流す (行は 1 つ)
+        /// 手順を流す (行は 1 つ。Check / DryRun で記録だけ更新が必要なときは末尾の Info 行を許容)
         fn run(&self, host: &str, mode: Mode) -> (Outcome, String) {
             let (mut rows, out) = self.with_ctx(host, |ctx| International.run(ctx, mode));
-            assert_eq!(rows.len(), 1, "{rows:?}\n{out}");
+            let ok_len = rows.len() == 1
+                || (!mode.writes()
+                    && rows.len() == 2
+                    && rows[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{rows:?}\n{out}");
             (rows.remove(0), out)
         }
 

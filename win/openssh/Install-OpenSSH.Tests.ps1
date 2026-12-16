@@ -518,6 +518,9 @@ Test-Case 'winget キャッシュ: list ヒットは 0 を返す' '0|' {
 Test-Case 'winget キャッシュ: list ミス (truncated=false) は -1978335212 を返す' '-1978335212|' {
     Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', 'NoSuch.App', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
 }
+Test-Case 'winget キャッシュ: list は大文字小文字を区別して一致判定する (-ccontains)' '-1978335212|' {
+    Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', '7ZIP.7ZIP', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+}
 Test-Case 'winget キャッシュ: msstore ヒットは truncated=true でも 0 を返す' '0|' {
     Invoke-WingetCacheScenario -Json $sampleWingetCache -Arguments @('list', '--id', 'XPFCC4CD725961', '--exact', '--source', 'msstore', '--accept-source-agreements', '--disable-interactivity')
 }

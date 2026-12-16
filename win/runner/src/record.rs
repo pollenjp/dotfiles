@@ -69,12 +69,20 @@ impl Records {
         self.map.keys().cloned().collect()
     }
 
-    /// 変わっていれば書く。書いたら true。
-    pub fn save_if_changed(&self) -> std::io::Result<bool> {
+    /// `save_if_changed` を呼んだときにファイルへの書き込みが発生するか (記録の差分または未作成があるか)。
+    pub fn would_save(&self) -> bool {
         if self.map == self.original && self.path.exists() {
-            return Ok(false);
+            return false;
         }
         if self.map.is_empty() && !self.path.exists() {
+            return false;
+        }
+        true
+    }
+
+    /// 変わっていれば書く。書いたら true。
+    pub fn save_if_changed(&self) -> std::io::Result<bool> {
+        if !self.would_save() {
             return Ok(false);
         }
         let text = serde_json::to_string_pretty(&self.map).map_err(std::io::Error::other)?;
@@ -159,6 +167,13 @@ impl FileRecords {
     /// 鍵の一覧 (キーの順)。
     pub fn keys(&self) -> Vec<String> {
         self.files().keys().cloned().collect()
+    }
+
+    /// `save_if_changed` を呼んだときにファイルへの書き込みが発生するか (ファイル未作成・`version != 1`・差分があるか)。
+    pub fn would_save(&self) -> bool {
+        let mut doc = self.doc.clone();
+        doc.insert("version".to_string(), Value::from(1));
+        self.original.as_ref() != Some(&doc)
     }
 
     /// `version` を 1 にして、読んだときと違えば (ファイルが無かったときも) 書く。書いたら true。

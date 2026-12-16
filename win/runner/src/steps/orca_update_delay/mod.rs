@@ -41,7 +41,7 @@ mod json;
 mod tests;
 
 use super::ps1::find_powershell;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil::{self, RunBackup};
 use crate::report::Kind;
@@ -92,6 +92,20 @@ impl Step for OrcaUpdateDelay {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![row(ctx, mode)]
+    }
+
+    /// `Manual` 時に古い maintenance ロック (`Lock::Stale`) の削除が走るため、全 `Ok` のときのみスキップする。
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_all_ok(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["orca", "orca-hub"]
     }
 }
 

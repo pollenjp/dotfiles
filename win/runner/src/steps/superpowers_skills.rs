@@ -21,7 +21,7 @@ use super::linker::{Linker, Source};
 use super::ps1::{encoded_command, find_powershell};
 use super::release_bin::{Fetch, classify};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::agent_render::Agent;
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
@@ -411,6 +411,18 @@ impl Step for SuperpowersSkills {
         skill_deploy::sync_skills_verbatim(ctx, &mut w, &cache, &agent_dir.join("skills"));
         w.run(ctx);
         w.finish(ctx, &record_path, None)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        let record_path = ctx.state_dir.join(format!("{}.deployed.json", self.id()));
+        skip_if_all_ok_with_record(force, check_outcomes, &record_path)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        match self.0 {
+            Agent::Codex => &["agy-superpowers"],
+            _ => &[],
+        }
     }
 }
 

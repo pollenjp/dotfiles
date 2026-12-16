@@ -294,7 +294,7 @@ function Invoke-Winget {
                 if ($pkgId -and $exact -and ($null -ne $cache.list.PSObject.Properties[$srcName]) -and ($null -ne $cache.list.$srcName)) {
                     $entry = $cache.list.$srcName
                     $tokens = @($entry.tokens | ForEach-Object { "$_" })
-                    if ($tokens -contains $pkgId) {
+                    if ($tokens -ccontains $pkgId) {
                         return [pscustomobject]@{ ExitCode = 0; Lines = @() }
                     }
                     $truncated = ($null -ne $entry.PSObject.Properties['truncated']) -and [bool]$entry.truncated

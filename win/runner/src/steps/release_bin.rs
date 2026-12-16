@@ -12,7 +12,7 @@ use super::claude_accounts::{BIN_DIR_REL, PathState, sync_user_path};
 use super::claude_files::replace_file;
 use super::pjp::{channel_ok, locate_cargo, read_toml_string};
 use super::ps1::{find_powershell, run_streaming};
-use super::{Mode, Outcome};
+use super::{ApplyDecision, Mode, Outcome, skip_if_all_ok};
 use crate::build_info::{is_object_name, read_repo_version};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
@@ -379,6 +379,36 @@ fn failed(ctx: &mut Ctx, label: &str, stop: Stop) -> Outcome {
         o = o.note(n);
     }
     o
+}
+
+/// 2 フェーズ `apply` 向けのスキップ判断。
+/// - `Check` が `Kind::Info` (workspace に未 commit の変更がある `worktree` 経路) のときは `Apply` で `cargo build` を行うため `Run`
+/// - `Check` が全 `Kind::Ok` でも、キャッシュ配下の key ディレクトリ数が `spec.keep` を超えていれば古い世代の掃除 (`prune`) が走るため `Run`
+pub fn apply_decision(
+    ctx: &Ctx,
+    spec: &ReleaseBinSpec,
+    check_outcomes: &[Outcome],
+) -> ApplyDecision {
+    if skip_if_all_ok(check_outcomes) == ApplyDecision::Run {
+        return ApplyDecision::Run;
+    }
+    let root = join_segments(&ctx.roots.local_app_data, spec.cache_rel);
+    if count_key_dirs(&root) > spec.keep {
+        return ApplyDecision::Run;
+    }
+    ApplyDecision::Skip
+}
+
+/// `root` 配下にある key 形式 (40 桁 hex 等 `is_object_name`) のサブディレクトリ数。
+fn count_key_dirs(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| is_object_name(&e.file_name().to_string_lossy()))
+        .count()
 }
 
 /// 共通バイナリ配布手順の本体。

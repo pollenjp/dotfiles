@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"] と
-# [tui.keymap.composer] の queue = "tab" / submit = ["enter", "ctrl-enter"] を部分管理する。
+# [tui.keymap.composer] の queue = "tab" / submit = "enter" を部分管理する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -14,13 +14,16 @@
 # ~/.codex/config.toml にはモデル選択・プロファイル・承認ポリシー・MCP サーバーなどユーザー自身や
 # Codex CLI が書き換える設定が入る。dotfiles が管理するのは repo 直下の CLAUDE.md を拾うための
 # `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`,
-# `submit = ["enter", "ctrl-enter"]`) だけとし、既存のキー・テーブル・コメントは一切変えない。
+# `submit = "enter"`) だけとし、既存のキー・テーブル・コメントは一切変えない。
 #
 # composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
 # Enter を queue にすると、作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。queue は Codex の
-# 既定の Tab に戻し、Ctrl+Enter も submit に残す (Ctrl+Enter が届かない端末 (Windows の ConPTY) でも
-# Enter で送れる)。値の配列は Codex の keymap の「別のキーの並び」で、0.170.0 が受ける。
-# 前の値 (queue = "enter" / submit = "ctrl-enter") の config.toml も、この 2 キーだけ書き換えて直す。
+# 既定の Tab に戻す。submit に Ctrl+Enter を足さない: Windows (herdr-app の上の codex.exe) では、改行を含む文を貼ると
+# 行の区切りが ConPTY を通って Ctrl+Enter のキーとして届き、submit に Ctrl+Enter があると 1 行ごとに送ってしまう。
+# Linux は貼り付けが bracketed paste で届くので当たらないが、Ctrl+Enter を submit に置く利点も無いので、Windows の
+# runner (win/runner/src/steps/codex_config.rs) と同じ値にする。
+# 前の値 (queue = "enter" / submit = "ctrl-enter"、その後の submit = ["enter", "ctrl-enter"]) の config.toml も、
+# この 2 キーだけ書き換えて直す (submit は文字列の "enter" だけを期待値とみなすので、配列も書き換わる)。
 # 変更があるときだけ config.toml.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # TOML として壊れているときは上書きせずエラー終了する。
 
@@ -59,7 +62,7 @@ WANT_COMPOSER_HEADER = "[tui.keymap.composer]"
 # 値は文字列 (キー 1 つ) か文字列のリスト (別のキーの並び)。toml_value() で TOML の値の字に直す。
 WANT_COMPOSER_ITEMS = [
     ("queue", "tab"),
-    ("submit", ["enter", "ctrl-enter"]),
+    ("submit", "enter"),
 ]
 
 

@@ -48,7 +48,7 @@
 
 use super::deploy::{self, Action, Gone, Problem, Tally};
 use super::ps1::ps_quote;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::host::PJP_PRIVATE_REPOS;
@@ -109,6 +109,14 @@ impl Step for SshConfig {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         sync(ctx, mode)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap", "op-reason"]
     }
 }
 
@@ -290,8 +298,17 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     }
 
     let force = mode.force();
+    let mut records_dirty = false;
     for item in &items {
-        place_one(ctx, mode, force, item, &mut records, &mut tally);
+        place_one(
+            ctx,
+            mode,
+            force,
+            item,
+            &mut records,
+            &mut tally,
+            &mut records_dirty,
+        );
     }
     let planned_files: Vec<PathBuf> = items.iter().map(|i| i.dst.clone()).collect();
     for key in records.keys() {
@@ -305,6 +322,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
                 &planned_files,
                 &mut records,
                 &mut tally,
+                &mut records_dirty,
             );
         }
     }
@@ -364,7 +382,14 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     }
     let mut outcome = Outcome::new(kind, summary);
     outcome.notes = notes;
-    crlf.into_iter().chain(std::iter::once(outcome)).collect()
+    let mut outcomes: Vec<Outcome> = crlf.into_iter().chain(std::iter::once(outcome)).collect();
+    if !mode.writes()
+        && outcomes.iter().all(|o| o.kind == Kind::Ok)
+        && (records_dirty || records.would_save())
+    {
+        outcomes.push(super::record_update_outcome());
+    }
+    outcomes
 }
 
 /// 1 件を判定して、mode のとおりに出す・書く (files と同じ形の出力)。
@@ -375,6 +400,7 @@ fn place_one(
     item: &Item,
     records: &mut FileRecords,
     tally: &mut Tally,
+    records_dirty: &mut bool,
 ) {
     let shown = item.dst.display().to_string();
     let want = fsutil::sha256_bytes(&item.bytes);
@@ -401,8 +427,12 @@ fn place_one(
         Action::Same => {
             tally.count(action);
             ctx.say(format!("同じです: {shown}"));
-            if recorded.as_deref() != Some(want.as_str()) && mode.writes() {
-                records.set(&item.key, &want);
+            if recorded.as_deref() != Some(want.as_str()) {
+                if mode.writes() {
+                    records.set(&item.key, &want);
+                } else {
+                    *records_dirty = true;
+                }
             }
         }
         Action::Conflict => {
@@ -491,6 +521,7 @@ fn remove_gone(
     planned_files: &[PathBuf],
     records: &mut FileRecords,
     tally: &mut Tally,
+    records_dirty: &mut bool,
 ) {
     let Some(dst) = key_path(ssh_dir, key) else {
         // 記録を手で書き換えでもしない限り無い。.ssh の外を消さないよう触らない
@@ -507,6 +538,8 @@ fn remove_gone(
     if same_file_as_planned(&dst, planned_files) {
         if mode.writes() {
             records.remove(key);
+        } else {
+            *records_dirty = true;
         }
         return;
     }
@@ -517,6 +550,8 @@ fn remove_gone(
         Ok(Gone::Missing) => {
             if mode.writes() {
                 records.remove(key);
+            } else {
+                *records_dirty = true;
             }
         }
         Ok(Gone::Conflict) => {
@@ -1020,7 +1055,11 @@ mod tests {
 
         fn run(&self, sys: &FakeSys, host: &str, mode: Mode) -> (Outcome, String) {
             let (mut outcomes, out) = self.run_all(sys, host, mode);
-            assert_eq!(outcomes.len(), 1, "{outcomes:?}\n{out}");
+            let ok_len = outcomes.len() == 1
+                || (!mode.writes()
+                    && outcomes.len() == 2
+                    && outcomes[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{outcomes:?}\n{out}");
             (outcomes.remove(0), out)
         }
 

@@ -348,9 +348,13 @@ fn remove_recorded_tree(
                     return false;
                 }
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
         } else if w.mode.writes() {
             w.records.remove(&key);
+        } else {
+            w.records_dirty = true;
         }
     }
     if w.mode.writes() {
@@ -380,6 +384,8 @@ fn prune_deployed_files(
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -410,6 +416,8 @@ fn prune_deployed_files(
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{label} が読めない ({e})")),

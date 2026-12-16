@@ -245,19 +245,107 @@ impl WingetNeeds {
     }
 }
 
+/// 2 フェーズ `apply` で、Phase 1 (`Mode::Check`) の結果から Phase 2 (`Mode::Apply { force }`) を省略してよいかの判断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyDecision {
+    /// Phase 1 の `Check` 出力・結果行をそのまま採用し、Phase 2 の `Apply` を省略して安全。
+    Skip,
+    /// Phase 2 の直列 `Apply` を実行する。
+    Run,
+}
+
+/// `check_outcomes` が空でなく、全行が `Kind::Ok | Kind::Info | Kind::Manual` (直す差・失敗・停止なし) なら [`ApplyDecision::Skip`]。
+/// `--force` を読まず、`Ok`/`Info`/`Manual` 時に `Apply` が書き込み・副作用を一切行わない手順向け。
+pub(crate) fn skip_if_no_action(check_outcomes: &[Outcome]) -> ApplyDecision {
+    if !check_outcomes.is_empty()
+        && check_outcomes
+            .iter()
+            .all(|o| matches!(o.kind, Kind::Ok | Kind::Info | Kind::Manual))
+    {
+        ApplyDecision::Skip
+    } else {
+        ApplyDecision::Run
+    }
+}
+
+/// `check_outcomes` が空でなく、全行が `Kind::Ok` なら [`ApplyDecision::Skip`]。
+/// `--force` を読まないが、`Info`/`Manual` 時に `Apply` が書き込み・掃除・ビルドを行い得る手順向け。
+pub(crate) fn skip_if_all_ok(check_outcomes: &[Outcome]) -> ApplyDecision {
+    if !check_outcomes.is_empty() && check_outcomes.iter().all(|o| o.kind == Kind::Ok) {
+        ApplyDecision::Skip
+    } else {
+        ApplyDecision::Run
+    }
+}
+
+/// 置き先の中身は揃っているが、記録ファイル (ハッシュ・鍵・版・余分な鍵の掃除) の更新だけが `apply` で必要なときに
+/// `Check` / `DryRun` が末尾へ添える `Kind::Info` 行 (`dotfiles check` の終了コードには数えず、2 フェーズ `apply` では `ApplyDecision::Run` へ倒す)。
+pub(crate) fn record_update_outcome() -> Outcome {
+    Outcome::new(Kind::Info, "記録の更新が必要 → apply で記録を更新する")
+}
+
+/// `force == false` かつ `check_outcomes` が空でなく全行が `Kind::Ok` かつ `record_path` が既存ファイルなら [`ApplyDecision::Skip`]。
+/// 記録ファイル (`*.deployed.json`・`*.applied.json`・`*.added.json` 等) を持ち、`--force` で衝突等を上書きする手順向け。
+/// 置き先が一致していても記録だけ古い・欠けている・余分な鍵がある場合は、手順の `Check` が [`record_update_outcome`] (`Kind::Info`) を
+/// 添えるため全行 `Kind::Ok` にならず安全に `Run` へ倒れる。
+pub(crate) fn skip_if_all_ok_with_record(
+    force: bool,
+    check_outcomes: &[Outcome],
+    record_path: &std::path::Path,
+) -> ApplyDecision {
+    if !force
+        && !check_outcomes.is_empty()
+        && check_outcomes.iter().all(|o| o.kind == Kind::Ok)
+        && record_path.is_file()
+    {
+        ApplyDecision::Skip
+    } else {
+        ApplyDecision::Run
+    }
+}
+
 pub trait Step: Send + Sync {
     fn info(&self) -> StepInfo;
     /// 手順を流す。出力は `ctx.say`、結果は締めの表の行 (ふつうは 1 つ)。
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome>;
-    /// apply で、後ろの手順 `after` (id) が流れた直後に、この手順をもう一度流すか (`runner::execute` が、apply で流した手順に聞く)。
+    /// apply で、後ろの手順 `after` (id) が流れた直後に、この手順をもう一度流すか。
+    ///
+    /// 従来の直列実行 (`runner::execute`) では apply で流した手順に聞き、2 フェーズ `apply` (`runner::execute_two_phase_apply`) では
+    /// Phase 2 で `Run` した手順 `after` の直後に、Phase 2 でスキップされた先行手順も含む全先行 `on` 手順に対して評価する。
     /// 後ろの手順が、この手順の書いた中身の前提を変えたときに true を返す (git-config は、openssh が OpenSSH を入れて core.sshCommand に
-    /// 書く ssh.exe が変わったとき)。既定は流し直さない
+    /// 書く ssh.exe が変わったとき)。既定は流し直さない。
     fn rerun_after(&self, _ctx: &Ctx, _after: &str) -> bool {
         false
     }
-    /// `check`・`apply --dry-run` の並列実行時に、共有 `winget` キャッシュに事前取得してほしい情報と同時実行制御フラグ。既定は不要
+    /// `check`・`apply --dry-run` (および 2 フェーズ `apply` の Phase 1) の並列実行時に、共有 `winget` キャッシュに事前取得してほしい情報と
+    /// 同時実行制御フラグ。既定は不要
     fn winget_needs(&self) -> WingetNeeds {
         WingetNeeds::default()
+    }
+    /// 2 フェーズ `apply` で、`Check` 結果や `--force` に依らず Phase 2 の直列 `Apply` を必ず実行する手順か。
+    ///
+    /// `true` の手順 (`pjp`・`google-ime` 等) は 2 フェーズ `apply` の Phase 1 並列 `Check` を省き、Phase 2 で直接 `Mode::Apply` を実行する
+    /// (通常の `dotfiles check`・`apply --dry-run` では従来どおり実行される)。既定は `false`。
+    fn always_runs_in_apply(&self) -> bool {
+        false
+    }
+    /// 2 フェーズ `apply` で、Phase 1 (`Mode::Check`) の結果から Phase 2 (`Mode::Apply { force }`) を省略してよいかを返す。
+    ///
+    /// 安全側に倒すため、**既定は常に [`ApplyDecision::Run`]** (省略を明示的 opt-in とし、新手順が精査なしに `Apply` を飛ばす事故を防ぐ)。
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        _check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        ApplyDecision::Run
+    }
+    /// 2 フェーズ `apply` の Phase 2 で、ここに挙げた先行手順の id のいずれかが実際に `Apply` を実行したとき、
+    /// Phase 1 の `apply_decision` が [`ApplyDecision::Skip`] でも安全側に倒して Phase 2 を実行する (下流依存の宣言)。
+    ///
+    /// 既定は空 (`&[]`)。推移的依存は Phase 2 の実行順 (`order` + `<id>.sh`) に沿った 1 パスで自動伝播する。
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 
@@ -651,6 +739,426 @@ mod tests {
         assert_eq!(gate_of("pin-updates").off_reason(&private), None);
         for id in ["bootstrap", "google-ime"] {
             assert_eq!(gate_of(id), Gate::Always, "{id}");
+        }
+    }
+
+    /// 全 112 手順の `apply_after_steps()` が実在する手順 id かつ `steps::all()` 順 (`order` + `<id>.sh`) で
+    /// 厳密に先行する手順だけを指し、重複が無いことを検証する。
+    #[test]
+    fn apply_after_steps_reference_strictly_earlier_steps() {
+        let steps = all();
+        let index_by_id: std::collections::BTreeMap<&str, usize> = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.info().id, i))
+            .collect();
+        for (idx, step) in steps.iter().enumerate() {
+            let id = step.info().id;
+            let mut seen = std::collections::BTreeSet::new();
+            for &dep in step.apply_after_steps() {
+                assert!(
+                    seen.insert(dep),
+                    "{id} の apply_after_steps に重複がある: {dep}"
+                );
+                let Some(&dep_idx) = index_by_id.get(dep) else {
+                    panic!("{id} の apply_after_steps に存在しない手順がある: {dep}");
+                };
+                assert!(
+                    dep_idx < idx,
+                    "{id} (idx={idx}, order={}) の apply_after_steps が後続または自身を指している: {dep} (idx={dep_idx}, order={})",
+                    step.info().order,
+                    steps[dep_idx].info().order
+                );
+            }
+        }
+    }
+
+    /// 主要ステップの 2 フェーズ `apply_decision` 契約を検証する。
+    #[test]
+    fn apply_decision_contracts_for_key_steps() {
+        use crate::manifest::Roots;
+        use crate::testutil::{FakeSys, TempDir};
+
+        let t = TempDir::new("apply-decision");
+        fn make_ctx<'a>(t: &TempDir, sys: &'a FakeSys, out: &'a mut Vec<u8>) -> Ctx<'a> {
+            Ctx {
+                repo: t.path().join("dotfiles"),
+                roots: Roots::from_home(&t.path().join("home")),
+                state_dir: t.path().join("state"),
+                host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+                sys,
+                out,
+            }
+        }
+        let steps = all();
+        let step_of = |id: &str| -> &dyn Step {
+            steps
+                .iter()
+                .find(|s| s.info().id == id)
+                .unwrap_or_else(|| panic!("missing step {id}"))
+                .as_ref()
+        };
+
+        let ok = [Outcome::new(Kind::Ok, "ok")];
+        let info_out = [Outcome::new(Kind::Info, "info")];
+        let manual = [Outcome::new(Kind::Manual, "manual")];
+        let ok_and_manual = [
+            Outcome::new(Kind::Ok, "ok"),
+            Outcome::new(Kind::Manual, "alert"),
+        ];
+        let fix = [Outcome::new(Kind::Fix, "fix")];
+        let missing = [Outcome::new(Kind::Missing, "missing")];
+        let failed = [Outcome::new(Kind::Failed, "failed")];
+
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let ctx = make_ctx(&t, &sys, &mut out);
+
+        // 1. 既定の保守的契約: オーバーライドしていない手順は常に Run
+        struct DefaultStep;
+        impl Step for DefaultStep {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    id: "dummy",
+                    order: 99,
+                    title: "dummy",
+                    gate: Gate::Always,
+                    ported: true,
+                }
+            }
+            fn run(&self, _ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
+                vec![]
+            }
+        }
+        assert_eq!(
+            DefaultStep.apply_decision(&ctx, false, &ok),
+            ApplyDecision::Run
+        );
+
+        // 2. 常に Phase 2 必須 (pjp・google-ime) かつ Phase 1 の無駄な Check 自体を省略する
+        for id in ["pjp", "google-ime"] {
+            assert!(
+                step_of(id).always_runs_in_apply(),
+                "{id} は always_runs_in_apply() == true"
+            );
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, false, &ok),
+                ApplyDecision::Run,
+                "{id} は Ok でも Phase 2 必須"
+            );
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, true, &ok),
+                ApplyDecision::Run,
+                "{id} (--force)"
+            );
+        }
+
+        // 3. ps1・ensure (power 除く)・pin-updates: Ok/Info/Manual は Skip、Missing/Fix/Failed は Run
+        for id in [
+            "winget",
+            "sshd",
+            "claude-desktop",
+            "codex",
+            "7zip",
+            "google-ime-only",
+            "utf8-locale",
+            "pin-updates",
+        ] {
+            let s = step_of(id);
+            for force in [false, true] {
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &ok),
+                    ApplyDecision::Skip,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &info_out),
+                    ApplyDecision::Skip,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &manual),
+                    ApplyDecision::Skip,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &ok_and_manual),
+                    ApplyDecision::Skip,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &fix),
+                    ApplyDecision::Run,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &missing),
+                    ApplyDecision::Run,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &failed),
+                    ApplyDecision::Run,
+                    "{id}"
+                );
+                assert_eq!(
+                    s.apply_decision(&ctx, force, &[]),
+                    ApplyDecision::Run,
+                    "{id}"
+                );
+            }
+        }
+
+        // 3b. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
+        //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
+        //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
+        let bs = step_of("bootstrap");
+        assert_eq!(bs.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(
+            bs.apply_decision(&ctx, false, &info_out),
+            ApplyDecision::Skip
+        );
+        assert_eq!(bs.apply_decision(&ctx, false, &manual), ApplyDecision::Skip);
+        let unreadable_upgrade_manual =
+            [
+                Outcome::new(Kind::Manual, "bootstrap の差がある").note(format!(
+                    "{}Git for Windows",
+                    bootstrap::UNREADABLE_UPGRADE_VERSION_NOTE
+                )),
+            ];
+        assert_eq!(
+            bs.apply_decision(&ctx, false, &unreadable_upgrade_manual),
+            ApplyDecision::Run
+        );
+        assert_eq!(bs.apply_decision(&ctx, false, &fix), ApplyDecision::Run);
+
+        let pwr = step_of("power");
+        assert_eq!(pwr.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(pwr.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+
+        let ok_with_ask_note =
+            [Outcome::new(Kind::Ok, "ok").note("ask-reason の hook を登録しない")];
+        for id in ["claude-hook", "codex-hooks", "agy-hooks"] {
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, false, &ok),
+                ApplyDecision::Skip,
+                "{id}"
+            );
+            assert_eq!(
+                step_of(id).apply_decision(&ctx, false, &ok_with_ask_note),
+                ApplyDecision::Run,
+                "{id} は注記ありなら Phase 2 で再確認"
+            );
+        }
+
+        // 4. powertoys: --force または SSH 会話内では常に Run
+        let pt = step_of("powertoys");
+        assert_eq!(pt.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(
+            pt.apply_decision(&ctx, false, &info_out),
+            ApplyDecision::Skip
+        );
+        assert_eq!(pt.apply_decision(&ctx, true, &ok), ApplyDecision::Run);
+        assert_eq!(pt.apply_decision(&ctx, false, &fix), ApplyDecision::Run);
+        let ssh_sys = FakeSys::new(|_| unreachable!()).with_env("SSH_CONNECTION", "1 2 3 4");
+        let mut ssh_out = Vec::new();
+        let ssh_ctx = make_ctx(&t, &ssh_sys, &mut ssh_out);
+        assert_eq!(pt.apply_decision(&ssh_ctx, false, &ok), ApplyDecision::Run);
+
+        // 5. fancyzones: 記録ファイル両方あり & !force & Ok だけ Skip、--force は Ok でも Run
+        let fz = step_of("fancyzones");
+        assert_eq!(fz.apply_decision(&ctx, false, &ok), ApplyDecision::Run);
+        t.write("state/windows-fancyzones.applied.json", "{}\n");
+        assert_eq!(fz.apply_decision(&ctx, false, &ok), ApplyDecision::Run);
+        t.write("state/windows-fancyzones.assigned.json", "{}\n");
+        assert_eq!(fz.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(fz.apply_decision(&ctx, true, &ok), ApplyDecision::Run);
+        assert_eq!(fz.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+
+        // 6. release_bin (pjp-tools): dirty worktree (Info) は Run、キャッシュ世代 > 3 も Run
+        let pjp_tools = step_of("pjp-tools");
+        assert_eq!(
+            pjp_tools.apply_decision(&ctx, false, &ok),
+            ApplyDecision::Skip
+        );
+        assert_eq!(
+            pjp_tools.apply_decision(&ctx, false, &info_out),
+            ApplyDecision::Run
+        );
+        for i in 0..4 {
+            let dir = format!("home/AppData/Local/dotfiles/pjp-tools/{i:040x}");
+            std::fs::create_dir_all(t.path().join(dir)).unwrap();
+        }
+        assert_eq!(
+            pjp_tools.apply_decision(&ctx, false, &ok),
+            ApplyDecision::Run
+        );
+
+        // 7. orca-update-delay: Ok のみ Skip、Manual は Lock::Stale 掃除のため Run
+        let oud = step_of("orca-update-delay");
+        assert_eq!(oud.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(oud.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+
+        // 8. herdr-app-keys・claude-skill-overrides: 記録破損の note が付いた Ok は Run
+        let ok_with_note = [Outcome::new(Kind::Ok, "ok").note("記録が読めない")];
+        t.write("state/herdr-app-keys.applied.json", "{}\n");
+        t.write("state/claude-skill-overrides.applied.json", "{}\n");
+        assert_eq!(
+            step_of("herdr-app-keys").apply_decision(&ctx, false, &ok),
+            ApplyDecision::Skip
+        );
+        assert_eq!(
+            step_of("herdr-app-keys").apply_decision(&ctx, false, &ok_with_note),
+            ApplyDecision::Run
+        );
+        assert_eq!(
+            step_of("claude-skill-overrides").apply_decision(&ctx, false, &ok),
+            ApplyDecision::Skip
+        );
+        assert_eq!(
+            step_of("claude-skill-overrides").apply_decision(&ctx, false, &ok_with_note),
+            ApplyDecision::Run
+        );
+
+        // 9. 記録ファイル型全 27 手順 (24 Ok+Rec + fancyzones + claude-skill-overrides + herdr-app-keys) は、
+        //    記録ファイル自体が存在しても Check が record_update_outcome() (Kind::Info) を返したら必ず Run になる
+        let ok_and_rec_update = [Outcome::new(Kind::Ok, "ok"), record_update_outcome()];
+        let record_steps: &[(&str, &str)] = &[
+            ("files", files::RECORD_FILE),
+            ("ssh-config", ssh_config::RECORD_FILE),
+            ("port-forward", port_forward::RECORD_FILE),
+            ("terminal", terminal::RECORD_FILE),
+            ("international", international::RECORD_FILE),
+            ("starship-init", starship_init::RECORD_FILE),
+            ("powershell-profile", powershell_profile::RECORD_FILE),
+            ("cc-pages", cc_pages::RECORD),
+            ("git-config", git_config::RECORD_FILE),
+            ("herdr-app-mods", herdr_app_mods::RECORD_FILE),
+            ("herdr-app-pjp-spaces", herdr_app_pjp_spaces::RECORD_FILE),
+            ("claude-accounts", claude_accounts::RECORD_FILE),
+            ("agy-files", agy_files::RECORD_FILE),
+            ("agy-skills", agy_skills::RECORD_FILE),
+            ("claude-files", claude_files::RECORD_FILE),
+            ("claude-skills", claude_skills::RECORD_FILE),
+            ("claude-t3", claude_t3::RECORD_FILE),
+            ("codex-files", codex_files::RECORD_FILE),
+            ("codex-skills", codex_skills::RECORD_FILE),
+            ("agy-agent-skills", "agy-agent-skills.deployed.json"),
+            ("claude-agent-skills", "claude-agent-skills.deployed.json"),
+            ("codex-agent-skills", "codex-agent-skills.deployed.json"),
+            ("agy-superpowers", "agy-superpowers.deployed.json"),
+            ("codex-superpowers", "codex-superpowers.deployed.json"),
+            ("fancyzones", fancyzones::RECORD_FILE),
+            (
+                "claude-skill-overrides",
+                claude_skill_overrides::RECORD_FILE,
+            ),
+            ("herdr-app-keys", herdr_app_keys::RECORD_FILE),
+        ];
+        assert_eq!(record_steps.len(), 27);
+        for (id, rec_file) in record_steps {
+            t.write(&format!("state/{rec_file}"), "{}\n");
+            let s = step_of(id);
+            assert_eq!(
+                s.apply_decision(&ctx, false, &ok),
+                ApplyDecision::Skip,
+                "{id}: 記録ファイルあり・全行 Ok なら Skip"
+            );
+            assert_eq!(
+                s.apply_decision(&ctx, false, &ok_and_rec_update),
+                ApplyDecision::Run,
+                "{id}: 記録更新必要 (Info) があるときは必ず Run"
+            );
+        }
+    }
+
+    /// 記録ファイル自体は存在するがハッシュが古い・鍵が欠けている状態で、中身は repo と一致している場合、
+    /// `Mode::Check` が `record_update_outcome()` を返し `apply_decision` が `Run` になり、`Mode::Apply` で記録が修復される
+    #[test]
+    fn stale_record_file_triggers_two_phase_apply_and_repairs_record() {
+        use crate::host::{Groups, HostValues};
+        use crate::manifest::Roots;
+        use crate::testutil::{FakeSys, TempDir};
+        use std::path::Path;
+
+        let t = TempDir::new("stale-record");
+        // files 手順: 置き先の中身は repo と同じだが、記録ファイルのハッシュが古い
+        t.write("dotfiles/win/a.txt", "hello\n");
+        t.write(
+            "dotfiles/win/manifest.toml",
+            "[[files]]\nsrc = \"a.txt\"\ndst = \"%USERPROFILE%/a.txt\"\n",
+        );
+        t.write("home/a.txt", "hello\n");
+        let dst_key = t.path().join("home").join("a.txt");
+        let stale_json = serde_json::json!({
+            dst_key.to_string_lossy().into_owned(): "0000000000000000000000000000000000000000000000000000000000000000"
+        });
+        t.write(
+            &format!("state/{}", files::RECORD_FILE),
+            &format!("{}\n", serde_json::to_string_pretty(&stale_json).unwrap()),
+        );
+
+        let sys = FakeSys::new(|_| unreachable!());
+        let host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
+        let run_files = |mode: Mode| {
+            let mut out = Vec::new();
+            let mut ctx = Ctx {
+                repo: t.path().join("dotfiles"),
+                roots: Roots::from_home(&t.path().join("home")),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            let outcomes = files::Files.run(&mut ctx, mode);
+            let decision = files::Files.apply_decision(&ctx, false, &outcomes);
+            (outcomes, decision)
+        };
+
+        // 1. 記録が古い状態の Check: Ok + Info (記録の更新が必要) → ApplyDecision::Run
+        let (check1, dec1) = run_files(Mode::Check);
+        assert_eq!(check1.len(), 2, "{check1:?}");
+        assert_eq!(check1[0].kind, Kind::Ok);
+        assert_eq!(check1[1], record_update_outcome());
+        assert_eq!(dec1, ApplyDecision::Run);
+
+        // 2. Apply で記録を修復
+        let (applied, _) = run_files(Mode::Apply { force: false });
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].kind, Kind::Ok);
+
+        // 3. 修復後の Check: Ok のみ → ApplyDecision::Skip
+        let (check2, dec2) = run_files(Mode::Check);
+        assert_eq!(check2.len(), 1, "{check2:?}");
+        assert_eq!(check2[0].kind, Kind::Ok);
+        assert_eq!(dec2, ApplyDecision::Skip);
+    }
+
+    /// 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら
+    /// 必ず `apply_after_steps()` に `"winget"` を含むことを検証し、新手順追加時の漏れを防ぐ
+    #[test]
+    fn ps1_and_ensure_winget_needs_match_apply_after_steps() {
+        for spec in ps1::SPECS {
+            let step = ps1::Ps1Step(spec);
+            let needs = step.winget_needs();
+            if spec.id != "winget" && (needs.any_cache() || needs.direct_winget) {
+                assert!(
+                    step.apply_after_steps().contains(&"winget"),
+                    "Ps1Step '{}' は winget_needs={needs:?} だが apply_after_steps に \"winget\" が無い",
+                    spec.id
+                );
+            }
+        }
+        for spec in ensure::SPECS {
+            let step = ensure::EnsureStep(spec);
+            let needs = step.winget_needs();
+            if needs.any_cache() || needs.direct_winget {
+                assert!(
+                    step.apply_after_steps().contains(&"winget"),
+                    "EnsureStep '{}' は winget_needs={needs:?} だが apply_after_steps に \"winget\" が無い",
+                    spec.id
+                );
+            }
         }
     }
 }

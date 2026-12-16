@@ -29,7 +29,7 @@
 //!   自動で足せないときは、`dotfiles.ps1` を読む行より前に同じ 1 行を手で足す道を添える
 
 use super::powershell_profile::{self, MARKER, Manual, contains, is_utf16, warn};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil::RunBackup;
 use crate::record::Records;
@@ -69,7 +69,15 @@ impl Step for StarshipInit {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        vec![sync(ctx, mode)]
+        sync(ctx, mode)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 
@@ -92,26 +100,29 @@ impl Place {
 }
 
 /// 手順の中身 (記録 → pwsh → init の行 → 順番 → 足した記録 → UTF-16 → 足す)。
-fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
+fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let record_path = ctx.state_dir.join(RECORD_FILE);
     let mut records = match Records::load_with(&record_path, BROKEN_HINT) {
         Ok(r) => r,
         Err(e) => {
             ctx.say(format!("!! {e}"));
-            return Outcome::new(Kind::Failed, "足した記録が壊れている").note(e);
+            return vec![Outcome::new(Kind::Failed, "足した記録が壊れている").note(e)];
         }
     };
     let manual = manual();
     let (win_profile, profile) = match powershell_profile::locate(ctx, &manual) {
         Ok(found) => found,
-        Err(outcome) => return outcome,
+        Err(outcome) => return vec![outcome],
     };
     let current = match std::fs::read(&profile) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             ctx.say(format!("!! $PROFILE が読めません: {win_profile} ({e})"));
-            return Outcome::new(Kind::Failed, format!("$PROFILE が読めない ({e})"));
+            return vec![Outcome::new(
+                Kind::Failed,
+                format!("$PROFILE が読めない ({e})"),
+            )];
         }
     };
     let recorded = records.get(&win_profile) == Some(ADDED);
@@ -124,7 +135,7 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             if mode.writes() {
                 records.set(&win_profile, ADDED);
                 if let Err(e) = records.save_if_changed() {
-                    return record_failed(ctx, &record_path, e);
+                    return vec![record_failed(ctx, &record_path, e)];
                 }
             } else {
                 ctx.say("足した記録はまだありません (apply で、この行を見て記録だけ作ります)。");
@@ -140,13 +151,19 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                     "dotfiles.ps1 より後ろで init すると、Vi モードのモードが替わるたびにプロンプトを 2 回描き直します。notepad $PROFILE で、この行を dotfiles.ps1 を読む行より前へ移してください (runner は動かしません)。".to_string(),
                 ],
             );
-            return Outcome::new(
-                Kind::Manual,
-                "starship の init の行が dotfiles.ps1 を読む行より後ろにある → 前へ移す (runner は動かさない)",
-            )
-            .note("notepad $PROFILE で、starship の init の行を dotfiles.ps1 を読む行より前へ移す (後ろで init すると、Vi モードのモードが替わるたびにプロンプトを 2 回描き直す。win/README.md の「starship」)");
+            return vec![
+                Outcome::new(
+                    Kind::Manual,
+                    "starship の init の行が dotfiles.ps1 を読む行より後ろにある → 前へ移す (runner は動かさない)",
+                )
+                .note("notepad $PROFILE で、starship の init の行を dotfiles.ps1 を読む行より前へ移す (後ろで init すると、Vi モードのモードが替わるたびにプロンプトを 2 回描き直す。win/README.md の「starship」)"),
+            ];
         }
-        return Outcome::new(Kind::Ok, "init の行がある");
+        let mut outcomes = vec![Outcome::new(Kind::Ok, "init の行がある")];
+        if !mode.writes() && !recorded {
+            outcomes.push(super::record_update_outcome());
+        }
+        return outcomes;
     }
 
     if recorded && !mode.force() {
@@ -161,11 +178,13 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 ),
             ],
         );
-        return Outcome::new(
-            Kind::Manual,
-            "以前 $PROFILE に足した init の 1 行が無い (Windows 側で外したのなら、そのままでよい)",
-        )
-        .note(format!("足し直すなら {AGAIN}"));
+        return vec![
+            Outcome::new(
+                Kind::Manual,
+                "以前 $PROFILE に足した init の 1 行が無い (Windows 側で外したのなら、そのままでよい)",
+            )
+            .note(format!("足し直すなら {AGAIN}")),
+        ];
     }
 
     if let Some(bytes) = &current
@@ -177,8 +196,9 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 "$PROFILE が UTF-16 なので書き足しません: {win_profile}"
             )]),
         );
-        return Outcome::new(Kind::Manual, "$PROFILE が UTF-16 なので書き足さない")
-            .note(manual.note);
+        return vec![
+            Outcome::new(Kind::Manual, "$PROFILE が UTF-16 なので書き足さない").note(manual.note),
+        ];
     }
 
     if let Some(cur) = current.as_deref()
@@ -191,11 +211,13 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                 "dotfiles.ps1 を読む行が前の行の続き (行末の `) なので、差し込みません: {win_profile}"
             )]),
         );
-        return Outcome::new(
-            Kind::Manual,
-            "dotfiles.ps1 を読む行が前の行の続き (行末の `) なので差し込まない",
-        )
-        .note(manual.note);
+        return vec![
+            Outcome::new(
+                Kind::Manual,
+                "dotfiles.ps1 を読む行が前の行の続き (行末の `) なので差し込まない",
+            )
+            .note(manual.note),
+        ];
     }
 
     let (bytes, place) = with_line(current.as_deref());
@@ -215,11 +237,11 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             ctx.say(format!(
                 "starship の init の 1 行がありません (apply で{after_particle}に足す): {win_profile}"
             ));
-            pending
+            vec![pending]
         }
         Mode::DryRun { .. } => {
             ctx.say(format!("[dry-run] 1 行を足す ({where_}): {win_profile}"));
-            pending
+            vec![pending]
         }
         Mode::Apply { .. } => {
             if place == Place::Before {
@@ -230,11 +252,13 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                     ctx.say(format!(
                         "!! 書き直す前の $PROFILE を写せないので書きません: {win_profile} ({e})"
                     ));
-                    return Outcome::new(
-                        Kind::Failed,
-                        format!("書き直す前の $PROFILE を写せない ({e})"),
-                    )
-                    .note(manual.note);
+                    return vec![
+                        Outcome::new(
+                            Kind::Failed,
+                            format!("書き直す前の $PROFILE を写せない ({e})"),
+                        )
+                        .note(manual.note),
+                    ];
                 }
                 if let Some(dir) = backup.dir() {
                     ctx.say(format!(
@@ -245,19 +269,21 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
             }
             if let Err(e) = write_profile(&profile, current.as_deref(), place, &bytes) {
                 ctx.say(format!("!! $PROFILE に書けません: {win_profile} ({e})"));
-                return Outcome::new(Kind::Failed, format!("$PROFILE に書けない ({e})"))
-                    .note(manual.note);
+                return vec![
+                    Outcome::new(Kind::Failed, format!("$PROFILE に書けない ({e})"))
+                        .note(manual.note),
+                ];
             }
             ctx.say(format!("足しました ({where_}): {win_profile}"));
             records.set(&win_profile, ADDED);
             if let Err(e) = records.save_if_changed() {
-                return record_failed(ctx, &record_path, e);
+                return vec![record_failed(ctx, &record_path, e)];
             }
             ctx.say("開いている PowerShell では . $PROFILE で読み直してください (starship が入るまで、この行は何もしません。入れるのは手順 starship)。");
-            Outcome::new(
+            vec![Outcome::new(
                 Kind::Ok,
                 format!("$PROFILE に init の 1 行を足した ({where_})"),
-            )
+            )]
         }
     }
 }
@@ -548,7 +574,11 @@ mod tests {
                 step.run(&mut ctx, mode)
             };
             let out = String::from_utf8(out).unwrap();
-            assert_eq!(outcomes.len(), 1, "{outcomes:?}\n{out}");
+            let ok_len = outcomes.len() == 1
+                || (!mode.writes()
+                    && outcomes.len() == 2
+                    && outcomes[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{outcomes:?}\n{out}");
             (outcomes.remove(0), out)
         }
 

@@ -18,7 +18,7 @@
 
 use super::herdr_app_pjp_spaces::MOD as HUB_MOD;
 use super::linker::{Linker, Source};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::is_link;
@@ -100,6 +100,14 @@ impl Step for HerdrAppMods {
         }
         prune(ctx, &mut w, &mods_dir, &keep, &[HUB_MOD]);
         w.finish(ctx, &record_path, None)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app"]
     }
 }
 
@@ -265,8 +273,14 @@ pub fn prune(ctx: &mut Ctx, w: &mut Linker, mods_dir: &Path, keep: &Keep, leave:
             continue;
         }
         if let Some(current) = keep.get(&rel_key(rel)) {
-            if *current != key && w.mode.writes() && w.records.get(current).is_some() {
-                w.records.remove(&key);
+            if *current != key {
+                if w.mode.writes() {
+                    if w.records.get(current).is_some() {
+                        w.records.remove(&key);
+                    }
+                } else {
+                    w.records_dirty = true;
+                }
             }
             continue;
         }
@@ -284,6 +298,8 @@ pub fn prune(ctx: &mut Ctx, w: &mut Linker, mods_dir: &Path, keep: &Keep, leave:
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -313,6 +329,8 @@ pub fn prune(ctx: &mut Ctx, w: &mut Linker, mods_dir: &Path, keep: &Keep, leave:
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{shown} が読めない ({e})")),
@@ -483,7 +501,7 @@ mod tests {
             "{}\n",
         );
         let (o, out) = e.run(Mode::Check);
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Info], "{o:?}\n{out}");
         assert!(o[0].text.contains("同じ 3"), "{o:?}");
         assert!(!e.t.path().join("state").join(RECORD_FILE).exists());
         let (o, _) = e.run(APPLY);
@@ -599,7 +617,7 @@ mod tests {
         let (o, _) = e.run_with(APPLY, sys(&plain));
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
         let (o, out) = e.run_with(Mode::Check, sys(&other));
-        assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Info], "{o:?}\n{out}");
         assert!(o[0].text.contains("削除 0 / 同じ 3"), "{o:?}");
         assert!(!out.contains("消す"), "{out}");
         let (o, out) = e.run_with(APPLY, sys(&other));

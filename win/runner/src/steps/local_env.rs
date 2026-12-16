@@ -28,7 +28,7 @@
 //! - 印の無い古いテンプレート (ADR 021 の前の Linux の script が置いたもの) は見分けない (Windows には置かれていない)
 //! - `XDG_CONFIG_HOME` が相対パスなら書かない (runner は clone の中で流れるので、そこに秘密を置くファイルを作らない)
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::report::Kind;
@@ -92,6 +92,19 @@ impl Step for LocalEnv {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![sync(ctx, mode)]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-files", "claude-skills"]
     }
 }
 
