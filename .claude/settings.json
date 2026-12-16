@@ -2,11 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR\"/.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py; [ -f \"$f\" ] || exit 0; python3 \"$f\" hook --agent claude || exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR\"/.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py; [ -f \"$f\" ] || exit 0; python3 -c '' </dev/null >/dev/null 2>&1 || exit 0; python3 \"$f\" hook --agent claude || exit 1",
             "timeout": 30
           }
         ]

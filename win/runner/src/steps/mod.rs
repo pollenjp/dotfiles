@@ -46,6 +46,8 @@ pub mod herdr_app_mods;
 pub mod herdr_app_pjp_spaces;
 pub mod import_pr;
 pub mod international;
+#[cfg(test)]
+mod link_picker_ps1;
 pub mod linker;
 pub mod local_env;
 pub mod mise_shims_path;
@@ -494,6 +496,7 @@ mod tests {
                 (97, "google-drive"),
                 (97, "herdr-app"),
                 (97, "line"),
+                (97, "link-picker"),
                 (97, "mise"),
                 (97, "nerd-font"),
                 (97, "nodejs"),

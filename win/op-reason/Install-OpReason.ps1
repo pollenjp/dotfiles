@@ -9,7 +9,7 @@ PowerShell では dotfiles.ps1 の Install-OpReason から呼ぶ (win/README.md 
 op-reason は 1Password CLI (op) の wrapper (自作の OSS)。WSL の op (dotfiles の home/modules/op-reason.nix が入れる、Release の
 Linux の実行ファイル) は、呼び出しごとに Windows の op-reason.exe (動かないときは隣の launcher.ps1) を起こして承認の窓を出す。
 Windows の部品 (op-reason.exe・launcher.ps1・powershell-entry\・SKILL.md・README・ライセンス) は、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.11.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.12.0 まで同じ取り決め)。
 
 v0.11.0 から既定の導入方式は Per-User x64 MSI インストーラー (op-reason-windows.msi、管理者権限・UAC 不要)。固定した版の MSI を
 GitHub の Release から落とし、SHA-256 が表 (Get-OpReasonReleases) の Msi と合うときだけ msiexec /i ... /qn で %LOCALAPPDATA%\Programs\op-reason
@@ -74,7 +74,7 @@ op-reason.exe が止められる環境向け)。Windows の runner はホスト�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.11.0',
+    [string]$Version = '0.12.0',
     [switch]$Check,
     [string]$InstallDir = '',
     [ValidateSet('per-call', 'show-only', 'off')]
@@ -147,6 +147,11 @@ function Get-OpReasonReleases {
             Msi  = '7b9e0476b7930c498fe44565238ff2f9f471d886ed733fbb33cc9dd769e7f510'
             Zip  = '89d2e1c43fbaeb1f313ef1e07b7f851d5d14d3031201ac350cca78510df26a78'
             Tree = 'b66a41c1719874abcd855ba0b9909d002306923ede4d8b123c442d3ea544c794'
+        }
+        '0.12.0' = @{
+            Msi  = '557c01ac5bb24cab6c4ee6b5ff9090360fcf3f834736374cf36744a9af08f086'
+            Zip  = 'ea9e992b8a0eb067543540022c5bbc716d54cde2869a7ba9af892d844d148a13'
+            Tree = '647aeedee491b5ddd4471259737264ed583e0040abf651732672005bb5600521'
         }
     }
 }
