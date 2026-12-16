@@ -1,11 +1,12 @@
 // pjp-hub-panel (herdr-app の mod。隣の mods/pjp-hub-panel/) の「問いを開くボタン」(main.js の頭のコメントの「問いを開くボタン」) の
 // 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」)、
-// 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない。頭のコメントの「字を選んで写す」) を、
+// 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない。頭のコメントの「字を選んで写す」)、
+// 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」) を、
 // herdr-app の外 (node) で確かめる。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
@@ -174,6 +175,7 @@ before(async () => {
   copyFileSync(join(modDir, "main.js"), join(work, "main.mjs"));
   copyFileSync(join(modDir, "questions-pane.js"), join(work, "questions-pane.js"));
   copyFileSync(join(modDir, "merge-step.js"), join(work, "merge-step.js"));
+  copyFileSync(join(modDir, "step-choices.js"), join(work, "step-choices.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -739,4 +741,190 @@ test("木: 作った answer で押した印があれば、段の下に確かめ�
   };
   walk(el);
   assert.ok(found.some((s) => s.includes("を送る?")), inspect(found));
+});
+
+// ---- 段の選択肢 (step-choices.js と、木の段の札・箱・送り方。頭のコメントの「段の選択肢」) ----------------------------------------
+
+const sc = await import(pathToFileURL(join(modDir, "step-choices.js")).href);
+const APPLY = [
+  { label: "apply-all", answer: "/pjp-dotfiles-apply-all" },
+  { label: "apply-single", answer: "/pjp-dotfiles-apply-single local" },
+  { label: "apply済み", answer: "TKT-1 dotfiles の反映 -> 当てた" },
+];
+const APPLY_ANSWERS = APPLY.map((x) => x.answer);
+
+test("choicesOf: label と answer が押せる 1 行の字の要素だけを並びのまま。label は前後の空白を除き、同じ answer の 2 つ目は捨てる", () => {
+  assert.deepEqual(sc.choicesOf(APPLY), APPLY);
+  const raw = [
+    { label: " a ", answer: "x -> a" },
+    { label: "", answer: "x -> b" },
+    { label: "  ", answer: "x -> c" },
+    { label: "d", answer: "" },
+    { label: "e", answer: "x\ny" },
+    { label: "f\nf", answer: "x -> f" },
+    { label: 1, answer: "x -> g" },
+    null,
+    "h",
+    { label: "a2", answer: "x -> a" },
+    { label: "i", answer: "x -> i" },
+  ];
+  assert.deepEqual(sc.choicesOf(raw), [
+    { label: "a", answer: "x -> a" },
+    { label: "i", answer: "x -> i" },
+  ]);
+});
+
+test("choicesOf: 配列でない・押せる要素が無いなら null", () => {
+  for (const v of [undefined, null, "a", {}, [], [{ label: "", answer: "" }], [null]]) assert.equal(sc.choicesOf(v), null, inspect(v));
+});
+
+test("answerOf: 空白だけ・改行・制御文字・行と段落の区切りを含む字と、字でない値は null", () => {
+  assert.equal(sc.answerOf("/pjp-dotfiles-apply-all"), "/pjp-dotfiles-apply-all");
+  const bad = ["", "  ", "a\nb", "a\rb", "a\tb", "a\u0000", "a\u007f", "a\u0085", `a${String.fromCharCode(0x2028)}`, `a${String.fromCharCode(0x2029)}`, 1, null, undefined];
+  for (const v of bad) assert.equal(sc.answerOf(v), null, inspect(v));
+});
+
+test("choiceSig: 頭に \\u0001 を置いて並べ、answer の字 (制御文字を含まない) と重ならない", () => {
+  const sig = sc.choiceSig(["a", "b"]);
+  assert.equal(sig, "\u0001a\u0001b");
+  assert.equal(sc.answerOf(sig), null);
+  assert.notEqual(sc.choiceSig(["a", "b"]), sc.choiceSig(["b", "a"]));
+});
+
+test("readChoiceMark: 選ぶ前 (answer が空) と送った後を読み、形の違う印は null", () => {
+  const choices = APPLY_ANSWERS;
+  assert.deepEqual(sc.readChoiceMark({ answer: "", choices, choice: "", sent: false }), { answer: "", choices, choice: "", sent: false });
+  assert.deepEqual(sc.readChoiceMark({ answer: choices[0], choices, choice: "apply-all", sent: true }), { answer: choices[0], choices, choice: "apply-all", sent: true });
+  // 空の answer で sent が true は、送っていないとみる
+  assert.deepEqual(sc.readChoiceMark({ answer: "", choices, sent: true }), { answer: "", choices, choice: "", sent: false });
+  // 送っていない印に answer があっても、選んでいないとみる (ハブは拾わない)
+  assert.deepEqual(sc.readChoiceMark({ answer: choices[1], choices, sent: false }), { answer: "", choices, choice: "", sent: false });
+  const bads = [
+    { answer: "", choices: [] },
+    { answer: "", choices: "x" },
+    { answer: "", choices: ["a", "a"] },
+    { answer: "", choices: ["a", ""] },
+    { answer: "z", choices: ["a"], sent: true },
+    { answer: null, choices: ["a"] },
+    null,
+  ];
+  for (const bad of bads) assert.equal(sc.readChoiceMark(bad), null, inspect(bad));
+});
+
+// 要素の木から、字の子 (TextView でない素の字) を拾う
+function plainKids(el) {
+  const out = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    for (const k of node.kids) if (typeof k === "string") out.push(k);
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return out;
+}
+
+const applySec = (step) => ({ type: "work", id: "work", rows: [{ id: "E", title: "e", steps: [{ label: "PR", state: "done" }, step] }] });
+const applyKey = () => ["work", "E", "当てる", sc.choiceSig(APPLY_ANSWERS)].join("\u0000");
+const openMark = () => ({ section: "work", row: "E", label: "当てる", answer: "", choices: APPLY_ANSWERS, choice: "", at: "", sent: false });
+// 印の控えを書いたことにする (ファイルには書かない)
+const applyOp = (book, op) => {
+  const next = op(book.cur);
+  if (next) book.cur = next;
+};
+
+test("木: choices のある段は押せる札で、ヒントに選択肢の label を並べる。choices が answer より先で、merge の段にも answer を作らない", () => {
+  const sec = {
+    type: "work",
+    id: "work",
+    rows: [
+      { id: "E", title: "e", steps: [{ label: "当てる", state: "active", choices: APPLY, answer: "E -> 当てた" }] },
+      { id: "F", title: "f", steps: [{ label: "merge", state: "active", choices: [{ label: "今", answer: "F -> merge して" }] }], children: [pr("dotfiles#20")] },
+      { id: "G", title: "g", steps: [{ label: "当てる", state: "active", choices: [{ label: "", answer: "" }], answer: "G -> 当てた" }] },
+    ],
+  };
+  const v = treePanel({ sections: [sec] });
+  const tips = tooltips(v.workTree(sec, "work", C)).filter((t) => t.startsWith("押すと"));
+  assert.deepEqual(tips, [
+    "押すと選択肢 (apply-all・apply-single・apply済み) を出す (選ぶとハブに送る)",
+    "押すと選択肢 (今) を出す (選ぶとハブに送る)",
+    // 押せる選択肢の無い choices は無いものとみて、answer で押せる
+    "押すと「G -> 当てた」をハブに送る (送る前に確かめる)",
+  ]);
+});
+
+test("木: choices の段を押すと、answer が空の字で choices を持つ印を書き、もう一度押すと外す", () => {
+  const v = treePanel({ sections: [applySec({ label: "当てる", state: "active", choices: APPLY })] });
+  v.commitMarks = applyOp;
+  const cx = fakeCx();
+  const info = { section: "work", row: "E", label: "当てる", answer: null, choices: APPLY_ANSWERS };
+  v.pressStep(info, cx);
+  const m = v.sp.cur.get(applyKey());
+  assert.equal(m.answer, "");
+  assert.deepEqual(m.choices, APPLY_ANSWERS);
+  assert.equal(m.sent, false);
+  assert.equal(m.choice, "");
+  v.pressStep(info, cx);
+  assert.equal(v.sp.cur.size, 0);
+});
+
+test("木: choices の段の印があれば、段の下に選択肢のボタン (ヒントは送る answer) と「やめる」の箱を出す", () => {
+  const sec = applySec({ label: "当てる", state: "active", choices: APPLY });
+  const v = treePanel({ sections: [sec] });
+  v.busy = false;
+  v.sp.cur.set(applyKey(), openMark());
+  const el = v.workTree(sec, "work", C);
+  const t = plainKids(el);
+  assert.ok(t.includes("当てる: 選んでハブに送る"), inspect(t));
+  for (const x of ["apply-all", "apply-single", "apply済み", "やめる"]) assert.ok(t.includes(x), x);
+  const tips = tooltips(el);
+  assert.ok(tips.includes("もう一度押すと、選ばずに閉じる"));
+  for (const x of APPLY) assert.ok(tips.includes(`「${x.answer}」を送る`), x.answer);
+});
+
+test("木: 選択肢を押すと、その answer を送り、印に answer と choice を書いて sent にする。送った印は「送った」の 1 行", async () => {
+  const sec = applySec({ label: "当てる", state: "active", choices: APPLY });
+  const v = treePanel({ sections: [sec] });
+  const pk = applyKey();
+  v.busy = false;
+  v.sp.cur.set(pk, openMark());
+  const sent = [];
+  v.sendToTerminal = async (text) => {
+    sent.push(text);
+    return { ok: true, term: "t1" };
+  };
+  v.stageMarks = applyOp;
+  v.writeMarks = async () => true;
+  const cx = fakeCx();
+  // 選択肢に無い answer は送らない
+  v.sendStep(pk, cx, { label: "x", answer: "/other" });
+  await cx.done();
+  assert.deepEqual(sent, []);
+  v.sendStep(pk, cx, APPLY[0]);
+  await cx.done();
+  assert.deepEqual(sent, ["/pjp-dotfiles-apply-all"]);
+  const m = v.sp.cur.get(pk);
+  assert.equal(m.sent, true);
+  assert.equal(m.answer, "/pjp-dotfiles-apply-all");
+  assert.equal(m.choice, "apply-all");
+  assert.equal(v.busy, false);
+  const el = v.workTree(sec, "work", C);
+  assert.ok(plainKids(el).includes("✓ 「apply-all」を送った (/pjp-dotfiles-apply-all)"), inspect(plainKids(el)));
+  // 送った段は押せない (ヒントだけ)
+  assert.ok(tooltips(el).includes("送った (ハブが段を進めるまで、下に「送った」と出す)"));
+});
+
+test("木: 選択肢を送れなければ、箱にわけを出し、印は answer が空の字・sent が false のまま", async () => {
+  const v = treePanel({ sections: [applySec({ label: "当てる", state: "active", choices: APPLY })] });
+  const pk = applyKey();
+  v.busy = false;
+  v.sp.cur.set(pk, openMark());
+  v.sendToTerminal = async () => ({ ok: false, msg: "端末 t1 が確かめの画面で止まっている (blocked)。端末で答えてから送る" });
+  const cx = fakeCx();
+  v.sendStep(pk, cx, APPLY[1]);
+  await cx.done();
+  const m = v.sp.cur.get(pk);
+  assert.equal(m.sent, false);
+  assert.equal(m.answer, "");
+  assert.match(v.stepMsg[pk], /blocked/);
 });
