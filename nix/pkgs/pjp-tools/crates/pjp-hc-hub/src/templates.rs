@@ -1,18 +1,22 @@
-//! ハブの決まりのファイルの雛形 (`assets/hub/`。Orca のハブ ([`Flavor::Orca`]) で替えるものは `assets/hub/orca/`)。exe に埋め込み、
+//! ハブの決まりのファイルの雛形 (`assets/hub/`。Orca のハブ ([`Flavor::Orca`]) で替えるものは `assets/hub/orca/`、T3 Code のハブ
+//! ([`Flavor::T3`]) で替えるものは `assets/hub/t3/`)。exe に埋め込み、
 //! 動くときにハブの種類とこのマシンの値で描く ([`files`])。改行は LF にそろえて書き・比べる (Windows の git の core.autocrlf で CRLF に
 //! なっても、同じ中身とみる)。
 //!
-//! - `AGENTS.md`: 本文正本 (種類ごと)。中の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`。[`windows_mark`]) を、Windows では
+//! - `AGENTS.md`: 本文正本 (種類ごと)。中の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`、T3 Code のハブは
+//!   `%USERPROFILE%\t3-hub`。[`windows_mark`]) を、Windows では
 //!   ハブの場所 ([`Context::windows_hub`]) にする (ほかの OS ではそのまま)
 //! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`。種類によらない)
-//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印の 2 つ、Orca のハブは guard
-//!   だけ。答え待ちの印の `pjp mark` は hc の端末にだけ効く)。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
+//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印の 2 つ、Orca と T3 Code の
+//!   ハブは guard だけ。答え待ちの印の `pjp mark` は hc の端末にだけ効く)。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
 //!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`、無ければ private skills クローン新旧パスの
 //!   `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
 //!   持っていれば、どちらの種類にもその `skillOverrides` を重ねる (dotfiles-private の ADR 124・128。公開の雛形に private な skill の
 //!   名前を並べない)
-//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard だけ)
-//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard だけ)
+//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca と T3 Code の
+//!   ハブは guard だけ)
+//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca と T3 Code の
+//!   ハブは guard だけ)
 //! - `.gitignore`: そのまま (種類ごと。違うのは、書いた skill を名乗る頭の文だけ。規則の行は種類によらない)
 
 use std::ffi::OsStr;
@@ -124,10 +128,48 @@ const ORCA: [Raw; 6] = [
     },
 ];
 
+/// T3 Code のハブの決まりのファイル (ハブの中のパスと並びは [`HC`] と同じ。hook は [`ORCA`] と同じく guard だけ: 答え待ちの印の
+/// `pjp mark` は hc の端末にだけ効き、T3 Code の会話は hc の端末の外)。
+const T3: [Raw; 6] = [
+    Raw {
+        rel: "AGENTS.md",
+        source: "t3/AGENTS.md",
+        kind: Kind::Agents,
+        text: include_str!("../assets/hub/t3/AGENTS.md"),
+    },
+    CLAUDE_MD,
+    Raw {
+        rel: ".claude/settings.json",
+        source: "t3/settings.json",
+        kind: Kind::Settings,
+        text: include_str!("../assets/hub/t3/settings.json"),
+    },
+    Raw {
+        rel: ".agents/hooks.json",
+        source: "t3/agents-hooks.json",
+        kind: Kind::Plain,
+        text: include_str!("../assets/hub/t3/agents-hooks.json"),
+    },
+    Raw {
+        rel: ".codex/hooks.json",
+        source: "t3/codex-hooks.json",
+        kind: Kind::Plain,
+        text: include_str!("../assets/hub/t3/codex-hooks.json"),
+    },
+    // 頭の文だけが [`GITIGNORE`] と違う (T3 Code のハブの skill を名乗る)。規則の行は同じ (試験で見る)
+    Raw {
+        rel: ".gitignore",
+        source: "t3/gitignore",
+        kind: Kind::Plain,
+        text: include_str!("../assets/hub/t3/gitignore"),
+    },
+];
+
 fn raws(flavor: Flavor) -> &'static [Raw; 6] {
     match flavor {
         Flavor::Hc => &HC,
         Flavor::Orca => &ORCA,
+        Flavor::T3 => &T3,
     }
 }
 
@@ -140,7 +182,7 @@ const SKILL_OVERLAY_REL: &str = "assets/hub/settings.overlay.json";
 /// 重ねのファイルに書けるキー。
 const OVERLAY_KEY: &str = "skillOverrides";
 
-/// 種類 `flavor` の AGENTS.md の中で、Windows のハブの場所に置き換える字 (`%USERPROFILE%\h`・`%USERPROFILE%\o`)。
+/// 種類 `flavor` の AGENTS.md の中で、Windows のハブの場所に置き換える字 (`%USERPROFILE%\h`・`%USERPROFILE%\o`・`%USERPROFILE%\t3-hub`)。
 pub fn windows_mark(flavor: Flavor) -> String {
     format!(r"%USERPROFILE%\{}", flavor.dir_name())
 }
@@ -150,7 +192,7 @@ pub fn windows_mark(flavor: Flavor) -> String {
 pub struct Template {
     /// ハブの中のパス (`/` 区切り。git の pathspec にもそのまま使う)。
     pub rel: &'static str,
-    /// `assets/hub/` の中の名前 (Orca のハブで替えるものは `orca/AGENTS.md` の形)。
+    /// `assets/hub/` の中の名前 (Orca・T3 Code のハブで替えるものは `orca/AGENTS.md`・`t3/AGENTS.md` の形)。
     pub source: &'static str,
     content: String,
 }
@@ -217,7 +259,7 @@ impl Context {
     }
 }
 
-/// AGENTS.md に書くハブ `hub` の場所。種類の既定の場所 (`home` の下の `h`・`o`) と同じ場所なら、既定の字 (`home` と名前をつないだもの)、
+/// AGENTS.md に書くハブ `hub` の場所。種類の既定の場所 (`home` の下の `h`・`o`・`t3-hub`) と同じ場所なら、既定の字 (`home` と名前をつないだもの)、
 /// ほかは symlink・junction・短い名前 (Windows の 8.3) を解いた字 ([`canonical`])。`pjp hub init --dir` の字 (大文字小文字・区切り・
 /// link の違いがありうる) と、`pjp hub hello` が git から引く字 (解いた字) のどちらから描いても、同じ AGENTS.md になる。
 pub fn hub_text(flavor: Flavor, hub: &Path, home: &Path) -> PathBuf {
@@ -388,12 +430,14 @@ pub fn lf(bytes: &[u8]) -> Vec<u8> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 埋めた雛形 (両方の種類) は assets/hub のファイルと同じ中身で、CR を持たない。2 つの種類のハブの中のパスと並びは同じ
+    //! - 埋めた雛形 (どの種類も) は assets/hub のファイルと同じ中身で、CR を持たない。どの種類のハブも、中のパスと並びは同じ
     //! - AGENTS.md の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`) は、Windows ではハブの場所 (既定はホームの下の h・o、
     //!   `--dir` を渡せばその場所) になり、ほかの OS ではそのまま
-    //! - Orca のハブの hook は guard だけ (答え待ちの印の hook は無い)。重ねは Orca のハブの settings.json にも同じ形で入る
-    //! - Orca のハブの雛形は、書いた skill として pjp-orca-hub を名乗る (pjp-hc-hub は雛形の置き場の crate のパスにだけ出る)。
-    //!   .gitignore の規則の行は 2 つの種類で同じ
+    //! - Orca と T3 Code のハブの hook は guard だけ (答え待ちの印の hook は無い)。重ねはその settings.json にも同じ形で入る
+    //! - Orca・T3 Code のハブの雛形は、書いた skill として pjp-orca-hub・pjp-t3-hub を名乗る (pjp-hc-hub は雛形の置き場の crate の
+    //!   パスにだけ出る)。.gitignore の規則の行はどの種類でも同じ
+    //! - herdr-app と hc のハブの AGENTS.md は T3 Code の会話を受けず (pjp-t3-hub の入口と T3 の worktree を書かない)、T3 Code の
+    //!   ハブの AGENTS.md の入口は pjp-t3-hub だけ
     //! - settings.json: 重ねが無ければ hook だけ (skillOverrides の鍵が無い)。重ねれば skillOverrides が hook の後ろに書いた順で入り、
     //!   2 字の字下げと末尾の改行の形は雛形と同じ。重ねが無いときの雛形も、その形で書いてある
     //! - 重ねのファイルが無ければ None。JSON でない・object でない・知らないキー・skillOverrides が無い・object でない・値が文字列でない
@@ -454,7 +498,7 @@ mod tests {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join("hub");
-        for r in HC.iter().chain(ORCA.iter()) {
+        for r in HC.iter().chain(ORCA.iter()).chain(T3.iter()) {
             let on_disk =
                 std::fs::read(r.source.split('/').fold(assets.clone(), |p, c| p.join(c))).unwrap();
             assert_eq!(
@@ -471,6 +515,7 @@ mod tests {
         }
         let rels = |raws: &[Raw]| raws.iter().map(|r| r.rel).collect::<Vec<_>>();
         assert_eq!(rels(&HC), rels(&ORCA));
+        assert_eq!(rels(&HC), rels(&T3));
     }
 
     #[test]
@@ -561,107 +606,146 @@ mod tests {
         );
     }
 
-    /// Orca のハブは AGENTS.md の入口で pjp-orca-hub を読ませ、hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    /// Orca・T3 Code のハブは AGENTS.md の入口でその skill を読ませ、hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
     #[test]
-    fn orca_hub_has_its_entry_and_only_the_guard() {
-        let c = ctx_of(Flavor::Orca, None);
-        let agents = at(&c, "AGENTS.md");
-        for word in [
-            "pjp hub hello",
-            "pjp-orca-hub",
-            "ORCA_WORKTREE_ID",
-            "pjp hub guard",
+    fn guard_only_hubs_have_their_entry_and_only_the_guard() {
+        for (flavor, env) in [
+            (Flavor::Orca, "ORCA_WORKTREE_ID"),
+            (Flavor::T3, "T3CODE_THREAD_ID"),
         ] {
+            let c = ctx_of(flavor, None);
+            let agents = at(&c, "AGENTS.md");
+            for word in ["pjp hub hello", flavor.skill(), env, "pjp hub guard"] {
+                assert!(
+                    agents.content().contains(word),
+                    "{flavor:?}: {word}: {}",
+                    agents.content()
+                );
+            }
             assert!(
-                agents.content().contains(word),
-                "{word}: {}",
+                !agents.content().contains("pjp child new"),
+                "{flavor:?}: {}",
                 agents.content()
             );
+            assert_eq!(at(&c, "CLAUDE.md").content(), "@AGENTS.md\n");
+            // .gitignore は、書いた skill を名乗る頭の文のほかは herdr-app と hc のハブと同じ規則
+            let rules = |t: &Template| -> Vec<String> {
+                t.content()
+                    .lines()
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .map(str::to_owned)
+                    .collect()
+            };
+            let ignore = at(&c, ".gitignore");
+            assert_eq!(rules(&ignore), rules(&at(&ctx(None), ".gitignore")));
+            assert!(
+                rules(&ignore).contains(&".claude/settings.local.json".to_owned()),
+                "{}",
+                ignore.content()
+            );
+            assert!(
+                ignore.content().starts_with(&format!(
+                    "# {} の pjp hub init --flavor {} が書いた。",
+                    flavor.skill(),
+                    flavor.name()
+                )),
+                "{}",
+                ignore.content()
+            );
+
+            let settings = at(&c, ".claude/settings.json");
+            let v = json(&settings);
+            assert_eq!(
+                v,
+                json!({"hooks": {"PreToolUse": [{
+                    "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
+                }]}}),
+                "{flavor:?}"
+            );
+            let mut again = serde_json::to_string_pretty(&v).unwrap();
+            again.push('\n');
+            assert_eq!(settings.content(), again);
+
+            let agy = json(&at(&c, ".agents/hooks.json"));
+            assert_eq!(
+                agy,
+                json!({flavor.skill(): {"PreToolUse": [{
+                    "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
+                }]}}),
+                "{flavor:?}"
+            );
+            let codex = json(&at(&c, ".codex/hooks.json"));
+            assert_eq!(
+                codex,
+                json!({"hooks": {"PreToolUse": [{
+                    "matcher": ".*",
+                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
+                }]}}),
+                "{flavor:?}"
+            );
+            // 重ねはこの種類のハブにも同じ形で入る
+            let over = at(
+                &ctx_of(flavor, Some(json!({"pjp-b": "on"}))),
+                ".claude/settings.json",
+            );
+            let keys: Vec<String> = json(&over).as_object().unwrap().keys().cloned().collect();
+            assert_eq!(keys, ["hooks", "skillOverrides"], "{flavor:?}");
         }
-        assert!(
-            !agents.content().contains("pjp child new"),
-            "{}",
-            agents.content()
-        );
-        assert_eq!(at(&c, "CLAUDE.md").content(), "@AGENTS.md\n");
-        // .gitignore は、書いた skill を名乗る頭の文のほかは herdr-app と hc のハブと同じ規則
-        let rules = |t: &Template| -> Vec<String> {
-            t.content()
-                .lines()
-                .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(str::to_owned)
-                .collect()
-        };
-        let ignore = at(&c, ".gitignore");
-        assert_eq!(rules(&ignore), rules(&at(&ctx(None), ".gitignore")));
-        assert!(
-            rules(&ignore).contains(&".claude/settings.local.json".to_owned()),
-            "{}",
-            ignore.content()
-        );
-        assert!(
-            ignore
-                .content()
-                .starts_with("# pjp-orca-hub の pjp hub init --flavor orca が書いた。"),
-            "{}",
-            ignore.content()
-        );
-
-        let settings = at(&c, ".claude/settings.json");
-        let v = json(&settings);
-        assert_eq!(
-            v,
-            json!({"hooks": {"PreToolUse": [{
-                "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-                "hooks": [{"type": "command", "command": "pjp hub guard"}]
-            }]}})
-        );
-        let mut again = serde_json::to_string_pretty(&v).unwrap();
-        again.push('\n');
-        assert_eq!(settings.content(), again);
-
-        let agy = json(&at(&c, ".agents/hooks.json"));
-        assert_eq!(
-            agy,
-            json!({"pjp-orca-hub": {"PreToolUse": [{
-                "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-                "hooks": [{"type": "command", "command": "pjp hub guard"}]
-            }]}})
-        );
-        let codex = json(&at(&c, ".codex/hooks.json"));
-        assert_eq!(
-            codex,
-            json!({"hooks": {"PreToolUse": [{
-                "matcher": ".*",
-                "hooks": [{"type": "command", "command": "pjp hub guard"}]
-            }]}})
-        );
-        // 重ねは Orca のハブにも同じ形で入る
-        let over = at(
-            &ctx_of(Flavor::Orca, Some(json!({"pjp-b": "on"}))),
-            ".claude/settings.json",
-        );
-        let keys: Vec<String> = json(&over).as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["hooks", "skillOverrides"]);
     }
 
     #[test]
-    fn orca_hub_templates_name_only_the_orca_skill() {
-        // Orca のハブの雛形は、書いた skill として pjp-orca-hub を名乗り、pjp-hc-hub は雛形の置き場 (crate) のパスにだけ出る
-        for t in files(&ctx_of(Flavor::Orca, None)) {
-            let text = t.content().replace("crates/pjp-hc-hub/", "crates/…/");
-            assert!(!text.contains("pjp-hc-hub"), "{}: {}", t.rel, t.content());
+    fn guard_only_hub_templates_name_only_their_skill() {
+        // Orca・T3 Code のハブの雛形は、書いた skill としてその skill を名乗り、pjp-hc-hub は雛形の置き場 (crate) のパスにだけ出る
+        for flavor in [Flavor::Orca, Flavor::T3] {
+            for t in files(&ctx_of(flavor, None)) {
+                let text = t.content().replace("crates/pjp-hc-hub/", "crates/…/");
+                assert!(!text.contains("pjp-hc-hub"), "{}: {}", t.rel, t.content());
+            }
+            for rel in ["AGENTS.md", ".gitignore"] {
+                let t = at(&ctx_of(flavor, None), rel);
+                let want = format!(
+                    "{} の pjp hub init --flavor {} が書いた",
+                    flavor.skill(),
+                    flavor.name()
+                );
+                assert!(
+                    t.content().replace('`', "").contains(&want),
+                    "{rel}: {}",
+                    t.content()
+                );
+            }
         }
-        for rel in ["AGENTS.md", ".gitignore"] {
-            let t = at(&ctx_of(Flavor::Orca, None), rel);
-            assert!(
-                t.content()
-                    .replace('`', "")
-                    .contains("pjp-orca-hub の pjp hub init --flavor orca が書いた"),
-                "{rel}: {}",
-                t.content()
-            );
-        }
+    }
+
+    /// T3 Code の会話のハブは T3 Code のハブ (~/t3-hub) で、herdr-app と hc のハブの入口は pjp-hc-hub だけ。T3 Code のハブの入口は
+    /// pjp-t3-hub だけで、T3 の worktree は T3 Code のハブの名前の下
+    #[test]
+    fn t3_code_conversations_have_their_own_hub() {
+        let hc = at(&ctx(None), "AGENTS.md");
+        assert!(hc.content().contains("pjp-hc-hub"), "{}", hc.content());
+        assert!(
+            !hc.content().contains(".t3/worktrees") && !hc.content().contains("T3CODE_THREAD_ID"),
+            "{}",
+            hc.content()
+        );
+        let t3 = at(&ctx_of(Flavor::T3, None), "AGENTS.md");
+        assert!(
+            t3.content().contains("`~/.t3/worktrees/t3-hub/…`"),
+            "{}",
+            t3.content()
+        );
+        assert!(
+            t3.content().contains(r"`%USERPROFILE%\t3-hub`"),
+            "{}",
+            t3.content()
+        );
+        assert!(
+            !t3.content().contains("pjp-orca-hub") && !t3.content().contains("~/h"),
+            "{}",
+            t3.content()
+        );
     }
 
     #[test]

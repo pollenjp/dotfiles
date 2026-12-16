@@ -28,7 +28,7 @@
 //! - 見回り役: 立てない (Orca の会話には Notion のコメントを届けない)
 //! - hc の行 (この端末・panel・hc の machine) は出さない (Orca のハブの子は Orca の子 worktree で立てる)
 //!
-//! T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある) では:
+//! T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある。T3 Code のハブ `~/t3-hub`) では:
 //!
 //! - T3 のスレッド: スレッドの id (「この端末」と label の行の代わり)
 //! - T3 のリンク: 子のスレッドを立てる先 (T3 につないだ別のマシン。spec §4.5) を、T3 の CLI (env `T3CODE_CLI_PATH`) の
@@ -40,8 +40,9 @@
 //! - hc の machine: herdr-app の形と同じ (T3 のハブも、長い子の見張りと、Windows に無い `pjp ticket` の command を手元の
 //!   WSL で流すのに hc を使う)
 //!
-//! ハブの種類 (`pjp.hub.skill`。[`Flavor`]) と会話の形が合わない (herdr-app と hc のハブを Orca で開いた・Orca のハブを herdr-app で
-//! 開いた) ときは、ハブの行を !! にして、その形の会話を立てるハブを示す。
+//! ハブの種類 (`pjp.hub.skill`。[`Flavor`]) と会話の形が合わない (herdr-app と hc のハブを Orca や T3 Code で開いた・Orca のハブを
+//! herdr-app で開いた) ときは、ハブの行を !! にして、その形の会話を立てるハブを示す (T3 Code の会話には、T3 Code のハブを
+//! プロジェクトに足す手と、無いときの作り方も添える)。
 //!
 //! 足し分の案内 (Notion のコメント・`pjp ticket`・チケットの ID の名前) は、足し分があるときだけ出す。
 //!
@@ -128,11 +129,12 @@ impl Form {
         }
     }
 
-    /// この形の会話を受けるハブの種類 (T3 Code の会話は herdr-app と hc のハブ `~/h` を使う)。
+    /// この形の会話を受けるハブの種類。
     pub fn flavor(&self) -> Flavor {
         match self {
+            Form::Hc => Flavor::Hc,
             Form::Orca { .. } => Flavor::Orca,
-            Form::Hc | Form::T3 { .. } => Flavor::Hc,
+            Form::T3 { .. } => Flavor::T3,
         }
     }
 
@@ -145,12 +147,9 @@ impl Form {
         }
     }
 
-    /// この形の会話が読むハブの skill (T3 Code の会話は、herdr-app と hc のハブを pjp-t3-hub で読み替えて使う)。
+    /// この形の会話が読むハブの skill (会話を受けるハブの種類の skill)。
     fn skill(&self) -> &'static str {
-        match self {
-            Form::T3 { .. } => "pjp-t3-hub",
-            other => other.flavor().skill(),
-        }
+        self.flavor().skill()
     }
 }
 
@@ -257,6 +256,7 @@ impl Hub {
         match self.flavor() {
             Some(Flavor::Hc) => None,
             Some(Flavor::Orca) => Some("Orca のハブなので見ない"),
+            Some(Flavor::T3) => Some("T3 Code のハブなので見ない"),
             None => Some("旧 herdr のハブなので見ない"),
         }
     }
@@ -359,7 +359,7 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
             let to = form.flavor();
             let (name, flag) = match to {
                 Flavor::Hc => ("hc 版のハブ", String::new()),
-                Flavor::Orca => ("Orca のハブ", format!(" --flavor {}", to.name())),
+                other => (other.label(), format!(" --flavor {}", other.name())),
             };
             let skill = to.skill();
             Line::new(
@@ -383,14 +383,15 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
                 Mark::Warn,
                 LABEL,
                 format!(
-                    "{} は {} ({r}。{}) の中。{} の会話は {} {} の worktree で立てる (skill {})",
+                    "{} は {} ({r}。{}) の中。{} の会話は {} {} の worktree で立てる (skill {}){}",
                     short(&top),
                     f.label(),
                     f.skill(),
                     form.label(),
                     to.label(),
                     to.tilde_dir(),
-                    form.skill()
+                    form.skill(),
+                    move_hint(form)
                 ),
             )
         }
@@ -426,6 +427,25 @@ pub fn hub_lines(git: Option<&Git>, cwd: &Path, form: &Form) -> (Vec<Line>, Opti
         skill,
     };
     (vec![line], Some(hub))
+}
+
+/// 会話の形 `form` のハブへ移る手 (ハブの種類が会話の形に合わないときに、ハブの行に添える)。T3 Code の会話だけ: T3 Code のハブを
+/// T3 の画面でプロジェクトに足す (runner も T3 の設定も足さない) 手と、ハブが無いときの作り方 (Windows は runner の手順 t3-hub)。
+fn move_hint(form: &Form) -> String {
+    match form {
+        Form::T3 { .. } => {
+            let to = form.flavor();
+            // dotfiles-ref.LINT.IfChange(t3-step)
+            format!(
+                "。T3 Code の画面で {} をプロジェクトに足し、そこで worktree のスレッドを作る。{} が無ければ、Windows は dotfiles apply --steps t3-hub、ほかの OS は pjp hub init --flavor {} で作る",
+                to.tilde_dir(),
+                to.tilde_dir(),
+                to.name()
+            )
+            // dotfiles-ref.LINT.ThenChange(win/runner/src/steps/t3_hub.rs:t3-step)
+        }
+        Form::Hc | Form::Orca { .. } => String::new(),
+    }
 }
 
 /// ハブの main の checkout とこの worktree が、今の雛形 (ハブの種類のもの) どおりか。
@@ -2595,7 +2615,7 @@ mod tests {
                 thread: "th1".to_owned()
             }
             .flavor(),
-            Flavor::Hc
+            Flavor::T3
         );
     }
 

@@ -140,6 +140,7 @@ let
     opReasonSshRelay = "SSH の中継";
     askReason = "ask-reason";
     windowsAskReason = "Win の ask-reason";
+    windowsLinkPicker = "Win の link-picker";
     ntn = "ntn";
     windowsNtn = "Win の ntn";
     codex = "Codex CLI";
@@ -197,6 +198,7 @@ let
     "windowsSshd"
     "windowsTypeClipboard"
     "windowsAskReason"
+    "windowsLinkPicker"
     "windowsCcPages"
     "windowsThorium"
     "windowsOrca"
@@ -266,6 +268,10 @@ let
     # MSI で、UAC は出ない) と、Windows の Claude Code・Codex・agy への hook の登録。on のホストで、runner が入れて hook を登録し、off なら
     # dotfiles が置いた hook を外す。WSL の側 (askReason) と同じ PC で両方を on にする (WSL の窓も Windows の ask-reason.exe が出す)
     (winTool "windowsAskReason" "Windows の ask-reason (理由の窓) と、Windows のエージェントへの hook" { })
+    # 自作の OSS link-picker (リンクを開くたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す。既定のブラウザにして使う。個人の
+    # GitHub の repo の Release の per-user の MSI で、UAC は出ない)。on のホストに入れて揃える。既定のブラウザにするのは人 (Windows は
+    # アプリに既定を替えさせない)。導入方式と MSI の任意の部品は、ホストの値の [linkPicker] で選ぶ
+    (winTool "windowsLinkPicker" "Windows の link-picker (リンクを開くブラウザと profile を選ぶ窓)" { })
     # 自作の OSS cc-pages (cc-page のページを見せるローカルの web ビューア。個人の GitHub の repo の Release の zip)。exe を置き、ログオンの
     # task で cc-pages serve を常駐させる。既定は Linux の ccPages (dotfiles.ccPages.enable) と同じく all だけ on。Windows の runner の手順
     # cc-pages だけが読む switch (待ち受けの port はホストの値の [ccPages] port で、status line と footer の規則はこの switch によらず読む)

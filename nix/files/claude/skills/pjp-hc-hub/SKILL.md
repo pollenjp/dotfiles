@@ -9,8 +9,8 @@ description: >-
   (herdr-app の mod `pjp-hub-panel` のペイン) で見せる・panel の図 (SVG と動き) を描く・ユーザーが panel の節に付けた消す印 (×) を読む・
   木の段に answer を書く・ユーザーが段を押した印 (panel.steps.json) を読む・panel を開き直す・問いのペインを開け閉めするとき、
   herdr-app の mod `pjp-spaces` (space の行の 2 行目の会話の印と、3 行目からの解説動画の行) を直す・確かめる・herdr-app を上げて
-  取り込むとき、ハブの worktree を片付けるときも読む。T3 Code の中の会話 (`T3CODE_THREAD_ID` があり `HC_TERMINAL_ID` が無い) は
-  pjp-t3-hub、Orca の中の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブ `~/o`) は pjp-orca-hub を使う
+  取り込むとき、ハブの worktree を片付けるときも読む。T3 Code の中の会話 (`T3CODE_THREAD_ID` があり `HC_TERMINAL_ID` が無い。
+  T3 Code のハブ `~/t3-hub`) は pjp-t3-hub、Orca の中の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブ `~/o`) は pjp-orca-hub を使う
   (どちらもこのファイルを読み替えて使わせる)。
 ---
 
@@ -23,8 +23,8 @@ skill の一覧に `pjp-hc-hub-private` (private な `agent-skills-private` / �
 Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
 している (remote は無い。push しない)。ハブの会話は、質問なら repo を読んで答え (答えは panel の Q&A に書く。下の「ユーザーの問い
 への答え」)、repo の中を変えるなら直す repo ごとに子 (`pjp child new`。親と同じ CLI が既定、`--cli claude|agy|codex` で指定可) を立てて任せる。
-T3 Code の中の会話 (同じハブ。T3 の worktree のスレッドの `~/.t3/worktrees/h/…`) は `pjp-t3-hub` の決まりで、このファイルを
-T3 の違いの分だけ読み替えて使う。Orca の会話は別のハブ `~/o` (Orca の worktree `~/orca/workspaces/o/…`) で、`pjp-orca-hub` の
+T3 Code の中の会話は別のハブ `~/t3-hub` (T3 の worktree のスレッドの `~/.t3/worktrees/t3-hub/…`) で、`pjp-t3-hub` の決まりで
+このファイルを T3 の違いの分だけ読み替えて使う (前は `~/h` を使っていた)。Orca の会話は別のハブ `~/o` (Orca の worktree `~/orca/workspaces/o/…`) で、`pjp-orca-hub` の
 決まりでこのファイルを読み替えて使う。旧 herdr のハブ (WSL の `~/h`。前に hub-init.sh で作ったもの) は、旧 herdr をやめたので使わない
 (`pjp hub hello` が旧ハブと出し、hc 版のハブへの移し方を添える)。
 
@@ -113,7 +113,8 @@ answer は slash command として流れ、流れ終えたら段を done にす�
   空のフォルダが残る。直すことは無く、小窓 `pjp-worktree-remove` が控えて後で消す。わけは dotfiles の `win/README.md` の「hc の core の今のフォルダ」)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の
   machine が無いなど) だけ伝える。「この端末」の代わりに「T3 のスレッド」の行が出たら T3 Code の会話なので `pjp-t3-hub` に、
-  「Orca の worktree」の行が出たら Orca の会話なので `pjp-orca-hub` に移る
+  「Orca の worktree」の行が出たら Orca の会話なので `pjp-orca-hub` に移る。`!!  ハブ: … の中。T3 Code の会話は T3 Code のハブ ~/t3-hub …`
+  (`~/h` の worktree で開いた T3 Code の会話) が出たら、ユーザーに伝え、行の文のとおり `~/t3-hub` で会話を立て直してもらう
 - **panel を使えるハブでは、最初の返答の前に panel のまとめを開く** (ユーザーの確認 2026-12-09: 集約会話で動いていると分かったら、
   一発目で初めの panel を開いてよい。panel を開け閉めする依頼とみなす 2026-11-17 の決まりの続き)。短い質問だけの会話でも開く (問いへの
   答えは panel の Q&A に書く。冒頭の「ユーザーの問いへの答え」)。打つのは次の 1 手で、`<…>` はこの会話の scratchpad の絶対パスに
@@ -240,9 +241,9 @@ answer は slash command として流れ、流れ終えたら段を done にす�
   (`claude -c`) だけ
 - 会話の中からは自分の worktree を消さない (Windows では、動いている process の cwd のディレクトリを消せない)。ユーザーが
   herdr-app の「Remove worktree」で消す
-- T3 Code の worktree (`~/.t3/worktrees/h/…`。branch は `t3/…`) は T3 が作り、T3 が持つ。git や worktree の片付けの道具
-  (`git worktree remove` など) で消さず、ユーザーが T3 の画面でスレッドと一緒に消す (`pjp-t3-hub` の 5.)。T3 のハブが子のスレッドを
-  立てるリンク先 (SSH 先の Linux など) の `~/.t3/worktrees/<repo>/…` も同じ
+- T3 Code の worktree (T3 Code のハブの `~/.t3/worktrees/t3-hub/…` と、前に `~/h` に切った `~/.t3/worktrees/h/…`。branch は `t3/…`) は
+  T3 が作り、T3 が持つ。git や worktree の片付けの道具 (`git worktree remove` など) で消さず、ユーザーが T3 の画面でスレッドと一緒に
+  消す (`pjp-t3-hub` の 5.)。T3 のハブが子のスレッドを立てるリンク先 (SSH 先の Linux など) の `~/.t3/worktrees/<repo>/…` も同じ
 - Orca の worktree (`~/orca/workspaces/…`) も Orca が作り、Orca が持つ。ハブの worktree はユーザーが Orca の画面で消し、役目を終えた
   子の worktree はハブが確かめて `orca worktree rm` で閉じる (`pjp-orca-hub` の 5.)
 

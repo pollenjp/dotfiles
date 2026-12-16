@@ -38,7 +38,7 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
   - `Orca の repo の登録`: Orca のハブ `~/o` を Orca に登録しているか
 - NG はユーザーに伝える。Orca の形で NG が出るのは、git・ハブ・`orca` (PATH) が無いときだけ
 - `!!  ハブ: … は herdr-app と hc のハブ …` が出たら、Orca が `~/h` に切った worktree で会話している。ユーザーに伝え、Orca の
-  ハブ `~/o` の worktree で会話を立て直してもらう (`~/h` は herdr-app と T3 Code のハブ)
+  ハブ `~/o` の worktree で会話を立て直してもらう (`~/h` は herdr-app と hc のハブ。T3 Code のハブは `~/t3-hub`)
 - `Orca の repo の登録` の `!!` は行の文のとおり (6. の「Orca に登録する」)
 - チケットは pjp-hc-hub の 1. のとおり、pjp-dev-tracker の「会話が始まったら」をハブの cwd のまま行う (`new` は今の branch を
   Branch に入れる。Repositories の行は `~/o`)

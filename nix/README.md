@@ -2795,9 +2795,9 @@ op.exe whoami                              # WSL の直の op.exe は account is
 ### op-reason の新しい版を出したとき
 
 dotfiles が入れる版は自動では上がらない。op-reason の repo で新しい版の Release を出したら、WSL と Windows の両方を **同じ PR で**
-上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.11.0
+上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.12.0
 まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin`、0.10.0 で欄 `who` と mode `batch` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した
-`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.11.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった。0.11.0 は Windows 向け Per-User MSI インストーラーの追加が中心で、payload・SSH 中継プロトコルは 0.10.0 と同じ）。自作のアプリの
+`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.12.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった。0.11.0 は Windows 向け Per-User MSI インストーラーの追加が中心、0.12.0 は通知音・窓の折りたたみと配色設定・テスト窓モード・PE バージョン情報などの追加が中心で、payload・SSH 中継プロトコルは 0.10.0 と同じ）。自作のアプリの
 Release なので、依存の公開からの猶予（7 日）は置かず、中身を SHA-256 で固定する（type-clipboard と同じ。依存の更新の skill
 `pjp-dotfiles-deps` も見ない）。
 
@@ -2920,8 +2920,8 @@ Claude Code・agy は起こし直すと効く。Codex は `/hooks` で信頼す�
 
 ```sh
 command -v ask-reason                                   # ~/.nix-profile/bin/ask-reason
-~/.local/share/dotfiles/hooks/ask-reason --version     # ask-reason 0.2.0 (hook の入口が ask-reason に替わる)
-ask-reason --version                                    # ask-reason 0.2.0 (Windows を起こさない)
+~/.local/share/dotfiles/hooks/ask-reason --version     # ask-reason 0.3.0 (hook の入口が ask-reason に替わる)
+ask-reason --version                                    # ask-reason 0.3.0 (Windows を起こさない)
 ask-reason rules                                        # 今効いている規則 (gsudo・windows-sudo・gh-auth-login など)
 jq '.hooks.PreToolUse[] | select(.hooks[].args? == ["hook", "claude"])' ~/.claude/settings.json
 ask-reason show --reason '窓が出るかを確かめる' --rule gh-auth-login --command 'gh auth login'   # WSL: 右上に窓が出て id を出す
@@ -2939,7 +2939,7 @@ Claude Code に「理由を付けずに `gh auth login --help` を打って」�
 - 窓の無い確認の画面は断る（ask-reason の README の「What it does not stop」）。script の中で動くものや、走っている会話に人が打ったものは
   hook に見えない
 - 窓は WSL の ask-reason が `ask-reason.exe` を起こして出す。Windows の `ask-reason.exe` の版は、WSL の実行ファイルと同じにする（依頼の形の版が
-  変わった版どうしでは窓が出ない。0.1.0 から 0.2.0 まで同じ 1）
+  変わった版どうしでは窓が出ない。0.1.0 から 0.3.0 まで同じ 1）
 
 ### ask-reason の新しい版を出したとき
 

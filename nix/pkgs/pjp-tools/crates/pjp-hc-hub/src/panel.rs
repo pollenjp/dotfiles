@@ -195,6 +195,12 @@ pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
                     .to_owned(),
             );
         }
+        Some(Flavor::T3) => {
+            return Prep::Skip(
+                "T3 Code のハブ (pjp-t3-hub。panel は herdr-app と hc のハブの会話だけで使う)"
+                    .to_owned(),
+            );
+        }
         None => return Prep::Skip("旧 herdr のハブ".to_owned()),
     }
     let home = r.herdr_app_home();
