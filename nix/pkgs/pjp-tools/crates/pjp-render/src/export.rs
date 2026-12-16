@@ -8,7 +8,8 @@
 //! 3. `SKILL.md` と `references/**/*.md` を部分 render する ([`crate::render`] の export の読み方): `@private` と
 //!    `@host: privateSkills`・`@host: devTracker` を off として畳み (`!` の否定は on)、`@agent` 系と `@host: onePassword` と
 //!    `@SKILL_DIR@` はそのまま残す。出る枝の `@include` は中身を入れ (中も部分 render)、出ない枝の `@include` は外す。中身を入れる
-//!    先が 2. で写さないもの (`.pjp-export-ignore` に当たるものなど) なら誤り
+//!    先は 2. の写す元 (`src` の中で、git が追うか ignore に当たらない新しいもの) のうち、写さないものでないファイルだけ。`src` の外
+//!    (`include_root` を広げても)・git が ignore するもの・`.pjp-export-ignore` に当たるものなどなら誤り
 //! 4. `SKILL.md` の frontmatter の `metadata:` から `pjp-public-export: true` の行を外す (ほかのキーが無ければ `metadata:` の行ごと)
 //! 5. 頭 (`SKILL.md` は frontmatter の直後、`references/**/*.md` は 1 行目) に [`GENERATED_COMMENT`] を入れる
 //! 6. ほかのファイル (`scripts/`・`assets/`・`flake.nix`・`flake.lock` など) を写す。`@include` の先は、どのファイルのどの枝に
@@ -53,7 +54,7 @@ const GIT_REPO_ENV: [&str; 8] = [
 /// export-public の値。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExportOptions<'a> {
-    /// `@include` の root。None なら `src`
+    /// `@include` の root。None なら `src`。広げても、中身を入れられるのは `src` の中の写す元だけ
     pub include_root: Option<&'a Path>,
     /// `metadata.pjp-public-export: true` が無くても出す
     pub force: bool,
@@ -68,7 +69,7 @@ pub struct ExportReport {
     pub copied: Vec<String>,
     /// `dest` から消したファイル
     pub removed: Vec<String>,
-    /// 書いた・写したもののうち、`src` の git がまだ追っていないファイル (git の外なら空)
+    /// 書いた・写した・`@include` で中身を入れたもののうち、`src` の git がまだ追っていないファイル (git の外なら空)
     pub untracked: Vec<String>,
 }
 
@@ -194,15 +195,31 @@ pub fn export_public(
         };
         outputs.push((rel.clone(), Content::Text(text)));
     }
-    // 中身を入れた先が写さないファイルなら誤り (写さない決まりのものを、入れた所から出さない)
+    // 中身を入れた先は、写す元の中で写さないものでないファイルだけ (src の外・git が ignore するもの・写さない決まりのものを、入れた
+    // 所から public な写しに出さない)
+    let listed_rels: BTreeSet<&str> = listed.entries.iter().map(|e| e.rel.as_str()).collect();
+    let mut inlined_untracked: BTreeSet<String> = BTreeSet::new();
     for inc in &engine.included {
-        if let Ok(rel) = inc.strip_prefix(&src_c) {
-            let rel = rel.to_string_lossy().replace('\\', "/");
-            if skipped(&rel, false) {
-                return Err(format!(
-                    "@include で public な写しに中身が入る {rel} は、写さないファイル ({IGNORE_FILE}・tests/・dotenv) です。@private の中で読むか、{IGNORE_FILE} から外してください"
-                ));
-            }
+        let Ok(rel) = inc.strip_prefix(&src_c) else {
+            return Err(format!(
+                "@include で public な写しに中身が入る {} は、skill の dir ({}) の外です (export-public が入れるのは skill の dir の中の写す元だけ)。@private の中で読むか、skill の dir の中に置いてください",
+                inc.display(),
+                src.display()
+            ));
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if !listed_rels.contains(rel.as_str()) {
+            return Err(format!(
+                "@include で public な写しに中身が入る {rel} は、git が ignore するファイルです (写す元に入らない)。@private の中で読むか、git で追うファイルにしてください"
+            ));
+        }
+        if skipped(&rel, false) {
+            return Err(format!(
+                "@include で public な写しに中身が入る {rel} は、写さないファイル ({IGNORE_FILE}・tests/・dotenv) です。@private の中で読むか、{IGNORE_FILE} から外してください"
+            ));
+        }
+        if listed.untracked.contains(&rel) {
+            inlined_untracked.insert(rel);
         }
     }
     for rel in &files {
@@ -263,6 +280,12 @@ pub fn export_public(
                 })?;
                 report.copied.push(rel);
             }
+        }
+    }
+
+    for rel in inlined_untracked {
+        if !report.untracked.contains(&rel) {
+            report.untracked.push(rel);
         }
     }
 
@@ -632,6 +655,8 @@ mod tests {
     //! - dest の古いファイル (後から ignore に足したものも) と空になった dir を消し、dest の tests/・dotenv・dest の git が ignore する
     //!   ものは残す
     //! - 写さないファイルからだけ読む include の先も単独で出さず、写さないファイルを出る枝で include すれば誤り
+    //! - 出る枝の include の先は skill の dir の中の写す元だけ: git が ignore するもの・skill の dir の外 (include-root を広げても) は
+    //!   誤り。追っていない新しい先は中身を入れて untracked に並べる
     //! - src の外を指す symlink・src と重なる dest・git の repo の頭の dest・dest の中の symlink の dir・SKILL.md の無い dest の消す
     //!   ファイルは誤り (dest の外に書かない)。ignore に当たる外向きの symlink では止まらない
 
@@ -858,6 +883,59 @@ mod tests {
         git(&repo, &["rm", "-q", "--cached", "skills/pjp-g/SKILL.md"]);
         let e = export_public(&src, &dest, &ExportOptions::default()).unwrap_err();
         assert!(e.contains("ignore"), "{e}");
+    }
+
+    #[test]
+    fn inlines_only_sources_inside_the_skill() {
+        let t = TempDir::new("export-inline");
+        let head = "---\nname: pjp-n\nmetadata:\n  pjp-public-export: true\n---\n";
+        t.write("repo/.gitignore", "secret-notes.md\n");
+        t.write("repo/shared.md", "outside the skill\n");
+        t.write(
+            "repo/skills/pjp-n/SKILL.md",
+            format!("{head}<!-- @include: references/_new.md -->\n"),
+        );
+        t.write("repo/skills/pjp-n/references/_new.md", "new partial\n");
+        t.write("repo/skills/pjp-n/secret-notes.md", "ignored notes\n");
+        let repo = t.path().join("repo");
+        git(&repo, &["init", "-q"]);
+        git(
+            &repo,
+            &["add", ".gitignore", "shared.md", "skills/pjp-n/SKILL.md"],
+        );
+        let src = repo.join("skills/pjp-n");
+        let dest = t.path().join("pub/pjp-n");
+        // 追っていない新しい部分ファイルは中身を入れ、untracked に並べる
+        let r = export_public(&src, &dest, &ExportOptions::default()).unwrap();
+        assert_eq!(r.untracked, vec!["references/_new.md"]);
+        assert!(
+            std::fs::read_to_string(dest.join("SKILL.md"))
+                .unwrap()
+                .contains("new partial")
+        );
+        // git が ignore するファイルは入れない
+        t.write(
+            "repo/skills/pjp-n/SKILL.md",
+            format!("{head}<!-- @include: secret-notes.md -->\n"),
+        );
+        let e = export_public(&src, &dest, &ExportOptions::default()).unwrap_err();
+        assert!(e.contains("secret-notes.md") && e.contains("ignore"), "{e}");
+        // skill の dir の外は、include-root を広げても入れない
+        t.write(
+            "repo/skills/pjp-n/SKILL.md",
+            format!("{head}<!-- @include: ../../shared.md -->\n"),
+        );
+        let wide = ExportOptions {
+            include_root: Some(&repo),
+            ..Default::default()
+        };
+        let e = export_public(&src, &dest, &wide).unwrap_err();
+        assert!(e.contains("skill の dir") && e.contains("外"), "{e}");
+        assert!(
+            !std::fs::read_to_string(dest.join("SKILL.md"))
+                .unwrap()
+                .contains("outside")
+        );
     }
 
     #[test]
