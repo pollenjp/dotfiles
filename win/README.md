@@ -2038,6 +2038,12 @@ foreach ($s in $panel.sections) {
   (深さを問わない `children`) の `kind` が `pr` で `state` が `open` (draft は数えない) の行の `id` から `answer` を作り (`dotfiles#12 -> merge して`。
   2 本以上なら `・` で並べる)、押せる札にする。ハブは merge の段に `answer` を書かなくても、ユーザーが panel から merge を頼める。open の PR の
   行が無ければ押せないまま。欄の意味の正本は `main.js` の頭のコメントの「merge の段」
+- 段の選択肢: 段に `choices` (`[{ "label": "<ボタンの字>", "answer": "<送る文>" }]`) を書くと、panel はその段を押せる札にし、押すと (①) 段の並びの
+  すぐ下に選択肢のボタンと `やめる` の箱を出す。ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
+  送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
+  並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
+  `apply-all`・`apply-single`・`apply済み` を書く。`/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
+  欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は panel.json の隣の `<名前>.steps.json` (panel.json の名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。

@@ -98,7 +98,10 @@ mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を
 して answer を外す。書き方と読む手は `references/panel.md` の「段の answer (押して送る)」と「段を押した印 (panel.steps.json)」。
 子の PR の merge を待つ段 `merge` には answer を書かず、`active` にするだけでよい (mod が下の open の PR から `<PR の id> -> merge して` を作って
 押せる札にする。ユーザーの指示 2026-12-16)。届いたら merge の承認として受ける (`references/panel.md` の「merge の段」。問いのペインで聞くのとの
-使い分けも)。
+使い分けも)。ユーザーが選ぶもののある段には、answer の代わりに選択肢 `choices` (`[{ label, answer }]`) を書く (段を押すと選択肢のボタンが並び、
+選んだ answer が届く。選ばずに離れた印は拾わない)。dotfiles を当てる段 `当てる` には `apply-all` (`/pjp-dotfiles-apply-all`)・`apply-single`
+(`/pjp-dotfiles-apply-single <マシン>`)・`apply済み` (`<名札> dotfiles の反映 -> 当てた`) の 3 つを書く (ユーザーの指示 2026-12-16)。`/` で始まる
+answer は slash command として流れ、流れ終えたら段を done にする (`references/panel.md` の「段の選択肢 (選んで送る)」と「dotfiles を当てる段」)。
 
 ## 1. 会話の始め
 
