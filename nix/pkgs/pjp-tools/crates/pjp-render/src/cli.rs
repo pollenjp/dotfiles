@@ -37,7 +37,8 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   <a>: claude・agy・codex
   --host: このホストで on の条件 (onePassword・privateSkills・devTracker) を空白か , で並べる。全部 off なら ''。省くと @host のブロックで落ちる
   --visibility: private (private な正本から配る) か public (public な写し)。省くと @private のブロックで落ちる
-  --include-root: @include の先が収まる dir。省くと skill の dir (上へたどって SKILL.md のある dir) か、ファイルの dir
+  --include-root: @include の先が収まる dir。省くと skill の dir (上へたどって SKILL.md のある dir。git の work tree の頭より上はたどらない)
+                  か、ファイルの dir (render-rule は rule の dir)。export-public は省くと --src で、広げても --src の外の先は誤り
 
   targets        metadata.pjp-targets の対象を空白で並べて出す (省けば claude agy codex)
   public-export  metadata.pjp-public-export を true か false で出す

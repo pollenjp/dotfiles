@@ -17,8 +17,8 @@
 //! 7. `dest` にある、今回出さないファイルを消す (前に写して、後から `.pjp-export-ignore` に足したものも消す)。残すのは `tests/` の下
 //!    (public の試験)・dotenv のファイル・`dest` の git が ignore するファイル (public の clone の手元のもの)
 //!
-//! - symlink は、写すもののうち `src` の中のファイルを指すものだけを中身で写す (ほかは誤り)。写さないもの (ignore に当たる `result`・
-//!   `.direnv` など) は見ない
+//! - symlink は、写すもののうち、先が `src` の中の写す元で写さないものでないファイル (`@include` の先と同じ決まり) のものだけを中身で
+//!   写す (ほかは誤り)。写さないもの (ignore に当たる `result`・`.direnv` など) は見ない
 //! - `dest` の下の dir の段に symlink があれば、何も書かずに誤り (`dest` の外へ書かない)
 //! - `dest` が git の repo の頭 (`.git` がある) なら誤り。`SKILL.md` の無い `dest` に消すファイルがあれば、何も書かずに誤り (skill の
 //!   dir でない所を消さない)
@@ -136,6 +136,18 @@ pub fn export_public(
             skill_md.display()
         ));
     }
+    // symlink の先と @include の先は、写す元の中で写さないものでないファイルだけ (git が ignore するもの・写さない決まりのものを、
+    // 指した所・入れた所から public な写しに出さない)。違えばわけ
+    let listed_rels: BTreeSet<&str> = listed.entries.iter().map(|e| e.rel.as_str()).collect();
+    let why_not_source = |rel: &str| -> Option<String> {
+        if !listed_rels.contains(rel) {
+            Some("git が ignore するファイル (写す元に入らない)".to_string())
+        } else if skipped(rel, false) {
+            Some(format!("写さないファイル ({IGNORE_FILE}・tests/・dotenv)"))
+        } else {
+            None
+        }
+    };
     let mut files: Vec<String> = Vec::new();
     for e in &listed.entries {
         if skipped(&e.rel, false) {
@@ -143,7 +155,15 @@ pub fn export_public(
         }
         match e.kind {
             EntryKind::File => {}
-            EntryKind::Symlink => check_symlink(&src_abs, &src_c, &e.rel)?,
+            EntryKind::Symlink => {
+                let to = symlink_target(&src_abs, &src_c, &e.rel)?;
+                if let Some(why) = why_not_source(&to) {
+                    return Err(format!(
+                        "{}: symlink の先 {to} は {why} です。symlink を外すか、{IGNORE_FILE} に書いてください",
+                        e.rel
+                    ));
+                }
+            }
             EntryKind::Other => {
                 return Err(format!(
                     "{}: ファイルでも symlink でもないもの (git の submodule など) は写せません",
@@ -195,9 +215,7 @@ pub fn export_public(
         };
         outputs.push((rel.clone(), Content::Text(text)));
     }
-    // 中身を入れた先は、写す元の中で写さないものでないファイルだけ (src の外・git が ignore するもの・写さない決まりのものを、入れた
-    // 所から public な写しに出さない)
-    let listed_rels: BTreeSet<&str> = listed.entries.iter().map(|e| e.rel.as_str()).collect();
+    // 中身を入れた先も、src の中の写す元だけ (上の symlink の先と同じ決まり)
     let mut inlined_untracked: BTreeSet<String> = BTreeSet::new();
     for inc in &engine.included {
         let Ok(rel) = inc.strip_prefix(&src_c) else {
@@ -208,14 +226,9 @@ pub fn export_public(
             ));
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        if !listed_rels.contains(rel.as_str()) {
+        if let Some(why) = why_not_source(&rel) {
             return Err(format!(
-                "@include で public な写しに中身が入る {rel} は、git が ignore するファイルです (写す元に入らない)。@private の中で読むか、git で追うファイルにしてください"
-            ));
-        }
-        if skipped(&rel, false) {
-            return Err(format!(
-                "@include で public な写しに中身が入る {rel} は、写さないファイル ({IGNORE_FILE}・tests/・dotenv) です。@private の中で読むか、{IGNORE_FILE} から外してください"
+                "@include で public な写しに中身が入る {rel} は {why} です。@private の中で読むか、写す元のファイルにしてください"
             ));
         }
         if listed.untracked.contains(&rel) {
@@ -468,17 +481,17 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>) -> Result<(), String> {
     Ok(())
 }
 
-/// 写す symlink が `src_c` (`src` の実体のパス) の中のファイルを指すか。
-fn check_symlink(src: &Path, src_c: &Path, rel: &str) -> Result<(), String> {
+/// 写す symlink の先の、`src` からの相対パス (`/` 区切り)。先が `src_c` (`src` の実体のパス) の中のファイルでなければ誤り。
+fn symlink_target(src: &Path, src_c: &Path, rel: &str) -> Result<String, String> {
     let target = std::fs::canonicalize(join_rel(src, rel))
         .map_err(|e| format!("{rel}: symlink の先が読めません ({e})"))?;
-    if !target.starts_with(src_c) || !target.is_file() {
-        return Err(format!(
+    match target.strip_prefix(src_c) {
+        Ok(to) if target.is_file() => Ok(to.to_string_lossy().replace('\\', "/")),
+        _ => Err(format!(
             "{rel}: symlink は skill の dir の中のファイルを指すものだけを写せます (先: {})。写さないなら {IGNORE_FILE} に書いてください",
             target.display()
-        ));
+        )),
     }
-    Ok(())
 }
 
 /// `dest` から `rel` の親までの dir の段 (`dest` そのものは除く) が、無いか本物の dir か (symlink なら、`dest` の外へ書くので誤り)。
@@ -659,6 +672,7 @@ mod tests {
     //!   誤り。追っていない新しい先は中身を入れて untracked に並べる
     //! - src の外を指す symlink・src と重なる dest・git の repo の頭の dest・dest の中の symlink の dir・SKILL.md の無い dest の消す
     //!   ファイルは誤り (dest の外に書かない)。ignore に当たる外向きの symlink では止まらない
+    //! - git が追う symlink の先が dotenv・git が ignore するもの・.pjp-export-ignore に当たるもの・tests/ なら誤り
 
     use super::*;
     use crate::testutil::TempDir;
@@ -1023,6 +1037,58 @@ mod tests {
             );
             assert!(!t.path().join("pub2/pjp-x/SKILL.md").exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinks_to_files_that_are_not_exported() {
+        let t = TempDir::new("export-symlink-rule");
+        t.write("repo/.gitignore", "ignored.txt\n");
+        t.write(
+            "repo/skills/pjp-s/SKILL.md",
+            "---\nname: pjp-s\nmetadata:\n  pjp-public-export: true\n---\nbody\n",
+        );
+        t.write("repo/skills/pjp-s/.env", "TOKEN=x\n");
+        t.write("repo/skills/pjp-s/ignored.txt", "ignored\n");
+        t.write("repo/skills/pjp-s/private/notes.txt", "private\n");
+        t.write("repo/skills/pjp-s/tests/fixture.txt", "fixture\n");
+        t.write("repo/skills/pjp-s/shown.txt", "shown\n");
+        t.write("repo/skills/pjp-s/.pjp-export-ignore", "private/\n");
+        let repo = t.path().join("repo");
+        let src = repo.join("skills/pjp-s");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["add", "-A"]);
+        let dest = t.path().join("pub/pjp-s");
+        for (link, to) in [
+            ("link-env", ".env"),
+            ("link-ignored", "ignored.txt"),
+            ("link-private", "private/notes.txt"),
+            ("link-tests", "tests/fixture.txt"),
+        ] {
+            std::os::unix::fs::symlink(to, src.join(link)).unwrap();
+            git(&repo, &["add", &format!("skills/pjp-s/{link}")]);
+            let e = export_public(&src, &dest, &ExportOptions::default()).unwrap_err();
+            assert!(e.contains(link) && e.contains(to), "{link}: {e}");
+            git(
+                &repo,
+                &["rm", "-q", "--cached", &format!("skills/pjp-s/{link}")],
+            );
+            std::fs::remove_file(src.join(link)).unwrap();
+            assert!(!dest.exists(), "{link}: 何も書かない");
+        }
+        // 写す元を指す symlink は中身で写す
+        std::os::unix::fs::symlink("shown.txt", src.join("link-shown")).unwrap();
+        git(&repo, &["add", "skills/pjp-s/link-shown"]);
+        let r = export_public(&src, &dest, &ExportOptions::default()).unwrap();
+        assert!(r.copied.contains(&"link-shown".to_string()), "{r:?}");
+        assert!(
+            !dest
+                .join("link-shown")
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]
