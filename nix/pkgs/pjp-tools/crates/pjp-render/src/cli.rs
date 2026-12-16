@@ -505,7 +505,9 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
                 text.push_str(&format!("  消す: {r}\n"));
             }
             for r in &report.untracked {
-                text.push_str(&format!("  git がまだ追っていない (写した): {r}\n"));
+                text.push_str(&format!(
+                    "  git がまだ追っていない (写した・中身を入れた): {r}\n"
+                ));
             }
             write_all(out, &text)?;
             Ok(0)
