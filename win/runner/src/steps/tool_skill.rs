@@ -8,7 +8,7 @@
 //! 生成物なので、違えば書き直す (指揮役が手で置いた一時の写しも。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)。道具を上げる
 //! (releases.json) と、次の apply で作り直る。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo, generated};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, generated, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::link::is_link;
 use crate::process::CommandSpec;
@@ -266,6 +266,19 @@ impl Step for ToolSkill {
             desired.as_bytes(),
             &format!("~/{}/{}/SKILL.md", s.skills_root, s.dir),
         )]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app"]
     }
 }
 

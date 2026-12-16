@@ -20,7 +20,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles check   [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
                                                           手順を確かめる (何も書かない。既定は並列、--jobs 1 で直列)
   dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
-                                                          手順を順に揃える (ホストの値が無ければ止まる。--dry-run は並列)
+                                                          手順を揃える (ホストの値が無ければ止まる。既定は並列 Check → 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の 1 フェーズ直列)
   dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off を出す
   dotfiles import terminal [--into <dir>] [--host-file <path>]
                                                           Windows Terminal の settings.json の、衝突したキーの値を --into の checkout の
@@ -83,7 +83,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   --show-words      google-ime の辞書の衝突で、語の diff も出す (出さなければ辞書ごとの行の数だけ)。自分の端末で打つ (Claude などの
                     ログに残る場所では流さない)
   --steps <id>,…    流す手順を id で絞る (id は dotfiles list で見る)
-  --jobs <N>        check・apply --dry-run の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6、--jobs 1 で従来の直列実行。apply も受付)
+  --jobs <N>        check・apply の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6。apply 本番は Phase 1 並列 Check → Phase 2 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の直列実行)
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
@@ -849,7 +849,13 @@ fn steps_command(
                 rows.push(b);
                 return Ok(runner::finish(&mut ctx, "apply", &rows));
             }
-            let rows = runner::execute(&mut ctx, Mode::Apply { force: a.force }, &selected);
+            let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
+            let rows = runner::execute_with_jobs(
+                &mut ctx,
+                Mode::Apply { force: a.force },
+                &selected,
+                jobs,
+            );
             Ok(runner::finish(&mut ctx, "apply", &rows))
         }
     }

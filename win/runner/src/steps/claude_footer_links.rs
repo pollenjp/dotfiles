@@ -7,7 +7,7 @@
 //! port。runner の手順 cc-pages が config.toml に書くのも同じ値)。
 
 use super::claude_settings;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::hooks::statusline::CC_PAGES_PORT;
 use crate::ojson::OValue;
@@ -82,6 +82,15 @@ impl Step for ClaudeFooterLinks {
             "footerLinksRegexes",
             "実行中の会話にも、次の turn の終わりから効く",
         )]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

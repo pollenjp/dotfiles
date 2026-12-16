@@ -17,7 +17,7 @@
 //! SAC は bootstrap の行で見せ、runner で重ねて読まない (オンなら runner の exe はそもそも動かない)。
 
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::{PJP_PRIVATE_REPOS, WINDOWS_GH};
@@ -44,6 +44,14 @@ const UPGRADE_SECS: u64 = 1800;
 const UPGRADE_MARK: &str = "→ -Upgrade で上げる";
 /// `-Check` の状態の表の、`-Upgrade` で上げる道具の行の印 (Get-BootstrapRows。行の頭「⚠ <題> : 」から上げる道具の題を拾う)
 const UPGRADE_ROW_MARK: &str = "→ 上げる (-Upgrade";
+/// `-Check` の状態の表の、道具の版が読めなかった行の印 (Get-BootstrapRows)
+const UNREADABLE_VERSION_MARK: &str = "入っているが版が読めない";
+/// `-Upgrade` 対象の道具の題 (Install-Bootstrap.ps1 の Get-BootstrapPackages の Title)
+const UPGRADE_TOOL_TITLES: [&str; 2] = ["Git for Windows", "GitHub CLI"];
+/// `-Upgrade` 対象 (Git for Windows・GitHub CLI) の版が読めず `-Upgrade` 要否を判定できなかったときに
+/// `Outcome.notes` へ添える注記の接頭辞
+pub(super) const UNREADABLE_UPGRADE_VERSION_NOTE: &str =
+    "版が読めないため -Upgrade の要否を判定できなかった: ";
 /// `-Check` の締めの行のうち、runner の直さない差 (止める理由・引数なしの bootstrap で揃える・直す・※ の手順で直す) の印 (Format-BootstrapVerdict)。
 /// どれも無く、上げる行だけなら「bootstrap の差がある」を出さない
 const OTHER_MARKS: [&str; 4] = [
@@ -190,10 +198,19 @@ impl Step for Bootstrap {
                     ));
                 }
                 if others {
-                    out.push(
-                        Outcome::new(Kind::Manual, "bootstrap の差がある → Install-Bootstrap.ps1 を引数なしで流す (runner は流さない)")
-                            .note(rerun),
-                    );
+                    let mut outcome = Outcome::new(
+                        Kind::Manual,
+                        "bootstrap の差がある → Install-Bootstrap.ps1 を引数なしで流す (runner は流さない)",
+                    )
+                    .note(rerun);
+                    let unreadable = unreadable_upgrade_tools(&r.output);
+                    if !unreadable.is_empty() {
+                        outcome = outcome.note(format!(
+                            "{UNREADABLE_UPGRADE_VERSION_NOTE}{}",
+                            unreadable.join("・")
+                        ));
+                    }
+                    out.push(outcome);
                 } else if behind {
                     out.push(Outcome::new(Kind::Info, BEHIND_TEXT));
                 }
@@ -216,11 +233,42 @@ impl Step for Bootstrap {
             ..WingetNeeds::default()
         }
     }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        // 継続的な Manual (固定版より新しい Git/gh・Smart App Control 評価モード・pwsh が PATH に無い・
+        // clone の origin/autocrlf 等) は Apply でも書き込まないため Skip とし、下流手順への直列連鎖を防ぐ。
+        // ただし Phase 1 で -Upgrade 対象 (Git/gh) の版が読めず -Upgrade 判定ができなかった Manual だけは
+        // 一時失敗の恐れがあるため Phase 2 で再確認する。
+        let has_unreadable_upgrade = check_outcomes.iter().any(|o| {
+            o.kind == Kind::Manual
+                && o.notes
+                    .iter()
+                    .any(|n| n.starts_with(UNREADABLE_UPGRADE_VERSION_NOTE))
+        });
+        if has_unreadable_upgrade {
+            ApplyDecision::Run
+        } else {
+            super::skip_if_no_action(check_outcomes)
+        }
+    }
 }
 
 /// `-Check` の状態の表のうち、`-Upgrade` で上げる行 (`UPGRADE_ROW_MARK`) の道具の題 (行の頭「⚠ <題> : 」の題)。並びは表の順
 fn upgrade_tools(lines: &[String]) -> Vec<String> {
     titles(lines, |l| l.contains(UPGRADE_ROW_MARK))
+}
+
+/// `-Check` の状態の表のうち、`-Upgrade` 対象道具 (Git for Windows・GitHub CLI) の版が読めなかった行の題。並びは表の順
+fn unreadable_upgrade_tools(lines: &[String]) -> Vec<String> {
+    titles(lines, |l| l.contains(UNREADABLE_VERSION_MARK))
+        .into_iter()
+        .filter(|t| UPGRADE_TOOL_TITLES.contains(&t.as_str()))
+        .collect()
 }
 
 /// `-Upgrade` の道具ごとの結果の行のうち、上げた行 (`UPGRADED_MARK` で終わる) の道具の題。並びは出力の順
@@ -354,7 +402,8 @@ mod tests {
     //!   clone が古ければ · も出す。SSH の会話では上げない
     //! - -Upgrade の結果: 0 は上げた (上げるものが無かったなら揃っている)、1 は締めの行の印ごとの行 (印が無ければ落ちた)、時間切れは UAC の確認が
     //!   残っている見込みと、昇格した winget が裏で続く見込みを添える
-    //! - runner が読む字 (見出し・古い clone の印・上げる行と締めの行の印・-Upgrade の締めの行の印) は、Install-Bootstrap.ps1 のコメントでない行にある
+    //! - runner が読む字 (見出し・古い clone の印・上げる行と締めの行の印・版が読めない印・-Upgrade の締めの行の印) は、Install-Bootstrap.ps1 のコメントでない行にある
+    //! - 2 フェーズ apply の判定 (`apply_decision`): 継続的な Manual (固定版より新しい Git/gh・SAC 評価モード・pwsh が PATH に無い・clone の origin/autocrlf 等) は Skip とし、`-Upgrade` 対象 (Git/gh) の版が読めない Manual だけは Phase 2 で再確認 (`Run`) する
 
     use super::*;
     use crate::host::{Groups, HostValues, parse};
@@ -866,6 +915,132 @@ mod tests {
         );
     }
 
+    /// 2 フェーズ apply の `apply_decision`: 継続的な Manual (固定版より新しい Git/gh・SAC 評価モード・
+    /// pwsh が PATH に無い・pwsh や rustup の版未取得・clone の origin/autocrlf 等) は Skip にし、
+    /// `-Upgrade` 対象 (Git for Windows・GitHub CLI) の版が読めなかった Manual だけ Run にする
+    #[test]
+    fn apply_decision_skips_persistent_manual_but_runs_unreadable_upgrade_version() {
+        let host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
+        let check_and_decide = |code: i32, lines: &[&str]| {
+            let (outcomes, _) = run_on(host.clone(), code, lines, Mode::Check);
+            let t = TempDir::new("bootstrap-decision");
+            let sys = FakeSys::new(|_| unreachable!());
+            let mut out = Vec::new();
+            let ctx = Ctx {
+                repo: t.path().to_path_buf(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: t.path().join("s"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            let decision = Bootstrap.apply_decision(&ctx, false, &outcomes);
+            (outcomes, decision)
+        };
+
+        // 継続的な Manual はいずれも Skip (Phase 2 の不要な再実行と下流手順への直列連鎖を防ぐ)
+        let persistent_cases: &[(&str, i32, &[&str])] = &[
+            (
+                "Git が固定版より新しい",
+                1,
+                &[
+                    "  Smart App Control : オフ",
+                    "⚠ Git for Windows : 2.57.0 (固定した版は 2.56.1.2)",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ],
+            ),
+            (
+                "Smart App Control が評価モード",
+                1,
+                &[
+                    "⚠ Smart App Control : 評価モード → オフにする (今は止めないが、いつオンに変わるか分からない)",
+                    "  Git for Windows : 2.56.1.2",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ],
+            ),
+            (
+                "pwsh が PATH に無い",
+                1,
+                &[
+                    "  Git for Windows : 2.56.1.2",
+                    "⚠ PowerShell 7 : 7.6.10 (MSI) → PATH に無い",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ],
+            ),
+            (
+                "pwsh の版が読めない (-Upgrade 対象外)",
+                1,
+                &[
+                    "  Git for Windows : 2.56.1.2",
+                    "⚠ PowerShell 7 : 入っているが版が読めない (MSI)",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ],
+            ),
+            (
+                "clone の origin 違い",
+                1,
+                &[
+                    "  Git for Windows : 2.56.1.2",
+                    "⚠ dotfiles : origin が https://example.com/other.git (https://github.com/pollenjp/dotfiles.git ではない)",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ],
+            ),
+            (
+                "未導入ツールのみの終了コード 3",
+                3,
+                &[
+                    "⚠ Git for Windows : 入っていない → 2.56.1.2 を入れる",
+                    "⚠️ 入っていない・無いものがある → 引数なしで流すと揃える ⚠️",
+                ],
+            ),
+        ];
+        for (label, code, lines) in persistent_cases {
+            let (outcomes, decision) = check_and_decide(*code, lines);
+            assert_eq!(outcomes.len(), 1, "{label}: {outcomes:?}");
+            assert_eq!(outcomes[0].kind, Kind::Manual, "{label}");
+            assert_eq!(
+                decision,
+                ApplyDecision::Skip,
+                "{label}: 継続的 Manual は Skip であるべき ({outcomes:?})"
+            );
+        }
+
+        // -Upgrade 対象 (Git for Windows・GitHub CLI) の版が読めなかった Manual は Run
+        for (tool, lines) in [
+            (
+                "Git for Windows",
+                &[
+                    "⚠ Git for Windows : 入っているが版が読めない (固定した版は 2.56.1.2)",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ][..],
+            ),
+            (
+                "GitHub CLI",
+                &[
+                    "  Git for Windows : 2.56.1.2",
+                    "⚠ GitHub CLI : 入っているが版が読めない (固定した版は 2.106.1)",
+                    "⚠️ bootstrap では直らない差がある → ※ の手順で直す ⚠️",
+                ][..],
+            ),
+        ] {
+            let (outcomes, decision) = check_and_decide(1, lines);
+            assert_eq!(outcomes.len(), 1, "{tool}: {outcomes:?}");
+            assert_eq!(outcomes[0].kind, Kind::Manual, "{tool}");
+            assert!(
+                outcomes[0]
+                    .notes
+                    .iter()
+                    .any(|n| n.starts_with(UNREADABLE_UPGRADE_VERSION_NOTE) && n.contains(tool)),
+                "{tool}: 版未取得の注記が無い ({outcomes:?})"
+            );
+            assert_eq!(
+                decision,
+                ApplyDecision::Run,
+                "{tool}: 版未取得 Manual は Phase 2 で再確認すべき"
+            );
+        }
+    }
+
     /// runner が読む字は、Install-Bootstrap.ps1 のコメントでない行にある (字を変えたら両方を直す)。見出し (「<題> : 」) と古い clone の印
     /// (「(<文>)」) は ps1 が組むので、組む元の字を見る
     #[test]
@@ -878,6 +1053,10 @@ mod tests {
             .and_then(|s| s.strip_suffix(')'))
             .unwrap();
         let title_field = format!("Title = '{title}'");
+        let upgrade_title_fields: Vec<String> = UPGRADE_TOOL_TITLES
+            .iter()
+            .map(|t| format!("Title = '{t}'"))
+            .collect();
         let mut phrases = vec![
             title_field.as_str(),
             "$($r.Label) : $($r.Text)",
@@ -885,9 +1064,11 @@ mod tests {
             "$($r.Directory) ($(Format-CloneStaleness -Stale $stale))",
             UPGRADE_MARK,
             UPGRADE_ROW_MARK,
+            UNREADABLE_VERSION_MARK,
             NOTHING_MARK,
             UPGRADED_MARK,
         ];
+        phrases.extend(upgrade_title_fields.iter().map(String::as_str));
         phrases.extend(OTHER_MARKS);
         phrases.extend(UPGRADE_FIXES.iter().map(|(mark, ..)| *mark));
         for p in phrases {

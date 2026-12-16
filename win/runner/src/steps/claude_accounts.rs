@@ -28,7 +28,10 @@ use super::claude_files::replace_file;
 use super::linker::{Linker, Source, Tally};
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{find_powershell, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo, tool_skill, user_path};
+use super::{
+    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record, tool_skill,
+    user_path,
+};
 use crate::accounts::{self, Registry};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
@@ -148,6 +151,8 @@ struct Acc {
     jobs: Vec<LinkJob>,
     /// もう正しい symlink
     same_links: usize,
+    /// `Mode::Check` / `Mode::DryRun` で中身一致のまま記録だけ更新・掃除が必要なことを検知したか
+    records_dirty: bool,
 }
 
 impl Acc {
@@ -203,6 +208,27 @@ impl Step for ClaudeAccounts {
             );
         }
         out
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &[
+            "claude-env",
+            "claude-files",
+            "claude-footer-links",
+            "claude-hook",
+            "claude-model-settings",
+            "claude-skills",
+            "claude-statusline",
+            "claude-agent-skills",
+            "claude-skill-overrides",
+            "claude-code",
+            "hc-skill",
+            "herdr-app-skill",
+        ]
     }
 }
 
@@ -271,6 +297,11 @@ pub fn run_accounts(
             o = o.note(s.clone());
         }
         out.push(o);
+    } else if !mode.writes()
+        && out.iter().all(|o| o.kind == Kind::Ok)
+        && (acc.records_dirty || records.would_save())
+    {
+        out.push(super::record_update_outcome());
     }
     out
 }
@@ -371,6 +402,7 @@ fn account(
     };
     let mut w = Linker::new(src, dir, mode, records);
     w.run(ctx);
+    acc.records_dirty |= w.records_dirty;
     acc.absorb(name, std::mem::take(&mut w.tally));
     w.records
 }

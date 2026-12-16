@@ -23,7 +23,7 @@
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, ps_quote, run_streaming};
-use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -53,6 +53,13 @@ const PRIVACY: &str = "win/privacy/Set-Privacy.ps1";
 pub type HostParams = fn(&HostValues) -> Vec<(&'static str, String)>;
 
 /// 表の 1 行。
+///
+/// 新しい `EnsureSpec` を追加するときは、`impl Step for EnsureStep` の:
+/// - `winget_needs()` (`WINGET_APP` 以外で winget を使うなら追加)
+/// - `apply_after_steps()` (他手順の Apply に依存するなら追加)
+/// - `apply_decision()` (`Check` で一時失敗が `Manual` に化け得る手順や `Ok` でも副作用がある手順でないか)
+///
+/// を確認すること (`steps::tests::ps1_and_ensure_winget_needs_match_apply_after_steps` で整合を検証する)。
 #[derive(Clone, Copy, Debug)]
 pub struct EnsureSpec {
     pub id: &'static str,
@@ -736,6 +743,32 @@ impl Step for EnsureStep {
                 list_winget: true,
                 ..WingetNeeds::default()
             }
+        }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        // Set-Power.ps1 は一部の電源値が powercfg で一時的に読めないとき Kind::Manual になるため、power は全行 Ok のみ Skip とし
+        // Manual 時は Phase 2 で再確認する
+        if self.0.id == "power" {
+            super::skip_if_all_ok(check_outcomes)
+        } else {
+            skip_if_no_action(check_outcomes)
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        if self.0.script == WINGET_APP {
+            return &["winget"];
+        }
+        match self.0.id {
+            "google-ime-only" => &["google-ime-install"],
+            "tailscale-unattended" => &["tailscale"],
+            _ => &[],
         }
     }
 }

@@ -6,7 +6,7 @@ use super::agy_files::disabled_skills;
 use super::claude_skills::{clone_dir, read_prev_clone, sync_clone_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::agent_render::{Agent, Visibility};
 use crate::context::Ctx;
 use crate::record::Records;
@@ -89,6 +89,14 @@ impl Step for CodexSkills {
         w.run(ctx);
         let state = sync_clone_state_file(ctx, &mut w, &home);
         w.finish(ctx, &record_path, state)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["codex-files"]
     }
 }
 

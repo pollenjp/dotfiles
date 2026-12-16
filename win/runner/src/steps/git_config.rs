@@ -28,7 +28,7 @@
 //! ファイル (gitIdentity を外した・owner を消した) は、中身が記録どおりなら消す。
 
 use super::linker::{Linker, Source};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_link, same_path};
@@ -499,6 +499,10 @@ impl Step for GitConfig {
     fn rerun_after(&self, ctx: &Ctx, after: &str) -> bool {
         after == RERUN_AFTER && ssh_outdated(ctx)
     }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
 }
 
 /// 置いた config (`~/.config/git/config`) の core.sshCommand が、今選ぶ ssh.exe ([`windows_ssh`]) の値と違うか。config が無い・読めない・
@@ -557,6 +561,8 @@ fn prune(ctx: &mut Ctx, w: &mut Linker, dir: &Path, keep: &[String]) {
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -586,6 +592,8 @@ fn prune(ctx: &mut Ctx, w: &mut Linker, dir: &Path, keep: &[String]) {
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{shown} が読めない ({e})")),

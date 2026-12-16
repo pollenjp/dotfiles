@@ -21,7 +21,7 @@ use super::agy_files::plan_base_skills;
 use super::claude_settings::hook_exe;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::agent_render::{self, Agent, Visibility};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -105,6 +105,10 @@ impl Step for ClaudeFiles {
         w.run(ctx);
         let exe = sync_exe(ctx, mode);
         w.finish(ctx, &record_path, exe)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 

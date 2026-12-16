@@ -35,7 +35,7 @@
 //!   書かない。値が無ければ managed.json からキーを消し、空になった object も消す)。managed.json に commit していない変更があると止まる
 
 use super::import_pr::{self, PrPlan};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::{self, Jv};
@@ -72,7 +72,11 @@ impl Step for Terminal {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        vec![sync(ctx, mode)]
+        sync(ctx, mode)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 
@@ -273,6 +277,26 @@ impl Record {
         if let Jv::Object(entries) = self.keys_mut() {
             entries.retain(|(k, _)| keep.contains(k));
         }
+    }
+
+    fn would_save(&self, managed: &Jv) -> bool {
+        let mut copy = Record {
+            path: self.path.clone(),
+            doc: self.doc.clone(),
+        };
+        let keep: Vec<String> = managed
+            .leaf_paths()
+            .iter()
+            .map(|p| jv::tojson_path(p))
+            .collect();
+        copy.retain(&keep);
+        copy.doc.set("version", Jv::from(1));
+        let new = format!("{}\n", copy.doc.sorted().indent(2));
+        let old = std::fs::read_to_string(&copy.path)
+            .ok()
+            .and_then(|t| Jv::parse(&t).ok())
+            .map(|v| format!("{}\n", v.sorted().indent(2)));
+        old.as_deref() != Some(new.as_str())
     }
 
     /// `version` を 1 にして、キーの順に並べた 2 字下げの形 (WSL の `jq -S '.version = 1'`) が今のファイルと違えば書く (無ければ書く)。
@@ -532,11 +556,11 @@ fn save_record(ctx: &mut Ctx, record: &mut Record, managed: &Jv) -> Result<(), O
 }
 
 /// 手順の中身。WSL の script と同じ順に確かめる (managed.json → settings.json → 記録 → キーごとの判定 → 書く → 記録)。
-fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
+fn sync(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
     let repo = ctx.repo.clone();
     let (managed, settings_path, settings, mut record, initial) = match prepare(ctx, &repo) {
         Ok(p) => p,
-        Err(o) => return o,
+        Err(o) => return vec![o],
     };
     let entries = plan(&managed, &settings, &record, &initial);
     let n = entries.len();
@@ -613,13 +637,13 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
                     record.set(&e.key, e.want.clone());
                 }
             }
-            Err(o) => return o,
+            Err(o) => return vec![o],
         }
     }
     if mode.writes()
         && let Err(o) = save_record(ctx, &mut record, &managed)
     {
-        return o;
+        return vec![o];
     }
 
     if log.is_empty() && conflicts.is_empty() && blocked.is_empty() {
@@ -687,7 +711,14 @@ fn sync(ctx: &mut Ctx, mode: Mode) -> Outcome {
     if !blocked.is_empty() {
         outcome = outcome.note("Windows Terminal の設定画面で何か 1 つ変えて保存すると、profiles を object の形 (defaults と list) で書き直す");
     }
-    outcome
+    let mut outcomes = vec![outcome];
+    if !mode.writes()
+        && outcomes[0].kind == Kind::Ok
+        && (unrecorded > 0 || record.would_save(&managed))
+    {
+        outcomes.push(super::record_update_outcome());
+    }
+    outcomes
 }
 
 /// settings.json を退避してから、書くキーを書いて jq の `--indent 4` の形で置く。退避したディレクトリを返す。
@@ -1128,7 +1159,11 @@ mod tests {
         fn run(&self, host: &str, mode: Mode) -> (Outcome, String) {
             let sys = FakeSys::new(|_| unreachable!("terminal は外のコマンドを打たない"));
             let (mut outcomes, out) = self.ctx_run(&sys, host, |ctx| Terminal.run(ctx, mode));
-            assert_eq!(outcomes.len(), 1, "{outcomes:?}\n{out}");
+            let ok_len = outcomes.len() == 1
+                || (!mode.writes()
+                    && outcomes.len() == 2
+                    && outcomes[1] == super::super::record_update_outcome());
+            assert!(ok_len, "{outcomes:?}\n{out}");
             (outcomes.remove(0), out)
         }
 
