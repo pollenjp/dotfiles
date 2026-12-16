@@ -12,7 +12,8 @@ agy-hooks が登録する) と、WSL の ask-reason (dotfiles の nix/pkgs/ask-r
 WSL の実行ファイルと同じ版にそろえる (WSL の側が渡す依頼の形の版が変わった版どうしでは、窓が出ない)。
 
 固定した版の per-user の MSI (管理者の権限も UAC も要らない) を GitHub の Release から落とし、SHA-256 が表 (Get-AskReasonReleases) の
-Msi と合うときだけ msiexec /i … /qn で入れる (Feature は Core と PathExe。PathExe は置き場所をユーザーの PATH の末尾に足す)。入った
+Msi と合うときだけ msiexec /i … /qn で入れる (Feature は Core・PathExe・StartMenuShortcut。PathExe は置き場所をユーザーの PATH の末尾に足し、
+StartMenuShortcut は 0.3.0 からスタートメニューに ask-reason のショートカットを置く)。入った
 中身が表の Tree と合うことを確かめる。置き場所に中身があれば (zip を手で置いた中身も、前の版の MSI の中身も)、隣へよけてから入れ、
 落ちたら入れかけた MSI の登録を外し、よけた中身を戻す。登録済みの MSI が新しい MSI の MajorUpgrade で上がれないとき (登録の版が
 固定した版と同じ・新しい・読めない、または別の置き場所の登録) は、先に msiexec /x で外してから入れる (同じ版の /i は入れ直し
@@ -22,8 +23,8 @@ Msi と合うときだけ msiexec /i … /qn で入れる (Feature は Core と 
 入っている版は、置き場所の中身の Tree (全部のファイルの SHA-256 と相対パスから作る値。Get-AskReasonTreeHash) を表と突き合わせて
 決める (MSI は zip と同じ中身を置くので、同じ Tree になる)。ask-reason.exe は署名が無く Smart App Control に止められうるので、
 --version は聞かない (hook に登録してよいかは、runner の hook の手順が --version で確かめる)。MSI の登録は Windows Installer の API
-(UpgradeCode から。COM を使えなければ Uninstall の情報) から、置き場所と PathExe の印は MSI が書く HKCU\Software\pollenjp\ask-reason
-から読む。動いている ask-reason.exe (開いている窓・hook の途中) があると置き場所を入れ替えられないので、入れ替えが要るときに
+(UpgradeCode から。COM を使えなければ Uninstall の情報) から、置き場所と PathExe・StartMenuShortcut の印は MSI が書く
+HKCU\Software\pollenjp\ask-reason から読む。動いている ask-reason.exe (開いている窓・hook の途中) があると置き場所を入れ替えられないので、入れ替えが要るときに
 動いていれば、何も変えずに止まって知らせる (止めはしない。窓が人の答えを待っているかもしれないため)。記録と規則
 (%LOCALAPPDATA%\ask-reason) には触らない。
 
@@ -48,7 +49,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.2.0',
+    [string]$Version = '0.3.0',
     [switch]$Check,
     [string]$InstallDir = ''
 )
@@ -72,6 +73,11 @@ function Get-AskReasonReleases {
             Msi  = '0cc82bb54f7ae85d6149cf2019e6b4f2c240cc19a48c874d70bdf644e85d5458'
             Zip  = 'f48e372a64e9e6f21e7469937f18a5d3b156dd3643c08c70cc206198dee7402a'
             Tree = '0d86091e646b33a31ecfbc118648aaf2c8603e7f70f29916b1e41d5e91125673'
+        }
+        '0.3.0' = @{
+            Msi  = 'fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26'
+            Zip  = 'f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc'
+            Tree = '186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78'
         }
     }
 }
@@ -146,9 +152,34 @@ function Test-AskReasonMsiPathMatch {
     [string]::Equals($RegisteredDir.TrimEnd('\', '/'), $InstallDir.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)
 }
 
-# msiexec に ADDLOCAL で渡す Feature (ask-reason の installer/windows/ask-reason.wxs の Feature の Id)。PathExe は置き場所をユーザーの
-# PATH の末尾に足す (新しい端末から ask-reason と打て、WSL も wsl --shutdown の後に PATH で見つける)
-function Get-AskReasonMsiFeatures { @('Core', 'PathExe') }
+# 指定した版の MSI が StartMenuShortcut Feature を持つか (0.3.0 から)。版を省いたときは既定 (最新) として真
+function Test-AskReasonSupportsStartMenuShortcut {
+    param([string]$Version = '')
+    if (-not $Version) { return $true }
+    $v = $null
+    if (-not [version]::TryParse((ConvertTo-AskReasonShortVersion -Version $Version), [ref]$v)) { return $true }
+    $v -ge [version]'0.3.0'
+}
+
+# msiexec に ADDLOCAL で渡す Feature (ask-reason の installer/windows/ask-reason.wxs の Feature の Id)。
+# PathExe は置き場所をユーザーの PATH の末尾に足す (新しい端末から ask-reason と打て、WSL も wsl --shutdown の後に PATH で見つける)。
+# StartMenuShortcut (0.3.0 から) はスタートメニューに ask-reason (設定の窓) のショートカットを置く
+function Get-AskReasonMsiFeatures {
+    param([string]$Version = '')
+    if (Test-AskReasonSupportsStartMenuShortcut -Version $Version) {
+        return @('Core', 'PathExe', 'StartMenuShortcut')
+    }
+    @('Core', 'PathExe')
+}
+
+# 現在の MSI 登録の Feature 状態が、望む Feature (PathExe=on、0.3.0 以降は StartMenuShortcut=on も) と一致するか
+function Test-AskReasonMsiFeaturesMatch {
+    param($MsiReg, [string]$Target = '')
+    if (-not $MsiReg) { return $false }
+    if (-not [bool](Get-AskReasonField $MsiReg 'PathExe')) { return $false }
+    if ((Test-AskReasonSupportsStartMenuShortcut -Version $Target) -and (-not [bool](Get-AskReasonField $MsiReg 'StartMenuShortcut'))) { return $false }
+    $true
+}
 
 # msiexec.exe に渡す、窓を出さずに入れる引数 (Start-Process -ArgumentList は要素を空白でつなぐだけなので、空白を含みうるパスは
 # 二重引用符で囲む)
@@ -156,7 +187,8 @@ function Get-AskReasonMsiArguments {
     param(
         [string]$MsiPath,
         [string]$InstallDir,
-        [string]$LogPath = ''
+        [string]$LogPath = '',
+        [string]$Version = ''
     )
     $dir = $InstallDir.TrimEnd('\', '/')
     $list = @(
@@ -165,7 +197,7 @@ function Get-AskReasonMsiArguments {
         '/qn',
         '/norestart',
         "INSTALLFOLDER=`"$dir`"",
-        "ADDLOCAL=$((Get-AskReasonMsiFeatures) -join ',')"
+        "ADDLOCAL=$((Get-AskReasonMsiFeatures -Version $Version) -join ',')"
     )
     if ($LogPath) {
         $list += '/l*v'
@@ -177,7 +209,7 @@ function Get-AskReasonMsiArguments {
 # 置き場所の中身があるか・入っている版・固定した版・この置き場所の MSI の登録 (無ければ $null) から、することを決める
 #   install  入っていない (終了コード 3)
 #   migrate  置き場所に中身があるが、MSI の登録が無い (zip を手で置いたものなど。よけてから MSI で入れる。終了コード 1)
-#   change   版が違う・中身が表のどの版とも合わない・登録の版が違う・PathExe が外れている・登録だけが残っている (終了コード 1)
+#   change   版が違う・中身が表のどの版とも合わない・登録の版が違う・望む Feature が外れている・登録だけが残っている (終了コード 1)
 #   none     揃っている (終了コード 0)
 function Get-AskReasonPlan {
     param(
@@ -191,7 +223,7 @@ function Get-AskReasonPlan {
     if (-not $Exists) { return 'change' }
     if ($Installed -cne $Target) { return 'change' }
     if ((ConvertTo-AskReasonShortVersion -Version "$(Get-AskReasonField $MsiReg 'Version')") -cne $Target) { return 'change' }
-    if (-not [bool](Get-AskReasonField $MsiReg 'PathExe')) { return 'change' }
+    if (-not (Test-AskReasonMsiFeaturesMatch -MsiReg $MsiReg -Target $Target)) { return 'change' }
     'none'
 }
 
@@ -272,15 +304,31 @@ function ConvertFrom-AskReasonUninstallEntry {
 function Format-AskReasonState {
     param($State, [string]$Target, [string]$InstallDir)
     $msiReg = Get-AskReasonField $State 'MsiReg'
-    $want = 'msi (PATH に足す)'
+    $needShortcut = Test-AskReasonSupportsStartMenuShortcut -Version $Target
+    $want = if ($needShortcut) { 'msi (PATH・スタートメニュー)' } else { 'msi (PATH に足す)' }
     $methodWarn = $false
     $methodText = $want
+    $missingFeatures = @()
     if ($State.Plan -eq 'migrate') {
         $methodWarn = $true
         $methodText = "MSI の登録が無い (zip などで置いた中身) → $want (よけてから入れる)"
-    } elseif ($msiReg -and -not [bool](Get-AskReasonField $msiReg 'PathExe')) {
+    } elseif ($msiReg -and (-not (Test-AskReasonMsiFeaturesMatch -MsiReg $msiReg -Target $Target))) {
         $methodWarn = $true
-        $methodText = "msi (PATH に足していない) → $want"
+        $hasPath = [bool](Get-AskReasonField $msiReg 'PathExe')
+        $hasShortcut = [bool](Get-AskReasonField $msiReg 'StartMenuShortcut')
+        if (-not $hasPath) { $missingFeatures += 'PATH' }
+        if ($needShortcut -and (-not $hasShortcut)) { $missingFeatures += 'スタートメニュー' }
+        $curParts = @()
+        if ($hasPath) { $curParts += 'PATH' }
+        if ($needShortcut -and $hasShortcut) { $curParts += 'スタートメニュー' }
+        $curText = if ($curParts.Count -gt 0) {
+            "msi ($($curParts -join '・'))"
+        } elseif ($needShortcut) {
+            'msi (PATH・スタートメニューなし)'
+        } else {
+            'msi (PATH に足していない)'
+        }
+        $methodText = "$curText → $want"
     }
 
     $regVer = ConvertTo-AskReasonShortVersion -Version "$(Get-AskReasonField $msiReg 'Version')"
@@ -293,7 +341,20 @@ function Format-AskReasonState {
     $planText = switch ($State.Plan) {
         'install' { '入れる' }
         'migrate' { if ($versionSame) { 'そのまま (MSI で入れ直す)' } else { "入れ替える$direction" } }
-        'change' { if ($versionSame) { 'そのまま (PATH を足す)' } else { "入れ替える$direction" } }
+        'change' {
+            if ($versionSame) {
+                $joined = $missingFeatures -join '・'
+                if ($joined -eq 'PATH') {
+                    'そのまま (PATH を足す)'
+                } elseif ($joined) {
+                    "そのまま (${joined}を足す)"
+                } else {
+                    'そのまま'
+                }
+            } else {
+                "入れ替える$direction"
+            }
+        }
         default { 'そのまま' }
     }
     $versionWarn = ($State.Plan -eq 'install') -or (($State.Plan -in 'change', 'migrate') -and (-not $versionSame))
@@ -462,7 +523,7 @@ function Get-AskReasonMsiProduct {
     $products[0]
 }
 
-# ask-reason の MSI が書く HKCU\Software\pollenjp\ask-reason (InstallDir と、PathExe の Feature の印) を読む。無ければ $null
+# ask-reason の MSI が書く HKCU\Software\pollenjp\ask-reason (InstallDir と、PathExe・StartMenuShortcut の Feature の印) を読む。無ければ $null
 function Get-AskReasonAppKey {
     if (-not (Test-AskReasonWindows)) { return $null }
     $appKey = 'HKCU:\Software\pollenjp\ask-reason'
@@ -477,10 +538,11 @@ function ConvertTo-AskReasonMsiRegistration {
     $rawDir = "$(Get-AskReasonField $App 'InstallDir')"
     $installDir = if ($rawDir) { $rawDir.TrimEnd('\', '/') } else { $null }
     [pscustomobject]@{
-        ProductCode = "$($Product.ProductCode)"
-        Version     = "$($Product.Version)"
-        InstallDir  = $installDir
-        PathExe     = ((Get-AskReasonField $App 'PathExe') -eq 1)
+        ProductCode       = "$($Product.ProductCode)"
+        Version           = "$($Product.Version)"
+        InstallDir        = $installDir
+        PathExe           = ((Get-AskReasonField $App 'PathExe') -eq 1)
+        StartMenuShortcut = ((Get-AskReasonField $App 'StartMenuShortcut') -eq 1)
     }
 }
 
@@ -669,7 +731,7 @@ function Save-AskReasonMsi {
             }
             $tx.KeptCode = ''
         }
-        $msiArgs = Get-AskReasonMsiArguments -MsiPath $download -InstallDir $InstallDir -LogPath $log
+        $msiArgs = Get-AskReasonMsiArguments -MsiPath $download -InstallDir $InstallDir -LogPath $log -Version $Target
         Write-Host "MSI を入れる: msiexec $($msiArgs -join ' ')"
         $mr = Invoke-AskReasonMsiExec -Arguments $msiArgs
         if ($mr.Code -notin 0, 3010) {

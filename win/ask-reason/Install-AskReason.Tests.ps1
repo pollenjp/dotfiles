@@ -72,6 +72,9 @@ Test-Case '0.1.0 には MSI が無い (MSI は 0.2.0 から)' 'False' { (Get-Ask
 Test-Case '0.2.0 の Msi は Release の ask-reason-windows.msi.sha256 と同じ値' '0cc82bb54f7ae85d6149cf2019e6b4f2c240cc19a48c874d70bdf644e85d5458' { (Get-AskReasonReleases)['0.2.0'].Msi }
 Test-Case '0.2.0 の Zip は Release の ask-reason-windows.zip.sha256 と同じ値' 'f48e372a64e9e6f21e7469937f18a5d3b156dd3643c08c70cc206198dee7402a' { (Get-AskReasonReleases)['0.2.0'].Zip }
 Test-Case '0.2.0 の Tree は Release の zip を展開した中身の値' '0d86091e646b33a31ecfbc118648aaf2c8603e7f70f29916b1e41d5e91125673' { (Get-AskReasonReleases)['0.2.0'].Tree }
+Test-Case '0.3.0 の Msi は Release の ask-reason-windows.msi.sha256 と同じ値' 'fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26' { (Get-AskReasonReleases)['0.3.0'].Msi }
+Test-Case '0.3.0 の Zip は Release の ask-reason-windows.zip.sha256 と同じ値' 'f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc' { (Get-AskReasonReleases)['0.3.0'].Zip }
+Test-Case '0.3.0 の Tree は Release の zip を展開した中身の値' '186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78' { (Get-AskReasonReleases)['0.3.0'].Tree }
 Test-Case '表のどの版にも Zip と Tree がある' 0 { @((Get-AskReasonReleases).Values | Where-Object { -not ($_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-AskReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree; if ($_.ContainsKey('Msi')) { $_.Msi } } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-AskReasonReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
@@ -92,7 +95,7 @@ Test-Case '-Version の既定値は、WSL の nix/pkgs/ask-reason/default.nix �
     $m.Success -and ($m.Groups[1].Value -ceq (Get-DefaultVersion))
 }
 
-Test-Case '版の Release の MSI の URL' 'https://github.com/pollenjp/ask-reason/releases/download/v0.2.0/ask-reason-windows.msi' { Get-AskReasonDownloadUrl -Version '0.2.0' }
+Test-Case '版の Release の MSI の URL' 'https://github.com/pollenjp/ask-reason/releases/download/v0.3.0/ask-reason-windows.msi' { Get-AskReasonDownloadUrl -Version '0.3.0' }
 Test-Case 'UpgradeCode は ask-reason の installer/windows/ask-reason.wxs の値' '{83F3A81F-A213-4ECF-8F08-717DC1EF2128}' { Get-AskReasonUpgradeCode }
 
 # ---------------------------------------------------------------------------
@@ -139,12 +142,28 @@ Test-Case 'MajorUpgrade で上がれるのは登録の版が古いときだけ (
 # MSI の引数・登録
 # ---------------------------------------------------------------------------
 
-Test-Case 'MSI の Feature は Core と PathExe (PATH に足す)' 'Core,PathExe' { (Get-AskReasonMsiFeatures) -join ',' }
-Test-Case 'msiexec の引数: 窓を出さずに置き場所と Feature を渡し、空白を含むパスは二重引用符で囲む' '/i "C:\t d\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u v\Programs\ask-reason" ADDLOCAL=Core,PathExe /l*v "C:\t d\a.log"' {
-    (Get-AskReasonMsiArguments -MsiPath 'C:\t d\a.msi' -InstallDir 'C:\Users\u v\Programs\ask-reason\' -LogPath 'C:\t d\a.log') -join ' '
+Test-Case 'StartMenuShortcut を持つのは 0.3.0 以降 (版を省いたときは真)' 'True True True True False False False' {
+    Test-AskReasonSupportsStartMenuShortcut
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.3.0'
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.3.0.0'
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.10.0'
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.2.0'
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.2.0.0'
+    Test-AskReasonSupportsStartMenuShortcut -Version '0.1.0'
 }
-Test-Case 'msiexec の引数: ログを渡さなければ /l*v を付けない' '/i "a.msi" /qn /norestart INSTALLFOLDER="C:\p" ADDLOCAL=Core,PathExe' {
-    (Get-AskReasonMsiArguments -MsiPath 'a.msi' -InstallDir 'C:\p') -join ' '
+Test-Case 'MSI の既定 Feature は Core・PathExe・StartMenuShortcut (0.2.0 は Core・PathExe)' 'Core,PathExe,StartMenuShortcut Core,PathExe,StartMenuShortcut Core,PathExe' {
+    (Get-AskReasonMsiFeatures) -join ','
+    (Get-AskReasonMsiFeatures -Version '0.3.0') -join ','
+    (Get-AskReasonMsiFeatures -Version '0.2.0') -join ','
+}
+Test-Case 'msiexec の引数: 窓を出さずに置き場所と Feature を渡し、空白を含むパスは二重引用符で囲む' '/i "C:\t d\a.msi" /qn /norestart INSTALLFOLDER="C:\Users\u v\Programs\ask-reason" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v "C:\t d\a.log"' {
+    (Get-AskReasonMsiArguments -MsiPath 'C:\t d\a.msi' -InstallDir 'C:\Users\u v\Programs\ask-reason\' -LogPath 'C:\t d\a.log' -Version '0.3.0') -join ' '
+}
+Test-Case 'msiexec の引数: ログを渡さなければ /l*v を付けない (0.2.0 は StartMenuShortcut を含めない)' '/i "a.msi" /qn /norestart INSTALLFOLDER="C:\p" ADDLOCAL=Core,PathExe,StartMenuShortcut | /i "a.msi" /qn /norestart INSTALLFOLDER="C:\p" ADDLOCAL=Core,PathExe' {
+    @(
+        ((Get-AskReasonMsiArguments -MsiPath 'a.msi' -InstallDir 'C:\p') -join ' '),
+        ((Get-AskReasonMsiArguments -MsiPath 'a.msi' -InstallDir 'C:\p' -Version '0.2.0') -join ' ')
+    ) -join ' | '
 }
 Test-Case 'MSI の登録の置き場所の一致 (末尾の区切りと大文字小文字は問わない・空は一致しない)' 'True True False False' {
     Test-AskReasonMsiPathMatch -RegisteredDir "$Dir\" -InstallDir $Dir
@@ -171,40 +190,50 @@ Test-Case 'Uninstall の情報: ほかの製品・MSI でない・ProductCode �
     $null -eq (ConvertFrom-AskReasonUninstallEntry -KeyName $GuidA -Props (New-UninstallProps -Wi 0))
     $null -eq (ConvertFrom-AskReasonUninstallEntry -KeyName 'ABCDEF' -Props (New-UninstallProps))
 }
-Test-Case 'MSI の登録: 製品と HKCU\Software\pollenjp\ask-reason の値から作る (置き場所の末尾の区切りは落とす)' "$GuidA 0.2.0.0 $Dir True" {
-    $r = ConvertTo-AskReasonMsiRegistration -Product ([pscustomobject]@{ ProductCode = $GuidA; Version = '0.2.0.0' }) -App ([pscustomobject]@{ InstallDir = "$Dir\"; PathExe = 1 })
-    "$($r.ProductCode) $($r.Version) $($r.InstallDir) $($r.PathExe)"
+Test-Case 'MSI の登録: 製品と HKCU\Software\pollenjp\ask-reason の値から作る (置き場所の末尾の区切りは落とす)' "$GuidA 0.3.0.0 $Dir True True" {
+    $r = ConvertTo-AskReasonMsiRegistration -Product ([pscustomobject]@{ ProductCode = $GuidA; Version = '0.3.0.0' }) -App ([pscustomobject]@{ InstallDir = "$Dir\"; PathExe = 1; StartMenuShortcut = 1 })
+    "$($r.ProductCode) $($r.Version) $($r.InstallDir) $($r.PathExe) $($r.StartMenuShortcut)"
 }
-Test-Case 'MSI の登録: PathExe の印が無ければ PATH に足していない・HKCU の値が無ければ置き場所は空' 'False True' {
-    $r = ConvertTo-AskReasonMsiRegistration -Product ([pscustomobject]@{ ProductCode = $GuidA; Version = '0.2.0.0' }) -App $null
+Test-Case 'MSI の登録: PathExe・StartMenuShortcut の印が無ければ偽・HKCU の値が無ければ置き場所は空' 'False False True' {
+    $r = ConvertTo-AskReasonMsiRegistration -Product ([pscustomobject]@{ ProductCode = $GuidA; Version = '0.3.0.0' }) -App $null
     $r.PathExe
+    $r.StartMenuShortcut
     $null -eq $r.InstallDir
 }
 Test-Case 'MSI の登録: 製品が無ければ $null' 'True' { $null -eq (ConvertTo-AskReasonMsiRegistration -Product $null -App $null) }
-Test-Case 'Linux の pwsh では MSI の登録を読まない ($null)' 'True' { $null -eq (Get-AskReasonMsiRegistration) }
+Test-Case 'Windows でなければ (Linux の pwsh) MSI の登録を読まない ($null)' 'True' {
+    function Test-AskReasonWindows { $false }
+    $null -eq (Get-AskReasonMsiRegistration)
+}
 
 # ---------------------------------------------------------------------------
 # することと終了コード
 # ---------------------------------------------------------------------------
 
 function New-MsiReg {
-    param([string]$Ver = '0.2.0.0', [string]$RegDir = $Dir, [bool]$PathExe = $true, [string]$Code = '')
+    param([string]$Ver = '0.3.0.0', [string]$RegDir = $Dir, [bool]$PathExe = $true, [bool]$StartMenuShortcut = $true, [string]$Code = '')
     $c = if ($Code) { $Code } else { "{MSI-$(ConvertTo-AskReasonShortVersion -Version $Ver)}" }
-    [pscustomobject]@{ ProductCode = $c; Version = $Ver; InstallDir = $RegDir; PathExe = $PathExe }
+    [pscustomobject]@{ ProductCode = $c; Version = $Ver; InstallDir = $RegDir; PathExe = $PathExe; StartMenuShortcut = $StartMenuShortcut }
 }
-Test-Case '置き場所も登録も無ければ install' 'install' { Get-AskReasonPlan -Exists $false -Installed '' -Target '0.2.0' }
+Test-Case '置き場所も登録も無ければ install' 'install' { Get-AskReasonPlan -Exists $false -Installed '' -Target '0.3.0' }
 Test-Case '置き場所があって登録が無ければ migrate (zip などで置いた中身)' 'migrate migrate' {
-    Get-AskReasonPlan -Exists $true -Installed '0.1.0' -Target '0.2.0'
-    Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.2.0'
+    Get-AskReasonPlan -Exists $true -Installed '0.1.0' -Target '0.3.0'
+    Get-AskReasonPlan -Exists $true -Installed '0.3.0' -Target '0.3.0'
 }
-Test-Case '登録だけが残っていれば change' 'change' { Get-AskReasonPlan -Exists $false -Installed '' -Target '0.2.0' -MsiReg (New-MsiReg) }
+Test-Case '登録だけが残っていれば change' 'change' { Get-AskReasonPlan -Exists $false -Installed '' -Target '0.3.0' -MsiReg (New-MsiReg) }
 Test-Case '中身が固定した版と違えば change (表に無い中身も)' 'change change' {
-    Get-AskReasonPlan -Exists $true -Installed '0.1.0' -Target '0.2.0' -MsiReg (New-MsiReg)
-    Get-AskReasonPlan -Exists $true -Installed '' -Target '0.2.0' -MsiReg (New-MsiReg)
+    Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.3.0' -MsiReg (New-MsiReg)
+    Get-AskReasonPlan -Exists $true -Installed '' -Target '0.3.0' -MsiReg (New-MsiReg)
 }
-Test-Case '登録の版が違えば change' 'change' { Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.2.0' -MsiReg (New-MsiReg -Ver '0.3.0.0') }
-Test-Case 'PathExe が外れていれば change' 'change' { Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.2.0' -MsiReg (New-MsiReg -PathExe $false) }
-Test-Case '中身と登録の版が固定した版で PathExe もあれば none (同じ版は入れない)' 'none' { Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.2.0' -MsiReg (New-MsiReg) }
+Test-Case '登録の版が違えば change' 'change' { Get-AskReasonPlan -Exists $true -Installed '0.3.0' -Target '0.3.0' -MsiReg (New-MsiReg -Ver '0.4.0.0') }
+Test-Case 'PathExe または StartMenuShortcut が外れていれば change' 'change change' {
+    Get-AskReasonPlan -Exists $true -Installed '0.3.0' -Target '0.3.0' -MsiReg (New-MsiReg -PathExe $false)
+    Get-AskReasonPlan -Exists $true -Installed '0.3.0' -Target '0.3.0' -MsiReg (New-MsiReg -StartMenuShortcut $false)
+}
+Test-Case '0.2.0 では StartMenuShortcut が無くても PathExe があれば none' 'none' {
+    Get-AskReasonPlan -Exists $true -Installed '0.2.0' -Target '0.2.0' -MsiReg (New-MsiReg -Ver '0.2.0.0' -StartMenuShortcut $false)
+}
+Test-Case '中身と登録の版が固定した版で PathExe・StartMenuShortcut もあれば none (同じ版は入れない)' 'none' { Get-AskReasonPlan -Exists $true -Installed '0.3.0' -Target '0.3.0' -MsiReg (New-MsiReg) }
 Test-Case '終了コード: install は 3・none は 0・ほかは 1' '3 0 1 1' {
     Get-AskReasonExitCode -State ([pscustomobject]@{ Plan = 'install' })
     Get-AskReasonExitCode -State ([pscustomobject]@{ Plan = 'none' })
@@ -231,33 +260,46 @@ Test-Case '前の実行の途中の物の名前 (download・old・msi)' 'True Tr
 
 function New-State {
     param([hashtable]$Values)
-    $s = @{ Exists = $true; Tree = 'x'; Installed = '0.2.0'; MsiReg = (New-MsiReg); OtherMsiReg = $null; Plan = 'none'; Direction = 'same'; BusyCount = 0 }
+    $s = @{ Exists = $true; Tree = 'x'; Installed = '0.3.0'; MsiReg = (New-MsiReg); OtherMsiReg = $null; Plan = 'none'; Direction = 'same'; BusyCount = 0 }
     foreach ($k in $Values.Keys) { $s[$k] = $Values[$k] }
     [pscustomobject]$s
 }
-function Get-Rows { param($State) @(Format-AskReasonState -State $State -Target '0.2.0' -InstallDir $Dir) }
-Test-Case '揃っていれば ⚠ の無い 4 行で、見出しに置き場所を出す' "ask-reason (GitHub の Release、$Dir) |  導入方式         : msi (PATH に足す) |  入っている版     : 0.2.0 |  固定した版       : 0.2.0 → そのまま" {
-    (Get-Rows (New-State @{})) | ForEach-Object { $_.Text } | Join-String -Separator ' |'
+function Get-Rows { param($State, [string]$Target = '0.3.0') @(Format-AskReasonState -State $State -Target $Target -InstallDir $Dir) }
+Test-Case '揃っていれば ⚠ の無い 4 行で、見出しに置き場所を出す' "ask-reason (GitHub の Release、$Dir) |  導入方式         : msi (PATH・スタートメニュー) |  入っている版     : 0.3.0 |  固定した版       : 0.3.0 → そのまま" {
+    (@((Get-Rows (New-State @{})) | ForEach-Object { $_.Text })) -join ' |'
 }
-Test-Case '入っていなければ固定した版の行が ⚠ で「入れる」' '  入っている版     : 入っていない ⚠ 固定した版       : 0.2.0 → 入れる' {
+Test-Case '入っていなければ固定した版の行が ⚠ で「入れる」' '  入っている版     : 入っていない ⚠ 固定した版       : 0.3.0 → 入れる' {
     $rows = Get-Rows (New-State @{ Exists = $false; Tree = $null; Installed = $null; MsiReg = $null; Plan = 'install'; Direction = 'unknown' })
     $rows[2].Text; $rows[3].Text
 }
-Test-Case '古い版は ⚠ で「入れ替える (上げる)」、新しい版は「入れ替える (下げる)」' '⚠ 固定した版       : 0.2.0 → 入れ替える (上げる) ⚠ 固定した版       : 0.2.0 → 入れ替える (下げる)' {
-    (Get-Rows (New-State @{ Installed = '0.1.0'; MsiReg = (New-MsiReg -Ver '0.1.0.0'); Plan = 'change'; Direction = 'up' }))[3].Text
-    (Get-Rows (New-State @{ Installed = '0.3.0'; MsiReg = (New-MsiReg -Ver '0.3.0.0'); Plan = 'change'; Direction = 'down' }))[3].Text
+Test-Case '古い版は ⚠ で「入れ替える (上げる)」、新しい版は「入れ替える (下げる)」' '⚠ 固定した版       : 0.3.0 → 入れ替える (上げる) ⚠ 固定した版       : 0.3.0 → 入れ替える (下げる)' {
+    (Get-Rows (New-State @{ Installed = '0.2.0'; MsiReg = (New-MsiReg -Ver '0.2.0.0' -StartMenuShortcut $false); Plan = 'change'; Direction = 'up' }))[3].Text
+    (Get-Rows (New-State @{ Installed = '0.4.0'; MsiReg = (New-MsiReg -Ver '0.4.0.0'); Plan = 'change'; Direction = 'down' }))[3].Text
 }
-Test-Case 'MSI の登録の無い中身は導入方式が ⚠ (よけてから入れる)' '⚠ 導入方式         : MSI の登録が無い (zip などで置いた中身) → msi (PATH に足す) (よけてから入れる)' {
+Test-Case 'MSI の登録の無い中身は導入方式が ⚠ (よけてから入れる)' '⚠ 導入方式         : MSI の登録が無い (zip などで置いた中身) → msi (PATH・スタートメニュー) (よけてから入れる)' {
     (Get-Rows (New-State @{ MsiReg = $null; Plan = 'migrate' }))[1].Text
 }
-Test-Case '同じ版の zip の中身を MSI に移すときは、版の行は ⚠ でなく「そのまま (MSI で入れ直す)」' '  固定した版       : 0.2.0 → そのまま (MSI で入れ直す)' {
+Test-Case '同じ版の zip の中身を MSI に移すときは、版の行は ⚠ でなく「そのまま (MSI で入れ直す)」' '  固定した版       : 0.3.0 → そのまま (MSI で入れ直す)' {
     (Get-Rows (New-State @{ MsiReg = $null; Plan = 'migrate' }))[3].Text
 }
-Test-Case 'PathExe が外れていれば導入方式が ⚠ で、版は「そのまま (PATH を足す)」' '⚠ 導入方式         : msi (PATH に足していない) → msi (PATH に足す) |   固定した版       : 0.2.0 → そのまま (PATH を足す)' {
+Test-Case 'StartMenuShortcut が外れていれば導入方式が ⚠ で、版は「そのまま (スタートメニューを足す)」' '⚠ 導入方式         : msi (PATH) → msi (PATH・スタートメニュー) |   固定した版       : 0.3.0 → そのまま (スタートメニューを足す)' {
+    $rows = Get-Rows (New-State @{ MsiReg = (New-MsiReg -StartMenuShortcut $false); Plan = 'change' })
+    "$($rows[1].Text) | $($rows[3].Text)"
+}
+Test-Case 'PathExe が外れていれば導入方式が ⚠ で、版は「そのまま (PATH を足す)」' '⚠ 導入方式         : msi (スタートメニュー) → msi (PATH・スタートメニュー) |   固定した版       : 0.3.0 → そのまま (PATH を足す)' {
     $rows = Get-Rows (New-State @{ MsiReg = (New-MsiReg -PathExe $false); Plan = 'change' })
     "$($rows[1].Text) | $($rows[3].Text)"
 }
-Test-Case '表のどの版とも合わない中身・読めない中身・登録だけ' '  入っている版     : 不明 (中身が表のどの版とも合わない) |  入っている版     : 不明 (中身を読めない) |  入っている版     : 不明 (置き場所が無く、MSI の登録 (0.2.0) だけがある)' {
+Test-Case 'PathExe と StartMenuShortcut の両方が外れていれば両方足す案内を出す' '⚠ 導入方式         : msi (PATH・スタートメニューなし) → msi (PATH・スタートメニュー) |   固定した版       : 0.3.0 → そのまま (PATH・スタートメニューを足す)' {
+    $rows = Get-Rows (New-State @{ MsiReg = (New-MsiReg -PathExe $false -StartMenuShortcut $false); Plan = 'change' })
+    "$($rows[1].Text) | $($rows[3].Text)"
+}
+Test-Case '0.2.0 指定時は「msi (PATH に足す)」として扱い、PathExe 欠けも従来どおり出す' '  導入方式         : msi (PATH に足す) | ⚠ 導入方式         : msi (PATH に足していない) → msi (PATH に足す)' {
+    $r1 = Get-Rows (New-State @{ Installed = '0.2.0'; MsiReg = (New-MsiReg -Ver '0.2.0.0' -StartMenuShortcut $false); Plan = 'none' }) -Target '0.2.0'
+    $r2 = Get-Rows (New-State @{ Installed = '0.2.0'; MsiReg = (New-MsiReg -Ver '0.2.0.0' -PathExe $false -StartMenuShortcut $false); Plan = 'change' }) -Target '0.2.0'
+    "$($r1[1].Text) | $($r2[1].Text)"
+}
+Test-Case '表のどの版とも合わない中身・読めない中身・登録だけ' '  入っている版     : 不明 (中身が表のどの版とも合わない) |  入っている版     : 不明 (中身を読めない) |  入っている版     : 不明 (置き場所が無く、MSI の登録 (0.3.0) だけがある)' {
     @(
         (Get-Rows (New-State @{ Installed = $null; Tree = 'zzz'; Plan = 'change'; Direction = 'unknown' }))[2].Text,
         (Get-Rows (New-State @{ Installed = $null; Tree = $null; Plan = 'change'; Direction = 'unknown' }))[2].Text,
@@ -268,11 +310,11 @@ Test-Case '別の置き場所の MSI の登録は ⚠ の行で出す' "⚠ 別�
     (Get-Rows (New-State @{ MsiReg = $null; OtherMsiReg = (New-MsiReg -RegDir 'C:\other\ask-reason'); Exists = $false; Installed = $null; Tree = $null; Plan = 'install' }))[4].Text
 }
 Test-Case '入れ替えが要るときに動いている ask-reason.exe があれば ※ で添える (揃っていれば添えない)' 'True False' {
-    @((Get-Rows (New-State @{ Installed = '0.1.0'; Plan = 'change'; Direction = 'up'; BusyCount = 2 })) | Where-Object { $_.Text -like '※ ask-reason.exe が 2 個動いている*' }).Count -eq 1
+    @((Get-Rows (New-State @{ Installed = '0.2.0'; Plan = 'change'; Direction = 'up'; BusyCount = 2 })) | Where-Object { $_.Text -like '※ ask-reason.exe が 2 個動いている*' }).Count -eq 1
     @((Get-Rows (New-State @{ BusyCount = 2 })) | Where-Object { $_.Text -like '※*' }).Count -eq 1
 }
 Test-Case '直すことがある行だけ Warn が真' 'False False False True' {
-    (Get-Rows (New-State @{ Installed = '0.1.0'; MsiReg = (New-MsiReg -Ver '0.1.0.0'); Plan = 'change'; Direction = 'up' })) | ForEach-Object { $_.Warn }
+    (Get-Rows (New-State @{ Installed = '0.2.0'; MsiReg = (New-MsiReg -Ver '0.2.0.0'); Plan = 'change'; Direction = 'up' })) | ForEach-Object { $_.Warn }
 }
 
 # ---------------------------------------------------------------------------
@@ -334,15 +376,17 @@ function New-Fixture {
     [pscustomobject]@{ Tag = $Tag; Content = $content; Tree = (Get-TestTree $files); MsiBytes = $msiBytes; Msi = (Get-TestSha256 $msiBytes) }
 }
 $Old = '0.1.0'
-$V = '0.2.0'
-$New = '0.3.0'
+$Prev = '0.2.0'
+$V = '0.3.0'
+$New = '0.4.0'
 $Fix = @{
-    Old = New-Fixture -Tag $Old
-    V   = New-Fixture -Tag $V
-    New = New-Fixture -Tag $New
-    Bad = New-Fixture -Tag 'tampered'
+    Old  = New-Fixture -Tag $Old
+    Prev = New-Fixture -Tag $Prev
+    V    = New-Fixture -Tag $V
+    New  = New-Fixture -Tag $New
+    Bad  = New-Fixture -Tag 'tampered'
 }
-$ByVersion = @{ $Old = $Fix.Old; $V = $Fix.V; $New = $Fix.New }
+$ByVersion = @{ $Old = $Fix.Old; $Prev = $Fix.Prev; $V = $Fix.V; $New = $Fix.New }
 
 $FlowParent = Join-Path $work 'Programs'
 $FlowInstallDir = Join-Path $FlowParent 'ask-reason'
@@ -351,9 +395,10 @@ $FlowExe = Join-Path $FlowInstallDir 'ask-reason.exe'
 # 表は作り物の中身と MSI の値にする (本物の値で落とせるファイルはテストに無い)。0.1.0 は MSI の無い版
 function Get-AskReasonReleases {
     [ordered]@{
-        $Old = @{ Zip = ('a' * 64); Tree = $Fix.Old.Tree }
-        $V   = @{ Msi = $Fix.V.Msi; Zip = ('b' * 64); Tree = $Fix.V.Tree }
-        $New = @{ Msi = $Fix.New.Msi; Zip = ('c' * 64); Tree = $Fix.New.Tree }
+        $Old  = @{ Zip = ('a' * 64); Tree = $Fix.Old.Tree }
+        $Prev = @{ Msi = $Fix.Prev.Msi; Zip = ('b' * 64); Tree = $Fix.Prev.Tree }
+        $V    = @{ Msi = $Fix.V.Msi; Zip = ('c' * 64); Tree = $Fix.V.Tree }
+        $New  = @{ Msi = $Fix.New.Msi; Zip = ('d' * 64); Tree = $Fix.New.Tree }
     }
 }
 function Get-AskReasonMsiRegistration { $script:MsiReg }
@@ -393,10 +438,11 @@ function Invoke-AskReasonMsiExec {
     if (Test-Path -LiteralPath $targetDir) { Remove-Item -LiteralPath $targetDir -Recurse -Force }
     Copy-Item -LiteralPath $src -Destination $targetDir -Recurse
     $script:MsiReg = [pscustomobject]@{
-        ProductCode = "{MSI-$($script:InstallFixture.Tag)}"
-        Version     = "$($script:InstallFixture.Tag).0"
-        InstallDir  = $targetDir
-        PathExe     = ($addLocal -contains 'PathExe')
+        ProductCode       = "{MSI-$($script:InstallFixture.Tag)}"
+        Version           = "$($script:InstallFixture.Tag).0"
+        InstallDir        = $targetDir
+        PathExe           = ($addLocal -contains 'PathExe')
+        StartMenuShortcut = ($addLocal -contains 'StartMenuShortcut')
     }
     [pscustomobject]@{ Code = 0; Failure = '' }
 }
@@ -470,13 +516,16 @@ function Invoke-Flow {
     }
 }
 
-$url = 'https://github.com/pollenjp/ask-reason/releases/download/v0.2.0/ask-reason-windows.msi'
+$url = 'https://github.com/pollenjp/ask-reason/releases/download/v0.3.0/ask-reason-windows.msi'
 $exeV = "fake ask-reason.exe $V"
+$exePrev = "fake ask-reason.exe $Prev"
 $exeOld = "fake ask-reason.exe $Old"
 $exeNew = "fake ask-reason.exe $New"
 $regV = New-MsiReg -Ver "$V.0" -RegDir $FlowInstallDir
 $regVNoPath = New-MsiReg -Ver "$V.0" -RegDir $FlowInstallDir -PathExe $false
-$regOld = New-MsiReg -Ver "$Old.0" -RegDir $FlowInstallDir
+$regVNoShortcut = New-MsiReg -Ver "$V.0" -RegDir $FlowInstallDir -StartMenuShortcut $false
+$regPrev = New-MsiReg -Ver "$Prev.0" -RegDir $FlowInstallDir -StartMenuShortcut $false
+$regOld = New-MsiReg -Ver "$Old.0" -RegDir $FlowInstallDir -StartMenuShortcut $false
 $regNew = New-MsiReg -Ver "$New.0" -RegDir $FlowInstallDir
 $regOther = New-MsiReg -Ver "$V.0" -RegDir (Join-Path $work 'other-dir/ask-reason') -Code '{OTHER-MSI}'
 
@@ -510,8 +559,14 @@ Test-Case '入れる: SHA-256 を確かめて msiexec /i … /qn を打ち、中
     $r = Invoke-Flow
     ($r.Code -eq 0) -and ($r.Downloads -eq $url) -and ($r.Calls -eq 'Download MsiInstall') -and
     ($r.Exe -eq $exeV) -and ($r.Tree -eq $Fix.V.Tree) -and ($r.Leftover -eq '') -and
-    ($r.MsiCalls -like "/i `"*ask-reason.download-$PID.msi`" /qn /norestart INSTALLFOLDER=`"$FlowInstallDir`" ADDLOCAL=Core,PathExe /l*v *") -and
-    ($r.MsiRegAfter.Version -eq "$V.0") -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.Text -like '*揃った*')
+    ($r.MsiCalls -like "/i `"*ask-reason.download-$PID.msi`" /qn /norestart INSTALLFOLDER=`"$FlowInstallDir`" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v *") -and
+    ($r.MsiRegAfter.Version -eq "$V.0") -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.MsiRegAfter.StartMenuShortcut -eq $true) -and ($r.Text -like '*揃った*')
+}
+Test-Case '古い版 (0.2.0) を指定して入れる: StartMenuShortcut を渡さず Core,PathExe で揃う' $true {
+    $r = Invoke-Flow -Version $Prev
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and
+    ($r.Exe -eq $exePrev) -and ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe /l*v*') -and
+    ($r.MsiRegAfter.Version -eq "$Prev.0") -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.MsiRegAfter.StartMenuShortcut -eq $false) -and ($r.Text -like '*揃った*')
 }
 Test-Case '揃っていれば何もしない (落とさない・msiexec を打たない)' $true {
     $r = Invoke-Flow -Have V -MsiReg $regV
@@ -537,19 +592,26 @@ Test-Case '置き場所を相対パスで渡しても、今の場所から解い
 }
 
 # 上げる・下げる・同じ版
-Test-Case '古い版の MSI から上げる: MajorUpgrade に任せ、/x せずに /i' $true {
-    $r = Invoke-Flow -Have Old -MsiReg $regOld
-    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.Exe -eq $exeV) -and ($r.MsiRegAfter.Version -eq "$V.0") -and ($r.Leftover -eq '')
+Test-Case '古い版の MSI (0.2.0) から上げる: MajorUpgrade に任せ、/x せずに /i で StartMenuShortcut も揃う' $true {
+    $r = Invoke-Flow -Have Prev -MsiReg $regPrev
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.Exe -eq $exeV) -and
+    ($r.MsiRegAfter.Version -eq "$V.0") -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.MsiRegAfter.StartMenuShortcut -eq $true) -and ($r.Leftover -eq '')
 }
 Test-Case '新しい版の MSI から下げる: 先に /x で外してから /i (MajorUpgrade は下げるのを 1603 で断る)' $true {
     $r = Invoke-Flow -Have New -MsiReg $regNew
     ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($regNew.ProductCode) MsiInstall") -and
     ($r.Exe -eq $exeV) -and ($r.MsiRegAfter.Version -eq "$V.0") -and ($r.Text -like "*登録の版 ($New) から上げられないので、先に外す*")
 }
-Test-Case '同じ版で PathExe が外れている: よけて /x で外してから PathExe を付けて /i (同じ版の /i は入れ直しになるため)' $true {
+Test-Case '同じ版で PathExe が外れている: よけて /x で外してから PathExe・StartMenuShortcut を付けて /i (同じ版の /i は入れ直しになるため)' $true {
     $r = Invoke-Flow -Have V -MsiReg $regVNoPath
     ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($regVNoPath.ProductCode) MsiInstall") -and
-    ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe*') -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.Leftover -eq '') -and
+    ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,StartMenuShortcut*') -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.MsiRegAfter.StartMenuShortcut -eq $true) -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*同じ版の MSI は入れ直せない*')
+}
+Test-Case '同じ版で StartMenuShortcut が外れている: よけて /x で外してから StartMenuShortcut を付けて /i' $true {
+    $r = Invoke-Flow -Have V -MsiReg $regVNoShortcut
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($regVNoShortcut.ProductCode) MsiInstall") -and
+    ($r.MsiCalls -like '*ADDLOCAL=Core,PathExe,StartMenuShortcut*') -and ($r.MsiRegAfter.PathExe -eq $true) -and ($r.MsiRegAfter.StartMenuShortcut -eq $true) -and ($r.Leftover -eq '') -and
     ($r.Text -like '*同じ版の MSI は入れ直せない*')
 }
 Test-Case '同じ版の登録があり、中身が表のどの版とも合わない: よけて /x で外してから /i で 0' $true {
