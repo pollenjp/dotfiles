@@ -37,6 +37,7 @@ dotfiles の道具と一緒に直す skill は [`nix/files/claude/skills/`](./ni
 
 集約ハブ `~/h` は herdr-app と hc のハブで、Windows では runner が公開の `pjp hub init` で作る（[`win/README.md`](./win/README.md)）。
 Orca の会話の集約ハブ `~/o` も、同じ道具の `pjp hub init --flavor orca` で作る（[`win/README.md`](./win/README.md#orca-のハブ-o) の「Orca のハブ (~/o)」）。
+T3 Code の会話の集約ハブ `~/t3-hub` も、同じ道具の `pjp hub init --flavor t3` で作る（[`win/README.md`](./win/README.md#t3-code-のハブ-t3-hub) の「T3 Code のハブ (~/t3-hub)」）。
 WSL・Linux の herdr の TUI（旧 herdr）とそのハブ・子の仕組みはやめた（[`nix/README.md`](./nix/README.md#旧-herdr-をやめた) の「旧 herdr をやめた」）。
 Windows の herdr の TUI（winget の `Herdr.Herdr`）もやめた（[`win/README.md`](./win/README.md#herdr-の-tui-をやめた) の「herdr の TUI をやめた」）。
 

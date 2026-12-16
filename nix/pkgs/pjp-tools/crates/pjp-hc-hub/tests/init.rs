@@ -777,6 +777,85 @@ fn old_herdr_hub_hint_follows_the_flavor() {
     assert_eq!(t.commits(&o), 1);
 }
 
+// ---- T3 Code のハブ (--flavor t3)
+
+#[test]
+fn t3_flavor_makes_home_t3_hub_with_its_templates() {
+    let t = T::new("t3-from-nothing");
+    let d = t.sb.home.join("t3-hub");
+    let out = t.made(&["--flavor", "t3"]);
+    for (rel, _) in TEMPLATES {
+        assert_eq!(
+            std::fs::read(rel_path(&d, rel)).unwrap(),
+            template_of(&t.sb.home, Flavor::T3, rel),
+            "{rel}"
+        );
+    }
+    assert_eq!(t.row_name(&d), "~/t3-hub");
+    assert_eq!(t.config(&d, "pjp.hub.skill"), "pjp-t3-hub");
+    assert_eq!(t.commits(&d), 1);
+    assert_eq!(t.ls_files(&d), sorted_templates());
+    assert_committed_as(
+        &stdout(&out),
+        &t.subject(&d),
+        "pjp-t3-hub の pjp hub init でハブの決まりのファイルを書く",
+    );
+    assert!(!t.hub.exists(), "~/h は作らない");
+    // T3 Code のハブの hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    let v = settings_of(&d);
+    let hooks: Vec<&String> = v["hooks"].as_object().unwrap().keys().collect();
+    assert_eq!(hooks, ["PreToolUse"], "{v}");
+    let agents = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
+    let want = if cfg!(windows) {
+        s(&d)
+    } else {
+        r"%USERPROFILE%\t3-hub".to_owned()
+    };
+    assert!(agents.contains(&format!("`{want}`")), "{agents}");
+    let again = t.made(&["--flavor=t3", "--dir", &s(&d)]);
+    assert!(stdout(&again).contains("差は無い"), "{}", stdout(&again));
+    let check = t.run(&["check", "--flavor", "t3"], None);
+    assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
+}
+
+#[test]
+fn t3_flavor_does_not_take_over_the_hc_hub() {
+    // T3 Code の会話のハブを ~/h から分けた後も、~/h (herdr-app と hc のハブ) に --flavor t3 を打つと何も書かずに止まる (逆も)
+    let t = T::new("t3-foreign");
+    let d = t.sb.home.join("t3-hub");
+    t.made(&[]);
+    t.made(&["--flavor", "t3"]);
+    t.assert_stopped(
+        &t.init(&["--flavor", "t3", "--dir", &s(&t.hub)]),
+        &[
+            "pjp-hc-hub のハブ",
+            "--flavor hc",
+            "pjp-t3-hub の雛形を書くので",
+        ],
+    );
+    t.assert_stopped(
+        &t.init(&["--dir", &s(&d)]),
+        &["pjp-t3-hub のハブ", "T3 Code のハブなら --flavor t3"],
+    );
+    let out = t.run(&["check", "--dir", &s(&d)], None);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(stdout(&out).contains("--flavor t3"), "{}", stdout(&out));
+    assert_eq!(t.config(&t.hub, "pjp.hub.skill"), "pjp-hc-hub");
+    assert_eq!(t.config(&d, "pjp.hub.skill"), "pjp-t3-hub");
+    // 旧 herdr のハブに --flavor t3 を打つと、T3 Code のハブへの移し方を添える
+    let old = t.sb.root.join("old-t3");
+    t.sb.init_repo(&old, true, None);
+    t.git(&old, &["config", "pjp.devtracker.repo", "~/x"]);
+    t.assert_stopped(
+        &t.init(&["--flavor", "t3", "--dir", &s(&old)]),
+        &[
+            "旧 herdr のハブ",
+            "T3 Code のハブにするなら",
+            "pjp.hub.skill pjp-t3-hub を付けて打ち直す",
+        ],
+    );
+}
+
 // ---- 引数
 
 #[test]
@@ -785,7 +864,7 @@ fn usage() {
     for args in [
         &["init", "--bogus"][..],
         &["init", "--dir"],
-        &["init", "--flavor", "t3"],
+        &["init", "--flavor", "x3"],
         &["check", "--flavor"],
         &["nope"],
         &["hello", "x"],
