@@ -12,7 +12,9 @@
 #     置き場所へ実体展開する (@SKILL_DIR@ は clone の skill のパス・条件ブロックはエージェントごと・references も展開)。
 #     metadata.pjp-targets に無いエージェントと、agy・codex の無効 skill (disabledSkills) には出さない
 #   - dotfiles (DOTFILES_SKILLS_DIR) か agent-skills-private (agent-skills-private-dir) に同じ名前がある skill・
-#     .claude-plugin/plugin.json を持つ skill は、どのエージェントにも出さず、stderr と setup のまとめ (DOTFILES_SETUP_WARNINGS) で知らせる
+#     .claude-plugin/plugin.json を持つ skill は、どのエージェントにも出さず、stderr と setup のまとめ (DOTFILES_SETUP_WARNINGS) で知らせる。
+#     ただし agent-skills-private の SKILL.md に metadata.pjp-public-export: true があれば (export-public の両持ち)、どのエージェントにも出さず、
+#     ⚠ (stderr・まとめ) を出さずに stdout に 1 行知らせる (印が無ければ従来どおり ⚠)
 #   - 2 回目は fetch して fast-forward し (clone の未追跡のファイルは数えない)、増えた skill を出し、clone から消えた skill を片付ける。記録に無いもの
 #     (手で置いた skill) には触らない
 #   - group.json で off のエージェントの置き場所 (~/.gemini・~/.codex) は作らない
@@ -114,6 +116,7 @@ printf '#!/bin/sh\n' >"${author}/skills/pjp-alpha/scripts/run.sh"
 skill pjp-claude-only $'metadata:\n  pjp-targets: claude'
 skill pjp-clash-dot
 skill pjp-clash-priv
+skill pjp-dual
 skill pjp-mod
 mkdir -p "${author}/skills/pjp-mod/.claude-plugin"
 printf '{"name":"pjp-mod"}\n' >"${author}/skills/pjp-mod/.claude-plugin/plugin.json"
@@ -125,7 +128,10 @@ push first
 dot_skills="${work}/dotfiles-skills"
 mkdir -p "${dot_skills}/pjp-clash-dot"
 private="${work}/agent-skills-private"
-mkdir -p "${private}/skills/pjp-clash-priv"
+mkdir -p "${private}/skills/pjp-clash-priv" "${private}/skills/pjp-dual"
+# 印 (pjp-public-export) の無い同じ名前と、印のある同じ名前 (export-public で public な写しを作る両持ち)
+printf -- '---\nname: pjp-clash-priv\ndescription: p\nmetadata:\n  pjp-pack: lang\n---\n' >"${private}/skills/pjp-clash-priv/SKILL.md"
+printf -- '---\nname: pjp-dual\ndescription: p\nmetadata:\n  pjp-public-export: true\n---\n' >"${private}/skills/pjp-dual/SKILL.md"
 
 # setup_home <HOME> [<group.json の tools の中身>]: 状態ファイルを置く
 setup_home() {
@@ -190,6 +196,14 @@ if [[ ! -e ${c}/pjp-clash-dot && ! -e ${g}/pjp-clash-dot && ! -e ${x}/pjp-clash-
   ok "dotfiles・private と同じ名前の skill と mod を兼ねる skill は出さず、stderr と setup のまとめで知らせる"
 else
   ng "衝突と plugin" "$(detail "${h}")"
+fi
+if [[ ! -e ${c}/pjp-dual && ! -e ${g}/pjp-dual && ! -e ${x}/pjp-dual ]] \
+  && ! grep -qF 'pjp-dual' "${h}/err" \
+  && ! grep -qF 'pjp-dual' "${h}/warnings" \
+  && grep -qF 'skills/pjp-dual: agent-skills-private の正本 (metadata.pjp-public-export: true) を配るので' "${h}/out"; then
+  ok "private の正本に pjp-public-export: true があれば、同じ名前でも出さず、⚠ を出さずに 1 行知らせる"
+else
+  ng "pjp-public-export の両持ち" "$(detail "${h}")"
 fi
 
 # 2. 2 回目: fetch して進め、増えた skill を出し、消えた skill を片付ける。手で置いた skill には触らない

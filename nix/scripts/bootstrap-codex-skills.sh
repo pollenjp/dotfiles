@@ -362,9 +362,9 @@ deploy_skill_one() {
     run mkdir -p "${skills_dest_dir}"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent codex --src %s --dest %s --host %q\n' "${agent_render}" "${src}" "${dest}" "${render_host}"
+    printf '+ bash %s build-skill --agent codex --src %s --dest %s --host %q --visibility private\n' "${agent_render}" "${src}" "${dest}" "${render_host}"
   else
-    if ! bash "${agent_render}" build-skill --agent codex --src "${src}" --dest "${dest}" --host "${render_host}"; then
+    if ! bash "${agent_render}" build-skill --agent codex --src "${src}" --dest "${dest}" --host "${render_host}" --visibility private; then
       warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
       skipped=$((skipped + 1))
       return 0
@@ -484,7 +484,8 @@ if [[ ! -f ${agent_render} ]]; then
   die "agent-render.sh が見つかりません: ${agent_render}"
 fi
 
-# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools.onePassword。agent-render.sh host-features)
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools の onePassword・privateSkills・devTracker。
+# agent-render.sh host-features。読めなければ onePassword だけ on)
 render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 if [[ ${private_enabled} == 0 ]]; then

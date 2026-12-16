@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/scripts/agent-render.sh の動作 (条件ブロック展開・fenced code block 素通し・@SKILL_DIR@ 置換・
-# 構文エラー検出・metadata.pjp-targets 解析・build-skill・render-rule) を確かめる。
+# nix/scripts/agent-render.sh (pjp-render を呼ぶ薄い口) の動作を確かめる。render の細部は pjp-render の Rust の試験
+# (nix/pkgs/pjp-tools/crates/pjp-render) が見るので、ここは口の契約 (前の呼び方のまま使えること) と、pjp-render の探し方を見る。
 #
 #   bash nix/tests/agent-render.test.sh [<nix/scripts/agent-render.sh のパス>]
+#
+# PATH に pjp-render が要る (flake の checks は scriptTest が置く)。
 #
 # ## 確かめること
 #
 #   - @agent: / @elif-agent: / @else / @end が claude / agy / codex で正しく展開され、3 行以上の連続空行が 1 行の空行に正規化される
 #   - fenced code block (``` と ~~~) 内のディレクティブは素通しされ、@SKILL_DIR@ はコードブロック内も含めて置換される
-#   - 未知エージェント名・ネスト・対応しない分岐・@else 後の分岐・EOF 閉じ忘れがすべて非 0 で失敗する
-#   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) が正しく判定される
+#   - 未知エージェント名・対応しない分岐・@else 後の分岐・EOF 閉じ忘れがすべて非 0 で失敗し、@agent・@host・@private は入れ子にできる
+#   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) と metadata.pjp-public-export が正しく判定される
 #   - build-skill が SKILL.md・references/**・pjp-env.txt だけを実体出力し、scripts/ や assets/ をコピーしない
 #   - render-rule が claude では条件ブロック展開のみ、agy では条件ブロック展開後に Antigravity frontmatter 変換を行う
-#   - @host: が --host の値 (onePassword か '') で出し分けられ (frontmatter の description の中・! の否定・build-skill・render-rule も)、
-#     --host が無い・未知の条件・@host の構文の誤り・入れ子で落ちる。check が on と off の両方で確かめる
-#   - host-features が group.json の tools.onePassword から --host の字を出す (無い・読めないときは onePassword)
+#   - @host: が --host の値 (onePassword・privateSkills・devTracker を空白で) で出し分けられ (frontmatter の description の中・! の否定・
+#     build-skill・render-rule も)、--host が無い・未知の条件・@host の構文の誤りで落ちる。@private は --visibility で出し分け、無ければ落ちる。
+#     check が全部の組み合わせで確かめる
+#   - @include を今のファイルの dir からの相対パスで読み、skill の dir の外は落とす
+#   - host-features が group.json の tools の 3 条件から --host の字を出す (無い・読めないときは onePassword だけ)
+#   - export-public が private な skill から印つきで public な写しを作る (印が無ければ落ちる)
+#   - pjp-render の探し方: PJP_RENDER を先に使い (which で出す)、起こせなければ 1。PATH にも nix にも無ければ、入れ方を出して 1
 
 set -u -o pipefail
 
@@ -105,7 +111,6 @@ assert_eq "render codex" "${got_codex}" "${want_codex}"
 err_cases=(
   $'<!-- @agent: foo -->\nx\n<!-- @end -->'
   $'<!-- @agent: -->\nx\n<!-- @end -->'
-  $'<!-- @agent: claude -->\n<!-- @agent: agy -->\n<!-- @end -->\n<!-- @end -->'
   $'<!-- @elif-agent: agy -->\nx\n<!-- @end -->'
   $'<!-- @else -->\nx\n<!-- @end -->'
   $'<!-- @end -->'
@@ -117,15 +122,17 @@ err_cases=(
   $'<!-- @host: onePassword onePassword -->\nx\n<!-- @end -->'
   $'<!-- @host onePassword -->\nx\n<!-- @end -->'
   $'<!-- @host: onePassword -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->'
-  $'<!-- @host: onePassword -->\n<!-- @agent: claude -->\nx\n<!-- @end -->\n<!-- @end -->'
-  $'<!-- @agent: claude -->\n<!-- @host: onePassword -->\nx\n<!-- @end -->\n<!-- @end -->'
   $'<!-- @host: !onePassword -->\nunclosed'
+  $'<!-- @private -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->'
+  $'<!-- @private x -->\na\n<!-- @end -->'
+  $'<!-- @host: devTracker privateSkills -->\na\n<!-- @end -->'
+  $'<!-- @include: -->'
 )
 i=0
 for body in "${err_cases[@]}"; do
   i=$((i + 1))
   printf '%s\n' "${body}" >"${work}/err_${i}.md"
-  if bash "${script}" render --agent claude --host onePassword "${work}/err_${i}.md" >/dev/null 2>&1; then
+  if bash "${script}" render --agent claude --host onePassword --visibility private "${work}/err_${i}.md" >/dev/null 2>&1; then
     ng "構文エラー case ${i} が通ってしまった" "${body}"
   else
     ok "構文エラー case ${i} を拒否"
@@ -274,10 +281,89 @@ assert_eq "render-rule --host onePassword" "$(bash "${script}" render-rule --age
 
 # 7. host-features
 printf '{"group":"minimum","tools":{"claude":true,"onePassword":false},"version":2}\n' >"${work}/group_off.json"
-printf '{"group":"all","tools":{"claude":true,"onePassword":true},"version":2}\n' >"${work}/group_on.json"
+printf '{"group":"all","tools":{"claude":true,"onePassword":true,"privateSkills":true,"devTracker":true},"version":2}\n' >"${work}/group_on.json"
 assert_eq "host-features off" "$(bash "${script}" host-features "${work}/group_off.json")" ""
-assert_eq "host-features on" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword"
-assert_eq "host-features 無いファイルは on" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
+assert_eq "host-features on (3 条件)" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword privateSkills devTracker"
+assert_eq "host-features 無いファイルは onePassword だけ" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
+
+# 8. 入れ子・@private・@host の 3 条件・@include
+cat <<'EOF' >"${work}/nest.md"
+<!-- @agent: claude -->
+<!-- @private -->
+<!-- @host: devTracker -->
+claude private dt
+<!-- @else -->
+claude private no-dt
+<!-- @end -->
+<!-- @else -->
+claude public
+<!-- @end -->
+<!-- @end -->
+<!-- @host: !privateSkills -->
+no private skills
+<!-- @end -->
+EOF
+assert_eq "入れ子 (private・devTracker on)" "$(bash "${script}" render --agent claude --host 'devTracker,privateSkills' --visibility private "${work}/nest.md")" "claude private dt"
+assert_eq "入れ子 (public・全部 off)" "$(bash "${script}" render --agent claude --host '' --visibility public "${work}/nest.md")" $'claude public\nno private skills'
+if bash "${script}" render --agent claude --host '' "${work}/nest.md" >/dev/null 2>&1; then
+  ng "--visibility なしの @private が通ってしまった"
+else
+  ok "--visibility なしの @private を拒否"
+fi
+mkdir -p "${work}/src/pjp-inc/references"
+printf -- '---\nname: pjp-inc\ndescription: inc\n---\n<!-- @include: references/part.md -->\n' >"${work}/src/pjp-inc/SKILL.md"
+printf '<!-- @agent: codex -->\ncodex part @SKILL_DIR@\n<!-- @end -->\n' >"${work}/src/pjp-inc/references/part.md"
+assert_eq "@include を今のファイルの dir から読む" "$(bash "${script}" render --agent codex --skill-dir /s "${work}/src/pjp-inc/SKILL.md")" $'---\nname: pjp-inc\ndescription: inc\n---\ncodex part /s'
+printf 'outside\n' >"${work}/src/outside.md"
+printf '<!-- @include: ../../outside.md -->\n' >"${work}/src/pjp-inc/references/escape.md"
+if bash "${script}" render --agent codex "${work}/src/pjp-inc/references/escape.md" >/dev/null 2>&1; then
+  ng "skill の dir の外の @include が通ってしまった"
+else
+  ok "skill の dir の外の @include を拒否"
+fi
+if bash "${script}" check "${work}/nest.md" "${work}/src/pjp-inc/SKILL.md" 2>/dev/null; then
+  ok "check が入れ子・@private・@include のある文書を通す"
+else
+  ng "check が入れ子・@private・@include のある文書を落とした"
+fi
+
+# 9. public-export と export-public
+mkdir -p "${work}/private/pjp-pub/scripts"
+printf -- '---\nname: pjp-pub\ndescription: p\nmetadata:\n  pjp-public-export: true\n---\n<!-- @private -->\nsecret\n<!-- @end -->\n<!-- @host: onePassword -->\nop\n<!-- @end -->\n' >"${work}/private/pjp-pub/SKILL.md"
+printf 'echo\n' >"${work}/private/pjp-pub/scripts/run.sh"
+assert_eq "public-export true" "$(bash "${script}" public-export "${work}/private/pjp-pub/SKILL.md")" "true"
+assert_eq "public-export 省略は false" "$(bash "${script}" public-export "${work}/src/pjp-inc/SKILL.md")" "false"
+bash "${script}" export-public --src "${work}/private/pjp-pub" --dest "${work}/public/pjp-pub" >/dev/null
+assert_eq "export-public の SKILL.md" "$(cat "${work}/public/pjp-pub/SKILL.md")" $'---\nname: pjp-pub\ndescription: p\n---\n<!-- Generated by pjp render export-public; do not edit directly. -->\n\n<!-- @host: onePassword -->\nop\n<!-- @end -->'
+if [[ -f ${work}/public/pjp-pub/scripts/run.sh ]]; then
+  ok "export-public が scripts/ を写す"
+else
+  ng "export-public が scripts/ を写さなかった"
+fi
+if bash "${script}" export-public --src "${work}/src/pjp-inc" --dest "${work}/public/pjp-inc" >/dev/null 2>&1; then
+  ng "印の無い export-public が通ってしまった"
+else
+  ok "印の無い export-public を拒否"
+fi
+
+# 10. pjp-render の探し方
+real=$(command -v pjp-render)
+assert_eq "which は PJP_RENDER を出す" "$(PJP_RENDER="${real}" bash "${script}" which)" "${real}"
+if PJP_RENDER="${work}/no-such-exe" bash "${script}" which >/dev/null 2>&1; then
+  ng "起こせない PJP_RENDER が通ってしまった"
+else
+  ok "起こせない PJP_RENDER は 1"
+fi
+# PATH に pjp-render も nix も無い (bash と dirname だけ)
+mkdir -p "${work}/bare-bin"
+ln -s "$(command -v bash)" "${work}/bare-bin/bash"
+ln -s "$(command -v dirname)" "${work}/bare-bin/dirname"
+bare_err=$(env -u PJP_RENDER PATH="${work}/bare-bin" HOME="${work}" "${work}/bare-bin/bash" "${script}" targets "${work}/t_default.md" 2>&1 >/dev/null) && bare_rc=0 || bare_rc=$?
+if ((bare_rc == 1)) && [[ ${bare_err} == *"pjp-render が見つかりません"* ]]; then
+  ok "pjp-render も nix も無ければ、入れ方を出して 1"
+else
+  ng "pjp-render も nix も無いとき" "rc=${bare_rc} err=${bare_err}"
+fi
 
 echo
 echo "結果: ${pass} 件成功 / ${fail} 件失敗"
