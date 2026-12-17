@@ -10,7 +10,7 @@ name: codex-version
 #
 # 知らせることがあれば落ちる (::error の行と summary に出す)。確かめられなかったとき (API の失敗・落とせない) も落ちる。落ちた
 # 定期実行の通知は、winget-versions と同じく workflow を作った人に届く。上げ方は win/README.md の「Codex CLI の新しい版が出たとき」。
-# Linux・macOS の package の build (固定した sha256 で落として codex --version を照らす) は nix の workflow の flake check が見る。
+# Linux (x86_64-linux) の package の build (固定した sha256 で落として codex --version を照らす) は nix の workflow の flake check が見る。
 # curl・jq・gh は GitHub の ubuntu のランナーに入っているので、Nix は要らない。
 
 on:
