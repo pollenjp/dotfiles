@@ -168,6 +168,7 @@ mod tests {
     //!
     //! - 写しの中身は 2 字下げの JSON (version・note・tailnetTcpPorts の並び。tailnetTcpPorts はポートの小さい順の port・from) と末尾の改行で、
     //!   見本 win/openssh/fixtures/tailnet-tcp-ports.json (Install-Sshd.Tests.ps1 が読む写し) と 1 バイトも違わない
+    //! - 写しの置き場は、Install-Sshd.ps1 の -PortsCopy の既定 (%LOCALAPPDATA%\dotfiles\sshd\tailnet-tcp-ports.json) と同じ
     //! - 値を書けば写しを置き、中身が同じなら書かない。書かなければ前の写しを消し、無ければ何もしない。check と dry-run は差の行を出すだけで
     //!   書かない (check はホストの値を添える)
 
@@ -226,6 +227,24 @@ mod tests {
         let got = copy_text(&sample());
         assert_eq!(got, want);
         assert!(!got.contains('\r') && !got.starts_with('\u{feff}'));
+    }
+
+    /// 写しの置き場は、Install-Sshd.ps1 が手で打たれたときに読む -PortsCopy の既定と同じ (ほかの試験が、runner が `copy` の場所に書くことを見る)
+    #[test]
+    fn copy_path_is_the_default_that_install_sshd_reads() {
+        let ps1 = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("openssh")
+            .join("Install-Sshd.ps1");
+        let text = std::fs::read_to_string(&ps1).unwrap();
+        assert!(
+            text.contains(
+                "$PortsCopy = Join-Path $env:LOCALAPPDATA 'dotfiles\\sshd\\tailnet-tcp-ports.json'"
+            ),
+            "Install-Sshd.ps1 の -PortsCopy の既定が、runner の置き場と違う"
+        );
+        let t = TempDir::new("sshd-ports");
+        assert!(copy(&t).ends_with("dotfiles/sshd/tailnet-tcp-ports.json"));
     }
 
     #[test]
