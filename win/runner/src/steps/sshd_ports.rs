@@ -59,11 +59,11 @@ pub fn copy_text(ports: &BTreeMap<u16, Vec<String>>) -> String {
     .to_pretty()
 }
 
-/// 出力に添える値の言い方 (「8443 (送り元 2 つ)・50000 (送り元 1 つ)」)
+/// 出力に添える値の言い方 (「8443 (送り元 2 個)・50000 (送り元 1 個)」。ホストの要約と同じ数え方)
 fn describe(ports: &BTreeMap<u16, Vec<String>>) -> String {
     ports
         .iter()
-        .map(|(port, from)| format!("{port} (送り元 {} つ)", from.len()))
+        .map(|(port, from)| format!("{port} (送り元 {} 個)", from.len()))
         .collect::<Vec<_>>()
         .join("・")
 }
@@ -219,7 +219,10 @@ mod tests {
             .join("openssh")
             .join("fixtures")
             .join("tailnet-tcp-ports.json");
-        let want = std::fs::read_to_string(&fixture).unwrap();
+        // Windows の checkout は CRLF のことがある (runner は LF で書く)
+        let want = std::fs::read_to_string(&fixture)
+            .unwrap()
+            .replace("\r\n", "\n");
         let got = copy_text(&sample());
         assert_eq!(got, want);
         assert!(!got.contains('\r') && !got.starts_with('\u{feff}'));
@@ -240,7 +243,7 @@ mod tests {
         );
         assert!(
             o[0].notes.contains(
-                &"ホストの値: tailnetTcpPorts = 8443 (送り元 4 つ)・50000 (送り元 1 つ)"
+                &"ホストの値: tailnetTcpPorts = 8443 (送り元 4 個)・50000 (送り元 1 個)"
                     .to_string()
             ),
             "{:?}",
@@ -249,7 +252,7 @@ mod tests {
         let (o, out) = run(&t, HOST, Mode::DryRun { force: false });
         assert_eq!(o[0].kind, Kind::Fix);
         assert!(
-            out.contains("[dry-run] tailnet から開けるポートの写しを置く (tailnetTcpPorts = 8443 (送り元 4 つ)・50000 (送り元 1 つ))"),
+            out.contains("[dry-run] tailnet から開けるポートの写しを置く (tailnetTcpPorts = 8443 (送り元 4 個)・50000 (送り元 1 個))"),
             "{out}"
         );
         assert!(!copy(&t).exists());

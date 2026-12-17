@@ -26,11 +26,11 @@ on のマシンだけ。iPhone の Herdr のアプリや hc が、この PC の 
    tailnet と localhost)。書き換える前に、作った中身を sshd -t (使い捨てのホストの鍵を -h で渡す。Invoke-SshdConfigTest) で試し、断られたら
    書き換えずに止まる (sshd.exe がまだ無い、server を足す前は試せないので、そう出して書く)
 3. Windows Firewall: 拒否の規則を 3 つ置き (Get-SshdFirewallSpecs)、22 番を許す受信の規則 (MSI が作るものなど) を無効にする。
-   block は allow より強いので、Tailscale の ACL を誤っても、tailnet からは 22 番にしか届かず、22 番には tailnet と localhost
-   からしか届かない。tailnet から開けるポートの写し (-PortsCopy。runner の手順 sshd がホストの値の [sshd.tailnetTcpPorts] から置く) が
-   あれば、そのポートを tailnet の拒否の規則から外し、ポートごとに拒否の規則を 2 つ足す (tailnet のうち送り元でないアドレスから・
-   tailnet と localhost の外から)。開けたポートには、写しに書いた送り元と localhost からだけ届く。許可の規則は足さない (Tailscale-In が
-   tailnet のアドレス宛てを許している)
+   block は allow より強いので、Tailscale の ACL を誤っても、tailnet からは 22 番 (と、下の開けるポート) にしか届かず、22 番には
+   tailnet と localhost からしか届かない。tailnet から開けるポートの写し (-PortsCopy。runner の手順 sshd がホストの値の
+   [sshd.tailnetTcpPorts] から置く) があれば、そのポートを tailnet の拒否の規則から外し、ポートごとに拒否の規則を 2 つ足す (tailnet の
+   うち送り元でないアドレスから・tailnet と localhost の外から)。開けたポートには、写しに書いた送り元と localhost からだけ届く。許可の
+   規則は足さない (Tailscale-In が tailnet のアドレス宛てを許している)
 4. C:\ProgramData\ssh\administrators_authorized_keys (Windows の管理者の鍵の置き場): 鍵の写し (-KeysCopy。
    runner の手順 sshd が置く) があれば、その中身どおりに書く (写しに無い鍵は消す。
    元は .dotfiles-bak-<日時> に退避する)。写しが無ければ中身に触らず、ファイルが無ければ空で作る。どちらも、読み書きできるのを管理者と SYSTEM だけにする
@@ -112,10 +112,11 @@ $script:OutsideAddresses = @(
 )
 # 拒否の規則のグループ (Windows Defender ファイアウォールの画面で、まとめて見つけられる)
 $script:RuleGroup = 'dotfiles (sshd)'
-# dotfiles が置く拒否の規則の名前の頭。グループの中で、この頭の名前で今の形 (Get-SshdFirewallSpecs) に無い規則は、dotfiles が前に置いたもの
-# (開けるポートから外したポートの規則・作り直しの途中で止まったときの仮の名前の規則) として消す
+# dotfiles が置く拒否の規則の名前の頭。グループの中で、dotfiles が付ける形の名前 (この頭の後ろが英小文字・数字・- だけ。仮の名前は後ろに
+# $script:RuleTempSuffix) で今の形 (Get-SshdFirewallSpecs) に無い規則は、dotfiles が前に置いたもの (開けるポートから外したポートの規則・作り直しの
+# 途中で止まったときの仮の名前の規則) として消す
 $script:RuleNamePrefix = 'dotfiles-sshd-'
-# 作り直すときの、新しい規則の仮の名前の後ろ (Set-SshdFirewallRule)
+# 作り直すときは、新しい規則を、名前の後ろにこれを付けた仮の名前で作ってから、前の規則と入れ替える
 $script:RuleTempSuffix = '.dotfiles-new'
 # Install-OpenSSH.ps1 が入れる winget のパッケージ (この MSI に Server を足す)
 $script:PackageId = 'Microsoft.OpenSSH.Preview'
@@ -365,7 +366,9 @@ function ConvertFrom-PortsCopy {
         $ok = $true
         foreach ($a in $from) {
             if (($a -isnot [string]) -or (-not (Test-TailnetAddress -Address $a))) {
-                $bad.Add("$($where)の from の $(ConvertTo-ShownValue "$a") (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)")
+                # 字でない値 (数・入れ子の配列など) は JSON の形で出す ("$a" にすると、入れ子の配列が中の字に見える)
+                $shown = if ($a -is [string]) { $a } else { ConvertTo-Json -Compress -Depth 3 -InputObject $a }
+                $bad.Add("$($where)の from の $(ConvertTo-ShownValue $shown) (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)")
                 $ok = $false
             }
         }
@@ -786,14 +789,17 @@ function Test-FirewallRuleMatch {
     ((& $ports $Rule.InterfaceType) -eq 'any')
 }
 
-# グループ ($script:RuleGroup) にある規則の名前 ($Names) のうち、dotfiles が置く名前 ($script:RuleNamePrefix で始まる) で、今の形 ($Specs) に無い
-# もの (開けるポートから外したポートの規則と、作り直しの途中で止まったときの仮の名前の規則)。並びは字の順 (文化によらない ordinal)
+# グループ ($script:RuleGroup) にある規則の名前 ($Names) のうち、dotfiles が付ける形の名前 ($script:RuleNamePrefix の後ろが英小文字・数字・- だけで、
+# 仮の名前なら後ろに $script:RuleTempSuffix) で、今の形 ($Specs) に無いもの (開けるポートから外したポートの規則と、作り直しの途中で止まったときの
+# 仮の名前の規則)。並びは字の順 (文化によらない ordinal)。形の外の名前は選ばない: Remove-NetFirewallRule の -Name は * ? [ ] を wildcard と読むので、
+# 'dotfiles-sshd-*' のような名前で消すと、dotfiles のほかの規則 (22 番を止める規則も) まで消える
 function Select-StaleFirewallRuleNames {
     param([string[]]$Names, [object[]]$Specs)
     $want = @($Specs | Where-Object { $null -ne $_ } | ForEach-Object { "$($_.Name)" })
+    $shape = '^' + [regex]::Escape($script:RuleNamePrefix) + '[a-z0-9-]+(?:' + [regex]::Escape($script:RuleTempSuffix) + ')?\z'
     $stale = [System.Collections.Generic.List[string]]::new()
     foreach ($n in @($Names | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })) {
-        if ($n.StartsWith($script:RuleNamePrefix, [System.StringComparison]::OrdinalIgnoreCase) -and ($want -notcontains $n) -and (-not $stale.Contains($n))) {
+        if (($n -cmatch $shape) -and ($want -notcontains $n) -and (-not $stale.Contains($n))) {
             $stale.Add($n)
         }
     }

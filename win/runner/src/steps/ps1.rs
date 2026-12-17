@@ -4175,7 +4175,7 @@ mod tests {
         assert!(o[0].notes[0].contains("PowerShell で Install-Sshd を打つ"));
         assert!(
             out.contains(
-                "tailnet から開けるポートの写しを置きました (tailnetTcpPorts = 8443 (送り元 1 つ))"
+                "tailnet から開けるポートの写しを置きました (tailnetTcpPorts = 8443 (送り元 1 個))"
             ),
             "{out}"
         );

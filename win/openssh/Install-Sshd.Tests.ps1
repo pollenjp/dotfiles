@@ -604,13 +604,14 @@ Test-Case '書けないポート (0・22・65536・字・小数・無い) と、
         ) -join ',') + ']}'
     @((Get-Ports $json).Bad)
 }
-Test-Case '送り元が無い・空・list でない・tailnet の外・書き方の誤り (末尾の改行も) は読めない値 (値の改行は \n の字にして出す)' @(
+Test-Case '送り元が無い・空・list でない・tailnet の外・書き方の誤り (末尾の改行も)・字でない値は読めない値 (値の改行は \n の字に、字でない値は JSON の形にして出す)' @(
     'tailnetTcpPorts の 1 番目の from (送り元の list。1 つ以上)'
     'tailnetTcpPorts の 2 番目の from (送り元の list。1 つ以上)'
     'tailnetTcpPorts の 3 番目の from (送り元の list。1 つ以上)'
     'tailnetTcpPorts の 4 番目の from の 192.0.2.10 (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
     'tailnetTcpPorts の 4 番目の from の 100.64.0.10\n (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
     'tailnetTcpPorts の 5 番目の from の 1 (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
+    'tailnetTcpPorts の 6 番目の from の ["100.64.0.10"] (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
     '0'
 ) {
     $p = Get-Ports ('{"version":1,"tailnetTcpPorts":[' + (@(
@@ -619,6 +620,7 @@ Test-Case '送り元が無い・空・list でない・tailnet の外・書き�
                 '{"port":8003,"from":"100.64.0.10"}'
                 '{"port":8004,"from":["100.64.0.20","192.0.2.10","100.64.0.10\n"]}'
                 '{"port":8005,"from":[1]}'
+                '{"port":8006,"from":[["100.64.0.10"]]}'
             ) -join ',') + ']}')
     @($p.Bad)
     @($p.Ports).Count
@@ -917,12 +919,14 @@ Test-Case '作ったとおりのポートの規則は同じ。送り元が違う
     Test-FirewallRuleMatch -Spec $portSpecs[3] -Rule (New-RuleFacts -Spec $portSpecs[3] -Change @{ LocalAddress = @('100.64.0.0/255.192.0.0', 'fd7a:115c:a1e0::/48') })
     Test-FirewallRuleMatch -Spec $portSpecs[3] -Rule (New-RuleFacts -Spec $portSpecs[5])
 }
-Test-Case '今の形に無い dotfiles の規則 (外したポート・仮の名前) だけを、名前の順に要らないものとして選ぶ (ほかの規則は選ばない)' @(
+Test-Case '今の形に無い dotfiles の規則 (外したポート・仮の名前) だけを、名前の順に要らないものとして選ぶ (ほかの規則と、dotfiles が付ける形の外の名前 (wildcard の字・大文字・空白) は選ばない)' @(
     'dotfiles-sshd-outside-tcp8443|dotfiles-sshd-tailnet-tcp.dotfiles-new|dotfiles-sshd-tailnet-tcp8443'
     'dotfiles-sshd-tailnet-tcp.dotfiles-new'
     ''
 ) {
-    $names = @($specs | ForEach-Object { $_.Name }) + @('dotfiles-sshd-tailnet-tcp8443', 'dotfiles-sshd-outside-tcp8443', 'dotfiles-sshd-tailnet-tcp.dotfiles-new', 'Example App (TCP 8443)', 'other-dotfiles-sshd-x')
+    # Remove-NetFirewallRule の -Name は * ? [ ] を wildcard と読むので、その字を含む名前を選ぶと dotfiles のほかの規則まで消える
+    $names = @($specs | ForEach-Object { $_.Name }) + @('dotfiles-sshd-tailnet-tcp8443', 'dotfiles-sshd-outside-tcp8443', 'dotfiles-sshd-tailnet-tcp.dotfiles-new', 'Example App (TCP 8443)', 'other-dotfiles-sshd-x',
+        'dotfiles-sshd-*', 'dotfiles-sshd-[a-z]*', 'dotfiles-sshd-tcp?', 'DOTFILES-SSHD-TAILNET-TCP9000', 'dotfiles-sshd-x y', 'dotfiles-sshd-tailnet-tcp.dotfiles-new.dotfiles-new')
     @(Select-StaleFirewallRuleNames -Names $names -Specs $specs) -join '|'
     $withPort = @(Get-SshdFirewallSpecs -Ports @(New-OpenPort 8443 $senderSet))
     @(Select-StaleFirewallRuleNames -Names $names -Specs $withPort) -join '|'
