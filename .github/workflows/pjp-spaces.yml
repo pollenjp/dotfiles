@@ -7,7 +7,8 @@ name: pjp-spaces
 # PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内と、hc の core の一族が握る空のフォルダの警告・控え・片付けも確かめる
 # (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*・156_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
 # 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字)、
-# 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない) も確かめる
+# 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない)、
+# 外部タスク管理アイテム (work-task.js) と会話メモ節 (memo-item.js) も確かめる
 # (win/herdr-app/pjp-hub-panel.test.mjs)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
@@ -31,6 +32,8 @@ on:
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
+      - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
+      - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"
   pull_request:
     paths:
@@ -45,6 +48,8 @@ on:
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
+      - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
+      - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"
   workflow_dispatch:
 

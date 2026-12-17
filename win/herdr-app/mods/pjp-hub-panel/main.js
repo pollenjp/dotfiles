@@ -1,5 +1,6 @@
 // pjp-hub-panel: ハブの Claude がユーザーに見せる panel。質問 (選んで送る) と、チケット・進み具合・PR の木 (work。チケットの下に
-// 進み具合の段と PR を 1 段下げて並べる。answer のある段は押してハブへ送れる)・ユーザーの問いへの答え (qa。問いごとに開け閉めする)・
+// 進み具合の段と PR・外部タスク管理アイテム (kind "task") を 1 段下げて並べる。answer のある段は押してハブへ送れる)・ユーザーの問いへの
+// 答え (qa。問いごとに開け閉めする)・会話中のふとした情報のメモ (memo。値コピー・安全なローカルパス開く/フォルダ・個別 ×・詳細トグル)・
 // 今の状況の説明 (markdown)・進み具合 (flow)・チケットと PR の一覧 (tickets・prs)・図 (SVG などの画像に、点滅や動く点を重ねる) を、端末の横の
 // ペインに出す。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く (下の「図の大きさと、大きく見る小窓」)。
 // props: { file: "<panel.json の絶対パス>", terminal: "<答えを送る端末。例 t1m>", role: "summary" | "questions" (省いてよい) }
@@ -46,7 +47,7 @@
 // props.image (ハブは渡さない): 図の節 (panel.json の sections の type "image" の 1 つ) がオブジェクトで来たら、その図だけを出す
 //   小窓になる (panel の図のクリックで、この mod が自分を開くときに渡す。下の「図の大きさと、大きく見る小窓」)。
 //
-// 題の貼り付け: 開いたトグル (節のカード・Q&A の項目・木の畳める行・flow と一覧の畳める行) の題は、中身が一覧に残る間、一覧の上端に貼り付く
+// 題の貼り付け: 開いたトグル (節のカード・Q&A の項目・メモの detail を持つ項目・木の畳める行・flow と一覧の畳める行) の題は、中身が一覧に残る間、一覧の上端に貼り付く
 //   (入れ子は親の題の下に段で並び、中身が流れ切ると次の題に押し上げられる)。貼り付いた題も押して畳め (畳むと、その題が貼り付いていた所まで送り戻す)、
 //   × と ID を写すボタンと開け閉めのボタン (下の「開け閉めの覚え」) も効く。スクロールの位置は mod が持ち (on_scroll_wheel とつまみ)、題の位置は
 //   on_size_change で測った高さの和で決める。
@@ -105,9 +106,9 @@
 // チケット・進み具合・PR の木 (type "work"): チケットの下に、そのチケットの進み具合 (段) と PR・子のチケットを 1 段下げて並べる木。
 //   ハブはまとめのペインの一番上に置く (mod は節を並べ替えず、panel.json の順のまま出す)。行はハブが panel.json に書いたものを、そのまま
 //   出す (mod から gh や Notion を引かない)。行の形:
-//     { kind, id, title, url, status, state, ci, who, note, steps: [{ label, state, answer, choices }], children: [<行>…], related }
-//   - kind: "ticket" | "pr" | "item"。無い・空なら "ticket"。大文字小文字を問わず、知らない値は "item" と同じに出す。id は ticket が
-//     "TKT-n"・"WRK-TKT-n"、pr が "<repo>#<番号>" で、item は無くてよい。id は開け閉めを覚える鍵にもなる。
+//     { kind, source, id, title, url, status, state, done, ci, who, note, steps: [{ label, state, answer, choices }], children: [<行>…], related }
+//   - kind: "ticket" | "task" ("issue" も "task" として受理) | "pr" | "item"。無い・空なら "ticket"。大文字小文字を問わず、知らない値は "item" と同じに出す。id は ticket が
+//     "TKT-n"・"WRK-TKT-n"、task が外部タスクの ID (例 "dotfiles#412"・"PROJ-123")、pr が "<repo>#<番号>" で、item は無くてよい。id は開け閉めを覚える鍵にもなる。
 //   - 上の段に、開け閉めの印の欄 (▸・▾)・ID (ticket の行は、その右に ID を写すボタン。下の「ID を写すボタン」)・状態の札・題・who の札
 //     (誰が・どこで。例 "子 C · example-wsl/t6v"。ハブの行は "ハブ") を並べ、
 //     入らなければ札や題が次の段へ回る (長い ID・題・who は縮んで折り返す)。その下に steps の段 (flow の段と同じ札と ›。active は点滅。
@@ -135,7 +136,21 @@
 //     引かない)。根でない行の related は見ない (その場に出す)。
 //   - rows が空・配列でないなら「(行はありません)」と出す。行・段・子が形の違うもの (null など) でも落ちず、中身の無い行として出す。
 //
-// ID を写すボタン: チケットの行 (tickets の一覧の行と、木の kind が ticket の行) の ID の右に、小さなコピーのボタン (mod のフォルダの copy.svg を
+// 外部タスク (kind "task"): work の木に GitHub Issue・GitLab Issue・Jira・Linear・Backlog・Notion 別 DB などの外部タスク管理アイテムを
+//   Dev Tracker チケットや PR と同じ木で並べる。計算は隣の work-task.js。
+//   - kind は "task" (大文字小文字を問わず "issue" も "task" として受理)。
+//   - source (任意文字列): 媒体の名札 (例 "GitHub Issue"・"Jira"・"Linear")。空でなければ id の左に枠だけの札 (outlineChip) で出す
+//     (ticket 行に書かれた場合も同じ)。
+//   - id の右に ticket と同じく ID を写すボタンを出す。url が http/https なら ID と題を押して開く。
+//   - 状態は status を優先し、空なら state にフォールバックする。色マップ (小文字比較): open / done / closed / completed / resolved / fixed /
+//     merged → ok、in progress / doing / active / working / in_progress → working、in review / review / in_review → accent、todo / to do /
+//     backlog / triage / pending / planned / new → muted、canceled / cancelled / wontfix / won't fix / not planned / not_planned /
+//     duplicate → dim、blocked / on hold / on_hold → blocked、知らない値 (日本語や独自ワークフロー等) → muted で字のまま。
+//   - done (任意 boolean): 済んだ行判定の上書き。boolean ならその値を使い (下に動いているものがあれば !isMoving で済んだ行にしない)、未指定なら
+//     状態が完了語彙集合 (done・closed・completed・resolved・fixed・merged・canceled・cancelled・wontfix・won't fix・not planned・not_planned・
+//     duplicate・完了・終了・クローズ・解決済み) に含まれるかで判定する。
+//
+// ID を写すボタン: チケットと外部タスクの行 (tickets の一覧の行と、木の kind が ticket・task の行) の ID の右に、小さなコピーのボタン (mod のフォルダの copy.svg を
 //   字の色で塗ったアイコン) を出す。押すと ID の字 (前後の空白を除いたもの) だけを、herdr-app のクリックの cx の write_to_clipboard で
 //   クリップボードに入れる (押した中ですぐ入れる。端末には貼らず、Enter も押さない)。ID を押すと url を開くのは
 //   今までどおり。ID の無い・空白だけの行と、PR・item の行 (prs の一覧の行も) には出さない。ID とボタンは 1 つの組で、狭いときもボタンだけが
@@ -152,7 +167,7 @@
 //     押した中で済み、送信を待たせない)。送る途中で herdr-app がペインを閉じて印が残ると、印が切れるまで (35 秒) 写せない (送信と同じ)。
 //   - アイコンのパスは MOD から作る (MOD を書き換えた写しは、写しのフォルダの copy.svg を読む)。
 //
-// 字を選んで写す: panel の選べる字 (markdown の文 (markdown の節の text・問いの body・Q&A の答え)・大きく見る小窓の図の説明と、下の題) は、ドラッグ
+// 字を選んで写す: panel の選べる字 (markdown の文 (markdown の節の text・問いの body・Q&A の答え・メモの detail)・大きく見る小窓の図の説明と、下の題・メモの非 URL 値) は、ドラッグ
 //   (ダブルクリック・トリプルクリックも) で選べ、選んで離すと、選んだ字 (TextView が前後の空白を除いたもの) をすぐ write_to_clipboard でクリップボードに
 //   入れる (herdr-app の端末の copy_on_select と同じ手触り)。入れたら、わけの行に「写した (N 字)」(N は字の数) を 1.5 秒 (PICK_NOTE_MS) 出し、出す前の
 //   わけに戻す (その間にほかのわけが出たら、それを残す)。選択が消えた (TextView が null を渡す)・空白だけを選んだときは何もしない。panel のペインが
@@ -185,10 +200,29 @@
 //   項目は、頭の行の下に答えを 1 段 (印の欄と間の幅) 下げて出す。開け閉めは work の行と同じく下の「開け閉めの覚え」で覚える。items が空・
 //   配列でないなら「(項目はありません)」と出す。形の違う項目 (null・数など) でも落ちず、中身の無い項目として出す。
 //
+// メモ (type "memo"): 会話中に出てきたふとした情報 (ローカルの保存先パス・URL・コマンド・ID 等) を 1 項目 = 1 単位で残す節。
+//   Q&A とは別の独立した節として work のすぐ下に置く。計算と安全なローカルパス起動引数は隣の memo-item.js。
+//   節の形は { type: "memo", id, title, items: [<項目>…], collapsed, done }、項目の形は { id, label, value, kind, at, detail, open }:
+//   - id: 項目の名前 (空でない文字列)。開け閉めを覚える鍵と消す印の鍵 (節の id・Q&A の項目 id と重ねない。例 "memo-1217-1530")。
+//   - label: 何の情報か (素の字。太字で、ドラッグ選択コピー可能)。
+//   - value (任意文字列): 値 (ファイルパス・URL・コマンド・ID 等)。存在すれば項目カード内に枠つきで出し、URL は押して開くリンク、
+//     それ以外はドラッグ選択コピー可能な plainText で出す。
+//   - kind (任意): "path" | "url" | "text"。省略・不正値時は value から自動判定 (http/https URL → "url"、Windows ドライブ/UNC パスで制御文字・
+//     "・ドライブ文字以外の : を含まないもの → "path"、それ以外 → "text")。
+//   - at (任意文字列): 時刻 (例 "12/17 15:30")。頭の行の右に小さく薄く出す。
+//   - detail (任意 markdown): 補足説明。空白を除いて中身がある項目だけ頭に ▸/▾ を出し、頭の行のクリック (ドラッグ・ダブルクリック 2 回目除外) で
+//     開け閉めし、開いたら Q&A の答えと同じ markdown 描画 (リンク・ミニ絵・入れ子箇条書き・ドラッグ選択コピー対応) で出す。初めの形は
+//     typeof open === "boolean" ? open : false (既定は閉じる)。
+//   - 操作ボタン: コピー (常時。value があれば value、空なら label を写す。copy.svg + 1.5 秒 ✓/✗ + sendingUntil ガード)・開く (kind "url" の有効 URL
+//     はブラウザで開き、kind "path" は安全なデータ拡張子ホワイトリストまたは拡張子なしディレクトリ候補のときだけ表示し powershell.exe 経由で起動)・
+//     フォルダ (kind "path" のすべてに表示し、ファイルは explorer.exe /select (カンマを含むパスは親フォルダ)、ディレクトリはそのまま開く)・個別 ×。
+//   - 節の題の後ろに表示中の項目数を「(N)」で足す。detail を持つ畳める項目が 1 つ以上あれば節の頭に開け閉めのボタン (Expand/Collapse) を出し、
+//     開いた detail 項目の頭の行を上端に貼り付ける。開け閉めと 🔔 (label/value/detail/at の変化) は panel.view.json に、個別 × は panel.dismiss.json に控える。
+//
 // 節を消す印: まとめのペイン (role が summary か無い) の、id (空でない文字列) のある節の右上に「×」を出す。押すと印が付き (枠が warn の
 //   点線になり、題に取り消し線が引かれ、中身が薄くなって「次の更新で消える」と出る)、「戻す」を押すと外れる (ダブルクリックの 2 回目は
-//   数えない)。問いのペインには出さない。Q&A の節の項目 (id のあるもの) にも、項目の頭の行の右に同じ「×」を 1 つずつ出す。押すと項目の
-//   枠が warn の点線になり、問いに取り消し線が引かれ、答えが薄くなって「次の更新で消える」と出る (「戻す」で外れる)。
+//   数えない)。問いのペインには出さない。Q&A とメモの節の項目 (id のあるもの) にも、項目の頭の行の右に同じ「×」を 1 つずつ出す。押すと項目の
+//   枠が warn の点線になり、問い (メモは label) に取り消し線が引かれ、中身が薄くなって「次の更新で消える」と出る (「戻す」で外れる)。
 //   印は mod が panel.json の隣のファイルに書く。名前は panel.json の名前の .json を .dismiss.json に替えたもの (panel.json → panel.dismiss.json):
 //     { "file": "panel.json", "dismissed": [{ "id": "<節の id>", "title": "<印を付けたときの題>", "at": "<印を付けた時刻 (ISO 8601 の UTC)>",
 //       "base": "<印を付けたときの panel.json の指紋>" }] }
@@ -405,9 +439,10 @@
 //   { version, title, updated,
 //     questions: [{ id, short, title, body (markdown), options: [{ label, desc, recommended, answer }] }],
 //     sections: [
-//       { type: "work", id, title, rows: [...], collapsed, done },   (チケット・進み具合・PR の木。行の形は上の「チケット・進み具合・PR の
-//                                                                    木」、段の answer は上の「段の answer」)
+//       { type: "work", id, title, rows: [...], collapsed, done },   (チケット・進み具合・PR・外部タスクの木。行の形は上の「チケット・進み具合・PR の
+//                                                                    木」「外部タスク」、段の answer は上の「段の answer」)
 //       { type: "qa", id, title, items: [{ id, q, at, a (markdown), open }], collapsed, done },   (ユーザーの問いと答え。上の「Q&A」)
+//       { type: "memo", id, title, items: [{ id, label, value, kind, at, detail (markdown), open }], collapsed, done },   (会話メモ。上の「メモ」)
 //       { type: "markdown", id, title, text (リンクは上の「リンク」、絵だけの行は上の「ミニ絵」), collapsed, done },
 //       { type: "flow", id, title, rows: [{ label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }] },
 //       { type: "tickets", id, title, rows: [{ id, title, url, status, note }] },   (チケットの一覧。上の「チケットと PR の一覧」)
@@ -497,7 +532,9 @@ import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, sho
 import { mergeAnswer } from "./merge-step.js"; // merge の段
 import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.js"; // 段の answer と段の選択肢
 import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
-import { hc, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
+import { normalizeKind, taskStatusOf, taskStatusColor, isTaskDone } from "./work-task.js"; // 外部タスク (kind "task")
+import { memoKindOf, isWindowsLocalPath, normalizeWinPath, canOpenLocalPath, copyTextOf, buildOpenLocalArgs } from "./memo-item.js"; // メモ (type "memo")
+import { hc, exec, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
 const NAME = MOD.slice(MOD.lastIndexOf("/") + 1); // この mod の名前
@@ -670,11 +707,8 @@ const rowName = (r, path) => {
   const rid = str(r.id);
   return rid !== "" ? rid : `@${path}`;
 };
-// 行の種類。無い・空は ticket、知らない値は item (大文字小文字を問わない)
-const kindOf = (r) => {
-  const k = str(r.kind).trim().toLowerCase();
-  return k === "" ? "ticket" : k === "ticket" || k === "pr" ? k : "item";
-};
+// 行の種類。無い・空は ticket、task・issue は task、pr は pr、知らない値は item (大文字小文字を問わない)
+const kindOf = (r) => normalizeKind(r?.kind);
 const prStateOf = (r) => str(r.state).trim();
 // 下 (自分の steps と、深さを問わず children) に動いているもの (active か blocked の段・open か draft の PR) があるか。
 // 段の state は段の札 (step) と同じく字のまま比べ、PR の state は札の色と同じく大文字小文字を問わない
@@ -687,13 +721,14 @@ const isMoving = (r) =>
     const o = objOr(ch);
     return (kindOf(o) === "pr" && ["open", "draft"].includes(prStateOf(o).toLowerCase())) || isMoving(o);
   });
-// 済んだ行 (頭のコメントの「済んだもの」): ticket は status が Done か Canceled (CLOSED_STATUS)、pr は state が merged か closed、item (知らない
-// kind も) は段が 1 つ以上あって全部 done (段の札と同じく字のまま比べる) で、どれも下に動いているもの (isMoving) が無い。isMoving は下を深さを
-// 問わずたどるので、済んだ字の行だけで引く
+// 済んだ行 (頭のコメントの「済んだもの」): ticket は status が Done か Canceled (CLOSED_STATUS)、task は isTaskDone (done boolean 優先、
+// 未指定なら完了語彙)、pr は state が merged か closed、item (知らない kind も) は段が 1 つ以上あって全部 done (段の札と同じく字のまま比べる)
+// で、どれも下に動いているもの (isMoving) が無い。isMoving は下を深さを問わずたどるので、済んだ字の行だけで引く
 const isDoneRow = (r) => {
   const kind = kindOf(r);
   let done;
   if (kind === "ticket") done = CLOSED_STATUS.has(str(r.status).trim().toLowerCase());
+  else if (kind === "task") done = isTaskDone(r);
   else if (kind === "pr") done = DONE_PR.has(prStateOf(r).toLowerCase());
   else {
     const steps = listOf(r.steps);
@@ -871,10 +906,13 @@ const plainMd = (v) =>
     .filter((l) => l !== "")
     .join("\\\n");
 
-// ---- Q&A (頭のコメントの「Q&A」) ----
+// ---- Q&A・メモ (頭のコメントの「Q&A」「メモ」) ----
 // Q&A の節の項目。形の違う項目 (null・数など) は中身の無い項目とみる。i は items の中の位置 (id の無い項目の鍵と、初めの開け閉めに使う)
 const qaItemsOf = (s) => listOf(s?.type === "qa" ? s.items : null).map((v, i) => ({ it: objOr(v), i }));
-// 印を外すかを決めるときの、panel.json にある id (節の id と、Q&A の節の項目の id)
+// メモの節の項目。形の違う項目 (null・数など) は中身の無い項目とみる
+const memoItemsOf = (s) => listOf(s?.type === "memo" ? s.items : null).map((v, i) => ({ it: objOr(v), i }));
+const foldableMemoItem = (it) => str(it.detail).trim() !== "";
+// 印を外すかを決めるときの、panel.json にある id (節の id と、Q&A・メモの節の項目の id)
 const liveIds = (secs) => {
   const ids = new Set();
   for (const s of secs) {
@@ -884,15 +922,20 @@ const liveIds = (secs) => {
       const ik = markKey(it);
       if (ik != null) ids.add(ik);
     }
+    for (const { it } of memoItemsOf(s)) {
+      const ik = markKey(it);
+      if (ik != null) ids.add(ik);
+    }
   }
   return ids;
 };
-// markdown として出す文 (markdown の節の text と、Q&A の節の項目の a)。ミニ絵の図を確かめるのに使う
+// markdown として出す文 (markdown の節の text・Q&A の節の項目の a・メモの節の項目の detail)。ミニ絵の図を確かめるのに使う
 const markdownTexts = (secs) => {
   const out = [];
   for (const s of secs) {
     if (s?.type === "markdown" && typeof s.text === "string") out.push(s.text);
     for (const { it } of qaItemsOf(s)) if (typeof it.a === "string") out.push(it.a);
+    for (const { it } of memoItemsOf(s)) if (typeof it.detail === "string") out.push(it.detail);
   }
   return out;
 };
@@ -967,6 +1010,11 @@ const qaToggleNames = (items) => {
   const k = counter();
   return items.map(({ it }) => markKey(it) ?? `@${str(it.q)}#${k(str(it.q))}`);
 };
+// メモの項目の名前 (items の位置ごと)。id (空でない字) か、id の無い項目は "@<label>#<前に同じ label が出た回数>"
+const memoToggleNames = (items) => {
+  const k = counter();
+  return items.map(({ it }) => markKey(it) ?? `@${str(it.label)}#${k(str(it.label))}`);
+};
 // 開け閉めの印を出す木の行か (steps・children・note (空白だけを除く) のどれかを持つ行。kind は問わない)
 const foldableRow = (r) => listOf(r.steps).length > 0 || listOf(r.children).length > 0 || str(r.note).trim() !== "";
 // 開け閉めの印を出す flow の行か (steps を 1 つ以上持つ行)・済んだ flow の行か (steps が 1 つ以上あって全部 done)
@@ -986,10 +1034,11 @@ const rowOpenByDefault = (r) => !isDoneRow(r);
 const flowOpenByDefault = (r) => !isDoneFlowRow(r);
 const listRowOpenByDefault = (type, r) => !isDoneListRow(type, r);
 const qaOpenByDefault = (it, i) => (typeof it.open === "boolean" ? it.open : i === 0);
-// 🔔 で比べる節の中身: 開け閉めの欄 (collapsed・done と、Q&A の節の項目の open) を除いたもの
+const memoOpenByDefault = (it) => (typeof it.open === "boolean" ? it.open : false);
+// 🔔 で比べる節の中身: 開け閉めの欄 (collapsed・done と、Q&A・メモの節の項目の open) を除いたもの
 const sectionContent = (s) => {
   const { collapsed: _c, done: _d, ...rest } = s;
-  if (rest.type === "qa" && Array.isArray(rest.items)) {
+  if ((rest.type === "qa" || rest.type === "memo") && Array.isArray(rest.items)) {
     rest.items = rest.items.map((v) => {
       if (v === null || typeof v !== "object" || Array.isArray(v)) return v;
       const { open: _o, ...o } = v;
@@ -1027,6 +1076,7 @@ const toggleTree = (data) => {
   const secNames = sectionNames(secs);
   const rowNames = new Map();
   const qaNames = new Map();
+  const memoNames = new Map();
   secs.forEach((v, i) => {
     const s = objOr(v);
     const sn = secNames[i];
@@ -1067,13 +1117,31 @@ const toggleTree = (data) => {
       items.forEach(({ it, i: at }, j) =>
         add("q", sn, names[j], qaOpenByDefault(it, at), { q: it.q, a: it.a, at: it.at }, skey, markKey(it) == null, String(at), str(it.q)),
       );
+    } else if (s.type === "memo") {
+      const items = memoItemsOf(s);
+      const names = memoToggleNames(items);
+      memoNames.set(sn, names);
+      items.forEach(({ it, i: at }, j) => {
+        if (!foldableMemoItem(it)) return;
+        add(
+          "q",
+          sn,
+          names[j],
+          memoOpenByDefault(it),
+          { label: it.label, value: it.value, detail: it.detail, at: it.at },
+          skey,
+          markKey(it) == null,
+          String(at),
+          str(it.label),
+        );
+      });
     }
   });
   for (const [key, n] of nodes) {
     const ps = parts.get(key);
     n.fp = fingerprint(ps.length === 1 ? ps[0] : ps);
   }
-  return { data, roots, nodes, secNames, rowNames, qaNames };
+  return { data, roots, nodes, secNames, rowNames, qaNames, memoNames };
 };
 // 控えのファイルの中身 (鍵 → { kind, sec, sub, open, user, seen, at, t, gone })。user はユーザーの手 (▸ の押下・開け閉めのボタン) で開け閉め
 // したか、seen は開いて見えていないトグルの見た中身の指紋 (開いて見えているトグルは null)。at・t は id の無いトグルだけが持つ位置と題の指紋
@@ -1988,6 +2056,7 @@ export default class HubPanel extends View {
     if (!closed) {
       if (s.type === "markdown") body = this.markdownBody(s, id, c);
       else if (s.type === "qa") body = this.qaBody(s, id, c, inner, sn);
+      else if (s.type === "memo") body = this.memoBody(s, id, c, inner, sn);
       else if (s.type === "flow") body = this.flow(s, id, c, inner, sn);
       else if (s.type === "image") body = this.picture(s, id, c);
       else if (s.type === "tickets") body = this.ticketList(s, id, c, inner, sn);
@@ -2059,7 +2128,7 @@ export default class HubPanel extends View {
           .font_semibold()
           .text_color(marked || done ? c.muted : c.fg)
           .when(marked, (el) => el.line_through())
-          .child(this.plainText(`hp-tt-s-${id}${sfx}`, s.type === "qa" ? this.qaTitle(s) : s.title)),
+          .child(this.plainText(`hp-tt-s-${id}${sfx}`, s.type === "qa" ? this.qaTitle(s) : s.type === "memo" ? this.memoTitle(s) : s.title)),
       );
     // 欄は消す印のボタンの高さを最低にし、1 行に収まる間は題とボタンを消す印のボタンと上下の中ほどにそろえる (折り返して高くなれば、消す印の
     // ボタンは右上に留まる)
@@ -2523,7 +2592,42 @@ export default class HubPanel extends View {
   linkNote(msg, cx) {
     this.status = msg;
     this.linkMsg = msg;
-    cx.notify();
+    if (!this.closed) cx.notify();
+  }
+
+  // 安全なローカルパスを powershell.exe 経由で開く (mode: "open" | "folder"。頭のコメントの「メモ」)。
+  // 引数は memo-item.js の buildOpenLocalArgs がコードポイント復元で安全に組み立てる
+  openLocalPath(path, mode, cx) {
+    const args = buildOpenLocalArgs(path, mode);
+    if (!args) {
+      this.linkNote(`開けない (安全なローカルパスではない): ${str(path)}`, cx);
+      return;
+    }
+    const norm = normalizeWinPath(path);
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("powershell.exe", args, { timeout: 15000 });
+        if (this.closed) return;
+        const out = str(r?.stdout).trim();
+        if (r?.code === 0) {
+          if (this.status !== "" && this.status === this.linkMsg) {
+            this.status = "";
+            cx.notify();
+          }
+          return;
+        }
+        if (r?.code === 2 || out.includes("NOT_FOUND")) {
+          this.linkNote(`開けない: パスが見つからない (${norm})`, cx);
+        } else if (r?.code === 3 || out.includes("UNSAFE_EXT")) {
+          this.linkNote(`開けない: 安全なファイル種別ではない (${norm})`, cx);
+        } else {
+          const why = str(r?.stderr).trim() || out || `終了コード ${r?.code}`;
+          this.linkNote(`開けない: ${why}`, cx);
+        }
+      } catch (e) {
+        if (!this.closed) this.linkNote(`開けない: ${e}`, cx);
+      }
+    });
   }
 
   // ---- ミニ絵 (頭のコメントの「ミニ絵」) ----
@@ -2771,6 +2875,237 @@ export default class HubPanel extends View {
       );
   }
 
+  // ---- メモ (頭のコメントの「メモ」) ----
+
+  // 出すメモ項目 (消す印を付けた後に panel.json が変わった項目を除く)
+  memoShown(s) {
+    return memoItemsOf(s).filter(({ it }) => this.markState(it) !== "hidden");
+  }
+
+  // メモの節の題。後ろに、出している項目の数を「(N)」で足す
+  memoTitle(s) {
+    const t = str(s.title);
+    const n = `(${this.memoShown(s).length})`;
+    return t === "" ? n : `${t} ${n}`;
+  }
+
+  // メモの節の中身。項目を panel.json の順に縦に並べる
+  memoBody(s, id, c, pin = null, sn = str(id)) {
+    const shown = this.memoShown(s);
+    if (shown.length === 0) return div().text_color(c.muted).child("(項目はありません)");
+    const MEMO_GAP = 8;
+    let y = pin ? pin.y : 0;
+    const items = shown.map(({ it, i }) => {
+      const el = this.memoItem(s, it, i, id, c, pin ? { y, x: pin.x, list: pin.list } : null, sn);
+      y += this.hOf(`hp-mm-${id}-${i}`) + MEMO_GAP;
+      return el;
+    });
+    return v_flex().gap(MEMO_GAP).children(items);
+  }
+
+  // メモ項目のアクションボタン (「開く」「フォルダ」)
+  memoActionButton(eid, label, tip, c, onClick) {
+    return h_flex()
+      .id(eid)
+      .flex_none()
+      .h(this.bs(18))
+      .px(this.bs(6))
+      .justify_center()
+      .items_center()
+      .rounded(this.bs(4))
+      .border_1()
+      .border_color(c.border)
+      .text_size(this.ts(10))
+      .text_color(c.muted)
+      .whitespace_nowrap()
+      .cursor_pointer()
+      .hover((st) => st.bg(c.raised).text_color(c.fg))
+      .tooltip(tip)
+      .on_click((e, cx) => {
+        cx.stop_propagation();
+        if ((e?.click_count ?? 1) > 1) return;
+        onClick(cx);
+      })
+      .child(label);
+  }
+
+  // メモ 1 件: 枠のついた小さなカード。頭の行 (detail があれば ▸/▾・🔔、label・時刻・×)、値とボタン行 (コピー・開く・フォルダ)、
+  // 開いていれば detail の markdown
+  memoItem(s, it, i, id, c, pin = null, sn = str(id)) {
+    const foldable = foldableMemoItem(it);
+    const key = toggleKey("q", sn, this.treeOf(this.data).memoNames.get(sn)?.[i] ?? markKey(it) ?? `@${i}`);
+    const open = foldable && this.isOpen(key, memoOpenByDefault(it));
+    const mkey = this.marksOn() ? markKey(it) : null;
+    const marked = this.markState(it) === "marked";
+    const label = str(it.label);
+    const val = str(it.value).trim();
+    const kind = memoKindOf(it);
+    const copyText = copyTextOf(it);
+    const url = kind === "url" ? webUrl(val) : null;
+    const isPath = kind === "path" && isWindowsLocalPath(val);
+    const canOpen = !!url || (isPath && canOpenLocalPath(val));
+    const S = this.fs(12);
+    const gap = 6;
+    const ik = `hp-mm-${id}-${i}`;
+    const hk = `hp-mhr-${id}-${i}`;
+    const headOpts = { foldable, open, key, mkey, marked, label, S, gap, inlineCopy: val === "" ? copyText : "" };
+    let detailEl = null;
+    if (open) {
+      detailEl = this.markdownBody({ title: label, text: str(it.detail), inset: 22 + S + gap }, `${id}-mm-${i}`, c);
+    }
+    if (pin && detailEl) {
+      const tiny = this.tiny;
+      const node = { y: pin.y, end: pin.y + this.hOf(ik), h: this.hOf(hk) + PIN.qa * 2 + 1, kids: [], clone: null };
+      node.clone = (top, at) =>
+        this.withTiny(tiny, () =>
+          this.pinStrip(
+            top,
+            node.h,
+            c,
+            h_flex()
+              .flex_1()
+              .px(PIN.card)
+              .child(
+                v_flex()
+                  .flex_1()
+                  .min_w(0)
+                  .justify_center()
+                  .px(10)
+                  .border_l_1()
+                  .border_r_1()
+                  .border_color(marked ? c.warn : c.border)
+                  .text_size(this.ts(12))
+                  .child(this.memoHeadRow(s, it, i, id, c, headOpts, { y: node.y, at })),
+              ),
+          ),
+        );
+      pin.list.push(node);
+    }
+    let valRow = null;
+    if (val !== "") {
+      const valBox = div()
+        .flex_auto()
+        .min_w(0)
+        .px(this.bs(6))
+        .py(this.bs(2))
+        .rounded(this.bs(5))
+        .border_1()
+        .border_color(c.border)
+        .bg(c.raised)
+        .text_size(this.ts(11))
+        .child(
+          url
+            ? this.linkText(`hp-mv-${id}-${i}`, val, url, marked ? c.muted : c.accent, c, marked ? c.muted : c.fg).min_w(0)
+            : div().id(`hp-mvb-${id}-${i}`).min_w(0).text_color(marked ? c.muted : c.fg).child(this.plainText(`hp-mv-${id}-${i}`, val)),
+        );
+      const norm = isPath ? normalizeWinPath(val) : "";
+      const actions = h_flex()
+        .flex_none()
+        .gap(4)
+        .items_center()
+        .when(copyText !== "", (el) => el.child(this.copyButton(`hp-mcp-${id}-${i}`, copyText, c)))
+        .when(canOpen, (el) =>
+          el.child(
+            this.memoActionButton(
+              `hp-mop-${id}-${i}`,
+              "開く",
+              url ? `ブラウザで開く (${url})` : `既定のアプリで開く (${norm})`,
+              c,
+              (cx) => (url ? this.openLink(url, cx) : this.openLocalPath(val, "open", cx)),
+            ),
+          ),
+        )
+        .when(isPath, (el) =>
+          el.child(
+            this.memoActionButton(
+              `hp-mfd-${id}-${i}`,
+              "フォルダ",
+              `エクスプローラーで場所を開く (${norm})`,
+              c,
+              (cx) => this.openLocalPath(val, "folder", cx),
+            ),
+          ),
+        );
+      valRow = h_flex()
+        .min_w(0)
+        .flex_wrap()
+        .gap_x(6)
+        .gap_y(4)
+        .items_center()
+        .when(foldable, (el) => el.pl(S + gap))
+        .when(marked, (el) => el.opacity(0.45))
+        .child(valBox)
+        .child(actions);
+    }
+    return this.measure(
+      v_flex()
+        .id(ik)
+        .px(10)
+        .py(8)
+        .gap(6)
+        .rounded(8)
+        .border_1()
+        .when(marked, (el) => el.border_dashed())
+        .border_color(marked ? c.warn : c.border)
+        .text_size(this.ts(12)),
+      ik,
+    )
+      .child(this.measure(this.memoHeadRow(s, it, i, id, c, headOpts, null).id(hk), hk))
+      .when(marked, (el) =>
+        el.child(
+          div()
+            .when(foldable, (e) => e.pl(S + gap))
+            .text_size(this.ts(11))
+            .text_color(c.warn)
+            .child("次の更新で消える (「戻す」で残す)"),
+        ),
+      )
+      .when(!!valRow, (el) => el.child(valRow))
+      .when(!!detailEl, (el) => el.child(div().pl(S + gap).min_w(0).when(marked, (e) => e.opacity(0.45)).child(detailEl)));
+  }
+
+  // メモ項目の頭の行: [▸/▾・🔔 (detail がある項目だけ)]・label・時刻 | [コピー (value が空の項目だけ)]・項目の ×
+  memoHeadRow(s, it, i, id, c, o, pin) {
+    const sfx = pin ? "-pin" : "";
+    const at = str(it.at).trim();
+    const nm = o.foldable && !o.open ? this.newMark(o.key, `hp-mn-${id}-${i}${sfx}`, c) : null;
+    const titleEl = div()
+      .flex_1()
+      .min_w(0)
+      .font_semibold()
+      .text_color(o.marked ? c.muted : c.fg)
+      .when(o.marked, (el) => el.line_through())
+      .child(this.plainText(`hp-tt-mm-${id}-${i}${sfx}`, o.label));
+    let head = h_flex().id(`hp-mh-${id}-${i}${sfx}`).flex_1().min_w(0).gap(o.gap).items_start();
+    if (o.foldable) {
+      head = this.dragWatch(head)
+        .cursor_pointer()
+        .tooltip(o.open ? "補足を畳む" : "補足を開く")
+        .on_click((e, cx) => {
+          if (this.dragged()) return;
+          if ((e?.click_count ?? 1) > 1) return;
+          this.setFold([o.key], !o.open, cx, pin);
+        })
+        .child(div().flex_none().w(o.S).text_color(c.dim).child(o.open ? "▾" : "▸"))
+        .when(!!nm, (el) => el.child(nm));
+    }
+    head = head
+      .child(titleEl)
+      .when(at !== "", (el) => el.child(div().flex_none().text_size(this.ts(10)).text_color(c.dim).child(at)));
+    return h_flex()
+      .gap(6)
+      .items_start()
+      .child(head)
+      .when(o.inlineCopy !== "", (el) => el.child(this.copyButton(`hp-mcp-${id}-${i}${sfx}`, o.inlineCopy, c)))
+      .when(o.mkey != null, (el) =>
+        el.child(
+          this.markButton(`hp-mmk-${id}-${i}${sfx}`, o.marked, c, ["印を外す (この項目を残す)", "次の更新でこの項目を消す (もう一度押すと戻せる)"], (cx) =>
+            this.toggleMark(o.mkey, { title: o.label, section: markKey(s) ?? "" }, cx),
+          ),
+        ),
+      );
+  }
+
   // ---- チケットと PR の一覧 (頭のコメントの「チケットと PR の一覧」) ----
 
   // チケットの一覧の節 (type "tickets")。行: { id, title, url, status, note }。ID の右に ID を写すボタンを付ける
@@ -2787,6 +3122,12 @@ export default class HubPanel extends View {
   ticketChips(r, c) {
     const st = str(r.status).trim();
     return st === "" ? [] : [this.chip(st, this.paint(c, TICKET_COLOR[st.toLowerCase()] ?? "muted", c.muted))];
+  }
+
+  // 外部タスクの行の札 (status を優先し、空なら state にフォールバック)
+  taskChips(r, c) {
+    const st = taskStatusOf(r);
+    return st === "" ? [] : [this.chip(st, this.paint(c, taskStatusColor(st), c.muted))];
   }
 
   // PR の行の札 (state と ci)。一覧の prs と木の pr の行で使う
@@ -3235,11 +3576,12 @@ export default class HubPanel extends View {
   workTop(r, kind, path, id, g, c, o) {
     const url = webUrl(r.url);
     const rid = str(r.id);
+    const source = str(r.source).trim();
     const title = str(r.title);
     const who = str(r.who).trim();
     const brief = o.faint && o.foldable && !o.open;
     const ink = o.faint ? c.muted : c.fg; // 題の色
-    const chips = kind === "ticket" ? this.ticketChips(r, c) : kind === "pr" ? this.prChips(r, c) : [];
+    const chips = kind === "ticket" ? this.ticketChips(r, c) : kind === "task" ? this.taskChips(r, c) : kind === "pr" ? this.prChips(r, c) : [];
     // ID の無い行 (item など) は、題を太字にして行の名前にする
     // 題: url があれば押すと開くリンク。無ければ選べる字 (頭のコメントの「字を選んで写す」)。畳んだ済んだ行 (brief) の題は … で省くので、素の字
     const t =
@@ -3262,8 +3604,10 @@ export default class HubPanel extends View {
       .gap_y(2)
       .items_center()
       .when(!!nm, (el) => el.child(nm))
-      // ticket の行は、ID の右に ID を写すボタン (idCell)
-      .when(rid !== "", (el) => el.child(this.idCell(`hp-wid-${id}-${path}`, `hp-wcp-${id}-${path}`, rid, url, c, kind === "ticket", o.faint)))
+      // 外部タスク (および source を書いたチケット) は媒体の名札を ID の左に出す
+      .when(source !== "" && (kind === "task" || kind === "ticket"), (el) => el.child(this.outlineChip(source, c.muted)))
+      // ticket・task の行は、ID の右に ID を写すボタン (idCell)
+      .when(rid !== "", (el) => el.child(this.idCell(`hp-wid-${id}-${path}`, `hp-wcp-${id}-${path}`, rid, url, c, kind === "ticket" || kind === "task", o.faint)))
       .children(chips);
     if (brief) {
       // 伸びる箱は flex_1 (伸びる元の幅が 0) なので、折り返す段の中でも ID と札と同じ段に入る。箱の中は折り返さず、題が縮んで … になり、PR の数は

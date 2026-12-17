@@ -28,6 +28,7 @@
               ],
               "children": [
                 { "kind": "pr", "id": "dotfiles#12", "title": "PR の短い題", "url": "https://github.com/pollenjp/dotfiles/pull/12", "state": "open", "ci": "pass", "note": "一言 (言うことが無ければ欄ごと消す)" },
+                { "kind": "task", "source": "GitHub Issue", "id": "demo-repo#42", "title": "対応する外部課題の短い題", "url": "https://github.com/example/demo-repo/issues/42", "status": "open" },
                 {
                   "kind": "item", "title": "解説動画 (短尺)", "who": "子 B · <machine>/t14",
                   "steps": [
@@ -38,6 +39,28 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "type": "memo",
+      "id": "memo",
+      "title": "メモ",
+      "items": [
+        {
+          "id": "memo-1217-1530",
+          "label": "スクリーンショットの保存先",
+          "value": "C:\\Users\\example\\Pictures\\capture.jpg",
+          "kind": "path",
+          "at": "12/17 15:30",
+          "detail": "- **用途**\n  - 確認用に保存した画像",
+          "open": false
+        },
+        {
+          "id": "memo-1217-1525",
+          "label": "確認用ダッシュボード URL",
+          "value": "https://example.com/dashboard",
+          "at": "12/17 15:25"
         }
       ]
     },

@@ -144,8 +144,12 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
   など)・オブジェクトの label の text・null の mark・配列でない marks・字でない src の image の節。書き方は変わらない (period はいつもミリ秒で
   書く。`panel-figures.md` の「動きの置き方」)。False の間に描き直せなくなったら、その mark を直して書き直す
 
+- 外部タスク (`work` の木の `kind: "task"`・別名 `"issue"`。媒体名札 `source`・拡張ステータス色・`state` フォールバック・`done` boolean 上書き・ID コピー。「チケット・進み具合・PR」の「外部タスク管理アイテム (`kind: "task"`)」) は、頭のコメントに `// 外部タスク (kind "task"):` の字がある mod から (次の 1 行の `外部タスク: True`)。`外部タスク: False` の古い mod では `"task"` / `"issue"` が `item` として扱われ、`source` や状態チップ・ID コピーが出ない。False の間は `kind: "item"` (または状態が Dev Tracker 語彙に合うなら `ticket` 行) にして、`source` や状態を `title` か `note` に添える
+
+- 会話メモの節 (`type: "memo"`。下の「メモ (会話中のふとした情報)」) は、頭のコメントに `// メモ (type "memo"):` の字がある mod から (次の 1 行の `memo: True`)。`memo: False` の古い mod では `memo` の節は「知らない節」と出る。False の間は同じ節の「`memo` を知らない mod のとき」のとおり、`work` のすぐ下に `markdown` 節で書く。True になったら次の書き込みから `type: "memo"` に切り替える
+
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
@@ -210,8 +214,9 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
   - ユーザーに問いを出す (子の PR を merge してよいか・merge の後に release まで行うか・選択肢から選んでもらう)
   - ユーザーの問い (知りたいこと・確かめたいこと) に答える: まとめの一番上の Q&A の節に項目を足して書き、端末には
     「panel の Q&A に答えた: <問いの要旨>」の 1 行だけを返す (下の「Q&A (ユーザーの問いへの答え)」)
-  - この会話・子の進み具合・PR を、進み具合の木で見せる (panel を初めて書くときから一番上 (Q&A の節があればその下) に置き、子を立てた・子の報告で
-    段が進んだ・PR を出したときに行を進める。下の「チケット・進み具合・PR」)
+  - この会話・子の進み具合・PR・対応する外部タスク管理アイテム (GitHub Issue・Jira・Linear・Backlog 等) を、進み具合の木で見せる (panel を初めて書くときから一番上 (Q&A の節があればその下) に置き、子を立てた・子の報告で
+    段が進んだ・PR や外部タスクが出てきたときに行を進める。下の「チケット・進み具合・PR」)
+  - 会話中にふと出てきた有用な情報 (ファイルの保存先パス・確認用 URL・コマンド・ID 等) を、進み具合の木のすぐ下の会話メモ節 (`memo`) に 1 単位ずつ記録する (下の「メモ (会話中のふとした情報)」)
   - 状況・流れ・手順・比べる案・ユーザーにしてほしいこと (どこを見て何を押すか) を説明する
 - 説明は**まず図 (SVG と marks の動き) で描き**、文は図の上の「いま」・図の下の 1 行 (caption)・図に描けないこと (条件・例外・
   写して打つコマンド) に留める (ユーザーの指示 2026-11-18)。「いま」と図に描けないことの箇条書きは、太字の見出しの項目を親にし、
@@ -773,7 +778,7 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
 
 ### 開け閉めの覚えと 🔔
 
-panel のトグル (節・進み具合の木の畳める行 (`steps`・`children`・`note` のどれかを持つ `ticket`・`pr`・`item`)・`flow` の `steps` を持つ行・`tickets` と `prs` の `note` を持つ行・Q&A の項目) の開け閉めは、mod がトグルごとに覚えて panel.json の隣の panel.view.json に控える
+panel のトグル (節・進み具合の木の畳める行 (`steps`・`children`・`note` のどれかを持つ `ticket`・`task`・`pr`・`item`)・`flow` の `steps` を持つ行・`tickets` と `prs` の `note` を持つ行・Q&A の項目・メモの `detail` を持つ項目) の開け閉めは、mod がトグルごとに覚えて panel.json の隣の panel.view.json に控える
 (ユーザーの指示 2026-11-28: 重い節はわざと閉じていることがあるので、閉じたトグルは閉じたまま中身を書き換え、書き換えたことを
 トグルに出す。どのトグルにも開け閉めのボタンを置く)。
 `開け閉めの覚え: True` の mod (「当てる順と、古い mod のとき」) の振る舞いで、正は `main.js` の頭のコメントの `// 開け閉めの覚え:` の所
@@ -791,9 +796,9 @@ panel のトグル (節・進み具合の木の畳める行 (`steps`・`children
   効く。動詞は字だけで、押せるのは `all` と `1 level`。ユーザーの指示 2026-11-28: 開け閉めのボタンは押して出す形にせずいつも出し、ボタンの
   字は日本語より分かりやすい英語にし、動詞の隣に all と 1 level の 2 つを並べる形にそろえる)。ポインタを載せると、全部の字 (`Expand all`・
   `Collapse 1 level` など) と、何を開け閉めするかが出る。ユーザーへの文では、押すボタンを全部の字 (`Expand all` など) で書く
-  - 出る所: 子のトグルを持つトグル (畳める行を下に持つ `work`・`flow`・`tickets`・`prs` の節か Q&A の項目を持つ節・畳める行を下に持つ木の行) の頭の行 (節は題の後ろ・× の左、
+  - 出る所: 子のトグルを持つトグル (畳める行を下に持つ `work`・`flow`・`tickets`・`prs` の節か Q&A の項目を持つ節・`detail` を持つメモ項目がある節・畳める行を下に持つ木の行) の頭の行 (節は題の後ろ・× の左、
     木の行は ID・札・題・who の後ろに右寄せ) と、panel の上の帯 (題と更新の時刻の行の下の 1 行に右寄せ)。子のトグルの無いトグル
-    (markdown・図などの節・畳める行の無い節・Q&A の項目) には出ない
+    (markdown・図などの節・畳める行の無い節・Q&A やメモの項目) には出ない
   - all: そのトグルと、その下の全部のトグルを開く・閉じる。上の帯は、全部の節と、その中の行・項目
   - 1 level: `Expand 1 level` はそのトグルと直下の子のトグルを開き、`Collapse 1 level` は直下の子のトグルを閉じる (そのトグルは今のまま)。
     孫より下は今のまま。上の帯は全部の節を開く・閉じる (中の行と項目は今のまま)
@@ -817,7 +822,7 @@ panel のトグル (節・進み具合の木の畳める行 (`steps`・`children
 まとめのペインの、id のある節の右上には × が出る。ユーザーが押すと、その節に「次の更新で消す」印が付き (点線の枠・題の
 取り消し線・「次の更新で消える」の字)、「戻す」を押すと外れる。ハブは次に panel.json を書くときに、その節を外す (ユーザーの指示
 2026-11-18: もう出し続けなくてよいものを消すよう指示でき、次に panel を書き直すときに消える)。
-問いのペインには出ない。Q&A の節では、節の × のほかに項目ごとにも × が出る (ユーザーの指示 2026-11-23: トグル 1 つごとに
+問いのペインには出ない。Q&A とメモの節では、節の × のほかに項目ごとにも × が出る (ユーザーの指示 2026-11-23: トグル 1 つごとに
 消す指示を出せるボタンを置く)。項目の印も同じファイルの `dismissed` に、項目の id で書かれる (`section` に節の id も)。
 
 - 印は panel (mod) が panel.json の隣の `panel.dismiss.json` (panel.json の名前の `.json` を `.dismiss.json` に替えた名前) に書く。
@@ -829,7 +834,7 @@ panel のトグル (節・進み具合の木の畳める行 (`steps`・`children
 するのは、× で外す節 (進み具合の木) の段を押した印も拾うため):
 
 1. 印のファイルを読む (無ければ印は無い)
-2. 印の id の節を外し、残った Q&A の節 (`qa`) の `items` からも印の id の項目を外して書く
+2. 印の id の節を外し、残った Q&A の節 (`qa`) とメモの節 (`memo`) の `items` からも印の id の項目を外して書く
 3. 同じ話の新しい中身を続けて出すなら、印のファイルに無く、その会話でまだ使っていない別の id にする (`now` に印があれば `now-2`、
    その次は `now-3`。mod は開け閉めと 🔔 を id で覚えて panel.view.json に残すので、使った id に戻すと前の閉じた形と 🔔 が戻る)。印の付いた id の節は、印がある間は出ない。同じ中身を別の id で出し直さない
    (ユーザーが消した節が戻る)。進み具合の木 (`work` を知らない mod では子の進み具合と一覧の節) に印が付いたときは、下の「行を
@@ -842,14 +847,14 @@ $ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | Conv
 "印: $($ids -join ', ')"
 # id の無い節は残す。panel は id の大文字小文字を区別するので -cnotin で比べる
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
-# Q&A の節の項目も、印の id のものを外す (項目の印は、項目の id で書かれる)。items の無い・null の節は触らない (欄の無い節へ代入すると
+# Q&A・メモの節の項目も、印の id のものを外す (項目の印は、項目の id で書かれる)。items の無い・null の節は触らない (欄の無い節へ代入すると
 # 例外になり、null を pipeline に流すと [null] になって mod が中身の無い項目を出す)。id の無い項目は残す
 foreach ($s in $panel.sections) {
-    if ($s.type -eq 'qa' -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
+    if (($s.type -eq 'qa' -or $s.type -eq 'memo') -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
 }
 ```
 
-- Write で書くときは、`印:` の行に出た id の節と Q&A の項目を書かない
+- Write で書くときは、`印:` の行に出た id の節と Q&A・メモの項目を書かない
 - 外し忘れても、印の後に panel.json の中身が変わると、panel はその節を出さない (キーの順と空白は比べない)。ただし外さずに同じ id へ
   新しい中身を書くと、印がある間はユーザーに見えないままになる
 - ユーザーが「戻す」を押した節は、印のファイルから消えるので、次に書いても残る
@@ -1076,10 +1081,10 @@ $dismiss = $file -replace '\.json$', '.dismiss.json'
 $ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
 "印: $($ids -join ', ')"
 $panel = Get-Content -Raw $file | ConvertFrom-Json
-# 印の節を外し、残った Q&A の節から印の項目を外す
+# 印の節を外し、残った Q&A・メモの節から印の項目を外す
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
 foreach ($s in $panel.sections) {
-    if ($s.type -eq 'qa' -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
+    if (($s.type -eq 'qa' -or $s.type -eq 'memo') -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
 }
 $qa = @($panel.sections | Where-Object { $_.type -eq 'qa' })[0]
 if (-not $qa) { $qa = [pscustomobject][ordered]@{ type = 'qa'; id = '<新しい節の id>'; title = 'Q&A'; items = @() } }
@@ -1165,14 +1170,14 @@ panel のまとめの一番上 (Q&A の節があればその下) に、進み具
 - 行の種類: ハブと子の行は `kind` を書かない (mod はチケットの行として出す)。チケットが無ければ、子の行の `id` は子の英字 (`E`)、
   ハブの行は `id` を書かず、どちらも `url` を書かない (空の字も書かない)。`status` は、チケットの無い子の行では済んだときだけ書く
   (下の「行を足す・状態を進める」)。チケットがあれば `id` をチケットの ID にし、`url`・`status` を足す (足し分の手。子がチケットを
-  切る前はチケットの無い行のまま)。PR の行は `kind` を `"pr"`、チケットの無い成果物の行は `"item"` にする
+  切る前はチケットの無い行のまま)。外部タスク管理アイテム (GitHub Issue・GitLab Issue・Jira・Linear・Backlog・Notion 別 DB 等) は `kind` を `"task"` (別名 `"issue"` も可)、PR の行は `"pr"`、チケットの無い成果物の行は `"item"` にする
 - 根の行は、ハブの行を先頭に、`related` の行 (子のものでない PR・関連のチケット) を最後に。`children` は、動いて
   いるもの (済んでいない子・open か draft の PR・段の残る成果物) を上に、済んだものをその下に、それぞれ足した順に並べる
-- 済んだ行 (merge した PR・済んだ子・全段 done の成果物) も消さずに残す。下に動いているものが無く済んだ行 (`status` が Done か Canceled のチケット・
+- 済んだ行 (merge した PR・済んだ子・全段 done の成果物・完了した外部タスク) も消さずに残す。下に動いているものが無く済んだ行 (`status` が Done か Canceled のチケット・`done: true` または完了語彙の `task`・
   `steps` が全部 done の item・`state` が merged か closed の PR) のうち、下に中身 (`steps`・`children`・`note`) がある行は、mod が
   初めから 1 行に畳み、下に PR があれば数を添える。その行は字を一回り小さく・色を薄く・余白を詰めて出し、開いても小さいまま。done の段 (label の字を
   残した小さな札) も、mod が同じく小さく出す (「済んだものを残す (小さく畳む)」。ユーザーの指示 2026-11-27)。ハブは済んだ行を外さず、状態
-  (`status`・`state`・段の `state`) を進めるだけ。要らなくなればユーザーが × を付ける
+  (`status`・`state`・`done`・段の `state`) を進めるだけ。要らなくなればユーザーが × を付ける
 - 閉じた行は、ハブが状態を戻しても (Done の子に続きの PR を足して動き出しても) 閉じたまま、頭に 🔔 が出る (「開け閉めの覚えと 🔔」)。
   ユーザーに見てほしい行は、端末の返答か「いま」の節で知らせる
 - title は短く言い換えてよい (全角 20 字ほど。PR の元の題は url の先で読める)。`who` は子の英字と端末 (`子 E · <machine>/t13`。ハブの
@@ -1370,7 +1375,37 @@ release の要る repo の PR は、merge するかと別に、merge の後に r
 | ユーザーに手で確かめてもらう段になった (実機での確かめ) | その段を active にし、answer を書く (「段の answer (押して送る)」) |
 | 段の answer が届いた・送られていない押した印を拾った・ユーザーの番の段が済んだと端末で直に言われた | その段を done にして answer を外し、次の段を進める (処理は同じ所の「届いたら」) |
 | ユーザーの番の段がうまくいかなかったと言われた (確かめで直すものが見つかった) | その段を blocked にして answer を外す。直った後に確かめ直すときは active に戻し、` 2 回目` を足した answer を書く |
-| 子のものでない PR・関連のチケットを見せる (merge を聞くほかの PR・前の会話のもの) | 根の最後に `related: true` の行を足す (`note` にわけを一言) |
+| 子のものでない PR・関連のチケット・外部タスクを見せる (merge を聞くほかの PR・前の会話のもの・対応する GitHub Issue 等) | 根の最後に `related: true` の行を足す (`note` にわけを一言)。該当する子・チケットに紐づく外部タスクはその `children` に `kind: "task"` で足す |
+
+### 外部タスク管理アイテム (`kind: "task"`)
+
+GitHub Issue・GitLab Issue・Jira・Linear・Backlog・Notion の別 DB・Asana など、Dev Tracker 以外の媒体で管理されているタスクが会話や子の報告に出てきたら、ユーザーに言われなくても自律的に `work` の木へ `kind: "task"` (別名 `"issue"`) として載せる。欄の意味と色マップの正は `main.js` の頭のコメントの `// 外部タスク (kind "task"):`。
+
+- 載せる基準 (自律掲載):
+  - この会話で取り組む・対応する外部 Issue や別媒体のチケット (例: 修正対象の GitHub Issue、顧客・案件管理の Jira / Linear / Backlog チケット、調査元の Notion DB ページ) は、該当するハブ/子の行の `children` か、`related: true` の根の行に足す
+  - 単なる背景知識・参考リンクとして一瞬触れただけの他者 OSS の Issue までは無理に載せない (必要なら「いま」や `memo` に置く)
+  - `pjp mark hook` は外部 Issue URL の漏れでターンを止めないため、会話・子の報告を見てハブ自身が過不足なく更新する
+- 主な欄:
+  - `kind`: `"task"` (`"issue"` も同じ扱い)
+  - `source`: 媒体の名札 (例 `"GitHub Issue"`・`"GitLab Issue"`・`"Jira"`・`"Linear"`・`"Backlog"`・`"Notion"`)。ID の左に枠チップで出る
+  - `id`: 外部タスクの ID (例 `"dotfiles#412"`・`"PROJ-123"`)。右に ID コピーボタンが付く
+  - `title`・`url`: 短い題と http/https の URL
+  - `status` (または `state`): 元の媒体のステータス文字列そのまま (英語の一般語彙は自動で色分け、日本語や独自ステータスは `muted` チップでそのまま表示)
+  - `done` (任意 boolean): 独自ステータスで自動判定とずれるときだけ `true` / `false` で済んだ行扱いを明示上書きする
+- 例:
+
+```json
+{
+  "kind": "task",
+  "source": "GitHub Issue",
+  "id": "demo-repo#42",
+  "title": "外部課題の対応",
+  "url": "https://github.com/example/demo-repo/issues/42",
+  "status": "open"
+}
+```
+
+- 外部タスクを知らない古い mod (「当てる順と、古い mod のとき」の 1 行が `外部タスク: False`) では、`kind: "item"` (または Dev Tracker 語彙に合う状態なら `ticket` 行) で書き、`title` か `note` に `[GitHub Issue] open` のように媒体と状態を添える
 
 チケットのあるハブで、子のチケットの ID が分かったとき・チケットの Status が変わったときに行を直す手と、解説動画の行の手は、足し分の
 skill `pjp-hc-hub-private` (skill の一覧にあれば) の手。
@@ -1495,6 +1530,111 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
    - × で外されて無い節の行は戻さない。上の行にできる行が無ければ、残った行を根に置く。節が全部無ければ `work` も
      置かず、新しい行が来たときにその行だけで置く (「行を貯める節に × が付いたら」)
 3. `work` の節を一番上 (Q&A の節があればその下) に置き、前の節を外す
+
+## メモ (会話中のふとした情報)
+
+会話の中でふと出てきた「説明 + 値」の情報 (例:「〇〇は `C:\xxx\yyy.jpg` に保存しました」・確認用 URL・よく使うコマンド・一時的な ID 等) を、Q&A とは別の独立した節 `memo` (`type: "memo"`) に 1 件 = 1 単位として残す。欄の意味と安全なローカルパス起動の正は、配った `main.js` の頭のコメントの `// メモ (type "memo"):`。
+
+### 置き場所・項目の欄・自律記録基準
+
+- 置き場所: 進み具合の木 `work` のすぐ下 (`Q&A` → `チケット・進み具合・PR` → `メモ` → `いま` → 図 → `図に描けないこと` → `前の話`)。初めの id は `memo`、title は `メモ`。メモが 0 件の会話では `memo` の節自体を置かない
+- 新しい項目を `items` の先頭に足す。節の見出しには表示中の件数 `(N)` が自動で付く
+- 項目の欄:
+  - `id`: `memo-<MMdd-HHmm>` (同じ分に 2 つ目なら `-2`、`-3`)。節の id・Q&A の項目の id と重ねない。書き換えても変えない
+  - `label`: 何の情報か (素の字。例: `スクリーンショットの保存先`)
+  - `value` (任意): ファイルパス・URL・コマンド・ID 等。空ならコピーボタンは `label` を写す
+  - `kind` (任意): `"path"` | `"url"` | `"text"`。省略時は `value` から自動判定 (`http/https` URL → `"url"`、Windows ドライブ/UNC パス → `"path"`、それ以外 → `"text"`)
+  - `at` (任意): `MM/dd HH:mm` (JST。PowerShell 書式は `MM\/dd HH:mm`)
+  - `detail` (任意 markdown): 補足説明。中身がある項目だけ `▸`/`▾` で開閉でき、既定は閉じる (`open: false`)
+- ボタン: すべての項目にコピー (`copy.svg`)・個別 `×` が付く。`url` には「開く」(ブラウザ)、`path` には「フォルダ」(エクスプローラーで場所を開く) と、安全なデータ拡張子またはディレクトリ候補のときだけ「開く」(既定アプリ。`.exe`・`.ps1`・`.bat`・`.lnk` 等の実行系には出ない) が付く
+- 自律記録基準:
+  - 記録するもの: ユーザーや子が保存した画像・PDF・ログ等のローカルパス、後で開くダッシュボードや参考 URL、この会話で繰り返し使うコマンドや一時 ID・出力先
+  - 記録しないもの: **シークレット (API キー・パスワード・token・秘密鍵・Cookie 等) は絶対に載せない** (`pjp-secrets`)。すでに `work` の木にあるチケット/PR/外部タスクや、Q&A で回答済みの長文解説を重複して載せない
+
+最小の例 (panel.json の `sections`、`work` のすぐ下):
+
+```json
+{
+  "type": "memo",
+  "id": "memo",
+  "title": "メモ",
+  "items": [
+    {
+      "id": "memo-1217-1530",
+      "label": "スクリーンショットの保存先",
+      "value": "C:\\Users\\example\\Pictures\\capture.jpg",
+      "kind": "path",
+      "at": "12/17 15:30",
+      "detail": "- **用途**\n  - 確認用に保存した画像",
+      "open": false
+    },
+    {
+      "id": "memo-1217-1525",
+      "label": "確認用ダッシュボード URL",
+      "value": "https://example.com/dashboard",
+      "at": "12/17 15:25"
+    }
+  ]
+}
+```
+
+### 項目を足す (PowerShell の雛形)
+
+消す印を読んで節と項目 (`qa`・`memo`) を外し、`memo` の節を `work` のすぐ下 (無ければ `qa` の下・先頭) に置いて新しい項目を頭に足し、書く前に `System.Text.Json` で確かめる。
+
+```powershell
+# 埋めるもの: <panel.json の絶対パス>・<新しい節の id (通常 memo、×後は memo-2 等)>・<label>・<value (無ければ '')>・<detail (無ければ '')>
+$file = '<panel.json の絶対パス>'
+$label = '<何の情報か>'
+$value = '<パスや URL や値 (空なら空文字)>'
+$detail = ''
+$dismiss = $file -replace '\.json$', '.dismiss.json'
+$ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
+"印: $($ids -join ', ')"
+$panel = Get-Content -Raw $file | ConvertFrom-Json
+$panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
+foreach ($s in $panel.sections) {
+    if (($s.type -eq 'qa' -or $s.type -eq 'memo') -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
+}
+$memo = @($panel.sections | Where-Object { $_.type -eq 'memo' })[0]
+if (-not $memo) { $memo = [pscustomobject][ordered]@{ type = 'memo'; id = '<新しい節の id>'; title = 'メモ'; items = @() } }
+if ($null -eq $memo.items) { $memo | Add-Member -NotePropertyName items -NotePropertyValue @() -Force }
+$now = Get-Date
+$base = 'memo-' + $now.ToString('MMdd-HHmm')
+$used = @($memo.items | ForEach-Object { $_.id }) + $ids
+$id = $base; $n = 2; while ($id -cin $used) { $id = "$base-$n"; $n++ }
+$itemHash = [ordered]@{ id = $id; label = $label; at = $now.ToString('MM\/dd HH:mm') }
+if ($value.Trim() -ne '') { $itemHash.value = $value.Trim() }
+if ($detail.Trim() -ne '') { $itemHash.detail = $detail.Trim(); $itemHash.open = $false }
+$memo.items = @([pscustomobject]$itemHash) + @($memo.items)
+# work のすぐ下 (work が無ければ qa の下、どちらも無ければ先頭) に配置する
+$rest = @($panel.sections | Where-Object { $_.type -ne 'memo' })
+$placed = [System.Collections.Generic.List[object]]::new()
+$inserted = $false
+$anchor = if (@($rest | Where-Object { $_.type -eq 'work' }).Count -gt 0) { 'work' } elseif (@($rest | Where-Object { $_.type -eq 'qa' }).Count -gt 0) { 'qa' } else { $null }
+if (-not $anchor) { $placed.Add($memo); $inserted = $true }
+foreach ($s in $rest) {
+    $placed.Add($s)
+    if (-not $inserted -and $s.type -eq $anchor) { $placed.Add($memo); $inserted = $true }
+}
+if (-not $inserted) { $placed.Add($memo) }
+$panel.sections = @($placed)
+$panel.updated = $now.ToString('MM\/dd HH:mm')
+$json = $panel | ConvertTo-Json -Depth 20
+[System.Text.Json.JsonDocument]::Parse($json).Dispose()
+Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
+[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()
+"足した: $id"
+```
+
+### 消す印
+
+- 項目の × の印は `panel.dismiss.json` の `dismissed` に項目の `id` (`section` に節の `id`) で書かれる。次に panel.json を書くときに `items` から外し、外した `id` は使い直さない
+- `memo` 節そのものに × が付いたら節ごと外し、次に新しいメモを足すときに新しい id (`memo-2`・`memo-3` 等) で作り直す (外した項目は戻さない)
+
+### `memo` を知らない mod のとき
+
+配った mod の頭のコメントに `// メモ (type "memo"):` が無い (「当てる順と、古い mod のとき」の 1 行が `memo: False`) 間は、`work` のすぐ下に `markdown` の節 (`id: "memo"`, `title: "メモ"`) として箇条書き (`- **<label>**\n  - \`<value>\``) で書く。`memo: True` になったら次の書き込みから `type: "memo"` に切り替える。
 
 ## 図
 
