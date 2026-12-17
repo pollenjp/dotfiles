@@ -406,7 +406,7 @@ let
         && dave.retiredRunnerEnable;
     }
     {
-      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・Tailscale の無人運転のポリシーを書くか)。group を書かなければ minimum で unset";
+      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・tailnet から開けるポートと送り元の数 (ポートの数の順)・Tailscale の無人運転のポリシーを書くか)。group を書かなければ minimum で unset";
       ok =
         let
           vOf = d: k: (builtins.head (builtins.filter (x: hasInfix k x.k) d.extras)).v;
@@ -423,6 +423,9 @@ let
         && !(hasInfix "AAAA" (builtins.toJSON dave))
         && v "allowUsers" == "dave"
         && v "allowFrom" == "1 個"
+        && v "tailnetTcpPorts" == "8443 (送り元 2 個)・50000 (送り元 1 個)"
+        && !(hasInfix "100.64.0.10" (v "tailnetTcpPorts"))
+        && vOf erin "tailnetTcpPorts" == "書いていない (開けない)"
         && v "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
         && vOf allOnly "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
         && vOf unattended "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
