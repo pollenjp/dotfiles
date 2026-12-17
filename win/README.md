@@ -43,7 +43,7 @@ PowerShell の `Install-*`。
 | `powertoys/fancyzones/layout-rules.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\applied-layouts.json` の組と、`default-layouts.json` の横向きの既定 | ディスプレイの解像度から、あてるレイアウトを決める決まり。manifest では配らず、runner の `fancyzones` が横向きの既定を決まりの `default` にそろえ、テンプレートのままのディスプレイの組を決まりのレイアウトで埋め、組の無い仮想デスクトップに組を作る (手であてたものは残す。[後述](#ディスプレイへのあて方)) |
 | `powertoys/fancyzones/managed.json` | `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones\settings.json` の一部のキー | FancyZones の設定のうち、dotfiles が持つキーだけ (今は「Windows スナップのオーバーライド」)。manifest では配らず、runner の `fancyzones` が書く ([後述](#fancyzones)) |
 | `powertoys/Install-PowerToys.ps1` | `%USERPROFILE%\.config\powershell\Install-PowerToys.ps1` | Windows の PowerToys が入っていなければ winget で入れる。PowerShell の `Install-PowerToys` から呼ぶ ([後述](#powertoys-を入れる-winget)、[TKT-143](https://app.notion.com/p/winget-Windows-Google-PowerToys-Google-dotfiles-3f779149a66f817a8944c9e4e460383f)) |
-| `google-japanese-input/` | `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` | Google 日本語入力の設定とキー設定のテキスト (`config.txtpb`・`keymap.tsv`)。manifest では配らず、組み立てて配る ([後述](#google-日本語入力)、[TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b)) |
+| `google-japanese-input/` | `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` | Google 日本語入力の設定とキー設定のテキスト (`config.txtpb`・`keymap.tsv`) と、公開してよい語のユーザー辞書 (`dictionaries/<名前>.tsv`)。manifest では配らず、組み立てて配る ([後述](#google-日本語入力)、[TKT-139](https://app.notion.com/p/Windows-Google-dotfiles-win-3f679149a66f81b1a592d85d7300a62b)) |
 | `google-japanese-input/Install-GoogleJapaneseInput.ps1` | `%USERPROFILE%\.config\powershell\Install-GoogleJapaneseInput.ps1` | Windows の Google 日本語入力を winget で固定した版に揃える。PowerShell の `Install-GoogleJapaneseInput` から呼ぶ ([後述](#google-日本語入力を入れる-winget)、[TKT-143](https://app.notion.com/p/winget-Windows-Google-PowerToys-Google-dotfiles-3f779149a66f817a8944c9e4e460383f)) |
 | (dotfiles-private の `ssh/*.ssh_config`) | `%USERPROFILE%\.ssh\config` と `config.d\` | ssh の接続先。manifest では配らず、runner の `ssh-config` がコピーする ([後述](#ssh-の設定)、[TKT-145](https://app.notion.com/p/Windows-OS-Windows-ssh-3f779149a66f81c4a2cff0233027c26e)) |
 | `port-forward/Start-PortForward.ps1` | `%USERPROFILE%\.config\powershell\Start-PortForward.ps1` | ssh の Host と port の組を選んで port forwarding を張る。PowerShell 7 の `pf` から呼ぶ ([後述](#port-forwarding-pf)) |
@@ -505,7 +505,7 @@ dotfiles apply --steps files --force   # files の衝突 (Windows 側で変わ�
 dotfiles import terminal --into $wt    # Windows Terminal の衝突したキーの値を、worktree $wt の managed.json へ取り込む (PR の手順は「Windows Terminal の設定が衝突したら」)
 dotfiles import fancyzones 'wide-3col' --into $wt  # PC の FancyZones のレイアウトを名前で選び、worktree $wt へ写す (名前は繰り返せる。PR の手順は「FancyZones」)
 dotfiles import international --into $wt  # 日付と時刻の形式の衝突した値を、worktree $wt の managed.json へ取り込む (PR の手順は「日付と時刻の形式が衝突したら」)
-dotfiles import google-ime --into $wt  # Google 日本語入力の設定を worktree $wt の、辞書を dotfiles-private のテキストへ取り込む (PR の手順は「Google 日本語入力」)
+dotfiles import google-ime --into $wt  # Google 日本語入力の設定と公開の辞書を worktree $wt の、ほかの辞書を dotfiles-private のテキストへ取り込む (PR の手順は「Google 日本語入力」)
 dotfiles check --steps google-ime --show-words  # Google 日本語入力の辞書の衝突で語の diff も出す (自分の端末で打つ)
 dotfiles manifest                      # manifest.toml を検証する (--json は置き先を解いた計画)
 ```
@@ -534,8 +534,8 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   (手順は各節: [カスタムレイアウト](#カスタムレイアウト)・[Windows Terminal の設定が衝突したら](#windows-terminal-の設定が衝突したら)・
   [日付と時刻の形式が衝突したら](#日付と時刻の形式が衝突したら)・[Google 日本語入力](#google-日本語入力))。`--into` の先に手順の書くファイル
   (`custom-layouts.json`・`managed.json`・`config.txtpb`) が無い・git の checkout でないときは、何も書かずに止まる。commit していない変更も `--into` の先で
-  確かめる。`--into` を省いて runner の clone に書いたときは、clone の変更を戻す行と worktree へ取り込み直す手順を出す。google-ime の辞書は、`--into` によらず
-  dotfiles-private の clone に書く
+  確かめる。`--into` を省いて runner の clone に書いたときは、clone の変更を戻す行と worktree へ取り込み直す手順を出す。google-ime の辞書は、`--into` の先の
+  公開の辞書 (`win/google-japanese-input/dictionaries/`) に同じ名前の TSV がある辞書だけをそこへ書き、ほかは `--into` によらず dotfiles-private の clone に書く
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
 - `--jobs <N>` (check と apply) は、並列実行数 (1 以上の整数。既定は CPU 論理コア数に応じた 4〜6。`0` や整数以外は終了コード 2)。`--jobs 1` で共有キャッシュを使わない従来の 1 フェーズ直列実行に戻せる
@@ -837,7 +837,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る ([後述](#claude-desktop))
 - `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
-  - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) と、ssh の設定と一緒に置く github.com の known_hosts (`ssh-known-hosts`) を流さず (↷)、`google-ime` は辞書を扱わない (設定だけを置く)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
+  - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) と、ssh の設定と一緒に置く github.com の known_hosts (`ssh-known-hosts`) を流さず (↷)、`google-ime` は非公開の辞書を扱わない (設定を置き、公開の辞書の語は Windows の辞書に無ければ足すだけにする)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
   - `windowsGh` が on で `pjpPrivateRepos` が off の PC は、bootstrap を `-Gh` で流す (runner の手順 `bootstrap` も `-Check -Gh` を流す)。`pin-updates` は任意のアカウントの gh ログインだけで動くため `windowsGh` で on/off する
 - 道具どうしの要る・要らないは `nix/lib/groups.nix` の表 (`runnerRequires` / `runnerRequiresAny` / `runnerOnlyTools`。runner には `groups.json` の `requires` / `requiresAny` で渡る) で決まる。on の道具の要る道具が
   off なら、runner がどれがなぜ要るかと直し方を出して止める (終了コード 2)。今の組:
@@ -1041,7 +1041,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る |
 | 98 | `discord-settings` | Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする。自動起動は `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` と `…\Explorer\StartupApproved\Run` の値 `Discord` を消し (あるものだけ。PowerShell の本文で。Discord が動いていても消す)、トレイは `%APPDATA%\discord\settings.json` の `MINIMIZE_TO_TRAY` を `false` にする (ほかのキーと順は残し、Discord と同じ 2 字下げの形で書く。無ければそのキーだけで作る。前の中身は `%LOCALAPPDATA%\dotfiles\state\discord-settings\backup\` へ)。Discord が動いていれば settings.json は書かずに知らせる (Discord を終えてから流し直す)。check と dry-run は読むだけ ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ)) | `windowsDiscord` | 有る |
-| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と dotfiles-private の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは worktree を切って `dotfiles import google-ime --into <worktree>` で写し、PR にする (辞書は dotfiles-private の clone へ)。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (辞書は `pjpPrivateRepos`) | 有る |
+| 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と公開の辞書 (`google-japanese-input/dictionaries/`)・dotfiles-private の非公開の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは worktree を切って `dotfiles import google-ime --into <worktree>` で写し、PR にする (公開の側に同じ名前の TSV がある辞書は worktree へ、ほかの辞書は dotfiles-private の clone へ)。`pjpPrivateRepos` が off のホストは、公開の辞書の語を Windows の辞書に無ければ足すだけにする。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (非公開の辞書は `pjpPrivateRepos`) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
@@ -4603,26 +4603,36 @@ Windows 側の `config1.db` は protobuf のバイナリで、保存のたびに
 | `config.txtpb` | キー設定・ローマ字テーブルと、時刻・版・OS (`general_config`。Google 日本語入力が保存のたびに入れる) を除いた全項目 (句読点・サジェストなど)。protobuf のテキスト形式 |
 | `keymap.tsv` | キー設定。キー設定の画面のエクスポートと同じ形 (MS-IME 風に F13 → IMEOn / IMEOff の行を足してある)。カスタムしていなければ置かない |
 | `romaji.tsv` | ローマ字テーブル。カスタムしたときだけ置く (今は無い) |
+| `dictionaries/<名前>.tsv` | 公開してよい語のユーザー辞書 (公開の辞書)。辞書ツールのエクスポートと同じ形 (「読み<TAB>単語<TAB>品詞<TAB>コメント」)。今は `Public.tsv` |
 
-ユーザー辞書は公開しないので、private な `pollenjp/dotfiles-private` の
-`google-japanese-input/dictionaries/<名前>.tsv` (辞書ツールのエクスポートと同じ形) に置く。runner は Windows の
-dotfiles-private の clone (`-Private` の bootstrap が clone し、`dotfiles --self-update` が進める) から読む。clone の無いマシン
-(`pjpPrivateRepos` が off) では辞書だけ飛ばす。
+ユーザー辞書は、辞書ごとに公開の辞書と非公開の辞書に分ける (1 つの辞書の中で語ごとに分けることはしない)。公開してよい語 (顔文字など) は
+この repo の `google-japanese-input/dictionaries/<名前>.tsv` に置き、ほかの語は private な `pollenjp/dotfiles-private` の
+`google-japanese-input/dictionaries/<名前>.tsv` (同じ形) に置く。runner は非公開の辞書を Windows の dotfiles-private の clone
+(`-Private` の bootstrap が clone し、`dotfiles --self-update` が進める) から読む。
+
+| ホスト | 辞書の扱い |
+| --- | --- |
+| `pjpPrivateRepos` が on | 公開と非公開の辞書を並べて 1 つの `user_dictionary.db` に組み立て、設定と同じ判定 (下の digest・記録・衝突・`--force`) で置く。同じ名前 (大文字小文字だけが違うものも) の辞書が両方にあれば、何も置かずに止まる。dotfiles-private の clone が無ければ辞書だけ飛ばす (⚠) |
+| `pjpPrivateRepos` が off | 非公開の辞書は扱わない。公開の辞書の語 (読み・単語・品詞で見る) が Windows の辞書に無ければ足すだけにする。足す先は同じ名前の辞書で、無ければその辞書を作る。消さない・書き換えない (コメントの違いも見ない) ので、手で作った辞書と語はそのまま残り、衝突の ⚠ も出ない。足したら変換サーバーを落とし、書く前の辞書は退避する (下と同じ)。check と dry-run は足す語の数だけを出す。記録 (`deployed.json`) に辞書は書かない。取り込みは辞書を書かない |
+
+Mozc は辞書の読みのカタカナをひらがなに寄せてから使い、読み (寄せた後)・単語・品詞が同じ語を 1 つにまとめる。カタカナの読みの行を足しても
+ひらがなの行と同じ語になるので、読みはひらがなの 1 行だけにする。
 
 | 打つもの | すること |
 | --- | --- |
 | `dotfiles apply --steps google-ime` | 組み立てて配る (`dotfiles apply` でも毎回流れる) |
 | `dotfiles check --steps google-ime` | 判定だけ見る (`apply --dry-run` も同じ) |
 | `dotfiles check --steps google-ime --show-words` | 辞書の衝突でも語の diff を出す。自分の端末で打つ (Claude などのログに残る場所では流さない) |
-| `dotfiles import google-ime --into <worktree>` | 画面で変えた分を、worktree の設定のテキストと dotfiles-private の辞書へ取り込む (`--into` を省くと runner の clone に書く)。worktree を切って取り込み、PR にする (下の手順) |
+| `dotfiles import google-ime --into <worktree>` | 画面で変えた分を、worktree の設定のテキストと辞書へ取り込む (`--into` を省くと runner の clone に書く)。辞書は名前で書く先を決める (worktree の `dictionaries/` に同じ名前の TSV がある辞書はそこへ、ほか (画面で新しく作った辞書も) は dotfiles-private へ)。worktree を切って取り込み、PR にする (下の手順) |
 | `dotfiles apply --steps google-ime --force` | 衝突でも repo の中身で置き直す |
 
 runner に `--check` は無い。runner の check と apply は、置き先がある (Google 日本語入力を使っている) PC ではテキストを組み立ててから
 判定するので、テキストの誤りはその行に出る (入っていない・まだ使っていない PC と、apply で設定画面が開いている・`tasklist` で確かめられない
-ときは、組み立てる前に止まる)。CI では `win/runner` の試験が repo のテキストを組み立てる。
+ときは、組み立てる前に止まる)。CI では `win/runner` の試験が repo のテキスト (公開の辞書も) を組み立てる。
 
 - 辞書の名前は、Windows のファイル名にできるものにする (runner は `<>:"|?*`・制御文字・`CON`・`NUL`・`COM1` などの名前と、大文字小文字だけが違う
-  2 つの名前を止める。画面で名前を変える)。画面で辞書の名前の大文字小文字だけを変えて取り込むと、runner は TSV の名前を替える
+  2 つの名前を止める。画面で名前を変える)。公開の辞書の TSV も同じに確かめる。画面で辞書の名前の大文字小文字だけを変えて取り込むと、runner は
+  TSV の名前を (公開の辞書なら公開の側で) 替える
 - 比べるのは、時刻・版・OS (`general_config`) と辞書の id・並びを外した中身 (`pjp-google-ime digest`)。
   画面で OK を押しただけなら衝突にならない。空のコメントと空の表も「無い」と同じに扱う (単語登録
   ダイアログで足した語は、コメントが空だとコメントの項目を持たず、設定画面はカスタムしていない
@@ -4658,8 +4668,10 @@ runner に `--check` は無い。runner の check と apply は、置き先が�
   出すのは、設定は diff、辞書は辞書ごとの行の数 (「Windows 側にだけある行 N・repo 側にだけある行 M」
   など) だけで、辞書の語は出力に出さない。語の diff は、自分の端末で `dotfiles check --steps google-ime --show-words`
 - 取り込むときは、worktree を切って `--into` で取り込み、PR にする (runner の clone (main の checkout) に書くと、commit していない変更が残って
-  `dotfiles --self-update` の pull などの邪魔になる)。設定のテキストが変わったら、runner がこの手順をそのまま打てる形で出す。辞書は `--into` によらず
-  dotfiles-private の clone に書くので、変わったら dotfiles-private で `git diff` を見て commit して push する (diff には辞書の語が出るので、自分の端末で見る)。
+  `dotfiles --self-update` の pull などの邪魔になる)。設定のテキストか公開の辞書が変わったら、runner がこの手順をそのまま打てる形で出す。公開の側に
+  同じ名前の TSV が無い辞書 (画面で新しく作った辞書も。うっかり公開しないため) は `--into` によらず dotfiles-private の clone に書くので、変わったら
+  dotfiles-private で `git diff` を見て commit して push する (diff には辞書の語が出るので、自分の端末で見る)。新しく作った辞書を公開するなら、
+  取り込んだ TSV を dotfiles-private から worktree の `win/google-japanese-input/dictionaries/` へ移して両方で commit する。
   どちらも変わらなければ「取り込みの分で commit するものはありません」と出る
 
   ```powershell
@@ -4682,7 +4694,7 @@ runner に `--check` は無い。runner の check と apply は、置き先が�
     まだなら別の名前で切る
   - 取り込みは repo のテキストを Windows 側の中身で置き換える (diff の + の行は消える)。両方を
     残すなら、テキストを手で直してから `--force`
-  - repo 側 (`win/google-japanese-input/` の `config.txtpb`・`keymap.tsv`・`romaji.tsv` と dotfiles-private の辞書) に
+  - repo 側 (`win/google-japanese-input/` の `config.txtpb`・`keymap.tsv`・`romaji.tsv`・`dictionaries/` と dotfiles-private の辞書) に
     commit していない変更 (未追跡のファイルも) があると、変わったファイル名を出して何も書かずに止まる。
     先に commit するか、戻してから流し直す。git の checkout か確かめられないときも止まる。同じディレクトリの
     `Install-GoogleJapaneseInput.ps1` の変更では止まらない (版を上げる途中でも取り込めるように)

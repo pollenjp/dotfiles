@@ -5,10 +5,14 @@
 //! 同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/015_win_google_ime_powertoys_*、移し方は docs/adr/060_win_runner_core_* の
 //! spec §8 の 5 (protobuf は要るメッセージだけを手で読み書きする。`pb.rs`・`textpb.rs`・`ime.rs`)。
 //!
-//! - 読むテキスト: dotfiles の `win/google-japanese-input/` (`config.txtpb`・`keymap.tsv`・あれば `romaji.tsv`) と、dotfiles-private の clone の
-//!   `google-japanese-input/dictionaries/` (無ければ辞書は飛ばして ⚠)。道具の switch `pjpPrivateRepos` が off のホスト (pollenjp の private な repo を取らない PC など) は
-//!   辞書を扱わず (Windows の辞書にも触らない。⚠ にしない)、設定だけを置く。取り込みも辞書を書かない (dotfiles-private の
-//!   docs/adr/111_win_runner_without_gh_*)
+//! - 読むテキスト: dotfiles の `win/google-japanese-input/` (`config.txtpb`・`keymap.tsv`・あれば `romaji.tsv`)、公開の辞書 (その `dictionaries/`。
+//!   無くてよい) と、非公開の辞書 (dotfiles-private の clone の `google-japanese-input/dictionaries/`。無ければ辞書は飛ばして ⚠)。辞書は辞書ごとに
+//!   公開と非公開に分け、公開と非公開の辞書を並べて 1 つの `user_dictionary.db` に組み立てる (同じ名前 (大文字小文字だけが違うものも) の辞書が両方に
+//!   あれば止める)
+//! - 道具の switch `pjpPrivateRepos` が off のホスト (pollenjp の private な repo を取らない PC など) は非公開の辞書を扱わない (⚠ にしない。
+//!   dotfiles-private の docs/adr/111_win_runner_without_gh_*)。公開の辞書があれば、その語 (読み・単語・品詞で見る) が Windows の辞書に無いときだけ
+//!   足す (足す先は同じ名前の辞書。無ければ作る)。消さない・書き換えないので手の辞書と語は残り、衝突にしない。記録に辞書は書かない。取り込みは辞書を
+//!   書かない
 //! - ファイルごとに、時刻などを外した中身の digest で判定する (WSL と同じ):
 //!
 //!   | Windows 側 | すること |
@@ -27,7 +31,8 @@
 //! - check と dry-run は何も書かない (Google 日本語入力のファイル・記録・退避・印) し、tasklist も taskkill も打たない (WSL の --dry-run と同じ)
 //! - 辞書の語は出さない: 辞書の衝突は辞書ごとの行の数だけを出す。語の diff は `--show-words` (自分の端末で `dotfiles check --steps google-ime
 //!   --show-words`)
-//! - 取り込み (`dotfiles import google-ime`。WSL の `--import`): Windows 側の 2 つのファイルをテキストに戻して repo と dotfiles-private へ書き、記録を
+//! - 取り込み (`dotfiles import google-ime`。WSL の `--import`): Windows 側の 2 つのファイルをテキストに戻して repo と dotfiles-private へ書き (辞書は
+//!   名前で書く先を決める: 公開の側に同じ名前の TSV がある辞書は dotfiles へ、ほか (画面で新しく作った辞書も) は dotfiles-private へ)、記録を
 //!   取り込みで読んだときの digest に合わせる (読み直さない)。取り込みが書き換えるテキストに commit していない変更があれば止まる。確かめが全部
 //!   通ってから書く (途中で書けなくなったら、そう出す)
 //! - SSH の会話 (Windows のセッション 0) でも同じに流す: tasklist は全部のセッションのプロセスを数え、taskkill は同じユーザーの別のセッションの
@@ -56,6 +61,8 @@ use std::time::Duration;
 pub const CONFIG_REL: &str = "win/google-japanese-input";
 /// 辞書のテキスト (dotfiles-private の clone からの相対)
 pub const DICT_REL: &str = "google-japanese-input/dictionaries";
+/// 公開の辞書のテキスト (設定のテキストのディレクトリからの相対。checkout からは `win/google-japanese-input/dictionaries`)
+pub const PUBLIC_DICT_SUB: &str = "dictionaries";
 /// 置き先 (`%USERPROFILE%` からの相対)
 pub const IME_REL: &str = "AppData/LocalLow/Google/Google Japanese Input";
 /// 記録・印・退避の置き場 (記録の置き場からの相対。WSL の `~/.local/state/dotfiles/google-japanese-input` と同じ並び)
@@ -73,8 +80,18 @@ pub const TASK_SECS: u64 = 30;
 /// 取り込みが書き換える設定のテキスト (WSL の watched_of。同じディレクトリの Install-GoogleJapaneseInput.ps1 は見ない)
 const WATCHED: [&str; 3] = [ime::TXTPB, ime::KEYMAP, ime::ROMAJI];
 
+/// 取り込みが書き換える dotfiles のテキスト (設定のテキストのディレクトリからの相対)。辞書を扱うホストは公開の辞書のディレクトリも
+fn watched(with_dict: bool) -> Vec<&'static str> {
+    let mut w = WATCHED.to_vec();
+    if with_dict {
+        w.push(PUBLIC_DICT_SUB);
+    }
+    w
+}
+
 /// 取り込みを PR にするときの値 (worktree の置き場・branch・commit の message は win/README.md の「Google 日本語入力」の取り込みの手順にも書く。
-/// 試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)。書く先は dotfiles のテキストだけ (辞書は dotfiles-private の clone)
+/// 試験 `import_pr::tests::readme_pr_steps_match_the_runner` が突き合わせる)。書く先は dotfiles のテキストだけ (設定と公開の辞書。非公開の辞書は
+/// dotfiles-private の clone)
 pub const PR: PrPlan = PrPlan {
     id: "google-ime",
     worktree_rel: ".herdr/worktrees/dotfiles/google-ime-settings",
@@ -130,6 +147,8 @@ impl Step for GoogleIme {
 /// 置き場所。
 struct Paths {
     config_dir: PathBuf,
+    /// 公開の辞書のテキスト (`config_dir` の `dictionaries/`。無くてよい)
+    public_dict_dir: PathBuf,
     private: PathBuf,
     dict_dir: PathBuf,
     ime_dir: PathBuf,
@@ -140,8 +159,10 @@ impl Paths {
     /// 設定のテキストは checkout `repo` (runner の clone か、取り込みの `--into` の checkout) から、辞書は runner の clone の隣の dotfiles-private から
     fn new(ctx: &Ctx, repo: &Path) -> Paths {
         let private = ctx.sibling("dotfiles-private");
+        let config_dir = join_segments(repo, CONFIG_REL);
         Paths {
-            config_dir: join_segments(repo, CONFIG_REL),
+            public_dict_dir: config_dir.join(PUBLIC_DICT_SUB),
+            config_dir,
             dict_dir: join_segments(&private, DICT_REL),
             private,
             ime_dir: join_segments(&ctx.roots.user_profile, IME_REL),
@@ -165,10 +186,13 @@ impl Paths {
 /// 手順の前半 (WSL と同じ順に確かめる: config.txtpb → 置き先 → 辞書のテキスト → 記録)。
 struct Prepared {
     paths: Paths,
-    /// 辞書のテキストのディレクトリ (無ければ辞書は飛ばす)
+    /// 非公開の辞書のテキストのディレクトリ (無ければ辞書は飛ばす)。あれば公開の辞書と並べて 1 つの user_dictionary.db に組み立てる
     dict: Option<PathBuf>,
-    /// 辞書を扱わないホスト (pjpPrivateRepos が off。辞書の正本は private な dotfiles-private)。飛ばしても ⚠ にしない
+    /// 非公開の辞書を扱わないホスト (pjpPrivateRepos が off。辞書の正本は private な dotfiles-private)。飛ばしても ⚠ にしない。公開の辞書が
+    /// あれば、その語を Windows の辞書に足すだけにする
     dict_unused: bool,
+    /// 公開の辞書のテキストがある (`win/google-japanese-input/dictionaries/` に TSV がある。読めなければある側に倒し、組み立てで止める)
+    has_public: bool,
     records: Records,
     /// 締めの行に添える ※ (辞書を飛ばした)
     notes: Vec<String>,
@@ -240,12 +264,20 @@ fn prepare(ctx: &mut Ctx, repo: &Path, for_import: bool) -> Result<Prepared, Out
     let mut dict = Some(paths.dict_dir.clone());
     let mut notes = Vec::new();
     let dict_unused = !ctx.host.tool(PJP_PRIVATE_REPOS);
+    let has_public = ime::tsv_files(&paths.public_dict_dir).map_or(true, |f| !f.is_empty());
     if dict_unused {
-        // 辞書の正本は private な dotfiles-private。pjpPrivateRepos が off のホストでは辞書を扱わず、Windows の
-        // 辞書にも触らない (設定だけを置く。dotfiles-private の docs/adr/111_win_runner_without_gh_*)
-        ctx.say(
-            "辞書は扱いません (pjpPrivateRepos が off。辞書の正本は dotfiles-private)。設定だけを置きます。",
-        );
+        // 非公開の辞書の正本は private な dotfiles-private。pjpPrivateRepos が off のホストでは非公開の辞書を扱わない (dotfiles-private の
+        // docs/adr/111_win_runner_without_gh_*)。公開の辞書は、その語を Windows の辞書に足すだけにする (消さない・書き換えない)
+        if has_public && !for_import {
+            ctx.say(format!(
+                "非公開の辞書は扱いません (pjpPrivateRepos が off。辞書の正本は dotfiles-private)。公開の辞書 ({}) の語は、Windows の辞書に無ければ足すだけにします。",
+                paths.public_dict_dir.display()
+            ));
+        } else {
+            ctx.say(
+                "辞書は扱いません (pjpPrivateRepos が off。辞書の正本は dotfiles-private)。設定だけを置きます。",
+            );
+        }
         dict = None;
     } else if !paths.dict_dir.is_dir() {
         if for_import && paths.private.join(".git").is_dir() {
@@ -280,6 +312,7 @@ fn prepare(ctx: &mut Ctx, repo: &Path, for_import: bool) -> Result<Prepared, Out
         paths,
         dict,
         dict_unused,
+        has_public,
         records,
         notes,
     })
@@ -422,6 +455,11 @@ struct Tally {
     /// 前回は変換サーバーを落とせていない (check と dry-run は落とし直す予定)
     pending: bool,
     killed: Option<Killed>,
+    /// 公開の辞書の語を足す (pjpPrivateRepos が off のホスト): 足す (足した) 語の数と、作る (作った) 辞書の数
+    added_words: usize,
+    added_dictionaries: usize,
+    /// 公開の辞書の語を足せなかったわけ (Windows 側の辞書が読めない。⚠)
+    add_blocked: Option<String>,
 }
 
 /// 辞書を扱ったか (締めの行の書き方と、行の種類を決める)
@@ -431,8 +469,10 @@ enum DictUse {
     Used,
     /// 辞書のテキストが無いので飛ばした (⚠)
     Skipped,
-    /// 辞書を扱わないホスト (pjpPrivateRepos が off)
+    /// 辞書を扱わないホスト (pjpPrivateRepos が off で、公開の辞書も無い)
     Unused,
+    /// 公開の辞書の語を足すだけ (pjpPrivateRepos が off で、公開の辞書がある)
+    AddOnly,
 }
 
 impl Tally {
@@ -448,6 +488,13 @@ impl Tally {
             DictUse::Used => {}
             DictUse::Skipped => s.push_str(" (辞書は飛ばした)"),
             DictUse::Unused => s.push_str(" (辞書は扱わない)"),
+            DictUse::AddOnly => {
+                s.push_str(&format!(" / 足す語 {}", self.added_words));
+                if self.added_dictionaries > 0 {
+                    s.push_str(&format!(" (作る辞書 {})", self.added_dictionaries));
+                }
+                s.push_str(" (辞書は公開の語を足すだけ)");
+            }
         }
         match &self.killed {
             Some(Killed::Done) => s.push_str("。変換サーバーを落とした"),
@@ -467,13 +514,13 @@ impl Tally {
     fn kind(&self, mode: Mode, skipped_dict: bool) -> Kind {
         if !self.errors.is_empty() || matches!(self.killed, Some(Killed::Failed(..))) {
             Kind::Failed
-        } else if self.conflicts > 0 || skipped_dict {
+        } else if self.conflicts > 0 || skipped_dict || self.add_blocked.is_some() {
             Kind::Manual
         } else if mode.writes() {
             Kind::Ok
         } else if self.updated > 0 || self.pending {
             Kind::Fix
-        } else if self.copied > 0 {
+        } else if self.copied > 0 || self.added_words > 0 || self.added_dictionaries > 0 {
             Kind::Missing
         } else {
             Kind::Ok
@@ -504,6 +551,7 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
         paths,
         dict,
         dict_unused,
+        has_public,
         mut records,
         notes,
     } = match prepare(ctx, &repo, false) {
@@ -535,7 +583,8 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
             Ok(false) => {}
         }
     }
-    let built = match ime::build(&paths.config_dir, dict.as_deref()) {
+    let add_only = dict_unused && has_public;
+    let built = match build(&paths, dict.as_deref(), add_only) {
         Ok(b) => b,
         Err(e) => {
             ctx.say(format!("!! {e}"));
@@ -575,7 +624,7 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
             Db::Dictionary => built
                 .dictionary
                 .as_ref()
-                .expect("辞書のディレクトリを渡した"),
+                .expect("非公開の辞書のディレクトリを渡した"),
         };
         let want = match ime::digest(kind, bytes, f) {
             Ok(d) => d,
@@ -645,6 +694,21 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
                 }
             }
         }
+    }
+
+    if let Some(public) = &built.public
+        && tally.errors.is_empty()
+    {
+        add_public_words(
+            ctx,
+            mode,
+            &paths,
+            public,
+            &mut tally,
+            &mut backup,
+            &mut marked,
+            &mut placed,
+        );
     }
 
     if mode.writes()
@@ -724,6 +788,7 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
 
     let dict_use = match (&dict, dict_unused) {
         (Some(_), _) => DictUse::Used,
+        (None, true) if add_only => DictUse::AddOnly,
         (None, true) => DictUse::Unused,
         (None, false) => DictUse::Skipped,
     };
@@ -746,12 +811,139 @@ fn sync(ctx: &mut Ctx, mode: Mode, show_words: bool) -> Outcome {
     for e in &tally.errors {
         outcome = outcome.note(e.clone());
     }
+    if let Some(why) = &tally.add_blocked {
+        outcome = outcome.note(why.clone());
+    }
     if let Some(Killed::Failed(..)) = &tally.killed {
         outcome = outcome.note(format!(
             "変換サーバー ({CONVERTER}) を落とせなかった。タスクマネージャーで終了するかサインアウトする (次の apply でも落とし直す)"
         ));
     }
     finish(outcome)
+}
+
+/// 組み立てたもの。
+struct Built {
+    config: Vec<u8>,
+    /// 公開と非公開の辞書を並べて組み立てた user_dictionary.db (非公開の辞書を扱うときだけ)
+    dictionary: Option<Vec<u8>>,
+    /// 公開の辞書だけを組み立てたもの (語を足すだけのホスト)
+    public: Option<pb::Message>,
+}
+
+/// テキストから組み立てる (設定を先に、辞書を後に確かめる)。`private` があれば公開の辞書と並べて 1 つの user_dictionary.db にし、`add_only` なら
+/// 公開の辞書だけを組み立てる (同じ検査を通す)
+fn build(paths: &Paths, private: Option<&Path>, add_only: bool) -> Result<Built, ime::TextError> {
+    let config = ime::build_config(&paths.config_dir)?.encode();
+    let dictionary = match private {
+        Some(p) => Some(
+            ime::build_dictionary_files(
+                &ime::read_dictionary_sources(&paths.public_dict_dir, p)?,
+                "辞書",
+            )?
+            .encode(),
+        ),
+        None => None,
+    };
+    let public = if add_only {
+        Some(ime::build_dictionaries(&paths.public_dict_dir)?)
+    } else {
+        None
+    };
+    Ok(Built {
+        config,
+        dictionary,
+        public,
+    })
+}
+
+/// 公開の辞書の語のうち Windows の辞書に無いものを足す (pjpPrivateRepos が off のホスト。消さない・書き換えない)。check と dry-run は足す語の数だけを
+/// 出して書かない。足すときは置くときと同じく退避し、落とし直しの印を作る。記録 (deployed.json) は書かない (記録は辞書をまるごと置くホストの
+/// 判定に使い、手の語の残る辞書を記録すると、そのホストが後で辞書を扱うようになったときに手の語を衝突なしに上書きしてしまう)
+#[allow(clippy::too_many_arguments)]
+fn add_public_words(
+    ctx: &mut Ctx,
+    mode: Mode,
+    paths: &Paths,
+    public: &pb::Message,
+    tally: &mut Tally,
+    backup: &mut RunBackup,
+    marked: &mut bool,
+    placed: &mut usize,
+) {
+    let dst = paths.ime_dir.join(ime::DICTIONARY_DB);
+    let current = if dst.exists() {
+        match std::fs::read(&dst)
+            .map_err(|e| e.to_string())
+            .and_then(|b| {
+                ime::parse_db(&pb::STORAGE, &b, &dst.display().to_string()).map_err(|e| e.0)
+            }) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                ctx.say(format!(
+                    "!! Windows 側の辞書を読めないので、公開の辞書の語は足しません: {e}"
+                ));
+                tally.add_blocked = Some(format!(
+                    "Windows 側の辞書 ({}) を読めないので、公開の辞書の語を足していない (辞書ツールで開けるかを確かめる)",
+                    dst.display()
+                ));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let added = match ime::add_public_words(current.as_ref(), public) {
+        Ok(a) => a,
+        Err(e) => {
+            ctx.say(format!("!! 公開の辞書の語を足せません: {e}"));
+            tally.add_blocked = Some(format!("公開の辞書の語を足せない ({e})"));
+            return;
+        }
+    };
+    if added.words == 0 && added.created.is_empty() {
+        ctx.say(format!(
+            "公開の辞書の語はどれも Windows の辞書にあります: {}",
+            dst.display()
+        ));
+        return;
+    }
+    tally.added_words = added.words;
+    tally.added_dictionaries = added.created.len();
+    let what = |add: &str, make: &str| {
+        if added.created.is_empty() {
+            format!("公開の辞書の語を {} 語{add}", added.words)
+        } else {
+            format!(
+                "公開の辞書の語を {} 語{add} (辞書「{}」を{make})",
+                added.words,
+                added.created.join("」「")
+            )
+        }
+    };
+    match mode {
+        Mode::Check => ctx.say(format!(
+            "apply で{}: {}",
+            what("足す", "作る"),
+            dst.display()
+        )),
+        Mode::DryRun { .. } => ctx.say(format!(
+            "[dry-run] {}: {}",
+            what("足す", "作る"),
+            dst.display()
+        )),
+        Mode::Apply { .. } => {
+            if let Err(e) = place(paths, &dst, &added.storage.encode(), backup, marked) {
+                ctx.say(format!("!! {} に置けませんでした ({e})。", dst.display()));
+                tally
+                    .errors
+                    .push(format!("{} に置けなかった ({e})", dst.display()));
+                return;
+            }
+            *placed += 1;
+            ctx.say(format!("{}: {}", what("足した", "作った"), dst.display()));
+        }
+    }
 }
 
 /// 置く: 置き先にあれば退避し、最初に置く前に落とし直しの印を作り、置き先と同じディレクトリの一時ファイルから置き換える (WSL の backup・
@@ -1059,8 +1251,9 @@ fn import_changed(ctx: &Ctx, dir: &Path, paths: &[&str]) -> bool {
 /// 記録を合わせる。Google 日本語入力のファイルには書かない (変換サーバーも落とさない)。
 ///
 /// 設定のテキストの書き先は `into` (dotfiles の checkout か worktree) の `win/google-japanese-input/`。無ければ runner の clone (`ctx.repo`)。`into` が
-/// dotfiles の checkout でない (config.txtpb が無い・git の checkout でない) ときは何も書かずに止まる。辞書は `into` によらず、runner の clone の隣の
-/// dotfiles-private に書く。
+/// dotfiles の checkout でない (config.txtpb が無い・git の checkout でない) ときは何も書かずに止まる。辞書は、その checkout の公開の辞書
+/// (`win/google-japanese-input/dictionaries/`) に同じ名前の TSV がある辞書だけをそこへ書き、ほか (画面で新しく作った辞書も) は `into` によらず
+/// runner の clone の隣の dotfiles-private に書く。
 pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
     let repo = match import_pr::resolve(ctx, &PR, into) {
         Ok(r) => r,
@@ -1091,7 +1284,8 @@ pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
         o
     };
     // 取り込みは repo のテキストを Windows 側の中身で置き換える。commit していない変更 (未追跡も) は痕跡なく消えるので、何も書かずに止まる
-    let mut checks: Vec<(&Path, &[&str])> = vec![(&paths.config_dir, &WATCHED)];
+    let dotfiles_watched = watched(dict.is_some());
+    let mut checks: Vec<(&Path, &[&str])> = vec![(&paths.config_dir, &dotfiles_watched)];
     if let Some(d) = &dict {
         checks.push((d, &["."]));
     }
@@ -1109,7 +1303,13 @@ pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
             );
         }
     }
-    let plan = match ime::plan_import(&paths.ime_dir, &paths.config_dir, dict.as_deref()) {
+    // 辞書は名前で書く先を決める: 公開の側 (この checkout の win/google-japanese-input/dictionaries/) に同じ名前の TSV がある辞書は dotfiles へ、
+    // ほか (画面で新しく作った辞書も) は dotfiles-private へ
+    let targets = dict.as_deref().map(|d| ime::DictTargets {
+        public: Some(&paths.public_dict_dir),
+        private: d,
+    });
+    let plan = match ime::plan_import(&paths.ime_dir, &paths.config_dir, targets) {
         Ok(p) => p,
         Err(e) => {
             ctx.say(format!("!! {e}"));
@@ -1156,7 +1356,7 @@ pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
         );
     }
     // commit を促すのは、取り込みでテキストが変わった repo だけ
-    let dotfiles_changed = import_changed(ctx, &paths.config_dir, &WATCHED);
+    let dotfiles_changed = import_changed(ctx, &paths.config_dir, &dotfiles_watched);
     let private_changed = dict
         .as_deref()
         .is_some_and(|d| import_changed(ctx, d, &["."]));
@@ -1210,21 +1410,25 @@ pub fn import(ctx: &mut Ctx, into: Option<&Path>) -> Outcome {
     finish(o)
 }
 
-/// 取り込みが設定のテキストに書く・消すもの (`config_dir` の中だけ。checkout からの相対)。書く前に無かったファイルは `added` にも入れる (取り込む前に
-/// commit していない変更が無いことを確かめてあるので、前からあるものは commit 済み、無いものは新しくできる)
+/// 取り込みが dotfiles のテキストに書く・消すもの (`config_dir` の中と、その `dictionaries/` (公開の辞書) の中だけ。checkout からの相対)。書く前に
+/// 無かったファイルは `added` にも入れる (取り込む前に commit していない変更が無いことを確かめてあるので、前からあるものは commit 済み、無いものは
+/// 新しくできる)
 fn config_written(config_dir: &Path, ops: &[ime::FileOp]) -> import_pr::Written {
     let mut w = import_pr::Written {
         paths: Vec::new(),
         added: Vec::new(),
     };
+    let public_dir = config_dir.join(PUBLIC_DICT_SUB);
     let mut push = |p: &Path, new: bool| {
-        if p.parent() != Some(config_dir) {
-            return;
-        }
+        let sub = match p.parent() {
+            Some(d) if d == config_dir => String::new(),
+            Some(d) if d == public_dir => format!("{PUBLIC_DICT_SUB}/"),
+            _ => return,
+        };
         let Some(name) = p.file_name() else {
             return;
         };
-        let rel = format!("{CONFIG_REL}/{}", name.to_string_lossy());
+        let rel = format!("{CONFIG_REL}/{sub}{}", name.to_string_lossy());
         if !w.paths.contains(&rel) {
             w.paths.push(rel.clone());
         }

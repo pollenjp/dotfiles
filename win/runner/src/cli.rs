@@ -36,7 +36,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           -- の後ろに書く)
   dotfiles import google-ime [--into <dir>] [--host-file <path>]
                                                           Google 日本語入力の設定と辞書を、--into の checkout の win/google-japanese-input/
-                                                          と dotfiles-private の google-japanese-input/dictionaries/ のテキストへ取り込む
+                                                          (公開の辞書は dictionaries/。そこに同じ名前の TSV がある辞書だけ) と
+                                                          dotfiles-private の google-japanese-input/dictionaries/ のテキストへ取り込む
                                                           (Google 日本語入力のファイルには書かない。dotfiles は worktree を切って取り込み、
                                                           PR にする。dotfiles-private は clone で commit し、diff には辞書の語が出るので
                                                           自分の端末で見る)
@@ -88,7 +89,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
   --into <dir>      import の書き先の dotfiles の checkout か worktree (既定は runner の clone (--repo)。runner の clone (main の checkout) に
-                    書くと commit していない変更が残るので、worktree を切って渡す。google-ime の辞書は dotfiles-private の clone に書く。
+                    書くと commit していない変更が残るので、worktree を切って渡す。google-ime の辞書は、公開の辞書 (--into の checkout に同じ名前の TSV
+                    がある辞書) のほかは dotfiles-private の clone に書く。
                     win/README.md の「runner」)
   --repo <path>     dotfiles の clone (既定は、Release の exe なら %USERPROFILE%\\ghq\\github.com\\pollenjp\\dotfiles、手元の build なら
                     build した clone。PowerShell の dotfiles 関数はいつも渡す)
