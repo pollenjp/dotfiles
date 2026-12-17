@@ -16,7 +16,7 @@
 //! check と dry-run は読むだけ。dotfiles-private の docs/superpowers/specs/2026-12-12-orca-cli-path-and-hub-register-design.md。
 
 use super::claude_accounts::{PathState, sync_user_path};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::report::Kind;
 use std::path::PathBuf;
@@ -50,6 +50,19 @@ impl Step for OrcaCliPath {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![path_row(ctx, mode)]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["orca"]
     }
 }
 

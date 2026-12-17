@@ -39,7 +39,7 @@ use super::claude_files::replace_file;
 use super::deploy::{self, Action, Gone, Problem};
 use super::ps1::{encoded_command, find_powershell};
 use super::release_bin::{Fetch, LAUNCH_HINT, classify};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::hooks::statusline::CC_PAGES_PORT;
@@ -736,7 +736,7 @@ impl Step for CcPages {
         ctx.say("");
         let cfg_path = config_path(ctx);
         ctx.say(format!("==> {}", cfg_path.display()));
-        let (cfg, cfg_changed) = config_phase(ctx, mode, port, &mut rec);
+        let (cfg, cfg_changed, cfg_rec_dirty) = config_phase(ctx, mode, port, &mut rec);
         if mode.writes()
             && let Err(e) = rec.save_if_changed()
         {
@@ -789,7 +789,15 @@ impl Step for CcPages {
                 Part::new(Kind::Info, "exe を置いてから揃える"),
             ));
         }
-        vec![summary(mode, ex.version.as_deref(), parts)]
+        let mut out = vec![summary(mode, ex.version.as_deref(), parts)];
+        if !mode.writes() && out[0].kind == Kind::Ok && (cfg_rec_dirty || rec.would_save()) {
+            out.push(super::record_update_outcome());
+        }
+        out
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD))
     }
 }
 
@@ -1190,8 +1198,13 @@ fn acquire(
     }
 }
 
-/// config.toml を揃える (行の一部と、この apply で替えたか)
-fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records) -> (Part, bool) {
+/// config.toml を揃える (行の一部・この apply で替えたか・Check で記録だけ更新が必要か)
+fn config_phase(
+    ctx: &mut Ctx,
+    mode: Mode,
+    port: Option<u16>,
+    rec: &mut Records,
+) -> (Part, bool, bool) {
     let path = config_path(ctx);
     let shown = path.display().to_string();
     let bad = |e: Problem| match e {
@@ -1201,15 +1214,19 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
     let Some(port) = port else {
         // port を書かないホスト: 置かない。前にこの手順が置いたもの (記録と同じ中身) は消す
         let Some(recorded) = rec.get(KEY_CONFIG).map(str::to_string) else {
-            return (unmanaged_config(ctx, &path), false);
+            return (unmanaged_config(ctx, &path), false, false);
         };
         return match deploy::judge_gone(&path, Some(recorded.as_str()), mode.force()) {
-            Err(e) => (Part::new(Kind::Failed, bad(e)), false),
+            Err(e) => (Part::new(Kind::Failed, bad(e)), false, false),
             Ok(Gone::Missing) => {
                 if mode.writes() {
                     rec.remove(KEY_CONFIG);
                 }
-                (Part::new(Kind::Ok, "置かない (port は既定の 7777)"), false)
+                (
+                    Part::new(Kind::Ok, "置かない (port は既定の 7777)"),
+                    false,
+                    !mode.writes(),
+                )
             }
             Ok(g @ (Gone::Remove | Gone::Force)) => match mode {
                 Mode::Check => {
@@ -1218,6 +1235,7 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                     ));
                     (
                         Part::new(Kind::Fix, "前に置いたものを消す (port を外した)"),
+                        false,
                         false,
                     )
                 }
@@ -1231,6 +1249,7 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                     (
                         Part::new(Kind::Fix, "前に置いたものを消す (port を外した)"),
                         false,
+                        false,
                     )
                 }
                 Mode::Apply { .. } => match deploy::remove(&path, g == Gone::Force) {
@@ -1243,10 +1262,12 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                         (
                             Part::new(Kind::Ok, "前に置いたものを消した (port は既定の 7777)"),
                             true,
+                            false,
                         )
                     }
                     Err(e) => (
                         Part::new(Kind::Failed, format!("{shown} を消せない ({e})")),
+                        false,
                         false,
                     ),
                 },
@@ -1261,6 +1282,7 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                         "前に置いた後で変わっている (port を外したが消さない)",
                     )
                     .note(deploy::conflict_note("cc-pages", "中身を確かめて手で消す")),
+                    false,
                     false,
                 )
             }
@@ -1277,15 +1299,20 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
         &deploy::never,
     ) {
         Ok(a) => a,
-        Err(e) => return (Part::new(Kind::Failed, bad(e)), false),
+        Err(e) => return (Part::new(Kind::Failed, bad(e)), false, false),
     };
     match action {
         Action::Same => {
+            let rec_diff = rec.get(KEY_CONFIG) != Some(want_sha.as_str());
             if mode.writes() {
                 rec.set(KEY_CONFIG, &want_sha);
             }
             ctx.say(format!("同じ: {shown} ({addr})"));
-            (Part::new(Kind::Ok, format!("{addr} (同じ)")), false)
+            (
+                Part::new(Kind::Ok, format!("{addr} (同じ)")),
+                false,
+                !mode.writes() && rec_diff,
+            )
         }
         Action::Conflict => {
             ctx.say(format!(
@@ -1302,6 +1329,7 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                     "手で書いた addr を残すならホストの値の [ccPages] port を合わせる",
                 )),
                 false,
+                false,
             )
         }
         Action::Copy | Action::Update | Action::Replace | Action::Force => {
@@ -1313,11 +1341,19 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
             match mode {
                 Mode::Check => {
                     ctx.say(format!("{what} → {addr} を書く (apply で): {shown}"));
-                    (Part::new(kind, format!("{what} → {addr} を書く")), false)
+                    (
+                        Part::new(kind, format!("{what} → {addr} を書く")),
+                        false,
+                        false,
+                    )
                 }
                 Mode::DryRun { .. } => {
                     ctx.say(format!("[dry-run] {addr} を書く ({what}): {shown}"));
-                    (Part::new(kind, format!("{what} → {addr} を書く")), false)
+                    (
+                        Part::new(kind, format!("{what} → {addr} を書く")),
+                        false,
+                        false,
+                    )
                 }
                 Mode::Apply { .. } => {
                     match deploy::write(&path, want.as_bytes(), action == Action::Force) {
@@ -1327,10 +1363,11 @@ fn config_phase(ctx: &mut Ctx, mode: Mode, port: Option<u16>, rec: &mut Records)
                             }
                             rec.set(KEY_CONFIG, &want_sha);
                             ctx.say(format!("書きました: {shown} ({addr})"));
-                            (Part::new(Kind::Ok, format!("{addr} を書いた")), true)
+                            (Part::new(Kind::Ok, format!("{addr} を書いた")), true, false)
                         }
                         Err(e) => (
                             Part::new(Kind::Failed, format!("{shown} を書けない ({e})")),
+                            false,
                             false,
                         ),
                     }

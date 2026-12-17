@@ -12,7 +12,7 @@ use super::agy_files::{disabled_skills, plan_base_skills, sync_exe, worse_kind};
 use super::claude_accounts::{self, BIN_DIR_REL, PathState};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::agent_render::{self, Agent};
 use crate::context::{Ctx, join_segments};
 use crate::record::Records;
@@ -127,6 +127,10 @@ impl Step for CodexFiles {
             first.notes.push(note);
         }
         out
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 

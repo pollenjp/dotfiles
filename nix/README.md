@@ -5846,7 +5846,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
-  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = ["enter", "ctrl-enter"]`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`) は `--update` で書き換わる
+  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
   - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録（`codex-pretool-adapter.sh`・`codex-nudge-adapter.sh` で始まるもの）のみを部分管理（他設定を保持、変更時のみ退避）
 - 念押しの hook（nudge）は、Claude Code の念押しの判定をそのまま使い、`codex-nudge-adapter.sh` がツール名・引数・出力の形を直して流す。
   Codex の PreToolUse・PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、Claude Code と同じ event・同じ時に届く:
@@ -6087,7 +6087,7 @@ herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`�
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
   Claude Code の hook は 2 を「止める」と読み、ハブの guard の hook は入口から打つ)
 - 公開の道具は private な足し分を前提にしない。足し分 (`pjp-skills`・`~/.claude/skills/pjp-hc-hub-private/`) があるときだけ、その案内
-  (`pjp hub hello` の見回り役の行・`pjp mark hook` の `pjp ticket wait` の添え書きなど) を出す
+  (`pjp hub hello` の label の行のチケットの ID の案内・`pjp mark hook` の `pjp ticket wait` の添え書きなど) を出す
 - 確かめる: `pjp --version` (版・Release の key (Linux の Nix の build は空)・`pjp-skills` の場所の 3 行)。試験は flake の checks の
   `pjp-tools-test` (build の中で cargo test)・`pjp-tools-lint` (fmt と clippy)。直すときは `nix develop ./nix#pjp-tools`
 

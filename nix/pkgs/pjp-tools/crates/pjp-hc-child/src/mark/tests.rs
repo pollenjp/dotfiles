@@ -1111,9 +1111,8 @@ fn usage_lists_asking_and_answered() {
     assert!(out.contains("pjp mark asking '<問いの要旨>'"), "{out}");
     assert!(out.contains("pjp mark answered"), "{out}");
     assert!(out.contains("❓"), "{out}");
-    // - で始まる要旨の渡し方と、答えの届き方 (Notion のコメントも)
+    // - で始まる要旨の渡し方
     assert!(out.contains("pjp mark asking -- "), "{out}");
-    assert!(out.contains("Notion のコメント"), "{out}");
     // herdr-app の無いマシンの name の替え方
     assert!(out.contains("hc の doc herdr-app"), "{out}");
     // 知らないサブコマンドの文にも並べる

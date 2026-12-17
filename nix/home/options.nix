@@ -1028,7 +1028,7 @@ in
       herdr-core の server は user の service (`hc-serve-<id>.service`) として user manager (`user@<uid>.service`) の中で動く。linger が
       無いと、最後の login session が消えてから logind の `UserStopDelaySec` (既定 10 秒) で user manager ごと止まり、server と agent も
       止まる (herdr-app は machine add のときに「Agents on <ホスト> stop when you disconnect」と警告する)。ほかの user の service
-      (cc-pages・Dev Tracker の見回り役・T3 Code) も、同じわけで止まらなくなる。
+      (cc-pages・T3 Code) も、同じわけで止まらなくなる。
 
       true のとき、setup の手順 `linger` (「既存マシン更新」(`--update`) にも入る) が、Linger が yes でなければ
       `sudo loginctl enable-linger <ユーザー>` を打つ (sudo を呼ぶのはそのときだけ)。sudo がパスワードを訊けなければ飛ばし、最後の

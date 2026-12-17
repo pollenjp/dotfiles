@@ -28,7 +28,7 @@
 //! ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは、ここも直す (WSL の wrapper と同じ約束)。
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
-use super::{Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -70,6 +70,13 @@ pub enum Policy {
 }
 
 /// ps1 の手順の表の 1 行。
+///
+/// 新しい `Ps1Spec` を追加するときは、必ず `impl Step for Ps1Step` の:
+/// - `winget_needs()` (一括キャッシュ・セマフォ制御対象か)
+/// - `apply_after_steps()` (`winget_needs` が非空なら `"winget"` を含める。他手順の結果に依存するならそれも列挙)
+/// - `apply_decision()` (`Check` が `Ok`/`Info`/`Manual` のときに `Apply` が独自副作用を持たないか)
+///
+/// を確認すること (`steps::tests::ps1_and_ensure_winget_needs_match_apply_after_steps` で整合を検証する)。
 #[derive(Clone, Copy, Debug)]
 pub struct Ps1Spec {
     pub id: &'static str,
@@ -1494,6 +1501,9 @@ pub fn powershell_command(
         .arg("Bypass")
         .arg("-Command")
         .arg(command)
+        // 親プロセス環境に古い DOTFILES_WINGET_CACHE_FILE が残っていても Phase 2 Apply / --jobs 1 へ継承させない
+        // (Phase 1 並列 Check でキャッシュを使う場合のみ、呼び出し側が後から .env(WINGET_CACHE_ENV, path) で上書きする)
+        .env_remove(WINGET_CACHE_ENV)
         .timeout(timeout)
 }
 // dotfiles-ref.LINT.ThenChange(win/link-picker/Test-InstallLinkPicker.ps1:runner-command)
@@ -1936,6 +1946,25 @@ impl Step for Ps1Step {
                 ..WingetNeeds::default()
             },
             _ => WingetNeeds::default(),
+        }
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        match self.0.id {
+            "sshd" => &["openssh"],
+            "google-ime-install" | "openssh" | "tailscale" | "claude-code" | "ntn" | "t3-code"
+            | "claude-desktop" | "ghq" | "fzf" | "starship" | "mise" | "agy" | "thorium"
+            | "orca" | "codex" => &["winget"],
+            _ => &[],
         }
     }
 }

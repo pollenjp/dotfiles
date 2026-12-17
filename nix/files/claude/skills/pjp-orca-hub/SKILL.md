@@ -31,8 +31,7 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
 ## 1. 会話の始め
 
 - 最初に `pjp hub hello` を打つ (AGENTS.md の入口で打っていれば打ち直さない)。Orca の形では「この端末」・label・panel・hc の
-  machine の代わりに、次の行が出る。見回り役は立てない (`--`。Orca の会話には Notion のコメントが届かないので、ユーザーには会話の
-  中で伝えてもらう)
+  machine の代わりに、次の行が出る
   - `Orca の worktree`: この会話の worktree の名前・branch・親と、この端末の handle (`この端末 term_…`。子に報告を送らせる宛先)
   - `Orca`: Orca の runtime が動いているか (`orca status --json`)
   - `Orca の repo の登録`: Orca のハブ `~/o` を Orca に登録しているか

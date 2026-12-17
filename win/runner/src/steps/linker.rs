@@ -64,6 +64,8 @@ pub struct Linker {
     pub linked_kinds: Vec<&'static str>,
     pub mode: Mode,
     pub records: Records,
+    /// `Mode::Check` / `Mode::DryRun` で中身一致のまま記録だけ更新・掃除が必要なことを検知したか
+    pub(crate) records_dirty: bool,
     pub tally: Tally,
     /// skills のうち、わけを添えて張らない名前とそのわけ (`hold`。claude-files が skill の依存の表で外すもの・claude-skills の写しに譲るもの)
     held: Vec<(String, String)>,
@@ -85,6 +87,7 @@ impl Linker {
             linked_kinds,
             mode,
             records,
+            records_dirty: false,
             tally: Tally::default(),
             held: Vec::new(),
             adopt: Vec::new(),
@@ -324,8 +327,12 @@ impl Linker {
                 }
                 Ok(have) if have == want => {
                     self.tally.same += 1;
-                    if self.mode.writes() && recorded.as_deref() != Some(want.as_str()) {
-                        self.records.set(&key, &want);
+                    if recorded.as_deref() != Some(want.as_str()) {
+                        if self.mode.writes() {
+                            self.records.set(&key, &want);
+                        } else {
+                            self.records_dirty = true;
+                        }
                     }
                     return;
                 }
@@ -458,6 +465,8 @@ impl Linker {
             if !dest.exists() || is_link(&dest) {
                 if self.mode.writes() {
                     self.records.remove(&key);
+                } else {
+                    self.records_dirty = true;
                 }
                 continue;
             }
@@ -487,6 +496,8 @@ impl Linker {
                     );
                     if self.mode.writes() {
                         self.records.remove(&key);
+                    } else {
+                        self.records_dirty = true;
                     }
                 }
                 Err(e) => self.fail(ctx, format!("{label} が読めない ({e})")),
@@ -560,6 +571,11 @@ impl Linker {
                 o = o.note(s.clone());
             }
             outcomes.push(o);
+        } else if !self.mode.writes()
+            && kind == Kind::Ok
+            && (self.records_dirty || self.records.would_save())
+        {
+            outcomes.push(super::record_update_outcome());
         }
         outcomes
     }

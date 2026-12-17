@@ -20,7 +20,7 @@
 //! (dotfiles-private の docs/adr/090_win_claude_t3_launch_args_*)。
 
 use super::linker::{Linker, Source};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::{is_link, same_path};
@@ -113,6 +113,10 @@ impl Step for ClaudeT3 {
         }
         w.finish(ctx, &record_path, None)
     }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
 }
 
 /// Launch arguments を書いた後・ファイルを置き直した後に、いつから効くか (2 つのファイルで違う)。`--settings` は claude の起動の flag なので、
@@ -188,6 +192,8 @@ fn prune(ctx: &mut Ctx, w: &mut Linker, dir: &Path) {
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -219,6 +225,8 @@ fn prune(ctx: &mut Ctx, w: &mut Linker, dir: &Path) {
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{label} が読めない ({e})")),

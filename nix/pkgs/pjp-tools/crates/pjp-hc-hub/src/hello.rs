@@ -10,8 +10,6 @@
 //! - この端末: hc の端末か・OSC 7501 で状態を報告しているか (spec §13 の #1) と、付いている label (`pjp.*`)
 //! - panel: mod `pjp-hub-panel` のあるハブ ([`pjp_core::herdr::panel_blocker`]) で、まとめを開いているか (label `pjp.panel`)。
 //!   開いていなければ、開くコマンド (`pjp hub panel open`) を出す
-//! - 見回り役: `pjp-hubd` (label `pjp.role=hubd`) が動いているか。private な足し分 (claude-skills の `pjp-skills`。
-//!   [`pjp_core::extras`]) があるときだけ見る。見回り役を立てるのは足し分の側 (公開の道具は立てない)
 //! - hc の machine: 子を立てるマシンにつながるか。手元の WSL の machine (`--via` のコマンドが wsl.exe。名前は見ない) には印を
 //!   添え、Windows のハブに WSL の machine が無ければ足し方を出す
 //! - hc の core: Windows のハブだけ。core (`herdr-core serve`) の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/`・
@@ -25,7 +23,6 @@
 //! - Orca: Orca の runtime が動いているか (`orca status --json`)
 //! - Orca の repo の登録: Orca のハブ (cwd がそのハブの中ならその main の checkout、ほかは `~/o`) を Orca に登録しているか
 //!   (`orca repo list --json`)
-//! - 見回り役: 立てない (Orca の会話には Notion のコメントを届けない)
 //! - hc の行 (この端末・panel・hc の machine) は出さない (Orca のハブの子は Orca の子 worktree で立てる)
 //!
 //! T3 Code の中 (`HC_TERMINAL_ID` が無く `T3CODE_THREAD_ID` がある。T3 Code のハブ `~/t3-hub`) では:
@@ -36,7 +33,6 @@
 //! - T3 の設定: T3 だけの設定のファイル (`~/.claude/t3/` の `settings.json`・`CLAUDE.t3.md`。dotfiles の Windows の runner の
 //!   手順 claude-t3 が置く) があるか・T3 の Launch arguments がその 2 つを渡しているか (T3 Code を dotfiles で入れた PC では
 //!   手順 t3-code-settings が書き、入れていない PC ではユーザーが T3 の画面で書く)
-//! - 見回り役: 立てない (T3 のスレッドには Notion のコメントを届けない)
 //! - hc の machine: herdr-app の形と同じ (T3 のハブも、長い子の見張りと、Windows に無い `pjp ticket` の command を手元の
 //!   WSL で流すのに hc を使う)
 //!
@@ -44,7 +40,7 @@
 //! herdr-app で開いた) ときは、ハブの行を !! にして、その形の会話を立てるハブを示す (T3 Code の会話には、T3 Code のハブを
 //! プロジェクトに足す手と、無いときの作り方も添える)。
 //!
-//! 足し分の案内 (Notion のコメント・`pjp ticket`・チケットの ID の名前) は、足し分があるときだけ出す。
+//! 足し分の案内 (`pjp ticket`・チケットの ID の名前) は、足し分 ([`pjp_core::extras`]) があるときだけ出す。
 //!
 //! 行の頭は ok (問題ない)・NG (直すもの)・!! (気にかけるもの)・-- (ここでは見ない)。NG が 1 つでもあれば終了コード 1。
 
@@ -67,9 +63,6 @@ use crate::templates::{self, Context};
 
 /// hc に聞くのを待つ長さ (machine につながらないと待たされる)。
 const HC_TIMEOUT: Duration = Duration::from_secs(15);
-/// 見回り役 (private な足し分の道具) の名前と label。
-pub const HUBD_NAME: &str = "pjp-hubd";
-pub const HUBD_LABEL: &str = "pjp.role=hubd";
 /// T3 の CLI のパスの env (T3 が会話に渡す。Windows は `~/.t3/bin/t3.cmd`)。
 const T3_CLI_ENV: &str = "T3CODE_CLI_PATH";
 /// T3 の CLI に聞くのを待つ長さ。
@@ -199,7 +192,7 @@ pub trait Runner {
     fn env(&self, key: &str) -> Option<String>;
     /// このマシンが Windows か (Windows のハブだけが、手元の WSL を hc の machine に足す)。
     fn windows(&self) -> bool;
-    /// private な足し分 (claude-skills の `pjp-skills`) があるか。あれば見回り役を見て、足し分の案内も出す。
+    /// private な足し分 (claude-skills の `pjp-skills`) があるか。あれば足し分の案内も出す。
     fn extras(&self) -> bool;
     /// herdr-app の home ([`pjp_core::herdr::app_home`]。panel の mod があるかを見る)。偽の Runner は決めた場所を返す。
     fn herdr_app_home(&self) -> Option<PathBuf> {
@@ -251,7 +244,7 @@ impl Hub {
         self.skill.as_deref().and_then(Flavor::from_skill)
     }
 
-    /// herdr-app と hc のハブでないとき、hc の行 (panel・見回り役) を見ないわけ。
+    /// herdr-app と hc のハブでないとき、hc の行 (panel) を見ないわけ。
     fn not_hc(&self) -> Option<&'static str> {
         match self.flavor() {
             Some(Flavor::Hc) => None,
@@ -525,20 +518,17 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
     lines
 }
 
-/// hc の行: この端末・label・panel・見回り役 (足し分があるときだけ)・hc の machine。
+/// hc の行: この端末・label・panel・hc の machine。
 pub fn hc_lines(r: &dyn Runner, hub: Option<&Hub>) -> Vec<Line> {
     let Some(hc) = r.which("hc") else {
         return vec![Line::new(
             Mark::Ng,
             "hc",
-            "PATH にありません (dotfiles が入れる)。この端末・見回り役・hc の machine は見ない",
+            "PATH にありません (dotfiles が入れる)。この端末・hc の machine は見ない",
         )];
     };
     let (mut lines, term) = terminal_lines(r, &hc);
     lines.push(panel_line(r, hub, term.as_ref()));
-    if r.extras() {
-        lines.push(hubd_line(r, &hc, hub));
-    }
     lines.extend(machine_lines(r, &hc));
     lines
 }
@@ -601,15 +591,10 @@ fn terminal_lines(r: &dyn Runner, hc: &Path) -> (Vec<Line>, Option<Value>) {
             ),
         )
     } else {
-        let why = if r.extras() {
-            "。見回り役は、状態を報告しない会話に Notion のコメントを届けない (spec §13 の #1)"
-        } else {
-            ""
-        };
         Line::new(
             Mark::Warn,
             LABEL,
-            format!("{term} は状態を報告していない (OSC 7501){why}"),
+            format!("{term} は状態を報告していない (OSC 7501)"),
         )
     };
     let mut labels: Vec<String> = v["labels"]
@@ -679,54 +664,6 @@ fn panel_line(r: &dyn Runner, hub: Option<&Hub>, term: Option<&Value>) -> Line {
             ),
         ),
     }
-}
-
-/// `hc ls --json` の答えのうち、このマシンで動いている端末の address。hc ls はつながっている別のマシンの端末
-/// (`machine/t7`) も出すので、`/` を含む address は数えない。
-fn local_live(v: &Value) -> Vec<String> {
-    v["terminals"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| t["state"].as_str().is_none_or(|s| s == "live"))
-        .filter_map(|t| t["address"].as_str().map(str::to_owned))
-        .filter(|address| !address.contains('/'))
-        .collect()
-}
-
-/// 動いている見回り役の端末 (label `pjp.role=hubd`)。見回り役はハブのマシンごとに要る (自分のマシンのハブの worktree の
-/// チケットだけを見る。spec §7.10) ので、このマシンの端末だけを数える。
-fn hubd_terminals(r: &dyn Runner, hc: &Path) -> std::result::Result<Vec<String>, String> {
-    let v = hc_json(r, hc, &["ls", "--json", "--label", HUBD_LABEL])?;
-    Ok(local_live(&v))
-}
-
-/// 見回り役が動いているか (足し分があるときだけ見る。立てるのは足し分の側)。
-fn hubd_line(r: &dyn Runner, hc: &Path, hub: Option<&Hub>) -> Line {
-    const LABEL: &str = "見回り役";
-    match hubd_terminals(r, hc) {
-        Err(e) => return Line::new(Mark::Warn, LABEL, e),
-        Ok(t) if !t.is_empty() => {
-            return Line::new(
-                Mark::Ok,
-                LABEL,
-                format!("{HUBD_NAME} が動いている ({})", t.join("・")),
-            );
-        }
-        Ok(_) => {}
-    }
-    let why = match hub {
-        None => "ハブの外なので見ない".to_owned(),
-        Some(h) => h.not_hc().map_or_else(
-            || {
-                format!(
-                    "{HUBD_NAME} は動いていない (private な足し分が立てる。まだ無ければ、Notion のコメントはこの会話に届かない)"
-                )
-            },
-            str::to_owned,
-        ),
-    };
-    Line::new(Mark::Skip, LABEL, why)
 }
 
 /// 手元の WSL を hc の machine に足すコマンド (Windows のハブで打つ。名前は自由)。pjp-hc-child の `pjp child new --on wsl` が
@@ -1009,7 +946,7 @@ fn is_wsl(m: &Value) -> bool {
     base.eq_ignore_ascii_case("wsl.exe") || base.eq_ignore_ascii_case("wsl")
 }
 
-/// Orca の行: Orca の worktree・Orca・Orca の repo の登録・見回り役。`worktree` は env の `ORCA_WORKTREE_ID` (CLI が答えないときに
+/// Orca の行: Orca の worktree・Orca・Orca の repo の登録。`worktree` は env の `ORCA_WORKTREE_ID` (CLI が答えないときに
 /// 出す)、`home` は Orca のハブの既定の場所 (`~/o`) を引く所、`hub` は cwd のハブ (Orca のハブなら、その main の checkout の登録を見る)。
 /// hc の行は出さない (Orca のハブの子は Orca の子 worktree で立て、hc を使わない)。
 ///
@@ -1017,28 +954,19 @@ fn is_wsl(m: &Value) -> bool {
 /// 包みで、断ったときも stdout に `{ok: false, error: {code, message}}` を出して終了コード 1 になる。Orca が動いていないと
 /// `status` は `app.running: false` を答え、ほかは `runtime_unavailable` で断る。
 pub fn orca_lines(r: &dyn Runner, worktree: &str, home: &Path, hub: Option<&Hub>) -> Vec<Line> {
-    let hubd = Line::new(
-        Mark::Skip,
-        "見回り役",
-        "Orca の会話には立てない (Notion のコメントは Orca の会話に届かない。チケットに書いた指示は、ユーザーに会話の中で伝えてもらう)",
-    );
     let Some(orca) = r.which("orca") else {
-        return vec![
-            Line::new(
-                Mark::Ng,
-                "orca",
-                format!(
-                    "PATH にありません (Orca の端末なら、Orca が PATH の頭に Orca の CLI を置く)。Orca の worktree ({worktree})・Orca・Orca の repo の登録は見ない。子の worktree を立てられない"
-                ),
+        return vec![Line::new(
+            Mark::Ng,
+            "orca",
+            format!(
+                "PATH にありません (Orca の端末なら、Orca が PATH の頭に Orca の CLI を置く)。Orca の worktree ({worktree})・Orca・Orca の repo の登録は見ない。子の worktree を立てられない"
             ),
-            hubd,
-        ];
+        )];
     };
     vec![
         orca_worktree_line(r, &orca, worktree),
         orca_status_line(r, &orca),
         orca_repo_line(r, &orca, home, hub),
-        hubd,
     ]
 }
 
@@ -1201,7 +1129,7 @@ fn orca_repo_line(r: &dyn Runner, orca: &Path, home: &Path, hub: Option<&Hub>) -
     }
 }
 
-/// T3 の行: T3 のスレッド・T3 のリンク・T3 の設定 (2 行)・見回り役・hc の machine (T3 Code の spec §4.3)。`home` はホーム
+/// T3 の行: T3 のスレッド・T3 のリンク・T3 の設定 (2 行)・hc の machine (T3 Code の spec §4.3)。`home` はホーム
 /// (T3 だけの設定のファイルと T3 の設定を読む)、`cwd` は Launch arguments の相対パスを解く所 (T3 はスレッドの cwd から読み、
 /// hello はその会話の cwd で打たれる)、`now` はリンクの期限と比べる今。
 pub fn t3_lines(
@@ -1214,11 +1142,6 @@ pub fn t3_lines(
     let mut lines = vec![Line::new(Mark::Ok, "T3 のスレッド", thread)];
     lines.extend(link_lines(r, now));
     lines.extend(t3_settings_lines(r, home, cwd));
-    lines.push(Line::new(
-        Mark::Skip,
-        "見回り役",
-        "T3 Code の会話には立てない (T3 のスレッドには Notion のコメントを届けない)",
-    ));
     match r.which("hc") {
         Some(hc) => lines.extend(machine_lines(r, &hc)),
         None => lines.push(Line::new(
@@ -1949,13 +1872,12 @@ mod tests {
             extras: true,
             ..base()
         }
-        .with("ls ", ok(r#"{"terminals":[]}"#))
         .with("connect", core_cwd(WIN_HOME));
         let _ = hc_lines(&f, Some(&hub(true)));
         let _ = core_lines(&f, None, Path::new(WIN_HOME));
         let home = paths::home_dir().ok().filter(|h| h.is_dir());
         let cwds = f.cwds.borrow();
-        assert!(cwds.len() >= 4, "{cwds:?}");
+        assert!(cwds.len() >= 3, "{cwds:?}");
         assert!(
             cwds.iter().all(|c| c.as_deref() == home.as_deref()),
             "{cwds:?}"
@@ -1986,10 +1908,6 @@ mod tests {
         assert!(term.detail.contains("claude-code: working"), "{term}");
         let label = by_label(&lines, "label");
         assert_eq!(label.detail, "pjp.role=hub・pjp.ticket=ABC-1");
-        let hubd = by_label(&lines, "見回り役");
-        assert_eq!(hubd.mark, Mark::Ok);
-        assert!(hubd.detail.contains("t5"), "{hubd}");
-        assert!(!f.ran("run "), "動いているのに立てた");
         assert_eq!(by_label(&lines, "hc の machine wsl1").mark, Mark::Ok);
     }
 
@@ -2121,8 +2039,7 @@ mod tests {
         let term = by_label(&lines, "この端末");
         assert_eq!(term.mark, Mark::Warn);
         assert!(term.detail.contains("OSC 7501"), "{term}");
-        // 足し分が無ければ、Notion のコメントとチケットの ID を案内しない
-        assert!(!term.detail.contains("Notion"), "{term}");
+        // 足し分が無ければ、チケットの ID を案内しない
         let label = by_label(&lines, "label");
         assert_eq!(label.mark, Mark::Skip);
         assert!(label.detail.contains("pjp mark name '<主題>'"), "{label}");
@@ -2130,7 +2047,6 @@ mod tests {
         assert_eq!(by_label(&lines, "hc の machine").mark, Mark::Warn);
         let with_extras = Fake { extras: true, ..f };
         let lines = hc_lines(&with_extras, Some(&hub(true)));
-        assert!(by_label(&lines, "この端末").detail.contains("#1"));
         assert!(by_label(&lines, "label").detail.contains("TKT-n"));
     }
 
@@ -2145,55 +2061,21 @@ mod tests {
         .with("machine ls", ok(r#"{"machines":[]}"#));
         let lines = hc_lines(&f, None);
         assert_eq!(by_label(&lines, "この端末").mark, Mark::Ng);
-        assert_eq!(by_label(&lines, "見回り役").mark, Mark::Skip);
     }
 
-    /// 見回り役の行は private な足し分があるときだけ。公開の道具は見回り役を立てない (動いているかだけを見る)
+    /// 足し分があっても無くても、常駐の端末を探す行 (`hc ls --label …`) を出さない・打たない
     #[test]
-    fn hubd_line_is_shown_only_with_extras_and_never_starts_it() {
-        let f = base().with(
-            "ls ",
-            ok(r#"{"terminals":[{"address":"t5","state":"live"}]}"#),
-        );
-        let lines = hc_lines(&f, Some(&hub(true)));
-        assert!(lines.iter().all(|l| l.label != "見回り役"), "{lines:?}");
-        assert!(
-            !f.ran(&format!("ls --json --label {HUBD_LABEL}")),
-            "見回り役を探した"
-        );
-        for (h, want) in [
-            (Some(hub(true)), "動いていない"),
-            (Some(hub(false)), "旧 herdr"),
-            (None, "ハブの外"),
-        ] {
-            let f = Fake {
-                extras: true,
-                ..base()
-            }
-            .with("ls ", ok(r#"{"terminals":[]}"#));
-            let lines = hc_lines(&f, h.as_ref());
-            let hubd = by_label(&lines, "見回り役");
-            assert_eq!(hubd.mark, Mark::Skip, "{hubd}");
-            assert!(hubd.detail.contains(want), "{hubd}");
-            assert!(!f.ran("run "), "立てた: {want}");
+    fn no_resident_line_with_or_without_extras() {
+        for extras in [false, true] {
+            let f = Fake { extras, ..base() };
+            let lines = hc_lines(&f, Some(&hub(true)));
+            assert!(
+                lines.iter().all(|l| !l.label.contains("見回り")),
+                "{lines:?}"
+            );
+            assert!(!f.ran("ls --json --label"), "常駐の端末を探した");
+            assert!(!f.ran("run "), "端末を立てた");
         }
-    }
-
-    #[test]
-    fn hubd_of_another_machine_does_not_count() {
-        // hc ls は別のマシンの端末 (wsl1/t5) も出す。このマシンの見回り役ではない
-        let f = Fake {
-            extras: true,
-            ..base()
-        }
-        .with(
-            "ls ",
-            ok(r#"{"terminals":[{"address":"wsl1/t5","state":"live"}]}"#),
-        );
-        let lines = hc_lines(&f, Some(&hub(true)));
-        let hubd = by_label(&lines, "見回り役");
-        assert_eq!(hubd.mark, Mark::Skip, "{hubd}");
-        assert!(hubd.detail.contains("動いていない"), "{hubd}");
     }
 
     #[test]
@@ -2205,7 +2087,7 @@ mod tests {
             ..Fake::default()
         };
         let lines = hc_lines(&f, Some(&hub(true)));
-        for label in ["この端末", "見回り役", "hc の machine"] {
+        for label in ["この端末", "hc の machine"] {
             assert_eq!(by_label(&lines, label).mark, Mark::Warn, "{label}");
         }
     }
@@ -2636,26 +2518,10 @@ mod tests {
                 "T3 のリンク host-a",
                 "T3 の設定",
                 "T3 の設定",
-                "見回り役",
                 "hc の machine wsl1"
             ]
         );
         assert_eq!(by_label(&lines, "hc の machine wsl1").mark, Mark::Ok);
-    }
-
-    #[test]
-    fn hubd_is_not_started_in_t3() {
-        let home = TempHome::new("hubd");
-        let f = in_t3().with("run ", ok(r#"{"address":"t7"}"#));
-        let lines = t3(&f, &home);
-        let hubd = by_label(&lines, "見回り役");
-        assert_eq!(hubd.mark, Mark::Skip, "{hubd}");
-        assert!(hubd.detail.contains("Notion のコメント"), "{hubd}");
-        assert!(!f.ran("run "), "立てた");
-        assert!(
-            !f.ran(&format!("ls --json --label {HUBD_LABEL}")),
-            "見回り役を探した"
-        );
     }
 
     #[test]
@@ -2822,7 +2688,6 @@ mod tests {
         assert_eq!(by_label(&lines, "T3 のスレッド").mark, Mark::Ok);
         // T3 のリンクは T3 の CLI で見るので、hc が無くても見る
         assert_eq!(by_label(&lines, "T3 のリンク host-a").mark, Mark::Ok);
-        assert_eq!(by_label(&lines, "見回り役").mark, Mark::Skip);
         let hc = by_label(&lines, "hc");
         assert_eq!(hc.mark, Mark::Ng);
         assert!(hc.detail.contains("見張り"), "{hc}");
@@ -3084,8 +2949,7 @@ mod tests {
             [
                 ("Orca の worktree", Mark::Ok),
                 ("Orca", Mark::Ok),
-                ("Orca の repo の登録", Mark::Ok),
-                ("見回り役", Mark::Skip)
+                ("Orca の repo の登録", Mark::Ok)
             ],
             "{lines:?}"
         );
@@ -3100,11 +2964,6 @@ mod tests {
         }
         assert!(!wt.detail.contains("refs/heads"), "{wt}");
         assert!(by_label(&lines, "Orca").detail.contains("1.4.304"));
-        assert!(
-            by_label(&lines, "見回り役")
-                .detail
-                .contains("Notion のコメント")
-        );
         // hc には聞かない (Orca のハブの子は Orca で立てる)。Orca の CLI は PATH の orca
         assert!(
             f.programs.borrow().iter().all(|p| p == "orca"),
@@ -3131,8 +2990,7 @@ mod tests {
             ng.detail.contains("PATH にありません") && ng.detail.contains(ORCA_WT),
             "{ng}"
         );
-        assert_eq!(by_label(&lines, "見回り役").mark, Mark::Skip);
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(f.seen.borrow().is_empty());
     }
 

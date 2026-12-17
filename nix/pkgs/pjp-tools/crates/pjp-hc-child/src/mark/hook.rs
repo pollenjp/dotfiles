@@ -33,10 +33,6 @@ use crate::hc::{Hc, Runner, label_of};
 /// hook の hc の待ち (1 回ごと)。UserPromptSubmit の hook の既定の打ち切り (30 秒) より前に終える。
 const HOOK_HC_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Notion のコメントの頭。見回り役が `<hc from="… pjp-hubd">` の札で包んで届けるが、ユーザーの指示として扱う
-/// (pjp-hc-hub の SKILL.md)。
-pub(super) const NOTION_COMMENT: &str = "[Notion のコメント]";
-
 /// `pjp mark hook <名前> …` (args は `hook` を除いたもの)。いつも 0 を返す。
 pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some((event, rest)) = args.split_first() else {
@@ -78,7 +74,7 @@ pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mu
 }
 
 /// 発言 (UserPromptSubmit の入力の `prompt`) がユーザーのものか (spec §4.4)。頭の貼り付けの包み (`<pasted_content …>`) を
-/// 剥がしてから、子の報告・`hc send` の札 (`<hc …>`。中身が Notion のコメントのものは除く) と、裏の作業の知らせ
+/// 剥がしてから、子の報告・`hc send` の札 (`<hc …>`) と、裏の作業の知らせ
 /// (`<task-notification>`) をユーザーの発言でないとみる。ほか (端末で打った文・panel の答え・ユーザーの貼り付け・
 /// `<bash-input>`・slash command) はユーザーの発言。
 pub fn from_user(prompt: &str) -> bool {
@@ -86,10 +82,7 @@ pub fn from_user(prompt: &str) -> bool {
     if let Some(inner) = after_open_tag(head, "pasted_content") {
         head = inner.trim_start();
     }
-    if let Some(inner) = after_open_tag(head, "hc") {
-        return inner.trim_start().starts_with(NOTION_COMMENT);
-    }
-    after_open_tag(head, "task-notification").is_none()
+    after_open_tag(head, "hc").is_none() && after_open_tag(head, "task-notification").is_none()
 }
 
 /// `text` が札 `<name` (後ろが `>` か空白) で始まれば、開きの札の `>` より後ろを返す (札が閉じていなければ空)。
