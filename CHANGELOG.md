@@ -13,6 +13,7 @@
 
 ## Unreleased
 
+- **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) の「同梱 script の依存ツール」の順を、mise → nix flake → system に変えました。** mise で入るものは `mise.toml` の `[tools]` に全部の桁まで版を固定して書き (Linux も Windows も)、nix flake は mise で用意できないもの (共有ライブラリ・フォント・system の library に依るもの・nixpkgs にしか無い道具) を Linux で用意するときに使います。install-iac-guard の hook (Linux の `install-iac-guard.sh`・Windows の runner) が install を止めたときの文と、`nix/files/claude/skills/README.md` の「script が外部ツールを要求するとき」の順も揃えました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 - **Windows に配る Orca の keybindings.json で、tab の移動に `Ctrl+Tab` (右へ)・`Ctrl+Shift+Tab` (左へ) を足しました。** `win/orca/keybindings.json` の `tab.nextAllTypes`・`tab.previousAllTypes` に足したので、terminal のタブも内部ブラウザのタブも並びの順に動きます (今の `Ctrl+↑↓` も残ります)。Orca の既定で `Ctrl+Tab` を使う `tab.previousRecent` (最近使ったタブへの切り替え) は、同じキーで先に動くので外しました。terminal で効くのは、Orca の設定の「Shortcuts in terminal」が既定の「Orca first」のときです (2026-12-15 に Orca 1.4.286 のコードで確かめました)。反映は Windows で `dotfiles --self-update apply` の後、Orca を起動し直します (`win/README.md` の「Orca の keybindings.json」)。
 
 ## 1.10.0 — 2026-12-17

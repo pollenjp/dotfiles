@@ -1218,7 +1218,7 @@ impl<'a> Iac<'a> {
             if self.hint_win {
                 msg.push_str("\n- Windows の package (winget・scoop・choco) と PowerShell の module は入れない");
             }
-            msg.push_str("\n- system に要る道具は、nix flake の devShell → mise → (その 2 つが無理なわけを述べ、確認を取ってから) system の順で用意する");
+            msg.push_str("\n- system に要る道具は、mise (mise.toml の [tools]) → nix flake の devShell (mise で用意できないもの。Linux だけ) → (その 2 つが無理なわけを述べ、確認を取ってから) system の順で用意する");
             if ps {
                 msg.push_str("\n- ユーザーがこの会話で system・user の環境へ入れると明示したときだけ、コマンドの頭に $env:PJP_ALLOW_INSTALL='1'; を付けて打ち直す (PowerShell の tool。Bash の tool なら PJP_ALLOW_INSTALL=1。自分の判断では付けない)");
             } else {

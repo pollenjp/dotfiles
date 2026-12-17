@@ -1454,7 +1454,7 @@ emit() {
     if ((hint_os)); then
       msg+=$'\n'"- OS の package (apt・brew) は入れない"
     fi
-    msg+=$'\n'"- system に要る道具は、nix flake の devShell → mise → (その 2 つが無理なわけを述べ、確認を取ってから) system の順で用意する"
+    msg+=$'\n'"- system に要る道具は、mise (mise.toml の [tools]) → nix flake の devShell (mise で用意できないもの。Linux だけ) → (その 2 つが無理なわけを述べ、確認を取ってから) system の順で用意する"
     msg+=$'\n'"- ユーザーがこの会話で system・user の環境へ入れると明示したときだけ、コマンドの頭に PJP_ALLOW_INSTALL=1 を付けて打ち直す"
     msg+="(自分の判断では付けない)"
   fi

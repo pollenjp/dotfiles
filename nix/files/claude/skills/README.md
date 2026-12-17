@@ -221,7 +221,7 @@ metadata:
 ## script が外部ツールを要求するとき
 
 `scripts/` に置く script が手元に無いツールを要求する場合、用意する手段は
-**nix flake → mise → system** の順に検討する（ユーザーレベルの `CLAUDE.md` にも書いてある）。
+**mise → nix flake → system** の順に検討する（ユーザーレベルの `CLAUDE.md` にも書いてある）。
 `pip install` / `npm install -g` / `apt install` で環境へ直接入れない。
 
 こちら側の skill は **store へコピーされる**ので、`claude-skills`（作業クローン）とは形が変わる。
