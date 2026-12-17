@@ -177,8 +177,9 @@ reason=$(
        ~/.claude/CLAUDE.md          -> \${REPO}/nix/files/agents/INSTRUCTIONS.md
        ~/.gemini/AGENTS.md          -> 同上 (冒頭は \${REPO}/nix/files/agents/head/linux-*.md)
        ~/.codex/AGENTS.md           -> 同上
-       (「タスク管理」の節だけは \${REPO}/nix/files/agents/INSTRUCTIONS.dev-tracker.md。
-        dotfiles.devTracker.enable のマシンでだけ末尾に連結している)
+       (「タスク管理」の節だけは \${REPO}/nix/files/agents/INSTRUCTIONS.dev-tracker.md
+        (dotfiles.devTracker.enable 時) または INSTRUCTIONS.cc-pages-tracker.md
+        (dotfiles.devTracker.enable = false かつ dotfiles.ccPages.enable 時) を末尾に連結している)
        skills/hc/                   -> 本文は hc の \`hc --skill\` の出力 (hc の版は
                                        nix/pkgs/herdr-core/releases.json)。frontmatter は
                                        nix/pkgs/herdr-core/claude-skill-head.md

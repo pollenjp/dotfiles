@@ -263,7 +263,7 @@ mod tests {
     //! - dotfiles と agent-skills-private (privateSkills が on のときだけ) と同じ名前の skill・mod を兼ねる skill は配らず、⚠ (manual) で知らせる。
     //!   agent-skills-private の SKILL.md に pjp-public-export: true がある両持ちは配らず、⚠ にしない (張らない行だけ)
     //!   前に配っていたら片付ける
-    //! - agy と codex は無効 skill (pjp-t3-hub・devTracker が off なら pjp-dev-tracker) を配らない
+    //! - agy と codex は無効 skill (pjp-t3-hub・devTracker が off なら pjp-dev-tracker・!(!devTracker && windowsCcPages) なら pjp-cc-pages-tracker) を配らない
     //! - clone から消えた skill は片付け、手で置いた skill には触らない
     //! - clone が無ければ manual (dotfiles --self-update を勧める)。clone に skills/ が無ければ manual で、前に配ったものを残す。
     //!   clone の場所は AGENT_SKILLS_DIR が隣より先に効く
@@ -304,6 +304,10 @@ mod tests {
             t.write(
                 "g/agent-skills/skills/pjp-t3-hub/SKILL.md",
                 "---\nname: pjp-t3-hub\ndescription: t\n---\n",
+            );
+            t.write(
+                "g/agent-skills/skills/pjp-cc-pages-tracker/SKILL.md",
+                "---\nname: pjp-cc-pages-tracker\ndescription: cc\n---\n",
             );
             t.write(
                 "g/agent-skills/skills/pjp-clash-dot/SKILL.md",
@@ -439,12 +443,36 @@ mod tests {
             !e.home(".gemini/config/skills/pjp-t3-hub").exists(),
             "無効 skill"
         );
+        assert!(
+            !e.home(".gemini/config/skills/pjp-cc-pages-tracker")
+                .exists(),
+            "windowsCcPages が off なので無効 skill"
+        );
 
         let (o, out) = e.run(Agent::Codex, PRIVATE_TOOLS, apply());
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
         assert!(e.home(".codex/skills/pjp-pub/SKILL.md").is_file());
         assert!(!e.home(".codex/skills/pjp-claude-only").exists());
         assert!(!e.home(".codex/skills/pjp-t3-hub").exists(), "無効 skill");
+        assert!(
+            !e.home(".codex/skills/pjp-cc-pages-tracker").exists(),
+            "windowsCcPages が off なので無効 skill"
+        );
+
+        // devTracker = false && windowsCcPages = true なら agy・codex にも pjp-cc-pages-tracker を配る
+        let cc_tools = format!("{TOOLS}windowsCcPages = true\n");
+        let (o, out) = e.run(Agent::Agy, &cc_tools, apply());
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(
+            e.home(".gemini/config/skills/pjp-cc-pages-tracker/SKILL.md")
+                .is_file()
+        );
+        let (o, out) = e.run(Agent::Codex, &cc_tools, apply());
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(
+            e.home(".codex/skills/pjp-cc-pages-tracker/SKILL.md")
+                .is_file()
+        );
 
         let (o, _) = e.run(Agent::Claude, PRIVATE_TOOLS, Mode::Check);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");

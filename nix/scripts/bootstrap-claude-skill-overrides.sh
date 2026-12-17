@@ -38,7 +38,7 @@
 #
 #   ~/.local/state/dotfiles/claude-skill-overrides.json
 #       home-manager が置く host option の値 (nix/home/modules/claude.nix)。skillOverrides に merge する map そのもの
-#       ({"pjp-dev-tracker":"off","pjp-t3-hub":"off"})。無ければ、option を含む世代へまだ switch していないので、警告してこの分だけ飛ばす。
+#       ({"pjp-cc-pages-tracker":"off","pjp-dev-tracker":"off","pjp-t3-hub":"off"})。無ければ、option を含む世代へまだ switch していないので、警告してこの分だけ飛ばす。
 #   ~/.claude/skills/*/SKILL.md
 #       frontmatter の metadata の pjp-pack (pack の割り当て。空白で区切って複数の pack を書ける)。yq の無いマシンでも
 #       読めるよう、決まった形だけを awk で読む (下の skill_pack)。pack の入口は ~/.claude/skills/pjp-pack-<pack>/SKILL.md
@@ -111,7 +111,8 @@ Claude Code の skill の見え方 (skillOverrides) を ~/.claude/settings.json 
   bootstrap-claude-skill-overrides.sh -h, --help  これ
 
 書く key と値:
-  host option の skill (pjp-dev-tracker)        on / off (dotfiles.claude.devTracker.enable)
+  host option の skill (pjp-cc-pages-tracker)   on / off (!devTracker.enable && ccPages.enable)
+  host option の skill (pjp-dev-tracker)        on / off (dotfiles.devTracker.enable)
   host option の skill (pjp-t3-hub)             off (どのホストでも。Windows の T3 Code の会話だけが T3 の --settings で on にする)
   pack の skill (SKILL.md の metadata.pjp-pack)  name-only (書いた pack のどれかの入口 pjp-pack-<pack> があるときだけ)
   claude.ai から同期された skill                anthropic-skills:<名前> を user-invocable-only
@@ -254,8 +255,8 @@ fi
 host_values='{}'
 if [[ ! -r ${generated} ]]; then
   warn "生成ファイルがありません: ${generated}" \
-    "dotfiles.claude.devTracker.enable を持つ世代へ先に home-manager switch してください。" \
-    "host option の skill (pjp-dev-tracker・pjp-t3-hub) の分は飛ばします。"
+    "dotfiles.devTracker.enable 等を持つ世代へ先に home-manager switch してください。" \
+    "host option の skill (pjp-cc-pages-tracker・pjp-dev-tracker・pjp-t3-hub) の分は飛ばします。"
 elif ! host_values=$(jq -c -e 'if type == "object" then . else error("not an object") end' "${generated}" 2>/dev/null); then
   echo "${generated} が skillOverrides の map (JSON object) ではありません。" >&2
   exit 1

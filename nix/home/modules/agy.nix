@@ -7,7 +7,8 @@
 # 配置するもの:
 #   - ~/.gemini/AGENTS.md
 #       files/agents/head/linux-agy.md + files/agents/INSTRUCTIONS.md (agy 向け展開)
-#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md)
+#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md、
+#          それ以外で ccPages.enable なら files/agents/INSTRUCTIONS.cc-pages-tracker.md)
 #   - ~/.gemini/config/skills/<name>
 #       files/claude/skills/* のうち無効 skill (pjp-t3-hub) と README.md を除いた公開 skill、
 #       および hc (herdrCore.enable) の skill。public な agent-skills の skill は setup の bootstrap-agent-skills.sh が配る。
@@ -51,11 +52,22 @@ let
   baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
 
   # Antigravity は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
-  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
+  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外し、
+  # pjp-cc-pages-tracker は devTracker が off かつ ccPages が on のときだけ有効にする。
+  ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
+  taskTracker =
+    if config.dotfiles.devTracker.enable then
+      "INSTRUCTIONS.dev-tracker.md"
+    else if ccPagesTracker then
+      "INSTRUCTIONS.cc-pages-tracker.md"
+    else
+      null;
+
   disabledSkills = [
     "pjp-t3-hub"
   ]
-  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
+  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker"
+  ++ lib.optional (!ccPagesTracker) "pjp-cc-pages-tracker";
 
   # Antigravity のグローバル AGENTS.md は 24,000 bytes 上限で切り詰められるので、超えたら build で止める
   agentsMd = agentRender.composeInstructions {
@@ -63,7 +75,7 @@ let
     target = "agy";
     agentsDir = agentsRoot;
     head = "head/linux-agy.md";
-    devTracker = config.dotfiles.devTracker.enable;
+    tracker = taskTracker;
     maxBytes = 24000;
     maxBytesMessage = "agy.nix: 生成された ~/.gemini/AGENTS.md が 24,000 bytes を超えています。Antigravity は 24,000 bytes を超えた行を切り詰めるため、linux-agy.md または共通指示 (INSTRUCTIONS.md) を見直してください";
   };

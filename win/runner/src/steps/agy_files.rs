@@ -3,8 +3,8 @@
 //!
 //! | 置くもの | 置き方 |
 //! | --- | --- |
-//! | `%USERPROFILE%\.gemini\AGENTS.md` | `win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` (+ `devTracker` なら `INSTRUCTIONS.dev-tracker.md`) を `agy` 向けにレンダリング。24,000 bytes 上限を検査し、記録つきコピーで配置 |
-//! | `%USERPROFILE%\.gemini\config\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`)・`pjp-targets` 対象外を除いた公開 skill を実体ファイルとして展開配置 (Windows `agy` の junction バグを根本解消) |
+//! | `%USERPROFILE%\.gemini\AGENTS.md` | `win/agy/AGENTS.windows.md` + `nix/files/agents/INSTRUCTIONS.md` (+ `devTracker` なら `INSTRUCTIONS.dev-tracker.md`、それ以外で `windowsCcPages` なら `INSTRUCTIONS.cc-pages-tracker.md`) を `agy` 向けにレンダリング。24,000 bytes 上限を検査し、記録つきコピーで配置 |
+//! | `%USERPROFILE%\.gemini\config\skills\` | `nix/files/claude/skills/` のうち `README.md`・`win/claude-code/skip-skills.txt`・`pjp-t3-hub`・(!`devTracker` なら `pjp-dev-tracker`)・(!`(!devTracker && windowsCcPages)` なら `pjp-cc-pages-tracker`)・`pjp-targets` 対象外を除いた公開 skill を実体ファイルとして展開配置 (Windows `agy` の junction バグを根本解消) |
 //! | `%USERPROFILE%\.gemini\config\hooks\dotfiles-agy.exe` | この runner の exe の写し (`agy-hook` / `agy-statusline` の口) |
 //! | `%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` | この runner の exe の写し (`GIT_CONFIG_*` と `GCM_INTERACTIVE=never` を渡して `agy.exe` を起動するラッパー)。置き場をユーザー PATH の末尾へ追加 |
 
@@ -212,7 +212,7 @@ pub(crate) fn go_escape_arg(s: &str) -> String {
     out
 }
 
-/// 無効 skill をまとめた skip 一覧を返す (skip-skills.txt + 常時無効の pjp-t3-hub + !devTracker 時の pjp-dev-tracker)。
+/// 無効 skill をまとめた skip 一覧を返す (skip-skills.txt + 常時無効の pjp-t3-hub + !devTracker 時の pjp-dev-tracker + !(!devTracker && windowsCcPages) 時の pjp-cc-pages-tracker)。
 pub fn disabled_skills(ctx: &Ctx) -> Result<Vec<String>, String> {
     let skip_path = ctx.repo_path(SKIP_SKILLS);
     let text = std::fs::read_to_string(&skip_path)
@@ -223,11 +223,16 @@ pub fn disabled_skills(ctx: &Ctx) -> Result<Vec<String>, String> {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect();
+    let dev_tracker = ctx.host.tool("devTracker");
+    let cc_pages_tracker = !dev_tracker && ctx.host.tool("windowsCcPages");
     if !list.iter().any(|s| s == "pjp-t3-hub") {
         list.push("pjp-t3-hub".to_string());
     }
-    if !ctx.host.tool("devTracker") && !list.iter().any(|s| s == "pjp-dev-tracker") {
+    if !dev_tracker && !list.iter().any(|s| s == "pjp-dev-tracker") {
         list.push("pjp-dev-tracker".to_string());
+    }
+    if !cc_pages_tracker && !list.iter().any(|s| s == "pjp-cc-pages-tracker") {
+        list.push("pjp-cc-pages-tracker".to_string());
     }
     Ok(list)
 }
@@ -283,6 +288,7 @@ impl Step for AgyFiles {
         match agents_md(
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
+            ctx.host.tool("windowsCcPages"),
             agent_render::host_of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &gemini.join("AGENTS.md"), "AGENTS.md"),
@@ -366,18 +372,26 @@ pub(crate) fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, dest_base
     }
 }
 
-/// Windows の `~/.gemini/AGENTS.md` の中身を組み立てる。改行は LF に揃え、24,000 bytes 上限を検査する。
+/// Windows の `~/.gemini/AGENTS.md` の中身を組み立てる。改行は LF に揃え、24,000 bytes 上限を検査する (dotfiles の共通指示なので public)。
+/// タスク管理節は 3 択: `dev_tracker` が true なら dev-tracker、false かつ `cc_pages` が true なら cc-pages-tracker、どちらも false なら連結なし。
 pub fn agents_md(
     repo: &Path,
     dev_tracker: bool,
+    cc_pages: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
     let path = |rel: &str| join_segments(repo, rel);
-    let dt = dev_tracker.then(|| path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"));
+    let tracker = if dev_tracker {
+        Some(path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"))
+    } else if cc_pages {
+        Some(path("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md"))
+    } else {
+        None
+    };
     let out = agent_render::compose_instructions_files(
         &path(WINDOWS_HEAD),
         &path("nix/files/agents/INSTRUCTIONS.md"),
-        dt.as_deref(),
+        tracker.as_deref(),
         &agent_render::instructions_options(Agent::Agy, host),
     )?;
     let bytes = out.into_bytes();
@@ -446,8 +460,8 @@ pub(crate) fn sync_exe(ctx: &mut Ctx, mode: Mode, dest: &Path, label: &str) -> O
 mod tests {
     //! ## 確かめること
     //!
-    //! - AGENTS.md は Windows 冒頭 + 共通 INSTRUCTIONS.md (+ devTracker ならタスク管理節) を agy 向け展開して組み立て、24,000 bytes 上限を検査する
-    //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md) が 24,000 bytes 以下で組み立てられる
+    //! - AGENTS.md は Windows 冒頭 + 共通 INSTRUCTIONS.md (+ devTracker / windowsCcPages の 3 択タスク管理節) を agy 向け展開して組み立て、24,000 bytes 上限を検査する
+    //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md / INSTRUCTIONS.cc-pages-tracker.md) が 24,000 bytes 以下で組み立てられる
     //! - 公開 skill は ~/.gemini/config/skills/ へ実体ファイルとして展開され (@SKILL_DIR@ 置換)、README.md・skip-skills.txt・pjp-t3-hub・claude 専用 skill は入らない
     //! - dotfiles-agy.exe と agy-git.exe が写され、%LOCALAPPDATA%\dotfiles\bin がユーザー PATH に追加される
     //! - cmd /c 向けの exe パス解決は通常パスをそのまま返し、空白や cmd 特殊文字を含む場合は 8.3 短縮パス (hooks はさらに相対パス) へフォールバックする
@@ -481,6 +495,10 @@ mod tests {
             t.write(
                 "g/dotfiles/nix/files/agents/INSTRUCTIONS.dev-tracker.md",
                 "## タスク管理\n\nチケット\n",
+            );
+            t.write(
+                "g/dotfiles/nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md",
+                "## タスク管理\n\ncc-pages\n",
             );
             t.write(
                 "g/dotfiles/nix/files/claude/skills/pjp-a/SKILL.md",
@@ -547,16 +565,31 @@ mod tests {
     #[test]
     fn composes_agents_md_and_enforces_limit() {
         let e = Env::new();
-        let with_dt =
-            String::from_utf8(agents_md(&e.repo(), true, agent_render::Host::default()).unwrap())
-                .unwrap();
+        let with_dt = String::from_utf8(
+            agents_md(&e.repo(), true, false, agent_render::Host::default()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             with_dt,
             "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n\n## タスク管理\n\nチケット\n"
         );
-        let without_dt =
-            String::from_utf8(agents_md(&e.repo(), false, agent_render::Host::default()).unwrap())
-                .unwrap();
+        let with_both = String::from_utf8(
+            agents_md(&e.repo(), true, true, agent_render::Host::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(with_both, with_dt);
+        let with_cc = String::from_utf8(
+            agents_md(&e.repo(), false, true, agent_render::Host::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            with_cc,
+            "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n\n## タスク管理\n\ncc-pages\n"
+        );
+        let without_dt = String::from_utf8(
+            agents_md(&e.repo(), false, false, agent_render::Host::default()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             without_dt,
             "# 指示\n\nWindows agy 冒頭\n\n## 共通\n\n日本語\n"
@@ -565,7 +598,7 @@ mod tests {
         let huge = format!("## 共通\n\n{}\n", "a".repeat(25_000));
         e.t.write("g/dotfiles/nix/files/agents/INSTRUCTIONS.md", &huge);
         assert!(
-            agents_md(&e.repo(), false, agent_render::Host::default())
+            agents_md(&e.repo(), false, false, agent_render::Host::default())
                 .unwrap_err()
                 .contains("24000")
         );
@@ -574,12 +607,15 @@ mod tests {
     #[test]
     fn real_repo_agents_md_is_under_limit() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let without = agents_md(&repo, false, agent_render::Host::default()).unwrap();
-        let with = agents_md(&repo, true, agent_render::Host::default()).unwrap();
+        let without = agents_md(&repo, false, false, agent_render::Host::default()).unwrap();
+        let with_dt = agents_md(&repo, true, false, agent_render::Host::default()).unwrap();
+        let with_cc = agents_md(&repo, false, true, agent_render::Host::default()).unwrap();
         assert!(without.len() <= MAX_AGENTS_BYTES);
-        assert!(with.len() <= MAX_AGENTS_BYTES);
+        assert!(with_dt.len() <= MAX_AGENTS_BYTES);
+        assert!(with_cc.len() <= MAX_AGENTS_BYTES);
         assert!(!without.starts_with(b"---"));
-        assert!(!String::from_utf8_lossy(&with).contains("<!-- @agent:"));
+        assert!(!String::from_utf8_lossy(&with_dt).contains("<!-- @agent:"));
+        assert!(String::from_utf8_lossy(&with_cc).contains("pjp-cc-pages-tracker"));
     }
 
     #[test]

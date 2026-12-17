@@ -7,8 +7,9 @@
 # 配置するもの:
 #   - ~/.codex/AGENTS.md
 #       files/agents/head/linux-codex.md + files/agents/INSTRUCTIONS.md
-#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md) を codex 向けに展開したもの
-#       (32,768 bytes 上限を評価時 assert で検査)
+#       + (devTracker.enable なら files/agents/INSTRUCTIONS.dev-tracker.md、
+#          それ以外で ccPages.enable なら files/agents/INSTRUCTIONS.cc-pages-tracker.md) を codex 向けに展開したもの
+#       (32,768 bytes 上限を build 時に検査)
 #   - ~/.codex/skills/<name>/
 #       files/claude/skills/* のうち無効 skill・gatedSkills・pjp-targets 対象外を除いた公開 skill を
 #       codex 向けに展開して実体配置 (SKILL.md・references/**・pjp-env.txt)、
@@ -52,11 +53,22 @@ let
   baseSkills = builtins.filter (groups.linuxSkillOn config.dotfiles) gatedSkills;
 
   # Codex は skillOverrides を持たないため、無効にすべき skill は配置自体を除外する。
-  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外する。
+  # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外し、
+  # pjp-cc-pages-tracker は devTracker が off かつ ccPages が on のときだけ有効にする。
+  ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
+  taskTracker =
+    if config.dotfiles.devTracker.enable then
+      "INSTRUCTIONS.dev-tracker.md"
+    else if ccPagesTracker then
+      "INSTRUCTIONS.cc-pages-tracker.md"
+    else
+      null;
+
   disabledSkills = [
     "pjp-t3-hub"
   ]
-  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
+  ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker"
+  ++ lib.optional (!ccPagesTracker) "pjp-cc-pages-tracker";
 
   # Codex CLI のグローバル AGENTS.md は 32,768 bytes 上限 (project_doc_max_bytes 既定) なので、超えたら build で止める
   agentsMd = agentRender.composeInstructions {
@@ -64,7 +76,7 @@ let
     target = "codex";
     agentsDir = agentsRoot;
     head = "head/linux-codex.md";
-    devTracker = config.dotfiles.devTracker.enable;
+    tracker = taskTracker;
     maxBytes = 32768;
     maxBytesMessage = "codex.nix: 生成された ~/.codex/AGENTS.md が 32,768 bytes を超えています。Codex CLI の既定上限 (32,768 bytes) を超えると切り詰められるため、head/linux-codex.md または共通節を見直してください";
   };

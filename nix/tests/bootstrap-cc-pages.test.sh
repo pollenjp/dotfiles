@@ -19,18 +19,15 @@
 #   - addr の host が 127.0.0.1 でなければ、その host のまま
 #   - config.toml に addr が無ければ既定の http://localhost:7777
 #
-# 手元の clone の取得 (TKT-221。clone の URL は固定なので、clone は見ない):
+# 取得 (public OSS のため資格情報なしの HTTPS で取得):
 #
-#   - gitViaGh のマシン (~/.local/state/dotfiles/git-via-gh.json の enable が true) では、gh の資格情報
-#     (git gh) で取得して fast-forward する
-#   - git gh で取れなければ ssh (git) で取り直し、setup の最後のまとめにも警告を残す
-#   - 履歴が分岐していたら fast-forward できない警告だけを出し、ssh で取り直さない (手元の commit は残す)
+#   - 既定の clone URL は https://github.com/pollenjp/cc-pages.git (--dry-run で確認)
+#   - CC_PAGES_URL を渡すと、gh・git-gh・SSH 鍵なしで bare repo から clone できる
+#   - 既存 clone の fetch は、origin が SSH URL でも HTTPS に読み替える (-c url.https://github.com/.insteadOf=...) よう git を呼び、fast-forward する
+#   - 履歴が分岐していたら fast-forward できない警告だけを出し、手元の commit は残す
 #
 # ビルド: go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS の頭に足して起こす (前の値は後ろに残す)。
 # go が mise の shim でも、[settings] を持つ clone の mise.toml を「not trusted」で止めないため。
-#
-# git gh の代わりに偽の git-gh を置く (引数を書き留めて本物の git に渡すか、落ちる)。gh も偽物で、
-# auth token の終了コードだけを返す。
 
 set -u -o pipefail
 
@@ -113,32 +110,20 @@ for c in git mkdir dirname cat rm ln env sed; do
   ln -s "${p}" "${sys_bin}/${c}"
 done
 
-# 偽の gh と git-gh。gh は auth token なら FAKE_GH_AUTH_RC で終わる。git-gh は引数を GITGH_LOG に書き、
-# FAKE_GITGH_FAIL=1 なら落ち、でなければ本物の git に渡す (gh の資格情報で通った代わり)。shebang は $BASH
-# から作る (サンドボックスに /usr/bin/env が無い)
+# 偽の git ラッパー (引数を GIT_LOG に記録してから本物の git に渡す)。gh や git-gh は PATH に置かない
+real_git=$(command -v git)
 fakebin="${work}/fake-bin"
 mkdir -p "${fakebin}"
 {
   printf '#!%s\n' "${BASH}"
-  cat <<'EOF'
-if [[ ${1-} == auth && ${2-} == token ]]; then
-  exit "${FAKE_GH_AUTH_RC:-0}"
+  cat <<EOF
+if [[ -n \${GIT_LOG-} ]]; then
+  printf '%s\n' "\$*" >>"\${GIT_LOG}"
 fi
-exit 0
+exec "${real_git}" "\$@"
 EOF
-} >"${fakebin}/gh"
-{
-  printf '#!%s\n' "${BASH}"
-  cat <<'EOF'
-printf '%s\n' "$*" >>"${GITGH_LOG}"
-if [[ ${FAKE_GITGH_FAIL-} == 1 ]]; then
-  echo "git-gh (偽物): gh の資格情報で通れませんでした" >&2
-  exit 128
-fi
-exec git "$@"
-EOF
-} >"${fakebin}/git-gh"
-chmod +x "${fakebin}/gh" "${fakebin}/git-gh"
+} >"${fakebin}/git"
+chmod +x "${fakebin}/git"
 
 # 手元の「GitHub」: bare repo と、そこへ commit を足すための作業用の clone。script には別の clone (cc) を渡す
 bare="${work}/cc-remote.git"
@@ -149,7 +134,6 @@ printf 'package main\n' >"${work}/cc-author/main.go"
 git -C "${work}/cc-author" add -A
 git -C "${work}/cc-author" commit --quiet -m first
 git -C "${work}/cc-author" push --quiet origin HEAD:main
-git clone --quiet "${bare}" "${work}/cc"
 # bare repo へ 1 行足した commit を送る。$1: 足す行
 remote_commit() {
   printf '%s\n' "$1" >>"${work}/cc-author/main.go"
@@ -157,59 +141,72 @@ remote_commit() {
   git -C "${work}/cc-author" push --quiet origin HEAD:main
 }
 
-# --dir の clone (cc) を取得するところまで流す。$1: HOME。状態ファイル ({"enable":true}) を置き、偽の gh・
-# git-gh と要るコマンドだけの PATH で流す。stdout・stderr・終了コード・git-gh の書き留めを <HOME>/ に残す
+# --dir の clone (cc) を取得するところまで流す。$1: HOME。gh・git-gh の無い PATH で流す。
 run_fetch() {
   local h=$1
-  mkdir -p "${h}/.local/state/dotfiles"
-  printf '%s\n' '{"enable":true}' >"${h}/.local/state/dotfiles/git-via-gh.json"
-  env HOME="${h}" PATH="${fakebin}:${sys_bin}" GITGH_LOG="${h}/gitgh.log" \
+  mkdir -p "${h}"
+  env HOME="${h}" PATH="${fakebin}:${sys_bin}" GIT_LOG="${h}/git.log" \
     "${BASH}" "${script}" --dir "${work}/cc" >"${h}/out" 2>"${h}/err"
   echo $? >"${h}/rc"
 }
-fetch_detail() { printf 'rc=%s\nout=%s\nerr=%s' "$(cat "$1/rc")" "$(cat "$1/out")" "$(cat "$1/err")"; }
+fetch_detail() { printf 'rc=%s\nout=%s\nerr=%s\ngit.log=%s' "$(cat "$1/rc")" "$(cat "$1/out")" "$(cat "$1/err")" "$(cat "$1/git.log" 2>/dev/null)"; }
 
 echo "== bootstrap-cc-pages.sh の取得: ${script}"
 
-# 5. gitViaGh のマシン: gh の資格情報 (git gh) で取得して進め、ビルドの手前 (go が無い) まで進む
+# 5. 既定の clone URL は HTTPS (https://github.com/pollenjp/cc-pages.git)
+h="${work}/t5-dry"
+mkdir -p "${h}"
+env HOME="${h}" PATH="${sys_bin}" "${BASH}" "${script}" --dir "${h}/new-clone" --dry-run >"${h}/out" 2>"${h}/err"
+echo $? >"${h}/rc"
+if [[ $(cat "${h}/rc") == 0 ]] \
+  && grep -qF "git clone https://github.com/pollenjp/cc-pages.git ${h}/new-clone" "${h}/out"; then
+  ok "既定の clone URL は HTTPS (https://github.com/pollenjp/cc-pages.git)"
+else
+  ng "既定の clone URL" "$(fetch_detail "${h}")"
+fi
+
+# 6. CC_PAGES_URL を使って、gh・git-gh・SSH 鍵なしで bare repo から clone できる
+h="${work}/t6-clone"
+mkdir -p "${h}"
+env HOME="${h}" PATH="${fakebin}:${sys_bin}" CC_PAGES_URL="${bare}" GIT_LOG="${h}/git.log" \
+  "${BASH}" "${script}" --dir "${work}/cc" >"${h}/out" 2>"${h}/err"
+echo $? >"${h}/rc"
+if [[ $(cat "${h}/rc") == 0 && $(git -C "${work}/cc" rev-parse HEAD) == $(git -C "${bare}" rev-parse main) ]] \
+  && grep -q 'go が見つかりません' "${h}/err"; then
+  ok "CC_PAGES_URL を使って資格情報なしで clone できる"
+else
+  ng "HTTPS clone" "$(fetch_detail "${h}")"
+fi
+
+# 7. 既存 clone の fetch は、SSH origin でも HTTPS に読み替える設定を付けて git を呼び、fast-forward する
 remote_commit second
-h="${work}/t5"
+h="${work}/t7-fetch"
 run_fetch "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(git -C "${work}/cc" rev-parse HEAD) == $(git -C "${bare}" rev-parse main) ]] \
-  && grep -q 'fetch' "${h}/gitgh.log" 2>/dev/null && grep -q 'gh の資格情報 (HTTPS) で取りました。' "${h}/out" \
+  && grep -qF 'url.https://github.com/.insteadOf=git@github.com:' "${h}/git.log" \
+  && grep -qF 'url.https://github.com/.insteadOf=ssh://git@github.com/' "${h}/git.log" \
+  && grep -q 'fetch' "${h}/git.log" \
   && grep -q 'go が見つかりません' "${h}/err"; then
-  ok "gitViaGh のマシンでは gh の資格情報 (git gh) で取得して進める"
+  ok "既存 clone の fetch は SSH origin を HTTPS に読み替える設定付きで取得して進める"
 else
-  ng "gh で取得" "$(fetch_detail "${h}")"
+  ng "HTTPS fetch" "$(fetch_detail "${h}")"
 fi
 
-# 6. git gh で取れなければ ssh (git) で取り直し、まとめにも警告を残す
-remote_commit third
-h="${work}/t6"
-FAKE_GITGH_FAIL=1 DOTFILES_SETUP_WARNINGS="${h}/warnings" run_fetch "${h}"
-if [[ $(cat "${h}/rc") == 0 && $(git -C "${work}/cc" rev-parse HEAD) == $(git -C "${bare}" rev-parse main) ]] \
-  && grep -q '取り直します' "${h}/out" \
-  && [[ $(head -n 1 "${h}/warnings" 2>/dev/null) == 'gh の資格情報では取れず、ssh (ssh-agent) で取りました。' ]]; then
-  ok "git gh で取れなければ ssh で取り直し、まとめにも警告を残す"
-else
-  ng "gh で落ちて ssh で取る" "$(fetch_detail "${h}")"$'\n'"warnings=$(cat "${h}/warnings" 2>/dev/null)"
-fi
-
-# 7. 履歴が分岐している: fast-forward できない警告だけを出し、ssh で取り直さない (手元の commit は残す)
+# 8. 履歴が分岐している: fast-forward できない警告だけを出し、手元の commit は残す
 printf 'local\n' >>"${work}/cc/main.go"
 git -C "${work}/cc" commit --quiet -am local
 local_head=$(git -C "${work}/cc" rev-parse HEAD)
-remote_commit fourth
-h="${work}/t7"
+remote_commit third
+h="${work}/t8-diverge"
 run_fetch "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(git -C "${work}/cc" rev-parse HEAD) == "${local_head}" ]] \
-  && grep -q 'fast-forward できませんでした' "${h}/err" && ! grep -q '取り直します' "${h}/out"; then
-  ok "履歴が分岐していたら fast-forward できない警告だけを出し、ssh で取り直さない"
+  && grep -q 'fast-forward できませんでした' "${h}/err"; then
+  ok "履歴が分岐していたら fast-forward できない警告を出し、手元の commit を残す"
 else
   ng "履歴の分岐" "$(fetch_detail "${h}")"
 fi
 
-# 8. ビルド: go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS の頭に足して (前の値は後ろに残して) 起こす。
+# 9. ビルド: go は clone の中で、clone を MISE_TRUSTED_CONFIG_PATHS の頭に足して (前の値は後ろに残して) 起こす。
 # 偽の go は build なら cwd と MISE_TRUSTED_CONFIG_PATHS を書き留めて -o のファイルを作る
 gobin="${work}/go-bin"
 mkdir -p "${gobin}"
@@ -224,9 +221,9 @@ exit 0
 EOF
 } >"${gobin}/go"
 chmod +x "${gobin}/go"
-h="${work}/t8"
+h="${work}/t9-build"
 mkdir -p "${h}"
-env HOME="${h}" PATH="${gobin}:${fakebin}:${sys_bin}" GO_LOG="${h}/go.log" MISE_TRUSTED_CONFIG_PATHS=/before \
+env HOME="${h}" PATH="${gobin}:${sys_bin}" GO_LOG="${h}/go.log" MISE_TRUSTED_CONFIG_PATHS=/before \
   "${BASH}" "${script}" --dir "${work}/cc" --no-pull >"${h}/out" 2>"${h}/err"
 echo $? >"${h}/rc"
 if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/go.log" 2>/dev/null) == "cwd=${work}/cc"$'\n'"trusted=${work}/cc:/before" ]] \

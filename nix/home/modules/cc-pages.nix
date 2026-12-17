@@ -9,17 +9,14 @@
 #
 # ## なぜ Nix (flake input) でバイナリを配らないのか
 #
-# cc-pages は **private** で、dotfiles は **public**。flake input にすると:
-#
-#   - public な flake.lock に private repo の URL と rev が載る
-#   - GitHub Actions の `nix flake check` が fetch できずに落ちる
-#
-# claude-skills とまったく同じ理由。詳しくは bootstrap-claude-skills.sh の冒頭。
+# cc-pages (pollenjp/cc-pages) は public OSS だが、flake input にすると cc-pages を更新するたびに
+# dotfiles の flake.lock を上げる PR が要る。bootstrap-agent-skills.sh と同じく、
+# bootstrap-cc-pages.sh が HTTPS (資格情報なし) で clone / 更新して手元で go build する形にしている。
 #
 # ## バイナリが無いマシンで失敗しないこと
 #
-# dotfiles は public なので、cc-pages を取れないマシン (鍵が無い、オフライン、
-# そもそも使わない) でも switch は通したい。unit を無条件に起動すると、そういう
+# ネットワーク制限やオフライン、go がまだ入っていない環境など、cc-pages を取得・ビルドできていない
+# マシンでも switch は通したい。unit を無条件に起動すると、そういう
 # マシンで `cc-pages.service` が failed のまま残り、`systemctl --user status` が
 # 常に赤くなる。
 #
@@ -56,8 +53,8 @@
 #
 # ## cc-pages を入れるホストだけ
 #
-# unit と config.toml は dotfiles.ccPages.enable のホストにだけ置く (既定はグループ all だけ on。private な repo を clone して
-# build する Claude Code の道具なので、minimum のホストは使うときに足す)。false のホストでは setup も
+# unit と config.toml は dotfiles.ccPages.enable のホストにだけ置く (既定はグループ all だけ on。go build が要る
+# 道具なので、minimum のホストは使うときに足す)。false のホストでは setup も
 # bootstrap-cc-pages を飛ばす。Claude Code の footer の規則と status line の 📄top は cc-pages が無くても置く (リンクが開けないだけ)。
 { config, lib, ... }:
 

@@ -117,7 +117,7 @@ let
     in
     lib.foldl' (acc: name: acc // filesOf name) pluginFiles renderNames;
 
-  # OS・エージェント別の冒頭 (agentsDir/<head>) + 共通指示 (agentsDir/INSTRUCTIONS.md) (+ devTracker なら INSTRUCTIONS.dev-tracker.md) を
+  # OS・エージェント別の冒頭 (agentsDir/<head>) + 共通指示 (agentsDir/INSTRUCTIONS.md) (+ tracker が非 null なら agentsDir/<tracker>) を
   # target 向けに render した derivation (ファイル)。agentsDir は dir ごと store に入れ、@include は agentsDir の中だけを読む。
   # maxBytes を渡せば、render した中身がそれを超えたら build を止める (止める文は maxBytesMessage)
   composeInstructions =
@@ -125,7 +125,7 @@ let
       target,
       agentsDir,
       head,
-      devTracker,
+      tracker ? null,
       host,
       maxBytes ? null,
       maxBytesMessage ? "",
@@ -134,7 +134,7 @@ let
       ''
         pjp-render compose-instructions --agent ${target} \
           --head "${agentsDir}/${head}" --common "${agentsDir}/INSTRUCTIONS.md" \
-          ${lib.optionalString devTracker ''--dev-tracker "${agentsDir}/INSTRUCTIONS.dev-tracker.md"''} \
+          ${lib.optionalString (tracker != null) ''--dev-tracker "${agentsDir}/${tracker}"''} \
           --include-root "${agentsDir}" \
           --host ${lib.escapeShellArg (hostArg host)} --visibility public >"$out"
       ''

@@ -158,8 +158,12 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 
 - `<worktree のパス>` と `<英字>` は立てる前に決まる。`pjp child new … --dry-run` の出力 (名前が重なると `-2` が付く。
   英字は `子 A` の A) を写す
+<!-- @host: devTracker -->
 - 雛形はチケットを持たない形。Dev Tracker のチケットのあるホストでは、足し分の skill `pjp-hc-child-private` (skill の一覧に
   あれば) のとおり、チケットの行を足す
+<!-- @else -->
+- 雛形はチケットを持たない形。`cc-pages` があれば、進め方に「`pjp-cc-pages-tracker` に沿い `cc-pages` (`status`/`new`/`link`) へ記録」を足す
+<!-- @end -->
 - 方針の承認 (ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回) は指揮役が持つ。ユーザーの指示が
   直す中身と PR までを言っていれば、それを承認として「方針はユーザーが指示済み」の行を残す。言っていなければその行を消す
   (子は案を書いて止まるので、指揮役がユーザーに聞いて答えを送る)
