@@ -5968,7 +5968,7 @@ store の binary は書き換えられないので、端末で `ntn update` を�
    curl -fsSI https://ntn.dev/releases/v<版>/ntn-x86_64-unknown-linux-musl.tar.gz | grep -i '^last-modified'
    ```
 
-2. 3 つの target の tar を落として各 `.sha256` と照らし（CI は aarch64-linux を build しないので、ここで 3 つとも確かめる）、
+2. 3 つの target の tar を落として各 `.sha256` と照らし（CI は x86_64-linux しか build しないので、ここで 3 つとも確かめる）、
    `pkgs/ntn/default.nix` の `version` と 3 つの `sha256`（`.sha256` の値）を替える
 
    ```sh
@@ -5980,8 +5980,7 @@ store の binary は書き換えられないので、端末で `ntn update` を�
    done
    ```
 
-3. build して、install の後の `ntn --version` が版と合うことを見る（check の `ntn-test`。CI は x86_64-linux と
-   aarch64-darwin で build する）
+3. build して、install の後の `ntn --version` が版と合うことを見る（check の `ntn-test`。CI は x86_64-linux で build する）
 
    ```sh
    nix build --no-link -L ./nix#checks.x86_64-linux.ntn-test
@@ -6357,13 +6356,12 @@ herdr-app (herdr の desktop app) の公式の Linux 版を、Windows の herdr-
 | ジョブ | 表示名 | ランナー | いつ | 内容 |
 | --- | --- | --- | --- | --- |
 | `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
-| `check` | flake check (aarch64-darwin) | macos-latest | push / PR | aarch64-darwin のビルド |
 | `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
 | `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → git が追う `rust-toolchain.toml` の `channel` がどれも同じか → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
 | `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
 
-`aarch64-linux` はランナーが無いので**評価のみ**（`--all-systems --no-build`）。
+`aarch64-linux` と `aarch64-darwin` は CI でビルドせず**評価のみ**（`--all-systems --no-build`）。
 オプション名の誤りやプラットフォーム分岐の壊れはこれで捕まる。
 
 `check` と同じことを手元でするには `./nix/scripts/verify.sh` を使う。`lock-age`・`closure-scan`・`head-diff` は、
