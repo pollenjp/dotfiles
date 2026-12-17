@@ -9,17 +9,17 @@
 //   - 無い: 問いと状況の節を 1 つのペインに出す (role を足す前の形)
 //   - "summary" (まとめ): title・updated・sections だけを出す。questions は出さない (問いの送信の UI も、Enter で送ることもしない。
 //     チケットの木の段の answer は、下の「段の answer」の確かめの「送る」で送る)
-//   - "questions" (問い): questions だけを出す (見出し「問い (件数)」・問いと選択肢・送信。Enter でも送る)。title・updated・
+//   - "questions" (問い): questions だけを出す (見出し「問い (件数)」・問いと選択肢・全部推奨・送信。Enter でも送る)。title・updated・
 //     sections は出さない。questions が空なら「問いはありません」と出す (問いのペインを閉じるのはハブ)
 //   - ほかの値: わけを出し、無いときと同じに出す
 //   答えの欄: 問いがあるとき (role が questions か、無い) は、答えの欄を上の帯 (題と更新の時刻の欄 | 文字の大きさの組) のすぐ下に置く。
-//   欄の 1 行目はわけの字 | ボタンの組 (「入力欄に入れる」「送信」。右寄せで、欄の右上)、その下に答えの文。その下の一覧だけがスクロールし、
-//   答えの欄は隠れない。ペインの下端に置かないのは、herdr-app の通知 (toast) が窓の右下に出て、問いのペイン (端末の右に開く) の下端の
-//   「送信」と重なるため。
-//   わけの行: 送った・止まったわけや開かなかったリンクのわけ・写せなかった ID のわけ・選んだ字を写した知らせ (status) は、問いがあれば答えの欄のわけの字に、無ければ
-//   ペインの一番下の行に出す。
+//   欄の 1 行目はわけの字 | ボタンの組 (「全部推奨」「入力欄に入れる」「送信」。右寄せで、欄の右上。「全部推奨」は下の「全部推奨」)、その下に
+//   答えの文。その下の一覧だけがスクロールし、答えの欄は隠れない。ペインの下端に置かないのは、herdr-app の通知 (toast) が窓の右下に出て、
+//   問いのペイン (端末の右に開く) の下端の「送信」と重なるため。
+//   わけの行: 送った・止まったわけや開かなかったリンクのわけ・写せなかった ID のわけ・選んだ字を写した知らせ・「全部推奨」で選んだ数 (status) は、
+//   問いがあれば答えの欄のわけの字に、無ければペインの一番下の行に出す。
 //   どの role のペインも、開いたときに自分からキーボードを取らない (handle に focus するのは、pane.go で来た "focus" (nextCommand) と、
-//   ユーザーが選択肢をクリックしたときだけ。図を大きく見る小窓は別で、開いたときに focus する)。
+//   ユーザーが選択肢をクリックした・「全部推奨」を押したときだけ。図を大きく見る小窓は別で、開いたときに focus する)。
 //   問いのペインは、「送信」(このペインで Enter も) で送れたら自分を閉じる。mod は自分のペインの ID を
 //   知る手段が無い (props にも、panes() の mod のペインの行にも無い) ので、送信の頭で、この panel の handle がキーボードを持つ
 //   (is_focused) ときだけ focused() の pane (キーボードのあるペイン) を控え、その panes() の行が端末を持たず (terminal が null)、
@@ -44,6 +44,15 @@
 //   - 開いたペインの ID はファイルに書かない。herdr-app は mod のペインも props ごと hc の core の doc herdr-app に書くので、ハブは
 //     pjp hub panel questions で doc から問いのペインを引き、控え (panes.json) を合わせる (pjp-hc-hub の references/panel.md の「問いを出す」)
 //   - ハブの端末のペインが panes() に無い (端末をしまった・別の窓) ときは、ボタンの代わりに「問い N 件 (開けない: <わけ>)」と薄く出す
+// 全部推奨: 答えの欄 (問いのペインと、role の無い 1 枚のペイン。まとめのペインは問いを出さない) のボタンの組の頭 (「入力欄に入れる」の左) に
+//   「全部推奨」を出す。押すと、推奨の選択肢 (recommended が真。「推奨」の札が付くもの) を持つ問いごとに、その選択肢 (2 つ以上あれば先頭) を
+//   選ぶ (推奨でない選択肢を選んであった問いも、推奨に替える)。推奨の無い問いの選びは変えない (選んであれば、そのまま)。送りも「入力欄に
+//   入れる」もしない (送るのは、答えの文を見たユーザーが「送信」か Enter で)。計算は隣の pick-recommended.js。
+//   - 推奨の選択肢を持つ問いが 1 つも無いときと、送っている間 (busy。「入力欄に入れる」「送信」も押せない) は押せない (薄く出す)。送っている
+//     間に押せないのは、わけの字 (「送っています…」と、長くかかったときの手) を消さないため
+//   - 押した後は、わけの行に「推奨を N 件選んだ」と出し、推奨の無い問いがあれば「。推奨の無い問い M 件 (Q2・Q5) はそのまま」を足す (札は
+//     問いのカードの札)
+//   - キーボードは、選択肢のカードを押したときと同じく、この panel の handle に取る (続けて Enter で送れる)
 // props.image (ハブは渡さない): 図の節 (panel.json の sections の type "image" の 1 つ) がオブジェクトで来たら、その図だけを出す
 //   小窓になる (panel の図のクリックで、この mod が自分を開くときに渡す。下の「図の大きさと、大きく見る小窓」)。
 //
@@ -413,8 +422,9 @@
 //   使わない)。数でない値は既定、範囲の外は端に寄せ、整数に丸めて出す。
 //   アプリの zoom (settings.json の zoom・app.zoom_in) は端末もほかの mod も大きくするので使わない (panel の px もアプリの zoom には従う)。
 //   キーでは変えない (Ctrl+= などはアプリの zoom のキー)。上の行の組は折り返さずに右上に留まり、ペインが狭いときは、左の欄の中で
-//   更新の時刻が次の行へ回り、題は縮んで折り返す。上の帯のすぐ下の答えの欄の「入力欄に入れる」「送信」は、わけの字の横に入らなければ
-//   次の行へ回り、2 つが並ばない幅では「送信」がさらに次の行へ回る (どちらも右寄せで、ボタンは縮めない)。
+//   更新の時刻が次の行へ回り、題は縮んで折り返す。上の帯のすぐ下の答えの欄のボタンの組 (「全部推奨」「入力欄に入れる」「送信」) は、わけの字の
+//   横に入らなければ次の行へ回り、3 つが並ばない幅では後ろのボタンから次の行へ回る (「送信」、さらに狭ければ「入力欄に入れる」も。どれも
+//   右寄せで、ボタンは縮めない)。
 //
 // 図の大きさと、大きく見る小窓:
 //   panel のペインの図は、ペインの幅から一覧と節のカードの余白 (50 px) を引いた幅に合わせて縮め・大きくする (0.1〜2 倍。width と height の
@@ -529,6 +539,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { writeTextFile } from "herdr"; // 節を消す印・段の押した印のファイル (panel.json の隣) を書く
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { questionCount, openButtonPlan, ownPanesIn, newPaneAfter, splitArgs, shouldRefocus } from "./questions-pane.js"; // 問いを開くボタン
+import { isRecommended, questionTag, recommendedCount, pickRecommended } from "./pick-recommended.js"; // 全部推奨と、問いのカードの札・「推奨」の札
 import { mergeAnswer } from "./merge-step.js"; // merge の段
 import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.js"; // 段の answer と段の選択肢
 import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
@@ -1660,7 +1671,7 @@ export default class HubPanel extends View {
       const o = (q.options ?? [])[oi];
       if (!o) continue;
       // short・title・label が無くても undefined を字にしない。問いはカードの札 (Q1…)、選択肢は何番目かで呼ぶ
-      const name = q.short ?? q.title ?? `Q${qi + 1}`;
+      const name = q.short ?? q.title ?? questionTag(qi);
       const label = o.label ?? `${oi + 1} 番目`;
       parts.push(o.answer ?? `${name} -> ${label}`);
     }
@@ -1851,6 +1862,18 @@ export default class HubPanel extends View {
     cx.notify();
   }
 
+  // 「全部推奨」(頭のコメントの「全部推奨」): 推奨の選択肢を持つ問いごとに、その選択肢を選ぶ (推奨の無い問いの選びは変えない)。送らず、入力欄にも
+  // 入れない。わけの行に選んだ数を出し、キーボードは選択肢のカードを押したときと同じく、この panel の handle に取る (続けて Enter で送れる)。
+  // 送っている間は何もしない (ボタンも押せない。「送っています…」などのわけの字を消さない)
+  pickAll(cx) {
+    if (this.busy) return;
+    const res = pickRecommended(this.data?.questions, this.picked);
+    this.picked = res.picked;
+    this.status = res.note;
+    this.handle.focus();
+    cx.notify();
+  }
+
   // 問いを開くボタン (頭のコメントの「問いを開くボタン」)。まとめのペインの帯に出すものを決める
   openPlan() {
     try {
@@ -1986,7 +2009,7 @@ export default class HubPanel extends View {
             .child(div().flex_none().text_color(on ? c.accent : c.dim).child(on ? "●" : "○"))
             // min_w(0): 長い選択肢は縮んで折り返す (付けないと字が 1 行ぶんの幅より縮まず、カードからはみ出す)
             .child(div().min_w(0).font_semibold().text_color(c.fg).child(o.label ?? ""))
-            .when(!!o.recommended, (el) => el.child(this.badge("推奨", c.solid, c.solidFg))),
+            .when(isRecommended(o), (el) => el.child(this.badge("推奨", c.solid, c.solidFg))),
         )
         .when(!!o.desc, (el) => el.child(div().text_size(this.fs(12)).text_color(c.muted).child(o.desc)));
     });
@@ -2001,7 +2024,7 @@ export default class HubPanel extends View {
         h_flex()
           .gap(8)
           .items_center()
-          .child(this.badge(`Q${qi + 1}`, c.solid, c.solidFg))
+          .child(this.badge(questionTag(qi), c.solid, c.solidFg))
           .child(div().flex_1().min_w(0).text_size(this.fs(14)).font_semibold().text_color(c.fg).child(this.plainText(`hp-tt-q-${q.id}`, q.title))),
       )
       .when(!!q.body, (el) => el.child(div().text_color(c.fg).child(this.md(`hp-qb-${q.id}`, q.body))))
@@ -4576,6 +4599,9 @@ export default class HubPanel extends View {
     const secs = r === "questions" ? [] : (d?.sections ?? []);
     const text = r === "summary" ? "" : this.answerText();
     const ready = !!text && !this.busy;
+    // 「全部推奨」: 推奨の選択肢を持つ問いの数。1 つ以上あり、送っていない間だけ押せる (頭のコメントの「全部推奨」)
+    const recs = recommendedCount(qs);
+    const recTip = recs === 0 ? "推奨の選択肢が無い" : this.busy ? "送り終えてから押す" : `推奨を ${recs} 件選ぶ (送りはしない)`;
 
     const body = [];
     const pins = []; // 題の貼り付けの控え (節のカード。中の Q&A の項目・木の行はその kids)
@@ -4628,7 +4654,7 @@ export default class HubPanel extends View {
             .border_color(c.border)
             .child(
               // 1 行目: わけの字 | ボタンの組 (右寄せで、欄の右上)。狭いときはボタンの組がわけの字の次の行へ回り、組も入らなければ
-              // 「送信」が次の行へ回る (どちらも右寄せ。ボタンは縮めない。わけの字は縮んで折り返す)
+              // 後ろのボタンから次の行へ回る (どれも右寄せ。ボタンは縮めない。わけの字は縮んで折り返す)
               h_flex()
                 .flex_wrap()
                 .gap(8)
@@ -4642,6 +4668,7 @@ export default class HubPanel extends View {
                     .justify_end()
                     .gap(8)
                     .items_center()
+                    .child(this.button("hp-recommend-all", "全部推奨", false, recs > 0 && !this.busy, c, (_, cx) => this.pickAll(cx)).tooltip(recTip))
                     .child(this.button("hp-paste", "入力欄に入れる", false, ready, c, (_, cx) => this.deliver(cx, false)))
                     .child(this.button("hp-send", "送信", true, ready, c, (_, cx) => this.deliver(cx, true))),
                 ),
