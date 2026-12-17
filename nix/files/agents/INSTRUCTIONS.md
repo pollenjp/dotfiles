@@ -61,11 +61,14 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 skill や repo に script を足し、その script が手元に無い外部ツールを要求するとき、
 用意する手段はこの順に検討する。
 
-1. **nix flake** — その skill / repo に `flake.nix` と `flake.lock` を置き
-   （repo では flake だけのディレクトリ）、devShell に入れる。script 側は PATH に無ければ
+1. **mise** — mise で入るものは、その skill / repo の `mise.toml` の `[tools]` に全部の桁まで
+   版を固定して書く（Linux も Windows も）
+2. **nix flake** — mise で用意できないもの（共有ライブラリ・フォント・Chromium のように system の
+   library に依るもの・nixpkgs にしか無い道具）を Linux で用意するとき。Windows では使えない。
+   その skill / repo に `flake.nix` と `flake.lock` を置き（repo では flake だけのディレクトリ）、
+   devShell に入れる。script 側は PATH に無ければ
    `exec nix develop "path:<そのディレクトリ>" --command "$0" "$@"` で入り直す
    （素のパスで読むと、git の repo の中では repo 全体を `/nix/store` へ写す）
-2. **mise** — flake が過剰なとき。`mise.toml` の `[tools]` に書く
 3. **system へ直接入れる** — 1 も 2 も不可能なときだけ
 
 `pip install` / `npm install -g` / `apt install` / `brew install` は実行しない。
@@ -75,7 +78,7 @@ skill や repo に script を足し、その script が手元に無い外部ツ�
 何を入れるか（グローバル CLI は Nix、言語ランタイムは mise）は別で、
 ADR 001 の決定 6 に従う。
 
-`flake.nix` の骨組み・devShell へ入り直す script の形・`.env` の読み込み・
+どれを選ぶかの細部と、`flake.nix` の骨組み・devShell へ入り直す script の形・`.env` の読み込み・
 `flake.lock` の更新（**素の `nix flake update` は使わない**）など、実際に書くときの
 詳細は `pjp-nix-flake` skill。
 
