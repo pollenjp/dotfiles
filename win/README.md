@@ -1810,7 +1810,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 
 | mod | 置くファイル | 中身 |
 | --- | --- | --- |
-| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A の項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケットの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
+| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`work-task.js`・`memo-item.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR・外部タスク (`kind: "task"` / `"issue"`。媒体名札 `source`・拡張ステータス色・`done` 上書き・ID コピー。計算は `work-task.js`) の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・会話メモ (`type: "memo"`。値コピー・安全なローカルパス開く/フォルダ・個別 `×`・補足 `detail` トグル。計算は `memo-item.js`)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・task・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目・メモの `detail` つき項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A やメモの項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケット・外部タスクの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・メモの label/非 URL 値・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「会話の木」のタブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([会話の木](#会話の木-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
@@ -2031,16 +2031,16 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   貼り付いた題の写しのボタンも効く。正本は `main.js` の頭のコメントの「開け閉めの覚え」
 
 - 節を消す印: まとめのペイン (role が `summary` か無い) の、`id` (空でない文字列) のある節の右上に `×` が出る。ユーザーが押すと印が付き (warn の
-  点線の枠・題の取り消し線・薄い中身と「次の更新で消える」)、`戻す` で外れる。問いのペインには出ない。Q&A の節の項目 (`id` のあるもの) にも、
-  項目の頭の行の右に同じ `×` が 1 つずつ出る (印が付くと、項目の枠が warn の点線になり、問いに取り消し線が引かれ、答えが薄くなる)。印は panel が panel.json の隣の
+  点線の枠・題の取り消し線・薄い中身と「次の更新で消える」)、`戻す` で外れる。問いのペインには出ない。Q&A とメモの節の項目 (`id` のあるもの) にも、
+  項目の頭の行の右に同じ `×` が 1 つずつ出る (印が付くと、項目の枠が warn の点線になり、問い (メモは label) に取り消し線が引かれ、中身が薄くなる)。印は panel が panel.json の隣の
   `<名前>.dismiss.json` (panel.json の名前の `.json` を `.dismiss.json` に替えたもの。`panel.json` なら `panel.dismiss.json`) に書く:
   `{ "file": "panel.json", "dismissed": [{ "id": "<節の id>", "title": "<印を付けたときの題>", "at": "<時刻 (UTC)>", "base": "<panel が使う指紋>" }] }`。
-  項目の印も同じ `dismissed` に項目の `id` で書き、`title` は印を付けたときの `q`、どの節の項目かを `section` (節の id) で足す。
+  項目の印も同じ `dismissed` に項目の `id` で書き、`title` は印を付けたときの `q` (メモは `label`)、どの節の項目かを `section` (節の id) で足す。
   panel.json はハブだけが書き、印のファイルは panel だけが書く (写しのペインどうしは `writeTextFile` の expected で書き違いを防ぐ)
 - 印を付けた後に panel.json の中身が変わると、panel はその節 (項目の印なら、その項目) を出さない (キーの順と空白は比べないので、同じ中身の書き直しは
-  変わったと数えない)。ハブが同じ id で書き続けても、印がある間は出さない。panel.json の節にも Q&A の節の項目にも無くなった id の印は、panel が印のファイルから消す。印はファイルに残るので、まとめのペインを
+  変わったと数えない)。ハブが同じ id で書き続けても、印がある間は出さない。panel.json の節にも Q&A・メモの節の項目にも無くなった id の印は、panel が印のファイルから消す。印はファイルに残るので、まとめのペインを
   開き直しても (herdr-app を上げ直しても) 同じに出る (印の後に panel.json が変わっていれば出さず、変わっていなければ印つきで出す)
-- ハブは panel.json を書く前に印のファイルを読み (無ければ印は無い)、印の付いた id を、節の id と Q&A の節の項目の id の両方に当てて外して書く。同じ話を
+- ハブは panel.json を書く前に印のファイルを読み (無ければ印は無い)、印の付いた id を、節の id と Q&A・メモの節の項目の id の両方に当てて外して書く。同じ話を
   続けて出すなら別の id (`next-2` など) にする。印のファイルは書き換えない (要らなくなった印は、節や項目を外せば panel が消す):
 
 ```powershell
@@ -2051,9 +2051,9 @@ if (Test-Path $dismiss) { $ids = @((Get-Content $dismiss -Raw | ConvertFrom-Json
 # id の無い節は残す (dismissed が空のとき、$x.dismissed.id は $null になり、$null -notin @($null) は偽になるので、-notin だけでは外れる)。
 # panel は id の大文字小文字を区別するので -cnotin で比べる
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
-# Q&A の節の項目も、印の付いた id の項目を外す (id の無い項目は残す)
+# Q&A・メモの節の項目も、印の付いた id の項目を外す (id の無い項目は残す)
 foreach ($s in $panel.sections) {
-    if ($s.type -eq 'qa' -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
+    if (($s.type -eq 'qa' -or $s.type -eq 'memo') -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
 }
 ```
 

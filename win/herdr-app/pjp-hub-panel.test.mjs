@@ -2,13 +2,15 @@
 // 決まりと、押したときに打つ command、図の marks が herdr-app に渡す値 (loop()・spin() の period・色・字。頭のコメントの「marks の period」)、
 // 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない。頭のコメントの「字を選んで写す」)、
 // 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」)、
-// 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」) を、
+// 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」)、
+// 外部タスク管理アイテム (work-task.js と workTree。頭のコメントの「外部タスク」)、
+// 会話メモ節 (memo-item.js と memoBody/memoItem/openLocalPath。頭のコメントの「メモ」) を、
 // herdr-app の外 (node) で確かめる。入力欄の見分けは、pjp child send・report (nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) の試験と
 // 同じ見本 (deliver/composer.json) を読む。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
@@ -145,11 +147,12 @@ export const panes = () => S().panes();
 export const focused = () => S().focused();
 export const run = (name, args) => { S().ran.push([name, args]); S().onRun?.(name, args); return null; };
 export const props = () => S().props;
-// 試験が世界に hc を置けば、その答え (打った引数を控える)。無ければ落ちる hc
+// 試験が世界に hc・exec・readTextFile・writeTextFile を置けば、その答え (打った引数を控える)
 export const hc = async (args) => (S()?.hc ? S().hc(args) : { code: 1, stdout: "", stderr: "" });
+export const exec = async (cmd, args, opts) => (S()?.exec ? S().exec(cmd, args, opts) : { code: 0, stdout: "", stderr: "" });
 export const theme = () => ({});
-export const readTextFile = async () => null;
-export const writeTextFile = async () => null;
+export const readTextFile = async (p) => (S()?.readTextFile ? S().readTextFile(p) : null);
+export const writeTextFile = async (p, text, expected) => (S()?.writeTextFile ? S().writeTextFile(p, text, expected) : null);
 export const watchFolder = () => Object.assign(new Promise(() => {}), { cancel() {} });
 export const nextCommand = () => new Promise(() => {});
 export const shared = () => undefined;
@@ -180,6 +183,8 @@ before(async () => {
   copyFileSync(join(modDir, "merge-step.js"), join(work, "merge-step.js"));
   copyFileSync(join(modDir, "step-choices.js"), join(work, "step-choices.js"));
   copyFileSync(join(modDir, "send-check.js"), join(work, "send-check.js"));
+  copyFileSync(join(modDir, "work-task.js"), join(work, "work-task.js"));
+  copyFileSync(join(modDir, "memo-item.js"), join(work, "memo-item.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -1065,4 +1070,508 @@ test("sendToTerminal: 入力欄が空なら何も添えない。動き出さず�
   assert.equal(res.ok, true);
   assert.equal(res.warn, true);
   assert.match(res.note, /確かめられない/);
+});
+
+// ---- 外部タスク (work-task.js と workTree。頭のコメントの「外部タスク」) ------------------------------------------------------
+
+const wt = await import(pathToFileURL(join(modDir, "work-task.js")).href);
+
+test("normalizeKind: task・issue を task に正規化し、空は ticket、知らない値は item", () => {
+  assert.equal(wt.normalizeKind(undefined), "ticket");
+  assert.equal(wt.normalizeKind(null), "ticket");
+  assert.equal(wt.normalizeKind(""), "ticket");
+  assert.equal(wt.normalizeKind("  "), "ticket");
+  assert.equal(wt.normalizeKind("ticket"), "ticket");
+  assert.equal(wt.normalizeKind("TICKET"), "ticket");
+  assert.equal(wt.normalizeKind("pr"), "pr");
+  assert.equal(wt.normalizeKind("PR"), "pr");
+  assert.equal(wt.normalizeKind("task"), "task");
+  assert.equal(wt.normalizeKind("TASK"), "task");
+  assert.equal(wt.normalizeKind("issue"), "task");
+  assert.equal(wt.normalizeKind(" Issue "), "task");
+  assert.equal(wt.normalizeKind("item"), "item");
+  assert.equal(wt.normalizeKind("epic"), "item");
+  assert.equal(wt.normalizeKind(123), "item");
+});
+
+test("taskStatusOf: status を優先し、空なら state にフォールバックする", () => {
+  assert.equal(wt.taskStatusOf({ status: "In Progress", state: "open" }), "In Progress");
+  assert.equal(wt.taskStatusOf({ status: "  ", state: "open" }), "open");
+  assert.equal(wt.taskStatusOf({ state: " closed " }), "closed");
+  assert.equal(wt.taskStatusOf({}), "");
+  assert.equal(wt.taskStatusOf(null), "");
+});
+
+test("taskStatusColor: 拡張色マップを大小文字無視で引き、知らない値や prototype 名は muted", () => {
+  assert.equal(wt.taskStatusColor("open"), "ok");
+  assert.equal(wt.taskStatusColor("OPEN"), "ok");
+  for (const s of ["in progress", "doing", "active", "working", "in_progress"]) assert.equal(wt.taskStatusColor(s), "working", s);
+  for (const s of ["in review", "review", "in_review"]) assert.equal(wt.taskStatusColor(s), "accent", s);
+  for (const s of ["todo", "to do", "backlog", "triage", "pending", "planned", "new"]) assert.equal(wt.taskStatusColor(s), "muted", s);
+  for (const s of ["done", "closed", "completed", "resolved", "fixed", "merged"]) assert.equal(wt.taskStatusColor(s), "ok", s);
+  for (const s of ["canceled", "cancelled", "wontfix", "won't fix", "not planned", "not_planned", "duplicate"]) assert.equal(wt.taskStatusColor(s), "dim", s);
+  for (const s of ["blocked", "on hold", "on_hold"]) assert.equal(wt.taskStatusColor(s), "blocked", s);
+  for (const s of ["対応中", "確認待ち", "custom", "", "constructor", "toString", "__proto__"]) assert.equal(wt.taskStatusColor(s), "muted", s);
+});
+
+test("isTaskDone: done boolean が最優先、未指定なら完了語彙 (英語・日本語) で判定する", () => {
+  assert.equal(wt.isTaskDone({ status: "open", done: true }), true);
+  assert.equal(wt.isTaskDone({ status: "closed", done: false }), false);
+  assert.equal(wt.isTaskDone({ status: "open", done: "true" }), false);
+  for (const s of ["done", "closed", "completed", "resolved", "fixed", "merged", "canceled", "cancelled", "wontfix", "won't fix", "not planned", "not_planned", "duplicate", "完了", "終了", "クローズ", "解決済み"]) {
+    assert.equal(wt.isTaskDone({ status: s }), true, s);
+  }
+  assert.equal(wt.isTaskDone({ state: "CLOSED" }), true);
+  for (const s of ["open", "in progress", "review", "todo", "blocked", "対応中", ""]) {
+    assert.equal(wt.isTaskDone({ status: s }), false, s);
+  }
+});
+
+// ---- メモ (memo-item.js。頭のコメントの「メモ」) ---------------------------------------------------------------------------
+
+const mi = await import(pathToFileURL(join(modDir, "memo-item.js")).href);
+
+test("memoKindOf: 明示 kind を優先し、省略・不正値時は value から url / path / text を自動判定する", () => {
+  assert.equal(mi.memoKindOf({ kind: "path", value: "anything" }), "path");
+  assert.equal(mi.memoKindOf({ kind: "URL", value: "anything" }), "url");
+  assert.equal(mi.memoKindOf({ kind: "text", value: "https://example.com" }), "text");
+  assert.equal(mi.memoKindOf({ kind: "unknown", value: "https://example.com/dash" }), "url");
+  assert.equal(mi.memoKindOf({ value: "http://example.com:8080/a?b=1" }), "url");
+  assert.equal(mi.memoKindOf({ value: "https://user@example.com/a" }), "text");
+  assert.equal(mi.memoKindOf({ value: "C:\\Users\\example\\Pictures\\cap.jpg" }), "path");
+  assert.equal(mi.memoKindOf({ value: "D:/work/demo/report.pdf" }), "path");
+  assert.equal(mi.memoKindOf({ value: "\\\\fileserver\\shared\\out.png" }), "path");
+  assert.equal(mi.memoKindOf({ value: "git status --short" }), "text");
+  assert.equal(mi.memoKindOf({ label: "メモだけ" }), "text");
+  assert.equal(mi.memoKindOf(null), "text");
+});
+
+test("isWindowsLocalPath & normalizeWinPath: ドライブ/UNC を受理し、制御文字・二重引用符・ADS・相対パスを拒否する", () => {
+  assert.equal(mi.isWindowsLocalPath("C:\\Users\\example\\a.jpg"), true);
+  assert.equal(mi.isWindowsLocalPath("c:/work/sub/dir"), true);
+  assert.equal(mi.isWindowsLocalPath("\\\\nas\\share\\a b\\c.png"), true);
+  assert.equal(mi.isWindowsLocalPath("\\\\wsl.localhost\\Ubuntu\\home\\demo\\out.txt"), true);
+  for (const bad of [
+    "",
+    "   ",
+    null,
+    123,
+    "relative\\path.txt",
+    "/etc/passwd",
+    "https://example.com",
+    "C:\\a\\b\nc.txt",
+    "C:\\a\\b\0c.txt",
+    "C:\\a\\b\tc.txt",
+    'C:\\a\\"b.txt',
+    "C:\\a\\b.txt:evil.exe",
+    "\\\\nas\\share\\a:stream",
+    "\\\\onlyserver",
+    "\\\\nas\\",
+  ]) {
+    assert.equal(mi.isWindowsLocalPath(bad), false, inspect(bad));
+  }
+  assert.equal(mi.normalizeWinPath(" C:/Users/example/a.jpg "), "C:\\Users\\example\\a.jpg");
+  assert.equal(mi.normalizeWinPath("\\\\nas\\share/dir/a.png"), "\\\\nas\\share\\dir\\a.png");
+  assert.equal(mi.normalizeWinPath(null), "");
+});
+
+test("canOpenLocalPath: 安全なデータ拡張子と拡張子なしディレクトリ候補だけ true、実行系・未知拡張子は false", () => {
+  const safeFiles = [
+    "C:\\out\\a.png",
+    "C:\\out\\a.JPG",
+    "C:\\out\\a.jpeg",
+    "C:\\out\\a.gif",
+    "C:\\out\\a.webp",
+    "C:\\out\\a.svg",
+    "C:\\out\\a.bmp",
+    "C:\\out\\a.ico",
+    "C:\\out\\a.pdf",
+    "C:\\out\\a.txt",
+    "C:\\out\\a.md",
+    "C:\\out\\a.csv",
+    "C:\\out\\a.tsv",
+    "C:\\out\\a.json",
+    "C:\\out\\a.yaml",
+    "C:\\out\\a.yml",
+    "C:\\out\\a.toml",
+    "C:\\out\\a.xml",
+    "C:\\out\\a.log",
+    "C:\\out\\a.html",
+    "C:\\out\\a.htm",
+    "C:\\out\\a.mp4",
+    "C:\\out\\a.webm",
+    "C:\\out\\a.mov",
+    "C:\\out\\a.mp3",
+    "C:\\out\\a.wav",
+    "C:\\out\\a.m4a",
+  ];
+  for (const p of safeFiles) assert.equal(mi.canOpenLocalPath(p), true, p);
+  for (const dir of ["C:\\Users\\example\\output", "C:\\Users\\example\\", "C:\\", "\\\\nas\\share", "\\\\nas\\share\\logs"]) {
+    assert.equal(mi.canOpenLocalPath(dir), true, dir);
+  }
+  const unsafe = [
+    "C:\\bin\\app.exe",
+    "C:\\bin\\setup.msi",
+    "C:\\bin\\run.bat",
+    "C:\\bin\\run.cmd",
+    "C:\\bin\\run.ps1",
+    "C:\\bin\\mod.psm1",
+    "C:\\bin\\a.vbs",
+    "C:\\bin\\a.vbe",
+    "C:\\bin\\a.js",
+    "C:\\bin\\a.jse",
+    "C:\\bin\\a.wsf",
+    "C:\\bin\\a.wsh",
+    "C:\\bin\\a.msc",
+    "C:\\bin\\a.scr",
+    "C:\\bin\\a.com",
+    "C:\\bin\\a.pif",
+    "C:\\bin\\a.lnk",
+    "C:\\bin\\a.reg",
+    "C:\\bin\\a.hta",
+    "C:\\bin\\a.jar",
+    "C:\\bin\\a.dll",
+    "C:\\out\\invoice.pdf.exe",
+    "C:\\out\\photo.jpg.lnk",
+    "C:\\out\\evil.exe.",
+    "C:\\out\\.ps1",
+    "C:\\out\\archive.zip",
+    "relative\\a.png",
+  ];
+  for (const p of unsafe) assert.equal(mi.canOpenLocalPath(p), false, p);
+});
+
+test("copyTextOf: value が空でなければ value、空なら label を返す", () => {
+  assert.equal(mi.copyTextOf({ label: "保存先", value: " C:\\out\\a.png " }), "C:\\out\\a.png");
+  assert.equal(mi.copyTextOf({ label: " 確認メモ ", value: "   " }), "確認メモ");
+  assert.equal(mi.copyTextOf({ label: "確認メモ" }), "確認メモ");
+  assert.equal(mi.copyTextOf(null), "");
+});
+
+// buildOpenLocalArgs が埋め込んだ psStr の code point 配列を復元する
+function decodePsStr(cmd) {
+  const m = /\$p = -join \(@\(([0-9,]+)\) \| ForEach-Object \{ \[char\]::ConvertFromUtf32\(\$_\) \}\)/.exec(cmd);
+  assert.ok(m, `psStr が見つからない: ${cmd}`);
+  return m[1]
+    .split(",")
+    .map((n) => String.fromCodePoint(Number(n)))
+    .join("");
+}
+
+test("buildOpenLocalArgs: 記号・日本語を含むパスをコードポイント復元で安全に組み立て、インジェクションや実行系起動を防ぐ", () => {
+  // 実行系ファイルは open 拒否、folder は許可
+  assert.equal(mi.buildOpenLocalArgs("C:\\bin\\tool.exe", "open"), null);
+  assert.equal(mi.buildOpenLocalArgs("C:\\bin\\script.ps1", "open"), null);
+  assert.equal(mi.buildOpenLocalArgs("C:\\bin\\tool.exe", "folder") != null, true);
+  assert.equal(mi.buildOpenLocalArgs("C:\\out\\a.png", "badmode"), null);
+  assert.equal(mi.buildOpenLocalArgs("not-a-path", "folder"), null);
+
+  // インジェクションになりうる記号 (& ; $() ' ` 空白 日本語) を含むパス
+  const tricky = "C:/work/画像 & $(calc); 'test' `a/cap,1.png";
+  const openArgs = mi.buildOpenLocalArgs(tricky, "open");
+  assert.equal(openArgs[0], "-NoProfile");
+  assert.equal(openArgs[1], "-NonInteractive");
+  assert.equal(openArgs[2], "-Command");
+  const openCmd = openArgs[3];
+  // コマンド文字列は純 ASCII で、生の記号入りパスを含まない
+  assert.match(openCmd, /^[\x20-\x7e]+$/);
+  assert.equal(openCmd.includes("$(calc)"), false);
+  assert.equal(openCmd.includes("-LiteralPath $it"), false);
+  assert.match(openCmd, /Test-Path -LiteralPath \$p/);
+  assert.match(openCmd, /Start-Process -FilePath \$it\.FullName/);
+  assert.match(openCmd, /UNSAFE_EXT/);
+  assert.equal(decodePsStr(openCmd), "C:\\work\\画像 & $(calc); 'test' `a\\cap,1.png");
+
+  // folder モードは /select, とカンマ時の親フォルダフォールバックを持つ
+  const folderArgs = mi.buildOpenLocalArgs(tricky, "folder");
+  const folderCmd = folderArgs[3];
+  assert.match(folderCmd, /^[\x20-\x7e]+$/);
+  assert.match(folderCmd, /\/select,/);
+  assert.match(folderCmd, /\$full\.Contains\(','\)/);
+  assert.match(folderCmd, /Split-Path -Parent \$full/);
+  assert.equal(decodePsStr(folderCmd), "C:\\work\\画像 & $(calc); 'test' `a\\cap,1.png");
+});
+
+// ---- 統合テスト: 外部タスク (workTree) と会話メモ節 (memoBody / memoItem / openLocalPath / dismiss / view / 🔔) ---------
+
+// 要素の木から、指定 id を持つノードを探す
+function findById(el, targetId) {
+  let hit = null;
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node || hit) return;
+    if (node.calls.some(([n, arg]) => n === "id" && arg === targetId)) {
+      hit = node;
+      return;
+    }
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return hit;
+}
+
+test("workTree: kind task・issue の行は source 枠チップ・ID コピーボタン・拡張状態チップ・done 上書きで描画される", async () => {
+  const sec = {
+    type: "work",
+    id: "work",
+    rows: [
+      {
+        kind: "issue",
+        source: "GitHub Issue",
+        id: "demo-repo#42",
+        title: "外部課題の対応",
+        url: "https://github.com/example/demo-repo/issues/42",
+        state: "open",
+        note: "関連する issue",
+      },
+      {
+        kind: "task",
+        source: "Jira",
+        id: "DEMO-101",
+        title: "完了扱いに上書きしたタスク",
+        status: "open",
+        done: true,
+        note: "既定で畳まれる補足",
+      },
+      {
+        kind: "task",
+        source: "Linear",
+        id: "LIN-7",
+        title: "未完了扱いに上書きしたタスク",
+        status: "closed",
+        done: false,
+        note: "既定で開く補足",
+      },
+    ],
+  };
+  const v = treePanel({ sections: [sec] });
+  const el = v.workTree(sec, "work", C);
+  const kids = plainKids(el);
+  assert.ok(kids.includes("GitHub Issue"), inspect(kids));
+  assert.ok(kids.includes("demo-repo#42"), inspect(kids));
+  assert.ok(kids.includes("open"), inspect(kids));
+  assert.ok(kids.includes("Jira"), inspect(kids));
+  assert.ok(kids.includes("Linear"), inspect(kids));
+  // done: true で既定で畳まれ、done: false で既定で開く
+  assert.equal(kids.includes("既定で畳まれる補足"), false);
+  assert.equal(kids.includes("既定で開く補足"), true);
+  // ID コピーボタンを押すとクリップボードに入る
+  const copyBtn = findById(el, "hp-wcp-work-0");
+  assert.ok(copyBtn, "外部タスク行に ID コピーボタンがある");
+  const clickFn = copyBtn.calls.find(([n]) => n === "on_click")?.[1];
+  const cx = clipCx();
+  cx.stop_propagation = () => {};
+  clickFn({ click_count: 1 }, cx);
+  assert.deepEqual(cx.clip, ["demo-repo#42"]);
+  await cx.done();
+});
+
+// メモ節の統合テスト用 panel を作る
+function memoPanel(data, extra = {}) {
+  const w = world({ list: [] });
+  Object.assign(w, extra);
+  const v = panel(data);
+  Object.assign(v, {
+    tiny: false,
+    hs: {},
+    ws: {},
+    vw: { kind: { what: "開け閉めの覚え" }, cur: new Map(), pending: [], error: null },
+    dm: { kind: { what: "消す印" }, cur: new Map(), pending: [], error: null },
+    sp: { kind: { what: "押した印" }, cur: new Map(), pending: [], error: null },
+    markTail: Promise.resolve(),
+    hash: "h1",
+    linkMsg: null,
+    copyMsg: null,
+    copied: null,
+    busy: false,
+    treeCache: null,
+    miniCheck: new Map(),
+    probe: {},
+  });
+  return { v, w };
+}
+
+test("memo 節: path (安全/実行系)・url・text・値なし項目を出し、コピー・開く・フォルダの操作が安全に動く", async () => {
+  const execCalls = [];
+  const sec = {
+    type: "memo",
+    id: "memo",
+    title: "メモ",
+    items: [
+      { id: "m1", label: "画像の保存先", value: "C:\\work\\out\\capture.jpg", at: "12/17 15:30" },
+      { id: "m2", label: "ビルド済み実行ファイル", value: "C:\\work\\out\\app.exe", at: "12/17 15:28" },
+      { id: "m3", label: "確認用 URL", value: "https://example.com/status", at: "12/17 15:25" },
+      { id: "m4", label: "メモだけの項目" },
+    ],
+  };
+  const { v } = memoPanel(
+    { sections: [sec] },
+    {
+      exec: async (cmd, args, opts) => {
+        execCalls.push([cmd, args, opts]);
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    },
+  );
+  const card = v.section(sec, 0, C);
+  // 節見出しに (4) が付く
+  const tvTexts = texts(card);
+  assert.ok(tvTexts.some((t) => t.id === "hp-tt-s-memo" && t.text === "メモ \\(4\\)"), inspect(tvTexts));
+  // m1 (.jpg): コピー・開く・フォルダの 3 つ
+  assert.ok(findById(card, "hp-mcp-memo-0"));
+  assert.ok(findById(card, "hp-mop-memo-0"));
+  assert.ok(findById(card, "hp-mfd-memo-0"));
+  // m2 (.exe): コピー・フォルダはあり、開くボタンは無い
+  assert.ok(findById(card, "hp-mcp-memo-1"));
+  assert.equal(findById(card, "hp-mop-memo-1"), null);
+  assert.ok(findById(card, "hp-mfd-memo-1"));
+  // m3 (URL): コピー・開くはあり、フォルダは無い
+  assert.ok(findById(card, "hp-mcp-memo-2"));
+  assert.ok(findById(card, "hp-mop-memo-2"));
+  assert.equal(findById(card, "hp-mfd-memo-2"), null);
+  // m4 (値なし): コピーは頭の行にあり、開く・フォルダは無い
+  assert.ok(findById(card, "hp-mcp-memo-3"));
+  assert.equal(findById(card, "hp-mop-memo-3"), null);
+  assert.equal(findById(card, "hp-mfd-memo-3"), null);
+  // detail を持つ項目が無いので節の開け閉めボタンは出ない
+  assert.equal(v.hasKids("s\u0000memo\u0000"), false);
+
+  // コピーボタン (m1 と m4)
+  const cx = clipCx();
+  cx.stop_propagation = () => {};
+  const openedUrls = [];
+  cx.open_url = (u) => openedUrls.push(u);
+  findById(card, "hp-mcp-memo-0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  findById(card, "hp-mcp-memo-3").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  assert.deepEqual(cx.clip, ["C:\\work\\out\\capture.jpg", "メモだけの項目"]);
+
+  // m1 の「開く」と m2 の「フォルダ」で powershell.exe が呼ばれる
+  findById(card, "hp-mop-memo-0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  findById(card, "hp-mfd-memo-1").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  // m3 の「開く」で open_url が呼ばれる
+  findById(card, "hp-mop-memo-2").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  await cx.done();
+
+  assert.equal(execCalls.length, 2);
+  assert.equal(execCalls[0][0], "powershell.exe");
+  assert.equal(decodePsStr(execCalls[0][1][3]), "C:\\work\\out\\capture.jpg");
+  assert.match(execCalls[0][1][3], /UNSAFE_EXT/);
+  assert.equal(execCalls[1][0], "powershell.exe");
+  assert.equal(decodePsStr(execCalls[1][1][3]), "C:\\work\\out\\app.exe");
+  assert.match(execCalls[1][1][3], /\/select,/);
+  assert.deepEqual(openedUrls, ["https://example.com/status"]);
+});
+
+test("openLocalPath: パスが存在しない (exit 2 / NOT_FOUND) ときはわけの行に出す", async () => {
+  const { v } = memoPanel(
+    { sections: [] },
+    {
+      exec: async () => ({ code: 2, stdout: "NOT_FOUND\n", stderr: "" }),
+    },
+  );
+  const cx = fakeCx();
+  v.openLocalPath("C:\\work\\missing.jpg", "open", cx);
+  await cx.done();
+  assert.match(v.status, /開けない: パスが見つからない/);
+  assert.match(v.status, /C:\\work\\missing\.jpg/);
+});
+
+test("memo 節: 個別 × (消す印)・detail トグルの開閉覚え・閉じたままの変化で 🔔 が出る", async () => {
+  const sec1 = {
+    type: "memo",
+    id: "memo",
+    title: "メモ",
+    items: [
+      { id: "m1", label: "補足つきメモ", value: "C:\\work\\a.txt", detail: "- **補足**\n  - 最初の補足" },
+      { id: "m2", label: "消す対象のメモ", value: "abc" },
+    ],
+  };
+  const files = new Map();
+  const panelPath = "C:/s/hub-panel/panel.json";
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [sec1] }));
+  memoPanel(null, {
+    readTextFile: async (p) => (files.has(p) ? files.get(p) : null),
+    writeTextFile: async (p, text) => {
+      files.set(p, text);
+    },
+  });
+  const real = new HubPanel();
+  real.init({}, { focus_handle: () => ({ focus() {}, is_focused: () => false }), spawn() {}, notify() {}, timer: { after() {} } });
+  const cx = fakeCx();
+  cx.stop_propagation = () => {};
+  await real.reload(cx);
+
+  // detail を持つ項目があるので hasKids が true、かつ既定で閉じている
+  const skey = "s\u0000memo\u0000";
+  const ikey = "q\u0000memo\u0000m1";
+  assert.equal(real.hasKids(skey), true);
+  assert.equal(real.isOpen(ikey, false), false);
+  assert.equal(real.isNew(ikey), false);
+
+  // open の変更だけでは閉じた節の 🔔 が立たない
+  real.setFold([skey], false, cx);
+  await cx.done();
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [{ ...sec1, items: [{ ...sec1.items[0], open: true }, sec1.items[1]] }] }));
+  await real.reload(cx);
+  assert.equal(real.isNew(skey), false);
+  real.setFold([skey], true, cx);
+  await cx.done();
+
+  // 閉じたまま m1 の detail を書き換えて reload → 🔔 が立つ
+  const sec2 = {
+    ...sec1,
+    items: [
+      { id: "m1", label: "補足つきメモ", value: "C:\\work\\a.txt", detail: "- **補足**\n  - 更新した補足" },
+      { id: "m2", label: "消す対象のメモ", value: "abc" },
+    ],
+  };
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [sec2] }));
+  await real.reload(cx);
+  assert.equal(real.isNew(ikey), true);
+  let card = real.section(real.data.sections[0], 0, C);
+  assert.ok(findById(card, "hp-mn-memo-0"), "閉じた項目に 🔔 が出る");
+
+  // m1 を開くと 🔔 が消え、detail が描画される
+  real.setFold([ikey], true, cx);
+  await cx.done();
+  assert.equal(real.isOpen(ikey, false), true);
+  assert.equal(real.isNew(ikey), false);
+  card = real.section(real.data.sections[0], 0, C);
+  assert.ok(texts(card).some((t) => t.text.includes("更新した補足")), inspect(texts(card)));
+
+  // m2 に × の消す印を付ける → panel.json が同じ間は marked (「次の更新で消える」)
+  findById(card, "hp-mmk-memo-1").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  await cx.done();
+  assert.equal(real.markState(real.data.sections[0].items[1]), "marked");
+  card = real.section(real.data.sections[0], 0, C);
+  assert.ok(plainKids(card).some((s) => s.includes("次の更新で消える")), inspect(plainKids(card)));
+
+  // panel.json の中身が変わると m2 は非表示になり、節見出しの件数が (1) に減る
+  const sec3 = { ...sec2, items: [{ ...sec2.items[0], value: "C:\\work\\b.txt" }, sec2.items[1]] };
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [sec3] }));
+  await real.reload(cx);
+  assert.equal(real.markState(real.data.sections[0].items[1]), "hidden");
+  assert.equal(real.memoTitle(real.data.sections[0]), "メモ (1)");
+
+  // panel.json から m2 を外して reload すると、panel.dismiss.json から m2 の印も消える
+  const sec4 = { ...sec3, items: [sec3.items[0]] };
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [sec4] }));
+  await real.reload(cx);
+  assert.equal(real.dm.cur.has("m2"), false);
+});
+
+test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel.md の 1 行チェック・sections.json 見本が揃っている", () => {
+  const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
+  const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
+  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):']) {
+    assert.ok(head.includes(marker), `main.js に見出しが無い: ${marker}`);
+    assert.ok(panelMd.includes(marker), `panel.md に 1 行チェックが無い: ${marker}`);
+  }
+  const sample = JSON.parse(
+    readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "assets", "panel", "sections.json"), "utf8"),
+  );
+  const types = sample.sections.map((s) => s.type);
+  assert.equal(types.indexOf("memo"), types.indexOf("work") + 1);
+  const workSec = sample.sections.find((s) => s.type === "work");
+  assert.ok(JSON.stringify(workSec).includes('"kind":"task"'));
 });
