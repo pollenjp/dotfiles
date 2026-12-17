@@ -12,7 +12,8 @@
 //! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
 //! link-picker の導入方式と MSI の任意の部品 (`[linkPicker]`。Nix には無い)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
-//! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・
+//! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・tailnet から開ける TCP のポートとポートごとの送り元
+//! (`[sshd.tailnetTcpPorts]`。Nix には無い)・
 //! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Tailscale の無人運転のポリシーを書くか (`[tailscale] unattended`。Nix には
 //! 無い)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
 //! `dotfiles.ccPages.port` と同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
@@ -44,6 +45,9 @@
 //! authorizedKeys = ["from=\"100.64.0.1\" ssh-ed25519 AAAA… iphone"]   # sshd に入れる公開鍵 (1 つが authorized_keys の 1 行)。書かなければ null
 //! allowUsers = ["alice"]        # AllowUsers に書くユーザー。書かなければ null (Install-Sshd を流したユーザー)、[] は誰も入れない
 //! allowFrom = ["100.64.0.0/10", "127.0.0.1"]   # 入ってよい送り元 (IPv4・IPv6 のアドレスか CIDR)。書かなければ null (tailnet と localhost)、[] はどこからも入れない
+//!
+//! [sshd.tailnetTcpPorts]        # tailnet から開ける TCP のポート = そのポートに届いてよい送り元 (tailnet の中のアドレスか CIDR。1 つ以上)。書かなければ開けない
+//! 8443 = ["100.64.0.10", "fd7a:115c:a1e0::10"]
 //!
 //! [t3Code]
 //! clearClaudeEntrypoint = true  # T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT="" を渡す (書かなければ false)。効くのは [tools] windowsT3Code = true のとき
@@ -773,6 +777,9 @@ pub struct HostValues {
     /// 入ってよい送り元 (`[sshd] allowFrom`。sshd_config の Match Address に書く IPv4・IPv6 のアドレスか CIDR)。None は書いていない
     /// (Install-Sshd.ps1 の既定: tailnet と localhost)、空の Vec はどこからも入れない。使うのは `allow_users` と同じ
     pub sshd_allow_from: Option<Vec<String>>,
+    /// tailnet から開ける TCP のポートと、ポートごとの送り元 (`[sshd.tailnetTcpPorts]`。ポートの小さい順)。None は書いていない (空の表も。開ける
+    /// ポートは無く、Install-Sshd.ps1 の拒否の規則は開けるポートを持つ前と同じ)。使うのは手順 sshd だけ (`steps::sshd_ports`)
+    pub sshd_tailnet_tcp_ports: Option<BTreeMap<u16, Vec<String>>>,
     /// T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code] clearClaudeEntrypoint`。書かなければ false)。クレジットを使う間
     /// だけの手当て (dotfiles-private の docs/adr/091_t3_code_opt_in_*)。Linux の `dotfiles.t3Code.clearClaudeEntrypoint` と同じ
     pub t3_clear_claude_entrypoint: bool,
@@ -814,6 +821,7 @@ impl HostValues {
             sshd_keys: None,
             sshd_allow_users: None,
             sshd_allow_from: None,
+            sshd_tailnet_tcp_ports: None,
             t3_clear_claude_entrypoint: false,
             tailscale_unattended: false,
             power: PowerValues::default(),
@@ -1193,6 +1201,33 @@ pub fn sshd_user_ok(name: &str) -> bool {
 /// 断り、起動しなくなる (OpenSSH の addr.c の `addr_pton_cidr`)。`!` `*` `,` と空白・ゾーン (`%`) は書けない (sshd のパターン・否定・区切りに
 /// しない)。誤りなら、そのわけ
 pub fn sshd_from_check(s: &str) -> Result<(), &'static str> {
+    parse_sshd_from(s).map(|_| ())
+}
+
+/// tailnet から開けるポートの送り元に書けるか (`[sshd.tailnetTcpPorts]` の値。Install-Sshd.ps1 の `Test-TailnetAddress` と同じ見方): `sshd_from_check`
+/// の書き方 (IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR) で、範囲の全部が tailnet の範囲 (100.64.0.0/10・fd7a:115c:a1e0::/48 の
+/// どちらか) に入るもの。外から来るものは、ポートごとの拒否の規則 (`dotfiles-sshd-outside-tcp<ポート>`) が止めるので、書いても届かない。
+/// 通す例と断る例は `win/openssh/fixtures/tailnet-senders.json` に置き、Install-Sshd.Tests.ps1 も同じ見本を読む。誤りなら、そのわけ
+pub fn tailnet_sender_check(s: &str) -> Result<(), &'static str> {
+    let (bits, value, len) = parse_sshd_from(s)?;
+    // tailnet の範囲の頭と長さ (IPv4 は 100.64.0.0/10、IPv6 は fd7a:115c:a1e0::/48)
+    let (net, net_len): (u128, u32) = if bits == 32 {
+        (0x6440_0000, 10)
+    } else {
+        (0xfd7a_115c_a1e0 << 80, 48)
+    };
+    let shift = bits - net_len;
+    if len < net_len || (value >> shift) != (net >> shift) {
+        return Err(
+            "tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中のアドレスか CIDR で書く (外から来るものは拒否の規則が止めるので、書いても届かない)",
+        );
+    }
+    Ok(())
+}
+
+/// 送り元の字を読む (`sshd_from_check` の中身): 数の幅 (IPv4 は 32・IPv6 は 128)・アドレスの値・CIDR の長さ (書いていなければ幅と同じ)。
+/// 誤りなら、そのわけ
+fn parse_sshd_from(s: &str) -> Result<(u32, u128, u32), &'static str> {
     const NOT_AN_ADDRESS: &str =
         "IPv4・IPv6 のアドレスか CIDR として読めない (! * , と空白・% は書けない。名前も書けない)";
     let (addr, len) = match s.split_once('/') {
@@ -1218,7 +1253,7 @@ pub fn sshd_from_check(s: &str) -> Result<(), &'static str> {
         return Err(NOT_AN_ADDRESS);
     };
     let Some(len) = len else {
-        return Ok(());
+        return Ok((bits, value, bits));
     };
     let digits_ok = !len.is_empty()
         && len.len() <= 3
@@ -1245,15 +1280,85 @@ pub fn sshd_from_check(s: &str) -> Result<(), &'static str> {
             "CIDR のアドレスに、長さより後ろのビットが立っている (範囲の頭のアドレスで書く。sshd が起動しなくなる)",
         );
     }
-    Ok(())
+    Ok((bits, value, len))
 }
 
-/// `[sshd]` の値 (公開鍵・AllowUsers のユーザー・入ってよい送り元)。どれも書かなければ None
+/// `[sshd]` の値 (公開鍵・AllowUsers のユーザー・入ってよい送り元・tailnet から開ける TCP のポート)。どれも書かなければ None
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SshdValues {
     keys: Option<Vec<String>>,
     allow_users: Option<Vec<String>>,
     allow_from: Option<Vec<String>>,
+    tailnet_tcp_ports: Option<BTreeMap<u16, Vec<String>>>,
+}
+
+/// `[sshd.tailnetTcpPorts]` のキー (ポート) を読む: 頭に 0 を付けない 10 進の 1〜65535 で、22 でないもの (22 番は sshd のポートで、tailnet から
+/// 届く形は拒否の規則が別に決めている)。誤りなら、そのわけ
+fn tailnet_port_check(key: &str) -> Result<u16, &'static str> {
+    let digits_ok = !key.is_empty()
+        && key.len() <= 5
+        && key.bytes().all(|b| b.is_ascii_digit())
+        && !key.starts_with('0');
+    let Some(port) = digits_ok.then(|| key.parse::<u16>().ok()).flatten() else {
+        return Err("ポートは 1〜65535 の、頭に 0 を付けない 10 進の数で書く");
+    };
+    if port == 22 {
+        return Err(
+            "22 番は sshd のポートで、開けるポートには書けない (tailnet から 22 番に届く形は、sshd の拒否の規則と [sshd] allowFrom が決める)",
+        );
+    }
+    Ok(port)
+}
+
+/// `[sshd.tailnetTcpPorts]` を読む (tailnet から開ける TCP のポートをキーに、そのポートに届いてよい送り元の list を値にした表)。書かなければ
+/// None。空の表も None (開けるポートは無い)。送り元は 1 つ以上で、どれも `tailnet_sender_check` を通るもの。TOML は同じキーを 2 度書けないので、
+/// 同じポートは 1 度だけ
+fn parse_sshd_tailnet_tcp_ports(
+    t: &toml::Table,
+) -> Result<Option<BTreeMap<u16, Vec<String>>>, String> {
+    let Some(v) = t.get("tailnetTcpPorts") else {
+        return Ok(None);
+    };
+    let toml::Value::Table(ports) = v else {
+        return Err(
+            "[sshd.tailnetTcpPorts] は、ポートをキーに、送り元の配列を値にした表で書いてください ([sshd.tailnetTcpPorts] の下に 8443 = [\"100.64.0.10\"] のように)"
+                .to_string(),
+        );
+    };
+    let mut out = BTreeMap::new();
+    for (key, value) in ports {
+        let port = tailnet_port_check(key)
+            .map_err(|why| format!("[sshd.tailnetTcpPorts] の {}: {why}", shorten_escaped(key)))?;
+        let toml::Value::Array(items) = value else {
+            return Err(format!(
+                "[sshd.tailnetTcpPorts] の {port} は送り元の文字列の配列で書いてください (開けないなら、その行を消す)"
+            ));
+        };
+        if items.is_empty() {
+            return Err(format!(
+                "[sshd.tailnetTcpPorts] の {port} の送り元が空です (開けないなら、その行を消す)"
+            ));
+        }
+        let mut from = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let toml::Value::String(s) = item else {
+                return Err(format!(
+                    "[sshd.tailnetTcpPorts] の {port} の {} 番目が文字列ではありません",
+                    i + 1
+                ));
+            };
+            tailnet_sender_check(s).map_err(|why| {
+                format!(
+                    "[sshd.tailnetTcpPorts] の {port} の {} 番目: {why}: {}",
+                    i + 1,
+                    shorten_escaped(s)
+                )
+            })?;
+            from.push(s.clone());
+        }
+        out.insert(port, from);
+    }
+    Ok((!out.is_empty()).then_some(out))
 }
 
 /// `[sshd]` の文字列の配列の欄を読む。書かなければ None。`check` は 1 つの値の検め (誤りなら、そのわけ)、`empty` は配列の形の誤りに添える
@@ -1322,7 +1427,8 @@ fn parse_sshd_keys(t: &toml::Table) -> Result<Option<Vec<String>>, String> {
     Ok(Some(out))
 }
 
-/// `[sshd]` を読む (公開鍵・AllowUsers のユーザー・入ってよい送り元)。書けるのは authorizedKeys・allowUsers・allowFrom だけ。書かなければ None
+/// `[sshd]` を読む (公開鍵・AllowUsers のユーザー・入ってよい送り元・tailnet から開ける TCP のポート)。書けるのは authorizedKeys・allowUsers・
+/// allowFrom・tailnetTcpPorts だけ。書かなければ None
 fn parse_sshd(v: &toml::Value) -> Result<SshdValues, String> {
     let toml::Value::Table(t) = v else {
         return Err("sshd は [sshd] の表で書いてください".to_string());
@@ -1330,11 +1436,19 @@ fn parse_sshd(v: &toml::Value) -> Result<SshdValues, String> {
     let unknown: Vec<&str> = t
         .keys()
         .map(String::as_str)
-        .filter(|k| !["authorizedKeys", "allowUsers", "allowFrom"].contains(k))
+        .filter(|k| {
+            ![
+                "authorizedKeys",
+                "allowUsers",
+                "allowFrom",
+                "tailnetTcpPorts",
+            ]
+            .contains(k)
+        })
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[sshd] に知らないキーがあります: {} (書けるのは authorizedKeys・allowUsers・allowFrom)",
+            "[sshd] に知らないキーがあります: {} (書けるのは authorizedKeys・allowUsers・allowFrom・tailnetTcpPorts)",
             unknown.join(", ")
         ));
     }
@@ -1355,10 +1469,12 @@ fn parse_sshd(v: &toml::Value) -> Result<SshdValues, String> {
         "どこからも入れないなら []",
         |addr| sshd_from_check(addr).map_err(|why| format!("{why}: {}", shorten_escaped(addr))),
     )?;
+    let tailnet_tcp_ports = parse_sshd_tailnet_tcp_ports(t)?;
     Ok(SshdValues {
         keys,
         allow_users,
         allow_from,
+        tailnet_tcp_ports,
     })
 }
 
@@ -1926,6 +2042,7 @@ pub fn parse_with_version(
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
+        sshd_tailnet_tcp_ports: sshd.tailnet_tcp_ports,
         t3_clear_claude_entrypoint,
         tailscale_unattended,
         power,
@@ -1963,6 +2080,10 @@ mod tests {
     //!   (IPv4 の組と CIDR の長さは頭に 0 を付けない・長さは 32 と 128 まで・CIDR のアドレスは範囲の頭。Install-Sshd.ps1 の
     //!   Test-SshdFromAddress と同じ例で確かめる)。! * , と空白・末尾や頭の改行・ゾーン・名前は誤り (誤りの文の値は改行を \n の字にする)。
     //!   配列でない値・文字列でない値は誤り
+    //! - tailnet から開ける TCP のポート ([sshd.tailnetTcpPorts]) は、書かなければ None (空の表も)、ポートの小さい順に送り元の list のまま。
+    //!   ポートは頭に 0 を付けない 10 進の 1〜65535 で 22 でないもの、送り元は 1 つ以上で、tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の
+    //!   アドレスか CIDR だけ (例は Install-Sshd.Tests.ps1 と同じ見本 win/openssh/fixtures/tailnet-senders.json を読む)。表でない値・空の list・
+    //!   文字列でない値は誤り
     //! - Notion の API キーの宣言 ([claude.notion.tokens.<名前>] の kind・item) から、notion-tokens.json の中身 (Linux の nix/lib/notion-tokens.nix の
     //!   stateText と同じ 1 行の JSON。名前の順・キーの順、item は書かなければ null、var は名前を大文字にし - を _ にして頭に PJP_NOTION_TOKEN_)
     //!   を作る。宣言が無くても {"tokens":{}}。表を入れ子に書いても inline table で書いても同じ。claude-notion.json には入れない
@@ -3221,7 +3342,60 @@ mod tests {
             ("sshd = 1", "sshd は [sshd] の表で書いてください"),
             (
                 "[sshd]\nkeys = []",
-                "[sshd] に知らないキーがあります: keys (書けるのは authorizedKeys・allowUsers・allowFrom)",
+                "[sshd] に知らないキーがあります: keys (書けるのは authorizedKeys・allowUsers・allowFrom・tailnetTcpPorts)",
+            ),
+            // tailnet から開けるポート: 表でない・ポートの書き方・22 番・送り元の配列・空・tailnet の外・書き方の誤り (末尾の改行も)
+            (
+                "[sshd]\ntailnetTcpPorts = [8443]",
+                "[sshd.tailnetTcpPorts] は、ポートをキーに、送り元の配列を値にした表で書いてください",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n0 = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 0: ポートは 1〜65535 の、頭に 0 を付けない 10 進の数で書く",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n08443 = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 08443: ポートは 1〜65535 の、頭に 0 を付けない 10 進の数で書く",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n65536 = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 65536: ポートは 1〜65535 の",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443-8444 = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 8443-8444: ポートは 1〜65535 の",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n\"8443\\n\" = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 8443\\n: ポートは 1〜65535 の",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n22 = [\"100.64.0.10\"]",
+                "[sshd.tailnetTcpPorts] の 22: 22 番は sshd のポートで、開けるポートには書けない",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = \"100.64.0.10\"",
+                "[sshd.tailnetTcpPorts] の 8443 は送り元の文字列の配列で書いてください (開けないなら、その行を消す)",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = []",
+                "[sshd.tailnetTcpPorts] の 8443 の送り元が空です (開けないなら、その行を消す)",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = [1]",
+                "[sshd.tailnetTcpPorts] の 8443 の 1 番目が文字列ではありません",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = [\"100.64.0.10\", \"192.0.2.10\"]",
+                "[sshd.tailnetTcpPorts] の 8443 の 2 番目: tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中のアドレスか CIDR で書く (外から来るものは拒否の規則が止めるので、書いても届かない): 192.0.2.10",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = [\"100.64.0.10/10\"]",
+                "[sshd.tailnetTcpPorts] の 8443 の 1 番目: CIDR のアドレスに、長さより後ろのビットが立っている (範囲の頭のアドレスで書く。sshd が起動しなくなる): 100.64.0.10/10",
+            ),
+            (
+                "[sshd.tailnetTcpPorts]\n8443 = [\"100.64.0.10\\n\"]",
+                "[sshd.tailnetTcpPorts] の 8443 の 1 番目: IPv4・IPv6 のアドレスか CIDR として読めない (! * , と空白・% は書けない。名前も書けない): 100.64.0.10\\n",
             ),
             (
                 "[sshd]\nallowUsers = \"alice\"",
@@ -3360,6 +3534,89 @@ mod tests {
         let h = host("[sshd]\nallowFrom = [\"100.64.0.1\"]\n").unwrap();
         assert_eq!(h.sshd_allow_users, None);
         assert_eq!(h.sshd_allow_from, Some(vec!["100.64.0.1".to_string()]));
+    }
+
+    /// [sshd.tailnetTcpPorts]: 書かなければ None、空の表も None、ポートの小さい順に送り元の list のまま (bare なキーでも "" で囲んだキーでも同じ)
+    #[test]
+    fn sshd_tailnet_tcp_ports_follow_the_null_and_table_meanings() {
+        assert_eq!(host("").unwrap().sshd_tailnet_tcp_ports, None);
+        assert_eq!(
+            host("[sshd]\nallowFrom = []\n")
+                .unwrap()
+                .sshd_tailnet_tcp_ports,
+            None
+        );
+        assert_eq!(
+            HostValues::missing(Path::new("h.toml"), groups()).sshd_tailnet_tcp_ports,
+            None
+        );
+        assert_eq!(
+            host("[sshd.tailnetTcpPorts]\n")
+                .unwrap()
+                .sshd_tailnet_tcp_ports,
+            None
+        );
+        let h = host(
+            "[sshd]\nallowFrom = [\"100.64.0.10\"]\n\n[sshd.tailnetTcpPorts]\n50000 = [\"100.100.0.0/16\"]\n\"8443\" = [\"100.64.0.10\", \"fd7a:115c:a1e0::10\"]\n1 = [\"fd7a:115c:a1e0::/48\"]\n65535 = [\"100.64.0.0/10\"]\n",
+        )
+        .unwrap();
+        assert_eq!(h.sshd_allow_from, Some(vec!["100.64.0.10".to_string()]));
+        let ports: Vec<(u16, Vec<String>)> =
+            h.sshd_tailnet_tcp_ports.unwrap().into_iter().collect();
+        assert_eq!(
+            ports,
+            vec![
+                (1, vec!["fd7a:115c:a1e0::/48".to_string()]),
+                (
+                    8443,
+                    vec!["100.64.0.10".to_string(), "fd7a:115c:a1e0::10".to_string()]
+                ),
+                (50000, vec!["100.100.0.0/16".to_string()]),
+                (65535, vec!["100.64.0.0/10".to_string()]),
+            ]
+        );
+    }
+
+    /// tailnet から開けるポートの送り元: 見本 (win/openssh/fixtures/tailnet-senders.json。Install-Sshd.Tests.ps1 も読む) の ok はどれも通し、
+    /// bad はどれも断る (Install-Sshd.ps1 の Test-TailnetAddress と同じ答え)。見本は範囲の境の内と外を持つ
+    #[test]
+    fn tailnet_senders_follow_the_shared_examples() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("openssh")
+            .join("fixtures")
+            .join("tailnet-senders.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let list = |key: &str| -> Vec<String> {
+            v[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let (ok, bad) = (list("ok"), list("bad"));
+        assert!(ok.len() >= 10 && bad.len() >= 20, "{ok:?} {bad:?}");
+        for s in &ok {
+            assert_eq!(tailnet_sender_check(s), Ok(()), "ok なのに断った: {s:?}");
+            // 送り元に書ける値は、Match Address にも書ける
+            assert_eq!(sshd_from_check(s), Ok(()), "{s:?}");
+        }
+        for s in &bad {
+            assert!(tailnet_sender_check(s).is_err(), "bad なのに通した: {s:?}");
+        }
+        for edge in ["100.127.255.255", "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"] {
+            assert!(ok.iter().any(|s| s == edge), "{edge}");
+        }
+        for edge in [
+            "100.128.0.0",
+            "100.63.255.255",
+            "fd7a:115c:a1e1::",
+            "100.64.0.10\n",
+        ] {
+            assert!(bad.iter().any(|s| s == edge), "{edge:?}");
+        }
     }
 
     /// AllowUsers に書けるユーザー名 (Install-Sshd.ps1 の Test-SshdUserName と同じ例)

@@ -16,7 +16,8 @@
 //! - 出力に状態の表の見出しが無い・ほかの終了コード: ps1 が動いていない (確かめられなかった)
 //!
 //! sshd は、ps1 を流す前に鍵の写し (`sshd_keys`。ホストの値の `[sshd] authorizedKeys`) と、ユーザーと送り元の
-//! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) を置く。
+//! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) と、tailnet から開けるポートの写し (`sshd_ports`。ホストの値の
+//! `[sshd.tailnetTcpPorts]`) を置く。
 //!
 //! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・mise) の ps1 は、
@@ -113,8 +114,8 @@ pub struct Ps1Spec {
     /// `-SshRelay` に、ホストの値の SSH の中継 (道具の switch opReasonSshRelay と `[opReason] sshRelayMode`) のモードを渡す。off なら
     /// `off` (残った task を止めて消す)。-Check にも揃える流れにも渡す (op-reason。WSL の script は渡さない)
     pub ssh_relay: bool,
-    /// sshd の鍵の写し (`sshd_keys`) とユーザーと送り元の写し (`sshd_allow`) を、ps1 を流す前に揃える (Install-Sshd.ps1 は鍵とユーザー・送り元の
-    /// 直し方を、TOML の値と dotfiles apply で案内する)。sshd だけ
+    /// sshd の鍵の写し (`sshd_keys`)・ユーザーと送り元の写し (`sshd_allow`)・tailnet から開けるポートの写し (`sshd_ports`) を、ps1 を流す前に
+    /// 揃える (Install-Sshd.ps1 は鍵・ユーザーと送り元・開けるポートの直し方を、TOML の値と dotfiles apply で案内する)。sshd だけ
     pub sshd_keys: bool,
     /// 1Password の SSH agent の鍵を確かめる手順か (openssh)。道具の switch `onePassword` が off のホストでは、ps1 に `-NoOnePassword` を渡し
     /// (-Check にも入れる・揃える流れにも。ps1 は `ssh-add -l` の行と 1Password の案内を出さない)、手で打つ直し方のコマンドにも添える。入れた後に
@@ -414,6 +415,11 @@ pub const SPECS: &[Ps1Spec] = &[
             (
                 "ユーザーと送り元の写しに読めない値がある",
                 "ユーザーと送り元の写し (%LOCALAPPDATA%\\dotfiles\\sshd\\allow.json) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd] allowUsers・allowFrom どおりに置き直す",
+            ),
+            // tailnet から開けるポートの写しも runner だけが置く (出るのは写しを手で書き換えた後の check)
+            (
+                "tailnet から開けるポートの写しに読めない値がある",
+                "tailnet から開けるポートの写し (%LOCALAPPDATA%\\dotfiles\\sshd\\tailnet-tcp-ports.json) を手で書き換えていれば、dotfiles apply でホストの値 (dotfiles-private の win/hosts/<ユーザー>@<PC>.toml) の [sshd.tailnetTcpPorts] どおりに置き直す",
             ),
         ],
         install_notice: None,
@@ -1914,11 +1920,12 @@ impl Step for Ps1Step {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        // sshd: ps1 を流す前に鍵の写しとユーザーと送り元の写しを揃える (PowerShell が無いときも。WSL の wrapper と同じ)。-Check は写しの今の
-        // 中身で確かめる
+        // sshd: ps1 を流す前に鍵の写し・ユーザーと送り元の写し・tailnet から開けるポートの写しを揃える (PowerShell が無いときも。WSL の wrapper と
+        // 同じ)。-Check は写しの今の中身で確かめる
         let mut out = if self.0.sshd_keys {
             let mut o = super::sshd_keys::sync(ctx, mode);
             o.extend(super::sshd_allow::sync(ctx, mode));
+            o.extend(super::sshd_ports::sync(ctx, mode));
             o
         } else {
             Vec::new()
@@ -4110,6 +4117,98 @@ mod tests {
         let (o, out) = go(&nopwsh, APPLY, "[tools]\nwindowsSshd = true\n", home.path());
         assert!(out.contains("ユーザーと送り元の写しを消しました"), "{out}");
         assert!(!allow.exists());
+        assert_eq!(o.last().unwrap().kind, Kind::Failed);
+    }
+
+    /// sshd の tailnet から開けるポートの写し: ps1 を流す前に TOML の [sshd.tailnetTcpPorts] から写しを置き (apply。鍵の写し・ユーザーと送り元の
+    /// 写しの後。PowerShell が無くても)、check は差の行をユーザーと送り元の写しの行の後ろ・ps1 の行の前に足す
+    #[test]
+    fn sshd_places_the_ports_copy() {
+        let s = spec("sshd");
+        let runner_host = "[tools]\nwindowsSshd = true\n[sshd]\nauthorizedKeys = []\nallowFrom = [\"100.64.0.10\"]\n\n[sshd.tailnetTcpPorts]\n8443 = [\"100.64.0.10\"]\n";
+        let go = |sys: &FakeSys, mode: Mode, host: &str, home: &Path| {
+            let t = TempDir::new("ps1");
+            t.write(s.script, "# ps1\n");
+            let mut out = Vec::new();
+            let host =
+                crate::host::parse(host, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap();
+            let o = {
+                let mut ctx = Ctx {
+                    repo: t.path().to_path_buf(),
+                    roots: Roots::from_home(home),
+                    state_dir: t.path().join("state"),
+                    host,
+                    sys,
+                    out: &mut out,
+                };
+                Ps1Step(s).run(&mut ctx, mode)
+            };
+            (o, String::from_utf8(out).unwrap())
+        };
+        let home = TempDir::new("ps1-home");
+        let ports = Roots::from_home(home.path())
+            .local_app_data
+            .join("dotfiles/sshd/tailnet-tcp-ports.json");
+        // check: 鍵の写しの行・ユーザーと送り元の写しの行・開けるポートの写しの行・ps1 の行の順。写しは置かない
+        let sys0 = sys((0, vec![header_line(s), "揃っている".into()]), (9, vec![]));
+        let (o, _) = go(&sys0, Mode::Check, runner_host, home.path());
+        assert_eq!(o.len(), 4, "{o:?}");
+        assert!(o[0].text.starts_with("鍵の写しが無い → apply で置く"));
+        assert!(
+            o[1].text
+                .starts_with("ユーザーと送り元の写しが無い → apply で置く")
+        );
+        assert!(
+            o[2].text
+                .starts_with("tailnet から開けるポートの写しが無い → apply で置く"),
+            "{}",
+            o[2].text
+        );
+        assert_eq!(o[3], Outcome::new(Kind::Ok, "揃っている"));
+        assert!(!ports.exists());
+        // apply: 写しを置いてから -Check。ずれ (拒否の規則が前の形) は Install-Sshd を案内するだけ
+        let drift = "⚠️ dotfiles の形と揃っていない → Install-Sshd で揃える (UAC の確認が 1 回出る。sshd を起こし直すと、つないでいる SSH が切れることがある) ⚠️";
+        let sys1 = sys((1, vec![header_line(s), drift.into()]), (0, vec![]));
+        let (o, out) = go(&sys1, APPLY, runner_host, home.path());
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert_eq!(o[0].kind, Kind::Manual);
+        assert!(o[0].notes[0].contains("PowerShell で Install-Sshd を打つ"));
+        assert!(
+            out.contains(
+                "tailnet から開けるポートの写しを置きました (tailnetTcpPorts = 8443 (送り元 1 つ))"
+            ),
+            "{out}"
+        );
+        let want = crate::host::parse(
+            runner_host,
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap()
+        .sshd_tailnet_tcp_ports
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ports).unwrap(),
+            super::super::sshd_ports::copy_text(&want)
+        );
+        // 写しの読めない値: TOML と dotfiles apply で直す
+        let bad = "⚠️ tailnet から開けるポートの写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd.tailnetTcpPorts]) を直して dotfiles apply を流し直す ⚠️";
+        let sys2 = sys((1, vec![header_line(s), bad.into()]), (0, vec![]));
+        let (o, _) = go(&sys2, Mode::Check, runner_host, home.path());
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert!(
+            o[0].notes[0].contains("[sshd.tailnetTcpPorts] どおりに置き直す"),
+            "{:?}",
+            o[0].notes
+        );
+        // PowerShell が無くても、写しは先に揃える (値を外すと写しを消す)
+        let nopwsh = FakeSys::new(|_| unreachable!());
+        let (o, out) = go(&nopwsh, APPLY, "[tools]\nwindowsSshd = true\n", home.path());
+        assert!(
+            out.contains("tailnet から開けるポートの写しを消しました"),
+            "{out}"
+        );
+        assert!(!ports.exists());
         assert_eq!(o.last().unwrap().kind, Kind::Failed);
     }
 
