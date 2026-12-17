@@ -1,6 +1,6 @@
 name: pjp-tools
 
-# ハブと子の道具の workspace (nix/pkgs/pjp-tools。Rust) を Windows で確かめる (dotfiles-private の docs/adr/124_*)。Linux と macOS は nix の
+# ハブと子の道具の workspace (nix/pkgs/pjp-tools。Rust) を Windows で確かめる (dotfiles-private の docs/adr/124_*)。Linux は nix の
 # checks (pjp-tools-test が build の中で cargo test を流し、pjp-tools-lint が fmt と clippy を見る。nix.yml)。
 #
 # - Windows: MSVC (windows-latest の既定の host。bootstrap が入れるのと同じ) で、Windows のパス・プロセス (Job Object)・junction と、

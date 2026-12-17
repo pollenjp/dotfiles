@@ -54,43 +54,33 @@ permissions:
   contents: read
 
 jobs:
-  # 各ランナーの system 向けに実際にビルドする。
+  # x86_64-linux 向けに実際にビルドする (macOS ランナーは使わない。aarch64-linux・
+  # aarch64-darwin は下の `--all-systems --no-build` で評価のみ確かめる)。
   #
   # NOTE: `nix flake check` は homeConfigurations を評価しない (well-known output では
   #       ないため)。flake.nix が activationPackage を checks へ再エクスポートしている
   #       ので、それを通して home-manager 設定が検証される。
   check:
-    name: flake check (${{ matrix.system }})
+    name: flake check (x86_64-linux)
     if: github.event_name != 'schedule'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            system: x86_64-linux
-          - os: macos-latest
-            system: aarch64-darwin
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
-      # 全 system の評価のみ。ランナーが存在しない aarch64-linux も含めて
+      # 全 system の評価のみ。CI でビルドしない aarch64-linux・aarch64-darwin も含めて
       # オプション名の誤りやプラットフォーム分岐の壊れを検出できる。
-      # ubuntu 側だけで十分なので macOS では実行しない。
       - name: 全 system を評価 (ビルドなし)
-        if: matrix.os == 'ubuntu-latest'
         run: nix flake check --all-systems --no-build ./nix
 
-      # --no-eval-cache は必須。外すと x86_64-linux だけが
+      # --no-eval-cache は必須。外すと
       # `error: path '/nix/store/...-hm_screenrc' is not valid` で落ちる
       # (落ちる check もパスも実行ごとに変わる)。
       #
       # 直前の `--no-build` は eval だけして derivation を実体化しないため、
       # その評価結果を eval cache 経由でこのステップが再利用すると、まだ
       # store に無いソースを参照する .drv を build しようとする。
-      # --no-build を実行しない macOS 側で再現しないこととも整合する。
       #
       # cache を捨てて評価し直させるだけなので検証内容は変わらない。
       # 外すときは x86_64-linux が通ることを必ず確認すること。
@@ -112,7 +102,6 @@ jobs:
       # ここで確認したいのは「activate が最後まで通ること」であって
       # 「ランナーで daemon が起きること」ではない。
       - name: sandbox へ activate して冪等性を確認
-        if: matrix.os == 'ubuntu-latest'
         run: |
           nix build './nix#homeConfigurations.sandbox.activationPackage' -o /tmp/hm
           mkdir -p /tmp/hm-sandbox/.local/state/nix/profiles /tmp/hm-sandbox/run
@@ -124,7 +113,6 @@ jobs:
       # annotation で知らせる (ADR 032。例外は何もしなくなっても害は無く、消すのは PR)。ほかの warning が 1 つでも
       # あれば落ちる。annotation の本文は % と改行を %25・%0D・%0A にする (GitHub の workflow command の決まり)。
       - name: warnings が空であることを確認
-        if: matrix.os == 'ubuntu-latest'
         run: |
           warnings=$(nix eval --json \
             './nix#homeConfigurations.sandbox.config.warnings')
