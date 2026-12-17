@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) の「同梱 script の依存ツール」の順を、mise → nix flake → system に変えました。** mise で入るものは `mise.toml` の `[tools]` に全部の桁まで版を固定して書き (Linux も Windows も)、nix flake は mise で用意できないもの (共有ライブラリ・フォント・system の library に依るもの・nixpkgs にしか無い道具) を Linux で用意するときに使います。install-iac-guard の hook (Linux の `install-iac-guard.sh`・Windows の runner) が install を止めたときの文と、`nix/files/claude/skills/README.md` の「script が外部ツールを要求するとき」の順も揃えました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
+
 ## 1.11.0 — 2026-12-17
 
 - **Windows の runner に、Alt+Tab で Microsoft Edge のタブを表示しない設定を揃える手順 `alt-tab` を足しました。** 新設した `win/alt-tab/Set-AltTab.ps1` (および PowerShell 関数 `Set-AltTab`・テスト `win/alt-tab/Set-AltTab.Tests.ps1`) を `win/manifest.toml` に追加し、runner の手順 `alt-tab` (`order: 99`・いつも on・UAC 不要、`win/runner/src/steps/ensure.rs`) が `HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` (DWORD) を `3` (タブを表示しない) に揃えます。初回変更時の前の値は `%LOCALAPPDATA%\dotfiles\state\alt-tab.previous.json` に保存し (値が無かったときは `null`、既存ファイルは上書きしません)、組織の管理 (グループ ポリシー `BrowserAltTabBlowout`・MDM) がある場合は書き換えずに状態判定・※ 案内します。適用時も `explorer.exe` は強制終了せず、すぐ効かせたい場合のエクスプローラー再起動またはサインアウトし直しを ※ で案内します (`win/README.md` の「Alt+Tab のタブ表示」)。反映は、Windows で `dotfiles --self-update apply` (または `dotfiles apply --steps files,alt-tab`) を流し、開いている PowerShell で `Set-AltTab` を使う場合は `. $PROFILE` で読み直します。
