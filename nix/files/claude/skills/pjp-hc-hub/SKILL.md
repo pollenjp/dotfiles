@@ -164,15 +164,18 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 
 - repo は読むだけ: ファイルを読む・`git -C <checkout> log` などの状態を見るコマンド。Windows に無い repo は `gh` で読むか、
   子のマシンの checkout を `hc exec --on <machine> -- git -C <checkout の絶対パス> log …` で読む (`hc exec` は shell を通さない
-  ので `~` は展開されない)。build やテストのように repo の中に何かを作るコマンドと、checkout を最新にするための `git fetch`・
-  `git pull` は打たない (要るなら 3. で子に任せる)
+  ので `~` は展開されない)。build やテストのように repo の中に何かを作るコマンドは打たない (要るなら 3. で子に任せる)
+- 読む直前に checkout を最新にする (ユーザーの指示 2026-12-17)。手順と範囲は共通の指示の「参照する repo を読む前に最新にする」の
+  とおり (fetch し、既定の branch にいて変更が無く fast-forward できれば `merge --ff-only`、それ以外は作業ツリーに触らず
+  `origin/<既定の branch>` を `git show`・`git grep`・`git log` で読み、答えにそう書く)。子のマシンの checkout は `hc exec --on <machine> --
+  git -C <checkout の絶対パス> gh fetch -q origin` で fetch し (下の決まり)、`merge --ff-only`・`show`・`grep` も同じ `hc exec` で打つ
 - `hc exec`・`hc run --on` で打つ git (ユーザーの決まり 2026-12-03。点検の一行や script に混ぜるときも同じ):
   - 読むだけで GitHub へ出ないもの (`status`・`rev-parse`・`merge-base`・`log`・`diff`・`branch`) は素の `git` でよい
   - 祖先かを見る・main の SHA を知るだけなら fetch しない。ハブ (Windows) の `gh` で GitHub に聞く:
     main の SHA は `gh api repos/<owner>/<repo>/commits/main --jq .sha`、`<sha>` が main に入ったかは
     `gh api repos/<owner>/<repo>/compare/<sha>...main --jq .status` (`ahead`・`identical` なら入った、`behind`・`diverged` なら入っていない。
     `<sha>` が GitHub に push 済みのときだけ引ける)。子のマシンの checkout の HEAD は、上の素の `git rev-parse` で読んで渡す
-  - GitHub へ出るもの (`fetch`・`pull`・`push`・`ls-remote`) をそれでも打つときは `git gh <サブコマンド>` で打つ
+  - GitHub へ出るもの (`fetch`・`pull`・`push`・`ls-remote`) を打つときは `git gh <サブコマンド>` で打つ
     (`git -C <checkout> gh fetch -q origin`)。`git gh` の無いマシン (dotfiles の入っていないホスト・Windows の `--on local`) では、
     同じ組を `git -c` で付ける。`ghq get` は中で git を呼ぶので、同じ組を `GIT_CONFIG_*` の env (`hc exec --env`) で渡す。
     組と付け方は `pjp-hc-child` の `references/delegate.md` の 3. と同じ
