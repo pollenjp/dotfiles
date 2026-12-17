@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) に、節「参照する repo を読む前に最新にする」を足しました。** ほかの repo の checkout を読んで答えるときは、読む直前に fetch し、既定の branch にいて変更が無く fast-forward できれば `merge --ff-only` で進めてから読み、それ以外は作業ツリーに触らず `origin/<既定の branch>` を `git show`・`git grep`・`git log` で読みます (fetch が落ちたら、手元の HEAD とその日時を添えて古いかもしれないと答えます)。skill `pjp-hc-hub` の「2. 子を立てずに済むとき」の「checkout を最新にするための `git fetch`・`git pull` は打たない」を、この決まりと `hc exec` で子のマシンの checkout を読むときの打ち方に書き換えました (`pjp-orca-hub`・`pjp-t3-hub` は 2. をそのまま参照します)。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
+
 - **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) の「同梱 script の依存ツール」の順を、mise → nix flake → system に変えました。** mise で入るものは `mise.toml` の `[tools]` に全部の桁まで版を固定して書き (Linux も Windows も)、nix flake は mise で用意できないもの (共有ライブラリ・フォント・system の library に依るもの・nixpkgs にしか無い道具) を Linux で用意するときに使います。install-iac-guard の hook (Linux の `install-iac-guard.sh`・Windows の runner) が install を止めたときの文と、`nix/files/claude/skills/README.md` の「script が外部ツールを要求するとき」の順も揃えました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
 ## 1.11.0 — 2026-12-17
