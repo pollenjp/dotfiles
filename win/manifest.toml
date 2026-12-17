@@ -265,3 +265,8 @@ hint = "PowerShell で Install-Wsl -Check を打つと、WSL と distro (既定�
 src = "privacy/Set-Privacy.ps1"
 dst = "%USERPROFILE%/.config/powershell/Set-Privacy.ps1"
 hint = "PowerShell で Set-Privacy -Check を打つと、プライバシーの設定 (位置情報・デバイスの検索・診断データ・手書き入力とタイピングの改善・エクスペリエンスのカスタマイズ・広告 ID・オンライン音声認識) が共有しない側かが分かる (runner の dotfiles apply が揃えるのはホストの値の [tools] windowsPrivacy が on のマシンだけ。PC 全体の値は UAC の確認が 1 回出る。組織の管理で決まっている値は書かない。戻し方は win/README.md)"
+
+[[files]]
+src = "alt-tab/Set-AltTab.ps1"
+dst = "%USERPROFILE%/.config/powershell/Set-AltTab.ps1"
+hint = "PowerShell で Set-AltTab -Check を打つと、Alt+Tab に Microsoft Edge のタブを表示しない設定 (MultiTaskingAltTabFilter = 3) かが分かる (runner の dotfiles apply の手順 alt-tab がどのホストでも揃える。管理者の権限は要らない。組織の管理で決まっている値は書かない。戻し方は win/README.md)"
