@@ -17,7 +17,7 @@ description: >-
 # 集約ハブ (herdr-app と hc) で会話する
 
 skill の一覧に `pjp-hc-hub-private` (private な `agent-skills-private` / 旧 `claude-skills` の足し分) があれば、会話の始めに、このファイルの後でそれも読む
-(Dev Tracker のチケット・Notion のコメント・解説動画の手)。無ければ、このファイルだけで動く (チケットを持たないハブ)。
+(Dev Tracker のチケット・解説動画の手)。無ければ、このファイルだけで動く (チケットを持たないハブ)。
 
 ハブは herdr-app と hc の集約会話の受け口。Windows では `%USERPROFILE%\h` (`~/h`) に置き、ハブの会話は Windows の
 Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
@@ -108,7 +108,6 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 - 最初に `pjp hub hello` を打つ (ハブの CLAUDE.md の入口で打っていれば打ち直さない)。ハブの中か・雛形どおりか・この端末が
   状態を報告しているか・hc の machine (子を立てるマシン) につながるかを 1 行ずつ出す (手元の WSL の machine には「手元の WSL」と
   添え、Windows のハブに WSL の machine が無ければ「hc の machine (WSL)」の !! で足し方を出す。7. の「子を立てるマシンを足す」)。
-  private な足し分 (`pjp-skills`) のあるホストでは、見回り役 (`pjp-hubd`) が動いているかの行も出る (公開の道具は見回り役を立てない)。
   Windows のハブでは「hc の core」の行も出る (core の今のフォルダが worktree の中なら !!。core がそのフォルダを握り、その worktree を消すと
   空のフォルダが残る。直すことは無く、小窓 `pjp-worktree-remove` が控えて後で消す。わけは dotfiles の `win/README.md` の「hc の core の今のフォルダ」)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の

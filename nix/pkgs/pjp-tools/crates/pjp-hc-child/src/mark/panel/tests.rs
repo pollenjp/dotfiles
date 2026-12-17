@@ -37,10 +37,9 @@ fn hc_report_takes_sender_and_body() {
     assert_eq!(from, "t5");
     let (from, _) = hc_report("<hc>x</hc>").unwrap();
     assert_eq!(from, "");
-    // ユーザーの発言・Notion のコメント・裏の作業の知らせは札でない
+    // ユーザーの発言・裏の作業の知らせは札でない
     for p in [
         "ふつうの文 https://github.com/o/r/pull/1",
-        "<hc from=\"t5 pjp-hubd\">[Notion のコメント] X-1 · x</hc>",
         "<task-notification>x</task-notification>",
         "<hcx>a</hcx>",
     ] {

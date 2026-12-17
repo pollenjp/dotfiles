@@ -110,7 +110,7 @@ fn parse_pr_path(rest: &str) -> Option<Pr> {
     })
 }
 
-/// 子の報告の札 (`<hc from="<住所> [名前]">…`) の送り手の住所と中身。札でない・Notion のコメントの札なら None。
+/// 子の報告の札 (`<hc from="<住所> [名前]">…`) の送り手の住所と中身。札でなければ None。
 pub fn hc_report(prompt: &str) -> Option<(String, &str)> {
     let mut head = prompt.trim_start();
     if let Some(inner) = after_open_tag(head, "pasted_content") {
@@ -121,9 +121,6 @@ pub fn hc_report(prompt: &str) -> Option<(String, &str)> {
         return None;
     }
     let (attrs, body) = rest.split_once('>').unwrap_or((rest, ""));
-    if body.trim_start().starts_with(super::hook::NOTION_COMMENT) {
-        return None;
-    }
     let from = attrs
         .split_once("from=\"")
         .and_then(|(_, v)| v.split('"').next())
