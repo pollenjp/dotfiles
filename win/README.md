@@ -58,6 +58,7 @@ PowerShell の `Install-*`。
 | `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (all で on) のマシンだけ ([後述](#onedrive-を外す)) |
 | `wsl/Install-Wsl.ps1` | `%USERPROFILE%\.config\powershell\Install-Wsl.ps1` | WSL と distro (runner はホストの値の `[wsl]`。既定は `Ubuntu-24.04` を `u24` の名前で) が入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後。distro は `--no-launch` で入れ、初めてのユーザーは手で作る)。PowerShell の `Install-Wsl` から呼ぶ。入れるのは runner の `wsl` で、`[tools] windowsWsl` が on (all で on) のマシンだけ ([後述](#wsl)) |
 | `privacy/Set-Privacy.ps1` | `%USERPROFILE%\.config\powershell\Set-Privacy.ps1` | プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶものと、オンライン音声認識) を共有しない側に揃える (このユーザーの値は HKCU。PC 全体の値は HKLM で、UAC の確認が 1 回出る。組織の管理で決まっている値は書かない)。PowerShell の `Set-Privacy` から呼ぶ。揃えるのは runner の `privacy-user`・`privacy-machine` で、`[tools] windowsPrivacy` が on (all で on) のマシンだけ ([後述](#プライバシーの設定)) |
+| `alt-tab/Set-AltTab.ps1` | `%USERPROFILE%\.config\powershell\Set-AltTab.ps1` | Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない。組織の管理で決まっている値は書かない)。PowerShell の `Set-AltTab` から呼ぶ。揃えるのは runner の `alt-tab` (いつも。minimum でも) ([後述](#alttab-のタブ表示)) |
 | `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
@@ -514,10 +515,10 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   段 2 は設定の画面でだけ変えられる (Claude Desktop の computer use か人の手)、段 3 は初めから人の手 (秘密の値・UAC の「はい」・再起動・組織の
   管理者に聞く)。コマンドで済んでも UAC の確認が出るものは段 1 にして、字に UAC と書く (「はい」は人が押す)。行の末尾の印は、その行の ※ の
   うちいちばん人の手が要る段。新しい PC の手順書 (dotfiles-private の `docs/runbooks/new-pc-windows.md`) の段の表と同じ分け方
-  - 印を付けているのは、新しい PC の流れで出る ※: `onedrive-removal`・`privacy-user`・`privacy-machine`・`power`・`wsl`・`tailscale-unattended` の ps1 の ※ の行と、
+  - 印を付けているのは、新しい PC の流れで出る ※: `alt-tab`・`onedrive-removal`・`privacy-user`・`privacy-machine`・`power`・`wsl`・`tailscale-unattended` の ps1 の ※ の行と、
     `openssh`・`claude-desktop` の ※ (runner の表の字)、Windows にしか無い設定の手順 (ensure の型) の直し方と再起動の行、`-Check` の打ち方の行、
     UAC の確認が残ったときの行。ほかの手順の ※ には、まだ付けていない (印が無ければ、手順書の段の表に照らして読む)
-  - ps1 に ※ の行を足すときは「※ [段 N: …] …」と書く (runner の試験 `new_pc_notes_carry_a_tier` が、上の 5 つの ps1 (`privacy-user` と `privacy-machine` は同じ ps1) の ※ の行に印があるかを見る)
+  - ps1 に ※ の行を足すときは「※ [段 N: …] …」と書く (runner の試験 `new_pc_notes_carry_a_tier` が、上の 6 つの ps1 (`privacy-user` と `privacy-machine` は同じ ps1) の ※ の行に印があるかを見る)
 - 出す先が端末なら色を付ける (nix の setup.sh と同じ割り当て: ⚠ の行と ⚠️ の締めの行は太い黄 (落ちた・止めたものは赤)・runner が動けないときと
   `dotfiles manifest` の誤りの stderr の `!!` の行は赤・✔ は緑・↷ と · は薄く・見出しは太字・手順の途中の `!!` の行は黄。※ の行と pwsh の手順の出力には
   付けない)。パイプやファイルに流すときと、環境変数 `NO_COLOR` が空でないときは付けない (色の字が `←[1;33m` のように化ける端末では `$env:NO_COLOR = '1'`)
@@ -1054,6 +1055,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `t3-hub` | T3 Code のハブ `%USERPROFILE%\t3-hub` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\t3-hub --flavor t3` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。ハブが無かったときは、T3 Code の画面でハブをプロジェクトとして足すよう `[段 2: 画面]` の ※ で出す (runner は足さない。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) | `windowsT3Code`・`herdrHub` | 有る |
 | 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、書かない・false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
+| 99 | `alt-tab` | `Set-AltTab.ps1`: Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない)。組織の管理 (グループ ポリシー `BrowserAltTabBlowout` / MDM) が別の値に決めているときは書かずに知らせる。書く前の値を残し、書き換えたときはエクスプローラーの再起動かサインアウトし直しを案内する ([Alt+Tab のタブ表示](#alttab-のタブ表示)) | いつも | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/cc-pages/release.json` に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
 | 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
 | 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit` と、既定のアカウントを token にするかを決める launcher・`claude-account`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
@@ -1074,7 +1076,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
   引数なしで流す (出力は UTF-8 にしてから流す)。ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは
   `runner/src/steps/ps1.rs` も直す
 - 版を固定しない winget のアプリ (`7zip`・`discord`・`everything`・`firefox`・`google-drive`・`line`・`nodejs`・`notion-app`・`obs-studio`・`op-cli`・`rufus`・`screentogif`・`slack`・`voicemeeter`)・字体
-  (`nerd-font`)・Windows の設定 (`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`)・Tailscale の無人運転のポリシー (`tailscale-unattended`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
+  (`nerd-font`)・Windows の設定 (`alt-tab`・`power`・`google-ime-only`・`utf8-locale`・`onedrive-removal`・`privacy-user`・`privacy-machine`)・WSL (`wsl`)・Tailscale の無人運転のポリシー (`tailscale-unattended`) は、Windows にしか無い手順で、1 つの約束 (`-Check` の終了コードが 0 揃っている・3 入っていない (`-IfMissing` で入れる)・
   1 差がある (締めの行が「→ <コマンド> で揃える」なら引数なしで揃える)・2 確かめられない) で流す。表は `runner/src/steps/ensure.rs` の `SPECS` で、
   ps1 (`Install-WingetApp.ps1`) にはアプリごとの `-Id`・`-Name` (と `-Source`・`-Command`・`-Shortcut`) を、`Set-Privacy.ps1` には `-Scope User`・`-Scope Machine` を、`Set-TailscaleUnattended.ps1` にはホストの値の `[tailscale] unattended` から `-Unattended always`・`unset` を渡す。出力に「再起動で効く」の行があれば ⚠ を足す (runner は再起動しない)。
   入れた・揃えた後にも ※ の行が残れば (揃えられないものが残った・サインインし直すなど)、その行を添えた ⚠ の行を足す
@@ -5265,6 +5267,50 @@ runner の手順 `privacy-user` (このユーザーの値) と `privacy-machine`
 
   ```sh
   nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/privacy/Set-Privacy.Tests.ps1
+  ```
+
+## Alt+Tab のタブ表示
+
+`alt-tab/Set-AltTab.ps1` は、Windows の Alt+Tab に Microsoft Edge のタブを表示しない設定 (ウィンドウ切り替えのみ) に揃える。
+Windows の「設定」→「システム」→「マルチタスク」→「スナップまたは Alt+Tab キーを押したときにアプリのタブを表示する」で
+「タブを表示しない」を選ぶのと同じ値に揃える。runner の手順 `alt-tab` はどのホストでも on (`Gate::Always`、minimum でも)。
+
+| 設定 | 範囲と手順 | 書く値 (Windows の「設定」が書くのと同じ場所) |
+| --- | --- | --- |
+| Alt+Tab にアプリのタブを表示しない | このユーザー (`alt-tab`) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` (DWORD) を `3` (`0`=すべてのタブ・`1`=最新の 5 個のタブ・`2`=最新の 3 個のタブ・`3`=タブを表示しない) |
+
+- このユーザーの値 (HKCU) なので、管理者の権限は要らない (UAC の確認は出ない)
+- 組織の管理 (グループ ポリシー `BrowserAltTabBlowout` / MDM が書く `HKCU\Software\Policies\Microsoft\Windows\Explorer` の `MultiTaskingAltTabFilter`)
+  は書かない。値が `4` (タブを表示しない) なら書かずに揃っている扱い、`1`〜`3` など別の値なら書かずに ⚠ と ※ の行で知らせる
+- 書く前の値を `%LOCALAPPDATA%\dotfiles\state\alt-tab.previous.json` に残す (初めて書くときだけ。値が無かったときは `null`)
+- レジストリの書き換えは、動いているエクスプローラー (`explorer.exe`) にはすぐ効かないことがある。script も runner もエクスプローラーを
+  強制終了せず、書き換えたときだけタスク マネージャーでのエクスプローラー再起動かサインアウトし直しを ※ で案内する
+
+### Alt+Tab のタブ表示を戻す
+
+1. Windows の「設定」→「システム」→「マルチタスク」→「スナップまたは Alt+Tab キーを押したときにアプリのタブを表示する」で
+   好みの値を選ぶか、残した値 (`%LOCALAPPDATA%\dotfiles\state\alt-tab.previous.json`) を普段の PowerShell で戻す (残した値が `null` なら値を消す):
+
+   ```powershell
+   # 例: 最新の 5 個のタブ (1) に戻す
+   Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name MultiTaskingAltTabFilter -Value 1
+   # 残した値が null (前は値が無かった) のとき
+   Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name MultiTaskingAltTabFilter
+   ```
+
+2. `alt-tab` は `Gate::Always` なので、次に `dotfiles apply` を流すと再び `3` に揃える
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps alt-tab` | Alt+Tab に Edge のタブを表示しない設定 (`3`) に揃える |
+| `Set-AltTab -Check` (PowerShell) | 今の値を出すだけ (揃っていれば終了コード 0、差があるか組織の管理で揃えられないなら 1、読めなければ 2) |
+| `Set-AltTab` (PowerShell) | タブを表示しない設定 (`3`) に揃える |
+
+- 試験は `alt-tab/Set-AltTab.Tests.ps1` (鍵と値・表示の変換・状態と終了コード (組織の管理を含む)・状態の表・締めの行と ※ の行・書く前の JSON・
+  レジストリと書き込みを偽物にした流れ):
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/alt-tab/Set-AltTab.Tests.ps1
   ```
 
 ## WSL

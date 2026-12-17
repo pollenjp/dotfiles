@@ -626,6 +626,7 @@ mod tests {
                 (98, "t3-hub"),
                 (98, "tailscale-unattended"),
                 (99, "agent-selector"),
+                (99, "alt-tab"),
                 (99, "cc-pages"),
                 (99, "claude-accounts"),
                 (99, "claude-tokens"),
@@ -742,7 +743,7 @@ mod tests {
         }
     }
 
-    /// 全 112 手順の `apply_after_steps()` が実在する手順 id かつ `steps::all()` 順 (`order` + `<id>.sh`) で
+    /// 全 113 手順の `apply_after_steps()` が実在する手順 id かつ `steps::all()` 順 (`order` + `<id>.sh`) で
     /// 厳密に先行する手順だけを指し、重複が無いことを検証する。
     #[test]
     fn apply_after_steps_reference_strictly_earlier_steps() {
@@ -860,6 +861,7 @@ mod tests {
             "claude-desktop",
             "codex",
             "7zip",
+            "alt-tab",
             "google-ime-only",
             "utf8-locale",
             "pin-updates",

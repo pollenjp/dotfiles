@@ -1,5 +1,5 @@
 //! 確かめて揃える ps1 の手順 (`SPECS` の表。order 97・98・99)。版を固定しないアプリを、入っていなければ入れる手順 (winget のアプリと 1Password CLI)・
-//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー・Tailscale の
+//! 字体 (MesloLGM Nerd Font) を入れる手順と、Windows の設定を揃える手順 (Alt+Tab のタブ表示・電源・日本語の入力方式・既定の文字コード・OneDrive・プライバシー・Tailscale の
 //! 無人運転のポリシー) の型。どれも Windows にしか無い手順 (WSL の setup に同じ手順は無い) で、版を固定した道具の手順 (`ps1`) と違い WSL の wrapper の分かれ道を
 //! 写さず、1 つの約束で ps1 を流す:
 //!
@@ -308,8 +308,38 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id AgileBits.1Password.CLI -Command op を打つか、dotfiles apply --steps op-cli を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
-    // Windows の設定 (新しい PC の手順の手作業を移したもの。道具の switch はどれも all で on、minimum では off)。差があれば 1 を返し、締めの行が
-    // 「→ <command> で揃える」なら apply が引数なし (と手順ごとの引数) で揃える
+    // Windows の設定 (新しい PC の手順の手作業を移したもの。alt-tab はどのホストでも (Gate::Always)、ほかは道具の switch が all で on、minimum では off)。
+    // 差があれば 1 を返し、締めの行が「→ <command> で揃える」なら apply が引数なし (と手順ごとの引数) で揃える
+    //
+    // Alt+Tab に Microsoft Edge のタブを表示しない設定 (HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced の
+    // MultiTaskingAltTabFilter = 3)。どのホストでも (minimum でも) 揃える (管理者の権限は要らない)。組織の管理 (グループ ポリシー
+    // BrowserAltTabBlowout / MDM) が別の値に決めているときは書かずに ※ で知らせる。書く前の値は ps1 が
+    // %LOCALAPPDATA%\dotfiles\state\alt-tab.previous.json に残す
+    EnsureSpec {
+        id: "alt-tab",
+        order: 99,
+        title: "Alt+Tab に Microsoft Edge のタブを表示しない設定 (MultiTaskingAltTabFilter = 3) に揃える",
+        gate: Gate::Always,
+        script: "win/alt-tab/Set-AltTab.ps1",
+        params: &[],
+        host_params: None,
+        command: "Set-AltTab",
+        sync_notice: "Alt+Tab に Microsoft Edge のタブが表示される設定になっているので、表示しない設定 (MultiTaskingAltTabFilter = 3) に揃えます",
+        header: "Alt+Tab の設定 (Edge のタブを表示しない)",
+        check_secs: 60,
+        apply_secs: 120,
+        uac: false,
+        reboot: false,
+        ok_text: "Alt+Tab の設定はタブを表示しない (MultiTaskingAltTabFilter = 3) に揃っています。",
+        install_notice: "",
+        drift: "Edge のタブが表示される設定になっている",
+        done: &[
+            "Alt+Tab の設定をタブを表示しない (MultiTaskingAltTabFilter = 3) に揃えました。書く前の値は %LOCALAPPDATA%\\dotfiles\\state\\alt-tab.previous.json にある (戻し方は win/README.md の「Alt+Tab のタブ表示」)。",
+        ],
+        fix: &[
+            "[段 1: コマンド] 揃えるには PowerShell で Set-AltTab を打つか、dotfiles apply --steps alt-tab を流し直す",
+        ],
+    },
     //
     // 電源とスクリーンセーバー。値はホストの値の [power] (書かなければ画面を消すまで 120 分・スリープ 300 分・休止状態にしない・スクリーンセーバーなし)。今の電源プランの AC の値を powercfg /change で、
     // スクリーンセーバーを HKCU で書く (管理者の権限は要らない)
@@ -1456,12 +1486,13 @@ mod tests {
         assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 
-    /// 段の印: 新しい PC の流れで出る ps1 (OneDrive・プライバシー・電源・WSL・Tailscale の無人運転) の ※ の行と、手順の fix・再起動の行・
+    /// 段の印: 新しい PC の流れで出る ps1 (Alt+Tab・OneDrive・プライバシー・電源・WSL・Tailscale の無人運転) の ※ の行と、手順の fix・再起動の行・
     /// manual_command は、どれも頭に段の印 (report::TIERS) を付ける。印は ps1 の「※ 」のすぐ後ろで、runner は「※ 」を落として表に写す
     #[test]
     fn new_pc_notes_carry_a_tier() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         for id in [
+            "alt-tab",
             "onedrive-removal",
             "privacy-user",
             "power",
@@ -1994,9 +2025,15 @@ mod tests {
                 s.id
             );
         }
-        // 字体はどのホストでも (minimum でも) 入れる
+        // 字体と Alt+Tab はどのホストでも (minimum でも) 揃える
         assert_eq!(spec("nerd-font").gate, Gate::Always);
         assert!(!spec("nerd-font").uac);
+        let alt_tab = spec("alt-tab");
+        assert_eq!(alt_tab.gate, Gate::Always);
+        assert!(!alt_tab.uac);
+        assert!(!alt_tab.reboot);
+        assert_eq!(alt_tab.order, 99);
+        assert!(!alt_tab.sync_notice.is_empty());
         // Windows の設定: 道具の switch・UAC (既定の文字コードとプライバシーの PC 全体の値は HKLM。OneDrive はこのユーザーのものだけを外すので
         // 出ない)・揃える前の行がある
         for (id, gate, uac) in [
@@ -2404,5 +2441,72 @@ mod tests {
             ]
         );
         assert_eq!(ends(&calls), vec!["-Check", ""]);
+    }
+
+    /// alt-tab: どのホストでも (Gate::Always・UAC なし) 揃え、適用後はエクスプローラー再起動等の案内を ※ で添える。
+    /// 組織の管理で決まっていて書けないときは揃えにいかず ※ の手順で知らせる
+    #[test]
+    fn alt_tab_syncs_and_respects_policy() {
+        let s = spec("alt-tab");
+        assert_eq!(s.gate, Gate::Always);
+        assert!(!s.uac);
+        assert!(!s.reboot);
+        assert_eq!(s.order, 99);
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let text = std::fs::read_to_string(repo.join(s.script)).unwrap();
+        let header = "Alt+Tab の設定 (Edge のタブを表示しない)";
+        let sync_line =
+            "⚠️ Alt+Tab に Edge のタブが表示される設定になっている → Set-AltTab で揃える ⚠️";
+        let manual_line = "⚠️ Alt+Tab の設定は組織の管理で決まっている → ※ の手順で直す ⚠️";
+        let apply_note = "[段 3: 人] 今のサインイン中にすぐ効かせるなら、タスク マネージャーでエクスプローラーを再起動するか、サインアウトしてサインインし直す (スクリプトも runner もエクスプローラーを終了しない)";
+        assert!(text.contains(header));
+        assert!(text.contains(sync_line));
+        assert!(text.contains(manual_line));
+        assert!(text.contains(&format!("※ {apply_note}")));
+
+        let drift = (1, vec![header.to_string(), sync_line.to_string()]);
+        let (o, _, calls) = run("alt-tab", &sys(drift.clone(), (0, vec![])), Mode::Check);
+        assert_eq!(
+            o,
+            vec![Outcome::new(
+                Kind::Fix,
+                "Edge のタブが表示される設定になっている → apply で揃える (Set-AltTab.ps1)"
+            )]
+        );
+        assert_eq!(ends(&calls), vec!["-Check"]);
+
+        let after = (0, vec![format!("※ {apply_note}"), "揃えた".to_string()]);
+        let (o, out, calls) = run("alt-tab", &sys(drift, after), APPLY);
+        assert_eq!(
+            o,
+            vec![
+                Outcome::new(Kind::Ok, "揃えた"),
+                Outcome::new(Kind::Manual, "揃えたが、※ の手順ですることが残っている")
+                    .note(apply_note),
+            ]
+        );
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(!out.contains("UAC の確認が出ることがあります"), "{out}");
+        assert!(out.contains(s.sync_notice), "{out}");
+
+        let policy = (
+            1,
+            vec![
+                header.to_string(),
+                manual_line.to_string(),
+                "※ [段 3: 人] Alt+Tab のタブ表示は、組織の管理 (グループ ポリシーまたは MDM: HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer\\MultiTaskingAltTabFilter = 2) で決まっている (runner は書かない)。外せるなら管理者に聞く".to_string(),
+            ],
+        );
+        for mode in [Mode::Check, DRY, APPLY] {
+            let (o, _, calls) = run("alt-tab", &sys(policy.clone(), (0, vec![])), mode);
+            assert_eq!(o.len(), 1, "{mode:?}");
+            assert_eq!(o[0].kind, Kind::Manual, "{mode:?}");
+            assert_eq!(
+                o[0].text,
+                "Alt+Tab の設定は組織の管理で決まっている → ※ の手順で直す (runner は揃えない)"
+            );
+            assert_eq!(ends(&calls), vec!["-Check"], "{mode:?}");
+        }
     }
 }
