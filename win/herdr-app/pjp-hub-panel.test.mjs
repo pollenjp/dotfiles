@@ -4,13 +4,14 @@
 // 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」)、
 // 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」)、
 // 外部タスク管理アイテム (work-task.js と workTree。頭のコメントの「外部タスク」)、
+// 問いの「全部推奨」(pick-recommended.js と、答えの欄のボタン・押したときの選び。頭のコメントの「全部推奨」)、
 // 会話メモ節 (memo-item.js と memoBody/memoItem/openLocalPath。頭のコメントの「メモ」) を、
 // herdr-app の外 (node) で確かめる。入力欄の見分けは、pjp child send・report (nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) の試験と
 // 同じ見本 (deliver/composer.json) を読む。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js・pick-recommended.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
@@ -185,6 +186,7 @@ before(async () => {
   copyFileSync(join(modDir, "send-check.js"), join(work, "send-check.js"));
   copyFileSync(join(modDir, "work-task.js"), join(work, "work-task.js"));
   copyFileSync(join(modDir, "memo-item.js"), join(work, "memo-item.js"));
+  copyFileSync(join(modDir, "pick-recommended.js"), join(work, "pick-recommended.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -1560,10 +1562,191 @@ test("memo 節: 個別 × (消す印)・detail トグルの開閉覚え・閉じ
   assert.equal(real.dm.cur.has("m2"), false);
 });
 
+// ---- 全部推奨 (pick-recommended.js と、答えの欄のボタン・押したときの選び。頭のコメントの「全部推奨」) ----------------------------------
+
+const rc = await import(pathToFileURL(join(modDir, "pick-recommended.js")).href);
+
+// 選択肢の見本 (answer は label から作る) と、推奨の印
+const opt = (label, extra = {}) => ({ label, answer: `${label} の答え`, ...extra });
+const REC = { recommended: true };
+
+test("isRecommended: recommended が真の選択肢だけ (前から「推奨」の札を出していた決まりと同じ)", () => {
+  assert.equal(rc.isRecommended({ recommended: true }), true);
+  assert.equal(rc.isRecommended({ recommended: "yes" }), true);
+  for (const o of [{}, { recommended: false }, { recommended: 0 }, { recommended: "" }, null, undefined, "x", 3]) {
+    assert.equal(rc.isRecommended(o), false, inspect(o));
+  }
+});
+
+test("questionTag: 問いのカードの札 (0 からの位置 → Q1…)", () => {
+  assert.equal(rc.questionTag(0), "Q1");
+  assert.equal(rc.questionTag(11), "Q12");
+});
+
+test("recommendedIndex: 推奨の選択肢の位置 (2 つ以上あれば先頭)。無い・options が配列でなければ -1", () => {
+  assert.equal(rc.recommendedIndex({ options: [opt("a"), opt("b", REC), opt("c", REC)] }), 1);
+  assert.equal(rc.recommendedIndex({ options: [opt("a"), null, "c"] }), -1);
+  assert.equal(rc.recommendedIndex({ options: { 0: opt("a", REC) } }), -1);
+  assert.equal(rc.recommendedIndex({}), -1);
+  assert.equal(rc.recommendedIndex(null), -1);
+});
+
+test("recommendedCount: 推奨の選択肢を持つ問いの数。配列でなければ 0", () => {
+  const qs = [{ id: "q1", options: [opt("a", REC)] }, { id: "q2", options: [opt("b")] }, { id: "q3", options: [opt("c"), opt("d", REC)] }];
+  assert.equal(rc.recommendedCount(qs), 2);
+  assert.equal(rc.recommendedCount([{ id: "q2", options: [opt("b")] }]), 0);
+  assert.equal(rc.recommendedCount(null), 0);
+  assert.equal(rc.recommendedCount({ q1: {} }), 0);
+});
+
+test("pickRecommended: 推奨のある問いは推奨 (2 つ以上なら先頭) に替え、推奨の無い問いの選びはそのまま。picked は書き替えない", () => {
+  const qs = [
+    { id: "q1", options: [opt("a"), opt("b", REC)] },
+    { id: "q2", options: [opt("c"), opt("d")] },
+    { id: "q3", options: [opt("e", REC), opt("f", REC)] },
+    { id: "q4", options: [opt("g")] },
+  ];
+  const before = { q1: 0, q2: 1 };
+  const res = rc.pickRecommended(qs, before);
+  assert.deepEqual(res.picked, { q1: 1, q2: 1, q3: 0 });
+  assert.equal(res.chosen, 2);
+  assert.deepEqual(res.rest, [1, 3]);
+  assert.equal(res.note, "推奨を 2 件選んだ。推奨の無い問い 2 件 (Q2・Q4) はそのまま");
+  assert.deepEqual(before, { q1: 0, q2: 1 });
+});
+
+test("pickRecommended: 全部の問いに推奨があれば数だけ。推奨が無ければ選びを変えない。形の違う問いは推奨の無い問いとみる", () => {
+  assert.equal(rc.pickRecommended([{ id: "q1", options: [opt("a", REC)] }], {}).note, "推奨を 1 件選んだ");
+  assert.deepEqual(rc.pickRecommended([{ id: "q1", options: [opt("a")] }], { q1: 0 }), {
+    picked: { q1: 0 },
+    chosen: 0,
+    rest: [0],
+    note: "推奨の選択肢が無い",
+  });
+  const odd = rc.pickRecommended([null, "x", { id: "q3", options: "o" }, { id: "q4", options: [opt("h", REC)] }], undefined);
+  assert.deepEqual(odd.picked, { q4: 0 });
+  assert.equal(odd.note, "推奨を 1 件選んだ。推奨の無い問い 3 件 (Q1・Q2・Q3) はそのまま");
+  assert.deepEqual(rc.pickRecommended(null, null), { picked: {}, chosen: 0, rest: [], note: "推奨の選択肢が無い" });
+});
+
+// 答えの欄を出すペインの panel を init から作る (role の既定は questions)。handle の focus と、打った hc を数える
+function answerPanel(questions, role = "questions") {
+  const w = world({ list: [] });
+  w.props = { file: "C:/s/hub-panel/panel.json", terminal: "t1", role };
+  const hcCalls = [];
+  w.hc = async (args) => {
+    hcCalls.push(args);
+    return { code: 1, stdout: "", stderr: "" };
+  };
+  const handle = {
+    focused: 0,
+    focus() {
+      handle.focused++;
+    },
+    is_focused: () => false,
+  };
+  const v = new HubPanel();
+  v.init({}, { focus_handle: () => handle, spawn() {}, notify() {}, timer: { after() {} } });
+  v.data = { version: 1, questions };
+  return { v, w, handle, hcCalls };
+}
+
+// 要素の木の id を、出る順 (深さ優先。並んだ子は左から) に拾う
+function idsOf(el) {
+  const out = [];
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node) return;
+    for (const [name, arg] of node.calls) if (name === "id") out.push(arg);
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return out;
+}
+
+// findById の拾った要素の on_click (押せないボタンには無い)
+const clickOf = (node) => node?.calls.find(([n]) => n === "on_click")?.[1];
+
+const RQ = [
+  { id: "q1", title: "一つ目", options: [opt("a"), opt("b", REC)] },
+  { id: "q2", title: "二つ目", options: [opt("c"), opt("d")] },
+  { id: "q3", title: "三つ目", options: [opt("e", REC)] },
+];
+
+test("答えの欄: 「全部推奨」をボタンの組の頭 (「入力欄に入れる」の左) に出し、推奨があれば押せる", () => {
+  const { v } = answerPanel(RQ);
+  const el = v.render(fakeCx());
+  const ids = idsOf(el);
+  const at = ["hp-recommend-all", "hp-paste", "hp-send"].map((id) => ids.indexOf(id));
+  assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], inspect(at));
+  const btn = findById(el, "hp-recommend-all");
+  assert.ok(btn.kids.includes("全部推奨"), inspect(btn.kids));
+  assert.equal(typeof clickOf(btn), "function");
+  assert.ok(tooltips(el).includes("推奨を 2 件選ぶ (送りはしない)"), inspect(tooltips(el)));
+  // 選ぶ前は「入力欄に入れる」「送信」を押せない (答えの文が無い)
+  assert.equal(clickOf(findById(el, "hp-send")), undefined);
+});
+
+test("答えの欄: role の無い 1 枚のペインにも「全部推奨」を出し、まとめのペインには出さない", () => {
+  assert.ok(findById(answerPanel(RQ, undefined).v.render(fakeCx()), "hp-recommend-all"));
+  assert.equal(findById(answerPanel(RQ, "summary").v.render(fakeCx()), "hp-recommend-all"), null);
+});
+
+test("答えの欄: 推奨の選択肢が無い・送っている間は「全部推奨」を押せない (薄く出す)。送っている間は押した手が来ても選ばない", () => {
+  const none = answerPanel([{ id: "q2", options: [opt("c"), opt("d")] }]).v;
+  const noneEl = none.render(fakeCx());
+  const noneBtn = findById(noneEl, "hp-recommend-all");
+  assert.equal(clickOf(noneBtn), undefined);
+  assert.equal(noneBtn.calls.find(([n]) => n === "text_color")?.[1], none.colors().dim);
+  assert.ok(tooltips(noneEl).includes("推奨の選択肢が無い"), inspect(tooltips(noneEl)));
+
+  const { v: busy } = answerPanel(RQ);
+  busy.busy = true;
+  busy.status = "送っています…";
+  const busyEl = busy.render(fakeCx());
+  assert.equal(clickOf(findById(busyEl, "hp-recommend-all")), undefined);
+  assert.ok(tooltips(busyEl).includes("送り終えてから押す"), inspect(tooltips(busyEl)));
+  // 描いた後に送り始めた (押せるボタンの on_click が、送っている間に来た) ときも、選ばずにわけの字を残す
+  const cx = fakeCx();
+  busy.pickAll(cx);
+  assert.deepEqual(busy.picked, {});
+  assert.equal(busy.status, "送っています…");
+  assert.equal(cx.notified, 0);
+});
+
+test("全部推奨: 押すと推奨を選び (推奨の無い問いはそのまま)、わけの行に数を出し、handle に focus する。送らず、入力欄にも入れない", async () => {
+  const { v, w, handle, hcCalls } = answerPanel(RQ);
+  v.picked = { q1: 0, q2: 1 };
+  const cx = fakeCx();
+  clickOf(findById(v.render(cx), "hp-recommend-all"))({ click_count: 1 }, cx);
+  await cx.done();
+  const note = "推奨を 2 件選んだ。推奨の無い問い 1 件 (Q2) はそのまま";
+  assert.deepEqual(v.picked, { q1: 1, q2: 1, q3: 0 });
+  assert.equal(v.status, note);
+  assert.equal(handle.focused, 1);
+  assert.equal(cx.notified, 1);
+  assert.deepEqual(w.ran, []);
+  assert.deepEqual(hcCalls, []);
+  assert.equal(v.busy, false);
+  assert.equal(v.answerText(), "b の答え\nd の答え\ne の答え");
+  // 描き直すと、わけの字と答えの文が答えの欄に出て、「送信」を押せる (Enter で送るのは、focus した handle の on_key_down)
+  const el = v.render(fakeCx());
+  const kids = plainKids(el);
+  for (const s of [note, "b の答え", "d の答え", "e の答え"]) assert.ok(kids.includes(s), `${s}: ${inspect(kids)}`);
+  assert.equal(typeof clickOf(findById(el, "hp-send")), "function");
+});
+
+test("問いのカード: 札は questionTag で、「推奨」の札は isRecommended と同じ決まりで出す (全部推奨の選ぶ選択肢とずれない)", () => {
+  const { v } = answerPanel(RQ);
+  const kids = plainKids(v.questionCard({ id: "q9", title: "t", options: [opt("x", { recommended: "yes" }), opt("y", { recommended: false })] }, 4, C));
+  assert.ok(kids.includes("Q5"), inspect(kids));
+  assert.equal(kids.filter((k) => k === "推奨").length, 1, inspect(kids));
+});
+
 test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel.md の 1 行チェック・sections.json 見本が揃っている", () => {
   const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
   const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
-  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):']) {
+  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:"]) {
     assert.ok(head.includes(marker), `main.js に見出しが無い: ${marker}`);
     assert.ok(panelMd.includes(marker), `panel.md に 1 行チェックが無い: ${marker}`);
   }

@@ -15,6 +15,10 @@
 
 - **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) に、節「参照する repo を読む前に最新にする」を足しました。** ほかの repo の checkout を読んで答えるときは、読む直前に fetch し、既定の branch にいて変更が無く fast-forward できれば `merge --ff-only` で進めてから読み、それ以外は作業ツリーに触らず `origin/<既定の branch>` を `git show`・`git grep`・`git log` で読みます (fetch が落ちたら、手元の HEAD とその日時を添えて古いかもしれないと答えます)。skill `pjp-hc-hub` の「2. 子を立てずに済むとき」の「checkout を最新にするための `git fetch`・`git pull` は打たない」を、この決まりと `hc exec` で子のマシンの checkout を読むときの打ち方に書き換えました (`pjp-orca-hub`・`pjp-t3-hub` は 2. をそのまま参照します)。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
+## 1.12.0 — 2026-12-17
+
+- **ハブの panel (herdr-app の mod `pjp-hub-panel`) の問いのペインに、推奨の選択肢をまとめて選ぶ「全部推奨」ボタンを足しました。** 答えの欄のボタンの組の頭 (「入力欄に入れる」の左) に出し、押すと、推奨 (`recommended`) の選択肢を持つ問いごとに、その選択肢 (2 つ以上あれば先頭) を選びます。推奨の無い問いの選びは変えず、送りも「入力欄に入れる」もしません (答えの文を見てから「送信」か Enter で送ります)。わけの字に選んだ数と、推奨の無い問いがあればその数と札 (`Q2` など) を出し、キーボードは選択肢を押したときと同じく panel に取ります。推奨の選択肢が 1 つも無いときと、送っている間は押せません。選ぶ決まりは `win/herdr-app/mods/pjp-hub-panel/pick-recommended.js` にあり、`win/herdr-app/pjp-hub-panel.test.mjs` で確かめます。反映は Windows で `dotfiles --self-update apply` (mod は手順 `herdr-app-mods` が置き直して herdr-app が読み直し、skill `pjp-hc-hub` の文書は skill の手順が置き直します)、Linux で `~/dotfiles/setup --update` (skill の文書だけ) です。
+
 - **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) の「同梱 script の依存ツール」の順を、mise → nix flake → system に変えました。** mise で入るものは `mise.toml` の `[tools]` に全部の桁まで版を固定して書き (Linux も Windows も)、nix flake は mise で用意できないもの (共有ライブラリ・フォント・system の library に依るもの・nixpkgs にしか無い道具) を Linux で用意するときに使います。install-iac-guard の hook (Linux の `install-iac-guard.sh`・Windows の runner) が install を止めたときの文と、`nix/files/claude/skills/README.md` の「script が外部ツールを要求するとき」の順も揃えました。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
 ## 1.11.0 — 2026-12-17

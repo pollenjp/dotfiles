@@ -8,7 +8,7 @@ name: pjp-spaces
 # (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*・156_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
 # 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字)、
 # 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない)、
-# 外部タスク管理アイテム (work-task.js) と会話メモ節 (memo-item.js) も確かめる
+# 外部タスク管理アイテム (work-task.js)・会話メモ節 (memo-item.js)・問いの「全部推奨」(pick-recommended.js) も確かめる
 # (win/herdr-app/pjp-hub-panel.test.mjs)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
