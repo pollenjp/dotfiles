@@ -204,8 +204,10 @@
           googleIme = pkgs.callPackage ./pkgs/pjp-google-ime { };
           ghqPull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
           agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
-          # ハブと子の道具 (pjp hub・child・mark・pack) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
+          # ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
           pjpTools = pkgs.callPackage ./pkgs/pjp-tools { };
+          # skill と共通指示の render (pjp-render だけ)。下の試験の PATH に置く
+          pjpRender = pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; };
           # WSL の op (1Password CLI の wrapper。自作の OSS の op-reason を Release の版と SHA-256 で固定したもの)。配布物は Linux だけ
           opReason = pkgs.callPackage ./pkgs/op-reason { };
           unittest =
@@ -215,6 +217,7 @@
               PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
               touch $out
             '';
+          # pjp-render も PATH に置く (nix/scripts/agent-render.sh は、自分の source が分からず nix も無いサンドボックスでは PATH の pjp-render を起こす)
           scriptTest =
             name: target:
             pkgs.runCommand "${name}-test"
@@ -222,6 +225,7 @@
                 nativeBuildInputs = [
                   pkgs.jq
                   pkgs.git
+                  pjpRender
                 ];
               }
               ''
@@ -498,7 +502,13 @@
               '';
           # check-claude-frontmatter.sh は frontmatter を yq (mikefarah/yq) で YAML として読むので、yq-go を足して流す
           check-claude-frontmatter-test =
-            pkgs.runCommand "check-claude-frontmatter-test" { nativeBuildInputs = [ pkgs.yq-go ]; }
+            pkgs.runCommand "check-claude-frontmatter-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.yq-go
+                  pjpRender
+                ];
+              }
               ''
                 bash ${./tests/check-claude-frontmatter.test.sh} ${./scripts/check-claude-frontmatter.sh} ${./scripts/agent-render.sh}
                 touch $out
@@ -1090,6 +1100,7 @@
               system
               ;
           };
+          agent-render-host-state = import ./tests/agent-render-host.nix { inherit lib pkgs; };
           one-password-state = import ./tests/one-password.nix {
             inherit
               lib
@@ -1295,11 +1306,17 @@
           #   nix run ./nix#agent-selector -- claude -c
           agent-selector = pkgs.callPackage ./pkgs/agent-selector { };
 
-          # ハブと子の道具 (pjp hub・child・mark・pack) と入口 pjp (pkgs/pjp-tools)。home には modules/pjp-tools.nix が、hc が入るホストと
-          # claude-skills の道具を使うホストに入れる。switch せずに試すなら (端末で):
+          # ハブと子の道具 (pjp hub・child・mark・pack)・skill と共通指示の render (pjp render) と入口 pjp (pkgs/pjp-tools)。home には
+          # modules/pjp-tools.nix が、hc が入るホスト・agent-skills-private の道具を使うホスト・エージェントを使うホストに入れる。switch せずに
+          # 試すなら (端末で):
           #
           #   nix run ./nix#pjp-tools -- --version
           pjp-tools = pkgs.callPackage ./pkgs/pjp-tools { };
+
+          # skill と共通指示の render の pjp-render だけ (pkgs/pjp-tools の crate pjp-render。std だけで、すぐ作れる)。switch せずに試すなら:
+          #
+          #   nix run ./nix#pjp-render -- --help
+          pjp-render = pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; };
 
           # Notion の CLI (ntn)。nixpkgs に無いので、公式の配布物を版と sha256 で固定する (pkgs/ntn)。
           # home には modules/packages.nix が入れる。switch せずに試すなら:
@@ -1399,6 +1416,8 @@
               pkgs.jq
               # check-claude-frontmatter.sh が skill などの frontmatter を YAML として読む
               pkgs.yq-go
+              # check-claude-frontmatter.sh が nix/scripts/agent-render.sh から pjp render で条件ブロックを展開する
+              (pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; })
               home-manager.packages.${system}.default
             ];
           };

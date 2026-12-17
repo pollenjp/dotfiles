@@ -50,6 +50,16 @@
 # skill (<nix>/files/claude/skills/) の pjp-extends と、repo の .claude/skills/ の skill の pjp-pack (pack は ~/.claude/ の
 # skill の一覧を枠に収める仕組みで、repo の skill には効かない) も落とす。
 #
+# pjp-public-export は、private な正本から public な写しを作る skill の印 (pjp render export-public が読み、Linux と Windows の agent-skills の
+# 手順は、同じ名前の skill が agent-skills-private にあっても、この印があれば警告を出さない)。値は true か false (引用符で囲まない真偽値) で、
+# pjp-pack と同じく「metadata:」の下に字下げした「pjp-public-export: <値>」の 1 行で書く (読む側は yq の無いマシンでも 1 行で読む)。
+# 真偽値でない・その形でない・pjp render public-export が YAML の値と違う値に読む、のどれでも落とす。repo の .claude/skills/ の skill には
+# 書かない (落とす)。
+#
+# 条件ブロック (<!-- @agent: … -->・<!-- @host: … -->・<!-- @private --> など) は pjp render (nix/scripts/agent-render.sh。pjp-render を
+# 起こす) で確かめる: 構文と出る枝の @include は check、展開した後の frontmatter は、対象のエージェントごとに、ホストの値の組み合わせ全部
+# (pjp render host-features --all) と公開範囲 (private・public) の全部で展開して、上と同じ決まりで見る。
+#
 # 落とすものがあれば「<ファイル>: <理由>」を全部出して exit 1。見るものが 1 つも無くても exit 1。<nix>/files/claude が
 # 無い・知らない引数・yq が無いときは exit 2。CI の lint ジョブが流す。<nix のパス> を省けば、この script の隣の nix/ を
 # 見る。yq (mikefarah/yq) が PATH に無ければ、nix/ の devShell に入り直す (入り直しの nix develop 自体が落ちたときは、
@@ -127,6 +137,18 @@ if [[ ! -f ${agent_render} && -f ${nix_dir}/scripts/agent-render.sh ]]; then
 fi
 if [[ ! -f ${agent_render} ]]; then
   echo "!! 見つかりません: ${agent_render}" >&2
+  exit 2
+fi
+# 条件ブロックを展開する pjp-render (pjp render の exe)。agent-render.sh の探し方で 1 回だけ探し、後は直に起こす (skill ごと・組み合わせ
+# ごとに agent-render.sh を通さない)
+if ! render_bin=$(bash "${agent_render}" which); then
+  echo "!! pjp-render (pjp render) が見つかりません (${agent_render} which)" >&2
+  exit 2
+fi
+# 展開を確かめるホストの値の組み合わせ (--host の字。全部 off の空の字から)
+mapfile -t host_combos < <("${render_bin}" host-features --all)
+if ((${#host_combos[@]} == 0)); then
+  echo "!! pjp render host-features --all が組み合わせを出しませんでした (${render_bin})" >&2
   exit 2
 fi
 base=$(basename "${nix_dir}")
@@ -438,47 +460,86 @@ check_skill_targets() {
     problems+=("${label}: metadata の pjp-targets に同じエージェント名が 2 度あります (${dups% })。1 度だけ書いてください")
     return 0
   fi
-  if ! read -r -a read_names <<<"$(bash "${agent_render}" targets "${file}" 2>/dev/null)"; then
-    problems+=("${label}: metadata の pjp-targets を agent-render.sh が読めませんでした。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
+  if ! read -r -a read_names <<<"$("${render_bin}" targets "${file}" 2>/dev/null)"; then
+    problems+=("${label}: metadata の pjp-targets を pjp render が読めませんでした。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
     return 0
   fi
   if [[ "${names[*]}" != "${read_names[*]}" ]]; then
-    problems+=("${label}: metadata の pjp-targets を、agent-render.sh は '${read_names[*]}' と読みます (YAML の値は '${names[*]}')。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
+    problems+=("${label}: metadata の pjp-targets を、pjp render は '${read_names[*]}' と読みます (YAML の値は '${names[*]}')。「pjp-targets:」の行に、折り返し・エスケープ・tag・anchor を使わずに書いてください")
     return 0
   fi
 }
 
-# $1: ファイル。条件ブロック (<!-- @agent: ... -->・<!-- @host: ... --> 等) の構文を agent-render.sh check で確かめる。問題が無ければ 0
+# skill の metadata の pjp-public-export (public な写しを作る印) を見る。$1: ファイル、$2: ラベル、$3: frontmatter
+check_public_export() {
+  local file=$1 label=$2 fm=$3 export_type want got
+  export_type=$(fm_yq '.metadata["pjp-public-export"] | type' "${fm}")
+  [[ ${export_type} != '!!null' ]] || return 0
+  if [[ ${export_type} != '!!bool' ]]; then
+    problems+=("${label}: metadata の pjp-public-export は true か false (引用符で囲まない真偽値) で書いてください (${export_type})")
+    return 0
+  fi
+  if ! one_line_form "${fm}" pjp-public-export; then
+    problems+=("${label}: metadata の pjp-public-export は「metadata:」の下に字下げして「pjp-public-export: true」の 1 行で書いてください (読む側はこの形だけを読みます)")
+    return 0
+  fi
+  want=$(fm_yq '.metadata["pjp-public-export"]' "${fm}")
+  if ! got=$("${render_bin}" public-export "${file}" 2>/dev/null); then
+    problems+=("${label}: metadata の pjp-public-export を pjp render が読めませんでした。「pjp-public-export:」の行に true か false だけを書いてください")
+    return 0
+  fi
+  if [[ ${got} != "${want}" ]]; then
+    problems+=("${label}: metadata の pjp-public-export を、pjp render は '${got}' と読みます (YAML の値は '${want}')。「pjp-public-export:」の行に true か false だけを書いてください")
+  fi
+}
+
+# $1: ファイル。条件ブロック (<!-- @agent: ... -->・<!-- @host: ... -->・<!-- @private --> 等) の構文・出る枝の @include・展開した後の
+# frontmatter を pjp render check (全部の組み合わせ) で確かめる。問題が無ければ 0
 check_directives() {
   local file=$1 err_out
-  if ! err_out=$(bash "${agent_render}" check "${file}" 2>&1 >/dev/null); then
+  if ! err_out=$("${render_bin}" check "${file}" 2>&1 >/dev/null); then
     problems+=("$(label_of "${file}"): 条件ブロック構文エラー (${err_out//$'\n'/ })")
     return 1
   fi
   return 0
 }
 
-# $1: SKILL.md、$2: skill 名。3 agent のうち対象のすべてに、1Password のあるホスト・無いホストの両方で展開したあと
-# frontmatter が有効か確かめる (<!-- @host: … --> で description を出し分けられる)
+# $1: SKILL.md、$2: skill 名。3 agent のうち対象のすべてに、ホストの値の組み合わせ全部 (host_combos) と公開範囲 (private・public) の全部で
+# 展開したあと frontmatter が有効か確かめる (<!-- @host: … -->・<!-- @private --> で description を出し分けられる)。同じ frontmatter は
+# 1 回だけ見る
 check_rendered_skill() {
-  local file=$1 skill_name=$2 targets_str ag h rendered orig_fm rend_fm
-  local target_arr=()
-  targets_str=$(bash "${agent_render}" targets "${file}" 2>/dev/null) || return 0
+  local file=$1 skill_name=$2 targets_str ag h vis rendered orig_fm rend_fm n=0
+  local target_arr=() seen_fm=()
+  targets_str=$("${render_bin}" targets "${file}" 2>/dev/null) || return 0
   read -r -a target_arr <<<"${targets_str}"
   orig_fm=$(frontmatter "${file}" 2>/dev/null || true)
   for ag in "${target_arr[@]}"; do
-    for h in onePassword ''; do
-      rendered="${render_tmp}/${skill_name}.${ag}.${h:-none}.SKILL.md"
-      if ! bash "${agent_render}" render --agent "${ag}" --skill-dir "/skill/${skill_name}" --host "${h}" "${file}" >"${rendered}" 2>/dev/null; then
-        problems+=("$(label_of "${file}"): ${ag} 向け (host: ${h:-なし}) の展開に失敗しました")
-        continue
-      fi
-      rend_fm=$(frontmatter "${rendered}" 2>/dev/null || true)
-      if [[ ${rend_fm} != "${orig_fm}" ]]; then
-        check_md "${rendered}" "${skill_name}" "ディレクトリ名" "" "$(label_of "${file}") [${ag}, host: ${h:-なし}]"
-      fi
+    for h in "${host_combos[@]}"; do
+      for vis in private public; do
+        n=$((n + 1))
+        rendered="${render_tmp}/${skill_name}.${n}.SKILL.md"
+        if ! "${render_bin}" render --agent "${ag}" --skill-dir "/skill/${skill_name}" --host "${h}" --visibility "${vis}" "${file}" >"${rendered}" 2>/dev/null; then
+          problems+=("$(label_of "${file}"): ${ag} 向け (host: ${h:-なし}, visibility: ${vis}) の展開に失敗しました")
+          continue
+        fi
+        rend_fm=$(frontmatter "${rendered}" 2>/dev/null || true)
+        [[ ${rend_fm} != "${orig_fm}" ]] || continue
+        in_list "${rend_fm}" ${seen_fm[@]+"${seen_fm[@]}"} && continue
+        seen_fm+=("${rend_fm}")
+        check_md "${rendered}" "${skill_name}" "ディレクトリ名" "" "$(label_of "${file}") [${ag}, host: ${h:-なし}, visibility: ${vis}]"
+      done
     done
   done
+}
+
+# $1 が $2… のどれかと同じか
+in_list() {
+  local want=$1 x
+  shift
+  for x in "$@"; do
+    [[ ${x} == "${want}" ]] && return 0
+  done
+  return 1
 }
 
 # $1: skill の SKILL.md、$2: skill の名前 (ディレクトリ名)、$3: 置き場所 (home: ~/.claude/ へ配る skill・repo: repo の
@@ -510,6 +571,9 @@ check_skill_metadata() {
     if [[ $(fm_yq '.metadata["pjp-targets"] | type' "${fm}") != '!!null' ]]; then
       problems+=("${label}: repo の .claude/skills/ の skill には metadata の pjp-targets を書かないでください")
     fi
+    if [[ $(fm_yq '.metadata["pjp-public-export"] | type' "${fm}") != '!!null' ]]; then
+      problems+=("${label}: repo の .claude/skills/ の skill には metadata の pjp-public-export を書かないでください (public な写しを作るのは ~/.claude/ へ配る skill です)")
+    fi
     check_extends "${label}" "${fm}"
     return 0
   fi
@@ -517,6 +581,7 @@ check_skill_metadata() {
     problems+=("${label}: metadata の pjp-extends は repo の拡張の印です。~/.claude/ へ配る skill には書かず、repo の .claude/skills/ の skill に書いてください")
   fi
   check_skill_targets "${file}" "${label}" "${fm}"
+  check_public_export "${file}" "${label}" "${fm}"
   pack_type=$(fm_yq '.metadata["pjp-pack"] | type' "${fm}")
   [[ ${pack_type} != '!!null' ]] || return 0
   if [[ ${skill_name} == pjp-pack-* ]]; then
@@ -602,7 +667,10 @@ for entry in "${claude_dir}"/skills/*; do
   before_problems=${#problems[@]}
   check_md "${entry}/SKILL.md" "${entry_name}" "ディレクトリ名"
   check_skill_metadata "${entry}/SKILL.md" "${entry_name}" home
-  if check_directives "${entry}/SKILL.md" && ((${#problems[@]} == before_problems)); then
+  # 条件ブロックの検査 (pjp render check) は展開した後の frontmatter も見るので、元の frontmatter に直すところがあれば流さない (同じ所を
+  # 2 度言わない)。直した後の setup・lint で見る
+  if ((${#problems[@]} == before_problems)) && check_directives "${entry}/SKILL.md" \
+    && ((${#problems[@]} == before_problems)); then
     check_rendered_skill "${entry}/SKILL.md" "${entry_name}"
   fi
   if [[ -d ${entry}/references ]]; then

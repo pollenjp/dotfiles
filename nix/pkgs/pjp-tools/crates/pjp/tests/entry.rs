@@ -2,7 +2,7 @@
 //!
 //! ## 確かめること
 //!
-//! - `pjp hub|child|mark|pack <引数…>` は、同じディレクトリの `pjp-<道具>` に引数と stdin をそのまま渡し、その終了コードで終わる
+//! - `pjp hub|child|mark|pack|render <引数…>` は、同じディレクトリの `pjp-<道具>` に引数と stdin をそのまま渡し、その終了コードで終わる
 //! - ほかの `pjp <引数…>` (`--build`・`--supervise` も) は `pjp-skills` (PATH → CARGO_HOME の bin → ~/.cargo/bin) に引数をそのまま渡し、
 //!   その終了コードで終わる
 //! - `pjp-skills` が無ければ、道具の名前と「private な claude-skills の道具で、このホストには入っていません」を出して終了コード 127
@@ -183,7 +183,7 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn public_tool_gets_the_args_and_stdin_and_its_exit_code_is_kept() {
-    for tool in ["hub", "child", "mark", "pack"] {
+    for tool in ["hub", "child", "mark", "pack", "render"] {
         let sb = Sandbox::new(tool);
         sb.put("bin", &format!("pjp-{tool}"));
         let out = sb.run(&[tool, "guard", "x y"], 7, "{\"a\":1}");
@@ -297,6 +297,7 @@ fn help_names_the_public_tools_and_the_exit_code() {
             "pjp child",
             "pjp mark",
             "pjp pack",
+            "pjp render",
             "pjp-skills",
             "127",
         ] {

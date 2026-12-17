@@ -39,10 +39,12 @@ let
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
   codexRoot = ../../files/codex;
-  agentRender = import ../../lib/agent-render.nix { inherit lib; };
-  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
   renderHost = {
     onePassword = config.dotfiles.onePassword.enable;
+    privateSkills = config.dotfiles.privateSkills.enable;
+    devTracker = config.dotfiles.devTracker.enable;
   };
 
   groups = import ../../lib/groups.nix;
@@ -56,13 +58,15 @@ let
   ]
   ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker";
 
+  # Codex CLI のグローバル AGENTS.md は 32,768 bytes 上限 (project_doc_max_bytes 既定) なので、超えたら build で止める
   agentsMd = agentRender.composeInstructions {
     host = renderHost;
     target = "codex";
-    headFile = agentsRoot + "/head/linux-codex.md";
-    commonFile = agentsRoot + "/INSTRUCTIONS.md";
-    devTrackerFile =
-      if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+    agentsDir = agentsRoot;
+    head = "head/linux-codex.md";
+    devTracker = config.dotfiles.devTracker.enable;
+    maxBytes = 32768;
+    maxBytesMessage = "codex.nix: 生成された ~/.codex/AGENTS.md が 32,768 bytes を超えています。Codex CLI の既定上限 (32,768 bytes) を超えると切り詰められるため、head/linux-codex.md または共通節を見直してください";
   };
 
   skillsDir = claudeRoot + "/skills";
@@ -152,22 +156,11 @@ let
 in
 
 lib.mkIf cfg.enable {
-  assertions = [
-    {
-      # Codex CLI のグローバル AGENTS.md は 32,768 bytes 上限 (project_doc_max_bytes 既定)
-      assertion = builtins.stringLength agentsMd <= 32768;
-      message = ''
-        codex.nix: 生成された ~/.codex/AGENTS.md が 32,768 bytes を超えています (${toString (builtins.stringLength agentsMd)} bytes)。
-        Codex CLI の既定上限 (32,768 bytes) を超えると切り詰められるため、head/linux-codex.md または共通節を見直してください。
-      '';
-    }
-  ];
-
   home.packages = [ codexGit ];
 
   home.file = lib.mkMerge [
     {
-      ".codex/AGENTS.md".text = agentsMd;
+      ".codex/AGENTS.md".source = agentsMd;
 
       # bootstrap-codex-skills.sh が無効 skill の除外と掃除に使う状態ファイル
       ".local/state/dotfiles/codex-skills.json".text =

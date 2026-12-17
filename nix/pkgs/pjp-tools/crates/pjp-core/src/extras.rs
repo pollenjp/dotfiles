@@ -1,6 +1,6 @@
 //! private な足し分 (agent-skills-private、旧 claude-skills) があるか (dotfiles-private の ADR 124・128)。
 //!
-//! 公開の道具 (pjp hub・child・mark・pack と入口 pjp) は足し分を前提にしない。足し分があるときだけ、足し分の道具 (pjp ticket など) に
+//! 公開の道具 (pjp hub・child・mark・pack・render と入口 pjp) は足し分を前提にしない。足し分があるときだけ、足し分の道具 (pjp ticket など) に
 //! 渡す・その案内を出す:
 //!
 //! - 道具: private な足し分の shim `pjp-skills` が PATH か `<CARGO_HOME か ~/.cargo>/bin/` にある ([`shim`])。dotfiles の手順 pjp (Windows) と

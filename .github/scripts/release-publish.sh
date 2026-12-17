@@ -7,7 +7,8 @@
 #   1) 収集 (--collect):
 #      release-publish.sh --collect --manifest <.github/release-artifacts.json> \
 #        --repo <dir> --out <dist_dir> --plan <plan.json>
-#      各エントリの tree hash (git rev-parse HEAD:<tree_path>) を求め、
+#      各エントリの key (key_paths_file があれば、その一覧の dir の tree から .github/scripts/tree-key.sh で作る値。無ければ
+#      tree hash (git rev-parse HEAD:<tree_path>)) を求め、
 #      既存の <tag_prefix><key12> Release が公開済みならアセット + .sha256 をダウンロードし
 #      sha256sum で検証して <dist_dir> に置く。未公開・draft・欠損のものは plan.json に
 #      need_build=true として記録する。
@@ -97,6 +98,7 @@ done
 
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 
 # Release の状態: none / draft / published
 release_state() {
@@ -119,6 +121,16 @@ release_state() {
   return 1
 }
 
+# エントリの key。key_paths_file (- は無し) があれば、その一覧のパス (dir とファイル) の git の object から tree-key.sh で作る。無ければ tree_key
+entry_key() {
+  local tree_path=$1 paths_file=$2
+  if [[ ${paths_file} != - ]]; then
+    bash "${script_dir}/tree-key.sh" --repo "${repo_dir}" --paths-file "${paths_file}"
+  else
+    tree_key "${tree_path}"
+  fi
+}
+
 # git rev-parse HEAD:<tree_path> を返す (40 桁 hex)
 tree_key() {
   local tree_path=$1
@@ -136,8 +148,8 @@ if [[ ${mode} == collect ]]; then
   mkdir -p "${out_dir}"
   plan_items='[]'
 
-  while IFS=$'\t' read -r id tree_path tag_prefix asset sha_file; do
-    key=$(tree_key "${tree_path}")
+  while IFS=$'\t' read -r id tree_path key_paths_file tag_prefix asset sha_file; do
+    key=$(entry_key "${tree_path}" "${key_paths_file}")
     short=${key:0:12}
     source_tag="${tag_prefix}${short}"
     st=$(release_state "${source_tag}")
@@ -180,7 +192,7 @@ if [[ ${mode} == collect ]]; then
         reused: $reused,
         need_build: $need_build
       }]' <<<"${plan_items}")
-  done < <(jq -r '.artifacts[] | [.id, .tree_path, .tag_prefix, .asset, .sha256] | @tsv' "${manifest}")
+  done < <(jq -r '.artifacts[] | [.id, .tree_path, (.key_paths_file // "-"), .tag_prefix, .asset, .sha256] | @tsv' "${manifest}")
 
   mkdir -p "$(dirname "${plan_file}")"
   jq -n --argjson artifacts "${plan_items}" '{schemaVersion: 1, artifacts: $artifacts}' >"${plan_file}"
@@ -205,8 +217,8 @@ fi
 manifest_entries='[]'
 upload_files=()
 
-while IFS=$'\t' read -r id tree_path tag_prefix asset sha_file; do
-  key=$(tree_key "${tree_path}")
+while IFS=$'\t' read -r id tree_path key_paths_file tag_prefix asset sha_file; do
+  key=$(entry_key "${tree_path}" "${key_paths_file}")
   short=${key:0:12}
   source_tag="${tag_prefix}${short}"
 
@@ -240,7 +252,7 @@ while IFS=$'\t' read -r id tree_path tag_prefix asset sha_file; do
     }]' <<<"${manifest_entries}")
 
   upload_files+=("${dist_dir}/${asset}" "${dist_dir}/${sha_file}")
-done < <(jq -r '.artifacts[] | [.id, .tree_path, .tag_prefix, .asset, .sha256] | @tsv' "${manifest}")
+done < <(jq -r '.artifacts[] | [.id, .tree_path, (.key_paths_file // "-"), .tag_prefix, .asset, .sha256] | @tsv' "${manifest}")
 
 manifest_out="${dist_dir}/release-manifest.json"
 manifest_sha="${dist_dir}/release-manifest.json.sha256"

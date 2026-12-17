@@ -22,7 +22,7 @@ use super::claude_settings::hook_exe;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
-use crate::agent_render::{self, Agent};
+use crate::agent_render::{self, Agent, Visibility};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::record::Records;
@@ -89,12 +89,19 @@ impl Step for ClaudeFiles {
         match claude_md(
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
-            agent_render::Host::of(&ctx.host),
+            agent_render::host_of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &claude.join("CLAUDE.md"), "CLAUDE.md"),
             Err(why) => w.fail(ctx, why),
         }
-        skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &root, &claude.join("skills"));
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Claude,
+            Visibility::Public,
+            &root,
+            &claude.join("skills"),
+        );
         w.run(ctx);
         let exe = sync_exe(ctx, mode);
         w.finish(ctx, &record_path, exe)
@@ -114,27 +121,20 @@ fn names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する。
+/// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する (dotfiles の共通指示なので public)。
 pub fn claude_md(
     repo: &Path,
     dev_tracker: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
-    let read = |rel: &str| -> Result<String, String> {
-        let p = crate::context::join_segments(repo, rel);
-        std::fs::read_to_string(&p)
-            .map(|t| t.replace("\r\n", "\n"))
-            .map_err(|e| format!("{} が読めない ({e})", p.display()))
-    };
-    let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
-    let dt = if dev_tracker {
-        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
-    } else {
-        None
-    };
-    let out =
-        agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Claude, host)?;
+    let path = |rel: &str| crate::context::join_segments(repo, rel);
+    let dt = dev_tracker.then(|| path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"));
+    let out = agent_render::compose_instructions_files(
+        &path(WINDOWS_HEAD),
+        &path("nix/files/agents/INSTRUCTIONS.md"),
+        dt.as_deref(),
+        &agent_render::instructions_options(Agent::Claude, host),
+    )?;
     Ok(out.into_bytes())
 }
 
@@ -872,7 +872,15 @@ mod tests {
         assert!(md.starts_with("# ユーザーレベルの指示\n"), "{md}");
         // シークレットの節は [tools] onePassword で出し分ける (有りは 1Password の文、無しは努力義務の文)
         let on = String::from_utf8(
-            claude_md(&repo, true, agent_render::Host { one_password: true }).unwrap(),
+            claude_md(
+                &repo,
+                true,
+                agent_render::Host {
+                    one_password: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
         )
         .unwrap();
         assert!(on.contains("値は 1Password に置き") && !on.contains("努力義務"));

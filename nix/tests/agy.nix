@@ -3,7 +3,8 @@
 #
 # ## 確かめること
 #
-#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
+#   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)。render した中身 (AGENTS.md・SKILL.md。pjp-render が
+#   build のときに作る) は、評価ではなくこの check の build で確かめる (下の built)
 #     - minimum グループ (既定で dotfiles.agy.enable = false) には ~/.gemini/ のファイル・agy-skills.json・
 #       agy-git・agent-selector パッケージ・fish/bash の略語/alias a・agy-selector が一切入らない
 #     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
@@ -86,7 +87,8 @@ let
   files = cfg: cfg.home.file;
   hasFile = cfg: path: (files cfg) ? ${path};
   hasPkg = cfg: name: builtins.any (p: lib.getName p == name) cfg.home.packages;
-  agentsText = cfg: (files cfg).".gemini/AGENTS.md".text;
+  # render した AGENTS.md (build の結果。中身は built で確かめる)
+  agentsMd = cfg: (files cfg).".gemini/AGENTS.md".source;
   skillsJson = cfg: builtins.fromJSON (files cfg).".local/state/dotfiles/agy-skills.json".text;
   wantA = "agent-selector agy";
 
@@ -123,9 +125,6 @@ let
       name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・iac-guard.json・notion.json・agy-git・agent-selector が配置される";
       ok =
         hasFile agyOnly ".gemini/AGENTS.md"
-        && builtins.stringLength (agentsText agyOnly) <= 24000
-        && !(lib.hasPrefix "---" (agentsText agyOnly))
-        && lib.hasInfix "## " (agentsText agyOnly)
         && builtins.all (hasFile agyOnly) guardFiles
         && hasFile agyOnly ".gemini/antigravity-cli/statusline-command.sh"
         && hasFile agyOnly ".local/state/dotfiles/iac-guard.json"
@@ -150,15 +149,11 @@ let
         (skillsJson agyOnly).disabledSkills == [
           "pjp-t3-hub"
           "pjp-dev-tracker"
-        ]
-        && !(lib.hasInfix "pjp-dev-tracker" (agentsText agyOnly));
+        ];
     }
     {
       name = "devTracker.enable = true では AGENTS.md に dev-tracker 節が入り disabledSkills は pjp-t3-hub のみになる";
-      ok =
-        builtins.stringLength (agentsText agyDevTracker) <= 24000
-        && (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ]
-        && lib.hasInfix "pjp-dev-tracker" (agentsText agyDevTracker);
+      ok = (skillsJson agyDevTracker).disabledSkills == [ "pjp-t3-hub" ];
     }
     {
       name = "公開 skill (pjp-secrets) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
@@ -167,11 +162,7 @@ let
         && !(hasFile agyOnly ".gemini/config/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/README.md")
-        && (
-          !isLinux
-          || !(lib.hasInfix "@SKILL_DIR@" (files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".text)
-        )
-        && !(lib.hasInfix "<!-- @agent:" (agentsText agyOnly));
+        && (!isLinux || hasFile agyHub ".gemini/config/skills/pjp-hc-hub/SKILL.md");
     }
     {
       name = "superpowers の skill (release.json の skills) が ~/.gemini/config/skills/<名前> に pkgs/superpowers の skills/<名前> として張られる";
@@ -206,11 +197,48 @@ let
     }
   ];
 
+  # render した中身 (build の結果) の確かめ。script が 0 で終われば通る
+  built = [
+    {
+      name = "agy 単独の AGENTS.md は 24,000 bytes 以下で、YAML frontmatter が無く、共通節があり、条件ブロックを展開してある";
+      script = ''
+        f=${agentsMd agyOnly}
+        [ "$(wc -c <"$f")" -le 24000 ] && [ "$(head -c 3 "$f")" != "---" ] && grep -qF '## ' "$f" && ! grep -qF '<!-- @agent:' "$f"
+      '';
+    }
+    {
+      name = "devTracker.enable = false の AGENTS.md に dev-tracker 節が入らない";
+      script = "! grep -qF pjp-dev-tracker ${agentsMd agyOnly}";
+    }
+    {
+      name = "devTracker.enable = true の AGENTS.md は 24,000 bytes 以下で、dev-tracker 節が入る";
+      script = ''
+        f=${agentsMd agyDevTracker}
+        [ "$(wc -c <"$f")" -le 24000 ] && grep -qF pjp-dev-tracker "$f"
+      '';
+    }
+  ]
+  ++ lib.optional isLinux {
+    name = "土台 skill (pjp-hc-hub) の SKILL.md は @SKILL_DIR@ を展開してある";
+    script = "! grep -qF @SKILL_DIR@ ${
+      (files agyHub).".gemini/config/skills/pjp-hc-hub/SKILL.md".source
+    }";
+  };
+
   failed = builtins.filter (c: !c.ok) cases;
 in
 assert lib.assertMsg (failed == [ ])
   "agy-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
 pkgs.runCommand "agy-state" { } ''
   echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  ${lib.concatMapStrings (c: ''
+    if { ${c.script}
+    }; then
+      echo ${lib.escapeShellArg "ok   ${c.name}"}
+    else
+      echo ${lib.escapeShellArg "FAIL ${c.name}"} >&2
+      exit 1
+    fi
+  '') built}
   touch $out
 ''

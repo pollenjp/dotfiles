@@ -1,22 +1,34 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/scripts/agent-render.sh の動作 (条件ブロック展開・fenced code block 素通し・@SKILL_DIR@ 置換・
-# 構文エラー検出・metadata.pjp-targets 解析・build-skill・render-rule) を確かめる。
+# nix/scripts/agent-render.sh (pjp-render を呼ぶ薄い口) の動作を確かめる。render の細部は pjp-render の Rust の試験
+# (nix/pkgs/pjp-tools/crates/pjp-render) が見るので、ここは口の契約 (前の呼び方のまま使えること) と、pjp-render の探し方を見る。
 #
 #   bash nix/tests/agent-render.test.sh [<nix/scripts/agent-render.sh のパス>]
+#
+# PATH に pjp-render が要る (flake の checks は scriptTest が置く)。
 #
 # ## 確かめること
 #
 #   - @agent: / @elif-agent: / @else / @end が claude / agy / codex で正しく展開され、3 行以上の連続空行が 1 行の空行に正規化される
 #   - fenced code block (``` と ~~~) 内のディレクティブは素通しされ、@SKILL_DIR@ はコードブロック内も含めて置換される
-#   - 未知エージェント名・ネスト・対応しない分岐・@else 後の分岐・EOF 閉じ忘れがすべて非 0 で失敗する
-#   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) が正しく判定される
+#   - 未知エージェント名・対応しない分岐・@else 後の分岐・EOF 閉じ忘れがすべて非 0 で失敗し、@agent・@host・@private は入れ子にできる
+#   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) と metadata.pjp-public-export が正しく判定される
 #   - build-skill が SKILL.md・references/**・pjp-env.txt だけを実体出力し、scripts/ や assets/ をコピーしない
 #   - render-rule が claude では条件ブロック展開のみ、agy では条件ブロック展開後に Antigravity frontmatter 変換を行う
-#   - @host: が --host の値 (onePassword か '') で出し分けられ (frontmatter の description の中・! の否定・build-skill・render-rule も)、
-#     --host が無い・未知の条件・@host の構文の誤り・入れ子で落ちる。check が on と off の両方で確かめる
-#   - host-features が group.json の tools.onePassword から --host の字を出す (無い・読めないときは onePassword)
+#   - @host: が --host の値 (onePassword・privateSkills・devTracker を空白で) で出し分けられ (frontmatter の description の中・! の否定・
+#     build-skill・render-rule も)、--host が無い・未知の条件・@host の構文の誤りで落ちる。@private は --visibility で出し分け、無ければ落ちる。
+#     check が全部の組み合わせで確かめる
+#   - @include を今のファイルの dir からの相対パスで読み、skill の dir の外は落とす
+#   - host-features が group.json の tools の 3 条件から --host の字を出す (無い・読めないときは onePassword だけ)
+#   - export-public が private な skill から印つきで public な写しを作る (印が無ければ落ちる)
+#   - pjp-render の探し方: PJP_RENDER を先に使い (which で出す)、起こせなければ 1。PATH にも nix にも無ければ、入れ方を出して 1
+#   - source の pjp-render を PATH の pjp-render より先に使う (偽の nix で確かめる): dotfiles の checkout では、変更が無ければ HEAD の
+#     commit の tree だけを読む git+file (shallow=1) を作り、nix/pkgs/pjp-tools の tree の hash で控えて 2 回目は作らない。commit して
+#     いない変更があれば、git が追うファイルと ignore に当たらない新しいファイルだけを一時 dir に写して (gitignore した target/ は写さない)
+#     作り、その中身ごとに控えて、一時 dir を消す。
+#     nix/scripts だけの checkout では github:pollenjp/dotfiles/<commit>?dir=nix#pjp-render を作って commit で控える。nix で作れなければ
+#     PATH の exe を使わずに 1。nix が無ければ PATH の exe を使い、版が違いうると知らせる
 
 set -u -o pipefail
 
@@ -105,7 +117,6 @@ assert_eq "render codex" "${got_codex}" "${want_codex}"
 err_cases=(
   $'<!-- @agent: foo -->\nx\n<!-- @end -->'
   $'<!-- @agent: -->\nx\n<!-- @end -->'
-  $'<!-- @agent: claude -->\n<!-- @agent: agy -->\n<!-- @end -->\n<!-- @end -->'
   $'<!-- @elif-agent: agy -->\nx\n<!-- @end -->'
   $'<!-- @else -->\nx\n<!-- @end -->'
   $'<!-- @end -->'
@@ -117,15 +128,17 @@ err_cases=(
   $'<!-- @host: onePassword onePassword -->\nx\n<!-- @end -->'
   $'<!-- @host onePassword -->\nx\n<!-- @end -->'
   $'<!-- @host: onePassword -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->'
-  $'<!-- @host: onePassword -->\n<!-- @agent: claude -->\nx\n<!-- @end -->\n<!-- @end -->'
-  $'<!-- @agent: claude -->\n<!-- @host: onePassword -->\nx\n<!-- @end -->\n<!-- @end -->'
   $'<!-- @host: !onePassword -->\nunclosed'
+  $'<!-- @private -->\na\n<!-- @elif-agent: agy -->\nb\n<!-- @end -->'
+  $'<!-- @private x -->\na\n<!-- @end -->'
+  $'<!-- @host: devTracker privateSkills -->\na\n<!-- @end -->'
+  $'<!-- @include: -->'
 )
 i=0
 for body in "${err_cases[@]}"; do
   i=$((i + 1))
   printf '%s\n' "${body}" >"${work}/err_${i}.md"
-  if bash "${script}" render --agent claude --host onePassword "${work}/err_${i}.md" >/dev/null 2>&1; then
+  if bash "${script}" render --agent claude --host onePassword --visibility private "${work}/err_${i}.md" >/dev/null 2>&1; then
     ng "構文エラー case ${i} が通ってしまった" "${body}"
   else
     ok "構文エラー case ${i} を拒否"
@@ -274,10 +287,208 @@ assert_eq "render-rule --host onePassword" "$(bash "${script}" render-rule --age
 
 # 7. host-features
 printf '{"group":"minimum","tools":{"claude":true,"onePassword":false},"version":2}\n' >"${work}/group_off.json"
-printf '{"group":"all","tools":{"claude":true,"onePassword":true},"version":2}\n' >"${work}/group_on.json"
+printf '{"group":"all","tools":{"claude":true,"onePassword":true,"privateSkills":true,"devTracker":true},"version":2}\n' >"${work}/group_on.json"
 assert_eq "host-features off" "$(bash "${script}" host-features "${work}/group_off.json")" ""
-assert_eq "host-features on" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword"
-assert_eq "host-features 無いファイルは on" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
+assert_eq "host-features on (3 条件)" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword privateSkills devTracker"
+assert_eq "host-features 無いファイルは onePassword だけ" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
+
+# 8. 入れ子・@private・@host の 3 条件・@include
+cat <<'EOF' >"${work}/nest.md"
+<!-- @agent: claude -->
+<!-- @private -->
+<!-- @host: devTracker -->
+claude private dt
+<!-- @else -->
+claude private no-dt
+<!-- @end -->
+<!-- @else -->
+claude public
+<!-- @end -->
+<!-- @end -->
+<!-- @host: !privateSkills -->
+no private skills
+<!-- @end -->
+EOF
+assert_eq "入れ子 (private・devTracker on)" "$(bash "${script}" render --agent claude --host 'devTracker,privateSkills' --visibility private "${work}/nest.md")" "claude private dt"
+assert_eq "入れ子 (public・全部 off)" "$(bash "${script}" render --agent claude --host '' --visibility public "${work}/nest.md")" $'claude public\nno private skills'
+if bash "${script}" render --agent claude --host '' "${work}/nest.md" >/dev/null 2>&1; then
+  ng "--visibility なしの @private が通ってしまった"
+else
+  ok "--visibility なしの @private を拒否"
+fi
+mkdir -p "${work}/src/pjp-inc/references"
+printf -- '---\nname: pjp-inc\ndescription: inc\n---\n<!-- @include: references/part.md -->\n' >"${work}/src/pjp-inc/SKILL.md"
+printf '<!-- @agent: codex -->\ncodex part @SKILL_DIR@\n<!-- @end -->\n' >"${work}/src/pjp-inc/references/part.md"
+assert_eq "@include を今のファイルの dir から読む" "$(bash "${script}" render --agent codex --skill-dir /s "${work}/src/pjp-inc/SKILL.md")" $'---\nname: pjp-inc\ndescription: inc\n---\ncodex part /s'
+printf 'outside\n' >"${work}/src/outside.md"
+printf '<!-- @include: ../../outside.md -->\n' >"${work}/src/pjp-inc/references/escape.md"
+if bash "${script}" render --agent codex "${work}/src/pjp-inc/references/escape.md" >/dev/null 2>&1; then
+  ng "skill の dir の外の @include が通ってしまった"
+else
+  ok "skill の dir の外の @include を拒否"
+fi
+if bash "${script}" check "${work}/nest.md" "${work}/src/pjp-inc/SKILL.md" 2>/dev/null; then
+  ok "check が入れ子・@private・@include のある文書を通す"
+else
+  ng "check が入れ子・@private・@include のある文書を落とした"
+fi
+
+# 9. public-export と export-public
+mkdir -p "${work}/private/pjp-pub/scripts"
+printf -- '---\nname: pjp-pub\ndescription: p\nmetadata:\n  pjp-public-export: true\n---\n<!-- @private -->\nsecret\n<!-- @end -->\n<!-- @host: onePassword -->\nop\n<!-- @end -->\n' >"${work}/private/pjp-pub/SKILL.md"
+printf 'echo\n' >"${work}/private/pjp-pub/scripts/run.sh"
+assert_eq "public-export true" "$(bash "${script}" public-export "${work}/private/pjp-pub/SKILL.md")" "true"
+assert_eq "public-export 省略は false" "$(bash "${script}" public-export "${work}/src/pjp-inc/SKILL.md")" "false"
+bash "${script}" export-public --src "${work}/private/pjp-pub" --dest "${work}/public/pjp-pub" >/dev/null
+assert_eq "export-public の SKILL.md" "$(cat "${work}/public/pjp-pub/SKILL.md")" $'---\nname: pjp-pub\ndescription: p\n---\n<!-- Generated by pjp render export-public; do not edit directly. -->\n\n<!-- @host: onePassword -->\nop\n<!-- @end -->'
+if [[ -f ${work}/public/pjp-pub/scripts/run.sh ]]; then
+  ok "export-public が scripts/ を写す"
+else
+  ng "export-public が scripts/ を写さなかった"
+fi
+if bash "${script}" export-public --src "${work}/src/pjp-inc" --dest "${work}/public/pjp-inc" >/dev/null 2>&1; then
+  ng "印の無い export-public が通ってしまった"
+else
+  ok "印の無い export-public を拒否"
+fi
+
+# 10. pjp-render の探し方
+real=$(command -v pjp-render)
+assert_eq "which は PJP_RENDER を出す" "$(PJP_RENDER="${real}" bash "${script}" which)" "${real}"
+if PJP_RENDER="${work}/no-such-exe" bash "${script}" which >/dev/null 2>&1; then
+  ng "起こせない PJP_RENDER が通ってしまった"
+else
+  ok "起こせない PJP_RENDER は 1"
+fi
+# PATH に pjp-render も nix も無い (bash と dirname だけ)
+mkdir -p "${work}/bare-bin"
+ln -s "$(command -v bash)" "${work}/bare-bin/bash"
+ln -s "$(command -v dirname)" "${work}/bare-bin/dirname"
+bare_err=$(env -u PJP_RENDER PATH="${work}/bare-bin" HOME="${work}" "${work}/bare-bin/bash" "${script}" targets "${work}/t_default.md" 2>&1 >/dev/null) && bare_rc=0 || bare_rc=$?
+if ((bare_rc == 1)) && [[ ${bare_err} == *"pjp-render が見つかりません"* ]]; then
+  ok "pjp-render も nix も無ければ、入れ方を出して 1"
+else
+  ng "pjp-render も nix も無いとき" "rc=${bare_rc} err=${bare_err}"
+fi
+
+# 11. source の pjp-render を PATH の pjp-render より先に使う (偽の nix と、偽の PATH の pjp-render)
+srcbin="${work}/src-bin"
+mkdir -p "${srcbin}"
+{
+  printf '#!%s\n' "${BASH}"
+  cat <<'EOF'
+printf '%s\n' "$*" >>"${FAKE_NIX_LOG}"
+# path: の参照なら、渡された dir のファイルの並びと Cargo.toml の中身を控える (build の後に一時 dir が消えるため)
+ref=${!#}
+if [[ ${ref} == path:* ]]; then
+  d=${ref#path:}
+  d=${d%%#*}
+  (cd "${d}" && find . \( -type f -o -type l \) | LC_ALL=C sort) >"${FAKE_NIX_LOG}.files"
+  cat "${d}/pkgs/pjp-tools/Cargo.toml" >"${FAKE_NIX_LOG}.cargo" 2>/dev/null || true
+fi
+if [[ -n ${FAKE_NIX_FAIL:-} ]]; then
+  echo "error: 偽の nix の build の誤り" >&2
+  exit 1
+fi
+n=$(wc -l <"${FAKE_NIX_LOG}")
+out="${FAKE_NIX_STORE}/out-${n//[[:space:]]/}"
+mkdir -p "${out}/bin"
+printf '#!%s\necho from-source\n' "${BASH}" >"${out}/bin/pjp-render"
+chmod +x "${out}/bin/pjp-render"
+printf '%s\n' "${out}"
+EOF
+} >"${srcbin}/nix"
+printf '#!%s\necho from-path\n' "${BASH}" >"${srcbin}/pjp-render"
+chmod +x "${srcbin}/nix" "${srcbin}/pjp-render"
+nix_log="${work}/nix.log"
+: >"${nix_log}"
+nix_calls() { wc -l <"${nix_log}" | tr -d '[:space:]'; }
+run_src() {
+  env -u PJP_RENDER PATH="${srcbin}:${PATH}" HOME="${work}" XDG_CACHE_HOME="${work}/cache" \
+    FAKE_NIX_LOG="${nix_log}" FAKE_NIX_STORE="${work}/store" "${BASH}" "$@"
+}
+gitc() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+
+# dotfiles の checkout (nix/flake.nix がある)
+dot="${work}/dot"
+mkdir -p "${dot}/nix/scripts" "${dot}/nix/pkgs/pjp-tools"
+cp "${script}" "${dot}/nix/scripts/agent-render.sh"
+printf '{ }\n' >"${dot}/nix/flake.nix"
+printf '[workspace]\n' >"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+# gitignore した build の残り (store に写してはいけない)
+printf 'nix/pkgs/pjp-tools/target/\n' >"${dot}/.gitignore"
+mkdir -p "${dot}/nix/pkgs/pjp-tools/target"
+printf 'build output\n' >"${dot}/nix/pkgs/pjp-tools/target/big.bin"
+gitc -C "${dot}" init --quiet
+gitc -C "${dot}" add -A
+gitc -C "${dot}" commit --quiet -m init
+dot_top=$(cd "${dot}" && pwd -P)
+dot_rev=$(git -C "${dot}" rev-parse HEAD)
+first=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+if [[ ${first} == "${work}/store/out-1/bin/pjp-render" && $(nix_calls) == 1 ]] \
+  && grep -qxF -- "--extra-experimental-features nix-command flakes build --no-link --print-out-paths git+file://${dot_top}?dir=nix&rev=${dot_rev}&shallow=1#pjp-render" "${nix_log}"; then
+  ok "dotfiles の checkout では、PATH の pjp-render より先に、HEAD の commit の tree だけを読む git+file の pjp-render を作って使う"
+else
+  ng "dotfiles の checkout の source" "which=${first} calls=$(nix_calls) log=$(cat "${nix_log}")"
+fi
+again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+assert_eq "同じ tree なら控えを使い、作り直さない" "${again} $(nix_calls)" "${first} 1"
+assert_eq "source の pjp-render に引数を渡す" "$(run_src "${dot}/nix/scripts/agent-render.sh" --version 2>/dev/null)" "from-source"
+printf '# edited\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+printf 'fn new() {}\n' >"${dot}/nix/pkgs/pjp-tools/new.rs"
+dirty=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+dirty_again=$(run_src "${dot}/nix/scripts/agent-render.sh" which 2>/dev/null)
+assert_eq "commit していない変更があれば、その中身で作り直して控える" "${dirty} ${dirty_again} $(nix_calls)" "${work}/store/out-2/bin/pjp-render ${work}/store/out-2/bin/pjp-render 2"
+dirty_ref=$(sed -n 2p "${nix_log}")
+dirty_dir=${dirty_ref##* path:}
+dirty_dir=${dirty_dir%%#*}
+if [[ ${dirty_ref} == *" path:"*"/pjp-render-src."*"#pjp-render" && ! -e ${dirty_dir} ]] \
+  && grep -qxF './pkgs/pjp-tools/new.rs' "${nix_log}.files" \
+  && grep -qxF './flake.nix' "${nix_log}.files" \
+  && ! grep -qF 'target' "${nix_log}.files" \
+  && grep -qxF '# edited' "${nix_log}.cargo"; then
+  ok "変更があれば、git が追うファイルと ignore に当たらない新しいファイルだけを一時 dir に写して作り (gitignore した target/ は写さない)、一時 dir を消す"
+else
+  ng "変更があるときの写し" "ref=${dirty_ref} dir=${dirty_dir}"$'\n'"files=$(cat "${nix_log}.files" 2>&1)"
+fi
+printf '# edited again\n' >>"${dot}/nix/pkgs/pjp-tools/Cargo.toml"
+fail_err=$(FAKE_NIX_FAIL=1 run_src "${dot}/nix/scripts/agent-render.sh" which 2>&1 >/dev/null) && fail_rc=0 || fail_rc=$?
+if ((fail_rc == 1)) && [[ ${fail_err} == *"nix で作れませんでした"* ]]; then
+  ok "source から作れなければ、PATH の pjp-render を使わずに 1"
+else
+  ng "source から作れないとき" "rc=${fail_rc} err=${fail_err}"
+fi
+# nix が無ければ PATH の pjp-render を使い、版が違いうると知らせる
+nonix="${work}/nonix-bin"
+mkdir -p "${nonix}"
+for c in bash dirname git sha256sum tail mkdir mv; do
+  ln -s "$(command -v "${c}")" "${nonix}/${c}"
+done
+ln -s "${srcbin}/pjp-render" "${nonix}/pjp-render"
+nonix_out=$(env -u PJP_RENDER PATH="${nonix}" HOME="${work}" XDG_CACHE_HOME="${work}/cache" "${nonix}/bash" "${dot}/nix/scripts/agent-render.sh" which 2>"${work}/nonix.err") || true
+if [[ ${nonix_out} == "${nonix}/pjp-render" ]] && grep -qF 'nix が無いので PATH の pjp-render を使う' "${work}/nonix.err"; then
+  ok "nix が無ければ PATH の pjp-render を使い、版が違いうると知らせる"
+else
+  ng "nix が無いとき" "out=${nonix_out} err=$(cat "${work}/nonix.err")"
+fi
+
+# nix/scripts だけの checkout (agent-skills の CI の sparse checkout)
+sparse="${work}/sparse"
+mkdir -p "${sparse}/nix/scripts"
+cp "${script}" "${sparse}/nix/scripts/agent-render.sh"
+gitc -C "${sparse}" init --quiet
+gitc -C "${sparse}" add -A
+gitc -C "${sparse}" commit --quiet -m init
+rev=$(git -C "${sparse}" rev-parse HEAD)
+before=$(nix_calls)
+sp1=$(run_src "${sparse}/nix/scripts/agent-render.sh" which 2>/dev/null)
+sp2=$(run_src "${sparse}/nix/scripts/agent-render.sh" which 2>/dev/null)
+if [[ ${sp1} == "${sp2}" && ${sp1} == "${work}/store/"*"/bin/pjp-render" && $(nix_calls) == $((before + 1)) ]] \
+  && grep -qF "github:pollenjp/dotfiles/${rev}?dir=nix#pjp-render" "${nix_log}"; then
+  ok "nix/scripts だけの checkout では、その commit の github の dotfiles の pjp-render を作って commit で控える"
+else
+  ng "sparse checkout の source" "1=${sp1} 2=${sp2} calls=$(nix_calls) log=$(cat "${nix_log}")"
+fi
 
 echo
 echo "結果: ${pass} 件成功 / ${fail} 件失敗"

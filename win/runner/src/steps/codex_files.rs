@@ -13,7 +13,7 @@ use super::claude_accounts::{self, BIN_DIR_REL, PathState};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
-use crate::agent_render::{self, Agent};
+use crate::agent_render::{self, Agent, Visibility};
 use crate::context::{Ctx, join_segments};
 use crate::record::Records;
 use crate::report::Kind;
@@ -98,12 +98,19 @@ impl Step for CodexFiles {
         match agents_md(
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
-            agent_render::Host::of(&ctx.host),
+            agent_render::host_of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &codex.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
         }
-        skill_deploy::sync_skills(ctx, &mut w, Agent::Codex, &root, &codex.join("skills"));
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Codex,
+            Visibility::Public,
+            &root,
+            &codex.join("skills"),
+        );
         w.run(ctx);
 
         let hook_kind = sync_exe(ctx, mode, &hook_exe(ctx), "hook の口");
@@ -140,21 +147,14 @@ pub fn agents_md(
     dev_tracker: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
-    let read = |rel: &str| -> Result<String, String> {
-        let p = join_segments(repo, rel);
-        std::fs::read_to_string(&p)
-            .map(|t| t.replace("\r\n", "\n"))
-            .map_err(|e| format!("{} が読めない ({e})", p.display()))
-    };
-    let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
-    let dt = if dev_tracker {
-        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
-    } else {
-        None
-    };
-    let out =
-        agent_render::compose_instructions(&head, &common, dt.as_deref(), Agent::Codex, host)?;
+    let path = |rel: &str| join_segments(repo, rel);
+    let dt = dev_tracker.then(|| path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"));
+    let out = agent_render::compose_instructions_files(
+        &path(WINDOWS_HEAD),
+        &path("nix/files/agents/INSTRUCTIONS.md"),
+        dt.as_deref(),
+        &agent_render::instructions_options(Agent::Codex, host),
+    )?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(

@@ -1900,7 +1900,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
-| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable` か `dotfiles.privateSkills.enable` のマシン。Rust。ハブと子の道具と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
@@ -5291,8 +5291,8 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 どの環境でも使える公開の skill（図の `pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・
 `pjp-gh-repo-create`・`pjp-repo-multi-agent`）は、public な [pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) に置く。
 そこでは Claude Code の plugin `pjp`（`/pjp:drawio` の形）としても配るが、dotfiles のマシンでは plugin を入れず、setup の手順
-`bootstrap-agent-skills` が clone から、`nix/files/claude/skills/` と同じ render（名前は `pjp-<名前>` のまま・`@SKILL_DIR@`・条件ブロック・
-`pjp-targets`）で配る（plugin も入れると、同じ skill が `pjp-drawio` と `/pjp:drawio` の 2 つ並ぶ）。dotfiles に残すのは、dotfiles の道具
+`bootstrap-agent-skills` が clone から、`nix/files/claude/skills/` と同じ render（`pjp render`。名前は `pjp-<名前>` のまま・`@SKILL_DIR@`・
+条件ブロック (公開範囲は public)・`pjp-targets`）で配る（plugin も入れると、同じ skill が `pjp-drawio` と `/pjp:drawio` の 2 つ並ぶ）。dotfiles に残すのは、dotfiles の道具
 （setup・hc とハブの道具・1Password の wrapper）と一緒に直す skill だけ（[`files/claude/skills/README.md`](files/claude/skills/README.md)）。
 設計は dotfiles-private の `docs/superpowers/specs/2026-12-08-agent-skills-plugin-design.md`。
 
@@ -5308,7 +5308,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | clone | `https://github.com/pollenjp/agent-skills.git` を `$(ghq root)/github.com/pollenjp/agent-skills` へ（あれば fetch して fast-forward）。public なので HTTPS で、鍵も gh の資格情報も使わない。場所は `--dir`・`AGENT_SKILLS_DIR`・控え `~/.local/state/dotfiles/agent-skills-dir`（agent-skills-private の skill も、ここから clone を探す）・ghq の既定の順 |
 | 配る先 | `claude.enable` なら `~/.claude/skills/<名前>/`、`agy.enable` なら `~/.gemini/config/skills/<名前>/`、`codex.enable` なら `~/.codex/skills/<名前>/`（`privateSkills.enable` によらない。off のエージェントの置き場所には触らない）。実体で書くのは `SKILL.md`・`references/**`・`pjp-env.txt` で、`scripts/`・`assets/` は clone を指す。agy と codex は無効 skill（`agy-skills.json`・`codex-skills.json` の `disabledSkills`）を除く |
 | 片付け | 配った名前を `~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json` に控え、clone から消えた・配らなくなったものだけを消す（手で置いた skill・Nix 管理のものには触らない） |
-| 配らないもの | dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/`（`privateSkills.enable` のマシン）に同じ名前があるもの（agent-skills の方が譲り、setup が `!!` で知らせる。どちらかから消す）・`.claude-plugin/plugin.json` を持つもの・置き先に、控えに無い中身のあるディレクトリや別の symlink・Nix 管理のものがあるもの（空のディレクトリは使う） |
+| 配らないもの | dotfiles の `nix/files/claude/skills/` か agent-skills-private の `skills/`（`privateSkills.enable` のマシン）に同じ名前があるもの（agent-skills の方が譲り、setup が `!!` で知らせる。どちらかから消す。ただし agent-skills-private の `SKILL.md` に `metadata.pjp-public-export: true` があれば、agent-skills の方はその正本から `pjp render export-public` で作った写し（意図した両持ち）なので、`!!` を出さずに 1 行知らせて private の方を配る）・`.claude-plugin/plugin.json` を持つもの・置き先に、控えに無い中身のあるディレクトリや別の symlink・Nix 管理のものがあるもの（空のディレクトリは使う） |
 | clone を進める時機 | `--update` のこの手順と、`--self-update`（本体に続けて `--fetch-only` で取る。[clone も進める](#clone-も進める)）。`--self-update` だけでは配らないので、配った写しは次の `--update` で揃う |
 | 取れないとき | オフライン・未 commit の変更・履歴の分岐は警告して、手元の clone のまま配る（未追跡のファイルは数えない。origin が ssh の URL の clone も HTTPS に読み替えて取る）。clone が無い・clone に `skills/` が無い（agent-skills の main がまだ skill を持たない）なら何も配らず、前に配ったものも消さない（exit 0） |
 
@@ -5351,6 +5351,9 @@ skill を足したあとや別マシンの変更を取り込むときに何度�
 
 `nix/files/claude/` と同じく **中身を 1 つずつ**置く方式なので、5 系統が兄弟として
 並ぶだけで衝突しない。同名のものが既にある場合は上書きせず警告して飛ばす。
+skill と rule は `pjp render`（`nix/scripts/agent-render.sh`）で展開し、公開範囲は private（`<!-- @private -->` の文も出す。
+private 側に同じ名前の無い公開の土台の skill は public で展開する。[`files/claude/skills/README.md`](files/claude/skills/README.md) の
+「3 エージェント向けの条件分岐と対象指定」）。
 
 `rules/` は拡張子・置き場所（frontmatter の `paths`）で絞った rule で、合うファイルを Claude が読み書きしたときに読まれる
 （pack `lang` の rule は「その言語の skill を名前で呼ぶ」と言う）。`~/.claude/rules/` の中の symlink の rule も `paths` 付きで
@@ -5805,7 +5808,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ `devTracker` 節)。24,000 bytes 上限を評価時に検証する
-  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` で実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
+  - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` が build のときに `pjp-render` で実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
   - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・6 つの guard スクリプト・念押しのアダプタ (`agy-nudge-adapter.sh`) と念押しの hook 4 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`)・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
@@ -6075,13 +6078,13 @@ dotfiles は対話の要るものに触らない。`~/dotfiles/setup --update` �
 
 ## ハブと子の道具 (pjp-tools)
 
-herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`) と入口 `pjp` は、公開の
-`nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の ADR 124。中身は
-[`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が入るホスト
-(`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ) と、agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`) に
-入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
+herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`)・skill と共通指示の条件ブロックの
+render (`pjp render`) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
+ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が
+入るホスト (`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ)・agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`)・
+エージェント (Claude Code・agy・Codex) のどれかを使うホスト (setup の skill の手順が `pjp render` で render する) に入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
 
-- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack …` は同じディレクトリの `pjp-<道具>` を
+- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render …` は同じディレクトリの `pjp-<道具>` を
   起こし、ほかの `pjp …` (`pjp ticket` など・`--build`・`--supervise`) は claude-skills の shim `pjp-skills` (PATH → `$CARGO_HOME/bin` →
   `~/.cargo/bin`。[次の節](#claude-skills-の-rust-の道具-shim-の-pjp)) にそのまま渡す。`pjp-skills` が無いホストでは「private な claude-skills の
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
@@ -6100,7 +6103,7 @@ cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --work
 
 claude-skills は skill の script を Rust に移している (Windows のハブでも同じ道具を動かすため。claude-skills の
 `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md`)。道具は `pjp <道具> …` で打つ。入口の `pjp` は公開の道具
-([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
+([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack`・`render` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
 `rust-toolchain.toml` の版で `cargo build` してから道具を起こす (clone を pull すれば、次の呼び出しから新しいコードで動く)。Linux で
 それを動かすための用意を、agent-skills-private の clone を持つホスト (`dotfiles.privateSkills.enable`。既定はグループ all だけ on で、
 minimum のホストは使うときに足す) に 3 つ置く。

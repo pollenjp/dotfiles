@@ -155,10 +155,12 @@
 let
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
-  agentRender = import ../../lib/agent-render.nix { inherit lib; };
-  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
   renderHost = {
     onePassword = config.dotfiles.onePassword.enable;
+    privateSkills = config.dotfiles.privateSkills.enable;
+    devTracker = config.dotfiles.devTracker.enable;
   };
   cfg = config.dotfiles.claude;
 
@@ -358,13 +360,12 @@ lib.mkMerge [
       # マシンでだけ末尾に連結する。skill を隠したマシンに節だけが残ると、Claude が
       # 無い skill を探しに行ったり、skillOverrides を外そうとしたりするため。
       {
-        ".claude/CLAUDE.md".text = agentRender.composeInstructions {
+        ".claude/CLAUDE.md".source = agentRender.composeInstructions {
           host = renderHost;
           target = "claude";
-          headFile = agentsRoot + "/head/linux-claude.md";
-          commonFile = agentsRoot + "/INSTRUCTIONS.md";
-          devTrackerFile =
-            if config.dotfiles.devTracker.enable then agentsRoot + "/INSTRUCTIONS.dev-tracker.md" else null;
+          agentsDir = agentsRoot;
+          head = "head/linux-claude.md";
+          devTracker = config.dotfiles.devTracker.enable;
         };
       }
 

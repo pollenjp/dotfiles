@@ -8,7 +8,7 @@ use super::claude_skills::{clone_dir, read_prev_clone, sync_clone_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
-use crate::agent_render::{self, Agent};
+use crate::agent_render::{self, Agent, RenderOptions, Visibility, convert_rule_to_agy};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::is_link;
@@ -21,140 +21,6 @@ use std::path::{Path, PathBuf};
 pub const KINDS: [&str; 0] = [];
 /// コピーの記録 (`%LOCALAPPDATA%\dotfiles\state\` の下)
 pub const RECORD_FILE: &str = "agy-skills.deployed.json";
-
-/// YAML のスカラー文字列から前後の空白と外側のクォートを取り除く。
-fn unquote_yaml_scalar(s: &str) -> String {
-    let t = s.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].to_string()
-    } else {
-        t.to_string()
-    }
-}
-
-/// `rules/<stem>.md` (条件ブロック展開後) を Antigravity 形式の frontmatter 付き Markdown へ変換する。
-pub fn convert_rule_to_agy(raw: &str, stem: &str) -> String {
-    let normalized = raw.replace("\r\n", "\n");
-    let lines: Vec<&str> = normalized.lines().collect();
-
-    let mut has_fm = false;
-    let mut in_fm = false;
-    let mut fm_closed = false;
-    let mut in_paths = false;
-    let mut paths: Vec<String> = Vec::new();
-    let mut desc = String::new();
-    let mut existing_trigger = String::new();
-    let mut existing_globs = String::new();
-    let mut body_lines: Vec<&str> = Vec::new();
-
-    for (idx, line) in lines.iter().enumerate() {
-        if idx == 0 && *line == "---" {
-            has_fm = true;
-            in_fm = true;
-            continue;
-        }
-        if in_fm {
-            if *line == "---" {
-                in_fm = false;
-                in_paths = false;
-                fm_closed = true;
-                continue;
-            }
-            if in_paths {
-                let trimmed = line.trim_start();
-                if let Some(rest) = trimmed.strip_prefix('-')
-                    && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-                {
-                    let val = unquote_yaml_scalar(rest);
-                    if !val.is_empty() {
-                        paths.push(val);
-                    }
-                    continue;
-                } else if trimmed.is_empty() {
-                    continue;
-                } else {
-                    in_paths = false;
-                }
-            }
-            if let Some(rest) = line.strip_prefix("paths:") {
-                let val = rest.trim();
-                if val.is_empty() {
-                    in_paths = true;
-                } else if val.starts_with('[') && val.ends_with(']') {
-                    for part in val[1..val.len() - 1].split(',') {
-                        let item = unquote_yaml_scalar(part);
-                        if !item.is_empty() {
-                            paths.push(item);
-                        }
-                    }
-                } else {
-                    let item = unquote_yaml_scalar(val);
-                    if !item.is_empty() {
-                        paths.push(item);
-                    }
-                }
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("description:") {
-                desc = unquote_yaml_scalar(rest);
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("trigger:") {
-                existing_trigger = unquote_yaml_scalar(rest);
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("globs:") {
-                existing_globs = unquote_yaml_scalar(rest);
-                continue;
-            }
-            continue;
-        }
-        body_lines.push(*line);
-    }
-
-    if has_fm && !fm_closed {
-        paths.clear();
-        desc.clear();
-        existing_trigger.clear();
-        existing_globs.clear();
-        body_lines = lines;
-    }
-
-    if desc.is_empty() {
-        desc = body_lines
-            .iter()
-            .find_map(|l| l.strip_prefix("# ").map(|h| h.trim().to_string()))
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| stem.to_string());
-    }
-
-    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
-
-    let mut out = String::from("---\n");
-    if !paths.is_empty() {
-        let globs = paths.join(", ");
-        out.push_str("trigger: glob\n");
-        out.push_str(&format!("globs: {}\n", q(&globs)));
-        out.push_str(&format!("description: {}\n", q(&desc)));
-    } else if !existing_trigger.is_empty() {
-        out.push_str(&format!("trigger: {existing_trigger}\n"));
-        if !existing_globs.is_empty() {
-            out.push_str(&format!("globs: {}\n", q(&existing_globs)));
-        }
-        out.push_str(&format!("description: {}\n", q(&desc)));
-    } else {
-        out.push_str("trigger: always_on\n");
-        out.push_str(&format!("description: {}\n", q(&desc)));
-    }
-    out.push_str("---\n");
-    for line in body_lines {
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
 
 pub struct AgySkills;
 
@@ -221,6 +87,7 @@ impl Step for AgySkills {
             ctx,
             &mut w,
             Agent::Agy,
+            Visibility::Private,
             &clone,
             &gemini_config.join("skills"),
         );
@@ -338,23 +205,22 @@ fn sync_rules(
         }
         let stem = name.strip_suffix(".md").unwrap_or(&name);
         let label = format!("rules/{name}");
-        match std::fs::read_to_string(&src) {
-            Ok(raw) => match agent_render::render_markdown(
-                &raw,
-                Agent::Agy,
-                None,
-                Some(agent_render::Host::of(&ctx.host)),
-            ) {
-                Ok(rendered) if rendered.is_empty() => {}
-                Ok(rendered) => {
-                    let converted = convert_rule_to_agy(&rendered, stem);
-                    let dest = dest_dir.join(&name);
-                    w.copy_bytes(ctx, converted.as_bytes(), &dest, &label);
-                    kept.insert(dest);
-                }
-                Err(e) => w.fail(ctx, format!("{label} の展開に失敗 ({e})")),
-            },
-            Err(e) => w.fail(ctx, format!("{label} の変換元が読めない ({e})")),
+        let opts = RenderOptions {
+            host: Some(agent_render::host_of(&ctx.host)),
+            visibility: Some(Visibility::Private),
+            // @include は rules/ の中だけを読む (上の dir の SKILL.md で root を広げない)
+            include_root: Some(&src_dir),
+            ..RenderOptions::new(Agent::Agy)
+        };
+        match agent_render::render_file(&src, &opts) {
+            Ok(rendered) if rendered.is_empty() => {}
+            Ok(rendered) => {
+                let converted = convert_rule_to_agy(&rendered, stem);
+                let dest = dest_dir.join(&name);
+                w.copy_bytes(ctx, converted.as_bytes(), &dest, &label);
+                kept.insert(dest);
+            }
+            Err(e) => w.fail(ctx, format!("{label} の展開に失敗 ({e})")),
         }
     }
     kept
@@ -364,8 +230,7 @@ fn sync_rules(
 mod tests {
     //! ## 確かめること
     //!
-    //! - paths: (ブロック配列・インライン配列) が trigger: glob + 二重引用符囲み globs: + description: に変換され、
-    //!   paths: 無しのルールは trigger: always_on に変換される
+    //! - rule の Antigravity の形への変換そのものは pjp-render の rule の試験が見る (ここは配る手順)
     //! - skills は実体展開 (@SKILL_DIR@・条件ブロック展開)、rules は条件ブロック展開後に変換コピーされ、
     //!   README.md・pjp-t3-hub・!devTracker 時の pjp-dev-tracker・claude 専用 skill は入らない
     //! - 上流から消えた skill・変換済みルールが掃除され、ユーザー手動の外部ルールは残る
@@ -375,28 +240,6 @@ mod tests {
     use crate::link::is_link;
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir, fake_mklink};
-
-    #[test]
-    fn converts_rules_to_antigravity_format() {
-        let block =
-            "---\npaths:\n  - \"**/*.rs\"\n  - \"**/Cargo.toml\"\n---\n# Rust の作業\n\n- 本文\n";
-        assert_eq!(
-            convert_rule_to_agy(block, "pjp-rust"),
-            "---\ntrigger: glob\nglobs: \"**/*.rs, **/Cargo.toml\"\ndescription: \"Rust の作業\"\n---\n# Rust の作業\n\n- 本文\n"
-        );
-
-        let inline = "---\npaths: [\"*.sh\", \"scripts/**/*.bash\"]\ndescription: \"シェル規約\"\n---\n# シェル\n";
-        assert_eq!(
-            convert_rule_to_agy(inline, "pjp-shell"),
-            "---\ntrigger: glob\nglobs: \"*.sh, scripts/**/*.bash\"\ndescription: \"シェル規約\"\n---\n# シェル\n"
-        );
-
-        let always = "# 常時ルール\n\n- いつでも\n";
-        assert_eq!(
-            convert_rule_to_agy(always, "pjp-always"),
-            "---\ntrigger: always_on\ndescription: \"常時ルール\"\n---\n# 常時ルール\n\n- いつでも\n"
-        );
-    }
 
     #[test]
     fn deploys_skills_converts_rules_and_prunes() {

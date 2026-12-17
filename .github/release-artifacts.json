@@ -4,6 +4,7 @@
     {
       "id": "win-runner",
       "tree_path": "win/runner",
+      "key_paths_file": "win/runner/release-key-paths.txt",
       "tag_prefix": "win-runner-",
       "asset": "dotfiles-win.exe",
       "sha256": "dotfiles-win.exe.sha256"
