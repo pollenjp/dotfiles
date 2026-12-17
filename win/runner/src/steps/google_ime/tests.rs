@@ -225,6 +225,22 @@ impl Pc {
         std::fs::write(self.dict_dir().join(format!("{name}.tsv")), text).unwrap();
     }
 
+    /// 公開の辞書 (dotfiles の win/google-japanese-input/dictionaries/)
+    fn public_dir(&self) -> PathBuf {
+        self.config_dir().join(PUBLIC_DICT_SUB)
+    }
+
+    fn write_public(&self, name: &str, text: &str) {
+        std::fs::create_dir_all(self.public_dir()).unwrap();
+        std::fs::write(self.public_dir().join(format!("{name}.tsv")), text).unwrap();
+    }
+
+    /// Windows 側の辞書をテキストに戻したもの
+    fn windows_dictionaries(&self) -> BTreeMap<String, String> {
+        let bytes = self.win_file(ime::DICTIONARY_DB).unwrap();
+        ime::dictionaries_to_tsv(&pb::decode(&pb::STORAGE, &bytes).unwrap()).unwrap()
+    }
+
     fn win_file(&self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(self.ime().join(name)).ok()
     }
@@ -554,6 +570,275 @@ fn dictionary_is_not_used_without_pjp_private_repos() {
     std::fs::create_dir_all(pc.root().join("dotfiles-private").join(".git")).unwrap();
     let _ = pc.import();
     assert!(!pc.dict_dir().exists());
+}
+
+/// 公開の辞書 (作り物)
+const PUBLIC: &str = "こうかいのよみ\t公開の単語\t顔文字\t\n";
+
+/// pjpPrivateRepos が on のホスト: 公開の辞書と非公開の辞書を並べて 1 つの user_dictionary.db に組み立て、今と同じ判定で置く
+#[test]
+fn public_and_private_dictionaries_build_into_one() {
+    let pc = Pc::new(true);
+    pc.write_public("公開の辞書", PUBLIC);
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    let got = pc.windows_dictionaries();
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        vec!["テスト辞書", "公開の辞書"]
+    );
+    assert_eq!(got["公開の辞書"], PUBLIC);
+    assert_eq!(got["テスト辞書"], DICT);
+    // 2 回目は同じ
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert_eq!(out.matches("同じです: ").count(), 2);
+    // 公開の辞書が進んだ: 今までどおり退避して上書きする
+    pc.write_public(
+        "公開の辞書",
+        &format!("{PUBLIC}べつのよみ\t別の単語\t名詞\t\n"),
+    );
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert!(out.contains("上書き (repo 側が進んだ): "), "{out}");
+    assert_eq!(pc.backups().len(), 1);
+}
+
+/// 同じ名前 (大文字小文字だけが違うものも) の辞書が公開と非公開の両方にあれば、何も置かずに止める。公開の辞書の TSV の誤りも、非公開と同じに止める
+#[test]
+fn same_dictionary_name_on_both_sides_stops() {
+    for (public, private) in [("テスト辞書", "テスト辞書"), ("Words", "words")] {
+        let pc = Pc::new(true);
+        pc.write_dict(private, DICT);
+        pc.write_public(public, PUBLIC);
+        let (o, out) = pc.run(APPLY);
+        assert_eq!(o.kind, Kind::Failed, "{out}");
+        assert!(
+            out.contains("公開の辞書 (")
+                && out.contains("の両方にある")
+                && out.contains("何も置いていません"),
+            "{out}"
+        );
+        assert!(pc.win_file(ime::CONFIG_DB).is_none() && pc.kills() == 0);
+    }
+    let pc = Pc::new(true);
+    pc.write_public("公開の辞書", "ひみつのよみ\t秘密の単語\tない品詞\n");
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Failed, "{out}");
+    assert!(
+        out.contains("公開の辞書.tsv:1: 3 列目の品詞が Mozc に無い"),
+        "{out}"
+    );
+    assert!(!out.contains("ひみつのよみ") && pc.win_file(ime::CONFIG_DB).is_none());
+}
+
+/// 取り込みは辞書の名前で書く先を決める: 公開の側に同じ名前 (大文字小文字は見ない) の TSV がある辞書は dotfiles へ、ほか (画面で新しく作った辞書も)
+/// は dotfiles-private へ。dotfiles に書いた公開の辞書は、clone の変更を戻す行にも並ぶ
+#[test]
+fn import_routes_dictionaries_by_name() {
+    let pc = Pc::new(true);
+    pc.write_public("公開の辞書", PUBLIC);
+    pc.write_public("Shared", PUBLIC);
+    pc.run(APPLY);
+    let added_public = "ついかのよみ\t追加の単語\t名詞\t\n";
+    pc.put_windows_dictionaries(&[
+        ("テスト辞書", DICT),
+        ("公開の辞書", &format!("{PUBLIC}{added_public}")),
+        ("shared", PUBLIC),
+        ("新しい辞書", added_public),
+    ]);
+    {
+        let mut f = pc.fake.borrow_mut();
+        f.dirty = vec![(
+            pc.config_dir(),
+            vec![" M dictionaries/公開の辞書.tsv".to_string()],
+            Vec::new(),
+        )];
+        f.dirty_from = 3;
+    }
+    let (o, out) = pc.import();
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(pc.public_dir().join("公開の辞書.tsv")).unwrap(),
+        format!("{PUBLIC}{added_public}")
+    );
+    // 大文字小文字だけを替えた公開の辞書は、公開の側で名前を替える
+    assert!(pc.public_dir().join("shared.tsv").is_file());
+    assert!(!pc.dict_dir().join("shared.tsv").exists());
+    // 新しく作った辞書は非公開の側へ
+    assert_eq!(
+        std::fs::read_to_string(pc.dict_dir().join("新しい辞書.tsv")).unwrap(),
+        added_public
+    );
+    assert!(!pc.public_dir().join("新しい辞書.tsv").exists());
+    assert!(!pc.dict_dir().join("公開の辞書.tsv").exists());
+    assert_eq!(
+        std::fs::read_to_string(pc.dict_dir().join("テスト辞書.tsv")).unwrap(),
+        DICT
+    );
+    // clone の変更を戻す行には公開の辞書のファイルも並ぶ (取り込みが dotfiles に書いたものとして数える)
+    assert!(
+        out.lines().any(|l| l.contains(" restore -- ")
+            && l.contains(&format!("{CONFIG_REL}/{PUBLIC_DICT_SUB}/公開の辞書.tsv"))),
+        "{out}"
+    );
+    // 記録は Windows 側の digest: 次の apply は同じ
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert_eq!(out.matches("同じです: ").count(), 2);
+}
+
+/// 取り込みが dotfiles のテキストとして数えるのは、設定のテキストと公開の辞書 (dictionaries/) の中だけ
+#[test]
+fn config_written_counts_public_dictionaries() {
+    let pc = Pc::new(true);
+    let conf = pc.config_dir();
+    let ops = vec![
+        ime::FileOp::Write(pc.public_dir().join("a.tsv"), String::new()),
+        ime::FileOp::Write(pc.public_dir().join("sub").join("b.tsv"), String::new()),
+        ime::FileOp::Write(pc.dict_dir().join("c.tsv"), String::new()),
+    ];
+    let w = config_written(&conf, &ops);
+    assert_eq!(
+        w.paths,
+        vec![format!("{CONFIG_REL}/{PUBLIC_DICT_SUB}/a.tsv")]
+    );
+    assert_eq!(w.added, w.paths);
+}
+
+/// pjpPrivateRepos が off のホスト: 公開の辞書の語が Windows の辞書に無ければ足すだけにする (消さない・書き換えない)。足す先は同じ名前の辞書で、
+/// 無ければ作る。手で作った辞書と語はそのまま残し、衝突の警告は出さない。記録 (deployed.json) に辞書は書かない
+#[test]
+fn without_private_repos_public_words_are_only_added() {
+    let mut pc = Pc::new(true);
+    pc.host = NO_PRIVATE_HOST;
+    std::fs::remove_dir_all(pc.dict_dir()).unwrap();
+    pc.write_public(
+        "公開の辞書",
+        &format!("{PUBLIC}べつのよみ\t別の単語\t名詞\tめも\n"),
+    );
+
+    // Windows に辞書がまだ無い: 辞書を作って足す
+    let (o, out) = pc.run(CHECK);
+    assert_eq!(o.kind, Kind::Missing, "{out}");
+    assert!(
+        out.contains("apply で公開の辞書の語を 2 語足す (辞書「公開の辞書」を作る): "),
+        "{out}"
+    );
+    assert!(pc.win_file(ime::DICTIONARY_DB).is_none());
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert!(
+        out.contains("非公開の辞書は扱いません (pjpPrivateRepos が off。")
+            && out.contains("公開の辞書の語を 2 語足した (辞書「公開の辞書」を作った): ")
+            && o.text
+                .contains("足す語 2 (作る辞書 1) (辞書は公開の語を足すだけ)"),
+        "{out}\n{}",
+        o.text
+    );
+    assert_eq!(pc.kills(), 1);
+    let got = pc.windows_dictionaries();
+    assert_eq!(got.keys().collect::<Vec<_>>(), vec!["公開の辞書"]);
+    let record = std::fs::read_to_string(pc.record()).unwrap();
+    assert!(!record.contains(ime::DICTIONARY_DB), "{record}");
+
+    // 2 回目: どれもあるので書かず、落とさない
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert!(
+        out.contains("公開の辞書の語はどれも Windows の辞書にあります"),
+        "{out}"
+    );
+    assert_eq!(pc.kills(), 1);
+
+    // 手で作った辞書と語・コメントを替えた公開の語は残し、無い語だけを足す
+    let hand = "てのよみ\t手の単語\t名詞\t\n";
+    pc.put_windows_dictionaries(&[
+        ("手の辞書", hand),
+        (
+            "公開の辞書",
+            &format!("{hand}べつのよみ\t別の単語\t名詞\t手で替えた\n"),
+        ),
+    ]);
+    let before = pc.win_file(ime::DICTIONARY_DB).unwrap();
+    let (o, out) = pc.run(DRY);
+    assert_eq!(o.kind, Kind::Missing, "{out}");
+    assert!(
+        out.contains("[dry-run] 公開の辞書の語を 1 語足す: "),
+        "{out}"
+    );
+    assert!(!out.contains("!! 衝突"), "{out}");
+    assert_eq!(pc.win_file(ime::DICTIONARY_DB).unwrap(), before);
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Ok, "{out}");
+    assert!(!out.contains("!! 衝突"), "{out}");
+    let got = pc.windows_dictionaries();
+    assert_eq!(got["手の辞書"], hand);
+    assert_eq!(
+        got["公開の辞書"],
+        format!("{hand}べつのよみ\t別の単語\t名詞\t手で替えた\n{PUBLIC}")
+    );
+    assert_eq!(pc.kills(), 2);
+    // 書く前の Windows 側の辞書は退避してある
+    let backups = pc.backups();
+    assert!(
+        backups.iter().any(|b| pc
+            .state()
+            .join("backup")
+            .join(b)
+            .join(ime::DICTIONARY_DB)
+            .is_file()),
+        "{backups:?}"
+    );
+
+    // 読めない Windows 側の辞書には触らない (⚠)
+    std::fs::write(pc.ime().join(ime::DICTIONARY_DB), [0xff, 0xff]).unwrap();
+    let (o, out) = pc.run(APPLY);
+    assert_eq!(o.kind, Kind::Manual, "{out}");
+    assert!(out.contains("公開の辞書の語は足しません"), "{out}");
+    assert_eq!(pc.win_file(ime::DICTIONARY_DB).unwrap(), vec![0xff, 0xff]);
+
+    // 取り込みは辞書を書かない (公開の辞書も)
+    pc.put_windows_dictionaries(&[("公開の辞書", hand)]);
+    let public_before = std::fs::read(pc.public_dir().join("公開の辞書.tsv")).unwrap();
+    let _ = pc.import();
+    assert_eq!(
+        std::fs::read(pc.public_dir().join("公開の辞書.tsv")).unwrap(),
+        public_before
+    );
+}
+
+/// 足すだけの組み立て: 大文字小文字だけが違う辞書に足し、名前から作る id がほかの辞書と重なればずらす
+#[test]
+fn add_public_words_matches_names_and_avoids_id_clash() {
+    let public =
+        ime::dictionaries_from_tsv(&[("Words".to_string(), PUBLIC.to_string())].into()).unwrap();
+    let windows =
+        ime::dictionaries_from_tsv(&[("words".to_string(), String::new())].into()).unwrap();
+    let a = ime::add_public_words(Some(&windows), &public).unwrap();
+    assert_eq!((a.words, a.created.len()), (1, 0));
+    assert_eq!(
+        ime::dictionaries_to_tsv(&a.storage).unwrap()["words"],
+        PUBLIC
+    );
+    // 名前から作る id を、別の名前の辞書がもう使っている
+    let mut windows = pb::Message::new(&pb::STORAGE);
+    let mut d = pb::Message::new(&pb::USER_DICTIONARY);
+    d.set("id", pb::Value::U64(ime::dictionary_id("Words")));
+    d.set("name", pb::Value::Bytes(b"other".to_vec()));
+    windows.push("dictionaries", pb::Value::Msg(d));
+    let a = ime::add_public_words(Some(&windows), &public).unwrap();
+    assert_eq!(a.created, vec!["Words"]);
+    let ids: Vec<&pb::Value> = a
+        .storage
+        .values("dictionaries")
+        .iter()
+        .map(|d| match d {
+            pb::Value::Msg(m) => m.get("id").unwrap(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[test]
@@ -1082,6 +1367,13 @@ fn texts_and_names() {
         )
     );
     assert_eq!(WATCHED, ["config.txtpb", "keymap.tsv", "romaji.tsv"]);
+    // 辞書を扱うホストの取り込みは、dotfiles の公開の辞書も確かめる
+    assert_eq!(watched(false), WATCHED);
+    assert_eq!(
+        watched(true),
+        ["config.txtpb", "keymap.tsv", "romaji.tsv", "dictionaries"]
+    );
+    assert_eq!(PUBLIC_DICT_SUB, "dictionaries");
     assert_eq!(CONFIG_REL, "win/google-japanese-input");
     assert_eq!(DICT_REL, "google-japanese-input/dictionaries");
     assert_eq!(IME_REL, "AppData/LocalLow/Google/Google Japanese Input");
