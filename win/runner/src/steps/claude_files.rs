@@ -21,8 +21,8 @@ use super::agy_files::plan_base_skills;
 use super::claude_settings::hook_exe;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
-use crate::agent_render::{self, Agent};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
+use crate::agent_render::{self, Agent, Visibility};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::record::Records;
@@ -90,15 +90,26 @@ impl Step for ClaudeFiles {
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
             ctx.host.tool("windowsCcPages"),
-            agent_render::Host::of(&ctx.host),
+            agent_render::host_of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &claude.join("CLAUDE.md"), "CLAUDE.md"),
             Err(why) => w.fail(ctx, why),
         }
-        skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &root, &claude.join("skills"));
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Claude,
+            Visibility::Public,
+            &root,
+            &claude.join("skills"),
+        );
         w.run(ctx);
         let exe = sync_exe(ctx, mode);
         w.finish(ctx, &record_path, exe)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 
@@ -111,7 +122,7 @@ fn names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する。
+/// Windows の CLAUDE.md の中身。改行は LF にそろえ、`Agent::Claude` 向けに条件ブロックを展開する (dotfiles の共通指示なので public)。
 /// タスク管理節は 3 択: `dev_tracker` が true なら dev-tracker、false かつ `cc_pages` が true なら cc-pages-tracker、どちらも false なら連結なし。
 pub fn claude_md(
     repo: &Path,
@@ -119,27 +130,19 @@ pub fn claude_md(
     cc_pages: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
-    let read = |rel: &str| -> Result<String, String> {
-        let p = crate::context::join_segments(repo, rel);
-        std::fs::read_to_string(&p)
-            .map(|t| t.replace("\r\n", "\n"))
-            .map_err(|e| format!("{} が読めない ({e})", p.display()))
-    };
-    let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
+    let path = |rel: &str| crate::context::join_segments(repo, rel);
     let tracker = if dev_tracker {
-        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
+        Some(path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"))
     } else if cc_pages {
-        Some(read("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md")?)
+        Some(path("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md"))
     } else {
         None
     };
-    let out = agent_render::compose_instructions(
-        &head,
-        &common,
+    let out = agent_render::compose_instructions_files(
+        &path(WINDOWS_HEAD),
+        &path("nix/files/agents/INSTRUCTIONS.md"),
         tracker.as_deref(),
-        Agent::Claude,
-        host,
+        &agent_render::instructions_options(Agent::Claude, host),
     )?;
     Ok(out.into_bytes())
 }
@@ -906,7 +909,10 @@ mod tests {
                 &repo,
                 true,
                 false,
-                agent_render::Host { one_password: true },
+                agent_render::Host {
+                    one_password: true,
+                    ..Default::default()
+                },
             )
             .unwrap(),
         )

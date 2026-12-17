@@ -25,7 +25,7 @@ mod layouts;
 mod tests;
 
 use super::import_pr::{self, PrPlan};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::jv::{self, Jv};
@@ -73,6 +73,24 @@ impl Step for FancyZones {
         assign::assign_layouts(ctx, &mut fz);
         enabled_stage(ctx, &mut fz);
         fz.rows
+    }
+
+    /// `--force` 時は `Check = Ok` (`Action::Kept`) でも `applied-layouts.json` を上書きするため常に `Run`。
+    /// 通常時は全行 `Ok` かつ両方の記録ファイルが既存であればスキップする。
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if !force
+            && skip_if_all_ok(check_outcomes) == ApplyDecision::Skip
+            && ctx.state_dir.join(RECORD_FILE).is_file()
+            && ctx.state_dir.join(ASSIGNED_FILE).is_file()
+        {
+            ApplyDecision::Skip
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["powertoys"]
     }
 }
 

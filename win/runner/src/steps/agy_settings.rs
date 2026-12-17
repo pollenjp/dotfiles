@@ -9,7 +9,7 @@
 //! port。claude-statusline と同じ。数字だけなので cmd /c でもそのまま読める)。
 
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_cmd_exe};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::hooks::statusline::port_arg;
@@ -160,6 +160,19 @@ impl Step for AgySettings {
             ));
         }
         vec![o]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["agy-files"]
     }
 }
 

@@ -21,7 +21,7 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
   pjp hub check [--dir DIR] [--flavor hc|orca|t3]
                                        書かずに雛形との差を出す (差があれば終了コード 1)。init --check と同じ
   pjp hub guard                        Claude Code / Antigravity / Codex CLI の PreToolUse の hook (stdin の JSON を読む。ハブの .claude/settings.json・.agents/hooks.json・.codex/hooks.json が登録する)
-  pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。足し分があれば見回り役も。
+  pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。
                                        Orca の会話では Orca の worktree・Orca・Orca の repo の登録。T3 Code の会話では T3 のスレッド・
                                        T3 のリンク・T3 の設定)
   pjp hub bake PANEL ID... --out DIR [--home HOME]

@@ -706,7 +706,7 @@ run_suite "bin-release-publish.sh (pjp-tools)" \
   "pjp-tools-windows-x86_64.zip" \
   "agent-selector-" \
   --id pjp-tools \
-  --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe を root に入れた zip)" \
+  --summary "ハブと子の道具 (nix/pkgs/pjp-tools) の Windows の exe (pjp.exe・pjp-hub.exe・pjp-child.exe・pjp-mark.exe・pjp-pack.exe・pjp-render.exe を root に入れた zip)" \
   --entry-exe "pjp.exe" \
   --readme-section "ハブと子の道具 (pjp-tools)" \
   --commit-label "ハブと子の道具の exe"

@@ -13,8 +13,8 @@ use super::claude_files::replace_file;
 use super::claude_skills::clone_dir;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
-use crate::agent_render::{self, Agent};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
+use crate::agent_render::{self, Agent, Visibility};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_under, link_target};
@@ -289,7 +289,7 @@ impl Step for AgyFiles {
             ctx.repo.as_path(),
             ctx.host.tool("devTracker"),
             ctx.host.tool("windowsCcPages"),
-            agent_render::Host::of(&ctx.host),
+            agent_render::host_of(&ctx.host),
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &gemini.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
@@ -298,6 +298,7 @@ impl Step for AgyFiles {
             ctx,
             &mut w,
             Agent::Agy,
+            Visibility::Public,
             &root,
             &gemini_config.join("skills"),
         );
@@ -324,6 +325,10 @@ impl Step for AgyFiles {
             first.notes.push(note);
         }
         out
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
     }
 }
 
@@ -367,7 +372,7 @@ pub(crate) fn plan_base_skills(ctx: &Ctx, w: &mut Linker, root: &Path, dest_base
     }
 }
 
-/// Windows の `~/.gemini/AGENTS.md` の中身を組み立てる。改行は LF に揃え、24,000 bytes 上限を検査する。
+/// Windows の `~/.gemini/AGENTS.md` の中身を組み立てる。改行は LF に揃え、24,000 bytes 上限を検査する (dotfiles の共通指示なので public)。
 /// タスク管理節は 3 択: `dev_tracker` が true なら dev-tracker、false かつ `cc_pages` が true なら cc-pages-tracker、どちらも false なら連結なし。
 pub fn agents_md(
     repo: &Path,
@@ -375,23 +380,20 @@ pub fn agents_md(
     cc_pages: bool,
     host: agent_render::Host,
 ) -> Result<Vec<u8>, String> {
-    let read = |rel: &str| -> Result<String, String> {
-        let p = join_segments(repo, rel);
-        std::fs::read_to_string(&p)
-            .map(|t| t.replace("\r\n", "\n"))
-            .map_err(|e| format!("{} が読めない ({e})", p.display()))
-    };
-    let head = read(WINDOWS_HEAD)?;
-    let common = read("nix/files/agents/INSTRUCTIONS.md")?;
+    let path = |rel: &str| join_segments(repo, rel);
     let tracker = if dev_tracker {
-        Some(read("nix/files/agents/INSTRUCTIONS.dev-tracker.md")?)
+        Some(path("nix/files/agents/INSTRUCTIONS.dev-tracker.md"))
     } else if cc_pages {
-        Some(read("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md")?)
+        Some(path("nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md"))
     } else {
         None
     };
-    let out =
-        agent_render::compose_instructions(&head, &common, tracker.as_deref(), Agent::Agy, host)?;
+    let out = agent_render::compose_instructions_files(
+        &path(WINDOWS_HEAD),
+        &path("nix/files/agents/INSTRUCTIONS.md"),
+        tracker.as_deref(),
+        &agent_render::instructions_options(Agent::Agy, host),
+    )?;
     let bytes = out.into_bytes();
     if bytes.len() > MAX_AGENTS_BYTES {
         return Err(format!(

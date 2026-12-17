@@ -7,7 +7,7 @@
 //!
 //! dotfiles が持つ生成物なので、違えば書き直す (`generated::sync`。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo, generated};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, generated, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::report::Kind;
 
@@ -75,6 +75,15 @@ impl Step for Notion {
             }
         }
         rows
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

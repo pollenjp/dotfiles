@@ -4,13 +4,13 @@
 //!
 //! - `skills/`: `.claude-plugin/plugin.json` を持つ skill のみ Claude Code plugin のため junction、
 //!   それ以外は `SKILL.md`・`references/**`・`pjp-env.txt` を実体ファイルとして展開 (`@SKILL_DIR@`・条件ブロック展開)
-//! - `rules/`: `agent_render::render_markdown` で Claude 向け・このホストの値 (`@host`) で展開してコピー
+//! - `rules/`: `agent_render::render_file` で Claude 向け・このホストの値 (`@host`)・private (`@private`) で展開してコピー
 //! - clone の場所の控えは `.local/state/dotfiles/agent-skills-private-dir` のみへ書き、旧控えファイルが残っていれば削除する
 
 use super::linker::{Linker, Source};
 use super::skill_deploy;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
-use crate::agent_render::{self, Agent};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
+use crate::agent_render::{self, Agent, RenderOptions, Visibility};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_link, same_path};
@@ -140,11 +140,26 @@ impl Step for ClaudeSkills {
             step: "claude-skills",
         };
         let mut w = Linker::new(src, claude.clone(), mode, records);
-        skill_deploy::sync_skills(ctx, &mut w, Agent::Claude, &clone, &claude.join("skills"));
+        skill_deploy::sync_skills(
+            ctx,
+            &mut w,
+            Agent::Claude,
+            Visibility::Private,
+            &clone,
+            &claude.join("skills"),
+        );
         sync_claude_rules(ctx, &mut w, &clone, &claude);
         w.run(ctx);
         let state = sync_clone_state_file(ctx, &mut w, &home);
         w.finish(ctx, &record_path, state)
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-files"]
     }
 }
 
@@ -174,19 +189,14 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
                 continue;
             }
             let label = format!("rules/{name}");
-            let raw = match std::fs::read_to_string(&src) {
-                Ok(s) => s,
-                Err(e) => {
-                    w.fail(ctx, format!("{label} が読めない ({e})"));
-                    continue;
-                }
+            let opts = RenderOptions {
+                host: Some(agent_render::host_of(&ctx.host)),
+                visibility: Some(Visibility::Private),
+                // @include は rules/ の中だけを読む (上の dir の SKILL.md で root を広げない)
+                include_root: Some(&src_dir),
+                ..RenderOptions::new(Agent::Claude)
             };
-            let rendered = match agent_render::render_markdown(
-                &raw,
-                Agent::Claude,
-                None,
-                Some(agent_render::Host::of(&ctx.host)),
-            ) {
+            let rendered = match agent_render::render_file(&src, &opts) {
                 Ok(s) => s,
                 Err(e) => {
                     w.fail(ctx, format!("{label} の展開に失敗 ({e})"));
@@ -218,6 +228,8 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
         if !dest.exists() || is_link(&dest) {
             if w.mode.writes() {
                 w.records.remove(&key);
+            } else {
+                w.records_dirty = true;
             }
             continue;
         }
@@ -245,6 +257,8 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
                 );
                 if w.mode.writes() {
                     w.records.remove(&key);
+                } else {
+                    w.records_dirty = true;
                 }
             }
             Err(e) => w.fail(ctx, format!("{label} が読めない ({e})")),

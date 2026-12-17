@@ -44,7 +44,7 @@ mod winget;
 #[cfg(test)]
 mod tests;
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, ghq_owner_dir};
 use crate::host::WINDOWS_GH;
 use crate::process::{CommandSpec, Exit};
@@ -216,6 +216,19 @@ impl Step for PinUpdates {
     /// check・dry-run・apply は同じ (GitHub を読んで知らせるだけで、何も書かない)
     fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
         notify(ctx)
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 

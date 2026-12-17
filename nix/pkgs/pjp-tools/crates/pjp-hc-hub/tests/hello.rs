@@ -9,7 +9,7 @@ use std::process::Output;
 use common::{Sandbox, stderr, stdout};
 
 /// git だけが見える PATH。手元の hc (git と同じ bin にあることがある) を見せない: テストからユーザーの hc の session を
-/// 読まない・見回り役を立てない。Unix は git の symlink だけを置いた bin、Windows は Git for Windows の git.exe のある所。
+/// 読まない。Unix は git の symlink だけを置いた bin、Windows は Git for Windows の git.exe のある所。
 fn path_with_git_only(sb: &Sandbox) -> PathBuf {
     let git = pjp_core::process::find_in_path("git").expect("git が PATH に無い");
     #[cfg(unix)]
@@ -129,7 +129,7 @@ fn outside_a_hub() {
 
 #[test]
 fn in_an_old_herdr_hub() {
-    // hub-init.sh が作った旧 herdr のハブ (pjp.hub.skill が無い) では、雛形を見ず、見回り役も立てない。hc 版のハブへの移し方を出す
+    // hub-init.sh が作った旧 herdr のハブ (pjp.hub.skill が無い) では、雛形を見ない。hc 版のハブへの移し方を出す
     let sb = Sandbox::new("hello-herdr");
     let hub = sb.home.join("h");
     sb.init_repo(&hub, true, None);
@@ -199,7 +199,7 @@ fn old_worktree_files_are_flagged() {
 
 #[test]
 fn in_t3_code() {
-    // T3 Code の会話 (HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある): この端末の代わりに T3 の行を出し、見回り役は立てない
+    // T3 Code の会話 (HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある): この端末の代わりに T3 の行を出す
     let sb = Sandbox::new("hello-t3");
     let out = sb.hub(&["init", "--flavor", "t3"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -270,7 +270,6 @@ fn in_t3_code() {
         2,
         "{o}"
     );
-    assert!(line(&o, "--  見回り役:").contains("T3"), "{o}");
     // hc が無いと NG (長い子の見張りと、Windows に無い pjp ticket の command に使う)。NG はそれだけ
     assert!(line(&o, "NG  hc:").contains("PATH にありません"), "{o}");
     assert_eq!(out.status.code(), Some(1), "{o}");
@@ -453,7 +452,7 @@ fn in_orca() {
         line(&o, "ok  Orca の repo の登録:").contains("を登録している"),
         "{o}"
     );
-    assert!(line(&o, "--  見回り役:").contains("Orca"), "{o}");
+    assert!(!o.contains("見回り"), "{o}");
     for not in ["この端末:", "hc の machine", "NG  hc", "panel"] {
         assert!(!o.contains(not), "{not}: {o}");
     }

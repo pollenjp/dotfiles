@@ -21,7 +21,10 @@
 //! 値は出力にも締めの表にも出さない (行は数えるだけ。ACL の答えは SID と名前だけ)。env は書き換えない (欄を書き直すのは local-env、値を入れる
 //! のは set-token)。入れてからの日数は出さない (Linux の setup の知らせも出さない。棚卸しの道具が set-token の控えから出す)。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo, generated, local_env, ps1};
+use super::{
+    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, generated, local_env, ps1,
+    skip_if_no_action,
+};
 use crate::context::{Ctx, join_segments};
 use crate::host::{NotionToken, token_var};
 use crate::process::{CommandSpec, Sys};
@@ -83,6 +86,19 @@ impl Step for NotionTokens {
         )];
         rows.extend(env_rows(ctx));
         rows
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["local-env"]
     }
 }
 

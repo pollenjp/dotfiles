@@ -18,7 +18,7 @@
 //! check と dry-run は読むだけ。
 
 use super::ps1::find_powershell;
-use super::{Gate, Mode, Outcome, Step, StepInfo, user_path};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action, user_path};
 use crate::context::{Ctx, join_segments};
 use crate::report::Kind;
 use std::path::{Path, PathBuf};
@@ -59,6 +59,19 @@ impl Step for MiseShimsPath {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![path_row(ctx, mode)]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["mise"]
     }
 }
 

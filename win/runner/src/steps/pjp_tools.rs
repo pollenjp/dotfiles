@@ -1,12 +1,12 @@
-//! pjp-tools (order 54): ハブと子の道具 (`nix/pkgs/pjp-tools` の workspace。入口 `pjp` と `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`) の exe を、
+//! pjp-tools (order 54): ハブと子の道具 (`nix/pkgs/pjp-tools` の workspace。入口 `pjp` と `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) の exe を、
 //! clone の HEAD の workspace に合う GitHub の Release から落として `%LOCALAPPDATA%\dotfiles\bin\` に置き、置き場をユーザーの PATH に足す
 //! (claude-selector と同じ置き場。win/README.md の「ハブと子の道具 (pjp-tools)」。dotfiles-private の docs/adr/124_*)。cargo の無い PC
 //! (Build Tools と rustup を入れない minimum の PC) でも入る。
 //!
 //! - key: clone の `git rev-parse HEAD:nix/pkgs/pjp-tools` (workspace の git の tree の hash)。Release は `pjp-tools-<key の頭 12 字>`、asset は
-//!   `pjp-tools-windows-x86_64.zip` (5 つの exe を root に) と `.sha256`。作るのは CI (`.github/workflows/pjp-tools-release.yml`)。`pjp --version`
+//!   `pjp-tools-windows-x86_64.zip` (6 つの exe を root に) と `.sha256`。作るのは CI (`.github/workflows/pjp-tools-release.yml`)。`pjp --version`
 //!   は埋めた key を `key=` の行で名乗る
-//! - 写し: `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に 5 つの exe と印 `verified` (key・出どころ (release か cargo)・5 つの exe の sha256 の行)。
+//! - 写し: `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に 6 つの exe と印 `verified` (key・出どころ (release か cargo)・6 つの exe の sha256 の行)。
 //!   印は写しの `pjp --version` が key を名乗るのを確かめてから付け、写しの exe を替えたら効かない (落とし直す)。新しい方 (印の時刻。印が無ければ
 //!   dir の時刻) から、今の key を含めて 3 つを残す
 //! - 決め方 (win/README.md の表): 印の効く写しがあれば bin に写す。無ければ Release から落とし、.sha256 と key を確かめて印を付けて写す。Release が
@@ -15,7 +15,7 @@
 //! - 手元の変更 (`git status --porcelain -- nix/pkgs/pjp-tools` が空でない): 写しを使わず・作らず、cargo で作って bin に直に置く (`PJP_TOOLS_KEY`
 //!   は外す。手元の build は key を名乗らない)。cargo が無ければ止まる (手元の変更は Release に無い)
 //! - bin に写す: 写しと sha256 が違う exe だけを、動いていても上書きできる `claude_files::replace_file` で。入口の `pjp` は最後に写す (ほかの
-//!   4 つが置けてから入口が現れる。隣の道具の無い入口は終了コード 127 で終わり、ハブの hook の `pjp hub guard` が黙って効かなくなる)。PATH は claude-selector
+//!   5 つが置けてから入口が現れる。隣の道具の無い入口は終了コード 127 で終わり、ハブの hook の `pjp hub guard` が黙って効かなくなる)。PATH は claude-selector
 //!   と同じ
 //! - check は何も落とさず・作らず、写しと印・bin の一致を見る (写しが無ければ、bin の `pjp --version` の key も添える)。dry-run は打つもの
 //!   (落とす URL・作る cargo・写すファイル・消す古い写し) を出す。どちらも Release があるかは見ない (ネットワークに出ない)
@@ -26,7 +26,7 @@
 //! gate は herdrHub か claudePrivateSkills (ハブの道具を使うホストと、claude-skills の道具を入口 `pjp` から起こすホスト)。
 
 use super::release_bin::{self, ReleaseBinSpec, exe_name as bin_exe_name};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::Ctx;
 use std::path::{Path, PathBuf};
 
@@ -38,13 +38,22 @@ pub const CACHE_REL: &str = "dotfiles/pjp-tools";
 pub const BASE_URL: &str = "https://github.com/pollenjp/dotfiles/releases/download";
 /// Release の tag の頭 (後ろに key の頭 12 字)
 pub const TAG_PREFIX: &str = "pjp-tools-";
-/// Release の asset (5 つの exe を root に入れた zip と、その sha256)
+/// Release の asset (6 つの exe を root に入れた zip と、その sha256)
 pub const ZIP_NAME: &str = "pjp-tools-windows-x86_64.zip";
 pub const SHA_NAME: &str = "pjp-tools-windows-x86_64.zip.sha256";
 /// 残す写しの数 (今の key を含む)
 pub const KEEP: usize = 3;
 /// 置く道具 (exe の名前は Windows なら `<名前>.exe`)
-pub const TOOLS: [&str; 5] = ["pjp", "pjp-hub", "pjp-child", "pjp-mark", "pjp-pack"];
+// dotfiles-ref.LINT.IfChange(pjp-tools-exes)
+pub const TOOLS: [&str; 6] = [
+    "pjp",
+    "pjp-hub",
+    "pjp-child",
+    "pjp-mark",
+    "pjp-pack",
+    "pjp-render",
+];
+// dotfiles-ref.LINT.ThenChange(.github/workflows/pjp-tools-release.yml:pjp-tools-exes, .github/workflows/release.yml:pjp-tools-exes, nix/pkgs/pjp-tools/crates/pjp/src/main.rs:pjp-tools-exes)
 /// exe に key を埋める環境変数 (`pjp --version` の `key=` の行。nix/pkgs/pjp-tools/crates/pjp)
 pub const KEY_ENV: &str = "PJP_TOOLS_KEY";
 /// 落とす PowerShell に値を渡す環境変数
@@ -97,7 +106,7 @@ pub fn exe_name(tool: &str) -> String {
     bin_exe_name(tool)
 }
 
-/// 置く 5 つの exe の名前 (TOOLS の順)
+/// 置く 6 つの exe の名前 (TOOLS の順)
 pub fn exe_names() -> Vec<String> {
     SPEC.exe_names()
 }
@@ -125,7 +134,7 @@ impl Step for PjpTools {
             id: "pjp-tools",
             // 手順 pjp (55) と hc-hub (60) より先 (どちらも pjp を打つ)
             order: 54,
-            title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
+            title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack・pjp-render) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
             gate: Gate::AnyTool(&["herdrHub", "privateSkills"]),
             ported: true,
         }
@@ -133,6 +142,14 @@ impl Step for PjpTools {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         vec![release_bin::sync(ctx, mode, &SPEC)]
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        release_bin::apply_decision(ctx, &SPEC, check_outcomes)
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["bootstrap"]
     }
 }
 
@@ -174,7 +191,7 @@ mod tests {
     //!   触らず、置いてある bin の exe もそのまま (落とした物と解いた物は消す)。sha256 の合わない zip は解かない
     //! - 写しの pjp の --version を起こせない (Smart App Control など)・0 でなく終わる → failed で、わけと起こせないときの案内を添える。cargo に
     //!   戻らず、写しの dir を消し、bin と PATH に触らない
-    //! - bin に写すとき、入口の pjp は最後に置く (ほかの 4 つが置けてから入口が現れる)。dry-run の写すファイルも同じ順
+    //! - bin に写すとき、入口の pjp は最後に置く (ほかの 5 つが置けてから入口が現れる)。dry-run の写すファイルも同じ順
     //! - 4 行目: Release が無い (404)・届かない → cargo があれば workspace で cargo build --release --locked (RUSTUP_TOOLCHAIN は workspace の版、
     //!   PJP_TOOLS_KEY は key) を打ち、写しに入れて印 (cargo) を付けて写す。Release を使えなかったわけを添える
     //! - 5 行目: Release が無い・cargo も無い → failed で、わけに直し方 (数分待って打ち直す・main に戻す・--self-update)。届かないなら github.com。
@@ -824,7 +841,7 @@ mod tests {
         }
     }
 
-    /// 入口の pjp.exe は最後に置く (ほかの 4 つが置けてから入口が現れる。入口は隣の道具が無いと止まり、ハブの hook の pjp hub guard を
+    /// 入口の pjp.exe は最後に置く (ほかの 5 つが置けてから入口が現れる。入口は隣の道具が無いと止まり、ハブの hook の pjp hub guard を
     /// 落とす)。dry-run の写すファイルも同じ順に出す
     #[test]
     fn places_the_entry_last() {
@@ -841,7 +858,14 @@ mod tests {
                 })
                 .collect()
         };
-        let all = names(&["pjp-hub", "pjp-child", "pjp-mark", "pjp-pack", "pjp"]);
+        let all = names(&[
+            "pjp-hub",
+            "pjp-child",
+            "pjp-mark",
+            "pjp-pack",
+            "pjp-render",
+            "pjp",
+        ]);
         let w = World::new();
         let sys = w.sys(Release::Good);
         let (_, out) = w.run(DRY_RUN, &sys);

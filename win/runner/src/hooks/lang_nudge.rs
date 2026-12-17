@@ -169,7 +169,7 @@ fn bash_hits(command: &str) -> BTreeSet<&'static str> {
 }
 
 /// heredoc の本文 (<<EOF・<<'EOF'・<<"EOF"・<<-EOF の次の行から、終わりの印の行まで) を外す。<<< は heredoc と読まない
-fn strip_heredocs(command: &str) -> String {
+pub(super) fn strip_heredocs(command: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     let mut end: Option<(String, bool)> = None;
     for line in command.split('\n') {
@@ -242,7 +242,7 @@ fn heredoc_start(line: &str) -> Option<(String, bool)> {
 }
 
 /// コマンドの名前の比べる形。Windows の形なら `\` も区切りにし、小文字にそろえ、`.exe`・`.cmd` を外す
-fn name_of(word: &str, win: bool) -> String {
+pub(super) fn name_of(word: &str, win: bool) -> String {
     let b = guard::base_name(word, win);
     if win {
         b.strip_suffix(".cmd").map(str::to_string).unwrap_or(b)
@@ -283,7 +283,7 @@ fn lead<'a, 'b>(w: &'b [&'a str], win: bool) -> &'b [&'a str] {
 }
 
 /// `^[A-Za-z_][A-Za-z0-9_]*=`
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     let Some((name, _)) = word.split_once('=') else {
         return false;
     };
@@ -293,13 +293,13 @@ fn is_assignment(word: &str) -> bool {
         && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn drop_flags<'a, 'b>(w: &'b [&'a str]) -> &'b [&'a str] {
+pub(super) fn drop_flags<'a, 'b>(w: &'b [&'a str]) -> &'b [&'a str] {
     let n = w.iter().take_while(|s| s.starts_with('-')).count();
     &w[n..]
 }
 
 /// 最初の `marks` の語の後ろ (無ければ空)
-fn after<'a, 'b>(w: &'b [&'a str], marks: &[&str]) -> &'b [&'a str] {
+pub(super) fn after<'a, 'b>(w: &'b [&'a str], marks: &[&str]) -> &'b [&'a str] {
     match w.iter().position(|s| marks.contains(s)) {
         Some(i) => &w[i + 1..],
         None => &[],

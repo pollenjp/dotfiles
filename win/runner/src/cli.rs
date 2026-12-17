@@ -20,7 +20,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles check   [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
                                                           手順を確かめる (何も書かない。既定は並列、--jobs 1 で直列)
   dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
-                                                          手順を順に揃える (ホストの値が無ければ止まる。--dry-run は並列)
+                                                          手順を揃える (ホストの値が無ければ止まる。既定は並列 Check → 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の 1 フェーズ直列)
   dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off を出す
   dotfiles import terminal [--into <dir>] [--host-file <path>]
                                                           Windows Terminal の settings.json の、衝突したキーの値を --into の checkout の
@@ -83,7 +83,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   --show-words      google-ime の辞書の衝突で、語の diff も出す (出さなければ辞書ごとの行の数だけ)。自分の端末で打つ (Claude などの
                     ログに残る場所では流さない)
   --steps <id>,…    流す手順を id で絞る (id は dotfiles list で見る)
-  --jobs <N>        check・apply --dry-run の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6、--jobs 1 で従来の直列実行。apply も受付)
+  --jobs <N>        check・apply の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6。apply 本番は Phase 1 並列 Check → Phase 2 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の直列実行)
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
@@ -569,45 +569,59 @@ pub fn default_repo(release_key: Option<&str>, sys: &dyn Sys) -> Result<PathBuf,
         .to_path_buf())
 }
 
-/// Release の exe (`expected` がある) なら、clone の HEAD の `win/runner` の tree が自分を作った key と同じかを確かめる (違う中身の runner が
-/// clone の manifest・ps1 を読まないように。直に打った・選び間違えたときの守り)。手元の build (`expected` が None) は何もしない。
+/// Release の exe (`expected` がある) なら、clone の HEAD の key (`build_info::key_paths` のパスの hash から `build_info::key_of` で作る) が自分を
+/// 作った key と同じかを確かめる (違う中身の runner が clone の manifest・ps1 を読まないように。直に打った・選び間違えたときの守り)。手元の
+/// build (`expected` が None) は何もしない。
 pub fn check_runner_key(expected: Option<&str>, repo: &Path, sys: &dyn Sys) -> Result<(), String> {
     let Some(expected) = expected else {
         return Ok(());
     };
     let short = |k: &str| k.chars().take(12).collect::<String>();
     let shown = repo.display();
+    let paths = crate::build_info::key_paths();
+    let revs: Vec<String> = paths.iter().map(|p| format!("HEAD:{p}")).collect();
     let git = sys.which("git").ok_or(format!(
-        "git が見つからない (この runner の exe は、clone ({shown}) の HEAD の win/runner が自分と同じかを git で確かめてから流す。git は bootstrap が入れる)"
+        "git が見つからない (この runner の exe は、clone ({shown}) の HEAD の runner が自分と同じかを git で確かめてから流す。git は bootstrap が入れる)"
     ))?;
-    let r = sys.run(
-        &CommandSpec::new(git)
-            .arg("-C")
-            .arg(repo.as_os_str())
-            .arg("rev-parse")
-            .arg("HEAD:win/runner")
-            .timeout(Duration::from_secs(30)),
-        &mut |_| {},
-    );
-    // 出力は stdout と stderr (落ちたときに git の文 (dubious ownership など) を添える)。うまくいけば hash の 1 行だけ
-    let got = r
+    let mut spec = CommandSpec::new(git)
+        .arg("-C")
+        .arg(repo.as_os_str())
+        .arg("rev-parse");
+    for r in &revs {
+        spec = spec.arg(r);
+    }
+    let r = sys.run(&spec.timeout(Duration::from_secs(30)), &mut |_| {});
+    // 出力は stdout と stderr (落ちたときに git の文 (dubious ownership など) を添える)。うまくいけば git の object (dir は tree・ファイルは
+    // blob) の hash が並びのまま 1 行ずつ
+    let got: Vec<String> = r
         .output
         .iter()
         .map(|l| l.trim())
-        .find(|l| !l.is_empty())
-        .unwrap_or_default()
-        .to_string();
-    if r.code() != Some(0) || !crate::build_info::is_object_name(&got) {
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if r.code() != Some(0)
+        || got.len() != paths.len()
+        || !got.iter().all(|l| crate::build_info::is_object_name(l))
+    {
         return Err(format!(
-            "clone ({shown}) の HEAD の win/runner を読めない (git -C '{shown}' rev-parse HEAD:win/runner。{:?}。{got})。この runner の exe は、clone に合うかを確かめてから流す → PowerShell の dotfiles 関数から打つ",
-            r.exit
+            "clone ({shown}) の HEAD の、runner の key を作るパスを読めない (git -C '{shown}' rev-parse {}。{:?}。{})。この runner の exe は、clone に合うかを確かめてから流す → PowerShell の dotfiles 関数から打つ",
+            revs.join(" "),
+            r.exit,
+            got.first().map(String::as_str).unwrap_or_default()
         ));
     }
-    if got != expected {
+    let trees: Vec<(&str, &str)> = paths
+        .iter()
+        .copied()
+        .zip(got.iter().map(String::as_str))
+        .collect();
+    let key = crate::build_info::key_of(&trees);
+    if key != expected {
         return Err(format!(
-            "この runner の exe は win/runner {} から作ったもの。clone ({shown}) の HEAD の win/runner は {} → PowerShell の dotfiles 関数から打つ (clone に合う exe を落とす)。手元で build するなら $env:DOTFILES_RUNNER = 'cargo'",
+            "この runner の exe は key {} から作ったもの。clone ({shown}) の HEAD の key は {} → PowerShell の dotfiles 関数から打つ (clone に合う exe を落とす)。手元で build するなら $env:DOTFILES_RUNNER = 'cargo'",
             short(expected),
-            short(&got)
+            short(&key)
         ));
     }
     Ok(())
@@ -835,7 +849,13 @@ fn steps_command(
                 rows.push(b);
                 return Ok(runner::finish(&mut ctx, "apply", &rows));
             }
-            let rows = runner::execute(&mut ctx, Mode::Apply { force: a.force }, &selected);
+            let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
+            let rows = runner::execute_with_jobs(
+                &mut ctx,
+                Mode::Apply { force: a.force },
+                &selected,
+                jobs,
+            );
             Ok(runner::finish(&mut ctx, "apply", &rows))
         }
     }
@@ -1241,26 +1261,54 @@ mod tests {
 
         #[test]
         fn release_build_compares_the_clone_key() {
-            let same = FakeSys::new(|_| answer(0, &[K])).with_program("git", "/fake/git");
-            assert!(check_runner_key(Some(K), Path::new("/r"), &same).is_ok());
-            assert_eq!(same.call_args(), vec!["-C /r rev-parse HEAD:win/runner"]);
+            // clone の HEAD の 3 つのパス (win/runner・pjp-render の dir・workspace の Cargo.toml) の hash と、そこから作る key
+            let key = crate::build_info::key_of(&[
+                ("win/runner", K),
+                ("nix/pkgs/pjp-tools/crates/pjp-render", OTHER),
+                ("nix/pkgs/pjp-tools/Cargo.toml", K),
+            ]);
+            let same = FakeSys::new(|_| answer(0, &[K, OTHER, K])).with_program("git", "/fake/git");
+            assert!(check_runner_key(Some(&key), Path::new("/r"), &same).is_ok());
+            assert_eq!(
+                same.call_args(),
+                vec![
+                    "-C /r rev-parse HEAD:win/runner HEAD:nix/pkgs/pjp-tools/crates/pjp-render HEAD:nix/pkgs/pjp-tools/Cargo.toml"
+                ]
+            );
 
-            let other = FakeSys::new(|_| answer(0, &[OTHER])).with_program("git", "/fake/git");
-            let e = check_runner_key(Some(K), Path::new("/r"), &other).unwrap_err();
-            assert!(e.contains(&K[..12]) && e.contains(&OTHER[..12]), "{e}");
+            // workspace の Cargo.toml だけが違っても、key が違う
+            let other =
+                FakeSys::new(|_| answer(0, &[K, OTHER, OTHER])).with_program("git", "/fake/git");
+            let e = check_runner_key(Some(&key), Path::new("/r"), &other).unwrap_err();
+            let other_key = crate::build_info::key_of(&[
+                ("win/runner", K),
+                ("nix/pkgs/pjp-tools/crates/pjp-render", OTHER),
+                ("nix/pkgs/pjp-tools/Cargo.toml", OTHER),
+            ]);
+            assert!(
+                e.contains(&key[..12]) && e.contains(&other_key[..12]),
+                "{e}"
+            );
             assert!(e.contains("dotfiles 関数から打つ"), "{e}");
 
             let broken = FakeSys::new(|_| answer(128, &["fatal: not a git repository"]))
                 .with_program("git", "/fake/git");
-            let e = check_runner_key(Some(K), Path::new("/r"), &broken).unwrap_err();
+            let e = check_runner_key(Some(&key), Path::new("/r"), &broken).unwrap_err();
             assert!(
                 e.contains("読めない") && e.contains("fatal: not a git repository"),
                 "{e}"
             );
-
-            let no_git = FakeSys::new(|_| answer(0, &[K]));
+            // パスの一部しか読めない (古い clone に pjp-render の dir が無い) のも読めない
+            let short = FakeSys::new(|_| answer(0, &[K, OTHER])).with_program("git", "/fake/git");
             assert!(
-                check_runner_key(Some(K), Path::new("/r"), &no_git)
+                check_runner_key(Some(&key), Path::new("/r"), &short)
+                    .unwrap_err()
+                    .contains("読めない")
+            );
+
+            let no_git = FakeSys::new(|_| answer(0, &[K, OTHER, K]));
+            assert!(
+                check_runner_key(Some(&key), Path::new("/r"), &no_git)
                     .unwrap_err()
                     .contains("git が見つからない")
             );

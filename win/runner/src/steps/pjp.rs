@@ -1,6 +1,6 @@
 //! pjp (order 55): claude-skills の Rust の道具の入口 (shim) を `pjp-skills` の名前で入れ、clone の道具を作る (`pjp-skills --build`)。Linux の
 //! `nix/scripts/bootstrap-pjp.sh` と同じ判断。入口の `pjp` は公開の dotfiles の道具 (`nix/pkgs/pjp-tools`。手順 pjp-tools が
-//! `%LOCALAPPDATA%\dotfiles\bin\` に置く) で、hub・child・mark・pack のほかを pjp-skills に渡す (dotfiles-private の ADR 124)。手順の id は
+//! `%LOCALAPPDATA%\dotfiles\bin\` に置く) で、hub・child・mark・pack・render のほかを pjp-skills に渡す (dotfiles-private の ADR 124)。手順の id は
 //! `pjp` のまま (claude-skills の案内が `dotfiles apply --steps pjp` を指す):
 //!
 //! - 前の shim を外す: 前の手順が `cargo install` で入れた `<CARGO_HOME か %USERPROFILE%\.cargo>\bin\pjp.exe` は、PATH で公開の `pjp` を覆う
@@ -30,7 +30,7 @@ use super::claude_files::replace_file;
 use super::claude_skills::clone_dir;
 use super::ps1::{ps_quote, run_streaming};
 use super::user_path;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo};
 use crate::context::{Ctx, join_segments};
 use crate::process::CommandSpec;
 use crate::report::Kind;
@@ -610,6 +610,26 @@ impl Step for Pjp {
                 with(vec![main], rest)
             }
         }
+    }
+
+    /// `check` は shim の確認のみで `pjp-skills --build` を実行しないが、`apply` は毎回 `pjp-skills --build` を実行するため、
+    /// Phase 1 の Check を省略して直接 Phase 2 で実行する。
+    fn always_runs_in_apply(&self) -> bool {
+        true
+    }
+
+    /// `check` は shim の確認のみで `pjp-skills --build` を実行しないが、`apply` は毎回 `pjp-skills --build` を実行するため常に Phase 2 へ回す。
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        _check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        ApplyDecision::Run
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["pjp-tools"]
     }
 }
 

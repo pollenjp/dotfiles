@@ -53,7 +53,7 @@
 use super::herdr_app_mods::{Keep, MODS, app_home, copy_mod, list_mod, prune};
 use super::linker::{Linker, Source};
 use super::tool_skill::{HERDR_APP_OFFICIAL, locate};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -183,6 +183,8 @@ impl Step for HerdrAppPjpSpaces {
         copy_mod(ctx, &mut w, &src, &m, &mods_dir, &mut keep);
         prune(ctx, &mut w, &mods_dir, &keep, &[]);
         let mod_ok = w.tally.errors == 0;
+        let mod_records_dirty = w.records_dirty;
+        w.records_dirty = false;
         let mut outcomes = w.finish(ctx, &record_path, None);
         if let Some(first) = outcomes.first_mut() {
             first.text = format!("mod {MOD}: {}", first.text);
@@ -196,7 +198,21 @@ impl Step for HerdrAppPjpSpaces {
             layout = say_out(ctx, Kind::Failed, why);
         }
         outcomes.push(layout);
+        if !mode.writes()
+            && (w.records_dirty || mod_records_dirty)
+            && outcomes.iter().all(|o| o.kind == Kind::Ok)
+        {
+            outcomes.push(super::record_update_outcome());
+        }
         outcomes
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        skip_if_all_ok_with_record(force, check_outcomes, &ctx.state_dir.join(RECORD_FILE))
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["herdr-app", "herdr-app-mods"]
     }
 }
 
@@ -571,11 +587,13 @@ fn update_layout(
     let desired = desired_value.to_pretty();
     let want = fsutil::sha256_bytes(desired.as_bytes());
     if have == want {
-        if mode.writes()
-            && (recorded.as_deref() != Some(want.as_str())
-                || found.as_deref() != Some(key_now.as_str()))
+        if recorded.as_deref() != Some(want.as_str()) || found.as_deref() != Some(key_now.as_str())
         {
-            set_record(w, found.as_deref(), &key_now, &want);
+            if mode.writes() {
+                set_record(w, found.as_deref(), &key_now, &want);
+            } else {
+                w.records_dirty = true;
+            }
         }
         let o = Outcome::new(
             Kind::Ok,

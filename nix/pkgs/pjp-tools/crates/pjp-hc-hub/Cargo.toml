@@ -5,7 +5,7 @@ description = "pjp hub (init・check・guard・hello): herdr-app と hc のハ�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-# bin は下に並べたものだけ (pjp hub hello は、この表に pjp-hubd があるかで見回り役を立てるかを決める)
+# bin は下に並べたものだけ
 autobins = false
 
 [lib]
@@ -15,8 +15,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "pjp-hub"
 path = "src/main.rs"
-
-# 見回り役 pjp hubd (bin pjp-hubd) は spec の W2-3 でここに足す。足すと、pjp hub hello がハブの会話の始めに立てるようになる
 
 [dependencies]
 pjp-core.workspace = true

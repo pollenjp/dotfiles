@@ -39,10 +39,12 @@ let
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
   agyRoot = ../../files/agy;
-  agentRender = import ../../lib/agent-render.nix { inherit lib; };
-  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
   renderHost = {
     onePassword = config.dotfiles.onePassword.enable;
+    privateSkills = config.dotfiles.privateSkills.enable;
+    devTracker = config.dotfiles.devTracker.enable;
   };
 
   groups = import ../../lib/groups.nix;
@@ -53,11 +55,11 @@ let
   # pjp-t3-hub は常時 off、pjp-dev-tracker は devTracker が off のとき除外し、
   # pjp-cc-pages-tracker は devTracker が off かつ ccPages が on のときだけ有効にする。
   ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
-  taskTrackerFile =
+  taskTracker =
     if config.dotfiles.devTracker.enable then
-      agentsRoot + "/INSTRUCTIONS.dev-tracker.md"
+      "INSTRUCTIONS.dev-tracker.md"
     else if ccPagesTracker then
-      agentsRoot + "/INSTRUCTIONS.cc-pages-tracker.md"
+      "INSTRUCTIONS.cc-pages-tracker.md"
     else
       null;
 
@@ -67,12 +69,15 @@ let
   ++ lib.optional (!config.dotfiles.devTracker.enable) "pjp-dev-tracker"
   ++ lib.optional (!ccPagesTracker) "pjp-cc-pages-tracker";
 
+  # Antigravity のグローバル AGENTS.md は 24,000 bytes 上限で切り詰められるので、超えたら build で止める
   agentsMd = agentRender.composeInstructions {
     host = renderHost;
     target = "agy";
-    headFile = agentsRoot + "/head/linux-agy.md";
-    commonFile = agentsRoot + "/INSTRUCTIONS.md";
-    devTrackerFile = taskTrackerFile;
+    agentsDir = agentsRoot;
+    head = "head/linux-agy.md";
+    tracker = taskTracker;
+    maxBytes = 24000;
+    maxBytesMessage = "agy.nix: 生成された ~/.gemini/AGENTS.md が 24,000 bytes を超えています。Antigravity は 24,000 bytes を超えた行を切り詰めるため、linux-agy.md または共通指示 (INSTRUCTIONS.md) を見直してください";
   };
 
   ccPagesPort = if config.dotfiles.ccPages.port == null then 7777 else config.dotfiles.ccPages.port;
@@ -169,22 +174,11 @@ let
 in
 
 lib.mkIf cfg.enable {
-  assertions = [
-    {
-      # Antigravity のグローバル AGENTS.md は 24,000 bytes 上限で切り詰められる
-      assertion = builtins.stringLength agentsMd <= 24000;
-      message = ''
-        agy.nix: 生成された ~/.gemini/AGENTS.md が 24,000 bytes を超えています (${toString (builtins.stringLength agentsMd)} bytes)。
-        Antigravity は 24,000 bytes を超えた行を切り詰めるため、linux-agy.md または共通指示 (INSTRUCTIONS.md) を見直してください。
-      '';
-    }
-  ];
-
   home.packages = [ agyGit ];
 
   home.file = lib.mkMerge [
     {
-      ".gemini/AGENTS.md".text = agentsMd;
+      ".gemini/AGENTS.md".source = agentsMd;
 
       # bootstrap-agy-skills.sh が無効 skill の除外と掃除に使う状態ファイル
       ".local/state/dotfiles/agy-skills.json".text =

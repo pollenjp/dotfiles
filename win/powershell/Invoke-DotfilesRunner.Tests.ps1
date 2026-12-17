@@ -19,7 +19,9 @@
 #     あっても止める
 #   - 起こせないわけ: 4551 (Application Control)・1260 (グループ ポリシー・AppLocker) は Smart App Control・App Control の直し方。起こせない (launch) は
 #     自動で cargo があれば cargo に戻り、無ければわけと cargo の道の 1 行で止まる。key を読めないわけには git の文を添える
-#   - 通し (Linux): clone の key と、commit していない変更 (未追跡のファイルも) を git で読む。置き場に置いた exe と正しい .sha256 なら落とさずに
+#   - key は win/runner/release-key-paths.txt のパス (dir とファイル) の git の object から作る (1 つならその hash、2 つ以上なら行をつないだ字の
+#     SHA-256 の頭 40 字)
+#   - 通し (Linux): clone の key (.github/scripts/tree-key.sh と同じ値) と、commit していない変更 (未追跡のファイルも。runner が読む crate の dir とその workspace の Cargo.toml も) を git で読む。置き場に置いた exe と正しい .sha256 なら落とさずに
 #     起こし、--repo <clone> を渡し、終了コードは exe のもの、印 verified を置く。.sha256 を壊すと cargo があっても打たずに 2 で止まる。
 #     DOTFILES_RUNNER=cargo なら win/runner で cargo run --quiet --release --locked -- <引数> を打つ。落とせない (つながらない) と、cargo が
 #     あれば cargo を打ち、無ければ直し方を出して 2。cargo へ回って 101 なら直し方を出す (明示の cargo のモードでは出さない)。置き場の exe を
@@ -103,6 +105,11 @@ Test-Case 'モード: 大文字小文字を区別し、知らない値は $null'
 Test-Case 'key: 40 字の小文字の 16 進だけ' 'True False False False' {
     "$(Test-DotfilesRunnerKey -Key $K) $(Test-DotfilesRunnerKey -Key $K.ToUpperInvariant()) $(Test-DotfilesRunnerKey -Key $K.Substring(1)) $(Test-DotfilesRunnerKey -Key '')"
 }
+Test-Case 'key の式: 1 つの dir ならその tree の hash' $K { Get-DotfilesRunnerKeyFromTrees -Paths @('win/runner') -Trees @($K) }
+Test-Case 'key の式: 2 つ以上なら「<パス> <hash>」の行をつないだ字の SHA-256 の頭 40 字' '11ba70430337113c68e49fdf7d830e86c7d977cf' {
+    Get-DotfilesRunnerKeyFromTrees -Paths @('win/runner', 'nix/pkgs/pjp-tools/crates/pjp-render') -Trees @($K, '0123456789abcdef0123456789abcdef01234567')
+}
+Test-Case 'key の式: 数が合わなければ空' '' { Get-DotfilesRunnerKeyFromTrees -Paths @('win/runner', 'x') -Trees @($K) }
 Test-Case 'tag は win-runner-<key の頭 12 字>' 'win-runner-261aff1f7146' { Get-DotfilesRunnerTag -Key $K }
 Test-Case 'URL は <根>/<tag>/<名前> (根の末尾の / は 1 つ)' 'http://127.0.0.1:8000/win-runner-261aff1f7146/dotfiles-win.exe' {
     Get-DotfilesRunnerUrl -BaseUrl 'http://127.0.0.1:8000/' -Key $K -Name 'dotfiles-win.exe'
@@ -154,7 +161,7 @@ Test-Case '決まり: commit していない変更があり cargo が無けれ�
 }
 Test-Case '決まり: ⚠ の文は変更が効かないこと' $true {
     $d = Get-DotfilesRunnerDecision -Mode 'auto' -HaveGit $true -Key $K -Dirty $true -HaveCargo $false -Cached $false
-    $d.Warn[0] -like '⚠ win/runner に commit していない変更があるが、cargo が無い*変更は効かない*'
+    $d.Warn[0] -like '⚠ runner を作るファイル (win/runner・runner が読む crate とその workspace の Cargo.toml) に commit していない変更があるが、cargo が無い*変更は効かない*'
 }
 Test-Case '決まり: git が無ければ、cargo があれば build・無ければ止める' 'cargo|notes=1|warn=0|error=False error|notes=0|warn=0|error=True' {
     "$(Format-Decision -HaveGit $false -Key '' -HaveCargo $true) $(Format-Decision -HaveGit $false -Key '')"
@@ -204,10 +211,14 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
     $clone = Join-Path $root 'clone'
     $home2 = Join-Path $root 'home'
     $gitConfig = Join-Path $root 'gitconfig'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $clone 'win/runner/src'), $home2
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $clone 'win/runner/src'), (Join-Path $clone 'nix/pkgs/pjp-tools/crates/pjp-render/src'), $home2
     Set-Content -LiteralPath $gitConfig -Value '' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $clone 'win/runner/Cargo.toml') -Value '[package]' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $clone 'win/runner/src/main.rs') -Value 'fn main() {}' -Encoding ascii
+    # key を作るパスの並びは repo のものをそのまま写す (並びの読み方と key の式を、本物の一覧で確かめる)
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../runner/release-key-paths.txt') -Destination (Join-Path $clone 'win/runner/release-key-paths.txt')
+    Set-Content -LiteralPath (Join-Path $clone 'nix/pkgs/pjp-tools/crates/pjp-render/src/lib.rs') -Value '' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $clone 'nix/pkgs/pjp-tools/Cargo.toml') -Value '[workspace]' -Encoding ascii
     $savedGit = @{ GLOBAL = $env:GIT_CONFIG_GLOBAL; NOSYSTEM = $env:GIT_CONFIG_NOSYSTEM }
     $env:GIT_CONFIG_GLOBAL = $gitConfig
     $env:GIT_CONFIG_NOSYSTEM = '1'
@@ -215,14 +226,24 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
         $null = & $git -C $clone init --quiet --initial-branch=main 2>&1
         $null = & $git -C $clone -c user.name=t -c user.email=t@example.invalid add --all 2>&1
         $null = & $git -C $clone -c user.name=t -c user.email=t@example.invalid commit --quiet -m init 2>&1
-        $key = "$(@(& $git -C $clone rev-parse 'HEAD:win/runner')[0])".Trim()
+        $key = "$(@(& bash (Join-Path $PSScriptRoot '../../.github/scripts/tree-key.sh') --repo $clone --paths-file 'win/runner/release-key-paths.txt')[0])".Trim()
 
-        Test-Case '通し: clone の key は git rev-parse HEAD:win/runner と同じ' $key { Get-DotfilesRunnerCloneKey -Git $git -Clone $clone }
+        Test-Case '通し: clone の key は .github/scripts/tree-key.sh (CI が作る key) と同じ' $key { Get-DotfilesRunnerCloneKey -Git $git -Clone $clone }
+        Test-Case '通し: key は 40 字で、win/runner の tree の hash そのものではない (並べたパス全部から作る)' 'True False' {
+            "$(Test-DotfilesRunnerKey -Key $key) $($key -ceq "$(@(& $git -C $clone rev-parse 'HEAD:win/runner')[0])".Trim())"
+        }
         Test-Case '通し: 変更が無ければ dirty でない' $false { Test-DotfilesRunnerDirty -Git $git -Clone $clone }
         $untracked = Join-Path $clone 'win/runner/src/new.rs'
         Set-Content -LiteralPath $untracked -Value '' -Encoding ascii
         Test-Case '通し: 未追跡のファイルも commit していない変更' $true { Test-DotfilesRunnerDirty -Git $git -Clone $clone }
         Remove-Item -LiteralPath $untracked
+        $renderEdit = Join-Path $clone 'nix/pkgs/pjp-tools/crates/pjp-render/src/lib.rs'
+        Set-Content -LiteralPath $renderEdit -Value '// edited' -Encoding ascii
+        Test-Case '通し: runner が読む crate (pjp-render) の変更も commit していない変更' $true { Test-DotfilesRunnerDirty -Git $git -Clone $clone }
+        $null = & $git -C $clone checkout --quiet -- nix 2>&1
+        Set-Content -LiteralPath (Join-Path $clone 'nix/pkgs/pjp-tools/Cargo.toml') -Value "[workspace]`n# edited" -Encoding ascii
+        Test-Case '通し: crate が値を継ぐ workspace の Cargo.toml の変更も commit していない変更' $true { Test-DotfilesRunnerDirty -Git $git -Clone $clone }
+        $null = & $git -C $clone checkout --quiet -- nix 2>&1
 
         # 置き場に、version で key を名乗り、ほかの引数を出して 5 で終わる sh の script を exe として置く
         function Set-FakeExe {
@@ -313,7 +334,7 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
         $null = Set-FakeExe -LocalAppData $lad -Key $key
         $out = @(Invoke-LauncherChild -LocalAppData $lad -RunnerArgs 'check' -BaseUrl 'http://127.0.0.1:9/')
         Test-Case '通し: 変更があり cargo が無ければ、⚠ を出して HEAD の exe で流す' '5 True' {
-            "$(Get-ChildValue $out 'code') $([bool]($out | Where-Object { $_ -like '⚠ win/runner に commit していない変更があるが*' }))"
+            "$(Get-ChildValue $out 'code') $([bool]($out | Where-Object { $_ -like '⚠ runner を作るファイル (win/runner・runner が読む crate とその workspace の Cargo.toml) に commit していない変更があるが*' }))"
         }
         $out = @(Invoke-LauncherChild -LocalAppData $lad -RunnerArgs 'check' -WithCargo -BaseUrl 'http://127.0.0.1:9/')
         Test-Case '通し: 変更があり cargo があれば build する' '7 0' {

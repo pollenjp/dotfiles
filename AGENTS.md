@@ -54,7 +54,7 @@ PR のタイトル・本文と commit の message は public に残る。
   | 雛形と配った写し | ハブの雛形 (`nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/`) → `pjp hub init` が書くハブのファイル・skill `pjp-hc-hub` の説明 | 雛形の文の一部 |
   | README と skill・指示書に同じことを書いた所 | `nix/README.md`・`win/README.md` の表と手順 ↔ `nix/files/claude/skills/` の SKILL.md と references・`nix/files/agents/` の指示書 | 段の要の文 |
   | workflow の `paths:` と test が読むファイル | test (`win/runner/tests`・`nix/pkgs/pjp-tools`) が読む repo のファイル → `.github/workflows/*.yml` の `paths:` (push と pull_request の 2 か所) | 読むファイルのパス |
-  | 人向けの文を別の program が読む | `win/*/Install-*.ps1` の締めの行 → runner、hook の文 → test、`[Notion のコメント]` などの頭 → `pjp mark` | 文の一部 |
+  | 人向けの文を別の program が読む | `win/*/Install-*.ps1` の締めの行 → runner、hook の文 → test | 文の一部 |
 
 - 見つけた参照元は同じ PR で直す。直さないなら、わけを残す (書く所は上の「この repo の PR・commit に書くもの」)
 

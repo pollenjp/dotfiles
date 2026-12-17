@@ -155,10 +155,12 @@
 let
   claudeRoot = ../../files/claude;
   agentsRoot = ../../files/agents;
-  agentRender = import ../../lib/agent-render.nix { inherit lib; };
-  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (lib/agent-render.nix の renderMarkdown の host)
+  agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
+  # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
   renderHost = {
     onePassword = config.dotfiles.onePassword.enable;
+    privateSkills = config.dotfiles.privateSkills.enable;
+    devTracker = config.dotfiles.devTracker.enable;
   };
   cfg = config.dotfiles.claude;
 
@@ -180,11 +182,11 @@ let
 
   # Dev Tracker が off かつ cc-pages が on のホストでは、cc-pages を簡易タスク管理として使う
   ccPagesTracker = !config.dotfiles.devTracker.enable && config.dotfiles.ccPages.enable;
-  taskTrackerFile =
+  taskTracker =
     if config.dotfiles.devTracker.enable then
-      agentsRoot + "/INSTRUCTIONS.dev-tracker.md"
+      "INSTRUCTIONS.dev-tracker.md"
     else if ccPagesTracker then
-      agentsRoot + "/INSTRUCTIONS.cc-pages-tracker.md"
+      "INSTRUCTIONS.cc-pages-tracker.md"
     else
       null;
 
@@ -370,12 +372,12 @@ lib.mkMerge [
       # skill を隠したマシンに節だけが残ると、Claude が無い skill を探しに行ったり、
       # skillOverrides を外そうとしたりするため。
       {
-        ".claude/CLAUDE.md".text = agentRender.composeInstructions {
+        ".claude/CLAUDE.md".source = agentRender.composeInstructions {
           host = renderHost;
           target = "claude";
-          headFile = agentsRoot + "/head/linux-claude.md";
-          commonFile = agentsRoot + "/INSTRUCTIONS.md";
-          devTrackerFile = taskTrackerFile;
+          agentsDir = agentsRoot;
+          head = "head/linux-claude.md";
+          tracker = taskTracker;
         };
       }
 
@@ -563,6 +565,18 @@ lib.mkMerge [
       {
         ".claude/hooks/lang-nudge.sh" = {
           source = claudeRoot + "/hooks/lang-nudge.sh";
+          executable = true;
+        };
+      }
+
+      # PreToolUse・PostToolUse・PostToolUseFailure フック (matcher Bash)。Notion の CLI の ntn を素で打とうとしたとき (pjp notion-profile
+      # ntn・exec で包んでいない) と、tool の出力に ntn の認証の失敗 (Failed to create keychain entry など) が出たときに、skill
+      # pjp-notion-profile の節「ntn login を頼む前に」を読むよう 1 文で Claude に知らせる。止めない。同じ会話ではそれぞれ 1 回だけ。
+      # skill が無いマシン (agent-skills-private を取れない) と、skillOverrides でその skill を止めたマシンでは黙る (option は無い)。
+      # 登録は上と同じく scripts/bootstrap-claude-hook.sh。
+      {
+        ".claude/hooks/ntn-auth-nudge.sh" = {
+          source = claudeRoot + "/hooks/ntn-auth-nudge.sh";
           executable = true;
         };
       }

@@ -13,7 +13,7 @@
 //! claude-skills が skill をつないだ後)。Windows には claude-<名前> のアカウントの dir が無いので、同期された skill は `~/.claude` の分だけを読む。
 
 use super::claude_settings;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::ojson::OValue;
@@ -101,28 +101,46 @@ impl Step for ClaudeSkillOverrides {
             "skillOverrides",
             "新しい Claude Code の会話から効く (実行中の会話は起動し直すか /compact)。確かめるのは /skills",
         );
-        if mode.writes() && o.kind != Kind::Failed {
-            let new_record = record_json(&m.record);
-            let wants_file = record_path.exists() || !m.record.is_empty();
-            let same = std::fs::read_to_string(&record_path)
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                == serde_json::from_str::<serde_json::Value>(&new_record).ok();
-            if wants_file
-                && !same
-                && let Err(e) =
-                    fsutil::write_atomic(&record_path, format!("{new_record}\n").as_bytes())
-            {
-                o = Outcome::new(
-                    Kind::Failed,
-                    format!("控えを書けない: {} ({e})", record_path.display()),
-                );
-            }
+        let new_record = record_json(&m.record);
+        let wants_file = record_path.exists() || !m.record.is_empty();
+        let record_same = std::fs::read_to_string(&record_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            == serde_json::from_str::<serde_json::Value>(&new_record).ok();
+        let record_needs_write = wants_file && !record_same;
+        if mode.writes()
+            && o.kind != Kind::Failed
+            && record_needs_write
+            && let Err(e) = fsutil::write_atomic(&record_path, format!("{new_record}\n").as_bytes())
+        {
+            o = Outcome::new(
+                Kind::Failed,
+                format!("控えを書けない: {} ({e})", record_path.display()),
+            );
         }
         for w in warnings {
             o = o.note(w);
         }
-        vec![o]
+        let mut outcomes = vec![o];
+        if !mode.writes() && outcomes[0].kind == Kind::Ok && record_needs_write {
+            outcomes.push(super::record_update_outcome());
+        }
+        outcomes
+    }
+
+    fn apply_decision(&self, ctx: &Ctx, _force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
+        if skip_if_all_ok(check_outcomes) == ApplyDecision::Skip
+            && check_outcomes.iter().all(|o| o.notes.is_empty())
+            && ctx.state_dir.join(RECORD_FILE).is_file()
+        {
+            ApplyDecision::Skip
+        } else {
+            ApplyDecision::Run
+        }
+    }
+
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-files", "claude-skills", "claude-agent-skills"]
     }
 }
 

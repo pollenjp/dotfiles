@@ -266,7 +266,7 @@ git init --quiet --bare "${bbare}"
 git -C "${bbare}" symbolic-ref HEAD refs/heads/main
 git clone --quiet "${bbare}" "${work}/base-author" 2>/dev/null
 mkdir -p "${work}/base-author/skills/pjp-hub"
-printf -- '---\nname: pjp-hub\ndescription: hub\n---\n\nclone: @SKILL_DIR@\n' >"${work}/base-author/skills/pjp-hub/SKILL.md"
+printf -- '---\nname: pjp-hub\ndescription: hub\n---\n\nclone: @SKILL_DIR@\n<!-- @private -->\nCLONE-PRIVATE\n<!-- @end -->\n' >"${work}/base-author/skills/pjp-hub/SKILL.md"
 git -C "${work}/base-author" add -A
 git -C "${work}/base-author" commit --quiet -m hub
 git -C "${work}/base-author" push --quiet origin HEAD:main
@@ -276,7 +276,7 @@ hash1=0123456789abcdefghijklmnopqrstuv
 hash2=vutsrqponmlkjihgfedcba9876543210
 for b in "${hash1}-pjp-hub" "${hash1}-pjp-child" "${hash2}-pjp-child" "${hash1}-pjp-own" "${hash1}-pjp-real"; do
   mkdir -p "${store}/${b}"
-  printf -- '---\nname: %s\ndescription: base\n---\n\nstore: @SKILL_DIR@\n' "${b#*-}" >"${store}/${b}/SKILL.md"
+  printf -- '---\nname: %s\ndescription: base\n---\n\nstore: @SKILL_DIR@\n<!-- @private -->\nBASE-PRIVATE-ONLY\n<!-- @end -->\n' "${b#*-}" >"${store}/${b}/SKILL.md"
 done
 h="${work}/t7"
 mkdir -p "${h}/.local/state/dotfiles" "${h}/.claude/skills"
@@ -298,6 +298,13 @@ if [[ $(rc "${h}") == 0 && ! -L ${h}/.claude/skills/pjp-hub && ! -L ${h}/.claude
   ok "clone に同名があればそちらを実体展開 (旧土台 symlink も安全に置換)、無ければ土台を実体展開する"
 else
   ng "土台の skill を配置" "$(detail "${h}")"$'\n'"skills=$(ls -la "${h}/.claude/skills" 2>&1)"
+fi
+# 公開範囲: clone の skill は private (@private の文も出す)、公開の土台の skill は public (@private を畳む)
+if grep -qxF 'CLONE-PRIVATE' "${h}/.claude/skills/pjp-hub/SKILL.md" \
+  && ! grep -qF 'BASE-PRIVATE-ONLY' "${h}/.claude/skills/pjp-child/SKILL.md"; then
+  ok "clone の skill は private、公開の土台の skill は public で展開する"
+else
+  ng "土台の skill の公開範囲" "hub=$(cat "${h}/.claude/skills/pjp-hub/SKILL.md" 2>&1)"$'\n'"child=$(cat "${h}/.claude/skills/pjp-child/SKILL.md" 2>&1)"
 fi
 # store のパスが替われば展開し直す
 write_base "pjp-hub"$'\t'"${store}/${hash1}-pjp-hub" "pjp-child"$'\t'"${store}/${hash2}-pjp-child"

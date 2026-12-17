@@ -46,6 +46,11 @@
 #     skills と同じに見て、ファイルは repo の root から書く (.claude/skills/…)。直下の README.md は見ない。metadata の
 #     pjp-extends: deps (拡張の印) と印の無い skill は通り、知らない値・文字列でない・flow の形の pjp-extends と、repo の skill の
 #     pjp-pack は落とす。~/.claude/ へ配る skill (files/claude/skills/) の pjp-extends も落とす
+#   - skill の metadata の pjp-public-export: true・false (「metadata:」の下の 1 行) は通り、真偽値でない (引用符で囲んだ値)・flow の形は
+#     落とす。repo の .claude/skills/ の skill の pjp-public-export も落とす
+#   - 条件ブロックは、ホストの値の組み合わせ全部と公開範囲 (private・public) の全部で展開して frontmatter を見る。public でだけ空になる
+#     description (<!-- @private --> の @else の書き忘れ) を、組み合わせ (visibility: public) を添えて落とす。元の frontmatter が壊れて
+#     いれば、条件ブロックの検査で同じ所を重ねて言わない
 #   - agents・commands の symlink (ファイルもディレクトリも) は辿って、リンク先の中身を見る (出すのはリンクのパス)
 #   - description が 1024 文字を超えると、注意を出すが落とさない。数えるのは文字で、バイトではない (日本語の 1024 文字は
 #     出さない)
@@ -1216,6 +1221,74 @@ if [[ $(rc "${c}") == 2 && ! -e ${c}/nix-calls ]] && seen_err "${c}" -F 'yq'; th
   ok "入り直しても yq (mikefarah/yq) が無ければ、入り直さずに exit 2"
 else
   ng "入り直しても無い" "rc=$(rc "${c}") err=$(err "${c}")"
+fi
+
+# 14. metadata の pjp-public-export (public な写しを作る印) と、公開範囲ごとの展開
+n=$(new_nix t14)
+cl=${n}/files/claude
+c=$(dirname "${n}")
+put "${cl}/skills/pjp-export-ok/SKILL.md" <<'EOF'
+---
+name: pjp-export-ok
+description: いつ使うか
+metadata:
+  pjp-pack: lang
+  pjp-public-export: true # 両持ち
+---
+EOF
+put "${cl}/skills/pjp-export-false/SKILL.md" <<'EOF'
+---
+name: pjp-export-false
+description: いつ使うか
+metadata:
+  pjp-public-export: false
+---
+EOF
+put "${cl}/skills/pjp-export-str/SKILL.md" <<'EOF'
+---
+name: pjp-export-str
+description: いつ使うか
+metadata:
+  pjp-public-export: "true"
+---
+EOF
+put "${cl}/skills/pjp-export-flow/SKILL.md" <<'EOF'
+---
+name: pjp-export-flow
+description: いつ使うか
+metadata: {pjp-public-export: true}
+---
+EOF
+# public では description が空になる (@else を書き忘れた)
+put "${cl}/skills/pjp-vis/SKILL.md" <<'EOF'
+---
+name: pjp-vis
+description: >-
+  <!-- @private -->
+  private の説明
+  <!-- @end -->
+---
+EOF
+put "${c}/.claude/skills/pjp-repo-export/SKILL.md" <<'EOF'
+---
+name: pjp-repo-export
+description: repo の skill
+metadata:
+  pjp-public-export: true
+---
+EOF
+run "${n}"
+if [[ $(rc "${c}") == 1 ]] \
+  && ! seen_err "${c}" -F 'pjp-export-ok' \
+  && ! seen_err "${c}" -F 'pjp-export-false' \
+  && seen_err "${c}" -F '   nix/files/claude/skills/pjp-export-str/SKILL.md: metadata の pjp-public-export は true か false (引用符で囲まない真偽値) で書いてください (!!str)' \
+  && seen_err "${c}" -F '   nix/files/claude/skills/pjp-export-flow/SKILL.md: metadata の pjp-public-export は「metadata:」の下に字下げして' \
+  && seen_err "${c}" -F '   nix/files/claude/skills/pjp-vis/SKILL.md [claude, host: なし, visibility: public]: ' \
+  && ! seen_err "${c}" -F 'visibility: private]' \
+  && seen_err "${c}" -F '   .claude/skills/pjp-repo-export/SKILL.md: repo の .claude/skills/ の skill には metadata の pjp-public-export を書かないでください'; then
+  ok "pjp-public-export の true・false は通り、引用符の値・flow の形・repo の skill の印と、public でだけ空になる description を落とす"
+else
+  ng "pjp-public-export と公開範囲" "rc=$(rc "${c}") err=$(err "${c}")"
 fi
 
 # 13. 実行ビット

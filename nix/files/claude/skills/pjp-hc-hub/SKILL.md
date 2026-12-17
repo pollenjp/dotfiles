@@ -16,9 +16,16 @@ description: >-
 
 # 集約ハブ (herdr-app と hc) で会話する
 
+<!-- @host: devTracker -->
 skill の一覧に `pjp-hc-hub-private` (private な `agent-skills-private` / 旧 `claude-skills` の足し分) があれば、会話の始めに、このファイルの後でそれも読む
-(Dev Tracker のチケット・Notion のコメント・解説動画の手)。無ければ、このファイルだけで動く (チケットを持たないハブ)。
-チケットを持たないハブで `cc-pages` が PATH にある環境では、`pjp-cc-pages-tracker` に沿ってハブの進捗を `cc-pages status` に記録し、子の PR や成果物 URL を `cc-pages link` (`--group PR` / `--group 子セッション`) で束ねられる。
+(Dev Tracker のチケット・解説動画の手)。無ければ、このファイルだけで動く (チケットを持たないハブ)。
+<!-- @else -->
+<!-- @host: privateSkills -->
+会話の始めに `pjp-hc-hub-private` (解説動画の手) も読む。チケットを持たないハブなので、`cc-pages` があれば `pjp-cc-pages-tracker` に沿って `cc-pages status` / `link` (`--group PR` / `--group 子セッション`) で進捗と子の PR を束ねられる。
+<!-- @else -->
+チケットを持たないハブ。`cc-pages` が PATH にある環境では、`pjp-cc-pages-tracker` に沿って進捗を `cc-pages status` に記録し、子の PR や成果物 URL を `cc-pages link` (`--group PR` / `--group 子セッション`) で束ねられる。
+<!-- @end -->
+<!-- @end -->
 
 ハブは herdr-app と hc の集約会話の受け口。Windows では `%USERPROFILE%\h` (`~/h`) に置き、ハブの会話は Windows の
 Claude Code・Antigravity (`agy`)・Codex (`codex`) で動く。コードを持たず、herdr-app の worktree で会話を 1 つずつ分けるためだけに git 管理
@@ -109,7 +116,6 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 - 最初に `pjp hub hello` を打つ (ハブの CLAUDE.md の入口で打っていれば打ち直さない)。ハブの中か・雛形どおりか・この端末が
   状態を報告しているか・hc の machine (子を立てるマシン) につながるかを 1 行ずつ出す (手元の WSL の machine には「手元の WSL」と
   添え、Windows のハブに WSL の machine が無ければ「hc の machine (WSL)」の !! で足し方を出す。7. の「子を立てるマシンを足す」)。
-  private な足し分 (`pjp-skills`) のあるホストでは、見回り役 (`pjp-hubd`) が動いているかの行も出る (公開の道具は見回り役を立てない)。
   Windows のハブでは「hc の core」の行も出る (core の今のフォルダが worktree の中なら !!。core がそのフォルダを握り、その worktree を消すと
   空のフォルダが残る。直すことは無く、小窓 `pjp-worktree-remove` が控えて後で消す。わけは dotfiles の `win/README.md` の「hc の core の今のフォルダ」)。
   NG はユーザーに伝えて直してもらう。!! の行は、その場で困るもの (子を立てるマシンにつながらない・WSL でしか動かない作業なのに WSL の
@@ -253,7 +259,11 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 | 作るもの | 置き場所 |
 | --- | --- |
 | 依頼文・子への答え・図の下書き・控え | scratchpad (絶対パス) |
-| 動く説明・操作できる見本 (アニメーションで流す説明・案の見比べ) | scratchpad に 1 ファイルの HTML で書き、場所をユーザーに伝える (足し分の Dev Tracker のあるハブでは会話のチケットに埋め込む。チケットを持たないハブで `cc-pages` が PATH にあれば `cc-pages new --mode standalone` に置いて URL を伝える)。panel には出さない |
+<!-- @host: devTracker -->
+| 動く説明・操作できる見本 (アニメーションで流す説明・案の見比べ) | scratchpad に 1 ファイルの HTML で書き、場所をユーザーに伝える (足し分の Dev Tracker のあるハブでは会話のチケットに埋め込む)。panel には出さない |
+<!-- @else -->
+| 動く説明・操作できる見本 (アニメーションで流す説明・案の見比べ) | scratchpad に 1 ファイルの HTML で書き、場所をユーザーに伝える (`cc-pages` が PATH にあれば `cc-pages new --mode standalone` に置いて URL を伝える)。panel には出さない |
+<!-- @end -->
 | panel の中身 (panel.json) | scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く。`references/panel.md`) |
 | panel のペインの控え (panes.json) | scratchpad の、panel のフォルダの隣 (`<scratchpad>\hub-panel-panes.json`。同じ道具が書く) |
 | panel に出す図 (SVG) | herdr-app の home の `pjp-hub-panel-media\<会話の名前>\` (チケットがあればチケットの ID。panel は home の下の図しか読めない。mod のフォルダには置かない) |

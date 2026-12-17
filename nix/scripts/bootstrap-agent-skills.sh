@@ -28,7 +28,8 @@
 #
 #   - dotfiles の nix/files/claude/skills/ か agent-skills-private の skills/ に同じ名前があるもの。dotfiles の写しは home-manager が、
 #     private の写しは private の bootstrap が配るので、agent-skills の方を配らない (移した後に古い写しが残る事故を、黙って片方に
-#     せずに知らせる)。どちらかから消せば、次の setup で揃う。ただし dotfiles に足し直した名前は、ここが前に置いた実体に当たって
+#     せずに知らせる)。ただし agent-skills-private の SKILL.md の metadata に pjp-public-export: true があれば、agent-skills の方は
+#     private の正本から pjp render export-public で作った写し (意図した両持ち) なので、警告を出さずに 1 行知らせて飛ばす。どちらかから消せば、次の setup で揃う。ただし dotfiles に足し直した名前は、ここが前に置いた実体に当たって
 #     home-manager の switch が先に止まる (Existing file … is in the way)。その名前の写し (~/.claude/skills/<名前> など) を消してから switch する
 #   - .claude-plugin/plugin.json を持つもの (mod を兼ねる skill は dotfiles か agent-skills-private に置く)
 #   - 置き場所に、記録に無い中身のあるディレクトリ・別の symlink・Nix 管理のもの (store を指す) があるもの。空のディレクトリ
@@ -106,7 +107,8 @@ usage() {
   agy     ~/.gemini/config/skills/<名前>/
   codex   ~/.codex/skills/<名前>/
 
-dotfiles (nix/files/claude/skills) か agent-skills-private (skills/) に同じ名前の skill があれば、agent-skills の方は配らずに知らせる。
+dotfiles (nix/files/claude/skills) か agent-skills-private (skills/) に同じ名前の skill があれば、agent-skills の方は配らずに知らせる
+(agent-skills-private の SKILL.md に metadata.pjp-public-export: true があれば、意図した両持ちとして警告を出さずに飛ばす)。
 取得できないときはエラーにせず、警告を出して手元の clone のまま配置する。
 EOS
 }
@@ -395,8 +397,15 @@ collect_skills() {
       continue
     fi
     if [[ -n ${private_dir} && -d ${private_dir}/skills/${name} ]]; then
+      # private の正本に public な写しを作る印 (metadata.pjp-public-export: true) があれば、agent-skills の skill は private の正本から
+      # pjp render export-public で作った写し (意図した両持ち)。private の方を配るので、⚠ を出さずに飛ばす
+      if [[ $(bash "${agent_render}" public-export "${private_dir}/skills/${name}/SKILL.md" 2>/dev/null) == true ]]; then
+        note "skills/${name}: agent-skills-private の正本 (metadata.pjp-public-export: true) を配るので、agent-skills の写しは配りません。"
+        continue
+      fi
       warn "skills/${name}: agent-skills-private にも同じ名前の skill があるので、agent-skills の方は配りません。" \
-        "agent-skills-private の ${private_dir}/skills/${name} か agent-skills の ${src} の、どちらかから消してください。"
+        "agent-skills-private の ${private_dir}/skills/${name} か agent-skills の ${src} の、どちらかから消してください。" \
+        "両方に置くなら、agent-skills-private の SKILL.md の metadata に pjp-public-export: true を書き、agent-skills の方は pjp render export-public で作ってください。"
       skipped_total=$((skipped_total + 1))
       continue
     fi
@@ -469,8 +478,8 @@ deploy_one() {
     run mkdir -p "${dest_dir}"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}"
-  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}"; then
+    printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q --visibility public\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}"
+  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}" --visibility public; then
     warn "${agent}: skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
     skipped=$((skipped + 1))
     return 0
@@ -606,7 +615,8 @@ if [[ ${fetch_only} == 0 ]]; then
   [[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
 fi
 
-# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools.onePassword。agent-render.sh host-features)
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools の onePassword・privateSkills・devTracker。
+# agent-render.sh host-features。読めなければ onePassword だけ on)
 render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 echo "==> クローン (${dir})"

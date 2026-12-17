@@ -1,5 +1,6 @@
 # home/options.nix の dotfiles.claude.videoOffer.autoStart.enable から作られる
-# ~/.local/state/dotfiles/claude-video-offer.json と、~/.claude/CLAUDE.md の解説動画の節を、評価時に確かめる。
+# ~/.local/state/dotfiles/claude-video-offer.json と、~/.claude/CLAUDE.md の解説動画の節を確かめる。CLAUDE.md は pjp-render が build の
+# ときに作るので、中身はこの check の build で確かめる (下の built)。ほかは評価時に確かめる。
 #
 # 合わなければ assert で評価が止まり、外れた項目の名前が出る。評価で止まるので、
 # CI の `nix flake check --all-systems --no-build` (全 system の評価) でも落ちる。
@@ -37,12 +38,15 @@ let
       // args
     )).config;
 
-  md = cfg: cfg.home.file.".claude/CLAUDE.md".text;
+  # render した CLAUDE.md (build の結果。中身は built で確かめる)
+  md = cfg: cfg.home.file.".claude/CLAUDE.md".source;
   state = cfg: cfg.home.file.".local/state/dotfiles/video-offer.json".text;
   overrides = cfg: cfg.home.file.".local/state/dotfiles/claude-skill-overrides.json".text;
 
-  # 見出しの行があり、その前が空行
-  heading = h: text: lib.hasInfix "\n\n${h}\n" text;
+  # 見出しの行があり、その前が空行 (shell の条件。build で流す)
+  heading =
+    h: file:
+    "awk -v h=${lib.escapeShellArg h} 'prev == \"\" && $0 == h { f = 1 } { prev = $0 } END { exit !f }' ${file}";
 
   byDefault = configWith { };
   auto = configWith { agents.videoOffer.autoStart.enable = true; };
@@ -91,17 +95,9 @@ let
       ok = lib.hasSuffix "\n" (state byDefault);
     }
     {
+      # 同じ入力から作る同じ derivation (autoStart は CLAUDE.md の入力に入らない)
       name = "CLAUDE.md は autoStart.enable によらず同じ";
-      ok = md byDefault == md auto;
-    }
-    {
-      name = "どの組み合わせでも CLAUDE.md に「解説動画を作るか聞く」の節があり、作るかを聞く文を持つ";
-      ok = builtins.all (c: heading "## 解説動画を作るか聞く" (md c) && lib.hasInfix "解説動画を作るかを聞く" (md c)) [
-        byDefault
-        auto
-        tracker
-        noTracker
-      ];
+      ok = "${md byDefault}" == "${md auto}";
     }
     {
       name = "claude-skill-overrides.json は pjp-cc-pages-tracker・pjp-dev-tracker・pjp-t3-hub だけで、解説動画の skill を隠さない";
@@ -130,20 +126,37 @@ let
             "pjp-t3-hub" = "off";
           };
     }
+  ];
+
+  # render した CLAUDE.md (build の結果) の確かめ。script が 0 で終われば通る
+  built = [
+    {
+      name = "どの組み合わせでも CLAUDE.md に「解説動画を作るか聞く」の節があり、作るかを聞く文を持つ";
+      script =
+        lib.concatMapStringsSep " && "
+          (c: "${heading "## 解説動画を作るか聞く" (md c)} && grep -qF 解説動画を作るかを聞く ${md c}")
+          [
+            byDefault
+            auto
+            tracker
+            noTracker
+          ];
+    }
     {
       name = "「タスク管理」の節は 3 択 (devTracker > ccPages > 無し)";
-      ok =
-        heading "## タスク管理" (md tracker)
-        && lib.hasInfix "pjp-dev-tracker" (md tracker)
-        && !lib.hasInfix "pjp-cc-pages-tracker" (md tracker)
-        && heading "## タスク管理" (md trackerAndCcPages)
-        && lib.hasInfix "pjp-dev-tracker" (md trackerAndCcPages)
-        && !lib.hasInfix "pjp-cc-pages-tracker" (md trackerAndCcPages)
-        && heading "## タスク管理" (md ccPagesOnly)
-        && lib.hasInfix "pjp-cc-pages-tracker" (md ccPagesOnly)
-        && !lib.hasInfix "pjp-dev-tracker" (md ccPagesOnly)
-        && !lib.hasInfix "## タスク管理" (md byDefault)
-        && !lib.hasInfix "## タスク管理" (md noTracker);
+      script = ''
+        ${heading "## タスク管理" (md tracker)} \
+          && grep -qF pjp-dev-tracker ${md tracker} \
+          && ! grep -qF pjp-cc-pages-tracker ${md tracker} \
+          && ${heading "## タスク管理" (md trackerAndCcPages)} \
+          && grep -qF pjp-dev-tracker ${md trackerAndCcPages} \
+          && ! grep -qF pjp-cc-pages-tracker ${md trackerAndCcPages} \
+          && ${heading "## タスク管理" (md ccPagesOnly)} \
+          && grep -qF pjp-cc-pages-tracker ${md ccPagesOnly} \
+          && ! grep -qF pjp-dev-tracker ${md ccPagesOnly} \
+          && ! grep -qF '## タスク管理' ${md byDefault} \
+          && ! grep -qF '## タスク管理' ${md noTracker}
+      '';
     }
   ];
 
@@ -153,5 +166,14 @@ assert lib.assertMsg (failed == [ ])
   "claude-video-offer-state: 合わない項目: ${lib.concatMapStringsSep " / " (c: c.name) failed}";
 pkgs.runCommand "claude-video-offer-state" { } ''
   echo ${lib.escapeShellArg (lib.concatMapStringsSep "\n" (c: "ok   ${c.name}") cases)}
+  ${lib.concatMapStrings (c: ''
+    if { ${c.script}
+    }; then
+      echo ${lib.escapeShellArg "ok   ${c.name}"}
+    else
+      echo ${lib.escapeShellArg "FAIL ${c.name}"} >&2
+      exit 1
+    fi
+  '') built}
   touch $out
 ''

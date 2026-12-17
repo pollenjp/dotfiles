@@ -10,7 +10,7 @@
 //! なぜ 1M に固定するか・選択が出るかは nix/README.md の「auto-compact の窓を 1M に固定する」。
 
 use super::claude_settings;
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::ojson::OValue;
 use crate::report::Kind;
@@ -80,6 +80,15 @@ impl Step for ClaudeModelSettings {
             "modelSettings",
             "新しい Claude Code の会話から効く (実行中の会話は /autocompact で今の値を確かめる)",
         )]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }
 

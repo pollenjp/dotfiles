@@ -1003,6 +1003,7 @@ fn same_note(nsame: usize, nuntouched: usize) -> String {
 
 /// あて方の記録を書く (変わったときだけ。check と dry-run では書かない。WSL の `save_assigned`)。applied-layouts.json から消えた組のキーは落とし、
 /// 目標と同じ組で記録が無いものと、書けたときは書いた組・作った組 (手であてた組から写したものを除く) を、目標のレイアウトの uuid で記録する。
+/// `Check` / `DryRun` で本体は揃っているのに記録だけ更新が必要な場合は `Kind::Info` 行を添える。
 fn save_assigned(
     ctx: &mut Ctx,
     fz: &mut Fz,
@@ -1012,9 +1013,6 @@ fn save_assigned(
     created: &[Created],
     wrote: bool,
 ) {
-    if !fz.mode.writes() {
-        return;
-    }
     let made: Vec<&Created> = if wrote {
         created.iter().filter(|c| c.write).collect()
     } else {
@@ -1069,6 +1067,15 @@ fn save_assigned(
         ))
     };
     if old_text.as_deref() == Some(new_text.as_str()) {
+        return;
+    }
+    if !fz.mode.writes() {
+        if !entries.iter().any(Planned::write)
+            && !created.iter().any(|c| c.write)
+            && fz.rows.iter().all(|r| r.kind == Kind::Ok)
+        {
+            fz.rows.push(crate::steps::record_update_outcome());
+        }
         return;
     }
     if crate::fsutil::write_atomic(&fz.assigned, new_text.as_bytes()).is_err() {

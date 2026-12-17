@@ -3,7 +3,7 @@
 //! 一覧 (`list`) と締めの表 (`check`・`apply`) に出し、取りこぼしに気づけるようにする。誰も流さないので、runner では直らない差として
 //! 終了コードに数える。移す順と移し方は dotfiles-private の docs/adr/060_win_runner_core_* (spec の §8)。
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::report::Kind;
 
@@ -38,5 +38,14 @@ impl Step for Pending {
             Outcome::new(Kind::Manual, "runner にまだ無いので、誰も流さない")
                 .note("移すまでは、手で揃える"),
         ]
+    }
+
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
     }
 }

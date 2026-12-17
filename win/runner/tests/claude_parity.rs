@@ -34,9 +34,10 @@
 //!   history に入れてから打つ function (fish は history append、bash は改行の無い行を history -s、PowerShell は CR の無い行を
 //!   PSReadLine の AddToHistory)。振る舞いは nix/tests/agent-selector-history.test.sh と dotfiles.Tests.ps1 が見る
 //!
-//! - agent_render (`@agent`・`@host` の条件ブロック) が、同じ文書・同じホストの値の Linux の nix/lib/agent-render.nix と同じバイト列。
-//!   `@host` を決めるホストの値 (agent_render::Host::of。ホストの値の [tools] onePassword) が、同じ値の Linux の dotfiles.onePassword.enable
-//!   (lib.mkHome で組んだ作り物のホスト) と同じ (on・off・グループ all の既定)
+//! - skill の対象のエージェント (`metadata.pjp-targets`) を、Linux の Nix の評価 (nix/lib/skill-targets.nix。home-manager が配る skill を
+//!   評価のときに選ぶ小さな読み手) と runner (pjp-render の skill_targets) が同じに読む (render そのものは両方とも pjp-render の 1 つの実装)。
+//!   `@host` を決めるホストの値 (agent_render::host_of。ホストの値の [tools] の onePassword・privateSkills・devTracker) が、同じ値の Linux の
+//!   dotfiles.onePassword.enable・privateSkills.enable・devTracker.enable (lib.mkHome で組んだ作り物のホスト) と同じ (on・off・グループ all の既定)
 //!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
@@ -809,9 +810,9 @@ fn notion_json_matches_nix() {
     }
 }
 
-/// Rust の agent_render と Linux の nix/lib/agent-render.nix が同じフィクスチャでバイト単位完全一致する
+/// skill の対象のエージェント (`metadata.pjp-targets`) を、Linux の Nix の評価 (nix/lib/skill-targets.nix) と runner (pjp-render) が同じに読む
 #[test]
-fn agent_render_matches_nix() {
+fn skill_targets_match_nix() {
     if !nix_available() {
         return;
     }
@@ -822,128 +823,49 @@ fn agent_render_matches_nix() {
         .canonicalize()
         .unwrap();
     let dir = dir.to_str().unwrap();
-
-    let eval_nix = |expr: &str| -> serde_json::Value {
-        let full = format!(
-            "let flake = builtins.getFlake \"path:{dir}\"; lib = flake.inputs.nixpkgs.lib; ar = import (/. + \"{dir}/lib/agent-render.nix\") {{ inherit lib; }}; in {expr}"
-        );
-        let out = Command::new("nix")
-            .args(["eval", "--impure", "--json", "--expr"])
-            .arg(&full)
-            .output()
-            .expect("nix を起こせない");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない")
-    };
-
-    let sample = "\
-<!-- @agent: claude -->
-claude-head
-<!-- @end -->
-
-# 見出し
-
-<!-- @agent: claude -->
-C
-<!-- @elif-agent: agy, codex -->
-AX
-<!-- @else -->
-OTHER
-<!-- @end -->
-
-```md
-<!-- @agent: claude -->
-@SKILL_DIR@/scripts/x.sh
-<!-- @end -->
-```
-
-~~~text
-<!-- @agent: unknown -->
-ok
-~~~
-
-ref: @SKILL_DIR@/a
-
-
-
-<!-- @agent: codex -->
-only codex
-<!-- @end -->
-
-<!-- @host: onePassword -->
-1Password あり
-<!-- @else -->
-1Password なし
-<!-- @end -->
-
-<!-- @host: !onePassword -->
-なしだけ
-<!-- @end -->
-";
-
-    use dotfiles_win::agent_render::Host;
+    let docs = [
+        "---\nname: pjp-a\n---\nbody\n",
+        "---\nname: pjp-pack-hc\nmetadata:\n  pjp-targets: claude\n---\n",
+        "---\nname: pjp-b\nmetadata:\n  pjp-pack: lang\n  pjp-targets: \"claude agy\" # comment\n---\n",
+        "---\nname: pjp-c\nmetadata: # m\n  pjp-public-export: true\n  pjp-targets: codex\tagy\n---\n",
+        "no frontmatter\nmetadata:\n  pjp-targets: claude\n",
+        "---\nname: pjp-d\nmetadata:\n  nested:\n    pjp-targets: claude\n---\n",
+    ];
     let mut nix_list = String::from("[ ");
-    let mut ours = Vec::new();
-    for agent in dotfiles_win::agent_render::Agent::ALL {
-        for one_password in [true, false] {
-            ours.push(
-                dotfiles_win::agent_render::render_markdown(
-                    sample,
-                    agent,
-                    Some("/opt/skills/pjp-x/"),
-                    Some(Host { one_password }),
-                )
-                .unwrap(),
-            );
-            nix_list.push_str(&format!(
-                "(ar.renderMarkdown {{ target = {}; text = {}; skillDir = {}; host = {{ onePassword = {one_password}; }}; }}) ",
-                nix_str(agent.as_str()),
-                nix_str(sample),
-                nix_str("/opt/skills/pjp-x/")
-            ));
-        }
-    }
-    // composeInstructions も同じ (共通指示の @host)
-    for one_password in [true, false] {
-        ours.push(
-            dotfiles_win::agent_render::compose_instructions(
-                "# head\n",
-                sample,
-                None,
-                dotfiles_win::agent_render::Agent::Claude,
-                Host { one_password },
-            )
-            .unwrap(),
-        );
-        nix_list.push_str(&format!(
-            "(ar.composeInstructions {{ target = \"claude\"; headFile = builtins.toFile \"head.md\" \"# head\\n\"; commonFile = builtins.toFile \"common.md\" {}; host = {{ onePassword = {one_password}; }}; }}) ",
-            nix_str(sample)
-        ));
+    for doc in docs {
+        nix_list.push_str(&format!("(st.skillTargets {}) ", nix_str(doc)));
     }
     nix_list.push(']');
-    let linux: Vec<String> = serde_json::from_value(eval_nix(&nix_list)).unwrap();
-    assert_eq!(ours, linux);
-
-    let targets_doc = "---\nname: pjp-pack-hc\nmetadata:\n  pjp-targets: claude\n---\n";
-    let linux_targets: Vec<String> = serde_json::from_value(eval_nix(&format!(
-        "ar.skillTargets {}",
-        nix_str(targets_doc)
-    )))
-    .unwrap();
-    let rust_targets: Vec<String> = dotfiles_win::agent_render::skill_targets(targets_doc)
-        .unwrap()
-        .into_iter()
-        .map(|a| a.as_str().to_string())
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; lib = flake.inputs.nixpkgs.lib; st = import (/. + \"{dir}/lib/skill-targets.nix\") {{ inherit lib; }}; in {nix_list}"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let linux: Vec<Vec<String>> =
+        serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない");
+    let ours: Vec<Vec<String>> = docs
+        .iter()
+        .map(|doc| {
+            dotfiles_win::agent_render::skill_targets(doc)
+                .unwrap()
+                .into_iter()
+                .map(|a| a.as_str().to_string())
+                .collect()
+        })
         .collect();
-    assert_eq!(rust_targets, linux_targets);
+    assert_eq!(ours, linux);
 }
 
-/// `@host` を決めるホストの値 (agent_render::Host::of) が、同じ値の Linux の dotfiles.onePassword.enable と同じ (on・off・グループ all の既定。
-/// グループを選ばないと、どちらも minimum の既定で off)
+/// `@host` を決めるホストの値 (agent_render::host_of) が、同じ値の Linux の dotfiles.onePassword.enable・privateSkills.enable・
+/// devTracker.enable と同じ (on・off・グループ all の既定。グループを選ばないと、どれも minimum の既定で off)
 #[test]
 fn render_host_matches_nix() {
     if !nix_available() {
@@ -968,15 +890,24 @@ fn render_host_matches_nix() {
             "[tools]\nonePassword = false\n",
         ),
         ("{ group = \"all\"; }", "group = \"all\"\n"),
+        (
+            "{ group = \"all\"; devTracker.enable = false; }",
+            "group = \"all\"\n[tools]\ndevTracker = false\n",
+        ),
+        (
+            "{ group = \"all\"; onePassword.enable = false; privateSkills.enable = false; devTracker.enable = false; }",
+            "group = \"all\"\n[tools]\nonePassword = false\nprivateSkills = false\ndevTracker = false\n",
+        ),
     ];
     let mut nix_list = String::from("[ ");
     for (args, _) in &cases {
-        nix_list.push_str(&format!("(enableOf {args}) "));
+        nix_list.push_str(&format!("(hostOf {args}) "));
     }
     nix_list.push(']');
     let full = format!(
         "let flake = builtins.getFlake \"path:{dir}\"; \
-         enableOf = args: (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.dotfiles.onePassword.enable; \
+         hostOf = args: let d = (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.dotfiles; \
+         in [ d.onePassword.enable d.privateSkills.enable d.devTracker.enable ]; \
          in {nix_list}"
     );
     let out = Command::new("nix")
@@ -989,20 +920,25 @@ fn render_host_matches_nix() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let linux: Vec<bool> =
+    let linux: Vec<Vec<bool>> =
         serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない");
-    let ours: Vec<bool> = cases
+    let ours: Vec<Vec<bool>> = cases
         .iter()
         .map(|(_, toml_text)| {
-            dotfiles_win::agent_render::Host::of(
+            let h = dotfiles_win::agent_render::host_of(
                 &parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap(),
-            )
-            .one_password
+            );
+            vec![h.one_password, h.private_skills, h.dev_tracker]
         })
         .collect();
     assert_eq!(ours, linux);
-    // on と off の両方がある (どちらかに寄った比べ方になっていない)
-    assert!(linux.contains(&true) && linux.contains(&false));
+    // 3 つの条件それぞれに on と off の両方がある (どちらかに寄った比べ方になっていない)
+    for i in 0..3 {
+        assert!(
+            linux.iter().any(|h| h[i]) && linux.iter().any(|h| !h[i]),
+            "{i}: {linux:?}"
+        );
+    }
 }
 
 /// `claude-skill-overrides` の host option の key と順・値が、同じ組み合わせの Linux の `claude.nix` が書く
