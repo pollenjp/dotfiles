@@ -78,6 +78,7 @@ pub mod ssh_config;
 pub mod ssh_known_hosts;
 pub mod sshd_allow;
 pub mod sshd_keys;
+pub mod sshd_ports;
 pub mod starship_init;
 pub mod superpowers_skills;
 pub mod t3_code_settings;

@@ -27,7 +27,7 @@
 #     出す (値の制御文字は \n などの字にして出す)。runner の手順 sshd が書く形
 #     (win/runner/src/steps/sshd_allow.rs の copy_text と同じ) を読める。使う値は、写しの値があればそれ、無ければ既定 (流したユーザーと、
 #     tailnet と localhost)
-#   - 管理者で起動し直すとき (Invoke-Elevated)、子にユーザーと送り元の写しの場所と流したユーザーを渡す
+#   - 管理者で起動し直すとき (Invoke-Elevated)、子にユーザーと送り元の写しと tailnet から開けるポートの写しの場所と、流したユーザーを渡す
 #   - 起動し直す host: 今の pwsh が MSIX なら MSI の pwsh を使い、それも無く普段のアカウントが管理者でなければ UAC を出さずに止めて ※ を出す
 #     (管理者かはトークンのグループの SID の BUILTIN\Administrators。deny-only でも管理者)。子がログを書かずに落ちたら終了コードを出す。
 #     昇格した側で winget が無ければ、そのアカウントと登録の手 (Add-AppxPackage -RegisterByFamilyName) を書き、Server を足さずに止まる
@@ -71,6 +71,22 @@
 #     sshd_config は比べず、読めない値と、ホストの値を直す締めの行を出す。写しに allowUsers があれば、流したユーザーの名前は検めない
 #   - 管理者の段は、写しのユーザーと送り元で sshd_config を書き、書いた値をログに出す。写しに読めない値 (末尾の改行も) があれば何も変えずに
 #     止まる
+#   - tailnet から開けるポートの送り元: tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、Match Address と同じ書き方のアドレスか CIDR だけを
+#     通す。例は見本 (fixtures/tailnet-senders.json) を読み、runner の検めと同じ答えになる (runner の試験も同じ見本を読む)
+#   - tailnet から開けるポートの写し (JSON) の読み方: 欄が無い・null・[] は開けるポート無し、list はポートの小さい順。ポートは 1〜65535 の整数で
+#     22 でなく、2 度書かない。送り元は 1 つ以上で、tailnet の中。読めない値は、何番目のどの値かを出す。runner の手順 sshd が書く写し
+#     (fixtures/tailnet-tcp-ports.json。runner の試験が copy_text と 1 バイトも違わないことを見る) を読める。写しが無ければ開けるポートは無い
+#   - 拒否の規則: 開けるポートが無ければ、前と同じ 3 つ (名前・表示の名前・ポート・アドレスの字まで)。あれば、tailnet の拒否のポートから外し
+#     (表示の名前にも並べる)、ポートごとに、tailnet のうち送り元でないアドレスから (宛先を問わない。送り元が tailnet の全部を覆えば置かない) と、
+#     tailnet と localhost の外から来る TCP の拒否の規則を足す。送り元でないアドレスは、送り元と合わせて tailnet をちょうど覆い、重ならない。
+#     グループにあって今の形に無い dotfiles の規則 (外したポート・仮の名前) を要らないものとして選ぶ
+#   - 判定の開けるポート: 規則まで揃っていれば 0 で、ポートと送り元を ※ で出す。規則が前の形なら作り直す規則を、外したポートの規則が残って
+#     いれば要らない規則を ⚠ で出す。写しに読めない値があれば、規則を比べず、揃えずに 1 で止まり、ホストの値を直す締めの行を出す。写しが無い
+#     ときの表は写しを持つ前と同じ
+#   - 管理者の段の Windows Firewall (規則の偽物で流す): 揃っていれば触らない。開けるポートを足すと、そのポートの規則を先に作り、tailnet の
+#     拒否の規則は仮の名前で作ってから前の規則を消して名前を替える。外すと、tailnet の拒否の規則で塞いでから、そのポートの規則を消す。前に
+#     止まったときの仮の名前の規則は先に消すか、要らないものとして消す。作るのに落ちたら前の規則を消さずに止まる。写しに読めない値があれば
+#     何も変えない
 #   - MSI から読む GUID と、レジストリから読む MSI の名前の検めも、末尾に改行の付いた値を断る
 #   - 書き換える前の sshd -t の試し: 管理者の段は、中身を書き換えるときだけ試す (ProgramData の ssh の下で)。断られたら書き換えず・起こし直さず
 #     ・記録も書かずに止まり、sshd -t の出力を出す。通れば書き換えて起こし直す。sshd.exe がまだ無ければ試せないと出し、止めずに書く。
@@ -530,6 +546,128 @@ Test-Case 'tailnet と localhost の外にかかる送り元を見分ける (拒
     }
 }
 
+# Test-TailnetAddress: tailnet から開けるポートの送り元に書けるか。例は runner の試験 (win/runner/src/host.rs) と同じ見本を読む
+$fixtures = Join-Path $PSScriptRoot 'fixtures'
+$senders = [IO.File]::ReadAllText((Join-Path $fixtures 'tailnet-senders.json'), [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+Test-Case '見本の送り元: ok はどれも通し、bad はどれも断る (runner の検めと同じ答え)' "$(@($senders.ok).Count) 0" {
+    $passed = @(@($senders.ok) | Where-Object { Test-TailnetAddress -Address $_ })
+    $wrong = @(@($senders.bad) | Where-Object { Test-TailnetAddress -Address $_ })
+    "$($passed.Count) $($wrong.Count)"
+    # 外れた値を出す (落ちたときに見分ける)
+    foreach ($a in @(@($senders.ok) | Where-Object { -not (Test-TailnetAddress -Address $_) })) { "ok なのに断った: $(ConvertTo-ShownValue $a)" }
+    foreach ($a in $wrong) { "bad なのに通した: $(ConvertTo-ShownValue $a)" }
+}
+Test-Case '見本の送り元は、範囲の境 (100.64.0.0/10・fd7a:115c:a1e0::/48 の端の内と外) と、書き方の誤りの両方を持つ' 'True True True True' {
+    @($senders.ok) -contains '100.127.255.255'
+    @($senders.bad) -contains '100.128.0.0'
+    @($senders.bad) -contains 'fd7a:115c:a1e1::'
+    @($senders.bad) -contains "100.64.0.10`n"
+}
+
+# ConvertFrom-PortsCopy・Read-PortsCopy: tailnet から開けるポートの写し
+function Get-Ports { param([string]$Json) ConvertFrom-PortsCopy -Json ($Json | ConvertFrom-Json) }
+function Format-Ports {
+    param($P)
+    $list = @($P.Ports | ForEach-Object { "$($_.Port)=$(@($_.From) -join ',')" }) -join ';'
+    "[$list] $(@($P.Bad).Count)"
+}
+Test-Case '欄が無い・null・[] なら開けるポートは無い。list はポートの小さい順にそろえる' '[] 0|[] 0|[] 0|[8443=100.64.0.10,fd7a:115c:a1e0::10;50000=100.100.0.0/16] 0' {
+    @(
+        Format-Ports (Get-Ports '{"version":1}')
+        Format-Ports (Get-Ports '{"version":1,"tailnetTcpPorts":null}')
+        Format-Ports (Get-Ports '{"version":1,"tailnetTcpPorts":[]}')
+        Format-Ports (Get-Ports '{"version":1,"tailnetTcpPorts":[{"port":50000,"from":["100.100.0.0/16"]},{"port":8443,"from":["100.64.0.10","fd7a:115c:a1e0::10"]}]}')
+    ) -join '|'
+}
+Test-Case '送り元が 1 つでも list のまま (崩れて文字列にならない)・ポートは数' 'True 1 Int32' {
+    $p = @((Get-Ports '{"version":1,"tailnetTcpPorts":[{"port":8443,"from":["100.64.0.10"]}]}').Ports)[0]
+    $p.From -is [array]; @($p.From).Count; $p.Port.GetType().Name
+}
+Test-Case '書けないポート (0・22・65536・字・小数・無い) と、2 度目のポートは、何番目のどの値かを読めない値に出す' @(
+    'tailnetTcpPorts の 1 番目の port 0 (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 2 番目の port 22 (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 3 番目の port 65536 (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 4 番目の port 8443 (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 5 番目の port 8443.5 (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 6 番目の port  (1〜65535 の整数で、22 でないもの)'
+    'tailnetTcpPorts の 8 番目の port 9000 (同じポートが 2 度ある)'
+) {
+    $json = '{"version":1,"tailnetTcpPorts":[' + (@(
+            '{"port":0,"from":["100.64.0.10"]}'
+            '{"port":22,"from":["100.64.0.10"]}'
+            '{"port":65536,"from":["100.64.0.10"]}'
+            '{"port":"8443","from":["100.64.0.10"]}'
+            '{"port":8443.5,"from":["100.64.0.10"]}'
+            '{"from":["100.64.0.10"]}'
+            '{"port":9000,"from":["100.64.0.10"]}'
+            '{"port":9000,"from":["100.64.0.20"]}'
+        ) -join ',') + ']}'
+    @((Get-Ports $json).Bad)
+}
+Test-Case '送り元が無い・空・list でない・tailnet の外・書き方の誤り (末尾の改行も)・字でない値は読めない値 (値の改行は \n の字に、字でない値は JSON の形にして出す)' @(
+    'tailnetTcpPorts の 1 番目の from (送り元の list。1 つ以上)'
+    'tailnetTcpPorts の 2 番目の from (送り元の list。1 つ以上)'
+    'tailnetTcpPorts の 3 番目の from (送り元の list。1 つ以上)'
+    'tailnetTcpPorts の 4 番目の from の 192.0.2.10 (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
+    'tailnetTcpPorts の 4 番目の from の 100.64.0.10\n (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
+    'tailnetTcpPorts の 5 番目の from の 1 (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
+    'tailnetTcpPorts の 6 番目の from の ["100.64.0.10"] (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)'
+    '0'
+) {
+    $p = Get-Ports ('{"version":1,"tailnetTcpPorts":[' + (@(
+                '{"port":8001}'
+                '{"port":8002,"from":[]}'
+                '{"port":8003,"from":"100.64.0.10"}'
+                '{"port":8004,"from":["100.64.0.20","192.0.2.10","100.64.0.10\n"]}'
+                '{"port":8005,"from":[1]}'
+                '{"port":8006,"from":[["100.64.0.10"]]}'
+            ) -join ',') + ']}')
+    @($p.Bad)
+    @($p.Ports).Count
+}
+Test-Case 'version が 1 でない・object でない・tailnetTcpPorts が list でない・要素が object でないは読めない' 'version が 1 でない|JSON の object でない|tailnetTcpPorts が list でも null でもない|tailnetTcpPorts の 1 番目が object でない' {
+    @(
+        (Get-Ports '{"version":2,"tailnetTcpPorts":[]}').Bad
+        (Get-Ports '[1]').Bad
+        (Get-Ports '{"version":1,"tailnetTcpPorts":{"8443":["100.64.0.10"]}}').Bad
+        (Get-Ports '{"version":1,"tailnetTcpPorts":[8443]}').Bad
+    ) -join '|'
+}
+Test-Case 'runner の手順 sshd が書く写し (見本) を読め、無い写し・場所が空は Managed が偽 (開けるポートは無い)、壊れた JSON は読めない値' @(
+    'True [8443=100.64.0.10,fd7a:115c:a1e0::10,100.64.0.20,fd7a:115c:a1e0::20;50000=100.100.0.0/16] 0'
+    'False [] 0'
+    'False [] 0'
+    'True [] 1'
+) {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("sshd-ports-" + [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Path $dir
+    try {
+        # 見本は win/runner/src/steps/sshd_ports.rs の copy_text が書く中身と 1 バイトも違わない (runner の試験が突き合わせる)
+        $r = Read-PortsCopy -Path (Join-Path $fixtures 'tailnet-tcp-ports.json')
+        $none = Read-PortsCopy -Path (Join-Path $dir 'none.json')
+        $empty = Read-PortsCopy -Path ''
+        $path = Join-Path $dir 'tailnet-tcp-ports.json'
+        [IO.File]::WriteAllText($path, '{ broken', [Text.UTF8Encoding]::new($false))
+        $broken = Read-PortsCopy -Path $path
+        "$($r.Managed) $(Format-Ports $r)"
+        "$($none.Managed) $(Format-Ports $none)"
+        "$($empty.Managed) $(Format-Ports $empty)"
+        "$($broken.Managed) $(Format-Ports $broken)"
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}
+$portsNone = [pscustomobject]@{ Managed = $false; Ports = @(); Bad = @(); Path = 'C:\Users\alice\AppData\Local\dotfiles\sshd\tailnet-tcp-ports.json' }
+function New-PortsCopy {
+    param([object[]]$Ports = @(), [string[]]$Bad = @())
+    [pscustomobject]@{ Managed = $true; Ports = @($Ports); Bad = @($Bad); Path = $portsNone.Path }
+}
+function New-OpenPort { param([int]$Port, [string[]]$From) [pscustomobject]@{ Port = $Port; From = @($From) } }
+Test-Case '開けるポートの ※ の行は、ポートごとに TCP の番号と送り元 (ホストの値)' '※ tailnet から開けるポート: TCP 8443 (送り元: 100.64.0.10・fd7a:115c:a1e0::10) (ホストの値)|※ tailnet から開けるポート: TCP 50000 (送り元: 100.100.0.0/16) (ホストの値)' {
+    @(Get-TailnetPortsNotes -Ports @((New-OpenPort 8443 @('100.64.0.10', 'fd7a:115c:a1e0::10')), (New-OpenPort 50000 @('100.100.0.0/16')))) -join '|'
+}
+Test-Case '開けるポートが無ければ ※ の行も無い' 0 { @(Get-TailnetPortsNotes -Ports @()).Count }
+
 # Get-KeyLabel・Test-KeyWithoutFrom: 表に出す名札と from= の有無
 Test-Case '名札はコメントと鍵の種類 (from= があれば何も添えない)' 'phone (Herdr) (ssh-ed25519)' { Get-KeyLabel -Line $key1 }
 Test-Case 'コメントが無ければ base64 の末尾 8 字。from= が無ければ添える' '…xample02 (ssh-ed25519・from= 無し)' { Get-KeyLabel -Line $key2 }
@@ -671,6 +809,128 @@ Test-Case '無効・許可・Private だけ・22 番を含むポート・別の�
     Test-FirewallRuleMatch -Spec $specs[0] -Rule (New-RuleFacts -Spec $specs[0] -Change @{ Profile = 'Private' })
     Test-FirewallRuleMatch -Spec $specs[0] -Rule (New-RuleFacts -Spec $specs[0] -Change @{ LocalPort = @('1-65535') })
     Test-FirewallRuleMatch -Spec $specs[0] -Rule (New-RuleFacts -Spec $specs[0] -Change @{ LocalAddress = @('Any') })
+}
+# 開けるポートが無ければ、規則は開けるポートを持つ前と 1 バイトも違わない (値の無いホストは、揃え直さずに済む)
+function Format-Spec { param($S) "$($S.Name)|$($S.DisplayName)|$($S.Protocol)|$(@($S.LocalPort) -join ',')|$(@($S.LocalAddress) -join ',')|$(@($S.RemoteAddress) -join ',')" }
+Test-Case '開けるポートが無ければ、拒否の規則は前と同じ 3 つ (名前・表示の名前・ポート・アドレスの字まで)' @(
+    'dotfiles-sshd-tailnet-tcp|dotfiles: tailnet から来る TCP の 22 番以外を拒否 (sshd)|TCP|1-21,23-65535|100.64.0.0/10,fd7a:115c:a1e0::/48|Any'
+    'dotfiles-sshd-tailnet-udp|dotfiles: tailnet から来る UDP を拒否 (sshd)|UDP|Any|100.64.0.0/10,fd7a:115c:a1e0::/48|Any'
+    'dotfiles-sshd-outside-tcp22|dotfiles: tailnet と localhost の外から来る TCP の 22 番を拒否 (sshd)|TCP|22|Any|0.0.0.0-100.63.255.255,100.128.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff,fd7a:115c:a1e1::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+    'True'
+) {
+    $none = @(Get-SshdFirewallSpecs)
+    $none | ForEach-Object { Format-Spec $_ }
+    (@($none | ForEach-Object { Format-Spec $_ }) -join "`n") -ceq (@(Get-SshdFirewallSpecs -Ports @() | ForEach-Object { Format-Spec $_ }) -join "`n")
+}
+
+# Get-TailnetTcpLocalPorts: tailnet の拒否の規則のポート (1〜65535 から 22 番と開けるポートを除く)
+Test-Case 'tailnet の拒否のポートは、22 番と開けるポートを除いた残り (1 つだけ残る所はポートの字、重なりは 1 つに)' @(
+    '1-21,23-65535'
+    '1-21,23-8442,8444-65535'
+    '1-21,23-8442,8445-65535'
+    '2-20,24-65534'
+    '1,3-21,23-65535'
+    '1-21,23-65533,65535'
+    '1-21,23-8442,8444-65535'
+) {
+    @(Get-TailnetTcpLocalPorts -Open @()) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(8443)) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(8444, 8443)) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(1, 21, 23, 65535)) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(2)) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(65534)) -join ','
+    @(Get-TailnetTcpLocalPorts -Open @(8443, 8443)) -join ','
+}
+
+# ConvertTo-AddressText・Get-AddressComplement: 送り元でない tailnet のアドレス
+Test-Case '数の区間の値をアドレスの字に戻す (IPv4・IPv6 の端と、0 の続きを縮めた形)' '100.64.0.0 100.127.255.255 fd7a:115c:a1e0:: fd7a:115c:a1e0::f 0.0.0.0 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff' {
+    foreach ($a in @('100.64.0.0', '100.127.255.255', 'fd7a:115c:a1e0::', 'fd7a:115c:a1e0:0:0:0:0:f', '0.0.0.0', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')) {
+        $iv = ConvertTo-AddressInterval -Address $a
+        ConvertTo-AddressText -Family $iv.Family -Value $iv.Lo
+    }
+}
+$senderSet = @('100.64.0.10', 'fd7a:115c:a1e0::10', '100.64.0.20', 'fd7a:115c:a1e0::20')
+Test-Case 'tailnet から送り元を除いた残り: IPv4 → IPv6、小さい順の範囲' @(
+    '100.64.0.0-100.64.0.9'
+    '100.64.0.11-100.64.0.19'
+    '100.64.0.21-100.127.255.255'
+    'fd7a:115c:a1e0::-fd7a:115c:a1e0::f'
+    'fd7a:115c:a1e0::11-fd7a:115c:a1e0::1f'
+    'fd7a:115c:a1e0::21-fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff'
+) { Get-AddressComplement -Within $script:TailnetAddresses -Except $senderSet }
+Test-Case '残りと送り元を合わせると tailnet をちょうど覆い、重ならない (区間の大きさの和が tailnet の大きさと同じ)' 'True True True' {
+    $rest = @(Get-AddressComplement -Within $script:TailnetAddresses -Except $senderSet)
+    (Get-Canon (@($rest) + $senderSet)) -eq (Get-Canon $script:TailnetAddresses)
+    foreach ($family in @('InterNetwork', 'InterNetworkV6')) {
+        $total = [System.Numerics.BigInteger]::Zero
+        foreach ($a in (@($rest) + $senderSet)) {
+            $iv = ConvertTo-AddressInterval -Address $a
+            if ($iv.Family -eq $family) { $total = $total + ($iv.Hi - $iv.Lo + 1) }
+        }
+        $whole = [System.Numerics.BigInteger]::Zero
+        foreach ($t in $script:TailnetAddresses) {
+            $iv = ConvertTo-AddressInterval -Address $t
+            if ($iv.Family -eq $family) { $whole = $whole + ($iv.Hi - $iv.Lo + 1) }
+        }
+        $total -eq $whole
+    }
+}
+Test-Case '1 つだけ残る所は IP の字・端の送り元・重なった送り元・CIDR の送り元・IPv4 だけの送り元 (IPv6 は全部残る)' @(
+    '100.64.0.1-100.64.0.9|100.64.0.11|100.64.0.13-100.127.255.254'
+    '100.64.1.0-100.127.255.255'
+    '100.64.0.0-100.99.255.255|100.101.0.0-100.127.255.255|fd7a:115c:a1e0::-fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff'
+) {
+    @(Get-AddressComplement -Within $script:TailnetAddresses -Except @('100.64.0.0', '100.64.0.10', '100.64.0.12', '100.127.255.255', 'fd7a:115c:a1e0::/48')) -join '|'
+    @(Get-AddressComplement -Within $script:TailnetAddresses -Except @('100.64.0.0/24', '100.64.0.10', 'fd7a:115c:a1e0::/48')) -join '|'
+    @(Get-AddressComplement -Within $script:TailnetAddresses -Except @('100.100.0.0/16')) -join '|'
+}
+Test-Case '送り元が tailnet の全部を覆えば、残りは無い' 0 {
+    @(Get-AddressComplement -Within $script:TailnetAddresses -Except @('fd7a:115c:a1e0::/48', '100.64.0.0/10')).Count
+}
+
+# Get-SshdFirewallSpecs (開けるポートあり)・Test-FirewallRuleMatch・Select-StaleFirewallRuleNames
+$openPorts = @((New-OpenPort 50000 @('100.100.0.0/16')), (New-OpenPort 8443 $senderSet))
+$portSpecs = @(Get-SshdFirewallSpecs -Ports $openPorts)
+Test-Case '開けるポートがあれば、元の 3 つの後ろに、ポートの小さい順に tailnet・outside の規則を足す (OpenPort はそのポート)' @(
+    'dotfiles-sshd-tailnet-tcp: dotfiles-sshd-tailnet-udp: dotfiles-sshd-outside-tcp22: dotfiles-sshd-tailnet-tcp8443:8443 dotfiles-sshd-outside-tcp8443:8443 dotfiles-sshd-tailnet-tcp50000:50000 dotfiles-sshd-outside-tcp50000:50000'
+) { (@($portSpecs | ForEach-Object { "$($_.Name):$($_.OpenPort)" }) -join ' ') }
+Test-Case 'tailnet の拒否の規則は、22 番と開けるポートを外し、表示の名前にも並べる (アドレスは前と同じ)' 'dotfiles: tailnet から来る TCP の 22 番・8443 番・50000 番以外を拒否 (sshd)|1-21,23-8442,8444-49999,50001-65535|100.64.0.0/10,fd7a:115c:a1e0::/48|Any' {
+    $s = $portSpecs[0]
+    "$($s.DisplayName)|$(@($s.LocalPort) -join ',')|$(@($s.LocalAddress) -join ',')|$(@($s.RemoteAddress) -join ',')"
+}
+Test-Case 'ポートの tailnet の規則: そのポートの TCP を、宛先を問わず、tailnet のうち送り元でないアドレスから来たら拒否' @(
+    'TCP|8443|Any|True|dotfiles: tailnet のうち送り元でないアドレスから来る TCP の 8443 番を拒否 (sshd)'
+) {
+    $s = $portSpecs[3]
+    $want = Get-Canon @(Get-AddressComplement -Within $script:TailnetAddresses -Except $senderSet)
+    "$($s.Protocol)|$(@($s.LocalPort) -join ',')|$(@($s.LocalAddress) -join ',')|$((Get-Canon @($s.RemoteAddress)) -eq $want)|$($s.DisplayName)"
+}
+Test-Case 'ポートの outside の規則: outside-tcp22 と同じ送り元の範囲 (tailnet と localhost の外) から、そのポートに来る TCP を拒否' 'TCP|8443|Any|True|dotfiles: tailnet と localhost の外から来る TCP の 8443 番を拒否 (sshd)' {
+    $s = $portSpecs[4]
+    "$($s.Protocol)|$(@($s.LocalPort) -join ',')|$(@($s.LocalAddress) -join ',')|$((@($s.RemoteAddress) -join ',') -ceq (@($script:OutsideAddresses) -join ','))|$($s.DisplayName)"
+}
+Test-Case '送り元が tailnet の全部を覆うポートは、outside の規則だけ (止める tailnet のアドレスが無い)' 'dotfiles-sshd-tailnet-tcp dotfiles-sshd-tailnet-udp dotfiles-sshd-outside-tcp22 dotfiles-sshd-outside-tcp8443' {
+    @(Get-SshdFirewallSpecs -Ports @(New-OpenPort 8443 @('100.64.0.0/10', 'fd7a:115c:a1e0::/48')) | ForEach-Object { $_.Name }) -join ' '
+}
+Test-Case '作ったとおりのポートの規則は同じ。送り元が違う・宛先を絞った・ほかのポートの規則は同じでない' 'True True True True False False False' {
+    $portSpecs | Select-Object -Skip 3 | ForEach-Object { Test-FirewallRuleMatch -Spec $_ -Rule (New-RuleFacts -Spec $_) }
+    $other = @(Get-SshdFirewallSpecs -Ports @(New-OpenPort 8443 @('100.64.0.10')))[3]
+    Test-FirewallRuleMatch -Spec $portSpecs[3] -Rule (New-RuleFacts -Spec $other)
+    Test-FirewallRuleMatch -Spec $portSpecs[3] -Rule (New-RuleFacts -Spec $portSpecs[3] -Change @{ LocalAddress = @('100.64.0.0/255.192.0.0', 'fd7a:115c:a1e0::/48') })
+    Test-FirewallRuleMatch -Spec $portSpecs[3] -Rule (New-RuleFacts -Spec $portSpecs[5])
+}
+Test-Case '今の形に無い dotfiles の規則 (外したポート・仮の名前) だけを、名前の順に要らないものとして選ぶ (ほかの規則と、dotfiles が付ける形の外の名前 (wildcard の字・大文字・空白) は選ばない)' @(
+    'dotfiles-sshd-outside-tcp8443|dotfiles-sshd-tailnet-tcp.dotfiles-new|dotfiles-sshd-tailnet-tcp8443'
+    'dotfiles-sshd-tailnet-tcp.dotfiles-new'
+    ''
+) {
+    # Remove-NetFirewallRule の -Name は * ? [ ] を wildcard と読むので、その字を含む名前を選ぶと dotfiles のほかの規則まで消える
+    $names = @($specs | ForEach-Object { $_.Name }) + @('dotfiles-sshd-tailnet-tcp8443', 'dotfiles-sshd-outside-tcp8443', 'dotfiles-sshd-tailnet-tcp.dotfiles-new', 'Example App (TCP 8443)', 'other-dotfiles-sshd-x',
+        'dotfiles-sshd-*', 'dotfiles-sshd-[a-z]*', 'dotfiles-sshd-tcp?', 'DOTFILES-SSHD-TAILNET-TCP9000', 'dotfiles-sshd-x y', 'dotfiles-sshd-tailnet-tcp.dotfiles-new.dotfiles-new')
+    @(Select-StaleFirewallRuleNames -Names $names -Specs $specs) -join '|'
+    $withPort = @(Get-SshdFirewallSpecs -Ports @(New-OpenPort 8443 $senderSet))
+    @(Select-StaleFirewallRuleNames -Names $names -Specs $withPort) -join '|'
+    @(Select-StaleFirewallRuleNames -Names @($specs | ForEach-Object { $_.Name }) -Specs $specs) -join '|'
 }
 
 # Test-AdminOnlyAcl: 鍵のファイルの権限
@@ -965,10 +1225,12 @@ function New-Facts {
         Record           = [pscustomobject]@{ ConfigSha = $null; KeysSha = $null }
         Copy             = [pscustomobject]@{ Managed = $true; Lines = @($key1); Bad = @(); Path = $copyPath }
         Allow            = $allowNone
+        Ports            = $portsNone
         FirewallReadable = $true
         FirewallError    = $null
         FirewallProfiles = @(New-Profiles)
         Rules            = $rules
+        GroupRules       = @(Get-SshdFirewallSpecs | ForEach-Object { $_.Name })
         AllowReadable    = $true
         AllowError       = $null
         AllowRules       = @()
@@ -1137,6 +1399,67 @@ Test-Case '22 番の許可が読めなければ、その行だけ ⚠ で読め�
     Get-SshdExitCode -Verdict (Get-SshdVerdict -Facts $f)
     [bool](@(Format-SshdState -Verdict (Get-SshdVerdict -Facts $f) | Where-Object { $_.Text -eq '  拒否の規則      : 3 つとも揃っている (グループ dotfiles (sshd))' }).Count -eq 1)
 }
+# 判定の tailnet から開けるポート (写しの値で作る拒否の規則と比べる。グループにあって今の形に無い規則は要らないもの)
+function New-RuleTable {
+    param([object[]]$Specs)
+    $t = @{}
+    foreach ($s in @($Specs)) { $t[$s.Name] = New-RuleFacts -Spec $s }
+    $t
+}
+$open8443 = @(New-OpenPort 8443 @('100.64.0.10', 'fd7a:115c:a1e0::10'))
+$specs8443 = @(Get-SshdFirewallSpecs -Ports $open8443)
+Test-Case '開けるポートの規則まで揃っていれば 0 で、数えた規則の数と、開けるポートと送り元を ※ で出す' @(
+    '0'
+    '  拒否の規則      : 5 つとも揃っている (グループ dotfiles (sshd))'
+    '※ tailnet から開けるポート: TCP 8443 (送り元: 100.64.0.10・fd7a:115c:a1e0::10) (ホストの値)'
+) {
+    $f = New-Facts -Change @{ Ports = (New-PortsCopy -Ports $open8443); Rules = (New-RuleTable -Specs $specs8443); GroupRules = @($specs8443 | ForEach-Object { $_.Name }) }
+    Get-SshdExitCode -Verdict (Get-SshdVerdict -Facts $f)
+    @(Format-SshdState -Verdict (Get-SshdVerdict -Facts $f) | Where-Object { $_.Text -like '*拒否の規則*' } | ForEach-Object Text)
+    @(Get-Notes $f | Where-Object { $_ -like '※ tailnet から*' })
+}
+Test-Case '写しに開けるポートを書いたが、規則がまだ前の形なら、作り直す規則を出して 1 (Install-Sshd で揃える)' @(
+    '1'
+    '⚠ 拒否の規則      : 無い・違うものが 3 つ (dotfiles-sshd-tailnet-tcp・dotfiles-sshd-tailnet-tcp8443・dotfiles-sshd-outside-tcp8443) → 作り直す'
+    'True'
+) {
+    $f = New-Facts -Change @{ Ports = (New-PortsCopy -Ports $open8443) }
+    $v = Get-SshdVerdict -Facts $f
+    Get-SshdExitCode -Verdict $v
+    Get-WarnRows $f
+    (Get-SshdCheckMessage -Verdict $v).Contains('→ Install-Sshd で揃える')
+}
+Test-Case '開けるポートから外したポートの規則が残っていれば、要らないものとして出す (前の形と違う規則と並べるときは「。」で続ける)' @(
+    '⚠ 拒否の規則      : 要らないものが 2 つ (dotfiles-sshd-outside-tcp8443・dotfiles-sshd-tailnet-tcp8443) → 消す'
+    '⚠ 拒否の規則      : 無い・違うものが 1 つ (dotfiles-sshd-tailnet-tcp) → 作り直す。要らないものが 2 つ (dotfiles-sshd-outside-tcp8443・dotfiles-sshd-tailnet-tcp8443) → 消す'
+    '1'
+) {
+    $left = @($specs8443 | ForEach-Object { $_.Name })
+    $stale = New-Facts -Change @{ GroupRules = $left }
+    Get-WarnRows $stale
+    $both = New-Facts -Change @{ GroupRules = $left; Rules = (New-RuleTable -Specs $specs8443) }
+    Get-WarnRows $both
+    Get-SshdExitCode -Verdict (Get-SshdVerdict -Facts $stale)
+}
+Test-Case '開けるポートの写しに読めない値があれば、規則を比べず、揃えずに 1 で止まり、読めない値とホストの値を直す締めの行を出す' @(
+    '1'
+    'bad-ports'
+    '⚠️ tailnet から開けるポートの写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd.tailnetTcpPorts]) を直して dotfiles apply を流し直す ⚠️'
+    '⚠ 拒否の規則      : tailnet から開けるポートの写しに読めない値があるので、比べない'
+    '※ tailnet から開けるポートの写し (C:\Users\alice\AppData\Local\dotfiles\sshd\tailnet-tcp-ports.json) の読めない値: tailnetTcpPorts の 1 番目の port 22 (1〜65535 の整数で、22 でないもの)'
+) {
+    $f = New-Facts -Change @{ Ports = (New-PortsCopy -Bad @('tailnetTcpPorts の 1 番目の port 22 (1〜65535 の整数で、22 でないもの)')) }
+    $v = Get-SshdVerdict -Facts $f
+    Get-SshdExitCode -Verdict $v
+    $v.Blocked
+    Get-SshdCheckMessage -Verdict $v
+    Get-WarnRows $f
+    @(Get-Notes $f | Where-Object { $_ -like '※ tailnet から*' })
+}
+Test-Case '開けるポートの写しが無い・ポートが無いときの表は、写しを持つ前と同じ (規則の行は 3 つ、※ の行も足さない)' @('  拒否の規則      : 3 つとも揃っている (グループ dotfiles (sshd))', '0') {
+    @(Format-SshdState -Verdict (Get-SshdVerdict -Facts $ok) | Where-Object { $_.Text -like '*拒否の規則*' } | ForEach-Object Text) -join '|'
+    @(Get-Notes (New-Facts -Change @{ Ports = (New-PortsCopy) }) | Where-Object { $_ -like '※ tailnet から*' }).Count
+}
 Test-Case 'server が無くても、22 番の許可が読めないのは 3 のまま (入れる前の確かめを止めない)' 3 {
     Get-SshdExitCode -Verdict (Get-SshdVerdict -Facts (New-Facts -Change @{
                 Server = $false; Service = [pscustomobject]@{ Exists = $false; Status = $null; StartType = $null }
@@ -1258,7 +1581,11 @@ function Invoke-FixScenario {
     # $ServerInstalled: 始めから sshd.exe とサービス sshd (動いていて自動) がある形 (入った後に値を変えて揃え直す)。$ConfigTest: sshd -t の試し
     # (Invoke-SshdConfigTest) を偽物にして、ok (通す)・reject (断る) を返す。空なら本物 (sshd.exe が無ければ試せないと返す)
     # $NoWinget: 昇格した側に winget が無い形 (UAC で資格情報を入れた別の管理者のアカウントに App Installer が登録されていない)
-    param([int]$MsiExit = 0, [switch]$Plant, $Installed = (New-InstalledFacts), [string]$AllowJson, [switch]$ServerInstalled, [string]$ConfigTest, [switch]$NoWinget)
+    # $PortsJson: tailnet から開けるポートの写し (渡したときだけ置く)。$Firewall: 始めの Windows Firewall の規則 (名前 → New-RuleFacts の形)。
+    # 渡さなければ、開けるポートの無い 3 つが揃った形。規則の偽物 (New・Remove・Rename-NetFirewallRule と、グループの規則の名前) はこれを書き換え、
+    # 打った順を FwCalls に控える
+    param([int]$MsiExit = 0, [switch]$Plant, $Installed = (New-InstalledFacts), [string]$AllowJson, [switch]$ServerInstalled, [string]$ConfigTest, [switch]$NoWinget,
+        [string]$PortsJson, [System.Collections.Specialized.OrderedDictionary]$Firewall, [string]$FailNew)
     Remove-Item -LiteralPath $fixRoot -Recurse -Force -ErrorAction SilentlyContinue
     $pd = Join-Path $fixRoot 'ProgramData'
     $sshDir = Join-Path $pd 'ssh'
@@ -1267,8 +1594,13 @@ function Invoke-FixScenario {
     $null = New-Item -ItemType Directory -Force -Path $sshDir, $install, $state
     [IO.File]::WriteAllText((Join-Path $install 'ssh.exe'), '')
     if ($ServerInstalled) { [IO.File]::WriteAllText((Join-Path $install 'sshd.exe'), '') }
-    # ユーザーと送り元の写し (渡したときだけ置く)
+    # ユーザーと送り元の写しと、tailnet から開けるポートの写し (渡したときだけ置く)
     if ($AllowJson) { [IO.File]::WriteAllText((Join-Path $state 'allow.json'), $AllowJson, [Text.UTF8Encoding]::new($false)) }
+    if ($PortsJson) { [IO.File]::WriteAllText((Join-Path $state 'tailnet-tcp-ports.json'), $PortsJson, [Text.UTF8Encoding]::new($false)) }
+    if (-not $Firewall) {
+        $Firewall = [ordered]@{}
+        foreach ($s in @(Get-SshdFirewallSpecs)) { $Firewall[$s.Name] = New-RuleFacts -Spec $s }
+    }
     Write-TextNoBom -Path (Join-Path $sshDir 'sshd_config') -Text (Get-SshdConfigText -AllowUser 'alice')
     Write-TextNoBom -Path (Join-Path $sshDir 'administrators_authorized_keys') -Text (Get-AdminKeysText -KeyLines @() -Managed $false)
     $world = @{
@@ -1277,6 +1609,8 @@ function Invoke-FixScenario {
         Acls     = @{}
         Services = @{ 'ssh-agent' = [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' } }
         FwRules  = [System.Collections.Generic.List[object]]::new()
+        Firewall = $Firewall
+        FwCalls  = [System.Collections.Generic.List[string]]::new()
         Result   = $null
     }
     if ($ServerInstalled) { $world.Services['sshd'] = [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' } }
@@ -1299,7 +1633,37 @@ function Invoke-FixScenario {
     }
     function Read-FirewallRuleFacts {
         param([string]$Name)
-        New-RuleFacts -Spec (@(Get-SshdFirewallSpecs) | Where-Object { $_.Name -eq $Name })
+        if ($world.Firewall.Contains($Name)) { return $world.Firewall[$Name] }
+        $null
+    }
+    function Get-SshdGroupRuleNames { @($world.Firewall.Keys | ForEach-Object { "$_" }) }
+    function New-NetFirewallRule {
+        param([string]$Name, [string]$DisplayName, [string]$Group, [string]$Direction, [string]$Action, [string]$Profile, [string]$Enabled,
+            [string]$Protocol, [string[]]$LocalPort, [string[]]$LocalAddress, [string[]]$RemoteAddress)
+        if ($world.Firewall.Contains($Name)) { throw "New-NetFirewallRule: $Name はもうある" }
+        # $FailNew: その名前の規則を作るのに落ちる形 (渡した値を Windows Firewall が断ったとき)
+        if ($FailNew -and ($Name -eq $FailNew)) { throw "New-NetFirewallRule: $Name を作れなかった" }
+        $world.FwCalls.Add("New $Name")
+        # Get-NetFirewallAddressFilter が返す形 (IPv4 のサブネットはマスク表記) にして控える
+        $spec = [pscustomobject]@{ Name = $Name; DisplayName = $DisplayName; Protocol = $Protocol; LocalPort = $LocalPort; LocalAddress = $LocalAddress; RemoteAddress = $RemoteAddress }
+        $rule = New-RuleFacts -Spec $spec -Change @{ Enabled = $Enabled; Direction = $Direction; Action = $Action; Profile = $Profile }
+        $rule | Add-Member -NotePropertyName Group -NotePropertyValue $Group
+        $world.Firewall[$Name] = $rule
+    }
+    function Remove-NetFirewallRule {
+        param([string]$Name)
+        if (-not $world.Firewall.Contains($Name)) { throw "Remove-NetFirewallRule: $Name は無い" }
+        $world.FwCalls.Add("Remove $Name")
+        $world.Firewall.Remove($Name)
+    }
+    function Rename-NetFirewallRule {
+        param([string]$Name, [string]$NewName)
+        if ((-not $world.Firewall.Contains($Name)) -or $world.Firewall.Contains($NewName)) { throw "Rename-NetFirewallRule: $Name → $NewName にできない" }
+        $world.FwCalls.Add("Rename $Name → $NewName")
+        $rule = $world.Firewall[$Name]
+        $world.Firewall.Remove($Name)
+        $rule.Name = $NewName
+        $world.Firewall[$NewName] = $rule
     }
     function Get-Acl {
         [CmdletBinding()] param([string]$LiteralPath)
@@ -1377,7 +1741,7 @@ function Invoke-FixScenario {
     $saved = $env:ProgramData
     $env:ProgramData = $pd
     try {
-        $world.Result = Invoke-SshdFix -InstallDir $install -User 'alice' -CopyPath (Join-Path $state 'authorized_keys') -StateDir $state -AllowPath (Join-Path $state 'allow.json')
+        $world.Result = Invoke-SshdFix -InstallDir $install -User 'alice' -CopyPath (Join-Path $state 'authorized_keys') -StateDir $state -AllowPath (Join-Path $state 'allow.json') -PortsPath (Join-Path $state 'tailnet-tcp-ports.json')
     } catch {
         $world.Result = "ERROR: $($_.Exception.Message)"
     } finally {
@@ -1392,6 +1756,8 @@ function Invoke-FixScenario {
         Left     = @(Get-ChildItem -LiteralPath $pd -Filter 'dotfiles-sshd-msi-*' | ForEach-Object { & $mask $_.Name })
         Services = $world.Services
         FwRules  = @($world.FwRules)
+        Firewall = $world.Firewall
+        FwCalls  = @($world.FwCalls)
         Record   = Read-SshdRecord -Dir $state
         Keys     = Read-TextFile -Path (Join-Path $sshDir 'administrators_authorized_keys')
         Config   = Read-TextFile -Path (Join-Path $sshDir 'sshd_config')
@@ -1552,12 +1918,82 @@ try {
         }
         Test-Path -LiteralPath (Join-Path $d 'keep.msi')
     }
+
+    # 管理者の段の Windows Firewall: 開けるポートの規則を先に揃え、元の 3 つを揃え、要らない規則を最後に消す。合わない規則は仮の名前で作ってから
+    # 前の規則を消し、名前を替える (間を空けない)
+    $fwSteps = { param($r) @($r.Steps | Where-Object { $_ -like '拒否の規則を*' }) -join '|' }
+    $fwRulesMatch = {
+        param($r, [object[]]$Want)
+        $names = @($r.Firewall.Keys | ForEach-Object { "$_" })
+        $same = @($Want | Where-Object { Test-FirewallRuleMatch -Spec $_ -Rule $r.Firewall[$_.Name] }).Count -eq @($Want).Count
+        "$same $($names.Count) $(@(Select-StaleFirewallRuleNames -Names $names -Specs $Want).Count)"
+    }
+    $portsJson = '{"version":1,"tailnetTcpPorts":[{"port":8443,"from":["100.64.0.10","fd7a:115c:a1e0::10"]}]}'
+    $noFirewallChange = Invoke-FixScenario -ServerInstalled
+    Test-Case '開けるポートが無く、規則が揃っていれば、Windows Firewall には触らない' @('True', '', 'True 3 0') {
+        $noFirewallChange.Result; @($noFirewallChange.FwCalls) -join '|'; & $fwRulesMatch $noFirewallChange @(Get-SshdFirewallSpecs)
+    }
+    $opened = Invoke-FixScenario -ServerInstalled -PortsJson $portsJson
+    Test-Case '開けるポートを足すと、そのポートの拒否の規則を先に作り、tailnet の拒否の規則は仮の名前で作ってから前の規則を消し、名前を替える' @(
+        'True'
+        'New dotfiles-sshd-tailnet-tcp8443|New dotfiles-sshd-outside-tcp8443|New dotfiles-sshd-tailnet-tcp.dotfiles-new|Remove dotfiles-sshd-tailnet-tcp|Rename dotfiles-sshd-tailnet-tcp.dotfiles-new → dotfiles-sshd-tailnet-tcp'
+        '拒否の規則を作った: dotfiles: tailnet のうち送り元でないアドレスから来る TCP の 8443 番を拒否 (sshd)|拒否の規則を作った: dotfiles: tailnet と localhost の外から来る TCP の 8443 番を拒否 (sshd)|拒否の規則を作り直した: dotfiles: tailnet から来る TCP の 22 番・8443 番以外を拒否 (sshd)'
+    ) { $opened.Result; @($opened.FwCalls) -join '|'; & $fwSteps $opened }
+    Test-Case '足した後の規則は写しの値の形と全部同じで、グループは dotfiles (sshd)。要らない規則は無く、-Check の判定は 0' @('True 5 0|dotfiles (sshd)', '0') {
+        $want = @(Get-SshdFirewallSpecs -Ports @((ConvertFrom-PortsCopy -Json ($portsJson | ConvertFrom-Json)).Ports))
+        (& $fwRulesMatch $opened $want) + '|' + (@($opened.Firewall.Values | Where-Object { $_.PSObject.Properties['Group'] } | ForEach-Object { $_.Group } | Sort-Object -Unique) -join ',')
+        $rules = @{}
+        foreach ($k in $opened.Firewall.Keys) { $rules["$k"] = $opened.Firewall[$k] }
+        $f = New-Facts -Change @{ Ports = (New-PortsCopy -Ports @((ConvertFrom-PortsCopy -Json ($portsJson | ConvertFrom-Json)).Ports)); Rules = $rules; GroupRules = @($opened.Firewall.Keys | ForEach-Object { "$_" }) }
+        Get-SshdExitCode -Verdict (Get-SshdVerdict -Facts $f)
+    }
+    $before = [ordered]@{}
+    foreach ($s in @(Get-SshdFirewallSpecs -Ports @(New-OpenPort 8443 @('100.64.0.10', 'fd7a:115c:a1e0::10')))) { $before[$s.Name] = New-RuleFacts -Spec $s }
+    $closed = Invoke-FixScenario -ServerInstalled -Firewall $before
+    Test-Case '開けるポートを外すと、tailnet の拒否の規則で塞いでから、そのポートの規則を消す (残るのは元の 3 つ)' @(
+        'True'
+        'New dotfiles-sshd-tailnet-tcp.dotfiles-new|Remove dotfiles-sshd-tailnet-tcp|Rename dotfiles-sshd-tailnet-tcp.dotfiles-new → dotfiles-sshd-tailnet-tcp|Remove dotfiles-sshd-outside-tcp8443|Remove dotfiles-sshd-tailnet-tcp8443'
+        '拒否の規則を作り直した: dotfiles: tailnet から来る TCP の 22 番以外を拒否 (sshd)|拒否の規則を消した (今の形に無い): dotfiles-sshd-outside-tcp8443|拒否の規則を消した (今の形に無い): dotfiles-sshd-tailnet-tcp8443'
+        'True 3 0'
+    ) { $closed.Result; @($closed.FwCalls) -join '|'; & $fwSteps $closed; & $fwRulesMatch $closed @(Get-SshdFirewallSpecs) }
+    $leftover = [ordered]@{}
+    foreach ($s in @(Get-SshdFirewallSpecs)) { $leftover[$s.Name] = New-RuleFacts -Spec $s }
+    $leftover['dotfiles-sshd-tailnet-tcp'] = New-RuleFacts -Spec $specs[0] -Change @{ LocalPort = @('1-65535') }
+    $leftover['dotfiles-sshd-tailnet-tcp.dotfiles-new'] = New-RuleFacts -Spec $specs[0] -Change @{ Name = 'dotfiles-sshd-tailnet-tcp.dotfiles-new' }
+    $retried = Invoke-FixScenario -ServerInstalled -Firewall $leftover
+    Test-Case '前に止まったときの仮の名前の規則が残っていれば、先に消してから作り直す' @(
+        'True'
+        'Remove dotfiles-sshd-tailnet-tcp.dotfiles-new|New dotfiles-sshd-tailnet-tcp.dotfiles-new|Remove dotfiles-sshd-tailnet-tcp|Rename dotfiles-sshd-tailnet-tcp.dotfiles-new → dotfiles-sshd-tailnet-tcp'
+        'True 3 0'
+    ) { $retried.Result; @($retried.FwCalls) -join '|'; & $fwRulesMatch $retried @(Get-SshdFirewallSpecs) }
+    $renamedAway = [ordered]@{}
+    foreach ($s in @(Get-SshdFirewallSpecs)) { $renamedAway[$s.Name] = New-RuleFacts -Spec $s }
+    $renamedAway.Remove('dotfiles-sshd-tailnet-tcp')
+    $renamedAway['dotfiles-sshd-tailnet-tcp.dotfiles-new'] = New-RuleFacts -Spec $specs[0] -Change @{ Name = 'dotfiles-sshd-tailnet-tcp.dotfiles-new' }
+    $resumed = Invoke-FixScenario -ServerInstalled -Firewall $renamedAway
+    Test-Case '名前を替える前に止まった形 (仮の名前の規則だけがある) からは、規則を作り、仮の名前の規則を要らないものとして消す' @(
+        'True'
+        'New dotfiles-sshd-tailnet-tcp|Remove dotfiles-sshd-tailnet-tcp.dotfiles-new'
+        'True 3 0'
+    ) { $resumed.Result; @($resumed.FwCalls) -join '|'; & $fwRulesMatch $resumed @(Get-SshdFirewallSpecs) }
+    $failedNew = Invoke-FixScenario -ServerInstalled -PortsJson $portsJson -FailNew 'dotfiles-sshd-tailnet-tcp.dotfiles-new'
+    Test-Case '作り直す規則を作るのに落ちたら、前の規則を消さずに止まる (tailnet の拒否の規則は前のまま残り、開けるポートは開かない)' @(
+        'ERROR: New-NetFirewallRule: dotfiles-sshd-tailnet-tcp.dotfiles-new を作れなかった'
+        'New dotfiles-sshd-tailnet-tcp8443|New dotfiles-sshd-outside-tcp8443'
+        '1-21,23-65535'
+    ) { $failedNew.Result; @($failedNew.FwCalls) -join '|'; @($failedNew.Firewall['dotfiles-sshd-tailnet-tcp'].LocalPort) -join ',' }
+    $badPorts = Invoke-FixScenario -ServerInstalled -PortsJson '{"version":1,"tailnetTcpPorts":[{"port":22,"from":["100.64.0.10"]}]}'
+    Test-Case '開けるポートの写しに読めない値があれば、何も変えずに止まる (Windows Firewall にも ssh-agent にも触らない)' @(
+        'False'
+        'tailnet から開けるポートの写し (<tmp>/state/tailnet-tcp-ports.json) に読めない値がある。何もしない'
+        '|Running'
+    ) { $badPorts.Result; @($badPorts.Steps); "$(@($badPorts.FwCalls) -join ',')|$($badPorts.Services['ssh-agent'].Status)" }
 } finally {
     Remove-Item -LiteralPath $fixRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Invoke-Elevated: 管理者で起動し直す子に、鍵の写しとユーザーと送り元の写しの場所・流したユーザーを渡す (別の管理者のアカウントで
-# 昇格すると、子の LOCALAPPDATA と USERNAME は親と違う)。Start-Process を偽物に替え、渡す引数を控える
+# Invoke-Elevated: 管理者で起動し直す子に、鍵の写し・ユーザーと送り元の写し・tailnet から開けるポートの写しの場所と、流したユーザーを渡す
+# (別の管理者のアカウントで昇格すると、子の LOCALAPPDATA と USERNAME は親と違う)。Start-Process を偽物に替え、渡す引数を控える
 function Invoke-ElevatedScenario {
     $captured = @{ Args = @() }
     function Start-Process {
@@ -1568,17 +2004,17 @@ function Invoke-ElevatedScenario {
     function Write-Host { param($Object, $ForegroundColor) }
     $state = Join-Path ([IO.Path]::GetTempPath()) "install-sshd-elevated-$PID"
     try {
-        $result = Invoke-Elevated -User 'alice' -CopyPath 'C:\k\authorized_keys' -StateDir $state -AllowPath 'C:\k\allow.json'
+        $result = Invoke-Elevated -User 'alice' -CopyPath 'C:\k\authorized_keys' -StateDir $state -AllowPath 'C:\k\allow.json' -PortsPath 'C:\k\tailnet-tcp-ports.json'
     } finally {
         Remove-Item -LiteralPath $state -Recurse -Force -ErrorAction SilentlyContinue
     }
     [pscustomobject]@{ Result = $result; Args = $captured.Args }
 }
 $elevated = Invoke-ElevatedScenario
-Test-Case '管理者の子に、鍵の写し・ユーザーと送り元の写しの場所 ("" で囲む)・流したユーザーを渡す' 'True "C:\k\authorized_keys" "C:\k\allow.json" alice' {
+Test-Case '管理者の子に、鍵の写し・ユーザーと送り元の写し・tailnet から開けるポートの写しの場所 ("" で囲む)・流したユーザーを渡す' 'True "C:\k\authorized_keys" "C:\k\allow.json" "C:\k\tailnet-tcp-ports.json" alice' {
     $a = @($elevated.Args)
     $elevated.Result
-    $a[$a.IndexOf('-KeysCopy') + 1]; $a[$a.IndexOf('-AllowCopy') + 1]; $a[$a.IndexOf('-AllowUser') + 1]
+    $a[$a.IndexOf('-KeysCopy') + 1]; $a[$a.IndexOf('-AllowCopy') + 1]; $a[$a.IndexOf('-PortsCopy') + 1]; $a[$a.IndexOf('-AllowUser') + 1]
 }
 
 # 普段のアカウントが管理者か・昇格し直す host・止めるときの行・昇格した側で winget が無いときの行 (Install-OpenSSH.ps1 と同じ形。細かい場合分けは
@@ -1637,7 +2073,7 @@ function Invoke-ElevatedHostScenario {
         Set-Content -LiteralPath $msiPath -Value ''
     }
     try {
-        $result = Invoke-Elevated -User 'alice' -CopyPath 'C:\k\authorized_keys' -StateDir (Join-Path $root 'state') -AllowPath 'C:\k\allow.json'
+        $result = Invoke-Elevated -User 'alice' -CopyPath 'C:\k\authorized_keys' -StateDir (Join-Path $root 'state') -AllowPath 'C:\k\allow.json' -PortsPath 'C:\k\tailnet-tcp-ports.json'
     } finally {
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         $env:ProgramFiles = $savedPf

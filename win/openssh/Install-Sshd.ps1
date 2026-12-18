@@ -26,8 +26,11 @@ on のマシンだけ。iPhone の Herdr のアプリや hc が、この PC の 
    tailnet と localhost)。書き換える前に、作った中身を sshd -t (使い捨てのホストの鍵を -h で渡す。Invoke-SshdConfigTest) で試し、断られたら
    書き換えずに止まる (sshd.exe がまだ無い、server を足す前は試せないので、そう出して書く)
 3. Windows Firewall: 拒否の規則を 3 つ置き (Get-SshdFirewallSpecs)、22 番を許す受信の規則 (MSI が作るものなど) を無効にする。
-   block は allow より強いので、Tailscale の ACL を誤っても、tailnet からは 22 番にしか届かず、22 番には tailnet と localhost
-   からしか届かない
+   block は allow より強いので、Tailscale の ACL を誤っても、tailnet からは 22 番 (と、下の開けるポート) にしか届かず、22 番には
+   tailnet と localhost からしか届かない。tailnet から開けるポートの写し (-PortsCopy。runner の手順 sshd がホストの値の
+   [sshd.tailnetTcpPorts] から置く) があれば、そのポートを tailnet の拒否の規則から外し、ポートごとに拒否の規則を 2 つ足す (tailnet の
+   うち送り元でないアドレスから・tailnet と localhost の外から)。開けたポートには、写しに書いた送り元と localhost からだけ届く。許可の
+   規則は足さない (Tailscale-In が tailnet のアドレス宛てを許している)
 4. C:\ProgramData\ssh\administrators_authorized_keys (Windows の管理者の鍵の置き場): 鍵の写し (-KeysCopy。
    runner の手順 sshd が置く) があれば、その中身どおりに書く (写しに無い鍵は消す。
    元は .dotfiles-bak-<日時> に退避する)。写しが無ければ中身に触らず、ファイルが無ければ空で作る。どちらも、読み書きできるのを管理者と SYSTEM だけにする
@@ -63,6 +66,11 @@ dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd] allowUsers・
 欄が null (書いていない) なら既定 (-AllowUser と、tailnet と localhost)、[] なら誰も・どこからも入れない。管理者で起動し直した子には、
 親の場所を渡す。
 
+.PARAMETER PortsCopy
+tailnet から開ける TCP のポートの写し (JSON)。既定は %LOCALAPPDATA%\dotfiles\sshd\tailnet-tcp-ports.json。runner の手順 sshd が
+dotfiles-private の win/hosts/<ユーザー>@<PC>.toml の [sshd.tailnetTcpPorts] から置く (書かないホストでは置かない)。写しが無ければ開けるポートは
+無く、拒否の規則は前と同じ 3 つ。管理者で起動し直した子には、親の場所を渡す。
+
 .PARAMETER AllowUser
 ユーザーと送り元の写しに allowUsers が無いときに AllowUsers に書く Windows のユーザー。既定はこのスクリプトを流しているユーザー
 (小文字にする)。管理者で起動し直した子に、親のユーザーを渡す内部の引数 (sshd はログインした本当の名前と比べるので、別の名前は渡せない)。
@@ -79,6 +87,7 @@ param(
     [switch]$IfMissing,
     [string]$KeysCopy,
     [string]$AllowCopy,
+    [string]$PortsCopy,
     [string]$AllowUser,
     [string]$StateDir,
     [string]$LogPath
@@ -103,6 +112,12 @@ $script:OutsideAddresses = @(
 )
 # 拒否の規則のグループ (Windows Defender ファイアウォールの画面で、まとめて見つけられる)
 $script:RuleGroup = 'dotfiles (sshd)'
+# dotfiles が置く拒否の規則の名前の頭。グループの中で、dotfiles が付ける形の名前 (この頭の後ろが英小文字・数字・- だけ。仮の名前は後ろに
+# $script:RuleTempSuffix) で今の形 (Get-SshdFirewallSpecs) に無い規則は、dotfiles が前に置いたもの (開けるポートから外したポートの規則・作り直しの
+# 途中で止まったときの仮の名前の規則) として消す
+$script:RuleNamePrefix = 'dotfiles-sshd-'
+# 作り直すときは、新しい規則を、名前の後ろにこれを付けた仮の名前で作ってから、前の規則と入れ替える
+$script:RuleTempSuffix = '.dotfiles-new'
 # Install-OpenSSH.ps1 が入れる winget のパッケージ (この MSI に Server を足す)
 $script:PackageId = 'Microsoft.OpenSSH.Preview'
 # C:\ProgramData\ssh の権限 (sshd が自分で作るときと同じ。Win32-OpenSSH の wmain_sshd.c の create_prgdata_ssh_folder)
@@ -304,6 +319,72 @@ function Resolve-SshdAccess {
     }
 }
 
+# tailnet から開けるポートの写し (JSON を ConvertFrom-Json で読んだもの) を、開けるポート (Ports。Port (数) と From (送り元の並び) の組を、
+# ポートの小さい順に) と、読めない値の理由 (Bad) に分ける。tailnetTcpPorts の欄が無い・null・[] なら開けるポートは無い。ポートは 1〜65535 の
+# 整数で、22 でないもの (22 番は sshd のポートで、拒否の規則が別に扱う)。同じポートは 1 度だけ。送り元は 1 つ以上で、どれも Test-TailnetAddress を
+# 通るもの。runner がホストの値を読む時点で止めるので、Bad になるのは写しを手で書き換えたとき。Bad があれば、呼ぶ側は Ports を使わない
+function ConvertFrom-PortsCopy {
+    param($Json)
+    $fail = { param([string]$why) [pscustomobject]@{ Ports = @(); Bad = @($why) } }
+    if (($null -eq $Json) -or ($Json -isnot [System.Management.Automation.PSCustomObject])) { return (& $fail 'JSON の object でない') }
+    $version = $Json.PSObject.Properties['version']
+    if ((-not $version) -or ("$($version.Value)" -ne '1')) { return (& $fail 'version が 1 でない') }
+    $list = $Json.PSObject.Properties['tailnetTcpPorts']
+    if ((-not $list) -or ($null -eq $list.Value)) { return [pscustomobject]@{ Ports = @(); Bad = @() } }
+    if ($list.Value -isnot [array]) { return (& $fail 'tailnetTcpPorts が list でも null でもない') }
+    $bad = [System.Collections.Generic.List[string]]::new()
+    $ports = [System.Collections.Generic.List[object]]::new()
+    $seen = @{}
+    $i = 0
+    foreach ($item in @($list.Value)) {
+        $i++
+        $where = "tailnetTcpPorts の $i 番目"
+        if ($item -isnot [System.Management.Automation.PSCustomObject]) {
+            $bad.Add("$($where)が object でない")
+            continue
+        }
+        # 数は Windows PowerShell 5.1 では Int32、PowerShell 7 では Int64 で読める。字・小数・真偽は断る
+        $portProp = $item.PSObject.Properties['port']
+        $portValue = if ($portProp) { $portProp.Value } else { $null }
+        $port = 0
+        if (($portValue -is [int]) -or ($portValue -is [long])) { $port = [long]$portValue }
+        if (($port -lt 1) -or ($port -gt 65535) -or ($port -eq 22)) {
+            $bad.Add("$($where)の port $(ConvertTo-ShownValue "$portValue") (1〜65535 の整数で、22 でないもの)")
+            continue
+        }
+        if ($seen.ContainsKey($port)) {
+            $bad.Add("$($where)の port $port (同じポートが 2 度ある)")
+            continue
+        }
+        $seen[$port] = $true
+        $fromProp = $item.PSObject.Properties['from']
+        if ((-not $fromProp) -or ($fromProp.Value -isnot [array]) -or (@($fromProp.Value).Count -eq 0)) {
+            $bad.Add("$($where)の from (送り元の list。1 つ以上)")
+            continue
+        }
+        $from = @($fromProp.Value)
+        $ok = $true
+        foreach ($a in $from) {
+            if (($a -isnot [string]) -or (-not (Test-TailnetAddress -Address $a))) {
+                # 字でない値 (数・入れ子の配列など) は JSON の形で出す ("$a" にすると、入れ子の配列が中の字に見える)
+                $shown = if ($a -is [string]) { $a } else { ConvertTo-Json -Compress -Depth 3 -InputObject $a }
+                $bad.Add("$($where)の from の $(ConvertTo-ShownValue $shown) (tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の、IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR だけ)")
+                $ok = $false
+            }
+        }
+        if ($ok) { $ports.Add([pscustomobject]@{ Port = [int]$port; From = @($from) }) }
+    }
+    [pscustomobject]@{ Ports = @($ports | Sort-Object -Property Port); Bad = @($bad) }
+}
+
+# tailnet から開けるポートの ※ の行 (使う値をいつも出す。UAC の前に、覚えのないポートや送り元が無いかを見る)。$Ports は ConvertFrom-PortsCopy の Ports
+function Get-TailnetPortsNotes {
+    param([object[]]$Ports)
+    foreach ($p in @($Ports | Where-Object { $null -ne $_ })) {
+        "※ tailnet から開けるポート: TCP $($p.Port) (送り元: $(@($p.From) -join '・')) (ホストの値)"
+    }
+}
+
 # 送り元が、拒否の規則 dotfiles-sshd-outside-tcp22 の止める範囲 ($script:OutsideAddresses。tailnet と localhost の外) にかかるか。かかる分の
 # 22 番は拒否の規則が止めるので、sshd_config に書いても届かない (送り元の値で広げられるのは、tailnet と localhost の中だけ)
 function Test-SshdFromOutside {
@@ -313,6 +394,22 @@ function Test-SshdFromOutside {
     foreach ($o in @($script:OutsideAddresses)) {
         $ov = ConvertTo-AddressInterval -Address $o
         if (($ov.Family -eq $iv.Family) -and ($iv.Lo -le $ov.Hi) -and ($ov.Lo -le $iv.Hi)) { return $true }
+    }
+    $false
+}
+
+# tailnet から開けるポートの送り元に書けるか: Test-SshdFromAddress の書き方 (IPv4・IPv6 のアドレスか、範囲の頭のアドレスで書いた CIDR) で、範囲の
+# 全部が tailnet の範囲 ($script:TailnetAddresses の 2 つのどちらか) に入るもの。外のアドレスから来るものは、ポートごとの拒否の規則
+# (dotfiles-sshd-outside-tcp<ポート>) が止めるので、書いても届かない。通す例と断る例は win/openssh/fixtures/tailnet-senders.json に置き、
+# runner のホストの値の検めと同じ答えになることを、両方の試験が確かめる
+function Test-TailnetAddress {
+    param([string]$Address)
+    if (-not (Test-SshdFromAddress -Address $Address)) { return $false }
+    $iv = ConvertTo-AddressInterval -Address $Address
+    if ($null -eq $iv) { return $false }
+    foreach ($t in @($script:TailnetAddresses)) {
+        $tv = ConvertTo-AddressInterval -Address $t
+        if (($tv.Family -eq $iv.Family) -and ($tv.Lo -le $iv.Lo) -and ($iv.Hi -le $tv.Hi)) { return $true }
     }
     $false
 }
@@ -533,20 +630,97 @@ function ConvertTo-CanonicalAddressList {
     @(@($words | Sort-Object -Unique) + @($out))
 }
 
-# 置く拒否の規則。どれも受信 (Inbound)・拒否 (Block)・すべてのプロファイル (Any) で、グループは $script:RuleGroup
-#   tailnet-tcp: この PC の tailnet のアドレス宛ての TCP のうち 22 番以外 (Tailscale が入れる許可 Tailscale-In は、Tailscale の IP
+# 数の区間の値 ($Value。ConvertTo-AddressInterval の Lo・Hi) を、アドレスの字にする ($Family は InterNetwork・InterNetworkV6)。IPv6 は .NET の
+# 書き方 (小文字・0 の続きを :: に縮めた形)
+function ConvertTo-AddressText {
+    param([string]$Family, [System.Numerics.BigInteger]$Value)
+    $size = if ($Family -eq 'InterNetwork') { 4 } else { 16 }
+    # ToByteArray は小さい桁からの 2 の補数 (正の数の頭に 0 の byte が付くことがある)。低い $size byte を大きい桁から並べ直す
+    $le = $Value.ToByteArray()
+    $bytes = [byte[]]::new($size)
+    for ($i = 0; $i -lt $size; $i++) {
+        if ($i -lt $le.Length) { $bytes[$size - 1 - $i] = $le[$i] }
+    }
+    ([System.Net.IPAddress]::new($bytes)).ToString()
+}
+
+# 数の区間 ($Lo〜$Hi) を、Windows Firewall の RemoteAddress に渡す字にする: 1 つの IP ならその IP、ほかは <下の端>-<上の端>
+function Format-AddressRange {
+    param([string]$Family, [System.Numerics.BigInteger]$Lo, [System.Numerics.BigInteger]$Hi)
+    $first = ConvertTo-AddressText -Family $Family -Value $Lo
+    if ($Lo -eq $Hi) { return $first }
+    "$first-$(ConvertTo-AddressText -Family $Family -Value $Hi)"
+}
+
+# $Within (アドレスの書き方の並び) の範囲から、$Except (同じく) にかかる分を除いた残りを、Format-AddressRange の字で並べる (IPv4 → IPv6、
+# それぞれ小さい順)。残りが無ければ空。tailnet から開けるポートの、送り元でない tailnet のアドレスを作る (送り元は tailnet の中だけなので、
+# $Within と合わせると tailnet をちょうど覆い、重ならない)
+function Get-AddressComplement {
+    param([string[]]$Within, [string[]]$Except)
+    $key = { $_.Lo.ToString().PadLeft(40, '0') }
+    $cuts = @($Except | Where-Object { $_ } | ForEach-Object { ConvertTo-AddressInterval -Address $_ } | Where-Object { $null -ne $_ })
+    $spans = @($Within | Where-Object { $_ } | ForEach-Object { ConvertTo-AddressInterval -Address $_ } | Where-Object { $null -ne $_ })
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($family in @('InterNetwork', 'InterNetworkV6')) {
+        $familyCuts = @($cuts | Where-Object { $_.Family -eq $family } | Sort-Object $key)
+        foreach ($span in @($spans | Where-Object { $_.Family -eq $family } | Sort-Object $key)) {
+            # $lo は、まだ残りに入れていない一番下のアドレス
+            $lo = $span.Lo
+            foreach ($cut in $familyCuts) {
+                if ($lo -gt $span.Hi) { break }
+                if ($cut.Hi -lt $lo) { continue }
+                if ($cut.Lo -gt $span.Hi) { break }
+                if ($cut.Lo -gt $lo) { $out.Add((Format-AddressRange -Family $family -Lo $lo -Hi ($cut.Lo - 1))) }
+                if (($cut.Hi + 1) -gt $lo) { $lo = $cut.Hi + 1 }
+            }
+            if ($lo -le $span.Hi) { $out.Add((Format-AddressRange -Family $family -Lo $lo -Hi $span.Hi)) }
+        }
+    }
+    @($out)
+}
+
+# tailnet の拒否の規則 (dotfiles-sshd-tailnet-tcp) の LocalPort: 1〜65535 から 22 番と開けるポート ($Open) を除いた残りを、範囲 (<下>-<上>) か 1 つの
+# ポートの字で、小さい順に並べる。開けるポートが無ければ 1-21・23-65535 (開けるポートを持つ前と同じ)
+function Get-TailnetTcpLocalPorts {
+    param([int[]]$Open)
+    $skip = @(@(22) + @($Open | Where-Object { $null -ne $_ }) | Sort-Object -Unique)
+    $out = [System.Collections.Generic.List[string]]::new()
+    $lo = 1
+    foreach ($p in $skip) {
+        if ($p -gt $lo) {
+            if (($p - 1) -eq $lo) { $out.Add("$lo") } else { $out.Add("$lo-$($p - 1)") }
+        }
+        $lo = $p + 1
+    }
+    if ($lo -eq 65535) { $out.Add('65535') } elseif ($lo -lt 65535) { $out.Add("$lo-65535") }
+    @($out)
+}
+
+# 置く拒否の規則。どれも受信 (Inbound)・拒否 (Block)・すべてのプロファイル (Any) で、グループは $script:RuleGroup。並びは、元の 3 つが先で、
+# 開けるポートの規則が後 (ポートの小さい順に、tailnet・outside)。OpenPort は、開けるポートの規則ならそのポート、元の 3 つは $null
+#   tailnet-tcp: この PC の tailnet のアドレス宛ての TCP のうち 22 番と開けるポート以外 (Tailscale が入れる許可 Tailscale-In は、Tailscale の IP
 #                宛てを全ポートで許す。block はそれより強い)
 #   tailnet-udp: この PC の tailnet のアドレス宛ての UDP (全ポート)
 #   outside-tcp22: tailnet と localhost の外 (LAN・WSL・Hyper-V など) から 22 番に来る TCP (MSI が作る許可を、作り直されても効かなくする)
+#   tailnet-tcp<ポート>: 開けるポートに、tailnet のうち送り元でないアドレスから来る TCP。宛先は問わない (Tailscale が落ちている間に、CGNAT の
+#                100.64.0.0/10 を使う LAN から LAN の側のアドレスへ来るものも止める)。送り元が tailnet の全部を覆うときは置かない (止めるものが無い)
+#   outside-tcp<ポート>: 開けるポートに、tailnet と localhost の外から来る TCP (outside-tcp22 と同じ範囲。そのポートを許す規則がほかのアプリに
+#                作られても、LAN からは届かない)
+# $Ports は ConvertFrom-PortsCopy の Ports (無ければ元の 3 つだけで、開けるポートを持つ前と 1 バイトも違わない)
 function Get-SshdFirewallSpecs {
-    @(
+    param([object[]]$Ports)
+    $open = @($Ports | Where-Object { $null -ne $_ } | Sort-Object -Property Port)
+    $openNumbers = @($open | ForEach-Object { [int]$_.Port })
+    $kept = (@(@(22) + $openNumbers) | ForEach-Object { "$_ 番" }) -join '・'
+    $base = @(
         [pscustomobject]@{
             Name          = 'dotfiles-sshd-tailnet-tcp'
-            DisplayName   = 'dotfiles: tailnet から来る TCP の 22 番以外を拒否 (sshd)'
+            DisplayName   = "dotfiles: tailnet から来る TCP の $($kept)以外を拒否 (sshd)"
             Protocol      = 'TCP'
-            LocalPort     = @('1-21', '23-65535')
+            LocalPort     = @(Get-TailnetTcpLocalPorts -Open $openNumbers)
             LocalAddress  = @($script:TailnetAddresses)
             RemoteAddress = @('Any')
+            OpenPort      = $null
         }
         [pscustomobject]@{
             Name          = 'dotfiles-sshd-tailnet-udp'
@@ -555,6 +729,7 @@ function Get-SshdFirewallSpecs {
             LocalPort     = @('Any')
             LocalAddress  = @($script:TailnetAddresses)
             RemoteAddress = @('Any')
+            OpenPort      = $null
         }
         [pscustomobject]@{
             Name          = 'dotfiles-sshd-outside-tcp22'
@@ -563,8 +738,33 @@ function Get-SshdFirewallSpecs {
             LocalPort     = @('22')
             LocalAddress  = @('Any')
             RemoteAddress = @($script:OutsideAddresses)
+            OpenPort      = $null
         }
     )
+    $perPort = @(foreach ($p in $open) {
+            $others = @(Get-AddressComplement -Within $script:TailnetAddresses -Except @($p.From))
+            if ($others.Count -gt 0) {
+                [pscustomobject]@{
+                    Name          = "dotfiles-sshd-tailnet-tcp$($p.Port)"
+                    DisplayName   = "dotfiles: tailnet のうち送り元でないアドレスから来る TCP の $($p.Port) 番を拒否 (sshd)"
+                    Protocol      = 'TCP'
+                    LocalPort     = @("$($p.Port)")
+                    LocalAddress  = @('Any')
+                    RemoteAddress = $others
+                    OpenPort      = [int]$p.Port
+                }
+            }
+            [pscustomobject]@{
+                Name          = "dotfiles-sshd-outside-tcp$($p.Port)"
+                DisplayName   = "dotfiles: tailnet と localhost の外から来る TCP の $($p.Port) 番を拒否 (sshd)"
+                Protocol      = 'TCP'
+                LocalPort     = @("$($p.Port)")
+                LocalAddress  = @('Any')
+                RemoteAddress = @($script:OutsideAddresses)
+                OpenPort      = [int]$p.Port
+            }
+        })
+    @($base) + @($perPort)
 }
 
 # 読んだ規則 ($Rule。Enabled・Direction・Action・Profile・Protocol・LocalPort・LocalAddress・RemoteAddress と、絞りの条件 Program・
@@ -587,6 +787,24 @@ function Test-FirewallRuleMatch {
     ((& $ports $Rule.Service) -eq 'any') -and
     ((& $ports $Rule.InterfaceAlias) -eq 'any') -and
     ((& $ports $Rule.InterfaceType) -eq 'any')
+}
+
+# グループ ($script:RuleGroup) にある規則の名前 ($Names) のうち、dotfiles が付ける形の名前 ($script:RuleNamePrefix の後ろが英小文字・数字・- だけで、
+# 仮の名前なら後ろに $script:RuleTempSuffix) で、今の形 ($Specs) に無いもの (開けるポートから外したポートの規則と、作り直しの途中で止まったときの
+# 仮の名前の規則)。並びは字の順 (文化によらない ordinal)。形の外の名前は選ばない: Remove-NetFirewallRule の -Name は * ? [ ] を wildcard と読むので、
+# 'dotfiles-sshd-*' のような名前で消すと、dotfiles のほかの規則 (22 番を止める規則も) まで消える
+function Select-StaleFirewallRuleNames {
+    param([string[]]$Names, [object[]]$Specs)
+    $want = @($Specs | Where-Object { $null -ne $_ } | ForEach-Object { "$($_.Name)" })
+    $shape = '^' + [regex]::Escape($script:RuleNamePrefix) + '[a-z0-9-]+(?:' + [regex]::Escape($script:RuleTempSuffix) + ')?\z'
+    $stale = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in @($Names | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })) {
+        if (($n -cmatch $shape) -and ($want -notcontains $n) -and (-not $stale.Contains($n))) {
+            $stale.Add($n)
+        }
+    }
+    $stale.Sort([System.StringComparer]::Ordinal)
+    @($stale)
 }
 
 # 22 番を許す、有効な受信の規則を選ぶ。$Rules は Windows Firewall の COM (HNetCfg.FwPolicy2 の Rules) の規則か、同じ名前の値を持つもの:
@@ -725,6 +943,7 @@ function Get-MsiexecResultText {
 
 # 読んだ事実 ($Facts。Get-SshdFacts) から、項目ごとの判定と表の行を作る。Blocked は揃える前に人が直すこと
 # (no-openssh: OpenSSH が無い / inbox: Windows の機能の OpenSSH Server がある / bad-allow: ユーザーと送り元の写しに読めない値がある /
+# bad-ports: tailnet から開けるポートの写しに読めない値がある /
 # bad-user: AllowUsers に書けない名前 (写しに allowUsers が無く、流したユーザーを書くとき) /
 # bad-keys: 鍵の写しに読めない行がある / firewall-off: 拒否の規則が効かないプロファイルがある / no-service: sshd.exe はあるが
 # サービスが無い)。Items は Key・Ok・Text の並び、Notes は ※ の行
@@ -734,6 +953,7 @@ function Get-SshdVerdict {
     $notes = [System.Collections.Generic.List[string]]::new()
     $add = { param($key, $ok, $text) $items.Add([pscustomobject]@{ Key = $key; Ok = [bool]$ok; Text = $text }) }
     $allowBad = @($Facts.Allow.Bad).Count -gt 0
+    $portsBad = @($Facts.Ports.Bad).Count -gt 0
     $access = Resolve-SshdAccess -Allow $Facts.Allow -User $Facts.User
 
     $blocked = $null
@@ -743,6 +963,8 @@ function Get-SshdVerdict {
         $blocked = 'inbox'
     } elseif ($allowBad) {
         $blocked = 'bad-allow'
+    } elseif ($portsBad) {
+        $blocked = 'bad-ports'
     } elseif ((-not $access.UsersSet) -and (-not (Test-SshdUserName -Name $Facts.User))) {
         $blocked = 'bad-user'
     } elseif (@($Facts.Copy.Bad).Count -gt 0) {
@@ -861,17 +1083,30 @@ function Get-SshdVerdict {
         }
     }
 
-    # 6. 拒否の規則
-    if (-not $Facts.FirewallReadable) {
+    # 6. 拒否の規則 (tailnet から開けるポートの写しの値で作る形。写しに読めない値があれば比べない)。グループにあって今の形に無い規則 (開ける
+    #    ポートから外したポートの規則など) は、要らないものとして出す
+    if ($portsBad) {
+        & $add 'block' $false '拒否の規則      : tailnet から開けるポートの写しに読めない値があるので、比べない'
+    } elseif (-not $Facts.FirewallReadable) {
         & $add 'block' $false "拒否の規則      : 読めない ($($Facts.FirewallError))"
     } else {
-        $specs = @(Get-SshdFirewallSpecs)
+        $specs = @(Get-SshdFirewallSpecs -Ports @($Facts.Ports.Ports))
         $bad = @($specs | Where-Object { -not (Test-FirewallRuleMatch -Spec $_ -Rule $Facts.Rules[$_.Name]) })
-        if ($bad.Count -eq 0) {
+        $stale = @(Select-StaleFirewallRuleNames -Names @($Facts.GroupRules) -Specs $specs)
+        if (($bad.Count -eq 0) -and ($stale.Count -eq 0)) {
             & $add 'block' $true "拒否の規則      : $($specs.Count) つとも揃っている (グループ $script:RuleGroup)"
         } else {
-            & $add 'block' $false "拒否の規則      : 無い・違うものが $($bad.Count) つ ($(@($bad | ForEach-Object { $_.Name }) -join '・')) → 作り直す"
+            $parts = [System.Collections.Generic.List[string]]::new()
+            if ($bad.Count -gt 0) { $parts.Add("無い・違うものが $($bad.Count) つ ($(@($bad | ForEach-Object { $_.Name }) -join '・')) → 作り直す") }
+            if ($stale.Count -gt 0) { $parts.Add("要らないものが $($stale.Count) つ ($($stale -join '・')) → 消す") }
+            & $add 'block' $false "拒否の規則      : $(@($parts) -join '。')"
         }
+    }
+    # 開けるポートと送り元は、いつも ※ で出す (写しに読めない値があれば、その値)
+    if ($portsBad) {
+        foreach ($why in @($Facts.Ports.Bad)) { $notes.Add("※ tailnet から開けるポートの写し ($($Facts.Ports.Path)) の読めない値: $why") }
+    } else {
+        foreach ($line in @(Get-TailnetPortsNotes -Ports @($Facts.Ports.Ports))) { $notes.Add($line) }
     }
 
     # 7. 22 番を許す受信の規則 (22 番だけの規則と sshd.exe の規則は無効にする。22 番とほかのポートを並べた規則は、ほかのポートまで
@@ -953,6 +1188,9 @@ function Get-SshdCheckMessage {
     }
     if ($Verdict.Blocked -eq 'bad-allow') {
         return '⚠️ ユーザーと送り元の写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd] allowUsers・allowFrom) を直して dotfiles apply を流し直す ⚠️'
+    }
+    if ($Verdict.Blocked -eq 'bad-ports') {
+        return '⚠️ tailnet から開けるポートの写しに読めない値がある → ホストの値 (dotfiles-private の win/hosts の TOML の [sshd.tailnetTcpPorts]) を直して dotfiles apply を流し直す ⚠️'
     }
     if ($Verdict.Blocked -eq 'bad-user') {
         return '⚠️ AllowUsers に書けないユーザー名 → このユーザーでは dotfiles の sshd を使えない (上の ※ の行) ⚠️'
@@ -1129,6 +1367,22 @@ function Read-AllowCopy {
     [pscustomobject]@{ Managed = $true; Users = $parsed.Users; Addresses = $parsed.Addresses; Bad = @($parsed.Bad); Path = $Path }
 }
 
+# tailnet から開けるポートの写し (JSON) を読む。無ければ (場所が空のときも) Managed が偽で、開けるポートは無い (Ports が空)。読めない JSON は
+# Bad に理由
+function Read-PortsCopy {
+    param([string]$Path)
+    if ((-not $Path) -or (-not (Test-Path -LiteralPath $Path -PathType Leaf))) {
+        return [pscustomobject]@{ Managed = $false; Ports = @(); Bad = @(); Path = $Path }
+    }
+    try {
+        $json = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false)).TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        return [pscustomobject]@{ Managed = $true; Ports = @(); Bad = @("JSON として読めない ($(Get-ErrorSummary -ErrorRecord $_ -Fallback 'ConvertFrom-Json'))"); Path = $Path }
+    }
+    $parsed = ConvertFrom-PortsCopy -Json $json
+    [pscustomobject]@{ Managed = $true; Ports = @($parsed.Ports); Bad = @($parsed.Bad); Path = $Path }
+}
+
 # ファイルの権限を読む (Get-Acl。管理者でないと読めないことがある)
 function Read-AclFacts {
     param([string]$Path)
@@ -1247,6 +1501,43 @@ function Read-FirewallRuleFacts {
     }
 }
 
+# グループ ($script:RuleGroup) にある規則の名前 (無ければ空)。管理者でなくても読める。無い (ObjectNotFound) 以外の失敗は例外にする (読めないのを
+# 「無い」と読まない)
+function Get-SshdGroupRuleNames {
+    $err = $null
+    $found = @(Get-NetFirewallRule -Group $script:RuleGroup -ErrorAction SilentlyContinue -ErrorVariable err)
+    $other = @($err | Where-Object { "$($_.CategoryInfo.Category)" -ne 'ObjectNotFound' })
+    if ($other.Count -gt 0) { throw $other[0] }
+    @($found | ForEach-Object { "$($_.Name)" })
+}
+
+# 拒否の規則を 1 つ、spec どおりにする (管理者)。揃っていれば何もしない。無ければ作る。違えば、新しい規則を仮の名前 (<名前>.dotfiles-new) で
+# 作ってから前の規則を消し、仮の名前を spec の名前に替える。消してから作る形は、作るのに落ちると規則が無いまま止まり、その規則が止めていた
+# ポートが開く。仮の名前で作れば、作るのに落ちても前の規則が残る。替える間は前の規則と新しい規則の両方が効き、どちらも拒否なので、新しく
+# 開けるポートが開くのは前の規則を消した後。前に止まったときの仮の名前の規則が残っていれば、先に消す (名前がぶつかるため)
+function Set-SshdFirewallRule {
+    param($Spec)
+    $rule = Read-FirewallRuleFacts -Name $Spec.Name
+    if (Test-FirewallRuleMatch -Spec $Spec -Rule $rule) { return }
+    $create = {
+        param([string]$Name)
+        $null = New-NetFirewallRule -Name $Name -DisplayName $Spec.DisplayName -Group $script:RuleGroup `
+            -Direction Inbound -Action Block -Profile Any -Enabled True -Protocol $Spec.Protocol `
+            -LocalPort $Spec.LocalPort -LocalAddress $Spec.LocalAddress -RemoteAddress $Spec.RemoteAddress
+    }
+    if ($null -eq $rule) {
+        & $create $Spec.Name
+        Write-Step "拒否の規則を作った: $($Spec.DisplayName)"
+        return
+    }
+    $temp = "$($Spec.Name)$script:RuleTempSuffix"
+    if ($null -ne (Read-FirewallRuleFacts -Name $temp)) { Remove-NetFirewallRule -Name $temp }
+    & $create $temp
+    Remove-NetFirewallRule -Name $Spec.Name
+    Rename-NetFirewallRule -Name $temp -NewName $Spec.Name
+    Write-Step "拒否の規則を作り直した: $($Spec.DisplayName)"
+}
+
 # 22 番を許す、有効な受信の規則 (MSI が作るもの・Windows の機能が作るもの・手で作ったもの。選び方は Select-SshdAllowRules)。
 # 規則は Windows Firewall の COM (HNetCfg.FwPolicy2) の Rules で読む。管理者でない PowerShell (setup・runner の -Check) では
 # Get-NetFirewallPortFilter -All が PermissionDenied で落ちる。規則ごとに Get-NetFirewallPortFilter を引けば管理者でなくても読めるが、
@@ -1286,7 +1577,7 @@ function Write-SshdRecord {
 
 # 今の状態を読む (何も変えない。管理者は要らない)
 function Get-SshdFacts {
-    param([string]$InstallDir, [string]$CopyPath, [string]$StateDir, [string]$User, [string]$AllowPath)
+    param([string]$InstallDir, [string]$CopyPath, [string]$StateDir, [string]$User, [string]$AllowPath, [string]$PortsPath)
     $sshDir = Join-Path $env:ProgramData 'ssh'
     $keysPath = Join-Path $sshDir 'administrators_authorized_keys'
     $svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
@@ -1297,7 +1588,12 @@ function Get-SshdFacts {
     $keys = Read-TextFile -Path $keysPath
     $acl = [pscustomobject]@{ Readable = $false; Value = $null }
     if ($keys.Exists) { $acl = Read-AclFacts -Path $keysPath }
+    # tailnet から開けるポート (写しに読めない値があれば、拒否の規則は比べないので、元の 3 つだけを読む)
+    $ports = Read-PortsCopy -Path $PortsPath
+    $openPorts = @()
+    if (@($ports.Bad).Count -eq 0) { $openPorts = @($ports.Ports) }
     $rules = @{}
+    $groupRules = @()
     $profiles = @()
     $firewallReadable = $true
     $firewallError = $null
@@ -1306,7 +1602,8 @@ function Get-SshdFacts {
         $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop | ForEach-Object {
                 [pscustomobject]@{ Name = "$($_.Name)"; Enabled = "$($_.Enabled)"; AllowLocal = "$($_.AllowLocalFirewallRules)" }
             })
-        foreach ($spec in @(Get-SshdFirewallSpecs)) { $rules[$spec.Name] = Read-FirewallRuleFacts -Name $spec.Name }
+        foreach ($spec in @(Get-SshdFirewallSpecs -Ports $openPorts)) { $rules[$spec.Name] = Read-FirewallRuleFacts -Name $spec.Name }
+        $groupRules = @(Get-SshdGroupRuleNames)
     } catch {
         $firewallReadable = $false
         $firewallError = Get-ErrorSummary -ErrorRecord $_ -Fallback 'Windows Firewall'
@@ -1336,10 +1633,12 @@ function Get-SshdFacts {
         Record           = Read-SshdRecord -Dir $StateDir
         Copy             = Read-KeysCopy -Path $CopyPath
         Allow            = Read-AllowCopy -Path $AllowPath
+        Ports            = $ports
         FirewallReadable = $firewallReadable
         FirewallError    = $firewallError
         FirewallProfiles = $profiles
         Rules            = $rules
+        GroupRules       = $groupRules
         AllowReadable    = $allowReadable
         AllowError       = $allowError
         AllowRules       = $allowRules
@@ -1573,10 +1872,15 @@ function Invoke-MsiAddServer {
 # MSI は Server を足した時点で sshd を起こし、22 番の受信の許可も作るので、拒否の規則と sshd_config と鍵は server より先に置く
 # (sshd は最初から dotfiles の設定で起き、LAN からの 22 番は拒否の規則が止める)
 function Invoke-SshdFix {
-    param([string]$InstallDir, [string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath)
+    param([string]$InstallDir, [string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath, [string]$PortsPath)
     $allow = Read-AllowCopy -Path $AllowPath
     if (@($allow.Bad).Count -gt 0) {
         Write-Step "ユーザーと送り元の写し ($AllowPath) に読めない値がある。何もしない"
+        return $false
+    }
+    $ports = Read-PortsCopy -Path $PortsPath
+    if (@($ports.Bad).Count -gt 0) {
+        Write-Step "tailnet から開けるポートの写し ($PortsPath) に読めない値がある。何もしない"
         return $false
     }
     $access = Resolve-SshdAccess -Allow $allow -User $User
@@ -1606,15 +1910,15 @@ function Invoke-SshdFix {
     $sshdExe = Join-Path $InstallDir 'sshd.exe'
     $stamp = Get-Date -Format 'yyyyMMddHHmmss'
 
-    # 1. 拒否の規則 (sshd を動かす前に置く)
-    foreach ($spec in @(Get-SshdFirewallSpecs)) {
-        $rule = Read-FirewallRuleFacts -Name $spec.Name
-        if (Test-FirewallRuleMatch -Spec $spec -Rule $rule) { continue }
-        if ($rule) { Remove-NetFirewallRule -Name $spec.Name }
-        $null = New-NetFirewallRule -Name $spec.Name -DisplayName $spec.DisplayName -Group $script:RuleGroup `
-            -Direction Inbound -Action Block -Profile Any -Enabled True -Protocol $spec.Protocol `
-            -LocalPort $spec.LocalPort -LocalAddress $spec.LocalAddress -RemoteAddress $spec.RemoteAddress
-        Write-Step "拒否の規則を作った: $($spec.DisplayName)"
+    # 1. 拒否の規則 (sshd を動かす前に置く)。開けるポートの規則を先に揃えてから元の 3 つを揃え (tailnet-tcp からポートを外して穴を開ける前に、
+    #    そのポートの拒否を置く)、今の形に無い規則は最後に消す (開けるポートから外したポートは、tailnet-tcp で塞いでから、そのポートの規則を消す)
+    $specs = @(Get-SshdFirewallSpecs -Ports @($ports.Ports))
+    foreach ($spec in @(@($specs | Where-Object { $null -ne $_.OpenPort }) + @($specs | Where-Object { $null -eq $_.OpenPort }))) {
+        Set-SshdFirewallRule -Spec $spec
+    }
+    foreach ($name in @(Select-StaleFirewallRuleNames -Names @(Get-SshdGroupRuleNames) -Specs $specs)) {
+        Remove-NetFirewallRule -Name $name
+        Write-Step "拒否の規則を消した (今の形に無い): $name"
     }
 
     # 2. sshd_config (server を足す前に置く。MSI が起こした sshd が、既定の設定を写さずにこれを読む)
@@ -1749,7 +2053,7 @@ function Invoke-SshdFix {
 # 自分を管理者で起動し直して終わるのを待ち、子が書いたログを出す。成功なら $true。起動し直す host は Select-ElevationHost で選ぶ (今の pwsh が
 # MSIX なら MSI の pwsh を使い、それも無い管理者でない PC では UAC を出さずに止める。win/README.md の「PowerShell 7 の MSIX の限り」)
 function Invoke-Elevated {
-    param([string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath)
+    param([string]$User, [string]$CopyPath, [string]$StateDir, [string]$AllowPath, [string]$PortsPath)
     $current = (Get-Process -Id $PID).Path
     # MSI の既定の置き場所 (字でつなぐ。Join-Path は、テストを流す Linux の pwsh で ProgramFiles が無いと落ちる)
     $msiPwsh = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
@@ -1761,11 +2065,11 @@ function Invoke-Elevated {
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
     $log = Join-Path $StateDir 'Install-Sshd.log'
     Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
-    # Start-Process は配列を空白でつなぐだけなので、パスは自分で "" で囲む (どれも \ で終わらない)。ユーザーと送り元の写しも、親の場所を
-    # 渡す (別の管理者のアカウントで昇格すると、子の LOCALAPPDATA は親と違う)
+    # Start-Process は配列を空白でつなぐだけなので、パスは自分で "" で囲む (どれも \ で終わらない)。ユーザーと送り元の写しと、tailnet から
+    # 開けるポートの写しも、親の場所を渡す (別の管理者のアカウントで昇格すると、子の LOCALAPPDATA は親と違う)
     $argumentList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath),
         '-LogPath', ('"{0}"' -f $log), '-KeysCopy', ('"{0}"' -f $CopyPath), '-AllowCopy', ('"{0}"' -f $AllowPath),
-        '-AllowUser', $User, '-StateDir', ('"{0}"' -f $StateDir))
+        '-PortsCopy', ('"{0}"' -f $PortsPath), '-AllowUser', $User, '-StateDir', ('"{0}"' -f $StateDir))
     if ($hostExe -ne $current) {
         Write-Host "昇格した側は MSI の PowerShell 7 ($hostExe) で動かす (今の pwsh は MSIX で、UAC で別の管理者のアカウントに昇格すると起こせない)"
     }
@@ -1786,21 +2090,22 @@ function Invoke-Elevated {
 }
 
 function Invoke-InstallSshd {
-    param([switch]$Check, [switch]$IfMissing, [string]$KeysCopy, [string]$AllowCopy, [string]$AllowUser, [string]$StateDir, [string]$LogPath)
+    param([switch]$Check, [switch]$IfMissing, [string]$KeysCopy, [string]$AllowCopy, [string]$PortsCopy, [string]$AllowUser, [string]$StateDir, [string]$LogPath)
     $installDir = Join-Path $env:ProgramFiles 'OpenSSH'
     if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd' }
     if (-not $KeysCopy) { $KeysCopy = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd\authorized_keys' }
     if (-not $AllowCopy) { $AllowCopy = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd\allow.json' }
+    if (-not $PortsCopy) { $PortsCopy = Join-Path $env:LOCALAPPDATA 'dotfiles\sshd\tailnet-tcp-ports.json' }
     if (-not $AllowUser) { $AllowUser = "$env:USERNAME".ToLowerInvariant() }
 
     if ($LogPath) {
         # 管理者で起動し直された子: 揃える段だけをして、結果を $LogPath に書く
         $script:StepLog = $LogPath
-        if (Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy) { return 0 }
+        if (Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy -PortsPath $PortsCopy) { return 0 }
         return 1
     }
 
-    $facts = Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy
+    $facts = Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy -PortsPath $PortsCopy
     $verdict = Get-SshdVerdict -Facts $facts
     Write-SshdState -Verdict $verdict
     $code = Get-SshdExitCode -Verdict $verdict
@@ -1821,14 +2126,14 @@ function Invoke-InstallSshd {
 
     if (Test-IsAdmin) {
         $script:StepLog = $null
-        [void](Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy)
+        [void](Invoke-SshdFix -InstallDir $installDir -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy -PortsPath $PortsCopy)
     } else {
-        [void](Invoke-Elevated -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy)
+        [void](Invoke-Elevated -User $AllowUser -CopyPath $KeysCopy -StateDir $StateDir -AllowPath $AllowCopy -PortsPath $PortsCopy)
     }
 
     # 揃ったかを読み直して確かめる
     Write-Host ''
-    $after = Get-SshdVerdict -Facts (Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy)
+    $after = Get-SshdVerdict -Facts (Get-SshdFacts -InstallDir $installDir -CopyPath $KeysCopy -StateDir $StateDir -User $AllowUser -AllowPath $AllowCopy -PortsPath $PortsCopy)
     Write-SshdState -Verdict $after
     if ((Get-SshdExitCode -Verdict $after) -eq 0) {
         if ($code -eq 3) { Write-Host '入れた' } else { Write-Host '揃った' }
@@ -1846,7 +2151,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     try {
-        exit (Invoke-InstallSshd -Check:$Check -IfMissing:$IfMissing -KeysCopy $KeysCopy -AllowCopy $AllowCopy -AllowUser $AllowUser -StateDir $StateDir -LogPath $LogPath)
+        exit (Invoke-InstallSshd -Check:$Check -IfMissing:$IfMissing -KeysCopy $KeysCopy -AllowCopy $AllowCopy -PortsCopy $PortsCopy -AllowUser $AllowUser -StateDir $StateDir -LogPath $LogPath)
     } catch {
         Write-Host "エラーで止まった: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.ScriptStackTrace

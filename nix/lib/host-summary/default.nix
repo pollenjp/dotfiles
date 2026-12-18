@@ -1019,6 +1019,26 @@ let
                 "書いていない (tailnet と localhost)";
           }
           {
+            # ポートは TOML の表のキー (字)。頭に 0 の無い 10 進の字は、桁の数 → 字の順で並べると数の順になる (runner が書き方を検める)
+            k = "tailnet から開ける TCP のポート ([sshd.tailnetTcpPorts])";
+            v =
+              let
+                ports = sshd.tailnetTcpPorts or { };
+                byNumber =
+                  a: b:
+                  if builtins.stringLength a == builtins.stringLength b then
+                    a < b
+                  else
+                    builtins.stringLength a < builtins.stringLength b;
+              in
+              if ports == { } then
+                "書いていない (開けない)"
+              else
+                lib.concatMapStringsSep "・" (p: "${p} (送り元 ${toString (builtins.length ports.${p})} 個)") (
+                  lib.sort byNumber (builtins.attrNames ports)
+                );
+          }
+          {
             k = "T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT を空で渡すか ([t3Code] clearClaudeEntrypoint)";
             v = if (toml.t3Code or { }).clearClaudeEntrypoint or false then "渡す" else "渡さない";
           }
