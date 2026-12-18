@@ -2,7 +2,8 @@
 //!
 //! 本物 (`RealSys`) は stdout と stderr を行ごとに、届いた順に `on_line` へ渡しながら写しも取る (長い winget の入れ替えでも進み具合が
 //! 見えるように)。時間切れなら起こしたプロセスを止める。Windows では、そのプロセスが起こした子孫 (pwsh が打った winget など) も
-//! `taskkill /T /F` で一緒に止める (残った winget・MSI が、後の手順の winget と重ならないように)。UAC で昇格した子孫は止められない。
+//! `taskkill /T /F` で一緒に止める (残った winget が、後の手順の winget と重ならないように)。止められないもの: UAC で昇格した子孫・
+//! Windows Installer のサービスの側で動く msiexec・間の親が先に終わった孫 (taskkill は親の pid で子孫をたどる)。
 //! Windows でないとき (試験) は直の子だけを止める。stdin は渡さない (確認待ちで止まらないように)。
 
 use std::ffi::OsString;

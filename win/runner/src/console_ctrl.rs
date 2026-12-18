@@ -55,14 +55,31 @@ pub(crate) fn registered(path: &Path) -> bool {
         .any(|p| p == path)
 }
 
-/// 登録したファイルのうち `pick` に当たるものを消す (止められるときに handler が全部を消す。無い・消せないファイルは飛ばす)。消した数。
-/// handler を入れるのは Windows だけ (ほかの OS では試験だけが呼ぶ)
+/// 消せないとき (ほかのプロセスが開いている) に消し直す回数と、その間に待つ長さ (合わせて 1 秒まで。止められるときは、ファイルを読んでいる
+/// pwsh も同じ知らせで止まるので、すぐ閉じる)
+const REMOVE_TRIES: usize = 20;
+const REMOVE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// 登録したファイルのうち `pick` に当たるものを消す (止められるときに handler が全部を消す。無いファイルは飛ばし、消せないファイルは
+/// `REMOVE_TRIES` 回まで消し直す)。消した数。handler を入れるのは Windows だけ (ほかの OS では試験だけが呼ぶ)
 #[cfg_attr(not(windows), allow(dead_code))]
 fn remove_registered(pick: &dyn Fn(&Path) -> bool) -> usize {
     let list = ON_INTERRUPT.lock().unwrap_or_else(PoisonError::into_inner);
-    list.iter()
-        .filter(|p| pick(p) && std::fs::remove_file(p).is_ok())
-        .count()
+    list.iter().filter(|p| pick(p) && remove_soon(p)).count()
+}
+
+/// `p` を消す。ほかのプロセスが開いていて消せなければ、少し待って消し直す。無い・待っても消せないなら false
+#[cfg_attr(not(windows), allow(dead_code))]
+fn remove_soon(p: &Path) -> bool {
+    for i in 0..REMOVE_TRIES {
+        match std::fs::remove_file(p) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(_) if i + 1 < REMOVE_TRIES => std::thread::sleep(REMOVE_WAIT),
+            Err(_) => {}
+        }
+    }
+    false
 }
 
 /// Ctrl+C・Ctrl+Break を受け流す handler を登録する (launcher。子を起こす前に打つ)。登録できたら true
@@ -120,7 +137,8 @@ mod ffi {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 登録したファイルは、止められるときの片付け (`remove_registered`) が消す。印を Drop して外したファイルは消さない
+    //! - 登録したファイルは、止められるときの片付け (`remove_registered`) が消す。印を Drop して外したファイルは消さない。ほかのプロセスが
+    //!   開いていて消せなければ、閉じるのを少し待って消す (Windows)
     //! - 同じパスを 2 度登録しても、印 1 つで 1 つだけ外れる
     //! - Windows の launcher の handler (`pass`) は Ctrl+C・Ctrl+Break だけを受け流す。runner の handler (`cleanup`) は、片付け (全部) をして
     //!   FALSE を返すだけ (流すと、並列に流れるほかの試験の一時ファイルまで消すので、ここでは流さない)
@@ -155,6 +173,33 @@ mod tests {
             !list.iter().any(|p| p.starts_with(t.path())),
             "印を全部 Drop すると登録は残らない: {list:?}"
         );
+    }
+
+    /// ほかのプロセスが開いていて消せないファイルも、閉じるのを少し待って消す (止められる瞬間に pwsh が一時 JSON を読んでいても残さない)
+    #[cfg(windows)]
+    #[test]
+    fn removes_a_file_once_the_reader_closes_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = TempDir::new("console-ctrl-busy");
+        let file = t.write("cache.json", "{}");
+        // FILE_SHARE_READ だけで開く (.NET の Get-Content と同じ。開いている間は消せない)
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
+        assert!(
+            std::fs::remove_file(&file).is_err(),
+            "開いている間は消せない"
+        );
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        assert!(remove_soon(&file));
+        closer.join().unwrap();
+        assert!(!file.exists());
+        assert!(!remove_soon(&file), "無いファイルは消さない");
     }
 
     /// Windows の launcher の handler は Ctrl+C (0)・Ctrl+Break (1) だけ TRUE (受け流す) を返し、窓を閉じる (2) などは既定の扱いに任せる

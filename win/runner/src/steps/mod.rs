@@ -1321,8 +1321,9 @@ mod tests {
     }
 
     /// どの手順も 2 フェーズ apply の判定 (`apply_decision`) を書く。既定 (Run) に黙って頼る手順を足すと、定常の apply でも毎回 Phase 2 で
-    /// 流れる (わざと毎回流すなら、書いて Run を返す)。src/steps の試験でない所 (`mod tests` より前) の `impl Step for` の数だけ、
-    /// `&self` を取る `fn apply_decision` がある
+    /// 流れる (わざと毎回流すなら、書いて Run を返す)。src/steps の試験でない所 (中に書いた `mod tests { … }` より前。試験だけのファイル
+    /// `tests.rs` は読まない) の `impl Step for` の数だけ、`&self` を取る `fn apply_decision` がある。module のディレクトリの手順
+    /// (`pin_updates/mod.rs` など。頭の `mod tests;` で試験を外に置く) も数えていることを見る
     #[test]
     fn every_step_spells_out_its_apply_decision() {
         fn rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -1343,10 +1344,15 @@ mod tests {
             &mut files,
         );
         let mut impls = 0;
+        let mut counted = Vec::new();
         for f in &files {
+            if f.file_name().is_some_and(|n| n == "tests.rs") {
+                continue;
+            }
             let text = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
+            // 中に書いた試験の module から後ろを外す (頭の `mod tests;` は外に置いた試験の宣言なので、そこで切らない)
             let code = text
-                .find("\n#[cfg(test)]\nmod tests")
+                .find("\n#[cfg(test)]\nmod tests {")
                 .map_or(text.as_str(), |i| &text[..i]);
             // コメントの行 (`impl Step for` の書き方を説明する文など) は数えない
             let squeezed: String = code
@@ -1362,8 +1368,36 @@ mod tests {
                 f.display()
             );
             impls += steps;
+            if steps > 0 {
+                let rel = f
+                    .strip_prefix(
+                        Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("src")
+                            .join("steps"),
+                    )
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                counted.push(rel);
+            }
         }
         assert!(impls > 0, "src/steps の impl Step for を数えられない");
+        for want in [
+            "t3_hub.rs",
+            "mise_tools.rs",
+            "ps1.rs",
+            "pin_updates/mod.rs",
+            "fancyzones/mod.rs",
+            "google_ime/mod.rs",
+            "orca_update_delay/mod.rs",
+            "cc_pages.rs",
+            "superpowers_skills.rs",
+        ] {
+            assert!(
+                counted.iter().any(|c| c == want),
+                "{want} の impl Step for を数えていない: {counted:?}"
+            );
+        }
     }
 
     /// 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら
