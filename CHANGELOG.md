@@ -13,7 +13,11 @@
 
 ## Unreleased
 
+## 1.14.0 — 2026-12-18
+
 - **Windows のハブで `pjp child new --on local` (と `restart`) が、名前のアカウント (`~/.claude-<名前>` のハブの既定) の子を立てる前の確かめで `cannot start sh: program not found` で落ちていたのを直しました。** 子のマシンが Windows の手元なら、名前のアカウントの用意を `sh` を使わずに見ます: launcher `claude-<名前>.exe` を PATH か `%LOCALAPPDATA%\dotfiles\bin` で探して絶対パスで起こし、`claude-account` (同じ置き場) があれば `hc exec -- <claude-account> check <名前>` を直に打ち、無ければ `%USERPROFILE%\.claude-<名前>\.credentials.json`・`%USERPROFILE%\.config\claude-accounts\<名前>.env` の有る無しで見ます。止まるときの手は Windows の形で出します。素の claude の子 (`--account default`) も、Windows の手元で `claude-account` があれば、Linux と同じく `claude-account check default` で用意を確かめるようにしました (前は確かめずに立てていました)。skill `pjp-hc-child` の `references/delegate.md` も揃えました。反映は、Windows で `dotfiles --self-update apply` (手順 `pjp-tools` が `pjp-child.exe` を置き直します)、Linux で `~/dotfiles/setup --update` (skill の文書) です。
+
+- **Antigravity CLI (`agy`) の hook に、文脈が長くなったときの早めの警告と、同じ行の繰り返しを止める歯止めと、ハブでの自動の `/compact` を足しました。** 新しい hook のキー `dotfiles-compact-guard` (`pjp hub compact-guard pre-invocation` / `stop`。timeout 10) を、Linux は `bootstrap-agy-hooks.sh`、Windows は runner の手順 `agy-hooks` が `hooks.json` に置きます。どの会話でも、文脈の残りが 25% 以下 (残りが取れなければ 300k tokens 以上) になると段ごとに警告を差し込み、同じ長い行を 3 回続けて出したら止めます。ハブ (`~/o`・`~/h` で、`ORCA_TERMINAL_HANDLE` か `HC_TERMINAL_ID` のある端末) では、`Stop` の後に、間隔と重複を確かめてから、会話が待ちに戻ったところで `/compact` を送ります。残りの % は statusline (Linux の `statusline-command.sh`・Windows の `agy-statusline`) が `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` に控えます。Windows の手順 `pjp-tools` は、`windowsAgy` のホストにも `pjp-hub.exe` を置くようにしました (`nix/README.md` の「Antigravity (`agy`) の設定と導入」・`win/README.md` の「Antigravity (agy)」)。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。
 
 - **Windows の runner に、Gemini のデスクトップ版 (winget の `Google.GeminiDesktop`) を入っていなければ入れる手順 `gemini-desktop` を足しました。** 道具の switch は `windowsGeminiDesktop` で、ほかの版を固定しない winget のアプリと同じく all で on、minimum では off です。インストーラーは nullsoft の user スコープで、このユーザーに入ります (UAC の確認は出ません)。版は固定せず、Gemini が自分で上がります。サインインは手でします。反映は Windows で `dotfiles --self-update apply` (Gemini だけなら `dotfiles --self-update` の後に `dotfiles apply --steps gemini-desktop`) です (`win/README.md` の「winget のアプリ」)。
 
