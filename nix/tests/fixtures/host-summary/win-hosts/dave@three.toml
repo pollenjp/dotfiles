@@ -18,3 +18,8 @@ enable = true
 authorizedKeys = ['from="192.0.2.1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEKEYFAKEKEYFAKEKEYFAKEKEYFAKEKEYFAKE dave@example']
 allowUsers = ["dave"]
 allowFrom = ["192.0.2.1"]
+
+# tailnet から開ける TCP のポート (要約はポートの数の順に、送り元の数だけを出す)
+[sshd.tailnetTcpPorts]
+50000 = ["100.100.0.0/16"]
+8443 = ["100.64.0.10", "fd7a:115c:a1e0::10"]

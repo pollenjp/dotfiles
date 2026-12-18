@@ -789,6 +789,9 @@ authorizedKeys = [            # 入れる公開鍵。authorized_keys の 1 行�
 allowUsers = ["alice"]        # AllowUsers に書くユーザー。書かなければ null (Install-Sshd を流したユーザー)・[] は誰も入れない
 allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入ってよい送り元。書かなければ null (tailnet と localhost)・[] はどこからも入れない
 
+[sshd.tailnetTcpPorts]        # tailnet から開ける TCP のポート = そのポートに届いてよい送り元 (使うのは [tools] windowsSshd = true のホストだけ)
+8443 = ["100.64.0.10", "fd7a:115c:a1e0::10"]   # tailnet の中のアドレスか CIDR を 1 つ以上。書かなければ開けない (tailnet からは 22 番だけ)
+
 [t3Code]                      # T3 Code の Claude の手当て (効くのは [tools] windowsT3Code = true のとき)
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
@@ -824,10 +827,10 @@ label = "alt"                                # token の呼び名 (同じ token 
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`authorizedKeys` の読めない値・
-  `allowUsers`・`allowFrom` の書けない値は runner が止める (終了コード 2)
+  `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
@@ -889,6 +892,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `%LOCALAPPDATA%\dotfiles\sshd\allow.json` に写しを置き、`Install-Sshd` がそれを読む。書かなければ null で既定 (`Install-Sshd` を流したユーザー・
   tailnet と localhost)、`[]` は誰も・どこからも入れない。どちらも書かなければ写しを置かない (前の写しは消す)。`allowUsers` は英小文字・数字・`. _ -` の
   名前、`allowFrom` は IPv4・IPv6 のアドレスか CIDR (範囲の頭のアドレスで書く) だけで、ほかは runner が止める。実機のユーザー名と端末の IP は dotfiles-private にだけ書く
+- `[sshd.tailnetTcpPorts]` は、tailnet から開ける TCP のポートと、ポートごとに届いてよい送り元 ([tailnet から開けるポート](#tailnet-から開けるポート))。
+  runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\tailnet-tcp-ports.json` に写しを置き、`Install-Sshd` がそれを読んで拒否の規則に写す。
+  書かなければ (空の表も) 写しを置かず (前の写しは消す)、拒否の規則は開けるポートを持つ前と同じ。ポートは頭に 0 を付けない 10 進の 1〜65535 で 22 でない
+  もの、送り元は tailnet (`100.64.0.0/10`・`fd7a:115c:a1e0::/48`) の中のアドレスか CIDR (範囲の頭のアドレスで書く) を 1 つ以上で、ほかは runner が止める。
+  実機のポートと端末の IP は dotfiles-private にだけ書く
 - `windowsCodex` は、Codex CLI を入れるホストが `[tools]` に `windowsCodex = true` を書く (書かなければ `codex` の行は off。UAC の確認は出ない。GitHub の release の package を入れる。[後述](#codex-cli))
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings`・`t3-hub` の行は off。`t3-hub` は `herdrHub` も要る。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
@@ -1004,7 +1012,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 95 | `google-ime-install` | `Install-GoogleJapaneseInput.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ | いつも | 有る |
 | 95 | `powershell-profile` | `$PROFILE` (pwsh に聞く `CurrentUserCurrentHost`) に `dotfiles.ps1` を読む 1 行を足す。読む行があれば何もせず、足した後で消した 1 行は足し直さない (`--force` で足す)。記録は `%LOCALAPPDATA%\dotfiles\state\windows-powershell-profile.json` ([PowerShell](#powershell)) | いつも | 有る |
 | 96 | `openssh` | `Install-OpenSSH.ps1`: 入っていなければ入れる (UAC)。ずれは知らせるだけ。`onePassword` が off のホストは `-NoOnePassword` を付けて流し、1Password の SSH agent の案内を出さない ([OpenSSH](#openssh)) | `windowsOpenssh` | 有る |
-| 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを置く | `windowsSshd` | 有る |
+| 96 | `sshd` | `Install-Sshd.ps1`: 入っていなければ OpenSSH の MSI に Server を足して揃える (UAC)。ずれは知らせるだけ。先にホストの値の `[sshd] authorizedKeys` から鍵の写しを、`allowUsers`・`allowFrom` からユーザーと送り元の写しを、`[sshd.tailnetTcpPorts]` から tailnet から開けるポートの写しを置く | `windowsSshd` | 有る |
 | 96 | `tailscale` | `Install-Tailscale.ps1`: 入っていなければ入れる (UAC)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsTailscale` | 有る |
 | 97 | `1password` | `Install-1Password.ps1`: 入っていなければ MSIX を入れる (このユーザーに入る。UAC は出ない)。MSIX (Get-AppxPackage) か `1Password.exe` (旧来の exe・machine スコープの MSI) があれば何もしない。版は固定しない (1Password が自分で上げる。[1Password](#1password)) | `windowsOnePassword` | 有る |
 | 97 | `7zip` | `Install-WingetApp.ps1 -Id 7zip.7zip`: 7-Zip が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSevenZip` | 有る |
@@ -7501,7 +7509,7 @@ SSH で直につなぐのに使う (Herdr のアプリは各マシンの herdr-c
 | --- | --- |
 | server | OpenSSH の MSI の Server の機能。入っている版と同じ版の MSI を `winget download` で取り直し (winget が manifest の sha256 と照らす)、`msiexec /i <MSI> ADDLOCAL=Client,Server` で足す (同じ ProductCode なので保守の install)。保守の install は、入れたときに登録した MSI の名前 (`HKLM:\SOFTWARE\Classes\Installer\Products\<詰めた ProductCode>\SourceList` の `PackageName`。winget で入れた版なら `OpenSSH-Win64-v<版>.msi`) で原本を探すので、`winget download` が別の名前で保存した MSI をその名前に写してから渡す (違う名前のままだと 1603 で落ちる)。落とした MSI の製品がこの PC に入っていない・`PackageName` が読めない・PackageCode が入れたときと違う (同じ版を作り直した MSI) ときは、msiexec を流さずに止まる。Windows Installer の手元の写しは cab が抜かれているので、ProductCode だけでは足せない。MSI は管理者と SYSTEM だけが読み書きできるディレクトリ (`C:\ProgramData\dotfiles-sshd-msi-<毎回新しい GUID>`) に落とし、msiexec の後に消す (利用者の権限で動くものが、msiexec の前に差し替えられない。名前を毎回新しくし、在る名前には作らないので、利用者が前もって置いたディレクトリやジャンクションも使わない) |
 | `C:\ProgramData\ssh\sshd_config` | dotfiles が書く中身 (下の表)。違えば (先頭に BOM が付いているときも) `sshd_config.dotfiles-bak-<日時>` に退避し、一時ファイルから差し替える (書けずに消えたままにならない)。MSI は Server を足した時点で sshd を起こし、sshd は sshd_config が無ければ既定 (パスワードでも入れる) を写すので、server を足す前に書いておく |
-| Windows Firewall | 拒否の規則を 3 つ置き (グループ `dotfiles (sshd)`。下の表)、22 番を許す受信の規則 (MSI が作る `OpenSSH SSH Server Preview (sshd)` など) を無効にする |
+| Windows Firewall | 拒否の規則を 3 つ置き (グループ `dotfiles (sshd)`。下の表。tailnet から開けるポートがあれば、ポートごとに 2 つ足す。[tailnet から開けるポート](#tailnet-から開けるポート))、22 番を許す受信の規則 (MSI が作る `OpenSSH SSH Server Preview (sshd)` など) を無効にする |
 | `C:\ProgramData\ssh\administrators_authorized_keys` | 管理者のユーザーの鍵の置き場 (Win32-OpenSSH は管理者の鍵をユーザーの `.ssh` から読まない)。鍵の写し (下の「鍵の置き方」) があれば、その中身どおりに書く (写しに無い鍵は消す。元は `.dotfiles-bak-<日時>` に退避する)。写しが無ければ中身に触らず、ファイルが無ければ空で作る。どちらも、読み書きできるのを管理者と SYSTEM だけにする (Microsoft の文書の `icacls` と同じ形を、表示の言語によらない SID で書く) |
 | サービス `sshd` | 自動で起こし、動かす。sshd_config を書き直したら起こし直す (つないでいる SSH が切れることがある) |
 
@@ -7530,7 +7538,7 @@ AllowUsers に `<ユーザー>@<CIDR>` を書かない: Win32-OpenSSH は sshd_c
 
 | 名前 (`Name`) | 拒否するもの | わけ |
 | --- | --- | --- |
-| `dotfiles-sshd-tailnet-tcp` | 宛先が tailnet のアドレス (100.64.0.0/10・fd7a:115c:a1e0::/48) の TCP のうち 22 番以外 | tailnet の ACL を誤っても (既定の allow all のままでも)、tailnet からは 22 番にしか届かない。Taildrop でこの PC へ送るのも止まる |
+| `dotfiles-sshd-tailnet-tcp` | 宛先が tailnet のアドレス (100.64.0.0/10・fd7a:115c:a1e0::/48) の TCP のうち 22 番 (と、ホストの値で開けるポート) 以外 | tailnet の ACL を誤っても (既定の allow all のままでも)、tailnet からは 22 番 (と開けるポート) にしか届かない。Taildrop でこの PC へ送るのも止まる |
 | `dotfiles-sshd-tailnet-udp` | 宛先が tailnet のアドレスの UDP (全ポート) | 同じ |
 | `dotfiles-sshd-outside-tcp22` | 接続元が tailnet と localhost の外 (LAN・WSL・Hyper-V など) の TCP の 22 番 | MSI の許可は Private のネットワークの全部から 22 番を許し (家の Wi-Fi を Private にしていると LAN からも開く)、OpenSSH の修復や上げ直しのたびに有効へ戻る。拒否の規則なら作り直されても効く |
 
@@ -7598,7 +7606,52 @@ dotfiles-private にだけ置く。
   値を書かないホストから同じ値に移しても、`Install-Sshd` を流し直さずに済む
 - 送り元の値は sshd_config の `Match Address` にだけ効き、拒否の規則 ([sshd で揃えるもの](#sshd-で揃えるもの) の表) には混ぜない。拒否の規則の `LocalAddress` は、この PC の側の tailnet の
   アドレス (送り元とは別の意味) で、`dotfiles-sshd-outside-tcp22` は tailnet と localhost の外から来る 22 番を止めたまま。送り元の値で絞れるのは
-  tailnet と localhost の中で、外を含む値には ※ で「拒否の規則が止めるので、sshd に届かない」と添える
+  tailnet と localhost の中で、外を含む値には ※ で「拒否の規則が止めるので、sshd に届かない」と添える。22 番でないポートの送り元は、次の
+  [tailnet から開けるポート](#tailnet-から開けるポート) の値で、`[sshd] allowFrom` とは別に書く
+
+### tailnet から開けるポート
+
+拒否の規則 `dotfiles-sshd-tailnet-tcp` は、tailnet から来る TCP を 22 番のほかは全部止める。ほかのポートを tailnet の決まった端末にだけ開けるには、
+Windows のホストの値の `[sshd.tailnetTcpPorts]` に、ポートと、そのポートに届いてよい送り元を書く ([ホストの値](#ホストの値))。ホストごとの値なので、
+実機のポートと端末の IP は dotfiles-private にだけ置く (下の例は作り物)。
+
+```toml
+[sshd.tailnetTcpPorts]
+8443 = ["100.64.0.10", "fd7a:115c:a1e0::10"]   # この端末の Tailscale の IPv4 と IPv6 からだけ、TCP の 8443 番に届く
+```
+
+`Install-Sshd` は、開けるポートごとに拒否の規則を 2 つ足し、`dotfiles-sshd-tailnet-tcp` の拒否するポートから外す (どれもグループ `dotfiles (sshd)`):
+
+| 名前 (`Name`) | 拒否するもの |
+| --- | --- |
+| `dotfiles-sshd-tailnet-tcp` | 宛先が tailnet のアドレスの TCP のうち、22 番と開けるポート以外 (表示の名前にもポートを並べる) |
+| `dotfiles-sshd-tailnet-tcp<ポート>` | そのポートに来る TCP のうち、tailnet のうち送り元でないアドレスから来るもの (宛先は問わない。Tailscale が落ちている間に、CGNAT の 100.64.0.0/10 を使う LAN から LAN の側のアドレスへ来るものも止める) |
+| `dotfiles-sshd-outside-tcp<ポート>` | そのポートに来る TCP のうち、tailnet と localhost の外 (LAN・WSL・Hyper-V など) から来るもの (`dotfiles-sshd-outside-tcp22` と同じ範囲) |
+
+- 開けたポートに届くのは、書いた送り元と localhost からだけ。許可の規則は足さない (Tailscale が入れる許可 `Tailscale-In` が、この PC の tailnet の
+  アドレス宛てを全ポートで許している)。アプリが自分で作る許可の規則 (送り元を Any にして、Private のネットワークに開けるものなど) には触らない。
+  拒否は許可より強いので、その許可が残っていても、作り直されても、LAN からは届かない
+- 書いた送り元のほかの tailnet の端末から届かないのは、Tailscale の ACL を誤っても同じ (ACL と Windows Firewall の二重の守り)。届くには、Tailscale の
+  ACL でもそのポートを許す (tailnet の ACL は dotfiles では扱わない)
+- 送り元が tailnet の全部を覆うポートは、`dotfiles-sshd-tailnet-tcp<ポート>` を置かない (止める tailnet のアドレスが無い)
+- 送り元は tailnet (`100.64.0.0/10`・`fd7a:115c:a1e0::/48`) の中のアドレスか CIDR (書き方は `[sshd] allowFrom` と同じ) を 1 つ以上。外のアドレスは
+  `dotfiles-sshd-outside-tcp<ポート>` が止めるので書けない。ポートは頭に 0 を付けない 10 進の 1〜65535 で、22 は書けない (22 番は tailnet の拒否の
+  規則に初めから穴があり、送り元は `[sshd] allowFrom` で絞る)。書けない値は runner がホストの値を読む時点で止める
+- runner の手順 `sshd` が、ユーザーと送り元の写しの後に `%LOCALAPPDATA%\dotfiles\sshd\tailnet-tcp-ports.json` へ写しを置き (中身が同じなら書かない。
+  書かなければ消す)、`Install-Sshd` は手で打たれたときも既定で読む (管理者で起動し直した子にも場所を渡す)。写しは JSON (`version`・`note`・
+  `tailnetTcpPorts`。ポートの小さい順の `port` と `from`)。ユーザーと送り元の写し (`allow.json`) とは別のファイルなので、ポートを書かないホストの
+  `allow.json` は変わらない。写しを手で書き換えて読めない値があると、`Install-Sshd` は規則を比べず、揃えずに 1 で止まる
+- `Install-Sshd -Check` は、開けるポートと送り元をいつも ※ の行に出し (`※ tailnet から開けるポート: TCP 8443 (送り元: 100.64.0.10・…) (ホストの値)`)、
+  規則が写しの値と違えば作り直す規則を、外したポートの規則が残っていれば要らない規則を ⚠ で出す。揃えるのは PowerShell の `Install-Sshd` (UAC。
+  sshd_config が変わらなければ sshd は起こし直さない)
+- 揃える順は、開けるポートの規則 → 元の 3 つ → 要らなくなった規則を消す。穴を開ける前にそのポートの拒否を置き、閉じるときは
+  `dotfiles-sshd-tailnet-tcp` で塞いでからポートの規則を消す。形の違う規則は、新しい規則を仮の名前 (`<名前>.dotfiles-new`) で作ってから前の規則を
+  消し、名前を替える (前の規則を消してから作ると、作るのに落ちたときに規則が無いまま止まる。仮の名前で作れば、落ちても前の規則が残る)。
+  途中で止まって残った仮の名前の規則は、次に揃えるときに消す
+- グループ `dotfiles (sshd)` の規則のうち、dotfiles が付ける形の名前 (`dotfiles-sshd-` の後ろが英小文字・数字・`-` だけ。仮の名前は後ろに
+  `.dotfiles-new`) で今の形に無いもの (開けるポートから外したポートの規則・仮の名前の規則) は、要らない規則として消す。形の外の名前は消さない
+  (`Remove-NetFirewallRule -Name` は `* ? [ ]` を wildcard と読むので、`dotfiles-sshd-*` のような名前で消すと、22 番を止める規則まで消える)
+- `[sshd.tailnetTcpPorts]` を書かない (空の表も) ホストの拒否の規則は、開けるポートを持つ前と 1 バイトも違わない (揃え直さずに済む)
 
 ### sshd を入れる・揃える
 
@@ -7611,7 +7664,7 @@ dotfiles-private にだけ置く。
 
 - runner はずれを揃えない。揃えるには UAC の確認が要り (外の端末から流すと、押す人がいないまま待つ)、sshd を起こし直すと、つないでいる SSH が
   切れることがあるため
-- 揃える順は、拒否の規則 → sshd_config → 鍵 → server → 22 番の許可を無効にする → ssh-agent → サービス。MSI は Server を足した時点で sshd を起こし、
+- 揃える順は、拒否の規則 (中の順は [tailnet から開けるポート](#tailnet-から開けるポート)) → sshd_config → 鍵 → server → 22 番の許可を無効にする → ssh-agent → サービス。MSI は Server を足した時点で sshd を起こし、
   22 番の許可も作るので、その前に拒否の規則と sshd_config と鍵を置く (sshd は最初から dotfiles の設定で起き、LAN からの 22 番は拒否の規則が止める)
 - sshd_config は、書き換える前に作った中身を `sshd -t` で試す (`Invoke-SshdConfigTest`)。書くのと同じ中身の一時のファイルと、使い捨てのホストの鍵 (ed25519。
   `-h` で渡すので、sshd は既定のホストの鍵を読まず、ホストの鍵がまだ無い・読めないことを設定の誤りと取り違えない) を、管理者だけが書ける
@@ -7631,8 +7684,9 @@ dotfiles-private にだけ置く。
 
 守れないこと (dotfiles-private の ADR 078):
 
-- 配った `Install-Sshd.ps1` と鍵の写しは、利用者が書けるファイル。同じユーザーの権限で動く悪いコードは、UAC の確認より前にそれらを書き換えられる
-  (repo のほかの `Install-*.ps1` と同じ形。UAC は守りの境ではない)。揃える前の ※ の行 (写しの鍵の全部) に、覚えのない鍵が無いかを見る
+- 配った `Install-Sshd.ps1` と鍵の写し (ユーザーと送り元の写し・tailnet から開けるポートの写しも) は、利用者が書けるファイル。同じユーザーの権限で
+  動く悪いコードは、UAC の確認より前にそれらを書き換えられる (repo のほかの `Install-*.ps1` と同じ形。UAC は守りの境ではない)。揃える前の ※ の行
+  (写しの鍵の全部・使うユーザーと送り元・開けるポートと送り元) に、覚えのない値が無いかを見る
 - 送り元のアドレスで絞っているので、100.64.0.0/10 を使う LAN (ISP の CGNAT の内側など) からは、拒否の規則と Match Address を通る。残る壁は鍵と `from=`
 
 ### Herdr のアプリと hc からつなぐ
@@ -7661,8 +7715,10 @@ dotfiles-private にだけ置く。
 - 副作用の無い関数 (sshd_config の中身 (ユーザーと送り元を渡した形と、既定の値で前の中身と 1 バイトも違わないこと)・送り元の検め・ユーザーと送り元の
   写しの読み方と使う値の決め方・鍵の行の読み方と指紋・administrators_authorized_keys の中身・Windows Firewall のアドレスの区間と規則の比べ方・
   外のアドレスが tailnet と localhost のちょうど補集合か・効かないプロファイル・22 番を許す受信の規則の選び方・例外を 1 行にする形・鍵のファイルの権限・
-  winget download と msiexec の引数・判定と状態の表) と、
-  BOM の見分けと一時ファイルからの差し替えは `openssh/Install-Sshd.Tests.ps1` で確かめる。Linux の pwsh で流すので
+  winget download と msiexec の引数・判定と状態の表・tailnet から開けるポートの写しの読み方と送り元の検め・開けるポートの拒否の規則 (前と 1 バイトも
+  違わない 3 つ、送り元でない tailnet のアドレスが送り元と合わせて tailnet をちょうど覆うこと)・要らない規則の選び方) と、
+  BOM の見分けと一時ファイルからの差し替え、管理者の段の拒否の規則の揃え方 (作る順・仮の名前で作り直す形・作るのに落ちたとき。規則の cmdlet を偽物に
+  替えて流す) は `openssh/Install-Sshd.Tests.ps1` で確かめる。Linux の pwsh で流すので
   Windows には触らない。PATH に sshd があれば、作る sshd_config を `sshd -G` で読ませ、Match Address の CIDR の書き方の誤り (sshd が起動しなくなる) を
   ここで見つけ、使い捨ての host 鍵で `sshd -T -C` を流して、どこから来たときに `DenyUsers *` が付くかを見る (Match Address の照らし方は Windows の
   sshd も同じ)。書き換える前の試し (`Invoke-SshdConfigTest`) も本物の sshd で流し、作った中身が通り、改行で割れた中身が断られることを見る。Win32-OpenSSH が AllowUsers の `/` を `\` に替えることは Linux の sshd で再現しないので、AllowUsers などの語に `/` が無いことを別に
@@ -7677,6 +7733,9 @@ dotfiles-private にだけ置く。
   同じ例 (末尾の改行) を両方の試験に置く
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`sshd (OpenSSH Server`) と、締めの行の文言
   (`→ Install-Sshd で揃える`・`→ Install-Sshd -IfMissing で入れる`・揃える前に人が直すことの文言) で分かれる。変えるときは向こうも直す
+- tailnet から開けるポートの写しの形と送り元の検めは、runner (`runner/src/steps/sshd_ports.rs`・`runner/src/host.rs`) と結ばれている。写しの見本
+  (`openssh/fixtures/tailnet-tcp-ports.json`) と送り元の例 (`openssh/fixtures/tailnet-senders.json`) を、runner の試験と `Install-Sshd.Tests.ps1` の
+  両方が読む (runner の写しが見本と 1 バイトも違わないこと・送り元の例に同じ答えを返すこと)。形や検めを変えるときは、見本を直して両方の試験を流す
 - Herdr を開いたままにする案内は、入れ終えたときに ps1 が 1 行出す (runner は重ねて出さない)
 - 管理者でない PowerShell (runner の `-Check`) では、`Get-NetFirewallPortFilter -All` が PermissionDenied で落ちる (`Get-NetFirewallProfile`・
   `Get-NetFirewallRule -Name`・規則からパイプで引く filter は通る)。22 番を許す受信の規則は COM (`HNetCfg.FwPolicy2` の `Rules`) で読み、無効にするのも
