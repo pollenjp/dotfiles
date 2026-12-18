@@ -42,12 +42,15 @@
 
 let
   cfg = config.dotfiles.herdrCore;
+  prAssignee = config.dotfiles.agents.prAssignee;
   herdrCore = pkgs.callPackage ../../pkgs/herdr-core {
     gitConfig = lib.optionals config.dotfiles.agents.gitViaGh.enable (import ../../lib/git-via-gh.nix);
+    inherit prAssignee;
   };
   bin = "${herdrCore}/bin/herdr-core";
   # hc が login の環境を取り込むときに組を出す script (gitViaGh.enable のときだけ package にある)
   loginGitConfig = "${herdrCore}/libexec/herdr-core/login-git-config";
+  hasLoginEnv = config.dotfiles.agents.gitViaGh.enable || prAssignee != null;
 in
 {
   config = lib.mkIf cfg.enable {
@@ -60,17 +63,35 @@ in
 
     home.packages = [ herdrCore ];
 
-    # hc の login の取り込みのときだけ gitViaGh の組を足す (冒頭のコメント)。HC_LOGIN_CAPTURE は hc が取り込みの shell にだけ渡す
-    programs.bash.profileExtra = lib.mkIf config.dotfiles.agents.gitViaGh.enable ''
-      if [ -n "''${HC_LOGIN_CAPTURE-}" ]; then
+    # hc の login の取り込みのときだけ gitViaGh の組・PJP_PR_ASSIGNEE を足す (冒頭のコメント)。HC_LOGIN_CAPTURE は hc が取り込みの shell にだけ渡す
+    programs.bash.profileExtra = lib.mkIf hasLoginEnv (
+      ''
+        if [ -n "''${HC_LOGIN_CAPTURE-}" ]; then
+      ''
+      + lib.optionalString config.dotfiles.agents.gitViaGh.enable ''
         eval "$(${loginGitConfig} sh)"
-      fi
-    '';
-    programs.fish.loginShellInit = lib.mkIf config.dotfiles.agents.gitViaGh.enable ''
-      if set -q HC_LOGIN_CAPTURE
-          ${loginGitConfig} fish | source
-      end
-    '';
+      ''
+      + lib.optionalString (prAssignee != null) ''
+        export PJP_PR_ASSIGNEE=${lib.escapeShellArg prAssignee}
+      ''
+      + ''
+        fi
+      ''
+    );
+    programs.fish.loginShellInit = lib.mkIf hasLoginEnv (
+      ''
+        if set -q HC_LOGIN_CAPTURE
+      ''
+      + lib.optionalString config.dotfiles.agents.gitViaGh.enable ''
+        ${loginGitConfig} fish | source
+      ''
+      + lib.optionalString (prAssignee != null) ''
+        set -gx PJP_PR_ASSIGNEE ${lib.escapeShellArg prAssignee}
+      ''
+      + ''
+        end
+      ''
+    );
 
     home.file.".local/bin/herdr-core" = {
       source = bin;

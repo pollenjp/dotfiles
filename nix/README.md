@@ -3531,6 +3531,8 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 | `~/.local/state/dotfiles/heavy-jobs.json` | `dotfiles.agents.heavyJobs.limitPercent` から生成（`nix/home/modules/agents.nix`） | ファイル（重い処理の資源の上限の割合。[後述](#重い処理の資源の上限を-host-ごとに決める)） |
 | `~/.local/state/dotfiles/ssh-agent-notice.json` | `dotfiles.agents.sshAgentNotice.extraCommands` から生成（`nix/home/modules/agents.nix`） | ファイル（中で ssh を打つ道具の一覧。[後述](#1password-の-ssh-承認を知らせるフック)） |
 | `~/.local/state/dotfiles/iac-guard.json` | `dotfiles.agents.iacGuard.enable` から生成（`nix/home/modules/agents.nix`） | ファイル（IaC の実物を変える操作を止めるか。[後述](#venv-の外への-install-と-iac-の実物を変える操作を止めるフック)） |
+| `~/.local/state/dotfiles/pr-assignee.json` | `dotfiles.agents.prAssignee` から生成（`nix/home/modules/agents.nix`・`nix/lib/pr-assignee.nix`） | ファイル（PR 作成時の既定 Assignee。未設定時は `{"assignee":null}`。[後述](#pr-の-assignees-に自分を付けるフック)） |
+| `~/.local/state/dotfiles/github-tokens.json` | `dotfiles.github.tokens` から生成（`nix/home/modules/github.nix`・`nix/lib/github-tokens.nix`） | ファイル（GitHub の token の置き場の宣言。値は持たない。`minimum` を含む全ホストで出力。[後述](#github-の-token-の置き場を宣言する-dotfilesgithubtokens)） |
 | `~/.claude/skills/pjp-<名前>/` | `nix/files/claude/skills/pjp-<名前>/` | ディレクトリ（どの環境でも使える公開の skill は public な agent-skills にあり、setup の `bootstrap-agent-skills` が clone から配る。[後述](#公開の-skill-置き場-agent-skills)） |
 | `~/.claude/agents/pjp-<名前>.md` | `nix/files/claude/agents/pjp-<名前>.md` | ファイル |
 | `~/.claude/commands/pjp-<名前>.md` | `nix/files/claude/commands/pjp-<名前>.md` | ファイル（サブディレクトリで名前空間も可） |
@@ -3893,18 +3895,26 @@ Claude が `Write`・`Edit`・`MultiEdit`・`NotebookEdit` でこの repo（work
 
 #### PR に gh の認証ユーザーを assignee で付けさせるフック
 
-Claude が PR を作るたびに、gh で認証しているユーザー（`@me`。アカウントは gh の認証で決まる）を Assignees に付ける（ユーザーの
-既定）。決まりと付け方・確かめ方の正本は、public な agent-skills の skill `pjp-gh-pr-create`（setup の `bootstrap-agent-skills` が配る。
-[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills)）で、`gh pr create` に `--assignee @me` を足し、`gh pr view` で付いたかを確かめさせる（経緯は dotfiles-private の
+Claude が PR を作るたびに、既定では gh で認証しているユーザー（`@me`。アカウントは gh の認証で決まる）を Assignees に付ける。
+別アカウントの `gh` 認証を使うマシン等では、ホスト設定 `dotfiles.agents.prAssignee`（`mkHome` の `agents.prAssignee` または `modules` の
+`dotfiles.agents.prAssignee`）で既定 Assignee を上書きできる（`"@me"` または GitHub ユーザー名形式 `^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`。
+未設定 `null` のときは `@me`）。決まりと付け方・確かめ方の正本は、public な agent-skills の skill `pjp-gh-pr-create`（setup の `bootstrap-agent-skills` が配る。
+[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills)）で、環境変数 `PJP_PR_ASSIGNEE` が設定されていればその値を、未設定なら `@me` を使って
+`gh pr create --assignee` を付け、`gh pr view` で付いたかを確かめさせる（経緯は dotfiles-private の
 [ADR 039](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/039_claude_pr_assignee_20261030T172236JST/README.md)）。
 
+- `dotfiles.agents.prAssignee` の値は `~/.local/state/dotfiles/pr-assignee.json`（未設定時 `{"assignee":null}`、設定時 `{"assignee":"alice"}`）に書き出す
+- 設定時のみ（`null` のときは出さない）、各エージェントの環境変数（Claude Code は `settings.json` の `env`、`agy-git`、`codex-git`、`herdr-core` の wrapper と `HC_LOGIN_CAPTURE` の login 初期化）へ `PJP_PR_ASSIGNEE=<値>` を渡す
+
 skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUseFailure` フック（`nix/files/claude/hooks/pr-assignee-nudge.sh`）。
-`gh pr create` の後に Claude の文脈へ 1 文を差し込む。PR はもう出来ているので止めない。
+期待する Assignee は `PJP_PR_ASSIGNEE` → `~/.local/state/dotfiles/pr-assignee.json` の `.assignee` → 既定 `@me` の順で解決し、
+`gh pr create` の後に文脈へ 1 文を差し込む。PR はもう出来ているので止めない。
 
 | 知らせる場面 | 条件 | 差し込む文の要旨 |
 | --- | --- | --- |
-| 指定なし | `gh pr create` が PR を作った（出力に PR の URL がある）のに、assignee の指定（`--assignee`・`-a`。`--assignee=…`・`-a=…`・`-da` のように束ねたものも）が無い | `gh pr edit <URL> --add-assignee @me` で付け、`gh pr view` で確かめる |
-| 作ったあとで落ちた | 出力に gh の `pull request update failed` がある（PR は出来ていて、assignee などを付ける段で落ちた） | 作り直さず、`gh pr view` で確かめ、空なら `gh pr edit` で付ける（指定があっても知らせる） |
+| 指定なし | `gh pr create` が PR を作った（出力に PR の URL がある）のに、assignee の指定（`--assignee`・`-a`。`--assignee=…`・`-a=…`・`-da` のように束ねたものも）が無い | `gh pr edit <URL> --add-assignee <期待値>` で付け、`gh pr view` で確かめる |
+| `@me` のみ指定 | 期待値が `@me` 以外のときに、`gh pr create` が `--assignee @me`（`-a @me`・`--assignee=@me`・`-da @me` 等）だけを指定して作った | このホストの既定 Assignee を示し、意図した指定でなければ `gh pr edit <URL> --add-assignee <期待値>` で追加し `gh pr view` で確かめる |
+| 作ったあとで落ちた | 出力に gh の `pull request update failed` がある（PR は出来ていて、assignee などを付ける段で落ちた） | 作り直さず、`gh pr view` で確かめ、空なら `gh pr edit <URL> --add-assignee <期待値>` で付ける（指定があっても知らせる） |
 
 - 既存の PR を返しただけ（`a pull request for branch … already exists`）・PR の URL が無い（`--web` など）では黙る。subagent の
   中でも知らせる（subagent も PR を出す）
@@ -5113,6 +5123,30 @@ claude.tokens = {
   ログへ出ないように。名前は数だけ、`label`・`item` は宣言の名前だけを出す）
 - token の値は各ホストの `~/.config/claude-accounts/<名前>.env` に、ユーザーが自分の端末で `claude-account set-token <名前>` で入れる
   （Claude は打たない。シークレットの決まりの例外は [token のアカウント](#token-のアカウント) と同じ）
+
+### GitHub の token の置き場を宣言する (dotfiles.github.tokens)
+
+1Password に置いた GitHub の Classic PAT 等を `pjp token-push` で各マシンへ配布するため、どのホストのどの GitHub ホスト名に
+どのアカウントの token を置くかをホストの設定に宣言する。値（token）は書かない。Windows のホストは dotfiles-private の
+`win/hosts/` の toml に同じ形で書く（`win/README.md` の「[GitHub の token の置き場の宣言 ([github.tokens])](../win/README.md#github-の-token-の置き場の宣言-githubtokens)」）。
+
+```nix
+# dotfiles-private の nix/hosts/<user>@<hostname>.nix の mkHome の引数
+github.tokens = {
+  "github.com" = {
+    account = "bot-user";                               # GitHub ユーザー名 (必須)
+    label = "bot-user";                                 # token の呼び名 (省略時は account を小文字化した値)
+    item = "op://<vault の ID>/<項目の ID>/<欄の ID>";  # 元の token の 1Password の参照 (欄まで。値ではない。省略時は null)
+  };
+};
+```
+
+- キーは GitHub ホスト名（英小文字・数字で始まり英小文字・数字で終わる、英小文字・数字・`.`・`-` のみ 1〜64 字、token の接頭辞は拒否）
+- `account` は必須（GitHub ユーザー名形式 `^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`、token の接頭辞は拒否）
+- `label` は任意（英小文字・数字で始まり英小文字・数字・`.`・`-`・`_` のみ 1〜64 字、token の接頭辞は拒否。省略時は `account` を小文字化した値）
+- `item` は任意（欄まで書いた `op://<vault>/<項目>/<欄>` または `op://<vault>/<項目>/<セクション>/<欄>`。省略時は `null`）
+- `home/modules/github.nix` が全ホスト（`minimum` を含む）へ `~/.local/state/dotfiles/github-tokens.json`（宣言が無くても `{"hosts":{}}`）を書き出す。中身の形と評価の止め方は `lib/github-tokens.nix`
+- `claude.tokens` と同じく option の型は `anything` にして assertions だけで検証し、エラー文に書いた字を出さない（生の token を誤記しても端末や CI のログへ出さない）
 
 #### 素の claude を token で起こす (default)
 

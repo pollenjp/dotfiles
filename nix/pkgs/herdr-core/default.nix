@@ -71,6 +71,7 @@
   makeWrapper,
   fish,
   gitConfig ? [ ],
+  prAssignee ? null,
 }:
 
 let
@@ -158,6 +159,8 @@ stdenvNoCC.mkDerivation {
     makeWrapper $out/libexec/herdr-core/herdr-core $out/bin/herdr-core --inherit-argv0 \
       ${lib.concatMapStringsSep " " (v: "--unset ${v}") starterVars}${
         lib.optionalString (gitConfig != [ ]) " --run ${lib.escapeShellArg gitConfigRun}"
+      }${
+        lib.optionalString (prAssignee != null) " --set PJP_PR_ASSIGNEE ${lib.escapeShellArg prAssignee}"
       }
     ln -s herdr-core $out/bin/hc
     ${lib.optionalString (gitConfig != [ ]) ''
@@ -208,6 +211,15 @@ stdenvNoCC.mkDerivation {
       fi
     done
     echo "包みは ${lib.concatStringsSep "・" starterVars} を外し、ほかの env (HERDR_RELEASES_URL も) は残す"${
+      lib.optionalString (prAssignee != null) ''
+
+        if [[ $'\n'"$got"$'\n' != *$'\n'"PJP_PR_ASSIGNEE=${prAssignee}"$'\n'* ]]; then
+          echo "包みが PJP_PR_ASSIGNEE=${prAssignee} を渡していない" >&2
+          exit 1
+        fi
+        echo "包みは PJP_PR_ASSIGNEE=${prAssignee} を渡す"
+      ''
+    }${
       lib.optionalString (gitConfig != [ ]) ''
 
         # gitConfig の組を足す (冒頭の「GitHub を gh の資格情報 (HTTPS) で通す組」)
@@ -287,8 +299,8 @@ stdenvNoCC.mkDerivation {
     runHook postInstallCheck
   '';
 
-  # home の評価のテスト (tests/herdr-core.nix) が、gitViaGh.enable の値で組が渡ったかを見る
-  passthru = { inherit gitConfig; };
+  # home の評価のテスト (tests/herdr-core.nix) が、gitViaGh.enable・prAssignee の値が渡ったかを見る
+  passthru = { inherit gitConfig prAssignee; };
 
   meta = {
     description = "herdr-core (hc): herdr-app の terminal と agent を持つ core (releases.herdr.dev の build 済みの binary)";

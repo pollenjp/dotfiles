@@ -44,7 +44,7 @@
 mod common;
 
 use common::{TempDir, which};
-use dotfiles_win::host::{Groups, claude_tokens_json, parse};
+use dotfiles_win::host::{Groups, claude_tokens_json, github_tokens_json, parse, pr_assignee_json};
 use dotfiles_win::steps::claude_accounts::DEFAULT_ACCOUNTS;
 use dotfiles_win::steps::claude_env::{GIT_CONFIG, VARS};
 use std::collections::BTreeMap;
@@ -994,4 +994,320 @@ fn skill_overrides_host_matches_nix() {
         })
         .collect();
     assert_eq!(ours, linux);
+}
+
+/// Linux の nix/lib/<file> (`m`) を使う Nix の式 `expr` を評価した JSON
+fn nix_lib_eval(file: &str, expr: &str) -> serde_json::Value {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; lib = flake.inputs.nixpkgs.lib; m = import (/. + \"{dir}/lib/{file}\") {{ inherit lib; }}; in {expr}"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("nix eval の出力が JSON でない")
+}
+
+/// pr-assignee.json の中身と検証結果が Linux の nix/lib/pr-assignee.nix と一致する
+#[test]
+fn pr_assignee_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let valid_cases: &[Option<&str>] = &[None, Some("@me"), Some("alice"), Some("Alice-1")];
+    let mut ours = Vec::new();
+    let mut nix_list = String::from("map m.stateText [ ");
+    for &v in valid_cases {
+        let toml_text = match v {
+            None => String::new(),
+            Some(s) => format!("[agents]\nprAssignee = {}\n", toml_str(s)),
+        };
+        let h = parse(&toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap();
+        ours.push(pr_assignee_json(h.pr_assignee.as_deref()));
+        nix_list.push_str(&format!("({}) ", v.map_or("null".to_string(), nix_str)));
+    }
+    nix_list.push(']');
+    let linux: Vec<String> =
+        serde_json::from_value(nix_lib_eval("pr-assignee.nix", &nix_list)).unwrap();
+    assert_eq!(ours, linux);
+    assert_eq!(linux[0], "{\"assignee\":null}\n");
+
+    let check_cases = [
+        "@me",
+        "a",
+        "1",
+        "alice",
+        "Alice-1",
+        "a23456789012345678901234567890123456789",
+        "",
+        "-alice",
+        "alice-",
+        "a_b",
+        "@other",
+        "alice bob",
+        "a234567890123456789012345678901234567890",
+    ];
+    let mut ours_ok = Vec::new();
+    let mut nix_check = String::from("map (v: builtins.all (a: a.assertion) (m.assertions v)) [ ");
+    for s in check_cases {
+        let toml_text = format!("[agents]\nprAssignee = {}\n", toml_str(s));
+        ours_ok.push(parse(&toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).is_ok());
+        nix_check.push_str(&format!("({}) ", nix_str(s)));
+    }
+    nix_check.push(']');
+    let linux_ok: Vec<bool> =
+        serde_json::from_value(nix_lib_eval("pr-assignee.nix", &nix_check)).unwrap();
+    assert_eq!(ours_ok, linux_ok);
+    assert!(linux_ok.contains(&true) && linux_ok.contains(&false));
+}
+
+/// github.tokens の宣言 1 つ (ホスト名・account・label・item)
+type GithubTokenDecl<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
+
+fn github_token_decls(decls: &[GithubTokenDecl]) -> (String, String) {
+    let mut toml_text = String::new();
+    let mut nix = String::from("{ ");
+    for (host, account, label, item) in decls {
+        toml_text.push_str(&format!("[github.tokens.{}]\n", toml_str(host)));
+        toml_text.push_str(&format!("account = {}\n", toml_str(account)));
+        if let Some(l) = label {
+            toml_text.push_str(&format!("label = {}\n", toml_str(l)));
+        }
+        if let Some(i) = item {
+            toml_text.push_str(&format!("item = {}\n", toml_str(i)));
+        }
+        let mut body = format!("account = {}; ", nix_str(account));
+        if let Some(l) = label {
+            body.push_str(&format!("label = {}; ", nix_str(l)));
+        }
+        if let Some(i) = item {
+            body.push_str(&format!("item = {}; ", nix_str(i)));
+        }
+        nix.push_str(&format!("{} = {{ {body}}}; ", nix_str(host)));
+    }
+    nix.push('}');
+    (toml_text, nix)
+}
+
+/// github-tokens.json の中身が Linux の nix/lib/github-tokens.nix の stateText と同じバイト列
+#[test]
+fn github_tokens_json_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let cases: Vec<Vec<GithubTokenDecl>> = vec![
+        vec![],
+        vec![("github.com", "bot-user", None, None)],
+        vec![
+            ("github.com", "BotUser-1", None, Some("op://vvvv/iiii/ffff")),
+            (
+                "ghe.example.co.jp",
+                "alice",
+                Some("ghe.v2_x-1"),
+                Some("op://Private Vault/My Item/s1/credential"),
+            ),
+        ],
+    ];
+    let mut ours = Vec::new();
+    let mut nix_list = String::from("map m.stateText [ ");
+    for decls in &cases {
+        let (toml_text, nix) = github_token_decls(decls);
+        ours.push(github_tokens_json(
+            &parse(&toml_text, Path::new("h.toml"), Groups::embedded().unwrap())
+                .unwrap()
+                .github_tokens,
+        ));
+        nix_list.push_str(&format!("({nix}) "));
+    }
+    nix_list.push(']');
+    let linux: Vec<String> =
+        serde_json::from_value(nix_lib_eval("github-tokens.nix", &nix_list)).unwrap();
+    assert_eq!(ours, linux);
+    assert_eq!(linux[0], "{\"hosts\":{}}\n");
+}
+
+/// github.tokens を止めるか通すかが Linux の nix/lib/github-tokens.nix の assertions と一致する
+#[test]
+fn github_tokens_rejects_like_nix() {
+    if !nix_available() {
+        return;
+    }
+    let h = |host: &'static str| vec![(host, "bot-user", None, None)];
+    let a = |account: &'static str| vec![("github.com", account, None, None)];
+    let l = |label: &'static str| vec![("github.com", "bot-user", Some(label), None)];
+    let i = |item: &'static str| vec![("github.com", "bot-user", None, Some(item))];
+    let cases: Vec<Vec<GithubTokenDecl>> = vec![
+        h("github.com"),
+        h("ghe.example-1.co.jp"),
+        h("a"),
+        h("a234567890123456789012345678901234567890123456789012345678901234"),
+        h("a2345678901234567890123456789012345678901234567890123456789012345"),
+        h("GitHub.com"),
+        h(".github.com"),
+        h("github.com."),
+        h("-github.com"),
+        h("github.com-"),
+        h("github_com"),
+        h("ghp_abc"),
+        a("bot-user"),
+        a("BotUser-1"),
+        a("a"),
+        a("a23456789012345678901234567890123456789"),
+        a("a234567890123456789012345678901234567890"),
+        a("@me"),
+        a("-bot"),
+        a("bot-"),
+        a("bot_user"),
+        a("ghp_abc"),
+        l("m.v2_x-1"),
+        l("a234567890123456789012345678901234567890123456789012345678901234"),
+        l("a2345678901234567890123456789012345678901234567890123456789012345"),
+        l("Main"),
+        l(""),
+        l(".x"),
+        l("ghp_abc"),
+        l("gho_abc"),
+        l("ghu_abc"),
+        l("ghs_abc"),
+        l("ghr_abc"),
+        l("github_pat_abc"),
+        i("op://a/b/c"),
+        i("op://a/b/s/c"),
+        i("op://a/b"),
+        i("op://a/b/c/d/e"),
+        i("ghp_abc"),
+        i(""),
+    ];
+    let mut ours = Vec::new();
+    let mut nix_list = String::from("map (t: builtins.all (a: a.assertion) (m.assertions t)) [ ");
+    for decls in &cases {
+        let (toml_text, nix) = github_token_decls(decls);
+        ours.push(parse(&toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).is_ok());
+        nix_list.push_str(&format!("({nix}) "));
+    }
+    nix_list.push(']');
+    let linux: Vec<bool> =
+        serde_json::from_value(nix_lib_eval("github-tokens.nix", &nix_list)).unwrap();
+    for (idx, decls) in cases.iter().enumerate() {
+        assert_eq!(ours[idx], linux[idx], "{decls:?}");
+    }
+    assert!(linux.contains(&true) && linux.contains(&false));
+}
+
+/// 形を誤った github.tokens の宣言を止めるか通すかも Linux の nix/lib/github-tokens.nix と一致する
+#[test]
+fn github_tokens_shapes_reject_like_nix() {
+    if !nix_available() {
+        return;
+    }
+    let cases = [
+        ("[github]\ntokens = 1\n", "1"),
+        ("[github]\ntokens = \"x\"\n", "\"x\""),
+        (
+            "[github.tokens]\n\"github.com\" = \"x\"\n",
+            "{ \"github.com\" = \"x\"; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\n",
+            "{ \"github.com\" = { }; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\naccount = \"bot\"\ntoken = \"x\"\n",
+            "{ \"github.com\" = { account = \"bot\"; token = \"x\"; }; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\naccount = 1\n",
+            "{ \"github.com\" = { account = 1; }; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\naccount = \"bot\"\nlabel = 1\n",
+            "{ \"github.com\" = { account = \"bot\"; label = 1; }; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\naccount = \"bot\"\nitem = 1\n",
+            "{ \"github.com\" = { account = \"bot\"; item = 1; }; }",
+        ),
+        (
+            "[github.tokens.\"github.com\"]\naccount = \"bot\"\n",
+            "{ \"github.com\" = { account = \"bot\"; }; }",
+        ),
+        ("", "{ }"),
+    ];
+    let mut ours = Vec::new();
+    let mut nix_list = String::from("map (t: builtins.all (a: a.assertion) (m.assertions t)) [ ");
+    for (toml_text, nix) in cases {
+        ours.push(parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).is_ok());
+        nix_list.push_str(&format!("({nix}) "));
+    }
+    nix_list.push(']');
+    let linux: Vec<bool> =
+        serde_json::from_value(nix_lib_eval("github-tokens.nix", &nix_list)).unwrap();
+    for (idx, (toml_text, _)) in cases.iter().enumerate() {
+        assert_eq!(ours[idx], linux[idx], "{toml_text}");
+    }
+    assert_eq!(
+        linux,
+        vec![
+            false, false, false, false, false, false, false, false, true, true
+        ]
+    );
+}
+
+/// prAssignee 設定時の claude-env.json の PJP_PR_ASSIGNEE が Windows の claude_env::with_env と一致する
+#[test]
+fn claude_env_pr_assignee_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; \
+         envOf = prAssignee: builtins.fromJSON (flake.lib.mkHome {{ \
+           username = \"tester\"; system = builtins.currentSystem; \
+           claude.enable = true; agents = {{ inherit prAssignee; }}; \
+         }}).config.home.file.\".local/state/dotfiles/claude-env.json\".text; \
+         in [ (envOf null).vars (envOf \"alice\").vars ]"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let linux: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(linux[0].get("PJP_PR_ASSIGNEE").is_none());
+    assert_eq!(linux[1]["PJP_PR_ASSIGNEE"], "alice");
+
+    let empty = dotfiles_win::ojson::OValue::Object(Vec::new());
+    let win_none = dotfiles_win::steps::claude_env::with_env(&empty, None)
+        .unwrap()
+        .to_value();
+    let win_alice = dotfiles_win::steps::claude_env::with_env(&empty, Some("alice"))
+        .unwrap()
+        .to_value();
+    assert!(win_none["env"].get("PJP_PR_ASSIGNEE").is_none());
+    assert_eq!(win_alice["env"]["PJP_PR_ASSIGNEE"], "alice");
 }

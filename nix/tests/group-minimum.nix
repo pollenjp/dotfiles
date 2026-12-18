@@ -100,6 +100,7 @@ let
         ".local/state/dotfiles/video-offer.json"
         ".local/state/dotfiles/iac-guard.json"
         ".local/state/dotfiles/ssh-agent-notice.json"
+        ".local/state/dotfiles/pr-assignee.json"
       ]
     ) (files cfg);
 

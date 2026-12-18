@@ -12,6 +12,8 @@
 #
 #   指定なし     gh pr create が PR を作った (出力に PR の URL がある) のに、その gh pr create に assignee の指定
 #                (--assignee・--assignee=…・-a・-a=…・-a… と、-d・-e・-f・-w と束ねた -da など) が無い
+#   @me のみ     ホストの既定 Assignee (PJP_PR_ASSIGNEE → ~/.local/state/dotfiles/pr-assignee.json の .assignee → 既定 @me) が
+#                @me 以外のときに、gh pr create が --assignee @me (-a @me 等) だけを指定して作った
 #   作ったあとで落ちた
 #                出力に gh の「pull request update failed」がある。PR は出来ていて、assignee などを付ける段で
 #                落ちた (gh は URL を出してから exit 1)。指定があっても、作り直さずに確かめるよう知らせる
@@ -85,8 +87,18 @@ pr_url=$(
 )
 [[ -n ${pr_url} ]] || exit 0
 
-# gh pr create の assignee の指定を見る (上の「コマンドの読み方」)。all = どの gh pr create にも指定がある、
-# some = 指定の無いものがある、none = gh pr create が無い (heredoc の本文にだけ書いたものなど)
+# 期待する Assignee の解決順: 環境変数 PJP_PR_ASSIGNEE (空でない) → ~/.local/state/dotfiles/pr-assignee.json の .assignee (非空文字列) → 既定 @me
+expected=${PJP_PR_ASSIGNEE-}
+if [[ -z ${expected} && -n ${HOME-} && -r ${HOME}/.local/state/dotfiles/pr-assignee.json ]]; then
+  expected=$(jq -r 'if (type == "object") and (.assignee | type == "string") and (.assignee | length > 0) then .assignee else empty end' "${HOME}/.local/state/dotfiles/pr-assignee.json" 2>/dev/null || true)
+fi
+[[ -n ${expected} ]] || expected='@me'
+
+# gh pr create の assignee の指定を見る (上の「コマンドの読み方」):
+#   no_create  = gh pr create が無い (heredoc の本文にだけ書いたものなど)
+#   missing    = assignee の指定が無い gh pr create がある
+#   only_at_me = どの gh pr create にも指定があり、@me だけを指定したものがある
+#   ok         = どの gh pr create にも @me 以外の指定がある
 read -r -d '' parse <<'JQ' || true
 # heredoc の本文 (<<EOF・<<'EOF'・<<"EOF"・<<-EOF の次の行から、終わりの印の行まで) を外す。1 行に heredoc が
 # 2 つあれば前の 1 つだけ。<<< (here-string) は heredoc と読まない
@@ -100,31 +112,73 @@ def strip_heredocs:
       | if $m == null then . else .end = $m.captures[2].string | .tabs = ($m.captures[0].string == "-") end
     end)
   | .out | join("\n");
-# '…'・"…" を中身ごと 1 語 (Q) にする。左から先に始まる方を取るので、"it's" の ' では切れない
-def strip_quotes: gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\[\\s\\S])*\""; "Q");
+# '…'・"…" を中身ごと 1 語 (Q) にする。ただし中身がちょうど "@me" の引用符は @me として残す。
+# 左から先に始まる方を取るので、"it's" の ' では切れない
+def strip_quotes:
+  gsub("'(?<s1>[^']*)'|\"(?<s2>(?:[^\"\\\\]|\\\\[\\s\\S])*)\"";
+    if (.s1 == "@me" or .s2 == "@me") then "@me" else "Q" end);
 # \ の行の継ぎをつなぎ、; & | 改行で単純コマンドの並びに分ける (2>&1 の & でも切れるので、その後ろの語は読まない)
 def simple_commands: gsub("\\\\\n"; " ") | [splits("[;&|\n]")];
 def create_args: capture("(?:^|[\\s/(`])gh\\s+pr\\s+create(?<a>(?:\\s.*)?)$").a;
-def has_assignee: [splits("\\s+")] | any(.[]; test("^--assignee(=|$)") or test("^-[defw]*a"));
+def assignee_values:
+  ([splits("\\s+")] | map(select(length > 0))) as $w
+  | reduce range(0; $w | length) as $i ({vals: [], skip: false};
+      if .skip then .skip = false
+      else
+        ($w[$i]) as $tok
+        | if $tok == "--assignee" then
+            .vals += [if ($i + 1) < ($w | length) then $w[$i + 1] else "" end]
+            | .skip = true
+          elif ($tok | startswith("--assignee=")) then
+            .vals += [$tok[11:]]
+          elif ($tok | test("^-[defw]*a")) then
+            ($tok | sub("^-[defw]*a"; "")) as $rest
+            | if $rest == "" then
+                .vals += [if ($i + 1) < ($w | length) then $w[$i + 1] else "" end]
+                | .skip = true
+              elif ($rest | startswith("=")) then
+                .vals += [$rest[1:]]
+              else
+                .vals += [$rest]
+              end
+          else .
+          end
+      end)
+  | .vals;
+def cmd_status:
+  assignee_values as $v
+  | if ($v | length) == 0 then "missing"
+    elif ($v | all(.[]; . == "@me")) then "only_at_me"
+    else "other"
+    end;
 .tool_input.command
 | strip_heredocs
-| if test("gh\\s+pr\\s+create") | not then "none"
+| if test("gh\\s+pr\\s+create") | not then "no_create"
   else
-    [strip_quotes | simple_commands[] | create_args | has_assignee] as $found
+    [strip_quotes | simple_commands[] | create_args | cmd_status] as $found
     | if $found == [] then
-        # 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を空白にして次の区切りまで読む
-        [capture("gh\\s+pr\\s+create(?<a>[^;&|\n]*)").a | gsub("['\"]"; " ") | has_assignee]
+        # 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を外して次の区切りまで読む
+        [capture("gh\\s+pr\\s+create(?<a>[^;&|\n]*)").a | gsub("['\"]"; "") | cmd_status]
       else $found end
-    | if all(.[]; .) then "all" else "some" end
+    | if any(.[]; . == "missing") then "missing"
+      elif any(.[]; . == "only_at_me") then "only_at_me"
+      else "ok"
+      end
   end
 JQ
 # コマンドは入力の JSON から読む (--arg で渡すと、128 KB を超える 1 つの引数で exec が落ちる)
 state=$(jq -r "${parse}" <<<"${input}" 2>/dev/null) || exit 0
 
 if [[ ${out} == *"pull request update failed"* ]]; then
-  msg="[assignee] gh pr create は PR を作ったあとの段で落ちた (pull request update failed) が、PR は出来ている (${pr_url})。作り直さず、pjp-gh-pr-create skill を読み、gh pr view ${pr_url} で Assignees を確かめ、空なら gh pr edit ${pr_url} --add-assignee @me で付けること。"
-elif [[ ${state} == some ]]; then
-  msg="[assignee] assignee を指定せずに PR を作った (${pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit ${pr_url} --add-assignee @me で gh の認証ユーザーを付け、gh pr view で確かめること。"
+  msg="[assignee] gh pr create は PR を作ったあとの段で落ちた (pull request update failed) が、PR は出来ている (${pr_url})。作り直さず、pjp-gh-pr-create skill を読み、gh pr view ${pr_url} で Assignees を確かめ、空なら gh pr edit ${pr_url} --add-assignee ${expected} で付けること。"
+elif [[ ${state} == missing ]]; then
+  if [[ ${expected} == '@me' ]]; then
+    msg="[assignee] assignee を指定せずに PR を作った (${pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit ${pr_url} --add-assignee @me で gh の認証ユーザーを付け、gh pr view で確かめること。"
+  else
+    msg="[assignee] assignee を指定せずに PR を作った (${pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit ${pr_url} --add-assignee ${expected} でこのホストの既定 Assignee (${expected}) を付け、gh pr view で確かめること。"
+  fi
+elif [[ ${state} == only_at_me && ${expected} != '@me' ]]; then
+  msg="[assignee] --assignee @me で PR を作った (${pr_url}) が、このホストの既定 Assignee は ${expected} です。意図した指定でなければ gh pr edit ${pr_url} --add-assignee ${expected} で追加し gh pr view で確かめること。"
 else
   exit 0
 fi

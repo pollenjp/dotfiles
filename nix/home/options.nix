@@ -24,7 +24,9 @@
 #   dotfiles.notion.routes                       作業中の repo から宛先のプロファイルを決める、このマシンだけの規則
 #   dotfiles.notion.override                     プロファイルの値をこのマシンだけ差し替える
 #   dotfiles.notion.tokens                       このマシンで Notion の API キーを使うプロファイルと、その種類 (integration・personal)・1Password の項目の参照 (値は持たない)
+#   dotfiles.github.tokens                       このホストで使う GitHub の token (PAT) の置き場の宣言 (ホスト名ごとの account・label・1Password の参照。値は持たない)
 #   dotfiles.agents.gitViaGh.enable              エージェントの git と plugin の取得・fetch 系の abbr / alias・setup の取得・hc の core の env を gh の資格情報 (HTTPS) で GitHub へ通すか
+#   dotfiles.agents.prAssignee                   PR 作成時の既定 Assignee (null なら @me。@me または GitHub ユーザー名)
 #   dotfiles.agents.videoOffer.autoStart.enable  設計・PR のときに解説動画の短尺を答えを待たずに作り始めるか (既定 false: 先に聞く)
 #   dotfiles.agents.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
 #   dotfiles.agents.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、打つ前に「1Password の承認が出るかも」と知らせるもの
@@ -605,6 +607,41 @@ in
     };
   };
 
+  options.dotfiles.github = {
+    tokens = lib.mkOption {
+      # 型は anything にし、形 (表か・ホスト名・知らないキー・account・label・item) は lib/github-tokens.nix の assertions
+      # (home/modules/github.nix が渡す) だけで見る。attrsOf submodule・str などの型の誤りの文は定義の値をそのまま出すので、
+      # 宣言に生の token を書いてしまったときに評価の誤りの文から端末や CI のログへ値が出る。
+      type = lib.types.anything;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          "github.com" = {
+            account = "bot-user";
+            item = "op://<vault の ID>/<項目の ID>/<欄の ID>";
+          };
+        }
+      '';
+      description = ''
+        このホストで使う GitHub の token (PAT) の置き場の宣言。キーは GitHub のホスト名 (`"github.com"` など。英小文字・数字で始まり
+        英小文字・数字で終わる、英小文字・数字・`.`・`-` だけで 64 字まで)。値 (token) はここに書かない。
+
+        値は表で、書けるのは次の 3 つだけ:
+
+        - `account` (必須): GitHub のユーザー名 (英数字で始まり英数字で終わる、英数字と `-` のみ 1〜39 字)
+        - `label` (任意): token の呼び名 (英小文字・数字で始まり英小文字・数字・`.`・`-`・`_` のみ 64 字まで。省略時は `account` を小文字化した値)
+        - `item` (任意、既定 `null`): 元の token を置いた 1Password の欄までの参照 (`op://<vault>/<項目>/<欄>`、セクションがあれば
+          `op://<vault>/<項目>/<セクション>/<欄>`)
+
+        home/modules/github.nix が `~/.local/state/dotfiles/github-tokens.json` に書き出す (宣言が無くても `{"hosts":{}}` を置く)。
+        `pjp token-push` がこれを読み、1Password から各マシンへ token を配る。
+
+        表でない・ホスト名の形が違う・知らないキー・`account`・`label`・`item` の形が違うと評価で止まる (止めるときの文に書いた字は出さない)。
+        mkHome の引数 (`github.tokens = { … };`) でも、modules (`dotfiles.github.tokens`) でも書ける。
+      '';
+    };
+  };
+
   options.dotfiles.agents = {
     gitViaGh.enable = lib.mkOption {
       type = lib.types.bool;
@@ -665,6 +702,21 @@ in
         (apply・destroy・import・state rm など) を、打つ前に止めるか (hook の files/claude/hooks/install-iac-guard.sh)。既定は true (止める)。
 
         値は `~/.local/state/dotfiles/iac-guard.json` (`{"enable": <bool>}`) に落ち (home/modules/agents.nix)、hook が読む。
+      '';
+    };
+
+    prAssignee = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "alice";
+      description = ''
+        このホストでエージェントが PR を作るときの既定 Assignee。`null` (既定) なら `@me` (gh で認証しているユーザー)。
+        設定する場合は `"@me"` または GitHub ユーザー名形式 (`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`) のみ許可
+        (不正な値は lib/pr-assignee.nix の assertion で評価を止める)。
+
+        値は `~/.local/state/dotfiles/pr-assignee.json` (`{"assignee":null}` または `{"assignee":"alice"}`) に落ち
+        (home/modules/agents.nix)、設定時のみ各エージェント (Claude Code の `settings.json` の `env`、`agy-git`、`codex-git`、
+        `herdr-core`) へ環境変数 `PJP_PR_ASSIGNEE` を渡す。`pr-assignee-nudge` hook と `pjp-gh-pr-create` skill がこれを読む。
       '';
     };
   };

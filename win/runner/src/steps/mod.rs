@@ -39,6 +39,7 @@ pub mod fancyzones;
 pub mod files;
 pub mod generated;
 pub mod git_config;
+pub mod github_tokens;
 pub mod google_ime;
 pub mod hc_hub;
 pub mod herdr_app_keys;
@@ -70,6 +71,7 @@ pub mod pjp_tools;
 pub mod port_forward;
 pub mod powershell_profile;
 pub mod powertoys;
+pub mod pr_assignee;
 pub mod prompt_notice;
 pub mod ps1;
 pub mod release_bin;
@@ -381,6 +383,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(notion::Notion),
+        Box::new(pr_assignee::PrAssignee),
         // 廃止した控え one-password.json が残っていれば消す (1Password の有無は agent_render の @host で出し分ける)
         Box::new(one_password::OnePassword),
         Box::new(claude_skills::ClaudeSkills),
@@ -441,6 +444,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // claude の token の置き場の宣言 ([claude.tokens]) を claude-tokens.json に書く (Linux の home/modules/claude.nix を写した、Windows にしか無い
         // 手順。読むのは claude-account audit。dotfiles-private の docs/adr/123_claude_token_watch_*)
         Box::new(claude_tokens::ClaudeTokens),
+        Box::new(github_tokens::GithubTokens),
         Box::new(files::Files),
         // $PROFILE に starship の init の 1 行を、dotfiles.ps1 を読む行より前に足す (Windows にしか無い手順。starship を入れるのは ps1 の手順
         // starship。dotfiles-private の docs/superpowers/specs/2026-11-25-win-starship-install-design.md)
@@ -552,6 +556,7 @@ mod tests {
                 (50, "local-env"),
                 (50, "notion"),
                 (50, "one-password"),
+                (50, "pr-assignee"),
                 (51, "agy-agent-skills"),
                 (51, "claude-agent-skills"),
                 (51, "codex-agent-skills"),
@@ -632,6 +637,7 @@ mod tests {
                 (99, "cc-pages"),
                 (99, "claude-accounts"),
                 (99, "claude-tokens"),
+                (99, "github-tokens"),
                 (99, "google-ime-only"),
                 (99, "herdr-app-keys"),
                 (99, "international"),

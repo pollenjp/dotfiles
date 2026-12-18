@@ -61,7 +61,7 @@ managed='["commit.gpgsign","tag.gpgsign","url.https://github.com/.insteadOf","cr
 base_pairs='[{"k":"commit.gpgsign","v":"false"},{"k":"tag.gpgsign","v":"false"}]'
 gh_pairs='[{"k":"url.https://github.com/.insteadOf","v":"git@github.com:"},{"k":"url.https://github.com/.insteadOf","v":"ssh://git@github.com/"},{"k":"credential.https://github.com.helper","v":"!gh auth git-credential"}]'
 all_pairs=$(jq -cn --argjson b "${base_pairs}" --argjson g "${gh_pairs}" '$b + $g')
-managed_vars='["CLAUDE_CODE_SHELL","CLAUDE_CODE_PLUGIN_PREFER_HTTPS","CLAUDE_CODE_SEND_FEEDBACK","DISABLE_FEEDBACK_COMMAND"]'
+managed_vars='["CLAUDE_CODE_SHELL","CLAUDE_CODE_PLUGIN_PREFER_HTTPS","CLAUDE_CODE_SEND_FEEDBACK","DISABLE_FEEDBACK_COMMAND","PJP_PR_ASSIGNEE"]'
 # Bash tool の shell だけの vars (feedback の送信を止める 2 つを置く前の世代の形)。実行できる bash なら何でもよいので、
 # このテストを流している bash を指す
 shell_vars=$(jq -cn --arg s "${BASH}" '{CLAUDE_CODE_SHELL: $s}')
@@ -470,6 +470,21 @@ if [[ $(rc "${h}") == 0 ]] && ! grep -qF 'feedback の送信を止める env' "$
   ok "vars に feedback を止める 2 つが無ければ、登録したとは出さない"
 else
   ng "vars に feedback を止める 2 つが無ければ、登録したとは出さない" "rc=$(rc "${h}") out=$(cat "${h}/out")"
+fi
+
+# 33. PJP_PR_ASSIGNEE が vars にあれば env に書き、外したら env から消える
+pr_vars=$(jq -cn --argjson v "${gh_vars}" '$v + {PJP_PR_ASSIGNEE: "alice"}')
+h=$(new_home t33 "{\"env\":${env_current}}" "$(state_of "${all_pairs}" "${pr_vars}")")
+run "${h}"
+r1=$(env_value "${h}" PJP_PR_ASSIGNEE)
+out1=$(cat "${h}/out")
+printf '%s\n' "${state_true}" >"${h}/.local/state/dotfiles/claude-env.json"
+run "${h}"
+has_after=$(jq -r '.env | has("PJP_PR_ASSIGNEE")' "${h}/.claude/settings.json")
+if [[ ${r1} == alice && ${out1} == *"PJP_PR_ASSIGNEE"* && ${has_after} == false ]]; then
+  ok "PJP_PR_ASSIGNEE は vars にあれば env に書き、外せば env から消える"
+else
+  ng "PJP_PR_ASSIGNEE の追加と削除" "r1=${r1} has_after=${has_after} out1=${out1}"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

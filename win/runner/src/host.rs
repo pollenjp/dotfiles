@@ -74,6 +74,14 @@
 //! item = "op://<vault>/<項目>/<欄>"     # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 //!
 //! [claude.tokens.personal]             # 既定のアカウント claude-personal を token で起こす (宣言がスイッチ。accounts::token_defaults)
+//!
+//! [agents]
+//! prAssignee = "alice"                 # PR 作成時の既定 Assignee ("@me" か GitHub ユーザー名。書かなければ null で既定 "@me")
+//!
+//! [github.tokens."github.com"]         # この PC で使う GitHub の token (PAT) の置き場の宣言 (Nix の dotfiles.github.tokens と同じ)
+//! account = "bot-user"                 # GitHub ユーザー名 (必須)
+//! label = "bot-user"                   # token の呼び名 (書かなければ account を小文字化した値)
+//! item = "op://<vault>/<項目>/<欄>"     # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 //! ```
 
 use std::collections::BTreeMap;
@@ -141,6 +149,120 @@ pub struct ClaudeToken {
     pub label: String,
     /// 元の token を置いた 1Password の参照 (欄まで書いた `op://…`。値ではない)。書かなければ None (JSON の null)
     pub item: Option<String>,
+}
+
+/// GitHub の token (PAT) の置き場の宣言 1 つ (`[github.tokens.<host>]` の `account`・`label`・`item`。Linux の `dotfiles.github.tokens.<host>` と同じ)。
+/// 値 (token) は持たない。`~/.local/state/dotfiles/github-tokens.json` (`github_tokens_json`) になり、`pjp token-push` 等が読む
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GithubToken {
+    /// GitHub ユーザー名 (必須)
+    pub account: String,
+    /// token の呼び名 (書かなければ `account` を小文字化した値)
+    pub label: String,
+    /// 元の token を置いた 1Password の参照 (欄まで書いた `op://…`。値ではない)。書かなければ None (JSON の null)
+    pub item: Option<String>,
+}
+
+/// GitHub ユーザー名形式 (`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`) か。
+pub fn github_username_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() > 39 {
+        return false;
+    }
+    b[0].is_ascii_alphanumeric()
+        && b[b.len() - 1].is_ascii_alphanumeric()
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+}
+
+/// PR 作成時の既定 Assignee (`[agents] prAssignee`) の値として妥当か (`"@me"` または GitHub ユーザー名形式)。
+/// Linux の `nix/lib/pr-assignee.nix` の `valid` と同じ。
+pub fn pr_assignee_ok(s: &str) -> bool {
+    s == "@me" || github_username_ok(s)
+}
+
+/// pr-assignee.json の中身。Linux の `nix/lib/pr-assignee.nix` の `stateText` (`builtins.toJSON { assignee = v; } + "\n"`) と同じバイト列:
+///
+/// `{"assignee":null}` または `{"assignee":"alice"}`
+pub fn pr_assignee_json(assignee: Option<&str>) -> String {
+    let mut top = serde_json::Map::new();
+    top.insert(
+        "assignee".to_string(),
+        assignee.map_or(serde_json::Value::Null, |s| {
+            serde_json::Value::String(s.to_string())
+        }),
+    );
+    format!("{}\n", serde_json::Value::Object(top))
+}
+
+/// GitHub の token の接頭辞 (誤って生の token を書いた宣言を弾く)。
+const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+
+fn has_github_token_prefix(s: &str) -> bool {
+    GITHUB_TOKEN_PREFIXES.iter().any(|p| s.starts_with(p))
+}
+
+/// `[github.tokens]` のキー (GitHub ホスト名) の形: 英小文字・数字で始まり英小文字・数字で終わる、英小文字・数字・`.`・`-` のみ 1〜64 字、
+/// token の接頭辞は拒否。Linux の `nix/lib/github-tokens.nix` の `hostOk` と同じ。
+pub fn github_token_host_ok(host: &str) -> bool {
+    let b = host.as_bytes();
+    if b.is_empty() || b.len() > 64 || has_github_token_prefix(host) {
+        return false;
+    }
+    let is_alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    is_alnum(b[0])
+        && is_alnum(b[b.len() - 1])
+        && b.iter().all(|&c| is_alnum(c) || c == b'.' || c == b'-')
+}
+
+/// `[github.tokens.<host>]` の `account` の形: GitHub ユーザー名形式かつ token の接頭辞でない。
+/// Linux の `nix/lib/github-tokens.nix` の `accountOk` と同じ。
+pub fn github_token_account_ok(account: &str) -> bool {
+    github_username_ok(account) && !has_github_token_prefix(account)
+}
+
+/// `[github.tokens.<host>]` の `label` の形: 英小文字・数字で始まり英小文字・数字・`.`・`-`・`_` のみ 1〜64 字、token の接頭辞でない。
+/// Linux の `nix/lib/github-tokens.nix` の `labelOk` と同じ。
+pub fn github_token_label_ok(label: &str) -> bool {
+    let mut chars = label.chars();
+    let lead_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    lead_ok
+        && label.len() <= 64
+        && !has_github_token_prefix(label)
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// github-tokens.json の中身。Linux の `nix/lib/github-tokens.nix` の `stateText` (`builtins.toJSON { hosts = …; } + "\n"`) と同じバイト列
+/// (ホスト名の順・キーの順 `account`, `item`, `label`・空白なしの 1 行と改行)。宣言が無くても `{"hosts":{}}`:
+///
+/// `{"hosts":{"github.com":{"account":"bot-user","item":"op://vault/item/credential","label":"bot-user"}}}`
+pub fn github_tokens_json(tokens: &BTreeMap<String, GithubToken>) -> String {
+    let hosts: serde_json::Map<String, serde_json::Value> = tokens
+        .iter()
+        .map(|(host, t)| {
+            let mut e = serde_json::Map::new();
+            e.insert(
+                "account".to_string(),
+                serde_json::Value::String(t.account.clone()),
+            );
+            e.insert(
+                "item".to_string(),
+                t.item
+                    .clone()
+                    .map_or(serde_json::Value::Null, serde_json::Value::String),
+            );
+            e.insert(
+                "label".to_string(),
+                serde_json::Value::String(t.label.clone()),
+            );
+            (host.clone(), serde_json::Value::Object(e))
+        })
+        .collect();
+    let mut top = serde_json::Map::new();
+    top.insert("hosts".to_string(), serde_json::Value::Object(hosts));
+    format!("{}\n", serde_json::Value::Object(top))
 }
 
 /// 素の claude (`~/.claude`) の名前。Linux では宣言すると素の claude が token で起きるが、Windows の素の claude は /login のままなので、
@@ -401,6 +523,126 @@ fn parse_claude_tokens(t: &toml::Table) -> Result<BTreeMap<String, ClaudeToken>,
             }
         };
         out.insert(name.clone(), ClaudeToken { label, item });
+    }
+    Ok(out)
+}
+
+/// `[agents]` の表を読む (書けるのは `prAssignee`)。
+fn parse_agents(v: &toml::Value) -> Result<Option<String>, String> {
+    let toml::Value::Table(agents) = v else {
+        return Err("agents は [agents] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = agents
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "prAssignee")
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[agents] に知らないキーがあります: {} (書けるのは prAssignee)",
+            shown_keys(&unknown)
+        ));
+    }
+    match agents.get("prAssignee") {
+        None => Ok(None),
+        Some(toml::Value::String(s)) if pr_assignee_ok(s) => Ok(Some(s.clone())),
+        Some(other) => {
+            let shown = match other {
+                toml::Value::String(s) => format!("\"{s}\""),
+                other => format!("{other:?}"),
+            };
+            Err(format!(
+                "[agents] の prAssignee ({shown}) は \"@me\" または GitHub ユーザー名形式 (英数字で始まり英数字で終わる、英数字と - のみ 1〜39 字) で書いてください"
+            ))
+        }
+    }
+}
+
+/// `[github]` の表を読む (書けるのは `[github.tokens]`)。
+fn parse_github(v: &toml::Value) -> Result<BTreeMap<String, GithubToken>, String> {
+    let toml::Value::Table(github) = v else {
+        return Err("github は [github.tokens] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = github
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "tokens")
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[github] に知らないキーがあります: {} (書けるのは [github.tokens])",
+            shown_keys(&unknown)
+        ));
+    }
+    match github.get("tokens") {
+        None => Ok(BTreeMap::new()),
+        Some(toml::Value::Table(t)) => parse_github_tokens(t),
+        Some(_) => Err(
+            "[github] の tokens は表で書いてください ([github.tokens.\"github.com\"])".to_string(),
+        ),
+    }
+}
+
+/// `[github.tokens]` を読む (Linux の `nix/lib/github-tokens.nix` の `assertions` と同じ見方)。
+/// 止める文に、規則に合わないホスト名・`account`・`label`・`item`・知らないキーの字を出さない
+/// (token の値を書いてしまったときに、端末やログへ値が出ないように。ホスト名は数だけ、各項目は宣言のホスト名だけを出す)。
+fn parse_github_tokens(t: &toml::Table) -> Result<BTreeMap<String, GithubToken>, String> {
+    let bad = t.keys().filter(|h| !github_token_host_ok(h)).count();
+    if bad > 0 {
+        return Err(format!(
+            "[github.tokens] のキー (GitHub ホスト名) のうち {bad} 個が、ホスト名の形ではありません (書いた字は出しません)。英小文字・数字で始まり英小文字・数字で終わる、英小文字・数字・. - だけで 64 字までにしてください (token の接頭辞は使えない)。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
+        ));
+    }
+    let mut out = BTreeMap::new();
+    for (host, v) in t {
+        let toml::Value::Table(e) = v else {
+            return Err(format!(
+                "[github.tokens] の \"{host}\" は表で書いてください ([github.tokens.\"{host}\"] に account・label・item。ドットを含むホスト名は引用符で囲む)"
+            ));
+        };
+        let unknown = e
+            .keys()
+            .filter(|k| !["account", "label", "item"].contains(&k.as_str()))
+            .count();
+        if unknown > 0 {
+            return Err(format!(
+                "[github.tokens.\"{host}\"] に知らないキーが {unknown} 個あります (書けるのは account・label・item。ドットを含むホスト名は [github.tokens.\"github.com\"] のように引用符で囲みます。書いた字は出しません)"
+            ));
+        }
+        let account = match e.get("account") {
+            Some(toml::Value::String(a)) if github_token_account_ok(a) => a.clone(),
+            _ => {
+                return Err(format!(
+                    "[github.tokens.\"{host}\"] の account が無いか、GitHub ユーザー名の形ではありません (書いた字は出しません)。英数字で始まり英数字で終わる、英数字と - だけで 1〜39 字にしてください (token の接頭辞は使えない)。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
+                ));
+            }
+        };
+        let label = match e.get("label") {
+            None => account.to_ascii_lowercase(),
+            Some(toml::Value::String(l)) if github_token_label_ok(l) => l.clone(),
+            Some(_) => {
+                return Err(format!(
+                    "[github.tokens.\"{host}\"] の label が、token の呼び名の形ではありません (書いた字は出しません)。英小文字・数字で始め、英小文字・数字・. - _ だけで 64 字までにしてください (token の接頭辞は使えない。書かなければ account を小文字化した値)。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
+                ));
+            }
+        };
+        let item = match e.get("item") {
+            None => None,
+            Some(toml::Value::String(s)) if item_ref_ok(s) => Some(s.clone()),
+            Some(_) => {
+                return Err(format!(
+                    "[github.tokens.\"{host}\"] の item が、欄まで書いた 1Password の参照 (op://<vault の ID>/<項目の ID>/<欄の ID>。セクションがあれば op://<vault>/<項目>/<セクション>/<欄>) の形ではありません (書いた字は出しません)。pjp-op-ref が出す ID の形の参照を書くか、分かるまで item を書かないでください。token の値そのものを書いたのなら、その行を消して、token を作り直してください (commit した値は履歴に残ります)"
+                ));
+            }
+        };
+        out.insert(
+            host.clone(),
+            GithubToken {
+                account,
+                label,
+                item,
+            },
+        );
     }
     Ok(out)
 }
@@ -799,6 +1041,10 @@ pub struct HostValues {
     pub notion: NotionValues,
     /// claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。アカウントの名前 → 宣言。値 (token) は持たない)
     pub claude_tokens: BTreeMap<String, ClaudeToken>,
+    /// PR 作成時の既定 Assignee (`[agents] prAssignee`。None は未設定で既定 `"@me"`)
+    pub pr_assignee: Option<String>,
+    /// GitHub の token (PAT) の置き場の宣言 (`[github.tokens]`。ホスト名 → 宣言。値 (token) は持たない)
+    pub github_tokens: BTreeMap<String, GithubToken>,
     pub source: Source,
     groups: Groups,
 }
@@ -829,6 +1075,8 @@ impl HostValues {
             cc_pages_port: None,
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
+            pr_assignee: None,
+            github_tokens: BTreeMap::new(),
             source: Source::Missing(paths),
             groups,
         }
@@ -1882,13 +2130,15 @@ pub fn parse_with_version(
                 "ccPages",
                 "notion",
                 "claude",
+                "agents",
+                "github",
             ]
             .contains(k)
         })
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -2032,6 +2282,14 @@ pub fn parse_with_version(
         ));
     }
     let notion = top_notion.or(claude_notion).unwrap_or_default();
+    let pr_assignee = match t.get("agents") {
+        None => None,
+        Some(v) => parse_agents(v).map_err(fail)?,
+    };
+    let github_tokens = match t.get("github") {
+        None => BTreeMap::new(),
+        Some(v) => parse_github(v).map_err(fail)?,
+    };
     let h = HostValues {
         group,
         overrides,
@@ -2050,6 +2308,8 @@ pub fn parse_with_version(
         cc_pages_port,
         notion,
         claude_tokens,
+        pr_assignee,
+        github_tokens,
         source: Source::File(path.to_path_buf()),
         groups,
     };
@@ -3259,7 +3519,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
             ),
             (
                 "group = \"home\"",
@@ -3911,5 +4171,91 @@ futureRunnerKey = true
             e.contains("[runner] に知らないキーがあります: enabled (書けるのは min_version)"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn agents_pr_assignee_parses_and_validates() {
+        assert_eq!(host("").unwrap().pr_assignee, None);
+        assert_eq!(host("[agents]\n").unwrap().pr_assignee, None);
+        assert_eq!(pr_assignee_json(None), "{\"assignee\":null}\n");
+        assert_eq!(
+            pr_assignee_json(Some("alice")),
+            "{\"assignee\":\"alice\"}\n"
+        );
+        for valid in [
+            "@me",
+            "a",
+            "1",
+            "alice",
+            "Alice-1",
+            "a23456789012345678901234567890123456789",
+        ] {
+            let h = host(&format!("[agents]\nprAssignee = \"{valid}\"\n")).unwrap();
+            assert_eq!(h.pr_assignee.as_deref(), Some(valid));
+        }
+        for bad in [
+            "agents = 1",
+            "[agents]\nfoo = \"x\"",
+            "[agents]\nprAssignee = 1",
+            "[agents]\nprAssignee = \"\"",
+            "[agents]\nprAssignee = \"-alice\"",
+            "[agents]\nprAssignee = \"alice-\"",
+            "[agents]\nprAssignee = \"a_b\"",
+            "[agents]\nprAssignee = \"@other\"",
+            "[agents]\nprAssignee = \"alice bob\"",
+            "[agents]\nprAssignee = \"a234567890123456789012345678901234567890\"",
+        ] {
+            assert!(host(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn github_tokens_json_and_secret_safe_errors() {
+        assert_eq!(
+            github_tokens_json(&host("").unwrap().github_tokens),
+            "{\"hosts\":{}}\n"
+        );
+        let h = host(
+            "[github.tokens.\"github.com\"]\naccount = \"BotUser-1\"\nitem = \"op://v/i/f\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            github_tokens_json(&h.github_tokens),
+            "{\"hosts\":{\"github.com\":{\"account\":\"BotUser-1\",\"item\":\"op://v/i/f\",\"label\":\"botuser-1\"}}}\n"
+        );
+        let h2 = host(
+            "[github.tokens.\"ghe.example.co.jp\"]\naccount = \"bot-user\"\nlabel = \"ghe.bot_1-x\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            github_tokens_json(&h2.github_tokens),
+            "{\"hosts\":{\"ghe.example.co.jp\":{\"account\":\"bot-user\",\"item\":null,\"label\":\"ghe.bot_1-x\"}}}\n"
+        );
+
+        let fake_ghp = "ghp_000000000000000000000000000000000000";
+        let fake_pat = "github_pat_000000000000000000000000000000000000";
+        for bad in [
+            format!("[github.tokens.\"{fake_ghp}\"]\naccount = \"bot-user\"\n"),
+            format!("[github.tokens.\"github.com\"]\naccount = \"{fake_ghp}\"\n"),
+            format!(
+                "[github.tokens.\"github.com\"]\naccount = \"bot-user\"\nlabel = \"{fake_ghp}\"\n"
+            ),
+            format!(
+                "[github.tokens.\"github.com\"]\naccount = \"bot-user\"\nlabel = \"{fake_pat}\"\n"
+            ),
+            format!(
+                "[github.tokens.\"github.com\"]\naccount = \"bot-user\"\nitem = \"{fake_ghp}\"\n"
+            ),
+            format!(
+                "[github.tokens.\"github.com\"]\naccount = \"bot-user\"\ntoken = \"{fake_ghp}\"\n"
+            ),
+            format!("[github.tokens]\n\"github.com\" = \"{fake_ghp}\"\n"),
+        ] {
+            let err = host(&bad).unwrap_err();
+            assert!(!err.contains(fake_ghp), "leaked ghp in {err}");
+            assert!(!err.contains(fake_pat), "leaked pat in {err}");
+        }
+        // ドット付きホスト名のクォート忘れ ([github.tokens.github.com]) も弾く
+        assert!(host("[github.tokens.github.com]\naccount = \"bot-user\"\n").is_err());
     }
 }

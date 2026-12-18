@@ -10,6 +10,7 @@
     ./modules/python.nix
     ./modules/files.nix
     ./modules/git.nix
+    ./modules/github.nix
     ./modules/ssh.nix
     ./modules/starship.nix
     ./modules/shell-common.nix

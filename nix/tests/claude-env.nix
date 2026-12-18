@@ -82,6 +82,7 @@ let
     "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
     "CLAUDE_CODE_SEND_FEEDBACK"
     "DISABLE_FEEDBACK_COMMAND"
+    "PJP_PR_ASSIGNEE"
   ];
   # option によらない vars
   vars = {

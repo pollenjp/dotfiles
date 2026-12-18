@@ -38,16 +38,8 @@ pub const GIT_CONFIG: &[(&str, &str)] = &[
 ];
 
 /// env に足す名前と値 (この手順が持つ名前。並びもこのまま)。GCM_INTERACTIVE・CLAUDE_CODE_USE_POWERSHELL_TOOL のほかは、Linux の claude-env.json の vars と同じ値 (Linux の
-/// CI が tests/claude_parity.rs で突き合わせる。Linux だけの CLAUDE_CODE_SHELL は Windows に無い):
-///
-/// - CLAUDE_CODE_PLUGIN_PREFER_HTTPS: plugin の取得の前の ssh -T を飛ばし、https で取る
-/// - CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND: Claude の会話からの feedback の送信 (Claude が下書きする feedback と、
-///   /feedback・/bug・/share) を止める。DISABLE_FEEDBACK_COMMAND だけでも下書きは止まるが、/feedback を戻すためにそれを外しても下書きは
-///   止めたままにする
-/// - GCM_INTERACTIVE: Windows だけ (Git Credential Manager に窓を出させない)
-/// - CLAUDE_CODE_USE_POWERSHELL_TOOL: Windows だけ。Claude Code の PowerShell の tool を明示で有効にする (Git Bash のある Windows では
-///   既定で有効のはずだが、既定に頼らない。Bash の deny の規則を足すと PowerShell の tool も既定では切れるが、=1 なら切れない)。
-///   コマンドを読む hook は Bash|PowerShell に張る (claude_hook)。Linux・macOS・WSL では opt-in (pwsh 7 が要る) で、Linux には足さない
+/// CI が tests/claude_parity.rs で突き合わせる。Linux だけの CLAUDE_CODE_SHELL は Windows に無い)。
+/// `PJP_PR_ASSIGNEE` はホストの値 `[agents] prAssignee` があるときだけ動的に足し、無いときは env から外す。
 pub const VARS: &[(&str, &str)] = &[
     ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
     ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
@@ -55,6 +47,9 @@ pub const VARS: &[(&str, &str)] = &[
     ("GCM_INTERACTIVE", "never"),
     ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
 ];
+
+/// ホストの値によって動的に出し入れする管理対象の環境変数名 (未設定時は env から外す)。
+pub const PR_ASSIGNEE_ENV: &str = "PJP_PR_ASSIGNEE";
 
 pub struct ClaudeEnv;
 
@@ -89,7 +84,7 @@ impl Step for ClaudeEnv {
             }
             Err(e) => return vec![failed(format!("{shown} が読めない ({e})"), notes)],
         };
-        let after = match with_env(&before) {
+        let after = match with_env(&before, ctx.host.pr_assignee.as_deref()) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {shown}: {why}"));
@@ -176,7 +171,8 @@ fn is_git_config_name(name: &str) -> bool {
 }
 
 /// settings.json に、この手順の env を入れたもの (ほかのキーと順は残す)。
-fn with_env(settings: &OValue) -> Result<OValue, String> {
+/// `pr_assignee` が `Some(v)` のときだけ `PJP_PR_ASSIGNEE=v` を足し、`None` のときは既存の `PJP_PR_ASSIGNEE` を外す。
+pub fn with_env(settings: &OValue, pr_assignee: Option<&str>) -> Result<OValue, String> {
     let OValue::Object(_) = settings else {
         return Err("object でない (中身が {…} でない)".to_string());
     };
@@ -225,7 +221,9 @@ fn with_env(settings: &OValue) -> Result<OValue, String> {
     let names: Vec<&str> = VARS.iter().map(|(k, _)| *k).collect();
     let mut out: Vec<(String, OValue)> = entries
         .iter()
-        .filter(|(k, _)| !is_git_config_name(k) && !names.contains(&k.as_str()))
+        .filter(|(k, _)| {
+            !is_git_config_name(k) && !names.contains(&k.as_str()) && k != PR_ASSIGNEE_ENV
+        })
         .cloned()
         .collect();
     out.push((
@@ -238,6 +236,12 @@ fn with_env(settings: &OValue) -> Result<OValue, String> {
     }
     for (k, v) in VARS {
         out.push((k.to_string(), OValue::String(v.to_string())));
+    }
+    if let Some(assignee) = pr_assignee {
+        out.push((
+            PR_ASSIGNEE_ENV.to_string(),
+            OValue::String(assignee.to_string()),
+        ));
     }
     let mut result = settings.clone();
     result.set("env", OValue::Object(out));
@@ -624,5 +628,53 @@ mod tests {
         );
         assert!(!helper.contains("command"), "{helper}");
         assert!(!helper.contains("global"), "{helper}");
+    }
+
+    #[test]
+    fn manages_pjp_pr_assignee_env() {
+        let e = Env::new();
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(0),
+            output: vec![],
+        })
+        .with_program("gh", "gh")
+        .with_program("git", "git");
+        let run_host = |toml_text: &str, mode: Mode| {
+            let mut out = Vec::new();
+            let host =
+                crate::host::parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap())
+                    .unwrap();
+            let mut ctx = Ctx {
+                repo: e.t.path().join("dotfiles"),
+                roots: Roots::from_home(&e.t.path().join("home")),
+                state_dir: e.t.path().join("state"),
+                host,
+                sys: &sys,
+                out: &mut out,
+            };
+            ClaudeEnv.run(&mut ctx, mode).remove(0)
+        };
+        assert_eq!(
+            run_host(
+                "[agents]\nprAssignee = \"alice\"\n",
+                Mode::Apply { force: false }
+            )
+            .kind,
+            Kind::Ok
+        );
+        assert!(
+            env_of(&e.settings()).contains(&("PJP_PR_ASSIGNEE".to_string(), "alice".to_string()))
+        );
+        assert_eq!(
+            run_host("[agents]\nprAssignee = \"alice\"\n", Mode::Check).kind,
+            Kind::Ok
+        );
+        assert_eq!(run_host("", Mode::Check).kind, Kind::Fix);
+        assert_eq!(run_host("", Mode::Apply { force: false }).kind, Kind::Ok);
+        assert!(
+            !env_of(&e.settings())
+                .iter()
+                .any(|(k, _)| k == "PJP_PR_ASSIGNEE")
+        );
     }
 }

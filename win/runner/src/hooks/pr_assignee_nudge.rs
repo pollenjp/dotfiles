@@ -13,13 +13,36 @@ use std::path::Path;
 
 /// Claude Code の hook (設定の dir は `${CLAUDE_CONFIG_DIR:-~/.claude}`)。
 pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
-    run_in(input, &config_dir(sys)?)
+    run_in(input, &config_dir(sys)?, sys)
+}
+
+/// 期待する Assignee の解決順: 環境変数 `PJP_PR_ASSIGNEE` (非空) → `<home>/.local/state/dotfiles/pr-assignee.json` の `.assignee` (非空文字列) → 既定 `"@me"`。
+fn expected_assignee(sys: &dyn Sys) -> String {
+    if let Some(v) = sys.env("PJP_PR_ASSIGNEE").filter(|s| !s.is_empty()) {
+        return v;
+    }
+    if let Some(home) = super::home(sys) {
+        let path = home
+            .join(".local")
+            .join("state")
+            .join("dotfiles")
+            .join("pr-assignee.json");
+        if let Some(s) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object()?.get("assignee")?.as_str().map(str::to_string))
+            .filter(|s| !s.is_empty())
+        {
+            return s;
+        }
+    }
+    "@me".to_string()
 }
 
 /// `config` を設定の dir として流す (skill の有る無しを `<config>/skills/pjp-gh-pr-create`、skillOverrides を `<config>/settings.json` で見る)。
 /// Antigravity・Codex のアダプタ (`super::agy`・`super::codex`) は、そのエージェントの skill の置き場の親 (`~/.gemini/config`・`~/.codex`) を
 /// 渡す (Linux のアダプタが `CLAUDE_CONFIG_DIR` をそこにして bash の版を流すのと同じ)。
-pub fn run_in(input: &Value, config: &Path) -> Option<String> {
+pub fn run_in(input: &Value, config: &Path, sys: &dyn Sys) -> Option<String> {
     if !config
         .join("skills")
         .join("pjp-gh-pr-create")
@@ -55,17 +78,28 @@ pub fn run_in(input: &Value, config: &Path) -> Option<String> {
         return None;
     }
     let pr_url = pr_urls(&out).pop()?;
+    let expected = expected_assignee(sys);
     let state = match input.get("tool_input").and_then(|t| t.get("command")) {
         Some(Value::String(c)) => assignee_state(c),
         _ => return None,
     };
     let msg = if out.contains("pull request update failed") {
         format!(
-            "[assignee] gh pr create は PR を作ったあとの段で落ちた (pull request update failed) が、PR は出来ている ({pr_url})。作り直さず、pjp-gh-pr-create skill を読み、gh pr view {pr_url} で Assignees を確かめ、空なら gh pr edit {pr_url} --add-assignee @me で付けること。"
+            "[assignee] gh pr create は PR を作ったあとの段で落ちた (pull request update failed) が、PR は出来ている ({pr_url})。作り直さず、pjp-gh-pr-create skill を読み、gh pr view {pr_url} で Assignees を確かめ、空なら gh pr edit {pr_url} --add-assignee {expected} で付けること。"
         )
-    } else if state == State::Some {
+    } else if state == State::Missing {
+        if expected == "@me" {
+            format!(
+                "[assignee] assignee を指定せずに PR を作った ({pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit {pr_url} --add-assignee @me で gh の認証ユーザーを付け、gh pr view で確かめること。"
+            )
+        } else {
+            format!(
+                "[assignee] assignee を指定せずに PR を作った ({pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit {pr_url} --add-assignee {expected} でこのホストの既定 Assignee ({expected}) を付け、gh pr view で確かめること。"
+            )
+        }
+    } else if state == State::OnlyAtMe && expected != "@me" {
         format!(
-            "[assignee] assignee を指定せずに PR を作った ({pr_url}) ので、Assignees が空かもしれない。pjp-gh-pr-create skill を読み、gh pr edit {pr_url} --add-assignee @me で gh の認証ユーザーを付け、gh pr view で確かめること。"
+            "[assignee] --assignee @me で PR を作った ({pr_url}) が、このホストの既定 Assignee は {expected} です。意図した指定でなければ gh pr edit {pr_url} --add-assignee {expected} で追加し gh pr view で確かめること。"
         )
     } else {
         return None;
@@ -133,41 +167,52 @@ fn pr_url_at(s: &str) -> Option<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     /// gh pr create が無い (heredoc の本文にだけ書いたものなど)
-    None,
-    /// どの gh pr create にも指定がある
-    All,
-    /// 指定の無いものがある
-    Some,
+    NoCreate,
+    /// assignee の指定が無い gh pr create がある
+    Missing,
+    /// どの gh pr create にも指定があり、@me だけを指定したものがある
+    OnlyAtMe,
+    /// どの gh pr create にも @me 以外の指定がある
+    Ok,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CmdStatus {
+    Missing,
+    OnlyAtMe,
+    Other,
 }
 
 /// gh pr create の assignee の指定を見る (bash の版の jq の式と同じ読み方)。
 fn assignee_state(command: &str) -> State {
     let cmd = strip_heredocs(command);
     if find_gh_pr_create(&cmd, 0).is_none() {
-        return State::None;
+        return State::NoCreate;
     }
-    let quoted = strip_quotes(&cmd);
+    let quoted = strip_quotes_keep_at_me(&cmd);
     let joined = quoted.replace("\\\n", " ");
-    let mut found: Vec<bool> = joined
+    let mut found: Vec<CmdStatus> = joined
         .split([';', '&', '|', '\n'])
         .filter_map(create_args)
-        .map(|a| has_assignee(&a))
+        .map(|a| cmd_status(&a))
         .collect();
     if found.is_empty() {
-        // 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を空白にして次の区切りまで読む
+        // 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を外して次の区切りまで読む
         if let Some((_, end)) = find_gh_pr_create(&cmd, 0) {
             let tail: String = cmd[end..]
                 .chars()
                 .take_while(|c| !matches!(c, ';' | '&' | '|' | '\n'))
-                .map(|c| if c == '\'' || c == '"' { ' ' } else { c })
+                .filter(|c| *c != '\'' && *c != '"')
                 .collect();
-            found.push(has_assignee(&tail));
+            found.push(cmd_status(&tail));
         }
     }
-    if found.iter().all(|b| *b) {
-        State::All
+    if found.contains(&CmdStatus::Missing) {
+        State::Missing
+    } else if found.contains(&CmdStatus::OnlyAtMe) {
+        State::OnlyAtMe
     } else {
-        State::Some
+        State::Ok
     }
 }
 
@@ -235,6 +280,55 @@ fn heredoc_start(line: &str) -> Option<(String, bool)> {
         i += 1;
     }
     None
+}
+
+/// '…'・"…" を中身ごと 1 語 (Q) にする。ただし中身がちょうど `@me` の引用符は `@me` として残す。
+fn strip_quotes_keep_at_me(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let close = match c {
+            '\'' => chars[i + 1..]
+                .iter()
+                .position(|x| *x == '\'')
+                .map(|p| i + 1 + p),
+            '"' => {
+                let mut k = i + 1;
+                let mut end = None;
+                while k < chars.len() {
+                    match chars[k] {
+                        '"' => {
+                            end = Some(k);
+                            break;
+                        }
+                        '\\' if k + 1 < chars.len() => k += 2,
+                        '\\' => break,
+                        _ => k += 1,
+                    }
+                }
+                end
+            }
+            _ => None,
+        };
+        match close {
+            Some(e) => {
+                let inner: String = chars[i + 1..e].iter().collect();
+                if inner == "@me" {
+                    out.push_str("@me");
+                } else {
+                    out.push('Q');
+                }
+                i = e + 1;
+            }
+            None => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// '…'・"…" を中身ごと 1 語 (Q) にする。左から先に始まる方を取るので、"it's" の ' では切れない。閉じの無い引用符は字のまま。
@@ -329,15 +423,52 @@ fn create_args(simple: &str) -> Option<String> {
     None
 }
 
-/// 後ろの語に assignee の指定 (`--assignee`・`--assignee=…`・`-a…` と、`-d`・`-e`・`-f`・`-w` と束ねた `-da` など) があるか。
-fn has_assignee(args: &str) -> bool {
-    args.split(char::is_whitespace).any(|w| {
-        w == "--assignee"
-            || w.starts_with("--assignee=")
-            || w.strip_prefix('-')
-                .map(|r| r.trim_start_matches(['d', 'e', 'f', 'w']))
-                .is_some_and(|r| r.starts_with('a'))
-    })
+/// 後ろの語から assignee の指定 (`--assignee`・`--assignee=…`・`-a…` と、`-d`・`-e`・`-f`・`-w` と束ねた `-da` など) の値一覧を拾う。
+fn assignee_values(args: &str) -> Vec<&str> {
+    let words: Vec<&str> = args.split_whitespace().collect();
+    let mut vals = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let tok = words[i];
+        if tok == "--assignee" {
+            vals.push(words.get(i + 1).copied().unwrap_or(""));
+            i += 2;
+            continue;
+        }
+        if let Some(rest) = tok.strip_prefix("--assignee=") {
+            vals.push(rest);
+            i += 1;
+            continue;
+        }
+        if let Some(short) = tok.strip_prefix('-')
+            && let Some(after_a) = short
+                .trim_start_matches(['d', 'e', 'f', 'w'])
+                .strip_prefix('a')
+        {
+            if after_a.is_empty() {
+                vals.push(words.get(i + 1).copied().unwrap_or(""));
+                i += 2;
+                continue;
+            } else if let Some(rest) = after_a.strip_prefix('=') {
+                vals.push(rest);
+            } else {
+                vals.push(after_a);
+            }
+        }
+        i += 1;
+    }
+    vals
+}
+
+fn cmd_status(args: &str) -> CmdStatus {
+    let vals = assignee_values(args);
+    if vals.is_empty() {
+        CmdStatus::Missing
+    } else if vals.iter().all(|v| *v == "@me") {
+        CmdStatus::OnlyAtMe
+    } else {
+        CmdStatus::Other
+    }
 }
 
 #[cfg(test)]
@@ -394,6 +525,14 @@ mod tests {
             "gh pr create -t x -b y --assignee @me",
             "gh pr create --assignee=@me -t x",
             "gh pr create -da @me -t x",
+            "gh pr create --assignee '@me' -t x",
+            "gh pr create --assignee \"@me\" -t x",
+            "gh pr create --assignee='@me' -t x",
+            "gh pr create -a@me -t x",
+            "gh pr create -t x --assignee alice",
+            "gh pr create -t x --assignee @me,alice",
+            "gh pr create -t x -a @me -a alice",
+            "gh pr create -t x --assignee \"$PJP_PR_ASSIGNEE\"",
             "gh pr create -w",
             "gh pr create -t 'use --assignee here' -b y",
             "gh pr create -t x -F - <<'EOF'\n--assignee @me\nEOF",
@@ -508,27 +647,153 @@ mod tests {
     }
 
     #[test]
+    fn nudges_with_custom_pr_assignee() {
+        let (t, base_sys) = env(None);
+        let home_str = t.path().to_string_lossy().into_owned();
+        let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        // PJP_PR_ASSIGNEE=alice の場合
+        let sys_alice = base_sys
+            .with_env(home_var, &home_str)
+            .with_env("PJP_PR_ASSIGNEE", "alice");
+        let says =
+            |cmd: &str, sys: &FakeSys| run(&input("PostToolUse", cmd, &format!("{URL}\n")), sys);
+        let a = says("gh pr create -t x -b y", &sys_alice).unwrap();
+        assert!(a.contains("--add-assignee alice"), "{a}");
+        for cmd in [
+            "gh pr create -t x --assignee @me",
+            "gh pr create -t x -a @me",
+            "gh pr create --assignee=@me -t x",
+            "gh pr create -da @me -t x",
+            "gh pr create --assignee '@me' -t x",
+            "gh pr create --assignee \"@me\" -t x",
+            "bash -c 'gh pr create -t x --assignee @me'",
+        ] {
+            let a = says(cmd, &sys_alice).unwrap_or_else(|| panic!("should nudge for {cmd}"));
+            assert!(
+                a.contains("このホストの既定 Assignee は alice です")
+                    && a.contains(&format!("gh pr edit {URL} --add-assignee alice")),
+                "{cmd}: {a}"
+            );
+        }
+        for cmd in [
+            "gh pr create -t x --assignee alice",
+            "gh pr create -t x --assignee @me,alice",
+            "gh pr create -t x -a @me -a alice",
+            "gh pr create -t x --assignee \"$PJP_PR_ASSIGNEE\"",
+        ] {
+            assert_eq!(says(cmd, &sys_alice), None, "{cmd}");
+        }
+        // pr-assignee.json からの解決と PJP_PR_ASSIGNEE の優先
+        t.write(
+            ".local/state/dotfiles/pr-assignee.json",
+            "{\"assignee\":\"alice\"}\n",
+        );
+        let dir = t.path().join("claude").to_string_lossy().into_owned();
+        let sys_json = FakeSys::new(|_| unreachable!())
+            .with_env("CLAUDE_CONFIG_DIR", &dir)
+            .with_env(home_var, &home_str);
+        let a = says("gh pr create -t x --assignee @me", &sys_json).unwrap();
+        assert!(a.contains("既定 Assignee は alice"), "{a}");
+        let sys_override = FakeSys::new(|_| unreachable!())
+            .with_env("CLAUDE_CONFIG_DIR", &dir)
+            .with_env(home_var, &home_str)
+            .with_env("PJP_PR_ASSIGNEE", "bob");
+        let a = says("gh pr create -t x --assignee @me", &sys_override).unwrap();
+        assert!(a.contains("既定 Assignee は bob"), "{a}");
+    }
+
+    #[test]
     fn matches_bash() {
         if !parity::available() {
             return;
         }
         let script = parity::repo_file("nix/files/claude/hooks/pr-assignee-nudge.sh");
-        for settings in [
-            None,
-            Some("{\"skillOverrides\": {\"pjp-gh-pr-create\": \"off\"}}"),
-        ] {
-            let (t, sys) = env(settings);
+        let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        struct Scenario {
+            label: &'static str,
+            settings: Option<&'static str>,
+            state_json: Option<&'static str>,
+            env_assignee: Option<&'static str>,
+        }
+        let scenarios = [
+            Scenario {
+                label: "default",
+                settings: None,
+                state_json: None,
+                env_assignee: None,
+            },
+            Scenario {
+                label: "off",
+                settings: Some("{\"skillOverrides\": {\"pjp-gh-pr-create\": \"off\"}}"),
+                state_json: None,
+                env_assignee: None,
+            },
+            Scenario {
+                label: "env-alice",
+                settings: None,
+                state_json: None,
+                env_assignee: Some("alice"),
+            },
+            Scenario {
+                label: "env-at-me",
+                settings: None,
+                state_json: None,
+                env_assignee: Some("@me"),
+            },
+            Scenario {
+                label: "file-alice",
+                settings: None,
+                state_json: Some("{\"assignee\":\"alice\"}\n"),
+                env_assignee: None,
+            },
+            Scenario {
+                label: "env-overrides-file",
+                settings: None,
+                state_json: Some("{\"assignee\":\"alice\"}\n"),
+                env_assignee: Some("bob"),
+            },
+            Scenario {
+                label: "file-null",
+                settings: None,
+                state_json: Some("{\"assignee\":null}\n"),
+                env_assignee: None,
+            },
+        ];
+        for s in scenarios {
+            let (t, _) = env(s.settings);
+            let home_dir = t.path().join("home");
+            std::fs::create_dir_all(&home_dir).unwrap();
+            if let Some(json) = s.state_json {
+                t.write("home/.local/state/dotfiles/pr-assignee.json", json);
+            }
             let dir = t.path().join("claude");
+            let dir_str = dir.to_string_lossy().into_owned();
+            let home_str = home_dir.to_string_lossy().into_owned();
+            let mut sys = FakeSys::new(|_| unreachable!())
+                .with_env("CLAUDE_CONFIG_DIR", &dir_str)
+                .with_env(home_var, &home_str);
+            if let Some(a) = s.env_assignee {
+                sys = sys.with_env("PJP_PR_ASSIGNEE", a);
+            }
             for case in cases() {
                 let text = case.to_string();
                 let bash = parity::run_bash(
                     &script,
                     &text,
-                    &[("CLAUDE_CONFIG_DIR", Some(&dir.to_string_lossy()))],
+                    &[
+                        ("CLAUDE_CONFIG_DIR", Some(&dir_str)),
+                        ("HOME", Some(&home_str)),
+                        ("PJP_PR_ASSIGNEE", s.env_assignee),
+                    ],
                     None,
                 );
                 let ours = run(&case, &sys).unwrap_or_default();
-                assert_eq!(parity::parsed(&ours), parity::parsed(&bash), "入力: {text}");
+                assert_eq!(
+                    parity::parsed(&ours),
+                    parity::parsed(&bash),
+                    "scenario={} 入力: {text}",
+                    s.label
+                );
             }
         }
     }
