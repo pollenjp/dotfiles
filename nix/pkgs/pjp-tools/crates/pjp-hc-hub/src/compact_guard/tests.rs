@@ -14,8 +14,9 @@
 //! - `Stop` (案 A): 常に `{"decision":"allow"}` を返す。ハブ (`~/o`・`~/orca/workspaces/o/…`・`~/h`・`~/.herdr/worktrees/h/…` または
 //!   `git config pjp.hub.skill`) かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID` ありのときのみ裏プロセスを起動。通常会話・subagent・
 //!   `USER_CANCELED`・`/compact` 直後・クールダウン内・同境界未進行では起動しない
-//! - `auto-compact` 裏プロセス: Orca は `wait tui-idle` → `send "/compact" --enter`、herdr は `hc get` 待機 → `hc keys / c o m p a c t`
-//!   → `hc keys enter` を実行し、画面プロンプトに `/compact` が残ったときだけ 1 回追撃 Enter を送る
+//! - `auto-compact` 裏プロセス: Orca は `terminal read --screen --json` の画面ポーリング (連続 2 回 idle 確認) →
+//!   `send "/compact" --enter`、herdr は `hc get` 待機 → `hc keys / c o m p a c t` → `hc keys enter` を実行し、
+//!   送信後にプロンプト入力欄へ `/compact` が残ったときだけ 1 回追撃 Enter を送る
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -700,12 +701,164 @@ fn ok_out(stdout: &str) -> Output {
     }
 }
 
+fn orca_read_tail_json(status: &str, lines: &[&str]) -> String {
+    json!({
+        "id": "req-1",
+        "ok": true,
+        "result": {
+            "terminal": {
+                "handle": "term_00000000-0000-0000-0000-000000000000",
+                "status": status,
+                "tail": lines,
+                "source": "screen"
+            }
+        }
+    })
+    .to_string()
+}
+
+fn sample_idle_tail() -> Vec<&'static str> {
+    vec![
+        "  最後の応答テキストです。次の確認を待ちます。",
+        "────────────────────────────────────────────────────────────",
+        ">",
+        "────────────────────────────────────────────────────────────",
+        "  ● [14:52:55] 12m timer running",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+}
+
+fn sample_compacting_tail() -> Vec<&'static str> {
+    vec![
+        "> /compact",
+        "⣷  Compacting conversation… (28s · esc to cancel)",
+        "────────────────────────────────────────────────────────────",
+        ">",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · feat/compact-fix · owner/sample-repo · 48% left",
+    ]
+}
+
 #[test]
-fn dispatch_orca_waits_sends_and_retries_enter_only_if_stuck() {
-    // 1 回目で受け取られた場合 (画面に入力欄の /compact が残らない)
-    let exec_ok = FakeExec::new(&["orca"], |argv| {
+fn orca_screen_text_parses_terminal_tail_and_legacy_fallbacks() {
+    let tail_out = ok_out(&orca_read_tail_json("running", &["line 1", "line 2"]));
+    assert_eq!(
+        dispatch::orca_screen_text(&tail_out).as_deref(),
+        Some("line 1\nline 2")
+    );
+
+    for (body, expected) in [
+        (r#"{"ok":true,"result":{"screen":"s1"}}"#, "s1"),
+        (r#"{"ok":true,"result":{"text":"s2"}}"#, "s2"),
+        (r#"{"ok":true,"result":{"output":"s3"}}"#, "s3"),
+        (r#"{"ok":true,"result":{"content":"s4"}}"#, "s4"),
+        (r#"{"ok":true,"result":"s5"}"#, "s5"),
+    ] {
+        assert_eq!(
+            dispatch::orca_screen_text(&ok_out(body)).as_deref(),
+            Some(expected),
+            "{body}"
+        );
+    }
+
+    assert!(dispatch::orca_screen_text(&ok_out(r#"{"ok":false,"error":{}}"#)).is_none());
+    let failed = Output {
+        code: Some(1),
+        stdout: orca_read_tail_json("running", &[">"]),
+        stderr: String::new(),
+        timed_out: false,
+    };
+    assert!(dispatch::orca_screen_text(&failed).is_none());
+}
+
+#[test]
+fn screen_idle_and_prompt_holds_compact_edge_cases() {
+    let idle = sample_idle_tail().join("\n");
+    assert!(dispatch::screen_is_idle_candidate(&idle));
+    assert!(!dispatch::prompt_holds_compact(&idle));
+
+    // 履歴の > /compact + 圧縮中 + 空プロンプト + ステータスバーに /compact 含むブランチ名
+    let compacting = sample_compacting_tail().join("\n");
+    assert!(!dispatch::screen_is_idle_candidate(&compacting));
+    assert!(!dispatch::prompt_holds_compact(&compacting));
+
+    // 複数行入力で 2 行目にテキストがある場合 -> アイドルではない
+    let multiline_input = [
+        "  前の応答です。",
+        "────────────────────────────────────────────────────────────",
+        ">",
+        "  2行目の入力テキスト",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+    .join("\n");
+    assert!(!dispatch::screen_is_idle_candidate(&multiline_input));
+
+    // Loading... / Thinking... (スピナー無し・大小文字混在) -> アイドルではない
+    for indicator in ["Loading...", "THINKING...", "Press ESC to cancel"] {
+        let busy = format!("{indicator}\n────────────\n>\n────────────\n");
+        assert!(!dispatch::screen_is_idle_candidate(&busy), "{indicator}");
+    }
+
+    // モード切替時の空入力欄プレースホルダ (単一行・折り返し複数行・大小文字混在) -> アイドル扱い
+    let auto_mode_idle = [
+        "  最後の応答テキストです。",
+        "────────────────────────────────────────────────────────────",
+        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+    .join("\n");
+    assert!(dispatch::screen_is_idle_candidate(&auto_mode_idle));
+    assert!(!dispatch::prompt_holds_compact(&auto_mode_idle));
+
+    let wrapped_mode_idle = [
+        "  最後の応答テキストです。",
+        "────────────────────────────────────────────────────────────",
+        "> Plan mode: read-only exploration",
+        "  (Shift+Tab to cycle)",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+    .join("\n");
+    assert!(dispatch::screen_is_idle_candidate(&wrapped_mode_idle));
+
+    // プレースホルダに似たユーザー入力は誤ってアイドル扱いにしない
+    for typing in [
+        "> draft message",
+        "> How does (shift+tab to cycle)",
+        "> Auto mode: edits (shift+tab to cycle) extra",
+    ] {
+        let screen = format!("  前の応答です。\n────────────\n{typing}\n────────────\n");
+        assert!(!dispatch::screen_is_idle_candidate(&screen), "{typing}");
+    }
+
+    // 入力欄が空で区切り線の下のヒントに /compact がある場合 -> 追撃 Enter しない
+    let footer_hint = [
+        "────────────────────────────────────────────────────────────",
+        ">",
+        "────────────────────────────────────────────────────────────",
+        "  Tip: run /compact to reduce context",
+    ]
+    .join("\n");
+    assert!(!dispatch::prompt_holds_compact(&footer_hint));
+}
+
+#[test]
+fn dispatch_orca_polls_screen_idle_sends_and_skips_retry_when_compacting() {
+    let reads = RefCell::new(0usize);
+    let exec = FakeExec::new(&["orca"], move |argv| {
         if argv.iter().any(|a| a == "read") {
-            ok_out(r#"{"ok":true,"result":{"screen":"Compacting conversation..."}}"#)
+            let mut n = reads.borrow_mut();
+            *n += 1;
+            if *n <= 2 {
+                // 送信前: 連続 2 回アイドル (下にバックグラウンドタイマーあり)
+                ok_out(&orca_read_tail_json("running", &sample_idle_tail()))
+            } else {
+                // 送信後: 履歴 > /compact + Compacting conversation… + 下に空 >
+                ok_out(&orca_read_tail_json("running", &sample_compacting_tail()))
+            }
         } else {
             ok_out(r#"{"ok":true,"result":{}}"#)
         }
@@ -715,30 +868,213 @@ fn dispatch_orca_waits_sends_and_retries_enter_only_if_stuck() {
             backend: Backend::Orca,
             target: "term_9".to_owned(),
         },
-        &exec_ok,
+        &exec,
     );
     assert_eq!(r, DispatchOutcome::Sent);
-    assert_eq!(exec_ok.calls().len(), 3); // wait, send, read
+    let calls = exec.calls();
+    // read (1), read (2), send "/compact", read (verify)
+    assert_eq!(calls.len(), 4);
+    assert!(!calls.iter().any(|c| c.iter().any(|a| a == "wait")));
+    assert!(calls[2].contains(&"/compact".to_owned()));
+}
 
-    // 補完メニューに吸われてプロンプトに /compact が残った場合 -> 追撃 Enter を 1 回送る
-    let exec_stuck = FakeExec::new(&["orca"], |argv| {
+#[test]
+fn dispatch_orca_retries_enter_once_when_compact_remains_in_tail() {
+    let reads = RefCell::new(0usize);
+    let exec = FakeExec::new(&["orca"], move |argv| {
         if argv.iter().any(|a| a == "read") {
-            ok_out(r#"{"ok":true,"result":{"screen":"> /compact\n"}}"#)
+            let mut n = reads.borrow_mut();
+            *n += 1;
+            if *n <= 2 {
+                ok_out(&orca_read_tail_json("running", &sample_idle_tail()))
+            } else {
+                ok_out(&orca_read_tail_json(
+                    "running",
+                    &[
+                        "────────────────────────────────────────────────────────────",
+                        "> /compact",
+                        "────────────────────────────────────────────────────────────",
+                        "  /compact   Compact conversation history",
+                        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+                    ],
+                ))
+            }
         } else {
             ok_out(r#"{"ok":true,"result":{}}"#)
         }
     });
-    let r2 = dispatch::run(
+    let r = dispatch::run(
         &dispatch::Options {
             backend: Backend::Orca,
             target: "term_9".to_owned(),
         },
-        &exec_stuck,
+        &exec,
     );
-    assert_eq!(r2, DispatchOutcome::SentWithRetryEnter);
-    let calls = exec_stuck.calls();
+    assert_eq!(r, DispatchOutcome::SentWithRetryEnter);
+    let calls = exec.calls();
+    // read (1), read (2), send "/compact", read (verify), send "" --enter
+    assert_eq!(calls.len(), 5);
+    assert!(calls[4].contains(&"--enter".to_owned()));
+}
+
+#[test]
+fn dispatch_orca_waits_for_two_consecutive_idle_reads_after_busy() {
+    let reads = RefCell::new(0usize);
+    let exec = FakeExec::new(&["orca"], move |argv| {
+        if argv.iter().any(|a| a == "read") {
+            let mut n = reads.borrow_mut();
+            *n += 1;
+            match *n {
+                // 1 回目: 実行中
+                1 => ok_out(&orca_read_tail_json(
+                    "running",
+                    &[
+                        "⣾  Generating...",
+                        "────────────────────────────────────────────────────────────",
+                        ">",
+                        "────────────────────────────────────────────────────────────",
+                    ],
+                )),
+                // 2 回目: 一瞬アイドル、3 回目: 再び実行中 (連続カウントがリセットされる)
+                2 => ok_out(&orca_read_tail_json("running", &sample_idle_tail())),
+                3 => ok_out(&orca_read_tail_json(
+                    "running",
+                    &[
+                        "⢿  Running command... 1s",
+                        "└ Tip: Press esc to interrupt generation.",
+                        "────────────────────────────────────────────────────────────",
+                        ">",
+                        "────────────────────────────────────────────────────────────",
+                    ],
+                )),
+                // 4・5 回目: 連続 2 回アイドルで確定
+                4 | 5 => ok_out(&orca_read_tail_json("running", &sample_idle_tail())),
+                // 6 回目: 送信後確認
+                _ => ok_out(&orca_read_tail_json("running", &sample_compacting_tail())),
+            }
+        } else {
+            ok_out(r#"{"ok":true,"result":{}}"#)
+        }
+    });
+    let r = dispatch::run(
+        &dispatch::Options {
+            backend: Backend::Orca,
+            target: "term_9".to_owned(),
+        },
+        &exec,
+    );
+    assert_eq!(r, DispatchOutcome::Sent);
+    let calls = exec.calls();
+    // 5 reads + 1 send + 1 verify read = 7
+    assert_eq!(calls.len(), 7);
+    assert!(calls[5].contains(&"/compact".to_owned()));
+}
+
+#[test]
+fn dispatch_orca_aborts_when_busy_or_user_typing() {
+    let busy_screens: Vec<(&str, Vec<&str>)> = vec![
+        (
+            "running_command",
+            vec![
+                "⢿  Running command... 1s",
+                "└ Tip: Press esc to interrupt generation.",
+                "────────────────────────────────────────────────────────────",
+                ">",
+                "────────────────────────────────────────────────────────────",
+                "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 91% left",
+            ],
+        ),
+        (
+            "generating",
+            vec![
+                "⣾  Generating...",
+                "────────────────────────────────────────────────────────────",
+                ">",
+                "────────────────────────────────────────────────────────────",
+            ],
+        ),
+        ("compacting", sample_compacting_tail()),
+        (
+            "user_typing",
+            vec![
+                "  前の応答です。",
+                "────────────────────────────────────────────────────────────",
+                "> draft message",
+                "────────────────────────────────────────────────────────────",
+                "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+            ],
+        ),
+    ];
+
+    for (label, screen) in busy_screens {
+        let body = orca_read_tail_json("running", &screen);
+        let exec = FakeExec::new(&["orca"], move |_| ok_out(&body));
+        let r = dispatch::run(
+            &dispatch::Options {
+                backend: Backend::Orca,
+                target: "term_9".to_owned(),
+            },
+            &exec,
+        );
+        assert_eq!(r, DispatchOutcome::NotIdle, "{label}");
+        assert!(
+            !exec.calls().iter().any(|c| c.iter().any(|a| a == "send")),
+            "{label}: send should not be called"
+        );
+    }
+}
+
+#[test]
+fn dispatch_orca_sends_when_idle_with_mode_placeholder() {
+    let reads = RefCell::new(0usize);
+    let exec = FakeExec::new(&["orca"], move |argv| {
+        if argv.iter().any(|a| a == "read") {
+            let mut n = reads.borrow_mut();
+            *n += 1;
+            if *n <= 2 {
+                ok_out(&orca_read_tail_json(
+                    "running",
+                    &[
+                        "  最後の応答テキストです。次の確認を待ちます。",
+                        "────────────────────────────────────────────────────────────",
+                        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+                        "────────────────────────────────────────────────────────────",
+                        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+                    ],
+                ))
+            } else {
+                ok_out(&orca_read_tail_json("running", &sample_compacting_tail()))
+            }
+        } else {
+            ok_out(r#"{"ok":true,"result":{}}"#)
+        }
+    });
+    let r = dispatch::run(
+        &dispatch::Options {
+            backend: Backend::Orca,
+            target: "term_9".to_owned(),
+        },
+        &exec,
+    );
+    assert_eq!(r, DispatchOutcome::Sent);
+    let calls = exec.calls();
     assert_eq!(calls.len(), 4);
-    assert!(calls[3].contains(&"--enter".to_owned()));
+    assert!(calls[2].contains(&"/compact".to_owned()));
+}
+
+#[test]
+fn dispatch_orca_aborts_immediately_when_terminal_exited() {
+    let body = orca_read_tail_json("exited", &sample_idle_tail());
+    let exec = FakeExec::new(&["orca"], move |_| ok_out(&body));
+    let r = dispatch::run(
+        &dispatch::Options {
+            backend: Backend::Orca,
+            target: "term_9".to_owned(),
+        },
+        &exec,
+    );
+    assert_eq!(r, DispatchOutcome::NotIdle);
+    assert_eq!(exec.calls().len(), 1);
 }
 
 #[test]

@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **`pjp hub compact-guard auto-compact --backend orca` が、Orca 上の Antigravity CLI (`agy`) 端末で常にタイムアウトして `/compact` を送れなかった問題と、送信後の画面読み取りに失敗していた問題を直しました。** `orca terminal read --screen --json` の実機出力 (`result.terminal.tail` の文字列配列) を改行結合で読めるようにしつつ既存の文字列キーへのフォールバックを残し、`orca terminal wait --for tui-idle` の代わりに画面ポーリング (500ms 間隔・最大 30 回、空のプロンプト入力欄と直上に実行中インジケータが無い状態を連続 2 回確認、`result.terminal.status` が `"running"` 以外なら即終了) で idle 判定するようにしました。あわせて `prompt_holds_compact` の判定範囲を最後のプロンプト行から区切り線・フッターまでに絞り、ステータスバーに `/compact` を含む文字があっても誤って追撃 Enter を送らないようにしました。反映は、Windows で `dotfiles --self-update apply` (手順 `pjp-tools` が `pjp-hub.exe` を置き直します)、Linux で `~/dotfiles/setup --self-update --update` です。
+
 ## 1.14.0 — 2026-12-18
 
 - **Windows のハブで `pjp child new --on local` (と `restart`) が、名前のアカウント (`~/.claude-<名前>` のハブの既定) の子を立てる前の確かめで `cannot start sh: program not found` で落ちていたのを直しました。** 子のマシンが Windows の手元なら、名前のアカウントの用意を `sh` を使わずに見ます: launcher `claude-<名前>.exe` を PATH か `%LOCALAPPDATA%\dotfiles\bin` で探して絶対パスで起こし、`claude-account` (同じ置き場) があれば `hc exec -- <claude-account> check <名前>` を直に打ち、無ければ `%USERPROFILE%\.claude-<名前>\.credentials.json`・`%USERPROFILE%\.config\claude-accounts\<名前>.env` の有る無しで見ます。止まるときの手は Windows の形で出します。素の claude の子 (`--account default`) も、Windows の手元で `claude-account` があれば、Linux と同じく `claude-account check default` で用意を確かめるようにしました (前は確かめずに立てていました)。skill `pjp-hc-child` の `references/delegate.md` も揃えました。反映は、Windows で `dotfiles --self-update apply` (手順 `pjp-tools` が `pjp-child.exe` を置き直します)、Linux で `~/dotfiles/setup --update` (skill の文書) です。
