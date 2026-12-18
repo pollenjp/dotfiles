@@ -965,8 +965,7 @@ mod tests {
 
     /// 打ったコマンドのうち、最初の引数が `first` のもの
     fn call(sys: &FakeSys, first: &str) -> Option<CommandSpec> {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .find(|c| c.args_lossy().first().map(String::as_str) == Some(first))
             .cloned()
@@ -974,8 +973,7 @@ mod tests {
 
     /// 打ったコマンドのうち、最初の引数が `first` のものの何番目か
     fn at(sys: &FakeSys, first: &str) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .position(|c| c.args_lossy().first().map(String::as_str) == Some(first))
             .unwrap_or_else(|| panic!("{first} を打っていない: {:?}", sys.call_args()))
@@ -988,10 +986,7 @@ mod tests {
         let (o, _) = w.run(&sys, Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Missing], "{o:?}");
         assert!(o[0].text.contains("pjp-skills"), "{o:?}");
-        assert!(
-            sys.calls.borrow().is_empty(),
-            "check は何も打たない (shim が無い)"
-        );
+        assert!(sys.calls().is_empty(), "check は何も打たない (shim が無い)");
         let (o, out) = w.run(&sys, Mode::DryRun { force: false });
         assert_eq!(kinds(&o), vec![Kind::Missing], "{o:?}");
         assert!(
@@ -1003,7 +998,7 @@ mod tests {
             "置く先を出す: {out}"
         );
         assert!(out.contains("[dry-run] pjp-skills --build"), "{out}");
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
 
         let (o, out) = w.run(&sys, APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}\n{out}");
@@ -1034,8 +1029,7 @@ mod tests {
         assert_eq!(w.read(&w.shim()), shim_text("0.1.0", "pjp-skills"));
         assert!(!w.cargo_home().join(".crates.toml").exists());
         let build = sys
-            .calls
-            .borrow()
+            .calls()
             .iter()
             .find(|c| c.args_lossy() == ["--build"])
             .cloned()
@@ -1128,7 +1122,7 @@ mod tests {
                     && matches!(x.kind, Kind::Missing | Kind::Fix)),
                 "{recorded:?}: pjp-skills も入れる: {o:?}"
             );
-            assert!(sys.calls.borrow().is_empty(), "check は何も打たない");
+            assert!(sys.calls().is_empty(), "check は何も打たない");
             assert!(w.old_shim().exists());
 
             let (o, out) = w.run(&sys, APPLY);
@@ -1244,7 +1238,7 @@ mod tests {
                 "{public:?} {o:?}\n{out}"
             );
             assert!(!out.contains("cargo uninstall"), "{public:?}\n{out}");
-            assert!(sys.calls.borrow().is_empty(), "{:?}", sys.call_args());
+            assert!(sys.calls().is_empty(), "{:?}", sys.call_args());
 
             let (o, out) = w.run(&sys, APPLY);
             assert_eq!(
@@ -1396,7 +1390,7 @@ mod tests {
                 .any(|x| x.kind == Kind::Fix && x.text.starts_with("[dry-run] 前の shim")),
             "{o:?}"
         );
-        assert!(sys.calls.borrow().is_empty(), "{:?}", sys.call_args());
+        assert!(sys.calls().is_empty(), "{:?}", sys.call_args());
         assert!(w.old_shim().exists() && !w.shim().exists());
     }
 

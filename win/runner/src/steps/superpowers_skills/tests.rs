@@ -12,8 +12,8 @@ use crate::host::{Groups, parse};
 use crate::manifest::Roots;
 use crate::process::{Exit, RunResult};
 use crate::testutil::{FakeSys, TempDir};
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ZIP: &[u8] = b"fake zip bytes v1";
 const ZIP2: &[u8] = b"fake zip bytes v2";
@@ -33,10 +33,10 @@ fn fake_ps(
     zip: &'static [u8],
     version: &'static str,
     skills: &'static [&'static str],
-    calls: Rc<Cell<usize>>,
+    calls: Arc<AtomicUsize>,
 ) -> FakeSys {
     FakeSys::new(move |c| {
-        calls.set(calls.get() + 1);
+        calls.fetch_add(1, Ordering::SeqCst);
         match c.env_value(ENV_ACTION).as_deref() {
             Some("download") => {
                 std::fs::write(c.env_value(ENV_OUT).unwrap(), zip).unwrap();
@@ -136,23 +136,23 @@ fn parses_pin_and_the_repo_file() {
 #[test]
 fn check_does_not_download() {
     let t = setup(&pin_json("1.0.0", ZIP, &["sp-a"]));
-    let calls = Rc::new(Cell::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
     let sys = fake_ps(ZIP, "1.0.0", &["sp-a"], calls.clone());
     let (o, out) = run_step(&t, &sys, Agent::Agy, Mode::Check);
     assert_eq!(o[0].kind, Kind::Missing, "{o:?}\n{out}");
     assert!(o[0].text.contains("apply で落として配る"), "{o:?}");
-    assert_eq!(calls.get(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert!(!t.path().join("home/.gemini/config/skills/sp-a").exists());
 }
 
 #[test]
 fn apply_downloads_verifies_and_copies_verbatim() {
     let t = setup(&pin_json("1.0.0", ZIP, &["sp-a", "sp-b", "sp-off"]));
-    let calls = Rc::new(Cell::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
     let sys = fake_ps(ZIP, "1.0.0", &["sp-a", "sp-b", "sp-off"], calls.clone());
     let (o, out) = run_step(&t, &sys, Agent::Agy, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
-    assert_eq!(calls.get(), 2, "download と expand");
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "download と expand");
     let skills = t.path().join("home/.gemini/config/skills");
     assert_eq!(
         std::fs::read_to_string(skills.join("sp-a/SKILL.md")).unwrap(),
@@ -177,7 +177,7 @@ fn apply_downloads_verifies_and_copies_verbatim() {
     // 写しがあれば落とさない (Codex も同じ写しから)
     let (o, out) = run_step(&t, &sys, Agent::Codex, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(t.path().join("home/.codex/skills/sp-a/SKILL.md").is_file());
     let (o, _) = run_step(&t, &sys, Agent::Agy, Mode::Check);
     assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
@@ -187,14 +187,19 @@ fn apply_downloads_verifies_and_copies_verbatim() {
 fn refuses_wrong_sha_or_skill_names() {
     // sha256 が合わない
     let t = setup(&pin_json("1.0.0", ZIP2, &["sp-a"]));
-    let sys = fake_ps(ZIP, "1.0.0", &["sp-a"], Rc::new(Cell::new(0)));
+    let sys = fake_ps(ZIP, "1.0.0", &["sp-a"], Arc::new(AtomicUsize::new(0)));
     let (o, out) = run_step(&t, &sys, Agent::Agy, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Failed, "{o:?}\n{out}");
     assert!(o[0].text.contains("SHA-256"), "{o:?}");
     assert!(!t.path().join("home/.gemini/config/skills/sp-a").exists());
     // skill の名前が違う
     let t = setup(&pin_json("1.0.0", ZIP, &["sp-a", "sp-c"]));
-    let sys = fake_ps(ZIP, "1.0.0", &["sp-a", "sp-b"], Rc::new(Cell::new(0)));
+    let sys = fake_ps(
+        ZIP,
+        "1.0.0",
+        &["sp-a", "sp-b"],
+        Arc::new(AtomicUsize::new(0)),
+    );
     let (o, out) = run_step(&t, &sys, Agent::Agy, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Failed, "{o:?}\n{out}");
     assert!(o[0].text.contains("skills と違う"), "{o:?}");
@@ -209,7 +214,12 @@ fn refuses_wrong_sha_or_skill_names() {
 #[test]
 fn upgrade_prunes_old_cache_and_files_but_keeps_unmanaged() {
     let t = setup(&pin_json("1.0.0", ZIP, &["sp-a", "sp-b"]));
-    let sys = fake_ps(ZIP, "1.0.0", &["sp-a", "sp-b"], Rc::new(Cell::new(0)));
+    let sys = fake_ps(
+        ZIP,
+        "1.0.0",
+        &["sp-a", "sp-b"],
+        Arc::new(AtomicUsize::new(0)),
+    );
     let (o, out) = run_step(&t, &sys, Agent::Codex, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
     let skills = t.path().join("home/.codex/skills");
@@ -220,7 +230,12 @@ fn upgrade_prunes_old_cache_and_files_but_keeps_unmanaged() {
         &format!("g/dotfiles/{PIN_REL}"),
         &pin_json("2.0.0", ZIP2, &["sp-a", "sp-c"]),
     );
-    let sys = fake_ps(ZIP2, "2.0.0", &["sp-a", "sp-c"], Rc::new(Cell::new(0)));
+    let sys = fake_ps(
+        ZIP2,
+        "2.0.0",
+        &["sp-a", "sp-c"],
+        Arc::new(AtomicUsize::new(0)),
+    );
     let (o, out) = run_step(&t, &sys, Agent::Codex, Mode::Apply { force: false });
     assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
     assert!(

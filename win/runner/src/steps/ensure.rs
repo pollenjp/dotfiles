@@ -1064,8 +1064,7 @@ mod tests {
             EnsureStep(s).run(&mut ctx, mode)
         };
         let calls: Vec<String> = sys
-            .calls
-            .borrow()
+            .calls()
             .iter()
             .map(|c| c.args_lossy().last().cloned().unwrap_or_default())
             .collect();
@@ -1202,7 +1201,7 @@ mod tests {
                         EnsureStep(s).run(&mut ctx, mode)
                     };
                     let out = String::from_utf8(out).unwrap();
-                    let specs = sys.calls.borrow();
+                    let specs = sys.calls();
                     let asked = calls(&specs);
                     let ps1: Vec<String> = specs
                         .iter()

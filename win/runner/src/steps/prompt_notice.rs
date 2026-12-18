@@ -407,7 +407,7 @@ mod tests {
                 Decision::Stop(why) => (false, Some(why)),
             }
         };
-        let calls = calls(&sys.calls.borrow());
+        let calls = calls(&sys.calls());
         (go, why, calls, String::from_utf8(out).unwrap())
     }
 
@@ -496,7 +496,7 @@ mod tests {
                 };
                 s.close(&mut ctx);
             }
-            let specs = sys.calls.borrow();
+            let specs = sys.calls();
             let show = &specs[0];
             assert_eq!(
                 show.program,
@@ -556,7 +556,7 @@ mod tests {
             let d = decide(&mut ctx, &ask(), &[&AskReason, &Refuser]);
             assert!(matches!(d, Decision::Stop(w) if w == "作り物が止めた"));
         }
-        assert_eq!(calls(&sys.calls.borrow()), vec!["show", "close"]);
+        assert_eq!(calls(&sys.calls()), vec!["show", "close"]);
     }
 
     #[test]

@@ -148,7 +148,9 @@ pub enum Stream {
     Stderr,
 }
 
-pub trait Sys {
+/// 外のコマンドの口。check・apply は手順を並列に流し (Phase 1 の check も)、1 つの口をスレッドをまたいで使うので `Send + Sync`
+/// (試験の偽物も同じ。打った控えや状態は `Mutex`・atomic で持つ)。
+pub trait Sys: Send + Sync {
     /// コマンドを打つ。出力の行は届いたそばから `on_line` に渡す。
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult;
     /// PATH からコマンドを探す (Windows は拡張子の無い名前に .exe・.cmd・.bat も試す)。
@@ -166,10 +168,6 @@ pub trait Sys {
     /// 出す先が端末か (色を付けるかを決める。`color::Paint::detect`)。試験の偽物は端末でない (`FakeSys::with_terminal` で端末にする)
     fn is_terminal(&self, _stream: Stream) -> bool {
         false
-    }
-    /// スレッド間で共有できる `Sys + Sync` としての参照 (`RealSys` と並列試験用の偽物だけ `Some`。`FakeSys` は `None`)
-    fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
-        None
     }
     /// `check`・`apply --dry-run` の 1 回の実行中で共有する読み取りキャッシュ (`Mode::Apply` や単体試験では `None`)
     fn cache(&self) -> Option<&crate::cache::RunCache> {
@@ -307,10 +305,6 @@ impl Sys for RealSys {
             Stream::Stdout => std::io::stdout().is_terminal(),
             Stream::Stderr => std::io::stderr().is_terminal(),
         }
-    }
-
-    fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
-        Some(self)
     }
 }
 

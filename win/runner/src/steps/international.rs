@@ -1194,9 +1194,8 @@ mod tests {
     use crate::process::{CommandSpec, Exit, RunResult};
     use crate::steps::ps1;
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
     use std::path::{Path, PathBuf};
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
@@ -1356,7 +1355,7 @@ mod tests {
 
     struct Env {
         t: TempDir,
-        pwsh: Rc<RefCell<Pwsh>>,
+        pwsh: Arc<Mutex<Pwsh>>,
         /// pwsh が PATH にあるか
         has_pwsh: bool,
         /// SSH の会話の中か
@@ -1364,14 +1363,14 @@ mod tests {
         /// git status --porcelain の答え (終了コードと行)
         git: (i32, Vec<String>),
         /// 打たれた git の引数
-        git_calls: Rc<RefCell<Vec<String>>>,
+        git_calls: Arc<Mutex<Vec<String>>>,
     }
 
     impl Env {
         fn new() -> Env {
             let e = Env {
                 t: TempDir::new("international"),
-                pwsh: Rc::new(RefCell::new(Pwsh {
+                pwsh: Arc::new(Mutex::new(Pwsh {
                     win: Win::en_us(),
                     fail: None,
                     write_fail: None,
@@ -1383,7 +1382,7 @@ mod tests {
                 has_pwsh: true,
                 ssh: false,
                 git: (0, Vec::new()),
-                git_calls: Rc::new(RefCell::new(Vec::new())),
+                git_calls: Arc::new(Mutex::new(Vec::new())),
             };
             e.set_managed(MANAGED3);
             e
@@ -1420,30 +1419,30 @@ mod tests {
         }
 
         fn win(&self, name: &str) -> String {
-            self.pwsh.borrow().win.current(name)
+            self.pwsh.lock().unwrap().win.current(name)
         }
 
         fn set_win(&self, name: &str, value: &str) {
-            self.pwsh.borrow_mut().win.set(name, value);
+            self.pwsh.lock().unwrap().win.set(name, value);
         }
 
         fn modes(&self) -> Vec<String> {
-            self.pwsh.borrow().modes.clone()
+            self.pwsh.lock().unwrap().modes.clone()
         }
 
         fn writes(&self) -> Vec<String> {
-            self.pwsh.borrow().writes.clone()
+            self.pwsh.lock().unwrap().writes.clone()
         }
 
         fn sys(&self) -> FakeSys {
-            let pwsh = Rc::clone(&self.pwsh);
+            let pwsh = Arc::clone(&self.pwsh);
             let git = self.git.clone();
-            let git_calls = Rc::clone(&self.git_calls);
+            let git_calls = Arc::clone(&self.git_calls);
             let mut sys = FakeSys::new(move |c| {
                 if c.program == Path::new("/fake/pwsh") {
-                    pwsh.borrow_mut().respond(c)
+                    pwsh.lock().unwrap().respond(c)
                 } else if c.program == Path::new("/fake/git") {
-                    git_calls.borrow_mut().push(c.args_lossy().join(" "));
+                    git_calls.lock().unwrap().push(c.args_lossy().join(" "));
                     RunResult {
                         exit: Exit::Code(git.0),
                         output: git.1.clone(),
@@ -1539,7 +1538,7 @@ mod tests {
     fn passes_the_wsl_body_to_pwsh() {
         let e = Env::new();
         e.run(RUNNER_HOST, APPLY);
-        let sys_calls = e.pwsh.borrow().scripts.clone();
+        let sys_calls = e.pwsh.lock().unwrap().scripts.clone();
         assert_eq!(sys_calls.len(), 2);
         assert_eq!(sys_calls[0], format!("{READ_HEAD}{PS_BODY}"));
         assert_eq!(
@@ -1565,7 +1564,7 @@ mod tests {
             out: &mut out,
         };
         International.run(&mut ctx, Mode::Check);
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         let args = calls[0].args_lossy();
         assert_eq!(
             args[..5],
@@ -1717,7 +1716,7 @@ mod tests {
         let e = Env::new();
         e.run(RUNNER_HOST, APPLY);
         {
-            let mut p = e.pwsh.borrow_mut();
+            let mut p = e.pwsh.lock().unwrap();
             p.win.locale = "ja-JP".into();
             p.win.values = vec![
                 (
@@ -1843,7 +1842,7 @@ mod tests {
             "{out}"
         );
         assert_eq!(
-            e.git_calls.borrow()[0],
+            e.git_calls.lock().unwrap()[0],
             format!(
                 "--no-optional-locks -C {} status --porcelain --untracked-files=normal -- win/international/managed.json",
                 e.repo().display()
@@ -1911,12 +1910,12 @@ mod tests {
         assert_eq!(e.read_managed(), MANAGED3);
         let w = wt.display().to_string();
         assert!(
-            e.git_calls.borrow().iter().any(|a| a.contains(&w)
+            e.git_calls.lock().unwrap().iter().any(|a| a.contains(&w)
                 && a.contains(&format!(
                     "status --porcelain --untracked-files=normal -- {MANAGED_REL}"
                 ))),
             "{:?}",
-            e.git_calls.borrow()
+            e.git_calls.lock().unwrap()
         );
         for want in [
             format!("git -C '{w}' add -A -- {MANAGED_REL}"),
@@ -1955,7 +1954,7 @@ mod tests {
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
         assert!(e.modes().is_empty());
-        assert!(e.git_calls.borrow().is_empty());
+        assert!(e.git_calls.lock().unwrap().is_empty());
         assert!(e.read_record().is_none());
         assert!(!join_segments(&empty, MANAGED_REL).exists());
     }
@@ -1963,7 +1962,7 @@ mod tests {
     #[test]
     fn crash_while_writing_records_nothing_written() {
         let e = Env::new();
-        e.pwsh.borrow_mut().write_fail = Some(1);
+        e.pwsh.lock().unwrap().write_fail = Some(1);
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(out.contains("!! 書く途中で pwsh が失敗しました (終了コード 1)。どの値が書けたかは分からないので、記録していません:\n   write failed\n   もう一度流すと、読み直して判定します。\n"), "{out}");
@@ -1975,7 +1974,7 @@ mod tests {
     #[test]
     fn unwritable_value_fails_and_the_rest_is_recorded() {
         let e = Env::new();
-        e.pwsh.borrow_mut().win.deny = vec![("sShortTime".into(), 87)];
+        e.pwsh.lock().unwrap().win.deny = vec![("sShortTime".into(), 87)];
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert_eq!(e.win("sShortTime"), "h:mm tt");
@@ -1997,7 +1996,7 @@ mod tests {
     #[test]
     fn group_policy_value_is_manual() {
         let e = Env::new();
-        e.pwsh.borrow_mut().win.deny = vec![("sShortTime".into(), 1260)];
+        e.pwsh.lock().unwrap().win.deny = vec![("sShortTime".into(), 1260)];
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Manual, "{out}");
         assert!(out.contains("!! 次の値は、この PC ではグループポリシーで止められていて書けません (Win32 のエラー 1260): sShortTime\n"), "{out}");
@@ -2019,7 +2018,7 @@ mod tests {
     #[test]
     fn value_that_does_not_stick_fails() {
         let e = Env::new();
-        e.pwsh.borrow_mut().win.stuck = vec!["sShortDate".into()];
+        e.pwsh.lock().unwrap().win.stuck = vec!["sShortDate".into()];
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(out.contains("   sShortDate: 書いた後に読み戻すと \"M/d/yyyy\" で、managed.json の \"yyyy-MM-dd\" と違います\n"), "{out}");
@@ -2035,7 +2034,7 @@ mod tests {
     #[test]
     fn broadcast_failure_is_noted() {
         let e = Env::new();
-        e.pwsh.borrow_mut().win.broadcast_error = 1460;
+        e.pwsh.lock().unwrap().win.broadcast_error = 1460;
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Ok, "{out}");
         assert!(all_want(&e));
@@ -2059,7 +2058,7 @@ mod tests {
         assert_eq!(o.kind, Kind::Ok, "{out}");
         assert_eq!(e.win("sShortDate"), "yyyy'年'M'月'd'日'");
         assert_eq!(e.win("sShortTime"), "HH'h'mm 😀");
-        let scripts = e.pwsh.borrow().scripts.clone();
+        let scripts = e.pwsh.lock().unwrap().scripts.clone();
         assert!(scripts.iter().all(|s| s.is_ascii()));
         assert!(scripts[1].starts_with("$Mode = 'write'\n$InputJson = '[{\"name\":\"sShortDate\",\"lctype\":31,\"value\":\"yyyy''\\u5e74''M''\\u6708''d''\\u65e5''\",\"write\":true},{\"name\":\"sTimeFormat\",\"lctype\":4099,\"value\":\"HH:mm:ss\",\"write\":true},{\"name\":\"sShortTime\",\"lctype\":121,\"value\":\"HH''h''mm \\ud83d\\ude00\",\"write\":true}]'\n"), "{}", scripts[1]);
         assert!(
@@ -2084,7 +2083,7 @@ mod tests {
             )
         );
         // 読む値も持つ値だけ
-        let scripts = e.pwsh.borrow().scripts.clone();
+        let scripts = e.pwsh.lock().unwrap().scripts.clone();
         assert!(scripts.last().unwrap().starts_with("$Mode = 'read'\n$InputJson = '[{\"name\":\"sShortDate\",\"lctype\":31},{\"name\":\"sShortTime\",\"lctype\":121}]'\n"));
     }
 
@@ -2233,7 +2232,7 @@ mod tests {
     #[test]
     fn pwsh_failures_are_failed_in_plain_text() {
         let e = Env::new();
-        e.pwsh.borrow_mut().fail = Some((
+        e.pwsh.lock().unwrap().fail = Some((
             Exit::Code(1),
             vec![
                 "#< CLIXML".into(),
@@ -2247,7 +2246,7 @@ mod tests {
         assert!(!out.contains("CLIXML") && !out.contains('\u{1b}'), "{out}");
         assert!(e.read_record().is_none());
 
-        e.pwsh.borrow_mut().fail = Some((Exit::TimedOut, Vec::new()));
+        e.pwsh.lock().unwrap().fail = Some((Exit::TimedOut, Vec::new()));
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(
@@ -2255,8 +2254,8 @@ mod tests {
             "{out}"
         );
 
-        e.pwsh.borrow_mut().fail = None;
-        e.pwsh.borrow_mut().raw = Some("oops".into());
+        e.pwsh.lock().unwrap().fail = None;
+        e.pwsh.lock().unwrap().raw = Some("oops".into());
         let (o, out) = e.run(RUNNER_HOST, APPLY);
         assert_eq!(o.kind, Kind::Failed, "{out}");
         assert!(
@@ -2285,16 +2284,16 @@ mod tests {
             "[]",
         ];
         let e = Env::new();
-        e.pwsh.borrow_mut().raw = Some(good.into());
+        e.pwsh.lock().unwrap().raw = Some(good.into());
         let (o, out) = e.run(RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual, "形は通り、3 つとも衝突と読む: {out}");
         for b in bad {
-            e.pwsh.borrow_mut().raw = Some(b.into());
+            e.pwsh.lock().unwrap().raw = Some(b.into());
             let (o, out) = e.run(RUNNER_HOST, Mode::Check);
             assert_eq!(o.kind, Kind::Failed, "{b}: {out}");
         }
         // null の要素は jq と同じく飛ばす
-        e.pwsh.borrow_mut().raw = Some(good.replacen("[{", "[null,{", 1));
+        e.pwsh.lock().unwrap().raw = Some(good.replacen("[{", "[null,{", 1));
         let (o, _) = e.run(RUNNER_HOST, Mode::Check);
         assert_eq!(o.kind, Kind::Manual);
     }

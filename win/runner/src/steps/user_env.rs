@@ -216,8 +216,7 @@ pub(crate) mod tests {
 
     /// 書いた (名前, 値) の組 (打った順)
     pub(crate) fn writes(sys: &FakeSys) -> Vec<(String, String)> {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| {
                 c.args_lossy()

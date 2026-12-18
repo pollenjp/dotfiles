@@ -864,8 +864,8 @@ mod tests {
     use crate::process::{Exit, RunResult};
     use crate::report::Kind;
     use crate::testutil::{FakeSys, TempDir, fake_file_symlink, fake_mklink};
-    use std::cell::{Cell, RefCell};
-    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     /// 昇格 (UAC) の偽物のふるまい
@@ -900,8 +900,8 @@ mod tests {
     /// する)。current_exe は `exe`、%LOCALAPPDATA% は `local`
     fn fake(
         uac: Uac,
-        reg: Rc<RefCell<String>>,
-        sticky: Rc<Cell<bool>>,
+        reg: Arc<Mutex<String>>,
+        sticky: Arc<AtomicBool>,
         exe: &Path,
         local: &Path,
     ) -> FakeSys {
@@ -936,15 +936,15 @@ mod tests {
             }
             if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
                 let old = c.env_value("DOTFILES_USER_PATH_OLD").unwrap_or_default();
-                if *reg.borrow() != old {
+                if *reg.lock().unwrap() != old {
                     return RunResult {
                         exit: Exit::Code(3),
                         output: vec!["changed".to_string()],
                     };
                 }
                 // 書き込みが止められた registry を真似るときは、0 を返しても値を変えない
-                if sticky.get() {
-                    *reg.borrow_mut() = new;
+                if sticky.load(Ordering::SeqCst) {
+                    *reg.lock().unwrap() = new;
                 }
                 return RunResult {
                     exit: Exit::Code(0),
@@ -959,7 +959,7 @@ mod tests {
                     exit: Exit::Code(0),
                     output: vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", reg.borrow()),
+                        format!("raw={}", reg.lock().unwrap()),
                     ],
                 };
             }
@@ -987,9 +987,9 @@ mod tests {
     struct Env {
         t: TempDir,
         /// registry のユーザーの PATH の生の値 (偽物が読み書きする)
-        reg: Rc<RefCell<String>>,
+        reg: Arc<Mutex<String>>,
         /// 偽物の PATH の書き込みが値を変えるか (false で、書き込みが止められた registry を真似る)
-        sticky: Rc<Cell<bool>>,
+        sticky: Arc<AtomicBool>,
     }
 
     impl Env {
@@ -998,8 +998,8 @@ mod tests {
             t.write("exe/dotfiles-win.exe", "runner-v1");
             Env {
                 t,
-                reg: Rc::new(RefCell::new("C:\\Windows".to_string())),
-                sticky: Rc::new(Cell::new(true)),
+                reg: Arc::new(Mutex::new("C:\\Windows".to_string())),
+                sticky: Arc::new(AtomicBool::new(true)),
             }
         }
 
@@ -1097,24 +1097,21 @@ mod tests {
     const COMMANDS: &str = "コマンド (claude-personal・claude-work・claude-account):";
 
     fn path_writes(sys: &FakeSys) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.env_value("DOTFILES_USER_PATH_NEW").is_some())
             .count()
     }
 
     fn elevated(sys: &FakeSys) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.env_value("DOTFILES_ELEVATE_ARGS").is_some())
             .count()
     }
 
     fn mklinks(sys: &FakeSys) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.args_lossy().get(1).is_some_and(|a| a == "mklink"))
             .count()
@@ -1157,7 +1154,7 @@ mod tests {
             assert!(cmds.text.contains("PATH: 足す"), "{cmds:?}");
             assert_eq!(path_writes(&sys), 0);
             assert!(!e.bin("work").exists());
-            assert_eq!(*e.reg.borrow(), "C:\\Windows");
+            assert_eq!(*e.reg.lock().unwrap(), "C:\\Windows");
         }
     }
 
@@ -1238,8 +1235,7 @@ mod tests {
         assert_eq!(elevated(&sys), 1);
         // 直に試したのは 1 つ目だけ
         let file_mklinks = sys
-            .calls
-            .borrow()
+            .calls()
             .iter()
             .filter(|c| c.args_lossy().len() == 4 && c.args_lossy()[1] == "mklink")
             .count();
@@ -1306,7 +1302,7 @@ mod tests {
             };
             let out = String::from_utf8(out).unwrap();
             let links = row(&o, LINKS);
-            let asked = calls(&sys.calls.borrow());
+            let asked = calls(&sys.calls());
             let shows = if fake.is_some() { vec!["show"] } else { vec![] };
             if runs {
                 if symlinks {
@@ -1335,7 +1331,7 @@ mod tests {
                 );
             }
             // 窓の理由とコマンド (昇格する cmd の mklink)
-            if let Some(show) = sys.calls.borrow().iter().find(|c| is_ask_reason(c)) {
+            if let Some(show) = sys.calls().iter().find(|c| is_ask_reason(c)) {
                 let a = show.args_lossy();
                 let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
                 assert!(
@@ -1642,7 +1638,7 @@ mod tests {
         }
         let bin_dir = e.local().join("dotfiles").join("bin");
         assert_eq!(
-            *e.reg.borrow(),
+            *e.reg.lock().unwrap(),
             format!("C:\\Windows;{}", bin_dir.display())
         );
         assert_eq!(path_writes(&sys), 1);
@@ -1664,7 +1660,7 @@ mod tests {
             "runner-v0",
         );
         // 別の書き方 (%VAR%・末尾の区切り) で入っていれば足さない
-        *e.reg.borrow_mut() = "C:\\Windows;%LOCALAPPDATA%\\dotfiles\\bin\\".to_string();
+        *e.reg.lock().unwrap() = "C:\\Windows;%LOCALAPPDATA%\\dotfiles\\bin\\".to_string();
         let sys = e.fake(Uac::Decline);
         let (o, _) = e.run(Mode::Check, &sys);
         let cmds = row(&o, COMMANDS);
@@ -1694,7 +1690,7 @@ mod tests {
     #[test]
     fn path_write_that_does_not_stick_fails() {
         let e = Env::new();
-        e.sticky.set(false);
+        e.sticky.store(false, Ordering::SeqCst);
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
         let cmds = row(&o, COMMANDS);
@@ -1737,7 +1733,7 @@ mod tests {
                 .any(|n| n.starts_with("work/settings.json のリンクを外せない")),
             "{links:?}"
         );
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         let elevated: Vec<String> = calls
             .iter()
             .filter_map(|c| c.env_value("DOTFILES_ELEVATE_ARGS"))

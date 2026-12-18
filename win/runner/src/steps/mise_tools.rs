@@ -422,8 +422,7 @@ mod tests {
     use crate::host::{Groups, HostValues};
     use crate::manifest::{self, Roots};
     use crate::testutil::{FakeSys, TempDir, stderr_line};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -437,7 +436,7 @@ mod tests {
     #[derive(Clone)]
     struct Fake {
         /// 入っている `<道具>@<版>`
-        installed: Rc<RefCell<Vec<String>>>,
+        installed: Arc<Mutex<Vec<String>>>,
         /// `mise ls --global --json` の出力
         global: String,
         /// `mise latest <道具>` の出力
@@ -451,7 +450,7 @@ mod tests {
     impl Fake {
         fn new(installed: &[&str]) -> Self {
             Fake {
-                installed: Rc::new(RefCell::new(
+                installed: Arc::new(Mutex::new(
                     installed.iter().map(|s| s.to_string()).collect(),
                 )),
                 global: global_json(
@@ -509,7 +508,7 @@ mod tests {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 match args.as_slice() {
                     ["where", spec] => {
-                        if f.installed.borrow().iter().any(|s| s == spec) {
+                        if f.installed.lock().unwrap().iter().any(|s| s == spec) {
                             let (n, v) = spec.split_once('@').unwrap();
                             done(vec![format!("C:\\d\\installs\\{n}\\{v}")], 0)
                         } else {
@@ -529,7 +528,7 @@ mod tests {
                             return done(vec![stderr_line("mise ERROR failed to download")], 1);
                         }
                         if !f.install_noop {
-                            f.installed.borrow_mut().push(spec.to_string());
+                            f.installed.lock().unwrap().push(spec.to_string());
                         }
                         done(vec![stderr_line(&format!("mise ✓ {spec}"))], 0)
                     }
@@ -630,7 +629,7 @@ mod tests {
             assert_eq!(rows.len(), 1, "{body}");
             assert_eq!(rows[0].kind, Kind::Failed, "{body} {rows:?}");
             assert!(rows[0].text.contains(want), "{body} {rows:?}");
-            assert!(sys.calls.borrow().is_empty(), "{body}: mise を打たない");
+            assert!(sys.calls().is_empty(), "{body}: mise を打たない");
         }
         // 2 桁でも数字だけなら受ける (道具によって桁の数は違う)
         assert_eq!(parse_version("24.1"), Some(vec![24, 1]));
@@ -642,7 +641,7 @@ mod tests {
         let sys = w.sys(&Fake::new(&[]), false);
         let (rows, _) = w.run(&sys, APPLY);
         assert_eq!(rows[0].kind, Kind::Ok, "{rows:?}");
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
     }
 
     #[test]
@@ -732,13 +731,13 @@ mod tests {
         let (rows, _) = w.run(&sys, APPLY);
         assert_eq!(rows[0].kind, Kind::Failed, "{rows:?}");
         assert!(rows[0].text.contains("--steps mise-tools"), "{rows:?}");
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
         // winget の置き場にある (同じ apply で手順 mise が入れた直後)
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "").unwrap();
         let (rows, _) = w.run(&sys, APPLY);
         assert_eq!(rows[0].kind, Kind::Ok, "{rows:?}");
-        assert!(sys.calls.borrow().iter().all(|c| c.program == exe));
+        assert!(sys.calls().iter().all(|c| c.program == exe));
     }
 
     #[test]
