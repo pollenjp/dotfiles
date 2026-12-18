@@ -71,7 +71,7 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
         None => hooks::home(sys)?.join(".codex"),
     };
     match name {
-        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config),
+        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config, sys),
         "run-through-nudge" => {
             let home = config.to_string_lossy();
             let messages: Vec<String> = skill_inputs(&input, home.trim_end_matches(['/', '\\']))

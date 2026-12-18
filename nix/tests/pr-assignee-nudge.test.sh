@@ -26,6 +26,8 @@
 #   - skill が無いマシン・settings.json の skillOverrides で off・user-invocable-only なら黙る。on・壊れた
 #     settings.json なら知らせる
 #   - 壊れた入力でも黙って exit 0
+#   - 期待する Assignee の解決順 (PJP_PR_ASSIGNEE → ~/.local/state/dotfiles/pr-assignee.json の .assignee → 既定 @me) と、
+#     @me 以外の既定 Assignee のときの --add-assignee <期待値>・--assignee @me のみ指定時の念押し
 
 set -u -o pipefail
 
@@ -66,9 +68,11 @@ config_dir() {
 }
 cfg=$(config_dir default '' yes)
 
-# run <設定 dir> <入力> : stdout を ${work}/out に、exit code を ${work}/rc に残す
+# run <設定 dir> <入力> [<HOME>] [<PJP_PR_ASSIGNEE>] : stdout を ${work}/out に、exit code を ${work}/rc に残す
 run() {
-  printf '%s' "$2" | HOME="${work}/home" CLAUDE_CONFIG_DIR="$1" bash "${script}" >"${work}/out" 2>"${work}/err"
+  local home_dir=${3:-${work}/home}
+  local assignee_env=${4-}
+  printf '%s' "$2" | env HOME="${home_dir}" CLAUDE_CONFIG_DIR="$1" PJP_PR_ASSIGNEE="${assignee_env}" bash "${script}" >"${work}/out" 2>"${work}/err"
   echo $? >"${work}/rc"
 }
 context() {
@@ -347,6 +351,95 @@ if [[ -z ${s} ]]; then
   ok "skillOverrides で off・user-invocable-only なら黙り、on・ほかの skill・壊れた settings.json では知らせる"
 else
   ng "skillOverrides で off・user-invocable-only なら黙り、on・ほかの skill・壊れた settings.json では知らせる" "${s}"
+fi
+
+# 23. PJP_PR_ASSIGNEE=alice: 指定なし・pull request update failed は --add-assignee alice を案内する
+run "${cfg}" "$(post 'gh pr create --title t --body b' "${url}")" "${work}/home" "alice"
+r1=$(context)
+run "${cfg}" "$(failure 'gh pr create --title t --body b --assignee alice' $'Exit code 1\n'"${update}")" "${work}/home" "alice"
+r2=$(context)
+if [[ ${r1} == "[assignee] "*"(${url})"*"gh pr edit ${url} --add-assignee alice"*"このホストの既定 Assignee (alice)"* && ${r2} == "[assignee] "*"pull request update failed"*"(${url})"*"gh pr edit ${url} --add-assignee alice"* ]]; then
+  ok "PJP_PR_ASSIGNEE=alice のとき、指定なしと pull request update failed は --add-assignee alice を案内する"
+else
+  ng "PJP_PR_ASSIGNEE=alice のとき、指定なしと pull request update failed は --add-assignee alice を案内する" "r1=${r1} r2=${r2}"
+fi
+
+# 24. PJP_PR_ASSIGNEE=alice: --assignee @me / -a @me / --assignee=@me / -a=@me / -a@me / -da @me / 引用符付き / bash -c で @me のみ指定 → 念押し
+s=""
+for c in \
+  'gh pr create --title t --body b --assignee @me' \
+  'gh pr create --title t --body b -a @me' \
+  'gh pr create --assignee=@me --fill' \
+  'gh pr create -a=@me --fill' \
+  'gh pr create -a@me --fill' \
+  'gh pr create -da @me --fill' \
+  "gh pr create --assignee '@me' --fill" \
+  'gh pr create --assignee "@me" --fill' \
+  "gh pr create --assignee='@me' --fill" \
+  "bash -c 'gh pr create --title t --assignee @me'"; do
+  run "${cfg}" "$(post "${c}" "${url}")" "${work}/home" "alice"
+  r=$(context)
+  if [[ ${r} != "[assignee] "*"(${url})"*"このホストの既定 Assignee は alice です。意図した指定でなければ gh pr edit ${url} --add-assignee alice で追加し gh pr view で確かめること。" ]]; then
+    s+="[${c}] ${r} "
+  fi
+done
+if [[ -z ${s} ]]; then
+  ok "PJP_PR_ASSIGNEE=alice で @me のみ指定して作ったら念押しする"
+else
+  ng "PJP_PR_ASSIGNEE=alice で @me のみ指定して作ったら念押しする" "${s}"
+fi
+
+# 25. PJP_PR_ASSIGNEE=alice: alice 指定・複数指定 (@me,alice / -a @me -a alice)・変数参照 ("$PJP_PR_ASSIGNEE") → 黙る
+s=""
+# shellcheck disable=SC2016 # hook に渡すコマンドの $PJP_PR_ASSIGNEE を文字のまま書く
+for c in \
+  'gh pr create --title t --body b --assignee alice' \
+  'gh pr create --title t --body b --assignee @me,alice' \
+  'gh pr create --title t --body b -a @me -a alice' \
+  'gh pr create --title t --body b --assignee "$PJP_PR_ASSIGNEE"'; do
+  run "${cfg}" "$(post "${c}" "${url}")" "${work}/home" "alice"
+  silent || s+="[${c}] $(cat "${work}/out") "
+done
+if [[ -z ${s} ]]; then
+  ok "PJP_PR_ASSIGNEE=alice で @me 以外の指定があれば黙る"
+else
+  ng "PJP_PR_ASSIGNEE=alice で @me 以外の指定があれば黙る" "${s}"
+fi
+
+# 26. pr-assignee.json の解決と PJP_PR_ASSIGNEE の優先、壊れた/null のフォールバック
+h_json="${work}/home-json"
+mkdir -p "${h_json}/.local/state/dotfiles"
+printf '{"assignee":"alice"}\n' >"${h_json}/.local/state/dotfiles/pr-assignee.json"
+run "${cfg}" "$(post 'gh pr create --title t --body b --assignee @me' "${url}")" "${h_json}" ""
+r1=$(context)
+run "${cfg}" "$(post 'gh pr create --title t --body b --assignee @me' "${url}")" "${h_json}" "bob"
+r2=$(context)
+h_null="${work}/home-null"
+mkdir -p "${h_null}/.local/state/dotfiles"
+printf '{"assignee":null}\n' >"${h_null}/.local/state/dotfiles/pr-assignee.json"
+run "${cfg}" "$(post 'gh pr create --title t --body b --assignee @me' "${url}")" "${h_null}" ""
+s_null=$(silent && echo yes)
+h_broken="${work}/home-broken"
+mkdir -p "${h_broken}/.local/state/dotfiles"
+printf '{broken' >"${h_broken}/.local/state/dotfiles/pr-assignee.json"
+run "${cfg}" "$(post 'gh pr create --title t --body b' "${url}")" "${h_broken}" ""
+r3=$(context)
+if [[ ${r1} == *"既定 Assignee は alice"* && ${r2} == *"既定 Assignee は bob"* && ${s_null} == yes && ${r3} == *"--add-assignee @me"* ]]; then
+  ok "解決順 (PJP_PR_ASSIGNEE → pr-assignee.json → @me) と null/壊れた JSON のフォールバック"
+else
+  ng "解決順 (PJP_PR_ASSIGNEE → pr-assignee.json → @me) と null/壊れた JSON のフォールバック" "r1=${r1} r2=${r2} s_null=${s_null} r3=${r3}"
+fi
+
+# 27. PJP_PR_ASSIGNEE=@me は既定 (@me) と完全一致 (指定なしは従来文、@me 指定は黙る)
+run "${cfg}" "$(post 'gh pr create --title t --body b' "${url}")" "${work}/home" ""
+r_default=$(context)
+run "${cfg}" "$(post 'gh pr create --title t --body b' "${url}")" "${work}/home" "@me"
+r_atme=$(context)
+run "${cfg}" "$(post 'gh pr create --title t --body b --assignee @me' "${url}")" "${work}/home" "@me"
+if [[ ${r_atme} == "${r_default}" ]] && silent; then
+  ok "PJP_PR_ASSIGNEE=@me は既定と完全一致し --assignee @me で黙る"
+else
+  ng "PJP_PR_ASSIGNEE=@me は既定と完全一致し --assignee @me で黙る" "default=${r_default} atme=${r_atme} out=$(cat "${work}/out")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

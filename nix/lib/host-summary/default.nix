@@ -1062,6 +1062,14 @@ let
               ) " · override: ${lib.concatStringsSep "・" (builtins.attrNames notion.override)}";
           }
         ]
+        ++ lib.optional ((toml.agents or { }) ? prAssignee) {
+          k = "PR 作成時の既定 Assignee ([agents] prAssignee)";
+          v = toml.agents.prAssignee;
+        }
+        ++ lib.optional (((toml.github or { }).tokens or { }) != { }) {
+          k = "GitHub の token の宣言 ([github.tokens])";
+          v = lib.concatStringsSep "・" (builtins.attrNames toml.github.tokens);
+        }
         ++
           lib.optional
             (builtins.any (k: !(builtins.elem k groups.runnerTools)) (builtins.attrNames overrides))

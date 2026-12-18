@@ -286,6 +286,10 @@ feedback=$(jq -r '(.vars // {}) as $v
 if [[ -n ${feedback} ]]; then
   echo "              Claude の会話からの feedback の送信を止める env (${feedback})"
 fi
+pr_assignee=$(jq -r '.vars.PJP_PR_ASSIGNEE // empty' "${generated}")
+if [[ -n ${pr_assignee} ]]; then
+  echo "              PR 作成時の既定 Assignee を ${pr_assignee} にする env (PJP_PR_ASSIGNEE)"
+fi
 echo
 echo "--- ${settings} の env ---"
 jq '.env' "${settings}"

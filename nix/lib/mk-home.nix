@@ -55,7 +55,9 @@ let
       devTracker ? { },
       # Notion へ書く skill の宛先と API キーの宣言 (dotfiles.notion にそのまま入る。profile・routes・override・tokens)。
       notion ? { },
-      # 3 agent 横断の共通設定 (dotfiles.agents にそのまま入る。gitViaGh・iacGuard・videoOffer・heavyJobs・sshAgentNotice)。
+      # GitHub の token (PAT) の置き場の宣言 (dotfiles.github にそのまま入る。tokens)。
+      github ? { },
+      # 3 agent 横断の共通設定 (dotfiles.agents にそのまま入る。gitViaGh・iacGuard・videoOffer・heavyJobs・sshAgentNotice・prAssignee)。
       agents ? { },
       # 設定グループ (dotfiles.group に入る。dotfiles-private の docs/adr/109_host_groups_minimum_all_*)。グループは道具の集合で、
       # グループに入る道具の switch が既定で on になる。
@@ -86,6 +88,7 @@ let
             // inputs.nixpkgs.lib.optionalAttrs (privateSkills != { }) { inherit privateSkills; }
             // inputs.nixpkgs.lib.optionalAttrs (devTracker != { }) { inherit devTracker; }
             // inputs.nixpkgs.lib.optionalAttrs (notion != { }) { inherit notion; }
+            // inputs.nixpkgs.lib.optionalAttrs (github != { }) { inherit github; }
             // inputs.nixpkgs.lib.optionalAttrs (agents != { }) { inherit agents; }
             // inputs.nixpkgs.lib.optionalAttrs (group != null) { inherit group; }
             // inputs.nixpkgs.lib.optionalAttrs (minVersion != null) { inherit minVersion; };

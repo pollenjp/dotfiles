@@ -87,13 +87,34 @@ pub fn prepare_codex_git(path: Option<&OsStr>) -> Result<PathBuf, (i32, String)>
     })
 }
 
-/// `agy-git` が子プロセス (`agy.exe`) に足す環境変数 (`GIT_CONFIG_*` の連番追加と `GCM_INTERACTIVE=never`)。
+/// ホーム配下の `.local/state/dotfiles/pr-assignee.json` から非空の `.assignee` を読む。無ければ None。
+pub fn read_pr_assignee(home: &Path) -> Option<String> {
+    let path = home
+        .join(".local")
+        .join("state")
+        .join("dotfiles")
+        .join("pr-assignee.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.as_object()?
+        .get("assignee")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// `agy-git` / `codex-git` が子プロセスに足す環境変数 (`GIT_CONFIG_*` の連番追加と `GCM_INTERACTIVE=never`、および設定時の `PJP_PR_ASSIGNEE`)。
 /// 既に `GIT_CONFIG_COUNT` が非負整数で設定されていれば、その後ろに連番で足す。
-pub fn agy_git_env(existing: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+pub fn agy_git_env_with_assignee(
+    existing: &dyn Fn(&str) -> Option<String>,
+    pr_assignee: Option<&str>,
+) -> Vec<(String, String)> {
     let start: usize = existing("GIT_CONFIG_COUNT")
         .and_then(|s| s.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let mut vars = Vec::with_capacity(crate::steps::claude_env::GIT_CONFIG.len() * 2 + 2);
+    let mut vars = Vec::with_capacity(
+        crate::steps::claude_env::GIT_CONFIG.len() * 2 + 2 + usize::from(pr_assignee.is_some()),
+    );
     let mut idx = start;
     for (k, v) in crate::steps::claude_env::GIT_CONFIG {
         vars.push((format!("GIT_CONFIG_KEY_{idx}"), (*k).to_string()));
@@ -102,7 +123,15 @@ pub fn agy_git_env(existing: &dyn Fn(&str) -> Option<String>) -> Vec<(String, St
     }
     vars.push(("GIT_CONFIG_COUNT".to_string(), idx.to_string()));
     vars.push(("GCM_INTERACTIVE".to_string(), "never".to_string()));
+    if let Some(assignee) = pr_assignee {
+        vars.push(("PJP_PR_ASSIGNEE".to_string(), assignee.to_string()));
+    }
     vars
+}
+
+/// `agy-git` が子プロセス (`agy.exe`) に足す環境変数 (`prAssignee` なし版)。
+pub fn agy_git_env(existing: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    agy_git_env_with_assignee(existing, None)
 }
 
 /// `agy-git` として `agy.exe` を起こし、子の終了コードを返す。
@@ -120,7 +149,12 @@ fn run_git_wrapped(label: &str, program: &Path, args: &[OsString]) -> i32 {
     let _ = console_ctrl::pass_to_children();
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
-    for (k, v) in agy_git_env(&|key| std::env::var(key).ok()) {
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let pr_assignee = home.as_deref().and_then(read_pr_assignee);
+    for (k, v) in agy_git_env_with_assignee(&|key| std::env::var(key).ok(), pr_assignee.as_deref())
+    {
         cmd.env(k, v);
     }
     match cmd.status() {
@@ -738,6 +772,23 @@ mod tests {
         )));
         assert!(env.contains(&("GIT_CONFIG_COUNT".to_string(), "7".to_string())));
         assert!(env.contains(&("GCM_INTERACTIVE".to_string(), "never".to_string())));
+        assert!(!env.iter().any(|(k, _)| k == "PJP_PR_ASSIGNEE"));
+
+        let env_with = agy_git_env_with_assignee(&|_| None, Some("alice"));
+        assert!(env_with.contains(&("PJP_PR_ASSIGNEE".to_string(), "alice".to_string())));
+
+        // pr-assignee.json の読み取り
+        assert_eq!(read_pr_assignee(t.path()), None);
+        t.write(
+            ".local/state/dotfiles/pr-assignee.json",
+            "{\"assignee\":null}\n",
+        );
+        assert_eq!(read_pr_assignee(t.path()), None);
+        t.write(
+            ".local/state/dotfiles/pr-assignee.json",
+            "{\"assignee\":\"alice\"}\n",
+        );
+        assert_eq!(read_pr_assignee(t.path()).as_deref(), Some("alice"));
     }
 
     #[test]

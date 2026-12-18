@@ -134,6 +134,8 @@ let
     _idx=$((_idx + 1))
   '') gitConfigEntries;
 
+  prAssignee = config.dotfiles.agents.prAssignee;
+
   agyGit = pkgs.writeShellScriptBin "agy-git" ''
     set -eu -o pipefail
     _idx=0
@@ -143,6 +145,7 @@ let
     ${gitConfigShellLines}
     export "GIT_CONFIG_COUNT=''${_idx}"
     unset _idx
+    ${lib.optionalString (prAssignee != null) "export PJP_PR_ASSIGNEE=${lib.escapeShellArg prAssignee}"}
     exec agy "$@"
   '';
 

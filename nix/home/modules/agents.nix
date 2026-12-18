@@ -10,6 +10,7 @@
 #   - ~/.local/state/dotfiles/video-offer.json      (dotfiles.agents.videoOffer.autoStart.enable)
 #   - ~/.local/state/dotfiles/iac-guard.json        (dotfiles.agents.iacGuard.enable)
 #   - ~/.local/state/dotfiles/ssh-agent-notice.json (dotfiles.agents.sshAgentNotice.extraCommands)
+#   - ~/.local/state/dotfiles/pr-assignee.json      (dotfiles.agents.prAssignee)
 #
 # (op-reason.json は 1Password を使う全ホスト向けのため home/modules/op-reason.nix が常時書き出す)
 {
@@ -22,13 +23,17 @@ let
   cfg = config.dotfiles;
   anyAgent = cfg.claude.enable || cfg.agy.enable || cfg.codex.enable || cfg.privateSkills.enable;
   notionTokens = import ../../lib/notion-tokens.nix { inherit lib; };
+  prAssignee = import ../../lib/pr-assignee.nix { inherit lib; };
 in
 lib.mkMerge [
   # gitViaGh.enable の値。setup が GitHub から取るとき (bootstrap の clone / 取得と、本体の更新の fetch) に
   # nix/scripts/ の git_github が読み、true なら gh の資格情報を先に試す (TKT-221)。setup.sh は Nix より
   # 前にも走るので、jq を使わずに読める形 ({"enable":true} / {"enable":false}) にし、値によらず必ず書く。
   # エージェントを入れないホストでも setup が読むので、anyAgent の条件の外に置く。
+  # prAssignee の検証もエージェントの有無によらず常に評価する。
   {
+    assertions = prAssignee.assertions cfg.agents.prAssignee;
+
     home.file.".local/state/dotfiles/git-via-gh.json".text =
       builtins.toJSON { enable = cfg.agents.gitViaGh.enable; } + "\n";
   }
@@ -84,6 +89,9 @@ lib.mkMerge [
           enable = cfg.agents.iacGuard.enable;
         }
         + "\n";
+
+      # PR 作成時の既定 Assignee (agents.prAssignee)。未設定時は {"assignee":null}。
+      ".local/state/dotfiles/pr-assignee.json".text = prAssignee.stateText cfg.agents.prAssignee;
     };
   })
 ]

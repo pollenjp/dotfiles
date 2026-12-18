@@ -103,7 +103,7 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
         return;
     };
     let answer = match name {
-        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config),
+        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config, sys),
         "run-through-nudge" => hooks::run_through_nudge::run_for(&claude_input, Some("agy")),
         _ => None,
     };

@@ -932,6 +932,22 @@
               system
               ;
           };
+          github-tokens-state = import ./tests/github-tokens.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          pr-assignee-state = import ./tests/pr-assignee.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           claude-video-offer-state = import ./tests/claude-video-offer.nix {
             inherit
               lib

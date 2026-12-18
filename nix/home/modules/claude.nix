@@ -411,6 +411,7 @@ lib.mkMerge [
               "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
               "CLAUDE_CODE_SEND_FEEDBACK"
               "DISABLE_FEEDBACK_COMMAND"
+              "PJP_PR_ASSIGNEE"
             ];
             vars = {
               CLAUDE_CODE_SHELL = claudeShell;
@@ -422,6 +423,9 @@ lib.mkMerge [
             }
             // lib.optionalAttrs config.dotfiles.agents.gitViaGh.enable {
               CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1";
+            }
+            // lib.optionalAttrs (config.dotfiles.agents.prAssignee != null) {
+              PJP_PR_ASSIGNEE = config.dotfiles.agents.prAssignee;
             };
           }
           + "\n";
