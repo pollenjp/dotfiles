@@ -16,6 +16,7 @@
 
 pub mod bake;
 pub mod cli;
+pub mod compact_guard;
 pub mod flavor;
 pub mod git;
 pub mod guard;

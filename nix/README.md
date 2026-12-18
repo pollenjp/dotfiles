@@ -5813,7 +5813,7 @@ Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの�
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
-  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー（guard 6 件と念押し 5 件）のみ部分管理（他キーと順序を維持、変更時のみ退避）
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー（guard 6 件・念押し 5 件・`dotfiles-compact-guard` 1 件）のみ部分管理（他キーと順序を維持、変更時のみ退避）。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する
 - 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)）の判定をそのまま使い、`agy-nudge-adapter.sh` が入力の形を直して流す（判定は二重に持たない）。
   agy の PostToolUse には、Claude Code の `additionalContext` に当たる、文脈に文を差し込む口が無い（出力は道具の結果を差し替える `overwriteResult` だけ）。
   そこで道具の結果は書き換えず、2 段で渡す:

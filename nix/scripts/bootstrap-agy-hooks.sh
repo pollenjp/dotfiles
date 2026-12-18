@@ -173,6 +173,12 @@ ask_matcher=run_command
 ask_pre_timeout=90
 ask_post_timeout=30
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
+# dotfiles-ref.LINT.IfChange(compact-guard-key)
+compact_guard_key=dotfiles-compact-guard
+compact_guard_timeout=10
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/agy_hooks.rs:compact-guard-key)
+cmd_compact_pre="pjp hub compact-guard pre-invocation"
+cmd_compact_stop="pjp hub compact-guard stop"
 
 managed_json=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
@@ -187,6 +193,10 @@ managed_json=$(jq -n \
   --arg ask_matcher "${ask_matcher}" \
   --argjson ask_pre_timeout "${ask_pre_timeout}" \
   --argjson ask_post_timeout "${ask_post_timeout}" \
+  --arg compact_guard_key "${compact_guard_key}" \
+  --argjson compact_guard_timeout "${compact_guard_timeout}" \
+  --arg cmd_compact_pre "${cmd_compact_pre}" \
+  --arg cmd_compact_stop "${cmd_compact_stop}" \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_lang "${cmd_lang}" \
@@ -276,6 +286,14 @@ managed_json=$(jq -n \
     "dotfiles-nudge-inject": {
       "PreInvocation": [
         {"type": "command", "command": $cmd_inject}
+      ]
+    },
+    ($compact_guard_key): {
+      "PreInvocation": [
+        {"type": "command", "command": $cmd_compact_pre, "timeout": $compact_guard_timeout}
+      ],
+      "Stop": [
+        {"type": "command", "command": $cmd_compact_stop, "timeout": $compact_guard_timeout}
       ]
     }
   }

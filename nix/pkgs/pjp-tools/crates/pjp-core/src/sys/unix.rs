@@ -20,6 +20,17 @@ pub(crate) fn prepare_group(cmd: &mut Command) {
     cmd.process_group(0);
 }
 
+/// 起こす前に、子を新しいセッション (setsid) へ切り離す。
+pub(crate) fn prepare_detached(cmd: &mut Command) {
+    // SAFETY: setsid(2) は async-signal-safe であり、fork 後 exec 前の pre_exec で安全に呼べる
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+}
+
 impl Group {
     pub(crate) fn attach(child: &Child) -> Option<Group> {
         libc::pid_t::try_from(child.id())

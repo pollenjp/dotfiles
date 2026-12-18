@@ -72,6 +72,50 @@ if [[ ${remaining} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
   ctx="$(printf '%.0f%% left' "${remaining}")"
 fi
 
+# Antigravity (agy) の compact-guard 用に、session_id ごとの残量 % を state ファイルへ控える。
+# 失敗しても statusLine 出力には影響させない (最小 PATH 環境でもエラーを出さない)。
+if [[ ${session_id} =~ ^[A-Za-z0-9-]+$ && ${remaining} =~ ^[0-9]+(\.[0-9]+)?$ ]] \
+  && type -P mkdir &>/dev/null && type -P mv &>/dev/null; then
+  state_root="${XDG_STATE_HOME:-}"
+  if [[ ${state_root} != /* ]]; then
+    state_root="${HOME}/.local/state"
+  fi
+  # dotfiles-ref.LINT.IfChange(agy-context-cache)
+  cache_dir="${state_root}/pjp/agy-context"
+  # JSON の数値は先頭ゼロ (07 等) を許さないため整数部だけ正規化する
+  rem_int="${remaining%%.*}"
+  rem_int="${rem_int#"${rem_int%%[!0]*}"}"
+  [[ -z ${rem_int} ]] && rem_int="0"
+  if [[ ${remaining} == *.* ]]; then
+    rem_json="${rem_int}.${remaining#*.}"
+  else
+    rem_json="${rem_int}"
+  fi
+  now_ts=""
+  printf -v now_ts '%(%s)T' -1 2>/dev/null || now_ts=""
+  if [[ ${now_ts} =~ ^[0-9]+$ ]] && mkdir -p "${cache_dir}" 2>/dev/null; then
+    tmp_cache="${cache_dir}/.tmp-${session_id}-$$"
+    if printf '{"session_id":"%s","remaining_percentage":%s,"updated_at":%s}\n' \
+      "${session_id}" "${rem_json}" "${now_ts}" >"${tmp_cache}" 2>/dev/null; then
+      mv -f "${tmp_cache}" "${cache_dir}/${session_id}.json" 2>/dev/null || rm -f "${tmp_cache}" 2>/dev/null || true
+    fi
+    # dotfiles-ref.LINT.ThenChange(win/runner/src/hooks/statusline.rs:agy-context-cache, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/compact_guard/mod.rs:agy-context-cache)
+    # 1 時間ごとに 7 日以上前の残量キャッシュと古い一時ファイルを掃除する
+    gc_marker="${cache_dir}/.last-gc"
+    last_gc=0
+    if [[ -r ${gc_marker} ]]; then
+      read -r last_gc <"${gc_marker}" 2>/dev/null || last_gc=0
+      [[ ${last_gc} =~ ^[0-9]+$ ]] || last_gc=0
+    fi
+    if ((now_ts - last_gc >= 3600)); then
+      printf '%s\n' "${now_ts}" >"${gc_marker}" 2>/dev/null || true
+      if type -P find &>/dev/null; then
+        find "${cache_dir}" -maxdepth 1 -type f \( -name '*.json' -mtime +7 -o -name '.tmp-*' -mmin +60 \) -delete 2>/dev/null || true
+      fi
+    fi
+  fi
+fi
+
 # cc-pages の会話のトップページへの入口。OSC 8 は ESC ]8;;<URL> BEL <文字> ESC ]8;; BEL
 top=""
 if [[ ${session_id} =~ ^[A-Za-z0-9-]+$ && -z ${CC_PAGES_DISABLE:-} ]] && type -P cc-pages &>/dev/null; then

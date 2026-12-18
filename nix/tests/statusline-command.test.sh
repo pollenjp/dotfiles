@@ -22,6 +22,7 @@
 #     📄top を出さずに今の 4 つだけを出す
 #   - remaining_percentage が無い (会話の始め) ときも、session_id を取り違えずに 📄top を出す
 #   - 出力は 1 行 (改行を含まない)
+#   - session_id と remaining_percentage が妥当なら ${XDG_STATE_HOME:-$HOME/.local/state}/pjp/agy-context/<session_id>.json へ残量 % と時刻を原子的に控える (不正 session_id では書かず、古いファイルは掃除する)
 
 set -u -o pipefail
 
@@ -131,6 +132,43 @@ expect disabled "${rest}" "CC_PAGES_DISABLE が空でなければ 📄top を出
 run no-remaining "$(jq -cn --arg dir "${repo}" '{session_id: "abc-123", model: {display_name: "Opus"}, workspace: {current_dir: $dir}}')" \
   "${with_cc_pages}:${tools}"
 expect no-remaining "$(top abc-123)Opus · repo · main" "remaining_percentage が無くても、session_id を取り違えずに 📄top を出す"
+
+# 残量 % キャッシュ連携 (mkdir・mv・rm・find を含めた PATH で確認)
+tools_cache="${work}/tools-cache"
+mkdir -p "${tools_cache}"
+for cmd in jq git basename mkdir mv rm find; do
+  ln -s "$(command -v "${cmd}")" "${tools_cache}/${cmd}"
+done
+state_dir="${work}/xdg-state"
+mkdir -p "${state_dir}/pjp/agy-context"
+# 8 日前の古いキャッシュを掃除対象として置く
+stale_file="${state_dir}/pjp/agy-context/stale-session.json"
+printf '{"session_id":"stale-session","remaining_percentage":50,"updated_at":1}\n' >"${stale_file}"
+touch -d '8 days ago' "${stale_file}"
+
+run cache-ok "$(jq -cn --arg dir "${repo}" '{session_id: "5b3f99c8-206d-4f10-a25c-404756fcc1ea", model: {display_name: "Opus"}, workspace: {current_dir: $dir}, context_window: {remaining_percentage: "023.5"}}')" \
+  "${with_cc_pages}:${tools_cache}" XDG_STATE_HOME="${state_dir}"
+cache_file="${state_dir}/pjp/agy-context/5b3f99c8-206d-4f10-a25c-404756fcc1ea.json"
+if [[ -f ${cache_file} ]] \
+  && [[ $(jq -r '.session_id' "${cache_file}") == "5b3f99c8-206d-4f10-a25c-404756fcc1ea" ]] \
+  && [[ $(jq -r '.remaining_percentage' "${cache_file}") == "23.5" ]] \
+  && [[ $(jq -r '(.updated_at | type) == "number" and .updated_at > 0' "${cache_file}") == "true" ]]; then
+  ok "妥当な session_id と remaining_percentage で残量キャッシュが書かれる (先頭ゼロも正規化)"
+else
+  ng "残量キャッシュ書き込み" "file=${cache_file} content=$(cat "${cache_file}" 2>/dev/null || echo missing)"
+fi
+if [[ ! -e ${stale_file} ]]; then
+  ok "7 日以上古い残量キャッシュは掃除される"
+else
+  ng "古い残量キャッシュの掃除" "stale_file still exists"
+fi
+
+run cache-bad-id "$(input '{"session_id":"../escape"}')" "${with_cc_pages}:${tools_cache}" XDG_STATE_HOME="${state_dir}"
+if [[ ! -e "${state_dir}/pjp/escape.json" && ! -e "${state_dir}/pjp/agy-context/../escape.json" ]]; then
+  ok "不正な session_id ではキャッシュを書かない"
+else
+  ng "不正 session_id でのキャッシュ抑止" "unexpected file created"
+fi
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

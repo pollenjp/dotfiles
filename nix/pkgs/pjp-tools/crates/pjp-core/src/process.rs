@@ -366,6 +366,18 @@ pub fn run_passthrough(cmd: &Cmd) -> Result<i32> {
     })
 }
 
+/// 親の端末・stdio パイプから切り離して裏プロセスを起こし、終わりを待たずに返る。
+/// stdin / stdout / stderr はすべて null に閉じるため、hook の呼び出し元がパイプ EOF を待って詰まらない。
+pub fn spawn_detached(cmd: &Cmd) -> Result<()> {
+    let mut c = cmd.command();
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    sys::prepare_detached(&mut c);
+    c.spawn().map_err(|e| cmd.spawn_error(&e))?;
+    Ok(())
+}
+
 /// この process を `cmd` に置き換える。Unix は exec (戻るのは失敗のときだけ)。Windows は [`run_passthrough`] で待ち、
 /// 子の終了コードで終わる。
 pub fn exec_replace(cmd: &Cmd) -> Result<Infallible> {
@@ -783,5 +795,23 @@ mod tests {
         let out = shell("kill -9 $$").output().unwrap();
         assert_eq!(out.code, None);
         assert_eq!(run_passthrough(&shell("kill -9 $$")).unwrap(), 128 + 9);
+    }
+
+    #[test]
+    fn spawn_detached_runs_without_waiting() {
+        let t = TempDir::new("spawn-detached");
+        let marker = t.path().join("done.txt");
+        let cmd = if cfg!(windows) {
+            shell(&format!("echo ok > \"{}\"", marker.display()))
+        } else {
+            shell(&format!("printf ok > '{}'", marker.display()))
+        };
+        spawn_detached(&cmd).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.is_file() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.is_file(), "切り離しプロセスがファイルを書けること");
+        assert!(spawn_detached(&Cmd::new("pjp-no-such-program-xyz")).is_err());
     }
 }
