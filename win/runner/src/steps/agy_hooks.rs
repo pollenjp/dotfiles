@@ -27,9 +27,10 @@
 
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_hook_exe};
 use super::ask_reason_hook;
+use super::claude_accounts::BIN_DIR_REL;
 use super::op_reason_hook;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
-use crate::context::Ctx;
+use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::ojson::OValue;
 use crate::report::Kind;
@@ -74,6 +75,29 @@ pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
 
 /// 念押しの控えを差し込む PreInvocation の hook のキー
 pub const INJECT_KEY: &str = "dotfiles-nudge-inject";
+
+// dotfiles-ref.LINT.IfChange(compact-guard-key)
+/// 長大コンテキスト早期警告・反復ブレーキ (PreInvocation) とハブ自動 `/compact` (Stop) の hook キー
+pub const COMPACT_GUARD_KEY: &str = "dotfiles-compact-guard";
+/// compact-guard の hook timeout (秒。同期実行の安全上限)
+pub const COMPACT_GUARD_TIMEOUT_SECS: u64 = 10;
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-agy-hooks.sh:compact-guard-key)
+
+/// 手順 `pjp-tools` が置く `pjp-hub.exe` (`%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe`)
+pub fn pjp_hub_exe(ctx: &Ctx) -> PathBuf {
+    join_segments(&ctx.roots.local_app_data, BIN_DIR_REL).join("pjp-hub.exe")
+}
+
+/// compact-guard の hook の command (`<pjp-hub.exe> compact-guard <subcommand>`。引用符を付けない)。
+pub fn compact_guard_command(exe: &Path, sub: &str) -> Result<String, String> {
+    if !is_safe_unquoted_cmd_path(exe) {
+        return Err(format!(
+            "hooks.json の command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
+            exe.display()
+        ));
+    }
+    Ok(format!("{} compact-guard {sub}", exe.display()))
+}
 
 /// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-op-reason-guard・dotfiles-xref-guard より前に流れる)
 pub const OP_REASON_KEY: &str = "dotfiles-op-reason";
@@ -156,6 +180,7 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
 pub fn with_hooks(
     before: &OValue,
     exe: &Path,
+    pjp_hub: &Path,
     op: Option<&Path>,
     ask: Option<&Path>,
 ) -> Result<OValue, String> {
@@ -218,6 +243,39 @@ pub fn with_hooks(
             "PreInvocation".to_string(),
             OValue::Array(vec![inject]),
         )]),
+    ));
+    // compact-guard: PreInvocation (全会話警告・反復ブレーキ) と Stop (ハブ自動 /compact)
+    let compact_pre = OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        (
+            "command".to_string(),
+            OValue::String(compact_guard_command(pjp_hub, "pre-invocation")?),
+        ),
+        (
+            "timeout".to_string(),
+            OValue::Number(COMPACT_GUARD_TIMEOUT_SECS.into()),
+        ),
+    ]);
+    let compact_stop = OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        (
+            "command".to_string(),
+            OValue::String(compact_guard_command(pjp_hub, "stop")?),
+        ),
+        (
+            "timeout".to_string(),
+            OValue::Number(COMPACT_GUARD_TIMEOUT_SECS.into()),
+        ),
+    ]);
+    out.push((
+        COMPACT_GUARD_KEY.to_string(),
+        OValue::Object(vec![
+            (
+                "PreInvocation".to_string(),
+                OValue::Array(vec![compact_pre]),
+            ),
+            ("Stop".to_string(), OValue::Array(vec![compact_stop])),
+        ]),
     ));
     if let Some(op_exe) = op {
         let hook = OValue::Object(vec![
@@ -336,9 +394,14 @@ impl Step for AgyHooks {
                 }
             },
         };
+        let pjp_hub = pjp_hub_exe(ctx);
+        // 空白入りホームかつ 8.3 短縮不可時は PATH 上の pjp-hub.exe (pjp-tools がユーザー PATH へ追加) へフォールバック
+        let resolved_pjp_hub = resolve_hook_exe(hooks_dir, &pjp_hub, ctx.sys)
+            .unwrap_or_else(|_| PathBuf::from("pjp-hub.exe"));
         let after = match with_hooks(
             &before,
             &resolved_exe,
+            &resolved_pjp_hub,
             resolved_op.as_deref(),
             resolved_ask.as_deref(),
         ) {
@@ -384,7 +447,7 @@ impl Step for AgyHooks {
                         Ok(()) => {
                             let count = REGISTRATIONS.len()
                                 + NUDGE_REGISTRATIONS.len()
-                                + 1
+                                + 2
                                 + usize::from(resolved_op.is_some())
                                 + usize::from(resolved_ask.is_some());
                             ctx.say(format!(
@@ -401,6 +464,12 @@ impl Step for AgyHooks {
             o = o.note(format!(
                 "hook の口 {} が無い。agy-files の手順が写す (dotfiles apply)",
                 exe.display()
+            ));
+        }
+        if !pjp_hub.is_file() {
+            o = o.note(format!(
+                "pjp-hub.exe が無い ({})。手順 pjp-tools が置く (dotfiles apply --steps pjp-tools)",
+                pjp_hub.display()
             ));
         }
         if let Some(op) = op_exe.as_ref().filter(|p| !p.is_file()) {
@@ -471,7 +540,8 @@ mod tests {
         )
         .unwrap();
         let exe = Path::new(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe");
-        let after = with_hooks(&before, exe, None, None).unwrap();
+        let pjp_hub = Path::new(r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe");
+        let after = with_hooks(&before, exe, pjp_hub, None, None).unwrap();
         let pretty = after.to_pretty();
         assert!(pretty.find("\"z-user\"").unwrap() < pretty.find("\"a-user\"").unwrap());
         assert!(
@@ -487,9 +557,21 @@ mod tests {
             r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook docs-guard"
         );
         assert!(!cmd.contains('"'));
-        assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
+        assert_eq!(
+            with_hooks(&after, exe, pjp_hub, None, None)
+                .unwrap()
+                .to_value(),
+            v
+        );
 
-        // 念押しの hook
+        // 念押しの hook と compact-guard
+        assert_eq!(
+            v[COMPACT_GUARD_KEY],
+            serde_json::json!({
+                "PreInvocation": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard pre-invocation", "timeout": 10}],
+                "Stop": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard stop", "timeout": 10}]
+            })
+        );
         assert_eq!(
             v["dotfiles-pr-assignee-nudge"],
             serde_json::json!({"PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
@@ -520,9 +602,10 @@ mod tests {
     #[test]
     fn places_and_removes_the_op_reason_hook() {
         let exe = Path::new(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe");
+        let pjp_hub = Path::new(r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe");
         let op = Path::new(r"C:\Users\alice\AppData\Local\Programs\op-reason\op-reason.exe");
         let before = OValue::parse(r#"{"z-user": {"PreToolUse": []}}"#).unwrap();
-        let after = with_hooks(&before, exe, Some(op), None).unwrap();
+        let after = with_hooks(&before, exe, pjp_hub, Some(op), None).unwrap();
         let v = after.to_value();
         assert_eq!(
             v[OP_REASON_KEY],
@@ -535,19 +618,34 @@ mod tests {
         assert_eq!(entries.first().map(|(k, _)| k.as_str()), Some("z-user"));
         assert_eq!(entries.last().map(|(k, _)| k.as_str()), Some(OP_REASON_KEY));
         assert_eq!(
-            with_hooks(&after, exe, Some(op), None).unwrap().to_value(),
+            with_hooks(&after, exe, pjp_hub, Some(op), None)
+                .unwrap()
+                .to_value(),
             v
         );
         // 中継を使わないホストでは外す
-        let removed = with_hooks(&after, exe, None, None).unwrap().to_value();
+        let removed = with_hooks(&after, exe, pjp_hub, None, None)
+            .unwrap()
+            .to_value();
         assert!(removed.get(OP_REASON_KEY).is_none(), "{removed}");
         assert_eq!(
             removed,
-            with_hooks(&before, exe, None, None).unwrap().to_value()
+            with_hooks(&before, exe, pjp_hub, None, None)
+                .unwrap()
+                .to_value()
         );
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
         assert!(op_reason_command(Path::new(r"C:\Users\John Doe\op-reason.exe")).is_err());
-        assert!(with_hooks(&before, exe, Some(Path::new(r"C:\a&b\op-reason.exe")), None).is_err());
+        assert!(
+            with_hooks(
+                &before,
+                exe,
+                pjp_hub,
+                Some(Path::new(r"C:\a&b\op-reason.exe")),
+                None
+            )
+            .is_err()
+        );
     }
 
     /// 中継を使うホスト: dotfiles-op-reason を置き、op-reason.exe が無ければ知らせる。空白のあるホームで 8.3 の短いパスが取れなければ、
@@ -708,6 +806,14 @@ mod tests {
             v["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"],
             r"hooks\dotfiles-agy.exe agy-hook docs-guard"
         );
+        assert_eq!(
+            v[COMPACT_GUARD_KEY]["PreInvocation"][0]["command"],
+            "pjp-hub.exe compact-guard pre-invocation"
+        );
+        assert_eq!(
+            v[COMPACT_GUARD_KEY]["Stop"][0]["command"],
+            "pjp-hub.exe compact-guard stop"
+        );
     }
 
     /// Windows 上で Go の `exec.Command("cmd", "/c", command)` 相当 (引数エスケープあり) を実 `cmd` で検証する:
@@ -792,10 +898,11 @@ mod tests {
     #[test]
     fn places_and_removes_the_ask_reason_hook() {
         let exe = Path::new(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe");
+        let pjp_hub = Path::new(r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe");
         let op = Path::new(r"C:\Users\alice\AppData\Local\Programs\op-reason\op-reason.exe");
         let ask = Path::new(r"C:\Users\alice\AppData\Local\Programs\ask-reason\ask-reason.exe");
         let before = OValue::parse(r#"{"z-user": {"PreToolUse": []}}"#).unwrap();
-        let after = with_hooks(&before, exe, Some(op), Some(ask)).unwrap();
+        let after = with_hooks(&before, exe, pjp_hub, Some(op), Some(ask)).unwrap();
         let v = after.to_value();
         let cmd = r"C:\Users\alice\AppData\Local\Programs\ask-reason\ask-reason.exe hook agy";
         assert_eq!(
@@ -819,17 +926,21 @@ mod tests {
         assert_eq!(names.first(), Some(&ASK_REASON_KEY), "{names:?}");
         assert!(ASK_REASON_KEY < OP_REASON_KEY);
         assert_eq!(
-            with_hooks(&after, exe, Some(op), Some(ask))
+            with_hooks(&after, exe, pjp_hub, Some(op), Some(ask))
                 .unwrap()
                 .to_value(),
             v
         );
         // 置かないホストでは外す
-        let removed = with_hooks(&after, exe, Some(op), None).unwrap().to_value();
+        let removed = with_hooks(&after, exe, pjp_hub, Some(op), None)
+            .unwrap()
+            .to_value();
         assert!(removed.get(ASK_REASON_KEY).is_none(), "{removed}");
         assert_eq!(
             removed,
-            with_hooks(&before, exe, Some(op), None).unwrap().to_value()
+            with_hooks(&before, exe, pjp_hub, Some(op), None)
+                .unwrap()
+                .to_value()
         );
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
         assert!(ask_reason_command(Path::new(r"C:\Users\John Doe\ask-reason.exe")).is_err());
@@ -837,6 +948,7 @@ mod tests {
             with_hooks(
                 &before,
                 exe,
+                pjp_hub,
                 None,
                 Some(Path::new(r"C:\a&b\ask-reason.exe"))
             )

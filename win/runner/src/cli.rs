@@ -490,6 +490,7 @@ pub fn agy_entry(
         }
         Some("agy-statusline") => {
             let input = read_stdin();
+            crate::hooks::statusline::record_context(&input, sys);
             let port = crate::hooks::statusline::port_from_args(args);
             let _ = out.write_all(crate::hooks::statusline::line(&input, sys, port).as_bytes());
             Some(0)

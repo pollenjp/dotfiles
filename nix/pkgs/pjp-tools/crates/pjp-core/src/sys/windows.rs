@@ -53,6 +53,13 @@ pub(crate) struct Group {
 /// Windows は起こした後に job へ入れるので、起こす前にすることは無い。
 pub(crate) fn prepare_group(_cmd: &mut Command) {}
 
+/// 起こす前に、新しいプロセスグループかつコンソール窓なしで切り離す設定を付ける。
+pub(crate) fn prepare_detached(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+}
+
 impl Group {
     /// 子を新しい job に入れる。作れない・入れられないときは None (時間切れでは子だけを止める)。
     /// 起こしてから入れるまでの間に子が孫を起こすと、その孫は job の外に残る。子が起動の直後に孫を起こさなければ先に

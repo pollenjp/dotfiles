@@ -10,9 +10,12 @@
 //! `[ccPages] port` を書いたホストだけ、claude-statusline・agy-settings の手順が statusLine の command に足す。`port_arg`)。無ければ Linux で
 //! `dotfiles.ccPages.port` が null のときと同じ cc-pages の既定の 7777。
 
+use crate::fsutil;
+use crate::hooks;
 use crate::process::{CommandSpec, Sys};
-use serde_json::Value;
-use std::time::Duration;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// cc-pages の port の既定 (Linux の home/modules/claude.nix が @ccPagesPort@ を埋める値の既定。ホストの値の `[ccPages] port` を書かないとき)
 pub const CC_PAGES_PORT: u16 = 7777;
@@ -192,6 +195,111 @@ pub fn line(input: &str, sys: &dyn Sys, port: u16) -> String {
     segments.join(&format!("{C_SEP} · {RESET}"))
 }
 
+/// 残量キャッシュの掃除間隔 (1 時間)
+const CACHE_GC_INTERVAL_SECS: u64 = 3600;
+/// 残量キャッシュの保持期間 (7 日)
+const CACHE_RETENTION_SECS: u64 = 7 * 86_400;
+/// 残った一時ファイルの保持期間 (1 時間)
+const CACHE_TMP_RETENTION_SECS: u64 = 3600;
+
+/// `<XDG_STATE_HOME or ~/.local/state>/pjp/agy-context` (`pjp_core::paths::pjp_state_dir` と同じ規約)。
+fn agy_context_dir(sys: &dyn Sys) -> Option<PathBuf> {
+    let state_root = sys
+        .env("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(hooks::home(sys)?.join(".local").join("state")))?;
+    Some(state_root.join("pjp").join("agy-context"))
+}
+
+/// Antigravity (`agy-statusline`) の入力から `session_id` と `context_window.remaining_percentage` を
+/// `<state>/pjp/agy-context/<session_id>.json` へ原子的に控える。失敗はすべて黙って無視する (fail-open)。
+pub fn record_context(input: &str, sys: &dyn Sys) {
+    let [_, _, remaining, session_id] = fields(input);
+    if session_id.is_empty()
+        || !session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !is_decimal(&remaining)
+    {
+        return;
+    }
+    let Ok(pct) = remaining.parse::<f64>() else {
+        return;
+    };
+    if !pct.is_finite() {
+        return;
+    }
+    let Some(dir) = agy_context_dir(sys) else {
+        return;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if now == 0 {
+        return;
+    }
+    // dotfiles-ref.LINT.IfChange(agy-context-cache)
+    let payload = format!(
+        "{}\n",
+        json!({
+            "session_id": session_id,
+            "remaining_percentage": pct,
+            "updated_at": now,
+        })
+    );
+    let path = dir.join(format!("{session_id}.json"));
+    // dotfiles-ref.LINT.ThenChange(nix/files/claude/statusline-command.sh:agy-context-cache, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/compact_guard/mod.rs:agy-context-cache)
+    let _ = fsutil::write_atomic(&path, payload.as_bytes());
+    gc_agy_context_dir(&dir, now);
+}
+
+/// `.last-gc` マーカーで 1 時間ごとに古い残量キャッシュ (7 日超) と一時ファイル (1 時間超) を掃除する。
+fn gc_agy_context_dir(dir: &Path, now_secs: u64) {
+    let marker = dir.join(".last-gc");
+    let last_gc = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if now_secs.saturating_sub(last_gc) < CACHE_GC_INTERVAL_SECS {
+        return;
+    }
+    let _ = fsutil::write_atomic(&marker, format!("{now_secs}\n").as_bytes());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let max_age = if name.ends_with(".json") && !name.starts_with('.') {
+            CACHE_RETENTION_SECS
+        } else if name.starts_with(".tmp-") || name.contains(".dotfiles-tmp.") {
+            CACHE_TMP_RETENTION_SECS
+        } else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let mod_secs = modified
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if now_secs.saturating_sub(mod_secs) > max_age {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! ## 確かめること
@@ -353,6 +461,51 @@ mod tests {
         assert_eq!(basename("rel"), "rel");
     }
 
+    #[test]
+    fn record_context_writes_atomically_and_gcs_stale_files() {
+        let t = TempDir::new("statusline-context-cache");
+        let state = t.path().join("state");
+        let cache_dir = state.join("pjp").join("agy-context");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let stale = cache_dir.join("old-session.json");
+        std::fs::write(&stale, "{}\n").unwrap();
+        // 8 日前の mtime にして掃除対象にする
+        let old_time = SystemTime::now() - Duration::from_secs(8 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+
+        let sys =
+            FakeSys::new(|_| unreachable!()).with_env("XDG_STATE_HOME", &state.to_string_lossy());
+        let input = json!({
+            "session_id": "conv-123",
+            "context_window": { "remaining_percentage": 23.5 }
+        })
+        .to_string();
+        record_context(&input, &sys);
+
+        let file = cache_dir.join("conv-123.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["session_id"], "conv-123");
+        assert_eq!(v["remaining_percentage"], 23.5);
+        assert!(v["updated_at"].as_u64().unwrap() > 0);
+        assert!(!stale.exists(), "7 日超の古いキャッシュは掃除される");
+
+        // 不正な session_id や数値でない残量は書かない
+        for bad in [
+            json!({"session_id": "../escape", "context_window": {"remaining_percentage": 10}}),
+            json!({"session_id": "ok-1", "context_window": {"remaining_percentage": "n/a"}}),
+            json!({"context_window": {"remaining_percentage": 10}}),
+        ] {
+            record_context(&bad.to_string(), &sys);
+        }
+        assert!(!state.join("pjp").join("escape.json").exists());
+        assert!(!cache_dir.join("ok-1.json").exists());
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")
             .arg("-C")
@@ -413,6 +566,7 @@ mod tests {
             json!({"model": "x"}),
             json!({}),
         ];
+        let xdg_state = t.path().join("xdg-state").to_string_lossy().into_owned();
         // 変更のある work tree (status の *)
         std::fs::write(repo.join("f"), "x").unwrap();
         for case in &cases {
@@ -421,6 +575,7 @@ mod tests {
                 let envs = [
                     ("PATH", Some(path)),
                     ("CC_PAGES_DISABLE", disable),
+                    ("XDG_STATE_HOME", Some(xdg_state.as_str())),
                     ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
                     ("GIT_CONFIG_NOSYSTEM", Some("1")),
                 ];
