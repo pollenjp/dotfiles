@@ -688,10 +688,14 @@ fn orca_flavor_makes_home_o_with_its_templates() {
         "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
     );
     assert!(!t.hub.exists(), "~/h は作らない");
-    // Orca のハブの hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    // Orca のハブの hook は guard と、ターンの終わりに cc-pages の panel を出し直す Stop (答え待ちの印の hook は無い)
     let v = settings_of(&o);
     let hooks: Vec<&String> = v["hooks"].as_object().unwrap().keys().collect();
-    assert_eq!(hooks, ["PreToolUse"], "{v}");
+    assert_eq!(hooks, ["PreToolUse", "Stop"], "{v}");
+    assert_eq!(
+        v["hooks"]["Stop"][0]["hooks"][0]["command"], "pjp mark hook stop; exit 0",
+        "{v}"
+    );
     // AGENTS.md の Windows のハブの場所は、Windows ではハブの場所、ほかの OS では印のまま
     let agents = std::fs::read_to_string(o.join("AGENTS.md")).unwrap();
     let want = if cfg!(windows) {

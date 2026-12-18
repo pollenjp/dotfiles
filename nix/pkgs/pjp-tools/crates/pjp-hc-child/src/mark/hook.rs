@@ -17,6 +17,9 @@
 //! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
 //!   開くコマンド (`pjp hub panel open`) を文脈に差し込み、stop はその会話で 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる)
 //!
+//! - Orca の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブの雛形が stop だけを登録する): stop は
+//!   `pjp mark panel` が控えた panel.json から cc-pages の panel を出し直す (orca/panel.rs)。prompt は何もしない
+//!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
 
@@ -65,6 +68,14 @@ pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mu
     let Some(input) = read_input(r, &mut note) else {
         return exit::OK;
     };
+    if crate::orca::active(r) {
+        // Orca の会話: hc の label が無い。stop は cc-pages の panel を出し直すだけ (控えの無い会話では何もしない)。
+        // prompt はすることが無い。どちらも stdout に何も出さない (ターンを止めない)
+        if event == "stop" {
+            crate::orca::panel::hook_stop(r, &input, err);
+        }
+        return exit::OK;
+    }
     if event == "prompt" {
         prompt(r, &input, out, &mut note);
     } else {

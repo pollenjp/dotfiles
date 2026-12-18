@@ -82,6 +82,17 @@ fn ledger_key(orca: &Orca<'_>, ticket: Option<&str>) -> Result<String> {
     Ok(crate::ledger::terminal_key(&format!("orca-{id}")))
 }
 
+/// この会話の worktree (`orca worktree current` の答え) の控え (`--ticket` を渡さないときの [`ledger_key`] と同じ決め方)。
+pub(crate) fn ledger_of(r: &dyn Runner, cur: &Value) -> Result<Ledger> {
+    let key = match text(cur, "displayName").and_then(crate::mark::ticket_of) {
+        Some(t) => t.to_owned(),
+        None => {
+            crate::ledger::terminal_key(&format!("orca-{}", text(cur, "id").unwrap_or("unknown")))
+        }
+    };
+    Ledger::open(&r.state_dir()?.join("children"), &key)
+}
+
 fn open_ledger(r: &dyn Runner, orca: &Orca<'_>, ticket: Option<&str>) -> Result<(Ledger, String)> {
     let key = ledger_key(orca, ticket)?;
     Ok((Ledger::open(&r.state_dir()?.join("children"), &key)?, key))

@@ -93,7 +93,13 @@ hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で�
 Orca の会話 (ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い) では、hc の label の代わりに orca worktree set を打つ: name → --display-name、
 asking → --comment '答え待ち: <要旨>'、answered → --comment ''、finished → --workspace-status completed --comment ''、
 unfinished → --workspace-status in-progress、show は Orca の worktree の名前・状態・コメント。--checkout <パス> は、orca worktree list の
-path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・panel・video は使わない (panel・video は何もしない)。
+path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・video は使わない (video は何もしない)。
+panel '<panel.json の絶対パス>' [--session <id>] は、label の代わりに cc-pages の会話のトップ (/s/<session id>/) に panel を出す:
+panel.json の type work の節を、子の Orca の worktree と子に結んだ PR (orca reference list・gh pr view) から引いた進み具合の木に
+差し替え、cc-pages panel --session <id> --stdin --base-dir <panel.json のフォルダ> を打つ (session id の既定は CLAUDE_CODE_SESSION_ID)。
+panel.json のパスを控え、最後の行に会話のトップの URL を出す。cc-pages が無い・panel のサブコマンドが無いときは出さずに note を出して 0。
+panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の panel を同じ形で出し直す (失敗しても黙って 0。
+Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は何もしない。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。
