@@ -2108,7 +2108,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 46] = [
+    const RUNNER_TOOLS: [&str; 47] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2146,6 +2146,7 @@ mod tests {
         "windowsRufus",
         "windowsLine",
         "windowsGoogleDrive",
+        "windowsGeminiDesktop",
         "windowsNodejs",
         "windowsPower",
         "windowsGoogleImeOnly",

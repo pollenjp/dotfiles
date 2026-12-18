@@ -163,6 +163,7 @@ let
     windowsSlack = "Win の Slack";
     windowsFirefox = "Win の Firefox";
     windowsGoogleDrive = "Win の Google Drive";
+    windowsGeminiDesktop = "Win の Gemini";
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
     windowsRufus = "Win の Rufus";
@@ -213,6 +214,7 @@ let
     "windowsSlack"
     "windowsFirefox"
     "windowsGoogleDrive"
+    "windowsGeminiDesktop"
     "windowsScreenToGif"
     "windowsVoicemeeter"
     "windowsRufus"
@@ -303,6 +305,8 @@ let
     (winTool "windowsFirefox" "Windows の Firefox" { })
     # Google Drive for desktop (winget の Google.GoogleDrive)。manifest は exe で Scope が machine だけなので、入れるときに UAC の確認が出る
     (winTool "windowsGoogleDrive" "Windows の Google Drive" { })
+    # Gemini のデスクトップ版 (winget の Google.GeminiDesktop)。manifest は nullsoft で Scope が user なので、このユーザーに入る (UAC は出ない)
+    (winTool "windowsGeminiDesktop" "Windows の Gemini (デスクトップ版)" { })
     (winTool "windowsScreenToGif" "Windows の ScreenToGif" { })
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
     # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)

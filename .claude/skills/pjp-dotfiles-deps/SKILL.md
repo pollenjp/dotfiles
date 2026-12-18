@@ -45,7 +45,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | link-picker (`win/link-picker/Install-LinkPicker.ps1`) | 自作の OSS (Windows の runner の手順 `link-picker` が入れる、リンクを開くブラウザと profile を選ぶ窓)。公開からの猶予を置かず、link-picker の Release を出す流れで版と MSI・zip・exe の SHA-256・MSI の ProductCode を上げる (`win/README.md` の「link-picker の新しい版を出したとき」) |
 | cc-pages (`win/cc-pages/release.json`) | 自作の OSS (Windows の runner の手順 `cc-pages` が入れる exe)。公開からの猶予を置かず、cc-pages の Release を出す流れで版と zip の SHA-256 を上げる (`win/README.md` の「cc-pages の新しい版を出したとき」) |
 | PowerToys | 版を固定しない |
-| winget のアプリ (`win/winget-app/Install-WingetApp.ps1` と runner の `steps/ensure.rs` の表。Everything・7-Zip・Notion・Discord・OBS Studio・Slack・Firefox・Google Drive・ScreenToGif・Voicemeeter Banana・Rufus・LINE (Microsoft Store の source)・Node.js (LTS)・1Password CLI) | 版を固定しない (入っていなければ入れるだけ。アプリが自分で上げるか winget upgrade で上げる) |
+| winget のアプリ (`win/winget-app/Install-WingetApp.ps1` と runner の `steps/ensure.rs` の表。Everything・7-Zip・Notion・Discord・OBS Studio・Slack・Firefox・Google Drive・Gemini・ScreenToGif・Voicemeeter Banana・Rufus・LINE (Microsoft Store の source)・Node.js (LTS)・1Password CLI) | 版を固定しない (入っていなければ入れるだけ。アプリが自分で上げるか winget upgrade で上げる) |
 | winget 自身 (`win/winget/Install-WinGet.ps1`) | 固定した版は下限で、新しい版を追いかけない (Store が使える PC は Store が上げる)。dotfiles の道具が新しい winget の動きを前提にするとき・直したい不具合があるときだけ、その PR で上げる (`win/README.md` の「winget の固定した版を上げる」) |
 | `nix/pkgs/upstream/` (`deps.toml` の `skip`) | 期間付きの例外 (`fromUpstream`) の中身。上げずに、片付け (「上げ方」) で扱う。項目が無いあいだはディレクトリも無い (`skip` と `[upstream_cleanup]` は、次に足す例外のために残す) |
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |

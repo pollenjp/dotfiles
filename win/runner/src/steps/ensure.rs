@@ -158,7 +158,7 @@ macro_rules! winget_app {
 /// 手順の表。並びは order と名前の順に関係しない (`steps::all` が並べる)。
 pub const SPECS: &[EnsureSpec] = &[
     // winget のアプリ (道具の switch はアプリごと。all で on、minimum では off。版は固定しない)。machine スコープのインストーラー (wix・
-    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・LINE) は出ない
+    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・Gemini・LINE) は出ない
     winget_app!("everything", "windowsEverything", "Everything", "voidtools.Everything", uac: true, reboot: false),
     winget_app!("7zip", "windowsSevenZip", "7-Zip", "7zip.7zip", uac: true, reboot: false),
     winget_app!("notion-app", "windowsNotionApp", "Notion", "Notion.Notion", uac: false, reboot: false),
@@ -171,6 +171,9 @@ pub const SPECS: &[EnsureSpec] = &[
     // UAC の確認が出る。manifest の SilentWithProgress の switch (--silent --skip_launch_new --gsuite_shortcuts=false) を winget が渡すので、
     // 入れ終えても Drive は起動せず、Google ドキュメント・スプレッドシート・スライドのショートカットも置かない。入れた後は Drive が自分で上がる
     winget_app!("google-drive", "windowsGoogleDrive", "Google Drive", "Google.GoogleDrive", uac: true, reboot: false),
+    // Gemini のデスクトップ版。manifest は InstallerType が nullsoft で Scope が user なので、このユーザーに入る (UAC は出ない)。入れた後は
+    // Gemini が自分で上がる
+    winget_app!("gemini-desktop", "windowsGeminiDesktop", "Gemini", "Google.GeminiDesktop", uac: false, reboot: false),
     // wix (machine スコープ) と MSIX があり、winget がどちらを選ぶかで UAC の確認が出るかが変わる (出ることがある、と知らせる)
     winget_app!("screentogif", "windowsScreenToGif", "ScreenToGif", "NickeManarin.ScreenToGif", uac: true, reboot: false),
     // 仮想の音声の機器 (ドライバー) を入れるので、使えるのは Windows を再起動した後
@@ -1911,7 +1914,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 14);
+        assert_eq!(apps.len(), 15);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1974,6 +1977,16 @@ mod tests {
         assert_eq!(spec("google-drive").gate, Gate::Tool("windowsGoogleDrive"));
         assert!(spec("google-drive").uac);
         assert!(!spec("google-drive").reboot);
+        // Gemini のデスクトップ版は Scope が user の nullsoft なので、このユーザーに入る (UAC の確認は出ない)
+        let gemini = spec("gemini-desktop");
+        assert_eq!(gemini.gate, Gate::Tool("windowsGeminiDesktop"));
+        assert_eq!(
+            gemini.params,
+            &[("Id", "Google.GeminiDesktop"), ("Name", "Gemini")]
+        );
+        assert_eq!(gemini.command, "Install-WingetApp -Id Google.GeminiDesktop");
+        assert!(!gemini.uac);
+        assert!(!gemini.reboot);
         // Rufus は portable (このユーザーに入る) なので UAC の確認は入れるときに出ない
         assert_eq!(spec("rufus").gate, Gate::Tool("windowsRufus"));
         assert!(!spec("rufus").uac);
