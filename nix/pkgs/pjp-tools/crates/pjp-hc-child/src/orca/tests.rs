@@ -360,3 +360,128 @@ fn child_send_and_read() {
     assert_eq!(code, OK);
     assert_eq!(out, "l1\nl2\n");
 }
+
+/// rm-worktree の偽物: 今の worktree は `C:/w/child` (main の worktree なら `main` を true)。`dirty` は git status の答え。
+fn rm_fake(main: bool, dirty: &'static str) -> Fake {
+    Fake::new(move |a: &[String]| {
+        if a.first().map(String::as_str) == Some("git") {
+            return match a.get(3).map(String::as_str) {
+                Some("status") => ok(dirty),
+                Some("rev-list") => ok("2\n"),
+                _ => ok(""),
+            };
+        }
+        let sub = a.get(1..3).map(|s| s.join(" ")).unwrap_or_default();
+        match sub.as_str() {
+            "worktree current" => wrap(&json!({"worktree": {
+                "id": "r1::C:/w/child", "path": "C:/w/child", "displayName": "子の作業",
+                "branch": "refs/heads/feat/x", "isMainWorktree": main, "repoId": "r1", "hostId": "local"
+            }})),
+            "worktree list" => wrap(&json!({"worktrees": [
+                {"id": "r2::C:/w/other", "path": "C:/w/other", "isMainWorktree": true, "repoId": "r2", "hostId": "local"},
+                {"id": "r1::C:/w/main", "path": "C:/w/main", "isMainWorktree": true, "repoId": "r1", "hostId": "local"},
+                {"id": "r1::C:/w/child", "path": "C:/w/child", "isMainWorktree": main, "repoId": "r1", "hostId": "local"}
+            ]})),
+            "terminal list" => wrap(&json!({"terminals": [
+                {"handle": "term_self", "title": "pwsh"},
+                {"handle": "term_agent", "title": "claude", "agentIdentity": "claude"}
+            ]})),
+            "terminal create" => wrap(&json!({"terminal": {"handle": "term_rm"}})),
+            _ => wrap(&json!({})),
+        }
+    })
+    .env("ORCA_WORKTREE_ID", "r1::C:/w/child")
+    .env("ORCA_TERMINAL_HANDLE", "term_self")
+}
+
+fn creates(f: &Fake) -> Vec<Vec<String>> {
+    f.calls()
+        .into_iter()
+        .filter(|c| {
+            c.get(1..3)
+                .is_some_and(|s| s.join(" ") == "terminal create")
+        })
+        .collect()
+}
+
+#[test]
+fn rm_worktree_yes_creates_rm_terminal_in_main() {
+    let f = rm_fake(false, "").windows(true).line("yes\r\n");
+    let (code, out, err) = child(&f, &["rm-worktree"]);
+    assert_eq!(code, OK, "{err}");
+    assert!(out.contains("消す worktree: 子の作業"), "{out}");
+    assert!(out.contains("branch feat/x"), "{out}");
+    assert!(out.contains("どの remote にも無い commit が 2 個"), "{out}");
+    assert!(
+        out.contains("claude (claude)") && !out.contains("  pwsh"),
+        "{out}"
+    );
+    let c = creates(&f);
+    assert_eq!(c.len(), 1, "{:?}", f.lines());
+    let c = &c[0];
+    let at = |k: &str| c.iter().position(|a| a == k).map(|i| c[i + 1].as_str());
+    assert_eq!(at("--worktree"), Some("id:r1::C:/w/main"));
+    assert_eq!(
+        at("--command"),
+        Some("orca worktree rm --worktree 'id:r1::C:/w/child' --delete-branch && exit")
+    );
+    assert_eq!(at("--shell"), Some("pwsh.exe"));
+    assert!(c.iter().any(|a| a == "--focus"));
+}
+
+#[test]
+fn rm_worktree_not_windows_has_no_shell() {
+    let f = rm_fake(false, "").line("yes\n");
+    assert_eq!(child(&f, &["rm-worktree"]).0, OK);
+    let c = creates(&f);
+    assert_eq!(c.len(), 1);
+    assert!(!c[0].iter().any(|a| a == "--shell"), "{:?}", c[0]);
+}
+
+#[test]
+fn rm_worktree_stops_without_yes() {
+    for answer in [Some("y\n"), Some("\n"), Some("no\n"), None] {
+        let f = rm_fake(false, "");
+        let f = match answer {
+            Some(a) => f.line(a),
+            None => f,
+        };
+        let (code, out, _) = child(&f, &["rm-worktree"]);
+        assert_eq!(code, OK);
+        assert!(out.contains("止めた"), "{out}");
+        assert!(creates(&f).is_empty(), "{answer:?}");
+    }
+}
+
+#[test]
+fn rm_worktree_refuses_dirty() {
+    let f = rm_fake(false, " M a.txt\n?? b.txt\n").line("yes\n");
+    let (code, out, _) = child(&f, &["rm-worktree"]);
+    assert_eq!(code, pjp_core::exit::FAILURE);
+    assert!(out.contains("2 件") && out.contains("?? b.txt"), "{out}");
+    assert!(creates(&f).is_empty());
+}
+
+#[test]
+fn rm_worktree_refuses_main_and_outside_orca() {
+    let f = rm_fake(true, "").line("yes\n");
+    assert_eq!(child(&f, &["rm-worktree"]).0, CONFIG);
+    assert!(creates(&f).is_empty());
+    let f = Fake::new(orca_answer).line("yes\n");
+    assert_eq!(child(&f, &["rm-worktree"]).0, CONFIG);
+    assert!(f.calls().is_empty());
+    let f = rm_fake(false, "");
+    assert_eq!(child(&f, &["rm-worktree", "extra"]).0, CONFIG);
+}
+
+#[test]
+fn rm_worktree_dry_run_does_not_ask() {
+    let f = rm_fake(false, "").line("yes\n");
+    let (code, out, _) = child(&f, &["rm-worktree", "--dry-run"]);
+    assert_eq!(code, OK);
+    assert!(
+        out.contains("(--dry-run)") && out.contains("id:r1::C:/w/main"),
+        "{out}"
+    );
+    assert!(creates(&f).is_empty());
+}

@@ -138,6 +138,8 @@ pub struct Fake {
     slept: RefCell<Vec<Duration>>,
     /// `read_stdin` の答え (None は stdin が端末)。
     stdin: Option<Vec<u8>>,
+    /// `read_line` が返す行 (頭から 1 つずつ。尽きたら None。[`Fake::line`])。
+    lines: RefCell<std::collections::VecDeque<String>>,
     /// `random_u128` が次に返す値 (1 から 1 つずつ進む。id を決まった値にする)。
     ids: Cell<u128>,
     /// private な足し分 (pjp-skills) があるか (既定は無い。[`Fake::with_extras`])。
@@ -168,6 +170,7 @@ impl Fake {
             clock: Rc::default(),
             slept: RefCell::default(),
             stdin: None,
+            lines: RefCell::default(),
             ids: Cell::new(1),
             extras: false,
             windows: false,
@@ -226,6 +229,12 @@ impl Fake {
     /// stdin に流れてくるバイト (渡さなければ stdin は端末)。
     pub fn stdin(mut self, bytes: &[u8]) -> Self {
         self.stdin = Some(bytes.to_vec());
+        self
+    }
+
+    /// `read_line` が次に返す行 (人が打った 1 行。改行も含めて渡す)。
+    pub fn line(self, line: &str) -> Self {
+        self.lines.borrow_mut().push_back(line.to_owned());
         self
     }
 
@@ -319,6 +328,10 @@ impl Runner for Fake {
 
     fn read_stdin(&self) -> Result<Option<Vec<u8>>> {
         Ok(self.stdin.clone())
+    }
+
+    fn read_line(&self) -> Result<Option<String>> {
+        Ok(self.lines.borrow_mut().pop_front())
     }
 
     fn random_u128(&self) -> u128 {

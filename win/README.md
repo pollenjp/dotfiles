@@ -20,7 +20,7 @@ PowerShell の `Install-*`。
 | `bootstrap/Install-Bootstrap.ps1` | (配らない。新しい Windows で URL から落として流し、clone した後は clone の中のものを流す) | 新しい Windows で最初に流す setup。Git for Windows・PowerShell 7 を固定した版で入れ、public な dotfiles と agent-skills を Windows の ghq に clone し、ホストの値の雛形を写す。`-Gh` は GitHub CLI とそのログインを足す。`-Rust` は runner を手元で build する Visual Studio Build Tools・rustup (MSVC の host) を足す (`-Gh -Rust` で併用可)。`-Private` は `-Gh`・`-Rust` を含み、dotfiles・dotfiles-private・agent-skills-private を clone する。`-Upgrade` は、入っている Git for Windows (と `-Gh`・`-Private` では GitHub CLI) が固定した版より古ければ上げる (runner の手順 `bootstrap` が流す) ([後述](#bootstrap-新しい-windows-で最初に流す)) |
 | `templates/host.minimum.toml` | (配らない。`-Private` 以外の bootstrap が `%USERPROFILE%\.config\dotfiles\host.toml` に写す) | runner のホストの値の雛形 (設定グループ minimum だけの値)。pollenjp の private な repo を取らない PC (社用アカウントだけで gh を使う PC を含む) のホストの値になる ([ホストの値](#ホストの値)) |
 | `runner/` | (配らない。CI が key ごとの GitHub の Release に置いた exe を、`dotfiles` 関数が clone に合うものを落として起こす。合う exe が無ければ clone の中で `cargo run` で build する。[runner の exe (Release)](#runner-の-exe-release)) | Windows 側の runner (Rust の `dotfiles-win`)。`dotfiles check` で確かめ、`dotfiles apply` で揃える ([後述](#runner-windows-の側で確かめて揃える)) |
-| `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` と `Ctrl+Tab`・`Ctrl+Shift+Tab` にし、`Ctrl+W` を端末へ渡す。worktree の移動を `Alt+↑↓` にする。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
+| `orca/keybindings.json` | `%USERPROFILE%\.orca\keybindings.json` | Orca のキーバインド (tab の移動を `Ctrl+↑↓` と `Ctrl+Tab`・`Ctrl+Shift+Tab` にし、`Ctrl+W` を端末へ渡す。worktree の移動を `Alt+↑↓` にする。Quick Commands のメニューを `Ctrl+Q` で開く。[後述](#orca-の-keybindingsjson)、[TKT-25](https://app.notion.com/p/Orca-worktree-Ctrl-Alt-Ctrl-Ctrl-W-3e779149a66f8177809ac8632bf68b2c)) |
 | `orca/Install-Orca.ps1` | `%USERPROFILE%\.config\powershell\Install-Orca.ps1` | Orca (`stablyai/orca` の desktop app) を winget の `StablyAI.Orca` (per-user) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入れた後は Orca が自分で上げ、入っている版の方が新しくても下げない)。PowerShell の `Install-Orca` から呼ぶ。入れるのは runner の `orca` で、ホストの値の `[tools] windowsOrca = true` (minimum では既定で false、all では true) のマシンだけ ([後述](#orca)) |
 | `powershell/dotfiles.ps1` | `%USERPROFILE%\.config\powershell\dotfiles.ps1` | PowerShell の共有設定 (System32 で起動した対話の PowerShell をホームへ移す [始まりの場所](#始まりの場所)、Claude Code の alias、`e` = `exit`、それらの略語を入力行の中で広げる PSReadLine の割り当て、入力行の Vi モード (挿入モードの bash に似たキー (Alt+f・Alt+b・Ctrl+w・Alt+d・Ctrl+a・Ctrl+e・Ctrl+k・Ctrl+u) と、モードを示すカーソルの形)、ghq の repo を fzf で選んで移る `cdrepo`、runner を流す `dotfiles` (`dotfiles --self-update` は clone を進めてから))。`$PROFILE` から読む ([後述](#powershell)、[TKT-77](https://app.notion.com/p/PowerShell-profile-dotfiles-win-herdr-alias-h-hss-hls-Windows-3ef79149a66f817abc28dd3fa5241903)) |
 | (`nix/files/starship.toml`) | `%USERPROFILE%\.config\starship.toml` | starship のプロンプトの設定。Linux の home-manager も同じファイルを `~/.config/starship.toml` に置くので `nix/` に置き、manifest の `base = "nix"` で配る。sh で判定する custom module は Windows では出さない。starship 本体は下の `starship/Install-Starship.ps1` (runner の `starship`) が、`$PROFILE` の init の 1 行は runner の `starship-init` が入れる ([後述](#starship)) |
@@ -3112,8 +3112,43 @@ jq --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 
   移らなかった。Orca 1.4.286 の renderer のキー処理は `e.getModifierState('AltGraph')` が true の keydown を何もせずに捨て、Windows は
   左の Ctrl と Alt を同時に押すと AltGr を押したとみなすので、Ctrl+Alt を含むキーは Orca に届かない (2026-12-12 に Orca のコードと
   Windows で確かめた)。Windows の Orca では Ctrl+Alt のキーを割り当てない
+- `tab.openQuickCommandsMenu` (Quick Commands のメニューを開く。Orca の既定のキーは無い) を `Ctrl+Q` にする。下の
+  「[Orca の Ctrl+Q で worktree を消す](#orca-の-ctrlq-で-worktree-を消す)」の入口。Windows の Orca は `Ctrl+Q` を何にも当てていない
+  (メニューの Exit は win32 で accelerator が無く、既定のキーに `Mod+Q` は無い)。terminal に focus があっても「Shortcuts in terminal」が
+  既定の「Orca first」なら Orca が取り、端末に XON は届かない。内部ブラウザに focus があっても開く。開くのは focus のある pane の tab bar の
+  メニューで、Quick Commands が 1 つ以上あり、pane が repo の worktree のときだけ (2026-12-18 に Orca 1.4.288 のコードで確かめた)
+- `workspace.delete` (Delete Selected Workspace。既定 `Mod+Shift+Backspace`) は変えない。これが効くのはサイドバーの worktree の一覧の枠に
+  focus があるときと、worktree の右クリックのメニューを開いている間だけで、消すのは一覧で選んだ worktree。terminal・内部ブラウザに
+  focus があると効かない (2026-12-18 に Orca 1.4.288 のコードで確かめた)
 
 `keybindings.json` を書き換えたら、Orca を起動し直すと効く (1.4.286 では、ファイルを書き換えただけでは効かなかった)。
+
+### Orca の Ctrl+Q で worktree を消す
+
+herdr-app の `Ctrl+Q` (mod pjp-worktree-remove) に近いことを、Orca の Quick Commands と `pjp child rm-worktree` でする。`Ctrl+Q` で
+Quick Commands のメニューを開いて「この worktree を消す」を選ぶと、Orca がその worktree に新しい terminal のタブを作って
+`pjp child rm-worktree` を打つ。
+
+1. 消す worktree の表示名・path・branch と、止める端末 (作業中の agent も止まる) を出す
+2. 未 commit の変更・git に無いファイルがあれば (消すと失われる)、並べて消さずに止まる。Orca の画面の Delete (中身を並べて確かめる
+   小窓) で消すか、commit・stash してから打ち直す。どの remote にも無い commit は数を出すだけ (branch に残る)
+3. `yes` と打って Enter のときだけ進む (`y` や Enter だけでは止める。押し違いの守り)
+4. 同じ repo の main の worktree に pwsh の端末を作って見せ (`--focus`)、`orca worktree rm --worktree 'id:…' --delete-branch && exit` を
+   打たせる。Orca は worktree の端末と agent を止めてから worktree と branch を消し (merge 済みと確かめられない branch は残す。Orca の
+   Delete と同じ)、成功したらその端末も閉じる。落ちたら、その端末に答えが残る
+
+消す worktree の端末から `orca worktree rm` を打つと、Orca の CLI が `caller_terminal_in_target_workspace` で断る (消す前に worktree の
+端末を全部止めるので、打った端末が答えを出せない)。そのため別の worktree (main の worktree) の端末で打たせる。repo の main の worktree・
+folder の workspace・このマシンの外の host (SSH・WSL) の worktree は扱わない (Orca の画面で消す)。
+
+Quick Commands への登録は、Orca の画面で 1 回する。runner はまだ配らない (置き場所は Orca の profile の settings の
+`terminalQuickCommands` で、外から書く口は、Orca を閉じて SQLite を書く手か runtime の RPC しか無い):
+
+1. Orca の Settings → Quick Commands で、コマンドを足す
+2. 名前を「この worktree を消す」、command を `pjp child rm-worktree` (Enter を付ける)、範囲を全 project (global) にする
+
+`pjp` は runner の手順 pjp-tools が `%LOCALAPPDATA%\dotfiles\bin\` に置く (Orca の端末の既定の shell が pwsh でも cmd でも同じに打てる)。
+確かめるだけなら `pjp child rm-worktree --dry-run` (聞かずに、打つコマンドを出して終える)。
 
 ## PowerShell
 

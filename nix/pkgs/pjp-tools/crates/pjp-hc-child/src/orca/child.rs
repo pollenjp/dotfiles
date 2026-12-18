@@ -32,6 +32,7 @@ pjp child (Orca の会話。ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い)
   pjp child ls [--all] [--ticket <TKT-n>]
   pjp child send <英字> (--file <ファイル> | <文>) [--ticket <TKT-n>]
   pjp child read <英字> [--ticket <TKT-n>]
+  pjp child rm-worktree [--dry-run]
 
 new      子の worktree を Orca に作り (この会話の worktree の子)、claude を立てて依頼を渡す。--repo は Orca の登録の repo
          (id:<repoId> か name:・path:。owner/repo なら登録から引く)。--environment <名前> は pair したサーバーに立てる (依頼文の
@@ -42,9 +43,10 @@ new      子の worktree を Orca に作り (この会話の worktree の子)、
 ls       控えの子と、Orca の worktree の名前・状態・コメントを並べる (--all で片付けた子も)
 send     子へ dispatch の mail を送る (件名 '<英字>: 頼み足し')
 read     子の端末の画面を読む
+rm-worktree  今の worktree を確かめてから消す (子の会話でなく、人が Quick Commands から打つ。pjp child rm-worktree --help)
 
 親のチケットは --ticket、無ければこの会話の worktree の名前の頭のチケット、それも無ければこの worktree の id で決める。
-restart・cleanup・report は Orca の会話では使えない (子の worktree はユーザーが Orca の画面で閉じる)。
+restart・cleanup・report は Orca の会話では使えない (子の worktree はユーザーが Orca の画面か Quick Commands の rm-worktree で閉じる)。
 ";
 
 /// `pjp child <sub> <rest…>` の Orca の形。
