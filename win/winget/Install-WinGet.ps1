@@ -318,14 +318,28 @@ function Find-WinGetExe {
     $null
 }
 
-# winget --version を読む。読めなければ $null
+# 2 つのパスが同じファイルを指すか (絶対パスに直して、大文字小文字を区別せずに比べる。Windows のパスと同じ)。どちらかが空・直せないなら $false
+function Test-WinGetSameExe {
+    param([string]$A, [string]$B)
+    if ([string]::IsNullOrWhiteSpace($A) -or [string]::IsNullOrWhiteSpace($B)) { return $false }
+    try {
+        [IO.Path]::GetFullPath($A) -ieq [IO.Path]::GetFullPath($B)
+    } catch {
+        $false
+    }
+}
+
+# winget --version を読む。読めなければ $null。runner が並列に確かめる間 (DOTFILES_WINGET_CACHE_FILE) は、runner が読んだ版を使うが、
+# それは runner が PATH で見つけた winget の版なので、その winget (キャッシュの clientVersion.exe) が -Exe と同じときだけ使う
+# (違う・書いていないキャッシュなら、-Exe を直に打つ)
 function Get-WinGetInstalledVersion {
     param([string]$Exe)
     $ErrorActionPreference = 'Continue'
     if ($env:DOTFILES_WINGET_CACHE_FILE -and (Test-Path -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -PathType Leaf)) {
         try {
             $cache = Get-Content -LiteralPath $env:DOTFILES_WINGET_CACHE_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
-            if (($null -ne $cache.PSObject.Properties['clientVersion']) -and ($null -ne $cache.clientVersion) -and ([int]$cache.clientVersion.exitCode -eq 0)) {
+            if (($null -ne $cache.PSObject.Properties['clientVersion']) -and ($null -ne $cache.clientVersion) -and ([int]$cache.clientVersion.exitCode -eq 0) -and
+                ($null -ne $cache.clientVersion.PSObject.Properties['exe']) -and (Test-WinGetSameExe -A "$($cache.clientVersion.exe)" -B $Exe)) {
                 $ver = Get-WinGetClientVersion -Lines @($cache.clientVersion.lines | ForEach-Object { "$_" })
                 if ($null -ne $ver) { return $ver }
             }

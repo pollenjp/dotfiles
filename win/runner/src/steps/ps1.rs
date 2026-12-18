@@ -29,7 +29,10 @@
 //! ps1 の締めの行の文言 (「→ Install-Ntn で揃える」など) を変えるときは、ここも直す (WSL の wrapper と同じ約束)。
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
-use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
+use super::{
+    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, changed_unless_same,
+    skip_if_no_action,
+};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -74,7 +77,7 @@ pub enum Policy {
 ///
 /// 新しい `Ps1Spec` を追加するときは、必ず `impl Step for Ps1Step` の:
 /// - `winget_needs()` (一括キャッシュ・セマフォ制御対象か)
-/// - `apply_after_steps()` (`winget_needs` が非空なら `"winget"` を含める。他手順の結果に依存するならそれも列挙)
+/// - `apply_after_steps()` (`winget_needs` が非空なら `"winget"` を含める。他手順が入れる・揃えるもので `-Check` の答えが変わるなら、それも列挙)
 /// - `apply_decision()` (`Check` が `Ok`/`Info`/`Manual` のときに `Apply` が独自副作用を持たないか)
 ///
 /// を確認すること (`steps::tests::ps1_and_ensure_winget_needs_match_apply_after_steps` で整合を検証する)。
@@ -1965,6 +1968,12 @@ impl Step for Ps1Step {
         skip_if_no_action(check_outcomes)
     }
 
+    /// 書くのは -Check が入れる・揃えると出したとき (`act`) と、sshd の写しに差があるとき (写しの行は消える) だけで、どちらも行が
+    /// -Check と変わる。行が同じなら何も書いていない
+    fn apply_changed(&self, checked: &[Outcome], applied: &[Outcome]) -> bool {
+        changed_unless_same(checked, applied)
+    }
+
     fn apply_after_steps(&self) -> &'static [&'static str] {
         match self.0.id {
             "sshd" => &["openssh"],
@@ -2343,6 +2352,7 @@ mod tests {
     //!   出力の印 (output_fixes・missing_blocked・leftover・notices・alerts) を持つ (WSL の wrapper との突き合わせの代わり)
     //! - 入れた後が 1 でも、ntn は PATH のずれだけなら知らせる
     //! - 見出しが無い・時間切れ・PowerShell が無い・ps1 が無いのは確かめられなかった
+    //! - 2 フェーズ apply の「変えたか」: apply が何も打たなければ行は -Check と同じ (変えていない)、入れた・落ちたは違う行 (変えた)
     //! - PowerShell のコマンドの組み立て (UTF-8・$LASTEXITCODE = 2・' の重ね・herdr-app と codex の -ReleasesFile・pwsh が無ければ powershell)
     //! - -EncodedCommand の本文 (UTF-16LE の base64。PowerShell の [Convert]::ToBase64String と同じ字。本物の PowerShell が " と改行を含む本文を
     //!   そのまま流す (Windows))
@@ -2502,6 +2512,59 @@ mod tests {
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
         assert_eq!(ends(&calls), vec!["-Check", "-IfMissing"]);
         assert!(out.contains("Windows の ntn を入れました"));
+    }
+
+    /// 2 フェーズ apply の「変えたか」(`apply_changed`): -Check が揃っている・知らせるだけ・確かめられないなら、apply は何も打たずに -Check と
+    /// 同じ行を返すので、変えていない (下流を確かめ直させない)。入れた・入れられなかった行は -Check の行と違い、変えたとみる
+    #[test]
+    fn apply_changes_only_when_it_acts() {
+        let s = spec("ntn");
+        let step = Ps1Step(s);
+        let same = |check: (i32, Vec<String>)| {
+            let sys = sys(check, (0, vec![]));
+            let (checked, _, _) = run("ntn", &sys, Mode::Check);
+            let (applied, _, calls) = run("ntn", &sys, APPLY);
+            assert_eq!(
+                ends(&calls),
+                vec!["-Check", "-Check"],
+                "apply も -Check だけ"
+            );
+            (checked, applied)
+        };
+        for check in [
+            (0, vec![header_line(s)]),
+            (
+                1,
+                vec![
+                    header_line(s),
+                    "⚠️ PATH の ntn が winget のものではない → ※ の手順で直す ⚠️".into(),
+                ],
+            ),
+            (2, vec!["boom".into()]),
+        ] {
+            let (checked, applied) = same(check.clone());
+            assert_eq!(checked, applied, "{check:?}");
+            assert!(!step.apply_changed(&checked, &applied), "{check:?}");
+        }
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ ntn が入っていない → Install-Ntn で入れる ⚠️".into(),
+            ],
+        );
+        for act in [
+            (0, vec!["入れた".to_string()]),
+            (1, vec!["落ちた".to_string()]),
+        ] {
+            let sys = sys(missing.clone(), act.clone());
+            let (checked, _, _) = run("ntn", &sys, Mode::Check);
+            let (applied, _, _) = run("ntn", &sys, APPLY);
+            assert!(
+                step.apply_changed(&checked, &applied),
+                "{act:?}: {applied:?}"
+            );
+        }
     }
 
     #[test]

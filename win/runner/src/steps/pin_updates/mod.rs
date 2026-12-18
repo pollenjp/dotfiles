@@ -44,7 +44,7 @@ mod winget;
 #[cfg(test)]
 mod tests;
 
-use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_checked};
 use crate::context::{Ctx, ghq_owner_dir};
 use crate::host::WINDOWS_GH;
 use crate::process::{CommandSpec, Exit};
@@ -218,15 +218,18 @@ impl Step for PinUpdates {
         notify(ctx)
     }
 
+    /// 2 フェーズ apply: apply も check と同じこと (GitHub を読んで知らせるだけ) をするので、Phase 1 の行をそのまま使う。確かめられなかった
+    /// (failed。オフライン・GitHub が答えない) ときも Phase 2 で問い合わせ直さない (上限の 60 秒の待ちが倍になる)
     fn apply_decision(
         &self,
         _ctx: &Ctx,
         _force: bool,
         check_outcomes: &[Outcome],
     ) -> ApplyDecision {
-        skip_if_no_action(check_outcomes)
+        skip_if_checked(check_outcomes)
     }
 
+    /// gh を入れる・上げる bootstrap が変えたら、確かめ直す (gh が無い・古いときの行が変わる)
     fn apply_after_steps(&self) -> &'static [&'static str] {
         &["bootstrap"]
     }

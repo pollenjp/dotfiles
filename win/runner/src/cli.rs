@@ -84,7 +84,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   --show-words      google-ime の辞書の衝突で、語の diff も出す (出さなければ辞書ごとの行の数だけ)。自分の端末で打つ (Claude などの
                     ログに残る場所では流さない)
   --steps <id>,…    流す手順を id で絞る (id は dotfiles list で見る)
-  --jobs <N>        check・apply の並列実行数 (1 以上の整数。既定は CPU コア数に応じた 4〜6。apply 本番は Phase 1 並列 Check → Phase 2 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の直列実行)
+  --jobs <N>        check・apply の並列実行数 (1〜16 の整数。既定は CPU コア数に応じた 4〜6。apply 本番は Phase 1 並列 Check → Phase 2 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の直列実行。
+                    並列に確かめる間は、stderr が端末なら進み具合を 1 行で出し、終えたら消す)
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
@@ -264,12 +265,15 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--jobs" => {
                 allowed(&[Command::Check, Command::Apply])?;
                 let v = value(name)?;
-                let n = v
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| format!("--jobs は 1 以上の整数にしてください: {v}"))?;
-                if n == 0 {
-                    return Err("--jobs は 1 以上の整数にしてください: 0".to_string());
+                let wrong = || {
+                    format!(
+                        "--jobs は 1〜{} の整数にしてください: {v}",
+                        runner::MAX_JOBS
+                    )
+                };
+                let n = v.trim().parse::<usize>().map_err(|_| wrong())?;
+                if !(1..=runner::MAX_JOBS).contains(&n) {
+                    return Err(wrong());
                 }
                 a.jobs = Some(n);
             }
@@ -703,7 +707,7 @@ pub fn run(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
         Command::Help | Command::Version => 0,
         Command::Manifest => manifest_command(&a, &repo, sys, out, err),
         Command::Check | Command::Apply | Command::List | Command::Import => {
-            match steps_command(&a, repo, sys, out) {
+            match steps_command(&a, repo, sys, out, err) {
                 Ok(code) => code,
                 Err(e) => {
                     let _ = writeln!(err, "{}", error_line(sys, e));
@@ -742,12 +746,20 @@ fn manifest_command(
     }
 }
 
+/// `err` には、並列に確かめる間の進み具合を、stderr が端末のときだけ書く (`runner::execute_with_progress`。パイプ・ファイル・CI では
+/// 何も書かない)
 fn steps_command(
     a: &Args,
     repo: PathBuf,
     sys: &dyn Sys,
     out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<i32, String> {
+    let progress: Option<&mut dyn Write> = if sys.is_terminal(Stream::Stderr) {
+        Some(err)
+    } else {
+        None
+    };
     let all = steps::all_with(steps::Options {
         show_words: a.show_words,
     });
@@ -826,7 +838,8 @@ fn steps_command(
             ctx.heading("==> dotfiles check (確かめるだけ。何も書かない)");
             runner::describe_host(&mut ctx);
             let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
-            let rows = runner::execute_with_jobs(&mut ctx, Mode::Check, &selected, jobs);
+            let rows =
+                runner::execute_with_progress(&mut ctx, Mode::Check, &selected, jobs, progress);
             Ok(runner::finish(&mut ctx, "check", &rows))
         }
         _ if a.dry_run => {
@@ -836,11 +849,12 @@ fn steps_command(
                 ctx.say(format!("※ 本番の apply は止まる: {}", b.text));
             }
             let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
-            let rows = runner::execute_with_jobs(
+            let rows = runner::execute_with_progress(
                 &mut ctx,
                 Mode::DryRun { force: a.force },
                 &selected,
                 jobs,
+                progress,
             );
             Ok(runner::finish(&mut ctx, "apply --dry-run", &rows))
         }
@@ -853,11 +867,12 @@ fn steps_command(
                 return Ok(runner::finish(&mut ctx, "apply", &rows));
             }
             let jobs = a.jobs.unwrap_or_else(runner::default_jobs);
-            let rows = runner::execute_with_jobs(
+            let rows = runner::execute_with_progress(
                 &mut ctx,
                 Mode::Apply { force: a.force },
                 &selected,
                 jobs,
+                progress,
             );
             Ok(runner::finish(&mut ctx, "apply", &rows))
         }
@@ -870,6 +885,7 @@ mod tests {
     //!
     //! - コマンドと引数の読み方 (`--opt value` と `--opt=value`・`--steps` の分け方)
     //! - コマンドが無い・知らない・付けられない引数・値が無いのは誤り (呼ぶ側が終了コード 2 にする)
+    //! - --jobs は 1〜上限 (`runner::MAX_JOBS`) の整数だけ。誤りの文・使い方の字・win/README.md の --jobs の段も同じ範囲
 
     use super::*;
 
@@ -954,18 +970,48 @@ mod tests {
             Some(4)
         );
         assert_eq!(p(&["apply", "--jobs", "2"]).unwrap().jobs, Some(2));
+        // 上限 (runner::MAX_JOBS) までは受ける
+        assert_eq!(
+            p(&["check", "--jobs", "16"]).unwrap().jobs,
+            Some(runner::MAX_JOBS)
+        );
         for bad in [
             &["check", "--jobs", "0"][..],
             &["check", "--jobs=0"][..],
             &["check", "--jobs", "-1"][..],
             &["check", "--jobs", "abc"][..],
             &["check", "--jobs"][..],
+            &["check", "--jobs", "17"][..],
+            &["apply", "--jobs=100"][..],
+            &["check", "--jobs", "99999999999999999999999"][..],
             &["list", "--jobs", "4"][..],
             &["manifest", "--jobs", "4"][..],
             &["import", "terminal", "--jobs", "4"][..],
         ] {
             assert!(p(bad).is_err(), "通ってはいけない: {bad:?}");
         }
+        // 誤りの文と使い方は、受ける範囲 (1〜上限) を言う
+        for bad in ["0", "17", "abc"] {
+            assert_eq!(
+                p(&["check", "--jobs", bad]).unwrap_err(),
+                format!("--jobs は 1〜16 の整数にしてください: {bad}")
+            );
+        }
+        assert!(
+            USAGE.contains(&format!("1〜{} の整数", runner::MAX_JOBS)),
+            "{USAGE}"
+        );
+        // win/README.md の --jobs の段も同じ範囲を書く
+        let readme = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("README.md"),
+        )
+        .unwrap();
+        assert!(
+            readme.contains(&format!("並列実行数 (1〜{} の整数。", runner::MAX_JOBS)),
+            "win/README.md の --jobs の段"
+        );
     }
 
     #[test]
@@ -1325,6 +1371,7 @@ mod tests {
         //!   知らせるだけ (false でも全部を揃え、終了コードは変えない)
         //! - apply --dry-run は何も書かず、本番が止まることを知らせる
         //! - check と apply --dry-run は、既定 (並列) と --jobs 1 (直列) で同じ字と終了コード
+        //! - stderr が端末なら、並列に確かめる間の進み具合を stderr に 1 行で出して消す (stdout は同じ)。端末でない・直列は出さない
         //! - 相対パスの --repo は絶対パスにしてから使う (隣の clone と控えに相対パスを書かない)
         //! - ホストの値の既定の場所は、USERNAME と hostname (小文字) から。list は環境変数が無くても流せる
         //! - 知らない手順・ホストの値の誤り・環境変数が無いのは 2。manifest の誤りは 1
@@ -1490,6 +1537,41 @@ mod tests {
                 let (code, out, err) = w.run(args);
                 assert_eq!(code, 3, "{args:?}: {out}{err}");
                 assert_eq!((code, out, err), w.run(&serial), "{args:?}");
+            }
+        }
+
+        /// stderr が端末なら、並列に確かめる間の進み具合を stderr に 1 行で出し、終えたら消す (stdout と終了コードは端末でないときと同じ)。
+        /// stderr が端末でない (パイプ・ファイル・CI) とき・直列 (--jobs 1) は何も出さない
+        #[test]
+        fn progress_goes_only_to_a_terminal_stderr() {
+            let w = World::new(Some(
+                "[tools]\nwindowsClaudeCode = true\n[notion]\nprofile = \"personal\"\n",
+            ));
+            for args in [
+                &["check", "--steps", "files,notion"][..],
+                &["apply", "--dry-run", "--steps", "files,notion"][..],
+            ] {
+                let (code, out, err) = w.run(args);
+                assert!(err.is_empty(), "{args:?}: {err:?}");
+                let tty = w.sys().with_terminal(Stream::Stderr);
+                let (tty_code, tty_out, tty_err) = w.run_with(&tty, args);
+                assert_eq!((tty_code, tty_out), (code, out), "{args:?}");
+                assert!(
+                    tty_err.starts_with("\r確かめている: "),
+                    "{args:?}: {tty_err:?}"
+                );
+                assert!(tty_err.contains("確かめている: 2/2 手順"), "{tty_err:?}");
+                // 消して行の頭に戻る (空白だけの書き直しで終わる)
+                let last = tty_err.trim_end_matches('\r').rsplit('\r').next().unwrap();
+                assert!(
+                    !last.is_empty() && last.chars().all(|c| c == ' '),
+                    "{tty_err:?}"
+                );
+                assert!(tty_err.ends_with('\r'), "{tty_err:?}");
+                let mut serial = args.to_vec();
+                serial.extend(["--jobs", "1"]);
+                let (_, _, serial_err) = w.run_with(&tty, &serial);
+                assert!(serial_err.is_empty(), "{serial_err:?}");
             }
         }
 

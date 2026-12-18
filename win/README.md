@@ -406,7 +406,7 @@ Windows で `dotfiles --self-update apply` を流し、UAC の確認で「はい
   ファイルを見て止めたとき)。使われていて入れ替えられなかったファイルが再起動を待っていれば (winget の `0x8A150109`・入れ先の下の
   `PendingFileRenameOperations`。版を読み直す前の exe が入れ替えを待っていて、版が古いままのときも)、Windows を再起動するよう ⚠ で出す
 - runner は `-Upgrade` を 1800 秒まで待つ (UAC の確認の期限 15 分に、期限の間際に押した installer を落として入れる間を足した長さ)。時間切れで
-  止めるのは runner の起こした PowerShell だけで、期限の内に「はい」を押した winget は裏で続く。デスクトップに UAC の確認が残っていれば、閉じてから
+  止めるのは runner の起こした PowerShell と、その昇格していない子孫だけで、期限の内に「はい」を押した (UAC で昇格した) winget は裏で続く。デスクトップに UAC の確認が残っていれば、閉じてから
   流し直す (期限を過ぎていれば、押しても何もしない)
 - 引数なしの bootstrap で、残ったのが古い Git・gh だけのときは、終了コードは 1 のまま、次に打つコマンド (`dotfiles apply` の起こし方) も出す
   (手順 `bootstrap` が上げる)
@@ -538,9 +538,13 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   公開の辞書 (`win/google-japanese-input/dictionaries/`) に同じ名前の TSV がある辞書だけをそこへ書き、ほかは `--into` によらず dotfiles-private の clone に書く
 - `--show-words` (check と apply) は、google-ime の辞書の衝突で語の diff も出す (付けなければ辞書ごとの行の数だけ)。辞書の語が出るので、自分の端末で打つ
   (Claude などのログに残る場所では流さない)
-- `--jobs <N>` (check と apply) は、並列実行数 (1 以上の整数。既定は CPU 論理コア数に応じた 4〜6。`0` や整数以外は終了コード 2)。`--jobs 1` で共有キャッシュを使わない従来の 1 フェーズ直列実行に戻せる
+- `--jobs <N>` (check と apply) は、並列実行数 (1〜16 の整数。既定は CPU 論理コア数に応じた 4〜6。`0`・17 以上・整数以外は終了コード 2。並列に起こす pwsh が増えるだけで速くならないので、上限を置く)。`--jobs 1` で共有キャッシュを使わない従来の 1 フェーズ直列実行に戻せる
   - `check`・`apply --dry-run` は選択された全手順を並列実行し、手順ごとに一時バッファへ書いてから規定順 (`order`・`<id>.sh` 順) で出すため、出力・締めの表・終了コードは直列実行と同じになる。重複する環境確認 (ユーザーの PATH・ユーザー環境変数・`$PROFILE`・`ask-reason`・`hc`/`herdr-app` の skill・`gh auth token`・`git status`) と `winget` の一括取得 (`winget --version`・`winget list`・`winget pin list`) を 1 回の実行中で共有し、`pin-updates` を先行投入する
-  - `apply` 本番 (`jobs > 1`) は **2 フェーズ方式** で動く: Phase 1 で全手順を並列 `check` (共有キャッシュ付き) し、Phase 1 の終了時点で共有キャッシュと `winget` 一時 JSON を破棄してから、Phase 2 で差分あり・常時実行が必要 (`pjp` の `pjp-skills --build` など)・`--force` 対象・先行 Apply の下流依存手順だけを従来の規定順・直列・リアルタイム出力 (`rerun_after` 維持) で `apply` する。UAC・winget・MSI・レジストリ PATH・`settings.json` 等の書き込みは Phase 2 の直列実行に閉じて競合を防ぐ
+  - 並列に確かめる間 (`check`・`apply --dry-run` と、`apply` の Phase 1。10 秒ほど手順の出力が出ない) は、stderr が端末なら、進み具合 (`確かめている: 37/112 手順 (並列 6・8 秒) 待ち: pin-updates`。待ちは、まだ終わっていない手順のうち最初に始めたもの) を 1 行で書き直し、終えたら消す。stdout には何も足さないので、出力は進み具合を出さないとき・直列と同じ。stderr がパイプ・ファイル (CI など) なら出さない
+  - Ctrl+C・Ctrl+Break・窓を閉じて止めても、並列に確かめる間に置く `winget` の一時 JSON (`%TEMP%\dotfiles-win-winget-cache-*.json`。`DOTFILES_WINGET_CACHE_FILE` で ps1 に渡す) は消してから終わる (タスク マネージャーなどで外から落とされたときは残る)
+  - `apply` 本番 (`jobs > 1`) は **2 フェーズ方式** で動く: Phase 1 で全手順を並列 `check` (共有キャッシュ付き) し、Phase 1 の終了時点で共有キャッシュと `winget` 一時 JSON を破棄してから、Phase 2 で差分あり・常時実行が必要 (`pjp` の `pjp-skills --build` など)・`--force` 対象の手順だけを従来の規定順・直列・リアルタイム出力 (`rerun_after` 維持) で `apply` する。UAC・winget・MSI・レジストリ PATH・`settings.json` 等の書き込みは Phase 2 の直列実行に閉じて競合を防ぐ
+  - Phase 2 で手順が `apply` して何かを変えたら、その下流の手順 (`apply_after_steps`。`winget` の後の winget のアプリ、`openssh` の後の `sshd` など) は、Phase 1 の `check` が古いので、その場で確かめ直し (`check`)、直すことがあるときだけ `apply` する。確かめ直して直すことが無い手順は、確かめ直した出力のまま飛ばし、その下流には伝えない。何も変えなかった `apply` (ps1・ensure・bootstrap が `-Check` と同じ行を返した・記録の更新だけ) は、下流に確かめ直させない。変えたかが分からないときは、変えたとみる (下流を確かめ直す)
+  - `pin-updates` は `apply` も `check` と同じこと (GitHub を読んで知らせるだけ) なので、Phase 1 の答えをそのまま使い、確かめられなかったとき (オフラインなど) も Phase 2 で問い合わせ直さない (待ちが倍にならない。`bootstrap` が gh を入れた・上げたときだけ確かめ直す)
 
 ### clone を進める (`dotfiles --self-update`)
 
@@ -1102,7 +1106,8 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
   入れた・揃えた後にも ※ の行が残れば (揃えられないものが残った・サインインし直すなど)、その行を添えた ⚠ の行を足す
 - 待つ上限は手順ごとに決める (`-Check` は 60〜120 秒、入れる・揃えるのは 300〜600 秒。Claude Code は 1800 秒 (約 340 MB を 2 回落とす)。Windows にしか
   無い Claude Desktop も 1800 秒 (約 300 MB の MSIX と、UAC の確認を押すまでの間))。
-  時間切れなら pwsh を止める (子の winget までは止めない)
+  時間切れなら pwsh を、その子孫 (pwsh が打った winget など) ごと `taskkill /T /F` で止める (残った winget・MSI が後の手順と重ならないように。
+  UAC で昇格した子孫は止められない)
 
 ### runner の手順を足す
 
@@ -1114,7 +1119,12 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
    port-forward の形) は `steps/deploy.rs` の判定 (`judge`。退避・消すことと `--force` の案内も) を使う。JSON を
    書くときは `runner/src/jv.rs` (数の字を保ち、jq と同じく比べて同じ形で書く) を使い、1 回ぶんの退避は `fsutil::backup_run_dir`
    (`<UTC の時刻>-<pid>` のディレクトリ) を使う。ユーザー環境変数を確かめて書くなら `steps/user_env.rs` の `env_row` を使う
-2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)
+2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)。2 フェーズの `apply` のために、trait `Step` の `apply_decision`
+   (Phase 1 の `check` の行から、Phase 2 の `apply` を飛ばしてよいか。`skip_if_no_action` など `steps/mod.rs` の決め方を使う) を必ず書き
+   (書かない既定は毎回 `apply` で、試験 `every_step_spells_out_its_apply_decision` が止める)、前の手順が入れる・置くもので `check` の答えが
+   変わるなら、その手順の id を `apply_after_steps` に挙げる (先の手順が変えたら、確かめ直す)。`apply` が書いたら必ず `check` と違う行を返す
+   手順は、`apply_changed` で行が同じなら変えていないと言える (ps1・ensure・bootstrap。下流に確かめ直させない)。`steps/mod.rs` の試験
+   `apply_decision_contracts_for_key_steps` に、その手順の行を足す
 3. 偽の `Sys` (`testutil::FakeSys`) で分かれ道を試す (偽のコマンドの stderr の行は `testutil::stderr_line` で印を付ける。`stdout_only` の写しに入らず、
    流す口には届く本物の口と同じになる)。check と apply の Phase 1 は手順を並列に流すので `Sys` は `Send + Sync` で、偽物の答えの closure も
    `Send + Sync` にする (状態は `Arc<testutil::TrackedMutex<…>>`・atomic で持つ。`TrackedMutex` は、同じ thread がもう持っている錠を取り直すと

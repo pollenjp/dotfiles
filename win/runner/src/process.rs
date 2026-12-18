@@ -1,13 +1,14 @@
 //! 外のコマンドを打つ口 (`Sys`)。手順は外のコマンド (pwsh・git・hostname) をここから打ち、試験では偽物に差し替える。
 //!
 //! 本物 (`RealSys`) は stdout と stderr を行ごとに、届いた順に `on_line` へ渡しながら写しも取る (長い winget の入れ替えでも進み具合が
-//! 見えるように)。時間切れなら起こしたプロセスを止める (孫の winget までは止めない。WSL の `timeout` も同じ)。stdin は渡さない
-//! (確認待ちで止まらないように)。
+//! 見えるように)。時間切れなら起こしたプロセスを止める。Windows では、そのプロセスが起こした子孫 (pwsh が打った winget など) も
+//! `taskkill /T /F` で一緒に止める (残った winget・MSI が、後の手順の winget と重ならないように)。UAC で昇格した子孫は止められない。
+//! Windows でないとき (試験) は直の子だけを止める。stdin は渡さない (確認待ちで止まらないように)。
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -182,6 +183,49 @@ pub struct RealSys;
 const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(2);
 /// プロセスが終わった後に、孫の出力を待つ上限 (孫が書き続けても返る)
 const DRAIN_LIMIT: Duration = Duration::from_secs(30);
+/// 時間切れの子孫を止める `taskkill` を待つ上限 (止まらなければ直の子だけを止めて先へ進む)
+const TASKKILL_LIMIT: Duration = Duration::from_secs(10);
+
+/// `taskkill` に渡す、`pid` のプロセスを子孫ごと (`/T`) 強制で (`/F`。pwsh・winget は窓を持たない) 止める引数
+fn kill_tree_args(pid: u32) -> [String; 4] {
+    [
+        "/PID".to_string(),
+        pid.to_string(),
+        "/T".to_string(),
+        "/F".to_string(),
+    ]
+}
+
+impl RealSys {
+    /// 時間切れの子を止めて、終わるのを待つ。Windows は先に `taskkill /PID <pid> /T /F` で子孫ごと止める (子孫は親の pid でたどるので、
+    /// 子が生きているうちに打つ。UAC で昇格した子孫は、権限が無く止められない)。taskkill が見つからない・`TASKKILL_LIMIT` で返らない
+    /// ときと、Windows でないときは、直の子だけを止める
+    fn stop(&self, child: &mut Child) {
+        if cfg!(windows)
+            && let Some(taskkill) = self.which("taskkill").or_else(|| {
+                let p = PathBuf::from(std::env::var_os("SystemRoot")?)
+                    .join("System32")
+                    .join("taskkill.exe");
+                p.is_file().then_some(p)
+            })
+            && let Ok(mut killer) = Command::new(taskkill)
+                .args(kill_tree_args(child.id()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        {
+            let until = Instant::now() + TASKKILL_LIMIT;
+            while matches!(killer.try_wait(), Ok(None)) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = killer.kill();
+            let _ = killer.wait();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
 
 impl Sys for RealSys {
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
@@ -235,8 +279,7 @@ impl Sys for RealSys {
             {
                 let now = Instant::now();
                 if now >= d {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    self.stop(&mut child);
                     drain_ready(&rx, on_line, &mut output, &mut open, spec);
                     return RunResult {
                         exit: Exit::TimedOut,
@@ -416,7 +459,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 本物の口で、stdout と stderr の行を流しながら写しを取り、終了コードを返す
-    //! - 待つ上限を過ぎたら止めて「時間切れ」にする。起こせなければ「起こせなかった」
+    //! - 待つ上限を過ぎたら止めて「時間切れ」にする (Windows は子が起こした孫も taskkill /T で止める)。起こせなければ「起こせなかった」
     //! - ANSI の色を落とす
 
     use super::*;
@@ -540,6 +583,45 @@ mod tests {
         let r = RealSys.run(&spec, &mut |_| {});
         assert_eq!(r.exit, Exit::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    /// 時間切れの子孫を止める taskkill の引数: その pid を、子孫ごと (/T) 強制で (/F)
+    #[test]
+    fn kill_tree_args_name_the_pid_and_the_tree() {
+        assert_eq!(kill_tree_args(4242), ["/PID", "4242", "/T", "/F"]);
+    }
+
+    /// 時間切れなら、子が起こした孫も止める (pwsh が打った winget が残らない)。子の PowerShell が孫の ping (長く待つ) を起こし、孫の
+    /// pid を出してから待つ
+    #[cfg(windows)]
+    #[test]
+    fn times_out_and_stops_grandchildren() {
+        let spec = powershell(
+            "$p = Start-Process -FilePath ping -ArgumentList '-n','120','127.0.0.1' -NoNewWindow -PassThru; [Console]::Out.WriteLine(\"grandchild=$($p.Id)\"); [Console]::Out.Flush(); $p.WaitForExit()",
+        )
+        .timeout(Duration::from_secs(6));
+        let mut grandchild = None;
+        let r = RealSys.run(&spec, &mut |l| {
+            if let Some(p) = l.trim().strip_prefix("grandchild=") {
+                grandchild = p.parse::<u32>().ok();
+            }
+        });
+        assert_eq!(r.exit, Exit::TimedOut, "{:?}", r.output);
+        let pid = grandchild.unwrap_or_else(|| panic!("孫の pid が出ていない: {:?}", r.output));
+        let alive = || {
+            let out = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout)
+                .to_ascii_lowercase()
+                .contains("\"ping.exe\"")
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while alive() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(!alive(), "孫 (ping、pid {pid}) が残っている");
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod build_info;
 pub mod cache;
 pub mod cli;
 pub mod color;
+pub mod console_ctrl;
 pub mod context;
 pub mod fsutil;
 pub mod hooks;
