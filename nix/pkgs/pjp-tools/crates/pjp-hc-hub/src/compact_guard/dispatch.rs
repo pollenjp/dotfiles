@@ -1,9 +1,10 @@
 //! ハブの自動 `/compact` を実行する切り離し裏プロセス (`pjp hub compact-guard auto-compact`)。
 //!
-//! - Orca (`ORCA_TERMINAL_HANDLE`): `orca terminal wait --for tui-idle` で idle 確認後、
+//! - Orca (`ORCA_TERMINAL_HANDLE`): `orca terminal read --screen --json` の画面ポーリングで
+//!   終了済みでないことと連続 2 回の idle 候補 (空プロンプトかつ直上に実行中インジケータ無し) を確認後、
 //!   `orca terminal send --text "/compact" --enter --json` で送信。スラッシュ補完メニューが最初の Enter を
-//!   吸収した可能性を `orca terminal read --screen --json` で確認し、プロンプトに `/compact` が残っていれば
-//!   1 回だけ追撃 Enter を送る。
+//!   吸収した可能性を送信後の `orca terminal read --screen --json` で確認し、プロンプト入力欄に `/compact` が
+//!   残っていれば 1 回だけ追撃 Enter を送る。
 //! - herdr (`HC_TERMINAL_ID`): `hc get` で `state == "live"` かつ `status.state` が `working`/`blocked` 以外に
 //!   なるまで待機後、`hc keys` で `/ c o m p a c t` と `enter` を送信 (`hc send` は `<hc from=...>` で包まれるため
 //!   使わない)。`hc read --lines 0 --json` でプロンプトに `/compact` が残っていれば 1 回だけ `enter` を追撃する。
@@ -24,10 +25,15 @@ const SETTLE_DELAY: Duration = Duration::from_millis(300);
 const KEYS_ENTER_DELAY: Duration = Duration::from_millis(200);
 /// 送信後に入力欄へ `/compact` が残っていないか見直すまでの待ち。
 const VERIFY_DELAY: Duration = Duration::from_millis(500);
-/// Orca の `tui-idle` 待機タイムアウト (ミリ秒)。
-const ORCA_IDLE_TIMEOUT_MS: u64 = 15_000;
+/// Orca 画面ポーリングの最大回数 (500ms × 30 = 15 秒)。
+const ORCA_POLL_ATTEMPTS: usize = 30;
+const ORCA_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Orca 画面ポーリングで idle 確定とみなす連続回数 (ステップ遷移中の誤判定を防ぐ)。
+const ORCA_IDLE_STREAK_REQUIRED: usize = 2;
 /// `orca` CLI 呼び出し自体のタイムアウト。
-const ORCA_CMD_TIMEOUT: Duration = Duration::from_secs(25);
+const ORCA_CMD_TIMEOUT: Duration = Duration::from_secs(15);
+/// プロンプト行直上で実行中インジケータを確認する非空・非区切り線の最大行数。
+const BUSY_LOOKBACK_LINES: usize = 5;
 /// `hc` ポーリングの最大回数 (500ms × 30 = 15 秒)。
 const HC_POLL_ATTEMPTS: usize = 30;
 const HC_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -127,24 +133,47 @@ fn dispatch_orca(handle: &str, exec: &dyn Executor) -> DispatchOutcome {
         return DispatchOutcome::MissingCli;
     };
 
-    let timeout_str = ORCA_IDLE_TIMEOUT_MS.to_string();
-    let wait_cmd = Cmd::new(&bin)
+    let read_cmd = Cmd::new(&bin)
         .args([
             "terminal",
-            "wait",
+            "read",
             "--terminal",
             handle,
-            "--for",
-            "tui-idle",
-            "--timeout-ms",
-            &timeout_str,
+            "--screen",
             "--json",
         ])
         .timeout(ORCA_CMD_TIMEOUT);
-    let Some(wait_out) = exec.run(&wait_cmd) else {
-        return DispatchOutcome::NotIdle;
-    };
-    if !orca_ok(&wait_out) {
+
+    // Orca 上の Antigravity 端末では `terminal wait --for tui-idle` が常にタイムアウトするため、
+    // 画面読み取りポーリングで連続 2 回 idle 候補を確認する (ユーザー入力途中の誤送信も防げる)。
+    let mut idle_streak = 0usize;
+    let mut ready = false;
+    for attempt in 0..ORCA_POLL_ATTEMPTS {
+        if let Some(out) = exec.run(&read_cmd)
+            && let Some(read) = parse_orca_read(&out)
+        {
+            if let Some(status) = read.status.as_deref()
+                && !status.eq_ignore_ascii_case("running")
+            {
+                return DispatchOutcome::NotIdle;
+            }
+            if read.screen.as_deref().is_some_and(screen_is_idle_candidate) {
+                idle_streak += 1;
+                if idle_streak >= ORCA_IDLE_STREAK_REQUIRED {
+                    ready = true;
+                    break;
+                }
+            } else {
+                idle_streak = 0;
+            }
+        } else {
+            idle_streak = 0;
+        }
+        if attempt + 1 < ORCA_POLL_ATTEMPTS {
+            exec.sleep(ORCA_POLL_INTERVAL);
+        }
+    }
+    if !ready {
         return DispatchOutcome::NotIdle;
     }
 
@@ -171,16 +200,6 @@ fn dispatch_orca(handle: &str, exec: &dyn Executor) -> DispatchOutcome {
 
     // スラッシュ補完メニューが最初の Enter を吸った場合のみ 1 回追撃 Enter を送る
     exec.sleep(VERIFY_DELAY);
-    let read_cmd = Cmd::new(&bin)
-        .args([
-            "terminal",
-            "read",
-            "--terminal",
-            handle,
-            "--screen",
-            "--json",
-        ])
-        .timeout(ORCA_CMD_TIMEOUT);
     if let Some(read_out) = exec.run(&read_cmd)
         && let Some(screen) = orca_screen_text(&read_out)
         && prompt_holds_compact(&screen)
@@ -304,7 +323,13 @@ fn orca_ok(out: &Output) -> bool {
     parse_json_object(&out.stdout).is_some_and(|v| v["ok"] == Value::Bool(true))
 }
 
-fn orca_screen_text(out: &Output) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OrcaRead {
+    status: Option<String>,
+    screen: Option<String>,
+}
+
+fn parse_orca_read(out: &Output) -> Option<OrcaRead> {
     if !out.success() {
         return None;
     }
@@ -313,12 +338,35 @@ fn orca_screen_text(out: &Output) -> Option<String> {
         return None;
     }
     let res = &v["result"];
+    let status = res["terminal"]["status"]
+        .as_str()
+        .or_else(|| res["status"].as_str())
+        .map(str::to_owned);
+    let screen = extract_orca_screen(res);
+    if status.is_none() && screen.is_none() {
+        return None;
+    }
+    Some(OrcaRead { status, screen })
+}
+
+fn extract_orca_screen(res: &Value) -> Option<String> {
+    for candidate in [&res["terminal"]["tail"], &res["tail"]] {
+        if let Some(arr) = candidate.as_array()
+            && let Some(lines) = arr.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
+        {
+            return Some(lines.join("\n"));
+        }
+    }
     for key in ["screen", "text", "output", "content"] {
         if let Some(s) = res[key].as_str() {
             return Some(s.to_owned());
         }
     }
     res.as_str().map(str::to_owned)
+}
+
+pub(crate) fn orca_screen_text(out: &Output) -> Option<String> {
+    parse_orca_read(out).and_then(|r| r.screen)
 }
 
 fn parse_json_object(stdout: &str) -> Option<Value> {
@@ -330,13 +378,37 @@ fn parse_json_object(stdout: &str) -> Option<Value> {
     serde_json::from_str(text.get(start..=end)?).ok()
 }
 
-/// 画面の最後のプロンプト行 (`>`・`❯`・`›`) 以降に `/compact` が残っているか判定する。
-pub fn prompt_holds_compact(screen: &str) -> bool {
+/// 画面テキストから TUI が入力待ち (idle 候補) か判定する。
+///
+/// 以下のすべてを満たすとき `true` を返す:
+/// 1. 最後のプロンプト行 (`>` / `❯` / `›`) が存在し、入力欄が空である
+///    (プロンプト行の末尾にも複数行入力の続き行にもテキストが無い)。
+/// 2. 最後のプロンプト行より上の直近 [`BUSY_LOOKBACK_LINES`] 行 (空行・区切り線除く) に
+///    実行中インジケータ (点字スピナー・`esc to cancel`/`interrupt`・`Generating...` 等) が無い。
+pub fn screen_is_idle_candidate(screen: &str) -> bool {
     let lines: Vec<&str> = screen.lines().collect();
-    let Some(start) = lines.iter().rposition(|l| is_prompt_line(l)) else {
+    let Some((prompt_idx, composer)) = locate_composer(&lines) else {
         return false;
     };
-    let tail: String = lines[start..]
+    if !composer_is_empty(composer) {
+        return false;
+    }
+    let has_busy = lines[..prompt_idx]
+        .iter()
+        .rev()
+        .filter(|l| !l.trim().is_empty() && !is_divider_line(l))
+        .take(BUSY_LOOKBACK_LINES)
+        .any(|l| line_has_busy_indicator(l));
+    !has_busy
+}
+
+/// 画面の最後のプロンプト入力欄 (`>`・`❯`・`›` から区切り線・フッターまで) に `/compact` が残っているか判定する。
+pub fn prompt_holds_compact(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some((_, composer)) = locate_composer(&lines) else {
+        return false;
+    };
+    let tail: String = composer
         .iter()
         .flat_map(|l| l.chars())
         .filter(|c| !c.is_whitespace() && !is_box_frame(*c))
@@ -344,11 +416,93 @@ pub fn prompt_holds_compact(screen: &str) -> bool {
     tail.contains("/compact")
 }
 
+/// 最後のプロンプト行の行番号と、入力欄に属する行スライスを返す。
+///
+/// プロンプト行の次行以降は、区切り線またはフッター行 (タイマー・ステータスバー) が
+/// 現れた時点で入力欄の終わりとみなす。
+fn locate_composer<'a>(lines: &'a [&'a str]) -> Option<(usize, &'a [&'a str])> {
+    let start = lines.iter().rposition(|l| is_prompt_line(l))?;
+    let mut end = start + 1;
+    while end < lines.len() {
+        let line = lines[end];
+        if is_divider_line(line) || is_footer_line(line) {
+            break;
+        }
+        end += 1;
+    }
+    Some((start, &lines[start..end]))
+}
+
+fn composer_is_empty(composer: &[&str]) -> bool {
+    let Some((first, rest)) = composer.split_first() else {
+        return false;
+    };
+    let after_prefix = first.trim_start_matches(|c: char| c.is_whitespace() || is_box_frame(c));
+    let mut chars = after_prefix.chars();
+    if !chars.next().is_some_and(|c| matches!(c, '>' | '❯' | '›')) {
+        return false;
+    }
+    if chars.any(|c| !c.is_whitespace() && !is_box_frame(c)) {
+        return false;
+    }
+    rest.iter()
+        .all(|l| l.chars().all(|c| c.is_whitespace() || is_box_frame(c)))
+}
+
+fn line_has_busy_indicator(line: &str) -> bool {
+    if line.chars().any(|c| ('\u{2800}'..='\u{28FF}').contains(&c)) {
+        return true;
+    }
+    let lower = line.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "esc to cancel",
+        "esc to interrupt",
+        "generating...",
+        "generating\u{2026}",
+        "compacting conversation",
+        "running command...",
+        "running command\u{2026}",
+        "loading...",
+        "loading\u{2026}",
+        "thinking...",
+        "thinking\u{2026}",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
 fn is_prompt_line(line: &str) -> bool {
     let rest = line.trim_start_matches(|c: char| c.is_whitespace() || is_box_frame(c));
     let mut chars = rest.chars();
     chars.next().is_some_and(|c| matches!(c, '>' | '❯' | '›'))
-        && chars.next().is_none_or(char::is_whitespace)
+        && chars
+            .next()
+            .is_none_or(|c| c.is_whitespace() || is_box_frame(c))
+}
+
+fn is_horizontal_rule_char(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '=' | '_' | '─' | '━' | '═' | '┄' | '┅' | '┈' | '┉' | '╌' | '╍'
+    )
+}
+
+fn is_divider_line(line: &str) -> bool {
+    let mut rule_count = 0usize;
+    for c in line.chars() {
+        if is_horizontal_rule_char(c) {
+            rule_count += 1;
+        } else if !c.is_whitespace() && !is_box_frame(c) {
+            return false;
+        }
+    }
+    rule_count >= 3
+}
+
+fn is_footer_line(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(|c: char| c.is_whitespace() || is_box_frame(c));
+    trimmed.starts_with('●')
+        || trimmed.starts_with('📄')
+        || (trimmed.contains(" · ") && trimmed.contains("% left"))
 }
 
 fn is_box_frame(c: char) -> bool {
