@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **Windows のハブで `pjp child new --on local` (と `restart`) が、名前のアカウント (`~/.claude-<名前>` のハブの既定) の子を立てる前の確かめで `cannot start sh: program not found` で落ちていたのを直しました。** 子のマシンが Windows の手元なら、名前のアカウントの用意を `sh` を使わずに見ます: launcher `claude-<名前>.exe` を PATH か `%LOCALAPPDATA%\dotfiles\bin` で探して絶対パスで起こし、`claude-account` (同じ置き場) があれば `hc exec -- <claude-account> check <名前>` を直に打ち、無ければ `%USERPROFILE%\.claude-<名前>\.credentials.json`・`%USERPROFILE%\.config\claude-accounts\<名前>.env` の有る無しで見ます。止まるときの手は Windows の形で出します。素の claude の子 (`--account default`) も、Windows の手元で `claude-account` があれば、Linux と同じく `claude-account check default` で用意を確かめるようにしました (前は確かめずに立てていました)。skill `pjp-hc-child` の `references/delegate.md` も揃えました。反映は、Windows で `dotfiles --self-update apply` (手順 `pjp-tools` が `pjp-child.exe` を置き直します)、Linux で `~/dotfiles/setup --update` (skill の文書) です。
+
 ## 1.13.0 — 2026-12-18
 
 - **エージェントの共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) に、節「参照する repo を読む前に最新にする」を足しました。** ほかの repo の checkout を読んで答えるときは、読む直前に fetch し、既定の branch にいて変更が無く fast-forward できれば `merge --ff-only` で進めてから読み、それ以外は作業ツリーに触らず `origin/<既定の branch>` を `git show`・`git grep`・`git log` で読みます (fetch が落ちたら、手元の HEAD とその日時を添えて古いかもしれないと答えます)。skill `pjp-hc-hub` の「2. 子を立てずに済むとき」の「checkout を最新にするための `git fetch`・`git pull` は打たない」を、この決まりと `hc exec` で子のマシンの checkout を読むときの打ち方に書き換えました (`pjp-orca-hub`・`pjp-t3-hub` は 2. をそのまま参照します)。反映は、Linux で `~/dotfiles/setup --update`、Windows で `dotfiles --self-update apply` です。

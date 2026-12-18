@@ -10,7 +10,8 @@
 //! - hc の子は core の env で起きるので、core を立てた会話のアカウントの env が紛れうる。どの子も [`CLEARED_ENV`] を外して立てる
 //! - 名前のアカウントは、立てる前に子のマシンで launcher があるかと、アカウントの用意 (ログイン) ができているかを確かめる。
 //!   用意は、子のマシンに claude-account (dotfiles のアカウントのコマンド) があればその `check` の答えで ([`ask_claude_account`])、
-//!   無ければファイルの有る無しで見る ([`KINDS`])。だめなら worktree・space を作る前に止まり、素の claude に黙って落とさない
+//!   無ければファイルの有る無しで見る ([`KINDS`])。だめなら worktree・space を作る前に止まり、素の claude に黙って落とさない。
+//!   子のマシンが Windows の手元なら、sh を使わずに同じことを見る ([`ready_local_windows`])
 //! - 素の claude の子も、子のマシンに claude-account があれば `check default` で用意を確かめる ([`ask_default`]。dotfiles-private の
 //!   ADR 123 §2 H)。default を知らない古い claude-account (終了コード 2) と、claude-account の無いマシンは、今までどおり確かめずに立てる
 
@@ -200,6 +201,8 @@ struct Kind {
     what: &'static str,
     /// どの種類の用意も無いときに出す手 (`{}` はアカウントの名前)。
     fix: &'static str,
+    /// [`Kind::fix`] の、子のマシンが Windows の手元のときの形。
+    windows_fix: &'static str,
 }
 
 /// アカウントの用意の見分け方 (子のマシンに claude-account が無いときだけ使う。あれば [`ask_claude_account`])。どれか 1 つのファイルが
@@ -211,6 +214,7 @@ const KINDS: &[Kind] = &[
         file: ".claude-{}/.credentials.json",
         what: "/login のアカウント",
         fix: "/login のアカウントなら、子のマシンの端末で claude-{} を起こして /login する (ユーザーの手)",
+        windows_fix: "/login のアカウントなら、このマシンの PowerShell で claude-{} を起こして /login する (ユーザーの手)",
     },
     // token のアカウント (launcher は dotfiles が用意し、このファイルの token を CLAUDE_CODE_OAUTH_TOKEN で渡す。/login の資格情報は
     // 持たない)。ファイルの置き場は dotfiles の launcher と合わせてある (2026-11-19 に指揮役が知らせた)。中身の形 (token の値そのもの・
@@ -220,6 +224,7 @@ const KINDS: &[Kind] = &[
         file: ".config/claude-accounts/{}.env",
         what: "token のアカウント",
         fix: "token のアカウントなら、子のマシンの端末で claude-{} を一度起こし、出る案内どおりに ~/.config/claude-accounts/{}.env に token を置く (ユーザーの手)",
+        windows_fix: "token のアカウントなら、このマシンの PowerShell で claude-{} を一度起こし、出る案内どおりに %USERPROFILE%\\.config\\claude-accounts\\{}.env に token を置く (ユーザーの手)",
     },
 ];
 
@@ -302,16 +307,18 @@ const OR_NAMED: &str =
     "  - --account <名前> で、子のマシンで用意のできた名前のアカウント (claude-<名前>) で立てる";
 
 /// 子のマシンで起こすものを決める。既定は probe で見つけた claude (無ければ止まる)。子のマシンに claude-account があれば
-/// (`claude_account`。probe で見つけた場所)、素の claude の用意も `check default` で確かめる。名前のアカウントは、launcher と用意を
-/// 子のマシンで確かめ、だめなら止まる (worktree・space を作る前と、`restart` で前の端末を終える前に呼ぶ)。
+/// (`pr.claude_account`。probe で見つけた場所)、素の claude の用意も `check default` で確かめる。名前のアカウントは、launcher と用意を
+/// 子のマシンで確かめ、だめなら止まる (worktree・space を作る前と、`restart` で前の端末を終える前に呼ぶ)。子のマシンが Windows の
+/// 手元 (`pr.windows`) なら sh を使わずに確かめる ([`ready_local_windows`]。hc の core の PATH に sh は無い)。
 pub(super) fn ready(
+    r: &dyn Runner,
     hc: &Hc<'_>,
     m: Option<&str>,
-    claude: &str,
-    claude_account: &str,
+    pr: &super::Probe,
     account: &Account,
 ) -> Result<Ready> {
     let machine = m.unwrap_or("local");
+    let (claude, claude_account) = (pr.claude.as_str(), pr.claude_account.as_str());
     let name = match account {
         Account::Default if claude.is_empty() => {
             return Err(Error::failure(format!(
@@ -331,6 +338,9 @@ pub(super) fn ready(
         }
         Account::Named(n) => n,
     };
+    if pr.windows {
+        return ready_local_windows(r, hc, pr, name);
+    }
     let script = probe_script();
     let out = hc.exec(m, None, 60, &["sh", "-c", &script, "sh", name])?;
     if !out.ok() {
@@ -399,6 +409,90 @@ pub(super) fn ready(
     }
     Ok(Ready {
         program: found.launcher,
+        note: Some(format!(
+            "子のマシンに {}の用意がある",
+            kinds.iter().map(|k| k.what).collect::<Vec<_>>().join("と ")
+        )),
+    })
+}
+
+/// Windows の手元の、dotfiles の exe の置き場 (止まるときの文に出す。dotfiles の Windows の runner の手順 claude-accounts が置く)。
+const WINDOWS_BIN: &str = r"%LOCALAPPDATA%\dotfiles\bin";
+
+/// 子のマシンが Windows の手元 (`--on local` でハブが Windows) のときの名前のアカウントの用意。Linux の [`probe_script`] と同じことを、
+/// sh を使わずに env・PATH・fs と `hc exec -- <claude-account> check <名前>` で見る:
+///
+/// - launcher `claude-<名前>.exe` は PATH → [`WINDOWS_BIN`] で探し、絶対パスで起こす (dotfiles の runner は置き場をユーザーの PATH に
+///   足すが、足す前に立てた herdr-app の hc の core の PATH には無い。launcher は自分の PATH で claude.exe を探すので、claude.exe も要る)
+/// - 用意は、claude-account (`pr.claude_account`。同じ置き場の exe) があればその `check` の答えで、無ければ [`KINDS`] のファイルの
+///   有る無しで見る (Linux と同じ見分け)
+fn ready_local_windows(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    pr: &super::Probe,
+    name: &str,
+) -> Result<Ready> {
+    let other = OR_DEFAULT;
+    let launcher = super::local_windows_dotfiles_exe(r, &pr.home, &format!("claude-{name}"));
+    // claude-account があれば、用意の見分けはその答えに任せる (知らない名前も、launcher の有る無しより先に答えを出す)
+    let asked = if pr.claude_account.is_empty() {
+        None
+    } else {
+        Some(ask_claude_account(hc, None, &pr.claude_account, name)?)
+    };
+    if launcher.is_empty() {
+        return Err(Error::failure(format!(
+            "子のマシン (local) に claude-{name}.exe がありません (PATH にも {WINDOWS_BIN} にも無い)。次のどちらかをしてから打ち直す:\n  \
+             - dotfiles apply (手順 claude-accounts) で claude-{name}.exe を置く (既定の personal・work でない名前は、PowerShell で \
+             claude-account add {name} --mode subscription (か --mode token) を打って足す)\n{other}"
+        )));
+    }
+    if pr.claude.is_empty() {
+        return Err(Error::failure(format!(
+            "子のマシン (local) の PATH に claude.exe がありません (claude-{name}.exe は PATH の claude.exe を起こす)。\
+             次のどちらかをしてから打ち直す:\n  \
+             - Claude Code (claude.exe) を入れ、herdr-app を上げ直して PATH を読み直させる (ユーザーの手)\n{other}"
+        )));
+    }
+    if let Some(note) = asked {
+        return Ok(Ready {
+            program: launcher,
+            note: Some(note),
+        });
+    }
+    let home = std::path::Path::new(&pr.home);
+    let kinds: Vec<&Kind> = KINDS
+        .iter()
+        .filter(|k| {
+            k.file
+                .replace("{}", name)
+                .split('/')
+                .fold(home.to_path_buf(), |p, c| p.join(c))
+                .exists()
+        })
+        .collect();
+    if kinds.is_empty() {
+        let files: Vec<String> = KINDS
+            .iter()
+            .map(|k| {
+                format!(
+                    r"%USERPROFILE%\{}",
+                    k.file.replace("{}", name).replace('/', r"\")
+                )
+            })
+            .collect();
+        let fixes: Vec<String> = KINDS
+            .iter()
+            .map(|k| format!("  - {}", k.windows_fix.replace("{}", name)))
+            .collect();
+        return Err(Error::failure(format!(
+            "子のマシン (local) の claude-{name} は用意ができていません ({} も無い)。次のどれかをしてから打ち直す:\n{}\n{other}",
+            files.join(" も "),
+            fixes.join("\n")
+        )));
+    }
+    Ok(Ready {
+        program: launcher,
         note: Some(format!(
             "子のマシンに {}の用意がある",
             kinds.iter().map(|k| k.what).collect::<Vec<_>>().join("と ")
