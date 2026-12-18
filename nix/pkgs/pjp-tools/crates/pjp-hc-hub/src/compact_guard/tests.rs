@@ -801,6 +801,39 @@ fn screen_idle_and_prompt_holds_compact_edge_cases() {
         assert!(!dispatch::screen_is_idle_candidate(&busy), "{indicator}");
     }
 
+    // モード切替時の空入力欄プレースホルダ (単一行・折り返し複数行・大小文字混在) -> アイドル扱い
+    let auto_mode_idle = [
+        "  最後の応答テキストです。",
+        "────────────────────────────────────────────────────────────",
+        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+    .join("\n");
+    assert!(dispatch::screen_is_idle_candidate(&auto_mode_idle));
+    assert!(!dispatch::prompt_holds_compact(&auto_mode_idle));
+
+    let wrapped_mode_idle = [
+        "  最後の応答テキストです。",
+        "────────────────────────────────────────────────────────────",
+        "> Plan mode: read-only exploration",
+        "  (Shift+Tab to cycle)",
+        "────────────────────────────────────────────────────────────",
+        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+    ]
+    .join("\n");
+    assert!(dispatch::screen_is_idle_candidate(&wrapped_mode_idle));
+
+    // プレースホルダに似たユーザー入力は誤ってアイドル扱いにしない
+    for typing in [
+        "> draft message",
+        "> How does (shift+tab to cycle)",
+        "> Auto mode: edits (shift+tab to cycle) extra",
+    ] {
+        let screen = format!("  前の応答です。\n────────────\n{typing}\n────────────\n");
+        assert!(!dispatch::screen_is_idle_candidate(&screen), "{typing}");
+    }
+
     // 入力欄が空で区切り線の下のヒントに /compact がある場合 -> 追撃 Enter しない
     let footer_hint = [
         "────────────────────────────────────────────────────────────",
@@ -989,6 +1022,44 @@ fn dispatch_orca_aborts_when_busy_or_user_typing() {
             "{label}: send should not be called"
         );
     }
+}
+
+#[test]
+fn dispatch_orca_sends_when_idle_with_mode_placeholder() {
+    let reads = RefCell::new(0usize);
+    let exec = FakeExec::new(&["orca"], move |argv| {
+        if argv.iter().any(|a| a == "read") {
+            let mut n = reads.borrow_mut();
+            *n += 1;
+            if *n <= 2 {
+                ok_out(&orca_read_tail_json(
+                    "running",
+                    &[
+                        "  最後の応答テキストです。次の確認を待ちます。",
+                        "────────────────────────────────────────────────────────────",
+                        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+                        "────────────────────────────────────────────────────────────",
+                        "📄top · Gemini 4 Neon (High) · sample-wt · owner/sample-repo · 48% left",
+                    ],
+                ))
+            } else {
+                ok_out(&orca_read_tail_json("running", &sample_compacting_tail()))
+            }
+        } else {
+            ok_out(r#"{"ok":true,"result":{}}"#)
+        }
+    });
+    let r = dispatch::run(
+        &dispatch::Options {
+            backend: Backend::Orca,
+            target: "term_9".to_owned(),
+        },
+        &exec,
+    );
+    assert_eq!(r, DispatchOutcome::Sent);
+    let calls = exec.calls();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[2].contains(&"/compact".to_owned()));
 }
 
 #[test]

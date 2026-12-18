@@ -442,11 +442,48 @@ fn composer_is_empty(composer: &[&str]) -> bool {
     if !chars.next().is_some_and(|c| matches!(c, '>' | '❯' | '›')) {
         return false;
     }
-    if chars.any(|c| !c.is_whitespace() && !is_box_frame(c)) {
+
+    let mut bodies = Vec::new();
+    let first_body = chars
+        .as_str()
+        .trim_matches(|c: char| c.is_whitespace() || is_box_frame(c));
+    if !first_body.is_empty() {
+        bodies.push(first_body);
+    }
+    for line in rest {
+        let body = line.trim_matches(|c: char| c.is_whitespace() || is_box_frame(c));
+        if !body.is_empty() {
+            bodies.push(body);
+        }
+    }
+    if bodies.is_empty() {
+        return true;
+    }
+    is_mode_placeholder(&bodies.join(" "))
+}
+
+/// 空の入力欄に表示される `agy` のモード切替プレースホルダかを判定する。
+///
+/// 例: `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`。
+/// 狭い端末で折り返されて複数行になっても判定できるよう、空白を除いた小文字形で
+/// 先頭の `<word>mode:` と末尾の `(shift+tabtocycle)` の両方を確かめる。
+fn is_mode_placeholder(text: &str) -> bool {
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if !compact.ends_with("(shift+tabtocycle)") {
         return false;
     }
-    rest.iter()
-        .all(|l| l.chars().all(|c| c.is_whitespace() || is_box_frame(c)))
+    let Some((head, _)) = compact.split_once(':') else {
+        return false;
+    };
+    head.ends_with("mode")
+        && head.len() <= 24
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_'))
 }
 
 fn line_has_busy_indicator(line: &str) -> bool {
