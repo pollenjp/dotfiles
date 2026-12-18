@@ -229,7 +229,7 @@ impl Step for PinUpdates {
         skip_if_checked(check_outcomes)
     }
 
-    /// gh を入れる・上げる bootstrap が変えたら、確かめ直す (gh が無い・古いときの行が変わる)
+    /// gh を上げる bootstrap が変えたら、確かめ直す (gh が無い・ログインしていないときの行が変わる)
     fn apply_after_steps(&self) -> &'static [&'static str] {
         &["bootstrap"]
     }

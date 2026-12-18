@@ -258,7 +258,8 @@ impl Step for Bootstrap {
     }
 
     /// 書くのは -Check が -Upgrade で上げると出したとき (`upgrade_outcomes` の apply) だけで、そのときの行は「上げた」や上げなかったわけに
-    /// 変わる。版が読めずに Phase 2 で流した (`apply_decision` の Run) が、同じ行のままなら何も上げていない (下流の手順に確かめ直させない)
+    /// 変わる。版が読めずに Phase 2 で流した (`apply_decision` の Run) が、同じ行のままなら何も上げていない (下流の手順に確かめ直させない)。
+    /// 上げなかったわけの行でも変えたとみる (-Upgrade は道具の 1 つでも上げなければ 1 で終わり、ほかの道具を上げた行は締めの表に出ない)
     fn apply_changed(&self, checked: &[Outcome], applied: &[Outcome]) -> bool {
         changed_unless_same(checked, applied)
     }

@@ -134,7 +134,8 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
 /// - `jobs <= 1` のときは従来の 1 フェーズ直列実行 (`execute`。共有キャッシュを使わない)
 /// - `jobs > 1` かつ `Mode::Check`・`Mode::DryRun`: 並列実行 + 共有キャッシュ (`execute_parallel`)
 /// - `jobs > 1` かつ `Mode::Apply { force }`: 2 フェーズ実行 (`execute_two_phase_apply`:
-///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可・上流が変えた下流のみ従来の直列 `Mode::Apply { force }`)
+///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可の手順と、上流が変えたので確かめ直して
+///   直すことがあった下流だけを、従来の直列 `Mode::Apply { force }`)
 pub fn execute_with_jobs(
     ctx: &mut Ctx,
     mode: Mode,
@@ -337,8 +338,12 @@ fn run_parallel_slots(
         .collect()
 }
 
+/// 進み具合の 1 行の桁の数の上限。端末の幅より長いと折り返し、`\r` で行の頭に戻っても前の行が残る (狭いペインでも 1 行に収める)
+const PROGRESS_MAX_WIDTH: usize = 60;
+
 /// 進み具合の 1 行 (`確かめている: 37/112 手順 (並列 6・8 秒) 待ち: pin-updates`)。「待ち」は、まだ終わっていない手順のうち、いちばん前に
-/// 始めたもの (終わりの近くで残る遅い手順が分かる)
+/// 始めたもの (終わりの近くで残る遅い手順が分かる)。`PROGRESS_MAX_WIDTH` 桁に収まらなければ、待ちの id の後ろを `..` で切る
+/// (id は ASCII)
 fn progress_text(
     done: usize,
     total: usize,
@@ -348,7 +353,16 @@ fn progress_text(
 ) -> String {
     let mut s = format!("確かめている: {done}/{total} 手順 (並列 {jobs}・{secs} 秒)");
     if let Some(id) = waiting {
-        s.push_str(&format!(" 待ち: {id}"));
+        let head = " 待ち: ";
+        let room = PROGRESS_MAX_WIDTH.saturating_sub(display_width(&s) + display_width(head));
+        if id.len() <= room {
+            s.push_str(head);
+            s.push_str(id);
+        } else if room > 2 {
+            s.push_str(head);
+            s.push_str(&id[..room - 2]);
+            s.push_str("..");
+        }
     }
     s
 }
@@ -1333,6 +1347,15 @@ mod tests {
             progress_text(2, 2, 6, 3, None),
             "確かめている: 2/2 手順 (並列 6・3 秒)"
         );
+        // 長い id は後ろを切って、行を PROGRESS_MAX_WIDTH 桁に収める (狭いペインで折り返さない)
+        let long = progress_text(105, 112, 16, 125, Some("codex-herdr-app-skill-long-name"));
+        assert!(display_width(&long) <= PROGRESS_MAX_WIDTH, "{long}");
+        assert!(long.contains(" 待ち: codex-"), "{long}");
+        assert!(long.ends_with(".."), "{long}");
+        for id in ["claude-skill-overrides", "herdr-app-pjp-spaces"] {
+            let t = progress_text(105, 112, 16, 125, Some(id));
+            assert!(display_width(&t) <= PROGRESS_MAX_WIDTH, "{t}");
+        }
     }
 
     /// 並列実行の共有キャッシュにより、複数ステップからの `user_path::read` / `user_env::read_user_env` の外部プロセス起動が各 1 回に集約される
