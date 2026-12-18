@@ -801,10 +801,11 @@ mod tests {
     fn spawn_detached_runs_without_waiting() {
         let t = TempDir::new("spawn-detached");
         let marker = t.path().join("done.txt");
+        // Windows の cmd /C は Rust std が付けた \" を解かないので、引用符を使わず cwd と相対名で書く
         let cmd = if cfg!(windows) {
-            shell(&format!("echo ok > \"{}\"", marker.display()))
+            shell("echo ok > done.txt").cwd(t.path())
         } else {
-            shell(&format!("printf ok > '{}'", marker.display()))
+            shell("printf ok > done.txt").cwd(t.path())
         };
         spawn_detached(&cmd).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
