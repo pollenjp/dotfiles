@@ -917,8 +917,8 @@ impl HostValues {
 const REMOVED_GROUPS: [&str; 3] = ["personal", "company", "client"];
 
 /// 道具の switch `pjpPrivateRepos` (pollenjp の private な repo (dotfiles-private・agent-skills-private) を使うホストか)。Nix の option を
-/// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら ssh-config・port-forward と google-ime の辞書は流さず、
-/// 手順 bootstrap は `-Private` を付けずに確かめる・古い Git と gh を上げる (ADR 111)。on にするには `windowsGh` も要る
+/// 持たない runner だけの道具 (`nix/lib/groups.nix` の runnerOnlyTools)。off なら ssh-config・port-forward と google-ime の非公開の辞書は流さず
+/// (google-ime は公開の辞書の語を足すだけにする)、手順 bootstrap は `-Private` を付けずに確かめる・古い Git と gh を上げる (ADR 111)。on にするには `windowsGh` も要る
 pub const PJP_PRIVATE_REPOS: &str = "pjpPrivateRepos";
 
 /// 道具の switch `windowsGh` (Windows で GitHub CLI (gh) の導入とログインを使うホストか。社用アカウントだけの PC を含む)。Nix の option を

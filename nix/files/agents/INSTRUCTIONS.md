@@ -56,6 +56,25 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
   hook の時点では中身が決まらないので止まり、確かめを飛ばす口でも通らない)
 <!-- @end -->
 
+## 参照する repo を読む前に最新にする
+
+ほかの repo の checkout (ghq の clone など) を読んで答える・調べるときは、読む直前に origin の既定の branch に追いつかせる
+(ユーザーの指示 2026-12-17。手元の clone が数十 commit 古いまま読み、古い中身をもとに誤った答えを出したため)。
+
+- 対象は読むために開く checkout。自分が作業している worktree (自分の branch) と、`gh` で GitHub から直に読むときは対象外
+- まず fetch する: `git -C <checkout> gh fetch origin` (GitHub へ gh の資格情報で出る。`git gh` の無いマシンでは
+  `git -C <checkout> fetch origin`)。既定の branch は `git -C <checkout> rev-parse --abbrev-ref origin/HEAD` で引く
+  (`origin/main` の形。以下 `<ref>`。引けなければ `origin/main`)。以下の git も `-C <checkout>` を付けて打つ
+- 既定の branch にいて、追跡されたファイルに変更が無く (`git status --porcelain --untracked-files=no` が空)、HEAD が `<ref>` の
+  祖先 (`git merge-base --is-ancestor HEAD <ref>`) なら、`git merge --ff-only <ref>` で進めてから、ふつうに読む
+- それ以外 (別の branch にいる・変更が残っている・fast-forward できない) は作業ツリーに触らず (pull・switch・stash・reset を
+  しない)、`<ref>` を `git show <ref>:<path>`・`git grep <pat> <ref>`・`git log <ref>`・`git ls-tree -r --name-only <ref>` で読む。
+  答えには「`<ref>` (<短い SHA>) で読んだ」と書く
+- fetch が落ちた (オフライン・認証) ら手元をそのまま読み、答えに「fetch できず、手元 (<短い SHA>・<その commit の日時>) を
+  読んだ。古いかもしれない」と書く
+- 1 つの問いの中で続けて読むなら、fetch は最初の 1 回でよい。次の問いで読み直すときは打ち直す
+- 素の `git pull` は打たない (別の branch・変更の残った checkout で止まり、ほかの会話が使う作業ツリーを動かす)
+
 ## 同梱 script の依存ツール
 
 skill や repo に script を足し、その script が手元に無い外部ツールを要求するとき、

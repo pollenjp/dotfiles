@@ -148,8 +148,12 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
 
 - 会話メモの節 (`type: "memo"`。下の「メモ (会話中のふとした情報)」) は、頭のコメントに `// メモ (type "memo"):` の字がある mod から (次の 1 行の `memo: True`)。`memo: False` の古い mod では `memo` の節は「知らない節」と出る。False の間は同じ節の「`memo` を知らない mod のとき」のとおり、`work` のすぐ下に `markdown` 節で書く。True になったら次の書き込みから `type: "memo"` に切り替える
 
+- 問いのペインの「全部推奨」(答えの欄のボタンの組の頭。推奨のある問いごとに推奨を選び、送りはしない。mod の `main.js` の頭のコメントの
+  「全部推奨」) は、それを足した後の mod から。頭のコメントに `// 全部推奨:` の字が無ければ (次の 1 行の `全部推奨: False`)、ユーザーは推奨を
+  問いごとに押して選ぶ。ハブの書き方は変わらない (どちらの mod でも `recommended` を付ける)。ユーザーにボタンの有る無しを答えるときだけ見る
+
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))  全部推奨: $($h.Contains('// 全部推奨:'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
@@ -738,7 +742,9 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
 - 問いと節には、書き換えても変えない id を付ける (選んだ答えと開け閉めを id で覚えている。id の無い節は題で覚えるので、題と位置を一度に
   替えると覚えが切れる)。消す印の × は id のある節にだけ
   出るので、どの節にも付ける。印のファイルにある id は、新しい中身の節に使わない (「節を消す印 (×)」)
-- 推す選択肢は先頭に置いて `recommended` を付ける (「推奨」の札が付くだけで、選んだ状態にはならない)
+- 推す選択肢は先頭に置いて `recommended` を付ける (「推奨」の札が付く。書いただけでは選んだ状態にならないが、ユーザーは問いのペインの
+  「全部推奨」で、推奨のある問いの推奨をまとめて選べる (送りはしない。2 つ以上付けた問いは先頭を選ぶ。`全部推奨: True` の mod。「当てる順と、
+  古い mod のとき」))
 - answer は「何を -> どうする」の形で、それだけで読める 1 行の文にする (例 `#12 -> merge する`。改行を入れない)。無いと
   `<short> -> <label>` になる。問いが複数なら、問いの順に 1 つ 1 行で、改行でつないだ 1 つの発言として届く (「答えが届いたら」)
 - markdown の文 (markdown の節の text と問いの body) で使えたのは太字・箇条書き (空白 2 つで下げた入れ子も。親が「•」、子が「◦」で

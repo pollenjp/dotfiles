@@ -590,6 +590,107 @@ pub fn dictionary_digest(storage: &Message) -> Result<String, TextError> {
     Ok(sha256_hex(&s.encode()))
 }
 
+/// 語の見分け方 (読み・単語・品詞。コメントは見ない。品詞の無い語は名詞)
+fn entry_key(e: &Message) -> (Vec<u8>, Vec<u8>, i32) {
+    (
+        e.get_bytes("key").unwrap_or_default().to_vec(),
+        e.get_bytes("value").unwrap_or_default().to_vec(),
+        e.get_i32("pos").unwrap_or(DEFAULT_POS),
+    )
+}
+
+/// 足すだけの結果。
+#[derive(Debug)]
+pub struct Added {
+    /// 足した後の UserDictionaryStorage (足す語が無ければ元のまま)
+    pub storage: Message,
+    /// 足した語の数
+    pub words: usize,
+    /// 新しく作った辞書の名前
+    pub created: Vec<String>,
+}
+
+/// Windows 側の辞書 (`windows`。user_dictionary.db が無ければ None) に、公開の辞書 (`public`。テキストから組み立てたもの) の語のうち無いものを
+/// 足す (pjpPrivateRepos が off のホスト)。消さない・書き換えない (コメントの違いも見ない)。足す先は同じ名前の辞書 (無ければ大文字小文字だけが
+/// 違う辞書、それも無ければ作る。id は名前から作り、ほかの辞書と重なれば 1 ずつずらす)。手で作った辞書と語には触らない
+pub fn add_public_words(windows: Option<&Message>, public: &Message) -> Result<Added, TextError> {
+    let mut storage = windows
+        .cloned()
+        .unwrap_or_else(|| Message::new(&pb::STORAGE));
+    let mut dicts: Vec<Message> = storage
+        .values("dictionaries")
+        .iter()
+        .map(|d| msg(d).clone())
+        .collect();
+    let name_of = |d: &Message| d.get_bytes("name").unwrap_or_default().to_vec();
+    let mut words = 0;
+    let mut created = Vec::new();
+    for pv in public.values("dictionaries") {
+        let p = msg(pv);
+        let pname = name_of(p);
+        let found = dicts.iter().position(|d| name_of(d) == pname).or_else(|| {
+            let want = fold(&String::from_utf8_lossy(&pname));
+            dicts
+                .iter()
+                .position(|d| std::str::from_utf8(&name_of(d)).is_ok_and(|n| fold(n) == want))
+        });
+        let i = match found {
+            Some(i) => i,
+            None => {
+                if dicts.len() >= MAX_DICTIONARIES {
+                    return err(format!(
+                        "辞書を作れない (Windows 側に辞書が {} 個あり、Mozc の上限は {MAX_DICTIONARIES} 個)",
+                        dicts.len()
+                    ));
+                }
+                let name = String::from_utf8_lossy(&pname).into_owned();
+                let mut id = dictionary_id(&name);
+                while dicts.iter().any(|d| d.get("id") == Some(&Value::U64(id))) {
+                    id = id.wrapping_add(1).max(1);
+                }
+                let mut d = Message::new(&pb::USER_DICTIONARY);
+                d.set("id", Value::U64(id));
+                d.set("name", Value::Bytes(pname.clone()));
+                dicts.push(d);
+                created.push(name);
+                dicts.len() - 1
+            }
+        };
+        let d = &mut dicts[i];
+        let mut have: Vec<(Vec<u8>, Vec<u8>, i32)> = d
+            .values("entries")
+            .iter()
+            .map(|e| entry_key(msg(e)))
+            .collect();
+        for ev in p.values("entries") {
+            let k = entry_key(msg(ev));
+            if have.contains(&k) {
+                continue;
+            }
+            if have.len() >= MAX_ENTRIES {
+                return err(format!(
+                    "辞書 {} に語を足せない (Mozc の上限は {MAX_ENTRIES} 個)",
+                    py_repr(&String::from_utf8_lossy(&pname))
+                ));
+            }
+            d.push("entries", ev.clone());
+            have.push(k);
+            words += 1;
+        }
+    }
+    if words > 0 || !created.is_empty() {
+        storage.clear("dictionaries");
+        for d in dicts {
+            storage.push("dictionaries", Value::Msg(d));
+        }
+    }
+    Ok(Added {
+        storage,
+        words,
+        created,
+    })
+}
+
 // ------------------------------------------------------------------ ファイル
 
 /// UTF-8 で読み、改行を LF にそろえる (Python の `Path.read_text(encoding="utf-8")`: CRLF も単独の CR も LF にする)
@@ -793,28 +894,62 @@ pub fn build_config(dir: &Path) -> Result<Message, TextError> {
 
 /// `<dictionary-dir>` から UserDictionaryStorage を組み立て、読み直しても同じ中身に戻ることを確かめる
 pub fn build_dictionaries(dir: &Path) -> Result<Message, TextError> {
-    let storage = dictionaries_from_tsv(&read_dictionary_dir(dir)?)?;
+    build_dictionary_files(&read_dictionary_dir(dir)?, &dir.display().to_string())
+}
+
+/// {辞書の名前: TSV の中身} から UserDictionaryStorage を組み立て、読み直しても同じ中身に戻ることを確かめる (`what` は誤りの文に出す出どころ)
+pub fn build_dictionary_files(
+    files: &BTreeMap<String, String>,
+    what: &str,
+) -> Result<Message, TextError> {
+    let storage = dictionaries_from_tsv(files)?;
     let again = dictionaries_from_tsv(&dictionaries_to_tsv(&parse_db(
         &pb::STORAGE,
         &storage.encode(),
         DICTIONARY_DB,
     )?)?)?;
     if again.encode() != storage.encode() {
-        return err(format!(
-            "{}: 組み立てたものを読み直すと中身が変わる",
-            dir.display()
-        ));
+        return err(format!("{what}: 組み立てたものを読み直すと中身が変わる"));
     }
     Ok(storage)
 }
 
-/// 組み立てたもの (pjp-google-ime build の 2 つのファイルのバイト列。辞書は辞書のディレクトリを渡したときだけ)
+/// 公開の辞書 (dotfiles の `win/google-japanese-input/dictionaries/`) と非公開の辞書 (dotfiles-private の `google-japanese-input/dictionaries/`) を
+/// 1 つの {辞書の名前: TSV の中身} に並べる。同じ名前 (大文字小文字だけが違うものも) の辞書が両方にあれば止める (Windows では 1 つの辞書の名前に
+/// なり、取り込みで書く先も決まらない)。公開の側のディレクトリは無くてよい (公開の辞書が無い)
+pub fn read_dictionary_sources(
+    public: &Path,
+    private: &Path,
+) -> Result<BTreeMap<String, String>, TextError> {
+    let mut files = read_dictionary_dir(public)?;
+    for (name, text) in read_dictionary_dir(private)? {
+        if let Some(p) = files.keys().find(|p| fold(p) == fold(&name)) {
+            return err(format!(
+                "辞書の名前 {} が公開の辞書 ({}) と非公開の辞書 ({}) の両方にある (大文字小文字だけの違いも同じ名前とみなす)。どちらかの TSV の名前を変える",
+                if *p == name {
+                    py_repr(&name)
+                } else {
+                    format!("{} と {}", py_repr(p), py_repr(&name))
+                },
+                public.display(),
+                private.display()
+            ));
+        }
+        files.insert(name, text);
+    }
+    Ok(files)
+}
+
+/// 組み立てたもの (pjp-google-ime build の 2 つのファイルのバイト列。辞書は辞書のディレクトリを渡したときだけ)。手順は公開と非公開の辞書を並べて
+/// 組み立てる (mod.rs の build)。これは pjp-google-ime と突き合わせる試験のための、辞書のディレクトリが 1 つの形
+#[cfg(test)]
 pub struct Built {
     pub config: Vec<u8>,
     pub dictionary: Option<Vec<u8>>,
 }
 
 /// テキストから組み立てる (pjp-google-ime build。設定を先に、辞書を後に確かめる)
+#[cfg(test)]
 pub fn build(config_dir: &Path, dictionary_dir: Option<&Path>) -> Result<Built, TextError> {
     let cfg = build_config(config_dir)?;
     let dictionary = match dictionary_dir {
@@ -894,11 +1029,22 @@ pub struct ImportPlan {
     pub dictionary_digest: Option<String>,
 }
 
+/// 取り込みで辞書の TSV を書く先。
+#[derive(Clone, Copy, Debug)]
+pub struct DictTargets<'a> {
+    /// 公開の辞書のディレクトリ (dotfiles の checkout の `win/google-japanese-input/dictionaries/`。無くてよい)。ここに同じ名前 (大文字小文字は
+    /// 見ない) の TSV がある辞書だけをここへ書き、ほか (画面で新しく作った辞書も) は非公開の側へ書く (うっかり公開しないため)。None なら全部を
+    /// 非公開の側へ書く (pjp-google-ime import と同じ)
+    pub public: Option<&'a Path>,
+    /// 非公開の辞書のディレクトリ (dotfiles-private の clone の `google-japanese-input/dictionaries/`)
+    pub private: &'a Path,
+}
+
 /// Windows 側のファイルを読み、テキストを書き直す計画を作る (pjp-google-ime import の確かめの全部。何も書かない)
 pub fn plan_import(
     windows_dir: &Path,
     config_dir: &Path,
-    dictionary_dir: Option<&Path>,
+    dicts: Option<DictTargets>,
 ) -> Result<ImportPlan, TextError> {
     let config_path = windows_dir.join(CONFIG_DB);
     if !config_path.is_file() {
@@ -920,7 +1066,7 @@ pub fn plan_import(
     let mut notice = None;
     let mut dict_digest = None;
     let dict_path = windows_dir.join(DICTIONARY_DB);
-    if dictionary_dir.is_some() {
+    if dicts.is_some() {
         if dict_path.is_file() {
             let storage = read_db(&pb::STORAGE, &dict_path)?;
             let tsv = dictionaries_to_tsv(&storage)?;
@@ -941,8 +1087,18 @@ pub fn plan_import(
         }
     }
     let mut ops = plan_config_texts(config_dir, &texts)?;
-    if let (Some(files), Some(d)) = (&files, dictionary_dir) {
-        ops.extend(plan_dictionary_texts(d, files)?);
+    if let (Some(files), Some(d)) = (files, dicts) {
+        let public_names: Vec<String> = match d.public {
+            Some(p) => tsv_files(p)?.into_iter().map(|(n, _)| fold(&n)).collect(),
+            None => Vec::new(),
+        };
+        let (public, private): (BTreeMap<String, String>, BTreeMap<String, String>) = files
+            .into_iter()
+            .partition(|(n, _)| public_names.contains(&fold(n)));
+        if let Some(p) = d.public {
+            ops.extend(plan_dictionary_texts(p, &public)?);
+        }
+        ops.extend(plan_dictionary_texts(d.private, &private)?);
     }
     Ok(ImportPlan {
         ops,
@@ -959,7 +1115,11 @@ pub fn import(
     config_dir: &Path,
     dictionary_dir: Option<&Path>,
 ) -> Result<Imported, TextError> {
-    let plan = plan_import(windows_dir, config_dir, dictionary_dir)?;
+    let dicts = dictionary_dir.map(|d| DictTargets {
+        public: None,
+        private: d,
+    });
+    let plan = plan_import(windows_dir, config_dir, dicts)?;
     let mut lines = apply_ops(&plan.ops).map_err(|(_, e)| e)?;
     if lines.is_empty() {
         lines.push("テキストは今のままで同じです。".to_string());
@@ -1586,5 +1746,40 @@ mod tests {
             t.txtpb.replace("\r\n", "\n"),
             read_text(&dir.join(TXTPB)).unwrap()
         );
+        // 公開の辞書 (win/google-japanese-input/dictionaries/) も、非公開の辞書と同じ検査で組み立てられ、取り込みが書く形のまま
+        let public = dir.join("dictionaries");
+        let files = read_dictionary_dir(&public).unwrap();
+        assert!(!files.is_empty(), "{} に TSV が無い", public.display());
+        let s = build_dictionaries(&public).unwrap();
+        assert_eq!(dictionaries_to_tsv(&s).unwrap(), files);
+        // 非公開の辞書と並べても組み立てられる (名前は重ならない作り物の辞書で)
+        let t = TempDir::new("ime-repo-public");
+        std::fs::write(
+            t.path().join("作り物の辞書.tsv"),
+            "かくうのよみ\t架空の単語\t名詞\t\n",
+        )
+        .unwrap();
+        let both = read_dictionary_sources(&public, t.path()).unwrap();
+        assert_eq!(both.len(), files.len() + 1);
+        build_dictionary_files(&both, "辞書").unwrap();
+    }
+
+    #[test]
+    fn dictionary_sources_refuse_the_same_name_on_both_sides() {
+        let t = TempDir::new("ime-sources");
+        let (public, private) = (t.path().join("public"), t.path().join("private"));
+        std::fs::create_dir_all(&private).unwrap();
+        // 公開の側が無くてもよい
+        std::fs::write(private.join("a.tsv"), "あ\tア\t名詞\t\n").unwrap();
+        assert_eq!(read_dictionary_sources(&public, &private).unwrap().len(), 1);
+        std::fs::create_dir_all(&public).unwrap();
+        std::fs::write(public.join("b.tsv"), "い\tイ\t名詞\t\n").unwrap();
+        assert_eq!(read_dictionary_sources(&public, &private).unwrap().len(), 2);
+        for clash in ["a", "A"] {
+            std::fs::write(public.join(format!("{clash}.tsv")), "").unwrap();
+            let e = read_dictionary_sources(&public, &private).unwrap_err();
+            assert!(e.0.contains("両方にある"), "{e}");
+            std::fs::remove_file(public.join(format!("{clash}.tsv"))).unwrap();
+        }
     }
 }
