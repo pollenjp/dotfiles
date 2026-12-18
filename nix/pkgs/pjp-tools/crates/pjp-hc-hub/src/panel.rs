@@ -176,7 +176,7 @@ pub enum Prep {
 pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
     let Some(terminal) = r.env("HC_TERMINAL_ID") else {
         let why = if r.env("ORCA_WORKTREE_ID").is_some() {
-            "Orca の会話 (pjp-orca-hub。panel は herdr-app の会話だけで使う)"
+            "Orca の会話 (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel を pjp mark panel で出す)"
         } else if r.env("T3CODE_THREAD_ID").is_some() {
             "T3 Code の会話 (pjp-t3-hub。panel は herdr-app の会話だけで使う)"
         } else {
@@ -191,7 +191,7 @@ pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
         Some(Flavor::Hc) => {}
         Some(Flavor::Orca) => {
             return Prep::Skip(
-                "Orca のハブ (pjp-orca-hub。panel は herdr-app と hc のハブの会話だけで使う)"
+                "Orca のハブ (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel を pjp mark panel で出す)"
                     .to_owned(),
             );
         }

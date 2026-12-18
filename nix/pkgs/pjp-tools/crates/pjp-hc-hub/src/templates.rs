@@ -7,8 +7,9 @@
 //!   `%USERPROFILE%\t3-hub`。[`windows_mark`]) を、Windows では
 //!   ハブの場所 ([`Context::windows_hub`]) にする (ほかの OS ではそのまま)
 //! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`。種類によらない)
-//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印の 2 つ、Orca と T3 Code の
-//!   ハブは guard だけ。答え待ちの印の `pjp mark` は hc の端末にだけ効く)。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
+//! - `.claude/settings.json`: 公開の雛形は hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印の 2 つ、Orca のハブは guard と、
+//!   ターンの終わりに cc-pages の panel を出し直す Stop の `pjp mark hook stop`、T3 Code のハブは guard だけ。答え待ちの印の `pjp mark` は
+//!   hc の端末にだけ効く)。private な足し分の skill (`pjp-hc-hub-private`) が雛形の重ねのファイル
 //!   (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`、無ければ private skills クローン新旧パスの
 //!   `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。形は `{"skillOverrides": {"<skill>": "on", …}}`) を
 //!   持っていれば、どちらの種類にもその `skillOverrides` を重ねる (dotfiles-private の ADR 124・128。公開の雛形に private な skill の
@@ -128,8 +129,8 @@ const ORCA: [Raw; 6] = [
     },
 ];
 
-/// T3 Code のハブの決まりのファイル (ハブの中のパスと並びは [`HC`] と同じ。hook は [`ORCA`] と同じく guard だけ: 答え待ちの印の
-/// `pjp mark` は hc の端末にだけ効き、T3 Code の会話は hc の端末の外)。
+/// T3 Code のハブの決まりのファイル (ハブの中のパスと並びは [`HC`] と同じ。hook は guard だけ: 答え待ちの印の `pjp mark` は hc の
+/// 端末にだけ効き、T3 Code の会話は hc の端末の外。[`ORCA`] の Claude Code の Stop (cc-pages の panel) も持たない)。
 const T3: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
@@ -433,7 +434,8 @@ mod tests {
     //! - 埋めた雛形 (どの種類も) は assets/hub のファイルと同じ中身で、CR を持たない。どの種類のハブも、中のパスと並びは同じ
     //! - AGENTS.md の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`) は、Windows ではハブの場所 (既定はホームの下の h・o、
     //!   `--dir` を渡せばその場所) になり、ほかの OS ではそのまま
-    //! - Orca と T3 Code のハブの hook は guard だけ (答え待ちの印の hook は無い)。重ねはその settings.json にも同じ形で入る
+    //! - Orca と T3 Code のハブの hook は guard (と、Orca のハブの Claude Code だけ cc-pages の panel を出し直す Stop) で、答え待ちの印の
+    //!   hook は無い。重ねはその settings.json にも同じ形で入る
     //! - Orca・T3 Code のハブの雛形は、書いた skill として pjp-orca-hub・pjp-t3-hub を名乗る (pjp-hc-hub は雛形の置き場の crate の
     //!   パスにだけ出る)。.gitignore の規則の行はどの種類でも同じ
     //! - herdr-app と hc のハブの AGENTS.md は T3 Code の会話を受けず (pjp-t3-hub の入口と T3 の worktree を書かない)、T3 Code の
@@ -606,7 +608,8 @@ mod tests {
         );
     }
 
-    /// Orca・T3 Code のハブは AGENTS.md の入口でその skill を読ませ、hook は guard だけ (答え待ちの印の pjp mark は hc の端末にだけ効く)
+    /// Orca・T3 Code のハブは AGENTS.md の入口でその skill を読ませ、hook は guard (と、Orca のハブの Claude Code だけ panel の Stop)。
+    /// 答え待ちの印の pjp mark は hc の端末にだけ効く
     #[test]
     fn guard_only_hubs_have_their_entry_and_only_the_guard() {
         for (flavor, env) in [
@@ -655,14 +658,20 @@ mod tests {
 
             let settings = at(&c, ".claude/settings.json");
             let v = json(&settings);
-            assert_eq!(
-                v,
-                json!({"hooks": {"PreToolUse": [{
-                    "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
-                }]}}),
-                "{flavor:?}"
-            );
+            let guard = json!([{
+                "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]);
+            // Orca のハブの Claude Code だけ、ターンの終わりに cc-pages の panel を出し直す (pjp mark hook stop の Orca の形。
+            // 控えの無い会話では何もせず、いつも 0 で終える)
+            let want = if flavor == Flavor::Orca {
+                json!({"hooks": {"PreToolUse": guard, "Stop": [{
+                    "hooks": [{"type": "command", "command": "pjp mark hook stop; exit 0"}]
+                }]}})
+            } else {
+                json!({"hooks": {"PreToolUse": guard}})
+            };
+            assert_eq!(v, want, "{flavor:?}");
             let mut again = serde_json::to_string_pretty(&v).unwrap();
             again.push('\n');
             assert_eq!(settings.content(), again);

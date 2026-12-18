@@ -6,7 +6,8 @@ description: >-
   そう指示する)。`pjp hub hello` の Orca の行 (Orca の worktree・Orca・Orca の repo の登録) が NG や !! を出したとき、Orca の
   ハブから repo を変える子を Orca の子 worktree で立てる・見る・問いに答える・片付けるとき、子の報告 (Orca の mail) が届いたとき、
   Write / Edit が hook (`pjp hub guard`) に「… はハブ (pjp-orca-hub) の中」「… は repo (…) の中」で止められたとき、Orca のハブを
-  作る・直す (`pjp hub init --flavor orca`) ときも読む。herdr-app と hc の中の会話 (`HC_TERMINAL_ID` がある) は pjp-hc-hub、
+  作る・直す (`pjp hub init --flavor orca`) とき、Orca のハブの panel (cc-pages の会話のトップを Orca の内部ブラウザで開き、
+  `pjp mark panel` で毎ターン書く) を開く・書く・出せないときも読む。herdr-app と hc の中の会話 (`HC_TERMINAL_ID` がある) は pjp-hc-hub、
   T3 Code の会話は pjp-t3-hub を使う。
 ---
 
@@ -18,7 +19,8 @@ hc のハブ `~/h` とは別のハブで、Dev Tracker の Repositories の行�
 
 ここには Orca の違いだけを書く。ほかは公開 dotfiles の skill `pjp-hc-hub` (と、skill の一覧にあれば足し分 `pjp-hc-hub-private`) の
 SKILL.md を、次の読み替えで読む: `~/h` → `~/o`、herdr-app の worktree (`~/.herdr/worktrees/h/…`) → Orca の worktree
-(`~/orca/workspaces/o/…`)、`pjp child new` の子 → Orca の子 worktree、「この端末」の行 → 「Orca の worktree」の行、panel → 返答の文。
+(`~/orca/workspaces/o/…`)、`pjp child new` の子 → Orca の子 worktree、「この端末」の行 → 「Orca の worktree」の行、panel (herdr-app の
+mod) → cc-pages の会話のトップに出す panel (`references/panel.md`。cc-pages が無ければ返答の文)。
 
 Orca の会話では、`pjp mark`・`pjp child` が hc の label・端末の代わりに Orca の CLI を打つ (`ORCA_WORKTREE_ID` があり
 `HC_TERMINAL_ID` が無い会話で自動で切り替わる。`pjp child new --help` が Orca の形の説明を出す。`pjp mark --help`・
@@ -57,10 +59,17 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
   pjp mark answered
   ```
 
-- `pjp mark show` は Orca の worktree の名前・状態・コメントを出す。`pjp mark panel` は何もしない (Orca の会話には panel が無い)。
-  `pjp mark finished|unfinished` は 4. と pjp ticket が打つ (`--checkout <worktree の top>` でその path の Orca の worktree に効く)
-- panel は無い。問い・状況・比べる案・ユーザーにしてほしいことは返答の文に書く (pjp-hc-hub の panel の手と Q&A は飛ばす)。チケットに
-  残す図は `pjp ticket figure`、動く説明は `pjp ticket html`
+- `pjp mark show` は Orca の worktree の名前・状態・コメントを出す。`pjp mark finished|unfinished` は 4. と pjp ticket が打つ
+  (`--checkout <worktree の top>` でその path の Orca の worktree に効く)
+- **`cc-pages` が PATH にあれば、最初の返答の前に panel を開く**: panel.json を scratchpad に書き、`pjp mark panel '<panel.json の
+  絶対パス>'` で cc-pages の会話のトップ (`/s/$CLAUDE_CODE_SESSION_ID/`) に出し、出た URL を `orca tab create --url '<URL>' --split right
+  --json` で Orca の内部ブラウザのタブに開く。手順は `references/panel.md` の「開く」
+- **毎ターン** (問い・状況・子の進み具合・比べる案・ユーザーにしてほしいことが変わったとき)、panel.json を書き直して `pjp mark panel` を
+  打ち、返答の文にも要点を書く (panel の問いを押しても答えはハブへ届かないので、問いは返答で聞く)。子の一覧と状態・子の PR
+  (進み具合の木) は道具と Stop の hook が書くので、panel.json には書かない。書き方と、pjp-hc-hub の panel の手のうち使う所・使わない所は
+  `references/panel.md`
+- `pjp mark panel` が `note:` で cc-pages が無い・`panel` のサブコマンドが無いと言ったら、panel を使わず、問い・状況・比べる案・
+  ユーザーにしてほしいことを返答の文に書く。チケットに残す図は `pjp ticket figure`、動く説明は `pjp ticket html`
 - 図やカバーのファイルは scratchpad に絶対パスで書く (ハブの中に書くと hook が止める)
 
 ## 2.〜3. 子を立てずに済むとき・repo の中を変えるとき
@@ -111,7 +120,8 @@ pjp hub init --flavor orca --dir '<一時ディレクトリ>'    雛形を試す
 ```
 
 - 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore)。CLAUDE.md は `~/h` と同じ。
-  hook は guard だけ (答え待ちの印の hook は無い)。private な足し分の雛形の重ね (skillOverrides) は `~/h` と同じく重ねる
+  hook は guard と、Claude Code のターンの終わりに panel を出し直す Stop の `pjp mark hook stop` (答え待ちの印の hook は無い。
+  panel を出していない会話・cc-pages が無いときは何もしない)。private な足し分の雛形の重ね (skillOverrides) は `~/h` と同じく重ねる
 - `pjp.hub.skill` が `pjp-hc-hub` の `~/h` には `--flavor orca` を、`pjp-orca-hub` の `~/o` には `--flavor` なし (hc) を打っても、
   何も書かずに止まる (ほかの種類のハブ。正しい `--flavor` を添える)
 - **Orca に登録する** (一度だけ): Windows は runner (手順 orca-hub) が `orca repo add` で登録する (Orca が止まっていれば
