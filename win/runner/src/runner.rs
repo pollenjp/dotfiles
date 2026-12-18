@@ -4,10 +4,12 @@ use crate::cache::{CachedSys, RunCache, WINGET_MAX_CONCURRENCY};
 use crate::context::Ctx;
 use crate::host::{HostValues, Source};
 use crate::report::{self, Kind, Row};
-use crate::steps::{ApplyDecision, Mode, Outcome, Step, WingetNeeds};
+use crate::steps::{ApplyDecision, Mode, Outcome, Step, StepInfo, WingetNeeds};
 use std::collections::{HashSet, VecDeque};
+use std::io::Write;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 /// `--jobs` を省いたときの既定の並列数 (CPU 論理コア数を 4〜6 にクランプ。取得不能時は 6)。
 pub fn default_jobs() -> usize {
@@ -15,6 +17,10 @@ pub fn default_jobs() -> usize {
         .map(|n| n.get().clamp(4, 6))
         .unwrap_or(6)
 }
+
+/// `--jobs` に渡せる上限 (cli はこれより大きい値を、0 と同じく引数の誤りとして断る)。並列に起こす pwsh が増えるだけで速くならない
+/// (Step 1 の計測で 6 が 8 より速かった。dotfiles-private の docs/superpowers/specs/2026-12-16-win-runner-parallel-check-design.md の §4.1)
+pub const MAX_JOBS: usize = 16;
 
 /// 見た場所を「・」でつなぐ (ホストの値が無いときの文)
 fn joined(paths: &[std::path::PathBuf]) -> String {
@@ -110,16 +116,8 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
             rows.push(Row::new(Some(info.order), info.id, Kind::Off, reason));
             continue;
         }
-        if info.ported {
-            ctx.say("");
-            ctx.heading(format!(
-                "━━ [{}] {}: {} ━━",
-                info.order, info.id, info.title
-            ));
-        }
-        for o in step.run(ctx, mode) {
-            rows.push(Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes));
-        }
+        step_heading(ctx, &info);
+        push_rows(&mut rows, &info, step.run(ctx, mode));
         if matches!(mode, Mode::Apply { .. }) {
             for earlier in &ran {
                 if earlier.rerun_after(ctx, info.id) {
@@ -136,19 +134,52 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
 /// - `jobs <= 1` のときは従来の 1 フェーズ直列実行 (`execute`。共有キャッシュを使わない)
 /// - `jobs > 1` かつ `Mode::Check`・`Mode::DryRun`: 並列実行 + 共有キャッシュ (`execute_parallel`)
 /// - `jobs > 1` かつ `Mode::Apply { force }`: 2 フェーズ実行 (`execute_two_phase_apply`:
-///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可・下流依存のみ従来の直列 `Mode::Apply { force }`)
+///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可・上流が変えた下流のみ従来の直列 `Mode::Apply { force }`)
 pub fn execute_with_jobs(
     ctx: &mut Ctx,
     mode: Mode,
     steps: &[Box<dyn Step>],
     jobs: usize,
 ) -> Vec<Row> {
+    execute_with_progress(ctx, mode, steps, jobs, None)
+}
+
+/// [`execute_with_jobs`] と同じに流し、並列に確かめる間 (check・dry-run と、apply の Phase 1) の進み具合を `progress` に出す。
+///
+/// 進み具合は 1 行を `\r` で書き直し、確かめ終えたら空白で消して行の頭に戻す (`ctx.out` に何も足さないので、出力は渡さないときと同じ)。
+/// `progress` には端末を渡す (パイプ・ファイルに渡すと、書き直した行が全部残る)。直列 (`jobs <= 1`) と apply の Phase 2 は手順の出力を
+/// そのまま流すので、出さない。
+pub fn execute_with_progress(
+    ctx: &mut Ctx,
+    mode: Mode,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+    progress: Option<&mut dyn Write>,
+) -> Vec<Row> {
     if jobs <= 1 {
         return execute(ctx, mode, steps);
     }
     match mode {
-        Mode::Check | Mode::DryRun { .. } => execute_parallel(ctx, mode, steps, jobs),
-        Mode::Apply { force } => execute_two_phase_apply(ctx, force, steps, jobs),
+        Mode::Check | Mode::DryRun { .. } => execute_parallel(ctx, mode, steps, jobs, progress),
+        Mode::Apply { force } => execute_two_phase_apply(ctx, force, steps, jobs, progress),
+    }
+}
+
+/// 手順の見出し (`━━ [n] id: 題 ━━`。runner にまだ無い手順は出さない)
+fn step_heading(ctx: &mut Ctx, info: &StepInfo) {
+    if info.ported {
+        ctx.say("");
+        ctx.heading(format!(
+            "━━ [{}] {}: {} ━━",
+            info.order, info.id, info.title
+        ));
+    }
+}
+
+/// 手順の結果を締めの表の行にして足す
+fn push_rows(rows: &mut Vec<Row>, info: &StepInfo, outcomes: Vec<Outcome>) {
+    for o in outcomes {
+        rows.push(Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes));
     }
 }
 
@@ -160,6 +191,12 @@ struct SlotResult {
     outcomes: Vec<Outcome>,
 }
 
+/// 並列に流す手順の、始めた・終えた知らせ (手順のスレッドから、進み具合を出す呼んだスレッドへ)
+enum Event {
+    Started(usize),
+    Finished(usize),
+}
+
 /// 選択された `on` の全手順を `std::thread::scope` + 共有キャッシュ (`RunCache` / `CachedSys`) で並列実行し、手順ごとの結果を返す。
 ///
 /// - `skip_always_run` が true (2 フェーズ `apply` の Phase 1) のとき、`Step::always_runs_in_apply()` な手順は Phase 1 実行を省略する
@@ -167,6 +204,7 @@ struct SlotResult {
 /// - `pin-updates` は独立のネットワーク待ちのためキュー最優先で投入する
 /// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
 /// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
+/// - `progress` があれば、呼んだスレッドが手順の始めと終わりを受けて進み具合を出し ([`show_progress`])、全部が終わったら消す
 /// - この関数が return した時点で `CachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべてローカルスコープの Drop で確実に破棄される
 fn run_parallel_slots(
     ctx: &Ctx,
@@ -174,6 +212,7 @@ fn run_parallel_slots(
     steps: &[Box<dyn Step>],
     jobs: usize,
     skip_always_run: bool,
+    progress: Option<&mut dyn Write>,
 ) -> Vec<SlotResult> {
     debug_assert!(
         !mode.writes(),
@@ -228,31 +267,33 @@ fn run_parallel_slots(
         let queue = Mutex::new(order_queue);
         let cache = RunCache::new(total_winget_needs, jobs.min(WINGET_MAX_CONCURRENCY));
         let cached_sys = CachedSys::new(ctx.sys, &cache);
-        let repo = &ctx.repo;
-        let roots = &ctx.roots;
-        let state_dir = &ctx.state_dir;
-        let host = &ctx.host;
         let worker_count = jobs.min(active_count);
+        let (events, received) = mpsc::channel::<Event>();
+        // スレッドに渡す借り (move の closure が、参照を写して持つ。`ctx` は出力 (`&mut dyn Write`) を持ち、スレッドをまたいで渡せない)
+        let (queue, cache, cached_sys, results) = (&queue, &cache, &cached_sys, &results);
+        let (repo, roots, state_dir, host) = (&ctx.repo, &ctx.roots, &ctx.state_dir, &ctx.host);
 
         std::thread::scope(|scope| {
             if total_winget_needs.any_cache() {
-                scope.spawn(|| {
-                    cache.ensure_winget_cache(&cached_sys);
+                scope.spawn(move || {
+                    cache.ensure_winget_cache(cached_sys);
                 });
             }
             for _ in 0..worker_count {
-                scope.spawn(|| {
+                let events = events.clone();
+                scope.spawn(move || {
                     loop {
                         let next = { queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() };
                         let Some(idx) = next else { break };
+                        let _ = events.send(Event::Started(idx));
                         let step = &steps[idx];
                         let info = step.info();
                         let needs = step.winget_needs();
                         if needs.any_cache() {
-                            cache.ensure_winget_cache(&cached_sys);
+                            cache.ensure_winget_cache(cached_sys);
                         }
                         let _permit = cache
-                            .needs_winget_semaphore(&cached_sys, needs)
+                            .needs_winget_semaphore(cached_sys, needs)
                             .then(|| cache.acquire_winget_permit());
                         let mut buf = Vec::new();
                         let outcomes = {
@@ -261,16 +302,10 @@ fn run_parallel_slots(
                                 roots: roots.clone(),
                                 state_dir: state_dir.clone(),
                                 host: host.clone(),
-                                sys: &cached_sys,
+                                sys: cached_sys,
                                 out: &mut buf,
                             };
-                            if info.ported {
-                                worker_ctx.say("");
-                                worker_ctx.heading(format!(
-                                    "━━ [{}] {}: {} ━━",
-                                    info.order, info.id, info.title
-                                ));
-                            }
+                            step_heading(&mut worker_ctx, &info);
                             step.run(&mut worker_ctx, mode)
                         };
                         *results[idx].lock().unwrap_or_else(|e| e.into_inner()) =
@@ -280,8 +315,14 @@ fn run_parallel_slots(
                                 buf,
                                 outcomes,
                             });
+                        let _ = events.send(Event::Finished(idx));
                     }
                 });
+            }
+            // 手元の送り口を閉じる (手順のスレッドが全部終われば、受け口が切れて進み具合の輪が抜ける)
+            drop(events);
+            if let Some(out) = progress {
+                show_progress(out, &received, steps, active_count, worker_count);
             }
         });
     }
@@ -296,9 +337,101 @@ fn run_parallel_slots(
         .collect()
 }
 
+/// 進み具合の 1 行 (`確かめている: 37/112 手順 (並列 6・8 秒) 待ち: pin-updates`)。「待ち」は、まだ終わっていない手順のうち、いちばん前に
+/// 始めたもの (終わりの近くで残る遅い手順が分かる)
+fn progress_text(
+    done: usize,
+    total: usize,
+    jobs: usize,
+    secs: u64,
+    waiting: Option<&str>,
+) -> String {
+    let mut s = format!("確かめている: {done}/{total} 手順 (並列 {jobs}・{secs} 秒)");
+    if let Some(id) = waiting {
+        s.push_str(&format!(" 待ち: {id}"));
+    }
+    s
+}
+
+/// 端末で字が取る桁の数 (東アジアの幅の広い字 (かな・漢字・全角) を 2 桁、ほかを 1 桁と数える)。進み具合の行を空白で消す長さに使う
+fn display_width(s: &str) -> usize {
+    s.chars()
+        .map(|c| {
+            let u = u32::from(c);
+            let wide = matches!(
+                u,
+                0x1100..=0x115F
+                    | 0x2E80..=0x303E
+                    | 0x3041..=0x33FF
+                    | 0x3400..=0x4DBF
+                    | 0x4E00..=0x9FFF
+                    | 0xA000..=0xA4CF
+                    | 0xAC00..=0xD7A3
+                    | 0xF900..=0xFAFF
+                    | 0xFE30..=0xFE4F
+                    | 0xFF00..=0xFF60
+                    | 0xFFE0..=0xFFE6
+                    | 0x20000..=0x3FFFD
+            );
+            if wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
+/// 並列に確かめる間、手順の始めと終わり (`received`) を受けて進み具合の 1 行を `out` に書き直し、全部が終わったら消す。
+///
+/// 書き直すのは行の頭 (`\r`) からで、前の行より短ければ空白で消す。終わりに出した桁の数だけ空白で消し、行の頭に戻す (この後に出す
+/// 手順の出力は、同じ行の頭から書く)。秒は 1 秒ごとに書き直す。書けなくても止めない
+fn show_progress(
+    out: &mut dyn Write,
+    received: &mpsc::Receiver<Event>,
+    steps: &[Box<dyn Step>],
+    total: usize,
+    jobs: usize,
+) {
+    let started = Instant::now();
+    let mut done = 0;
+    // 始めて、まだ終わっていない手順 (始めた順)
+    let mut running: Vec<usize> = Vec::new();
+    let mut shown = String::new();
+    // これまでに出した行のいちばん長い桁の数 (書き直しと消すときに、この長さまで空白で埋める)
+    let mut width: usize = 0;
+    loop {
+        match received.recv_timeout(Duration::from_millis(250)) {
+            Ok(Event::Started(i)) => running.push(i),
+            Ok(Event::Finished(i)) => {
+                running.retain(|r| *r != i);
+                done += 1;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        let waiting = running.first().map(|i| steps[*i].info().id);
+        let text = progress_text(done, total, jobs, started.elapsed().as_secs(), waiting);
+        if text != shown {
+            let w = display_width(&text);
+            let pad = " ".repeat(width.saturating_sub(w));
+            let _ = write!(out, "\r{text}{pad}");
+            let _ = out.flush();
+            width = width.max(w);
+            shown = text;
+        }
+    }
+    if width > 0 {
+        let _ = write!(out, "\r{}\r", " ".repeat(width));
+        let _ = out.flush();
+    }
+}
+
 /// `check`・`apply --dry-run` を `std::thread::scope` で並列実行し、完了後に `steps` 順 (`order` + `<id>.sh` 順) でフラッシュする。
-fn execute_parallel(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>], jobs: usize) -> Vec<Row> {
-    let slots = run_parallel_slots(ctx, mode, steps, jobs, false);
+fn execute_parallel(
+    ctx: &mut Ctx,
+    mode: Mode,
+    steps: &[Box<dyn Step>],
+    jobs: usize,
+    progress: Option<&mut dyn Write>,
+) -> Vec<Row> {
+    let slots = run_parallel_slots(ctx, mode, steps, jobs, false, progress);
     let mut rows = host_rows(&ctx.host);
     for (step, slot) in steps.iter().zip(slots) {
         if let Some(off_row) = slot.off_row {
@@ -307,27 +440,57 @@ fn execute_parallel(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>], jobs: us
         }
         let info = step.info();
         let _ = ctx.out.write_all(&slot.buf);
-        for o in slot.outcomes {
-            rows.push(Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes));
-        }
+        push_rows(&mut rows, &info, slot.outcomes);
     }
     rows
+}
+
+/// `Apply` を決める元の `Check` (出力の写しと行)。Phase 1 の写しか、Phase 2 で確かめ直した写し
+struct Checked {
+    buf: Vec<u8>,
+    outcomes: Vec<Outcome>,
+}
+
+/// 上流が Phase 2 で変えた手順を、その場で確かめ直す (`Mode::Check`)。共有キャッシュの無い素の口で今の状態を読み、出力は Phase 1 と同じく
+/// 見出しから写しに溜める (`Skip` ならそのまま出し、`Run` なら捨てて `Apply` の出力だけを出す)
+fn recheck(ctx: &Ctx, step: &dyn Step) -> Checked {
+    let info = step.info();
+    let mut buf = Vec::new();
+    let outcomes = {
+        let mut c = Ctx {
+            repo: ctx.repo.clone(),
+            roots: ctx.roots.clone(),
+            state_dir: ctx.state_dir.clone(),
+            host: ctx.host.clone(),
+            sys: ctx.sys,
+            out: &mut buf,
+        };
+        step_heading(&mut c, &info);
+        step.run(&mut c, Mode::Check)
+    };
+    Checked { buf, outcomes }
 }
 
 /// 定常 `dotfiles apply` の 2 フェーズ実行:
 ///
 /// 1. **Phase 1 (並列 Check)**: 選択された `on` の全手順を共有キャッシュ付き並列 `Mode::Check` で実行する。
 ///    `run_parallel_slots` の return と同時に `CachedSys`・`RunCache`・`winget` 一時 JSON キャッシュがすべて Drop される。
-/// 2. **Phase 2 (直列 Apply)**: `order` + `<id>.sh` 順で、
-///    - スキップ確定手順 (`ApplyDecision::Skip` かつ先行 Apply に下流依存しない) は Phase 1 の出力・結果行をそのまま出す
-///    - 要 Apply・スキップ不可・`--force` 対象・先行 Apply の下流依存手順は、素の `ctx` (キャッシュなし・リアルタイム出力) で直列 `Mode::Apply { force }` 実行し、
-///      Phase 1 の出力・結果行に置き換える (二重計上しない)
-///    - Phase 2 で実行した手順の直後には、Phase 2 でスキップされた先行手順も含む全先行 `on` 手順へ `Step::rerun_after` を評価して流し直す
+/// 2. **Phase 2 (直列 Apply)**: `order` + `<id>.sh` 順で、手順ごとに `Apply` を決める元の `Check` を選び、`Step::apply_decision` で決める:
+///    - 元は Phase 1 の `Check`。ただし `apply_after_steps` に挙げた上流が Phase 2 で何かを変えた (`Step::apply_changed`) なら、Phase 1 の行は
+///      古いので、その場で確かめ直した `Check` ([`recheck`])。`always_runs_in_apply` の手順は元が無く、いつも `Apply` する
+///    - `Skip`: 元の `Check` の出力・結果行をそのまま出す (二重計上しない)
+///    - `Run`: 素の `ctx` (キャッシュなし・リアルタイム出力) で直列 `Mode::Apply { force }` を流し、元の行に置き換える。`apply_changed` が
+///      変えたとみたら、その id を下流に知らせる。続けて、Phase 2 で飛ばした先行手順も含む全先行 `on` 手順へ `Step::rerun_after` を聞いて
+///      流し直す (流し直した手順も変えたとみる)
+///
+/// 上流が `Apply` しても何も変えなければ (記録の更新だけ・ps1 の行が `Check` と同じ)、下流は Phase 1 の行のまま飛ばす。変えたときも、下流は
+/// 一律に `Apply` せず、確かめ直して要るときだけ `Apply` する (確かめ直して飛ばした手順は変えていないので、その下流には伝わらない)。
 fn execute_two_phase_apply(
     ctx: &mut Ctx,
     force: bool,
     steps: &[Box<dyn Step>],
     jobs: usize,
+    progress: Option<&mut dyn Write>,
 ) -> Vec<Row> {
     // 入口前提: 呼び出し側の ctx に共有キャッシュが繋がっていないこと。
     // Phase 1 用の RunCache / CachedSys / winget 一時 JSON は run_parallel_slots 内のローカルスコープに閉じており、
@@ -337,12 +500,13 @@ fn execute_two_phase_apply(
         ctx.sys.cache().is_none(),
         "2 フェーズ apply の呼び出し側の ctx に共有キャッシュを繋がない"
     );
-    let slots = run_parallel_slots(ctx, Mode::Check, steps, jobs, true);
+    let slots = run_parallel_slots(ctx, Mode::Check, steps, jobs, true, progress);
 
     let mode = Mode::Apply { force };
     let mut rows = host_rows(&ctx.host);
     let mut active_earlier: Vec<&dyn Step> = Vec::new();
-    let mut applied_ids: HashSet<&'static str> = HashSet::new();
+    // Phase 2 で Apply して何かを変えた手順 (下流の手順に確かめ直させる)
+    let mut changed_ids: HashSet<&'static str> = HashSet::new();
 
     for (step, slot) in steps.iter().zip(slots) {
         let info = step.info();
@@ -350,42 +514,43 @@ fn execute_two_phase_apply(
             rows.push(off_row);
             continue;
         }
-        let invalidated_by_upstream = step
+        let stale = step
             .apply_after_steps()
             .iter()
-            .any(|dep| applied_ids.contains(dep));
-        let decision = if slot.skipped_phase1 || invalidated_by_upstream {
-            ApplyDecision::Run
+            .any(|dep| changed_ids.contains(dep));
+        let checked = if slot.skipped_phase1 {
+            None
+        } else if stale {
+            Some(recheck(ctx, step.as_ref()))
         } else {
-            step.apply_decision(ctx, force, &slot.outcomes)
+            Some(Checked {
+                buf: slot.buf,
+                outcomes: slot.outcomes,
+            })
         };
-        match decision {
-            ApplyDecision::Skip => {
-                let _ = ctx.out.write_all(&slot.buf);
-                for o in slot.outcomes {
-                    rows.push(
-                        Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes),
-                    );
-                }
+        let decision = match &checked {
+            Some(c) => step.apply_decision(ctx, force, &c.outcomes),
+            None => ApplyDecision::Run,
+        };
+        match (decision, checked) {
+            (ApplyDecision::Skip, Some(c)) => {
+                let _ = ctx.out.write_all(&c.buf);
+                push_rows(&mut rows, &info, c.outcomes);
             }
-            ApplyDecision::Run => {
-                if info.ported {
-                    ctx.say("");
-                    ctx.heading(format!(
-                        "━━ [{}] {}: {} ━━",
-                        info.order, info.id, info.title
-                    ));
+            (_, checked) => {
+                step_heading(ctx, &info);
+                let applied = step.run(ctx, mode);
+                let changed = checked
+                    .as_ref()
+                    .is_none_or(|c| step.apply_changed(&c.outcomes, &applied));
+                push_rows(&mut rows, &info, applied);
+                if changed {
+                    changed_ids.insert(info.id);
                 }
-                for o in step.run(ctx, mode) {
-                    rows.push(
-                        Row::new(Some(info.order), info.id, o.kind, o.text).with_notes(o.notes),
-                    );
-                }
-                applied_ids.insert(info.id);
                 for earlier in &active_earlier {
                     if earlier.rerun_after(ctx, info.id) {
                         rerun(ctx, mode, *earlier, info.id, &mut rows);
-                        applied_ids.insert(earlier.info().id);
+                        changed_ids.insert(earlier.info().id);
                     }
                 }
             }
@@ -523,6 +688,9 @@ mod tests {
     //! - 出力が端末なら、見出しは太字、締めの表と締めの行は行の種類の色。色を落とすと端末でないときと同じ字
     //! - jobs > 1 の check・dry-run は並列で流し、出力・締めの表・終了コードは直列 (jobs 1) と同じ。共有の読み取りは 1 回にまとめる。jobs > 1 の
     //!   apply は 2 フェーズ (並列の check の後、要る手順だけを直列に apply)。偽の口 (`FakeSys`) でも本番と同じ経路を通る
+    //! - 2 フェーズの apply で上流が Apply して変えたら、下流は確かめ直して要るときだけ Apply する (推移的)。確かめ直して飛ばした手順・何も
+    //!   変えなかった上流 (行が check と同じ ps1 の形・記録の更新だけ) は、下流に伝えない。変えたかが分からない上流は変えたとみる
+    //! - 並列に確かめる間は、進み具合の 1 行を書き直し、終えたら消す (出力は出さないときと同じ。直列は出さない)
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -1077,6 +1245,96 @@ mod tests {
         assert_eq!(started.lock().unwrap().len(), 2);
     }
 
+    /// 並列に確かめる間 (check・dry-run・apply の Phase 1) は、進み具合の 1 行を `\r` で書き直し、終えたら出した中でいちばん長い行の桁の
+    /// 数の空白で消して行の頭に戻す。出力 (`ctx.out`) と締めの行は、進み具合を出さないときと同じ。直列 (jobs 1) は出さない
+    #[test]
+    fn parallel_run_shows_progress_and_erases_it() {
+        let run_once = |mode: Mode, jobs: usize, with_progress: bool| -> (String, String) {
+            let started = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let steps: Vec<Box<dyn Step>> = ["alpha", "beta", "gamma"]
+                .iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    Box::new(DelayedStep {
+                        info: StepInfo {
+                            order: 50 + i as u16,
+                            ..info(id, Gate::Always, true)
+                        },
+                        delay_ms: 20,
+                        kind: Kind::Ok,
+                        started: std::sync::Arc::clone(&started),
+                    }) as Box<dyn Step>
+                })
+                .collect();
+            let sys = FakeSys::new(|_| unreachable!());
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            {
+                let mut ctx = Ctx {
+                    repo: "/r".into(),
+                    roots: Roots::from_home(Path::new("/h")),
+                    state_dir: "/s".into(),
+                    host: host_of(Some("")),
+                    sys: &sys,
+                    out: &mut out,
+                };
+                let progress: Option<&mut dyn Write> =
+                    if with_progress { Some(&mut err) } else { None };
+                let rows = execute_with_progress(&mut ctx, mode, &steps, jobs, progress);
+                finish(&mut ctx, "x", &rows);
+            }
+            (
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        for mode in [
+            Mode::Check,
+            Mode::DryRun { force: false },
+            Mode::Apply { force: false },
+        ] {
+            let (plain, none) = run_once(mode, 3, false);
+            assert!(none.is_empty(), "{mode:?}: {none:?}");
+            let (out, err) = run_once(mode, 3, true);
+            assert_eq!(out, plain, "{mode:?}");
+            assert!(err.starts_with("\r確かめている: "), "{mode:?}: {err:?}");
+            assert!(
+                err.contains("確かめている: 3/3 手順 (並列 3・"),
+                "{mode:?}: {err:?}"
+            );
+            // 始めた手順の知らせを受けた後の行は、まだ終わっていない手順を添える (どれが先に知らせるかは決まらない)
+            assert!(err.contains(" 待ち: "), "{mode:?}: {err:?}");
+            let widest = err
+                .split('\r')
+                .map(|s| display_width(s.trim_end()))
+                .max()
+                .unwrap();
+            assert!(
+                err.ends_with(&format!("\r{}\r", " ".repeat(widest))),
+                "{mode:?}: {err:?}"
+            );
+        }
+        // 直列は手順の出力をそのまま流すので、進み具合を出さない
+        let (_, err) = run_once(Mode::Check, 1, true);
+        assert!(err.is_empty(), "{err:?}");
+    }
+
+    /// 進み具合の行の桁の数: かな・漢字・全角は 2 桁、ほか (ASCII・半角のカナ) は 1 桁
+    #[test]
+    fn display_width_counts_wide_chars_as_two() {
+        assert_eq!(display_width("pin-updates"), 11);
+        assert_eq!(display_width("確かめている: 1/2"), 12 + 2 + 3);
+        assert_eq!(display_width("(並列 6・8 秒)"), 1 + 4 + 2 + 2 + 2 + 2 + 1);
+        assert_eq!(display_width("ｱｲ"), 2);
+        assert_eq!(
+            progress_text(1, 2, 6, 3, Some("winget")),
+            "確かめている: 1/2 手順 (並列 6・3 秒) 待ち: winget"
+        );
+        assert_eq!(
+            progress_text(2, 2, 6, 3, None),
+            "確かめている: 2/2 手順 (並列 6・3 秒)"
+        );
+    }
+
     /// 並列実行の共有キャッシュにより、複数ステップからの `user_path::read` / `user_env::read_user_env` の外部プロセス起動が各 1 回に集約される
     #[test]
     fn parallel_check_deduplicates_shared_reads() {
@@ -1398,10 +1656,10 @@ mod tests {
         assert!(out.contains('\u{1b}'));
     }
 
-    /// 先行手順が Phase 2 で実行されたとき、下流依存 (`apply_after_steps`) 手順が推移的に Phase 2 で実行され、
-    /// 無関係な手順はスキップされる
+    /// 先行手順が Phase 2 で Apply して変えたとき、下流依存 (`apply_after_steps`) 手順は一律に Apply せず、その場で確かめ直す。確かめ直して
+    /// 直すことが無ければ飛ばし (Apply しない)、その下流 (確かめ直した手順に依る手順) には伝えない。無関係な手順は Phase 1 のまま
     #[test]
-    fn two_phase_apply_propagates_upstream_dependencies_transitively() {
+    fn two_phase_apply_rechecks_downstream_instead_of_applying_it() {
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let a = TwoPhaseStep::new("a", 10, Kind::Fix, Kind::Ok, std::sync::Arc::clone(&seen));
         let mut b = TwoPhaseStep::new("b", 20, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
@@ -1424,24 +1682,360 @@ mod tests {
             };
             execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
         };
-        let applied: Vec<&str> = seen
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, m, _)| m.writes())
-            .map(|(id, _, _)| *id)
-            .collect();
-        assert_eq!(applied, vec!["a", "b", "c"]);
+        let out = String::from_utf8(out).unwrap();
+        let recorded = seen.lock().unwrap().clone();
+        let modes_of = |id: &str| -> Vec<(Mode, bool)> {
+            recorded
+                .iter()
+                .filter(|(i, _, _)| *i == id)
+                .map(|(_, m, cache)| (*m, *cache))
+                .collect()
+        };
+        assert_eq!(
+            modes_of("a"),
+            vec![(Mode::Check, true), (Mode::Apply { force: false }, false)]
+        );
+        // b は Phase 1 (共有キャッシュつき) と、a の後の確かめ直し (素の口) の 2 回の check だけ
+        assert_eq!(
+            modes_of("b"),
+            vec![(Mode::Check, true), (Mode::Check, false)]
+        );
+        // b は確かめ直して飛ばした (変えていない) ので、c には伝わらない
+        assert_eq!(modes_of("c"), vec![(Mode::Check, true)]);
+        assert_eq!(modes_of("d"), vec![(Mode::Check, true)]);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
             texts,
             vec![
                 "applied-a:force=false",
-                "applied-b:force=false",
-                "applied-c:force=false",
-                "checked-d",
+                "checked-b",
+                "checked-c",
+                "checked-d"
             ]
         );
+        // 見出しは手順ごとに 1 回 (確かめ直した b の出力も 1 回だけ)
+        for id in ["a", "b", "c", "d"] {
+            assert_eq!(
+                out.matches(&format!("] {id}: x ━━")).count(),
+                1,
+                "{id}: {out}"
+            );
+        }
+        assert_eq!(out.matches("check:b").count(), 1, "{out}");
+    }
+
+    type FixedSet = std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>;
+    type SeenRuns = std::sync::Arc<Mutex<Vec<(&'static str, Mode)>>>;
+
+    /// 上流が直したかで check の答えが変わる手順 (2 フェーズ apply の下流の確かめ直しの試験)。apply で直した手順は `fixed` に印を付け、
+    /// `broken_by` の上流に印があるのに自分がまだ直していなければ、check は missing (上流の変更が下流を崩したことを真似る)
+    struct Chain {
+        info: StepInfo,
+        deps: &'static [&'static str],
+        /// 初めから直すことがある
+        broken: bool,
+        /// この上流が直したら、この手順も直すことが出る
+        broken_by: Option<&'static str>,
+        /// 直すことが無いときの check の行 (apply は、この中の記録の更新の行を除いたもの)
+        idle: Vec<Outcome>,
+        /// Phase 1 の check を省く (pjp の形)
+        always: bool,
+        /// apply の行が check と同じなら変えていないとみる (ps1 の形。false は既定の、記録の更新だけなら変えていないとみる形)
+        same_means_unchanged: bool,
+        fixed: FixedSet,
+        seen: SeenRuns,
+    }
+
+    impl Chain {
+        fn new(id: &'static str, order: u16, fixed: &FixedSet, seen: &SeenRuns) -> Self {
+            Chain {
+                info: StepInfo {
+                    order,
+                    ..info(id, Gate::Always, true)
+                },
+                deps: &[],
+                broken: false,
+                broken_by: None,
+                idle: vec![Outcome::new(Kind::Ok, format!("ok-{id}"))],
+                always: false,
+                same_means_unchanged: false,
+                fixed: std::sync::Arc::clone(fixed),
+                seen: std::sync::Arc::clone(seen),
+            }
+        }
+
+        fn needs_fix(&self) -> bool {
+            let fixed = self.fixed.lock().unwrap();
+            !fixed.contains(self.info.id)
+                && (self.broken || self.broken_by.is_some_and(|up| fixed.contains(up)))
+        }
+    }
+
+    impl Step for Chain {
+        fn info(&self) -> StepInfo {
+            self.info
+        }
+        fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+            self.seen.lock().unwrap().push((self.info.id, mode));
+            ctx.say(format!("{}:{mode:?}", self.info.id));
+            let id = self.info.id;
+            match (self.needs_fix(), mode.writes()) {
+                (true, false) => vec![Outcome::new(Kind::Missing, format!("missing-{id}"))],
+                (true, true) => {
+                    self.fixed.lock().unwrap().insert(id);
+                    vec![Outcome::new(Kind::Ok, format!("fixed-{id}"))]
+                }
+                (false, false) => self.idle.clone(),
+                (false, true) => self
+                    .idle
+                    .iter()
+                    .filter(|o| **o != crate::steps::record_update_outcome())
+                    .cloned()
+                    .collect(),
+            }
+        }
+        fn always_runs_in_apply(&self) -> bool {
+            self.always
+        }
+        fn apply_decision(
+            &self,
+            _ctx: &Ctx,
+            _force: bool,
+            check_outcomes: &[Outcome],
+        ) -> ApplyDecision {
+            if self.always {
+                return ApplyDecision::Run;
+            }
+            crate::steps::skip_if_all_ok(check_outcomes)
+        }
+        fn apply_after_steps(&self) -> &'static [&'static str] {
+            self.deps
+        }
+        fn apply_changed(&self, checked: &[Outcome], applied: &[Outcome]) -> bool {
+            if self.same_means_unchanged {
+                crate::steps::changed_unless_same(checked, applied)
+            } else {
+                crate::steps::changed_unless_record_only(checked)
+            }
+        }
+    }
+
+    /// 手順を 2 フェーズの apply (jobs 4) で流し、行と出力を返す
+    fn two_phase(steps: &[Box<dyn Step>]) -> (Vec<Row>, String) {
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Apply { force: false }, steps, 4)
+        };
+        (rows, String::from_utf8(out).unwrap())
+    }
+
+    /// 手順ごとの流し方の並び (手順の中の並びは決まる。Phase 1 は並列なので、手順をまたいだ並びは見ない)
+    fn modes(seen: &SeenRuns, id: &str) -> Vec<Mode> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(i, _)| *i == id)
+            .map(|(_, m)| *m)
+            .collect()
+    }
+
+    const APPLY: Mode = Mode::Apply { force: false };
+
+    /// 上流が直して下流を崩したら、下流は確かめ直して直す。直した手順の下流も同じく確かめ直す (推移的に伝わる)。確かめ直して直すことが
+    /// 無ければ飛ばし、その下流には伝えない
+    #[test]
+    fn two_phase_apply_applies_downstream_only_when_the_upstream_change_needs_it() {
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            broken: true,
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        let b = Chain {
+            deps: &["a"],
+            broken_by: Some("a"),
+            ..Chain::new("b", 20, &fixed, &seen)
+        };
+        let c = Chain {
+            deps: &["b"],
+            broken_by: Some("b"),
+            ..Chain::new("c", 30, &fixed, &seen)
+        };
+        // c が直しても崩れない下流
+        let d = Chain {
+            deps: &["c"],
+            ..Chain::new("d", 40, &fixed, &seen)
+        };
+        let e = Chain {
+            deps: &["d"],
+            broken_by: Some("d"),
+            ..Chain::new("e", 50, &fixed, &seen)
+        };
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(a),
+            Box::new(b),
+            Box::new(c),
+            Box::new(d),
+            Box::new(e),
+        ];
+        let (rows, out) = two_phase(&steps);
+        let texts: Vec<(&str, Kind)> = rows.iter().map(|r| (r.text.as_str(), r.kind)).collect();
+        assert_eq!(
+            texts,
+            vec![
+                ("fixed-a", Kind::Ok),
+                ("fixed-b", Kind::Ok),
+                ("fixed-c", Kind::Ok),
+                ("ok-d", Kind::Ok),
+                ("ok-e", Kind::Ok),
+            ]
+        );
+        assert_eq!(modes(&seen, "a"), vec![Mode::Check, APPLY]);
+        for id in ["b", "c"] {
+            assert_eq!(
+                modes(&seen, id),
+                vec![Mode::Check, Mode::Check, APPLY],
+                "{id}"
+            );
+        }
+        assert_eq!(modes(&seen, "d"), vec![Mode::Check, Mode::Check]);
+        assert_eq!(modes(&seen, "e"), vec![Mode::Check], "d は変えていない");
+        // 確かめ直した出力は、Apply するなら出さない (出力は Apply の分だけ)。飛ばしたなら確かめ直した出力を 1 回だけ出す
+        assert!(!out.contains("missing-b"), "{out}");
+        assert_eq!(out.matches("b:Check").count(), 0, "{out}");
+        assert_eq!(out.matches("b:Apply").count(), 1, "{out}");
+        assert_eq!(out.matches("d:Check").count(), 1, "{out}");
+        assert_eq!(out.matches("━━ [40] d: x ━━").count(), 1, "{out}");
+        let p = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s}: {out}"));
+        assert!(p("━━ [10] a: x ━━") < p("━━ [20] b: x ━━"));
+        assert!(p("━━ [30] c: x ━━") < p("━━ [40] d: x ━━"));
+        assert!(p("━━ [40] d: x ━━") < p("━━ [50] e: x ━━"));
+    }
+
+    /// 上流が Apply しても何も変えなかったら (ps1 の形で行が check と同じ・記録の更新だけ)、下流を確かめ直さない。変えたかが分からない形
+    /// (既定で、行が同じでも記録の更新だけでもない) は、変えたとみて確かめ直す (安全側)
+    #[test]
+    fn two_phase_apply_keeps_phase1_rows_when_the_upstream_changed_nothing() {
+        // 1. ps1 の形: 確かめられない (failed) ので流したが、Apply も同じ行 (何も書いていない)
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            idle: vec![Outcome::new(Kind::Failed, "unreadable-a")],
+            same_means_unchanged: true,
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        let b = Chain {
+            deps: &["a"],
+            ..Chain::new("b", 20, &fixed, &seen)
+        };
+        let (rows, _) = two_phase(&[Box::new(a), Box::new(b)]);
+        assert_eq!(rows[0].kind, Kind::Failed);
+        assert_eq!(modes(&seen, "a"), vec![Mode::Check, APPLY]);
+        assert_eq!(modes(&seen, "b"), vec![Mode::Check], "a は変えていない");
+
+        // 2. 記録の更新だけ: 置き先は揃っていて記録だけ古いので流したが、置き先は変えていない
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            idle: vec![
+                Outcome::new(Kind::Ok, "ok-a"),
+                crate::steps::record_update_outcome(),
+            ],
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        let b = Chain {
+            deps: &["a"],
+            ..Chain::new("b", 20, &fixed, &seen)
+        };
+        let (rows, _) = two_phase(&[Box::new(a), Box::new(b)]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, vec!["ok-a", "ok-b"]);
+        assert_eq!(modes(&seen, "a"), vec![Mode::Check, APPLY]);
+        assert_eq!(modes(&seen, "b"), vec![Mode::Check], "記録の更新だけ");
+
+        // 3. 既定の形で、記録の更新だけでない (failed): 変えたかが分からないので、下流を確かめ直す (飛ばすかは下流の check が決める)
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            idle: vec![Outcome::new(Kind::Failed, "unreadable-a")],
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        let b = Chain {
+            deps: &["a"],
+            ..Chain::new("b", 20, &fixed, &seen)
+        };
+        let (rows, _) = two_phase(&[Box::new(a), Box::new(b)]);
+        assert_eq!(rows[1].text, "ok-b");
+        assert_eq!(modes(&seen, "b"), vec![Mode::Check, Mode::Check]);
+
+        // 4. Phase 1 の check を省く手順 (pjp の形) は、元の check が無いので、いつも変えたとみる
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            always: true,
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        let b = Chain {
+            deps: &["a"],
+            ..Chain::new("b", 20, &fixed, &seen)
+        };
+        let (_, _) = two_phase(&[Box::new(a), Box::new(b)]);
+        assert_eq!(modes(&seen, "a"), vec![APPLY]);
+        assert_eq!(modes(&seen, "b"), vec![Mode::Check, Mode::Check]);
+    }
+
+    /// 上流が変えたときに確かめ直して Run なら、Phase 1 で Run と決まっていた手順も、今の状態で決め直す (上流が直して要らなくなったら飛ばす)
+    #[test]
+    fn two_phase_apply_skips_a_downstream_step_the_upstream_change_fixed() {
+        let fixed = FixedSet::default();
+        let seen = SeenRuns::default();
+        let a = Chain {
+            broken: true,
+            ..Chain::new("a", 10, &fixed, &seen)
+        };
+        // Phase 1 では missing (a が無いので崩れている) だが、a が直すと揃う手順
+        struct NeedsA {
+            fixed: FixedSet,
+            seen: SeenRuns,
+        }
+        impl Step for NeedsA {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    order: 20,
+                    ..info("b", Gate::Always, true)
+                }
+            }
+            fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                self.seen.lock().unwrap().push(("b", mode));
+                if self.fixed.lock().unwrap().contains("a") {
+                    vec![Outcome::new(Kind::Ok, "ok-b")]
+                } else {
+                    vec![Outcome::new(Kind::Missing, "needs-a")]
+                }
+            }
+            fn apply_decision(&self, _ctx: &Ctx, _force: bool, o: &[Outcome]) -> ApplyDecision {
+                crate::steps::skip_if_all_ok(o)
+            }
+            fn apply_after_steps(&self) -> &'static [&'static str] {
+                &["a"]
+            }
+        }
+        let b = NeedsA {
+            fixed: std::sync::Arc::clone(&fixed),
+            seen: std::sync::Arc::clone(&seen),
+        };
+        let (rows, _) = two_phase(&[Box::new(a), Box::new(b)]);
+        assert_eq!(rows[1].text, "ok-b");
+        assert_eq!(modes(&seen, "b"), vec![Mode::Check, Mode::Check]);
     }
 
     /// `--force` は Phase 2 の `apply_decision` と `Mode::Apply { force: true }` に渡され、

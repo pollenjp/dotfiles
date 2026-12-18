@@ -17,7 +17,7 @@
 //! SAC は bootstrap の行で見せ、runner で重ねて読まない (オンなら runner の exe はそもそも動かない)。
 
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, run_streaming};
-use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, changed_unless_same};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::{PJP_PRIVATE_REPOS, WINDOWS_GH};
@@ -37,8 +37,8 @@ const BEHIND_TEXT: &str = "dotfiles の clone が origin の既定の branch よ
 const CHECK_SECS: u64 = 120;
 /// `-Upgrade` を待つ長さ。ps1 の UAC の確認の期限 (`$script:UpgradeUacSeconds`。-Upgrade を始めてから 900 秒。過ぎたら聞かず、昇格した側も
 /// winget を打たない) に、期限の間際に押した installer (Git は約 70 MB) を落として入れる間を足した長さ。時間切れで止めるのは直の子の
-/// PowerShell だけで、昇格した winget は止まらずに続く (`process` の時間切れは孫を止めない)。期限より短くすると、待つのをやめた後に押された
-/// installer が、後の手順の git と重なって走りうる
+/// PowerShell とその子孫のうち昇格していないものだけで、UAC で昇格した winget は止まらずに続く (`process` の時間切れは、権限の無い昇格した
+/// 子孫を止められない)。期限より短くすると、待つのをやめた後に押された installer が、後の手順の git と重なって走りうる
 const UPGRADE_SECS: u64 = 1800;
 /// `-Check` の締めの行のうち、固定した版より古い Git・gh を `-Upgrade` で上げる行の印 (Install-Bootstrap.ps1 の Format-BootstrapVerdict)
 const UPGRADE_MARK: &str = "→ -Upgrade で上げる";
@@ -118,7 +118,7 @@ const UPGRADE_FIXES: &[(&str, Kind, &str, &str)] = &[
 /// SSH の会話の中 (`Ctx::in_ssh`) で、上げないときの ※ (Win32-OpenSSH の会話はセッション 0 で、UAC の確認を出せない)
 const SSH_FIX: &str = "[段 1: コマンド] デスクトップの PowerShell で dotfiles apply --steps bootstrap を流す (道具ごとに UAC の確認が出る)";
 /// 時間切れのときの ※ (期限の内に押した昇格した winget は止まらずに続く)
-const UPGRADE_TIMEOUT_NOTE: &str = "時間切れで止めたのは runner の起こした PowerShell だけで、UAC の確認を -Upgrade を始めてから 15 分のうちに押していれば、winget が裏で続いていることがある (15 分を過ぎてから押しても winget は打たない)。少し待ってから dotfiles check --steps bootstrap で確かめる";
+const UPGRADE_TIMEOUT_NOTE: &str = "時間切れで止めたのは runner の起こした PowerShell (と、その昇格していない子) だけで、UAC の確認を -Upgrade を始めてから 15 分のうちに押していれば、昇格した winget が裏で続いていることがある (15 分を過ぎてから押しても winget は打たない)。少し待ってから dotfiles check --steps bootstrap で確かめる";
 
 pub struct Bootstrap;
 
@@ -255,6 +255,12 @@ impl Step for Bootstrap {
         } else {
             super::skip_if_no_action(check_outcomes)
         }
+    }
+
+    /// 書くのは -Check が -Upgrade で上げると出したとき (`upgrade_outcomes` の apply) だけで、そのときの行は「上げた」や上げなかったわけに
+    /// 変わる。版が読めずに Phase 2 で流した (`apply_decision` の Run) が、同じ行のままなら何も上げていない (下流の手順に確かめ直させない)
+    fn apply_changed(&self, checked: &[Outcome], applied: &[Outcome]) -> bool {
+        changed_unless_same(checked, applied)
     }
 }
 
