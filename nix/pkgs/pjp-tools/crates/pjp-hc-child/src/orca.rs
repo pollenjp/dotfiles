@@ -15,6 +15,7 @@ use crate::hc::Runner;
 
 pub mod child;
 pub mod mark;
+pub mod rm;
 
 #[cfg(test)]
 mod tests;

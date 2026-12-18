@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **Windows の Orca で、`Ctrl+Q` から今の worktree を消せるようにしました。** `win/orca/keybindings.json` で Quick Commands のメニューを開く `tab.openQuickCommandsMenu` を `Ctrl+Q` にし、消すコマンド `pjp child rm-worktree` を足しました。Quick Commands に `pjp child rm-worktree` を載せておくと、`Ctrl+Q` → 選ぶ → `yes` で、表示名・path・branch・止める端末を見せてから、同じ repo の main の worktree の端末で `orca worktree rm --delete-branch` を打ちます (消す worktree の端末からは Orca の CLI が断るため)。未 commit の変更・git に無いファイルがあれば消さずに止まります。terminal・内部ブラウザに focus があっても `Ctrl+Q` は Orca が取ります (端末に XON は届きません)。Orca の `workspace.delete` は、サイドバーの一覧に focus があるときしか効かないので変えていません (2026-12-18 に Orca 1.4.288 のコードで確かめました)。反映は Windows で `dotfiles --self-update apply` の後に Orca を起動し直し、Orca の Settings → Quick Commands に、名前「この worktree を消す」・command `pjp child rm-worktree`・範囲 global を 1 回足します (`win/README.md` の「Orca の Ctrl+Q で worktree を消す」)。
+
 - **`pjp hub compact-guard auto-compact --backend orca` が、Orca 上の Antigravity CLI (`agy`) 端末で常にタイムアウトして `/compact` を送れなかった問題と、送信後の画面読み取りに失敗していた問題を直しました。** `orca terminal read --screen --json` の実機出力 (`result.terminal.tail` の文字列配列) を改行結合で読めるようにしつつ既存の文字列キーへのフォールバックを残し、`orca terminal wait --for tui-idle` の代わりに画面ポーリング (500ms 間隔・最大 30 回、空のプロンプト入力欄と直上に実行中インジケータが無い状態を連続 2 回確認、`result.terminal.status` が `"running"` 以外なら即終了) で idle 判定するようにしました。あわせて `prompt_holds_compact` の判定範囲を最後のプロンプト行から区切り線・フッターまでに絞り、ステータスバーに `/compact` を含む文字があっても誤って追撃 Enter を送らないようにしました。反映は、Windows で `dotfiles --self-update apply` (手順 `pjp-tools` が `pjp-hub.exe` を置き直します)、Linux で `~/dotfiles/setup --self-update --update` です。
 
 ## 1.14.0 — 2026-12-18

@@ -7,7 +7,8 @@
     "tab.close": null,
     "terminal.closePane": null,
     "worktree.navigateUp": "Alt+ArrowUp",
-    "worktree.navigateDown": "Alt+ArrowDown"
+    "worktree.navigateDown": "Alt+ArrowDown",
+    "tab.openQuickCommandsMenu": "Ctrl+Q"
   },
   "platforms": {
     "darwin": {},

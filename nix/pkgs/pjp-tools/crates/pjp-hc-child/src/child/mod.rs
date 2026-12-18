@@ -43,6 +43,8 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
                 [--ticket <TKT-n>]
   pjp child env [-u <名前>]… [<名前>=<値>]… -- <コマンド> [<引数>…]
                 環境変数を付け外ししてコマンドを起こす (Windows の --on local の子起動用)
+  pjp child rm-worktree [--dry-run]
+                今の Orca の worktree を確かめてから消す (Orca の端末の中で。Quick Commands から打つ。pjp child rm-worktree --help)
 
 new      子のマシンで checkout を探し (無ければ ghq get)、fetch して既定の branch から worktree/<名前> を切って
          ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で子を立てる。
@@ -152,8 +154,9 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         "report" => misc::report(r, rest, out),
         "cleanup" => cleanup::cleanup(r, rest, out, err),
         "env" => env_exec(rest, out),
+        "rm-worktree" => crate::orca::rm::run(r, rest, out),
         _ => Err(Error::config(format!(
-            "知らないサブコマンドです: {sub} (new・restart・ls・send・read・report・cleanup・env。pjp child --help)"
+            "知らないサブコマンドです: {sub} (new・restart・ls・send・read・report・cleanup・env・rm-worktree。pjp child --help)"
         ))),
     }
 }
