@@ -86,7 +86,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      ```
 
    - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない
-2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る)。
+2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る。claude-account は PATH か `%LOCALAPPDATA%\dotfiles\bin\claude-account.exe`)。
    - `claude` の子: claude が PATH に無ければ `~/.local/share/mise/installs/claude/latest/claude` を使う (再起動の後に core を素の login の env で立てたマシンでは、mise の shim が PATH に無い)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
    - `agy` の子: PATH・`~/.local/share/mise/shims/agy`・`~/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy`・`~/.local/bin/agy` (Windows は PATH と `%USERPROFILE%\.local\bin\agy.exe`) から `agy` を探し、`~/.gemini/antigravity-cli/jetski_state.pbtxt` (空でないファイル) または環境変数 `GEMINI_API_KEY`・`AGY_ADC_AUTH` でログイン済みかも確かめる (dotfiles が初回ログイン前から `~/.gemini/` を配るホストでも未ログインのまま SSH OAuth 待ちで止まらないようにするため。probe ではブラウザや対話プロンプトを開くコマンドを叩かない)。未導入・未ログインのホストは止まる (`--on` 省略の自動選択ではそのホストを外す)。SSH/WSL にログイン済み `agy` が無く手元のローカルにログイン済み `agy` がある場合は、黙って OS の違うローカルに落とさず `--on local` と `hub.toml` の `[auto] order` に `"local"` を足す案内を出す
 3. worktree を作る: checkout (無ければ `ghq get`) で `git fetch origin` し、`origin/HEAD` から `worktree/<名前>` を切って
@@ -220,6 +220,12 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
       どおりに token を置く (ユーザーの手)。launcher は dotfiles が用意し、このファイルの token を渡す。中身の形 (token の値
       そのもの・1Password の参照) と置き方は launcher の案内に任せる
     - `--account default` で素の claude で立てる
+  - 子のマシンが Windows の手元 (`--on local` でハブが Windows) なら、`sh` を使わずに同じことを見る (hc の core の PATH に `sh` は無い):
+    launcher `claude-<名前>.exe` を PATH か `%LOCALAPPDATA%\dotfiles\bin` (dotfiles の runner の手順 claude-accounts の置き場) で探して
+    絶対パスで起こし、claude-account (同じ置き場) があれば `hc exec -- <claude-account> check <名前>` を直に打つ (答えの読み方は上と
+    同じ)。claude-account が無ければ `%USERPROFILE%\.claude-<名前>\.credentials.json`・`%USERPROFILE%\.config\claude-accounts\<名前>.env`
+    の有る無しで見る。launcher は PATH の `claude.exe` を起こすので、`claude.exe` が PATH に無ければ止まる。止まるときの手は Windows の
+    形 (dotfiles apply・`claude-account add <名前>`・PowerShell で `claude-<名前>` を起こす) で出す
   - ファイルの見分け方の違う種類を足すときは、dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/account.rs` の `KINDS` に 1 つ足す (子のマシンで見るファイルと止まったときの手)
 - 素の claude の子も、子のマシンに `claude-account` (2. の探りで見つけたもの) があれば、立てる前に `claude-account check default` で
   用意を確かめる (dotfiles-private の ADR 123 §2 H。名前のアカウントと同じ約束)。claude-account は、`dotfiles.claude.tokens.default` を

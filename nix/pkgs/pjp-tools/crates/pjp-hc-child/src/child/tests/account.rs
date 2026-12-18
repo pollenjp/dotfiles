@@ -46,10 +46,14 @@ fn found_with_claude_account(launcher: &str, kinds: &[&str]) -> Output {
     exec_ok(&text)
 }
 
-/// claude-account check を打つ hc exec か (`-- <…/claude-account> check <名前>`)。
+/// claude-account check を打つ hc exec か (`-- <…/claude-account> check <名前>`。Windows の置き場の `claude-account.exe` も)。
 fn is_check(argv: &[String]) -> bool {
-    argv.windows(2)
-        .any(|w| w[0].ends_with("/claude-account") && w[1] == "check")
+    argv.windows(2).any(|w| {
+        std::path::Path::new(&w[0])
+            .file_name()
+            .is_some_and(|n| n == "claude-account" || n == "claude-account.exe")
+            && w[1] == "check"
+    })
 }
 
 /// 終了コードの無い hc exec の答え (時間切れで止めた・シグナルで終わった)。hc 0.1.21 の形 (2026-11-19 に自分専用の core で
@@ -1066,4 +1070,282 @@ fn child_probe_script_reports_claude_account_in_real_sh() {
     assert!(run_probe().lines().any(|l| l == want), "{}", run_probe());
     // checkout の行は repo を渡したときだけ (後ろの断片も続いている)
     assert!(!run_probe().contains("checkout="));
+}
+
+// ---- 子のマシンが Windows の手元 (--on local でハブが Windows)。hc の core の PATH に sh は無いので、sh を使わずに確かめる
+
+/// Windows の手元のハブ (`CLAUDE_CONFIG_DIR` が `<家>/.claude-work`)。`missing` は PATH に無いことにする program、`check` は
+/// claude-account check の答え (None なら打たれたら落ちる答え)。家と `%LOCALAPPDATA%` は砂場の中。
+struct WinWorld {
+    w: World,
+    home: std::path::PathBuf,
+    local_app_data: std::path::PathBuf,
+}
+
+fn world_win(sc: Sc, missing: &[&str], check: Option<Output>) -> WinWorld {
+    let t = TempDir::new("win-account");
+    let home = t.path().join("home");
+    let local_app_data = home.join("AppData").join("Local");
+    std::fs::create_dir_all(&local_app_data).unwrap();
+    let ck = home
+        .join("ghq")
+        .join("github.com")
+        .join("example")
+        .join("sample-repo");
+    let ck_str = ck.to_string_lossy().into_owned();
+    let brief = t.write("brief.md", "依頼の本文\n");
+    let gets = Rc::new(Cell::new(0));
+    let g = Rc::clone(&gets);
+    let mut fake = Fake::new(move |argv| {
+        if is_check(argv) {
+            return check
+                .clone()
+                .unwrap_or_else(|| exec_result(3, "", "打たれないはず\n"));
+        }
+        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if a.starts_with(&["hc", "exec"]) {
+            let pos = a.iter().position(|x| *x == "--").unwrap();
+            match &a[pos + 1..] {
+                ["ghq", "list", "-p", "--exact", _] => return exec_ok(&format!("{ck_str}\n")),
+                ["git", "-C", _, "for-each-ref", ..] => return exec_ok(""),
+                // sh は無い (本物の Windows の hc の core と同じ落ち方)
+                ["sh", ..] => return fail(1, "cannot start sh: program not found"),
+                _ => {}
+            }
+        }
+        respond(&sc, &g, argv)
+    })
+    .windows(true)
+    .env("HC_TERMINAL_ID", "t8")
+    .env("USERPROFILE", home.to_str().unwrap())
+    .env("LOCALAPPDATA", local_app_data.to_str().unwrap())
+    .env(
+        "CLAUDE_CONFIG_DIR",
+        home.join(".claude-work").to_str().unwrap(),
+    );
+    for m in missing {
+        fake = fake.without(m);
+    }
+    WinWorld {
+        w: World { fake, brief, _t: t },
+        home,
+        local_app_data,
+    }
+}
+
+/// Windows の手元の `pjp child new` の引数。
+fn win_new_args<'a>(w: &'a World, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut v = new_args(w, extra);
+    v[2] = "local";
+    v
+}
+
+/// 砂場の `%LOCALAPPDATA%\dotfiles\bin` に exe を置き、そのパスを返す。
+fn put_dotfiles_exe(ww: &WinWorld, name: &str) -> String {
+    let bin = ww.local_app_data.join("dotfiles").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let p = bin.join(format!("{name}.exe"));
+    std::fs::write(&p, "").unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+/// Windows の手元で claude-account check を打つ hc exec (`--on` なし)。
+const WIN_CHECK_LINE: &str = "hc exec --json --timeout 60 -- /fake/bin/claude-account check work";
+
+#[test]
+fn windows_local_named_account_uses_claude_account_check_without_sh() {
+    let ww = world_win(
+        Sc::default(),
+        &[],
+        Some(exec_ok("claude-work: subscription (ログイン済み)\n")),
+    );
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &["--dry-run"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(!has_call(w, "sh -c"), "{:?}", w.fake.lines());
+    assert!(has_call(w, WIN_CHECK_LINE), "{:?}", w.fake.lines());
+    assert!(
+        r.out.contains(
+            "子のマシンの claude-account check の答え: claude-work: subscription (ログイン済み)"
+        ),
+        "{}",
+        r.out
+    );
+    // launcher (PATH で見つけた絶対パス) を pjp child env の後ろで起こす
+    assert!(
+        r.out
+            .contains("-- /fake/bin/claude-work --dangerously-skip-permissions"),
+        "{}",
+        r.out
+    );
+    assert_nothing_made(w);
+}
+
+#[test]
+fn windows_local_named_account_starts_the_launcher() {
+    let ww = world_win(
+        Sc {
+            run_addr: "t13".into(),
+            child: vec![child_term("idle", true)],
+            ..Sc::default()
+        },
+        &[],
+        Some(exec_ok("claude-work: subscription (ログイン済み)\n")),
+    );
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &[]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(!has_call(w, "sh -c"), "{:?}", w.fake.lines());
+    let call = run_call(w);
+    let pos = call.iter().position(|a| a == "--").unwrap();
+    let argv = &call[pos + 1..];
+    assert_eq!(&argv[..3], ["pjp", "child", "env"], "{argv:?}");
+    // env -u … -- の後ろが launcher (素の claude でない)
+    let dash = argv.iter().rposition(|a| a == "--").unwrap();
+    assert_eq!(argv[dash + 1], "/fake/bin/claude-work", "{argv:?}");
+    assert!(argv.iter().any(|a| a == "CLAUDE_CONFIG_DIR"), "{argv:?}");
+    assert_eq!(ledger_rows(w, "ABC-681")[0].account, "work");
+}
+
+#[test]
+fn windows_local_finds_launcher_and_claude_account_in_the_dotfiles_bin() {
+    // herdr-app を立てた後に dotfiles apply が置き場を PATH に足した (ハブの PATH にまだ無い) とき
+    let ww = world_win(
+        Sc::default(),
+        &["claude-work", "claude-account"],
+        Some(exec_ok("claude-work: subscription (ログイン済み)\n")),
+    );
+    let launcher = put_dotfiles_exe(&ww, "claude-work");
+    let account = put_dotfiles_exe(&ww, "claude-account");
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &["--dry-run"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(
+        has_call(w, &format!("-- {account} check work")),
+        "{:?}",
+        w.fake.lines()
+    );
+    assert!(
+        r.out
+            .contains(&format!("-- {launcher} --dangerously-skip-permissions")),
+        "{}",
+        r.out
+    );
+}
+
+#[test]
+fn windows_local_stops_with_windows_fixes_when_the_launcher_is_missing() {
+    let ww = world_win(
+        Sc::default(),
+        &["claude-work"],
+        Some(exec_ok("claude-work: subscription (ログイン済み)\n")),
+    );
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &[]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    for want in [
+        r"子のマシン (local) に claude-work.exe がありません (PATH にも %LOCALAPPDATA%\dotfiles\bin にも無い)",
+        "dotfiles apply (手順 claude-accounts) で claude-work.exe を置く",
+        "claude-account add work --mode subscription",
+        "  - --account default で素の claude (~/.claude) で立てる",
+    ] {
+        assert!(r.err.contains(want), "{want}: {}", r.err);
+    }
+    assert!(!has_call(w, "sh -c"), "{:?}", w.fake.lines());
+    assert_nothing_made(w);
+}
+
+#[test]
+fn windows_local_stops_with_what_claude_account_check_says() {
+    let said = "claude-work: まだログインしていません。この PC の端末で claude-work を起こし、/login する。\n";
+    let ww = world_win(Sc::default(), &[], Some(exec_result(1, "", said)));
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &["--dry-run"]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    assert!(
+        r.err.contains("子のマシン (local) の claude-work は用意ができていません。claude-account check work の答え (終了コード 1):\n    claude-work: まだログインしていません。"),
+        "{}",
+        r.err
+    );
+    assert_nothing_made(w);
+}
+
+#[test]
+fn windows_local_stops_when_claude_exe_is_not_on_path() {
+    let ww = world_win(
+        Sc::default(),
+        &["claude"],
+        Some(exec_ok("claude-work: subscription (ログイン済み)\n")),
+    );
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &[]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    assert!(
+        r.err.contains("子のマシン (local) の PATH に claude.exe がありません (claude-work.exe は PATH の claude.exe を起こす)"),
+        "{}",
+        r.err
+    );
+    assert_nothing_made(w);
+}
+
+#[test]
+fn windows_local_falls_back_to_the_files_without_claude_account() {
+    // claude-account の無い Windows (dotfiles が古い): 用意のファイルの有る無しで見る
+    let ww = world_win(Sc::default(), &["claude-account"], None);
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &["--dry-run"]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    for want in [
+        r"子のマシン (local) の claude-work は用意ができていません (%USERPROFILE%\.claude-work\.credentials.json も %USERPROFILE%\.config\claude-accounts\work.env も無い)",
+        "このマシンの PowerShell で claude-work を起こして /login する",
+        r"%USERPROFILE%\.config\claude-accounts\work.env に token を置く",
+    ] {
+        assert!(r.err.contains(want), "{want}: {}", r.err);
+    }
+    assert!(!has_call(w, "check work"), "{:?}", w.fake.lines());
+    // token のファイルを置けば立てる
+    let dir = ww.home.join(".config").join("claude-accounts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("work.env"), "").unwrap();
+    let r = run(w, &win_new_args(w, &["--dry-run"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(
+        r.out
+            .contains("子のマシンに token のアカウントの用意がある"),
+        "{}",
+        r.out
+    );
+    assert!(!has_call(w, "sh -c"), "{:?}", w.fake.lines());
+}
+
+#[test]
+fn windows_local_default_account_asks_claude_account_check_default() {
+    // 素の claude の子も、PATH の claude-account で check default を確かめる (Linux と同じ)
+    let ww = world_win(
+        Sc::default(),
+        &[],
+        Some(exec_result(
+            1,
+            "",
+            "claude: まだログインしていません。この PC の端末で claude を起こし、/login する。\n",
+        )),
+    );
+    let w = &ww.w;
+    let r = run(w, &win_new_args(w, &["--account", "default", "--dry-run"]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    assert!(
+        has_call(
+            w,
+            "hc exec --json --timeout 60 -- /fake/bin/claude-account check default"
+        ),
+        "{:?}",
+        w.fake.lines()
+    );
+    assert!(
+        r.err
+            .contains("子のマシン (local) の素の claude (~/.claude) は用意ができていません"),
+        "{}",
+        r.err
+    );
+    assert!(!has_call(w, "sh -c"), "{:?}", w.fake.lines());
 }

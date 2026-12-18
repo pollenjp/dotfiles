@@ -571,6 +571,32 @@ fn local_windows_codex(r: &dyn Runner, home: &str) -> String {
     String::new()
 }
 
+/// Windows ローカル (`m.is_none() && r.windows()`) で、dotfiles の Windows の runner が置く exe (`claude-<名前>`・`claude-account`) の
+/// 場所を探す (PATH → `%LOCALAPPDATA%\dotfiles\bin\<name>.exe`)。runner は置き場をユーザーの PATH に足すが、足す前に立てた
+/// herdr-app (とその中のハブ) の PATH には入っていないので、置き場も見る。見つけたら絶対パスを返す (hc の core の PATH に頼らずに起こせる)。
+/// 無ければ空。
+pub(super) fn local_windows_dotfiles_exe(r: &dyn Runner, home: &str, name: &str) -> String {
+    if let Some(p) = r.which(name) {
+        return p.to_string_lossy().into_owned();
+    }
+    let local_app_data = r
+        .env("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            (!home.is_empty()).then(|| std::path::Path::new(home).join("AppData").join("Local"))
+        });
+    if let Some(base) = local_app_data {
+        let fallback = base
+            .join("dotfiles")
+            .join("bin")
+            .join(format!("{name}.exe"));
+        if fallback.is_file() {
+            return fallback.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
 /// ハブ手元 (`local`) にログイン済みの `agy` があるか (`auto` が SSH/WSL で選べなかったときの案内に使う)。
 pub(super) fn has_local_agy(r: &dyn Runner) -> bool {
     let home = r
@@ -740,7 +766,8 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
         codex_auth: local_codex_auth(r, &home),
         ghq,
         git_gh: path_str("git-gh"),
-        claude_account: String::new(),
+        // 素の claude の子も、名前のアカウントの子も、これで用意を確かめる (`hc exec -- <claude-account> check <名前>`。sh は要らない)
+        claude_account: local_windows_dotfiles_exe(r, &home, "claude-account"),
         checkout,
         home,
         windows: true,

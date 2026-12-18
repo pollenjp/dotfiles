@@ -570,13 +570,7 @@ pub fn new(
         Target::Fixed(on) => {
             let pr = probe(r, &hc, on.as_deref(), repo_arg)?;
             let ready = match cli {
-                Cli::Claude => account::ready(
-                    &hc,
-                    on.as_deref(),
-                    &pr.claude,
-                    &pr.claude_account,
-                    &choice.account,
-                )?,
+                Cli::Claude => account::ready(r, &hc, on.as_deref(), &pr, &choice.account)?,
                 Cli::Agy => ready_agy(on.as_deref(), &pr)?,
                 Cli::Codex => ready_codex(on.as_deref(), &pr)?,
             };
@@ -589,13 +583,7 @@ pub fn new(
             }
             let pr = probe(r, &hc, Some(&got.machine), repo_arg)?;
             let ready = match cli {
-                Cli::Claude => account::ready(
-                    &hc,
-                    Some(&got.machine),
-                    &pr.claude,
-                    &pr.claude_account,
-                    &choice.account,
-                )?,
+                Cli::Claude => account::ready(r, &hc, Some(&got.machine), &pr, &choice.account)?,
                 Cli::Agy => ready_agy(Some(&got.machine), &pr)?,
                 Cli::Codex => ready_codex(Some(&got.machine), &pr)?,
             };
@@ -1693,7 +1681,7 @@ pub fn restart(
     let m = row.machine();
     let pr = probe(r, &hc, m, "")?;
     let ready = match cli {
-        Cli::Claude => account::ready(&hc, m, &pr.claude, &pr.claude_account, &choice.account)?,
+        Cli::Claude => account::ready(r, &hc, m, &pr, &choice.account)?,
         Cli::Agy => ready_agy(m, &pr)?,
         Cli::Codex => ready_codex(m, &pr)?,
     };
