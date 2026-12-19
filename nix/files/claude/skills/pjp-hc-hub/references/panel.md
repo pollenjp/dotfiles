@@ -695,7 +695,8 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
    scratchpad で `pjp hub panel marks --scratchpad '<前の scratchpad>'`) を読み、段を押した印を処理してから印の節を外して写し (印のファイルは
    写さない。新しい panel は前の印を読まないので、写す前に処理する。「段を押した印 (panel.steps.json)」・「節を消す印 (×)」)、消えていれば
    今の状況から書き直す。図 (`fig\`) も写す
-3. 控えを新しい置き場所の隣 (`<scratchpad>\hub-panel-panes.json`) に書く (前の控えと同じ場所なら書き換える): `file` は 2. の panel.json、`terminal` は
+3. 控えを新しい置き場所の隣 (`<scratchpad>\hub-panel-panes.json`) に書く (前の控えと同じ場所なら書き換える): `file` は写し
+   (`<scratchpad>\hub-panel\herdr-app\panel.json`)、`source` は 2. の正本、`terminal` は
    `$env:HC_TERMINAL_ID`、`terminalPane` は今の端末のペイン (`herdr-app ls` で引き直す)、`summary` と
    `questions` は `null`、`closing` は 1. の ID を閉じる順 (古い問い、古いまとめ) に並べた配列 (例 `"closing": ["p21", "p20"]`)。
    `summary` を空けておくのは、
