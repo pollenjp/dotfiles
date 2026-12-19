@@ -623,6 +623,13 @@ mod tests {
         assert!(e.contains("hc・orca・t3") && e.contains("\"x3\""), "{e}");
     }
 
+    /// `--help` に `pjp hub panel check` の字があることは契約 (この command の無い古い道具と、`--help` の字で見分けて前の手に戻る
+    /// 手順がある)。
+    #[test]
+    fn usage_names_panel_check() {
+        assert!(USAGE.contains("pjp hub panel check PANEL"));
+    }
+
     #[test]
     fn parse_panel_check_args() {
         assert_eq!(

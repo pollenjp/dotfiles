@@ -1467,8 +1467,9 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 子を立てた・子が PR を出した後に木を直すのを、人の注意に頼らないための hook (ユーザーの指示 2026-12-04: panel に出ない事態を
 避ける hook)。ハブの雛形の答え待ちの印の hook (SKILL.md の 1.) と同じコマンドが、続けてこの照らし合わせもする (雛形の
 登録は替えていないので、道具を新しくすれば作り済みの worktree でも効く)。panel.json は、まとめを開いたときに `pjp hub panel open`
-(か「端末を割って開く」の script) が付ける label `pjp.panel` から引く。label が無い・panel.json が無い・読めない会話 (panel を開いていない
-ハブ・子・ハブの外) では何もしない (panel を開いていない会話に開かせるのは「開いていない会話の hook」)。gh も Notion も引かず、手元の
+(か「端末を割って開く」の script) が付ける label `pjp.panel` から引く。label が無い・panel.json が無い会話 (panel を開いていない
+ハブ・子・ハブの外) では何もしない (panel を開いていない会話に開かせるのは「開いていない会話の hook」)。panel.json を JSON として
+読めないときは木を比べず、下の表の欄の検査がそのことを知らせる。gh も Notion も引かず、手元の
 控えと panel.json だけを比べる。
 
 | hook | 比べるもの | 漏れていたら |
