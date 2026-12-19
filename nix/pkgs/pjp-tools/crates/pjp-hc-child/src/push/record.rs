@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::hc::Runner;
 
 /// 控え 1 つ。
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Record {
     v: Map<String, Value>,
 }

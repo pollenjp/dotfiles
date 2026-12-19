@@ -103,6 +103,7 @@ pub fn publish(
     let dir = source.parent().unwrap_or(source);
     let key = figures::source_key(source, r.windows());
     let mut rec = Record::load(r, &key);
+    let loaded = rec.clone();
     rec.set_file(&source.to_string_lossy());
 
     if let Some(mat) = &plan.tree {
@@ -211,7 +212,10 @@ pub fn publish(
             }
         },
     }
-    if let Err(e) = rec.save(r, &key) {
+    // 変わったときだけ書く (hook は毎ターン打つ)
+    if rec != loaded
+        && let Err(e) = rec.save(r, &key)
+    {
         let _ = writeln!(err, "note: 正本の控えを書けない ({e})");
     }
     if let Some(u) = url {
