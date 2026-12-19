@@ -271,6 +271,17 @@ pub(crate) fn skip_if_no_action(check_outcomes: &[Outcome]) -> ApplyDecision {
     }
 }
 
+/// `check_outcomes` が空でなければ (行の種類によらず) [`ApplyDecision::Skip`]。
+/// `Apply` が `Check` と同じこと (読んで知らせるだけ。何も書かない) しかしない手順向け。`Check` が確かめられなかった (`Failed`) ときも、
+/// Phase 2 で同じ問い合わせをもう一度打たない (pin-updates のネットの待ちが倍になる)。
+pub(crate) fn skip_if_checked(check_outcomes: &[Outcome]) -> ApplyDecision {
+    if check_outcomes.is_empty() {
+        ApplyDecision::Run
+    } else {
+        ApplyDecision::Skip
+    }
+}
+
 /// `check_outcomes` が空でなく、全行が `Kind::Ok` なら [`ApplyDecision::Skip`]。
 /// `--force` を読まないが、`Info`/`Manual` 時に `Apply` が書き込み・掃除・ビルドを行い得る手順向け。
 pub(crate) fn skip_if_all_ok(check_outcomes: &[Outcome]) -> ApplyDecision {
@@ -305,6 +316,29 @@ pub(crate) fn skip_if_all_ok_with_record(
     } else {
         ApplyDecision::Run
     }
+}
+
+/// `Check` の行が「置き先は揃っていて、記録の更新だけが要る」形か: [`record_update_outcome`] が 1 行以上あり、ほかの行がどれも ※ の無い
+/// `Kind::Ok`。この形で流した `Apply` は、その手順の記録ファイル (`state_dir` の `*.deployed.json` など) だけを書き、置き先 (下流の手順が読む
+/// もの) を変えない。
+pub(crate) fn record_update_only(check_outcomes: &[Outcome]) -> bool {
+    let marker = record_update_outcome();
+    check_outcomes.contains(&marker)
+        && check_outcomes
+            .iter()
+            .filter(|o| **o != marker)
+            .all(|o| o.kind == Kind::Ok && o.notes.is_empty())
+}
+
+/// [`Step::apply_changed`] の既定: `Check` が記録の更新だけ ([`record_update_only`]) なら変えていない、ほかは変えたとみる (安全側)。
+pub(crate) fn changed_unless_record_only(checked: &[Outcome]) -> bool {
+    !record_update_only(checked)
+}
+
+/// [`Step::apply_changed`] の、`Apply` が書いたら必ず `Check` と違う行を返す手順向け: `Apply` の行が `Check` の行と同じ (種類・文・※ が
+/// 並びまで同じ) なら変えていない、ほかは変えたとみる。`Check` の行が無ければ、変えたとみる。
+pub(crate) fn changed_unless_same(checked: &[Outcome], applied: &[Outcome]) -> bool {
+    checked.is_empty() || checked != applied
 }
 
 pub trait Step: Send + Sync {
@@ -343,12 +377,24 @@ pub trait Step: Send + Sync {
     ) -> ApplyDecision {
         ApplyDecision::Run
     }
-    /// 2 フェーズ `apply` の Phase 2 で、ここに挙げた先行手順の id のいずれかが実際に `Apply` を実行したとき、
-    /// Phase 1 の `apply_decision` が [`ApplyDecision::Skip`] でも安全側に倒して Phase 2 を実行する (下流依存の宣言)。
+    /// 2 フェーズ `apply` の Phase 2 で、ここに挙げた先行手順の id のいずれかが `Apply` で何かを変えたとき ([`Step::apply_changed`])、
+    /// Phase 1 の `Check` の行は古いので、この手順を Phase 2 でもう一度 `Check` して (確かめ直し) `apply_decision` を決め直す (下流依存の宣言)。
+    /// 確かめ直して `Run` なら `Apply` し、`Skip` なら確かめ直した出力と行をそのまま使う。
     ///
-    /// 既定は空 (`&[]`)。推移的依存は Phase 2 の実行順 (`order` + `<id>.sh`) に沿った 1 パスで自動伝播する。
+    /// 既定は空 (`&[]`)。推移的依存は Phase 2 の実行順 (`order` + `<id>.sh`) に沿った 1 パスで伝わる (確かめ直した手順も、`Apply` して
+    /// 変えたときだけ、その下流を確かめ直させる)。
     fn apply_after_steps(&self) -> &'static [&'static str] {
         &[]
+    }
+    /// 2 フェーズ `apply` の Phase 2 で `Apply` を流した後に、この手順が何かを変えたか (下流の手順 (`apply_after_steps`) を確かめ直させるか)。
+    /// `checked` は `Apply` を決めた `Check` の行 (Phase 1 か、Phase 2 で確かめ直した行)、`applied` は `Apply` の行。Phase 1 の `Check` を
+    /// 省いた手順 (`always_runs_in_apply`) には聞かない (いつも変えたとみる)。
+    ///
+    /// 既定 ([`changed_unless_record_only`]) は、`Check` が記録の更新だけなら変えていない、ほかは変えたとみる (安全側: 迷えば下流を確かめ直す)。
+    /// `Apply` が書いたら必ず `Check` と違う行を返す手順 (ps1・ensure・bootstrap: 書くのは `-Check` が直すことを出したときだけで、そのときの
+    /// 行は「入れた」「揃えた」「上げた」や落ちたわけになる) は、[`changed_unless_same`] で、行が同じなら変えていないとみてよい。
+    fn apply_changed(&self, checked: &[Outcome], _applied: &[Outcome]) -> bool {
+        changed_unless_record_only(checked)
     }
 }
 
@@ -517,6 +563,8 @@ mod tests {
     //! - 一覧の順番 (order・同じ order は `<id>.sh` の辞書順)・id が重ならない
     //! - Windows にしか無い手順の一覧
     //! - on/off の決め方 (道具の switch・グループ)
+    //! - 2 フェーズ apply の約束: 手順ごとの `apply_decision`・`apply_after_steps` (先行する手順だけを指す)・`apply_changed` (記録の更新だけ・
+    //!   ps1 の形で行が同じなら変えていない)。どの手順も `apply_decision` を書く (既定の Run に黙って頼らない)
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -863,7 +911,7 @@ mod tests {
             );
         }
 
-        // 3. ps1・ensure (power 除く)・pin-updates: Ok/Info/Manual は Skip、Missing/Fix/Failed は Run
+        // 3. ps1・ensure (power 除く)・t3-hub・mise-tools: Ok/Info/Manual は Skip、Missing/Fix/Failed は Run
         for id in [
             "winget",
             "sshd",
@@ -873,7 +921,8 @@ mod tests {
             "alt-tab",
             "google-ime-only",
             "utf8-locale",
-            "pin-updates",
+            "t3-hub",
+            "mise-tools",
         ] {
             let s = step_of(id);
             for force in [false, true] {
@@ -920,7 +969,40 @@ mod tests {
             }
         }
 
-        // 3b. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
+        // 3a. t3-hub は hc-hub と同じく pjp-hub.exe を置く pjp-tools と雛形の重ねの skill を張る claude-skills の後、mise-tools は
+        //     dotfiles-tools.toml を置く files と mise を入れる mise の後で確かめ直す
+        assert_eq!(
+            step_of("t3-hub").apply_after_steps(),
+            step_of("hc-hub").apply_after_steps()
+        );
+        assert_eq!(
+            step_of("mise-tools").apply_after_steps(),
+            &["files", "mise"]
+        );
+
+        // 3b. pin-updates は apply も check と同じこと (読んで知らせるだけ) なので、行があればどの種類でも Skip (確かめられなかった
+        //     failed でも、Phase 2 で問い合わせ直さない)。行が無ければ Run
+        let pin = step_of("pin-updates");
+        for force in [false, true] {
+            for outcomes in [
+                &ok[..],
+                &info_out,
+                &manual,
+                &ok_and_manual,
+                &fix,
+                &missing,
+                &failed,
+            ] {
+                assert_eq!(
+                    pin.apply_decision(&ctx, force, outcomes),
+                    ApplyDecision::Skip,
+                    "{outcomes:?}"
+                );
+            }
+            assert_eq!(pin.apply_decision(&ctx, force, &[]), ApplyDecision::Run);
+        }
+
+        // 3c. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
         //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
         //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
         let bs = step_of("bootstrap");
@@ -1143,6 +1225,179 @@ mod tests {
         assert_eq!(check2.len(), 1, "{check2:?}");
         assert_eq!(check2[0].kind, Kind::Ok);
         assert_eq!(dec2, ApplyDecision::Skip);
+    }
+
+    /// 「変えたか」の決め方の道具: 記録の更新だけ (記録の更新の行と ※ の無い ok だけ) なら変えていない。行が同じなら変えていない (check の
+    /// 行が無ければ変えたとみる)。check と同じことをする手順は、行があれば Skip
+    #[test]
+    fn changed_judgement_helpers() {
+        let ok = Outcome::new(Kind::Ok, "ok");
+        let rec = record_update_outcome();
+        assert!(record_update_only(&[ok.clone(), rec.clone()]));
+        assert!(record_update_only(std::slice::from_ref(&rec)));
+        assert!(
+            !record_update_only(std::slice::from_ref(&ok)),
+            "記録の更新の行が無い"
+        );
+        assert!(!record_update_only(&[]));
+        assert!(
+            !record_update_only(&[ok.clone().note("x"), rec.clone()]),
+            "※ のある ok は、記録の更新だけと言えない"
+        );
+        assert!(!record_update_only(&[
+            Outcome::new(Kind::Manual, "m"),
+            rec.clone()
+        ]));
+        assert!(!changed_unless_record_only(&[ok.clone(), rec.clone()]));
+        assert!(changed_unless_record_only(std::slice::from_ref(&ok)));
+        assert!(changed_unless_record_only(&[]));
+
+        let same = [ok.clone()];
+        assert!(!changed_unless_same(&same, &same));
+        assert!(changed_unless_same(
+            &same,
+            &[Outcome::new(Kind::Ok, "入れた")]
+        ));
+        assert!(changed_unless_same(&same, &[ok.clone().note("n")]));
+        assert!(changed_unless_same(&same, &[ok.clone(), ok.clone()]));
+        assert!(
+            changed_unless_same(&[], &[]),
+            "check の行が無ければ変えたとみる"
+        );
+
+        assert_eq!(
+            skip_if_checked(&[Outcome::new(Kind::Failed, "f")]),
+            ApplyDecision::Skip
+        );
+        assert_eq!(skip_if_checked(&[]), ApplyDecision::Run);
+    }
+
+    /// 手順ごとの「変えたか」(`apply_changed`): ps1・ensure・bootstrap は、apply の行が check と同じなら変えていない (書くときは行が変わる)。
+    /// ほかの手順は既定で、記録の更新だけなら変えていない、ほか (行が同じでも) は変えたとみる
+    #[test]
+    fn apply_changed_contracts() {
+        let steps = all();
+        let step_of = |id: &str| -> &dyn Step {
+            steps
+                .iter()
+                .find(|s| s.info().id == id)
+                .unwrap_or_else(|| panic!("missing step {id}"))
+                .as_ref()
+        };
+        let unreadable = [Outcome::new(Kind::Failed, "確かめられなかった")];
+        let acted = [Outcome::new(Kind::Ok, "入れた")];
+        for id in [
+            "winget",
+            "openssh",
+            "sshd",
+            "mise",
+            "codex",
+            "7zip",
+            "power",
+            "tailscale-unattended",
+            "bootstrap",
+        ] {
+            let s = step_of(id);
+            assert!(!s.apply_changed(&unreadable, &unreadable), "{id}");
+            assert!(s.apply_changed(&unreadable, &acted), "{id}");
+        }
+        let ok = [Outcome::new(Kind::Ok, "ok")];
+        let record_only = [Outcome::new(Kind::Ok, "ok"), record_update_outcome()];
+        for id in [
+            "files",
+            "claude-files",
+            "claude-skills",
+            "pjp-tools",
+            "t3-hub",
+            "mise-tools",
+        ] {
+            let s = step_of(id);
+            assert!(
+                s.apply_changed(&ok, &ok),
+                "{id}: 行が同じでも、既定は変えたとみる"
+            );
+            assert!(!s.apply_changed(&record_only, &ok), "{id}: 記録の更新だけ");
+        }
+    }
+
+    /// どの手順も 2 フェーズ apply の判定 (`apply_decision`) を書く。既定 (Run) に黙って頼る手順を足すと、定常の apply でも毎回 Phase 2 で
+    /// 流れる (わざと毎回流すなら、書いて Run を返す)。src/steps の試験でない所 (中に書いた `mod tests { … }` より前。試験だけのファイル
+    /// `tests.rs` は読まない) の `impl Step for` の数だけ、`&self` を取る `fn apply_decision` がある。module のディレクトリの手順
+    /// (`pin_updates/mod.rs` など。頭の `mod tests;` で試験を外に置く) も数えていることを見る
+    #[test]
+    fn every_step_spells_out_its_apply_decision() {
+        fn rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    rs_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rs_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("steps"),
+            &mut files,
+        );
+        let mut impls = 0;
+        let mut counted = Vec::new();
+        for f in &files {
+            if f.file_name().is_some_and(|n| n == "tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
+            // 中に書いた試験の module から後ろを外す (頭の `mod tests;` は外に置いた試験の宣言なので、そこで切らない)
+            let code = text
+                .find("\n#[cfg(test)]\nmod tests {")
+                .map_or(text.as_str(), |i| &text[..i]);
+            // コメントの行 (`impl Step for` の書き方を説明する文など) は数えない
+            let squeezed: String = code
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .flat_map(|l| l.chars().filter(|c| !c.is_whitespace()))
+                .collect();
+            let steps = squeezed.matches("implStepfor").count();
+            let decisions = squeezed.matches("fnapply_decision(&self").count();
+            assert!(
+                decisions >= steps,
+                "{}: impl Step for が {steps} つあるのに、apply_decision は {decisions} つ",
+                f.display()
+            );
+            impls += steps;
+            if steps > 0 {
+                let rel = f
+                    .strip_prefix(
+                        Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("src")
+                            .join("steps"),
+                    )
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                counted.push(rel);
+            }
+        }
+        assert!(impls > 0, "src/steps の impl Step for を数えられない");
+        for want in [
+            "t3_hub.rs",
+            "mise_tools.rs",
+            "ps1.rs",
+            "pin_updates/mod.rs",
+            "fancyzones/mod.rs",
+            "google_ime/mod.rs",
+            "orca_update_delay/mod.rs",
+            "cc_pages.rs",
+            "superpowers_skills.rs",
+        ] {
+            assert!(
+                counted.iter().any(|c| c == want),
+                "{want} の impl Step for を数えていない: {counted:?}"
+            );
+        }
     }
 
     /// 全 `Ps1Step` (winget 自身を除く)・`EnsureStep` で、`winget_needs()` が非空なら

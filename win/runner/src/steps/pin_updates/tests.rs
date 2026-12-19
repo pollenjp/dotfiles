@@ -29,7 +29,7 @@
 //!   releases.json の誤り (版の形・target の sha256 の形・足りない target と余分な target)・見送りの一覧の誤り・release の一覧の別名の失敗は
 //!   確かめられない
 //! - gh の GraphQL と curl は、上限 (60 秒) の残りまでしか待たない。上限を過ぎていれば打たない
-//! - check・dry-run・apply は同じで、何も書かない
+//! - check・dry-run・apply は同じで、何も書かない。2 フェーズの apply は Phase 1 の答えを使い、確かめられなくても問い合わせ直さない
 //! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of・HTTP の日時・問い合わせの文と応答の読み方
 //! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview と出た日の取り方・herdr-app・herdr-core の取得元と title・
 //!   codex の releases.json と見送りの一覧の場所・repo・tag の形・target・件数・誤りの文の形)
@@ -572,7 +572,8 @@ impl Net {
         let args = c.args_lossy();
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         match (c.program.to_string_lossy().as_ref(), a.as_slice()) {
-            (GH, ["auth", "token"]) => {
+            // 並列の check の共有キャッシュは --hostname github.com を付けて打つ (cache::RunCache::gh_auth_ok)
+            (GH, ["auth", "token"] | ["auth", "token", "--hostname", "github.com"]) => {
                 if self.no_login {
                     Answer::fail(1, &[], &["no oauth token found for github.com"])
                 } else {
@@ -2188,6 +2189,48 @@ fn every_mode_only_reads() {
         (info.id, info.order, info.gate, info.ported,),
         ("pin-updates", 97, Gate::Tool("windowsGh"), true)
     );
+}
+
+/// 2 フェーズの apply (jobs > 1) では、Phase 1 の check の答えを使い、Phase 2 で GitHub に問い合わせ直さない。確かめられなかった
+/// (GitHub が答えない・オフライン) ときも 1 回だけで、行は Phase 1 の failed のまま (待ちが倍にならない)
+#[test]
+fn two_phase_apply_asks_github_once_even_when_it_fails() {
+    for graphql in [
+        None,
+        Some(Answer::fail(1, &[], &["gh: HTTP 502: 502 Bad Gateway"])),
+    ] {
+        let mut w = World::new();
+        w.host.push_str("windowsGh = true\n");
+        let failing = graphql.is_some();
+        w.net.graphql = graphql;
+        let sys = w.sys();
+        let (repo, roots, state_dir, host) = w.ctx_parts();
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo,
+                roots,
+                state_dir,
+                host,
+                sys: &sys,
+                out: &mut out,
+            };
+            let steps: Vec<Box<dyn Step>> = vec![Box::new(PinUpdates)];
+            crate::runner::execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
+        };
+        let asked = sys
+            .calls()
+            .iter()
+            .filter(|c| {
+                let a = c.args_lossy();
+                a.len() == 4 && a[0] == "api" && a[1] == "graphql"
+            })
+            .count();
+        assert_eq!(asked, 1, "failing={failing}");
+        let kinds: Vec<Kind> = rows.iter().map(|r| r.kind).collect();
+        let want = if failing { Kind::Failed } else { Kind::Ok };
+        assert_eq!(kinds, vec![want], "{rows:?}");
+    }
 }
 
 // ------------------------------------------------------------------ 部品
