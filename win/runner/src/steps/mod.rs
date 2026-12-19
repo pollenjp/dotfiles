@@ -611,6 +611,7 @@ mod tests {
                 (97, "starship"),
                 (97, "t3-code"),
                 (97, "thorium"),
+                (97, "treesize"),
                 (97, "type-clipboard"),
                 (97, "voicemeeter"),
                 (98, "agy-hc-skill"),
