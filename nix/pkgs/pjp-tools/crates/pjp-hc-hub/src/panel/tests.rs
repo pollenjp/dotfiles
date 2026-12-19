@@ -280,7 +280,7 @@ impl Fake {
                 ok(&json!({"ok": true, "result": *self.tabs.borrow()}).to_string())
             }
             // 正本を出す道具 (pjp mark panel): 本物と同じく写しを書き、最後の行に会話のトップの URL
-            [MARK, "panel", source] => {
+            [MARK, "panel", source, "--no-label"] => {
                 let source = Path::new(source);
                 let copy = pjp_core::herdr::panel_copy_of(source);
                 match std::fs::read(source) {
@@ -614,7 +614,7 @@ fn opens_on_the_left_of_the_terminal_and_records_it() {
             format!("hc get {T} --json"),
             "herdr-app ls".to_owned(),
             "hc connect".to_owned(),
-            format!("{MARK} panel {panel}"),
+            format!("{MARK} panel {panel} --no-label"),
             "herdr-app status".to_owned(),
             "herdr-app do pane.split".to_owned(),
             "herdr-app status".to_owned(),
@@ -696,7 +696,8 @@ fn already_open_with_the_same_file_fills_only_the_gaps() {
     );
     assert_eq!(read(&files.panel), json!({"version": 1, "sections": []}));
     assert!(
-        f.lines().contains(&format!("{MARK} panel {panel}")),
+        f.lines()
+            .contains(&format!("{MARK} panel {panel} --no-label")),
         "{:?}",
         f.lines()
     );
@@ -1358,10 +1359,10 @@ fn orca_open_writes_publishes_and_opens_the_tab_once() {
     let v = read(&files.panel);
     assert_eq!(v["title"], "ABC-9 Orca の主題");
     assert_eq!(v["sections"], json!([]));
-    assert!(
-        f.lines()
-            .contains(&format!("{MARK} panel {}", files.panel.display()))
-    );
+    assert!(f.lines().contains(&format!(
+        "{MARK} panel {} --no-label",
+        files.panel.display()
+    )));
     let tab = read(&files.scratchpad.join(crate::panel_orca::TAB_FILE));
     assert_eq!(tab, json!({"page": "page-1", "url": URL}));
     assert!(

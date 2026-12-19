@@ -23,15 +23,23 @@ pub struct PushOptions {
     pub scratchpad: PathBuf,
 }
 
-/// この exe と同じディレクトリの `pjp-<tool>` (拡張子は OS の形)。
+/// この exe と同じディレクトリの `pjp-<tool>` (拡張子は OS の形)。env `PJP_<TOOL>_EXE` (空でない) があれば、そのパス (結合の試験が偽の
+/// 道具を渡す。`PJP_NOW` と同じく試験のための口)。
 pub fn sibling(tool: &str) -> PathBuf {
+    if let Some(p) =
+        std::env::var_os(format!("PJP_{}_EXE", tool.to_ascii_uppercase())).filter(|v| !v.is_empty())
+    {
+        return PathBuf::from(p);
+    }
     let here = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pjp-hub"));
     here.with_file_name(format!("pjp-{tool}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// 正本を出すコマンド (`pjp-mark panel '<正本>'`)。
-pub fn push_cmd(exe: &Path, source: &Path) -> Cmd {
-    Cmd::new(exe).arg("panel").arg(source)
+/// 正本を出すコマンド (`pjp-mark panel '<正本>'`)。`label` が false なら `--no-label` を足す (open が打つ形。label は open がまとめの
+/// ペインを開けた後に付ける)。
+pub fn push_cmd(exe: &Path, source: &Path, label: bool) -> Cmd {
+    let cmd = Cmd::new(exe).arg("panel").arg(source);
+    if label { cmd } else { cmd.arg("--no-label") }
 }
 
 /// `pjp hub panel push` を打つ (`pjp-mark` に置き換わる。戻るのは起こせなかった・引数の誤りのときだけ)。終了コード。
@@ -53,7 +61,7 @@ pub fn run_push(opts: &PushOptions) -> u8 {
                 exe.display()
             )));
         }
-        match process::exec_replace(&push_cmd(&exe, &files.panel)) {
+        match process::exec_replace(&push_cmd(&exe, &files.panel, true)) {
             Ok(never) => match never {},
             Err(e) => Err(e),
         }
@@ -72,9 +80,9 @@ pub struct Pushed {
     pub url: Option<String>,
 }
 
-/// 正本を出す (`pjp-mark panel '<正本>'` を打って待つ)。
+/// open が正本を出す (`pjp-mark panel '<正本>' --no-label` を打って待つ。label は open が付ける)。
 pub fn push(r: &dyn Runner, source: &Path) -> Pushed {
-    let cmd = push_cmd(&r.sibling("mark"), source).timeout(WAIT);
+    let cmd = push_cmd(&r.sibling("mark"), source, false).timeout(WAIT);
     match r.run(&cmd) {
         Ok(o) => {
             let url = o
@@ -134,17 +142,23 @@ mod tests {
 
     #[test]
     fn push_runs_pjp_mark_panel_with_the_source() {
-        let c = push_cmd(
-            Path::new("/bin/pjp-mark"),
-            Path::new("/s/hub-panel/panel.json"),
+        let args = |label| -> Vec<String> {
+            let c = push_cmd(
+                Path::new("/bin/pjp-mark"),
+                Path::new("/s/hub-panel/panel.json"),
+                label,
+            );
+            assert_eq!(c.program(), "/bin/pjp-mark");
+            c.get_args()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(args(true), ["panel", "/s/hub-panel/panel.json"]);
+        assert_eq!(
+            args(false),
+            ["panel", "/s/hub-panel/panel.json", "--no-label"]
         );
-        assert_eq!(c.program(), "/bin/pjp-mark");
-        let args: Vec<String> = c
-            .get_args()
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(args, ["panel", "/s/hub-panel/panel.json"]);
         assert!(
             sibling("mark")
                 .file_name()

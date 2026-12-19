@@ -37,7 +37,8 @@ pub fn run(
     let spec = match sub {
         "name" | "show" | "asking" | "answered" => Spec::default(),
         "panel" => Spec {
-            flags: &["--clear"],
+            // --no-label は hc の形のもの (Orca には label が無いので見ない)
+            flags: &["--clear", "--no-label"],
             values: &["--session"],
         },
         "finished" | "unfinished" => Spec {

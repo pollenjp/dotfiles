@@ -106,6 +106,32 @@ pub fn publish(
     let loaded = rec.clone();
     rec.set_file(&source.to_string_lossy());
 
+    let app_on = matches!(plan.app, App::Write(_));
+    let cc_bin = plan.session.as_ref().ok().and_then(|_| ccpages::bin(r));
+    let cc_on = cc_bin.as_ref().is_some_and(|b| {
+        force || rec.cc_pages_missing() != Some(ccpages::binary_stamp(b).as_str())
+    });
+    if !app_on && !cc_on {
+        // 出し先が無い (木の PR の状態を gh で引かない)
+        if let App::Skip(why) = &plan.app {
+            let _ = writeln!(out, "herdr-app: 出さない ({why})");
+        }
+        match (&plan.session, &cc_bin) {
+            (Err(why), _) => {
+                let _ = writeln!(err, "note: cc-pages には出さない ({why})");
+            }
+            (Ok(_), None) => {
+                let _ = writeln!(err, "note: cc-pages が PATH に無い。cc-pages には出さない");
+            }
+            (Ok(_), Some(_)) => {}
+        }
+        if rec != loaded
+            && let Err(e) = rec.save(r, &key)
+        {
+            let _ = writeln!(err, "note: 正本の控えを書けない ({e})");
+        }
+        return Ok(exit::OK);
+    }
     if let Some(mat) = &plan.tree {
         let mut mat = mat.clone();
         if mat.hub.get("title").is_none() {
@@ -283,7 +309,9 @@ pub fn plan_hc(
         ),
         Some(why) => App::Skip(why),
     };
-    let tree = term.and_then(|term| {
+    // 出し先が無ければ、木の材料も引かない
+    let any = matches!(app, App::Write(_)) || (session.is_ok() && ccpages::bin(r).is_some());
+    let tree = term.filter(|_| any).and_then(|term| {
         Kids::gather(r, id, term, note, ask_hc).map(|k| {
             k.save(note);
             k.material(label_of(term, LABEL_TICKET))
@@ -324,14 +352,17 @@ fn check_source(path: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-/// `pjp mark panel '<正本>' [--terminal <t>] [--session <id>]` (hc の端末): 端末 `target` に label `pjp.panel` (正本) を付けて
-/// (同じなら付け直さない) から出す。
+/// `pjp mark panel '<正本>' [--terminal <t>] [--session <id>] [--no-label]` (hc の端末): 端末 `target` に label `pjp.panel` (正本) を
+/// 付けて (同じなら付け直さない。`label` が false なら付けない) から出す。`label` が false なのは `pjp hub panel open` が打つ形で、label は
+/// open がまとめのペインを開けた後に付ける (割るのに失敗したら付けない)。前の形のペインの知らせも出さない (open が開き直す)。
+#[allow(clippy::too_many_arguments)]
 pub fn mark_hc(
     r: &dyn Runner,
     hc: &Hc<'_>,
     target: &str,
     path: &str,
     session: Option<&str>,
+    label: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8> {
@@ -339,11 +370,12 @@ pub fn mark_hc(
     let session = session_of(r, session)?;
     let shown = source.to_string_lossy().into_owned();
     let term = hc.get(target)?;
-    if term
-        .as_ref()
-        .and_then(|t| label_of(t, LABEL_PANEL))
-        .map(str::trim)
-        != Some(shown.as_str())
+    if label
+        && term
+            .as_ref()
+            .and_then(|t| label_of(t, LABEL_PANEL))
+            .map(str::trim)
+            != Some(shown.as_str())
     {
         hc.label(target, &[format!("{LABEL_PANEL}={shown}")])?;
         let _ = writeln!(out, "{target}: label {LABEL_PANEL}={shown} を付けた");
@@ -365,7 +397,9 @@ pub fn mark_hc(
         true,
         &mut note,
     );
-    old_form_note(&source, err);
+    if label {
+        old_form_note(&source, err);
+    }
     publish(r, &source, panel, &plan, true, out, err)
 }
 

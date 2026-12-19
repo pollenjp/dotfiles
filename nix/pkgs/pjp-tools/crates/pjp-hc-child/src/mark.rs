@@ -62,9 +62,11 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark video watched ['<名前>'] [--all] [--terminal <t>]
                                                             見た動画の印を、この端末と子孫から探して外す (細部は
                                                             pjp mark video --help)
-  pjp mark panel '<panel.json の絶対パス>' [--terminal <t>] [--session <id>]
+  pjp mark panel '<panel.json の絶対パス>' [--terminal <t>] [--session <id>] [--no-label]
                                                             panel の正本 (ハブの会話が書く panel.json) の置き場所 pjp.panel=<パス> を
-                                                            付け、正本を出す (pjp hub panel push と同じ。下の「panel を出す」)
+                                                            付け、正本を出す (pjp hub panel push と同じ。下の「panel を出す」)。
+                                                            --no-label は label を付けずに出す (pjp hub panel open が打つ形。label は
+                                                            open がまとめを開いた後に付ける)
   pjp mark panel --clear [--terminal <t>] [--session <id>]  pjp.panel を外し、cc-pages の panel を消す
   pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
                                                             ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる。
@@ -172,7 +174,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             values: &["--terminal"],
         },
         "panel" => Spec {
-            flags: &["--clear"],
+            flags: &["--clear", "--no-label"],
             values: &["--terminal", "--session"],
         },
         "finished" | "unfinished" => Spec {
@@ -228,9 +230,12 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 None => this_id(r)?,
             };
             let session = p.value("--session")?;
+            let label = !p.flag("--no-label");
             match (p.positionals.as_slice(), p.flag("--clear")) {
                 ([], true) => crate::push::clear_hc(r, &hc, &target, session, out, err),
-                ([path], false) => crate::push::mark_hc(r, &hc, &target, path, session, out, err),
+                ([path], false) => {
+                    crate::push::mark_hc(r, &hc, &target, path, session, label, out, err)
+                }
                 _ => Err(Error::config(
                     "panel.json の絶対パスを 1 つ渡す (pjp mark panel '<panel.json>')。外すなら pjp mark panel --clear",
                 )),
