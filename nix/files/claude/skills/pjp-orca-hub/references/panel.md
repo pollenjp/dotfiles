@@ -1,56 +1,61 @@
 # panel (cc-pages の会話のトップ) でユーザーに見せる
 
 Orca のハブには herdr-app の mod `pjp-hub-panel` が無い。代わりに、cc-pages の会話のトップ (`/s/<session id>/`) を Orca の内部
-ブラウザのタブで端末の横に開き、ハブの会話が毎ターン panel を書き換える。panel の JSON の形は herdr-app の panel.json と同じで、
-cc-pages が描く。
+ブラウザのタブで端末の横に開き、ハブの会話が毎ターン panel を書き換える。書き方と入口は herdr-app のハブと同じで (正は pjp-hc-hub の
+`references/panel.md`)、ここには違いだけを書く。
 
 ```text
-ハブの会話 ──Write──> <scratchpad>\hub-panel\panel.json      (書くのはハブの会話だけ)
+ハブの会話 ──Write──> <scratchpad>\hub-panel\panel.json と fig\   (正本。書くのはハブの会話だけ)
      │
-     └─ pjp mark panel '<panel.json>' ─┐
-                                        ├─> 進み具合の木 (type work) を差し替えた写し ─> cc-pages panel --session <id> --stdin
-Stop の hook (pjp mark hook stop) ─────┘        (子の Orca の worktree・子に結んだ PR)
+     └─ pjp hub panel push --scratchpad '<…>' ─┐
+                                               ├─> 正本を確かめ、木に足りない行を足した写し ─> cc-pages panel --session <id> --stdin
+Stop の hook (pjp mark hook stop) ────────────┘    (子の Orca の worktree・子に結んだ PR)
                                                                      │
 Orca の内部ブラウザのタブ (/s/<session id>/) <── panel が変わると読み直す ┘
 ```
 
 - URL は会話の中で変わらない (cc-pages が session id から会話のトップへ送る)。毎ターン新しいページを作らない
-- `pjp mark panel` (Orca の形) は panel.json を読み (JSON として読めなければ出さずに終了コード 1)、type `work` の節を道具が引いた
-  進み具合の木に差し替え、`updated` を今にして `cc-pages panel` に渡す。panel.json のパスは控え (`pjp` の state の `orca-panel\`) に
-  残り、Orca のハブの雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに同じ形で出し直す (子の状態と PR を追いつかせる)
-- 道具は panel.json を書き換えない。ハブの会話が書いた中身の、type `work` の節だけを写しの中で差し替える
-- cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages) ときは、`pjp mark panel` が `note:` を出して
-  何もせずに 0 で終わる。そのときは panel を使わず、返答の文だけで進める (hook も何もしない)
+- `pjp hub panel push` (`pjp mark panel '<正本>'` も同じ) は正本を確かめ (誤りがあれば出さずに終了コード 1)、進み具合の木に道具が引いた子と
+  PR のうち木に無い行を足し、`updated` を今にして `cc-pages panel` に渡す。正本のパスは控え (`pjp` の state の `orca-panel\`) に残り、
+  Orca のハブの雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに木を引き直し、変わっていれば出し直す (子の状態と PR を追いつかせる)
+- 道具は正本を書き換えない。足すのは出す中身の木の行だけ
+- cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages)・session id が無い (Claude Code 以外の CLI) ときは、
+  道具が `note:` を出して何も出さない (`pjp hub panel open` は「panel は使わない」)。そのときは panel を使わず、返答の文だけで進める
 
 ## 開く (会話の始め)
 
-チケットを決めて `pjp mark name` を打った後、最初の返答の前に開く。`cc-pages` が PATH に無ければ開かない。
+チケットを決めて `pjp mark name` を打った後、最初の返答の前に開く (herdr-app のハブと同じ字面):
 
-1. `<scratchpad>\hub-panel\panel.json` に初めの中身を Write で書く (下の「書く」。初めは title と「いま」の節だけでよい)
-2. `pjp mark panel '<panel.json の絶対パス>'` を打つ。最後の行が会話のトップの URL (`http://…/s/<session id>/`)
-3. その URL を、Orca の内部ブラウザのタブで端末の右に開く (ユーザーの指示: 案 A。開いたタブはユーザーが閉じてよい):
+```text
+pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
+```
 
-   ```text
-   orca tab create --url '<URL>' --split right --json
-   ```
+道具がすること:
 
-   - 横にブラウザのペインがもうあれば、Orca はそのペインのタブとして開く (ペインを増やさない)。キーボードは端末に残る
-   - 答えの `result.browserPageId` を `<scratchpad>\hub-panel-tab.json` に控える (`{"page": "<browserPageId>", "url": "<URL>"}`。panel の
-     フォルダの外)。会話が要約された後に開いたかを確かめるときは、`orca tab list --json` にその page があるかを見る。無ければ
-     (ユーザーが閉じた) 開き直さず、返答で URL を渡す
-   - `orca tab create` が断ったら (Orca が古い・タブを開けない)、返答に URL を書いてユーザーに開いてもらう
-4. 返答の 1 行目に「panel: <URL>」と書く (ユーザーがタブを閉じても開き直せる)
+1. 正本 `<scratchpad>\hub-panel\panel.json` が無ければ初めの中身を書く (title は Orca の worktree の名前、節は無し。進み具合の木は出すときに
+   道具が足す)。あれば書き換えない
+2. 正本を出す (上の push と同じ)。最後の行が会話のトップの URL。cc-pages へ出せなければ「panel は使わない」と出して終わる
+3. その URL を、Orca の内部ブラウザのタブで端末の右に開く (`orca tab create --url '<URL>' --split right --json`。ユーザーの指示: 案 A。開いた
+   タブはユーザーが閉じてよい)。横にブラウザのペインがもうあれば、Orca はそのペインのタブとして開く。キーボードは端末に残る
+4. 答えの `browserPageId` を `<scratchpad>\hub-panel-tab.json` に控える (`{"page": "<browserPageId>", "url": "<URL>"}`)。控えがあれば開かない:
+   `orca tab list` にその page があれば「もう開いている」、無ければ (ユーザーが閉じた)「開き直さない」と出す
+
+- 出た「返答の 1 行目に書く: panel: <URL>」のとおり、返答の 1 行目に「panel: <URL>」と書く (ユーザーがタブを閉じても開き直せる)
+- `!!  タブを開けない (…)` (Orca が古い・タブを開けない) なら、返答に URL を書いてユーザーに開いてもらう
+- 道具が `知らない panel の command` と出したら (pjp-tools が古い)、前の手: 正本を Write で書き、`pjp mark panel '<正本の絶対パス>'` で出し、
+  出た URL を `orca tab create --url '<URL>' --split right --json` で開く
 
 `/clear` などで session id が替わったら、会話のトップも替わる。新しい session で 1. から開き直す (前のタブは前の会話のまま残る)。
 
 ## 書く (毎ターン)
 
-問い・状況・子の進み具合・比べる案・ユーザーにしてほしいことが変わったターンは、返答の前に panel.json を書き直して
-`pjp mark panel '<panel.json の絶対パス>'` を打つ。変わらないターンは打たなくてよい (子の状態と PR は Stop の hook が追いつかせる)。
+問い・状況・子の進み具合・比べる案・ユーザーにしてほしいことが変わったターンは、返答の前に正本を書き直して
+`pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'` を打つ。変わらないターンは打たなくてよい (子の状態と PR は Stop の hook が
+追いつかせる)。
 
-- panel.json は scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`) に、全体を Write で書くか Edit で直す。
+- 正本は scratchpad の panel のフォルダ (`<scratchpad>\hub-panel\panel.json`) に、全体を Write で書くか Edit で直す。
   sed や regex の置換で書き換えない (JSON の文字列に生の改行が入る。pjp-hc-hub の `references/panel.md` の「panel.json を壊さない (書き換えるたびに読む)」の罠と
-  同じ)。`pjp mark panel` が JSON として読めないと言ったら、その場で直して打ち直す
+  同じ)。push が誤りの行を出して終了コード 1 なら、その場で直して打ち直す (誤りのある正本は出さない)
 - panel に書いたうえで、返答の文にも要点 (問い・ユーザーにしてほしいこと・決めたこと) を短く書く。ユーザーが panel のタブを
   見ていないことがあり、panel の問いを押しても答えはハブへ届かない (下の「使わないもの」)
 - ユーザーの問いへの答えは、Q&A の節に書き、返答にも答えの要点を書く (herdr-app のハブの「端末には 1 行だけ」は使わない)
@@ -65,27 +70,30 @@ pjp-hc-hub の `references/panel.md` の次の節を、そのまま使う (欄�
 | 「済んだものを残す (小さく畳む)」 | そのまま (済んだ節は `done` と `collapsed` を付けて下へ移し、消さない) |
 | 「Q&A (ユーザーの問いへの答え)」 | 項目の書き方はそのまま。PowerShell の雛形の消す印の処理は飛ばす |
 | 「メモ (会話中のふとした情報)」 | そのまま |
-| 「図」・「ミニ絵 (箇条書きの項目の下の小さな図)」 | 図の `src` は panel.json のフォルダから見た相対パス (`fig/<名前>.svg`。`pjp mark panel` が cc-pages に panel.json のフォルダを図の基準として渡す)。図は `<scratchpad>\hub-panel\fig\` に置く (herdr-app の home には置かない) |
+| 「図」・「ミニ絵 (箇条書きの項目の下の小さな図)」 | そのまま (図は `<scratchpad>\hub-panel\fig\` に置き、src は `fig/<名前>.svg`。push が cc-pages に正本のフォルダを図の基準として渡す) |
+| 「チケット・進み具合・PR」 | 下の「進み具合の木 (type `work`)」 |
 
-### 進み具合の木 (type `work`) は書かない
+### 進み具合の木 (type `work`)
 
-type `work` の節は道具が書く。panel.json に書いても、出すときに外して置き換える。道具が書く木:
+正本に書いてよい (チケットの行・段・状態。書き方は pjp-hc-hub の `references/panel.md` の「チケット・進み具合・PR」)。書かなければ、道具が引いた
+木がそのまま出る。書いたときは、道具はハブの書いた行を変えず、引いた子と PR のうち木に無いものだけを、出す中身の木に足す (足した行は push の
+`木に足した: …` の行で出る。正本の木に一度出た子と PR は、外しても足し直さない)。道具が引く木:
 
 - 根: この会話 (ハブ) の行。`id` は Orca の worktree の名前の頭のチケット (`TKT-n`)、`title` は名前の残り、`who` は `ハブ`
 - その下: 子の行。`pjp child new` の控えの子 (片付けた子は除く) と、この worktree を親に持つ Orca の worktree。`id` は子の worktree の名前の頭の
   チケット (無ければ子の英字)、`who` は `子 <英字> · <worktree のフォルダ名>`、`note` は Orca の worktree のコメント (`答え待ち: …` など)、
   `status` は worktree が completed なら `Done` (閉じた子も Done)。動いている子が上、済んだ子が下
 - 子の下: 子の worktree に結んだ PR (`orca reference list` の PR。`pjp ticket pr` が子の worktree に結ぶ)。状態と CI は `gh pr view` で引く
-- 段 (steps) は書かない。子の段の進み (Windows で確かめる・当てる など) は「いま」の節に書く
-- 節は type `qa` の節の後ろ (無ければ一番上) に置く
+- 段 (steps) は書かない。子の段の進み (Windows で確かめる・当てる など) を見せるなら、正本の木の子の行に段を書くか、「いま」の節に書く
+- 正本に work の節が無ければ、節は type `qa` の節の後ろ (無ければ一番上) に置く
 
 ## 使わないもの
 
 pjp-hc-hub の panel の手のうち、次は herdr-app のペインと mod の仕組みなので Orca では使わない:
 
-- ペインを開く・閉じる・入れ替える (`pjp hub panel open`・`pjp hub panel questions`・`pjp hub panel refocus`・`herdr-app do`)。開くのは
-  上の「開く」の `orca tab create` だけ
-- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を押して送る手。
-  cc-pages は描くだけで、押しても会話へは返らない (段の answer・× の印は描かれても届かない)
-- 木の漏れの hook と、開いていない会話の hook (Orca の Stop の hook は木を書き直すだけで、ターンを続けさせない)
+- ペインを開く・閉じる・入れ替える (`pjp hub panel questions`・`pjp hub panel refocus`・`herdr-app do`)。`pjp hub panel open` は Orca では
+  タブを開く (上の「開く」)
+- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`。`pjp hub panel marks`)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を
+  押して送る手。cc-pages は描くだけで、押しても会話へは返らない (段の answer・× の印は描かれても届かない)
+- 木の漏れの hook と、開いていない会話の hook (Orca の Stop の hook は正本を出し直すだけで、ターンを続けさせない)
 - `pjp hub bake`・`herdr-app shot` での見た目の確かめ (見た目はタブを見る)

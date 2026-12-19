@@ -60,16 +60,19 @@ panel にも出す。panel は 2 つのペインに分ける: まとめ (進み�
 状態を進めるだけ、節は `done: true` と `collapsed: true` を付けて下へ移し、mod が小さく畳んで出す (ユーザーの指示 2026-11-27)。閉じて見えて
 いるトグル (節・木の行・Q&A の項目・メモの `detail` つき項目) は、ハブがどう書き換えても mod が閉じたままにし、中身が変わると頭に 🔔 を出す (開くのはユーザーの手
 だけ。ユーザーの指示 2026-11-28)。panel を開く・書く・閉じる前に `references/panel.md` を読む。
+ハブの会話が書くのは正本 (`<scratchpad>\hub-panel\panel.json` と図の `fig\`) だけで、書いたら `pjp hub panel push --scratchpad '<…>'` で出す
+(道具が確かめて、mod のペインが読む写しと cc-pages の会話のトップに出す。ユーザーはどちらで見てもよい。出し忘れはターンの終わりの hook が
+出し直す。`references/panel.md` の「出す (push)」)。
 まとめは、panel を使えるハブでは会話の一発目 (最初の返答の前) に、道具の 1 手 `pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'`
 で開く (ユーザーの確認 2026-12-09。下の 1.)。開き忘れた会話には、雛形の hook が最初の発言で開くコマンドを差し込み、ターンの終わりに
 1 回だけ続けさせる (8.)。
 子・子のチケット・子の報告の PR が木に無いと、雛形の hook (`pjp mark hook prompt`・`stop`) が知らせる (子の報告が届いたときは文脈に
 差し込み、ターンの終わりには同じ漏れで 1 回だけ続けさせる)。知らされたら木に足す (× で外したものなら足さずに終えてよい)。比べる先の
-panel.json は、まとめを開くときに `pjp hub panel open` が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
-**panel.json は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `pjp hub panel check '<panel.json>'` で
-確かめ、sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
-「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。`pjp hub panel check` は JSON として読めるかと、mod が読む欄
-(知らない欄・要る欄が無い・型の違い) を見て、誤りと警告を 1 行ずつ出す (メモの項目を知らない欄で書き、中身が空に出たため)。どちらも直す。
+正本は、まとめを開くときに `pjp hub panel open` が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
+**panel.json (正本) は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `pjp hub panel push --scratchpad '<…>'` で
+確かめて出し、sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
+「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。push (と、確かめるだけの `pjp hub panel check`) は JSON として読めるかと、mod が読む欄
+(知らない欄・要る欄が無い・型の違い) を見て、誤りと警告を 1 行ずつ出す (メモの項目を知らない欄で書き、中身が空に出たため。誤りがあれば出さない)。どちらも直す。
 確かめ忘れた誤りと警告は、雛形の Stop の hook が 1 回だけターンを続けさせて知らせる。直す手・書く前に止まる雛形・道具が古いときの
 `System.Text.Json` の手・「読めない」と出たときの直し方は `references/panel.md` の「panel.json を壊さない」。
 呼び名は「panel」で、ユーザーへの文 (返答・問いのカード・panel の中身・子への依頼) でも「panel」と書き、「板」とは言わない (ユーザーの
@@ -103,7 +106,7 @@ panel で動くのは、1 枚の SVG に重ねる marks (流れる点・点滅�
 見るなど) は、ユーザーが panel のその段を押して、済んだことを会話に伝えられるようにする。押しただけで送らずに別の話へ移ったときも、
 × を押したときと同じく次の書き直しで処理する。進み具合の木の段のうち、ユーザーの番の段 (ユーザーが手で確かめる段など) には、送る文 answer (「何を -> どうした」の
 1 行) を書く。ユーザーが段を押して (①)「送る」(②) と、answer が問いの答えと同じ手でこの端末に届く。① だけで ② を押さなかった段は、
-mod が panel.json の隣の `panel.steps.json` に印を残す。panel.json を書くたびに、その前に (消す印より先に) その印を読み、送られていない
+mod が写しの隣の `panel.steps.json` に印を残す (ハブは `pjp hub panel marks` で読む)。panel.json を書くたびに、その前に (消す印より先に) その印を読み、送られていない
 印を「その answer が届いた」とみなして処理する。届いた answer も拾った印も端末で直に言われたときと同じに扱い、処理したら段を done に
 して answer を外す。書き方と読む手は `references/panel.md` の「段の answer (押して送る)」と「段を押した印 (panel.steps.json)」。
 子の PR の merge を待つ段 `merge` には answer を書かず、`active` にするだけでよい (mod が下の open の PR から `<PR の id> -> merge して` を作って
@@ -133,10 +136,10 @@ answer は slash command として流れ、流れ終えたら段を done にす�
   pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
   ```
 
-  道具が、初めの panel.json (title は space の名前、進み具合の木の根にこの会話の行)・端末の左のまとめ・控え・label `pjp.panel` まで
-  1 手でする。もう開いていれば開かない。「panel は使わない: …」と出たハブ・会話 (mod の無いハブ・pwsh 5.1 しか無いハブ・T3 Code の
+  道具が、初めの正本 (title は space の名前、進み具合の木の根にこの会話の行)・出す (写しと cc-pages)・端末の左のまとめ (写しを読む)・控え・
+  label `pjp.panel` まで 1 手でする。もう開いていれば開かない (正本を直に読む前の形のまとめなら、閉じて写しで開き直す)。「panel は使わない: …」と出たハブ・会話 (mod の無いハブ・pwsh 5.1 しか無いハブ・T3 Code の
   会話) では開かず、返答の文だけで進める。出た行の扱い (返答に写す 1 行・見ていない tab・別の panel.json で開いている・開けない) は
-  `references/panel.md` の「開く (まとめのペイン)」。主題が分かったら、panel.json を今の状況に書き直す (「書き方」)
+  `references/panel.md` の「開く (まとめのペイン)」。主題が分かったら、正本を今の状況に書き直して出す (「書き方」)
 - 同じ worktree で前の会話を続けているとき (`claude -c` など) に、前の会話で panel を開いていたら、`references/panel.md` の「開き直す・
   置き場所を移す」で panel の props を確かめる
 - **会話の主題が分かったらすぐ、この会話の space に名前を付ける** (ユーザーの指示 (2026-10-28): 何の会話かが herdr-app の
@@ -269,9 +272,9 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 <!-- @else -->
 | 動く説明・操作できる見本 (アニメーションで流す説明・案の見比べ) | scratchpad に 1 ファイルの HTML で書き、場所をユーザーに伝える (`cc-pages` が PATH にあれば `cc-pages new --mode standalone` に置いて URL を伝える)。panel には出さない |
 <!-- @end -->
-| panel の中身 (panel.json) | scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く。`references/panel.md`) |
+| panel の中身 (panel.json) | 正本は scratchpad の panel のフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く)。mod のペインが読む写し (`hub-panel\herdr-app\`) は道具が書く (`references/panel.md`) |
 | panel のペインの控え (panes.json) | scratchpad の、panel のフォルダの隣 (`<scratchpad>\hub-panel-panes.json`。同じ道具が書く) |
-| panel に出す図 (SVG) | herdr-app の home の `pjp-hub-panel-media\<会話の名前>\` (チケットがあればチケットの ID。panel は home の下の図しか読めない。mod のフォルダには置かない) |
+| panel に出す図 (SVG) | 正本の隣の `<scratchpad>\hub-panel\fig\` (src は `fig/<名前>.svg`。`pjp hub panel push` が herdr-app の home へ写す。herdr-app の home には置かない) |
 | 設計の文書 (spec・ADR) | 子の repo (子に commit させる)。その repo の CLAUDE.md が置き場を別の repo に決めていればそちら |
 
 ## 7. ハブを作る・新しくする

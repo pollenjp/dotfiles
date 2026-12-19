@@ -8,6 +8,16 @@ panel は、ハブの端末の横のペインに出す herdr-app の mod `pjp-hu
 dotfiles の `win/herdr-app/mods/pjp-hub-panel/` にあり、Windows の runner の手順 `herdr-app-mods` が herdr-app の home の
 `mods\pjp-hub-panel\` へ配る (dotfiles-private の ADR 068)。
 
+ハブの会話が書くのは正本 (`<scratchpad>\hub-panel\panel.json` と、図の `fig\`) だけで、書いたら道具の 1 手で出す (下の「出す (push)」):
+
+```text
+pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'
+```
+
+道具は正本を確かめ (`pjp hub panel check` と同じ検査。誤りがあれば、どこにも出さずに終了コード 1)、herdr-app の panel の写し
+(`<scratchpad>\hub-panel\herdr-app\panel.json`。mod のペインが読む) と、cc-pages の会話のトップ (`/s/<session id>/`。cc-pages があれば。
+最後の行が URL) に出す。ユーザーはどちらで見てもよい。出し忘れは、ターンの終わりの hook (`pjp mark hook stop`) が出し直す。
+
 panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17。問いと、まとめ・状況の説明を分け、問いは出たときにペインを足し、
 答え終わったら消す)。並びは、ふだんはまとめを左・ハブの端末を右の 2 分割にし、問いが出たら端末を割って、その右に問いを置く
 (ユーザーの指示 2026-11-18。この指示を、まとめと端末を入れ替える (`pane.swap`) 依頼ともみなす)。問いは初め端末の左に置いたが、
@@ -29,7 +39,7 @@ panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17�
 +--------------------+---------+----------+
 ```
 
-- 2 つのペインは同じ panel.json を読む。props の `role` で出すものが分かれる: `"summary"` は title・updated・sections だけ、
+- 2 つのペインは同じ写し (道具が正本から書く panel.json) を読む。props の `role` で出すものが分かれる: `"summary"` は title・updated・sections だけ、
   `"questions"` は questions だけ (空なら「問いはありません」)。`role` が無いと、今までどおり 1 つのペインに両方を出す
 - ペインを開け閉めするのはハブの Claude。ただしユーザーも、まとめのペインの頭の「問い N 件」の「開く」のボタンで問いのペインを開ける
   (questions があり、問いのペインが無いときだけ mod が出す。自動では開かない)。そのためハブは、問いのペインを控えだけで見ず、
@@ -40,7 +50,7 @@ panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17�
 - panel.json の形 (問い・節・図の欄と、図に重ねる marks の種類・進み具合の木と一覧の節の行・消す印と段を押した印のファイル・props) の正は、mod の `main.js`
   の頭のコメント (最初の `import` の行より前)。ここには写さない (写すと mod を直したときに食い違う)。会話で初めて panel を書く前に、
   配った写し `<home>\mods\pjp-hub-panel\main.js` の頭を Read で読む。欄の名前・型・要る欄は、道具と mod が同じ決まり (crate
-  `pjp-panel-schema` の `panel.schema.json`) で確かめるので、書いたら `pjp hub panel check` で見る (下の「panel.json を壊さない」)。ペインの並び (どのペインをどこに開くか) と、いつ何を
+  `pjp-panel-schema` の `panel.schema.json`) で確かめるので、書いたら `pjp hub panel push` で確かめて出す (下の「panel.json を壊さない」)。ペインの並び (どのペインをどこに開くか) と、いつ何を
   書くかの正はこの文書 (`main.js` の頭のコメントにも、dotfiles #255 の版から同じ並びが書いてある)
 - panel は Windows のハブだけで使う。ここの手は会話の PowerShell tool で打つ形で書き、SKILL.md の「bash でも PowerShell でも同じ
   字面」の外にする。pwsh 7.3 以降が要る (`$PSVersionTable.PSVersion` で見る。Windows PowerShell 5.1 は外のコマンドに渡す引数の
@@ -151,7 +161,7 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
 
 - 欄の検査 (panel.json の欄が決まりと合わないと、panel の頭に `⚠ 誤り|警告 <欄の場所>: <わけ>` を 3 行まで出す。mod の `main.js` の頭の
   コメントの「欄の検査」) は、それを足した後の mod から。頭のコメントに `// 欄の検査:` の字が無ければ (次の 1 行の `欄の検査: False`)、
-  mod は知らない欄を黙って捨て、ユーザーにも見えない。ハブの手は変わらない (どちらの mod でも、書くたびに `pjp hub panel check` で確かめる。
+  mod は知らない欄を黙って捨て、ユーザーにも見えない。ハブの手は変わらない (どちらの mod でも、書くたびに `pjp hub panel push` で確かめて出す。
   道具と mod はどちらも Windows の runner が配るので、ふつうは揃う)
 
 - 問いのペインの「全部推奨」(答えの欄のボタンの組の頭。推奨のある問いごとに推奨を選び、送りはしない。mod の `main.js` の頭のコメントの
@@ -181,18 +191,20 @@ text を sed と PowerShell の script の regex の置換で書き換え、文�
 JSON として読めても、mod の知らない欄で書いた項目は中身が空に出る (mod は知らない欄を黙って捨てる。メモの項目の中身を `label`・`value`・
 `detail` でなく `text` に書き、札だけが並んだ)。要る欄が無い・型が違う・知らない type の節も、その節や項目が出ない。
 
-- **書き換えたら、どの手でも、その都度 `pjp hub panel check '<panel.json の絶対パス>'` で確かめる** (Write・Edit・sed・PowerShell や
-  bash の script・`ConvertTo-Json` のどれでも。1 つの往復で何度書いても、書くたびに)。JSON として読めるか (`JSON.parse` と同じく
-  生の制御文字・末尾のカンマ・コメント・一重引用符を落とす) と、欄の決まり (mod が読む欄の名前・型・要る欄) を見て、1 行ずつ
-  `誤り|警告 <欄の場所>: <わけ>` を出す (場所は `sections[<節の id>].items[<項目の id>].<欄>`)。誤りがあれば終了コード 1、警告だけなら 0
+- **書き換えたら、どの手でも、その都度 `pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'` で確かめて出す** (Write・
+  Edit・sed・PowerShell や bash の script・`ConvertTo-Json` のどれでも。1 つの往復で何度書いても、書くたびに)。JSON として読めるか
+  (`JSON.parse` と同じく生の制御文字・末尾のカンマ・コメント・一重引用符を落とす) と、欄の決まり (mod が読む欄の名前・型・要る欄) を
+  見て、1 行ずつ `誤り|警告 <欄の場所>: <わけ>` を出す (場所は `sections[<節の id>].items[<項目の id>].<欄>`)。誤りがあれば、写しにも
+  cc-pages にも出さずに終了コード 1 (panel には前の版が残る)、警告だけなら出して 0。出さずに確かめるだけなら
+  `pjp hub panel check '<panel.json の絶対パス>'` (同じ行を出す)
   - 誤り (要る欄が無い・型が違う・知らない type の節) も警告 (決まりに無い欄) も、次の書き込みや返答の前に直す。警告で終了コードが 0 なのは、
     mod が後で欄を足したときに古い道具で止まらないためで、直さなくてよいわけではない
   - 欄の意味は mod の `main.js` の頭のコメント。欄の名前・型・要る欄の正は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json`
     (mod の panel の頭の ⚠ の行と、Stop の hook も同じ決まりで同じ行を出す)
-  - 道具が古く `pjp hub panel check` が無い (`pjp hub --help` に `panel check` の字が無い) ときは、前の手の `System.Text.Json` で読む
-    (下の雛形がどちらも打つ)。こちらは JSON として読めるかだけを見るので、欄は `main.js` の頭のコメントの「panel.json の形」と見比べる
+  - 道具が古く `pjp hub panel push` が無い (`pjp hub --help` に `panel push` の字が無い) ときは、mod のペインが正本を直に読む前の形
+    なので、出さずに `pjp hub panel check` で確かめる (それも無ければ `System.Text.Json` で読む。下の雛形がどれも打つ)
 - 確かめ忘れても、雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに同じ検査をし、まだ知らせていない行があれば 1 回だけ
-  ターンを続けさせる (同じ行では続けさせない)。知らされたら直して `pjp hub panel check` で確かめる
+  ターンを続けさせる (同じ行では続けさせない)。知らされたら直して `pjp hub panel push` で出す (誤りのある正本は hook も出さない)
 - **`ConvertFrom-Json` の「読めた」を確かめにしない。** 生の改行・タブなどの制御文字、末尾のカンマ、コメント、一重引用符を通す
   (生の改行の入った文字列を `ConvertFrom-Json` は読み、`System.Text.Json` と `JSON.parse` は落とした。2026-12-03 に pwsh 7.6 と
   node 24 で確かめた)。`herdr-app status` の errors にも panel の中の「読めない」は出ない
@@ -207,23 +219,29 @@ JSON として読めても、mod の知らない欄で書いた項目は中身�
   - bash の `$'…\n…'`・`echo -e`・`printf` の `\n` も改行
 
 ```powershell
-# 書く手の雛形。書く前に System.Text.Json で読み、読めなければ書かずに止まる
-# 埋めるもの: <panel.json の絶対パス>。$panel は書く中身 (今の panel.json を ConvertFrom-Json で読んで直したもの)
-$file = '<panel.json の絶対パス>'
+# 書く手の雛形。書く前に System.Text.Json で読み、読めなければ書かずに止まる。書いたら確かめて出す
+# 埋めるもの: <この会話の scratchpad の絶対パス>。$panel は書く中身 (今の panel.json を ConvertFrom-Json で読んで直したもの)
+$sp = '<この会話の scratchpad の絶対パス>'
+$file = Join-Path $sp 'hub-panel\panel.json'
 $json = $panel | ConvertTo-Json -Depth 20
 try { [System.Text.Json.JsonDocument]::Parse($json).Dispose() }
 catch { throw "書かない (JSON として読めない): $($_.Exception.Message)" }
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-# 書いた後の確かめ (下の塊と同じ。誤りなら例外、警告は行を見て直す)
-if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+# 書いた後に確かめて出す (下の塊と同じ。誤りなら例外、警告は行を見て直す)
+$help = pjp hub --help | Out-String
+if ($help.Contains('pjp hub panel push')) { pjp hub panel push --scratchpad $sp | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤りか、出せない所がある (上の行を直す)" } }
+elseif ($help.Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
 else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose(); 'json ok (System.Text.Json。道具が古く、欄は確かめていない)' }
 ```
 
 ```powershell
-# Write・Edit で書いた後の確かめ。pjp hub panel check が誤りと警告を 1 行ずつ出す (誤りなら例外。警告も直す)。道具が古ければ
-# System.Text.Json で読む (読めなければ例外が出る。LineNumber と BytePositionInLine は 0 から数える)
-$file = '<panel.json の絶対パス>'
-if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+# Write・Edit で書いた後に確かめて出す。pjp hub panel push が誤りと警告を 1 行ずつ出す (誤りなら出さずに例外。警告も直す)。道具が
+# 古ければ check か System.Text.Json で読む (読めなければ例外が出る。LineNumber と BytePositionInLine は 0 から数える)
+$sp = '<この会話の scratchpad の絶対パス>'
+$file = Join-Path $sp 'hub-panel\panel.json'
+$help = pjp hub --help | Out-String
+if ($help.Contains('pjp hub panel push')) { pjp hub panel push --scratchpad $sp | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤りか、出せない所がある (上の行を直す)" } }
+elseif ($help.Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
 else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose(); 'json ok (System.Text.Json。道具が古く、欄は確かめていない)' }
 ```
 
@@ -236,8 +254,10 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
    開き、L 行目 (前後も) を見る。生の改行が入ったときは、文字列が L 行目の C 字目の手前で切れ、残りが次の行の頭に続いている
 2. 直前に書き換えた所を戻す。切れた 2 行を 1 行に継ぎ、間を `\n` の 2 字にする (Edit で)。どこを壊したか分からなければ、今の状況で
    全体を Write で書き直す
-3. 上の確かめ (`pjp hub panel check`。道具が古ければ `System.Text.Json`) が通るまで直し、通ったら panel の頭の「読めない」が消えたかを shot で見る (「見た目を確かめる」)。
-   panel はファイルが変われば読み直すので、開き直さなくてよい (panel の頭に「見張れない」が出ていれば「開き直す・置き場所を移す」)
+3. 上の確かめ (`pjp hub panel push`。道具が古ければ `check` か `System.Text.Json`) が通るまで直し、通ったら panel の頭の「読めない」が
+   消えたかを shot で見る (「見た目を確かめる」)。panel は写しが変われば読み直すので、開き直さなくてよい (panel の頭に「見張れない」が
+   出ていれば「開き直す・置き場所を移す」)。新しい形では誤りのある正本は写しにならないので、「読めない」は前の形のペイン
+   (正本を直に読む) か、写しを手で書き換えたときだけ出る
 
 ## いつ使うか
 
@@ -268,21 +288,22 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
 
 | もの | 置き場所 | わけ |
 | --- | --- | --- |
-| panel.json | scratchpad の panel だけのフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` がここに置く)。props には絶対パスで渡す | panel はファイルのフォルダを見張り、同じフォルダのほかのファイルが変わっても読み直す。ハブの中・repo の中には置かない (ハブの決まり) |
+| 正本 (panel.json) | scratchpad の panel のフォルダ (`<scratchpad>\hub-panel\panel.json`。`pjp hub panel open` が初めの中身を置く)。ハブの会話だけが書く | 道具が読んで出す元。label `pjp.panel` の先 (hook が木の漏れと欄を比べ、出し忘れを出し直す)。ハブの中・repo の中には置かない (ハブの決まり) |
+| herdr-app の panel の写し | `<scratchpad>\hub-panel\herdr-app\panel.json`。道具 (`pjp hub panel push`・hook) だけが書き、mod のペインが読む (props の file)。ハブは読みも書きもしない | mod は写しのフォルダを見張って読み直す。図を herdr-app の home へ写したパスに書き換えてある。誤りのある正本は写しにしないので、panel には前の版が残る |
 | ペインの控え (panes.json) | panel のフォルダの隣 (`<scratchpad>\hub-panel-panes.json`。同じ道具が書く) | panel のペインの ID は `herdr-app ls` に出ず、開いたときの結果か hc の doc herdr-app からしか引けない。会話が要約されても引けるようファイルに控える。panel のペインを開くときに割る端末のペインの ID も控える。panel のフォルダに置くと、書くたびに panel が読み直す |
-| 図 (SVG) | `<home>\pjp-hub-panel-media\<会話の名前>\<名前>.svg`。panel.json の src には `<会話の名前>/<名前>.svg` と書く。ミニ絵は名前を `mini-<名前>.svg` にし、markdown の絵の行に同じ形で書く (「ミニ絵」) | panel の `image()` は herdr-app の home の下しか読めない (scratchpad の絶対パスを渡すと何も出ない) |
-| 消す印 (panel.dismiss.json) | panel.json の隣。panel が書き、ハブは読むだけ (「節を消す印 (×)」) | panel が props の file の名前から決める |
-| 段を押した印 (panel.steps.json) | panel.json の隣。panel が書き、ハブは読むだけ (「段を押した印 (panel.steps.json)」) | 消す印と同じ |
-| 開け閉めの控え (panel.view.json) | panel.json の隣。panel だけが書き、ハブは読みも書きもしない (「開け閉めの覚えと 🔔」) | 消す印と同じ。トグルごとの開け閉めと、閉じたときに見た中身を控え、ペインを開き直しても残す |
-| `pjp hub bake` の写し (marks を焼いた SVG。panel の外で図を動かして見せるとき) | scratchpad の、panel のフォルダの外 (例 `<scratchpad>\baked\`)。`pjp hub bake` の `--out` に渡す (「図」) | panel のフォルダに書くと panel が読み直す。herdr-app の home の中は、図のフォルダの同じ名前なら panel の図を上書きし、mod のフォルダなら mod ごと読み直す (`pjp hub bake` はどちらも断る) |
+| 図 (SVG) | 正本の隣の `fig\` (`<scratchpad>\hub-panel\fig\<名前>.svg`)。src と絵の行には `fig/<名前>.svg` と書く。ミニ絵は名前を `mini-<名前>.svg` にする (「ミニ絵」) | 道具が herdr-app の home の `pjp-hub-panel-media\push\<正本の鍵>\<中身の指紋>-<名前>.svg` へ写して写しの src を書き換え (panel の `image()` は herdr-app の home の下しか読めない)、cc-pages には正本のフォルダから写させる。名前を中身から作るので、同じ名前で描き直してよい |
+| 消す印 (panel.dismiss.json) | 写しの隣 (`hub-panel\herdr-app\`)。panel が書き、ハブは `pjp hub panel marks` で読むだけ (「節を消す印 (×)」) | panel が props の file (写し) の名前から決める |
+| 段を押した印 (panel.steps.json) | 写しの隣。panel が書き、ハブは `pjp hub panel marks` で読むだけ (「段を押した印 (panel.steps.json)」) | 消す印と同じ |
+| 開け閉めの控え (panel.view.json) | 写しの隣。panel だけが書き、ハブは読みも書きもしない (「開け閉めの覚えと 🔔」) | 消す印と同じ。トグルごとの開け閉めと、閉じたときに見た中身を控え、ペインを開き直しても残す |
+| `pjp hub bake` の写し (marks を焼いた SVG。panel の外で図を動かして見せるとき) | scratchpad の、panel のフォルダの外 (例 `<scratchpad>\baked\`)。`pjp hub bake` の `--out` に渡す (「図」) | panel のフォルダの中に書くと、`fig\` の図を同じ名前で上書きしうる。herdr-app の home の中は、図のフォルダや mod のフォルダを書き換える (`pjp hub bake` はどちらも断る) |
 
-- panel のフォルダには、panel.json と panel が書く印のファイルのほか (控え・shot・子への答え・下書き) を置かない
+- panel のフォルダ (`hub-panel\`) には、正本と `fig\` のほか (控え・shot・子への答え・下書き) を置かない。`herdr-app\` は道具と panel が書く
 - どれも Write で絶対パスに書ける (無いフォルダは Write が作る。git の外なので、hook の `pjp hub guard` は止めない)
-- 図を mod のフォルダ (`<home>\mods\pjp-hub-panel\`) に置かない。dotfiles が配るフォルダで、そこにファイルを保存すると mod ごと
-  読み直す
-- 図のフォルダは会話で分ける (`<会話の名前>`)。チケットがあればチケットの ID (例 `TKT-n\`)、無ければ `t-<この端末の住所>`
-  (例 `t-t53\`。`pjp child` が子の控えに使う名前と同じ)。書き始めた後でチケットが付いても、フォルダは替えなくてよい。ほかの会話の図と
-  名前がぶつからない
+- 図を herdr-app の home (図のフォルダ・mod のフォルダ) に置かない。道具が写す (mod のフォルダは dotfiles が配るフォルダで、ファイルを
+  保存すると mod ごと読み直す)
+- 前の形 (道具が写しを書く前の形) の会話は、mod が正本を直に読み、図を `<home>\pjp-hub-panel-media\<会話の名前>\` に置いて src を
+  `<会話の名前>/<名前>.svg` と書いた。その形の図とパスは今も読める (道具は写しで書き換えず、cc-pages には home の中の絶対パスで渡す)。
+  新しく描く図は `fig\` に置く (前の形のペインには `fig\` の図が出ないので、`pjp hub panel open` を打ち直して写しのペインに移す)
 - 控えの形 (`questions` は問いのペインが無ければ `null`)。`questions` は、まとめのペインの「開く」でユーザーが開いた問いのペインを知らない
   ので、使う前に `pjp hub panel questions --scratchpad '<…>'` で hc の doc に合わせる (道具が控えを書き直す。下の「問いを出す」)。`terminalPane` はこの会話の端末が入っているペインの ID (「開く」の 2. で
   引く)。まとめも問いも、このペインを割って開く。`closing` は開き直す間だけ置く、これから閉じる古い panel のペインの ID (「開き直す・
@@ -291,8 +312,10 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
   問いを出す前に「開き直す・置き場所を移す」で今の並びに開き直す
 
 ```json
-{ "file": "<panel.json の絶対パス>", "terminal": "<props の terminal>", "terminalPane": "p12", "summary": "p20", "questions": "p21" }
+{ "file": "<写しの絶対パス (props の file)>", "source": "<正本の絶対パス>", "terminal": "<props の terminal>", "terminalPane": "p12", "summary": "p20", "questions": "p21" }
 ```
+
+`file` が正本 (と `source` が無い) の控えは、前の形で開いた panel のもの。
 
 ## panel のペインを開く・閉じる (共通の手)
 
@@ -459,6 +482,34 @@ else { $o = (herdr-app do pane.close --pane $id | Out-String).Trim(); "close: $L
 - 閉じた後に並びや幅がずれて見えても、ペインを入れ替えて直そうとしない (上の「端末を割って開く」の決まり)。直すなら「開き直す・
   置き場所を移す」で開き直す
 
+## 出す (push)
+
+正本を書いたら、書くたびに出す (Write・Edit・雛形のどれで書いても)。Bash でも PowerShell でも同じ字面:
+
+```text
+pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'
+```
+
+道具 (同じディレクトリの `pjp-mark` の `pjp mark panel '<正本>'`) がすること:
+
+1. 正本を確かめる (「panel.json を壊さない」)。誤りがあれば、どこにも出さずに終了コード 1
+2. 進み具合の木 (`work`) に、道具が引ける子と PR のうち木に無い行を、出す中身にだけ足す (正本は書き換えない。子の控えの立っている子と、
+   子の報告から控えた PR。足した行は `木に足した: …` の行で出る。段も merge の札も無いので、ハブが正本に書き足す。「チケット・進み具合・PR」)
+3. herdr-app の panel の写しを書く (図を herdr-app の home へ写す。写せない図は `図: …` の行) と、cc-pages の会話のトップに出す (最後の行が URL)
+
+| 出た行 | すること |
+| --- | --- |
+| `誤り …`・`出さない: …` (終了コード 1) | 直して打ち直す (panel には前の版が残っている) |
+| `警告 …` | 次の書き込みで直す (出してはある) |
+| `木に足した: …` | その行を、段と状態つきで正本の木に書く (次の push からは道具が足さない) |
+| `図: … が無い` | 図を `fig\` に書いてから打ち直す |
+| `note: cc-pages …` | cc-pages が無い・`panel` の無い古い cc-pages・session id が無い (Claude Code 以外の CLI) ので、cc-pages には出していない (herdr-app には出した) |
+| `note: panel のまとめのペインは前の形 …` | `pjp hub panel open` を打ち直して写しのペインに移す |
+
+- 出し忘れても、ターンの終わりの hook (`pjp mark hook stop`) が、前に出した時から変わった正本を出し直す (誤りのある正本は出さない)
+- 道具が `知らない panel の command: push` と出したら (pjp-tools が古い)、mod は正本を直に読む前の形なので、書くだけでよい
+  (`pjp hub panel check` で確かめる)
+
 ## 開く (まとめのペイン)
 
 panel を使えるハブ (「いつ使うか」) の会話は、一発目 (最初の返答の前) にまとめを開く (ユーザーの確認 2026-12-09。SKILL.md の
@@ -475,28 +526,34 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 2. もう開いているかを見る: herdr-app はこのマシンの tab のペインを mod のペインも hc の core の doc `herdr-app` に書くので、この端末へ
    向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) を探す。あれば開かない (覚えや控えだけで開くと、まとめが
    2 つになり、古い方の ID は控えから消えて閉じられなくなる)
-3. `<scratchpad>\hub-panel\panel.json` が無ければ、初めの中身を書く (title は space の名前、進み具合の木 `work` の根にこの会話の行。
+3. 正本 `<scratchpad>\hub-panel\panel.json` が無ければ、初めの中身を書く (title は space の名前、進み具合の木 `work` の根にこの会話の行。
    この端末に label `pjp.ticket` があれば行の id にする。Q&A の節は置かない。`work` を知らない mod なら一覧の節 `prs` (チケットが
-   あれば `tickets` も))。あれば書き換えない (panel は開いたときにフォルダを見張り始めるので、割る前に書く)
-4. `herdr-app ls` でこの会話の端末のペインを引き、`right` に割って role `summary` で開き、`pane.swap` で端末の左へ移す ([まとめ | 端末]
-   の 1:1)。ユーザーが見ている tab でキーボードが新しいペインへ動いたら前のペインへ戻す (「端末を割って開く」と同じ決まり)
-5. 控え `<scratchpad>\hub-panel-panes.json` (`file`・`terminal`・`terminalPane`・`summary`・`questions`) を書き、この端末に label
-   `pjp.panel` (panel.json の絶対パス) を付ける (「チケット・進み具合・PR」の「木の漏れの hook」の比べる先。hook が panel を開いた
-   会話と見分ける印)
+   あれば `tickets` も))。あれば書き換えない
+4. 正本を出す (上の「出す (push)」)。写しが書けなければ (正本に誤りがある) 開かない (panel は開いたときに写しのフォルダを見張り始めるので、
+   割る前に書く)
+5. `herdr-app ls` でこの会話の端末のペインを引き、`right` に割って role `summary` で開き (props の file は写し)、`pane.swap` で端末の左へ
+   移す ([まとめ | 端末] の 1:1)。ユーザーが見ている tab でキーボードが新しいペインへ動いたら前のペインへ戻す (「端末を割って開く」と同じ決まり)
+6. 控え `<scratchpad>\hub-panel-panes.json` (`file` (写し)・`source` (正本)・`terminal`・`terminalPane`・`summary`・`questions`) を書き、この端末に
+   label `pjp.panel` (正本の絶対パス) を付ける (「チケット・進み具合・PR」の「木の漏れの hook」の比べる先。hook が panel を開いた会話と
+   見分け、出し忘れた正本を出し直す先)
+7. もう開いていても、まとめのペインが正本を直に読む前の形なら、そのペイン (と同じ正本の問いのペイン) を閉じて写しで開き直す
 
 出た行の扱い:
 
 | 出た行 | すること |
 | --- | --- |
-| `panel のまとめを開いた: ペイン <ID> …` | 最後の行「返答にも 1 行で書く: まとめ … · file … · terminal … · 端末のペイン …」を返答に写す (scratchpad が消えたとき・会話を立て直したとき (`claude -c` など) に、会話の記録から引く。Dev Tracker を使うホストでチケットのメモに残す手は、skill の一覧に pjp-hc-hub-private があれば、その skill) |
-| `panel のまとめはもう開いている (ペイン <ID>・…)。開かない` | 何もしない (欠けた控え・label・panel.json だけを埋めた)。今の状況に書き直すなら「書き方」 |
+| `panel のまとめを開いた: ペイン <ID> …` | 最後の行「返答にも 1 行で書く: まとめ … · file … · 正本 … · terminal … · 端末のペイン …」を返答に写す (scratchpad が消えたとき・会話を立て直したとき (`claude -c` など) に、会話の記録から引く。Dev Tracker を使うホストでチケットのメモに残す手は、skill の一覧に pjp-hc-hub-private があれば、その skill) |
+| `panel のまとめはもう開いている (ペイン <ID>・…)。開かない` | 何もしない (欠けた控え・label・正本を埋め、正本を出し直した)。今の状況に書き直すなら「書き方」 |
+| `panel のまとめ (ペイン <ID>) は前の形 (正本 … を直に読む)。閉じて、写し … を読むまとめに開き直す` | 何もしない (道具が閉じて開き直した)。問いのペインも閉じたと出たら、答えていない問いがあれば「問いを出す」の 2. |
+| `会話のトップ (cc-pages): <URL>` | 返答に 1 行添える (ユーザーは cc-pages でも見られる) |
+| `!!  写し … が無いので、まとめのペインを開かない` (終了コード 1) | 正本の誤り (上の行) を直し、`pjp hub panel push` が通ってから打ち直す |
 | `見ていない tab で割った …` | 出たコマンド (`pjp hub panel refocus --scratchpad '…'`) を裏で流す (「見ていない tab で開いたとき」) |
 | `!!  この端末のまとめは、別の panel.json (<file>) で開いている (ペイン <ID>)` (終了コード 1) | 「開き直す・置き場所を移す」で開き直す (古いまとめの ID は出た行のもの) |
 | `panel のまとめを開いた控え (…) がある。生きているかは確かめられない (…)` | 開かない (doc を読めないので、まとめを 2 つにしない)。panel が見えないと言われたら「開き直す・置き場所を移す」 |
 | `!!  まとめのペインを開けない (…)` (終了コード 1) | 控えも label も書いていない。返答の文だけで進める |
 | `!!  まとめを端末の左へ移せない (…)` | まとめは端末の右に開いている (panel は使える)。返答に 1 行添える |
-| `!!  label pjp.panel を付けられない (…)` (終了コード 1) | 出た文のとおり `pjp mark panel '<panel.json の絶対パス>'` を打ち直す (付かないと、hook が開いていない会話と読む) |
-| `!!  panel.json … を JSON として読めない (…)` | 開いたが panel の頭に「読めない」が出る。「panel.json を壊さない」の「「読めない」と出たら」で直す |
+| `!!  label pjp.panel を付けられない (…)` (終了コード 1) | 出た文のとおり `pjp mark panel '<正本の絶対パス>'` を打ち直す (付かないと、hook が開いていない会話と読む) |
+| `!!  正本 … を JSON として読めない (…)` | 「panel.json を壊さない」の「「読めない」と出たら」で直して `pjp hub panel push` |
 | `!!  画面かキーボードの先が、開く前と違う (…)` | 同じ space・tab でキーボードだけが動いていれば `pane.focus` で前のペインへ戻す。space か tab が替わっていれば何も打たず、返答に 1 行書く |
 
 - 初めの中身は title と木の根の行だけ。主題が分かったら、今の状況に書き直す (下の「書き方」と「チケット・進み具合・PR」。図を載せるなら
@@ -633,9 +690,10 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 
 1. 前の控え (panes.json) から、古い問いとまとめのペインの ID を引く。控えが消えていれば、まとめの ID は開いたときに返答に書いた
    1 行から引く (問いのペインの ID は書いていない。下の「問いのペインの ID が分からない」)
-2. 新しい置き場所 (今の scratchpad の panel のフォルダ `<scratchpad>\hub-panel\panel.json`) に panel.json を書く。前の panel.json が残っていれば、前の印のファイル (前の
-   panel.json の隣の、段を押した印と消す印) を読み、段を押した印を処理してから印の節を外して写し (印のファイルは写さない。新しい panel は
-   前の印を読まないので、写す前に処理する。「段を押した印 (panel.steps.json)」・「節を消す印 (×)」)、消えていれば今の状況から書き直す
+2. 新しい置き場所 (今の scratchpad の panel のフォルダ `<scratchpad>\hub-panel\panel.json`) に正本を書く。前の正本が残っていれば、前の印 (前の
+   scratchpad で `pjp hub panel marks --scratchpad '<前の scratchpad>'`) を読み、段を押した印を処理してから印の節を外して写し (印のファイルは
+   写さない。新しい panel は前の印を読まないので、写す前に処理する。「段を押した印 (panel.steps.json)」・「節を消す印 (×)」)、消えていれば
+   今の状況から書き直す。図 (`fig\`) も写す
 3. 控えを新しい置き場所の隣 (`<scratchpad>\hub-panel-panes.json`) に書く (前の控えと同じ場所なら書き換える): `file` は 2. の panel.json、`terminal` は
    `$env:HC_TERMINAL_ID`、`terminalPane` は今の端末のペイン (`herdr-app ls` で引き直す)、`summary` と
    `questions` は `null`、`closing` は 1. の ID を閉じる順 (古い問い、古いまとめ) に並べた配列 (例 `"closing": ["p21", "p20"]`)。
@@ -653,6 +711,8 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
    1 行で書く (「開く」の出た行の表の 1 行目)
 7. questions に答えていない問いが残っていれば、「問いを出す」の 2. の `--open` で問いのペインを開く
 
+- 同じ scratchpad のまま前の形 (まとめのペインが正本を直に読む) から移るときは、この手でなく `pjp hub panel open` を打ち直すだけでよい
+  (道具が前の形のペインを閉じて写しで開く。閉じる間は控えの `closing` に残す)
 - 会話が要約されて途中が分からなくなったら、控えを読む。`closing` が残っていれば 4. から続ける
 - 古いペインが別の端末の横 (別のタブ) にあるときも、ID を渡して閉じる (別のタブのペインを ID で閉じたことは、まだ確かめていない)。
   新しいまとめは今の端末の左に開く
@@ -667,7 +727,7 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 
 ## 書き方
 
-questions と sections は 1 つの panel.json に書く (まとめと問いの 2 つのペインが同じファイルを読み、role で出し分ける)。
+questions と sections は 1 つの正本に書く (まとめと問いの 2 つのペインが同じ写しを読み、role で出し分ける。書いたら `pjp hub panel push`)。
 書くたびに、その前に段を押した印を読んで送られていない answer を処理し、消す印を読んで印の付いた節を外す (下の「段を押した印
 (panel.steps.json)」・「節を消す印 (×)」)。
 最小の例 (欄の意味と、ほかの節・marks の種類は `main.js` の頭のコメント。図の節は `@SKILL_DIR@/assets/panel/sections.json` から写す。
@@ -744,7 +804,7 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
     { "type": "markdown", "id": "now", "title": "いま", "text": "- **待っていること**\n  - 子 E の **#12** の merge\n- **あなたに頼むこと**\n  - 下の R1 の図の **①** と **②**\n  - 子 F の直しを Windows で確かめたら、段「Windows で確かめ」を押して送る" },
     {
       "type": "image", "id": "r1", "title": "R1 中継を通して承認する (① ②)",
-      "src": "t-t53/r1-approve.svg", "width": 460, "height": 300,
+      "src": "fig/r1-approve.svg", "width": 460, "height": 300,
       "caption": "私が端末 A から中継を通して ssh を打つ。依頼は中継を通って 1Password へ行く",
       "marks": [
         { "kind": "flow", "x1": 128, "y1": 152, "x2": 170, "y2": 152, "speed": 32, "color": "#61afef" },
@@ -757,7 +817,7 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
 }
 ```
 
-- この例はチケットの無いハブの形 (図の `src` の `t-t53` は `<会話の名前>`)。2 つ目の問い `release-12` は、release の要る repo の PR の
+- この例はチケットの無いハブの形 (図の `src` は正本のフォルダからの相対パス `fig/<名前>.svg`)。2 つ目の問い `release-12` は、release の要る repo の PR の
   merge を聞くときだけ並べる (「チケット・進み具合・PR」の「merge の後の release の問い」)。チケットのあるハブの行の形は、下の「チケット・進み具合・PR」の
   「行の種類」
 - 節の `collapsed` と `done` は閉じる向きにだけ効く。新しい mod (「当てる順と、古い mod のとき」の 1 行が `済んだもの: True`) は、
@@ -782,14 +842,14 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
   一段下がって出た 2026-11-19)・code の span・リンク (表は試していない)。herdr-app の mod は HTML・CSS・web view を使えない
 - markdown の節の箇条書きは、太字の見出しの項目を親にし、詳細はその下に空白 2 つで一段下げた子の項目にする (ユーザーの指示
   2026-11-19。text では `"- **見出し**\n  - 詳細"`。形と数は `panel-figures.md` の「箇条書きの形」)
-- 複雑な項目 (流れ・前と後・分岐・3 つ以上がかかわる) には、詳細の最後の行の後ろに絵だけの行 (`  ![説明](<会話の名前>/mini-<名前>.svg)`) を
+- 複雑な項目 (流れ・前と後・分岐・3 つ以上がかかわる) には、詳細の最後の行の後ろに絵だけの行 (`  ![説明](fig/mini-<名前>.svg)`) を
   1 行足して、ミニ絵を出せる (下の「ミニ絵」)
 - リンク: markdown の文の `[字](URL)`・`<URL>`・素の URL は、押すと既定のブラウザで開く。開くのは http と https の URL だけで、
   ほかの scheme (`file:`・`mailto:` など) やパスは開かずに、panel の下の行にわけが出る。PR は字を短くして
   `[dotfiles#12](https://github.com/pollenjp/dotfiles/pull/12)` と書く (チケットのあるハブでは、チケットも `[TKT-m](<チケットの URL>)`)。図の caption にはリンクを
   書かない (caption は、panel が URL を確かめてから開く扱いの外)
 - 書く手と、書いた後の確かめは上の「panel.json を壊さない」のとおり (全体を Write で書くか、Edit で直すか、ConvertFrom-Json で読んで
-  直したオブジェクトを `ConvertTo-Json -Depth 20` で書く。sed や regex の置換で書き換えない。書いたら毎回 `pjp hub panel check` で確かめる)
+  直したオブジェクトを `ConvertTo-Json -Depth 20` で書く。sed や regex の置換で書き換えない。書いたら毎回 `pjp hub panel push` で確かめて出す)
 - 書いたら、herdr-app が誤りを出していないかも見る (`herdr-app status | Out-String` の errors が空か)。panel の中の「読めない」は
   errors に出ないので、JSON の確かめの代わりにならない
 
@@ -810,12 +870,12 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
 - 済んだ節が増えて邪魔なら、ユーザーが × を付ける。ハブから外そうとは言わない
 
 ```json
-{ "type": "image", "id": "r1", "title": "R1 中継を通して承認する (済んだ)", "src": "t-t53/r1-approve.svg", "width": 460, "height": 300, "done": true, "collapsed": true, "marks": [] }
+{ "type": "image", "id": "r1", "title": "R1 中継を通して承認する (済んだ)", "src": "fig/r1-approve.svg", "width": 460, "height": 300, "done": true, "collapsed": true, "marks": [] }
 ```
 
 ### 開け閉めの覚えと 🔔
 
-panel のトグル (節・進み具合の木の畳める行 (`steps`・`children`・`note` のどれかを持つ `ticket`・`task`・`pr`・`item`)・`flow` の `steps` を持つ行・`tickets` と `prs` の `note` を持つ行・Q&A の項目・メモの `detail` を持つ項目) の開け閉めは、mod がトグルごとに覚えて panel.json の隣の panel.view.json に控える
+panel のトグル (節・進み具合の木の畳める行 (`steps`・`children`・`note` のどれかを持つ `ticket`・`task`・`pr`・`item`)・`flow` の `steps` を持つ行・`tickets` と `prs` の `note` を持つ行・Q&A の項目・メモの `detail` を持つ項目) の開け閉めは、mod がトグルごとに覚えて写しの隣の panel.view.json に控える
 (ユーザーの指示 2026-11-28: 重い節はわざと閉じていることがあるので、閉じたトグルは閉じたまま中身を書き換え、書き換えたことを
 トグルに出す。どのトグルにも開け閉めのボタンを置く)。
 `開け閉めの覚え: True` の mod (「当てる順と、古い mod のとき」) の振る舞いで、正は `main.js` の頭のコメントの `// 開け閉めの覚え:` の所
@@ -862,8 +922,9 @@ panel のトグル (節・進み具合の木の畳める行 (`steps`・`children
 問いのペインには出ない。Q&A とメモの節では、節の × のほかに項目ごとにも × が出る (ユーザーの指示 2026-11-23: トグル 1 つごとに
 消す指示を出せるボタンを置く)。項目の印も同じファイルの `dismissed` に、項目の id で書かれる (`section` に節の id も)。
 
-- 印は panel (mod) が panel.json の隣の `panel.dismiss.json` (panel.json の名前の `.json` を `.dismiss.json` に替えた名前) に書く。
-  印が付くまでファイルは無い。ハブが見るのは `dismissed` の各要素の `id` だけ (ほかの欄と形の正は `main.js` の頭のコメント)
+- 印は panel (mod) がペインの読むファイル (写し) の隣の `panel.dismiss.json` (名前の `.json` を `.dismiss.json` に替えた名前) に書く。
+  印が付くまでファイルは無い。ハブは `pjp hub panel marks --scratchpad '<この会話の scratchpad の絶対パス>'` で読む (写しのパスを知らなく
+  てよい。前の形のペインなら正本の隣を読む)。見るのは `dismissed` の各要素の `id` だけ (ほかの欄と形の正は `main.js` の頭のコメント)
 - panel.json はハブだけが書き、印のファイルは panel だけが書く。ハブは印のファイルを書き換えず、消さない (外した節の印は panel が消す)
 - 印が付いただけでは書き直さない。外すのは、ほかのわけ (問いを足す・子の報告で段を進めるなど) で次に panel.json を書くとき
 
@@ -878,9 +939,11 @@ panel のトグル (節・進み具合の木の畳める行 (`steps`・`children
    貯める節に × が付いたら」。Q&A の節そのものに印が付いたときは、「Q&A (ユーザーの問いへの答え)」の「消す印」
 
 ```powershell
-# 埋めるもの: <panel.json の絶対パス>。$panel は書く中身 (今の panel.json を ConvertFrom-Json で読んで直したもの)
-$dismiss = '<panel.json の絶対パス>' -replace '\.json$', '.dismiss.json'
-$ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
+# 埋めるもの: <この会話の scratchpad の絶対パス>。$panel は書く中身 (今の正本を ConvertFrom-Json で読んで直したもの)
+$sp = '<この会話の scratchpad の絶対パス>'
+$marks = $null; if ((pjp hub --help | Out-String).Contains('pjp hub panel marks')) { $marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json }
+$ids = @(); if ($marks) { $ids = @($marks.dismissed | ForEach-Object { $_.id }) }
+else { $dismiss = (Join-Path $sp 'hub-panel\panel.json') -replace '\.json$', '.dismiss.json'; if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) } }
 "印: $($ids -join ', ')"
 # id の無い節は残す。panel は id の大文字小文字を区別するので -cnotin で比べる
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
@@ -892,7 +955,7 @@ foreach ($s in $panel.sections) {
 ```
 
 - Write で書くときは、`印:` の行に出た id の節と Q&A・メモの項目を書かない
-- 外し忘れても、印の後に panel.json の中身が変わると、panel はその節を出さない (キーの順と空白は比べない)。ただし外さずに同じ id へ
+- 外し忘れても、印の後に写しの中身が変わると、panel はその節を出さない (キーの順と空白は比べない)。ただし外さずに同じ id へ
   新しい中身を書くと、印がある間はユーザーに見えないままになる
 - ユーザーが「戻す」を押した節は、印のファイルから消えるので、次に書いても残る
 
@@ -923,8 +986,8 @@ foreach ($s in $panel.sections) {
 (ユーザーの補足 2026-11-24: ① だけで ② を押さずに別の話へ移ったときも、× を押したときと同じく次の書き直しで
 処理する)。answer の書き方と、届いたときの処理は「チケット・進み具合・PR」の「段の answer (押して送る)」。
 
-- 印は panel (mod) が panel.json の隣の `panel.steps.json` (panel.json の名前の `.json` を `.steps.json` に替えた名前) に書く。印が
-  付くまでファイルは無い。形の正は `main.js` の頭のコメント。ハブが見るのは `pressed` の各要素の `section` (work の節の id)・`label`・
+- 印は panel (mod) が写しの隣の `panel.steps.json` (名前の `.json` を `.steps.json` に替えた名前) に書く。印が付くまでファイルは無い。
+  ハブは `pjp hub panel marks` の `pressed` で読む。形の正は `main.js` の頭のコメント。ハブが見るのは `pressed` の各要素の `section` (work の節の id)・`label`・
   `answer`・`sent` で、`row` (行の id。id の無い行では mod が決める木の中の位置の字) は見ない
 - 印のファイルは panel だけが書き、ハブは読むだけ (書き換えず、消さない)。panel は、同じ段 (section・row・label) で answer の同じもの
   が panel.json から無くなった印を外す (panel.json を読めた読み直しのたび)。ハブが段を done にして answer を外せば、印も消える。id の無い
@@ -962,11 +1025,13 @@ foreach ($s in $panel.sections) {
 
 <!-- dotfiles-ref.LINT.IfChange(merge-answer) -->
 ```powershell
-# 拾う。埋めるもの: <panel.json の絶対パス>。読むだけ (panel.json も印のファイルも書かない)
-$file = '<panel.json の絶対パス>'
-$stepsFile = $file -replace '\.json$', '.steps.json'
+# 拾う。埋めるもの: <この会話の scratchpad の絶対パス>。読むだけ (正本も印のファイルも書かない)
+$sp = '<この会話の scratchpad の絶対パス>'
+$file = Join-Path $sp 'hub-panel\panel.json'
 $panel = Get-Content -Raw $file | ConvertFrom-Json
-$pressed = @(); if (Test-Path $stepsFile) { $pressed = @((Get-Content -Raw $stepsFile | ConvertFrom-Json).pressed | Where-Object { $_ -and $_.sent -ne $true }) }
+$marks = $null; if ((pjp hub --help | Out-String).Contains('pjp hub panel marks')) { $marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json }
+$pressed = @(); if ($marks) { $pressed = @($marks.pressed | Where-Object { $_ -and $_.sent -ne $true }) }
+else { $stepsFile = $file -replace '\.json$', '.steps.json'; if (Test-Path $stepsFile) { $pressed = @((Get-Content -Raw $stepsFile | ConvertFrom-Json).pressed | Where-Object { $_ -and $_.sent -ne $true }) } }
 # 行 $r と、その下 (深さを問わず) の open の PR の id を、木の順に重ねずに $ids へ足す (draft は数えない。answer に入れられない字の id は数えない)
 function Add-OpenPrIds($r, $ids) {
     if (-not $r) { return }
@@ -1106,16 +1171,18 @@ if ($miss.Count -gt 0) { throw "済にする段が見つからない answer: $($
 here-string (`@'` と `'@` の行で挟む) に書く (改行をそのまま書ける)。
 
 ```powershell
-# 埋めるもの: <panel.json の絶対パス>・<新しい節の id>・<問いの要旨>・答えの markdown
-# <新しい節の id>: Q&A の節が無いときに作る節の id。Q&A の節に × が付いていなければ qa、付いた後は qa-2・qa-3 と、印のファイルに無く
+# 埋めるもの: <この会話の scratchpad の絶対パス>・<新しい節の id>・<問いの要旨>・答えの markdown
+# <新しい節の id>: Q&A の節が無いときに作る節の id。Q&A の節に × が付いていなければ qa、付いた後は qa-2・qa-3 と、印に無く
 #                  その会話でまだ使っていない id
-$file = '<panel.json の絶対パス>'
+$sp = '<この会話の scratchpad の絶対パス>'
+$file = Join-Path $sp 'hub-panel\panel.json'
 $a = @'
 - **見出しの項目**
   - 詳細 (1 文)
 '@
-$dismiss = $file -replace '\.json$', '.dismiss.json'
-$ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
+$marks = $null; if ((pjp hub --help | Out-String).Contains('pjp hub panel marks')) { $marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json }
+$ids = @(); if ($marks) { $ids = @($marks.dismissed | ForEach-Object { $_.id }) }
+else { $dismiss = $file -replace '\.json$', '.dismiss.json'; if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) } }
 "印: $($ids -join ', ')"
 $panel = Get-Content -Raw $file | ConvertFrom-Json
 # 印の節を外し、残った Q&A・メモの節から印の項目を外す
@@ -1143,8 +1210,10 @@ $panel.updated = $now.ToString('MM\/dd HH:mm')
 $json = $panel | ConvertTo-Json -Depth 20
 [System.Text.Json.JsonDocument]::Parse($json).Dispose()   # 読めなければ例外が出て、下の書き込みまで進まない
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-# 書いた後の確かめ (「panel.json を壊さない」)
-if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+# 書いた後に確かめて出す (「panel.json を壊さない」)
+$help = pjp hub --help | Out-String
+if ($help.Contains('pjp hub panel push')) { pjp hub panel push --scratchpad $sp | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤りか、出せない所がある (上の行を直す)" } }
+elseif ($help.Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
 else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose() }
 "足した: $id"
 ```
@@ -1484,7 +1553,7 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 | --- | --- | --- |
 | 子の報告 (`<hc from=…>`) が届いたとき (`prompt`) | 報告の文の GitHub の PR の URL | 文脈に「… から届いた報告の PR が panel (…) の進み具合の木に無い: <repo>#<番号> (<URL>)」と差し込む (止めない)。URL は控え (子の控え `<親のチケット>.tsv` の隣の `<親のチケット>.panel.json`) にも残す |
 | ターンの終わり (`stop`) | 立っている子 (`pjp child ls` の子。片付けた子は見ない) の英字と、子の端末の label `pjp.ticket` のチケット、控えた PR (片付けた子の PR は見ない) | 「panel (…) の進み具合の木 (work の節) に無い: 子 F (TKT-n)・dotfiles#393 (子 F)」の文脈でターンを 1 回続けさせる。同じ漏れでは 2 回目から止めない |
-| ターンの終わり (`stop`) | panel.json の欄 (`pjp hub panel check` と同じ検査。JSON として読めるかも) | 「panel (…) の欄が決まり … と合わない」と、誤り・警告の行 (10 行まで) の文脈でターンを 1 回続けさせる。同じ行では 2 回目から止めない。直して `pjp hub panel check` で確かめる (上の「panel.json を壊さない」) |
+| ターンの終わり (`stop`) | panel.json の欄 (`pjp hub panel check` と同じ検査。JSON として読めるかも) | 「panel (…) の欄が決まり … と合わない」と、誤り・警告の行 (10 行まで) の文脈でターンを 1 回続けさせる。同じ行では 2 回目から止めない。直して `pjp hub panel push` で確かめて出す (上の「panel.json を壊さない」) |
 
 - 木にあるとみなすのは、行を持つ節 (`work`・`work` を知らない mod の `flow`・`prs`・`tickets`) の中: 子は行の `id` が英字かチケットの
   ID か、どこかの字に `子 <英字>` (`who` の `子 F · …`)、チケットは行の `id` か字のどこかにその ID、PR は字のどこかに URL か
@@ -1496,6 +1565,8 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
   その子の PR でないものは足さずに、そのままターンを終えてよい (同じ漏れでは、もう続けさせない)
 - 答え待ちの印の後始末 (`pjp mark answered` か `asking`) と同じターンの終わりに重なると、2 つの文脈が 1 つにまとまって届く。
   続けさせた回 (`stop_hook_active`) には比べない
+- 漏れた子と PR は、正本を出す道具 (`pjp hub panel push`・hook の出し直し) も、写しと cc-pages の木にだけ足す (`木に足した: …` の行。
+  段も merge の札も無い行なので、この hook の知らせのとおり正本に書く。正本の木に一度出した行は、外しても道具は足し直さない)
 - この hook の前に開いた panel (label `pjp.panel` の無い会話。`pjp mark show` の `pjp.panel: -`) は、`pjp mark panel '<panel.json の
   絶対パス>'` を 1 回打てば効く (開き直さなくてよい。panel.json が `<scratchpad>\hub-panel\panel.json` なら、`pjp hub panel open` も開かずに
   label だけを付ける)。開き直して panel.json の置き場所が替わったときは、道具 (か script) が付け直す
@@ -1621,16 +1692,18 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 
 ### 項目を足す (PowerShell の雛形)
 
-消す印を読んで節と項目 (`qa`・`memo`) を外し、`memo` の節を `work` のすぐ下 (無ければ `qa` の下・先頭) に置いて新しい項目を頭に足し、書く前に `System.Text.Json` で読み、書いた後に `pjp hub panel check` で確かめる (項目の欄は `id`・`label`・`value`・`kind`・`at`・`detail`・`open` だけ。`text` などほかの欄に書いた中身は出ない)。
+消す印を読んで節と項目 (`qa`・`memo`) を外し、`memo` の節を `work` のすぐ下 (無ければ `qa` の下・先頭) に置いて新しい項目を頭に足し、書く前に `System.Text.Json` で読み、書いた後に `pjp hub panel push` で確かめて出す (項目の欄は `id`・`label`・`value`・`kind`・`at`・`detail`・`open` だけ。`text` などほかの欄に書いた中身は出ない)。
 
 ```powershell
-# 埋めるもの: <panel.json の絶対パス>・<新しい節の id (通常 memo、×後は memo-2 等)>・<label>・<value (無ければ '')>・<detail (無ければ '')>
-$file = '<panel.json の絶対パス>'
+# 埋めるもの: <この会話の scratchpad の絶対パス>・<新しい節の id (通常 memo、×後は memo-2 等)>・<label>・<value (無ければ '')>・<detail (無ければ '')>
+$sp = '<この会話の scratchpad の絶対パス>'
+$file = Join-Path $sp 'hub-panel\panel.json'
 $label = '<何の情報か>'
 $value = '<パスや URL や値 (空なら空文字)>'
 $detail = ''
-$dismiss = $file -replace '\.json$', '.dismiss.json'
-$ids = @(); if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
+$marks = $null; if ((pjp hub --help | Out-String).Contains('pjp hub panel marks')) { $marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json }
+$ids = @(); if ($marks) { $ids = @($marks.dismissed | ForEach-Object { $_.id }) }
+else { $dismiss = $file -replace '\.json$', '.dismiss.json'; if (Test-Path $dismiss) { $ids = @((Get-Content -Raw $dismiss | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) } }
 "印: $($ids -join ', ')"
 $panel = Get-Content -Raw $file | ConvertFrom-Json
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
@@ -1664,8 +1737,10 @@ $panel.updated = $now.ToString('MM\/dd HH:mm')
 $json = $panel | ConvertTo-Json -Depth 20
 [System.Text.Json.JsonDocument]::Parse($json).Dispose()
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-# 書いた後の確かめ (「panel.json を壊さない」)
-if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+# 書いた後に確かめて出す (「panel.json を壊さない」)
+$help = pjp hub --help | Out-String
+if ($help.Contains('pjp hub panel push')) { pjp hub panel push --scratchpad $sp | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤りか、出せない所がある (上の行を直す)" } }
+elseif ($help.Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
 else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose() }
 "足した: $id"
 ```
@@ -1684,8 +1759,9 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
 何を図にするか・1 枚の形・色・動きの置き方・雛形 (`@SKILL_DIR@/assets/panel/` の SVG と、panel.json の節の `sections.json`) は
 `panel-figures.md`。ここは書く手の決まり。
 
-- SVG を先に書き、その後で panel.json に載せる (herdr-app は図をパスで覚えるので、無いうちに読ませない)
-- 図を変えるときは名前を変える (`x.svg` → `x-2.svg`)。同じ名前で書き換えた図は描き直らない
+- SVG を正本の隣の `fig\` に先に書き、その後で正本に載せて (src は `fig/<名前>.svg`) 出す (`pjp hub panel push`)
+- 同じ名前で描き直してよい (道具が中身から写す名前を作るので、herdr-app も描き直す。前の形の図 (herdr-app の home に置いた図) は、
+  同じ名前で書き換えても描き直らなかった)
 - panel は図をペインの幅に合わせて縮め・大きくし (0.1〜2 倍)、ユーザーが図をクリックすると、図だけを大きく出す小窓 (marks も動く)
   で開く。小窓があっても、まとめのペインのままで読める大きさに描く (`panel-figures.md` の「大きさと字」)
 - panel.json の width・height は表に出る大きさで、SVG の viewBox の幅・高さと同じにする。SVG の根の width・height はその 4 倍にする
@@ -1695,13 +1771,13 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
 - panel の image は静止画として描かれ、SVG の中の JS も SMIL も CSS の動きも動かない。場面を順に流す説明・押して案を見比べるものは
   panel に出さず、scratchpad に 1 ファイルの HTML で作り (SKILL.md の 6. の表)、panel の「いま」にその場所を書く (Dev Tracker を使う
   ホストで会話のチケットに埋め込む手は、足し分の skill `pjp-hc-hub-private` (skill の一覧にあれば) の手)
-- panel の外 (HTML・ほかの文書) で図を動かして見せたいときは、`pjp hub bake '<panel.json の絶対パス>' <節の id>… --out '<scratchpad>\baked'`
+- panel の外 (HTML・ほかの文書) で図を動かして見せたいときは、`pjp hub bake '<正本の絶対パス>' <節の id>… --out '<scratchpad>\baked'`
   で、marks を SVG の中の CSS の動きに焼いた写しを作れる (flow は線の上を流れる点・pulse は点滅する枠・dot は行き来する点・label は焼いた
-  時点の字。動きを減らす設定では止まる)。ミニ絵の図のパス (`<会話の名前>/mini-<名前>.svg`) を渡すと、焼かずに写す。図は herdr-app の
-  home の図のフォルダから読み、panel の図は書き換えない。写しの根の width・height は、表に出る大きさ (節の width・height・ミニ絵の 200×80)
+  時点の字。動きを減らす設定では止まる)。ミニ絵の図のパス (`fig/mini-<名前>.svg`) を渡すと、焼かずに写す。図は正本のフォルダ (前の形は
+  herdr-app の home の図のフォルダ) から読み、panel の図は書き換えない。写しの根の width・height は、表に出る大きさ (節の width・height・ミニ絵の 200×80)
   に戻して書く (panel の図は 4 倍。`panel-figures.md` の「細かさ」)。`--out` が panel.json のフォルダか herdr-app の home の中なら、何も書かずに
   終了コード 2。`!!` の行 (焼けない mark・theme の名前で書いた色・100 ms より短いか 24 時間より長い period・節と SVG の縦横の比の違い・粗い図 (根が「細かさ」の倍率より小さい)・
-  表に出る図で 10 px より小さい字・箱か字の行の多すぎるミニ絵) は panel の図のずれと読みにくさの合図なので、panel.json か SVG を直す
+  表に出る図で 10 px より小さい字・箱か字の行の多すぎるミニ絵) は panel の図のずれと読みにくさの合図なので、正本か SVG を直す
   (`note:` の行は知らせだけ。`pjp hub --help`)。写しは panel に載せない (panel は SVG の中の動きを描かず、marks と二重になる)
 - font-family は名前を引用符で囲む。囲まないと、日本語を混ぜた行が別の字体に落ち、`~` と `\` が化ける (囲んでも Yu Gothic UI は
   `\` を `¥` の形で描く (panel で確かめた 2026-11-18) ので、図のパスは `/` で区切る。`panel-figures.md` の「大きさと字」)
@@ -1718,21 +1794,20 @@ markdown の節の箇条書きの、複雑な項目にだけ、その下に小�
 - 付けるのは複雑な項目 (流れ・前と後・分岐・3 つ以上がかかわる) だけ。文で足りる項目には付けない。1 回の書き直しで 3 枚まで
   (取り決め 2026-11-19)
 - 絵を付ける項目の詳細の最後の行のすぐ後ろ (次の見出しの項目の前) に、絵だけの行を 1 行書く。前の空白は何個でもよく、後ろに字を
-  続けない。panel.json の text では `"- **畳み方**\n  - Done・Canceled で、…\n  ![畳む前と後](t-t53/mini-fold.svg)\n- **データ**\n  - …"`
+  続けない。panel.json の text では `"- **畳み方**\n  - Done・Canceled で、…\n  ![畳む前と後](fig/mini-fold.svg)\n- **データ**\n  - …"`
 - ミニ絵は、すぐ上の行 (空の行は飛ばす) の字の頭にそろって出る。項目の詳細の後ろに置けば、詳細の字の頭から出る (絵の行の前の空白の
   数は見ない)
 
 ```markdown
 - **畳み方**
   - Done・Canceled で、動くものが無いチケットは 1 行に畳む
-  ![畳む前と後](t-t53/mini-fold.svg)
+  ![畳む前と後](fig/mini-fold.svg)
 - **データ**
   - 新しい節の type work
 ```
 
-- 図のパスは image の節の `src` と同じ決まり (herdr-app の home の `pjp-hub-panel-media/` からの相対パス。`/` で区切る)。図は
-  `<home>\pjp-hub-panel-media\<会話の名前>\mini-<名前>.svg` に置き、描き直したら名前を替える (同じ名前で書き換えた図は描き直らない)。
-  SVG を先に書き、その後で panel.json に絵の行を書く
+- 図のパスは image の節の `src` と同じ決まり (正本のフォルダからの相対パス `fig/mini-<名前>.svg`。`/` で区切る)。図は
+  `<scratchpad>\hub-panel\fig\mini-<名前>.svg` に置く (同じ名前で描き直してよい)。SVG を先に書き、その後で正本に絵の行を書いて出す
 - 絶対パス・`..`・URL・空のパスは決まりの外で、mod はその場所に薄い字で「ミニ絵を出せない: <わけ>」を出す (図が無い・読めないときも)
 - パスに空白と括弧を、説明に `]` を含めない。含むと絵の行とみなされず、ミニ絵にならずに文として出る
 - 絵の行の後ろの文は、別の文として出る。後ろの文が項目の行 (次の見出しの項目・字下げした詳細・番号付きの項目) で始まれば、mod が
@@ -1750,7 +1825,7 @@ markdown の節の箇条書きの、複雑な項目にだけ、その下に小�
   (`panel-figures.md` の「細かさ」。小窓の 8 倍と窓いっぱいのペインでは字の縁が少し柔らかいのを、ユーザーが受けた)
 - 幅いっぱいに出すのは dotfiles の mod の直し (頭のコメントの「ミニ絵」の大きさの項に `16:9 の枠` の字がある mod) から。前の mod では
   今までどおり 240×96 (100%) で出る。書き方 (絵の行・SVG) はどちらも同じなので、見分けずに書いてよい
-- 問いの body と図の caption には書かない (ミニ絵になるのは markdown の節の `text` と Q&A の答えの `a` だけ)
+- 問いの body と図の caption には書かない (ミニ絵になるのは markdown の節の `text`・Q&A の答えの `a`・メモの `detail` だけ)
 
 ## 見た目を確かめる
 
