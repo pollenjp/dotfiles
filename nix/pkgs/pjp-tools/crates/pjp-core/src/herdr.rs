@@ -42,8 +42,9 @@ pub const PANEL_MOD: &str = "pjp-hub-panel";
 /// ここから読む (src はここからの相対パス。`mods/` で始まれば home から)。
 pub const PANEL_MEDIA: &str = "pjp-hub-panel-media";
 
-/// [`PANEL_MEDIA`] の下の、道具 (`pjp mark panel`・`pjp hub panel push`) が正本の図を写すフォルダ。その下に正本ごとのフォルダを切る
-/// (`push/<正本の鍵>/<中身の指紋>-<名前>.<拡張子>`)。ハブの会話が前の形で書いた図のフォルダ (`<会話の名前>/`) とは分ける。
+/// [`PANEL_MEDIA`] の下の、正本を出す道具が正本の図を写すフォルダ。その下に正本ごとのフォルダを切る
+/// (`push/<正本の鍵>/<中身の指紋>-<名前>.<拡張子>`)。中は道具だけが書き、写しが指さない図は道具が消す。ハブの会話が前の形で書いた図の
+/// フォルダ (`<会話の名前>/`) とは分ける。
 pub const PANEL_MEDIA_PUSH: &str = "push";
 
 /// 正本 (ハブの会話が書く panel.json) の隣の、道具が herdr-app の panel の写しを書くフォルダの名前。mod のペインはこの写しを読み、

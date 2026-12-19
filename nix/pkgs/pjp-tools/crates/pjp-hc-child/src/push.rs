@@ -1,6 +1,6 @@
 //! ハブの panel の正本 (ハブの会話が書く `<scratchpad>/hub-panel/panel.json`) を、出し先ごとに変えて出す (dotfiles-private の spec
-//! `2026-12-20-hub-panel-push-design.md`)。入口は `pjp mark panel '<正本>'` (`pjp hub panel push` も同じ道具を打つ) と、ターンの終わりの
-//! `pjp mark hook stop`。
+//! `2026-12-20-hub-panel-push-design.md`)。明示に出す形 ([`mark_hc`]・[`mark_orca`]。いつも出す) と、ターンの終わりに出し直す形
+//! ([`hook_hc`]・[`hook_orca`]。前に出した中身と同じ出し先には出さない。失敗しても止めない) がある。
 //!
 //! 1. 正本を読んで確かめる (`pjp hub panel check` と同じ検査。crate `pjp-panel-schema`)。JSON として読めない・誤りがあれば、どこにも出さずに
 //!    終了コード 1 (警告は出して進む)

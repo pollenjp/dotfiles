@@ -6,7 +6,7 @@
 //!
 //! - panel.json の置き場所: この端末の label `pjp.panel` (panel の正本。`pjp hub panel open` と `pjp mark panel '<panel.json>'` が付ける)。
 //!   label が無い・ファイルが無い会話 (panel を開いていないハブ・子・ハブの外) では何もしない
-//! - 同じ材料 (立っている子・子のチケット・控えた PR。[`Kids`]) を、正本を出す道具 (push.rs) が木に足す行に使う
+//! - 立っている子・子のチケット・控えた PR は [`Kids`] が引く (木に足す行の材料も同じものにする。木にある・無いの見分けがずれない)
 //! - 子: この会話の子の控え (`<state>/pjp/children/<親のチケット>.tsv`。`pjp child ls` と同じ) の、立っている (live の) 子。
 //!   片付けた子は見ない。子のチケットは子の端末の label `pjp.ticket` (引けたら控えのファイルに残し、次から hc を打たない)
 //! - PR: 子の報告 (`<hc from=…>` の札の文) が届いたとき、`prompt` の hook が文の中の GitHub の PR の URL を控えのファイル
@@ -454,7 +454,7 @@ struct Gap {
     text: String,
 }
 
-/// この会話の子の控えから引いた、立っている子・子のチケット・子の報告から控えた PR (木の漏れの hook と、木を足す push が使う)。
+/// この会話の子の控えから引いた、立っている子・子のチケット・子の報告から控えた PR (木の漏れの比べと、木に足す行の材料が同じものを見る)。
 pub(crate) struct Kids {
     /// 立っている (live の) 子 (控えの順)。
     pub live: Vec<Row>,

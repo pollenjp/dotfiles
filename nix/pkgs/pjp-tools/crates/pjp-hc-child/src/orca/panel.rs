@@ -1,8 +1,8 @@
 //! Orca のハブの panel の、進み具合の木の材料 ([`crate::push::tree::Material`]): この会話 (ハブ) の Orca の worktree・子の Orca の
 //! worktree (`pjp child new` の控えの子と、この worktree を親に持つ worktree)・worktree に結んだ PR (`orca reference list` の type `pr`)。
 //!
-//! 出すのは [`crate::push`] (`pjp mark panel`・`pjp hub panel push`・`pjp mark hook stop`): ハブの会話が書いた正本の木を土台にし、ここで引いた
-//! 子と PR のうち木に無いものを、出す中身にだけ足す (正本に work の節が無ければ、ここで引いた木がそのまま出る)。
+//! 引くだけで、出さない (足し方は [`crate::push::tree`]。正本に work の節が無ければ、ここで引いた木がそのまま出る)。orca を何度か打ち、
+//! 結んだ PR ごとに `orca reference list` を打つ (PR の状態は引かない)。
 
 use pjp_core::Result;
 use serde_json::{Map, Value, json};

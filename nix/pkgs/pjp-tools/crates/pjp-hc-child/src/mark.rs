@@ -128,9 +128,8 @@ pub const LABEL_ASKING: &str = "pjp.asking";
 /// 答えが届いた問いの要旨 (spec `2026-11-19-hub-asking-hook-design.md` の §4.1)。答えが届くと hook (`pjp mark hook prompt`) が
 /// pjp.asking から移し、asking・answered と、ターンの終わりの hook (`pjp mark hook stop`) が外す。pjp-spaces は読まない。
 pub const LABEL_ASKED: &str = "pjp.asked";
-/// panel の正本 (ハブの会話が書く panel.json) の絶対パス。ハブが panel のまとめを開いたとき (`pjp hub panel open`) と正本を出したとき
-/// (`pjp mark panel`) に付き、hook (`pjp mark hook prompt|stop`) が panel の木の漏れと欄を比べ、出し忘れた正本を出し直す先 (mark/panel.rs・
-/// push.rs)。mod のペインが読む写しではない。pjp-spaces は読まない。
+/// panel の正本 (ハブの会話が書く panel.json) の絶対パス。付いていれば、この会話は panel を開いた (か正本を出した) とみなし、正本は
+/// このパスから読む (木の漏れと欄の比べ・出し忘れの出し直し)。mod のペインが読む写しではない。pjp-spaces は読まない。
 pub const LABEL_PANEL: &str = "pjp.panel";
 /// panel のまとめを開いていない会話に、開くよう知らせた hook (`prompt`・`stop` をカンマでつなぐ。mark/panel_open.rs)。同じ hook
 /// からは二度と知らせない。pjp-spaces は読まない。

@@ -3,7 +3,7 @@
 //! 出す道具の本体は crate `pjp-hc-child` の `push` (`pjp mark panel '<正本>'`)。木の材料 (子の控え・届いた PR の控え・Orca の CLI) が
 //! そちらにあり、`pjp-hub` の exe (hook の guard と同じ) に `pjp-hc-child` への依存を足さないため、同じディレクトリの `pjp-mark` を打つ
 //! (入口 `pjp` が `pjp-<道具>` を起こすのと同じ置き方。Linux は home-manager の package、Windows は runner の手順 pjp-tools が同じ
-//! ディレクトリに置く)。`pjp hub panel open` も、正本を出すところはここから打つ。
+//! ディレクトリに置く)。`pjp-mark` が無い・古い (`--no-label` を知らない) と、出せずに終了コード 1 (出力にわけ)。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
