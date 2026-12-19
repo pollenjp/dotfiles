@@ -66,6 +66,19 @@
 //   開き (cx.open_url)、ほかの scheme (file:・mailto: など) やパスは開かずに、わけの行にわけを出す (開けたら、そのわけは消す)。TextView の既定の
 //   開き方は scheme を確かめないので、on_link_click で替える。図の説明 (caption) の TextView はこの扱いの外 (既定の開き方のまま)。
 //
+// インラインコードの回避: markdown の文 (markdown の節の text・Q&A の答え・メモの detail・問いの body) と図の説明 (caption) は、TextView に渡す前に
+//   隣の inline-code.js の guardInlineCode を通し、herdr-app を落とす形のインラインコードを書き換える。herdr-app 0.1.20 の TextView (gpui-base
+//   0.12.0) は、インラインコードを折り返しで割らない塊にし、行の末に次の行の頭の約物 (. , ; : ! ? ) ] } ” ’ の 2 字まで) と空白をぶら下げる。
+//   行がインラインコードの頭で折り返り、中身が約物と空白で始まる (`! gh auth refresh` など) か空白で始まると、ぶら下げが塊の途中で止まり、次の行の
+//   折り返しの位置がその字数だけずれる。ずれた位置が日本語などの字の途中に当たると panic し、herdr-app が窓ごと落ちる (起動のたびに同じ panel.json を
+//   読んで落ち続ける)。ペインの幅と字の大きさで、落ちたり落ちなかったりする。太字・斜体・リンク・\ の escape・``` と ~~~ の囲みのコードは塊に
+//   ならず、落ちない (gpui-base 0.13.0 で直った。herdr-app がそれより新しい gpui-base を積んだら、この回避は外してよい)。
+//   - 書き換え: 中身がぶら下げで塊の途中まで進む形のインラインコードだけを、頭の約物だけの囲み・空白 (囲みの外)・残りの囲みに分ける
+//     (`! gh auth refresh` → `!` `gh auth refresh`。囲みが 2 つに分かれて見える)。空白で始まるものは、空白を囲みの外の前に出す (行の中身の頭なら
+//     出さない。箇条書きの記号の後ろの空白が増えると、項目の中身の字下げがずれて入れ子が変わる)。字と並びは変えないので、選んで写した字は同じ
+//   - 変えない: 約物の後ろが空白でないもの (`.bashrc`・`!x`)・約物と空白だけのもの・``` と ~~~ の囲みのコードの中。題の字 (plainMd) は ` を
+//     escape してインラインコードが無いので、通さない。細部 (インラインコードと段落の見分け方) は inline-code.js の頭
+//
 // ミニ絵: markdown の節の text に、絵だけの行 ![<説明>](<図のパス>) を 1 行書くと、その行で text を切り、前の文・小さな絵 (ミニ絵)・後ろの文の
 //   順に縦に並べる (文はそれぞれ TextView で出し、リンクの扱いは上の「リンク」のまま)。絵だけの行は、前の空白はいくつでもよく、後ろに字を
 //   続けない (後ろの空白はよい。``` や ~~~ で囲んだコードの中の行は絵にしない)。図のパスは image の節の src と同じ決まり (下の「図の置き場所」の
@@ -545,6 +558,7 @@ import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.j
 import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
 import { normalizeKind, taskStatusOf, taskStatusColor, isTaskDone } from "./work-task.js"; // 外部タスク (kind "task")
 import { memoKindOf, isWindowsLocalPath, normalizeWinPath, canOpenLocalPath, copyTextOf, buildOpenLocalArgs } from "./memo-item.js"; // メモ (type "memo")
+import { guardInlineCode } from "./inline-code.js"; // インラインコードの回避
 import { hc, exec, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -2514,9 +2528,10 @@ export default class HubPanel extends View {
 
   // ---- リンク (頭のコメントの「リンク」) ----
 
-  // markdown の文 (TextView)。リンクを押すと openLink で開く (TextView の既定の開き方は scheme を確かめないので使わない)
+  // markdown の文 (TextView)。リンクを押すと openLink で開く (TextView の既定の開き方は scheme を確かめないので使わない)。herdr-app を落とす
+  // インラインコードは guardInlineCode で書き換えて渡す (頭のコメントの「インラインコードの回避」)
   md(id, text) {
-    return TextView.markdown(id, str(text))
+    return TextView.markdown(id, guardInlineCode(str(text)))
       .selectable(true)
       .on_selection_change((sel, cx) => this.pickCopy(sel, cx))
       .on_link_click((url, cx) => this.openLink(url, cx));
@@ -4185,7 +4200,7 @@ export default class HubPanel extends View {
           .gap(8)
           .items_start()
           .when(!!s.caption, (el) =>
-            el.child(div().flex_1().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(TextView.markdown(`hp-cap-${id}`, s.caption))),
+            el.child(div().flex_1().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(TextView.markdown(`hp-cap-${id}`, guardInlineCode(str(s.caption))))),
           )
           .child(div().flex_none().ml_auto().text_size(this.ts(10)).text_color(c.dim).child("クリックで拡大")),
       );
@@ -4281,7 +4296,7 @@ export default class HubPanel extends View {
           .child(this.figure(s, s.id ?? "big", W, H, k, c)),
       )
       .when(!!s.caption, (el) =>
-        el.child(div().text_size(this.fs(12)).text_color(c.muted).child(TextView.markdown("hp-big-cap", s.caption).selectable(true).on_selection_change((sel, cx) => this.pickCopy(sel, cx)))),
+        el.child(div().text_size(this.fs(12)).text_color(c.muted).child(TextView.markdown("hp-big-cap", guardInlineCode(str(s.caption))).selectable(true).on_selection_change((sel, cx) => this.pickCopy(sel, cx)))),
       );
   }
 

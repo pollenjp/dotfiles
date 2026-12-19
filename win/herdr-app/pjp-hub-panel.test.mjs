@@ -5,13 +5,14 @@
 // 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」)、
 // 外部タスク管理アイテム (work-task.js と workTree。頭のコメントの「外部タスク」)、
 // 問いの「全部推奨」(pick-recommended.js と、答えの欄のボタン・押したときの選び。頭のコメントの「全部推奨」)、
-// 会話メモ節 (memo-item.js と memoBody/memoItem/openLocalPath。頭のコメントの「メモ」) を、
+// 会話メモ節 (memo-item.js と memoBody/memoItem/openLocalPath。頭のコメントの「メモ」)、
+// herdr-app を落とす形のインラインコードの書き換え (inline-code.js と、markdown の文・図の説明に通すこと。頭のコメントの「インラインコードの回避」) を、
 // herdr-app の外 (node) で確かめる。入力欄の見分けは、pjp child send・report (nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) の試験と
 // 同じ見本 (deliver/composer.json) を読む。
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js・pick-recommended.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js・pick-recommended.js・inline-code.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
@@ -187,6 +188,7 @@ before(async () => {
   copyFileSync(join(modDir, "work-task.js"), join(work, "work-task.js"));
   copyFileSync(join(modDir, "memo-item.js"), join(work, "memo-item.js"));
   copyFileSync(join(modDir, "pick-recommended.js"), join(work, "pick-recommended.js"));
+  copyFileSync(join(modDir, "inline-code.js"), join(work, "inline-code.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -629,6 +631,188 @@ test("題: 木の行の題は url が無いときだけ選べる TextView で出
   assert.deepEqual(texts(v.workTop({ title: "a", url: "https://example.com/x" }, "item", "0", "w", g, C, o)), []);
   const brief = { ...o, foldable: true, open: false, faint: true };
   assert.deepEqual(texts(v.workTop({ title: "a", steps: [{ state: "done" }] }, "item", "0", "w", g, C, brief)), []);
+});
+
+// ---- インラインコードの回避 (inline-code.js と、md()・図の説明。頭のコメントの「インラインコードの回避」) --------------------------------
+// 落ちるかは herdr-app の中 (gpui-base の折り返し) で決まるので、ここでは書き換えの決まりを見る。落ちる形と、書き換えた形が落ちないことは、
+// herdr-app と同じ gpui-base 0.12.0 の TextView を herdr-app の外で描いて確かめた。
+
+const ic = await import(pathToFileURL(join(modDir, "inline-code.js")).href);
+// 落ちた panel.json の行 (日本語の文の中の、`! ` で始まるインラインコード。入れ子の箇条書きの子の項目)
+const REPORTED =
+  "- 親の項目\n  - この PC の gh の認証が切れた (token が無効・HTTP 401)。この端末で `! gh auth refresh -h github.com` を打って入れ直す (済んだら木の段「入れ直す」を押して送るか、端末で言う)";
+
+// インラインコードの描く字 (CommonMark: 改行は空白、両端が空白で空白だけでなければ 1 つずつ除く)
+function spanContent(md, sp) {
+  const s = md.slice(sp.contentStart, sp.contentEnd).replace(/\r\n|\r|\n/g, " ");
+  return s.length >= 2 && s.startsWith(" ") && s.endsWith(" ") && /[^ ]/.test(s) ? s.slice(1, -1) : s;
+}
+// 1 行の段落の見える字: インラインコードを描く字に替えた字
+function visible(md) {
+  let out = "";
+  let at = 0;
+  for (const sp of ic.codeSpans(md)) {
+    out += md.slice(at, sp.start) + spanContent(md, sp);
+    at = sp.end;
+  }
+  return out + md.slice(at);
+}
+
+test("guardInlineCode: 落ちた行は、頭の約物だけの囲みと残りの囲みに分け、見える字は変えない", () => {
+  const g = ic.guardInlineCode(REPORTED);
+  assert.equal(g, REPORTED.replace("`! gh auth", "`!` `gh auth"));
+  assert.equal(visible(g), visible(REPORTED));
+  assert.equal(ic.guardInlineCode(g), g);
+});
+
+test("hangSplit: 約物 (2 字まで) と空白、か空白で始まり、後ろに字が続く中身だけを分ける", () => {
+  assert.deepEqual(ic.hangSplit("! gh auth"), { marks: "!", ws: " ", rest: "gh auth" });
+  for (const m of [".", ",", ";", ":", "!", "?", ")", "]", "}", "”", "’"]) {
+    assert.deepEqual(ic.hangSplit(`${m} x`), { marks: m, ws: " ", rest: "x" }, m);
+  }
+  assert.deepEqual(ic.hangSplit("?! x"), { marks: "?!", ws: " ", rest: "x" });
+  assert.deepEqual(ic.hangSplit(" x"), { marks: "", ws: " ", rest: "x" });
+  assert.deepEqual(ic.hangSplit("  x y"), { marks: "", ws: "  ", rest: "x y" });
+  // 約物の後ろが U+0020 でない空白でも、ぶら下げは約物までで塊の途中に止まる。外に出す空白は空白の並び全部
+  assert.deepEqual(ic.hangSplit("!\u00A0x"), { marks: "!", ws: "\u00A0", rest: "x" });
+  assert.deepEqual(ic.hangSplit("! \u00A0\tx"), { marks: "!", ws: " \u00A0\t", rest: "x" });
+  assert.deepEqual(ic.hangSplit("!\n  x"), { marks: "!", ws: "\n  ", rest: "x" });
+  assert.deepEqual(ic.hangSplit("! \t"), { marks: "!", ws: " \t", rest: "" });
+  // 分けなくてよいもの: 約物でない字で始まる・約物の後ろが空白でない・3 字目の約物・約物と空白だけ・U+0020 でない空白で始まる
+  for (const c of ["gh", "!x", ".bashrc", "-h x", "x ! y", "!!! x", "!", "!!", "! ", "!  ", " ", "", "\u00A0x", "\tx", "\u3000x", "「! x」", "(x) y"]) {
+    assert.equal(ic.hangSplit(c), null, JSON.stringify(c));
+  }
+  assert.equal(ic.hangSplit(undefined), null);
+});
+
+test("codeSpans: 同じ長さの ` の並びで閉じ、\\ で escape した ` は字のまま (囲みの中の \\ は字)", () => {
+  const spans = (s) => ic.codeSpans(s).map((sp) => s.slice(sp.start, sp.end));
+  assert.deepEqual(spans("a `x` b ``y`z`` c"), ["`x`", "``y`z``"]);
+  assert.deepEqual(spans("\\`x` `y`"), ["` `"]);
+  assert.deepEqual(spans("\\\\`x`"), ["`x`"]);
+  assert.deepEqual(spans("`x\\` y`"), ["`x\\`"]);
+  assert.deepEqual(spans("``x` y"), []);
+  assert.deepEqual(spans("`x"), []);
+});
+
+test("guardInlineCode: 落ちない形と、囲みのコードの中は変えない", () => {
+  for (const md of [
+    "`.bashrc` と `!x` と `! ` と `!!! x` と `gh auth` と `\tx` と `\u00A0x`",
+    "```\n`! x`\n```",
+    "~~~ js\n`! x`\n~~~",
+    "- 項目\n  ```\n  `! x`\n  ```",
+    "````\n```\n`! x`\n````",
+    "\\`! x\\`",
+    "`! x",
+    "``! x`",
+    "a `! x\n- b` c",
+    "**! x** と *! x* と [! x](https://example.com/) と \\! x",
+    "字だけの文",
+    "",
+  ]) {
+    assert.equal(ic.guardInlineCode(md), md, JSON.stringify(md));
+  }
+  // 囲みのコードの後ろからは、また書き換える
+  assert.equal(ic.guardInlineCode("```\n`! x`\n```\nafter `! y`"), "```\n`! x`\n```\nafter `!` `y`");
+  // ``` の後ろに ` がある行は囲みのコードでない (インラインコードの ` の並び)。"``` `! x` ```" は中身が ` で始まる 1 つのインラインコード
+  assert.equal(ic.guardInlineCode("``` x `! y`"), "``` x `!` `y`");
+  assert.equal(ic.guardInlineCode("``` `! x` ```"), "``` `! x` ```");
+  // 字でない値は字にする
+  assert.equal(ic.guardInlineCode(null), "");
+  assert.equal(ic.guardInlineCode(undefined), "");
+  assert.equal(ic.guardInlineCode(3), "3");
+});
+
+test("guardInlineCode: 空白で始まる中身は、空白を囲みの外の前に出し、行の中身の頭なら出さない", () => {
+  assert.equal(ic.guardInlineCode("a ` x` b"), "a  `x` b");
+  assert.equal(ic.guardInlineCode("` x` b"), "`x` b");
+  // 箇条書きの記号の後ろの空白を増やすと、中身の字下げがずれて、次の行の入れ子が変わる
+  assert.equal(ic.guardInlineCode("- ` x` b\n  - c"), "- `x` b\n  - c");
+  assert.equal(ic.guardInlineCode("  - ` x`"), "  - `x`");
+  assert.equal(ic.guardInlineCode("1. ` x`"), "1. `x`");
+  assert.equal(ic.guardInlineCode("> ` x`"), "> `x`");
+  assert.equal(ic.guardInlineCode("> - ` x`"), "> - `x`");
+  // 空白の後ろが約物と空白なら、続けて分ける
+  assert.equal(ic.guardInlineCode("a ` ! x` b"), "a  `!` `x` b");
+});
+
+test("guardInlineCode: 約物の後ろの U+0020 でない空白・2 字の約物・続く約物も分ける", () => {
+  assert.equal(ic.guardInlineCode("a `!\u00A0x` b"), "a `!`\u00A0`x` b");
+  assert.equal(ic.guardInlineCode("a `!! x` b"), "a `!!` `x` b");
+  assert.equal(ic.guardInlineCode("a `! ! x` b"), "a `!` `!` `x` b");
+  assert.equal(ic.guardInlineCode("a `! !x` b"), "a `!` `!x` b");
+  assert.equal(ic.guardInlineCode("`! a` と `! b`"), "`!` `a` と `!` `b`");
+  assert.equal(ic.guardInlineCode("| `! x` | b |"), "| `!` `x` | b |");
+  assert.equal(ic.guardInlineCode("## `! x` の見出し"), "## `!` `x` の見出し");
+});
+
+test("guardInlineCode: ` を含む中身・両端の空白・改行は CommonMark のとおりに読み、描く字を変えない", () => {
+  assert.equal(ic.guardInlineCode("a `` ! b`c `` d"), "a `!` ``b`c`` d");
+  assert.equal(ic.guardInlineCode("a `` ! `b `` d"), "a `!` `` `b `` d");
+  assert.equal(ic.guardInlineCode("a `` ! b` `` d"), "a `!` `` b` `` d");
+  assert.equal(ic.guardInlineCode("a ` ! x ` b"), "a `!` `x` b");
+  assert.equal(ic.guardInlineCode("a ` ! x  ` b"), "a `!` `x ` b");
+  // 段落の中で改行をまたぐインラインコード: 外に出す空白の中の改行は空白 1 つにし、残りの囲みの中の改行はそのまま
+  assert.equal(ic.guardInlineCode("x `!\n  y z\n  w` q"), "x `!` `y z\n  w` q");
+  assert.equal(ic.guardInlineCode("x `!\r\n  y` q"), "x `!` `y` q");
+  assert.equal(ic.guardInlineCode("- `\n  x`"), "- `x`");
+  // 外の改行の前の空白 2 つ (改行になる) を作らない
+  assert.equal(ic.guardInlineCode("x `!  \ny` q"), "x `!` `y` q");
+  // (\u6539\u884C\u3092\u307E\u305F\u3050\u3082\u306E\u306F\u3001\u7D9A\u304D\u306E\u884C\u306E\u982D\u306E\u7A7A\u767D\u3092 CommonMark \u304C\u9664\u304F\u306E\u3067\u3001visible \u3067\u6BD4\u3079\u306A\u3044)
+  for (const md of ["a `` ! b`c `` d", "a ` ! x  ` b", "a `!\u00A0x` b"]) {
+    assert.equal(visible(ic.guardInlineCode(md)), visible(md), JSON.stringify(md));
+  }
+});
+
+test("guardInlineCode: どの中身も、書き換えた後は分けなくてよい形になり、見える字は変わらず、もう一度通しても変わらない", () => {
+  // 小さな乱数 (同じ並びを毎回出す)
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const parts = ["!", ".", ")", "?", "”", " ", "  ", "\u00A0", "\t", "x", "ab", "日本", "`", "``", "-h", "\\"];
+  for (let n = 0; n < 3000; n++) {
+    let c = "";
+    const len = 1 + Math.floor(rnd() * 7);
+    for (let k = 0; k < len; k++) c += parts[Math.floor(rnd() * parts.length)];
+    // c を中身にするインラインコード (中の ` の並びより長い ` で囲み、` で始まるか終わるなら両端に空白)
+    const longest = Math.max(0, ...(c.match(/`+/g) ?? []).map((r) => r.length));
+    const fence = "`".repeat(longest + 1);
+    const pad = c.startsWith("`") || c.endsWith("`") ? " " : "";
+    const md = `前の字 ${fence}${pad}${c}${pad}${fence} 後ろの字`;
+    const g = ic.guardInlineCode(md);
+    for (const sp of ic.codeSpans(g)) assert.equal(ic.hangSplit(spanContent(g, sp)), null, `${JSON.stringify(md)} -> ${JSON.stringify(g)}`);
+    assert.equal(visible(g), visible(md), `${JSON.stringify(md)} -> ${JSON.stringify(g)}`);
+    assert.equal(ic.guardInlineCode(g), g, JSON.stringify(md));
+  }
+});
+
+test("md: 落ちる形のインラインコードを書き換えて TextView に渡し、ほかの文はそのまま渡す", () => {
+  const tv = panel({}).md("hp-x", REPORTED);
+  assert.deepEqual(tv.__node.arg, { id: "hp-x", text: ic.guardInlineCode(REPORTED) });
+  assert.equal(panel({}).md("hp-y", "`pjp ticket` と **a**").__node.arg.text, "`pjp ticket` と **a**");
+  assert.equal(panel({}).md("hp-z", null).__node.arg.text, "");
+});
+
+test("結合: ぶら下げる約物の字を、main.js の頭のコメントと panel.md の古い mod の項に全部書いている", () => {
+  const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
+  const sec = head.slice(head.indexOf("// インラインコードの回避:"), head.indexOf("// ミニ絵:"));
+  const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
+  const item = panelMd.slice(panelMd.indexOf("- インラインコードの回避 ("), panelMd.indexOf("```powershell", panelMd.indexOf("- インラインコードの回避 (")));
+  // main.js: 「約物 (. , ; … ’ の 2 字まで)」の字を空白で分けたもの。panel.md: 「約物 (`.` `,` … `’`) と空白」の ` で囲んだ字
+  const a = sec.indexOf("約物 (");
+  const inMain = sec.slice(a + "約物 (".length, sec.indexOf(" の 2 字まで)", a)).split(" ");
+  const b = item.indexOf("約物 (");
+  const inPanel = [...item.slice(b, item.indexOf(") と空白", b)).matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(inMain), ic.HANG_MARKS);
+  assert.deepEqual(new Set(inPanel), ic.HANG_MARKS);
+});
+
+test("図の説明: panel の図の下の説明と、大きく見る小窓の説明も書き換えて渡す", () => {
+  const s = { type: "image", id: "f1", title: "図", src: "TKT-1/x.svg", width: 200, height: 80, caption: "この端末で `! gh auth status` を打つ" };
+  const want = "この端末で `!` `gh auth status` を打つ";
+  const v = panel({ sections: [s] });
+  assert.deepEqual(texts(v.picture(s, "f1", C)).find((t) => t.id === "hp-cap-f1"), { id: "hp-cap-f1", text: want });
+  v.big = s;
+  assert.deepEqual(texts(v.renderBig(C)).find((t) => t.id === "hp-big-cap"), { id: "hp-big-cap", text: want });
 });
 
 // ---- merge の段 (merge-step.js と、木の段の札。頭のコメントの「merge の段」) ------------------------------------------------
@@ -1746,7 +1930,7 @@ test("問いのカード: 札は questionTag で、「推奨」の札は isRecom
 test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel.md の 1 行チェック・sections.json 見本が揃っている", () => {
   const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
   const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
-  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:"]) {
+  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:", "// インラインコードの回避:"]) {
     assert.ok(head.includes(marker), `main.js に見出しが無い: ${marker}`);
     assert.ok(panelMd.includes(marker), `panel.md に 1 行チェックが無い: ${marker}`);
   }
