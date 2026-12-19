@@ -28,7 +28,7 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
-                                       図のパス (TKT-n/mini-x.svg) を渡すと、焼かずに写す
+                                       図のパス (fig/mini-x.svg) を渡すと、焼かずに写す
   pjp hub panel open --scratchpad DIR [--dry-run]
                                        panel (herdr-app の mod pjp-hub-panel) のまとめのペインを開く: DIR (この会話の
                                        scratchpad の絶対パス) の hub-panel/panel.json に初めの中身を書き (無いときだけ)、
@@ -63,10 +63,10 @@ pjp.hub.skill (pjp-hc-hub・pjp-orca-hub・pjp-t3-hub)・署名しない commit 
 ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
 場所では、何も書かずに止まる (終了コード 1)。
 
-bake は節の src の図を HOME (既定は HERDR_APP_HOME → XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の
-pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、図と同じ名前で DIR に書く (panel の図は
-書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に戻す。DIR は scratchpad の、
-panel.json のフォルダと HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
+bake は節の src の図を、PANEL のフォルダ (正本の形 fig/x.svg) から読み、無ければ前の形として HOME (既定は HERDR_APP_HOME →
+XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、
+図と同じ名前で DIR に書く (panel の図は書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に
+戻す。DIR は scratchpad の、panel.json のフォルダ (とその中) と HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
 読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・100 ms より短いか 24 時間より長い period
 (秒で書いた 1.6 など。mod と同じく 100・86400000 で焼く) も。直す)、note: の行は知らせ。
 

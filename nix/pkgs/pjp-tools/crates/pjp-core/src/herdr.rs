@@ -38,6 +38,31 @@ pub fn command_in(program: impl AsRef<OsStr>, home: Option<&Path>) -> Cmd {
 /// ハブの panel の mod の名前 (herdr-app の home の `mods/<名前>/`)。
 pub const PANEL_MOD: &str = "pjp-hub-panel";
 
+/// panel の図の置き場所 (herdr-app の home の下のフォルダ。mod の `MEDIA`)。mod の `image()` は home の外を読めないので、panel の図は
+/// ここから読む (src はここからの相対パス。`mods/` で始まれば home から)。
+pub const PANEL_MEDIA: &str = "pjp-hub-panel-media";
+
+/// [`PANEL_MEDIA`] の下の、道具 (`pjp mark panel`・`pjp hub panel push`) が正本の図を写すフォルダ。その下に正本ごとのフォルダを切る
+/// (`push/<正本の鍵>/<中身の指紋>-<名前>.<拡張子>`)。ハブの会話が前の形で書いた図のフォルダ (`<会話の名前>/`) とは分ける。
+pub const PANEL_MEDIA_PUSH: &str = "push";
+
+/// 正本 (ハブの会話が書く panel.json) の隣の、道具が herdr-app の panel の写しを書くフォルダの名前。mod のペインはこの写しを読み、
+/// 消す印・段を押した印・開け閉めの覚えもこのフォルダにできる。
+pub const PANEL_COPY_DIR: &str = "herdr-app";
+
+/// 正本 `source` (`<scratchpad>/hub-panel/panel.json`) の、herdr-app の panel の写し (`<scratchpad>/hub-panel/herdr-app/panel.json`)。
+/// mod は写しのフォルダを見張るので、正本と図 (`fig/`) を書いても写しのペインは読み直さず、道具が写しを書いたときだけ読み直す。
+pub fn panel_copy_of(source: &Path) -> PathBuf {
+    let name = source
+        .file_name()
+        .map_or_else(|| "panel.json".into(), std::ffi::OsStr::to_os_string);
+    source
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(PANEL_COPY_DIR)
+        .join(name)
+}
+
 /// panel のまとめを開くコマンド (hook と `pjp hub hello` が出す形。`<…>` は会話が自分の scratchpad の絶対パスに置き換える)。
 pub const OPEN_COMMAND: &str =
     "pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'";
@@ -141,6 +166,19 @@ mod tests {
         // 本物のホームで (テストを流す所のホームがディレクトリなら、それを付ける)
         let home = paths::home_dir().ok().filter(|h| h.is_dir());
         assert_eq!(command("hc").get_cwd(), home.as_deref());
+    }
+
+    #[test]
+    fn copy_sits_in_its_own_folder_next_to_the_source() {
+        let source = Path::new("/s/hub-panel/panel.json");
+        assert_eq!(
+            panel_copy_of(source),
+            Path::new("/s/hub-panel").join("herdr-app").join("panel.json")
+        );
+        assert_eq!(
+            panel_copy_of(Path::new("/s/x/other.json")),
+            Path::new("/s/x").join("herdr-app").join("other.json")
+        );
     }
 
     #[test]

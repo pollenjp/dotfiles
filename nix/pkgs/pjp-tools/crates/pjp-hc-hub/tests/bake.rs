@@ -41,22 +41,44 @@ fn read(path: &Path) -> String {
 
 struct T {
     sb: Sandbox,
-    /// herdr-app の home の、この会話の図のフォルダ (`<home>/pjp-hub-panel-media/TKT-n`)。
+    /// 図のフォルダ。正本の形は panel.json の隣の `fig/`、前の形は herdr-app の home の `<home>/pjp-hub-panel-media/TKT-n`。
     media: PathBuf,
     panel: PathBuf,
     out: PathBuf,
 }
 
 impl T {
-    /// 偽のホームの `~/.config/herdr-app` を herdr-app の home にし、雛形の図をその media に、sections.json を panel.json に置く。
+    /// 正本の形: 雛形の図を panel.json の隣の `fig/` に、sections.json (src は `fig/<名前>.svg`) を panel.json に置く。偽のホームの
+    /// `~/.config/herdr-app` が herdr-app の home。
     fn new(name: &str) -> T {
+        let sb = Sandbox::new(name);
+        let panel = rel_path(&sb.root, "scratch/hub-panel/panel.json");
+        let media = rel_path(&sb.root, "scratch/hub-panel/fig");
+        for f in FIGURES.iter().chain(&MINIS) {
+            sb.write(&media.join(f), read(&assets().join(f)));
+        }
+        sb.write(&panel, read(&assets().join("sections.json")));
+        let out = rel_path(&sb.root, "scratch/ticket-fig");
+        T {
+            sb,
+            media,
+            panel,
+            out,
+        }
+    }
+
+    /// 前の形: 雛形の図を herdr-app の home の `pjp-hub-panel-media/TKT-n` に置き、panel.json の src を `TKT-n/<名前>.svg` にする。
+    fn old(name: &str) -> T {
         let sb = Sandbox::new(name);
         let media = rel_path(&sb.home, ".config/herdr-app/pjp-hub-panel-media/TKT-n");
         for f in FIGURES.iter().chain(&MINIS) {
             sb.write(&media.join(f), read(&assets().join(f)));
         }
         let panel = rel_path(&sb.root, "scratch/hub-panel/panel.json");
-        sb.write(&panel, read(&assets().join("sections.json")));
+        sb.write(
+            &panel,
+            read(&assets().join("sections.json")).replace("fig/", "TKT-n/"),
+        );
         let out = rel_path(&sb.root, "scratch/ticket-fig");
         T {
             sb,
@@ -140,7 +162,7 @@ fn templates_are_baked_like_the_goldens() {
 #[test]
 fn minis_are_copied_and_srcs_name_their_sections() {
     let t = T::new("minis");
-    let out = t.bake(&["TKT-n/mini-flow.svg", "TKT-n/act.svg"], &t.out, &[]);
+    let out = t.bake(&["fig/mini-flow.svg", "fig/act.svg"], &t.out, &[]);
     ok(&out);
     // ミニ絵は焼かずに、根の width・height だけを表に出る大きさ (200x80) に戻して写す。image の節の src を渡すと、その節を焼く
     assert_eq!(
@@ -160,18 +182,18 @@ fn minis_are_copied_and_srcs_name_their_sections() {
     let so = stdout(&out);
     for want in [
         format!(
-            "TKT-n/mini-flow.svg: {} に写した (ミニ絵。marks は無いので焼かない)\n  caption: 2026/11/23 22:40 の panel のミニ絵: 見出しの項目 (流れ) — 流れの説明 (小窓に出る 1 行)\n",
+            "fig/mini-flow.svg: {} に写した (ミニ絵。marks は無いので焼かない)\n  caption: 2026/11/23 22:40 の panel のミニ絵: 見出しの項目 (流れ) — 流れの説明 (小窓に出る 1 行)\n",
             t.out.join("mini-flow.svg").display()
         ),
         format!(
-            "TKT-n/act.svg: {} に書いた (flow 2・pulse 2 を焼いた)\n",
+            "fig/act.svg: {} に書いた (flow 2・pulse 2 を焼いた)\n",
             t.out.join("act.svg").display()
         ),
     ] {
         assert!(so.contains(&want), "{want}\n---\n{so}");
     }
     // 載っていない図のパスは断る
-    let out = t.bake(&["TKT-n/mini-nope.svg"], &t.out, &[]);
+    let out = t.bake(&["fig/mini-nope.svg"], &t.out, &[]);
     assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
     assert!(stderr(&out).contains("ミニ絵の行"), "{}", stderr(&out));
 }
@@ -195,22 +217,44 @@ fn sections_that_cannot_be_baked_fail_and_the_rest_are_written() {
 }
 
 #[test]
-fn out_dir_must_not_be_the_panel_folder() {
+fn out_dir_must_be_outside_the_panel_folder() {
     let t = T::new("panel-dir");
+    // panel.json のフォルダ・正本の図のフォルダ (同じ名前の写しで上書きしうる)・まだ無い下のフォルダも断る
     let dir = t.panel.parent().unwrap().to_path_buf();
-    let out = t.bake(&["act"], &dir, &[]);
-    assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
-    assert!(
-        stderr(&out).contains("は panel.json のフォルダです"),
-        "{}",
-        stderr(&out)
-    );
+    for out_dir in [dir.clone(), t.media.clone(), dir.join("herdr-app").join("new")] {
+        let out = t.bake(&["act"], &out_dir, &[]);
+        assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
+        assert!(
+            stderr(&out).contains("は panel.json のフォルダかその中です"),
+            "{}",
+            stderr(&out)
+        );
+    }
     assert!(!dir.join("act.svg").exists());
+    assert_eq!(
+        read(&t.media.join("act.svg")),
+        read(&assets().join("act.svg"))
+    );
+}
+
+#[test]
+fn old_form_srcs_are_read_from_the_herdr_app_home() {
+    let t = T::old("old-form");
+    let out = t.bake(&["act", "TKT-n/mini-flow.svg"], &t.out, &[]);
+    ok(&out);
+    assert!(t.out.join("act.svg").is_file());
+    assert!(t.out.join("mini-flow.svg").is_file());
+    if !recording() {
+        assert_eq!(
+            read(&t.out.join("act.svg")),
+            read(&goldens().join("act.svg"))
+        );
+    }
 }
 
 #[test]
 fn out_dir_must_be_outside_the_herdr_app_home() {
-    let t = T::new("media-dir");
+    let t = T::old("media-dir");
     // 図のフォルダ (同じ名前は panel の図そのもの)・mod のフォルダ (書くと mod が読み直す)・まだ無い下のフォルダも断る
     let home = t.sb.home.join(".config").join("herdr-app");
     for dir in [
@@ -261,7 +305,7 @@ fn a_missing_figure_is_reported() {
 
 #[test]
 fn herdr_app_home_comes_from_the_option_then_the_env() {
-    let t = T::new("home");
+    let t = T::old("home");
     // 偽のホームの既定 (~/.config/herdr-app) から図を外し、別の home にだけ置く
     let other = t.sb.root.join("app-home");
     let media = rel_path(&other, "pjp-hub-panel-media/TKT-n");
@@ -289,7 +333,7 @@ fn coarse_figures_and_small_texts_are_flagged() {
         &t.media.join("mini-flow.svg"),
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\" viewBox=\"0 0 200 80\"><rect width=\"200\" height=\"80\"/><text font-size=\"4\">詰めた字</text></svg>",
     );
-    let out = t.bake(&["TKT-n/mini-flow.svg"], &t.out, &[]);
+    let out = t.bake(&["fig/mini-flow.svg"], &t.out, &[]);
     ok(&out);
     let so = stdout(&out);
     for want in [

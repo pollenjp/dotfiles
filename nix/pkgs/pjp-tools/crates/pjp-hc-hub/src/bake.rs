@@ -37,10 +37,11 @@ use std::path::{Path, PathBuf};
 use pjp_core::exit;
 use pjp_core::time::JstDateTime;
 use pjp_core::{Error, Result};
+use pjp_panel_schema::figures;
 use serde_json::{Map, Value};
 
-/// panel の図の置き場所 (herdr-app の home の下。mod の `MEDIA`)。
-pub const MEDIA: &str = "pjp-hub-panel-media";
+/// panel の図の置き場所 (herdr-app の home の下。mod の `MEDIA`)。前の形の図 (src が `<会話の名前>/x.svg`) はここから読む。
+pub const MEDIA: &str = pjp_core::herdr::PANEL_MEDIA;
 /// 焼いた marks を入れる g の id。これがある SVG は焼いた写しなので、もう焼かない。
 pub const GROUP_ID: &str = "pjp-marks";
 /// flow の点の半径 (mod の ring.svg の点の r)。
@@ -159,7 +160,12 @@ pub fn run(opts: &Options) -> Result<u8> {
 
     let mut failed = false;
     let mut names = HashSet::new();
+    let panel_dir = std::path::absolute(&opts.panel)
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
     let to = Target {
+        panel_dir: &panel_dir,
         home: &home,
         out_dir: &out_dir,
         now: &now,
@@ -178,6 +184,8 @@ pub fn run(opts: &Options) -> Result<u8> {
 
 /// 写しの読み書きの場所と、キャプションの日時。
 struct Target<'a> {
+    /// panel.json のフォルダ (図の src を、まずここから読む)。
+    panel_dir: &'a Path,
     home: &'a Path,
     out_dir: &'a Path,
     now: &'a JstDateTime,
@@ -189,18 +197,19 @@ fn read_text(path: &Path) -> Result<String> {
     Ok(pjp_core::text::decode_text(&bytes))
 }
 
-/// 写しを書かない所: panel.json のフォルダ (panel はそのフォルダを見張り、何か変わると読み直す) と、herdr-app の home の中
-/// (図のフォルダの同じ名前は panel の図そのもの。mod のフォルダは書き換えると mod ごと読み直す)。
+/// 写しを書かない所: panel.json のフォルダとその中 (前の形の panel はそのフォルダを見張り、何か変わると読み直す。正本の図の `fig/` は
+/// 同じ名前の写しで上書きしうる。写しの `herdr-app/` は mod が見張る) と、herdr-app の home の中 (図のフォルダの同じ名前は panel の図
+/// そのもの。mod のフォルダは書き換えると mod ごと読み直す)。
 fn check_out_dir(out_dir: &Path, panel: &Path, home: &Path) -> Result<()> {
     let out = resolved(out_dir);
     let panel_dir = std::path::absolute(panel)
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
     if let Some(dir) = panel_dir
-        && pjp_core::paths::same_path_here(&out, &resolved(&dir))
+        && inside(&out, &resolved(&dir))
     {
         return Err(Error::config(format!(
-            "--out の {} は panel.json のフォルダです (panel が読み直す)。scratchpad の別のフォルダ (例 <scratchpad>\\ticket-fig) を渡す",
+            "--out の {} は panel.json のフォルダかその中です (panel が読み直す・正本の図を上書きしうる)。scratchpad の別のフォルダ (例 <scratchpad>\\ticket-fig) を渡す",
             out_dir.display()
         )));
     }
@@ -261,7 +270,7 @@ fn bake_target(
         let (heading, alt) = find_mini(sections, arg).ok_or(
             "panel.json に、この図の image の節 (src) もミニ絵の行 (![説明](<パス>)) もありません",
         )?;
-        let source = media_path(to.home, arg)?;
+        let source = figure_path(to.panel_dir, to.home, arg)?;
         let svg = read_figure(&source)?;
         let (copy, warnings) = copy_mini(&svg)?;
         let out = write_copy(arg, &source, &copy, to.out_dir, names)?;
@@ -288,7 +297,7 @@ fn bake_target(
     if !image(&section) {
         let kind = section.get("type").and_then(Value::as_str).unwrap_or("");
         return Err(format!(
-            "image の節ではありません (type {kind:?})。ミニ絵は、絵の行の図のパス (<会話の名前>/mini-<名前>.svg) を渡す"
+            "image の節ではありません (type {kind:?})。ミニ絵は、絵の行の図のパス (fig/mini-<名前>.svg) を渡す"
         ));
     }
     bake_image(arg, section, to, names)
@@ -306,7 +315,7 @@ fn bake_image(
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let source = media_path(to.home, src)?;
+    let source = figure_path(to.panel_dir, to.home, src)?;
     let svg = read_figure(&source)?;
     let baked = bake(&svg, section)?;
     let out = write_copy(src, &source, &baked.svg, to.out_dir, names)?;
@@ -387,7 +396,7 @@ pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, Stri
         let mut heading: Option<String> = None;
         let mut fence: Option<(char, usize)> = None;
         for line in text.lines() {
-            let f = fence_marker(line);
+            let f = figures::fence_marker(line);
             if let Some((ch, len)) = fence {
                 // 閉じるのは、同じ字で同じ長さ以上の囲み
                 if f.is_some_and(|(c, n)| c == ch && n >= len) {
@@ -403,7 +412,7 @@ pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, Stri
                 heading = Some(h);
                 continue;
             }
-            if let Some((alt, p)) = picture_line(line)
+            if let Some((alt, p)) = figures::mini_line(line)
                 && p == path
             {
                 return Some((heading, alt.to_owned()));
@@ -414,16 +423,6 @@ pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, Stri
 }
 
 /// コードの囲みの行 (前の空白 3 つまでの、3 つ以上の ``` か ~~~。mod の `FENCE`) の (字, 長さ)。
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    let rest = line.trim_start_matches(' ');
-    if line.len() - rest.len() > 3 {
-        return None;
-    }
-    let ch = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let n = rest.chars().take_while(|c| *c == ch).count();
-    (n >= 3).then_some((ch, n))
-}
-
 /// 字下げの無い、太字の見出しの項目 (`- **見出し**`。記号は `-`・`*`・`+`) の見出しの字 (`**` を除く)。
 fn heading_item(line: &str) -> Option<String> {
     let rest = line.strip_prefix(['-', '*', '+'])?.strip_prefix(' ')?;
@@ -433,17 +432,6 @@ fn heading_item(line: &str) -> Option<String> {
         .split_once("**")?;
     let h = h.trim();
     (!h.is_empty()).then(|| h.to_owned())
-}
-
-/// 絵だけの行 `![説明](パス)` の (説明, パス)。mod の `MINI_LINE` と同じく、前後は空白とタブだけ、説明に `]` を、パスに空白と
-/// 括弧を含めない (説明は空でもよい)。
-fn picture_line(line: &str) -> Option<(&str, &str)> {
-    let t = line.trim_matches([' ', '\t']);
-    let rest = t.strip_prefix("![")?;
-    let (alt, rest) = rest.split_once(']')?;
-    let path = rest.strip_prefix('(')?.strip_suffix(')')?;
-    let ok = !path.contains(|c: char| c.is_whitespace() || c == ')' || c == '(');
-    ok.then_some((alt, path))
 }
 
 /// ミニ絵のキャプション: `<YYYY/MM/DD hh:mm> の panel のミニ絵: <付けた項目の見出し> — <説明>` (見出しが無ければ説明だけ)。
@@ -465,9 +453,10 @@ fn stamp(now: &JstDateTime) -> String {
     )
 }
 
-/// 節の src (panel.json の。`pjp-hub-panel-media/` からの相対パス。`mods/` で始まれば home から) を、図のパスにする
-/// (mod の `imagePath` と同じ)。絶対パス・`..`・URL は決まりの外として断る。
-pub fn media_path(home: &Path, src: &str) -> std::result::Result<PathBuf, String> {
+/// 節の src (とミニ絵のパス) を図のパスにする。正本の形 (panel.json のフォルダからの相対パス。`fig/x.svg`) のファイルが panel.json の
+/// フォルダにあればそれ、無ければ前の形 (mod の `imagePath` と同じく `pjp-hub-panel-media/` からの相対パス。`mods/` で始まれば home から)。
+/// 絶対パス・`..`・URL は断る。
+pub fn figure_path(panel_dir: &Path, home: &Path, src: &str) -> std::result::Result<PathBuf, String> {
     if src.is_empty() {
         return Err("src が空です".to_owned());
     }
@@ -475,15 +464,24 @@ pub fn media_path(home: &Path, src: &str) -> std::result::Result<PathBuf, String
     let absolute = src.starts_with(['/', '\\']) || src.as_bytes().get(1) == Some(&b':');
     if absolute || src.contains("://") || parts.contains(&"..") {
         return Err(format!(
-            "src {src:?} は {MEDIA}/ からの相対パスにする (絶対パス・..・URL は panel の決まりの外)"
+            "src {src:?} は panel.json のフォルダからの相対パス (fig/<名前>.svg) にする (絶対パス・..・URL は決まりの外)"
         ));
     }
-    let base = if src.starts_with("mods/") {
+    let local = parts.iter().fold(panel_dir.to_path_buf(), |p, c| p.join(c));
+    if !panel_dir.as_os_str().is_empty() && local.is_file() {
+        return Ok(local);
+    }
+    Ok(media_path(home, &parts, src.starts_with("mods/")))
+}
+
+/// 前の形の図のパス (mod の `imagePath` と同じ: `pjp-hub-panel-media/` から。`mods/` で始まれば home から)。
+fn media_path(home: &Path, parts: &[&str], mods: bool) -> PathBuf {
+    let base = if mods {
         home.to_path_buf()
     } else {
         home.join(MEDIA)
     };
-    Ok(parts.iter().fold(base, |p, c| p.join(c)))
+    parts.iter().fold(base, |p, c| p.join(c))
 }
 
 fn file_name(src: &str) -> Option<String> {
@@ -1886,14 +1884,24 @@ mod tests {
     }
 
     #[test]
-    fn src_is_resolved_like_the_mod() {
+    fn src_is_read_from_the_panel_folder_then_the_media_folder() {
+        let dir = std::env::temp_dir().join(format!("pjp-bake-src-{}", std::process::id()));
+        let panel_dir = dir.join("hub-panel");
+        std::fs::create_dir_all(panel_dir.join("fig")).unwrap();
+        std::fs::write(panel_dir.join("fig").join("x.svg"), "<svg/>").unwrap();
         let home = Path::new("/h");
+        // 正本の形 (panel.json のフォルダからの相対パス)
         assert_eq!(
-            media_path(home, "ABC-1/x.svg").unwrap(),
+            figure_path(&panel_dir, home, "fig/x.svg").unwrap(),
+            panel_dir.join("fig").join("x.svg")
+        );
+        // 前の形 (pjp-hub-panel-media/ から。mods/ は home から)
+        assert_eq!(
+            figure_path(&panel_dir, home, "ABC-1/x.svg").unwrap(),
             Path::new("/h").join(MEDIA).join("ABC-1").join("x.svg")
         );
         assert_eq!(
-            media_path(home, "mods/pjp-hub-panel/ring.svg").unwrap(),
+            figure_path(&panel_dir, home, "mods/pjp-hub-panel/ring.svg").unwrap(),
             Path::new("/h")
                 .join("mods")
                 .join("pjp-hub-panel")
@@ -1907,10 +1915,11 @@ mod tests {
             "a/../../x.svg",
             "https://e.com/x.svg",
         ] {
-            assert!(media_path(home, bad).is_err(), "{bad}");
+            assert!(figure_path(&panel_dir, home, bad).is_err(), "{bad}");
         }
         assert_eq!(file_name("ABC-1/x.svg").as_deref(), Some("x.svg"));
         assert_eq!(file_name("ABC-1/"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1921,13 +1930,13 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(
-            find_mini(&sections, "TKT-n/mini-before-after.svg"),
+            find_mini(&sections, "fig/mini-before-after.svg"),
             Some((
                 Some("見出しの項目 (前と後)".to_owned()),
                 "前と後の説明".to_owned()
             ))
         );
-        assert_eq!(find_mini(&sections, "TKT-n/mini-none.svg"), None);
+        assert_eq!(find_mini(&sections, "fig/mini-none.svg"), None);
         // Q&A の答えの中のミニ絵と、見出しの無い絵・コードの中の絵の行。字下げした詳細の太字は見出しにしない
         let qa = vec![json!({ "type": "qa", "id": "qa", "items": [
             { "id": "qa-1", "a": "```\n![コード](T/mini-a.svg)\n```\n![見出しなし](T/mini-b.svg)\n- **畳み方**\n  - **詳細の太字**\n  ![畳む前と後](T/mini-a.svg)" }
@@ -1949,9 +1958,9 @@ mod tests {
             Some((Some("後".to_owned()), "外".to_owned()))
         );
         // 後ろに字が続く行・パスに空白のある行は絵の行でない。説明は空でもよい (mod の MINI_LINE)
-        assert_eq!(picture_line("![a](T/x.svg) 続き"), None);
-        assert_eq!(picture_line("![a](T/x y.svg)"), None);
-        assert_eq!(picture_line("\t![](T/x.svg) "), Some(("", "T/x.svg")));
+        assert_eq!(figures::mini_line("![a](T/x.svg) 続き"), None);
+        assert_eq!(figures::mini_line("![a](T/x y.svg)"), None);
+        assert_eq!(figures::mini_line("\t![](T/x.svg) "), Some(("", "T/x.svg")));
         assert_eq!(
             heading_item("* **見出し** の続き").as_deref(),
             Some("見出し")

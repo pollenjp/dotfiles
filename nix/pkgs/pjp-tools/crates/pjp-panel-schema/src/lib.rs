@@ -8,6 +8,8 @@
 //! - 警告: 決まりに無い欄 (mod が読まずに捨てる欄)。mod が後で欄を足したとき、古い道具で止まらないように誤りにしない
 //! - null の欄は無いとみる (要る欄なら「要る欄が無い」)
 //! - path は欄の場所: 欄は `.` でつなぎ、配列の要素は `[<id>]` (id が空でない字のオブジェクト) か `[<何番目 (0 から)>]`。全体は `(全体)`
+//!
+//! 図の参照 (image の節の src とミニ絵の行) を引く・書き換えるのは [`figures`] (`pjp hub bake` と、正本を写して出す `pjp mark panel` が使う)。
 
 use std::sync::OnceLock;
 
@@ -234,6 +236,8 @@ impl Checker {
         }
     }
 }
+
+pub mod figures;
 
 #[cfg(test)]
 mod tests;
