@@ -446,6 +446,28 @@ fn hook_republishes_only_what_changed_and_never_a_broken_source() {
 }
 
 #[test]
+fn no_label_publishes_without_touching_the_label() {
+    let t = T::new(true);
+    t.write_panel(&panel_with(
+        json!([{"type": "markdown", "id": "now", "text": "- a"}]),
+    ));
+    let (code, out, err) = t.mark(&[super::NO_LABEL]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(
+        t.labels.borrow().get("pjp.panel").is_none(),
+        "{:?}",
+        t.labels.borrow()
+    );
+    assert!(
+        t.f.calls()
+            .iter()
+            .all(|c| !(c[0] == "hc" && c[1] == "label"))
+    );
+    assert!(t.copy().is_file());
+    assert_eq!(out.lines().last(), Some(URL), "{out}");
+}
+
+#[test]
 fn clear_takes_the_label_off_and_clears_cc_pages() {
     let t = T::new(true);
     t.write_panel(&panel_with(

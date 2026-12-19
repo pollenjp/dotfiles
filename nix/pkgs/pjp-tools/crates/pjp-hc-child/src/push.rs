@@ -37,6 +37,9 @@ use crate::mark::{LABEL_PANEL, LABEL_TICKET};
 use ccpages::Published;
 use record::Record;
 
+/// `pjp mark panel` の、label を付けずに出す flag (`pjp hub panel open` が打つ形。pjp-hc-hub の `panel_push` の試験が同じ字かを見る)。
+pub const NO_LABEL: &str = "--no-label";
+
 /// 控えの出し先の名前。
 const HERDR: &str = "herdr";
 const CC_PAGES: &str = "ccPages";

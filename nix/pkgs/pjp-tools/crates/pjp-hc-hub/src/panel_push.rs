@@ -159,6 +159,8 @@ mod tests {
             args(false),
             ["panel", "/s/hub-panel/panel.json", "--no-label"]
         );
+        // 打つ先 (pjp-mark) が受ける flag と同じ字
+        assert_eq!(args(false)[2], pjp_hc_child::push::NO_LABEL);
         assert!(
             sibling("mark")
                 .file_name()

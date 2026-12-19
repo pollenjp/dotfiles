@@ -38,7 +38,7 @@ pub fn run(
         "name" | "show" | "asking" | "answered" => Spec::default(),
         "panel" => Spec {
             // --no-label は hc の形のもの (Orca には label が無いので見ない)
-            flags: &["--clear", "--no-label"],
+            flags: &["--clear", crate::push::NO_LABEL],
             values: &["--session"],
         },
         "finished" | "unfinished" => Spec {

@@ -173,7 +173,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             values: &["--terminal"],
         },
         "panel" => Spec {
-            flags: &["--clear", "--no-label"],
+            flags: &["--clear", crate::push::NO_LABEL],
             values: &["--terminal", "--session"],
         },
         "finished" | "unfinished" => Spec {
@@ -229,7 +229,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 None => this_id(r)?,
             };
             let session = p.value("--session")?;
-            let label = !p.flag("--no-label");
+            let label = !p.flag(crate::push::NO_LABEL);
             match (p.positionals.as_slice(), p.flag("--clear")) {
                 ([], true) => crate::push::clear_hc(r, &hc, &target, session, out, err),
                 ([path], false) => {
