@@ -14,6 +14,8 @@
 //! - `pjp hub panel questions`: 問いのペインを hc の doc から引いて控えを合わせ、`--open` で開き・`--close` で閉じる。
 //!   見ていない tab で開いたときは、ユーザーが来たときにキーボードを端末へ戻す (`references/panel.md` の「開く」)
 //! - `pjp hub panel check`: panel.json を欄の決まり (crate `pjp-panel-schema`) に照らし、誤りと警告を 1 行ずつ出す
+//! - `pjp hub panel push`: panel の正本を herdr-app の panel の写しと cc-pages に出す (同じディレクトリの `pjp-mark` の `pjp mark panel` を打つ)。
+//!   `pjp hub panel marks`: mod のペインが書いた印を読む。`pjp hub panel open` は Orca の会話では cc-pages の会話のトップをタブで開く
 
 pub mod bake;
 pub mod cli;
@@ -25,5 +27,8 @@ pub mod hello;
 pub mod init;
 pub mod panel;
 pub mod panel_check;
+pub mod panel_marks;
+pub mod panel_orca;
+pub mod panel_push;
 pub mod pathx;
 pub mod templates;

@@ -62,6 +62,10 @@ fn failed(code: i32, stderr: &str) -> Output {
 }
 
 const T: &str = "t9";
+/// 偽の pjp-mark (正本を出す道具)。
+const MARK: &str = "/fake/bin/pjp-mark";
+/// 偽の cc-pages の会話のトップ。
+const URL: &str = "http://127.0.0.1:7000/s/s1/";
 const TP: &str = "pterm";
 const NEW: &str = "pnew";
 const SP: &str = "sp1";
@@ -88,6 +92,10 @@ struct Fake {
     close: HashMap<String, Output>,
     label_fails: bool,
     pwsh: String,
+    /// orca tab list の答えの result (Orca の open の試験)。
+    tabs: RefCell<Value>,
+    /// 偽の pjp-mark が会話のトップの URL を出すか (cc-pages へ出せるか)。
+    url: bool,
     clock: Cell<i64>,
     slept: RefCell<Vec<Duration>>,
     calls: RefCell<Vec<Vec<String>>>,
@@ -131,6 +139,8 @@ impl Fake {
             close: HashMap::new(),
             label_fails: false,
             pwsh: "PowerShell 7.5.2\n".to_owned(),
+            tabs: RefCell::new(json!({"tabs": []})),
+            url: true,
             clock: Cell::new(0),
             slept: RefCell::new(Vec::new()),
             calls: RefCell::new(Vec::new()),
@@ -248,6 +258,58 @@ impl Fake {
                 .cloned()
                 .unwrap_or_else(|| ok(r#"{ "ok": true }"#)),
             ["pwsh", "--version"] => ok(&self.pwsh),
+            ["/fake/bin/orca", "worktree", "current", "--json"] => {
+                ok(&json!({"ok": true, "result":
+                {"worktree": {"id": "r0::/w/hub", "displayName": "ABC-9 Orca の主題"}}})
+                .to_string())
+            }
+            [
+                "/fake/bin/orca",
+                "tab",
+                "create",
+                "--url",
+                url,
+                "--split",
+                "right",
+                "--json",
+            ] => {
+                assert_eq!(*url, URL);
+                ok(&json!({"ok": true, "result": {"browserPageId": "page-1"}}).to_string())
+            }
+            ["/fake/bin/orca", "tab", "list", "--json"] => {
+                ok(&json!({"ok": true, "result": *self.tabs.borrow()}).to_string())
+            }
+            // 正本を出す道具 (pjp mark panel): 本物と同じく写しを書き、最後の行に会話のトップの URL
+            [MARK, "panel", source] => {
+                let source = Path::new(source);
+                let copy = pjp_core::herdr::panel_copy_of(source);
+                match std::fs::read(source) {
+                    Ok(b) if serde_json::from_slice::<Value>(&b).is_ok() => {
+                        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                        std::fs::write(&copy, b).unwrap();
+                        if self.url {
+                            ok(&format!(
+                                "herdr-app: {} に写した (図 0)\ncc-pages: 出した (session s1)\n{URL}\n",
+                                copy.display()
+                            ))
+                        } else {
+                            Output {
+                                code: Some(0),
+                                stdout: String::new(),
+                                stderr: "note: cc-pages が PATH に無い。cc-pages には出さない\n"
+                                    .to_owned(),
+                                timed_out: false,
+                            }
+                        }
+                    }
+                    _ => Output {
+                        code: Some(1),
+                        stdout: "誤り (全体): JSON として読めない\n出さない: …\n".to_owned(),
+                        stderr: String::new(),
+                        timed_out: false,
+                    },
+                }
+            }
             _ => failed(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
         }
     }
@@ -330,6 +392,10 @@ impl Runner for Fake {
         self.slept.borrow_mut().push(d);
         self.clock
             .set(self.clock.get() + i64::try_from(d.as_millis().div_ceil(1000)).unwrap());
+    }
+
+    fn sibling(&self, tool: &str) -> PathBuf {
+        PathBuf::from(format!("/fake/bin/pjp-{tool}"))
     }
 }
 
@@ -510,31 +576,33 @@ fn opens_on_the_left_of_the_terminal_and_records_it() {
     let (code, out) = run_open(&f, false);
     assert_eq!(code, exit::OK, "{out}");
     let panel = files.panel.to_string_lossy().into_owned();
-    // 割る: この端末のペインを右に、role summary で
+    let app = files.app.to_string_lossy().into_owned();
+    // 割る: この端末のペインを右に、role summary で。ペインは写しを読む
     assert_eq!(
         f.did("pane.split"),
         vec![
             json!({"direction": "right", "pane": TP, "mod": "pjp-hub-panel",
-                    "props": {"file": panel, "terminal": T, "role": "summary"}})
+                    "props": {"file": app, "terminal": T, "role": "summary"}})
         ]
     );
     // キーボードが新しいペインへ動いたので端末へ戻し、まとめを端末の左へ
     assert_eq!(f.did("pane.focus"), vec![json!({"pane": TP})]);
     assert_eq!(f.did("pane.swap"), vec![json!({"pane": NEW, "target": TP})]);
-    // 割る前に panel.json (と panel のフォルダ) がある (panel は開いたときにフォルダを見張り始める)
+    // 割る前に正本と写し (と写しのフォルダ) がある (panel は開いたときに写しのフォルダを見張り始める)
     let v = read(&files.panel);
     assert_eq!(v["title"], "ABC-7 panel を開く");
     assert_eq!(v["updated"], "11/16 10:05");
     assert_eq!(v["sections"][0]["type"], "work");
+    assert_eq!(read(&files.app), v);
     assert_eq!(
         read(&files.panes),
-        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": NEW, "questions": null})
+        json!({"file": app, "source": panel, "terminal": T, "terminalPane": TP, "summary": NEW, "questions": null})
     );
     assert_eq!(
         f.label_calls(),
         vec![format!("hc label {T} pjp.panel={panel} --json")]
     );
-    // 打つ順: 読む (端末・ls・doc) → 割る前の画面 → 割る → 割った後の画面 → 戻す → 入れ替え → label → 終わりの画面
+    // 打つ順: 読む (端末・ls・doc) → 正本を出す → 割る前の画面 → 割る → 割った後の画面 → 戻す → 入れ替え → label → 終わりの画面
     let order: Vec<String> = f
         .lines()
         .into_iter()
@@ -546,6 +614,7 @@ fn opens_on_the_left_of_the_terminal_and_records_it() {
             format!("hc get {T} --json"),
             "herdr-app ls".to_owned(),
             "hc connect".to_owned(),
+            format!("{MARK} panel {panel}"),
             "herdr-app status".to_owned(),
             "herdr-app do pane.split".to_owned(),
             "herdr-app status".to_owned(),
@@ -563,8 +632,12 @@ fn opens_on_the_left_of_the_terminal_and_records_it() {
     );
     assert!(
         out.contains(&format!(
-            "返答にも 1 行で書く: まとめ {NEW} · file {panel} · terminal {T} · 端末のペイン {TP}"
+            "返答にも 1 行で書く: まとめ {NEW} · file {app} · 正本 {panel} · terminal {T} · 端末のペイン {TP}"
         )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("会話のトップ (cc-pages): {URL}")),
         "{out}"
     );
     assert!(!out.contains("!!"), "{out}");
@@ -598,9 +671,10 @@ fn already_open_with_the_same_file_fills_only_the_gaps() {
     let mut f = Fake::new("same");
     let files = f.files();
     let panel = files.panel.to_string_lossy().into_owned();
+    let app = files.app.to_string_lossy().into_owned();
     f.doc = Some(doc_with(vec![
-        panel_block("psum", "summary", &panel, T),
-        panel_block("pq", "questions", &panel, T),
+        panel_block("psum", "summary", &app, T),
+        panel_block("pq", "questions", &app, T),
     ]));
     std::fs::create_dir_all(&files.dir).unwrap();
     std::fs::write(&files.panel, "{\"version\": 1, \"sections\": []}\n").unwrap();
@@ -611,13 +685,21 @@ fn already_open_with_the_same_file_fills_only_the_gaps() {
         out.contains("panel のまとめはもう開いている (ペイン psum"),
         "{out}"
     );
-    // 控えと label の欠けを埋める (panel.json は書き換えない)
+    // 控えと label の欠けを埋める (正本は書き換えない)。写しと cc-pages は今の正本にそろえる
     assert_eq!(
         read(&files.panes),
-        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": "pq"})
+        json!({"file": app, "source": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": "pq"})
     );
-    assert_eq!(f.label_calls().len(), 1);
+    assert_eq!(
+        f.label_calls(),
+        vec![format!("hc label {T} pjp.panel={panel} --json")]
+    );
     assert_eq!(read(&files.panel), json!({"version": 1, "sections": []}));
+    assert!(
+        f.lines().contains(&format!("{MARK} panel {panel}")),
+        "{:?}",
+        f.lines()
+    );
     // 打ち直すと、もう何も書かない
     let before = f.lines().len();
     let (code, out) = run_open(&f, false);
@@ -822,18 +904,20 @@ fn existing_panel_json_is_kept_and_a_broken_one_is_flagged() {
     assert_eq!(read(&files.panel)["title"], "前の");
     assert!(!out.contains("初めの中身を書いた"), "{out}");
 
+    // 壊れた正本は写しにならないので、ペインを開かない (写しが無いと mod は見張れない)。会話が直して push してから開き直す
     let f = Fake::new("broken");
     let files = f.files();
     std::fs::create_dir_all(&files.dir).unwrap();
     std::fs::write(&files.panel, "{\"text\": \"a\nb\"}").unwrap();
     let (code, out) = run_open(&f, false);
-    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(code, exit::FAILURE, "{out}");
     assert!(out.contains("を JSON として読めない"), "{out}");
-    assert_eq!(
-        f.did("pane.split").len(),
-        1,
-        "壊れていても開く (会話が直す)"
+    assert!(
+        out.contains("が無いので、まとめのペインを開かない"),
+        "{out}"
     );
+    assert!(f.did("pane.split").is_empty());
+    assert!(f.label_calls().is_empty());
     assert_eq!(
         std::fs::read_to_string(&files.panel).unwrap(),
         "{\"text\": \"a\nb\"}"
@@ -985,10 +1069,10 @@ fn run_q(f: &Fake, action: QuestionsAction, dry_run: bool) -> (u8, String) {
     (code, String::from_utf8(out).unwrap())
 }
 
-/// panel.json (問い n 件) と控えを書く。
+/// 正本 (問い n 件) と控えを書き、ペインが読む写しのパスを返す。
 fn seed(f: &Fake, n: usize, record_q: Option<&str>) -> String {
     let files = f.files();
-    let panel = files.panel.to_string_lossy().into_owned();
+    let panel = files.app.to_string_lossy().into_owned();
     std::fs::create_dir_all(&files.dir).unwrap();
     let qs: Vec<Value> = (0..n)
         .map(|i| json!({"id": format!("q{i}"), "title": "?"}))
@@ -1187,4 +1271,133 @@ fn questions_dry_run_writes_and_splits_nothing() {
     assert!(f.did("pane.split").is_empty());
     assert!(out.contains("(--dry-run) 開くなら:"), "{out}");
     assert_eq!(std::fs::read_to_string(&f.files().panes).unwrap(), before);
+}
+
+// ---- 前の形の開き直し・Orca ------------------------------------------------------------------------------------------
+
+#[test]
+fn old_form_panes_are_closed_and_reopened_on_the_copy() {
+    // 前の形: まとめと問いのペインが正本を直に読む
+    let mut f = Fake::new("old-form");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    let app = files.app.to_string_lossy().into_owned();
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+    ]));
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(&files.panel, "{\"version\": 1, \"sections\": []}\n").unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": "pq"}).to_string(),
+    )
+    .unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("前の形 (正本"), "{out}");
+    // 問いを先に、まとめを後に閉じてから、写しで割る
+    assert_eq!(f.closed(), vec!["pq", "psum"]);
+    assert_eq!(
+        f.did("pane.split"),
+        vec![
+            json!({"direction": "right", "pane": TP, "mod": "pjp-hub-panel",
+                    "props": {"file": app, "terminal": T, "role": "summary"}})
+        ]
+    );
+    let rec = read(&files.panes);
+    assert_eq!(rec["file"], app.as_str());
+    assert_eq!(rec["source"], panel.as_str());
+    assert_eq!(rec["summary"], NEW);
+    assert_eq!(rec["questions"], Value::Null);
+    assert!(rec.get("closing").is_none(), "{rec}");
+    assert!(out.contains("問いのペインも閉じた"), "{out}");
+}
+
+#[test]
+fn old_form_close_failure_keeps_closing_and_does_not_split() {
+    let mut f = Fake::new("old-form-fail");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    f.close.insert("psum".to_owned(), app_error("boom"));
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(&files.panel, "{\"sections\": []}").unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(f.did("pane.split").is_empty());
+    assert_eq!(read(&files.panes)["closing"], json!(["psum"]));
+    assert!(
+        out.contains("閉じられない (herdr-app do pane.close: boom)"),
+        "{out}"
+    );
+}
+
+fn orca_fake(name: &str) -> Fake {
+    let mut f = Fake::new(name);
+    f.env.remove("HC_TERMINAL_ID");
+    f.env
+        .insert("ORCA_WORKTREE_ID".to_owned(), "r0::/w/hub".to_owned());
+    f.present.insert("orca");
+    f
+}
+
+fn run_orca(f: &Fake) -> (u8, String) {
+    let mut out = Vec::new();
+    let code = crate::panel_orca::open(f, &f.files(), false, &mut out).unwrap();
+    (code, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn orca_open_writes_publishes_and_opens_the_tab_once() {
+    let f = orca_fake("orca-open");
+    let files = f.files();
+    let (code, out) = run_orca(&f);
+    assert_eq!(code, exit::OK, "{out}");
+    // 初めの正本: title は Orca の worktree の名前、節は無し (木は出す道具が足す)
+    let v = read(&files.panel);
+    assert_eq!(v["title"], "ABC-9 Orca の主題");
+    assert_eq!(v["sections"], json!([]));
+    assert!(
+        f.lines()
+            .contains(&format!("{MARK} panel {}", files.panel.display()))
+    );
+    let tab = read(&files.scratchpad.join(crate::panel_orca::TAB_FILE));
+    assert_eq!(tab, json!({"page": "page-1", "url": URL}));
+    assert!(
+        out.contains(&format!("返答の 1 行目に書く: panel: {URL}")),
+        "{out}"
+    );
+    assert!(!out.contains("!!"), "{out}");
+    // 開いていれば開かない
+    *f.tabs.borrow_mut() = json!({"tabs": [{"browserPageId": "page-1"}]});
+    let (code, out) = run_orca(&f);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("タブはもう開いている (page page-1)"), "{out}");
+    // ユーザーが閉じたタブは開き直さない
+    *f.tabs.borrow_mut() = json!({"tabs": []});
+    let (_, out) = run_orca(&f);
+    assert!(
+        out.contains("もう無い (ユーザーが閉じた)。開き直さない"),
+        "{out}"
+    );
+    let creates = f
+        .lines()
+        .iter()
+        .filter(|l| l.contains("tab create"))
+        .count();
+    assert_eq!(creates, 1);
+}
+
+#[test]
+fn orca_open_without_cc_pages_does_not_use_the_panel() {
+    let mut f = orca_fake("orca-no-cc");
+    f.url = false;
+    let (code, out) = run_orca(&f);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(
+        out.contains("panel は使わない: cc-pages に出せない"),
+        "{out}"
+    );
+    assert!(!f.lines().iter().any(|l| l.contains("tab create")));
 }

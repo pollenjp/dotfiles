@@ -8,15 +8,20 @@
 //!    無いハブ。[`pjp_core::herdr::panel_blocker`])
 //! 2. もう開いているかを見る: herdr-app はこのマシンの space の tab の木を hc の core の doc `herdr-app` に書き、mod のペインも
 //!    `{"type": "block", "id": "p…", "content": {"mod": …, "props": …}}` で入る (herdr-app 0.1.18 の `mirror.rs`)。この端末へ
-//!    向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) があれば開かない。同じ panel.json なら控えと
-//!    label の欠けだけを埋め、別の panel.json なら開き直す手を出して止まる。doc を読めない・doc にこの端末のペインが無い (doc を
-//!    当てにできない) ときは、控え (panes.json) か label があれば開かない (まとめを 2 つにしない)
-//! 3. 初めの panel.json を書く (無いときだけ。title は space の名前、進み具合の木の根にこの会話の行。Q&A は無し。進み具合の木を
-//!    知らない古い mod なら、一覧の節)
-//! 4. この会話の端末のペイン (`herdr-app ls` の terminals の pane) を right に割って role summary で開き、`pane.swap` で端末の
-//!    左へ移す。割ってキーボードが新しいペインへ動いたら (ユーザーが見ている tab)、前のペインへ戻す
-//! 5. 控え (panes.json) を書き、この端末に label `pjp.panel` (panel.json の絶対パス。hook が木の漏れを比べ、panel を開いた会話と
-//!    見分ける先) を付ける
+//!    向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) があれば開かない。この会話の写しを読むまとめなら
+//!    控えと label の欠けだけを埋めて正本を出し直し、正本を直に読むまとめ (前の形) なら閉じて写しで開き直し ([`migrate`])、別の
+//!    panel.json なら開き直す手を出して止まる。doc を読めない・doc にこの端末のペインが無い (doc を当てにできない) ときは、控え
+//!    (panes.json) か label があれば開かない (まとめを 2 つにしない)
+//! 3. 初めの正本 (`<scratchpad>/hub-panel/panel.json`) を書く (無いときだけ。title は space の名前、進み具合の木の根にこの会話の行。
+//!    Q&A は無し。進み具合の木を知らない古い mod なら、一覧の節)
+//! 4. 正本を出す (同じディレクトリの `pjp-mark` で `pjp mark panel '<正本>'`。[`crate::panel_push`])。mod のペインは正本でなく、出す道具が
+//!    書く写し (`<scratchpad>/hub-panel/herdr-app/panel.json`) を読む。写しが無ければ (正本に誤りがある) 開かない
+//! 5. この会話の端末のペイン (`herdr-app ls` の terminals の pane) を right に割って role summary で開き (props の file は写し)、
+//!    `pane.swap` で端末の左へ移す。割ってキーボードが新しいペインへ動いたら (ユーザーが見ている tab)、前のペインへ戻す
+//! 6. 控え (panes.json。`file` は写し、`source` は正本) を書き、この端末に label `pjp.panel` (正本の絶対パス。hook が木の漏れを比べ、
+//!    出し忘れた正本を出し直し、panel を開いた会話と見分ける先) を付ける
+//!
+//! Orca の会話の open は [`crate::panel_orca`] (cc-pages の会話のトップを Orca のタブで開く)。
 //!
 //! questions は問いのペイン (role questions) を doc から引き、控えの `questions` を doc に合わせる (`--open` は無ければ開き、
 //! `--close` は閉じる)。問いのペインはハブのほか、mod のまとめのペインの「開く」のボタンからも開く (mod の `main.js` の頭のコメントの
@@ -33,8 +38,8 @@
 //! その行を出し、会話は refocus を裏で流す: ユーザーがその tab に来たら、キーボードが panel のペイン (控えの summary・questions)
 //! にあれば端末のペインへ戻して終わる。
 //!
-//! panel.json と控えは、会話の scratchpad (`--scratchpad`。道具は Claude の scratchpad を知らない) の下の `hub-panel/panel.json` と
-//! `hub-panel-panes.json` に置く (`references/panel.md` の「置き場所」)。herdr-app の `ls`・`status`・`do` は、窓に socket で聞いた
+//! 正本と控えは、会話の scratchpad (`--scratchpad`。道具は Claude の scratchpad を知らない) の下の `hub-panel/panel.json` と
+//! `hub-panel-panes.json` に置く (`references/panel.md` の「置き場所」)。問いのペインも写しを読む。herdr-app の `ls`・`status`・`do` は、窓に socket で聞いた
 //! 答えの JSON を出す (`{"error": …}` なら終了コード 1。窓が無いなどは stderr と終了コード 2)。
 
 use std::io::Write;
@@ -76,6 +81,10 @@ pub trait Runner: hello::Runner {
     fn cwd(&self) -> Result<PathBuf>;
     fn now(&self) -> Result<Timestamp>;
     fn sleep(&self, d: Duration);
+    /// この exe と同じディレクトリの `pjp-<tool>` (正本を出す `pjp-mark`)。テストの偽物は決めた名前を返す。
+    fn sibling(&self, tool: &str) -> PathBuf {
+        crate::panel_push::sibling(tool)
+    }
 }
 
 impl Runner for hello::SystemRunner {
@@ -133,18 +142,23 @@ pub struct RefocusOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Files {
     pub scratchpad: PathBuf,
-    /// panel のフォルダ (`<scratchpad>/hub-panel`)。
+    /// panel のフォルダ (`<scratchpad>/hub-panel`)。正本と、その図 (`fig/`)・写しのフォルダ (`herdr-app/`) を置く。
     pub dir: PathBuf,
+    /// 正本 (ハブの会話が書く panel.json。label `pjp.panel` の先)。
     pub panel: PathBuf,
+    /// herdr-app の panel の写し (`<dir>/herdr-app/panel.json`。正本を出す道具が書き、mod のペインが読む)。
+    pub app: PathBuf,
     pub panes: PathBuf,
 }
 
 impl Files {
     pub fn at(scratchpad: &Path) -> Files {
         let dir = scratchpad.join(PANEL_DIR);
+        let panel = dir.join("panel.json");
         Files {
             scratchpad: scratchpad.to_path_buf(),
-            panel: dir.join("panel.json"),
+            app: pjp_core::herdr::panel_copy_of(&panel),
+            panel,
             dir,
             panes: scratchpad.join(PANES_FILE),
         }
@@ -152,6 +166,10 @@ impl Files {
 
     fn panel_str(&self) -> String {
         self.panel.to_string_lossy().into_owned()
+    }
+
+    fn app_str(&self) -> String {
+        self.app.to_string_lossy().into_owned()
     }
 }
 
@@ -176,7 +194,7 @@ pub enum Prep {
 pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
     let Some(terminal) = r.env("HC_TERMINAL_ID") else {
         let why = if r.env("ORCA_WORKTREE_ID").is_some() {
-            "Orca の会話 (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel を pjp mark panel で出す)"
+            "Orca の会話 (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel は pjp hub panel open・push で出す)"
         } else if r.env("T3CODE_THREAD_ID").is_some() {
             "T3 Code の会話 (pjp-t3-hub。panel は herdr-app の会話だけで使う)"
         } else {
@@ -191,7 +209,7 @@ pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
         Some(Flavor::Hc) => {}
         Some(Flavor::Orca) => {
             return Prep::Skip(
-                "Orca のハブ (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel を pjp mark panel で出す)"
+                "Orca のハブ (pjp-orca-hub。herdr-app の panel のペインは使わない。cc-pages の panel は pjp hub panel open・push で出す)"
                     .to_owned(),
             );
         }
@@ -283,8 +301,23 @@ pub fn run_open(opts: &OpenOptions) -> u8 {
     let result = (|| {
         let git = Git::find();
         let cwd = r.cwd()?;
-        let (_, hub) = hello::hub_lines(git.as_ref(), &cwd, &Form::Hc);
         let mut out = std::io::stdout();
+        // Orca の会話 (HC_TERMINAL_ID が無く ORCA_WORKTREE_ID がある): 正本を出し、cc-pages の会話のトップを Orca のタブで開く
+        if r.env("HC_TERMINAL_ID").is_none()
+            && let Some(worktree) = r.env("ORCA_WORKTREE_ID")
+        {
+            let (_, hub) = hello::hub_lines(git.as_ref(), &cwd, &Form::Orca { worktree });
+            if hub.as_ref().and_then(Hub::flavor) != Some(Flavor::Orca) {
+                let _ = writeln!(
+                    out,
+                    "panel は使わない: Orca のハブの外 (panel はハブの会話だけで使う)。返答の文だけで進める"
+                );
+                return Ok(exit::OK);
+            }
+            let scratchpad = check_scratchpad(git.as_ref(), &opts.scratchpad)?;
+            return crate::panel_orca::open(&r, &Files::at(&scratchpad), opts.dry_run, &mut out);
+        }
+        let (_, hub) = hello::hub_lines(git.as_ref(), &cwd, &Form::Hc);
         // 使えないハブ・会話では、引数によらず「使わない」だけを出す
         let ctx = match prepare(&r, hub.as_ref()) {
             Prep::Skip(why) => {
@@ -702,7 +735,8 @@ fn write_panes(
     let mut rec = read_json(&files.panes)
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    rec.insert("file".to_owned(), json!(files.panel_str()));
+    rec.insert("file".to_owned(), json!(files.app_str()));
+    rec.insert("source".to_owned(), json!(files.panel_str()));
     rec.insert("terminal".to_owned(), json!(terminal));
     rec.insert("terminalPane".to_owned(), json!(terminal_pane));
     rec.insert("summary".to_owned(), json!(summary));
@@ -722,8 +756,10 @@ fn same_file(a: &str, b: &str) -> bool {
 /// doc で見たまとめ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Summary {
-    /// この panel.json のまとめが生きている。
+    /// この会話の写しを読むまとめが生きている。
     Same(PanelPane),
+    /// この会話の正本を直に読むまとめ (前の形) が生きている。
+    Old(PanelPane),
     /// 別の panel.json のまとめが生きている。
     Other(PanelPane),
     /// 生きているまとめは無い。
@@ -752,24 +788,27 @@ fn find_summary(
             None,
         );
     }
-    let panel = files.panel_str();
+    let (app, source) = (files.app_str(), files.panel_str());
     let summaries: Vec<&PanelPane> = view.panes.iter().filter(|p| p.role == "summary").collect();
-    let found = match summaries.iter().find(|p| same_file(&p.file, &panel)) {
-        Some(p) => Summary::Same((*p).clone()),
-        None => summaries
+    let found = if let Some(p) = summaries.iter().find(|p| same_file(&p.file, &app)) {
+        Summary::Same((*p).clone())
+    } else if let Some(p) = summaries.iter().find(|p| same_file(&p.file, &source)) {
+        Summary::Old((*p).clone())
+    } else {
+        summaries
             .first()
-            .map_or(Summary::None, |p| Summary::Other((*p).clone())),
+            .map_or(Summary::None, |p| Summary::Other((*p).clone()))
     };
     (found, Some(view))
 }
 
-/// doc にある、この端末の問いのペイン (同じ panel.json のもの)。
+/// doc にある、この端末の問いのペイン (この会話の写しを読むもの)。
 fn questions_in(view: Option<&DocView>, files: &Files) -> Option<String> {
-    let panel = files.panel_str();
+    let app = files.app_str();
     view?
         .panes
         .iter()
-        .find(|p| p.role == "questions" && same_file(&p.file, &panel))
+        .find(|p| p.role == "questions" && same_file(&p.file, &app))
         .map(|p| p.id.clone())
 }
 
@@ -793,6 +832,7 @@ pub fn open(
         ))
     })?;
     let panel = files.panel_str();
+    let app_file = files.app_str();
     let record = read_json(&files.panes);
     let record_summary = record.as_ref().and_then(|v| str_of(&v["summary"]));
     let has_record = record_summary.is_some() || panel_label.is_some();
@@ -809,7 +849,7 @@ pub fn open(
         Summary::Same(p) => {
             let _ = writeln!(
                 out,
-                "{dry}panel のまとめはもう開いている (ペイン {}・panel.json {panel})。開かない",
+                "{dry}panel のまとめはもう開いている (ペイン {}・写し {app_file}・正本 {panel})。開かない",
                 p.id
             );
             let mut code = exit::OK;
@@ -828,7 +868,7 @@ pub fn open(
             }
             let rec_ok = record.as_ref().is_some_and(|v| {
                 str_of(&v["summary"]).as_deref() == Some(p.id.as_str())
-                    && str_of(&v["file"]).is_some_and(|f| same_file(&f, &panel))
+                    && str_of(&v["file"]).is_some_and(|f| same_file(&f, &app_file))
             });
             if !rec_ok {
                 let questions = questions_in(view.as_ref(), files);
@@ -850,7 +890,36 @@ pub fn open(
             if !panel_label.as_deref().is_some_and(|l| same_file(l, &panel)) {
                 code = code.max(put_label(r, ctx, &panel, dry_run, out));
             }
+            // 写しと cc-pages を今の正本にそろえる (会話のトップの URL も出る)
+            if !dry_run && files.panel.is_file() {
+                let pushed = crate::panel_push::push(r, &files.panel);
+                crate::panel_push::report(&pushed, out);
+            }
             Ok(code)
+        }
+        Summary::Old(p) => {
+            let questions: Vec<String> = view
+                .as_ref()
+                .map(|v| {
+                    v.panes
+                        .iter()
+                        .filter(|q| q.role == "questions" && same_file(&q.file, &panel))
+                        .map(|q| q.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            migrate(
+                r,
+                ctx,
+                files,
+                &place,
+                &p,
+                &questions,
+                &ls_panes(&ls),
+                ticket.as_deref(),
+                dry_run,
+                out,
+            )
         }
         Summary::Other(p) => {
             let _ = writeln!(
@@ -872,9 +941,11 @@ pub fn open(
                 "{dry}panel のまとめを開いた控え ({what}) がある。生きているかは確かめられない ({why}) ので、開かない。panel が \
                  見えないなら、pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」"
             );
-            // 控えがこの panel.json を指していれば、label の欠けだけを埋める (hook が開いていない会話と読まないように)
+            // 控えがこの会話の写しか正本 (前の形) を指していれば、label の欠けだけを埋める (hook が開いていない会話と読まないように)
             let record_file = record.as_ref().and_then(|v| str_of(&v["file"]));
-            if panel_label.is_none() && record_file.is_some_and(|f| same_file(&f, &panel)) {
+            if panel_label.is_none()
+                && record_file.is_some_and(|f| same_file(&f, &app_file) || same_file(&f, &panel))
+            {
                 return Ok(put_label(r, ctx, &panel, dry_run, out));
             }
             Ok(exit::OK)
@@ -948,7 +1019,8 @@ fn split_open(
     out: &mut dyn Write,
 ) -> Result<u8> {
     let panel = files.panel_str();
-    let props = json!({"file": panel, "terminal": ctx.terminal, "role": "summary"});
+    let app_file = files.app_str();
+    let props = json!({"file": app_file, "terminal": ctx.terminal, "role": "summary"});
     let split = json!({"direction": "right", "pane": place.pane, "mod": PANEL_MOD, "props": props});
     if dry_run {
         let what = match ensure_panel_json(r, ctx, files, place, ticket, true)? {
@@ -957,7 +1029,12 @@ fn split_open(
             PanelJson::Broken(_) => "あるが JSON として読めない (書き換えない。直す)",
         };
         let _ = writeln!(out, "(--dry-run) 開くなら:");
-        let _ = writeln!(out, "  panel.json {panel}: {what}");
+        let _ = writeln!(out, "  正本 {panel}: {what}");
+        let _ = writeln!(
+            out,
+            "  正本を出す: {} panel '{panel}' (写し {app_file} と cc-pages)",
+            r.sibling("mark").display()
+        );
         let _ = writeln!(out, "  herdr-app do pane.split {split}");
         let _ = writeln!(
             out,
@@ -971,16 +1048,26 @@ fn split_open(
 
     match ensure_panel_json(r, ctx, files, place, ticket, false)? {
         PanelJson::Wrote => {
-            let _ = writeln!(out, "panel.json {panel} に初めの中身を書いた");
+            let _ = writeln!(out, "正本 {panel} に初めの中身を書いた");
         }
         PanelJson::Kept => {}
         PanelJson::Broken(e) => {
             let _ = writeln!(
                 out,
-                "!!  panel.json {panel} を JSON として読めない ({e})。開くが、panel の頭に「読めない」が出る。pjp-hc-hub の \
-                 references/panel.md の「panel.json を壊さない」で直す"
+                "!!  正本 {panel} を JSON として読めない ({e})。pjp-hc-hub の references/panel.md の「panel.json を壊さない」で直す"
             );
         }
+    }
+    // mod のペインは写しを読む。写しを書いてから割る (写しのフォルダが無いと、mod が見張れない)
+    let pushed = crate::panel_push::push(r, &files.panel);
+    crate::panel_push::report(&pushed, out);
+    if !files.app.is_file() {
+        let _ = writeln!(
+            out,
+            "!!  写し {app_file} が無いので、まとめのペインを開かない。正本を直して pjp hub panel push --scratchpad '{}' を打ち、開き直す",
+            files.scratchpad.display()
+        );
+        return Ok(exit::FAILURE);
     }
 
     let before = screen(r);
@@ -1071,10 +1158,108 @@ fn split_open(
     }
     let _ = writeln!(
         out,
-        "返答にも 1 行で書く: まとめ {new} · file {panel} · terminal {} · 端末のペイン {}",
+        "返答にも 1 行で書く: まとめ {new} · file {app_file} · 正本 {panel} · terminal {} · 端末のペイン {}",
         ctx.terminal, place.pane
     );
+    if !pushed.ok() {
+        code = exit::FAILURE;
+    }
     Ok(code)
+}
+
+/// 控えを書き替える (ほかの欄は残す。`file` は写し、`source` は正本)。
+fn update_record(files: &Files, f: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
+    let mut rec = read_json(&files.panes)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    rec.insert("file".to_owned(), json!(files.app_str()));
+    rec.insert("source".to_owned(), json!(files.panel_str()));
+    f(&mut rec);
+    write_json(&files.panes, &Value::Object(rec))
+}
+
+/// 前の形 (正本を直に読むペイン) で開いたまとめを、写しを読むまとめに開き直す: この端末の、正本を読む問いのペインとまとめを閉じてから
+/// (閉じる間は控えの `closing` に残す。pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」の手を道具がする)、写しで開く。
+/// 問いのペインは開き直さない (問いがあれば `pjp hub panel questions --open`)。
+#[allow(clippy::too_many_arguments)]
+fn migrate(
+    r: &dyn Runner,
+    ctx: &Ctx,
+    files: &Files,
+    place: &Place,
+    old: &PanelPane,
+    questions: &[String],
+    terminal_panes: &[String],
+    ticket: Option<&str>,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    let dry = if dry_run { "(--dry-run) " } else { "" };
+    let mut closing: Vec<String> = questions.to_vec();
+    closing.push(old.id.clone());
+    let _ = writeln!(
+        out,
+        "{dry}panel のまとめ (ペイン {}) は前の形 (正本 {} を直に読む)。閉じて、写し {} を読むまとめに開き直す",
+        old.id,
+        files.panel_str(),
+        files.app_str()
+    );
+    if let Some(id) = closing.iter().find(|id| terminal_panes.contains(id)) {
+        let _ = writeln!(
+            out,
+            "!!  {id} は herdr-app ls に出る (端末のペイン)。閉じないので開き直さない"
+        );
+        return Ok(exit::FAILURE);
+    }
+    if dry_run {
+        let _ = writeln!(out, "  {dry}閉じる: {}", closing.join(", "));
+        return split_open(r, ctx, files, place, ticket, None, true, out);
+    }
+    let order = closing.clone();
+    update_record(files, |rec| {
+        rec.insert("summary".to_owned(), Value::Null);
+        rec.insert("questions".to_owned(), Value::Null);
+        rec.insert("closing".to_owned(), json!(closing));
+    })?;
+    for id in &order {
+        match app(r, &["do", "pane.close", "--pane", id]) {
+            Ok(_) => {
+                let _ = writeln!(out, "  前の形のペイン {id} を閉じた");
+            }
+            Err(e) if e.contains("no pane") => {
+                let _ = writeln!(out, "  前の形のペイン {id} はもう無い");
+            }
+            Err(e) => {
+                let _ = writeln!(
+                    out,
+                    "!!  前の形のペイン {id} を閉じられない ({e})。開き直さない (控えの closing に残した。pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」の 4. から続ける)"
+                );
+                return Ok(exit::FAILURE);
+            }
+        }
+        update_record(files, |rec| {
+            let left: Vec<Value> = rec
+                .get("closing")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|v| v.as_str() != Some(id.as_str()))
+                .cloned()
+                .collect();
+            rec.insert("closing".to_owned(), Value::Array(left));
+        })?;
+    }
+    update_record(files, |rec| {
+        rec.remove("closing");
+    })?;
+    if !questions.is_empty() {
+        let _ = writeln!(
+            out,
+            "  問いのペインも閉じた。答えていない問いがあれば pjp hub panel questions --scratchpad '{}' --open で開く",
+            files.scratchpad.display()
+        );
+    }
+    split_open(r, ctx, files, place, ticket, None, false, out)
 }
 
 /// split で新しいペインへ動いたキーボードを、前のペインへ戻す (前のペインがこの端末なら、端末を名指しして 1 度だけ打ち直す)。
@@ -1117,7 +1302,8 @@ fn set_record_questions(
     let mut rec = read_json(&files.panes)
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    rec.insert("file".to_owned(), json!(files.panel_str()));
+    rec.insert("file".to_owned(), json!(files.app_str()));
+    rec.insert("source".to_owned(), json!(files.panel_str()));
     rec.insert("terminal".to_owned(), json!(terminal));
     rec.insert("terminalPane".to_owned(), json!(terminal_pane));
     rec.entry("summary".to_owned()).or_insert(Value::Null);
@@ -1159,10 +1345,10 @@ fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -
             place.pane
         ));
     }
-    let panel = files.panel_str();
+    let app_file = files.app_str();
     let (mut current, mut old) = (Vec::new(), Vec::new());
     for p in view.panes.iter().filter(|p| p.role == "questions") {
-        if same_file(&p.file, &panel) {
+        if same_file(&p.file, &app_file) {
             current.push(p.id.clone());
         } else {
             old.push(p.id.clone());
@@ -1171,7 +1357,7 @@ fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -
     let summary = view
         .panes
         .iter()
-        .any(|p| p.role == "summary" && same_file(&p.file, &panel));
+        .any(|p| p.role == "summary" && same_file(&p.file, &app_file));
     QuestionsSeen::Known {
         current,
         old,
@@ -1398,8 +1584,7 @@ fn open_questions(
     dry_run: bool,
     out: &mut dyn Write,
 ) -> Result<u8> {
-    let panel = files.panel_str();
-    let props = json!({"file": panel, "terminal": ctx.terminal, "role": "questions"});
+    let props = json!({"file": files.app_str(), "terminal": ctx.terminal, "role": "questions"});
     let split = json!({"direction": "right", "pane": place.pane, "mod": PANEL_MOD, "props": props});
     if dry_run {
         let _ = writeln!(out, "(--dry-run) 開くなら:");
