@@ -985,8 +985,7 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{CommandSpec, RunResult};
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
@@ -1135,8 +1134,8 @@ mod tests {
             host: &str,
             mode: Mode,
         ) -> (Vec<Outcome>, String, Vec<String>, usize, Vec<String>) {
-            let steps = Rc::new(RefCell::new(Vec::<String>::new()));
-            let bodies = Rc::new(RefCell::new(Vec::<String>::new()));
+            let steps = Arc::new(Mutex::new(Vec::<String>::new()));
+            let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
             let (s, b, f, global, km) = (
                 steps.clone(),
                 bodies.clone(),
@@ -1150,9 +1149,9 @@ mod tests {
             );
             let mut sys = FakeSys::new(move |c| {
                 let kind = classify(c);
-                s.borrow_mut().push(kind.clone());
+                s.lock().unwrap().push(kind.clone());
                 if let Some(body) = ps1::decode_command(c) {
-                    b.borrow_mut().push(body);
+                    b.lock().unwrap().push(body);
                 }
                 let (rc, out) = match kind.as_str() {
                     "check" => f.check.clone(),
@@ -1199,9 +1198,9 @@ mod tests {
                 };
                 PowerToys.run(&mut ctx, mode)
             };
-            let sleeps = sys.sleeps.borrow().len();
-            let steps = steps.borrow().clone();
-            let bodies = bodies.borrow().clone();
+            let sleeps = sys.sleeps().len();
+            let steps = steps.lock().unwrap().clone();
+            let bodies = bodies.lock().unwrap().clone();
             (rows, String::from_utf8(out).unwrap(), steps, sleeps, bodies)
         }
 
@@ -1268,13 +1267,13 @@ mod tests {
             out: &mut o,
         };
         run_ps(&mut ctx, &ps_event());
-        let body = ps1::decode_command(&sys.calls.borrow()[0]).unwrap();
+        let body = ps1::decode_command(&sys.calls()[0]).unwrap();
         assert_eq!(
             body,
             format!("$ProgressPreference = 'SilentlyContinue'; {}", ps_event())
         );
         assert!(body.contains("TryOpenExisting('PowerToys_KeyboardManager_Event_Settings'"));
-        assert_eq!(sys.calls.borrow()[0].program, PathBuf::from("C:/ps.exe"));
+        assert_eq!(sys.calls()[0].program, PathBuf::from("C:/ps.exe"));
     }
 
     #[test]

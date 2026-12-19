@@ -19,8 +19,7 @@ use crate::host::{Groups, HostValues};
 use crate::manifest::Roots;
 use crate::process::RunResult;
 use crate::testutil::{FakeSys, TempDir};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Release の zip の偽物
 #[derive(Clone)]
@@ -113,7 +112,7 @@ fn zip_sha(version: &str) -> String {
 
 struct World {
     t: TempDir,
-    fake: Rc<RefCell<Fake>>,
+    fake: Arc<Mutex<Fake>>,
     arch: &'static str,
 }
 
@@ -121,7 +120,7 @@ impl World {
     fn new(tag: &str) -> World {
         World {
             t: TempDir::new(tag),
-            fake: Rc::new(RefCell::new(Fake::default())),
+            fake: Arc::new(Mutex::new(Fake::default())),
             arch: "AMD64",
         }
     }
@@ -172,7 +171,7 @@ impl World {
     /// 版を固定し、その版の Release を置く
     fn released(&self, version: &str) {
         self.pin(Some(version), Some(&zip_sha(version)));
-        self.fake.borrow_mut().release = Release::Zip {
+        self.fake.lock().unwrap().release = Release::Zip {
             version: version.to_string(),
             names: version.to_string(),
             has_exe: true,
@@ -180,11 +179,11 @@ impl World {
     }
 
     fn actions(&self) -> Vec<String> {
-        self.fake.borrow().actions.clone()
+        self.fake.lock().unwrap().actions.clone()
     }
 
     fn clear_actions(&self) {
-        self.fake.borrow_mut().actions.clear();
+        self.fake.lock().unwrap().actions.clear();
     }
 
     fn sys(&self) -> FakeSys {
@@ -204,7 +203,7 @@ impl World {
                 assert!(c.stdout_only, "PowerShell は stdout だけを読む");
                 let script = crate::steps::ps1::decode_command(c).expect("-EncodedCommand で渡す");
                 assert_eq!(script, SCRIPT);
-                let mut f = f.borrow_mut();
+                let mut f = f.lock().unwrap();
                 f.actions.push(action.clone());
                 return match action.as_str() {
                     "download" => match f.release.clone() {
@@ -337,7 +336,7 @@ impl World {
                 return done(vec![format!("cc-pages {names}")]);
             }
             if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
-                f.borrow_mut().reg = new;
+                f.lock().unwrap().reg = new;
                 return done(Vec::new());
             }
             if args
@@ -346,7 +345,7 @@ impl World {
             {
                 return done(vec![
                     "kind=ExpandString".to_string(),
-                    format!("raw={}", f.borrow().reg),
+                    format!("raw={}", f.lock().unwrap().reg),
                 ]);
             }
             panic!("知らないコマンド: {:?} {args:?}", c.program);
@@ -684,12 +683,12 @@ fn installs_registers_and_starts() {
     assert!(!w.config().exists());
     // PATH の末尾に bin を足した
     assert!(
-        w.fake.borrow().reg.contains("dotfiles"),
+        w.fake.lock().unwrap().reg.contains("dotfiles"),
         "{}",
-        w.fake.borrow().reg
+        w.fake.lock().unwrap().reg
     );
     // task は conhost --headless で exe の serve を起こす
-    let task = w.fake.borrow().task.clone().unwrap();
+    let task = w.fake.lock().unwrap().task.clone().unwrap();
     assert_eq!(
         task["execute"],
         Path::new("C:\\Windows")
@@ -734,7 +733,7 @@ fn refuses_a_bad_release_and_keeps_the_exe() {
     let before = std::fs::read(w.bin_exe()).unwrap();
     let bump = |release: Release| {
         w.pin(Some("0.2.0"), Some(&zip_sha("0.2.0")));
-        w.fake.borrow_mut().release = release;
+        w.fake.lock().unwrap().release = release;
         w.clear_actions();
         w.run(APPLY, None)
     };
@@ -753,7 +752,7 @@ fn refuses_a_bad_release_and_keeps_the_exe() {
     // zip に exe が無い
     let text = zip_text("0.2.0", "0.2.0", false);
     w.pin(Some("0.2.0"), Some(&fsutil::sha256_bytes(text.as_bytes())));
-    w.fake.borrow_mut().release = Release::Zip {
+    w.fake.lock().unwrap().release = Release::Zip {
         version: "0.2.0".into(),
         names: "0.2.0".into(),
         has_exe: false,
@@ -765,7 +764,7 @@ fn refuses_a_bad_release_and_keeps_the_exe() {
     // --version が固定した版を名乗らない
     let text = zip_text("0.2.0", "0.1.9", true);
     w.pin(Some("0.2.0"), Some(&fsutil::sha256_bytes(text.as_bytes())));
-    w.fake.borrow_mut().release = Release::Zip {
+    w.fake.lock().unwrap().release = Release::Zip {
         version: "0.2.0".into(),
         names: "0.1.9".into(),
         has_exe: true,
@@ -937,7 +936,8 @@ fn rewrites_a_task_of_another_shape() {
     w.released("0.1.0");
     w.run(APPLY, None);
     w.fake
-        .borrow_mut()
+        .lock()
+        .unwrap()
         .task
         .as_mut()
         .unwrap()
@@ -953,7 +953,7 @@ fn rewrites_a_task_of_another_shape() {
         vec!["status", "status", "register", "stop", "start"]
     );
     // ScheduledTasks の module が無ければ確かめられない
-    w.fake.borrow_mut().module = false;
+    w.fake.lock().unwrap().module = false;
     let (o, _) = w.run(Mode::Check, None);
     assert_eq!(o.kind, Kind::Failed, "{o:?}");
     assert!(o.text.contains("ScheduledTasks の module が無く"), "{o:?}");
@@ -964,7 +964,7 @@ fn does_not_start_when_another_program_has_the_port() {
     let w = World::new("cc-pages-taken");
     w.released("0.1.0");
     {
-        let mut f = w.fake.borrow_mut();
+        let mut f = w.fake.lock().unwrap();
         f.probe = "other";
         f.listen = Some(("880".into(), "wslrelay".into()));
     }
@@ -1000,7 +1000,7 @@ fn another_cc_pages_on_the_port_is_not_ours() {
     let w = World::new("cc-pages-wslrelay");
     w.released("0.1.0");
     {
-        let mut f = w.fake.borrow_mut();
+        let mut f = w.fake.lock().unwrap();
         f.probe = "cc-pages";
         f.listen = Some(("880".into(), "wslrelay".into()));
     }
@@ -1022,8 +1022,8 @@ fn another_cc_pages_on_the_port_is_not_ours() {
         "{o:?}"
     );
     // 別の port にすれば起こす (偽物では port によらず同じ様子なので、待ち受けを消して見る)
-    w.fake.borrow_mut().listen = None;
-    w.fake.borrow_mut().probe = "none";
+    w.fake.lock().unwrap().listen = None;
+    w.fake.lock().unwrap().probe = "none";
     let (o, _) = w.run(APPLY, Some(7790));
     assert_eq!(o.kind, Kind::Ok, "{o:?}");
 }
@@ -1063,7 +1063,7 @@ fn a_port_held_by_a_silent_program_is_taken() {
     // HTTP で答えないもの (固まったもの・HTTP でないもの) が port を持つ: 起こしても待ち受けられないので、起こさずに port を替える案内
     let w = World::new("cc-pages-silent-holder");
     w.released("0.1.0");
-    w.fake.borrow_mut().listen = Some(("990".into(), "nc".into()));
+    w.fake.lock().unwrap().listen = Some(("990".into(), "nc".into()));
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Manual, "{o:?}");
     assert!(
@@ -1083,7 +1083,7 @@ fn reports_a_serve_that_does_not_answer() {
     let w = World::new("cc-pages-silent");
     w.released("0.1.0");
     // 起こした serve がすぐ落ちる (port の衝突など): ⚠ で、task の最後の結果と手で起こす手を添える
-    w.fake.borrow_mut().start = Start::Dies;
+    w.fake.lock().unwrap().start = Start::Dies;
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Failed, "{o:?}");
     assert!(
@@ -1096,7 +1096,7 @@ fn reports_a_serve_that_does_not_answer() {
     );
     // 動いているのに答えない serve (起動中でない) は起こし直す
     {
-        let mut f = w.fake.borrow_mut();
+        let mut f = w.fake.lock().unwrap();
         f.serve = vec!["77".into()];
         f.start = Start::Answers;
     }
@@ -1118,7 +1118,7 @@ fn a_slow_serve_is_left_starting() {
     // cc-pages の serve は待ち受ける前に会話の記録を全部読む。待ちのうちに答えなくても、動いていれば · で、止めない
     let w = World::new("cc-pages-slow");
     w.released("0.1.0");
-    w.fake.borrow_mut().start = Start::Slow;
+    w.fake.lock().unwrap().start = Start::Slow;
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Info, "{o:?}");
     assert!(
@@ -1138,7 +1138,7 @@ fn a_slow_serve_is_left_starting() {
         "起動中の serve を止めない"
     );
     // 答えるようになれば揃っている
-    w.fake.borrow_mut().probe = "cc-pages";
+    w.fake.lock().unwrap().probe = "cc-pages";
     let (o, _) = w.run(Mode::Check, None);
     assert_eq!(o.kind, Kind::Ok, "{o:?}");
 }
@@ -1150,14 +1150,14 @@ fn a_serve_of_the_previous_exe_is_restarted_later() {
     w.released("0.1.0");
     w.run(APPLY, None);
     w.released("0.2.0");
-    w.fake.borrow_mut().stop_fails = true;
+    w.fake.lock().unwrap().stop_fails = true;
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Failed, "{o:?}");
     assert!(o.text.contains("serve を止められない"), "{o:?}");
     assert_eq!(w.record()["version"], "0.2.0", "exe は置いた");
     // 前の serve (4242) は置き場の exe を書いたより前に作られた
     {
-        let mut f = w.fake.borrow_mut();
+        let mut f = w.fake.lock().unwrap();
         f.stop_fails = false;
         f.old = vec!["4242".into()];
     }
@@ -1179,7 +1179,7 @@ fn a_serve_of_the_previous_exe_is_restarted_later() {
     );
     // 起動中でも前の exe の serve なら起こし直す
     {
-        let mut f = w.fake.borrow_mut();
+        let mut f = w.fake.lock().unwrap();
         f.serve = vec!["5000".into()];
         f.young = vec!["5000".into()];
         f.old = vec!["5000".into()];
@@ -1200,8 +1200,8 @@ fn a_conflicting_config_leaves_the_serve_alone() {
     std::fs::create_dir_all(w.config().parent().unwrap()).unwrap();
     std::fs::write(w.config(), "addr = \"127.0.0.1:7801\"\n").unwrap();
     // serve は 7801 で待ち受け、7777 には答えない
-    w.fake.borrow_mut().probe = "none";
-    w.fake.borrow_mut().young.clear();
+    w.fake.lock().unwrap().probe = "none";
+    w.fake.lock().unwrap().young.clear();
     w.clear_actions();
     let (o, _) = w.run(APPLY, None);
     assert_eq!(o.kind, Kind::Manual, "{o:?}");

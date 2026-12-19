@@ -216,7 +216,7 @@ mod tests {
             let e = create_junction(&sys, Path::new("C:\\l"), Path::new(bad)).unwrap_err();
             assert!(e.contains("cmd が特別に読む文字"), "{e}");
         }
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
     }
 
     #[test]

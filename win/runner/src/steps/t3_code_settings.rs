@@ -926,7 +926,7 @@ mod tests {
         let sys = pwsh(&["none"]);
         let (o, _) = run_step(&t, &sys, Mode::Check, ON);
         assert_eq!(o[0].kind, Kind::Missing);
-        assert!(sys.calls.borrow().iter().all(|c| {
+        assert!(sys.calls().iter().all(|c| {
             !c.args_lossy()
                 .last()
                 .unwrap()
@@ -939,7 +939,7 @@ mod tests {
         let (o, out) = run_step(&t, &sys, Mode::Apply { force: false }, ON);
         assert_eq!(o[0].kind, Kind::Ok);
         assert!(out.contains("T3 Code を開き直す"));
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         let w = calls
             .iter()
             .find(|c| {

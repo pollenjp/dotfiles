@@ -764,7 +764,7 @@ mod tests {
         );
         assert!(!out.contains("!! "), "{out}");
         // PowerShell に渡すのは env のパスだけ
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(
             calls[0].env_value("DOTFILES_ACL_PATH").as_deref(),
@@ -1097,9 +1097,7 @@ mod tests {
         assert_eq!(rows[1].kind, Kind::Ok, "{rows:?}");
         assert!(out.contains(&env.display().to_string()), "{out}");
         assert_eq!(
-            sys.calls.borrow()[0]
-                .env_value("DOTFILES_ACL_PATH")
-                .as_deref(),
+            sys.calls()[0].env_value("DOTFILES_ACL_PATH").as_deref(),
             Some(env.to_str().unwrap())
         );
         // %USERPROFILE% の外に置いているなら、外して既定の置き場へ移す案も添える

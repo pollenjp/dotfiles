@@ -147,8 +147,7 @@ mod tests {
     use crate::steps::claude_accounts::BIN_DIR_REL;
     use crate::steps::release_bin::{MARK_NAME, Mark, Source};
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const KEY: &str = "0123456789abcdef0123456789abcdef01234567";
     const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -167,7 +166,7 @@ mod tests {
 
     struct World {
         t: TempDir,
-        reg: Rc<RefCell<String>>,
+        reg: Arc<Mutex<String>>,
     }
 
     impl World {
@@ -187,7 +186,7 @@ mod tests {
             );
             World {
                 t,
-                reg: Rc::new(RefCell::new("C:\\Windows".to_string())),
+                reg: Arc::new(Mutex::new("C:\\Windows".to_string())),
             }
         }
 
@@ -312,7 +311,7 @@ mod tests {
                     return done(vec!["pjp-ghq-pull 0.1.0".to_string(), format!("key={k}")]);
                 }
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
-                    *reg.borrow_mut() = new;
+                    *reg.lock().unwrap() = new;
                     return done(Vec::new());
                 }
                 if args
@@ -321,7 +320,7 @@ mod tests {
                 {
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", reg.borrow()),
+                        format!("raw={}", reg.lock().unwrap()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {args:?}", c.program);
@@ -360,12 +359,7 @@ mod tests {
     }
 
     fn calls(sys: &FakeSys, f: impl Fn(&CommandSpec) -> bool) -> Vec<CommandSpec> {
-        sys.calls
-            .borrow()
-            .iter()
-            .filter(|c| f(c))
-            .cloned()
-            .collect()
+        sys.calls().iter().filter(|c| f(c)).cloned().collect()
     }
 
     fn downloads(sys: &FakeSys) -> Vec<CommandSpec> {
@@ -448,7 +442,7 @@ mod tests {
         let mark = w.mark();
         assert_eq!((mark.key.as_str(), mark.source), (KEY, Source::Release));
         assert_eq!(
-            *w.reg.borrow(),
+            *w.reg.lock().unwrap(),
             format!("C:\\Windows;{}", w.bin().display())
         );
 
@@ -525,7 +519,7 @@ mod tests {
     fn dirty_worktree_builds_with_cargo_without_key() {
         let w = World::new();
         // PATH が揃っていれば手元の変更の check は Info
-        *w.reg.borrow_mut() = format!("C:\\Windows;{}", w.bin().display());
+        *w.reg.lock().unwrap() = format!("C:\\Windows;{}", w.bin().display());
         let sys = w.sys_with(Release::Good, true);
         let (o, _) = w.run(Mode::Check, &sys);
         assert_eq!(o.kind, Kind::Info, "{o:?}");

@@ -989,7 +989,7 @@ mod tests {
         );
         assert!(!e.profile().exists());
         // 記録を確かめてから pwsh に聞く
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
 
         let e = Env::new();
         std::fs::create_dir_all(e.profile()).unwrap();

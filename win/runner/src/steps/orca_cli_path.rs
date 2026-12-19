@@ -140,9 +140,8 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
     use std::path::Path;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -178,8 +177,8 @@ mod tests {
         }
 
         /// ユーザーの PATH (registry の生の値 `raw`) を持つ偽の PowerShell。`readable` が false なら読めない (1 で終わる)
-        fn sys(&self, raw: &str, readable: bool) -> (FakeSys, Rc<RefCell<String>>) {
-            let reg = Rc::new(RefCell::new(raw.to_string()));
+        fn sys(&self, raw: &str, readable: bool) -> (FakeSys, Arc<Mutex<String>>) {
+            let reg = Arc::new(Mutex::new(raw.to_string()));
             let r = reg.clone();
             let sys = FakeSys::new(move |c| {
                 let done = |output: Vec<String>| RunResult {
@@ -189,10 +188,10 @@ mod tests {
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
                     assert_eq!(
                         c.env_value("DOTFILES_USER_PATH_OLD").unwrap(),
-                        *r.borrow(),
+                        *r.lock().unwrap(),
                         "読んだ値を渡す"
                     );
-                    *r.borrow_mut() = new;
+                    *r.lock().unwrap() = new;
                     return done(Vec::new());
                 }
                 let script = c.args_lossy().pop().unwrap_or_default();
@@ -205,7 +204,7 @@ mod tests {
                     }
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", r.borrow()),
+                        format!("raw={}", r.lock().unwrap()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {script}", c.program);
@@ -236,8 +235,7 @@ mod tests {
 
     /// ユーザーの PATH を書いた回数
     fn writes(sys: &FakeSys) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.env_value("DOTFILES_USER_PATH_NEW").is_some())
             .count()
@@ -276,7 +274,7 @@ mod tests {
         assert_eq!(o.notes, vec![NEW_TERMINAL_NOTE.to_string()]);
         assert!(NEW_TERMINAL_NOTE.contains("新しく開く端末から効く"));
         assert_eq!(
-            *reg.borrow(),
+            *reg.lock().unwrap(),
             format!("C:\\Windows;%USERPROFILE%\\bin;{dir}"),
             "値の型とほかの要素の書き方を変えずに末尾へ足す"
         );
@@ -322,7 +320,7 @@ mod tests {
         assert_eq!(o.kind, Kind::Failed, "{o:?}");
         assert!(o.text.contains("上の orca の行を見る"), "{o:?}");
         assert!(
-            sys.calls.borrow().is_empty(),
+            sys.calls().is_empty(),
             "PATH を読みも書きもしない: {:?}",
             sys.call_args()
         );

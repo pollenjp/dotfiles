@@ -308,7 +308,7 @@ mod tests {
                 kind: "ExpandString".to_string()
             }
         );
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         let args = calls[0].args_lossy();
         assert_eq!(args[args.len() - 2], "-Command");
         assert!(
@@ -335,7 +335,7 @@ mod tests {
     fn write_passes_values_by_env_and_reports_a_change() {
         let sys = pwsh(&[], 0);
         write(&sys, Path::new("pwsh"), "C:\\x", "C:\\x;C:\\bin").unwrap();
-        let c = sys.calls.borrow()[0].clone();
+        let c = sys.calls()[0].clone();
         assert_eq!(c.env_value("DOTFILES_USER_PATH_OLD").unwrap(), "C:\\x");
         assert_eq!(
             c.env_value("DOTFILES_USER_PATH_NEW").unwrap(),

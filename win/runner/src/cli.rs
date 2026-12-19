@@ -1226,7 +1226,7 @@ mod tests {
             assert!(out.starts_with("dotfiles-win "), "{out}");
             assert!(out.contains("\nkey="), "{out}");
             assert!(out.contains("\nbuild="), "{out}");
-            assert!(sys.calls.borrow().is_empty());
+            assert!(sys.calls().is_empty());
             assert!(err.is_empty());
         }
 
@@ -1259,7 +1259,7 @@ mod tests {
         fn local_build_skips_the_key_check() {
             let sys = FakeSys::new(|_| answer(0, &[OTHER])).with_program("git", "/fake/git");
             assert!(check_runner_key(None, Path::new("/r"), &sys).is_ok());
-            assert!(sys.calls.borrow().is_empty());
+            assert!(sys.calls().is_empty());
         }
 
         #[test]
@@ -1324,6 +1324,7 @@ mod tests {
         //! - check は何も書かず、入っていないものだけなら 3。apply は全部を揃える。やめた設定 ([runner] enable) は値によらず止めずに
         //!   知らせるだけ (false でも全部を揃え、終了コードは変えない)
         //! - apply --dry-run は何も書かず、本番が止まることを知らせる
+        //! - check と apply --dry-run は、既定 (並列) と --jobs 1 (直列) で同じ字と終了コード
         //! - 相対パスの --repo は絶対パスにしてから使う (隣の clone と控えに相対パスを書かない)
         //! - ホストの値の既定の場所は、USERNAME と hostname (小文字) から。list は環境変数が無くても流せる
         //! - 知らない手順・ホストの値の誤り・環境変数が無いのは 2。manifest の誤りは 1
@@ -1472,6 +1473,24 @@ mod tests {
             let (code, out, _) = w.run(&["check", "--steps", "files,notion"]);
             assert_eq!(code, 0, "{out}");
             assert!(out.contains(warning), "{out}");
+        }
+
+        /// check と apply --dry-run は、既定 (並列) でも --jobs 1 (直列) でも同じ字と終了コードを出す (偽の口でも本番と同じ並列の経路を通る)
+        #[test]
+        fn default_parallel_matches_jobs_1() {
+            let w = World::new(Some(
+                "[tools]\nwindowsClaudeCode = true\n[notion]\nprofile = \"personal\"\n",
+            ));
+            for args in [
+                &["check", "--steps", "files,notion"][..],
+                &["apply", "--dry-run", "--steps", "files,notion"][..],
+            ] {
+                let mut serial = args.to_vec();
+                serial.extend(["--jobs", "1"]);
+                let (code, out, err) = w.run(args);
+                assert_eq!(code, 3, "{args:?}: {out}{err}");
+                assert_eq!((code, out, err), w.run(&serial), "{args:?}");
+            }
         }
 
         #[test]

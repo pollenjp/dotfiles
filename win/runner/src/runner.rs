@@ -1,9 +1,8 @@
 //! 手順を順に流し、締めの表と締めの行を出す (check・apply・list の中身)。
 
-use crate::cache::{RunCache, SyncCachedSys, WINGET_MAX_CONCURRENCY};
+use crate::cache::{CachedSys, RunCache, WINGET_MAX_CONCURRENCY};
 use crate::context::Ctx;
 use crate::host::{HostValues, Source};
-use crate::process::Sys;
 use crate::report::{self, Kind, Row};
 use crate::steps::{ApplyDecision, Mode, Outcome, Step, WingetNeeds};
 use std::collections::{HashSet, VecDeque};
@@ -133,8 +132,8 @@ pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
     rows
 }
 
-/// 手順を流す:
-/// - `jobs <= 1` または `ctx.sys.as_sync().is_none()` のときは従来の 1 フェーズ直列実行 (`execute`)
+/// 手順を流す (経路は `jobs` と `mode` だけで決まり、`ctx.sys` が本物か偽物かによらない):
+/// - `jobs <= 1` のときは従来の 1 フェーズ直列実行 (`execute`。共有キャッシュを使わない)
 /// - `jobs > 1` かつ `Mode::Check`・`Mode::DryRun`: 並列実行 + 共有キャッシュ (`execute_parallel`)
 /// - `jobs > 1` かつ `Mode::Apply { force }`: 2 フェーズ実行 (`execute_two_phase_apply`:
 ///   Phase 1 で全件並列 `Mode::Check` + 共有キャッシュ → キャッシュ破棄 → Phase 2 で差分あり・スキップ不可・下流依存のみ従来の直列 `Mode::Apply { force }`)
@@ -147,12 +146,9 @@ pub fn execute_with_jobs(
     if jobs <= 1 {
         return execute(ctx, mode, steps);
     }
-    let Some(sync_sys) = ctx.sys.as_sync() else {
-        return execute(ctx, mode, steps);
-    };
     match mode {
-        Mode::Check | Mode::DryRun { .. } => execute_parallel(ctx, sync_sys, mode, steps, jobs),
-        Mode::Apply { force } => execute_two_phase_apply(ctx, sync_sys, force, steps, jobs),
+        Mode::Check | Mode::DryRun { .. } => execute_parallel(ctx, mode, steps, jobs),
+        Mode::Apply { force } => execute_two_phase_apply(ctx, force, steps, jobs),
     }
 }
 
@@ -164,17 +160,16 @@ struct SlotResult {
     outcomes: Vec<Outcome>,
 }
 
-/// 選択された `on` の全手順を `std::thread::scope` + 共有キャッシュ (`RunCache` / `SyncCachedSys`) で並列実行し、手順ごとの結果を返す。
+/// 選択された `on` の全手順を `std::thread::scope` + 共有キャッシュ (`RunCache` / `CachedSys`) で並列実行し、手順ごとの結果を返す。
 ///
 /// - `skip_always_run` が true (2 フェーズ `apply` の Phase 1) のとき、`Step::always_runs_in_apply()` な手順は Phase 1 実行を省略する
 /// - 出力は手順ごとの一時 `Vec<u8>` バッファへ書く
 /// - `pin-updates` は独立のネットワーク待ちのためキュー最優先で投入する
 /// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
 /// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
-/// - この関数が return した時点で `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべてローカルスコープの Drop で確実に破棄される
+/// - この関数が return した時点で `CachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべてローカルスコープの Drop で確実に破棄される
 fn run_parallel_slots(
     ctx: &Ctx,
-    sync_sys: &(dyn Sys + Sync),
     mode: Mode,
     steps: &[Box<dyn Step>],
     jobs: usize,
@@ -232,7 +227,7 @@ fn run_parallel_slots(
     if active_count > 0 {
         let queue = Mutex::new(order_queue);
         let cache = RunCache::new(total_winget_needs, jobs.min(WINGET_MAX_CONCURRENCY));
-        let cached_sys = SyncCachedSys::new(sync_sys, &cache);
+        let cached_sys = CachedSys::new(ctx.sys, &cache);
         let repo = &ctx.repo;
         let roots = &ctx.roots;
         let state_dir = &ctx.state_dir;
@@ -302,14 +297,8 @@ fn run_parallel_slots(
 }
 
 /// `check`・`apply --dry-run` を `std::thread::scope` で並列実行し、完了後に `steps` 順 (`order` + `<id>.sh` 順) でフラッシュする。
-fn execute_parallel(
-    ctx: &mut Ctx,
-    sync_sys: &(dyn Sys + Sync),
-    mode: Mode,
-    steps: &[Box<dyn Step>],
-    jobs: usize,
-) -> Vec<Row> {
-    let slots = run_parallel_slots(ctx, sync_sys, mode, steps, jobs, false);
+fn execute_parallel(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>], jobs: usize) -> Vec<Row> {
+    let slots = run_parallel_slots(ctx, mode, steps, jobs, false);
     let mut rows = host_rows(&ctx.host);
     for (step, slot) in steps.iter().zip(slots) {
         if let Some(off_row) = slot.off_row {
@@ -328,7 +317,7 @@ fn execute_parallel(
 /// 定常 `dotfiles apply` の 2 フェーズ実行:
 ///
 /// 1. **Phase 1 (並列 Check)**: 選択された `on` の全手順を共有キャッシュ付き並列 `Mode::Check` で実行する。
-///    `run_parallel_slots` の return と同時に `SyncCachedSys`・`RunCache`・`winget` 一時 JSON キャッシュがすべて Drop される。
+///    `run_parallel_slots` の return と同時に `CachedSys`・`RunCache`・`winget` 一時 JSON キャッシュがすべて Drop される。
 /// 2. **Phase 2 (直列 Apply)**: `order` + `<id>.sh` 順で、
 ///    - スキップ確定手順 (`ApplyDecision::Skip` かつ先行 Apply に下流依存しない) は Phase 1 の出力・結果行をそのまま出す
 ///    - 要 Apply・スキップ不可・`--force` 対象・先行 Apply の下流依存手順は、素の `ctx` (キャッシュなし・リアルタイム出力) で直列 `Mode::Apply { force }` 実行し、
@@ -336,20 +325,19 @@ fn execute_parallel(
 ///    - Phase 2 で実行した手順の直後には、Phase 2 でスキップされた先行手順も含む全先行 `on` 手順へ `Step::rerun_after` を評価して流し直す
 fn execute_two_phase_apply(
     ctx: &mut Ctx,
-    sync_sys: &(dyn Sys + Sync),
     force: bool,
     steps: &[Box<dyn Step>],
     jobs: usize,
 ) -> Vec<Row> {
     // 入口前提: 呼び出し側の ctx に共有キャッシュが繋がっていないこと。
-    // Phase 1 用の RunCache / SyncCachedSys / winget 一時 JSON は run_parallel_slots 内のローカルスコープに閉じており、
+    // Phase 1 用の RunCache / CachedSys / winget 一時 JSON は run_parallel_slots 内のローカルスコープに閉じており、
     // return 時点で構造的に Drop されるため Phase 2 の素の ctx には持ち越されない (子プロセスの環境変数も
     // ps1::powershell_command の env_remove(WINGET_CACHE_ENV) で除去する)。
     debug_assert!(
         ctx.sys.cache().is_none(),
         "2 フェーズ apply の呼び出し側の ctx に共有キャッシュを繋がない"
     );
-    let slots = run_parallel_slots(ctx, sync_sys, Mode::Check, steps, jobs, true);
+    let slots = run_parallel_slots(ctx, Mode::Check, steps, jobs, true);
 
     let mode = Mode::Apply { force };
     let mut rows = host_rows(&ctx.host);
@@ -533,6 +521,8 @@ mod tests {
     //!   後ろの手順が流れなかったときは流し直さない
     //! - apply は、ホストの値が無い・2 つあるなら止める
     //! - 出力が端末なら、見出しは太字、締めの表と締めの行は行の種類の色。色を落とすと端末でないときと同じ字
+    //! - jobs > 1 の check・dry-run は並列で流し、出力・締めの表・終了コードは直列 (jobs 1) と同じ。共有の読み取りは 1 回にまとめる。jobs > 1 の
+    //!   apply は 2 フェーズ (並列の check の後、要る手順だけを直列に apply)。偽の口 (`FakeSys`) でも本番と同じ経路を通る
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -948,69 +938,6 @@ mod tests {
         }
     }
 
-    /// 並列テスト用のスレッド安全な `Sys` モック
-    struct SyncFakeSys {
-        responder:
-            Box<dyn Fn(&crate::process::CommandSpec) -> crate::process::RunResult + Send + Sync>,
-        programs: std::collections::BTreeMap<String, std::path::PathBuf>,
-        terminal_stdout: bool,
-        calls: Mutex<Vec<crate::process::CommandSpec>>,
-    }
-
-    impl SyncFakeSys {
-        fn new(
-            responder: impl Fn(&crate::process::CommandSpec) -> crate::process::RunResult
-            + Send
-            + Sync
-            + 'static,
-        ) -> Self {
-            SyncFakeSys {
-                responder: Box::new(responder),
-                programs: std::collections::BTreeMap::new(),
-                terminal_stdout: false,
-                calls: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn with_program(mut self, name: &str, path: &str) -> Self {
-            self.programs
-                .insert(name.to_string(), std::path::PathBuf::from(path));
-            self
-        }
-
-        fn with_terminal_stdout(mut self) -> Self {
-            self.terminal_stdout = true;
-            self
-        }
-    }
-
-    impl Sys for SyncFakeSys {
-        fn run(
-            &self,
-            spec: &crate::process::CommandSpec,
-            _on_line: &mut dyn FnMut(&str),
-        ) -> crate::process::RunResult {
-            self.calls.lock().unwrap().push(spec.clone());
-            (self.responder)(spec)
-        }
-
-        fn which(&self, name: &str) -> Option<std::path::PathBuf> {
-            self.programs.get(name).cloned()
-        }
-
-        fn env(&self, _name: &str) -> Option<String> {
-            None
-        }
-
-        fn is_terminal(&self, stream: Stream) -> bool {
-            self.terminal_stdout && stream == Stream::Stdout
-        }
-
-        fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
-            Some(self)
-        }
-    }
-
     struct DelayedStep {
         info: StepInfo,
         delay_ms: u64,
@@ -1081,9 +1008,9 @@ mod tests {
 
         for terminal in [false, true] {
             let run_once = |jobs: usize| {
-                let mut sys = SyncFakeSys::new(|_| unreachable!());
+                let mut sys = FakeSys::new(|_| unreachable!());
                 if terminal {
-                    sys = sys.with_terminal_stdout();
+                    sys = sys.with_terminal(Stream::Stdout);
                 }
                 let started = std::sync::Arc::new(Mutex::new(Vec::new()));
                 let steps = make_steps(std::sync::Arc::clone(&started));
@@ -1136,7 +1063,7 @@ mod tests {
                 started: std::sync::Arc::clone(&started),
             }),
         ];
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
         let mut ctx = Ctx {
             repo: "/r".into(),
@@ -1169,7 +1096,7 @@ mod tests {
             }
         }
 
-        let sys = SyncFakeSys::new(|spec| {
+        let sys = FakeSys::new(|spec| {
             let script = spec.args_lossy().last().cloned().unwrap_or_default();
             if script.contains("DoNotExpandEnvironmentNames") {
                 crate::process::RunResult {
@@ -1207,7 +1134,7 @@ mod tests {
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(texts, vec!["C:\\bin|1", "C:\\bin|2", "C:\\bin|1"]);
         // user_path 1 回 + user_env 全件一括 1 回 = 計 2 回 (キャッシュなしなら 6 回)
-        assert_eq!(sys.calls.lock().unwrap().len(), 2);
+        assert_eq!(sys.calls().len(), 2);
     }
 
     type SeenModes = std::sync::Arc<Mutex<Vec<(&'static str, Mode, bool)>>>;
@@ -1385,7 +1312,7 @@ mod tests {
             Box::new(manual),
         ];
 
-        let sys = SyncFakeSys::new(|spec| match spec.args_lossy().as_slice() {
+        let sys = FakeSys::new(|spec| match spec.args_lossy().as_slice() {
             [a] if a == "--version" => crate::process::RunResult {
                 exit: crate::process::Exit::Code(0),
                 output: vec!["v1.30.320".into()],
@@ -1393,7 +1320,7 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         })
         .with_program("winget", "winget.exe")
-        .with_terminal_stdout();
+        .with_terminal(Stream::Stdout);
 
         let mut out = Vec::new();
         let (rows, code) = {
@@ -1484,7 +1411,7 @@ mod tests {
         let d = TwoPhaseStep::new("d", 40, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
 
         let steps: Vec<Box<dyn Step>> = vec![Box::new(a), Box::new(b), Box::new(c), Box::new(d)];
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
         let rows = {
             let mut ctx = Ctx {
@@ -1526,7 +1453,7 @@ mod tests {
             s.run_on_force = true;
             vec![Box::new(s) as Box<dyn Step>]
         };
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
 
         // jobs=4, force=false → Phase 1 Check のみ (Apply はスキップ)
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
@@ -1637,7 +1564,7 @@ mod tests {
             Box::new(late),
         ];
 
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
         let rows = {
             let mut ctx = Ctx {
@@ -1729,7 +1656,7 @@ mod tests {
 
         let buf = std::sync::Arc::new(Mutex::new(Vec::new()));
         let steps: Vec<Box<dyn Step>> = vec![Box::new(LiveCheckStep(std::sync::Arc::clone(&buf)))];
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
         let mut writer = SharedBuf(std::sync::Arc::clone(&buf));
         let mut ctx = Ctx {
             repo: "/r".into(),
@@ -1831,7 +1758,7 @@ mod tests {
         // 1. 2 フェーズ apply: always-step は Check を 0 回、Apply を 1 回だけ実行する
         let seen_apply: Seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let steps = make_steps(&seen_apply);
-        let sys = SyncFakeSys::new(|_| unreachable!());
+        let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
         let rows = {
             let mut ctx = Ctx {

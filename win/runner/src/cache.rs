@@ -319,19 +319,19 @@ impl RunCache {
     }
 }
 
-/// `Sys + Sync` を `RunCache` 付きで包むラッパー (並列実行用)。
-pub struct SyncCachedSys<'a> {
-    inner: &'a (dyn Sys + Sync),
+/// `Sys` を `RunCache` 付きで包むラッパー (書き込まないモードの並列実行用。書き込むと読んだ値が古くなるので `Mode::Apply` には繋がない)。
+pub struct CachedSys<'a> {
+    inner: &'a dyn Sys,
     cache: &'a RunCache,
 }
 
-impl<'a> SyncCachedSys<'a> {
-    pub fn new(inner: &'a (dyn Sys + Sync), cache: &'a RunCache) -> Self {
-        SyncCachedSys { inner, cache }
+impl<'a> CachedSys<'a> {
+    pub fn new(inner: &'a dyn Sys, cache: &'a RunCache) -> Self {
+        CachedSys { inner, cache }
     }
 }
 
-impl Sys for SyncCachedSys<'_> {
+impl Sys for CachedSys<'_> {
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
         self.inner.run(spec, on_line)
     }
@@ -354,10 +354,6 @@ impl Sys for SyncCachedSys<'_> {
 
     fn is_terminal(&self, stream: Stream) -> bool {
         self.inner.is_terminal(stream)
-    }
-
-    fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
-        Some(self)
     }
 
     fn cache(&self) -> Option<&RunCache> {
@@ -715,47 +711,8 @@ mod tests {
 
     use super::*;
     use crate::process::Exit;
+    use crate::testutil::FakeSys;
     use std::sync::atomic::AtomicUsize;
-
-    struct DummySyncSys {
-        calls: Mutex<Vec<Vec<String>>>,
-        responder: Box<dyn Fn(&CommandSpec) -> RunResult + Send + Sync>,
-        programs: HashMap<String, PathBuf>,
-    }
-
-    impl DummySyncSys {
-        fn new(responder: impl Fn(&CommandSpec) -> RunResult + Send + Sync + 'static) -> Self {
-            DummySyncSys {
-                calls: Mutex::new(Vec::new()),
-                responder: Box::new(responder),
-                programs: HashMap::new(),
-            }
-        }
-
-        fn with_program(mut self, name: &str, path: &str) -> Self {
-            self.programs.insert(name.to_string(), PathBuf::from(path));
-            self
-        }
-    }
-
-    impl Sys for DummySyncSys {
-        fn run(&self, spec: &CommandSpec, _on_line: &mut dyn FnMut(&str)) -> RunResult {
-            self.calls.lock().unwrap().push(spec.args_lossy());
-            (self.responder)(spec)
-        }
-
-        fn which(&self, name: &str) -> Option<PathBuf> {
-            self.programs.get(name).cloned()
-        }
-
-        fn env(&self, _name: &str) -> Option<String> {
-            None
-        }
-
-        fn as_sync(&self) -> Option<&(dyn Sys + Sync)> {
-            Some(self)
-        }
-    }
 
     #[test]
     fn keyed_once_computes_each_key_once_under_concurrency() {
@@ -843,7 +800,7 @@ mod tests {
 
     #[test]
     fn winget_cache_file_is_created_and_removed_on_drop() {
-        let sys = DummySyncSys::new(|spec| match spec.args_lossy().as_slice() {
+        let sys = FakeSys::new(|spec| match spec.args_lossy().as_slice() {
             [a] if a == "--version" => RunResult {
                 exit: Exit::Code(0),
                 output: vec!["v1.30.320".into()],
@@ -891,7 +848,7 @@ mod tests {
             !path.exists(),
             "Drop 後に一時ファイルが残っている: {path:?}"
         );
-        assert_eq!(sys.calls.lock().unwrap().len(), 3);
+        assert_eq!(sys.calls().len(), 3);
     }
 
     #[test]
@@ -921,7 +878,7 @@ mod tests {
 
         let saw_stdout_only = Arc::new(Mutex::new(false));
         let flag = Arc::clone(&saw_stdout_only);
-        let sys = DummySyncSys::new(move |spec| {
+        let sys = FakeSys::new(move |spec| {
             *flag.lock().unwrap() = spec.stdout_only;
             RunResult {
                 exit: Exit::Code(0),
@@ -969,7 +926,7 @@ mod tests {
         ];
         for r in cases {
             let r = r.clone();
-            let sys = DummySyncSys::new(move |_| r.clone());
+            let sys = FakeSys::new(move |_| r.clone());
             let cache = RunCache::new(WingetNeeds::default(), 2);
             let err = cache
                 .user_env(&sys, Path::new("pwsh"), "MY_KEY")
@@ -989,7 +946,7 @@ mod tests {
     #[test]
     fn needs_winget_semaphore_covers_all_fallback_paths() {
         // 1. list が … で切り詰められた経路
-        let sys_trunc = DummySyncSys::new(|spec| match spec.args_lossy().as_slice() {
+        let sys_trunc = FakeSys::new(|spec| match spec.args_lossy().as_slice() {
             [a, b, c, ..] if a == "list" && b == "--source" && c == "winget" => RunResult {
                 exit: Exit::Code(0),
                 output: vec![
@@ -1048,7 +1005,7 @@ mod tests {
         ));
 
         // 2. すべて正常取得 (非切り詰め) のときは direct_winget=false ならセマフォ不要
-        let sys_ok = DummySyncSys::new(|spec| match spec.args_lossy().as_slice() {
+        let sys_ok = FakeSys::new(|spec| match spec.args_lossy().as_slice() {
             [a] if a == "--version" => RunResult {
                 exit: Exit::Code(0),
                 output: vec!["v1.30.320".into()],

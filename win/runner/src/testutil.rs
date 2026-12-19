@@ -1,12 +1,13 @@
 //! 単体の試験で使う道具: 一時ディレクトリ (crate を足さない。drop で消す) と、外のコマンドの偽の口 (`FakeSys`)。
 
 use crate::process::{CommandSpec, RealSys, RunResult, Stream, Sys};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-type Responder = Box<dyn Fn(&CommandSpec) -> RunResult>;
+type Responder = Box<dyn Fn(&CommandSpec) -> RunResult + Send + Sync>;
 
 /// 偽の口の答えの行を stderr の行にする印 (`stderr_line` が付ける)。
 const STDERR_MARK: &str = "\u{0}stderr\u{0}";
@@ -19,6 +20,10 @@ pub fn stderr_line(line: &str) -> String {
 
 /// 外のコマンドの偽の口。打たれたコマンドを控え、`responder` が返す結果を返す (出力の行は `on_line` にも流す。`stderr_line` で印を付けた行は
 /// stderr の行として扱う)。
+///
+/// `Sys` の約束どおり `Send + Sync` で、本物の口と同じく並列の check・apply (Phase 1) に渡せる。`responder` と `with_on_sleep` の closure も
+/// `Send + Sync` にする (状態を持たせるなら `Arc<Mutex<…>>`・atomic)。控え (`calls`・`sleeps`) は写しで読む。並列に流した手順が打ったコマンドの
+/// 並びは、手順をまたいでは決まらない (手順の中の並びは決まる)。
 pub struct FakeSys {
     responder: Responder,
     programs: BTreeMap<String, PathBuf>,
@@ -26,29 +31,35 @@ pub struct FakeSys {
     /// 端末として見せる出す先 (`with_terminal`。既定は空で、どこにも色を付けない)
     terminals: BTreeSet<Stream>,
     exe: Option<PathBuf>,
-    pub calls: RefCell<Vec<CommandSpec>>,
+    /// 打たれたコマンド (打たれた順)
+    calls: Mutex<Vec<CommandSpec>>,
     /// 待った長さ (待たずに控える)
-    pub sleeps: RefCell<Vec<std::time::Duration>>,
+    sleeps: Mutex<Vec<Duration>>,
     /// 待つたびに呼ぶもの (待つ間に、ほかのプロセスがファイルを書き終えるのを真似る)
-    on_sleep: Option<Box<dyn Fn(usize)>>,
+    on_sleep: Option<Box<dyn Fn(usize) + Send + Sync>>,
+}
+
+/// 控えの錠を取る。`responder` などの panic で錠が毒になっても控えは読む (試験は先の panic で落ちる。毒の panic を重ねない)
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl FakeSys {
-    pub fn new(responder: impl Fn(&CommandSpec) -> RunResult + 'static) -> Self {
+    pub fn new(responder: impl Fn(&CommandSpec) -> RunResult + Send + Sync + 'static) -> Self {
         FakeSys {
             responder: Box::new(responder),
             programs: BTreeMap::new(),
             env: BTreeMap::new(),
             terminals: BTreeSet::new(),
             exe: None,
-            calls: RefCell::new(Vec::new()),
-            sleeps: RefCell::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
+            sleeps: Mutex::new(Vec::new()),
             on_sleep: None,
         }
     }
 
     /// 待つたびに `f(何回目か (1 から))` を呼ぶ
-    pub fn with_on_sleep(mut self, f: impl Fn(usize) + 'static) -> Self {
+    pub fn with_on_sleep(mut self, f: impl Fn(usize) + Send + Sync + 'static) -> Self {
         self.on_sleep = Some(Box::new(f));
         self
     }
@@ -76,10 +87,19 @@ impl FakeSys {
         self
     }
 
+    /// 打たれたコマンドの写し (打たれた順)
+    pub fn calls(&self) -> Vec<CommandSpec> {
+        lock(&self.calls).clone()
+    }
+
+    /// 待った長さの写し (待った順)
+    pub fn sleeps(&self) -> Vec<Duration> {
+        lock(&self.sleeps).clone()
+    }
+
     /// 打たれたコマンドの引数 (1 つの文字列に並べたもの)
     pub fn call_args(&self) -> Vec<String> {
-        self.calls
-            .borrow()
+        lock(&self.calls)
             .iter()
             .map(|c| c.args_lossy().join(" "))
             .collect()
@@ -88,7 +108,7 @@ impl FakeSys {
 
 impl Sys for FakeSys {
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
-        self.calls.borrow_mut().push(spec.clone());
+        lock(&self.calls).push(spec.clone());
         let r = (self.responder)(spec);
         let mut output = Vec::with_capacity(r.output.len());
         for l in &r.output {
@@ -127,10 +147,14 @@ impl Sys for FakeSys {
         self.terminals.contains(&stream)
     }
 
-    fn sleep(&self, d: std::time::Duration) {
-        self.sleeps.borrow_mut().push(d);
+    fn sleep(&self, d: Duration) {
+        // 錠は f を呼ぶ前に外す (f が控えを読んでも止まらない)
+        let n = {
+            let mut sleeps = lock(&self.sleeps);
+            sleeps.push(d);
+            sleeps.len()
+        };
         if let Some(f) = &self.on_sleep {
-            let n = self.sleeps.borrow().len();
             f(n);
         }
     }
@@ -158,7 +182,7 @@ impl Sys for RealSysPlain {
         RealSys.current_exe()
     }
 
-    fn sleep(&self, d: std::time::Duration) {
+    fn sleep(&self, d: Duration) {
         RealSys.sleep(d);
     }
 }

@@ -613,7 +613,7 @@ mod tests {
             };
             Bootstrap.run(&mut ctx, mode)
         };
-        let calls = sys.calls.borrow().clone();
+        let calls = sys.calls();
         (o, calls, String::from_utf8(out).unwrap())
     }
 
