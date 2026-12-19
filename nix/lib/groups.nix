@@ -167,6 +167,7 @@ let
     windowsScreenToGif = "Win の ScreenToGif";
     windowsVoicemeeter = "Win の Voicemeeter";
     windowsRufus = "Win の Rufus";
+    windowsTreeSize = "Win の TreeSize";
     windowsLine = "Win の LINE";
     windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
@@ -218,6 +219,7 @@ let
     "windowsScreenToGif"
     "windowsVoicemeeter"
     "windowsRufus"
+    "windowsTreeSize"
     "windowsLine"
     "windowsNodejs"
     "windowsPower"
@@ -311,6 +313,9 @@ let
     (winTool "windowsVoicemeeter" "Windows の Voicemeeter Banana" { })
     # USB にイメージを書く道具。portable の exe でこのユーザーに入る (UAC は入れるときには出ず、Rufus を起こすたびに出る)
     (winTool "windowsRufus" "Windows の Rufus" { })
+    # TreeSize Free (winget の JAMSoftware.TreeSize.Free。ディスクのどこが場所を取っているかを見る道具)。manifest は inno で Scope に user と machine が
+    # あり、winget は既定で user を選ぶので、このユーザーに入る (UAC は出ない)
+    (winTool "windowsTreeSize" "Windows の TreeSize Free" { })
     # LINE のデスクトップ版。winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる (このユーザーに入り、UAC は出ない)
     (winTool "windowsLine" "Windows の LINE" { })
     (winTool "windowsNodejs" "Windows の Node.js (LTS)" {

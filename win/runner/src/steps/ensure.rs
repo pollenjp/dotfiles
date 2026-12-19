@@ -158,7 +158,7 @@ macro_rules! winget_app {
 /// 手順の表。並びは order と名前の順に関係しない (`steps::all` が並べる)。
 pub const SPECS: &[EnsureSpec] = &[
     // winget のアプリ (道具の switch はアプリごと。all で on、minimum では off。版は固定しない)。machine スコープのインストーラー (wix・
-    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・Gemini・LINE) は出ない
+    // nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・Gemini・TreeSize Free・LINE) は出ない
     winget_app!("everything", "windowsEverything", "Everything", "voidtools.Everything", uac: true, reboot: false),
     winget_app!("7zip", "windowsSevenZip", "7-Zip", "7zip.7zip", uac: true, reboot: false),
     winget_app!("notion-app", "windowsNotionApp", "Notion", "Notion.Notion", uac: false, reboot: false),
@@ -213,6 +213,11 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id Rufus.Rufus -Command rufus -Shortcut Rufus を打つか、dotfiles apply --steps rufus を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
+    // TreeSize Free (ディスクのどこが場所を取っているかを見る道具。有料版の JAMSoftware.TreeSize は入れない)。manifest は InstallerType が inno で、
+    // 同じ exe を Scope が user (/CurrentUser) と machine (/AllUsers) の 2 つのインストーラーとして持つ。winget は既定 (設定の
+    // installBehavior.preferences.scope が無いとき) で user を選ぶので、このユーザーに入る (UAC は出ない)。manifest の ElevationRequirement が
+    // elevatesSelf なので winget は「管理者として実行するように要求します」と出すが、/CurrentUser の setup は管理者でない入れ方で昇格を求めない
+    winget_app!("treesize", "windowsTreeSize", "TreeSize Free", "JAMSoftware.TreeSize.Free", uac: false, reboot: false),
     // LINE は winget の source (winget-pkgs) に無く、Microsoft Store の source (msstore) にだけある (XPFCC4CD725961)。ps1 に -Source msstore を
     // 渡し、list と install の --source にする (msstore の source の同意とパッケージの同意も、ps1 がいつも渡す引数で済ませる)。インストーラーは exe で、
     // x64 は requestedExecutionLevel が asInvoker の NSIS、x86 は manifest の Scope が user なので、このユーザーに入る (UAC は出ない)。入れた後は
@@ -1914,7 +1919,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 15);
+        assert_eq!(apps.len(), 16);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1991,6 +1996,26 @@ mod tests {
         assert_eq!(spec("rufus").gate, Gate::Tool("windowsRufus"));
         assert!(!spec("rufus").uac);
         assert!(!spec("rufus").reboot);
+        // TreeSize Free は inno で Scope が user と machine の 2 つ。winget は既定で user を選ぶので、このユーザーに入る (UAC の確認は出ない)
+        let treesize = spec("treesize");
+        assert_eq!(treesize.gate, Gate::Tool("windowsTreeSize"));
+        assert_eq!(
+            treesize.params,
+            &[
+                ("Id", "JAMSoftware.TreeSize.Free"),
+                ("Name", "TreeSize Free")
+            ]
+        );
+        assert_eq!(
+            treesize.command,
+            "Install-WingetApp -Id JAMSoftware.TreeSize.Free"
+        );
+        assert_eq!(
+            treesize.header,
+            "TreeSize Free (winget の JAMSoftware.TreeSize.Free"
+        );
+        assert!(!treesize.uac);
+        assert!(!treesize.reboot);
         // LINE は winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる。インストーラーは asInvoker の
         // NSIS (x64) と Scope が user の exe (x86) で、このユーザーに入る (UAC は出ない)
         let line = spec("line");

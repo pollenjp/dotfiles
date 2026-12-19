@@ -158,8 +158,16 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
   「全部推奨」) は、それを足した後の mod から。頭のコメントに `// 全部推奨:` の字が無ければ (次の 1 行の `全部推奨: False`)、ユーザーは推奨を
   問いごとに押して選ぶ。ハブの書き方は変わらない (どちらの mod でも `recommended` を付ける)。ユーザーにボタンの有る無しを答えるときだけ見る
 
+- インラインコードの回避 (markdown の文と図の説明のインラインコードのうち、中身が約物と空白か空白で始まるものを、mod が囲みを分けて
+  TextView に渡す。`main.js` の頭のコメントの「インラインコードの回避」) は、それを足した後の mod から。頭のコメントに
+  `// インラインコードの回避:` の字が無ければ (次の 1 行の `インラインコードの回避: False`)、古い mod で、日本語の文の中の
+  `` `! gh auth refresh -h github.com` `` のように、中身が約物 (`.` `,` `;` `:` `!` `?` `)` `]` `}` `”` `’`) と空白か、空白で始まる
+  インラインコードの行が、その囲みの頭で折り返すと、herdr-app 0.1.20 が panic して窓ごと落ちる (起動のたびに同じ panel.json を読んで
+  落ち続ける)。False の間は、そうしたインラインコードを書かない: 頭の約物を別の囲みに分ける (`` `!` `gh auth refresh -h github.com` ``) か、
+  「」で囲む。True なら書き方は変わらない
+
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))  全部推奨: $($h.Contains('// 全部推奨:'))  欄の検査: $($h.Contains('// 欄の検査:'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))  全部推奨: $($h.Contains('// 全部推奨:'))  インラインコードの回避: $($h.Contains('// インラインコードの回避:'))  欄の検査: $($h.Contains('// 欄の検査:'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
