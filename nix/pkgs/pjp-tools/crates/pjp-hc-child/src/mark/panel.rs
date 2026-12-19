@@ -18,6 +18,9 @@
 //!
 //! Stop は同じ漏れで何度も止めない: 知らせた漏れを控えのファイルの `nudged` に残し、まだ知らせていない漏れがあるときだけ
 //! 1 回続けさせる。
+//!
+//! Stop は panel.json の欄も確かめる (`on_stop_check`。crate `pjp-panel-schema` の決まり。`pjp hub panel check` と同じ検査)。
+//! 知らせた行は同じ `nudged` に `check:<行>` で残し、木の漏れと同じく、まだ知らせていない行があるときだけ 1 回続けさせる。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -538,6 +541,70 @@ pub fn on_stop(
         "pjp mark hook stop: panel ({path}) の進み具合の木 (work の節) に無い: {list}。ターンを終える前に、pjp-hc-hub の \
          references/panel.md の「チケット・進み具合・PR」のとおり、子の行・チケット・PR の行を足して (PR の状態は gh で引く) \
          panel.json を書き直す。ユーザーが × で外した節・行なら足さずに終えてよい。同じ漏れでは、この hook はもう続けさせない。"
+    ))
+}
+
+/// 欄の検査の知らせに並べる行の数 (残りは数だけ)。
+const CHECK_LINES: usize = 10;
+
+/// ターンの終わり (`stop` の hook。続けさせる回でないとき) に、panel.json を欄の決まり (crate `pjp-panel-schema`。
+/// `pjp hub panel check` と同じ検査) に照らす。まだ知らせていない誤り・警告があれば、続けさせる文を返す。知らせた行は木の漏れと
+/// 同じ控えの `nudged` に `check:<行>` で残し、同じ行では二度と続けさせない (直さずに残した警告でターンを止め続けない)。
+pub fn on_stop_check(
+    r: &dyn Runner,
+    id: &str,
+    term: &Value,
+    note: &mut dyn FnMut(&str),
+) -> Option<String> {
+    let path = label_of(term, LABEL_PANEL)?.trim().to_owned();
+    if path.is_empty() {
+        return None;
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            note(&format!(
+                "panel.json ({path}) を読めない ({e})。欄は確かめない"
+            ));
+            return None;
+        }
+    };
+    let lines: Vec<String> = pjp_panel_schema::check_text(&decode_text(&bytes))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let dir = match r.state_dir() {
+        Ok(d) => d.join("children"),
+        Err(e) => {
+            note(&format!("{e}。panel の欄は確かめない"));
+            return None;
+        }
+    };
+    let mut log = Log::load(log_path(&dir, &ledger_key(id, term)));
+    let nudged = log.nudged();
+    let keys: Vec<String> = lines.iter().map(|l| format!("check:{l}")).collect();
+    if keys.iter().all(|k| nudged.contains(k)) {
+        return None;
+    }
+    log.add_nudged(keys);
+    log.save(note);
+    let mut list = lines
+        .iter()
+        .take(CHECK_LINES)
+        .map(|l| format!("- {l}"))
+        .collect::<Vec<_>>();
+    if lines.len() > CHECK_LINES {
+        list.push(format!("- ほか {} 件", lines.len() - CHECK_LINES));
+    }
+    Some(format!(
+        "pjp mark hook stop: panel ({path}) の欄が決まり (mod pjp-hub-panel が読む欄) と合わない (pjp hub panel check と同じ検査。\
+         誤りは mod がその節・項目を出せない、警告は mod が読まずに捨てる欄):\n{}\nターンを終える前に、pjp-hc-hub の \
+         references/panel.md の「panel.json を壊さない」のとおり直し、pjp hub panel check '{path}' で確かめる (欄の意味は mod の \
+         main.js の頭のコメント)。同じ行では、この hook はもう続けさせない。",
+        list.join("\n")
     ))
 }
 

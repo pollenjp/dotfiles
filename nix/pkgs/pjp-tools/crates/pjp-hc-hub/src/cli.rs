@@ -9,7 +9,7 @@ use pjp_core::exit;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, hello, init, panel};
+use crate::{bake, hello, init, panel, panel_check};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -41,6 +41,10 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
   pjp hub panel refocus --scratchpad DIR [--minutes N]
                                        ユーザーがこの会話の tab に来るまで待ち (既定 60 分)、キーボードが panel のペインに
                                        あれば端末のペインへ戻す (見ていない tab で開いたときに、裏で流す)
+  pjp hub panel check PANEL            panel.json (PANEL) を欄の決まり (mod pjp-hub-panel が読む欄の名前・型・要る欄) に照らし、
+                                       誤り (要る欄が無い・型が違う・知らない type の節) と警告 (決まりに無い欄。mod は読まずに
+                                       捨てる) を 1 行ずつ、節と項目の id と欄の名前つきで出す。誤りがあれば終了コード 1
+                                       (JSON として読めないときも)、警告だけなら 0、ファイルを読めなければ 2
   pjp hub compact-guard pre-invocation|stop
                                        Antigravity CLI (agy) の長大コンテキスト早期警告・反復ブレーキ (PreInvocation) と、
                                        ハブ向けの自動 /compact トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
@@ -278,12 +282,32 @@ fn bake_command(args: &[OsString]) -> ExitCode {
     }
 }
 
-/// `panel open` / `panel questions` / `panel refocus` の引数。None は --help を出したとき。
+/// `panel open` / `panel questions` / `panel refocus` / `panel check` の引数。None は --help を出したとき。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PanelArgs {
     Open(panel::OpenOptions),
     Questions(panel::QuestionsOptions),
     Refocus(panel::RefocusOptions),
+    Check(std::path::PathBuf),
+}
+
+/// `panel check PANEL` の引数を読む。
+fn parse_panel_check(rest: &[OsString]) -> Result<Option<PanelArgs>, String> {
+    let mut panel: Option<&OsString> = None;
+    for a in rest {
+        match a.to_str() {
+            Some("-h" | "--help") => return Ok(None),
+            Some(s) if s.starts_with('-') && s != "-" => {
+                return Err(format!("知らない引数: {s}"));
+            }
+            _ if panel.is_some() => return Err("panel.json のパスは 1 つだけ渡す".to_owned()),
+            _ => panel = Some(a),
+        }
+    }
+    let panel = panel
+        .filter(|p| !p.is_empty())
+        .ok_or("panel check の後に panel.json のパスを渡す")?;
+    Ok(Some(PanelArgs::Check(panel.into())))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,16 +320,17 @@ enum PanelSub {
 /// `panel …` の引数を読む。
 fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let Some((sub, rest)) = args.split_first() else {
-        return Err("panel の後に open・questions・refocus のどれかを渡す".to_owned());
+        return Err("panel の後に open・questions・refocus・check のどれかを渡す".to_owned());
     };
     let which = match sub.to_str() {
         Some("open") => PanelSub::Open,
         Some("questions") => PanelSub::Questions,
         Some("refocus") => PanelSub::Refocus,
+        Some("check") => return parse_panel_check(rest),
         Some("-h" | "--help") => return Ok(None),
         _ => {
             return Err(format!(
-                "知らない panel の command: {} (open・questions・refocus)",
+                "知らない panel の command: {} (open・questions・refocus・check)",
                 sub.to_string_lossy()
             ));
         }
@@ -387,6 +412,7 @@ fn panel_command(args: &[OsString]) -> ExitCode {
         Ok(Some(PanelArgs::Open(opts))) => ExitCode::from(panel::run_open(&opts)),
         Ok(Some(PanelArgs::Questions(opts))) => ExitCode::from(panel::run_questions(&opts)),
         Ok(Some(PanelArgs::Refocus(opts))) => ExitCode::from(panel::run_refocus(&opts)),
+        Ok(Some(PanelArgs::Check(path))) => ExitCode::from(panel_check::run_check(&path)),
         Ok(None) => {
             print!("{USAGE}");
             ExitCode::SUCCESS
@@ -595,6 +621,18 @@ mod tests {
         }
         let e = parse_init(&argv(&["--flavor", "x3"]), false).unwrap_err();
         assert!(e.contains("hc・orca・t3") && e.contains("\"x3\""), "{e}");
+    }
+
+    #[test]
+    fn parse_panel_check_args() {
+        assert_eq!(
+            parse_panel(&argv(&["check", "/tmp/s/hub-panel/panel.json"])).unwrap(),
+            Some(PanelArgs::Check("/tmp/s/hub-panel/panel.json".into()))
+        );
+        assert_eq!(parse_panel(&argv(&["check", "--help"])).unwrap(), None);
+        assert!(parse_panel(&argv(&["check"])).is_err());
+        assert!(parse_panel(&argv(&["check", "a.json", "b.json"])).is_err());
+        assert!(parse_panel(&argv(&["check", "--json", "a.json"])).is_err());
     }
 
     #[test]

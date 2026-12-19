@@ -11,7 +11,9 @@
 //
 //   node --test win/herdr-app/pjp-hub-panel.test.mjs
 //
-// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js・pick-recommended.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
+// 欄の検査 (panel-check.js・panel-schema.js。頭のコメントの「欄の検査」) は、写しが Rust の crate pjp-panel-schema の決まり (panel.schema.json) と同じか・
+// 同じ見本 (tests/cases.json) で同じ行を出すか・頭のコメントの欄の名前が決まりと合うかも確かめる。
+// CI の workflow pjp-spaces が流す。計算は questions-pane.js・merge-step.js・step-choices.js・send-check.js・work-task.js・memo-item.js・pick-recommended.js・panel-check.js をそのまま読む。押したときの動き (openQuestions・openBar) と図の marks (mark()・
 // figure()) は、pjp-spaces.test.mjs と同じく一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、main.js を写した
 // main.mjs を読んで確かめる。偽の要素は呼ばれた builder を控えるだけで、見た目と、mod から pane.split で mod のペインを開けるか・キーボードの
 // 先・点滅や動く点の見え方は herdr-app で確かめる。
@@ -187,6 +189,8 @@ before(async () => {
   copyFileSync(join(modDir, "work-task.js"), join(work, "work-task.js"));
   copyFileSync(join(modDir, "memo-item.js"), join(work, "memo-item.js"));
   copyFileSync(join(modDir, "pick-recommended.js"), join(work, "pick-recommended.js"));
+  copyFileSync(join(modDir, "panel-schema.js"), join(work, "panel-schema.js"));
+  copyFileSync(join(modDir, "panel-check.js"), join(work, "panel-check.js"));
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   HubPanel = (await import(pathToFileURL(join(work, "main.mjs")).href)).default;
 });
@@ -1746,7 +1750,7 @@ test("問いのカード: 札は questionTag で、「推奨」の札は isRecom
 test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel.md の 1 行チェック・sections.json 見本が揃っている", () => {
   const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
   const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
-  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:"]) {
+  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:", "// 欄の検査:"]) {
     assert.ok(head.includes(marker), `main.js に見出しが無い: ${marker}`);
     assert.ok(panelMd.includes(marker), `panel.md に 1 行チェックが無い: ${marker}`);
   }
@@ -1757,4 +1761,194 @@ test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel
   assert.equal(types.indexOf("memo"), types.indexOf("work") + 1);
   const workSec = sample.sections.find((s) => s.type === "work");
   assert.ok(JSON.stringify(workSec).includes('"kind":"task"'));
+});
+
+// ---- 欄の検査 (panel-schema.js・panel-check.js。頭のコメントの「欄の検査」) -------------------------------------------------
+
+const SCHEMA_DIR = join(here, "..", "..", "nix", "pkgs", "pjp-tools", "crates", "pjp-panel-schema");
+const schemaSrc = JSON.parse(readFileSync(join(SCHEMA_DIR, "panel.schema.json"), "utf8"));
+const { PANEL_SCHEMA } = await import(pathToFileURL(join(modDir, "panel-schema.js")).href);
+const pc = await import(pathToFileURL(join(modDir, "panel-check.js")).href);
+
+test("欄の検査: mod の写し (panel-schema.js) が正 (crate pjp-panel-schema の panel.schema.json) と同じ", () => {
+  assert.deepEqual(PANEL_SCHEMA, schemaSrc, "panel-schema.js の = の後ろへ panel.schema.json の中身をそのまま写す");
+});
+
+test("欄の検査: 見本 (crate pjp-panel-schema の tests/cases.json) で Rust と同じ行を同じ順に出す", () => {
+  const { cases } = JSON.parse(readFileSync(join(SCHEMA_DIR, "tests", "cases.json"), "utf8"));
+  assert.ok(cases.length > 0);
+  for (const c of cases) assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, c.panel).map(pc.problemLine), c.want, c.name);
+});
+
+test("欄の検査: skill の雛形 (assets/panel/sections.json) は誤りも警告も出さない", () => {
+  const sample = JSON.parse(readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "assets", "panel", "sections.json"), "utf8"));
+  assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, sample).map(pc.problemLine), []);
+});
+
+test("欄の検査: problemBanner は誤りを先に 3 行まで出し、残りを数だけの 1 行にする", () => {
+  assert.deepEqual(pc.problemBanner([]), []);
+  const p = (level, path) => ({ level, path, msg: "m" });
+  const lines = pc.problemBanner([p("警告", "a"), p("警告", "b"), p("誤り", "c"), p("警告", "d"), p("誤り", "")]);
+  assert.deepEqual(lines.slice(0, 3), ["⚠ 誤り c: m", "⚠ 誤り (全体): m", "⚠ 警告 a: m"]);
+  assert.match(lines[3], /^⚠ ほか 2 件 \(ハブで pjp hub panel check <panel\.json> を打つと全部出る\)$/);
+  assert.equal(lines.length, 4);
+});
+
+// 頭のコメントの欄の見取り図 ({ a, b: [{ … }], c: "x"|"y" } の形) を読む。( … ) の注は捨て、[...]・[<行>…] は中身を見ない配列にする
+function parseShape(text) {
+  let s = text;
+  for (let prev = null; prev !== s; ) {
+    prev = s;
+    s = s.replace(/\([^()]*\)/g, " ");
+  }
+  s = s.replace(/\[\s*(\.\.\.|<[^>]*>…)\s*\]/g, "[ ? ]");
+  const toks = s.match(/"[^"]*"|[{}[\]:,|?]|[A-Za-z_][A-Za-z0-9_]*/g);
+  let i = 0;
+  const eat = (t) => {
+    assert.equal(toks[i], t, `見取り図の ${i} 番目は ${t} のはず: ${toks.slice(Math.max(0, i - 5), i + 5).join(" ")}`);
+    i++;
+  };
+  const obj = () => {
+    eat("{");
+    const fields = {};
+    while (toks[i] !== "}") {
+      const name = toks[i++];
+      let sub = null;
+      if (toks[i] === ":") {
+        i++;
+        if (toks[i] === "[") {
+          i++;
+          if (toks[i] === "?") {
+            i++;
+            sub = { opaque: true };
+          } else {
+            // 形の並び ([{ … }, { … }]) か、どれか ([{ … } | { … }])
+            const alts = [obj()];
+            while (toks[i] === "|" || (toks[i] === "," && toks[i + 1] === "{")) {
+              i++;
+              alts.push(obj());
+            }
+            sub = { alts };
+          }
+          eat("]");
+        } else {
+          const tags = [JSON.parse(toks[i++])];
+          while (toks[i] === "|") {
+            i++;
+            tags.push(JSON.parse(toks[i++]));
+          }
+          sub = { tags };
+        }
+      }
+      fields[name] = sub;
+      if (toks[i] === ",") i++;
+    }
+    eat("}");
+    return fields;
+  };
+  return obj();
+}
+
+// 見取り図の形 (alts) と決まりの形 (name) を比べる。tag のある形は、alt ごとに tag の値の variant と比べる (共通の欄は省いてよい)
+function compareShape(alts, name, where) {
+  const spec = schemaSrc.objects[name];
+  const common = Object.keys(spec.fields);
+  const sortU = (a) => [...new Set(a)].sort();
+  if (spec.tag) {
+    const seen = [];
+    for (const alt of alts) {
+      const tag = alt[spec.tag]?.tags?.[0];
+      assert.ok(tag in spec.variants, `${where}: ${spec.tag} ${tag} が決まりに無い`);
+      seen.push(tag);
+      const variant = Object.keys(spec.variants[tag]);
+      const keys = Object.keys(alt);
+      for (const k of keys) assert.ok(common.includes(k) || variant.includes(k), `${where} ${tag}: 欄 ${k} が決まりに無い`);
+      for (const k of variant) assert.ok(keys.includes(k), `${where} ${tag}: 決まりの欄 ${k} が見取り図に無い`);
+      recurseShape(alt, { ...spec.fields, ...spec.variants[tag] }, `${where} ${tag}`);
+    }
+    assert.deepEqual(sortU(seen), sortU(Object.keys(spec.variants)), `${where}: ${spec.tag} の並び`);
+  } else {
+    assert.equal(alts.length, 1, where);
+    assert.deepEqual(sortU(Object.keys(alts[0])), sortU(common), `${where}: 欄が決まり (${name}) と違う`);
+    recurseShape(alts[0], spec.fields, where);
+  }
+}
+
+function recurseShape(alt, fields, where) {
+  for (const [k, sub] of Object.entries(alt)) {
+    if (!sub?.alts) continue;
+    const of = fields[k]?.of;
+    assert.ok(of in schemaSrc.objects, `${where}.${k}: 決まりでは形の配列でない`);
+    compareShape(sub.alts, of, `${where}.${k}`);
+  }
+}
+
+test("欄の検査: 頭のコメントの欄の名前 (panel.json の形・木の行・段の選択肢・Q&A とメモの項目) が決まり (panel.schema.json) と合う", () => {
+  const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
+  const lines = head.split(/\r?\n/).map((l) => l.replace(/^\/\/ ?/, ""));
+  // panel.json の形: 見出しの次の行から、「collapsed と done は」の行の前まで
+  const from = lines.findIndex((l) => l.startsWith("panel.json の形"));
+  const to = lines.findIndex((l, i) => i > from && l.trim().startsWith("collapsed と done は"));
+  assert.ok(from >= 0 && to > from, "頭のコメントに「panel.json の形」の塊が無い");
+  compareShape([parseShape(lines.slice(from + 1, to).join(" "))], "panel", "panel.json の形");
+  // 木の行の形 (「チケット・進み具合・PR の木」の「行の形:」の次の行)
+  const rowAt = lines.findIndex((l) => l.trim().startsWith("{ kind, source, id, title"));
+  assert.ok(rowAt >= 0, "頭のコメントに木の行の形が無い");
+  compareShape([parseShape(lines[rowAt].trim())], "workRow", "木の行");
+  // 段の選択肢 (choices ([{ label, answer }]))
+  const ch = head.match(/段に choices \(\[(\{[^}]*\})\]\)/);
+  assert.ok(ch, "頭のコメントに段の選択肢の形が無い");
+  compareShape([parseShape(ch[1])], "choice", "段の選択肢");
+  // Q&A とメモの「項目の形は { … }」
+  for (const [label, name] of [["// Q&A (type ", "qaItem"], ["// メモ (type ", "memoItem"]]) {
+    const at = head.indexOf(label);
+    const m = at >= 0 ? head.slice(at).match(/項目の形は (\{[^}]*\})/) : null;
+    assert.ok(m, `頭のコメントに ${label} の項目の形が無い`);
+    compareShape([parseShape(m[1])], name, `${label}の項目`);
+  }
+});
+
+test("欄の検査: 読み直すたびに確かめ、panel の頭に警告を出す (問いのペインは questions の分だけ)", async () => {
+  const files = new Map();
+  const panelPath = "C:/s/hub-panel/panel.json";
+  const bad = {
+    version: 1,
+    questions: [{ id: "q1", title: "t", options: [{ label: "a", text: "x" }] }],
+    sections: [{ type: "memo", id: "memo", title: "メモ", items: [{ id: "m1", label: "置き場所", text: "C:\\work\\out" }] }],
+  };
+  files.set(panelPath, JSON.stringify(bad));
+  const { w } = memoPanel(null, {
+    readTextFile: async (p) => (files.has(p) ? files.get(p) : null),
+    writeTextFile: async (p, text) => {
+      files.set(p, text);
+    },
+  });
+  const real = new HubPanel();
+  real.init({}, { focus_handle: () => ({ focus() {}, is_focused: () => false }), spawn() {}, notify() {}, timer: { after() {} } });
+  const cx = fakeCx();
+  await real.reload(cx);
+  const memoLine = "⚠ 警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)";
+  const qLine = "⚠ 警告 questions[q1].options[0].text: 知らない欄 (問いの選択肢の欄は label・desc・recommended・answer)";
+  assert.deepEqual(
+    real.problems.map((p) => `⚠ ${pc.problemLine(p)}`),
+    [qLine, memoLine],
+  );
+  let kids = plainKids(real.render(fakeCx()));
+  assert.ok(kids.includes(memoLine) && !kids.includes(qLine), inspect(kids));
+
+  w.props = { ...w.props, role: "questions" };
+  kids = plainKids(real.render(fakeCx()));
+  assert.ok(kids.includes(qLine) && !kids.includes(memoLine), inspect(kids));
+
+  // 読めない中身に書き換わっても、前に読めた中身の検査を残す。直せば消える
+  w.props = { ...w.props, role: "summary" };
+  files.set(panelPath, '{"sections": [');
+  await real.reload(cx);
+  assert.match(real.error, /^読めない: /);
+  assert.equal(real.problems.length, 2);
+  files.set(panelPath, JSON.stringify({ version: 2, sections: [{ type: "memo", id: "memo", items: [{ id: "m1", label: "置き場所", value: "C:\\work\\out" }] }] }));
+  await real.reload(cx);
+  assert.deepEqual(real.problems, []);
+  kids = plainKids(real.render(fakeCx()));
+  assert.ok(!kids.some((k) => k.startsWith("⚠ ")), inspect(kids));
 });

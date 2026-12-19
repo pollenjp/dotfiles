@@ -9,6 +9,7 @@ ADR 124 (`docs/adr/124_*`) と spec (`docs/superpowers/specs/2026-11-28-hub-tool
 | `crates/pjp-hc-hub` | `pjp-hub` | `pjp hub init|check|guard|hello|bake|panel` (ハブを作る・守る・会話の始めに点検する・panel の図を焼く・panel のまとめを開く) |
 | `crates/pjp-hc-child` | `pjp-child`・`pjp-mark`・`pjp-pack` | `pjp child …` (子を立てる・読む・送る・片付ける)・`pjp mark …` (space の名前と印)・`pjp pack …` (pack の JSON) |
 | `crates/pjp-render` | `pjp-render` | `pjp render …` (skill と共通指示の条件ブロックの render・`check`・private な skill から public な写しを作る `export-public`)。std だけの crate で、Windows の runner (`win/runner`) も path で直に読む (runner の Release の key にこの dir と、値を継ぐ workspace の `Cargo.toml` も入る) |
+| `crates/pjp-panel-schema` | — | ハブの panel (herdr-app の mod `pjp-hub-panel`) の panel.json の欄の決まり (`panel.schema.json`。mod の `panel-schema.js` はその写し) と、それに照らす検査。`pjp hub panel check` と `pjp mark hook stop` が読む。mod の `panel-check.js` と同じ行を出すかは、両方の試験が `tests/cases.json` で見る |
 | `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・hc と herdr-app の起こし方・時刻・private な足し分があるか) |
 
 使い方は skill (`nix/files/claude/skills/pjp-hc-hub`・`pjp-orca-hub`・`pjp-hc-child`・`pjp-hc-hub-panel`・`pjp-hc-hub-panel-qa`) と、各道具の `--help`。

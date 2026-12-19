@@ -445,7 +445,18 @@
 //   したときの細かさは herdr-app の画像の読み込み次第 (GPUI 本家の img() は、SVG を SVG の width・height の 2 倍で 1 回だけ絵にして、
 //   引き伸ばして描く。それより大きく描くとにじむ)。
 //
-// panel.json の形:
+// 欄の検査: panel.json を読めるたびに、欄の決まり (隣の panel-schema.js。正は dotfiles の nix/pkgs/pjp-tools/crates/pjp-panel-schema/
+//   panel.schema.json で、これはその写し) に照らし (計算は隣の panel-check.js)、見つけたものを「読めない」と同じ場所 (panel の頭) に、warn の色の
+//   小さな字で「⚠ <誤り|警告> <欄の場所>: <わけ>」と出す (場所は sections[<節の id>].items[<項目の id>].<欄>。id の無い要素は何番目か)。
+//   - 誤り: 要る欄が無い・型が違う・知らない type の節 (知らない kind の mark も)。警告: 決まりに無い欄 (mod は読まずに捨てる。例: メモの項目を
+//     text で書いた)。null の欄は無いとみる。ハブの pjp hub panel check と Stop の hook (pjp mark hook stop) も同じ決まりで同じ行を出す
+//   - うるさくならないよう、誤りを先に 3 行まで出し、残りは「⚠ ほか N 件 (…)」の 1 行にする。問いのペインは questions の分だけ、まとめのペインは
+//     ほか (sections と全体) の分だけ、role の無いペインは全部。見つけたものが無ければ何も出さない。panel.json を読めない間は、前に読めた中身の
+//     検査を残す (出している中身も前のまま)
+//   - 下の「panel.json の形」と各項の欄の名前は、決まりと合うかを試験 (win/herdr-app/pjp-hub-panel.test.mjs) が見る。欄を足す・消すときは、決まりの
+//     正 (panel.schema.json) と写し (panel-schema.js) とここを同じ diff で直す
+//
+// panel.json の形 (欄の名前・型・要る欄の正は上の「欄の検査」の決まり。ここは欄の意味の見取り図):
 //   { version, title, updated,
 //     questions: [{ id, short, title, body (markdown), options: [{ label, desc, recommended, answer }] }],
 //     sections: [
@@ -454,7 +465,7 @@
 //       { type: "qa", id, title, items: [{ id, q, at, a (markdown), open }], collapsed, done },   (ユーザーの問いと答え。上の「Q&A」)
 //       { type: "memo", id, title, items: [{ id, label, value, kind, at, detail (markdown), open }], collapsed, done },   (会話メモ。上の「メモ」)
 //       { type: "markdown", id, title, text (リンクは上の「リンク」、絵だけの行は上の「ミニ絵」), collapsed, done },
-//       { type: "flow", id, title, rows: [{ label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }] },
+//       { type: "flow", id, title, rows: [{ id (省いてよい), label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }] },
 //       { type: "tickets", id, title, rows: [{ id, title, url, status, note }] },   (チケットの一覧。上の「チケットと PR の一覧」)
 //       { type: "prs", id, title, rows: [{ id, title, url, state, ci, note }] },    (PR の一覧)
 //       { type: "image", id, title, src (下の「図の置き場所」の下のパス。例 "TKT-n/x.svg"), width, height, caption,
@@ -545,6 +556,8 @@ import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.j
 import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
 import { normalizeKind, taskStatusOf, taskStatusColor, isTaskDone } from "./work-task.js"; // 外部タスク (kind "task")
 import { memoKindOf, isWindowsLocalPath, normalizeWinPath, canOpenLocalPath, copyTextOf, buildOpenLocalArgs } from "./memo-item.js"; // メモ (type "memo")
+import { PANEL_SCHEMA } from "./panel-schema.js"; // 欄の検査の決まり (写し)
+import { checkPanel, problemBanner } from "./panel-check.js"; // 欄の検査
 import { hc, exec, run, props, theme, readTextFile, watchFolder, nextCommand, focused, panes, shared, setShared, settings, openOverlay, closeOverlay, appHome } from "herdr";
 
 const MOD = "mods/pjp-hub-panel";
@@ -1437,6 +1450,7 @@ export default class HubPanel extends View {
   init(_props, cx) {
     this.data = null;
     this.error = null;
+    this.problems = []; // 欄の検査で見つけたもの (頭のコメントの「欄の検査」)
     this.picked = {};
     // 開け閉めの覚え (頭のコメントの「開け閉めの覚え」): 控えのファイル (panel.view.json) の控え (cur はトグルの鍵 → 開け閉め。消す印・押した印と
     // 同じ形の本) と、panel.json のトグルの木 (treeOf が作って持つ)
@@ -1524,18 +1538,26 @@ export default class HubPanel extends View {
     }
     // panel.json と印のファイルを読み終えてから、まとめて入れる (読む間に描き直されても、印で隠す節が一瞬出たり、印の見た目が
     // 戻ったりしない)。fresh はこの読み直しで読めた panel.json (無い・読めなければ null。印を外すのは読めたときだけ)
-    let next = { data: this.data, hash: this.hash, error: null };
+    let next = { data: this.data, hash: this.hash, error: null, problems: [] };
     let fresh = null;
     try {
       const text = await readTextFile(file);
       if (text == null) {
-        next = { data: null, hash: null, error: `ファイルが無い: ${file}` };
+        next = { data: null, hash: null, error: `ファイルが無い: ${file}`, problems: [] };
       } else {
         fresh = JSON.parse(text);
-        next = { data: fresh, hash: fingerprint(fresh), error: null };
+        next = { data: fresh, hash: fingerprint(fresh), error: null, problems: [] };
       }
     } catch (e) {
       next.error = `読めない: ${e}`;
+    }
+    // 欄の検査 (頭のコメントの「欄の検査」)。検査が投げても panel は出す
+    if (fresh) {
+      try {
+        next.problems = checkPanel(PANEL_SCHEMA, fresh);
+      } catch (e) {
+        next.problems = [{ level: "警告", path: "", msg: `欄を確かめられない: ${e}` }];
+      }
     }
     // ミニ絵の図を確かめる (読めた panel.json の markdown の節と Q&A の節の答えの分。問いのペインは節を出さないので見ない)
     const minis = fresh && this.role() !== "questions" ? await this.checkMinis(fresh) : null;
@@ -1558,6 +1580,8 @@ export default class HubPanel extends View {
       this.data = next.data;
       this.hash = next.hash;
       this.error = next.error;
+      // 読めなかった読み直しでは、前に読めた中身の検査を残す (出している中身も前のまま)。ファイルが無ければ消す
+      this.problems = fresh ? next.problems : next.data ? this.problems : [];
       // 控えのまだ書けていない押下は、新しい panel.json の木で当て直す (this.data を入れた後に入れる)
       if (views) this.takeView(views);
       if (marks) this.takeMarks(this.dm, marks);
@@ -4607,6 +4631,9 @@ export default class HubPanel extends View {
     const pins = []; // 題の貼り付けの控え (節のカード。中の Q&A の項目・木の行はその kids)
     if (!known) body.push(div().text_color(c.blocked).child(`props.role が分からない: ${JSON.stringify(role)} (summary か questions。無ければ両方を出す)`));
     if (this.error) body.push(div().text_color(c.blocked).child(this.error));
+    // 欄の検査 (頭のコメントの「欄の検査」)。このペインが出す側 (問いのペインは questions、まとめは sections・全体) の分だけ
+    const problems = (this.problems ?? []).filter((p) => (r === "questions" ? /^questions\b/.test(p.path) : r === "summary" ? !/^questions\b/.test(p.path) : true));
+    for (const line of problemBanner(problems)) body.push(div().text_size(this.fs(11)).text_color(c.warn).child(line));
     // 印のファイル (消す印・押した印) を読み書きできなかったわけ
     // (開け閉めの覚えのファイルも。頭のコメントの「開け閉めの覚え」)
     if (this.marksOn()) for (const b of [this.dm, this.sp, this.vw]) if (b.error) body.push(div().text_color(c.blocked).child(b.error));

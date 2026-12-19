@@ -39,7 +39,8 @@ panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17�
 - 開く・入れ替える・閉じるどのときも、ユーザーのキーボードの先 (今打ち込んでいるペイン) を動かさない
 - panel.json の形 (問い・節・図の欄と、図に重ねる marks の種類・進み具合の木と一覧の節の行・消す印と段を押した印のファイル・props) の正は、mod の `main.js`
   の頭のコメント (最初の `import` の行より前)。ここには写さない (写すと mod を直したときに食い違う)。会話で初めて panel を書く前に、
-  配った写し `<home>\mods\pjp-hub-panel\main.js` の頭を Read で読む。ペインの並び (どのペインをどこに開くか) と、いつ何を
+  配った写し `<home>\mods\pjp-hub-panel\main.js` の頭を Read で読む。欄の名前・型・要る欄は、道具と mod が同じ決まり (crate
+  `pjp-panel-schema` の `panel.schema.json`) で確かめるので、書いたら `pjp hub panel check` で見る (下の「panel.json を壊さない」)。ペインの並び (どのペインをどこに開くか) と、いつ何を
   書くかの正はこの文書 (`main.js` の頭のコメントにも、dotfiles #255 の版から同じ並びが書いてある)
 - panel は Windows のハブだけで使う。ここの手は会話の PowerShell tool で打つ形で書き、SKILL.md の「bash でも PowerShell でも同じ
   字面」の外にする。pwsh 7.3 以降が要る (`$PSVersionTable.PSVersion` で見る。Windows PowerShell 5.1 は外のコマンドに渡す引数の
@@ -148,12 +149,17 @@ if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) {
 
 - 会話メモの節 (`type: "memo"`。下の「メモ (会話中のふとした情報)」) は、頭のコメントに `// メモ (type "memo"):` の字がある mod から (次の 1 行の `memo: True`)。`memo: False` の古い mod では `memo` の節は「知らない節」と出る。False の間は同じ節の「`memo` を知らない mod のとき」のとおり、`work` のすぐ下に `markdown` 節で書く。True になったら次の書き込みから `type: "memo"` に切り替える
 
+- 欄の検査 (panel.json の欄が決まりと合わないと、panel の頭に `⚠ 誤り|警告 <欄の場所>: <わけ>` を 3 行まで出す。mod の `main.js` の頭の
+  コメントの「欄の検査」) は、それを足した後の mod から。頭のコメントに `// 欄の検査:` の字が無ければ (次の 1 行の `欄の検査: False`)、
+  mod は知らない欄を黙って捨て、ユーザーにも見えない。ハブの手は変わらない (どちらの mod でも、書くたびに `pjp hub panel check` で確かめる。
+  道具と mod はどちらも Windows の runner が配るので、ふつうは揃う)
+
 - 問いのペインの「全部推奨」(答えの欄のボタンの組の頭。推奨のある問いごとに推奨を選び、送りはしない。mod の `main.js` の頭のコメントの
   「全部推奨」) は、それを足した後の mod から。頭のコメントに `// 全部推奨:` の字が無ければ (次の 1 行の `全部推奨: False`)、ユーザーは推奨を
   問いごとに押して選ぶ。ハブの書き方は変わらない (どちらの mod でも `recommended` を付ける)。ユーザーにボタンの有る無しを答えるときだけ見る
 
 ```powershell
-$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))  全部推奨: $($h.Contains('// 全部推奨:'))"
+$h = ((Get-Content -Raw '<home>\mods\pjp-hub-panel\main.js') -split '(?m)^import ', 2)[0]; "work: $($h.Contains('type: "work"'))  ミニ絵: $($h.Contains('ミニ絵:'))  qa: $($h.Contains('// Q&A (type "qa"):'))  段の answer: $($h.Contains('// 段の answer:'))  merge の段: $($h.Contains('// merge の段:'))  段の選択肢: $($h.Contains('// 段の選択肢:'))  済んだもの: $($h.Contains('// 済んだもの:'))  開け閉めの覚え: $($h.Contains('// 開け閉めの覚え:'))  英語のボタン: $($h.Contains('Expand all'))  全行トグル: $($h.Contains('steps・children・note のどれかを持つ行'))  問いを開くボタン: $($h.Contains('// 問いを開くボタン:'))  marks の period: $($h.Contains('// marks の period:'))  外部タスク: $($h.Contains('// 外部タスク (kind "task"):'))  memo: $($h.Contains('// メモ (type "memo"):'))  全部推奨: $($h.Contains('// 全部推奨:'))  欄の検査: $($h.Contains('// 欄の検査:'))"
 ```
 
 ## panel.json を壊さない (書き換えるたびに読む)
@@ -164,8 +170,21 @@ panel.json を書くと、panel の頭に `読めない: SyntaxError: Bad contro
 text を sed と PowerShell の script の regex の置換で書き換え、文字列に生の改行が入った。確かめに使った `ConvertFrom-Json` は通った。
 前にも同じことが起きた)。
 
-- **書き換えたら、どの手でも、その都度 `System.Text.Json` で読む** (Write・Edit・sed・PowerShell や bash の script・`ConvertTo-Json`
-  のどれでも。1 つの往復で何度書いても、書くたびに)。読めなければ、次の書き込みや返答の前に直す
+JSON として読めても、mod の知らない欄で書いた項目は中身が空に出る (mod は知らない欄を黙って捨てる。メモの項目の中身を `label`・`value`・
+`detail` でなく `text` に書き、札だけが並んだ)。要る欄が無い・型が違う・知らない type の節も、その節や項目が出ない。
+
+- **書き換えたら、どの手でも、その都度 `pjp hub panel check '<panel.json の絶対パス>'` で確かめる** (Write・Edit・sed・PowerShell や
+  bash の script・`ConvertTo-Json` のどれでも。1 つの往復で何度書いても、書くたびに)。JSON として読めるか (`JSON.parse` と同じく
+  生の制御文字・末尾のカンマ・コメント・一重引用符を落とす) と、欄の決まり (mod が読む欄の名前・型・要る欄) を見て、1 行ずつ
+  `誤り|警告 <欄の場所>: <わけ>` を出す (場所は `sections[<節の id>].items[<項目の id>].<欄>`)。誤りがあれば終了コード 1、警告だけなら 0
+  - 誤り (要る欄が無い・型が違う・知らない type の節) も警告 (決まりに無い欄) も、次の書き込みや返答の前に直す。警告で終了コードが 0 なのは、
+    mod が後で欄を足したときに古い道具で止まらないためで、直さなくてよいわけではない
+  - 欄の意味は mod の `main.js` の頭のコメント。欄の名前・型・要る欄の正は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json`
+    (mod の panel の頭の ⚠ の行と、Stop の hook も同じ決まりで同じ行を出す)
+  - 道具が古く `pjp hub panel check` が無い (`pjp hub --help` に `panel check` の字が無い) ときは、前の手の `System.Text.Json` で読む
+    (下の雛形がどちらも打つ)。こちらは JSON として読めるかだけを見るので、欄は `main.js` の頭のコメントの「panel.json の形」と見比べる
+- 確かめ忘れても、雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに同じ検査をし、まだ知らせていない行があれば 1 回だけ
+  ターンを続けさせる (同じ行では続けさせない)。知らされたら直して `pjp hub panel check` で確かめる
 - **`ConvertFrom-Json` の「読めた」を確かめにしない。** 生の改行・タブなどの制御文字、末尾のカンマ、コメント、一重引用符を通す
   (生の改行の入った文字列を `ConvertFrom-Json` は読み、`System.Text.Json` と `JSON.parse` は落とした。2026-12-03 に pwsh 7.6 と
   node 24 で確かめた)。`herdr-app status` の errors にも panel の中の「読めない」は出ない
@@ -187,13 +206,17 @@ $json = $panel | ConvertTo-Json -Depth 20
 try { [System.Text.Json.JsonDocument]::Parse($json).Dispose() }
 catch { throw "書かない (JSON として読めない): $($_.Exception.Message)" }
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()   # 書いた後も読む (読めなければ例外が出る)
-'json ok (System.Text.Json)'
+# 書いた後の確かめ (下の塊と同じ。誤りなら例外、警告は行を見て直す)
+if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose(); 'json ok (System.Text.Json。道具が古く、欄は確かめていない)' }
 ```
 
 ```powershell
-# Write・Edit で書いた後の確かめ (読めなければ例外が出る。LineNumber と BytePositionInLine は 0 から数える)
-[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath '<panel.json の絶対パス>')).Dispose()
+# Write・Edit で書いた後の確かめ。pjp hub panel check が誤りと警告を 1 行ずつ出す (誤りなら例外。警告も直す)。道具が古ければ
+# System.Text.Json で読む (読めなければ例外が出る。LineNumber と BytePositionInLine は 0 から数える)
+$file = '<panel.json の絶対パス>'
+if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose(); 'json ok (System.Text.Json。道具が古く、欄は確かめていない)' }
 ```
 
 - 「いま」の text だけを直すときも、上の雛形で `$panel` の節を引いて直す
@@ -205,7 +228,7 @@ Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
    開き、L 行目 (前後も) を見る。生の改行が入ったときは、文字列が L 行目の C 字目の手前で切れ、残りが次の行の頭に続いている
 2. 直前に書き換えた所を戻す。切れた 2 行を 1 行に継ぎ、間を `\n` の 2 字にする (Edit で)。どこを壊したか分からなければ、今の状況で
    全体を Write で書き直す
-3. 上の確かめ (`System.Text.Json`) が通るまで直し、通ったら panel の頭の「読めない」が消えたかを shot で見る (「見た目を確かめる」)。
+3. 上の確かめ (`pjp hub panel check`。道具が古ければ `System.Text.Json`) が通るまで直し、通ったら panel の頭の「読めない」が消えたかを shot で見る (「見た目を確かめる」)。
    panel はファイルが変われば読み直すので、開き直さなくてよい (panel の頭に「見張れない」が出ていれば「開き直す・置き場所を移す」)
 
 ## いつ使うか
@@ -758,7 +781,7 @@ questions と sections は 1 つの panel.json に書く (まとめと問いの 
   `[dotfiles#12](https://github.com/pollenjp/dotfiles/pull/12)` と書く (チケットのあるハブでは、チケットも `[TKT-m](<チケットの URL>)`)。図の caption にはリンクを
   書かない (caption は、panel が URL を確かめてから開く扱いの外)
 - 書く手と、書いた後の確かめは上の「panel.json を壊さない」のとおり (全体を Write で書くか、Edit で直すか、ConvertFrom-Json で読んで
-  直したオブジェクトを `ConvertTo-Json -Depth 20` で書く。sed や regex の置換で書き換えない。書いたら毎回 `System.Text.Json` で読む)
+  直したオブジェクトを `ConvertTo-Json -Depth 20` で書く。sed や regex の置換で書き換えない。書いたら毎回 `pjp hub panel check` で確かめる)
 - 書いたら、herdr-app が誤りを出していないかも見る (`herdr-app status | Out-String` の errors が空か)。panel の中の「読めない」は
   errors に出ないので、JSON の確かめの代わりにならない
 
@@ -1112,7 +1135,9 @@ $panel.updated = $now.ToString('MM\/dd HH:mm')
 $json = $panel | ConvertTo-Json -Depth 20
 [System.Text.Json.JsonDocument]::Parse($json).Dispose()   # 読めなければ例外が出て、下の書き込みまで進まない
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()   # 書いた後も読む (「panel.json を壊さない」)
+# 書いた後の確かめ (「panel.json を壊さない」)
+if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose() }
 "足した: $id"
 ```
 
@@ -1450,6 +1475,7 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 | --- | --- | --- |
 | 子の報告 (`<hc from=…>`) が届いたとき (`prompt`) | 報告の文の GitHub の PR の URL | 文脈に「… から届いた報告の PR が panel (…) の進み具合の木に無い: <repo>#<番号> (<URL>)」と差し込む (止めない)。URL は控え (子の控え `<親のチケット>.tsv` の隣の `<親のチケット>.panel.json`) にも残す |
 | ターンの終わり (`stop`) | 立っている子 (`pjp child ls` の子。片付けた子は見ない) の英字と、子の端末の label `pjp.ticket` のチケット、控えた PR (片付けた子の PR は見ない) | 「panel (…) の進み具合の木 (work の節) に無い: 子 F (TKT-n)・dotfiles#393 (子 F)」の文脈でターンを 1 回続けさせる。同じ漏れでは 2 回目から止めない |
+| ターンの終わり (`stop`) | panel.json の欄 (`pjp hub panel check` と同じ検査。JSON として読めるかも) | 「panel (…) の欄が決まり … と合わない」と、誤り・警告の行 (10 行まで) の文脈でターンを 1 回続けさせる。同じ行では 2 回目から止めない。直して `pjp hub panel check` で確かめる (上の「panel.json を壊さない」) |
 
 - 木にあるとみなすのは、行を持つ節 (`work`・`work` を知らない mod の `flow`・`prs`・`tickets`) の中: 子は行の `id` が英字かチケットの
   ID か、どこかの字に `子 <英字>` (`who` の `子 F · …`)、チケットは行の `id` か字のどこかにその ID、PR は字のどこかに URL か
@@ -1586,7 +1612,7 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
 
 ### 項目を足す (PowerShell の雛形)
 
-消す印を読んで節と項目 (`qa`・`memo`) を外し、`memo` の節を `work` のすぐ下 (無ければ `qa` の下・先頭) に置いて新しい項目を頭に足し、書く前に `System.Text.Json` で確かめる。
+消す印を読んで節と項目 (`qa`・`memo`) を外し、`memo` の節を `work` のすぐ下 (無ければ `qa` の下・先頭) に置いて新しい項目を頭に足し、書く前に `System.Text.Json` で読み、書いた後に `pjp hub panel check` で確かめる (項目の欄は `id`・`label`・`value`・`kind`・`at`・`detail`・`open` だけ。`text` などほかの欄に書いた中身は出ない)。
 
 ```powershell
 # 埋めるもの: <panel.json の絶対パス>・<新しい節の id (通常 memo、×後は memo-2 等)>・<label>・<value (無ければ '')>・<detail (無ければ '')>
@@ -1629,7 +1655,9 @@ $panel.updated = $now.ToString('MM\/dd HH:mm')
 $json = $panel | ConvertTo-Json -Depth 20
 [System.Text.Json.JsonDocument]::Parse($json).Dispose()
 Set-Content -LiteralPath $file -Value $json -Encoding utf8NoBOM
-[System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose()
+# 書いた後の確かめ (「panel.json を壊さない」)
+if ((pjp hub --help | Out-String).Contains('pjp hub panel check')) { pjp hub panel check $file | Out-String; if ($LASTEXITCODE -ne 0) { throw "panel.json の欄に誤り (上の行を直す)" } }
+else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $file)).Dispose() }
 "足した: $id"
 ```
 

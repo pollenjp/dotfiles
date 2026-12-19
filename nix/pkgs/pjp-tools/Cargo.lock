@@ -69,6 +69,7 @@ name = "pjp-hc-child"
 version = "0.1.0"
 dependencies = [
  "pjp-core",
+ "pjp-panel-schema",
  "serde_json",
  "toml",
 ]
@@ -79,8 +80,16 @@ version = "0.1.0"
 dependencies = [
  "pjp-core",
  "pjp-hc-child",
+ "pjp-panel-schema",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "pjp-panel-schema"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

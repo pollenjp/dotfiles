@@ -20,6 +20,7 @@ publish = false
 [workspace.dependencies]
 pjp-core = { path = "crates/pjp-core" }
 pjp-hc-child = { path = "crates/pjp-hc-child" }
+pjp-panel-schema = { path = "crates/pjp-panel-schema" }
 libc = "0.2.191"
 # preserve_order: object のキーを書いた順に持つ (出力の順と、エラーに並べる名前の順を書いた順に合わせる。入る indexmap 2.14.2 は
 # 2026-09-05、foldhash 0.2.0 は 2025-08-23 の公開)
