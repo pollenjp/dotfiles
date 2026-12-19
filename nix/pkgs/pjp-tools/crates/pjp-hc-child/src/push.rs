@@ -1,0 +1,634 @@
+//! ハブの panel の正本 (ハブの会話が書く `<scratchpad>/hub-panel/panel.json`) を、出し先ごとに変えて出す (dotfiles-private の spec
+//! `2026-12-20-hub-panel-push-design.md`)。入口は `pjp mark panel '<正本>'` (`pjp hub panel push` も同じ道具を打つ) と、ターンの終わりの
+//! `pjp mark hook stop`。
+//!
+//! 1. 正本を読んで確かめる (`pjp hub panel check` と同じ検査。crate `pjp-panel-schema`)。JSON として読めない・誤りがあれば、どこにも出さずに
+//!    終了コード 1 (警告は出して進む)
+//! 2. 進み具合の木に、道具が機械で引ける子と PR のうち木に無い行を足す ([`tree`]。材料は Orca なら Orca の worktree、hc なら子の控え)。
+//!    `updated` を今 (JST の `MM/DD HH:MM`) にし、`version` が無ければ 1 にする
+//! 3. 出し先ごとに図の参照を直して出す ([`figures`]):
+//!    - herdr-app の panel (hc の端末で panel を使えるとき): 写し `<正本のフォルダ>/herdr-app/panel.json` を書く (mod は写しを読む)。
+//!      図は herdr-app の home の `pjp-hub-panel-media/push/<正本の鍵>/` へ写す
+//!    - cc-pages (session id があるとき): `cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>` ([`ccpages`])
+//! 4. 正本ごとの控え ([`record`]) に、出し先ごとの指紋・`panel` の無い cc-pages の印・正本の木に出た子と PR (`seen`) を残す
+//!
+//! hook は指紋の同じ出し先に出し直さず、どう失敗しても 0 で終える (呼ぶ側の決まり)。道具は正本を書き換えない (書き手は 1 つ)。
+
+pub mod ccpages;
+pub mod figures;
+pub mod record;
+pub mod tree;
+
+#[cfg(test)]
+mod tests;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use pjp_core::herdr::{PANEL_MEDIA, panel_blocker, panel_copy_of};
+use pjp_core::text::decode_text;
+use pjp_core::{Error, Result, exit};
+use pjp_panel_schema::{Level, check_text};
+use serde_json::{Value, json};
+
+use crate::hc::{Hc, Runner, label_of};
+use crate::mark::panel::Kids;
+use crate::mark::{LABEL_PANEL, LABEL_TICKET};
+use ccpages::Published;
+use record::Record;
+
+/// 控えの出し先の名前。
+const HERDR: &str = "herdr";
+const CC_PAGES: &str = "ccPages";
+
+/// herdr-app の panel の写しを書くか。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum App {
+    /// 書く (herdr-app の home)。
+    Write(PathBuf),
+    /// 書かない (わけを出力に出す)。
+    Skip(String),
+    /// 書かない (Orca の会話など、herdr-app の panel の無い会話。出力にも出さない)。
+    Off,
+}
+
+/// どこへどう出すか。
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub app: App,
+    /// 前の形の図 (herdr-app の home の図のフォルダ・`mods/`) を探す herdr-app の home。
+    pub home: Option<PathBuf>,
+    /// cc-pages の session id (無ければ、出さないわけ)。
+    pub session: std::result::Result<String, String>,
+    /// 進み具合の木の材料 (None は木を足さない)。
+    pub tree: Option<tree::Material>,
+}
+
+/// 正本を読んで確かめる (`pjp hub panel check` と同じ検査)。誤りと警告の行を `out` に出し、誤りがあれば「出さない」の行も出して None。
+pub fn read_source(source: &Path, out: &mut dyn Write) -> Result<Option<Value>> {
+    let bytes = std::fs::read(source)
+        .map_err(|e| Error::io(format!("{} を読めません", source.display()), &e))?;
+    let text = decode_text(&bytes);
+    let problems = check_text(&text);
+    for p in &problems {
+        let _ = writeln!(out, "{p}");
+    }
+    let errors = problems.iter().filter(|p| p.level == Level::Error).count();
+    if errors > 0 {
+        let _ = writeln!(
+            out,
+            "出さない: {} に誤りが {errors} 件 (直して打ち直す。欄の意味は mod の main.js の頭のコメント。pjp-hc-hub の references/panel.md の「panel.json を壊さない」)",
+            source.display()
+        );
+        return Ok(None);
+    }
+    serde_json::from_str(&text).map(Some).map_err(|e| {
+        Error::failure(format!(
+            "{} を JSON として読めません ({e})",
+            source.display()
+        ))
+    })
+}
+
+/// 確かめた正本 `panel` を出す。`force` が false (hook) なら、前に出した中身と指紋の同じ出し先には出さない。終了コード (出し先の失敗は 1)。
+pub fn publish(
+    r: &dyn Runner,
+    source: &Path,
+    mut panel: Value,
+    plan: &Plan,
+    force: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let dir = source.parent().unwrap_or(source);
+    let key = figures::source_key(source, r.windows());
+    let mut rec = Record::load(r, &key);
+    rec.set_file(&source.to_string_lossy());
+
+    if let Some(mat) = &plan.tree {
+        let mut mat = mat.clone();
+        if mat.hub.get("title").is_none() {
+            let topic = topic(
+                panel["title"].as_str().unwrap_or_default(),
+                mat.hub.get("id").and_then(Value::as_str),
+            );
+            mat.hub.insert("title".to_owned(), json!(topic));
+        }
+        let mut seen = rec.seen();
+        let (grafted, added) = tree::graft(panel, &mat, &mut seen, &mut |p| tree::pr_row(r, p));
+        panel = grafted;
+        rec.set_seen(&seen);
+        for a in &added {
+            let _ = writeln!(out, "木に足した: {a}");
+        }
+    }
+    if panel.get("version").is_none_or(Value::is_null) {
+        panel["version"] = json!(1);
+    }
+    let t = r.now()?.to_jst();
+    panel["updated"] = json!(format!(
+        "{:02}/{:02} {:02}:{:02}",
+        t.month, t.day, t.hour, t.minute
+    ));
+    let at = t.iso_minutes();
+
+    let figs = figures::load(&panel, dir, plan.home.as_deref());
+    for f in &figs {
+        if let Some(p) = &f.problem {
+            let _ = writeln!(out, "図: {p}");
+        }
+    }
+    let fp = fingerprint(&panel, &figs);
+    let mut code = exit::OK;
+
+    match &plan.app {
+        App::Write(home) => {
+            let copy = panel_copy_of(source);
+            let same = rec.fingerprint(HERDR).is_some_and(|(f, _)| f == fp) && copy.is_file();
+            if !force && same {
+                let _ = writeln!(out, "herdr-app: 変わっていない ({})", copy.display());
+            } else {
+                match write_app(&panel, &figs, home, &key, &copy) {
+                    Ok((wrote, n)) => {
+                        rec.set_sent(HERDR, &fp, &at, None);
+                        let what = if wrote {
+                            "写した"
+                        } else {
+                            "写した (中身は前と同じ)"
+                        };
+                        let _ = writeln!(out, "herdr-app: {} に{what} (図 {n})", copy.display());
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "!! herdr-app の写しを書けない: {e}");
+                        code = exit::FAILURE;
+                    }
+                }
+            }
+        }
+        App::Skip(why) => {
+            let _ = writeln!(out, "herdr-app: 出さない ({why})");
+        }
+        App::Off => {}
+    }
+
+    let mut url = None;
+    match &plan.session {
+        Err(why) => {
+            let _ = writeln!(err, "note: cc-pages には出さない ({why})");
+        }
+        Ok(session) => match ccpages::bin(r) {
+            None => {
+                let _ = writeln!(err, "note: cc-pages が PATH に無い。cc-pages には出さない");
+            }
+            Some(bin) => {
+                let stamp = ccpages::binary_stamp(&bin);
+                let same = rec
+                    .fingerprint(CC_PAGES)
+                    .is_some_and(|(f, s)| f == fp && s == Some(session.as_str()));
+                if !force && rec.cc_pages_missing() == Some(stamp.as_str()) {
+                    // 前に panel のサブコマンドが無いと分かった cc-pages のまま (入れ替わるまで打たない)
+                } else if !force && same {
+                    let _ = writeln!(out, "cc-pages: 変わっていない (session {session})");
+                } else {
+                    let cc = figures::to_cc(&panel, &figs);
+                    match ccpages::publish(r, session, &cc, dir) {
+                        Ok(Published::Url(u)) => {
+                            rec.set_sent(CC_PAGES, &fp, &at, Some(session));
+                            rec.set_cc_pages_missing(None);
+                            let _ = writeln!(out, "cc-pages: 出した (session {session})");
+                            url = u;
+                        }
+                        Ok(Published::Missing(why)) => {
+                            rec.set_cc_pages_missing(Some(&stamp));
+                            let _ = writeln!(err, "note: {why}。cc-pages には出さない");
+                        }
+                        Err(e) => {
+                            let _ = writeln!(err, "!! {e}");
+                            code = exit::FAILURE;
+                        }
+                    }
+                }
+            }
+        },
+    }
+    if let Err(e) = rec.save(r, &key) {
+        let _ = writeln!(err, "note: 正本の控えを書けない ({e})");
+    }
+    if let Some(u) = url {
+        let _ = writeln!(out, "{u}");
+    }
+    Ok(code)
+}
+
+/// 出し直すかを決める指紋 (出す中身から `updated` を除いた JSON と、図の中身の指紋)。
+fn fingerprint(panel: &Value, figs: &[figures::Figure]) -> String {
+    let mut v = panel.clone();
+    if let Some(m) = v.as_object_mut() {
+        m.remove("updated");
+    }
+    let text = format!("{v}\n{}", figures::digest(figs));
+    figures::hex(figures::fnv64(text.as_bytes()))
+}
+
+/// herdr-app の写しを書く (図を写してから写しを書き、写しの指さない図をフォルダから消す)。(書いたか, 写しの指す図の数)。
+fn write_app(
+    panel: &Value,
+    figs: &[figures::Figure],
+    home: &Path,
+    key: &str,
+    copy: &Path,
+) -> Result<(bool, usize)> {
+    let media = home.join(PANEL_MEDIA);
+    let (v, names) = figures::to_app(panel, figs, &media, key)?;
+    let mut text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string());
+    text.push('\n');
+    let wrote = figures::write_if_changed(copy, &text)?;
+    figures::prune(&figures::folder(&media, key), &names);
+    Ok((wrote, names.len()))
+}
+
+/// 根の行の題: panel の title から頭のチケットを除いたもの (空なら `この会話`)。
+fn topic(title: &str, ticket: Option<&str>) -> String {
+    let t = title.trim();
+    let t = ticket
+        .and_then(|id| t.strip_prefix(id))
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        .map_or(t, str::trim);
+    if t.is_empty() {
+        "この会話".to_owned()
+    } else {
+        t.to_owned()
+    }
+}
+
+/// hc の端末の会話の Plan。herdr-app の panel を使えれば写しを書き、木の材料は端末 `id` (この会話) の子の控え (`term` が None なら木を
+/// 足さない。`ask_hc` が false なら、子のチケットは控えのファイルにあるものだけ。hook は木の漏れの比べの後に打つので、hc を打ち直さない)。
+pub fn plan_hc(
+    r: &dyn Runner,
+    id: &str,
+    term: Option<&Value>,
+    session: std::result::Result<String, String>,
+    ask_hc: bool,
+    note: &mut dyn FnMut(&str),
+) -> Plan {
+    let home = r.herdr_app_home();
+    let app = match panel_blocker(home.as_deref(), &|name| r.which(name).is_some()) {
+        None => home.clone().map_or_else(
+            || App::Skip("herdr-app の home が分からない".to_owned()),
+            App::Write,
+        ),
+        Some(why) => App::Skip(why),
+    };
+    let tree = term.and_then(|term| {
+        Kids::gather(r, id, term, note, ask_hc).map(|k| {
+            k.save(note);
+            k.material(label_of(term, LABEL_TICKET))
+        })
+    });
+    Plan {
+        app,
+        home,
+        session,
+        tree,
+    }
+}
+
+/// session id (`--session` → `CLAUDE_CODE_SESSION_ID`) を、出さないわけつきで。使えない字は Err。
+fn session_of(r: &dyn Runner, given: Option<&str>) -> Result<std::result::Result<String, String>> {
+    Ok(ccpages::session_id(r, given)?.ok_or_else(|| {
+        "session id が無い (Claude Code の Bash・PowerShell の tool から打つか、--session <id> を渡す)".to_owned()
+    }))
+}
+
+/// 正本のパスを確かめる (絶対パス・制御文字が無い・ファイルがある)。
+fn check_source(path: &str) -> Result<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::config("パスに改行などの制御文字を入れない"));
+    }
+    let p = PathBuf::from(trimmed);
+    if !p.is_absolute() {
+        return Err(Error::config(format!(
+            "panel.json は絶対パスで渡す: {trimmed}"
+        )));
+    }
+    if !p.is_file() {
+        return Err(Error::config(format!(
+            "panel.json がありません: {trimmed} (先に panel.json を書いてから打つ)"
+        )));
+    }
+    Ok(p)
+}
+
+/// `pjp mark panel '<正本>' [--terminal <t>] [--session <id>]` (hc の端末): 端末 `target` に label `pjp.panel` (正本) を付けて
+/// (同じなら付け直さない) から出す。
+pub fn mark_hc(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    target: &str,
+    path: &str,
+    session: Option<&str>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let source = check_source(path)?;
+    let session = session_of(r, session)?;
+    let shown = source.to_string_lossy().into_owned();
+    let term = hc.get(target)?;
+    if term
+        .as_ref()
+        .and_then(|t| label_of(t, LABEL_PANEL))
+        .map(str::trim)
+        != Some(shown.as_str())
+    {
+        hc.label(target, &[format!("{LABEL_PANEL}={shown}")])?;
+        let _ = writeln!(out, "{target}: label {LABEL_PANEL}={shown} を付けた");
+    }
+    let this = r.env("HC_TERMINAL_ID");
+    let mut note = |msg: &str| {
+        let _ = writeln!(err, "note: {msg}");
+    };
+    let Some(panel) = read_source(&source, out)? else {
+        return Ok(exit::FAILURE);
+    };
+    // 木の材料は、この会話 (この端末) の子の控え (ほかの端末の label を付けたときは木を足さない)
+    let own = this.as_deref() == Some(target);
+    let plan = plan_hc(
+        r,
+        target,
+        term.as_ref().filter(|_| own),
+        session,
+        true,
+        &mut note,
+    );
+    old_form_note(&source, err);
+    publish(r, &source, panel, &plan, true, out, err)
+}
+
+/// 前の形 (mod が正本を直に読むペイン) で開いた会話なら、開き直しを勧める (控え `hub-panel-panes.json` の file が正本のとき)。
+fn old_form_note(source: &Path, err: &mut dyn Write) {
+    let Some(panes) = source
+        .parent()
+        .and_then(Path::parent)
+        .map(|s| s.join("hub-panel-panes.json"))
+    else {
+        return;
+    };
+    let file = std::fs::read(&panes)
+        .ok()
+        .and_then(|b| serde_json::from_str::<Value>(&decode_text(&b)).ok())
+        .and_then(|v| v["file"].as_str().map(str::to_owned));
+    if file
+        .is_some_and(|f| pjp_core::paths::same_path(&f, &source.to_string_lossy(), cfg!(windows)))
+    {
+        let _ = writeln!(
+            err,
+            "note: panel のまとめのペインは前の形 (正本を直に読む)。fig/ の図はそのペインに出ない。pjp hub panel open --scratchpad '<scratchpad>' で写しのペインに開き直す"
+        );
+    }
+}
+
+/// `pjp mark panel --clear [--terminal <t>] [--session <id>]` (hc の端末): label を外し、cc-pages の panel を消す。
+pub fn clear_hc(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    target: &str,
+    session: Option<&str>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    hc.label(target, &[format!("{LABEL_PANEL}=")])?;
+    let _ = writeln!(out, "{target}: label {LABEL_PANEL} を外した");
+    if let Some(session) = ccpages::session_id(r, session)? {
+        clear_cc_pages(r, &session, out, err)?;
+    }
+    Ok(exit::OK)
+}
+
+fn clear_cc_pages(
+    r: &dyn Runner,
+    session: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
+    match ccpages::clear(r, session)? {
+        Published::Url(_) => {
+            let _ = writeln!(out, "cc-pages の panel を消した (session {session})");
+        }
+        Published::Missing(why) => {
+            let _ = writeln!(err, "note: {why}。cc-pages の panel は消していない");
+        }
+    }
+    Ok(())
+}
+
+// ---- Orca ----
+
+/// Orca の session ごとの控え (`<state>/orca-panel/<session id>.json`。`file` に正本)。Orca の hook が session id から正本を引く。
+fn orca_record(r: &dyn Runner, session: &str) -> Result<PathBuf> {
+    Ok(r.state_dir()?
+        .join("orca-panel")
+        .join(format!("{session}.json")))
+}
+
+fn orca_remembered(r: &dyn Runner, session: &str) -> Option<PathBuf> {
+    let p = orca_record(r, session).ok()?;
+    let v: Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+    v["file"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+fn orca_remember(r: &dyn Runner, session: &str, file: &Path) -> Result<()> {
+    let p = orca_record(r, session)?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::io(format!("{} を作れません", dir.display()), &e))?;
+    }
+    let v = json!({"file": file.to_string_lossy()});
+    std::fs::write(&p, format!("{v:#}\n"))
+        .map_err(|e| Error::io(format!("{} に書けません", p.display()), &e))
+}
+
+fn orca_forget(r: &dyn Runner, session: &str) -> Result<()> {
+    let p = orca_record(r, session)?;
+    match std::fs::remove_file(&p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(format!("{} を消せません", p.display()), &e)),
+    }
+}
+
+/// Orca の会話の Plan (herdr-app の panel は無い。木の材料は Orca の worktree)。
+fn plan_orca(r: &dyn Runner, session: std::result::Result<String, String>) -> Result<Plan> {
+    let orca = crate::orca::Orca::new(r)?;
+    let tree = crate::orca::panel::material(r, &orca)?;
+    Ok(Plan {
+        app: App::Off,
+        home: r.herdr_app_home(),
+        session,
+        tree: Some(tree),
+    })
+}
+
+/// `pjp mark panel '<正本>' [--session <id>]`・`pjp mark panel --clear [--session <id>]` (Orca の会話)。
+pub fn mark_orca(
+    r: &dyn Runner,
+    positionals: &[String],
+    clear: bool,
+    session: Option<&str>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let session = session_of(r, session)?;
+    if clear {
+        if !positionals.is_empty() {
+            return Err(Error::config("--clear にパスは渡さない"));
+        }
+        let Ok(session) = session else {
+            let _ = writeln!(err, "note: session id が無いので、消すものが無い");
+            return Ok(exit::OK);
+        };
+        orca_forget(r, &session)?;
+        let _ = writeln!(out, "panel の控えを消した (session {session})");
+        clear_cc_pages(r, &session, out, err)?;
+        return Ok(exit::OK);
+    }
+    let [path] = positionals else {
+        return Err(Error::config(
+            "panel.json の絶対パスを 1 つ渡す (pjp mark panel '<panel.json の絶対パス>')",
+        ));
+    };
+    let source = check_source(path)?;
+    let Some(panel) = read_source(&source, out)? else {
+        return Ok(exit::FAILURE);
+    };
+    let session = match session {
+        Ok(s) => s,
+        Err(why) => {
+            // Orca の会話の出し先は cc-pages だけ
+            let _ = writeln!(err, "note: cc-pages には出さない ({why})。panel は出さない");
+            return Ok(exit::OK);
+        }
+    };
+    orca_remember(r, &session, &source)?;
+    let plan = match plan_orca(r, Ok(session.clone())) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "warning: 進み具合の木を引けない ({e})。panel.json の中身だけで出す"
+            );
+            Plan {
+                app: App::Off,
+                home: r.herdr_app_home(),
+                session: Ok(session),
+                tree: None,
+            }
+        }
+    };
+    publish(r, &source, panel, &plan, true, out, err)
+}
+
+// ---- hook ----
+
+/// `pjp mark hook stop` (hc の端末): label `pjp.panel` の正本を、前に出した時から変わった出し先にだけ出し直す。誤りのある正本は出さない
+/// (欄の検査の知らせに任せる)。失敗は note に 1 行。`session` は Claude Code の形の hook の入力の session id。
+pub fn hook_hc(
+    r: &dyn Runner,
+    id: &str,
+    term: &Value,
+    session: Option<&str>,
+    note: &mut dyn FnMut(&str),
+) {
+    let Some(path) = label_of(term, LABEL_PANEL)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    else {
+        return;
+    };
+    let source = PathBuf::from(path);
+    if !source.is_file() {
+        return;
+    }
+    let session = match session.filter(|s| ccpages::valid_session(s)) {
+        Some(s) => Ok(s.to_owned()),
+        None => Err("session id が無い".to_owned()),
+    };
+    // 誤りのある正本は出さない (欄の検査の知らせ (mark/panel.rs の on_stop_check) に任せる)
+    let Ok(Some(panel)) = read_source(&source, &mut std::io::sink()) else {
+        return;
+    };
+    let plan = plan_hc(r, id, Some(term), session, false, note);
+    rerun(r, &source, panel, &plan, note);
+}
+
+/// `pjp mark hook stop` (Orca の会話): session ごとの控えのある会話だけ、正本を出し直す (木は毎回引き直し、変わっていれば出す)。
+pub fn hook_orca(r: &dyn Runner, input: &Value, err: &mut dyn Write) {
+    let mut note = |msg: &str| {
+        let _ = writeln!(err, "pjp mark hook stop (Orca): {msg}");
+    };
+    let Some(session) = input["session_id"]
+        .as_str()
+        .filter(|s| ccpages::valid_session(s))
+    else {
+        note("hook の JSON に session_id が無いので何もしない");
+        return;
+    };
+    let Some(source) = orca_remembered(r, session) else {
+        // panel を出していない会話 (控えが無い)
+        return;
+    };
+    let panel = match read_source(&source, &mut std::io::sink()) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            note(&format!(
+                "{} に誤りがあるので出し直さない",
+                source.display()
+            ));
+            return;
+        }
+        Err(e) => {
+            note(&format!("{e}。何もしない"));
+            return;
+        }
+    };
+    let Some(bin) = ccpages::bin(r) else {
+        return;
+    };
+    let key = figures::source_key(&source, r.windows());
+    if Record::load(r, &key).cc_pages_missing() == Some(ccpages::binary_stamp(&bin).as_str()) {
+        // 前に panel のサブコマンドが無いと分かった cc-pages のまま (入れ替わるまで、orca と gh も引かない)
+        return;
+    }
+    let plan = match plan_orca(r, Ok(session.to_owned())) {
+        Ok(p) => p,
+        Err(e) => {
+            note(&format!("進み具合の木を引けない ({e})。何もしない"));
+            return;
+        }
+    };
+    rerun(r, &source, panel, &plan, &mut note);
+}
+
+/// hook の出し直し (出力は捨て、失敗だけを note に 1 行)。
+fn rerun(r: &dyn Runner, source: &Path, panel: Value, plan: &Plan, note: &mut dyn FnMut(&str)) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    match publish(r, source, panel, plan, false, &mut out, &mut err) {
+        Ok(code) if code == exit::OK => {}
+        Ok(_) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&err),
+                String::from_utf8_lossy(&out)
+            );
+            let line = text
+                .lines()
+                .find(|l| l.starts_with("!!") || l.starts_with("出さない"))
+                .unwrap_or("出せなかった");
+            note(&format!("panel を出し直せない: {line}"));
+        }
+        Err(e) => note(&format!("panel を出し直せない: {e}")),
+    }
+}

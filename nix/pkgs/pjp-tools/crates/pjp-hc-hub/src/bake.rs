@@ -456,7 +456,11 @@ fn stamp(now: &JstDateTime) -> String {
 /// 節の src (とミニ絵のパス) を図のパスにする。正本の形 (panel.json のフォルダからの相対パス。`fig/x.svg`) のファイルが panel.json の
 /// フォルダにあればそれ、無ければ前の形 (mod の `imagePath` と同じく `pjp-hub-panel-media/` からの相対パス。`mods/` で始まれば home から)。
 /// 絶対パス・`..`・URL は断る。
-pub fn figure_path(panel_dir: &Path, home: &Path, src: &str) -> std::result::Result<PathBuf, String> {
+pub fn figure_path(
+    panel_dir: &Path,
+    home: &Path,
+    src: &str,
+) -> std::result::Result<PathBuf, String> {
     if src.is_empty() {
         return Err("src が空です".to_owned());
     }

@@ -173,7 +173,9 @@ mod tests {
         let source = Path::new("/s/hub-panel/panel.json");
         assert_eq!(
             panel_copy_of(source),
-            Path::new("/s/hub-panel").join("herdr-app").join("panel.json")
+            Path::new("/s/hub-panel")
+                .join("herdr-app")
+                .join("panel.json")
         );
         assert_eq!(
             panel_copy_of(Path::new("/s/x/other.json")),

@@ -12,9 +12,11 @@
 //! pjp mark unfinished [--terminal <t> | --checkout <パス>] pjp.finished を外す
 //! pjp mark show [<t>]                                      端末の印 (と、その端末と子孫の解説動画の印) を出す
 //! pjp mark video start|done|stop|watched …                 解説動画を作っている間・見ていない間の印 (mark/video.rs)
-//! pjp mark panel '<panel.json>' [--terminal <t>]           pjp.panel=<パス> を付ける (ハブが panel のまとめを開いたとき。hook が
-//!                                                          panel の木の漏れを比べる先。mark/panel.rs)
-//! pjp mark panel --clear [--terminal <t>]                  pjp.panel を外す
+//! pjp mark panel '<panel.json>' [--terminal <t>] [--session <id>]
+//!                                                          pjp.panel=<正本のパス> を付け、正本を herdr-app の写しと cc-pages に出す
+//!                                                          (push.rs。`pjp hub panel push` もこれを打つ。hook が panel の木の漏れを
+//!                                                          比べ、出し忘れた正本を出し直す先。mark/panel.rs)
+//! pjp mark panel --clear [--terminal <t>] [--session <id>] pjp.panel を外し、cc-pages の panel を消す
 //! pjp mark hook prompt|stop                                Claude Code の UserPromptSubmit・Stop の hook (mark/hook.rs。panel を開いて
 //!                                                          いない会話に開かせるのは mark/panel_open.rs)
 //! ```
@@ -60,9 +62,10 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark video watched ['<名前>'] [--all] [--terminal <t>]
                                                             見た動画の印を、この端末と子孫から探して外す (細部は
                                                             pjp mark video --help)
-  pjp mark panel '<panel.json の絶対パス>' [--terminal <t>]  panel (herdr-app の mod pjp-hub-panel) の panel.json の置き場所
-                                                            pjp.panel=<パス> を付ける (ハブが panel のまとめを開いた・開き直したとき)
-  pjp mark panel --clear [--terminal <t>]                   pjp.panel を外す
+  pjp mark panel '<panel.json の絶対パス>' [--terminal <t>] [--session <id>]
+                                                            panel の正本 (ハブの会話が書く panel.json) の置き場所 pjp.panel=<パス> を
+                                                            付け、正本を出す (pjp hub panel push と同じ。下の「panel を出す」)
+  pjp mark panel --clear [--terminal <t>] [--session <id>]  pjp.panel を外し、cc-pages の panel を消す
   pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
                                                             ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる。
                                                             子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる。
@@ -71,7 +74,9 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。pjp.asked が残っていれば 1 回だけ
                                                             ターンを続けさせ、answered か asking を打たせる (2 回目は外す)。panel の木に
                                                             無い子・子のチケット・控えた PR があれば、同じ漏れでは 1 回だけ続けさせる。
-                                                            panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる
+                                                            panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる。
+                                                            pjp.panel の正本が前に出した時から変わっていれば、出し直す (誤りのある
+                                                            正本は出さない。ターンは止めない)
 
 端末を省くとこの端末 ($HC_TERMINAL_ID)。--checkout はこのマシンの端末のうち、cwd がそのパスの下のもの全部。
 名前は '<主題>' (ハブ。チケットがあれば 'TKT-n <主題>' と ID を頭に) の形。印 (❓・🌱・🌳・🔄・👀・🗑️・🎬) で始めない。
@@ -90,16 +95,23 @@ pjp-spaces が status から出すので打たない。
 hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で終える (失敗は stderr。ハブの .claude/settings.json が
 'pjp mark hook prompt; exit 0' の形で登録する)。子の報告 (<hc from=…>)・裏の作業の知らせ (<task-notification>) では外さない。
 
+panel を出す (panel '<正本>'。hc の端末でも Orca の会話でも同じ): 正本を読んで確かめ (pjp hub panel check と同じ検査。JSON として読めない・
+誤りがあれば、どこにも出さずに終了コード 1。警告は出して進む)、進み具合の木に、道具が引ける子と PR のうち木に無い行を足し (出す中身に
+だけ。正本は書き換えない。hc は子の控えの立っている子と子の報告から控えた PR、Orca は子の Orca の worktree と結んだ PR。正本の木に一度
+出た子と PR は、外されても足し直さない)、出し先ごとに出す:
+- herdr-app の panel (hc の端末で herdr-app の panel を使えるとき): 写し <正本のフォルダ>/herdr-app/panel.json を書く (mod は写しを読む)。
+  正本のフォルダの図 (fig/x.svg) は herdr-app の home の pjp-hub-panel-media/push/<正本の鍵>/<中身の指紋>-<名前> へ写して指し直す
+- cc-pages (session id があるとき。既定は CLAUDE_CODE_SESSION_ID): cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>。
+  最後の行に会話のトップの URL。cc-pages が無い・panel のサブコマンドが無い・session id が無いときは note を出して飛ばす
+足した木の行は「木に足した: …」、写せない図は「図: …」の行で出す。出し先が落ちたら終了コード 1。
+
 Orca の会話 (ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い) では、hc の label の代わりに orca worktree set を打つ: name → --display-name、
 asking → --comment '答え待ち: <要旨>'、answered → --comment ''、finished → --workspace-status completed --comment ''、
 unfinished → --workspace-status in-progress、show は Orca の worktree の名前・状態・コメント。--checkout <パス> は、orca worktree list の
 path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・video は使わない (video は何もしない)。
-panel '<panel.json の絶対パス>' [--session <id>] は、label の代わりに cc-pages の会話のトップ (/s/<session id>/) に panel を出す:
-panel.json の type work の節を、子の Orca の worktree と子に結んだ PR (orca reference list・gh pr view) から引いた進み具合の木に
-差し替え、cc-pages panel --session <id> --stdin --base-dir <panel.json のフォルダ> を打つ (session id の既定は CLAUDE_CODE_SESSION_ID)。
-panel.json のパスを控え、最後の行に会話のトップの URL を出す。cc-pages が無い・panel のサブコマンドが無いときは出さずに note を出して 0。
-panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の panel を同じ形で出し直す (失敗しても黙って 0。
-Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は何もしない。
+panel '<panel.json の絶対パス>' [--session <id>] は label を付けず、上の「panel を出す」の cc-pages だけに出し、正本のパスを session ごとに
+控える。panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の正本を、木を引き直して出し直す (前に
+出した中身と同じなら出さない。失敗しても黙って 0。Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は何もしない。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。
@@ -114,8 +126,9 @@ pub const LABEL_ASKING: &str = "pjp.asking";
 /// 答えが届いた問いの要旨 (spec `2026-11-19-hub-asking-hook-design.md` の §4.1)。答えが届くと hook (`pjp mark hook prompt`) が
 /// pjp.asking から移し、asking・answered と、ターンの終わりの hook (`pjp mark hook stop`) が外す。pjp-spaces は読まない。
 pub const LABEL_ASKED: &str = "pjp.asked";
-/// panel (herdr-app の mod pjp-hub-panel) の panel.json の絶対パス。ハブが panel のまとめを開いたときに `pjp mark panel` で付け、
-/// hook (`pjp mark hook prompt|stop`) が panel の木の漏れを比べる先 (mark/panel.rs)。pjp-spaces は読まない。
+/// panel の正本 (ハブの会話が書く panel.json) の絶対パス。ハブが panel のまとめを開いたとき (`pjp hub panel open`) と正本を出したとき
+/// (`pjp mark panel`) に付き、hook (`pjp mark hook prompt|stop`) が panel の木の漏れと欄を比べ、出し忘れた正本を出し直す先 (mark/panel.rs・
+/// push.rs)。mod のペインが読む写しではない。pjp-spaces は読まない。
 pub const LABEL_PANEL: &str = "pjp.panel";
 /// panel のまとめを開いていない会話に、開くよう知らせた hook (`prompt`・`stop` をカンマでつなぐ。mark/panel_open.rs)。同じ hook
 /// からは二度と知らせない。pjp-spaces は読まない。
@@ -160,7 +173,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         },
         "panel" => Spec {
             flags: &["--clear"],
-            values: &["--terminal"],
+            values: &["--terminal", "--session"],
         },
         "finished" | "unfinished" => Spec {
             flags: &[],
@@ -214,16 +227,14 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 Some(t) => t.to_owned(),
                 None => this_id(r)?,
             };
-            let path = match (p.positionals.as_slice(), p.flag("--clear")) {
-                ([], true) => None,
-                ([path], false) => Some(path.as_str()),
-                _ => {
-                    return Err(Error::config(
-                        "panel.json の絶対パスを 1 つ渡す (pjp mark panel '<panel.json>')。外すなら pjp mark panel --clear",
-                    ));
-                }
-            };
-            set_panel(&hc, &target, path, out)
+            let session = p.value("--session")?;
+            match (p.positionals.as_slice(), p.flag("--clear")) {
+                ([], true) => crate::push::clear_hc(r, &hc, &target, session, out, err),
+                ([path], false) => crate::push::mark_hc(r, &hc, &target, path, session, out, err),
+                _ => Err(Error::config(
+                    "panel.json の絶対パスを 1 つ渡す (pjp mark panel '<panel.json>')。外すなら pjp mark panel --clear",
+                )),
+            }
         }
         "answered" => {
             if !p.positionals.is_empty() {
@@ -646,33 +657,6 @@ fn unset_asking(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
             "{target}: 答えが届いた問いの控えを外した ({LABEL_ASKED}={old})"
         );
     }
-    Ok(exit::OK)
-}
-
-/// panel.json の置き場所の印 `pjp.panel` を付ける (None なら外す)。パスは絶対パスで、ファイルがあること。
-fn set_panel(hc: &Hc<'_>, target: &str, path: Option<&str>, out: &mut dyn Write) -> Result<u8> {
-    let Some(path) = path else {
-        hc.label(target, &[format!("{LABEL_PANEL}=")])?;
-        let _ = writeln!(out, "{target}: label {LABEL_PANEL} を外した");
-        return Ok(exit::OK);
-    };
-    let trimmed = path.trim();
-    if trimmed.chars().any(char::is_control) {
-        return Err(Error::config("パスに改行などの制御文字を入れない"));
-    }
-    let absolute = Path::new(trimmed).is_absolute();
-    if !absolute {
-        return Err(Error::config(format!(
-            "panel.json は絶対パスで渡す: {trimmed}"
-        )));
-    }
-    if !Path::new(trimmed).is_file() {
-        return Err(Error::config(format!(
-            "panel.json がありません: {trimmed} (先に panel.json を書いてから打つ)"
-        )));
-    }
-    hc.label(target, &[format!("{LABEL_PANEL}={trimmed}")])?;
-    let _ = writeln!(out, "{target}: label {LABEL_PANEL}={trimmed} を付けた");
     Ok(exit::OK)
 }
 

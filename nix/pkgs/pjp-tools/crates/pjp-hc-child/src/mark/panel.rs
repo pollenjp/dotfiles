@@ -4,8 +4,9 @@
 //! `references/panel.md` の「チケット・進み具合・PR」)。書き忘れを人の注意に頼らないよう、hook が手元で引けるものだけで
 //! 照らし合わせる (gh も Notion も引かない)。
 //!
-//! - panel.json の置き場所: この端末の label `pjp.panel` (panel のまとめを開いたときに `pjp mark panel '<panel.json>'` が付ける)。
+//! - panel.json の置き場所: この端末の label `pjp.panel` (panel の正本。`pjp hub panel open` と `pjp mark panel '<panel.json>'` が付ける)。
 //!   label が無い・ファイルが無い会話 (panel を開いていないハブ・子・ハブの外) では何もしない
+//! - 同じ材料 (立っている子・子のチケット・控えた PR。[`Kids`]) を、正本を出す道具 (push.rs) が木に足す行に使う
 //! - 子: この会話の子の控え (`<state>/pjp/children/<親のチケット>.tsv`。`pjp child ls` と同じ) の、立っている (live の) 子。
 //!   片付けた子は見ない。子のチケットは子の端末の label `pjp.ticket` (引けたら控えのファイルに残し、次から hc を打たない)
 //! - PR: 子の報告 (`<hc from=…>` の札の文) が届いたとき、`prompt` の hook が文の中の GitHub の PR の URL を控えのファイル
@@ -22,7 +23,7 @@
 //! Stop は panel.json の欄も確かめる (`on_stop_check`。crate `pjp-panel-schema` の決まり。`pjp hub panel check` と同じ検査)。
 //! 知らせた行は同じ `nudged` に `check:<行>` で残し、木の漏れと同じく、まだ知らせていない行があるときだけ 1 回続けさせる。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ use serde_json::{Map, Value, json};
 use super::{LABEL_PANEL, LABEL_TICKET};
 use crate::hc::{Hc, Runner, label_of, split_addr};
 use crate::ledger::{Ledger, Row, sanitize_key, terminal_key};
+use crate::push::tree::{Child, Material, PrRef};
 
 /// 子の端末を読む待ち (1 回ごと)。Stop の hook を遅らせないよう短くし、落ちたマシンの残りの子は読まない。
 const CHILD_HC_TIMEOUT: Duration = Duration::from_secs(3);
@@ -153,9 +155,15 @@ impl Tree {
     pub fn parse(text: &str) -> Result<Self> {
         let v: Value = serde_json::from_str(text)
             .map_err(|e| Error::failure(format!("JSON として読めません: {e}")))?;
-        let sections = v["sections"]
-            .as_array()
-            .ok_or_else(|| Error::failure("sections がありません"))?;
+        if !v["sections"].is_array() {
+            return Err(Error::failure("sections がありません"));
+        }
+        Ok(Self::from_value(&v))
+    }
+
+    /// 読んだ panel.json から読む (`sections` が配列でなければ空の木)。
+    pub fn from_value(v: &Value) -> Self {
+        let sections = v["sections"].as_array().map_or(&[][..], Vec::as_slice);
         let mut tree = Self::default();
         for s in sections {
             let Some(kind) = s["type"].as_str() else {
@@ -170,7 +178,7 @@ impl Tree {
                 }
             }
         }
-        Ok(tree)
+        tree
     }
 
     fn walk(&mut self, v: &Value) {
@@ -191,12 +199,7 @@ impl Tree {
 
     /// 子 (英字) の行があるか。
     pub fn has_child(&self, letter: &str) -> bool {
-        let mark = format!("子 {letter}");
-        self.ids.contains(letter)
-            || self
-                .texts
-                .iter()
-                .any(|s| bounded(s, &mark, |_| true, |c| !c.is_ascii_alphabetic()))
+        self.ids.contains(letter) || self.texts.iter().any(|s| mentions_child(s, letter))
     }
 
     /// チケット (`TKT-n`) があるか。
@@ -230,6 +233,16 @@ impl Tree {
                     .any(|short| bounded(&s, short, |c| !name_char(c), not_digit))
         })
     }
+}
+
+/// 字 `text` に `子 <英字>` (後ろに英字が続かない) があるか (`who` の `子 E · <machine>/t13`・前の形の flow の `label` `子 E …`)。
+pub fn mentions_child(text: &str, letter: &str) -> bool {
+    bounded(
+        text,
+        &format!("子 {letter}"),
+        |_| true,
+        |c| !c.is_ascii_alphabetic(),
+    )
 }
 
 /// `hay` に `needle` があり、その前の字が `prev` を、後ろの字が `next` を満たすか (端は満たすとみる)。
@@ -441,6 +454,155 @@ struct Gap {
     text: String,
 }
 
+/// この会話の子の控えから引いた、立っている子・子のチケット・子の報告から控えた PR (木の漏れの hook と、木を足す push が使う)。
+pub(crate) struct Kids {
+    /// 立っている (live の) 子 (控えの順)。
+    pub live: Vec<Row>,
+    /// 子のチケット (英字 → チケット)。控えのファイルにあればそれ、無ければ子の端末の label `pjp.ticket` (引けたら控えに残す)。
+    pub tickets: BTreeMap<String, String>,
+    /// 子の報告から控えた PR と、その子の英字 (片付けた子・控えに無い送り手の PR は除く)。
+    pub prs: Vec<(Pr, String)>,
+    log: Log,
+}
+
+impl Kids {
+    /// 子の控えと、控えのファイル (`<親のチケット>.panel.json`) を読む。子の控えを読めなければ note を出して None。`ask_hc` が false なら、
+    /// 控えのファイルに無い子のチケットを子の端末に聞かない (hook の出し直しは、木の漏れの比べが聞いた後に打つ)。
+    pub(crate) fn gather(
+        r: &dyn Runner,
+        id: &str,
+        term: &Value,
+        note: &mut dyn FnMut(&str),
+        ask_hc: bool,
+    ) -> Option<Self> {
+        let dir = match r.state_dir() {
+            Ok(d) => d.join("children"),
+            Err(e) => {
+                note(&format!("{e}。panel の木は比べない"));
+                return None;
+            }
+        };
+        let key = ledger_key(id, term);
+        let rows = match Ledger::open(&dir, &key).and_then(|l| l.rows()) {
+            Ok(rows) => rows,
+            Err(e) => {
+                note(&format!("{e}。panel の木は比べない"));
+                return None;
+            }
+        };
+        let live: Vec<Row> = rows.into_iter().filter(Row::live).collect();
+        let mut log = Log::load(log_path(&dir, &key));
+        let hc = Hc::with_timeout(r, CHILD_HC_TIMEOUT);
+        let mut down: BTreeSet<String> = BTreeSet::new();
+        let mut tickets = BTreeMap::new();
+        for row in &live {
+            let letter = row.letter.as_str();
+            let ticket = log.ticket(letter).or_else(|| {
+                ask_hc
+                    .then(|| child_ticket(&hc, row, &mut down, note))
+                    .flatten()
+            });
+            if let Some(t) = ticket {
+                if log.ticket(letter).is_none() {
+                    log.set_ticket(letter, &t);
+                }
+                tickets.insert(letter.to_owned(), t);
+            }
+        }
+        let mut prs = Vec::new();
+        for p in log.prs() {
+            let Some(pr) = p["url"]
+                .as_str()
+                .and_then(|u| pr_urls(u).into_iter().next())
+            else {
+                continue;
+            };
+            let letter = p["letter"].as_str().filter(|l| !l.is_empty());
+            let from = p["from"].as_str().unwrap_or_default();
+            let child = live.iter().find(|row| match letter {
+                Some(l) => row.letter == l,
+                None => same_terminal(from, &row.terminal),
+            });
+            // 片付けた子・控えに無い送り手の PR は見ない
+            if let Some(child) = child {
+                prs.push((pr, child.letter.clone()));
+            }
+        }
+        Some(Self {
+            live,
+            tickets,
+            prs,
+            log,
+        })
+    }
+
+    /// 引いたチケットを控えのファイルに残す (変わったときだけ書く)。
+    pub(crate) fn save(&self, note: &mut dyn FnMut(&str)) {
+        self.log.save(note);
+    }
+
+    /// 木を足す材料 ([`crate::push::tree::Material`])。根の行はハブ (id はこの会話のチケット。題は出すときに panel の title から)。子の行の
+    /// 題は控えの space の名前 (`<英字> <label>`) の label (無ければ端末の名前)、who は `子 <英字> · <子の端末の住所>`、id は子のチケット
+    /// (無ければ英字)。
+    pub(crate) fn material(&self, ticket: Option<&str>) -> Material {
+        let mut hub = Map::new();
+        if let Some(t) = ticket {
+            hub.insert("id".to_owned(), json!(t));
+        }
+        hub.insert("who".to_owned(), json!("ハブ"));
+        let children = self
+            .live
+            .iter()
+            .map(|row| {
+                let letter = row.letter.clone();
+                let ticket = self.tickets.get(&letter).cloned();
+                let label = row
+                    .space_name
+                    .strip_prefix(&format!("{letter} "))
+                    .unwrap_or(&row.space_name)
+                    .trim();
+                let title = [label, row.name.trim()]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or("(名前なし)");
+                let mut m = Map::new();
+                m.insert(
+                    "id".to_owned(),
+                    json!(ticket.clone().unwrap_or_else(|| letter.clone())),
+                );
+                m.insert("title".to_owned(), json!(title));
+                let who = if row.terminal.is_empty() {
+                    format!("子 {letter}")
+                } else {
+                    format!("子 {letter} · {}", row.terminal)
+                };
+                m.insert("who".to_owned(), json!(who));
+                if ticket.is_some() {
+                    m.insert("status".to_owned(), json!("In Progress"));
+                }
+                let prs = self
+                    .prs
+                    .iter()
+                    .filter(|(_, l)| *l == letter)
+                    .map(|(pr, _)| PrRef::from_url(&pr.url()))
+                    .collect();
+                Child {
+                    seen_key: format!("child:{letter}"),
+                    letter,
+                    ticket,
+                    row: m,
+                    prs,
+                }
+            })
+            .collect();
+        Material {
+            hub,
+            children,
+            hub_prs: Vec::new(),
+        }
+    }
+}
+
 /// ターンの終わり (`stop` の hook。続けさせる回でないとき)。まだ知らせていない漏れがあれば、続けさせる文を返す。
 pub fn on_stop(
     r: &dyn Runner,
@@ -449,47 +611,20 @@ pub fn on_stop(
     note: &mut dyn FnMut(&str),
 ) -> Option<String> {
     let (path, tree) = panel_tree(term, note)?;
-    let dir = match r.state_dir() {
-        Ok(d) => d.join("children"),
-        Err(e) => {
-            note(&format!("{e}。panel の木は比べない"));
-            return None;
-        }
-    };
-    let key = ledger_key(id, term);
-    let rows = match Ledger::open(&dir, &key).and_then(|l| l.rows()) {
-        Ok(rows) => rows,
-        Err(e) => {
-            note(&format!("{e}。panel の木は比べない"));
-            return None;
-        }
-    };
-    let live: Vec<&Row> = rows.iter().filter(|row| row.live()).collect();
-    let mut log = Log::load(log_path(&dir, &key));
-    let hc = Hc::with_timeout(r, CHILD_HC_TIMEOUT);
-    let mut down: BTreeSet<String> = BTreeSet::new();
+    let mut kids = Kids::gather(r, id, term, note, true)?;
     let mut gaps: Vec<Gap> = Vec::new();
 
-    for row in &live {
+    for row in &kids.live {
         let letter = row.letter.as_str();
-        let ticket = log
-            .ticket(letter)
-            .or_else(|| child_ticket(&hc, row, &mut down, note));
-        if let Some(t) = &ticket
-            && log.ticket(letter).is_none()
-        {
-            log.set_ticket(letter, t);
-        }
-        let child_in =
-            tree.has_child(letter) || ticket.as_deref().is_some_and(|t| tree.has_ticket(t));
+        let ticket = kids.tickets.get(letter).map(String::as_str);
+        let child_in = tree.has_child(letter) || ticket.is_some_and(|t| tree.has_ticket(t));
         if !child_in {
             gaps.push(Gap {
                 key: format!("child:{letter}"),
                 text: ticket
-                    .as_deref()
                     .map_or_else(|| format!("子 {letter}"), |t| format!("子 {letter} ({t})")),
             });
-        } else if let Some(t) = ticket.as_deref()
+        } else if let Some(t) = ticket
             && !tree.has_ticket(t)
         {
             gaps.push(Gap {
@@ -499,36 +634,21 @@ pub fn on_stop(
         }
     }
 
-    for p in log.prs() {
-        let Some(pr) = p["url"]
-            .as_str()
-            .and_then(|u| pr_urls(u).into_iter().next())
-        else {
-            continue;
-        };
-        let letter = p["letter"].as_str().filter(|l| !l.is_empty());
-        let from = p["from"].as_str().unwrap_or_default();
-        let child = live.iter().find(|row| match letter {
-            Some(l) => row.letter == l,
-            None => same_terminal(from, &row.terminal),
-        });
-        let Some(child) = child else {
-            continue; // 片付けた子・控えに無い送り手の PR は見ない
-        };
-        if !tree.has_pr(&pr) {
+    for (pr, letter) in &kids.prs {
+        if !tree.has_pr(pr) {
             gaps.push(Gap {
                 key: format!("pr:{}", pr.key()),
-                text: format!("{} (子 {})", pr.short(), child.letter),
+                text: format!("{} (子 {letter})", pr.short()),
             });
         }
     }
 
-    let nudged = log.nudged();
+    let nudged = kids.log.nudged();
     let fresh = gaps.iter().any(|g| !nudged.contains(&g.key));
     if fresh {
-        log.add_nudged(gaps.iter().map(|g| g.key.clone()));
+        kids.log.add_nudged(gaps.iter().map(|g| g.key.clone()));
     }
-    log.save(note);
+    kids.log.save(note);
     if !fresh {
         return None;
     }

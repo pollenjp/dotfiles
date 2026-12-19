@@ -9,7 +9,7 @@
 //! | `unfinished` | `--workspace-status in-progress` |
 //!
 //! `panel '<panel.json>'`・`panel --clear` は `orca worktree set` を打たず、cc-pages の会話のトップに panel を出す・消す
-//! ([`super::panel`])。
+//! ([`crate::push`]。進み具合の木の材料は [`super::panel`])。
 //!
 //! 対象は、既定ではこの会話の worktree (`active`)。`--checkout <worktree の top>` なら `orca worktree list` の path が同じ
 //! worktree (`pjp ticket` が端末の外から打つ形)。repo の本体の checkout (main の worktree) には済んだ印を付けない。
@@ -56,8 +56,8 @@ pub fn run(
         return Ok(exit::OK);
     }
     if sub == "panel" {
-        // panel.json を cc-pages の会話のトップに出す (orca/panel.rs)
-        return super::panel::mark(
+        // 正本を cc-pages の会話のトップに出す (push.rs。木の材料は orca/panel.rs)
+        return crate::push::mark_orca(
             r,
             &p.positionals,
             p.flag("--clear"),

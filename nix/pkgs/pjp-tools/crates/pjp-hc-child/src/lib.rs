@@ -4,6 +4,8 @@
 //! - `pjp mark`: 会話の端末に label の印 (`pjp.ticket`・`pjp.role`・`pjp.finished`・`pjp.asking`・解説動画の `pjp.video.<id>`) を
 //!   付け、space の名前を替える
 //! - `pjp pack`: skill の pack (話題ごとの組) から、子の `--settings` の JSON を作る・割り当てを確かめる (旧 herdr の pack.py の移植)
+//! - [`push`]: ハブの panel の正本を herdr-app の panel の写しと cc-pages に出す (`pjp mark panel`・`pjp mark hook stop`。`pjp hub panel push` も
+//!   `pjp-mark` を打つ)
 //!
 //! herdr-app の無いマシン (Linux のハブ) では、space を hc の core の doc `herdr-app` で読み書きする ([`appdoc`])。
 //!
@@ -19,6 +21,7 @@ pub mod ledger;
 pub mod mark;
 pub mod orca;
 pub mod pack;
+pub mod push;
 mod pyfmt;
 
 #[cfg(test)]

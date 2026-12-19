@@ -18,9 +18,12 @@
 //!   `pjp hub panel check` と同じ) に照らし、まだ知らせていない誤り・警告があれば 1 回だけ続けさせる (木の漏れと同じ作り)
 //! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
 //!   開くコマンド (`pjp hub panel open`) を文脈に差し込み、stop はその会話で 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる)
+//! - panel の出し直し (push.rs の `hook_hc`): stop は label `pjp.panel` の正本を、前に出した時から変わった出し先 (herdr-app の写し・
+//!   cc-pages) にだけ出し直す (続けさせた回も。誤りのある正本は出さない。ターンは止めない。cc-pages の session id は Claude Code の形の
+//!   入力のときだけ)
 //!
 //! - Orca の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブの雛形が stop だけを登録する): stop は
-//!   `pjp mark panel` が控えた panel.json から cc-pages の panel を出し直す (orca/panel.rs)。prompt は何もしない
+//!   `pjp mark panel` が控えた正本から cc-pages の panel を出し直す (push.rs の `hook_orca`。木は orca/panel.rs)。prompt は何もしない
 //!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
@@ -74,7 +77,7 @@ pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mu
         // Orca の会話: hc の label が無い。stop は cc-pages の panel を出し直すだけ (控えの無い会話では何もしない)。
         // prompt はすることが無い。どちらも stdout に何も出さない (ターンを止めない)
         if event == "stop" {
-            crate::orca::panel::hook_stop(r, &input, err);
+            crate::push::hook_orca(r, &input, err);
         }
         return exit::OK;
     }
@@ -301,6 +304,10 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         return;
     };
     let asked = value_of(&term, LABEL_ASKED);
+    // panel の正本を出し直すときの cc-pages の session id (Claude Code の会話だけ。cc-pages の会話のトップは Claude Code の session で決まる)
+    let session = (fmt == Format::Claude)
+        .then(|| input["session_id"].as_str())
+        .flatten();
     if again {
         // 続けさせた回: 答え待ちの控えを外して終える。panel の木の漏れも、もう続けさせない
         if asked.is_some()
@@ -308,6 +315,7 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         {
             note(&format!("{e}。{LABEL_ASKED} は今のまま"));
         }
+        crate::push::hook_hc(r, &id, &term, session, note);
         allow(out);
         return;
     }
@@ -328,6 +336,8 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
     {
         parts.push(ctx);
     }
+    // 出し忘れた正本を出し直す (木の漏れの比べが子のチケットを控えた後に。ターンは止めない。push.rs)
+    crate::push::hook_hc(r, &id, &term, session, note);
     if parts.is_empty() {
         allow(out);
         return;

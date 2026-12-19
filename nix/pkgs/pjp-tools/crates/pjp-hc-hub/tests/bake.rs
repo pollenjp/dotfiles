@@ -221,7 +221,11 @@ fn out_dir_must_be_outside_the_panel_folder() {
     let t = T::new("panel-dir");
     // panel.json のフォルダ・正本の図のフォルダ (同じ名前の写しで上書きしうる)・まだ無い下のフォルダも断る
     let dir = t.panel.parent().unwrap().to_path_buf();
-    for out_dir in [dir.clone(), t.media.clone(), dir.join("herdr-app").join("new")] {
+    for out_dir in [
+        dir.clone(),
+        t.media.clone(),
+        dir.join("herdr-app").join("new"),
+    ] {
         let out = t.bake(&["act"], &out_dir, &[]);
         assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
         assert!(

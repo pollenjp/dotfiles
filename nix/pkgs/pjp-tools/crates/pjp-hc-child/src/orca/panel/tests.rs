@@ -6,7 +6,6 @@ use pjp_core::exit::{CONFIG, FAILURE, OK};
 use pjp_core::process::Output;
 use serde_json::{Value, json};
 
-use super::{ci_of, merge};
 use crate::testutil::{Fake, fail, ok};
 
 const SESSION: &str = "sess-1";
@@ -117,6 +116,47 @@ fn sent(f: &Fake) -> Vec<Value> {
         .collect()
 }
 
+/// ハブが木を書かない panel.json (今の Orca のハブの会話の形)。
+const PANEL_NO_TREE: &str = r#"{
+  "title": "ハブ: 例",
+  "sections": [
+    {"type": "markdown", "id": "now", "title": "いま", "text": "- **いま**\n  - 例"},
+    {"type": "qa", "id": "qa", "title": "Q&A", "items": []}
+  ]
+}"#;
+
+#[test]
+fn without_a_tree_the_tool_tree_comes_after_qa() {
+    let f = fake(published());
+    let file = write_panel(&f, PANEL_NO_TREE);
+    let (code, out, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK, "{err}");
+    let panel = &sent(&f)[0];
+    let types: Vec<&str> = panel["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["markdown", "qa", "work"]);
+    let work = &panel["sections"][2];
+    assert_eq!(work["id"], "work");
+    assert_eq!(work["title"], "チケット・進み具合・PR");
+    assert_eq!(work["rows"][0]["id"], "TKT-9");
+    assert_eq!(work["rows"][0]["title"], "ハブの主題");
+    assert_eq!(work["rows"][0]["children"].as_array().unwrap().len(), 2);
+    // 足した行は出力に 1 行ずつ
+    assert!(
+        out.contains("木に足した: 子 (TKT-20) · 子の作業\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("木に足した: demo#12 (子 (TKT-20) の下)\n"),
+        "{out}"
+    );
+    assert!(out.contains("木に足した: 子 · 済んだ子\n"), "{out}");
+}
+
 #[test]
 fn mark_panel_publishes_with_work_tree() {
     let f = fake(published());
@@ -147,13 +187,13 @@ fn mark_panel_publishes_with_work_tree() {
         .iter()
         .map(|s| s["type"].as_str().unwrap())
         .collect();
-    // 古い work の節は外し、qa の後ろに木を置く
+    // ハブの書いた work の節は外さず、その中に道具の木を足す (rows が空なら道具の根の行を置く)
     assert_eq!(types, ["markdown", "qa", "work"]);
     assert_eq!(panel["updated"], "11/16 10:05");
     assert_eq!(panel["version"], 1);
     let work = &panel["sections"][2];
     assert_eq!(work["id"], "work");
-    assert_eq!(work["title"], "チケット・進み具合・PR");
+    assert_eq!(work["title"], "古い木");
     let hub = &work["rows"][0];
     assert_eq!(hub["id"], "TKT-9");
     assert_eq!(hub["title"], "ハブの主題");
@@ -222,17 +262,31 @@ fn mark_panel_other_failure_is_error() {
 fn mark_panel_rejects_broken_json_before_publishing() {
     let f = fake(published());
     let file = write_panel(&f, "{\"sections\": [\"a\nb\"]}");
-    let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    let (code, out, _) = mark(&f, &["panel", file.to_str().unwrap()]);
     assert_eq!(code, FAILURE);
-    assert!(err.contains("JSON として読めません"), "{err}");
+    assert!(out.contains("誤り (全体): JSON として読めない"), "{out}");
+    assert!(out.contains("出さない: "), "{out}");
+    assert!(f.calls().is_empty(), "orca も gh も cc-pages も打たない");
+    // 欄の誤り (要る欄が無い) も出さない
+    let file = write_panel(&f, r#"{"sections": [{"type": "markdown", "id": "now"}]}"#);
+    let (code, out, _) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, FAILURE);
+    assert!(
+        out.contains("誤り sections[now].text: 要る欄が無い"),
+        "{out}"
+    );
     assert!(f.calls().is_empty());
 }
 
 #[test]
-fn mark_panel_needs_session_and_absolute_path() {
+fn mark_panel_needs_an_absolute_path_and_skips_without_session() {
+    // session id が無い (Claude Code の会話でない): Orca の出し先は cc-pages だけなので、何も打たずに note で 0
     let f = Fake::new(|a| respond(a, &published())).env("ORCA_WORKTREE_ID", "r0::/w/hub");
     let file = write_panel(&f, PANEL);
-    assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, CONFIG);
+    let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK);
+    assert!(err.contains("session id が無い"), "{err}");
+    assert!(f.calls().is_empty());
     let f = fake(published());
     assert_eq!(mark(&f, &["panel", "panel.json"]).0, CONFIG);
     assert_eq!(mark(&f, &["panel", "/a", "--session", "../x"]).0, CONFIG);
@@ -257,7 +311,7 @@ fn mark_panel_clear_forgets_and_clears() {
 }
 
 #[test]
-fn hook_stop_republishes_only_remembered_sessions() {
+fn hook_stop_republishes_only_remembered_sessions_that_changed() {
     let f = fake(published()).stdin(br#"{"session_id": "sess-1", "hook_event_name": "Stop"}"#);
     // 控えが無い会話では何も打たない
     assert_eq!(hook_stop(&f).0, OK);
@@ -265,9 +319,21 @@ fn hook_stop_republishes_only_remembered_sessions() {
     let file = write_panel(&f, PANEL);
     assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
     assert_eq!(sent(&f).len(), 1);
+    // 木を引き直しても変わっていなければ出さない
+    assert_eq!(hook_stop(&f).0, OK);
+    assert_eq!(sent(&f).len(), 1, "{:?}", f.lines());
+    // 正本が変われば出す
+    write_panel(&f, &PANEL.replace("ハブ: 例", "ハブ: 例 2"));
     assert_eq!(hook_stop(&f).0, OK);
     assert_eq!(sent(&f).len(), 2);
+    assert_eq!(sent(&f)[1]["title"], "ハブ: 例 2");
     assert_eq!(sent(&f)[1]["sections"][2]["type"], "work");
+    // 誤りのある正本は出さない (0 で終える)
+    write_panel(&f, r#"{"sections": [{"type": "markdown", "id": "now"}]}"#);
+    let (code, err) = hook_stop(&f);
+    assert_eq!(code, OK);
+    assert!(err.contains("誤りがあるので出し直さない"), "{err}");
+    assert_eq!(sent(&f).len(), 2);
 }
 
 #[test]
@@ -288,19 +354,19 @@ fn hook_stop_skips_cc_pages_known_to_lack_panel() {
     let f =
         fake(fail(1, "cc-pages: 不明なサブコマンド: panel")).stdin(br#"{"session_id": "sess-1"}"#);
     let file = write_panel(&f, PANEL);
+    // 打って、panel が無いと控える
     assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
     let before = f.calls().len();
-    // 1 回目は打って、無いと控える。2 回目からは cc-pages が入れ替わるまで何も打たない
+    // hook は cc-pages が入れ替わるまで何も打たない (orca も gh も)
     assert_eq!(hook_stop(&f).0, OK);
-    let after_first = f.calls().len();
-    assert!(after_first > before);
-    assert_eq!(hook_stop(&f).0, OK);
-    assert_eq!(f.calls().len(), after_first, "{:?}", f.lines());
+    assert_eq!(f.calls().len(), before, "{:?}", f.lines());
     // pjp mark panel を打ち直すと、また打つ
     assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
-    let after_mark = f.calls().len();
-    assert_eq!(hook_stop(&f).0, OK);
-    assert!(f.calls().len() > after_mark);
+    assert!(
+        f.calls().len() > before && f.calls().last().unwrap()[0].ends_with("cc-pages"),
+        "{:?}",
+        f.lines()
+    );
 }
 
 #[test]
@@ -311,48 +377,4 @@ fn hook_prompt_does_nothing_in_orca() {
     assert_eq!(crate::mark::main(&f, &args, &mut out, &mut err), OK);
     assert!(out.is_empty());
     assert!(f.calls().is_empty());
-}
-
-#[test]
-fn merge_puts_work_first_without_qa() {
-    let panel = json!({"version": 3, "sections": [
-        {"type": "work", "id": "w"}, {"type": "markdown", "id": "now"}, {"type": "work", "id": "w2"}
-    ]});
-    let m = merge(panel, json!({"type": "work", "id": "work"}), "01/02 03:04");
-    let ids: Vec<&str> = m["sections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["work", "now"]);
-    assert_eq!(m["version"], 3);
-    assert_eq!(m["updated"], "01/02 03:04");
-}
-
-#[test]
-fn ci_from_rollup() {
-    assert_eq!(ci_of(&json!(null)), "");
-    assert_eq!(ci_of(&json!([])), "");
-    assert_eq!(
-        ci_of(&json!([{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"state": "SUCCESS"}])),
-        "pass"
-    );
-    assert_eq!(
-        ci_of(
-            &json!([{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"status": "IN_PROGRESS", "conclusion": ""}])
-        ),
-        "pending"
-    );
-    assert_eq!(ci_of(&json!([{"state": "PENDING"}])), "pending");
-    assert_eq!(
-        ci_of(
-            &json!([{"status": "IN_PROGRESS"}, {"status": "COMPLETED", "conclusion": "FAILURE"}])
-        ),
-        "fail"
-    );
-    assert_eq!(
-        ci_of(&json!([{"status": "COMPLETED", "conclusion": "SKIPPED"}])),
-        ""
-    );
 }

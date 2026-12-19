@@ -1210,7 +1210,7 @@ fn panel_sets_and_clears_the_panel_label() {
     let f = fake(Sc::default());
     let path = f.base().join("hub-panel").join("panel.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, "{}").unwrap();
+    std::fs::write(&path, r#"{"sections": []}"#).unwrap();
     let p = path.to_string_lossy().into_owned();
     let (code, out, err) = run(&f, &["panel", &p]);
     assert_eq!(code, OK, "{err}");
@@ -1224,7 +1224,19 @@ fn panel_sets_and_clears_the_panel_label() {
             "--json".to_owned()
         ]]
     );
-    assert_eq!(out, format!("t8: label pjp.panel={p} を付けた\n"));
+    // label を付けてから出す (mod の無いハブなので herdr-app の写しは書かない。session id が無いので cc-pages にも出さない)
+    assert!(
+        out.starts_with(&format!("t8: label pjp.panel={p} を付けた\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("herdr-app: 出さない (mod pjp-hub-panel の無いハブ"),
+        "{out}"
+    );
+    assert!(
+        err.contains("note: cc-pages には出さない (session id が無い"),
+        "{err}"
+    );
 
     let f = fake(Sc::default());
     let (code, out, _) = run(&f, &["panel", "--clear", "--terminal", "t9"]);

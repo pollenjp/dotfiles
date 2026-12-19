@@ -168,7 +168,9 @@ mod tests {
     #[test]
     fn rewrite_changes_only_the_paths() {
         let mut p = panel();
-        rewrite(&mut p, &mut |r| r.strip_prefix("fig/").map(|n| format!("push/k/{n}")));
+        rewrite(&mut p, &mut |r| {
+            r.strip_prefix("fig/").map(|n| format!("push/k/{n}"))
+        });
         assert_eq!(p["sections"][0]["src"], "push/k/a.svg");
         assert_eq!(p["sections"][0]["caption"], "![c](c.svg)");
         assert_eq!(
@@ -178,10 +180,15 @@ mod tests {
         assert_eq!(p["sections"][2]["items"][0]["a"], "![qa](push/k/q.svg)");
         assert_eq!(p["sections"][2]["items"][1], "odd");
         // 替えなかった行は元のまま (前後の空白も)
-        assert_eq!(p["sections"][3]["items"][0]["detail"], "  ![d](/abs/d.svg)  ");
+        assert_eq!(
+            p["sections"][3]["items"][0]["detail"],
+            "  ![d](/abs/d.svg)  "
+        );
         assert_eq!(p["questions"][0]["body"], "![q](q.svg)");
         let mut q = panel();
-        rewrite(&mut q, &mut |r| (r == "/abs/d.svg").then(|| "D.svg".to_owned()));
+        rewrite(&mut q, &mut |r| {
+            (r == "/abs/d.svg").then(|| "D.svg".to_owned())
+        });
         assert_eq!(q["sections"][3]["items"][0]["detail"], "  ![d](D.svg)  ");
     }
 }
