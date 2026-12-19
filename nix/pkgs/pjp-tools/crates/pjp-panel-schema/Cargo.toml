@@ -1,0 +1,13 @@
+[package]
+name = "pjp-panel-schema"
+version = "0.1.0"
+description = "ハブの panel (herdr-app の mod pjp-hub-panel) の panel.json の欄の決まり (panel.schema.json) と、それに照らす検査"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

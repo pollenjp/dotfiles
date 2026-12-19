@@ -1119,19 +1119,125 @@ fn stop_does_nothing_without_a_readable_panel() {
     assert!(out.is_empty(), "{out}");
     assert_eq!(get_calls(&f, "host-a/t13"), 0);
 
-    // 壊れた panel.json・消えた panel.json
+    // 壊れた panel.json: 木は比べない。欄の検査が、読めないことを 1 回だけ知らせる (panel の頭の「読めない」と同じ)
     let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
     add_child(&f, "live", "host-a/t13", "a");
     let path = f.base().join("panel").join("panel.json");
     std::fs::write(&path, "{\"sections\": [\n").unwrap();
     let (code, out, err) = hook(&f, &["stop"]);
     assert_eq!(code, OK);
-    assert!(out.is_empty(), "{out}");
     assert!(err.contains("を読めない"), "{err}");
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.contains("- 誤り (全体): JSON として読めない: "),
+        "{ctx}"
+    );
+    assert!(!ctx.contains("子 A"), "{ctx}");
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "同じ行では 2 回目から続けさせない: {out}");
+    // 消えた panel.json
     std::fs::remove_file(&path).unwrap();
     let (code, out, _) = hook(&f, &["stop"]);
     assert_eq!(code, OK);
     assert!(out.is_empty(), "{out}");
+}
+
+// ---- panel の欄の検査 (mark/panel.rs の on_stop_check) ----
+
+/// panel.json を sections ごと書き直す。
+fn rewrite_panel(f: &Fake, sections: Value) {
+    let path = f.base().join("panel").join("panel.json");
+    std::fs::write(
+        &path,
+        json!({"version": 2, "sections": sections}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn stop_points_out_panel_field_problems_once_per_line() {
+    // 木の漏れは無い (子がいない) 場面で、メモの項目を知らない欄 text で書いた
+    let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
+    rewrite_panel(
+        &f,
+        json!([
+            {"type": "work", "id": "work", "rows": hub_row(json!([]))},
+            {"type": "memo", "id": "memo", "items": [{"id": "m1", "label": "置き場所", "text": "C:\\x"}]}
+        ]),
+    );
+    let (code, out, err) = hook(&f, &["stop"]);
+    assert_eq!(code, OK, "{err}");
+    let v = output_json(&out);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.contains("- 警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は "),
+        "{ctx}"
+    );
+    assert!(ctx.contains("pjp hub panel check '"), "{ctx}");
+    assert!(
+        panel_log(&f)["nudged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k.as_str().unwrap().starts_with("check:警告 sections[memo]")),
+    );
+
+    // 同じ行では 2 回目から続けさせない
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "{out}");
+
+    // 新しい誤りが出れば、もう 1 回だけ (知らせた行も並べる)
+    rewrite_panel(
+        &f,
+        json!([
+            {"type": "memo", "id": "memo", "items": [{"id": "m1", "label": "置き場所", "text": "C:\\x"}, {"id": "m2"}]}
+        ]),
+    );
+    let (_, out, _) = hook(&f, &["stop"]);
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.contains("- 誤り sections[memo].items[m2].label: 要る欄が無い"),
+        "{ctx}"
+    );
+    assert!(ctx.contains("items[m1].text"), "{ctx}");
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "{out}");
+
+    // 直せば何も出さない
+    rewrite_panel(
+        &f,
+        json!([{"type": "markdown", "id": "now", "text": "- a"}]),
+    );
+    let (_, out, _) = hook(&f, &["stop"]);
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn stop_panel_field_check_lists_at_most_ten_lines() {
+    let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
+    let items: Vec<Value> = (0..12)
+        .map(|i| json!({"id": format!("m{i}"), "label": "x", "text": "y"}))
+        .collect();
+    rewrite_panel(&f, json!([{"type": "memo", "id": "memo", "items": items}]));
+    let (_, out, _) = hook(&f, &["stop"]);
+    let v = output_json(&out);
+    let ctx = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.contains("items[m9].text") && !ctx.contains("items[m10].text"),
+        "{ctx}"
+    );
+    assert!(ctx.contains("- ほか 2 件"), "{ctx}");
 }
 
 #[test]

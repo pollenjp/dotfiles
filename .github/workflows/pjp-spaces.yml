@@ -17,6 +17,8 @@ name: pjp-spaces
 #   確かめる。取り込み方は skill pjp-hc-hub の references/spaces.md)。見た目 (並び・色・幅) は herdr-app で確かめる
 # - pjp-hub-panel の送った後の確かめ (send-check.js) は、送った文が入力欄に残っているかの見分けを pjp child send・report (Rust の
 #   nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver.rs) と同じ見本 (同じ dir の deliver/composer.json) で確かめるので、その見本を変えた PR でも流す
+# - pjp-hub-panel の欄の検査 (panel-check.js・panel-schema.js) は、Rust の crate pjp-panel-schema の決まり (panel.schema.json) と見本
+#   (tests/cases.json) を読んで、写しが同じか・同じ行を出すかを確かめるので、その 2 つを変えた PR でも流す
 on:
   push:
     branches: [main]
@@ -32,6 +34,8 @@ on:
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
+      - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json"
+      - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/cases.json"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"
@@ -48,6 +52,8 @@ on:
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
+      - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json"
+      - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/cases.json"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"

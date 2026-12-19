@@ -13,6 +13,7 @@
 //! - `pjp hub panel open`・`refocus`: panel のまとめのペインを 1 手で開く (初めの panel.json・端末を割って左へ・控え・label)。
 //! - `pjp hub panel questions`: 問いのペインを hc の doc から引いて控えを合わせ、`--open` で開き・`--close` で閉じる。
 //!   見ていない tab で開いたときは、ユーザーが来たときにキーボードを端末へ戻す (`references/panel.md` の「開く」)
+//! - `pjp hub panel check`: panel.json を欄の決まり (crate `pjp-panel-schema`) に照らし、誤りと警告を 1 行ずつ出す
 
 pub mod bake;
 pub mod cli;
@@ -23,5 +24,6 @@ pub mod guard;
 pub mod hello;
 pub mod init;
 pub mod panel;
+pub mod panel_check;
 pub mod pathx;
 pub mod templates;

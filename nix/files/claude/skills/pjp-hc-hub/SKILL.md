@@ -66,10 +66,12 @@ panel にも出す。panel は 2 つのペインに分ける: まとめ (進み�
 子・子のチケット・子の報告の PR が木に無いと、雛形の hook (`pjp mark hook prompt`・`stop`) が知らせる (子の報告が届いたときは文脈に
 差し込み、ターンの終わりには同じ漏れで 1 回だけ続けさせる)。知らされたら木に足す (× で外したものなら足さずに終えてよい)。比べる先の
 panel.json は、まとめを開くときに `pjp hub panel open` が付ける label `pjp.panel` (`references/panel.md` の「チケット・進み具合・PR」の「木の漏れの hook」)。
-**panel.json は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `System.Text.Json` で読んで確かめ、
-sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
-「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。直す手・書く前に止まる雛形・「読めない」と出たときの直し方は
-`references/panel.md` の「panel.json を壊さない」。
+**panel.json は、書き換えるたびに (Write・Edit・sed・script・`ConvertTo-Json` のどの手でも) `pjp hub panel check '<panel.json>'` で
+確かめ、sed や regex の置換で書き換えない** (ユーザーの指示 2026-12-03。sed の置換の `\n` で JSON の文字列に生の改行が入り、panel が
+「読めない」になった。確かめに使った `ConvertFrom-Json` は生の改行を通す)。`pjp hub panel check` は JSON として読めるかと、mod が読む欄
+(知らない欄・要る欄が無い・型の違い) を見て、誤りと警告を 1 行ずつ出す (メモの項目を知らない欄で書き、中身が空に出たため)。どちらも直す。
+確かめ忘れた誤りと警告は、雛形の Stop の hook が 1 回だけターンを続けさせて知らせる。直す手・書く前に止まる雛形・道具が古いときの
+`System.Text.Json` の手・「読めない」と出たときの直し方は `references/panel.md` の「panel.json を壊さない」。
 呼び名は「panel」で、ユーザーへの文 (返答・問いのカード・panel の中身・子への依頼) でも「panel」と書き、「板」とは言わない (ユーザーの
 指示 2026-11-19: 問いの文で「板」と書かず、panel と呼ぶ)。これは panel を指すときの決まりで、株の注文の「板」の
 ような別の意味の語はそのまま使う (ユーザーの補足 2026-11-19)。

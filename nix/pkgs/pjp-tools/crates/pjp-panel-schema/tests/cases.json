@@ -1,0 +1,204 @@
+{
+  "$comment": "panel.json の欄の検査の見本。Rust (pjp-panel-schema の src/tests.rs) と mod の試験 (win/herdr-app/pjp-hub-panel.test.mjs) の両方が読み、want の行を同じ順に出すかを見る",
+  "cases": [
+    {
+      "name": "決まりどおりの panel は何も出さない",
+      "panel": {
+        "version": 3,
+        "title": "ハブ",
+        "updated": "12/19 10:00",
+        "questions": [
+          {
+            "id": "q1",
+            "short": "進め方",
+            "title": "どちらで進めるか",
+            "body": "- 案 A\n- 案 B",
+            "options": [
+              { "label": "案 A", "desc": "速い", "recommended": true, "answer": "進め方 -> 案 A" },
+              { "label": "案 B" }
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "type": "work",
+            "id": "work",
+            "title": "チケット・進み具合・PR",
+            "rows": [
+              {
+                "id": "ABC-1",
+                "title": "見本の会話",
+                "status": "In Progress",
+                "who": "ハブ",
+                "url": null,
+                "children": [
+                  {
+                    "kind": "pr",
+                    "id": "sample#12",
+                    "state": "open",
+                    "ci": "pass",
+                    "steps": [
+                      { "label": "merge", "state": "active" },
+                      {
+                        "label": "当てる",
+                        "state": "todo",
+                        "choices": [{ "label": "当てた", "answer": "sample -> 当てた" }]
+                      }
+                    ]
+                  },
+                  { "kind": "task", "source": "Issue", "id": 7, "done": false, "related": true }
+                ]
+              }
+            ]
+          },
+          { "type": "qa", "id": "qa", "items": [{ "id": "qa-1", "q": "問い", "a": "答え", "at": "12/19 10:00", "open": true }] },
+          {
+            "type": "memo",
+            "id": "memo",
+            "title": "メモ",
+            "items": [{ "id": "memo-1", "label": "置き場所", "value": "C:\\work\\out", "kind": "path", "detail": "補足" }]
+          },
+          { "type": "markdown", "id": "now", "title": "いま", "text": "- 見本", "collapsed": false, "done": true },
+          { "type": "flow", "rows": [{ "label": "子 A", "sub": "作業中", "steps": [{ "label": "PR", "state": "done" }] }] },
+          { "type": "tickets", "rows": [{ "id": "ABC-1", "title": "題", "status": "Done", "note": "" }] },
+          { "type": "prs", "rows": [{ "id": "sample#1", "state": "merged", "ci": "pass" }] },
+          {
+            "type": "image",
+            "id": "fig",
+            "src": "ABC-1/fig.svg",
+            "width": 520,
+            "height": 300,
+            "caption": "図",
+            "marks": [
+              { "kind": "flow", "x1": 0, "y1": 0, "x2": 10, "y2": 10, "speed": 40, "color": "accent" },
+              { "kind": "pulse", "x": 1, "y": 2, "w": 3, "h": 4, "radius": 2, "period": "1600" },
+              { "kind": "dot", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "period": 2200, "size": 4 },
+              { "kind": "label", "x": 5, "y": 5, "text": 12, "size": 10 }
+            ]
+          }
+        ]
+      },
+      "want": []
+    },
+    {
+      "name": "メモの項目を知らない欄 text で書いた (中身が空に出た誤り)",
+      "panel": {
+        "sections": [
+          {
+            "type": "memo",
+            "id": "memo",
+            "title": "メモ",
+            "items": [
+              { "id": "memo-1", "label": "置き場所", "text": "C:\\work\\out" },
+              { "id": "memo-2", "text": "あとで見る" }
+            ]
+          }
+        ]
+      },
+      "want": [
+        "警告 sections[memo].items[memo-1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)",
+        "誤り sections[memo].items[memo-2].label: 要る欄が無い",
+        "警告 sections[memo].items[memo-2].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)"
+      ]
+    },
+    {
+      "name": "全体が object でない",
+      "panel": [1, 2],
+      "want": ["誤り (全体): 型が違う (object のはず。今は array)"]
+    },
+    {
+      "name": "sections が無い・全体の知らない欄",
+      "panel": { "title": "ハブ", "extra": 1 },
+      "want": [
+        "誤り sections: 要る欄が無い",
+        "警告 extra: 知らない欄 (panel.json の全体の欄は version・title・updated・questions・sections)"
+      ]
+    },
+    {
+      "name": "知らない type・type の無い節・type が字でない節",
+      "panel": {
+        "sections": [
+          { "type": "chart", "id": "c1" },
+          { "id": "x", "text": "a" },
+          { "type": 3 },
+          null
+        ]
+      },
+      "want": [
+        "誤り sections[c1].type: 知らない type \"chart\" (type は work・qa・memo・markdown・flow・tickets・prs・image)",
+        "誤り sections[x].type: 要る欄が無い",
+        "誤り sections[2].type: 型が違う (string のはず。今は number)",
+        "誤り sections[3]: 型が違う (object のはず。今は null)"
+      ]
+    },
+    {
+      "name": "型の違い (配列でない rows・数の title・字の collapsed・字でない段の answer)",
+      "panel": {
+        "version": true,
+        "sections": [
+          { "type": "work", "id": "w", "title": 5, "collapsed": "yes", "rows": { "id": "ABC-1" } },
+          {
+            "type": "work",
+            "id": "w2",
+            "rows": [{ "id": "ABC-2", "steps": [{ "label": "見る", "answer": ["a"] }, "PR"], "children": [3] }]
+          }
+        ]
+      },
+      "want": [
+        "誤り version: 型が違う (string か number のはず。今は boolean)",
+        "誤り sections[w].title: 型が違う (string のはず。今は number)",
+        "誤り sections[w].collapsed: 型が違う (boolean のはず。今は string)",
+        "誤り sections[w].rows: 型が違う (array のはず。今は object)",
+        "誤り sections[w2].rows[ABC-2].steps[0].answer: 型が違う (string のはず。今は array)",
+        "誤り sections[w2].rows[ABC-2].steps[1]: 型が違う (object のはず。今は string)",
+        "誤り sections[w2].rows[ABC-2].children[0]: 型が違う (object のはず。今は number)"
+      ]
+    },
+    {
+      "name": "問いと選択肢の欄",
+      "panel": {
+        "questions": [
+          { "title": "どちら", "options": [{ "text": "案 A", "answer": "a" }], "multi": true },
+          { "id": "q2", "title": "もう 1 つ" }
+        ],
+        "sections": []
+      },
+      "want": [
+        "誤り questions[0].id: 要る欄が無い",
+        "誤り questions[0].options[0].label: 要る欄が無い",
+        "警告 questions[0].options[0].text: 知らない欄 (問いの選択肢の欄は label・desc・recommended・answer)",
+        "警告 questions[0].multi: 知らない欄 (問いの欄は id・short・title・body・options)",
+        "誤り questions[q2].options: 要る欄が無い"
+      ]
+    },
+    {
+      "name": "null は無いとみる・Q&A の項目・段の選択肢・mark",
+      "panel": {
+        "sections": [
+          { "type": "qa", "id": "qa", "items": [{ "id": "qa-1", "q": null, "answer": "x" }] },
+          { "type": "markdown", "id": "now", "text": null },
+          {
+            "type": "work",
+            "id": "w",
+            "rows": [{ "title": "行", "steps": [{ "label": "当てる", "choices": [{ "label": "済" }] }] }]
+          },
+          {
+            "type": "image",
+            "id": "fig",
+            "src": "a.svg",
+            "marks": [{ "kind": "spark", "x": 1 }, { "kind": "pulse", "x": 1, "x1": 2 }, { "x": 0 }]
+          }
+        ]
+      },
+      "want": [
+        "誤り sections[qa].items[qa-1].q: 要る欄が無い",
+        "警告 sections[qa].items[qa-1].answer: 知らない欄 (Q&A の項目の欄は id・q・at・a・open)",
+        "誤り sections[now].text: 要る欄が無い",
+        "誤り sections[w].rows[0].steps[0].choices[0].answer: 要る欄が無い",
+        "誤り sections[fig].marks[0].kind: 知らない kind \"spark\" (kind は flow・pulse・dot・label)",
+        "警告 sections[fig].marks[1].x1: 知らない欄 (図の動きの欄は kind・color・x・y・w・h・radius・period)",
+        "誤り sections[fig].marks[2].kind: 要る欄が無い"
+      ]
+    }
+  ]
+}

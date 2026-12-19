@@ -14,6 +14,8 @@
 //! - panel の木の漏れ (mark/panel.rs): prompt は子の報告 (`<hc from=…>`) の PR の URL を控え、panel.json (label `pjp.panel`) の
 //!   進み具合の木に無ければ文脈で知らせる (止めない)。stop は子・子のチケット・控えた PR と木を比べ、まだ知らせていない漏れが
 //!   あれば 1 回だけ続けさせる (答え待ちの文脈と 1 つにまとめる。続けさせた回 (`stop_hook_active`) は比べない)
+//! - panel の欄の検査 (mark/panel.rs の `on_stop_check`): stop は panel.json を欄の決まり (crate `pjp-panel-schema`。
+//!   `pjp hub panel check` と同じ) に照らし、まだ知らせていない誤り・警告があれば 1 回だけ続けさせる (木の漏れと同じ作り)
 //! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
 //!   開くコマンド (`pjp hub panel open`) を文脈に差し込み、stop はその会話で 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる)
 //!
@@ -314,6 +316,10 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         parts.push(stop_context(summary, r.extras()));
     }
     if let Some(ctx) = panel::on_stop(r, &id, &term, note) {
+        parts.push(ctx);
+    }
+    // 木の漏れの控えを書いた後に読む (同じ控えのファイルの nudged に足す)
+    if let Some(ctx) = panel::on_stop_check(r, &id, &term, note) {
         parts.push(ctx);
     }
     if panel_open::usable(r)
