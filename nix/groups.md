@@ -95,6 +95,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の ScreenToGif | `windowsScreenToGif` | off | on |  |
 | Windows の Voicemeeter Banana | `windowsVoicemeeter` | off | on |  |
 | Windows の Rufus | `windowsRufus` | off | on |  |
+| Windows の TreeSize Free | `windowsTreeSize` | off | on |  |
 | Windows の LINE | `windowsLine` | off | on |  |
 | Windows の Node.js (LTS) | `windowsNodejs` | off | on |  |
 | Windows の電源とスクリーンセーバー (ホストの値の [power]) | `windowsPower` | off | on |  |
