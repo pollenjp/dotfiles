@@ -139,9 +139,10 @@ mod tests {
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -177,8 +178,8 @@ mod tests {
         }
 
         /// ユーザーの PATH (registry の生の値 `raw`) を持つ偽の PowerShell。`readable` が false なら読めない (1 で終わる)
-        fn sys(&self, raw: &str, readable: bool) -> (FakeSys, Arc<Mutex<String>>) {
-            let reg = Arc::new(Mutex::new(raw.to_string()));
+        fn sys(&self, raw: &str, readable: bool) -> (FakeSys, Arc<TrackedMutex<String>>) {
+            let reg = Arc::new(TrackedMutex::new(raw.to_string()));
             let r = reg.clone();
             let sys = FakeSys::new(move |c| {
                 let done = |output: Vec<String>| RunResult {
@@ -188,10 +189,10 @@ mod tests {
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
                     assert_eq!(
                         c.env_value("DOTFILES_USER_PATH_OLD").unwrap(),
-                        *r.lock().unwrap(),
+                        *r.lock(),
                         "読んだ値を渡す"
                     );
-                    *r.lock().unwrap() = new;
+                    *r.lock() = new;
                     return done(Vec::new());
                 }
                 let script = c.args_lossy().pop().unwrap_or_default();
@@ -204,7 +205,7 @@ mod tests {
                     }
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", r.lock().unwrap()),
+                        format!("raw={}", r.lock()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {script}", c.program);
@@ -274,7 +275,7 @@ mod tests {
         assert_eq!(o.notes, vec![NEW_TERMINAL_NOTE.to_string()]);
         assert!(NEW_TERMINAL_NOTE.contains("新しく開く端末から効く"));
         assert_eq!(
-            *reg.lock().unwrap(),
+            *reg.lock(),
             format!("C:\\Windows;%USERPROFILE%\\bin;{dir}"),
             "値の型とほかの要素の書き方を変えずに末尾へ足す"
         );

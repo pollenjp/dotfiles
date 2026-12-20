@@ -551,10 +551,11 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{CommandSpec, Exit, RunResult};
     use crate::steps::orca_cli_path::{CLI_DIR_REL, CLI_EXE};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -735,7 +736,7 @@ mod tests {
             &self,
             check: (i32, Vec<&str>),
             init: (i32, Vec<&str>),
-            orca: Option<Arc<Mutex<FakeOrca>>>,
+            orca: Option<Arc<TrackedMutex<FakeOrca>>>,
         ) -> FakeSys {
             let lines = |v: Vec<&str>| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
             let (check_code, check_lines) = (check.0, lines(check.1));
@@ -747,7 +748,7 @@ mod tests {
                 let args = c.args_lossy();
                 if c.program == orca_exe {
                     let orca = orca.as_ref().expect("Orca の CLI を打たない場面で打った");
-                    return answer(&mut orca.lock().unwrap(), &args);
+                    return answer(&mut orca.lock(), &args);
                 }
                 assert_eq!(c.program, exe, "公開の pjp-hub.exe を絶対パスで打つ");
                 assert_eq!(
@@ -774,7 +775,7 @@ mod tests {
         }
 
         /// 作り済みで雛形どおりのハブと、偽の Orca
-        fn sys_same(&self, orca: &Arc<Mutex<FakeOrca>>) -> FakeSys {
+        fn sys_same(&self, orca: &Arc<TrackedMutex<FakeOrca>>) -> FakeSys {
             self.sys_with((0, vec!["差は無い"]), (0, vec![]), Some(orca.clone()))
         }
 
@@ -819,8 +820,8 @@ mod tests {
         }
     }
 
-    fn orca(state: FakeOrca) -> Arc<Mutex<FakeOrca>> {
-        Arc::new(Mutex::new(state))
+    fn orca(state: FakeOrca) -> Arc<TrackedMutex<FakeOrca>> {
+        Arc::new(TrackedMutex::new(state))
     }
 
     /// `pjp-hub.exe init` を打った回数 (call_args は引数を空白でつないだ字)
@@ -882,8 +883,8 @@ mod tests {
         );
         assert_eq!(rows[1].kind, Kind::Ok, "{rows:?}");
         assert!(rows[1].text.contains("登録した"), "{rows:?}");
-        assert_eq!(o.lock().unwrap().adds, vec![hub.clone()]);
-        assert_eq!(o.lock().unwrap().opens, 0, "動いている Orca は起こさない");
+        assert_eq!(o.lock().adds, vec![hub.clone()]);
+        assert_eq!(o.lock().opens, 0, "動いている Orca は起こさない");
         assert!(
             out.contains(&format!(
                 "{} repo add --path {hub} --json",
@@ -910,15 +911,12 @@ mod tests {
         let r = w.register(&sys, DRY_RUN);
         assert_eq!(r.kind, Kind::Missing, "{r:?}");
         assert!(r.text.starts_with("[dry-run] "), "{r:?}");
-        assert!(
-            o.lock().unwrap().adds.is_empty(),
-            "check と dry-run は登録しない"
-        );
+        assert!(o.lock().adds.is_empty(), "check と dry-run は登録しない");
         assert!(!w.mark().exists(), "check と dry-run は印を書かない");
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Ok, "{r:?}");
         assert!(r.notes.is_empty(), "{r:?}");
-        assert_eq!(o.lock().unwrap().adds, vec![hub.clone()]);
+        assert_eq!(o.lock().adds, vec![hub.clone()]);
         let mark: Value =
             serde_json::from_str(&std::fs::read_to_string(w.mark()).unwrap()).unwrap();
         assert_eq!(mark, json!({"hub": hub}));
@@ -928,15 +926,15 @@ mod tests {
             assert_eq!(r.kind, Kind::Ok, "{mode:?} {r:?}");
             assert!(r.text.contains("登録している"), "{r:?}");
         }
-        assert_eq!(o.lock().unwrap().adds.len(), 1);
+        assert_eq!(o.lock().adds.len(), 1);
         // ユーザーが Orca を終えた後: 印があれば起こさずに ok (check も)
-        o.lock().unwrap().running = false;
+        o.lock().running = false;
         for mode in [Mode::Check, DRY_RUN, APPLY] {
             let r = w.register(&sys, mode);
             assert_eq!(r.kind, Kind::Ok, "{mode:?} {r:?}");
             assert!(r.text.contains("前の apply で確かめた"), "{r:?}");
         }
-        assert_eq!(o.lock().unwrap().opens, 0, "印があれば起こさない");
+        assert_eq!(o.lock().opens, 0, "印があれば起こさない");
     }
 
     /// 止まっている Orca は、印が無いときだけ apply で 1 回起こし、登録済み (字の違うパス) なら登録せずに印を書く
@@ -958,23 +956,20 @@ mod tests {
             );
             assert!(r.text.contains("orca open"), "{r:?}");
         }
-        assert_eq!(o.lock().unwrap().opens, 0, "check と dry-run は起こさない");
+        assert_eq!(o.lock().opens, 0, "check と dry-run は起こさない");
         let (rows, out) = w.run_all(&sys, APPLY);
         assert_eq!(rows[1].kind, Kind::Ok, "{rows:?}");
         assert!(rows[1].text.contains("登録している"), "{rows:?}");
         assert!(rows[1].text.contains("Orca を起こして確かめた"), "{rows:?}");
         assert!(out.contains("open --json"), "{out}");
-        assert_eq!(o.lock().unwrap().opens, 1);
-        assert!(
-            o.lock().unwrap().adds.is_empty(),
-            "登録済みなら repo add を打たない"
-        );
+        assert_eq!(o.lock().opens, 1);
+        assert!(o.lock().adds.is_empty(), "登録済みなら repo add を打たない");
         assert!(w.mark().exists());
         // 次の apply で Orca が止まっていても、もう起こさない
-        o.lock().unwrap().running = false;
+        o.lock().running = false;
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Ok, "{r:?}");
-        assert_eq!(o.lock().unwrap().opens, 1);
+        assert_eq!(o.lock().opens, 1);
     }
 
     /// 起こした Orca の窓が 15 秒で出なくても (runtime_open_timeout)、runtime に届くまで待ってから登録する
@@ -990,8 +985,8 @@ mod tests {
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Ok, "{r:?}");
         assert!(r.text.contains("登録した"), "{r:?}");
-        assert_eq!(o.lock().unwrap().opens, 1);
-        assert_eq!(o.lock().unwrap().adds.len(), 1);
+        assert_eq!(o.lock().opens, 1);
+        assert_eq!(o.lock().adds.len(), 1);
         assert_eq!(sys.sleeps().len(), 3, "届くまで status を見直す");
         assert!(w.mark().exists());
     }
@@ -1016,13 +1011,13 @@ mod tests {
             "{r:?}"
         );
         assert!(by_hand(&r), "{r:?}");
-        assert_eq!(o.lock().unwrap().opens, 0);
+        assert_eq!(o.lock().opens, 0);
         assert!(!w.mark().exists());
         // 動いている Orca には SSH の会話からも登録する
-        o.lock().unwrap().running = true;
+        o.lock().running = true;
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Ok, "{r:?}");
-        assert_eq!(o.lock().unwrap().adds.len(), 1);
+        assert_eq!(o.lock().adds.len(), 1);
     }
 
     /// 印があっても、動いている Orca の一覧に無ければ印を消してから登録し直す (落ちたら印は残さない)
@@ -1050,7 +1045,7 @@ mod tests {
         );
         assert!(by_hand(&rows[1]), "{rows:?}");
         assert!(!w.mark().exists(), "登録できなければ印を消す");
-        o.lock().unwrap().add_refuses = false;
+        o.lock().add_refuses = false;
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Ok, "{r:?}");
         assert!(w.mark().exists());
@@ -1069,7 +1064,7 @@ mod tests {
         assert_eq!(r.kind, Kind::Manual, "{r:?}");
         assert!(r.text.contains("runtime_open_failed"), "{r:?}");
         assert!(by_hand(&r), "{r:?}");
-        assert!(o.lock().unwrap().adds.is_empty());
+        assert!(o.lock().adds.is_empty());
         // 起こしても runtime に届かない (待つのは上限まで)
         let o = orca(FakeOrca {
             warming: usize::MAX,
@@ -1082,7 +1077,7 @@ mod tests {
         assert!(by_hand(&r), "{r:?}");
         let sleeps = sys.sleeps().len();
         assert!((1..=30).contains(&sleeps), "{sleeps}");
-        assert!(o.lock().unwrap().adds.is_empty());
+        assert!(o.lock().adds.is_empty());
         // status の答えが読めない (check は failed、apply は manual)
         let o = orca(FakeOrca {
             status_garbled: true,
@@ -1095,7 +1090,7 @@ mod tests {
         let r = w.register(&sys, APPLY);
         assert_eq!(r.kind, Kind::Manual, "{r:?}");
         assert!(by_hand(&r), "{r:?}");
-        assert_eq!(o.lock().unwrap().opens, 0);
+        assert_eq!(o.lock().opens, 0);
         assert!(!w.mark().exists());
     }
 
@@ -1116,7 +1111,7 @@ mod tests {
         let sys = w.sys_same(&o);
         assert_eq!(w.register(&sys, Mode::Check).kind, Kind::Missing);
         assert_eq!(w.register(&sys, APPLY).kind, Kind::Ok);
-        assert_eq!(o.lock().unwrap().adds, vec![hub]);
+        assert_eq!(o.lock().adds, vec![hub]);
     }
 
     /// Orca の CLI が無い・ハブが揃っていないときは、登録を見ない

@@ -993,14 +993,15 @@ mod tests {
 
     use super::*;
     use crate::process::{Exit, RunResult};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir, fake_mklink};
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     struct World {
         t: TempDir,
         /// 偽の Get-Acl の答え (ファイル名 → 行。無ければ本人だけ)
-        acl: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+        acl: Arc<TrackedMutex<BTreeMap<String, Vec<String>>>>,
     }
 
     /// 偽の Get-Acl の答え: 本人だけ (set-token が付ける形)
@@ -1029,7 +1030,7 @@ mod tests {
             t.write("exe/dotfiles-win.exe", "runner-v1");
             World {
                 t,
-                acl: Arc::new(Mutex::new(BTreeMap::new())),
+                acl: Arc::new(TrackedMutex::new(BTreeMap::new())),
             }
         }
 
@@ -1065,12 +1066,7 @@ mod tests {
                         .map(PathBuf::from)
                         .unwrap();
                     let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                    let lines = acl
-                        .lock()
-                        .unwrap()
-                        .get(&name)
-                        .cloned()
-                        .unwrap_or_else(acl_me);
+                    let lines = acl.lock().get(&name).cloned().unwrap_or_else(acl_me);
                     let code = if lines.iter().any(|l| l.starts_with("error:")) {
                         1
                     } else {
@@ -1880,10 +1876,9 @@ mod tests {
         let w = audit_world(Some("2026-11-18T21:00:00+09:00"));
         let mut wide = acl_inherited();
         wide.push("rule=Allow|1179785|0|S-1-5-32-545|BUILTIN\\Users".to_string());
-        w.acl.lock().unwrap().insert("alt.env".to_string(), wide);
+        w.acl.lock().insert("alt.env".to_string(), wide);
         w.acl
             .lock()
-            .unwrap()
             .insert("token1.env".to_string(), acl_inherited());
         let (_, out, _) = audit_at(&w, now);
         assert_eq!(
@@ -1899,7 +1894,6 @@ mod tests {
         );
         w.acl
             .lock()
-            .unwrap()
             .insert("alt.env".to_string(), vec!["error: denied".to_string()]);
         let (_, out, _) = audit_at(&w, now);
         assert_eq!(
@@ -2043,7 +2037,7 @@ mod tests {
         );
         assert!(row(&out, "personal").is_none(), "{out}");
         // ACL が広ければ直す手 (icacls) は添える。平文の直し方 (set-token で入れ直す) は、この PC では set-token が断るので添えない
-        w.acl.lock().unwrap().insert("work.env".to_string(), {
+        w.acl.lock().insert("work.env".to_string(), {
             let mut wide = acl_inherited();
             wide.push("rule=Allow|1179785|0|S-1-5-32-545|BUILTIN\\Users".to_string());
             wide
@@ -2056,7 +2050,7 @@ mod tests {
             "{out}"
         );
         std::fs::write(&work, "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-3\n").unwrap();
-        w.acl.lock().unwrap().clear();
+        w.acl.lock().clear();
         let (_, out, err) = audit_at(&w, now);
         assert_eq!(
             row(&out, "work"),

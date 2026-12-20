@@ -711,7 +711,7 @@ mod tests {
 
     use super::*;
     use crate::process::Exit;
-    use crate::testutil::FakeSys;
+    use crate::testutil::{FakeSys, TrackedMutex};
     use std::sync::atomic::AtomicUsize;
 
     #[test]
@@ -876,10 +876,10 @@ mod tests {
             Vec::<String>::new()
         );
 
-        let saw_stdout_only = Arc::new(Mutex::new(false));
+        let saw_stdout_only = Arc::new(TrackedMutex::new(false));
         let flag = Arc::clone(&saw_stdout_only);
         let sys = FakeSys::new(move |spec| {
-            *flag.lock().unwrap() = spec.stdout_only;
+            *flag.lock() = spec.stdout_only;
             RunResult {
                 exit: Exit::Code(0),
                 output: vec![" M nix/pkgs/pjp-tools/src/main.rs\0".into()],
@@ -895,7 +895,7 @@ mod tests {
             )
             .unwrap();
         assert!(dirty);
-        assert!(*saw_stdout_only.lock().unwrap());
+        assert!(*saw_stdout_only.lock());
     }
 
     /// `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット文字列を露出しない

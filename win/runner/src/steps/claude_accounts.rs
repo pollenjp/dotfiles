@@ -863,9 +863,10 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
     use crate::report::Kind;
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir, fake_file_symlink, fake_mklink};
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     /// 昇格 (UAC) の偽物のふるまい
@@ -900,7 +901,7 @@ mod tests {
     /// する)。current_exe は `exe`、%LOCALAPPDATA% は `local`
     fn fake(
         uac: Uac,
-        reg: Arc<Mutex<String>>,
+        reg: Arc<TrackedMutex<String>>,
         sticky: Arc<AtomicBool>,
         exe: &Path,
         local: &Path,
@@ -936,7 +937,7 @@ mod tests {
             }
             if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
                 let old = c.env_value("DOTFILES_USER_PATH_OLD").unwrap_or_default();
-                if *reg.lock().unwrap() != old {
+                if *reg.lock() != old {
                     return RunResult {
                         exit: Exit::Code(3),
                         output: vec!["changed".to_string()],
@@ -944,7 +945,7 @@ mod tests {
                 }
                 // 書き込みが止められた registry を真似るときは、0 を返しても値を変えない
                 if sticky.load(Ordering::SeqCst) {
-                    *reg.lock().unwrap() = new;
+                    *reg.lock() = new;
                 }
                 return RunResult {
                     exit: Exit::Code(0),
@@ -959,7 +960,7 @@ mod tests {
                     exit: Exit::Code(0),
                     output: vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", reg.lock().unwrap()),
+                        format!("raw={}", reg.lock()),
                     ],
                 };
             }
@@ -987,7 +988,7 @@ mod tests {
     struct Env {
         t: TempDir,
         /// registry のユーザーの PATH の生の値 (偽物が読み書きする)
-        reg: Arc<Mutex<String>>,
+        reg: Arc<TrackedMutex<String>>,
         /// 偽物の PATH の書き込みが値を変えるか (false で、書き込みが止められた registry を真似る)
         sticky: Arc<AtomicBool>,
     }
@@ -998,7 +999,7 @@ mod tests {
             t.write("exe/dotfiles-win.exe", "runner-v1");
             Env {
                 t,
-                reg: Arc::new(Mutex::new("C:\\Windows".to_string())),
+                reg: Arc::new(TrackedMutex::new("C:\\Windows".to_string())),
                 sticky: Arc::new(AtomicBool::new(true)),
             }
         }
@@ -1154,7 +1155,7 @@ mod tests {
             assert!(cmds.text.contains("PATH: 足す"), "{cmds:?}");
             assert_eq!(path_writes(&sys), 0);
             assert!(!e.bin("work").exists());
-            assert_eq!(*e.reg.lock().unwrap(), "C:\\Windows");
+            assert_eq!(*e.reg.lock(), "C:\\Windows");
         }
     }
 
@@ -1637,10 +1638,7 @@ mod tests {
             assert_eq!(std::fs::read(e.bin(name)).unwrap(), b"runner-v1", "{name}");
         }
         let bin_dir = e.local().join("dotfiles").join("bin");
-        assert_eq!(
-            *e.reg.lock().unwrap(),
-            format!("C:\\Windows;{}", bin_dir.display())
-        );
+        assert_eq!(*e.reg.lock(), format!("C:\\Windows;{}", bin_dir.display()));
         assert_eq!(path_writes(&sys), 1);
         // 2 回目は同じ (PATH も書かない)
         let sys = e.fake(Uac::Decline);
@@ -1660,7 +1658,7 @@ mod tests {
             "runner-v0",
         );
         // 別の書き方 (%VAR%・末尾の区切り) で入っていれば足さない
-        *e.reg.lock().unwrap() = "C:\\Windows;%LOCALAPPDATA%\\dotfiles\\bin\\".to_string();
+        *e.reg.lock() = "C:\\Windows;%LOCALAPPDATA%\\dotfiles\\bin\\".to_string();
         let sys = e.fake(Uac::Decline);
         let (o, _) = e.run(Mode::Check, &sys);
         let cmds = row(&o, COMMANDS);

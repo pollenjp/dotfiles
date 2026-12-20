@@ -146,8 +146,9 @@ mod tests {
     use crate::report::Kind;
     use crate::steps::claude_accounts::BIN_DIR_REL;
     use crate::steps::release_bin::{MARK_NAME, Mark, Source};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const KEY: &str = "0123456789abcdef0123456789abcdef01234567";
     const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -166,7 +167,7 @@ mod tests {
 
     struct World {
         t: TempDir,
-        reg: Arc<Mutex<String>>,
+        reg: Arc<TrackedMutex<String>>,
     }
 
     impl World {
@@ -186,7 +187,7 @@ mod tests {
             );
             World {
                 t,
-                reg: Arc::new(Mutex::new("C:\\Windows".to_string())),
+                reg: Arc::new(TrackedMutex::new("C:\\Windows".to_string())),
             }
         }
 
@@ -311,7 +312,7 @@ mod tests {
                     return done(vec!["pjp-ghq-pull 0.1.0".to_string(), format!("key={k}")]);
                 }
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
-                    *reg.lock().unwrap() = new;
+                    *reg.lock() = new;
                     return done(Vec::new());
                 }
                 if args
@@ -320,7 +321,7 @@ mod tests {
                 {
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", reg.lock().unwrap()),
+                        format!("raw={}", reg.lock()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {args:?}", c.program);
@@ -441,10 +442,7 @@ mod tests {
         );
         let mark = w.mark();
         assert_eq!((mark.key.as_str(), mark.source), (KEY, Source::Release));
-        assert_eq!(
-            *w.reg.lock().unwrap(),
-            format!("C:\\Windows;{}", w.bin().display())
-        );
+        assert_eq!(*w.reg.lock(), format!("C:\\Windows;{}", w.bin().display()));
 
         // 2 回目は落とさず・作らず Ok
         let sys = w.sys(Release::Good);
@@ -519,7 +517,7 @@ mod tests {
     fn dirty_worktree_builds_with_cargo_without_key() {
         let w = World::new();
         // PATH が揃っていれば手元の変更の check は Info
-        *w.reg.lock().unwrap() = format!("C:\\Windows;{}", w.bin().display());
+        *w.reg.lock() = format!("C:\\Windows;{}", w.bin().display());
         let sys = w.sys_with(Release::Good, true);
         let (o, _) = w.run(Mode::Check, &sys);
         assert_eq!(o.kind, Kind::Info, "{o:?}");

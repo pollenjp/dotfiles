@@ -984,8 +984,9 @@ mod tests {
     use crate::host::{Groups, parse};
     use crate::manifest::Roots;
     use crate::process::{CommandSpec, RunResult};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const RUNNER_HOST: &str = "";
     const APPLY: Mode = Mode::Apply { force: false };
@@ -1134,8 +1135,8 @@ mod tests {
             host: &str,
             mode: Mode,
         ) -> (Vec<Outcome>, String, Vec<String>, usize, Vec<String>) {
-            let steps = Arc::new(Mutex::new(Vec::<String>::new()));
-            let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+            let steps = Arc::new(TrackedMutex::new(Vec::<String>::new()));
+            let bodies = Arc::new(TrackedMutex::new(Vec::<String>::new()));
             let (s, b, f, global, km) = (
                 steps.clone(),
                 bodies.clone(),
@@ -1149,9 +1150,9 @@ mod tests {
             );
             let mut sys = FakeSys::new(move |c| {
                 let kind = classify(c);
-                s.lock().unwrap().push(kind.clone());
+                s.lock().push(kind.clone());
                 if let Some(body) = ps1::decode_command(c) {
-                    b.lock().unwrap().push(body);
+                    b.lock().push(body);
                 }
                 let (rc, out) = match kind.as_str() {
                     "check" => f.check.clone(),
@@ -1199,8 +1200,8 @@ mod tests {
                 PowerToys.run(&mut ctx, mode)
             };
             let sleeps = sys.sleeps().len();
-            let steps = steps.lock().unwrap().clone();
-            let bodies = bodies.lock().unwrap().clone();
+            let steps = steps.lock().clone();
+            let bodies = bodies.lock().clone();
             (rows, String::from_utf8(out).unwrap(), steps, sleeps, bodies)
         }
 

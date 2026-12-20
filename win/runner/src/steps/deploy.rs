@@ -499,11 +499,13 @@ mod tests {
     fn diff_of_built_content_uses_a_temporary_file() {
         let t = TempDir::new("deploy");
         let windows = t.write("w/hosts.json", "w\n");
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(None::<(PathBuf, Vec<u8>)>));
+        let seen = std::sync::Arc::new(crate::testutil::TrackedMutex::new(
+            None::<(PathBuf, Vec<u8>)>,
+        ));
         let s = seen.clone();
         let sys = FakeSys::new(move |c| {
             let right = PathBuf::from(c.args.last().unwrap());
-            *s.lock().unwrap() = Some((right.clone(), std::fs::read(&right).unwrap()));
+            *s.lock() = Some((right.clone(), std::fs::read(&right).unwrap()));
             crate::process::RunResult {
                 exit: crate::process::Exit::Code(1),
                 output: vec!["-w".to_string(), "+ours".to_string()],
@@ -515,7 +517,7 @@ mod tests {
             let mut ctx = ctx_for("", &sys, &mut out);
             show_diff_bytes(&mut ctx, &windows, b"ours\n", "hosts.json");
         }
-        let (right, bytes) = seen.lock().unwrap().clone().unwrap();
+        let (right, bytes) = seen.lock().clone().unwrap();
         assert_eq!(bytes, b"ours\n");
         assert_eq!(right.file_name().unwrap(), "hosts.json");
         assert!(!right.exists(), "一時ファイルを消す");

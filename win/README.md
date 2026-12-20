@@ -1117,8 +1117,9 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 2. `runner/src/steps/mod.rs` の `all()` に 1 行足す (order と id の順に並ぶ)
 3. 偽の `Sys` (`testutil::FakeSys`) で分かれ道を試す (偽のコマンドの stderr の行は `testutil::stderr_line` で印を付ける。`stdout_only` の写しに入らず、
    流す口には届く本物の口と同じになる)。check と apply の Phase 1 は手順を並列に流すので `Sys` は `Send + Sync` で、偽物の答えの closure も
-   `Send + Sync` にする (状態は `Arc<Mutex<…>>`・atomic で持つ)。打たれたコマンドは `calls()`、待った長さは `sleeps()` の写しで見る (並列に
-   流した手順の間では、打った順は決まらない)
+   `Send + Sync` にする (状態は `Arc<testutil::TrackedMutex<…>>`・atomic で持つ。`TrackedMutex` は、同じ thread がもう持っている錠を取り直すと
+   std の `Mutex` のように止まらずに panic する。錠を持ったまま closure や callback を呼ばない)。打たれたコマンドは `calls()`、待った長さは
+   `sleeps()` の写しで見る (並列に流した手順の間では、打った順は決まらない)
 4. この節の表に行を足す
 
 手順は order の順に流すので、前の手順が書く中身が、後ろの手順の入れるもので変わることがある (`git-config` (50) の `core.sshCommand` と、

@@ -27,7 +27,8 @@ use crate::host::{Groups, parse};
 use crate::manifest::Roots;
 use crate::process::{RunResult, Sys};
 use crate::testutil::TempDir;
-use std::sync::{Arc, Mutex};
+use crate::testutil::TrackedMutex;
+use std::sync::Arc;
 
 /// 辞書の正本 (dotfiles-private) を使うホスト (pjpPrivateRepos が on)
 const RUNNER_HOST: &str = "[tools]\npjpPrivateRepos = true\nwindowsGh = true\n";
@@ -73,66 +74,68 @@ struct Fake {
 }
 
 /// 偽の Sys (tasklist・taskkill・git を真似る)。
-struct TestSys(Arc<Mutex<Fake>>);
+struct TestSys(Arc<TrackedMutex<Fake>>);
 
 impl Sys for TestSys {
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
-        let mut f = self.0.lock().unwrap();
         let name = spec.program.to_string_lossy().into_owned();
         let args = spec.args_lossy();
-        let (code, out): (i32, Vec<String>) = match name.as_str() {
-            "tasklist" => {
-                f.calls.push(format!("tasklist {}", args.join(" ")));
-                let line = if f.tool_running {
-                    "\"GoogleIMEJaTool.exe\",\"4242\",\"Console\",\"3\",\"25,000 K\""
-                } else {
-                    "情報: 指定された条件に一致するタスクは実行されていません。"
-                };
-                (f.tasklist_rc, vec![line.to_string()])
-            }
-            "taskkill" => {
-                f.calls.push(format!("taskkill {}", args.join(" ")));
-                (f.taskkill_rc, f.taskkill_out.clone())
-            }
-            "git" => {
-                if f.git_fails {
-                    (128, vec!["fatal: not a git repository".to_string()])
-                } else {
-                    let dir = args
-                        .iter()
-                        .position(|a| a == "-C")
-                        .map(|i| PathBuf::from(&args[i + 1]))
-                        .unwrap_or_default();
-                    f.git_dirs.push(dir.clone());
-                    let short = args.iter().any(|a| a == "--short");
-                    if args.iter().any(|a| a == "--porcelain") {
-                        f.status_calls += 1;
-                    }
-                    let lines = f
-                        .dirty
-                        .iter()
-                        .find(|(d, _, _)| *d == dir && f.status_calls >= f.dirty_from)
-                        .map(|(_, p, s)| if short { s.clone() } else { p.clone() })
-                        .unwrap_or_default();
-                    // diff --no-index は差の行を返す (中身は試験で見ない)
-                    if args.iter().any(|a| a == "diff") {
-                        (1, vec!["--- Windows 側/x".to_string()])
+        // 答えは錠を持って決め、錠を外してから流す口 (`on_line`。手順の callback) へ渡す (callback が偽の口をまた呼んでも止まらない)
+        let mut warnings = Vec::new();
+        let (code, out): (i32, Vec<String>) = {
+            let mut f = self.0.lock();
+            match name.as_str() {
+                "tasklist" => {
+                    f.calls.push(format!("tasklist {}", args.join(" ")));
+                    let line = if f.tool_running {
+                        "\"GoogleIMEJaTool.exe\",\"4242\",\"Console\",\"3\",\"25,000 K\""
                     } else {
-                        // stderr の warning は流す口には渡し、stdout だけを読むなら写しに入れない (本物の口と同じ)
-                        for w in &f.git_warnings {
-                            on_line(w);
+                        "情報: 指定された条件に一致するタスクは実行されていません。"
+                    };
+                    (f.tasklist_rc, vec![line.to_string()])
+                }
+                "taskkill" => {
+                    f.calls.push(format!("taskkill {}", args.join(" ")));
+                    (f.taskkill_rc, f.taskkill_out.clone())
+                }
+                "git" => {
+                    if f.git_fails {
+                        (128, vec!["fatal: not a git repository".to_string()])
+                    } else {
+                        let dir = args
+                            .iter()
+                            .position(|a| a == "-C")
+                            .map(|i| PathBuf::from(&args[i + 1]))
+                            .unwrap_or_default();
+                        f.git_dirs.push(dir.clone());
+                        let short = args.iter().any(|a| a == "--short");
+                        if args.iter().any(|a| a == "--porcelain") {
+                            f.status_calls += 1;
                         }
-                        let mut out = lines;
-                        if !spec.stdout_only {
-                            out.extend(f.git_warnings.iter().cloned());
+                        let lines = f
+                            .dirty
+                            .iter()
+                            .find(|(d, _, _)| *d == dir && f.status_calls >= f.dirty_from)
+                            .map(|(_, p, s)| if short { s.clone() } else { p.clone() })
+                            .unwrap_or_default();
+                        // diff --no-index は差の行を返す (中身は試験で見ない)
+                        if args.iter().any(|a| a == "diff") {
+                            (1, vec!["--- Windows 側/x".to_string()])
+                        } else {
+                            // stderr の warning は流す口には渡し、stdout だけを読むなら写しに入れない (本物の口と同じ)
+                            warnings = f.git_warnings.clone();
+                            let mut out = lines;
+                            if !spec.stdout_only {
+                                out.extend(f.git_warnings.iter().cloned());
+                            }
+                            (0, out)
                         }
-                        (0, out)
                     }
                 }
+                other => panic!("打たないはずのコマンド: {other}"),
             }
-            other => panic!("打たないはずのコマンド: {other}"),
         };
-        for l in &out {
+        for l in warnings.iter().chain(&out) {
             on_line(l);
         }
         RunResult {
@@ -142,7 +145,7 @@ impl Sys for TestSys {
     }
 
     fn which(&self, name: &str) -> Option<PathBuf> {
-        let f = self.0.lock().unwrap();
+        let f = self.0.lock();
         match name {
             "tasklist" | "taskkill" if !f.no_interop => Some(PathBuf::from(name)),
             "git" => Some(PathBuf::from("git")),
@@ -153,7 +156,6 @@ impl Sys for TestSys {
     fn env(&self, name: &str) -> Option<String> {
         self.0
             .lock()
-            .unwrap()
             .env
             .iter()
             .find(|(k, _)| k == name)
@@ -164,7 +166,7 @@ impl Sys for TestSys {
 /// 偽の PC (repo・dotfiles-private・Windows のホーム・記録の置き場を 1 つの一時ディレクトリに作る)。
 struct Pc {
     t: TempDir,
-    fake: Arc<Mutex<Fake>>,
+    fake: Arc<TrackedMutex<Fake>>,
     host: &'static str,
 }
 
@@ -174,7 +176,7 @@ impl Pc {
         let t = TempDir::new("google-ime");
         let pc = Pc {
             t,
-            fake: Arc::new(Mutex::new(Fake::default())),
+            fake: Arc::new(TrackedMutex::new(Fake::default())),
             host: RUNNER_HOST,
         };
         pc.write_config(TXTPB, KEYMAP);
@@ -264,7 +266,6 @@ impl Pc {
     fn kills(&self) -> usize {
         self.fake
             .lock()
-            .unwrap()
             .calls
             .iter()
             .filter(|c| c.starts_with("taskkill"))
@@ -274,7 +275,6 @@ impl Pc {
     fn tasklists(&self) -> usize {
         self.fake
             .lock()
-            .unwrap()
             .calls
             .iter()
             .filter(|c| c.starts_with("tasklist"))
@@ -338,7 +338,6 @@ fn skips_when_the_checkout_has_no_config_or_ime_is_not_installed() {
     std::fs::create_dir_all(pf.join("Google").join("Google Japanese Input")).unwrap();
     pc.fake
         .lock()
-        .unwrap()
         .env
         .push(("ProgramFiles".into(), pf.to_string_lossy().into_owned()));
     let (o, out) = pc.run(APPLY);
@@ -358,7 +357,6 @@ fn installed_but_unused_asks_to_type_once() {
         std::fs::write(dir.join(CONVERTER), "exe").unwrap();
         pc.fake
             .lock()
-            .unwrap()
             .env
             .push((var.into(), pf.to_string_lossy().into_owned()));
         let (o, out) = pc.run(APPLY);
@@ -372,12 +370,12 @@ fn installed_but_unused_asks_to_type_once() {
 #[test]
 fn tasklist_missing_or_failing_places_nothing() {
     let pc = Pc::new(true);
-    pc.fake.lock().unwrap().no_interop = true;
+    pc.fake.lock().no_interop = true;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("置きません") && pc.win_file(ime::CONFIG_DB).is_none());
     let pc = Pc::new(true);
-    pc.fake.lock().unwrap().tasklist_rc = 126;
+    pc.fake.lock().tasklist_rc = 126;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("置きません") && pc.win_file(ime::CONFIG_DB).is_none());
@@ -387,14 +385,14 @@ fn tasklist_missing_or_failing_places_nothing() {
 #[test]
 fn open_settings_dialog_stops_before_placing() {
     let pc = Pc::new(true);
-    pc.fake.lock().unwrap().tool_running = true;
+    pc.fake.lock().tool_running = true;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Manual, "{out}");
     assert!(out.contains("GoogleIMEJaTool.exe") && out.contains("閉じてから"));
     assert!(pc.win_file(ime::CONFIG_DB).is_none());
     assert_eq!(pc.kills(), 0);
     assert_eq!(
-        pc.fake.lock().unwrap().calls[0],
+        pc.fake.lock().calls[0],
         "tasklist /FI IMAGENAME eq GoogleIMEJaTool.exe /FO CSV /NH"
     );
 }
@@ -419,7 +417,7 @@ fn first_apply_places_both_records_and_kills_once_then_stays_same() {
     let dict = pc.win_file(ime::DICTIONARY_DB).unwrap();
     assert_eq!(pc.kills(), 1);
     assert_eq!(
-        pc.fake.lock().unwrap().calls.last().unwrap(),
+        pc.fake.lock().calls.last().unwrap(),
         "taskkill /F /IM GoogleIMEJaConverter.exe"
     );
     let record = std::fs::read_to_string(pc.record()).unwrap();
@@ -486,17 +484,16 @@ fn repo_update_backs_up_and_overwrites_and_gui_change_conflicts() {
     assert!(
         pc.fake
             .lock()
-            .unwrap()
             .calls
             .iter()
             .all(|c| !c.contains("diff") || c.contains("Windows 側")),
         "diff は Windows 側と repo を比べる"
     );
     // dry-run: 判定だけ (書かない・落とさない・tasklist も打たない)
-    let calls = pc.fake.lock().unwrap().calls.len();
+    let calls = pc.fake.lock().calls.len();
     let (o, out) = pc.run(DRY);
     assert_eq!(o.kind, Kind::Manual, "{out}");
-    assert_eq!(pc.fake.lock().unwrap().calls.len(), calls);
+    assert_eq!(pc.fake.lock().calls.len(), calls);
     assert_eq!(pc.win_file(ime::CONFIG_DB).unwrap(), before);
     // --force: 衝突でも置き直す
     let (o, out) = pc.run(FORCE);
@@ -653,7 +650,7 @@ fn import_routes_dictionaries_by_name() {
         ("新しい辞書", added_public),
     ]);
     {
-        let mut f = pc.fake.lock().unwrap();
+        let mut f = pc.fake.lock();
         f.dirty = vec![(
             pc.config_dir(),
             vec![" M dictionaries/公開の辞書.tsv".to_string()],
@@ -870,14 +867,14 @@ fn keeps_the_newest_ten_backups() {
 fn kill_results_and_restart_pending() {
     // 動いていない (128) のは成功
     let pc = Pc::new(true);
-    pc.fake.lock().unwrap().taskkill_rc = 128;
+    pc.fake.lock().taskkill_rc = 128;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Ok, "{out}");
     assert!(out.contains("動いていませんでした") && !pc.pending());
 
     // 落とせない: 印を残して failed。次の回は 2 つとも同じでも落とし直して印を消し、その次は落とさない
     let pc = Pc::new(true);
-    pc.fake.lock().unwrap().taskkill_rc = 1;
+    pc.fake.lock().taskkill_rc = 1;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("タスクマネージャー") && out.contains("次の apply でも落とし直します"));
@@ -890,10 +887,10 @@ fn kill_results_and_restart_pending() {
     let (o, out) = pc.run(DRY);
     assert_eq!(o.kind, Kind::Fix, "{out}");
     assert!(out.contains("[dry-run] 変換サーバーを落とし直します (前回落とせなかった)"));
-    pc.fake.lock().unwrap().tasklist_rc = 126;
+    pc.fake.lock().tasklist_rc = 126;
     let (o, _) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Failed);
-    pc.fake.lock().unwrap().tasklist_rc = 0;
+    pc.fake.lock().tasklist_rc = 0;
     let (o, out) = pc.import();
     assert_eq!(o.kind, Kind::Ok, "{out}");
     assert!(pc.pending() && pc.kills() == 1);
@@ -905,7 +902,7 @@ fn kill_results_and_restart_pending() {
     assert!(out.contains("古い設定が書き戻されたものかもしれません"));
     pc.write_config(TXTPB, KEYMAP_GUI);
 
-    pc.fake.lock().unwrap().taskkill_rc = 0;
+    pc.fake.lock().taskkill_rc = 0;
     let (o, out) = pc.run(APPLY);
     assert_eq!(o.kind, Kind::Ok, "{out}");
     assert!(out.contains("前回は変換サーバーを落とせなかったので、落とし直します。"));
@@ -924,7 +921,7 @@ fn check_and_dry_run_write_nothing() {
     let (o, out) = pc.run(DRY);
     assert_eq!(o.kind, Kind::Missing, "{out}");
     assert!(out.contains("[dry-run] 置く: ") && o.text.starts_with("[dry-run] "));
-    assert!(pc.fake.lock().unwrap().calls.is_empty());
+    assert!(pc.fake.lock().calls.is_empty());
     assert!(!pc.state().exists() && pc.win_file(ime::CONFIG_DB).is_none());
     pc.run(APPLY);
     pc.write_config(TXTPB, KEYMAP2);
@@ -1063,7 +1060,7 @@ fn import_writes_texts_and_records_and_prompts_only_for_changed_repos() {
             dirty.push((pc.dict_dir(), vec!["?? x.tsv".to_string()], Vec::new()));
         }
         {
-            let mut f = pc.fake.lock().unwrap();
+            let mut f = pc.fake.lock();
             f.dirty = dirty;
             f.dirty_from = 3;
         }
@@ -1108,7 +1105,7 @@ fn import_writes_texts_and_records_and_prompts_only_for_changed_repos() {
 fn git_warnings_are_not_changes() {
     let pc = Pc::new(true);
     pc.run(APPLY);
-    pc.fake.lock().unwrap().git_warnings =
+    pc.fake.lock().git_warnings =
         vec!["warning: unable to access '/x/.config/git/attributes'".to_string()];
     let (o, out) = pc.import();
     assert_eq!(o.kind, Kind::Ok, "{out}");
@@ -1120,7 +1117,7 @@ fn git_warnings_are_not_changes() {
 fn garbled_taskkill_output_is_not_shown() {
     let pc = Pc::new(true);
     {
-        let mut f = pc.fake.lock().unwrap();
+        let mut f = pc.fake.lock();
         f.taskkill_rc = 1;
         f.taskkill_out = vec![
             "\u{fffd}\u{fffd}: \u{fffd}\u{fffd}".to_string(),
@@ -1149,7 +1146,7 @@ fn import_into_writes_config_only_into_the_given_checkout() {
     std::fs::write(wt_conf.join("keymap.tsv"), KEYMAP).unwrap();
     {
         // 取り込みの前の確かめ (2 回) は変更なし、取り込みの後に worktree のテキストが変わったと git が返す
-        let mut f = pc.fake.lock().unwrap();
+        let mut f = pc.fake.lock();
         f.dirty = vec![(
             wt_conf.clone(),
             vec![" M keymap.tsv".to_string()],
@@ -1168,11 +1165,8 @@ fn import_into_writes_config_only_into_the_given_checkout() {
         std::fs::read_to_string(pc.config_dir().join("keymap.tsv")).unwrap(),
         KEYMAP
     );
-    assert!(pc.fake.lock().unwrap().git_dirs.contains(&wt_conf), "{out}");
-    assert!(
-        !pc.fake.lock().unwrap().git_dirs.contains(&pc.config_dir()),
-        "{out}"
-    );
+    assert!(pc.fake.lock().git_dirs.contains(&wt_conf), "{out}");
+    assert!(!pc.fake.lock().git_dirs.contains(&pc.config_dir()), "{out}");
     let w = wt.display().to_string();
     let keymap = format!("{CONFIG_REL}/keymap.tsv");
     for want in [
@@ -1201,12 +1195,12 @@ fn import_into_writes_config_only_into_the_given_checkout() {
     // dotfiles の checkout でない: 何も書かず、git も打たない
     let empty = pc.root().join("not-a-checkout");
     std::fs::create_dir_all(&empty).unwrap();
-    pc.fake.lock().unwrap().git_dirs.clear();
+    pc.fake.lock().git_dirs.clear();
     let record = std::fs::read(pc.record()).unwrap();
     let (o, out) = pc.ctx_run(|ctx| import(ctx, Some(&empty)));
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("dotfiles の checkout ではないか"), "{out}");
-    assert!(pc.fake.lock().unwrap().git_dirs.is_empty(), "{out}");
+    assert!(pc.fake.lock().git_dirs.is_empty(), "{out}");
     assert!(!join_segments(&empty, CONFIG_REL).exists());
     assert_eq!(std::fs::read(pc.record()).unwrap(), record);
 }
@@ -1246,7 +1240,7 @@ fn import_refuses_uncommitted_changes_and_unknown_checkouts() {
     pc.run(APPLY);
     let record = std::fs::read(pc.record()).unwrap();
     pc.put_windows_config(KEYMAP_GUI);
-    pc.fake.lock().unwrap().dirty = vec![(
+    pc.fake.lock().dirty = vec![(
         pc.config_dir(),
         vec![" M win/google-japanese-input/keymap.tsv".to_string()],
         vec![" M keymap.tsv".to_string()],
@@ -1263,7 +1257,7 @@ fn import_refuses_uncommitted_changes_and_unknown_checkouts() {
     );
     assert_eq!(std::fs::read(pc.record()).unwrap(), record);
     // dotfiles-private の側
-    pc.fake.lock().unwrap().dirty = vec![(
+    pc.fake.lock().dirty = vec![(
         pc.dict_dir(),
         vec!["?? 新しい辞書.tsv".to_string()],
         vec!["?? 新しい辞書.tsv".to_string()],
@@ -1272,8 +1266,8 @@ fn import_refuses_uncommitted_changes_and_unknown_checkouts() {
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("dictionaries に commit していない変更があります"));
     // git の checkout か確かめられない
-    pc.fake.lock().unwrap().dirty.clear();
-    pc.fake.lock().unwrap().git_fails = true;
+    pc.fake.lock().dirty.clear();
+    pc.fake.lock().git_fails = true;
     let (o, out) = pc.import();
     assert_eq!(o.kind, Kind::Failed, "{out}");
     assert!(out.contains("確かめられません"));

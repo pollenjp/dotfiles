@@ -460,8 +460,9 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{CommandSpec, RunResult};
     use crate::steps::ps1::decode_command;
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY: Mode = Mode::DryRun { force: false };
@@ -510,7 +511,7 @@ mod tests {
     }
 
     /// 偽の pwsh。本文に env で渡したものを確かめ、偽のレジストリの状態を答える
-    fn pwsh(reg: Arc<Mutex<Reg>>) -> FakeSys {
+    fn pwsh(reg: Arc<TrackedMutex<Reg>>) -> FakeSys {
         FakeSys::new(move |c: &CommandSpec| {
             assert_eq!(decode_command(c).as_deref(), Some(SCRIPT));
             assert_eq!(
@@ -529,7 +530,7 @@ mod tests {
                 c.env_value("DOTFILES_DISCORD_PROCESS").as_deref(),
                 Some("Discord")
             );
-            let mut r = reg.lock().unwrap();
+            let mut r = reg.lock();
             if r.broken {
                 return RunResult {
                     exit: Exit::Code(1),
@@ -677,7 +678,7 @@ mod tests {
             "home/AppData/Roaming/discord/settings.json",
             "{\n  \"MINIMIZE_TO_TRAY\": false\n}",
         );
-        let reg = Arc::new(Mutex::new(Reg::on()));
+        let reg = Arc::new(TrackedMutex::new(Reg::on()));
         let sys = pwsh(reg.clone());
         for mode in [Mode::Check, DRY] {
             let (o, _) = run_step(&t, &sys, mode);
@@ -690,13 +691,13 @@ mod tests {
             assert_eq!(o[1].kind, Kind::Ok, "{o:?}");
         }
         assert_eq!(deletes(&sys), 0, "check と dry-run は消さない");
-        assert!(reg.lock().unwrap().run.is_some());
+        assert!(reg.lock().run.is_some());
 
         let (o, out) = run_step(&t, &sys, APPLY);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
         assert!(o[0].text.contains("off にした"), "{o:?}");
         assert_eq!(deletes(&sys), 1);
-        assert!(reg.lock().unwrap().run.is_none() && reg.lock().unwrap().approved.is_none());
+        assert!(reg.lock().run.is_none() && reg.lock().approved.is_none());
         assert!(out.contains(&format!(
             "消しました: HKCU\\{} の Discord ({RUN_VALUE})",
             DISCORD.run_key
@@ -723,7 +724,7 @@ mod tests {
     #[test]
     fn leftover_startup_approved_value_is_deleted() {
         let t = TempDir::new("discord-approved");
-        let reg = Arc::new(Mutex::new(Reg {
+        let reg = Arc::new(TrackedMutex::new(Reg {
             run: None,
             ..Reg::on()
         }));
@@ -736,14 +737,14 @@ mod tests {
         );
         let (o, _) = run_step(&t, &sys, APPLY);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
-        assert!(reg.lock().unwrap().approved.is_none());
+        assert!(reg.lock().approved.is_none());
     }
 
     #[test]
     fn autostart_failures_are_reported() {
         // 消した後も残る
         let t = TempDir::new("discord-autostart-sticky");
-        let reg = Arc::new(Mutex::new(Reg {
+        let reg = Arc::new(TrackedMutex::new(Reg {
             sticky: true,
             ..Reg::on()
         }));
@@ -756,7 +757,7 @@ mod tests {
 
         // 本文が落ちる: 自動起動は確かめられず、トレイは Discord が動いているか分からないので書かない
         let t = TempDir::new("discord-autostart-broken");
-        let reg = Arc::new(Mutex::new(Reg {
+        let reg = Arc::new(TrackedMutex::new(Reg {
             broken: true,
             ..Reg::on()
         }));
@@ -778,7 +779,7 @@ mod tests {
             "home/AppData/Roaming/discord/settings.json",
             "{\n  \"MINIMIZE_TO_TRAY\": false\n}",
         );
-        let reg = Arc::new(Mutex::new(Reg {
+        let reg = Arc::new(TrackedMutex::new(Reg {
             broken: true,
             ..Reg::on()
         }));
@@ -808,7 +809,7 @@ mod tests {
     #[test]
     fn tray_creates_settings_when_missing() {
         let t = TempDir::new("discord-tray-missing");
-        let sys = pwsh(Arc::new(Mutex::new(Reg::off())));
+        let sys = pwsh(Arc::new(TrackedMutex::new(Reg::off())));
         let p = settings_file(&t);
         for mode in [Mode::Check, DRY] {
             let (o, _) = run_step(&t, &sys, mode);
@@ -835,7 +836,7 @@ mod tests {
     fn tray_sets_false_and_keeps_the_rest() {
         let t = TempDir::new("discord-tray-true");
         let p = t.write("home/AppData/Roaming/discord/settings.json", SETTINGS_ON);
-        let sys = pwsh(Arc::new(Mutex::new(Reg::off())));
+        let sys = pwsh(Arc::new(TrackedMutex::new(Reg::off())));
         for mode in [Mode::Check, DRY] {
             let (o, _) = run_step(&t, &sys, mode);
             assert_eq!(o[1].kind, Kind::Fix, "{mode:?}: {o:?}");
@@ -864,7 +865,7 @@ mod tests {
     #[test]
     fn tray_appends_or_replaces_odd_values() {
         let t = TempDir::new("discord-tray-append");
-        let sys = pwsh(Arc::new(Mutex::new(Reg::off())));
+        let sys = pwsh(Arc::new(TrackedMutex::new(Reg::off())));
         let p = t.write(
             "home/AppData/Roaming/discord/settings.json",
             "{\n  \"BACKGROUND_COLOR\": \"#202225\",\n  \"chromiumSwitches\": {}\n}",
@@ -902,7 +903,7 @@ mod tests {
     fn tray_is_left_alone_while_discord_runs() {
         let t = TempDir::new("discord-tray-running");
         let p = t.write("home/AppData/Roaming/discord/settings.json", SETTINGS_ON);
-        let reg = Arc::new(Mutex::new(Reg {
+        let reg = Arc::new(TrackedMutex::new(Reg {
             running: 4,
             ..Reg::on()
         }));
@@ -923,10 +924,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&p).unwrap(), SETTINGS_ON);
         }
         assert!(!backup_dir(&t).exists());
-        assert!(
-            reg.lock().unwrap().run.is_none(),
-            "自動起動の値は動いていても消す"
-        );
+        assert!(reg.lock().run.is_none(), "自動起動の値は動いていても消す");
 
         // 無いときも、動いていれば作らない (Discord は読んだときに無かったファイルを、保存するときに上書きする)
         std::fs::remove_file(&p).unwrap();
@@ -942,7 +940,7 @@ mod tests {
     #[test]
     fn tray_refuses_broken_settings() {
         let t = TempDir::new("discord-tray-broken");
-        let sys = pwsh(Arc::new(Mutex::new(Reg::off())));
+        let sys = pwsh(Arc::new(TrackedMutex::new(Reg::off())));
         for (text, want) in [
             (
                 "{\"MINIMIZE_TO_TRAY\": tru",

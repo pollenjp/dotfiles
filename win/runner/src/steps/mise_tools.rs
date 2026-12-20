@@ -421,8 +421,9 @@ mod tests {
     use super::*;
     use crate::host::{Groups, HostValues};
     use crate::manifest::{self, Roots};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir, stderr_line};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -436,7 +437,7 @@ mod tests {
     #[derive(Clone)]
     struct Fake {
         /// 入っている `<道具>@<版>`
-        installed: Arc<Mutex<Vec<String>>>,
+        installed: Arc<TrackedMutex<Vec<String>>>,
         /// `mise ls --global --json` の出力
         global: String,
         /// `mise latest <道具>` の出力
@@ -450,7 +451,7 @@ mod tests {
     impl Fake {
         fn new(installed: &[&str]) -> Self {
             Fake {
-                installed: Arc::new(Mutex::new(
+                installed: Arc::new(TrackedMutex::new(
                     installed.iter().map(|s| s.to_string()).collect(),
                 )),
                 global: global_json(
@@ -508,7 +509,7 @@ mod tests {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 match args.as_slice() {
                     ["where", spec] => {
-                        if f.installed.lock().unwrap().iter().any(|s| s == spec) {
+                        if f.installed.lock().iter().any(|s| s == spec) {
                             let (n, v) = spec.split_once('@').unwrap();
                             done(vec![format!("C:\\d\\installs\\{n}\\{v}")], 0)
                         } else {
@@ -528,7 +529,7 @@ mod tests {
                             return done(vec![stderr_line("mise ERROR failed to download")], 1);
                         }
                         if !f.install_noop {
-                            f.installed.lock().unwrap().push(spec.to_string());
+                            f.installed.lock().push(spec.to_string());
                         }
                         done(vec![stderr_line(&format!("mise ✓ {spec}"))], 0)
                     }

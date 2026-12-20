@@ -149,7 +149,7 @@ pub enum Stream {
 }
 
 /// 外のコマンドの口。check・apply は手順を並列に流し (Phase 1 の check も)、1 つの口をスレッドをまたいで使うので `Send + Sync`
-/// (試験の偽物も同じ。打った控えや状態は `Mutex`・atomic で持つ)。
+/// (試験の偽物も同じ。打った控えや状態は、同じ thread の取り直しで止まらずに panic する錠 `testutil::TrackedMutex`・atomic で持つ)。
 pub trait Sys: Send + Sync {
     /// コマンドを打つ。出力の行は届いたそばから `on_line` に渡す。
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult;

@@ -1,11 +1,130 @@
-//! 単体の試験で使う道具: 一時ディレクトリ (crate を足さない。drop で消す) と、外のコマンドの偽の口 (`FakeSys`)。
+//! 単体の試験で使う道具: 一時ディレクトリ (crate を足さない。drop で消す)、外のコマンドの偽の口 (`FakeSys`)、試験の偽物が状態を持つ錠
+//! (`TrackedMutex`。同じ thread の取り直しで止まらずに panic する)。
 
 use crate::process::{CommandSpec, RealSys, RunResult, Stream, Sys};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+/// 試験の偽物が状態を持つための錠 (std の `Mutex` を包む)。どの thread がどの錠を持っているかを覚えておき、同じ thread がもう持っている錠を
+/// 取り直そうとしたら、std の `Mutex` のように返らずに止まるのでなく panic する (どの錠を、どこで取ったまま、どこで取り直したかを書く)。
+/// 取り直しは、錠を持ったまま偽物の答えの closure・callback や、同じ錠を取る関数を呼ぶと起きる。試験が止まると、どこで止まったかが分からない。
+///
+/// - 持っている錠の覚えは thread ごと (`thread_local`) に置く。覚えるために別の錠を取らないので、覚えそのものは取り直しでも取り合いでも止まらない
+/// - ほかの thread が持っている錠は、std の `Mutex` と同じく外れるまで待つ (取り直しではない)。2 つの thread が 2 つの錠を逆の順に取って
+///   止まる形は見分けない (錠は 1 つずつ取って外し、2 つを同時に持たない)
+/// - 毒は見ない: 錠を持った thread が panic して錠が毒になっても、中身を読む (試験は先の panic で落ちる。毒の panic を重ねない)
+pub struct TrackedMutex<T> {
+    inner: Mutex<T>,
+    /// 錠の名前 (`named` で付ける。`new` は空で、panic の文は作った所で錠を指す)
+    name: &'static str,
+    /// 錠を作った所
+    made_at: &'static Location<'static>,
+}
+
+thread_local! {
+    /// この thread が今持っている `TrackedMutex` (錠の番地と、取った所)。取った順に並ぶ
+    static HELD: RefCell<Vec<(usize, &'static Location<'static>)>> = const { RefCell::new(Vec::new()) };
+}
+
+impl<T> TrackedMutex<T> {
+    #[track_caller]
+    pub fn new(value: T) -> Self {
+        Self::named("", value)
+    }
+
+    /// 名前を付けて作る (panic の文に出す。偽の口の控えのように、作った所が多くの偽物で同じ錠に付ける)
+    #[track_caller]
+    pub fn named(name: &'static str, value: T) -> Self {
+        TrackedMutex {
+            inner: Mutex::new(value),
+            name,
+            made_at: Location::caller(),
+        }
+    }
+
+    /// 錠を取る。この thread がもう持っていれば、止まらずに panic する。ほかの thread が持っていれば外れるまで待つ。毒は見ない
+    #[track_caller]
+    pub fn lock(&self) -> TrackedMutexGuard<'_, T> {
+        let key = std::ptr::from_ref(self).addr();
+        let at = Location::caller();
+        let held_at = HELD.with(|held| {
+            held.borrow()
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, first)| *first)
+        });
+        if let Some(first) = held_at {
+            panic!(
+                "{}を、同じ thread が {first} で取ったまま {at} で取り直した (std の Mutex なら返らずに止まる。錠を外してから呼ぶ)",
+                self.describe()
+            );
+        }
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        HELD.with(|held| held.borrow_mut().push((key, at)));
+        TrackedMutexGuard { guard, key }
+    }
+
+    fn describe(&self) -> String {
+        if self.name.is_empty() {
+            format!("{} で作った錠", self.made_at)
+        } else {
+            format!("錠 {} ({} で作った)", self.name, self.made_at)
+        }
+    }
+}
+
+/// `TrackedMutex::lock` が返す守り。外すときに、この thread の覚えから錠を消してから std の錠を外す (守りは std の守りと同じく
+/// ほかの thread へ渡せないので、覚えた thread で外れる)
+#[must_use = "受けずに捨てると、錠はすぐに外れる"]
+pub struct TrackedMutexGuard<'a, T> {
+    guard: MutexGuard<'a, T>,
+    key: usize,
+}
+
+impl<T> Deref for TrackedMutexGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.guard
+    }
+}
+
+impl<T> DerefMut for TrackedMutexGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.guard
+    }
+}
+
+// std の守りと同じく、中身で書く
+impl<T: std::fmt::Debug> std::fmt::Debug for TrackedMutexGuard<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl<T: std::fmt::Display> std::fmt::Display for TrackedMutexGuard<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&**self, f)
+    }
+}
+
+impl<T> Drop for TrackedMutexGuard<'_, T> {
+    fn drop(&mut self) {
+        // 覚えから消す (std の錠は、この後の欄の drop で外れる)。thread の終わりで覚えが先に消えていれば、何もしない
+        let _ = HELD.try_with(|held| {
+            let mut held = held.borrow_mut();
+            if let Some(i) = held.iter().rposition(|(k, _)| *k == self.key) {
+                held.remove(i);
+            }
+        });
+    }
+}
 
 type Responder = Box<dyn Fn(&CommandSpec) -> RunResult + Send + Sync>;
 
@@ -22,8 +141,9 @@ pub fn stderr_line(line: &str) -> String {
 /// stderr の行として扱う)。
 ///
 /// `Sys` の約束どおり `Send + Sync` で、本物の口と同じく並列の check・apply (Phase 1) に渡せる。`responder` と `with_on_sleep` の closure も
-/// `Send + Sync` にする (状態を持たせるなら `Arc<Mutex<…>>`・atomic)。控え (`calls`・`sleeps`) は写しで読む。並列に流した手順が打ったコマンドの
-/// 並びは、手順をまたいでは決まらない (手順の中の並びは決まる)。
+/// `Send + Sync` にする (状態を持たせるなら `Arc<TrackedMutex<…>>`・atomic)。控え (`calls`・`sleeps`) は写しで読む。並列に流した手順が打った
+/// コマンドの並びは、手順をまたいでは決まらない (手順の中の並びは決まる)。控えの錠は `responder`・`on_sleep` を呼ぶ前に外す (closure が控えを
+/// 読んでも止まらない。外し忘れると `TrackedMutex` が panic する)。
 pub struct FakeSys {
     responder: Responder,
     programs: BTreeMap<String, PathBuf>,
@@ -32,16 +152,11 @@ pub struct FakeSys {
     terminals: BTreeSet<Stream>,
     exe: Option<PathBuf>,
     /// 打たれたコマンド (打たれた順)
-    calls: Mutex<Vec<CommandSpec>>,
+    calls: TrackedMutex<Vec<CommandSpec>>,
     /// 待った長さ (待たずに控える)
-    sleeps: Mutex<Vec<Duration>>,
+    sleeps: TrackedMutex<Vec<Duration>>,
     /// 待つたびに呼ぶもの (待つ間に、ほかのプロセスがファイルを書き終えるのを真似る)
     on_sleep: Option<Box<dyn Fn(usize) + Send + Sync>>,
-}
-
-/// 控えの錠を取る。`responder` などの panic で錠が毒になっても控えは読む (試験は先の panic で落ちる。毒の panic を重ねない)
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl FakeSys {
@@ -52,8 +167,8 @@ impl FakeSys {
             env: BTreeMap::new(),
             terminals: BTreeSet::new(),
             exe: None,
-            calls: Mutex::new(Vec::new()),
-            sleeps: Mutex::new(Vec::new()),
+            calls: TrackedMutex::named("FakeSys の calls", Vec::new()),
+            sleeps: TrackedMutex::named("FakeSys の sleeps", Vec::new()),
             on_sleep: None,
         }
     }
@@ -89,17 +204,18 @@ impl FakeSys {
 
     /// 打たれたコマンドの写し (打たれた順)
     pub fn calls(&self) -> Vec<CommandSpec> {
-        lock(&self.calls).clone()
+        self.calls.lock().clone()
     }
 
     /// 待った長さの写し (待った順)
     pub fn sleeps(&self) -> Vec<Duration> {
-        lock(&self.sleeps).clone()
+        self.sleeps.lock().clone()
     }
 
     /// 打たれたコマンドの引数 (1 つの文字列に並べたもの)
     pub fn call_args(&self) -> Vec<String> {
-        lock(&self.calls)
+        self.calls
+            .lock()
             .iter()
             .map(|c| c.args_lossy().join(" "))
             .collect()
@@ -108,7 +224,8 @@ impl FakeSys {
 
 impl Sys for FakeSys {
     fn run(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> RunResult {
-        lock(&self.calls).push(spec.clone());
+        // 控えは 1 文で足して錠を外してから、responder を呼ぶ
+        self.calls.lock().push(spec.clone());
         let r = (self.responder)(spec);
         let mut output = Vec::with_capacity(r.output.len());
         for l in &r.output {
@@ -150,7 +267,7 @@ impl Sys for FakeSys {
     fn sleep(&self, d: Duration) {
         // 錠は f を呼ぶ前に外す (f が控えを読んでも止まらない)
         let n = {
-            let mut sleeps = lock(&self.sleeps);
+            let mut sleeps = self.sleeps.lock();
             sleeps.push(d);
             sleeps.len()
         };
@@ -304,4 +421,107 @@ fn ps1_code_drops_comments() {
         ps1_code(text),
         "param()\n'⚠️ → Install-X で揃える ⚠️'\nx # 行末\n"
     );
+}
+
+mod tracked_mutex_tests {
+    //! ## 確かめること
+    //!
+    //! - 同じ thread がもう持っている錠を取り直すと、止まらずに panic する。文に錠 (名前か、作った所) と、取った所・取り直した所が入る。
+    //!   錠を持ったまま、同じ錠を取る closure を呼んだときも同じ (作りを誤ると試験そのものが止まるので、別の thread で流して時間を切って待つ)
+    //! - 外した錠は、同じ thread がまた取れる。ほかの thread が持っている錠は、外れるまで待ってから取れる (取り直しとは見ない)
+    //! - 持った thread が panic して毒になった錠も、中身を読める
+
+    use super::TrackedMutex;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// `f` を別の thread で流し、panic したらその文を返す (panic しなければ None)。10 秒のうちに返らなければ (錠で止まったら) 落とす
+    fn panic_text(f: impl FnOnce() + Send + 'static) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let text = r.err().map(|e| match e.downcast::<String>() {
+                Ok(s) => *s,
+                Err(e) => e
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .unwrap_or_default(),
+            });
+            let _ = tx.send(text);
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("10 秒で返らなかった (錠で止まった)")
+    }
+
+    #[test]
+    fn relocking_on_the_same_thread_panics_instead_of_hanging() {
+        let text = panic_text(|| {
+            let m = TrackedMutex::named("試験の錠", 0);
+            let _first = m.lock();
+            let _second = m.lock();
+        })
+        .expect("取り直しで panic しない");
+        assert!(text.contains("錠 試験の錠"), "{text}");
+        // 作った所・取った所・取り直した所
+        assert_eq!(text.matches("testutil.rs").count(), 3, "{text}");
+
+        // 錠を持ったまま、同じ錠を取る closure を呼ぶ (名前の無い錠は、作った所で指す)
+        let text = panic_text(|| {
+            let m = TrackedMutex::new(Vec::new());
+            let len = || m.lock().len();
+            let mut held = m.lock();
+            held.push(len());
+        })
+        .expect("closure の中の取り直しで panic しない");
+        assert!(text.contains("で作った錠を、同じ thread が"), "{text}");
+    }
+
+    #[test]
+    fn released_locks_and_other_threads_locks_are_not_relocking() {
+        let text = panic_text(|| {
+            let m = Arc::new(TrackedMutex::new(0));
+            // 外した錠は、同じ thread がまた取れる
+            *m.lock() += 1;
+            *m.lock() += 1;
+            // ほかの thread は、持っている間は待ち、外れたら取る
+            let held = m.lock();
+            let (tx, rx) = mpsc::channel();
+            let other = {
+                let m = Arc::clone(&m);
+                std::thread::spawn(move || {
+                    *m.lock() += 1;
+                    tx.send(()).unwrap();
+                })
+            };
+            assert!(
+                rx.recv_timeout(Duration::from_millis(100)).is_err(),
+                "持っている間に、ほかの thread が取れた"
+            );
+            drop(held);
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("外しても、ほかの thread が取れない");
+            other.join().unwrap();
+            assert_eq!(*m.lock(), 3);
+        });
+        assert_eq!(text, None);
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_still_read() {
+        let text = panic_text(|| {
+            let m = Arc::new(TrackedMutex::new(vec![1]));
+            let dying = {
+                let m = Arc::clone(&m);
+                std::thread::spawn(move || {
+                    let mut held = m.lock();
+                    held.push(2);
+                    panic!("錠を持ったまま落ちる");
+                })
+            };
+            assert!(dying.join().is_err());
+            assert_eq!(*m.lock(), vec![1, 2]);
+        });
+        assert_eq!(text, None);
+    }
 }

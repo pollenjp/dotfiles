@@ -529,7 +529,7 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::Stream;
     use crate::steps::{Gate, Outcome, StepInfo};
-    use crate::testutil::FakeSys;
+    use crate::testutil::{FakeSys, TrackedMutex};
     use std::path::Path;
 
     struct Fixed(StepInfo, Kind);
@@ -942,7 +942,7 @@ mod tests {
         info: StepInfo,
         delay_ms: u64,
         kind: Kind,
-        started: std::sync::Arc<Mutex<Vec<&'static str>>>,
+        started: std::sync::Arc<TrackedMutex<Vec<&'static str>>>,
     }
 
     impl Step for DelayedStep {
@@ -950,7 +950,7 @@ mod tests {
             self.info
         }
         fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
-            self.started.lock().unwrap().push(self.info.id);
+            self.started.lock().push(self.info.id);
             if self.delay_ms > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
             }
@@ -965,46 +965,47 @@ mod tests {
     /// 並列実行 (`--jobs 4`) でも出力・ANSI 色・締めの表・終了コードが直列実行 (`--jobs 1`) と完全一致し、`pin-updates` が最優先で投入される
     #[test]
     fn parallel_check_matches_serial_output_and_prioritizes_pin_updates() {
-        let make_steps = |started: std::sync::Arc<Mutex<Vec<&'static str>>>| -> Vec<Box<dyn Step>> {
-            vec![
-                Box::new(DelayedStep {
-                    info: StepInfo {
-                        order: 50,
-                        ..info("alpha", Gate::Always, true)
-                    },
-                    delay_ms: 40,
-                    kind: Kind::Ok,
-                    started: std::sync::Arc::clone(&started),
-                }),
-                Box::new(DelayedStep {
-                    info: StepInfo {
-                        order: 60,
-                        ..info("beta", Gate::Tool("windowsTypeClipboard"), true)
-                    },
-                    delay_ms: 0,
-                    kind: Kind::Ok,
-                    started: std::sync::Arc::clone(&started),
-                }),
-                Box::new(DelayedStep {
-                    info: StepInfo {
-                        order: 90,
-                        ..info("gamma", Gate::Always, true)
-                    },
-                    delay_ms: 10,
-                    kind: Kind::Failed,
-                    started: std::sync::Arc::clone(&started),
-                }),
-                Box::new(DelayedStep {
-                    info: StepInfo {
-                        order: 97,
-                        ..info("pin-updates", Gate::Always, true)
-                    },
-                    delay_ms: 5,
-                    kind: Kind::Info,
-                    started,
-                }),
-            ]
-        };
+        let make_steps =
+            |started: std::sync::Arc<TrackedMutex<Vec<&'static str>>>| -> Vec<Box<dyn Step>> {
+                vec![
+                    Box::new(DelayedStep {
+                        info: StepInfo {
+                            order: 50,
+                            ..info("alpha", Gate::Always, true)
+                        },
+                        delay_ms: 40,
+                        kind: Kind::Ok,
+                        started: std::sync::Arc::clone(&started),
+                    }),
+                    Box::new(DelayedStep {
+                        info: StepInfo {
+                            order: 60,
+                            ..info("beta", Gate::Tool("windowsTypeClipboard"), true)
+                        },
+                        delay_ms: 0,
+                        kind: Kind::Ok,
+                        started: std::sync::Arc::clone(&started),
+                    }),
+                    Box::new(DelayedStep {
+                        info: StepInfo {
+                            order: 90,
+                            ..info("gamma", Gate::Always, true)
+                        },
+                        delay_ms: 10,
+                        kind: Kind::Failed,
+                        started: std::sync::Arc::clone(&started),
+                    }),
+                    Box::new(DelayedStep {
+                        info: StepInfo {
+                            order: 97,
+                            ..info("pin-updates", Gate::Always, true)
+                        },
+                        delay_ms: 5,
+                        kind: Kind::Info,
+                        started,
+                    }),
+                ]
+            };
 
         for terminal in [false, true] {
             let run_once = |jobs: usize| {
@@ -1012,7 +1013,7 @@ mod tests {
                 if terminal {
                     sys = sys.with_terminal(Stream::Stdout);
                 }
-                let started = std::sync::Arc::new(Mutex::new(Vec::new()));
+                let started = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
                 let steps = make_steps(std::sync::Arc::clone(&started));
                 let mut out = Vec::new();
                 let code = {
@@ -1030,7 +1031,7 @@ mod tests {
                 (
                     code,
                     String::from_utf8(out).unwrap(),
-                    started.lock().unwrap().clone(),
+                    started.lock().clone(),
                 )
             };
             let (serial_code, serial_out, _) = run_once(1);
@@ -1042,7 +1043,7 @@ mod tests {
         }
 
         // jobs=2 の 1 番目のワーカーが確実に pin-updates を最初に取ることを検証 (全ステップ完了順ではなく開始順の先頭確認)
-        let started = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let started = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let steps: Vec<Box<dyn Step>> = vec![
             Box::new(DelayedStep {
                 info: StepInfo {
@@ -1074,7 +1075,7 @@ mod tests {
             out: &mut out,
         };
         let _ = execute_with_jobs(&mut ctx, Mode::Check, &steps, 2);
-        assert_eq!(started.lock().unwrap().len(), 2);
+        assert_eq!(started.lock().len(), 2);
     }
 
     /// 並列実行の共有キャッシュにより、複数ステップからの `user_path::read` / `user_env::read_user_env` の外部プロセス起動が各 1 回に集約される
@@ -1137,7 +1138,7 @@ mod tests {
         assert_eq!(sys.calls().len(), 2);
     }
 
-    type SeenModes = std::sync::Arc<Mutex<Vec<(&'static str, Mode, bool)>>>;
+    type SeenModes = std::sync::Arc<TrackedMutex<Vec<(&'static str, Mode, bool)>>>;
 
     /// 2 フェーズ `apply` の契約テスト用モック手順
     struct TwoPhaseStep {
@@ -1149,7 +1150,7 @@ mod tests {
         deps: &'static [&'static str],
         winget: WingetNeeds,
         seen_modes: SeenModes,
-        captured_cache_path: std::sync::Arc<Mutex<Option<std::path::PathBuf>>>,
+        captured_cache_path: std::sync::Arc<TrackedMutex<Option<std::path::PathBuf>>>,
         assert_cache_gone_on_apply: bool,
     }
 
@@ -1173,7 +1174,7 @@ mod tests {
                 deps: &[],
                 winget: WingetNeeds::default(),
                 seen_modes,
-                captured_cache_path: std::sync::Arc::new(Mutex::new(None)),
+                captured_cache_path: std::sync::Arc::new(TrackedMutex::new(None)),
                 assert_cache_gone_on_apply: false,
             }
         }
@@ -1186,15 +1187,12 @@ mod tests {
 
         fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
             let has_cache = ctx.sys.cache().is_some();
-            self.seen_modes
-                .lock()
-                .unwrap()
-                .push((self.info.id, mode, has_cache));
+            self.seen_modes.lock().push((self.info.id, mode, has_cache));
             if let Some(cache) = ctx.sys.cache()
                 && self.winget.any_cache()
                 && let Some(p) = cache.winget_cache_path(ctx.sys)
             {
-                *self.captured_cache_path.lock().unwrap() = Some(p.to_path_buf());
+                *self.captured_cache_path.lock() = Some(p.to_path_buf());
             }
             if mode.writes() && self.assert_cache_gone_on_apply {
                 assert!(
@@ -1202,7 +1200,7 @@ mod tests {
                     "Phase 2 の Apply ({}) に共有キャッシュが持ち越されている",
                     self.info.id
                 );
-                if let Some(p) = self.captured_cache_path.lock().unwrap().as_ref() {
+                if let Some(p) = self.captured_cache_path.lock().as_ref() {
                     assert!(
                         !p.exists(),
                         "Phase 2 の Apply 開始前に winget 一時 JSON キャッシュが削除されていない: {}",
@@ -1260,8 +1258,8 @@ mod tests {
     /// 二重計上なし・色付けと終了コードが整合し、Phase 2 開始前に共有キャッシュと一時 JSON が破棄される
     #[test]
     fn two_phase_apply_skips_clean_runs_dirty_and_drops_cache_before_phase2() {
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let cache_path = std::sync::Arc::new(Mutex::new(None));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
+        let cache_path = std::sync::Arc::new(TrackedMutex::new(None));
 
         let mut clean_winget = TwoPhaseStep::new(
             "clean",
@@ -1340,7 +1338,7 @@ mod tests {
         let plain = crate::process::strip_ansi(&out);
 
         // Phase 1 で winget 一時 JSON キャッシュが作られ、終了後 (かつ Phase 2 開始前) に削除された
-        let p = cache_path.lock().unwrap().clone().expect("cache created");
+        let p = cache_path.lock().clone().expect("cache created");
         assert!(
             !p.exists(),
             "一時キャッシュファイルが残っている: {}",
@@ -1348,7 +1346,7 @@ mod tests {
         );
 
         // 実行されたモード: clean・manual-only は Check のみ、dirty・always-run は Check + Apply
-        let recorded = seen.lock().unwrap().clone();
+        let recorded = seen.lock().clone();
         assert!(recorded.contains(&("clean", Mode::Check, true)));
         assert!(
             !recorded
@@ -1402,7 +1400,7 @@ mod tests {
     /// 無関係な手順はスキップされる
     #[test]
     fn two_phase_apply_propagates_upstream_dependencies_transitively() {
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let a = TwoPhaseStep::new("a", 10, Kind::Fix, Kind::Ok, std::sync::Arc::clone(&seen));
         let mut b = TwoPhaseStep::new("b", 20, Kind::Ok, Kind::Ok, std::sync::Arc::clone(&seen));
         b.deps = &["a"];
@@ -1426,7 +1424,6 @@ mod tests {
         };
         let applied: Vec<&str> = seen
             .lock()
-            .unwrap()
             .iter()
             .filter(|(_, m, _)| m.writes())
             .map(|(id, _, _)| *id)
@@ -1456,7 +1453,7 @@ mod tests {
         let sys = FakeSys::new(|_| unreachable!());
 
         // jobs=4, force=false → Phase 1 Check のみ (Apply はスキップ)
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let mut out = Vec::new();
         {
             let mut ctx = Ctx {
@@ -1469,10 +1466,10 @@ mod tests {
             };
             let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &make(&seen), 4);
         }
-        assert_eq!(seen.lock().unwrap().as_slice(), &[("f", Mode::Check, true)]);
+        assert_eq!(seen.lock().as_slice(), &[("f", Mode::Check, true)]);
 
         // jobs=4, force=true → Phase 1 Check + Phase 2 Apply { force: true }
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let mut out = Vec::new();
         {
             let mut ctx = Ctx {
@@ -1486,7 +1483,7 @@ mod tests {
             let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: true }, &make(&seen), 4);
         }
         assert_eq!(
-            seen.lock().unwrap().as_slice(),
+            seen.lock().as_slice(),
             &[
                 ("f", Mode::Check, true),
                 ("f", Mode::Apply { force: true }, false),
@@ -1494,7 +1491,7 @@ mod tests {
         );
 
         // jobs=1 → 従来の 1 フェーズ直列 Apply のみ (Phase 1 Check を走らせない)
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let mut out = Vec::new();
         {
             let mut ctx = Ctx {
@@ -1508,7 +1505,7 @@ mod tests {
             let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &make(&seen), 1);
         }
         assert_eq!(
-            seen.lock().unwrap().as_slice(),
+            seen.lock().as_slice(),
             &[("f", Mode::Apply { force: false }, false)]
         );
     }
@@ -1544,7 +1541,7 @@ mod tests {
             }
         }
 
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let late = TwoPhaseStep::new(
             "openssh",
             96,
@@ -1603,10 +1600,10 @@ mod tests {
     /// Phase 2 の出力はバッファされず、手順の実行中にリアルタイムで `ctx.out` へ書かれる
     #[test]
     fn two_phase_apply_streams_phase2_output_live() {
-        struct SharedBuf(std::sync::Arc<Mutex<Vec<u8>>>);
+        struct SharedBuf(std::sync::Arc<TrackedMutex<Vec<u8>>>);
         impl std::io::Write for SharedBuf {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
+                self.0.lock().extend_from_slice(buf);
                 Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -1614,7 +1611,7 @@ mod tests {
             }
         }
 
-        struct LiveCheckStep(std::sync::Arc<Mutex<Vec<u8>>>);
+        struct LiveCheckStep(std::sync::Arc<TrackedMutex<Vec<u8>>>);
         impl Step for LiveCheckStep {
             fn info(&self) -> StepInfo {
                 info("live", 90, true)
@@ -1624,7 +1621,7 @@ mod tests {
                     Mode::Check => vec![Outcome::new(Kind::Fix, "needs apply")],
                     Mode::Apply { .. } => {
                         ctx.say("LIVE_LINE_NOW");
-                        let written = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+                        let written = String::from_utf8(self.0.lock().clone()).unwrap();
                         assert!(
                             written.contains("LIVE_LINE_NOW"),
                             "Phase 2 実行中に ctx.out へ即座に書かれるべき: {written:?}"
@@ -1654,7 +1651,7 @@ mod tests {
             }
         }
 
-        let buf = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let buf = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let steps: Vec<Box<dyn Step>> = vec![Box::new(LiveCheckStep(std::sync::Arc::clone(&buf)))];
         let sys = FakeSys::new(|_| unreachable!());
         let mut writer = SharedBuf(std::sync::Arc::clone(&buf));
@@ -1699,7 +1696,7 @@ mod tests {
     /// Phase 2 の `Apply` だけを実行する (通常の `Mode::Check` では従来どおり `Check` を実行する)
     #[test]
     fn two_phase_apply_skips_phase1_for_always_run_steps() {
-        type Seen = std::sync::Arc<Mutex<Vec<(&'static str, Mode)>>>;
+        type Seen = std::sync::Arc<TrackedMutex<Vec<(&'static str, Mode)>>>;
         struct AlwaysRunProbe {
             id: &'static str,
             order: u16,
@@ -1717,7 +1714,7 @@ mod tests {
                 }
             }
             fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-                self.seen.lock().unwrap().push((self.id, mode));
+                self.seen.lock().push((self.id, mode));
                 ctx.say(format!("{}:{mode:?}", self.id));
                 vec![Outcome::new(Kind::Ok, format!("{}:{mode:?}", self.id))]
             }
@@ -1756,7 +1753,7 @@ mod tests {
         };
 
         // 1. 2 フェーズ apply: always-step は Check を 0 回、Apply を 1 回だけ実行する
-        let seen_apply: Seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen_apply: Seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let steps = make_steps(&seen_apply);
         let sys = FakeSys::new(|_| unreachable!());
         let mut out = Vec::new();
@@ -1776,7 +1773,7 @@ mod tests {
         assert_eq!(rows[1].id, "always-step");
         assert!(rows[1].text.contains("Apply"), "{rows:?}");
         assert_eq!(
-            *seen_apply.lock().unwrap(),
+            *seen_apply.lock(),
             vec![
                 ("normal", Mode::Check),
                 ("always-step", Mode::Apply { force: false }),
@@ -1784,7 +1781,7 @@ mod tests {
         );
 
         // 2. 通常の check: always-step も通常どおり Mode::Check が実行される
-        let seen_check: Seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen_check: Seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
         let steps = make_steps(&seen_check);
         let mut out = Vec::new();
         let rows = {
@@ -1799,7 +1796,7 @@ mod tests {
             execute_with_jobs(&mut ctx, Mode::Check, &steps, 4)
         };
         assert_eq!(rows.len(), 2);
-        let recorded = seen_check.lock().unwrap();
+        let recorded = seen_check.lock();
         assert_eq!(recorded.len(), 2);
         assert!(recorded.contains(&("normal", Mode::Check)));
         assert!(recorded.contains(&("always-step", Mode::Check)));
