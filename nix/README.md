@@ -1252,7 +1252,7 @@ Nix インストーラが用意する profile スクリプトを読み込む (�
 | `username` | (必須) | Linux / macOS 側のユーザー名。`$USER` と一致しないと activate が中断する |
 | `system` | (必須) | `x86_64-linux` / `aarch64-linux` / `aarch64-darwin` |
 | `homeDirectory` | `/home/<username>`（darwin は `/Users/<username>`） | 検証用に逃がしたいときだけ指定する |
-| `group` | （書かない = `"minimum"`） | 設定グループ（`"minimum"`・`"all"`。道具の集合）。グループに入る道具の switch が既定で on になる（[設定グループ](#設定グループ)） |
+| `group` | （書かない = `"minimum"`） | 設定グループ（`"minimum"`・`"almost"`・`"all"`。道具の集合）。グループに入る道具の switch が既定で on になる（[設定グループ](#設定グループ)） |
 | `wsl` | `{ }` | WSL 固有の設定（下記）。省略すれば非 WSL マシン |
 | `onePassword` | `{ }` | `onePassword.enable = true` で 1Password を git の署名に使う（WSL ならホスト側 Windows の、それ以外はこのマシンの 1Password。[git について](#git-について)） |
 | `claude` | `{ }` | Claude Code まわり（`enable`・`privateSkills.enable`・`devTracker.enable`（どれも既定は all だけ on）・`gitViaGh.enable`・`notion.*`・`videoOffer.autoStart.enable`・`heavyJobs.limitPercent`。[足したホストに書く値](#足したホストに書く値)） |
@@ -1321,21 +1321,22 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | グループ | 入る道具 |
 | --- | --- |
 | `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux と zellij・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
-| `all` | 道具を全部（`minimum` の全部と、ほかの道具の switch の全部） |
+| `almost` | `all` から Windows の画面操作道具（`windowsCuaDriver`）だけを除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストで Cua Driver MCP を入れずに他の全部を入れたい PC 向け） |
+| `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsCuaDriver` を含むほかの道具の switch の全部） |
 
-ほとんどのホストは `minimum` にして、使う道具をホストのファイルで 1 つずつ足す（何に頼っているかが、ホストのファイルで分かる）。`all` は
-道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする。
+ほとんどのホストは `minimum` にして、使う道具をホストのファイルで 1 つずつ足す（何に頼っているかが、ホストのファイルで分かる）。`almost`・`all` は
+道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする（Windows で画面自動操作の `windowsCuaDriver` だけ外すなら `almost`）。
 
-- **`all` は、道具の前提もそろう PC で選ぶ。** 前は既定で off だった道具も入る。評価は止まらないが、前提が無いと使うときに困るものがある:
+- **`almost`・`all` は、道具の前提もそろう PC で選ぶ。** 前は既定で off だった道具も入る。評価は止まらないが、前提が無いと使うときに困るものがある:
   - `onePassword.enable`: git の commit を 1Password の SSH agent の鍵で署名する（agent に Signing の鍵が無いと `git commit` が止まる）
   - `opReason.sshRelay.enable`（WSL）: WSL の ssh が op-reason の中継へ向く。Windows の側を置くのは runner なので、
-    Windows のホストの値（`win/hosts/*.toml`）も `all` にするか `[tools]` に `opReasonSshRelay = true` を書く
+    Windows のホストの値（`win/hosts/*.toml`）も `almost` / `all` にするか `[tools]` に `opReasonSshRelay = true` を書く
   - `devTracker.enable`: Notion の宛先 `notion.profile` を書く（書かないと評価のたびに warning が出る）
-  - 前提のそろわない道具は、`all` のホストのファイルで `false` を書いて外す（親の道具を外したら、それに頼る道具も外す。下の「道具どうしの依存」）
+  - 前提のそろわない道具は、`almost`・`all` のホストのファイルで `false` を書いて外す（親の道具を外したら、それに頼る道具も外す。下の「道具どうしの依存」）
 
 - 道具の switch の既定は「グループに入る && そのマシンで効く」。WSL だけの道具（`wsl.exeExecTrace.enable`・`wsl.mtuGuard.enable`）・
   Linux だけの道具（`herdrCore.enable`・`t3Code.enable`）などは、合わないマシンでは
-  `all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、今までどおり評価で止まるものもある）。道具ごとの効く条件は
+  `almost`・`all` でも既定で off になる（評価は止まらない。ホストが素の値で on にすると、今までどおり評価で止まるものもある）。道具ごとの効く条件は
   [`nix/groups.md`](./groups.md)
 - `wsl.enable`・`wsl.windowsUserName` は道具でなくマシンの事実で、グループでは決めない（ホストが書く）
 - `linger.enable` は `herdrCore.enable` に従う（herdr-core を足せば付いてくる。[後述](#ログアウトしても止めない-linger)）
@@ -1354,9 +1355,9 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | `dotfiles.codex.enable` | Codex CLI (OpenAI のコーディング エージェントの CLI。GitHub の release の package を Windows と同じ版で入れる `nix/pkgs/codex`) の package |
 | `dotfiles.git.identity.enable` | git の名前とメール（`user.name`・`user.email`・pollenjp-sub の includes） |
 
-ほかの道具（`onePassword.enable`・`devTracker.enable`・`cursorAgent.enable`・`t3Code.enable` など）も同じく、`all` なら既定で on、
-`minimum` なら使うホストが入れる。Windows の道具（Claude Code・herdr-app・ntn・Codex CLI・Tailscale・sshd など）は Nix の switch でなく、
-Windows のホストの値の `[tools] windowsXxx` で選ぶ（[`win/README.md` の「ホストの値」](../win/README.md#ホストの値)）。グループと道具の表は `nix/lib/groups.nix` にあり、`options.nix` の既定（`config.dotfiles.group == "all"` と
+ほかの道具（`onePassword.enable`・`devTracker.enable`・`cursorAgent.enable`・`t3Code.enable` など）も同じく、`almost`・`all` なら既定で on、
+`minimum` なら使うホストが入れる。Windows の道具（Claude Code・herdr-app・ntn・Codex CLI・Tailscale・sshd・Cua Driver など）は Nix の switch でなく、
+Windows のホストの値の `[tools] windowsXxx` で選ぶ（[`win/README.md` の「ホストの値」](../win/README.md#ホストの値)）。グループと道具の表は `nix/lib/groups.nix` にあり、`options.nix` の既定（`builtins.elem config.dotfiles.group [ "almost" "all" ]` と
 効く条件の素の式）と合っていることを flake の checks の `groups-state` が環境の組（WSL・WSL で Windows のユーザー名なし・
 WSL でない Linux・macOS）ごとに確かめる。
 
@@ -1414,10 +1415,10 @@ tmp = dotfiles.lib.mkHome {
 - CI は `minimum` の作り物のホスト（`nix/lib/group-examples.nix`）を build し、`minimum` に入らない道具のものが無いことと、入る package・
   ファイル・unit の並びが fixture（`nix/tests/fixtures/group-minimum/`）と同じことを確かめる（`group-minimum-state`）。`all` の作り物のホスト
   （WSL・WSL でない Linux）も build し、道具が全部 on でも止まらないことを見る。**道具を足したら `minimum` に入れるかを決める
-  （`all` には必ず入る）**: 入れないなら道具の switch で止め（既定は `config.dotfiles.group == "all"` と効く条件）、入れるなら fixture に足す
+  （`all` には必ず入る）**: 入れないなら道具の switch で止め（既定は `builtins.elem config.dotfiles.group [ "almost" "all" ]` と効く条件）、入れるなら fixture に足す
   （決め忘れると、どの PC にも入り、ここで違いとして出る）
 
-グループと道具の表（`minimum`・`all` に入るかと効く条件）と、作り物のホスト（`minimum`・`minimum` に Claude Code だけを足したもの・`all` の
+グループと道具の表（`minimum`・`almost`・`all` に入るかと効く条件）と、作り物のホスト（`minimum`・`minimum` に Claude Code だけを足したもの・`almost`・`all` の
 2 つ）の値の表は [`nix/groups.md`](./groups.md)（生成物。`nix eval --raw ./nix#lib.groupsDoc > nix/groups.md` で出し直し、古ければ CI の
 `groups-doc` が落ちる）。
 
@@ -1550,7 +1551,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 
 | 値 | 既定 | 書くマシン |
 | --- | --- | --- |
-| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（[設定グループ](#設定グループ)） |
+| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（Windows の `windowsCuaDriver` だけ外すなら `"almost"`。[設定グループ](#設定グループ)） |
 | `devTracker.enable` | `false`（minimum） | Notion Dev Tracker を使うマシン（旧 `claude.devTracker.enable` も後方互換エイリアスあり。[Claude Code の skill を host ごとに止める](#claude-code-の-skill-を-host-ごとに止める)） |
 | `notion.profile` | `null` | Notion へ書く skill を使うマシン。`"personal"` / `"work"`（旧 `claude.notion.profile` も後方互換エイリアスあり。[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)） |
 | `notion.tokens` | `{}` | Notion を API キーで使うマシン。プロファイルごとに種類（`kind = "integration"` / `"personal"`）と 1Password の参照（`item`。欄まで）を書く。値は書かない（旧 `claude.notion.tokens` も後方互換エイリアスあり。[Notion の API キーの種類を宣言する](#notion-の-api-キーの種類を宣言する)） |

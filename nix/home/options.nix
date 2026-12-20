@@ -2,7 +2,7 @@
 #
 # 有効な組み合わせが構造に出るよう、WSL 固有の設定は dotfiles.wsl 配下へ入れ子にしている。
 #
-#   dotfiles.group                               設定グループ (minimum・all。既定 minimum)。グループに入る道具の switch が既定で on になる
+#   dotfiles.group                               設定グループ (minimum・almost・all。既定 minimum)。グループに入る道具の switch が既定で on になる
 #   dotfiles.onePassword.enable                  1Password を使うか (WSL ならホスト側 Windows の、それ以外はこのマシンの。既定は all だけ on)
 #   dotfiles.opReason.sshRelay.enable            op-reason の SSH の中継を WSL の側で使うか (WSL の ssh を op-reason-ssh に向ける。Windows の側は runner のホストの値。既定は all だけ on)
 #   dotfiles.opReason.sshRelay.mode              その中継のモード (per-call・show-only。既定 per-call)
@@ -52,7 +52,7 @@
 #   dotfiles.osCaBundle.requestsCaBundle.enable  そのうち REQUESTS_CA_BUNDLE も入れるか
 #
 # 道具の switch の既定は、グループ (lib/groups.nix の表) に入るかと、そのマシンの環境 (WSL か・Linux か) で決まる。
-# 式は表を読まずに素で書く (`config.dotfiles.group == "all" && …`。dotfiles-private の hostmap の読み手がたどれる形)。表と合うかは
+# 式は表を読まずに素で書く (`builtins.elem config.dotfiles.group [ "almost" "all" ] && …`。dotfiles-private の hostmap の読み手がたどれる形)。表と合うかは
 # tests/groups.nix (flake の checks の groups-state) が確かめる。どれも option の既定 (優先度 1500) なので、ホストの素の値が勝つ。
 #
 # 親が false なら子は意味を持たない、という関係がそのまま階層になっている。
@@ -84,8 +84,8 @@ let
   removedTier =
     name: tools:
     lib.mkRemovedOptionModule [ "dotfiles" name "enable" ] ''
-      段の switch (dotfiles.${name}.enable) はやめました。設定グループは minimum・all の 2 つ (道具の集合) になりました
-      (dotfiles-private の ADR 109)。group = "minimum"; にして、使う道具の switch (${tools} など) をホストのファイルに書いてください
+      段の switch (dotfiles.${name}.enable) はやめました。設定グループは minimum・almost・all の 3 つ (道具の集合) になりました
+      (dotfiles-private の ADR 109・168)。group = "minimum"; にして、使う道具の switch (${tools} など) をホストのファイルに書いてください
       (dotfiles の nix/README.md の「設定グループ」の「前のグループから移す」)。
     '';
 
@@ -233,20 +233,21 @@ in
   ];
 
   options.dotfiles.group = lib.mkOption {
-    # 値は minimum・all (lib/groups.nix の groups)。やめたグループ (ADR 057 の personal・company・client) と知らない名前は、apply が
+    # 値は minimum・almost・all (lib/groups.nix の groups)。やめたグループ (ADR 057 の personal・company・client) と知らない名前は、apply が
     # 案内を出して評価を止める (enum の型の誤りの文では、何に書き直すかが出ないため)
     type = lib.types.str;
     apply = groups.checkGroup;
     default = "minimum";
     example = "all";
     description = ''
-      このホストの設定グループ (dotfiles-private の docs/adr/109_host_groups_minimum_all_*)。グループは道具の集合で、グループに入る
+      このホストの設定グループ (dotfiles-private の docs/adr/109_host_groups_minimum_all_*・docs/adr/168_win_cua_driver_mcp_*)。グループは道具の集合で、グループに入る
       道具の switch は全部既定で on、入らない道具は既定で off になる。表は lib/groups.nix、グループごとの既定は nix/groups.md。
 
       | グループ | 入る道具 |
       | --- | --- |
       | minimum (既定) | どの PC にも初めからあってほしいもの: switch の無い基本の道具 (shell・starship・git・ssh・vim・tmux・CLI・mise・direnv・python) と、`osCaBundle.enable`・`cleanup.enable` |
-      | all | 道具を全部 (minimum の全部と、ほかの道具の switch の全部) |
+      | almost | all から Windows の画面自動操作 (`windowsCuaDriver`) だけを除いたもの (Linux の道具は all と同じ、Windows は `windowsCuaDriver` だけ既定で off) |
+      | all | 道具を全部 (minimum・almost の全部と、`windowsCuaDriver` を含むほかの道具の switch の全部) |
 
       ほとんどのホストは minimum にして、使う道具をホストのファイルで足す (`claude.enable = true;` など)。グループを書かないホストは
       minimum。グループに入る道具でも、そのマシンの環境 (WSL か・Linux か) で効かないものは既定で off になる
@@ -262,8 +263,11 @@ in
 
   options.dotfiles.git.identity.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = false;
     description = ''
       git の名前とメールを個人のアカウントにするか (home/modules/git.nix)。true なら `user.name`・`user.email` を pollenjp にし、
@@ -278,9 +282,12 @@ in
   options.dotfiles.onePassword.enable = lib.mkOption {
     type = lib.types.bool;
     default =
-      config.dotfiles.group == "all"
+      builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ]
       && (!config.dotfiles.wsl.enable || config.dotfiles.wsl.onePassword.windowsUserName != null);
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && (!config.dotfiles.wsl.enable || config.dotfiles.wsl.onePassword.windowsUserName != null)'';
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && (!config.dotfiles.wsl.enable || config.dotfiles.wsl.onePassword.windowsUserName != null)'';
     example = true;
     description = ''
       1Password を使うか。WSL (`wsl.enable = true`) ならホスト側 Windows の、それ以外のマシンなら
@@ -309,8 +316,13 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default =
-        config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable'';
+        builtins.elem config.dotfiles.group [
+          "almost"
+          "all"
+        ]
+        && config.dotfiles.onePassword.enable
+        && config.dotfiles.wsl.enable;
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && config.dotfiles.onePassword.enable && config.dotfiles.wsl.enable'';
       example = true;
       description = ''
         op-reason (自作の OSS。WSL の op の wrapper) の SSH の中継 (`op-reason.exe --ssh-agent`。1Password の SSH agent の前に
@@ -363,8 +375,13 @@ in
 
   options.dotfiles.askReason.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all" && config.dotfiles.wsl.enable;
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.enable'';
+    default =
+      builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ]
+      && config.dotfiles.wsl.enable;
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && config.dotfiles.wsl.enable'';
     example = true;
     description = ''
       ask-reason (自作の OSS。AI のコーディング エージェントが人に何かを求めるコマンド (UAC・ブラウザのサインインなど) を打つ直前に、
@@ -387,8 +404,11 @@ in
   options.dotfiles.claude = {
     enable = lib.mkOption {
       type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+      default = builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ];
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
       example = false;
       description = ''
         Claude Code 一式を入れるか。既定はグループで決まる (all なら on、minimum なら off)。
@@ -466,8 +486,11 @@ in
 
   options.dotfiles.privateSkills.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = false;
     description = ''
       private な skill 置き場 (pollenjp/agent-skills-private、旧 pollenjp/claude-skills) を clone して各エージェントへ展開するか。
@@ -482,8 +505,11 @@ in
   options.dotfiles.devTracker = {
     enable = lib.mkOption {
       type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+      default = builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ];
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
       example = true;
       description = ''
         このマシンで Notion Dev Tracker (pjp-dev-tracker skill) を使うか。
@@ -820,8 +846,11 @@ in
 
   options.dotfiles.cursorAgent.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = true;
     description = ''
       cursor-agent (Cursor の CLI) を mise で入れるか。既定はグループで決まる (all なら on、minimum なら off)。minimum のホストで
@@ -846,8 +875,13 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default =
-        config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.claude.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.claude.enable'';
+        builtins.elem config.dotfiles.group [
+          "almost"
+          "all"
+        ]
+        && pkgs.stdenv.hostPlatform.isLinux
+        && config.dotfiles.claude.enable;
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.claude.enable'';
       example = true;
       description = ''
         T3 Code の CLI (`t3`) と、そのサーバーを常駐させる systemd の user service (`t3code.service`) を、dotfiles が固定した版で入れ、
@@ -882,8 +916,11 @@ in
 
   options.dotfiles.ccPages.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = false;
     description = ''
       cc-pages (cc-page のページを見せるローカル web ビューア。public OSS の pollenjp/cc-pages) を入れるか。既定はグループで決まる
@@ -930,8 +967,11 @@ in
 
   options.dotfiles.ntn.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = false;
     description = ''
       ntn (Notion の CLI。nix/pkgs/ntn) を入れるか。既定はグループで決まる (all なら on、minimum なら off)。
@@ -970,8 +1010,11 @@ in
 
   options.dotfiles.codex.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = true;
     description = ''
       Codex CLI (OpenAI のコーディング エージェントの CLI。公式の GitHub の release の package) を入れるか。既定はグループで決まる (all なら
@@ -986,8 +1029,11 @@ in
 
   options.dotfiles.agy.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all";
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
     example = true;
     description = ''
       Antigravity (`agy`) 一式を入れるか。既定はグループで決まる (all なら on、minimum なら off)。minimum のホストで入れるなら、そのホストの
@@ -1010,8 +1056,11 @@ in
 
     hub.enable = lib.mkOption {
       type = lib.types.bool;
-      default = config.dotfiles.group == "all";
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all"'';
+      default = builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ];
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
       example = false;
       description = ''
         集約ハブ (表の herdrHub) を使うか。既定はグループで決まる (all なら on、minimum なら off)。
@@ -1026,8 +1075,13 @@ in
 
   options.dotfiles.herdrCore.enable = lib.mkOption {
     type = lib.types.bool;
-    default = config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux;
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux'';
+    default =
+      builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ]
+      && pkgs.stdenv.hostPlatform.isLinux;
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && pkgs.stdenv.hostPlatform.isLinux'';
     example = false;
     description = ''
       herdr-core (hc) を入れるか (home/modules/herdr-core.nix)。Linux のホストだけで、既定はグループで決まる (all なら Linux で on、minimum なら off)。
@@ -1051,10 +1105,13 @@ in
   options.dotfiles.herdrApp.enable = lib.mkOption {
     type = lib.types.bool;
     default =
-      config.dotfiles.group == "all"
+      builtins.elem config.dotfiles.group [
+        "almost"
+        "all"
+      ]
       && pkgs.stdenv.hostPlatform.isLinux
       && config.dotfiles.herdrCore.enable;
-    defaultText = lib.literalExpression ''config.dotfiles.group == "all" && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.herdrCore.enable'';
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && pkgs.stdenv.hostPlatform.isLinux && config.dotfiles.herdrCore.enable'';
     example = true;
     description = ''
       herdr-app (herdr の desktop app) の Linux 版を入れるか (home/modules/herdr-app.nix・pkgs/herdr-app)。Linux のホストだけで、
@@ -1178,8 +1235,13 @@ in
 
     exeExecTrace.enable = lib.mkOption {
       type = lib.types.bool;
-      default = config.dotfiles.group == "all" && config.dotfiles.wsl.enable;
-      defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.enable'';
+      default =
+        builtins.elem config.dotfiles.group [
+          "almost"
+          "all"
+        ]
+        && config.dotfiles.wsl.enable;
+      defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && config.dotfiles.wsl.enable'';
       example = true;
       description = ''
         WSL から起動された Windows の .exe (ssh.exe など) を、起動元の祖先付きで常時記録するか。
@@ -1215,8 +1277,13 @@ in
     mtuGuard = {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = config.dotfiles.group == "all" && config.dotfiles.wsl.enable;
-        defaultText = lib.literalExpression ''config.dotfiles.group == "all" && config.dotfiles.wsl.enable'';
+        default =
+          builtins.elem config.dotfiles.group [
+            "almost"
+            "all"
+          ]
+          && config.dotfiles.wsl.enable;
+        defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ] && config.dotfiles.wsl.enable'';
         example = true;
         description = ''
           WSL の eth0 の MTU が上限 (`maxMtu`) を超えるたびに、上限まで下げる見張りを置くか。
