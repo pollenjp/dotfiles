@@ -1892,8 +1892,10 @@ $p.ExitCode; Get-Content "$env:TEMP\herdr-app-check.out", "$env:TEMP\herdr-app-c
 ハブの panel (`pjp-hub-panel`) の使い方 (ハブの Claude がすること。手順の正本は dotfiles の skill pjp-hc-hub の `references/panel.md`):
 
 ハブの Claude は、まとめのペインを会話の一発目に `pjp hub panel open --scratchpad '<会話の scratchpad の絶対パス>'` の 1 手で開く
-(pjp-tools の道具が、初めの panel.json を書き、下の split と swap を打ち、キーボードを戻し、控えと label `pjp.panel` を書く。開いていれば
-開かない)。開かないまま会話を進めると、ハブの雛形の hook (`pjp mark hook prompt`・`stop`) が開くコマンドを知らせる。問いのペインは
+(pjp-tools の道具が、初めの panel.json (正本) を書いて出し、下の split と swap を打ち、キーボードを戻し、控えと label `pjp.panel` を書く。開いていれば
+開かない)。ハブが書くのは正本 (`<scratchpad>\hub-panel\panel.json` と図の `fig\`) だけで、書くたびに `pjp hub panel push --scratchpad '<…>'` で出す:
+道具が確かめ (誤りがあれば出さない)、mod のペインが読む写し (`hub-panel\herdr-app\panel.json`。図は下の `pjp-hub-panel-media\push\` へ写す) と
+cc-pages の会話のトップに出す (出し忘れはターンの終わりの hook が出し直す)。下の props の file は、その写しのパス。開かないまま会話を進めると、ハブの雛形の hook (`pjp mark hook prompt`・`stop`) が開くコマンドを知らせる。問いのペインは
 `pjp hub panel questions --scratchpad '<…>' --open` で開き、答えを受けたら `--close` で閉じる (道具が hc の doc herdr-app から問いのペインを
 引くので、ユーザーがまとめの「開く」で開いたペインも数える。控えの `questions` も道具が合わせる)。下は道具が中で打つ herdr-app の命令:
 
@@ -1944,8 +1946,9 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   (`settings.json` の `zoom`・`Ctrl+=` などのキー) と端末・ほかの mod は変わらない。ペインが狭いときは、題と更新の時刻、答えの欄のボタンが折り返す
 - panel は panel.json を読み直すたびに、欄の決まり (`panel-schema.js`。正は `nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json`。
   計算は `panel-check.js`) に照らし、要る欄が無い・型が違う・知らない type の節 (誤り) と、決まりに無い欄 (警告。mod は読まずに捨てる) を、
-  panel の頭に `⚠ <誤り|警告> <欄の場所>: <わけ>` で 3 行まで出す (残りは数だけ)。ハブは書くたびに `pjp hub panel check '<panel.json>'` で同じ
-  検査をし (誤りがあれば終了コード 1)、確かめ忘れはハブの雛形の Stop の hook (`pjp mark hook stop`) が 1 回だけターンを続けさせて知らせる
+  panel の頭に `⚠ <誤り|警告> <欄の場所>: <わけ>` で 3 行まで出す (残りは数だけ)。ハブは書くたびに `pjp hub panel push` で同じ
+  検査をし (誤りがあれば写しにせずに終了コード 1。panel には前の版が残る)、確かめ忘れはハブの雛形の Stop の hook (`pjp mark hook stop`) が 1 回だけ
+  ターンを続けさせて知らせる
 - panel は panel.json のフォルダを見張って読み直す。答えは問いの順に 1 つ 1 行にし、改行でつなぐ。「送信」かペインの Enter では、mod が `hc send`
   を 1 回打って答えをハブの端末へ送る (hc が 1 回で貼り、Enter も押す)。クリップボードは使わず、フォーカスも動かさない (別の space にいても画面が戻らない。
   問いのペインが閉じた後にキーボードを戻すのは、上の箇条のとおりハブの端末のある tab を見ているときだけ)。
@@ -1975,11 +1978,12 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 - 図をクリックすると、その図だけを大きく出す小窓 (dialog。窓の幅の 92%・高さの 90%) が開く。図は小窓に縦横とも収め (4 倍まで)、marks の
   動きも重ねる。Esc・「閉じる」・図のクリック・小窓の外のクリックで閉じる。小窓は panel と同じ mod を `props.image` で開き、開く mod の名前は
   `main.js` の `MOD` から取るので、写しを試すときは `MOD` を写しの名前に書き換える (書き換えないと、写しの図から本物の panel の小窓が開く)
-- 図は herdr-app の home の `pjp-hub-panel-media\<会話ごとのフォルダ>\` に置き、panel.json にはそこからのパスを書く。`image()` は herdr-app の home の
-  下しか読めない (scratchpad の絶対パスを渡すと何も出ない)。mod のフォルダには置かない (dotfiles が配る所で、書き換えると mod も読み直す)。
-  `pjp-hub-panel-media` はハブの Claude が書く実行時のデータなので、runner は触らない
-- `pjp-hub-panel-media` の図は、同じ名前で書き換えても描き直らない (herdr-app がパスで覚えている。保存で描き直るのは `mods\` の下の画像だけ)。図を
-  変えるときは名前を変える (`x.svg` → `x-2.svg`)
+- 図は herdr-app の home の `pjp-hub-panel-media\` の下から読み、panel.json にはそこからのパスを書く。`image()` は herdr-app の home の
+  下しか読めない (scratchpad の絶対パスを渡すと何も出ない)。ハブは図を正本の隣の `fig\` に置き、写しを書く道具が `pjp-hub-panel-media\push\<正本の鍵>\`
+  へ写して写しのパスを書き換える (前の形の会話は `pjp-hub-panel-media\<会話ごとのフォルダ>\` にハブが直に置いた)。mod のフォルダには置かない
+  (dotfiles が配る所で、書き換えると mod も読み直す)。`pjp-hub-panel-media` はハブの道具と Claude が書く実行時のデータなので、runner は触らない
+- `pjp-hub-panel-media` の図は、同じ名前で書き換えても描き直らない (herdr-app がパスで覚えている。保存で描き直るのは `mods\` の下の画像だけ)。道具は
+  中身の指紋から写す名前を作るので、ハブが同じ名前で描き直した図も、写しでは別の名前になって描き直る
 - SVG の `font-family` は名前を引用符で囲む (`'Yu Gothic UI', 'Meiryo UI', Meiryo, sans-serif`)。囲まないと日本語を混ぜた行が BIZ UDGothic に落ち、
   `~` が `‾` に、`\` が `¥` に化ける
 - markdown の文 (節の `text`・問いの `body`) の `[字](URL)`・`<URL>`・素の URL はリンクになり (色・下線・指の形のポインタは TextView が theme から
@@ -2081,22 +2085,22 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 
 - 節を消す印: まとめのペイン (role が `summary` か無い) の、`id` (空でない文字列) のある節の右上に `×` が出る。ユーザーが押すと印が付き (warn の
   点線の枠・題の取り消し線・薄い中身と「次の更新で消える」)、`戻す` で外れる。問いのペインには出ない。Q&A とメモの節の項目 (`id` のあるもの) にも、
-  項目の頭の行の右に同じ `×` が 1 つずつ出る (印が付くと、項目の枠が warn の点線になり、問い (メモは label) に取り消し線が引かれ、中身が薄くなる)。印は panel が panel.json の隣の
-  `<名前>.dismiss.json` (panel.json の名前の `.json` を `.dismiss.json` に替えたもの。`panel.json` なら `panel.dismiss.json`) に書く:
+  項目の頭の行の右に同じ `×` が 1 つずつ出る (印が付くと、項目の枠が warn の点線になり、問い (メモは label) に取り消し線が引かれ、中身が薄くなる)。印は panel が props の file (写し) の隣の
+  `<名前>.dismiss.json` (名前の `.json` を `.dismiss.json` に替えたもの。`panel.json` なら `panel.dismiss.json`) に書く:
   `{ "file": "panel.json", "dismissed": [{ "id": "<節の id>", "title": "<印を付けたときの題>", "at": "<時刻 (UTC)>", "base": "<panel が使う指紋>" }] }`。
   項目の印も同じ `dismissed` に項目の `id` で書き、`title` は印を付けたときの `q` (メモは `label`)、どの節の項目かを `section` (節の id) で足す。
   panel.json はハブだけが書き、印のファイルは panel だけが書く (写しのペインどうしは `writeTextFile` の expected で書き違いを防ぐ)
 - 印を付けた後に panel.json の中身が変わると、panel はその節 (項目の印なら、その項目) を出さない (キーの順と空白は比べないので、同じ中身の書き直しは
   変わったと数えない)。ハブが同じ id で書き続けても、印がある間は出さない。panel.json の節にも Q&A・メモの節の項目にも無くなった id の印は、panel が印のファイルから消す。印はファイルに残るので、まとめのペインを
   開き直しても (herdr-app を上げ直しても) 同じに出る (印の後に panel.json が変わっていれば出さず、変わっていなければ印つきで出す)
-- ハブは panel.json を書く前に印のファイルを読み (無ければ印は無い)、印の付いた id を、節の id と Q&A・メモの節の項目の id の両方に当てて外して書く。同じ話を
-  続けて出すなら別の id (`next-2` など) にする。印のファイルは書き換えない (要らなくなった印は、節や項目を外せば panel が消す):
+- ハブは正本を書く前に印を読み (`pjp hub panel marks --scratchpad '<…>'` が写しの隣の印のファイルを読んで 1 行の JSON で出す。無ければ印は無い)、
+  印の付いた id を、節の id と Q&A・メモの節の項目の id の両方に当てて外して書く。同じ話を続けて出すなら別の id (`next-2` など) にする。印のファイルは
+  書き換えない (要らなくなった印は、節や項目を外せば panel が消す):
 
 ```powershell
-# panel.json を書く前に (PowerShell 7。$panel は書く中身、$panelPath は panel.json の絶対パス)
-$dismiss = Join-Path (Split-Path $panelPath) 'panel.dismiss.json'
-$ids = @()
-if (Test-Path $dismiss) { $ids = @((Get-Content $dismiss -Raw | ConvertFrom-Json).dismissed | ForEach-Object { $_.id }) }
+# 正本を書く前に (PowerShell 7。$panel は書く中身、$sp は会話の scratchpad の絶対パス)
+$marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json
+$ids = @($marks.dismissed | ForEach-Object { $_.id })
 # id の無い節は残す (dismissed が空のとき、$x.dismissed.id は $null になり、$null -notin @($null) は偽になるので、-notin だけでは外れる)。
 # panel は id の大文字小文字を区別するので -cnotin で比べる
 $panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
@@ -2122,8 +2126,8 @@ foreach ($s in $panel.sections) {
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
   `apply-all`・`apply-single`・`apply済み` を書く。`/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel.md` の「段の選択肢 (選んで送る)」
-- 段を押すと、panel は panel.json の隣の `<名前>.steps.json` (panel.json の名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
-  `panel.steps.json`) に押した印を書く。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
+- 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
+  `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` の `pressed` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
   `送る` で送れたら `sent` が true になり、`やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
   印を外す。消す印と同じく、印のファイルは panel だけが書く。欄の意味の正本は `main.js` の頭のコメントの「段の answer」

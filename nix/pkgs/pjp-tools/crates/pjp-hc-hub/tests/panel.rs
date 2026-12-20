@@ -40,19 +40,37 @@ esac
 
 const PWSH: &str = "#!/bin/sh\nprintf '%s\\n' 'PowerShell 7.5.2'\n";
 
-/// 道具の bin (偽の hc・herdr-app・pwsh と、本物の git への symlink)。
+/// 偽の pjp-mark (`pjp mark panel '<正本>' --no-label`): 本物と同じく正本の隣の herdr-app/ に写しを書き、最後の行に会話のトップの URL。
+const MARK: &str = r#"#!/bin/sh
+printf '%s\n' "pjp-mark $*" >> "$PANEL_LOG"
+src="$2"
+dir="${src%/*}/herdr-app"
+mkdir -p "$dir" && cp "$src" "$dir/panel.json"
+printf '%s\n' "herdr-app: $dir/panel.json に写した (図 0)" 'http://127.0.0.1:7000/s/s1/'
+"#;
+
+/// 道具の bin (偽の hc・herdr-app・pwsh・pjp-mark と、本物の git・mkdir・cp への symlink)。
 fn bin(sb: &Sandbox) -> PathBuf {
     let dir = sb.root.join("bin");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, body) in [("hc", HC), ("herdr-app", HERDR_APP), ("pwsh", PWSH)] {
+    for (name, body) in [
+        ("hc", HC),
+        ("herdr-app", HERDR_APP),
+        ("pwsh", PWSH),
+        ("pjp-mark", MARK),
+    ] {
         let p = dir.join(name);
         std::fs::write(&p, body).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let git = pjp_core::process::find_in_path("git").expect("git が PATH に無い");
-    let link = dir.join("git");
-    if !link.exists() {
-        std::os::unix::fs::symlink(git, link).unwrap();
+    // 本物の git と、偽の pjp-mark が使う mkdir・cp
+    for tool in ["git", "mkdir", "cp"] {
+        let found = pjp_core::process::find_in_path(tool)
+            .unwrap_or_else(|| panic!("{tool} が PATH に無い"));
+        let link = dir.join(tool);
+        if !link.exists() {
+            std::os::unix::fs::symlink(found, link).unwrap();
+        }
     }
     dir
 }
@@ -102,6 +120,7 @@ fn panel(sb: &Sandbox, cwd: &Path, args: &[&str]) -> Output {
         .env("PATH", bin(sb))
         .env("HC_TERMINAL_ID", "t9")
         .env("HERDR_APP_HOME", app_home(sb))
+        .env("PJP_MARK_EXE", bin(sb).join("pjp-mark"))
         .env("PANEL_LOG", sb.root.join("calls.log"));
     c.output().unwrap()
 }
@@ -158,6 +177,25 @@ fn opens_the_summary_in_a_hub_worktree() {
     assert!(
         c.contains(&format!("hc label t9 pjp.panel={file} --json")),
         "{c:?}"
+    );
+    // 割る前に正本を出し (label は open が付ける)、ペインは写しを読む
+    assert!(
+        c.contains(&format!("pjp-mark panel {file} --no-label")),
+        "{c:?}"
+    );
+    let copy = scratch
+        .join("hub-panel")
+        .join("herdr-app")
+        .join("panel.json");
+    assert!(copy.is_file());
+    assert!(
+        c.iter().any(|l| l.starts_with("herdr-app do pane.split {")
+            && l.contains(&format!("\"file\":\"{}\"", copy.to_string_lossy()))),
+        "{c:?}"
+    );
+    assert!(
+        o.contains("会話のトップ (cc-pages): http://127.0.0.1:7000/s/s1/"),
+        "{o}"
     );
 
     // 偽の doc はまとめのペインを持たない (閉じた後と同じ)。控えがあるので、herdr-app の書き遅れを待って doc を 1 回

@@ -971,7 +971,11 @@ pub fn orca_lines(r: &dyn Runner, worktree: &str, home: &Path, hub: Option<&Hub>
 }
 
 /// Orca の CLI を `args` で打ち、`--json` の答えの `result` を読む。断った・落ちたら、利用者に見せる 1 行。
-fn orca_json(r: &dyn Runner, orca: &Path, args: &[&str]) -> std::result::Result<Value, String> {
+pub(crate) fn orca_json(
+    r: &dyn Runner,
+    orca: &Path,
+    args: &[&str],
+) -> std::result::Result<Value, String> {
     let shown = format!("orca {}", args.join(" "));
     let out = r
         .run(&Cmd::new(orca).args(args).timeout(ORCA_TIMEOUT))
