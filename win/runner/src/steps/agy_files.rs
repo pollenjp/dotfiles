@@ -11,6 +11,7 @@
 use super::claude_accounts::{self, BIN_DIR_REL, PathState};
 use super::claude_files::replace_file;
 use super::claude_skills::clone_dir;
+use super::cua_driver;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
@@ -294,6 +295,7 @@ impl Step for AgyFiles {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &gemini.join("AGENTS.md"), "AGENTS.md"),
             Err(why) => w.fail(ctx, why),
         }
+        cua_driver::sync_agy_agent(ctx, &mut w, &gemini_config.join("agents"));
         skill_deploy::sync_skills(
             ctx,
             &mut w,
@@ -750,5 +752,42 @@ mod tests {
             resolve_hook_exe(&hooks_dir, &spaced_exe, &sys_no_short).unwrap(),
             PathBuf::from(r"hooks\dotfiles-agy.exe")
         );
+    }
+
+    #[test]
+    fn cua_gui_setup_subagent_deploys_and_prunes_by_tool() {
+        let e = Env::new();
+        let on = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsCuaDriver = true\n";
+        let off = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsCuaDriver = false\n";
+        let agents_dir = e.home().join(".gemini/config/agents");
+        let agent_file = agents_dir.join("pjp-gui-setup/agent.md");
+        let manual_file = agents_dir.join("manual/agent.md");
+
+        // 手動の別 subagent をあらかじめ置いておく
+        e.t.write("home/.gemini/config/agents/manual/agent.md", "manual\n");
+
+        let (o, out) = e.run(Mode::Apply { force: false }, on);
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        let body = std::fs::read_to_string(&agent_file).unwrap();
+        assert!(body.contains("name: pjp-gui-setup"), "{body}");
+        assert!(body.contains("subagent: true"), "{body}");
+        assert!(body.contains("mainAgent: false"), "{body}");
+        assert!(body.contains("name: cua-driver-dotfiles"), "{body}");
+        assert!(body.contains("--text-only"), "{body}");
+        assert!(body.contains("dotfiles-gui.yaml"), "{body}");
+
+        // 2 回目は Check が Ok
+        let (o, _) = e.run(Mode::Check, on);
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+
+        // windowsCuaDriver = false に戻すと agent.md と空になった pjp-gui-setup/ は掃除され、manual/ は残る
+        let (o, out) = e.run(Mode::Apply { force: false }, off);
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(!agent_file.exists(), "off にしたら agent.md が消えるべき");
+        assert!(
+            !agents_dir.join("pjp-gui-setup").exists(),
+            "空になった親ディレクトリも掃除されるべき"
+        );
+        assert!(manual_file.is_file(), "手動の別 subagent は残るべき");
     }
 }

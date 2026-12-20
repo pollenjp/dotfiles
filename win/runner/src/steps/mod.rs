@@ -32,6 +32,7 @@ pub mod codex_config;
 pub mod codex_files;
 pub mod codex_hooks;
 pub mod codex_skills;
+pub mod cua_driver;
 pub mod deploy;
 pub mod discord_settings;
 pub mod ensure;
@@ -380,6 +381,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(codex_files::CodexFiles),
         Box::new(codex_hooks::CodexHooks),
         Box::new(codex_skills::CodexSkills),
+        // Cua Driver (MCP) バイナリと Capability Manifest (Windows にしか無い手順)
+        Box::new(cua_driver::CuaDriver),
         // W0-2 の Windows の側 (Windows にしか無い手順。dotfiles-private の docs/adr/064_win_w02_claude_skills_hub_*)
         Box::new(claude_env::ClaudeEnv),
         Box::new(notion::Notion),
@@ -586,6 +589,7 @@ mod tests {
                 (97, "claude-code"),
                 (97, "claude-desktop"),
                 (97, "codex"),
+                (97, "cua-driver"),
                 (97, "discord"),
                 (97, "everything"),
                 (97, "firefox"),

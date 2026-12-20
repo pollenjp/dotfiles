@@ -19,6 +19,7 @@
 
 use super::agy_files::plan_base_skills;
 use super::claude_settings::hook_exe;
+use super::cua_driver;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
@@ -94,6 +95,15 @@ impl Step for ClaudeFiles {
         ) {
             Ok(bytes) => w.copy_bytes(ctx, &bytes, &claude.join("CLAUDE.md"), "CLAUDE.md"),
             Err(why) => w.fail(ctx, why),
+        }
+        if ctx.host.tool("windowsCuaDriver") && !w.linked_kinds.contains(&"agents") {
+            let dest = claude
+                .join("agents")
+                .join(format!("{}.md", cua_driver::SUBAGENT_NAME));
+            let label = format!("agents/{}.md", cua_driver::SUBAGENT_NAME);
+            let bytes = cua_driver::claude_agent_md(&ctx.roots);
+            w.copy_bytes(ctx, &bytes, &dest, &label);
+            w.keep_generated(dest);
         }
         skill_deploy::sync_skills(
             ctx,
@@ -950,5 +960,48 @@ mod tests {
                 "{s} が dotfiles の skill に無い"
             );
         }
+    }
+
+    /// windowsCuaDriver = true のとき ~/.claude/agents/pjp-gui-setup.md を生成配置し、
+    /// 手編集衝突を検知し、false へ戻すと安全削除する
+    #[test]
+    fn cua_gui_setup_subagent_deploys_and_prunes_by_tool() {
+        let e = Env::new();
+        let on = "[tools]\nwindowsClaudeCode = true\nwindowsCuaDriver = true\n";
+        let off = "[tools]\nwindowsClaudeCode = true\nwindowsCuaDriver = false\n";
+        let dest = e.claude("agents/pjp-gui-setup.md");
+
+        let (o, _) = e.run_with(APPLY, on, Some("exe/dotfiles-win.exe"));
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+        let body = std::fs::read_to_string(&dest).unwrap();
+        assert!(body.contains("name: pjp-gui-setup"), "{body}");
+        assert!(body.contains("cua-driver-dotfiles:"), "{body}");
+        assert!(body.contains("--text-only"), "{body}");
+        assert!(
+            body.contains("CUA_DRIVER_PERMISSION_MODE: \"bounded\""),
+            "{body}"
+        );
+        assert!(body.contains("dotfiles-gui.yaml"), "{body}");
+
+        // 2 回目は冪等 (Check が Ok)
+        let (o, _) = e.run_with(Mode::Check, on, Some("exe/dotfiles-win.exe"));
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+
+        // 手編集すると衝突を検知する
+        std::fs::write(&dest, "hand edited\n").unwrap();
+        let (o, _) = e.run_with(APPLY, on, Some("exe/dotfiles-win.exe"));
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "hand edited\n");
+
+        // --force で戻したあと windowsCuaDriver = false にすると安全削除される
+        let (o, _) = e.run_with(
+            Mode::Apply { force: true },
+            on,
+            Some("exe/dotfiles-win.exe"),
+        );
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+        let (o, _) = e.run_with(APPLY, off, Some("exe/dotfiles-win.exe"));
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
+        assert!(!dest.exists(), "off にしたら削除されるべき");
     }
 }

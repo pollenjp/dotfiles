@@ -100,6 +100,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-TypeClipboard.ps1"
 hint = "PowerShell で Install-TypeClipboard -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 type-clipboard が入れて確かめるのは、ホストの値の [tools] windowsTypeClipboard が on のホストだけ。ほかのホストでも Install-TypeClipboard で入れられる)"
 
 [[files]]
+src = "cua-driver/Install-CuaDriver.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-CuaDriver.ps1"
+hint = "PowerShell で Install-CuaDriver -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 cua-driver が入れて揃えるのは、ホストの値の [tools] windowsCuaDriver が on のホストだけ (既定はグループ all だけ on、almost・minimum では off)。cua-driver.exe が動いていれば上書きせずに知らせる)"
+
+[[files]]
 src = "ask-reason/Install-AskReason.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-AskReason.ps1"
 hint = "PowerShell で Install-AskReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 ask-reason が入れて揃えるのは、ホストの値の [tools] windowsAskReason が on のホストだけで、そのホストでだけ手順 claude-hook・codex-hooks・agy-hooks が hook を登録する。ほかのホストでも Install-AskReason で入れられる)"
