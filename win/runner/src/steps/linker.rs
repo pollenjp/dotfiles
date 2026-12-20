@@ -71,6 +71,8 @@ pub struct Linker {
     held: Vec<(String, String)>,
     /// 先が無ければ (片付けた後の残り)、この手順が張り替えてよいリンクの先 (`adopt_dangling`)
     adopt: Vec<PathBuf>,
+    /// 動的生成ファイル (コピー元ファイルが repo に存在しないが `prune_copies` で残す置き先)
+    kept_generated: Vec<PathBuf>,
 }
 
 impl Linker {
@@ -91,7 +93,13 @@ impl Linker {
             tally: Tally::default(),
             held: Vec::new(),
             adopt: Vec::new(),
+            kept_generated: Vec::new(),
         }
+    }
+
+    /// 動的生成して `copy_bytes` で配置したファイルを `prune_copies` の削除対象から除外する。
+    pub(crate) fn keep_generated(&mut self, dest: PathBuf) {
+        self.kept_generated.push(dest);
     }
 
     /// skills の `name` を、わけ `why` を添えて張らない (skip_skills と同じく、前にこの手順が張ったリンクは外し、ほかのリンクには触らない)。
@@ -451,6 +459,10 @@ impl Linker {
                 continue;
             };
             let src = self.src.root.join(&kind).join(&name);
+            // 動的生成で残す指定のあるファイルはそのまま保持する
+            if self.kept_generated.iter().any(|p| same_path(p, &dest)) {
+                continue;
+            }
             // 根にあっても写さないもの (select で外れた) は、前に写したコピーを片付ける
             let unselected = src.is_file() && !self.selected(&kind, &src);
             if self.linked_kinds.contains(&kind.as_str()) || (src.is_file() && !unselected) {

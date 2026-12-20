@@ -65,7 +65,7 @@ let
   toolNamed = key: builtins.head (builtins.filter (t: t.key == key) groups.tools);
   keyOfOption = path: (builtins.head (builtins.filter (t: t.option == path) groups.tools)).key;
 
-  # 図の領域 (内 → 外)。グループの入れ子 (minimum ⊂ all)
+  # 図の領域 (内 → 外)。グループの入れ子 (minimum ⊂ almost ⊂ all)
   regionDefs = [
     {
       id = "minimum";
@@ -74,20 +74,27 @@ let
       sub = "どの PC にも初めからあってほしいもの";
     }
     {
+      id = "almost";
+      label = "almost";
+      short = "ほぼ全部";
+      sub = "all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの";
+    }
+    {
       id = "all";
       label = "all";
       short = "道具を全部";
-      sub = "道具を全部 (minimum の全部と、ほかの道具の switch の全部)";
+      sub = "道具を全部 (minimum・almost の全部と、windowsCuaDriver を含むほかの道具の switch の全部)";
     }
   ];
 
-  # 図の列。minimum の領域に基本の道具 (switch なし) と minimum の道具の switch、all の領域にほかの道具を 2 列と Windows の道具を 1 列。
+  # 図の列。minimum の領域に基本の道具 (switch なし) と minimum の道具の switch、almost の領域にほかの道具を 2 列と Windows の道具を 1 列、
+  # all の領域に all だけの道具 (windowsCuaDriver) を 1 列。
   # 列は箱を並べる場所で、道具の種類のラベルではない (Windows の道具の列だけ、効く環境 (Windows の runner) で分け、見出しを
   # 「Windows のアプリ」にする。Windows の道具は Windows のホストのページにだけ出る)
   columnsFor =
     base: rows:
     let
-      rest = builtins.filter (r: !r.minimum && !r.windows) rows;
+      rest = builtins.filter (r: !r.minimum && !r.windows && !(r.allOnly or false)) rows;
       half = (builtins.length rest + 1) / 2;
       keys = map (r: r.key);
     in
@@ -106,22 +113,28 @@ let
       }
       {
         id = "a1";
-        region = "all";
+        region = "almost";
         head = "";
         tools = keys (lib.take half rest);
       }
       {
         id = "a2";
-        region = "all";
+        region = "almost";
         head = "";
         tools = keys (lib.drop half rest);
       }
       {
         id = "win";
-        region = "all";
+        region = "almost";
         head = "Windows のアプリ";
         # minimum に入る Windows の道具があれば、min の列に出す (1 つの道具は 1 つの列にだけ置く)
-        tools = keys (builtins.filter (r: r.windows && !r.minimum) rows);
+        tools = keys (builtins.filter (r: r.windows && !r.minimum && !(r.allOnly or false)) rows);
+      }
+      {
+        id = "winAll";
+        region = "all";
+        head = "all だけ";
+        tools = keys (builtins.filter (r: r.allOnly or false) rows);
       }
     ];
 
@@ -222,6 +235,7 @@ let
             short
             minimum
             ;
+          allOnly = t.allOnly or false;
           windows = false;
           option = dotted t.option;
           inherit
@@ -378,7 +392,13 @@ let
         r:
         lib.nameValuePair r.key {
           inherit (r) label short env;
-          region = if r.minimum then "minimum" else "all";
+          region =
+            if r.minimum then
+              "minimum"
+            else if (r.allOnly or false) then
+              "all"
+            else
+              "almost";
           base = false;
           option = prefix + r.option;
           requires = map (p: prefix + p) r.requires;
@@ -394,12 +414,17 @@ let
       map (
         r:
         lib.nameValuePair r.id {
-          value = r.id == "minimum" || d.group.value == "all";
+          value =
+            r.id == "minimum"
+            || (r.id == "almost" && (d.group.value == "almost" || d.group.value == "all"))
+            || d.group.value == "all";
           text =
             if r.id == "minimum" then
               "どのグループにも入る"
-            else if d.group.value == "all" then
-              "このホストのグループ (all)"
+            else if r.id == d.group.value then
+              "このホストのグループ (${d.group.value})"
+            else if r.id == "almost" && d.group.value == "all" then
+              "このホストのグループ (all) に含まれる"
             else
               "このホストのグループ (${d.group.value}) の外。ホストで足した道具だけ入る";
         }
@@ -624,7 +649,14 @@ let
           v = shown row;
         in
         if isHost row then "<td><b>${v}</b></td>" else "<td>${v}</td>";
-      groupOf = r: if r.minimum then "minimum" else "all";
+      groupOf =
+        r:
+        if r.minimum then
+          "minimum"
+        else if (r.allOnly or false) then
+          "all"
+        else
+          "almost";
     in
     ''<div class="tablewrap"><table class="tools">''
     + "<thead><tr><th>グループ</th><th>道具</th><th>${optHead}</th>"
@@ -655,7 +687,7 @@ let
 
   readingList = winNote: ''
     <ul class="reading">
-    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
+    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsCuaDriver を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
     <li>箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない。–)。minimum の「常に入る」の箱は switch の無い基本の道具。箱の右上の ● はホストで決めた値、○ は dotfiles-private の nix/shared/ で決めた値</li>
     <li>色の線がホスト。線の中の箱が、そのホストで入る道具</li>
     <li>箱やグループの名前を押すと、option・値・どこで決まったかが出る。タブは ← → でも替えられる</li>
@@ -801,7 +833,7 @@ let
       group = toml.group or windowsGroups.default;
       g =
         if groups.removedGroups ? ${group} then
-          throw "host-summary: ${name} の group = \"${group}\" は、もう使えません (設定グループは minimum・all。dotfiles-private の ADR 109)。group = \"minimum\" にして、使う道具を [tools] に書いてください (dotfiles の win/README.md の「ホストの値」)"
+          throw "host-summary: ${name} の group = \"${group}\" は、もう使えません (設定グループは minimum・almost・all。dotfiles-private の ADR 109・168)。group = \"minimum\" にして、使う道具を [tools] に書いてください (dotfiles の win/README.md の「ホストの値」)"
         else
           windowsGroups.groups.${group}
             or (throw "host-summary: ${name} の group が知らないグループです: ${group} (${lib.concatStringsSep "・" (builtins.attrNames windowsGroups.groups)} のどれか)");
@@ -910,6 +942,7 @@ let
               short
               minimum
               ;
+            allOnly = t.allOnly or false;
             windows = false;
             option = "[tools] ${t.key}";
             inherit
@@ -955,6 +988,7 @@ let
               short
               minimum
               ;
+            allOnly = r.allOnly or false;
             windows = r.windows or false;
             option = "[tools] ${r.key}";
             inherit
@@ -1196,7 +1230,7 @@ let
     "# 登録したホストの道具\n\n"
     + "🌐 ${mdLink "HTML 版: 登録したホストの道具" "./html/hosts.html"}\n\n"
     + "登録したホストごとに、どの道具が入るかを見せる (dotfiles の ADR 109・ADR 093)。"
-    + "グループ (minimum ⊂ all) を入れ子の領域に、道具を箱に、ホストを「入る道具だけを囲む色の線」に描いた図は HTML 版にある "
+    + "グループ (minimum ⊂ almost ⊂ all) を入れ子の領域に、道具を箱に、ホストを「入る道具だけを囲む色の線」に描いた図は HTML 版にある "
     + "(タブでホストを切り替え、全部を重ねても比べられる。箱を押すと option・値・どこで決まったかが出る)。\n\n"
     + "## Nix のホスト (WSL・Linux)\n\n"
     + "dotfiles-private の `nix/hosts/` のホスト (home-manager の値)。入る道具の数は道具の switch の数で、ほかに基本の道具 (switch なし) がいつも入る。\n\n"
@@ -1217,7 +1251,7 @@ let
         + lib.concatMapStrings winRow winEntries
     )
     + "\n## 図の読み方\n\n"
-    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
+    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsCuaDriver を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
     + "- 箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない)\n"
     + "- 色の線がホスト。線の中の箱が、そのホストで入る道具\n"
     + "- 同じ PC は、ホストの名前の @ の後ろ (PC の名前) を小文字にして比べた\n\n"
@@ -1375,7 +1409,7 @@ let
       g:
       "| `${g.name}` | ${g.description} | ${toString (countGroup g)} / ${toString (builtins.length groups.tools)} |\n"
     ) groups.groups
-    + "\n`minimum` ⊂ `all`。グループを書かないホストは `minimum`。\n"
+    + "\n`minimum` ⊂ `almost` ⊂ `all`。グループを書かないホストは `minimum`。\n"
     + "\n## 基本の道具 (switch なし)\n\n"
     + "どのグループにも入り、いつも入る (`minimum` の中)。外したいホストが出たら、そのとき switch を足す。\n\n"
     + lib.concatMapStrings (b: "- ${b.label}\n") groups.base

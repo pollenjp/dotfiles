@@ -73,7 +73,7 @@ AI は sync を流さず、PR の本文と報告に「merge の後に Linux の 
 
 | 聞くこと | 目安 |
 | --- | --- |
-| `group` を `all` にするか | `all` は runner の読む道具が全部 on になり、dotfiles に道具が増えると次の apply で勝手に入る。UAC や再起動の要る道具 (WSL・UTF-8 の文字コード・Voicemeeter など) も入る。何に頼っているかを TOML で見えるようにするなら、`minimum` のまま使う道具を `[tools]` に 1 つずつ `true` で書く (dotfiles-private の `win/hosts/README.md` の決まり)。どちらにするかは人が決める |
+| `group` を `all` / `almost` にするか | `all` は runner の読む道具が全部 on、`almost` は `all` から `windowsCuaDriver`（画面自動操作 MCP）だけを除いた全部が on になり、dotfiles に道具が増えると次の apply で勝手に入る。UAC や再起動の要る道具 (WSL・UTF-8 の文字コード・Voicemeeter など) も入る。何に頼っているかを TOML で見えるようにするなら、`minimum` のまま使う道具を `[tools]` に 1 つずつ `true` で書く (dotfiles-private の `win/hosts/README.md` の決まり)。どれにするかは人が決める |
 | 登録に要る道具 | `windowsGh = true`・`pjpPrivateRepos = true` (ここに登録する PC の印)。足りなければ足す |
 | 使う道具の足し引き | 道具の名前と中身は `win/README.md` の「ホストの値」と「runner の手順」の表。新しい PC の手作業を移した道具 (`windowsOnePassword`・`windowsPower`・`windowsWsl`・`windowsPrivacy` など) は、新しい PC の手順の 5. の表 |
 | 値の表 | `[power]` (画面を消す・スリープ・休止状態の分とスクリーンセーバー)・`[wsl]` (distro と名前)・`[notion] profile`・`[sshd]` など、on にした道具の効く値。書かなければ README の既定 |

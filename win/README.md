@@ -62,6 +62,7 @@ PowerShell の `Install-*`。
 | `openssh/github-known-hosts` | (配らない。runner の `ssh-known-hosts` の手順が読む) | GitHub が公開している SSH のホスト鍵 (ed25519・ecdsa・rsa。ホストの欄は `github.com`・`ssh.github.com`・`[ssh.github.com]:443`)。runner が `%USERPROFILE%\.ssh\known_hosts` に、足りない行だけを足す ([後述](#githubcom-の-known_hosts)) |
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
+| `cua-driver/Install-CuaDriver.ps1` | `%USERPROFILE%\.config\powershell\Install-CuaDriver.ps1` | Cua Driver (`trycua/cua` の `cua-driver-rs-v<版>`) を GitHub の Release の binary zip から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\cua-driver` に展開し、ユーザー PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。PowerShell の `Install-CuaDriver` から呼ぶ。入れて揃えるのは runner の `cua-driver` で、ホストの値の `[tools] windowsCuaDriver` が on (グループ `all` の既定。`almost`・`minimum` では off) のマシンだけ ([後述](#cua-driver)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
@@ -761,7 +762,7 @@ runner は、ホストの値を次の順に引く (経緯は dotfiles-private �
 ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。
 
 ```toml
-group = "minimum"             # minimum (既定)・all (nix/README.md の「設定グループ」)
+group = "minimum"             # minimum (既定)・almost・all (nix/README.md の「設定グループ」)
 
 [tools]                       # 道具の switch。書かなければグループの既定 (runner/groups.json。minimum では false)
 windowsClaudeCode = true
@@ -836,11 +837,11 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
-  `all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。
+  `almost` では `windowsCuaDriver` だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。Windows の画面自動操作 (Cua Driver MCP) だけ入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
@@ -929,6 +930,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsWsl` も all で on、minimum では off。入れる distro は `[wsl]` (`distribution`・`name`。書かなければ `Ubuntu-24.04` を `u24` の名前で。どちらも
   英数字と `. _ -` だけの 1〜64 字で、ほかの字・知らないキーは runner が止める)。その名前の distro が無いときだけ入れるので、前から WSL を使っている PC は、
   使っている distro の名前を `name` に書けば何も足さない。WSL の機能を入れるときは UAC の確認が出て、効くのは再起動の後 ([WSL](#wsl))
+- `windowsCuaDriver` (Cua Driver MCP による dotfiles 段 2 画面設定の自動操作。Windows にしか無い) は、グループ `all` のみ既定で on、`almost`・`minimum` では off。on のホストでは手順 `cua-driver` がバイナリと Capability Manifest (`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml`) を揃え、3 AI の手順 (`claude-files`・`agy-files`・`codex-config`) が隔離配布の subagent / `enabled = false` MCP 設定と操作レシピ skill `pjp-dotfiles-gui-setup` を配る。off のホストではバイナリを入れず、以前配置した manifest と 3 AI の設定は安全に掃除する ([Cua Driver](#cua-driver))
 - `[notion]` (旧 `[claude.notion]`) は `notion` の手順が `%USERPROFILE%\.local\state\dotfiles\notion.json` に書く (Linux の home-manager が書くのと同じ中身。残存する旧 `claude-notion.json` は apply 時に消す)。
   runner が確かめるのは Nix の option と同じ型だけ (`profile` は `[a-z0-9][a-z0-9_-]*`・`routes` は文字列の表・`override` は表。日時は書けない)。
   プロファイルの名前やキーの綴りは、agent-skills-private の pjp-notion-profile が使うときに確かめる。TOML に null は無いので、`override` で値を消す形
@@ -983,13 +985,13 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 6 | `winget` | `Install-WinGet.ps1`: winget (アプリ インストーラー) が固定した版より古い・入っていなければ、GitHub の Release の msixbundle と依存を SHA-256 で確かめてから `Add-AppxPackage` でこのユーザーに入れる (UAC は出ない。下げない)。winget を使うほかの手順より先に流す。CPU (x64・arm64 だけ)・`curl.exe` が無いなど入れられなければ知らせるだけ ([winget](#winget)) | いつも | 有る |
 | 49 | `ask-reason` | `Install-AskReason.ps1`: Windows の ask-reason (per-user の MSI。UAC は出ない) を、入っていなければ入れ、版・PATH の Feature のずれや MSI の登録の無い中身も揃える (ps1 は `-IfMissing` を持たない)。同じ版で揃っていれば何も打たない。動いている `ask-reason.exe` (開いている窓・hook の途中) があれば、ps1 が何も変えずに止まる。hook の手順 (50) より先に流す ([ask-reason](#ask-reason)) | `windowsAskReason` | 有る |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
-| 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・3 択タスク管理節・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ実体展開。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker`・`!(!devTracker && windowsCcPages)` 時の `pjp-cc-pages-tracker` は除外)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
+| 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・3 択タスク管理節・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ実体展開。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker`・`!(!devTracker && windowsCcPages)` 時の `pjp-cc-pages-tracker` は除外)・`windowsCuaDriver = true` 時の隔離 subagent (`config\agents\pjp-gui-setup\agent.md`。off 時は掃除)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー (guard 4 件・念押し 3 件・`dotfiles-compact-guard` 1 件) を部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy))。`windowsAskReason` のホストでは、キー `dotfiles-ask-reason` に ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsAgy` | 有る |
 | 50 | `agy-keybindings` | `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate` を `["ctrl+enter", "alt+m"]` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-skills` | agent-skills-private (旧 claude-skills) の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する ([後述](#antigravity-agy)) | `windowsAgy` と `privateSkills` | 有る |
 | 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、PowerShell の tool を有効にする印を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る |
-| 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置く)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
+| 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置き、`windowsCuaDriver = true` のホストには `agents\pjp-gui-setup.md` を生成配置・off 時は掃除)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る |
 | 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する。`windowsAskReason` のホストでは ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-model-settings` | `settings.json` の `modelSettings` に `nix/files/claude/model-settings.json` の値 (auto-compact の窓を 1M に固定する `autoCompactWindow`) を書く ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
@@ -1030,6 +1032,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る |
 | 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (clone の `nix/pkgs/codex/releases.json` を渡し、GitHub の release の package を sha256・署名・package の形・版で確かめて `%LOCALAPPDATA%\Programs\codex` に入れ、その `bin` をユーザーの PATH に足す。前に winget で入れた Codex CLI があれば外す (昇格した会話では外さずに知らせる)。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る |
+| 97 | `cua-driver` | `windowsCuaDriver = true` のホストでは `Install-CuaDriver.ps1` で固定版のバイナリ 6 ファイルを `%LOCALAPPDATA%\Programs\cua-driver` に揃えてユーザー PATH に足し (UAC・常駐・AGPL 拡張なし)、Capability Manifest (`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml`、UTF-8 BOM なし・LF) を実ユーザーパス展開済みで生成・記録つきコピー配置する (`%LOCALAPPDATA%\dotfiles\state\cua-driver.deployed.json`)。`windowsCuaDriver = false` のホストでは外部コマンドを打たず、以前この手順が配置した manifest があれば安全に削除する ([Cua Driver](#cua-driver)) | いつも (導入は `windowsCuaDriver`、off 時は manifest 掃除のみ) | 有る |
 | 97 | `discord` | `Install-WingetApp.ps1 -Id Discord.Discord`: Discord が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsDiscord` | 有る |
 | 97 | `everything` | `Install-WingetApp.ps1 -Id voidtools.Everything`: Everything が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsEverything` | 有る |
 | 97 | `firefox` | `Install-WingetApp.ps1 -Id Mozilla.Firefox.ja`: Firefox (日本語版) が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsFirefox` | 有る |
@@ -1047,7 +1050,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -3049,6 +3052,7 @@ Windows に固定した版で入れているものに新しい版が出て、出
 | `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `codex` | `nix/pkgs/codex/releases.json` (Linux と macOS の `nix/pkgs/codex` も読む) | `nix/scripts/check-codex-version.sh --json` (GitHub の release (`openai/codex`) の tag `rust-v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/codex/skipped-versions.txt` (「版 理由」) |
+| `cua-driver` | `win/cua-driver/Install-CuaDriver.ps1` の `-Version` の既定値 | runner の `pin-updates` が GitHub の release (`trycua/cua`) の tag `cua-driver-rs-v<X.Y.Z>` (新しく作った順に 100 件から。出た日は release が出た日) を 7 日猶予で監視 | `win/cua-driver/skipped-versions.txt` (「版 理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
 - 知らせるのは、固定した版より新しく、見送っていない版のうち、出てから 7 日以上たった版 (出た日は上の表。日数は出た時刻からの 24 時間の数で、
@@ -3091,7 +3095,7 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 
 - 名前の on/off は、Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
   herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`、Antigravity (agy) は `windowsAgy`、Thorium Reader は
-  `windowsThorium`、Orca は `windowsOrca`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
+  `windowsThorium`、Orca は `windowsOrca`、Cua Driver は `windowsCuaDriver`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship`・`mise` が入れる ghq・fzf・starship・mise) で決める
 - GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
   winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
@@ -7439,7 +7443,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
   - `codex-skills` (50、`windowsCodex` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開し、clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `codex-superpowers` (52、`windowsCodex`): superpowers の skill を `~/.codex/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
-  - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (herdr-app の上の `codex.exe` では、改行を含む文 (メモ帳の CRLF の文など) を貼ると行の区切りが ConPTY を通って Ctrl+Enter として届き、submit に Ctrl+Enter があると 1 行ごとに送ってしまうため)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は apply で書き換わる
+  - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。`windowsCuaDriver = true` のホストではあわせて `[mcp_servers.cua_driver_dotfiles]` (`enabled = false`) と `[mcp_servers.cua_driver_dotfiles.env]` を配置・更新し、off 時は安全に削除する。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (herdr-app の上の `codex.exe` では、改行を含む文 (メモ帳の CRLF の文など) を貼ると行の区切りが ConPTY を通って Ctrl+Enter として届き、submit に Ctrl+Enter があると 1 行ごとに送ってしまうため)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は apply で書き換わる
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
@@ -7554,6 +7558,60 @@ runner が下げる (Linux も次の switch で戻る)。
   `前に winget で入れた Codex CLI の残りがある`) で分かれる。変えるときは向こうも直す (runner の試験が ps1 の字を突き合わせる)
 - 落とす・展開する・署名・PATH・レジストリ・プロセス・winget に触る本物の部分は、実機で `-Check` と、置き場所を一時ディレクトリに向けた本番
   (`-InstallDir`) を打って確かめる
+
+## Cua Driver
+
+`cua-driver/Install-CuaDriver.ps1` と runner の手順 `cua-driver` (order 97) は、Windows の dotfiles 段 2（アプリの画面操作が必要な設定項目）を
+Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MIT ライセンス) の MCP 経由で Claude Code・Antigravity (`agy`)・Codex CLI の
+3 AI 共通に自動操作できるようにする仕組みを揃える (設計文書は dotfiles-private の
+`docs/superpowers/specs/2026-12-20-win-cua-driver-mcp-design.md`・`docs/adr/168_win_cua_driver_mcp_*`)。
+
+- 入れて揃えるのはホストの値の `[tools] windowsCuaDriver = true` のマシンだけ。既定は設定グループ `all` のみ `true` で、`almost`・`minimum` では `false`。
+  Windows の画面自動操作だけ入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
+- 固定した版は `cua-driver/Install-CuaDriver.ps1` の `-Version` の既定値（今は `0.73.7`）と表 (`Get-CuaDriverReleases`) の SHA-256。
+  GitHub の Release (`cua-driver-rs-v<版>` の `cua-driver-rs-<版>-windows-x86_64-binary.zip`) を落として SHA-256 を検証し、
+  6 ファイル (`cua-driver.exe`・`cua-driver-uia.exe`・`cua-cursor-theme.exe`・`cua_driver_sdk.dll`・`cua_driver_node_runtime.node`・`cua_driver_abi.h`) を
+  `%LOCALAPPDATA%\Programs\cua-driver` に展開してユーザーの PATH の末尾に足す
+- UAC・常駐タスク (`autostart enable`)・AGPL 拡張 (`cua-perception`) は一切導入しない。`cua-driver.exe` 等が動いている間は上書きせず停止して知らせる
+- Capability Manifest (`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml`) は runner の手順 `cua-driver` が **UTF-8 (BOM なし・LF)** で
+  実ユーザーパス展開済みで生成し、記録つきコピー (`%LOCALAPPDATA%\dotfiles\state\cua-driver.deployed.json`) で配置する
+  (`windowsCuaDriver = false` のホストでは以前配置した manifest を安全に掃除する):
+  - `version: 3`・`expires_after: 1h`・`idle_timeout: 10m`・`resources.desktop.display: true`
+  - `resources.apps`: 設定アプリ・Claude Desktop・Link Picker・Orca・T3 Code・T3 Code (Beta)・OneDrive のみをホワイトリスト許可
+    (`windows: all`・`terminate: deny`・各エントリは `bundle_id` と `executable` のどちらか一方のみ)
+  - `allow.tools` (セッション・読み取り・UI 操作 20 個) / `deny.tools` (`kill_app`・クリップボード・ブラウザ操作・録画・スクリプト実行等 23 個)
+- 3 AI への隔離配布 (普段の会話で MCP が常時起動しない形。起動引数は `["mcp", "--direct", "--text-only"]` で UIA ツリーのみ取得、スクリーンショット画像なし、環境変数 4 点で `bounded` + manifest を強制):
+  - **Claude Code (`claude-files`)**: `%USERPROFILE%\.claude\agents\pjp-gui-setup.md`（inline `mcpServers.cua-driver-dotfiles` つき subagent）
+  - **Antigravity (`agy-files`)**: `%USERPROFILE%\.gemini\config\agents\pjp-gui-setup\agent.md`（inline `mcpServers` つき subagent）
+  - **Codex CLI (`codex-config`)**: `%USERPROFILE%\.codex\config.toml` に `[mcp_servers.cua_driver_dotfiles]` を **`enabled = false`** で配置（使用時のみ `codex -c mcp_servers.cua_driver_dotfiles.enabled=true` で有効化）
+  - 3 AI 共通の操作レシピ skill `pjp-dotfiles-gui-setup` を `windowsCuaDriver = true` の Windows ホストにのみ配布する
+- 使うときの基本手順: `dotfiles check` / `dotfiles apply` の `[段 2: 画面]` ⚠ を確認し、skill `pjp-dotfiles-gui-setup` のレシピに従って subagent / 有効化 Codex から実行し、操作後に必ず `dotfiles check --steps <id>` で検証する
+
+| 打つもの | すること |
+| --- | --- |
+| `Install-CuaDriver -Check` (PowerShell) | 固定した版・6 ファイル・ユーザー PATH との差を出すだけ (揃っていれば終了コード 0、差があれば 1、入っていなければ 3) |
+| `Install-CuaDriver` (PowerShell) | 固定した版へ揃える (入れる・入れ替える・PATH へ足す) |
+| `dotfiles apply --steps cua-driver` | `windowsCuaDriver = true` のホストでバイナリ・PATH・Capability Manifest を揃える (`false` のホストは既存 manifest のみ掃除) |
+
+### Cua Driver の新しい版が出たとき
+
+runner の手順 `pin-updates` が `trycua/cua` の `^cua-driver-rs-v(\d+\.\d+\.\d+)$` のみを公開から 7 日猶予で監視して知らせる。上げるときは:
+
+1. 公開から 7 日以上たった `cua-driver-rs-v<版>` の release notes と `SHA256SUMS` を確認し、zip (`cua-driver-rs-<版>-windows-x86_64-binary.zip`) の実測 SHA-256 と一致すること、6 ファイル構成・`--text-only`・環境変数 4 点の仕様変更が無いことを確かめる
+2. `cua-driver/Install-CuaDriver.ps1` の表 (`Get-CuaDriverReleases`) に「版 = SHA-256」を足し、`-Version` の既定値と上の「今は」を新しい版にする
+3. `cua-driver/Install-CuaDriver.Tests.ps1` と `win/runner` のテストを流して PR を出す
+4. merge したら、入れるマシンで `dotfiles --self-update apply --steps cua-driver` を流す (`cua-driver.exe` が動いていれば終えてから `Install-CuaDriver`)
+
+見送るとき: `win/cua-driver/skipped-versions.txt` に「版 理由」を 1 行足して commit する。
+
+### Install-CuaDriver.ps1 を書くときの注意
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する。Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする
+- 副作用の無い関数と偽物差し替えの流れ (SHA-256 不一致で置かない・起動中保護・6 ファイル検証・昇格や常駐なし) は `cua-driver/Install-CuaDriver.Tests.ps1` で確かめる:
+
+  ```sh
+  nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -File win/cua-driver/Install-CuaDriver.Tests.ps1
+  ```
 
 ## sshd
 
