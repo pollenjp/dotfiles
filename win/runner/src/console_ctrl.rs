@@ -7,6 +7,9 @@
 //!   ときにも消す。Rust の既定では Ctrl+C でプロセスがすぐ終わり、Drop が流れずに %TEMP% に残る。消してから既定の扱い (終わる) に任せる
 //!
 //! 2 つは別の入口 (launcher の exe の写しと runner) で使い、同じプロセスで両方を登録することは無い。
+//!
+//! 登録の錠 (`ON_INTERRUPT`) は、登録・外し・写しを取る間だけ持つ。持つ間は比べるだけで、渡された closure を呼ばず、ファイルを消さず、
+//! ほかの錠を取らない (handler は system が作った別のスレッドで動き、同じ錠を取る。消すのを待つ間も、ほかのスレッドを止めない)。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -61,10 +64,15 @@ const REMOVE_TRIES: usize = 20;
 const REMOVE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// 登録したファイルのうち `pick` に当たるものを消す (止められるときに handler が全部を消す。無いファイルは飛ばし、消せないファイルは
-/// `REMOVE_TRIES` 回まで消し直す)。消した数。handler を入れるのは Windows だけ (ほかの OS では試験だけが呼ぶ)
+/// `REMOVE_TRIES` 回まで消し直す)。消した数。handler を入れるのは Windows だけ (ほかの OS では試験だけが呼ぶ)。
+/// 錠は登録の写しを取る間だけ持ち、`pick` と、消すのを待つ `remove_soon` は錠の外で呼ぶ (待つ間も、ほかのスレッドの登録・外しを止めない。
+/// `pick` が錠を取っても止まらない)
 #[cfg_attr(not(windows), allow(dead_code))]
 fn remove_registered(pick: &dyn Fn(&Path) -> bool) -> usize {
-    let list = ON_INTERRUPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let list = ON_INTERRUPT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     list.iter().filter(|p| pick(p) && remove_soon(p)).count()
 }
 
@@ -118,7 +126,7 @@ mod ffi {
     }
 
     /// HandlerRoutine。登録したファイルを消してから FALSE (0) を返し、次の handler (既定: プロセスを終わらせる) に任せる。system が作った
-    /// 別のスレッドで呼ばれる (錠は短く持つだけなので、ほかのスレッドが持っていても待てば取れる)
+    /// 別のスレッドで呼ばれる (錠を持つのは、ほかのスレッドも登録・外し・写しの間だけなので、待てばすぐ取れる。消すのは錠の外)
     pub extern "system" fn cleanup(_ctrl_type: u32) -> i32 {
         super::remove_registered(&|_| true);
         0
@@ -140,6 +148,7 @@ mod tests {
     //! - 登録したファイルは、止められるときの片付け (`remove_registered`) が消す。印を Drop して外したファイルは消さない。ほかのプロセスが
     //!   開いていて消せなければ、閉じるのを少し待って消す (Windows)
     //! - 同じパスを 2 度登録しても、印 1 つで 1 つだけ外れる
+    //! - 片付けは登録の写しを取ったら錠を外し、`pick` と消すのは錠の外で呼ぶ
     //! - Windows の launcher の handler (`pass`) は Ctrl+C・Ctrl+Break だけを受け流す。runner の handler (`cleanup`) は、片付け (全部) をして
     //!   FALSE を返すだけ (流すと、並列に流れるほかの試験の一時ファイルまで消すので、ここでは流さない)
 
@@ -168,11 +177,47 @@ mod tests {
         assert!(kept.exists(), "印を Drop して外したファイルは消さない");
         drop(first);
         drop(b);
-        let list = ON_INTERRUPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let list = ON_INTERRUPT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         assert!(
             !list.iter().any(|p| p.starts_with(t.path())),
             "印を全部 Drop すると登録は残らない: {list:?}"
         );
+    }
+
+    /// 片付けは登録の写しを取ったら錠を外し、`pick` と消すのは錠の外で呼ぶ。錠を持ったまま呼ぶと、`pick` の中で錠を取れない (取り直すと
+    /// 止まるので `try_lock` で見る。並列に流れるほかの試験が錠を短く持つこともあるので、少し取り直す)
+    #[test]
+    fn cleanup_calls_pick_outside_the_lock() {
+        let t = TempDir::new("console-ctrl-pick");
+        let file = t.write("cache.json", "{}");
+        let mark = remove_on_interrupt(&file);
+        let lock_was_free = std::cell::Cell::new(false);
+        let removed = remove_registered(&|p| {
+            if !p.starts_with(t.path()) {
+                return false;
+            }
+            lock_was_free.set((0..200).any(|_| {
+                let free = matches!(
+                    ON_INTERRUPT.try_lock(),
+                    Ok(_) | Err(std::sync::TryLockError::Poisoned(_))
+                );
+                if !free {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                free
+            }));
+            true
+        });
+        assert!(
+            lock_was_free.get(),
+            "片付けが錠を持ったまま pick を呼んでいる"
+        );
+        assert_eq!(removed, 1);
+        assert!(!file.exists());
+        drop(mark);
     }
 
     /// ほかのプロセスが開いていて消せないファイルも、閉じるのを少し待って消す (止められる瞬間に pwsh が一時 JSON を読んでいても残さない)

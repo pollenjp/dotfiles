@@ -1745,8 +1745,18 @@ mod tests {
         assert_eq!(out.matches("check:b").count(), 1, "{out}");
     }
 
-    type FixedSet = std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>;
-    type SeenRuns = std::sync::Arc<Mutex<Vec<(&'static str, Mode)>>>;
+    type FixedSet = std::sync::Arc<TrackedMutex<std::collections::BTreeSet<&'static str>>>;
+    type SeenRuns = std::sync::Arc<TrackedMutex<Vec<(&'static str, Mode)>>>;
+
+    /// 直した手順の印 (`Chain` と、試験の中の偽の手順が分け合う)
+    fn fixed_set() -> FixedSet {
+        std::sync::Arc::new(TrackedMutex::named("Chain の fixed", Default::default()))
+    }
+
+    /// 流した手順と流し方の控え (流した順)
+    fn seen_runs() -> SeenRuns {
+        std::sync::Arc::new(TrackedMutex::named("Chain の seen", Vec::new()))
+    }
 
     /// 上流が直したかで check の答えが変わる手順 (2 フェーズ apply の下流の確かめ直しの試験)。apply で直した手順は `fixed` に印を付け、
     /// `broken_by` の上流に印があるのに自分がまだ直していなければ、check は missing (上流の変更が下流を崩したことを真似る)
@@ -1786,7 +1796,8 @@ mod tests {
         }
 
         fn needs_fix(&self) -> bool {
-            let fixed = self.fixed.lock().unwrap();
+            // 錠は写しを取る間だけ持つ (写しを読む closure は錠の外で呼ぶ)
+            let fixed = self.fixed.lock().clone();
             !fixed.contains(self.info.id)
                 && (self.broken || self.broken_by.is_some_and(|up| fixed.contains(up)))
         }
@@ -1797,13 +1808,13 @@ mod tests {
             self.info
         }
         fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-            self.seen.lock().unwrap().push((self.info.id, mode));
+            self.seen.lock().push((self.info.id, mode));
             ctx.say(format!("{}:{mode:?}", self.info.id));
             let id = self.info.id;
             match (self.needs_fix(), mode.writes()) {
                 (true, false) => vec![Outcome::new(Kind::Missing, format!("missing-{id}"))],
                 (true, true) => {
-                    self.fixed.lock().unwrap().insert(id);
+                    self.fixed.lock().insert(id);
                     vec![Outcome::new(Kind::Ok, format!("fixed-{id}"))]
                 }
                 (false, false) => self.idle.clone(),
@@ -1861,9 +1872,9 @@ mod tests {
 
     /// 手順ごとの流し方の並び (手順の中の並びは決まる。Phase 1 は並列なので、手順をまたいだ並びは見ない)
     fn modes(seen: &SeenRuns, id: &str) -> Vec<Mode> {
-        seen.lock()
-            .unwrap()
-            .iter()
+        // 錠は写しを取る間だけ持つ
+        let seen = seen.lock().clone();
+        seen.iter()
             .filter(|(i, _)| *i == id)
             .map(|(_, m)| *m)
             .collect()
@@ -1875,8 +1886,8 @@ mod tests {
     /// 無ければ飛ばし、その下流には伝えない
     #[test]
     fn two_phase_apply_applies_downstream_only_when_the_upstream_change_needs_it() {
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             broken: true,
             ..Chain::new("a", 10, &fixed, &seen)
@@ -1947,8 +1958,8 @@ mod tests {
     #[test]
     fn two_phase_apply_keeps_phase1_rows_when_the_upstream_changed_nothing() {
         // 1. ps1 の形: 確かめられない (failed) ので流したが、Apply も同じ行 (何も書いていない)
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             idle: vec![Outcome::new(Kind::Failed, "unreadable-a")],
             same_means_unchanged: true,
@@ -1964,8 +1975,8 @@ mod tests {
         assert_eq!(modes(&seen, "b"), vec![Mode::Check], "a は変えていない");
 
         // 2. 記録の更新だけ: 置き先は揃っていて記録だけ古いので流したが、置き先は変えていない
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             idle: vec![
                 Outcome::new(Kind::Ok, "ok-a"),
@@ -1984,8 +1995,8 @@ mod tests {
         assert_eq!(modes(&seen, "b"), vec![Mode::Check], "記録の更新だけ");
 
         // 3. 既定の形で、記録の更新だけでない (failed): 変えたかが分からないので、下流を確かめ直す (飛ばすかは下流の check が決める)
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             idle: vec![Outcome::new(Kind::Failed, "unreadable-a")],
             ..Chain::new("a", 10, &fixed, &seen)
@@ -1999,8 +2010,8 @@ mod tests {
         assert_eq!(modes(&seen, "b"), vec![Mode::Check, Mode::Check]);
 
         // 4. Phase 1 の check を省く手順 (pjp の形) は、元の check が無いので、いつも変えたとみる
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             always: true,
             ..Chain::new("a", 10, &fixed, &seen)
@@ -2017,8 +2028,8 @@ mod tests {
     /// 上流が変えたときに確かめ直して Run なら、Phase 1 で Run と決まっていた手順も、今の状態で決め直す (上流が直して要らなくなったら飛ばす)
     #[test]
     fn two_phase_apply_skips_a_downstream_step_the_upstream_change_fixed() {
-        let fixed = FixedSet::default();
-        let seen = SeenRuns::default();
+        let fixed = fixed_set();
+        let seen = seen_runs();
         let a = Chain {
             broken: true,
             ..Chain::new("a", 10, &fixed, &seen)
@@ -2036,8 +2047,9 @@ mod tests {
                 }
             }
             fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-                self.seen.lock().unwrap().push(("b", mode));
-                if self.fixed.lock().unwrap().contains("a") {
+                self.seen.lock().push(("b", mode));
+                let a_fixed = self.fixed.lock().contains("a");
+                if a_fixed {
                     vec![Outcome::new(Kind::Ok, "ok-b")]
                 } else {
                     vec![Outcome::new(Kind::Missing, "needs-a")]
