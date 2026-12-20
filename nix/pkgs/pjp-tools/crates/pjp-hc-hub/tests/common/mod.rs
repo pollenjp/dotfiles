@@ -214,8 +214,8 @@ pub fn path_without_extras() -> std::ffi::OsString {
 
 /// ハブの中のパス (`/` 区切り) → 雛形の名前。
 pub const TEMPLATES: [(&str, &str); 6] = [
-    ("AGENTS.md", "AGENTS.md"),
-    ("CLAUDE.md", "CLAUDE.md"),
+    ("AGENTS.md", "AGENTS.template.md"),
+    ("CLAUDE.md", "CLAUDE.template.md"),
     (".claude/settings.json", "settings.json"),
     (".agents/hooks.json", "agents-hooks.json"),
     (".codex/hooks.json", "codex-hooks.json"),
