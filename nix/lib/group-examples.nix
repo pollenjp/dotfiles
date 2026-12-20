@@ -6,10 +6,11 @@
 #
 #   minimum         group = "minimum" (書かないホストと同じ)。WSL
 #   minimum-claude  minimum に Claude Code だけを足したホスト (group = "minimum" と claude.enable = true。WSL)
+#   almost-wsl      group = "almost"。WSL (Linux の道具は all と同じ。Windows だけ windowsCuaDriver が既定で off)
 #   all-wsl         group = "all"。WSL (WSL だけの道具と SSH の中継も入る)
 #   all-linux       group = "all"。WSL でない Linux (WSL だけの道具は、グループに入っても効かない)
 #
-# all の 2 つは Dev Tracker も入るので、Notion の宛先を選んでおく (選ばないと評価のたびに警告が出る)。
+# almost・all のホストは Dev Tracker も入るので、Notion の宛先を選んでおく (選ばないと評価のたびに警告が出る)。
 { mkHome }:
 
 let
@@ -36,6 +37,11 @@ in
     group = "minimum";
     inherit wsl;
     claude.enable = true;
+  };
+  almost-wsl = host {
+    group = "almost";
+    inherit wsl;
+    notion.profile = "personal";
   };
   all-wsl = host {
     group = "all";

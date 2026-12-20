@@ -6,10 +6,10 @@
 #
 # ## 確かめること
 #
-#   - 表の各道具の既定が、環境の組 4 つ (WSL・WSL で Windows のユーザー名を書かない・WSL でない Linux・macOS) と 2 つのグループの
-#     どれでも「グループに入る && 全部の環境の条件 && 全部の効く条件の値」になる (従う道具 (follows) は、
+#   - 表の各道具の既定が、環境の組 4 つ (WSL・WSL で Windows のユーザー名を書かない・WSL でない Linux・macOS) と 3 つのグループ
+#     (minimum・almost・all) のどれでも「グループに入る && 全部の環境の条件 && 全部の効く条件の値」になる (従う道具 (follows) は、
 #     従う先の道具の値)。options.nix の既定の式と表がずれたら、ここで落ちる
-#   - all を選んだホストは、4 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
+#   - almost・all を選んだホストは、4 つの組のどれでも世代の derivation (activationPackage の drvPath) まで評価できる (グループの既定から
 #     来た値で assertion が起きず、その system に無い package も入らない)
 #   - 表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on。runner だけの道具は groups.json の
 #     minimum で全部 off (Windows の Chrome (windowsChrome) も all だけ)
@@ -26,9 +26,9 @@
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
-#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (48)
-#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (pjpPrivateRepos・windowsGh) を持つ。どちらも minimum で false、
-#     all で true。group.json の tools には入らない (上の「表の key を全部持つ tools だけ」。Linux の世代を変えない)
+#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (49)
+#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (windowsCuaDriver・pjpPrivateRepos・windowsGh など) を持つ。
+#     minimum は全部 false、almost は windowsCuaDriver だけ false でほかは true、all は全部 true (group.json の tools には入らない)
 #   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
 #     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills、windowsAgy が windowsChrome・windowsNodejs (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
 #     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
@@ -36,7 +36,8 @@
 #     requires は持たない)
 #   - groups.json の skills は、ハブと子の土台の skill 4 つ (pjp-hc-child・pjp-hc-hub・pjp-hc-hub-panel・pjp-hc-hub-panel-qa) と hc の pack の入口 (pjp-pack-hc)
 #     が Windows は herdrHub、Linux は herdrCore。Orca のハブの skill (pjp-orca-hub) は Windows は windowsOrca と herdrHub、Linux は herdrCore。
-#     表の windows の key は runnerTools に、linux の key は表 (tools) にある。linuxSkillOn は herdrCore の値に従い、表に無い skill はいつも true
+#     Windows 画面設定レシピ (pjp-dotfiles-gui-setup) は Windows は windowsCuaDriver、Linux は空 (Linux ホストでは出さない)。
+#     表の windows の key は runnerTools に、linux の key は表 (tools) にある。linuxSkillOn は herdrCore の値に従い、Windows 専用は false、表に無い skill はいつも true
 {
   lib,
   pkgs,
@@ -131,6 +132,9 @@ let
   allStops = builtins.filter (n: !(drvEvaluates (envs.${n} // { group = "all"; }))) (
     builtins.attrNames envs
   );
+  almostStops = builtins.filter (n: !(drvEvaluates (envs.${n} // { group = "almost"; }))) (
+    builtins.attrNames envs
+  );
 
   unset = cfgOf { };
   minimum = cfgOf { group = "minimum"; };
@@ -153,15 +157,16 @@ let
   cases = [
     {
       name =
-        "表の各道具の既定が、環境の組 4 つと 2 つのグループで「グループに入る && 環境の条件 && 効く条件」になる"
+        "表の各道具の既定が、環境の組 4 つと 3 つのグループ (minimum・almost・all) で「グループに入る && 環境の条件 && 効く条件」になる"
         + lib.optionalString (mismatches != [ ]) " (ずれ: ${lib.concatStringsSep "・" mismatches})";
       ok = mismatches == [ ];
     }
     {
       name =
-        "all を選んだホストは、環境の組 4 つのどれでも世代の derivation まで評価できる"
-        + lib.optionalString (allStops != [ ]) " (止まる組: ${lib.concatStringsSep "・" allStops})";
-      ok = allStops == [ ];
+        "almost・all を選んだホストは、環境の組 4 つのどれでも世代の derivation まで評価できる"
+        + lib.optionalString (allStops != [ ]) " (all 止まる組: ${lib.concatStringsSep "・" allStops})"
+        + lib.optionalString (almostStops != [ ]) " (almost 止まる組: ${lib.concatStringsSep "・" almostStops})";
+      ok = allStops == [ ] && almostStops == [ ];
     }
     {
       name = "表の minimum に入る道具は osCaBundle・cleanup で、minimum ではどのマシンでもその 2 つが on (runner だけの道具は groups.json の minimum で全部 off)";
@@ -333,7 +338,7 @@ let
         });
     }
     {
-      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (48)";
+      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (49)";
       ok =
         builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -341,22 +346,30 @@ let
         &&
           builtins.length (builtins.filter (t: t.runner) groups.tools)
           + builtins.length groups.runnerOnlyTools == builtins.length groups.runnerTools
-        && builtins.length groups.runnerTools == 48
+        && builtins.length groups.runnerTools == 49
         && builtins.all (r: builtins.elem r.key groups.runnerTools) groups.runnerOnlyTools
         && builtins.all (r: !(builtins.any (t: t.key == r.key) groups.tools)) groups.runnerOnlyTools;
     }
     {
-      name = "runner の groups.json は表の道具と pjpPrivateRepos・windowsGh を持ち、どちらも minimum で false・all で true (group.json には入らない)";
+      name = "runner の groups.json は表の道具と runnerOnlyTools (windowsCuaDriver・pjpPrivateRepos・windowsGh など) を持ち、minimum は全部 false、almost は windowsCuaDriver だけ false、all は全部 true (group.json には入らない)";
       ok =
         let
           keys = lib.sort (a: b: a < b) (map (t: t.key) (groups.tools ++ groups.runnerOnlyTools));
         in
         builtins.attrNames windowsGroups.groups.minimum.tools == keys
+        && builtins.attrNames windowsGroups.groups.almost.tools == keys
         && builtins.attrNames windowsGroups.groups.all.tools == keys
         && windowsGroups.groups.minimum.tools.pjpPrivateRepos == false
+        && windowsGroups.groups.almost.tools.pjpPrivateRepos
         && windowsGroups.groups.all.tools.pjpPrivateRepos
         && windowsGroups.groups.minimum.tools.windowsGh == false
+        && windowsGroups.groups.almost.tools.windowsGh
         && windowsGroups.groups.all.tools.windowsGh
+        && windowsGroups.groups.minimum.tools.windowsCuaDriver == false
+        && windowsGroups.groups.almost.tools.windowsCuaDriver == false
+        && windowsGroups.groups.all.tools.windowsCuaDriver
+        && builtins.all (k: k == "windowsCuaDriver" || windowsGroups.groups.almost.tools.${k}) keys
+        && !((json all).tools ? windowsCuaDriver)
         && !((json all).tools ? pjpPrivateRepos)
         && !((json all).tools ? windowsGh);
     }
@@ -427,7 +440,7 @@ let
         }).dotfiles.herdr.hub.enable;
     }
     {
-      name = "groups.json の skills は土台の skill 3 つと hc の pack の入口が Windows は herdrHub・Linux は herdrCore、Orca のハブの skill が Windows は windowsOrca と herdrHub・Linux は herdrCore で、key は表にあり、linuxSkillOn は herdrCore に従う";
+      name = "groups.json の skills は土台の skill 4 つと hc の pack の入口が Windows は herdrHub・Linux は herdrCore、Orca のハブの skill が Windows は windowsOrca と herdrHub・Linux は herdrCore、pjp-dotfiles-gui-setup が Windows は windowsCuaDriver・Linux は空で、key は表にあり、linuxSkillOn は herdrCore に従い Windows 専用は false";
       ok =
         let
           hubAndChild = {
@@ -441,6 +454,10 @@ let
           };
         in
         windowsGroups.skills == {
+          pjp-dotfiles-gui-setup = {
+            linux = [ ];
+            windows = [ "windowsCuaDriver" ];
+          };
           pjp-hc-child = hubAndChild;
           pjp-hc-hub = hubAndChild;
           pjp-hc-hub-panel = hubAndChild;
@@ -462,6 +479,7 @@ let
         )
         && groups.linuxSkillOn core.dotfiles "pjp-hc-hub"
         && !(groups.linuxSkillOn minimum.dotfiles "pjp-hc-hub")
+        && !(groups.linuxSkillOn all.dotfiles "pjp-dotfiles-gui-setup")
         && groups.linuxSkillOn minimum.dotfiles "pjp-secrets";
     }
   ];

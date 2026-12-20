@@ -105,6 +105,7 @@
           examples = [
             (example "minimum" "minimum (グループの既定のまま。WSL)")
             (example "minimum-claude" "minimum に Claude Code だけを足したホスト (`claude.enable = true`。WSL)")
+            (example "almost-wsl" "almost (WSL。Linux の道具は all と同じ)")
             (example "all-wsl" "all (WSL)")
             (example "all-linux" "all (WSL でない Linux)")
           ];

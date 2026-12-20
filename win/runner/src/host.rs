@@ -19,11 +19,11 @@
 //! `dotfiles.ccPages.port` と同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
 //! claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。Nix の `dotfiles.claude.tokens` と同じ名前と形。ただし素の claude の `default` は書けない) だけ。書いていない道具の既定は、Nix が表 (`nix/lib/groups.nix`) から書き出した `groups.json`
 //! (`nix eval --raw ./nix#lib.windowsGroupsJson`) から引く (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H・
-//! docs/adr/064_win_w02_claude_skills_hub_*)。設定グループは道具の集合で、minimum (既定) と all の 2 つ (docs/adr/109_host_groups_minimum_all_*)。
+//! docs/adr/064_win_w02_claude_skills_hub_*)。設定グループは道具の集合で、minimum (既定)・almost・all の 3 つ (docs/adr/109_host_groups_minimum_all_*・docs/adr/168_win_cua_driver_mcp_*)。
 //! 前のグループの名前 (personal・company・client。ADR 057) は、書き直し方を案内して止める。
 //!
 //! ```toml
-//! group = "minimum"             # minimum (既定)・all (dotfiles の nix/README.md の「設定グループ」)
+//! group = "minimum"             # minimum (既定)・almost・all (dotfiles の nix/README.md の「設定グループ」)
 //!
 //! [tools]
 //! windowsTypeClipboard = true
@@ -2147,7 +2147,7 @@ pub fn parse_with_version(
         Some(toml::Value::String(g)) if groups.tools(g).is_some() => g.clone(),
         Some(toml::Value::String(g)) if REMOVED_GROUPS.contains(&g.as_str()) => {
             return Err(fail(format!(
-                "group = \"{g}\" は、もう使えません。設定グループは {} の 2 つ (道具の集合) になりました (dotfiles-private の ADR 109)。group = \"minimum\" にして、使う道具を [tools] に書いてください (前の {g} と同じ道具にする書き方は dotfiles の win/README.md の「ホストの値」)",
+                "group = \"{g}\" は、もう使えません。設定グループは {} の 3 つ (道具の集合) になりました (dotfiles-private の ADR 109・168)。group = \"minimum\" にして、使う道具を [tools] に書いてください (前の {g} と同じ道具にする書き方は dotfiles の win/README.md の「ホストの値」)",
                 groups.names().join("・")
             )));
         }
@@ -2324,7 +2324,7 @@ pub fn parse_with_version(
 mod tests {
     //! ## 確かめること
     //!
-    //! - 埋めた groups.json が読め、グループは minimum と all の 2 つ。runner が読む道具は、minimum では全部 off、all では全部 on
+    //! - 埋めた groups.json が読め、グループは minimum・almost・all の 3 つ。runner が読む道具は、minimum では全部 off、almost は windowsCuaDriver のみ off でほかは on、all では全部 on
     //! - group を書かなければ minimum、上書きはグループの既定より先に効く
     //! - [runner] enable はやめた設定: 値によらず読めて、知らせ (retired) を 1 つ足す。[runner] の min_version は今までどおり、知らないキーは誤り
     //! - 前のグループの名前 (personal・company・client) は、書き直し方 (group = "minimum" と [tools]) を案内して止まる
@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 48] = [
+    const RUNNER_TOOLS: [&str; 49] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2415,6 +2415,7 @@ mod tests {
         "windowsOneDriveRemoval",
         "windowsWsl",
         "windowsPrivacy",
+        "windowsCuaDriver",
         "pjpPrivateRepos",
         "windowsGh",
     ];
@@ -2423,13 +2424,18 @@ mod tests {
     fn embedded_groups_are_sets() {
         let g = groups();
         assert_eq!(g.default, "minimum");
-        assert_eq!(g.names(), vec!["all", "minimum"]);
+        assert_eq!(g.names(), vec!["all", "almost", "minimum"]);
         let tool =
             |group: &str, key: &str| host(&format!("group = \"{group}\"")).unwrap().tool(key);
         // グループは道具の集合: runner が読む道具は minimum に入らず (使うホストが [tools] に書く。Windows の Chrome (windowsChrome) も)、
-        // all には全部入る
+        // almost には windowsCuaDriver を除く全部が入り、all には全部入る
         for key in RUNNER_TOOLS {
             assert!(!tool("minimum", key), "{key}");
+            if key == "windowsCuaDriver" {
+                assert!(!tool("almost", key), "{key}");
+            } else {
+                assert!(tool("almost", key), "{key}");
+            }
             assert!(tool("all", key), "{key}");
         }
     }
@@ -3031,6 +3037,23 @@ mod tests {
                 .skill_on("pjp-orca-hub")
         );
         assert!(host("group = \"all\"\n").unwrap().skill_on("pjp-orca-hub"));
+        // Windows 画面設定レシピ: windowsCuaDriver が on のホストと all だけに出す (almost・minimum には出さない)
+        assert!(!minimum.skill_on("pjp-dotfiles-gui-setup"));
+        assert!(
+            !host("group = \"almost\"\n")
+                .unwrap()
+                .skill_on("pjp-dotfiles-gui-setup")
+        );
+        assert!(
+            host("[tools]\nwindowsCuaDriver = true\n")
+                .unwrap()
+                .skill_on("pjp-dotfiles-gui-setup")
+        );
+        assert!(
+            host("group = \"all\"\n")
+                .unwrap()
+                .skill_on("pjp-dotfiles-gui-setup")
+        );
     }
 
     /// skill の依存の表の skill の名前と、このホストで off の要る道具 (claude-files が表の skill を張り分けるときに読む)
@@ -3040,6 +3063,7 @@ mod tests {
         assert_eq!(
             minimum.table_skills(),
             vec![
+                "pjp-dotfiles-gui-setup",
                 "pjp-hc-child",
                 "pjp-hc-hub",
                 "pjp-hc-hub-panel",
@@ -3524,7 +3548,7 @@ mod tests {
             ),
             (
                 "group = \"home\"",
-                "group は all・minimum のどれかで書いてください",
+                "group は all・almost・minimum のどれかで書いてください",
             ),
             ("group = 1", "group は"),
             (

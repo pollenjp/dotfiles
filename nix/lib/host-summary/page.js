@@ -392,7 +392,8 @@ const HostMap = (() => {
       const groupText = (meta) => {
         if (meta.base) return "minimum (基本の道具。switch が無く、いつも入る)";
         if (meta.region === "minimum") return "minimum (どのグループでも既定で on)";
-        return "all だけ (minimum のホストは、使うならホストで足す)";
+        if (meta.region === "almost") return "almost・all (minimum のホストは、使うならホストで足す)";
+        return "all だけ (minimum・almost のホストは、使うならホストで足す)";
       };
       const onoff = (b) => (b ? "on" : "off");
       // 箱の状態: on (入る)・na (効かない。値は on か、グループに入るが、環境の条件か効く条件が合わない)・off
@@ -458,7 +459,7 @@ const HostMap = (() => {
         class: "map",
         viewBox: `0 0 ${lay.W} ${lay.H}`,
         role: "group",
-        "aria-label": "道具の図: 灰色の入れ子の領域がグループ (minimum ⊂ all)、箱が道具、色の線の中がそのホストで入る道具 (箱やグループの名前を押すと詳細が出る)",
+        "aria-label": "道具の図: 灰色の入れ子の領域がグループ (minimum ⊂ almost ⊂ all)、箱が道具、色の線の中がそのホストで入る道具 (箱やグループの名前を押すと詳細が出る)",
       });
       svg.style.maxWidth = `${Math.round(lay.W * 1.25)}px`;
       const defs = sv("defs");
@@ -589,8 +590,11 @@ const HostMap = (() => {
         }
         const note = rid === fig.regions[0].id
           ? `${r.sub}。どのグループにも入り、中の道具は既定で on (基本の道具は switch が無く、いつも入る)`
-          : `${r.sub}。all を選んだホストは中の道具が全部既定で on。minimum のホストは、使う道具をホストで足す`
-            + (fig.kind === "win" ? " (Windows のホストの値の [tools]。書いていない道具はグループの既定の groups.json)" : "");
+          : rid === "almost"
+            ? `${r.sub}。almost・all を選んだホストは中の道具が全部既定で on。minimum のホストは、使う道具をホストで足す`
+              + (fig.kind === "win" ? " (Windows のホストの値の [tools]。書いていない道具はグループの既定の groups.json)" : "")
+            : `${r.sub}。all を選んだホストは中の道具が全部既定で on。minimum・almost のホストは、使う道具をホストで足す`
+              + (fig.kind === "win" ? " (Windows のホストの値の [tools]。書いていない道具はグループの既定の groups.json)" : "");
         return { title: `${r.label} (${r.short})`, rows, note };
       }
 

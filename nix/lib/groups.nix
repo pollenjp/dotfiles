@@ -1,11 +1,12 @@
-# 設定グループ (道具の集合) と、道具の表 (dotfiles-private の docs/adr/109_host_groups_minimum_all_*。前の段の組は ADR 057)。
+# 設定グループ (道具の集合) と、道具の表 (dotfiles-private の docs/adr/109_host_groups_minimum_all_*・docs/adr/168_win_cua_driver_mcp_*。前の段の組は ADR 057)。
 #
 # ホストは設定グループを 1 つ選び (dotfiles.group。mkHome の group)、グループに入る道具は全部既定で on、入らない道具は既定で off に
-# なる。グループはカテゴリのラベルでなく、道具の集合。2 つで、minimum ⊂ all:
+# なる。グループはカテゴリのラベルでなく、道具の集合。3 つで、minimum ⊂ almost ⊂ all:
 #
 #   minimum   どの PC にも初めからあってほしいもの。switch の無い基本の道具 (下の base。常に入る) と、minimum = true の道具の switch
 #             (証明書の束・掃除)。グループを書かないホストもこれ。ほとんどのホストは minimum にして、使う道具をホストのファイルで足す
-#   all       道具を全部 (minimum の全部と、ほかの道具の switch の全部)
+#   almost    all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの (Linux の道具は all と同じ、Windows は windowsCuaDriver だけ既定で off)
+#   all       道具を全部 (minimum・almost の全部と、allOnly = true の道具を含むほかの道具の switch の全部)
 #
 # 道具の既定は「グループに入る && そのマシンで効く」。効くかは 2 つで決まる:
 #
@@ -13,10 +14,10 @@
 #             グループに入っていても既定で off にする (評価で止めない。assertion は、ホストが素の値で書いた誤りのためにだけ残る)
 #   requires  効く条件。ほかの道具の switch (option の path)。どれかが false なら値によらず効かない (既定も off)
 #
-# ここは表 (data) だけを持つ。option の既定は home/options.nix に素の式で書く (`config.dotfiles.group == "all" && <env> && <requires>`。
+# ここは表 (data) だけを持つ。option の既定は home/options.nix に素の式で書く (`builtins.elem config.dotfiles.group [ "almost" "all" ] && <env> && <requires>`。
 # options.nix を読めば既定が分かり、dotfiles-private の hostmap の読み手もたどれる形。ADR 057 §4 で表から既定を作る形を退けたわけと同じ)。
-# 表と既定が合っていることは tests/groups.nix (flake の checks の groups-state) が、環境の組 5 つと 2 つのグループで確かめる。
-# 道具の switch を足すときは、ここと options.nix の両方を直し、minimum に入れるかを決める (all には必ず入る)。
+# 表と既定が合っていることは tests/groups.nix (flake の checks の groups-state) が、環境の組 4 つと 3 つのグループで確かめる。
+# 道具の switch を足すときは、ここと options.nix の両方を直し、minimum・almost に入れるかを決める (all には必ず入る)。
 #
 # 表を読むもの: home/modules/group.nix (~/.local/state/dotfiles/group.json。setup が読んで手順を飛ばす)・lib/host-summary/ (ホストの
 # 要約と nix/groups.md)・flake.nix の lib.windowsGroups (win/runner/groups.json)・tests/groups.nix・tests/group-minimum.nix。
@@ -53,9 +54,14 @@ let
       description = "どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ)";
     }
     {
+      name = "almost";
+      label = "ほぼ全部";
+      description = "all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの (Linux の道具は all と同じ、Windows は windowsCuaDriver だけ既定で off)。GUI 自動操作を入れずに全道具を揃えたい PC で選ぶ";
+    }
+    {
       name = "all";
       label = "全部";
-      description = "道具を全部入れる (minimum の全部と、ほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
+      description = "道具を全部入れる (minimum・almost の全部と、windowsCuaDriver を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
     }
   ];
 
@@ -93,6 +99,7 @@ let
       inherit key label;
       short = shorts.${key} or label;
       minimum = false;
+      allOnly = false;
       windows = true;
       requires = [ ];
       requiredBy = { };
@@ -176,6 +183,7 @@ let
     windowsOneDriveRemoval = "Win の OneDrive を外す";
     windowsWsl = "Win の WSL (u24)";
     windowsPrivacy = "Win のプライバシー";
+    windowsCuaDriver = "Win の Cua Driver";
   };
 
   # Windows の runner が手順の gate で読む道具 (win/README.md の「ホストの値」の一覧と同じ)。ホストの要約は、dotfiles-private の
@@ -228,6 +236,7 @@ let
     "windowsOneDriveRemoval"
     "windowsWsl"
     "windowsPrivacy"
+    "windowsCuaDriver"
     "pjpPrivateRepos"
     "windowsGh"
   ];
@@ -334,6 +343,11 @@ let
     # プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶもの) を共有しない側に揃える。このユーザーの値は
     # privacy-user、PC 全体の値は privacy-machine (UAC の確認が出る) が書く。Windows の runner の 2 つの手順だけが読む switch
     (winTool "windowsPrivacy" "Windows のプライバシーの設定を共有しない側に揃える (PC 全体のものは UAC)" { })
+    # Windows の画面自動操作 (Cua Driver MCP。dotfiles 段 2 の画面設定を 3 AI から操作する)。all でだけ既定 on (almost・minimum では off)。
+    # バイナリと Capability Manifest は runner の手順 cua-driver が配置し、3 AI (claude-files・agy-files・codex-config) が隔離配布する
+    (winTool "windowsCuaDriver" "Windows の Cua Driver MCP (画面設定の自動操作)" {
+      allOnly = true;
+    })
     {
       key = "pjpPrivateRepos";
       label = "pollenjp の private な repo (dotfiles-private・agent-skills-private) (Windows)";
@@ -409,6 +423,10 @@ let
         linux = [ "herdrCore" ];
       };
       pjp-pack-hc = hubAndChild;
+      pjp-dotfiles-gui-setup = {
+        linux = [ ];
+        windows = [ "windowsCuaDriver" ];
+      };
     };
 
   # switch の無い基本の道具 (今の module が常に入れるもの。minimum の中)。外したいホストが出たら、そのとき switch を足して tools に移す
@@ -599,22 +617,36 @@ in
     groupNamed
     ;
 
-  # Linux のホストで skill name を出すか (skills の linux の道具が全部 on。表に無い skill はいつも出す)。cfg は config.dotfiles
+  # Linux のホストで skill name を出すか (表に無い skill はいつも出す。表にある skill で linux が空なら Windows 専用なので出さない。
+  # linux に道具があれば全部 on のときだけ出す)。cfg は config.dotfiles
   linuxSkillOn =
     cfg: name:
-    builtins.all (
-      k:
-      let
-        found = builtins.filter (t: t.key == k) tools;
-      in
-      if found == [ ] then
-        throw "groups.nix: skills.${name}.linux の道具が表 (tools) に無い: ${k}"
-      else
-        builtins.foldl' (v: n: v.${n}) cfg (builtins.head found).option
-    ) (skills.${name}.linux or [ ]);
+    if !(skills ? ${name}) then
+      true
+    else if (skills.${name}.linux or [ ]) == [ ] then
+      false
+    else
+      builtins.all (
+        k:
+        let
+          found = builtins.filter (t: t.key == k) tools;
+        in
+        if found == [ ] then
+          throw "groups.nix: skills.${name}.linux の道具が表 (tools) に無い: ${k}"
+        else
+          builtins.foldl' (v: n: v.${n}) cfg (builtins.head found).option
+      ) skills.${name}.linux;
 
-  # グループ group に道具 t (tools の行) が入るか (follows の道具も、グループの集合としては同じ決まり)
-  inGroup = group: t: group == "all" || t.minimum;
+  # グループ group に道具 t (tools・runnerOnlyTools の行) が入るか (follows の道具も、グループの集合としては同じ決まり)。
+  # minimum ⊂ almost ⊂ all。allOnly = true の道具 (windowsCuaDriver) は all にだけ入る
+  inGroup =
+    group: t:
+    if group == "all" then
+      true
+    else if group == "almost" then
+      !(t.allOnly or false)
+    else
+      t.minimum;
 
   # 環境の条件 name がホストで成り立つか。cfg は config.dotfiles、isLinux はホストの system が Linux か
   envHolds =
@@ -634,7 +666,7 @@ in
       g
     else if removedGroups ? ${g} then
       throw ''
-        dotfiles.group = "${g}" は、もう使えません。設定グループは minimum・all の 2 つ (道具の集合) になりました (dotfiles-private の ADR 109)。
+        dotfiles.group = "${g}" は、もう使えません。設定グループは minimum・almost・all の 3 つ (道具の集合) になりました (dotfiles-private の ADR 109・168)。
         group = "minimum"; にして、使う道具の switch (claude.enable など) をホストのファイルに書いてください。${removedGroups.${g}}。
         書き方は dotfiles の nix/README.md の「設定グループ」の「前のグループから移す」にあります。
       ''
