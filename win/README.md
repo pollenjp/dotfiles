@@ -1311,7 +1311,7 @@ dotfiles apply --steps notion-tokens      # notion-tokens.json を書き、同�
 
 ### 公開の skill 置き場 (agent-skills)
 
-どの環境でも使える公開の skill (`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`・`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
+どの環境でも使える公開の skill (`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`・`pjp-dep-tools`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
 `pjp-repo-multi-agent`) は、public な [pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) にある (Linux の側と考え方は
 [`nix/README.md`「公開の skill 置き場 (agent-skills)」](../nix/README.md#公開の-skill-置き場-agent-skills))。Windows では次のように揃える。
 

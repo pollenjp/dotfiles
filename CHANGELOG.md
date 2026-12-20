@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **共通の指示文の「同梱 script の依存ツール」を、公開の skill 置き場 agent-skills で `pjp-nix-flake` から改名した `pjp-dep-tools` に向け、nix flake を mise で用意できないものだけの極小に保つ形に揃えました。** 単体のランタイム・CLI は mise に置き、flake の devShell には mise で入るランタイム・CLI を入れません (CVE の直しが nixpkgs を待ち、1 つ上げるにも nixpkgs ごと動くため)。既存の flake から mise へ移す決め方などの細部は skill に任せます。`nix/README.md`・`win/README.md`・`nix/files/claude/skills/README.md` の skill の名前も新しい名前にし、`nix/files/claude/skills/README.md` の依存の置き場の表で、skill の flake に置くのを mise で用意できないものに絞りました。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。指示文 (`CLAUDE.md`・`AGENTS.md`) が新しくなり、agent-skills の clone が進んだ上で配り直すので、前に配った `pjp-nix-flake` の写しは消え、`pjp-dep-tools` が置かれます。
+
 - **ハブの雛形の指示書を、この repo の中では `AGENTS.template.md`・`CLAUDE.template.md` の名前で置くようにしました。** `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/` (と `orca/`・`t3/`) に `AGENTS.md`・`CLAUDE.md` の名前で置いていたため、この repo で雛形を直すエージェント (Claude Code・Codex CLI・Antigravity) が、ハブの決まり (ファイルを作らないなど) を自分への指示として読み込み得ました。`orca/`・`t3/` には `AGENTS.md` だけがあり、Claude Code 向けの `CLAUDE.md` が無い形にも見えていました。`pjp hub init` がハブに書くファイルの名前 (`AGENTS.md`・`CLAUDE.md`) は変わりません。ハブの `AGENTS.md` の末尾の、雛形の場所を示す 1 行だけが新しい名前になります。反映は、Windows で `dotfiles --self-update apply` (道具は手順 `pjp-tools`、ハブは手順 `hc-hub`・`orca-hub`・`t3-hub`) です。作り済みのハブの worktree の `AGENTS.md` は古いまま残り、`pjp hub hello` が !! で出します。
 
 ## 1.15.0 — 2026-12-20

@@ -312,7 +312,7 @@ nix run 'github:pollenjp/dotfiles?dir=nix#flake-lock-age' -- check
 ```
 
 引数を省いたときの対象は、チェックアウトから直接叩けば `nix/`、`nix run` で
-呼べばカレントディレクトリ。他リポジトリへの入れ方は `pjp-nix-flake` skill の
+呼べばカレントディレクトリ。他リポジトリへの入れ方は `pjp-dep-tools` skill の
 `references/lock-age.md`。他リポジトリの猶予の日数と例外は、その flake の隣の `release-age.nix` に書ける
 （[後述](#ほかのリポジトリの猶予と例外)）。
 
@@ -469,7 +469,7 @@ commit の日時は公開の日時より古い側に出るので、公開で選�
   `update` で選び直し（ほかの github input は猶予どおりに選び直す）、`flake.lock` と `release-age.nix` を commit する
 - 消し時は、おおよそ `date` + 猶予の日数のあと。`update`・`check`（CI の出力）に `例外 (全体) <date>: 何もしない (… 消してよい)`
   と出たら、PR で項目を消す
-- 書き誤りは上と同じく `flake-lock-age` が止める。手順の細部（CI・新しいリポジトリへの入れ方）は `pjp-nix-flake` skill の
+- 書き誤りは上と同じく `flake-lock-age` が止める。手順の細部（CI・新しいリポジトリへの入れ方）は `pjp-dep-tools` skill の
   `references/lock-age.md`
 
 ##### 遅延を外す
@@ -3210,7 +3210,7 @@ direnv allow       # 中身を確かめてから許す。.envrc を書き換え�
   消えない。要らなくなったら `.direnv/` を消せば root も外れる
 - `use flake` にも `path:` を付け、`flake.nix` と `flake.lock` だけのディレクトリを読む。nix-direnv は devShell を作り直す
   たびに `nix flake archive` を打ち、写した store path に GC root を張るので、素のパス（`use flake`・`use flake .`）では
-  lazy-trees（Determinate Nix）でも repo 全体が写って残る（`pjp-nix-flake` skill の `references/gotchas.md` の
+  lazy-trees（Determinate Nix）でも repo 全体が写って残る（`pjp-dep-tools` skill の `references/gotchas.md` の
   「何が /nix/store へ写るか」）
 - 読み込むたびの `direnv: export +AR +AS … ~PATH`（devShell では数十個の変数が 1 行に並ぶ）は出さない（`direnv.toml` の
   `hide_env_diff`）。`direnv: loading …` と、止められたときのエラーは出る。初めての評価・ビルドが 5 秒を超えると
@@ -5323,7 +5323,7 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 
 ### 公開の skill 置き場 (agent-skills)
 
-どの環境でも使える公開の skill（図の `pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・
+どの環境でも使える公開の skill（図の `pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-dep-tools`・`pjp-dep-release-age`・`pjp-gh-pr-create`・
 `pjp-gh-repo-create`・`pjp-repo-multi-agent`）は、public な [pollenjp/agent-skills](https://github.com/pollenjp/agent-skills) に置く。
 そこでは Claude Code の plugin `pjp`（`/pjp:drawio` の形）としても配るが、dotfiles のマシンでは plugin を入れず、setup の手順
 `bootstrap-agent-skills` が clone から、`nix/files/claude/skills/` と同じ render（`pjp render`。名前は `pjp-<名前>` のまま・`@SKILL_DIR@`・

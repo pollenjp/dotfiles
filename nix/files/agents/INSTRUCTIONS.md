@@ -80,10 +80,11 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 skill や repo に script を足し、その script が手元に無い外部ツールを要求するとき、
 用意する手段はこの順に検討する。
 
-1. **mise** — mise で入るものは、その skill / repo の `mise.toml` の `[tools]` に全部の桁まで
-   版を固定して書く（Linux も Windows も）
+1. **mise** — 単体のランタイム・CLI など mise で入るものは、その skill / repo の `mise.toml` の `[tools]` に
+   全部の桁まで版を固定して書く（Linux も Windows も）
 2. **nix flake** — mise で用意できないもの（共有ライブラリ・フォント・Chromium のように system の
-   library に依るもの・nixpkgs にしか無い道具）を Linux で用意するとき。Windows では使えない。
+   library に依るもの・nixpkgs にしか無い道具）だけを Linux で用意するとき。Windows では使えない。
+   flake は極小に保ち、mise で入るランタイム・CLI は入れない（CVE の直しが nixpkgs を待ち、1 つ上げるにも nixpkgs ごと動く）。
    その skill / repo に `flake.nix` と `flake.lock` を置き（repo では flake だけのディレクトリ）、
    devShell に入れる。script 側は PATH に無ければ
    `exec nix develop "path:<そのディレクトリ>" --command "$0" "$@"` で入り直す
@@ -97,9 +98,9 @@ skill や repo に script を足し、その script が手元に無い外部ツ�
 何を入れるか（グローバル CLI は Nix、言語ランタイムは mise）は別で、
 ADR 001 の決定 6 に従う。
 
-どれを選ぶかの細部と、`flake.nix` の骨組み・devShell へ入り直す script の形・`.env` の読み込み・
-`flake.lock` の更新（**素の `nix flake update` は使わない**）など、実際に書くときの
-詳細は `pjp-nix-flake` skill。
+どれを選ぶかの細部と、既存の flake から mise へ移す決め方・`flake.nix` の骨組み・devShell へ入り直す script の形・
+`.env` の読み込み・`flake.lock` の更新（**素の `nix flake update` は使わない**）など、実際に書くときの
+詳細は `pjp-dep-tools` skill。
 
 ## 命名
 
