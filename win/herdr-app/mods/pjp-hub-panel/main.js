@@ -483,7 +483,7 @@
 //       { type: "flow", id, title, rows: [{ id (省いてよい), label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }] },
 //       { type: "tickets", id, title, rows: [{ id, title, url, status, note }] },   (チケットの一覧。上の「チケットと PR の一覧」)
 //       { type: "prs", id, title, rows: [{ id, title, url, state, ci, note }] },    (PR の一覧)
-//       { type: "image", id, title, src (下の「図の置き場所」の下のパス。例 "push/<鍵>/<指紋>-x.svg"), width, height, caption,
+//       { type: "image", id, title, src (下の「図の置き場所」の下のパス。写しでは例 "push/<鍵>/<指紋>-x.svg"。ハブが正本に書くのは "fig/x.svg"), width, height, caption,
 //         marks: [{ kind: "flow", x1, y1, x2, y2, speed, color }      (x1,y1 から x2,y2 へ一方向に流れる点。speed は px/s で、既定 40)
 //                 | { kind: "pulse", x, y, w, h, radius, period, color } (点滅する枠。period は 1 往復のミリ秒で、既定 1600)
 //                 | { kind: "dot", x1, y1, x2, y2, period, size, color }  (行って戻る点。period は 1 往復のミリ秒で、既定 2200)

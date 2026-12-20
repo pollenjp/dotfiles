@@ -272,6 +272,29 @@ fn redrawn_figure_gets_a_new_name_and_the_old_copy_goes() {
 }
 
 #[test]
+fn a_copy_form_ref_in_the_source_keeps_its_figure() {
+    // 正本に写しの形の参照 (push/<鍵>/<名前>) を書いても、その図を消さない
+    let t = T::new(true);
+    t.write("fig/x.svg", "<svg>1</svg>");
+    t.write_panel(&panel_with(
+        json!([{"type": "image", "id": "fig", "src": "fig/x.svg"}]),
+    ));
+    assert_eq!(t.mark(&[]).0, OK);
+    let src = t.copy_json()["sections"][0]["src"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    t.write_panel(&panel_with(
+        json!([{"type": "image", "id": "fig", "src": src}]),
+    ));
+    let (code, out, _) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}");
+    let p = src.split('/').fold(t.media(), |p, c| p.join(c));
+    assert!(p.is_file(), "{}", p.display());
+    assert_eq!(t.copy_json()["sections"][0]["src"], src.as_str());
+}
+
+#[test]
 fn errors_publish_nothing_and_warnings_go_on() {
     let t = T::new(true);
     // 要る欄の無い節 (誤り): 写しも cc-pages も触らない
@@ -502,6 +525,7 @@ fn child(letter: &str, ticket: Option<&str>, prs: &[&str]) -> Child {
         seen_key: format!("child:{letter}"),
         row,
         prs: prs.iter().map(|u| PrRef::from_url(u)).collect(),
+        mark: None,
     }
 }
 

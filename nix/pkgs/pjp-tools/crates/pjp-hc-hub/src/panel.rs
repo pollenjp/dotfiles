@@ -894,6 +894,9 @@ pub fn open(
             if !dry_run && files.panel.is_file() {
                 let pushed = crate::panel_push::push(r, &files.panel);
                 crate::panel_push::report(&pushed, out);
+                if !pushed.ok() {
+                    code = exit::FAILURE;
+                }
             }
             Ok(code)
         }
@@ -1018,6 +1021,22 @@ fn split_open(
     dry_run: bool,
     out: &mut dyn Write,
 ) -> Result<u8> {
+    split_open_with(r, ctx, files, place, ticket, questions, None, dry_run, out)
+}
+
+/// [`split_open`] の本体。`pushed` は先に正本を出した結果 (前の形の開き直しが、閉じる前に出して確かめたもの。None なら、ここで出す)。
+#[allow(clippy::too_many_arguments)]
+fn split_open_with(
+    r: &dyn Runner,
+    ctx: &Ctx,
+    files: &Files,
+    place: &Place,
+    ticket: Option<&str>,
+    questions: Option<&str>,
+    pushed: Option<crate::panel_push::Pushed>,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> Result<u8> {
     let panel = files.panel_str();
     let app_file = files.app_str();
     let props = json!({"file": app_file, "terminal": ctx.terminal, "role": "summary"});
@@ -1059,8 +1078,14 @@ fn split_open(
         }
     }
     // mod のペインは写しを読む。写しを書いてから割る (写しのフォルダが無いと、mod が見張れない)
-    let pushed = crate::panel_push::push(r, &files.panel);
-    crate::panel_push::report(&pushed, out);
+    let pushed = match pushed {
+        Some(p) => p,
+        None => {
+            let p = crate::panel_push::push(r, &files.panel);
+            crate::panel_push::report(&p, out);
+            p
+        }
+    };
     if !files.app.is_file() {
         let _ = writeln!(
             out,
@@ -1215,6 +1240,18 @@ fn migrate(
         let _ = writeln!(out, "  {dry}閉じる: {}", closing.join(", "));
         return split_open(r, ctx, files, place, ticket, None, true, out);
     }
+    // 閉じる前に正本を出し、写しができるかを確かめる (写しが無いまま閉じると、前の形のペインも消えて panel が無くなる)
+    let pushed = crate::panel_push::push(r, &files.panel);
+    crate::panel_push::report(&pushed, out);
+    if !files.app.is_file() {
+        let _ = writeln!(
+            out,
+            "!!  写し {} が無いので、前の形のペインを閉じない (開き直さない)。正本を直して pjp hub panel push --scratchpad '{}' を打ち、開き直す",
+            files.app_str(),
+            files.scratchpad.display()
+        );
+        return Ok(exit::FAILURE);
+    }
     let order = closing.clone();
     update_record(files, |rec| {
         rec.insert("summary".to_owned(), Value::Null);
@@ -1259,7 +1296,7 @@ fn migrate(
             files.scratchpad.display()
         );
     }
-    split_open(r, ctx, files, place, ticket, None, false, out)
+    split_open_with(r, ctx, files, place, ticket, None, Some(pushed), false, out)
 }
 
 /// split で新しいペインへ動いたキーボードを、前のペインへ戻す (前のペインがこの端末なら、端末を名指しして 1 度だけ打ち直す)。
@@ -1292,9 +1329,19 @@ fn focus_back(r: &dyn Runner, ctx: &Ctx, place: &Place, prev: &str, out: &mut dy
 
 // ---- questions -------------------------------------------------------------------------------------------------------
 
-/// 控えの `questions` を書き換える (ほかの欄は残す。`file`・`terminal`・`terminalPane` は今のものにする。`summary` が無ければ null)。
+/// この会話の panel のペインが読むファイル: 控えの `file` が正本なら正本 (前の形で開いた会話。開き直すまで前の形のまま)、ほかは写し。
+fn pane_file(files: &Files, record: Option<&Value>) -> String {
+    match record.and_then(|v| str_of(&v["file"])) {
+        Some(f) if same_file(&f, &files.panel_str()) => files.panel_str(),
+        _ => files.app_str(),
+    }
+}
+
+/// 控えの `questions` を書き換える (ほかの欄は残す。`terminal`・`terminalPane` は今のものにする。`file` は無ければ `pane`、`summary` が
+/// 無ければ null)。
 fn set_record_questions(
     files: &Files,
+    pane: &str,
     terminal: &str,
     terminal_pane: &str,
     questions: Option<&str>,
@@ -1302,8 +1349,11 @@ fn set_record_questions(
     let mut rec = read_json(&files.panes)
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    rec.insert("file".to_owned(), json!(files.app_str()));
-    rec.insert("source".to_owned(), json!(files.panel_str()));
+    rec.entry("file".to_owned()).or_insert(json!(pane));
+    if pane != files.panel_str() {
+        rec.entry("source".to_owned())
+            .or_insert(json!(files.panel_str()));
+    }
     rec.insert("terminal".to_owned(), json!(terminal));
     rec.insert("terminalPane".to_owned(), json!(terminal_pane));
     rec.entry("summary".to_owned()).or_insert(Value::Null);
@@ -1334,7 +1384,7 @@ enum QuestionsSeen {
     Unknown(String),
 }
 
-fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -> QuestionsSeen {
+fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, pane: &str) -> QuestionsSeen {
     let view = match hc_doc(r) {
         Ok(doc) => read_doc(&doc, terminal, &place.pane),
         Err(e) => return QuestionsSeen::Unknown(e),
@@ -1345,10 +1395,9 @@ fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -
             place.pane
         ));
     }
-    let app_file = files.app_str();
     let (mut current, mut old) = (Vec::new(), Vec::new());
     for p in view.panes.iter().filter(|p| p.role == "questions") {
-        if same_file(&p.file, &app_file) {
+        if same_file(&p.file, pane) {
             current.push(p.id.clone());
         } else {
             old.push(p.id.clone());
@@ -1357,7 +1406,7 @@ fn see_questions(r: &dyn Runner, terminal: &str, place: &Place, files: &Files) -
     let summary = view
         .panes
         .iter()
-        .any(|p| p.role == "summary" && same_file(&p.file, &app_file));
+        .any(|p| p.role == "summary" && same_file(&p.file, pane));
     QuestionsSeen::Known {
         current,
         old,
@@ -1385,14 +1434,16 @@ pub fn questions(
     let record_q = record.as_ref().and_then(|v| str_of(&v["questions"]));
     let record_summary = record.as_ref().and_then(|v| str_of(&v["summary"]));
     let dry = if dry_run { "(--dry-run) " } else { "" };
+    // 問いのペインは、まとめと同じファイルを読む (前の形の会話は正本、ほかは写し)
+    let pane = pane_file(files, record.as_ref());
 
-    let mut seen = see_questions(r, &ctx.terminal, &place, files);
+    let mut seen = see_questions(r, &ctx.terminal, &place, &pane);
     if let (QuestionsSeen::Known { current, .. }, Some(_)) = (&seen, &record_q)
         && current.is_empty()
     {
         // 控えにはあるのに doc に無い: 開いたばかりで herdr-app が doc を書き遅れているかもしれないので、少し待って読み直す
         r.sleep(DOC_LAG);
-        seen = see_questions(r, &ctx.terminal, &place, files);
+        seen = see_questions(r, &ctx.terminal, &place, &pane);
     }
 
     // 控えを doc に合わせる (doc を読めたときだけ)
@@ -1405,7 +1456,7 @@ pub fn questions(
             let _ = writeln!(out, "  {dry}控えの questions を {shown} にする");
             return exit::OK;
         }
-        match set_record_questions(files, &ctx.terminal, &place.pane, want) {
+        match set_record_questions(files, &pane, &ctx.terminal, &place.pane, want) {
             Ok(()) => {
                 let _ = writeln!(
                     out,
@@ -1493,7 +1544,21 @@ pub fn questions(
                     );
                 }
             }
-            open_questions(r, ctx, files, &place, dry_run, out)
+            // 写しを読む会話: 写しが無い・正本より古ければ、出してから開く (問いを書いて出し忘れても、問いのペインに出る)
+            if pane == files.app_str() && !dry_run && copy_is_stale(files) {
+                let pushed = crate::panel_push::push(r, &files.panel);
+                crate::panel_push::report(&pushed, out);
+                if !files.app.is_file() {
+                    let _ = writeln!(
+                        out,
+                        "!!  写し {} が無いので、問いのペインを開かない。正本を直して pjp hub panel push --scratchpad '{}' を打つ",
+                        files.app_str(),
+                        files.scratchpad.display()
+                    );
+                    return Ok(exit::FAILURE);
+                }
+            }
+            open_questions(r, ctx, files, &pane, &place, dry_run, out)
         }
         QuestionsAction::Close => {
             let targets: Vec<String> = match &seen {
@@ -1575,16 +1640,27 @@ fn ls_panes(ls: &Value) -> Vec<String> {
     v
 }
 
-/// 端末のペインを割って問いのペインを開き (入れ替えない)、控えの `questions` に書く。
+/// 写しが無いか、正本より古いか (更新の時刻で比べる)。
+fn copy_is_stale(files: &Files) -> bool {
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (mtime(&files.app), mtime(&files.panel)) {
+        (Some(copy), Some(source)) => copy < source,
+        (None, _) => true,
+        (Some(_), None) => false,
+    }
+}
+
+/// 端末のペインを割って問いのペインを開き (入れ替えない。props の file は `pane`)、控えの `questions` に書く。
 fn open_questions(
     r: &dyn Runner,
     ctx: &Ctx,
     files: &Files,
+    pane: &str,
     place: &Place,
     dry_run: bool,
     out: &mut dyn Write,
 ) -> Result<u8> {
-    let props = json!({"file": files.app_str(), "terminal": ctx.terminal, "role": "questions"});
+    let props = json!({"file": pane, "terminal": ctx.terminal, "role": "questions"});
     let split = json!({"direction": "right", "pane": place.pane, "mod": PANEL_MOD, "props": props});
     if dry_run {
         let _ = writeln!(out, "(--dry-run) 開くなら:");
@@ -1631,7 +1707,7 @@ fn open_questions(
             );
         }
     }
-    if let Err(e) = set_record_questions(files, &ctx.terminal, &place.pane, Some(&new)) {
+    if let Err(e) = set_record_questions(files, pane, &ctx.terminal, &place.pane, Some(&new)) {
         let _ = writeln!(out, "!!  控えを書けない: {e}");
         code = exit::FAILURE;
     }

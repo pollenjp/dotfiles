@@ -378,3 +378,42 @@ fn hook_prompt_does_nothing_in_orca() {
     assert!(out.is_empty());
     assert!(f.calls().is_empty());
 }
+
+#[test]
+fn a_child_without_letter_or_ticket_is_seen_by_its_who() {
+    // Orca の画面で足した子 (英字もチケットも無い): ハブが道具の行を正本に写したら二重にしない。外しても足し直さない
+    let f = fake(published());
+    let with_row = r#"{
+  "sections": [
+    {"type": "work", "id": "work", "title": "木", "rows": [
+      {"id": "TKT-9", "title": "ハブ", "who": "ハブ", "children": [
+        {"id": "TKT-20", "title": "子の作業", "who": "子 · child-a"},
+        {"title": "済んだ子", "who": "子 · child-b", "status": "Done"}
+      ]}
+    ]}
+  ]
+}"#;
+    let file = write_panel(&f, with_row);
+    let (code, out, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK, "{err}");
+    assert!(!out.contains("木に足した: 子 · 済んだ子"), "{out}");
+    let kids = sent(&f)[0]["sections"][0]["rows"][0]["children"].clone();
+    let titles: Vec<&str> = kids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["title"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        titles.iter().filter(|t| **t == "済んだ子").count(),
+        1,
+        "{kids}"
+    );
+    // 正本から外した: 道具も足し直さない
+    write_panel(
+        &f,
+        r#"{"sections": [{"type": "work", "id": "work", "title": "木", "rows": [{"id": "TKT-9", "title": "ハブ", "who": "ハブ"}]}]}"#,
+    );
+    let (_, out, _) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert!(!out.contains("済んだ子"), "{out}");
+}

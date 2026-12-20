@@ -68,6 +68,8 @@ pub struct Child {
     pub row: Map<String, Value>,
     /// 子の PR。
     pub prs: Vec<PrRef>,
+    /// 英字もチケットも無い子を木で見分ける字 (行の who。同じ字の欄があれば木にあるとみる)。
+    pub mark: Option<String>,
 }
 
 impl Child {
@@ -108,8 +110,13 @@ pub fn graft(
     let child_in = |c: &Child| {
         (!c.letter.is_empty() && tree.has_child(&c.letter))
             || c.ticket.as_deref().is_some_and(|t| tree.has_ticket(t))
+            || c.mark.as_deref().is_some_and(|m| tree.has_text(m))
     };
-    let pr_in = |p: &PrRef| p.pr.as_ref().is_some_and(|pr| tree.has_pr(pr));
+    // GitHub の形で読めない PR (GitHub Enterprise・GitLab の MR など) は URL の字で見る
+    let pr_in = |p: &PrRef| match &p.pr {
+        Some(pr) => tree.has_pr(pr),
+        None => tree.mentions(&p.url),
+    };
     for c in &mat.children {
         if child_in(c) {
             seen.insert(c.seen_key.clone());

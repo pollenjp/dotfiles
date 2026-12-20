@@ -170,6 +170,8 @@ fn child(
     } else {
         format!("child:{letter}")
     };
+    // 英字もチケットも無い子は、who の字 (`子 · <フォルダ名>`) で木にあるかを見分ける
+    let mark = (letter.is_empty() && ticket.is_none()).then(|| who.clone());
     (
         Child {
             letter: letter.to_owned(),
@@ -177,6 +179,7 @@ fn child(
             seen_key,
             row: m,
             prs,
+            mark,
         },
         done,
     )

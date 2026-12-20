@@ -103,6 +103,8 @@ fn rewrite_text(text: &str, f: &mut dyn FnMut(&str) -> Option<String>) -> Option
             fence = mark;
         } else if let Some((alt, path)) = mini_line(line)
             && let Some(new) = f(path)
+            // 空白と括弧を含むパスは絵の行にならない (行を壊すので書き換えない)
+            && !new.contains(|c: char| c.is_whitespace() || c == '(' || c == ')')
         {
             let lead = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
             let trail = &line[line.trim_end_matches([' ', '\t']).len()..];
@@ -190,5 +192,10 @@ mod tests {
             (r == "/abs/d.svg").then(|| "D.svg".to_owned())
         });
         assert_eq!(q["sections"][3]["items"][0]["detail"], "  ![d](D.svg)  ");
+        // 絵の行に書けないパス (空白・括弧) には替えない。image の src は替える
+        let mut w = panel();
+        rewrite(&mut w, &mut |_| Some(r"C:\Users\A B\x.svg".to_owned()));
+        assert_eq!(w["sections"][0]["src"], r"C:\Users\A B\x.svg");
+        assert_eq!(w["sections"][2]["items"][0]["a"], "![qa](fig/q.svg)");
     }
 }

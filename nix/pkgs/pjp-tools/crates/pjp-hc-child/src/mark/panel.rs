@@ -215,6 +215,17 @@ impl Tree {
             })
     }
 
+    /// 字 `text` (前後の空白を除いて同じ字) の欄があるか。英字もチケットも無い子 (Orca の画面で足した子) の行を、who の字で見分ける。
+    pub fn has_text(&self, text: &str) -> bool {
+        let t = text.trim();
+        !t.is_empty() && self.texts.iter().any(|s| s.trim() == t)
+    }
+
+    /// どこかの字に `needle` があるか (GitHub の形で読めない PR の URL を見分ける)。
+    pub fn mentions(&self, needle: &str) -> bool {
+        !needle.is_empty() && self.texts.iter().any(|s| s.contains(needle))
+    }
+
     /// PR があるか (URL か `<repo>#<番号>`)。
     pub fn has_pr(&self, pr: &Pr) -> bool {
         let owner = pr.owner.to_ascii_lowercase();
@@ -592,6 +603,7 @@ impl Kids {
                     ticket,
                     row: m,
                     prs,
+                    mark: None,
                 }
             })
             .collect();

@@ -244,6 +244,14 @@ pub fn to_app(
     let dir = folder(media, key);
     let mut names = BTreeSet::new();
     for f in figs {
+        // 正本が写しの形の参照 (`push/<鍵>/<名前>`) を書いた図は、写しも同じ図を指すので消さない
+        if let Found::Media(p) = &f.found
+            && p.parent().is_some_and(|d| d == dir)
+            && let Some(n) = p.file_name()
+        {
+            names.insert(n.to_string_lossy().into_owned());
+            continue;
+        }
         let (Some(name), Some(bytes)) = (f.copy_name(), &f.bytes) else {
             continue;
         };

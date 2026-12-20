@@ -1402,3 +1402,97 @@ fn orca_open_without_cc_pages_does_not_use_the_panel() {
     );
     assert!(!f.lines().iter().any(|l| l.contains("tab create")));
 }
+
+#[test]
+fn old_form_panes_stay_when_the_copy_cannot_be_made() {
+    // 前の形のまとめ・問いのペインがあり、正本に誤りがあって写しを書けない: 閉じずに止まる (panel を無くさない)
+    let mut f = Fake::new("old-form-broken");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    f.doc = Some(doc_with(vec![
+        panel_block("psum", "summary", &panel, T),
+        panel_block("pq", "questions", &panel, T),
+    ]));
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(&files.panel, "{\"text\": \"a\nb\"}").unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(f.closed().is_empty(), "{:?}", f.closed());
+    assert!(f.did("pane.split").is_empty());
+    assert!(out.contains("前の形のペインを閉じない"), "{out}");
+}
+
+#[test]
+fn already_open_reports_a_failed_push() {
+    let mut f = Fake::new("same-broken");
+    let files = f.files();
+    let app = files.app.to_string_lossy().into_owned();
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &app, T)]));
+    std::fs::create_dir_all(files.app.parent().unwrap()).unwrap();
+    std::fs::write(&files.app, "{\"sections\": []}").unwrap();
+    std::fs::write(&files.panel, "{\"text\": \"a\nb\"}").unwrap();
+    let (code, out) = run_open(&f, false);
+    assert_eq!(code, exit::FAILURE, "{out}");
+    assert!(out.contains("正本を出せなかった所がある"), "{out}");
+    assert!(f.did("pane.split").is_empty());
+}
+
+#[test]
+fn questions_of_an_old_form_conversation_read_the_source() {
+    // 前の形の控え (file が正本) の会話: 問いのペインもまとめと同じ正本を読み、控えの file は替えない。写しは出さない
+    let mut f = Fake::new("q-old-form");
+    let files = f.files();
+    let panel = files.panel.to_string_lossy().into_owned();
+    std::fs::create_dir_all(&files.dir).unwrap();
+    std::fs::write(
+        &files.panel,
+        json!({"version": 1, "questions": [{"id": "q0", "title": "?"}], "sections": []})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &files.panes,
+        json!({"file": panel, "terminal": T, "terminalPane": TP, "summary": "psum", "questions": null}).to_string(),
+    )
+    .unwrap();
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert_eq!(
+        f.did("pane.split"),
+        vec![
+            json!({"direction": "right", "pane": TP, "mod": "pjp-hub-panel",
+                    "props": {"file": panel, "terminal": T, "role": "questions"}})
+        ]
+    );
+    let rec = read(&files.panes);
+    assert_eq!(rec["file"], panel.as_str());
+    assert_eq!(rec["questions"], NEW);
+    assert!(
+        !f.lines().iter().any(|l| l.starts_with(MARK)),
+        "{:?}",
+        f.lines()
+    );
+}
+
+#[test]
+fn questions_open_refreshes_a_stale_copy_first() {
+    // 写しを読む会話で、問いを正本に書いたが出していない: 出してから開く
+    let mut f = Fake::new("q-stale-copy");
+    let panel = seed(&f, 1, None);
+    let files = f.files();
+    f.doc = Some(doc_with(vec![panel_block("psum", "summary", &panel, T)]));
+    assert!(!files.app.exists());
+    let (code, out) = run_q(&f, QuestionsAction::Open, false);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(files.app.is_file());
+    assert!(
+        f.lines().contains(&format!(
+            "{MARK} panel {} --no-label",
+            files.panel.display()
+        )),
+        "{:?}",
+        f.lines()
+    );
+    assert_eq!(f.did("pane.split").len(), 1);
+}
