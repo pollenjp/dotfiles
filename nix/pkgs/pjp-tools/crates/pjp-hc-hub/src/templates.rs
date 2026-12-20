@@ -3,6 +3,10 @@
 //! 動くときにハブの種類とこのマシンの値で描く ([`files`])。改行は LF にそろえて書き・比べる (Windows の git の core.autocrlf で CRLF に
 //! なっても、同じ中身とみる)。
 //!
+//! 指示書の雛形は assets の中で `AGENTS.template.md`・`CLAUDE.template.md` の名前で置く (`gitignore` と同じく、ハブでの名前のまま
+//! 置くと、エージェント (Claude Code・Codex CLI・Antigravity) は階層ごとの `CLAUDE.md`・`AGENTS.md` を指示書として読むので、この repo で
+//! 雛形を直すエージェントがハブの決まりを自分への指示と取る)。ハブには `AGENTS.md`・`CLAUDE.md` の名前で書く。
+//!
 //! - `AGENTS.md`: 本文正本 (種類ごと)。中の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`、T3 Code のハブは
 //!   `%USERPROFILE%\t3-hub`。[`windows_mark`]) を、Windows では
 //!   ハブの場所 ([`Context::windows_hub`]) にする (ほかの OS ではそのまま)
@@ -50,9 +54,9 @@ struct Raw {
 
 const CLAUDE_MD: Raw = Raw {
     rel: "CLAUDE.md",
-    source: "CLAUDE.md",
+    source: "CLAUDE.template.md",
     kind: Kind::Plain,
-    text: include_str!("../assets/hub/CLAUDE.md"),
+    text: include_str!("../assets/hub/CLAUDE.template.md"),
 };
 
 /// gitignore は assets の中に `.gitignore` の名前で置くと、git がその場で効かせるので、別の名前で置く。
@@ -67,9 +71,9 @@ const GITIGNORE: Raw = Raw {
 const HC: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
-        source: "AGENTS.md",
+        source: "AGENTS.template.md",
         kind: Kind::Agents,
-        text: include_str!("../assets/hub/AGENTS.md"),
+        text: include_str!("../assets/hub/AGENTS.template.md"),
     },
     CLAUDE_MD,
     Raw {
@@ -97,9 +101,9 @@ const HC: [Raw; 6] = [
 const ORCA: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
-        source: "orca/AGENTS.md",
+        source: "orca/AGENTS.template.md",
         kind: Kind::Agents,
-        text: include_str!("../assets/hub/orca/AGENTS.md"),
+        text: include_str!("../assets/hub/orca/AGENTS.template.md"),
     },
     CLAUDE_MD,
     Raw {
@@ -134,9 +138,9 @@ const ORCA: [Raw; 6] = [
 const T3: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
-        source: "t3/AGENTS.md",
+        source: "t3/AGENTS.template.md",
         kind: Kind::Agents,
-        text: include_str!("../assets/hub/t3/AGENTS.md"),
+        text: include_str!("../assets/hub/t3/AGENTS.template.md"),
     },
     CLAUDE_MD,
     Raw {
@@ -193,7 +197,7 @@ pub fn windows_mark(flavor: Flavor) -> String {
 pub struct Template {
     /// ハブの中のパス (`/` 区切り。git の pathspec にもそのまま使う)。
     pub rel: &'static str,
-    /// `assets/hub/` の中の名前 (Orca・T3 Code のハブで替えるものは `orca/AGENTS.md`・`t3/AGENTS.md` の形)。
+    /// `assets/hub/` の中の名前 (Orca・T3 Code のハブで替えるものは `orca/AGENTS.template.md`・`t3/AGENTS.template.md` の形)。
     pub source: &'static str,
     content: String,
 }
@@ -522,7 +526,7 @@ mod tests {
 
     #[test]
     fn agents_md_names_the_windows_hub_of_this_machine() {
-        let raw = file(&ctx(None), "AGENTS.md");
+        let raw = file(&ctx(None), "AGENTS.template.md");
         assert!(
             raw.content().contains(r"`%USERPROFILE%\h`"),
             "{}",
@@ -530,7 +534,7 @@ mod tests {
         );
         let home = Path::new("C:").join("Users").join("user");
         let win = Context::at(&home, true).unwrap();
-        let text = file(&win, "AGENTS.md");
+        let text = file(&win, "AGENTS.template.md");
         let want = home.join("h").to_string_lossy().into_owned();
         assert!(
             text.content().contains(&format!("`{want}`")),
@@ -838,7 +842,7 @@ mod tests {
 
     #[test]
     fn same_as_ignores_crlf_only() {
-        let t = file(&ctx(None), "CLAUDE.md");
+        let t = file(&ctx(None), "CLAUDE.template.md");
         let crlf = t.content().replace('\n', "\r\n");
         assert!(t.same_as(crlf.as_bytes()));
         assert!(!t.same_as(b"# other\n"));
@@ -894,7 +898,7 @@ mod tests {
 
     #[test]
     fn agents_md_is_canonical_and_claude_md_includes_it_with_codex_and_agy_hooks() {
-        let agents_md = file(&ctx(None), "AGENTS.md");
+        let agents_md = file(&ctx(None), "AGENTS.template.md");
         assert_eq!(agents_md.rel, "AGENTS.md");
         assert!(
             agents_md.content().contains("Codex CLI"),
@@ -902,7 +906,7 @@ mod tests {
             agents_md.content()
         );
 
-        let claude_md = file(&ctx(None), "CLAUDE.md");
+        let claude_md = file(&ctx(None), "CLAUDE.template.md");
         assert_eq!(claude_md.rel, "CLAUDE.md");
         assert_eq!(claude_md.content(), "@AGENTS.md\n");
 

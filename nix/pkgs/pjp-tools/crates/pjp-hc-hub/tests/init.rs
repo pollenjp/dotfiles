@@ -364,7 +364,7 @@ fn crlf_checkout_counts_as_the_same() {
     let t = T::new("crlf");
     t.made(&[]);
     let path = t.hub.join("CLAUDE.md");
-    let crlf = String::from_utf8(t.sb.template("CLAUDE.md"))
+    let crlf = String::from_utf8(t.sb.template("CLAUDE.template.md"))
         .unwrap()
         .replace('\n', "\r\n");
     std::fs::write(&path, &crlf).unwrap();
@@ -385,7 +385,7 @@ fn crlf_file_stays_lf_in_head_when_another_file_is_committed() {
     t.made(&[]);
     std::fs::write(t.hub.join(".gitignore"), "# 古い雛形\n").unwrap();
     t.git(&t.hub, &["commit", "-q", "-am", "old"]);
-    let crlf = String::from_utf8(t.sb.template("CLAUDE.md"))
+    let crlf = String::from_utf8(t.sb.template("CLAUDE.template.md"))
         .unwrap()
         .replace('\n', "\r\n");
     std::fs::write(t.hub.join("CLAUDE.md"), &crlf).unwrap();
@@ -483,7 +483,7 @@ fn check_reports_uncommitted_template_files() {
     t.made(&[]);
     std::fs::write(t.hub.join("CLAUDE.md"), "# 古い雛形\n").unwrap();
     t.git(&t.hub, &["commit", "-q", "-am", "old"]);
-    std::fs::write(t.hub.join("CLAUDE.md"), t.sb.template("CLAUDE.md")).unwrap();
+    std::fs::write(t.hub.join("CLAUDE.md"), t.sb.template("CLAUDE.template.md")).unwrap();
     let out = t.run(&["check"], None);
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout(&out).contains("commit"), "{}", stdout(&out));
