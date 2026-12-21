@@ -2031,8 +2031,8 @@ export default class HubPanel extends View {
       // 深いほど前景の色に寄る (暗い theme では明るく、明るい theme では濃く)。前景が #rrggbb でなければ theme の hover (herdr-app が重ねる薄い色)、
       // それも色の字でなければ null (塗らない)
       treeBox: withAlpha(fg, BOX.tint) ?? hexColor(col("hover", "")),
-      // 押せる小さなボタンと札 (開け閉めのボタン・ID を写すボタン・押せる段) の hover の地: 前景の色を薄く重ねる色。木の箱の地の上でも明るさが変わる
-      // (raised は、深さによって箱の地と同じ明るさになる)。前景が #rrggbb でなければ raised
+      // 押せる小さなボタン・札の hover の地: 前景の色を薄く重ねる色で、下の地の色によらず明るさが変わる (木の箱の地の上でも見える。raised は、箱の
+      // 深さによって箱の地と同じ明るさになる)。前景が #rrggbb でなければ raised
       onHover: withAlpha(fg, "1a") ?? raised,
       solid: col("solid", col("accent", "#6aa0ff")),
       solidFg: col("solid_foreground", "#ffffff"),
@@ -3586,7 +3586,7 @@ export default class HubPanel extends View {
     // 開け閉めは開け閉めの覚え (頭のコメントの「開け閉めの覚え」) から引く。鍵は節の名前と行の名前 (id か、id の無い行は親の名前と題から)
     const key = toggleKey("r", g.sn, g.rn.get(path) ?? rowName(r, path));
     const open = !foldable || this.isOpen(key, rowOpenByDefault(r));
-    // 子を出すか・子へ線を引いて字下げするか (TREE.indent 段まで。それより深い子は字下げも線もなしで、すぐ下に並べる)
+    // 子を出すか・子へ線を引いて字下げするか (TREE.indent 段まで。それより深い子は字下げも線もなしで、この行の箱の左の余白の後ろに並べる)
     const showKids = open && kids.length > 0;
     const lined = showKids && depth < TREE.indent;
     const note = str(r.note);
