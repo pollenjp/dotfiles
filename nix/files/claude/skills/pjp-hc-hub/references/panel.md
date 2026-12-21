@@ -6,7 +6,8 @@ panel は、ハブの端末の横のペインに出す herdr-app の mod `pjp-hu
 押すと、その段の answer をハブの端末へ送れる)・図 (SVG と、その上に重ねる動き)・図に
 描けないことの短い説明 (markdown) を出す。ユーザーは要らなくなった節に × で印を付け、次にハブが書き直したときに消せる。mod は
 dotfiles の `win/herdr-app/mods/pjp-hub-panel/` にあり、Windows の runner の手順 `herdr-app-mods` が herdr-app の home の
-`mods\pjp-hub-panel\` へ配る (dotfiles-private の ADR 068)。
+`mods\pjp-hub-panel\` へ配る (dotfiles-private の ADR 068)。Linux は setup の手順 `bootstrap-herdr-app` が、`dotfiles.herdrApp.mods.enable` の
+ホストの `~/.config/herdr-app/mods/pjp-hub-panel/` へ配る (dotfiles の `nix/README.md` の「herdr-app (Linux) のキーと mod」)。
 
 ハブの会話が書くのは正本 (`<scratchpad>\hub-panel\panel.json` と、図の `fig\`) だけで、書いたら道具の 1 手で出す (下の「出す (push)」):
 
@@ -52,9 +53,10 @@ panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17�
   配った写し `<home>\mods\pjp-hub-panel\main.js` の頭を Read で読む。欄の名前・型・要る欄は、道具と mod が同じ決まり (crate
   `pjp-panel-schema` の `panel.schema.json`) で確かめるので、書いたら `pjp hub panel push` で確かめて出す (下の「panel.json を壊さない」)。ペインの並び (どのペインをどこに開くか) と、いつ何を
   書くかの正はこの文書 (`main.js` の頭のコメントにも、dotfiles #255 の版から同じ並びが書いてある)
-- panel は Windows のハブだけで使う。ここの手は会話の PowerShell tool で打つ形で書き、SKILL.md の「bash でも PowerShell でも同じ
-  字面」の外にする。pwsh 7.3 以降が要る (`$PSVersionTable.PSVersion` で見る。Windows PowerShell 5.1 は外のコマンドに渡す引数の
-  中の `"` を落とすので、5.1 しか無ければ panel を開かず、返答の文だけで進める)。panel が答えを送るのに打つ
+- panel は mod のある herdr-app のハブ (Windows と、mod を配った Linux) で使う。ここの手は Windows のハブの会話の PowerShell tool で打つ形で
+  書き、SKILL.md の「bash でも PowerShell でも同じ字面」の外にする。Windows のハブは pwsh 7.3 以降が要る (`$PSVersionTable.PSVersion` で
+  見る。Windows PowerShell 5.1 は外のコマンドに渡す引数の中の `"` を落とすので、5.1 しか無ければ panel を開かず、返答の文だけで進める)。
+  Linux のハブは Bash tool で同じことを打つ (pwsh は要らない。下の「Linux のハブで打つ」)。panel が答えを送るのに打つ
   `hc send` (「答えが届いたら」) は mod の中の話で、これとは別
 - `herdr-app do` には、`ConvertTo-Json -Compress` で作った JSON を 1 つの引数で渡す (`pane.close` だけは下の「panel のペインを閉じる」の
   形)
@@ -69,11 +71,26 @@ panel は 2 つのペインに分けて出す (ユーザーの指示 2026-11-17�
   ログを書く関数は何も出さない形 (`Add-Content` で書くだけ) にし、値を返す関数の中の要らない出力は `| Out-Null` で捨てる
   (herdr-app には `$null = …` を使わない。上の「流して待つ」の決まり)
 - `<home>` は herdr-app の home。`HERDR_APP_HOME` → `%XDG_CONFIG_HOME%\herdr-app` → `%USERPROFILE%\.config\herdr-app` の順に決まり
-  (ふつうは最後の既定)、次の 1 行がそのパスを出す
+  (ふつうは最後の既定)、次の 1 行がそのパスを出す (Linux は `~/.config/herdr-app` が既定で、下の「Linux のハブで打つ」の 1 行)
 
 ```powershell
 if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'herdr-app' } else { Join-Path $HOME '.config\herdr-app' }
 ```
+
+### Linux のハブで打つ
+
+Linux のハブ (dotfiles が mod を配った herdr-app。pwsh は要らない) は、この文書の PowerShell の手を Bash tool で同じに打つ。違うのは次だけ:
+
+- 道具の手 (`pjp hub panel open`・`push`・`questions`・`marks`・`check`・`pjp hub hello`) は同じ字面。パスは `/` で書く
+  (`<scratchpad>/hub-panel/panel.json`・`fig/`)
+- `<home>` は `${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}` (ふつうは `~/.config/herdr-app`)。配った mod の頭は
+  `<home>/mods/pjp-hub-panel/main.js`
+- `herdr-app` (`ls`・`status`・`do …`) は素で打てば終わりまで待つ (PowerShell の `| Out-String` の決まりは Windows の GUI の exe の話)。JSON は
+  `jq` で読み、`herdr-app do` に渡す JSON は一重引用符で囲む (`herdr-app do pane.close --pane '<ID>'` の形は同じ)
+- 印のファイル (`pjp hub panel marks` の 1 行の JSON)・Q&A とメモの項目を足す・押した印を読む手は、下の PowerShell の雛形の代わりに `jq` と
+  Write / Edit で書く (同じ欄・同じ id)。時刻は `TZ=Asia/Tokyo date +'%m/%d %H:%M'` (`at`)・`TZ=Asia/Tokyo date +%m%d-%H%M` (`id`)
+- メモの項目の `path` は `/` で始まる絶対パスで書く (このマシンの形のパスだけが「開く」「フォルダ」のボタンになる。Windows のパスは
+  コピーだけ)。開くのは mod が `xdg-open` (無ければ `open`) で打つ
 
 ### 当てる順と、古い mod のとき
 
@@ -261,8 +278,9 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
 
 ## いつ使うか
 
-- 使えるのは mod のあるハブだけ: `<home>\mods\pjp-hub-panel\main.js` がある所 (今は Windows の runner が配った所だけ) で、PATH に
-  herdr-app と pwsh (7.3 以降) があり、hc の端末の中の会話 (T3 Code の会話でない)。無ければ panel を使わず、返答の文だけで進める
+- 使えるのは mod のあるハブだけ: `<home>\mods\pjp-hub-panel\main.js` がある所 (Windows の runner が配った所と、Linux の setup が配った所)
+  で、PATH に herdr-app と、Windows では pwsh (7.3 以降) があり、hc の端末の中の会話 (T3 Code の会話でない)。無ければ panel を使わず、
+  返答の文だけで進める
   (`pjp hub panel open` と `pjp hub hello` の panel の行が、同じ決まりで「使わない」と出す)
 - 使えるハブでは、会話の一発目 (最初の返答の前) にまとめを開く (下の「開く」。ユーザーの確認 2026-12-09。SKILL.md の「1. 会話の始め」)
 - 使う場面:
@@ -521,7 +539,7 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 
 道具がすること (前の手 (panel.json を書く・`herdr-app ls` で端末のペインを引く・「端末を割って開く」の script・控え・label) を順に打つ):
 
-1. 使えるハブかを見る (hc の端末の中・ハブの中・mod の main.js・PATH の herdr-app と pwsh 7.3 以降)。使えなければ「panel は使わない:
+1. 使えるハブかを見る (hc の端末の中・ハブの中・mod の main.js・PATH の herdr-app と、Windows では pwsh 7.3 以降)。使えなければ「panel は使わない:
    <わけ>。返答の文だけで進める」と出して何もしない (終了コード 0)
 2. もう開いているかを見る: herdr-app はこのマシンの tab のペインを mod のペインも hc の core の doc `herdr-app` に書くので、この端末へ
    向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) を探す。あれば開かない (覚えや控えだけで開くと、まとめが
@@ -576,14 +594,14 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 
 | hook | 知らせるとき | すること |
 | --- | --- | --- |
-| 最初の発言 (`prompt`) | panel を使えるハブ (mod の main.js・PATH の herdr-app と pwsh) の、ハブの中の会話で、この端末に label `pjp.panel` が無く、子の会話でなく、この会話でまだ知らせていない | 文脈に「pjp mark hook prompt: この会話は panel … をまだ開いていない … `pjp hub panel open --scratchpad '<…>'` を打って開く」を差し込む (止めない) |
+| 最初の発言 (`prompt`) | panel を使えるハブ (mod の main.js・PATH の herdr-app と、Windows では pwsh) の、ハブの中の会話で、この端末に label `pjp.panel` が無く、子の会話でなく、この会話でまだ知らせていない | 文脈に「pjp mark hook prompt: この会話は panel … をまだ開いていない … `pjp hub panel open --scratchpad '<…>'` を打って開く」を差し込む (止めない) |
 | ターンの終わり (`stop`) | 同じ (続けさせた回 (`stop_hook_active`) は見ない) | 「pjp mark hook stop: この会話は panel … を開かないままターンを終えようとしている …」の文脈で、その会話で 1 回だけ続けさせる |
 
 - 知らせた hook は、この端末の label `pjp.panel.nudged` (`prompt`・`stop` をカンマでつなぐ) に残し、同じ hook からは二度と知らせない
   (2 回目は止めない)。`pjp mark show` に出る
 - 言われたら、上の 1 手で開く。道具が断った (「panel は使わない」・開けない) なら、出た文のとおりにして、そのままターンを終えてよい
 - 子の報告 (`<hc from=…>`) が最初の入力でも数える。答え待ちの印・木の漏れの文脈と同じターンに重なると、1 つの文脈にまとまって届く
-- T3 Code の会話 (`HC_TERMINAL_ID` が無い)・mod の無いハブ・pwsh 5.1 しか無いハブでは何もしない
+- T3 Code の会話 (`HC_TERMINAL_ID` が無い)・mod の無いハブ・pwsh 5.1 しか無い Windows のハブでは何もしない
 
 ## 問いを出す
 
@@ -1261,7 +1279,7 @@ else { [System.Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath $fi
 - 答えたら、端末の返答は「panel の Q&A に答えた: <問いの要旨>」の 1 行だけにする (要旨は項目の `q` と同じ字)。答えの本文を端末に
   書かない
 - 調べている間は「panel の Q&A で調べている: <問いの要旨>」
-- panel が使えないとき (mod の無いハブ・panel のペインを開けなかった・pwsh が 5.1 しか無い) は、今までどおり端末に答えを書く
+- panel が使えないとき (mod の無いハブ・panel のペインを開けなかった・Windows で pwsh が 5.1 しか無い) は、今までどおり端末に答えを書く
 
 ## チケット・進み具合・PR
 
@@ -1660,10 +1678,10 @@ $ci = if ($b -contains 'fail' -or $b -contains 'cancel') { 'fail' } elseif ($b -
   - `id`: `memo-<MMdd-HHmm>` (同じ分に 2 つ目なら `-2`、`-3`)。節の id・Q&A の項目の id と重ねない。書き換えても変えない
   - `label`: 何の情報か (素の字。例: `スクリーンショットの保存先`)
   - `value` (任意): ファイルパス・URL・コマンド・ID 等。空ならコピーボタンは `label` を写す
-  - `kind` (任意): `"path"` | `"url"` | `"text"`。省略時は `value` から自動判定 (`http/https` URL → `"url"`、Windows ドライブ/UNC パス → `"path"`、それ以外 → `"text"`)
+  - `kind` (任意): `"path"` | `"url"` | `"text"`。省略時は `value` から自動判定 (`http/https` URL → `"url"`、panel を出すマシンの形のパス (Windows はドライブ/UNC パス、Linux は `/` で始まる絶対パス) → `"path"`、それ以外 → `"text"`)
   - `at` (任意): `MM/dd HH:mm` (JST。PowerShell 書式は `MM\/dd HH:mm`)
   - `detail` (任意 markdown): 補足説明。中身がある項目だけ `▸`/`▾` で開閉でき、既定は閉じる (`open: false`)
-- ボタン: すべての項目にコピー (`copy.svg`)・個別 `×` が付く。`url` には「開く」(ブラウザ)、`path` には「フォルダ」(エクスプローラーで場所を開く) と、安全なデータ拡張子またはディレクトリ候補のときだけ「開く」(既定アプリ。`.exe`・`.ps1`・`.bat`・`.lnk` 等の実行系には出ない) が付く
+- ボタン: すべての項目にコピー (`copy.svg`)・個別 `×` が付く。`url` には「開く」(ブラウザ)、`path` には「フォルダ」(エクスプローラー・Linux はファイルマネージャーで場所を開く) と、安全なデータ拡張子またはディレクトリ候補のときだけ「開く」(既定アプリ。`.exe`・`.ps1`・`.bat`・`.lnk`・`.sh`・`.desktop` 等の実行系には出ない) が付く。マシンの形でないパス (Linux の panel の Windows のパス) はコピーだけ
 - 自律記録基準:
   - 記録するもの: ユーザーや子が保存した画像・PDF・ログ等のローカルパス、後で開くダッシュボードや参考 URL、この会話で繰り返し使うコマンドや一時 ID・出力先
   - 記録しないもの: **シークレット (API キー・パスワード・token・秘密鍵・Cookie 等) は絶対に載せない** (`pjp-secrets`)。すでに `work` の木にあるチケット/PR/外部タスクや、Q&A で回答済みの長文解説を重複して載せない
@@ -1874,6 +1892,7 @@ if ($done) { '撮った: <dir>\panel-a.png・panel-b.png' } else { '40 分のう
 
 ## mod を直したいとき
 
-- 配った写し (`<home>\mods\pjp-hub-panel\`) は直さない。runner の記録とずれ、次の `dotfiles apply` が衝突として出す
+- 配った写し (`<home>\mods\pjp-hub-panel\`) は直さない。runner (Linux は setup の手順 `bootstrap-herdr-app`) の記録とずれ、次の
+  `dotfiles apply` (Linux は `~/dotfiles/setup --update`) が衝突として出す
 - dotfiles の `win/herdr-app/mods/pjp-hub-panel/` を直す子を立てる (`pjp-hc-child`)。直した版は merge の後に pull と
-  `dotfiles apply` で届く (dotfiles の `win/README.md` の「herdr-app の mod」)
+  `dotfiles apply` (Linux は `~/dotfiles/setup --update`) で届く (dotfiles の `win/README.md` の「herdr-app の mod」)

@@ -243,15 +243,18 @@
 //   - label: 何の情報か (素の字。太字で、ドラッグ選択コピー可能)。
 //   - value (任意文字列): 値 (ファイルパス・URL・コマンド・ID 等)。存在すれば項目カード内に枠つきで出し、URL は押して開くリンク、
 //     それ以外はドラッグ選択コピー可能な plainText で出す。
-//   - kind (任意): "path" | "url" | "text"。省略・不正値時は value から自動判定 (http/https URL → "url"、Windows ドライブ/UNC パスで制御文字・
-//     "・ドライブ文字以外の : を含まないもの → "path"、それ以外 → "text")。
+//   - kind (任意): "path" | "url" | "text"。省略・不正値時は value から自動判定 (http/https URL → "url"、panel を出すマシンの形のローカルパス →
+//     "path" (Windows はドライブ/UNC パスで制御文字・"・ドライブ文字以外の : を含まないもの、Linux・macOS は / で始まる絶対パスで制御文字を
+//     含まないもの。マシンは herdr-app の home の形で見分ける)、それ以外 → "text")。
 //   - at (任意文字列): 時刻 (例 "12/17 15:30")。頭の行の右に小さく薄く出す。
 //   - detail (任意 markdown): 補足説明。空白を除いて中身がある項目だけ頭に ▸/▾ を出し、頭の行のクリック (ドラッグ・ダブルクリック 2 回目除外) で
 //     開け閉めし、開いたら Q&A の答えと同じ markdown 描画 (リンク・ミニ絵・入れ子箇条書き・ドラッグ選択コピー対応) で出す。初めの形は
 //     typeof open === "boolean" ? open : false (既定は閉じる)。
 //   - 操作ボタン: コピー (常時。value があれば value、空なら label を写す。copy.svg + 1.5 秒 ✓/✗ + sendingUntil ガード)・開く (kind "url" の有効 URL
-//     はブラウザで開き、kind "path" は安全なデータ拡張子ホワイトリストまたは拡張子なしディレクトリ候補のときだけ表示し powershell.exe 経由で起動)・
-//     フォルダ (kind "path" のすべてに表示し、ファイルは explorer.exe /select (カンマを含むパスは親フォルダ)、ディレクトリはそのまま開く)・個別 ×。
+//     はブラウザで開き、kind "path" は安全なデータ拡張子ホワイトリストまたは拡張子なしディレクトリ候補のときだけ表示し、Windows は powershell.exe、
+//     Linux・macOS は sh から xdg-open (無ければ open) で起動)・フォルダ (kind "path" のすべてに表示し、Windows はファイルを explorer.exe /select
+//     (カンマを含むパスは親フォルダ)、Linux・macOS はファイルの親フォルダを開き、ディレクトリはそのまま開く)・個別 ×。マシンの形でない
+//     パス (Linux の panel の Windows のパスなど) は kind "path" でも開くボタンを出さない。
 //   - 節の題の後ろに表示中の項目数を「(N)」で足す。detail を持つ畳める項目が 1 つ以上あれば節の頭に開け閉めのボタン (Expand/Collapse) を出し、
 //     開いた detail 項目の頭の行を上端に貼り付ける。開け閉めと 🔔 (label/value/detail/at の変化) は panel.view.json に、個別 × は panel.dismiss.json に控える。
 //
@@ -585,7 +588,7 @@ import { mergeAnswer } from "./merge-step.js"; // merge の段
 import { answerOf, choicesOf, choiceSig, readChoiceMark } from "./step-choices.js"; // 段の answer と段の選択肢
 import { confirmSent, startedOf } from "./send-check.js"; // 送った後に、送った文が入力欄に残っていないかを確かめる
 import { normalizeKind, taskStatusOf, taskStatusColor, isTaskDone } from "./work-task.js"; // 外部タスク (kind "task")
-import { memoKindOf, isWindowsLocalPath, normalizeWinPath, canOpenLocalPath, copyTextOf, buildOpenLocalArgs } from "./memo-item.js"; // メモ (type "memo")
+import { memoKindOf, isLocalPath, normalizeLocalPath, canOpenLocalPath, copyTextOf, buildOpenLocalCommand, platformOfHome } from "./memo-item.js"; // メモ (type "memo")
 import { PANEL_SCHEMA } from "./panel-schema.js"; // 欄の検査の決まり (写し)
 import { checkPanel, problemBanner } from "./panel-check.js"; // 欄の検査
 import { guardInlineCode } from "./inline-code.js"; // インラインコードの回避
@@ -974,6 +977,14 @@ const qaItemsOf = (s) => listOf(s?.type === "qa" ? s.items : null).map((v, i) =>
 // メモの節の項目。形の違う項目 (null・数など) は中身の無い項目とみる
 const memoItemsOf = (s) => listOf(s?.type === "memo" ? s.items : null).map((v, i) => ({ it: objOr(v), i }));
 const foldableMemoItem = (it) => str(it.detail).trim() !== "";
+// panel を出しているマシンの形 ("windows" | "posix"。memo-item.js の platformOfHome。herdr-app の home で見る)
+function localPlatform() {
+  try {
+    return platformOfHome(appHome());
+  } catch {
+    return "windows";
+  }
+}
 // 印を外すかを決めるときの、panel.json にある id (節の id と、Q&A・メモの節の項目の id)
 const liveIds = (secs) => {
   const ids = new Set();
@@ -2690,18 +2701,19 @@ export default class HubPanel extends View {
     if (!this.closed) cx.notify();
   }
 
-  // 安全なローカルパスを powershell.exe 経由で開く (mode: "open" | "folder"。頭のコメントの「メモ」)。
-  // 引数は memo-item.js の buildOpenLocalArgs がコードポイント復元で安全に組み立てる
+  // 安全なローカルパスを開く (mode: "open" | "folder"。頭のコメントの「メモ」)。Windows は powershell.exe、Linux・macOS は sh から xdg-open
+  // (無ければ open)。コマンドは memo-item.js の buildOpenLocalCommand が安全に組み立てる (Windows はコードポイント復元、Linux・macOS は位置引数)
   openLocalPath(path, mode, cx) {
-    const args = buildOpenLocalArgs(path, mode);
-    if (!args) {
+    const platform = localPlatform();
+    const cmd = buildOpenLocalCommand(path, mode, platform);
+    if (!cmd) {
       this.linkNote(`開けない (安全なローカルパスではない): ${str(path)}`, cx);
       return;
     }
-    const norm = normalizeWinPath(path);
+    const norm = normalizeLocalPath(path, platform);
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("powershell.exe", args, { timeout: 15000 });
+        const r = await exec(cmd.command, cmd.args, { timeout: 15000 });
         if (this.closed) return;
         const out = str(r?.stdout).trim();
         if (r?.code === 0) {
@@ -2715,6 +2727,8 @@ export default class HubPanel extends View {
           this.linkNote(`開けない: パスが見つからない (${norm})`, cx);
         } else if (r?.code === 3 || out.includes("UNSAFE_EXT")) {
           this.linkNote(`開けない: 安全なファイル種別ではない (${norm})`, cx);
+        } else if (out.includes("NO_OPENER")) {
+          this.linkNote(`開けない: 開くコマンド (xdg-open・open) が PATH に無い (${norm})`, cx);
         } else {
           const why = str(r?.stderr).trim() || out || `終了コード ${r?.code}`;
           this.linkNote(`開けない: ${why}`, cx);
@@ -3034,11 +3048,12 @@ export default class HubPanel extends View {
     const marked = this.markState(it) === "marked";
     const label = str(it.label);
     const val = str(it.value).trim();
-    const kind = memoKindOf(it);
+    const platform = localPlatform();
+    const kind = memoKindOf(it, platform);
     const copyText = copyTextOf(it);
     const url = kind === "url" ? webUrl(val) : null;
-    const isPath = kind === "path" && isWindowsLocalPath(val);
-    const canOpen = !!url || (isPath && canOpenLocalPath(val));
+    const isPath = kind === "path" && isLocalPath(val, platform);
+    const canOpen = !!url || (isPath && canOpenLocalPath(val, platform));
     const S = this.fs(12);
     const gap = 6;
     const ik = `hp-mm-${id}-${i}`;
@@ -3093,7 +3108,7 @@ export default class HubPanel extends View {
             ? this.linkText(`hp-mv-${id}-${i}`, val, url, marked ? c.muted : c.accent, c, marked ? c.muted : c.fg).min_w(0)
             : div().id(`hp-mvb-${id}-${i}`).min_w(0).text_color(marked ? c.muted : c.fg).child(this.plainText(`hp-mv-${id}-${i}`, val)),
         );
-      const norm = isPath ? normalizeWinPath(val) : "";
+      const norm = isPath ? normalizeLocalPath(val, platform) : "";
       const actions = h_flex()
         .flex_none()
         .gap(4)
@@ -3115,7 +3130,7 @@ export default class HubPanel extends View {
             this.memoActionButton(
               `hp-mfd-${id}-${i}`,
               "フォルダ",
-              `エクスプローラーで場所を開く (${norm})`,
+              `${platform === "posix" ? "ファイルマネージャー" : "エクスプローラー"}で場所を開く (${norm})`,
               c,
               (cx) => this.openLocalPath(val, "folder", cx),
             ),

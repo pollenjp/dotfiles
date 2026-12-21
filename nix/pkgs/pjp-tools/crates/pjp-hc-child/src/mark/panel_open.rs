@@ -6,7 +6,7 @@
 //! - prompt: 最初の発言 (この会話でまだ知らせていないとき) で、文脈に「panel を開いていない: <開くコマンド>」を差し込む (止めない)
 //! - stop: ターンの終わりに、まだ開いていなければ 1 回だけ続けさせる (続けさせた回 (`stop_hook_active`) と 2 回目からは止めない)
 //!
-//! 知らせるのは、panel を使えるハブ ([`pjp_core::herdr::panel_blocker`]: mod の main.js・PATH の herdr-app と pwsh) の、ハブの中
+//! 知らせるのは、panel を使えるハブ ([`pjp_core::herdr::panel_blocker`]: mod の main.js・PATH の herdr-app と、Windows では pwsh) の、ハブの中
 //! (`pjp.devtracker.repo` を持ち origin の無い repo) の会話で、この端末に label `pjp.panel` (panel のまとめを開いたときに付く) が
 //! 無く、子の会話 (`pjp.role=child`) でないときだけ。T3 Code の会話 (`HC_TERMINAL_ID` が無い) では何もしない。知らせたことは、
 //! この端末の label `pjp.panel.nudged` (`prompt`・`stop` をカンマでつないだもの) に残し、同じ会話で同じ hook からは二度と知らせない。
@@ -35,12 +35,14 @@ impl Event {
     }
 }
 
-/// panel を使えるハブの、hc の端末の中か (hc を打たずに見られる所だけ: `HC_TERMINAL_ID`・mod・herdr-app・pwsh)。
+/// panel を使えるハブの、hc の端末の中か (hc を打たずに見られる所だけ: `HC_TERMINAL_ID`・mod・herdr-app・Windows では pwsh)。
 pub(super) fn usable(r: &dyn Runner) -> bool {
     r.env("HC_TERMINAL_ID").is_some()
-        && herdr::panel_blocker(r.herdr_app_home().as_deref(), &|name| {
-            r.which(name).is_some()
-        })
+        && herdr::panel_blocker(
+            r.herdr_app_home().as_deref(),
+            &|name| r.which(name).is_some(),
+            r.windows(),
+        )
         .is_none()
 }
 

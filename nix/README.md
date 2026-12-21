@@ -6426,6 +6426,9 @@ dotfiles.herdrApp = {
   `~/dotfiles/nix/scripts/bootstrap-herdr-app.sh --force` を打つ (`--dry-run` は、書かずにすることを出す)。setup は `--force` を付けない
 - switch を false に戻しても、前に配ったものは消さない。外すなら Windows の「herdr-app の印 (pjp-spaces)」の切り戻しと同じく、表示を main に
   戻してから `~/.config/herdr-app` の `layouts/pjp-main.json` と `mods/` の dotfiles の mod を消し、`keys.json` のキーは手で外す
+- ハブの panel (mod pjp-hub-panel) は Linux のハブでも使う。ハブの道具 (`pjp hub panel open`・`pjp hub hello` の panel の行・hook の知らせ) は、
+  Linux では pwsh を要らない (Windows のハブだけが pwsh 7.3 以降を要る)。メモの `/` で始まるパスは、mod が `xdg-open` (無ければ `open`) で
+  開く。ハブの会話の手は skill `pjp-hc-hub` の `references/panel.md` の「Linux のハブで打つ」
 - **GNOME は `Ctrl+Alt+←→` を取る。** GNOME の既定 (`org.gnome.desktop.wm.keybindings` の `switch-to-workspace-left`・`-right`) は
   `Ctrl+Alt+←→` でワークスペースを左右へ移るので、layout pjp-main の `Ctrl+Alt+←→` (サイドパネルのタブを左右へ送る) は herdr-app に届かない
   (タブはマウスで押す)。`Ctrl+Alt+↑↓` (space の移動) は GNOME の既定が空なので届く。ほかの dotfiles のキー (`Ctrl+K`・`Ctrl+Q`・`Ctrl+↑↓`・
