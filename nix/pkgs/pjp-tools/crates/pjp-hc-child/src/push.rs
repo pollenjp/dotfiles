@@ -351,7 +351,11 @@ pub fn plan_hc(
     note: &mut dyn FnMut(&str),
 ) -> Plan {
     let home = r.herdr_app_home();
-    let app = match panel_blocker(home.as_deref(), &|name| r.which(name).is_some()) {
+    let app = match panel_blocker(
+        home.as_deref(),
+        &|name| r.which(name).is_some(),
+        r.windows(),
+    ) {
         None => home.clone().map_or_else(
             || App::Skip("herdr-app の home が分からない".to_owned()),
             App::Write,

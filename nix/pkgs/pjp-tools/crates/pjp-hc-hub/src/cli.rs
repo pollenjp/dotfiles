@@ -80,9 +80,9 @@ XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の pjp-hub-panel-media か�
 読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・100 ms より短いか 24 時間より長い period
 (秒で書いた 1.6 など。mod と同じく 100・86400000 で焼く) も。直す)、note: の行は知らせ。
 
-panel open は、panel を使えるハブ (hc の端末の中・ハブの中・herdr-app の home に mod pjp-hub-panel の main.js・PATH に herdr-app と
-pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <わけ>」と出して何もしない (終了コード 0。T3 Code の会話・mod の無い
-ハブ・pwsh 5.1 しか無いハブ)。開いているかは hc の doc herdr-app (herdr-app がこのマシンの tab のペインを書く) の、この端末へ
+panel open は、panel を使えるハブ (hc の端末の中・ハブの中・herdr-app の home に mod pjp-hub-panel の main.js・PATH に herdr-app と、
+Windows では pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <わけ>」と出して何もしない (終了コード 0。T3 Code の会話・mod の
+無いハブ・pwsh 5.1 しか無い Windows のハブ)。開いているかは hc の doc herdr-app (herdr-app がこのマシンの tab のペインを書く) の、この端末へ
 向いたまとめで見る。別の panel.json で開いていれば開かずに終了コード 1 (開き直す手は skill の references/panel.md)。開けなかった・
 控えか label を書けなかったら終了コード 1、引数の誤りは 2。--dry-run は読むだけで、書かず・割らずに、することを出す。
 

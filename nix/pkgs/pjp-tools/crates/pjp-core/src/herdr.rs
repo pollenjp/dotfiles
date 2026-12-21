@@ -1,4 +1,4 @@
-//! herdr-app (画面の app。今は Windows のハブだけ) の home と、ハブの panel (herdr-app の mod `pjp-hub-panel`) を使えるか。hc
+//! herdr-app (画面の app。Windows と、dotfiles が mod を配った Linux のハブ) の home と、ハブの panel (herdr-app の mod `pjp-hub-panel`) を使えるか。hc
 //! (herdr-core の CLI) と herdr-app の CLI の起こし方 ([`command`])。
 //!
 //! ハブの道具 (`pjp hub hello` の panel の行・`pjp hub panel open`) と、子の道具の hook (`pjp mark hook prompt|stop` が panel を
@@ -90,15 +90,20 @@ pub fn app_home() -> Result<PathBuf> {
     ))
 }
 
-/// panel の mod の `main.js` (dotfiles の Windows の runner の手順 herdr-app-mods が配る)。
+/// panel の mod の `main.js` (dotfiles の Windows の runner の手順 herdr-app-mods と、Linux の setup の手順 bootstrap-herdr-app が配る)。
 pub fn panel_mod_main(app_home: &Path) -> PathBuf {
     app_home.join("mods").join(PANEL_MOD).join("main.js")
 }
 
 /// panel を使えないわけ (使えれば None)。mod の `main.js` (herdr-app の home が分からなければそれも)・PATH の `herdr-app`・
-/// PATH の `pwsh` (PowerShell 7。panel の手は PowerShell 7.3 以降で打つ形で書いてある。Windows PowerShell 5.1 は外の
-/// コマンドに渡す引数の中の `"` を落とす) の順に見る。`has` は PATH にあるか (Runner の which)。
-pub fn panel_blocker(app_home: Option<&Path>, has: &dyn Fn(&str) -> bool) -> Option<String> {
+/// Windows (`windows`) では PATH の `pwsh` (PowerShell 7。Windows のハブは panel の手を PowerShell 7.3 以降で打つ。Windows PowerShell 5.1 は
+/// 外のコマンドに渡す引数の中の `"` を落とす) の順に見る。Linux・macOS のハブは panel の手を Bash で打つので、pwsh を見ない。`has` は PATH に
+/// あるか (Runner の which)、`windows` はこのマシンが Windows か (Runner の windows)。
+pub fn panel_blocker(
+    app_home: Option<&Path>,
+    has: &dyn Fn(&str) -> bool,
+    windows: bool,
+) -> Option<String> {
     let Some(home) = app_home else {
         return Some("herdr-app の home が分からない (HOME・USERPROFILE が空)".to_owned());
     };
@@ -112,7 +117,7 @@ pub fn panel_blocker(app_home: Option<&Path>, has: &dyn Fn(&str) -> bool) -> Opt
     if !has("herdr-app") {
         return Some("herdr-app が PATH に無い".to_owned());
     }
-    if !has("pwsh") {
+    if windows && !has("pwsh") {
         return Some(
             "pwsh (PowerShell 7.3 以降) が PATH に無い (Windows PowerShell 5.1 は外のコマンドに渡す引数の \" を落とす)"
                 .to_owned(),
@@ -184,35 +189,41 @@ mod tests {
         );
     }
 
+    /// mod → herdr-app → (Windows だけ) pwsh の順に見る。Linux・macOS のハブは pwsh が無くても使える
     #[test]
-    fn blocker_checks_mod_then_herdr_app_then_pwsh() {
+    fn blocker_checks_mod_then_herdr_app_then_pwsh_on_windows() {
         let dir = TempDir::new("herdr-blocker");
         let home = dir.path().join("app");
         let all = |_: &str| true;
-        assert!(
-            panel_blocker(None, &all)
-                .unwrap()
-                .contains("home が分からない")
-        );
-        let why = panel_blocker(Some(&home), &all).unwrap();
-        assert!(
-            why.starts_with("mod pjp-hub-panel の無いハブ") && why.contains("main.js"),
-            "{why}"
-        );
+        for windows in [true, false] {
+            assert!(
+                panel_blocker(None, &all, windows)
+                    .unwrap()
+                    .contains("home が分からない")
+            );
+            let why = panel_blocker(Some(&home), &all, windows).unwrap();
+            assert!(
+                why.starts_with("mod pjp-hub-panel の無いハブ") && why.contains("main.js"),
+                "{why}"
+            );
+        }
         let main = panel_mod_main(&home);
         std::fs::create_dir_all(main.parent().unwrap()).unwrap();
         std::fs::write(&main, "// pjp-hub-panel\n").unwrap();
-        assert_eq!(panel_blocker(Some(&home), &all), None);
         let without = |missing: &'static str| move |name: &str| name != missing;
+        for windows in [true, false] {
+            assert_eq!(panel_blocker(Some(&home), &all, windows), None);
+            assert!(
+                panel_blocker(Some(&home), &without("herdr-app"), windows)
+                    .unwrap()
+                    .contains("herdr-app が PATH に無い")
+            );
+        }
         assert!(
-            panel_blocker(Some(&home), &without("herdr-app"))
-                .unwrap()
-                .contains("herdr-app が PATH に無い")
-        );
-        assert!(
-            panel_blocker(Some(&home), &without("pwsh"))
+            panel_blocker(Some(&home), &without("pwsh"), true)
                 .unwrap()
                 .contains("pwsh (PowerShell 7.3 以降)")
         );
+        assert_eq!(panel_blocker(Some(&home), &without("pwsh"), false), None);
     }
 }

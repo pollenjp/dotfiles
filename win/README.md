@@ -547,6 +547,11 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   - `apply` 本番 (`jobs > 1`) は **2 フェーズ方式** で動く: Phase 1 で全手順を並列 `check` (共有キャッシュ付き) し、Phase 1 の終了時点で共有キャッシュと `winget` 一時 JSON を破棄してから、Phase 2 で差分あり・常時実行が必要 (`pjp` の `pjp-skills --build` など)・`--force` 対象の手順だけを従来の規定順・直列・リアルタイム出力 (`rerun_after` 維持) で `apply` する。UAC・winget・MSI・レジストリ PATH・`settings.json` 等の書き込みは Phase 2 の直列実行に閉じて競合を防ぐ
   - Phase 2 で手順が `apply` して何かを変えたら、その下流の手順 (`apply_after_steps`。`winget` の後の winget のアプリ、`openssh` の後の `sshd` など) は、Phase 1 の `check` が古いので、その場で確かめ直し (`check`)、直すことがあるときだけ `apply` する。確かめ直して直すことが無い手順は、確かめ直した出力のまま飛ばし、その下流には伝えない。何も変えなかった `apply` (ps1・ensure・bootstrap が `-Check` と同じ行を返した・記録の更新だけ) は、下流に確かめ直させない。変えたかが分からないときは、変えたとみる (下流を確かめ直す)
   - `pin-updates` は `apply` も `check` と同じこと (GitHub を読んで知らせるだけ) なので、Phase 1 の答えをそのまま使い、確かめられなかったとき (オフラインなど) も Phase 2 で問い合わせ直さない (待ちが倍にならない。確かめ直すのは、`bootstrap` が `-Upgrade` を流して gh が変わったかもしれないときだけ。`-Upgrade` は道具の 1 つでも上げられないと 1 で終わり、ほかの道具を上げたかは締めの表に出ないので、上げられなかったときも確かめ直す)
+  - 並列の check の中で返らずに止まる形 (共有キャッシュの値を初期化している間に、その中から同じ値を引く・winget の同時実行の許しを
+    持っている間に、また許しを取る・値を初期化している間に許しを取る (取る順は許しが先、値の初期化が後)) は、止まらずに runner の不具合
+    として落ちる。stderr に
+    `runner の不具合 (直す PR が要る): …` で始まる panic の文が出て、終了コード 101 で終わる (並列で流した手順の出力と締めの表は出ない。
+    `apply` は書き込む Phase 2 に進まない)。直るまでは `--jobs 1` で流せる (共有キャッシュと並列を使わない)
 
 ### clone を進める (`dotfiles --self-update`)
 
@@ -1856,9 +1861,10 @@ WSL と違うもの:
 
 ### herdr-app の mod
 
-dotfiles の自作の herdr-app の mod (`herdr-app/mods/<名前>/`) を、herdr-app の home の `mods\<名前>\` に置く手順 `herdr-app-mods`。herdr-app は
-Windows だけなので Windows にしか無い手順。`dotfiles apply` が流す (ホストの値は要る。on/off は herdr-app を入れる
-手順と同じ `windowsHerdr`)。経緯は dotfiles-private の ADR 068 (`docs/adr/068_win_herdr_app_mods_*`)。
+dotfiles の自作の herdr-app の mod (`herdr-app/mods/<名前>/`) を、herdr-app の home の `mods\<名前>\` に置く手順 `herdr-app-mods`。
+`dotfiles apply` が流す (ホストの値は要る。on/off は herdr-app を入れる手順と同じ `windowsHerdr`)。Linux の herdr-app には、同じ決まりを
+setup の手順 `bootstrap-herdr-app` が置く (ホストのファイルで `dotfiles.herdrApp.mods.enable` を明示したホストだけ。
+[`nix/README.md`](../nix/README.md#herdr-app-linux-のキーと-mod))。経緯は dotfiles-private の ADR 068 (`docs/adr/068_win_herdr_app_mods_*`)。
 
 ```powershell
 dotfiles check --steps herdr-app-mods             # 差を見る (何も書かない)
@@ -2200,8 +2206,8 @@ $pressed | ForEach-Object { "押した: $($_.answer)" }
 
 旧 herdr (外した `herdr/config.toml` の `[keys]`。[herdr の TUI をやめた](#herdr-の-tui-をやめた)) と同じ手で herdr-app を操るキー。herdr-app の `keys.json` には 2 回に分けて打つキー (prefix) の
 仕組みが無いので、prefix は自作の mod `pjp-prefix` (小窓) で作る。keys.json に dotfiles のキーを書き足すのは runner の手順 `herdr-app-keys` (order 99)、
-mod を置くのは `herdr-app-mods` ([前節](#herdr-app-の-mod))。どちらも Windows にしか無い手順で、`dotfiles apply` が流す
-(on/off は `windowsHerdr`)。経緯は dotfiles-private の ADR 070 (`docs/adr/070_win_herdr_app_keys_*`) と、space の移動を `Ctrl+PageUp/Down` と
+mod を置くのは `herdr-app-mods` ([前節](#herdr-app-の-mod))。どちらも `dotfiles apply` が流す (on/off は `windowsHerdr`。Linux の herdr-app には、
+同じキーを setup の手順 `bootstrap-herdr-app` が同じ決まりで書き足す。[`nix/README.md`](../nix/README.md#herdr-app-linux-のキーと-mod))。経緯は dotfiles-private の ADR 070 (`docs/adr/070_win_herdr_app_keys_*`) と、space の移動を `Ctrl+PageUp/Down` と
 `Ctrl+Alt+↑↓` にした ADR 085 (`docs/adr/085_win_herdr_app_space_ctrl_alt_*`)、prefix の後の `c` (新しいタブ) を足した ADR 086
 (`docs/adr/086_win_herdr_app_prefix_c_new_tab_*`)、`Shift+C`・`Shift+G` の worktree の名前の頭を `hc/` にした ADR 088
 (`docs/adr/088_win_herdr_app_worktree_hc_prefix_*`)、prefix の後の端末を止めてから space を閉じて worktree を消すキーを足した ADR 100
@@ -2352,9 +2358,10 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
 herdr-app の sidebar の space の行の 2 行目に、旧 herdr の sidebar の 2 行目と同じハブと子の印 (`🌱`・`🌳[N]`・`🔄`・`👀`・`🗑️`・`↑ TKT-n`) を出す。
 印を出すのは dotfiles のハブの mod `pjp-spaces` (`herdr-app/mods/pjp-spaces/`。herdr-app の同梱の mod `spaces` を写して印を足したもの。claude-skills の
 spec `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.5・W2-4)。runner の手順 `herdr-app-pjp-spaces` (order 98) がそれを
-herdr-app の home に置き、同梱の layout `main` を写した自分の layout `pjp-main` の sidebar の spaces を pjp-spaces に替える。Windows にしか無い手順で、
+herdr-app の home に置き、同梱の layout `main` を写した自分の layout `pjp-main` の sidebar の spaces を pjp-spaces に替える。
 `dotfiles apply` が流す (on/off はハブの手順 `hc-hub` と同じ `herdrHub`。`windowsHerdr` だけのホストには置かない。
-`herdr-app-mods` はこの mod を配らない)。経緯は dotfiles-private の ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)。claude-skills から dotfiles に
+`herdr-app-mods` はこの mod を配らない)。Linux の herdr-app には、同じ決まりを setup の手順 `bootstrap-herdr-app` が置く (ホストのファイルで
+`dotfiles.herdrApp.hub.enable` を明示したホストだけ。[`nix/README.md`](../nix/README.md#herdr-app-linux-のキーと-mod))。経緯は dotfiles-private の ADR 072 (`docs/adr/072_win_herdr_app_pjp_spaces_*`)。claude-skills から dotfiles に
 移した経緯は ADR 124 (`docs/adr/124_*`)。herdr-app 0.1.19 からの同梱の main (sidebar を mod `sheet-side` が描く) に合わせた差し替えは ADR 162
 (`docs/adr/162_win_herdr_app_sheet_side_spaces_*`)。
 
@@ -3925,14 +3932,15 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    herdr-app を上げても新しい既定のキーが足されない ([herdr-app のキー](#herdr-app-のキー))。app の CHANGELOG は、herdr-app の更新ノート
    (Settings → Updates の What's new) と同じ中身で、足すキーを「if you edited keys.json, add …」のように keys.json に触れて書く
    (runner の新しい版の知らせも、app に新しい版があればこの注意を添える)
-   - Windows で効くキー (macOS だけの `cmd-` のキーと、Linux だけの項は除く) を、repo の `win/herdr-app/keys.json` の同じ section に足す。
-     merge の後、Windows の runner の `herdr-app-keys` が各 PC の keys.json に書き足す (新しい PC は、herdr-app が新しい版の既定で keys.json を
-     書くので、そのままでも入る。足すのは、keys.json を書き足し済みの PC のため)
+   - Windows か Linux で効くキー (macOS だけの `cmd-` のキーは除く) を、repo の `win/herdr-app/keys.json` の同じ section に足す。
+     merge の後、Windows の runner の `herdr-app-keys` が各 PC の keys.json に書き足す (Linux の `dotfiles.herdrApp.mods.enable` のホストは setup の
+     手順 `bootstrap-herdr-app` が同じ keys.json を書き足すので、片方の OS だけの項は、もう片方で困らないかも見る。新しい PC は、herdr-app が
+     新しい版の既定で keys.json を書くので、そのままでも入る。足すのは、keys.json を書き足し済みの PC のため)
    - 増えた・変わった既定のキーが、dotfiles のキー (`win/herdr-app/keys.json`) と同じ section の同じキーなら、keys.json には足さず (dotfiles の
      値のまま)、その既定の値を `win/herdr-app/keys.defaults.json` に書く (今ある行なら新しい既定の値に替える)。書かないと、新しい PC で runner が
      そのキーを衝突として ⚠ で残す。細かい section (`terminal` など) に dotfiles のキーと同じキーが増えたときは、端末に focus がある間は
      dotfiles のキーが効かなくなるので、PR の本文に書いて扱いを決める
-   - 足さないと決めたキーと、Windows で効くキーが無かったことは、PR の本文に書く
+   - 足さないと決めたキーと、Windows か Linux で効くキーが無かったことは、PR の本文に書く
 4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
    generation も。app の Linux の 2 つは Linux の herdr-app (`nix/pkgs/herdr-app`) が読む) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる

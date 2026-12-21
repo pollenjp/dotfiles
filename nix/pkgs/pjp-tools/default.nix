@@ -7,14 +7,15 @@
 # 確かめて %LOCALAPPDATA%\dotfiles\bin\ に置く。形は claude-selector と同じ:
 #
 #   - rustPlatform.buildRustPackage と Cargo.lock (cargoLock.lockFile)。crate の版は公開から 7 日以上経ったものに限る
-#   - build の中で cargo test を流す (何を確かめるかは各 crate の試験の先頭)。flake の checks の pjp-tools-test はこの package
-#     そのもの、pjp-tools-lint は cargo fmt --check と cargo clippy -D warnings。Windows の側は CI の pjp-tools が windows-latest で
-#     clippy と test を流す
+#   - この package (home と packages.pjp-tools) の build では cargo test を流さない (doCheck = false。各 PC の switch の build の
+#     6 割が試験だったため)。試験は flake の checks の pjp-tools-test (この package を doCheck = true に戻したもの。CI と
+#     nix flake check) だけで流す (何を確かめるかは各 crate の試験の先頭)。pjp-tools-lint は cargo fmt --check と cargo clippy
+#     -D warnings。Windows の側は CI の pjp-tools が windows-latest で clippy と test を流す
 #   - 直すときの道具は flake の devShells.pjp-tools (cargo・rustc・clippy・rustfmt・git)
 #
 # src は nix/ を root にし、workspace と、pjp-hc-hub の試験が読む skill の図の雛形 (files/claude/skills/pjp-hc-hub/assets/panel) と、
-# 雛形の細かさの倍率を書いた panel-figures.md だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。試験は git を
-# 打つ (ハブを一時ディレクトリに作る)
+# 雛形の細かさの倍率を書いた panel-figures.md だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。雛形と git
+# (ハブを一時ディレクトリに作る) は試験 (pjp-tools-test) だけが使う
 #
 # crate を渡すと、その crate (と、それが読む crate) だけを作り・試験する package になる (cargo の -p。exe もその crate のものだけ。workspace の
 # ほかの crate の試験 (git を打つ) を待たない)。pname と mainProgram は crate の名前になる
@@ -53,6 +54,8 @@ rustPlatform.buildRustPackage {
     crate
   ];
 
+  # 試験は flake の checks の pjp-tools-test だけで流す (上の頭のコメント)
+  doCheck = false;
   nativeCheckInputs = [ git ];
 
   meta = {

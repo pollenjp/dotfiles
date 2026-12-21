@@ -166,7 +166,8 @@ export const setShared = () => null;
 export const settings = () => ({});
 export const openOverlay = () => "overlay";
 export const closeOverlay = () => null;
-export const appHome = () => "C:/home/.config/herdr-app";
+// 試験が世界に appHome を置けば、その home (Linux の panel の試験)。既定は Windows の home
+export const appHome = () => S()?.appHome ?? "C:/home/.config/herdr-app";
 `;
 
 let work;
@@ -1726,6 +1727,110 @@ test("buildOpenLocalArgs: 記号・日本語を含むパスをコードポイン
   assert.equal(decodePsStr(folderCmd), "C:\\work\\画像 & $(calc); 'test' `a\\cap,1.png");
 });
 
+test("platformOfHome: herdr-app の home がドライブ文字か UNC なら windows、ほかは posix (Linux・macOS)", () => {
+  assert.equal(mi.platformOfHome("C:\\Users\\example\\.config\\herdr-app"), "windows");
+  assert.equal(mi.platformOfHome("D:/apps/herdr-app"), "windows");
+  assert.equal(mi.platformOfHome("\\\\nas\\share\\herdr-app"), "windows");
+  assert.equal(mi.platformOfHome("/home/example/.config/herdr-app"), "posix");
+  assert.equal(mi.platformOfHome("/Users/example/.config/herdr-app"), "posix");
+  assert.equal(mi.platformOfHome(""), "posix");
+  assert.equal(mi.platformOfHome(null), "posix");
+});
+
+test("Linux・macOS (posix) のメモ: / で始まる絶対パスを path にし、Windows のパスは text にする。platform を省けば Windows の形のまま", () => {
+  assert.equal(mi.isPosixLocalPath("/home/example/out/a.png"), true);
+  assert.equal(mi.isPosixLocalPath(" /tmp/a b/'c' $(d).png "), true);
+  for (const bad of ["relative/a.png", "~/a.png", "//host/share", "/tmp/a\nb", "", null, "C:\\a.png"]) {
+    assert.equal(mi.isPosixLocalPath(bad), false, inspect(bad));
+  }
+  assert.equal(mi.memoKindOf({ value: "/home/example/out/a.png" }, "posix"), "path");
+  assert.equal(mi.memoKindOf({ value: "C:\\Users\\example\\a.png" }, "posix"), "text");
+  assert.equal(mi.memoKindOf({ value: "https://example.com/a" }, "posix"), "url");
+  assert.equal(mi.memoKindOf({ kind: "path", value: "C:\\a.png" }, "posix"), "path");
+  // platform を省けば今までどおり (Windows)
+  assert.equal(mi.memoKindOf({ value: "/home/example/out/a.png" }), "text");
+  assert.equal(mi.isLocalPath("/home/example/a.png", "posix"), true);
+  assert.equal(mi.isLocalPath("C:\\a.png", "posix"), false);
+  assert.equal(mi.isLocalPath("C:\\a.png"), true);
+  assert.equal(mi.normalizeLocalPath(" /home/example/a b.png ", "posix"), "/home/example/a b.png");
+  assert.equal(mi.normalizeLocalPath(" C:/a/b.png "), "C:\\a\\b.png");
+  // 開くボタン: 安全な拡張子と、拡張子の無いディレクトリ候補だけ
+  for (const p of ["/home/example/a.png", "/home/example/a.PDF", "/home/example/out", "/home/example/out/", "/"]) {
+    assert.equal(mi.canOpenLocalPath(p, "posix"), true, p);
+  }
+  for (const p of ["/home/example/run.sh", "/home/example/app.desktop", "/home/example/tool.AppImage", "/home/example/a.png.sh", "/home/example/.bashrc", "C:\\out\\a.png"]) {
+    assert.equal(mi.canOpenLocalPath(p, "posix"), false, p);
+  }
+});
+
+test("buildOpenLocalCommand: Windows は powershell.exe と buildOpenLocalArgs、Linux・macOS は sh の決まった script にパスと mode を位置引数で渡す", () => {
+  const win = mi.buildOpenLocalCommand("C:\\out\\a.png", "open");
+  assert.deepEqual(win, { command: "powershell.exe", args: mi.buildOpenLocalArgs("C:\\out\\a.png", "open") });
+  assert.equal(mi.buildOpenLocalCommand("C:\\bin\\tool.exe", "open"), null);
+  const tricky = "/work/画像 & $(calc); 'test' `a/cap,1.png";
+  const posix = mi.buildOpenLocalCommand(` ${tricky} `, "open", "posix");
+  assert.deepEqual(posix, { command: "sh", args: ["-c", mi.POSIX_OPEN_SCRIPT, "sh", tricky, "open"] });
+  // パスは script の字に埋めない
+  assert.equal(mi.POSIX_OPEN_SCRIPT.includes("calc"), false);
+  assert.deepEqual(mi.buildOpenLocalCommand("/home/example/run.sh", "folder", "posix").args.slice(3), ["/home/example/run.sh", "folder"]);
+  assert.equal(mi.buildOpenLocalCommand("/home/example/run.sh", "open", "posix"), null);
+  assert.equal(mi.buildOpenLocalCommand("/home/example/a.png", "badmode", "posix"), null);
+  assert.equal(mi.buildOpenLocalCommand("C:\\out\\a.png", "open", "posix"), null);
+});
+
+test("POSIX_OPEN_SCRIPT: 無いパス・安全でないファイル・開くコマンドの無いマシンを分け、開くときは xdg-open にパスを 1 つの引数で渡す", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { symlinkSync, existsSync } = await import("node:fs");
+  const work = mkdtempSync(join(tmpdir(), "pjp-hub-panel-open-"));
+  try {
+    // 偽の xdg-open (受けた引数を 1 行ずつ書く) と tr だけを置いた PATH (本物の xdg-open を見せない)
+    const bin = join(work, "bin");
+    const bare = join(work, "bare");
+    mkdirSync(bin);
+    mkdirSync(bare);
+    const tr = spawnSync("sh", ["-c", "command -v tr"], { encoding: "utf8" }).stdout.trim();
+    const sh = spawnSync("sh", ["-c", "command -v sh"], { encoding: "utf8" }).stdout.trim();
+    for (const d of [bin, bare]) symlinkSync(tr, join(d, "tr"));
+    const log = join(work, "opened.txt");
+    writeFileSync(join(bin, "xdg-open"), `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done >>"${log}"\n`, { mode: 0o755 });
+    const files = join(work, "files");
+    const tricky = join(files, "画像 & $(calc); 'q' `a");
+    mkdirSync(tricky, { recursive: true });
+    writeFileSync(join(tricky, "cap,1.PNG"), "x");
+    writeFileSync(join(tricky, "run.sh"), "x");
+    const run = (path, mode, pathEnv = bin) => {
+      const cmd = mi.buildOpenLocalCommand(path, mode, "posix") ?? { command: "sh", args: ["-c", mi.POSIX_OPEN_SCRIPT, "sh", path, mode] };
+      return spawnSync(sh, cmd.args, { encoding: "utf8", env: { PATH: pathEnv } });
+    };
+    const opened = async (n) => {
+      for (let i = 0; i < 50 && !(existsSync(log) && readFileSync(log, "utf8").split("\n").filter(Boolean).length >= n); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+    };
+    let r = run(join(files, "nope.png"), "open");
+    assert.equal(r.status, 2);
+    assert.match(r.stdout, /NOT_FOUND/);
+    r = run(join(tricky, "run.sh"), "open");
+    assert.equal(r.status, 3, "安全でない拡張子は script でも止める");
+    assert.match(r.stdout, /UNSAFE_EXT/);
+    r = run(join(tricky, "cap,1.PNG"), "open", bare);
+    assert.equal(r.status, 4);
+    assert.match(r.stdout, /NO_OPENER/);
+    r = run(join(tricky, "cap,1.PNG"), "open");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(await opened(1), [join(tricky, "cap,1.PNG")]);
+    r = run(join(tricky, "run.sh"), "folder");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(await opened(2), [join(tricky, "cap,1.PNG"), tricky]);
+    r = run(tricky, "open");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(await opened(3), [join(tricky, "cap,1.PNG"), tricky, tricky]);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 // ---- 統合テスト: 外部タスク (workTree) と会話メモ節 (memoBody / memoItem / openLocalPath / dismiss / view / 🔔) ---------
 
 // 要素の木から、指定 id を持つノードを探す
@@ -1894,6 +1999,51 @@ test("memo 節: path (安全/実行系)・url・text・値なし項目を出し�
   assert.equal(decodePsStr(execCalls[1][1][3]), "C:\\work\\out\\app.exe");
   assert.match(execCalls[1][1][3], /\/select,/);
   assert.deepEqual(openedUrls, ["https://example.com/status"]);
+});
+
+test("memo 節 (Linux・macOS の home): / のパスに開く・フォルダを出して sh で開き、Windows のパスはコピーだけにする", async () => {
+  const execCalls = [];
+  const sec = {
+    type: "memo",
+    id: "memo",
+    title: "メモ",
+    items: [
+      { id: "m1", label: "画像の保存先", value: "/home/example/out/capture.jpg" },
+      { id: "m2", label: "スクリプト", value: "/home/example/out/run.sh" },
+      { id: "m3", label: "Windows の保存先", value: "C:\\work\\out\\capture.jpg" },
+    ],
+  };
+  const { v } = memoPanel(
+    { sections: [sec] },
+    {
+      appHome: "/home/example/.config/herdr-app",
+      exec: async (cmd, args, opts) => {
+        execCalls.push([cmd, args, opts]);
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    },
+  );
+  const card = v.section(sec, 0, C);
+  // m1 (.jpg): 開く・フォルダ。m2 (.sh): フォルダだけ。m3 (Windows のパス): コピーだけ
+  assert.ok(findById(card, "hp-mop-memo-0"));
+  assert.ok(findById(card, "hp-mfd-memo-0"));
+  assert.equal(findById(card, "hp-mop-memo-1"), null);
+  assert.ok(findById(card, "hp-mfd-memo-1"));
+  assert.ok(findById(card, "hp-mcp-memo-2"));
+  assert.equal(findById(card, "hp-mop-memo-2"), null);
+  assert.equal(findById(card, "hp-mfd-memo-2"), null);
+  const cx = clipCx();
+  cx.stop_propagation = () => {};
+  findById(card, "hp-mop-memo-0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  findById(card, "hp-mfd-memo-1").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  await cx.done();
+  assert.deepEqual(
+    execCalls.map(([cmd, args]) => [cmd, args]),
+    [
+      ["sh", ["-c", mi.POSIX_OPEN_SCRIPT, "sh", "/home/example/out/capture.jpg", "open"]],
+      ["sh", ["-c", mi.POSIX_OPEN_SCRIPT, "sh", "/home/example/out/run.sh", "folder"]],
+    ],
+  );
 });
 
 test("openLocalPath: パスが存在しない (exit 2 / NOT_FOUND) ときはわけの行に出す", async () => {

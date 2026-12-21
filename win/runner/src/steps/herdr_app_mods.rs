@@ -1,5 +1,6 @@
 //! herdr-app-mods (order 98): dotfiles の herdr-app の mod (`win/herdr-app/mods/<名前>/`) を、herdr-app の home の `mods\<名前>\` へ
-//! 記録つきのコピーで置く。herdr-app は Windows だけなので、WSL の setup に同じ手順は無い (Windows にしか無い手順)。
+//! 記録つきのコピーで置く。Linux の herdr-app には、同じ決まりを setup の手順 bootstrap-herdr-app (`nix/scripts/bootstrap-herdr-app.sh`。
+//! `dotfiles.herdrApp.mods.enable` のホストだけ) が置く。ここを直したら、そちらも同じに直す (試験の `matches_bash` が突き合わせる)。
 //!
 //! - herdr-app の home は `HERDR_APP_HOME` → `%XDG_CONFIG_HOME%\herdr-app` → `%USERPROFILE%\.config\herdr-app` の順に決める
 //!   (`win/herdr-app/Install-HerdrApp.ps1` の Get-HerdrAppLocations と同じ)。どれにしたかは出力の頭に出す
@@ -338,6 +339,128 @@ pub fn prune(ctx: &mut Ctx, w: &mut Linker, mods_dir: &Path, keep: &Keep, leave:
     }
 }
 
+/// Linux の bash の版 (`nix/scripts/bootstrap-herdr-app.sh`。setup の手順 bootstrap-herdr-app) を、herdr-app の 3 手順 (herdr-app-mods・
+/// herdr-app-keys・herdr-app-pjp-spaces) の試験から流して突き合わせる道具。bash の版はこの 3 手順と同じ決まりを、Linux の herdr-app の home へ
+/// 写したもの (bash と jq が要る。流せるかは `parity::available`)。
+#[cfg(test)]
+pub(crate) mod bash_version {
+    use crate::hooks::parity;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    /// bash の版を、試験の dotfiles の clone (`dotfiles`) の nix/scripts/ に写して流し (bash の版は自分の場所から win/herdr-app/ を読む)、stdout を
+    /// 返す。HOME は `home`、herdr-app の home は `app` (HERDR_APP_HOME)。`mods`・`hub` は home-manager が置く値 (~/.local/state/dotfiles/
+    /// herdr-app.json)。`bin` があれば PATH の頭に足す (偽の herdr-app)。`args` は bash の版の引数 (`--force` など)
+    pub fn run(
+        dotfiles: &Path,
+        home: &Path,
+        app: &Path,
+        (mods, hub): (bool, bool),
+        bin: Option<&Path>,
+        args: &[&str],
+    ) -> String {
+        let script = dotfiles
+            .join("nix")
+            .join("scripts")
+            .join("bootstrap-herdr-app.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::copy(
+            parity::repo_file("nix/scripts/bootstrap-herdr-app.sh"),
+            &script,
+        )
+        .unwrap();
+        let state = home.join(".local").join("state").join("dotfiles");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("herdr-app.json"),
+            format!("{{\"hub\":{hub},\"mods\":{mods},\"version\":1}}\n"),
+        )
+        .unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let path = match bin {
+            Some(b) => format!("{}:{path}", b.display()),
+            None => path,
+        };
+        parity::run_bash_args(
+            &script,
+            args,
+            "",
+            &[
+                ("HOME", Some(&home.to_string_lossy())),
+                ("HERDR_APP_HOME", Some(&app.to_string_lossy())),
+                ("XDG_CONFIG_HOME", None),
+                ("DOTFILES_SETUP_WARNINGS", None),
+                ("PATH", Some(&path)),
+            ],
+        )
+    }
+
+    /// bash の版の記録 (`~/.local/state/dotfiles/<name>`) を読む
+    pub fn record(home: &Path, name: &str) -> serde_json::Value {
+        let path = home
+            .join(".local")
+            .join("state")
+            .join("dotfiles")
+            .join(name);
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    }
+
+    /// 記録 (置き先のパス → sha256) の鍵を、herdr-app の home `app` からの相対にしたもの (Rust の版と bash の版で home が違うので、そろえて比べる)
+    pub fn relative(
+        record: &serde_json::Map<String, serde_json::Value>,
+        app: &Path,
+    ) -> BTreeMap<String, serde_json::Value> {
+        let head = format!("{}/", app.to_string_lossy());
+        record
+            .iter()
+            .map(|(k, v)| (k.strip_prefix(&head).unwrap_or(k).to_string(), v.clone()))
+            .collect()
+    }
+
+    /// `dir` の下のファイル (`/` 区切りの相対パス → 中身)
+    pub fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()) {
+                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+                if e.file_type().unwrap().is_dir() {
+                    walk(&e.path(), &format!("{name}/"), out);
+                } else {
+                    out.insert(name, std::fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        if dir.is_dir() {
+            walk(dir, "", &mut out);
+        }
+        out
+    }
+
+    /// ディレクトリ `src` を `dst` へ丸ごと写す (あるファイルは上書き)
+    pub fn copy_tree(src: &Path, dst: &Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for e in std::fs::read_dir(src).unwrap().filter_map(|e| e.ok()) {
+            let to = dst.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &to);
+            } else {
+                std::fs::copy(e.path(), &to).unwrap();
+            }
+        }
+    }
+
+    /// 実行できるファイルを書く (Unix の権限。Windows では突き合わせを流さないので、書くだけ)
+    pub fn write_executable(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! ## 確かめること
@@ -354,8 +477,12 @@ mod tests {
     //! - 本物の repo の mod が開く自作の mod (`openOverlay` の `mod: "pjp-…"`。prefix の小窓の d が開く pjp-worktree-remove) が repo の mod にある
     //! - repo の mods/pjp-spaces は配らない (herdr-app-pjp-spaces だけが herdrHub のホストに置く)。前にこの手順の記録があっても、置き先のものは
     //!   消さない
+    //! - Linux の bash の版 (nix/scripts/bootstrap-herdr-app.sh の mod の段) と同じに置く: 本物の repo の mod で、置いたファイルの中身・記録
+    //!   (home からのパスと sha256) が同じ。herdr-app が書いたファイルを残し、repo を直したファイルの上書きと、消えたファイルの片付けも同じ
+    //!   (bash と jq がある Linux)
 
     use super::*;
+    use crate::hooks::parity;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir, fake_mklink};
@@ -926,6 +1053,59 @@ mod tests {
             assert!(o[0].text.contains("削除 0"), "{mode:?} {o:?}");
         }
         assert_eq!(e.read("mods/pjp-spaces/main.js"), "// spaces\n");
+    }
+
+    #[test]
+    fn matches_bash() {
+        if !parity::available() {
+            return;
+        }
+        let e = Env::new();
+        let dotfiles = e.t.path().join("dotfiles");
+        let repo_mods = join_segments(&dotfiles, MODS);
+        bash_version::copy_tree(&parity::repo_file(MODS), &repo_mods);
+        let bash_home = e.t.path().join("bash-home");
+        let bash_app = e.t.path().join("bash-app");
+        // herdr-app が mod のフォルダに書いたファイル (どちらの版も触らない)
+        for app in [e.home(""), bash_app.clone()] {
+            std::fs::create_dir_all(app.join("mods").join("pjp-prefix")).unwrap();
+            std::fs::write(
+                app.join("mods").join("pjp-prefix").join("gpui-kit.d.ts"),
+                "// d.ts\n",
+            )
+            .unwrap();
+        }
+        for round in 0..3 {
+            if round == 2 {
+                // repo の pjp-prefix の main.js を直し、pjp-hub-panel の ring.svg を消す (上書きと片付け)
+                let main = repo_mods.join("pjp-prefix").join("main.js");
+                let mut text = std::fs::read_to_string(&main).unwrap();
+                text.push_str("// edited in the repo\n");
+                std::fs::write(&main, text).unwrap();
+                std::fs::remove_file(repo_mods.join("pjp-hub-panel").join("ring.svg")).unwrap();
+            }
+            bash_version::run(&dotfiles, &bash_home, &bash_app, (true, false), None, &[]);
+            e.run(APPLY);
+            assert_eq!(
+                bash_version::tree(&e.home("mods")),
+                bash_version::tree(&bash_app.join("mods")),
+                "置いたファイル ({round} 回目)"
+            );
+            let bash_record = match bash_version::record(&bash_home, RECORD_FILE) {
+                serde_json::Value::Object(m) => m,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                bash_version::relative(&e.record(), &e.home("")),
+                bash_version::relative(&bash_record, &bash_app),
+                "記録 ({round} 回目)"
+            );
+        }
+        assert!(!e.home("mods/pjp-hub-panel/ring.svg").exists());
+        assert!(
+            !e.home("mods/pjp-spaces").exists(),
+            "pjp-spaces はどちらも置かない"
+        );
     }
 
     #[test]
