@@ -514,6 +514,9 @@ pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'
 2. 進み具合の木 (`work`) に、道具が引ける子と PR のうち木に無い行を、出す中身にだけ足す (正本は書き換えない。子の控えの立っている子と、
    子の報告から控えた PR。足した行は `木に足した: …` の行で出る。段も merge の札も無いので、ハブが正本に書き足す。「チケット・進み具合・PR」)
 3. herdr-app の panel の写しを書く (図を herdr-app の home へ写す。写せない図は `図: …` の行) と、cc-pages の会話のトップに出す (最後の行が URL)
+<!-- @host: devTracker -->
+4. 足し分 (`pjp-skills`) がありチケット (`pjp.ticket`) の付いたハブでは、Q&A 節に差分があるときだけチケットの Q&A 節へ自動追記する (panel 上で × で消してもチケット側には残る。失敗しても写し更新や push 全体は止めず、次回 push・hook で再送する)
+<!-- @end -->
 
 | 出た行 | すること |
 | --- | --- |
@@ -523,6 +526,10 @@ pjp hub panel push --scratchpad '<この会話の scratchpad の絶対パス>'
 | `図: … が無い` | 図を `fig\` に書いてから打ち直す |
 | `note: cc-pages …` | cc-pages が無い・`panel` の無い古い cc-pages・session id が無い (Claude Code 以外の CLI) ので、cc-pages には出していない (herdr-app には出した) |
 | `note: panel のまとめのペインは前の形 …` | `pjp hub panel open` を打ち直して写しのペインに移す |
+<!-- @host: devTracker -->
+| `ticket-qa: …` | Q&A の差分をチケットへ追記した (何もしなくてよい) |
+| `!! ticket-qa: … (次回 push で再送)` | Q&A 同期が一時失敗した (herdr-app の写しは更新済み。次回の push・hook で自動再送する) |
+<!-- @end -->
 
 - 出し忘れても、ターンの終わりの hook (`pjp mark hook stop`) が、前に出した時から変わった正本を出し直す (誤りのある正本は出さない)
 - 道具が `知らない panel の command: push` と出したら (pjp-tools が古い)、mod は正本を直に読む前の形なので、書くだけでよい

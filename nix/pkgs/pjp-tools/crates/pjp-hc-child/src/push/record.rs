@@ -1,8 +1,10 @@
 //! 正本ごとの控え (`<pjp の state>/hub-panel/<正本の鍵>.json`): 出し先ごとに最後に出した中身の指紋 (hook が、変わっていない出し先に
-//! 出し直さない)・`panel` の無い cc-pages の印・正本の木に出た子と PR の鍵 (`seen`。外した行を道具が足し直さない) を持つ。
+//! 出し直さない)・`panel` の無い cc-pages や `panel-qa` の無い pjp-skills の印・Q&A の最後に同期成功した指紋・正本の木に出た子と PR の
+//! 鍵 (`seen`。外した行を道具が足し直さない) を持つ。
 //!
 //! 形: `{"file": "<正本>", "herdr": {"fingerprint", "at"}, "ccPages": {"fingerprint", "at", "session"}, "ccPagesMissing": "<印>",
-//! "seen": ["child:A", "pr:owner/repo#12", …]}`。読めない・無い控えは空とみる (出し直しが 1 回増えるだけ)。
+//! "qaTicket": {"fingerprint", "at", "ticket"}, "qaSyncMissing": "<印>", "seen": ["child:A", "pr:owner/repo#12", …]}`。
+//! 読めない・無い控えは空とみる (出し直しが 1 回増えるだけ)。
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -72,6 +74,34 @@ impl Record {
             }
             None => {
                 self.v.remove("ccPagesMissing");
+            }
+        }
+    }
+
+    /// 最後に Q&A 同期に成功した指紋とチケット ID。
+    pub fn qa_ticket(&self) -> Option<(&str, &str)> {
+        let t = self.v.get("qaTicket")?;
+        Some((t["fingerprint"].as_str()?, t["ticket"].as_str()?))
+    }
+
+    pub fn set_qa_ticket(&mut self, fingerprint: &str, at: &str, ticket: &str) {
+        self.v.insert(
+            "qaTicket".to_owned(),
+            json!({"fingerprint": fingerprint, "at": at, "ticket": ticket}),
+        );
+    }
+
+    pub fn qa_sync_missing(&self) -> Option<&str> {
+        self.v.get("qaSyncMissing").and_then(Value::as_str)
+    }
+
+    pub fn set_qa_sync_missing(&mut self, stamp: Option<&str>) {
+        match stamp {
+            Some(s) => {
+                self.v.insert("qaSyncMissing".to_owned(), json!(s));
+            }
+            None => {
+                self.v.remove("qaSyncMissing");
             }
         }
     }

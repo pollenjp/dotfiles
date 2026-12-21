@@ -57,6 +57,10 @@ pub trait Runner {
     }
     /// private な足し分 (claude-skills の `pjp-skills`。[`pjp_core::extras`]) があるか。あれば足し分の案内 (pjp ticket など) も出す。
     fn extras(&self) -> bool;
+    /// private な足し分 (`pjp-skills` の実行ファイルのパス。[`pjp_core::extras::shim`])。無ければ None。
+    fn extras_shim(&self) -> Option<PathBuf> {
+        self.extras().then(|| PathBuf::from(pjp_core::extras::SHIM))
+    }
     /// herdr-app の home ([`pjp_core::herdr::app_home`]。ハブの panel の mod があるかを見る)。テストの偽物は砂場の中を返す。
     fn herdr_app_home(&self) -> Option<PathBuf> {
         pjp_core::herdr::app_home().ok()
@@ -143,7 +147,11 @@ impl Runner for SystemRunner {
     }
 
     fn extras(&self) -> bool {
-        pjp_core::extras::shim().is_some()
+        self.extras_shim().is_some()
+    }
+
+    fn extras_shim(&self) -> Option<PathBuf> {
+        pjp_core::extras::shim()
     }
 }
 

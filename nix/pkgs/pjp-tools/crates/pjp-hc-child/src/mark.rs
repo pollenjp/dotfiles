@@ -105,6 +105,8 @@ panel を出す (panel '<正本>'。hc の端末でも Orca の会話でも同�
   正本のフォルダの図 (fig/x.svg) は herdr-app の home の pjp-hub-panel-media/push/<正本の鍵>/<中身の指紋>-<名前> へ写して指し直す
 - cc-pages (session id があるとき。既定は CLAUDE_CODE_SESSION_ID): cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>。
   最後の行に会話のトップの URL。cc-pages が無い・panel のサブコマンドが無い・session id が無いときは note を出して飛ばす
+- チケット Q&A 同期 (pjp.ticket と pjp-skills があり、Q&A 節に 1 件以上あり前回同期から差分があるとき): pjp-skills ticket panel-qa で
+  チケットの Q&A 節へ追記する (panel 上で × で消して空になっても削除はしない。未対応や失敗でも写し更新や終了コードを失敗にしない)
 足した木の行は「木に足した: …」、写せない図は「図: …」の行で出す。出し先が落ちたら終了コード 1。
 
 Orca の会話 (ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い) では、hc の label の代わりに orca worktree set を打つ: name → --display-name、
