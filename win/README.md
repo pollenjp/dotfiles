@@ -2037,7 +2037,9 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 
 - チケット・進み具合・PR の木は、節の型 `work` で書く (ハブはまとめのペインの一番上に置く。panel は節を並べ替えない)。行は
   `{ kind, id, title, url, status, state, ci, who, note, steps, children, related }` で、`kind` は `ticket` (省いてよい)・`pr`・`item`。チケットの行の
-  `children` に子のチケット・PR・item を入れると 1 段下げて出し、字下げに縦と横の線を引く (3 段まで)。行ごとに ID・状態の札・題・誰が (`who`。枠だけの札)
+  `children` に子のチケット・PR・item を入れると 1 段下げて出し、字下げに縦と横の線を引く (3 段まで)。段・子・一言を持つ行 (畳める行。閉じていても) は、
+  その行と下の段・一言・子を角の丸い箱で包み、地に前景の色を薄く重ねる。子の箱は親の箱に重なるので、深いほど地が前景の色に寄り (暗い theme では
+  明るく、明るい theme では濃く)、同じ深さの箱は同じ色になって組の切れ目が見える。行ごとに ID・状態の札・題・誰が (`who`。枠だけの札)
   を並べ、その下に段 (`steps` の `{ label, state, answer }`。flow の段と同じ札で、`answer` のある段は押せる。下の「段の answer」)・一言 (`note`)・子を出す。
   ID か題を押すと `url` を開く (一覧と同じく http と https だけ)。
   `steps`・`children`・`note` (空白だけを除く) のどれかを持つ行 (`ticket`・`pr`・`item` すべて) に開け閉めの印 (`▸`・`▾`) が出て、下に中身が無い 1 行だけの
