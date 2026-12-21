@@ -47,7 +47,7 @@
 #   dotfiles.herdr.hub.enable                    集約ハブ (Windows の herdr-app のハブ。表の herdrHub) を使うか。Linux では何もしない (既定は all だけ on)
 #   dotfiles.herdrCore.enable                    herdr-core (hc) を入れるか (既定は all だけ on。Linux。herdr-app が SSH でつなぐ machine の側に要る)
 #   dotfiles.herdrApp.enable                     herdr-app (desktop app) の Linux 版を入れるか (既定は all だけ on。Linux で herdrCore.enable も true のとき)
-#   dotfiles.herdrApp.mods.enable                dotfiles のキーと自作の mod を Linux の herdr-app に配るか (既定は hub.enable と同じ。明示したホストだけ)
+#   dotfiles.herdrApp.mods.enable                dotfiles のキーと自作の mod を Linux の herdr-app に配り、GNOME の Ctrl+Alt+←→ を空けるか (既定は hub.enable と同じ。明示したホストだけ)
 #   dotfiles.herdrApp.hub.enable                 ハブの mod pjp-spaces と layout pjp-main も配るか (既定 false。ハブを持つ desktop のホストで明示する)
 #   dotfiles.linger.enable                       systemd の linger を setup が有効にするか (既定は herdrCore.enable と同じ。ログアウトしても user の service を止めない)
 #   dotfiles.osCaBundle.enable                   自前の証明書の束を持つツールを、環境変数で OS の信頼ストアに寄せるか (Linux。minimum の道具。既定 true)
@@ -1139,7 +1139,8 @@ in
       dotfiles のキー (win/herdr-app/keys.json) と自作の mod (win/herdr-app/mods/ の pjp-prefix・pjp-worktree-remove・pjp-convo-tree・
       pjp-sidebar-tabs・pjp-hub-panel) を、この Linux の herdr-app の home (~/.config/herdr-app) に配るか。配るのは setup の手順
       bootstrap-herdr-app (Windows の runner の herdr-app-keys・herdr-app-mods と同じ決まり。nix/README.md の
-      「herdr-app (Linux) のキーと mod」)。
+      「herdr-app (Linux) のキーと mod」)。GNOME のワークスペースを左右へ移るキーも `Ctrl+Alt+←→` から `Ctrl+Super+←→` に替える
+      (layout pjp-main の `Ctrl+Alt+←→` を herdr-app に届けるため。home-manager の dconf.settings)。
 
       グループでは on にならず、既定は `herdrApp.hub.enable` と同じ (ハブを持つホストは自分で書かなくても on)。herdr-app を手で使う
       desktop のホストで、ホストのファイルに明示して true にする (ヘッドレスのサーバーには書かない)。効くのは `herdrApp.enable` と

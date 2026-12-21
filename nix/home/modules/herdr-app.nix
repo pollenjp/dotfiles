@@ -11,6 +11,12 @@
 #   グループでは on にならない)。配るのは setup の手順 bootstrap-herdr-app (nix/scripts/bootstrap-herdr-app.sh) で、ここはその値を
 #   ~/.local/state/dotfiles/herdr-app.json に置くだけ。~/.config/herdr-app は app が書くので、Nix の store のファイルにしない
 #   (mod のフォルダには app が gpui-kit.d.ts・jsconfig.json を書き、keys.json と layouts/ は app も書き換える)
+# - mods.enable のホストでは、GNOME のワークスペースを左右へ移るキー (org.gnome.desktop.wm.keybindings の switch-to-workspace-left・
+#   -right) の Ctrl+Alt+←→ を Ctrl+Super+←→ (Windows の仮想デスクトップの Ctrl+Win+←→ と同じ手) に替える。GNOME の既定のままだと、
+#   layout pjp-main の Ctrl+Alt+←→ (サイドパネルのタブを左右へ送る) を GNOME が取り、herdr-app に届かない。dconf のキーは並び全体で
+#   書くので、GNOME 50.4 の既定の並びのうち Ctrl+Alt の 1 つだけを替えて書く (GNOME が後で既定の並びを変えても追わない)。GNOME 50.4 の
+#   既定では Ctrl+Super+←→ はどこにも当たっていない (Super+Ctrl は 1〜9 だけ)。GNOME でないデスクトップは、この値を読まない。
+#   mods.enable を外すと、home-manager の dconf が値を消して GNOME の既定に戻す
 #
 #   ~/.local/state/dotfiles/herdr-app.json   {"hub":<bool>,"mods":<bool>,"version":1}。herdr-app を入れるホスト (下の on) にだけ置く
 {
@@ -62,5 +68,22 @@ in
         + "\n";
     };
     # dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-herdr-app.sh:herdr-app-state)
+
+    dconf.settings = lib.mkIf (on && cfg.mods.enable) {
+      "org/gnome/desktop/wm/keybindings" = {
+        switch-to-workspace-left = [
+          "<Super>Page_Up"
+          "<Super>KP_Prior"
+          "<Super><Alt>Left"
+          "<Control><Super>Left"
+        ];
+        switch-to-workspace-right = [
+          "<Super>Page_Down"
+          "<Super>KP_Next"
+          "<Super><Alt>Right"
+          "<Control><Super>Right"
+        ];
+      };
+    };
   };
 }
