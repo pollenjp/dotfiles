@@ -234,6 +234,8 @@ mod tests {
     //!
     //! - starship.toml (Linux の home-manager と同じ `nix/files/starship.toml`) を、starship が読む `%USERPROFILE%\.config\starship.toml` に
     //!   置く。Unix の shell で判定・出力する custom module は `os` で Windows では出さない
+    //! - ask-reason の rules.json (Linux の home-manager と同じ `nix/files/ask-reason/rules.json`) を、Windows の ask-reason が読む
+    //!   `%LOCALAPPDATA%\ask-reason\rules.json` に置き、有効な JSON で `playwright-cli-attach` を持つ
     //! - mise の設定 (`win/mise/dotfiles-settings.toml`) を、mise が読む `%USERPROFILE%\.config\mise\conf.d\` に置く。Linux の mise と同じ値
     //!   (`nix/scripts/bootstrap-mise.sh` が字で書く `mise settings set` と、`dotfiles.mise.minimumReleaseAge` の既定) を持つ
 
@@ -680,6 +682,42 @@ mod tests {
         assert!(
             unix_only.is_empty(),
             "Unix の shell で判定する custom module: {unix_only:?}"
+        );
+    }
+
+    /// 本物の manifest の ask-reason の rules.json: Linux の home-manager (`nix/home/modules/ask-reason.nix`) と同じ
+    /// `nix/files/ask-reason/rules.json` を、Windows の ask-reason が読む `<home>\AppData\Local\ask-reason\rules.json` に置く。
+    #[test]
+    fn real_repo_ask_reason_rules_json() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let home = Path::new("/mnt/c/Users/u");
+        let plan = manifest::load(&repo, &Roots::from_home(home)).unwrap();
+        let f = plan
+            .files
+            .iter()
+            .find(|f| f.repo_path == "nix/files/ask-reason/rules.json")
+            .expect("manifest に nix/files/ask-reason/rules.json がある");
+        assert_eq!(
+            f.dst,
+            home.join("AppData")
+                .join("Local")
+                .join("ask-reason")
+                .join("rules.json")
+        );
+
+        let raw = std::fs::read_to_string(&f.src).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&raw).expect("rules.json が JSON として読める");
+        let rules = v
+            .get("rules")
+            .and_then(serde_json::Value::as_array)
+            .expect("rules が配列");
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.get("name").and_then(serde_json::Value::as_str)
+                    == Some("playwright-cli-attach")),
+            "rules.json に playwright-cli-attach が無い"
         );
     }
 

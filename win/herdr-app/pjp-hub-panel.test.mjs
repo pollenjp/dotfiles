@@ -4,6 +4,7 @@
 // 木の段の merge の answer と選択肢 (merge-step.js・step-choices.js と、札・箱・送り方。頭のコメントの「merge の段」「段の選択肢」)、
 // 送った後に送った文が入力欄に残っていないかの確かめ (send-check.js と sendToTerminal。頭のコメントの「答えの送り方」の「送った後の確かめ」)、
 // 外部タスク管理アイテム (work-task.js と workTree。頭のコメントの「外部タスク」)、
+// 木の行の箱 (箱の入れ子と余白・行の高さと題の貼り付けの位置・貼り付けた写しの帯・最後の子の線・箱の地と hover の色。頭のコメントの「チケット・進み具合・PR の木」の「箱」)、
 // 問いの「全部推奨」(pick-recommended.js と、答えの欄のボタン・押したときの選び。頭のコメントの「全部推奨」)、
 // 会話メモ節 (memo-item.js と memoBody/memoItem/openLocalPath。頭のコメントの「メモ」)、
 // herdr-app を落とす形のインラインコードの書き換え (inline-code.js と、markdown の文・図の説明に通すこと。頭のコメントの「インラインコードの回避」) を、
@@ -154,7 +155,8 @@ export const props = () => S().props;
 // 試験が世界に hc・exec・readTextFile・writeTextFile を置けば、その答え (打った引数を控える)
 export const hc = async (args) => (S()?.hc ? S().hc(args) : { code: 1, stdout: "", stderr: "" });
 export const exec = async (cmd, args, opts) => (S()?.exec ? S().exec(cmd, args, opts) : { code: 0, stdout: "", stderr: "" });
-export const theme = () => ({});
+// 試験が世界に theme を置けば、その色 (無ければ空。colors() は既定の色を使う)
+export const theme = () => S()?.theme ?? {};
 export const readTextFile = async (p) => (S()?.readTextFile ? S().readTextFile(p) : null);
 export const writeTextFile = async (p, text, expected) => (S()?.writeTextFile ? S().writeTextFile(p, text, expected) : null);
 export const watchFolder = () => Object.assign(new Promise(() => {}), { cancel() {} });
@@ -940,6 +942,248 @@ test("木: 作った answer で押した印があれば、段の下に確かめ�
   };
   walk(el);
   assert.ok(found.some((s) => s.includes("を送る?")), inspect(found));
+});
+
+// ---- 木の行の箱 (頭のコメントの「チケット・進み具合・PR の木」の「箱」と、木の行の「題の貼り付け」) ----------------------------------------
+// 箱の地・余白・入れ子と、題の貼り付けの位置 (箱の余白を足した高さ)・写しの帯を、偽の要素の呼び出しで見る。色の見え方 (深さごとの明るさ・hover が
+// 見えるか) と線のつながりは herdr-app で確かめる。
+
+// 箱の地の色を置いた色 (colors() の treeBox・onHover。C は置かない)
+const CB = { ...C, treeBox: "#d7dae00c", onHover: "#d7dae01a" };
+
+// 偽の要素の 1 つの呼び出しの引数 (無ければ undefined)
+const callArg = (node, name) => node?.calls.find(([n]) => n === name)?.[1];
+
+// 要素の木から、地に tint を塗った要素 (行の箱・写しの帯) を、外から数えた箱の深さと、最初の子の id とともに拾う
+function boxesOf(el, tint) {
+  const out = [];
+  const walk = (x, depth) => {
+    const node = x?.__node;
+    if (!node) return;
+    const boxed = node.calls.some(([n, a]) => n === "bg" && a === tint);
+    if (boxed) out.push({ node, depth, first: callArg(node.kids[0]?.__node, "id") });
+    node.kids.forEach((k) => walk(k, depth + (boxed ? 1 : 0)));
+  };
+  walk(el, 0);
+  return out;
+}
+
+// 要素の木から、最初の子が id の要素 (行の箱。最初の子は上の段) を探す
+function rowBoxOf(el, topId) {
+  let hit = null;
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node || hit) return;
+    if (callArg(node.kids[0]?.__node, "id") === topId) {
+      hit = node;
+      return;
+    }
+    node.kids.forEach(walk);
+  };
+  walk(el);
+  return hit;
+}
+
+// 箱の試験の木: 根 A の下に、段と open の PR を持つ B、済んだ一言だけの C (初めは畳む)、畳めない open の PR を並べる
+const boxSec = (last = pr("demo#2")) => ({
+  type: "work",
+  id: "work",
+  rows: [
+    {
+      id: "A",
+      title: "a",
+      status: "In Progress",
+      children: [
+        { id: "B", title: "b", status: "In Progress", steps: [{ label: "x", state: "active" }], children: [pr("demo#1")] },
+        { id: "C", title: "c", status: "Done", note: "済んだ" },
+        ...(last ? [last] : []),
+      ],
+    },
+  ],
+});
+
+test("木の箱: 畳める行 (閉じた行も) は地・角・上下の余白の箱で、子の箱は親の箱の中に入れ子になる。畳めない行は左右の余白だけ", () => {
+  const sec = boxSec();
+  const v = treePanel({ sections: [sec] });
+  const el = v.workTree(sec, "work", CB);
+  const boxes = boxesOf(el, CB.treeBox);
+  // 同じ深さの箱は、重なりの数 (外から数えた箱の深さ) が同じ
+  assert.deepEqual(
+    boxes.map((b) => [b.first, b.depth]),
+    [
+      ["hp-wtr-work-0", 0],
+      ["hp-wtr-work-0.0", 1],
+      ["hp-wtr-work-0.1", 1],
+    ],
+  );
+  const [a, , c] = boxes.map((b) => b.node);
+  for (const [name, want] of [
+    ["px", 4],
+    ["py", 4],
+    ["rounded", 6],
+  ])
+    assert.equal(callArg(a, name), want, name);
+  // 済んだ行 (小さく出す行) の箱は、上下の余白を詰める。閉じた行も箱にする
+  assert.equal(callArg(c, "py"), 2);
+  assert.ok(!plainKids(el).includes("済んだ"), "C は初めは畳む");
+  // 畳めない行 (open の PR) は、地も上下の余白も無く、左右の余白だけ
+  const p = rowBoxOf(el, "hp-wtr-work-0.2");
+  assert.ok(p, "PR の行の箱がある");
+  assert.equal(callArg(p, "px"), 4);
+  assert.equal(callArg(p, "py"), undefined);
+  assert.equal(callArg(p, "bg"), undefined);
+  // 箱の地の色が無い (theme の前景が #rrggbb でなく、hover も色でない) なら、地を塗らずに余白だけ取る
+  const bare = v.workTree(sec, "work", { ...CB, treeBox: null });
+  assert.equal(callArg(rowBoxOf(bare, "hp-wtr-work-0"), "py"), 4);
+  assert.equal(boxesOf(bare, null).length, 0);
+});
+
+test("木の箱: 線を引く子の箱は、字下げから箱の左の余白を引いた溝の後ろに置き、子の印の欄が親の ID の頭にそろう", () => {
+  const sec = boxSec();
+  const v = treePanel({ sections: [sec] });
+  const el = v.workTree(sec, "work", CB);
+  const g = v.treeGeom();
+  const b = rowBoxOf(el, "hp-wtr-work-0.0");
+  // 子の箱を包む行: [溝 | 子の箱]。溝の幅 + 子の箱の左の余白 = 字下げ (I)
+  let wrap = null;
+  const walk = (x) => {
+    const node = x?.__node;
+    if (!node || wrap) return;
+    if (node.kids.some((k) => k?.__node === b)) wrap = node;
+    else node.kids.forEach(walk);
+  };
+  walk(el);
+  const gutter = wrap.kids[0].__node;
+  assert.equal(callArg(gutter, "w") + callArg(b, "px"), g.I);
+  // 段の並び (treePiece) の溝は字下げのまま (段は親の ID の頭にそろう)
+  const steps = findById(el, "hp-wsp-work-0.0");
+  assert.equal(callArg(steps.kids[0].__node, "w"), g.I);
+});
+
+test("木の箱: 最後の子の縦の線は、子の箱の上の余白の分も上へ延ばす (畳めない最後の子は延ばさない)", () => {
+  // 印の欄の印 (mark) に描いた線 (absolute の要素)。markId は印の id (畳める行だけが持つ)
+  const linesIn = (mark) => mark.kids.map((k) => k?.__node).filter((n) => n && n.calls.some(([name]) => name === "absolute"));
+  const lines = (el, markId) => linesIn(findById(el, markId));
+  const up = (ls) => ls.filter((n) => typeof callArg(n, "top") === "number" && callArg(n, "top") < 0).map((n) => [callArg(n, "top"), callArg(n, "h")]);
+  // 最後の子が済んだ C (小さく出す行。箱の上の余白は 2 px)
+  const sec = boxSec(null);
+  const v = treePanel({ sections: [sec] });
+  const el = v.workTree(sec, "work", CB);
+  assert.deepEqual(up(lines(el, "hp-wt-work-0.1")), [[-2, 2]]);
+  // 最後でない子 (B) は、溝に親の縦の線を通すので延ばさない
+  assert.deepEqual(up(lines(el, "hp-wt-work-0.0")), []);
+  // 段を持つ最後の子の箱は 4 px
+  const sec2 = { type: "work", id: "work", rows: [{ id: "A", title: "a", status: "In Progress", children: [{ id: "D", title: "d", steps: [{ label: "x", state: "active" }] }] }] };
+  const v2 = treePanel({ sections: [sec2] });
+  assert.deepEqual(up(lines(v2.workTree(sec2, "work", CB), "hp-wt-work-0.0")), [[-4, 4]]);
+  // 畳めない最後の子 (open の PR) は箱の上の余白が無いので延ばさない (角の線は印の上の端から)。印は上の段の頭の印の欄の中
+  const sec3 = boxSec();
+  const el3 = treePanel({ sections: [sec3] }).workTree(sec3, "work", CB);
+  const slot = rowBoxOf(el3, "hp-wtr-work-0.2").kids[0].__node.kids[0].__node;
+  const mark = slot.kids[0].__node;
+  const ls = linesIn(mark);
+  assert.equal(ls.length, 2, "横の線と角の縦の線");
+  assert.deepEqual(up(ls), []);
+});
+
+test("木の箱: 行の高さと題の貼り付けの控え (上の端・下の端・左の端) に、箱の上下の余白と、子の箱の左の位置を入れる", () => {
+  const sec = boxSec();
+  const v = treePanel({ sections: [sec] });
+  // 測った高さ: 上の段 A 20・B 18・C 14・PR 16、B の段の並び 22
+  Object.assign(v.hs, {
+    "hp-wtr-work-0": 20,
+    "hp-wtr-work-0.0": 18,
+    "hp-wsp-work-0.0": 22,
+    "hp-wtr-work-0.0.0": 16,
+    "hp-wtr-work-0.1": 14,
+    "hp-wtr-work-0.2": 16,
+  });
+  const g = v.treeGeom();
+  const pin = { y: 100, x: 0, list: [] };
+  v.workTree(sec, "work", CB, pin);
+  // B: 4 + 18 + 22 + 8 + 16 + 4 = 72。C (閉じた済んだ行): 2 + 14 + 2 = 18。PR: 16。A: 4 + 20 + (8 + 72) + (8 + 18) + (8 + 16) + 4 = 158
+  assert.equal(pin.list.length, 1);
+  const [a] = pin.list;
+  assert.deepEqual([a.y, a.end, a.h], [100, 258, 20 + 3 * 2 + 1]);
+  // 貼り付けるのは開いた畳める行だけ (閉じた C・畳めない PR は無い)
+  assert.equal(a.kids.length, 1);
+  const [b] = a.kids;
+  // B の箱の上の端は、A の箱の上の余白・上の段・間の後ろ
+  assert.deepEqual([b.y, b.end], [100 + 4 + 20 + 8, 100 + 4 + 20 + 8 + 72]);
+  assert.deepEqual(b.kids, []);
+  // 写しの帯: A の箱 (左の端 0。中の B の箱は字下げ I だけ右) と B の箱 (左右の余白 4)。どれも地を塗る
+  const clone = b.clone(40, 30);
+  const bands = boxesOf(clone, CB.treeBox);
+  assert.deepEqual(
+    bands.map(({ node, depth }) => [depth, callArg(node, "pl"), callArg(node, "pr")]),
+    [
+      [0, g.I, 4],
+      [1, 4, 4],
+    ],
+  );
+  // 写しの上の段は B の帯の中に置き、押すと写しを貼った所まで送り戻す控え (pin) を持つ
+  assert.ok(findById(bands[1].node.kids[0], "hp-wt-work-pin-0.0"), "B の帯の中に写しの印の欄がある");
+  // 帯の外の左の空きは、根の行の箱の左の端 (ここでは 0)
+  const row = clone.__node.kids[0].__node;
+  assert.equal(callArg(row.kids[0].__node, "w"), 0);
+});
+
+test("木の箱: 関連の行の箱も同じで、「関連」の字は 1 つ目の関連の行の 1 行目 (箱の上の余白の下) にそろえる", () => {
+  const rel = (row) => ({ type: "work", id: "work", rows: [{ id: "A", title: "a", status: "In Progress" }, { ...row, related: true }] });
+  const label = (sec) => {
+    const v = treePanel({ sections: [sec] });
+    return findById(v.workTree(sec, "work", CB), "hp-wrl-work");
+  };
+  assert.equal(callArg(label(rel({ id: "R", title: "r", status: "In Progress", note: "n" })), "pt"), 4);
+  assert.equal(callArg(label(rel({ id: "R", title: "r", status: "Done", note: "n" })), "pt"), 2);
+  assert.equal(callArg(label(rel({ id: "R", title: "r", status: "In Progress" })), "pt"), 0);
+  // 関連の行の箱も地を塗る
+  const sec = rel({ id: "R", title: "r", status: "In Progress", note: "n" });
+  const v = treePanel({ sections: [sec] });
+  assert.deepEqual(
+    boxesOf(v.workTree(sec, "work", CB), CB.treeBox).map((b) => b.first),
+    ["hp-wtr-work-1"],
+  );
+});
+
+test("colors: 木の箱の地は前景の色に不透明度 0c、hover は 1a を付けた色。前景が #rrggbb でなければ theme の hover と raised", () => {
+  const v = treePanel({ sections: [] });
+  globalThis.__herdr.theme = { foreground: "#eeeeef", raised: "#2c2e31", hover: "#ffffff0e" };
+  let c = v.colors();
+  assert.equal(c.treeBox, "#eeeeef0c");
+  assert.equal(c.onHover, "#eeeeef1a");
+  globalThis.__herdr.theme = { foreground: "#eee", raised: "#2c2e31", hover: "#ffffff0e" };
+  c = v.colors();
+  assert.equal(c.treeBox, "#ffffff0e");
+  assert.equal(c.onHover, "#2c2e31");
+  globalThis.__herdr.theme = { foreground: "#eee", hover: "rgba(1,2,3,0.1)" };
+  assert.equal(v.colors().treeBox, null);
+  delete globalThis.__herdr.theme;
+});
+
+test("木の箱: 開け閉めのボタン・ID を写すボタン・押せる段の hover は onHover (箱の地の上でも見える)", () => {
+  const sec = {
+    type: "work",
+    id: "work",
+    rows: [{ id: "A", title: "a", status: "In Progress", children: [{ id: "TKT-2", title: "b", steps: [{ label: "見る", state: "active", answer: "TKT-2 -> 見た" }], children: [pr("demo#3")] }] }],
+  };
+  const v = treePanel({ sections: [sec] });
+  v.hasKids = () => true;
+  v.foldActions = () => [{ verb: "Expand", scope: "all", tip: "t", keys: [], open: true }];
+  v.busy = false;
+  v.marksOn = () => true;
+  const el = v.workTree(sec, "work", CB);
+  // hover の関数に渡す style を偽の記録で受け、塗った色を拾う
+  const hoverBg = (node) => {
+    const f = callArg(node, "hover");
+    const got = [];
+    const st = new Proxy({}, { get: (_, name) => (...args) => (name === "bg" && got.push(args[0]), st) });
+    f(st);
+    return got;
+  };
+  assert.deepEqual(hoverBg(findById(el, "hp-wf-work-0-0")), [CB.onHover]);
+  assert.deepEqual(hoverBg(findById(el, "hp-wcp-work-0.0")), [CB.onHover]);
+  assert.deepEqual(hoverBg(findById(el, "hp-st-w-work-0.0-0")), [CB.onHover]);
 });
 
 // ---- 段の選択肢 (step-choices.js と、木の段の札・箱・送り方。頭のコメントの「段の選択肢」) ----------------------------------------
